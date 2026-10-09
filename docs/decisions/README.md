@@ -20,5 +20,5 @@
 | [D-12](D-12-cleanup-prompt.md) | LLM 정리 프롬프트와 답변 방지 규칙 | 확정 | `<TRANSCRIPT>` 태그 + 한국어 규칙 + 스타일 3종, 출력 검사(길이 비율, 영어 용어 보존) 실패 시 다음 제공자 ([설계](../design/cleanup-prompt.md)) | 문구와 기준값은 D-14로 조정 |
 | D-13 | 스트리밍 파라미터 | 미결 | | 쉼 기준 300~500ms, 강제 분할 10~15초, 일괄 처리 전환 조건 |
 | [D-14](D-14-evaluation.md) | 평가 세트 구성 | 확정 | 내 발화 50개(dev 40, holdout 10), 정답 두 가지(verbatim, expected), core를 쓰는 `talkloft-eval`로 채점 ([설계](../design/evaluation.md)) | |
-| [D-15](D-15-microphone.md) | 사용할 마이크 | 확정 | 맥북 프로 내장 마이크와 USB 마이크(썬더볼트 독) 둘 다 지원. 평가는 두 마이크 동시 녹음으로 마이크별 측정 ([설계](../design/evaluation.md#마이크-비교)) | |
+| [D-15](D-15-microphone.md) | 사용할 마이크 | 확정 | 기준은 맥북 프로 내장 마이크(주 사용). USB 마이크(썬더볼트 독)는 지원하되 평가는 동시 녹음으로 참고 지표만 ([설계](../design/evaluation.md#마이크-비교)) | |
 | [D-16](D-16-hotkeys-profiles.md) | 녹음 단축키와 프로필 | 확정 | VoiceInk 방식: 단축키 동작 4가지(기본 hybrid), 프로필마다 전용 단축키·대상 앱·STT·LLM 설정 ([설계](../design/hotkeys-profiles.md)) | |

@@ -67,6 +67,7 @@ erDiagram
 | `stt_provider`, `stt_model` | TEXT | 처리한 제공자와 모델 |
 | `llm_provider`, `llm_model` | TEXT | `raw`로 끝났거나 LLM을 건너뛰면 NULL |
 | `llm_skipped_reason` | TEXT | `short_utterance`, `fallback_timeout`, `fallback_unavailable`, `fallback_auth`, `fallback_invalid_output` 등 |
+| `input_device` | TEXT | 녹음에 쓴 입력 장치 이름. 마이크별 품질 비교용 |
 | `audio_ms` | INTEGER | 녹음 길이 |
 | `latency_ms` | INTEGER | 키를 뗀 뒤 입력까지 |
 | `stt_tail_ms`, `llm_ms` | INTEGER | 키를 뗀 뒤 마지막 조각 전사 시간, LLM 시간 |

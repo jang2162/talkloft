@@ -1,6 +1,6 @@
 # 결정 로그
 
-구현 착수 전에 정할 항목 16개 중 10개가 확정됐다. 남은 것 중 D-05~D-07, D-13은 평가 세트(D-14)로 구현 1단계에서 정한다. 결정은 이 표에 한 줄로 남기고, 근거는 ID별 문서에 적는다.
+구현 착수 전에 정할 항목 16개 중 12개가 확정됐다(D-03은 임시 확정). 남은 것 중 D-05~D-07, D-13은 평가 세트(D-14)로 구현 1단계에서 정한다. 결정은 이 표에 한 줄로 남기고, 근거는 ID별 문서에 적는다.
 
 상태: 미결 → 검토 중 → 확정. 확정된 결정을 바꿀 때는 새 ID로 결정을 추가하고 기존 문서에 "대체됨"을 적는다.
 
@@ -8,7 +8,7 @@
 | --- | --- | --- | --- | --- |
 | [D-01](D-01-mvp-platform.md) | MVP 대상 플랫폼 | 확정 | macOS(Apple Silicon)와 Windows(NVIDIA GPU)를 처음부터 함께 지원 | 텍스트 입력, 권한, GPU 가속을 두 OS에서 모두 검증해야 함 |
 | [D-02](D-02-doc-structure.md) | 설계 문서 관리 | 확정 | 설계 문서는 이 저장소 `docs/`에서 관리, Claude Docs 기획서는 원본으로 동결 | |
-| D-03 | 기준 하드웨어 사양 | 미결 | | 후보: Apple Silicon 16GB 이상, NVIDIA VRAM 8GB 이상. 최소 사양과 권장 사양을 나눌지 |
+| [D-03](D-03-hardware.md) | 기준 하드웨어 사양 | 임시 확정 | macOS Apple Silicon 메모리 16GB 이상, Windows NVIDIA VRAM 8GB 이상 + RAM 16GB 이상. D-05·D-06 뒤 재검토 | |
 | [D-04](D-04-handy-reuse.md) | Handy 부품 사용 방식 | 확정 | `transcribe-cpp`는 crates.io 버전 고정, 녹음·VAD·엔진 격리 모듈은 Handy에서 core로 복사 | |
 | D-05 | STT 모델 | 미결 | | whisper-large-v3-turbo와 Qwen3-ASR-1.7B를 평가 세트로 비교 (둘 다 transcribe-cpp 지원) |
 | D-06 | 로컬 LLM 모델 | 미결 | | 한국어에 강한 3~8B 인스트럭트 모델(Qwen, Gemma, EXAONE 계열) |
@@ -20,5 +20,5 @@
 | [D-12](D-12-cleanup-prompt.md) | LLM 정리 프롬프트와 답변 방지 규칙 | 확정 | `<TRANSCRIPT>` 태그 + 한국어 규칙 + 스타일 3종, 출력 검사(길이 비율, 영어 용어 보존) 실패 시 다음 제공자 ([설계](../design/cleanup-prompt.md)) | 문구와 기준값은 D-14로 조정 |
 | D-13 | 스트리밍 파라미터 | 미결 | | 쉼 기준 300~500ms, 강제 분할 10~15초, 일괄 처리 전환 조건 |
 | [D-14](D-14-evaluation.md) | 평가 세트 구성 | 확정 | 내 발화 50개(dev 40, holdout 10), 정답 두 가지(verbatim, expected), core를 쓰는 `talkloft-eval`로 채점 ([설계](../design/evaluation.md)) | |
-| D-15 | 사용할 마이크 | 미결 | | 헤드셋 또는 단일 지향성 마이크 |
+| [D-15](D-15-microphone.md) | 사용할 마이크 | 확정 | 맥북 프로 내장 마이크와 USB 마이크(썬더볼트 독) 둘 다 지원. 평가는 두 마이크 동시 녹음으로 마이크별 측정 ([설계](../design/evaluation.md#마이크-비교)) | |
 | [D-16](D-16-hotkeys-profiles.md) | 녹음 단축키와 프로필 | 확정 | VoiceInk 방식: 단축키 동작 4가지(기본 hybrid), 프로필마다 전용 단축키·대상 앱·STT·LLM 설정 ([설계](../design/hotkeys-profiles.md)) | |

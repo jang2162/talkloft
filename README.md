@@ -10,6 +10,7 @@
 - [2단계 확장 계획](docs/plan/phase2.md)
 - [결정 로그](docs/decisions/README.md)
 - 상세 설계
+    - [단축키와 프로필](docs/design/hotkeys-profiles.md)
     - [제공자 인터페이스](docs/design/providers.md)
     - [설정 파일 스키마](docs/design/config.md)
     - [로컬 저장소 스키마](docs/design/storage.md)

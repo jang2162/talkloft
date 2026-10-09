@@ -1,9 +1,9 @@
 # D-08 STT·LLM 제공자 인터페이스
 
-- 상태: 검토 중 (2026-10-09)
+- 상태: 확정 (2026-10-09)
 - 설계: [docs/design/providers.md](../design/providers.md)
 
-## 제안
+## 결정
 
 - STT와 LLM을 각각 `SttProvider`, `LlmProvider` async trait 하나로 둔다. 제공자는 요청 한 건과 결과 한 건만 다룬다.
 - VAD 조각 나누기, 앞 조각 문맥 넘기기, 프롬프트 조립, 출력 검사, 폴백은 core 오케스트레이터(`StreamingTranscriber`, `Cleaner`, `SttChain`, `LlmChain`)가 맡는다.
@@ -19,7 +19,8 @@
 | 여러 LLM 제공자를 묶는 커뮤니티 크레이트 사용 | 필요한 기능이 채팅 완성 하나뿐이고, 타임아웃·취소·오류 분류를 직접 제어해야 함 |
 | LLM 응답 스트리밍 | 붙여넣기와 출력 검사 모두 완성된 텍스트가 필요해 이득이 없음 |
 
-## 확인할 것
+## 세부 판단
 
-- `async-trait` 크레이트와 Rust 기본 async trait 중 무엇을 쓸지(`dyn` 호환이 필요해서 지금은 `async-trait`이 단순함).
-- `budget_ms` 기본값 4000ms가 성공 기준(키를 뗀 뒤 1~2초)과 맞는지. 폴백이 일어나면 기준을 넘는 것을 허용할지.
+- trait은 `async-trait` 크레이트로 정의한다. 체인이 `Vec<Arc<dyn LlmProvider>>`처럼 동적 디스패치를 써야 하는데, Rust 기본 async trait은 아직 `dyn`으로 쓰기 불편하다.
+- 시간 예산: 제공자별 `timeout_ms` 기본 2000ms, 발화 전체 `budget_ms` 기본 3500ms. 성공 기준(키를 뗀 뒤 1~2초)은 폴백 없는 정상 경로의 p90에 적용한다. 폴백이 일어난 발화는 예산 안에 끝나는 것만 보장하고, 폴백 비율을 따로 측정한다. 기본값은 평가 세트(D-14)로 다시 조정한다.
+- 프로필마다 STT·LLM 제공자를 다르게 지정할 수 있다([D-16](D-16-hotkeys-profiles.md)).

@@ -1,6 +1,6 @@
 # 결정 로그
 
-구현 착수 전에 정할 항목 15개 중 3개가 확정됐다. 결정은 이 표에 한 줄로 남기고, 근거는 ID별 문서에 적는다.
+구현 착수 전에 정할 항목 16개 중 7개가 확정됐다. 결정은 이 표에 한 줄로 남기고, 근거는 ID별 문서에 적는다.
 
 상태: 미결 → 검토 중 → 확정. 확정된 결정을 바꿀 때는 새 ID로 결정을 추가하고 기존 문서에 "대체됨"을 적는다.
 
@@ -13,11 +13,12 @@
 | D-05 | STT 모델 | 미결 | | whisper-large-v3-turbo와 Qwen3-ASR-1.7B를 평가 세트로 비교 (둘 다 transcribe-cpp 지원) |
 | D-06 | 로컬 LLM 모델 | 미결 | | 한국어에 강한 3~8B 인스트럭트 모델(Qwen, Gemma, EXAONE 계열) |
 | D-07 | API LLM 기본 제공자 | 미결 | | Anthropic, OpenAI, Gemini의 빠른 소형 등급을 평가 세트로 품질·지연 비교 |
-| [D-08](D-08-provider-interface.md) | STT·LLM 제공자 인터페이스 | 검토 중 | 제안: STT·LLM 각각 요청 한 건 단위 async trait, 조각·문맥·폴백은 core 오케스트레이터가 담당 ([설계](../design/providers.md)) | |
-| [D-09](D-09-config-schema.md) | 설정 파일 스키마 | 검토 중 | 제안: `config.yaml`(기기별), `profiles.yaml`, `dictionary.yaml`(동기화 대상) 세 파일, 사람이 고치는 YAML이 원본 ([설계](../design/config.md)) | |
-| [D-10](D-10-storage-schema.md) | 로컬 저장소 스키마 | 검토 중 | 제안: SQLite `utterance`·`correction`·`device`, ULID와 톰스톤으로 동기화 대비 ([설계](../design/storage.md)) | |
+| [D-08](D-08-provider-interface.md) | STT·LLM 제공자 인터페이스 | 확정 | STT·LLM 각각 요청 한 건 단위 async trait, 조각·문맥·폴백은 core 오케스트레이터가 담당. 타임아웃 2초, 발화 예산 3.5초 ([설계](../design/providers.md)) | |
+| [D-09](D-09-config-schema.md) | 설정 파일 스키마 | 확정 | `config.yaml`(기기별), `profiles.yaml`, `dictionary.yaml`(동기화 대상) 세 파일, 사람이 고치는 YAML이 원본 ([설계](../design/config.md)) | |
+| [D-10](D-10-storage-schema.md) | 로컬 저장소 스키마 | 확정 | SQLite `utterance`·`correction`·`device`, ULID와 톰스톤으로 동기화 대비. `fix_last` 단축키로 수정 수집 ([설계](../design/storage.md)) | |
 | D-11 | OS별 텍스트 입력과 포커스 앱 감지 | 미결 | | 클립보드 붙여넣기와 복원, macOS 접근성 권한, Windows 포커스 창 감지 |
 | D-12 | LLM 정리 프롬프트와 답변 방지 규칙 | 미결 | | 입력 태그 감싸기, 출력 길이 검사, 프로필별 지시문 |
 | D-13 | 스트리밍 파라미터 | 미결 | | 쉼 기준 300~500ms, 강제 분할 10~15초, 일괄 처리 전환 조건 |
 | D-14 | 평가 세트 구성 | 미결 | | 발화 30~50개, 지표는 CER, 영어 용어 정확도, 지연 |
 | D-15 | 사용할 마이크 | 미결 | | 헤드셋 또는 단일 지향성 마이크 |
+| [D-16](D-16-hotkeys-profiles.md) | 녹음 단축키와 프로필 | 확정 | VoiceInk 방식: 단축키 동작 4가지(기본 hybrid), 프로필마다 전용 단축키·대상 앱·STT·LLM 설정 ([설계](../design/hotkeys-profiles.md)) | |

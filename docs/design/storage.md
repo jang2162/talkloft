@@ -1,6 +1,6 @@
 # 로컬 저장소 스키마 (D-10)
 
-- 상태: 검토 중 (2026-10-09)
+- 상태: 확정 (2026-10-09)
 - 관련 결정: [D-10](../decisions/D-10-storage-schema.md), [D-09](config.md)
 
 기록과 수정 로그는 SQLite 파일 하나(`data/talkloft.db`)에 둔다. 설정·사전·프로필은 YAML(D-09)이 원본이고 DB에는 넣지 않는다. 2단계 동기화를 위해 처음부터 다음 네 가지를 지킨다.
@@ -87,7 +87,7 @@ erDiagram
 | `device_id` | TEXT | |
 | `created_at`, `updated_at`, `deleted_at` | INTEGER | |
 | `corrected_text` | TEXT | 사용자가 고친 최종 텍스트 |
-| `source` | TEXT | `history_edit`(기록 화면에서 수정), `redo`(다시 말하기로 덮어씀) |
+| `source` | TEXT | `history_edit`(기록 화면에서 수정), `fix_last`(단축키로 연 편집 창에서 수정) |
 | `use_as_example` | INTEGER | 1이면 few-shot 예시 후보 |
 
 - 쌍의 "원문"은 `utterance.raw_text`(STT 원문)와 `utterance.final_text`(LLM 결과) 둘 다 남아 있으므로 따로 복사하지 않는다. 사전 갱신은 `raw_text`와 `corrected_text`를, LLM few-shot은 `replaced_text`와 `corrected_text`를 비교한다.
@@ -98,7 +98,7 @@ erDiagram
 다른 앱에 붙여 넣은 뒤 사용자가 그 앱에서 고친 내용은 읽어 올 수 없다. MVP는 아래 두 경로로만 모은다.
 
 1. 기록 화면: 최근 발화 목록에서 결과를 고쳐 저장한다.
-2. "마지막 결과 고치기" 단축키: 방금 입력한 발화의 결과를 작은 창에서 바로 고친다.
+2. `fix_last` 단축키: 마지막 발화를 같은 편집 창으로 바로 연다. 기록 화면의 편집 기능을 그대로 쓰므로 MVP 1단계에 함께 넣는다.
 
 ## 운영
 

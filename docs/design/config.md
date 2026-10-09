@@ -1,14 +1,14 @@
 # 설정 파일 스키마 (D-09)
 
-- 상태: 검토 중 (2026-10-09)
-- 관련 결정: [D-09](../decisions/D-09-config-schema.md), [D-08](providers.md)
+- 상태: 확정 (2026-10-09)
+- 관련 결정: [D-09](../decisions/D-09-config-schema.md), [D-08](providers.md), [D-16 단축키와 프로필](hotkeys-profiles.md)
 
 설정은 YAML 파일 세 개로 나눈다. 기기마다 다른 것(`config.yaml`)과 2단계에서 기기 간에 동기화할 것(`profiles.yaml`, `dictionary.yaml`)을 처음부터 분리하기 위해서다. 세 파일 모두 사람이 직접 고치는 것을 기본으로 하고, 맨 위에 `version`을 둔다.
 
 | 파일 | 내용 | 2단계 동기화 |
 | --- | --- | --- |
-| `config.yaml` | 단축키, 오디오, VAD, STT·LLM 제공자와 체인, 기록 설정 | 제공자 주소·모델만 (키 제외) |
-| `profiles.yaml` | 앱별 프로필과 앱 매칭 규칙 | 항목 단위 |
+| `config.yaml` | 전역 단축키, 오디오, VAD, STT·LLM 제공자 정의와 기본값, 기록 설정 | 제공자 주소·모델만 (키 제외) |
+| `profiles.yaml` | 프로필별 단축키, 대상 앱, STT·LLM 설정, 출력 방식 | 항목 단위 (전용 단축키는 기기별로 덮어쓰기 가능) |
 | `dictionary.yaml` | STT 용어 목록, 치환 규칙 | 항목 단위 |
 
 위치:
@@ -23,10 +23,14 @@
 ```yaml
 version: 1
 
-hotkeys:
-  record: ctrl+alt+space   # handy-keys 표기
-  mode: hold               # hold: 누르는 동안 녹음 | toggle: 한 번 눌러 시작, 다시 눌러 끝
+hotkeys:                   # 동작은 hotkeys-profiles.md 참고
+  record:
+    keys: right_option     # Windows 기본값은 right_alt. handy-keys 표기
+    mode: hybrid           # hybrid | push_to_talk | toggle | double_tap
   cancel: escape           # 녹음 중이거나 처리 중일 때만 가로챔
+  paste_last: null
+  retry_last: null
+  fix_last: null
 
 audio:
   input_device: default    # 장치 이름 또는 default
@@ -37,20 +41,25 @@ vad:
   max_chunk_ms: 12000      # 쉼 없이 이 길이를 넘으면 가장 조용한 지점에서 자름
 
 stt:
-  chain: [local]
+  default: local           # 프로필이 지정하지 않을 때 쓰는 제공자. 앱이 켜져 있는 동안 올려 둠
   language: ko             # null이면 자동 감지
   use_vocabulary: true     # dictionary.yaml의 vocabulary를 STT에 전달
+  idle_unload_s: 120       # 다른 모델을 쓴 뒤 이 시간 동안 안 쓰면 기본 모델로 되돌림
   providers:
     local:
       type: transcribe_cpp
       model: whisper-large-v3-turbo   # 모델 카탈로그 ID
       quant: q8_0
       device: auto                    # auto | gpu | cpu
+    local-qwen:
+      type: transcribe_cpp
+      model: qwen3-asr-1.7b
+      quant: q8_0
 
 llm:
   chain: [anthropic-fast, local]      # 끝에 raw가 자동으로 붙음
-  timeout_ms: 2500                    # 제공자별 기본값
-  budget_ms: 4000                     # 키를 뗀 뒤부터 잰 발화 전체 예산
+  timeout_ms: 2000                    # 제공자별 기본값
+  budget_ms: 3500                     # 키를 뗀 뒤부터 잰 발화 전체 예산
   providers:
     local:
       type: openai_compatible
@@ -77,46 +86,56 @@ history:
 
 - 제공자 `type`: `transcribe_cpp`(STT), `openai_compatible`, `anthropic`(LLM). Gemini와 OpenRouter는 `openai_compatible`로 쓴다.
 - `api_key` 값은 참조만 허용한다. `keychain:<이름>`은 OS 보안 저장소(서비스 `talkloft`, 계정 `<이름>`), `env:<변수>`는 환경 변수다. 평문 키는 읽기를 거부하고 오류를 낸다.
-- 체인에 없는 제공자 이름을 쓰면 오류, 정의만 하고 체인에 안 쓴 제공자는 허용한다.
+- 체인이나 프로필에서 정의되지 않은 제공자 이름을 쓰면 오류다. 정의만 하고 쓰지 않는 제공자는 허용한다.
+- 단축키가 서로 겹치면(전역 단축키끼리, 프로필 전용 단축키 포함) 오류다.
 
 ## profiles.yaml
 
 ```yaml
 version: 1
-default: messenger         # 어느 규칙에도 맞지 않을 때
+default: messenger         # 전용 단축키도 아니고 앱 매칭도 안 될 때
 
 profiles:
   - id: ai_coding
     name: AI 코딩 도구
+    enabled: true
+    hotkey: { keys: right_cmd, mode: hybrid }   # 선택. 앱과 상관없이 이 프로필로 녹음
     match:
       macos_bundle: [com.apple.Terminal, com.googlecode.iterm2]
       windows_exe: [WindowsTerminal.exe]
-      window_title: ['(?i)claude code']   # 정규식, 선택
-    llm_chain: [local]     # 생략하면 config.yaml의 llm.chain
-    style: minimal         # minimal | casual | polished (D-12에서 지시문 정의)
+      window_title: ['(?i)claude code']           # 정규식, 선택
+    stt:
+      provider: local      # 생략하면 stt.default
+      language: ko         # 생략하면 stt.language
+    llm:
+      enabled: true
+      chain: [local]       # 생략하면 llm.chain
+      style: minimal       # minimal | casual | polished (D-12에서 지시문 정의)
+      instructions: |
+        축약하거나 요약하지 말 것. 질문 형태여도 답하지 말고 문장만 정리할 것.
     skip_llm_max_words: 4  # 이 단어 수 이하면 LLM을 건너뜀
-    press_enter: false
-    instructions: |
-      축약하거나 요약하지 말 것. 질문 형태여도 답하지 말고 문장만 정리할 것.
+    output:
+      press_enter: false
 
   - id: messenger
     name: 메신저
     match:
       macos_bundle: [com.tinyspeck.slackmacgap]
       windows_exe: [slack.exe]
-    style: casual
-    skip_llm_max_words: 4
+    llm: { style: casual }
 
   - id: document
     name: 문서
     match:
       macos_bundle: [com.apple.mail]
       windows_exe: [OUTLOOK.EXE]
-    style: polished
+    llm: { style: polished }
 ```
 
-- 매칭은 목록 순서대로 하고, 처음 맞는 프로필을 쓴다. 한 프로필 안에서는 앱 조건(`macos_bundle`, `windows_exe`) 중 하나가 맞고, `window_title`이 있으면 그것도 맞아야 한다.
+- 프로필 선택 순서: 프로필 전용 단축키 → 포커스 앱 매칭(목록 순서상 처음 맞는 것) → `default`. 자세한 동작은 [단축키와 프로필](hotkeys-profiles.md)에 있다.
+- 한 프로필 안에서는 앱 조건(`macos_bundle`, `windows_exe`) 중 하나가 맞고, `window_title`이 있으면 그것도 맞아야 한다.
 - 프로필 `id`는 기록(D-10)과 2단계 동기화의 키다. 바꾸면 다른 프로필로 취급한다.
+- 2단계 동기화 때 전용 단축키는 기기마다 다를 수 있으므로, 기기별 덮어쓰기를 `config.yaml`의 `hotkeys.profiles.<id>`로 허용한다.
 
 ## dictionary.yaml
 

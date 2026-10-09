@@ -117,7 +117,7 @@ LLM 정리는 전체 문장이 나온 뒤 한 번만 돌린다. 끝에서 앞부
 | Google Gemini | OpenAI 호환 엔드포인트 | 정리 품질 우선 |
 | 기타 | OpenRouter 등 OpenAI 호환 엔드포인트 | 여러 모델 비교 |
 
-구현은 Rust에서 "OpenAI 호환 HTTP 클라이언트 하나 + Anthropic 클라이언트 하나"로 대부분을 덮는다. 둘 다 reqwest로 직접 호출하면 되고, 여러 제공자를 묶는 커뮤니티 크레이트를 쓰는 방법도 있다.
+구현은 Rust에서 "OpenAI 호환 HTTP 클라이언트 하나 + Anthropic 클라이언트 하나"로 대부분을 덮는다. 인터페이스와 폴백은 [제공자 인터페이스](../design/providers.md), 전체 설정 형식은 [설정 파일 스키마](../design/config.md)에 있다. 아래는 LLM 부분만 줄인 예다.
 
 ```yaml
 llm:

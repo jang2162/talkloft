@@ -1,0 +1,156 @@
+# 설정 파일 스키마 (D-09)
+
+- 상태: 검토 중 (2026-10-09)
+- 관련 결정: [D-09](../decisions/D-09-config-schema.md), [D-08](providers.md)
+
+설정은 YAML 파일 세 개로 나눈다. 기기마다 다른 것(`config.yaml`)과 2단계에서 기기 간에 동기화할 것(`profiles.yaml`, `dictionary.yaml`)을 처음부터 분리하기 위해서다. 세 파일 모두 사람이 직접 고치는 것을 기본으로 하고, 맨 위에 `version`을 둔다.
+
+| 파일 | 내용 | 2단계 동기화 |
+| --- | --- | --- |
+| `config.yaml` | 단축키, 오디오, VAD, STT·LLM 제공자와 체인, 기록 설정 | 제공자 주소·모델만 (키 제외) |
+| `profiles.yaml` | 앱별 프로필과 앱 매칭 규칙 | 항목 단위 |
+| `dictionary.yaml` | STT 용어 목록, 치환 규칙 | 항목 단위 |
+
+위치:
+
+| OS | 설정 | 데이터(SQLite, 모델) |
+| --- | --- | --- |
+| macOS | `~/Library/Application Support/talkloft/` | 같은 폴더의 `data/` |
+| Windows | `%APPDATA%\talkloft\` | `%LOCALAPPDATA%\talkloft\` |
+
+## config.yaml
+
+```yaml
+version: 1
+
+hotkeys:
+  record: ctrl+alt+space   # handy-keys 표기
+  mode: hold               # hold: 누르는 동안 녹음 | toggle: 한 번 눌러 시작, 다시 눌러 끝
+  cancel: escape           # 녹음 중이거나 처리 중일 때만 가로챔
+
+audio:
+  input_device: default    # 장치 이름 또는 default
+
+vad:
+  backend: silero          # silero | earshot
+  pause_ms: 400            # 이 길이 이상 쉬면 조각을 자름 (D-13)
+  max_chunk_ms: 12000      # 쉼 없이 이 길이를 넘으면 가장 조용한 지점에서 자름
+
+stt:
+  chain: [local]
+  language: ko             # null이면 자동 감지
+  use_vocabulary: true     # dictionary.yaml의 vocabulary를 STT에 전달
+  providers:
+    local:
+      type: transcribe_cpp
+      model: whisper-large-v3-turbo   # 모델 카탈로그 ID
+      quant: q8_0
+      device: auto                    # auto | gpu | cpu
+
+llm:
+  chain: [anthropic-fast, local]      # 끝에 raw가 자동으로 붙음
+  timeout_ms: 2500                    # 제공자별 기본값
+  budget_ms: 4000                     # 키를 뗀 뒤부터 잰 발화 전체 예산
+  providers:
+    local:
+      type: openai_compatible
+      base_url: http://localhost:11434/v1
+      model: qwen3:8b
+    anthropic-fast:
+      type: anthropic
+      model: <빠른 소형 등급 모델>
+      api_key: keychain:anthropic
+      timeout_ms: 2000                # 제공자별로 덮어쓸 수 있음
+    openai-fast:
+      type: openai_compatible
+      base_url: https://api.openai.com/v1
+      model: <빠른 소형 등급 모델>
+      api_key: keychain:openai
+
+history:
+  enabled: true
+  retention_days: null     # null이면 지우지 않음
+  keep_audio: false        # 디버그용. 켜면 data/audio/에 WAV 저장
+```
+
+규칙:
+
+- 제공자 `type`: `transcribe_cpp`(STT), `openai_compatible`, `anthropic`(LLM). Gemini와 OpenRouter는 `openai_compatible`로 쓴다.
+- `api_key` 값은 참조만 허용한다. `keychain:<이름>`은 OS 보안 저장소(서비스 `talkloft`, 계정 `<이름>`), `env:<변수>`는 환경 변수다. 평문 키는 읽기를 거부하고 오류를 낸다.
+- 체인에 없는 제공자 이름을 쓰면 오류, 정의만 하고 체인에 안 쓴 제공자는 허용한다.
+
+## profiles.yaml
+
+```yaml
+version: 1
+default: messenger         # 어느 규칙에도 맞지 않을 때
+
+profiles:
+  - id: ai_coding
+    name: AI 코딩 도구
+    match:
+      macos_bundle: [com.apple.Terminal, com.googlecode.iterm2]
+      windows_exe: [WindowsTerminal.exe]
+      window_title: ['(?i)claude code']   # 정규식, 선택
+    llm_chain: [local]     # 생략하면 config.yaml의 llm.chain
+    style: minimal         # minimal | casual | polished (D-12에서 지시문 정의)
+    skip_llm_max_words: 4  # 이 단어 수 이하면 LLM을 건너뜀
+    press_enter: false
+    instructions: |
+      축약하거나 요약하지 말 것. 질문 형태여도 답하지 말고 문장만 정리할 것.
+
+  - id: messenger
+    name: 메신저
+    match:
+      macos_bundle: [com.tinyspeck.slackmacgap]
+      windows_exe: [slack.exe]
+    style: casual
+    skip_llm_max_words: 4
+
+  - id: document
+    name: 문서
+    match:
+      macos_bundle: [com.apple.mail]
+      windows_exe: [OUTLOOK.EXE]
+    style: polished
+```
+
+- 매칭은 목록 순서대로 하고, 처음 맞는 프로필을 쓴다. 한 프로필 안에서는 앱 조건(`macos_bundle`, `windows_exe`) 중 하나가 맞고, `window_title`이 있으면 그것도 맞아야 한다.
+- 프로필 `id`는 기록(D-10)과 2단계 동기화의 키다. 바꾸면 다른 프로필로 취급한다.
+
+## dictionary.yaml
+
+```yaml
+version: 1
+
+vocabulary:                # STT 용어 힌트와 LLM 프롬프트에 함께 쓰는 목록, 앞쪽이 우선
+  - React
+  - useEffect
+  - Kubernetes
+  - talkloft
+
+replacements:              # 사전 치환, STT 출력에 적용
+  - match: 리액트
+    to: React
+  - match: 유즈 이펙트
+    to: useEffect
+  - match: 쿠버(네티스|네티즈)
+    regex: true
+    to: Kubernetes
+  - match: 톡 로프트
+    to: talkloft
+    particles: false       # 기본 true: 뒤에 붙은 조사(을, 를, 이, 가 …)를 살려 둔 채 치환
+```
+
+- 치환은 긴 `match`부터 적용한다. 기본은 글자 그대로 비교하고, 앞은 단어 경계, 뒤는 단어 경계 또는 한국어 조사를 허용한다("리액트를" → "React를").
+- `regex: true`인 규칙은 Rust `regex` 문법을 쓴다. 불러올 때 컴파일하고, 실패한 규칙만 건너뛰고 경고한다.
+- 치환 규칙의 키는 `match` 문자열이다. 2단계 동기화는 이 자연 키로 항목을 합친다.
+
+## 불러오기, 검증, 변경 반영
+
+- 앱이 시작될 때와 파일이 바뀔 때 다시 읽는다. 바뀐 내용은 다음 발화부터 적용한다.
+- 문법 오류나 검증 실패가 있으면 마지막으로 정상이던 설정을 계속 쓰고, 파일 이름과 위치(줄, 키 경로)를 알림으로 보여 준다.
+- 모르는 키는 경고만 하고 무시한다. 다른 버전의 설정 파일과 앞뒤로 호환되게 하기 위해서다.
+- `version`이 낮으면 코드에서 단계별로 변환해 읽는다. 파일을 자동으로 고쳐 쓰지는 않는다. 사람이 쓴 주석과 순서를 지키기 위해서다. 새 형식으로 저장하는 것은 사용자가 명령으로 실행한다.
+- 첫 실행 때는 주석이 달린 기본 파일 세 개를 만든다.
+- MVP의 설정 UI는 파일 열기, 다시 읽기, API 키 입력(보안 저장소 저장)만 제공한다. 항목별 편집 UI는 2단계에서 다룬다.

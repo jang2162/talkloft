@@ -13,9 +13,9 @@
 | D-05 | STT 모델 | 미결 | | whisper-large-v3-turbo와 Qwen3-ASR-1.7B를 평가 세트로 비교 (둘 다 transcribe-cpp 지원) |
 | D-06 | 로컬 LLM 모델 | 미결 | | 한국어에 강한 3~8B 인스트럭트 모델(Qwen, Gemma, EXAONE 계열) |
 | D-07 | API LLM 기본 제공자 | 미결 | | Anthropic, OpenAI, Gemini의 빠른 소형 등급을 평가 세트로 품질·지연 비교 |
-| D-08 | STT·LLM 제공자 인터페이스 | 미결 | | trait 형태, 타임아웃과 폴백 순서, 스트리밍 조각 입력 방식 |
-| D-09 | 설정 파일 스키마 | 미결 | | 사전, 프로필, 제공자 YAML 형식과 버전 필드 |
-| D-10 | 로컬 저장소 스키마 | 미결 | | SQLite 기록·수정 로그, 동기화를 위한 항목 ID와 수정 시각 |
+| [D-08](D-08-provider-interface.md) | STT·LLM 제공자 인터페이스 | 검토 중 | 제안: STT·LLM 각각 요청 한 건 단위 async trait, 조각·문맥·폴백은 core 오케스트레이터가 담당 ([설계](../design/providers.md)) | |
+| [D-09](D-09-config-schema.md) | 설정 파일 스키마 | 검토 중 | 제안: `config.yaml`(기기별), `profiles.yaml`, `dictionary.yaml`(동기화 대상) 세 파일, 사람이 고치는 YAML이 원본 ([설계](../design/config.md)) | |
+| [D-10](D-10-storage-schema.md) | 로컬 저장소 스키마 | 검토 중 | 제안: SQLite `utterance`·`correction`·`device`, ULID와 톰스톤으로 동기화 대비 ([설계](../design/storage.md)) | |
 | D-11 | OS별 텍스트 입력과 포커스 앱 감지 | 미결 | | 클립보드 붙여넣기와 복원, macOS 접근성 권한, Windows 포커스 창 감지 |
 | D-12 | LLM 정리 프롬프트와 답변 방지 규칙 | 미결 | | 입력 태그 감싸기, 출력 길이 검사, 프로필별 지시문 |
 | D-13 | 스트리밍 파라미터 | 미결 | | 쉼 기준 300~500ms, 강제 분할 10~15초, 일괄 처리 전환 조건 |

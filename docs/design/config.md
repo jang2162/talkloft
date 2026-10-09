@@ -123,8 +123,9 @@ profiles:
   - id: messenger
     name: 메신저
     match:
-      macos_bundle: [com.tinyspeck.slackmacgap]
-      windows_exe: [slack.exe]
+      # 번들 ID와 실행 파일 이름은 설치된 앱에서 확인해 맞춘다
+      macos_bundle: [com.tinyspeck.slackmacgap, com.kakao.KakaoTalkMac, com.hnc.Discord]
+      windows_exe: [slack.exe, KakaoTalk.exe, Discord.exe]
     llm: { style: casual }
 
   - id: document

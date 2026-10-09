@@ -1,0 +1,6 @@
+# 평가 실행 결과와 STT 캐시 (eval/reports/ 만 커밋)
+eval/results/
+eval/cache/
+# 평가 오디오는 저장소에 넣지 않는다 (TALKLOFT_EVAL_AUDIO 경로 사용)
+eval/audio/
+*.wav

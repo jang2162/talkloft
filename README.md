@@ -14,3 +14,5 @@
     - [제공자 인터페이스](docs/design/providers.md)
     - [설정 파일 스키마](docs/design/config.md)
     - [로컬 저장소 스키마](docs/design/storage.md)
+    - [텍스트 입력과 포커스 앱 감지](docs/design/text-insertion.md)
+    - [LLM 정리 프롬프트와 출력 검사](docs/design/cleanup-prompt.md)

@@ -63,7 +63,7 @@ erDiagram
 | `raw_text` | TEXT | 조각별 STT 결과를 이어 붙인 원문 |
 | `replaced_text` | TEXT | 사전 치환 후 텍스트 |
 | `final_text` | TEXT | 실제로 입력한 텍스트. 취소·실패면 NULL |
-| `status` | TEXT | `inserted`, `cancelled`, `failed` |
+| `status` | TEXT | `inserted`, `insert_unconfirmed`(붙여넣기 영수증 없음), `clipboard_only`(포커스 변경 등으로 클립보드에만 남김), `cancelled`, `failed` |
 | `stt_provider`, `stt_model` | TEXT | 처리한 제공자와 모델 |
 | `llm_provider`, `llm_model` | TEXT | `raw`로 끝났거나 LLM을 건너뛰면 NULL |
 | `llm_skipped_reason` | TEXT | `short_utterance`, `fallback_timeout`, `fallback_unavailable`, `fallback_auth`, `fallback_invalid_output` 등 |

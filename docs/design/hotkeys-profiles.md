@@ -44,7 +44,7 @@ VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 �
 | `stt` | STT 제공자 ID, 언어 | `config.yaml`의 기본값 |
 | `llm` | LLM 체인(제공자 ID 순서), 사용 여부, 스타일, 추가 지시문 | `config.yaml`의 기본값 |
 | `skip_llm_max_words` | 이 단어 수 이하면 LLM을 건너뜀 | 기본값 4 |
-| `output` | `paste`, 붙여넣은 뒤 Enter 누르기 여부 | `paste`, Enter 안 누름 |
+| `output` | 붙여넣은 뒤 Enter 누르기, 포커스가 바뀌었을 때 동작, 붙여넣기 키, 클립보드 복원 방식([텍스트 입력](text-insertion.md)) | Enter 안 누름, 포커스가 바뀌면 클립보드에만 남김 |
 | `enabled` | 끄면 자동 선택과 전용 단축키 모두 비활성 | 켜짐 |
 
 ### 어떤 프로필을 쓰나

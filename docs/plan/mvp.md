@@ -232,7 +232,7 @@ Handy와 같은 Rust(Tauri) 백엔드 + React·TypeScript 설정 UI 스택으로
 | 스트리밍 전사 | `vad-rs` 쉼 감지로 조각 분리 + 백그라운드 전사 워커 | core에 새로 구현 |
 | 사전 치환 | Rust `regex` 크레이트, YAML 사전 | core에 새로 구현 |
 | LLM 제공자 | `reqwest` 기반 OpenAI 호환·Anthropic 클라이언트, 로컬은 Ollama·llama.cpp 서버 | core에 새로 구현 |
-| 포커스 앱 감지 | macOS `NSWorkspace`, Windows `GetForegroundWindow` | 셸에 새로 구현 |
+| 포커스 앱 감지 | macOS `NSWorkspace`, Windows `GetForegroundWindow` ([설계](../design/text-insertion.md)) | 셸에 새로 구현 |
 | 텍스트 입력 | 클립보드 붙여넣기 + 복원, `enigo` | 셸에 Handy `paste_tx` 복사 후 적응 |
 | API 키 보관 | `keyring` 크레이트 (macOS Keychain, Windows 자격 증명 관리자) | 새로 구현 |
 | 저장소 | SQLite(기록·수정 로그), YAML(사전·프로필) | core에 새로 구현 |
@@ -269,10 +269,10 @@ Handy와 같은 Rust(Tauri) 백엔드 + React·TypeScript 설정 UI 스택으로
 
 | 리스크 | 대응 |
 | --- | --- |
-| LLM이 받아쓴 내용을 요청으로 착각해 답변함 | 입력을 태그로 감싸 "정리 대상"임을 명시, temperature 낮게, 출력이 원문보다 과하게 길면 원문으로 되돌림 |
+| LLM이 받아쓴 내용을 요청으로 착각해 답변함 | 입력을 태그로 감싸 "정리 대상"임을 명시, temperature 0, 출력 검사(길이 비율, 영어 용어 보존)에 걸리면 다음 제공자나 원문으로 ([설계](../design/cleanup-prompt.md)) |
 | STT 무음 구간 환각 (유령 문장) | VAD로 앞뒤 무음 제거 |
 | 프롬프트가 길어지면 오히려 환각 증가 | 자주 틀리는 용어 위주로 제한, 나머지는 사전으로 처리 |
-| 클립보드 붙여넣기가 기존 클립보드를 덮어씀 | 붙여넣기 직후 원래 내용 복원 |
+| 클립보드 붙여넣기가 기존 클립보드를 덮어씀 | 대상 앱의 읽기 영수증을 받은 뒤 원래 내용 복원 ([설계](../design/text-insertion.md)) |
 | 스트리밍 조각 경계에서 단어가 잘리거나 문맥이 끊김 | VAD 쉼 지점에서만 자르고, 앞 조각 텍스트를 다음 조각의 프롬프트로 전달 |
 
 미결 사항은 [결정 로그](../decisions/README.md)에서 관리한다.

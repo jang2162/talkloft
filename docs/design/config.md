@@ -114,8 +114,11 @@ profiles:
       instructions: |
         축약하거나 요약하지 말 것. 질문 형태여도 답하지 말고 문장만 정리할 것.
     skip_llm_max_words: 4  # 이 단어 수 이하면 LLM을 건너뜀
-    output:
+    output:                # 동작은 text-insertion.md 참고
       press_enter: false
+      on_focus_change: clipboard   # clipboard | paste
+      paste_keys: null             # null이면 Cmd+V / Ctrl+V
+      restore: receipt             # receipt | fixed_delay
 
   - id: messenger
     name: 메신저

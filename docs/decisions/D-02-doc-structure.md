@@ -9,7 +9,7 @@
 | 경로 | 내용 |
 | --- | --- |
 | [`docs/plan/mvp.md`](../plan/mvp.md) | MVP 설계 |
-| [`docs/plan/phase2.md`](../plan/phase2.md) | 2단계 확장 계획과 향후 계획 |
+| [`docs/plan/phase2.md`](../plan/phase2.md) | 2단계 확장 계획 |
 | [`docs/decisions/`](README.md) | 결정 로그와 결정별 근거 |
 
 ## 근거

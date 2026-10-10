@@ -67,6 +67,9 @@ logging:                   # 로그 (D-24)
   max_total_mb: 50
   content_debug_until: null  # 내용 디버그 모드. 설정 창에서 켜면 끝나는 시각이 들어감
 
+updates:                   # 업데이트 확인 (D-25, 공개 배포 버전)
+  auto_check: false        # 첫 실행 안내에서 사용자가 정함
+
 models:                    # 모델 받기 (D-22)
   mirrors: []              # 선택. Hugging Face 실패 시 시도할 주소. sha256 검증은 같음
 

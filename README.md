@@ -15,6 +15,7 @@
     - [모델 관리](docs/design/models.md)
     - [첫 실행 안내](docs/design/onboarding.md)
     - [로그와 진단 정보](docs/design/logging.md)
+    - [배포: 서명, 설치 파일, 업데이트](docs/design/distribution.md)
     - [단축키와 프로필](docs/design/hotkeys-profiles.md)
     - [제공자 인터페이스](docs/design/providers.md)
     - [설정 파일 스키마](docs/design/config.md)

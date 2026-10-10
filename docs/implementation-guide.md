@@ -1,7 +1,7 @@
 # 구현 안내
 
 - 대상: talkloft를 구현하는 사람(또는 에이전트)
-- 기준일: 2026-10-10. 설계는 결정 24개 중 20개 확정, 남은 4개(D-05~D-07, D-13)는 구현 1단계에서 평가로 정한다.
+- 기준일: 2026-10-10. 설계는 결정 25개 중 21개 확정, 남은 4개(D-05~D-07, D-13)는 구현 1단계에서 평가로 정한다.
 
 이 문서는 구현을 시작하기 전에 읽을 순서, 어기면 안 되는 규칙, 1단계 작업과 완료 조건, 구현 중 확인할 것을 한곳에 모은 것이다. 세부 내용은 각 설계 문서가 원본이고, 이 문서는 길잡이다. 둘이 다르면 설계 문서를 따르고 이 문서를 고친다.
 
@@ -47,7 +47,7 @@
 
 | # | 작업 | 완료 조건 | 설계 |
 | --- | --- | --- | --- |
-| 1 | 워크스페이스 뼈대 | 크레이트 10개와 실행 파일 2개가 빈 채로 빌드됨. `rust-toolchain.toml`, `THIRD_PARTY_NOTICES.md`. CI(macOS·Windows: fmt·clippy·test, Linux: OS 비의존 크레이트)가 통과 | [workspace](design/workspace.md) |
+| 1 | 워크스페이스 뼈대 | 크레이트 10개와 실행 파일 2개가 빈 채로 빌드됨. `rust-toolchain.toml`, `THIRD_PARTY_NOTICES.md`. CI(macOS·Windows: fmt·clippy·test, Linux: OS 비의존 크레이트)가 통과. macOS 개발 빌드를 고정 자체 서명 인증서로 서명하는 스크립트(`TALKLOFT_SIGNING_IDENTITY`) | [workspace](design/workspace.md), [distribution](design/distribution.md#지금-권한이-풀리지-않게-하기) |
 | 2 | `config` | 세 설정 파일 타입, 검증(오류에 파일·줄·키 경로), `version`, 평문 키 거부, 단축키 충돌 검사, 기본 파일 생성, JSON Schema 출력. 설계 문서의 예시 YAML이 그대로 읽힘 | [config](design/config.md) |
 | 3 | `store` | 마이그레이션으로 `device`·`utterance`·`correction`·`prompt_version`·`prompt_proposal` 생성. 후속 단계 열도 NULL 허용으로 미리 둠. WAL, ULID, 톰스톤. 왕복 시험 | [storage](design/storage.md), [playground](design/playground.md#저장소-변경-d-10-확장) |
 | 4 | `core` 골격 | trait(`SttProvider`, `LlmProvider`, `AudioSource`), `SttChain`·`LlmChain`(제공자별 타임아웃 + 발화 예산 + `raw`), 사전 치환(조사 허용, 긴 것 먼저, 정규식), `Sensitive<String>`, 녹음 세션과 조각 전사, 트레이스 기록, 말투 등급 분류. 가짜 제공자로 폴백·타임아웃·취소 시험 | [providers](design/providers.md), [config](design/config.md#dictionaryyaml) |
@@ -81,6 +81,7 @@
 | Windows GPU: Vulkan 기본, CUDA 비교 | 같은 평가 세트로 꼬리 지연 비교 | [D-04](decisions/D-04-handy-reuse.md) |
 | 카카오톡·Discord 번들 ID | `osascript -e 'id of app "KakaoTalk"'` 등 | [config](design/config.md#profilesyaml) |
 | `vad-rs` Handy 포크 커밋 고정 | 가져올 때 커밋 해시를 `Cargo.toml`과 `UPSTREAM.md`에 기록 | [D-04](decisions/D-04-handy-reuse.md) |
+| 자체 서명 인증서로 다시 빌드해도 접근성 권한이 유지되는지 | 서명 후 두 번 빌드해 권한 화면 확인. 안 되면 무료 Apple Development 인증서 | [D-25](decisions/D-25-distribution.md) |
 | 접근성 권한을 켠 뒤 단축키가 재시작 없이 등록되는지 | 첫 실행 안내에서 확인, 안 되면 재시작 버튼 | [onboarding](design/onboarding.md#권한-macos) |
 | 로컬 소형 LLM에서 템플릿 길이 영향 | 평가 세트로 축약 템플릿과 비교 | [cleanup-prompt](design/cleanup-prompt.md#평가로-조정할-것) |
 
@@ -123,6 +124,7 @@ macOS 기준으로 먼저 하고, Windows는 같은 목록을 반복한다.
 | 로그 | [logging](design/logging.md) |
 | 평가 | [evaluation](design/evaluation.md), [eval/](../eval/README.md) |
 | 크레이트 구조 | [workspace](design/workspace.md) |
+| 서명·설치 파일·업데이트 | [distribution](design/distribution.md) |
 | 2단계(모바일·동기화) | [phase2](plan/phase2.md) |
 
-배포(코드 서명, 공증, 자동 업데이트)는 아직 설계하지 않았다. 첫 외부 배포 전에 결정으로 추가한다.
+공개 배포 전 할 일(Apple Developer 가입, 서명 키, 업데이트 확인 단계 등)은 [배포 설계](design/distribution.md#공개-배포-전-할-일)의 목록을 따른다.

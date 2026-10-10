@@ -132,7 +132,7 @@ CLI 설치: 앱 설정 창의 "CLI 설치"가 macOS에서는 앱 번들 안의 `
 - GPU 백엔드 기능은 `talkloft-engine`의 대상별 의존성으로 켠다: macOS `metal`, Windows x86_64 `vulkan`(+ 선택 기능 `cuda`).
 - 비동기 런타임은 tokio 하나. core의 공개 API는 async이고, 블로킹 작업(엔진 호출, SQLite 쓰기)은 `spawn_blocking`으로 감싼다.
 - 오류: 라이브러리 크레이트는 `thiserror`로 오류 타입을 정의하고, 실행 파일만 `anyhow`를 쓴다.
-- 로그: `tracing`. 받아쓴 내용(원문, 결과, 선택 텍스트)은 기본 로그 수준에서 남기지 않는다.
+- 로그: `tracing`. 받아쓴 내용은 `Sensitive<String>`으로 다뤄 로그에 나가지 않게 한다. 규칙은 [로그와 진단 정보](logging.md)(D-24).
 
 ## 테스트와 CI
 

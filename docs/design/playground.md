@@ -42,7 +42,7 @@ flowchart LR
 ```
 
 - 기능 구현은 core 크레이트의 `playground` 서비스 하나다. CLI와 MCP 서버는 같은 서비스를 다른 방식으로 노출하는 얇은 껍데기다.
-- CLI와 MCP 서버는 앱과 같은 `talkloft` 실행 파일의 하위 명령이다. 평가 도구도 `talkloft eval`로 합쳐, 평가 CLI(`talkloft-eval`, D-14)를 따로 두지 않는다.
+- CLI와 MCP 서버는 `talkloft` CLI 실행 파일의 하위 명령이다. 데스크톱 앱(`talkloft-app`)과는 실행 파일을 나눈다(Windows GUI 앱은 콘솔 출력이 없어서, [D-21](workspace.md#실행-파일)). 평가 도구도 `talkloft eval`로 합친다.
 - 앱이 꺼져 있어도 동작한다. DB는 WAL 모드라 앱이 쓰는 중에도 읽을 수 있고, 설정은 파일이라 앱이 켜지면 변경을 감지해 다음 발화부터 적용한다(D-09).
 - 다시 돌리기는 앱과 같은 제공자 설정과 API 키(OS 보안 저장소)를 쓴다.
 

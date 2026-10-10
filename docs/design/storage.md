@@ -70,7 +70,7 @@ erDiagram
 | `llm_skipped_reason` | TEXT | `short_utterance`, `fallback_timeout`, `fallback_unavailable`, `fallback_auth`, `fallback_invalid_output` 등 |
 | `input_device` | TEXT | 녹음에 쓴 입력 장치 이름. 마이크별 품질 비교용 |
 | `mode` | TEXT | `dictate`, `dictate_with_context`, `command` (D-20) |
-| `selected_text`, `selected_text_len`, `selected_text_hash`, `selection_source` | TEXT, INTEGER | 선택 텍스트 맥락 (D-20) |
+| `selected_text`, `selected_text_len`, `selected_text_hash`, `selection_source`, `selection_editable` | TEXT, INTEGER | 선택 텍스트 맥락과, 선택이 있던 곳이 편집 가능했는지 (D-20) |
 | `output_mode` | TEXT | `auto`, `preview` (D-19) |
 | `preview_ms` | INTEGER | 미리보기를 연 뒤 입력·취소까지 걸린 시간 (D-19, D-18) |
 | `preview_edit_count` | INTEGER | 미리보기에서 바꾼 조각 수 (D-19) |

@@ -1,6 +1,6 @@
 # 결정 로그
 
-구현 착수 전에 정할 항목 16개 중 12개가 확정됐다(D-03은 임시 확정). 남은 것 중 D-05~D-07, D-13은 평가 세트(D-14)로 구현 1단계에서 정한다. 결정은 이 표에 한 줄로 남기고, 근거는 ID별 문서에 적는다.
+구현 착수 전에 정할 항목 17개 중 13개가 확정됐다(D-03은 임시 확정). 남은 것 중 D-05~D-07, D-13은 평가 세트(D-14)로 구현 1단계에서 정한다. 결정은 이 표에 한 줄로 남기고, 근거는 ID별 문서에 적는다.
 
 상태: 미결 → 검토 중 → 확정. 확정된 결정을 바꿀 때는 새 ID로 결정을 추가하고 기존 문서에 "대체됨"을 적는다.
 
@@ -19,6 +19,7 @@
 | [D-11](D-11-text-insertion.md) | OS별 텍스트 입력과 포커스 앱 감지 | 확정 | 녹음 시작 때 포커스 앱 기록, 같은 앱일 때만 클립보드 붙여넣기, 읽기 영수증 뒤 클립보드 복원 ([설계](../design/text-insertion.md)) | |
 | [D-12](D-12-cleanup-prompt.md) | LLM 정리 프롬프트와 답변 방지 규칙 | 확정 | `<TRANSCRIPT>` 태그 + 한국어 규칙 + 스타일 3종, 출력 검사(길이 비율, 영어 용어 보존) 실패 시 다음 제공자 ([설계](../design/cleanup-prompt.md)) | 문구와 기준값은 D-14로 조정 |
 | D-13 | 스트리밍 파라미터 | 미결 | | 쉼 기준 300~500ms, 강제 분할 10~15초, 일괄 처리 전환 조건 |
-| [D-14](D-14-evaluation.md) | 평가 세트 구성 | 확정 | 내 발화 50개(dev 40, holdout 10), 정답 두 가지(verbatim, expected), core를 쓰는 `talkloft-eval`로 채점 ([설계](../design/evaluation.md)) | |
+| [D-14](D-14-evaluation.md) | 평가 세트 구성 | 확정 | 내 발화 50개(dev 40, holdout 10), 정답 두 가지(verbatim, expected), core를 쓰는 `talkloft eval`로 채점 ([설계](../design/evaluation.md)) | |
 | [D-15](D-15-microphone.md) | 사용할 마이크 | 확정 | 기준은 맥북 프로 내장 마이크(주 사용). USB 마이크(썬더볼트 독)는 지원하되 평가는 동시 녹음으로 참고 지표만 ([설계](../design/evaluation.md#마이크-비교)) | |
 | [D-16](D-16-hotkeys-profiles.md) | 녹음 단축키와 프로필 | 확정 | VoiceInk 방식: 단축키 동작 4가지(기본 hybrid), 프로필마다 전용 단축키·대상 앱·STT·LLM 설정 ([설계](../design/hotkeys-profiles.md)) | |
+| [D-17](D-17-playground.md) | 플레이그라운드 (후속 기능) | 확정 | 발화별 트레이스 기록, `talkloft` CLI·MCP 서버·에이전트 스킬로 확인·다시 돌리기·프롬프트 사용자 층 수정(제안→확인→적용, 버전·롤백) ([설계](../design/playground.md)) | |

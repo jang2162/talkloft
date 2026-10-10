@@ -1,0 +1,239 @@
+# 플레이그라운드: 에이전트로 보정 과정 확인·조절 (D-17)
+
+- 상태: 확정 (2026-10-10). 후속 기능이지만, 필요한 기록(트레이스)은 MVP 1단계부터 남긴다.
+- 관련 결정: [D-17](../decisions/D-17-playground.md), [D-10 저장소](storage.md), [D-12 정리 프롬프트](cleanup-prompt.md), [D-09 설정 파일](config.md), [D-14 평가](evaluation.md)
+
+LLM 정리 단계를 거치며 말투가 바뀌는 문제(예: "~거든요"가 "~입니다"로, 반말이 존댓말로)를 사용자가 자기 에이전트(Claude Code 등)와 함께 진단하고 고칠 수 있게 한다. 앱은 발화마다 "어떤 모델이 소리를 어떤 텍스트로 바꿨고, 어떤 프롬프트와 모델로 어떻게 보정됐는지"를 트레이스로 남기고, 이것을 CLI·MCP 서버·에이전트 스킬 세 가지 방법으로 연다. 에이전트는 트레이스를 읽고, 바꾼 프롬프트로 다시 돌려 보고, 사용자가 확인하면 프롬프트 지침을 고친다.
+
+## 하는 일
+
+| 단계 | 사용자가 에이전트에게 하는 말 (예) | 쓰는 기능 |
+| --- | --- | --- |
+| 찾기 | "최근에 말투가 바뀐 받아쓰기 보여 줘" | 트레이스 목록 (말투 변화 필터) |
+| 확인 | "이거 어떤 모델이 어떻게 바꾼 거야?" | 트레이스 상세: STT 모델·원문, 사전 치환, LLM 모델·전체 프롬프트·원본 응답, 출력 검사, 최종 결과 |
+| 실험 | "어미는 건드리지 말라고 하면 어떻게 나와?" | 다시 돌리기: 프롬프트·모델·스타일을 바꿔 같은 트레이스를 재처리 (부작용 없음) |
+| 비교 | "최근 20개로 지금 설정이랑 비교해 줘" | 여러 트레이스·여러 변형을 한 번에 돌려 표로 비교 |
+| 적용 | "좋아, 그걸로 바꿔" | 프롬프트 지침 수정 → 회귀 확인 → 사용자 확인 → 적용 (버전 기록) |
+| 되돌리기 | "어제 바꾼 거 되돌려" | 프롬프트 버전 이력과 롤백 |
+
+## 전체 구조
+
+```mermaid
+flowchart LR
+    subgraph agent[사용자의 에이전트]
+        a["Claude Code · Cursor · 기타<br/>+ talkloft 스킬"]
+    end
+    subgraph tl[talkloft]
+        cli["talkloft CLI<br/>(JSON 출력)"]
+        mcp["talkloft mcp<br/>(stdio MCP 서버)"]
+        pg["playground 서비스<br/>(core 크레이트)"]
+        db[("SQLite<br/>트레이스·프롬프트 버전")]
+        cfg["설정 폴더<br/>prompts/ · profiles.yaml · dictionary.yaml"]
+        app["데스크톱 앱<br/>(파일 변경 감지 → 다음 발화부터 적용)"]
+    end
+    a -- 명령 실행 --> cli
+    a -- MCP 도구 호출 --> mcp
+    cli --> pg
+    mcp --> pg
+    pg --> db
+    pg --> cfg
+    cfg --> app
+    app --> db
+```
+
+- 기능 구현은 core 크레이트의 `playground` 서비스 하나다. CLI와 MCP 서버는 같은 서비스를 다른 방식으로 노출하는 얇은 껍데기다.
+- CLI와 MCP 서버는 앱과 같은 `talkloft` 실행 파일의 하위 명령이다. 평가 도구도 `talkloft eval`로 합쳐, 평가 CLI(`talkloft-eval`, D-14)를 따로 두지 않는다.
+- 앱이 꺼져 있어도 동작한다. DB는 WAL 모드라 앱이 쓰는 중에도 읽을 수 있고, 설정은 파일이라 앱이 켜지면 변경을 감지해 다음 발화부터 적용한다(D-09).
+- 다시 돌리기는 앱과 같은 제공자 설정과 API 키(OS 보안 저장소)를 쓴다.
+
+## 트레이스: 무엇을 남기나
+
+받아쓰기 한 번의 전 과정을 재현할 수 있을 만큼 남긴다. MVP 1단계부터 기록한다(D-10 확장, 아래 "저장소 변경").
+
+| 단계 | 남기는 것 |
+| --- | --- |
+| 입력 | 앱 ID, 프로필, 입력 장치, 녹음 길이, (선택) 최근 오디오 |
+| STT | 제공자·모델·양자화·장치, 언어, 넘긴 용어 목록, 조각별 문맥 프롬프트와 결과·시간, 이어 붙인 원문 |
+| 사전 치환 | 적용된 규칙 목록(어떤 `match`가 무엇으로 바뀌었는지), 치환 후 텍스트 |
+| LLM | 시도한 제공자 순서와 각 결과(성공·타임아웃·출력 검사 실패), 모델, 요청 매개변수, 프롬프트 버전, few-shot 예시 ID, 원본 응답, 출력 검사 결과 |
+| 결과 | 최종 텍스트, 입력 상태, 단계별 지연, 토큰 수, 말투 변화 표시, 이후 사용자 수정 |
+
+### 말투 변화 감지
+
+말투가 바뀐 발화를 찾을 수 있도록, 기록할 때 사전 치환 후 텍스트(LLM 입력)와 최종 텍스트의 문장 끝을 비교한다.
+
+- 문장마다 종결 어미로 말투 등급을 분류한다: 합쇼체(-습니다, -습니까), 해요체(-요), 해체(반말, -어/-아/-지/-거든 등), 판단 불가.
+- 입력과 결과의 등급 분포가 다르면 `tone_shift`에 변화(예: `haeyo→hapsyo`)를 남긴다. 종결 어미 자체가 바뀐 문장 수(`ending_changes`)도 함께 남긴다("~거든요" → "~요"처럼 등급은 같아도 말맛이 바뀐 경우).
+- 규칙 기반 근사치다. 에이전트가 후보를 좁히는 데 쓰고, 판단은 트레이스 원문을 보고 한다.
+- 이 지표는 평가 세트(D-14)에도 추가한다: "말투 등급 유지율"과 "종결 어미 유지율".
+
+### 최근 오디오 보관 (선택)
+
+STT 단계까지 다시 돌려 보려면 오디오가 필요하다. D-10은 오디오를 저장하지 않는 것이 원칙이므로, 다음 조건으로만 예외를 둔다.
+
+- `history.keep_recent_audio`를 켰을 때만, 최근 N개(기본 20)를 최대 M시간(기본 24) 동안 로컬 데이터 폴더에 보관한다. 기본값은 꺼짐.
+- 오래된 것부터 지우고, `talkloft traces purge-audio`로 즉시 모두 지울 수 있다.
+- 오디오가 없는 트레이스도 LLM 단계 다시 돌리기는 된다(사전 치환 후 텍스트에서 시작).
+
+## 프롬프트 구조: 사용자별 층
+
+정리 프롬프트(D-12)를 "앱이 제공하는 기본 층 + 사용자 층"으로 나눈다. 사용자와 에이전트는 사용자 층만 고친다. 앱이 업데이트되어 기본 템플릿이 좋아져도 사용자 지침은 그대로 얹힌다.
+
+| 층 | 위치 | 내용 | 수정 |
+| --- | --- | --- | --- |
+| 기본 템플릿 | 앱 내장, 버전 있음 | 공통 규칙, 한국어 규칙, 출력 요구, 답변 금지 | 읽기 전용 |
+| 기본 스타일 | 앱 내장 | `minimal`, `casual`, `polished` 규칙 | 읽기 전용 (덮어쓰기는 사용자 층에서) |
+| 사용자 공통 지침 | `prompts/rules.md` | 내 말투 규칙 (예: "종결 어미를 바꾸지 말 것", "'~거든요'는 그대로") | 사용자·에이전트 |
+| 사용자 스타일 | `prompts/styles.yaml` | 기본 스타일에 규칙 추가, 또는 새 스타일 정의 | 사용자·에이전트 |
+| 사용자 예시 | `prompts/examples.yaml` | 스타일·프로필별 입력→출력 예시 | 사용자·에이전트 (트레이스에서 만들기 가능) |
+| 프로필 지시문 | `profiles.yaml`의 `llm.instructions` | 프로필별 지시 | 사용자·에이전트 |
+| 사전 | `dictionary.yaml` | 용어 목록, 치환 규칙 | 사용자·에이전트 |
+
+조립 순서는 기본 템플릿의 `{STYLE_RULES}` 자리에 "기본 스타일 → 사용자 스타일 추가 규칙", `<RULES>` 끝에 "사용자 공통 지침", `{PROFILE_INSTRUCTIONS}`에 프로필 지시문, `{EXAMPLES}`에 "기본 예시 → 사용자 예시 → (6단계) 수정 로그 few-shot"이다.
+
+```yaml
+# prompts/styles.yaml
+version: 1
+styles:
+  casual:                      # 기본 스타일에 규칙 추가
+    extra_rules:
+      - Keep every sentence ending exactly as spoken (e.g. ~거든요, ~잖아, ~더라고요).
+  terse_ko:                    # 새 스타일
+    base: minimal
+    extra_rules:
+      - Do not add periods to sentences shorter than 5 words.
+```
+
+```yaml
+# prompts/examples.yaml
+version: 1
+examples:
+  - id: ex-01HZX...            # 트레이스에서 만든 경우 원래 발화 ID를 source에 기록
+    scope: { style: casual }   # 또는 { profile: messenger }
+    input: "아 그거 내가 어제 고쳤거든 음 확인해 봐"
+    output: "아 그거 내가 어제 고쳤거든. 확인해 봐."
+    source: utterance/01HZX...
+```
+
+각 사용자의 지침은 자기 설정 폴더에만 있다. 다른 사람과 나누려면 `talkloft prompt export`로 사용자 층 전체를 파일 하나(프롬프트 팩)로 내보내고, 받는 쪽은 `talkloft prompt import`로 미리보기 후 자기 사용자 층에 합친다. 2단계에서는 이 파일들이 기기 간 동기화 대상이 된다.
+
+## 프롬프트 버전
+
+- 사용자 층 파일이 바뀔 때마다 조립된 system 프롬프트 전체의 해시로 버전을 만든다. 내용과 각 층의 원본을 `prompt_version` 테이블에 한 번만 저장하고, 트레이스는 버전 ID만 가리킨다.
+- 에이전트를 통해 적용한 변경은 변경 전 파일을 설정 폴더의 `prompts/.history/`에 남긴다. `talkloft prompt history`, `talkloft prompt rollback <version>`으로 되돌린다.
+- 사람이 편집기로 직접 고친 경우도 앱이 감지해 버전을 만든다. 직접 편집과 에이전트 적용이 같은 이력에 남는다.
+
+## CLI
+
+모든 명령은 `--json`으로 기계가 읽을 형식을 낸다. 에이전트는 이 출력을 읽는다.
+
+| 명령 | 하는 일 | 부작용 |
+| --- | --- | --- |
+| `talkloft traces list [--since 1d] [--profile messenger] [--tone-changed] [--fallback] [--corrected] [--limit 20]` | 트레이스 목록 | 없음 |
+| `talkloft traces show <id> [--prompt]` | 단계별 상세. `--prompt`면 LLM에 보낸 전체 요청 포함 | 없음 |
+| `talkloft traces diff <id>` | 원문 → 치환 → 최종, 단어 단위 차이와 말투 변화 | 없음 |
+| `talkloft prompt show [--profile id] [--layers]` | 지금 적용되는 프롬프트, 층별 출처 | 없음 |
+| `talkloft replay <id...> [--llm provider] [--model m] [--style s] [--rules-file f] [--instructions "..."] [--from stt\|replace\|llm]` | 바꾼 설정으로 다시 돌려 원래 결과와 비교 | 없음 (API 호출 비용만) |
+| `talkloft compare --traces <query> --variant a.yaml --variant b.yaml` | 여러 변형 × 여러 트레이스 비교표 | 없음 |
+| `talkloft prompt propose <patch.yaml>` | 사용자 층 변경안 검증 + 최근 트레이스로 미리보기 + 회귀 확인 | 없음. 제안 ID 반환 |
+| `talkloft prompt apply <proposal-id>` | 제안 적용, 이전 파일 백업, 버전 기록 | 설정 파일 변경 |
+| `talkloft prompt history` / `rollback <version>` | 이력, 되돌리기 | 롤백은 설정 파일 변경 |
+| `talkloft examples add --from-trace <id> --output "..." [--scope ...]` | 트레이스로 예시 추가 (propose/apply 거침) | 적용 시 변경 |
+| `talkloft dict add --match ... --to ...` | 사전 규칙 추가 (propose/apply 거침) | 적용 시 변경 |
+| `talkloft prompt export` / `import <file>` | 프롬프트 팩 내보내기·가져오기 (가져오기는 propose 거침) | 가져오기 적용 시 변경 |
+| `talkloft eval ...` | 평가 세트 실행 (D-14의 채점 도구) | 없음 |
+
+변경안(`patch.yaml`)은 사용자 층만 대상으로 한다.
+
+```yaml
+# 예: 말투 보존 지침 추가 + 메신저 지시문 수정
+rules:
+  add: ["Never change sentence-final endings (종결 어미); keep the speaker's politeness level and nuance."]
+profiles:
+  messenger:
+    instructions: |
+      반말과 존댓말을 섞어 써도 그대로 둘 것.
+examples:
+  add:
+    - from_trace: 01HZX...
+      output: "아 그거 내가 어제 고쳤거든. 확인해 봐."
+      scope: { profile: messenger }
+```
+
+## MCP 서버
+
+`talkloft mcp`는 stdio로 동작하는 로컬 MCP 서버다. 네트워크 포트를 열지 않는다. 에이전트 설정 예:
+
+```json
+{ "mcpServers": { "talkloft": { "command": "talkloft", "args": ["mcp"] } } }
+```
+
+| 도구 | 대응 CLI | 종류 |
+| --- | --- | --- |
+| `list_traces` | `traces list` | 읽기 |
+| `get_trace` | `traces show` | 읽기 |
+| `diff_trace` | `traces diff` | 읽기 |
+| `get_prompt` | `prompt show` | 읽기 |
+| `replay` | `replay` | 실험 (부작용 없음) |
+| `compare_variants` | `compare` | 실험 |
+| `propose_prompt_change` | `prompt propose` | 실험 (제안만 만듦) |
+| `apply_prompt_change` | `prompt apply` | 쓰기, `confirm: true` 필요 |
+| `rollback_prompt` | `prompt rollback` | 쓰기, `confirm: true` 필요 |
+| `list_prompt_history` | `prompt history` | 읽기 |
+
+리소스로 `talkloft://prompt/effective/{profile}`(지금 프롬프트)와 `talkloft://trace/{id}`를 노출해, 도구 호출 없이 에이전트 문맥에 붙일 수 있게 한다.
+
+## 에이전트 스킬
+
+`talkloft skill install`이 에이전트용 스킬 패키지(`SKILL.md` + 예시)를 설치한다. 기본 대상은 Claude Code(`~/.claude/skills/talkloft-tuning/`)이고, `--target <dir>`로 다른 에이전트의 스킬·지침 폴더에 둘 수 있다. 스킬은 CLI를 쓰는 방법과 아래 작업 순서를 담는다. MCP 서버를 연결한 에이전트는 같은 순서를 MCP 도구로 따른다.
+
+1. 사용자가 불만인 결과를 찾는다(`traces list --tone-changed` 또는 사용자가 지목한 발화).
+2. 트레이스를 열어 어느 단계에서 바뀌었는지 확인한다. STT 오류인지, 사전 치환인지, LLM 보정인지 구분해 사용자에게 설명한다.
+3. LLM 단계라면 원인이 되는 층(기본 스타일 규칙, 사용자 지침, 예시, 모델)을 짚는다.
+4. 가장 작은 변경안을 만들고 `replay`로 문제 트레이스와 최근 정상 트레이스 몇 개에 돌려 본다.
+5. 원래 결과와 새 결과의 차이, 회귀 확인 결과를 사용자에게 보여 준다.
+6. 사용자가 확인하면 `prompt apply`. 확인 없이 적용하지 않는다.
+7. 다음 며칠간 `traces list --since`로 효과를 확인하자고 안내한다.
+
+STT 단계 문제(용어 오인식)는 프롬프트가 아니라 사전 규칙이나 STT 용어 목록으로 고치도록 스킬에 적는다.
+
+## 안전장치
+
+- 쓰기는 사용자 층 파일만 대상으로 하고, 반드시 `propose` → 사용자 확인 → `apply` 순서를 거친다. MCP 쓰기 도구는 `confirm: true` 없이는 거부한다.
+- `propose`는 자동 회귀 확인을 한다.
+    - 최근 트레이스 K개(기본 20)와, 있으면 평가 세트 `dev`에서 답변 함정 범주(D-14)를 다시 돌린다.
+    - 출력 검사 실패, 답변·요약으로 보이는 결과, 말투 등급 유지율, 영어 용어 정확도를 변경 전과 비교한다.
+    - 답변·요약이 늘거나 용어 정확도가 떨어지면 제안에 경고를 붙이고, `apply`는 `--force` 없이는 거부한다.
+- 사용자 지침이 기본 템플릿의 답변 금지 규칙을 끌 수는 없다. 사용자 층은 기본 규칙 뒤에 "추가"만 된다.
+- 프라이버시: 트레이스에는 받아쓴 모든 내용이 들어 있다. 에이전트에 연결하면 에이전트가 쓰는 모델 제공자에게 그 내용이 전달된다. 연결 안내와 `talkloft mcp` 첫 실행 때 이 점을 알린다. `--redact`를 주면 트레이스 본문 대신 길이·차이 위치만 보낸다.
+- 다시 돌리기의 API 비용: `replay`·`compare`·`propose`는 실행 전 예상 호출 수를 보여 주고, 한 번에 100회를 넘으면 `--yes`를 요구한다.
+
+## 저장소 변경 (D-10 확장)
+
+MVP 1단계부터 기록해야 나중에 플레이그라운드에서 볼 수 있으므로, 아래 열과 테이블은 1단계 스키마에 넣는다.
+
+| 대상 | 추가 | 설명 |
+| --- | --- | --- |
+| `utterance` | `stt_params_json` | 언어, 용어 목록 해시, 양자화, 장치 |
+| `utterance` | `chunks_json` 확장 | 조각별 문맥 프롬프트 추가 |
+| `utterance` | `dictionary_hits_json` | 적용된 치환 규칙과 위치 |
+| `utterance` | `llm_attempts_json` | 시도한 제공자별 결과·시간·오류 분류 |
+| `utterance` | `prompt_version_id` | 쓴 프롬프트 버전 |
+| `utterance` | `fewshot_ids` | 쓴 예시 ID 목록 |
+| `utterance` | `llm_params_json` | temperature, max tokens 등 |
+| `utterance` | `llm_raw_output` | 출력 검사 전 원본 응답 |
+| `utterance` | `guard_json` | 출력 검사 항목별 값과 결과 |
+| `utterance` | `tone_shift`, `ending_changes` | 말투 변화 표시 |
+| `utterance` | `audio_path` | 최근 오디오 보관이 켜진 경우만 |
+| 새 테이블 `prompt_version` | `id`(해시), `created_at`, `base_version`, `system_text`, `layers_json`, `source`(`app_update`, `user_edit`, `agent_apply`, `rollback`) | 프롬프트 버전 |
+| 새 테이블 `prompt_proposal` | `id`, `created_at`, `patch_json`, `preview_json`, `status`(`open`, `applied`, `discarded`) | 제안과 미리보기 결과 |
+
+`replay`·`compare` 결과는 DB에 넣지 않고 데이터 폴더의 `playground/runs/`에 JSONL로 남긴다. 기록이 실제 사용 데이터와 섞이지 않게 하기 위해서다.
+
+## 로드맵
+
+| 시점 | 내용 |
+| --- | --- |
+| MVP 1단계 | 트레이스 열과 `prompt_version` 기록, 말투 변화 표시. `talkloft` CLI에 `eval`, `traces list/show/diff` (읽기 전용) |
+| MVP 3단계 (LLM 정리) | 프롬프트 층 구조(`prompts/`), `prompt show`, `replay` — 프롬프트 튜닝에 바로 쓴다 |
+| 후속 7단계 (플레이그라운드) | `compare`, `propose/apply/rollback`, 예시·사전 추가, MCP 서버, 에이전트 스킬, 프롬프트 팩, 최근 오디오 보관 |

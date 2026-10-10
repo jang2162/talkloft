@@ -3,13 +3,14 @@
 - 상태: 확정 (2026-10-09)
 - 관련 결정: [D-09](../decisions/D-09-config-schema.md), [D-08](providers.md), [D-16 단축키와 프로필](hotkeys-profiles.md)
 
-설정은 YAML 파일 세 개로 나눈다. 기기마다 다른 것(`config.yaml`)과 2단계에서 기기 간에 동기화할 것(`profiles.yaml`, `dictionary.yaml`)을 처음부터 분리하기 위해서다. 세 파일 모두 사람이 직접 고치는 것을 기본으로 하고, 맨 위에 `version`을 둔다.
+설정은 YAML 파일 세 개와 프롬프트 사용자 층 폴더(`prompts/`, [D-17](playground.md#프롬프트-구조-사용자별-층))로 나눈다. 기기마다 다른 것(`config.yaml`)과 2단계에서 기기 간에 동기화할 것(`profiles.yaml`, `dictionary.yaml`)을 처음부터 분리하기 위해서다. 세 파일 모두 사람이 직접 고치는 것을 기본으로 하고, 맨 위에 `version`을 둔다.
 
 | 파일 | 내용 | 2단계 동기화 |
 | --- | --- | --- |
 | `config.yaml` | 전역 단축키, 오디오, VAD, STT·LLM 제공자 정의와 기본값, 기록 설정 | 제공자 주소·모델만 (키 제외) |
 | `profiles.yaml` | 프로필별 단축키, 대상 앱, STT·LLM 설정, 출력 방식 | 항목 단위 (전용 단축키는 기기별로 덮어쓰기 가능) |
 | `dictionary.yaml` | STT 용어 목록, 치환 규칙 | 항목 단위 |
+| `prompts/rules.md`, `prompts/styles.yaml`, `prompts/examples.yaml` | LLM 정리 프롬프트의 사용자 층: 공통 지침, 스타일 추가·정의, 예시. `prompts/.history/`에 이전 버전 | 파일 단위 |
 
 위치:
 
@@ -80,6 +81,10 @@ history:
   enabled: true
   retention_days: null     # null이면 지우지 않음
   keep_audio: false        # 디버그용. 켜면 data/audio/에 WAV 저장
+  keep_recent_audio:       # 플레이그라운드에서 STT부터 다시 돌리기용 (D-17). 기본 꺼짐
+    enabled: false
+    count: 20
+    hours: 24
 ```
 
 규칙:

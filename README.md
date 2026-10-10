@@ -17,4 +17,5 @@
     - [텍스트 입력과 포커스 앱 감지](docs/design/text-insertion.md)
     - [LLM 정리 프롬프트와 출력 검사](docs/design/cleanup-prompt.md)
     - [평가 세트와 채점 도구](docs/design/evaluation.md)
+    - [플레이그라운드 (후속)](docs/design/playground.md)
 - [평가 세트 녹음 카드](eval/README.md)

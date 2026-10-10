@@ -11,6 +11,8 @@
 - [결정 로그](docs/decisions/README.md)
 - 상세 설계
     - [저장소와 크레이트 구조](docs/design/workspace.md)
+    - [모델 관리](docs/design/models.md)
+    - [첫 실행 안내](docs/design/onboarding.md)
     - [단축키와 프로필](docs/design/hotkeys-profiles.md)
     - [제공자 인터페이스](docs/design/providers.md)
     - [설정 파일 스키마](docs/design/config.md)
@@ -23,3 +25,7 @@
     - [플레이그라운드 (후속)](docs/design/playground.md)
     - [사용 통계 대시보드 (후속)](docs/design/stats-dashboard.md)
 - [평가 세트 녹음 카드](eval/README.md)
+
+## 라이선스
+
+[MIT](LICENSE)

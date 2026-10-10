@@ -1,6 +1,6 @@
 # 저장소와 크레이트 구조 (D-21)
 
-- 상태: 확정 (2026-10-10). 저장소 라이선스는 미정(아래 "확인할 것").
+- 상태: 확정 (2026-10-10). 저장소 라이선스: MIT(루트 `LICENSE`)
 - 관련 결정: [D-21](../decisions/D-21-workspace.md), [D-04 Handy 부품](../decisions/D-04-handy-reuse.md), [D-08 제공자](providers.md), [D-17 플레이그라운드](playground.md)
 
 Cargo 워크스페이스 하나에 라이브러리 크레이트 10개와 실행 파일 2개(데스크톱 앱, CLI)를 둔다. 핵심 규칙은 하나다: **`talkloft-core`는 OS와 UI를 모른다.** 오디오 입력, STT 엔진, LLM 호출, 저장소는 core가 정의한 trait을 통해서만 쓰고, 실제 구현은 바깥 크레이트가 넣어 준다. 그래야 데스크톱 앱, CLI, 평가 도구, 2단계 모바일(UniFFI)이 같은 core를 그대로 쓴다.
@@ -31,6 +31,7 @@ talkloft/
 │   └── talkloft-tuning/       # 에이전트 스킬 (SKILL.md, D-17)
 ├── eval/                      # 평가 세트 매니페스트·카드 (오디오 제외)
 ├── docs/
+├── LICENSE                    # MIT
 └── THIRD_PARTY_NOTICES.md     # Handy 등 가져온 코드의 출처·커밋·라이선스
 ```
 
@@ -160,5 +161,4 @@ CLI 설치: 앱 설정 창의 "CLI 설치"가 macOS에서는 앱 번들 안의 `
 
 ## 확인할 것
 
-- 저장소 라이선스: 아직 정하지 않았다. Handy(MIT)에서 가져온 코드와 맞고 2단계 공개 계획에도 무난한 MIT 또는 MIT/Apache-2.0 이중 라이선스를 권한다.
 - macOS 키체인: 앱(`talkloft-app`)이 저장한 API 키를 CLI(`talkloft`)가 읽을 때 접근 허락을 묻는다. 같은 개발자 서명과 키체인 접근 그룹으로 묻지 않게 할 수 있는지, 아니면 첫 사용 때 한 번 허락받는 것으로 둘지 구현 때 확인한다.

@@ -257,7 +257,7 @@ Handy와 같은 Rust(Tauri) 백엔드 + React·TypeScript 설정 UI 스택으로
 
 각 단계는 앞 단계가 평가 세트에서 개선을 보인 뒤 진행한다. 수정 로그 수집은 1단계부터 넣어 둔다.
 
-1. 기본 앱: core 크레이트와 데스크톱 셸 골격, `talkloft` CLI(`eval`, 읽기 전용 `traces`), 트레이스 기록, Handy에서 가져온 모듈과 transcribe-cpp로 녹음·VAD·whisper-large-v3-turbo 전사, 단축키와 붙여넣기, 녹음 상태와 프로필을 보여 주는 플로팅 알약 UI, 수정 로그 저장, VAD 조각 스트리밍 전사 적용.
+1. 기본 앱: core 크레이트와 데스크톱 셸 골격, 첫 실행 안내([D-23](../design/onboarding.md))와 모델 받기([D-22](../design/models.md)), `talkloft` CLI(`eval`, 읽기 전용 `traces`), 트레이스 기록, Handy에서 가져온 모듈과 transcribe-cpp로 녹음·VAD·whisper-large-v3-turbo 전사, 단축키와 붙여넣기, 녹음 상태와 프로필을 보여 주는 플로팅 알약 UI, 수정 로그 저장, VAD 조각 스트리밍 전사 적용.
 2. 용어 처리: LLM 복원 프롬프트와 정규식 치환 사전을 먼저 적용하고, `ko` 고정과 STT 용어 힌트는 평가 세트로 효과를 확인한 뒤 넣는다.
 3. LLM 정리: 로컬 LLM과 프론티어 API 제공자 연결, 폴백 설정, 프롬프트 층 구조와 `replay`, 받아쓴 문장 50~100개로 프롬프트 튜닝, 짧은 발화 우회.
 4. 앱별 프로필: 포커스 앱 감지와 세 가지 프로필.

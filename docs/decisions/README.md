@@ -1,6 +1,6 @@
 # 결정 로그
 
-결정 항목 21개 중 17개가 확정됐다(D-03은 임시 확정). D-17~D-20은 후속 기능이다. 남은 것 중 D-05~D-07, D-13은 평가 세트(D-14)로 구현 1단계에서 정한다. 결정은 이 표에 한 줄로 남기고, 근거는 ID별 문서에 적는다.
+결정 항목 23개 중 19개가 확정됐다(D-03은 임시 확정). D-17~D-20은 후속 기능이다. 남은 것 중 D-05~D-07, D-13은 평가 세트(D-14)로 구현 1단계에서 정한다. 결정은 이 표에 한 줄로 남기고, 근거는 ID별 문서에 적는다.
 
 상태: 미결 → 검토 중 → 확정. 확정된 결정을 바꿀 때는 새 ID로 결정을 추가하고 기존 문서에 "대체됨"을 적는다.
 
@@ -26,4 +26,6 @@
 | [D-18](D-18-stats-dashboard.md) | 사용 통계 대시보드 (후속) | 확정 | 사용량·절약 시간·품질·속도·비용을 로컬 기록에서 계산, 앱 통계 탭·`talkloft stats`·MCP로 제공 ([설계](../design/stats-dashboard.md)) | |
 | [D-19](D-19-floating-ui.md) | 플로팅 UI와 미리보기 편집 (후속) | 확정 | 녹음 알약에 프로필 표시, 프로필별 `auto`/`preview`/`preview_on_change`, 문장 조각 단위 고치기·원문 되돌리기·다시 말하기 ([설계](../design/floating-ui.md)) | |
 | [D-20](D-20-selection-context.md) | 선택 텍스트 맥락과 명령 편집 (후속) | 확정 | 녹음 시작 때 선택 텍스트를 읽어 맥락으로 사용, `edit_selection` 단축키는 선택 텍스트를 말로 고치는 명령 방식 ([설계](../design/selection-context.md)) | |
-| [D-21](D-21-workspace.md) | 저장소와 크레이트 구조 | 확정 | 라이브러리 10개 + 실행 파일 2개(`talkloft-app`, `talkloft` CLI). core는 OS·UI를 모르고 trait으로 구현을 주입받음. Handy 코드는 출처 기록과 함께 audio·engine·platform에 복사 ([설계](../design/workspace.md)) | 저장소 라이선스 미정 |
+| [D-21](D-21-workspace.md) | 저장소와 크레이트 구조 | 확정 | 라이브러리 10개 + 실행 파일 2개(`talkloft-app`, `talkloft` CLI). core는 OS·UI를 모르고 trait으로 구현을 주입받음. Handy 코드는 출처 기록과 함께 audio·engine·platform에 복사 ([설계](../design/workspace.md)). 라이선스 MIT | |
+| [D-22](D-22-models.md) | 모델 관리 | 확정 | 카탈로그를 실행 파일에 내장, Hugging Face 고정 리비전에서 받아 sha256 검증, 앱·CLI가 같은 모델 폴더 사용, 시작 때 준비 운전 ([설계](../design/models.md)) | |
+| [D-23](D-23-onboarding.md) | 첫 실행 안내 | 확정 | 데이터 흐름 안내 → 권한(마이크·접근성) → 마이크 → 모델 받기 → 단축키 연습 → LLM → 프로필 → 다른 앱에서 해 보기, 건너뛴 항목은 트레이 "준비 상태"로 ([설계](../design/onboarding.md)) | |

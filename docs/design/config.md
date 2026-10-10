@@ -57,6 +57,12 @@ stt:
       type: transcribe_cpp
       model: qwen3-asr-1.7b
       quant: q8_0
+    # my-model:              # 카탈로그 밖 모델: model 대신 model_path (D-22)
+    #   type: transcribe_cpp
+    #   model_path: /path/to/model.gguf
+
+models:                    # 모델 받기 (D-22)
+  mirrors: []              # 선택. Hugging Face 실패 시 시도할 주소. sha256 검증은 같음
 
 llm:
   chain: [anthropic-fast, local]      # 끝에 raw가 자동으로 붙음

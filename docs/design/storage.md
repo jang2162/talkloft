@@ -69,6 +69,11 @@ erDiagram
 | `llm_provider`, `llm_model` | TEXT | `raw`로 끝났거나 LLM을 건너뛰면 NULL |
 | `llm_skipped_reason` | TEXT | `short_utterance`, `fallback_timeout`, `fallback_unavailable`, `fallback_auth`, `fallback_invalid_output` 등 |
 | `input_device` | TEXT | 녹음에 쓴 입력 장치 이름. 마이크별 품질 비교용 |
+| `mode` | TEXT | `dictate`, `dictate_with_context`, `command` (D-20) |
+| `selected_text`, `selected_text_len`, `selected_text_hash`, `selection_source` | TEXT, INTEGER | 선택 텍스트 맥락 (D-20) |
+| `output_mode` | TEXT | `auto`, `preview` (D-19) |
+| `preview_ms` | INTEGER | 미리보기를 연 뒤 입력·취소까지 걸린 시간 (D-19, D-18) |
+| `preview_edit_count` | INTEGER | 미리보기에서 바꾼 조각 수 (D-19) |
 | `audio_ms` | INTEGER | 녹음 길이 |
 | `latency_ms` | INTEGER | 키를 뗀 뒤 입력까지 |
 | `stt_tail_ms`, `llm_ms` | INTEGER | 키를 뗀 뒤 마지막 조각 전사 시간, LLM 시간 |
@@ -89,7 +94,8 @@ erDiagram
 | `device_id` | TEXT | |
 | `created_at`, `updated_at`, `deleted_at` | INTEGER | |
 | `corrected_text` | TEXT | 사용자가 고친 최종 텍스트 |
-| `source` | TEXT | `history_edit`(기록 화면에서 수정), `fix_last`(단축키로 연 편집 창에서 수정) |
+| `source` | TEXT | `history_edit`(기록 화면에서 수정), `fix_last`(단축키로 연 편집 창에서 수정), `preview_edit`(입력 전 미리보기에서 수정, D-19) |
+| `edit_ops_json` | TEXT | 미리보기에서 조각별로 한 조작(직접 편집, 원문 되돌리기, 다시 말하기, 삭제). D-19 |
 | `use_as_example` | INTEGER | 1이면 few-shot 예시 후보 |
 
 - 쌍의 "원문"은 `utterance.raw_text`(STT 원문)와 `utterance.final_text`(LLM 결과) 둘 다 남아 있으므로 따로 복사하지 않는다. 사전 갱신은 `raw_text`와 `corrected_text`를, LLM few-shot은 `replaced_text`와 `corrected_text`를 비교한다.

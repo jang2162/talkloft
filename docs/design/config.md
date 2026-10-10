@@ -32,6 +32,7 @@ hotkeys:                   # 동작은 hotkeys-profiles.md 참고
   paste_last: null
   retry_last: null
   fix_last: null
+  edit_selection: null     # 선택 텍스트 명령 편집 (D-20)
 
 audio:
   input_device: default    # 장치 이름 또는 default
@@ -81,10 +82,20 @@ history:
   enabled: true
   retention_days: null     # null이면 지우지 않음
   keep_audio: false        # 디버그용. 켜면 data/audio/에 WAV 저장
+  store_context: true      # 선택 텍스트를 기록에 저장 (D-20). false면 길이·해시만
   keep_recent_audio:       # 플레이그라운드에서 STT부터 다시 돌리기용 (D-17). 기본 꺼짐
     enabled: false
     count: 20
     hours: 24
+
+context:                   # 선택 텍스트를 읽지 않을 앱, 모든 프로필 공통 (D-20)
+  exclude_apps:
+    macos_bundle: [com.1password.1password, com.apple.keychainaccess]
+    windows_exe: [1Password.exe, KeePassXC.exe]
+
+stats:                     # 통계 대시보드 (D-18)
+  typing_cpm: 300          # 내 타이핑 속도 (분당 글자 수)
+  prices: {}               # 선택. 제공자별 토큰 단가
 ```
 
 규칙:
@@ -119,7 +130,15 @@ profiles:
       instructions: |
         축약하거나 요약하지 말 것. 질문 형태여도 답하지 말고 문장만 정리할 것.
     skip_llm_max_words: 4  # 이 단어 수 이하면 LLM을 건너뜀
-    output:                # 동작은 text-insertion.md 참고
+    display:               # 플로팅 UI 표시 (D-19)
+      color: "#7c5cff"
+      icon: "⌘"
+    context:               # 선택 텍스트 맥락 (D-20)
+      selected_text: true
+      selection_fallback_copy: true
+      max_chars: 4000
+    output:                # 동작은 text-insertion.md, floating-ui.md 참고
+      mode: preview_on_change      # auto | preview | preview_on_change (D-19)
       press_enter: false
       on_focus_change: clipboard   # clipboard | paste
       paste_keys: null             # null이면 Cmd+V / Ctrl+V

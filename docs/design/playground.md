@@ -89,7 +89,7 @@ STT 단계까지 다시 돌려 보려면 오디오가 필요하다. D-10은 오�
 | 프로필 지시문 | `profiles.yaml`의 `llm.instructions` | 프로필별 지시 | 사용자·에이전트 |
 | 사전 | `dictionary.yaml` | 용어 목록, 치환 규칙 | 사용자·에이전트 |
 
-조립 순서는 기본 템플릿의 `{STYLE_RULES}` 자리에 "기본 스타일 → 사용자 스타일 추가 규칙", `<RULES>` 끝에 "사용자 공통 지침", `{PROFILE_INSTRUCTIONS}`에 프로필 지시문, `{EXAMPLES}`에 "기본 예시 → 사용자 예시 → (6단계) 수정 로그 few-shot"이다.
+조립 순서는 기본 템플릿의 `{STYLE_RULES}` 자리에 "기본 스타일 → 사용자 스타일 추가 규칙", `<RULES>` 끝에 "사용자 공통 지침", `{PROFILE_INSTRUCTIONS}`에 프로필 지시문, `{EXAMPLES}`에 "기본 예시 → 사용자 예시 → (7단계) 수정 로그 few-shot"이다.
 
 ```yaml
 # prompts/styles.yaml
@@ -236,4 +236,4 @@ MVP 1단계부터 기록해야 나중에 플레이그라운드에서 볼 수 있
 | --- | --- |
 | MVP 1단계 | 트레이스 열과 `prompt_version` 기록, 말투 변화 표시. `talkloft` CLI에 `eval`, `traces list/show/diff` (읽기 전용) |
 | MVP 3단계 (LLM 정리) | 프롬프트 층 구조(`prompts/`), `prompt show`, `replay` — 프롬프트 튜닝에 바로 쓴다 |
-| 후속 7단계 (플레이그라운드) | `compare`, `propose/apply/rollback`, 예시·사전 추가, MCP 서버, 에이전트 스킬, 프롬프트 팩, 최근 오디오 보관 |
+| 후속 8단계 (플레이그라운드) | `compare`, `propose/apply/rollback`, 예시·사전 추가, MCP 서버, 에이전트 스킬, 프롬프트 팩, 최근 오디오 보관 |

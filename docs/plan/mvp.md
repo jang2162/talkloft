@@ -85,7 +85,7 @@ flowchart TB
     log -.-> dict
 ```
 
-음성 명령 모드(후속)는 녹음 시작 시 선택된 텍스트가 있으면 LLM 단계에서 분기해, 발화를 지시로 해석하고 선택 텍스트를 다시 써서 치환한다. STT·LLM 호출은 처음부터 "제공자" 인터페이스로 감싸 2단계에서 서버나 API로 바꿔 끼울 수 있게 한다.
+선택 텍스트(후속)는 녹음 시작 때 읽어, 일반 녹음 단축키면 정리 단계의 참고 맥락으로, `edit_selection` 단축키면 발화를 지시로 보고 선택 텍스트를 다시 쓰는 명령 방식으로 쓴다([D-20](../design/selection-context.md)). STT·LLM 호출은 처음부터 "제공자" 인터페이스로 감싸 2단계에서 서버나 API로 바꿔 끼울 수 있게 한다.
 
 ## 스트리밍 (VAD 조각 전사)
 
@@ -120,10 +120,11 @@ LLM 정리는 전체 문장이 나온 뒤 한 번만 돌린다. 끝에서 앞부
 구현은 Rust에서 "OpenAI 호환 HTTP 클라이언트 하나 + Anthropic 클라이언트 하나"로 대부분을 덮는다. 인터페이스와 폴백은 [제공자 인터페이스](../design/providers.md), 전체 설정 형식은 [설정 파일 스키마](../design/config.md)에 있다. 아래는 LLM 부분만 줄인 예다.
 
 ```yaml
+# config.yaml
 llm:
-  default: anthropic-fast
-  timeout_ms: 2500
-  fallback: [local, raw]        # API 실패 시 로컬, 그것도 없으면 사전 치환까지 한 원문
+  chain: [anthropic-fast, local]   # 앞에서부터 시도, 끝에 raw(사전 치환까지 한 원문)가 자동으로 붙음
+  timeout_ms: 2000
+  budget_ms: 3500
   providers:
     local:
       type: openai_compatible
@@ -133,22 +134,19 @@ llm:
       type: anthropic
       model: <빠른 소형 등급 모델>
       api_key: keychain:anthropic
-    openai-fast:
-      type: openai
-      model: <빠른 소형 등급 모델>
-      api_key: keychain:openai
+
+# profiles.yaml (일부)
 profiles:
-  ai_coding: { llm: local }
-  messenger: { llm: anthropic-fast }
-  document:  { llm: anthropic-fast }
+  - id: ai_coding
+    llm: { chain: [local], style: minimal }
 ```
 
 운영 원칙:
 
 - 모델 등급: 받아쓰기 정리는 짧고 지연에 민감하므로 각 사의 빠른 소형 등급(Claude Haiku, GPT mini, Gemini Flash 계열)을 기본으로 한다. 큰 모델은 문서 프로필에서만 시험한다.
-- 지연과 장애: 타임아웃을 넘기거나 오류가 나면 `fallback` 순서대로 넘어가, 받아쓰기가 API 때문에 멈추지 않게 한다.
+- 지연과 장애: 타임아웃을 넘기거나 오류가 나면 `chain`의 다음 제공자로 넘어가, 받아쓰기가 API 때문에 멈추지 않게 한다.
 - 키 보관: API 키는 macOS Keychain·Windows 자격 증명 관리자에 저장하고(Rust `keyring` 크레이트), 설정 파일에는 참조만 둔다.
-- 전송 범위: 앱 이름은 보낼 수 있지만, 화면의 주변 텍스트는 API 제공자에 기본으로 보내지 않는다.
+- 전송 범위: 받아쓴 텍스트와 정리 지시문만 보낸다. 앱 이름, 화면 주변 텍스트, 클립보드는 보내지 않는다. 선택 텍스트는 후속 6단계에서 사용자가 켠 경우에만 보낸다([D-20](../design/selection-context.md)).
 - 선택 기준: 같은 평가 세트로 로컬과 API의 품질·지연을 비교해 프로필별 기본값을 정한다. 사용량은 로컬 기록에 남겨 비용을 확인한다.
 
 ## 용어 처리
@@ -167,7 +165,7 @@ profiles:
 | 프로필 | 대상 앱 | 처리 방식 |
 | --- | --- | --- |
 | AI 코딩 도구 | Claude Code, Cursor 채팅, 터미널 | 최소 정리, 축약 금지, 붙여넣기 후 Enter 누르지 않음 |
-| 메신저 | Slack 등 | 구어체 유지, 필러·반복만 정리 |
+| 메신저 | Slack, 카카오톡, Discord | 구어체 유지, 필러·반복만 정리 |
 | 문서 | 메일, Notion, PR 설명 | 문장 다듬기, 목록 서식 허용 |
 
 짧은 발화(몇 단어)는 LLM을 건너뛰고 사전 치환까지만 적용해 지연과 오류를 줄인다. 프로필마다 LLM 제공자를 따로 지정할 수 있다(예: AI 코딩 도구는 로컬, 메신저와 문서는 API).
@@ -178,7 +176,7 @@ profiles:
 
 방법:
 
-- 녹음 환경 고정: 같은 마이크(헤드셋 또는 단일 지향성), 같은 게인과 거리. 필요하면 VAD 앞에 RNNoise 같은 잡음 제거를 둔다.
+- 녹음 환경: 기준 마이크는 맥북 프로 내장 마이크다([D-15](../decisions/D-15-microphone.md)). 평가에서 목표를 못 넘으면 VAD 앞에 RNNoise 같은 잡음 제거를 둔다.
 - 내 어휘 프롬프트: 프로젝트명, 라이브러리, 팀원 이름, 사내 용어로 STT 프롬프트를 채운다. 이후 작업 중인 저장소의 파일명·함수명을 동적으로 넣는 것도 검토한다.
 - 수정 로그: STT 원문과 최종 수정 텍스트를 쌍으로 저장하고, 반복되는 오류 패턴을 주기적으로 치환 사전에 추가한다.
 - LLM few-shot: 수정 로그에서 "원문 → 원한 결과" 예시를 골라 LLM 프롬프트에 넣어 문체를 맞춘다.
@@ -243,14 +241,14 @@ Handy와 같은 Rust(Tauri) 백엔드 + React·TypeScript 설정 UI 스택으로
 - STT: whisper-large-v3-turbo (기준선, 0.83GB), Qwen3-ASR-1.7B (한국어 단일어 벤치마크 최상위, transcribe-cpp 지원 확인). 한국어 전용 미세조정 모델은 영어 용어 인식에 불리해 제외한다. ([한국어 모델 비교](https://models.handy.computer/languages/ko))
 - LLM: 로컬은 한국어에 강한 3~8B 인스트럭트 모델(Qwen, Gemma, EXAONE 계열, 개인용이라 비상업 라이선스도 가능), API는 각 사의 빠른 소형 등급 모델. 자세한 설정은 "LLM 제공자 설정" 참고.
 
-하드웨어 기준(후보, D-03 미결): Apple Silicon 16GB 이상 또는 VRAM 8GB 이상 NVIDIA GPU. 메모리 사용량은 STT 1~2GB, 4B LLM(4비트 양자화) 약 3GB로 잡는다. GPU 백엔드는 macOS Metal, Windows Vulkan이 기본이고 Windows CUDA는 지연 비교 후 선택한다.
+하드웨어 기준([D-03](../decisions/D-03-hardware.md) 임시 확정): Apple Silicon 16GB 이상 또는 VRAM 8GB 이상 NVIDIA GPU. 메모리 사용량은 STT 1~2GB, 4B LLM(4비트 양자화) 약 3GB로 잡는다. GPU 백엔드는 macOS Metal, Windows Vulkan이 기본이고 Windows CUDA는 지연 비교 후 선택한다.
 
 ## 평가 방법
 
 공개 벤치마크는 내 한영 혼용 발화를 대변하지 못하므로, 내 목소리로 만든 평가 세트를 기준으로 모든 선택을 한다. 세부 구성과 채점 도구는 [평가 세트와 채점 도구](../design/evaluation.md)에 있다.
 
 - 평가 세트: 평소 개발하며 할 법한 발화 50개(dev 40, holdout 10)를 의도 카드를 보고 녹음하고, 말한 그대로와 원하는 결과 두 가지 정답을 적는다. 고정해 두고 같은 세트로 계속 비교한다.
-- 지표: 전체 CER, 영어 용어 정확도(영어 용어가 정확한 철자로 나온 비율), 키를 뗀 뒤 입력까지의 지연.
+- 지표: STT·최종 CER, 단계별 영어 용어 정확도, 과잉 복원율, 답변·요약 실패, 말투 유지율, 키를 뗀 뒤 입력까지의 지연. 목표값은 [D-14](../decisions/D-14-evaluation.md)에 있다.
 - 비교 대상: STT 모델, STT 프롬프트, 사전, LLM과 프롬프트 조합을 바꿀 때마다 같은 세트로 측정한다.
 - 보조 데이터: 공개 한영 혼용 벤치마크 [HiKE](https://github.com/ThetaOne-AI/HiKE)를 일반 성능 확인용으로 쓴다.
 

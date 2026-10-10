@@ -110,14 +110,14 @@ pub struct LlmResult {
 
 ## 체인과 폴백
 
-STT와 LLM 모두 설정에 적힌 제공자 순서(`chain`)대로 시도한다. LLM 체인 끝에는 항상 `raw`(사전 치환까지만 한 원문)가 붙어 있어, 어떤 경우에도 무언가는 입력된다.
+LLM은 설정에 적힌 제공자 순서(`chain`)대로 시도한다. STT는 MVP에서 프로필마다 제공자 하나(`stt.provider`, 기본값 `stt.default`)만 쓰고, 체인은 2단계에서 원격 STT가 생길 때 같은 방식으로 둔다. LLM 체인 끝에는 항상 `raw`(사전 치환까지만 한 원문)가 붙어 있어, 어떤 경우에도 무언가는 입력된다.
 
 ```mermaid
 sequenceDiagram
     participant C as LlmChain
     participant A as anthropic-fast
     participant L as local
-    C->>A: complete (타임아웃 2.5초)
+    C->>A: complete (타임아웃 2초)
     A--xC: Timeout
     C->>L: complete (남은 예산 안에서)
     L-->>C: 텍스트

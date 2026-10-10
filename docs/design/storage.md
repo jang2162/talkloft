@@ -1,6 +1,6 @@
 # 로컬 저장소 스키마 (D-10)
 
-- 상태: 확정 (2026-10-09)
+- 상태: 확정 (2026-10-09). D-17~D-20의 후속 기능용 열 추가 (2026-10-10)
 - 관련 결정: [D-10](../decisions/D-10-storage-schema.md), [D-09](config.md)
 
 기록과 수정 로그는 SQLite 파일 하나(`data/talkloft.db`)에 둔다. 설정·사전·프로필은 YAML(D-09)이 원본이고 DB에는 넣지 않는다. 2단계 동기화를 위해 처음부터 다음 네 가지를 지킨다.
@@ -75,7 +75,7 @@ erDiagram
 | `preview_ms` | INTEGER | 미리보기를 연 뒤 입력·취소까지 걸린 시간 (D-19, D-18) |
 | `preview_edit_count` | INTEGER | 미리보기에서 바꾼 조각 수 (D-19) |
 | `audio_ms` | INTEGER | 녹음 길이 |
-| `latency_ms` | INTEGER | 키를 뗀 뒤 입력까지 |
+| `latency_ms` | INTEGER | 키를 뗀 뒤 입력까지. 미리보기 방식이면 미리보기가 뜰 때까지 (D-19) |
 | `stt_tail_ms`, `llm_ms` | INTEGER | 키를 뗀 뒤 마지막 조각 전사 시간, LLM 시간 |
 | `chunk_count` | INTEGER | VAD 조각 수 |
 | `llm_input_tokens`, `llm_output_tokens` | INTEGER | API 사용량 확인용 |

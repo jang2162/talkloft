@@ -1,6 +1,6 @@
 # 평가 세트
 
-설계: [docs/design/evaluation.md](../docs/design/evaluation.md)
+설계: [docs/guides/design/evaluation.md](../docs/guides/design/evaluation.md)
 
 ## 파일
 

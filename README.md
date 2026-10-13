@@ -6,27 +6,27 @@
 
 ## 문서
 
-- [구현 안내](docs/implementation-guide.md) — 구현을 시작하는 사람은 여기서부터
-- [MVP 설계](docs/plan/mvp.md)
-- [2단계 확장 계획](docs/plan/phase2.md)
-- [결정 로그](docs/decisions/README.md)
+- [구현 안내](docs/guides/implementation-guide.md) — 구현을 시작하는 사람은 여기서부터
+- [MVP 설계](docs/guides/plan/mvp.md)
+- [2단계 확장 계획](docs/guides/plan/phase2.md)
+- [결정 로그](docs/adr/readme.md)
 - 상세 설계
-    - [저장소와 크레이트 구조](docs/design/workspace.md)
-    - [모델 관리](docs/design/models.md)
-    - [첫 실행 안내](docs/design/onboarding.md)
-    - [로그와 진단 정보](docs/design/logging.md)
-    - [배포: 서명, 설치 파일, 업데이트](docs/design/distribution.md)
-    - [단축키와 프로필](docs/design/hotkeys-profiles.md)
-    - [제공자 인터페이스](docs/design/providers.md)
-    - [설정 파일 스키마](docs/design/config.md)
-    - [로컬 저장소 스키마](docs/design/storage.md)
-    - [텍스트 입력과 포커스 앱 감지](docs/design/text-insertion.md)
-    - [LLM 정리 프롬프트와 출력 검사](docs/design/cleanup-prompt.md)
-    - [평가 세트와 채점 도구](docs/design/evaluation.md)
-    - [플로팅 UI와 미리보기 편집 (후속)](docs/design/floating-ui.md)
-    - [선택 텍스트 맥락과 명령 편집 (후속)](docs/design/selection-context.md)
-    - [플레이그라운드 (후속)](docs/design/playground.md)
-    - [사용 통계 대시보드 (후속)](docs/design/stats-dashboard.md)
+    - [저장소와 크레이트 구조](docs/guides/design/workspace.md)
+    - [모델 관리](docs/guides/design/models.md)
+    - [첫 실행 안내](docs/guides/design/onboarding.md)
+    - [로그와 진단 정보](docs/guides/design/logging.md)
+    - [배포: 서명, 설치 파일, 업데이트](docs/guides/design/distribution.md)
+    - [단축키와 프로필](docs/guides/design/hotkeys-profiles.md)
+    - [제공자 인터페이스](docs/guides/design/providers.md)
+    - [설정 파일 스키마](docs/guides/design/config.md)
+    - [로컬 저장소 스키마](docs/guides/design/storage.md)
+    - [텍스트 입력과 포커스 앱 감지](docs/guides/design/text-insertion.md)
+    - [LLM 정리 프롬프트와 출력 검사](docs/guides/design/cleanup-prompt.md)
+    - [평가 세트와 채점 도구](docs/guides/design/evaluation.md)
+    - [플로팅 UI와 미리보기 편집 (후속)](docs/guides/design/floating-ui.md)
+    - [선택 텍스트 맥락과 명령 편집 (후속)](docs/guides/design/selection-context.md)
+    - [플레이그라운드 (후속)](docs/guides/design/playground.md)
+    - [사용 통계 대시보드 (후속)](docs/guides/design/stats-dashboard.md)
 - [평가 세트 녹음 카드](eval/README.md)
 
 ## 라이선스

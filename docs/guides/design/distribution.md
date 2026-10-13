@@ -1,0 +1,98 @@
+# 배포: 서명, 설치 파일, 업데이트 (D-25)
+
+- 상태: 확정 (2026-10-10). 공개 배포는 나중에 한다. Apple Developer Program은 아직 가입하지 않았다.
+- 관련 결정: [D-25](../../adr/d-25-distribution.md), [D-21 크레이트 구조](workspace.md), [D-22 모델 관리](models.md), [D-23 첫 실행](onboarding.md)
+- 참고: Handy `tauri.conf.json`, `Entitlements.plist`, `.github/workflows/release.yml` (main, 2026-10-08)
+
+배포는 두 시기로 나눈다. 지금(개발과 혼자 사용)은 돈을 들이지 않고 macOS 권한이 빌드마다 풀리지 않게만 한다. 공개 배포 때는 Apple Developer Program에 가입해 서명·공증을 하고, 자동 업데이트를 켠다. 공개 배포에 필요한 설정과 빌드 과정은 지금 만들어 두되, 비밀값이 없으면 서명 단계만 건너뛰게 한다.
+
+| 항목 | 지금 (개발·혼자 사용) | 공개 배포 |
+| --- | --- | --- |
+| macOS 서명 | 내 컴퓨터에서 만든 고정 인증서로 서명 (무료) | Developer ID 인증서 + 공증 (Apple Developer Program 연 $99) |
+| Windows 서명 | 없음 | Azure Trusted Signing (Handy와 같음) 또는 코드 서명 인증서 |
+| 설치 파일 | 직접 빌드한 `.app` | macOS `.dmg`, Windows NSIS 설치 프로그램 |
+| 업데이트 | 직접 빌드 | GitHub Releases + Tauri 업데이터 |
+| 비공개 테스터 | 서명 안 된 `.dmg` + 실행 방법 안내 | 해당 없음 |
+
+## 지금: 권한이 풀리지 않게 하기
+
+macOS는 마이크·접근성 권한을 앱의 서명 정보에 묶어 기억한다. 서명하지 않거나 임시 서명(`-`, Handy 기본값)으로 빌드하면 빌드마다 서명 정보가 바뀌어, 다시 빌드할 때마다 접근성 권한을 새로 줘야 할 수 있다. 단축키와 붙여넣기가 접근성에 달려 있어 개발이 매번 막힌다.
+
+- 키체인 접근의 "인증서 지원"으로 코드 서명용 자체 서명 인증서(예: `talkloft local signing`)를 한 번 만들고, 개발 빌드를 항상 이 인증서로 서명한다. Apple ID나 비용이 필요 없다.
+- 대안: Xcode에 Apple ID를 넣으면 무료로 받는 "Apple Development" 인증서. 둘 다 서명 정보가 빌드마다 같다.
+- 빌드 스크립트는 환경 변수 `TALKLOFT_SIGNING_IDENTITY`가 있으면 그 인증서로, 없으면 임시 서명으로 빌드하고 "접근성 권한이 다시 필요할 수 있음"을 출력한다.
+- 앱(`talkloft-app`)과 CLI(`talkloft`)를 같은 인증서로 서명한다. 키체인 항목 접근 허락(D-21)도 같은 서명끼리면 줄어들 가능성이 높다.
+- **구현 1단계 시작 때 확인할 것:** 자체 서명 인증서로 다시 빌드해도 접근성 권한이 유지되는지. 유지되지 않으면 무료 Apple Development 인증서로 바꾼다.
+
+Windows는 개발 중 서명이 필요 없다.
+
+## 공개 배포: macOS
+
+- 대상: Apple Silicon만(D-01). 최소 macOS 버전은 구현 때 Tauri·transcribe.cpp 요구 사항을 보고 정한다.
+- Developer ID Application 인증서로 서명하고, hardened runtime을 켠다.
+- Entitlements: `com.apple.security.device.audio-input`(마이크). hardened runtime에서는 이것이 없으면 녹음이 무음이 된다. 접근성은 entitlement가 아니라 사용자 허락이다.
+- 앱 번들 안의 모든 실행 파일을 서명한다: `talkloft-app`, `talkloft`(CLI), 엔진 워커로 다시 띄우는 실행 파일(같은 파일이라 추가 없음).
+- 공증: `notarytool`에 App Store Connect API 키로 제출하고, 통과하면 `stapler`로 결과를 붙인다.
+- 형식: `.dmg` 안에 `.app`. CLI는 `Talkloft.app/Contents/MacOS/talkloft`에 넣고, 설정 창의 "CLI 설치"가 링크를 건다(D-21).
+
+## 공개 배포: Windows
+
+- 대상: x64. ARM64는 수요가 생기면 추가한다.
+- NSIS 설치 프로그램, 사용자별 설치(관리자 권한 불필요). CLI `talkloft.exe`를 앱 옆에 두고 사용자 PATH에 더한다.
+- GPU: Vulkan 백엔드 DLL을 함께 넣는다(Handy 방식). 설치 파일 안의 모든 실행 파일과 DLL을 서명한다.
+- 서명: Azure Trusted Signing(월 사용료 방식)을 우선 검토한다. 서명 전까지는 SmartScreen 경고가 뜨고, 배포 안내에 "추가 정보 → 실행"을 적는다.
+
+## 자동 업데이트
+
+- Tauri 업데이터 플러그인을 쓴다. 확인 주소는 GitHub Releases의 `latest/download/latest.json`.
+- 업데이트 파일은 업데이터 전용 키(minisign)로 서명하고, 앱에는 공개키를 넣는다. 비밀키는 GitHub 저장소 비밀값과 오프라인 백업 두 곳에 둔다. 비밀키를 잃으면 기존 사용자에게 업데이트를 보낼 수 없다.
+- 확인 정책: "앱은 사용자가 시킨 일에만 네트워크를 쓴다"(구현 안내 규칙 11)에 맞춰, 첫 실행 안내(D-23)에서 "업데이트 자동 확인"을 묻는다. 켜면 하루 한 번 `latest.json`만 받는다(GitHub에 IP가 보인다는 점을 함께 적음). 끄면 설정 창의 "업데이트 확인"으로만 확인한다.
+- 설치: 백그라운드로 받아 두고, 다음 재시작 때 적용한다. 녹음·처리·미리보기 중에는 재시작을 묻지 않는다.
+- 모델 카탈로그는 앱 업데이트로만 바뀐다(D-22). 새 모델이 추가돼도 사용자가 고르기 전에는 받지 않는다.
+
+## 버전과 호환
+
+- 버전은 SemVer, 1.0 전까지 `0.x`. 앱, CLI, 카탈로그가 같은 버전을 쓴다.
+- DB 마이그레이션은 앞으로만 간다. 마이그레이션 전에 `talkloft.db`를 `talkloft.db.bak-<이전 버전>`으로 복사해 둔다.
+- 설정 파일은 낮은 `version`을 코드에서 변환해 읽는다(D-09). 앱이 파일을 고쳐 쓰지 않으므로 이전 버전 앱으로 돌아가도 설정 파일은 그대로 쓸 수 있다. DB는 이전 버전으로 되돌리기를 지원하지 않는다(백업으로 복구).
+
+## 출시 빌드 과정
+
+```mermaid
+flowchart LR
+    tag["태그 v0.x.y"] --> ci["GitHub Actions<br/>macOS arm64 · Windows x64"]
+    ci --> test[시험·린트]
+    test --> build[빌드]
+    build --> sign{서명 비밀값 있음?}
+    sign -- 예 --> signed["서명 · 공증(macOS)<br/>업데이터 서명"]
+    sign -- 아니오 --> unsigned["서명 없는 빌드<br/>'unsigned' 표시"]
+    signed --> draft[GitHub Release 초안 + latest.json]
+    unsigned --> draft
+    draft --> human[사람이 확인 후 게시]
+```
+
+- 태그를 밀면 빌드하고 Release 초안을 만든다. 게시는 사람이 확인한 뒤 한다.
+- 서명 비밀값이 없으면 서명 단계를 건너뛰고 파일 이름에 `unsigned`를 붙인다. Apple Developer 가입 전에도 같은 과정으로 비공개 테스트용 빌드를 만들 수 있다.
+- 비밀값 목록: macOS 인증서(p12)와 암호, App Store Connect API 키, 업데이터 서명 비밀키와 암호, Windows 서명 자격 증명.
+
+## 라이선스 고지
+
+- `THIRD_PARTY_NOTICES.md`(Handy 등 가져온 코드)와, 빌드 때 `cargo-about`·npm 라이선스 도구로 만든 의존성 라이선스 목록을 앱에 넣고 "정보" 창에서 보여 준다.
+- Silero VAD 모델(MIT)의 고지를 함께 넣는다. STT 모델 라이선스는 받기 전에 보여 준다(D-22).
+
+## 비공개 테스트 (Apple Developer 가입 전)
+
+다른 사람에게 미리 써 보게 하려면 서명 없는 `.dmg`를 주고 다음을 안내한다.
+
+1. 앱을 응용 프로그램 폴더로 옮긴다.
+2. 처음 열 때 막히면 시스템 설정 → 개인정보 보호 및 보안에서 "확인 없이 열기"를 누른다.
+3. 업데이트는 새 `.dmg`를 다시 받아 덮어쓴다(자동 업데이트 없음). 서명 정보가 빌드마다 바뀌므로 접근성 권한을 다시 줘야 할 수 있다.
+
+## 공개 배포 전 할 일
+
+- [ ] Apple Developer Program 가입, Developer ID Application 인증서와 App Store Connect API 키 발급
+- [ ] Windows 서명 방식 결정(Azure Trusted Signing 계정 등)
+- [ ] 업데이터 서명 키 생성과 오프라인 백업
+- [ ] 최소 macOS 버전 결정
+- [ ] 첫 실행 안내에 "업데이트 자동 확인" 단계 추가
+- [ ] 배포 안내 페이지(설치, 권한, 데이터가 어디로 가는지)

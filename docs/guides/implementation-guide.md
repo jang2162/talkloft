@@ -1,0 +1,130 @@
+# 구현 안내
+
+- 대상: talkloft를 구현하는 사람(또는 에이전트)
+- 기준일: 2026-10-10. 설계는 결정 25개 중 21개 확정, 남은 4개(D-05~D-07, D-13)는 구현 1단계에서 평가로 정한다.
+
+이 문서는 구현을 시작하기 전에 읽을 순서, 어기면 안 되는 규칙, 1단계 작업과 완료 조건, 구현 중 확인할 것을 한곳에 모은 것이다. 세부 내용은 각 설계 문서가 원본이고, 이 문서는 길잡이다. 둘이 다르면 설계 문서를 따르고 이 문서를 고친다.
+
+## 먼저 읽을 문서
+
+| 순서 | 문서 | 왜 |
+| --- | --- | --- |
+| 1 | [MVP 설계](plan/mvp.md) | 무엇을 왜 만드는지, 성공 기준 세 가지, 로드맵 1~9단계 |
+| 2 | [결정 로그](../adr/readme.md) | 확정·미결 결정 한눈에 보기 |
+| 3 | [저장소와 크레이트 구조](design/workspace.md) | 크레이트 경계, 의존 방향, 1단계 구현 순서 |
+| 4 | [제공자 인터페이스](design/providers.md) | core의 trait, 체인, 폴백, 시간 예산 |
+| 5 | [설정 파일 스키마](design/config.md), [로컬 저장소 스키마](design/storage.md) | 1단계 첫 작업 대상 |
+| 6 | [로그와 진단 정보](design/logging.md) | 첫 줄부터 지켜야 할 내용 보호 규칙 |
+| 7 | [평가 세트와 채점 도구](design/evaluation.md) | `talkloft eval`과 남은 결정을 정하는 방법 |
+| 8 | 작업하는 영역의 설계 문서 | 아래 "문서 지도" |
+
+## 어기면 안 되는 규칙
+
+설계 전체에 걸친 약속이다. 어겨야 할 이유가 생기면 구현하지 말고 결정부터 바꾼다(아래 "결정을 바꿀 때").
+
+| # | 규칙 | 근거 |
+| --- | --- | --- |
+| 1 | `talkloft-core`는 OS, UI, 네트워크, STT 엔진을 모른다. 오디오·STT·LLM은 core의 trait으로만 쓴다 | [D-21](../adr/d-21-workspace.md) |
+| 2 | 의존은 위에서 아래로만. `talkloft-platform`은 core에 의존하지 않는다 | [D-21](../adr/d-21-workspace.md) |
+| 3 | 받아쓴 텍스트·선택 텍스트·프롬프트·LLM 응답은 `Sensitive<String>`으로 다루고, 로그에는 ID와 수치만 남긴다. 창 제목·클립보드·API 키·오디오는 어떤 로그에도 남기지 않는다 | [D-24](../adr/d-24-logging.md) |
+| 4 | 오디오는 디스크에 쓰지 않는다. 예외는 `keep_audio`(디버그)와 사용자가 켠 최근 오디오 보관뿐 | [D-10](../adr/d-10-storage-schema.md), [D-17](../adr/d-17-playground.md) |
+| 5 | API 키는 OS 보안 저장소에만 둔다. 설정 파일에는 `keychain:`·`env:` 참조만 허용하고 평문 키는 오류로 거부한다 | [D-09](../adr/d-09-config-schema.md) |
+| 6 | 설정 파일은 사람이 쓰는 원본이다. 앱이 자동으로 고쳐 쓰지 않는다(예외: 에이전트 경로의 `propose → 확인 → apply`, 첫 실행 기본 파일 생성) | [D-09](../adr/d-09-config-schema.md), [D-17](../adr/d-17-playground.md) |
+| 7 | 받아쓴 텍스트는 녹음을 시작한 앱이 아직 앞에 있을 때만 붙여넣는다. 클립보드는 읽기 영수증을 받은 뒤, 아직 우리가 갖고 있을 때만 복원한다 | [D-11](../adr/d-11-text-insertion.md) |
+| 8 | 맥락으로 쓴 선택 텍스트는 덮어쓰지 않는다 | [D-20](../adr/d-20-selection-context.md) |
+| 9 | 사용자 프롬프트 층은 기본 규칙 뒤에 추가만 된다. 답변 금지 규칙과 출력 검사는 끌 수 없다 | [D-12](../adr/d-12-cleanup-prompt.md), [D-17](../adr/d-17-playground.md) |
+| 10 | LLM 체인 끝에는 항상 `raw`가 있다. 어떤 실패에도 무언가는 입력되거나 클립보드에 남는다(취소 제외) | [D-08](../adr/d-08-provider-interface.md) |
+| 11 | 앱은 사용자가 시킨 일에만 네트워크를 쓴다: 모델 받기, 설정한 LLM 호출, API 키 확인. 카탈로그를 받아 오거나 사용 기록을 보내지 않는다 | [D-22](../adr/d-22-models.md), [D-24](../adr/d-24-logging.md) |
+| 12 | 모델은 카탈로그의 고정 리비전에서 받고 sha256이 맞아야 쓴다 | [D-22](../adr/d-22-models.md) |
+| 13 | `talkloft` CLI의 `--json` 출력과 `talkloft mcp`의 표준 출력은 기계용이다. 로그나 안내 문구를 섞지 않는다 | [D-17](../adr/d-17-playground.md), [D-24](../adr/d-24-logging.md) |
+| 14 | DB의 모든 행은 ULID, `created_at`·`updated_at`·`device_id`를 가지고, 삭제는 톰스톤이다 | [D-10](../adr/d-10-storage-schema.md) |
+| 15 | Handy에서 가져온 코드는 `UPSTREAM.md`(원본 경로·커밋·변경점)와 저작권 고지를 함께 둔다 | [D-04](../adr/d-04-handy-reuse.md), [D-21](../adr/d-21-workspace.md) |
+| 16 | 공통 의존성 버전은 워크스페이스 루트에서 고정한다(`transcribe-cpp =0.3.1` 등) | [D-21](../adr/d-21-workspace.md) |
+
+## 1단계 작업과 완료 조건
+
+로드맵 1단계(기본 앱)의 범위: 녹음 → STT → 사전 치환 → 입력, 단축키, 녹음 알약, 첫 실행 안내(1~5, 8단계), 모델 받기, 트레이스·수정 로그 기록, `talkloft eval`과 읽기 전용 `traces`. LLM 정리는 3단계지만, `llm` 크레이트는 1단계 끝에 만들어 평가에서 미리 쓸 수 있다.
+
+| # | 작업 | 완료 조건 | 설계 |
+| --- | --- | --- | --- |
+| 1 | 워크스페이스 뼈대 | 크레이트 10개와 실행 파일 2개가 빈 채로 빌드됨. `rust-toolchain.toml`, `THIRD_PARTY_NOTICES.md`. CI(macOS·Windows: fmt·clippy·test, Linux: OS 비의존 크레이트)가 통과. macOS 개발 빌드를 고정 자체 서명 인증서로 서명하는 스크립트(`TALKLOFT_SIGNING_IDENTITY`) | [workspace](design/workspace.md), [distribution](design/distribution.md#지금-권한이-풀리지-않게-하기) |
+| 2 | `config` | 세 설정 파일 타입, 검증(오류에 파일·줄·키 경로), `version`, 평문 키 거부, 단축키 충돌 검사, 기본 파일 생성, JSON Schema 출력. 설계 문서의 예시 YAML이 그대로 읽힘 | [config](design/config.md) |
+| 3 | `store` | 마이그레이션으로 `device`·`utterance`·`correction`·`prompt_version`·`prompt_proposal` 생성. 후속 단계 열도 NULL 허용으로 미리 둠. WAL, ULID, 톰스톤. 왕복 시험 | [storage](design/storage.md), [playground](design/playground.md#저장소-변경-d-10-확장) |
+| 4 | `core` 골격 | trait(`SttProvider`, `LlmProvider`, `AudioSource`), `SttChain`·`LlmChain`(제공자별 타임아웃 + 발화 예산 + `raw`), 사전 치환(조사 허용, 긴 것 먼저, 정규식), `Sensitive<String>`, 녹음 세션과 조각 전사, 트레이스 기록, 말투 등급 분류. 가짜 제공자로 폴백·타임아웃·취소 시험 | [providers](design/providers.md), [config](design/config.md#dictionaryyaml) |
+| 5 | `eval` + `talkloft eval` | 매니페스트 읽기, 정규화 CER, 단계별 용어 정확도, 과잉 복원율, 말투 유지율, `summary.md`·`items.jsonl`, `compare`. 텍스트만으로 지표를 계산하는 시험 | [evaluation](design/evaluation.md) |
+| 6 | `audio`, `engine` | Handy `audio_toolkit`·`engine_supervisor` 옮기기(`UPSTREAM.md` 포함), `TranscribeCppStt`, 카탈로그 3개 모델, 받기·이어받기·sha256 검증, 준비 운전, GPU 실패 시 CPU 재시도. `talkloft models download whisper-small`과 `talkloft eval --realtime`이 공개 예제 음성으로 동작 | [models](design/models.md), [D-04](../adr/d-04-handy-reuse.md) |
+| 7 | `llm` | `OpenAiCompatibleLlm`, `AnthropicLlm`, 오류 분류, 키는 `secrecy`. 정리 프롬프트 조립·출력 검사는 core. `talkloft eval`에서 LLM 단계까지 측정 | [providers](design/providers.md), [cleanup-prompt](design/cleanup-prompt.md) |
+| 8 | `platform` + 데스크톱 앱 | 단축키 4방식(handy-keys), 포커스 앱 기록, 붙여넣기와 영수증 복원·클립보드 기록 제외 표시, 녹음 알약(프로필 이름·음량·시간), 첫 실행 안내 1~5·8단계, 트레이 준비 상태, 기록 화면 편집과 `fix_last`. 아래 "수동 확인 목록" 통과 | [hotkeys-profiles](design/hotkeys-profiles.md), [text-insertion](design/text-insertion.md), [floating-ui](design/floating-ui.md), [onboarding](design/onboarding.md) |
+| 9 | `talkloft traces` | `list`, `show`, `diff` 읽기 전용, `--json` | [playground](design/playground.md#cli) |
+| 10 | 로그 | 실행 파일별 로그, 교체·보존, 카나리아 누출 시험이 CI에서 통과, 진단 정보 내보내기 | [logging](design/logging.md) |
+
+## 1단계에서 정할 결정
+
+평가 세트 녹음이 끝나면(사용자 작업, [eval/README.md](../../eval/README.md)) 아래 순서로 정하고, 결과 요약을 `eval/reports/`에 커밋한 뒤 결정 문서를 쓴다.
+
+| 순서 | 결정 | 방법 |
+| --- | --- | --- |
+| 1 | D-05 STT 모델 | whisper-large-v3-turbo와 Qwen3-ASR-1.7B를 `dev` 세트로 비교(STT CER, STT 단계 용어 정확도, 꼬리 지연). 기준 마이크는 맥북 내장(D-15) |
+| 2 | D-13 조각 나누기 기준 | 정한 STT 모델로 `--vad-pause-ms` 300·400·500, 최대 조각 길이를 바꿔 실시간 모드로 비교 |
+| 3 | D-06 로컬 LLM, D-07 API LLM | LLM 단계까지 돌려 최종 CER, 용어 정확도, 답변·요약 실패, 말투 유지율, 지연 비교 |
+| 4 | D-12 기준값 | 출력 검사 길이 비율과 용어 보존 기준을 오탐률·누락률로 조정 |
+| 5 | 확인 | 고른 조합을 `holdout`으로 한 번 확인 |
+| 6 | D-03 재검토 | 고른 모델의 실제 메모리·지연으로 최소·권장 사양 확정 |
+
+## 구현 중 확인할 것
+
+| 항목 | 확인 방법 | 출처 |
+| --- | --- | --- |
+| 붙여넣기 영수증이 실제 앱에서 오는지 | 아래 수동 확인 목록. 안 되는 앱은 `restore: fixed_delay`로 | [D-11](../adr/d-11-text-insertion.md) |
+| 앱과 CLI가 같은 키체인 항목을 묻지 않고 읽는지 | 서명·키체인 접근 그룹 시험, 안 되면 첫 사용 때 한 번 허락 | [D-21](../adr/d-21-workspace.md) |
+| 말투 등급 분류 정확도 | 평가 세트 `expected` 문장으로 분류기 점검 | [D-17](../adr/d-17-playground.md) |
+| Windows GPU: Vulkan 기본, CUDA 비교 | 같은 평가 세트로 꼬리 지연 비교 | [D-04](../adr/d-04-handy-reuse.md) |
+| 카카오톡·Discord 번들 ID | `osascript -e 'id of app "KakaoTalk"'` 등 | [config](design/config.md#profilesyaml) |
+| `vad-rs` Handy 포크 커밋 고정 | 가져올 때 커밋 해시를 `Cargo.toml`과 `UPSTREAM.md`에 기록 | [D-04](../adr/d-04-handy-reuse.md) |
+| 자체 서명 인증서로 다시 빌드해도 접근성 권한이 유지되는지 | 서명 후 두 번 빌드해 권한 화면 확인. 안 되면 무료 Apple Development 인증서 | [D-25](../adr/d-25-distribution.md) |
+| 접근성 권한을 켠 뒤 단축키가 재시작 없이 등록되는지 | 첫 실행 안내에서 확인, 안 되면 재시작 버튼 | [onboarding](design/onboarding.md#권한-macos) |
+| 로컬 소형 LLM에서 템플릿 길이 영향 | 평가 세트로 축약 템플릿과 비교 | [cleanup-prompt](design/cleanup-prompt.md#평가로-조정할-것) |
+
+### 수동 확인 목록 (작업 8)
+
+macOS 기준으로 먼저 하고, Windows는 같은 목록을 반복한다.
+
+| 대상 앱 | 확인 |
+| --- | --- |
+| 터미널(Terminal, iTerm2) + Claude Code | 붙여넣기, 영수증 복원, `window_title` 프로필 매칭, Enter 안 누름 |
+| VS Code·Cursor | 붙여넣기, 영수증 복원 |
+| Slack, 카카오톡, Discord | 붙여넣기, 메신저 프로필 매칭 |
+| Chrome·Safari 입력 칸 | 여러 번 읽는 앱의 조용한 시간 처리 |
+| 메일 | 문서 프로필 매칭 |
+| 공통 | 녹음 중 다른 앱으로 이동 시 클립보드에만 남김, 클립보드 관리자(Maccy 등)에 받아쓴 텍스트가 안 남음, 취소, 녹음 알약이 포커스를 빼앗지 않음 |
+
+## 결정을 바꿀 때
+
+1. 확정된 결정은 고쳐 쓰지 않는다. 새 ID(D-27…)로 결정 문서를 추가하고, 기존 문서 상태 줄에 "D-xx에서 보완" 또는 "D-xx로 대체됨"을 적는다.
+2. 해당 설계 문서를 새 결정에 맞게 고치고, 결정 로그 표와 이 문서의 규칙 표를 함께 고친다.
+3. 결정 문서 형식: 상태(날짜), 설계 링크, 결정, 근거, 검토한 대안(있으면), 확인할 것.
+4. 설계 문서와 결정 문서는 한국어 "~한다"체, 다이어그램은 Mermaid로 쓴다.
+
+## 문서 지도
+
+| 작업 영역 | 문서 |
+| --- | --- |
+| 설정 | [config](design/config.md) |
+| DB | [storage](design/storage.md) |
+| STT·LLM 호출과 폴백 | [providers](design/providers.md) |
+| 모델 목록·받기 | [models](design/models.md) |
+| 정리 프롬프트·출력 검사 | [cleanup-prompt](design/cleanup-prompt.md) |
+| 단축키·프로필 | [hotkeys-profiles](design/hotkeys-profiles.md) |
+| 붙여넣기·포커스 앱 | [text-insertion](design/text-insertion.md) |
+| 녹음 알약·미리보기 (5단계) | [floating-ui](design/floating-ui.md) |
+| 선택 텍스트 (6단계) | [selection-context](design/selection-context.md) |
+| 플레이그라운드·CLI·MCP (8단계) | [playground](design/playground.md) |
+| 통계 (9단계) | [stats-dashboard](design/stats-dashboard.md) |
+| 첫 실행 | [onboarding](design/onboarding.md) |
+| 로그 | [logging](design/logging.md) |
+| 평가 | [evaluation](design/evaluation.md), [eval/](../../eval/README.md) |
+| 크레이트 구조 | [workspace](design/workspace.md) |
+| 서명·설치 파일·업데이트 | [distribution](design/distribution.md) |
+| 2단계(모바일·동기화) | [phase2](plan/phase2.md) |
+
+공개 배포 전 할 일(Apple Developer 가입, 서명 키, 업데이트 확인 단계 등)은 [배포 설계](design/distribution.md#공개-배포-전-할-일)의 목록을 따른다.

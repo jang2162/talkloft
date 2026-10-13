@@ -1,0 +1,10 @@
+{
+  "name": "talkloft",
+  "private": true,
+  "scripts": {
+    "prepare": "pnpm exec ruler apply"
+  },
+  "devDependencies": {
+    "@intellectronica/ruler": "0.3.44"
+  }
+}

@@ -25,3 +25,8 @@ talkloft-runtime = { path = "crates/runtime" }
 clap = { version = "4.6", features = ["derive"] }
 tauri = "2.12"
 tauri-build = "2.7"
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+rusqlite_migration = "2.6.0"
+ulid = "3.0"
+thiserror = "2.0"
+tempfile = "3.27"

@@ -34,7 +34,7 @@ flowchart LR
 | --- | --- | --- |
 | `SttProvider` | PCM 조각 하나를 텍스트로 | 조각 나누기, 문맥 관리, 재시도 |
 | `LlmProvider` | 메시지 목록을 보내고 응답 텍스트 하나를 받음 | 프롬프트 조립, 출력 검사, 재시도 |
-| `StreamingTranscriber` | VAD 조각을 순서대로 STT에 넣고, 앞 조각 텍스트를 다음 요청의 `prompt`로 넘김 | 제공자 선택 |
+| `StreamingTranscriber` | VAD 조각을 순서대로 STT에 넣고, 앞 조각 텍스트를 다음 요청의 `prompt`로 넘김. 조각 텍스트는 앞뒤 공백을 떼고 빈 것은 빼고 공백 하나로 잇는다. `context_prompt`는 지금까지 이은 전체다(길이 제한 없음, 첫 조각은 없음) | 제공자 선택 |
 | `SttChain`, `LlmChain` | 설정의 제공자 순서대로 시도, 타임아웃과 오류 분류, 폴백 | 요청 내용 변경 |
 | `Cleaner` | 프로필·사전·few-shot으로 LLM 요청 조립, 출력 검사(D-12) | 네트워크 호출 |
 
@@ -52,14 +52,18 @@ pub struct SttRequest {
     pub pcm: Arc<[f32]>,            // 16 kHz mono
     pub language: Option<String>,   // "ko" 고정 또는 None(자동 감지)
     pub vocabulary: Vec<String>,    // 우선순위 순 용어 목록
-    pub context_prompt: Option<String>, // 앞 조각까지의 전사 텍스트
+    pub context_prompt: Option<Sensitive<String>>, // 앞 조각까지의 전사 텍스트
 }
 
 pub struct SttResult {
-    pub text: String,
+    pub text: Sensitive<String>,
     pub language: Option<String>,
     pub elapsed: Duration,
-    pub model: String,              // 기록용
+    pub model: String,              // 기록용. 카탈로그 모델이면 카탈로그 id
+    pub revision: Option<String>,   // 모델 파일의 고정 리비전
+    pub quant: Option<String>,      // 양자화, 소문자(q8_0)
+    pub sha256_prefix: Option<String>, // 검증한 모델 파일 sha256 앞 12자(소문자)
+    pub device: Option<String>,     // 실제로 처리한 장치 "gpu" | "cpu"
 }
 
 pub struct SttCapabilities {
@@ -70,9 +74,34 @@ pub struct SttCapabilities {
 ```
 
 - MVP 구현은 `TranscribeCppStt` 하나다. Handy에서 가져온 `engine_supervisor`의 `transcribe(pcm, RunOptions)`를 블로킹 스레드에서 호출하고, `SttRequest`를 `RunOptions`의 `language`, `vocabulary`, `prompt`로 옮긴다.
-- 기능이 없는 모델이면 해당 필드를 버리고 경고 로그만 남긴다(예: 문맥 프롬프트를 받지 않는 모델).
+- 받아쓴 내용·프롬프트·응답 필드는 `Sensitive<String>`이다(D-24). 제공자 구현만 `expose()`로 꺼낸다.
+- 기능이 없는 모델이면 해당 필드를 버리고 경고 로그만 남긴다(예: 문맥 프롬프트를 받지 않는 모델). 버리는 것은 `SttChain`이 제공자마다 하고(조각마다 경고 한 줄), 제공자 구현은 받은 필드를 그대로 쓴다.
+- `SttResult`의 `revision`·`quant`·`sha256_prefix`는 카탈로그 모델일 때만 있다(`model_path` 모델은 `None`). `device`는 `device: auto`에서 GPU 실패 → CPU 재시도를 거쳤으면 `cpu`다. 이 값들은 트레이스의 `stt_params_json`에 남는다([모델](models.md) 「기록과 재현」).
 - 2단계의 `OpenAiCompatibleStt`는 `/v1/audio/transcriptions`에 `language`, `prompt`를 그대로 보낸다. 같은 trait이라 오케스트레이터는 바뀌지 않는다.
 - transcribe-cpp의 네이티브 스트리밍(`Stream::feed`)은 스트리밍 전용 모델용이라 쓰지 않는다. Whisper·Qwen3-ASR은 조각 단위 `run`으로 처리한다.
+
+## 오디오 입력
+
+```rust
+#[async_trait]
+pub trait AudioSource: Send + Sync {
+    fn input_device(&self) -> Option<String>;   // 녹음에 쓰는 장치 이름(utterance.input_device)
+    async fn next_chunk(&self) -> Result<Option<AudioChunk>, AudioError>;
+    fn stop(&self);                             // 키를 뗐거나 취소. 여러 번 불러도 된다
+}
+
+pub struct AudioChunk {
+    pub pcm: Arc<[f32]>,            // 16 kHz mono
+    pub start_ms: u64,              // 녹음 시작부터 잰 밀리초
+    pub end_ms: u64,
+}
+```
+
+- 객체 하나가 녹음 하나다. 녹음을 시작하는 쪽이 새로 만들어 `RecordingSession`에 넘긴다.
+- 메서드가 `&self`인 것은 세션이 `next_chunk`를 기다리는 동안 다른 작업에서 `stop`을 부를 수 있어야 해서다.
+- `stop` 뒤에는 아직 자르지 않은 꼬리를 마지막 조각으로 내고, 그다음부터 `Ok(None)`을 낸다. 녹음기를 멈추다 실패하면 꼬리 조각 다음에 `AudioError::Stream`을 한 번 내고 `Ok(None)`으로 끝난다.
+- `AudioError`는 `Device`(장치가 없거나 열 수 없음, 권한 거부 포함)와 `Stream`(녹음 중 스트림이 끊김)이다. 설명에는 장치 이름·OS 오류 코드 같은 메타데이터만 넣는다.
+- 구현은 `talkloft-audio`의 `RecordingSource`(cpal 녹음)다. 정지(`stop`)는 녹음기가 남은 소리를 비우는 동안 부른 스레드를 막을 수 있어(정상 수 ms, 장치가 빠졌으면 최대 2초) async 작업 안에서는 `spawn_blocking`으로 부른다. `stop` 없이 버리면 녹음을 취소한다.
 
 ## LLM 제공자
 
@@ -85,27 +114,41 @@ pub trait LlmProvider: Send + Sync {
 }
 
 pub struct LlmRequest {
-    pub system: String,
+    pub system: Sensitive<String>,
     pub messages: Vec<ChatMessage>, // few-shot 예시 쌍 + 마지막 user 메시지
     pub temperature: f32,
     pub max_output_tokens: u32,
 }
 
+pub struct ChatMessage {
+    pub role: ChatRole,             // User | Assistant. system은 LlmRequest.system으로 따로 보낸다
+    pub content: Sensitive<String>,
+}
+
 pub struct LlmResult {
-    pub text: String,
-    pub model: String,
+    pub text: Sensitive<String>,
+    pub model: String,              // 응답에 모델 이름이 없으면 설정의 모델 이름
     pub input_tokens: Option<u32>,
     pub output_tokens: Option<u32>,
     pub elapsed: Duration,
+}
+
+pub struct LlmCapabilities {
+    pub text_leaves_device: bool,   // 설정 화면의 전송 표시용
 }
 ```
 
 | 구현 | 대상 | 비고 |
 | --- | --- | --- |
-| `OpenAiCompatibleLlm` | OpenAI, Gemini(OpenAI 호환), Ollama, llama.cpp 서버, LM Studio, OpenRouter | `base_url`, `model`, 선택적 API 키 |
-| `AnthropicLlm` | Anthropic Messages API | `system`을 별도 필드로 전송 |
+| `OpenAiCompatibleLlm` | OpenAI, Gemini(OpenAI 호환), Ollama, llama.cpp 서버, LM Studio, OpenRouter | `POST {base_url}/chat/completions`, `model`, 선택적 API 키(없으면 `Authorization`을 보내지 않음). system은 첫 메시지. 출력 상한은 `max_tokens`로 보낸다(로컬 서버가 모두 받는 이름) |
+| `AnthropicLlm` | Anthropic Messages API | `POST {base_url}/messages`, `x-api-key`, `anthropic-version: 2023-06-01`. `system`을 별도 필드로 전송. 응답의 `text` 블록만 잇고 `thinking` 등 다른 블록은 버린다. 키가 없으면 요청을 보내지 않고 `Auth` |
 
 - 응답은 스트리밍하지 않는다. 붙여넣기는 완성된 텍스트 하나만 쓰고, 출력 검사도 전체 텍스트가 있어야 한다.
+- `text_leaves_device`: `AnthropicLlm`은 늘 `true`, `OpenAiCompatibleLlm`은 `base_url`의 호스트가 `localhost`나 루프백 IP일 때만 `false`다(같은 망의 다른 기기는 `true`).
+- 리다이렉트를 따라가지 않는다(키·내용이 설정하지 않은 주소로 가지 않게, 규칙 11). 루프백 주소로 보내는 요청은 환경 변수 프록시(`HTTP_PROXY` 등)를 거치지 않는다. 원격 주소는 환경 변수 프록시를 따른다.
+- 오류 응답 본문은 읽지 않는다. `detail`에는 고정 문자열과 HTTP 상태 코드만 넣는다.
+- 제공자 안에는 HTTP 타임아웃을 두지 않는다. 체인이 `timeout_ms`·`budget_ms`로 요청을 버린다. 체인 없이 제공자를 직접 부르는 코드에는 타임아웃이 없다.
+- 응답의 종료 사유는 허용 목록으로 본다. OpenAI 호환은 `stop`이나 사유 없음, Anthropic은 `end_turn`·`stop_sequence`나 사유 없음만 성공이다. 출력 한도에서 잘림(`length`, `max_tokens`, `model_context_window_exceeded`)은 `truncated`, 그 밖(`content_filter`, `refusal`, `tool_calls`, `pause_turn`, 모르는 값)은 내용이 있어도 `InvalidOutput`이다. 잘리거나 걸러진 텍스트를 붙여넣으면 말한 내용이 사라지기 때문이다.
 - 추론(reasoning) 기능이 있는 모델은 끄거나 최소로 설정한다. 지연 목표 1~2초와 맞지 않는다.
 
 ## 체인과 폴백
@@ -128,12 +171,16 @@ sequenceDiagram
 | 오류 분류 | 예 | 체인 동작 |
 | --- | --- | --- |
 | `Timeout` | 제공자별 타임아웃 초과 | 다음 제공자 |
-| `Unavailable` | 연결 실패, HTTP 5xx, 429 | 다음 제공자. 같은 발화 안에서 재시도하지 않음 |
+| `Unavailable` | 연결 실패, HTTP 5xx, 429, 그 밖의 3xx·4xx(401·403 제외, 리다이렉트는 따라가지 않음), 엔진 워커 중단 | 다음 제공자. 같은 발화 안에서 재시도하지 않음 |
 | `Auth` | HTTP 401·403, 키 없음 | 다음 제공자 + 사용자에게 한 번 알림 |
-| `InvalidOutput` | 빈 응답, 출력 검사 실패(D-12) | 다음 제공자 |
-| `Cancelled` | 취소 단축키 | 즉시 중단, 아무것도 입력하지 않음 |
+| `InvalidOutput` | 빈 응답(공백뿐 포함), 모양이 다른 응답, 출력 한도에서 잘린 응답, 비정상 종료 사유, 출력 검사 실패(D-12) | 다음 제공자 |
+| `Cancelled` | 취소 단축키. 제공자가 스스로 `Cancelled`를 낸 경우도 같다 | 즉시 중단, 아무것도 입력하지 않음 |
 
-- 타임아웃은 두 단계다. 제공자별 `timeout_ms`(기본 2000ms)와, 키를 뗀 뒤부터 잰 발화 전체 예산 `budget_ms`(기본 3500ms). 예산이 남지 않으면 남은 제공자를 건너뛰고 `raw`로 간다.
+- 오류 설명(`detail`)에는 상태 코드·종료 코드·출력 검사 항목과 수치 같은 메타데이터만 넣는다. 요청·응답 본문과 API 키는 넣지 않는다(D-24). 이 값은 로그와 `llm_attempts_json`에 그대로 남는다.
+
+- 타임아웃은 두 단계다. 제공자별 `timeout_ms`(기본 2000ms)와, 키를 뗀 뒤부터 잰 발화 전체 예산 `budget_ms`(기본 3500ms). 칸마다 둘 중 이른 마감을 쓴다. 예산이 남지 않으면(정확히 0 포함) 남은 제공자를 부르지 않고 `raw`로 간다. 건너뛴 제공자도 시도 목록에 `skipped_budget`으로 남는다.
+- 「키를 뗀 시각」은 앱이 `RecordingSession::finish()`를 부른 시각이다. 앱은 키 이벤트를 받자마자 불러야 예산이 정확하다.
+- 폴백 사유(`llm_skipped_reason`)는 예산이 끝나 부르지 못한 칸이 남았으면 `fallback_budget`, 체인이 비었으면 `fallback_no_provider`, 아니면 마지막으로 시도한 제공자의 오류 분류(`fallback_<분류>`)다.
 - 성공 기준(키를 뗀 뒤 1~2초)은 폴백 없이 첫 제공자가 처리한 경우에 적용한다(평가 지표는 p90). 폴백이 일어난 발화는 `budget_ms`를 넘지 않는 것만 보장하고, 폴백 비율을 따로 측정한다.
 - STT 체인 실패는 MVP에서 로컬 엔진 하나뿐이라, `engine_supervisor`의 GPU → CPU 재시도가 사실상 폴백이다. 그래도 실패하면 오류 알림만 하고 입력하지 않는다.
 - 어떤 제공자가 처리했는지와 폴백 사유는 기록(D-10)에 남긴다.
@@ -142,7 +189,9 @@ sequenceDiagram
 
 - core는 tokio 위에서 돈다. 로컬 STT는 엔진 워커 프로세스가 하나라 조각을 순서대로 처리하는 큐 하나로 충분하다.
 - 녹음 세션마다 `CancelToken` 하나를 만들어 STT 큐, LLM 호출, 붙여넣기 대기까지 전달한다. transcribe-cpp의 `CancelToken`과 HTTP 요청 취소에 연결한다.
+- 체인은 칸마다 세션 토큰의 자식 토큰을 제공자에게 넘기고, 그 칸이 끝나면(성공·실패·타임아웃·예산 초과·취소 모두) 자식 토큰을 켠다. 그래서 블로킹 제공자는 그 토큰을 보면 타임아웃·예산 초과도 받는다. 자식만 켜지므로 세션과 다음 칸에는 영향이 없다. 체인은 제공자가 취소를 무시해도 기다리지 않고 끊는다.
 - 제공자 객체는 설정을 다시 읽을 때 새로 만들고 `Arc`로 교체한다. 진행 중인 발화는 시작할 때의 제공자를 끝까지 쓴다.
+- API 키는 체인(`llm.chain`, 프로필 `llm.chain`·`llm.command_chain`)에 든 제공자의 것만 시작·다시 읽기 때 읽는다(macOS는 쓰지 않을 항목 때문에 키체인 허락을 묻지 않게). 키를 못 얻은 제공자도 키 없이 만들어 두고 호출 때 `Auth`로 넘어가며, 앱은 시작·다시 읽기 결과의 키 문제 목록으로 한 번 알린다. 빈 키는 없는 것으로 본다. 체인에 없는 제공자는 이름으로 부를 때(평가 도구 등) 그때 만든다.
 - 프로필마다 STT 제공자가 다를 수 있다. 로컬 엔진은 모델 하나만 올려 두므로, 모델 교체 정책은 [단축키와 프로필](hotkeys-profiles.md#프로필마다-다른-stt-모델을-쓸-때)을 따른다.
 
 ## 2단계에서 바뀌는 것

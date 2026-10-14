@@ -11,6 +11,8 @@ Cargo 워크스페이스 하나에 라이브러리 크레이트 10개와 실행 
 talkloft/
 ├── Cargo.toml                 # 워크스페이스, 공통 의존성 버전 고정
 ├── rust-toolchain.toml        # Rust stable 버전 고정
+├── mise.toml                  # node·pnpm·cmake 버전 고정
+├── pnpm-workspace.yaml        # pnpm 워크스페이스 (apps/desktop/ui)
 ├── crates/
 │   ├── config/                # talkloft-config  설정 파일 타입·검증·버전 변환
 │   ├── store/                 # talkloft-store   SQLite 스키마·마이그레이션·쿼리
@@ -57,24 +59,41 @@ flowchart TB
 
     app --> runtime
     app --> platform
+    app --> engine
     cli --> runtime
     cli --> mcp
     cli --> eval
+    cli --> engine
+    cli --> store
+    cli --> config
     mcp --> core
     eval --> core
     runtime --> audio
     runtime --> engine
     runtime --> llm
     runtime --> core
+    runtime --> store
+    runtime --> config
     audio --> core
+    audio --> config
     engine --> core
     llm --> core
+    llm --> config
+    platform --> config
     core --> store
     core --> config
     store --> config
 ```
 
-화살표는 "의존한다"이다. 아래로만 흐르고, 같은 줄의 크레이트끼리는 서로 모른다.
+화살표는 "의존한다"이다. 아래로만 흐르고, 같은 줄의 크레이트끼리는 서로 모른다. 아래층으로 건너뛰는 직접 의존(`audio --> config`처럼 core를 거치지 않고 config 타입을 쓰는 것)은 허용한다. 위로 향하거나 같은 줄끼리 잇는 의존은 허용하지 않는다.
+
+실행 파일이 아래층을 직접 쓰는 자리는 셋이다.
+
+- `app --> engine`, `cli --> engine`: 두 실행 파일 모두 첫 줄에서 엔진 워커 진입(`talkloft_engine::run_worker`)을 부른다. CLI는 `talkloft models` 하위 명령도 engine의 카탈로그·받기를 직접 쓴다.
+- `cli --> store`: 플레이그라운드 서비스(core)가 생기기 전까지 `talkloft traces`가 `talkloft-store`를 읽기 전용(`Store::open_read_only`)으로 직접 읽는다. MCP의 `get_trace` 등이 생기면 조회·필터·차이 계산을 core 플레이그라운드 서비스로 옮기고 CLI는 그것을 부른다.
+- `cli --> config`: CLI 로그를 걸 때 `config.yaml`의 `logging` 절을 읽는다.
+
+의존 방향은 다시 잴 수 있다: `cargo metadata --format-version 1 --no-deps`의 `packages[].dependencies` 중 talkloft 크레이트끼리의 간선이 위 그림과 같아야 한다.
 
 | 크레이트 | 담는 것 | 의존하면 안 되는 것 |
 | --- | --- | --- |
@@ -84,10 +103,10 @@ flowchart TB
 | `talkloft-audio` | `AudioSource` 구현(cpal 녹음), 리샘플링(rubato), VAD(Silero·Earshot) | Tauri, UI |
 | `talkloft-engine` | `SttProvider` 구현(`TranscribeCppStt`), 엔진 워커 프로세스 격리와 CPU 재시도, 모델 카탈로그·다운로드·검증 | Tauri, UI |
 | `talkloft-llm` | `LlmProvider` 구현(`OpenAiCompatibleLlm`, `AnthropicLlm`), HTTP 오류 분류 | Tauri, UI |
-| `talkloft-platform` | handy-keys 단축키, 포커스 앱·창 제목, 선택 텍스트 읽기와 편집 가능 판단, 캐럿 위치, 붙여넣기와 읽기 영수증 복원, 클립보드 기록 제외 표시, 권한 확인 | Tauri(메인 스레드 실행은 trait으로 주입받음), core |
+| `talkloft-platform` | handy-keys 단축키, 포커스 앱·창 제목, 선택 텍스트 읽기와 편집 가능 판단, 캐럿 위치, 붙여넣기와 읽기 영수증 복원, 클립보드 기록 제외 표시, 권한 확인. 단축키 목록과 출력 설정은 config 타입으로 받는다 | Tauri(메인 스레드 실행은 trait으로 주입받음), core |
 | `talkloft-eval` | CER·용어 정확도·말투 유지율 등 지표, 매니페스트 읽기, 실시간 재생 실행기, 결과 비교 | Tauri, platform |
 | `talkloft-mcp` | MCP 서버(stdio), 도구·리소스를 플레이그라운드 서비스에 연결 | Tauri, platform |
-| `talkloft-runtime` | 설정을 읽어 제공자·저장소·오디오를 만들고 core에 넣는 조립 코드, API 키 읽기·쓰기(keyring: macOS 키체인, Windows 자격 증명 관리자). 앱과 CLI가 같은 방식으로 core를 띄우게 함 | Tauri, platform |
+| `talkloft-runtime` | 설정을 읽어 제공자·저장소·오디오를 만들고 core에 넣는 조립 코드, 설정 폴더·데이터 폴더 위치 결정, 이 기기 ID(`device_id` 파일), API 키 읽기·쓰기(keyring: macOS 키체인, Windows 자격 증명 관리자), 로그 초기화와 진단 정보 내보내기(D-24). 앱과 CLI가 같은 방식으로 core를 띄우게 함 | Tauri, platform |
 
 `talkloft-platform`은 core에 의존하지 않는다. 포커스 앱, 선택 텍스트, 붙여넣기 결과 같은 값을 평범한 구조체로 돌려주고, 이를 core의 녹음 세션에 넘기는 일은 데스크톱 앱이 한다. 그래서 platform은 CLI·평가·모바일 어디에도 끌려 들어가지 않는다.
 
@@ -122,7 +141,8 @@ CLI 설치: 앱 설정 창의 "CLI 설치"가 macOS에서는 앱 번들 안의 `
 | `paste_tx/` | `crates/platform/src/paste/` | Tauri `AppHandle` 대신 메인 스레드 실행 trait |
 | `secure_input.rs` | `crates/platform/src/secure_input.rs` | Tauri 단축키 대체 등록 부분을 trait으로 분리 |
 
-- 가져온 디렉터리마다 `UPSTREAM.md`에 원본 경로, Handy 커밋 해시, 가져온 날짜, 바꾼 점을 적는다. 저장소 루트의 `THIRD_PARTY_NOTICES.md`에 MIT 저작권 고지를 모은다.
+- Handy에서 가져오는 코드는 모두 같은 커밋 `48a3d8e9ee456c1c6a3b7223779271c457890b4d`(transcribe-cpp `0.3.1`을 쓰는 판)에서 가져온다. 이 커밋 다음의 Handy는 녹음을 `handy-recorder` 크레이트로, Silero VAD를 transcribe.cpp VAD로 옮겼으므로 더 새 커밋으로 올리려면 결정(D-04)부터 바꾼다.
+- 가져온 디렉터리마다 `UPSTREAM.md`에 원본 경로, Handy 커밋 해시, 가져온 날짜, 바꾼 점을 적는다(`crates/audio/src/handy/`, `crates/engine/src/supervisor/`, `crates/platform/`). 원본 그대로의 사본은 `Import Handy … verbatim at 48a3d8e` 제목의 커밋에 있고, 바꾼 내용은 그 커밋과의 diff로 본다. 저장소 루트의 `THIRD_PARTY_NOTICES.md`에 MIT 저작권 고지를 모은다.
 - 가져온 파일의 맨 위 저작권 주석은 지우지 않는다.
 - 분기마다 `UPSTREAM.md`의 커밋 이후 원본 경로의 변경을 확인한다(D-04 운영 원칙).
 
@@ -131,6 +151,8 @@ CLI 설치: 앱 설정 창의 "CLI 설치"가 macOS에서는 앱 번들 안의 `
 - Rust 에디션: 새 크레이트는 2024, 가져온 코드가 있는 크레이트(`audio`, `engine`, `platform`)는 원본과 같은 2021.
 - 공통 의존성 버전은 워크스페이스 루트 `[workspace.dependencies]`에 한 번만 적는다. 고정할 것: `transcribe-cpp = "=0.3.1"`, `handy-keys = "0.3.4"`, `cpal = "0.16"`, `rubato = "0.16"`, `vad-rs`(git, 커밋 고정).
 - GPU 백엔드 기능은 `talkloft-engine`의 대상별 의존성으로 켠다: macOS `metal`, Windows x86_64 `vulkan`(+ 선택 기능 `cuda`).
+- `talkloft-engine` 빌드(transcribe-cpp-sys)에는 cmake 실행 파일이 필요하다. 버전은 `mise.toml`이 고정한다. Windows 빌드에는 Vulkan SDK도 필요하다.
+- `vad-rs`는 빌드 때 `ort-sys` 빌드 스크립트가 ONNX Runtime 바이너리를 내려받는다. 오프라인 빌드·배포 패키지를 만들 때 이 파일이 필요하다.
 - 비동기 런타임은 tokio 하나. core의 공개 API는 async이고, 블로킹 작업(엔진 호출, SQLite 쓰기)은 `spawn_blocking`으로 감싼다.
 - 오류: 라이브러리 크레이트는 `thiserror`로 오류 타입을 정의하고, 실행 파일만 `anyhow`를 쓴다.
 - 로그: `tracing`. 받아쓴 내용은 `Sensitive<String>`으로 다뤄 로그에 나가지 않게 한다. 규칙은 [로그와 진단 정보](logging.md)(D-24).
@@ -139,7 +161,7 @@ CLI 설치: 앱 설정 창의 "CLI 설치"가 macOS에서는 앱 번들 안의 `
 
 | 대상 | 실행 환경 | 내용 |
 | --- | --- | --- |
-| 전 크레이트 공통 | macOS(Apple Silicon), Windows | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` |
+| 전 크레이트 공통 | macOS(Apple Silicon), Windows | `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test --workspace`. `--all-features`는 쓰지 않는다(engine의 `cuda`가 Windows에서 CUDA 툴킷을 요구한다). Windows 잡은 Vulkan SDK를 판 고정으로 깐다 |
 | core·config·store·eval | Linux (빠른 확인용) | 위와 같음. OS 연동 크레이트는 제외 |
 | UI | macOS | `pnpm typecheck`, `pnpm lint`, tauri-specta 생성 파일 일치 확인 |
 | 엔진 연기 시험 | macOS, Windows | 작은 공개 모델(whisper-tiny)과 transcribe.cpp 예제 음성으로 `talkloft eval` 한 번. 모델은 CI 캐시 |

@@ -63,9 +63,14 @@ flowchart LR
 말투가 바뀐 발화를 찾을 수 있도록, 기록할 때 사전 치환 후 텍스트(LLM 입력)와 최종 텍스트의 문장 끝을 비교한다.
 
 - 문장마다 종결 어미로 말투 등급을 분류한다: 합쇼체(-습니다, -습니까), 해요체(-요), 해체(반말, -어/-아/-지/-거든 등), 판단 불가.
-- 입력과 결과의 등급 분포가 다르면 `tone_shift`에 변화(예: `haeyo→hapsyo`)를 남긴다. 종결 어미 자체가 바뀐 문장 수(`ending_changes`)도 함께 남긴다("~거든요" → "~요"처럼 등급은 같아도 말맛이 바뀐 경우).
+    - 문장은 `.?!…。`와 줄바꿈으로 나눈다. 문장부호는 뒤가 공백이거나 끝일 때만 끊는다(`3.5`). 닫는 따옴표·괄호는 앞 문장에 붙인다.
+    - 마지막 어절에서 끝 문장부호·기호와 자모만의 어절("ㅋㅋ")을 건너뛰고, 끝에서 이어진 한글 음절로 판단한다. 영어·숫자로 끝나면 판단 불가다.
+    - 해라체(`-다`)는 해체에 넣는다. 받침 없는 ㅐ·ㅓ·ㅕ·ㅘ·ㅙ·ㅝ로 끝나면 해체로 읽으므로 같은 모양의 명사("사과", "에러")도 해체로 읽힌다.
+- 입력과 결과의 등급 분포가 다르면 `tone_shift`에 변화(예: `haeyo→hapsyo`)를 남긴다. 분포는 개수가 아니라 판단 가능한 문장의 비율로 비교한다(문장이 나뉘거나 합쳐져도 말투가 같으면 변화가 아니다). 비율이 다르면 「가장 많이 줄어든 등급→가장 많이 늘어난 등급」이고, 한쪽이 전부 판단 불가면 `unknown→…` 또는 `…→unknown`이다.
+- 종결 어미 자체가 바뀐 문장 수(`ending_changes`)도 함께 남긴다("~거든요" → "~요"처럼 등급은 같아도 말맛이 바뀐 경우). 양쪽 어미 묶음에서 짝이 없는 어미 수 중 작은 쪽이라, 문장이 나뉘거나 빠진 것은 세지 않고 바뀐 것만 센다.
+- `tone_shift`·`ending_changes`는 LLM이 결과를 냈을 때만 채운다(`raw`로 끝나거나 LLM을 건너뛰면 NULL).
 - 규칙 기반 근사치다. 에이전트가 후보를 좁히는 데 쓰고, 판단은 트레이스 원문을 보고 한다.
-- 이 지표는 평가 세트(D-14)에도 추가한다: "말투 등급 유지율"과 "종결 어미 유지율".
+- 이 지표는 평가 세트(D-14)에도 추가한다: "말투 등급 유지율"과 "종결 어미 유지율". 정의는 [평가](evaluation.md) 「지표」에 있고, 분류는 이 절과 같은 core 함수(`talkloft_core::tone`)를 쓴다.
 
 ### 최근 오디오 보관 (선택)
 
@@ -89,7 +94,10 @@ STT 단계까지 다시 돌려 보려면 오디오가 필요하다. D-10은 오�
 | 프로필 지시문 | `profiles.yaml`의 `llm.instructions` | 프로필별 지시 | 사용자·에이전트 |
 | 사전 | `dictionary.yaml` | 용어 목록, 치환 규칙 | 사용자·에이전트 |
 
-조립 순서는 기본 템플릿의 `{STYLE_RULES}` 자리에 "기본 스타일 → 사용자 스타일 추가 규칙", `<RULES>` 끝에 "사용자 공통 지침", `{PROFILE_INSTRUCTIONS}`에 프로필 지시문, `{EXAMPLES}`에 "기본 예시 → 사용자 예시 → (7단계) 수정 로그 few-shot"이다.
+조립 순서는 기본 템플릿의 `{STYLE_RULES}` 자리에 "기본 스타일 → 사용자 스타일 추가 규칙", `<RULES>` 끝에 "사용자 공통 지침", `{PROFILE_INSTRUCTIONS}`에 프로필 지시문, `{EXAMPLES}`에 "고정 예시 → 스타일 예시 → 사용자 예시"다. (7단계) 수정 로그 few-shot은 system이 아니라 user/assistant 메시지 쌍으로 간다([정리 프롬프트](cleanup-prompt.md) 「few-shot」).
+
+- `prompts/styles.yaml`: 내장 스타일 이름에 `base`를 쓰면 오류다. 새 스타일의 `base`는 내장 스타일만 쓸 수 있고 생략할 수 있다(생략하면 `minimal`).
+- `prompts/examples.yaml`: 빈 `id`와 겹치는 `id`는 오류다. `scope`의 스타일·프로필이 없으면 경고하고 그 예시는 쓰지 않는다.
 
 ```yaml
 # prompts/styles.yaml
@@ -119,19 +127,20 @@ examples:
 
 ## 프롬프트 버전
 
-- 사용자 층 파일이 바뀔 때마다 조립된 system 프롬프트 전체의 해시로 버전을 만든다. 내용과 각 층의 원본을 `prompt_version` 테이블에 한 번만 저장하고, 트레이스는 버전 ID만 가리킨다.
+- 사용자 층 파일이 바뀔 때마다 조립된 system 프롬프트 전체의 해시로 버전을 만든다(`sha256:<hex>`). 내용과 각 층의 원본을 `prompt_version` 테이블에 한 번만 저장하고, 트레이스는 버전 ID만 가리킨다.
+- 버전 행은 그 버전을 쓴 발화를 기록할 때 같은 작업에서 발화보다 먼저 저장한다(`utterance.prompt_version_id`의 외래 키). 같은 ID면 다시 쓰지 않는다. 그래서 system이 같은 두 프로필은 버전 행 하나를 같이 쓰고, 그 행의 `layers_json`은 그 버전을 처음 만든 층의 원본이다.
 - 에이전트를 통해 적용한 변경은 변경 전 파일을 설정 폴더의 `prompts/.history/`에 남긴다. `talkloft prompt history`, `talkloft prompt rollback <version>`으로 되돌린다.
 - 사람이 편집기로 직접 고친 경우도 앱이 감지해 버전을 만든다. 직접 편집과 에이전트 적용이 같은 이력에 남는다.
 
 ## CLI
 
-모든 명령은 `--json`으로 기계가 읽을 형식을 낸다. 에이전트는 이 출력을 읽는다.
+모든 명령은 `--json`으로 기계가 읽을 형식을 낸다. 에이전트는 이 출력을 읽는다. 명령이 실패하면 `--json`이어도 표준 출력은 비우고, 오류는 표준 오류에 쓰며 종료 코드는 0이 아니다. 읽는 쪽이 표준 출력을 먼저 닫으면(`| head`) 남은 출력을 버리고 종료 코드 0으로 끝난다.
 
 | 명령 | 하는 일 | 부작용 |
 | --- | --- | --- |
 | `talkloft traces list [--since 1d] [--profile messenger] [--tone-changed] [--fallback] [--corrected] [--limit 20]` | 트레이스 목록 | 없음 |
-| `talkloft traces show <id> [--prompt]` | 단계별 상세. `--prompt`면 LLM에 보낸 전체 요청 포함 | 없음 |
-| `talkloft traces diff <id>` | 원문 → 치환 → 최종, 단어 단위 차이와 말투 변화 | 없음 |
+| `talkloft traces show <id> [--prompt]` | 단계별 상세. `--prompt`면 LLM에 보낸 요청을 프롬프트 버전(system 텍스트·층), LLM 입력, 요청 매개변수, few-shot ID로 재구성해 포함(요청 원본은 저장하지 않는다) | 없음 |
+| `talkloft traces diff <id>` | 원문 → 치환 → 최종 → (있으면) 수정, 단어 단위 차이와 말투 변화. 없는 단계는 빠진다 | 없음 |
 | `talkloft prompt show [--profile id] [--layers]` | 지금 적용되는 프롬프트, 층별 출처 | 없음 |
 | `talkloft replay <id...> [--llm provider] [--model m] [--style s] [--rules-file f] [--instructions "..."] [--from stt\|replace\|llm]` | 바꾼 설정으로 다시 돌려 원래 결과와 비교 | 없음 (API 호출 비용만) |
 | `talkloft compare --traces <query> --variant a.yaml --variant b.yaml` | 여러 변형 × 여러 트레이스 비교표 | 없음 |
@@ -142,6 +151,14 @@ examples:
 | `talkloft dict add --match ... --to ...` | 사전 규칙 추가 (propose/apply 거침) | 적용 시 변경 |
 | `talkloft prompt export` / `import <file>` | 프롬프트 팩 내보내기·가져오기 (가져오기는 propose 거침) | 가져오기 적용 시 변경 |
 | `talkloft eval ...` | 평가 세트 실행 (D-14의 채점 도구) | 없음 |
+
+`traces`의 규칙:
+
+- DB를 읽기 전용으로 연다([저장소](storage.md) 「운영」). 톰스톤인 발화는 목록에서 빠지고 `show`·`diff`도 거부한다.
+- `--tone-changed`: `tone_shift`가 있거나 `ending_changes`가 0보다 크다(등급은 같아도 어미가 바뀐 경우 포함).
+- `--fallback`: 셋 중 하나다. `llm_skipped_reason`이 `fallback_`으로 시작한다. `llm_attempts_json`에 `ok`도 `cancelled`도 아닌 시도가 있다(`skipped_budget` 포함). `stt_params_json.failed_attempts`에 `cancelled`가 아닌 시도가 있다. 사용자 취소는 폴백으로 세지 않는다.
+- `--limit`은 거른 뒤에 자른다(기본 20).
+- 시각은 UTC로 보인다(사람용 출력 머리글에 「(UTC)」).
 
 변경안(`patch.yaml`)은 사용자 층만 대상으로 한다.
 
@@ -212,21 +229,23 @@ STT 단계 문제(용어 오인식)는 프롬프트가 아니라 사전 규칙�
 
 MVP 1단계부터 기록해야 나중에 플레이그라운드에서 볼 수 있으므로, 아래 열과 테이블은 1단계 스키마에 넣는다.
 
-| 대상 | 추가 | 설명 |
-| --- | --- | --- |
-| `utterance` | `stt_params_json` | 언어, 용어 목록 해시, 양자화, 장치 |
-| `utterance` | `chunks_json` 확장 | 조각별 문맥 프롬프트 추가 |
-| `utterance` | `dictionary_hits_json` | 적용된 치환 규칙과 위치 |
-| `utterance` | `llm_attempts_json` | 시도한 제공자별 결과·시간·오류 분류 |
-| `utterance` | `prompt_version_id` | 쓴 프롬프트 버전 |
-| `utterance` | `fewshot_ids` | 쓴 예시 ID 목록 |
-| `utterance` | `llm_params_json` | temperature, max tokens 등 |
-| `utterance` | `llm_raw_output` | 출력 검사 전 원본 응답 |
-| `utterance` | `guard_json` | 출력 검사 항목별 값과 결과 |
-| `utterance` | `tone_shift`, `ending_changes` | 말투 변화 표시 |
-| `utterance` | `audio_path` | 최근 오디오 보관이 켜진 경우만 |
-| 새 테이블 `prompt_version` | `id`(해시), `created_at`, `base_version`, `system_text`, `layers_json`, `source`(`app_update`, `user_edit`, `agent_apply`, `rollback`) | 프롬프트 버전 |
-| 새 테이블 `prompt_proposal` | `id`, `created_at`, `patch_json`, `preview_json`, `status`(`open`, `applied`, `discarded`) | 제안과 미리보기 결과 |
+| 대상 | 추가 | 형식 | 설명 |
+| --- | --- | --- | --- |
+| `utterance` | `stt_params_json` | TEXT | `{model, revision, quant, sha256_prefix, device, language, vocabulary_len, vocabulary_hash, failed_attempts}`. 모델 출처([모델](models.md) 「기록과 재현」), 언어, 용어 목록은 길이와 해시(`fnv1a64:<16자리 hex>`)만. `failed_attempts`는 STT 체인에서 실패한 시도(`llm_attempts_json`과 같은 모양) |
+| `utterance` | `chunks_json` 확장 | TEXT | 조각별 문맥 프롬프트·제공자·모델 추가([저장소](storage.md) 「`utterance`」) |
+| `utterance` | `dictionary_hits_json` | TEXT | 적용된 치환 규칙과 위치 `{match, to, start, end, from}` 배열. 위치는 STT 원문의 글자 단위이고, 살린 조사는 범위 밖이다 |
+| `utterance` | `llm_attempts_json` | TEXT | 시도한 제공자별 `{provider, outcome, elapsed_ms, detail?}` 배열. `outcome`은 `ok`, `timeout`, `unavailable`, `auth`, `invalid_output`, `cancelled`, `skipped_budget`(예산이 끝나 부르지 못함). `detail`은 메타데이터(상태 코드, 출력 검사 항목·수치)만 |
+| `utterance` | `prompt_version_id` | TEXT | 쓴 프롬프트 버전 |
+| `utterance` | `fewshot_ids` | TEXT | 쓴 예시 ID 목록(JSON 배열) |
+| `utterance` | `llm_params_json` | TEXT | `{temperature, max_output_tokens}`(요청 값) |
+| `utterance` | `llm_raw_output` | TEXT | 출력 검사 전 원본 응답. `raw`로 끝났으면 마지막으로 검사에 걸린 응답 |
+| `utterance` | `guard_json` | TEXT | 출력 검사까지 간 응답마다 항목별 값과 결과([정리 프롬프트](cleanup-prompt.md) 「출력 검사」) |
+| `utterance` | `tone_shift`, `ending_changes` | TEXT, INTEGER | 말투 변화 표시 |
+| `utterance` | `audio_path` | TEXT | 최근 오디오 보관이 켜진 경우만 |
+| 새 테이블 `prompt_version` | `id`(해시), `created_at`, `base_version`, `system_text`, `layers_json`, `source`(`app_update`, `user_edit`, `agent_apply`, `rollback`) + `device_id`, `updated_at`, `deleted_at` | TEXT(시각은 INTEGER) | 프롬프트 버전 |
+| 새 테이블 `prompt_proposal` | `id`, `created_at`, `patch_json`, `preview_json`, `status`(`open`, `applied`, `discarded`) + `device_id`, `updated_at`, `deleted_at` | TEXT(시각은 INTEGER) | 제안과 미리보기 결과 |
+
+두 새 테이블의 `device_id`·`updated_at`·`deleted_at`은 모든 행에 두는 규칙(구현 안내 규칙 14)에 맞춘 열이다. `prompt_version.id`는 그 규칙의 ULID 예외다.
 
 `replay`·`compare` 결과는 DB에 넣지 않고 데이터 폴더의 `playground/runs/`에 JSONL로 남긴다. 기록이 실제 사용 데이터와 섞이지 않게 하기 위해서다.
 

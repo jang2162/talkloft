@@ -113,6 +113,9 @@ context:
     windows_exe: [1Password.exe, KeePassXC.exe]
 ```
 
+- `exclude_apps`는 전역과 같은 `{ macos_bundle: [...], windows_exe: [...] }` 형식으로 쓴다. 목록만 쓰면(`exclude_apps: []`) 각 항목을 번들 ID로도 실행 파일 이름으로도 비교한다.
+- 단축키 값의 `null`과 `{ keys: null }`은 둘 다 단축키 없음이다([단축키와 프로필](hotkeys-profiles.md#전역-단축키-목록)).
+
 ## 기록
 
 `utterance`에 다음을 더한다.

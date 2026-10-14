@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use talkloft_config::defaults::default_text;
 use talkloft_config::schema::{json_schema, yaml_to_json};
 use talkloft_config::{
-    ConfigSet, Diagnostics, FileKind, KeyPath, Platform, Sources, parse_config, parse_dictionary,
+    ConfigSet, Diagnostics, FileKind, Platform, Sources, parse_config, parse_dictionary,
     parse_examples, parse_profiles, parse_styles,
 };
 
@@ -20,8 +20,6 @@ use talkloft_config::{
 enum Use {
     /// 완전한 파일.
     File(FileKind),
-    /// 완전한 파일이지만 문서 쪽 결함으로 알려진 오류가 난다. 키 경로 목록.
-    FileWithErrors(FileKind, &'static [&'static str]),
     /// 파일 일부(`version` 없이 몇 개 섹션만). `version: 1`을 붙여 읽는다.
     Fragment(FileKind),
     /// 프로필 하나의 키 일부. 프로필 하나로 감싸 읽는다.
@@ -43,11 +41,7 @@ const EXPECTED: &[(&str, &[Use])] = &[
             File(FileKind::Dictionary),
         ],
     ),
-    // 이 예시는 `default: messenger`를 쓰지만 `messenger` 프로필을 싣지 않는다.
-    (
-        "design/hotkeys-profiles.md",
-        &[FileWithErrors(FileKind::Profiles, &["default"])],
-    ),
+    ("design/hotkeys-profiles.md", &[File(FileKind::Profiles)]),
     ("design/logging.md", &[Fragment(FileKind::Config)]),
     ("design/stats-dashboard.md", &[Fragment(FileKind::Config)]),
     (
@@ -214,22 +208,6 @@ fn check(block: &Block, block_use: Use) -> usize {
         File(kind) => check_file(kind, &label, &block.text),
         Fragment(kind) => check_file(kind, &label, &as_fragment(&block.text)),
         ProfileFragment => check_file(FileKind::Profiles, &label, &as_profile(&block.text)),
-        FileWithErrors(kind, paths) => {
-            let diagnostics = parse_as(kind, &label, &block.text).expect_err(&format!(
-                "{label}: 알려진 오류가 사라졌다. 분류를 File로 고친다"
-            ));
-            let mut got: Vec<_> = diagnostics.0.iter().map(|d| d.path.clone()).collect();
-            got.sort();
-            let mut want: Vec<_> = paths.iter().map(|p| KeyPath::parse(p)).collect();
-            want.sort();
-            assert_eq!(got, want, "{label}: {diagnostics}");
-            assert_eq!(
-                schema_errors(kind, &block.text),
-                Vec::<String>::new(),
-                "{label}"
-            );
-            1
-        }
         Split(parts) => split(&block.text, parts)
             .into_iter()
             .map(|(text, part_use)| {
@@ -315,8 +293,9 @@ fn config_md_examples_load_together_without_warnings() {
 }
 
 #[test]
-fn hotkeys_profiles_example_only_lacks_its_default_profile() {
-    // 제공자(local-qwen, anthropic-fast)와 단축키(right_cmd, ctrl+alt+e)는 config.md 예시와 맞는다.
+fn hotkeys_profiles_example_loads_with_config_md() {
+    // 제공자(local-qwen, anthropic-fast)와 단축키(right_cmd, ctrl+alt+e)는 config.md 예시와 맞고,
+    // `default: messenger`가 가리키는 프로필도 블록 안에 있다.
     let text = block(&yaml_blocks(), "design/hotkeys-profiles.md", 0)
         .text
         .clone();
@@ -324,9 +303,10 @@ fn hotkeys_profiles_example_only_lacks_its_default_profile() {
         .with(FileKind::Config, config_md(0))
         .with(FileKind::Profiles, text)
         .with(FileKind::Dictionary, config_md(2));
-    let diagnostics = ConfigSet::from_sources(&sources, Platform::MacOs).unwrap_err();
-    let paths: Vec<_> = diagnostics.0.iter().map(|d| d.path.to_string()).collect();
-    assert_eq!(paths, ["default"], "{diagnostics}");
+    let loaded = ConfigSet::from_sources(&sources, Platform::MacOs).unwrap();
+    assert_eq!(loaded.warnings, []);
+    assert_eq!(loaded.value.profiles.default.as_deref(), Some("messenger"));
+    assert!(loaded.value.profiles.get("messenger").is_some());
 }
 
 #[test]

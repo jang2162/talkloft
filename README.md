@@ -20,7 +20,7 @@ scripts/macos-dev-build.sh                     # macOS 개발 빌드를 고정 �
 
 ```bash
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings   # --all-features 는 engine 의 cuda(CUDA 툴킷)를 켜므로 쓰지 않는다
 cargo test --workspace
 pnpm --filter talkloft-ui typecheck
 pnpm --filter talkloft-ui lint

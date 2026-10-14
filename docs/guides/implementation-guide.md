@@ -37,7 +37,7 @@
 | 11 | 앱은 사용자가 시킨 일에만 네트워크를 쓴다: 모델 받기, 설정한 LLM 호출, API 키 확인. 카탈로그를 받아 오거나 사용 기록을 보내지 않는다 | [D-22](../adr/d-22-models.md), [D-24](../adr/d-24-logging.md) |
 | 12 | 모델은 카탈로그의 고정 리비전에서 받고 sha256이 맞아야 쓴다 | [D-22](../adr/d-22-models.md) |
 | 13 | `talkloft` CLI의 `--json` 출력과 `talkloft mcp`의 표준 출력은 기계용이다. 로그나 안내 문구를 섞지 않는다 | [D-17](../adr/d-17-playground.md), [D-24](../adr/d-24-logging.md) |
-| 14 | DB의 모든 행은 ULID, `created_at`·`updated_at`·`device_id`를 가지고, 삭제는 톰스톤이다 | [D-10](../adr/d-10-storage-schema.md) |
+| 14 | DB의 모든 행은 ULID, `created_at`·`updated_at`·`device_id`를 가지고, 삭제는 톰스톤이다. 예외: `prompt_version.id`는 조립된 프롬프트의 해시다(D-17) | [D-10](../adr/d-10-storage-schema.md), [D-17](../adr/d-17-playground.md) |
 | 15 | Handy에서 가져온 코드는 `UPSTREAM.md`(원본 경로·커밋·변경점)와 저작권 고지를 함께 둔다 | [D-04](../adr/d-04-handy-reuse.md), [D-21](../adr/d-21-workspace.md) |
 | 16 | 공통 의존성 버전은 워크스페이스 루트에서 고정한다(`transcribe-cpp =0.3.1` 등) | [D-21](../adr/d-21-workspace.md) |
 
@@ -84,6 +84,9 @@
 | 자체 서명 인증서로 다시 빌드해도 접근성 권한이 유지되는지 | 서명 후 두 번 빌드해 권한 화면 확인. 안 되면 무료 Apple Development 인증서 | [D-25](../adr/d-25-distribution.md) |
 | 접근성 권한을 켠 뒤 단축키가 재시작 없이 등록되는지 | 첫 실행 안내에서 확인, 안 되면 재시작 버튼 | [onboarding](design/onboarding.md#권한-macos) |
 | 로컬 소형 LLM에서 템플릿 길이 영향 | 평가 세트로 축약 템플릿과 비교 | [cleanup-prompt](design/cleanup-prompt.md#평가로-조정할-것) |
+| Windows 한국어 키보드에서 기본 녹음 키 `right_alt`가 눌리는지 | 한국어 배열에서 오른쪽 Alt는 한/영(VK_HANGUL), 오른쪽 Ctrl은 한자(VK_HANJA)를 보낼 수 있고 handy-keys의 Windows 키 표에는 둘 다 없다. `cargo test -p talkloft-platform -- --ignored --nocapture registers_real_hotkeys`로 두 키를 모두 본다 | [hotkeys-profiles](design/hotkeys-profiles.md) |
+| 모델이 있어야 도는 엔진 시험(체인 타임아웃·취소 때 워커 정지, 모델 출처, 덤프 금지) | CI에서는 ignored로 빠진다. `TALKLOFT_TEST_MODEL=<whisper-small-Q8_0.gguf> TALKLOFT_TEST_WAV=<16 kHz WAV> cargo test -p talkloft-engine --test supervisor -- --nocapture` | [models](design/models.md) |
+| 실모델로 runtime 조립 끝까지 | `TALKLOFT_E2E_DATA_DIR=<데이터 폴더> cargo test -p talkloft-runtime --test real_model -- --nocapture`(데이터 폴더는 읽기만 한다) | [workspace](design/workspace.md) |
 
 ### 수동 확인 목록 (작업 8)
 
@@ -97,6 +100,20 @@ macOS 기준으로 먼저 하고, Windows는 같은 목록을 반복한다.
 | Chrome·Safari 입력 칸 | 여러 번 읽는 앱의 조용한 시간 처리 |
 | 메일 | 문서 프로필 매칭 |
 | 공통 | 녹음 중 다른 앱으로 이동 시 클립보드에만 남김, 클립보드 관리자(Maccy 등)에 받아쓴 텍스트가 안 남음, 취소, 녹음 알약이 포커스를 빼앗지 않음 |
+| 공통(녹음) | 처음 실제 마이크로 녹음할 때 권한 창, 말하다 키를 떼면 마지막 단어까지 들어가는지, 녹음 중 마이크를 뽑았을 때 |
+| 터미널(Windows, 관리자 권한) | 붙여넣기가 막혀 클립보드에 남고 알림, 포커스를 바꾼 뒤 Ctrl+V로 텍스트가 나옴 |
+| Windows 공통 | 영수증을 받은 뒤 이전 클립보드가 실제로 돌아오는지(`receipt: Received`이면서 `clipboard: Restored`) |
+| 터미널(macOS, 한국어 입력 소스) | `paste_keys: ctrl+shift+v` 프로필로 붙여넣기 |
+
+붙여넣기·단축키는 앱 없이도 `talkloft-platform`으로 먼저 볼 수 있다. 사람의 화면·클립보드·키보드를 건드리므로 사람이 돌린다.
+
+```bash
+cargo test -p talkloft-platform -- --ignored --nocapture registers_real_hotkeys   # 10초 동안 녹음 키 눌러 보기
+cargo run -p talkloft-platform --example paste_probe -- [텍스트]                   # 3초 안에 대상 입력 칸 클릭
+cargo run -p talkloft-platform --example paste_probe -- --enter                   # 붙여넣은 뒤 Enter
+cargo run -p talkloft-platform --example paste_probe -- --fixed-delay             # 고정 지연 복원
+cargo run -p talkloft-platform --example paste_probe -- --switch                  # 시작 뒤 다른 앱으로 이동
+```
 
 ## 결정을 바꿀 때
 

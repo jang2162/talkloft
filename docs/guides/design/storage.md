@@ -3,9 +3,10 @@
 - 상태: 확정 (2026-10-09). D-17~D-20의 후속 기능용 열 추가 (2026-10-10)
 - 관련 결정: [D-10](../../adr/d-10-storage-schema.md), [D-09](config.md)
 
-기록과 수정 로그는 SQLite 파일 하나(`data/talkloft.db`)에 둔다. 설정·사전·프로필은 YAML(D-09)이 원본이고 DB에는 넣지 않는다. 2단계 동기화를 위해 처음부터 다음 네 가지를 지킨다.
+기록과 수정 로그는 SQLite 파일 하나(데이터 폴더의 `talkloft.db`, [config](config.md) 「위치」: macOS `~/Library/Application Support/talkloft/data/talkloft.db`, Windows `%LOCALAPPDATA%\talkloft\talkloft.db`)에 둔다. 설정·사전·프로필은 YAML(D-09)이 원본이고 DB에는 넣지 않는다. 2단계 동기화를 위해 처음부터 다음 네 가지를 지킨다.
 
-- 모든 행의 ID는 ULID 문자열이다. 자동 증가 정수는 기기 간에 겹치므로 쓰지 않는다. ULID는 시간순 정렬도 된다.
+- 모든 행의 ID는 ULID 문자열이다. 자동 증가 정수는 기기 간에 겹치므로 쓰지 않는다. ULID는 시간순 정렬도 된다. 예외: `prompt_version.id`는 조립된 프롬프트의 해시다(D-17). 내용 주소라 기기 간에 겹쳐도 같은 내용이다.
+- ULID는 프로세스 전역 단조 생성기 하나로 만든다. 같은 밀리초에 쓴 행도 ID 순서가 쓴 순서와 같다.
 - 모든 행에 `created_at`, `updated_at`(UTC 밀리초)과 `device_id`를 둔다.
 - 삭제는 `deleted_at`을 채우는 방식(톰스톤)으로 하고, 실제 행 삭제는 보존 기간 정리 때만 한다.
 - 오디오는 저장하지 않는다(`keep_audio` 디버그 설정과, 사용자가 켠 최근 오디오 보관(D-17) 제외).
@@ -41,17 +42,25 @@ erDiagram
 
 ### `device`
 
-이 기기를 나타내는 행 하나. 첫 실행 때 만든다.
+기기 하나당 한 행. 이 기기의 행은 첫 실행 때 만든다. 2단계 동기화 뒤에는 다른 기기의 행도 들어온다.
+
+- 어느 행이 이 기기인지는 데이터 폴더의 `device_id` 파일(ULID 한 줄)이 정한다. 동기화하지 않는 로컬 값이라 DB에 두지 않는다.
+- 파일이 없으면 행을 새로 만들고 그 ID를 파일에 쓴다. 파일은 같은 폴더의 임시 파일에 다 쓴 뒤 덮어쓰지 않는 방식으로 올리므로, `device_id`는 「없음」 아니면 「완전한 한 줄」뿐이다. 앱과 CLI가 동시에 첫 실행해 이미 파일이 생겼으면 그 파일의 ID를 따르고, 방금 만든 행은 쓰지 않은 채 남는다.
+- 파일은 있는데 행이 없으면(DB를 지운 경우) 같은 ID로 행을 다시 만든다. 톰스톤인 행은 되살린다.
+- 파일이 ULID가 아니면 덮어쓰지 않고 오류로 알린다. 새 ID로 덮으면 지금까지의 기록이 다른 기기 것이 된다.
+- `device_id` 파일을 지우고 DB는 남기면 다음 실행은 새 기기로 등록된다. 그때까지의 기록은 옛 기기 ID로 남는다.
 
 | 열 | 형식 | 설명 |
 | --- | --- | --- |
 | `id` | TEXT PK | ULID |
-| `name` | TEXT | 호스트 이름 |
-| `created_at` | INTEGER | UTC 밀리초 |
+| `device_id` | TEXT | 자기 `id`와 같다(모든 행에 `device_id`를 두는 규칙에 맞춘 열) |
+| `name` | TEXT | 호스트 이름. 읽지 못하면 `unknown` |
+| `created_at`, `updated_at` | INTEGER | UTC 밀리초 |
+| `deleted_at` | INTEGER | NULL 가능 |
 
 ### `utterance` (받아쓰기 기록)
 
-발화 하나당 한 행. 키를 뗀 뒤 처리가 끝나면(입력, 취소, 실패 모두) 기록한다.
+발화 하나당 한 행. 키를 뗀 뒤 처리가 끝나면(입력, 취소, 실패 모두) 기록한다. 발화 ID는 core가 녹음 세션을 시작할 때 만든다(로그가 발화를 ID로만 가리키므로, D-24). 나머지 테이블의 ID는 저장소가 만든다.
 
 | 열 | 형식 | 설명 |
 | --- | --- | --- |
@@ -67,11 +76,11 @@ erDiagram
 | `status` | TEXT | `inserted`, `insert_unconfirmed`(붙여넣기 영수증 없음), `clipboard_only`(포커스 변경 등으로 클립보드에만 남김), `cancelled`, `failed` |
 | `stt_provider`, `stt_model` | TEXT | 처리한 제공자와 모델 |
 | `llm_provider`, `llm_model` | TEXT | `raw`로 끝났거나 LLM을 건너뛰면 NULL |
-| `llm_skipped_reason` | TEXT | `short_utterance`, `fallback_timeout`, `fallback_unavailable`, `fallback_auth`, `fallback_invalid_output` 등 |
-| `input_device` | TEXT | 녹음에 쓴 입력 장치 이름. 마이크별 품질 비교용 |
+| `llm_skipped_reason` | TEXT | `short_utterance`(짧은 발화라 LLM을 건너뜀), `fallback_<분류>`(마지막으로 시도한 제공자의 오류 분류: `fallback_timeout`·`fallback_unavailable`·`fallback_auth`·`fallback_invalid_output`), `fallback_budget`(발화 예산이 끝나 남은 제공자를 건너뜀), `fallback_no_provider`(체인이 비었음) |
+| `input_device` | TEXT | 녹음에 실제로 쓴 입력 장치 이름. 설정의 장치가 없어 기본 장치로 녹음했으면 그 장치 이름. 마이크별 품질 비교용 |
 | `mode` | TEXT | `dictate`, `dictate_with_context`, `command` (D-20) |
 | `selected_text`, `selected_text_len`, `selected_text_hash`, `selection_source`, `selection_editable` | TEXT, INTEGER | 선택 텍스트 맥락과, 선택이 있던 곳이 편집 가능했는지 (D-20) |
-| `output_mode` | TEXT | `auto`, `preview` (D-19) |
+| `output_mode` | TEXT | `auto`, `preview` (D-19). 프로필이 `preview_on_change`여도 이번 발화가 실제로 간 쪽을 남긴다 |
 | `preview_ms` | INTEGER | 미리보기를 연 뒤 입력·취소까지 걸린 시간 (D-19, D-18) |
 | `preview_edit_count` | INTEGER | 미리보기에서 바꾼 조각 수 (D-19) |
 | `audio_ms` | INTEGER | 녹음 길이 |
@@ -79,9 +88,12 @@ erDiagram
 | `stt_tail_ms`, `llm_ms` | INTEGER | 키를 뗀 뒤 마지막 조각 전사 시간, LLM 시간 |
 | `chunk_count` | INTEGER | VAD 조각 수 |
 | `llm_input_tokens`, `llm_output_tokens` | INTEGER | API 사용량 확인용 |
-| `chunks_json` | TEXT | 조각별 `{start_ms, end_ms, text, stt_ms}` 배열. 평가·디버깅용 |
+| `chunks_json` | TEXT | 조각별 `{start_ms, end_ms, text, stt_ms, context_prompt, provider, model}` 배열. `context_prompt`는 그 조각에 넘긴 앞 조각 문맥(첫 조각은 null). 평가·디버깅용 |
 
 인덱스: `created_at`, `(profile_id, created_at)`, `(app_id, created_at)`.
+
+- 1단계에 채우지 않는 열을 포함해 `id`·`device_id`·`created_at`·`updated_at`·`status` 밖의 열은 모두 NULL을 허용한다. 녹음 직후 취소나 포커스 앱을 못 읽은 경우가 있다.
+- 열거형 열(`status`, `mode`, `selection_source`, `output_mode` 등)에는 CHECK를 걸지 않는다. SQLite는 CHECK를 바꾸려면 테이블을 다시 만들어야 한다. 값 검사는 store의 Rust 열거형이 읽을 때 하고, 모르는 값이면 오류(패닉 아님)다. `llm_skipped_reason`과 `tone_shift`는 자유 문자열이다.
 
 ### `correction` (수정 로그)
 
@@ -96,10 +108,12 @@ erDiagram
 | `corrected_text` | TEXT | 사용자가 고친 최종 텍스트 |
 | `source` | TEXT | `history_edit`(기록 화면에서 수정), `fix_last`(단축키로 연 편집 창에서 수정), `preview_edit`(입력 전 미리보기에서 수정, D-19) |
 | `edit_ops_json` | TEXT | 미리보기에서 조각별로 한 조작(직접 편집, 원문 되돌리기, 다시 말하기, 삭제). D-19 |
-| `use_as_example` | INTEGER | 1이면 few-shot 예시 후보 |
+| `use_as_example` | INTEGER | NOT NULL, 기본 0. 1이면 few-shot 예시 후보 |
+
+인덱스: `(utterance_id, created_at)`(발화의 최신 수정 조회).
 
 - 쌍의 "원문"은 `utterance.raw_text`(STT 원문)와 `utterance.final_text`(LLM 결과) 둘 다 남아 있으므로 따로 복사하지 않는다. 사전 갱신은 `raw_text`와 `corrected_text`를, LLM few-shot은 `replaced_text`와 `corrected_text`를 비교한다.
-- 한 발화에 수정이 여러 번이면 행을 추가한다(추가 전용). 가장 최근 행이 유효하다.
+- 한 발화에 수정이 여러 번이면 행을 추가한다(추가 전용). 가장 최근 행이 유효하다. 「가장 최근」은 `created_at`이 가장 큰 행이고, 같으면 `id`가 큰 행이다. 삽입 순서(`rowid`)는 기기마다 달라서 쓰지 않는다.
 
 ## 수정을 어떻게 수집하나
 
@@ -111,7 +125,9 @@ erDiagram
 ## 운영
 
 - 마이그레이션은 Handy와 같은 `rusqlite_migration`으로 하고 `user_version`으로 버전을 관리한다.
-- WAL 모드로 연다. 기록은 발화 처리 경로를 막지 않도록 백그라운드 작업으로 쓴다.
+- WAL 모드로 연다. 기록은 발화 처리 경로를 막지 않도록 백그라운드 작업으로 쓴다. 앱과 CLI가 같은 파일을 쓰므로 열자마자(WAL 전환 전에) `busy_timeout` 5초를 건다.
+- 외래 키를 켠다(`foreign_keys=ON`): `utterance`·`correction`·`prompt_*`의 `device_id`, `utterance.prompt_version_id`, `correction.utterance_id`. 그래서 `device`·`prompt_version` 행을 먼저 넣어야 한다. 테이블은 `STRICT`로 만든다(SQLite는 번들판이라 3.37 이상).
+- 읽기만 하는 쪽(`talkloft traces`)은 파일을 만들지 않고 마이그레이션도 하지 않는 읽기 전용 연결로 연다. 스키마 판(`user_version`)이 그 실행 파일과 다르면 열지 않는다. 더 새 판이면 실행 파일을, 옛 판이면 앱을 한 번 실행해 올리라고 알린다. WAL 파일이 없으면 SQLite가 빈 `-wal`·`-shm`을 만드는데, 이것은 동시 읽기를 위한 조정 파일이고 DB 내용은 바뀌지 않는다. 그래서 그 폴더에 쓰기 권한이 있어야 한다.
 - `retention_days`가 정해져 있으면 하루 한 번 기간이 지난 행을 실제로 지운다. 수정 로그가 달린 발화는 지우지 않는다.
 - 로컬 DB는 암호화하지 않는다. OS 디스크 암호화(FileVault, BitLocker)에 맡긴다. 2단계 동기화의 종단간 암호화는 동기화 계층에서 한다.
 - 기록 검색이 필요해지면 `final_text`에 FTS5 인덱스를 추가한다. MVP에는 넣지 않는다.

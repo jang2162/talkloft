@@ -12,16 +12,18 @@ LLM은 받아쓴 문장을 "정리"만 해야 하고, 그 안의 질문에 답�
 
 | 부분 | 내용 | 출처 |
 | --- | --- | --- |
-| system | 공통 규칙 + 한국어 규칙 + 스타일 규칙 + 사용자 공통 지침 + 프로필 지시문 + 용어 목록 + 예시 + 출력 요구 | 코드에 내장한 기본 층, 사용자 층(`prompts/`), `profiles.yaml`, `dictionary.yaml` |
+| system | 공통 규칙 + 한국어 규칙 + 스타일 규칙 + 사용자 공통 지침 + 용어 목록 + 프로필 지시문 + 예시 + 출력 요구(아래 템플릿 순서) | 코드에 내장한 기본 층, 사용자 층(`prompts/`), `profiles.yaml`, `dictionary.yaml` |
 | few-shot 메시지 | 수정 로그에서 고른 "원문 → 원한 결과" 쌍, 최대 3개 (로드맵 7단계부터) | `correction` 테이블(D-10) |
 | user | `<TRANSCRIPT>…</TRANSCRIPT>`로 감싼 사전 치환 후 텍스트 | 파이프라인 |
 
 - 프롬프트는 앱 내장 기본 층과 사용자가 고치는 사용자 층으로 나뉜다. 사용자 층은 기본 규칙 뒤에 추가만 되고, 답변 금지 규칙을 끌 수 없다. 층 구조와 에이전트를 통한 수정은 [플레이그라운드](playground.md#프롬프트-구조-사용자별-층)에 있다.
 - 조립된 system 프롬프트는 해시로 버전을 매겨 저장하고, 발화 기록은 그 버전을 가리킨다(D-17).
 - 프롬프트 지시문은 영어로 쓴다. 작은 로컬 모델이 영어 지시를 더 잘 따르고, VoiceInk에서 검증된 문구를 출발점으로 쓸 수 있다. 예시는 한국어·한영 혼용으로 넣는다.
-- 받아쓴 텍스트 안에 `</TRANSCRIPT>`가 있으면 태그를 망가뜨리지 않게 이스케이프한다.
+- 받아쓴 텍스트 안에 `</TRANSCRIPT>`가 있으면 태그를 망가뜨리지 않게 이스케이프한다. `</TRANSCRIPT`(대소문자 무시)를 `<\/TRANSCRIPT`로 바꾼다. 사용자 예시의 `input`도 같은 방식으로 감싼다.
 - 화면 주변 텍스트, 클립보드, 앱 이름은 보내지 않는다. 스타일은 프로필로 이미 정해지기 때문이다. 선택 텍스트는 후속 6단계부터 맥락으로 보낼 수 있다(`<SELECTED_TEXT>`, [D-20](selection-context.md)).
 - 요청 매개변수: `temperature` 0, `max_output_tokens`는 입력 토큰 추정치의 2배 + 64, 추론(reasoning) 기능은 끄거나 최소.
+- `max_output_tokens`의 입력 토큰 추정치는 받아쓴 텍스트(user 메시지)만 센다. system을 넣으면 상한이 의미가 없어진다. 공백을 뺀 ASCII 4글자를 1토큰, 그 밖의 글자(한글 등)를 1글자 2토큰으로 넉넉히 잡는다. 모자라면 정리 결과가 잘린다.
+- LLM 정리는 core의 `Trace::run_llm(체인, Cleaner, 취소 토큰)` 하나로만 부른다. 요청은 `Cleaner`가 만들고 체인의 모든 칸에 출력 검사를 끼운다. 검사를 건너뛰고 체인을 돌리거나 정리 요청을 만드는 공개 API는 없다(규칙 9).
 
 ## system 템플릿
 
@@ -62,9 +64,14 @@ Return only the cleaned text. No explanations, answers, labels, quotes, tags, or
 </SYSTEM_INSTRUCTIONS>
 ```
 
+- 비어 있는 층은 블록째 뺀다. 용어 목록이 비면 `<CUSTOM_VOCABULARY>` 블록과 그 아래 안내 문장을, 프로필 지시문이 비면 `<TASK_INSTRUCTIONS>` 블록을 넣지 않는다. 빈 태그를 작은 모델이 채우려 들 수 있어서다. 공백만 있는 rules.md·지시문·용어도 빈 것으로 본다.
+- 용어는 `- <용어>` 한 줄씩 쓴다. 예시는 `Input: <TRANSCRIPT>…</TRANSCRIPT>` 줄과 `Output: …` 줄로 쓰고 예시 사이는 빈 줄로 나눈다. `Output:` 라벨은 출력 검사가 지우는 라벨이라, 모델이 따라 붙여도 지워진다.
+- `{EXAMPLES}`에는 고정 예시 → 스타일 예시 → 사용자 예시(`prompts/examples.yaml`에서 `scope`의 스타일·프로필이 맞는 것) 순서로 넣는다.
+- 기본 층(템플릿·기본 스타일 규칙·고정 예시)의 판은 `prompt_version.base_version`에 남는다. 기본 층 문구를 바꿀 때마다 올린다(`talkloft-core` `BASE_PROMPT_VERSION`).
+
 ## 스타일 규칙
 
-프로필의 `llm.style`이 `{STYLE_RULES}` 자리에 들어간다.
+프로필의 `llm.style`이 `{STYLE_RULES}` 자리에 들어간다. 프로필이 `style`을 생략하면 `minimal`을 쓴다. `prompts/styles.yaml`의 새 스타일이 `base`를 생략하면 `minimal`을 바탕으로 한다. 프롬프트에 넣는 영어 문구는 `crates/core/src/cleaner/prompt.rs`의 `MINIMAL_RULES`·`CASUAL_RULES`·`POLISHED_RULES`이고, 아래 표는 그 뜻이다.
 
 | 스타일 | 기본 프로필 | 추가 규칙 |
 | --- | --- | --- |
@@ -85,16 +92,25 @@ Return only the cleaned text. No explanations, answers, labels, quotes, tags, or
 
 첫째와 셋째 예시는 질문·요청이어도 답하지 않고 문장만 정리하는 것을 보여 준다.
 
+스타일별 예시는 스타일마다 하나씩 그 스타일 규칙을 보여 준다.
+
+| 스타일 | 입력 | 출력 |
+| --- | --- | --- |
+| `minimal` | 첫째 로그인 버튼 고치고 둘째 에러 메시지 바꾸고 셋째 테스트 돌려 줘 | 첫째 로그인 버튼 고치고, 둘째 에러 메시지 바꾸고, 셋째 테스트 돌려 줘. (목록으로 바꾸지 않음) |
+| `casual` | 아 그거 내가 어제 고쳤거든 음 확인해 봐 | 아 그거 내가 어제 고쳤거든. 확인해 봐 (반말 유지, 마침표 생략) |
+| `polished` | 음 이번 배포에서 바뀐 건 세 가지예요 로그인 화면 개선 그리고 알림 설정 추가 마지막으로 버그 수정이요 | 이번 배포에서 바뀐 건 세 가지예요. 뒤에 `- 로그인 화면 개선`, `- 알림 설정 추가`, `- 버그 수정` 목록(존댓말 유지) |
+
 ## 출력 검사
 
 LLM 응답은 아래 순서로 처리한다. 정리 단계에서 고칠 수 있는 것은 고치고, 답변·요약·잘림으로 보이면 `InvalidOutput`으로 처리해 체인의 다음 제공자로 넘긴다(D-08).
 
 1. 정리
-    - `<think>`, `<thinking>`, `<reasoning>` 블록을 지운다.
-    - 남은 `<TRANSCRIPT>` 태그, 전체를 감싼 따옴표나 코드 펜스, 앞에 붙은 라벨("정리된 텍스트:", "Output:")을 지운다.
+    - `<think>`, `<thinking>`, `<reasoning>` 블록을 지운다(대소문자 무시). 짝이 맞는 블록, 닫는 태그만 있는 머리(여는 태그 없이 사고를 내보내는 모델), 여는 태그만 있는 꼬리(사고 중에 잘린 응답) 셋 다 지운다.
+    - 남은 `<TRANSCRIPT>` 태그, 전체를 감싼 따옴표나 코드 펜스, 앞에 붙은 라벨을 지운다. 라벨·펜스·따옴표는 겹쳐 나올 수 있어 더 지울 것이 없을 때까지 되풀이한다.
+    - 라벨은 `정리된 텍스트`, `정리된 문장`, `정리 결과`, `결과`, `출력`, `cleaned text`, `cleaned transcript`, `cleaned`, `corrected text`, `output`, `result`, `transcript` 뒤에 콜론(반각·전각)이 붙은 것이다(대소문자 무시). 입력도 같은 라벨로 시작하면 지우지 않는다(「결과: 테스트 실패」를 말한 경우).
     - 앞뒤 공백을 지운다.
 2. 빈 결과 → `InvalidOutput`
-3. 길이 비율: 출력 글자 수 ÷ 입력 글자 수가 범위를 벗어나면 `InvalidOutput`
+3. 길이 비율: 출력 글자 수 ÷ 입력 글자 수가 범위를 벗어나면 `InvalidOutput`. 글자 수는 공백을 뺀 수다(띄어쓰기 고침과 `polished`의 줄바꿈이 비율을 흔들지 않게). 범위는 양 끝을 포함한다.
 
     | 스타일 | 허용 범위 |
     | --- | --- |
@@ -103,9 +119,13 @@ LLM 응답은 아래 순서로 처리한다. 정리 단계에서 고칠 수 있�
     | `polished` | 0.4 ~ 1.8 |
 
     필러와 자기 수정을 지우면 짧아지는 게 정상이라 하한을 낮게 둔다. 상한을 넘으면 답변을 덧붙였을 가능성이 높다.
-4. 영어 용어 보존: 입력에 있는 영어 단어(2글자 이상)와 `vocabulary` 용어 중 출력에 없는 비율이 30%를 넘으면 `InvalidOutput`. 요약하거나 답한 결과는 원래 용어를 잃는 경우가 많다. 자기 수정으로 지워진 용어 때문에 오탐이 날 수 있어, 이 기준은 평가 세트로 조정한다.
+4. 영어 용어 보존: 입력에 있는 영어 단어(2글자 이상)와 `vocabulary` 용어 중 출력에 없는 비율이 30%를 넘으면 `InvalidOutput`(정확히 30%는 통과). 요약하거나 답한 결과는 원래 용어를 잃는 경우가 많다. 자기 수정으로 지워진 용어 때문에 오탐이 날 수 있어, 이 기준은 평가 세트로 조정한다.
+    - 영어 단어는 입력의 ASCII 영숫자 연속 중 글자를 하나 이상 포함한 2글자 이상이다. `vocabulary` 용어는 입력에 나온 것만 센다(사전 전체를 세면 늘 실패한다).
+    - 대소문자를 무시하고, 출력에 부분 문자열로 있으면 보존한 것으로 본다. 대소문자 고침은 잃은 것이 아니다.
 
-검사에 걸린 응답과 사유는 디버그 로그에 남기고, 기록에는 `llm_skipped_reason = fallback_invalid_output`만 남긴다.
+기준값(스타일별 길이 비율 범위, 30%, 2글자)은 core `GuardSettings`의 기본값이다. 설정 파일 키는 없고, 기준을 바꿀 수는 있어도 검사를 끌 수는 없다.
+
+검사 결과는 응답마다 `guard_json`에 항목·수치로 남긴다: `{provider, passed, failure, removed{think_blocks, transcript_tags, code_fences, quotes, labels}, input_chars, output_chars, length_ratio, length_range, terms_total, terms_missing, term_loss, max_term_loss}`. 빠진 용어의 이름은 내용이라 넣지 않는다. 검사에 걸린 사유(항목·수치)는 디버그 로그에, 응답 원문은 `llm_raw_output`과 내용 디버그 모드 로그에만 남긴다([로그](logging.md) 「남기는 것과 남기지 않는 것」). 모든 제공자가 걸려 `raw`로 끝나면 기록의 `llm_skipped_reason`은 `fallback_invalid_output`이고, `llm_raw_output`에는 마지막으로 걸린 응답이 남는다.
 
 ## 짧은 발화 건너뛰기
 

@@ -8,7 +8,7 @@ STT 모델 목록은 앱 안에 넣어 두고(카탈로그), 모델 파일은 �
 
 ## 카탈로그
 
-빌드할 때 스크립트로 만들어 실행 파일에 넣는다(`talkloft-engine`). 앱 업데이트 때만 바뀐다.
+개발자가 생성 스크립트(`crates/engine/catalog/generate.py`)로 `crates/engine/catalog/catalog.json`을 만들어 커밋하고, `talkloft-engine`이 그 파일을 실행 파일에 넣는다(`include_str!`). 빌드 때 만들지 않는다. 앱 업데이트 때만 바뀐다.
 
 | 필드 | 예 (whisper-large-v3-turbo) | 설명 |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ STT 모델 목록은 앱 안에 넣어 두고(카탈로그), 모델 파일은 �
 | `default_quant` | `Q8_0` | 기본 양자화 |
 | `license` | `apache-2.0` | 설정 화면에 표시 |
 | `languages`, `capabilities` | `ko` 포함, vocabulary·context prompt 지원 | 프로필 검증과 기능 표시 |
-| `recommended` | 기본 / 저사양 / 실험 | 첫 실행 추천에 사용. D-05 결과로 정함 |
+| `recommended` | 기본 / 저사양 / 실험 | 첫 실행 추천에 사용. D-05 결과로 정한다. 그때까지는 whisper-small만 저사양(`low_spec`)이고 나머지는 비어 있다 |
 
 처음 넣을 모델(D-05 후보와 저사양용):
 
@@ -29,9 +29,14 @@ STT 모델 목록은 앱 안에 넣어 두고(카탈로그), 모델 파일은 �
 | Qwen3-ASR-1.7B | 2.19 GB | 기본 후보 (한국어 벤치마크 최상위) |
 | whisper-small | 270 MB | 저사양·CPU 전용 대체 |
 
-- 카탈로그 생성 스크립트는 Handy 카탈로그와 transcribe.cpp 카탈로그를 읽어 위 모델만 골라 우리 형식으로 바꾼다. Handy 카탈로그에는 Qwen3-ASR이 없어 transcribe.cpp 쪽을 함께 쓴다.
-- sha256이 없는 파일은 카탈로그에 넣지 않는다. 생성 스크립트가 한 번 받아 해시를 계산해 넣는다.
+- 카탈로그 생성 스크립트는 Handy 카탈로그(Handy 저장소의 `src-tauri/src/catalog/catalog.json`, 가져온 코드와 같은 커밋)에서 위 모델만 골라 우리 형식으로 바꾼다. 세 모델 모두 Handy 카탈로그에 리비전·sha256과 함께 있다. 스크립트는 네트워크를 쓰지 않는다.
+- sha256이 없는 파일은 카탈로그에 넣지 않는다. 해시는 Handy 카탈로그의 것을 그대로 옮긴다.
+- 기본 양자화는 세 모델 모두 `Q8_0`이다(위 표의 크기 기준). Handy는 Qwen3-ASR-1.7B의 기본을 `Q5_K_M`으로 두지만 따르지 않는다.
+- 설정의 `model`(카탈로그 ID)과 `quant`는 대소문자를 가리지 않고 카탈로그와 맞춘다(`qwen3-asr-1.7b` = `Qwen3-ASR-1.7B`, `q8_0` = `Q8_0`).
 - VAD 모델(Silero VAD v4, 약 1.8 MB, MIT)은 받지 않고 앱 리소스에 넣는다(Handy와 같음). Earshot은 모델 파일이 필요 없다.
+    - 파일은 `silero_vad_v4.onnx`(1,807,522 바이트, sha256 `a35ebf52fd3ce5f1469b2a36158dba761bc47b973ea3382b3186ca15b1f5af28`, Handy `src-tauri/resources/models/`)다. 모델 파일은 저장소에 커밋하지 않는다.
+    - runtime은 환경 변수 `TALKLOFT_SILERO_MODEL` → 앱 리소스 폴더 → 실행 파일(링크를 따라간 실제 위치) 옆과 macOS 번들 `Contents/Resources/` 순으로 찾는다. CLI는 앱 번들 안 실행 파일의 심볼릭 링크라 셋째 길로 찾는다. 개발 빌드(`cargo run -p talkloft`)는 번들이 없으므로 환경 변수로 준다.
+    - Silero 파일이 없으면 마이크를 열기 전에 `MissingSileroModel` 오류로 알린다.
 
 ## 받기
 
@@ -47,9 +52,11 @@ flowchart LR
 ```
 
 - 주소는 `https://huggingface.co/{repo}/resolve/{revision}/{filename}`이다. 리비전을 커밋으로 고정하므로 저장소가 바뀌어도 같은 파일을 받는다.
-- 이어받기: HTTP `Range`로 `.part` 파일에 이어 쓴다. 30초 동안 데이터가 없으면 끊고 다시 시도한다(최대 3회).
-- 검증: 받은 뒤 크기와 sha256이 카탈로그와 같아야 쓴다. 다르면 지우고 한 번 다시 받고, 또 다르면 오류로 알린다.
-- 대체 주소: 기본은 Hugging Face만 쓴다. Handy의 미러(`blob.handy.computer`)는 Handy가 운영하는 서버라 기본값으로 쓰지 않는다. 사용자가 `models.mirrors`에 직접 넣은 주소만 대체로 시도하고, 같은 sha256 검증을 거친다.
+- 이어받기: HTTP `Range`로 `.part` 파일에 이어 쓴다. 30초 동안 데이터가 없으면 끊고 다시 시도한다(최대 3회). 「3회」는 데이터를 하나도 받지 못한 시도가 연달아 3번이면 그 주소를 포기한다는 뜻이고, 데이터를 받은 시도가 있으면 횟수를 처음부터 다시 센다. 4xx(429 제외)는 다시 시도해도 같으므로 바로 다음 주소로 간다. 서버가 `Range`를 무시하고 200을 주면 비우고 처음부터, 416이면 비우고 다시 받는다.
+- 디스크 여유는 이어받기면 남은 크기 × 1.1로 잰다.
+- 검증: 받은 뒤 크기와 sha256이 카탈로그와 같아야 쓴다. 다르면 지우고 한 번 다시 받고(`Range` 없이), 또 다르면 오류로 알리고 원래 이름 파일과 `.part`를 남기지 않는다.
+- 같은 파일을 앱과 CLI가 동시에 받지 않게 `<filename>.lock`을 잠근다. 이미 받는 중이면 `Busy` 오류다.
+- 대체 주소: 기본은 Hugging Face만 쓴다. Handy의 미러(`blob.handy.computer`)는 Handy가 운영하는 서버라 기본값으로 쓰지 않는다. 사용자가 `models.mirrors`에 직접 넣은 주소만 Hugging Face가 실패한 뒤 차례로 시도하고, 같은 sha256 검증을 거친다. 파일 주소는 `{mirror}/{repo}/{revision}/{filename}`(Handy 미러와 같은 정적 배치)이다.
 - 프록시는 OS 설정을 따른다.
 - 받는 동안에도 앱의 다른 설정을 계속할 수 있다. 진행률은 설정 창과 트레이 메뉴에 보인다.
 
@@ -58,12 +65,14 @@ flowchart LR
 | 항목 | 내용 |
 | --- | --- |
 | 위치 | 데이터 폴더(D-09)의 `models/<id>/<filename>`. 앱과 CLI가 같은 폴더를 쓴다 |
+| 검증 기록 | 받기·검증이 sha256을 확인한 파일 옆에 `<filename>.verified`(sha256 전체와 크기)를 남긴다. 확인에 실패하거나 파일이 없으면 지운다 |
 | 목록 | 설정 창 "모델" 탭: 받은 모델, 크기, 양자화, 사용 중인 프로필, 삭제 |
 | 삭제 | 어느 프로필도 쓰지 않을 때만. 쓰는 프로필이 있으면 그 프로필 이름을 보여 주고 막음 |
 | 직접 넣은 모델 | 설정에 `model_path`로 GGUF 파일 경로를 지정할 수 있다. 카탈로그 밖 모델은 sha256 검증 없이 쓰고, GGUF 헤더로 기능을 확인한다. 설정 화면에 "검증되지 않은 모델"로 표시 |
 
 ## 올리기와 준비 운전
 
+- 카탈로그 모델은 검증 기록이 지금 카탈로그의 sha256·크기와 같고 파일 크기도 같을 때만 올린다. 2 GB 파일을 올릴 때마다 해시하지 않으려는 것이고, 기록이 다르거나 없으면 올리지 않고 `talkloft models verify`나 다시 받기를 안내한다(리비전이 바뀐 카탈로그, 손으로 넣은 파일이 여기 걸린다). 검증 뒤 같은 이름·크기로 내용만 바뀐 파일은 이 확인이 잡지 못하고 `talkloft models verify`가 잡는다.
 - 앱이 시작되면 기본 STT 모델을 백그라운드로 올린다(`engine_supervisor`, D-16의 모델 교체 정책).
 - 올린 뒤 1초짜리 무음으로 한 번 전사해 GPU 커널과 캐시를 준비한다. 첫 발화가 느려지는 것을 막기 위해서다.
 - 모델을 올리는 중에 녹음하면 오디오를 버퍼에 쌓아 두고 올린 뒤 처리한다. 녹음 알약에 "모델 준비 중"을 표시한다.
@@ -71,7 +80,7 @@ flowchart LR
 
 ## 기록과 재현
 
-- 트레이스(D-17)의 `stt_params_json`에 모델 `id`, `revision`, 양자화, sha256 앞 12자, 장치(GPU/CPU)를 남긴다.
+- 트레이스(D-17)의 `stt_params_json`에 모델 `id`, `revision`, 양자화(소문자, `q8_0`), sha256 앞 12자(검증 기록의 값), 장치(`gpu`/`cpu`, 이번 전사를 실제로 처리한 쪽)를 남긴다. `model_path` 모델은 `revision`·양자화·sha256이 비어 있다.
 - 평가 결과(`talkloft eval`, D-14)에도 같은 정보를 남겨, 어떤 파일로 낸 결과인지 알 수 있게 한다.
 
 ## 로컬 LLM
@@ -86,7 +95,7 @@ flowchart LR
 
 | 명령 | 하는 일 |
 | --- | --- |
-| `talkloft models list [--json]` | 카탈로그와 받은 상태, 크기 |
+| `talkloft models list [--json]` | 카탈로그와 받은 상태(`missing`, `partial`, `unverified`(검증 기록 없음), `downloaded`), 크기 |
 | `talkloft models download <id> [--quant Q8_0]` | 받기와 검증 |
 | `talkloft models verify [<id>]` | 받은 파일의 sha256 다시 확인 |
 | `talkloft models remove <id>` | 삭제 (쓰는 프로필이 있으면 거부) |

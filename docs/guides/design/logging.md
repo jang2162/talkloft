@@ -23,45 +23,61 @@
 받아쓴 내용까지 봐야 하는 문제(예: 특정 앱에서만 생기는 오류)를 위해, 시간 제한이 있는 모드를 둔다.
 
 - 설정 창 "일반 → 문제 해결"에서 켠다. 켜는 시간을 고른다(1시간, 24시간). 정한 시간이 지나면 자동으로 꺼진다.
-- 켜져 있는 동안만 내용을 `logs/content-YYYYMMDD.log`에 따로 쓴다. 일반 로그 파일에는 여전히 쓰지 않는다.
-- 내용 로그는 모드가 꺼지고 24시간 뒤 지운다.
+- 켜져 있는 동안만 내용을 `logs/content-YYYYMMDD.log`에 따로 쓴다. 일반 로그 파일에는 여전히 쓰지 않는다. 내용 로그에 쓰는 길은 `talkloft-runtime`의 `ContentLog::record` 하나이고, 내용 로그 파일은 `tracing` 구독자에 걸려 있지 않다.
+- 내용 로그는 한 줄에 JSON 하나(`at`, `utterance`, `label`, `text`)다. 여러 줄 텍스트도 한 기록이 된다.
+- 끝나는 시각은 `logging.content_debug_until`(RFC 3339, 예: `2026-10-14T15:00:00+09:00`)이다. 읽을 수 없으면 꺼진 것으로 보고 값 없이 경고를 남긴다.
+- 내용 로그는 모드가 꺼지고 24시간 뒤 지운다. 꺼진 시각을 알 수 없으면(설정에서 값을 지운 경우) 내용 로그를 마지막으로 쓴 시각을 꺼진 시각으로 본다.
 - 켜져 있는 동안 트레이 아이콘에 표시를 붙인다.
 - 창 제목, 클립보드, API 키는 이 모드에서도 남기지 않는다.
 
 ## 구현 규칙
 
 - 로그는 `tracing`과 `tracing-subscriber`로 쓴다. 설정은 `talkloft-runtime`이 앱과 CLI에 똑같이 한다(D-21).
-- 내용 보호 타입: 받아쓴 텍스트, 선택 텍스트, 프롬프트, LLM 응답은 core의 `Sensitive<String>` 타입으로 다룬다. 이 타입의 `Debug`·`Display`는 `<redacted len=42>`만 출력하므로, 실수로 로그에 넣어도 내용이 나가지 않는다. 내용을 꺼내는 메서드는 `expose()` 하나뿐이고, 저장소 쓰기와 제공자 호출, 내용 디버그 모드만 쓴다.
+- 내용 보호 타입: 받아쓴 텍스트, 선택 텍스트, 프롬프트, LLM 응답은 core의 `Sensitive<String>` 타입으로 다룬다. 이 타입의 `Debug`·`Display`는 `<redacted len=42>`만 출력하므로, 실수로 로그에 넣어도 내용이 나가지 않는다. `len`은 글자 수(`chars().count()`)다. 내용을 꺼내는 메서드는 `expose()` 하나뿐이고, 저장소 쓰기, 제공자 호출, core의 텍스트 처리(사전 치환·조각 이어 붙이기·말투 분류·빈 응답 검사·출력 검사), 내용 디버그 모드만 쓴다. 꺼낸 값은 로그·오류 메시지에 넣지 않는다.
+- core에 의존하지 않는 크레이트는 같은 출력 규칙의 자기 타입을 쓴다.
+    - store: 내용 열(`raw_text`·`final_text`·`chunks_json`·`llm_attempts_json` 등)을 `talkloft_store::SensitiveText`로 다룬다. core는 저장소 경계에서 `Sensitive<String>`과 서로 바꾸고, 바꾸는 곳은 core `sensitive.rs` 한 곳이다.
+    - config: 프롬프트 내용(`llm.instructions`, `prompts/rules.md`, 스타일 `extra_rules`, 예시 `input`·`output`)과 `match.window_title`은 손으로 쓴 `Debug`가 `<redacted len=N>`으로 찍는다. 설정 진단 메시지도 키 경로·ID만 담는다([설정](config.md) 「불러오기, 검증, 변경 반영」).
+    - platform: 창 제목을 `WindowTitle`(가린 `Debug`, `Display` 없음)로 다룬다. 붙여넣을 텍스트는 앱이 `expose()`로 꺼내 `&str`로 넘기고, platform은 글자 수·`changeCount`·결정만 남긴다.
+- 패닉 메시지(`panic!`·`expect` 인자)에 내용을 `String`으로 넣지 않는다. 충돌 기록에 그대로 남는다(`Sensitive`를 넣으면 가려진다).
 - 비밀 값: API 키는 `secrecy` 크레이트 타입으로 다뤄 출력되지 않게 한다. HTTP 클라이언트의 요청 로그는 헤더를 남기지 않고, URL은 쿼리를 지운 뒤 남긴다.
-- 엔진 워커: 자식 프로세스의 표준 오류를 부모가 읽어 같은 로그에 `engine` 대상으로 남긴다. 워커 로그 수준은 `warn`이 기본이다. transcribe.cpp의 경고(예: 프롬프트가 길어 잘렸다는 경고)에 텍스트가 들어갈 수 있으므로, 워커 로그에서 `prompt`·`vocabulary` 값이 들어간 줄은 길이만 남기고 지운다.
+- 엔진 워커: 자식 프로세스의 표준 오류를 부모가 읽어 같은 로그에 `engine` 대상으로 남긴다. 워커 로그 수준은 `warn`이 기본이다(환경 변수 `TALKLOFT_TRANSCRIBE_WORKER_LOG`). transcribe.cpp의 경고(예: 프롬프트가 길어 잘렸다는 경고)에 텍스트가 들어갈 수 있으므로, 워커 로그에서 `prompt`·`vocabulary` 값이 들어간 줄은 길이만 남기고 지운다. 낱말(`prompt`·`vocab`)이 든 줄뿐 아니라 이번 실행의 프롬프트·용어 값 자체가 든 줄도 `<redacted len=N>`으로 바꾸고, 가린 뒤에만 로그와 충돌 보고 꼬리에 넣는다. 워커가 전사 결과 텍스트를 찍는 줄은 부모가 값을 모르는 때라 가리지 못한다(기본 수준 `warn`에서는 transcribe.cpp가 그런 줄을 내지 않는다).
+- 엔진 워커에는 transcribe.cpp의 텐서 덤프 환경 변수(`TRANSCRIBE_DUMP_DIR`와 `TRANSCRIBE_*DUMP*`)를 넘기지 않는다. 오디오에서 나온 텐서를 디스크에 쓰기 때문이다(규칙 4).
 - 누출 시험: core와 runtime 시험에 "카나리아 문장"(고유한 표식 문자열)으로 받아쓰기 전체를 돌리고, 생성된 로그 파일 어디에도 그 문장이 없는지 확인한다. CI에서 돈다.
+    - 누출 시험은 별도 시험 실행 파일에서 전역 구독자로 돌리고, 카나리아가 없는지 보기 전에 로그가 실제로 모였는지 먼저 단언한다. `tracing`은 로그 자리마다 받을 구독자가 있는지 기억하므로, 스레드별 구독자(`with_default`)를 병렬 시험에서 쓰면 다른 스레드가 먼저 지난 자리를 놓쳐 빈 로그로 통과한다.
 
 ## 파일과 보존
 
 | 실행 파일 | 위치 | 기본 출력 |
 | --- | --- | --- |
 | `talkloft-app` | 데이터 폴더의 `logs/app-YYYYMMDD.log` | 파일 |
-| `talkloft` CLI | `logs/cli-YYYYMMDD.log` | 파일. `--verbose`면 표준 오류에도 |
+| `talkloft` CLI | `logs/cli-YYYYMMDD.log` | 파일(데이터 폴더가 이미 있을 때만. 폴더를 만드는 것은 앱 첫 실행이다). `--verbose`면 표준 오류에도 |
 | `talkloft mcp` | `logs/mcp-YYYYMMDD.log` | 파일만. 표준 출력은 MCP 메시지 전용이라 로그를 절대 쓰지 않는다 |
 
 - 날짜별로 새 파일을 만들고, 7일 지난 파일과 전체 50 MB를 넘는 오래된 파일을 지운다.
-- 쓰기는 별도 스레드로 해서 받아쓰기 처리 경로를 막지 않는다(`tracing-appender`의 비차단 쓰기).
-- 기본 수준은 `info`. 환경 변수 `TALKLOFT_LOG`(예: `talkloft_core=debug`)나 설정으로 바꾼다. `debug` 수준에서도 내용 보호 규칙은 같다.
+    - 파일 이름의 날짜는 사용자 시간대 기준이고, 줄마다 붙는 시각은 UTC(RFC 3339)다.
+    - 7일은 오늘을 포함한 7개 날짜다. 50 MB(MiB)는 일반 로그와 충돌 기록을 합친 크기이고, 내용 로그는 따로 지운다(「내용 디버그 모드」).
+    - 정리는 로그를 걸 때와 날짜가 바뀔 때 한다. 날짜가 바뀌어 교체할 때는 새로 쓰기 시작한 파일을 지우지 않는다. 지우지 못하는 파일(Windows에서 다른 프로세스가 연 파일 등)은 건너뛰고 다음 정리 때 다시 본다. 이름 꼴(`<종류>-YYYYMMDD.log`, `crash-…`)이 맞는 파일만 지운다.
+- 쓰기는 별도 스레드로 해서 받아쓰기 처리 경로를 막지 않는다(`tracing-appender`의 비차단 쓰기). 버퍼가 차면 줄을 버린다(손실 허용).
+- 기본 수준은 `info`. 환경 변수 `TALKLOFT_LOG`(`EnvFilter` 문법, 예: `talkloft_core=debug`)나 설정으로 바꾼다. 환경 변수를 읽을 수 없으면 설정 수준으로 돌아가고 값 없이 경고한다. `debug` 수준에서도 내용 보호 규칙은 같다.
 
 ## 충돌 기록과 진단 정보 내보내기
 
-- 패닉이 나면 `logs/crash-<시각>.log`에 패닉 메시지, 백트레이스, 직전 로그 200줄을 남긴다. 자동으로 어디에도 보내지 않는다.
+- 패닉이 나면 `logs/crash-YYYYMMDD-HHMMSS.log`(사용자 시간대, 같은 초에 또 나면 `-N`)에 패닉 메시지·위치·스레드·앱 버전, 백트레이스, 직전 로그 200줄을 남긴다. 자동으로 어디에도 보내지 않는다. 충돌 기록도 일반 로그와 같은 보존 기준으로 지운다.
 - 설정 창 "문제 해결 → 진단 정보 내보내기"는 zip 파일 하나를 만든다.
 
     | 포함 | 제외 |
     | --- | --- |
-    | 최근 7일 일반 로그, 충돌 기록 | 내용 디버그 로그 (사용자가 따로 체크하면 포함) |
-    | 설정 파일 세 개와 `prompts/` (API 키는 원래 참조 형태만 있음) | 기록 DB, 오디오 |
+    | 최근 7일 일반 로그, 남아 있는 충돌 기록 전부 | 내용 디버그 로그 (사용자가 따로 체크하면 포함) |
+    | 설정 파일 세 개와 `prompts/` (API 키는 원래 참조 형태만 있음. 평문 값·키가 든 URL 쿼리·주석은 가리고, 가린 뒤에도 평문 키가 남거나 YAML로 읽을 수 없는 설정 파일은 넣지 않고 그렇다는 안내만 넣는다) | 기록 DB, 오디오 |
     | OS 버전, 앱 버전, 하드웨어, GPU 백엔드, 받은 모델과 해시 | 키체인 내용 |
-    | 권한 상태, 단축키 등록 결과 | |
+    | 권한 상태, 단축키 등록 결과 | `prompts/.history`(이전 프롬프트 버전) |
+
+- zip 안 배치는 `logs/…`, `config/{config,profiles,dictionary}.yaml`, `config/prompts/…`, `system.txt`(시스템 정보)다. 넣지 않은 설정 파일은 `<원래 경로>.withheld.txt`에 이유만 적어 넣는다. 고르는 방식은 허용 목록이라 기록 DB·오디오·키체인은 목록에 오를 길이 없다. 심볼릭 링크는 따라가지 않는다.
+- 평문 키 가림은 키 이름 규칙(`token`·`secret`·`password`·`_key` 등, [설정](config.md)의 평문 키 규칙과 같은 이름)을 모든 키에 적용한다. 그래서 그런 이름의 일반 설정 값도 진단 사본에서는 가려진다.
+- 같은 이름의 파일이 이미 있으면 덮어쓰지 않는다.
 
 - 만들기 전에 포함 목록을 보여 주고, 만든 뒤 파일 위치를 연다. 업로드는 하지 않는다.
-- 같은 기능을 CLI에서 `talkloft diagnostics export`로 쓸 수 있다.
+- 같은 기능을 CLI에서 `talkloft diagnostics export [--output <경로>] [--include-content-logs] [--dry-run] [--json]`로 쓸 수 있다. `--dry-run`은 목록만 보여 준다.
 
 ## 설정
 
@@ -71,5 +87,5 @@ logging:
   level: info              # error | warn | info | debug | trace
   retention_days: 7
   max_total_mb: 50
-  content_debug_until: null  # 설정 창에서 켜면 끝나는 시각이 들어감. 직접 쓰지 않아도 됨
+  content_debug_until: null  # 설정 창에서 켜면 끝나는 시각(RFC 3339)이 들어감. 직접 쓰지 않아도 됨
 ```

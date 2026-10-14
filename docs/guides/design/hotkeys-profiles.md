@@ -15,8 +15,12 @@ VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 �
 | `toggle` | 녹음 시작, 녹음 중이면 종료 | 아무 일 없음 | 항상 탭으로 켜고 끌 때 |
 | `double_tap` | 아무 일 없음 | 0.7초 안에 두 번 탭하면 시작/종료 | 수정 키 하나를 단축키로 쓸 때 실수로 눌리는 것 방지 |
 
-- 같은 단축키가 0.5초 안에 다시 눌리면 무시한다(키 떨림 방지, `double_tap` 제외).
+- `hybrid`의 0.5초는 경계를 포함한다(정확히 0.5초 눌렀으면 뗄 때 종료).
+- `double_tap`의 0.7초는 앞 탭을 뗀 때부터 다음 탭을 뗀 때까지다(경계 포함). 세 번째 탭은 앞 쌍에 이어지지 않고 새 쌍을 기다린다.
+- 같은 단축키가 앞서 받아들인 누름에서 0.5초 안에 다시 눌리면 무시하고, 무시한 누름의 뗌도 무시한다(키 떨림 방지, `double_tap` 제외). 뗌을 남기면 `push_to_talk`이 떨림 뗌으로 녹음을 끝낸다.
 - 단축키 종류는 세 가지다. 일반 조합(`ctrl+alt+space`), 수정 키 단독(`right_option`, `fn`처럼 좌우 구분 가능), 마우스 버튼. 모두 handy-keys가 지원한다. `fn`은 macOS만 된다.
+- 설정 파일 표기는 좌우를 앞에 쓴다(`right_option`). handy-keys 표기(`option_right`)로는 `talkloft-platform`이 옮겨 넘긴다. Windows에서 `right_cmd`는 오른쪽 Windows 키다. `+` 키 자체는 `shift+equal`로, 숫자패드 `+`는 `keypadplus`로 쓴다(`ctrl++`은 오류).
+- 겹침 검사(설정 검증)는 표기를 정규화한 뒤 같은 단축키인지로 판단한다. 대소문자와 `+` 순서를 무시하고, `option`·`opt`=`alt`, `command`=`cmd`, `control`=`ctrl`, `esc`=`escape`로 본다(좌우 접두는 유지해 `right_option`=`right_alt`). 완전히 같은 조합만 겹침으로 본다. 꺼진 프로필은 빼고 기기별 덮어쓰기(`hotkeys.profiles.<id>`)는 반영한다.
 - 기본 단축키는 macOS `right_option`, Windows `right_alt` + `hybrid`다. 수정 키 단독이라 다른 앱 단축키와 잘 겹치지 않는다.
 - 녹음 단축키는 다른 앱으로 전달되지 않게 가로챈다(handy-keys 차단 모드).
 
@@ -34,16 +38,21 @@ VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 �
 
 `retry_last`를 위해 마지막 발화의 오디오 하나만 메모리에 두고, 다음 녹음이 시작되거나 앱이 끝나면 버린다. 디스크에는 쓰지 않는다.
 
+- 단축키 값은 `escape`처럼 키 표기만 쓰거나 `{ keys, mode }`로 쓴다. `null`이나 `keys: null`은 단축키 없음이다.
+- `cancel`은 녹음·처리 중일 때만 등록한다. 늘 등록하면 모든 앱에서 Esc가 막힌다.
+- 녹음이 아닌 동작(`paste_last`, `retry_last`, `fix_last`)은 누를 때 한 번 실행한다.
+
 ## 프로필
 
 프로필 하나가 VoiceInk의 Mode 하나에 해당한다. 각 프로필은 다음을 가진다.
 
 | 항목 | 설명 | 생략하면 |
 | --- | --- | --- |
+| `name` | 녹음 알약에 보일 이름 | `id` |
 | `hotkey` | 이 프로필 전용 녹음 단축키와 동작 방식 | 전용 단축키 없음 |
 | `match` | 자동 선택할 앱(macOS 번들 ID, Windows 실행 파일)과 창 제목 정규식 | 자동 선택 안 됨 |
 | `stt` | STT 제공자 ID, 언어 | `config.yaml`의 기본값 |
-| `llm` | LLM 체인(제공자 ID 순서), 사용 여부, 스타일, 추가 지시문 | `config.yaml`의 기본값 |
+| `llm` | LLM 체인(제공자 ID 순서), 사용 여부, 스타일, 추가 지시문 | 사용(켜짐), 체인은 `config.yaml`의 기본값, 스타일은 `minimal` |
 | `skip_llm_max_words` | 이 단어 수 이하면 LLM을 건너뜀 | 기본값 4 |
 | `output` | 입력 방식(`auto`/`preview`/`preview_on_change`, [D-19](floating-ui.md)), 붙여넣은 뒤 Enter 누르기, 포커스가 바뀌었을 때 동작, 붙여넣기 키, 클립보드 복원 방식([텍스트 입력](text-insertion.md)) | 바로 입력, Enter 안 누름, 포커스가 바뀌면 클립보드에만 남김 |
 | `display` | 플로팅 UI에 보일 색과 아이콘([D-19](floating-ui.md)). 이름은 프로필 `name` | 기본 색, 아이콘 없음 |
@@ -62,6 +71,7 @@ flowchart TD
 ```
 
 - 프로필은 녹음을 시작할 때 정하고, 녹음 도중 포커스 앱이 바뀌어도 바꾸지 않는다. 결과는 녹음을 시작할 때의 앱에 붙여 넣는다.
+- 녹음은 한 번에 하나다. 녹음 중에는 다른 녹음 단축키를 무시하고, 시작한 단축키나 `cancel`로만 끝낸다. 다른 단축키로 끝내게 하면 프로필이 섞인다.
 - 녹음 표시 창에 선택된 프로필 이름을 보여 준다.
 
 ### 프로필마다 다른 STT 모델을 쓸 때
@@ -105,4 +115,8 @@ profiles:
     hotkey: { keys: ctrl+alt+e, mode: toggle }
     stt: { provider: local-qwen, language: en }  # 다른 모델: 시작할 때 모델 교체
     llm: { chain: [anthropic-fast, local], style: polished }
+
+  - id: messenger
+    name: 메신저
+    llm: { style: casual }
 ```

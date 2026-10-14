@@ -10,6 +10,7 @@ use talkloft_core::Sensitive;
 
 use crate::error::{EvalError, redact_serde_message};
 use crate::manifest::Mic;
+use crate::record::ItemRun;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct StageOutputs {
@@ -24,6 +25,9 @@ pub struct StageOutputs {
     /// 오디오 끝부터 최종 텍스트까지(실시간 재생 모드).
     #[serde(default)]
     pub tail_latency_ms: Option<u64>,
+    /// 오디오부터 돌린 실행의 기록. 이전 실행의 `items.jsonl` 을 다시 채점할 때 그대로 넘긴다.
+    #[serde(default)]
+    pub run: Option<ItemRun>,
 }
 
 fn builtin() -> Mic {

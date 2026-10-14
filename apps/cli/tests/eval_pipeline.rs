@@ -1,0 +1,466 @@
+//! `talkloft eval` 을 오디오부터 실행 파일로 돌리는 시험.
+//!
+//! 실제 STT 모델 없이 끝까지 돌리려고 STT 캐시를 미리 채운다: 설정의 STT 모델은 모델이 아닌 빈 파일이라,
+//! 실행 파일이 STT 를 올리려 하면 실패한다. 그래서 성공하면 STT 를 한 번도 부르지 않았다는 뜻이다. LLM 은
+//! 가짜 OpenAI 호환 서버(wiremock)다. 실제 모델로 도는 시험은 맨 아래 `#[ignore]` 다.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use std::sync::Arc;
+
+use common::Sandbox;
+use talkloft_config::Platform;
+use talkloft_core::{ChunkTrace, Sensitive, SttProvenance, Transcript, TranscriptStatus};
+use talkloft_eval::{SttCache, SttCacheKey, SttModelKey, VadKey, read_wav};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const MANIFEST: &str = "\
+version: 1
+items:
+  - id: code-001
+    category: ai_coding_question
+    profile: ai_coding
+    split: dev
+    audio: { builtin: code-001.builtin.wav, usb: code-001.usb.wav }
+    verbatim: 음 React에서 useEffect 의존성 배열 어 빼먹으면 어떻게 돼
+    expected: React에서 useEffect 의존성 배열을 빼먹으면 어떻게 돼?
+    terms: [React, useEffect]
+    keep_korean: []
+";
+
+/// 캐시에 넣는 STT 결과. 로그·진행 안내에 나오면 안 되는 내용이라 눈에 띄는 낱말을 섞는다.
+const STT_TEXT: &str = "음 리액트에서 유즈 이펙트 의존성 배열 어 빼먹으면 어떻게 돼 카나리아";
+const LLM_TEXT: &str = "React에서 useEffect 의존성 배열을 빼먹으면 어떻게 돼? 카나리아";
+
+struct Fixture {
+    dir: tempfile::TempDir,
+    sandbox: Sandbox,
+    model: PathBuf,
+}
+
+impl Fixture {
+    /// 작업 폴더: manifest.yaml, audio/code-001.builtin.wav(USB 녹음은 없음), config/(earshot VAD, STT 는
+    /// `model_path` 의 빈 파일, LLM 체인은 `local` 하나).
+    fn new(llm_base_url: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("manifest.yaml"), MANIFEST).unwrap();
+        std::fs::create_dir(root.join("audio")).unwrap();
+        write_wav(&root.join("audio/code-001.builtin.wav"), 2.0);
+        let model = root.join("not-a-model.gguf");
+        std::fs::write(&model, b"not a gguf").unwrap();
+
+        let config = root.join("config");
+        talkloft_config::create_default_files(&config, Platform::current()).unwrap();
+        let path = config.join("config.yaml");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let text = replace_once(&text, "backend: silero", "backend: earshot");
+        let text = replace_once(
+            &text,
+            "model: whisper-large-v3-turbo   # 모델 카탈로그 ID\n      quant: q8_0\n",
+            &format!("model_path: {}\n", serde_json::to_string(&model).unwrap()),
+        );
+        // 키체인을 읽는 제공자가 체인에 없게 한다(시험이 사람의 키체인을 건드리지 않게).
+        let text = replace_once(&text, "chain: [anthropic-fast, local]", "chain: [local]");
+        let text = replace_once(&text, "http://localhost:11434/v1", llm_base_url);
+        std::fs::write(&path, text).unwrap();
+        Self {
+            dir,
+            sandbox: Sandbox::new(),
+            model,
+        }
+    }
+
+    fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn talkloft(&self, extra: &[&str]) -> Output {
+        let mut args = vec![
+            "eval",
+            "--manifest",
+            "manifest.yaml",
+            "--audio-dir",
+            "audio",
+            "--config-dir",
+            "config",
+            "--results-dir",
+            "results",
+            "--cache-dir",
+            "cache",
+        ];
+        args.extend_from_slice(extra);
+        self.sandbox
+            .command()
+            .current_dir(self.root())
+            .env_remove("TALKLOFT_EVAL_AUDIO")
+            .args(&args)
+            .output()
+            .unwrap()
+    }
+
+    /// CLI 가 이 설정으로 만들 캐시 키(`CliEnv::stt_model_key`·`vad_key` 와 `Assembly::stt_settings`).
+    fn cache_key(&self) -> SttCacheKey {
+        let audio = read_wav(&self.root().join("audio/code-001.builtin.wav")).unwrap();
+        let meta = std::fs::metadata(&self.model).unwrap();
+        let mtime = meta
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        SttCacheKey::new(
+            audio.sha256,
+            SttModelKey {
+                model: self.model.display().to_string(),
+                quant: None,
+                fingerprint: Some(format!("size:{},mtime:{}", meta.len(), mtime.as_secs())),
+            },
+            VadKey {
+                backend: "earshot".into(),
+                pause_ms: 400,
+                max_chunk_ms: 12_000,
+            },
+            Some("ko".into()),
+            vec![
+                "React".into(),
+                "useEffect".into(),
+                "Kubernetes".into(),
+                "talkloft".into(),
+            ],
+        )
+    }
+
+    fn fill_cache(&self) {
+        let transcript = Transcript {
+            text: Sensitive::from(STT_TEXT),
+            chunks: vec![ChunkTrace {
+                start_ms: 0,
+                end_ms: 2_000,
+                context_prompt: None,
+                text: Sensitive::from(STT_TEXT),
+                stt_ms: 420,
+                provider: "local".into(),
+                model: "fake".into(),
+            }],
+            status: TranscriptStatus::Complete,
+            provider: Some("local".into()),
+            model: Some("fake".into()),
+            language: Some("ko".into()),
+            provenance: SttProvenance::default(),
+            failed_attempts: Vec::new(),
+        };
+        let cache = SttCache::new(&self.root().join("cache"));
+        assert!(cache.put(&self.cache_key(), &transcript, 2_000).unwrap());
+    }
+}
+
+fn replace_once(text: &str, from: &str, to: &str) -> String {
+    assert!(
+        text.contains(from),
+        "default config changed: {from:?} not found"
+    );
+    text.replacen(from, to, 1)
+}
+
+fn write_wav(path: &Path, seconds: f32) {
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 16_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut writer = hound::WavWriter::create(path, spec).unwrap();
+    let samples = (16_000.0 * seconds) as usize;
+    for n in 0..samples {
+        let t = n as f32 / 16_000.0;
+        let s = (t * 220.0 * std::f32::consts::TAU).sin() * 8_000.0;
+        writer.write_sample(s as i16).unwrap();
+    }
+    writer.finalize().unwrap();
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8(o.stdout.clone()).unwrap()
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8(o.stderr.clone()).unwrap()
+}
+
+async fn llm_server() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "chatcmpl-1",
+            "object": "chat.completion",
+            "model": "fake-llm",
+            "choices": [{
+                "index": 0,
+                "message": { "role": "assistant", "content": LLM_TEXT },
+                "finish_reason": "stop"
+            }],
+            "usage": { "prompt_tokens": 50, "completion_tokens": 20 }
+        })))
+        .mount(&server)
+        .await;
+    server
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    tokio::task::spawn_blocking(f).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fast_run_scores_llm_stage_from_cached_stt() {
+    let server = llm_server().await;
+    let fixture = Arc::new(Fixture::new(&format!("{}/v1", server.uri())));
+    fixture.fill_cache();
+
+    let f = Arc::clone(&fixture);
+    let out = blocking(move || f.talkloft(&["--run-id", "r1", "--json"])).await;
+
+    let err = stderr(&out);
+    assert!(out.status.success(), "{err}");
+    // --json 이면 표준 출력은 JSON 값 하나뿐이다(규칙 13).
+    let value: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(value["run"]["mode"], "fast");
+    assert_eq!(value["run"]["pipeline"]["cache_hits"], 1);
+    assert_eq!(value["run"]["pipeline"]["stt"]["ai_coding"], "local");
+    assert_eq!(value["run"]["pipeline"]["llm"]["ai_coding"][0], "local");
+    assert_eq!(value["run"]["pipeline"]["vad"]["backend"], "earshot");
+    // USB 녹음은 매니페스트에만 있고 폴더에 없다 — 기본(--mic builtin)이라 채점 대상도 아니다.
+    assert_eq!(value["run"]["missing"], serde_json::json!([]));
+    let metrics = &value["summary"]["mics"]["builtin"]["metrics"];
+    assert_eq!(metrics["items"], 1);
+    assert_eq!(metrics["term_accuracy"]["stt"]["hits"], 0);
+    assert_eq!(metrics["term_accuracy"]["replaced"]["hits"], 2);
+    assert_eq!(metrics["term_accuracy"]["final"]["hits"], 2);
+    assert_eq!(metrics["fallback"]["items"], 1);
+    assert_eq!(metrics["fallback"]["hits"], 0);
+    assert_eq!(metrics["llm_ms"]["items"], 1);
+    assert_eq!(metrics["guard_flagged"]["items"], 1);
+    assert!(
+        metrics["tail_latency_ms"].is_null(),
+        "fast 는 꼬리 지연이 없다"
+    );
+
+    // STT 를 올리지 않았다(올렸으면 빈 모델 파일이라 실패했다). LLM 은 한 번 불렸다.
+    assert!(!err.contains("올린다"), "{err}");
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    // 받아쓴 내용은 진행 안내에 나오지 않는다.
+    assert!(!err.contains("카나리아"), "{err}");
+    assert!(!err.contains("리액트"), "{err}");
+
+    let run_dir = fixture.root().join("results/r1");
+    let items = std::fs::read_to_string(run_dir.join("items.jsonl")).unwrap();
+    let item: serde_json::Value = serde_json::from_str(items.lines().next().unwrap()).unwrap();
+    assert_eq!(item["texts"]["stt"], STT_TEXT);
+    assert_eq!(
+        item["texts"]["replaced"],
+        "음 React에서 useEffect 의존성 배열 어 빼먹으면 어떻게 돼 카나리아"
+    );
+    assert_eq!(item["texts"]["final"], LLM_TEXT);
+    assert_eq!(item["fallback"], false);
+    assert_eq!(item["run"]["stt"]["cached"], true);
+    assert_eq!(item["run"]["stt"]["chunks"][0]["stt_ms"], 420);
+    assert_eq!(item["run"]["llm"]["outcome"], "provider");
+    assert_eq!(item["run"]["llm"]["provider"], "local");
+    assert_eq!(item["run"]["llm"]["model"], "fake-llm");
+    assert_eq!(item["run"]["llm"]["output_tokens"], 20);
+    assert_eq!(item["run"]["llm"]["guard"][0]["passed"], true);
+
+    let summary = std::fs::read_to_string(run_dir.join("summary.md")).unwrap();
+    assert!(summary.contains("- 모드: fast"), "{summary}");
+    assert!(
+        summary.contains("- STT 캐시: cache (적중 1개)"),
+        "{summary}"
+    );
+    assert!(summary.contains("| LLM 지연 p50 |"), "{summary}");
+    assert!(!summary.contains("카나리아"), "{summary}");
+    let snapshot = std::fs::read_to_string(run_dir.join("config.snapshot.yaml")).unwrap();
+    assert!(snapshot.contains("backend: earshot"), "{snapshot}");
+    assert!(snapshot.contains("chain: [local]"), "{snapshot}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn llm_override_and_vad_override_change_the_run() {
+    let server = llm_server().await;
+    let fixture = Arc::new(Fixture::new(&format!("{}/v1", server.uri())));
+    fixture.fill_cache();
+
+    // 쉼 길이를 바꾸면 캐시 키가 달라져 STT 를 다시 돌려야 한다 — 빈 모델이라 올리다 실패한다.
+    let f = Arc::clone(&fixture);
+    let out =
+        blocking(move || f.talkloft(&["--run-id", "r2", "--vad-pause-ms", "300", "--json"])).await;
+    assert!(!out.status.success());
+    assert!(stdout(&out).is_empty(), "{}", stdout(&out));
+    let err = stderr(&out);
+    assert!(err.contains("STT 제공자 `local` 를 올린다"), "{err}");
+    assert!(!fixture.root().join("results/r2").exists());
+
+    // LLM 을 이름으로 고르면 그 제공자 하나 + raw 다. 설정에 없는 이름은 돌리기 전에 오류다.
+    let f = Arc::clone(&fixture);
+    let out = blocking(move || f.talkloft(&["--run-id", "r3", "--llm", "nope"])).await;
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("nope"), "{}", stderr(&out));
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn realtime_does_not_read_the_stt_cache() {
+    let server = llm_server().await;
+    let fixture = Arc::new(Fixture::new(&format!("{}/v1", server.uri())));
+    fixture.fill_cache();
+
+    let f = Arc::clone(&fixture);
+    let out = blocking(move || f.talkloft(&["--run-id", "rt", "--realtime", "--json"])).await;
+
+    // 실시간 모드는 STT 지연을 재므로 캐시가 있어도 STT 를 올린다. 이 설정의 모델은 빈 파일이라 실패한다.
+    assert!(!out.status.success());
+    assert!(stdout(&out).is_empty(), "{}", stdout(&out));
+    let err = stderr(&out);
+    assert!(err.contains("realtime"), "{err}");
+    assert!(err.contains("STT 제공자 `local`"), "{err}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn missing_catalog_model_fails_before_running() {
+    let server = llm_server().await;
+    let fixture = Fixture::new(&format!("{}/v1", server.uri()));
+    let path = fixture.root().join("config/config.yaml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let model_line = format!(
+        "model_path: {}\n",
+        serde_json::to_string(&fixture.model).unwrap()
+    );
+    std::fs::write(
+        &path,
+        replace_once(&text, &model_line, "model: whisper-small\n"),
+    )
+    .unwrap();
+
+    let out = fixture.talkloft(&["--run-id", "nm", "--json"]);
+
+    assert!(!out.status.success());
+    assert!(stdout(&out).is_empty());
+    let err = stderr(&out);
+    assert!(
+        err.contains("talkloft models download whisper-small"),
+        "{err}"
+    );
+    assert!(!fixture.root().join("results/nm").exists());
+}
+
+#[test]
+fn unknown_profile_in_manifest_is_reported() {
+    let fixture = Fixture::new("http://127.0.0.1:9/v1");
+    std::fs::write(
+        fixture.root().join("manifest.yaml"),
+        MANIFEST.replace("profile: ai_coding", "profile: no_such_profile"),
+    )
+    .unwrap();
+
+    let out = fixture.talkloft(&["--run-id", "np"]);
+
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(err.contains("no_such_profile"), "{err}");
+    assert!(
+        err.contains("ai_coding"),
+        "있는 프로필을 함께 알린다: {err}"
+    );
+}
+
+#[test]
+fn wrong_audio_format_is_refused_before_running() {
+    let fixture = Fixture::new("http://127.0.0.1:9/v1");
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: 44_100,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut writer =
+        hound::WavWriter::create(fixture.root().join("audio/code-001.builtin.wav"), spec).unwrap();
+    writer.write_sample(0i16).unwrap();
+    writer.write_sample(0i16).unwrap();
+    writer.finalize().unwrap();
+
+    let out = fixture.talkloft(&["--run-id", "fmt"]);
+
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(err.contains("code-001.builtin.wav"), "{err}");
+    assert!(err.contains("16 kHz"), "{err}");
+}
+
+/// 실제 모델로 일괄·실시간을 한 번씩 돈다. 받은 whisper-small 과 16 kHz 모노 WAV 가 있어야 한다:
+///
+/// ```sh
+/// TALKLOFT_REAL_MODEL_DIR="$HOME/Library/Application Support/talkloft/data/models" \
+/// TALKLOFT_REAL_AUDIO=/path/to/ko-short.wav \
+///   cargo test -p talkloft --test eval_pipeline -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore = "실제 whisper-small 모델과 예제 음성이 있어야 한다"]
+fn real_model_fast_and_realtime() {
+    let models = PathBuf::from(
+        std::env::var_os("TALKLOFT_REAL_MODEL_DIR").expect("TALKLOFT_REAL_MODEL_DIR"),
+    );
+    let audio =
+        PathBuf::from(std::env::var_os("TALKLOFT_REAL_AUDIO").expect("TALKLOFT_REAL_AUDIO"));
+    let fixture = Fixture::new("http://127.0.0.1:9/v1");
+    std::fs::copy(&audio, fixture.root().join("audio/code-001.builtin.wav")).unwrap();
+    // 샌드박스의 데이터 폴더에 받은 모델을 링크한다(검증 기록은 복사).
+    let data_models = fixture.sandbox.data_dir().join("models/whisper-small");
+    std::fs::create_dir_all(&data_models).unwrap();
+    for entry in std::fs::read_dir(models.join("whisper-small")).unwrap() {
+        let entry = entry.unwrap();
+        let target = data_models.join(entry.file_name());
+        if entry.path().extension().is_some_and(|e| e == "gguf") {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(entry.path(), &target).unwrap();
+            #[cfg(windows)]
+            std::fs::copy(entry.path(), &target).unwrap();
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+    let path = fixture.root().join("config/config.yaml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let model_line = format!(
+        "model_path: {}\n",
+        serde_json::to_string(&fixture.model).unwrap()
+    );
+    let text = replace_once(&text, &model_line, "model: whisper-small\n");
+    // LLM 은 없는 주소다: 체인이 실패해 raw 로 끝나는 경로를 함께 본다.
+    std::fs::write(&path, text).unwrap();
+
+    for (run_id, extra) in [("fast", &[][..]), ("realtime", &["--realtime"])] {
+        let mut args = vec!["--run-id", run_id, "--json"];
+        args.extend_from_slice(extra);
+        let started = std::time::Instant::now();
+        let out = fixture.talkloft(&args);
+        let err = stderr(&out);
+        eprintln!("--- {run_id} ({:?})\n{err}", started.elapsed());
+        assert!(out.status.success(), "{err}");
+        let value: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+        eprintln!(
+            "{}",
+            serde_json::to_string_pretty(&value["summary"]["mics"]["builtin"]["metrics"]).unwrap()
+        );
+        let items =
+            std::fs::read_to_string(fixture.root().join(format!("results/{run_id}/items.jsonl")))
+                .unwrap();
+        let item: serde_json::Value = serde_json::from_str(items.lines().next().unwrap()).unwrap();
+        eprintln!("{}", serde_json::to_string_pretty(&item).unwrap());
+        assert!(item["texts"]["stt"].as_str().is_some_and(|t| !t.is_empty()));
+        if run_id == "realtime" {
+            assert!(item["tail_latency_ms"].is_u64());
+        }
+    }
+}

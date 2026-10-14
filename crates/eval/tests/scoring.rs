@@ -236,6 +236,7 @@ fn run_info(missing: Vec<ItemKey>) -> RunInfo {
         tone_classifier: true,
         skipped: 1,
         missing,
+        pipeline: None,
     }
 }
 
@@ -490,4 +491,76 @@ fn compare_splits_metrics_by_mic() {
         usb_txt.contains("| 최종 CER | 0.0% | 75.0% | +75.0%p |"),
         "{text}"
     );
+}
+
+/// 오디오부터 돌린 실행의 `run` 칸: LLM 지연·출력 검사 행이 이것으로 계산되고, 다시 채점해도 남는다.
+const PIPELINE_OUTPUTS: &str = r#"
+{"id":"msg-001","texts":{"stt":"서버 리액트 배포했어","replaced":"서버 React 배포했어","final":"서버 React 배포했어요."},"fallback":false,"tail_latency_ms":1200,"run":{"mode":"realtime","stt":{"provider":"local","model":"whisper-small","status":"complete","cached":false,"audio_ms":2100,"stt_tail_ms":400,"chunks":[{"start_ms":0,"end_ms":2100,"stt_ms":350}]},"llm":{"outcome":"provider","provider":"api","model":"m","chain_index":0,"reason":null,"elapsed_ms":800,"attempts":[{"provider":"api","outcome":"ok","elapsed_ms":800}],"guard":[{"provider":"api","passed":true,"failure":null}],"input_tokens":12,"output_tokens":9}}}
+{"id":"short-001","texts":{"stt":"좋아","replaced":"좋아","final":"좋아"},"fallback":true,"tail_latency_ms":2600,"run":{"mode":"realtime","stt":{"provider":"local","model":"whisper-small","status":"complete","cached":false,"audio_ms":900,"stt_tail_ms":300,"chunks":[]},"llm":{"outcome":"raw","provider":null,"model":null,"chain_index":null,"reason":"fallback_invalid_output","elapsed_ms":2000,"attempts":[],"guard":[{"provider":"api","passed":false,"failure":"length_ratio"}],"input_tokens":null,"output_tokens":null}}}
+"#;
+
+#[test]
+fn llm_stage_rows_come_from_the_run_record() {
+    let manifest = Manifest::parse(MANIFEST).unwrap();
+    let outputs = parse_stage_outputs(PIPELINE_OUTPUTS).unwrap();
+    let scoring = score_outputs(
+        &manifest,
+        outputs,
+        SplitFilter::Dev,
+        MicFilter::Builtin,
+        None,
+    )
+    .unwrap();
+    let summary = Summary::from_items(&scoring.items);
+    let rows = summary.metrics.rows();
+    let row = |key: &str| rows.iter().find(|r| r.key == key).unwrap().clone();
+
+    assert_eq!(
+        (row("llm_ms_p50").value, row("llm_ms_p50").items),
+        (Some(800.0), 2)
+    );
+    assert_eq!(row("llm_ms_p90").value, Some(2_000.0));
+    assert_eq!(
+        (row("guard_flagged").value, row("guard_flagged").items),
+        (Some(0.5), 2)
+    );
+    assert_eq!(row("fallback_rate").value, Some(0.5));
+    assert_eq!(row("tail_latency_p90").value, Some(2_600.0));
+
+    // items.jsonl 로 썼다가 다시 읽어도 실행 기록이 그대로다.
+    let dir = tempfile::tempdir().unwrap();
+    let run_dir = dir.path().join("run");
+    let mut info = run_info(vec![]);
+    info.mode = "realtime".to_owned();
+    write_run(
+        &run_dir,
+        &info,
+        &scoring.items,
+        &RunSummary::from_items(&scoring.items, MicFilter::Builtin),
+    )
+    .unwrap();
+    let back = read_items_jsonl(&run_dir.join("items.jsonl")).unwrap();
+    assert_eq!(back[0].run, scoring.items[0].run);
+    let run = back[1].run.as_ref().unwrap();
+    assert_eq!(run.stt.stt_tail_ms, Some(300));
+    assert_eq!(run.llm.as_ref().unwrap().guard_flagged(), Some(true));
+    let md = std::fs::read_to_string(run_dir.join("summary.md")).unwrap();
+    assert!(md.contains("| LLM 지연 p90 | 2000 ms | 2 | - |"), "{md}");
+    assert!(
+        md.contains("| 출력 검사에 걸린 발화 | 50.0% | 2 | 기록 |"),
+        "{md}"
+    );
+}
+
+#[test]
+fn text_only_outputs_leave_llm_stage_rows_unmeasured() {
+    let scoring = score(None);
+    let rows = Summary::from_items(&scoring.items).metrics.rows();
+    for key in ["llm_ms_p50", "llm_ms_p90", "guard_flagged"] {
+        let row = rows.iter().find(|r| r.key == key).unwrap();
+        assert_eq!((row.value, row.items), (None, 0), "{key}");
+    }
+    // 텍스트 입력 채점의 items.jsonl 에는 `run` 칸이 없다(이전 형식 그대로).
+    let line = serde_json::to_string(&scoring.items[0]).unwrap();
+    assert!(!line.contains("\"run\""), "{line}");
 }

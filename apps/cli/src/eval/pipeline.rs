@@ -1,0 +1,451 @@
+//! `talkloft eval [--realtime]`: 오디오부터 돌리는 평가를 runtime 으로 조립한다.
+//!
+//! 설정·키·모델·VAD 는 앱과 같은 [`Runtime::start`] 로 얻는다. 평가 쪽에서 제공자를 따로 만들면 앱과 다른
+//! 구성으로 재게 된다(evaluation.md 「채점 도구」).
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::{Context, Result, bail};
+use talkloft_audio::{ChunkSegmenter, SpeechChunk, VadResources};
+use talkloft_config::config_file::{VadBackend, VadConfig};
+use talkloft_config::{FileKind, Profile, Sources};
+use talkloft_core::{AudioChunk, Cleaner, Replacer, SttProvider};
+use talkloft_eval::{
+    EvalError, LlmStage, Manifest, Mic, MicFilter, PipelineEnv, PipelineInput, PipelineOptions,
+    PipelineRun, ProfilePlan, Segmenter, SplitFilter, SttCache, SttModelKey, VadKey, read_wav,
+};
+use talkloft_runtime::{Assembly, Paths, Runtime, RuntimeOptions};
+use talkloft_store::PromptVersionSource;
+
+/// 실행 결과 폴더에 같이 남기는 설정 사본(evaluation.md 「채점 도구」 출력).
+pub const CONFIG_SNAPSHOT_FILE: &str = "config.snapshot.yaml";
+
+/// 명령줄 덮어쓰기.
+#[derive(Debug, Clone, Default)]
+pub struct Overrides {
+    pub stt: Option<String>,
+    pub llm: Option<String>,
+    pub vad_pause_ms: Option<u32>,
+}
+
+/// 오디오 폴더에서 고른 split·마이크의 녹음을 읽는다. 매니페스트에 적혔지만 폴더에 없는 녹음은 돌리지 않고
+/// 채점 단계에서 「출력 없음」으로 남는다(USB 녹음은 없는 날도 있다). 형식이 틀린 파일은 돌리기 전에 멈춘다.
+pub fn read_inputs(
+    manifest: &Manifest,
+    audio_dir: &Path,
+    split: SplitFilter,
+    mic: MicFilter,
+) -> Result<(Vec<PipelineInput>, usize)> {
+    if !audio_dir.is_dir() {
+        bail!(
+            "오디오 폴더 `{}`가 없다(--audio-dir 또는 TALKLOFT_EVAL_AUDIO)",
+            audio_dir.display()
+        );
+    }
+    let mut inputs = Vec::new();
+    let mut absent = 0;
+    for item in manifest.select(split) {
+        for m in [Mic::Builtin, Mic::Usb] {
+            let Some(file) = item.audio_file(m).filter(|_| mic.includes(m)) else {
+                continue;
+            };
+            let path = audio_dir.join(file);
+            if !path.is_file() {
+                absent += 1;
+                continue;
+            }
+            inputs.push(PipelineInput {
+                key: talkloft_eval::ItemKey::new(item.id.clone(), m),
+                profile: item.profile.clone(),
+                audio: read_wav(&path)?,
+            });
+        }
+    }
+    Ok((inputs, absent))
+}
+
+/// 앱과 같은 방법으로 runtime 을 띄운다. `config_dir` 이 있으면 설정만 그 폴더에서 읽고, 모델·기록이 있는
+/// 데이터 폴더는 이 OS 의 기본 위치를 쓴다(`talkloft models download` 가 받은 모델을 그대로 쓴다).
+pub fn start_runtime(config_dir: Option<&Path>) -> Result<Runtime> {
+    let mut options = RuntimeOptions::system()?;
+    if let Some(dir) = config_dir {
+        options.paths = Paths::new(dir, options.paths.data_dir);
+    }
+    let (runtime, report) = Runtime::start(options)?;
+    for file in &report.created_files {
+        eprintln!(
+            "talkloft eval: 기본 설정 파일을 만들었다: {}",
+            file.display()
+        );
+    }
+    for warning in &report.warnings {
+        eprintln!("talkloft eval: 설정 경고: {warning}");
+    }
+    for problem in &report.key_problems {
+        // 제공자 이름과 사유만 싣는다. 키 값은 이 구조에 없다.
+        eprintln!(
+            "talkloft eval: LLM 제공자 `{}` 의 키를 얻지 못했다({}). 이 제공자는 실패하고 체인의 다음 칸으로 간다",
+            problem.provider, problem.error
+        );
+    }
+    Ok(runtime)
+}
+
+/// [`PipelineEnv`] 를 runtime 으로 채운다.
+pub struct CliEnv {
+    runtime: Arc<Runtime>,
+    assembly: Arc<Assembly>,
+    overrides: Overrides,
+    vad: VadConfig,
+    vad_resources: VadResources,
+}
+
+impl CliEnv {
+    pub fn new(runtime: Arc<Runtime>, overrides: Overrides) -> Self {
+        let assembly = runtime.assembly();
+        let mut vad = assembly.config().config.vad.clone();
+        if let Some(pause_ms) = overrides.vad_pause_ms {
+            vad.pause_ms = pause_ms;
+        }
+        let vad_resources = runtime.vad_resources().clone();
+        Self {
+            runtime,
+            assembly,
+            overrides,
+            vad,
+            vad_resources,
+        }
+    }
+
+    fn profile(&self, id: &str) -> Result<&Profile, EvalError> {
+        let profiles = &self.assembly.config().profiles;
+        profiles.get(id).ok_or_else(|| {
+            let known: Vec<&str> = profiles.profiles.iter().map(|p| p.id.as_str()).collect();
+            EvalError::Pipeline(format!(
+                "매니페스트의 프로필 `{id}`가 profiles.yaml 에 없다(있는 것: {})",
+                known.join(", ")
+            ))
+        })
+    }
+
+    /// 실행 결과 머리에 남길 프로필별 STT 제공자와 LLM 체인.
+    pub fn describe(
+        &self,
+        profiles: &[String],
+    ) -> (BTreeMap<String, String>, BTreeMap<String, Vec<String>>) {
+        let mut stt = BTreeMap::new();
+        let mut llm = BTreeMap::new();
+        for id in profiles {
+            let Ok(profile) = self.profile(id) else {
+                continue;
+            };
+            stt.insert(id.clone(), self.stt_name(profile));
+            llm.insert(id.clone(), self.llm_names(profile));
+        }
+        (stt, llm)
+    }
+
+    fn stt_name(&self, profile: &Profile) -> String {
+        self.overrides
+            .stt
+            .clone()
+            .unwrap_or_else(|| self.assembly.stt_provider_name(Some(profile)).to_owned())
+    }
+
+    fn llm_names(&self, profile: &Profile) -> Vec<String> {
+        match &self.overrides.llm {
+            Some(name) => vec![name.clone()],
+            None => profile
+                .llm
+                .chain
+                .clone()
+                .unwrap_or_else(|| self.assembly.config().config.llm.chain.clone()),
+        }
+    }
+
+    pub fn vad_key_of(vad: &VadConfig) -> VadKey {
+        VadKey {
+            backend: match vad.backend {
+                VadBackend::Silero => "silero",
+                VadBackend::Earshot => "earshot",
+            }
+            .to_owned(),
+            pause_ms: vad.pause_ms,
+            max_chunk_ms: vad.max_chunk_ms,
+        }
+    }
+}
+
+fn pipeline_error(error: impl std::fmt::Display) -> EvalError {
+    EvalError::Pipeline(error.to_string())
+}
+
+impl PipelineEnv for CliEnv {
+    fn plan(&self, profile_id: &str) -> Result<ProfilePlan, EvalError> {
+        let profile = self.profile(profile_id)?;
+        let stt_provider = self.stt_name(profile);
+        if !self
+            .assembly
+            .config()
+            .config
+            .stt
+            .providers
+            .contains_key(&stt_provider)
+        {
+            return Err(EvalError::Pipeline(format!(
+                "STT 제공자 `{stt_provider}`가 config.yaml 의 `stt.providers` 에 없다"
+            )));
+        }
+        let chain = self
+            .assembly
+            .llm_chain(&self.llm_names(profile))
+            .map_err(pipeline_error)?;
+        let llm = (!chain.entries().is_empty()).then(|| LlmStage {
+            chain,
+            // `source` 는 프롬프트 버전을 기록할 때만 쓰인다. 평가는 기록하지 않는다.
+            cleaner: Cleaner::new(
+                profile,
+                &self.assembly.config().prompts,
+                &self.assembly.config().dictionary,
+                PromptVersionSource::AppUpdate,
+            ),
+        });
+        Ok(ProfilePlan {
+            stt_provider,
+            stt_settings: self.assembly.stt_settings(Some(profile)),
+            llm,
+        })
+    }
+
+    fn stt_model_key(&self, provider: &str) -> Result<SttModelKey, EvalError> {
+        let config = self
+            .assembly
+            .config()
+            .config
+            .stt
+            .providers
+            .get(provider)
+            .ok_or_else(|| {
+                EvalError::Pipeline(format!("`stt.providers` 에 `{provider}`가 없다"))
+            })?;
+        let spec = talkloft_runtime::stt::model_spec(self.runtime.models(), provider, config)
+            .map_err(pipeline_error)?;
+        Ok(match &spec.catalog {
+            Some((model, file)) => SttModelKey {
+                model: model.id.clone(),
+                quant: Some(file.quant.clone()),
+                fingerprint: Some(format!(
+                    "sha256:{}",
+                    spec.verified_sha256.as_deref().unwrap_or(&file.sha256)
+                )),
+            },
+            None => SttModelKey {
+                model: spec.path.display().to_string(),
+                quant: None,
+                fingerprint: file_fingerprint(&spec.path),
+            },
+        })
+    }
+
+    fn load_stt(&self, provider: &str) -> Result<Arc<dyn SttProvider>, EvalError> {
+        eprintln!("talkloft eval: STT 제공자 `{provider}` 를 올린다");
+        let stt = self.runtime.load_stt(provider).map_err(pipeline_error)?;
+        Ok(Arc::new(stt))
+    }
+
+    fn segmenter(&self) -> Result<Box<dyn Segmenter>, EvalError> {
+        let segmenter =
+            ChunkSegmenter::from_config(&self.vad, &self.vad_resources).map_err(pipeline_error)?;
+        Ok(Box::new(VadSegmenter(segmenter)))
+    }
+
+    fn vad_key(&self) -> VadKey {
+        Self::vad_key_of(&self.vad)
+    }
+
+    fn replacer(&self) -> Arc<Replacer> {
+        Arc::clone(self.assembly.replacer())
+    }
+}
+
+/// 카탈로그 밖 모델(`model_path`)은 검증된 sha256 이 없다. 큰 파일을 매번 해시하지 않고 크기와 수정 시각으로
+/// 같은 파일인지 본다.
+fn file_fingerprint(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(format!("size:{},mtime:{}", meta.len(), mtime.as_secs()))
+}
+
+/// 앱의 녹음과 같은 `ChunkSegmenter`. 조각 모양만 core 의 것으로 옮긴다(audio 의 `RecordingSource` 와 같은 변환).
+struct VadSegmenter(ChunkSegmenter);
+
+fn to_core_chunk(chunk: SpeechChunk) -> AudioChunk {
+    let end_ms = chunk.start_ms + chunk.duration_ms();
+    AudioChunk {
+        pcm: chunk.pcm,
+        start_ms: chunk.start_ms,
+        end_ms,
+    }
+}
+
+impl Segmenter for VadSegmenter {
+    fn push(&mut self, pcm: &[f32], emit: &mut dyn FnMut(AudioChunk)) {
+        self.0.push(pcm, &mut |c| emit(to_core_chunk(c)));
+    }
+
+    fn finish(&mut self, emit: &mut dyn FnMut(AudioChunk)) {
+        self.0.finish(&mut |c| emit(to_core_chunk(c)));
+    }
+}
+
+/// 파이프라인을 돌린다. 진행 안내는 표준 오류에 ID·수치만 쓴다.
+pub fn run(
+    env: Arc<CliEnv>,
+    inputs: Vec<PipelineInput>,
+    options: PipelineOptions,
+) -> Result<PipelineRun> {
+    let tokio = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("비동기 런타임을 만들지 못했다")?;
+    let run = tokio.block_on(talkloft_eval::run_pipeline(env, inputs, options, |p| {
+        let mut line = format!(
+            "talkloft eval: [{}/{}] {} {}",
+            p.index + 1,
+            p.total,
+            p.key,
+            p.stt_status
+        );
+        if p.cached {
+            line.push_str(", STT 캐시");
+        }
+        if let Some(ms) = p.tail_latency_ms {
+            let _ = write!(line, ", 꼬리 지연 {ms} ms");
+        }
+        eprintln!("{line}");
+    }))?;
+    Ok(run)
+}
+
+pub fn cache_for(dir: &Path, enabled: bool) -> Option<SttCache> {
+    enabled.then(|| SttCache::new(dir))
+}
+
+/// 실행에 쓴 설정 파일 원문과 명령줄 덮어쓰기. 파일은 사람이 쓴 원본 그대로 싣는다 — 다시 직렬화하면
+/// 주석과 순서가 사라져 무엇을 바꿨는지 보기 어렵다. API 키는 설정 파일에 참조(`keychain:`·`env:`)로만
+/// 있으므로(규칙 5) 원문에 키 값이 없다.
+pub fn config_snapshot(config_dir: &Path, overrides: &Overrides, vad: &VadKey) -> Result<String> {
+    let sources = Sources::read_dir(config_dir)
+        .with_context(|| format!("설정 폴더 `{}`", config_dir.display()))?;
+    let mut out = String::from(
+        "# talkloft eval 이 이 실행에 쓴 설정. files 는 설정 폴더의 원문이고, overrides 는 명령줄 덮어쓰기다.\n",
+    );
+    let _ = writeln!(
+        out,
+        "config_dir: {}",
+        yaml_string(&config_dir.display().to_string())
+    );
+    out.push_str("overrides:\n");
+    let opt = |v: &Option<String>| v.as_deref().map_or("null".to_owned(), yaml_string);
+    let _ = writeln!(out, "  stt: {}", opt(&overrides.stt));
+    let _ = writeln!(out, "  llm: {}", opt(&overrides.llm));
+    let _ = writeln!(
+        out,
+        "  vad_pause_ms: {}",
+        overrides
+            .vad_pause_ms
+            .map_or("null".to_owned(), |v| v.to_string())
+    );
+    let _ = writeln!(
+        out,
+        "vad: {{ backend: {}, pause_ms: {}, max_chunk_ms: {} }}",
+        vad.backend, vad.pause_ms, vad.max_chunk_ms
+    );
+    out.push_str("files:\n");
+    let files = [
+        (FileKind::Config.file_name().to_owned(), &sources.config),
+        (FileKind::Profiles.file_name().to_owned(), &sources.profiles),
+        (
+            FileKind::Dictionary.file_name().to_owned(),
+            &sources.dictionary,
+        ),
+        ("prompts/rules.md".to_owned(), &sources.rules),
+        (FileKind::Styles.file_name().to_owned(), &sources.styles),
+        (FileKind::Examples.file_name().to_owned(), &sources.examples),
+    ];
+    for (name, text) in files {
+        match text {
+            Some(text) => {
+                // 들여쓰기를 명시해(`|4`) 첫 줄이 공백으로 시작해도 같은 원문으로 읽힌다. 끝 줄바꿈은 `+` 로 그대로 둔다.
+                let _ = writeln!(out, "  {name}: |4+");
+                for line in text.lines() {
+                    if line.is_empty() {
+                        out.push('\n');
+                    } else {
+                        let _ = writeln!(out, "      {line}");
+                    }
+                }
+            }
+            None => {
+                let _ = writeln!(out, "  {name}: null   # 없음(기본값으로 읽음)");
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn yaml_string(s: &str) -> String {
+    serde_json::to_string(s).expect("string serializes")
+}
+
+/// 설정 폴더: `--config-dir`, 없으면 이 OS 의 기본 위치.
+pub fn config_dir(arg: Option<&PathBuf>, runtime: &Runtime) -> PathBuf {
+    arg.cloned()
+        .unwrap_or_else(|| runtime.paths().config_dir.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_keeps_each_file_verbatim() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = "version: 1\n\n  indented: first\n# 주석\nvad:\n  pause_ms: 300\n";
+        std::fs::write(dir.path().join("config.yaml"), config).unwrap();
+        std::fs::create_dir(dir.path().join("prompts")).unwrap();
+        std::fs::write(dir.path().join("prompts/rules.md"), "- 존댓말 유지\n").unwrap();
+        let overrides = Overrides {
+            stt: Some("local".into()),
+            llm: None,
+            vad_pause_ms: Some(300),
+        };
+        let vad = VadKey {
+            backend: "earshot".into(),
+            pause_ms: 300,
+            max_chunk_ms: 12_000,
+        };
+
+        let text = config_snapshot(dir.path(), &overrides, &vad).unwrap();
+
+        let docs = yaml_rust2::YamlLoader::load_from_str(&text).unwrap();
+        let doc = &docs[0];
+        assert_eq!(doc["files"]["config.yaml"].as_str(), Some(config));
+        assert_eq!(
+            doc["files"]["prompts/rules.md"].as_str(),
+            Some("- 존댓말 유지\n")
+        );
+        assert!(doc["files"]["profiles.yaml"].is_null());
+        assert_eq!(doc["overrides"]["stt"].as_str(), Some("local"));
+        assert!(doc["overrides"]["llm"].is_null());
+        assert_eq!(doc["overrides"]["vad_pause_ms"].as_i64(), Some(300));
+        assert_eq!(doc["vad"]["backend"].as_str(), Some("earshot"));
+    }
+}

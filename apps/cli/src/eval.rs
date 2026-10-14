@@ -1,8 +1,8 @@
 //! `talkloft eval` (evaluation.md 「채점 도구」, D-14).
 //!
-//! 지금 도는 경로는 텍스트 입력뿐이다: 단계별 출력 채점(`score`)과 실행 비교(`compare`).
-//! 오디오부터 돌리는 `talkloft eval [--realtime]` 은 옵션 모양만 설계대로 열어 두고, engine(작업 6)·
-//! llm(작업 7) 이 들어오기 전까지 연결되지 않았다는 오류를 낸다.
+//! - `talkloft eval [--realtime]`: 오디오부터 STT·사전 치환·LLM 정리까지 앱과 같은 core 경로로 돌려
+//!   채점한다(`pipeline` 모듈).
+//! - `score`: 이미 있는 단계별 출력(JSONL)을 채점한다. `compare`: 두 실행 비교.
 //!
 //! `--json` 이면 표준 출력에는 JSON 값 하나만 쓴다(규칙 13). 진행 안내와 오류는 표준 오류로 간다.
 
@@ -10,12 +10,17 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod pipeline;
+
+use std::sync::Arc;
+
 use crate::output;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use talkloft_eval::{
-    CoreToneClassifier, ITEMS_FILE, Manifest, Mic, MicFilter, RunInfo, RunSummary, SplitFilter,
-    ToneClassifier, compare, read_items_jsonl, read_stage_outputs, score_outputs, write_run,
+    CoreToneClassifier, ITEMS_FILE, Manifest, Mic, MicFilter, PipelineInfo, PipelineOptions,
+    PlaybackMode, RunInfo, RunSummary, SplitFilter, ToneClassifier, compare, read_items_jsonl,
+    read_stage_outputs, score_outputs, write_run,
 };
 
 #[derive(Args)]
@@ -80,6 +85,12 @@ struct RunArgs {
     /// 오디오를 실제 속도로 흘려 조각 전사와 지연을 재현한다. 없으면 한 번에 넣는다(fast)
     #[arg(long)]
     realtime: bool,
+    /// STT 결과 캐시 폴더. fast 는 여기서 읽고, 두 모드 모두 새 결과를 넣는다
+    #[arg(long, default_value = "eval/cache")]
+    cache_dir: PathBuf,
+    /// STT 캐시를 읽지도 쓰지도 않는다
+    #[arg(long)]
+    no_cache: bool,
 }
 
 #[derive(Args)]
@@ -159,17 +170,140 @@ fn tone_classifier() -> Option<&'static dyn ToneClassifier> {
 }
 
 fn pipeline(args: RunArgs) -> Result<()> {
-    // 설정이 틀렸다는 것은 엔진이 붙은 뒤에도 같은 오류이므로 매니페스트는 먼저 확인한다.
-    Manifest::load(&args.select.manifest)?;
-    let llm = if args.llm.is_some() {
-        " LLM 단계는 구현 1단계 작업 7에서 연결한다."
-    } else {
-        ""
+    let s = &args.select;
+    // 설정·모델보다 매니페스트와 녹음을 먼저 확인한다. 둘 다 사람이 고칠 것이고, runtime 은 모델 폴더를 연다.
+    let manifest = Manifest::load(&s.manifest)?;
+    let Some(audio_dir) = &args.audio_dir else {
+        bail!(
+            "평가 오디오 폴더가 없다. --audio-dir 이나 TALKLOFT_EVAL_AUDIO 로 지정한다. \
+             단계별 출력이 이미 있으면 `talkloft eval score <파일>` 로 채점한다"
+        );
     };
-    bail!(
-        "오디오부터 돌리는 평가는 STT 엔진이 아직 연결되지 않았다(구현 1단계 작업 6).{llm} \
-         단계별 출력이 이미 있으면 `talkloft eval score <파일>` 로 채점한다"
-    )
+    let (inputs, absent) =
+        pipeline::read_inputs(&manifest, audio_dir, s.split.into(), s.mic.into())?;
+    if inputs.is_empty() {
+        bail!(
+            "고른 split·마이크에 돌릴 녹음이 없다(`{}` 에 없는 파일 {absent}개)",
+            audio_dir.display()
+        );
+    }
+    let run_id = match &s.run_id {
+        Some(id) => checked_run_id(id)?,
+        None => default_run_id(),
+    };
+    let run_dir = s.results_dir.join(&run_id);
+    if run_dir.exists() {
+        // 수 분 걸리는 실행을 끝낸 뒤에 쓰기에서 실패하지 않게 미리 본다.
+        bail!("실행 폴더 `{}`가 이미 있다", run_dir.display());
+    }
+
+    let runtime = Arc::new(pipeline::start_runtime(args.config_dir.as_deref())?);
+    let overrides = pipeline::Overrides {
+        stt: args.stt.clone(),
+        llm: args.llm.clone(),
+        vad_pause_ms: args.vad_pause_ms,
+    };
+    let env = Arc::new(pipeline::CliEnv::new(
+        Arc::clone(&runtime),
+        overrides.clone(),
+    ));
+    let mut profiles: Vec<String> = inputs.iter().map(|i| i.profile.clone()).collect();
+    profiles.sort();
+    profiles.dedup();
+    let (stt_names, llm_names) = env.describe(&profiles);
+    let vad = talkloft_eval::PipelineEnv::vad_key(&*env);
+    let mode = if args.realtime {
+        PlaybackMode::Realtime
+    } else {
+        PlaybackMode::Fast
+    };
+    let cache = pipeline::cache_for(&args.cache_dir, !args.no_cache);
+    eprintln!(
+        "talkloft eval: {} 모드로 녹음 {}개를 돌린다(폴더에 없는 녹음 {absent}개)",
+        mode.as_str(),
+        inputs.len()
+    );
+    let run = pipeline::run(Arc::clone(&env), inputs, PipelineOptions { mode, cache })?;
+
+    let classifier = tone_classifier();
+    let scoring = score_outputs(
+        &manifest,
+        run.outputs,
+        s.split.into(),
+        s.mic.into(),
+        classifier,
+    )?;
+    let summary = RunSummary::from_items(&scoring.items, s.mic.into());
+    let info = RunInfo {
+        run_id,
+        mode: mode.as_str().to_owned(),
+        manifest: s.manifest.clone(),
+        input: Some(audio_dir.clone()),
+        split: s.split.into(),
+        mic: s.mic.into(),
+        tone_classifier: classifier.is_some(),
+        skipped: scoring.skipped,
+        missing: scoring.missing.clone(),
+        pipeline: Some(PipelineInfo {
+            stt: stt_names,
+            llm: llm_names,
+            vad: vad.clone(),
+            cache: (!args.no_cache).then(|| args.cache_dir.clone()),
+            cache_hits: run.cache_hits,
+            stt_failures: run.stt_failures,
+        }),
+    };
+    write_run(&run_dir, &info, &scoring.items, &summary)?;
+    let config_dir = pipeline::config_dir(args.config_dir.as_ref(), &runtime);
+    let snapshot = pipeline::config_snapshot(&config_dir, &overrides, &vad)?;
+    let snapshot_path = run_dir.join(pipeline::CONFIG_SNAPSHOT_FILE);
+    std::fs::write(&snapshot_path, snapshot)
+        .with_context(|| format!("`{}`", snapshot_path.display()))?;
+
+    eprintln!(
+        "talkloft eval: 발화 {}개 채점, 출력 없음 {}개, STT 캐시 적중 {}개",
+        scoring.items.len(),
+        scoring.missing.len(),
+        run.cache_hits
+    );
+    print_result(s.json, &info, &run_dir, &summary)
+}
+
+/// 채점 결과를 표준 출력에 쓴다. `--json` 이면 JSON 값 하나만 쓴다(규칙 13).
+fn print_result(json: bool, info: &RunInfo, run_dir: &Path, summary: &RunSummary) -> Result<()> {
+    if json {
+        let value = serde_json::json!({
+            "run_id": info.run_id,
+            "run_dir": run_dir,
+            "run": info,
+            "summary": summary,
+        });
+        output::print(&format!("{}\n", serde_json::to_string_pretty(&value)?))?;
+        return Ok(());
+    }
+    let mut out = format!("결과: {}\n\n", run_dir.display());
+    for (mic, mic_summary) in &summary.mics {
+        out.push_str(&format!(
+            "{mic}:\n| 지표 | 값 | 발화 수 | 목표 |\n| --- | --- | --- | --- |\n"
+        ));
+        for row in mic_summary.metrics.rows() {
+            // 목표는 기준 마이크(builtin)에만 건다(evaluation.md 「마이크 비교」).
+            let target = if *mic == Mic::Builtin {
+                row.target
+            } else {
+                "참고"
+            };
+            out.push_str(&format!(
+                "| {} | {} | {} | {target} |\n",
+                row.label,
+                row.format_value(),
+                row.items
+            ));
+        }
+        out.push('\n');
+    }
+    output::print(&out)?;
+    Ok(())
 }
 
 fn score(args: ScoreArgs) -> Result<()> {
@@ -196,6 +330,7 @@ fn score(args: ScoreArgs) -> Result<()> {
         tone_classifier: classifier.is_some(),
         skipped: scoring.skipped,
         missing: scoring.missing.clone(),
+        pipeline: None,
     };
     write_run(&run_dir, &info, &scoring.items, &summary)?;
 
@@ -206,39 +341,7 @@ fn score(args: ScoreArgs) -> Result<()> {
         scoring.missing.len(),
         scoring.skipped
     );
-    if s.json {
-        let value = serde_json::json!({
-            "run_id": info.run_id,
-            "run_dir": run_dir,
-            "run": info,
-            "summary": summary,
-        });
-        output::print(&format!("{}\n", serde_json::to_string_pretty(&value)?))?;
-    } else {
-        let mut out = format!("결과: {}\n\n", run_dir.display());
-        for (mic, mic_summary) in &summary.mics {
-            out.push_str(&format!(
-                "{mic}:\n| 지표 | 값 | 발화 수 | 목표 |\n| --- | --- | --- | --- |\n"
-            ));
-            for row in mic_summary.metrics.rows() {
-                // 목표는 기준 마이크(builtin)에만 건다(evaluation.md 「마이크 비교」).
-                let target = if *mic == Mic::Builtin {
-                    row.target
-                } else {
-                    "참고"
-                };
-                out.push_str(&format!(
-                    "| {} | {} | {} | {target} |\n",
-                    row.label,
-                    row.format_value(),
-                    row.items
-                ));
-            }
-            out.push('\n');
-        }
-        output::print(&out)?;
-    }
-    Ok(())
+    print_result(s.json, &info, &run_dir, &summary)
 }
 
 fn compare_runs(args: CompareArgs) -> Result<()> {

@@ -6,15 +6,22 @@
 //! - [`read_stage_outputs`] → [`score_outputs`]: 단계별 출력(JSONL)을 정답과 맞대어 채점한다.
 //! - [`Summary::from_items`] → [`write_run`]: `items.jsonl`·`summary.md` 쓰기.
 //! - [`read_items_jsonl`] → [`compare`]: 두 실행 비교.
+//! - [`read_wav`] → [`run_pipeline`]: 오디오부터 STT·사전 치환·LLM 정리까지 앱과 같은 core 경로로 돌린다.
+//!   제공자는 [`PipelineEnv`] 로, 조각 나누기는 [`Segmenter`] 로 받는다. STT 결과는 [`SttCache`] 에 둔다.
 //!
 //! 지표 함수([`char_errors`] 등)는 텍스트만 받는 순수 함수다. 말투 등급 분류는 core 가 갖고,
 //! 여기서는 [`ToneClassifier`] 로 받는다.
 
+mod audio;
+mod cache;
 mod compare;
 mod error;
 mod manifest;
 mod metrics;
 mod outputs;
+mod pipeline;
+mod playback;
+mod record;
 mod report;
 mod score;
 mod sensitive_serde;
@@ -22,6 +29,8 @@ mod summary;
 mod tone;
 mod yaml;
 
+pub use audio::{EvalAudio, SAMPLE_RATE, read_wav};
+pub use cache::{CachedTranscript, SttCache, SttCacheKey, SttModelKey, VadKey};
 pub use compare::{ChangedItem, Comparison, MetricDelta, compare};
 pub use error::EvalError;
 pub use manifest::{
@@ -33,8 +42,14 @@ pub use metrics::{
     percentile, term_accuracy, tone_retention,
 };
 pub use outputs::{StageOutputs, StageTexts, parse_stage_outputs, read_stage_outputs};
+pub use pipeline::{
+    LlmStage, PipelineEnv, PipelineInput, PipelineOptions, PipelineRun, ProfilePlan, Progress,
+    run_pipeline,
+};
+pub use playback::{FEED_MS, PlaybackMode, PlaybackSource, Segmenter};
+pub use record::{AttemptRun, ChunkRun, ItemRun, LlmRun, SttRun};
 pub use report::{
-    ITEMS_FILE, RunInfo, SUMMARY_FILE, read_items_jsonl, render_summary_md, write_run,
+    ITEMS_FILE, PipelineInfo, RunInfo, SUMMARY_FILE, read_items_jsonl, render_summary_md, write_run,
 };
 pub use score::{
     ItemKey, ItemMetrics, ItemResult, REVIEW_CER_THRESHOLD, Scoring, StageRatios, score_item,

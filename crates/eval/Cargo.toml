@@ -8,13 +8,21 @@ publish = false
 
 [dependencies]
 talkloft-core.workspace = true
+# `UtteranceId`: STT 캐시에서 꺼낸 전사로 core 의 `SessionOutput` 을 만들 때만 쓴다.
+talkloft-store.workspace = true
+hound.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+tracing.workspace = true
 unicode-general-category.workspace = true
 unicode-normalization.workspace = true
 yaml-rust2.workspace = true
 
 [dev-dependencies]
+talkloft-config.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "test-util"] }

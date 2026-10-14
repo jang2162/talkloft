@@ -44,6 +44,18 @@ pub struct Latency {
     pub items: usize,
 }
 
+impl Latency {
+    fn of(values: &[u64]) -> Option<Self> {
+        percentile(values, 50)
+            .zip(percentile(values, 90))
+            .map(|(p50, p90)| Self {
+                p50,
+                p90,
+                items: values.len(),
+            })
+    }
+}
+
 /// 발화 묶음 하나(전체 또는 범주 하나)의 지표.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Aggregate {
@@ -57,12 +69,18 @@ pub struct Aggregate {
     /// 폴백으로 처리된 발화 / 폴백 여부를 아는 발화.
     pub fallback: Measured<Ratio>,
     pub tail_latency_ms: Option<Latency>,
+    /// LLM 체인에 걸린 시간(체인을 부른 발화만).
+    pub llm_ms: Option<Latency>,
+    /// 출력 검사에 걸린 응답이 있었던 발화 / 응답이 검사까지 간 발화. 출력 검사 오탐을 사람이 셀 때의
+    /// 모수다(evaluation.md 「지표」 출력 검사 오탐).
+    pub guard_flagged: Measured<Ratio>,
 }
 
 impl Aggregate {
     pub fn from_items<'a>(items: impl IntoIterator<Item = &'a ItemResult>) -> Self {
         let mut agg = Aggregate::default();
         let mut latencies = Vec::new();
+        let mut llm_ms = Vec::new();
         for item in items {
             let m = &item.metrics;
             agg.items += 1;
@@ -77,14 +95,16 @@ impl Aggregate {
             agg.fallback
                 .add(item.fallback.map(|f| Ratio::new(usize::from(f), 1)));
             latencies.extend(item.tail_latency_ms);
+            if let Some(llm) = item.run.as_ref().and_then(|r| r.llm.as_ref()) {
+                llm_ms.extend(llm.elapsed_ms);
+                agg.guard_flagged.add(
+                    llm.guard_flagged()
+                        .map(|flagged| Ratio::new(usize::from(flagged), 1)),
+                );
+            }
         }
-        agg.tail_latency_ms = percentile(&latencies, 50)
-            .zip(percentile(&latencies, 90))
-            .map(|(p50, p90)| Latency {
-                p50,
-                p90,
-                items: latencies.len(),
-            });
+        agg.tail_latency_ms = Latency::of(&latencies);
+        agg.llm_ms = Latency::of(&llm_ms);
         agg
     }
 
@@ -106,14 +126,15 @@ impl Aggregate {
             items: m.items,
             target: "-",
         };
-        let latency = |key, label, pick: fn(&Latency) -> u64, target| MetricRow {
-            key,
-            label,
-            value: self.tail_latency_ms.as_ref().map(|l| pick(l) as f64),
-            unit: Unit::Millis,
-            items: self.tail_latency_ms.map_or(0, |l| l.items),
-            target,
-        };
+        let latency =
+            |key, label, of: Option<Latency>, pick: fn(&Latency) -> u64, target| MetricRow {
+                key,
+                label,
+                value: of.as_ref().map(|l| pick(l) as f64),
+                unit: Unit::Millis,
+                items: of.map_or(0, |l| l.items),
+                target,
+            };
         let t = &self.term_accuracy;
         vec![
             cer("stt_cer", "STT CER", self.stt_cer),
@@ -150,13 +171,28 @@ impl Aggregate {
                 "기록",
             ),
             rate("fallback_rate", "폴백 비율", self.fallback, "기록"),
-            latency("tail_latency_p50", "꼬리 지연 p50", |l| l.p50, "-"),
+            rate(
+                "guard_flagged",
+                "출력 검사에 걸린 발화",
+                self.guard_flagged,
+                "기록",
+            ),
+            latency(
+                "tail_latency_p50",
+                "꼬리 지연 p50",
+                self.tail_latency_ms,
+                |l| l.p50,
+                "-",
+            ),
             latency(
                 "tail_latency_p90",
                 "꼬리 지연 p90",
+                self.tail_latency_ms,
                 |l| l.p90,
                 "정상 경로 2초 이하",
             ),
+            latency("llm_ms_p50", "LLM 지연 p50", self.llm_ms, |l| l.p50, "-"),
+            latency("llm_ms_p90", "LLM 지연 p90", self.llm_ms, |l| l.p90, "-"),
         ]
     }
 }

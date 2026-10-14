@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use crate::cache::VadKey;
 use crate::error::EvalError;
 use crate::manifest::{Mic, MicFilter, SplitFilter};
 use crate::outputs::parse_jsonl;
@@ -19,7 +20,7 @@ pub const SUMMARY_FILE: &str = "summary.md";
 #[derive(Debug, Clone, Serialize)]
 pub struct RunInfo {
     pub run_id: String,
-    /// `score`(단계별 출력 채점). STT 를 돌리는 모드는 엔진 연결 뒤 더한다.
+    /// `score`(단계별 출력 채점), `fast`·`realtime`(오디오부터 돌림).
     pub mode: String,
     pub manifest: PathBuf,
     /// 채점한 단계별 출력 파일.
@@ -30,6 +31,24 @@ pub struct RunInfo {
     pub tone_classifier: bool,
     pub skipped: usize,
     pub missing: Vec<ItemKey>,
+    /// 오디오부터 돌렸을 때의 조건.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pipeline: Option<PipelineInfo>,
+}
+
+/// 오디오부터 돌린 실행의 조건. 비교할 때 무엇이 달랐는지 보는 데 쓴다. 키·내용은 없다.
+#[derive(Debug, Clone, Serialize)]
+pub struct PipelineInfo {
+    /// 프로필별 STT 제공자 이름.
+    pub stt: std::collections::BTreeMap<String, String>,
+    /// 프로필별 LLM 체인(제공자 이름 순서, 끝의 `raw` 는 빼고). 비었으면 LLM 단계가 없다.
+    pub llm: std::collections::BTreeMap<String, Vec<String>>,
+    pub vad: VadKey,
+    /// STT 캐시 폴더. 끄면 `None`.
+    pub cache: Option<PathBuf>,
+    pub cache_hits: usize,
+    /// STT 가 끝까지 되지 않은 발화.
+    pub stt_failures: Vec<ItemKey>,
 }
 
 /// `summary.md` 를 만든다.
@@ -53,6 +72,9 @@ pub fn render_summary_md(info: &RunInfo, summary: &RunSummary) -> String {
     let _ = writeln!(md, "- 채점한 발화: {}", summary.items());
     let _ = writeln!(md, "- 건너뛴 출력 줄: {}", info.skipped);
     let _ = writeln!(md, "- 출력 없음: {}", key_list(&info.missing));
+    if let Some(p) = &info.pipeline {
+        render_pipeline(&mut md, p);
+    }
     if !info.tone_classifier {
         md.push_str("- 말투 등급·종결 어미 유지율은 말투 분류기를 붙이지 않아 재지 않았다.\n");
     }
@@ -63,6 +85,46 @@ pub fn render_summary_md(info: &RunInfo, summary: &RunSummary) -> String {
         render_mic_section(&mut md, mic, mic_summary);
     }
     md
+}
+
+fn render_pipeline(md: &mut String, p: &PipelineInfo) {
+    let names = |map: &std::collections::BTreeMap<String, String>| {
+        map.iter()
+            .map(|(profile, name)| format!("{profile}={name}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let _ = writeln!(md, "- STT 제공자(프로필별): {}", names(&p.stt));
+    let chains = p
+        .llm
+        .iter()
+        .map(|(profile, chain)| {
+            let chain = if chain.is_empty() {
+                "없음".to_owned()
+            } else {
+                format!("{} → raw", chain.join(" → "))
+            };
+            (profile.clone(), chain)
+        })
+        .collect();
+    let _ = writeln!(md, "- LLM 체인(프로필별): {}", names(&chains));
+    let _ = writeln!(
+        md,
+        "- VAD: {}, pause_ms {}, max_chunk_ms {}",
+        p.vad.backend, p.vad.pause_ms, p.vad.max_chunk_ms
+    );
+    match &p.cache {
+        Some(dir) => {
+            let _ = writeln!(
+                md,
+                "- STT 캐시: {} (적중 {}개)",
+                dir.display(),
+                p.cache_hits
+            );
+        }
+        None => md.push_str("- STT 캐시: 쓰지 않음\n"),
+    }
+    let _ = writeln!(md, "- STT 실패: {}", key_list(&p.stt_failures));
 }
 
 fn render_mic_section(md: &mut String, mic: Mic, summary: &Summary) {

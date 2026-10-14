@@ -4683,18 +4683,24 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "hound",
  "jiff",
  "rusqlite",
  "serde",
  "serde_json",
+ "talkloft-audio",
  "talkloft-config",
+ "talkloft-core",
  "talkloft-engine",
  "talkloft-eval",
  "talkloft-mcp",
  "talkloft-runtime",
  "talkloft-store",
  "tempfile",
+ "tokio",
  "tracing",
+ "wiremock",
+ "yaml-rust2",
  "zip",
 ]
 
@@ -4787,12 +4793,18 @@ dependencies = [
 name = "talkloft-eval"
 version = "0.1.0"
 dependencies = [
+ "hound",
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "sha2",
+ "talkloft-config",
  "talkloft-core",
+ "talkloft-store",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
+ "tracing",
  "unicode-general-category",
  "unicode-normalization",
  "yaml-rust2",

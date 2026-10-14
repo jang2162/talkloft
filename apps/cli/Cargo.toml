@@ -17,6 +17,10 @@ talkloft-eval.workspace = true
 talkloft-store.workspace = true
 talkloft-engine.workspace = true
 talkloft-config.workspace = true
+# `talkloft eval` 이 앱과 같은 조각 나누기(`ChunkSegmenter`)와 core 경로로 평가를 돌린다.
+talkloft-audio.workspace = true
+talkloft-core.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 jiff.workspace = true
 tracing.workspace = true
 anyhow.workspace = true
@@ -29,3 +33,7 @@ zip.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+yaml-rust2.workspace = true
+hound.workspace = true
+wiremock.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

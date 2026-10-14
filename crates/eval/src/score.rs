@@ -12,6 +12,7 @@ use crate::metrics::{
     tone_retention,
 };
 use crate::outputs::{StageOutputs, StageTexts};
+use crate::record::ItemRun;
 use crate::tone::ToneClassifier;
 
 /// 최종 CER 이 이것을 넘으면 답변·요약 실패인지 사람이 확인할 후보로 올린다
@@ -51,6 +52,9 @@ pub struct ItemResult {
     pub fallback: Option<bool>,
     #[serde(default)]
     pub tail_latency_ms: Option<u64>,
+    /// 오디오부터 돌렸을 때만 있다(조각별 시간, 제공자, 출력 검사 결과).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<ItemRun>,
 }
 
 impl ItemResult {
@@ -130,6 +134,7 @@ pub fn score_item(
         metrics,
         fallback: outputs.fallback,
         tail_latency_ms: outputs.tail_latency_ms,
+        run: outputs.run,
     }
 }
 

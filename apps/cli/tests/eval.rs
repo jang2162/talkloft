@@ -200,8 +200,9 @@ fn compare_missing_run_fails() {
     assert!(stderr(&out).contains("nope-a"), "{}", stderr(&out));
 }
 
+/// 오디오부터 돌리는 평가는 오디오 폴더가 있어야 한다. 없으면 runtime 을 띄우기 전에 멈춘다.
 #[test]
-fn pipeline_mode_is_not_connected_yet() {
+fn pipeline_mode_needs_an_audio_folder() {
     let dir = setup();
     for extra in [
         &[][..],
@@ -215,9 +216,21 @@ fn pipeline_mode_is_not_connected_yet() {
         assert!(!out.status.success(), "{extra:?}");
         assert!(stdout(&out).is_empty(), "{extra:?}: {}", stdout(&out));
         let err = stderr(&out);
-        assert!(err.contains("연결되지 않았다"), "{extra:?}: {err}");
+        assert!(err.contains("TALKLOFT_EVAL_AUDIO"), "{extra:?}: {err}");
         assert!(err.contains("talkloft eval score"), "{extra:?}: {err}");
     }
+    let out = talkloft(
+        dir.path(),
+        &[
+            "eval",
+            "--manifest",
+            "manifest.yaml",
+            "--audio-dir",
+            "nowhere",
+        ],
+    );
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("nowhere"), "{}", stderr(&out));
 }
 
 #[test]

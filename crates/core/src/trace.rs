@@ -265,11 +265,18 @@ fn chunks_json(trace: &Trace) -> SensitiveText {
     sensitive_json(Value::Array(chunks))
 }
 
-/// 내용이 없는 값만 들어가므로 일반 `String` 열이다. 용어 목록은 해시와 길이만 남긴다
-/// (playground.md 「저장소 변경」). STT 실패 시도도 여기 둔다 — STT 폴백을 담을 열이 따로 없다.
+/// 내용이 없는 값만 들어가므로 일반 `String` 열이다. 모델 출처는 models.md 「기록과 재현」, 용어 목록은
+/// 해시와 길이만 남긴다(playground.md 「저장소 변경」). STT 실패 시도도 여기 둔다 — STT 폴백을 담을 열이 따로 없다.
 fn stt_params_json(trace: &Trace) -> Value {
     let settings = &trace.session.stt_settings;
+    let transcript = &trace.session.transcript;
+    let p = &transcript.provenance;
     json!({
+        "model": transcript.model,
+        "revision": p.revision,
+        "quant": p.quant,
+        "sha256_prefix": p.sha256_prefix,
+        "device": p.device,
         "language": settings.language,
         "vocabulary_len": settings.vocabulary.len(),
         "vocabulary_hash": vocabulary_hash(&settings.vocabulary),

@@ -150,6 +150,12 @@ async fn dictation_without_llm_is_recorded_to_store() {
         serde_json::from_str(f.stt_params_json.as_ref().unwrap()).unwrap();
     assert_eq!(params["language"], "ko");
     assert_eq!(params["vocabulary_len"], 1);
+    // models.md 「기록과 재현」: 모델 id·revision·양자화·sha256 앞 12자·장치.
+    assert_eq!(params["model"], "local-model");
+    assert_eq!(params["revision"], "rev-abc");
+    assert_eq!(params["quant"], "q8_0");
+    assert_eq!(params["sha256_prefix"], "0123456789ab");
+    assert_eq!(params["device"], "gpu");
     assert!(
         params["vocabulary_hash"]
             .as_str()

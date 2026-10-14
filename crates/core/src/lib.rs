@@ -36,7 +36,7 @@ pub use session::{RecordingSession, SessionOutput};
 pub use stt::{SttCapabilities, SttProvider, SttRequest, SttResult};
 pub use trace::{LlmTrace, Outcome, RecordError, RecordHandle, Trace, TraceContext, TraceRecorder};
 pub use transcriber::{
-    ChunkTrace, StreamingTranscriber, SttSettings, Transcript, TranscriptStatus,
+    ChunkTrace, StreamingTranscriber, SttProvenance, SttSettings, Transcript, TranscriptStatus,
 };
 
 // 다른 크레이트가 core 의 trait 을 구현하거나 부를 때 같은 버전을 쓰도록 다시 내보낸다.

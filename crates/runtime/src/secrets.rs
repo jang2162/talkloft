@@ -394,9 +394,35 @@ mod tests {
     }
 
     #[test]
-    fn bad_encoding_error_drops_the_stored_bytes() {
-        let error = keyring_error(keyring::Error::BadEncoding(CANARY.as_bytes().to_vec()));
-        assert!(!format!("{error} {error:?}").contains("CANARY"));
+    fn keyring_errors_carry_no_key_or_stored_bytes() {
+        let bytes = CANARY.as_bytes().to_vec();
+        // `{:?}` 로 바이트를 찍는 회귀는 글자가 아니라 숫자 목록(`115, 107, 45, …`)을 낸다.
+        let as_numbers = format!("{:?}", &bytes[..4]);
+        let as_numbers = as_numbers.trim_matches(|c| c == '[' || c == ']');
+
+        let error = keyring_error(keyring::Error::BadEncoding(bytes));
+        assert_eq!(error, StoreError::new("저장된 값이 UTF-8 이 아니다"));
+        let wrapped = SecretError::Store {
+            name: "anthropic".into(),
+            source: error.clone(),
+        };
+        let rendered = format!("{error} {error:?} {wrapped} {wrapped:?}");
+        assert!(!rendered.contains("CANARY"), "{rendered}");
+        assert!(!rendered.contains(as_numbers), "{rendered}");
+
+        // 나머지 변종은 속성 이름·한도·사유만 드러낸다.
+        assert_eq!(
+            keyring_error(keyring::Error::TooLong("password".into(), 2560)),
+            StoreError::new("`password` 가 저장소 한도(2560)보다 길다")
+        );
+        assert_eq!(
+            keyring_error(keyring::Error::Invalid("user".into(), "empty".into())),
+            StoreError::new("`user` 가 올바르지 않다: empty")
+        );
+        assert_eq!(
+            keyring_error(keyring::Error::NoEntry),
+            StoreError::new("항목이 없다")
+        );
     }
 
     /// 실제 OS 보안 저장소 왕복. 사용자의 키체인에 항목을 만들었다 지우므로 손으로만 돌린다:

@@ -5,7 +5,7 @@
 //! (2단계에는 다른 기기의 행도 DB 에 들어온다). DB 를 지워도 파일이 남아 있으면 같은 ID 로 행을 다시
 //! 만든다.
 
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -33,17 +33,28 @@ pub fn ensure_device(store: &Store, data_dir: &Path, name: &str) -> Result<Devic
         store.restore_device(id, name)?;
         return Ok(id);
     }
+    register_and_publish(store, &path, name)
+}
+
+/// 「파일 없음」을 본 뒤에 부른다. 행을 만들고 그 ID 를 파일로 올린다. 그 사이 다른 프로세스(앱과 CLI 가
+/// 동시에 처음 뜬 경우)가 먼저 올렸으면 그 ID 를 따른다.
+fn register_and_publish(store: &Store, path: &Path, name: &str) -> Result<DeviceId, DeviceError> {
     let device = store.register_device(name)?;
-    match write_new(&path, device.id) {
+    match write_new(path, device.id) {
         Ok(()) => Ok(device.id),
-        // 앱과 CLI 가 동시에 처음 떴다. 먼저 쓴 쪽의 ID 를 따른다. 방금 만든 행은 아무도 가리키지 않는
-        // 행으로 남는다 — 지우는 API 가 없고, 남아도 기록이 갈라지지는 않는다.
+        // 방금 만든 행은 아무도 가리키지 않는 행으로 남는다 — 지우는 API 가 없고, 남아도 기록이 갈라지지는
+        // 않는다.
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            let id = read_id(&path)?.ok_or(DeviceError::InvalidFile { path: path.clone() })?;
+            let id = read_id(path)?.ok_or(DeviceError::InvalidFile {
+                path: path.to_path_buf(),
+            })?;
             store.restore_device(id, name)?;
             Ok(id)
         }
-        Err(source) => Err(DeviceError::Io { path, source }),
+        Err(source) => Err(DeviceError::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
     }
 }
 
@@ -79,18 +90,28 @@ fn read_id(path: &Path) -> Result<Option<DeviceId>, DeviceError> {
         })
 }
 
-/// 있으면 덮어쓰지 않는다(`create_new`).
+/// 같은 폴더의 임시 파일에 다 쓰고 디스크에 내린 뒤, 덮어쓰지 않는 원자적 이름 바꾸기로 올린다. 그래서
+/// `device_id` 는 「없음」 아니면 「완전한 한 줄」뿐이다 — `create_new` 로 만들고 나서 쓰면 그 사이에 빈
+/// 파일이 보여, 동시에 뜬 쪽이 그것을 읽고 `InvalidFile` 로 시작에 실패하고, 그 사이 죽으면 빈 파일이
+/// 영구히 남는다. 이미 있으면 `AlreadyExists` 다. 죽어서 남은 임시 파일은 아무도 읽지 않는다.
 fn write_new(path: &Path, id: DeviceId) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-    writeln!(file, "{id}")?;
-    file.sync_all()
+    let dir = path.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(dir)?;
+    let mut temp = tempfile::Builder::new()
+        .prefix(".device_id.")
+        .suffix(".tmp")
+        .tempfile_in(dir)?;
+    writeln!(temp, "{id}")?;
+    temp.as_file().sync_all()?;
+    temp.persist_noclobber(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Barrier};
+    use std::thread;
+
     use super::*;
 
     fn open(dir: &Path) -> Store {
@@ -151,6 +172,83 @@ mod tests {
         assert!(matches!(error, DeviceError::InvalidFile { .. }), "{error}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "not-a-ulid\n");
         assert_eq!(count_devices(dir.path()), 0);
+    }
+
+    /// 「파일 없음」을 본 뒤 다른 프로세스(앱·CLI)가 먼저 파일을 올린 경우. 이긴 쪽의 ID 를 따라야 앱과
+    /// CLI 가 같은 기기 ID 로 기록한다. 이긴 쪽의 행이 아직 이 DB 에 없어도(다른 연결이 쓰는 중) 만든다.
+    #[test]
+    fn losing_a_first_run_race_follows_the_winners_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let winner: DeviceId = "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse().unwrap();
+        let path = dir.path().join(DEVICE_ID_FILE);
+        fs::write(&path, format!("{winner}\n")).unwrap();
+
+        let id = register_and_publish(&store, &path, "host").unwrap();
+
+        assert_eq!(id, winner);
+        assert_eq!(fs::read_to_string(&path).unwrap(), format!("{winner}\n"));
+        assert!(store.get_device(&winner).unwrap().is_some());
+        // 진 쪽이 만든 행은 아무도 가리키지 않는 행으로 남는다.
+        assert_eq!(count_devices(dir.path()), 2);
+    }
+
+    /// 앱과 CLI 가 동시에 처음 뜬다. 모두 같은 ID 를 받고, 누구도 쓰는 중인 빈 파일을 읽지 않는다
+    /// (`InvalidFile` 이 나지 않는다).
+    #[test]
+    fn concurrent_first_runs_agree_on_one_id() {
+        const PROCESSES: usize = 8;
+        for _ in 0..30 {
+            let dir = tempfile::tempdir().unwrap();
+            let data = Arc::new(dir.path().to_path_buf());
+            drop(open(&data));
+            let barrier = Arc::new(Barrier::new(PROCESSES));
+            let handles: Vec<_> = (0..PROCESSES)
+                .map(|_| {
+                    let (data, barrier) = (Arc::clone(&data), Arc::clone(&barrier));
+                    let store = open(&data);
+                    thread::spawn(move || {
+                        barrier.wait();
+                        ensure_device(&store, &data, "host")
+                    })
+                })
+                .collect();
+            // 쓰는 동안 파일을 계속 읽는 쪽. 파일은 「없음」 아니면 완전한 한 줄이어야 한다.
+            let watcher = {
+                let path = data.join(DEVICE_ID_FILE);
+                thread::spawn(move || {
+                    loop {
+                        match read_id(&path) {
+                            Ok(None) => std::hint::spin_loop(),
+                            Ok(Some(_)) => return Ok(()),
+                            Err(error) => return Err(error),
+                        }
+                    }
+                })
+            };
+            let ids: Vec<_> = handles
+                .into_iter()
+                .map(|h| h.join().unwrap().unwrap())
+                .collect();
+            watcher.join().unwrap().unwrap();
+            assert!(ids.iter().all(|id| *id == ids[0]), "{ids:?}");
+            let file = fs::read_to_string(data.join(DEVICE_ID_FILE)).unwrap();
+            assert_eq!(file.trim(), ids[0].to_string());
+        }
+    }
+
+    /// 쓰기용 임시 파일은 성공하면 남지 않는다. 데이터 폴더에는 `device_id` 와 DB 파일만 있다.
+    #[test]
+    fn publishing_leaves_no_temporary_files() {
+        let dir = tempfile::tempdir().unwrap();
+        ensure_device(&open(dir.path()), dir.path(), "host").unwrap();
+
+        let leftovers: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name != DEVICE_ID_FILE && !name.starts_with("talkloft.db"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 
     #[test]

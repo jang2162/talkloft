@@ -197,6 +197,43 @@ fn missing_key_is_reported_and_only_referenced_keys_are_read() {
     assert!(runtime.assembly().llm_provider("openai-fast").is_none());
 }
 
+/// 프로필의 `command_chain`(명령 방식, D-20)에만 든 제공자도 미리 만들고 키 문제를 시작 보고에 싣는다.
+#[test]
+fn command_chain_providers_are_prebuilt_and_their_key_problems_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
+    let profiles = dir
+        .path()
+        .join("config")
+        .join(FileKind::Profiles.file_name());
+    let text = fs::read_to_string(&profiles).unwrap();
+    assert_eq!(text.matches("llm: { style: casual }").count(), 1);
+    fs::write(
+        &profiles,
+        text.replacen(
+            "llm: { style: casual }",
+            "llm: { style: casual, command_chain: [openai-fast] }",
+            1,
+        ),
+    )
+    .unwrap();
+
+    let (runtime, report) =
+        Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
+
+    assert!(runtime.assembly().llm_provider("openai-fast").is_some());
+    assert!(
+        report.key_problems.contains(&KeyProblem {
+            provider: "openai-fast".into(),
+            error: SecretError::MissingKeychain {
+                name: "openai".into()
+            },
+        }),
+        "{:?}",
+        report.key_problems
+    );
+}
+
 #[test]
 fn unreferenced_provider_is_built_on_demand() {
     let dir = tempfile::tempdir().unwrap();

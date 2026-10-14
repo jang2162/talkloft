@@ -27,6 +27,8 @@ tracing-appender.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 yaml-rust2.workspace = true
 zip.workspace = true
+# `device_id` 를 임시 파일에 쓰고 덮어쓰지 않는 이름 바꾸기로 올린다(device.rs `write_new`).
+tempfile.workspace = true
 
 # 대상 OS 의 보안 저장소(workspace.md: macOS 키체인, Windows 자격 증명 관리자). 다른 OS 는 기능 없이
 # 빌드만 된다 — keyring 3 은 그때 프로세스 안 가짜 저장소를 쓰므로 키가 남지 않는다.
@@ -39,7 +41,6 @@ keyring = { workspace = true, features = ["windows-native"] }
 [dev-dependencies]
 libtest-mimic.workspace = true
 rusqlite.workspace = true
-tempfile.workspace = true
 
 # 이 시험 실행 파일 자신이 엔진 워커다(--transcribe-worker 로 다시 띄운다). 그래서 libtest 대신 main 을
 # 직접 두고, 첫 줄에서 워커 호출을 가른다(engine 의 `supervisor` 시험과 같다).

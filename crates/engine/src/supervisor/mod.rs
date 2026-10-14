@@ -4,8 +4,8 @@
 //! Process isolation for transcribe.cpp.
 //!
 //! All transcribe.cpp native code (backend init, device enumeration, model
-//! load, inference, streaming) runs in a child process: the Handy executable
-//! re-launched with [`WORKER_FLAG`]. A GPU driver fault, `GGML_ASSERT` abort,
+//! load, inference, streaming) runs in a child process: the talkloft executable
+//! (app or CLI) re-launched with [`WORKER_FLAG`]. A GPU driver fault, `GGML_ASSERT` abort,
 //! or hang then kills only the worker.
 //!
 //! [`EngineSupervisor`] is the single owner of that worker. It loads and
@@ -25,24 +25,36 @@
 //! - `protocol`: the framed request/response protocol between the two.
 //! - `supervisor`: the parent side ([`EngineSupervisor`]).
 //! - `worker`: the child process.
+//! - `memory`: glibc allocator tuning shared by the app and the worker.
+//! - `redact`: keeps prompt and vocabulary text out of re-logged worker
+//!   output (talkloft addition, D-24).
 
+mod memory;
 mod protocol;
+mod redact;
+// Keeps Handy's file layout, so the quarterly upstream diff (UPSTREAM.md) maps
+// file to file.
+#[allow(clippy::module_inception)]
 mod supervisor;
 mod worker;
 
 pub use protocol::{DeviceInfo, DeviceSelector, LoadedInfo};
 pub use supervisor::{
-    EngineError, EngineSupervisor, Finalized, LoadSpec, StreamHandle, StreamProgress, Unloading,
+    EngineError, EngineSupervisor, Finalized, LoadSpec, StreamHandle, StreamProgress,
+    SupervisorOptions, Unloading,
 };
 
 /// Hidden first argument that turns the executable into a worker.
 pub const WORKER_FLAG: &str = "--transcribe-worker";
 /// Worker argument: register only the CPU backends.
 const CPU_ONLY_FLAG: &str = "--cpu-only";
-const LOG_LEVEL_ENV: &str = "HANDY_TRANSCRIBE_WORKER_LOG";
+const LOG_LEVEL_ENV: &str = "TALKLOFT_TRANSCRIBE_WORKER_LOG";
+/// Worker log level when [`LOG_LEVEL_ENV`] is unset (logging.md: the worker
+/// logs at `warn` by default).
+const DEFAULT_WORKER_LOG_LEVEL: &str = "warn";
 
 /// Whether this process was launched as a transcription worker. Checked in
-/// `main` before CLI parsing, Tauri, or single-instance handling.
+/// `main` before CLI parsing or Tauri.
 pub fn is_worker_invocation() -> bool {
     std::env::args_os()
         .nth(1)

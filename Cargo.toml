@@ -70,3 +70,14 @@ rustfft = "6.4.1"
 earshot = "1.2.2"
 # Handy 포크. 커밋을 바꾸면 crates/audio/src/handy/UPSTREAM.md 도 고친다(구현 안내 「구현 중 확인할 것」).
 vad-rs = { git = "https://github.com/cjpais/vad-rs", rev = "2a412ed858695b9251f3f5a1a20d95b59fa7c498", default-features = false }
+
+# talkloft-engine. GPU 백엔드 기능은 engine 의 대상별 의존성에서 켠다(workspace.md 「공통 규칙」).
+transcribe-cpp = { version = "=0.3.1", default-features = false, features = ["serde"] }
+transcribe-cpp-sys = { version = "=0.3.1", default-features = false }
+sha2 = "0.10.9"
+libc = "0.2.190"
+log = "0.4.34"
+fs4 = "1.1.0"
+dirs = "7.0.0"
+hound = "3.5.1"
+libtest-mimic = "0.8.2"

@@ -1,7 +1,7 @@
 // Copyright (c) 2025 CJ Pais. MIT License.
 // Copied from Handy src-tauri/src/engine_supervisor/protocol.rs; see UPSTREAM.md for the commit and the changes.
 
-//! Wire protocol between Handy and its transcribe.cpp worker process.
+//! Wire protocol between talkloft and its transcribe.cpp worker process.
 //!
 //! Strict request/response: every [`Request`] gets exactly one [`Response`].
 //! Each message is one frame: `[u32 json_len][json][u32 pcm_len][pcm bytes]`
@@ -22,7 +22,7 @@ use transcribe_cpp::{
 const MAX_SECTION_BYTES: usize = 1 << 30;
 const PCM_BYTES_PER_MINUTE: usize = 16_000 * 4 * 60;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub enum Request {
     /// First request to every worker; answered once backend init is done
     /// (with an error if it registered no compute device). With
@@ -68,7 +68,7 @@ pub enum DeviceSelector {
     Index(usize),
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub enum Response {
     /// `devices` is present only when the hello asked for them.
     Hello {
@@ -88,6 +88,51 @@ pub enum Response {
     },
     Ok,
     Error(String),
+}
+
+impl Request {
+    /// The variant name, for logs and errors.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Request::Hello { .. } => "Hello",
+            Request::Load { .. } => "Load",
+            Request::Run { .. } => "Run",
+            Request::StreamBegin { .. } => "StreamBegin",
+            Request::Feed => "Feed",
+            Request::Finalize { .. } => "Finalize",
+            Request::StreamReset => "StreamReset",
+        }
+    }
+}
+
+impl Response {
+    /// The variant name, for logs and errors.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Response::Hello { .. } => "Hello",
+            Response::Loaded(_) => "Loaded",
+            Response::Transcript(_) => "Transcript",
+            Response::Fed { .. } => "Fed",
+            Response::Finalized { .. } => "Finalized",
+            Response::Ok => "Ok",
+            Response::Error(_) => "Error",
+        }
+    }
+}
+
+// Requests carry the prompt and vocabulary, responses the transcript: Debug
+// prints only the variant, so formatting one can never leak content into a
+// log or an error message (D-24).
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.kind())
+    }
+}
+
+impl std::fmt::Debug for Response {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.kind())
+    }
 }
 
 /// Serializable mirror of `transcribe_cpp::Device` (which holds a
@@ -156,6 +201,11 @@ pub struct LoadedInfo {
     pub on_gpu: bool,
     pub capabilities: Capabilities,
     pub supports_initial_prompt: bool,
+    /// `RunOptions::vocabulary` reaches the model (`Feature::Vocabulary`).
+    pub supports_vocabulary: bool,
+    /// `RunOptions::prompt` conditions the transcription
+    /// (`Feature::ContextPrompt`).
+    pub supports_context_prompt: bool,
 }
 
 /// Encode one frame. Refuses a section the reader would refuse, so an
@@ -297,6 +347,26 @@ mod tests {
         assert!(check_section_len(MAX_SECTION_BYTES).is_ok());
         assert!(check_section_len(MAX_SECTION_BYTES + 1).is_err());
         assert!(MAX_SECTION_BYTES <= u32::MAX as usize);
+    }
+
+    /// talkloft: formatting a request or response (as error paths do)
+    /// never prints the prompt, vocabulary or transcript (D-24).
+    #[test]
+    fn debug_prints_only_the_variant() {
+        let request = Request::Run {
+            options: RunOptions {
+                prompt: Some("canary-prompt".into()),
+                vocabulary: vec!["canary-term".into()],
+                ..RunOptions::default()
+            },
+        };
+        let response = Response::Transcript(Transcript {
+            text: "canary-text".into(),
+            ..Transcript::default()
+        });
+        assert_eq!(format!("{request:?}"), "Run");
+        assert_eq!(format!("{response:?}"), "Transcript");
+        assert_eq!(format!("{:?}", Response::Error("x".into())), "Error");
     }
 
     #[test]

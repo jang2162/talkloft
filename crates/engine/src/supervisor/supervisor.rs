@@ -20,10 +20,12 @@
 use super::protocol::{
     encode_message, read_message, DeviceInfo, DeviceSelector, LoadedInfo, Request, Response,
 };
+use super::redact::Redactor;
 use super::worker::LOG_LINE_PREFIX;
-use super::{CPU_ONLY_FLAG, LOG_LEVEL_ENV, WORKER_FLAG};
-use log::{debug, error, info, warn, Level};
+use super::{CPU_ONLY_FLAG, DEFAULT_WORKER_LOG_LEVEL, LOG_LEVEL_ENV, WORKER_FLAG};
+use log::Level;
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -33,6 +35,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
+use tracing::{debug, error, info, warn};
 use transcribe_cpp::{Backend, RunOptions, StreamOptions, StreamText, StreamUpdate, Transcript};
 
 /// Spawn, backend init and device listing. Listing first opens the GPU,
@@ -137,25 +140,16 @@ impl LoadSpec {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     /// [`EngineSupervisor::cancel`] stopped the work.
+    #[error("transcription was cancelled")]
     Cancelled,
     /// No model, a transcribe.cpp error, or a worker failure that could not
     /// be recovered.
+    #[error("{0}")]
     Failed(String),
 }
-
-impl fmt::Display for EngineError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            EngineError::Cancelled => f.write_str("transcription was cancelled"),
-            EngineError::Failed(message) => f.write_str(message),
-        }
-    }
-}
-
-impl std::error::Error for EngineError {}
 
 /// The result of one stream feed, handed to the stream's callback.
 pub struct StreamProgress {
@@ -207,12 +201,29 @@ enum Command {
     },
 }
 
+/// How an [`EngineSupervisor`] starts its workers.
+#[derive(Debug, Clone, Default)]
+pub struct SupervisorOptions {
+    /// Whether this host may use a GPU at all. Without it every worker is
+    /// CPU-only, so no GPU driver is ever loaded.
+    pub gpu_allowed: bool,
+    /// Extra environment for every worker. For the fault injection of debug
+    /// builds (`TALKLOFT_WORKER_FAULT`, see `worker.rs`), so a test can aim a
+    /// fault at its own supervisor's workers without touching the process
+    /// environment other tests share.
+    pub worker_env: Vec<(OsString, OsString)>,
+}
+
 /// State readable without going through the queue.
 #[derive(Default)]
 struct Shared {
     /// Whether this host may use a GPU at all. When not, every worker is
     /// CPU-only, device probes included.
     gpu_allowed: bool,
+    worker_env: Vec<(OsString, OsString)>,
+    /// Sensitive values of the latest run, kept out of re-logged worker
+    /// output.
+    redactor: Arc<Redactor>,
     /// A worker with GPU backends crashed or hung (in backend init, device
     /// listing, model load or inference). Models load in CPU-only workers,
     /// and devices are not listed again, until [`EngineSupervisor::retry_gpu`].
@@ -261,7 +272,8 @@ impl Shared {
     /// Start a worker and say hello, publishing its device list if it lists
     /// one.
     fn hello(&self, cpu_only: bool, list_devices: bool) -> Result<Worker, Failure> {
-        let mut worker = Worker::spawn(cpu_only).map_err(Failure::Spawn)?;
+        let mut worker = Worker::spawn(cpu_only, &self.worker_env, Arc::clone(&self.redactor))
+            .map_err(Failure::Spawn)?;
         match worker.call(&Request::Hello { list_devices }, None, HELLO_TIMEOUT)? {
             Response::Hello { devices } => {
                 if let Some(devices) = devices {
@@ -335,11 +347,19 @@ impl EngineSupervisor {
     /// Without `gpu_allowed`, every worker is CPU-only, so no GPU driver is
     /// ever loaded.
     pub fn new(gpu_allowed: bool) -> Self {
+        Self::with_options(SupervisorOptions {
+            gpu_allowed,
+            ..SupervisorOptions::default()
+        })
+    }
+
+    pub fn with_options(options: SupervisorOptions) -> Self {
         #[cfg(all(unix, not(test)))]
         record_launched_exe();
         let (commands, queue) = mpsc::channel();
         let shared = Arc::new(Shared {
-            gpu_allowed,
+            gpu_allowed: options.gpu_allowed,
+            worker_env: options.worker_env,
             ..Shared::default()
         });
         let owner = Owner {
@@ -868,6 +888,7 @@ impl Owner {
     ) -> Result<Transcript, EngineError> {
         // A stream left open would make the worker refuse the run.
         self.end_stream();
+        self.shared.redactor.set(sensitive_values(run));
         let request = Request::Run {
             options: run.clone(),
         };
@@ -909,6 +930,7 @@ impl Owner {
             return Err(EngineError::Cancelled);
         }
         self.ensure_worker()?;
+        self.shared.redactor.set(sensitive_values(run));
         let worker = self.worker.as_mut().expect("worker was just ensured");
         let request = Request::StreamBegin {
             run: run.clone(),
@@ -1050,6 +1072,17 @@ impl Owner {
     }
 }
 
+/// The run's prompt, vocabulary and prefix: text that re-logged worker output
+/// must not quote (see `redact.rs`).
+fn sensitive_values(run: &RunOptions) -> Vec<String> {
+    run.prompt
+        .iter()
+        .chain(&run.vocabulary)
+        .chain(&run.prefix)
+        .cloned()
+        .collect()
+}
+
 fn pending_ms(update: &StreamUpdate) -> i64 {
     update
         .buffered_ms
@@ -1101,20 +1134,24 @@ struct Worker {
 impl Worker {
     /// Start a worker process. A `cpu_only` worker never registers a GPU
     /// backend.
-    fn spawn(cpu_only: bool) -> io::Result<Self> {
+    fn spawn(
+        cpu_only: bool,
+        env: &[(OsString, OsString)],
+        redactor: Arc<Redactor>,
+    ) -> io::Result<Self> {
         // Under `cargo test` the current exe is the test harness; tests point
-        // this at the built app instead.
+        // this at the built CLI instead.
         #[cfg(test)]
         let exe = PathBuf::from(
-            std::env::var_os("HANDY_TRANSCRIBE_WORKER_EXE")
-                .expect("set HANDY_TRANSCRIBE_WORKER_EXE"),
+            std::env::var_os("TALKLOFT_TRANSCRIBE_WORKER_EXE")
+                .expect("set TALKLOFT_TRANSCRIBE_WORKER_EXE"),
         );
         #[cfg(not(test))]
         let exe = worker_exe()?;
         let mut command = ProcessCommand::new(exe);
         #[cfg(target_os = "linux")]
         if let Some(arg0) = std::env::args_os().next() {
-            // Keep `ps` showing Handy's own path rather than /proc/self/exe.
+            // Keep `ps` showing talkloft's own path rather than /proc/self/exe.
             use std::os::unix::process::CommandExt;
             command.arg0(arg0);
         }
@@ -1123,7 +1160,11 @@ impl Worker {
             command.arg(CPU_ONLY_FLAG);
         }
         command
-            .env(LOG_LEVEL_ENV, log::max_level().as_str())
+            .env(
+                LOG_LEVEL_ENV,
+                std::env::var_os(LOG_LEVEL_ENV).unwrap_or_else(|| DEFAULT_WORKER_LOG_LEVEL.into()),
+            )
+            .envs(env.iter().map(|(key, value)| (key, value)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -1174,7 +1215,8 @@ impl Worker {
                 for line in BufReader::new(stderr).split(b'\n') {
                     let Ok(line) = line else { break };
                     let line = String::from_utf8_lossy(&line);
-                    let line = line.strip_suffix('\r').unwrap_or(&line).to_string();
+                    let line = line.strip_suffix('\r').unwrap_or(&line);
+                    let line = redactor.redact(line).into_owned();
                     forward_worker_log(&line);
                     let mut tail = lock(&tail);
                     if tail.len() == STDERR_TAIL_LINES {
@@ -1328,7 +1370,7 @@ fn wait_exit(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
 #[cfg(test)]
 static LIVE_WORKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// The file Handy was started from, with its identity (device and inode),
+/// The file talkloft was started from, with its identity (device and inode),
 /// recorded at startup; see [`worker_exe`]. `None` if either couldn't be
 /// read, which skips the check.
 #[cfg(all(unix, not(test)))]
@@ -1351,14 +1393,14 @@ fn record_launched_exe() {
                 let id = file_id(&path)?;
                 Ok((path, id))
             })
-            .inspect_err(|e| warn!("Could not identify Handy's executable: {}", e))
+            .inspect_err(|e| warn!("Could not identify talkloft's executable: {}", e))
             .ok()
     });
 }
 
 /// The executable a worker runs: always this very binary, so the two agree
 /// on the protocol and on transcribe.cpp's backend libraries. Upgrading or
-/// moving Handy while it runs replaces or removes the file it started from,
+/// moving talkloft while it runs replaces or removes the file it started from,
 /// and a worker started from there would be the new version (macOS), or this
 /// binary loading the new version's backend libraries (Linux). Only a
 /// restart fixes that, so refuse to start one and say so. Windows locks a
@@ -1370,7 +1412,7 @@ fn worker_exe() -> io::Result<PathBuf> {
     if let Some((path, launched)) = LAUNCHED_EXE.get().and_then(Option::as_ref) {
         if file_id(path).ok().as_ref() != Some(launched) {
             return Err(io::Error::other(
-                "Handy was updated or moved while it was running; restart Handy",
+                "talkloft was updated or moved while it was running; restart it",
             ));
         }
     }
@@ -1429,21 +1471,26 @@ fn request_name(request: &Request) -> &'static str {
     }
 }
 
-/// Re-log a worker stderr line in the parent. Structured lines keep their
-/// level; anything else is raw native output.
+/// Re-log a worker stderr line (already redacted) in the parent, under the
+/// `engine` target (logging.md). Structured lines keep their level; anything
+/// else is raw native output.
 fn forward_worker_log(line: &str) {
-    const TARGET: &str = "transcribe_worker";
     if let Some(rest) = line.strip_prefix(LOG_LINE_PREFIX) {
         let mut parts = rest.splitn(3, '\t');
         if let (Some(level), Some(target), Some(message)) =
             (parts.next(), parts.next(), parts.next())
         {
-            let level = level.parse::<Level>().unwrap_or(Level::Info);
-            log::log!(target: TARGET, level, "[{}] {}", target, message);
+            match level.parse::<Level>().unwrap_or(Level::Info) {
+                Level::Error => tracing::error!(target: "engine", "[{}] {}", target, message),
+                Level::Warn => tracing::warn!(target: "engine", "[{}] {}", target, message),
+                Level::Info => tracing::info!(target: "engine", "[{}] {}", target, message),
+                Level::Debug => tracing::debug!(target: "engine", "[{}] {}", target, message),
+                Level::Trace => tracing::trace!(target: "engine", "[{}] {}", target, message),
+            }
             return;
         }
     }
-    log::info!(target: TARGET, "{}", line);
+    tracing::info!(target: "engine", "{}", line);
 }
 
 #[cfg(test)]
@@ -1480,10 +1527,11 @@ mod unit_tests {
 /// End-to-end checks against a real worker and model. Crash and hang tests
 /// need a debug worker exe (fault injection is compiled out of release), and
 /// the stream tests a model that can stream.
-/// Run with:
-/// `HANDY_TRANSCRIBE_WORKER_EXE=target/debug/handy HANDY_TEST_MODEL=<gguf>
-///  HANDY_TEST_WAV=<16 kHz mono wav> cargo test --lib engine_supervisor --
-///  --ignored --nocapture --test-threads=1`
+/// Run with (the debug CLI is the worker; any `--transcribe-worker`
+/// executable works):
+/// `cargo build -p talkloft && TALKLOFT_TRANSCRIBE_WORKER_EXE=target/debug/talkloft
+///  TALKLOFT_TEST_MODEL=<gguf> TALKLOFT_TEST_WAV=<16 kHz mono wav>
+///  cargo test -p talkloft-engine --lib supervisor -- --ignored --nocapture --test-threads=1`
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1493,12 +1541,16 @@ mod tests {
     }
 
     fn test_pcm() -> Vec<f32> {
-        crate::audio_toolkit::read_wav_samples(env_path("HANDY_TEST_WAV")).expect("read wav")
+        let mut reader = hound::WavReader::open(env_path("TALKLOFT_TEST_WAV")).expect("read wav");
+        reader
+            .samples::<i16>()
+            .map(|s| s.expect("wav sample") as f32 / 32768.0)
+            .collect()
     }
 
     fn spec() -> LoadSpec {
         LoadSpec {
-            path: env_path("HANDY_TEST_MODEL"),
+            path: env_path("TALKLOFT_TEST_MODEL"),
             backend: Backend::Auto,
             device: DeviceSelector::Auto,
         }
@@ -1506,20 +1558,20 @@ mod tests {
 
     /// Faults are read by each worker at spawn, so set them before loading.
     fn set_fault(fault: Option<&str>, gpu_only: bool) {
-        let marker = std::env::temp_dir().join("handy-worker-fault-once");
+        let marker = std::env::temp_dir().join("talkloft-worker-fault-once");
         let _ = std::fs::remove_file(&marker);
-        std::env::remove_var("HANDY_WORKER_FAULT_ONCE");
-        std::env::remove_var("HANDY_WORKER_FAULT_GPU_ONLY");
+        std::env::remove_var("TALKLOFT_WORKER_FAULT_ONCE");
+        std::env::remove_var("TALKLOFT_WORKER_FAULT_GPU_ONLY");
         match fault {
             Some(fault) => {
-                std::env::set_var("HANDY_WORKER_FAULT", fault);
+                std::env::set_var("TALKLOFT_WORKER_FAULT", fault);
                 if gpu_only {
-                    std::env::set_var("HANDY_WORKER_FAULT_GPU_ONLY", "1");
+                    std::env::set_var("TALKLOFT_WORKER_FAULT_GPU_ONLY", "1");
                 } else {
-                    std::env::set_var("HANDY_WORKER_FAULT_ONCE", marker);
+                    std::env::set_var("TALKLOFT_WORKER_FAULT_ONCE", marker);
                 }
             }
-            None => std::env::remove_var("HANDY_WORKER_FAULT"),
+            None => std::env::remove_var("TALKLOFT_WORKER_FAULT"),
         }
     }
 
@@ -1835,7 +1887,7 @@ mod tests {
     #[ignore]
     fn cpu_only_worker_lists_no_gpu() {
         set_fault(None, false);
-        let mut worker = Worker::spawn(true).unwrap();
+        let mut worker = Worker::spawn(true, &[], Arc::default()).unwrap();
         let Ok(Response::Hello {
             devices: Some(devices),
         }) = worker.call(&Request::Hello { list_devices: true }, None, HELLO_TIMEOUT)
@@ -1914,7 +1966,7 @@ mod tests {
         };
         wait_in_flight(&engine, "transcription");
         // Cancel only once the worker is actually hung, not on its way there.
-        let marker = std::env::temp_dir().join("handy-worker-fault-once");
+        let marker = std::env::temp_dir().join("talkloft-worker-fault-once");
         while !marker.exists() {
             thread::sleep(Duration::from_millis(1));
         }
@@ -1935,7 +1987,7 @@ mod tests {
     #[ignore]
     fn hung_worker_exits_when_stdin_closes() {
         set_fault(Some("hang@run"), false);
-        let mut worker = Worker::spawn(false).unwrap();
+        let mut worker = Worker::spawn(false, &[], Arc::default()).unwrap();
         worker
             .call(
                 &Request::Hello {

@@ -16,9 +16,13 @@ talkloft는 MIT 라이선스다([LICENSE](LICENSE)). 이 파일은 저장소에 
 
 ## Handy
 
-- 원본: https://github.com/cjpais/Handy
+- 원본: <https://github.com/cjpais/Handy>
+- 원본 커밋: `48a3d8e9ee456c1c6a3b7223779271c457890b4d`
 - 라이선스: MIT
-- 들어간 곳: `crates/audio/src/handy/` (`UPSTREAM.md`)
+- 들어간 곳:
+  - `crates/audio/src/handy/` (`audio_toolkit`. 바꾼 점은 그 폴더의 `UPSTREAM.md`)
+  - `crates/engine/src/supervisor/` (`engine_supervisor`, `memory.rs`. 바꾼 점은 그 폴더의 `UPSTREAM.md`)
+  - `crates/engine/catalog/catalog.json` (Handy `src-tauri/src/catalog/catalog.json`에서 고른 모델 항목. 만드는 방법은 같은 폴더의 `generate.py`)
 
 ```text
 MIT License

@@ -1,0 +1,159 @@
+//! 두 실행 비교 (`talkloft eval compare <run-a> <run-b>`): 지표 차이와 결과가 바뀐 발화.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use serde::Serialize;
+use talkloft_core::Sensitive;
+
+use crate::outputs::StageTexts;
+use crate::report::key_list;
+use crate::score::{ItemKey, ItemResult};
+use crate::summary::{Aggregate, Unit, format_value};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Comparison {
+    pub metrics: Vec<MetricDelta>,
+    /// 어느 단계든 텍스트가 달라진 발화.
+    pub changed: Vec<ChangedItem>,
+    pub only_in_a: Vec<ItemKey>,
+    pub only_in_b: Vec<ItemKey>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MetricDelta {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub unit: Unit,
+    pub a: Option<f64>,
+    pub b: Option<f64>,
+    /// `b - a`.
+    pub delta: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ChangedItem {
+    #[serde(flatten)]
+    pub key: ItemKey,
+    /// 텍스트가 달라진 단계(`stt`, `replaced`, `final`).
+    pub stages: Vec<&'static str>,
+    pub final_cer_a: Option<f64>,
+    pub final_cer_b: Option<f64>,
+    pub a: StageTexts,
+    pub b: StageTexts,
+}
+
+/// 지표는 각 실행의 `items.jsonl` 전체로 다시 계산한다. 발화 짝은 (ID, 마이크)로 맞춘다.
+pub fn compare(a: &[ItemResult], b: &[ItemResult]) -> Comparison {
+    let rows_a = Aggregate::from_items(a).rows();
+    let rows_b = Aggregate::from_items(b).rows();
+    let metrics = rows_a
+        .into_iter()
+        .zip(rows_b)
+        .map(|(ra, rb)| MetricDelta {
+            key: ra.key,
+            label: ra.label,
+            unit: ra.unit,
+            a: ra.value,
+            b: rb.value,
+            delta: ra.value.zip(rb.value).map(|(x, y)| y - x),
+        })
+        .collect();
+
+    let index = |items: &[ItemResult]| -> BTreeMap<ItemKey, ItemResult> {
+        items.iter().map(|i| (i.key(), i.clone())).collect()
+    };
+    let map_a = index(a);
+    let mut map_b = index(b);
+    let mut changed = Vec::new();
+    let mut only_in_a = Vec::new();
+    for (key, item_a) in map_a {
+        let Some(item_b) = map_b.remove(&key) else {
+            only_in_a.push(key);
+            continue;
+        };
+        let stages: Vec<&'static str> = [
+            ("stt", &item_a.texts.stt, &item_b.texts.stt),
+            ("replaced", &item_a.texts.replaced, &item_b.texts.replaced),
+            ("final", &item_a.texts.final_text, &item_b.texts.final_text),
+        ]
+        .into_iter()
+        .filter(|(_, x, y)| x != y)
+        .map(|(name, _, _)| name)
+        .collect();
+        if !stages.is_empty() {
+            changed.push(ChangedItem {
+                key,
+                stages,
+                final_cer_a: item_a.metrics.final_cer.and_then(|e| e.rate()),
+                final_cer_b: item_b.metrics.final_cer.and_then(|e| e.rate()),
+                a: item_a.texts,
+                b: item_b.texts,
+            });
+        }
+    }
+    Comparison {
+        metrics,
+        changed,
+        only_in_a,
+        only_in_b: map_b.into_keys().collect(),
+    }
+}
+
+impl Comparison {
+    /// 사람이 읽는 비교표. 바뀐 발화는 단계별 텍스트를 나란히 싣는다 — 사용자가 직접 연 결과를
+    /// 표준 출력으로 보여 주는 것이라 로그 규칙(D-24)의 대상이 아니다.
+    pub fn render(&self) -> String {
+        let mut out =
+            String::from("## 지표\n\n| 지표 | A | B | 차이 |\n| --- | --- | --- | --- |\n");
+        for m in &self.metrics {
+            let _ = writeln!(
+                out,
+                "| {} | {} | {} | {} |",
+                m.label,
+                format_value(m.a, m.unit),
+                format_value(m.b, m.unit),
+                format_delta(m.delta, m.unit)
+            );
+        }
+
+        let _ = writeln!(out, "\n## 결과가 바뀐 발화 ({})", self.changed.len());
+        for c in &self.changed {
+            let _ = writeln!(
+                out,
+                "\n### {} — 최종 CER {} → {}\n\n| 단계 | A | B |\n| --- | --- | --- |",
+                c.key,
+                format_value(c.final_cer_a, Unit::Rate),
+                format_value(c.final_cer_b, Unit::Rate)
+            );
+            for &stage in &c.stages {
+                let (x, y) = match stage {
+                    "stt" => (&c.a.stt, &c.b.stt),
+                    "replaced" => (&c.a.replaced, &c.b.replaced),
+                    _ => (&c.a.final_text, &c.b.final_text),
+                };
+                let _ = writeln!(out, "| {stage} | {} | {} |", cell(x), cell(y));
+            }
+        }
+
+        let _ = writeln!(out, "\n## A에만 있는 발화\n\n{}", key_list(&self.only_in_a));
+        let _ = writeln!(out, "\n## B에만 있는 발화\n\n{}", key_list(&self.only_in_b));
+        out
+    }
+}
+
+fn format_delta(delta: Option<f64>, unit: Unit) -> String {
+    match (delta, unit) {
+        (None, _) => "-".to_owned(),
+        (Some(d), Unit::Rate) => format!("{:+.1}%p", d * 100.0),
+        (Some(d), Unit::Millis) => format!("{d:+.0} ms"),
+    }
+}
+
+/// 표 칸 하나. `|` 와 줄바꿈이 표를 깨지 않게 바꾼다.
+fn cell(text: &Option<Sensitive<String>>) -> String {
+    match text {
+        None => "(없음)".to_owned(),
+        Some(t) => t.expose().replace('|', "\\|").replace(['\r', '\n'], " "),
+    }
+}

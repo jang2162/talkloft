@@ -1,0 +1,258 @@
+//! 발화별 결과를 모아 지표 표를 만든다.
+
+use std::collections::BTreeMap;
+use std::ops::Add;
+
+use serde::Serialize;
+
+use crate::manifest::Mic;
+use crate::metrics::{CharErrors, Ratio, percentile};
+use crate::score::{ItemKey, ItemResult};
+
+/// `summary.md` 의 「최종 CER이 높은 발화」 개수.
+pub const WORST_ITEMS: usize = 10;
+
+/// 잰 값의 합과 잰 발화 수. 발화 수가 0이면 재지 않은 것이다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct Measured<T> {
+    #[serde(flatten)]
+    pub value: T,
+    pub items: usize,
+}
+
+impl<T: Add<Output = T> + Copy + Default> Measured<T> {
+    fn add(&mut self, value: Option<T>) {
+        if let Some(value) = value {
+            self.value = self.value + value;
+            self.items += 1;
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct StageMeasured {
+    pub stt: Measured<Ratio>,
+    pub replaced: Measured<Ratio>,
+    #[serde(rename = "final")]
+    pub final_text: Measured<Ratio>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Latency {
+    pub p50: u64,
+    pub p90: u64,
+    pub items: usize,
+}
+
+/// 발화 묶음 하나(전체 또는 범주 하나)의 지표.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Aggregate {
+    pub items: usize,
+    pub stt_cer: Measured<CharErrors>,
+    pub final_cer: Measured<CharErrors>,
+    pub term_accuracy: StageMeasured,
+    pub over_restoration: Measured<Ratio>,
+    pub tone_retention: Measured<Ratio>,
+    pub ending_retention: Measured<Ratio>,
+    /// 폴백으로 처리된 발화 / 폴백 여부를 아는 발화.
+    pub fallback: Measured<Ratio>,
+    pub tail_latency_ms: Option<Latency>,
+}
+
+impl Aggregate {
+    pub fn from_items<'a>(items: impl IntoIterator<Item = &'a ItemResult>) -> Self {
+        let mut agg = Aggregate::default();
+        let mut latencies = Vec::new();
+        for item in items {
+            let m = &item.metrics;
+            agg.items += 1;
+            agg.stt_cer.add(m.stt_cer);
+            agg.final_cer.add(m.final_cer);
+            agg.term_accuracy.stt.add(m.term_accuracy.stt);
+            agg.term_accuracy.replaced.add(m.term_accuracy.replaced);
+            agg.term_accuracy.final_text.add(m.term_accuracy.final_text);
+            agg.over_restoration.add(m.over_restoration);
+            agg.tone_retention.add(m.tone_retention);
+            agg.ending_retention.add(m.ending_retention);
+            agg.fallback
+                .add(item.fallback.map(|f| Ratio::new(usize::from(f), 1)));
+            latencies.extend(item.tail_latency_ms);
+        }
+        agg.tail_latency_ms = percentile(&latencies, 50)
+            .zip(percentile(&latencies, 90))
+            .map(|(p50, p90)| Latency {
+                p50,
+                p90,
+                items: latencies.len(),
+            });
+        agg
+    }
+
+    /// 지표 표의 행. `summary.md`, 비교, CLI 출력이 같은 행 정의를 쓴다.
+    pub fn rows(&self) -> Vec<MetricRow> {
+        let rate = |key, label, m: Measured<Ratio>, target| MetricRow {
+            key,
+            label,
+            value: m.value.rate(),
+            unit: Unit::Rate,
+            items: m.items,
+            target,
+        };
+        let cer = |key, label, m: Measured<CharErrors>| MetricRow {
+            key,
+            label,
+            value: m.value.rate(),
+            unit: Unit::Rate,
+            items: m.items,
+            target: "-",
+        };
+        let latency = |key, label, pick: fn(&Latency) -> u64, target| MetricRow {
+            key,
+            label,
+            value: self.tail_latency_ms.as_ref().map(|l| pick(l) as f64),
+            unit: Unit::Millis,
+            items: self.tail_latency_ms.map_or(0, |l| l.items),
+            target,
+        };
+        let t = &self.term_accuracy;
+        vec![
+            cer("stt_cer", "STT CER", self.stt_cer),
+            cer("final_cer", "최종 CER", self.final_cer),
+            rate("term_accuracy_stt", "영어 용어 정확도 (STT)", t.stt, "-"),
+            rate(
+                "term_accuracy_replaced",
+                "영어 용어 정확도 (치환 후)",
+                t.replaced,
+                "-",
+            ),
+            rate(
+                "term_accuracy_final",
+                "영어 용어 정확도 (최종)",
+                t.final_text,
+                "95% 이상",
+            ),
+            rate(
+                "over_restoration",
+                "과잉 복원율",
+                self.over_restoration,
+                "0%",
+            ),
+            rate(
+                "tone_retention",
+                "말투 등급 유지율",
+                self.tone_retention,
+                "98% 이상",
+            ),
+            rate(
+                "ending_retention",
+                "종결 어미 유지율",
+                self.ending_retention,
+                "기록",
+            ),
+            rate("fallback_rate", "폴백 비율", self.fallback, "기록"),
+            latency("tail_latency_p50", "꼬리 지연 p50", |l| l.p50, "-"),
+            latency(
+                "tail_latency_p90",
+                "꼬리 지연 p90",
+                |l| l.p90,
+                "정상 경로 2초 이하",
+            ),
+        ]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unit {
+    /// 0~1 비율.
+    Rate,
+    /// 밀리초.
+    Millis,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MetricRow {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub value: Option<f64>,
+    pub unit: Unit,
+    pub items: usize,
+    pub target: &'static str,
+}
+
+impl MetricRow {
+    pub fn format_value(&self) -> String {
+        format_value(self.value, self.unit)
+    }
+}
+
+pub(crate) fn format_value(value: Option<f64>, unit: Unit) -> String {
+    match (value, unit) {
+        (None, _) => "-".to_owned(),
+        (Some(v), Unit::Rate) => format!("{:.1}%", v * 100.0),
+        (Some(v), Unit::Millis) => format!("{v:.0} ms"),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WorstItem {
+    pub id: String,
+    pub mic: Mic,
+    pub category: String,
+    pub final_cer: f64,
+}
+
+/// 실행 하나의 요약.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Summary {
+    pub metrics: Aggregate,
+    pub by_category: BTreeMap<String, Aggregate>,
+    /// 최종 CER 이 높은 순, 최대 [`WORST_ITEMS`] 개.
+    pub worst_final_cer: Vec<WorstItem>,
+    /// 답변·요약 실패인지 사람이 확인할 후보.
+    pub review_candidates: Vec<ItemKey>,
+}
+
+impl Summary {
+    pub fn from_items(items: &[ItemResult]) -> Self {
+        let mut grouped: BTreeMap<&str, Vec<&ItemResult>> = BTreeMap::new();
+        for item in items {
+            grouped.entry(&item.category).or_default().push(item);
+        }
+        let by_category = grouped
+            .into_iter()
+            .map(|(category, items)| (category.to_owned(), Aggregate::from_items(items)))
+            .collect();
+
+        let mut worst: Vec<WorstItem> = items
+            .iter()
+            .filter_map(|item| {
+                let rate = item.metrics.final_cer?.rate()?;
+                Some(WorstItem {
+                    id: item.id.clone(),
+                    mic: item.mic,
+                    category: item.category.clone(),
+                    final_cer: rate,
+                })
+            })
+            .collect();
+        worst.sort_by(|a, b| {
+            b.final_cer
+                .total_cmp(&a.final_cer)
+                .then_with(|| a.id.cmp(&b.id))
+                .then_with(|| a.mic.cmp(&b.mic))
+        });
+        worst.truncate(WORST_ITEMS);
+
+        Summary {
+            metrics: Aggregate::from_items(items),
+            by_category,
+            worst_final_cer: worst,
+            review_candidates: items
+                .iter()
+                .filter(|item| item.metrics.review_candidate)
+                .map(ItemResult::key)
+                .collect(),
+        }
+    }
+}

@@ -1,0 +1,236 @@
+//! `talkloft eval` 을 실행 파일로 끝까지 돌리는 시험. 텍스트 입력만 쓴다(STT·LLM 없음).
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+const MANIFEST: &str = "\
+version: 1
+items:
+  - id: msg-001
+    category: messenger
+    profile: messenger
+    split: dev
+    audio: { builtin: msg-001.builtin.wav }
+    verbatim: 서버 React 배포했어
+    expected: 서버 React 배포했어요.
+    terms: [React]
+    keep_korean: [서버]
+  - id: short-001
+    category: short
+    profile: messenger
+    split: dev
+    audio: { builtin: short-001.builtin.wav }
+    verbatim: 좋아
+    expected: 좋아.
+";
+
+const OUTPUTS_A: &str = r#"{"id":"msg-001","texts":{"stt":"서버 리액트 배포했어","replaced":"서버 React 배포했어","final":"카나리아-9d1 server React 배포했습니다."}}
+{"id":"short-001","texts":{"stt":"좋아","replaced":"좋아","final":"좋아"}}
+"#;
+
+const OUTPUTS_B: &str = r#"{"id":"msg-001","texts":{"stt":"서버 리액트 배포했어","replaced":"서버 React 배포했어","final":"서버 React 배포했어요."}}
+{"id":"short-001","texts":{"stt":"좋아","replaced":"좋아","final":"좋아"}}
+"#;
+
+fn talkloft(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_talkloft"))
+        .current_dir(dir)
+        .env_remove("TALKLOFT_EVAL_AUDIO")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8(o.stdout.clone()).unwrap()
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8(o.stderr.clone()).unwrap()
+}
+
+fn setup() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("manifest.yaml"), MANIFEST).unwrap();
+    std::fs::write(dir.path().join("a.jsonl"), OUTPUTS_A).unwrap();
+    std::fs::write(dir.path().join("b.jsonl"), OUTPUTS_B).unwrap();
+    dir
+}
+
+fn score(dir: &Path, input: &str, run_id: &str, extra: &[&str]) -> Output {
+    let mut args = vec![
+        "eval",
+        "score",
+        input,
+        "--manifest",
+        "manifest.yaml",
+        "--results-dir",
+        "results",
+        "--run-id",
+        run_id,
+    ];
+    args.extend_from_slice(extra);
+    talkloft(dir, &args)
+}
+
+#[test]
+fn score_writes_run_files() {
+    let dir = setup();
+    let out = score(dir.path(), "a.jsonl", "run-a", &[]);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+
+    let run_dir = dir.path().join("results/run-a");
+    let items = std::fs::read_to_string(run_dir.join("items.jsonl")).unwrap();
+    assert_eq!(items.lines().count(), 2);
+    let summary = std::fs::read_to_string(run_dir.join("summary.md")).unwrap();
+    assert!(summary.starts_with("# 평가 결과 run-a\n"), "{summary}");
+    assert!(summary.contains("| 최종 CER |"), "{summary}");
+
+    // 사람용 출력은 표준 출력에 지표 표를 싣는다.
+    let text = stdout(&out);
+    assert!(text.contains("| 최종 CER |"), "{text}");
+    assert!(text.contains("results/run-a"), "{text}");
+    // 진행 안내와 오류에 받아쓴 내용을 싣지 않는다.
+    assert!(!stderr(&out).contains("카나리아"), "{}", stderr(&out));
+    assert!(!text.contains("카나리아"), "{text}");
+}
+
+#[test]
+fn score_json_stdout_is_only_json() {
+    let dir = setup();
+    let out = score(dir.path(), "a.jsonl", "run-a", &["--json"]);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+
+    // 표준 출력 전체가 JSON 값 하나다(규칙 13). 진행 안내는 표준 오류로 간다.
+    let value: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(value["run_id"], "run-a");
+    assert!(value["run_dir"].as_str().unwrap().ends_with("run-a"));
+    assert_eq!(value["summary"]["metrics"]["items"], 2);
+    assert_eq!(value["summary"]["metrics"]["final_cer"]["edits"], 16);
+    assert!(!stderr(&out).is_empty());
+}
+
+#[test]
+fn rerun_with_same_id_does_not_overwrite() {
+    let dir = setup();
+    assert!(score(dir.path(), "a.jsonl", "run-a", &[]).status.success());
+    let before = std::fs::read_to_string(dir.path().join("results/run-a/items.jsonl")).unwrap();
+    let out = score(dir.path(), "b.jsonl", "run-a", &["--json"]);
+    assert!(!out.status.success());
+    assert!(stdout(&out).is_empty(), "{}", stdout(&out));
+    assert!(stderr(&out).contains("이미 있다"), "{}", stderr(&out));
+    let after = std::fs::read_to_string(dir.path().join("results/run-a/items.jsonl")).unwrap();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn compare_two_runs() {
+    let dir = setup();
+    assert!(score(dir.path(), "a.jsonl", "run-a", &[]).status.success());
+    assert!(score(dir.path(), "b.jsonl", "run-b", &[]).status.success());
+
+    let out = talkloft(
+        dir.path(),
+        &[
+            "eval",
+            "compare",
+            "run-a",
+            "run-b",
+            "--results-dir",
+            "results",
+            "--json",
+        ],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let changed = value["changed"].as_array().unwrap();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0]["id"], "msg-001");
+    assert_eq!(changed[0]["stages"], serde_json::json!(["final"]));
+    let final_cer = value["metrics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["key"] == "final_cer")
+        .unwrap();
+    assert_eq!(final_cer["b"], 0.0);
+
+    // 실행 폴더 경로로도 가리킬 수 있다. 사람용 출력은 바뀐 발화를 나란히 싣는다.
+    let out = talkloft(
+        dir.path(),
+        &["eval", "compare", "results/run-a", "results/run-b"],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.contains("msg-001 (builtin)"), "{text}");
+    assert!(text.contains("서버 React 배포했어요."), "{text}");
+}
+
+#[test]
+fn compare_missing_run_fails() {
+    let dir = setup();
+    let out = talkloft(
+        dir.path(),
+        &[
+            "eval",
+            "compare",
+            "nope-a",
+            "nope-b",
+            "--results-dir",
+            "results",
+            "--json",
+        ],
+    );
+    assert!(!out.status.success());
+    assert!(stdout(&out).is_empty());
+    assert!(stderr(&out).contains("nope-a"), "{}", stderr(&out));
+}
+
+#[test]
+fn pipeline_mode_is_not_connected_yet() {
+    let dir = setup();
+    for extra in [
+        &[][..],
+        &["--realtime"],
+        &["--json"],
+        &["--llm", "anthropic-fast"],
+    ] {
+        let mut args = vec!["eval", "--manifest", "manifest.yaml"];
+        args.extend_from_slice(extra);
+        let out = talkloft(dir.path(), &args);
+        assert!(!out.status.success(), "{extra:?}");
+        assert!(stdout(&out).is_empty(), "{extra:?}: {}", stdout(&out));
+        let err = stderr(&out);
+        assert!(err.contains("연결되지 않았다"), "{extra:?}: {err}");
+        assert!(err.contains("talkloft eval score"), "{extra:?}: {err}");
+    }
+}
+
+#[test]
+fn pipeline_mode_validates_manifest_first() {
+    let dir = setup();
+    std::fs::write(
+        dir.path().join("bad.yaml"),
+        "version: 1\nitems:\n  - id: x\n",
+    )
+    .unwrap();
+    let out = talkloft(dir.path(), &["eval", "--manifest", "bad.yaml"]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("items[0]"), "{}", stderr(&out));
+}
+
+#[test]
+fn bad_input_line_reports_line_without_content() {
+    let dir = setup();
+    std::fs::write(
+        dir.path().join("bad.jsonl"),
+        "{\"id\":\"msg-001\"}\n{\"id\":\"short-001\",\"texts\":\"카나리아-9d1\"}\n",
+    )
+    .unwrap();
+    let out = score(dir.path(), "bad.jsonl", "run-bad", &[]);
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(err.contains("bad.jsonl"), "{err}");
+    assert!(err.contains("2번째 줄"), "{err}");
+    assert!(!err.contains("카나리아"), "{err}");
+}

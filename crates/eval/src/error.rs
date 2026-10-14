@@ -7,19 +7,19 @@ use crate::score::ItemKey;
 pub enum EvalError {
     #[error(transparent)]
     Manifest(#[from] ManifestError),
-    #[error("cannot access {path}: {source}")]
+    #[error("`{path}`에 접근할 수 없다: {source}", path = path.display())]
     Io {
         path: PathBuf,
         source: std::io::Error,
     },
     /// JSONL 한 줄이 형식에 맞지 않는다. 메시지에 줄 내용은 싣지 않는다(받아쓴 텍스트일 수 있다).
-    #[error("line {line}: {message}")]
+    #[error("{line}번째 줄: {message}")]
     Jsonl { line: usize, message: String },
-    #[error("item {0:?} is not in the manifest")]
+    #[error("발화 `{0}`가 매니페스트에 없다")]
     UnknownItem(String),
-    #[error("item {0} appears more than once")]
+    #[error("{0}가 두 번 나온다")]
     DuplicateOutput(ItemKey),
-    #[error("run directory {0} already exists")]
+    #[error("실행 폴더 `{}`가 이미 있다", .0.display())]
     RunExists(PathBuf),
 }
 

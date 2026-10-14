@@ -1,12 +1,27 @@
-use clap::Parser;
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+
+mod eval;
 
 /// 한국어·영어 개발 용어가 섞인 발화를 받아쓰는 talkloft의 CLI.
 #[derive(Parser)]
 #[command(name = "talkloft", version)]
-struct Cli {}
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
 
-fn main() {
-    Cli::parse();
+#[derive(Subcommand)]
+enum Command {
+    /// 평가 세트 실행·채점·비교 (D-14)
+    Eval(eval::EvalArgs),
+}
+
+fn main() -> ExitCode {
+    match Cli::parse().command {
+        Command::Eval(args) => eval::run(args),
+    }
 }
 
 #[cfg(test)]

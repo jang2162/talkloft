@@ -184,7 +184,7 @@ fn rejects_unknown_and_duplicate_outputs() {
 fn stage_output_errors_have_line_numbers() {
     let err = parse_stage_outputs("{\"id\":\"a\"}\n\n{\"id\": 3}\n").unwrap_err();
     let message = err.to_string();
-    assert!(message.contains("line 3"), "{message}");
+    assert!(message.contains("3번째 줄"), "{message}");
     // 오류 메시지에 줄 내용(받아쓴 텍스트일 수 있다)을 싣지 않는다.
     let err = parse_stage_outputs(r#"{"id":"a","texts":{"stt":"비밀-카나리아"}"#).unwrap_err();
     assert!(!err.to_string().contains("카나리아"), "{err}");

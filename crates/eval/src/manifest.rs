@@ -147,22 +147,22 @@ impl MicFilter {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ManifestError {
-    #[error("cannot read {path}: {source}")]
+    #[error("`{path}`를 읽을 수 없다: {source}", path = path.display())]
     Io {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("YAML syntax error at line {line} column {column}: {message}")]
+    #[error("YAML 문법 오류 ({line}줄 {column}열): {message}")]
     Syntax {
         line: usize,
         column: usize,
         message: String,
     },
-    #[error("{path}: {message}")]
+    #[error("`{path}`: {message}")]
     Invalid { path: String, message: String },
-    #[error("unsupported manifest version {0} (expected {MANIFEST_VERSION})")]
+    #[error("매니페스트 버전 {0}은 읽을 수 없다 (읽을 수 있는 버전: {MANIFEST_VERSION})")]
     UnsupportedVersion(u64),
-    #[error("duplicate item id {0:?}")]
+    #[error("발화 ID `{0}`가 두 번 나온다")]
     DuplicateId(String),
 }
 

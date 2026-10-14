@@ -132,9 +132,9 @@ fn rejects_other_versions() {
 
 #[test]
 fn syntax_error_has_line() {
-    let err = parse_err("version: 1\nitems:\n  - id: [a\n");
+    let err = parse_err("version: 1\nitems: a: b\n");
     assert!(matches!(err, ManifestError::Syntax { .. }), "{err}");
-    assert!(err.to_string().contains("line"), "{err}");
+    assert!(err.to_string().contains("2줄"), "{err}");
 }
 
 #[test]

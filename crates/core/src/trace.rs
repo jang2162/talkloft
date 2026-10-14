@@ -7,15 +7,15 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use talkloft_store::{
-    DeviceId, NewUtterance, SensitiveText, Store, UtteranceFields, UtteranceId, UtteranceMode,
-    UtteranceStatus,
+    DeviceId, NewPromptVersion, NewUtterance, SensitiveText, Store, UtteranceFields, UtteranceId,
+    UtteranceMode, UtteranceStatus,
 };
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::cancel::CancelToken;
 use crate::chain::{Attempt, AttemptOutcome, LlmChain, LlmOutput};
-use crate::llm::LlmRequest;
+use crate::cleaner::{AssembledPrompt, Checked, Cleaner, GuardReport};
 use crate::replace::{Replaced, Replacer};
 use crate::sensitive::Sensitive;
 use crate::session::SessionOutput;
@@ -49,11 +49,25 @@ pub struct Trace {
 
 #[derive(Debug)]
 pub struct LlmTrace {
+    /// 제공자가 결과를 냈으면 `result.text` 는 출력 검사를 통과해 정리된 텍스트다. 원본은 `raw_output`.
     pub output: LlmOutput,
     pub attempts: Vec<Attempt>,
     pub temperature: f32,
     pub max_output_tokens: u32,
     pub elapsed_ms: u64,
+    /// 이 요청의 system 프롬프트. 기록할 때 `prompt_version` 에 먼저 저장하고 발화는 그 ID만 가리킨다.
+    pub prompt: Arc<AssembledPrompt>,
+    /// 출력 검사 전 원본 응답. 결과를 낸 제공자의 것, 없으면 마지막으로 검사에 걸린 것.
+    pub raw_output: Option<Sensitive<String>>,
+    /// 검사까지 간 응답마다 하나(빈 응답은 체인이 먼저 거른다). `guard_json` 이 이 목록이다.
+    pub guard: Vec<GuardRecord>,
+}
+
+/// 응답 하나의 출력 검사 결과. 내용은 없다.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GuardRecord {
+    pub provider: String,
+    pub report: GuardReport,
 }
 
 /// 이 발화로 무엇을 할지.
@@ -101,23 +115,74 @@ impl Trace {
         self.session.released_at
     }
 
-    /// LLM 정리. 체인이 모두 실패하면 치환 후 텍스트(`raw`)가 그대로 남는다. 입력할 것이 없으면
-    /// (실패·취소·무음) 부르지 않는다. 발화 예산은 키를 뗀 시각부터 잰다.
-    pub async fn run_llm(&mut self, chain: &LlmChain, req: &LlmRequest, cancel: &CancelToken) {
-        let Some(replaced) = self
+    /// LLM 정리. 요청은 `cleaner` 가 만들고, 체인의 칸마다 출력 검사(D-12)를 거친다 — 검사를 건너뛰는
+    /// 경로는 없다(규칙 9). 체인이 모두 실패하면 치환 후 텍스트(`raw`)가 그대로 남는다. 입력할 것이
+    /// 없으면(실패·취소·무음) 부르지 않고, 짧은 발화면 건너뛴 이유만 남긴다. 발화 예산은 키를 뗀 시각부터 잰다.
+    pub async fn run_llm(&mut self, chain: &LlmChain, cleaner: &Cleaner, cancel: &CancelToken) {
+        let Some(input) = self
             .replaced
             .as_ref()
             .filter(|r| !r.text.expose().trim().is_empty())
+            .map(|r| r.text.clone())
         else {
             return;
         };
-        let raw = replaced.text.clone();
-        let started = Instant::now();
-        let outcome = chain.run(req, raw, self.session.released_at, cancel).await;
-        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        if let LlmOutput::Provider { result, .. } = &outcome.output {
-            self.tone = Some(tone::compare(replaced.text.expose(), result.text.expose()));
+        if let Some(reason) = cleaner.skip_reason(&input) {
+            tracing::info!(utterance = %self.id(), reason = reason.as_str(), "llm skipped");
+            self.llm_skipped_reason = Some(reason.as_str().to_owned());
+            return;
         }
+        let req = cleaner.request(&input);
+        let started = Instant::now();
+        // 칸마다 (제공자, 원본 응답, 검사 결과). 체인은 결과를 낸 칸에서 멈추므로 그 칸이 마지막이다.
+        let checks: Mutex<Vec<(String, Sensitive<String>, Checked)>> = Mutex::new(Vec::new());
+        let outcome = chain
+            .run_guarded(
+                &req,
+                input.clone(),
+                self.session.released_at,
+                cancel,
+                |provider, result| {
+                    let checked = cleaner.check(&input, &result.text);
+                    let verdict = if checked.report.passed {
+                        Ok(())
+                    } else {
+                        // 사유는 항목 이름·수치뿐이다. 걸린 응답 내용은 로그에 남기지 않는다(D-24).
+                        let detail = checked.detail();
+                        tracing::debug!(utterance = %self.session.id, provider, %detail, "llm output rejected");
+                        Err(detail)
+                    };
+                    lock(&checks).push((provider.to_owned(), result.text.clone(), checked));
+                    verdict
+                },
+            )
+            .await;
+        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let mut checks = checks.into_inner().unwrap_or_else(|p| p.into_inner());
+
+        let mut output = outcome.output;
+        let raw_output = match &mut output {
+            LlmOutput::Provider { provider, result } => {
+                let (checked_provider, raw, checked) = checks
+                    .last()
+                    .cloned()
+                    .expect("a provider result always passed the output check");
+                debug_assert_eq!(&checked_provider, provider);
+                result.text = checked.text;
+                self.tone = Some(tone::compare(input.expose(), result.text.expose()));
+                Some(raw)
+            }
+            LlmOutput::Raw { .. } | LlmOutput::Cancelled => {
+                checks.last().map(|(_, raw, _)| raw.clone())
+            }
+        };
+        let guard = checks
+            .drain(..)
+            .map(|(provider, _, checked)| GuardRecord {
+                provider,
+                report: checked.report,
+            })
+            .collect();
         tracing::info!(
             utterance = %self.id(),
             attempts = outcome.attempts.len(),
@@ -125,11 +190,14 @@ impl Trace {
             "llm chain finished"
         );
         self.llm = Some(LlmTrace {
-            output: outcome.output,
+            output,
             attempts: outcome.attempts,
             temperature: req.temperature,
             max_output_tokens: req.max_output_tokens,
             elapsed_ms,
+            prompt: cleaner.prompt_arc(),
+            raw_output,
+            guard,
         });
     }
 
@@ -189,6 +257,11 @@ impl Trace {
 
         if let Some(llm) = &self.llm {
             f.llm_ms = Some(to_i64(llm.elapsed_ms));
+            f.prompt_version_id = Some(llm.prompt.version_id().clone());
+            f.llm_raw_output = llm.raw_output.as_ref().map(sensitive);
+            if !llm.guard.is_empty() {
+                f.guard_json = Some(guard_json(&llm.guard));
+            }
             f.llm_attempts_json = Some(attempts_json(&llm.attempts));
             f.llm_params_json = Some(
                 json!({ "temperature": llm.temperature, "max_output_tokens": llm.max_output_tokens })
@@ -200,8 +273,6 @@ impl Trace {
                     f.llm_model = Some(result.model.clone());
                     f.llm_input_tokens = result.input_tokens.map(i64::from);
                     f.llm_output_tokens = result.output_tokens.map(i64::from);
-                    // 출력 검사(D-12) 전 원본 응답. 검사가 들어오기 전에는 입력한 텍스트와 같다.
-                    f.llm_raw_output = Some(sensitive(&result.text));
                 }
                 LlmOutput::Raw { reason, .. } => {
                     f.llm_skipped_reason = Some(reason.as_skipped_reason().to_owned());
@@ -322,6 +393,19 @@ fn attempts_value(attempts: &[Attempt]) -> Value {
     )
 }
 
+/// 검사 보고서는 수치뿐이지만 열이 `SensitiveText` 라 같은 길로 넣는다.
+fn guard_json(records: &[GuardRecord]) -> SensitiveText {
+    let records: Vec<Value> = records
+        .iter()
+        .map(|r| {
+            let mut v = serde_json::to_value(&r.report).unwrap_or(Value::Null);
+            v["provider"] = Value::from(r.provider.as_str());
+            v
+        })
+        .collect();
+    sensitive_json(Value::Array(records))
+}
+
 fn attempts_json(attempts: &[Attempt]) -> SensitiveText {
     sensitive_json(attempts_value(attempts))
 }
@@ -345,6 +429,10 @@ fn vocabulary_hash(words: &[String]) -> String {
         }
     }
     format!("fnv1a64:{h:016x}")
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn to_i64(v: u64) -> i64 {
@@ -387,15 +475,25 @@ impl TraceRecorder {
     }
 
     /// 행을 만들어 블로킹 스레드에 넘기고 바로 돌아온다.
+    ///
+    /// LLM 을 불렀으면 그 프롬프트 버전을 먼저 저장한다. `utterance.prompt_version_id` 는 외래 키라
+    /// 버전 행이 없으면 발화 기록이 실패한다. 같은 버전은 한 번만 저장된다(store 가 같은 ID 를 건너뛴다).
     pub fn record(&self, trace: &Trace, status: UtteranceStatus) -> RecordHandle {
         let row = trace.to_new_utterance(self.device_id, status);
+        let prompt: Option<NewPromptVersion> = trace
+            .llm
+            .as_ref()
+            .map(|llm| llm.prompt.to_new_prompt_version(self.device_id));
         let store = Arc::clone(&self.store);
         RecordHandle(tokio::task::spawn_blocking(move || {
             // 다른 쓰기가 패닉해도 연결 자체는 멀쩡하므로 잠금을 되살려 쓴다.
             let store = store
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let result = store.insert_utterance(&row).map(drop);
+            let result = prompt
+                .as_ref()
+                .map_or(Ok(()), |p| store.save_prompt_version(p).map(drop))
+                .and_then(|()| store.insert_utterance(&row).map(drop));
             if let Err(e) = &result {
                 tracing::warn!(utterance = %row.id, error = %e, "failed to record trace");
             }

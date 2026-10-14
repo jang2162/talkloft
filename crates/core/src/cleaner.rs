@@ -1,0 +1,137 @@
+//! 정리 프롬프트 조립과 출력 검사 (cleanup-prompt.md, D-12).
+//!
+//! [`Cleaner`] 는 프로필·사용자 층(`prompts/`)·사전으로 LLM 요청을 만들고, 받은 응답을 정리·검사한다.
+//! 네트워크는 부르지 않는다 — 호출은 [`LlmChain`](crate::LlmChain) 이 하고, 이 검사가 체인 칸마다
+//! 끼어든다([`Trace::run_llm`](crate::Trace::run_llm)). 검사는 끌 수 없다(규칙 9). 기준값만
+//! [`GuardSettings`] 로 바꾼다(D-12 「평가로 조정할 것」).
+
+mod guard;
+mod prompt;
+
+use talkloft_config::{Dictionary, Profile, Prompts};
+use talkloft_store::PromptVersionSource;
+
+use crate::llm::{ChatMessage, ChatRole, LlmRequest};
+use crate::sensitive::Sensitive;
+
+pub use guard::{Checked, GuardFailure, GuardReport, GuardSettings, RatioRange, Removed};
+pub use prompt::{AssembledPrompt, BASE_PROMPT_VERSION, BaseStyle, ResolvedStyle};
+
+/// LLM 을 부르지 않은 이유. `utterance.llm_skipped_reason` 에 남는다(storage.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkipReason {
+    /// 사전 치환 후 단어 수가 `skip_llm_max_words` 이하다.
+    ShortUtterance,
+}
+
+impl SkipReason {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::ShortUtterance => "short_utterance",
+        }
+    }
+}
+
+/// 프로필 하나에 대한 정리기. 설정을 다시 읽을 때 새로 만든다 — 조립된 프롬프트와 그 버전이 여기 고정된다.
+///
+/// `temperature` 는 D-12 대로 0 을 넣지만 OpenAI 호환 제공자에만 효과가 있다. `talkloft-llm` 의
+/// `AnthropicLlm` 은 최신 Claude 모델이 `temperature` 를 거부하므로 이 값을 보내지 않는다.
+#[derive(Clone, Debug)]
+pub struct Cleaner {
+    prompt: std::sync::Arc<AssembledPrompt>,
+    vocabulary: Vec<String>,
+    skip_llm_max_words: u32,
+    guard: GuardSettings,
+}
+
+impl Cleaner {
+    /// `source` 는 이 프롬프트가 처음 생긴 이유(`prompt_version.source`)다. core 는 알 수 없어 부르는 쪽이 준다.
+    pub fn new(
+        profile: &Profile,
+        prompts: &Prompts,
+        dictionary: &Dictionary,
+        source: PromptVersionSource,
+    ) -> Self {
+        Self {
+            prompt: std::sync::Arc::new(AssembledPrompt::assemble(
+                profile, prompts, dictionary, source,
+            )),
+            vocabulary: dictionary.vocabulary.clone(),
+            skip_llm_max_words: profile.skip_llm_max_words,
+            guard: GuardSettings::default(),
+        }
+    }
+
+    /// 출력 검사 기준을 바꾼다. 검사 자체를 끄는 방법은 없다.
+    pub fn with_guard(mut self, guard: GuardSettings) -> Self {
+        self.guard = guard;
+        self
+    }
+
+    pub fn prompt(&self) -> &AssembledPrompt {
+        &self.prompt
+    }
+
+    pub(crate) fn prompt_arc(&self) -> std::sync::Arc<AssembledPrompt> {
+        std::sync::Arc::clone(&self.prompt)
+    }
+
+    pub fn style(&self) -> &ResolvedStyle {
+        self.prompt.style()
+    }
+
+    pub fn guard_settings(&self) -> &GuardSettings {
+        &self.guard
+    }
+
+    /// LLM 을 건너뛸지. 건너뛰면 정리 없이 치환 결과를 그대로 입력한다(cleanup-prompt.md 「짧은 발화 건너뛰기」).
+    pub fn skip_reason(&self, replaced: &Sensitive<String>) -> Option<SkipReason> {
+        let words = replaced.expose().split_whitespace().count();
+        (words <= self.skip_llm_max_words as usize).then_some(SkipReason::ShortUtterance)
+    }
+
+    /// 치환 후 텍스트로 요청을 만든다. few-shot 메시지(로드맵 7단계)는 아직 넣지 않는다 — 들어오면
+    /// 마지막 user 메시지 앞에 예시 쌍으로 붙는다.
+    pub fn request(&self, replaced: &Sensitive<String>) -> LlmRequest {
+        let tokens = estimate_tokens(replaced.expose());
+        LlmRequest {
+            system: self.prompt.system().clone(),
+            messages: vec![ChatMessage {
+                role: ChatRole::User,
+                content: Sensitive::new(prompt::wrap_transcript(replaced.expose())),
+            }],
+            temperature: 0.0,
+            max_output_tokens: tokens.saturating_mul(2).saturating_add(64),
+        }
+    }
+
+    /// 응답을 정리하고 검사한다(cleanup-prompt.md 「출력 검사」). `input` 은 LLM 에 넘긴 치환 후 텍스트다.
+    pub fn check(&self, input: &Sensitive<String>, output: &Sensitive<String>) -> Checked {
+        guard::check(
+            input.expose(),
+            output.expose(),
+            self.style().base(),
+            &self.vocabulary,
+            &self.guard,
+        )
+    }
+}
+
+/// `max_output_tokens` 를 정할 때 쓰는 입력 토큰 추정치. 모자라면 정리 결과가 잘리므로 넉넉히 잡는다 —
+/// 공백을 뺀 ASCII 는 4글자에 1토큰, 그 밖의 글자(한글 등)는 1글자에 2토큰.
+pub(crate) fn estimate_tokens(text: &str) -> u32 {
+    let (ascii, other) =
+        text.chars()
+            .filter(|c| !c.is_whitespace())
+            .fold((0u32, 0u32), |(a, o), c| {
+                if c.is_ascii() {
+                    (a.saturating_add(1), o)
+                } else {
+                    (a, o.saturating_add(1))
+                }
+            });
+    ascii.div_ceil(4).saturating_add(other.saturating_mul(2))
+}
+
+#[cfg(test)]
+mod tests;

@@ -109,7 +109,7 @@ async fn run_entries<P, T, C, V>(
 where
     P: ?Sized + ProviderId,
     C: for<'a> Fn(&'a P, CancelToken) -> BoxFut<'a, Result<T, ProviderError>>,
-    V: Fn(&T) -> Result<(), ProviderError>,
+    V: Fn(&P, &T) -> Result<(), ProviderError>,
 {
     let mut attempts = Vec::with_capacity(entries.len());
     let mut last_error = None;
@@ -145,7 +145,7 @@ where
         // 이 칸이 끝났다(성공·실패·타임아웃·예산 초과). future 를 버리는 것만으로는 블로킹 엔진이
         // 모르므로 넘긴 토큰을 켠다. 자식 토큰이라 세션과 다음 칸에는 번지지 않는다.
         attempt_token.cancel();
-        let result = result.and_then(|value| validate(&value).map(|()| value));
+        let result = result.and_then(|value| validate(&entry.provider, &value).map(|()| value));
         let elapsed = started.elapsed();
         match result {
             Ok(value) => {
@@ -282,17 +282,31 @@ impl LlmChain {
         cancel: &CancelToken,
         check: impl Fn(&LlmResult) -> Result<(), String>,
     ) -> LlmChainOutcome {
+        self.run_guarded(req, raw, released_at, cancel, |_, result| check(result))
+            .await
+    }
+
+    /// [`LlmChain::run_checked`] 와 같고, `check` 가 응답을 낸 제공자 ID 도 받는다. 칸마다 검사 결과를
+    /// 따로 남기는 [`Cleaner`](crate::Cleaner) 가 쓴다. 빈 응답은 `check` 에 오기 전에 걸러진다.
+    pub async fn run_guarded(
+        &self,
+        req: &LlmRequest,
+        raw: Sensitive<String>,
+        released_at: Instant,
+        cancel: &CancelToken,
+        check: impl Fn(&str, &LlmResult) -> Result<(), String>,
+    ) -> LlmChainOutcome {
         let deadline = released_at + self.budget;
         let (run, attempts) = run_entries(
             &self.entries,
             Some(deadline),
             cancel,
             |p: &(dyn LlmProvider + 'static), c| p.complete(req.clone(), c),
-            |result: &LlmResult| {
+            |provider: &(dyn LlmProvider + 'static), result: &LlmResult| {
                 if result.text.expose().trim().is_empty() {
                     return Err(ProviderError::invalid_output("empty response"));
                 }
-                check(result).map_err(ProviderError::invalid_output)
+                check(provider.id(), result).map_err(ProviderError::invalid_output)
             },
         )
         .await;
@@ -358,7 +372,7 @@ impl SttChain {
             deadline,
             cancel,
             |p: &(dyn SttProvider + 'static), c| p.transcribe(fit_request(p, req), c),
-            |_| Ok(()),
+            |_, _| Ok(()),
         )
         .await;
         let output = match run {

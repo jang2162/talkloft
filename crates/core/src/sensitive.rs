@@ -58,6 +58,13 @@ impl fmt::Display for Sensitive<String> {
     }
 }
 
+/// 사용자 스타일 규칙처럼 문장 여러 개. 개수만 낸다.
+impl fmt::Debug for Sensitive<Vec<String>> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "<redacted items={}>", self.0.len())
+    }
+}
+
 // store 의 `SensitiveText` 와의 변환은 이 두 impl 에서만 한다. 다른 곳에서 `expose()` 로 꺼내
 // `SensitiveText::new` 에 넣으면 보호가 끊기는 자리가 여럿으로 늘어난다.
 impl From<Sensitive<String>> for SensitiveText {

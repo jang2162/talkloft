@@ -4537,6 +4537,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sha2",
  "talkloft-config",
  "talkloft-store",
  "thiserror 2.0.21",

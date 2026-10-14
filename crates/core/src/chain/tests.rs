@@ -262,6 +262,53 @@ async fn failed_check_moves_to_next() {
     );
 }
 
+/// 검사 훅은 어느 칸의 응답인지 받는다. 빈 응답은 훅에 오기 전에 걸러진다.
+#[tokio::test(start_paused = true)]
+async fn guarded_check_sees_each_provider_id() {
+    let a = FakeLlm::new("a", vec![Step::ok("", 10)]);
+    let b = FakeLlm::new("b", vec![Step::ok("답변입니다", 10)]);
+    let c = FakeLlm::new("c", vec![Step::ok("정상", 10)]);
+    let chain = LlmChain::new(
+        vec![entry(&a, 2000), entry(&b, 2000), entry(&c, 2000)],
+        ms(3500),
+    );
+    let seen = std::sync::Mutex::new(Vec::new());
+    let out = chain
+        .run_guarded(
+            &req(),
+            "raw".into(),
+            Instant::now(),
+            &CancelToken::new(),
+            |provider, r| {
+                seen.lock()
+                    .unwrap()
+                    .push((provider.to_owned(), r.text.expose().clone()));
+                if r.text.expose().contains("답변") {
+                    Err("length_ratio".to_owned())
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .await;
+    assert_eq!(provider_text(&out.output), ("c", "정상"));
+    assert_eq!(
+        seen.into_inner().unwrap(),
+        vec![
+            ("b".to_owned(), "답변입니다".to_owned()),
+            ("c".to_owned(), "정상".to_owned())
+        ]
+    );
+    assert_eq!(
+        kinds(&out.attempts),
+        vec![
+            ("a", "invalid_output", 10),
+            ("b", "invalid_output", 10),
+            ("c", "ok", 10)
+        ]
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn cancel_mid_call_stops_without_output() {
     let a = FakeLlm::new("a", vec![Step::ok("늦음", 1500)]);

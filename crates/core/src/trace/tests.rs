@@ -7,8 +7,9 @@ use talkloft_store::{Store, UtteranceStatus};
 
 use super::*;
 use crate::chain::{ChainEntry, SttChain};
+use crate::cleaner::Cleaner;
 use crate::fakes::{FakeAudio, FakeLlm, FakeStt, Step};
-use crate::llm::{ChatMessage, ChatRole, LlmProvider};
+use crate::llm::LlmProvider;
 use crate::provider::ProviderError;
 use crate::session::RecordingSession;
 use crate::stt::SttProvider;
@@ -61,16 +62,34 @@ fn store_with_device() -> (Arc<Mutex<Store>>, DeviceId) {
     (Arc::new(Mutex::new(store)), device.id)
 }
 
-fn llm_req(user: &str) -> LlmRequest {
-    LlmRequest {
-        system: "system".into(),
-        messages: vec![ChatMessage {
-            role: ChatRole::User,
-            content: user.into(),
-        }],
-        temperature: 0.2,
-        max_output_tokens: 512,
-    }
+/// 기본 프로필(`minimal`, `skip_llm_max_words` 4)의 정리기.
+fn cleaner() -> Cleaner {
+    cleaner_skipping(4)
+}
+
+fn cleaner_skipping(max_words: u32) -> Cleaner {
+    let mut profile: talkloft_config::Profile =
+        serde_json::from_value(serde_json::json!({ "id": "ai_coding" })).unwrap();
+    profile.skip_llm_max_words = max_words;
+    Cleaner::new(
+        &profile,
+        &talkloft_config::Prompts::default(),
+        &Dictionary {
+            vocabulary: vec!["React".to_owned()],
+            ..Dictionary::default()
+        },
+        talkloft_store::PromptVersionSource::UserEdit,
+    )
+}
+
+fn llm_chain(providers: &[&Arc<FakeLlm>]) -> LlmChain {
+    LlmChain::new(
+        providers
+            .iter()
+            .map(|p| ChainEntry::new((*p).clone() as Arc<dyn LlmProvider>, Some(ms(2000))))
+            .collect(),
+        ms(3500),
+    )
 }
 
 #[tokio::test(start_paused = true)]
@@ -178,7 +197,7 @@ async fn llm_cleanup_records_attempts_and_tone_shift() {
         ms(3500),
     );
     trace
-        .run_llm(&chain, &llm_req("React 고쳤거든요"), &CancelToken::new())
+        .run_llm(&chain, &cleaner_skipping(0), &CancelToken::new())
         .await;
     assert_eq!(
         trace.outcome(),
@@ -211,7 +230,13 @@ async fn llm_cleanup_records_attempts_and_tone_shift() {
     );
     let params: serde_json::Value =
         serde_json::from_str(f.llm_params_json.as_ref().unwrap()).unwrap();
-    assert_eq!(params["max_output_tokens"], 512);
+    // 입력 「React 고쳤거든요」: ASCII 5글자(→ 2) + 한글 5글자(→ 10) = 12. 2배 + 64 (D-12).
+    assert_eq!(params["max_output_tokens"], 88);
+    assert_eq!(params["temperature"], 0.0);
+    assert_eq!(
+        local.last_user.lock().unwrap().as_deref(),
+        Some("<TRANSCRIPT>React 고쳤거든요</TRANSCRIPT>")
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -224,7 +249,7 @@ async fn llm_chain_failure_falls_back_to_replaced_text() {
         ms(3500),
     );
     trace
-        .run_llm(&chain, &llm_req("React를 썼다"), &CancelToken::new())
+        .run_llm(&chain, &cleaner_skipping(0), &CancelToken::new())
         .await;
     assert_eq!(trace.outcome(), Outcome::Insert(&"React를 썼다".into()));
     let row = trace.to_new_utterance(other_device(), UtteranceStatus::Inserted);
@@ -252,7 +277,7 @@ async fn cancelled_llm_outputs_nothing_and_records_cancelled() {
         tokio::time::sleep(ms(100)).await;
         c.cancel();
     });
-    trace.run_llm(&chain, &llm_req("React"), &cancel).await;
+    trace.run_llm(&chain, &cleaner_skipping(0), &cancel).await;
     assert_eq!(trace.outcome(), Outcome::Cancelled);
     let row = trace.to_new_utterance(other_device(), UtteranceStatus::Cancelled);
     assert_eq!(row.fields.final_text, None);
@@ -276,9 +301,7 @@ async fn stt_failure_is_failed_and_skips_llm() {
         vec![ChainEntry::new(a.clone() as Arc<dyn LlmProvider>, None)],
         ms(3500),
     );
-    trace
-        .run_llm(&chain, &llm_req("x"), &CancelToken::new())
-        .await;
+    trace.run_llm(&chain, &cleaner(), &CancelToken::new()).await;
     assert_eq!(a.calls(), 0);
     let row = trace.to_new_utterance(other_device(), UtteranceStatus::Failed);
     assert_eq!(row.fields.replaced_text, None);
@@ -348,6 +371,16 @@ async fn canary_never_reaches_logs_or_debug_output() {
     .await;
     let mut trace = Trace::from_session(session, &replacer(), context());
     let bad = FakeLlm::new("bad", vec![Step::ok("", 10)]);
+    // 출력 검사에 걸리는 응답. 걸린 사유는 로그에 남지만 응답 내용은 남지 않아야 한다.
+    let answering = FakeLlm::new(
+        "answering",
+        vec![Step::ok(
+            &format!(
+                "<think>{CANARY}</think>{CANARY} 에 대해 답하면 {CANARY_TAIL} {CANARY_TAIL} {CANARY_TAIL} {CANARY_TAIL}"
+            ),
+            10,
+        )],
+    );
     let ok = FakeLlm::new(
         "ok",
         vec![Step::ok(
@@ -358,12 +391,13 @@ async fn canary_never_reaches_logs_or_debug_output() {
     let chain = LlmChain::new(
         vec![
             ChainEntry::new(bad as Arc<dyn LlmProvider>, None),
+            ChainEntry::new(answering as Arc<dyn LlmProvider>, None),
             ChainEntry::new(ok as Arc<dyn LlmProvider>, None),
         ],
         ms(3500),
     );
     trace
-        .run_llm(&chain, &llm_req(CANARY), &CancelToken::new())
+        .run_llm(&chain, &cleaner_skipping(0), &CancelToken::new())
         .await;
     let (store, device_id) = store_with_device();
     TraceRecorder::new(store, device_id)
@@ -377,6 +411,7 @@ async fn canary_never_reaches_logs_or_debug_output() {
     let logs = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
     assert!(!logs.is_empty());
     assert!(logs.contains("redacted"), "{logs}");
+    assert!(logs.contains("output check: length_ratio"), "{logs}");
     assert!(!logs.contains(CANARY), "{logs}");
     let debug = format!("{trace:?}");
     assert!(
@@ -410,4 +445,171 @@ async fn cancel_after_last_chunk_is_still_cancelled() {
     );
     let trace = Trace::from_session(out, &replacer(), context());
     assert_eq!(trace.outcome(), Outcome::Cancelled);
+}
+
+// --- 정리기(출력 검사)와 함께 체인 끝까지 ---
+
+const QUESTION_STT: &str = "리액트에서 useEffect 의존성 배열을 빼먹으면 어떻게 돼";
+const QUESTION: &str = "React에서 useEffect 의존성 배열을 빼먹으면 어떻게 돼";
+const ANSWER: &str = "React에서 useEffect의 의존성 배열을 빼먹으면 매 렌더링마다 이펙트가 다시 실행됩니다. \
+                      무한 루프가 생길 수 있으니 의존성을 정확히 적어 주세요.";
+
+fn guard_entries(row: &NewUtterance) -> Vec<serde_json::Value> {
+    serde_json::from_str::<serde_json::Value>(row.fields.guard_json.as_ref().unwrap().expose())
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[tokio::test(start_paused = true)]
+async fn rejected_output_moves_to_next_provider_and_is_traced() {
+    let session = record_session(vec![Step::ok(QUESTION_STT, 100)], &[(500, 0, 500)]).await;
+    let mut trace = Trace::from_session(session, &replacer(), context());
+    let answering = FakeLlm::new("anthropic-fast", vec![Step::ok(ANSWER, 300)]);
+    let raw_ok = format!("<think>질문이다</think>\"{QUESTION}?\"");
+    let local = FakeLlm::new("local", vec![Step::ok(&raw_ok, 200)]);
+    let cleaner = cleaner();
+    trace
+        .run_llm(
+            &llm_chain(&[&answering, &local]),
+            &cleaner,
+            &CancelToken::new(),
+        )
+        .await;
+
+    let cleaned = format!("{QUESTION}?");
+    assert_eq!(trace.outcome(), Outcome::Insert(&cleaned.clone().into()));
+    assert_eq!(
+        local.last_user.lock().unwrap().as_deref(),
+        Some(format!("<TRANSCRIPT>{QUESTION}</TRANSCRIPT>").as_str())
+    );
+
+    let row = trace.to_new_utterance(other_device(), UtteranceStatus::Inserted);
+    let f = &row.fields;
+    assert_eq!(f.llm_provider.as_deref(), Some("local"));
+    assert_eq!(f.llm_skipped_reason, None);
+    // 원본 응답은 검사 전 그대로, 입력한 텍스트는 정리한 것.
+    assert_eq!(f.llm_raw_output.as_ref().unwrap().expose(), &raw_ok);
+    assert_eq!(f.final_text.as_ref().unwrap().expose(), &cleaned);
+    assert_eq!(
+        f.prompt_version_id.as_ref(),
+        Some(cleaner.prompt().version_id())
+    );
+
+    let guard = guard_entries(&row);
+    assert_eq!(guard.len(), 2);
+    assert_eq!(guard[0]["provider"], "anthropic-fast");
+    assert_eq!(guard[0]["passed"], false);
+    assert_eq!(guard[0]["failure"], "length_ratio");
+    assert_eq!(guard[1]["provider"], "local");
+    assert_eq!(guard[1]["passed"], true);
+    assert_eq!(guard[1]["removed"]["think_blocks"], 1);
+    assert_eq!(guard[1]["removed"]["quotes"], 1);
+
+    let attempts: serde_json::Value =
+        serde_json::from_str(f.llm_attempts_json.as_ref().unwrap().expose()).unwrap();
+    assert_eq!(attempts[0]["outcome"], "invalid_output");
+    assert!(
+        attempts[0]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("output check: length_ratio"),
+        "{attempts}"
+    );
+    assert_eq!(attempts[1]["outcome"], "ok");
+}
+
+#[tokio::test(start_paused = true)]
+async fn all_rejected_outputs_end_in_raw() {
+    let session = record_session(vec![Step::ok(QUESTION_STT, 100)], &[(500, 0, 500)]).await;
+    let mut trace = Trace::from_session(session, &replacer(), context());
+    let answering = FakeLlm::new("a", vec![Step::ok(ANSWER, 100)]);
+    let summary = FakeLlm::new("b", vec![Step::ok("의존성 질문.", 100)]);
+    trace
+        .run_llm(
+            &llm_chain(&[&answering, &summary]),
+            &cleaner(),
+            &CancelToken::new(),
+        )
+        .await;
+
+    assert_eq!(trace.outcome(), Outcome::Insert(&QUESTION.into()));
+    let row = trace.to_new_utterance(other_device(), UtteranceStatus::Inserted);
+    let f = &row.fields;
+    assert_eq!(f.llm_provider, None);
+    assert_eq!(
+        f.llm_skipped_reason.as_deref(),
+        Some("fallback_invalid_output")
+    );
+    assert_eq!(f.final_text.as_ref().unwrap().expose(), QUESTION);
+    // 끝내 쓰지 않았어도 마지막으로 검사에 걸린 응답을 남긴다.
+    assert_eq!(f.llm_raw_output.as_ref().unwrap().expose(), "의존성 질문.");
+    assert!(f.prompt_version_id.is_some());
+    assert_eq!(f.tone_shift, None);
+    let guard = guard_entries(&row);
+    assert_eq!(
+        guard
+            .iter()
+            .map(|g| g["failure"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["length_ratio", "length_ratio"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn short_utterance_skips_the_llm_and_inserts_the_replaced_text() {
+    let session = record_session(vec![Step::ok("리액트 고쳐 줘", 100)], &[(500, 0, 500)]).await;
+    let mut trace = Trace::from_session(session, &replacer(), context());
+    let llm = FakeLlm::new("local", vec![Step::ok("React 고쳐 줘.", 100)]);
+    trace
+        .run_llm(&llm_chain(&[&llm]), &cleaner(), &CancelToken::new())
+        .await;
+
+    assert_eq!(llm.calls(), 0);
+    assert_eq!(trace.outcome(), Outcome::Insert(&"React 고쳐 줘".into()));
+    let row = trace.to_new_utterance(other_device(), UtteranceStatus::Inserted);
+    let f = &row.fields;
+    assert_eq!(f.llm_skipped_reason.as_deref(), Some("short_utterance"));
+    assert_eq!(f.final_text.as_ref().unwrap().expose(), "React 고쳐 줘");
+    assert_eq!(f.prompt_version_id, None);
+    assert_eq!(f.llm_raw_output, None);
+    assert_eq!(f.guard_json, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn recording_saves_the_prompt_version_once_before_the_utterance() {
+    let (store, device_id) = store_with_device();
+    let recorder = TraceRecorder::new(Arc::clone(&store), device_id);
+    let cleaner = cleaner();
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let session = record_session(vec![Step::ok(QUESTION_STT, 100)], &[(500, 0, 500)]).await;
+        let mut trace = Trace::from_session(session, &replacer(), context());
+        let local = FakeLlm::new("local", vec![Step::ok(&format!("{QUESTION}?"), 100)]);
+        trace
+            .run_llm(&llm_chain(&[&local]), &cleaner, &CancelToken::new())
+            .await;
+        // 외래 키(`utterance.prompt_version_id`)가 걸려 있어 버전이 먼저 저장되지 않으면 실패한다.
+        recorder
+            .record(&trace, UtteranceStatus::Inserted)
+            .wait()
+            .await
+            .unwrap();
+        ids.push(trace.id());
+    }
+    let store = store.lock().unwrap();
+    let version = store
+        .get_prompt_version(cleaner.prompt().version_id())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        version.system_text.expose(),
+        cleaner.prompt().system().expose()
+    );
+    assert_eq!(version.base_version, crate::cleaner::BASE_PROMPT_VERSION);
+    for id in ids {
+        let row = store.get_utterance(&id).unwrap().unwrap();
+        assert_eq!(row.fields.prompt_version_id.as_ref(), Some(&version.id));
+    }
 }

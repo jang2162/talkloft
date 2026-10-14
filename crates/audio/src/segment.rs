@@ -1,0 +1,439 @@
+//! 16 kHz 모노 PCM 을 VAD 조각으로 나눈다(mvp.md 「스트리밍 (VAD 조각 전사)」).
+//!
+//! 마이크 녹음(`AudioCapture`)이 쓰고, 마이크 없이 PCM 을 넣어도 되므로 평가의 실시간 재생에도 쓴다.
+
+use std::fmt;
+use std::sync::Arc;
+
+use talkloft_config::config_file::VadConfig;
+
+use crate::error::AudioError;
+use crate::handy::constants::WHISPER_SAMPLE_RATE;
+use crate::vad::{build_detector, VadFrame, VadResources, VoiceActivityDetector};
+
+/// STT 입력 형식의 샘플레이트. `SttRequest::pcm` 과 같다(providers.md).
+pub const STT_SAMPLE_RATE: u32 = WHISPER_SAMPLE_RATE;
+
+/// 조각이 왜 끝났는가. 트레이스와 D-13 평가에서 강제 분할 비율을 볼 때 쓴다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChunkBoundary {
+    /// `pause_ms` 이상 쉬었다.
+    Pause,
+    /// 쉼 없이 `max_chunk_ms` 에 닿아 가장 조용한 지점에서 잘랐다.
+    MaxLength,
+    /// 녹음이 끝나 남은 것을 내보냈다.
+    Stop,
+}
+
+/// VAD 조각 하나. 16 kHz 모노이고 앞에 프리롤, 뒤에 쉼 일부가 붙어 있다.
+#[derive(Clone)]
+pub struct SpeechChunk {
+    /// 녹음 안에서 0부터 매기는 순서.
+    pub index: u32,
+    pub pcm: Arc<[f32]>,
+    /// 녹음 시작부터 이 조각 첫 샘플까지의 시간.
+    pub start_ms: u64,
+    pub boundary: ChunkBoundary,
+}
+
+impl SpeechChunk {
+    pub fn duration_ms(&self) -> u64 {
+        samples_to_ms(self.pcm.len() as u64)
+    }
+}
+
+// 오디오는 어떤 로그에도 남기지 않는다(logging.md). derive 하면 `{:?}` 가 샘플을 전부 찍는다.
+impl fmt::Debug for SpeechChunk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SpeechChunk")
+            .field("index", &self.index)
+            .field("samples", &self.pcm.len())
+            .field("start_ms", &self.start_ms)
+            .field("boundary", &self.boundary)
+            .finish()
+    }
+}
+
+/// 강제 분할 지점을 찾을 때 음량을 재는 창. Silero 프레임(30 ms)과 같은 길이다.
+const QUIET_WINDOW_SAMPLES: usize = 480;
+
+/// 녹음 하나의 PCM 을 받아 조각을 내보낸다.
+pub struct ChunkSegmenter {
+    detector: Box<dyn VoiceActivityDetector>,
+    frame_samples: usize,
+    max_chunk_samples: usize,
+    /// 아직 VAD 프레임 하나를 채우지 못한 입력.
+    pending: Vec<f32>,
+    /// 지금 만들고 있는 조각.
+    current: Vec<f32>,
+    current_start: u64,
+    /// VAD 에 넣은 샘플 수(녹음 시작부터).
+    fed: u64,
+    next_index: u32,
+}
+
+impl ChunkSegmenter {
+    /// `detector` 는 쉼 판정까지 하는 스무딩된 VAD 다(`build_detector`).
+    pub fn new(
+        detector: Box<dyn VoiceActivityDetector>,
+        max_chunk_ms: u32,
+    ) -> Result<Self, AudioError> {
+        if max_chunk_ms == 0 {
+            return Err(AudioError::InvalidVadSetting(
+                "max_chunk_ms must be positive",
+            ));
+        }
+        let frame_samples = detector.frame_samples();
+        Ok(Self {
+            detector,
+            frame_samples,
+            max_chunk_samples: ms_to_samples(max_chunk_ms),
+            pending: Vec::with_capacity(frame_samples),
+            current: Vec::new(),
+            current_start: 0,
+            fed: 0,
+            next_index: 0,
+        })
+    }
+
+    pub fn from_config(config: &VadConfig, resources: &VadResources) -> Result<Self, AudioError> {
+        Self::new(build_detector(config, resources)?, config.max_chunk_ms)
+    }
+
+    /// 길이와 상관없이 PCM 을 이어 넣는다. 조각이 끝날 때마다 `emit` 을 부른다.
+    pub fn push(&mut self, samples: &[f32], emit: &mut impl FnMut(SpeechChunk)) {
+        self.pending.extend_from_slice(samples);
+        let whole = self.pending.len() / self.frame_samples * self.frame_samples;
+        let frames: Vec<f32> = self.pending.drain(..whole).collect();
+        for frame in frames.chunks_exact(self.frame_samples) {
+            self.push_frame(frame, emit);
+        }
+    }
+
+    /// 녹음 끝. 남은 입력을 넣고 만들던 조각을 `Stop` 으로 내보낸 뒤 다음 녹음을 받을 상태가 된다.
+    pub fn finish(&mut self, emit: &mut impl FnMut(SpeechChunk)) {
+        // VAD 는 온전한 프레임만 받는다. Handy 녹음기처럼 마지막 조각을 0으로 채워 넣는다.
+        if !self.pending.is_empty() {
+            let mut last = std::mem::take(&mut self.pending);
+            last.resize(self.frame_samples, 0.0);
+            self.push_frame(&last, emit);
+        }
+        if !self.current.is_empty() {
+            self.emit_current(ChunkBoundary::Stop, emit);
+        }
+        if let Some(report) = self.detector.tail_report() {
+            // 끝에서 시작 판정을 못 받고 버려진 프레임 수. 진단용 수치만 남긴다.
+            tracing::debug!(
+                withheld_frames = report.withheld_frames,
+                withheld_voiced_frames = report.withheld_voiced_frames,
+                "vad tail at stop"
+            );
+        }
+        self.reset();
+    }
+
+    /// 녹음 취소. 아무것도 내보내지 않고 상태를 지운다.
+    pub fn reset(&mut self) {
+        self.detector.reset();
+        self.pending.clear();
+        self.current.clear();
+        self.current_start = 0;
+        self.fed = 0;
+        self.next_index = 0;
+    }
+
+    fn push_frame(&mut self, frame: &[f32], emit: &mut impl FnMut(SpeechChunk)) {
+        self.fed += frame.len() as u64;
+        // Handy 녹음기와 같이 VAD 오류는 말소리로 본다. 소리를 버리는 것보다 낫다.
+        match self
+            .detector
+            .push_frame(frame)
+            .unwrap_or(VadFrame::Speech(frame))
+        {
+            VadFrame::Speech(out) => {
+                if self.current.is_empty() {
+                    // 스무딩 VAD 는 프리롤까지 이어진 소리를 한 번에 내므로 시작 위치를 거꾸로 센다.
+                    self.current_start = self.fed - out.len() as u64;
+                }
+                self.current.extend_from_slice(out);
+            }
+            // 스무딩 VAD 는 말끝 유지가 다 끝난 뒤에만 무음을 낸다. 조각 중에 무음이 오면 쉼이다.
+            VadFrame::Noise => {
+                if !self.current.is_empty() {
+                    self.emit_current(ChunkBoundary::Pause, emit);
+                }
+            }
+        }
+        while self.current.len() >= self.max_chunk_samples {
+            let cut = quietest_cut(&self.current[..self.max_chunk_samples]);
+            let rest = self.current.split_off(cut);
+            let start = self.current_start;
+            self.emit_current(ChunkBoundary::MaxLength, emit);
+            self.current = rest;
+            self.current_start = start + cut as u64;
+        }
+    }
+
+    fn emit_current(&mut self, boundary: ChunkBoundary, emit: &mut impl FnMut(SpeechChunk)) {
+        let chunk = SpeechChunk {
+            index: self.next_index,
+            pcm: std::mem::take(&mut self.current).into(),
+            start_ms: samples_to_ms(self.current_start),
+            boundary,
+        };
+        self.next_index += 1;
+        tracing::debug!(
+            index = chunk.index,
+            duration_ms = chunk.duration_ms(),
+            boundary = ?chunk.boundary,
+            "vad chunk"
+        );
+        emit(chunk);
+    }
+}
+
+/// 강제로 자를 자리: 뒤쪽 절반에서 음량이 가장 작은 창의 가운데.
+///
+/// 설계(config.md `max_chunk_ms`)는 「가장 조용한 지점」만 정한다. 앞쪽 절반을 후보에서 빼는 것은
+/// 조각이 너무 짧아지지 않게 하려는 것이다 — 짧은 조각은 STT 문맥이 끊기고 조각 수만 늘린다.
+fn quietest_cut(chunk: &[f32]) -> usize {
+    let len = chunk.len();
+    if len < 2 * QUIET_WINDOW_SAMPLES {
+        return len.max(1);
+    }
+    let first = (len / 2).div_ceil(QUIET_WINDOW_SAMPLES) * QUIET_WINDOW_SAMPLES;
+    let mut best = (f32::INFINITY, len);
+    let mut start = first;
+    while start + QUIET_WINDOW_SAMPLES <= len {
+        let energy: f32 = chunk[start..start + QUIET_WINDOW_SAMPLES]
+            .iter()
+            .map(|s| s * s)
+            .sum();
+        if energy < best.0 {
+            best = (energy, start + QUIET_WINDOW_SAMPLES / 2);
+        }
+        start += QUIET_WINDOW_SAMPLES;
+    }
+    best.1
+}
+
+fn ms_to_samples(ms: u32) -> usize {
+    (u64::from(ms) * u64::from(STT_SAMPLE_RATE) / 1000) as usize
+}
+
+fn samples_to_ms(samples: u64) -> u64 {
+    samples * 1000 / u64::from(STT_SAMPLE_RATE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vad::smooth;
+
+    /// 결정적인 시험용 VAD: 30 ms 프레임의 RMS 가 문턱을 넘으면 말소리다.
+    struct EnergyVad;
+
+    impl VoiceActivityDetector for EnergyVad {
+        fn push_frame<'a>(
+            &'a mut self,
+            frame: &'a [f32],
+        ) -> crate::handy::vad::Result<VadFrame<'a>> {
+            let rms = (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt();
+            Ok(if rms > 0.05 {
+                VadFrame::Speech(frame)
+            } else {
+                VadFrame::Noise
+            })
+        }
+
+        fn frame_samples(&self) -> usize {
+            480
+        }
+    }
+
+    const RATE: usize = STT_SAMPLE_RATE as usize;
+
+    fn ms(n: u64) -> usize {
+        n as usize * RATE / 1000
+    }
+
+    fn silence(duration_ms: u64) -> Vec<f32> {
+        vec![0.0; ms(duration_ms)]
+    }
+
+    fn tone(duration_ms: u64, amplitude: f32) -> Vec<f32> {
+        (0..ms(duration_ms))
+            .map(|i| {
+                amplitude * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / RATE as f32).sin()
+            })
+            .collect()
+    }
+
+    fn segmenter(pause_ms: u32, max_chunk_ms: u32) -> ChunkSegmenter {
+        ChunkSegmenter::new(smooth(Box::new(EnergyVad), pause_ms).unwrap(), max_chunk_ms).unwrap()
+    }
+
+    /// 한 번에 넣지 않고 마이크처럼 잘게(10 ms) 나눠 넣는다.
+    fn run(seg: &mut ChunkSegmenter, signal: &[f32]) -> Vec<SpeechChunk> {
+        let mut out = Vec::new();
+        for piece in signal.chunks(160) {
+            seg.push(piece, &mut |c| out.push(c));
+        }
+        seg.finish(&mut |c| out.push(c));
+        out
+    }
+
+    fn concat(parts: &[Vec<f32>]) -> Vec<f32> {
+        parts.concat()
+    }
+
+    #[test]
+    fn pause_longer_than_pause_ms_splits_into_two_chunks() {
+        let signal = concat(&[
+            silence(500),
+            tone(1000, 0.5),
+            silence(600),
+            tone(1000, 0.5),
+            silence(500),
+        ]);
+        let chunks = run(&mut segmenter(400, 12_000), &signal);
+
+        assert_eq!(chunks.len(), 2, "{chunks:?}");
+        assert_eq!(chunks[0].boundary, ChunkBoundary::Pause);
+        assert_eq!(chunks[1].boundary, ChunkBoundary::Pause);
+        assert_eq!(
+            chunks.iter().map(|c| c.index).collect::<Vec<_>>(),
+            vec![0, 1]
+        );
+        // 두 번째 말소리는 2100 ms 에 시작한다. 프리롤(450 ms) 만큼 앞에서 조각이 시작한다.
+        assert!(
+            chunks[1].start_ms >= 1600 && chunks[1].start_ms <= 2100,
+            "{chunks:?}"
+        );
+    }
+
+    #[test]
+    fn pause_shorter_than_pause_ms_does_not_split() {
+        let signal = concat(&[tone(1000, 0.5), silence(300), tone(1000, 0.5), silence(600)]);
+        let chunks = run(&mut segmenter(400, 12_000), &signal);
+        assert_eq!(chunks.len(), 1, "{chunks:?}");
+        assert!(chunks[0].duration_ms() >= 2300, "{chunks:?}");
+    }
+
+    #[test]
+    fn pause_threshold_is_the_configured_length() {
+        // 쉼은 VAD 프레임(30 ms) 단위로 센다. 쉼 앞뒤 프레임에 소리가 섞이면 무음 프레임으로 안 치므로
+        // 쉼이 pause_ms 보다 한 프레임 길어야 확실히 잘린다: 330 ms 쉼은 300 이면 자르고 400 이면 안 자른다.
+        let signal = concat(&[tone(800, 0.5), silence(330), tone(800, 0.5), silence(600)]);
+        assert_eq!(run(&mut segmenter(300, 12_000), &signal).len(), 2);
+        assert_eq!(run(&mut segmenter(400, 12_000), &signal).len(), 1);
+    }
+
+    #[test]
+    fn silence_only_yields_no_chunk() {
+        let chunks = run(&mut segmenter(400, 12_000), &silence(3000));
+        assert!(chunks.is_empty(), "{chunks:?}");
+    }
+
+    #[test]
+    fn preroll_keeps_audio_before_speech_onset() {
+        // 말소리 앞 450 ms 는 VAD 가 무음으로 본 소리(약한 숨소리)다. 조각에 그대로 들어가야 한다.
+        let breath = vec![0.01f32; ms(450)];
+        let signal = concat(&[silence(1000), breath, tone(600, 0.5), silence(600)]);
+        let chunks = run(&mut segmenter(400, 12_000), &signal);
+
+        assert_eq!(chunks.len(), 1, "{chunks:?}");
+        let pcm = &chunks[0].pcm;
+        assert!(
+            pcm[..ms(400)].iter().all(|&s| s == 0.01),
+            "pre-roll lost before onset"
+        );
+        assert!(
+            chunks[0].start_ms >= 1000 && chunks[0].start_ms <= 1030,
+            "{chunks:?}"
+        );
+    }
+
+    #[test]
+    fn chunks_do_not_repeat_audio_across_a_pause() {
+        // 쉼 바로 뒤 말소리의 프리롤이 앞 조각의 말끝 유지 구간과 겹친다. 겹친 소리를 두 번 내면 안 된다.
+        let ramp: Vec<f32> = (0..ms(3000))
+            .map(|i| {
+                let t = i * 1000 / RATE;
+                let voiced = !(1000..1450).contains(&t);
+                let level = if voiced { 0.5 } else { 0.0 };
+                level + i as f32 * 1e-7
+            })
+            .collect();
+        let chunks = run(&mut segmenter(400, 12_000), &ramp);
+        assert_eq!(chunks.len(), 2, "{chunks:?}");
+        let first_end = chunks[0].start_ms + chunks[0].duration_ms();
+        assert!(chunks[1].start_ms >= first_end, "{chunks:?}");
+        let last_of_first = *chunks[0].pcm.last().unwrap();
+        assert!(chunks[1].pcm.iter().all(|&s| s > last_of_first));
+    }
+
+    #[test]
+    fn long_speech_is_cut_at_the_quietest_point() {
+        // 쉼 없는 3초 말소리, 1.8초 지점에 짧게(100 ms) 작아지는 곳. 최대 2초면 그 지점에서 자른다.
+        let signal = concat(&[
+            tone(1800, 0.5),
+            tone(100, 0.06),
+            tone(1100, 0.5),
+            silence(600),
+        ]);
+        let chunks = run(&mut segmenter(400, 2000), &signal);
+
+        assert_eq!(chunks.len(), 2, "{chunks:?}");
+        assert_eq!(chunks[0].boundary, ChunkBoundary::MaxLength);
+        assert!(chunks[0].duration_ms() <= 2000, "{chunks:?}");
+        let cut_ms = chunks[0].start_ms + chunks[0].duration_ms();
+        assert!((1800..=1900).contains(&cut_ms), "cut at {cut_ms} ms");
+        // 강제로 자른 조각은 이어져 있어야 한다(잃는 샘플 없음).
+        assert_eq!(chunks[1].start_ms, cut_ms);
+    }
+
+    #[test]
+    fn stop_flushes_the_unfinished_chunk() {
+        let signal = concat(&[silence(500), tone(800, 0.5)]);
+        let chunks = run(&mut segmenter(400, 12_000), &signal);
+        assert_eq!(chunks.len(), 1, "{chunks:?}");
+        assert_eq!(chunks[0].boundary, ChunkBoundary::Stop);
+    }
+
+    #[test]
+    fn reset_discards_and_restarts_numbering() {
+        let mut seg = segmenter(400, 12_000);
+        let mut out = Vec::new();
+        seg.push(&concat(&[tone(800, 0.5)]), &mut |c| out.push(c));
+        seg.reset();
+        seg.finish(&mut |c| out.push(c));
+        assert!(out.is_empty(), "{out:?}");
+
+        let chunks = run(&mut seg, &concat(&[tone(800, 0.5), silence(600)]));
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].index, 0);
+        assert!(chunks[0].start_ms <= 30, "{chunks:?}");
+    }
+
+    #[test]
+    fn debug_output_has_no_samples() {
+        let chunk = SpeechChunk {
+            index: 3,
+            pcm: vec![0.123_456_f32; 4].into(),
+            start_ms: 10,
+            boundary: ChunkBoundary::Pause,
+        };
+        let text = format!("{chunk:?}");
+        assert!(!text.contains("0.123"), "{text}");
+        assert!(text.contains("samples: 4"), "{text}");
+    }
+
+    #[test]
+    fn zero_max_chunk_is_rejected() {
+        assert!(matches!(
+            ChunkSegmenter::new(smooth(Box::new(EnergyVad), 400).unwrap(), 0),
+            Err(AudioError::InvalidVadSetting(_))
+        ));
+    }
+}

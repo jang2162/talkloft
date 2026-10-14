@@ -1,3 +1,5 @@
+// Copied from Handy (https://github.com/cjpais/Handy, MIT, Copyright (c) 2025 CJ Pais).
+// Origin, commit and talkloft changes: UPSTREAM.md in this directory.
 use std::{
     io::Error,
     sync::{
@@ -13,7 +15,7 @@ use cpal::{
 };
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use crate::audio_toolkit::{
+use crate::handy::{
     audio::{AudioVisualiser, FrameResampler},
     constants,
     vad::{self, VadFrame},
@@ -174,7 +176,7 @@ impl AudioRecorder {
             if !self.needs_reopen() {
                 return Ok(()); // already open
             }
-            log::warn!("Capture stream failed; rebuilding microphone stream");
+            tracing::warn!("Capture stream failed; rebuilding microphone stream");
             self.close()?;
         }
 
@@ -183,7 +185,7 @@ impl AudioRecorder {
         let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
         let (init_tx, init_rx) = mpsc::sync_channel::<Result<(), String>>(1);
 
-        let host = crate::audio_toolkit::get_cpal_host();
+        let host = crate::handy::get_cpal_host();
         let device = match device {
             Some(dev) => dev,
             None => host
@@ -223,7 +225,7 @@ impl AudioRecorder {
                 let sample_rate = config.sample_rate().0;
                 let channels = config.channels() as usize;
 
-                log::info!(
+                tracing::info!(
                     "Using device: {:?}\nSample rate: {}\nChannels: {}\nFormat: {:?}",
                     thread_device.name(),
                     sample_rate,
@@ -233,16 +235,16 @@ impl AudioRecorder {
 
                 if let Some(channel) = selected_channel {
                     if channel < channels {
-                        log::info!("Using selected input channel: {}", channel + 1);
+                        tracing::info!("Using selected input channel: {}", channel + 1);
                     } else {
-                        log::warn!(
+                        tracing::warn!(
                             "Selected input channel {} is out of range for a {}-channel device; averaging all channels instead",
                             channel + 1,
                             channels
                         );
                     }
                 } else {
-                    log::info!("Averaging all {} input channels", channels);
+                    tracing::info!("Averaging all {} input channels", channels);
                 }
 
                 let build_started = Instant::now();
@@ -298,7 +300,7 @@ impl AudioRecorder {
                 stream
                     .play()
                     .map_err(|e| format!("Failed to start microphone stream: {e}"))?;
-                log::debug!(
+                tracing::debug!(
                     "mic worker init: fetch_config={:?} (cached={}) build_stream={:?} play={:?}",
                     config_elapsed,
                     config_was_cached,
@@ -342,7 +344,7 @@ impl AudioRecorder {
                     // (device re-plugged, rate/format changed in the OS).
                     // Drop it so the next attempt re-queries the device.
                     *config_cache.lock().unwrap() = None;
-                    log::error!("{error_message}");
+                    tracing::error!("{error_message}");
                     let _ = init_tx.send(Err(error_message));
                 }
             }
@@ -566,7 +568,7 @@ impl AudioRecorder {
         let supported_configs = match device.supported_input_configs() {
             Ok(configs) => configs,
             Err(e) => {
-                log::warn!("Could not enumerate input configs ({e}), using device default");
+                tracing::warn!("Could not enumerate input configs ({e}), using device default");
                 return Ok(default_config);
             }
         };
@@ -600,7 +602,7 @@ impl AudioRecorder {
         }
 
         // Fall back to device default if no config matched (exotic/virtual devices)
-        log::warn!(
+        tracing::warn!(
             "No supported config matched device default rate {:?}, using default config",
             target_rate
         );
@@ -810,7 +812,7 @@ impl CaptureProcessor {
         let chunk_ms = raw.len() as f64 * 1000.0 / self.in_sample_rate as f64;
         if !self.first_chunk_logged {
             self.first_chunk_logged = true;
-            log::debug!(
+            tracing::debug!(
                 "first audio samples arrived {:?} after stream start ({:.1}ms drained)",
                 self.stream_running_at.elapsed(),
                 chunk_ms
@@ -839,7 +841,7 @@ impl CaptureProcessor {
         });
 
         if let Some(started) = self.awaiting_first_captured_chunk.take() {
-            log::debug!(
+            tracing::debug!(
                 "first captured samples ({:.1}ms) processed {:?} after Cmd::Start",
                 chunk_ms,
                 started.elapsed()
@@ -862,7 +864,7 @@ impl CaptureProcessor {
         self.total_dropped_samples = self.total_dropped_samples.saturating_add(samples);
         if !self.overrun_warning_logged {
             self.overrun_warning_logged = true;
-            log::warn!(
+            tracing::warn!(
                 "Microphone capture ring dropped {samples} samples; continuing the active recording"
             );
         }
@@ -887,7 +889,7 @@ impl CaptureProcessor {
             if let Some(cfg) = &self.vad {
                 let report = cfg.detector.lock().unwrap().tail_report();
                 if let Some(report) = report {
-                    log::debug!(
+                    tracing::debug!(
                         "VAD at stop: withheld tail {} frames (~{}ms, {} voiced), in_speech={}, onset_counter={}, hangover_counter={}",
                         report.withheld_frames,
                         report.withheld_frames * cfg.frame_samples * 1000
@@ -902,7 +904,7 @@ impl CaptureProcessor {
         }
 
         if self.total_dropped_samples > 0 {
-            log::warn!(
+            tracing::warn!(
                 "Active recording completed after dropping {} microphone samples",
                 self.total_dropped_samples
             );
@@ -942,7 +944,7 @@ fn run_consumer(
             if let Some(cmd) = command.take() {
                 match cmd {
                     Cmd::Start(policy, sent_at, ready_tx) => {
-                        log::debug!(
+                        tracing::debug!(
                             "Cmd::Start processed {:?} after send; capture begins with {} samples",
                             sent_at.elapsed(),
                             if sample_consumer.slots() > 0 {
@@ -980,7 +982,9 @@ fn run_consumer(
 
                         let pause_timed_out = !transport.pause_acknowledged.load(Ordering::Acquire);
                         if pause_timed_out {
-                            log::warn!("Timed out waiting for the microphone callback to pause");
+                            tracing::warn!(
+                                "Timed out waiting for the microphone callback to pause"
+                            );
                             // Preserve the existing recovery model: finish this
                             // stop, then rebuild the stream on the next start.
                             stream_error.store(true, Ordering::Release);
@@ -1036,7 +1040,7 @@ fn run_consumer(
         // The CPAL error callback only sets an atomic; log here and rebuild the
         // stream on the next start.
         if stream_error.load(Ordering::Acquire) && !stream_error_logged {
-            log::error!("Microphone backend reported a stream error; it will be rebuilt");
+            tracing::error!("Microphone backend reported a stream error; it will be rebuilt");
             stream_error_logged = true;
         }
     }

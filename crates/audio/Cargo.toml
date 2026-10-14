@@ -8,3 +8,16 @@ publish = false
 
 [dependencies]
 talkloft-core.workspace = true
+talkloft-config.workspace = true
+cpal.workspace = true
+rubato.workspace = true
+rtrb.workspace = true
+rustfft.workspace = true
+earshot.workspace = true
+vad-rs.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["sync", "rt", "macros"] }

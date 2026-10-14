@@ -1,5 +1,7 @@
+// Copied from Handy (https://github.com/cjpais/Handy, MIT, Copyright (c) 2025 CJ Pais).
+// Origin, commit and talkloft changes: UPSTREAM.md in this directory.
+use super::Result;
 use super::{VadFrame, VadTailReport, VoiceActivityDetector};
-use anyhow::Result;
 use std::collections::VecDeque;
 
 /// One pre-roll buffer slot. `emitted` and `voiced` exist only to power the
@@ -81,7 +83,7 @@ impl VoiceActivityDetector for SmoothedVad {
 
                     // Collect prefill + current frame
                     self.temp_out.clear();
-                    for buffered in self.frame_buffer.iter_mut() {
+                    for buffered in self.frame_buffer.iter_mut().filter(|f| !f.emitted) {
                         self.temp_out.extend(buffered.samples.iter());
                         buffered.emitted = true;
                     }
@@ -200,6 +202,22 @@ mod tests {
 
     fn smoothed(script: &[bool], onset_frames: usize) -> SmoothedVad {
         SmoothedVad::new(Box::new(ScriptedVad::new(script)), 3, 2, onset_frames)
+    }
+
+    // talkloft addition: guards the upstream fix 7b2a28a ported in UPSTREAM.md.
+    // A pause just past the hangover leaves already-emitted hangover frames in
+    // the pre-roll buffer; the next onset must not send them a second time.
+    #[test]
+    fn preroll_does_not_repeat_hangover_frames() {
+        let script = [true, false, false, false, true];
+        let mut vad = SmoothedVad::new(Box::new(ScriptedVad::new(&script)), 3, 2, 1);
+        let mut emitted = Vec::new();
+        for value in 1..=5 {
+            if let VadFrame::Speech(out) = vad.push_frame(&frame(value as f32)).unwrap() {
+                emitted.extend(out.chunks(4).map(|f| f[0]));
+            }
+        }
+        assert_eq!(emitted, vec![1.0, 2.0, 3.0, 4.0, 5.0]);
     }
 
     #[test]

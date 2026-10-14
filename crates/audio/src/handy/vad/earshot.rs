@@ -1,4 +1,6 @@
-use anyhow::Result;
+// Copied from Handy (https://github.com/cjpais/Handy, MIT, Copyright (c) 2025 CJ Pais).
+// Origin, commit and talkloft changes: UPSTREAM.md in this directory.
+use super::Result;
 
 use super::{VadFrame, VoiceActivityDetector};
 
@@ -17,7 +19,7 @@ pub struct EarshotVad {
 impl EarshotVad {
     pub fn new(threshold: f32) -> Result<Self> {
         if !(0.0..=1.0).contains(&threshold) {
-            anyhow::bail!("threshold must be between 0.0 and 1.0");
+            bail!("threshold must be between 0.0 and 1.0");
         }
 
         Ok(Self {
@@ -33,13 +35,13 @@ impl EarshotVad {
 impl VoiceActivityDetector for EarshotVad {
     fn push_frame<'a>(&'a mut self, frame: &'a [f32]) -> Result<VadFrame<'a>> {
         if frame.len() != EARSHOT_FRAME_SAMPLES {
-            anyhow::bail!(
+            bail!(
                 "expected {EARSHOT_FRAME_SAMPLES} samples, got {}",
                 frame.len()
             );
         }
         if frame.iter().any(|sample| !sample.is_finite()) {
-            anyhow::bail!("Earshot VAD input contained a non-finite sample");
+            bail!("Earshot VAD input contained a non-finite sample");
         }
 
         // cpal produces normalized f32 samples, but resampling a full-scale

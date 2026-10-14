@@ -1,8 +1,10 @@
+// Copied from Handy (https://github.com/cjpais/Handy, MIT, Copyright (c) 2025 CJ Pais).
+// Origin, commit and talkloft changes: UPSTREAM.md in this directory.
 use super::{
     is_microphone_access_denied, is_no_input_device_error, run_consumer, AudioRecorder,
     CaptureProcessor, CaptureTransportState, ChunkDisposition, Cmd, VadConfig, VadPolicy,
 };
-use crate::audio_toolkit::vad::{VadFrame, VoiceActivityDetector};
+use crate::handy::vad::{VadFrame, VoiceActivityDetector};
 use rtrb::RingBuffer;
 use std::{
     sync::{
@@ -31,7 +33,7 @@ fn stream_error_requires_reopen() {
 struct FixedFrameVad(usize);
 
 impl VoiceActivityDetector for FixedFrameVad {
-    fn push_frame<'a>(&'a mut self, frame: &'a [f32]) -> anyhow::Result<VadFrame<'a>> {
+    fn push_frame<'a>(&'a mut self, frame: &'a [f32]) -> crate::handy::vad::Result<VadFrame<'a>> {
         Ok(VadFrame::Speech(frame))
     }
 

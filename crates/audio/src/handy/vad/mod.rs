@@ -1,6 +1,21 @@
-use anyhow::Result;
+// Copied from Handy (https://github.com/cjpais/Handy, MIT, Copyright (c) 2025 CJ Pais).
+// Origin, commit and talkloft changes: UPSTREAM.md in this directory.
+use crate::handy::constants;
 
-use crate::audio_toolkit::constants;
+/// VAD failure. talkloft change: replaces Handy's `anyhow` (library crates use
+/// `thiserror`, workspace.md 「공통 규칙」). The message holds sizes and backend
+/// errors only, never samples.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct VadError(pub(crate) String);
+
+pub type Result<T, E = VadError> = std::result::Result<T, E>;
+
+macro_rules! bail {
+    ($($arg:tt)*) => {
+        return Err($crate::handy::vad::VadError(format!($($arg)*)))
+    };
+}
 
 pub const VAD_PREFILL_MS: u64 = 450;
 pub const VAD_OFFLINE_HANGOVER_MS: u64 = 450;

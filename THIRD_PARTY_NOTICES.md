@@ -14,4 +14,32 @@ talkloft는 MIT 라이선스다([LICENSE](LICENSE)). 이 파일은 저장소에 
 <원본 LICENSE 파일의 저작권 고지 전문>
 ```
 
-아직 가져온 코드가 없다. Handy(MIT)의 `audio_toolkit`·`engine_supervisor`·`paste_tx`·`secure_input.rs`를 옮기면 첫 절로 들어간다.
+## Handy
+
+- 원본: https://github.com/cjpais/Handy
+- 라이선스: MIT
+- 들어간 곳: `crates/audio/src/handy/` (`UPSTREAM.md`)
+
+```text
+MIT License
+
+Copyright (c) 2025 CJ Pais
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

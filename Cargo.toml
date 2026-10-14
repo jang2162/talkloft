@@ -61,3 +61,12 @@ unicode-general-category = "1.1"
 # talkloft (CLI)
 anyhow = "1.0"
 
+# talkloft-audio (구현 1단계 작업 6). 녹음·리샘플링·VAD 는 가져온 Handy 48a3d8e 와 같은 판으로 맞춘다
+# (D-04, crates/audio/src/handy/UPSTREAM.md).
+cpal = "0.16"
+rubato = "0.16"
+rtrb = "0.4.0"
+rustfft = "6.4.1"
+earshot = "1.2.2"
+# Handy 포크. 커밋을 바꾸면 crates/audio/src/handy/UPSTREAM.md 도 고친다(구현 안내 「구현 중 확인할 것」).
+vad-rs = { git = "https://github.com/cjpais/vad-rs", rev = "2a412ed858695b9251f3f5a1a20d95b59fa7c498", default-features = false }

@@ -1,10 +1,12 @@
-use anyhow::Result;
+// Copied from Handy (https://github.com/cjpais/Handy, MIT, Copyright (c) 2025 CJ Pais).
+// Origin, commit and talkloft changes: UPSTREAM.md in this directory.
+use super::Result;
 use std::path::Path;
 
 use vad_rs::Vad;
 
-use super::{VadFrame, VoiceActivityDetector};
-use crate::audio_toolkit::constants;
+use super::{VadError, VadFrame, VoiceActivityDetector};
+use crate::handy::constants;
 
 const SILERO_FRAME_MS: u32 = 30;
 const SILERO_FRAME_SAMPLES: usize =
@@ -18,12 +20,12 @@ pub struct SileroVad {
 impl SileroVad {
     pub fn new<P: AsRef<Path>>(model_path: P, threshold: f32) -> Result<Self> {
         if !(0.0..=1.0).contains(&threshold) {
-            anyhow::bail!("threshold must be between 0.0 and 1.0");
+            bail!("threshold must be between 0.0 and 1.0");
         }
 
         Ok(Self {
             engine: Vad::new(&model_path, constants::WHISPER_SAMPLE_RATE as usize)
-                .map_err(|e| anyhow::anyhow!("Failed to create VAD: {e}"))?,
+                .map_err(|e| VadError(format!("Failed to create VAD: {e}")))?,
             threshold,
         })
     }
@@ -32,7 +34,7 @@ impl SileroVad {
 impl VoiceActivityDetector for SileroVad {
     fn push_frame<'a>(&'a mut self, frame: &'a [f32]) -> Result<VadFrame<'a>> {
         if frame.len() != SILERO_FRAME_SAMPLES {
-            anyhow::bail!(
+            bail!(
                 "expected {SILERO_FRAME_SAMPLES} samples, got {}",
                 frame.len()
             );
@@ -41,7 +43,7 @@ impl VoiceActivityDetector for SileroVad {
         let result = self
             .engine
             .compute(frame)
-            .map_err(|e| anyhow::anyhow!("Silero VAD error: {e}"))?;
+            .map_err(|e| VadError(format!("Silero VAD error: {e}")))?;
 
         if result.prob > self.threshold {
             Ok(VadFrame::Speech(frame))

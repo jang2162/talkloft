@@ -1,3 +1,5 @@
+// Copied from Handy (https://github.com/cjpais/Handy, MIT, Copyright (c) 2025 CJ Pais).
+// Origin, commit and talkloft changes: UPSTREAM.md in this directory.
 /// Returns the appropriate CPAL host for the current platform.
 /// On Linux, uses ALSA host. On other platforms, uses the default host.
 pub fn get_cpal_host() -> cpal::Host {

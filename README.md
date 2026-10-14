@@ -4,6 +4,28 @@
 
 현재는 설계를 마치고 구현 1단계를 시작하기 전이다.
 
+## 빌드
+
+Rust 버전은 `rust-toolchain.toml`, node·pnpm 버전은 `mise.toml`이 정한다.
+
+```bash
+pnpm install                                   # UI 의존성 (저장소 루트에서)
+cargo build -p talkloft -p talkloft-app        # CLI, 데스크톱 앱 (개발 모드: UI는 devUrl에서 읽는다)
+pnpm --dir apps/desktop/ui tauri dev           # UI 개발 서버와 함께 앱 실행
+pnpm --dir apps/desktop/ui tauri build         # UI를 빌드해 앱에 넣은 출시 빌드
+scripts/macos-dev-build.sh                     # macOS 개발 빌드를 고정 인증서로 서명 (TALKLOFT_SIGNING_IDENTITY)
+```
+
+확인 명령은 CI(`.github/workflows/ci.yml`)와 같다.
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace
+pnpm --filter talkloft-ui typecheck
+pnpm --filter talkloft-ui lint
+```
+
 ## 문서
 
 - [구현 안내](docs/guides/implementation-guide.md) — 구현을 시작하는 사람은 여기서부터

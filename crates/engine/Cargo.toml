@@ -1,0 +1,10 @@
+[package]
+name = "talkloft-engine"
+version.workspace = true
+edition = "2021" # 가져올 Handy 코드와 같은 에디션 (workspace.md 「공통 규칙」)
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+talkloft-core.workspace = true

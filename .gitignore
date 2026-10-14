@@ -16,6 +16,12 @@ node_modules/
 # codegraph 인덱스 (로컬에서 다시 만드는 생성물)
 .codegraph/
 
+# Rust 빌드 산출물
+/target/
+# 데스크톱 UI 빌드 산출물과 Tauri가 빌드 때 만드는 스키마
+/apps/desktop/ui/dist/
+/apps/desktop/src-tauri/gen/
+
 # START Ruler Generated Files
 /.agents/skills
 /.claude/skills

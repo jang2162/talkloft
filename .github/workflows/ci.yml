@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      # 인자 없이 부르면 rust-toolchain.toml 의 버전과 컴포넌트를 설치한다.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --workspace
+
+  # OS 연동이 없는 크레이트만 빠르게 확인한다(workspace.md 「테스트와 CI」).
+  rust-linux:
+    name: rust (ubuntu-latest, OS 비의존 크레이트)
+    runs-on: ubuntu-latest
+    env:
+      CRATES: -p talkloft-config -p talkloft-store -p talkloft-core -p talkloft-eval
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt $CRATES --check
+      - run: cargo clippy $CRATES --all-targets --all-features -- -D warnings
+      - run: cargo test $CRATES
+
+  ui:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      # node·pnpm 버전은 mise.toml 이 정본이다.
+      - uses: jdx/mise-action@v2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter talkloft-ui typecheck
+      - run: pnpm --filter talkloft-ui lint
+      - run: pnpm --filter talkloft-ui build

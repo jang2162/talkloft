@@ -1,0 +1,11 @@
+[package]
+name = "talkloft-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+talkloft-config.workspace = true
+talkloft-store.workspace = true

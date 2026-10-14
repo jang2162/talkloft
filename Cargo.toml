@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/cli", "apps/desktop/src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+
+# 공통 의존성 버전은 여기서 한 번만 고정한다(구현 안내 규칙 16).
+# 크레이트를 구현하는 작업이 그때 쓰는 것을 더한다.
+[workspace.dependencies]
+talkloft-config = { path = "crates/config" }
+talkloft-store = { path = "crates/store" }
+talkloft-core = { path = "crates/core" }
+talkloft-audio = { path = "crates/audio" }
+talkloft-engine = { path = "crates/engine" }
+talkloft-llm = { path = "crates/llm" }
+talkloft-platform = { path = "crates/platform" }
+talkloft-eval = { path = "crates/eval" }
+talkloft-mcp = { path = "crates/mcp" }
+talkloft-runtime = { path = "crates/runtime" }
+
+clap = { version = "4.6", features = ["derive"] }
+tauri = "2.12"
+tauri-build = "2.7"

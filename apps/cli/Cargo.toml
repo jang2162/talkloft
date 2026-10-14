@@ -1,0 +1,17 @@
+[package]
+name = "talkloft"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "talkloft"
+path = "src/main.rs"
+
+[dependencies]
+talkloft-runtime.workspace = true
+talkloft-mcp.workspace = true
+talkloft-eval.workspace = true
+clap.workspace = true

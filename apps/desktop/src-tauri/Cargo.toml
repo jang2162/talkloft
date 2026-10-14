@@ -1,0 +1,19 @@
+[package]
+name = "talkloft-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "talkloft-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+talkloft-runtime.workspace = true
+talkloft-platform.workspace = true
+tauri.workspace = true

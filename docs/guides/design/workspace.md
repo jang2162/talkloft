@@ -27,6 +27,7 @@ talkloft/
 │   │   ├── src-tauri/         # 실행 파일 talkloft-app (Tauri 2)
 │   │   └── ui/                # React + TypeScript + Vite (설정 창, 플로팅 UI, 기록, 통계)
 │   └── cli/                   # 실행 파일 talkloft (clap)
+├── scripts/                   # 개발 보조 스크립트 (macOS 개발 빌드 서명 등)
 ├── skills/
 │   └── talkloft-tuning/       # 에이전트 스킬 (SKILL.md, D-17)
 ├── eval/                      # 평가 세트 매니페스트·카드 (오디오 제외)

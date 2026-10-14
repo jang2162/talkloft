@@ -19,7 +19,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use libtest_mimic::{Arguments, Failed, Trial};
-use talkloft_core::{CancelToken, ProviderError, Sensitive, SttProvider, SttRequest};
+use talkloft_core::{
+    CancelToken, ChainEntry, FallbackReason, ProviderError, Sensitive, SttChain, SttOutput,
+    SttProvider, SttRequest,
+};
+use talkloft_engine::catalog::Catalog;
+use talkloft_engine::models::ModelStore;
 use talkloft_engine::supervisor::{
     DeviceSelector, EngineError, EngineSupervisor, LoadSpec, SupervisorOptions,
 };
@@ -31,6 +36,9 @@ fn main() {
         std::process::exit(talkloft_engine::run_worker());
     }
     init_log_capture();
+    // 규칙 4: 개발자 셸에 덤프 변수가 남아 있어도 워커는 오디오 파생 텐서를 쓰지 않아야 한다. 모든 워커가
+    // 이 환경을 물려받는다. `no_tensor_dump_reaches_the_disk` 가 이 폴더가 비어 있는지 본다.
+    std::env::set_var("TRANSCRIBE_DUMP_DIR", dump_dir());
     let mut args = Arguments::from_args();
     // 시험마다 워커를 띄우고 죽이며, 죽일 워커를 「이 프로세스의 자식」으로 찾는다. 겹치면 남의 워커를 죽인다.
     args.test_threads = Some(1);
@@ -81,6 +89,23 @@ fn main() {
             "result_names_the_device_that_ran_it",
             result_names_the_device_that_ran_it,
         ),
+        with_model(
+            "chain_timeout_stops_the_hung_worker",
+            chain_timeout_stops_the_hung_worker,
+        ),
+        #[cfg(unix)]
+        with_model(
+            "chain_success_keeps_the_worker",
+            chain_success_keeps_the_worker,
+        ),
+        with_model(
+            "stt_result_carries_the_verified_catalog_file",
+            stt_result_carries_the_verified_catalog_file,
+        ),
+        with_model(
+            "no_tensor_dump_reaches_the_disk",
+            no_tensor_dump_reaches_the_disk,
+        ),
     ];
     libtest_mimic::run(&args, tests).exit();
 }
@@ -92,6 +117,13 @@ fn fault_env(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
         .iter()
         .map(|(k, v)| ((*k).into(), (*v).into()))
         .collect()
+}
+
+fn dump_dir() -> PathBuf {
+    static DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
+    DIR.get_or_init(|| tempfile::tempdir().expect("dump dir"))
+        .path()
+        .to_path_buf()
 }
 
 fn missing_model() -> PathBuf {
@@ -529,6 +561,169 @@ fn result_names_the_device_that_ran_it() -> Result<(), Failed> {
             result.provenance
         )
         .into());
+    }
+    Ok(())
+}
+
+/// `hang@run` 결함을 올리기가 끝난 뒤에만 일으키는 워커 환경. 표식 파일이 있으면 결함이 일어나지 않으므로
+/// 올리기의 준비 운전 동안 만들어 두고 올린 뒤 지운다.
+fn hang_after_load() -> Result<(TranscribeCppStt, Vec<f32>, PathBuf, tempfile::TempDir), Failed> {
+    let marker_dir = tempfile::tempdir()?;
+    let marker = marker_dir.path().join("fired");
+    std::fs::write(&marker, b"")?;
+    let (stt, pcm) = load_stt(vec![
+        ("TALKLOFT_WORKER_FAULT".into(), "hang@run".into()),
+        ("TALKLOFT_WORKER_FAULT_ONCE".into(), marker.clone().into()),
+    ])?;
+    std::fs::remove_file(&marker)?;
+    Ok((stt, pcm, marker, marker_dir))
+}
+
+/// 체인의 제공자 타임아웃: 체인은 future 를 버린 뒤 토큰을 켠다. 그래도 멈춘 워커가 죽어 다음 전사가
+/// 곧바로 된다(죽이지 않으면 멈춘 실행 뒤에 줄 서서 GPU 기한 60초를 기다린다).
+fn chain_timeout_stops_the_hung_worker() -> Result<(), Failed> {
+    let (stt, pcm, marker, _dir) = hang_after_load()?;
+    let provider: Arc<dyn SttProvider> = Arc::new(stt.clone());
+    let chain = SttChain::new(vec![ChainEntry::new(
+        provider,
+        Some(Duration::from_secs(2)),
+    )]);
+    let rt = runtime();
+    let started = Instant::now();
+    let outcome = rt.block_on(chain.transcribe(&korean_request(&pcm), None, &CancelToken::new()));
+    println!(
+        "chain outcome after {:?}: {:?}",
+        started.elapsed(),
+        outcome.output
+    );
+    if !marker.exists() {
+        return Err("the fault never fired".into());
+    }
+    if !matches!(
+        outcome.output,
+        SttOutput::Failed {
+            reason: FallbackReason::Failed(talkloft_core::ErrorKind::Timeout)
+        }
+    ) {
+        return Err(format!("expected a timeout, got {:?}", outcome.output).into());
+    }
+    let next_started = Instant::now();
+    let next = rt.block_on(chain.transcribe(&korean_request(&pcm), None, &CancelToken::new()));
+    let took = next_started.elapsed();
+    println!("next chain run took {took:?}: {:?}", next.output);
+    if !matches!(next.output, SttOutput::Provider { .. }) || took > Duration::from_secs(20) {
+        return Err(format!(
+            "the hung worker was not stopped: {:?} after {took:?}",
+            next.output
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// 체인은 성공한 뒤에도 토큰을 켠다. 끝난 전사의 토큰으로 워커를 죽이면 매 발화가 모델을 다시 올린다.
+#[cfg(unix)]
+fn chain_success_keeps_the_worker() -> Result<(), Failed> {
+    let (stt, pcm) = load_stt(Vec::new())?;
+    let before = child_pids();
+    let provider: Arc<dyn SttProvider> = Arc::new(stt);
+    let chain = SttChain::new(vec![ChainEntry::new(
+        provider,
+        Some(Duration::from_secs(30)),
+    )]);
+    let rt = runtime();
+    for _ in 0..2 {
+        let outcome =
+            rt.block_on(chain.transcribe(&korean_request(&pcm), None, &CancelToken::new()));
+        if !matches!(outcome.output, SttOutput::Provider { .. }) {
+            return Err(format!("chain failed: {:?}", outcome.output).into());
+        }
+        // 감시 작업이 토큰을 볼 시간을 준다.
+        rt.block_on(async { tokio::time::sleep(Duration::from_millis(200)).await });
+    }
+    let after = child_pids();
+    println!("workers before {before:?}, after {after:?}");
+    if before.len() != 1 || before != after {
+        return Err(format!("worker changed: {before:?} -> {after:?}").into());
+    }
+    Ok(())
+}
+
+/// 검증 기록이 있는 카탈로그 모델: `SttResult` 가 카탈로그 id·리비전·소문자 양자화·검증한 sha256 앞 12자·
+/// 장치를 싣는다. `model_path` 모델은 리비전·양자화·해시가 없다.
+fn stt_result_carries_the_verified_catalog_file() -> Result<(), Failed> {
+    let (model_path, wav) = model_and_wav().ok_or("model not set")?;
+    let catalog = Catalog::builtin()
+        .model("whisper-small")
+        .ok_or("no whisper-small")?;
+    let file = catalog.file(None).ok_or("no default quant")?;
+    if std::fs::metadata(&model_path)?.len() != file.size_bytes {
+        println!("TALKLOFT_TEST_MODEL is not whisper-small Q8_0: skipped");
+        return Ok(());
+    }
+    let data = tempfile::tempdir()?;
+    let store = ModelStore::new(data.path());
+    let target = store.file_path(catalog, file);
+    std::fs::create_dir_all(target.parent().unwrap())?;
+    std::fs::hard_link(&model_path, &target)
+        .or_else(|_| std::fs::copy(&model_path, &target).map(|_| ()))?;
+    // 검증하기 전에는 올리지 않는다.
+    if ModelSpec::from_catalog(&store, catalog, None).is_ok() {
+        return Err("loaded a catalog file before verifying it".into());
+    }
+    let outcome = store.verify(catalog, file)?;
+    println!("verify: {outcome:?}");
+    let spec = ModelSpec::from_catalog(&store, catalog, None)?;
+    let engine = EngineSupervisor::with_options(SupervisorOptions {
+        gpu_allowed: true,
+        worker_env: Vec::new(),
+    });
+    let stt = TranscribeCppStt::load(engine, spec).map_err(|e| format!("load failed: {e}"))?;
+    let pcm = read_wav(&wav);
+    let result = runtime().block_on(stt.transcribe(korean_request(&pcm), CancelToken::new()))?;
+    println!(
+        "model={} revision={:?} quant={:?} sha256_prefix={:?} device={:?}",
+        result.model, result.revision, result.quant, result.sha256_prefix, result.device
+    );
+    let expected = (
+        "whisper-small",
+        Some(catalog.revision.clone()),
+        Some("q8_0".to_string()),
+        Some(file.sha256[..12].to_string()),
+    );
+    if (
+        result.model.as_str(),
+        result.revision.clone(),
+        result.quant.clone(),
+        result.sha256_prefix.clone(),
+    ) != expected
+    {
+        return Err(format!("unexpected provenance {result:?}").into());
+    }
+    if !matches!(result.device.as_deref(), Some("gpu" | "cpu")) {
+        return Err(format!("no device: {result:?}").into());
+    }
+
+    let (path_stt, _) = load_stt(Vec::new())?;
+    let unverified =
+        runtime().block_on(path_stt.transcribe(korean_request(&pcm), CancelToken::new()))?;
+    if unverified.revision.is_some()
+        || unverified.quant.is_some()
+        || unverified.sha256_prefix.is_some()
+    {
+        return Err(format!("model_path result claims a catalog file: {unverified:?}").into());
+    }
+    Ok(())
+}
+
+/// 규칙 4: 부모 환경의 `TRANSCRIBE_DUMP_DIR`(main 에서 켬)가 워커에 닿지 않아 아무 파일도 생기지 않는다.
+fn no_tensor_dump_reaches_the_disk() -> Result<(), Failed> {
+    let (stt, pcm) = load_stt(Vec::new())?;
+    stt.transcribe_blocking(&korean_request(&pcm))?;
+    let written: Vec<_> = std::fs::read_dir(dump_dir())?.collect();
+    println!("{} entries in {}", written.len(), dump_dir().display());
+    if !written.is_empty() {
+        return Err(format!("the worker dumped {} files", written.len()).into());
     }
     Ok(())
 }

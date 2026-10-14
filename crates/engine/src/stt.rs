@@ -6,6 +6,7 @@
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -57,13 +58,13 @@ pub struct ModelProvenance {
     /// 카탈로그 밖 모델(`model_path`)이면 `None`.
     pub revision: Option<String>,
     pub quant: Option<String>,
-    /// sha256 앞 12자.
+    /// 검증한 sha256 의 앞 12자(소문자). 검증 기록이 없는 파일이면 `None`.
     pub sha256_prefix: Option<String>,
     /// `"gpu"` 또는 `"cpu"`. GPU 실패 뒤 CPU 로 옮겨 가면 바뀐다.
     pub device: &'static str,
     /// transcribe.cpp 가 보고한 백엔드(예: `"MTL0"`, `"CPU"`).
     pub backend: String,
-    /// 카탈로그 모델이라 sha256 검증을 거친 파일인가.
+    /// sha256 을 검증한 카탈로그 파일인가. `revision`·`quant`·`sha256_prefix` 는 이때만 채운다.
     pub verified: bool,
 }
 
@@ -73,11 +74,13 @@ pub struct ModelSpec {
     pub id: String,
     pub path: PathBuf,
     pub catalog: Option<(CatalogModel, ModelFile)>,
+    /// 검증 기록이 보증하는 sha256(소문자). 카탈로그 밖 모델은 `None`.
+    pub verified_sha256: Option<String>,
 }
 
 impl ModelSpec {
-    /// 받아 둔 카탈로그 모델. 원래 이름의 파일은 받기가 크기·sha256 을 확인한 뒤에만 생기므로, 여기서는
-    /// 크기만 다시 본다(2 GB 를 매번 해시하지 않으려고). 전체 확인은 `talkloft models verify`.
+    /// 받아 둔 카탈로그 모델. 검증 기록([`ModelStore::verified_sha256`])이 지금 카탈로그의 sha256 과
+    /// 같아야 올린다(규칙 12). 이름·크기만 맞는 파일은 [`ModelError::Unverified`] 다.
     pub fn from_catalog(
         store: &ModelStore,
         model: &CatalogModel,
@@ -92,12 +95,21 @@ impl ModelSpec {
             })?
             .clone();
         match store.local_state(model, &file) {
-            LocalState::Present { bytes } if bytes == file.size_bytes => Ok(Self {
-                id: model.id.clone(),
-                path: store.file_path(model, &file),
-                catalog: Some((model.clone(), file)),
-            }),
-            LocalState::Present { bytes } => Err(ModelError::Verification {
+            LocalState::Present { bytes, .. } if bytes == file.size_bytes => {
+                let Some(sha256) = store.verified_sha256(model, &file) else {
+                    return Err(ModelError::Unverified {
+                        model: model.id.clone(),
+                        quant: file.quant.clone(),
+                    });
+                };
+                Ok(Self {
+                    id: model.id.clone(),
+                    path: store.file_path(model, &file),
+                    catalog: Some((model.clone(), file)),
+                    verified_sha256: Some(sha256),
+                })
+            }
+            LocalState::Present { bytes, .. } => Err(ModelError::Verification {
                 file: file.filename.clone(),
                 reason: format!("size {bytes} bytes, expected {}", file.size_bytes),
             }),
@@ -117,6 +129,7 @@ impl ModelSpec {
             id: id.into(),
             path: path.into(),
             catalog: None,
+            verified_sha256: None,
         }
     }
 }
@@ -208,15 +221,21 @@ impl TranscribeCppStt {
     pub fn provenance(&self) -> ModelProvenance {
         let current = self.engine.loaded();
         let loaded = current.as_ref().unwrap_or(&self.loaded);
-        let catalog = self.spec.catalog.as_ref();
+        // 카탈로그 값은 그 파일을 검증했을 때만 남긴다. 해시는 카탈로그가 아니라 검증한 값이다.
+        let verified = self
+            .spec
+            .catalog
+            .as_ref()
+            .zip(self.spec.verified_sha256.as_deref());
         ModelProvenance {
             id: self.spec.id.clone(),
-            revision: catalog.map(|(m, _)| m.revision.clone()),
-            quant: catalog.map(|(_, f)| f.quant.clone()),
-            sha256_prefix: catalog.map(|(_, f)| f.sha256.chars().take(12).collect()),
+            revision: verified.map(|((m, _), _)| m.revision.clone()),
+            quant: verified.map(|((_, f), _)| f.quant.to_ascii_lowercase()),
+            sha256_prefix: verified
+                .map(|(_, sha)| sha.to_ascii_lowercase().chars().take(12).collect()),
             device: if loaded.on_gpu { "gpu" } else { "cpu" },
             backend: loaded.backend.clone(),
-            verified: catalog.is_some(),
+            verified: verified.is_some(),
         }
     }
 
@@ -270,7 +289,10 @@ impl SttProvider for TranscribeCppStt {
     }
 
     /// 취소 토큰이 울리면 워커를 죽이고(`EngineSupervisor::cancel`) 곧바로 `Cancelled` 를 돌려준다.
-    /// 블로킹 작업은 워커가 죽은 것을 보고 스스로 끝난다.
+    ///
+    /// 토큰은 이 future 와 따로 지켜본다: `SttChain` 은 타임아웃·예산 초과 때 이 future 를 버린 **뒤에**
+    /// 토큰을 켜므로, future 안에서만 기다리면 버려진 전사가 워커를 끝까지 붙잡는다. 체인은 성공한 뒤에도
+    /// 토큰을 켜므로, 감시는 전사가 끝나지 않았을 때만 워커를 죽인다.
     async fn transcribe(
         &self,
         req: SttRequest,
@@ -281,23 +303,72 @@ impl SttProvider for TranscribeCppStt {
         }
         let this = self.clone();
         let sensitive = sensitive_values(&req);
-        let work = tokio::task::spawn_blocking(move || this.transcribe_blocking(&req));
+        // 전사가 끝났거나 이미 워커를 멈췄으면 true. 먼저 바꾼 쪽만 행동한다: 워커를 두 번 멈추면 두 번째가
+        // 그사이 시작된 다음 발화까지 취소할 수 있다.
+        let settled = Arc::new(AtomicBool::new(false));
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(stop_on_cancel(
+            self.engine.clone(),
+            cancel.clone(),
+            Arc::clone(&settled),
+            done_rx,
+        ));
+        let work = {
+            let settled = Arc::clone(&settled);
+            tokio::task::spawn_blocking(move || {
+                let result = this.transcribe_blocking(&req);
+                settled.store(true, Ordering::SeqCst);
+                drop(done_tx);
+                result
+            })
+        };
         tokio::select! {
             joined = work => match joined {
-                Ok(Ok(result)) => Ok(SttResult {
-                    text: result.text,
-                    language: result.language,
-                    elapsed: result.elapsed,
-                    model: result.model,
-                }),
+                Ok(Ok(result)) => Ok(stt_result(result)),
                 Ok(Err(error)) => Err(provider_error(error, &sensitive)),
                 Err(join) => Err(ProviderError::unavailable(format!("engine task failed: {join}"))),
             },
+            // 감시 작업에만 맡기지 않는다: 호출한 쪽 런타임이 이 결과를 받자마자 끝나면 감시 작업은 돌지
+            // 못하고 사라진다.
             () = cancel.cancelled() => {
-                self.cancel();
+                stop_unless_settled(&self.engine, &settled);
                 Err(ProviderError::Cancelled)
             }
         }
+    }
+}
+
+/// 토큰이 울렸는데 전사가 아직 안 끝났으면 워커를 멈춘다. 전사가 끝나면(`done` 이 닫히면) 그냥 끝난다.
+async fn stop_on_cancel(
+    engine: EngineSupervisor,
+    cancel: CancelToken,
+    settled: Arc<AtomicBool>,
+    done: tokio::sync::oneshot::Receiver<()>,
+) {
+    tokio::select! {
+        () = cancel.cancelled() => stop_unless_settled(&engine, &settled),
+        _ = done => {}
+    }
+}
+
+fn stop_unless_settled(engine: &EngineSupervisor, settled: &AtomicBool) {
+    if !settled.swap(true, Ordering::SeqCst) {
+        engine.cancel();
+    }
+}
+
+/// core 의 `SttResult` 로. 트레이스용 네 값은 이 전사를 실제로 처리한 모델·장치다(models.md 「기록과 재현」).
+fn stt_result(result: EngineResult) -> SttResult {
+    let provenance = result.provenance;
+    SttResult {
+        text: result.text,
+        language: result.language,
+        elapsed: result.elapsed,
+        model: result.model,
+        revision: provenance.revision,
+        quant: provenance.quant,
+        sha256_prefix: provenance.sha256_prefix,
+        device: Some(provenance.device.to_string()),
     }
 }
 
@@ -416,7 +487,7 @@ mod tests {
 
     /// 규칙 12: 카탈로그 모델은 받기가 원래 이름으로 바꿔 둔, 크기가 맞는 파일만 올린다.
     #[test]
-    fn catalog_spec_needs_the_downloaded_file() {
+    fn catalog_spec_needs_a_verified_download() {
         let dir = tempfile::tempdir().unwrap();
         let store = ModelStore::new(dir.path());
         let model = crate::catalog::Catalog::builtin()
@@ -436,8 +507,21 @@ mod tests {
             Err(ModelError::Verification { .. })
         ));
         out.set_len(file.size_bytes).unwrap();
+        // 이름·크기가 맞아도 sha256 을 확인한 기록이 없으면 올리지 않는다.
+        assert!(matches!(
+            ModelSpec::from_catalog(&store, model, None),
+            Err(ModelError::Unverified { .. })
+        ));
+        // 다른 리비전(다른 sha256)을 검증한 기록도 지금 카탈로그에는 맞지 않는다.
+        store.record_verified(model, file, &"0".repeat(64)).unwrap();
+        assert!(matches!(
+            ModelSpec::from_catalog(&store, model, None),
+            Err(ModelError::Unverified { .. })
+        ));
+        store.record_verified(model, file, &file.sha256).unwrap();
         let spec = ModelSpec::from_catalog(&store, model, None).unwrap();
         assert_eq!(spec.path, path);
+        assert_eq!(spec.verified_sha256.as_deref(), Some(file.sha256.as_str()));
         assert_eq!(spec.catalog.unwrap().1.quant, "Q8_0");
         assert!(matches!(
             ModelSpec::from_catalog(&store, model, Some("Q9")),

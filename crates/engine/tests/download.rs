@@ -11,7 +11,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use talkloft_engine::catalog::{CatalogCapabilities, CatalogModel, ModelFile};
 use talkloft_engine::models::{
-    DownloadEvent, DownloadOptions, ModelError, ModelStore, VerifyOutcome,
+    DownloadEvent, DownloadOptions, LocalState, ModelError, ModelStore, VerifyOutcome,
 };
 
 const REPO: &str = "handy-computer/test-model-gguf";
@@ -535,4 +535,68 @@ fn verify_reports_missing_ok_and_mismatch() {
         store.verify(&model, file).unwrap(),
         VerifyOutcome::Mismatch { .. }
     ));
+}
+
+/// 규칙 12: 받기·검증이 sha256 을 확인한 파일만 검증 기록을 갖고, 기록은 지금 카탈로그의 sha256 과 맞을 때만
+/// 인정된다.
+#[test]
+fn verification_record_follows_the_sha256_check() {
+    let body = content();
+    let server = serve(body.clone(), vec![Behavior::Serve], false);
+    let dir = tempfile::tempdir().unwrap();
+    let store = ModelStore::new(dir.path());
+    let model = model_for(&body);
+    let file = model.file(None).unwrap();
+
+    download(&store, &model, &options(&server)).unwrap();
+    assert_eq!(store.verified_sha256(&model, file), Some(sha256_hex(&body)));
+    assert!(matches!(
+        store.local_state(&model, file),
+        LocalState::Present { verified: true, .. }
+    ));
+
+    // 앱 업데이트로 카탈로그가 같은 이름·크기의 다른 파일을 가리키게 되면 옛 기록은 인정되지 않는다.
+    let mut updated = model.clone();
+    let mut other = body.clone();
+    other[0] ^= 1;
+    updated.files[0].sha256 = sha256_hex(&other);
+    assert_eq!(store.verified_sha256(&updated, &updated.files[0]), None);
+
+    // 같은 크기로 바뀐 파일은 verify 가 잡고 기록을 지운다. 다시 맞으면 기록이 돌아온다.
+    std::fs::write(final_path(dir.path()), &other).unwrap();
+    assert!(matches!(
+        store.verify(&model, file).unwrap(),
+        VerifyOutcome::Mismatch { .. }
+    ));
+    assert_eq!(store.verified_sha256(&model, file), None);
+    assert!(matches!(
+        store.local_state(&model, file),
+        LocalState::Present {
+            verified: false,
+            ..
+        }
+    ));
+    std::fs::write(final_path(dir.path()), &body).unwrap();
+    assert_eq!(store.verify(&model, file).unwrap(), VerifyOutcome::Ok);
+    assert_eq!(store.verified_sha256(&model, file), Some(sha256_hex(&body)));
+}
+
+/// 기록 없이 원래 이름의 파일만 있으면(손으로 넣었거나 기록 이전 판이 받은 파일) 받기가 해시를 확인하고
+/// 기록을 남긴다. 확인 전에는 검증된 것으로 보지 않는다.
+#[test]
+fn a_file_without_a_record_is_hashed_before_it_counts() {
+    let body = content();
+    let server = serve(body.clone(), vec![Behavior::Serve], false);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(final_path(dir.path()).parent().unwrap()).unwrap();
+    std::fs::write(final_path(dir.path()), &body).unwrap();
+    let store = ModelStore::new(dir.path());
+    let model = model_for(&body);
+    let file = model.file(None).unwrap();
+    assert_eq!(store.verified_sha256(&model, file), None);
+
+    let got = download(&store, &model, &options(&server)).unwrap();
+
+    assert!(got.already_present);
+    assert_eq!(store.verified_sha256(&model, file), Some(sha256_hex(&body)));
 }

@@ -1168,6 +1168,13 @@ impl Worker {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // After `envs`, so not even an explicit worker env can turn dumps on.
+        remove_dump_variables(
+            &mut command,
+            std::env::vars_os()
+                .map(|(key, _)| key)
+                .chain(env.iter().map(|(key, _)| key.clone())),
+        );
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -1352,6 +1359,25 @@ impl Drop for Worker {
     }
 }
 
+/// talkloft (rule 4: audio never reaches the disk): transcribe.cpp writes
+/// tensors computed from the audio (the mel input among them) to files when
+/// `TRANSCRIBE_DUMP_DIR` is set, in release builds too, and has more
+/// `TRANSCRIBE_*DUMP*` switches. A variable left in a developer's shell must
+/// not reach the worker, so every such name is removed from its environment.
+fn is_dump_variable(name: &std::ffi::OsStr) -> bool {
+    name.to_str()
+        .is_some_and(|name| name.starts_with("TRANSCRIBE_") && name.contains("DUMP"))
+}
+
+fn remove_dump_variables(command: &mut ProcessCommand, names: impl Iterator<Item = OsString>) {
+    // The fixed name stays even if it is not set now: the check is cheap and
+    // the name is the one that matters.
+    command.env_remove("TRANSCRIBE_DUMP_DIR");
+    for name in names.filter(|name| is_dump_variable(name)) {
+        command.env_remove(name);
+    }
+}
+
 /// Wait up to `timeout` for `child` to exit. `None` if it is still running
 /// (or its status can't be read).
 fn wait_exit(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
@@ -1496,6 +1522,40 @@ fn forward_worker_log(line: &str) {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+
+    #[test]
+    fn dump_variables_never_reach_the_worker() {
+        let mut command = ProcessCommand::new("worker");
+        command.env("TRANSCRIBE_DUMP_DIR", "/tmp/x");
+        remove_dump_variables(
+            &mut command,
+            [
+                OsString::from("TRANSCRIBE_SORTFORMER_OFFLINE_DUMP"),
+                OsString::from("TRANSCRIBE_DUMP_ALL_BLOCKS"),
+                OsString::from("TRANSCRIBE_BACKENDS"),
+                OsString::from("HOME"),
+            ]
+            .into_iter(),
+        );
+        let envs: Vec<_> = command
+            .get_envs()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.is_some()))
+            .collect();
+        for name in [
+            "TRANSCRIBE_DUMP_DIR",
+            "TRANSCRIBE_SORTFORMER_OFFLINE_DUMP",
+            "TRANSCRIBE_DUMP_ALL_BLOCKS",
+        ] {
+            assert!(
+                envs.contains(&(name.to_string(), false)),
+                "{name}: {envs:?}"
+            );
+        }
+        // Other variables are inherited untouched.
+        assert!(envs
+            .iter()
+            .all(|(k, _)| k != "TRANSCRIBE_BACKENDS" && k != "HOME"));
+    }
 
     #[test]
     fn deadlines_scale_with_the_audio_above_a_floor() {

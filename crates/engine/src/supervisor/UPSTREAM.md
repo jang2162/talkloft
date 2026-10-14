@@ -39,10 +39,11 @@ git diff "$(git log --format=%H -1 --grep 'Import Handy engine_supervisor verbat
 | `supervisor.rs` | 워커 로그 수준을 부모의 `log::max_level()` 대신 환경 변수(없으면 `warn`)로 넘김 | 부모가 `tracing`이라 `log::max_level()`이 뜻이 없다 |
 | `supervisor.rs` | 워커 표준 오류 줄을 다시 남기거나 충돌 보고에 붙이기 전에 `redact.rs`로 가림. 실행 전 `RunOptions`의 `prompt`·`vocabulary`·`prefix`를 등록 | logging.md: `prompt`·`vocabulary` 값이 들어간 워커 로그 줄은 길이만 남긴다 |
 | `supervisor.rs` | `EngineError`를 `thiserror`로 | workspace.md 「공통 규칙」 |
+| `supervisor.rs` | 워커 환경에서 `TRANSCRIBE_DUMP_DIR`와 `TRANSCRIBE_*DUMP*` 이름을 모두 지움(`remove_dump_variables`). 명시한 `worker_env`보다 뒤에 적용 | transcribe.cpp는 `TRANSCRIBE_DUMP_DIR`가 있으면 릴리스 빌드에서도 mel 입력 등 오디오에서 나온 텐서를 파일로 쓴다. 규칙 4 |
 | `supervisor.rs` | `SupervisorOptions { gpu_allowed, worker_env }`와 `EngineSupervisor::with_options`. `Worker::spawn`이 환경과 가리개를 받음 | 통합 시험이 프로세스 환경을 건드리지 않고 자기 워커에만 결함을 주입하려고. `new(gpu_allowed)`는 그대로 |
 | `supervisor.rs` | 사용자에게 보이는 문구의 `Handy` → `talkloft`, 시험 환경 변수 `HANDY_*` → `TALKLOFT_*`, 시험의 WAV 읽기를 `hound`로 | 이름. 원본 시험은 Handy `audio_toolkit`의 WAV 읽기를 쓴다 |
 
-녹음 오디오를 디스크에 쓰는 코드는 원본에 없다(규칙 4). 결함 주입의 표식 파일(`TALKLOFT_WORKER_FAULT_ONCE`)은 디버그 빌드에서만 컴파일된다.
+녹음 오디오를 디스크에 쓰는 코드는 원본에 없다(규칙 4). 네이티브 쪽 텐서 덤프는 위 표의 환경 변수 제거로 막는다. 결함 주입의 표식 파일(`TALKLOFT_WORKER_FAULT_ONCE`)은 디버그 빌드에서만 컴파일된다.
 
 ## 분기마다 확인
 

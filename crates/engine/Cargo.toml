@@ -7,7 +7,8 @@ license.workspace = true
 publish = false
 
 [features]
-# Windows x86_64 에서만 뜻이 있다. 대상별 의존성에 걸린 기능이라 다른 OS 에서 켜도(--all-features) 무시된다.
+# Windows x86_64 에서만 뜻이 있다. 대상별 의존성에 걸린 기능이라 다른 OS 에서 켜면 무시된다.
+# Windows 에서는 CUDA 툴킷이 있어야 빌드되므로 CI 는 --all-features 를 쓰지 않는다(.github/workflows/ci.yml).
 cuda = ["transcribe-cpp-sys/cuda"]
 
 [dependencies]
@@ -24,7 +25,7 @@ thiserror.workspace = true
 reqwest = { workspace = true, features = ["blocking", "system-proxy"] }
 fs4.workspace = true
 dirs.workspace = true
-tokio = { workspace = true, features = ["rt", "macros"] }
+tokio = { workspace = true, features = ["rt", "macros", "sync"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 transcribe-cpp = { workspace = true, features = ["metal"] }

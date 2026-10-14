@@ -74,7 +74,7 @@ struct ListFile<'a> {
     filename: &'a str,
     size_bytes: u64,
     sha256: &'a str,
-    /// `missing`, `partial`(받다 멈춤) 또는 `downloaded`.
+    /// `missing`, `partial`(받다 멈춤), `unverified`(검증 기록 없음) 또는 `downloaded`.
     state: &'static str,
     local_bytes: u64,
 }
@@ -83,7 +83,15 @@ fn state(store: &ModelStore, model: &CatalogModel, file: &ModelFile) -> (&'stati
     match store.local_state(model, file) {
         LocalState::Missing => ("missing", 0),
         LocalState::Partial { bytes } => ("partial", bytes),
-        LocalState::Present { bytes } => ("downloaded", bytes),
+        LocalState::Present {
+            bytes,
+            verified: true,
+        } => ("downloaded", bytes),
+        // 파일은 있지만 지금 카탈로그와 맞는 검증 기록이 없다. `talkloft models verify` 가 필요하다.
+        LocalState::Present {
+            bytes,
+            verified: false,
+        } => ("unverified", bytes),
     }
 }
 
@@ -135,6 +143,7 @@ fn list(store: &ModelStore, json: bool) -> Result<()> {
             let state = match file.state {
                 "downloaded" => "받음".to_string(),
                 "partial" => format!("받다 멈춤 {}", human_bytes(file.local_bytes)),
+                "unverified" => "검증 필요(talkloft models verify)".to_string(),
                 _ => "-".to_string(),
             };
             println!(

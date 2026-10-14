@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use reqwest::blocking::Client;
 use reqwest::StatusCode;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 
@@ -43,6 +44,8 @@ pub enum ModelError {
     Network { url: String, message: String },
     #[error("{file} failed verification: {reason}")]
     Verification { file: String, reason: String },
+    #[error("{model} {quant} has no verification record matching the catalog; run `talkloft models verify {model}` or `talkloft models download {model}`")]
+    Unverified { model: String, quant: String },
     #[error("{0} is already being downloaded by another process")]
     Busy(String),
     #[error("download was cancelled")]
@@ -130,10 +133,23 @@ pub enum LocalState {
     Partial {
         bytes: u64,
     },
-    /// 원래 이름의 파일이 있음. 이름이 바뀐 것은 검증을 통과했다는 뜻이다.
+    /// 원래 이름의 파일이 있음. `verified` 는 검증 기록이 지금 카탈로그의 sha256·크기와 맞는가다
+    /// ([`ModelStore::verified_sha256`]). 해시를 다시 계산하지는 않는다.
     Present {
         bytes: u64,
+        verified: bool,
     },
+}
+
+/// 받기·검증이 sha256 을 확인한 파일 옆에 남기는 기록(`<filename>.verified`).
+///
+/// 규칙 12: 같은 이름·크기여도 sha256 을 확인하기 전에는 쓰지 않는다. 카탈로그 리비전이 바뀌어 같은 이름·
+/// 크기의 다른 파일이 되었거나, 사용자가 같은 이름으로 넣은 파일을 검증된 것으로 올리면 안 된다. 올릴 때마다
+/// 2 GB 를 해시하지 않으려고, 확인한 sha256 을 기록해 두고 올릴 때는 그 기록을 카탈로그와 비교한다.
+#[derive(Debug, Serialize, Deserialize)]
+struct VerificationRecord {
+    sha256: String,
+    size_bytes: u64,
 }
 
 /// 데이터 폴더의 `models/<id>/<filename>`.
@@ -163,9 +179,55 @@ impl ModelStore {
             .join(format!("{}.part", file.filename))
     }
 
+    fn record_path(&self, model: &CatalogModel, file: &ModelFile) -> PathBuf {
+        self.models_dir
+            .join(&model.id)
+            .join(format!("{}.verified", file.filename))
+    }
+
+    /// 검증 기록이 있고, 그 sha256·크기가 지금 카탈로그와 같고, 파일 크기도 같으면 그 sha256(소문자).
+    /// 그 밖에는 `None`: 올리기 전에 `talkloft models verify` 나 `download` 로 다시 확인해야 한다.
+    pub fn verified_sha256(&self, model: &CatalogModel, file: &ModelFile) -> Option<String> {
+        let size = fs::metadata(self.file_path(model, file)).ok()?.len();
+        let record: VerificationRecord =
+            serde_json::from_slice(&fs::read(self.record_path(model, file)).ok()?).ok()?;
+        let sha256 = record.sha256.to_ascii_lowercase();
+        (sha256 == file.sha256.to_ascii_lowercase()
+            && record.size_bytes == file.size_bytes
+            && size == file.size_bytes)
+            .then_some(sha256)
+    }
+
+    /// `sha256` 은 방금 이 파일에서 계산해 카탈로그와 맞춘 값이어야 한다.
+    pub(crate) fn record_verified(
+        &self,
+        model: &CatalogModel,
+        file: &ModelFile,
+        sha256: &str,
+    ) -> io::Result<()> {
+        let path = self.record_path(model, file);
+        let tmp = path.with_extension("verified.tmp");
+        let record = VerificationRecord {
+            sha256: sha256.to_ascii_lowercase(),
+            size_bytes: file.size_bytes,
+        };
+        fs::write(&tmp, serde_json::to_vec(&record).map_err(io::Error::other)?)?;
+        fs::rename(tmp, path)
+    }
+
+    fn clear_verified(&self, model: &CatalogModel, file: &ModelFile) -> io::Result<()> {
+        match fs::remove_file(self.record_path(model, file)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
     pub fn local_state(&self, model: &CatalogModel, file: &ModelFile) -> LocalState {
         if let Ok(meta) = fs::metadata(self.file_path(model, file)) {
-            return LocalState::Present { bytes: meta.len() };
+            return LocalState::Present {
+                bytes: meta.len(),
+                verified: self.verified_sha256(model, file).is_some(),
+            };
         }
         match fs::metadata(self.part_path(model, file)) {
             Ok(meta) => LocalState::Partial { bytes: meta.len() },
@@ -173,7 +235,7 @@ impl ModelStore {
         }
     }
 
-    /// 받은 파일의 크기와 sha256 을 다시 확인한다(`talkloft models verify`).
+    /// 받은 파일의 크기와 sha256 을 다시 확인하고 검증 기록을 새로 쓰거나 지운다(`talkloft models verify`).
     pub fn verify(
         &self,
         model: &CatalogModel,
@@ -181,11 +243,18 @@ impl ModelStore {
     ) -> Result<VerifyOutcome, ModelError> {
         let path = self.file_path(model, file);
         if !path.exists() {
+            self.clear_verified(model, file)?;
             return Ok(VerifyOutcome::Missing);
         }
         Ok(match check_file(&path, file)? {
-            Ok(_) => VerifyOutcome::Ok,
-            Err(reason) => VerifyOutcome::Mismatch { reason },
+            Ok(sha256) => {
+                self.record_verified(model, file, &sha256)?;
+                VerifyOutcome::Ok
+            }
+            Err(reason) => {
+                self.clear_verified(model, file)?;
+                VerifyOutcome::Mismatch { reason }
+            }
         })
     }
 
@@ -208,20 +277,24 @@ impl ModelStore {
             on_event(DownloadEvent::Verifying);
             match check_file(&path, file)? {
                 Ok(sha256) => {
+                    self.record_verified(model, file, &sha256)?;
                     return Ok(Downloaded {
                         path,
                         size_bytes: file.size_bytes,
                         sha256,
                         already_present: true,
                         resumed_from: 0,
-                    })
+                    });
                 }
                 Err(reason) => {
                     warn!(model = %model.id, quant = %file.quant, %reason, "downloaded model failed verification; downloading it again");
+                    self.clear_verified(model, file)?;
                     fs::remove_file(&path)?;
                 }
             }
         }
+        // 원래 이름의 파일이 없으면 남은 기록은 낡은 것이다.
+        self.clear_verified(model, file)?;
 
         // 앱과 CLI 가 같은 파일을 동시에 받지 않게 잠근다. 잠금은 `.part` 와 따로 둔다: `.part` 는
         // 받는 중에 지우고 다시 만들 수 있다.
@@ -280,6 +353,7 @@ impl ModelStore {
             match check_file(part, file)? {
                 Ok(sha256) => {
                     fs::rename(part, path)?;
+                    self.record_verified(model, file, &sha256)?;
                     info!(model = %model.id, quant = %file.quant, "model downloaded and verified");
                     return Ok(Downloaded {
                         path: path.to_path_buf(),

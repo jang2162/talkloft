@@ -58,6 +58,12 @@ pub(super) fn redact_worker_line<'a>(line: &'a str, values: &[String]) -> Cow<'a
     redact_text(line, values)
 }
 
+/// An engine error message on its way into a log or trace (as a
+/// `ProviderError` detail): the same rules as a worker line.
+pub(crate) fn redact_error_detail(message: &str, values: &[String]) -> String {
+    redact_text(message, values).into_owned()
+}
+
 fn redact_text<'a>(text: &'a str, values: &[String]) -> Cow<'a, str> {
     let lower = text.to_lowercase();
     let mentions = lower.contains("prompt") || lower.contains("vocab");

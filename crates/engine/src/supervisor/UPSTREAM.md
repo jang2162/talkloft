@@ -13,7 +13,11 @@
 | `src-tauri/src/engine_supervisor/worker.rs` | `worker.rs` |
 | `src-tauri/src/memory.rs` | `memory.rs` |
 
-`redact.rs`는 talkloft가 새로 쓴 파일이다. 원본 그대로의 사본은 커밋 `4880f33`(「Import Handy engine_supervisor verbatim at 48a3d8e」)에 있으므로, 바꾼 내용 전체는 `git diff 4880f33 -- crates/engine/src/supervisor/`로 본다.
+`redact.rs`는 talkloft가 새로 쓴 파일이다. 원본 그대로의 사본은 제목이 「Import Handy engine_supervisor verbatim at 48a3d8e」인 커밋에 있다. 바꾼 내용 전체는 그 커밋과 비교해 본다(해시는 리베이스로 바뀔 수 있어 제목으로 찾는다).
+
+```bash
+git diff "$(git log --format=%H -1 --grep 'Import Handy engine_supervisor verbatim')" -- crates/engine/src/supervisor/
+```
 
 ## 왜 이 커밋인가
 

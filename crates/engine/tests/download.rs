@@ -52,26 +52,26 @@ fn model_for(bytes: &[u8]) -> CatalogModel {
     }
 }
 
-/// What the server does with the n-th request (0-based) for the file.
+/// 파일에 대한 n 번째 요청(0부터)에 서버가 하는 일.
 #[derive(Clone, Copy, Debug)]
 enum Behavior {
-    /// Serve the file, honoring `Range`.
+    /// `Range` 를 지켜 보낸다.
     Serve,
-    /// Serve the file but ignore `Range` (always 200 with everything).
+    /// `Range` 를 무시하고 언제나 200 으로 전부 보낸다.
     IgnoreRange,
-    /// Send this many body bytes, then close the connection.
+    /// 본문을 이만큼 보내고 연결을 끊는다.
     CutAfter(usize),
-    /// Send this many body bytes, then go silent for a while.
+    /// 본문을 이만큼 보내고 한동안 아무것도 보내지 않는다.
     StallAfter(usize),
-    /// Serve a body whose bytes differ from the real file.
+    /// 실제 파일과 바이트가 다른 본문을 보낸다.
     Corrupt,
-    /// Answer with this status and no body.
+    /// 이 상태 코드로 본문 없이 답한다.
     Status(u16),
 }
 
 struct Server {
     base: String,
-    /// `Range` header of each request, `None` when absent.
+    /// 요청마다의 `Range` 헤더. 없으면 `None`.
     ranges: Arc<Mutex<Vec<Option<String>>>>,
     paths: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
@@ -83,9 +83,8 @@ impl Drop for Server {
     }
 }
 
-/// Serve `body` at `/{REPO}/resolve/{REVISION}/{FILENAME}` (or, with
-/// `mirror`, at `/{REPO}/{REVISION}/{FILENAME}`). Request n follows
-/// `script[n]`, and every later one the last entry.
+/// `body` 를 `/{REPO}/resolve/{REVISION}/{FILENAME}`(`mirror` 면 `/{REPO}/{REVISION}/{FILENAME}`)에서
+/// 보낸다. n 번째 요청은 `script[n]` 을 따르고, 그 뒤는 마지막 항목을 따른다.
 fn serve(body: Vec<u8>, script: Vec<Behavior>, mirror: bool) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -414,7 +413,7 @@ fn a_hash_mismatch_downloads_once_more_from_scratch() {
     let got = download(&store, &model, &options(&server)).unwrap();
 
     assert_eq!(std::fs::read(&got.path).unwrap(), body);
-    // The second download starts over: the corrupt bytes are not resumed.
+    // 두 번째 받기는 처음부터다: 깨진 바이트를 이어받지 않는다.
     assert_eq!(*server.ranges.lock().unwrap(), vec![None, None]);
 }
 

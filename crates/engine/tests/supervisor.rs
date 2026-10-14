@@ -1,8 +1,8 @@
-//! 엔진 워커 격리 시험. 이 시험 실행 파일 자신이 워커다: `main` 첫 줄에서 `--transcribe-worker` 면
-//! 워커로 돌고, 아니면 시험을 돈다(앱·CLI 의 `main` 과 같은 분기).
+//! 엔진 워커 격리와 `SttProvider` 구현 시험. 이 시험 실행 파일 자신이 워커다: `main` 첫 줄에서
+//! `--transcribe-worker` 면 워커로 돌고, 아니면 시험을 돈다(앱·CLI 의 `main` 과 같은 분기).
 //!
-//! 결함은 디버그 빌드의 주입 지점(`TALKLOFT_WORKER_FAULT`, supervisor/worker.rs)으로 만든다. 실제 GPU
-//! 드라이버 충돌은 만들 수 없어서, 「GPU 백엔드를 올린 워커가 죽는다」를 주입으로 흉내 낸다.
+//! 결함은 디버그 빌드의 주입 지점(`TALKLOFT_WORKER_FAULT`, supervisor/worker.rs 의 `inject_fault`)으로
+//! 만든다. 실제 GPU 드라이버 충돌은 만들 수 없어서 「GPU 백엔드를 올린 워커가 죽는다」를 주입으로 흉내 낸다.
 //!
 //! 모델이 필요한 시험은 아래 환경 변수가 있을 때만 돌고, 없으면 ignored 로 보고된다(CI 를 깨지 않음).
 //!
@@ -19,10 +19,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use libtest_mimic::{Arguments, Failed, Trial};
+use talkloft_core::{CancelToken, ProviderError, Sensitive, SttProvider, SttRequest};
 use talkloft_engine::supervisor::{
     DeviceSelector, EngineError, EngineSupervisor, LoadSpec, SupervisorOptions,
 };
-use talkloft_engine::{EngineRequest, ModelSpec, TranscribeCppStt};
+use talkloft_engine::{ModelSpec, TranscribeCppStt};
 use transcribe_cpp::Backend;
 
 fn main() {
@@ -34,6 +35,9 @@ fn main() {
     // 시험마다 워커를 띄우고 죽이며, 죽일 워커를 「이 프로세스의 자식」으로 찾는다. 겹치면 남의 워커를 죽인다.
     args.test_threads = Some(1);
     let no_model = model_and_wav().is_none();
+    let with_model = |name: &str, run: fn() -> Result<(), Failed>| {
+        Trial::test(name, run).with_ignored_flag(no_model)
+    };
     let tests = vec![
         Trial::test(
             "worker_crash_during_load_is_an_error_not_a_crash_of_the_caller",
@@ -52,28 +56,36 @@ fn main() {
             "killing_a_hung_worker_returns_promptly",
             killing_a_hung_worker_returns_promptly,
         ),
-        Trial::test("model_transcribes_the_sample", model_transcribes_the_sample)
-            .with_ignored_flag(no_model),
-        Trial::test(
+        with_model("model_transcribes_the_sample", model_transcribes_the_sample),
+        with_model(
             "worker_dying_twice_mid_run_is_an_error",
             worker_dying_twice_mid_run_is_an_error,
-        )
-        .with_ignored_flag(no_model),
-        Trial::test(
+        ),
+        with_model(
             "gpu_crash_mid_run_recovers_on_cpu",
             gpu_crash_mid_run_recovers_on_cpu,
-        )
-        .with_ignored_flag(no_model),
-        Trial::test(
+        ),
+        with_model(
             "logs_never_carry_prompt_vocabulary_or_transcript",
             logs_carry_no_content,
-        )
-        .with_ignored_flag(no_model),
+        ),
+        with_model(
+            "stt_provider_transcribes_through_the_trait",
+            stt_provider_transcribes,
+        ),
+        with_model(
+            "stt_provider_cancel_kills_a_hung_run_and_recovers",
+            stt_provider_cancel,
+        ),
+        with_model(
+            "result_names_the_device_that_ran_it",
+            result_names_the_device_that_ran_it,
+        ),
     ];
     libtest_mimic::run(&args, tests).exit();
 }
 
-// --- helpers ---------------------------------------------------------------
+// --- 도움 함수 ---------------------------------------------------------------
 
 fn fault_env(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
     pairs
@@ -132,15 +144,23 @@ fn load_stt(worker_env: Vec<(OsString, OsString)>) -> Result<(TranscribeCppStt, 
     Ok((stt, read_wav(&wav)))
 }
 
-fn korean_request(pcm: &[f32]) -> EngineRequest {
-    EngineRequest {
+fn korean_request(pcm: &[f32]) -> SttRequest {
+    SttRequest {
         pcm: Arc::from(pcm),
         language: Some("ko".into()),
-        ..EngineRequest::default()
+        vocabulary: Vec::new(),
+        context_prompt: None,
     }
 }
 
-/// Child processes of this test process (the workers).
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime")
+}
+
+/// 이 시험 프로세스의 자식 프로세스(워커들).
 #[cfg(unix)]
 fn child_pids() -> Vec<i32> {
     let out = std::process::Command::new("pgrep")
@@ -165,7 +185,7 @@ fn wait_for(what: &str, timeout: Duration, mut done: impl FnMut() -> bool) -> Re
     Ok(())
 }
 
-// Everything logged through tracing in this process, for the leak test.
+// 누출 시험용: 이 프로세스가 tracing 으로 남긴 모든 것.
 static LOGS: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
 
 struct Capture(Arc<Mutex<Vec<u8>>>);
@@ -193,10 +213,10 @@ fn captured_logs() -> String {
     String::from_utf8_lossy(&LOGS.get().unwrap().lock().unwrap()).into_owned()
 }
 
-// --- tests without a model ------------------------------------------------
+// --- 모델 없이 도는 시험 -------------------------------------------------------
 
-/// The worker aborts (as on a `GGML_ASSERT`) in every model load: the call
-/// comes back as an error in this process, which keeps running.
+/// 워커가 모델을 올릴 때마다 죽는다(`GGML_ASSERT` 의 abort 처럼). 호출은 이 프로세스에 오류로 돌아오고,
+/// 이 프로세스는 계속 돈다.
 fn worker_crash_during_load() -> Result<(), Failed> {
     let engine = EngineSupervisor::with_options(SupervisorOptions {
         gpu_allowed: true,
@@ -209,7 +229,7 @@ fn worker_crash_during_load() -> Result<(), Failed> {
     if engine.loaded().is_some() {
         return Err("a model reads as loaded after the crash".into());
     }
-    // The supervisor itself still works: the next load starts a fresh worker.
+    // 감독자는 그대로 쓸 수 있다: 다음 올리기는 새 워커를 띄운다.
     let message = failed_message(engine.load(LoadSpec {
         backend: Backend::Cpu,
         ..auto_spec(missing_model())
@@ -220,10 +240,9 @@ fn worker_crash_during_load() -> Result<(), Failed> {
     Ok(())
 }
 
-/// A worker with GPU backends dies while registering them (a broken
-/// driver). The supervisor marks the GPU unavailable and loads in a CPU-only
-/// worker, which the fault does not reach: the error is then the CPU
-/// worker's ordinary "failed to load model", not a crash.
+/// GPU 백엔드를 올린 워커가 백엔드 등록 중에 죽는다(망가진 드라이버). 감독자는 GPU 를 못 쓰는 것으로
+/// 표시하고 CPU 전용 워커에서 다시 올린다. 그 워커에는 결함이 닿지 않으므로, 오류는 충돌이 아니라
+/// CPU 워커의 평범한 「모델을 올리지 못함」이다.
 fn gpu_crash_retries_on_cpu_only_worker() -> Result<(), Failed> {
     let engine = EngineSupervisor::with_options(SupervisorOptions {
         gpu_allowed: true,
@@ -236,15 +255,14 @@ fn gpu_crash_retries_on_cpu_only_worker() -> Result<(), Failed> {
     if !message.contains("Failed to load model") {
         return Err(format!("expected the CPU-only worker's load error, got: {message}").into());
     }
-    // While the GPU is marked unavailable no worker lists devices.
+    // GPU 를 못 쓰는 것으로 표시된 동안에는 어떤 워커도 장치 목록을 만들지 않는다.
     if engine.devices().is_some() {
         return Err("devices were listed, so the GPU was not marked unavailable".into());
     }
     Ok(())
 }
 
-/// With the CPU backend the model worker is CPU-only from the start: a
-/// GPU-only init fault never fires and the GPU is not blamed.
+/// CPU 백엔드를 고르면 모델 워커가 처음부터 CPU 전용이다: GPU 전용 결함이 일어나지 않고 GPU 탓도 하지 않는다.
 fn cpu_backend_never_starts_a_gpu_worker() -> Result<(), Failed> {
     let engine = EngineSupervisor::with_options(SupervisorOptions {
         gpu_allowed: true,
@@ -263,9 +281,8 @@ fn cpu_backend_never_starts_a_gpu_worker() -> Result<(), Failed> {
     Ok(())
 }
 
-/// A worker hung in a load is killed from outside (as the OS or a user
-/// might). The caller gets an error back at once, not at the 180 s load
-/// deadline, and the retry runs in a fresh CPU-only worker.
+/// 모델을 올리다 멈춘 워커를 밖에서 죽인다(OS 나 사용자가 그러듯이). 호출은 올리기 기한(180초)이 아니라
+/// 곧바로 오류로 돌아오고, 다시 시도는 새 CPU 전용 워커에서 한다.
 #[cfg(unix)]
 fn killing_a_hung_worker_returns_promptly() -> Result<(), Failed> {
     let marker_dir = tempfile::tempdir()?;
@@ -289,7 +306,7 @@ fn killing_a_hung_worker_returns_promptly() -> Result<(), Failed> {
         return Err(format!("expected one worker, found {pids:?}").into());
     }
     let killed = Instant::now();
-    // SAFETY: sending a signal to our own child process.
+    // SAFETY: 이 프로세스의 자식에게 신호를 보낸다.
     unsafe { libc::kill(pids[0], libc::SIGKILL) };
     let result = load.join().map_err(|_| "load thread panicked")?;
     let took = killed.elapsed();
@@ -298,20 +315,20 @@ fn killing_a_hung_worker_returns_promptly() -> Result<(), Failed> {
     if took > Duration::from_secs(30) {
         return Err(format!("load returned only after {took:?}").into());
     }
-    // The fault fired once; the CPU-only retry reached the real load.
+    // 결함은 한 번만 일어났다. CPU 전용 다시 시도는 실제 올리기까지 갔다.
     if !message.contains("Failed to load model") {
         return Err(format!("expected the retry's load error, got: {message}").into());
     }
     Ok(())
 }
 
-// --- tests with a model ----------------------------------------------------
+// --- 모델이 있어야 도는 시험 ---------------------------------------------------
 
 fn model_transcribes_the_sample() -> Result<(), Failed> {
     let (stt, pcm) = load_stt(Vec::new())?;
     let provenance = stt.provenance();
     let started = Instant::now();
-    let result = stt.transcribe(korean_request(&pcm))?;
+    let result = stt.transcribe_blocking(&korean_request(&pcm))?;
     println!(
         "device={} backend={} audio={:.2}s took={:?} engine_elapsed={:?}\ntext: {}",
         provenance.device,
@@ -319,19 +336,17 @@ fn model_transcribes_the_sample() -> Result<(), Failed> {
         pcm.len() as f64 / 16_000.0,
         started.elapsed(),
         result.elapsed,
-        result.text
+        result.text.expose()
     );
-    if result.text.trim().is_empty() {
+    if result.text.is_empty() {
         return Err("empty transcript".into());
     }
     Ok(())
 }
 
-/// Every worker aborts in the run: the crash is retried once in a fresh
-/// worker, which aborts too, so the caller gets an error.
+/// 모든 워커가 실행 중에 죽는다: 충돌은 새 워커에서 한 번 다시 시도되고, 그 워커도 죽으므로 호출은 오류다.
 fn worker_dying_twice_mid_run_is_an_error() -> Result<(), Failed> {
-    // Fault only at `run`; the warm-up run in `load` would hit it too, so
-    // load first without the fault.
+    // 결함은 `run` 에만 건다. `TranscribeCppStt::load` 의 준비 운전도 run 이라 감독자로 직접 올린다.
     let (model, wav) = model_and_wav().ok_or("model not set")?;
     let engine = EngineSupervisor::with_options(SupervisorOptions {
         gpu_allowed: true,
@@ -346,8 +361,7 @@ fn worker_dying_twice_mid_run_is_an_error() -> Result<(), Failed> {
     Ok(())
 }
 
-/// A crash that only happens on the GPU: the run is retried on CPU and
-/// succeeds, and the model now reads as running on the CPU.
+/// GPU 에서만 일어나는 충돌: 실행은 CPU 에서 다시 시도돼 성공하고, 모델은 이제 CPU 에 있다고 읽힌다.
 fn gpu_crash_mid_run_recovers_on_cpu() -> Result<(), Failed> {
     let (model, wav) = model_and_wav().ok_or("model not set")?;
     let engine = EngineSupervisor::with_options(SupervisorOptions {
@@ -377,19 +391,18 @@ fn gpu_crash_mid_run_recovers_on_cpu() -> Result<(), Failed> {
     Ok(())
 }
 
-/// D-24: with the worker logging at `trace`, nothing logged in this process
-/// holds the prompt, the vocabulary or the transcript.
+/// D-24: 워커가 `trace` 수준으로 로그를 남겨도, 이 프로세스의 로그 어디에도 프롬프트·용어·전사 텍스트가 없다.
 fn logs_carry_no_content() -> Result<(), Failed> {
     const PROMPT_CANARY: &str = "카나리아프롬프트qz71";
     const VOCAB_CANARY: &str = "canaryvocabqz72";
     let (stt, pcm) = load_stt(fault_env(&[("TALKLOFT_TRANSCRIBE_WORKER_LOG", "trace")]))?;
     let before = captured_logs().len();
-    let result = stt.transcribe(EngineRequest {
+    let result = stt.transcribe_blocking(&SttRequest {
         vocabulary: vec![VOCAB_CANARY.into()],
-        context_prompt: Some(PROMPT_CANARY.into()),
+        context_prompt: Some(Sensitive::from(PROMPT_CANARY)),
         ..korean_request(&pcm)
     })?;
-    // Let the stderr reader forward the worker's last lines.
+    // 표준 오류를 읽는 스레드가 워커의 마지막 줄을 넘길 시간을 준다.
     thread::sleep(Duration::from_millis(300));
     let logs = captured_logs();
     let new_lines = &logs[before..];
@@ -397,13 +410,125 @@ fn logs_carry_no_content() -> Result<(), Failed> {
     if std::env::var_os("TALKLOFT_TEST_SHOW_LOGS").is_some() {
         println!("{new_lines}");
     }
-    for canary in [PROMPT_CANARY, VOCAB_CANARY, result.text.trim()] {
+    for canary in [PROMPT_CANARY, VOCAB_CANARY, result.text.expose().as_str()] {
         if !canary.is_empty() && logs.contains(canary) {
             return Err(format!("log holds content ({} chars)", canary.chars().count()).into());
         }
     }
     if new_lines.is_empty() {
         return Err("nothing was logged at trace level: the check proves nothing".into());
+    }
+    Ok(())
+}
+
+/// core 의 `SttProvider` 로 부른다: 설정 이름, 올린 모델의 기능, 결과의 모델 ID 가 맞는다.
+fn stt_provider_transcribes() -> Result<(), Failed> {
+    let (stt, pcm) = load_stt(Vec::new())?;
+    let provider: Arc<dyn SttProvider> = Arc::new(stt.with_id("local"));
+    let caps = provider.capabilities();
+    println!("capabilities: {caps:?}");
+    if caps.audio_leaves_device || !caps.vocabulary || !caps.context_prompt {
+        return Err(format!("unexpected capabilities for whisper: {caps:?}").into());
+    }
+    let result =
+        runtime().block_on(provider.transcribe(korean_request(&pcm), CancelToken::new()))?;
+    println!(
+        "{} via {}: {}",
+        result.model,
+        provider.id(),
+        result.text.expose()
+    );
+    if provider.id() != "local" || result.model != "test-model" || result.text.is_empty() {
+        return Err(format!("unexpected result {result:?}").into());
+    }
+    // 이미 취소된 토큰이면 엔진에 보내지 않는다.
+    let cancelled = CancelToken::new();
+    cancelled.cancel();
+    let early = runtime().block_on(provider.transcribe(korean_request(&pcm), cancelled));
+    if !matches!(early, Err(ProviderError::Cancelled)) {
+        return Err(format!("expected Cancelled, got {early:?}").into());
+    }
+    Ok(())
+}
+
+/// 실행 중에 멈춘 워커: 취소 토큰이 울리면 곧바로 `Cancelled` 가 돌아오고, 다음 전사는 새 워커에서 된다.
+fn stt_provider_cancel() -> Result<(), Failed> {
+    let marker_dir = tempfile::tempdir()?;
+    let marker = marker_dir.path().join("fired");
+    // 표식 파일이 있으면 결함이 일어나지 않는다. 올리기의 준비 운전 동안 만들어 두고, 올린 뒤 지운다.
+    std::fs::write(&marker, b"")?;
+    let (stt, pcm) = load_stt(vec![
+        ("TALKLOFT_WORKER_FAULT".into(), "hang@run".into()),
+        ("TALKLOFT_WORKER_FAULT_ONCE".into(), marker.clone().into()),
+    ])?;
+    std::fs::remove_file(&marker)?;
+
+    let cancel = CancelToken::new();
+    // current-thread 런타임은 block_on 안에서만 돈다. 기다리는 동안 전사가 진행되게 따로 스레드에서 돌린다.
+    let run = {
+        let (stt, cancel, req) = (stt.clone(), cancel.clone(), korean_request(&pcm));
+        thread::spawn(move || runtime().block_on(SttProvider::transcribe(&stt, req, cancel)))
+    };
+    wait_for("the worker to hang", Duration::from_secs(60), || {
+        marker.exists()
+    })?;
+    let cancelled_at = Instant::now();
+    cancel.cancel();
+    let result = run.join().map_err(|_| "transcribe thread panicked")?;
+    let took = cancelled_at.elapsed();
+    println!("cancel returned {result:?} in {took:?}");
+    if !matches!(result, Err(ProviderError::Cancelled)) || took > Duration::from_secs(2) {
+        return Err(format!("expected a prompt Cancelled, got {result:?} after {took:?}").into());
+    }
+    // 워커를 죽이지 않았다면 다음 전사는 멈춘 실행 뒤에 줄 서서 GPU 기한(60초)까지 기다린다.
+    let rt = runtime();
+    let next_started = Instant::now();
+    let next = rt.block_on(SttProvider::transcribe(
+        &stt,
+        korean_request(&pcm),
+        CancelToken::new(),
+    ))?;
+    if next.text.is_empty() {
+        return Err("empty transcript after the cancel".into());
+    }
+    let next_took = next_started.elapsed();
+    println!("next transcription (fresh worker + reload) took {next_took:?}");
+    if next_took > Duration::from_secs(20) {
+        return Err(format!(
+            "next transcription waited {next_took:?}: the hung worker was not killed"
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// 결과의 기록용 정보는 실제로 처리한 장치를 말한다: GPU 에서 죽고 CPU 에서 다시 한 전사는 `"cpu"`.
+fn result_names_the_device_that_ran_it() -> Result<(), Failed> {
+    let marker_dir = tempfile::tempdir()?;
+    let marker = marker_dir.path().join("fired");
+    std::fs::write(&marker, b"")?;
+    let (stt, pcm) = load_stt(vec![
+        ("TALKLOFT_WORKER_FAULT".into(), "abort@run".into()),
+        ("TALKLOFT_WORKER_FAULT_GPU_ONLY".into(), "1".into()),
+        ("TALKLOFT_WORKER_FAULT_ONCE".into(), marker.clone().into()),
+    ])?;
+    let before = stt.provenance();
+    if before.device != "gpu" {
+        println!(
+            "model loaded on {} (no GPU): nothing to check",
+            before.backend
+        );
+        return Ok(());
+    }
+    std::fs::remove_file(&marker)?;
+    let result = stt.transcribe_blocking(&korean_request(&pcm))?;
+    println!("before={before:?}\nafter={:?}", result.provenance);
+    if result.provenance.device != "cpu" {
+        return Err(format!(
+            "expected cpu after the GPU crash, got {:?}",
+            result.provenance
+        )
+        .into());
     }
     Ok(())
 }

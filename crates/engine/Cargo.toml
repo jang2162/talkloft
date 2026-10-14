@@ -24,6 +24,7 @@ thiserror.workspace = true
 reqwest = { workspace = true, features = ["blocking", "system-proxy"] }
 fs4.workspace = true
 dirs.workspace = true
+tokio = { workspace = true, features = ["rt", "macros"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 transcribe-cpp = { workspace = true, features = ["metal"] }
@@ -37,6 +38,8 @@ tempfile.workspace = true
 hound.workspace = true
 libtest-mimic.workspace = true
 tracing-subscriber.workspace = true
+talkloft-core.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
 
 # 엔진 워커는 이 시험 실행 파일 자신이다(--transcribe-worker 로 다시 띄운다). 그래서 libtest 대신
 # main 을 직접 두고, 첫 줄에서 워커 호출을 가른다.

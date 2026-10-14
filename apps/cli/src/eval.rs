@@ -298,7 +298,7 @@ fn format_run_id(unix_secs: u64) -> String {
 
 /// 1970-01-01 부터의 일 수 → (년, 월, 일). Howard Hinnant 의 `civil_from_days` 알고리즘.
 /// 날짜 하나 때문에 시간 크레이트를 들이지 않으려고 직접 둔다.
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
+pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);

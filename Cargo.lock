@@ -4406,11 +4406,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "rusqlite",
  "serde",
  "serde_json",
  "talkloft-eval",
  "talkloft-mcp",
  "talkloft-runtime",
+ "talkloft-store",
  "tempfile",
 ]
 

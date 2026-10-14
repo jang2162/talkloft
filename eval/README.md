@@ -28,3 +28,28 @@
 - `terms`: 정확한 철자와 대소문자로 나와야 하는 영어 용어.
 - `keep_korean`: 한글로 남아야 하는 외래어(서버, 로그인 등).
 - `duration_ms`: 오디오 길이.
+
+## 실행
+
+저장소 루트에서 돌린다. 매니페스트·결과·캐시 기본 경로(`eval/manifest.yaml`, `eval/results/`, `eval/cache/`)가 작업 폴더 기준이라, 다른 폴더에서 돌리면 받아쓴 텍스트가 든 결과·캐시가 그 자리에 생기고 `.gitignore` 보호를 받지 못한다.
+
+준비:
+
+- STT 모델: `cargo run -p talkloft -- models download whisper-large-v3-turbo`(또는 `whisper-small`). 이 OS의 데이터 폴더에 받는다.
+- VAD 모델: 기본 설정(`vad.backend: silero`)은 `silero_vad_v4.onnx`가 필요하다. 앱 번들 밖에서 돌리므로 환경 변수 `TALKLOFT_SILERO_MODEL`에 파일 경로를 준다. 파일이 없으면 설정 폴더의 `config.yaml`에서 `vad.backend: earshot`으로 바꿔야 돈다. D-13 조각 기준 비교는 앱과 같은 Silero로 한다.
+- LLM 단계: `config.yaml`의 `llm.chain`(프로필 `llm.chain`이 있으면 그것)을 부른다. 로컬 서버를 쓰면 서버를 띄우고 `llm.providers.<id>.base_url`을 맞춘다. 체인이 비면 LLM 단계 없이 사전 치환까지만 채점한다.
+
+```bash
+export TALKLOFT_EVAL_AUDIO=/개인/저장/위치/eval-audio
+cargo run -p talkloft -- eval                          # fast: 정확도. STT 결과를 캐시에서 다시 쓴다
+cargo run -p talkloft -- eval --realtime               # 실제 속도로 재생해 꼬리 지연까지 잰다(캐시를 읽지 않음)
+cargo run -p talkloft -- eval --realtime --vad-pause-ms 300 --run-id pause-300   # D-13 비교
+cargo run -p talkloft -- eval --llm anthropic-fast     # LLM 제공자만 바꿔 STT 캐시를 다시 쓴다
+cargo run -p talkloft -- eval compare <run-a> <run-b>  # 두 실행 비교
+cargo run -p talkloft -- eval score <items.jsonl>      # STT·LLM 없이 단계별 텍스트만 다시 채점
+```
+
+- 결과는 `eval/results/<run-id>/`에 생긴다: `items.jsonl`(발화별 텍스트·지표·실행 기록), `summary.md`(수치만, 발화 내용 없음), `config.snapshot.yaml`(실행에 쓴 설정 원문). 결정에 쓴 실행은 `summary.md`만 `reports/`로 옮겨 커밋한다. `config.snapshot.yaml`에는 `base_url` 원문이 들어 있으니 결과 폴더를 통째로 공유하지 않는다.
+- STT 캐시는 `eval/cache/stt/`이고 `fast`만 읽는다. `--no-cache`는 캐시를 읽지도 쓰지도 않는다. Silero 모델 파일을 바꾼 것은 캐시 키가 모르므로 `--no-cache`로 돌린다. 키 구성은 [평가 설계](../docs/guides/design/evaluation.md) 「채점 도구」에 있다.
+- 처음 돌리면 이 OS의 데이터 폴더에 기록 DB와 `device_id`가 생긴다(앱과 같은 조립 코드를 쓴다). 평가는 트레이스를 기록하지 않는다.
+- `--json`이면 표준 출력에 JSON 값 하나만 쓴다. 진행 안내(발화 ID·상태·지연)는 표준 오류에 나온다.

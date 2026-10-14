@@ -17,6 +17,8 @@
 
 녹음 중에 `Tab`을 누르면 이번 발화만 미리보기로 바꾼다(`auto`인 프로필에서도).
 
+미리보기는 5단계에서 만든다. 그전에는 `preview`·`preview_on_change` 프로필도 `auto`처럼 바로 입력하고, 기록의 `output_mode`는 비워 둔다.
+
 ## 상태와 화면
 
 ```mermaid
@@ -88,7 +90,7 @@ stateDiagram-v2
 
 ## 위치
 
-- 녹음 알약: 텍스트 커서 근처. macOS는 접근성 API의 선택 범위 위치(`AXBoundsForRange`), Windows는 `GetGUIThreadInfo`의 캐럿 위치를 쓴다. 위치를 못 얻으면 활성 화면 아래쪽 가운데.
+- 녹음 알약: 텍스트 커서 근처. macOS는 접근성 API의 선택 범위 위치(`AXBoundsForRange`), Windows는 `GetGUIThreadInfo`의 캐럿 위치를 쓴다. 위치를 못 얻으면 활성 화면(마우스 커서가 있는 화면) 아래쪽 가운데.
 - 미리보기 패널: 커서 아래에 펼치되 화면을 넘어가면 위로 펼친다. 사용자가 옮긴 위치를 앱별로 기억한다.
 - 녹음 알약은 포커스를 빼앗지 않는다(D-11의 `WS_EX_NOACTIVATE`, nonactivating 패널).
 

@@ -16,6 +16,8 @@ pnpm --dir apps/desktop/ui tauri build         # UI를 빌드해 앱에 넣은 �
 scripts/macos-dev-build.sh                     # macOS 개발 빌드를 고정 인증서로 서명 (TALKLOFT_SIGNING_IDENTITY)
 ```
 
+앱을 띄워 받아쓰기를 직접 확인하는 방법(인증서 만들기, VAD 모델, 확인할 것)은 [수동 확인 절차](docs/guides/manual-check.md)에 있다.
+
 확인 명령은 CI(`.github/workflows/ci.yml`)와 같다.
 
 ```bash
@@ -29,6 +31,7 @@ pnpm --filter talkloft-ui lint
 ## 문서
 
 - [구현 안내](docs/guides/implementation-guide.md) — 구현을 시작하는 사람은 여기서부터
+- [수동 확인 절차](docs/guides/manual-check.md) — 데스크톱 앱을 빌드해 띄우고 확인하기
 - [MVP 설계](docs/guides/plan/mvp.md)
 - [2단계 확장 계획](docs/guides/plan/phase2.md)
 - [결정 로그](docs/adr/readme.md)

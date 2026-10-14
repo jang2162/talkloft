@@ -36,7 +36,7 @@ STT 모델 목록은 앱 안에 넣어 두고(카탈로그), 모델 파일은 �
 - VAD 모델(Silero VAD v4, 약 1.8 MB, MIT)은 받지 않고 앱 리소스에 넣는다(Handy와 같음). Earshot은 모델 파일이 필요 없다.
     - 파일은 `silero_vad_v4.onnx`(1,807,522 바이트, sha256 `a35ebf52fd3ce5f1469b2a36158dba761bc47b973ea3382b3186ca15b1f5af28`, Handy `src-tauri/resources/models/`)다. 모델 파일은 저장소에 커밋하지 않는다.
     - runtime은 환경 변수 `TALKLOFT_SILERO_MODEL` → 앱 리소스 폴더 → 실행 파일(링크를 따라간 실제 위치) 옆과 macOS 번들 `Contents/Resources/` 순으로 찾는다. CLI는 앱 번들 안 실행 파일의 심볼릭 링크라 셋째 길로 찾는다. 개발 빌드(`cargo run -p talkloft`)는 번들이 없으므로 환경 변수로 준다.
-    - Silero 파일이 없으면 마이크를 열기 전에 `MissingSileroModel` 오류로 알린다.
+    - Silero 파일이 없으면 마이크를 열기 전에 `MissingSileroModel` 오류로 알린다. 앱은 이것을 트레이 준비 상태의 할 일로 세고, 녹음 단축키를 누르면 녹음 알약에 녹음할 수 없다는 알림을 보인다. `talkloft eval`은 첫 발화를 돌리기 전에 멈춘다. 모델 파일 없이 돌리려면 `vad.backend: earshot`으로 바꾼다.
 
 ## 받기
 

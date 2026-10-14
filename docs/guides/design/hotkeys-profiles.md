@@ -41,6 +41,8 @@ VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 �
 - 단축키 값은 `escape`처럼 키 표기만 쓰거나 `{ keys, mode }`로 쓴다. `null`이나 `keys: null`은 단축키 없음이다.
 - `cancel`은 녹음·처리 중일 때만 등록한다. 늘 등록하면 모든 앱에서 Esc가 막힌다.
 - 녹음이 아닌 동작(`paste_last`, `retry_last`, `fix_last`)은 누를 때 한 번 실행한다.
+- `paste_last`·`fix_last`의 「마지막 결과」는 최근 발화 50개 중 `final_text`가 있는(입력했거나 클립보드에 남긴) 가장 최근 발화다. 취소·실패 발화는 고칠 결과가 없어 건너뛴다. 텍스트는 그 발화의 가장 최근 수정(`correction`), 없으면 `final_text`다.
+- `paste_last`는 지금 앞에 있는 앱에 프로필 없는 기본 출력 설정(Cmd+V·Ctrl+V, Enter 안 누름)으로 붙여넣는다.
 
 ## 프로필
 

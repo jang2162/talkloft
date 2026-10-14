@@ -73,7 +73,7 @@ erDiagram
 | `raw_text` | TEXT | 조각별 STT 결과를 이어 붙인 원문 |
 | `replaced_text` | TEXT | 사전 치환 후 텍스트 |
 | `final_text` | TEXT | 실제로 입력한 텍스트. 취소·실패면 NULL |
-| `status` | TEXT | `inserted`, `insert_unconfirmed`(붙여넣기 영수증 없음), `clipboard_only`(포커스 변경 등으로 클립보드에만 남김), `cancelled`, `failed` |
+| `status` | TEXT | `inserted`, `insert_unconfirmed`(붙여넣기 영수증 없음), `clipboard_only`(포커스 변경 등으로 클립보드에만 남김), `cancelled`, `failed`. `restore: fixed_delay`는 영수증을 보지 않으므로 붙여넣기 키를 보냈으면 `inserted`다. 붙여넣기와 클립보드 쓰기가 모두 실패하면 `failed`이고(`final_text` NULL) 텍스트는 `raw_text`·`replaced_text`에 남는다 |
 | `stt_provider`, `stt_model` | TEXT | 처리한 제공자와 모델 |
 | `llm_provider`, `llm_model` | TEXT | `raw`로 끝났거나 LLM을 건너뛰면 NULL |
 | `llm_skipped_reason` | TEXT | `short_utterance`(짧은 발화라 LLM을 건너뜀), `fallback_<분류>`(마지막으로 시도한 제공자의 오류 분류: `fallback_timeout`·`fallback_unavailable`·`fallback_auth`·`fallback_invalid_output`), `fallback_budget`(발화 예산이 끝나 남은 제공자를 건너뜀), `fallback_no_provider`(체인이 비었음) |

@@ -87,10 +87,11 @@
 | Windows 한국어 키보드에서 기본 녹음 키 `right_alt`가 눌리는지 | 한국어 배열에서 오른쪽 Alt는 한/영(VK_HANGUL), 오른쪽 Ctrl은 한자(VK_HANJA)를 보낼 수 있고 handy-keys의 Windows 키 표에는 둘 다 없다. `cargo test -p talkloft-platform -- --ignored --nocapture registers_real_hotkeys`로 두 키를 모두 본다 | [hotkeys-profiles](design/hotkeys-profiles.md) |
 | 모델이 있어야 도는 엔진 시험(체인 타임아웃·취소 때 워커 정지, 모델 출처, 덤프 금지) | CI에서는 ignored로 빠진다. `TALKLOFT_TEST_MODEL=<whisper-small-Q8_0.gguf> TALKLOFT_TEST_WAV=<16 kHz WAV> cargo test -p talkloft-engine --test supervisor -- --nocapture` | [models](design/models.md) |
 | 실모델로 runtime 조립 끝까지 | `TALKLOFT_E2E_DATA_DIR=<데이터 폴더> cargo test -p talkloft-runtime --test real_model -- --nocapture`(데이터 폴더는 읽기만 한다) | [workspace](design/workspace.md) |
+| 실모델로 `talkloft eval` fast·realtime | `TALKLOFT_REAL_MODEL_DIR=<whisper-small 을 받은 데이터 폴더의 models> TALKLOFT_REAL_AUDIO=<16 kHz 모노 WAV> cargo test -p talkloft --test eval_pipeline -- --ignored --nocapture`(임시 데이터 폴더에 모델을 링크해 돈다). 평가 세트로 돌리는 방법은 [eval/README.md](../../eval/README.md) 「실행」 | [evaluation](design/evaluation.md) |
 
 ### 수동 확인 목록 (작업 8)
 
-macOS 기준으로 먼저 하고, Windows는 같은 목록을 반복한다.
+macOS 기준으로 먼저 하고, Windows는 같은 목록을 반복한다. 앱을 빌드·서명해 띄우는 방법(Silero VAD 모델이 없을 때 포함)과 항목별로 해 보는 방법은 [수동 확인 절차](manual-check.md)에 있다.
 
 | 대상 앱 | 확인 |
 | --- | --- |
@@ -100,6 +101,7 @@ macOS 기준으로 먼저 하고, Windows는 같은 목록을 반복한다.
 | Chrome·Safari 입력 칸 | 여러 번 읽는 앱의 조용한 시간 처리 |
 | 메일 | 문서 프로필 매칭 |
 | 공통 | 녹음 중 다른 앱으로 이동 시 클립보드에만 남김, 클립보드 관리자(Maccy 등)에 받아쓴 텍스트가 안 남음, 취소, 녹음 알약이 포커스를 빼앗지 않음 |
+| 공통(알약) | 다른 앱을 전체 화면으로 띄운 Space에서도 녹음 알약이 보이는지 |
 | 공통(녹음) | 처음 실제 마이크로 녹음할 때 권한 창, 말하다 키를 떼면 마지막 단어까지 들어가는지, 녹음 중 마이크를 뽑았을 때 |
 | 터미널(Windows, 관리자 권한) | 붙여넣기가 막혀 클립보드에 남고 알림, 포커스를 바꾼 뒤 Ctrl+V로 텍스트가 나옴 |
 | Windows 공통 | 영수증을 받은 뒤 이전 클립보드가 실제로 돌아오는지(`receipt: Received`이면서 `clipboard: Restored`) |

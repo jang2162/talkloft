@@ -5,6 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
+default-run = "talkloft-app"
+
+[lib]
+name = "talkloft_app"
+path = "src/lib.rs"
 
 [[bin]]
 name = "talkloft-app"
@@ -16,6 +21,35 @@ tauri-build.workspace = true
 [dependencies]
 talkloft-runtime.workspace = true
 talkloft-platform.workspace = true
-# 엔진 워커 분기(main 첫 줄)만 쓴다. 나머지 엔진 사용은 runtime 을 거친다.
+# 엔진 워커 분기(main 첫 줄)와 모델 카탈로그·받기에 쓴다. STT 올리기는 runtime 을 거친다.
 talkloft-engine.workspace = true
-tauri.workspace = true
+# 녹음 세션·사전 치환·트레이스·프로필 결정. platform 이 돌려준 값을 core 에 넘기는 것은 앱 몫이다(workspace.md).
+talkloft-core.workspace = true
+talkloft-audio.workspace = true
+talkloft-store.workspace = true
+talkloft-config.workspace = true
+tauri = { workspace = true, features = ["tray-icon", "specta"] }
+tauri-specta.workspace = true
+specta.workspace = true
+specta-typescript.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+tracing.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+# 모델을 받기 전에 남은 디스크 공간을 보여 준다(onboarding.md 「STT 모델 추천」).
+fs4.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# 녹음 알약을 키 윈도로 만들지 않고 앞에 띄운다(`orderFrontRegardless`). 기기 메모리(`sysctl hw.memsize`).
+objc2.workspace = true
+objc2-app-kit.workspace = true
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_System_SystemInformation", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Foundation"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "test-util"] }

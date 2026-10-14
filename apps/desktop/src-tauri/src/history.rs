@@ -1,0 +1,183 @@
+//! 기록 화면과 `fix_last`·`paste_last` 가 쓰는 저장소 읽기·쓰기(storage.md 「수정을 어떻게 수집하나」).
+//!
+//! 받아쓴 텍스트를 화면으로 넘기는 것은 기능이다. 이 모듈의 값은 로그에 넣지 않는다 — 텍스트 필드가 든
+//! 타입은 `Debug` 를 길이만 보이게 직접 쓴다.
+
+use std::fmt;
+use std::sync::{Mutex, PoisonError};
+
+use serde::Serialize;
+use specta::Type;
+use talkloft_store::{
+    CorrectionSource, DeviceId, NewCorrection, SensitiveText, Store, Utterance, UtteranceId,
+};
+
+use crate::events::EditSource;
+
+/// `paste_last`·`fix_last` 가 고를 후보를 찾을 때 볼 최근 발화 수. 그보다 앞의 발화는 「마지막 발화」로 보지 않는다.
+const LAST_LOOKBACK: u32 = 50;
+
+#[derive(Debug, thiserror::Error)]
+pub enum HistoryError {
+    #[error("기록 DB 오류: {0}")]
+    Store(#[from] talkloft_store::Error),
+    #[error("발화 ID 가 올바르지 않다")]
+    BadId,
+    #[error("그 발화가 기록에 없다")]
+    NotFound,
+    #[error("고친 텍스트가 비었다")]
+    EmptyText,
+}
+
+/// 기록 화면 목록의 한 줄.
+#[derive(Clone, Serialize, Type)]
+pub struct HistoryItem {
+    pub id: String,
+    /// UTC 밀리초.
+    pub created_at_ms: f64,
+    pub app_id: Option<String>,
+    pub profile_id: Option<String>,
+    pub status: String,
+    /// 보일 결과: 가장 최근 수정, 없으면 입력한 텍스트(`final_text`), 없으면 치환 후 텍스트.
+    pub text: Option<String>,
+    /// 수정 로그가 있다.
+    pub corrected: bool,
+}
+
+/// 편집 창이 보일 한 건.
+#[derive(Clone, Serialize, Type)]
+pub struct HistoryDetail {
+    pub item: HistoryItem,
+    pub raw_text: Option<String>,
+    pub replaced_text: Option<String>,
+    pub final_text: Option<String>,
+    pub corrected_text: Option<String>,
+    pub stt_model: Option<String>,
+    pub audio_ms: Option<f64>,
+    pub latency_ms: Option<f64>,
+}
+
+impl fmt::Debug for HistoryItem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HistoryItem")
+            .field("id", &self.id)
+            .field("status", &self.status)
+            .field("text_len", &self.text.as_ref().map(|t| t.chars().count()))
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for HistoryDetail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HistoryDetail")
+            .field("item", &self.item)
+            .finish_non_exhaustive()
+    }
+}
+
+/// 마지막 결과: 입력했거나 클립보드에 남긴 발화(`final_text` 가 있는 것) 중 가장 최근 것과 그 결과 텍스트
+/// (가장 최근 수정, 없으면 `final_text`). 취소·실패한 발화는 건너뛴다.
+pub fn last_result(store: &Store) -> Result<Option<(UtteranceId, SensitiveText)>, HistoryError> {
+    for utterance in store.recent_utterances(LAST_LOOKBACK)? {
+        let Some(final_text) = utterance.fields.final_text.clone() else {
+            continue;
+        };
+        let text = match store.latest_correction(&utterance.id)? {
+            Some(correction) => correction.corrected_text,
+            None => final_text,
+        };
+        return Ok(Some((utterance.id, text)));
+    }
+    Ok(None)
+}
+
+pub fn recent(store: &Store, limit: u32) -> Result<Vec<HistoryItem>, HistoryError> {
+    store
+        .recent_utterances(limit)?
+        .iter()
+        .map(|u| item(store, u).map(|(item, _)| item))
+        .collect()
+}
+
+pub fn detail(store: &Store, id: &str) -> Result<Option<HistoryDetail>, HistoryError> {
+    let id: UtteranceId = id.parse().map_err(|_| HistoryError::BadId)?;
+    let Some(utterance) = store.get_utterance(&id)? else {
+        return Ok(None);
+    };
+    let (item, corrected_text) = item(store, &utterance)?;
+    let f = &utterance.fields;
+    Ok(Some(HistoryDetail {
+        item,
+        raw_text: text(&f.raw_text),
+        replaced_text: text(&f.replaced_text),
+        final_text: text(&f.final_text),
+        corrected_text,
+        stt_model: f.stt_model.clone(),
+        audio_ms: f.audio_ms.map(|v| v as f64),
+        latency_ms: f.latency_ms.map(|v| v as f64),
+    }))
+}
+
+/// 고친 결과를 수정 로그에 더한다(추가 전용, 가장 최근 행이 유효). 미리보기 조작(`edit_ops_json`)은 5단계라 비운다.
+pub fn save_correction(
+    store: &Store,
+    device_id: DeviceId,
+    id: &str,
+    text: &str,
+    source: EditSource,
+) -> Result<String, HistoryError> {
+    let utterance_id: UtteranceId = id.parse().map_err(|_| HistoryError::BadId)?;
+    if text.trim().is_empty() {
+        return Err(HistoryError::EmptyText);
+    }
+    if store.get_utterance(&utterance_id)?.is_none() {
+        return Err(HistoryError::NotFound);
+    }
+    let correction = store.add_correction(&NewCorrection {
+        utterance_id,
+        device_id,
+        corrected_text: SensitiveText::new(text),
+        source: match source {
+            EditSource::HistoryEdit => CorrectionSource::HistoryEdit,
+            EditSource::FixLast => CorrectionSource::FixLast,
+        },
+        edit_ops_json: None,
+        use_as_example: false,
+    })?;
+    tracing::info!(utterance = %utterance_id, correction = %correction.id, source = correction.source.as_str(), chars = text.chars().count(), "correction saved");
+    Ok(correction.id.to_string())
+}
+
+fn item(store: &Store, u: &Utterance) -> Result<(HistoryItem, Option<String>), HistoryError> {
+    let correction = store.latest_correction(&u.id)?;
+    let corrected_text = correction.map(|c| c.corrected_text.into_inner());
+    let f = &u.fields;
+    let shown = corrected_text
+        .clone()
+        .or_else(|| text(&f.final_text))
+        .or_else(|| text(&f.replaced_text));
+    Ok((
+        HistoryItem {
+            id: u.id.to_string(),
+            created_at_ms: u.created_at.0 as f64,
+            app_id: f.app_id.clone(),
+            profile_id: f.profile_id.clone(),
+            status: f.status.as_str().to_owned(),
+            text: shown,
+            corrected: corrected_text.is_some(),
+        },
+        corrected_text,
+    ))
+}
+
+fn text(value: &Option<SensitiveText>) -> Option<String> {
+    value.as_ref().map(|t| t.expose().to_owned())
+}
+
+/// `Store` 는 `Sync` 가 아니라 `Mutex` 로 감싸 둔다(core `TraceRecorder` 와 같은 잠금).
+pub fn with_store<T>(store: &Mutex<Store>, f: impl FnOnce(&Store) -> T) -> T {
+    f(&store.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+#[cfg(test)]
+mod tests;

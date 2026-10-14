@@ -101,3 +101,9 @@ zip = { version = "9.0.3", default-features = false, features = ["deflate-flate2
 # talkloft-runtime. keyring 의 OS 저장소 기능(apple-native·windows-native)은 runtime 의 대상별 의존성에서 켠다.
 keyring = { version = "3.6.3", default-features = false }
 gethostname = "1.1.0"
+
+# talkloft-app (구현 1단계 작업 8). Rust ↔ TypeScript 타입 생성(workspace.md 「데스크톱 UI」). tauri-specta 와
+# specta 는 서로 같은 rc 판을 요구하므로 함께 올린다.
+specta = { version = "=2.0.0-rc.25", features = ["derive"] }
+tauri-specta = { version = "=2.0.0-rc.25", features = ["derive", "typescript"] }
+specta-typescript = "0.0.12"

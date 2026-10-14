@@ -1,0 +1,525 @@
+//! 받아쓰기 흐름(text-insertion.md 「흐름」): 녹음 단축키 → 포커스 앱 기록 → 녹음·조각 전사 → 사전 치환 →
+//! 시작한 앱이 아직 앞이면 붙여넣기, 아니면 클립보드에만(규칙 7) → 트레이스 기록.
+//!
+//! OS·Tauri 를 만지는 일은 [`Ports`] 의 trait 뒤에 있다. 시험은 가짜 단축키 이벤트·STT·붙여넣기로 돈다.
+//! 1단계 앱은 LLM 정리를 부르지 않고 사전 치환 결과(`raw`)를 입력한다(mvp.md 로드맵: LLM 정리는 3단계).
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use talkloft_audio::LevelCallback;
+use talkloft_config::profiles::Output as ProfileOutput;
+use talkloft_config::{HotkeyAction, Platform, Profile};
+use talkloft_core::{
+    AudioSource, CancelToken, Outcome, ProfileChoice, ProfileMatcher, ProfileSource,
+    RecordingSession, SessionOutput, SttChain, Trace, TraceContext, TraceRecorder,
+};
+use talkloft_platform::{
+    ClipboardOnlyReason, CommandKind, FocusError, FocusedApp, HotkeyCommand, InsertOptions,
+    PasteOptions, ReceiptStatus,
+};
+use talkloft_runtime::Assembly;
+use talkloft_store::{Store, UnixMillis, UtteranceId, UtteranceMode, UtteranceStatus};
+use tokio::task::JoinHandle;
+
+use crate::events::{
+    ClipboardReason, DictationFinished, EditSource, Notice, PillProfile, PillState, ProfilePick,
+};
+use crate::history;
+
+/// 마이크를 열고 녹음 하나를 시작한다. 실제 구현은 runtime 의 `open_capture` + audio 의 `RecordingSource`.
+pub trait Recorder: Send + Sync {
+    fn start(&self, levels: LevelCallback) -> Result<Arc<dyn AudioSource>, String>;
+}
+
+/// 설정의 STT 제공자 이름으로 체인을 준다. 모델이 없어 녹음해도 전사할 수 없으면 `Err`(사유).
+pub trait SttSource: Send + Sync {
+    fn chain(&self, provider: &str) -> Result<Arc<SttChain>, String>;
+}
+
+/// 포커스 앱 읽기와 입력. 블로킹이다(붙여넣기는 메인 스레드 작업을 기다린다) — 흐름은 `spawn_blocking` 으로 부른다.
+pub trait Output: Send + Sync {
+    fn focused_app(&self) -> Result<FocusedApp, FocusError>;
+    fn insert(&self, text: &str, started_in: &FocusedApp, options: &InsertOptions) -> Delivery;
+}
+
+/// 입력 결과.
+pub enum Delivery {
+    /// 붙여넣기 키를 보냈다. 영수증은 [`PendingReceipt::wait`] 로 받는다(최대 8초).
+    Pasted(Box<dyn PendingReceipt>),
+    /// 텍스트를 클립보드에 남겼다.
+    ClipboardOnly(ClipboardOnlyReason),
+    /// 붙여넣지도 클립보드에 남기지도 못했다. 사유에 내용은 없다.
+    Lost(String),
+}
+
+pub trait PendingReceipt: Send {
+    fn wait(self: Box<Self>) -> ReceiptStatus;
+}
+
+/// 단축키 서비스에 녹음·처리 중인지 알린다(`cancel` 은 그동안만 가로챈다).
+pub trait HotkeyControl: Send + Sync {
+    fn set_busy(&self, busy: bool);
+    /// 녹음이 단축키 밖에서 끝났다(취소, 시작 실패). 녹음 단축키 상태를 처음으로 되돌린다.
+    fn recording_ended(&self);
+}
+
+/// 화면으로 보내는 것. 실제 구현은 Tauri 이벤트와 녹음 알약 창.
+pub trait UiEvents: Send + Sync {
+    fn pill(&self, state: PillState);
+    fn levels(&self, levels: Vec<f32>);
+    fn finished(&self, finished: DictationFinished);
+    fn open_editor(&self, id: UtteranceId, source: EditSource);
+}
+
+pub struct Ports {
+    pub recorder: Arc<dyn Recorder>,
+    pub stt: Arc<dyn SttSource>,
+    pub output: Arc<dyn Output>,
+    pub hotkeys: Arc<dyn HotkeyControl>,
+    pub ui: Arc<dyn UiEvents>,
+}
+
+/// 흐름이 쓰는 runtime 쪽 값.
+pub struct Context {
+    pub platform: Platform,
+    /// 지금 구성. 발화 하나는 녹음을 시작할 때 받은 것을 끝까지 쓴다(providers.md 「동시성과 취소」).
+    pub assembly: Arc<dyn Fn() -> Arc<Assembly> + Send + Sync>,
+    pub store: Arc<Mutex<Store>>,
+    pub device_id: talkloft_store::DeviceId,
+    pub traces: TraceRecorder,
+}
+
+/// 발화 하나를 끝낸 결과(시험과 로그용).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Processed {
+    pub id: UtteranceId,
+    pub status: UtteranceStatus,
+}
+
+pub struct Dictation {
+    ctx: Context,
+    ports: Ports,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    recording: Option<Active>,
+    /// 처리 중인 발화의 취소 신호. 취소 단축키가 모두 켠다.
+    processing: HashMap<UtteranceId, CancelToken>,
+}
+
+/// 녹음 중인 발화.
+struct Active {
+    session: RecordingSession,
+    /// 세션과 같은 녹음. 키를 뗀 순간 처리 작업을 기다리지 않고 마이크를 멈추려고 따로 쥔다.
+    source: Arc<dyn AudioSource>,
+    job: Job,
+}
+
+/// 녹음을 시작할 때 정한 것. 처리 끝까지 그대로 쓴다.
+struct Job {
+    id: UtteranceId,
+    cancel: CancelToken,
+    focus: FocusedApp,
+    choice: Option<ProfileChoice>,
+    assembly: Arc<Assembly>,
+    pill: Option<PillProfile>,
+}
+
+impl Job {
+    fn profile(&self) -> Option<&Profile> {
+        self.choice
+            .as_ref()
+            .map(|c| &self.assembly.config().profiles.profiles[c.index])
+    }
+}
+
+impl Dictation {
+    pub fn new(ctx: Context, ports: Ports) -> Arc<Self> {
+        Arc::new(Self {
+            ctx,
+            ports,
+            state: Mutex::new(State::default()),
+        })
+    }
+
+    /// 단축키 명령 하나. 처리가 시작되면 그 작업을 돌려준다(끝까지 기다릴 필요는 없다).
+    ///
+    /// 명령은 받은 순서대로 하나씩 부른다 — 시작이 끝나기 전에 종료가 오면 종료가 녹음을 찾지 못한다.
+    pub fn handle(self: &Arc<Self>, command: &HotkeyCommand) -> Option<JoinHandle<Processed>> {
+        match (&command.action, command.kind) {
+            (HotkeyAction::Record, CommandKind::Start) => self.start(None),
+            (HotkeyAction::Profile(id), CommandKind::Start) => self.start(Some(id)),
+            (HotkeyAction::EditSelection, CommandKind::Start) => {
+                // 선택 텍스트 명령 편집은 6단계다. 라우터는 녹음이 시작된 줄 아니 되돌린다.
+                self.ports.hotkeys.recording_ended();
+                self.notice(Notice::Unsupported {
+                    action: "edit_selection".into(),
+                });
+                None
+            }
+            (_, CommandKind::Stop) => self.stop(),
+            (HotkeyAction::Cancel, _) => {
+                self.cancel();
+                None
+            }
+            (HotkeyAction::PasteLast, _) => Some(self.paste_last()),
+            (HotkeyAction::FixLast, _) => {
+                self.fix_last();
+                None
+            }
+            (HotkeyAction::RetryLast, _) => {
+                // 마지막 발화 오디오를 메모리에 두는 길이 audio 에 아직 없다(보고서 참고).
+                self.notice(Notice::Unsupported {
+                    action: "retry_last".into(),
+                });
+                None
+            }
+            _ => None,
+        }
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.lock().recording.is_some()
+    }
+
+    fn start(self: &Arc<Self>, forced: Option<&str>) -> Option<JoinHandle<Processed>> {
+        if self.is_recording() {
+            return None;
+        }
+        let assembly = (self.ctx.assembly)();
+        // 시작할 때 한 번 읽는다. 못 읽으면 대상을 모르는 것으로 둔다 — 나중에 붙여넣지 않고 클립보드에만 남긴다.
+        let focus = self.ports.output.focused_app().unwrap_or_else(|error| {
+            tracing::warn!(%error, "focused app unknown at recording start");
+            FocusedApp::default()
+        });
+        let matcher = ProfileMatcher::new(&assembly.config().profiles, self.ctx.platform);
+        let choice = matcher.choose(
+            forced,
+            focus.app_id.as_deref(),
+            focus.window_title.as_ref().map(|t| t.expose()),
+        );
+        let profile = choice
+            .as_ref()
+            .map(|c| &assembly.config().profiles.profiles[c.index]);
+        let provider = assembly.stt_provider_name(profile).to_owned();
+        let started = self.ports.stt.chain(&provider).and_then(|chain| {
+            let ui = Arc::clone(&self.ports.ui);
+            let levels: LevelCallback = Arc::new(move |levels| ui.levels(levels));
+            self.ports
+                .recorder
+                .start(levels)
+                .map(|source| (chain, source))
+        });
+        let (chain, source) = match started {
+            Ok(started) => started,
+            Err(detail) => {
+                tracing::warn!(provider, %detail, "recording not started");
+                self.ports.hotkeys.recording_ended();
+                self.notice(Notice::NotReady { detail });
+                return None;
+            }
+        };
+        let session =
+            RecordingSession::start(Arc::clone(&source), chain, assembly.stt_settings(profile));
+        tracing::info!(
+            utterance = %session.id(),
+            profile = choice.as_ref().map(|c| c.id.as_str()),
+            app_id = focus.app_id.as_deref(),
+            provider,
+            "dictation started"
+        );
+        let pill = profile
+            .zip(choice.as_ref())
+            .map(|(p, c)| pill_profile(p, c.source));
+        let job = Job {
+            id: session.id(),
+            cancel: session.cancel_token(),
+            focus,
+            choice,
+            assembly,
+            pill: pill.clone(),
+        };
+        self.lock().recording = Some(Active {
+            session,
+            source,
+            job,
+        });
+        self.ports.hotkeys.set_busy(true);
+        self.ports.ui.pill(PillState::Recording {
+            profile: pill,
+            started_at_ms: UnixMillis::now().0 as f64,
+        });
+        None
+    }
+
+    /// 키를 뗐다. 마이크는 여기서 바로 멈추고(`RecordingSession::finish` 가 키를 뗀 시각을 잰다), 꼬리 전사와
+    /// 입력은 따로 돈다.
+    fn stop(self: &Arc<Self>) -> Option<JoinHandle<Processed>> {
+        let active = self.lock().recording.take()?;
+        Some(self.finish(active))
+    }
+
+    fn finish(self: &Arc<Self>, active: Active) -> JoinHandle<Processed> {
+        let Active {
+            session,
+            source,
+            job,
+        } = active;
+        // `AudioSource::stop` 은 여러 번 불러도 된다. `finish` 가 한 번 더 부른다.
+        source.stop();
+        self.lock().processing.insert(job.id, job.cancel.clone());
+        // `finish` 의 future 는 처음 poll 될 때 키를 뗀 시각(LLM 예산의 기준)을 잰다. 바로 spawn 해 그 사이를 줄인다.
+        let finishing = session.finish();
+        if !job.cancel.is_cancelled() {
+            self.ports.ui.pill(PillState::Processing {
+                profile: job.pill.clone(),
+            });
+        }
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            let output = finishing.await;
+            this.process(job, output).await
+        })
+    }
+
+    /// 취소 단축키: 녹음 중이면 녹음을 버리고, 처리 중인 발화는 입력하지 않는다. 기록에는 `cancelled` 로 남는다.
+    fn cancel(self: &Arc<Self>) {
+        let (active, processing) = {
+            let mut state = self.lock();
+            let active = state.recording.take();
+            let processing: Vec<CancelToken> = state.processing.values().cloned().collect();
+            (active, processing)
+        };
+        for token in processing {
+            token.cancel();
+        }
+        if let Some(active) = active {
+            tracing::info!(utterance = %active.job.id, "dictation cancelled while recording");
+            active.session.cancel();
+            self.ports.hotkeys.recording_ended();
+            drop(self.finish(active));
+        }
+    }
+
+    async fn process(self: Arc<Self>, job: Job, output: SessionOutput) -> Processed {
+        let profile = job.profile();
+        let mut trace = Trace::from_session(
+            output,
+            job.assembly.replacer(),
+            TraceContext {
+                app_id: job.focus.app_id.clone(),
+                profile_id: job.choice.as_ref().map(|c| c.id.clone()),
+                mode: Some(UtteranceMode::Dictate),
+            },
+        );
+        let (status, notice) = match trace.outcome() {
+            _ if job.cancel.is_cancelled() => (UtteranceStatus::Cancelled, None),
+            Outcome::Cancelled => (UtteranceStatus::Cancelled, None),
+            Outcome::Failed => (UtteranceStatus::Failed, Some(Notice::TranscriptionFailed)),
+            // storage.md 의 `status` 에 무음 값이 없다. 입력한 것이 없으니 `failed` 로 남긴다(보고서 참고).
+            Outcome::Empty => (UtteranceStatus::Failed, Some(Notice::NothingHeard)),
+            Outcome::Insert(text) => {
+                let text = text.expose().clone();
+                let options = insert_options(profile.map(|p| &p.output), self.ctx.platform);
+                let (delivery, latency) = self.deliver(text, job.focus.clone(), options).await;
+                trace.latency_ms =
+                    latency.map(|l| u64::try_from(l.as_millis()).unwrap_or(u64::MAX));
+                delivered_status(delivery).await
+            }
+        };
+        let id = trace.id();
+        if let Err(error) = self.ctx.traces.record(&trace, status).wait().await {
+            tracing::warn!(utterance = %id, %error, "trace not recorded");
+        }
+        tracing::info!(utterance = %id, status = status.as_str(), latency_ms = trace.latency_ms, "dictation finished");
+        self.ports.ui.finished(DictationFinished {
+            utterance_id: id.to_string(),
+            status: status.as_str().to_owned(),
+            latency_ms: trace
+                .latency_ms
+                .map(|l| u32::try_from(l).unwrap_or(u32::MAX)),
+        });
+        self.settle(id, notice);
+        Processed { id, status }
+    }
+
+    /// 입력하고 키를 뗀 시각부터 입력까지 걸린 시간을 잰다. 붙여넣기는 메인 스레드 작업을 기다리므로 블로킹 스레드에서.
+    async fn deliver(
+        &self,
+        text: String,
+        started_in: FocusedApp,
+        options: InsertOptions,
+    ) -> (Delivery, Option<Duration>) {
+        let output = Arc::clone(&self.ports.output);
+        let started = tokio::time::Instant::now();
+        let delivery =
+            tokio::task::spawn_blocking(move || output.insert(&text, &started_in, &options))
+                .await
+                .unwrap_or_else(|_| Delivery::Lost("insert task failed".into()));
+        (delivery, Some(started.elapsed()))
+    }
+
+    /// 처리 하나가 끝났다. 녹음도 다른 처리도 없으면 `cancel` 을 내리고 알약을 닫거나 알림을 띄운다.
+    fn settle(&self, id: UtteranceId, notice: Option<Notice>) {
+        let idle = {
+            let mut state = self.lock();
+            state.processing.remove(&id);
+            state.recording.is_none() && state.processing.is_empty()
+        };
+        if idle {
+            self.ports.hotkeys.set_busy(false);
+        }
+        if self.is_recording() {
+            return;
+        }
+        match notice {
+            Some(notice) => self.ports.ui.pill(PillState::Notice { notice }),
+            None if idle => self.ports.ui.pill(PillState::Hidden),
+            None => {}
+        }
+    }
+
+    /// 마지막 결과(가장 최근 수정, 없으면 입력한 텍스트)를 지금 앞에 있는 앱에 다시 붙여넣는다.
+    fn paste_last(self: &Arc<Self>) -> JoinHandle<Processed> {
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            let store = Arc::clone(&this.ctx.store);
+            let last = tokio::task::spawn_blocking(move || {
+                history::with_store(&store, history::last_result)
+            })
+            .await
+            .ok()
+            .and_then(|r| {
+                r.map_err(|e| tracing::warn!(error = %e, "history read failed"))
+                    .ok()
+            })
+            .flatten();
+            let Some((id, text)) = last else {
+                this.notice(Notice::NoHistory);
+                return Processed {
+                    id: UtteranceId::new(),
+                    status: UtteranceStatus::Failed,
+                };
+            };
+            let output = Arc::clone(&this.ports.output);
+            let focus = tokio::task::spawn_blocking(move || output.focused_app())
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default();
+            let options = insert_options(None, this.ctx.platform);
+            let (delivery, _) = this.deliver(text.into_inner(), focus, options).await;
+            let (status, notice) = delivered_status(delivery).await;
+            tracing::info!(utterance = %id, status = status.as_str(), "paste_last");
+            if let Some(notice) = notice {
+                this.notice(notice);
+            }
+            Processed { id, status }
+        })
+    }
+
+    /// 마지막 결과를 편집 창으로 연다. 고를 기록이 없으면 알린다.
+    pub fn fix_last(self: &Arc<Self>) -> Option<UtteranceId> {
+        let last = history::with_store(&self.ctx.store, history::last_result)
+            .map_err(|e| tracing::warn!(error = %e, "history read failed"))
+            .ok()
+            .flatten();
+        match last {
+            Some((id, _)) => {
+                self.ports.ui.open_editor(id, EditSource::FixLast);
+                Some(id)
+            }
+            None => {
+                self.notice(Notice::NoHistory);
+                None
+            }
+        }
+    }
+
+    fn notice(&self, notice: Notice) {
+        if !self.is_recording() {
+            self.ports.ui.pill(PillState::Notice { notice });
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// 입력 결과를 기록 `status` 와 알림으로. 붙여넣었으면 영수증을 기다린다(최대 8초, 블로킹 스레드에서).
+async fn delivered_status(delivery: Delivery) -> (UtteranceStatus, Option<Notice>) {
+    match delivery {
+        Delivery::Pasted(pending) => {
+            let receipt = tokio::task::spawn_blocking(move || pending.wait())
+                .await
+                .unwrap_or(ReceiptStatus::NotReceived);
+            let status = match receipt {
+                // `fixed_delay` 는 영수증을 보지 않는다. 붙여넣기 키를 보낸 것을 입력으로 친다.
+                ReceiptStatus::Received | ReceiptStatus::NotTracked => UtteranceStatus::Inserted,
+                ReceiptStatus::NotReceived => UtteranceStatus::InsertUnconfirmed,
+            };
+            (status, None)
+        }
+        Delivery::ClipboardOnly(reason) => (
+            UtteranceStatus::ClipboardOnly,
+            Some(Notice::ClipboardOnly {
+                reason: clipboard_reason(&reason),
+            }),
+        ),
+        Delivery::Lost(detail) => {
+            tracing::warn!(%detail, "text was neither pasted nor left on the clipboard");
+            (UtteranceStatus::Failed, Some(Notice::InsertFailed))
+        }
+    }
+}
+
+/// 프로필 `output` 의 붙여넣기 설정. 프로필이 없으면 기본값(바로 입력, Enter 안 누름, 포커스가 바뀌면 클립보드).
+fn insert_options(output: Option<&ProfileOutput>, platform: Platform) -> InsertOptions {
+    let default = ProfileOutput::default();
+    let output = output.unwrap_or(&default);
+    let paste = PasteOptions::from_output(output, platform).unwrap_or_else(|error| {
+        // 설정 검증이 막지 못한 붙여넣기 키. OS 기본 키로 붙여넣는다.
+        tracing::warn!(%error, "paste_keys not usable; using the OS paste keys");
+        PasteOptions {
+            press_enter: output.press_enter,
+            restore: output.restore,
+            ..PasteOptions::default()
+        }
+    });
+    InsertOptions {
+        paste,
+        on_focus_change: output.on_focus_change,
+    }
+}
+
+fn pill_profile(profile: &Profile, source: ProfileSource) -> PillProfile {
+    PillProfile {
+        id: profile.id.clone(),
+        name: profile.display_name().to_owned(),
+        color: profile.display.color.clone(),
+        icon: profile.display.icon.clone(),
+        source: match source {
+            ProfileSource::Hotkey => ProfilePick::Hotkey,
+            ProfileSource::AppMatch => ProfilePick::AppMatch,
+            ProfileSource::Default | ProfileSource::FirstEnabled => ProfilePick::Default,
+        },
+    }
+}
+
+fn clipboard_reason(reason: &ClipboardOnlyReason) -> ClipboardReason {
+    match reason {
+        ClipboardOnlyReason::FocusChanged => ClipboardReason::FocusChanged,
+        ClipboardOnlyReason::FocusUnknown(_) => ClipboardReason::FocusUnknown,
+        ClipboardOnlyReason::AccessibilityDenied => ClipboardReason::AccessibilityDenied,
+        ClipboardOnlyReason::InputBlocked => ClipboardReason::InputBlocked,
+        ClipboardOnlyReason::PasteFailed(_) => ClipboardReason::PasteFailed,
+    }
+}
+
+#[cfg(test)]
+mod tests;

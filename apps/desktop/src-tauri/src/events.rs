@@ -1,0 +1,104 @@
+//! 화면(React)으로 보내는 이벤트와 그 값. 타입은 tauri-specta 가 `ui/src/bindings.ts` 로 옮긴다.
+//!
+//! 받아쓴 텍스트를 화면으로 보내는 것은 기능이지만 이 타입들의 `Debug` 는 로그에 쓰지 않는다. 텍스트가 든
+//! 값([`crate::history`] 의 기록 항목)은 이벤트로 보내지 않고 화면이 명령으로 읽어 간다.
+
+use serde::Serialize;
+use specta::Type;
+use tauri_specta::Event;
+
+/// 녹음 알약 상태(floating-ui.md 「상태와 화면」의 1단계 범위: 숨김·녹음·처리). 알림은 처리 뒤 잠깐 보인다.
+#[derive(Clone, Debug, PartialEq, Serialize, Type, Event)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PillState {
+    Hidden,
+    Recording {
+        profile: Option<PillProfile>,
+        /// 녹음을 시작한 UTC 밀리초. 경과 시간은 화면이 센다.
+        started_at_ms: f64,
+    },
+    Processing {
+        profile: Option<PillProfile>,
+    },
+    Notice {
+        notice: Notice,
+    },
+}
+
+/// 알약에 보일 프로필(이름은 프로필 `name`, 없으면 `id`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct PillProfile {
+    pub id: String,
+    pub name: String,
+    pub color: Option<String>,
+    pub icon: Option<String>,
+    /// 전용 단축키로 골랐는지 앱 매칭으로 골랐는지(작은 표시로 구분한다).
+    pub source: ProfilePick,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfilePick {
+    Hotkey,
+    AppMatch,
+    Default,
+}
+
+/// 마이크 음량(16 대역, 0~1). 녹음 중과 첫 실행 안내의 음량 확인에 쓴다.
+#[derive(Clone, Debug, PartialEq, Serialize, Type, Event)]
+pub struct AudioLevels(pub Vec<f32>);
+
+/// 사용자에게 잠깐 알릴 것. 내용(받아쓴 텍스트·창 제목)은 넣지 않는다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Notice {
+    /// 붙여넣지 않고 클립보드에만 남겼다(text-insertion.md 「붙여넣을 수 없는 경우」).
+    ClipboardOnly { reason: ClipboardReason },
+    /// 붙여넣지도 클립보드에 남기지도 못했다. 텍스트는 기록에만 있다.
+    InsertFailed,
+    /// STT·오디오가 실패해 입력할 것이 없다.
+    TranscriptionFailed,
+    /// 받아쓴 것이 없다(무음).
+    NothingHeard,
+    /// 녹음을 시작할 수 없다(모델 없음, 마이크 오류 등). 준비 상태에도 남는다.
+    NotReady { detail: String },
+    /// `paste_last`·`fix_last` 에 쓸 기록이 없다.
+    NoHistory,
+    /// 1단계에 없는 단축키 동작(`retry_last`, `edit_selection`).
+    Unsupported { action: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipboardReason {
+    FocusChanged,
+    FocusUnknown,
+    AccessibilityDenied,
+    InputBlocked,
+    PasteFailed,
+}
+
+/// 발화 하나가 끝났다(입력·클립보드·취소·실패 모두). 기록 화면 새로 고침과 단축키 연습의 처리 시간 표시에 쓴다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, Event)]
+pub struct DictationFinished {
+    pub utterance_id: String,
+    /// `utterance.status` 값(`inserted`, `insert_unconfirmed`, `clipboard_only`, `cancelled`, `failed`).
+    pub status: String,
+    /// 키를 뗀 뒤 붙여넣기 키를 보내거나 클립보드에 남기기까지.
+    pub latency_ms: Option<u32>,
+}
+
+/// 편집 창을 이 발화로 연다(`fix_last`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, Event)]
+pub struct OpenEditor {
+    pub utterance_id: String,
+    pub source: EditSource,
+}
+
+/// 결과를 고친 곳(`correction.source`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum EditSource {
+    HistoryEdit,
+    FixLast,
+}

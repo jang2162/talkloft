@@ -100,7 +100,8 @@ impl AppMatch {
 pub struct ProfileStt {
     /// 없으면 `stt.default`.
     pub provider: Option<String>,
-    /// 키가 없으면 `None`(전역 `stt.language`), `null`이면 `Some(None)`(자동 감지).
+    /// 생략하면 전역 `stt.language`, `null`이면 자동 감지.
+    /// (코드에서는 생략이 `None`, `null`이 `Some(None)`이다.)
     #[serde(deserialize_with = "present")]
     pub language: Option<Option<String>>,
 }

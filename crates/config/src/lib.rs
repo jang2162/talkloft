@@ -11,6 +11,7 @@ mod load;
 pub mod platform;
 pub mod profiles;
 pub mod prompts;
+pub mod schema;
 pub mod secret;
 mod validate;
 pub mod version;

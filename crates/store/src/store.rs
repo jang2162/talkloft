@@ -131,18 +131,28 @@ impl Store {
             .query_row(
                 "SELECT * FROM device WHERE id = ?1 AND deleted_at IS NULL",
                 [id],
-                |row| {
-                    Ok(Device {
-                        id: row.get("id")?,
-                        device_id: row.get("device_id")?,
-                        created_at: row.get("created_at")?,
-                        updated_at: row.get("updated_at")?,
-                        deleted_at: row.get("deleted_at")?,
-                        name: row.get("name")?,
-                    })
-                },
+                device_from_row,
             )
             .optional()?)
+    }
+
+    /// 부르는 쪽이 기억해 둔 ID 로 이 기기 행을 다시 만든다. DB 를 지우고 새로 만들었거나 행이 톰스톤이
+    /// 된 경우다 — 기기 ID 가 바뀌면 2단계 동기화에서 같은 기기가 둘로 보이므로 새 ID 를 만들지 않는다.
+    /// 살아 있는 행이 이미 있으면 그대로 돌려준다. 톰스톤이면 되살리고 `created_at` 은 그대로 둔다.
+    pub fn restore_device(&self, id: DeviceId, name: &str) -> Result<Device> {
+        if let Some(device) = self.get_device(&id)? {
+            return Ok(device);
+        }
+        let now = UnixMillis::now();
+        Ok(self.conn.query_row(
+            "INSERT INTO device (id, device_id, created_at, updated_at, deleted_at, name) \
+             VALUES (?1, ?1, ?2, ?2, NULL, ?3) \
+             ON CONFLICT (id) DO UPDATE SET \
+             deleted_at = NULL, updated_at = excluded.updated_at, name = excluded.name \
+             RETURNING *",
+            params![id, now, name],
+            device_from_row,
+        )?)
     }
 
     // --- utterance ---
@@ -484,5 +494,16 @@ fn prompt_version_from_row(row: &Row<'_>) -> rusqlite::Result<PromptVersion> {
         system_text: row.get("system_text")?,
         layers_json: row.get("layers_json")?,
         source: row.get("source")?,
+    })
+}
+
+fn device_from_row(row: &Row<'_>) -> rusqlite::Result<Device> {
+    Ok(Device {
+        id: row.get("id")?,
+        device_id: row.get("device_id")?,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+        deleted_at: row.get("deleted_at")?,
+        name: row.get("name")?,
     })
 }

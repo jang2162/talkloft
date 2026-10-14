@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use rusqlite::params;
+
 use crate::schema::MIGRATIONS;
 use crate::*;
 
@@ -1097,4 +1099,53 @@ fn read_only_open_sets_busy_timeout() {
         .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
         .unwrap();
     assert_eq!(ms, 5_000);
+}
+
+#[test]
+fn restore_device_recreates_a_lost_row_with_the_same_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = Store::open(dir.path().join("old.db"))
+        .unwrap()
+        .register_device("host")
+        .unwrap()
+        .id;
+    // DB 를 지우고 새로 만든 경우: 이 기기 ID 는 runtime 의 `device_id` 파일에만 남아 있다.
+    let store = Store::open(dir.path().join("new.db")).unwrap();
+    assert!(store.get_device(&id).unwrap().is_none());
+
+    let device = store.restore_device(id, "host-2").unwrap();
+
+    assert_eq!(device.id, id);
+    assert_eq!(device.device_id, id);
+    assert_eq!(device.name, "host-2");
+    assert_eq!(device.deleted_at, None);
+    assert_eq!(store.get_device(&id).unwrap(), Some(device));
+}
+
+#[test]
+fn restore_device_revives_a_tombstoned_row_and_keeps_its_creation_time() {
+    let (store, device) = store_with_device();
+    store
+        .conn
+        .execute(
+            "UPDATE device SET deleted_at = ?1 WHERE id = ?2",
+            params![device.created_at.0 + 1, device.id],
+        )
+        .unwrap();
+    assert!(store.get_device(&device.id).unwrap().is_none());
+
+    let restored = store.restore_device(device.id, "test-host").unwrap();
+
+    assert_eq!(restored.deleted_at, None);
+    assert_eq!(restored.created_at, device.created_at);
+    assert!(restored.updated_at >= device.updated_at);
+}
+
+#[test]
+fn restore_device_returns_a_live_row_unchanged() {
+    let (store, device) = store_with_device();
+
+    let restored = store.restore_device(device.id, "other-name").unwrap();
+
+    assert_eq!(restored, device);
 }

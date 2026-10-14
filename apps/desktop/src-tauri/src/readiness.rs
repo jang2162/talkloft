@@ -77,6 +77,9 @@ pub struct ReadinessInput {
     pub microphone: PermissionState,
     pub model: ModelState,
     pub hotkeys: HotkeyState,
+    /// 설정이 `vad.backend: silero` 인데 Silero 모델 파일을 찾지 못했다(runtime `audio::find_silero_model`).
+    /// 이때 녹음을 시작하면 마이크를 열지 못한다.
+    pub vad_model_missing: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -109,6 +112,8 @@ pub enum TodoItem {
     ModelFailed {
         detail: String,
     },
+    /// Silero VAD 모델 파일이 없다. `TALKLOFT_SILERO_MODEL` 로 파일을 주거나 `vad.backend: earshot` 으로 바꾼다.
+    VadModelMissing,
     /// 접근성 권한은 있는데 단축키 감시를 시작하지 못했다. 앱 다시 시작을 권한다(onboarding.md 「권한 (macOS)」).
     HotkeysNotStarted {
         detail: String,
@@ -132,6 +137,9 @@ pub fn compute(input: &ReadinessInput) -> Readiness {
             push(TodoItem::MicrophoneNotAsked, OnboardingStep::Permissions)
         }
         PermissionState::Granted | PermissionState::NotRequired | PermissionState::Unknown => {}
+    }
+    if input.vad_model_missing {
+        push(TodoItem::VadModelMissing, OnboardingStep::Microphone);
     }
     match &input.model {
         ModelState::Ready => {}
@@ -199,6 +207,7 @@ mod tests {
             hotkeys: HotkeyState::Running {
                 failures: Vec::new(),
             },
+            vad_model_missing: false,
         }
     }
 
@@ -304,6 +313,18 @@ mod tests {
                 "{state:?}"
             );
         }
+    }
+
+    #[test]
+    fn missing_vad_model_is_a_microphone_todo() {
+        let input = ReadinessInput {
+            vad_model_missing: true,
+            ..all_good()
+        };
+        assert_eq!(
+            items(&input),
+            vec![(TodoItem::VadModelMissing, OnboardingStep::Microphone)]
+        );
     }
 
     #[test]

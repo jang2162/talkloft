@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use talkloft_config::Platform;
-use talkloft_config::config_file::LoggingConfig;
+use talkloft_config::config_file::{LoggingConfig, VadBackend};
 use talkloft_platform::{PermissionState, check_permissions};
 use talkloft_runtime::logging::{self, LogKind, LogOptions, Logging};
 use talkloft_runtime::{Paths, Runtime, RuntimeOptions};
@@ -257,7 +257,14 @@ impl Services {
             microphone: permissions.microphone,
             model,
             hotkeys: self.hotkeys.state(),
+            vad_model_missing: self.vad_model_missing(),
         })
+    }
+
+    /// 앱 리소스·`TALKLOFT_SILERO_MODEL` 어디에도 Silero 모델이 없는데 설정이 그것을 쓴다.
+    fn vad_model_missing(&self) -> bool {
+        self.runtime.assembly().config().config.vad.backend == VadBackend::Silero
+            && self.runtime.vad_resources().silero_model.is_none()
     }
 
     /// 바뀌었으면 트레이와 화면에 알린다.

@@ -274,6 +274,8 @@ export type Todo = {
 export type TodoItem = ({ kind: "accessibility_missing" }) & { detail?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "microphone_denied" }) & { detail?: never; model?: never; percent?: never; restart_suggested?: never } | 
 /**  아직 묻지 않았다(macOS). 녹음을 처음 열 때 시스템 창이 뜬다. */
 ({ kind: "microphone_not_asked" }) & { detail?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "model_missing"; model: string }) & { detail?: never; percent?: never; restart_suggested?: never } | ({ kind: "model_downloading"; percent: number }) & { detail?: never; model?: never; restart_suggested?: never } | ({ kind: "model_loading" }) & { detail?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "model_failed"; detail: string }) & { model?: never; percent?: never; restart_suggested?: never } | 
+/**  Silero VAD 모델 파일이 없다. `TALKLOFT_SILERO_MODEL` 로 파일을 주거나 `vad.backend: earshot` 으로 바꾼다. */
+({ kind: "vad_model_missing" }) & { detail?: never; model?: never; percent?: never; restart_suggested?: never } | 
 /**  접근성 권한은 있는데 단축키 감시를 시작하지 못했다. 앱 다시 시작을 권한다(onboarding.md 「권한 (macOS)」). */
 ({ kind: "hotkeys_not_started"; detail: string; restart_suggested: boolean }) & { model?: never; percent?: never } | {
 	kind: "hotkey_failed",

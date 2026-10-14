@@ -17,7 +17,7 @@ use tauri::{
 };
 use tauri_specta::Event;
 
-use crate::events::PillState;
+use crate::events::{Notice, PillState};
 
 pub const LABEL: &str = "pill";
 /// 논리 픽셀. 화면(app-ui)이 다듬을 때 함께 고친다.
@@ -27,6 +27,8 @@ const HEIGHT: f64 = 44.0;
 const BOTTOM_MARGIN: f64 = 72.0;
 /// 알림을 보인 뒤 닫기까지.
 const NOTICE_FOR: Duration = Duration::from_millis(2500);
+/// 녹음을 시작하지 못한 알림. 사유(모델·VAD 모델 없음 등)를 읽을 시간을 더 준다. 같은 사유는 트레이 「할 일」에도 남는다.
+const NOT_READY_FOR: Duration = Duration::from_secs(6);
 
 /// 물리 픽셀 사각형.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,10 +93,14 @@ impl Pill {
         } else if let Err(error) = window.hide() {
             tracing::warn!(%error, "pill not hidden");
         }
-        if matches!(state, PillState::Notice { .. }) {
+        if let PillState::Notice { notice } = &state {
+            let shown_for = match notice {
+                Notice::NotReady { .. } => NOT_READY_FOR,
+                _ => NOTICE_FOR,
+            };
             let this = Arc::clone(self);
             tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(NOTICE_FOR).await;
+                tokio::time::sleep(shown_for).await;
                 if this.generation.load(Ordering::SeqCst) == generation {
                     this.set(PillState::Hidden);
                 }

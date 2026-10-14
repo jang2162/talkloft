@@ -62,6 +62,8 @@ export function todoText(item: TodoItem): string {
       return "STT 모델을 올리는 중";
     case "model_failed":
       return `STT 모델 문제: ${item.detail}`;
+    case "vad_model_missing":
+      return "음성 구간 모델(Silero VAD)이 없어 녹음할 수 없어요. 설정에서 vad.backend 를 earshot 으로 바꾸거나 TALKLOFT_SILERO_MODEL 로 모델 파일을 알려 주세요";
     case "hotkeys_not_started":
       return `단축키를 등록하지 못했어요: ${item.detail}`;
     case "hotkey_failed":

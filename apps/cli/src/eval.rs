@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::output;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use talkloft_eval::{
@@ -212,11 +213,13 @@ fn score(args: ScoreArgs) -> Result<()> {
             "run": info,
             "summary": summary,
         });
-        println!("{}", serde_json::to_string_pretty(&value)?);
+        output::print(&format!("{}\n", serde_json::to_string_pretty(&value)?))?;
     } else {
-        println!("결과: {}\n", run_dir.display());
+        let mut out = format!("결과: {}\n\n", run_dir.display());
         for (mic, mic_summary) in &summary.mics {
-            println!("{mic}:\n| 지표 | 값 | 발화 수 | 목표 |\n| --- | --- | --- | --- |");
+            out.push_str(&format!(
+                "{mic}:\n| 지표 | 값 | 발화 수 | 목표 |\n| --- | --- | --- | --- |\n"
+            ));
             for row in mic_summary.metrics.rows() {
                 // 목표는 기준 마이크(builtin)에만 건다(evaluation.md 「마이크 비교」).
                 let target = if *mic == Mic::Builtin {
@@ -224,15 +227,16 @@ fn score(args: ScoreArgs) -> Result<()> {
                 } else {
                     "참고"
                 };
-                println!(
-                    "| {} | {} | {} | {target} |",
+                out.push_str(&format!(
+                    "| {} | {} | {} | {target} |\n",
                     row.label,
                     row.format_value(),
                     row.items
-                );
+                ));
             }
-            println!();
+            out.push('\n');
         }
+        output::print(&out)?;
     }
     Ok(())
 }
@@ -246,10 +250,14 @@ fn compare_runs(args: CompareArgs) -> Result<()> {
     let b = load(&args.run_b)?;
     let comparison = compare(&a, &b);
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&comparison)?);
+        output::print(&format!("{}\n", serde_json::to_string_pretty(&comparison)?))?;
     } else {
-        println!("A: {}\nB: {}\n", args.run_a.display(), args.run_b.display());
-        print!("{}", comparison.render());
+        output::print(&format!(
+            "A: {}\nB: {}\n\n{}",
+            args.run_a.display(),
+            args.run_b.display(),
+            comparison.render()
+        ))?;
     }
     Ok(())
 }

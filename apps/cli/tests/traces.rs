@@ -528,3 +528,42 @@ fn unmigrated_db_is_refused_not_upgraded() {
     assert!(stderr(&out).contains("older"), "{}", stderr(&out));
     assert_eq!(std::fs::read(&db).unwrap(), b"");
 }
+
+/// 표준 출력을 읽는 쪽이 먼저 닫힌 채로(`| head` 처럼) 돌린다. 출력이 파이프 버퍼(수십 KB)보다
+/// 커야 쓰기가 실제로 끊긴다.
+fn run_with_closed_stdout(cmd: &mut Command) -> (std::process::ExitStatus, String) {
+    let mut child = cmd
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    (out.status, String::from_utf8(out.stderr).unwrap())
+}
+
+#[test]
+fn closed_stdout_ends_quietly() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("talkloft.db");
+    let store = Store::open(&db).unwrap();
+    let device = store.register_device("host").unwrap();
+    let long = "긴 받아쓰기 ".repeat(1_000);
+    for _ in 0..200 {
+        let mut f = UtteranceFields::new(UtteranceStatus::Inserted);
+        f.final_text = t(&long);
+        insert(&store, &device, f);
+    }
+    drop(store);
+    for json_flag in [true, false] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_talkloft"));
+        cmd.args(["traces", "list", "--limit", "200", "--db"])
+            .arg(&db);
+        if json_flag {
+            cmd.arg("--json");
+        }
+        let (status, err) = run_with_closed_stdout(&mut cmd);
+        assert_eq!(status.code(), Some(0), "json={json_flag} stderr: {err}");
+        assert!(err.is_empty(), "json={json_flag} stderr: {err}");
+    }
+}

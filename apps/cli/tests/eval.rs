@@ -286,3 +286,68 @@ fn mic_all_keeps_mics_apart() {
     let usb_part = &text[text.find("usb:").unwrap()..];
     assert!(!usb_part.contains("95% 이상"), "{text}");
 }
+
+#[test]
+fn closed_stdout_ends_quietly() {
+    // 바뀐 발화가 많은 두 실행을 비교해 표준 출력이 파이프 버퍼보다 커지게 한다.
+    let dir = tempfile::tempdir().unwrap();
+    let mut manifest = String::from("version: 1\nitems:\n");
+    let (mut a, mut b) = (String::new(), String::new());
+    let long = "긴 문장 ".repeat(100);
+    for n in 0..300 {
+        manifest.push_str(&format!(
+            "  - id: msg-{n:03}\n    category: messenger\n    profile: messenger\n    split: dev\n    audio: {{ builtin: msg-{n:03}.builtin.wav }}\n    verbatim: {long}\n    expected: {long}\n"
+        ));
+        a.push_str(&format!(
+            "{{\"id\":\"msg-{n:03}\",\"texts\":{{\"final\":\"{long}A\"}}}}\n"
+        ));
+        b.push_str(&format!(
+            "{{\"id\":\"msg-{n:03}\",\"texts\":{{\"final\":\"{long}B\"}}}}\n"
+        ));
+    }
+    std::fs::write(dir.path().join("manifest.yaml"), manifest).unwrap();
+    std::fs::write(dir.path().join("a.jsonl"), a).unwrap();
+    std::fs::write(dir.path().join("b.jsonl"), b).unwrap();
+    assert!(score(dir.path(), "a.jsonl", "run-a", &[]).status.success());
+    assert!(score(dir.path(), "b.jsonl", "run-b", &[]).status.success());
+
+    for json_flag in [true, false] {
+        let mut args = vec![
+            "eval",
+            "compare",
+            "run-a",
+            "run-b",
+            "--results-dir",
+            "results",
+        ];
+        if json_flag {
+            args.push("--json");
+        }
+        let full = talkloft(dir.path(), &args);
+        assert!(
+            full.stdout.len() > 256 * 1024,
+            "output too small to fill a pipe: {}",
+            full.stdout.len()
+        );
+        let mut child = Command::new(env!("CARGO_BIN_EXE_talkloft"))
+            .current_dir(dir.path())
+            .args(&args)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stdout.take());
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "json={json_flag} stderr: {}",
+            stderr(&out)
+        );
+        assert!(
+            out.stderr.is_empty(),
+            "json={json_flag} stderr: {}",
+            stderr(&out)
+        );
+    }
+}

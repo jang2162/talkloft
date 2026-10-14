@@ -3,6 +3,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 mod eval;
+mod output;
 mod traces;
 
 /// 한국어·영어 개발 용어가 섞인 발화를 받아쓰는 talkloft의 CLI.

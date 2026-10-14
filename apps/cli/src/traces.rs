@@ -11,12 +11,21 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use crate::output;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 use talkloft_store::{
     Correction, SensitiveText, Store, UnixMillis, Utterance, UtteranceFields, UtteranceId,
 };
+
+/// 사람용 출력을 한 줄씩 문자열에 모은다. 다 모은 뒤 [`output::print`] 로 한 번에 쓴다.
+macro_rules! w {
+    ($out:expr, $($arg:tt)*) => {{
+        $out.push_str(&format!($($arg)*));
+        $out.push('\n');
+    }};
+}
 
 #[derive(Args)]
 pub struct TracesArgs {
@@ -97,7 +106,7 @@ fn dispatch(args: TracesArgs) -> Result<()> {
         TracesCommand::List(list) => {
             let rows = list_rows(&store, &list)?;
             if !args.json {
-                print_list(&rows);
+                output::print(&render_list(&rows))?;
                 return Ok(());
             }
             json!({ "traces": rows.iter().map(list_json).collect::<Vec<_>>() })
@@ -111,7 +120,7 @@ fn dispatch(args: TracesArgs) -> Result<()> {
             };
             let value = show_json(&u, correction.as_ref(), prompt);
             if !args.json {
-                print_show(&value);
+                output::print(&render_show(&value))?;
                 return Ok(());
             }
             value
@@ -120,13 +129,13 @@ fn dispatch(args: TracesArgs) -> Result<()> {
             let (u, correction) = load(&store, &diff.id)?;
             let value = diff_json(&u, correction.as_ref());
             if !args.json {
-                print_diff(&value);
+                output::print(&render_diff(&value))?;
                 return Ok(());
             }
             value
         }
     };
-    println!("{}", serde_json::to_string_pretty(&value)?);
+    output::print(&format!("{}\n", serde_json::to_string_pretty(&value)?))?;
     Ok(())
 }
 
@@ -230,11 +239,13 @@ fn tone_changed(f: &UtteranceFields) -> bool {
 }
 
 /// LLM 이 폴백으로 끝났거나(`fallback_*`), 체인에서 실패한 시도가 있었거나, STT 시도가 실패했다.
+/// 사용자가 취소한 시도(`cancelled`)는 제공자 실패가 아니라 세지 않는다.
 fn fell_back(f: &UtteranceFields) -> bool {
     let failed = |attempts: Option<&Value>| {
-        attempts
-            .and_then(Value::as_array)
-            .is_some_and(|a| a.iter().any(|t| t["outcome"] != "ok"))
+        attempts.and_then(Value::as_array).is_some_and(|a| {
+            a.iter()
+                .any(|t| t["outcome"] != "ok" && t["outcome"] != "cancelled")
+        })
     };
     let llm_attempts = json_column(f.llm_attempts_json.as_ref().map(SensitiveText::expose));
     let stt_params = json_column(f.stt_params_json.as_deref());
@@ -272,13 +283,20 @@ fn list_json(row: &Row) -> Value {
     })
 }
 
-fn print_list(rows: &[Row]) {
+fn render_list(rows: &[Row]) -> String {
+    let mut out = String::new();
     if rows.is_empty() {
-        println!("조건에 맞는 발화가 없다.");
-        return;
+        w!(out, "조건에 맞는 발화가 없다.");
+        return out;
     }
-    println!("| 시각 (UTC) | ID | 프로필 | 앱 | 상태 | STT / LLM | 지연 | 말투 | 텍스트 |");
-    println!("| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+    w!(
+        out,
+        "| 시각 (UTC) | ID | 프로필 | 앱 | 상태 | STT / LLM | 지연 | 말투 | 텍스트 |"
+    );
+    w!(
+        out,
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+    );
     for row in rows {
         let u = &row.utterance;
         let f = &u.fields;
@@ -294,7 +312,8 @@ fn print_list(rows: &[Row]) {
             (None, None, Some(t)) => ("STT: ", Some(t.expose())),
             (None, None, None) => ("", None),
         };
-        println!(
+        w!(
+            out,
             "| {} | {} | {} | {} | {} | {} / {} | {} | {} | {} |",
             format_utc(u.created_at)
                 .replace('T', " ")
@@ -310,6 +329,7 @@ fn print_list(rows: &[Row]) {
             text.map_or("-".to_owned(), |t| format!("{mark}{}", preview(t, 40))),
         );
     }
+    out
 }
 
 fn tone_cell(f: &UtteranceFields) -> String {
@@ -419,15 +439,17 @@ fn prompt_json(store: &Store, f: &UtteranceFields) -> Result<Value> {
     })
 }
 
-fn print_show(v: &Value) {
+fn render_show(v: &Value) -> String {
+    let mut out = String::new();
     let s = |v: &Value| match v {
         Value::Null => "-".to_owned(),
         Value::String(s) => s.clone(),
         other => other.to_string(),
     };
     let ms = |v: &Value| v.as_i64().map_or("-".to_owned(), |n| format!("{n}ms"));
-    println!("발화 {}", s(&v["id"]));
-    println!(
+    w!(out, "발화 {}", s(&v["id"]));
+    w!(
+        out,
         "  시각 {}  상태 {}  모드 {}",
         s(&v["created_at"]),
         s(&v["status"]),
@@ -435,8 +457,9 @@ fn print_show(v: &Value) {
     );
 
     let i = &v["input"];
-    println!("\n[입력]");
-    println!(
+    w!(out, "\n[입력]");
+    w!(
+        out,
         "  앱 {}  프로필 {}  장치 {}  녹음 {}",
         s(&i["app_id"]),
         s(&i["profile_id"]),
@@ -444,11 +467,12 @@ fn print_show(v: &Value) {
         ms(&i["audio_ms"])
     );
     if !i["audio_path"].is_null() {
-        println!("  오디오 {}", s(&i["audio_path"]));
+        w!(out, "  오디오 {}", s(&i["audio_path"]));
     }
     let sel = &v["selection"];
     if !sel["source"].is_null() || !sel["text"].is_null() {
-        println!(
+        w!(
+            out,
             "  선택 텍스트 ({}, 편집 가능 {}, {}자): {}",
             s(&sel["source"]),
             s(&sel["editable"]),
@@ -458,8 +482,9 @@ fn print_show(v: &Value) {
     }
 
     let stt = &v["stt"];
-    println!("\n[STT]");
-    println!(
+    w!(out, "\n[STT]");
+    w!(
+        out,
         "  {} / {}  언어 {}  조각 {}개  꼬리 {}",
         s(&stt["provider"]),
         s(&stt["model"]),
@@ -467,9 +492,10 @@ fn print_show(v: &Value) {
         s(&stt["chunk_count"]),
         ms(&stt["tail_ms"])
     );
-    println!("  매개변수 {}", s(&stt["params"]));
+    w!(out, "  매개변수 {}", s(&stt["params"]));
     for (n, c) in stt["chunks"].as_array().into_iter().flatten().enumerate() {
-        println!(
+        w!(
+            out,
             "  조각 {} [{}–{}ms, 전사 {}]: {}",
             n + 1,
             s(&c["start_ms"]),
@@ -478,15 +504,16 @@ fn print_show(v: &Value) {
             s(&c["text"])
         );
         if !c["context_prompt"].is_null() {
-            println!("    문맥 프롬프트: {}", s(&c["context_prompt"]));
+            w!(out, "    문맥 프롬프트: {}", s(&c["context_prompt"]));
         }
     }
-    println!("  원문: {}", s(&stt["text"]));
+    w!(out, "  원문: {}", s(&stt["text"]));
 
     let r = &v["replace"];
-    println!("\n[사전 치환]");
+    w!(out, "\n[사전 치환]");
     for h in r["hits"].as_array().into_iter().flatten() {
-        println!(
+        w!(
+            out,
             "  {} → {} (규칙 `{}`, {}–{})",
             s(&h["from"]),
             s(&h["to"]),
@@ -495,11 +522,12 @@ fn print_show(v: &Value) {
             s(&h["end"])
         );
     }
-    println!("  치환 후: {}", s(&r["text"]));
+    w!(out, "  치환 후: {}", s(&r["text"]));
 
     let l = &v["llm"];
-    println!("\n[LLM]");
-    println!(
+    w!(out, "\n[LLM]");
+    w!(
+        out,
         "  {} / {}  {}  토큰 {}/{}",
         s(&l["provider"]),
         s(&l["model"]),
@@ -508,7 +536,7 @@ fn print_show(v: &Value) {
         s(&l["output_tokens"])
     );
     if !l["skipped_reason"].is_null() {
-        println!("  건너뜀: {}", s(&l["skipped_reason"]));
+        w!(out, "  건너뜀: {}", s(&l["skipped_reason"]));
     }
     for a in l["attempts"].as_array().into_iter().flatten() {
         let detail = if a["detail"].is_null() {
@@ -516,56 +544,62 @@ fn print_show(v: &Value) {
         } else {
             format!(" ({})", s(&a["detail"]))
         };
-        println!(
+        w!(
+            out,
             "  시도 {}: {} {}{detail}",
             s(&a["provider"]),
             s(&a["outcome"]),
             ms(&a["elapsed_ms"])
         );
     }
-    println!(
+    w!(
+        out,
         "  프롬프트 버전 {}  few-shot {}  매개변수 {}",
         s(&l["prompt_version_id"]),
         s(&l["fewshot_ids"]),
         s(&l["params"])
     );
-    println!("  원본 응답: {}", s(&l["raw_output"]));
-    println!("  출력 검사: {}", s(&l["guard"]));
+    w!(out, "  원본 응답: {}", s(&l["raw_output"]));
+    w!(out, "  출력 검사: {}", s(&l["guard"]));
     if let Some(p) = l.get("prompt") {
         if p.is_null() {
-            println!("  프롬프트: 기록 없음");
+            w!(out, "  프롬프트: 기록 없음");
         } else {
-            println!(
+            w!(
+                out,
                 "  프롬프트 ({}, {}):\n{}",
                 s(&p["base_version"]),
                 s(&p["source"]),
                 indent(&s(&p["system_text"]))
             );
-            println!("  층: {}", s(&p["layers"]));
+            w!(out, "  층: {}", s(&p["layers"]));
         }
     }
 
     let res = &v["result"];
-    println!("\n[결과]");
-    println!("  최종: {}", s(&res["final_text"]));
-    println!(
+    w!(out, "\n[결과]");
+    w!(out, "  최종: {}", s(&res["final_text"]));
+    w!(
+        out,
         "  출력 {}  지연 {}  미리보기 {} (바꾼 조각 {})",
         s(&res["output_mode"]),
         ms(&res["latency_ms"]),
         ms(&res["preview_ms"]),
         s(&res["preview_edit_count"])
     );
-    println!(
+    w!(
+        out,
         "  말투 변화 {}  바뀐 어미 {}",
         s(&res["tone_shift"]),
         s(&res["ending_changes"])
     );
 
-    println!("\n[수정]");
+    w!(out, "\n[수정]");
     match &v["correction"] {
-        Value::Null => println!("  없음"),
+        Value::Null => w!(out, "  없음"),
         c => {
-            println!(
+            w!(
+                out,
                 "  {} ({}{})",
                 s(&c["created_at"]),
                 s(&c["source"]),
@@ -575,9 +609,10 @@ fn print_show(v: &Value) {
                     ""
                 }
             );
-            println!("  {}", s(&c["corrected_text"]));
+            w!(out, "  {}", s(&c["corrected_text"]));
         }
     }
+    out
 }
 
 // --- diff ---
@@ -614,7 +649,8 @@ fn diff_json(u: &Utterance, correction: Option<&Correction>) -> Value {
     })
 }
 
-fn print_diff(v: &Value) {
+fn render_diff(v: &Value) -> String {
+    let mut out = String::new();
     let label = |stage: &str| match stage {
         "stt" => "STT 원문",
         "replaced" => "사전 치환",
@@ -622,13 +658,14 @@ fn print_diff(v: &Value) {
         "corrected" => "수정",
         _ => "?",
     };
-    println!("발화 {}", v["id"].as_str().unwrap_or("-"));
+    w!(out, "발화 {}", v["id"].as_str().unwrap_or("-"));
     let stages = v["stages"].as_array().cloned().unwrap_or_default();
     let Some(first) = stages.first() else {
-        println!("  텍스트 기록이 없다.");
-        return;
+        w!(out, "  텍스트 기록이 없다.");
+        return out;
     };
-    println!(
+    w!(
+        out,
         "  {}: {}",
         label(first["stage"].as_str().unwrap_or("")),
         first["text"].as_str().unwrap_or("")
@@ -639,14 +676,19 @@ fn print_diff(v: &Value) {
         } else {
             "(변화 없음)".to_owned()
         };
-        println!("  {}: {line}", label(step["to"].as_str().unwrap_or("")));
+        w!(
+            out,
+            "  {}: {line}",
+            label(step["to"].as_str().unwrap_or(""))
+        );
     }
     let tone = &v["tone"];
     let shift = tone["shift"].as_str().unwrap_or("없음");
     let endings = tone["ending_changes"]
         .as_i64()
         .map_or("-".to_owned(), |n| n.to_string());
-    println!("  말투 변화: {shift}, 바뀐 종결 어미 {endings}개");
+    w!(out, "  말투 변화: {shift}, 바뀐 종결 어미 {endings}개");
+    out
 }
 
 /// git `--word-diff` 처럼 지운 것은 `[-…-]`, 넣은 것은 `{+…+}` 로 감싸고, 바꿔 쓴 짝은 붙여 쓴다.
@@ -946,6 +988,15 @@ mod tests {
         let mut short = f.clone();
         short.llm_skipped_reason = Some("short_utterance".into());
         assert!(!fell_back(&short));
+
+        // 사용자가 LLM 도중 취소한 것은 제공자 실패가 아니다(core chain 은 `cancelled` 시도를 남긴다).
+        let mut cancelled = f.clone();
+        cancelled.llm_attempts_json = Some(SensitiveText::new(r#"[{"outcome":"cancelled"}]"#));
+        assert!(!fell_back(&cancelled));
+        let mut stt_cancelled = f.clone();
+        stt_cancelled.stt_params_json =
+            Some(r#"{"failed_attempts":[{"outcome":"cancelled"}]}"#.into());
+        assert!(!fell_back(&stt_cancelled));
 
         let mut stt = f.clone();
         stt.stt_params_json = Some(r#"{"failed_attempts":[{"outcome":"Unavailable"}]}"#.into());

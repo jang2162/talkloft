@@ -1,8 +1,8 @@
 //! 채점·요약·결과 파일·비교 시험. 단계별 출력이 이미 있는 텍스트로만 돈다(STT·LLM 없음).
 
 use talkloft_eval::{
-    CharErrors, EvalError, ItemKey, ItemResult, Manifest, Mic, MicFilter, Ratio, Register, RunInfo,
-    RunSummary, SentenceTone, SplitFilter, Summary, ToneClassifier, compare, parse_stage_outputs,
+    CharErrors, CoreToneClassifier, EvalError, ItemKey, ItemResult, Manifest, Mic, MicFilter,
+    Ratio, RunInfo, RunSummary, SplitFilter, Summary, ToneClassifier, compare, parse_stage_outputs,
     read_items_jsonl, render_summary_md, score_outputs, write_run,
 };
 
@@ -40,28 +40,8 @@ const OUTPUTS: &str = r#"
 {"id":"hold-001","texts":{"stt":"응","replaced":"응","final":"응"}}
 "#;
 
-/// 시험용 분류기: 문장부호로 문장을 나누고 마지막 글자를 어미로 본다.
-fn fake_classifier(text: &str) -> Vec<SentenceTone> {
-    text.split(['.', '?', '!'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| {
-            let register = if s.ends_with("습니다") {
-                Register::Hapsyo
-            } else if s.ends_with('요') {
-                Register::Haeyo
-            } else if s.ends_with('어') || s.ends_with('아') {
-                Register::Hae
-            } else {
-                Register::Unknown
-            };
-            SentenceTone {
-                register,
-                ending: s.chars().last().map(String::from),
-            }
-        })
-        .collect()
-}
+/// core 의 실제 분류기(앱과 같은 규칙).
+static TONE: CoreToneClassifier = CoreToneClassifier;
 
 fn score(classifier: Option<&dyn ToneClassifier>) -> talkloft_eval::Scoring {
     let manifest = Manifest::parse(MANIFEST).unwrap();
@@ -78,7 +58,7 @@ fn score(classifier: Option<&dyn ToneClassifier>) -> talkloft_eval::Scoring {
 
 #[test]
 fn scores_each_metric_by_hand() {
-    let scoring = score(Some(&fake_classifier));
+    let scoring = score(Some(&TONE));
     let item = &scoring.items[0];
     assert_eq!(item.key(), ItemKey::new("msg-001", Mic::Builtin));
     let m = &item.metrics;
@@ -137,7 +117,7 @@ fn missing_texts_leave_metrics_unmeasured() {
         outputs,
         SplitFilter::Dev,
         MicFilter::Builtin,
-        Some(&fake_classifier),
+        Some(&TONE),
     )
     .unwrap();
     let m = &scoring.items[0].metrics;
@@ -208,7 +188,7 @@ fn stage_output_errors_have_line_numbers() {
 
 #[test]
 fn summary_aggregates_by_summing() {
-    let scoring = score(Some(&fake_classifier));
+    let scoring = score(Some(&TONE));
     let summary = Summary::from_items(&scoring.items);
     let m = &summary.metrics;
     assert_eq!(m.items, 2);
@@ -261,7 +241,7 @@ fn run_info(missing: Vec<ItemKey>) -> RunInfo {
 
 #[test]
 fn summary_md_format() {
-    let scoring = score(Some(&fake_classifier));
+    let scoring = score(Some(&TONE));
     let summary = RunSummary::from_items(&scoring.items, MicFilter::Builtin);
     let md = render_summary_md(&run_info(vec![ItemKey::new("x-001", Mic::Usb)]), &summary);
 
@@ -319,7 +299,7 @@ fn summary_md_marks_unmeasured_tone() {
 
 #[test]
 fn items_jsonl_round_trips_and_rescores() {
-    let scoring = score(Some(&fake_classifier));
+    let scoring = score(Some(&TONE));
     let dir = tempfile::tempdir().unwrap();
     let run_dir = dir.path().join("results/test-run");
     let summary = RunSummary::from_items(&scoring.items, MicFilter::Builtin);
@@ -359,7 +339,7 @@ fn items_jsonl_round_trips_and_rescores() {
         parse_stage_outputs(&jsonl).unwrap(),
         SplitFilter::Dev,
         MicFilter::Builtin,
-        Some(&fake_classifier),
+        Some(&TONE),
     )
     .unwrap();
     assert_eq!(rescored.items[0].metrics, scoring.items[0].metrics);
@@ -379,7 +359,7 @@ fn compare_shows_metric_deltas_and_changed_items() {
             parse_stage_outputs(outputs).unwrap(),
             SplitFilter::All,
             MicFilter::Builtin,
-            Some(&fake_classifier),
+            Some(&TONE),
         )
         .unwrap()
         .items
@@ -426,7 +406,7 @@ fn score_all_mics(usb: &str) -> Vec<ItemResult> {
         parse_stage_outputs(&format!("{OUTPUTS}\n{usb}")).unwrap(),
         SplitFilter::Dev,
         MicFilter::All,
-        Some(&fake_classifier),
+        Some(&TONE),
     )
     .unwrap()
     .items

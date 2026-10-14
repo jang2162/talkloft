@@ -1,39 +1,32 @@
 //! 말투 등급 분류기를 받는 자리 (playground.md 「말투 변화 감지」, D-17).
 //!
-//! 분류 규칙은 core 가 갖는다(구현 안내 작업 4). eval 은 분류기를 만들지 않고 이 trait 으로 받는다 —
-//! 평가와 앱의 말투 변화 표시가 같은 규칙을 써야 평가 결과가 앱 동작을 대변한다(D-14 「근거」).
+//! 분류 규칙은 core(`talkloft_core::tone`)가 갖고 eval 은 분류기를 만들지 않는다 — 평가와 앱의 말투
+//! 변화 표시가 같은 규칙을 써야 평가 결과가 앱 동작을 대변한다(D-14 「근거」). 이 trait 은 채점을
+//! 분류기 없이(또는 가짜 분류기로) 돌릴 수 있게 하는 자리다.
 
-/// 문장 끝 종결 어미로 정한 말투 등급.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Register {
-    /// 합쇼체(-습니다, -습니까).
-    Hapsyo,
-    /// 해요체(-요).
-    Haeyo,
-    /// 해체(반말, -어/-아/-지/-거든 등).
-    Hae,
-    /// 판단 불가.
-    Unknown,
-}
+use talkloft_core::tone;
+pub use talkloft_core::tone::{SentenceTone, ToneComparison, ToneLevel};
 
-/// 문장 하나의 분류 결과.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SentenceTone {
-    pub register: Register,
-    /// 종결 어미(예: `"거든요"`). 찾지 못했으면 `None`.
-    pub ending: Option<String>,
-}
-
-/// 텍스트를 문장으로 나누고 문장마다 말투 등급과 종결 어미를 낸다.
+/// 두 텍스트를 문장으로 나누고 문장마다 말투 등급·종결 어미를 매겨 비교한다.
 pub trait ToneClassifier {
-    fn classify(&self, text: &str) -> Vec<SentenceTone>;
+    fn compare(&self, input: &str, output: &str) -> ToneComparison;
+}
+
+/// core 의 분류기. 앱이 트레이스에 `tone_shift` 를 남길 때와 같은 규칙이다.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CoreToneClassifier;
+
+impl ToneClassifier for CoreToneClassifier {
+    fn compare(&self, input: &str, output: &str) -> ToneComparison {
+        tone::compare(input, output)
+    }
 }
 
 impl<F> ToneClassifier for F
 where
-    F: Fn(&str) -> Vec<SentenceTone>,
+    F: Fn(&str, &str) -> ToneComparison,
 {
-    fn classify(&self, text: &str) -> Vec<SentenceTone> {
-        self(text)
+    fn compare(&self, input: &str, output: &str) -> ToneComparison {
+        self(input, output)
     }
 }

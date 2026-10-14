@@ -1,8 +1,9 @@
 //! 지표 함수 시험. 기대값은 손으로 계산했고, 계산 과정을 시험마다 적는다.
 
+use talkloft_core::Sensitive;
 use talkloft_eval::{
-    CharErrors, Ratio, Register, SentenceTone, char_errors, ending_retention, normalize_for_cer,
-    over_restoration, percentile, term_accuracy, tone_retention,
+    CharErrors, Ratio, SentenceTone, ToneComparison, ToneLevel, char_errors, ending_retention,
+    normalize_for_cer, over_restoration, percentile, term_accuracy, tone_retention,
 };
 
 #[test]
@@ -133,75 +134,74 @@ fn over_restoration_counts_missing_korean_words() {
     assert_eq!(over_restoration(nfd, &terms(&["서버"])), Ratio::new(0, 1));
 }
 
-fn tones(list: &[Register]) -> Vec<SentenceTone> {
-    list.iter()
-        .map(|&register| SentenceTone {
-            register,
-            ending: None,
-        })
-        .collect()
+fn tone(level: ToneLevel, ending: Option<&str>) -> SentenceTone {
+    SentenceTone {
+        level,
+        ending: ending.map(Sensitive::from),
+    }
+}
+
+fn levels(input: &[ToneLevel], output: &[ToneLevel]) -> ToneComparison {
+    ToneComparison {
+        input: input.iter().map(|&l| tone(l, None)).collect(),
+        output: output.iter().map(|&l| tone(l, None)).collect(),
+        shift: None,
+        ending_changes: 0,
+    }
 }
 
 #[test]
-fn tone_retention_compares_register_distributions() {
-    use Register::*;
-    // 입력 {해요 2}, 결과 {해요 1, 합쇼 1}: 겹침 1, 큰 쪽 2 → 1/2.
+fn tone_retention_pairs_sentences_in_order() {
+    use ToneLevel::*;
+    // core ToneComparison::level_matches: 순서대로 짝지은 문장 중 같은 등급 / 짝 수(짧은 쪽).
     assert_eq!(
-        tone_retention(&tones(&[Haeyo, Haeyo]), &tones(&[Haeyo, Hapsyo])),
+        tone_retention(&levels(&[Haeyo, Haeyo], &[Haeyo, Hapsyo])),
         Ratio::new(1, 2)
     );
-    // 판단 불가는 양쪽에서 뺀다.
+    // 문장을 나누기만 한 것은 유지다(playground.md 「변화 아님」 예시).
     assert_eq!(
-        tone_retention(&tones(&[Hae, Unknown]), &tones(&[Hae])),
+        tone_retention(&levels(&[Hae], &[Hae, Hae])),
         Ratio::new(1, 1)
     );
-    // 판단 불가 문장이 합쇼체로 바뀌면 유지 못 한 것이다.
     assert_eq!(
-        tone_retention(&tones(&[Unknown]), &tones(&[Hapsyo])),
-        Ratio::new(0, 1)
-    );
-    // 순서만 바뀐 것은 유지다.
-    assert_eq!(
-        tone_retention(&tones(&[Hae, Haeyo]), &tones(&[Haeyo, Hae])),
-        Ratio::new(2, 2)
-    );
-    // 해체 문장이 판단 불가로 바뀌면 유지 못 한 것이다.
-    assert_eq!(
-        tone_retention(&tones(&[Hae]), &tones(&[Unknown])),
+        tone_retention(&levels(&[Unknown], &[Hapsyo])),
         Ratio::new(0, 1)
     );
     assert_eq!(
-        tone_retention(&tones(&[Unknown]), &tones(&[Unknown])).rate(),
-        None
+        tone_retention(&levels(&[Hae], &[Unknown])),
+        Ratio::new(0, 1)
     );
-    assert_eq!(tone_retention(&[], &[]), Ratio::new(0, 0));
+    assert_eq!(tone_retention(&levels(&[], &[])).rate(), None);
 }
 
-fn endings(list: &[Option<&str>]) -> Vec<SentenceTone> {
-    list.iter()
-        .map(|e| SentenceTone {
-            register: Register::Unknown,
-            ending: e.map(str::to_string),
-        })
-        .collect()
+fn endings(input: &[Option<&str>], output: &[Option<&str>]) -> ToneComparison {
+    ToneComparison {
+        input: input.iter().map(|&e| tone(ToneLevel::Unknown, e)).collect(),
+        output: output
+            .iter()
+            .map(|&e| tone(ToneLevel::Unknown, e))
+            .collect(),
+        shift: None,
+        ending_changes: 0,
+    }
 }
 
 #[test]
 fn ending_retention_compares_ending_distributions() {
     // {거든요, 어} 대 {요, 어}: 겹침 1, 큰 쪽 2 → 1/2.
     assert_eq!(
-        ending_retention(
-            &endings(&[Some("거든요"), Some("어")]),
-            &endings(&[Some("요"), Some("어")])
-        ),
+        ending_retention(&endings(
+            &[Some("거든요"), Some("어")],
+            &[Some("요"), Some("어")]
+        )),
         Ratio::new(1, 2)
     );
     // 어미를 못 찾은 문장은 뺀다.
     assert_eq!(
-        ending_retention(&endings(&[Some("어"), None]), &endings(&[Some("어")])),
+        ending_retention(&endings(&[Some("어"), None], &[Some("어")])),
         Ratio::new(1, 1)
     );
-    assert_eq!(ending_retention(&[], &[]).rate(), None);
+    assert_eq!(ending_retention(&endings(&[], &[])).rate(), None);
 }
 
 #[test]

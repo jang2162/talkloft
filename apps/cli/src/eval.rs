@@ -13,8 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use talkloft_eval::{
-    ITEMS_FILE, Manifest, Mic, MicFilter, RunInfo, RunSummary, SplitFilter, ToneClassifier,
-    compare, read_items_jsonl, read_stage_outputs, score_outputs, write_run,
+    CoreToneClassifier, ITEMS_FILE, Manifest, Mic, MicFilter, RunInfo, RunSummary, SplitFilter,
+    ToneClassifier, compare, read_items_jsonl, read_stage_outputs, score_outputs, write_run,
 };
 
 #[derive(Args)]
@@ -152,10 +152,9 @@ pub fn run(args: EvalArgs) -> ExitCode {
     }
 }
 
-/// 말투 등급 분류기. 분류 규칙은 core 가 갖는다(구현 안내 작업 4). core 에 분류기가 들어오면
-/// 여기서 연결한다. 그 전에는 말투·어미 유지율을 재지 않고 `summary.md` 에 그렇게 적는다.
+/// 말투 등급 분류기. 분류 규칙은 core 가 갖는다(앱의 `tone_shift` 와 같은 규칙).
 fn tone_classifier() -> Option<&'static dyn ToneClassifier> {
-    None
+    Some(&CoreToneClassifier)
 }
 
 fn pipeline(args: RunArgs) -> Result<()> {

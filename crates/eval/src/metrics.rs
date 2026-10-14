@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::tone::{Register, SentenceTone};
+use crate::tone::{SentenceTone, ToneComparison};
 
 /// 글자 오류 수와 정규화한 정답의 글자 수.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,29 +206,26 @@ pub fn over_restoration(final_text: &str, keep_korean: &[String]) -> Ratio {
     Ratio::new(restored, keep_korean.len())
 }
 
-/// LLM 입력과 최종 결과의 말투 등급 유지.
+/// LLM 입력과 최종 결과의 말투 등급 유지: 순서대로 짝지은 문장 중 등급이 같은 수 / 짝지은 수.
 ///
-/// 문장 수가 바뀌어도(정리 중 합치거나 나눔) 셀 수 있도록 순서가 아니라 등급 분포를 비교한다:
-/// 유지 = 두 분포의 겹침, 전체 = 판단한 문장이 많은 쪽의 수. 판단 불가 문장은 양쪽에서 뺀다 —
-/// 판단 불가 문장이 합쇼체로 바뀌면 결과 쪽 수가 늘어 유지 못 한 것으로 잡힌다.
-pub fn tone_retention(input: &[SentenceTone], output: &[SentenceTone]) -> Ratio {
-    let known = |tones: &[SentenceTone]| -> Vec<Register> {
-        tones
-            .iter()
-            .map(|t| t.register)
-            .filter(|&r| r != Register::Unknown)
-            .collect()
-    };
-    multiset_overlap(known(input), known(output))
+/// 정의는 core 의 [`ToneComparison::level_matches`] 그대로다. 짝은 짧은 쪽 문장 수까지라 LLM 이 문장을
+/// 나누기만 하면(문장부호 없는 원문 → 문장 둘) 유지로 센다. 분포 겹침 ÷ 큰 쪽 문장 수로 세면 이 경우가
+/// 50%가 되어, playground.md 의 「변화 아님」 예시와 어긋난다.
+pub fn tone_retention(comparison: &ToneComparison) -> Ratio {
+    let (same, pairs) = comparison.level_matches();
+    Ratio::new(same, pairs)
 }
 
-/// `expected` 와 최종 결과의 종결 어미 유지. 비교 방법은 [`tone_retention`] 과 같고,
-/// 어미를 찾지 못한 문장을 뺀다.
-pub fn ending_retention(expected: &[SentenceTone], output: &[SentenceTone]) -> Ratio {
+/// `expected` 와 최종 결과의 종결 어미 유지: 어미 분포의 겹침 / 어미가 많은 쪽의 수.
+/// 어미를 찾지 못한 문장(판단 불가)은 뺀다. `comparison` 은 `expected` → 최종 결과 비교다.
+pub fn ending_retention(comparison: &ToneComparison) -> Ratio {
     let endings = |tones: &[SentenceTone]| -> Vec<String> {
-        tones.iter().filter_map(|t| t.ending.clone()).collect()
+        tones
+            .iter()
+            .filter_map(|t| t.ending.as_ref().map(|e| e.expose().clone()))
+            .collect()
     };
-    multiset_overlap(endings(expected), endings(output))
+    multiset_overlap(endings(&comparison.input), endings(&comparison.output))
 }
 
 fn multiset_overlap<T: Eq + Hash>(a: Vec<T>, b: Vec<T>) -> Ratio {

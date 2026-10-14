@@ -111,10 +111,10 @@ pub fn score_item(
         over_restoration: final_text.map(|t| over_restoration(t, &item.keep_korean)),
         tone_retention: classifier
             .zip(replaced.zip(final_text))
-            .map(|(c, (i, o))| tone_retention(&c.classify(i), &c.classify(o))),
+            .map(|(c, (i, o))| tone_retention(&c.compare(i, o))),
         ending_retention: classifier
             .zip(expected.zip(final_text))
-            .map(|(c, (e, o))| ending_retention(&c.classify(e), &c.classify(o))),
+            .map(|(c, (e, o))| ending_retention(&c.compare(e, o))),
         review_candidate: final_cer
             .and_then(|e| e.rate())
             .is_some_and(|rate| rate > REVIEW_CER_THRESHOLD),

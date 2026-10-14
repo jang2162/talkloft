@@ -108,6 +108,11 @@ fn score_json_stdout_is_only_json() {
     let builtin = &value["summary"]["mics"]["builtin"];
     assert_eq!(builtin["metrics"]["items"], 2);
     assert_eq!(builtin["metrics"]["final_cer"]["edits"], 16);
+    // core 말투 분류기가 붙어 말투 유지율이 숫자로 나온다. 배포했어 → 배포했습니다(0), 좋아 → 좋아(1).
+    assert_eq!(builtin["metrics"]["tone_retention"]["hits"], 1);
+    assert_eq!(builtin["metrics"]["tone_retention"]["total"], 2);
+    assert_eq!(builtin["metrics"]["tone_retention"]["rate"], 0.5);
+    assert_eq!(value["run"]["tone_classifier"], true);
     // 기본 --mic builtin 이면 USB 요약은 없다.
     assert!(value["summary"]["mics"].get("usb").is_none());
     assert!(!stderr(&out).is_empty());

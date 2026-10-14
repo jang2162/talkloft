@@ -13,8 +13,11 @@ mod llm;
 mod provider;
 mod replace;
 mod sensitive;
+mod session;
 mod stt;
 pub mod tone;
+mod trace;
+mod transcriber;
 
 #[cfg(test)]
 mod fakes;
@@ -29,7 +32,12 @@ pub use llm::{ChatMessage, ChatRole, LlmCapabilities, LlmProvider, LlmRequest, L
 pub use provider::{ErrorKind, ProviderError};
 pub use replace::{DictionaryHit, Replaced, Replacer};
 pub use sensitive::Sensitive;
+pub use session::{RecordingSession, SessionOutput};
 pub use stt::{SttCapabilities, SttProvider, SttRequest, SttResult};
+pub use trace::{LlmTrace, Outcome, RecordError, RecordHandle, Trace, TraceContext, TraceRecorder};
+pub use transcriber::{
+    ChunkTrace, StreamingTranscriber, SttSettings, Transcript, TranscriptStatus,
+};
 
 // 다른 크레이트가 core 의 trait 을 구현하거나 부를 때 같은 버전을 쓰도록 다시 내보낸다.
 pub use async_trait::async_trait;

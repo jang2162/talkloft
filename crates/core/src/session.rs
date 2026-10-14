@@ -1,0 +1,151 @@
+//! 녹음 세션: 녹음 한 번 = 발화 하나.
+
+use std::sync::Arc;
+
+use talkloft_store::UtteranceId;
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+
+use crate::audio::{AudioError, AudioSource};
+use crate::cancel::CancelToken;
+use crate::chain::SttChain;
+use crate::transcriber::{StreamingTranscriber, SttSettings, Transcript};
+
+/// 녹음을 시작할 때 만들고 키를 뗄 때 [`RecordingSession::finish`] 한다.
+///
+/// 발화 ID 는 여기서 만든다. 로그는 발화를 이 ID로만 가리키고(D-24), 트레이스도 같은 ID로 남는다.
+pub struct RecordingSession {
+    id: UtteranceId,
+    cancel: CancelToken,
+    source: Arc<dyn AudioSource>,
+    settings: SttSettings,
+    pump: JoinHandle<Pumped>,
+}
+
+/// 녹음 작업이 끝났을 때 넘기는 것.
+struct Pumped {
+    transcriber: StreamingTranscriber,
+    last_end_ms: u64,
+    error: Option<AudioError>,
+}
+
+/// 키를 뗀 뒤 녹음과 전사가 모두 끝난 결과.
+#[derive(Debug)]
+pub struct SessionOutput {
+    pub id: UtteranceId,
+    /// 키를 뗀 시각. LLM 체인의 발화 예산이 여기서부터 잰다.
+    pub released_at: Instant,
+    pub transcript: Transcript,
+    /// 녹음 길이(마지막 조각의 끝).
+    pub audio_ms: u64,
+    /// 키를 뗀 뒤 남은 조각 전사가 끝나기까지(`stt_tail_ms`).
+    pub stt_tail_ms: u64,
+    pub input_device: Option<String>,
+    /// 조각마다 STT 에 넘긴 언어·용어 목록(`stt_params_json`).
+    pub stt_settings: SttSettings,
+    /// 녹음 중 오디오 입력이 끊겼으면 그 오류. 그때까지 받은 조각은 전사돼 있다.
+    pub audio_error: Option<AudioError>,
+}
+
+impl RecordingSession {
+    pub fn start(source: Arc<dyn AudioSource>, stt: Arc<SttChain>, settings: SttSettings) -> Self {
+        let id = UtteranceId::new();
+        let cancel = CancelToken::new();
+        tracing::info!(utterance = %id, "recording started");
+        let transcriber = StreamingTranscriber::start(stt, settings.clone(), cancel.clone());
+        let pump = tokio::spawn(pump(Arc::clone(&source), transcriber, cancel.clone()));
+        Self {
+            id,
+            cancel,
+            source,
+            settings,
+            pump,
+        }
+    }
+
+    pub fn id(&self) -> UtteranceId {
+        self.id
+    }
+
+    /// 이 세션의 취소 신호. 붙여넣기 대기까지 넘긴다.
+    pub fn cancel_token(&self) -> CancelToken {
+        self.cancel.clone()
+    }
+
+    /// 취소 단축키. 녹음을 멈추고 진행 중인 전사를 버린다. 결과는 [`RecordingSession::finish`] 가
+    /// `Cancelled` 로 낸다.
+    pub fn cancel(&self) {
+        self.cancel.cancel();
+        self.source.stop();
+    }
+
+    /// 키를 뗐다. 꼬리 조각까지 전사하고 결과를 낸다.
+    pub async fn finish(self) -> SessionOutput {
+        let released_at = Instant::now();
+        self.source.stop();
+        let (transcript, last_end_ms, audio_error) = match self.pump.await {
+            Ok(p) => (p.transcriber.finish().await, p.last_end_ms, p.error),
+            Err(_) => (
+                Transcript::failed_without_output(),
+                0,
+                Some(AudioError::Stream("recording task failed".to_owned())),
+            ),
+        };
+        let stt_tail_ms = u64::try_from(released_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+        tracing::info!(
+            utterance = %self.id,
+            chunks = transcript.chunks.len(),
+            audio_ms = last_end_ms,
+            stt_tail_ms,
+            status = ?transcript.status,
+            "recording finished"
+        );
+        SessionOutput {
+            id: self.id,
+            released_at,
+            transcript,
+            audio_ms: last_end_ms,
+            stt_tail_ms,
+            input_device: self.source.input_device(),
+            stt_settings: self.settings,
+            audio_error,
+        }
+    }
+}
+
+/// 조각을 받아 전사 큐에 넣는다. `stop` 뒤 남은 조각을 다 받거나, 취소되거나, 입력이 끊기면 끝난다.
+async fn pump(
+    source: Arc<dyn AudioSource>,
+    transcriber: StreamingTranscriber,
+    cancel: CancelToken,
+) -> Pumped {
+    let mut last_end_ms = 0;
+    let mut error = None;
+    loop {
+        let next = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => break,
+            next = source.next_chunk() => next,
+        };
+        match next {
+            Ok(Some(chunk)) => {
+                last_end_ms = last_end_ms.max(chunk.end_ms);
+                transcriber.push(chunk);
+            }
+            Ok(None) => break,
+            Err(e) => {
+                tracing::warn!(error = %e, "audio input failed");
+                error = Some(e);
+                break;
+            }
+        }
+    }
+    Pumped {
+        transcriber,
+        last_end_ms,
+        error,
+    }
+}
+
+#[cfg(test)]
+mod tests;

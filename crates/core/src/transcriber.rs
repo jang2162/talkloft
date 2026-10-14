@@ -1,0 +1,184 @@
+//! 조각 전사 (providers.md 「구성 요소」의 `StreamingTranscriber`).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+use crate::audio::AudioChunk;
+use crate::cancel::CancelToken;
+use crate::chain::{Attempt, FallbackReason, SttChain, SttOutput};
+use crate::sensitive::Sensitive;
+use crate::stt::SttRequest;
+
+/// STT 요청에 매번 같이 넣는 값.
+#[derive(Clone, Debug, Default)]
+pub struct SttSettings {
+    /// `"ko"` 또는 `None`(자동 감지).
+    pub language: Option<String>,
+    /// `stt.use_vocabulary` 가 꺼져 있으면 비운다.
+    pub vocabulary: Vec<String>,
+}
+
+/// VAD 조각을 받은 순서대로 STT 에 넣고, 앞 조각까지의 텍스트를 다음 요청의 `context_prompt` 로 넘긴다.
+///
+/// 녹음은 STT 를 기다리지 않는다: 조각은 큐에 쌓이고 작업 하나가 순서대로 처리한다. 로컬 엔진은
+/// 워커 프로세스가 하나라 큐 하나로 충분하다(providers.md 「동시성과 취소」).
+pub struct StreamingTranscriber {
+    tx: mpsc::UnboundedSender<AudioChunk>,
+    worker: JoinHandle<Transcript>,
+}
+
+/// 전사 결과. 실패·취소여도 그때까지의 조각은 남긴다(트레이스용).
+#[derive(Clone, Debug)]
+pub struct Transcript {
+    /// 조각 텍스트를 공백 하나로 이어 붙인 원문(`raw_text`).
+    pub text: Sensitive<String>,
+    pub chunks: Vec<ChunkTrace>,
+    pub status: TranscriptStatus,
+    /// 마지막으로 성공한 조각의 제공자·모델·언어.
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub language: Option<String>,
+    /// 실패한 시도만 모은 것(폴백 사유 기록용). 성공한 시도는 `chunks` 에 있다.
+    pub failed_attempts: Vec<Attempt>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TranscriptStatus {
+    Complete,
+    /// 한 조각이라도 모든 STT 제공자가 실패했다. 뒤 조각은 전사하지 않는다.
+    Failed(FallbackReason),
+    Cancelled,
+}
+
+/// `chunks_json` 의 한 칸(storage.md, playground.md 「저장소 변경」).
+#[derive(Clone, Debug)]
+pub struct ChunkTrace {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    /// 이 조각 요청에 넘긴 문맥. 첫 조각이면 `None`.
+    pub context_prompt: Option<Sensitive<String>>,
+    pub text: Sensitive<String>,
+    pub stt_ms: u64,
+    pub provider: String,
+    pub model: String,
+}
+
+impl StreamingTranscriber {
+    pub fn start(chain: Arc<SttChain>, settings: SttSettings, cancel: CancelToken) -> Self {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let worker = tokio::spawn(run(chain, settings, cancel, rx));
+        Self { tx, worker }
+    }
+
+    /// 조각을 큐에 넣는다. 전사가 실패·취소로 끝났으면 버린다.
+    pub fn push(&self, chunk: AudioChunk) {
+        let _ = self.tx.send(chunk);
+    }
+
+    /// 더 넣을 조각이 없다. 큐에 남은 조각을 다 전사하고 결과를 낸다.
+    pub async fn finish(self) -> Transcript {
+        drop(self.tx);
+        match self.worker.await {
+            Ok(transcript) => transcript,
+            // 작업이 패닉했다. 내용 없이 실패로 둔다.
+            Err(_) => Transcript::failed_without_output(),
+        }
+    }
+}
+
+impl Transcript {
+    pub(crate) fn failed_without_output() -> Self {
+        Self::empty(TranscriptStatus::Failed(FallbackReason::NoProviders))
+    }
+
+    fn empty(status: TranscriptStatus) -> Self {
+        Self {
+            text: Sensitive::default(),
+            chunks: Vec::new(),
+            status,
+            provider: None,
+            model: None,
+            language: None,
+            failed_attempts: Vec::new(),
+        }
+    }
+}
+
+async fn run(
+    chain: Arc<SttChain>,
+    settings: SttSettings,
+    cancel: CancelToken,
+    mut rx: mpsc::UnboundedReceiver<AudioChunk>,
+) -> Transcript {
+    let mut out = Transcript::empty(TranscriptStatus::Complete);
+    let mut joined = String::new();
+    while let Some(chunk) = rx.recv().await {
+        if cancel.is_cancelled() {
+            out.status = TranscriptStatus::Cancelled;
+            break;
+        }
+        let context_prompt = (!joined.is_empty()).then(|| Sensitive::new(joined.clone()));
+        let req = SttRequest {
+            pcm: chunk.pcm,
+            language: settings.language.clone(),
+            vocabulary: settings.vocabulary.clone(),
+            context_prompt: context_prompt.clone(),
+        };
+        let outcome = chain.transcribe(&req, None, &cancel).await;
+        let (failed, ok): (Vec<Attempt>, Vec<Attempt>) = outcome
+            .attempts
+            .into_iter()
+            .partition(|a| !matches!(a.outcome, crate::chain::AttemptOutcome::Succeeded));
+        out.failed_attempts.extend(failed);
+        match outcome.output {
+            SttOutput::Provider { provider, result } => {
+                let text = result.text.expose().trim();
+                if !text.is_empty() {
+                    if !joined.is_empty() {
+                        joined.push(' ');
+                    }
+                    joined.push_str(text);
+                }
+                out.chunks.push(ChunkTrace {
+                    start_ms: chunk.start_ms,
+                    end_ms: chunk.end_ms,
+                    context_prompt,
+                    text: Sensitive::from(text),
+                    stt_ms: ok
+                        .first()
+                        .map_or(millis(result.elapsed), |a| millis(a.elapsed)),
+                    provider: provider.clone(),
+                    model: result.model.clone(),
+                });
+                out.provider = Some(provider);
+                out.model = Some(result.model);
+                out.language = result.language.or_else(|| settings.language.clone());
+            }
+            SttOutput::Failed { reason } => {
+                tracing::warn!(
+                    chunk = out.chunks.len(),
+                    reason = reason.as_skipped_reason(),
+                    "stt failed for chunk"
+                );
+                out.status = TranscriptStatus::Failed(reason);
+                break;
+            }
+            SttOutput::Cancelled => {
+                out.status = TranscriptStatus::Cancelled;
+                break;
+            }
+        }
+    }
+    if out.status == TranscriptStatus::Complete && cancel.is_cancelled() {
+        out.status = TranscriptStatus::Cancelled;
+    }
+    out.text = Sensitive::new(joined);
+    out
+}
+
+fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}

@@ -56,14 +56,14 @@ impl fmt::Debug for FinishedRecording {
 }
 
 /// 녹음기 소비 스레드와 호출자 사이에서 녹음 하나의 조각 나누기를 맡는다.
-struct SessionFeed {
+pub(crate) struct SessionFeed {
     segmenter: ChunkSegmenter,
     tx: Option<UnboundedSender<SpeechChunk>>,
     chunk_count: u32,
 }
 
 impl SessionFeed {
-    fn new(segmenter: ChunkSegmenter) -> Self {
+    pub(crate) fn new(segmenter: ChunkSegmenter) -> Self {
         Self {
             segmenter,
             tx: None,
@@ -71,7 +71,7 @@ impl SessionFeed {
         }
     }
 
-    fn begin(&mut self) -> ChunkStream {
+    pub(crate) fn begin(&mut self) -> ChunkStream {
         self.segmenter.reset();
         self.chunk_count = 0;
         let (tx, rx) = unbounded_channel();
@@ -79,7 +79,7 @@ impl SessionFeed {
         ChunkStream { rx }
     }
 
-    fn feed(&mut self, frame: &[f32]) {
+    pub(crate) fn feed(&mut self, frame: &[f32]) {
         let Some(tx) = &self.tx else { return };
         let count = &mut self.chunk_count;
         self.segmenter.push(frame, &mut |chunk| {
@@ -90,7 +90,7 @@ impl SessionFeed {
     }
 
     /// 마지막 조각을 내보내고 스트림을 닫는다.
-    fn finish(&mut self) -> u32 {
+    pub(crate) fn finish(&mut self) -> u32 {
         if let Some(tx) = self.tx.take() {
             let count = &mut self.chunk_count;
             self.segmenter.finish(&mut |chunk| {
@@ -102,7 +102,7 @@ impl SessionFeed {
     }
 
     /// 남은 소리를 버리고 스트림을 닫는다. 이미 보낸 조각을 버리는 것은 core 몫이다(mvp.md 5번).
-    fn cancel(&mut self) {
+    pub(crate) fn cancel(&mut self) {
         self.tx = None;
         self.segmenter.reset();
     }

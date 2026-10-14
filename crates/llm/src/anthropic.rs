@@ -18,11 +18,14 @@ use crate::http;
 /// Messages API 의 고정 판. 바꾸면 응답 모양이 달라질 수 있다.
 const API_VERSION: &str = "2023-06-01";
 
+/// `LlmRequest::temperature` 는 보내지 않는다(아래 `MessagesRequest` 주석). 추론은 모델 기본값을 따르고,
+/// 지연은 [`AnthropicLlm::with_effort`] 로만 줄인다.
 pub struct AnthropicLlm {
     id: String,
     model: String,
     endpoint: Url,
     api_key: Option<SecretString>,
+    effort: Option<String>,
     client: Client,
 }
 
@@ -44,8 +47,17 @@ impl AnthropicLlm {
             model: model.into(),
             endpoint: http::endpoint(&base, "messages")?,
             api_key,
-            client: http::client()?,
+            effort: None,
+            client: http::client(http::is_loopback(&base))?,
         })
+    }
+
+    /// 요청에 `output_config.effort`(`low`·`medium`·`high`·`xhigh`·`max`)를 넣는다. 추론을 하는
+    /// 모델의 지연을 줄이는 공통 손잡이다. Haiku 4.5 같은 옛 모델은 이 필드를 받지 않으므로 기본으로는
+    /// 보내지 않는다.
+    pub fn with_effort(mut self, effort: impl Into<String>) -> Self {
+        self.effort = Some(effort.into());
+        self
     }
 
     /// `llm.providers.<id>` 하나에서 만든다. `api_key` 는 runtime 이 `SecretRef` 를 해석한 값이다.
@@ -73,19 +85,32 @@ impl fmt::Debug for AnthropicLlm {
             .field("id", &self.id)
             .field("model", &self.model)
             .field("has_api_key", &self.api_key.is_some())
+            .field("effort", &self.effort)
             .finish_non_exhaustive()
     }
 }
 
-// 추론(`thinking`)은 요청에 넣지 않으면 꺼져 있다(cleanup-prompt.md, D-12).
+// `temperature` 와 `thinking` 은 보내지 않는다.
+// - Opus 4.7 이후·Opus 5·5.5·Sonnet 5·Fable 은 `temperature`·`top_p`·`top_k` 를 보내기만 해도 400,
+//   Sonnet 5.5·Haiku 5.5 는 기본값이 아닌 값이면 400 이다. 그래서 `LlmRequest::temperature`(D-12 의 0)는
+//   여기서 버린다.
+// - `thinking` 을 생략해도 추론이 꺼지지 않는다. 위 모델들은 생략하면 adaptive 추론이 켜지고, 끄는 방법이
+//   모델마다 다르다(Opus 5.5 는 끌 수 없고, Sonnet 5.5 는 `between_tools` 가 최저, Haiku 5.5 는 effort
+//   `high` 이하에서만 `disabled`). 모델별 분기를 두지 않고 지연은 `output_config.effort` 로 조절한다.
 #[derive(Serialize)]
 struct MessagesRequest<'a> {
     model: &'a str,
     #[serde(skip_serializing_if = "str::is_empty")]
     system: &'a str,
     messages: Vec<Message<'a>>,
-    temperature: f32,
     max_tokens: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_config: Option<OutputConfig<'a>>,
+}
+
+#[derive(Serialize)]
+struct OutputConfig<'a> {
+    effort: &'a str,
 }
 
 #[derive(Serialize)]
@@ -118,6 +143,17 @@ enum Block {
 struct Usage {
     input_tokens: Option<u32>,
     output_tokens: Option<u32>,
+}
+
+/// `end_turn`·`stop_sequence` 와 사유 없음만 정상 종료다.
+fn abnormal_stop(reason: &str) -> Option<&'static str> {
+    match reason {
+        "end_turn" | "stop_sequence" => None,
+        "max_tokens" | "model_context_window_exceeded" => Some(http::TRUNCATED),
+        "refusal" => Some(http::REFUSED),
+        // `tool_use`·`pause_turn` 등. 도구를 주지 않으므로 붙여넣을 완성된 답이 아니다.
+        _ => Some(http::ABNORMAL_STOP),
+    }
 }
 
 #[async_trait]
@@ -155,8 +191,8 @@ impl LlmProvider for AnthropicLlm {
                     content: m.content.expose(),
                 })
                 .collect(),
-            temperature: req.temperature,
             max_tokens: req.max_output_tokens,
+            output_config: self.effort.as_deref().map(|effort| OutputConfig { effort }),
         };
         let request = self
             .client
@@ -166,8 +202,9 @@ impl LlmProvider for AnthropicLlm {
             .json(&body);
         let response: MessagesResponse = http::send_json(request, &cancel).await?;
 
-        if response.stop_reason.as_deref() == Some("max_tokens") {
-            return Err(ProviderError::invalid_output(http::TRUNCATED));
+        // 거절·문맥 초과는 일부 내용과 함께 올 수 있다. 내용보다 종료 사유를 먼저 본다.
+        if let Some(reason) = response.stop_reason.as_deref().and_then(abnormal_stop) {
+            return Err(ProviderError::invalid_output(reason));
         }
         let text: String = response
             .content

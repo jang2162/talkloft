@@ -19,6 +19,7 @@ use talkloft_core::{
 use crate::BuildError;
 use crate::http;
 
+/// `LlmRequest` 의 `temperature`·`max_output_tokens` 를 그대로 보낸다.
 pub struct OpenAiCompatibleLlm {
     id: String,
     model: String,
@@ -46,7 +47,7 @@ impl OpenAiCompatibleLlm {
             api_key,
             reasoning_effort: None,
             text_leaves_device: !http::is_loopback(&base),
-            client: http::client()?,
+            client: http::client(http::is_loopback(&base))?,
         })
     }
 
@@ -129,6 +130,16 @@ struct Usage {
     completion_tokens: Option<u32>,
 }
 
+/// `stop` 과 사유 없음(필드를 주지 않는 로컬 서버)만 정상 종료다.
+fn abnormal_finish(reason: &str) -> Option<&'static str> {
+    match reason {
+        "stop" => None,
+        "length" => Some(http::TRUNCATED),
+        "content_filter" => Some(http::CONTENT_FILTERED),
+        _ => Some(http::ABNORMAL_STOP),
+    }
+}
+
 fn role(role: ChatRole) -> &'static str {
     match role {
         ChatRole::User => "user",
@@ -187,9 +198,10 @@ impl LlmProvider for OpenAiCompatibleLlm {
             .and_then(|c| c.message)
             .and_then(|m| m.content)
             .unwrap_or_default();
-        // 잘림을 먼저 본다. 추론 토큰이 한도를 다 쓰면 내용이 비어 오는데, 그때는 「잘림」이 원인이다.
-        if finish_reason.as_deref() == Some("length") {
-            return Err(ProviderError::invalid_output(http::TRUNCATED));
+        // 종료 사유를 먼저 본다. 잘리거나 걸러진 응답은 내용이 일부만 오고, 추론 토큰이 한도를 다 쓰면
+        // 내용이 비어 오는데 그때도 원인은 「잘림」이다.
+        if let Some(reason) = finish_reason.as_deref().and_then(abnormal_finish) {
+            return Err(ProviderError::invalid_output(reason));
         }
         if text.trim().is_empty() {
             return Err(ProviderError::invalid_output(http::EMPTY_RESPONSE));

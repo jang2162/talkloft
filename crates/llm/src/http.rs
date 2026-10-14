@@ -14,6 +14,10 @@ use crate::BuildError;
 
 pub(crate) const EMPTY_RESPONSE: &str = "empty response";
 pub(crate) const TRUNCATED: &str = "truncated";
+pub(crate) const CONTENT_FILTERED: &str = "content filtered";
+pub(crate) const REFUSED: &str = "refused";
+/// 서버가 준 종료 사유 값은 detail 에 옮기지 않는다. 열거값이어야 하지만 서버가 아무 문자열이나 줄 수 있다.
+pub(crate) const ABNORMAL_STOP: &str = "abnormal stop";
 pub(crate) const MISSING_API_KEY: &str = "missing api key";
 const INVALID_API_KEY: &str = "invalid api key";
 const MALFORMED_RESPONSE: &str = "malformed response";
@@ -23,13 +27,19 @@ const REQUEST_FAILED: &str = "request failed";
 /// 리다이렉트는 따라가지 않는다. 따라가면 키와 받아쓴 내용이 사용자가 설정하지 않은 주소로 간다
 /// (규칙 11). 3xx 는 [`classify_status`] 에서 `Unavailable` 이 된다.
 ///
+/// `loopback` 이면 프록시를 쓰지 않는다. reqwest 는 기능 플래그와 상관없이 `HTTP_PROXY`·`ALL_PROXY`
+/// 를 따르고 기본 `NO_PROXY` 에 localhost 예외가 없어, 로컬 서버로 가는 요청 본문(받아쓴 내용)이
+/// 프록시로 나간다 — `text_leaves_device = false` 표시가 거짓이 된다. 원격 주소는 사용자가 둔 프록시를
+/// 따른다(회사망에서는 프록시 없이 밖으로 못 나간다).
+///
 /// 클라이언트 타임아웃은 두지 않는다. 제공자별 타임아웃과 발화 예산은 `LlmChain` 이 이 future 를
 /// 버리는 것으로 지킨다(providers.md 「체인과 폴백」). 여기서 따로 두면 두 값이 갈린다.
-pub(crate) fn client() -> Result<Client, BuildError> {
-    Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| BuildError::Client)
+pub(crate) fn client(loopback: bool) -> Result<Client, BuildError> {
+    let mut builder = Client::builder().redirect(reqwest::redirect::Policy::none());
+    if loopback {
+        builder = builder.no_proxy();
+    }
+    builder.build().map_err(|_| BuildError::Client)
 }
 
 /// `http(s)` 주소만 받고, 뒤에 붙일 경로가 마지막 조각을 갈아 끼우지 않도록 `/` 로 끝나게 한다.

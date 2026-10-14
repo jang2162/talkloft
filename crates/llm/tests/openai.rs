@@ -102,7 +102,7 @@ async fn omits_authorization_without_key_and_falls_back_to_configured_model() {
     let server = MockServer::start().await;
     mount_ok(
         &server,
-        json!({ "choices": [{ "message": { "content": "정리됨" }, "finish_reason": "stop" }] }),
+        json!({ "choices": [{ "message": { "content": "정리됨" } }] }),
     )
     .await;
     let llm = OpenAiCompatibleLlm::new("local", &format!("{}/v1", server.uri()), "qwen3:8b", None)
@@ -113,7 +113,7 @@ async fn omits_authorization_without_key_and_falls_back_to_configured_model() {
     let requests = server.received_requests().await.unwrap();
     assert_eq!(requests.len(), 1);
     assert!(!requests[0].headers.contains_key("authorization"));
-    // 응답에 model·usage 가 없는 서버(llama.cpp 일부 판)도 있다.
+    // 응답에 model·usage·finish_reason 이 없는 서버(llama.cpp 일부 판)도 있다.
     assert_eq!(result.model, "qwen3:8b");
     assert_eq!(result.input_tokens, None);
     assert_eq!(result.output_tokens, None);
@@ -220,6 +220,31 @@ async fn truncated_output_is_invalid_output() {
         .unwrap_err();
     assert_eq!(error, ProviderError::invalid_output("truncated"));
     assert_error_clean(&error);
+}
+
+#[tokio::test]
+async fn abnormal_finish_reasons_are_invalid_output_even_with_text() {
+    let cases = [
+        ("length", "truncated"),
+        ("content_filter", "content filtered"),
+        ("tool_calls", "abnormal stop"),
+        ("function_call", "abnormal stop"),
+        (REPLY_CANARY, "abnormal stop"),
+    ];
+    for (finish_reason, detail) in cases {
+        let server = MockServer::start().await;
+        mount_ok(&server, ok_body(json!(REPLY_CANARY), finish_reason)).await;
+        let error = provider(&server)
+            .complete(request(), CancelToken::new())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error,
+            ProviderError::invalid_output(detail),
+            "{finish_reason}"
+        );
+        assert_error_clean(&error);
+    }
 }
 
 #[tokio::test]

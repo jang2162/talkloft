@@ -57,7 +57,6 @@ async fn sends_messages_request_with_separate_system() {
                 { "role": "assistant", "content": "예시 출력" },
                 { "role": "user", "content": USER_CANARY }
             ],
-            "temperature": 0.0,
             "max_tokens": 128
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(ok_body(
@@ -164,8 +163,7 @@ async fn empty_content_is_invalid_output() {
     let bodies = [
         ok_body(json!([]), "end_turn"),
         ok_body(json!([{ "type": "text", "text": " " }]), "end_turn"),
-        // 거절은 빈 내용으로 온다.
-        ok_body(json!([]), "refusal"),
+        ok_body(json!([{ "type": "text", "text": " " }]), "stop_sequence"),
     ];
     for body in bodies {
         let server = MockServer::start().await;
@@ -180,6 +178,80 @@ async fn empty_content_is_invalid_output() {
             "{body}"
         );
     }
+}
+
+#[tokio::test]
+async fn omits_temperature_and_thinking_by_default_and_sends_effort_when_set() {
+    // Opus 4.7 이후·Sonnet 5 이후 등은 기본값이 아닌 temperature 에 400 을 낸다.
+    let server = MockServer::start().await;
+    mount_ok(
+        &server,
+        ok_body(json!([{ "type": "text", "text": "x" }]), "end_turn"),
+    )
+    .await;
+
+    provider(&server)
+        .complete(request(), CancelToken::new())
+        .await
+        .unwrap();
+    provider(&server)
+        .with_effort("low")
+        .complete(request(), CancelToken::new())
+        .await
+        .unwrap();
+
+    let requests = server.received_requests().await.unwrap();
+    let bodies: Vec<serde_json::Value> = requests.iter().map(|r| r.body_json().unwrap()).collect();
+    for body in &bodies {
+        assert!(body.get("temperature").is_none(), "{body}");
+        assert!(body.get("thinking").is_none(), "{body}");
+    }
+    assert!(bodies[0].get("output_config").is_none(), "{}", bodies[0]);
+    assert_eq!(bodies[1]["output_config"], json!({ "effort": "low" }));
+}
+
+#[tokio::test]
+async fn abnormal_stop_reasons_are_invalid_output_even_with_text() {
+    // 거절·문맥 초과는 일부 내용과 함께 올 수 있다. 붙여넣으면 말한 내용이 사라진다.
+    let cases = [
+        ("max_tokens", "truncated"),
+        ("model_context_window_exceeded", "truncated"),
+        ("refusal", "refused"),
+        ("pause_turn", "abnormal stop"),
+        ("tool_use", "abnormal stop"),
+        (REPLY_CANARY, "abnormal stop"),
+    ];
+    for (stop_reason, detail) in cases {
+        for content in [json!([{ "type": "text", "text": REPLY_CANARY }]), json!([])] {
+            let server = MockServer::start().await;
+            mount_ok(&server, ok_body(content, stop_reason)).await;
+            let error = provider(&server)
+                .complete(request(), CancelToken::new())
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error,
+                ProviderError::invalid_output(detail),
+                "{stop_reason}"
+            );
+            assert_error_clean(&error);
+        }
+    }
+}
+
+#[tokio::test]
+async fn missing_stop_reason_is_success() {
+    let server = MockServer::start().await;
+    mount_ok(
+        &server,
+        json!({ "content": [{ "type": "text", "text": "정리됨" }] }),
+    )
+    .await;
+    let result = provider(&server)
+        .complete(request(), CancelToken::new())
+        .await
+        .unwrap();
+    assert_eq!(result.text.expose(), "정리됨");
 }
 
 #[tokio::test]

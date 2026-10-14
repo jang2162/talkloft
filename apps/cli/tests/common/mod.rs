@@ -40,7 +40,7 @@ impl Sandbox {
         self.home.path()
     }
 
-    /// 이 OS 의 기본 데이터 폴더(`src/data_dir.rs` 와 같은 규칙). 만들지는 않는다.
+    /// 이 OS 의 기본 데이터 폴더(`talkloft_runtime::paths::data_dir` 와 같은 규칙). 만들지는 않는다.
     #[allow(dead_code)]
     pub fn data_dir(&self) -> PathBuf {
         if cfg!(windows) {

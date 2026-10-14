@@ -13,8 +13,8 @@ use talkloft_runtime::logging::{self, LogKind, LogOptions, Logging};
 
 /// 버리면 남은 줄을 쓰고 닫는다. `main` 이 끝날 때까지 들고 있는다.
 pub fn init(verbose: bool) -> Option<Logging> {
-    let data_dir = crate::data_dir::data_dir().filter(|dir| dir.is_dir())?;
-    let config = crate::data_dir::config_dir()
+    let data_dir = talkloft_runtime::paths::data_dir().filter(|dir| dir.is_dir())?;
+    let config = talkloft_runtime::paths::config_dir()
         .map(|dir| logging_config(&dir))
         .unwrap_or_default();
     let options = LogOptions::new(LogKind::Cli, data_dir.join("logs"), &config)

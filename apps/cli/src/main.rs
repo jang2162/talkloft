@@ -2,7 +2,6 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-mod data_dir;
 mod diagnostics;
 mod eval;
 mod logging;

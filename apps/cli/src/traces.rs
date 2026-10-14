@@ -174,9 +174,9 @@ fn default_db_path() -> Result<PathBuf> {
     })
 }
 
-/// 데이터 폴더(`crate::data_dir`) 안의 `talkloft.db`. 설계에 없는 OS 는 `None`.
+/// 데이터 폴더(`talkloft_runtime::paths`) 안의 `talkloft.db`. 설계에 없는 OS 는 `None`.
 fn db_path_for(os: &str, env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    Some(crate::data_dir::data_dir_for(os, env)?.join("talkloft.db"))
+    Some(talkloft_runtime::paths::data_dir_for(os, env)?.join(talkloft_runtime::paths::DB_FILE))
 }
 
 // --- list ---

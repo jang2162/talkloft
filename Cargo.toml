@@ -97,3 +97,7 @@ tracing-appender = "0.2.5"
 jiff = "0.2.38"
 # 진단 정보 zip. 기본 기능은 C 라이브러리(bzip2·zstd·lzma)를 끌어오므로 순수 Rust deflate 만 켠다.
 zip = { version = "9.0.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+# talkloft-runtime. keyring 의 OS 저장소 기능(apple-native·windows-native)은 runtime 의 대상별 의존성에서 켠다.
+keyring = { version = "3.6.3", default-features = false }
+gethostname = "1.1.0"

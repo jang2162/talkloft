@@ -40,7 +40,7 @@ pub enum ModelsCommand {
 }
 
 pub fn run(command: ModelsCommand) -> Result<()> {
-    let store = ModelStore::new(crate::data_dir::data_dir().context(
+    let store = ModelStore::new(talkloft_runtime::paths::data_dir().context(
         "이 OS 의 데이터 폴더가 정해져 있지 않거나 환경 변수가 비어 있다(config.md 「위치」)",
     )?);
     match command {

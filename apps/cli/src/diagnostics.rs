@@ -64,12 +64,12 @@ pub fn run(args: DiagnosticsArgs) -> ExitCode {
 fn run_export(args: ExportArgs) -> Result<()> {
     let data_dir = match args.data_dir {
         Some(dir) => dir,
-        None => crate::data_dir::data_dir()
+        None => talkloft_runtime::paths::data_dir()
             .context("이 OS 의 데이터 폴더가 정해져 있지 않다. `--data-dir` 로 준다")?,
     };
     let config_dir = match args.config_dir {
         Some(dir) => dir,
-        None => crate::data_dir::config_dir()
+        None => talkloft_runtime::paths::config_dir()
             .context("이 OS 의 설정 폴더가 정해져 있지 않다. `--config-dir` 로 준다")?,
     };
     let now = jiff::Zoned::now();

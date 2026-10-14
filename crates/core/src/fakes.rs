@@ -220,6 +220,10 @@ impl SttProvider for FakeStt {
             language,
             elapsed: delay,
             model: format!("{}-model", self.id),
+            revision: Some("rev-abc".to_owned()),
+            quant: Some("q8_0".to_owned()),
+            sha256_prefix: Some("0123456789ab".to_owned()),
+            device: Some("gpu".to_owned()),
         })
     }
 }

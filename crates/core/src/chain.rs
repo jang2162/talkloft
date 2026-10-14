@@ -321,8 +321,14 @@ pub struct SttChainOutcome {
 
 #[derive(Debug)]
 pub enum SttOutput {
-    Provider { provider: String, result: SttResult },
-    Failed { reason: FallbackReason },
+    // `SttResult` 가 커서 다른 칸과 크기를 맞추려고 상자에 담는다.
+    Provider {
+        provider: String,
+        result: Box<SttResult>,
+    },
+    Failed {
+        reason: FallbackReason,
+    },
     Cancelled,
 }
 
@@ -354,7 +360,7 @@ impl SttChain {
         let output = match run {
             Run::Done(i, result) => SttOutput::Provider {
                 provider: self.entries[i].provider.id().to_owned(),
-                result,
+                result: Box::new(result),
             },
             Run::Fallback(reason) => SttOutput::Failed { reason },
             Run::Cancelled => SttOutput::Cancelled,

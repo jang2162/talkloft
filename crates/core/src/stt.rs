@@ -55,8 +55,17 @@ pub struct SttResult {
     /// 엔진이 감지했거나 쓴 언어.
     pub language: Option<String>,
     pub elapsed: Duration,
-    /// 기록용 모델 이름.
+    /// 기록용 모델 이름. 카탈로그 모델이면 카탈로그 `id`.
     pub model: String,
+    // 아래 넷은 트레이스 `stt_params_json` 용이다(models.md 「기록과 재현」). 모르는 제공자(원격 API 등)는 `None`.
+    /// 모델 파일의 고정 리비전(카탈로그의 Hugging Face 커밋).
+    pub revision: Option<String>,
+    /// 양자화(예: `"q8_0"`).
+    pub quant: Option<String>,
+    /// 모델 파일 sha256 의 앞 12자(소문자 16진수).
+    pub sha256_prefix: Option<String>,
+    /// 실제로 처리한 장치(`"gpu"`, `"cpu"`). `device: auto` 에서 GPU 실패 → CPU 재시도를 거쳤으면 `"cpu"`.
+    pub device: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

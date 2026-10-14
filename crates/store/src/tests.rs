@@ -252,7 +252,9 @@ fn full_fields(prompt_version_id: PromptVersionId) -> UtteranceFields {
         chunks_json: Some(text("chunks")),
         stt_params_json: Some(r#"{"language":"ko"}"#.into()),
         dictionary_hits_json: Some(text("hits")),
-        llm_attempts_json: Some(r#"[{"provider":"anthropic"}]"#.into()),
+        // 제공자 오류 본문이 섞일 수 있어 내용 보호 대상이다. `.into()` 라 열 형식을 `String` 으로
+        // 되돌려도 컴파일되고, 그러면 `debug_output_never_contains_text` 가 실패한다.
+        llm_attempts_json: Some(format!("{CANARY} attempts").into()),
         prompt_version_id: Some(prompt_version_id),
         fewshot_ids: Some(r#"["ex-1"]"#.into()),
         llm_params_json: Some(r#"{"temperature":0}"#.into()),
@@ -866,4 +868,58 @@ fn latest_correction_follows_time_then_id_not_insert_order() {
     raw_insert("01K00000000000000000000009", 1_500);
     let latest = store.latest_correction(&u.id).unwrap().unwrap();
     assert_eq!(latest.id.to_string(), "01K00000000000000000000000");
+}
+
+fn sync_times(store: &Store, table: &str, id: &str) -> (i64, i64, Option<i64>) {
+    store
+        .conn
+        .query_row(
+            &format!("SELECT created_at, updated_at, deleted_at FROM {table} WHERE id = ?1"),
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn tombstone_advances_updated_at() {
+    // 2단계 동기화는 updated_at 으로 최신 변경을 고른다. 톰스톤이 updated_at 을 올리지 않으면
+    // 다른 기기의 옛 행이 삭제를 덮어 되살린다.
+    let (store, device) = store_with_device();
+    let u = insert(
+        &store,
+        &device,
+        UtteranceFields::new(UtteranceStatus::Inserted),
+    );
+    let c = correct(&store, &device, &u, "c");
+    // 같은 밀리초면 updated_at 을 안 올려도 created_at == deleted_at 이라 구분이 안 된다.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert!(store.delete_correction(&c.id).unwrap());
+    assert!(store.delete_utterance(&u.id).unwrap());
+
+    for (table, id) in [
+        ("utterance", u.id.to_string()),
+        ("correction", c.id.to_string()),
+    ] {
+        let (created_at, updated_at, deleted_at) = sync_times(&store, table, &id);
+        assert_eq!(deleted_at, Some(updated_at), "{table}");
+        assert!(
+            updated_at > created_at,
+            "{table}: {updated_at} <= {created_at}"
+        );
+    }
+}
+
+#[test]
+fn busy_timeout_is_set_on_every_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = Store::open(dir.path().join("talkloft.db")).unwrap();
+    let memory = store();
+    for store in [&file, &memory] {
+        let ms: i64 = store
+            .conn
+            .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(ms, 5_000);
+    }
 }

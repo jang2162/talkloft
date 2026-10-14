@@ -60,7 +60,7 @@ pub struct UtteranceFields {
     pub chunks_json: Option<SensitiveText>,
     pub stt_params_json: Option<String>,
     pub dictionary_hits_json: Option<SensitiveText>,
-    pub llm_attempts_json: Option<String>,
+    pub llm_attempts_json: Option<SensitiveText>,
     pub prompt_version_id: Option<PromptVersionId>,
     pub fewshot_ids: Option<String>,
     pub llm_params_json: Option<String>,

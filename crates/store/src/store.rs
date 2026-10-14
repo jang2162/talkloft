@@ -16,6 +16,8 @@ use crate::types::{
 
 /// 앱이 쓰는 동안 CLI(`talkloft traces`)가 같은 파일을 읽는다(D-17). WAL 이라 읽기는 막히지 않지만
 /// 쓰기끼리는 잠금을 기다려야 하므로, 곧바로 `SQLITE_BUSY` 로 실패하지 않게 기다릴 시간을 준다.
+// rusqlite 0.40 의 `Connection::open` 도 같은 5초를 기본으로 걸지만, 라이브러리 기본값이 바뀌어도
+// 이 값이 유지되도록 직접 건다(`busy_timeout_is_set_on_every_open`).
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 기록 DB(`data/talkloft.db`) 연결 하나.
@@ -30,6 +32,9 @@ impl Store {
     /// 파일을 열고(없으면 만들고) WAL 로 바꾼 뒤 마이그레이션을 끝까지 돌린다.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let conn = Connection::open(path)?;
+        // WAL 전환은 쓰기 잠금을 잡는다. 앱과 CLI 가 새 파일을 동시에 처음 열 때 뒤에 연 쪽이
+        // 곧바로 SQLITE_BUSY 로 실패하지 않도록 대기 시간을 전환보다 먼저 건다.
+        conn.busy_timeout(BUSY_TIMEOUT)?;
         let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
         if !mode.eq_ignore_ascii_case("wal") {
             return Err(Error::JournalMode(mode));
@@ -39,11 +44,12 @@ impl Store {
 
     /// 시험용 메모리 DB. 메모리 DB는 WAL 을 쓸 수 없어 `journal_mode` 가 `memory` 다.
     pub fn open_in_memory() -> Result<Self> {
-        Self::init(Connection::open_in_memory()?)
+        let conn = Connection::open_in_memory()?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        Self::init(conn)
     }
 
     fn init(mut conn: Connection) -> Result<Self> {
-        conn.busy_timeout(BUSY_TIMEOUT)?;
         // SQLite 는 연결마다 외래 키 검사가 꺼진 채로 시작한다.
         conn.pragma_update(None, "foreign_keys", true)?;
         MIGRATIONS.to_latest(&mut conn)?;

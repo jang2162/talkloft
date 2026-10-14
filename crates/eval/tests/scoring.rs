@@ -192,6 +192,18 @@ fn stage_output_errors_have_line_numbers() {
     let err = parse_stage_outputs(r#"{"id":"a","texts":"비밀-카나리아"}"#).unwrap_err();
     assert!(!err.to_string().contains("카나리아"), "{err}");
     assert!(err.to_string().contains("invalid type: string"), "{err}");
+    // 값 안에 ", expected" 가 들어 있어도 값이 남지 않는다.
+    let err = parse_stage_outputs(r#"{"id":"a","texts":"비밀문장, expected 카나리아-1 끝"}"#)
+        .unwrap_err();
+    assert!(!err.to_string().contains("카나리아"), "{err}");
+    assert!(
+        err.to_string().contains("expected struct StageTexts"),
+        "{err}"
+    );
+    // 열거형의 모르는 값도 메시지에서 지운다.
+    let err = parse_stage_outputs(r#"{"id":"a","mic":"카나리아-2 받아쓴 문장"}"#).unwrap_err();
+    assert!(!err.to_string().contains("카나리아"), "{err}");
+    assert!(err.to_string().contains("unknown variant"), "{err}");
 }
 
 #[test]

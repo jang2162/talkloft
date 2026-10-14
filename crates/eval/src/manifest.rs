@@ -199,7 +199,7 @@ impl Manifest {
         let manifest: Manifest =
             serde_path_to_error::deserialize(value).map_err(|e| ManifestError::Invalid {
                 path: e.path().to_string(),
-                message: e.inner().to_string(),
+                message: crate::error::redact_serde_message(&e.inner().to_string()),
             })?;
 
         let mut seen = HashSet::new();

@@ -107,6 +107,22 @@ fn rejects_bad_split_with_path() {
 }
 
 #[test]
+fn type_error_does_not_leak_value() {
+    // 정답 칸을 한 줄 밀려 쓰면 문장이 숫자 칸에 들어간다. 그 문장이 오류에 실리면 안 된다.
+    let err = parse_err(&MINIMAL.replace(
+        "split: holdout",
+        "split: holdout\n    duration_ms: 카나리아-3 정답 문장",
+    ));
+    let message = err.to_string();
+    assert!(message.contains("items[1].duration_ms"), "{message}");
+    assert!(message.contains("invalid type: string"), "{message}");
+    assert!(!message.contains("카나리아"), "{message}");
+    // 열거형의 모르는 값도 지운다.
+    let err = parse_err(&MINIMAL.replace("split: holdout", "split: 카나리아-4"));
+    assert!(!err.to_string().contains("카나리아"), "{err}");
+}
+
+#[test]
 fn rejects_missing_builtin_audio() {
     let err = parse_err(&MINIMAL.replace(
         "audio: { builtin: b.builtin.wav }",

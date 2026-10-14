@@ -32,21 +32,41 @@ impl EvalError {
     }
 }
 
-/// serde 오류 메시지에서 값을 지운다. `invalid type: string "받아쓴 문장", expected ...` 처럼
-/// serde 는 틀린 값을 메시지에 그대로 싣는다. 값 종류(`string`)만 남긴다.
+/// serde 오류 메시지에서 값을 지운다. serde 는 틀린 값을 메시지에 그대로 싣고
+/// (`invalid type: string "받아쓴 문장", expected ...`), 그 값은 받아쓴 텍스트나 정답일 수 있다.
+///
+/// 아는 형식만 남기고 나머지는 통째로 버린다. 문자열을 고쳐 쓰는 방식은 모르는 형식에서 값을 흘린다.
 pub(crate) fn redact_serde_message(message: &str) -> String {
-    for prefix in ["invalid type: ", "invalid value: "] {
+    // `<앞말><값>, expected <스키마>`. 스키마 쪽에는 ", expected" 가 없으므로 마지막 것이 구분자다 —
+    // 첫 것을 잡으면 값 안의 ", expected" 에 걸려 그 뒤 값이 남는다.
+    for (prefix, keep_kind) in [
+        ("invalid type: ", true),
+        ("invalid value: ", true),
+        ("unknown variant ", false),
+    ] {
         if let Some(rest) = message.strip_prefix(prefix)
-            && let Some(expected) = rest.find(", expected")
+            && let Some(sep) = rest.rfind(", expected")
         {
-            let kind = rest[..expected]
-                .split_whitespace()
-                .next()
-                .unwrap_or("value");
-            return format!("{prefix}{kind}{}", &rest[expected..]);
+            let head = if keep_kind {
+                let kind = rest.split_whitespace().next().unwrap_or("value");
+                format!("{prefix}{}", kind.trim_end_matches(','))
+            } else {
+                prefix.trim_end().to_owned()
+            };
+            return format!("{head}{}", &rest[sep..]);
         }
     }
-    message.to_owned()
+    // 키 이름과 길이만 싣는 형식. 키는 사람이 쓴 설정 이름이지 내용이 아니다.
+    let safe = [
+        "missing field ",
+        "unknown field ",
+        "duplicate field ",
+        "invalid length ",
+    ];
+    if safe.iter().any(|p| message.starts_with(p)) {
+        return message.to_owned();
+    }
+    "형식에 맞지 않는 값".to_owned()
 }
 
 #[cfg(test)]
@@ -68,6 +88,18 @@ mod tests {
         assert_eq!(
             redact_serde_message("missing field `id`"),
             "missing field `id`"
+        );
+        assert_eq!(
+            redact_serde_message("invalid type: string \"비밀, expected 카나리아\", expected u64"),
+            "invalid type: string, expected u64"
+        );
+        assert_eq!(
+            redact_serde_message("unknown variant `카나리아`, expected `builtin` or `usb`"),
+            "unknown variant, expected `builtin` or `usb`"
+        );
+        assert_eq!(
+            redact_serde_message("카나리아 custom"),
+            "형식에 맞지 않는 값"
         );
     }
 }

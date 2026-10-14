@@ -61,7 +61,11 @@ pub(crate) fn parse_jsonl<T: serde::de::DeserializeOwned>(text: &str) -> Result<
         .map(|(i, line)| {
             serde_json::from_str(line).map_err(|e| EvalError::Jsonl {
                 line: i + 1,
-                message: redact_serde_message(&e.to_string()),
+                // 문법 오류 메시지는 위치만 싣는다. 값을 싣는 것은 형식(Data) 오류다.
+                message: match e.classify() {
+                    serde_json::error::Category::Data => redact_serde_message(&e.to_string()),
+                    _ => e.to_string(),
+                },
             })
         })
         .collect()

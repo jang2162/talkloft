@@ -48,6 +48,8 @@ git diff <위 해시> -- crates/platform/src/paste crates/platform/src/secure_in
 | `paste/macos.rs` | Objective-C 클래스 이름 `HandyPasteProvider` → `TalkloftPasteProvider`, Windows 창 클래스 `HandyPasteTxWindow` → `TalkloftPasteTxWindow` | 프로세스 전역 이름이라 출처와 섞이지 않게 한다 |
 | `paste/windows.rs` | 앞 트랜잭션을 정리할 때(`flush_pending`)도 같은 정산 함수를 쓰고, 정리된 쪽 타이머는 다시 정산하지 않고 끝낸다 | 정산 보고를 한 번만 보내기 위해서다 |
 | `paste/windows.rs` | 포인터 비교를 `std::ptr::eq`로 | 워크스페이스 clippy(`-D warnings`) |
+| `paste/mod.rs`, `paste/macos.rs`, `paste/windows.rs` | 한 트랜잭션을 `PasteTx` 단계(게시 → 키 → 대기)로 나누고 `drive`가 순서를 정한다. **붙여넣기 키를 보내지 못하면 이전 클립보드를 복원하지 않고** 텍스트를 바로(기록 제외 표시와 함께) 남긴 뒤 `PasteError::ChordFailed`를 돌려준다. 그래서 `TxState.injection_failed`와 `FAILED_INJECTION_TIMEOUT`의 짧은 복원 길은 talkloft에서 타지 않는다 | Handy는 키 입력 실패 0.5초 뒤 복원해, 텍스트가 대상 앱에도 클립보드에도 남지 않았다(규칙 10). Windows UIPI가 `SendInput`을 막을 때 이 길로 간다. 시험 `failed_chord_leaves_the_text_instead_of_restoring` |
+| `paste/windows.rs` | `set_unicode_text`가 실패를 `Err`로 돌려주고, 바로 쓰는 게시·클립보드에만 남기기는 숨은 창을 소유자로 클립보드를 연다(`write_concealed`) | 실패를 삼키면 클립보드를 비운 채 성공으로 보고했다. 소유자가 NULL이면 `EmptyClipboard` 뒤 `SetClipboardData`가 실패한다고 문서에 있다 |
 | `paste/chord.rs` | 프로필 `output.paste_keys`(예 `ctrl+shift+v`)를 보내는 `PasteChord::Custom` 추가. 글자·숫자·스페이스·(Windows) Insert만 받는다 | Handy의 붙여넣기 방법 선택(`PasteMethod`)을 talkloft 설정으로 바꿨다 |
 | `secure_input.rs` | Tauri 단축키 대체 등록 → [`FallbackRegistrar`] trait, Handy 설정의 단축키 목록 → config `RegisteredHotkey` | workspace.md 「가져온 코드 관리」 「Tauri 단축키 대체 등록 부분을 trait으로 분리」 |
 | `secure_input.rs` | 감시 스레드의 상태 전이를 `SustainTracker`로 떼어 시각을 넘겨받게 함 | 3초 유지 경계를 OS 없이 시험하기 위해서다 |

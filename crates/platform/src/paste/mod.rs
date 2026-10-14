@@ -215,8 +215,6 @@ pub struct PasteSettlement {
     pub receipt: ReceiptStatus,
     pub enter_sent: bool,
     pub clipboard: ClipboardOutcome,
-    /// The paste chord could not be injected at all.
-    pub chord_failed: bool,
 }
 
 /// talkloft: what settling should do, decided from the transaction state alone so both
@@ -252,12 +250,7 @@ pub(crate) fn plan_settle(state: &TxState, still_ours: bool, press_enter: bool) 
 }
 
 impl SettlePlan {
-    pub(crate) fn settlement(
-        self,
-        enter_sent: bool,
-        restored: bool,
-        state: &TxState,
-    ) -> PasteSettlement {
+    pub(crate) fn settlement(self, enter_sent: bool, restored: bool) -> PasteSettlement {
         PasteSettlement {
             receipt: self.receipt,
             enter_sent,
@@ -266,7 +259,6 @@ impl SettlePlan {
                 (true, true) => ClipboardOutcome::Restored,
                 (true, false) => ClipboardOutcome::RestoreFailed,
             },
-            chord_failed: state.injection_failed,
         }
     }
 }
@@ -304,6 +296,48 @@ pub enum PasteError {
     /// Nothing was published; the clipboard is as it was.
     #[error("클립보드에 올리지 못했다: {0}")]
     Clipboard(String),
+    /// talkloft: the paste chord could not be sent (e.g. Windows UIPI blocked `SendInput`).
+    /// The text was left on the clipboard (concealed) instead of restoring the old contents,
+    /// so the user can still paste it (rule 10).
+    #[error("붙여넣기 키를 보내지 못해 텍스트를 클립보드에 남겼다: {0}")]
+    ChordFailed(String),
+}
+
+impl PasteError {
+    /// The text is already on the clipboard; the caller must not copy it again.
+    pub fn text_left_on_clipboard(&self) -> bool {
+        matches!(self, Self::ChordFailed(_))
+    }
+}
+
+/// talkloft: the steps of one paste transaction, so the order and the chord-failure path can
+/// be tested without a clipboard. Each platform implements it over its pasteboard.
+pub(crate) trait PasteTx {
+    /// Saves the old clipboard and publishes the text. `Err` leaves the clipboard as it was.
+    fn publish(&mut self) -> Result<(), PasteError>;
+    /// Sends the paste chord.
+    fn send_chord(&mut self) -> Result<(), String>;
+    /// Abandons the transaction without restoring and leaves the text on the clipboard.
+    fn leave_text(&mut self) -> Result<(), String>;
+    /// Hands the transaction to the background wait (receipts, Enter, guarded restore).
+    fn wait_and_settle(self);
+}
+
+/// Runs one transaction. A failed chord never restores the old clipboard: the text would then
+/// be neither in the target app nor on the clipboard.
+pub(crate) fn drive(mut tx: impl PasteTx) -> Result<(), PasteError> {
+    tx.publish()?;
+    if let Err(chord) = tx.send_chord() {
+        tracing::error!("[reliable-paste] failed to send paste chord: {chord}");
+        return match tx.leave_text() {
+            Ok(()) => Err(PasteError::ChordFailed(chord)),
+            Err(e) => Err(PasteError::Clipboard(format!(
+                "paste chord failed ({chord}) and leaving the text failed: {e}"
+            ))),
+        };
+    }
+    tx.wait_and_settle();
+    Ok(())
 }
 
 /// A paste whose chord has been sent; the guarded restore finishes in the background.
@@ -568,24 +602,113 @@ mod tests {
         let s = read_after_chord();
         let plan = plan_settle(&s, true, true);
         assert_eq!(
-            plan.settlement(true, true, &s),
+            plan.settlement(true, true),
             PasteSettlement {
                 receipt: ReceiptStatus::Received,
                 enter_sent: true,
                 clipboard: ClipboardOutcome::Restored,
-                chord_failed: false,
             }
         );
         assert_eq!(
             plan_settle(&s, false, false)
-                .settlement(false, false, &s)
+                .settlement(false, false)
                 .clipboard,
             ClipboardOutcome::KeptNewerCopy
         );
         assert_eq!(
-            plan.settlement(true, false, &s).clipboard,
+            plan.settlement(true, false).clipboard,
             ClipboardOutcome::RestoreFailed
         );
+    }
+
+    // talkloft: transaction order and the chord-failure path (review F1, rule 10).
+
+    #[derive(Default)]
+    struct FakeTx {
+        publish_fails: bool,
+        chord_fails: bool,
+        leave_fails: bool,
+        steps: std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
+    }
+
+    impl PasteTx for FakeTx {
+        fn publish(&mut self) -> Result<(), PasteError> {
+            self.steps.borrow_mut().push("publish");
+            if self.publish_fails {
+                return Err(PasteError::Clipboard("busy".into()));
+            }
+            Ok(())
+        }
+        fn send_chord(&mut self) -> Result<(), String> {
+            self.steps.borrow_mut().push("chord");
+            if self.chord_fails {
+                return Err("blocked by UIPI".into());
+            }
+            Ok(())
+        }
+        fn leave_text(&mut self) -> Result<(), String> {
+            self.steps.borrow_mut().push("leave_text");
+            if self.leave_fails {
+                return Err("locked".into());
+            }
+            Ok(())
+        }
+        fn wait_and_settle(self) {
+            self.steps.borrow_mut().push("wait_and_settle");
+        }
+    }
+
+    fn steps_of(tx: FakeTx) -> (Result<(), PasteError>, Vec<&'static str>) {
+        let steps = tx.steps.clone();
+        let result = drive(tx);
+        let steps = steps.borrow().clone();
+        (result, steps)
+    }
+
+    #[test]
+    fn sent_chord_waits_for_the_receipt() {
+        let (result, steps) = steps_of(FakeTx::default());
+        assert_eq!(result, Ok(()));
+        assert_eq!(steps, ["publish", "chord", "wait_and_settle"]);
+    }
+
+    #[test]
+    fn failed_chord_leaves_the_text_instead_of_restoring() {
+        let (result, steps) = steps_of(FakeTx {
+            chord_fails: true,
+            ..FakeTx::default()
+        });
+        // 복원(wait_and_settle)으로 가면 텍스트가 대상 앱에도 클립보드에도 없게 된다.
+        assert_eq!(steps, ["publish", "chord", "leave_text"]);
+        let err = result.unwrap_err();
+        assert!(matches!(err, PasteError::ChordFailed(_)), "{err:?}");
+        assert!(err.text_left_on_clipboard());
+    }
+
+    #[test]
+    fn failed_chord_and_failed_leave_is_a_clipboard_error() {
+        let (result, steps) = steps_of(FakeTx {
+            chord_fails: true,
+            leave_fails: true,
+            ..FakeTx::default()
+        });
+        assert_eq!(steps, ["publish", "chord", "leave_text"]);
+        let err = result.unwrap_err();
+        assert!(matches!(err, PasteError::Clipboard(_)), "{err:?}");
+        assert!(
+            !err.text_left_on_clipboard(),
+            "호출자가 다시 클립보드에 쓰게 한다"
+        );
+    }
+
+    #[test]
+    fn failed_publish_sends_nothing() {
+        let (result, steps) = steps_of(FakeTx {
+            publish_fails: true,
+            ..FakeTx::default()
+        });
+        assert!(matches!(result, Err(PasteError::Clipboard(_))));
+        assert_eq!(steps, ["publish"]);
     }
 
     #[test]

@@ -50,7 +50,8 @@ pub enum ClipboardOnlyReason {
     AccessibilityDenied,
     /// Windows에서 대상이 관리자 권한 프로세스라 OS가 입력을 막는다(UIPI).
     InputBlocked,
-    /// 붙여넣기를 시작하지 못했다(클립보드에 약속을 올리지 못함 등).
+    /// 붙여넣지 못했다. 클립보드에 올리지 못했거나(그 뒤 다시 남김), 붙여넣기 키를 보내지
+    /// 못했다(`PasteError::ChordFailed` — 그때는 `Paster`가 이미 텍스트를 남겼다).
     PasteFailed(PasteError),
 }
 
@@ -148,6 +149,9 @@ impl<F: FocusProbe, B: InsertBackend> TextInserter<F, B> {
             InsertPlan::ClipboardOnly(reason) => reason,
         };
         tracing::info!(reason = ?reason, chars = text.chars().count(), "클립보드에만 남김");
+        if matches!(&reason, ClipboardOnlyReason::PasteFailed(e) if e.text_left_on_clipboard()) {
+            return Ok(InsertOutcome::ClipboardOnly(reason));
+        }
         match self.backend.copy_to_clipboard(text) {
             Ok(()) => Ok(InsertOutcome::ClipboardOnly(reason)),
             Err(error) => Err(InsertError::ClipboardFailed { reason, error }),
@@ -175,6 +179,7 @@ mod tests {
     struct FakeBackend {
         denied: bool,
         paste_fails: bool,
+        chord_fails: bool,
         copy_fails: bool,
         pasted: RefCell<Vec<String>>,
         copied: RefCell<Vec<String>>,
@@ -188,6 +193,11 @@ mod tests {
         fn paste(&self, text: &str, _: &PasteOptions) -> Result<PasteInFlight, PasteError> {
             if self.paste_fails {
                 return Err(PasteError::Clipboard("busy".into()));
+            }
+            if self.chord_fails {
+                // 실제 Paster는 이때 텍스트를 이미 클립보드에 남겼다.
+                self.copied.borrow_mut().push(text.to_owned());
+                return Err(PasteError::ChordFailed("blocked by UIPI".into()));
             }
             self.pasted.borrow_mut().push(text.to_owned());
             Ok(PasteInFlight::new(mpsc::channel().1))
@@ -320,6 +330,29 @@ mod tests {
             out,
             InsertOutcome::ClipboardOnly(ClipboardOnlyReason::PasteFailed(_))
         ));
+        assert_eq!(*ins.backend().copied.borrow(), [TEXT]);
+    }
+
+    #[test]
+    fn failed_chord_ends_clipboard_only_without_copying_twice() {
+        let backend = FakeBackend {
+            chord_fails: true,
+            ..FakeBackend::default()
+        };
+        let ins = inserter(Ok(app(1)), backend);
+        let out = ins
+            .insert(TEXT, &app(1), &InsertOptions::default())
+            .unwrap();
+        assert!(
+            matches!(
+                out,
+                InsertOutcome::ClipboardOnly(ClipboardOnlyReason::PasteFailed(
+                    PasteError::ChordFailed(_)
+                ))
+            ),
+            "{out:?}"
+        );
+        // 클립보드에 한 번만(Paster가 남긴 것) 있다. 다시 쓰면 그 사이 사용자 복사를 덮을 수 있다.
         assert_eq!(*ins.backend().copied.borrow(), [TEXT]);
     }
 

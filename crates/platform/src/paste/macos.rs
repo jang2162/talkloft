@@ -28,8 +28,8 @@ use tracing::{error, info, warn};
 
 use super::chord::{send_chord, send_enter};
 use super::{
-    evaluate, plan_settle, with_enigo, EnigoSlot, PasteError, PasteInFlight, PasteOptions,
-    PasteSettlement, TxState, WaitDecision,
+    drive, evaluate, plan_settle, with_enigo, EnigoSlot, PasteError, PasteInFlight, PasteOptions,
+    PasteSettlement, PasteTx, TxState, WaitDecision,
 };
 use crate::main_thread::MainThread;
 
@@ -211,7 +211,7 @@ fn settle(
             warn!("[reliable-paste] failed to restore previous clipboard");
         }
     }
-    let settlement = plan.settlement(enter_sent, restored, &state);
+    let settlement = plan.settlement(enter_sent, restored);
     drop(state);
 
     // Release the owner; any outstanding promise dies with the pasteboard
@@ -387,66 +387,107 @@ fn run(
     // user's original clipboard, not the previous transcript.
     flush_pending(enigo_slot, enigo);
 
-    let pasteboard = NSPasteboard::generalPasteboard();
-    let saved = snapshot(&pasteboard);
+    drive(MacTx {
+        text,
+        options,
+        enigo,
+        main_thread,
+        enigo_slot,
+        report,
+        pasteboard: NSPasteboard::generalPasteboard(),
+        state: Arc::new(Mutex::new(TxState::new(options.restore))),
+        saved: Vec::new(),
+        change_count: 0,
+        provider: None,
+    })
+}
 
-    let state = Arc::new(Mutex::new(TxState::new(options.restore)));
-    let eager = state
-        .lock()
-        .map(|s| s.fixed_delay.is_some())
-        .unwrap_or(false);
-    let (change_count, provider) = if eager {
-        let change_count = write_concealed(&pasteboard, text).map_err(PasteError::Clipboard)?;
-        info!("[reliable-paste] published transcript eagerly (changeCount {change_count})");
-        (change_count, None)
-    } else {
-        let provider = TalkloftPasteProvider::new(state.clone(), text.to_string());
+/// talkloft: one transaction as [`PasteTx`] steps (see `paste::drive`).
+struct MacTx<'a> {
+    text: &'a str,
+    options: &'a PasteOptions,
+    enigo: &'a mut enigo::Enigo,
+    main_thread: &'a Arc<dyn MainThread>,
+    enigo_slot: &'a EnigoSlot,
+    report: Sender<PasteSettlement>,
+    pasteboard: Retained<NSPasteboard>,
+    state: Arc<Mutex<TxState>>,
+    saved: Vec<SavedItem>,
+    change_count: NSInteger,
+    provider: Option<Retained<TalkloftPasteProvider>>,
+}
+
+impl PasteTx for MacTx<'_> {
+    fn publish(&mut self) -> Result<(), PasteError> {
+        self.saved = snapshot(&self.pasteboard);
+
+        let eager = self
+            .state
+            .lock()
+            .map(|s| s.fixed_delay.is_some())
+            .unwrap_or(false);
+        if eager {
+            self.change_count =
+                write_concealed(&self.pasteboard, self.text).map_err(PasteError::Clipboard)?;
+            info!(
+                "[reliable-paste] published transcript eagerly (changeCount {})",
+                self.change_count
+            );
+            return Ok(());
+        }
+        let provider = TalkloftPasteProvider::new(self.state.clone(), self.text.to_string());
         let types = published_types();
         // declareTypes:owner: clears the pasteboard and puts our promise on it;
         // the return value is the new changeCount.
         let change_count: NSInteger =
-            unsafe { msg_send![&*pasteboard, declareTypes: &*types, owner: &*provider] };
+            unsafe { msg_send![&*self.pasteboard, declareTypes: &*types, owner: &*provider] };
         if change_count <= 0 {
             return Err(PasteError::Clipboard(
                 "declareTypes:owner: failed".to_string(),
             ));
         }
         info!("[reliable-paste] published transcript as lazy promise (changeCount {change_count})");
-        (change_count, Some(provider))
-    };
-
-    // Mark injection *before* sending: enigo holds the chord for ~100ms and a
-    // fast target may legitimately read while the chord is still held.
-    if let Ok(mut st) = state.lock() {
-        st.injected_at = Some(Instant::now());
+        self.change_count = change_count;
+        self.provider = Some(provider);
+        Ok(())
     }
-    match send_chord(enigo, options.chord) {
-        Ok(()) => {
-            info!("[reliable-paste] paste chord sent ({:?})", options.chord);
+
+    fn send_chord(&mut self) -> Result<(), String> {
+        // Mark injection *before* sending: enigo holds the chord for ~100ms and a
+        // fast target may legitimately read while the chord is still held.
+        if let Ok(mut st) = self.state.lock() {
+            st.injected_at = Some(Instant::now());
         }
-        Err(e) => {
-            // Keep the transaction alive: the waiter restores the clipboard
-            // after the short failed-injection timeout.
-            if let Ok(mut st) = state.lock() {
-                st.injection_failed = true;
-            }
-            error!("[reliable-paste] failed to send paste chord: {e}");
+        send_chord(self.enigo, self.options.chord)?;
+        info!(
+            "[reliable-paste] paste chord sent ({:?})",
+            self.options.chord
+        );
+        Ok(())
+    }
+
+    fn leave_text(&mut self) -> Result<(), String> {
+        // Replace the promise with the text itself (still concealed) and drop the saved
+        // clipboard: restoring would leave the text nowhere.
+        write_concealed(&self.pasteboard, self.text)?;
+        self.provider = None;
+        info!("[reliable-paste] chord failed; left transcript on clipboard");
+        Ok(())
+    }
+
+    fn wait_and_settle(self) {
+        let pending = Arc::new(Mutex::new(MacPending {
+            state: self.state,
+            saved: self.saved,
+            change_count: self.change_count,
+            provider: self.provider,
+            press_enter: self.options.press_enter,
+            settled: false,
+            report: Some(self.report),
+        }));
+        if let Ok(mut slot) = PENDING.lock() {
+            *slot = Some(pending.clone());
         }
+        spawn_waiter(pending, self.main_thread.clone(), self.enigo_slot.clone());
     }
-
-    let pending = Arc::new(Mutex::new(MacPending {
-        state,
-        saved,
-        change_count,
-        provider,
-        press_enter: options.press_enter,
-        settled: false,
-        report: Some(report),
-    }));
-    if let Ok(mut slot) = PENDING.lock() {
-        *slot = Some(pending.clone());
-    }
-    spawn_waiter(pending, main_thread.clone(), enigo_slot.clone());
-
-    Ok(())
 }

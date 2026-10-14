@@ -51,7 +51,8 @@ pub(super) fn focused_app() -> Result<FocusedApp, FocusError> {
             pid: Some(pid),
             window: Some(hwnd.0 as isize),
             // 권한을 읽지 못하면 막혔다고 보지 않는다. 잘못 막으면 그 앱에는 영영 붙여넣지 못하고,
-            // 잘못 시도하면 영수증이 오지 않아 `insert_unconfirmed`로 남는다(`paste_last`로 복구).
+            // 잘못 시도하면 UIPI가 `SendInput`을 막아 키 입력이 실패하고, 그때 텍스트는 클립보드에
+            // 남는다(`paste::drive`, `PasteError::ChordFailed`).
             input_blocked: !self_elevated && target_elevated == Some(true),
         })
     }

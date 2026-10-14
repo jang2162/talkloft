@@ -23,7 +23,7 @@ use std::sync::{
 use std::thread;
 use std::time::Instant;
 
-use tracing::{error, info, warn};
+use tracing::{info, warn};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
     SetLastError, ERROR_SUCCESS, HANDLE, HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM,
@@ -31,8 +31,8 @@ use windows::Win32::Foundation::{
 
 use super::chord::{send_chord, send_enter};
 use super::{
-    evaluate, plan_settle, with_enigo, EnigoSlot, PasteError, PasteInFlight, PasteOptions,
-    PasteSettlement, TxState, WaitDecision,
+    drive, evaluate, plan_settle, with_enigo, EnigoSlot, PasteError, PasteInFlight, PasteOptions,
+    PasteSettlement, PasteTx, TxState, WaitDecision,
 };
 use crate::main_thread::MainThread;
 use windows::Win32::Foundation::GlobalFree;
@@ -138,36 +138,42 @@ unsafe fn settle(shared: &WinTxShared) {
         false
     };
 
-    if let (Ok(st), Ok(mut report)) = (shared.state.lock(), shared.report.lock()) {
+    if let Ok(mut report) = shared.report.lock() {
         if let Some(report) = report.take() {
-            let _ = report.send(plan.settlement(enter_sent, restored, &st));
+            let _ = report.send(plan.settlement(enter_sent, restored));
         }
     }
 }
 
 /// Writes UTF-16 text into the clipboard, which must already be open.
-unsafe fn set_unicode_text(text: &str) {
+///
+/// talkloft: reports failure instead of swallowing it, so the clipboard-only path cannot claim
+/// success with only the opt-out markers on the clipboard (review F2).
+unsafe fn set_unicode_text(text: &str) -> Result<(), String> {
     let wide_text = wide(text);
-    let Ok(hg) = GlobalAlloc(GMEM_MOVEABLE, wide_text.len() * 2) else {
-        return;
-    };
+    let hg = GlobalAlloc(GMEM_MOVEABLE, wide_text.len() * 2)
+        .map_err(|e| format!("GlobalAlloc failed: {e}"))?;
     let ptr = GlobalLock(hg) as *mut u16;
     if ptr.is_null() {
         let _ = GlobalFree(Some(hg));
-        return;
+        return Err("GlobalLock failed".to_string());
     }
     std::ptr::copy_nonoverlapping(wide_text.as_ptr(), ptr, wide_text.len());
     let _ = GlobalUnlock(hg);
-    if SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(hg.0))).is_err() {
+    if let Err(e) = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(hg.0))) {
         let _ = GlobalFree(Some(hg));
+        return Err(format!("SetClipboardData failed: {e}"));
     }
+    Ok(())
 }
 
 /// Renders the promised transcript into the clipboard, which must already be
 /// open: the system opens it on our behalf for WM_RENDERFORMAT; every other
 /// caller has to wrap this in OpenClipboard/CloseClipboard itself.
 unsafe fn render_text(shared: &WinTxShared) {
-    set_unicode_text(&shared.text);
+    if let Err(e) = set_unicode_text(&shared.text) {
+        warn!("[reliable-paste] could not render transcript: {e}");
+    }
 }
 
 unsafe extern "system" fn paste_wnd_proc(
@@ -405,8 +411,7 @@ unsafe fn publish_formats(eager_text: Option<&str>) -> Result<(), String> {
     }
 
     if let Some(text) = eager_text {
-        set_unicode_text(text);
-        return Ok(());
+        return set_unicode_text(text);
     }
 
     // NULL handle = delayed rendering: we are only asked for the data (via
@@ -599,39 +604,110 @@ pub(super) fn paste(
         press_enter: options.press_enter,
         report: Mutex::new(Some(report)),
     });
-
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-    let shared_for_pump = shared.clone();
-    thread::spawn(move || pump_thread(shared_for_pump, ready_tx));
-
-    // Wait until the transcript is actually published (or the worker reports
-    // why it could not) before injecting the chord.
-    match ready_rx.recv() {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => return Err(PasteError::Clipboard(e)),
-        Err(_) => return Err(PasteError::Abandoned),
-    }
-    info!("[reliable-paste] published transcript (delayed render)");
-
-    // Mark injection *before* sending: enigo holds the chord for ~100ms and a
-    // fast target may legitimately read while the chord is still held.
-    shared.state.lock().unwrap().injected_at = Some(Instant::now());
-    let sent = with_enigo(enigo_slot, |enigo| {
-        send_chord(enigo, options.chord).map_err(PasteError::Input)
-    });
-    match sent {
-        Ok(()) => {
-            info!("[reliable-paste] paste chord sent ({:?})", options.chord);
-        }
-        Err(e) => {
-            // Keep the transaction alive: the worker restores the clipboard
-            // after the short failed-injection timeout.
-            shared.state.lock().unwrap().injection_failed = true;
-            error!("[reliable-paste] failed to send paste chord: {e}");
-        }
-    }
-
+    drive(WinTx {
+        shared,
+        options,
+        enigo_slot,
+    })?;
     Ok(PasteInFlight::new(settled))
+}
+
+/// talkloft: one transaction as [`PasteTx`] steps (see `paste::drive`). The pump thread owns
+/// the clipboard and waits; this side publishes through it and sends the chord.
+struct WinTx<'a> {
+    shared: Arc<WinTxShared>,
+    options: &'a PasteOptions,
+    enigo_slot: &'a EnigoSlot,
+}
+
+impl PasteTx for WinTx<'_> {
+    fn publish(&mut self) -> Result<(), PasteError> {
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let shared_for_pump = self.shared.clone();
+        thread::spawn(move || pump_thread(shared_for_pump, ready_tx));
+
+        // Wait until the transcript is actually published (or the worker reports
+        // why it could not) before injecting the chord.
+        match ready_rx.recv() {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(PasteError::Clipboard(e)),
+            Err(_) => return Err(PasteError::Abandoned),
+        }
+        info!("[reliable-paste] published transcript (delayed render)");
+        Ok(())
+    }
+
+    fn send_chord(&mut self) -> Result<(), String> {
+        // Mark injection *before* sending: enigo holds the chord for ~100ms and a
+        // fast target may legitimately read while the chord is still held.
+        self.shared.state.lock().unwrap().injected_at = Some(Instant::now());
+        // A chord blocked by UIPI fails here (enigo: "may have been blocked by UIPI").
+        with_enigo(self.enigo_slot, |enigo| {
+            send_chord(enigo, self.options.chord).map_err(PasteError::Input)
+        })
+        .map_err(|e| e.to_string())?;
+        info!(
+            "[reliable-paste] paste chord sent ({:?})",
+            self.options.chord
+        );
+        Ok(())
+    }
+
+    fn leave_text(&mut self) -> Result<(), String> {
+        // Stop the pump without settling (its timer quits on `cancelled`) and take this
+        // transaction out of `PENDING` so a later `flush_pending` cannot restore over the text.
+        self.shared.state.lock().unwrap().cancelled = true;
+        if let Ok(mut slot) = PENDING.lock() {
+            if slot
+                .as_ref()
+                .is_some_and(|pending| Arc::ptr_eq(pending, &self.shared))
+            {
+                *slot = None;
+            }
+        }
+        unsafe { write_concealed(&self.shared.text) }?;
+        info!("[reliable-paste] chord failed; left transcript on clipboard");
+        Ok(())
+    }
+
+    fn wait_and_settle(self) {
+        // The pump thread is already waiting for receipts.
+    }
+}
+
+/// talkloft: writes `text` now (not as a promise) with the opt-out markers. The clipboard is
+/// opened with a hidden window as owner: with a NULL owner, `EmptyClipboard` leaves no owner
+/// and `SetClipboardData` is documented to fail.
+unsafe fn write_concealed(text: &str) -> Result<(), String> {
+    let hinstance = GetModuleHandleW(PCWSTR::null())
+        .map(|hmodule| HINSTANCE(hmodule.0))
+        .map_err(|e| format!("GetModuleHandle failed: {e}"))?;
+    ensure_window_class(hinstance);
+    let hwnd = CreateWindowExW(
+        WINDOW_EX_STYLE::default(),
+        CLASS_NAME,
+        w!("TalkloftClipboardOwner"),
+        WINDOW_STYLE::default(),
+        0,
+        0,
+        0,
+        0,
+        Some(HWND_MESSAGE),
+        None,
+        Some(hinstance),
+        None,
+    )
+    .map_err(|e| format!("CreateWindowEx failed: {e}"))?;
+    let result = OpenClipboard(Some(hwnd))
+        .map_err(|e| format!("OpenClipboard failed: {e}"))
+        .and_then(|()| {
+            let published = publish_formats(Some(text));
+            let _ = CloseClipboard();
+            published
+        });
+    // The text was written eagerly, so it outlives its owner window.
+    let _ = DestroyWindow(hwnd);
+    result
 }
 
 /// talkloft: clipboard-only path. Leaves `text` on the clipboard with the history opt-out
@@ -641,11 +717,18 @@ pub(super) fn copy_concealed(
     _main_thread: &Arc<dyn MainThread>,
 ) -> Result<(), PasteError> {
     flush_pending();
-    unsafe {
-        OpenClipboard(None)
-            .map_err(|e| PasteError::Clipboard(format!("OpenClipboard failed: {e}")))?;
-        let published = publish_formats(Some(text));
-        let _ = CloseClipboard();
-        published.map_err(PasteError::Clipboard)
+    unsafe { write_concealed(text) }.map_err(PasteError::Clipboard)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 클립보드를 열지 않고 쓰면 `SetClipboardData`가 실패한다. 그 실패가 오류로 올라와야
+    /// 클립보드에만 남기기가 성공으로 보고되지 않는다(리뷰 F2). 클립보드를 열지 않으므로
+    /// 사람의 클립보드를 건드리지 않는다.
+    #[test]
+    fn writing_text_without_an_open_clipboard_is_an_error() {
+        assert!(unsafe { set_unicode_text("talkloft") }.is_err());
     }
 }

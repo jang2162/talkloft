@@ -90,3 +90,10 @@ objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
 core-foundation = "0.10"
 windows = "0.61.3"
+
+# talkloft-runtime 로그 (구현 1단계 작업 10, logging.md)
+tracing-appender = "0.2.5"
+# 로그 파일 이름의 날짜(사용자 시간대)와 `content_debug_until`(RFC 3339) 해석.
+jiff = "0.2.38"
+# 진단 정보 zip. 기본 기능은 C 라이브러리(bzip2·zstd·lzma)를 끌어오므로 순수 Rust deflate 만 켠다.
+zip = { version = "9.0.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }

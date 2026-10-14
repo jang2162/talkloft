@@ -1,0 +1,323 @@
+//! [`crate::dictation::Ports`] 의 실제 구현: runtime(마이크·STT), platform(포커스·붙여넣기·단축키), Tauri(화면).
+
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use talkloft_audio::{LevelCallback, RecordingSource};
+use talkloft_core::{
+    AudioSource, CancelToken, ChainEntry, ProviderError, SttCapabilities, SttChain, SttProvider,
+    SttRequest, SttResult, async_trait,
+};
+use talkloft_engine::TranscribeCppStt;
+use talkloft_platform::paste::Paster;
+use talkloft_platform::{
+    FocusError, FocusProbe, FocusedApp, InsertOptions, InsertOutcome, MainThread, MainThreadError,
+    PasteInFlight, ReceiptStatus, SystemFocus, TextInserter,
+};
+use talkloft_runtime::Runtime;
+use talkloft_store::UtteranceId;
+use tauri::AppHandle;
+use tauri_specta::Event;
+use tokio::sync::OnceCell;
+
+use crate::dictation::{Delivery, Output, PendingReceipt, Recorder, SttSource, UiEvents};
+use crate::events::{AudioLevels, DictationFinished, EditSource, PillState, route};
+use crate::readiness::ModelState;
+use crate::shell::pill::Pill;
+use crate::shell::windows;
+
+// --- 마이크 -----------------------------------------------------------------------------------
+
+/// 녹음마다 마이크 스트림을 열고 녹음이 끝나면 닫는다(Handy 기본값과 같다). 계속 열어 두면 첫 소리 지연은 줄지만
+/// macOS 메뉴 막대의 마이크 표시가 늘 켜진다.
+pub struct SystemRecorder {
+    pub runtime: Arc<Runtime>,
+}
+
+impl Recorder for SystemRecorder {
+    fn start(&self, levels: LevelCallback) -> Result<Arc<dyn AudioSource>, String> {
+        let capture = self
+            .runtime
+            .open_capture(Some(levels))
+            .map_err(|e| e.to_string())?;
+        // `RecordingSource` 가 녹음 끝까지 스트림을 쥐고, 멈추면 놓는다. 여기서 쥔 것은 바로 버린다.
+        let (source, _first_audio) = RecordingSource::start(&capture).map_err(|e| e.to_string())?;
+        Ok(Arc::new(source))
+    }
+}
+
+// --- STT ------------------------------------------------------------------------------------
+
+/// 올린 STT 제공자. 엔진은 한 번에 모델 하나만 올린다(engine `supervisor`) — 다른 제공자를 쓰는 프로필로 녹음하면
+/// 첫 조각을 전사할 때 그 모델로 바꿔 올린다(hotkeys-profiles.md 「프로필마다 다른 STT 모델을 쓸 때」). 그동안 조각은
+/// 전사 큐에 쌓여 잃지 않는다.
+pub struct EngineStt {
+    runtime: Arc<Runtime>,
+    inner: Mutex<SttState>,
+    on_change: Box<dyn Fn() + Send + Sync>,
+}
+
+struct SttState {
+    loaded: Option<(String, Arc<TranscribeCppStt>)>,
+    status: ModelState,
+}
+
+impl EngineStt {
+    pub fn new(runtime: Arc<Runtime>, on_change: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
+        Arc::new(Self {
+            runtime,
+            inner: Mutex::new(SttState {
+                loaded: None,
+                status: ModelState::Loading,
+            }),
+            on_change: Box::new(on_change),
+        })
+    }
+
+    /// 지금 설정의 `stt.default` 를 올린다. 블로킹이라 스레드에서 돈다. 모델이 없으면 [`ModelState::Missing`].
+    pub fn load_default(self: &Arc<Self>) {
+        let this = Arc::clone(self);
+        std::thread::Builder::new()
+            .name("talkloft-stt-load".into())
+            .spawn(move || {
+                let name = this.runtime.assembly().config().config.stt.default.clone();
+                if let Err(missing) = this.check(&name) {
+                    this.set_status(missing);
+                    return;
+                }
+                this.set_status(ModelState::Loading);
+                match this.runtime.load_stt(&name) {
+                    Ok(stt) => {
+                        tracing::info!(provider = %name, model = stt.model_id(), "stt loaded");
+                        let mut inner = this.lock();
+                        inner.loaded = Some((name, Arc::new(stt)));
+                        inner.status = ModelState::Ready;
+                        drop(inner);
+                        (this.on_change)();
+                    }
+                    Err(error) => {
+                        tracing::warn!(provider = %name, %error, "stt not loaded");
+                        this.set_status(ModelState::Failed {
+                            detail: error.to_string(),
+                        });
+                    }
+                }
+            })
+            .map(drop)
+            .unwrap_or_else(|error| tracing::warn!(%error, "stt loader thread not started"));
+    }
+
+    pub fn status(&self) -> ModelState {
+        self.lock().status.clone()
+    }
+
+    /// 파일을 읽거나 워커를 띄우지 않고 올릴 수 있는지만 본다(`runtime::stt::model_spec`).
+    fn check(&self, provider: &str) -> Result<(), ModelState> {
+        let assembly = self.runtime.assembly();
+        let Some(config) = assembly.config().config.stt.providers.get(provider) else {
+            return Err(ModelState::Failed {
+                detail: format!("`stt.providers` 에 `{provider}` 가 없다"),
+            });
+        };
+        match talkloft_runtime::stt::model_spec(self.runtime.models(), provider, config) {
+            Ok(_) => Ok(()),
+            Err(talkloft_runtime::stt::SttError::NotDownloaded { model, .. }) => {
+                Err(ModelState::Missing { model })
+            }
+            Err(error) => Err(ModelState::Failed {
+                detail: error.to_string(),
+            }),
+        }
+    }
+
+    fn set_status(&self, status: ModelState) {
+        self.lock().status = status;
+        (self.on_change)();
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, SttState> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl SttSource for Arc<EngineStt> {
+    fn chain(&self, provider: &str) -> Result<Arc<SttChain>, String> {
+        let loaded = self
+            .lock()
+            .loaded
+            .as_ref()
+            .filter(|(name, _)| name == provider)
+            .map(|(_, stt)| Arc::clone(stt));
+        let stt: Arc<dyn SttProvider> = match loaded {
+            Some(stt) => stt,
+            None => {
+                self.check(provider).map_err(|state| match state {
+                    ModelState::Missing { model } => format!("모델 `{model}` 을 아직 받지 않았다"),
+                    ModelState::Failed { detail } => detail,
+                    _ => "STT 모델이 준비되지 않았다".to_owned(),
+                })?;
+                Arc::new(LazyStt {
+                    name: provider.to_owned(),
+                    owner: Arc::clone(self),
+                    cell: OnceCell::new(),
+                })
+            }
+        };
+        // STT 제공자는 하나뿐이라 체인 길이 1이다. 시간 제한은 두지 않는다(설정에 STT 타임아웃이 없다).
+        Ok(Arc::new(SttChain::new(vec![ChainEntry::new(stt, None)])))
+    }
+}
+
+/// 첫 전사 때 모델을 올리는 제공자.
+struct LazyStt {
+    name: String,
+    owner: Arc<EngineStt>,
+    cell: OnceCell<Result<Arc<TranscribeCppStt>, String>>,
+}
+
+#[async_trait]
+impl SttProvider for LazyStt {
+    fn id(&self) -> &str {
+        &self.name
+    }
+
+    fn capabilities(&self) -> SttCapabilities {
+        match self.cell.get() {
+            Some(Ok(stt)) => stt.capabilities(),
+            // 올리기 전에는 모른다. 모르는 기능은 보내지 않는다(체인이 용어·문맥을 비운다).
+            _ => SttCapabilities::default(),
+        }
+    }
+
+    async fn transcribe(
+        &self,
+        req: SttRequest,
+        cancel: CancelToken,
+    ) -> Result<SttResult, ProviderError> {
+        let loaded = self
+            .cell
+            .get_or_init(|| async {
+                let owner = Arc::clone(&self.owner);
+                let name = self.name.clone();
+                owner.set_status(ModelState::Loading);
+                let result = tokio::task::spawn_blocking(move || owner.runtime.load_stt(&name))
+                    .await
+                    .map_err(|_| "stt load task failed".to_owned())
+                    .and_then(|r| r.map_err(|e| e.to_string()));
+                match &result {
+                    Ok(stt) => {
+                        let stt = Arc::new(stt.clone());
+                        let mut inner = self.owner.lock();
+                        inner.loaded = Some((self.name.clone(), Arc::clone(&stt)));
+                        inner.status = ModelState::Ready;
+                        drop(inner);
+                        (self.owner.on_change)();
+                        Ok(stt)
+                    }
+                    Err(detail) => {
+                        self.owner.set_status(ModelState::Failed {
+                            detail: detail.clone(),
+                        });
+                        Err(detail.clone())
+                    }
+                }
+            })
+            .await;
+        match loaded {
+            Ok(stt) => stt.transcribe(req, cancel).await,
+            Err(detail) => Err(ProviderError::Unavailable {
+                detail: detail.clone(),
+            }),
+        }
+    }
+}
+
+// --- 포커스·붙여넣기 ----------------------------------------------------------------------------
+
+/// Tauri 의 메인 스레드 실행(platform `MainThread`). macOS 약속 클립보드는 메인 런 루프에서 처리해야 한다.
+pub struct TauriMainThread(pub AppHandle);
+
+impl MainThread for TauriMainThread {
+    fn run(&self, task: Box<dyn FnOnce() + Send + 'static>) -> Result<(), MainThreadError> {
+        self.0
+            .run_on_main_thread(task)
+            .map_err(|e| MainThreadError(e.to_string()))
+    }
+}
+
+pub struct PlatformOutput {
+    inserter: TextInserter<SystemFocus, Paster>,
+}
+
+impl PlatformOutput {
+    pub fn new(app: AppHandle) -> Self {
+        Self {
+            inserter: TextInserter::new(SystemFocus, Paster::new(Arc::new(TauriMainThread(app)))),
+        }
+    }
+}
+
+struct Receipt(PasteInFlight);
+
+impl PendingReceipt for Receipt {
+    fn wait(self: Box<Self>) -> ReceiptStatus {
+        self.0
+            .wait()
+            .map(|s| s.receipt)
+            .unwrap_or(ReceiptStatus::NotReceived)
+    }
+}
+
+impl Output for PlatformOutput {
+    fn focused_app(&self) -> Result<FocusedApp, FocusError> {
+        SystemFocus.focused_app()
+    }
+
+    fn insert(&self, text: &str, started_in: &FocusedApp, options: &InsertOptions) -> Delivery {
+        match self.inserter.insert(text, started_in, options) {
+            Ok(InsertOutcome::Pasted(in_flight)) => Delivery::Pasted(Box::new(Receipt(in_flight))),
+            Ok(InsertOutcome::ClipboardOnly(reason)) => Delivery::ClipboardOnly(reason),
+            Err(error) => Delivery::Lost(error.to_string()),
+        }
+    }
+}
+
+// --- 화면 -----------------------------------------------------------------------------------
+
+/// 음량 이벤트는 이 간격보다 자주 보내지 않는다(초당 약 30번).
+const LEVEL_INTERVAL: Duration = Duration::from_millis(33);
+
+pub struct TauriUi {
+    pub app: AppHandle,
+    pub pill: Arc<Pill>,
+    pub last_levels: Mutex<Option<Instant>>,
+}
+
+impl UiEvents for TauriUi {
+    fn pill(&self, state: PillState) {
+        self.pill.set(state);
+    }
+
+    fn levels(&self, levels: Vec<f32>) {
+        let mut last = self
+            .last_levels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if last.is_some_and(|t| t.elapsed() < LEVEL_INTERVAL) {
+            return;
+        }
+        *last = Some(Instant::now());
+        drop(last);
+        let _ = AudioLevels(levels).emit(&self.app);
+    }
+
+    fn finished(&self, finished: DictationFinished) {
+        if let Err(error) = finished.emit(&self.app) {
+            tracing::warn!(%error, "dictation-finished not delivered");
+        }
+    }
+
+    fn open_editor(&self, id: UtteranceId, source: EditSource) {
+        windows::open_main(&self.app, &route::edit(&id.to_string(), source));
+    }
+}

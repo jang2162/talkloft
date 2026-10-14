@@ -6,7 +6,5 @@ fn main() {
     if talkloft_engine::is_worker_invocation() {
         std::process::exit(talkloft_engine::run_worker());
     }
-    tauri::Builder::default()
-        .run(tauri::generate_context!())
-        .expect("error while running talkloft-app");
+    talkloft_app::run();
 }

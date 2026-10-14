@@ -1,0 +1,233 @@
+//! 첫 실행 안내를 어디까지 했는지(onboarding.md 「준비 상태와 다시 실행」). 데이터 폴더의 상태 파일에 남긴다.
+//!
+//! 설정 파일(D-09)이 원본이라 안내 진행은 설정 파일에 쓰지 않는다. 사용자가 설정 파일을 직접 준비해 두었으면
+//! (시작할 때 만든 기본 파일이 없으면) 안내는 빠진 항목(권한, 모델)만 묻는다 — [`OnboardingMode::MissingOnly`].
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::readiness::OnboardingStep;
+
+pub const STATE_FILE: &str = "onboarding.json";
+const FILE_VERSION: u32 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum StepStatus {
+    Done,
+    Skipped,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct StepRecord {
+    pub step: OnboardingStep,
+    pub status: StepStatus,
+}
+
+/// 상태 파일 내용.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OnboardingFile {
+    pub version: u32,
+    pub completed: bool,
+    /// 마친 UTC 밀리초.
+    pub completed_at_ms: Option<i64>,
+    pub steps: Vec<StepRecord>,
+}
+
+impl Default for OnboardingFile {
+    fn default() -> Self {
+        Self {
+            version: FILE_VERSION,
+            completed: false,
+            completed_at_ms: None,
+            steps: Vec::new(),
+        }
+    }
+}
+
+impl OnboardingFile {
+    /// 같은 단계는 마지막 기록만 남긴다.
+    pub fn record(&mut self, step: OnboardingStep, status: StepStatus) {
+        self.steps.retain(|r| r.step != step);
+        self.steps.push(StepRecord { step, status });
+    }
+
+    pub fn status(&self, step: OnboardingStep) -> Option<StepStatus> {
+        self.steps.iter().find(|r| r.step == step).map(|r| r.status)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum OnboardingMode {
+    /// 모든 단계를 차례로 보인다.
+    Full,
+    /// 설정 파일을 사용자가 준비해 두었다. 할 일이 있는 단계만 보인다.
+    MissingOnly,
+}
+
+/// 화면이 받는 안내 상태.
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct OnboardingState {
+    pub completed: bool,
+    pub mode: OnboardingMode,
+    pub steps: Vec<StepView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct StepView {
+    pub step: OnboardingStep,
+    pub status: Option<StepStatus>,
+}
+
+#[derive(Debug)]
+pub struct OnboardingStore {
+    path: PathBuf,
+    /// 이번 실행에서 기본 설정 파일을 만들었다(첫 실행).
+    created_config: bool,
+}
+
+impl OnboardingStore {
+    pub fn new(data_dir: &Path, created_config: bool) -> Self {
+        Self {
+            path: data_dir.join(STATE_FILE),
+            created_config,
+        }
+    }
+
+    /// 파일이 없거나 읽지 못하면 처음 상태다. 읽지 못한 파일은 다음 저장 때 덮어쓴다.
+    pub fn load(&self) -> (OnboardingFile, bool) {
+        match std::fs::read(&self.path) {
+            Ok(bytes) => match serde_json::from_slice::<OnboardingFile>(&bytes) {
+                Ok(file) => (file, true),
+                Err(error) => {
+                    tracing::warn!(path = %self.path.display(), %error, "onboarding state unreadable; starting over");
+                    (OnboardingFile::default(), true)
+                }
+            },
+            Err(_) => (OnboardingFile::default(), false),
+        }
+    }
+
+    pub fn state(&self) -> OnboardingState {
+        let (file, existed) = self.load();
+        let mode = if !existed && !self.created_config {
+            OnboardingMode::MissingOnly
+        } else {
+            OnboardingMode::Full
+        };
+        OnboardingState {
+            completed: file.completed,
+            mode,
+            steps: OnboardingStep::ALL
+                .iter()
+                .map(|&step| StepView {
+                    step,
+                    status: file.status(step),
+                })
+                .collect(),
+        }
+    }
+
+    pub fn record(&self, step: OnboardingStep, status: StepStatus) -> io::Result<OnboardingState> {
+        let (mut file, _) = self.load();
+        file.record(step, status);
+        self.save(&file)?;
+        Ok(self.state())
+    }
+
+    /// 안내를 마쳤다(8단계 성공 또는 사용자가 닫음). 다시 실행은 [`OnboardingStore::restart`].
+    pub fn complete(&self, now_ms: i64) -> io::Result<OnboardingState> {
+        let (mut file, _) = self.load();
+        file.completed = true;
+        file.completed_at_ms = Some(now_ms);
+        self.save(&file)?;
+        Ok(self.state())
+    }
+
+    /// 「설정 도우미 다시 실행」. 설정 파일은 건드리지 않고 진행 기록만 지운다.
+    pub fn restart(&self) -> io::Result<OnboardingState> {
+        self.save(&OnboardingFile::default())?;
+        Ok(self.state())
+    }
+
+    /// 임시 파일에 쓰고 이름을 바꿔 올린다 — 쓰는 도중 꺼져도 반쯤 쓴 파일이 남지 않는다.
+    fn save(&self, file: &OnboardingFile) -> io::Result<()> {
+        let tmp = self.path.with_extension("json.tmp");
+        let bytes = serde_json::to_vec_pretty(file).map_err(io::Error::other)?;
+        std::fs::write(&tmp, bytes)?;
+        std::fs::rename(tmp, &self.path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_run_starts_in_full_mode_and_remembers_steps() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = OnboardingStore::new(dir.path(), true);
+        let state = store.state();
+        assert!(!state.completed);
+        assert_eq!(state.mode, OnboardingMode::Full);
+        assert!(state.steps.iter().all(|s| s.status.is_none()));
+
+        store
+            .record(OnboardingStep::Permissions, StepStatus::Skipped)
+            .unwrap();
+        let state = store
+            .record(OnboardingStep::Permissions, StepStatus::Done)
+            .unwrap();
+        let permissions = state
+            .steps
+            .iter()
+            .find(|s| s.step == OnboardingStep::Permissions)
+            .unwrap();
+        assert_eq!(permissions.status, Some(StepStatus::Done));
+
+        // 다시 열어도(앱 재시작) 남아 있다.
+        let again = OnboardingStore::new(dir.path(), false).state();
+        assert_eq!(again.steps, state.steps);
+        assert_eq!(again.mode, OnboardingMode::Full);
+    }
+
+    #[test]
+    fn prepared_config_without_state_asks_only_missing_items() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            OnboardingStore::new(dir.path(), false).state().mode,
+            OnboardingMode::MissingOnly
+        );
+    }
+
+    #[test]
+    fn complete_and_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = OnboardingStore::new(dir.path(), true);
+        store
+            .record(OnboardingStep::Model, StepStatus::Done)
+            .unwrap();
+        assert!(store.complete(1_000).unwrap().completed);
+        let (file, _) = store.load();
+        assert_eq!(file.completed_at_ms, Some(1_000));
+        let restarted = store.restart().unwrap();
+        assert!(!restarted.completed);
+        assert!(restarted.steps.iter().all(|s| s.status.is_none()));
+    }
+
+    #[test]
+    fn unreadable_state_file_starts_over() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(STATE_FILE), b"{not json").unwrap();
+        let store = OnboardingStore::new(dir.path(), false);
+        let state = store.state();
+        assert!(!state.completed);
+        // 파일은 있었으니 사용자가 이미 안내를 시작한 것이다.
+        assert_eq!(state.mode, OnboardingMode::Full);
+        assert!(store.complete(5).unwrap().completed);
+    }
+}

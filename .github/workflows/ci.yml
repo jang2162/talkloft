@@ -62,6 +62,12 @@ jobs:
       # node·pnpm 버전은 mise.toml 이 정본이다.
       - uses: jdx/mise-action@v2
       - run: pnpm install --frozen-lockfile
+      # tauri-specta 가 만든 `ui/src/bindings.ts` 가 Rust 명령·이벤트와 같은지 본다(workspace.md 「데스크톱 UI」).
+      # 다르면 `cargo run -p talkloft-app --example export_bindings` 로 다시 만들어 커밋한다.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo run -p talkloft-app --example export_bindings
+      - run: git diff --exit-code -- apps/desktop/ui/src/bindings.ts
       - run: pnpm --filter talkloft-ui typecheck
       - run: pnpm --filter talkloft-ui lint
       - run: pnpm --filter talkloft-ui build

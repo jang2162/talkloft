@@ -1,7 +1,94 @@
 //! 데스크톱 앱 셸(`talkloft-app`). runtime·platform·core 를 이어 받아쓰기를 끝까지 돌린다.
+//!
+//! - [`dictation`]: 받아쓰기 흐름. OS·Tauri 는 trait 뒤에 있어 가짜로 시험한다.
+//! - [`shell`]: Tauri 쪽 조립 — 실제 포트, 녹음 알약 창, 트레이, 설정 감시, 준비 상태.
+//! - [`commands`], [`events`]: 화면(React)과 주고받는 것. 타입은 [`specta_builder`] 가 `ui/src/bindings.ts` 로 낸다.
 
+pub mod commands;
 pub mod dictation;
 pub mod events;
 pub mod history;
+pub mod model_setup;
+pub mod onboarding;
+pub mod readiness;
+pub mod shell;
 
-pub fn run() {}
+use tauri::RunEvent;
+use tauri_specta::{Builder, collect_commands, collect_events};
+
+/// 커밋하는 TypeScript 파일. CI 가 다시 만들어 커밋본과 같은지 본다(workspace.md 「데스크톱 UI」).
+pub const BINDINGS_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../ui/src/bindings.ts");
+
+/// 명령과 이벤트 목록. 앱과 `examples/export_bindings.rs` 가 같은 것을 쓴다.
+pub fn specta_builder() -> Builder<tauri::Wry> {
+    Builder::<tauri::Wry>::new()
+        .commands(collect_commands![
+            commands::startup_error,
+            commands::readiness,
+            commands::pill_state,
+            commands::recent_history,
+            commands::history_detail,
+            commands::save_correction,
+            commands::fix_last,
+            commands::onboarding_state,
+            commands::record_onboarding_step,
+            commands::complete_onboarding,
+            commands::restart_onboarding,
+            commands::permission_status,
+            commands::open_permission_settings,
+            commands::retry_hotkeys,
+            commands::restart_app,
+            commands::input_devices,
+            commands::start_level_preview,
+            commands::stop_level_preview,
+            commands::model_status,
+            commands::start_model_download,
+            commands::cancel_model_download,
+            commands::practice_info,
+            commands::reload_config,
+            commands::open_config_folder,
+        ])
+        .events(collect_events![
+            events::PillState,
+            events::AudioLevels,
+            events::DictationFinished,
+            events::Navigate,
+            events::ReadinessChanged,
+            events::ConfigReloaded,
+            model_setup::ModelDownload,
+        ])
+}
+
+/// TypeScript 바인딩 내용. 생성 파일의 머리말은 사람이 고치지 않게 알린다.
+pub fn export_bindings(path: &str) -> Result<(), String> {
+    specta_builder()
+        .export(
+            specta_typescript::Typescript::default()
+                .header("// 이 파일은 `cargo run -p talkloft-app --example export_bindings` 가 만든다. 손으로 고치지 않는다.\n// @ts-nocheck"),
+            path,
+        )
+        .map_err(|e| e.to_string())
+}
+
+pub fn run() {
+    let builder = specta_builder();
+    tauri::Builder::default()
+        .manage(shell::Shell::default())
+        .invoke_handler(builder.invoke_handler())
+        .setup(move |app| {
+            builder.mount_events(app);
+            shell::start(app.handle());
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building talkloft-app")
+        .run(|_app, event| {
+            // 설정 창을 닫아도 트레이 앱으로 계속 돈다. 끝내는 것은 트레이 「종료」(`exit(0)`, 코드가 있다)뿐이다.
+            if let RunEvent::ExitRequested {
+                code: None, api, ..
+            } = event
+            {
+                api.prevent_exit();
+            }
+        });
+}

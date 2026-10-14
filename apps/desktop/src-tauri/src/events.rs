@@ -88,11 +88,46 @@ pub struct DictationFinished {
     pub latency_ms: Option<u32>,
 }
 
-/// 편집 창을 이 발화로 연다(`fix_last`).
+/// 설정 창을 이 화면으로 옮긴다(`fix_last` 의 편집 창, 트레이의 「할 일」 → 안내 단계). 경로는 [`route`] 가 만든다.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, Event)]
-pub struct OpenEditor {
-    pub utterance_id: String,
-    pub source: EditSource,
+pub struct Navigate {
+    pub route: String,
+}
+
+/// 설정 창 경로. 화면(`ui/src`)의 라우터와 같은 모양이어야 한다.
+pub mod route {
+    use super::EditSource;
+    use crate::readiness::OnboardingStep;
+
+    pub const HOME: &str = "/";
+    pub const HISTORY: &str = "/history";
+
+    pub fn edit(utterance_id: &str, source: EditSource) -> String {
+        let source = match source {
+            EditSource::HistoryEdit => "history_edit",
+            EditSource::FixLast => "fix_last",
+        };
+        format!("/edit/{utterance_id}/{source}")
+    }
+
+    pub fn onboarding(step: OnboardingStep) -> String {
+        let step = serde_json::to_value(step)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        format!("/onboarding/{step}")
+    }
+}
+
+/// 준비 상태가 바뀌었다(트레이와 설정 창이 함께 본다).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, Event)]
+pub struct ReadinessChanged(pub crate::readiness::Readiness);
+
+/// 설정을 다시 읽었다. `messages` 는 오류·경고 위치(파일·줄·키 경로)와 사유다 — 설정 값이지 받아쓴 내용이 아니다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, Event)]
+pub struct ConfigReloaded {
+    pub applied: bool,
+    pub messages: Vec<String>,
 }
 
 /// 결과를 고친 곳(`correction.source`).

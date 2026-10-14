@@ -1,0 +1,325 @@
+//! 준비 상태(onboarding.md 「준비 상태와 다시 실행」): 트레이 메뉴 맨 위의 「준비됨」 또는 「할 일 N개」와,
+//! 눌렀을 때 갈 첫 실행 안내 단계.
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use talkloft_platform::PermissionState;
+
+/// 첫 실행 안내 단계(onboarding.md 「단계」 중 1단계 범위: 1~5, 8).
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum OnboardingStep {
+    /// 1. 무엇이 어디로 가는지.
+    Intro,
+    /// 2. 권한(macOS 마이크 → 접근성, Windows 마이크 개인정보 설정).
+    Permissions,
+    /// 3. 입력 장치와 음량.
+    Microphone,
+    /// 4. STT 모델 받기.
+    Model,
+    /// 5. 단축키 연습.
+    Practice,
+    /// 8. 다른 앱에서 해 보기.
+    TryElsewhere,
+}
+
+impl OnboardingStep {
+    pub const ALL: [OnboardingStep; 6] = [
+        Self::Intro,
+        Self::Permissions,
+        Self::Microphone,
+        Self::Model,
+        Self::Practice,
+        Self::TryElsewhere,
+    ];
+}
+
+/// STT 모델의 지금 상태.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModelState {
+    Ready,
+    /// 엔진 워커에 올리는 중(준비 운전 포함, 수 초).
+    Loading,
+    Missing {
+        model: String,
+    },
+    Downloading {
+        percent: u8,
+    },
+    /// 받았지만 올리지 못했거나 받기에 실패했다. 사유에 내용은 없다(경로·오류 종류).
+    Failed {
+        detail: String,
+    },
+}
+
+/// 단축키 서비스의 지금 상태.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HotkeyState {
+    /// 감시가 돌고 있다. 등록하지 못한 단축키 목록.
+    Running { failures: Vec<HotkeyFailure> },
+    /// 감시를 시작하지 못했다. 접근성 권한이 없으면 권한 쪽 할 일로 이미 센다.
+    NotStarted { detail: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct HotkeyFailure {
+    /// `record`, `cancel`, `profile:ai_coding` 처럼.
+    pub action: String,
+    pub keys: String,
+    pub error: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadinessInput {
+    pub accessibility: PermissionState,
+    pub microphone: PermissionState,
+    pub model: ModelState,
+    pub hotkeys: HotkeyState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct Readiness {
+    pub ready: bool,
+    pub todos: Vec<Todo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct Todo {
+    pub item: TodoItem,
+    /// 누르면 갈 안내 단계.
+    pub step: OnboardingStep,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TodoItem {
+    AccessibilityMissing,
+    MicrophoneDenied,
+    /// 아직 묻지 않았다(macOS). 녹음을 처음 열 때 시스템 창이 뜬다.
+    MicrophoneNotAsked,
+    ModelMissing {
+        model: String,
+    },
+    ModelDownloading {
+        percent: u8,
+    },
+    ModelLoading,
+    ModelFailed {
+        detail: String,
+    },
+    /// 접근성 권한은 있는데 단축키 감시를 시작하지 못했다. 앱 다시 시작을 권한다(onboarding.md 「권한 (macOS)」).
+    HotkeysNotStarted {
+        detail: String,
+        restart_suggested: bool,
+    },
+    HotkeyFailed(HotkeyFailure),
+}
+
+pub fn compute(input: &ReadinessInput) -> Readiness {
+    let mut todos = Vec::new();
+    let mut push = |item, step| todos.push(Todo { item, step });
+    let accessibility_missing = matches!(input.accessibility, PermissionState::Denied);
+    if accessibility_missing {
+        push(TodoItem::AccessibilityMissing, OnboardingStep::Permissions);
+    }
+    match input.microphone {
+        PermissionState::Denied | PermissionState::Restricted => {
+            push(TodoItem::MicrophoneDenied, OnboardingStep::Permissions)
+        }
+        PermissionState::NotDetermined => {
+            push(TodoItem::MicrophoneNotAsked, OnboardingStep::Permissions)
+        }
+        PermissionState::Granted | PermissionState::NotRequired | PermissionState::Unknown => {}
+    }
+    match &input.model {
+        ModelState::Ready => {}
+        ModelState::Loading => push(TodoItem::ModelLoading, OnboardingStep::Model),
+        ModelState::Missing { model } => push(
+            TodoItem::ModelMissing {
+                model: model.clone(),
+            },
+            OnboardingStep::Model,
+        ),
+        ModelState::Downloading { percent } => push(
+            TodoItem::ModelDownloading { percent: *percent },
+            OnboardingStep::Model,
+        ),
+        ModelState::Failed { detail } => push(
+            TodoItem::ModelFailed {
+                detail: detail.clone(),
+            },
+            OnboardingStep::Model,
+        ),
+    }
+    match &input.hotkeys {
+        HotkeyState::Running { failures } => {
+            for failure in failures {
+                push(
+                    TodoItem::HotkeyFailed(failure.clone()),
+                    OnboardingStep::Practice,
+                );
+            }
+        }
+        // 권한이 없어서라면 권한 할 일 하나로 충분하다.
+        HotkeyState::NotStarted { .. } if accessibility_missing => {}
+        HotkeyState::NotStarted { detail } => push(
+            TodoItem::HotkeysNotStarted {
+                detail: detail.clone(),
+                restart_suggested: true,
+            },
+            OnboardingStep::Permissions,
+        ),
+    }
+    Readiness {
+        ready: todos.is_empty(),
+        todos,
+    }
+}
+
+/// 트레이 메뉴 맨 위 줄.
+pub fn tray_label(readiness: &Readiness) -> String {
+    if readiness.ready {
+        "준비됨".to_owned()
+    } else {
+        format!("할 일 {}개", readiness.todos.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all_good() -> ReadinessInput {
+        ReadinessInput {
+            accessibility: PermissionState::Granted,
+            microphone: PermissionState::Granted,
+            model: ModelState::Ready,
+            hotkeys: HotkeyState::Running {
+                failures: Vec::new(),
+            },
+        }
+    }
+
+    fn items(input: &ReadinessInput) -> Vec<(TodoItem, OnboardingStep)> {
+        compute(input)
+            .todos
+            .into_iter()
+            .map(|t| (t.item, t.step))
+            .collect()
+    }
+
+    #[test]
+    fn everything_in_place_is_ready() {
+        let readiness = compute(&all_good());
+        assert!(readiness.ready);
+        assert_eq!(tray_label(&readiness), "준비됨");
+    }
+
+    #[test]
+    fn design_example_counts_two_todos() {
+        // onboarding.md 「준비 상태와 다시 실행」 예: 접근성 권한 없음, 모델 받는 중.
+        let input = ReadinessInput {
+            accessibility: PermissionState::Denied,
+            model: ModelState::Downloading { percent: 40 },
+            hotkeys: HotkeyState::NotStarted {
+                detail: "접근성 권한이 없어 단축키를 등록할 수 없다".into(),
+            },
+            ..all_good()
+        };
+        let readiness = compute(&input);
+        assert_eq!(tray_label(&readiness), "할 일 2개");
+        assert_eq!(
+            items(&input),
+            vec![
+                (TodoItem::AccessibilityMissing, OnboardingStep::Permissions),
+                (
+                    TodoItem::ModelDownloading { percent: 40 },
+                    OnboardingStep::Model
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn hotkeys_failing_with_permission_suggests_restart() {
+        let input = ReadinessInput {
+            hotkeys: HotkeyState::NotStarted {
+                detail: "event tap".into(),
+            },
+            ..all_good()
+        };
+        assert_eq!(
+            items(&input),
+            vec![(
+                TodoItem::HotkeysNotStarted {
+                    detail: "event tap".into(),
+                    restart_suggested: true
+                },
+                OnboardingStep::Permissions
+            )]
+        );
+    }
+
+    #[test]
+    fn each_failed_hotkey_is_a_todo_on_the_practice_step() {
+        let failure = HotkeyFailure {
+            action: "profile:ai_coding".into(),
+            keys: "right_cmd".into(),
+            error: "taken".into(),
+        };
+        let input = ReadinessInput {
+            hotkeys: HotkeyState::Running {
+                failures: vec![failure.clone(), failure.clone()],
+            },
+            ..all_good()
+        };
+        assert_eq!(compute(&input).todos.len(), 2);
+        assert_eq!(compute(&input).todos[0].step, OnboardingStep::Practice);
+    }
+
+    #[test]
+    fn microphone_states() {
+        for (state, item) in [
+            (PermissionState::Denied, Some(TodoItem::MicrophoneDenied)),
+            (
+                PermissionState::Restricted,
+                Some(TodoItem::MicrophoneDenied),
+            ),
+            (
+                PermissionState::NotDetermined,
+                Some(TodoItem::MicrophoneNotAsked),
+            ),
+            (PermissionState::Unknown, None),
+            (PermissionState::NotRequired, None),
+        ] {
+            let input = ReadinessInput {
+                microphone: state,
+                ..all_good()
+            };
+            assert_eq!(
+                compute(&input).todos.first().map(|t| t.item.clone()),
+                item,
+                "{state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn model_states_point_to_the_model_step() {
+        for model in [
+            ModelState::Loading,
+            ModelState::Missing { model: "m".into() },
+            ModelState::Failed { detail: "x".into() },
+        ] {
+            let input = ReadinessInput {
+                model,
+                ..all_good()
+            };
+            let readiness = compute(&input);
+            assert!(!readiness.ready);
+            assert_eq!(readiness.todos[0].step, OnboardingStep::Model);
+        }
+    }
+}

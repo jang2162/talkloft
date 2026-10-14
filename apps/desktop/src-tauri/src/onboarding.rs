@@ -35,6 +35,14 @@ pub struct OnboardingFile {
     /// 마친 UTC 밀리초.
     pub completed_at_ms: Option<i64>,
     pub steps: Vec<StepRecord>,
+    /// 파일을 처음 만들 때 정한 안내 모드. 이 필드가 없는 옛 파일은 `Full` 이다. 매번 다시 계산하면 첫 단계를 기록하는
+    /// 순간(파일이 생기는 순간) `MissingOnly` 가 `Full` 로 바뀐다.
+    #[serde(default = "full")]
+    pub mode: OnboardingMode,
+}
+
+fn full() -> OnboardingMode {
+    OnboardingMode::Full
 }
 
 impl Default for OnboardingFile {
@@ -44,6 +52,7 @@ impl Default for OnboardingFile {
             completed: false,
             completed_at_ms: None,
             steps: Vec::new(),
+            mode: OnboardingMode::Full,
         }
     }
 }
@@ -60,7 +69,7 @@ impl OnboardingFile {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum OnboardingMode {
     /// 모든 단계를 차례로 보인다.
@@ -114,10 +123,10 @@ impl OnboardingStore {
 
     pub fn state(&self) -> OnboardingState {
         let (file, existed) = self.load();
-        let mode = if !existed && !self.created_config {
-            OnboardingMode::MissingOnly
+        let mode = if existed {
+            file.mode
         } else {
-            OnboardingMode::Full
+            self.initial_mode()
         };
         OnboardingState {
             completed: file.completed,
@@ -132,8 +141,30 @@ impl OnboardingStore {
         }
     }
 
+    /// 상태 파일이 아직 없을 때의 모드.
+    fn initial_mode(&self) -> OnboardingMode {
+        if self.created_config {
+            OnboardingMode::Full
+        } else {
+            OnboardingMode::MissingOnly
+        }
+    }
+
+    /// 파일이 없으면 처음 상태에 지금 정한 모드를 넣어 돌려준다(첫 저장 때 파일에 남는다).
+    fn load_for_update(&self) -> OnboardingFile {
+        let (file, existed) = self.load();
+        if existed {
+            file
+        } else {
+            OnboardingFile {
+                mode: self.initial_mode(),
+                ..file
+            }
+        }
+    }
+
     pub fn record(&self, step: OnboardingStep, status: StepStatus) -> io::Result<OnboardingState> {
-        let (mut file, _) = self.load();
+        let mut file = self.load_for_update();
         file.record(step, status);
         self.save(&file)?;
         Ok(self.state())
@@ -141,14 +172,14 @@ impl OnboardingStore {
 
     /// 안내를 마쳤다(8단계 성공 또는 사용자가 닫음). 다시 실행은 [`OnboardingStore::restart`].
     pub fn complete(&self, now_ms: i64) -> io::Result<OnboardingState> {
-        let (mut file, _) = self.load();
+        let mut file = self.load_for_update();
         file.completed = true;
         file.completed_at_ms = Some(now_ms);
         self.save(&file)?;
         Ok(self.state())
     }
 
-    /// 「설정 도우미 다시 실행」. 설정 파일은 건드리지 않고 진행 기록만 지운다.
+    /// 「설정 도우미 다시 실행」. 설정 파일은 건드리지 않고 진행 기록만 지운다. 사람이 다시 실행했으니 모든 단계를 보인다.
     pub fn restart(&self) -> io::Result<OnboardingState> {
         self.save(&OnboardingFile::default())?;
         Ok(self.state())
@@ -201,6 +232,39 @@ mod tests {
         assert_eq!(
             OnboardingStore::new(dir.path(), false).state().mode,
             OnboardingMode::MissingOnly
+        );
+    }
+
+    #[test]
+    fn missing_only_mode_survives_recording_steps_and_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = OnboardingStore::new(dir.path(), false);
+        let state = store
+            .record(OnboardingStep::Model, StepStatus::Done)
+            .unwrap();
+        assert_eq!(state.mode, OnboardingMode::MissingOnly);
+        // 앱을 다시 켜도(이번엔 기본 파일을 만들었다고 해도) 처음 정한 모드를 쓴다.
+        assert_eq!(
+            OnboardingStore::new(dir.path(), true).state().mode,
+            OnboardingMode::MissingOnly
+        );
+        assert_eq!(store.complete(1).unwrap().mode, OnboardingMode::MissingOnly);
+        // 「설정 도우미 다시 실행」은 모든 단계를 보인다.
+        assert_eq!(store.restart().unwrap().mode, OnboardingMode::Full);
+        assert_eq!(store.state().mode, OnboardingMode::Full);
+    }
+
+    #[test]
+    fn old_state_file_without_mode_reads_as_full() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(STATE_FILE),
+            br#"{"version":1,"completed":false,"completed_at_ms":null,"steps":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            OnboardingStore::new(dir.path(), false).state().mode,
+            OnboardingMode::Full
         );
     }
 

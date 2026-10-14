@@ -1,7 +1,13 @@
 //! 녹음 알약 창(floating-ui.md 「상태와 화면」·「포커스 처리」·「위치」의 1단계 범위).
 //!
-//! 포커스를 빼앗지 않는다: 창을 `focusable(false)` 로 만들어 Windows 는 `WS_EX_NOACTIVATE`(tao 가 켠다), macOS 는
-//! 키·메인 창이 될 수 없게 하고, 띄울 때 `orderFrontRegardless` 로 앞에만 올린다(앱을 활성화하지 않는다).
+//! 포커스를 빼앗지 않는다: 창을 `focusable(false)` 로 만들고(macOS 는 키·메인 창이 될 수 없고, Windows 는
+//! `WS_EX_NOACTIVATE` 스타일), 띄울 때는 Tauri `show()` 를 쓰지 않고 OS 호출로 활성화 없이 띄운다 — macOS 는
+//! `orderFrontRegardless`, Windows 는 `ShowWindow(SW_SHOWNOACTIVATE)`.
+//!
+//! ⚠ Windows 에서 `window.show()` 를 쓰면 안 된다: tao 0.37 은 창을 만든 직후에만 `SW_SHOWNOACTIVATE` 를 쓰고 그 뒤로는
+//! `SW_SHOW`(활성화하고 보인다)다(`window_state.rs` `apply_diff`). 알약이 활성화되면 붙여넣기 직전 다시 읽은 포커스가
+//! 알약이 되어 모든 받아쓰기가 클립보드에만 남는다(규칙 7). 그리고 OS 호출로 띄운 창은 tao 가 숨긴 줄로 알고 있어
+//! `window.hide()` 가 아무것도 하지 않으므로(바뀐 플래그가 없으면 건너뛴다) 숨김도 같은 OS 호출로 한다.
 //! 1단계 알약은 키 입력을 받지 않아 nonactivating `NSPanel` 로 바꾸지 않았다 — 키 입력이 필요한 미리보기 패널(5단계)
 //! 때 바꾼다(보고서 「설계와 달라진 점」).
 //!
@@ -90,8 +96,8 @@ impl Pill {
         if visible {
             place(&self.app, &window);
             show_without_focus(&window);
-        } else if let Err(error) = window.hide() {
-            tracing::warn!(%error, "pill not hidden");
+        } else {
+            hide(&window);
         }
         if let PillState::Notice { notice } = &state {
             let shown_for = match notice {
@@ -159,11 +165,59 @@ fn show_without_focus(window: &WebviewWindow) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "macos")]
+fn hide(window: &WebviewWindow) {
+    if let Err(error) = window.hide() {
+        tracing::warn!(%error, "pill not hidden");
+    }
+}
+
+#[cfg(windows)]
 fn show_without_focus(window: &WebviewWindow) {
-    // `focusable(false)` 창은 tao 가 `SW_SHOWNOACTIVATE` 로 띄운다.
+    show_window(
+        window,
+        windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE,
+    );
+}
+
+#[cfg(windows)]
+fn hide(window: &WebviewWindow) {
+    show_window(window, windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
+}
+
+/// 창을 만든 스레드(메인)에서 `ShowWindow` 를 부른다.
+#[cfg(windows)]
+fn show_window(
+    window: &WebviewWindow,
+    command: windows::Win32::UI::WindowsAndMessaging::SHOW_WINDOW_CMD,
+) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::ShowWindow;
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    // HWND 는 Send 가 아니라 주소로 넘긴다. 창은 앱이 끝날 때까지 살아 있다.
+    let address = hwnd.0 as isize;
+    let result = window.run_on_main_thread(move || {
+        // SAFETY: tao 가 만든 창 핸들이다. 반환값은 「전에 보였는가」라 오류가 아니다.
+        let _ = unsafe { ShowWindow(HWND(address as *mut core::ffi::c_void), command) };
+    });
+    if let Err(error) = result {
+        tracing::warn!(%error, "pill visibility not changed");
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn show_without_focus(window: &WebviewWindow) {
     if let Err(error) = window.show() {
         tracing::warn!(%error, "pill not shown");
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn hide(window: &WebviewWindow) {
+    if let Err(error) = window.hide() {
+        tracing::warn!(%error, "pill not hidden");
     }
 }
 

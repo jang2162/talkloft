@@ -14,6 +14,7 @@ mod provider;
 mod replace;
 mod sensitive;
 mod stt;
+pub mod tone;
 
 #[cfg(test)]
 mod fakes;

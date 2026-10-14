@@ -6,14 +6,16 @@ use std::fmt::Write as _;
 use serde::Serialize;
 use talkloft_core::Sensitive;
 
+use crate::manifest::Mic;
 use crate::outputs::StageTexts;
 use crate::report::key_list;
 use crate::score::{ItemKey, ItemResult};
-use crate::summary::{Aggregate, Unit, format_value};
+use crate::summary::{Aggregate, Unit, format_value, mic_role};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Comparison {
-    pub metrics: Vec<MetricDelta>,
+    /// 마이크별 지표 차이. 두 실행 어느 쪽에든 발화가 있는 마이크만.
+    pub metrics: BTreeMap<Mic, Vec<MetricDelta>>,
     /// 어느 단계든 텍스트가 달라진 발화.
     pub changed: Vec<ChangedItem>,
     pub only_in_a: Vec<ItemKey>,
@@ -43,22 +45,34 @@ pub struct ChangedItem {
     pub b: StageTexts,
 }
 
-/// 지표는 각 실행의 `items.jsonl` 전체로 다시 계산한다. 발화 짝은 (ID, 마이크)로 맞춘다.
+/// 지표는 각 실행의 `items.jsonl` 전체로 마이크마다 다시 계산한다(`RunSummary` 와 같은 이유로 마이크를
+/// 섞지 않는다). 발화 짝은 (ID, 마이크)로 맞춘다.
 pub fn compare(a: &[ItemResult], b: &[ItemResult]) -> Comparison {
-    let rows_a = Aggregate::from_items(a).rows();
-    let rows_b = Aggregate::from_items(b).rows();
-    let metrics = rows_a
-        .into_iter()
-        .zip(rows_b)
-        .map(|(ra, rb)| MetricDelta {
-            key: ra.key,
-            label: ra.label,
-            unit: ra.unit,
-            a: ra.value,
-            b: rb.value,
-            delta: ra.value.zip(rb.value).map(|(x, y)| y - x),
-        })
-        .collect();
+    let mut metrics = BTreeMap::new();
+    for mic in [Mic::Builtin, Mic::Usb] {
+        let of_mic = |items: &[ItemResult]| -> Vec<ItemResult> {
+            items.iter().filter(|i| i.mic == mic).cloned().collect()
+        };
+        let (items_a, items_b) = (of_mic(a), of_mic(b));
+        if items_a.is_empty() && items_b.is_empty() {
+            continue;
+        }
+        let rows_a = Aggregate::from_items(&items_a).rows();
+        let rows_b = Aggregate::from_items(&items_b).rows();
+        let deltas = rows_a
+            .into_iter()
+            .zip(rows_b)
+            .map(|(ra, rb)| MetricDelta {
+                key: ra.key,
+                label: ra.label,
+                unit: ra.unit,
+                a: ra.value,
+                b: rb.value,
+                delta: ra.value.zip(rb.value).map(|(x, y)| y - x),
+            })
+            .collect();
+        metrics.insert(mic, deltas);
+    }
 
     let index = |items: &[ItemResult]| -> BTreeMap<ItemKey, ItemResult> {
         items.iter().map(|i| (i.key(), i.clone())).collect()
@@ -104,20 +118,27 @@ impl Comparison {
     /// 사람이 읽는 비교표. 바뀐 발화는 단계별 텍스트를 나란히 싣는다 — 사용자가 직접 연 결과를
     /// 표준 출력으로 보여 주는 것이라 로그 규칙(D-24)의 대상이 아니다.
     pub fn render(&self) -> String {
-        let mut out =
-            String::from("## 지표\n\n| 지표 | A | B | 차이 |\n| --- | --- | --- | --- |\n");
-        for m in &self.metrics {
+        let mut out = String::new();
+        for (&mic, deltas) in &self.metrics {
             let _ = writeln!(
                 out,
-                "| {} | {} | {} | {} |",
-                m.label,
-                format_value(m.a, m.unit),
-                format_value(m.b, m.unit),
-                format_delta(m.delta, m.unit)
+                "## 지표 — {mic} ({})\n\n| 지표 | A | B | 차이 |\n| --- | --- | --- | --- |",
+                mic_role(mic)
             );
+            for m in deltas {
+                let _ = writeln!(
+                    out,
+                    "| {} | {} | {} | {} |",
+                    m.label,
+                    format_value(m.a, m.unit),
+                    format_value(m.b, m.unit),
+                    format_delta(m.delta, m.unit)
+                );
+            }
+            out.push('\n');
         }
 
-        let _ = writeln!(out, "\n## 결과가 바뀐 발화 ({})", self.changed.len());
+        let _ = writeln!(out, "## 결과가 바뀐 발화 ({})", self.changed.len());
         for c in &self.changed {
             let _ = writeln!(
                 out,

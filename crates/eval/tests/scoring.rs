@@ -2,7 +2,7 @@
 
 use talkloft_eval::{
     CharErrors, EvalError, ItemKey, ItemResult, Manifest, Mic, MicFilter, Ratio, Register, RunInfo,
-    SentenceTone, SplitFilter, Summary, ToneClassifier, compare, parse_stage_outputs,
+    RunSummary, SentenceTone, SplitFilter, Summary, ToneClassifier, compare, parse_stage_outputs,
     read_items_jsonl, render_summary_md, score_outputs, write_run,
 };
 
@@ -262,12 +262,13 @@ fn run_info(missing: Vec<ItemKey>) -> RunInfo {
 #[test]
 fn summary_md_format() {
     let scoring = score(Some(&fake_classifier));
-    let summary = Summary::from_items(&scoring.items);
+    let summary = RunSummary::from_items(&scoring.items, MicFilter::Builtin);
     let md = render_summary_md(&run_info(vec![ItemKey::new("x-001", Mic::Usb)]), &summary);
 
     for line in [
         "# 평가 결과 test-run",
-        "## 지표",
+        "## 내장 마이크 (builtin, 기준)",
+        "### 지표",
         "| 지표 | 값 | 발화 수 | 목표 |",
         "| STT CER | 38.5% | 2 | - |",
         "| 최종 CER | 64.3% | 2 | - |",
@@ -280,12 +281,12 @@ fn summary_md_format() {
         "| 폴백 비율 | 100.0% | 1 | 기록 |",
         "| 꼬리 지연 p50 | 900 ms | 2 | - |",
         "| 꼬리 지연 p90 | 1500 ms | 2 | 정상 경로 2초 이하 |",
-        "## 범주별",
+        "### 범주별",
         "| messenger | 1 | 45.5% | 75.0% | 100.0% | 100.0% | 0.0% |",
         "| short | 1 | 0.0% | 0.0% | - | - | 100.0% |",
-        "## 최종 CER이 높은 발화",
+        "### 최종 CER이 높은 발화",
         "| msg-001 | builtin | messenger | 75.0% |",
-        "## 답변·요약 확인 후보",
+        "### 답변·요약 확인 후보",
         "- msg-001 (builtin)",
         "- 출력 없음: x-001 (usb)",
     ] {
@@ -305,7 +306,10 @@ fn summary_md_marks_unmeasured_tone() {
     let scoring = score(None);
     let mut info = run_info(vec![]);
     info.tone_classifier = false;
-    let md = render_summary_md(&info, &Summary::from_items(&scoring.items));
+    let md = render_summary_md(
+        &info,
+        &RunSummary::from_items(&scoring.items, MicFilter::Builtin),
+    );
     assert!(
         md.contains("| 말투 등급 유지율 | - | 0 | 98% 이상 |"),
         "{md}"
@@ -318,7 +322,7 @@ fn items_jsonl_round_trips_and_rescores() {
     let scoring = score(Some(&fake_classifier));
     let dir = tempfile::tempdir().unwrap();
     let run_dir = dir.path().join("results/test-run");
-    let summary = Summary::from_items(&scoring.items);
+    let summary = RunSummary::from_items(&scoring.items, MicFilter::Builtin);
     write_run(&run_dir, &run_info(vec![]), &scoring.items, &summary).unwrap();
 
     let jsonl = std::fs::read_to_string(run_dir.join("items.jsonl")).unwrap();
@@ -390,7 +394,10 @@ fn compare_shows_metric_deltas_and_changed_items() {
         .join("\n"));
 
     let cmp = compare(&a, &b);
-    let final_cer = cmp.metrics.iter().find(|m| m.key == "final_cer").unwrap();
+    let final_cer = cmp.metrics[&Mic::Builtin]
+        .iter()
+        .find(|m| m.key == "final_cer")
+        .unwrap();
     // a: (9 + 0 + 0) / (12 + 2 + 1), b: 0 / (12 + 2)
     assert_eq!(final_cer.a, Some(9.0 / 15.0));
     assert_eq!(final_cer.b, Some(0.0));
@@ -408,4 +415,99 @@ fn compare_shows_metric_deltas_and_changed_items() {
     assert!(text.contains("server React 배포했습니다."), "{text}");
     assert!(text.contains("서버 React 배포했어요."), "{text}");
     assert!(text.contains("hold-001 (builtin)"), "{text}");
+}
+
+const USB_OUTPUTS: &str = r#"{"id":"msg-001","mic":"usb","texts":{"stt":"서버 React 배포했어","replaced":"서버 React 배포했어","final":"서버 React 배포했어요."}}"#;
+
+fn score_all_mics(usb: &str) -> Vec<ItemResult> {
+    let manifest = Manifest::parse(MANIFEST).unwrap();
+    score_outputs(
+        &manifest,
+        parse_stage_outputs(&format!("{OUTPUTS}\n{usb}")).unwrap(),
+        SplitFilter::Dev,
+        MicFilter::All,
+        Some(&fake_classifier),
+    )
+    .unwrap()
+    .items
+}
+
+/// evaluation.md 「마이크 비교」: 목표는 내장 마이크로 판단하고 USB 는 같은 지표를 참고로 따로 낸다.
+#[test]
+fn summary_splits_by_mic() {
+    let items = score_all_mics(USB_OUTPUTS);
+    let run = RunSummary::from_items(&items, MicFilter::All);
+    let builtin = &run.mics[&Mic::Builtin];
+    let usb = &run.mics[&Mic::Usb];
+    // 내장 마이크 값은 USB 줄이 더해져도 그대로다: (9 + 0) / (12 + 2).
+    assert_eq!(builtin.metrics.items, 2);
+    assert_eq!(builtin.metrics.final_cer.value, CharErrors::new(9, 14));
+    // USB 는 msg-001 하나, 결과가 정답과 같다.
+    assert_eq!(usb.metrics.items, 1);
+    assert_eq!(usb.metrics.stt_cer.value, CharErrors::new(0, 11));
+    assert_eq!(usb.metrics.final_cer.value, CharErrors::new(0, 12));
+    assert!(usb.review_candidates.is_empty());
+    assert_eq!(run.items(), 3);
+
+    let only = RunSummary::from_items(&items, MicFilter::Builtin);
+    assert_eq!(only.mics.keys().collect::<Vec<_>>(), [&Mic::Builtin]);
+
+    let mut info = run_info(vec![]);
+    info.mic = MicFilter::All;
+    let md = render_summary_md(&info, &run);
+    let (builtin_md, usb_md) = md.split_at(md.find("## USB 마이크 (usb, 참고)").unwrap());
+    assert!(
+        builtin_md.contains("## 내장 마이크 (builtin, 기준)"),
+        "{md}"
+    );
+    assert!(
+        builtin_md
+            .lines()
+            .any(|l| l == "| 최종 CER | 64.3% | 2 | - |"),
+        "{md}"
+    );
+    assert!(builtin_md.contains("95% 이상"), "{md}");
+    // USB 표에는 목표 칸이 없다.
+    assert!(
+        usb_md.lines().any(|l| l == "| 지표 | 값 | 발화 수 |"),
+        "{md}"
+    );
+    assert!(
+        usb_md.lines().any(|l| l == "| 최종 CER | 0.0% | 1 |"),
+        "{md}"
+    );
+    assert!(!usb_md.contains("95% 이상"), "{md}");
+}
+
+#[test]
+fn compare_splits_metrics_by_mic() {
+    let a = score_all_mics(USB_OUTPUTS);
+    let b = score_all_mics(
+        &USB_OUTPUTS.replace("서버 React 배포했어요.", "server React 배포했습니다."),
+    );
+    let cmp = compare(&a, &b);
+    let final_cer = |mic: Mic| {
+        cmp.metrics[&mic]
+            .iter()
+            .find(|m| m.key == "final_cer")
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(final_cer(Mic::Builtin).delta, Some(0.0));
+    let usb = final_cer(Mic::Usb);
+    assert_eq!((usb.a, usb.b), (Some(0.0), Some(0.75)));
+    assert_eq!(cmp.changed.len(), 1);
+    assert_eq!(cmp.changed[0].key, ItemKey::new("msg-001", Mic::Usb));
+
+    let text = cmp.render();
+    let (builtin_txt, usb_txt) = text.split_at(text.find("## 지표 — usb (참고)").unwrap());
+    assert!(builtin_txt.contains("## 지표 — builtin (기준)"), "{text}");
+    assert!(
+        builtin_txt.contains("| 최종 CER | 64.3% | 64.3% | +0.0%p |"),
+        "{text}"
+    );
+    assert!(
+        usb_txt.contains("| 최종 CER | 0.0% | 75.0% | +75.0%p |"),
+        "{text}"
+    );
 }

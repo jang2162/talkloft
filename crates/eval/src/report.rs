@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::error::EvalError;
-use crate::manifest::{MicFilter, SplitFilter};
+use crate::manifest::{Mic, MicFilter, SplitFilter};
 use crate::outputs::parse_jsonl;
 use crate::score::{ItemKey, ItemResult, REVIEW_CER_THRESHOLD};
-use crate::summary::{Aggregate, Summary, Unit, format_value};
+use crate::summary::{Aggregate, RunSummary, Summary, Unit, format_value, mic_role};
 
 pub const ITEMS_FILE: &str = "items.jsonl";
 pub const SUMMARY_FILE: &str = "summary.md";
@@ -36,9 +36,8 @@ pub struct RunInfo {
 ///
 /// ID·범주·수치만 싣고 발화 내용은 싣지 않는다. 결정에 쓴 실행의 `summary.md` 는 `eval/reports/` 에
 /// 커밋되고(evaluation.md 「저장 위치」), 내용은 같은 폴더의 `items.jsonl` 에 이미 있다.
-pub fn render_summary_md(info: &RunInfo, summary: &Summary) -> String {
+pub fn render_summary_md(info: &RunInfo, summary: &RunSummary) -> String {
     let mut md = String::new();
-    let m = &summary.metrics;
     let _ = writeln!(md, "# 평가 결과 {}\n", info.run_id);
     let _ = writeln!(md, "- 모드: {}", info.mode);
     let _ = writeln!(md, "- 매니페스트: {}", info.manifest.display());
@@ -51,31 +50,53 @@ pub fn render_summary_md(info: &RunInfo, summary: &Summary) -> String {
         filter_name(&info.split),
         filter_name(&info.mic)
     );
-    let _ = writeln!(md, "- 채점한 발화: {}", m.items);
+    let _ = writeln!(md, "- 채점한 발화: {}", summary.items());
     let _ = writeln!(md, "- 건너뛴 출력 줄: {}", info.skipped);
     let _ = writeln!(md, "- 출력 없음: {}", key_list(&info.missing));
+    if !info.tone_classifier {
+        md.push_str("- 말투 등급·종결 어미 유지율은 말투 분류기를 붙이지 않아 재지 않았다.\n");
+    }
+    md.push_str(
+        "- 답변·요약 실패 건수와 출력 검사 오탐은 사람이 확인해 센다. 「답변·요약 확인 후보」를 본다.\n",
+    );
+    for (&mic, mic_summary) in &summary.mics {
+        render_mic_section(&mut md, mic, mic_summary);
+    }
+    md
+}
 
-    md.push_str("\n## 지표\n\n| 지표 | 값 | 발화 수 | 목표 |\n| --- | --- | --- | --- |\n");
-    for row in m.rows() {
-        let _ = writeln!(
-            md,
-            "| {} | {} | {} | {} |",
-            row.label,
-            row.format_value(),
-            row.items,
-            row.target
+fn render_mic_section(md: &mut String, mic: Mic, summary: &Summary) {
+    let name = match mic {
+        Mic::Builtin => "내장 마이크",
+        Mic::Usb => "USB 마이크",
+    };
+    let _ = writeln!(md, "\n## {name} ({mic}, {})", mic_role(mic));
+    // 목표는 기준 마이크에만 건다. 참고 마이크 표에 목표 칸을 두면 그 값으로 판단하게 된다.
+    let with_target = mic == Mic::Builtin;
+    if with_target {
+        md.push_str("\n### 지표\n\n| 지표 | 값 | 발화 수 | 목표 |\n| --- | --- | --- | --- |\n");
+    } else {
+        md.push_str(
+            "\n목표는 내장 마이크 결과로 판단한다. 이 절은 참고다.\n\n\
+             ### 지표\n\n| 지표 | 값 | 발화 수 |\n| --- | --- | --- |\n",
         );
     }
-    md.push('\n');
-    if !info.tone_classifier {
-        md.push_str("말투 등급·종결 어미 유지율은 말투 분류기를 붙이지 않아 재지 않았다.\n\n");
+    for row in summary.metrics.rows() {
+        let _ = write!(
+            md,
+            "| {} | {} | {} |",
+            row.label,
+            row.format_value(),
+            row.items
+        );
+        if with_target {
+            let _ = write!(md, " {} |", row.target);
+        }
+        md.push('\n');
     }
-    md.push_str(
-        "답변·요약 실패 건수와 출력 검사 오탐은 사람이 확인해 센다. 「답변·요약 확인 후보」를 본다.\n",
-    );
 
     md.push_str(
-        "\n## 범주별\n\n\
+        "\n### 범주별\n\n\
          | 범주 | 발화 수 | STT CER | 최종 CER | 영어 용어 정확도 (최종) | 과잉 복원율 | 말투 등급 유지율 |\n\
          | --- | --- | --- | --- | --- | --- | --- |\n",
     );
@@ -84,7 +105,7 @@ pub fn render_summary_md(info: &RunInfo, summary: &Summary) -> String {
     }
 
     md.push_str(
-        "\n## 최종 CER이 높은 발화\n\n| 발화 | 마이크 | 범주 | 최종 CER |\n| --- | --- | --- | --- |\n",
+        "\n### 최종 CER이 높은 발화\n\n| 발화 | 마이크 | 범주 | 최종 CER |\n| --- | --- | --- | --- |\n",
     );
     for w in &summary.worst_final_cer {
         let _ = writeln!(
@@ -99,7 +120,7 @@ pub fn render_summary_md(info: &RunInfo, summary: &Summary) -> String {
 
     let _ = writeln!(
         md,
-        "\n## 답변·요약 확인 후보\n\n최종 CER이 {:.0}%를 넘은 발화. 실제 답변·요약이었는지 사람이 확인한다.\n",
+        "\n### 답변·요약 확인 후보\n\n최종 CER이 {:.0}%를 넘은 발화. 실제 답변·요약이었는지 사람이 확인한다.\n",
         REVIEW_CER_THRESHOLD * 100.0
     );
     if summary.review_candidates.is_empty() {
@@ -108,7 +129,6 @@ pub fn render_summary_md(info: &RunInfo, summary: &Summary) -> String {
     for key in &summary.review_candidates {
         let _ = writeln!(md, "- {key}");
     }
-    md
 }
 
 fn category_cells(agg: &Aggregate) -> Vec<String> {
@@ -144,7 +164,7 @@ pub fn write_run(
     dir: &Path,
     info: &RunInfo,
     items: &[ItemResult],
-    summary: &Summary,
+    summary: &RunSummary,
 ) -> Result<(), EvalError> {
     if let Some(parent) = dir.parent() {
         std::fs::create_dir_all(parent).map_err(|e| EvalError::io(parent, e))?;

@@ -105,8 +105,11 @@ fn score_json_stdout_is_only_json() {
     let value: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
     assert_eq!(value["run_id"], "run-a");
     assert!(value["run_dir"].as_str().unwrap().ends_with("run-a"));
-    assert_eq!(value["summary"]["metrics"]["items"], 2);
-    assert_eq!(value["summary"]["metrics"]["final_cer"]["edits"], 16);
+    let builtin = &value["summary"]["mics"]["builtin"];
+    assert_eq!(builtin["metrics"]["items"], 2);
+    assert_eq!(builtin["metrics"]["final_cer"]["edits"], 16);
+    // 기본 --mic builtin 이면 USB 요약은 없다.
+    assert!(value["summary"]["mics"].get("usb").is_none());
     assert!(!stderr(&out).is_empty());
 }
 
@@ -147,7 +150,7 @@ fn compare_two_runs() {
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0]["id"], "msg-001");
     assert_eq!(changed[0]["stages"], serde_json::json!(["final"]));
-    let final_cer = value["metrics"]
+    let final_cer = value["metrics"]["builtin"]
         .as_array()
         .unwrap()
         .iter()
@@ -233,4 +236,48 @@ fn bad_input_line_reports_line_without_content() {
     assert!(err.contains("bad.jsonl"), "{err}");
     assert!(err.contains("2번째 줄"), "{err}");
     assert!(!err.contains("카나리아"), "{err}");
+}
+
+const OUTPUTS_USB: &str = r#"{"id":"msg-001","mic":"usb","texts":{"stt":"서버 React 배포했어","replaced":"서버 React 배포했어","final":"서버 React 배포했어요."}}
+"#;
+
+/// evaluation.md 「마이크 비교」: --mic all 이면 마이크마다 지표를 따로 내고 목표는 내장 마이크에만 건다.
+#[test]
+fn mic_all_keeps_mics_apart() {
+    let dir = setup();
+    std::fs::write(
+        dir.path().join("all.jsonl"),
+        format!("{OUTPUTS_A}{OUTPUTS_USB}"),
+    )
+    .unwrap();
+    let out = score(
+        dir.path(),
+        "all.jsonl",
+        "run-all",
+        &["--mic", "all", "--json"],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let mics = &value["summary"]["mics"];
+    // 내장 마이크 값은 USB 줄과 섞이지 않는다: 오류 16 / 정답 14자.
+    assert_eq!(mics["builtin"]["metrics"]["items"], 2);
+    assert_eq!(mics["builtin"]["metrics"]["final_cer"]["edits"], 16);
+    assert_eq!(mics["usb"]["metrics"]["items"], 1);
+    assert_eq!(mics["usb"]["metrics"]["final_cer"]["edits"], 0);
+
+    let summary = std::fs::read_to_string(dir.path().join("results/run-all/summary.md")).unwrap();
+    assert!(
+        summary.contains("## 내장 마이크 (builtin, 기준)"),
+        "{summary}"
+    );
+    assert!(summary.contains("## USB 마이크 (usb, 참고)"), "{summary}");
+
+    let text = stdout(&score(
+        dir.path(),
+        "all.jsonl",
+        "run-all-2",
+        &["--mic", "all"],
+    ));
+    let usb_part = &text[text.find("usb:").unwrap()..];
+    assert!(!usb_part.contains("95% 이상"), "{text}");
 }

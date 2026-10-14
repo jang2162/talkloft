@@ -13,8 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use talkloft_eval::{
-    ITEMS_FILE, Manifest, MicFilter, RunInfo, SplitFilter, Summary, ToneClassifier, compare,
-    read_items_jsonl, read_stage_outputs, score_outputs, write_run,
+    ITEMS_FILE, Manifest, Mic, MicFilter, RunInfo, RunSummary, SplitFilter, ToneClassifier,
+    compare, read_items_jsonl, read_stage_outputs, score_outputs, write_run,
 };
 
 #[derive(Args)]
@@ -179,7 +179,7 @@ fn score(args: ScoreArgs) -> Result<()> {
         read_stage_outputs(&args.input).with_context(|| format!("`{}`", args.input.display()))?;
     let classifier = tone_classifier();
     let scoring = score_outputs(&manifest, outputs, s.split.into(), s.mic.into(), classifier)?;
-    let summary = Summary::from_items(&scoring.items);
+    let summary = RunSummary::from_items(&scoring.items, s.mic.into());
 
     let run_id = match &s.run_id {
         Some(id) => checked_run_id(id)?,
@@ -216,15 +216,23 @@ fn score(args: ScoreArgs) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&value)?);
     } else {
         println!("결과: {}\n", run_dir.display());
-        println!("| 지표 | 값 | 발화 수 | 목표 |\n| --- | --- | --- | --- |");
-        for row in summary.metrics.rows() {
-            println!(
-                "| {} | {} | {} | {} |",
-                row.label,
-                row.format_value(),
-                row.items,
-                row.target
-            );
+        for (mic, mic_summary) in &summary.mics {
+            println!("{mic}:\n| 지표 | 값 | 발화 수 | 목표 |\n| --- | --- | --- | --- |");
+            for row in mic_summary.metrics.rows() {
+                // 목표는 기준 마이크(builtin)에만 건다(evaluation.md 「마이크 비교」).
+                let target = if *mic == Mic::Builtin {
+                    row.target
+                } else {
+                    "참고"
+                };
+                println!(
+                    "| {} | {} | {} | {target} |",
+                    row.label,
+                    row.format_value(),
+                    row.items
+                );
+            }
+            println!();
         }
     }
     Ok(())

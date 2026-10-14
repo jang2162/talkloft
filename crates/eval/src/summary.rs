@@ -5,7 +5,7 @@ use std::ops::Add;
 
 use serde::Serialize;
 
-use crate::manifest::Mic;
+use crate::manifest::{Mic, MicFilter};
 use crate::metrics::{CharErrors, Ratio, percentile};
 use crate::score::{ItemKey, ItemResult};
 
@@ -254,5 +254,42 @@ impl Summary {
                 .map(ItemResult::key)
                 .collect(),
         }
+    }
+}
+
+/// 마이크별 요약. 목표는 기준 마이크(builtin) 결과로 판단하고 USB 는 같은 지표를 참고로 따로 낸다
+/// (evaluation.md 「마이크 비교」). 두 마이크를 한 표로 합치면 목표와 나란히 놓인 값이 기준 마이크
+/// 값이 아니게 된다.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RunSummary {
+    /// 고른 마이크마다 하나. 출력이 없는 마이크도 빈 요약으로 둔다.
+    pub mics: BTreeMap<Mic, Summary>,
+}
+
+impl RunSummary {
+    pub fn from_items(items: &[ItemResult], mics: MicFilter) -> Self {
+        let mics = [Mic::Builtin, Mic::Usb]
+            .into_iter()
+            .filter(|&m| mics.includes(m))
+            .map(|m| {
+                let of_mic: Vec<ItemResult> =
+                    items.iter().filter(|i| i.mic == m).cloned().collect();
+                (m, Summary::from_items(&of_mic))
+            })
+            .collect();
+        Self { mics }
+    }
+
+    /// 채점한 발화 수(마이크 합).
+    pub fn items(&self) -> usize {
+        self.mics.values().map(|s| s.metrics.items).sum()
+    }
+}
+
+/// 마이크가 판단 기준인지(목표를 적용하는지).
+pub(crate) fn mic_role(mic: Mic) -> &'static str {
+    match mic {
+        Mic::Builtin => "기준",
+        Mic::Usb => "참고",
     }
 }

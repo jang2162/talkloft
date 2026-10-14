@@ -41,6 +41,7 @@ pub use score::{
     score_outputs,
 };
 pub use summary::{
-    Aggregate, Latency, Measured, MetricRow, StageMeasured, Summary, Unit, WORST_ITEMS, WorstItem,
+    Aggregate, Latency, Measured, MetricRow, RunSummary, StageMeasured, Summary, Unit, WORST_ITEMS,
+    WorstItem,
 };
 pub use tone::{Register, SentenceTone, ToneClassifier};

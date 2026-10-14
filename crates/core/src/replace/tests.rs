@@ -197,3 +197,36 @@ fn particle_list_examples() {
         assert_eq!(apply(design_rules(), input), expected, "{input}");
     }
 }
+
+/// 리뷰에서 빠졌다고 짚은 조사·서술격 조사 활용형.
+#[test]
+fn more_particles_from_review() {
+    let rules = vec![
+        rule("리액트", "React"),
+        rule("커밋", "commit"),
+        rule("노드", "Node"),
+    ];
+    for (input, expected) in [
+        ("커밋마다", "commit마다"),
+        ("노드한테서", "Node한테서"),
+        ("노드에게서", "Node에게서"),
+        ("리액트밖에", "React밖에"),
+        ("리액트뿐이야", "React뿐이야"),
+        ("리액트대로", "React대로"),
+        ("커밋씩", "commit씩"),
+        ("리액트쯤", "React쯤"),
+        ("리액트같이", "React같이"),
+        ("리액트죠", "React죠"),
+        ("리액트지", "React지"),
+        ("리액트잖아", "React잖아"),
+        ("리액트였어", "React였어"),
+        ("리액트였는데요", "React였는데요"),
+        ("리액트였다", "React였다"),
+        ("커밋이었고", "commit이었고"),
+        ("노드였습니다", "Node였습니다"),
+    ] {
+        assert_eq!(apply(rules.clone(), input), expected, "{input}");
+    }
+    // 목록에 없는 글자가 붙으면 여전히 다른 단어다.
+    assert_eq!(apply(rules, "노드제이에스"), "노드제이에스");
+}

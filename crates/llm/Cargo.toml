@@ -7,4 +7,15 @@ license.workspace = true
 publish = false
 
 [dependencies]
+talkloft-config.workspace = true
 talkloft-core.workspace = true
+reqwest.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }
+wiremock.workspace = true

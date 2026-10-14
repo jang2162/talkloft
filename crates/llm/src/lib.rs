@@ -1,1 +1,50 @@
 //! OpenAI 호환·Anthropic 클라이언트. core의 `LlmProvider` 구현.
+//!
+//! 제공자는 요청 한 건을 보내고 응답 한 건을 받는 운반만 한다. 프롬프트 조립·출력 검사는 core 의
+//! `Cleaner`, 순서·타임아웃·폴백은 `LlmChain`, 설정 전체를 읽어 체인을 만드는 일과 API 키 해석
+//! (`SecretRef` → 키체인·환경 변수)은 talkloft-runtime 이 한다(providers.md, D-08).
+//!
+//! 내용 보호(D-24): 요청·응답 본문과 키는 로그·오류 어디에도 내지 않는다. 오류의 `detail` 은
+//! `http 503` 같은 분류 문자열뿐이다.
+
+mod anthropic;
+mod http;
+mod openai;
+
+use std::sync::Arc;
+
+use talkloft_config::config_file::{LlmProviderConfig, LlmProviderType};
+use talkloft_core::LlmProvider;
+
+pub use anthropic::AnthropicLlm;
+pub use openai::OpenAiCompatibleLlm;
+// 키를 넘기는 쪽(runtime)이 같은 판의 비밀 값 타입을 쓰도록 다시 내보낸다.
+pub use secrecy::SecretString;
+
+/// 제공자를 만들 수 없다. 설정 값은 문구에 넣지 않는다 — 주소에 `user:pass@` 나 키가 있을 수 있다.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum BuildError {
+    #[error("`openai_compatible` 제공자에는 base_url 이 필요하다")]
+    MissingBaseUrl,
+    #[error("base_url 이 올바른 http(s) 주소가 아니다")]
+    InvalidBaseUrl,
+    #[error("제공자 type 이 이 구현과 맞지 않는다")]
+    WrongType,
+    #[error("HTTP 클라이언트를 만들 수 없다")]
+    Client,
+}
+
+/// 설정의 `type` 에 맞는 제공자를 만든다. `api_key` 는 `api_key` 참조를 runtime 이 해석한 값이고,
+/// 참조가 없거나 해석하지 못했으면 `None` 이다.
+pub fn provider_from_config(
+    id: &str,
+    config: &LlmProviderConfig,
+    api_key: Option<SecretString>,
+) -> Result<Arc<dyn LlmProvider>, BuildError> {
+    Ok(match config.kind {
+        LlmProviderType::OpenaiCompatible => {
+            Arc::new(OpenAiCompatibleLlm::from_config(id, config, api_key)?)
+        }
+        LlmProviderType::Anthropic => Arc::new(AnthropicLlm::from_config(id, config, api_key)?),
+    })
+}

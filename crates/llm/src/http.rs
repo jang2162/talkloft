@@ -1,0 +1,120 @@
+//! 두 제공자가 함께 쓰는 HTTP 호출과 오류 분류 (providers.md 「체인과 폴백」 오류 분류 표).
+//!
+//! `ProviderError` 의 `detail` 은 로그와 트레이스(`llm_attempts_json`)에 그대로 남는다. 그래서 여기서
+//! 만드는 `detail` 은 고정된 짧은 분류 문자열과 HTTP 상태 코드뿐이다. 응답 본문, `reqwest`·`serde_json`
+//! 의 오류 문구(URL·입력 일부가 들어간다)는 옮기지 않는다(D-24).
+
+use reqwest::header::HeaderValue;
+use reqwest::{Client, RequestBuilder, StatusCode, Url};
+use secrecy::{ExposeSecret, SecretString};
+use serde::de::DeserializeOwned;
+use talkloft_core::{CancelToken, ProviderError};
+
+use crate::BuildError;
+
+pub(crate) const EMPTY_RESPONSE: &str = "empty response";
+pub(crate) const TRUNCATED: &str = "truncated";
+pub(crate) const MISSING_API_KEY: &str = "missing api key";
+const INVALID_API_KEY: &str = "invalid api key";
+const MALFORMED_RESPONSE: &str = "malformed response";
+const CONNECT_FAILED: &str = "connect failed";
+const REQUEST_FAILED: &str = "request failed";
+
+/// 리다이렉트는 따라가지 않는다. 따라가면 키와 받아쓴 내용이 사용자가 설정하지 않은 주소로 간다
+/// (규칙 11). 3xx 는 [`classify_status`] 에서 `Unavailable` 이 된다.
+///
+/// 클라이언트 타임아웃은 두지 않는다. 제공자별 타임아웃과 발화 예산은 `LlmChain` 이 이 future 를
+/// 버리는 것으로 지킨다(providers.md 「체인과 폴백」). 여기서 따로 두면 두 값이 갈린다.
+pub(crate) fn client() -> Result<Client, BuildError> {
+    Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| BuildError::Client)
+}
+
+/// `http(s)` 주소만 받고, 뒤에 붙일 경로가 마지막 조각을 갈아 끼우지 않도록 `/` 로 끝나게 한다.
+pub(crate) fn base_url(text: &str) -> Result<Url, BuildError> {
+    let mut url = Url::parse(text.trim()).map_err(|_| BuildError::InvalidBaseUrl)?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err(BuildError::InvalidBaseUrl);
+    }
+    if !url.path().ends_with('/') {
+        let path = format!("{}/", url.path());
+        url.set_path(&path);
+    }
+    Ok(url)
+}
+
+pub(crate) fn endpoint(base: &Url, path: &str) -> Result<Url, BuildError> {
+    base.join(path).map_err(|_| BuildError::InvalidBaseUrl)
+}
+
+/// `localhost`·루프백 주소면 요청이 이 기기 밖으로 나가지 않는다. 같은 망의 다른 기기는 나가는 것으로 본다.
+pub(crate) fn is_loopback(url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// 키를 헤더 값으로. 로그용 출력에서 가려지도록 민감 표시를 붙인다.
+pub(crate) fn secret_header(
+    prefix: &str,
+    key: &SecretString,
+) -> Result<HeaderValue, ProviderError> {
+    let mut value = HeaderValue::from_str(&format!("{prefix}{}", key.expose_secret()))
+        .map_err(|_| ProviderError::auth(INVALID_API_KEY))?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
+/// 요청을 보내고 성공 응답 본문을 `T` 로 읽는다. `cancel` 이 오면 요청 future 를 버려 연결을 끊고
+/// 곧바로 `Cancelled` 를 낸다.
+pub(crate) async fn send_json<T: DeserializeOwned>(
+    request: RequestBuilder,
+    cancel: &CancelToken,
+) -> Result<T, ProviderError> {
+    if cancel.is_cancelled() {
+        return Err(ProviderError::Cancelled);
+    }
+    let call = async {
+        let response = request.send().await.map_err(classify_transport)?;
+        let status = response.status();
+        if !status.is_success() {
+            // 오류 본문은 읽지 않는다. 요청 내용이나 키를 되돌려 주는 서버가 있다.
+            return Err(classify_status(status));
+        }
+        let body = response.bytes().await.map_err(classify_transport)?;
+        serde_json::from_slice(&body).map_err(|_| ProviderError::invalid_output(MALFORMED_RESPONSE))
+    };
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(ProviderError::Cancelled),
+        result = call => result,
+    }
+}
+
+fn classify_status(status: StatusCode) -> ProviderError {
+    let detail = format!("http {}", status.as_u16());
+    match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::auth(detail),
+        // 429·5xx 는 설계 표 그대로다. 표에 없는 4xx(400 잘못된 매개변수, 404 없는 모델 등)와 3xx 도
+        // 「이 제공자로는 이번 발화를 처리할 수 없다」라 같은 분류로 다음 제공자에 넘긴다. `Auth` 로 두면
+        // 키 문제가 아닌데 사용자 알림이 뜨고, `InvalidOutput` 은 출력 검사 실패와 섞인다.
+        _ => ProviderError::unavailable(detail),
+    }
+}
+
+fn classify_transport(error: reqwest::Error) -> ProviderError {
+    if error.is_timeout() {
+        ProviderError::Timeout
+    } else if error.is_connect() {
+        ProviderError::unavailable(CONNECT_FAILED)
+    } else {
+        ProviderError::unavailable(REQUEST_FAILED)
+    }
+}

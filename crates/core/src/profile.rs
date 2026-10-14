@@ -1,0 +1,169 @@
+//! 프로필 결정 (hotkeys-profiles.md 「어떤 프로필을 쓰나」, config.md 「profiles.yaml」).
+//!
+//! 녹음을 시작할 때 한 번 정하고, 녹음 도중 포커스 앱이 바뀌어도 바꾸지 않는다. 포커스 앱은 OS 를 아는
+//! 데스크톱 앱이 읽어 문자열로 넘긴다(규칙 1). 창 제목은 매칭에만 쓰고 어떤 로그에도 남기지 않는다(규칙 3).
+
+use std::collections::HashSet;
+use std::fmt;
+
+use regex::Regex;
+use talkloft_config::{Platform, ProfilesFile};
+
+/// 프로필을 어떻게 골랐나. 녹음 알약이 「전용 단축키」와 「앱 매칭」을 작은 표시로 구분한다(floating-ui.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileSource {
+    /// 프로필 전용 단축키.
+    Hotkey,
+    /// 포커스 앱이 그 프로필의 `match` 에 맞았다.
+    AppMatch,
+    /// `profiles.yaml` 의 `default`.
+    Default,
+    /// `default` 가 없거나 꺼진 프로필을 가리킨다. 목록에서 처음 켜진 프로필을 쓴다.
+    FirstEnabled,
+}
+
+/// 고른 프로필. `index` 는 `ProfilesFile::profiles` 안의 위치다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileChoice {
+    pub index: usize,
+    pub id: String,
+    pub source: ProfileSource,
+}
+
+/// `profiles.yaml` 하나를 매칭용으로 준비한 것(창 제목 정규식 컴파일). 설정을 다시 읽을 때 새로 만든다.
+#[derive(Clone)]
+pub struct ProfileMatcher {
+    rules: Vec<Rule>,
+    /// `default` 가 가리키는 켜진 프로필.
+    default: Option<usize>,
+    /// 목록에서 처음 켜진 프로필.
+    first_enabled: Option<usize>,
+}
+
+#[derive(Clone)]
+struct Rule {
+    index: usize,
+    id: String,
+    enabled: bool,
+    /// 이 OS 의 앱 조건(`macos_bundle` 또는 `windows_exe`).
+    apps: Vec<String>,
+    /// 다른 OS 쪽 목록에만 앱 조건이 있다. 그때는 이 OS 에서 앱 조건을 채울 수 없다.
+    apps_elsewhere: bool,
+    titles: Vec<Regex>,
+}
+
+// 창 제목 정규식에는 창 제목이 들어 있어 찍지 않는다(규칙 3). 개수만 보인다.
+impl fmt::Debug for ProfileMatcher {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let rules: Vec<_> = self
+            .rules
+            .iter()
+            .map(|r| (r.id.as_str(), r.enabled, r.apps.len(), r.titles.len()))
+            .collect();
+        f.debug_struct("ProfileMatcher")
+            .field("rules (id, enabled, apps, titles)", &rules)
+            .field("default", &self.default)
+            .field("first_enabled", &self.first_enabled)
+            .finish()
+    }
+}
+
+impl ProfileMatcher {
+    pub fn new(profiles: &ProfilesFile, platform: Platform) -> Self {
+        let mut seen = HashSet::new();
+        let rules: Vec<Rule> = profiles
+            .profiles
+            .iter()
+            .enumerate()
+            // 같은 `id` 가 두 번 나오면 앞의 것만 본다 — `ProfilesFile::get`, `ConfigSet::hotkeys` 와 같다.
+            .filter(|(_, p)| seen.insert(p.id.as_str()))
+            .map(|(index, p)| {
+                let (apps, other) = match platform {
+                    Platform::MacOs => (&p.app_match.macos_bundle, &p.app_match.windows_exe),
+                    Platform::Windows => (&p.app_match.windows_exe, &p.app_match.macos_bundle),
+                };
+                Rule {
+                    index,
+                    id: p.id.clone(),
+                    enabled: p.enabled,
+                    apps: apps.clone(),
+                    apps_elsewhere: apps.is_empty() && !other.is_empty(),
+                    // 틀린 정규식은 설정 검증이 이미 오류로 막는다. 여기까지 왔으면 건너뛴다.
+                    titles: p
+                        .app_match
+                        .window_title
+                        .iter()
+                        .filter_map(|pattern| Regex::new(pattern).ok())
+                        .collect(),
+                }
+            })
+            .collect();
+        let enabled = |id: &str| rules.iter().find(|r| r.id == id && r.enabled);
+        let default = profiles
+            .default
+            .as_deref()
+            .and_then(enabled)
+            .map(|r| r.index);
+        let first_enabled = rules.iter().find(|r| r.enabled).map(|r| r.index);
+        Self {
+            rules,
+            default,
+            first_enabled,
+        }
+    }
+
+    /// `forced` 는 프로필 전용 단축키로 고른 프로필 ID, `app_id` 는 macOS 번들 ID 또는 Windows 실행 파일
+    /// 이름이다. 켜진 프로필이 하나도 없으면 `None` — 그때는 `config.yaml` 의 기본값으로 녹음한다.
+    ///
+    /// 전용 단축키의 프로필이 없거나 꺼졌으면(설정을 다시 읽은 사이) 앱 매칭으로 넘어간다.
+    pub fn choose(
+        &self,
+        forced: Option<&str>,
+        app_id: Option<&str>,
+        window_title: Option<&str>,
+    ) -> Option<ProfileChoice> {
+        let pick = |rule: &Rule, source| ProfileChoice {
+            index: rule.index,
+            id: rule.id.clone(),
+            source,
+        };
+        if let Some(rule) = forced.and_then(|id| self.enabled_rule(|r| r.id == id)) {
+            return Some(pick(rule, ProfileSource::Hotkey));
+        }
+        if let Some(rule) = self.enabled_rule(|r| r.matches(app_id, window_title)) {
+            return Some(pick(rule, ProfileSource::AppMatch));
+        }
+        let (index, source) = match (self.default, self.first_enabled) {
+            (Some(index), _) => (index, ProfileSource::Default),
+            (None, Some(index)) => (index, ProfileSource::FirstEnabled),
+            (None, None) => return None,
+        };
+        self.rules
+            .iter()
+            .find(|r| r.index == index)
+            .map(|rule| pick(rule, source))
+    }
+
+    fn enabled_rule(&self, test: impl Fn(&Rule) -> bool) -> Option<&Rule> {
+        self.rules.iter().find(|r| r.enabled && test(r))
+    }
+}
+
+impl Rule {
+    /// 앱 조건 중 하나가 맞고, 창 제목 조건이 있으면 그것도 맞아야 한다(config.md 「profiles.yaml」).
+    /// 앱 조건 없이 창 제목만 있으면 창 제목만 본다. 조건이 하나도 없으면 자동 선택하지 않는다.
+    fn matches(&self, app_id: Option<&str>, window_title: Option<&str>) -> bool {
+        if self.apps_elsewhere || (self.apps.is_empty() && self.titles.is_empty()) {
+            return false;
+        }
+        // 번들 ID 와 Windows 실행 파일 이름은 대소문자를 가리지 않는다(`OUTLOOK.EXE` 예시).
+        let app_ok = self.apps.is_empty()
+            || app_id.is_some_and(|app| self.apps.iter().any(|a| a.eq_ignore_ascii_case(app)));
+        let title_ok = self.titles.is_empty()
+            || window_title.is_some_and(|title| self.titles.iter().any(|re| re.is_match(title)));
+        app_ok && title_ok
+    }
+}
+
+#[cfg(test)]
+mod tests;

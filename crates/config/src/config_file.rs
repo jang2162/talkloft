@@ -1,0 +1,438 @@
+//! `config.yaml` 타입. 형식과 기본값은 docs/guides/design/config.md 「config.yaml」.
+//!
+//! 키를 생략하면 설계 예시의 값이 들어간다. 그래서 `Config::default()`는 기본 파일
+//! (`defaults/config.yaml`)을 읽은 결과와 같아야 한다 — `defaults` 모듈 시험이 확인한다.
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::apps::AppSet;
+use crate::hotkey::{HotkeyBinding, HotkeyMode};
+use crate::platform::Platform;
+use crate::secret::SecretRef;
+use crate::version::CURRENT_VERSION;
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct Config {
+    /// 파일 형식 버전. 파일에 적힌 값 그대로다(변환은 읽을 때 코드에서 한다).
+    pub version: u32,
+    pub hotkeys: HotkeysConfig,
+    pub audio: AudioConfig,
+    pub vad: VadConfig,
+    pub stt: SttConfig,
+    pub logging: LoggingConfig,
+    pub updates: UpdatesConfig,
+    pub models: ModelsConfig,
+    pub llm: LlmConfig,
+    pub history: HistoryConfig,
+    pub context: GlobalContextConfig,
+    pub stats: StatsConfig,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self::for_platform(Platform::current())
+    }
+}
+
+impl Config {
+    /// 그 OS의 기본값. 녹음 단축키 기본값만 OS마다 다르다.
+    pub fn for_platform(platform: Platform) -> Self {
+        Self {
+            version: CURRENT_VERSION,
+            hotkeys: HotkeysConfig::for_platform(platform),
+            audio: AudioConfig::default(),
+            vad: VadConfig::default(),
+            stt: SttConfig::default(),
+            logging: LoggingConfig::default(),
+            updates: UpdatesConfig::default(),
+            models: ModelsConfig::default(),
+            llm: LlmConfig::default(),
+            history: HistoryConfig::default(),
+            context: GlobalContextConfig::default(),
+            stats: StatsConfig::default(),
+        }
+    }
+}
+
+/// 전역 단축키. `null`이면 그 동작에 단축키가 없다.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct HotkeysConfig {
+    pub record: Option<HotkeyBinding>,
+    /// 녹음 중이거나 처리 중일 때만 가로챈다.
+    pub cancel: Option<HotkeyBinding>,
+    pub paste_last: Option<HotkeyBinding>,
+    pub retry_last: Option<HotkeyBinding>,
+    pub fix_last: Option<HotkeyBinding>,
+    /// 선택 텍스트 명령 편집(D-20).
+    pub edit_selection: Option<HotkeyBinding>,
+    /// 프로필 전용 단축키의 기기별 덮어쓰기(`hotkeys.profiles.<id>`). `null`이면 이 기기에서 끈다.
+    pub profiles: BTreeMap<String, Option<HotkeyBinding>>,
+}
+
+impl Default for HotkeysConfig {
+    fn default() -> Self {
+        Self::for_platform(Platform::current())
+    }
+}
+
+impl HotkeysConfig {
+    pub fn for_platform(platform: Platform) -> Self {
+        Self {
+            record: Some(HotkeyBinding::new(
+                platform.default_record_keys(),
+                HotkeyMode::Hybrid,
+            )),
+            cancel: Some(HotkeyBinding::new("escape", HotkeyMode::Hybrid)),
+            paste_last: None,
+            retry_last: None,
+            fix_last: None,
+            edit_selection: None,
+            profiles: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct AudioConfig {
+    /// 장치 이름 또는 `default`.
+    pub input_device: String,
+}
+
+impl Default for AudioConfig {
+    fn default() -> Self {
+        Self {
+            input_device: "default".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VadBackend {
+    #[default]
+    Silero,
+    Earshot,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct VadConfig {
+    pub backend: VadBackend,
+    /// 이 길이 이상 쉬면 조각을 자른다(D-13).
+    pub pause_ms: u32,
+    /// 쉼 없이 이 길이를 넘으면 가장 조용한 지점에서 자른다.
+    pub max_chunk_ms: u32,
+}
+
+impl Default for VadConfig {
+    fn default() -> Self {
+        Self {
+            backend: VadBackend::Silero,
+            pause_ms: 400,
+            max_chunk_ms: 12_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct SttConfig {
+    /// 프로필이 지정하지 않을 때 쓰는 제공자 ID.
+    pub default: String,
+    /// `null`이면 자동 감지.
+    pub language: Option<String>,
+    /// dictionary.yaml의 vocabulary를 STT에 전달한다.
+    pub use_vocabulary: bool,
+    /// 다른 모델을 쓴 뒤 이 시간 동안 안 쓰면 기본 모델로 되돌린다.
+    pub idle_unload_s: u32,
+    pub providers: BTreeMap<String, SttProviderConfig>,
+}
+
+impl Default for SttConfig {
+    fn default() -> Self {
+        let mut providers = BTreeMap::new();
+        providers.insert(
+            "local".into(),
+            SttProviderConfig {
+                kind: SttProviderType::TranscribeCpp,
+                model: Some("whisper-large-v3-turbo".into()),
+                model_path: None,
+                quant: Some("q8_0".into()),
+                device: SttDevice::Auto,
+            },
+        );
+        providers.insert(
+            "local-qwen".into(),
+            SttProviderConfig {
+                kind: SttProviderType::TranscribeCpp,
+                model: Some("qwen3-asr-1.7b".into()),
+                model_path: None,
+                quant: Some("q8_0".into()),
+                device: SttDevice::Auto,
+            },
+        );
+        Self {
+            default: "local".into(),
+            language: Some("ko".into()),
+            use_vocabulary: true,
+            idle_unload_s: 120,
+            providers,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SttProviderType {
+    TranscribeCpp,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SttDevice {
+    #[default]
+    Auto,
+    Gpu,
+    Cpu,
+}
+
+/// STT 제공자. `model`(카탈로그 ID)과 `model_path`(카탈로그 밖 모델, D-22) 중 하나만 쓴다.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+pub struct SttProviderConfig {
+    #[serde(rename = "type")]
+    pub kind: SttProviderType,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub model_path: Option<String>,
+    #[serde(default)]
+    pub quant: Option<String>,
+    #[serde(default)]
+    pub device: SttDevice,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LogLevel {
+    Error,
+    Warn,
+    #[default]
+    Info,
+    Debug,
+    Trace,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct LoggingConfig {
+    pub level: LogLevel,
+    pub retention_days: u32,
+    pub max_total_mb: u32,
+    /// 내용 디버그 모드가 끝나는 시각. 설정 창이 넣는다(D-24).
+    pub content_debug_until: Option<String>,
+}
+
+impl Default for LoggingConfig {
+    fn default() -> Self {
+        Self {
+            level: LogLevel::Info,
+            retention_days: 7,
+            max_total_mb: 50,
+            content_debug_until: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct UpdatesConfig {
+    /// 첫 실행 안내에서 사용자가 정한다(D-25).
+    pub auto_check: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct ModelsConfig {
+    /// Hugging Face 실패 시 시도할 주소(D-22).
+    pub mirrors: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct LlmConfig {
+    /// 앞에서부터 시도한다. 끝에 `raw`가 자동으로 붙으므로 적지 않는다.
+    pub chain: Vec<String>,
+    /// 제공자별 타임아웃 기본값.
+    pub timeout_ms: u32,
+    /// 키를 뗀 뒤부터 잰 발화 전체 예산.
+    pub budget_ms: u32,
+    pub providers: BTreeMap<String, LlmProviderConfig>,
+}
+
+impl Default for LlmConfig {
+    fn default() -> Self {
+        let mut providers = BTreeMap::new();
+        providers.insert(
+            "local".into(),
+            LlmProviderConfig {
+                kind: LlmProviderType::OpenaiCompatible,
+                base_url: Some("http://localhost:11434/v1".into()),
+                model: "qwen3:8b".into(),
+                api_key: None,
+                timeout_ms: None,
+            },
+        );
+        providers.insert(
+            "anthropic-fast".into(),
+            LlmProviderConfig {
+                kind: LlmProviderType::Anthropic,
+                base_url: None,
+                model: PLACEHOLDER_FAST_MODEL.into(),
+                api_key: Some(SecretRef::Keychain("anthropic".into())),
+                timeout_ms: Some(2000),
+            },
+        );
+        providers.insert(
+            "openai-fast".into(),
+            LlmProviderConfig {
+                kind: LlmProviderType::OpenaiCompatible,
+                base_url: Some("https://api.openai.com/v1".into()),
+                model: PLACEHOLDER_FAST_MODEL.into(),
+                api_key: Some(SecretRef::Keychain("openai".into())),
+                timeout_ms: None,
+            },
+        );
+        Self {
+            chain: vec!["anthropic-fast".into(), "local".into()],
+            timeout_ms: 2000,
+            budget_ms: 3500,
+            providers,
+        }
+    }
+}
+
+/// 설계 예시가 쓰는 모델 이름 자리표시자. 실제 모델은 D-07에서 정한다.
+pub const PLACEHOLDER_FAST_MODEL: &str = "<빠른 소형 등급 모델>";
+
+/// 체인 끝에 자동으로 붙는 원문 폴백의 이름. 제공자 ID로 쓸 수 없다.
+pub const RAW_PROVIDER: &str = "raw";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LlmProviderType {
+    /// OpenAI, Gemini, OpenRouter, Ollama 등 OpenAI 호환 API.
+    OpenaiCompatible,
+    Anthropic,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+pub struct LlmProviderConfig {
+    #[serde(rename = "type")]
+    pub kind: LlmProviderType,
+    /// `openai_compatible`이면 필수.
+    #[serde(default)]
+    pub base_url: Option<String>,
+    pub model: String,
+    #[serde(default)]
+    pub api_key: Option<SecretRef>,
+    /// 없으면 `llm.timeout_ms`.
+    #[serde(default)]
+    pub timeout_ms: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct HistoryConfig {
+    pub enabled: bool,
+    /// `null`이면 지우지 않는다.
+    pub retention_days: Option<u32>,
+    /// 디버그용. 켜면 data/audio/에 WAV를 저장한다(구현 안내 규칙 4의 예외).
+    pub keep_audio: bool,
+    /// 선택 텍스트를 기록에 저장한다(D-20). `false`면 길이·해시만.
+    pub store_context: bool,
+    pub keep_recent_audio: KeepRecentAudio,
+}
+
+impl Default for HistoryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            retention_days: None,
+            keep_audio: false,
+            store_context: true,
+            keep_recent_audio: KeepRecentAudio::default(),
+        }
+    }
+}
+
+/// 플레이그라운드에서 STT부터 다시 돌리기용 최근 오디오 보관(D-17). 기본 꺼짐.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct KeepRecentAudio {
+    pub enabled: bool,
+    pub count: u32,
+    pub hours: u32,
+}
+
+impl Default for KeepRecentAudio {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            count: 20,
+            hours: 24,
+        }
+    }
+}
+
+/// 선택 텍스트를 읽지 않을 앱. 모든 프로필 공통(D-20).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct GlobalContextConfig {
+    pub exclude_apps: AppSet,
+}
+
+impl Default for GlobalContextConfig {
+    fn default() -> Self {
+        Self {
+            exclude_apps: AppSet {
+                macos_bundle: vec![
+                    "com.1password.1password".into(),
+                    "com.apple.keychainaccess".into(),
+                ],
+                windows_exe: vec!["1Password.exe".into(), "KeePassXC.exe".into()],
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct StatsConfig {
+    /// 내 타이핑 속도(분당 글자 수). 절약 시간 계산용(D-18).
+    pub typing_cpm: u32,
+    /// LLM 제공자 ID별 토큰 단가. 없으면 비용 대신 토큰만 표시한다.
+    pub prices: BTreeMap<String, Price>,
+}
+
+impl Default for StatsConfig {
+    fn default() -> Self {
+        Self {
+            typing_cpm: 300,
+            prices: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct Price {
+    pub input_per_mtok: f64,
+    pub output_per_mtok: f64,
+    #[serde(default)]
+    pub currency: Option<String>,
+}

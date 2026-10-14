@@ -1,0 +1,212 @@
+//! `profiles.yaml` 타입. 형식은 docs/guides/design/config.md 「profiles.yaml」, 동작은
+//! docs/guides/design/hotkeys-profiles.md 「프로필」.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::apps::AppSet;
+use crate::hotkey::HotkeyBinding;
+use crate::version::CURRENT_VERSION;
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct ProfilesFile {
+    pub version: u32,
+    /// 전용 단축키도 아니고 앱 매칭도 안 될 때 쓰는 프로필 ID.
+    pub default: Option<String>,
+    /// 앱 매칭은 이 순서로 처음 맞는 것을 쓴다.
+    pub profiles: Vec<Profile>,
+}
+
+impl Default for ProfilesFile {
+    fn default() -> Self {
+        Self {
+            version: CURRENT_VERSION,
+            default: None,
+            profiles: Vec::new(),
+        }
+    }
+}
+
+impl ProfilesFile {
+    pub fn get(&self, id: &str) -> Option<&Profile> {
+        self.profiles.iter().find(|profile| profile.id == id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+pub struct Profile {
+    /// 기록(D-10)과 2단계 동기화의 키. 바꾸면 다른 프로필로 취급한다.
+    pub id: String,
+    /// 녹음 알약에 보일 이름. 없으면 `id`.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// 끄면 자동 선택과 전용 단축키 모두 비활성.
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// 앱과 상관없이 이 프로필로 녹음하는 전용 단축키.
+    #[serde(default)]
+    pub hotkey: Option<HotkeyBinding>,
+    #[serde(default, rename = "match")]
+    pub app_match: AppMatch,
+    #[serde(default)]
+    pub stt: ProfileStt,
+    #[serde(default)]
+    pub llm: ProfileLlm,
+    /// 이 단어 수 이하면 LLM을 건너뛴다.
+    #[serde(default = "default_skip_llm_max_words")]
+    pub skip_llm_max_words: u32,
+    #[serde(default)]
+    pub display: Display,
+    #[serde(default)]
+    pub context: ProfileContext,
+    #[serde(default)]
+    pub output: Output,
+}
+
+impl Profile {
+    pub fn display_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.id)
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn default_skip_llm_max_words() -> u32 {
+    4
+}
+
+/// 자동 선택 조건. 앱 조건 중 하나가 맞고, `window_title`이 있으면 그것도 맞아야 한다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct AppMatch {
+    pub macos_bundle: Vec<String>,
+    pub windows_exe: Vec<String>,
+    /// 창 제목 정규식(Rust `regex` 문법).
+    pub window_title: Vec<String>,
+}
+
+impl AppMatch {
+    pub fn is_empty(&self) -> bool {
+        self.macos_bundle.is_empty() && self.windows_exe.is_empty() && self.window_title.is_empty()
+    }
+}
+
+/// 생략한 항목은 config.yaml의 `stt` 값을 쓴다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct ProfileStt {
+    /// 없으면 `stt.default`.
+    pub provider: Option<String>,
+    /// 키가 없으면 `None`(전역 `stt.language`), `null`이면 `Some(None)`(자동 감지).
+    #[serde(deserialize_with = "present")]
+    pub language: Option<Option<String>>,
+}
+
+/// 생략한 항목은 config.yaml의 `llm` 값을 쓴다.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct ProfileLlm {
+    pub enabled: bool,
+    /// 없으면 `llm.chain`.
+    pub chain: Option<Vec<String>>,
+    /// 선택 텍스트 명령 방식 전용 체인(D-20). `null`이면 `chain`.
+    pub command_chain: Option<Vec<String>>,
+    /// `minimal`·`casual`·`polished` 또는 prompts/styles.yaml에 정의한 스타일.
+    pub style: Option<String>,
+    /// 프로필 지시문(프롬프트 사용자 층). 내용은 로그에 남기지 않는다.
+    pub instructions: Option<String>,
+}
+
+impl Default for ProfileLlm {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            chain: None,
+            command_chain: None,
+            style: None,
+            instructions: None,
+        }
+    }
+}
+
+/// 플로팅 UI 표시(D-19).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct Display {
+    /// `#rrggbb` 또는 `#rgb`.
+    pub color: Option<String>,
+    /// 이모지 또는 기호 한 글자.
+    pub icon: Option<String>,
+}
+
+/// 선택 텍스트 맥락(D-20).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct ProfileContext {
+    pub selected_text: bool,
+    /// 접근성 API로 못 읽을 때 복사 키로 읽는다.
+    pub selection_fallback_copy: bool,
+    pub max_chars: u32,
+    /// 이 프로필에서 전역 목록에 더해 제외할 앱.
+    pub exclude_apps: AppSet,
+}
+
+impl Default for ProfileContext {
+    fn default() -> Self {
+        Self {
+            selected_text: true,
+            selection_fallback_copy: true,
+            max_chars: 4000,
+            exclude_apps: AppSet::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputMode {
+    #[default]
+    Auto,
+    Preview,
+    PreviewOnChange,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FocusChange {
+    #[default]
+    Clipboard,
+    Paste,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Restore {
+    #[default]
+    Receipt,
+    FixedDelay,
+}
+
+/// 입력 방식. 동작은 docs/guides/design/text-insertion.md, floating-ui.md.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct Output {
+    pub mode: OutputMode,
+    pub press_enter: bool,
+    pub on_focus_change: FocusChange,
+    /// `null`이면 Cmd+V / Ctrl+V.
+    pub paste_keys: Option<String>,
+    pub restore: Restore,
+}
+
+/// 키가 있으면(값이 `null`이어도) `Some`으로 감싼다. 생략과 `null`을 구분하는 자리에 쓴다.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}

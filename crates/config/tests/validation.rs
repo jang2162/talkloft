@@ -1,0 +1,505 @@
+//! 검증 규칙 시험. 규칙 원본은 docs/guides/design/config.md 「config.yaml」 규칙 목록,
+//! 「profiles.yaml」, 「dictionary.yaml」, hotkeys-profiles.md 「전역 단축키 목록」.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use talkloft_config::defaults::default_text;
+use talkloft_config::{
+    ConfigSet, Diagnostic, Diagnostics, FileKind, KeyPath, LoadError, Loaded, Platform, Severity,
+    Sources, reload,
+};
+
+const MINIMAL: &str = "version: 1\n";
+
+fn sources(config: &str, profiles: &str) -> Sources {
+    Sources::new("/cfg")
+        .with(FileKind::Config, config)
+        .with(FileKind::Profiles, profiles)
+        .with(FileKind::Dictionary, MINIMAL)
+}
+
+fn load(sources: &Sources) -> Result<Loaded<ConfigSet>, Diagnostics> {
+    ConfigSet::from_sources(sources, Platform::MacOs)
+}
+
+fn errors(sources: &Sources) -> Vec<Diagnostic> {
+    match load(sources) {
+        Ok(loaded) => panic!("expected errors, got warnings {:#?}", loaded.warnings),
+        Err(diagnostics) => diagnostics.errors().cloned().collect(),
+    }
+}
+
+fn warnings(sources: &Sources) -> Vec<Diagnostic> {
+    match load(sources) {
+        Ok(loaded) => loaded.warnings,
+        Err(diagnostics) => panic!("expected success, got {diagnostics}"),
+    }
+}
+
+/// `file`의 `path`에 `severity` 진단이 하나 있는지 보고 그것을 돌려준다.
+fn find<'a>(
+    diagnostics: &'a [Diagnostic],
+    file: &str,
+    path: &str,
+    severity: Severity,
+) -> &'a Diagnostic {
+    let path = KeyPath::parse(path);
+    let found: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| {
+            d.file == Path::new("/cfg").join(file) && d.path == path && d.severity == severity
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "{file} {path}: {diagnostics:#?}");
+    found[0]
+}
+
+fn profiles(body: &str) -> String {
+    format!("version: 1\nprofiles:\n{body}")
+}
+
+#[test]
+fn design_default_files_load_without_errors_or_warnings() {
+    let sources = Sources::new("/cfg")
+        .with(
+            FileKind::Config,
+            default_text(FileKind::Config, Platform::MacOs).unwrap(),
+        )
+        .with(
+            FileKind::Profiles,
+            default_text(FileKind::Profiles, Platform::MacOs).unwrap(),
+        )
+        .with(
+            FileKind::Dictionary,
+            default_text(FileKind::Dictionary, Platform::MacOs).unwrap(),
+        );
+    assert_eq!(warnings(&sources), []);
+}
+
+// --- config.yaml: 제공자 참조 -------------------------------------------------
+
+#[test]
+fn stt_default_must_name_a_defined_provider() {
+    let errors = errors(&sources("version: 1\nstt:\n  default: nope\n", MINIMAL));
+    let error = find(&errors, "config.yaml", "stt.default", Severity::Error);
+    assert_eq!(error.location.map(|l| l.line), Some(3));
+}
+
+#[test]
+fn llm_chain_entries_must_be_defined() {
+    let errors = errors(&sources(
+        "version: 1\nllm:\n  chain: [local, nope]\n",
+        MINIMAL,
+    ));
+    let error = find(&errors, "config.yaml", "llm.chain[1]", Severity::Error);
+    assert!(error.message.contains("nope"), "{}", error.message);
+}
+
+#[test]
+fn raw_is_appended_automatically_and_cannot_be_written() {
+    let errors = errors(&sources(
+        "version: 1\nllm:\n  chain: [local, raw]\n",
+        MINIMAL,
+    ));
+    let error = find(&errors, "config.yaml", "llm.chain[1]", Severity::Error);
+    assert!(error.message.contains("자동"), "{}", error.message);
+}
+
+#[test]
+fn raw_is_a_reserved_provider_id() {
+    let text = "version: 1\nllm:\n  providers:\n    raw: { type: openai_compatible, base_url: http://x, model: m }\n  chain: []\n";
+    let errors = errors(&sources(text, MINIMAL));
+    find(&errors, "config.yaml", "llm.providers.raw", Severity::Error);
+}
+
+#[test]
+fn openai_compatible_needs_base_url() {
+    let text = "version: 1\nllm:\n  chain: [x]\n  providers:\n    x: { type: openai_compatible, model: m }\n";
+    let errors = errors(&sources(text, MINIMAL));
+    find(&errors, "config.yaml", "llm.providers.x", Severity::Error);
+}
+
+#[test]
+fn stt_provider_needs_exactly_one_of_model_and_model_path() {
+    let both = "version: 1\nstt:\n  default: a\n  providers:\n    a: { type: transcribe_cpp, model: m, model_path: /p }\n    b: { type: transcribe_cpp }\n";
+    let errors = errors(&sources(both, MINIMAL));
+    find(&errors, "config.yaml", "stt.providers.a", Severity::Error);
+    find(&errors, "config.yaml", "stt.providers.b", Severity::Error);
+}
+
+#[test]
+fn unused_providers_are_allowed() {
+    // 설계 예시의 openai-fast·local-qwen처럼 정의만 하고 안 쓰는 제공자.
+    assert_eq!(warnings(&sources(MINIMAL, MINIMAL)), []);
+}
+
+#[test]
+fn prices_for_unknown_providers_warn() {
+    let text =
+        "version: 1\nstats:\n  prices:\n    ghost: { input_per_mtok: 1.0, output_per_mtok: 2.0 }\n";
+    let warnings = warnings(&sources(text, MINIMAL));
+    find(
+        &warnings,
+        "config.yaml",
+        "stats.prices.ghost",
+        Severity::Warning,
+    );
+}
+
+// --- profiles.yaml -------------------------------------------------------------
+
+#[test]
+fn profile_ids_must_be_unique_and_non_empty() {
+    let body = "  - id: a\n  - id: a\n  - id: ''\n";
+    let errors = errors(&sources(MINIMAL, &profiles(body)));
+    find(&errors, "profiles.yaml", "profiles[1].id", Severity::Error);
+    find(&errors, "profiles.yaml", "profiles[2].id", Severity::Error);
+}
+
+#[test]
+fn default_profile_must_exist() {
+    let text = "version: 1\ndefault: ghost\nprofiles:\n  - id: a\n";
+    let errors = errors(&sources(MINIMAL, text));
+    let error = find(&errors, "profiles.yaml", "default", Severity::Error);
+    assert_eq!(error.location.map(|l| (l.line, l.column)), Some((2, 10)));
+}
+
+#[test]
+fn profile_references_must_name_defined_providers() {
+    let body = "  - id: a\n    stt: { provider: ghost }\n    llm: { chain: [local, ghost2], command_chain: [ghost3] }\n";
+    let errors = errors(&sources(MINIMAL, &profiles(body)));
+    find(
+        &errors,
+        "profiles.yaml",
+        "profiles[0].stt.provider",
+        Severity::Error,
+    );
+    find(
+        &errors,
+        "profiles.yaml",
+        "profiles[0].llm.chain[1]",
+        Severity::Error,
+    );
+    find(
+        &errors,
+        "profiles.yaml",
+        "profiles[0].llm.command_chain[0]",
+        Severity::Error,
+    );
+}
+
+#[test]
+fn profile_style_must_be_builtin_or_user_defined() {
+    let body = "  - id: a\n    llm: { style: terse_ko }\n";
+    let errors = errors(&sources(MINIMAL, &profiles(body)));
+    find(
+        &errors,
+        "profiles.yaml",
+        "profiles[0].llm.style",
+        Severity::Error,
+    );
+
+    let with_style = sources(MINIMAL, &profiles(body)).with(
+        FileKind::Styles,
+        "version: 1\nstyles:\n  terse_ko: { base: minimal }\n",
+    );
+    assert_eq!(warnings(&with_style), []);
+}
+
+#[test]
+fn window_title_must_be_a_valid_regex() {
+    let body = "  - id: a\n    match: { window_title: ['(unclosed'] }\n";
+    let errors = errors(&sources(MINIMAL, &profiles(body)));
+    find(
+        &errors,
+        "profiles.yaml",
+        "profiles[0].match.window_title[0]",
+        Severity::Error,
+    );
+}
+
+#[test]
+fn display_color_must_be_hex() {
+    let body =
+        "  - id: a\n    display: { color: purple }\n  - id: b\n    display: { color: '#abc' }\n";
+    let errors = errors(&sources(MINIMAL, &profiles(body)));
+    find(
+        &errors,
+        "profiles.yaml",
+        "profiles[0].display.color",
+        Severity::Error,
+    );
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+}
+
+// --- 단축키 겹침 ----------------------------------------------------------------
+
+#[test]
+fn global_hotkeys_must_not_collide() {
+    let text = "version: 1\nhotkeys:\n  paste_last: Escape\n";
+    let errors = errors(&sources(text, MINIMAL));
+    let error = find(
+        &errors,
+        "config.yaml",
+        "hotkeys.paste_last",
+        Severity::Error,
+    );
+    assert!(
+        error.message.contains("hotkeys.cancel"),
+        "{}",
+        error.message
+    );
+}
+
+#[test]
+fn profile_hotkey_must_not_collide_with_global_hotkeys() {
+    let body = "  - id: a\n    hotkey: { keys: Right_Option, mode: toggle }\n";
+    let errors = errors(&sources(MINIMAL, &profiles(body)));
+    let error = find(
+        &errors,
+        "profiles.yaml",
+        "profiles[0].hotkey",
+        Severity::Error,
+    );
+    assert!(
+        error.message.contains("hotkeys.record"),
+        "{}",
+        error.message
+    );
+}
+
+#[test]
+fn profile_hotkeys_must_not_collide_with_each_other() {
+    let body = "  - id: a\n    hotkey: ctrl+alt+e\n  - id: b\n    hotkey: { keys: Alt+Ctrl+E }\n";
+    let errors = errors(&sources(MINIMAL, &profiles(body)));
+    find(
+        &errors,
+        "profiles.yaml",
+        "profiles[1].hotkey",
+        Severity::Error,
+    );
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+}
+
+#[test]
+fn disabled_profiles_and_unset_keys_do_not_collide() {
+    let body = "  - id: a\n    enabled: false\n    hotkey: right_option\n";
+    let config = "version: 1\nhotkeys:\n  fix_last: { keys: null }\n  edit_selection: { keys: null, mode: hybrid }\n";
+    assert_eq!(warnings(&sources(config, &profiles(body))), []);
+}
+
+#[test]
+fn device_override_replaces_the_profile_hotkey() {
+    let body = "  - id: a\n    hotkey: right_option\n";
+    let moved = "version: 1\nhotkeys:\n  profiles:\n    a: f13\n";
+    assert_eq!(warnings(&sources(moved, &profiles(body))), []);
+
+    let disabled = "version: 1\nhotkeys:\n  profiles:\n    a: null\n";
+    assert_eq!(warnings(&sources(disabled, &profiles(body))), []);
+
+    let clash = "version: 1\nhotkeys:\n  profiles:\n    a: escape\n";
+    let errors = errors(&sources(clash, &profiles("  - id: a\n")));
+    find(
+        &errors,
+        "config.yaml",
+        "hotkeys.profiles.a",
+        Severity::Error,
+    );
+}
+
+#[test]
+fn device_override_for_unknown_profile_warns() {
+    let config = "version: 1\nhotkeys:\n  profiles:\n    ghost: f13\n";
+    let warnings = warnings(&sources(config, MINIMAL));
+    find(
+        &warnings,
+        "config.yaml",
+        "hotkeys.profiles.ghost",
+        Severity::Warning,
+    );
+}
+
+#[test]
+fn malformed_hotkey_keys_are_errors() {
+    let errors = errors(&sources(
+        "version: 1\nhotkeys:\n  fix_last: ctrl++\n",
+        MINIMAL,
+    ));
+    find(&errors, "config.yaml", "hotkeys.fix_last", Severity::Error);
+}
+
+// --- dictionary.yaml -----------------------------------------------------------
+
+fn with_dictionary(text: &str) -> Sources {
+    sources(MINIMAL, MINIMAL).with(FileKind::Dictionary, text)
+}
+
+#[test]
+fn replacement_match_must_be_unique_and_non_empty() {
+    let text = "version: 1\nreplacements:\n  - { match: 리액트, to: React }\n  - { match: 리액트, to: react }\n  - { match: '', to: x }\n";
+    let errors = errors(&with_dictionary(text));
+    find(
+        &errors,
+        "dictionary.yaml",
+        "replacements[1].match",
+        Severity::Error,
+    );
+    find(
+        &errors,
+        "dictionary.yaml",
+        "replacements[2].match",
+        Severity::Error,
+    );
+}
+
+#[test]
+fn invalid_regex_rules_only_warn() {
+    let text = "version: 1\nreplacements:\n  - { match: '쿠버(네', regex: true, to: Kubernetes }\n";
+    let warnings = warnings(&with_dictionary(text));
+    find(
+        &warnings,
+        "dictionary.yaml",
+        "replacements[0].match",
+        Severity::Warning,
+    );
+}
+
+#[test]
+fn duplicate_vocabulary_warns() {
+    let warnings = warnings(&with_dictionary("version: 1\nvocabulary: [React, React]\n"));
+    find(
+        &warnings,
+        "dictionary.yaml",
+        "vocabulary[1]",
+        Severity::Warning,
+    );
+}
+
+// --- prompts/ -----------------------------------------------------------------
+
+#[test]
+fn style_base_rules() {
+    let text = "version: 1\nstyles:\n  casual: { base: minimal }\n  terse: { base: terse2 }\n";
+    let sources = sources(MINIMAL, MINIMAL).with(FileKind::Styles, text);
+    let errors = errors(&sources);
+    find(
+        &errors,
+        "prompts/styles.yaml",
+        "styles.casual.base",
+        Severity::Error,
+    );
+    find(
+        &errors,
+        "prompts/styles.yaml",
+        "styles.terse.base",
+        Severity::Error,
+    );
+}
+
+#[test]
+fn example_ids_unique_and_scopes_checked() {
+    let text = "version: 1\nexamples:\n  - { id: e1, input: a, output: b, scope: { style: nope } }\n  - { id: e1, input: a, output: b, scope: { profile: ghost } }\n";
+    let sources = sources(MINIMAL, MINIMAL).with(FileKind::Examples, text);
+    let diagnostics = load(&sources).unwrap_err().0;
+    find(
+        &diagnostics,
+        "prompts/examples.yaml",
+        "examples[1].id",
+        Severity::Error,
+    );
+    find(
+        &diagnostics,
+        "prompts/examples.yaml",
+        "examples[0].scope.style",
+        Severity::Warning,
+    );
+    find(
+        &diagnostics,
+        "prompts/examples.yaml",
+        "examples[1].scope.profile",
+        Severity::Warning,
+    );
+}
+
+// --- 모아 보고, 없는 파일, 다시 읽기 --------------------------------------------
+
+#[test]
+fn errors_from_several_files_are_reported_together() {
+    let config = "version: 1\nstt:\n  default: nope\nllm:\n  chain: [ghost]\n";
+    let body = "  - id: a\n  - id: a\n";
+    let sources = sources(config, &profiles(body)).with(
+        FileKind::Dictionary,
+        "version: 1\nreplacements:\n  - { match: '', to: x }\n",
+    );
+    let errors = errors(&sources);
+    assert!(errors.len() >= 4, "{errors:#?}");
+    find(&errors, "config.yaml", "stt.default", Severity::Error);
+    find(&errors, "config.yaml", "llm.chain[0]", Severity::Error);
+    find(&errors, "profiles.yaml", "profiles[1].id", Severity::Error);
+    find(
+        &errors,
+        "dictionary.yaml",
+        "replacements[0].match",
+        Severity::Error,
+    );
+}
+
+#[test]
+fn a_broken_file_does_not_hide_errors_in_other_files() {
+    let sources = sources("version: 1\nvad: [\n", &profiles("  - id: a\n  - id: a\n"));
+    let errors = errors(&sources);
+    assert!(errors.iter().any(|e| e.file.ends_with("config.yaml")));
+    find(&errors, "profiles.yaml", "profiles[1].id", Severity::Error);
+}
+
+#[test]
+fn missing_files_use_defaults_with_a_warning() {
+    let loaded = load(&Sources::new("/cfg")).unwrap();
+    assert_eq!(loaded.value.profiles.profiles.len(), 3);
+    let missing: Vec<_> = loaded.warnings.iter().map(|w| w.file.clone()).collect();
+    assert_eq!(
+        missing,
+        ["config.yaml", "profiles.yaml", "dictionary.yaml"].map(|f| Path::new("/cfg").join(f))
+    );
+}
+
+#[test]
+fn rules_md_is_read_verbatim() {
+    let loaded =
+        load(&sources(MINIMAL, MINIMAL).with_rules("종결 어미를 바꾸지 말 것.\n")).unwrap();
+    assert_eq!(
+        loaded.value.prompts.rules.as_deref(),
+        Some("종결 어미를 바꾸지 말 것.\n")
+    );
+}
+
+#[test]
+fn reload_keeps_the_last_good_config_on_error() {
+    let good = Arc::new(load(&sources(MINIMAL, MINIMAL)).unwrap().value);
+
+    let broken =
+        load(&sources("version: 1\nstt:\n  default: nope\n", MINIMAL)).map_err(LoadError::Invalid);
+    let outcome = reload(&good, broken);
+    assert!(!outcome.applied);
+    assert!(Arc::ptr_eq(&outcome.active, &good));
+    assert!(outcome.diagnostics.has_errors());
+
+    let next =
+        load(&sources("version: 1\nvad:\n  pause_ms: 300\n", MINIMAL)).map_err(LoadError::Invalid);
+    let outcome = reload(&good, next);
+    assert!(outcome.applied);
+    assert_eq!(outcome.active.config.vad.pause_ms, 300);
+}
+
+#[test]
+fn reload_turns_io_errors_into_diagnostics() {
+    let good = Arc::new(load(&sources(MINIMAL, MINIMAL)).unwrap().value);
+    let io = LoadError::Io {
+        path: "/cfg/config.yaml".into(),
+        source: std::io::Error::other("denied"),
+    };
+    let outcome = reload(&good, Err(io));
+    assert!(!outcome.applied);
+    assert_eq!(outcome.diagnostics.0[0].file, Path::new("/cfg/config.yaml"));
+}

@@ -1,0 +1,53 @@
+# talkloft profiles.yaml — 사람이 고치는 원본이다. 앱은 이 파일을 고쳐 쓰지 않는다.
+# 형식 설명: talkloft 저장소 docs/guides/design/config.md
+
+version: 1
+default: messenger         # 전용 단축키도 아니고 앱 매칭도 안 될 때
+
+profiles:
+  - id: ai_coding
+    name: AI 코딩 도구
+    enabled: true
+    hotkey: { keys: right_cmd, mode: hybrid }   # 선택. 앱과 상관없이 이 프로필로 녹음
+    match:
+      macos_bundle: [com.apple.Terminal, com.googlecode.iterm2]
+      windows_exe: [WindowsTerminal.exe]
+      window_title: ['(?i)claude code']           # 정규식, 선택
+    stt:
+      provider: local      # 생략하면 stt.default
+      language: ko         # 생략하면 stt.language
+    llm:
+      enabled: true
+      chain: [local]       # 생략하면 llm.chain
+      style: minimal       # minimal | casual | polished (D-12에서 지시문 정의)
+      instructions: |
+        축약하거나 요약하지 말 것. 질문 형태여도 답하지 말고 문장만 정리할 것.
+    skip_llm_max_words: 4  # 이 단어 수 이하면 LLM을 건너뜀
+    display:               # 플로팅 UI 표시 (D-19)
+      color: "#7c5cff"
+      icon: "⌘"
+    context:               # 선택 텍스트 맥락 (D-20)
+      selected_text: true
+      selection_fallback_copy: true
+      max_chars: 4000
+    output:                # 동작은 text-insertion.md, floating-ui.md 참고
+      mode: preview_on_change      # auto | preview | preview_on_change (D-19)
+      press_enter: false
+      on_focus_change: clipboard   # clipboard | paste
+      paste_keys: null             # null이면 Cmd+V / Ctrl+V
+      restore: receipt             # receipt | fixed_delay
+
+  - id: messenger
+    name: 메신저
+    match:
+      # 번들 ID와 실행 파일 이름은 설치된 앱에서 확인해 맞춘다
+      macos_bundle: [com.tinyspeck.slackmacgap, com.kakao.KakaoTalkMac, com.hnc.Discord]
+      windows_exe: [slack.exe, KakaoTalk.exe, Discord.exe]
+    llm: { style: casual }
+
+  - id: document
+    name: 문서
+    match:
+      macos_bundle: [com.apple.mail]
+      windows_exe: [OUTLOOK.EXE]
+    llm: { style: polished }

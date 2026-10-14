@@ -1,0 +1,22 @@
+# talkloft dictionary.yaml — 사람이 고치는 원본이다. 앱은 이 파일을 고쳐 쓰지 않는다.
+# 형식 설명: talkloft 저장소 docs/guides/design/config.md
+
+version: 1
+
+vocabulary:                # STT 용어 힌트와 LLM 프롬프트에 함께 쓰는 목록, 앞쪽이 우선
+  - React
+  - useEffect
+  - Kubernetes
+  - talkloft
+
+replacements:              # 사전 치환, STT 출력에 적용
+  - match: 리액트
+    to: React
+  - match: 유즈 이펙트
+    to: useEffect
+  - match: 쿠버(네티스|네티즈)
+    regex: true
+    to: Kubernetes
+  - match: 톡 로프트
+    to: talkloft
+    particles: false       # 기본 true: 뒤에 붙은 조사(을, 를, 이, 가 …)를 살려 둔 채 치환

@@ -1,0 +1,92 @@
+# talkloft config.yaml — 사람이 고치는 원본이다. 앱은 이 파일을 고쳐 쓰지 않는다.
+# 형식 설명: talkloft 저장소 docs/guides/design/config.md
+
+version: 1
+
+hotkeys:                   # 동작은 hotkeys-profiles.md 참고
+  record:
+    keys: right_option     # Windows 기본값은 right_alt. handy-keys 표기
+    mode: hybrid           # hybrid | push_to_talk | toggle | double_tap
+  cancel: escape           # 녹음 중이거나 처리 중일 때만 가로챔
+  paste_last: null
+  retry_last: null
+  fix_last: null
+  edit_selection: null     # 선택 텍스트 명령 편집 (D-20)
+
+audio:
+  input_device: default    # 장치 이름 또는 default
+
+vad:
+  backend: silero          # silero | earshot
+  pause_ms: 400            # 이 길이 이상 쉬면 조각을 자름 (D-13)
+  max_chunk_ms: 12000      # 쉼 없이 이 길이를 넘으면 가장 조용한 지점에서 자름
+
+stt:
+  default: local           # 프로필이 지정하지 않을 때 쓰는 제공자. 앱이 켜져 있는 동안 올려 둠
+  language: ko             # null이면 자동 감지
+  use_vocabulary: true     # dictionary.yaml의 vocabulary를 STT에 전달
+  idle_unload_s: 120       # 다른 모델을 쓴 뒤 이 시간 동안 안 쓰면 기본 모델로 되돌림
+  providers:
+    local:
+      type: transcribe_cpp
+      model: whisper-large-v3-turbo   # 모델 카탈로그 ID
+      quant: q8_0
+      device: auto                    # auto | gpu | cpu
+    local-qwen:
+      type: transcribe_cpp
+      model: qwen3-asr-1.7b
+      quant: q8_0
+    # my-model:              # 카탈로그 밖 모델: model 대신 model_path (D-22)
+    #   type: transcribe_cpp
+    #   model_path: /path/to/model.gguf
+
+logging:                   # 로그 (D-24)
+  level: info
+  retention_days: 7
+  max_total_mb: 50
+  content_debug_until: null  # 내용 디버그 모드. 설정 창에서 켜면 끝나는 시각이 들어감
+
+updates:                   # 업데이트 확인 (D-25, 공개 배포 버전)
+  auto_check: false        # 첫 실행 안내에서 사용자가 정함
+
+models:                    # 모델 받기 (D-22)
+  mirrors: []              # 선택. Hugging Face 실패 시 시도할 주소. sha256 검증은 같음
+
+llm:
+  chain: [anthropic-fast, local]      # 끝에 raw가 자동으로 붙음
+  timeout_ms: 2000                    # 제공자별 기본값
+  budget_ms: 3500                     # 키를 뗀 뒤부터 잰 발화 전체 예산
+  providers:
+    local:
+      type: openai_compatible
+      base_url: http://localhost:11434/v1
+      model: qwen3:8b
+    anthropic-fast:
+      type: anthropic
+      model: <빠른 소형 등급 모델>
+      api_key: keychain:anthropic
+      timeout_ms: 2000                # 제공자별로 덮어쓸 수 있음
+    openai-fast:
+      type: openai_compatible
+      base_url: https://api.openai.com/v1
+      model: <빠른 소형 등급 모델>
+      api_key: keychain:openai
+
+history:
+  enabled: true
+  retention_days: null     # null이면 지우지 않음
+  keep_audio: false        # 디버그용. 켜면 data/audio/에 WAV 저장
+  store_context: true      # 선택 텍스트를 기록에 저장 (D-20). false면 길이·해시만
+  keep_recent_audio:       # 플레이그라운드에서 STT부터 다시 돌리기용 (D-17). 기본 꺼짐
+    enabled: false
+    count: 20
+    hours: 24
+
+context:                   # 선택 텍스트를 읽지 않을 앱, 모든 프로필 공통 (D-20)
+  exclude_apps:
+    macos_bundle: [com.1password.1password, com.apple.keychainaccess]
+    windows_exe: [1Password.exe, KeePassXC.exe]
+
+stats:                     # 통계 대시보드 (D-18)
+  typing_cpm: 300          # 내 타이핑 속도 (분당 글자 수)
+  prices: {}               # 선택. 제공자별 토큰 단가

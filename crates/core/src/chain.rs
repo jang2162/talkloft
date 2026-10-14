@@ -207,6 +207,66 @@ impl ProviderId for dyn SttProvider {
 // --- LLM ---
 
 /// LLM 제공자 체인. 끝에는 항상 `raw` 가 있다(규칙 10): 어떤 실패에도 넘겨받은 원문을 낸다(취소 제외).
+///
+/// # 출력 검사를 건너뛰는 공개 경로는 없다(규칙 9)
+///
+/// 크레이트 밖에서 이 체인을 돌리는 길은 [`Trace::run_llm`](crate::Trace::run_llm) 하나다. 요청은
+/// [`Cleaner`](crate::Cleaner) 가 만들고 모든 칸의 응답이 출력 검사(D-12)를 거친다.
+///
+/// ```
+/// use talkloft_core::{CancelToken, Cleaner, LlmChain, Trace};
+/// async fn clean(trace: &mut Trace, chain: &LlmChain, cleaner: &Cleaner, cancel: &CancelToken) {
+///     trace.run_llm(chain, cleaner, cancel).await;
+/// }
+/// ```
+///
+/// 체인을 직접 부르는 메서드는 크레이트 밖에 보이지 않는다. 아래 `compile_fail` 시험은 컴파일이 **실패해야**
+/// 통과한다 — 이 메서드들을 `pub` 으로 되돌리면 `cargo test` 가 깨진다.
+///
+/// ⚠ stable 의 rustdoc 은 `compile_fail` 뒤의 오류 코드를 검사하지 않는다(nightly 만). 그래서 이 시험은
+/// 오타 같은 다른 컴파일 오류에도 통과한다. 바로 아래 대조 시험이 금지된 호출만 뺀 같은 준비 코드가
+/// 컴파일되는지 본다 — `compile_fail` 블록을 고칠 때는 금지된 호출 한 줄만 다르게 유지한다.
+///
+/// ```
+/// use talkloft_core::{CancelToken, Cleaner, LlmChain, LlmRequest, Sensitive};
+/// async fn scaffold(chain: &LlmChain, req: &LlmRequest, cancel: &CancelToken, cleaner: &Cleaner) {
+///     let at = tokio::time::Instant::now();
+///     let _ = (chain, req, Sensitive::from("raw"), at, cancel);
+///     let _ = cleaner.check(&"받아쓴 텍스트".into(), &"응답".into());
+/// }
+/// ```
+///
+/// ```compile_fail,E0624
+/// use talkloft_core::{CancelToken, LlmChain, LlmRequest, Sensitive};
+/// async fn bypass(chain: &LlmChain, req: &LlmRequest, cancel: &CancelToken) {
+///     let at = tokio::time::Instant::now();
+///     chain.run_guarded(req, Sensitive::from("raw"), at, cancel, |_, _| Ok(())).await;
+/// }
+/// ```
+///
+/// ```compile_fail,E0599
+/// use talkloft_core::{CancelToken, LlmChain, LlmRequest, Sensitive};
+/// async fn bypass(chain: &LlmChain, req: &LlmRequest, cancel: &CancelToken) {
+///     let at = tokio::time::Instant::now();
+///     chain.run(req, Sensitive::from("raw"), at, cancel).await;
+/// }
+/// ```
+///
+/// ```compile_fail,E0599
+/// use talkloft_core::{CancelToken, LlmChain, LlmRequest, Sensitive};
+/// async fn bypass(chain: &LlmChain, req: &LlmRequest, cancel: &CancelToken) {
+///     let at = tokio::time::Instant::now();
+///     chain.run_checked(req, Sensitive::from("raw"), at, cancel, |_| Ok(())).await;
+/// }
+/// ```
+///
+/// 정리 요청만 만들어 제공자에 직접 보내는 길도 닫는다(`LlmProvider::complete` 는 구현자용 trait 이라 열려 있다).
+///
+/// ```compile_fail,E0624
+/// fn bypass(cleaner: &talkloft_core::Cleaner) {
+///     let _ = cleaner.request(&"받아쓴 텍스트".into());
+/// }
+/// ```
 #[derive(Clone)]
 pub struct LlmChain {
     entries: Vec<ChainEntry<dyn LlmProvider>>,
@@ -260,8 +320,12 @@ impl LlmChain {
         self.budget
     }
 
+    // 아래 셋은 크레이트 밖에 보이지 않는다 — 검사 없이 체인을 부르는 공개 경로를 남기지 않는다(규칙 9,
+    // 이 타입의 문서 「출력 검사를 건너뛰는 공개 경로는 없다」). `run`·`run_checked` 는 체인 시험만 쓴다.
+
     /// 빈 응답만 `InvalidOutput` 으로 보고 다음 제공자로 간다.
-    pub async fn run(
+    #[cfg(test)]
+    pub(crate) async fn run(
         &self,
         req: &LlmRequest,
         raw: Sensitive<String>,
@@ -274,7 +338,8 @@ impl LlmChain {
 
     /// `check` 는 출력 검사(D-12) 자리다. 오류 설명을 돌려주면 그 응답을 `InvalidOutput` 으로 보고
     /// 다음 제공자로 간다. 설명에는 검사 항목 이름·수치만 넣는다.
-    pub async fn run_checked(
+    #[cfg(test)]
+    pub(crate) async fn run_checked(
         &self,
         req: &LlmRequest,
         raw: Sensitive<String>,
@@ -286,9 +351,10 @@ impl LlmChain {
             .await
     }
 
-    /// [`LlmChain::run_checked`] 와 같고, `check` 가 응답을 낸 제공자 ID 도 받는다. 칸마다 검사 결과를
-    /// 따로 남기는 [`Cleaner`](crate::Cleaner) 가 쓴다. 빈 응답은 `check` 에 오기 전에 걸러진다.
-    pub async fn run_guarded(
+    /// `check` 는 출력 검사(D-12) 자리다. 오류 설명을 돌려주면 그 응답을 `InvalidOutput` 으로 보고 다음
+    /// 제공자로 간다. 설명에는 검사 항목 이름·수치만 넣는다. 응답을 낸 제공자 ID 도 받아, 칸마다 검사 결과를
+    /// 따로 남기는 [`Trace::run_llm`](crate::Trace::run_llm) 이 쓴다. 빈 응답은 `check` 에 오기 전에 걸러진다.
+    pub(crate) async fn run_guarded(
         &self,
         req: &LlmRequest,
         raw: Sensitive<String>,

@@ -665,6 +665,46 @@ fn thresholds_are_settings_with_design_defaults() {
     assert!(!check(&minimal(), INPUT, answer).report.passed);
 }
 
+/// 사전 용어·사용자 층·프로필 지시문은 프롬프트 내용이다. 정리기를 `Debug` 로 찍어도 나가지 않는다.
+#[test]
+fn cleaner_debug_hides_prompt_content() {
+    const CANARY: &str = "VOCABCANARY";
+    let mut styles = BTreeMap::new();
+    styles.insert(
+        "minimal".to_owned(),
+        style_def(None, &[&format!("{CANARY} style rule")]),
+    );
+    let prompts = Prompts {
+        rules: Some(format!("{CANARY} rules.md")),
+        styles: StylesFile {
+            styles,
+            ..StylesFile::default()
+        },
+        examples: ExamplesFile {
+            examples: vec![example(
+                "ex-1",
+                None,
+                None,
+                &format!("{CANARY} 입력"),
+                &format!("{CANARY} 출력"),
+            )],
+            ..ExamplesFile::default()
+        },
+    };
+    let c = cleaner(
+        &profile(Some("minimal"), Some(&format!("{CANARY} 지시문"))),
+        &prompts,
+        &dictionary(&[CANARY, "VocabTwo"]),
+    );
+    assert!(system(&c).contains(CANARY), "canary must be in the prompt");
+    let debug = format!("{c:?} {:?} {:?}", c.prompt(), c.style());
+    let pretty = format!("{c:#?}");
+    for out in [&debug, &pretty] {
+        assert!(!out.contains(CANARY), "{out}");
+        assert!(!out.contains("VocabTwo"), "{out}");
+    }
+}
+
 #[test]
 fn report_carries_numbers_only() {
     const CANARY: &str = "카나리아Zq9x";

@@ -39,7 +39,8 @@ impl SkipReason {
 #[derive(Clone, Debug)]
 pub struct Cleaner {
     prompt: std::sync::Arc<AssembledPrompt>,
-    vocabulary: Vec<String>,
+    /// 출력 검사의 용어 보존에 쓴다. 프롬프트 내용이라 `Debug` 에 나가지 않게 감싼다.
+    vocabulary: Sensitive<Vec<String>>,
     skip_llm_max_words: u32,
     guard: GuardSettings,
 }
@@ -56,7 +57,7 @@ impl Cleaner {
             prompt: std::sync::Arc::new(AssembledPrompt::assemble(
                 profile, prompts, dictionary, source,
             )),
-            vocabulary: dictionary.vocabulary.clone(),
+            vocabulary: Sensitive::new(dictionary.vocabulary.clone()),
             skip_llm_max_words: profile.skip_llm_max_words,
             guard: GuardSettings::default(),
         }
@@ -92,7 +93,9 @@ impl Cleaner {
 
     /// 치환 후 텍스트로 요청을 만든다. few-shot 메시지(로드맵 7단계)는 아직 넣지 않는다 — 들어오면
     /// 마지막 user 메시지 앞에 예시 쌍으로 붙는다.
-    pub fn request(&self, replaced: &Sensitive<String>) -> LlmRequest {
+    ///
+    /// 크레이트 밖에 보이지 않는다. 요청만 만들어 제공자에 직접 보내면 출력 검사를 건너뛰게 된다(규칙 9).
+    pub(crate) fn request(&self, replaced: &Sensitive<String>) -> LlmRequest {
         let tokens = estimate_tokens(replaced.expose());
         LlmRequest {
             system: self.prompt.system().clone(),
@@ -111,7 +114,7 @@ impl Cleaner {
             input.expose(),
             output.expose(),
             self.style().base(),
-            &self.vocabulary,
+            self.vocabulary.expose(),
             &self.guard,
         )
     }

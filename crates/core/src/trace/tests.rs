@@ -382,3 +382,26 @@ async fn canary_never_reaches_logs_or_debug_output() {
         assert!(!debug.contains(leak), "{leak} in debug: {debug}");
     }
 }
+
+/// 마지막 조각 전사가 끝난 뒤, 키를 떼기 전에 취소했다. LLM 을 건너뛰는 경로(1·2단계 기본)에서는
+/// 전사기의 마지막 확인만이 「취소면 아무것도 입력하지 않음」을 지킨다.
+#[tokio::test(start_paused = true)]
+async fn cancel_after_last_chunk_is_still_cancelled() {
+    let audio = FakeAudio::new(&[(100, 0, 100)]);
+    let stt = FakeStt::new("local", vec![Step::ok("리액트", 10)]);
+    let chain = Arc::new(SttChain::new(vec![ChainEntry::new(
+        stt.clone() as Arc<dyn SttProvider>,
+        None,
+    )]));
+    let session = RecordingSession::start(audio, chain, SttSettings::default());
+    tokio::time::sleep(ms(1000)).await;
+    assert_eq!(stt.calls(), 1);
+    session.cancel_token().cancel();
+    let out = session.finish().await;
+    assert_eq!(
+        out.transcript.status,
+        crate::transcriber::TranscriptStatus::Cancelled
+    );
+    let trace = Trace::from_session(out, &replacer(), context());
+    assert_eq!(trace.outcome(), Outcome::Cancelled);
+}

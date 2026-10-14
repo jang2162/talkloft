@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use rusqlite::{Connection, OptionalExtension, Row, ToSql, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, ToSql, params};
 use ulid::Ulid;
 
 use crate::error::{Error, Result};
@@ -9,7 +9,7 @@ use crate::records::{
     Correction, Device, NewCorrection, NewPromptProposal, NewPromptVersion, NewUtterance,
     PromptProposal, PromptVersion, Utterance, UtteranceFields,
 };
-use crate::schema::MIGRATIONS;
+use crate::schema::{MIGRATIONS, SCHEMA_VERSION};
 use crate::types::{
     CorrectionId, DeviceId, PromptVersionId, ProposalId, UnixMillis, UtteranceId, next_ulid,
 };
@@ -40,6 +40,33 @@ impl Store {
             return Err(Error::JournalMode(mode));
         }
         Self::init(conn)
+    }
+
+    /// 이미 있는 파일을 읽기 전용으로 연다. `talkloft traces` 처럼 기록을 보기만 하는 쪽이 쓴다(D-17).
+    ///
+    /// 파일을 만들지 않고, WAL 전환·마이그레이션도 하지 않는다. 앱이 쓰는 중이어도 WAL 이라 읽을 수 있다.
+    /// `user_version` 이 이 판의 [`SCHEMA_VERSION`] 과 다르면 열지 않는다 — 더 새 판은 열 뜻이 바뀌었을 수
+    /// 있고([`Error::SchemaTooNew`]), 옛 판은 열이 모자란다([`Error::SchemaTooOld`]).
+    /// 이렇게 연 값의 쓰기 메서드는 모두 오류를 낸다.
+    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(path, flags)?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        let store = Self { conn };
+        let found = store.schema_version()?;
+        if found > SCHEMA_VERSION {
+            return Err(Error::SchemaTooNew {
+                found,
+                supported: SCHEMA_VERSION,
+            });
+        }
+        if found < SCHEMA_VERSION {
+            return Err(Error::SchemaTooOld {
+                found,
+                supported: SCHEMA_VERSION,
+            });
+        }
+        Ok(store)
     }
 
     /// 시험용 메모리 DB. 메모리 DB는 WAL 을 쓸 수 없어 `journal_mode` 가 `memory` 다.

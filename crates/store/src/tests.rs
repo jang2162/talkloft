@@ -923,3 +923,178 @@ fn busy_timeout_is_set_on_every_open() {
         assert_eq!(ms, 5_000);
     }
 }
+
+// --- 읽기 전용 열기 (D-17: 앱이 쓰는 중에 CLI 가 읽는다) ---
+
+/// 폴더 안 파일마다 (이름, 크기, 수정 시각, 내용 해시). 읽기 전용 열기 전후를 비교한다.
+fn dir_snapshot(dir: &std::path::Path) -> Vec<(String, u64, std::time::SystemTime, u64)> {
+    use std::hash::{Hash, Hasher};
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| {
+            let e = e.unwrap();
+            let meta = e.metadata().unwrap();
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                meta.len(),
+                meta.modified().unwrap(),
+                {
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    std::fs::read(e.path()).unwrap().hash(&mut h);
+                    h.finish()
+                },
+            )
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// 앱이 기록을 남기고 닫은 DB 파일.
+fn closed_file_store(dir: &std::path::Path) -> (std::path::PathBuf, Utterance) {
+    let path = dir.join("talkloft.db");
+    let store = Store::open(&path).unwrap();
+    let device = store.register_device("host").unwrap();
+    let pv = prompt_version(&store, &device, "sha256:pv");
+    let utterance = insert(&store, &device, full_fields(pv.id));
+    correct(&store, &device, &utterance, "fixed");
+    drop(store);
+    (path, utterance)
+}
+
+#[test]
+fn read_only_open_reads_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, utterance) = closed_file_store(dir.path());
+    let store = Store::open_read_only(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+    assert_eq!(
+        store.get_utterance(&utterance.id).unwrap(),
+        Some(utterance.clone())
+    );
+    assert_eq!(
+        store.recent_utterances(10).unwrap(),
+        vec![utterance.clone()]
+    );
+    assert!(store.latest_correction(&utterance.id).unwrap().is_some());
+}
+
+#[test]
+fn read_only_open_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, utterance) = closed_file_store(dir.path());
+    let before = dir_snapshot(dir.path());
+    // 수정 시각이 바뀌었는지 보이도록 시계가 넘어가게 둔다.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    {
+        let store = Store::open_read_only(&path).unwrap();
+        store.recent_utterances(10).unwrap();
+        store.get_utterance(&utterance.id).unwrap();
+        store.latest_correction(&utterance.id).unwrap();
+    }
+    let after = dir_snapshot(dir.path());
+    // DB 파일은 내용·크기·수정 시각이 그대로다.
+    let db = |files: &[(String, u64, std::time::SystemTime, u64)]| {
+        files.iter().find(|f| f.0 == "talkloft.db").cloned()
+    };
+    assert_eq!(db(&after), db(&before));
+    // WAL DB 는 읽기만 해도 SQLite 가 `-shm`(공유 메모리 색인)과 빈 `-wal` 을 만든다(sqlite.org/wal.html
+    // 「Read-Only Databases」). 앱이 동시에 써도 안전하게 읽으려면 필요한 조정 파일이다. 기록이 들어가는
+    // `-wal` 이 비어 있으면 아무것도 쓰지 않은 것이다.
+    for (name, len, _, _) in &after {
+        match name.as_str() {
+            "talkloft.db" | "talkloft.db-shm" => {}
+            "talkloft.db-wal" => assert_eq!(*len, 0, "wrote WAL frames"),
+            other => panic!("unexpected file {other}"),
+        }
+    }
+}
+
+#[test]
+fn read_only_store_rejects_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, utterance) = closed_file_store(dir.path());
+    let store = Store::open_read_only(&path).unwrap();
+    assert!(store.register_device("other").is_err());
+    assert!(store.delete_utterance(&utterance.id).is_err());
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert!(store.get_utterance(&utterance.id).unwrap().is_some());
+}
+
+#[test]
+fn read_only_open_does_not_create_missing_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("talkloft.db");
+    assert!(Store::open_read_only(&path).is_err());
+    assert!(!path.exists());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn read_only_open_rejects_newer_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = closed_file_store(dir.path());
+    let newer = SCHEMA_VERSION + 1;
+    Store::open(&path)
+        .unwrap()
+        .conn
+        .pragma_update(None, "user_version", newer)
+        .unwrap();
+    match Store::open_read_only(&path) {
+        Err(Error::SchemaTooNew { found, supported }) => {
+            assert_eq!((found, supported), (newer, SCHEMA_VERSION));
+        }
+        Err(other) => panic!("unexpected error: {other}"),
+        Ok(_) => panic!("opened a newer schema"),
+    }
+}
+
+#[test]
+fn read_only_open_rejects_unmigrated_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("talkloft.db");
+    // 빈 파일은 SQLite 에게 빈 DB(user_version 0)다. 마이그레이션은 읽기 전용 열기가 하지 않는다.
+    std::fs::write(&path, b"").unwrap();
+    match Store::open_read_only(&path) {
+        Err(Error::SchemaTooOld { found, supported }) => {
+            assert_eq!((found, supported), (0, SCHEMA_VERSION));
+        }
+        Err(other) => panic!("unexpected error: {other}"),
+        Ok(_) => panic!("opened an unmigrated file"),
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), b"");
+}
+
+#[test]
+fn read_only_open_sees_rows_while_writer_is_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("talkloft.db");
+    let writer = Store::open(&path).unwrap();
+    let device = writer.register_device("host").unwrap();
+    let first = insert(
+        &writer,
+        &device,
+        UtteranceFields::new(UtteranceStatus::Inserted),
+    );
+    let reader = Store::open_read_only(&path).unwrap();
+    assert_eq!(reader.recent_utterances(10).unwrap(), vec![first.clone()]);
+    let second = insert(
+        &writer,
+        &device,
+        UtteranceFields::new(UtteranceStatus::Failed),
+    );
+    assert_eq!(reader.recent_utterances(10).unwrap(), vec![second, first]);
+}
+
+#[test]
+fn read_only_open_sets_busy_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = closed_file_store(dir.path());
+    let store = Store::open_read_only(&path).unwrap();
+    let ms: i64 = store
+        .conn
+        .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(ms, 5_000);
+}

@@ -4477,6 +4477,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "talkloft-engine",
  "talkloft-eval",
  "talkloft-mcp",
  "talkloft-runtime",
@@ -4488,6 +4489,7 @@ dependencies = [
 name = "talkloft-app"
 version = "0.1.0"
 dependencies = [
+ "talkloft-engine",
  "talkloft-platform",
  "talkloft-runtime",
  "tauri",

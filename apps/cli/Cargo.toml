@@ -15,6 +15,7 @@ talkloft-runtime.workspace = true
 talkloft-mcp.workspace = true
 talkloft-eval.workspace = true
 talkloft-store.workspace = true
+talkloft-engine.workspace = true
 anyhow.workspace = true
 clap = { workspace = true, features = ["env"] }
 serde.workspace = true

@@ -8,13 +8,21 @@
 
 mod audio;
 mod cancel;
+mod chain;
 mod llm;
 mod provider;
 mod sensitive;
 mod stt;
 
+#[cfg(test)]
+mod fakes;
+
 pub use audio::{AudioChunk, AudioError, AudioSource};
 pub use cancel::CancelToken;
+pub use chain::{
+    Attempt, AttemptOutcome, ChainEntry, FallbackReason, LlmChain, LlmChainOutcome, LlmOutput,
+    SttChain, SttChainOutcome, SttOutput,
+};
 pub use llm::{ChatMessage, ChatRole, LlmCapabilities, LlmProvider, LlmRequest, LlmResult};
 pub use provider::{ErrorKind, ProviderError};
 pub use sensitive::Sensitive;

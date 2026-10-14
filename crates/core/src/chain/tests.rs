@@ -1,0 +1,494 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::time::Instant;
+
+use super::*;
+use crate::fakes::{FakeLlm, FakeStt, Step};
+use crate::llm::{ChatMessage, ChatRole};
+
+fn ms(v: u64) -> Duration {
+    Duration::from_millis(v)
+}
+
+fn req() -> LlmRequest {
+    LlmRequest {
+        system: "system".into(),
+        messages: vec![ChatMessage {
+            role: ChatRole::User,
+            content: "리액트 훅 질문".into(),
+        }],
+        temperature: 0.0,
+        max_output_tokens: 256,
+    }
+}
+
+fn entry(p: &Arc<FakeLlm>, timeout_ms: u64) -> ChainEntry<dyn LlmProvider> {
+    ChainEntry::new(p.clone() as Arc<dyn LlmProvider>, Some(ms(timeout_ms)))
+}
+
+fn kinds(attempts: &[Attempt]) -> Vec<(&str, &str, u128)> {
+    attempts
+        .iter()
+        .map(|a| {
+            (
+                a.provider.as_str(),
+                a.outcome.as_str(),
+                a.elapsed.as_millis(),
+            )
+        })
+        .collect()
+}
+
+fn provider_text(out: &LlmOutput) -> (&str, &str) {
+    match out {
+        LlmOutput::Provider { provider, result } => (provider, result.text.expose()),
+        other => panic!("expected provider output, got {other:?}"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn first_provider_answers() {
+    let a = FakeLlm::new("a", vec![Step::ok("React 훅 질문", 300)]);
+    let b = FakeLlm::new("b", vec![Step::ok("b", 10)]);
+    let chain = LlmChain::new(vec![entry(&a, 2000), entry(&b, 2000)], ms(3500));
+    let out = chain
+        .run(&req(), "raw".into(), Instant::now(), &CancelToken::new())
+        .await;
+    assert_eq!(provider_text(&out.output), ("a", "React 훅 질문"));
+    assert_eq!(kinds(&out.attempts), vec![("a", "ok", 300)]);
+    assert_eq!(b.calls(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn falls_back_in_chain_order() {
+    let a = FakeLlm::new(
+        "a",
+        vec![Step::err(ProviderError::unavailable("http 503"), 100)],
+    );
+    let b = FakeLlm::new("b", vec![Step::err(ProviderError::auth("http 401"), 100)]);
+    let c = FakeLlm::new("c", vec![Step::ok("정리됨", 100)]);
+    let chain = LlmChain::new(
+        vec![entry(&a, 2000), entry(&b, 2000), entry(&c, 2000)],
+        ms(3500),
+    );
+    let out = chain
+        .run(&req(), "raw".into(), Instant::now(), &CancelToken::new())
+        .await;
+    assert_eq!(provider_text(&out.output), ("c", "정리됨"));
+    assert_eq!(
+        kinds(&out.attempts),
+        vec![
+            ("a", "unavailable", 100),
+            ("b", "auth", 100),
+            ("c", "ok", 100)
+        ]
+    );
+    // 같은 발화 안에서 재시도하지 않는다.
+    assert_eq!((a.calls(), b.calls(), c.calls()), (1, 1, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn provider_timeout_moves_to_next() {
+    let a = FakeLlm::new("a", vec![Step::ok("늦음", 5000)]);
+    let b = FakeLlm::new("b", vec![Step::ok("빠름", 200)]);
+    let chain = LlmChain::new(vec![entry(&a, 1000), entry(&b, 2000)], ms(3500));
+    let start = Instant::now();
+    let out = chain
+        .run(&req(), "raw".into(), start, &CancelToken::new())
+        .await;
+    assert_eq!(provider_text(&out.output), ("b", "빠름"));
+    assert_eq!(
+        kinds(&out.attempts),
+        vec![("a", "timeout", 1000), ("b", "ok", 200)]
+    );
+    assert_eq!(start.elapsed(), ms(1200));
+}
+
+#[tokio::test(start_paused = true)]
+async fn budget_clips_timeouts_and_skips_rest() {
+    let a = FakeLlm::new("a", vec![Step::ok("늦음", 5000)]);
+    let b = FakeLlm::new("b", vec![Step::ok("늦음", 5000)]);
+    let c = FakeLlm::new("c", vec![Step::ok("빠름", 1)]);
+    let chain = LlmChain::new(
+        vec![entry(&a, 2000), entry(&b, 2000), entry(&c, 2000)],
+        ms(3500),
+    );
+    let start = Instant::now();
+    let out = chain
+        .run(&req(), "원문".into(), start, &CancelToken::new())
+        .await;
+    match &out.output {
+        LlmOutput::Raw { text, reason } => {
+            assert_eq!(text.expose(), "원문");
+            assert_eq!(*reason, FallbackReason::BudgetExhausted);
+            assert_eq!(reason.as_skipped_reason(), "fallback_budget");
+        }
+        other => panic!("expected raw, got {other:?}"),
+    }
+    // b 는 남은 1500ms 만 받는다. c 는 부르지 않는다.
+    assert_eq!(
+        kinds(&out.attempts),
+        vec![
+            ("a", "timeout", 2000),
+            ("b", "timeout", 1500),
+            ("c", "skipped_budget", 0)
+        ]
+    );
+    assert_eq!(c.calls(), 0);
+    assert_eq!(start.elapsed(), ms(3500));
+}
+
+#[tokio::test(start_paused = true)]
+async fn budget_counts_from_key_release() {
+    // 키를 뗀 뒤 STT 꼬리에 3000ms 를 이미 썼다.
+    let released_at = Instant::now();
+    tokio::time::advance(ms(3000)).await;
+    let a = FakeLlm::new("a", vec![Step::ok("늦음", 1000)]);
+    let chain = LlmChain::new(vec![entry(&a, 2000)], ms(3500));
+    let out = chain
+        .run(&req(), "raw".into(), released_at, &CancelToken::new())
+        .await;
+    assert!(matches!(
+        out.output,
+        LlmOutput::Raw {
+            reason: FallbackReason::Failed(ErrorKind::Timeout),
+            ..
+        }
+    ));
+    assert_eq!(kinds(&out.attempts), vec![("a", "timeout", 500)]);
+    assert_eq!(released_at.elapsed(), ms(3500));
+}
+
+#[tokio::test(start_paused = true)]
+async fn budget_already_spent_skips_everything() {
+    let released_at = Instant::now();
+    tokio::time::advance(ms(4000)).await;
+    let a = FakeLlm::new("a", vec![Step::ok("x", 1)]);
+    let chain = LlmChain::new(vec![entry(&a, 2000)], ms(3500));
+    let out = chain
+        .run(&req(), "raw".into(), released_at, &CancelToken::new())
+        .await;
+    assert!(matches!(
+        out.output,
+        LlmOutput::Raw {
+            reason: FallbackReason::BudgetExhausted,
+            ..
+        }
+    ));
+    assert_eq!(kinds(&out.attempts), vec![("a", "skipped_budget", 0)]);
+    assert_eq!(a.calls(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn all_failing_ends_in_raw_with_last_error() {
+    let a = FakeLlm::new(
+        "a",
+        vec![Step::err(ProviderError::unavailable("connect"), 10)],
+    );
+    let b = FakeLlm::new("b", vec![Step::err(ProviderError::auth("no key"), 10)]);
+    let chain = LlmChain::new(vec![entry(&a, 2000), entry(&b, 2000)], ms(3500));
+    let out = chain
+        .run(
+            &req(),
+            "리액트를 썼다".into(),
+            Instant::now(),
+            &CancelToken::new(),
+        )
+        .await;
+    match &out.output {
+        LlmOutput::Raw { text, reason } => {
+            assert_eq!(text.expose(), "리액트를 썼다");
+            assert_eq!(*reason, FallbackReason::Failed(ErrorKind::Auth));
+            assert_eq!(reason.as_skipped_reason(), "fallback_auth");
+        }
+        other => panic!("expected raw, got {other:?}"),
+    }
+    assert_eq!(out.output.text().unwrap().expose(), "리액트를 썼다");
+}
+
+#[tokio::test(start_paused = true)]
+async fn empty_chain_is_raw() {
+    let chain = LlmChain::new(vec![], ms(3500));
+    let out = chain
+        .run(&req(), "raw".into(), Instant::now(), &CancelToken::new())
+        .await;
+    assert!(matches!(
+        out.output,
+        LlmOutput::Raw {
+            reason: FallbackReason::NoProviders,
+            ..
+        }
+    ));
+    assert!(out.attempts.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn empty_response_is_invalid_output() {
+    let a = FakeLlm::new("a", vec![Step::ok("  \n", 10)]);
+    let b = FakeLlm::new("b", vec![Step::ok("정상", 10)]);
+    let chain = LlmChain::new(vec![entry(&a, 2000), entry(&b, 2000)], ms(3500));
+    let out = chain
+        .run(&req(), "raw".into(), Instant::now(), &CancelToken::new())
+        .await;
+    assert_eq!(provider_text(&out.output), ("b", "정상"));
+    assert_eq!(out.attempts[0].outcome.as_str(), "invalid_output");
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_check_moves_to_next() {
+    let a = FakeLlm::new("a", vec![Step::ok("답변입니다", 10)]);
+    let b = FakeLlm::new("b", vec![Step::ok("정상", 10)]);
+    let chain = LlmChain::new(vec![entry(&a, 2000), entry(&b, 2000)], ms(3500));
+    let out = chain
+        .run_checked(
+            &req(),
+            "raw".into(),
+            Instant::now(),
+            &CancelToken::new(),
+            |r| {
+                if r.text.expose().contains("답변") {
+                    Err("length_ratio".to_owned())
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .await;
+    assert_eq!(provider_text(&out.output), ("b", "정상"));
+    assert_eq!(
+        out.attempts[0].outcome,
+        AttemptOutcome::Failed(ProviderError::invalid_output("length_ratio"))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_mid_call_stops_without_output() {
+    let a = FakeLlm::new("a", vec![Step::ok("늦음", 1500)]);
+    let b = FakeLlm::new("b", vec![Step::ok("b", 10)]);
+    let chain = LlmChain::new(vec![entry(&a, 2000), entry(&b, 2000)], ms(3500));
+    let cancel = CancelToken::new();
+    let start = Instant::now();
+    let canceller = {
+        let cancel = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(ms(500)).await;
+            cancel.cancel();
+        })
+    };
+    let out = chain.run(&req(), "raw".into(), start, &cancel).await;
+    canceller.await.unwrap();
+    assert!(matches!(out.output, LlmOutput::Cancelled));
+    assert!(out.output.text().is_none());
+    assert_eq!(start.elapsed(), ms(500));
+    assert!(a.token.is_cancelled());
+    assert_eq!(b.calls(), 0);
+    assert_eq!(kinds(&out.attempts), vec![("a", "cancelled", 500)]);
+}
+
+/// 취소 신호를 보지 않는 제공자라도 체인은 기다리지 않고 멈춘다.
+#[tokio::test(start_paused = true)]
+async fn cancel_does_not_wait_for_provider_that_ignores_it() {
+    struct Deaf;
+    #[async_trait::async_trait]
+    impl LlmProvider for Deaf {
+        fn id(&self) -> &str {
+            "deaf"
+        }
+        fn capabilities(&self) -> crate::llm::LlmCapabilities {
+            Default::default()
+        }
+        async fn complete(
+            &self,
+            _: LlmRequest,
+            _: CancelToken,
+        ) -> Result<LlmResult, ProviderError> {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            Err(ProviderError::Timeout)
+        }
+    }
+    let chain = LlmChain::new(vec![ChainEntry::new(Arc::new(Deaf), None)], ms(3500));
+    let cancel = CancelToken::new();
+    let start = Instant::now();
+    let c = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(ms(100)).await;
+        c.cancel();
+    });
+    let out = chain.run(&req(), "raw".into(), start, &cancel).await;
+    assert!(matches!(out.output, LlmOutput::Cancelled));
+    assert_eq!(start.elapsed(), ms(100));
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_before_start_calls_nobody() {
+    let a = FakeLlm::new("a", vec![Step::ok("x", 10)]);
+    let chain = LlmChain::new(vec![entry(&a, 2000)], ms(3500));
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let out = chain
+        .run(&req(), "raw".into(), Instant::now(), &cancel)
+        .await;
+    assert!(matches!(out.output, LlmOutput::Cancelled));
+    assert_eq!(a.calls(), 0);
+    assert!(out.attempts.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn provider_reporting_cancelled_is_treated_as_cancel() {
+    // 제공자가 스스로 `Cancelled` 를 내면(엔진 쪽 취소) 다음 제공자로 가지 않는다.
+    let a = FakeLlm::new("a", vec![Step::err(ProviderError::Cancelled, 10)]);
+    let b = FakeLlm::new("b", vec![Step::ok("b", 10)]);
+    let chain = LlmChain::new(vec![entry(&a, 2000), entry(&b, 2000)], ms(3500));
+    let out = chain
+        .run(&req(), "raw".into(), Instant::now(), &CancelToken::new())
+        .await;
+    assert!(matches!(out.output, LlmOutput::Cancelled));
+    assert_eq!(b.calls(), 0);
+}
+
+#[test]
+fn skipped_reason_names() {
+    use FallbackReason::*;
+    let names: Vec<_> = [
+        Failed(ErrorKind::Timeout),
+        Failed(ErrorKind::Unavailable),
+        Failed(ErrorKind::Auth),
+        Failed(ErrorKind::InvalidOutput),
+        BudgetExhausted,
+        NoProviders,
+    ]
+    .iter()
+    .map(FallbackReason::as_skipped_reason)
+    .collect();
+    assert_eq!(
+        names,
+        [
+            "fallback_timeout",
+            "fallback_unavailable",
+            "fallback_auth",
+            "fallback_invalid_output",
+            "fallback_budget",
+            "fallback_no_provider"
+        ]
+    );
+}
+
+// --- STT ---
+
+fn stt_req() -> SttRequest {
+    SttRequest {
+        pcm: vec![0.0_f32; 160].into(),
+        language: Some("ko".to_owned()),
+        vocabulary: vec!["React".to_owned()],
+        context_prompt: Some("앞 조각".into()),
+    }
+}
+
+fn stt_entry(p: &Arc<FakeStt>, timeout_ms: Option<u64>) -> ChainEntry<dyn SttProvider> {
+    ChainEntry::new(p.clone() as Arc<dyn SttProvider>, timeout_ms.map(ms))
+}
+
+#[tokio::test(start_paused = true)]
+async fn stt_falls_back_and_times_out() {
+    let a = FakeStt::new("a", vec![Step::ok("늦음", 10_000)]);
+    let b = FakeStt::new(
+        "b",
+        vec![Step::err(ProviderError::unavailable("worker exited 3"), 10)],
+    );
+    let c = FakeStt::new("c", vec![Step::ok("리액트", 300)]);
+    let chain = SttChain::new(vec![
+        stt_entry(&a, Some(5000)),
+        stt_entry(&b, None),
+        stt_entry(&c, None),
+    ]);
+    let out = chain
+        .transcribe(&stt_req(), None, &CancelToken::new())
+        .await;
+    match &out.output {
+        SttOutput::Provider { provider, result } => {
+            assert_eq!(provider, "c");
+            assert_eq!(result.text.expose(), "리액트");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        kinds(&out.attempts),
+        vec![
+            ("a", "timeout", 5000),
+            ("b", "unavailable", 10),
+            ("c", "ok", 300)
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn stt_all_failing_is_failed_not_raw() {
+    let a = FakeStt::new(
+        "a",
+        vec![Step::err(
+            ProviderError::unavailable("gpu and cpu failed"),
+            10,
+        )],
+    );
+    let chain = SttChain::new(vec![stt_entry(&a, None)]);
+    let out = chain
+        .transcribe(&stt_req(), None, &CancelToken::new())
+        .await;
+    assert!(matches!(
+        out.output,
+        SttOutput::Failed {
+            reason: FallbackReason::Failed(ErrorKind::Unavailable)
+        }
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn stt_respects_deadline() {
+    let a = FakeStt::new("a", vec![Step::ok("늦음", 10_000)]);
+    let chain = SttChain::new(vec![stt_entry(&a, None)]);
+    let start = Instant::now();
+    let out = chain
+        .transcribe(&stt_req(), Some(start + ms(700)), &CancelToken::new())
+        .await;
+    assert!(matches!(
+        out.output,
+        SttOutput::Failed {
+            reason: FallbackReason::Failed(ErrorKind::Timeout)
+        }
+    ));
+    assert_eq!(start.elapsed(), ms(700));
+}
+
+#[tokio::test(start_paused = true)]
+async fn stt_cancel() {
+    let a = FakeStt::new("a", vec![Step::ok("x", 1000)]);
+    let chain = SttChain::new(vec![stt_entry(&a, None)]);
+    let cancel = CancelToken::new();
+    let c = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(ms(200)).await;
+        c.cancel();
+    });
+    let out = chain.transcribe(&stt_req(), None, &cancel).await;
+    assert!(matches!(out.output, SttOutput::Cancelled));
+    assert!(a.token.is_cancelled());
+}
+
+#[tokio::test(start_paused = true)]
+async fn stt_drops_fields_the_provider_cannot_take() {
+    let plain = FakeStt::with_caps("plain", vec![Step::ok("x", 1)], Default::default());
+    let full = FakeStt::new("full", vec![Step::ok("x", 1)]);
+    for p in [&plain, &full] {
+        let chain = SttChain::new(vec![stt_entry(p, None)]);
+        chain
+            .transcribe(&stt_req(), None, &CancelToken::new())
+            .await;
+    }
+    let plain_req = plain.requests.lock().unwrap()[0].clone();
+    assert!(plain_req.vocabulary.is_empty());
+    assert!(plain_req.context_prompt.is_none());
+    let full_req = full.requests.lock().unwrap()[0].clone();
+    assert_eq!(full_req.vocabulary, vec!["React".to_owned()]);
+    assert_eq!(full_req.context_prompt.unwrap().expose(), "앞 조각");
+}

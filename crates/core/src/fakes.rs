@@ -1,0 +1,290 @@
+//! 시험용 가짜 제공자. 정해진 응답·지연·오류를 낸다. 시간은 tokio 시계를 따르므로
+//! `start_paused` 시험에서 결정적이다.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use tokio::sync::Notify;
+
+use crate::audio::{AudioChunk, AudioError, AudioSource};
+use crate::cancel::CancelToken;
+use crate::llm::{LlmCapabilities, LlmProvider, LlmRequest, LlmResult};
+use crate::provider::ProviderError;
+use crate::sensitive::Sensitive;
+use crate::stt::{SttCapabilities, SttProvider, SttRequest, SttResult};
+
+/// 한 번의 호출에 대한 각본.
+#[derive(Clone)]
+pub struct Step {
+    pub delay: Duration,
+    pub result: Result<String, ProviderError>,
+}
+
+impl Step {
+    pub fn ok(text: &str, delay_ms: u64) -> Self {
+        Self {
+            delay: Duration::from_millis(delay_ms),
+            result: Ok(text.to_owned()),
+        }
+    }
+
+    pub fn err(error: ProviderError, delay_ms: u64) -> Self {
+        Self {
+            delay: Duration::from_millis(delay_ms),
+            result: Err(error),
+        }
+    }
+}
+
+/// 각본을 순서대로 쓰고, 마지막 각본은 계속 되풀이한다.
+struct Script {
+    steps: Mutex<VecDeque<Step>>,
+}
+
+impl Script {
+    fn new(steps: Vec<Step>) -> Self {
+        assert!(!steps.is_empty());
+        Self {
+            steps: Mutex::new(steps.into()),
+        }
+    }
+
+    fn next(&self) -> Step {
+        let mut steps = self.steps.lock().unwrap();
+        if steps.len() > 1 {
+            steps.pop_front().unwrap()
+        } else {
+            steps.front().cloned().unwrap()
+        }
+    }
+}
+
+/// 각본의 지연만큼 기다리다가, 그 사이 취소되면 `Cancelled` 를 낸다.
+async fn play(step: Step, cancel: &CancelToken) -> Result<String, ProviderError> {
+    tokio::select! {
+        _ = cancel.cancelled() => Err(ProviderError::Cancelled),
+        _ = tokio::time::sleep(step.delay) => step.result,
+    }
+}
+
+/// 마지막으로 받은 취소 토큰. 체인이 취소 때 future 를 버리므로, 제공자가 신호를 받았는지는
+/// 토큰 상태로 본다(실제 구현은 블로킹 작업에서 이 토큰을 폴링한다).
+#[derive(Default)]
+pub struct SeenToken(Mutex<Option<CancelToken>>);
+
+impl SeenToken {
+    fn set(&self, token: &CancelToken) {
+        *self.0.lock().unwrap() = Some(token.clone());
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(CancelToken::is_cancelled)
+    }
+}
+
+pub struct FakeLlm {
+    id: String,
+    script: Script,
+    pub calls: AtomicUsize,
+    pub token: SeenToken,
+    /// 받은 요청의 user 메시지(마지막 것).
+    pub last_user: Mutex<Option<String>>,
+}
+
+impl FakeLlm {
+    pub fn new(id: &str, steps: Vec<Step>) -> Arc<Self> {
+        Arc::new(Self {
+            id: id.to_owned(),
+            script: Script::new(steps),
+            calls: AtomicUsize::new(0),
+            token: SeenToken::default(),
+            last_user: Mutex::new(None),
+        })
+    }
+
+    pub fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl LlmProvider for FakeLlm {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn capabilities(&self) -> LlmCapabilities {
+        LlmCapabilities::default()
+    }
+
+    async fn complete(
+        &self,
+        req: LlmRequest,
+        cancel: CancelToken,
+    ) -> Result<LlmResult, ProviderError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        *self.last_user.lock().unwrap() = req.messages.last().map(|m| m.content.expose().clone());
+        let step = self.script.next();
+        let delay = step.delay;
+        self.token.set(&cancel);
+        let text = play(step, &cancel).await?;
+        Ok(LlmResult {
+            text: Sensitive::new(text),
+            model: format!("{}-model", self.id),
+            input_tokens: Some(10),
+            output_tokens: Some(5),
+            elapsed: delay,
+        })
+    }
+}
+
+pub struct FakeStt {
+    id: String,
+    script: Script,
+    caps: SttCapabilities,
+    pub calls: AtomicUsize,
+    pub token: SeenToken,
+    /// 받은 요청들(문맥·용어 확인용).
+    pub requests: Mutex<Vec<SttRequest>>,
+}
+
+impl FakeStt {
+    pub fn new(id: &str, steps: Vec<Step>) -> Arc<Self> {
+        Self::with_caps(
+            id,
+            steps,
+            SttCapabilities {
+                vocabulary: true,
+                context_prompt: true,
+                audio_leaves_device: false,
+            },
+        )
+    }
+
+    pub fn with_caps(id: &str, steps: Vec<Step>, caps: SttCapabilities) -> Arc<Self> {
+        Arc::new(Self {
+            id: id.to_owned(),
+            script: Script::new(steps),
+            caps,
+            calls: AtomicUsize::new(0),
+            token: SeenToken::default(),
+            requests: Mutex::new(Vec::new()),
+        })
+    }
+
+    pub fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+
+    pub fn context_prompts(&self) -> Vec<Option<String>> {
+        self.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.context_prompt.as_ref().map(|p| p.expose().clone()))
+            .collect()
+    }
+}
+
+#[async_trait]
+impl SttProvider for FakeStt {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn capabilities(&self) -> SttCapabilities {
+        self.caps
+    }
+
+    async fn transcribe(
+        &self,
+        req: SttRequest,
+        cancel: CancelToken,
+    ) -> Result<SttResult, ProviderError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let language = req.language.clone();
+        self.requests.lock().unwrap().push(req);
+        let step = self.script.next();
+        let delay = step.delay;
+        self.token.set(&cancel);
+        let text = play(step, &cancel).await?;
+        Ok(SttResult {
+            text: Sensitive::new(text),
+            language,
+            elapsed: delay,
+            model: format!("{}-model", self.id),
+        })
+    }
+}
+
+/// 미리 정한 조각을 정한 시각에 내는 오디오 입력. `stop` 전에는 남은 조각을 다 내도 끝나지 않는다.
+pub struct FakeAudio {
+    chunks: Mutex<VecDeque<(Duration, AudioChunk)>>,
+    stopped: AtomicBool,
+    stop_notify: Notify,
+    pub stop_calls: AtomicUsize,
+}
+
+impl FakeAudio {
+    /// `(조각이 나오기까지 기다릴 시간, 시작 ms, 끝 ms)` 목록.
+    pub fn new(chunks: &[(u64, u64, u64)]) -> Arc<Self> {
+        let chunks = chunks
+            .iter()
+            .map(|&(wait_ms, start_ms, end_ms)| {
+                let samples = ((end_ms - start_ms) * 16) as usize;
+                (
+                    Duration::from_millis(wait_ms),
+                    AudioChunk {
+                        pcm: vec![0.0_f32; samples].into(),
+                        start_ms,
+                        end_ms,
+                    },
+                )
+            })
+            .collect();
+        Arc::new(Self {
+            chunks: Mutex::new(chunks),
+            stopped: AtomicBool::new(false),
+            stop_notify: Notify::new(),
+            stop_calls: AtomicUsize::new(0),
+        })
+    }
+}
+
+#[async_trait]
+impl AudioSource for FakeAudio {
+    fn input_device(&self) -> Option<String> {
+        Some("Fake Mic".to_owned())
+    }
+
+    async fn next_chunk(&self) -> Result<Option<AudioChunk>, AudioError> {
+        let next = self.chunks.lock().unwrap().pop_front();
+        match next {
+            Some((wait, chunk)) => {
+                tokio::time::sleep(wait).await;
+                Ok(Some(chunk))
+            }
+            None => {
+                // 녹음 중이면 키를 뗄 때까지 다음 조각이 없다.
+                let notified = self.stop_notify.notified();
+                if !self.stopped.load(Ordering::SeqCst) {
+                    notified.await;
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    fn stop(&self) {
+        self.stop_calls.fetch_add(1, Ordering::SeqCst);
+        self.stopped.store(true, Ordering::SeqCst);
+        self.stop_notify.notify_waiters();
+    }
+}

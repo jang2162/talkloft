@@ -1,0 +1,387 @@
+//! 제공자 순서대로 시도하는 체인 (providers.md 「체인과 폴백」).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::time::Instant;
+
+use crate::cancel::CancelToken;
+use crate::llm::{LlmProvider, LlmRequest, LlmResult};
+use crate::provider::{ErrorKind, ProviderError};
+use crate::sensitive::Sensitive;
+use crate::stt::{SttProvider, SttRequest, SttResult};
+
+/// 체인의 한 칸: 제공자와 그 제공자의 타임아웃.
+pub struct ChainEntry<P: ?Sized> {
+    pub provider: Arc<P>,
+    /// `None` 이면 제공자별 타임아웃 없이 발화 예산만 적용한다.
+    pub timeout: Option<Duration>,
+}
+
+impl<P: ?Sized> ChainEntry<P> {
+    pub fn new(provider: Arc<P>, timeout: Option<Duration>) -> Self {
+        Self { provider, timeout }
+    }
+}
+
+impl<P: ?Sized> Clone for ChainEntry<P> {
+    fn clone(&self) -> Self {
+        Self {
+            provider: Arc::clone(&self.provider),
+            timeout: self.timeout,
+        }
+    }
+}
+
+/// 제공자 한 칸의 결과. 트레이스의 `llm_attempts_json` 이 이 목록이다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attempt {
+    pub provider: String,
+    pub outcome: AttemptOutcome,
+    /// 이 칸에 쓴 시간. 건너뛴 칸은 0.
+    pub elapsed: Duration,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttemptOutcome {
+    Succeeded,
+    Failed(ProviderError),
+    /// 발화 예산이 남지 않아 부르지 않았다.
+    SkippedBudget,
+}
+
+impl AttemptOutcome {
+    /// 트레이스에 남기는 이름: `ok`, 오류 분류 이름, `skipped_budget`.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Succeeded => "ok",
+            Self::Failed(e) => e.kind().as_str(),
+            Self::SkippedBudget => "skipped_budget",
+        }
+    }
+}
+
+/// 어떤 제공자도 결과를 내지 못한 이유.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum FallbackReason {
+    /// 체인에 제공자가 없다.
+    NoProviders,
+    /// 마지막으로 시도한 제공자의 오류. 뒤에 건너뛴 칸이 없을 때다.
+    Failed(ErrorKind),
+    /// 시도하지 못한 제공자가 남은 채로 예산이 끝났다.
+    BudgetExhausted,
+}
+
+impl FallbackReason {
+    /// `utterance.llm_skipped_reason` 값(storage.md). `fallback_<오류 분류>` 꼴이다.
+    pub fn as_skipped_reason(&self) -> &'static str {
+        match self {
+            Self::NoProviders => "fallback_no_provider",
+            Self::BudgetExhausted => "fallback_budget",
+            Self::Failed(ErrorKind::Timeout) => "fallback_timeout",
+            Self::Failed(ErrorKind::Unavailable) => "fallback_unavailable",
+            Self::Failed(ErrorKind::Auth) => "fallback_auth",
+            Self::Failed(ErrorKind::InvalidOutput) => "fallback_invalid_output",
+            // 체인은 취소를 폴백으로 바꾸지 않으므로 이 값은 나오지 않는다.
+            Self::Failed(ErrorKind::Cancelled) => "cancelled",
+        }
+    }
+}
+
+/// 체인 공통 실행 결과. `Ok((칸 번호, 결과))` 또는 실패 이유.
+enum Run<T> {
+    Done(usize, T),
+    Fallback(FallbackReason),
+    Cancelled,
+}
+
+type BoxFut<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+/// 칸마다 남은 예산과 제공자 타임아웃 중 짧은 쪽으로 자르고, 실패하면 다음 칸으로 간다.
+async fn run_entries<P, T, C, V>(
+    entries: &[ChainEntry<P>],
+    deadline: Option<Instant>,
+    cancel: &CancelToken,
+    call: C,
+    validate: V,
+) -> (Run<T>, Vec<Attempt>)
+where
+    P: ?Sized + ProviderId,
+    C: for<'a> Fn(&'a P, CancelToken) -> BoxFut<'a, Result<T, ProviderError>>,
+    V: Fn(&T) -> Result<(), ProviderError>,
+{
+    let mut attempts = Vec::with_capacity(entries.len());
+    let mut last_error = None;
+    for (i, entry) in entries.iter().enumerate() {
+        if cancel.is_cancelled() {
+            return (Run::Cancelled, attempts);
+        }
+        let id = entry.provider.provider_id().to_owned();
+        let started = Instant::now();
+        // 칸의 마감은 제공자 타임아웃과 발화 예산 중 이른 쪽이다.
+        let limit = match (entry.timeout.map(|t| started + t), deadline) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        if limit.is_some_and(|limit| limit <= started) {
+            // 예산이 끝났다. 남은 칸은 모두 건너뛴 것으로 남긴다.
+            attempts.extend(entries[i..].iter().map(|e| Attempt {
+                provider: e.provider.provider_id().to_owned(),
+                outcome: AttemptOutcome::SkippedBudget,
+                elapsed: Duration::ZERO,
+            }));
+            return (Run::Fallback(FallbackReason::BudgetExhausted), attempts);
+        }
+
+        // 취소 신호를 보지 않는 제공자도 있으므로, 체인이 취소를 직접 기다려 future 를 버린다.
+        let call_fut = call(&entry.provider, cancel.child());
+        let result = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(ProviderError::Cancelled),
+            r = with_limit(call_fut, limit) => r,
+        };
+        let result = result.and_then(|value| validate(&value).map(|()| value));
+        let elapsed = started.elapsed();
+        match result {
+            Ok(value) => {
+                attempts.push(Attempt {
+                    provider: id,
+                    outcome: AttemptOutcome::Succeeded,
+                    elapsed,
+                });
+                return (Run::Done(i, value), attempts);
+            }
+            Err(error) => {
+                let kind = error.kind();
+                tracing::info!(provider = %id, error = %kind, elapsed_ms = elapsed.as_millis() as u64, "provider attempt failed");
+                attempts.push(Attempt {
+                    provider: id,
+                    outcome: AttemptOutcome::Failed(error),
+                    elapsed,
+                });
+                if kind == ErrorKind::Cancelled {
+                    return (Run::Cancelled, attempts);
+                }
+                last_error = Some(kind);
+            }
+        }
+    }
+    let reason = last_error.map_or(FallbackReason::NoProviders, FallbackReason::Failed);
+    (Run::Fallback(reason), attempts)
+}
+
+async fn with_limit<T>(
+    fut: BoxFut<'_, Result<T, ProviderError>>,
+    limit: Option<Instant>,
+) -> Result<T, ProviderError> {
+    match limit {
+        Some(limit) => tokio::time::timeout_at(limit, fut)
+            .await
+            .unwrap_or(Err(ProviderError::Timeout)),
+        None => fut.await,
+    }
+}
+
+/// 체인이 칸 이름을 읽는 데만 쓰는 trait. 두 제공자 trait 의 `id` 를 한 모양으로 묶는다.
+trait ProviderId {
+    fn provider_id(&self) -> &str;
+}
+
+impl ProviderId for dyn LlmProvider {
+    fn provider_id(&self) -> &str {
+        self.id()
+    }
+}
+
+impl ProviderId for dyn SttProvider {
+    fn provider_id(&self) -> &str {
+        self.id()
+    }
+}
+
+// --- LLM ---
+
+/// LLM 제공자 체인. 끝에는 항상 `raw` 가 있다(규칙 10): 어떤 실패에도 넘겨받은 원문을 낸다(취소 제외).
+#[derive(Clone)]
+pub struct LlmChain {
+    entries: Vec<ChainEntry<dyn LlmProvider>>,
+    budget: Duration,
+}
+
+/// LLM 체인 결과.
+#[derive(Debug)]
+pub struct LlmChainOutcome {
+    pub output: LlmOutput,
+    pub attempts: Vec<Attempt>,
+}
+
+#[derive(Debug)]
+pub enum LlmOutput {
+    Provider {
+        provider: String,
+        result: LlmResult,
+    },
+    /// 모든 제공자가 실패했거나 예산이 끝났다. `text` 는 넘겨받은 원문(사전 치환까지 한 것)이다.
+    Raw {
+        text: Sensitive<String>,
+        reason: FallbackReason,
+    },
+    /// 취소. 아무것도 입력하지 않는다.
+    Cancelled,
+}
+
+impl LlmOutput {
+    /// 입력할 텍스트. 취소면 `None`.
+    pub fn text(&self) -> Option<&Sensitive<String>> {
+        match self {
+            Self::Provider { result, .. } => Some(&result.text),
+            Self::Raw { text, .. } => Some(text),
+            Self::Cancelled => None,
+        }
+    }
+}
+
+impl LlmChain {
+    /// `budget` 은 키를 뗀 뒤부터 잰 발화 전체 예산(`llm.budget_ms`)이다.
+    pub fn new(entries: Vec<ChainEntry<dyn LlmProvider>>, budget: Duration) -> Self {
+        Self { entries, budget }
+    }
+
+    pub fn entries(&self) -> &[ChainEntry<dyn LlmProvider>] {
+        &self.entries
+    }
+
+    pub fn budget(&self) -> Duration {
+        self.budget
+    }
+
+    /// 빈 응답만 `InvalidOutput` 으로 보고 다음 제공자로 간다.
+    pub async fn run(
+        &self,
+        req: &LlmRequest,
+        raw: Sensitive<String>,
+        released_at: Instant,
+        cancel: &CancelToken,
+    ) -> LlmChainOutcome {
+        self.run_checked(req, raw, released_at, cancel, |_| Ok(()))
+            .await
+    }
+
+    /// `check` 는 출력 검사(D-12) 자리다. 오류 설명을 돌려주면 그 응답을 `InvalidOutput` 으로 보고
+    /// 다음 제공자로 간다. 설명에는 검사 항목 이름·수치만 넣는다.
+    pub async fn run_checked(
+        &self,
+        req: &LlmRequest,
+        raw: Sensitive<String>,
+        released_at: Instant,
+        cancel: &CancelToken,
+        check: impl Fn(&LlmResult) -> Result<(), String>,
+    ) -> LlmChainOutcome {
+        let deadline = released_at + self.budget;
+        let (run, attempts) = run_entries(
+            &self.entries,
+            Some(deadline),
+            cancel,
+            |p: &(dyn LlmProvider + 'static), c| p.complete(req.clone(), c),
+            |result: &LlmResult| {
+                if result.text.expose().trim().is_empty() {
+                    return Err(ProviderError::invalid_output("empty response"));
+                }
+                check(result).map_err(ProviderError::invalid_output)
+            },
+        )
+        .await;
+        let output = match run {
+            Run::Done(i, result) => LlmOutput::Provider {
+                provider: self.entries[i].provider.id().to_owned(),
+                result,
+            },
+            Run::Fallback(reason) => LlmOutput::Raw { text: raw, reason },
+            Run::Cancelled => LlmOutput::Cancelled,
+        };
+        LlmChainOutcome { output, attempts }
+    }
+}
+
+// --- STT ---
+
+/// STT 제공자 체인. MVP는 프로필마다 제공자 하나지만(providers.md), 2단계 원격 STT 를 위해
+/// LLM 과 같은 방식으로 둔다. `raw` 같은 마지막 칸은 없다 — 모두 실패하면 입력하지 않는다.
+#[derive(Clone)]
+pub struct SttChain {
+    entries: Vec<ChainEntry<dyn SttProvider>>,
+}
+
+#[derive(Debug)]
+pub struct SttChainOutcome {
+    pub output: SttOutput,
+    pub attempts: Vec<Attempt>,
+}
+
+#[derive(Debug)]
+pub enum SttOutput {
+    Provider { provider: String, result: SttResult },
+    Failed { reason: FallbackReason },
+    Cancelled,
+}
+
+impl SttChain {
+    pub fn new(entries: Vec<ChainEntry<dyn SttProvider>>) -> Self {
+        Self { entries }
+    }
+
+    pub fn entries(&self) -> &[ChainEntry<dyn SttProvider>] {
+        &self.entries
+    }
+
+    /// 조각 하나를 전사한다. 제공자가 지원하지 않는 필드(용어 목록, 문맥 프롬프트)는 버리고 경고한다.
+    /// `deadline` 이 있으면 그 시각을 넘기지 않는다.
+    pub async fn transcribe(
+        &self,
+        req: &SttRequest,
+        deadline: Option<Instant>,
+        cancel: &CancelToken,
+    ) -> SttChainOutcome {
+        let (run, attempts) = run_entries(
+            &self.entries,
+            deadline,
+            cancel,
+            |p: &(dyn SttProvider + 'static), c| p.transcribe(fit_request(p, req), c),
+            |_| Ok(()),
+        )
+        .await;
+        let output = match run {
+            Run::Done(i, result) => SttOutput::Provider {
+                provider: self.entries[i].provider.id().to_owned(),
+                result,
+            },
+            Run::Fallback(reason) => SttOutput::Failed { reason },
+            Run::Cancelled => SttOutput::Cancelled,
+        };
+        SttChainOutcome { output, attempts }
+    }
+}
+
+fn fit_request(provider: &dyn SttProvider, req: &SttRequest) -> SttRequest {
+    let caps = provider.capabilities();
+    let mut req = req.clone();
+    if !caps.vocabulary && !req.vocabulary.is_empty() {
+        tracing::warn!(
+            provider = provider.id(),
+            "provider ignores vocabulary; dropped"
+        );
+        req.vocabulary.clear();
+    }
+    if !caps.context_prompt && req.context_prompt.is_some() {
+        tracing::warn!(
+            provider = provider.id(),
+            "provider ignores context prompt; dropped"
+        );
+        req.context_prompt = None;
+    }
+    req
+}
+
+#[cfg(test)]
+mod tests;

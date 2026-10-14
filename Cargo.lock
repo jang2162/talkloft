@@ -4814,6 +4814,7 @@ name = "talkloft-runtime"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "regex",
  "serde_json",
  "talkloft-audio",
  "talkloft-config",
@@ -4825,6 +4826,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "yaml-rust2",
  "zip",
 ]
 

@@ -129,7 +129,12 @@ fn run_export(args: ExportArgs) -> Result<()> {
 
 fn source_json(source: &EntrySource) -> serde_json::Value {
     match source {
-        EntrySource::File(path) | EntrySource::Config(path) => json!(path.display().to_string()),
+        EntrySource::File(path) | EntrySource::Config { path, .. } => {
+            json!({ "file": path.display().to_string() })
+        }
+        EntrySource::Withheld { path, reason } => {
+            json!({ "file": path.display().to_string(), "withheld": reason })
+        }
         EntrySource::Generated(_) => serde_json::Value::Null,
     }
 }
@@ -137,10 +142,18 @@ fn source_json(source: &EntrySource) -> serde_json::Value {
 fn render_plan(plan: &DiagnosticsPlan) -> String {
     let mut text = String::from("넣는 것:\n");
     for entry in &plan.entries {
-        text.push_str(&format!(
-            "  {} ({} bytes)\n",
-            entry.archive_path, entry.bytes
-        ));
+        match &entry.source {
+            EntrySource::Withheld { reason, .. } => {
+                text.push_str(&format!(
+                    "  {} (원본은 넣지 않음: {reason})\n",
+                    entry.archive_path
+                ));
+            }
+            _ => text.push_str(&format!(
+                "  {} ({} bytes)\n",
+                entry.archive_path, entry.bytes
+            )),
+        }
     }
     text.push_str("넣지 않는 것:\n");
     for excluded in &plan.excluded {

@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 
 use jiff::Span;
 use jiff::civil::Date;
-use talkloft_config::secret::SecretRef;
 use zip::write::SimpleFileOptions;
 
 use super::retention::{FileClass, classify};
+use super::secrets::{ConfigCopy, sanitize_config};
 
 /// 넣는 일반 로그의 날짜 수(오늘 포함). 설계의 「최근 7일」이고 `retention_days` 와는 따로다.
 pub const LOG_DAYS: u32 = 7;
@@ -56,8 +56,17 @@ pub struct PlanEntry {
 pub enum EntrySource {
     /// 그대로 넣는다.
     File(PathBuf),
-    /// API 키 자리의 평문 값을 가려 넣는다([`mask_plaintext_secrets`]).
-    Config(PathBuf),
+    /// 설정 파일. 고를 때 읽어 평문 키를 가린 사본(`text`)을 넣는다([`sanitize_config`]).
+    Config {
+        path: PathBuf,
+        text: String,
+    },
+    /// 평문 키가 없는지 확인할 수 없어 넣지 않은 설정 파일. 원래 경로 뒤에 `.withheld.txt` 를 붙인 이름으로
+    /// 이유만 적은 안내를 넣는다.
+    Withheld {
+        path: PathBuf,
+        reason: &'static str,
+    },
     Generated(String),
 }
 
@@ -88,7 +97,8 @@ fn io_error(path: &Path) -> impl FnOnce(io::Error) -> DiagnosticsError + '_ {
     }
 }
 
-/// 넣을 것을 고른다. 파일을 읽지 않고 이름·크기만 본다.
+/// 넣을 것을 고른다. 로그는 이름·크기만 보고, 설정 파일은 여기서 읽어 가린 사본을 목록에 담는다 — 앱이
+/// 보여 주는 목록과 zip 에 들어가는 설정 내용이 같아야 한다.
 pub fn plan_diagnostics(input: &DiagnosticsInput) -> Result<DiagnosticsPlan, DiagnosticsError> {
     let mut entries = Vec::new();
     let mut available_content_logs = Vec::new();
@@ -118,18 +128,18 @@ pub fn plan_diagnostics(input: &DiagnosticsInput) -> Result<DiagnosticsPlan, Dia
     for name in CONFIG_FILES {
         let path = input.config_dir.join(name);
         if path.is_file() {
-            entries.push(file_entry(
-                format!("config/{name}"),
-                EntrySource::Config(path),
-            ));
+            entries.push(config_entry(format!("config/{name}"), path)?);
         }
     }
     let prompts = input.config_dir.join("prompts");
     for (relative, path) in walk_visible(&prompts)? {
-        entries.push(file_entry(
-            format!("config/prompts/{relative}"),
-            EntrySource::File(path),
-        ));
+        let archive_path = format!("config/prompts/{relative}");
+        // `styles.yaml`·`examples.yaml` 도 설정 파일과 같이 거른다.
+        if relative.ends_with(".yaml") || relative.ends_with(".yml") {
+            entries.push(config_entry(archive_path, path)?);
+        } else {
+            entries.push(file_entry(archive_path, EntrySource::File(path)));
+        }
     }
 
     let mut system = String::new();
@@ -159,12 +169,32 @@ pub fn plan_diagnostics(input: &DiagnosticsInput) -> Result<DiagnosticsPlan, Dia
     })
 }
 
+fn config_entry(archive_path: String, path: PathBuf) -> Result<PlanEntry, DiagnosticsError> {
+    let bytes = fs::read(&path).map_err(io_error(&path))?;
+    let copy = match String::from_utf8(bytes) {
+        Ok(text) => sanitize_config(&text),
+        Err(_) => ConfigCopy::Withheld("UTF-8 이 아니어서 평문 키가 없는지 확인할 수 없다"),
+    };
+    Ok(match copy {
+        ConfigCopy::Masked(text) => file_entry(archive_path, EntrySource::Config { path, text }),
+        ConfigCopy::Withheld(reason) => file_entry(
+            format!("{archive_path}.withheld.txt"),
+            EntrySource::Withheld { path, reason },
+        ),
+    })
+}
+
+fn withheld_notice(reason: &str) -> String {
+    format!(
+        "이 설정 파일은 넣지 않았다: {reason}.\n평문 API 키가 있으면 설정 창에서 보안 저장소로 옮기고 `keychain:<이름>` 으로 가리킨다.\n"
+    )
+}
+
 fn file_entry(archive_path: String, source: EntrySource) -> PlanEntry {
     let bytes = match &source {
-        EntrySource::File(path) | EntrySource::Config(path) => {
-            fs::metadata(path).map_or(0, |m| m.len())
-        }
-        EntrySource::Generated(text) => text.len() as u64,
+        EntrySource::File(path) => fs::metadata(path).map_or(0, |m| m.len()),
+        EntrySource::Config { text, .. } | EntrySource::Generated(text) => text.len() as u64,
+        EntrySource::Withheld { reason, .. } => withheld_notice(reason).len() as u64,
     };
     PlanEntry {
         archive_path,
@@ -247,14 +277,8 @@ pub fn write_diagnostics(
                 }
                 Err(e) => return Err(io_error(path)(e)),
             },
-            EntrySource::Config(path) => match fs::read(path) {
-                Ok(bytes) => mask_plaintext_secrets(&String::from_utf8_lossy(&bytes)).into_bytes(),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    skipped.push(entry.archive_path.clone());
-                    continue;
-                }
-                Err(e) => return Err(io_error(path)(e)),
-            },
+            EntrySource::Config { text, .. } => text.clone().into_bytes(),
+            EntrySource::Withheld { reason, .. } => withheld_notice(reason).into_bytes(),
         };
         zip.start_file(entry.archive_path.as_str(), options)?;
         zip.write_all(&bytes).map_err(io_error(out))?;
@@ -266,142 +290,4 @@ pub fn write_diagnostics(
         written,
         skipped,
     })
-}
-
-const REDACTED: &str = "<redacted>";
-
-/// YAML 에서 API 키 자리로 보이는 키의 값이 `keychain:`·`env:` 참조가 아니면 `<redacted>` 로 바꾼다.
-///
-/// 설정 검증이 평문 키를 거부하지만 거부된 파일도 디스크에는 그대로 있어, 그대로 zip 에 넣으면 키가 나간다.
-/// 줄 단위로 보는 가벼운 검사라 흐름 표기(`{api_key: ...}`)는 보지 않는다.
-pub fn mask_plaintext_secrets(yaml: &str) -> String {
-    let mut out = String::with_capacity(yaml.len());
-    // 블록 스칼라(`api_key: |`) 값을 가리는 중이면 그 키의 들여쓰기.
-    let mut block_indent: Option<usize> = None;
-    for line in yaml.split_inclusive('\n') {
-        let body = line.trim_end_matches(['\n', '\r']);
-        let newline = &line[body.len()..];
-        let indent = body.len() - body.trim_start().len();
-        if let Some(key_indent) = block_indent {
-            if body.trim().is_empty() || indent > key_indent {
-                if !body.trim().is_empty() {
-                    out.push_str(&body[..indent]);
-                    out.push_str(REDACTED);
-                }
-                out.push_str(newline);
-                continue;
-            }
-            block_indent = None;
-        }
-        match secret_value(body) {
-            Some((key_end, value)) if !is_safe_value(value) => {
-                out.push_str(&body[..key_end]);
-                out.push_str(": ");
-                out.push_str(REDACTED);
-                out.push_str(newline);
-                if value.starts_with('|') || value.starts_with('>') {
-                    block_indent = Some(indent);
-                }
-            }
-            _ => out.push_str(line),
-        }
-    }
-    out
-}
-
-/// `키: 값` 줄에서 키가 API 키 자리면 (키가 끝나는 바이트 위치, 다듬은 값).
-fn secret_value(line: &str) -> Option<(usize, &str)> {
-    let (key_part, value) = line.split_once(':')?;
-    let key = key_part.trim_start().trim_start_matches("- ").trim();
-    let key = key.trim_matches(|c| c == '"' || c == '\'');
-    if key.is_empty() || key.starts_with('#') || !is_secret_name(key) {
-        return None;
-    }
-    Some((key_part.trim_end().len(), value.trim()))
-}
-
-/// 참조·빈 값·`null`·목록·맵·주석은 가리지 않는다.
-fn is_safe_value(value: &str) -> bool {
-    let value = match value.find(" #") {
-        Some(i) => value[..i].trim_end(),
-        None => value,
-    };
-    if value.is_empty() || value.starts_with('#') || matches!(value, "null" | "~" | "Null" | "NULL")
-    {
-        return true;
-    }
-    if value.starts_with('|') || value.starts_with('>') {
-        return false;
-    }
-    let unquoted = value
-        .strip_prefix('"')
-        .and_then(|v| v.strip_suffix('"'))
-        .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
-        .unwrap_or(value);
-    SecretRef::parse(unquoted).is_ok()
-}
-
-/// API 키·토큰 자리로 보이는 키 이름. talkloft-config 의 평문 키 거부(`de.rs` 「is_secret_name」)와 같은 규칙이다 —
-/// `keys`(단축키)·`hotkey` 는 걸리지 않는다.
-fn is_secret_name(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    name == "key"
-        || name.ends_with("_key")
-        || name.ends_with("-key")
-        || [
-            "apikey", "api_key", "api-key", "token", "secret", "password",
-        ]
-        .iter()
-        .any(|word| name.contains(word))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn masks_plaintext_values_of_secret_like_keys_only() {
-        let yaml = "\
-llm:
-  providers:
-    a:
-      api_key: keychain:openai
-    b:
-      api_key: \"env:OPENAI_KEY\" # 참조
-    c:
-      api_key: sk-plain-1111
-    d:
-      'access_token': 'tok-2222'
-    e:
-      - password: hunter3333
-    f:
-      api_key: null
-    g:
-      secret: |
-        line-4444
-        line-5555
-      model: gpt
-hotkeys:
-  record:
-    keys: cmd+shift+space
-";
-        let masked = mask_plaintext_secrets(yaml);
-        for leaked in ["1111", "2222", "3333", "4444", "5555"] {
-            assert!(!masked.contains(leaked), "{leaked}:\n{masked}");
-        }
-        for kept in [
-            "api_key: keychain:openai",
-            "api_key: \"env:OPENAI_KEY\" # 참조",
-            "api_key: null",
-            "model: gpt",
-            "keys: cmd+shift+space",
-            "      api_key: <redacted>\n",
-            "      'access_token': <redacted>\n",
-            "      - password: <redacted>\n",
-            "        <redacted>\n        <redacted>\n",
-        ] {
-            assert!(masked.contains(kept), "{kept:?}:\n{masked}");
-        }
-        assert_eq!(masked.lines().count(), yaml.lines().count());
-    }
 }

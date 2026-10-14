@@ -404,9 +404,13 @@ fn panic_child() {
     };
     let options = LogOptions::new(LogKind::Cli, &dir, &config(LogLevel::Info, None));
     let _logging = logging::init(options).unwrap();
-    tracing::info!(text = ?Sensitive::from(CANARY), "with canary");
     for i in 0..250 {
         tracing::info!("recent-line-{i:03}");
+        // 직전 200줄(050..249) 안에 들도록 중간에 찍는다. 앞에 찍으면 밀려나 아무것도 검사하지 못한다.
+        if i == 200 {
+            let s = Sensitive::from(CANARY);
+            tracing::info!(text = ?s, shown = %s, "with-canary");
+        }
     }
     panic!("boom-marker {}", 42);
 }
@@ -436,14 +440,49 @@ fn panic_hook_writes_crash_file() {
     assert!(crash.contains("boom-marker 42"), "{crash}");
     assert!(crash.contains("logging.rs:"), "패닉 위치: {crash}");
     assert!(crash.contains("backtrace"), "{crash}");
-    // 직전 200줄: 050..249 는 있고 049 는 없다.
-    assert!(crash.contains("recent-line-050"), "{crash}");
+    // 직전 200줄 = 051..249(199줄) + 카나리아 줄. 050 은 밀려났다.
+    assert!(crash.contains("recent-line-051"), "{crash}");
     assert!(crash.contains("recent-line-249"), "{crash}");
-    assert!(!crash.contains("recent-line-049"), "{crash}");
+    assert!(!crash.contains("recent-line-050"), "{crash}");
+    // 카나리아 줄이 직전 줄에 실제로 실렸고, 내용은 가려져 있다.
+    let canary_line = crash
+        .lines()
+        .find(|l| l.contains("with-canary"))
+        .unwrap_or_else(|| panic!("카나리아 줄이 직전 200줄에 없다:\n{crash}"));
+    assert!(canary_line.contains("<redacted len="), "{canary_line}");
     assert!(!crash.contains(CANARY_MARK), "{crash}");
 }
 
 // --- 진단 정보 ---
+
+/// 진단 zip 에 들어가면 안 되는 평문 키(표식 `5b7c`)를 리뷰가 든 형태마다 하나씩 둔다.
+const CONFIG_WITH_PLAINTEXT_KEYS: &str = "\
+version: 1
+llm:
+  providers:
+    openai:
+      api_key: keychain:openai
+    local:
+      api_key: sk-plaintext-5b7c
+      api-key: \"sk-quoted-5b7c\"
+    flow: {kind: openai, api_key: sk-flow-5b7c}
+    proxy:
+      base_url: https://proxy.example.com/v1?key=sk-url-5b7c
+    anchored: &k sk-anchor-5b7c
+    aliased:
+      api_key: *k
+    dq:
+      api_key: \"sk-dq-5b7c
+        more-5b7c\"
+    plain:
+      api_key: sk-multi-5b7c
+        more-5b7c
+    commented:
+      api_key: keychain:x # sk-comment-5b7c
+hotkeys:
+  record:
+    keys: cmd+shift+space
+";
 
 struct DiagnosticsFixture {
     _tmp: tempfile::TempDir,
@@ -463,12 +502,18 @@ fn diagnostics_fixture() -> DiagnosticsFixture {
     ] {
         fs::create_dir_all(dir).unwrap();
     }
+    fs::write(config_dir.join("config.yaml"), CONFIG_WITH_PLAINTEXT_KEYS).unwrap();
+    // 검증이 거부할 깨진 YAML. 확인할 수 없으니 통째로 빠져야 한다.
     fs::write(
-        config_dir.join("config.yaml"),
-        "version: 1\nllm:\n  providers:\n    openai:\n      api_key: keychain:openai\n    local:\n      api_key: sk-plaintext-5b7c\n      api-key: \"sk-quoted-5b7c\"\nhotkeys:\n  record:\n    keys: cmd+shift+space\n",
+        config_dir.join("profiles.yaml"),
+        "version: 1\napi_key: [sk-broken-5b7c\n  : :\n",
     )
     .unwrap();
-    fs::write(config_dir.join("profiles.yaml"), "version: 1\n").unwrap();
+    fs::write(
+        config_dir.join("prompts/styles.yaml"),
+        "version: 1\ntoken: sk-style-5b7c\n",
+    )
+    .unwrap();
     fs::write(config_dir.join("dictionary.yaml"), "version: 1\n").unwrap();
     fs::write(config_dir.join("prompts/rules.md"), "규칙\n").unwrap();
     fs::write(config_dir.join("prompts/.history/rules-1.md"), "옛 규칙\n").unwrap();
@@ -529,8 +574,9 @@ fn diagnostics_plan_lists_entries_before_export() {
         [
             "config/config.yaml",
             "config/dictionary.yaml",
-            "config/profiles.yaml",
+            "config/profiles.yaml.withheld.txt",
             "config/prompts/rules.md",
+            "config/prompts/styles.yaml",
             "logs/app-20261008.log",
             "logs/cli-20261014.log",
             "logs/crash-20261001-101010.log",
@@ -573,6 +619,18 @@ fn diagnostics_export_writes_exactly_the_plan_and_masks_plaintext_keys() {
             "{name} 에 평문 키가 남았다:\n{text}"
         );
     }
+    let withheld = &entries
+        .iter()
+        .find(|(n, _)| n == "config/profiles.yaml.withheld.txt")
+        .unwrap()
+        .1;
+    assert!(withheld.contains("넣지 않았다"), "{withheld}");
+    let styles = &entries
+        .iter()
+        .find(|(n, _)| n == "config/prompts/styles.yaml")
+        .unwrap()
+        .1;
+    assert!(styles.contains("token: <redacted>"), "{styles}");
     let config = &entries
         .iter()
         .find(|(n, _)| n == "config/config.yaml")

@@ -11,6 +11,7 @@ mod cancel;
 mod chain;
 mod llm;
 mod provider;
+mod replace;
 mod sensitive;
 mod stt;
 
@@ -25,6 +26,7 @@ pub use chain::{
 };
 pub use llm::{ChatMessage, ChatRole, LlmCapabilities, LlmProvider, LlmRequest, LlmResult};
 pub use provider::{ErrorKind, ProviderError};
+pub use replace::{DictionaryHit, Replaced, Replacer};
 pub use sensitive::Sensitive;
 pub use stt::{SttCapabilities, SttProvider, SttRequest, SttResult};
 

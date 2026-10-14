@@ -1,0 +1,199 @@
+use talkloft_config::{Dictionary, Replacement};
+
+use super::*;
+
+fn rule(pattern: &str, to: &str) -> Replacement {
+    Replacement {
+        pattern: pattern.to_owned(),
+        to: to.to_owned(),
+        regex: false,
+        particles: true,
+    }
+}
+
+fn dict(rules: Vec<Replacement>) -> Dictionary {
+    Dictionary {
+        replacements: rules,
+        ..Dictionary::default()
+    }
+}
+
+fn apply(rules: Vec<Replacement>, text: &str) -> String {
+    Replacer::new(&dict(rules))
+        .apply(&Sensitive::from(text))
+        .text
+        .expose()
+        .clone()
+}
+
+/// config.md 「dictionary.yaml」 의 예시 규칙.
+fn design_rules() -> Vec<Replacement> {
+    vec![
+        rule("리액트", "React"),
+        rule("유즈 이펙트", "useEffect"),
+        Replacement {
+            regex: true,
+            ..rule("쿠버(네티스|네티즈)", "Kubernetes")
+        },
+        Replacement {
+            particles: false,
+            ..rule("톡 로프트", "talkloft")
+        },
+    ]
+}
+
+#[test]
+fn keeps_trailing_particle() {
+    assert_eq!(apply(design_rules(), "리액트를 썼다"), "React를 썼다");
+    assert_eq!(
+        apply(design_rules(), "리액트에서는 안 돼"),
+        "React에서는 안 돼"
+    );
+    assert_eq!(
+        apply(design_rules(), "유즈 이펙트가 두 번 돈다"),
+        "useEffect가 두 번 돈다"
+    );
+}
+
+#[test]
+fn plain_word_boundaries() {
+    assert_eq!(apply(design_rules(), "리액트"), "React");
+    assert_eq!(apply(design_rules(), "리액트, 뷰"), "React, 뷰");
+    assert_eq!(apply(design_rules(), "(리액트)"), "(React)");
+    // 앞이 같은 단어의 일부면 치환하지 않는다.
+    assert_eq!(apply(design_rules(), "프리액트"), "프리액트");
+    // 뒤가 조사가 아닌 글자로 이어지면 다른 단어다.
+    assert_eq!(apply(design_rules(), "리액트네이티브"), "리액트네이티브");
+}
+
+#[test]
+fn particles_false_requires_word_boundary() {
+    assert_eq!(apply(design_rules(), "톡 로프트 좋아"), "talkloft 좋아");
+    assert_eq!(apply(design_rules(), "톡 로프트를 켜"), "톡 로프트를 켜");
+}
+
+#[test]
+fn longer_match_wins_regardless_of_file_order() {
+    let rules = vec![
+        rule("리액트", "React"),
+        rule("리액트 네이티브", "React Native"),
+    ];
+    assert_eq!(
+        apply(rules, "리액트 네이티브로 만들고 리액트도 써"),
+        "React Native로 만들고 React도 써"
+    );
+}
+
+#[test]
+fn replaced_text_is_not_replaced_again() {
+    // 짧은 규칙이 긴 규칙의 결과나 그 안쪽을 다시 바꾸지 않는다.
+    let rules = vec![
+        rule("유즈 이펙트", "useEffect"),
+        rule("이펙트", "effect"),
+        rule("useEffect", "WRONG"),
+    ];
+    assert_eq!(
+        apply(rules, "유즈 이펙트를 쓰고 이펙트도"),
+        "useEffect를 쓰고 effect도"
+    );
+}
+
+#[test]
+fn regex_rule() {
+    assert_eq!(
+        apply(design_rules(), "쿠버네티즈에 올렸다"),
+        "Kubernetes에 올렸다"
+    );
+    assert_eq!(apply(design_rules(), "쿠버네티스"), "Kubernetes");
+    assert_eq!(apply(design_rules(), "쿠버네틱"), "쿠버네틱");
+}
+
+#[test]
+fn regex_replacement_is_literal() {
+    let rules = vec![Replacement {
+        regex: true,
+        ..rule("깃(헙|허브)", "Git$1Hub")
+    }];
+    assert_eq!(apply(rules, "깃헙에"), "Git$1Hub에");
+}
+
+#[test]
+fn broken_regex_rule_is_skipped_others_apply() {
+    let rules = vec![
+        Replacement {
+            regex: true,
+            ..rule("쿠버(", "Kubernetes")
+        },
+        rule("리액트", "React"),
+    ];
+    let replacer = Replacer::new(&dict(rules));
+    assert_eq!(replacer.skipped(), &[0]);
+    let out = replacer.apply(&Sensitive::from("쿠버( 리액트를"));
+    assert_eq!(out.text.expose(), "쿠버( React를");
+}
+
+#[test]
+fn empty_matches_are_ignored() {
+    let rules = vec![Replacement {
+        regex: true,
+        ..rule("x*", "Y")
+    }];
+    assert_eq!(apply(rules, "가나 다"), "가나 다");
+}
+
+#[test]
+fn case_sensitive_literal() {
+    let rules = vec![rule("react", "React")];
+    assert_eq!(apply(rules, "React react"), "React React");
+}
+
+#[test]
+fn hits_record_rule_and_char_positions() {
+    let out =
+        Replacer::new(&dict(design_rules())).apply(&Sensitive::from("음 리액트를 쿠버네티즈에"));
+    let hits: Vec<_> = out
+        .hits
+        .iter()
+        .map(|h| {
+            (
+                h.rule.as_str(),
+                h.to.as_str(),
+                h.start,
+                h.end,
+                h.matched.expose().as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        hits,
+        vec![
+            ("리액트", "React", 2, 5, "리액트"),
+            ("쿠버(네티스|네티즈)", "Kubernetes", 7, 12, "쿠버네티즈"),
+        ]
+    );
+    assert_eq!(out.text.expose(), "음 React를 Kubernetes에");
+}
+
+#[test]
+fn no_rules_returns_input() {
+    let out = Replacer::default().apply(&Sensitive::from("그대로"));
+    assert_eq!(out.text.expose(), "그대로");
+    assert!(out.hits.is_empty());
+}
+
+#[test]
+fn particle_list_examples() {
+    for (input, expected) in [
+        ("리액트가", "React가"),
+        ("리액트는", "React는"),
+        ("리액트의", "React의"),
+        ("리액트로", "React로"),
+        ("리액트랑", "React랑"),
+        ("리액트까지도", "React까지도"),
+        ("리액트예요", "React예요"),
+        ("리액트입니다", "React입니다"),
+        ("리액트인데", "React인데"),
+    ] {
+        assert_eq!(apply(design_rules(), input), expected, "{input}");
+    }
+}

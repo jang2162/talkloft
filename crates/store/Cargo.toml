@@ -8,3 +8,10 @@ publish = false
 
 [dependencies]
 talkloft-config.workspace = true
+rusqlite.workspace = true
+rusqlite_migration.workspace = true
+thiserror.workspace = true
+ulid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

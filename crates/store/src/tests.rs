@@ -1,0 +1,869 @@
+use std::collections::BTreeSet;
+
+use crate::schema::MIGRATIONS;
+use crate::*;
+
+// 설계 문서에서 옮긴 열 목록. 스키마를 바꿀 때 문서를 먼저 고치고 이 목록을 문서에 맞춘다.
+// 동기화 열(device_id·created_at·updated_at·deleted_at)은 규칙 14(implementation-guide.md)가
+// 모든 행에 요구한다.
+
+/// storage.md 「`device`」(id, name, created_at) + 규칙 14.
+const DEVICE_COLUMNS: &[&str] = &[
+    "id",
+    "name",
+    "created_at",
+    "device_id",
+    "updated_at",
+    "deleted_at",
+];
+
+/// storage.md 「`utterance`」 표 + playground.md 「저장소 변경 (D-10 확장)」 표.
+const UTTERANCE_COLUMNS: &[&str] = &[
+    // storage.md
+    "id",
+    "device_id",
+    "created_at",
+    "updated_at",
+    "deleted_at",
+    "app_id",
+    "profile_id",
+    "language",
+    "raw_text",
+    "replaced_text",
+    "final_text",
+    "status",
+    "stt_provider",
+    "stt_model",
+    "llm_provider",
+    "llm_model",
+    "llm_skipped_reason",
+    "input_device",
+    "mode",
+    "selected_text",
+    "selected_text_len",
+    "selected_text_hash",
+    "selection_source",
+    "selection_editable",
+    "output_mode",
+    "preview_ms",
+    "preview_edit_count",
+    "audio_ms",
+    "latency_ms",
+    "stt_tail_ms",
+    "llm_ms",
+    "chunk_count",
+    "llm_input_tokens",
+    "llm_output_tokens",
+    "chunks_json",
+    // playground.md
+    "stt_params_json",
+    "dictionary_hits_json",
+    "llm_attempts_json",
+    "prompt_version_id",
+    "fewshot_ids",
+    "llm_params_json",
+    "llm_raw_output",
+    "guard_json",
+    "tone_shift",
+    "ending_changes",
+    "audio_path",
+];
+
+/// storage.md 「`correction`」.
+const CORRECTION_COLUMNS: &[&str] = &[
+    "id",
+    "utterance_id",
+    "device_id",
+    "created_at",
+    "updated_at",
+    "deleted_at",
+    "corrected_text",
+    "source",
+    "edit_ops_json",
+    "use_as_example",
+];
+
+/// playground.md 「저장소 변경」 `prompt_version` 행 + 규칙 14.
+const PROMPT_VERSION_COLUMNS: &[&str] = &[
+    "id",
+    "created_at",
+    "base_version",
+    "system_text",
+    "layers_json",
+    "source",
+    "device_id",
+    "updated_at",
+    "deleted_at",
+];
+
+/// playground.md 「저장소 변경」 `prompt_proposal` 행 + 규칙 14.
+const PROMPT_PROPOSAL_COLUMNS: &[&str] = &[
+    "id",
+    "created_at",
+    "patch_json",
+    "preview_json",
+    "status",
+    "device_id",
+    "updated_at",
+    "deleted_at",
+];
+
+/// NOT NULL 이어야 하는 열. 나머지는 모두 NULL 허용이어야 한다(후속 단계 열 포함).
+const REQUIRED: &[(&str, &[&str])] = &[
+    (
+        "device",
+        &["id", "device_id", "created_at", "updated_at", "name"],
+    ),
+    (
+        "utterance",
+        &["id", "device_id", "created_at", "updated_at", "status"],
+    ),
+    (
+        "correction",
+        &[
+            "id",
+            "utterance_id",
+            "device_id",
+            "created_at",
+            "updated_at",
+            "corrected_text",
+            "source",
+            "use_as_example",
+        ],
+    ),
+    (
+        "prompt_version",
+        &[
+            "id",
+            "device_id",
+            "created_at",
+            "updated_at",
+            "base_version",
+            "system_text",
+            "layers_json",
+            "source",
+        ],
+    ),
+    (
+        "prompt_proposal",
+        &[
+            "id",
+            "device_id",
+            "created_at",
+            "updated_at",
+            "patch_json",
+            "status",
+        ],
+    ),
+];
+
+const CANARY: &str = "카나리아-canary-7f3a 받아쓴 문장";
+
+struct ColumnInfo {
+    name: String,
+    not_null: bool,
+}
+
+fn table_info(store: &Store, table: &str) -> Vec<ColumnInfo> {
+    let mut stmt = store
+        .conn
+        .prepare("SELECT name, \"notnull\" FROM pragma_table_info(?1)")
+        .unwrap();
+    stmt.query_map([table], |row| {
+        Ok(ColumnInfo {
+            name: row.get(0)?,
+            not_null: row.get(1)?,
+        })
+    })
+    .unwrap()
+    .map(|r| r.unwrap())
+    .collect()
+}
+
+fn design_tables() -> [(&'static str, &'static [&'static str]); 5] {
+    [
+        ("device", DEVICE_COLUMNS),
+        ("utterance", UTTERANCE_COLUMNS),
+        ("correction", CORRECTION_COLUMNS),
+        ("prompt_version", PROMPT_VERSION_COLUMNS),
+        ("prompt_proposal", PROMPT_PROPOSAL_COLUMNS),
+    ]
+}
+
+fn store() -> Store {
+    Store::open_in_memory().unwrap()
+}
+
+fn store_with_device() -> (Store, Device) {
+    let store = store();
+    let device = store.register_device("test-host").unwrap();
+    (store, device)
+}
+
+fn text(label: &str) -> SensitiveText {
+    SensitiveText::new(format!("{CANARY} {label}"))
+}
+
+fn prompt_version(store: &Store, device: &Device, hash: &str) -> PromptVersion {
+    store
+        .save_prompt_version(&NewPromptVersion {
+            id: PromptVersionId::new(hash),
+            device_id: device.id,
+            base_version: "cleanup-v1".into(),
+            system_text: text("system"),
+            layers_json: text("layers"),
+            source: PromptVersionSource::UserEdit,
+        })
+        .unwrap()
+}
+
+/// 모든 열을 채운 발화. 값이 서로 달라야 열이 뒤바뀐 것도 잡힌다.
+fn full_fields(prompt_version_id: PromptVersionId) -> UtteranceFields {
+    UtteranceFields {
+        app_id: Some("com.googlecode.iterm2".into()),
+        profile_id: Some("terminal".into()),
+        language: Some("ko".into()),
+        raw_text: Some(text("raw")),
+        replaced_text: Some(text("replaced")),
+        final_text: Some(text("final")),
+        status: UtteranceStatus::InsertUnconfirmed,
+        stt_provider: Some("transcribe_cpp".into()),
+        stt_model: Some("whisper-small".into()),
+        llm_provider: Some("anthropic".into()),
+        llm_model: Some("claude-haiku".into()),
+        llm_skipped_reason: Some("fallback_timeout".into()),
+        input_device: Some("MacBook Pro Microphone".into()),
+        mode: Some(UtteranceMode::DictateWithContext),
+        selected_text: Some(text("selected")),
+        selected_text_len: Some(11),
+        selected_text_hash: Some("sha256:abc".into()),
+        selection_source: Some(SelectionSource::CopyFallback),
+        selection_editable: Some(false),
+        output_mode: Some(OutputMode::Preview),
+        preview_ms: Some(1_200),
+        preview_edit_count: Some(2),
+        audio_ms: Some(3_400),
+        latency_ms: Some(900),
+        stt_tail_ms: Some(310),
+        llm_ms: Some(480),
+        chunk_count: Some(3),
+        llm_input_tokens: Some(512),
+        llm_output_tokens: Some(64),
+        chunks_json: Some(text("chunks")),
+        stt_params_json: Some(r#"{"language":"ko"}"#.into()),
+        dictionary_hits_json: Some(text("hits")),
+        llm_attempts_json: Some(r#"[{"provider":"anthropic"}]"#.into()),
+        prompt_version_id: Some(prompt_version_id),
+        fewshot_ids: Some(r#"["ex-1"]"#.into()),
+        llm_params_json: Some(r#"{"temperature":0}"#.into()),
+        llm_raw_output: Some(text("llm raw")),
+        guard_json: Some(text("guard")),
+        tone_shift: Some("haeyo→hapsyo".into()),
+        ending_changes: Some(1),
+        audio_path: Some("audio/recent/01.wav".into()),
+    }
+}
+
+fn insert(store: &Store, device: &Device, fields: UtteranceFields) -> Utterance {
+    store
+        .insert_utterance(&NewUtterance {
+            id: UtteranceId::new(),
+            device_id: device.id,
+            fields,
+        })
+        .unwrap()
+}
+
+fn correct(store: &Store, device: &Device, utterance: &Utterance, label: &str) -> Correction {
+    store
+        .add_correction(&NewCorrection {
+            utterance_id: utterance.id,
+            device_id: device.id,
+            corrected_text: text(label),
+            source: CorrectionSource::HistoryEdit,
+            edit_ops_json: None,
+            use_as_example: false,
+        })
+        .unwrap()
+}
+
+/// 한 행에서 NULL 인 열 이름.
+fn null_columns(store: &Store, table: &str, id: &str) -> BTreeSet<String> {
+    table_info(store, table)
+        .into_iter()
+        .filter(|c| {
+            let sql = format!("SELECT \"{}\" IS NULL FROM {table} WHERE id = ?1", c.name);
+            store
+                .conn
+                .query_row(&sql, [id], |r| r.get::<_, bool>(0))
+                .unwrap()
+        })
+        .map(|c| c.name)
+        .collect()
+}
+
+fn nullable_columns(store: &Store, table: &str) -> BTreeSet<String> {
+    table_info(store, table)
+        .into_iter()
+        .filter(|c| !c.not_null)
+        .map(|c| c.name)
+        .collect()
+}
+
+// --- 마이그레이션과 스키마 ---
+
+#[test]
+fn migrations_are_valid() {
+    MIGRATIONS.validate().unwrap();
+}
+
+#[test]
+fn migration_sets_user_version() {
+    let store = store();
+    let user_version: u32 = store
+        .conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(SCHEMA_VERSION, 1);
+    assert_eq!(user_version, SCHEMA_VERSION);
+    assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+}
+
+#[test]
+fn schema_matches_design_columns() {
+    let store = store();
+    for (table, design) in design_tables() {
+        let actual: Vec<String> = table_info(&store, table)
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        let design_set: BTreeSet<&str> = design.iter().copied().collect();
+        let actual_set: BTreeSet<&str> = actual.iter().map(String::as_str).collect();
+        assert_eq!(
+            design_set.len(),
+            design.len(),
+            "{table}: duplicate in design list"
+        );
+        assert_eq!(
+            actual_set, design_set,
+            "{table}: columns differ from design"
+        );
+        assert_eq!(actual.len(), design.len(), "{table}: column count");
+    }
+}
+
+#[test]
+fn design_column_counts() {
+    // 보고서의 「설계에서 모은 열 수」와 같은 값이다.
+    let counts: Vec<(&str, usize)> = design_tables()
+        .iter()
+        .map(|(t, cols)| (*t, cols.len()))
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            ("device", 6),
+            ("utterance", 46),
+            ("correction", 10),
+            ("prompt_version", 9),
+            ("prompt_proposal", 8),
+        ]
+    );
+}
+
+#[test]
+fn only_required_columns_are_not_null() {
+    let store = store();
+    for (table, required) in REQUIRED {
+        let not_null: BTreeSet<String> = table_info(&store, table)
+            .into_iter()
+            .filter(|c| c.not_null)
+            .map(|c| c.name)
+            .collect();
+        let expected: BTreeSet<String> = required.iter().map(|s| s.to_string()).collect();
+        assert_eq!(not_null, expected, "{table}: NOT NULL columns");
+    }
+}
+
+#[test]
+fn every_table_has_sync_columns() {
+    let store = store();
+    for (table, _) in design_tables() {
+        let cols: BTreeSet<String> = table_info(&store, table)
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        for sync in ["id", "device_id", "created_at", "updated_at", "deleted_at"] {
+            assert!(cols.contains(sync), "{table} lacks {sync}");
+        }
+    }
+}
+
+#[test]
+fn file_store_uses_wal_and_reopens() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("talkloft.db");
+    let device_id = {
+        let store = Store::open(&path).unwrap();
+        let mode: String = store
+            .conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+        store.register_device("host").unwrap().id
+    };
+    // 두 번째 열기는 마이그레이션을 다시 돌리지 않고 기존 행을 그대로 읽는다.
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+    assert!(store.get_device(&device_id).unwrap().is_some());
+}
+
+#[test]
+fn foreign_keys_are_enforced() {
+    let (store, device) = store_with_device();
+    let result = store.add_correction(&NewCorrection {
+        utterance_id: UtteranceId::new(),
+        device_id: device.id,
+        corrected_text: text("orphan"),
+        source: CorrectionSource::FixLast,
+        edit_ops_json: None,
+        use_as_example: false,
+    });
+    assert!(matches!(result, Err(Error::Sqlite(_))), "{result:?}");
+}
+
+// --- 왕복 ---
+
+#[test]
+fn device_round_trip() {
+    let (store, device) = store_with_device();
+    assert_eq!(device.device_id, device.id);
+    assert_eq!(device.name, "test-host");
+    assert_eq!(device.created_at, device.updated_at);
+    assert_eq!(device.deleted_at, None);
+    assert_eq!(store.get_device(&device.id).unwrap(), Some(device.clone()));
+    assert_eq!(
+        null_columns(&store, "device", &device.id.to_string()),
+        BTreeSet::from(["deleted_at".to_string()])
+    );
+}
+
+#[test]
+fn utterance_round_trip_all_columns_filled() {
+    let (store, device) = store_with_device();
+    let pv = prompt_version(&store, &device, "sha256:pv1");
+    let inserted = insert(&store, &device, full_fields(pv.id));
+    assert_eq!(
+        store.get_utterance(&inserted.id).unwrap(),
+        Some(inserted.clone())
+    );
+    // deleted_at 말고는 DB에 NULL 인 열이 없어야 픽스처가 모든 열을 채운 것이다.
+    assert_eq!(
+        null_columns(&store, "utterance", &inserted.id.to_string()),
+        BTreeSet::from(["deleted_at".to_string()])
+    );
+}
+
+#[test]
+fn utterance_round_trip_nullable_columns_null() {
+    let (store, device) = store_with_device();
+    let inserted = insert(
+        &store,
+        &device,
+        UtteranceFields::new(UtteranceStatus::Cancelled),
+    );
+    assert_eq!(
+        store.get_utterance(&inserted.id).unwrap(),
+        Some(inserted.clone())
+    );
+    assert_eq!(
+        null_columns(&store, "utterance", &inserted.id.to_string()),
+        nullable_columns(&store, "utterance")
+    );
+}
+
+#[test]
+fn utterance_round_trip_every_enum_value() {
+    let (store, device) = store_with_device();
+    for &status in UtteranceStatus::ALL {
+        let mut fields = UtteranceFields::new(status);
+        fields.mode = Some(UtteranceMode::ALL[status as usize % UtteranceMode::ALL.len()]);
+        let u = insert(&store, &device, fields);
+        assert_eq!(store.get_utterance(&u.id).unwrap(), Some(u));
+    }
+    for &mode in UtteranceMode::ALL {
+        for &source in SelectionSource::ALL {
+            for &output in OutputMode::ALL {
+                let mut fields = UtteranceFields::new(UtteranceStatus::Inserted);
+                fields.mode = Some(mode);
+                fields.selection_source = Some(source);
+                fields.output_mode = Some(output);
+                fields.selection_editable = Some(true);
+                let u = insert(&store, &device, fields);
+                assert_eq!(store.get_utterance(&u.id).unwrap(), Some(u));
+            }
+        }
+    }
+}
+
+#[test]
+fn correction_round_trip() {
+    let (store, device) = store_with_device();
+    let u = insert(
+        &store,
+        &device,
+        UtteranceFields::new(UtteranceStatus::Inserted),
+    );
+
+    let full = store
+        .add_correction(&NewCorrection {
+            utterance_id: u.id,
+            device_id: device.id,
+            corrected_text: text("corrected"),
+            source: CorrectionSource::PreviewEdit,
+            edit_ops_json: Some(text("ops")),
+            use_as_example: true,
+        })
+        .unwrap();
+    assert_eq!(full.created_at, full.updated_at);
+    assert_eq!(store.latest_correction(&u.id).unwrap(), Some(full.clone()));
+    assert_eq!(
+        null_columns(&store, "correction", &full.id.to_string()),
+        BTreeSet::from(["deleted_at".to_string()])
+    );
+
+    let sparse = correct(&store, &device, &u, "sparse");
+    assert_eq!(
+        store.latest_correction(&u.id).unwrap(),
+        Some(sparse.clone())
+    );
+    assert_eq!(
+        null_columns(&store, "correction", &sparse.id.to_string()),
+        nullable_columns(&store, "correction")
+    );
+
+    for &source in CorrectionSource::ALL {
+        let c = store
+            .add_correction(&NewCorrection {
+                utterance_id: u.id,
+                device_id: device.id,
+                corrected_text: text("each"),
+                source,
+                edit_ops_json: None,
+                use_as_example: false,
+            })
+            .unwrap();
+        assert_eq!(store.latest_correction(&u.id).unwrap(), Some(c));
+    }
+}
+
+#[test]
+fn prompt_version_round_trip() {
+    let (store, device) = store_with_device();
+    for (i, &source) in PromptVersionSource::ALL.iter().enumerate() {
+        let new = NewPromptVersion {
+            id: PromptVersionId::new(format!("sha256:{i}")),
+            device_id: device.id,
+            base_version: format!("cleanup-v{i}"),
+            system_text: text("system"),
+            layers_json: text("layers"),
+            source,
+        };
+        let saved = store.save_prompt_version(&new).unwrap();
+        assert_eq!(saved.id, new.id);
+        assert_eq!(saved.source, source);
+        assert_eq!(
+            store.get_prompt_version(&new.id).unwrap(),
+            Some(saved.clone())
+        );
+        assert_eq!(
+            null_columns(&store, "prompt_version", saved.id.as_str()),
+            BTreeSet::from(["deleted_at".to_string()])
+        );
+    }
+    assert_eq!(
+        nullable_columns(&store, "prompt_version"),
+        BTreeSet::from(["deleted_at".to_string()])
+    );
+}
+
+#[test]
+fn prompt_version_is_stored_once_per_hash() {
+    let (store, device) = store_with_device();
+    let first = prompt_version(&store, &device, "sha256:same");
+    let again = store
+        .save_prompt_version(&NewPromptVersion {
+            id: PromptVersionId::new("sha256:same"),
+            device_id: device.id,
+            base_version: "other".into(),
+            system_text: text("other"),
+            layers_json: text("other"),
+            source: PromptVersionSource::Rollback,
+        })
+        .unwrap();
+    assert_eq!(again, first);
+    let rows: i64 = store
+        .conn
+        .query_row("SELECT count(*) FROM prompt_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 1);
+}
+
+#[test]
+fn prompt_proposal_round_trip() {
+    let (store, device) = store_with_device();
+    for &status in ProposalStatus::ALL {
+        for preview in [None, Some(text("preview"))] {
+            let saved = store
+                .insert_prompt_proposal(&NewPromptProposal {
+                    device_id: device.id,
+                    patch_json: text("patch"),
+                    preview_json: preview.clone(),
+                    status,
+                })
+                .unwrap();
+            assert_eq!(saved.preview_json, preview);
+            assert_eq!(
+                store.get_prompt_proposal(&saved.id).unwrap(),
+                Some(saved.clone())
+            );
+            let expected_null = if preview.is_some() {
+                BTreeSet::from(["deleted_at".to_string()])
+            } else {
+                nullable_columns(&store, "prompt_proposal")
+            };
+            assert_eq!(
+                null_columns(&store, "prompt_proposal", &saved.id.to_string()),
+                expected_null
+            );
+        }
+    }
+}
+
+// --- 목록·톰스톤·최신 수정 ---
+
+#[test]
+fn recent_utterances_are_newest_first_and_limited() {
+    let (store, device) = store_with_device();
+    let ids: Vec<UtteranceId> = (0..5)
+        .map(|_| {
+            insert(
+                &store,
+                &device,
+                UtteranceFields::new(UtteranceStatus::Inserted),
+            )
+            .id
+        })
+        .collect();
+    let recent: Vec<UtteranceId> = store
+        .recent_utterances(3)
+        .unwrap()
+        .into_iter()
+        .map(|u| u.id)
+        .collect();
+    assert_eq!(recent, [ids[4], ids[3], ids[2]]);
+    assert_eq!(store.recent_utterances(100).unwrap().len(), 5);
+}
+
+#[test]
+fn tombstoned_utterance_leaves_list_but_row_stays() {
+    let (store, device) = store_with_device();
+    let keep = insert(
+        &store,
+        &device,
+        UtteranceFields::new(UtteranceStatus::Inserted),
+    );
+    let gone = insert(
+        &store,
+        &device,
+        UtteranceFields::new(UtteranceStatus::Inserted),
+    );
+
+    assert!(store.delete_utterance(&gone.id).unwrap());
+    let listed: Vec<UtteranceId> = store
+        .recent_utterances(10)
+        .unwrap()
+        .into_iter()
+        .map(|u| u.id)
+        .collect();
+    assert_eq!(listed, [keep.id]);
+    assert_eq!(store.get_utterance(&gone.id).unwrap(), None);
+
+    let (rows, deleted_at, updated_at): (i64, Option<i64>, i64) = store
+        .conn
+        .query_row(
+            "SELECT (SELECT count(*) FROM utterance), deleted_at, updated_at \
+             FROM utterance WHERE id = ?1",
+            [gone.id.to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(rows, 2);
+    let deleted_at = deleted_at.expect("tombstone sets deleted_at");
+    assert!(deleted_at >= gone.created_at.0);
+    assert_eq!(updated_at, deleted_at);
+
+    // 이미 지운 행을 다시 지워도 톰스톤 시각이 바뀌지 않는다.
+    assert!(!store.delete_utterance(&gone.id).unwrap());
+    assert!(!store.delete_utterance(&UtteranceId::new()).unwrap());
+}
+
+#[test]
+fn latest_correction_is_the_most_recent_row() {
+    let (store, device) = store_with_device();
+    let u = insert(
+        &store,
+        &device,
+        UtteranceFields::new(UtteranceStatus::Inserted),
+    );
+    assert_eq!(store.latest_correction(&u.id).unwrap(), None);
+
+    // 같은 밀리초 안에 여러 번 써도 순서가 뒤집히지 않아야 한다.
+    let made: Vec<Correction> = (0..20)
+        .map(|i| correct(&store, &device, &u, &format!("v{i}")))
+        .collect();
+    assert_eq!(
+        store.latest_correction(&u.id).unwrap().as_ref(),
+        made.last()
+    );
+
+    // 수정은 추가 전용이라 이전 행도 남아 있다.
+    let rows: i64 = store
+        .conn
+        .query_row(
+            "SELECT count(*) FROM correction WHERE utterance_id = ?1",
+            [u.id.to_string()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 20);
+
+    // 최신 수정을 톰스톤으로 지우면 그 앞 수정이 유효하다.
+    assert!(store.delete_correction(&made[19].id).unwrap());
+    assert_eq!(
+        store.latest_correction(&u.id).unwrap().as_ref(),
+        Some(&made[18])
+    );
+}
+
+#[test]
+fn corrections_of_other_utterances_do_not_mix() {
+    let (store, device) = store_with_device();
+    let a = insert(
+        &store,
+        &device,
+        UtteranceFields::new(UtteranceStatus::Inserted),
+    );
+    let b = insert(
+        &store,
+        &device,
+        UtteranceFields::new(UtteranceStatus::Inserted),
+    );
+    let ca = correct(&store, &device, &a, "a");
+    let _cb = correct(&store, &device, &b, "b");
+    assert_eq!(store.latest_correction(&a.id).unwrap(), Some(ca));
+}
+
+// --- 내용 보호 ---
+
+#[test]
+fn debug_output_never_contains_text() {
+    let (store, device) = store_with_device();
+    let pv = prompt_version(&store, &device, "sha256:debug");
+    let u = insert(&store, &device, full_fields(pv.id.clone()));
+    let c = store
+        .add_correction(&NewCorrection {
+            utterance_id: u.id,
+            device_id: device.id,
+            corrected_text: text("corrected"),
+            source: CorrectionSource::PreviewEdit,
+            edit_ops_json: Some(text("ops")),
+            use_as_example: true,
+        })
+        .unwrap();
+    let p = store
+        .insert_prompt_proposal(&NewPromptProposal {
+            device_id: device.id,
+            patch_json: text("patch"),
+            preview_json: Some(text("preview")),
+            status: ProposalStatus::Open,
+        })
+        .unwrap();
+
+    let dumps = [
+        format!("{u:?}"),
+        format!("{u:#?}"),
+        format!("{c:?}"),
+        format!("{pv:?}"),
+        format!("{p:?}"),
+        format!("{}", text("display")),
+    ];
+    for dump in dumps {
+        assert!(!dump.contains("canary"), "{dump}");
+        assert!(dump.contains("<redacted len="), "{dump}");
+    }
+}
+
+#[test]
+fn sensitive_text_reports_length_in_chars() {
+    let t = SensitiveText::new("받아쓴 말");
+    assert_eq!(format!("{t:?}"), "<redacted len=5>");
+    assert_eq!(t.expose(), "받아쓴 말");
+}
+
+#[test]
+fn unknown_status_in_db_is_an_error_not_a_panic() {
+    let (store, device) = store_with_device();
+    let u = insert(
+        &store,
+        &device,
+        UtteranceFields::new(UtteranceStatus::Inserted),
+    );
+    store
+        .conn
+        .execute(
+            "UPDATE utterance SET status = 'from_newer_app' WHERE id = ?1",
+            [u.id.to_string()],
+        )
+        .unwrap();
+    let err = store.get_utterance(&u.id).unwrap_err();
+    assert!(err.to_string().contains("from_newer_app"), "{err}");
+}
+
+#[test]
+fn store_can_move_to_a_blocking_thread() {
+    // core 는 Store 를 spawn_blocking 작업으로 옮긴다(workspace.md 「공통 규칙」).
+    fn assert_send<T: Send>() {}
+    assert_send::<Store>();
+}
+
+#[test]
+fn latest_correction_follows_time_then_id_not_insert_order() {
+    // 2단계 동기화로 다른 기기의 수정이 늦게 들어와도 모든 기기가 같은 행을 최신으로 고른다.
+    let (store, device) = store_with_device();
+    let u = insert(
+        &store,
+        &device,
+        UtteranceFields::new(UtteranceStatus::Inserted),
+    );
+    let raw_insert = |id: &str, created_at: i64| {
+        store
+            .conn
+            .execute(
+                "INSERT INTO correction (id, utterance_id, device_id, created_at, updated_at, \
+                 corrected_text, source) VALUES (?1, ?2, ?3, ?4, ?4, 'x', 'history_edit')",
+                rusqlite::params![id, u.id, device.id, created_at],
+            )
+            .unwrap();
+    };
+    // 같은 시각이면 ID가 큰 것, 시각이 다르면 늦은 것. 둘 다 먼저 넣은 쪽이 이겨야 한다.
+    raw_insert("01K00000000000000000000002", 1_000);
+    raw_insert("01K00000000000000000000001", 1_000);
+    let latest = store.latest_correction(&u.id).unwrap().unwrap();
+    assert_eq!(latest.id.to_string(), "01K00000000000000000000002");
+
+    raw_insert("01K00000000000000000000000", 2_000);
+    raw_insert("01K00000000000000000000009", 1_500);
+    let latest = store.latest_correction(&u.id).unwrap().unwrap();
+    assert_eq!(latest.id.to_string(), "01K00000000000000000000000");
+}

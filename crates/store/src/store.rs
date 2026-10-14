@@ -1,0 +1,455 @@
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
+use rusqlite::{Connection, OptionalExtension, Row, ToSql, params};
+use ulid::Ulid;
+
+use crate::error::{Error, Result};
+use crate::records::{
+    Correction, Device, NewCorrection, NewPromptProposal, NewPromptVersion, NewUtterance,
+    PromptProposal, PromptVersion, Utterance, UtteranceFields,
+};
+use crate::schema::MIGRATIONS;
+use crate::types::{
+    CorrectionId, DeviceId, PromptVersionId, ProposalId, UnixMillis, UtteranceId, next_ulid,
+};
+
+/// 앱이 쓰는 동안 CLI(`talkloft traces`)가 같은 파일을 읽는다(D-17). WAL 이라 읽기는 막히지 않지만
+/// 쓰기끼리는 잠금을 기다려야 하므로, 곧바로 `SQLITE_BUSY` 로 실패하지 않게 기다릴 시간을 준다.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 기록 DB(`data/talkloft.db`) 연결 하나.
+///
+/// 읽기·쓰기는 모두 블로킹이다. core 는 이 값을 한 작업 스레드에 두거나 `Mutex` 로 감싸
+/// `spawn_blocking` 안에서 부른다.
+pub struct Store {
+    pub(crate) conn: Connection,
+}
+
+impl Store {
+    /// 파일을 열고(없으면 만들고) WAL 로 바꾼 뒤 마이그레이션을 끝까지 돌린다.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let conn = Connection::open(path)?;
+        let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            return Err(Error::JournalMode(mode));
+        }
+        Self::init(conn)
+    }
+
+    /// 시험용 메모리 DB. 메모리 DB는 WAL 을 쓸 수 없어 `journal_mode` 가 `memory` 다.
+    pub fn open_in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(mut conn: Connection) -> Result<Self> {
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        // SQLite 는 연결마다 외래 키 검사가 꺼진 채로 시작한다.
+        conn.pragma_update(None, "foreign_keys", true)?;
+        MIGRATIONS.to_latest(&mut conn)?;
+        Ok(Self { conn })
+    }
+
+    /// `PRAGMA user_version`.
+    pub fn schema_version(&self) -> Result<u32> {
+        Ok(self
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))?)
+    }
+
+    fn next_id(&self) -> Result<(Ulid, UnixMillis)> {
+        let now = SystemTime::now();
+        let id = next_ulid(now).ok_or(Error::IdOverflow)?;
+        Ok((id, UnixMillis::from_system_time(now)))
+    }
+
+    // --- device ---
+
+    /// 이 기기 행을 새로 만든다(첫 실행 때 한 번). 이 기기의 ID를 기억해 두는 것은 부르는 쪽 몫이다.
+    pub fn register_device(&self, name: &str) -> Result<Device> {
+        let (ulid, now) = self.next_id()?;
+        let id = DeviceId::from_ulid(ulid);
+        let device = Device {
+            id,
+            device_id: id,
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+            name: name.to_owned(),
+        };
+        self.conn.execute(
+            "INSERT INTO device (id, device_id, created_at, updated_at, deleted_at, name) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                device.id,
+                device.device_id,
+                device.created_at,
+                device.updated_at,
+                device.deleted_at,
+                device.name
+            ],
+        )?;
+        Ok(device)
+    }
+
+    pub fn get_device(&self, id: &DeviceId) -> Result<Option<Device>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT * FROM device WHERE id = ?1 AND deleted_at IS NULL",
+                [id],
+                |row| {
+                    Ok(Device {
+                        id: row.get("id")?,
+                        device_id: row.get("device_id")?,
+                        created_at: row.get("created_at")?,
+                        updated_at: row.get("updated_at")?,
+                        deleted_at: row.get("deleted_at")?,
+                        name: row.get("name")?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    // --- utterance ---
+
+    /// 발화 기록 하나를 쓴다. `created_at`·`updated_at` 은 지금 시각이다.
+    pub fn insert_utterance(&self, new: &NewUtterance) -> Result<Utterance> {
+        let now = UnixMillis::now();
+        let utterance = Utterance {
+            id: new.id,
+            device_id: new.device_id,
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+            fields: new.fields.clone(),
+        };
+        let f = &utterance.fields;
+        // 열 이름과 값을 한 줄에 짝지어 두어 순서가 어긋날 수 없게 한다.
+        let columns: [(&str, &dyn ToSql); 46] = [
+            ("id", &utterance.id),
+            ("device_id", &utterance.device_id),
+            ("created_at", &utterance.created_at),
+            ("updated_at", &utterance.updated_at),
+            ("deleted_at", &utterance.deleted_at),
+            ("app_id", &f.app_id),
+            ("profile_id", &f.profile_id),
+            ("language", &f.language),
+            ("raw_text", &f.raw_text),
+            ("replaced_text", &f.replaced_text),
+            ("final_text", &f.final_text),
+            ("status", &f.status),
+            ("stt_provider", &f.stt_provider),
+            ("stt_model", &f.stt_model),
+            ("llm_provider", &f.llm_provider),
+            ("llm_model", &f.llm_model),
+            ("llm_skipped_reason", &f.llm_skipped_reason),
+            ("input_device", &f.input_device),
+            ("mode", &f.mode),
+            ("selected_text", &f.selected_text),
+            ("selected_text_len", &f.selected_text_len),
+            ("selected_text_hash", &f.selected_text_hash),
+            ("selection_source", &f.selection_source),
+            ("selection_editable", &f.selection_editable),
+            ("output_mode", &f.output_mode),
+            ("preview_ms", &f.preview_ms),
+            ("preview_edit_count", &f.preview_edit_count),
+            ("audio_ms", &f.audio_ms),
+            ("latency_ms", &f.latency_ms),
+            ("stt_tail_ms", &f.stt_tail_ms),
+            ("llm_ms", &f.llm_ms),
+            ("chunk_count", &f.chunk_count),
+            ("llm_input_tokens", &f.llm_input_tokens),
+            ("llm_output_tokens", &f.llm_output_tokens),
+            ("chunks_json", &f.chunks_json),
+            ("stt_params_json", &f.stt_params_json),
+            ("dictionary_hits_json", &f.dictionary_hits_json),
+            ("llm_attempts_json", &f.llm_attempts_json),
+            ("prompt_version_id", &f.prompt_version_id),
+            ("fewshot_ids", &f.fewshot_ids),
+            ("llm_params_json", &f.llm_params_json),
+            ("llm_raw_output", &f.llm_raw_output),
+            ("guard_json", &f.guard_json),
+            ("tone_shift", &f.tone_shift),
+            ("ending_changes", &f.ending_changes),
+            ("audio_path", &f.audio_path),
+        ];
+        let names: Vec<&str> = columns.iter().map(|(name, _)| *name).collect();
+        let placeholders: Vec<String> = (1..=columns.len()).map(|i| format!("?{i}")).collect();
+        let sql = format!(
+            "INSERT INTO utterance ({}) VALUES ({})",
+            names.join(", "),
+            placeholders.join(", ")
+        );
+        let values: Vec<&dyn ToSql> = columns.iter().map(|(_, value)| *value).collect();
+        self.conn.prepare_cached(&sql)?.execute(values.as_slice())?;
+        Ok(utterance)
+    }
+
+    /// 톰스톤이 아닌 발화 하나.
+    pub fn get_utterance(&self, id: &UtteranceId) -> Result<Option<Utterance>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT * FROM utterance WHERE id = ?1 AND deleted_at IS NULL",
+                [id],
+                utterance_from_row,
+            )
+            .optional()?)
+    }
+
+    /// 기록 화면의 최근 발화 목록. 새것부터, 톰스톤 제외.
+    pub fn recent_utterances(&self, limit: u32) -> Result<Vec<Utterance>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT * FROM utterance WHERE deleted_at IS NULL \
+             ORDER BY created_at DESC, id DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit], utterance_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// 톰스톤으로 지운다. 지운 행이 있으면 `true`, 없거나 이미 지웠으면 `false`.
+    pub fn delete_utterance(&self, id: &UtteranceId) -> Result<bool> {
+        self.tombstone("utterance", id)
+    }
+
+    // --- correction ---
+
+    /// 수정 행을 추가한다. 수정은 추가 전용이고 가장 최근 행이 유효하다.
+    pub fn add_correction(&self, new: &NewCorrection) -> Result<Correction> {
+        let (ulid, now) = self.next_id()?;
+        let c = Correction {
+            id: CorrectionId::from_ulid(ulid),
+            utterance_id: new.utterance_id,
+            device_id: new.device_id,
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+            corrected_text: new.corrected_text.clone(),
+            source: new.source,
+            edit_ops_json: new.edit_ops_json.clone(),
+            use_as_example: new.use_as_example,
+        };
+        self.conn.execute(
+            "INSERT INTO correction (id, utterance_id, device_id, created_at, updated_at, \
+             deleted_at, corrected_text, source, edit_ops_json, use_as_example) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                c.id,
+                c.utterance_id,
+                c.device_id,
+                c.created_at,
+                c.updated_at,
+                c.deleted_at,
+                c.corrected_text,
+                c.source,
+                c.edit_ops_json,
+                c.use_as_example
+            ],
+        )?;
+        Ok(c)
+    }
+
+    /// 발화의 유효한 수정(톰스톤이 아닌 것 중 가장 최근 행).
+    pub fn latest_correction(&self, utterance_id: &UtteranceId) -> Result<Option<Correction>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT * FROM correction WHERE utterance_id = ?1 AND deleted_at IS NULL \
+                 ORDER BY created_at DESC, id DESC LIMIT 1",
+                [utterance_id],
+                correction_from_row,
+            )
+            .optional()?)
+    }
+
+    pub fn delete_correction(&self, id: &CorrectionId) -> Result<bool> {
+        self.tombstone("correction", id)
+    }
+
+    // --- prompt_version ---
+
+    /// 프롬프트 버전을 저장한다. 같은 해시가 이미 있으면 새로 쓰지 않고 있는 행을 돌려준다.
+    pub fn save_prompt_version(&self, new: &NewPromptVersion) -> Result<PromptVersion> {
+        let now = UnixMillis::now();
+        self.conn.execute(
+            "INSERT INTO prompt_version (id, device_id, created_at, updated_at, deleted_at, \
+             base_version, system_text, layers_json, source) \
+             VALUES (?1, ?2, ?3, ?3, NULL, ?4, ?5, ?6, ?7) \
+             ON CONFLICT (id) DO NOTHING",
+            params![
+                new.id,
+                new.device_id,
+                now,
+                new.base_version,
+                new.system_text,
+                new.layers_json,
+                new.source
+            ],
+        )?;
+        // 톰스톤인 같은 해시도 그대로 돌려준다. 트레이스가 가리키는 버전은 내용이 같기 때문이다.
+        Ok(self.conn.query_row(
+            "SELECT * FROM prompt_version WHERE id = ?1",
+            [&new.id],
+            prompt_version_from_row,
+        )?)
+    }
+
+    pub fn get_prompt_version(&self, id: &PromptVersionId) -> Result<Option<PromptVersion>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT * FROM prompt_version WHERE id = ?1 AND deleted_at IS NULL",
+                [id],
+                prompt_version_from_row,
+            )
+            .optional()?)
+    }
+
+    // --- prompt_proposal ---
+
+    pub fn insert_prompt_proposal(&self, new: &NewPromptProposal) -> Result<PromptProposal> {
+        let (ulid, now) = self.next_id()?;
+        let p = PromptProposal {
+            id: ProposalId::from_ulid(ulid),
+            device_id: new.device_id,
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+            patch_json: new.patch_json.clone(),
+            preview_json: new.preview_json.clone(),
+            status: new.status,
+        };
+        self.conn.execute(
+            "INSERT INTO prompt_proposal (id, device_id, created_at, updated_at, deleted_at, \
+             patch_json, preview_json, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                p.id,
+                p.device_id,
+                p.created_at,
+                p.updated_at,
+                p.deleted_at,
+                p.patch_json,
+                p.preview_json,
+                p.status
+            ],
+        )?;
+        Ok(p)
+    }
+
+    pub fn get_prompt_proposal(&self, id: &ProposalId) -> Result<Option<PromptProposal>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT * FROM prompt_proposal WHERE id = ?1 AND deleted_at IS NULL",
+                [id],
+                |row| {
+                    Ok(PromptProposal {
+                        id: row.get("id")?,
+                        device_id: row.get("device_id")?,
+                        created_at: row.get("created_at")?,
+                        updated_at: row.get("updated_at")?,
+                        deleted_at: row.get("deleted_at")?,
+                        patch_json: row.get("patch_json")?,
+                        preview_json: row.get("preview_json")?,
+                        status: row.get("status")?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    // `table` 은 이 파일 안의 상수만 넘긴다. 바깥 입력을 SQL 에 이어 붙이지 않는다.
+    fn tombstone(&self, table: &'static str, id: &dyn ToSql) -> Result<bool> {
+        let now = UnixMillis::now();
+        let sql = format!(
+            "UPDATE {table} SET deleted_at = ?1, updated_at = ?1 \
+             WHERE id = ?2 AND deleted_at IS NULL"
+        );
+        let changed = self.conn.prepare_cached(&sql)?.execute(params![now, id])?;
+        Ok(changed > 0)
+    }
+}
+
+fn utterance_from_row(row: &Row<'_>) -> rusqlite::Result<Utterance> {
+    Ok(Utterance {
+        id: row.get("id")?,
+        device_id: row.get("device_id")?,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+        deleted_at: row.get("deleted_at")?,
+        fields: UtteranceFields {
+            app_id: row.get("app_id")?,
+            profile_id: row.get("profile_id")?,
+            language: row.get("language")?,
+            raw_text: row.get("raw_text")?,
+            replaced_text: row.get("replaced_text")?,
+            final_text: row.get("final_text")?,
+            status: row.get("status")?,
+            stt_provider: row.get("stt_provider")?,
+            stt_model: row.get("stt_model")?,
+            llm_provider: row.get("llm_provider")?,
+            llm_model: row.get("llm_model")?,
+            llm_skipped_reason: row.get("llm_skipped_reason")?,
+            input_device: row.get("input_device")?,
+            mode: row.get("mode")?,
+            selected_text: row.get("selected_text")?,
+            selected_text_len: row.get("selected_text_len")?,
+            selected_text_hash: row.get("selected_text_hash")?,
+            selection_source: row.get("selection_source")?,
+            selection_editable: row.get("selection_editable")?,
+            output_mode: row.get("output_mode")?,
+            preview_ms: row.get("preview_ms")?,
+            preview_edit_count: row.get("preview_edit_count")?,
+            audio_ms: row.get("audio_ms")?,
+            latency_ms: row.get("latency_ms")?,
+            stt_tail_ms: row.get("stt_tail_ms")?,
+            llm_ms: row.get("llm_ms")?,
+            chunk_count: row.get("chunk_count")?,
+            llm_input_tokens: row.get("llm_input_tokens")?,
+            llm_output_tokens: row.get("llm_output_tokens")?,
+            chunks_json: row.get("chunks_json")?,
+            stt_params_json: row.get("stt_params_json")?,
+            dictionary_hits_json: row.get("dictionary_hits_json")?,
+            llm_attempts_json: row.get("llm_attempts_json")?,
+            prompt_version_id: row.get("prompt_version_id")?,
+            fewshot_ids: row.get("fewshot_ids")?,
+            llm_params_json: row.get("llm_params_json")?,
+            llm_raw_output: row.get("llm_raw_output")?,
+            guard_json: row.get("guard_json")?,
+            tone_shift: row.get("tone_shift")?,
+            ending_changes: row.get("ending_changes")?,
+            audio_path: row.get("audio_path")?,
+        },
+    })
+}
+
+fn correction_from_row(row: &Row<'_>) -> rusqlite::Result<Correction> {
+    Ok(Correction {
+        id: row.get("id")?,
+        utterance_id: row.get("utterance_id")?,
+        device_id: row.get("device_id")?,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+        deleted_at: row.get("deleted_at")?,
+        corrected_text: row.get("corrected_text")?,
+        source: row.get("source")?,
+        edit_ops_json: row.get("edit_ops_json")?,
+        use_as_example: row.get("use_as_example")?,
+    })
+}
+
+fn prompt_version_from_row(row: &Row<'_>) -> rusqlite::Result<PromptVersion> {
+    Ok(PromptVersion {
+        id: row.get("id")?,
+        device_id: row.get("device_id")?,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+        deleted_at: row.get("deleted_at")?,
+        base_version: row.get("base_version")?,
+        system_text: row.get("system_text")?,
+        layers_json: row.get("layers_json")?,
+        source: row.get("source")?,
+    })
+}

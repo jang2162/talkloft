@@ -2,22 +2,34 @@
 //! 내용(규칙·예시 문장)은 프롬프트이므로 로그에 남기지 않는다(구현 안내 규칙 3).
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::redact::{Redacted, RedactedList, RedactedOption};
 use crate::version::CURRENT_VERSION;
 
 /// 앱에 내장된 기본 스타일(D-12).
 pub const BUILTIN_STYLES: [&str; 3] = ["minimal", "casual", "polished"];
 
-/// `prompts/` 폴더 전체. 파일이 없으면 빈 값이다.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// `prompts/` 폴더 전체. 파일이 없으면 빈 값이다. `Debug`는 내용을 가린다.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Prompts {
     /// `prompts/rules.md` 내용(사용자 공통 지침).
     pub rules: Option<String>,
     pub styles: StylesFile,
     pub examples: ExamplesFile,
+}
+
+impl fmt::Debug for Prompts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Prompts")
+            .field("rules", &RedactedOption(self.rules.as_deref()))
+            .field("styles", &self.styles)
+            .field("examples", &self.examples)
+            .finish()
+    }
 }
 
 impl Prompts {
@@ -45,12 +57,21 @@ impl Default for StylesFile {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(default)]
 pub struct StyleDef {
     /// 새 스타일이 바탕으로 삼을 내장 스타일. 내장 스타일 자체에는 쓰지 않는다.
     pub base: Option<String>,
     pub extra_rules: Vec<String>,
+}
+
+impl fmt::Debug for StyleDef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StyleDef")
+            .field("base", &self.base)
+            .field("extra_rules", &RedactedList(&self.extra_rules))
+            .finish()
+    }
 }
 
 /// `prompts/examples.yaml`.
@@ -70,7 +91,8 @@ impl Default for ExamplesFile {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+/// 트레이스에서 만들면 받아쓴 문장 자체가 들어온다. `Debug`는 `input`·`output`을 가린다.
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 pub struct Example {
     pub id: String,
     /// 비어 있으면 모든 스타일·프로필에 쓴다.
@@ -81,6 +103,18 @@ pub struct Example {
     /// 트레이스에서 만든 경우 원래 발화(`utterance/<id>`).
     #[serde(default)]
     pub source: Option<String>,
+}
+
+impl fmt::Debug for Example {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Example")
+            .field("id", &self.id)
+            .field("scope", &self.scope)
+            .field("input", &Redacted(&self.input))
+            .field("output", &Redacted(&self.output))
+            .field("source", &self.source)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]

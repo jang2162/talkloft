@@ -336,21 +336,39 @@ fn with_dictionary(text: &str) -> Sources {
 }
 
 #[test]
-fn replacement_match_must_be_unique_and_non_empty() {
-    let text = "version: 1\nreplacements:\n  - { match: 리액트, to: React }\n  - { match: 리액트, to: react }\n  - { match: '', to: x }\n";
+fn empty_replacement_match_is_an_error() {
+    let text = "version: 1\nreplacements:\n  - { match: '', to: x }\n";
     let errors = errors(&with_dictionary(text));
     find(
         &errors,
         "dictionary.yaml",
-        "replacements[1].match",
+        "replacements[0].match",
         Severity::Error,
     );
+}
+
+#[test]
+fn duplicate_replacement_match_warns_and_keeps_the_first() {
+    // config.md 「dictionary.yaml」: 사전 쪽 문제는 그 규칙만 건너뛰고 경고한다.
+    let text = "version: 1\nreplacements:\n  - { match: 리액트, to: React }\n  - { match: 리액트, to: react }\n  - { match: 뷰, to: Vue }\n";
+    let loaded = load(&with_dictionary(text)).unwrap();
     find(
-        &errors,
+        &loaded.warnings,
         "dictionary.yaml",
-        "replacements[2].match",
-        Severity::Error,
+        "replacements[1].match",
+        Severity::Warning,
     );
+    let kept: Vec<_> = loaded
+        .value
+        .dictionary
+        .replacements
+        .iter()
+        .map(|r| (r.pattern.as_str(), r.to.as_str()))
+        .collect();
+    assert_eq!(kept, [("리액트", "React"), ("뷰", "Vue")]);
+
+    let single = talkloft_config::parse_dictionary(Path::new("dictionary.yaml"), text).unwrap();
+    assert_eq!(single.value.replacements.len(), 2);
 }
 
 #[test]
@@ -502,4 +520,13 @@ fn reload_turns_io_errors_into_diagnostics() {
     let outcome = reload(&good, Err(io));
     assert!(!outcome.applied);
     assert_eq!(outcome.diagnostics.0[0].file, Path::new("/cfg/config.yaml"));
+}
+
+#[test]
+fn duplicate_profile_ids_do_not_collide_with_themselves() {
+    // id 중복이 원인이다. 같은 덮어쓰기가 두 프로필에 걸려 생기는 겹침 오류를 따로 내지 않는다.
+    let config = "version: 1\nhotkeys:\n  profiles:\n    a: f5\n";
+    let errors = errors(&sources(config, &profiles("  - id: a\n  - id: a\n")));
+    find(&errors, "profiles.yaml", "profiles[1].id", Severity::Error);
+    assert_eq!(errors.len(), 1, "{errors:#?}");
 }

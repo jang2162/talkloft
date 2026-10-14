@@ -19,6 +19,7 @@ mod load;
 pub mod platform;
 pub mod profiles;
 pub mod prompts;
+mod redact;
 pub mod schema;
 pub mod secret;
 mod validate;
@@ -30,7 +31,7 @@ pub use config_file::Config;
 pub use defaults::create_default_files;
 pub use diagnostic::{Diagnostic, Diagnostics, KeyPath, Location, Segment, Severity};
 pub use dictionary::{Dictionary, Replacement};
-pub use hotkey::{HotkeyBinding, HotkeyMode};
+pub use hotkey::{HotkeyAction, HotkeyBinding, HotkeyMode, HotkeyOrigin, RegisteredHotkey};
 pub use load::{
     ConfigSet, LoadError, Loaded, RULES_FILE, Reload, Sources, parse_config, parse_dictionary,
     parse_examples, parse_profiles, parse_styles, reload,

@@ -8,10 +8,11 @@ use crate::config_file::{Config, LlmProviderType, RAW_PROVIDER};
 use crate::de::FileContext;
 use crate::diagnostic::{Diagnostic, KeyPath, Severity};
 use crate::dictionary::Dictionary;
-use crate::hotkey::HotkeyBinding;
+use crate::hotkey::{HotkeyAction, HotkeyBinding, HotkeyOrigin, canonical_keys};
 use crate::load::{ConfigSet, Contexts};
 use crate::profiles::ProfilesFile;
 use crate::prompts::{BUILTIN_STYLES, ExamplesFile, StylesFile};
+use crate::version::FileKind;
 
 struct Sink<'a> {
     context: &'a FileContext,
@@ -107,40 +108,17 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
             binding.as_ref(),
         );
     }
-    let globals = global_hotkeys(config);
-    for (path, binding) in &globals {
-        check_keys(&mut sink, path.clone(), Some(binding));
-    }
     let mut seen = Vec::new();
-    for (path, binding) in globals {
-        if let Some(Ok(canonical)) = binding.canonical_keys() {
-            report_collision(
-                &mut seen,
-                canonical,
-                Owner::config(path),
-                |path, message| {
+    for hotkey in config.hotkeys.registered() {
+        match canonical_keys(&hotkey.keys) {
+            Err(error) => sink.error(hotkey.origin.path, error.to_string()),
+            Ok(canonical) => {
+                report_collision(&mut seen, canonical, hotkey.origin, |path, message| {
                     sink.error(path, message);
-                },
-            );
+                })
+            }
         }
     }
-}
-
-/// 전역 단축키 목록. 순서는 겹침 오류를 어느 쪽에 붙일지 정한다(앞에 나온 것이 기준).
-fn global_hotkeys(config: &Config) -> Vec<(KeyPath, &HotkeyBinding)> {
-    let hotkeys = &config.hotkeys;
-    let base = root().key("hotkeys");
-    [
-        ("record", &hotkeys.record),
-        ("cancel", &hotkeys.cancel),
-        ("paste_last", &hotkeys.paste_last),
-        ("retry_last", &hotkeys.retry_last),
-        ("fix_last", &hotkeys.fix_last),
-        ("edit_selection", &hotkeys.edit_selection),
-    ]
-    .into_iter()
-    .filter_map(|(name, binding)| binding.as_ref().map(|b| (base.key(name), b)))
-    .collect()
 }
 
 fn check_keys(sink: &mut Sink<'_>, path: KeyPath, binding: Option<&HotkeyBinding>) {
@@ -168,81 +146,44 @@ fn check_chain(sink: &mut Sink<'_>, path: &KeyPath, chain: &[String], defined: &
 
 // --- 단축키 겹침 ----------------------------------------------------------------
 
-/// 단축키를 가진 자리. 메시지에 `config.yaml의 hotkeys.record`처럼 보인다.
-struct Owner {
-    file: &'static str,
-    path: KeyPath,
-}
-
-impl Owner {
-    fn config(path: KeyPath) -> Self {
-        Self {
-            file: "config.yaml",
-            path,
-        }
-    }
-
-    fn profiles(path: KeyPath) -> Self {
-        Self {
-            file: "profiles.yaml",
-            path,
-        }
-    }
-}
-
 /// 앞에 같은 단축키가 있으면 뒤에 나온 자리에 오류를 붙인다.
 fn report_collision(
-    seen: &mut Vec<(String, Owner)>,
+    seen: &mut Vec<(String, HotkeyOrigin)>,
     canonical: String,
-    owner: Owner,
+    origin: HotkeyOrigin,
     mut report: impl FnMut(KeyPath, String),
 ) {
     if let Some((_, first)) = seen.iter().find(|(keys, _)| *keys == canonical) {
         report(
-            owner.path.clone(),
+            origin.path.clone(),
             format!(
                 "{}의 `{}`와 같은 단축키다. 단축키는 서로 겹치면 안 된다",
-                first.file, first.path
+                first.file.file_name(),
+                first.path
             ),
         );
     }
-    seen.push((canonical, owner));
+    seen.push((canonical, origin));
 }
 
+/// 등록할 단축키 전부(`ConfigSet::hotkeys`)로 겹침을 본다. 전역 단축키끼리의 겹침은
+/// `config`가 이미 보고했으므로 여기서는 기준으로만 넣는다.
 fn hotkey_collisions(set: &ConfigSet, contexts: &Contexts, out: &mut Vec<Diagnostic>) {
     let mut seen = Vec::new();
-    // 전역 단축키끼리의 겹침은 `config`가 이미 보고했다. 여기서는 기준으로만 넣는다.
-    for (path, binding) in global_hotkeys(&set.config) {
-        if let Some(Ok(canonical)) = binding.canonical_keys() {
-            seen.push((canonical, Owner::config(path)));
-        }
-    }
-    let overrides = &set.config.hotkeys.profiles;
-    for (i, profile) in set.profiles.profiles.iter().enumerate() {
-        if !profile.enabled {
-            continue;
-        }
-        let (owner, context, binding) = match overrides.get(&profile.id) {
-            Some(binding) => (
-                Owner::config(
-                    root()
-                        .key("hotkeys")
-                        .key("profiles")
-                        .key(profile.id.clone()),
-                ),
-                &contexts.config,
-                binding.as_ref(),
-            ),
-            None => (
-                Owner::profiles(root().key("profiles").index(i).key("hotkey")),
-                &contexts.profiles,
-                profile.hotkey.as_ref(),
-            ),
-        };
-        let Some(Ok(canonical)) = binding.and_then(HotkeyBinding::canonical_keys) else {
+    for hotkey in set.hotkeys() {
+        // 표기가 틀린 단축키는 파일별 검증이 이미 오류로 보고했다.
+        let Ok(canonical) = canonical_keys(&hotkey.keys) else {
             continue;
         };
-        report_collision(&mut seen, canonical, owner, |path, message| {
+        if !matches!(hotkey.action, HotkeyAction::Profile(_)) {
+            seen.push((canonical, hotkey.origin));
+            continue;
+        }
+        let context = match hotkey.origin.file {
+            FileKind::Config => &contexts.config,
+            _ => &contexts.profiles,
+        };
+        report_collision(&mut seen, canonical, hotkey.origin, |path, message| {
             out.push(context.at_value(Severity::Error, path, message));
         });
     }
@@ -314,7 +255,10 @@ fn regex_problem(pattern: &str) -> Option<String> {
 
 // --- dictionary.yaml -----------------------------------------------------------
 
-pub(crate) fn dictionary(dict: &Dictionary, context: &FileContext, out: &mut Vec<Diagnostic>) {
+/// 같은 `match`가 다시 나오면 경고하고 뒤의 규칙을 `dict`에서 뺀다. 사전 쪽 문제는 그 규칙만
+/// 건너뛰고 경고한다는 설계(config.md 「dictionary.yaml」)를 따른다 — 중복 하나로 설정 전체를
+/// 거부해 마지막 정상 설정으로 돌아가지 않게 하기 위해서다.
+pub(crate) fn dictionary(dict: &mut Dictionary, context: &FileContext, out: &mut Vec<Diagnostic>) {
     let mut sink = Sink { context, out };
     let mut words = HashSet::new();
     for (i, word) in dict.vocabulary.iter().enumerate() {
@@ -323,6 +267,7 @@ pub(crate) fn dictionary(dict: &Dictionary, context: &FileContext, out: &mut Vec
         }
     }
     let mut patterns = HashSet::new();
+    let mut duplicates = HashSet::new();
     for (i, rule) in dict.replacements.iter().enumerate() {
         let path = root().key("replacements").index(i).key("match");
         if rule.pattern.is_empty() {
@@ -330,10 +275,11 @@ pub(crate) fn dictionary(dict: &Dictionary, context: &FileContext, out: &mut Vec
             continue;
         }
         if !patterns.insert(rule.pattern.as_str()) {
-            sink.error(
+            sink.warn(
                 path,
-                "같은 `match`의 규칙이 이미 있다. `match`는 동기화의 키라 겹치면 안 된다",
+                "같은 `match`의 규칙이 이미 있다. 앞의 규칙만 쓰고 이 규칙은 건너뛴다",
             );
+            duplicates.insert(i);
             continue;
         }
         if rule.regex
@@ -345,6 +291,12 @@ pub(crate) fn dictionary(dict: &Dictionary, context: &FileContext, out: &mut Vec
             );
         }
     }
+    let mut index = 0;
+    dict.replacements.retain(|_| {
+        let keep = !duplicates.contains(&index);
+        index += 1;
+        keep
+    });
 }
 
 // --- prompts/ -----------------------------------------------------------------

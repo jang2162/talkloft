@@ -7,6 +7,9 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::diagnostic::KeyPath;
+use crate::version::FileKind;
+
 /// 녹음 단축키 동작 방식.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -39,6 +42,55 @@ impl HotkeyBinding {
     /// 겹침 비교용 정규형. 키가 없으면 `None`.
     pub fn canonical_keys(&self) -> Option<Result<String, KeysError>> {
         self.keys.as_deref().map(canonical_keys)
+    }
+}
+
+/// 단축키가 하는 일.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HotkeyAction {
+    Record,
+    Cancel,
+    PasteLast,
+    RetryLast,
+    FixLast,
+    EditSelection,
+    /// 그 프로필을 강제로 써서 녹음한다. 값은 프로필 `id`.
+    Profile(String),
+}
+
+/// 단축키가 적힌 자리. 설정 창·알림에서 「config.yaml의 hotkeys.record」처럼 보일 때 쓴다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HotkeyOrigin {
+    pub file: FileKind,
+    pub path: KeyPath,
+}
+
+/// 실제로 등록할 단축키 하나. `keys`는 파일에 적힌 표기 그대로다(handy-keys에 넘긴다).
+///
+/// 「단축키 없음」(`null`, `{ keys: null }`), 꺼진 프로필, 기기별 덮어쓰기는 이미 풀려 있다.
+/// 목록은 `HotkeysConfig::registered`와 `ConfigSet::hotkeys`가 만든다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisteredHotkey {
+    pub action: HotkeyAction,
+    pub keys: String,
+    pub mode: HotkeyMode,
+    pub origin: HotkeyOrigin,
+}
+
+impl RegisteredHotkey {
+    /// `binding`에 키가 있을 때만 만든다.
+    pub(crate) fn from_binding(
+        action: HotkeyAction,
+        binding: Option<&HotkeyBinding>,
+        origin: HotkeyOrigin,
+    ) -> Option<Self> {
+        let binding = binding?;
+        Some(Self {
+            action,
+            keys: binding.keys.clone()?,
+            mode: binding.mode,
+            origin,
+        })
     }
 }
 

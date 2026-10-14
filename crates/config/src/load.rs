@@ -3,6 +3,7 @@
 //! 동작 원본은 docs/guides/design/config.md 「불러오기, 검증, 변경 반영」. 파일 감시와 알림은
 //! 앱(runtime) 몫이고, 여기는 읽은 결과로 무엇을 쓸지 정하는 순수 함수까지만 둔다.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ use crate::de::{FileContext, ParsedFile, read_typed};
 use crate::defaults::default_text;
 use crate::diagnostic::{Diagnostic, Diagnostics, KeyPath, Severity};
 use crate::dictionary::Dictionary;
+use crate::hotkey::{HotkeyAction, HotkeyOrigin, RegisteredHotkey};
 use crate::platform::Platform;
 use crate::profiles::ProfilesFile;
 use crate::prompts::{ExamplesFile, Prompts, StylesFile};
@@ -167,7 +169,7 @@ impl ConfigSet {
         let config = read_kind::<Config>(sources, FileKind::Config, platform, &mut diagnostics);
         let profiles =
             read_kind::<ProfilesFile>(sources, FileKind::Profiles, platform, &mut diagnostics);
-        let dictionary =
+        let mut dictionary =
             read_kind::<Dictionary>(sources, FileKind::Dictionary, platform, &mut diagnostics);
         let styles = read_kind::<StylesFile>(sources, FileKind::Styles, platform, &mut diagnostics);
         let examples =
@@ -179,8 +181,8 @@ impl ConfigSet {
         if let Some(file) = &profiles {
             validate::profiles(&file.value, &file.context, &mut diagnostics);
         }
-        if let Some(file) = &dictionary {
-            validate::dictionary(&file.value, &file.context, &mut diagnostics);
+        if let Some(file) = &mut dictionary {
+            validate::dictionary(&mut file.value, &file.context, &mut diagnostics);
         }
         if let Some(file) = &styles {
             validate::styles(&file.value, &file.context, &mut diagnostics);
@@ -221,6 +223,48 @@ impl ConfigSet {
             value: set,
             warnings: diagnostics.0,
         })
+    }
+}
+
+impl ConfigSet {
+    /// 실제로 등록할 단축키 전부: 전역 단축키, 그다음 켜진 프로필의 전용 단축키(목록 순서).
+    ///
+    /// 프로필 전용 단축키는 config.yaml의 `hotkeys.profiles.<id>`가 있으면 그것을 쓴다
+    /// (`null`이면 이 기기에서 없음). 같은 `id`가 두 번 나오면 앞의 프로필만 본다 —
+    /// `ProfilesFile::get`과 같은 규칙이다.
+    pub fn hotkeys(&self) -> Vec<RegisteredHotkey> {
+        let mut hotkeys = self.config.hotkeys.registered();
+        let overrides = &self.config.hotkeys.profiles;
+        let mut seen = HashSet::new();
+        for (i, profile) in self.profiles.profiles.iter().enumerate() {
+            if !seen.insert(profile.id.as_str()) || !profile.enabled {
+                continue;
+            }
+            let action = HotkeyAction::Profile(profile.id.clone());
+            let registered = match overrides.get(&profile.id) {
+                Some(binding) => RegisteredHotkey::from_binding(
+                    action,
+                    binding.as_ref(),
+                    HotkeyOrigin {
+                        file: FileKind::Config,
+                        path: KeyPath::root()
+                            .key("hotkeys")
+                            .key("profiles")
+                            .key(profile.id.clone()),
+                    },
+                ),
+                None => RegisteredHotkey::from_binding(
+                    action,
+                    profile.hotkey.as_ref(),
+                    HotkeyOrigin {
+                        file: FileKind::Profiles,
+                        path: KeyPath::root().key("profiles").index(i).key("hotkey"),
+                    },
+                ),
+            };
+            hotkeys.extend(registered);
+        }
+        hotkeys
     }
 }
 
@@ -272,7 +316,8 @@ macro_rules! parse_one {
         pub fn $name(path: &Path, text: &str) -> Result<Loaded<$ty>, Diagnostics> {
             let mut file = read_typed::<$ty>($kind, path, text).map_err(Diagnostics)?;
             let mut diagnostics = std::mem::take(&mut file.warnings);
-            $validate(&file.value, &file.context, &mut diagnostics);
+            // `&mut`: 사전 검증은 건너뛸 규칙을 값에서 뺀다. 나머지 검증은 읽기만 한다.
+            $validate(&mut file.value, &file.context, &mut diagnostics);
             let diagnostics = Diagnostics(diagnostics);
             if diagnostics.has_errors() {
                 return Err(diagnostics);

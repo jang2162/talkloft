@@ -2,11 +2,14 @@
 //! 모르는 키는 경고로, 문법·타입 오류는 위치가 붙은 오류로 돌려준다.
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
+use regex::Regex;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::diagnostic::{Diagnostic, KeyPath, Severity};
+use crate::diagnostic::{Diagnostic, KeyPath, Segment, Severity};
+use crate::secret::SecretRef;
 use crate::version::{self, CURRENT_VERSION, FileKind};
 use crate::yaml::{self, SpanIndex};
 
@@ -79,26 +82,120 @@ pub(crate) fn read_typed<T: DeserializeOwned>(
             ),
         ));
     }
-    let value = version::migrate(kind, version, document.value);
+    let raw = version::migrate(kind, version, document.value);
 
     let mut ignored = Vec::new();
     let mut on_ignored = |path: serde_ignored::Path<'_>| ignored.push(ignored_path(&path));
     let result =
-        serde_path_to_error::deserialize(serde_ignored::Deserializer::new(&value, &mut on_ignored));
+        serde_path_to_error::deserialize(serde_ignored::Deserializer::new(&raw, &mut on_ignored));
     let value: T = result.map_err(|error| {
         let path = error_path(error.path());
-        let message = mask_quoted(&error.into_inner().to_string());
+        let message = mask_values(&error.into_inner().to_string());
         vec![context.at_value(Severity::Error, path, message)]
     })?;
 
+    let mut errors = Vec::new();
     for path in ignored {
-        warnings.push(context.at_key(Severity::Warning, path, "모르는 키다. 무시한다".to_owned()));
+        let plaintext_secret = path
+            .segments()
+            .last()
+            .is_some_and(|last| matches!(last, Segment::Key(name) if is_secret_name(name)))
+            && lookup(&raw, &path).is_some_and(is_plaintext);
+        let mut diagnostic = if plaintext_secret {
+            context.at_key(
+                Severity::Error,
+                path,
+                "모르는 키지만 API 키 자리로 보이고 값이 참조가 아니다. 평문 키는 거부한다 — 키는 보안 저장소에 넣고 `keychain:<이름>`·`env:<변수>`로 가리킨다".to_owned(),
+            )
+        } else {
+            context.at_key(Severity::Warning, path, "모르는 키다. 무시한다".to_owned())
+        };
+        // 위치는 원래 경로로 찾았다. 보여 줄 경로에서만 키처럼 보이는 이름을 가린다.
+        diagnostic.path = mask_secret_like_keys(&diagnostic.path);
+        if diagnostic.is_error() {
+            errors.push(diagnostic);
+        } else {
+            warnings.push(diagnostic);
+        }
+    }
+    if !errors.is_empty() {
+        errors.append(&mut warnings);
+        return Err(errors);
     }
     Ok(ParsedFile {
         value,
         context,
         warnings,
     })
+}
+
+/// 모르는 키 이름이 API 키·토큰 자리로 보이는가. `keys`(단축키)·`hotkey`·`keychain` 같은
+/// 이름은 걸리지 않게 낱말 단위로 본다.
+fn is_secret_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name == "key"
+        || name.ends_with("_key")
+        || name.ends_with("-key")
+        || [
+            "apikey", "api_key", "api-key", "token", "secret", "password",
+        ]
+        .iter()
+        .any(|word| name.contains(word))
+}
+
+/// 참조(`keychain:`·`env:`)도 `null`도 목록·맵도 아닌 값.
+fn is_plaintext(value: &Value) -> bool {
+    match value {
+        Value::String(text) => SecretRef::parse(text).is_err(),
+        Value::Number(_) | Value::Bool(_) => true,
+        Value::Null | Value::Array(_) | Value::Object(_) => false,
+    }
+}
+
+fn lookup<'a>(value: &'a Value, path: &KeyPath) -> Option<&'a Value> {
+    path.segments()
+        .iter()
+        .try_fold(value, |value, segment| match segment {
+            Segment::Key(key) => value.get(key),
+            Segment::Index(index) => value.get(index),
+        })
+}
+
+/// 키 자리에 붙여 넣은 비밀(`sk-ant-...: x`)이 경고의 키 경로로 나가지 않게 가린다.
+fn mask_secret_like_keys(path: &KeyPath) -> KeyPath {
+    path.segments()
+        .iter()
+        .fold(KeyPath::root(), |masked, segment| match segment {
+            Segment::Key(key) if looks_like_secret(key) => {
+                masked.key(format!("<redacted len={}>", key.chars().count()))
+            }
+            Segment::Key(key) => masked.key(key.clone()),
+            Segment::Index(index) => masked.index(*index),
+        })
+}
+
+/// 알려진 키 접두사(`sk-` 등)이거나, 공백 없이 글자와 숫자가 섞인 24자 이상의 토큰.
+fn looks_like_secret(key: &str) -> bool {
+    const PREFIXES: [&str; 9] = [
+        "sk-",
+        "sk_",
+        "pk-",
+        "rk-",
+        "xox",
+        "ghp_",
+        "github_pat_",
+        "AIza",
+        "hf_",
+    ];
+    if PREFIXES.iter().any(|prefix| key.starts_with(prefix)) {
+        return true;
+    }
+    key.chars().count() >= 24
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && key.chars().any(|c| c.is_ascii_digit())
+        && key.chars().any(|c| c.is_ascii_alphabetic())
 }
 
 fn check_version(context: &FileContext, value: &Value) -> Result<u32, Vec<Diagnostic>> {
@@ -154,8 +251,23 @@ fn error_path(path: &serde_path_to_error::Path) -> KeyPath {
         })
 }
 
-/// serde 오류 문구 속 큰따옴표 값(`invalid type: string "..."`)을 가린다. 사용자 값이
-/// 알림·로그로 나가지 않게 하기 위해서다. 열거값 이름은 백틱으로 나오므로 남는다.
+/// serde 오류 문구 속 사용자 값을 가린다. 진단은 알림·로그로 나가기 때문이다(구현 안내 규칙 3·5).
+///
+/// - 큰따옴표 값: `invalid type: string "..."`.
+/// - 첫 백틱 값: `invalid type: integer `5``, `unknown variant `x``. 숫자·불리언과 모르는
+///   열거값은 백틱으로 나온다. `expected` 뒤의 백틱 목록(고를 수 있는 값)은 남긴다.
+fn mask_values(message: &str) -> String {
+    static BACKTICKED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?s)((?:invalid (?:type|value): [^`,]*|unknown (?:variant|field) ))`.*?`(, expected|, there are no|$)",
+        )
+        .expect("고정 정규식")
+    });
+    BACKTICKED
+        .replace_all(&mask_quoted(message), "$1`…`$2")
+        .into_owned()
+}
+
 fn mask_quoted(message: &str) -> String {
     let mut out = String::with_capacity(message.len());
     let mut inside = false;
@@ -267,6 +379,110 @@ mod tests {
     fn type_errors_do_not_echo_string_values() {
         let error = only(read("version: 1\nvad:\n  pause_ms: \"SECRET-ish\"\n").unwrap_err());
         assert!(!error.message.contains("SECRET-ish"), "{}", error.message);
+    }
+
+    fn assert_no_echo(text: &str, canary: &str) -> Diagnostic {
+        let error = only(read(text).unwrap_err());
+        assert!(error.is_error());
+        assert!(!error.to_string().contains(canary), "{error}");
+        error
+    }
+
+    #[test]
+    fn non_string_api_keys_are_rejected_without_echo() {
+        for value in [
+            "9876543210123",
+            "98765.4321e3",
+            "true",
+            "[9876543210123]",
+            "{k: 9876543210123}",
+        ] {
+            let text = format!(
+                "version: 1\nllm:\n  providers:\n    x:\n      type: anthropic\n      model: m\n      api_key: {value}\n"
+            );
+            let error = assert_no_echo(&text, "98765");
+            assert_eq!(
+                error.path,
+                KeyPath::parse("llm.providers.x.api_key"),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_enum_values_are_masked_but_choices_stay() {
+        let error = assert_no_echo("version: 1\nvad:\n  backend: CANARY-ENUM\n", "CANARY");
+        assert!(error.message.contains("silero"), "{}", error.message);
+        assert_no_echo(
+            "version: 1\nllm:\n  providers:\n    x: { type: CANARY-TYPE, model: m }\n",
+            "CANARY",
+        );
+        assert_no_echo(
+            "version: 1\nhotkeys:\n  record: { keys: f1, mode: CANARY-MODE }\n",
+            "CANARY",
+        );
+    }
+
+    #[test]
+    fn invalid_type_values_in_backticks_are_masked() {
+        assert_no_echo("version: 1\nvad:\n  pause_ms: -4242424242\n", "4242424242");
+        assert_no_echo("version: 1\nvad:\n  pause_ms: 42.4242\n", "42.4242");
+        assert_no_echo(
+            "version: 1\nhistory:\n  enabled: 4242424242\n",
+            "4242424242",
+        );
+    }
+
+    fn stt_provider_with(extra: &str) -> String {
+        format!(
+            "version: 1\nstt:\n  providers:\n    local:\n      type: transcribe_cpp\n      model: m\n      {extra}\n"
+        )
+    }
+
+    #[test]
+    fn plaintext_secrets_under_unknown_key_names_are_errors() {
+        for extra in [
+            "api_key: sk-ant-CANARY-1",
+            "apikey: sk-CANARY-2",
+            "access_token: 9876543210",
+            "client_secret: CANARY-3",
+        ] {
+            let errors = read(&stt_provider_with(extra)).unwrap_err();
+            let error = only(errors);
+            assert!(error.is_error(), "{extra}");
+            assert_eq!(error.location.map(|l| l.line), Some(7), "{extra}");
+            assert!(!error.to_string().contains("CANARY"), "{error}");
+            assert!(!error.to_string().contains("98765"), "{error}");
+        }
+    }
+
+    #[test]
+    fn references_and_ordinary_unknown_keys_stay_warnings() {
+        for extra in [
+            "api_key: keychain:x",
+            "token: null",
+            "hotkeys: f1",
+            "keys: f1",
+        ] {
+            let parsed = read(&stt_provider_with(extra)).unwrap();
+            let warning = only(parsed.warnings);
+            assert_eq!(warning.severity, Severity::Warning, "{extra}");
+        }
+    }
+
+    #[test]
+    fn key_names_that_look_like_secrets_are_masked_in_paths() {
+        let parsed = read(&stt_provider_with("sk-ant-api03-LEAK7abc: x")).unwrap();
+        let warning = only(parsed.warnings);
+        assert!(!warning.to_string().contains("LEAK7"), "{warning}");
+        assert_eq!(warning.location.map(|l| (l.line, l.column)), Some((7, 7)));
+
+        let long = "AbCdEf0123456789GhIjKlMn0123";
+        let parsed = read(&stt_provider_with(&format!("{long}: x"))).unwrap();
+        assert!(!only(parsed.warnings).to_string().contains(long));
+
+        let parsed = read(&stt_provider_with("quant_level: x")).unwrap();
+        assert!(only(parsed.warnings).to_string().contains("quant_level"));
     }
 
     #[test]

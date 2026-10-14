@@ -1,11 +1,14 @@
 //! `profiles.yaml` 타입. 형식은 docs/guides/design/config.md 「profiles.yaml」, 동작은
 //! docs/guides/design/hotkeys-profiles.md 「프로필」.
 
+use std::fmt;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::apps::AppSet;
 use crate::hotkey::HotkeyBinding;
+use crate::redact::{RedactedList, RedactedOption};
 use crate::version::CURRENT_VERSION;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -79,13 +82,26 @@ fn default_skip_llm_max_words() -> u32 {
 }
 
 /// 자동 선택 조건. 앱 조건 중 하나가 맞고, `window_title`이 있으면 그것도 맞아야 한다.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+///
+/// `Debug`는 `window_title`을 가린다. 정규식에 창 제목이 들어 있고 창 제목은 어떤 로그에도
+/// 남기지 않는다(구현 안내 규칙 3).
+#[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(default)]
 pub struct AppMatch {
     pub macos_bundle: Vec<String>,
     pub windows_exe: Vec<String>,
     /// 창 제목 정규식(Rust `regex` 문법).
     pub window_title: Vec<String>,
+}
+
+impl fmt::Debug for AppMatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppMatch")
+            .field("macos_bundle", &self.macos_bundle)
+            .field("windows_exe", &self.windows_exe)
+            .field("window_title", &RedactedList(&self.window_title))
+            .finish()
+    }
 }
 
 impl AppMatch {
@@ -106,8 +122,8 @@ pub struct ProfileStt {
     pub language: Option<Option<String>>,
 }
 
-/// 생략한 항목은 config.yaml의 `llm` 값을 쓴다.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+/// 생략한 항목은 config.yaml의 `llm` 값을 쓴다. `Debug`는 `instructions`를 가린다.
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(default)]
 pub struct ProfileLlm {
     pub enabled: bool,
@@ -119,6 +135,21 @@ pub struct ProfileLlm {
     pub style: Option<String>,
     /// 프로필 지시문(프롬프트 사용자 층). 내용은 로그에 남기지 않는다.
     pub instructions: Option<String>,
+}
+
+impl fmt::Debug for ProfileLlm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProfileLlm")
+            .field("enabled", &self.enabled)
+            .field("chain", &self.chain)
+            .field("command_chain", &self.command_chain)
+            .field("style", &self.style)
+            .field(
+                "instructions",
+                &RedactedOption(self.instructions.as_deref()),
+            )
+            .finish()
+    }
 }
 
 impl Default for ProfileLlm {

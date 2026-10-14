@@ -9,10 +9,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::apps::AppSet;
-use crate::hotkey::{HotkeyBinding, HotkeyMode};
+use crate::diagnostic::KeyPath;
+use crate::hotkey::{HotkeyAction, HotkeyBinding, HotkeyMode, HotkeyOrigin, RegisteredHotkey};
 use crate::platform::Platform;
 use crate::secret::SecretRef;
-use crate::version::CURRENT_VERSION;
+use crate::version::{CURRENT_VERSION, FileKind};
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(default)]
@@ -81,6 +82,32 @@ impl Default for HotkeysConfig {
 }
 
 impl HotkeysConfig {
+    /// 등록할 전역 단축키(키가 있는 것만). 프로필 전용 단축키까지는 `ConfigSet::hotkeys`.
+    pub fn registered(&self) -> Vec<RegisteredHotkey> {
+        let base = KeyPath::root().key("hotkeys");
+        [
+            (HotkeyAction::Record, "record", &self.record),
+            (HotkeyAction::Cancel, "cancel", &self.cancel),
+            (HotkeyAction::PasteLast, "paste_last", &self.paste_last),
+            (HotkeyAction::RetryLast, "retry_last", &self.retry_last),
+            (HotkeyAction::FixLast, "fix_last", &self.fix_last),
+            (
+                HotkeyAction::EditSelection,
+                "edit_selection",
+                &self.edit_selection,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(action, name, binding)| {
+            let origin = HotkeyOrigin {
+                file: FileKind::Config,
+                path: base.key(name),
+            };
+            RegisteredHotkey::from_binding(action, binding.as_ref(), origin)
+        })
+        .collect()
+    }
+
     pub fn for_platform(platform: Platform) -> Self {
         Self {
             record: Some(HotkeyBinding::new(

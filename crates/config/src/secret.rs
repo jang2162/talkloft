@@ -60,7 +60,7 @@ impl<'de> Deserialize<'de> for SecretRef {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct SecretVisitor;
 
-        impl Visitor<'_> for SecretVisitor {
+        impl<'de> Visitor<'de> for SecretVisitor {
             type Value = SecretRef;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -70,9 +70,36 @@ impl<'de> Deserialize<'de> for SecretRef {
             fn visit_str<E: de::Error>(self, value: &str) -> Result<SecretRef, E> {
                 SecretRef::parse(value).map_err(E::custom)
             }
+
+            // 아래는 serde 기본 구현이 값을 오류 문구에 넣으므로 값 없는 문구로 바꾼다.
+            // 숫자만으로 된 키도 키다.
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<SecretRef, E> {
+                Err(E::custom(SecretRefError::NotAReference))
+            }
+
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<SecretRef, E> {
+                Err(E::custom(SecretRefError::NotAReference))
+            }
+
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<SecretRef, E> {
+                Err(E::custom(SecretRefError::NotAReference))
+            }
+
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<SecretRef, E> {
+                Err(E::custom(SecretRefError::NotAReference))
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, _: A) -> Result<SecretRef, A::Error> {
+                Err(de::Error::custom(SecretRefError::NotAReference))
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(self, _: A) -> Result<SecretRef, A::Error> {
+                Err(de::Error::custom(SecretRefError::NotAReference))
+            }
         }
 
-        deserializer.deserialize_str(SecretVisitor)
+        // `deserialize_str`이면 문자열이 아닌 값은 비지터를 거치지 않고 값이 든 오류가 난다.
+        deserializer.deserialize_any(SecretVisitor)
     }
 }
 
@@ -121,6 +148,22 @@ mod tests {
 
         let de_error = serde_json::from_value::<SecretRef>(serde_json::json!(canary)).unwrap_err();
         assert!(!de_error.to_string().contains("CANARY"), "{de_error}");
+    }
+
+    #[test]
+    fn rejects_non_string_values_without_echoing_them() {
+        // 진단 가리기(de.rs)를 거치기 전, 비지터 자체가 값을 넣지 않는지 본다.
+        for value in [
+            serde_json::json!(9876543210123_u64),
+            serde_json::json!(-9876543210123_i64),
+            serde_json::json!(98765.4321),
+            serde_json::json!(true),
+            serde_json::json!([9876543210123_u64]),
+            serde_json::json!({"k": 9876543210123_u64}),
+        ] {
+            let error = serde_json::from_value::<SecretRef>(value.clone()).unwrap_err();
+            assert!(!error.to_string().contains("98765"), "{value}: {error}");
+        }
     }
 
     #[test]

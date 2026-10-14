@@ -1,1 +1,24 @@
 //! 파이프라인·trait·체인·프롬프트·출력 검사. OS·UI·네트워크·STT 엔진을 모른다.
+//!
+//! 오디오·STT·LLM 은 이 크레이트의 trait([`AudioSource`], [`SttProvider`], [`LlmProvider`])으로만
+//! 쓴다(규칙 1). 받아쓴 내용은 [`Sensitive`] 로 다룬다(규칙 3).
+//!
+//! 후속 작업이 들어올 자리: 정리 프롬프트 조립·출력 검사 `cleaner`(작업 7, D-12),
+//! 프로필 결정 `profile`, 플레이그라운드 서비스 `playground`(D-17), 통계 `stats`(D-18).
+
+mod audio;
+mod cancel;
+mod llm;
+mod provider;
+mod sensitive;
+mod stt;
+
+pub use audio::{AudioChunk, AudioError, AudioSource};
+pub use cancel::CancelToken;
+pub use llm::{ChatMessage, ChatRole, LlmCapabilities, LlmProvider, LlmRequest, LlmResult};
+pub use provider::{ErrorKind, ProviderError};
+pub use sensitive::Sensitive;
+pub use stt::{SttCapabilities, SttProvider, SttRequest, SttResult};
+
+// 다른 크레이트가 core 의 trait 을 구현하거나 부를 때 같은 버전을 쓰도록 다시 내보낸다.
+pub use async_trait::async_trait;

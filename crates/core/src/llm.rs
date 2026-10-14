@@ -1,0 +1,63 @@
+//! LLM 제공자 trait (providers.md 「LLM 제공자」).
+
+use std::time::Duration;
+
+use async_trait::async_trait;
+use serde::Serialize;
+
+use crate::cancel::CancelToken;
+use crate::provider::ProviderError;
+use crate::sensitive::Sensitive;
+
+/// 메시지 목록을 보내고 응답 텍스트 하나를 받는다. 프롬프트 조립·출력 검사·재시도는 하지 않는다.
+/// 응답은 스트리밍하지 않는다(D-08).
+#[async_trait]
+pub trait LlmProvider: Send + Sync {
+    /// 설정의 제공자 이름(`llm.providers` 의 키). 로그·트레이스에 남는다.
+    fn id(&self) -> &str;
+    fn capabilities(&self) -> LlmCapabilities;
+    /// HTTP 요청은 `cancel` 이 오면 끊는다. 체인도 타임아웃·취소 때 이 future 를 버린다.
+    async fn complete(
+        &self,
+        req: LlmRequest,
+        cancel: CancelToken,
+    ) -> Result<LlmResult, ProviderError>;
+}
+
+#[derive(Clone, Debug)]
+pub struct LlmRequest {
+    pub system: Sensitive<String>,
+    /// few-shot 예시 쌍 + 마지막 user 메시지.
+    pub messages: Vec<ChatMessage>,
+    pub temperature: f32,
+    pub max_output_tokens: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct ChatMessage {
+    pub role: ChatRole,
+    pub content: Sensitive<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatRole {
+    User,
+    Assistant,
+}
+
+#[derive(Clone, Debug)]
+pub struct LlmResult {
+    pub text: Sensitive<String>,
+    pub model: String,
+    pub input_tokens: Option<u32>,
+    pub output_tokens: Option<u32>,
+    pub elapsed: Duration,
+}
+
+/// providers.md 는 이 구조체의 필드를 정하지 않았다. 지금은 설정 화면의 전송 표시에 쓸 값 하나만 둔다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LlmCapabilities {
+    /// 요청 내용이 이 기기 밖으로 나가는가(원격 API면 `true`, 로컬 Ollama 등은 `false`).
+    pub text_leaves_device: bool,
+}

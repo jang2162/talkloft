@@ -1,0 +1,70 @@
+//! STT 제공자 trait (providers.md 「STT 제공자」).
+
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+
+use crate::cancel::CancelToken;
+use crate::provider::ProviderError;
+use crate::sensitive::Sensitive;
+
+/// PCM 조각 하나를 텍스트로 바꾼다. 조각 나누기·문맥 관리·재시도는 하지 않는다 —
+/// [`crate::StreamingTranscriber`] 와 [`crate::SttChain`] 이 맡는다.
+#[async_trait]
+pub trait SttProvider: Send + Sync {
+    /// 설정의 제공자 이름(`stt.providers` 의 키). 로그·트레이스에 남는다.
+    fn id(&self) -> &str;
+    fn capabilities(&self) -> SttCapabilities;
+    /// 블로킹 엔진 호출은 구현이 `spawn_blocking` 으로 감싸고 `cancel` 에 연결한다.
+    async fn transcribe(
+        &self,
+        req: SttRequest,
+        cancel: CancelToken,
+    ) -> Result<SttResult, ProviderError>;
+}
+
+#[derive(Clone)]
+pub struct SttRequest {
+    /// 16 kHz mono.
+    pub pcm: Arc<[f32]>,
+    /// `"ko"` 고정 또는 `None`(자동 감지).
+    pub language: Option<String>,
+    /// 우선순위 순 용어 목록(`dictionary.yaml` 의 `vocabulary`). 설정 값이라 보호 대상이 아니다.
+    pub vocabulary: Vec<String>,
+    /// 앞 조각까지의 전사 텍스트. 받아쓴 내용이라 보호한다(규칙 3).
+    pub context_prompt: Option<Sensitive<String>>,
+}
+
+// 오디오는 어떤 로그에도 남기지 않는다(규칙 3). derive 하면 샘플 값이 그대로 찍힌다.
+impl fmt::Debug for SttRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SttRequest")
+            .field("pcm_samples", &self.pcm.len())
+            .field("language", &self.language)
+            .field("vocabulary_len", &self.vocabulary.len())
+            .field("context_prompt", &self.context_prompt)
+            .finish()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SttResult {
+    pub text: Sensitive<String>,
+    /// 엔진이 감지했거나 쓴 언어.
+    pub language: Option<String>,
+    pub elapsed: Duration,
+    /// 기록용 모델 이름.
+    pub model: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SttCapabilities {
+    /// transcribe-cpp `VOCABULARY`. 없으면 오케스트레이터가 `vocabulary` 를 비워 보낸다.
+    pub vocabulary: bool,
+    /// transcribe-cpp `CONTEXT_PROMPT`. 없으면 오케스트레이터가 `context_prompt` 를 비워 보낸다.
+    pub context_prompt: bool,
+    /// 설정 화면의 전송 표시용.
+    pub audio_leaves_device: bool,
+}

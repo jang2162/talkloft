@@ -24,7 +24,6 @@ thiserror.workspace = true
 # 루트는 llm 과 같은 한 줄(rustls)이다. 모델 받기는 블로킹 호출과 OS 프록시 설정을 더 쓴다(models.md 「받기」).
 reqwest = { workspace = true, features = ["blocking", "system-proxy"] }
 fs4.workspace = true
-dirs.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "sync"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

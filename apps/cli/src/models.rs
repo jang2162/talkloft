@@ -10,7 +10,7 @@ use clap::Subcommand;
 use serde::Serialize;
 use talkloft_engine::catalog::{Catalog, CatalogModel, ModelFile, Recommended};
 use talkloft_engine::models::{
-    DownloadEvent, DownloadOptions, LocalState, ModelStore, VerifyOutcome, default_data_dir,
+    DownloadEvent, DownloadOptions, LocalState, ModelStore, VerifyOutcome,
 };
 
 #[derive(Subcommand)]
@@ -40,7 +40,9 @@ pub enum ModelsCommand {
 }
 
 pub fn run(command: ModelsCommand) -> Result<()> {
-    let store = ModelStore::new(default_data_dir().context("cannot find the data folder")?);
+    let store = ModelStore::new(crate::data_dir::data_dir().context(
+        "이 OS 의 데이터 폴더가 정해져 있지 않거나 환경 변수가 비어 있다(config.md 「위치」)",
+    )?);
     match command {
         ModelsCommand::List { json } => list(&store, json),
         ModelsCommand::Download { id, quant, json } => {
@@ -294,10 +296,11 @@ fn verify(store: &ModelStore, id: Option<&str>, json: bool) -> Result<()> {
     Ok(())
 }
 
+/// 읽는 쪽이 먼저 닫아도 성공으로 끝낸다(`crate::output`).
 fn print_json(value: &impl Serialize) -> Result<()> {
-    let mut stdout = std::io::stdout().lock();
-    serde_json::to_writer_pretty(&mut stdout, value)?;
-    writeln!(stdout)?;
+    let mut text = serde_json::to_string_pretty(value)?;
+    text.push('\n');
+    crate::output::print(&text)?;
     Ok(())
 }
 

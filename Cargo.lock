@@ -4550,7 +4550,6 @@ dependencies = [
 name = "talkloft-engine"
 version = "0.1.0"
 dependencies = [
- "dirs",
  "fs4",
  "hound",
  "libc",

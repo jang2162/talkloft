@@ -18,14 +18,6 @@ use tracing::{info, warn};
 
 use crate::catalog::{CatalogModel, ModelFile};
 
-/// 데이터 폴더(config.md 「위치」). 모델은 그 아래 `models/` 에 둔다. 앱과 CLI 가 같은 폴더를 쓴다.
-pub fn default_data_dir() -> Option<PathBuf> {
-    #[cfg(target_os = "macos")]
-    return dirs::data_dir().map(|dir| dir.join("talkloft").join("data"));
-    #[cfg(not(target_os = "macos"))]
-    return dirs::data_local_dir().map(|dir| dir.join("talkloft"));
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {
     #[error("unknown model: {0}")]
@@ -152,7 +144,7 @@ struct VerificationRecord {
     size_bytes: u64,
 }
 
-/// 데이터 폴더의 `models/<id>/<filename>`.
+/// 데이터 폴더의 `models/<id>/<filename>`. 데이터 폴더는 부르는 쪽(CLI 의 `data_dir`, 이후 runtime)이 정해 넘긴다.
 #[derive(Debug, Clone)]
 pub struct ModelStore {
     models_dir: PathBuf,
@@ -670,16 +662,6 @@ mod tests {
         assert_eq!(
             store.file_path(model, model.file(None).unwrap()),
             Path::new("/data/models/whisper-small/whisper-small-Q8_0.gguf")
-        );
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_data_folder_is_application_support_talkloft_data() {
-        let dir = default_data_dir().unwrap();
-        assert!(
-            dir.ends_with("Library/Application Support/talkloft/data"),
-            "{dir:?}"
         );
     }
 }

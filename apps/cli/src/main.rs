@@ -2,6 +2,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+mod data_dir;
 mod eval;
 mod models;
 mod output;
@@ -16,8 +17,6 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
-// 프로세스마다 한 번 파싱하는 값이라 변형 크기 차이(eval 인자가 크다)는 비용이 없다.
-#[allow(clippy::large_enum_variant)]
 enum Command {
     /// 평가 세트 실행·채점·비교 (D-14)
     Eval(Box<eval::EvalArgs>),

@@ -174,16 +174,9 @@ fn default_db_path() -> Result<PathBuf> {
     })
 }
 
-/// macOS 는 `~/Library/Application Support/talkloft/data/`, Windows 는 `%LOCALAPPDATA%\talkloft\` 이다.
-/// 설계에 없는 OS 는 `None`.
+/// 데이터 폴더(`crate::data_dir`) 안의 `talkloft.db`. 설계에 없는 OS 는 `None`.
 fn db_path_for(os: &str, env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    let non_empty = |key| env(key).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let data = match os {
-        "macos" => non_empty("HOME")?.join("Library/Application Support/talkloft/data"),
-        "windows" => non_empty("LOCALAPPDATA")?.join("talkloft"),
-        _ => return None,
-    };
-    Some(data.join("talkloft.db"))
+    Some(crate::data_dir::data_dir_for(os, env)?.join("talkloft.db"))
 }
 
 // --- list ---

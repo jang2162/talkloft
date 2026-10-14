@@ -20,6 +20,8 @@ pub mod vad;
 mod backend_tests;
 #[cfg(test)]
 mod resample_tests;
+#[cfg(test)]
+mod test_support;
 
 pub use capture::{ActiveRecording, AudioCapture, ChunkStream, FinishedRecording, LevelCallback};
 pub use device::{list_input_devices, InputDeviceInfo, DEFAULT_INPUT_DEVICE};

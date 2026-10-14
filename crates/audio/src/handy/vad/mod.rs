@@ -5,7 +5,7 @@ use crate::handy::constants;
 /// VAD failure. talkloft change: replaces Handy's `anyhow` (library crates use
 /// `thiserror`, workspace.md 「공통 규칙」). The message holds sizes and backend
 /// errors only, never samples.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 #[error("{0}")]
 pub struct VadError(pub(crate) String);
 

@@ -1,7 +1,7 @@
 use crate::handy::{is_microphone_access_denied, is_no_input_device_error, vad::VadError};
 
 /// 녹음·VAD 실패. 메시지에는 장치 이름과 크기만 들어가고 오디오 샘플은 들어가지 않는다.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum AudioError {
     #[error("no input device found")]
     NoInputDevice,

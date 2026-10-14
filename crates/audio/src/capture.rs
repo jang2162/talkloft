@@ -16,18 +16,23 @@ use crate::vad::VadResources;
 /// 녹음 알약의 음량 표시용 주파수 대역별 크기(0~1, 16개). Handy 시각화 값 그대로다.
 pub type LevelCallback = Arc<dyn Fn(Vec<f32>) + Send + Sync + 'static>;
 
+type StreamItem = Result<SpeechChunk, AudioError>;
+
 /// 녹음 하나의 조각을 순서대로 받는다. 녹음이 끝나거나 취소되면 `None` 으로 끝난다.
+///
+/// 녹음기 정지가 실패하면 꼬리 조각 다음, `None` 앞에 `Err` 가 한 번 온다. 오류를 채널 순서 안에
+/// 두어야 다른 작업이 `stop` 하는 동안 기다리던 쪽이 오류보다 `None` 을 먼저 받는 일이 없다.
 pub struct ChunkStream {
-    rx: UnboundedReceiver<SpeechChunk>,
+    rx: UnboundedReceiver<StreamItem>,
 }
 
 impl ChunkStream {
-    pub async fn next(&mut self) -> Option<SpeechChunk> {
+    pub async fn next(&mut self) -> Option<StreamItem> {
         self.rx.recv().await
     }
 
     /// async 가 아닌 곳(평가 실행기, 시험)에서 쓴다. tokio 런타임 스레드 안에서 부르면 안 된다.
-    pub fn blocking_next(&mut self) -> Option<SpeechChunk> {
+    pub fn blocking_next(&mut self) -> Option<StreamItem> {
         self.rx.blocking_recv()
     }
 }
@@ -58,7 +63,7 @@ impl fmt::Debug for FinishedRecording {
 /// 녹음기 소비 스레드와 호출자 사이에서 녹음 하나의 조각 나누기를 맡는다.
 pub(crate) struct SessionFeed {
     segmenter: ChunkSegmenter,
-    tx: Option<UnboundedSender<SpeechChunk>>,
+    tx: Option<UnboundedSender<StreamItem>>,
     chunk_count: u32,
 }
 
@@ -85,18 +90,21 @@ impl SessionFeed {
         self.segmenter.push(frame, &mut |chunk| {
             *count += 1;
             // 받는 쪽이 먼저 끝났으면(취소) 버린다.
-            let _ = tx.send(chunk);
+            let _ = tx.send(Ok(chunk));
         });
     }
 
-    /// 마지막 조각을 내보내고 스트림을 닫는다.
-    pub(crate) fn finish(&mut self) -> u32 {
+    /// 마지막 조각을 내보내고, 녹음기 정지가 실패했으면 그 오류를 넣은 뒤 스트림을 닫는다.
+    pub(crate) fn finish(&mut self, error: Option<AudioError>) -> u32 {
         if let Some(tx) = self.tx.take() {
             let count = &mut self.chunk_count;
             self.segmenter.finish(&mut |chunk| {
                 *count += 1;
-                let _ = tx.send(chunk);
+                let _ = tx.send(Ok(chunk));
             });
+            if let Some(error) = error {
+                let _ = tx.send(Err(error));
+            }
         }
         self.chunk_count
     }
@@ -113,11 +121,54 @@ fn lock(feed: &Mutex<SessionFeed>) -> std::sync::MutexGuard<'_, SessionFeed> {
     feed.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// `AudioCapture` 가 쓰는 녹음기. 실제로는 Handy `AudioRecorder`(마이크) 하나뿐이고, 시험이 마이크 없이
+/// `AudioCapture` 의 순서(녹음기가 꼬리를 흘려보낸 뒤 마지막 조각)를 보려고 trait 으로 뺐다.
+///
+/// 녹음기는 16 kHz 프레임을 열 때 받은 `SessionFeed` 에 넣는다. `stop` 은 남은 소리를 다 넣은 뒤에 돌아와야 한다.
+pub(crate) trait Recorder: Send {
+    /// 장치가 끊겼다 다시 꽂혀 스트림을 새로 만들어야 하면 만든다.
+    fn ensure_open(&mut self) -> Result<(), AudioError>;
+    fn start(&mut self) -> Result<mpsc::Receiver<()>, AudioError>;
+    fn stop(&mut self) -> Result<Vec<f32>, AudioError>;
+    fn close(&mut self);
+}
+
+struct MicRecorder {
+    recorder: AudioRecorder,
+    device: cpal::Device,
+}
+
+impl Recorder for MicRecorder {
+    fn ensure_open(&mut self) -> Result<(), AudioError> {
+        if self.recorder.needs_reopen() {
+            // 장치가 빠졌다 다시 꽂힌 경우 등. Handy 녹음기의 open 은 이때 스트림을 새로 만든다.
+            self.recorder
+                .open(Some(self.device.clone()))
+                .map_err(AudioError::from_recorder)?;
+        }
+        Ok(())
+    }
+
+    fn start(&mut self) -> Result<mpsc::Receiver<()>, AudioError> {
+        self.recorder
+            .start(VadPolicy::Disabled)
+            .map_err(AudioError::from_recorder)
+    }
+
+    fn stop(&mut self) -> Result<Vec<f32>, AudioError> {
+        // Handy 녹음기의 stop 은 링 버퍼와 리샘플러 꼬리까지 콜백으로 넘긴 뒤에 돌아온다.
+        self.recorder.stop().map_err(AudioError::from_recorder)
+    }
+
+    fn close(&mut self) {
+        let _ = self.recorder.close();
+    }
+}
+
 /// 열린 마이크 스트림 하나. 열려 있는 동안 macOS 는 메뉴 막대에 마이크 표시를 띄우므로,
 /// 계속 열어 둘지(첫 소리 지연 없음) 녹음할 때만 열지는 호출자(runtime)가 정한다.
 pub struct AudioCapture {
-    recorder: AudioRecorder,
-    device: cpal::Device,
+    recorder: Box<dyn Recorder>,
     device_name: String,
     feed: Arc<Mutex<SessionFeed>>,
     recording: bool,
@@ -149,13 +200,25 @@ impl AudioCapture {
             .map_err(AudioError::from_recorder)?;
         tracing::info!(input_device = %device_name, "audio capture opened");
 
-        Ok(Self {
+        Ok(Self::with_recorder(
+            Box::new(MicRecorder { recorder, device }),
+            device_name,
+            feed,
+        ))
+    }
+
+    /// `recorder` 는 프레임을 `feed` 에 넣는다.
+    pub(crate) fn with_recorder(
+        recorder: Box<dyn Recorder>,
+        device_name: String,
+        feed: Arc<Mutex<SessionFeed>>,
+    ) -> Self {
+        Self {
             recorder,
-            device,
             device_name,
             feed,
             recording: false,
-        })
+        }
     }
 
     /// 실제로 녹음하는 장치 이름. 설정의 장치가 없으면 기본 장치 이름이다(기록 `input_device`, D-15).
@@ -167,14 +230,9 @@ impl AudioCapture {
         if self.recording {
             return Err(AudioError::AlreadyRecording);
         }
-        if self.recorder.needs_reopen() {
-            // 장치가 빠졌다 다시 꽂힌 경우 등. Handy 녹음기의 open 은 이때 스트림을 새로 만든다.
-            self.recorder
-                .open(Some(self.device.clone()))
-                .map_err(AudioError::from_recorder)?;
-        }
+        self.recorder.ensure_open()?;
         let chunks = lock(&self.feed).begin();
-        match self.recorder.start(VadPolicy::Disabled) {
+        match self.recorder.start() {
             Ok(first_audio) => {
                 self.recording = true;
                 Ok(ActiveRecording {
@@ -184,21 +242,22 @@ impl AudioCapture {
             }
             Err(error) => {
                 lock(&self.feed).cancel();
-                Err(AudioError::from_recorder(error))
+                Err(error)
             }
         }
     }
 
     /// 녹음 끝. 녹음기가 남은 소리를 다 흘려보낸 뒤 마지막 조각을 내고 스트림을 닫는다.
+    /// 녹음기 정지가 실패하면 그 오류를 돌려주고, 같은 오류가 스트림의 꼬리 조각 다음에도 온다.
     pub fn stop(&mut self) -> Result<FinishedRecording, AudioError> {
         if !self.recording {
             return Err(AudioError::NotRecording);
         }
         self.recording = false;
-        // Handy 녹음기의 stop 은 링 버퍼와 리샘플러 꼬리까지 콜백으로 넘긴 뒤에 돌아온다.
+        // 순서가 중요하다: 녹음기가 꼬리 소리를 다 넣은 뒤에야 마지막 조각을 자를 수 있다.
         let pcm = self.recorder.stop();
-        let chunk_count = lock(&self.feed).finish();
-        let pcm = pcm.map_err(AudioError::from_recorder)?;
+        let chunk_count = lock(&self.feed).finish(pcm.as_ref().err().cloned());
+        let pcm = pcm?;
         Ok(FinishedRecording {
             pcm: pcm.into(),
             chunk_count,
@@ -212,16 +271,13 @@ impl AudioCapture {
         }
         self.recording = false;
         lock(&self.feed).cancel();
-        self.recorder
-            .stop()
-            .map(drop)
-            .map_err(AudioError::from_recorder)
+        self.recorder.stop().map(drop)
     }
 }
 
 impl Drop for AudioCapture {
     fn drop(&mut self) {
-        let _ = self.recorder.close();
+        self.recorder.close();
     }
 }
 
@@ -229,6 +285,7 @@ impl Drop for AudioCapture {
 mod tests {
     use super::*;
     use crate::segment::ChunkBoundary;
+    use crate::test_support::{fake_capture, silence, tone, Script};
     use crate::vad::{build_detector, VadResources};
     use talkloft_config::config_file::VadBackend;
 
@@ -265,7 +322,7 @@ mod tests {
         let mut feed = always_voice_feed();
         feed.feed(&[0.5; 480]);
         let mut stream = feed.begin();
-        assert_eq!(feed.finish(), 0);
+        assert_eq!(feed.finish(None), 0);
         assert!(stream.blocking_next().is_none());
     }
 
@@ -276,8 +333,8 @@ mod tests {
         for _ in 0..20 {
             feed.feed(&[0.5; 480]);
         }
-        assert_eq!(feed.finish(), 1);
-        let chunk = stream.blocking_next().expect("final chunk");
+        assert_eq!(feed.finish(None), 1);
+        let chunk = stream.blocking_next().expect("final chunk").unwrap();
         assert_eq!(chunk.boundary, ChunkBoundary::Stop);
         assert_eq!(chunk.pcm.len(), 20 * 480);
         assert!(stream.blocking_next().is_none(), "stream must close");
@@ -295,7 +352,7 @@ mod tests {
         // 취소 뒤에 들어온 소리는 다음 녹음에 섞이지 않는다.
         feed.feed(&[0.5; 480]);
         let mut next = feed.begin();
-        assert_eq!(feed.finish(), 0);
+        assert_eq!(feed.finish(None), 0);
         assert!(next.blocking_next().is_none());
     }
 
@@ -305,8 +362,8 @@ mod tests {
         for _ in 0..2 {
             let mut stream = feed.begin();
             feed.feed(&[0.5; 480 * 10]);
-            feed.finish();
-            assert_eq!(stream.blocking_next().unwrap().index, 0);
+            feed.finish(None);
+            assert_eq!(stream.blocking_next().unwrap().unwrap().index, 0);
         }
     }
 
@@ -315,7 +372,7 @@ mod tests {
         let mut feed = always_voice_feed();
         let mut stream = feed.begin();
         feed.feed(&[0.5; 480 * 10]);
-        feed.finish();
+        feed.finish(None);
         assert!(stream.next().await.is_some());
         assert!(stream.next().await.is_none());
     }
@@ -325,8 +382,65 @@ mod tests {
         let mut feed = feed();
         let mut stream = feed.begin();
         feed.feed(&vec![0.0; 16_000 * 2]);
-        assert_eq!(feed.finish(), 0);
+        assert_eq!(feed.finish(None), 0);
         assert!(stream.blocking_next().is_none());
+    }
+
+    /// 정지 실패는 꼬리 조각 뒤, 스트림이 닫히기 전에 스트림 안에 있어야 한다. 그래야 기다리던 쪽이
+    /// `None` 보다 먼저 받는다(리뷰 F1). 경합 없이 이 순서를 보는 시험이다.
+    #[test]
+    fn stop_failure_is_queued_after_the_tail_before_the_stream_closes() {
+        let (capture, _) = fake_capture(Script {
+            on_start: tone(500),
+            stop_error: Some("unplugged".into()),
+            ..Script::default()
+        });
+        let mut capture = capture.lock().unwrap();
+        let mut recording = capture.start().unwrap();
+        assert!(matches!(capture.stop(), Err(AudioError::Device(_))));
+        assert!(matches!(recording.chunks.blocking_next(), Some(Ok(_))));
+        assert!(matches!(
+            recording.chunks.blocking_next(),
+            Some(Err(AudioError::Device(_)))
+        ));
+        assert!(recording.chunks.blocking_next().is_none());
+    }
+
+    /// 녹음기는 `stop` 안에서 꼬리 소리를 흘려보낸다. 마지막 조각은 그 뒤에 잘라야 한다(리뷰 F5-R1).
+    #[test]
+    fn stop_cuts_the_last_chunk_after_the_recorder_flushes() {
+        let (capture, _) = fake_capture(Script {
+            on_start: [silence(300), tone(800)].concat(),
+            tail: tone(300),
+            ..Script::default()
+        });
+        let mut capture = capture.lock().unwrap();
+        let mut recording = capture.start().unwrap();
+        let finished = capture.stop().unwrap();
+        let last = recording.chunks.blocking_next().unwrap().unwrap();
+        assert_eq!(finished.chunk_count, 1);
+        // 프리롤(300 ms 무음 일부)부터 꼬리 끝(1400 ms)까지.
+        assert!(last.start_ms + last.duration_ms() + 30 >= 1400, "{last:?}");
+        assert!(recording.chunks.blocking_next().is_none());
+    }
+
+    #[test]
+    fn stop_and_cancel_free_the_capture_for_the_next_recording() {
+        let (capture, _) = fake_capture(script_tone());
+        let mut capture = capture.lock().unwrap();
+        capture.start().unwrap();
+        assert!(matches!(capture.start(), Err(AudioError::AlreadyRecording)));
+        capture.stop().unwrap();
+        capture.start().unwrap();
+        capture.cancel().unwrap();
+        assert!(capture.start().is_ok());
+    }
+
+    fn script_tone() -> Script {
+        Script {
+            on_start: tone(500),
+            ..Script::default()
+        }
     }
 
     #[test]

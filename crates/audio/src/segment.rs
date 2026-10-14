@@ -416,6 +416,29 @@ mod tests {
         assert!(chunks[0].start_ms <= 30, "{chunks:?}");
     }
 
+    /// 공개 API 약속: `finish` 뒤에는 같은 조각 나누기로 다음 녹음(평가에서는 다음 파일)을 받는다.
+    /// 번호·시각·VAD 상태가 앞 녹음에서 이어지면 안 된다(리뷰 F5-R2).
+    #[test]
+    fn finish_leaves_the_segmenter_ready_for_the_next_recording() {
+        let mut seg = segmenter(400, 12_000);
+        // 앞 녹음은 말하는 도중에 끝난다: VAD 는 말소리 상태, 프리롤 버퍼도 차 있다.
+        let first = run(&mut seg, &concat(&[silence(2000), tone(800, 0.5)]));
+        assert_eq!(first.len(), 1);
+
+        let second = run(
+            &mut seg,
+            &concat(&[silence(1000), tone(800, 0.5), silence(600)]),
+        );
+        assert_eq!(second.len(), 1, "{second:?}");
+        assert_eq!(second[0].index, 0);
+        // 말소리는 1000 ms 에 시작하고 프리롤은 450 ms. 앞 녹음 길이(2800 ms)가 더해지면 안 된다.
+        assert!((540..=1000).contains(&second[0].start_ms), "{second:?}");
+        assert!(
+            second[0].pcm[..ms(400)].iter().all(|&s| s == 0.0),
+            "stale audio carried over"
+        );
+    }
+
     #[test]
     fn debug_output_has_no_samples() {
         let chunk = SpeechChunk {

@@ -5,6 +5,8 @@
 
 use std::fmt;
 
+use crate::sensitive::Sensitive;
+
 /// 문장 하나의 말투 등급.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ToneLevel {
@@ -35,12 +37,13 @@ impl fmt::Display for ToneLevel {
     }
 }
 
-/// 문장 하나의 분류 결과. 문장 본문은 들고 있지 않는다(로그에 넣어도 내용이 나가지 않게).
+/// 문장 하나의 분류 결과. 문장 본문은 들고 있지 않는다.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SentenceTone {
     pub level: ToneLevel,
-    /// 종결 어미(예: `"거든요"`). 등급이 `Unknown` 이면 `None`.
-    pub ending: Option<String>,
+    /// 종결 어미(예: `"거든요"`). 등급이 `Unknown` 이면 `None`. 아는 어미 목록에 없으면 문장의 끝
+    /// 음절 그대로라 받아쓴 내용이다 — 그래서 보호한다(규칙 3).
+    pub ending: Option<Sensitive<String>>,
 }
 
 /// 문장 끝 문장부호와 줄바꿈으로 나눈 뒤 문장마다 분류한다.
@@ -130,7 +133,7 @@ pub fn classify_sentence(sentence: &str) -> SentenceTone {
     };
     SentenceTone {
         level,
-        ending: Some(ending_of(&syllables, level)),
+        ending: Some(Sensitive::new(ending_of(&syllables, level))),
     }
 }
 
@@ -323,10 +326,14 @@ fn dominant(counts: &[i64; 3]) -> ToneLevel {
 
 /// 양쪽 어미 묶음에서 짝이 없는 어미 수 중 작은 쪽. 문장이 나뉘거나 빠진 것만으로는 세지 않고,
 /// 한 어미가 다른 어미로 바뀐 것("~거든요" → "~어요")만 센다.
+fn ending_str(t: &SentenceTone) -> Option<&str> {
+    t.ending.as_ref().map(|e| e.expose().as_str())
+}
+
 fn ending_changes(input: &[SentenceTone], output: &[SentenceTone]) -> u32 {
-    let mut rest: Vec<&str> = input.iter().filter_map(|t| t.ending.as_deref()).collect();
+    let mut rest: Vec<&str> = input.iter().filter_map(ending_str).collect();
     let mut unmatched_out = 0u32;
-    for ending in output.iter().filter_map(|t| t.ending.as_deref()) {
+    for ending in output.iter().filter_map(ending_str) {
         match rest.iter().position(|e| *e == ending) {
             Some(i) => {
                 rest.swap_remove(i);

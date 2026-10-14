@@ -5,7 +5,7 @@ fn level(s: &str) -> ToneLevel {
 }
 
 fn ending(s: &str) -> Option<String> {
-    classify_sentence(s).ending
+    classify_sentence(s).ending.map(|e| e.expose().clone())
 }
 
 #[test]
@@ -126,4 +126,22 @@ fn unknown_only_input_reports_unknown_side() {
 fn level_matches_pairs_sentences_in_order() {
     let c = compare("고쳤어요. 봐 줘.", "고쳤습니다. 봐 줘.");
     assert_eq!(c.level_matches(), (1, 2));
+}
+
+/// 문장 끝 음절도 받아쓴 내용이다(규칙 3). `Debug` 로 나가면 안 된다.
+#[test]
+fn debug_does_not_leak_sentence_endings() {
+    let c = compare("내 비밀번호는 호랑이요", "내 비밀번호는 호랑이입니다.");
+    let noun = classify_sentence("오늘 점심은 사과");
+    for out in [format!("{c:?}"), format!("{noun:?}")] {
+        assert!(!out.contains("이요"), "{out}");
+        assert!(!out.contains("니다"), "{out}");
+        assert!(!out.contains("과\""), "{out}");
+        assert!(out.contains("redacted"), "{out}");
+    }
+    // 비교에는 여전히 쓸 수 있다.
+    assert_eq!(
+        c.input[0].ending.as_ref().map(|e| e.expose().as_str()),
+        Some("이요")
+    );
 }

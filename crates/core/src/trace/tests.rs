@@ -306,6 +306,8 @@ fn other_device() -> DeviceId {
 }
 
 const CANARY: &str = "카나리아7f3e";
+/// 한글 어미로 끝나 말투 분류가 어미를 잡는 카나리아.
+const CANARY_TAIL: &str = "카나리호랑이요";
 
 /// 받아쓰기 전체(녹음 → STT → 치환 → LLM → 기록)를 debug 로그를 켜고 돌려도 내용이 로그에 나가지 않는다.
 #[tokio::test(start_paused = true)]
@@ -332,7 +334,7 @@ async fn canary_never_reaches_logs_or_debug_output() {
 
     let session = record_session(
         vec![
-            Step::ok(&format!("{CANARY} 리액트"), 10),
+            Step::ok(&format!("{CANARY} 리액트 {CANARY_TAIL}"), 10),
             Step::err(ProviderError::unavailable("worker exited"), 10),
         ],
         &[(100, 0, 100)],
@@ -340,7 +342,13 @@ async fn canary_never_reaches_logs_or_debug_output() {
     .await;
     let mut trace = Trace::from_session(session, &replacer(), context());
     let bad = FakeLlm::new("bad", vec![Step::ok("", 10)]);
-    let ok = FakeLlm::new("ok", vec![Step::ok(&format!("{CANARY} React."), 10)]);
+    let ok = FakeLlm::new(
+        "ok",
+        vec![Step::ok(
+            &format!("{CANARY} React. 카나리호랑이입니다."),
+            10,
+        )],
+    );
     let chain = LlmChain::new(
         vec![
             ChainEntry::new(bad as Arc<dyn LlmProvider>, None),
@@ -365,5 +373,12 @@ async fn canary_never_reaches_logs_or_debug_output() {
     assert!(logs.contains("redacted"), "{logs}");
     assert!(!logs.contains(CANARY), "{logs}");
     let debug = format!("{trace:?}");
-    assert!(!debug.contains(CANARY));
+    assert!(
+        trace.tone.is_some(),
+        "tone must be computed so its Debug is exercised"
+    );
+    for leak in [CANARY, "호랑", "이요", "니다"] {
+        assert!(!logs.contains(leak), "{leak} in logs: {logs}");
+        assert!(!debug.contains(leak), "{leak} in debug: {debug}");
+    }
 }

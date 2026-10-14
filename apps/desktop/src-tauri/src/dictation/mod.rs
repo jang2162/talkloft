@@ -20,6 +20,7 @@ use talkloft_platform::{
     PasteOptions, ReceiptStatus,
 };
 use talkloft_runtime::Assembly;
+use talkloft_runtime::logging::ContentLog;
 use talkloft_store::{Store, UnixMillis, UtteranceId, UtteranceMode, UtteranceStatus};
 use tokio::task::JoinHandle;
 
@@ -89,6 +90,8 @@ pub struct Context {
     pub store: Arc<Mutex<Store>>,
     pub device_id: talkloft_store::DeviceId,
     pub traces: TraceRecorder,
+    /// 내용 디버그 모드(logging.md). 켜져 있을 때만 받아쓴 내용을 `content-*.log` 에 따로 쓴다. 일반 로그에는 쓰지 않는다.
+    pub content: Option<ContentLog>,
 }
 
 /// 발화 하나를 끝낸 결과(시험과 로그용).
@@ -332,6 +335,9 @@ impl Dictation {
             }
         };
         let id = trace.id();
+        if let Some(content) = &self.ctx.content {
+            record_content(content, &trace, status);
+        }
         if let Err(error) = self.ctx.traces.record(&trace, status).wait().await {
             tracing::warn!(utterance = %id, %error, "trace not recorded");
         }
@@ -448,6 +454,24 @@ impl Dictation {
 
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// 단계별 내용을 내용 디버그 로그에 남긴다. 꺼져 있으면 `ContentLog` 가 버린다.
+fn record_content(content: &ContentLog, trace: &Trace, status: UtteranceStatus) {
+    let id = trace.id();
+    content.record(id, "stt", &trace.session.transcript.text);
+    if let Some(replaced) = &trace.replaced {
+        content.record(id, "replaced", &replaced.text);
+    }
+    let keeps_text = matches!(
+        status,
+        UtteranceStatus::Inserted
+            | UtteranceStatus::InsertUnconfirmed
+            | UtteranceStatus::ClipboardOnly
+    );
+    if keeps_text && let Outcome::Insert(text) = trace.outcome() {
+        content.record(id, "final", text);
     }
 }
 

@@ -1,0 +1,223 @@
+//! 내용 디버그 모드(logging.md 「내용 디버그 모드」): 켜져 있으면 받아쓴 내용은 `content-*.log` 에만 가고 일반 로그에는
+//! 가지 않는다.
+//!
+//! 이 시험은 따로 된 시험 바이너리다. 범위 구독자(`set_default`)를 거는 시험이 다른 시험과 같은 프로세스에서 병렬로
+//! 돌면 tracing 의 호출 지점 관심 캐시가 엇갈려 일반 로그 줄이 가끔 빠진다(단위 시험으로 두었을 때 8번 중 1번).
+
+use std::collections::VecDeque;
+use std::fs;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use talkloft_app::dictation::{
+    Context, Delivery, Dictation, HotkeyControl, Output, PendingReceipt, Ports, Recorder,
+    SttSource, UiEvents,
+};
+use talkloft_app::events::{DictationFinished, EditSource, PillState};
+use talkloft_audio::LevelCallback;
+use talkloft_config::config_file::LoggingConfig;
+use talkloft_config::{HotkeyAction, Platform};
+use talkloft_core::{
+    AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, ProviderError, Sensitive,
+    SttCapabilities, SttChain, SttProvider, SttRequest, SttResult, TraceRecorder, async_trait,
+};
+use talkloft_platform::{
+    CommandKind, FocusError, FocusedApp, HotkeyCommand, InsertOptions, ReceiptStatus,
+};
+use talkloft_runtime::logging::{self, LogKind, LogOptions, SystemClock};
+use talkloft_runtime::secrets::MemorySecretStore;
+use talkloft_runtime::{Assembly, Secrets, settings};
+use talkloft_store::{Store, UtteranceId};
+
+const CANARY: &str = "카나리아깃헙문장";
+
+struct OneChunk(Mutex<VecDeque<AudioChunk>>, AtomicBool, tokio::sync::Notify);
+
+#[async_trait]
+impl AudioSource for OneChunk {
+    fn input_device(&self) -> Option<String> {
+        None
+    }
+
+    async fn next_chunk(&self) -> Result<Option<AudioChunk>, AudioError> {
+        loop {
+            if let Some(chunk) = self.0.lock().unwrap().pop_front() {
+                return Ok(Some(chunk));
+            }
+            let notified = self.2.notified();
+            if self.1.load(Ordering::SeqCst) {
+                return Ok(None);
+            }
+            notified.await;
+        }
+    }
+
+    fn stop(&self) {
+        self.1.store(true, Ordering::SeqCst);
+        self.2.notify_waiters();
+    }
+}
+
+struct Mic;
+
+impl Recorder for Mic {
+    fn start(&self, _: LevelCallback) -> Result<Arc<dyn AudioSource>, String> {
+        let chunk = AudioChunk {
+            pcm: Arc::from(vec![0.0_f32; 1600]),
+            start_ms: 0,
+            end_ms: 100,
+        };
+        Ok(Arc::new(OneChunk(
+            Mutex::new(VecDeque::from([chunk])),
+            AtomicBool::new(false),
+            tokio::sync::Notify::new(),
+        )))
+    }
+}
+
+struct Stt;
+
+#[async_trait]
+impl SttProvider for Stt {
+    fn id(&self) -> &str {
+        "local"
+    }
+
+    fn capabilities(&self) -> SttCapabilities {
+        SttCapabilities::default()
+    }
+
+    async fn transcribe(&self, _: SttRequest, _: CancelToken) -> Result<SttResult, ProviderError> {
+        Ok(SttResult {
+            text: Sensitive::new(CANARY.to_owned()),
+            language: None,
+            elapsed: std::time::Duration::ZERO,
+            model: "fake".into(),
+            revision: None,
+            quant: None,
+            sha256_prefix: None,
+            device: None,
+        })
+    }
+}
+
+impl SttSource for Stt {
+    fn chain(&self, _: &str) -> Result<Arc<SttChain>, String> {
+        Ok(Arc::new(SttChain::new(vec![ChainEntry::new(
+            Arc::new(Stt) as Arc<dyn SttProvider>,
+            None,
+        )])))
+    }
+}
+
+struct Received;
+
+impl PendingReceipt for Received {
+    fn wait(self: Box<Self>) -> ReceiptStatus {
+        ReceiptStatus::Received
+    }
+}
+
+struct SameApp;
+
+impl Output for SameApp {
+    fn focused_app(&self) -> Result<FocusedApp, FocusError> {
+        Ok(FocusedApp {
+            app_id: Some("com.apple.TextEdit".into()),
+            pid: Some(7),
+            ..FocusedApp::default()
+        })
+    }
+
+    fn insert(&self, _: &str, _: &FocusedApp, _: &InsertOptions) -> Delivery {
+        Delivery::Pasted(Box::new(Received))
+    }
+}
+
+struct Quiet;
+
+impl HotkeyControl for Quiet {
+    fn set_busy(&self, _: bool) {}
+    fn recording_ended(&self) {}
+}
+
+impl UiEvents for Quiet {
+    fn pill(&self, _: PillState) {}
+    fn levels(&self, _: Vec<f32>) {}
+    fn finished(&self, _: DictationFinished) {}
+    fn open_editor(&self, _: UtteranceId, _: EditSource) {}
+}
+
+#[tokio::test]
+async fn content_debug_mode_writes_text_only_to_the_content_log() {
+    let logs = tempfile::tempdir().unwrap();
+    let mut options = LogOptions::new(LogKind::App, logs.path(), &LoggingConfig::default());
+    options.content_debug_until = Some("2999-01-01T00:00:00Z".into());
+    let (dispatch, logging) = logging::build(options, Arc::new(SystemClock)).unwrap();
+    let _guard = tracing::dispatcher::set_default(&dispatch);
+
+    let config_dir = tempfile::tempdir().unwrap();
+    let config = settings::load_config(config_dir.path(), Platform::MacOs)
+        .unwrap()
+        .set;
+    let secrets = Secrets::new(Arc::new(MemorySecretStore::new()), |_| None);
+    let assembly = Arc::new(Assembly::build(config, &secrets).unwrap());
+    let store = Store::open_in_memory().unwrap();
+    let device = store.register_device("test").unwrap();
+    let store = Arc::new(Mutex::new(store));
+    let dictation = Dictation::new(
+        Context {
+            platform: Platform::MacOs,
+            assembly: Arc::new(move || Arc::clone(&assembly)),
+            store: Arc::clone(&store),
+            device_id: device.id,
+            traces: TraceRecorder::new(Arc::clone(&store), device.id),
+            content: Some(logging.content()),
+        },
+        Ports {
+            recorder: Arc::new(Mic),
+            stt: Arc::new(Stt),
+            output: Arc::new(SameApp),
+            hotkeys: Arc::new(Quiet),
+            ui: Arc::new(Quiet),
+        },
+    );
+    let press = |kind| HotkeyCommand {
+        action: HotkeyAction::Record,
+        kind,
+    };
+    dictation.handle(&press(CommandKind::Start));
+    let done = dictation
+        .handle(&press(CommandKind::Stop))
+        .unwrap()
+        .await
+        .unwrap();
+    assert_eq!(done.status, talkloft_store::UtteranceStatus::Inserted);
+    drop(dictation);
+    drop(logging);
+    drop(_guard);
+    drop(dispatch);
+
+    let (mut content, mut general) = (String::new(), String::new());
+    for entry in fs::read_dir(logs.path()).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let text = fs::read_to_string(&path).unwrap();
+        if name.starts_with("content-") {
+            content.push_str(&text);
+        } else if name.starts_with("app-") {
+            general.push_str(&text);
+        }
+    }
+    for label in ["\"stt\"", "\"replaced\"", "\"final\""] {
+        assert!(content.contains(label), "{label} missing: {content}");
+    }
+    assert!(content.contains(CANARY), "{content}");
+    // 일반 로그는 이 발화를 처음부터 끝까지 적었다(비어 있으면 아래 단언이 아무것도 보지 않는다).
+    assert!(general.contains("dictation started"), "{general}");
+    assert!(general.contains("dictation finished"), "{general}");
+    assert!(
+        !general.contains("카나리아"),
+        "text leaked into the general log: {general}"
+    );
+}

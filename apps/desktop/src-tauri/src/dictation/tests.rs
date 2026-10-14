@@ -352,6 +352,7 @@ fn rig_with(stt: FakeSttSource, output: FakeOutput, edit: impl FnOnce(&std::path
             store: Arc::clone(&store),
             device_id: device.id,
             traces: TraceRecorder::new(Arc::clone(&store), device.id),
+            content: None,
         },
         Ports {
             recorder: recorder.clone(),

@@ -69,6 +69,7 @@ pub struct Services {
     pub meets_spec: Option<bool>,
     tray: OnceLock<Tray>,
     last_readiness: Mutex<Option<Readiness>>,
+    last_accessibility: Mutex<Option<PermissionState>>,
 }
 
 /// `setup` 에서 부른다. 실패하면 이유를 `Shell::startup_error` 에 남기고 설정 창을 연다.
@@ -95,7 +96,9 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, String> {
             paths.data_dir.display()
         )
     })?;
-    *lock(&shell.logging) = init_logging(&paths);
+    let logging = init_logging(&paths);
+    let content = logging.as_ref().map(Logging::content);
+    *lock(&shell.logging) = logging;
 
     let mut options = RuntimeOptions::system().map_err(|e| e.to_string())?;
     options.paths = paths;
@@ -134,6 +137,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, String> {
             store: Arc::clone(runtime.store()),
             device_id: runtime.device_id(),
             traces: runtime.trace_recorder().clone(),
+            content,
         },
         Ports {
             recorder: Arc::new(SystemRecorder {
@@ -170,6 +174,8 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, String> {
         download_percent: Mutex::new(None),
         tray: OnceLock::new(),
         last_readiness: Mutex::new(None),
+        // 시작할 때 이미 한 번 등록을 시도했다(`after_start`). 그때의 권한을 기준으로 바뀜을 본다.
+        last_accessibility: Mutex::new(Some(check_permissions().accessibility)),
     }))
 }
 
@@ -228,11 +234,12 @@ impl Services {
         }
     }
 
-    /// 접근성 권한이 켜졌으면 단축키를 등록하고 준비 상태를 새로 낸다.
+    /// 접근성 권한이 켜졌으면 단축키를 등록하고 준비 상태를 새로 낸다. 등록은 권한 상태가 바뀐 때만 다시 시도한다 —
+    /// 권한과 상관없는 이유로 실패한 것을 1초마다 되풀이하지 않는다(그때는 화면의 「다시 시도」·「앱 다시 시작」).
     fn tick(&self) {
-        if !self.hotkeys.is_running()
-            && check_permissions().accessibility != PermissionState::Denied
-        {
+        let accessibility = check_permissions().accessibility;
+        let changed = lock(&self.last_accessibility).replace(accessibility) != Some(accessibility);
+        if changed && !self.hotkeys.is_running() && accessibility != PermissionState::Denied {
             self.hotkeys
                 .ensure_started(self.runtime.assembly().config().hotkeys());
         }

@@ -51,9 +51,13 @@ impl Recorder for SystemRecorder {
 /// 올린 STT 제공자. 엔진은 한 번에 모델 하나만 올린다(engine `supervisor`) — 다른 제공자를 쓰는 프로필로 녹음하면
 /// 첫 조각을 전사할 때 그 모델로 바꿔 올린다(hotkeys-profiles.md 「프로필마다 다른 STT 모델을 쓸 때」). 그동안 조각은
 /// 전사 큐에 쌓여 잃지 않는다.
+///
+/// 올리기는 모두 [`EngineStt::ensure_loaded`] 하나를 거쳐 차례로 한다. 시작 직후의 배경 올리기와 첫 녹음이 같은 엔진에
+/// 모델을 동시에 두 번 올리지 않게 하기 위해서다.
 pub struct EngineStt {
     runtime: Arc<Runtime>,
     inner: Mutex<SttState>,
+    load_lock: Mutex<()>,
     on_change: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -70,11 +74,12 @@ impl EngineStt {
                 loaded: None,
                 status: ModelState::Loading,
             }),
+            load_lock: Mutex::new(()),
             on_change: Box::new(on_change),
         })
     }
 
-    /// 지금 설정의 `stt.default` 를 올린다. 블로킹이라 스레드에서 돈다. 모델이 없으면 [`ModelState::Missing`].
+    /// 지금 설정의 `stt.default` 를 스레드에서 올린다. 모델이 없으면 [`ModelState::Missing`] 로 남는다.
     pub fn load_default(self: &Arc<Self>) {
         let this = Arc::clone(self);
         std::thread::Builder::new()
@@ -85,26 +90,50 @@ impl EngineStt {
                     this.set_status(missing);
                     return;
                 }
-                this.set_status(ModelState::Loading);
-                match this.runtime.load_stt(&name) {
-                    Ok(stt) => {
-                        tracing::info!(provider = %name, model = stt.model_id(), "stt loaded");
-                        let mut inner = this.lock();
-                        inner.loaded = Some((name, Arc::new(stt)));
-                        inner.status = ModelState::Ready;
-                        drop(inner);
-                        (this.on_change)();
-                    }
-                    Err(error) => {
-                        tracing::warn!(provider = %name, %error, "stt not loaded");
-                        this.set_status(ModelState::Failed {
-                            detail: error.to_string(),
-                        });
-                    }
-                }
+                let _ = this.ensure_loaded(&name);
             })
             .map(drop)
             .unwrap_or_else(|error| tracing::warn!(%error, "stt loader thread not started"));
+    }
+
+    /// `provider` 가 올라가 있으면 그것을, 아니면 올려서 돌려준다. 블로킹이다(수 초).
+    fn ensure_loaded(&self, provider: &str) -> Result<Arc<TranscribeCppStt>, String> {
+        let _loading = self
+            .load_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(stt) = self.loaded(provider) {
+            return Ok(stt);
+        }
+        self.set_status(ModelState::Loading);
+        match self.runtime.load_stt(provider) {
+            Ok(stt) => {
+                tracing::info!(provider, model = stt.model_id(), "stt loaded");
+                let stt = Arc::new(stt);
+                let mut inner = self.lock();
+                inner.loaded = Some((provider.to_owned(), Arc::clone(&stt)));
+                inner.status = ModelState::Ready;
+                drop(inner);
+                (self.on_change)();
+                Ok(stt)
+            }
+            Err(error) => {
+                tracing::warn!(provider, %error, "stt not loaded");
+                let detail = error.to_string();
+                self.set_status(ModelState::Failed {
+                    detail: detail.clone(),
+                });
+                Err(detail)
+            }
+        }
+    }
+
+    fn loaded(&self, provider: &str) -> Option<Arc<TranscribeCppStt>> {
+        self.lock()
+            .loaded
+            .as_ref()
+            .filter(|(name, _)| name == provider)
+            .map(|(_, stt)| Arc::clone(stt))
     }
 
     pub fn status(&self) -> ModelState {
@@ -142,13 +171,7 @@ impl EngineStt {
 
 impl SttSource for Arc<EngineStt> {
     fn chain(&self, provider: &str) -> Result<Arc<SttChain>, String> {
-        let loaded = self
-            .lock()
-            .loaded
-            .as_ref()
-            .filter(|(name, _)| name == provider)
-            .map(|(_, stt)| Arc::clone(stt));
-        let stt: Arc<dyn SttProvider> = match loaded {
+        let stt: Arc<dyn SttProvider> = match self.loaded(provider) {
             Some(stt) => stt,
             None => {
                 self.check(provider).map_err(|state| match state {
@@ -199,28 +222,9 @@ impl SttProvider for LazyStt {
             .get_or_init(|| async {
                 let owner = Arc::clone(&self.owner);
                 let name = self.name.clone();
-                owner.set_status(ModelState::Loading);
-                let result = tokio::task::spawn_blocking(move || owner.runtime.load_stt(&name))
+                tokio::task::spawn_blocking(move || owner.ensure_loaded(&name))
                     .await
-                    .map_err(|_| "stt load task failed".to_owned())
-                    .and_then(|r| r.map_err(|e| e.to_string()));
-                match &result {
-                    Ok(stt) => {
-                        let stt = Arc::new(stt.clone());
-                        let mut inner = self.owner.lock();
-                        inner.loaded = Some((self.name.clone(), Arc::clone(&stt)));
-                        inner.status = ModelState::Ready;
-                        drop(inner);
-                        (self.owner.on_change)();
-                        Ok(stt)
-                    }
-                    Err(detail) => {
-                        self.owner.set_status(ModelState::Failed {
-                            detail: detail.clone(),
-                        });
-                        Err(detail.clone())
-                    }
-                }
+                    .unwrap_or_else(|_| Err("stt load task failed".to_owned()))
             })
             .await;
         match loaded {

@@ -16,7 +16,7 @@ pub trait LlmProvider: Send + Sync {
     /// 설정의 제공자 이름(`llm.providers` 의 키). 로그·트레이스에 남는다.
     fn id(&self) -> &str;
     fn capabilities(&self) -> LlmCapabilities;
-    /// HTTP 요청은 `cancel` 이 오면 끊는다. 체인도 타임아웃·취소 때 이 future 를 버린다.
+    /// HTTP 요청은 `cancel` 이 오면 끊는다. 체인은 타임아웃·예산 초과·취소 때 이 토큰을 켜고 future 를 버린다.
     async fn complete(
         &self,
         req: LlmRequest,

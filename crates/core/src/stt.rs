@@ -17,7 +17,8 @@ pub trait SttProvider: Send + Sync {
     /// 설정의 제공자 이름(`stt.providers` 의 키). 로그·트레이스에 남는다.
     fn id(&self) -> &str;
     fn capabilities(&self) -> SttCapabilities;
-    /// 블로킹 엔진 호출은 구현이 `spawn_blocking` 으로 감싸고 `cancel` 에 연결한다.
+    /// 블로킹 엔진 호출은 구현이 `spawn_blocking` 으로 감싸고 `cancel` 에 연결한다. 체인은 취소뿐 아니라
+    /// 타임아웃·예산 초과 때도 이 토큰을 켠다 — 켜지면 엔진 작업을 멈춘다.
     async fn transcribe(
         &self,
         req: SttRequest,

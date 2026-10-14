@@ -135,12 +135,16 @@ where
         }
 
         // 취소 신호를 보지 않는 제공자도 있으므로, 체인이 취소를 직접 기다려 future 를 버린다.
-        let call_fut = call(&entry.provider, cancel.child());
+        let attempt_token = cancel.child();
+        let call_fut = call(&entry.provider, attempt_token.clone());
         let result = tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(ProviderError::Cancelled),
             r = with_limit(call_fut, limit) => r,
         };
+        // 이 칸이 끝났다(성공·실패·타임아웃·예산 초과). future 를 버리는 것만으로는 블로킹 엔진이
+        // 모르므로 넘긴 토큰을 켠다. 자식 토큰이라 세션과 다음 칸에는 번지지 않는다.
+        attempt_token.cancel();
         let result = result.and_then(|value| validate(&value).map(|()| value));
         let elapsed = started.elapsed();
         match result {

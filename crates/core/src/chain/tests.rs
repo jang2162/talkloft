@@ -492,3 +492,49 @@ async fn stt_drops_fields_the_provider_cannot_take() {
     assert_eq!(full_req.vocabulary, vec!["React".to_owned()]);
     assert_eq!(full_req.context_prompt.unwrap().expose(), "앞 조각");
 }
+
+// --- 타임아웃이 제공자 토큰을 켠다 ---
+
+/// 블로킹 엔진은 future 가 버려져도 모르므로, 타임아웃 때 넘긴 토큰이 켜져야 멈춘다.
+#[tokio::test(start_paused = true)]
+async fn provider_timeout_cancels_the_token_given_to_provider() {
+    let slow = FakeStt::new("slow", vec![Step::ok("늦음", 10_000)]);
+    let chain = SttChain::new(vec![stt_entry(&slow, Some(100))]);
+    let session = CancelToken::new();
+    let out = chain.transcribe(&stt_req(), None, &session).await;
+    assert!(matches!(out.output, SttOutput::Failed { .. }));
+    assert!(
+        slow.token.is_cancelled(),
+        "provider token must be cancelled on timeout"
+    );
+    // 세션 토큰은 그대로다.
+    assert!(!session.is_cancelled());
+}
+
+#[tokio::test(start_paused = true)]
+async fn budget_timeout_cancels_the_token_given_to_provider() {
+    let a = FakeLlm::new("a", vec![Step::ok("늦음", 10_000)]);
+    let b = FakeLlm::new("b", vec![Step::ok("b", 10)]);
+    let chain = LlmChain::new(vec![entry(&a, 5000), entry(&b, 2000)], ms(1000));
+    let session = CancelToken::new();
+    let out = chain
+        .run(&req(), "raw".into(), Instant::now(), &session)
+        .await;
+    assert!(matches!(out.output, LlmOutput::Raw { .. }));
+    assert!(a.token.is_cancelled());
+    assert!(!session.is_cancelled());
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_attempt_gets_a_fresh_token() {
+    let a = FakeLlm::new("a", vec![Step::ok("늦음", 10_000)]);
+    let b = FakeLlm::new("b", vec![Step::ok("b", 10)]);
+    let chain = LlmChain::new(vec![entry(&a, 100), entry(&b, 2000)], ms(3500));
+    let out = chain
+        .run(&req(), "raw".into(), Instant::now(), &CancelToken::new())
+        .await;
+    assert_eq!(provider_text(&out.output), ("b", "b"));
+    assert!(a.token.is_cancelled());
+    // b 는 a 의 취소에 끌려가지 않고 끝까지 돌았다.
+    assert_eq!(b.calls(), 1);
+}

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use talkloft_audio::{ChunkSegmenter, SpeechChunk, VadResources};
-use talkloft_config::config_file::{VadBackend, VadConfig};
+use talkloft_config::config_file::{SttDevice, VadBackend, VadConfig};
 use talkloft_config::{FileKind, Profile, Sources};
 use talkloft_core::{AudioChunk, Cleaner, Replacer, SttProvider};
 use talkloft_eval::{
@@ -69,12 +69,33 @@ pub fn read_inputs(
 
 /// 앱과 같은 방법으로 runtime 을 띄운다. `config_dir` 이 있으면 설정만 그 폴더에서 읽고, 모델·기록이 있는
 /// 데이터 폴더는 이 OS 의 기본 위치를 쓴다(`talkloft models download` 가 받은 모델을 그대로 쓴다).
-pub fn start_runtime(config_dir: Option<&Path>) -> Result<Runtime> {
+/// 실행이 쓴 설정 폴더의 원문. 시작할 때 읽어 둔다 — 실행 중(실시간 모드는 수 분)에 다음 실험을 위해
+/// 고친 설정이 이 실행의 스냅숏에 들어가면 `compare` 에서 무엇이 달랐는지 잘못 읽게 된다.
+pub struct CapturedConfig {
+    pub dir: PathBuf,
+    sources: Sources,
+}
+
+impl CapturedConfig {
+    pub fn read(dir: &Path) -> Result<Self> {
+        let sources =
+            Sources::read_dir(dir).with_context(|| format!("설정 폴더 `{}`", dir.display()))?;
+        Ok(Self {
+            dir: dir.to_path_buf(),
+            sources,
+        })
+    }
+}
+
+/// `Runtime` 과, 그 runtime 이 읽은 설정 폴더의 원문. 원문은 `Runtime::start` 바로 뒤에 읽는다 — 앞에서
+/// 읽으면 첫 실행에 만든 기본 파일이 빠진다.
+pub fn start_runtime(config_dir: Option<&Path>) -> Result<(Runtime, CapturedConfig)> {
     let mut options = RuntimeOptions::system()?;
     if let Some(dir) = config_dir {
         options.paths = Paths::new(dir, options.paths.data_dir);
     }
     let (runtime, report) = Runtime::start(options)?;
+    let captured = CapturedConfig::read(&runtime.paths().config_dir)?;
     for file in &report.created_files {
         eprintln!(
             "talkloft eval: 기본 설정 파일을 만들었다: {}",
@@ -91,7 +112,7 @@ pub fn start_runtime(config_dir: Option<&Path>) -> Result<Runtime> {
             problem.provider, problem.error
         );
     }
-    Ok(runtime)
+    Ok((runtime, captured))
 }
 
 /// [`PipelineEnv`] 를 runtime 으로 채운다.
@@ -241,13 +262,27 @@ impl PipelineEnv for CliEnv {
                     "sha256:{}",
                     spec.verified_sha256.as_deref().unwrap_or(&file.sha256)
                 )),
+                engine: Some(engine_version()),
             },
             None => SttModelKey {
                 model: spec.path.display().to_string(),
                 quant: None,
                 fingerprint: file_fingerprint(&spec.path),
+                engine: Some(engine_version()),
             },
         })
+    }
+
+    fn stt_devices(&self, provider: &str) -> Vec<String> {
+        let device = self
+            .assembly
+            .config()
+            .config
+            .stt
+            .providers
+            .get(provider)
+            .map(|p| p.device);
+        devices_for(device.unwrap_or(SttDevice::Auto))
     }
 
     fn load_stt(&self, provider: &str) -> Result<Arc<dyn SttProvider>, EvalError> {
@@ -268,6 +303,27 @@ impl PipelineEnv for CliEnv {
 
     fn replacer(&self) -> Arc<Replacer> {
         Arc::clone(self.assembly.replacer())
+    }
+}
+
+/// 엔진 워커가 쓰는 transcribe.cpp 의 판: 바인딩 크레이트 판과 네이티브 라이브러리 커밋. 워커는 이 실행 파일
+/// 자신이므로(workspace.md 「실행 파일」) 이 프로세스에 링크된 판이 곧 워커의 판이다.
+fn engine_version() -> String {
+    format!(
+        "transcribe-cpp {} ({})",
+        transcribe_cpp::compiled_version(),
+        transcribe_cpp::version_commit()
+    )
+}
+
+/// 설정의 `device` 로 전사를 처리할 수 있는 실제 장치, 바라는 순서. `auto` 는 GPU 를 먼저 쓰고 안 되면
+/// CPU 로 다시 시도하므로(engine 의 GPU 실패 시 CPU 재시도) 둘 다 허락한다. `gpu` 는 실패하면 CPU 로
+/// 떨어질 수 있지만, GPU 결과를 바란 실행에 CPU 결과를 캐시에서 꺼내 주지는 않는다.
+fn devices_for(device: SttDevice) -> Vec<String> {
+    match device {
+        SttDevice::Cpu => vec!["cpu".to_owned()],
+        SttDevice::Gpu => vec!["gpu".to_owned()],
+        SttDevice::Auto => vec!["gpu".to_owned(), "cpu".to_owned()],
     }
 }
 
@@ -341,9 +397,8 @@ pub fn cache_for(dir: &Path, enabled: bool) -> Option<SttCache> {
 /// 실행에 쓴 설정 파일 원문과 명령줄 덮어쓰기. 파일은 사람이 쓴 원본 그대로 싣는다 — 다시 직렬화하면
 /// 주석과 순서가 사라져 무엇을 바꿨는지 보기 어렵다. API 키는 설정 파일에 참조(`keychain:`·`env:`)로만
 /// 있으므로(규칙 5) 원문에 키 값이 없다.
-pub fn config_snapshot(config_dir: &Path, overrides: &Overrides, vad: &VadKey) -> Result<String> {
-    let sources = Sources::read_dir(config_dir)
-        .with_context(|| format!("설정 폴더 `{}`", config_dir.display()))?;
+pub fn config_snapshot(captured: &CapturedConfig, overrides: &Overrides, vad: &VadKey) -> String {
+    let (config_dir, sources) = (&captured.dir, &captured.sources);
     let mut out = String::from(
         "# talkloft eval 이 이 실행에 쓴 설정. files 는 설정 폴더의 원문이고, overrides 는 명령줄 덮어쓰기다.\n",
     );
@@ -398,17 +453,11 @@ pub fn config_snapshot(config_dir: &Path, overrides: &Overrides, vad: &VadKey) -
             }
         }
     }
-    Ok(out)
+    out
 }
 
 fn yaml_string(s: &str) -> String {
     serde_json::to_string(s).expect("string serializes")
-}
-
-/// 설정 폴더: `--config-dir`, 없으면 이 OS 의 기본 위치.
-pub fn config_dir(arg: Option<&PathBuf>, runtime: &Runtime) -> PathBuf {
-    arg.cloned()
-        .unwrap_or_else(|| runtime.paths().config_dir.clone())
 }
 
 #[cfg(test)]
@@ -433,7 +482,15 @@ mod tests {
             max_chunk_ms: 12_000,
         };
 
-        let text = config_snapshot(dir.path(), &overrides, &vad).unwrap();
+        let captured = CapturedConfig::read(dir.path()).unwrap();
+        // 읽어 둔 뒤 고친 설정은 스냅숏에 들어가지 않는다.
+        std::fs::write(
+            dir.path().join("config.yaml"),
+            "version: 1\n# 실행 중에 고침\n",
+        )
+        .unwrap();
+        let text = config_snapshot(&captured, &overrides, &vad);
+        assert!(!text.contains("실행 중에 고침"), "{text}");
 
         let docs = yaml_rust2::YamlLoader::load_from_str(&text).unwrap();
         let doc = &docs[0];

@@ -47,8 +47,11 @@ pub struct ProfilePlan {
 pub trait PipelineEnv: Send + Sync + 'static {
     /// 매니페스트의 `profile` 로 계획을 만든다. 설정에 그 프로필이 없으면 오류다.
     fn plan(&self, profile: &str) -> Result<ProfilePlan, EvalError>;
-    /// 모델을 올리지 않고 캐시 키의 모델 부분만 낸다.
+    /// 모델을 올리지 않고 캐시 키의 모델 부분(모델 파일·엔진 판)만 낸다.
     fn stt_model_key(&self, provider: &str) -> Result<SttModelKey, EvalError>;
+    /// 이 제공자 설정으로 전사를 실제로 처리할 수 있는 장치(`gpu`·`cpu`)를 바라는 순서대로 낸다. 캐시는 이 순서로
+    /// 찾는다. 빈 목록이면 장치를 모르는 제공자다(장치 없는 키로 찾는다).
+    fn stt_devices(&self, provider: &str) -> Vec<String>;
     /// 모델을 올린다. 수 초가 걸린다. 캐시로 모두 채워지면 부르지 않는다.
     fn load_stt(&self, provider: &str) -> Result<Arc<dyn SttProvider>, EvalError>;
     /// 녹음 하나에 쓸 조각 나누기. 앱과 같은 설정(`vad`)으로 만든다.
@@ -106,12 +109,22 @@ pub async fn run_pipeline(
     // 설정 문제는 첫 발화를 돌리기 전에 모두 드러낸다. 실시간 모드는 수 분이 걸린다.
     let mut plans: HashMap<String, Arc<ProfilePlan>> = HashMap::new();
     let mut model_keys: HashMap<String, SttModelKey> = HashMap::new();
+    let mut devices: HashMap<String, Vec<Option<String>>> = HashMap::new();
     for input in &inputs {
         if !plans.contains_key(&input.profile) {
             let plan = env.plan(&input.profile)?;
             if !model_keys.contains_key(&plan.stt_provider) {
                 let key = env.stt_model_key(&plan.stt_provider)?;
                 model_keys.insert(plan.stt_provider.clone(), key);
+                let mut candidates: Vec<Option<String>> = env
+                    .stt_devices(&plan.stt_provider)
+                    .into_iter()
+                    .map(Some)
+                    .collect();
+                if candidates.is_empty() {
+                    candidates.push(None);
+                }
+                devices.insert(plan.stt_provider.clone(), candidates);
             }
             plans.insert(input.profile.clone(), Arc::new(plan));
         }
@@ -138,7 +151,9 @@ pub async fn run_pipeline(
             plan.stt_settings.vocabulary.clone(),
         );
         let cached = match (&options.cache, read_cache) {
-            (Some(cache), true) => cache.get(&cache_key),
+            (Some(cache), true) => devices[&plan.stt_provider]
+                .iter()
+                .find_map(|device| cache.get(&cache_key.clone().with_device(device.clone()))),
             _ => None,
         };
 
@@ -281,13 +296,16 @@ async fn finish_item(
         _ => None,
     });
     // 꼬리 지연은 오디오 끝부터 최종 텍스트까지다(evaluation.md 「지표」). 실시간 재생에서만 뜻이 있다.
+    // STT 가 실패한 발화는 입력할 텍스트가 없어 재지 않는다 — 엔진이 바로 죽으면 0에 가까운 값이 분위수를
+    // 좋아 보이게 만든다. 실패 사유는 `run.stt.status` 에 남는다.
     let tail_latency_ms = match (mode, played_at) {
-        (PlaybackMode::Realtime, Some(at)) => Some(millis(finished_at - at)),
+        (PlaybackMode::Realtime, Some(at)) if stt_ok => Some(millis(finished_at - at)),
         _ => None,
     };
     let stt = SttRun {
         provider: plan.stt_provider.clone(),
         model: transcript.model.clone(),
+        device: transcript.provenance.device.clone(),
         status: match transcript.status {
             TranscriptStatus::Complete if trace.session.audio_error.is_some() => {
                 "audio_error".to_owned()

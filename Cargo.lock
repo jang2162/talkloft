@@ -4699,6 +4699,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "transcribe-cpp",
  "wiremock",
  "yaml-rust2",
  "zip",

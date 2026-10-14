@@ -117,6 +117,11 @@ impl Fixture {
                 model: self.model.display().to_string(),
                 quant: None,
                 fingerprint: Some(format!("size:{},mtime:{}", meta.len(), mtime.as_secs())),
+                engine: Some(format!(
+                    "transcribe-cpp {} ({})",
+                    transcribe_cpp::compiled_version(),
+                    transcribe_cpp::version_commit()
+                )),
             },
             VadKey {
                 backend: "earshot".into(),
@@ -149,7 +154,11 @@ impl Fixture {
             provider: Some("local".into()),
             model: Some("fake".into()),
             language: Some("ko".into()),
-            provenance: SttProvenance::default(),
+            // 설정의 `device: auto` 는 GPU·CPU 항목을 모두 찾는다.
+            provenance: SttProvenance {
+                device: Some("cpu".into()),
+                ..SttProvenance::default()
+            },
             failed_attempts: Vec::new(),
         };
         let cache = SttCache::new(&self.root().join("cache"));
@@ -190,11 +199,8 @@ fn stderr(o: &Output) -> String {
     String::from_utf8(o.stderr.clone()).unwrap()
 }
 
-async fn llm_server() -> MockServer {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+fn llm_reply() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "id": "chatcmpl-1",
             "object": "chat.completion",
             "model": "fake-llm",
@@ -204,10 +210,30 @@ async fn llm_server() -> MockServer {
                 "finish_reason": "stop"
             }],
             "usage": { "prompt_tokens": 50, "completion_tokens": 20 }
-        })))
+    }))
+}
+
+async fn llm_server() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(llm_reply())
         .mount(&server)
         .await;
     server
+}
+
+/// LLM 을 부르는 순간(= 실행 도중) 설정 파일을 고치는 가짜 서버. 사람이 실시간 실행 중에 다음 실험을 위해
+/// 설정을 고치는 상황이다.
+struct EditConfigDuringRun(PathBuf);
+
+impl wiremock::Respond for EditConfigDuringRun {
+    fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+        let mut text = std::fs::read_to_string(&self.0).unwrap();
+        text.push_str("# 실행 중에 고친 설정\n");
+        std::fs::write(&self.0, text).unwrap();
+        llm_reply()
+    }
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
@@ -284,6 +310,33 @@ async fn fast_run_scores_llm_stage_from_cached_stt() {
     let snapshot = std::fs::read_to_string(run_dir.join("config.snapshot.yaml")).unwrap();
     assert!(snapshot.contains("backend: earshot"), "{snapshot}");
     assert!(snapshot.contains("chain: [local]"), "{snapshot}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn snapshot_keeps_the_config_the_run_started_with() {
+    let server = MockServer::start().await;
+    let fixture = Arc::new(Fixture::new(&format!("{}/v1", server.uri())));
+    let config = fixture.root().join("config/config.yaml");
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(EditConfigDuringRun(config.clone()))
+        .mount(&server)
+        .await;
+    fixture.fill_cache();
+
+    let f = Arc::clone(&fixture);
+    let out = blocking(move || f.talkloft(&["--run-id", "snap"])).await;
+
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .contains("실행 중에 고친 설정")
+    );
+    let snapshot =
+        std::fs::read_to_string(fixture.root().join("results/snap/config.snapshot.yaml")).unwrap();
+    assert!(!snapshot.contains("실행 중에 고친 설정"), "{snapshot}");
+    assert!(snapshot.contains("backend: earshot"), "{snapshot}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

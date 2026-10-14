@@ -68,7 +68,12 @@ pub struct Aggregate {
     pub ending_retention: Measured<Ratio>,
     /// 폴백으로 처리된 발화 / 폴백 여부를 아는 발화.
     pub fallback: Measured<Ratio>,
+    /// 꼬리 지연을 잰 모든 발화(폴백 포함). 기록용이다.
     pub tail_latency_ms: Option<Latency>,
+    /// 정상 경로의 꼬리 지연: 폴백 없이 처리된 발화(LLM 첫 제공자가 처리했거나, 건너뛰었거나, LLM 단계가
+    /// 없음)만. 성공 기준(p90 2초 이하)은 이 값에 건다 — 폴백 발화는 `budget_ms` 만 보장하고 폴백 비율을
+    /// 따로 잰다(providers.md 「체인과 폴백」).
+    pub tail_latency_normal_ms: Option<Latency>,
     /// LLM 체인에 걸린 시간(체인을 부른 발화만).
     pub llm_ms: Option<Latency>,
     /// 출력 검사에 걸린 응답이 있었던 발화 / 응답이 검사까지 간 발화. 출력 검사 오탐을 사람이 셀 때의
@@ -80,6 +85,7 @@ impl Aggregate {
     pub fn from_items<'a>(items: impl IntoIterator<Item = &'a ItemResult>) -> Self {
         let mut agg = Aggregate::default();
         let mut latencies = Vec::new();
+        let mut normal = Vec::new();
         let mut llm_ms = Vec::new();
         for item in items {
             let m = &item.metrics;
@@ -95,6 +101,9 @@ impl Aggregate {
             agg.fallback
                 .add(item.fallback.map(|f| Ratio::new(usize::from(f), 1)));
             latencies.extend(item.tail_latency_ms);
+            if item.fallback != Some(true) {
+                normal.extend(item.tail_latency_ms);
+            }
             if let Some(llm) = item.run.as_ref().and_then(|r| r.llm.as_ref()) {
                 llm_ms.extend(llm.elapsed_ms);
                 agg.guard_flagged.add(
@@ -104,6 +113,7 @@ impl Aggregate {
             }
         }
         agg.tail_latency_ms = Latency::of(&latencies);
+        agg.tail_latency_normal_ms = Latency::of(&normal);
         agg.llm_ms = Latency::of(&llm_ms);
         agg
     }
@@ -179,17 +189,31 @@ impl Aggregate {
             ),
             latency(
                 "tail_latency_p50",
-                "꼬리 지연 p50",
-                self.tail_latency_ms,
+                "꼬리 지연 p50 (정상 경로)",
+                self.tail_latency_normal_ms,
                 |l| l.p50,
                 "-",
             ),
             latency(
                 "tail_latency_p90",
-                "꼬리 지연 p90",
+                "꼬리 지연 p90 (정상 경로)",
+                self.tail_latency_normal_ms,
+                |l| l.p90,
+                "2초 이하",
+            ),
+            latency(
+                "tail_latency_all_p50",
+                "꼬리 지연 p50 (폴백 포함)",
+                self.tail_latency_ms,
+                |l| l.p50,
+                "기록",
+            ),
+            latency(
+                "tail_latency_all_p90",
+                "꼬리 지연 p90 (폴백 포함)",
                 self.tail_latency_ms,
                 |l| l.p90,
-                "정상 경로 2초 이하",
+                "기록",
             ),
             latency("llm_ms_p50", "LLM 지연 p50", self.llm_ms, |l| l.p50, "-"),
             latency("llm_ms_p90", "LLM 지연 p90", self.llm_ms, |l| l.p90, "-"),

@@ -121,6 +121,9 @@ struct Env {
     pause_ms: u32,
     /// 프로필의 `skip_llm_max_words` 덮어쓰기.
     skip_llm_max_words: Option<u32>,
+    engine: String,
+    /// 가짜 STT 는 늘 `cpu` 로 처리한다.
+    devices: Vec<String>,
     plans: Mutex<Vec<String>>,
 }
 
@@ -142,6 +145,8 @@ impl Env {
             chunk_ms: 1_000,
             pause_ms: 400,
             skip_llm_max_words: None,
+            engine: "fake-engine 1".to_owned(),
+            devices: vec!["cpu".to_owned()],
             plans: Mutex::new(Vec::new()),
         })
     }
@@ -193,7 +198,12 @@ impl PipelineEnv for Env {
             model: format!("{provider}-model"),
             quant: Some("Q8_0".to_owned()),
             fingerprint: None,
+            engine: Some(self.engine.clone()),
         })
+    }
+
+    fn stt_devices(&self, _provider: &str) -> Vec<String> {
+        self.devices.clone()
     }
 
     fn load_stt(&self, _provider: &str) -> Result<Arc<dyn SttProvider>, EvalError> {
@@ -602,6 +612,91 @@ fn key_of(env: &Env, id: &str) -> SttCacheKey {
         Some("ko".to_owned()),
         env.config.dictionary.vocabulary.clone(),
     )
+    .with_device(Some("cpu".to_owned()))
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_stt_has_no_tail_latency() {
+    let mut env = Env::new(10, Some(vec![llm("api", 10, Ok(CLEANED))]));
+    Arc::get_mut(&mut env).unwrap().stt = Arc::new(FakeStt {
+        calls: AtomicUsize::new(0),
+        delay: Duration::from_millis(10),
+        fail: true,
+    });
+
+    let out = run(
+        &env,
+        vec![input("code-001", "ai_coding")],
+        PlaybackMode::Realtime,
+        None,
+    )
+    .await;
+
+    // 엔진이 바로 실패해도 꼬리 지연 0이 분위수에 들어가지 않는다.
+    let item = &out.outputs[0];
+    assert_eq!(item.texts, StageTexts::default());
+    assert_eq!(item.tail_latency_ms, None);
+    assert_eq!(
+        item.run.as_ref().unwrap().stt.status,
+        "fallback_unavailable"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_engine_or_device_does_not_reuse_the_cache() {
+    let cache = tempfile::tempdir().unwrap();
+    let env = Env::new(100, None);
+    let first = run(
+        &env,
+        vec![input("code-001", "ai_coding")],
+        PlaybackMode::Fast,
+        Some(cache.path()),
+    )
+    .await;
+    assert_eq!(
+        first.outputs[0].run.as_ref().unwrap().stt.device.as_deref(),
+        Some("cpu")
+    );
+
+    // 엔진 판이 다르면 같은 오디오라도 다시 전사한다.
+    let mut upgraded = Env::new(100, None);
+    Arc::get_mut(&mut upgraded).unwrap().engine = "fake-engine 2".to_owned();
+    let out = run(
+        &upgraded,
+        vec![input("code-001", "ai_coding")],
+        PlaybackMode::Fast,
+        Some(cache.path()),
+    )
+    .await;
+    assert_eq!((upgraded.stt_calls(), out.cache_hits), (3, 0));
+
+    // GPU 로만 처리하라는 설정이면 CPU 가 낸 항목을 쓰지 않는다.
+    let mut gpu_only = Env::new(100, None);
+    Arc::get_mut(&mut gpu_only).unwrap().devices = vec!["gpu".to_owned()];
+    let out = run(
+        &gpu_only,
+        vec![input("code-001", "ai_coding")],
+        PlaybackMode::Fast,
+        Some(cache.path()),
+    )
+    .await;
+    assert_eq!((gpu_only.stt_calls(), out.cache_hits), (3, 0));
+
+    // GPU 를 먼저 바라도 CPU 를 허락하면(auto) CPU 항목을 찾는다.
+    let mut auto = Env::new(100, None);
+    Arc::get_mut(&mut auto).unwrap().devices = vec!["gpu".to_owned(), "cpu".to_owned()];
+    let out = run(
+        &auto,
+        vec![input("code-001", "ai_coding")],
+        PlaybackMode::Fast,
+        Some(cache.path()),
+    )
+    .await;
+    assert_eq!((auto.stt_calls(), out.cache_hits), (0, 1));
+    assert_eq!(
+        out.outputs[0].run.as_ref().unwrap().stt.device.as_deref(),
+        Some("cpu")
+    );
 }
 
 #[tokio::test(start_paused = true)]

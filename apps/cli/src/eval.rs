@@ -197,7 +197,8 @@ fn pipeline(args: RunArgs) -> Result<()> {
         bail!("실행 폴더 `{}`가 이미 있다", run_dir.display());
     }
 
-    let runtime = Arc::new(pipeline::start_runtime(args.config_dir.as_deref())?);
+    let (runtime, captured_config) = pipeline::start_runtime(args.config_dir.as_deref())?;
+    let runtime = Arc::new(runtime);
     let overrides = pipeline::Overrides {
         stt: args.stt.clone(),
         llm: args.llm.clone(),
@@ -254,8 +255,7 @@ fn pipeline(args: RunArgs) -> Result<()> {
         }),
     };
     write_run(&run_dir, &info, &scoring.items, &summary)?;
-    let config_dir = pipeline::config_dir(args.config_dir.as_ref(), &runtime);
-    let snapshot = pipeline::config_snapshot(&config_dir, &overrides, &vad)?;
+    let snapshot = pipeline::config_snapshot(&captured_config, &overrides, &vad);
     let snapshot_path = run_dir.join(pipeline::CONFIG_SNAPSHOT_FILE);
     std::fs::write(&snapshot_path, snapshot)
         .with_context(|| format!("`{}`", snapshot_path.display()))?;

@@ -14,7 +14,7 @@ use crate::audio::hex;
 use crate::error::EvalError;
 
 /// 키나 값의 모양을 바꾸면 올린다. 옛 항목은 다른 키가 돼 저절로 무시된다.
-const CACHE_FORMAT: u32 = 1;
+const CACHE_FORMAT: u32 = 2;
 
 /// 모델 파일 하나를 가리키는 값. 같은 모델이면 같은 전사가 나온다고 보는 범위다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +24,9 @@ pub struct SttModelKey {
     pub quant: Option<String>,
     /// 파일 내용을 가리키는 값: 검증된 sha256, 없으면 크기와 수정 시각. 같은 이름의 다른 파일을 가른다.
     pub fingerprint: Option<String>,
+    /// STT 엔진 판(예: `transcribe-cpp 0.3.1 (abc1234)`). 엔진을 올리면 같은 모델이라도 전사가 달라질 수
+    /// 있으므로 옛 엔진의 결과를 쓰지 않는다.
+    pub engine: Option<String>,
 }
 
 /// 조각 나누기 설정(`vad`). 바꾸면 조각이 달라지고 조각 경계에서 전사가 달라진다.
@@ -43,6 +46,10 @@ pub struct SttCacheKey {
     pub language: Option<String>,
     /// 순서도 키에 든다 — 우선순위 순 목록이라 순서가 바뀌면 엔진에 다른 프롬프트가 간다.
     pub vocabulary: Vec<String>,
+    /// 전사를 실제로 처리한 장치(`gpu`·`cpu`). GPU 와 CPU 는 계산 순서가 달라 전사가 다를 수 있다.
+    /// 실제 장치는 모델을 올려 전사해야 알 수 있으므로, 넣을 때는 전사 결과의 장치를 쓰고([`SttCache::put`])
+    /// 찾을 때는 설정이 허락하는 장치를 차례로 넣어 본다.
+    pub device: Option<String>,
 }
 
 impl SttCacheKey {
@@ -60,7 +67,13 @@ impl SttCacheKey {
             vad,
             language,
             vocabulary,
+            device: None,
         }
+    }
+
+    pub fn with_device(mut self, device: Option<String>) -> Self {
+        self.device = device;
+        self
     }
 
     /// 파일 이름으로 쓰는 해시.
@@ -140,7 +153,8 @@ impl SttCache {
         (entry.key == *key).then(|| entry.into_cached())
     }
 
-    /// 끝까지 된 전사만 넣는다. 임시 파일에 쓰고 이름을 바꿔, 중간에 끊겨도 반쯤 쓴 항목이 남지 않게 한다.
+    /// 끝까지 된 전사만 넣는다. 키의 장치는 무시하고 전사를 실제로 처리한 장치(`provenance.device`)로
+    /// 넣는다. 임시 파일에 쓰고 이름을 바꿔, 중간에 끊겨도 반쯤 쓴 항목이 남지 않게 한다.
     pub fn put(
         &self,
         key: &SttCacheKey,
@@ -151,9 +165,12 @@ impl SttCache {
             return Ok(false);
         }
         std::fs::create_dir_all(&self.dir).map_err(|e| EvalError::io(&self.dir, e))?;
+        let key = key
+            .clone()
+            .with_device(transcript.provenance.device.clone());
         let entry = Entry::new(key.clone(), transcript, audio_ms);
         let bytes = serde_json::to_vec(&entry).expect("cache entry serializes");
-        let path = self.path(key);
+        let path = self.path(&key);
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, bytes).map_err(|e| EvalError::io(&tmp, e))?;
         std::fs::rename(&tmp, &path).map_err(|e| EvalError::io(&path, e))?;
@@ -238,6 +255,7 @@ mod tests {
                 model: "whisper-small".into(),
                 quant: Some("Q8_0".into()),
                 fingerprint: Some("sha256:1".into()),
+                engine: Some("transcribe-cpp 0.3.1".into()),
             },
             VadKey {
                 backend: "silero".into(),
@@ -247,6 +265,7 @@ mod tests {
             Some("ko".into()),
             vec!["React".into(), "useEffect".into()],
         )
+        .with_device(Some("gpu".into()))
     }
 
     fn transcript(status: TranscriptStatus) -> Transcript {
@@ -267,6 +286,7 @@ mod tests {
             language: Some("ko".into()),
             provenance: SttProvenance {
                 quant: Some("q8_0".into()),
+                device: Some("gpu".into()),
                 ..SttProvenance::default()
             },
             failed_attempts: Vec::new(),
@@ -359,12 +379,36 @@ mod tests {
                 vocabulary: vec!["useEffect".into(), "React".into()],
                 ..key()
             },
+            SttCacheKey {
+                model: SttModelKey {
+                    engine: Some("transcribe-cpp 0.4.0".into()),
+                    ..key().model
+                },
+                ..key()
+            },
+            key().with_device(Some("cpu".into())),
+            key().with_device(None),
         ];
         for variant in variants {
             assert_ne!(variant.digest(), key().digest(), "{variant:?}");
             assert!(cache.get(&variant).is_none(), "{variant:?}");
         }
         assert!(cache.get(&key()).is_some());
+    }
+
+    #[test]
+    fn entries_are_stored_under_the_device_that_ran_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = SttCache::new(dir.path());
+        let mut on_cpu = transcript(TranscriptStatus::Complete);
+        on_cpu.provenance.device = Some("cpu".into());
+
+        // GPU 를 바랐어도 CPU 로 다시 시도해 처리했으면 CPU 항목이다.
+        cache.put(&key(), &on_cpu, 900).unwrap();
+
+        assert!(cache.get(&key()).is_none());
+        let got = cache.get(&key().with_device(Some("cpu".into()))).unwrap();
+        assert_eq!(got.transcript.provenance.device.as_deref(), Some("cpu"));
     }
 
     #[test]

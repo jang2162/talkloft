@@ -21,6 +21,8 @@ talkloft-config.workspace = true
 talkloft-audio.workspace = true
 talkloft-core.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+# STT 캐시 키의 엔진 판(`compiled_version`·`version_commit`). runtime·engine 과 같은 판이라 다시 빌드되지 않는다.
+transcribe-cpp.workspace = true
 jiff.workspace = true
 tracing.workspace = true
 anyhow.workspace = true

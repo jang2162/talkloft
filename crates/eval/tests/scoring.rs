@@ -260,8 +260,11 @@ fn summary_md_format() {
         "| 말투 등급 유지율 | 50.0% | 2 | 98% 이상 |",
         "| 종결 어미 유지율 | 50.0% | 2 | 기록 |",
         "| 폴백 비율 | 100.0% | 1 | 기록 |",
-        "| 꼬리 지연 p50 | 900 ms | 2 | - |",
-        "| 꼬리 지연 p90 | 1500 ms | 2 | 정상 경로 2초 이하 |",
+        // 정상 경로는 폴백 발화(msg-001, 1500 ms)를 뺀다. 폴백 포함 행은 기록이다.
+        "| 꼬리 지연 p50 (정상 경로) | 900 ms | 1 | - |",
+        "| 꼬리 지연 p90 (정상 경로) | 900 ms | 1 | 2초 이하 |",
+        "| 꼬리 지연 p50 (폴백 포함) | 900 ms | 2 | 기록 |",
+        "| 꼬리 지연 p90 (폴백 포함) | 1500 ms | 2 | 기록 |",
         "### 범주별",
         "| messenger | 1 | 45.5% | 75.0% | 100.0% | 100.0% | 0.0% |",
         "| short | 1 | 0.0% | 0.0% | - | - | 100.0% |",
@@ -525,7 +528,18 @@ fn llm_stage_rows_come_from_the_run_record() {
         (Some(0.5), 2)
     );
     assert_eq!(row("fallback_rate").value, Some(0.5));
-    assert_eq!(row("tail_latency_p90").value, Some(2_600.0));
+    // 폴백 발화(short-001, 2600 ms)는 정상 경로 분위수에서 빠지고 폴백 비율(50%)로 따로 나온다.
+    assert_eq!(
+        (row("tail_latency_p90").value, row("tail_latency_p90").items),
+        (Some(1_200.0), 1)
+    );
+    assert_eq!(
+        (
+            row("tail_latency_all_p90").value,
+            row("tail_latency_all_p90").items
+        ),
+        (Some(2_600.0), 2)
+    );
 
     // items.jsonl 로 썼다가 다시 읽어도 실행 기록이 그대로다.
     let dir = tempfile::tempdir().unwrap();

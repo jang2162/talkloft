@@ -20,6 +20,9 @@ pub struct SttRun {
     /// 설정의 STT 제공자 이름.
     pub provider: String,
     pub model: Option<String>,
+    /// 전사를 실제로 처리한 장치(`gpu`·`cpu`). 캐시에서 꺼냈으면 처음 전사한 장치다.
+    #[serde(default)]
+    pub device: Option<String>,
     /// `complete`, `cancelled`, 또는 실패 사유(`fallback_*`).
     pub status: String,
     /// 캐시에서 꺼냈다. 그러면 조각별 `stt_ms` 는 처음 전사한 실행의 값이고 `stt_tail_ms` 는 없다.

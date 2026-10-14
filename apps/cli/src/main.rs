@@ -3,7 +3,9 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 mod data_dir;
+mod diagnostics;
 mod eval;
+mod logging;
 mod models;
 mod output;
 mod traces;
@@ -14,6 +16,9 @@ mod traces;
 struct Cli {
     #[command(subcommand)]
     command: Command,
+    /// 로그를 표준 오류에도 쓴다 (파일 로그는 늘 데이터 폴더의 logs/ 에)
+    #[arg(long, short, global = true)]
+    verbose: bool,
 }
 
 #[derive(Subcommand)]
@@ -27,6 +32,8 @@ enum Command {
         #[command(subcommand)]
         command: models::ModelsCommand,
     },
+    /// 진단 정보 내보내기 (D-24)
+    Diagnostics(diagnostics::DiagnosticsArgs),
 }
 
 fn main() -> ExitCode {
@@ -34,7 +41,9 @@ fn main() -> ExitCode {
     if talkloft_engine::is_worker_invocation() {
         std::process::exit(talkloft_engine::run_worker());
     }
-    match Cli::parse().command {
+    let cli = Cli::parse();
+    let _logging = logging::init(cli.verbose);
+    match cli.command {
         Command::Eval(args) => eval::run(*args),
         Command::Traces(args) => traces::run(args),
         Command::Models { command } => match models::run(command) {
@@ -44,6 +53,7 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Command::Diagnostics(args) => diagnostics::run(args),
     }
 }
 
@@ -73,6 +83,14 @@ mod tests {
             ],
             &["talkloft", "models", "verify"],
             &["talkloft", "models", "verify", "whisper-small", "--json"],
+            &["talkloft", "diagnostics", "export", "--dry-run", "--json"],
+            &[
+                "talkloft",
+                "-v",
+                "diagnostics",
+                "export",
+                "--include-content-logs",
+            ],
         ] {
             Cli::try_parse_from(args).unwrap_or_else(|e| panic!("{args:?}: {e}"));
         }

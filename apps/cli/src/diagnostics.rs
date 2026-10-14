@@ -1,0 +1,166 @@
+//! `talkloft diagnostics export` (logging.md 「충돌 기록과 진단 정보 내보내기」).
+//!
+//! 넣을 목록을 먼저 보여 주고 zip 하나를 만든다. `--dry-run` 이면 목록만 보여 준다. 업로드는 하지 않는다.
+//! `--json` 이면 표준 출력에는 JSON 값 하나만 쓴다(규칙 13).
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::{Context, Result};
+use clap::{Args, Subcommand};
+use serde_json::json;
+use talkloft_runtime::logging::diagnostics::EntrySource;
+use talkloft_runtime::logging::{
+    DiagnosticsInput, DiagnosticsPlan, plan_diagnostics, write_diagnostics,
+};
+
+use crate::output;
+
+#[derive(Args)]
+pub struct DiagnosticsArgs {
+    #[command(subcommand)]
+    command: DiagnosticsCommand,
+}
+
+#[derive(Subcommand)]
+enum DiagnosticsCommand {
+    /// 로그·충돌 기록·설정 파일·시스템 정보를 zip 하나로 만든다 (기록 DB·오디오·키체인은 넣지 않는다)
+    Export(ExportArgs),
+}
+
+#[derive(Args)]
+struct ExportArgs {
+    /// 만들 zip 파일. 없으면 현재 폴더의 talkloft-diagnostics-<시각>.zip. 있는 파일은 덮어쓰지 않는다
+    #[arg(long, short)]
+    output: Option<PathBuf>,
+    /// 내용 디버그 로그(받아쓴 내용이 들어 있다)도 넣는다
+    #[arg(long)]
+    include_content_logs: bool,
+    /// 넣을 목록만 보여 주고 만들지 않는다
+    #[arg(long)]
+    dry_run: bool,
+    /// 결과를 JSON 으로 표준 출력에 쓴다
+    #[arg(long)]
+    json: bool,
+    /// 데이터 폴더. 없으면 이 OS 의 기본 위치
+    #[arg(long)]
+    data_dir: Option<PathBuf>,
+    /// 설정 폴더. 없으면 이 OS 의 기본 위치
+    #[arg(long)]
+    config_dir: Option<PathBuf>,
+}
+
+pub fn run(args: DiagnosticsArgs) -> ExitCode {
+    let DiagnosticsCommand::Export(export) = args.command;
+    match run_export(export) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("talkloft diagnostics: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_export(args: ExportArgs) -> Result<()> {
+    let data_dir = match args.data_dir {
+        Some(dir) => dir,
+        None => crate::data_dir::data_dir()
+            .context("이 OS 의 데이터 폴더가 정해져 있지 않다. `--data-dir` 로 준다")?,
+    };
+    let config_dir = match args.config_dir {
+        Some(dir) => dir,
+        None => crate::data_dir::config_dir()
+            .context("이 OS 의 설정 폴더가 정해져 있지 않다. `--config-dir` 로 준다")?,
+    };
+    let now = jiff::Zoned::now();
+    let input = DiagnosticsInput {
+        logs_dir: data_dir.join("logs"),
+        config_dir,
+        system: system_info(),
+        include_content_logs: args.include_content_logs,
+        today: now.date(),
+    };
+    let plan = plan_diagnostics(&input)?;
+
+    let output = if args.dry_run {
+        None
+    } else {
+        let path = args.output.unwrap_or_else(|| {
+            PathBuf::from(format!(
+                "talkloft-diagnostics-{}.zip",
+                now.strftime("%Y%m%d-%H%M%S")
+            ))
+        });
+        let summary = write_diagnostics(&plan, &path)?;
+        tracing::info!(
+            entries = summary.written,
+            skipped = summary.skipped.len(),
+            "diagnostics exported"
+        );
+        Some(summary)
+    };
+
+    if args.json {
+        let value = json!({
+            "entries": plan.entries.iter().map(|e| json!({
+                "path": e.archive_path,
+                "bytes": e.bytes,
+                "source": source_json(&e.source),
+            })).collect::<Vec<_>>(),
+            "excluded": plan.excluded,
+            "available_content_logs": plan.available_content_logs.len(),
+            "output": output.as_ref().map(|o| o.path.display().to_string()),
+            "skipped": output.as_ref().map(|o| o.skipped.clone()).unwrap_or_default(),
+        });
+        output::print(&format!("{value}\n"))?;
+        return Ok(());
+    }
+
+    let mut text = render_plan(&plan);
+    if let Some(output) = output {
+        for skipped in &output.skipped {
+            text.push_str(&format!("고른 뒤 사라져 넣지 못했다: {skipped}\n"));
+        }
+        text.push_str(&format!("\n만들었다: {}\n", output.path.display()));
+    }
+    output::print(&text)?;
+    Ok(())
+}
+
+fn source_json(source: &EntrySource) -> serde_json::Value {
+    match source {
+        EntrySource::File(path) | EntrySource::Config(path) => json!(path.display().to_string()),
+        EntrySource::Generated(_) => serde_json::Value::Null,
+    }
+}
+
+fn render_plan(plan: &DiagnosticsPlan) -> String {
+    let mut text = String::from("넣는 것:\n");
+    for entry in &plan.entries {
+        text.push_str(&format!(
+            "  {} ({} bytes)\n",
+            entry.archive_path, entry.bytes
+        ));
+    }
+    text.push_str("넣지 않는 것:\n");
+    for excluded in &plan.excluded {
+        text.push_str(&format!("  {excluded}\n"));
+    }
+    if !plan.available_content_logs.is_empty() {
+        text.push_str(&format!(
+            "내용 디버그 로그 {}개가 있다. 넣으려면 --include-content-logs\n",
+            plan.available_content_logs.len()
+        ));
+    }
+    text
+}
+
+/// CLI 가 스스로 아는 것만. 하드웨어·GPU 백엔드·받은 모델·권한·단축키 등록 결과는 runtime 조립 뒤에 더한다.
+fn system_info() -> Vec<(String, String)> {
+    vec![
+        ("executable".to_owned(), "talkloft (CLI)".to_owned()),
+        ("version".to_owned(), env!("CARGO_PKG_VERSION").to_owned()),
+        ("os".to_owned(), std::env::consts::OS.to_owned()),
+        ("arch".to_owned(), std::env::consts::ARCH.to_owned()),
+    ]
+}

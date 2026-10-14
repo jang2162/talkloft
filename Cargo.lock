@@ -4656,15 +4656,19 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "jiff",
  "rusqlite",
  "serde",
  "serde_json",
+ "talkloft-config",
  "talkloft-engine",
  "talkloft-eval",
  "talkloft-mcp",
  "talkloft-runtime",
  "talkloft-store",
  "tempfile",
+ "tracing",
+ "zip",
 ]
 
 [[package]]

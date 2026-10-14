@@ -1,6 +1,8 @@
-//! Receipt-sequenced clipboard paste ("reliable paste", debug-gated).
+// Copied from Handy (https://github.com/cjpais/Handy, MIT, Copyright (c) 2025 CJ Pais).
+// Origin, commit and talkloft changes: crates/platform/UPSTREAM.md.
+//! Receipt-sequenced clipboard paste (D-11, docs/guides/design/text-insertion.md).
 //!
-//! The legacy clipboard paste (`clipboard::paste_via_clipboard`) restores the
+//! The legacy clipboard paste restores the
 //! previous clipboard after a fixed delay. The paste keystroke is only
 //! *enqueued* at that point — the target application reads the clipboard
 //! whenever its event loop gets to it, so any fixed delay can lose the race
@@ -30,13 +32,26 @@
 //! transcript may occupy the clipboard; the failure mode is always "the
 //! transcript stays on the clipboard a bit longer", never "stale content gets
 //! pasted".
+//!
+//! talkloft: `restore: fixed_delay` (profile `output.restore`) publishes the text eagerly instead
+//! of as a promise and restores after [`FIXED_RESTORE_DELAY`], for targets that mishandle
+//! promised data. Nothing in this module logs the text or clipboard contents (logging.md).
 
 // The shared transaction state is compiled on all platforms (for the unit
 // tests), but only the macOS/Windows platform modules consume all of it.
 #![cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use enigo::Enigo;
+use talkloft_config::profiles::{Output, Restore};
+use talkloft_config::Platform;
+
+use crate::main_thread::MainThread;
+
+pub mod chord;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "windows")]
@@ -46,6 +61,8 @@ mod windows;
 use macos as platform;
 #[cfg(target_os = "windows")]
 use windows as platform;
+
+pub use chord::{ChordError, PasteChord};
 
 /// How long after the *last* observed read the transcript stays on the
 /// clipboard before restoring. Covers applications that read the clipboard
@@ -61,6 +78,11 @@ pub(crate) const RESTORE_TIMEOUT: Duration = Duration::from_secs(8);
 /// When the chord could not be injected at all, no legitimate receipt can
 /// arrive, so restore quickly instead of waiting out the full timeout.
 pub(crate) const FAILED_INJECTION_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// talkloft: `restore: fixed_delay` restores this long after publishing. The design leaves the
+/// value open; Handy's legacy path waits 60ms, which is exactly the race receipts fix, so this
+/// errs long — a slow target pasting stale content is worse than the text lingering.
+pub const FIXED_RESTORE_DELAY: Duration = Duration::from_secs(1);
 
 /// Shared, cross-thread record of one paste transaction.
 #[derive(Debug)]
@@ -86,10 +108,13 @@ pub(crate) struct TxState {
     pub auto_submit_sent: bool,
     /// First post-injection receipt has been logged.
     pub logged_receipt: bool,
+    /// talkloft: `Some` for `restore: fixed_delay` — the text was published eagerly, no
+    /// receipts can arrive, restore after this delay.
+    pub fixed_delay: Option<Duration>,
 }
 
 impl TxState {
-    pub fn new() -> Self {
+    pub fn new(restore: Restore) -> Self {
         Self {
             published_at: Instant::now(),
             injected_at: None,
@@ -99,6 +124,10 @@ impl TxState {
             cancelled: false,
             auto_submit_sent: false,
             logged_receipt: false,
+            fixed_delay: match restore {
+                Restore::Receipt => None,
+                Restore::FixedDelay => Some(FIXED_RESTORE_DELAY),
+            },
         }
     }
 
@@ -109,7 +138,7 @@ impl TxState {
             if let Some(injected) = self.injected_at {
                 if at >= injected {
                     self.logged_receipt = true;
-                    log::info!(
+                    tracing::info!(
                         "[reliable-paste] clipboard read {}ms after chord",
                         at.duration_since(injected).as_millis()
                     );
@@ -141,14 +170,14 @@ pub(crate) fn evaluate(state: &TxState, now: Instant) -> WaitDecision {
         return WaitDecision::Finish;
     }
     if let Some(last) = state.last_receipt_after_injection() {
-        if now.duration_since(last) >= QUIET_PERIOD {
+        if state.fixed_delay.is_none() && now.duration_since(last) >= QUIET_PERIOD {
             return WaitDecision::Finish;
         }
     }
-    let deadline = if state.injection_failed {
-        FAILED_INJECTION_TIMEOUT
-    } else {
-        RESTORE_TIMEOUT
+    let deadline = match (state.injection_failed, state.fixed_delay) {
+        (true, _) => FAILED_INJECTION_TIMEOUT,
+        (false, Some(delay)) => delay,
+        (false, None) => RESTORE_TIMEOUT,
     };
     if now.duration_since(state.published_at) >= deadline {
         return WaitDecision::Finish;
@@ -156,59 +185,215 @@ pub(crate) fn evaluate(state: &TxState, now: Instant) -> WaitDecision {
     WaitDecision::KeepWaiting
 }
 
-/// Modifier hold for the receipt-sequenced chord, kept at parity with the
-/// legacy path (100ms) for the beta: that hold was added in #165 because real
-/// users' systems dropped chords released too quickly, and the beta should
-/// validate the receipt mechanism without changing a second variable.
-///
-/// Once receipts are proven in the field this becomes a safe tuning knob — a
-/// chord the target never recognizes produces no receipt and is logged ("no
-/// read within timeout") rather than failing silently, so a shorter hold
-/// (measured working at 10ms on a fast machine, cutting visible latency from
-/// ~110ms to ~20ms) can be tried as its own experiment later.
-const CHORD_HOLD_MS: u64 = 100;
+/// Whether the target app demonstrably read the pasted text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceiptStatus {
+    /// A read arrived after the paste chord.
+    Received,
+    /// No read after the chord before the timeout: the paste is unconfirmed and the text was
+    /// taken back off the clipboard (history `status: insert_unconfirmed`, text-insertion.md
+    /// 「붙여넣을 수 없는 경우」).
+    NotReceived,
+    /// `restore: fixed_delay` — eager publish, receipts are not observed.
+    NotTracked,
+}
 
-/// Sends the platform paste chord for the configured method.
-pub(crate) fn send_chord(
-    enigo: &mut enigo::Enigo,
-    paste_method: &crate::settings::PasteMethod,
-) -> Result<(), String> {
-    use crate::settings::PasteMethod;
-    match paste_method {
-        PasteMethod::CtrlV => crate::input::send_paste_ctrl_v(enigo, CHORD_HOLD_MS),
-        PasteMethod::CtrlShiftV => crate::input::send_paste_ctrl_shift_v(enigo, CHORD_HOLD_MS),
-        PasteMethod::ShiftInsert => crate::input::send_paste_shift_insert(enigo, CHORD_HOLD_MS),
-        other => Err(format!(
-            "Invalid paste method for clipboard paste: {:?}",
-            other
-        )),
+/// What happened to the clipboard when the transaction settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipboardOutcome {
+    /// The previous clipboard contents are back.
+    Restored,
+    /// Someone else (usually the user) changed the clipboard meanwhile; left untouched.
+    KeptNewerCopy,
+    /// We still owned the clipboard but writing the old contents back failed.
+    RestoreFailed,
+}
+
+/// Final report of one paste, delivered once the transaction settles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PasteSettlement {
+    pub receipt: ReceiptStatus,
+    pub enter_sent: bool,
+    pub clipboard: ClipboardOutcome,
+    /// The paste chord could not be injected at all.
+    pub chord_failed: bool,
+}
+
+/// talkloft: what settling should do, decided from the transaction state alone so both
+/// platforms share it and it can be tested without a clipboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SettlePlan {
+    pub receipt: ReceiptStatus,
+    /// Press Enter (profile `output.press_enter`) before restoring.
+    pub send_enter: bool,
+    /// Write the saved clipboard back. Only while we still own the clipboard.
+    pub restore: bool,
+}
+
+/// `still_ours`: the clipboard sequence number / changeCount is the one we published with.
+pub(crate) fn plan_settle(state: &TxState, still_ours: bool, press_enter: bool) -> SettlePlan {
+    let receipt = if state.fixed_delay.is_some() {
+        ReceiptStatus::NotTracked
+    } else if state.any_receipt_after_injection() {
+        ReceiptStatus::Received
+    } else {
+        ReceiptStatus::NotReceived
+    };
+    // Enter only once the target demonstrably read the text (text-insertion.md 「Enter
+    // 누르기」); with a fixed delay there is no receipt, so the delay stands in for it.
+    let send_enter = press_enter
+        && !state.injection_failed
+        && matches!(receipt, ReceiptStatus::Received | ReceiptStatus::NotTracked);
+    SettlePlan {
+        receipt,
+        send_enter,
+        restore: still_ours && !state.ownership_lost,
     }
 }
 
-/// Attempts the receipt-sequenced paste. Returns `Err` before anything has
-/// been published when the platform transaction cannot start, in which case
-/// the caller should fall back to the legacy paste path. On `Ok`, publishing
-/// and chord injection have completed and the guarded restore (plus
-/// auto-submit) finishes asynchronously.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-pub(crate) fn try_reliable_paste(
-    text: &str,
-    app_handle: &tauri::AppHandle,
-    paste_method: &crate::settings::PasteMethod,
-    enigo: &mut enigo::Enigo,
-    auto_submit: bool,
-    auto_submit_key: crate::settings::AutoSubmitKey,
-    clipboard_handling: crate::settings::ClipboardHandling,
-) -> Result<(), String> {
-    platform::run(
-        text,
-        app_handle,
-        paste_method,
-        enigo,
-        auto_submit,
-        auto_submit_key,
-        clipboard_handling,
-    )
+impl SettlePlan {
+    pub(crate) fn settlement(
+        self,
+        enter_sent: bool,
+        restored: bool,
+        state: &TxState,
+    ) -> PasteSettlement {
+        PasteSettlement {
+            receipt: self.receipt,
+            enter_sent,
+            clipboard: match (self.restore, restored) {
+                (false, _) => ClipboardOutcome::KeptNewerCopy,
+                (true, true) => ClipboardOutcome::Restored,
+                (true, false) => ClipboardOutcome::RestoreFailed,
+            },
+            chord_failed: state.injection_failed,
+        }
+    }
+}
+
+/// How to paste, from the profile's `output` (text-insertion.md 「프로필별 출력 설정」).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PasteOptions {
+    pub chord: PasteChord,
+    /// Press Enter once the target read the text. Off unless the profile turns it on.
+    pub press_enter: bool,
+    pub restore: Restore,
+}
+
+impl PasteOptions {
+    pub fn from_output(output: &Output, platform: Platform) -> Result<Self, ChordError> {
+        Ok(Self {
+            chord: PasteChord::from_keys(output.paste_keys.as_deref(), platform)?,
+            press_enter: output.press_enter,
+            restore: output.restore,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PasteError {
+    #[error("이 OS에서는 붙여넣기를 지원하지 않는다")]
+    Unsupported,
+    #[error(transparent)]
+    MainThread(#[from] crate::main_thread::MainThreadError),
+    /// The paste never started (e.g. main thread went away before running it).
+    #[error("붙여넣기 작업이 끝나기 전에 사라졌다")]
+    Abandoned,
+    #[error("키 입력을 준비하지 못했다: {0}")]
+    Input(String),
+    /// Nothing was published; the clipboard is as it was.
+    #[error("클립보드에 올리지 못했다: {0}")]
+    Clipboard(String),
+}
+
+/// A paste whose chord has been sent; the guarded restore finishes in the background.
+#[derive(Debug)]
+pub struct PasteInFlight {
+    settled: Receiver<PasteSettlement>,
+}
+
+impl PasteInFlight {
+    pub(crate) fn new(settled: Receiver<PasteSettlement>) -> Self {
+        Self { settled }
+    }
+
+    /// Blocks until the transaction settles (at most [`RESTORE_TIMEOUT`] plus a quiet period
+    /// after the chord). `None` if the transaction was dropped without reporting.
+    pub fn wait(self) -> Option<PasteSettlement> {
+        self.settled.recv().ok()
+    }
+
+    pub fn wait_timeout(&self, timeout: Duration) -> Result<PasteSettlement, RecvTimeoutError> {
+        self.settled.recv_timeout(timeout)
+    }
+}
+
+/// Shared enigo instance. Created lazily on first use (on the macOS main thread).
+pub(crate) type EnigoSlot = Arc<Mutex<Option<Enigo>>>;
+
+pub(crate) fn with_enigo<T>(
+    slot: &EnigoSlot,
+    f: impl FnOnce(&mut Enigo) -> Result<T, PasteError>,
+) -> Result<T, PasteError> {
+    let mut guard = slot
+        .lock()
+        .map_err(|_| PasteError::Input("input state poisoned".into()))?;
+    if guard.is_none() {
+        let settings = enigo::Settings {
+            // Permission prompts belong to onboarding; never pop one from the paste path.
+            open_prompt_to_get_permissions: false,
+            ..Default::default()
+        };
+        *guard = Some(Enigo::new(&settings).map_err(|e| PasteError::Input(e.to_string()))?);
+    }
+    f(guard.as_mut().expect("initialized above"))
+}
+
+/// Clipboard paste with receipt-guarded restore, and the clipboard-only fallback.
+///
+/// Call from a worker thread, not the main thread: on macOS the work is handed to
+/// [`MainThread`] and this waits for the publish to finish.
+pub struct Paster {
+    main_thread: Arc<dyn MainThread>,
+    enigo: EnigoSlot,
+}
+
+impl Paster {
+    pub fn new(main_thread: Arc<dyn MainThread>) -> Self {
+        Self {
+            main_thread,
+            enigo: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Publishes `text`, sends the paste chord and returns; the restore (and Enter) settle later.
+    ///
+    /// `Err` means nothing was published and the clipboard is untouched.
+    pub fn paste(&self, text: &str, options: &PasteOptions) -> Result<PasteInFlight, PasteError> {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        {
+            platform::paste(text, options, &self.main_thread, &self.enigo)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let _ = (text, options, &self.main_thread, &self.enigo);
+            Err(PasteError::Unsupported)
+        }
+    }
+
+    /// Leaves `text` on the clipboard (with the clipboard-history opt-out markers) without
+    /// pasting: the focus changed, or pasting is impossible.
+    pub fn copy_to_clipboard(&self, text: &str) -> Result<(), PasteError> {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        {
+            platform::copy_concealed(text, &self.main_thread)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let _ = (text, &self.main_thread);
+            Err(PasteError::Unsupported)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -216,7 +401,7 @@ mod tests {
     use super::*;
 
     fn state_after_publish(published_ago: Duration) -> TxState {
-        let mut s = TxState::new();
+        let mut s = TxState::new(Restore::Receipt);
         s.published_at = Instant::now() - published_ago;
         s
     }
@@ -279,5 +464,145 @@ mod tests {
         let mut s = state_after_publish(Duration::from_millis(10));
         s.ownership_lost = true;
         assert!(matches!(evaluate(&s, Instant::now()), WaitDecision::Finish));
+    }
+
+    // talkloft: settle decisions (rule 7 — restore only after the receipt and only while ours).
+
+    fn read_after_chord() -> TxState {
+        let now = Instant::now();
+        let mut s = state_after_publish(Duration::from_millis(400));
+        s.injected_at = Some(now - Duration::from_millis(350));
+        s.receipts.push(now - Duration::from_millis(300));
+        s
+    }
+
+    #[test]
+    fn receipt_then_still_ours_restores() {
+        let plan = plan_settle(&read_after_chord(), true, false);
+        assert_eq!(plan.receipt, ReceiptStatus::Received);
+        assert!(plan.restore);
+        assert!(!plan.send_enter, "Enter는 설정이 시킬 때만");
+    }
+
+    #[test]
+    fn user_copy_after_receipt_is_kept() {
+        let plan = plan_settle(&read_after_chord(), false, false);
+        assert_eq!(plan.receipt, ReceiptStatus::Received);
+        assert!(!plan.restore, "그 사이 사용자가 복사한 것을 살린다");
+
+        let mut lost = read_after_chord();
+        lost.ownership_lost = true;
+        assert!(!plan_settle(&lost, true, false).restore);
+    }
+
+    #[test]
+    fn no_receipt_restores_on_timeout_but_marks_unconfirmed() {
+        let mut s = state_after_publish(RESTORE_TIMEOUT);
+        s.injected_at = Some(s.published_at);
+        let plan = plan_settle(&s, true, true);
+        assert_eq!(plan.receipt, ReceiptStatus::NotReceived);
+        assert!(plan.restore);
+        assert!(
+            !plan.send_enter,
+            "영수증이 오지 않으면 Enter를 보내지 않는다"
+        );
+    }
+
+    #[test]
+    fn third_party_read_before_chord_is_not_a_receipt() {
+        let now = Instant::now();
+        let mut s = state_after_publish(RESTORE_TIMEOUT);
+        s.receipts.push(now - Duration::from_millis(7000));
+        s.injected_at = Some(now - Duration::from_millis(6000));
+        let plan = plan_settle(&s, true, true);
+        assert_eq!(plan.receipt, ReceiptStatus::NotReceived);
+        assert!(!plan.send_enter);
+    }
+
+    #[test]
+    fn enter_follows_the_receipt_when_enabled() {
+        let plan = plan_settle(&read_after_chord(), true, true);
+        assert!(plan.send_enter);
+        // 사용자가 그 사이 복사했어도 대상 앱은 이미 읽었으므로 Enter는 보낸다(Handy와 같음).
+        assert!(plan_settle(&read_after_chord(), false, true).send_enter);
+    }
+
+    #[test]
+    fn failed_chord_never_presses_enter() {
+        let mut s = read_after_chord();
+        s.injection_failed = true;
+        assert!(!plan_settle(&s, true, true).send_enter);
+    }
+
+    #[test]
+    fn fixed_delay_ignores_receipts_and_waits_the_delay() {
+        let mut s = TxState::new(Restore::FixedDelay);
+        let published = Instant::now();
+        s.published_at = published;
+        s.injected_at = Some(published);
+        s.receipts.push(published + Duration::from_millis(10));
+        assert!(matches!(
+            evaluate(&s, published + QUIET_PERIOD + Duration::from_millis(10)),
+            WaitDecision::KeepWaiting
+        ));
+        assert!(matches!(
+            evaluate(&s, published + FIXED_RESTORE_DELAY),
+            WaitDecision::Finish
+        ));
+
+        let plan = plan_settle(&s, true, true);
+        assert_eq!(plan.receipt, ReceiptStatus::NotTracked);
+        assert!(plan.restore);
+        assert!(plan.send_enter, "고정 지연은 영수증 없이 지연 뒤 Enter");
+        assert!(!plan_settle(&s, true, false).send_enter);
+    }
+
+    #[test]
+    fn fixed_delay_still_respects_a_newer_copy() {
+        let s = TxState::new(Restore::FixedDelay);
+        assert!(!plan_settle(&s, false, false).restore);
+    }
+
+    #[test]
+    fn settlement_reports_what_happened() {
+        let s = read_after_chord();
+        let plan = plan_settle(&s, true, true);
+        assert_eq!(
+            plan.settlement(true, true, &s),
+            PasteSettlement {
+                receipt: ReceiptStatus::Received,
+                enter_sent: true,
+                clipboard: ClipboardOutcome::Restored,
+                chord_failed: false,
+            }
+        );
+        assert_eq!(
+            plan_settle(&s, false, false)
+                .settlement(false, false, &s)
+                .clipboard,
+            ClipboardOutcome::KeptNewerCopy
+        );
+        assert_eq!(
+            plan.settlement(true, false, &s).clipboard,
+            ClipboardOutcome::RestoreFailed
+        );
+    }
+
+    #[test]
+    fn options_follow_the_profile_output() {
+        let output = Output {
+            press_enter: true,
+            paste_keys: Some("ctrl+shift+v".into()),
+            restore: Restore::FixedDelay,
+            ..Output::default()
+        };
+        let options = PasteOptions::from_output(&output, Platform::Windows).unwrap();
+        assert!(options.press_enter);
+        assert_eq!(options.restore, Restore::FixedDelay);
+        assert!(matches!(options.chord, PasteChord::Custom(_)));
+
+        let defaults = PasteOptions::from_output(&Output::default(), Platform::MacOs).unwrap();
+        assert_eq!(defaults, PasteOptions::default());
+        assert!(!defaults.press_enter, "기본값은 Enter 안 누름");
     }
 }

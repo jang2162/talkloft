@@ -1,0 +1,70 @@
+# UPSTREAM — Handy `paste_tx`, `secure_input`
+
+`src/paste/`와 `src/secure_input.rs`는 Handy의 영수증 붙여넣기와 Secure Input 대체 등록 코드를 가져온 것이다(D-04, workspace.md 「가져온 코드 관리」).
+
+| 항목 | 값 |
+| --- | --- |
+| 원본 저장소 | <https://github.com/cjpais/Handy> |
+| 원본 커밋 | `48a3d8e9ee456c1c6a3b7223779271c457890b4d` (커밋 일자 2026-10-10, audio·engine과 같은 커밋) |
+| 가져온 날짜 | 2026-10-14 |
+| 라이선스 | MIT, Copyright (c) 2025 CJ Pais. 전문은 저장소 루트 `THIRD_PARTY_NOTICES.md` 「Handy」 절 |
+
+| 원본 경로 (`src-tauri/src/`) | 옮긴 곳 |
+| --- | --- |
+| `paste_tx/mod.rs`, `paste_tx/macos.rs`, `paste_tx/windows.rs` | `src/paste/mod.rs`, `src/paste/macos.rs`, `src/paste/windows.rs` |
+| `secure_input.rs` | `src/secure_input.rs` |
+| `input.rs`의 `send_paste_ctrl_v`와 macOS `command_v_key`(배열에 맞는 Cmd+V 키 찾기), `clipboard.rs`의 `send_return_key`(Enter만) | `src/paste/chord.rs` |
+
+`paste_tx/`와 `secure_input.rs`를 가져온 그대로의 사본은 처음 넣은 커밋(`Import Handy paste_tx and secure_input verbatim at 48a3d8e`)에 있다. talkloft가 바꾼 것은 그 커밋과의 diff로 본다. `chord.rs`는 원본 두 파일에서 함수 몇 개만 떼어 온 것이라 그대로의 사본을 따로 두지 않았다. 원본과는 아래 「상류 변경 확인」의 경로로 비교한다.
+
+```sh
+git log --format=%H -1 --grep 'Import Handy paste_tx and secure_input verbatim' -- crates/platform/src
+git diff <위 해시> -- crates/platform/src/paste crates/platform/src/secure_input.rs
+```
+
+## 가져오지 않은 것
+
+| 원본 | 이유 |
+| --- | --- |
+| `secure_input.rs`의 Tauri 명령(`get_secure_input_status`, `run_keyboard_diagnostic`), specta 타입, 트레이·이벤트 발행, Tauri 관리 상태 | platform은 Tauri에 의존하지 않는다. 상태는 [`FallbackReport`]·[`SecureInputEvent`]로 돌려주고 화면 표시는 데스크톱 앱이 한다 |
+| `secure_input.rs`의 키보드 진단(`run_keyboard_diagnostic`)과 `note_recorder_blocked` | Handy 디버그 창과 단축키 녹화 UI용이다. talkloft 설계에 해당 화면이 없다 |
+| `input.rs`의 `paste_text_direct`, `send_paste_shift_insert` 등 나머지 | 한 글자씩 입력은 쓰지 않는다(D-11). 다른 붙여넣기 키는 프로필 `output.paste_keys`로 고른다 |
+| `clipboard.rs`의 고정 지연 붙여넣기(`paste_via_clipboard`) | 기본은 영수증 복원이다. `restore: fixed_delay`는 `paste/`의 같은 트랜잭션 안에서 처리한다(아래) |
+
+## talkloft가 바꾼 것
+
+| 파일 | 바꾼 것 | 이유 |
+| --- | --- | --- |
+| 모든 파일 | 맨 위에 출처·저작권 두 줄 주석 | 원본 파일에는 저작권 주석이 없다. 가져온 코드임을 파일만 열어도 알게 한다(규칙 15) |
+| 모든 파일 | `log::` → `tracing::` | 로그는 `tracing` 하나(workspace.md 「공통 규칙」). 남기는 값은 changeCount·시간·결정뿐이고 텍스트·클립보드 내용은 남기지 않는다(logging.md) |
+| `paste/macos.rs` | Tauri `AppHandle::run_on_main_thread` → [`MainThread`] trait | platform은 Tauri에 의존하지 않는다. 이미 메인 스레드에서 불리면 바로 실행해 스스로를 기다리는 교착을 막는다 |
+| `paste/macos.rs` | 이전 클립보드 저장을 Tauri 클립보드 플러그인(텍스트 아니면 이미지 하나) → `NSPasteboard`의 모든 항목·모든 형식 저장·복원 | text-insertion.md 「붙여넣기」 1단계 「모든 형식째 저장」. Windows 쪽은 원래 모든 형식을 저장한다. 형식 하나가 64 MB를 넘으면 건너뛴다(Windows와 같은 한도) |
+| `paste/macos.rs`, `paste/windows.rs` | Tauri `EnigoState` → 크레이트 안의 `EnigoSlot`(처음 쓸 때 만듦, 권한 요청 창을 띄우지 않는 설정) | 위와 같음. 권한을 언제 물을지는 첫 실행 안내가 정한다 |
+| `paste/mod.rs` 외 | 정산 판단(Enter를 보낼지, 복원할지)을 `plan_settle`로 떼어 두 OS가 같이 쓴다 | 규칙 7(영수증 뒤, 아직 우리 것일 때만 복원)을 클립보드 없이 시험하기 위해서다 |
+| `paste/mod.rs` 외 | 정산 결과 `PasteSettlement`(영수증 여부, Enter, 복원 결과)를 채널로 돌려준다(`PasteInFlight`) | 영수증이 오지 않은 발화를 기록에 `insert_unconfirmed`로 남겨야 한다(text-insertion.md) |
+| `paste/mod.rs` 외 | `restore: fixed_delay` 추가: 약속 대신 텍스트를 바로 올리고 `FIXED_RESTORE_DELAY`(1초) 뒤 복원. Enter는 지연 뒤에 보낸다 | D-11 「영수증이 안 오는 앱은 fixed_delay」. 약속을 제대로 읽지 못하는 앱이 대상이라 바로 올린다 |
+| `paste/macos.rs`, `paste/windows.rs` | `ClipboardHandling::CopyToClipboard`(정산 때 텍스트를 표시 없이 남김)를 걷고, 클립보드에만 남기는 길 `copy_concealed`를 따로 둠 | talkloft에는 그 설정이 없다. 포커스가 바뀌었을 때 클립보드에 남기는 텍스트도 기록 제외 표시를 단다(D-11) |
+| `paste/macos.rs`, `paste/windows.rs` | Enter 키 종류 설정(`AutoSubmitKey`) 제거, Enter만 | 프로필 설정은 `output.press_enter` 하나다 |
+| `paste/macos.rs` | Objective-C 클래스 이름 `HandyPasteProvider` → `TalkloftPasteProvider`, Windows 창 클래스 `HandyPasteTxWindow` → `TalkloftPasteTxWindow` | 프로세스 전역 이름이라 출처와 섞이지 않게 한다 |
+| `paste/windows.rs` | 앞 트랜잭션을 정리할 때(`flush_pending`)도 같은 정산 함수를 쓰고, 정리된 쪽 타이머는 다시 정산하지 않고 끝낸다 | 정산 보고를 한 번만 보내기 위해서다 |
+| `paste/windows.rs` | 포인터 비교를 `std::ptr::eq`로 | 워크스페이스 clippy(`-D warnings`) |
+| `paste/chord.rs` | 프로필 `output.paste_keys`(예 `ctrl+shift+v`)를 보내는 `PasteChord::Custom` 추가. 글자·숫자·스페이스·(Windows) Insert만 받는다 | Handy의 붙여넣기 방법 선택(`PasteMethod`)을 talkloft 설정으로 바꿨다 |
+| `secure_input.rs` | Tauri 단축키 대체 등록 → [`FallbackRegistrar`] trait, Handy 설정의 단축키 목록 → config `RegisteredHotkey` | workspace.md 「가져온 코드 관리」 「Tauri 단축키 대체 등록 부분을 trait으로 분리」 |
+| `secure_input.rs` | 감시 스레드의 상태 전이를 `SustainTracker`로 떼어 시각을 넘겨받게 함 | 3초 유지 경계를 OS 없이 시험하기 위해서다 |
+| `secure_input.rs` | Handy 전용 조건(`transcribe_with_post_process`, 키보드 구현 선택) 제거 | talkloft에 없는 설정이다 |
+| 여러 파일 | 시험 추가, `cargo fmt` 줄바꿈 | |
+
+`paste/`의 영수증 판단(`evaluate`, 조용한 시간 200ms, 시한 8초, 키 입력 실패 시 0.5초, 붙여넣기 키 누름 100ms)과 macOS 약속·Windows 지연 렌더링 방식은 바꾸지 않았다.
+
+## 상류 변경 확인 (분기마다, D-04 운영 원칙)
+
+```sh
+git -C <Handy 클론> log --oneline 48a3d8e9ee456c1c6a3b7223779271c457890b4d..origin/main -- \
+  src-tauri/src/paste_tx src-tauri/src/secure_input.rs src-tauri/src/input.rs \
+  src-tauri/src/clipboard.rs src-tauri/Cargo.toml
+```
+
+[`MainThread`]: src/main_thread.rs
+[`FallbackReport`]: src/secure_input.rs
+[`SecureInputEvent`]: src/secure_input.rs
+[`FallbackRegistrar`]: src/secure_input.rs

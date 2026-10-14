@@ -23,6 +23,7 @@ talkloft는 MIT 라이선스다([LICENSE](LICENSE)). 이 파일은 저장소에 
   - `crates/audio/src/handy/` (`audio_toolkit`. 바꾼 점은 그 폴더의 `UPSTREAM.md`)
   - `crates/engine/src/supervisor/` (`engine_supervisor`, `memory.rs`. 바꾼 점은 그 폴더의 `UPSTREAM.md`)
   - `crates/engine/catalog/catalog.json` (Handy `src-tauri/src/catalog/catalog.json`에서 고른 모델 항목. 만드는 방법은 같은 폴더의 `generate.py`)
+  - `crates/platform/src/paste/`, `crates/platform/src/secure_input.rs` (`paste_tx`, `secure_input.rs`, `input.rs`·`clipboard.rs` 일부. 바꾼 점은 `crates/platform/UPSTREAM.md`)
 
 ```text
 MIT License

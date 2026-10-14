@@ -1,3 +1,5 @@
+// Copied from Handy (https://github.com/cjpais/Handy, MIT, Copyright (c) 2025 CJ Pais).
+// Origin, commit and talkloft changes: crates/platform/UPSTREAM.md.
 //! Windows reliable paste.
 //!
 //! Publishes the transcript as a *delayed-render* clipboard format
@@ -14,21 +16,25 @@
 //! signals the transcript is published, then returns; the wait, guarded
 //! restore and auto-submit all finish on the worker.
 
-use std::sync::{mpsc::Sender, Arc, Mutex, Once};
+use std::sync::{
+    mpsc::{self, Sender},
+    Arc, Mutex, Once,
+};
 use std::thread;
 use std::time::Instant;
 
-use log::{error, info, warn};
-use tauri::Manager;
+use tracing::{error, info, warn};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
     SetLastError, ERROR_SUCCESS, HANDLE, HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM,
 };
 
-use super::{evaluate, send_chord, TxState, WaitDecision};
-use crate::clipboard::send_return_key;
-use crate::input::EnigoState;
-use crate::settings::{AutoSubmitKey, ClipboardHandling, PasteMethod};
+use super::chord::{send_chord, send_enter};
+use super::{
+    evaluate, plan_settle, with_enigo, EnigoSlot, PasteError, PasteInFlight, PasteOptions,
+    PasteSettlement, TxState, WaitDecision,
+};
+use crate::main_thread::MainThread;
 use windows::Win32::Foundation::GlobalFree;
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner,
@@ -49,7 +55,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_DESTROYCLIPBOARD, WM_RENDERALLFORMATS, WM_RENDERFORMAT, WM_TIMER, WNDCLASSW,
 };
 
-const CLASS_NAME: PCWSTR = w!("HandyPasteTxWindow");
+const CLASS_NAME: PCWSTR = w!("TalkloftPasteTxWindow");
 const TIMER_ID: usize = 1;
 const TIMER_INTERVAL_MS: u32 = 25;
 /// Skip clipboard formats larger than this when snapshotting.
@@ -70,12 +76,10 @@ pub(super) struct WinTxShared {
     /// Copied HBITMAP (as raw usize), restored via SetClipboardData.
     saved_bitmap: Mutex<Option<usize>>,
     sequence: Mutex<u32>,
-    app_handle: tauri::AppHandle,
-    auto_submit: bool,
-    auto_submit_key: AutoSubmitKey,
-    /// ClipboardHandling::CopyToClipboard — settle by leaving the transcript
-    /// on the clipboard as plain text instead of restoring the snapshot.
-    preserve_transcript: bool,
+    enigo: EnigoSlot,
+    press_enter: bool,
+    /// talkloft: receives the settlement once, when the transaction finishes.
+    report: Mutex<Option<Sender<PasteSettlement>>>,
 }
 
 /// The transaction currently holding the clipboard, if any. A new
@@ -92,36 +96,58 @@ unsafe fn shared_ptr(hwnd: HWND) -> *const WinTxShared {
 
 /// Sends the auto-submit Enter. Uses `try_lock` because the paste caller may
 /// currently hold the enigo lock while waiting for this worker.
-fn send_auto_submit(shared: &WinTxShared) {
+fn send_auto_submit(shared: &WinTxShared) -> bool {
     {
         let mut st = match shared.state.lock() {
             Ok(st) => st,
-            Err(_) => return,
+            Err(_) => return false,
         };
         if st.auto_submit_sent {
-            return;
+            return false;
         }
         st.auto_submit_sent = true;
     }
-    if let Some(enigo_state) = shared.app_handle.try_state::<EnigoState>() {
-        match enigo_state.0.try_lock() {
-            Ok(mut enigo) => {
-                let _ = send_return_key(&mut enigo, shared.auto_submit_key);
-            }
-            Err(_) => warn!("[reliable-paste] skipping auto-submit: input state busy"),
+    match shared.enigo.try_lock() {
+        Ok(mut enigo) => match enigo.as_mut() {
+            Some(enigo) => send_enter(enigo).is_ok(),
+            None => false,
+        },
+        Err(_) => {
+            warn!("[reliable-paste] skipping auto-submit: input state busy");
+            false
         }
     }
 }
 
-/// Renders the promised transcript into the clipboard, which must already be
-/// open: the system opens it on our behalf for WM_RENDERFORMAT; every other
-/// caller has to wrap this in OpenClipboard/CloseClipboard itself.
-unsafe fn render_text(shared: &WinTxShared) {
-    let wide_text: Vec<u16> = shared
-        .text
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
+/// talkloft: settles once — Enter if owed, guarded restore, then reports the settlement.
+unsafe fn settle(shared: &WinTxShared) {
+    let still_ours = GetClipboardSequenceNumber() == *shared.sequence.lock().unwrap();
+    let plan = match shared.state.lock() {
+        Ok(st) => plan_settle(&st, still_ours, shared.press_enter),
+        Err(_) => return,
+    };
+
+    // Auto-submit only once the target demonstrably read the transcript;
+    // pressing Enter after an unconfirmed paste could submit stale content.
+    let enter_sent = plan.send_enter && send_auto_submit(shared);
+
+    let restored = if plan.restore {
+        restore_snapshot(shared)
+    } else {
+        info!("[reliable-paste] clipboard changed externally; leaving it untouched");
+        false
+    };
+
+    if let (Ok(st), Ok(mut report)) = (shared.state.lock(), shared.report.lock()) {
+        if let Some(report) = report.take() {
+            let _ = report.send(plan.settlement(enter_sent, restored, &st));
+        }
+    }
+}
+
+/// Writes UTF-16 text into the clipboard, which must already be open.
+unsafe fn set_unicode_text(text: &str) {
+    let wide_text = wide(text);
     let Ok(hg) = GlobalAlloc(GMEM_MOVEABLE, wide_text.len() * 2) else {
         return;
     };
@@ -135,6 +161,13 @@ unsafe fn render_text(shared: &WinTxShared) {
     if SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(hg.0))).is_err() {
         let _ = GlobalFree(Some(hg));
     }
+}
+
+/// Renders the promised transcript into the clipboard, which must already be
+/// open: the system opens it on our behalf for WM_RENDERFORMAT; every other
+/// caller has to wrap this in OpenClipboard/CloseClipboard itself.
+unsafe fn render_text(shared: &WinTxShared) {
+    set_unicode_text(&shared.text);
 }
 
 unsafe extern "system" fn paste_wnd_proc(
@@ -221,48 +254,21 @@ fn flush_pending() {
     let Some(previous) = previous else {
         return;
     };
-    let receipt = {
+    {
         let mut st = match previous.state.lock() {
             Ok(st) => st,
             Err(_) => return,
         };
         st.cancelled = true;
-        st.any_receipt_after_injection()
-    };
-    if previous.auto_submit && receipt {
-        send_auto_submit(&previous);
     }
-    let sequence = *previous.sequence.lock().unwrap();
-    let still_ours = unsafe { GetClipboardSequenceNumber() } == sequence;
-    if still_ours {
-        unsafe { settle_clipboard(&previous) };
-    }
-}
-
-/// Settle-time clipboard handling once we know we still own the clipboard:
-/// restore the snapshot, or — for ClipboardHandling::CopyToClipboard — replace
-/// the concealed promise with plain transcript text, so clipboard history and
-/// managers record it and it survives this transaction's window going away.
-unsafe fn settle_clipboard(shared: &WinTxShared) {
-    if !shared.preserve_transcript {
-        restore_snapshot(shared);
-        return;
-    }
-    if OpenClipboard(None).is_err() {
-        warn!("[reliable-paste] could not open clipboard to leave transcript");
-        return;
-    }
-    let _ = EmptyClipboard();
-    render_text(shared);
-    let _ = CloseClipboard();
-    info!("[reliable-paste] left transcript on clipboard as plain text");
+    unsafe { settle(&previous) };
 }
 
 /// Restores the snapshotted clipboard contents. Safe to call from any thread.
-unsafe fn restore_snapshot(shared: &WinTxShared) {
+unsafe fn restore_snapshot(shared: &WinTxShared) -> bool {
     if OpenClipboard(None).is_err() {
         warn!("[reliable-paste] could not open clipboard to restore");
-        return;
+        return false;
     }
     let _ = EmptyClipboard();
     if let Ok(formats) = shared.snapshot.lock() {
@@ -293,6 +299,7 @@ unsafe fn restore_snapshot(shared: &WinTxShared) {
     }
     let _ = CloseClipboard();
     info!("[reliable-paste] restored previous clipboard");
+    true
 }
 
 unsafe fn snapshot_clipboard(hwnd: HWND, shared: &WinTxShared) -> Result<(), String> {
@@ -354,9 +361,9 @@ unsafe fn snapshot_clipboard(hwnd: HWND, shared: &WinTxShared) -> Result<(), Str
 /// Publishes the transcript as a delayed-render promise plus clipboard
 /// history / cloud / monitoring opt-out markers (the same formats Chrome uses
 /// for Incognito copies). Returns the new clipboard sequence number.
-unsafe fn publish(hwnd: HWND) -> Result<u32, String> {
+unsafe fn publish(hwnd: HWND, eager_text: Option<&str>) -> Result<u32, String> {
     OpenClipboard(Some(hwnd)).map_err(|e| format!("OpenClipboard failed: {e}"))?;
-    let published = publish_formats();
+    let published = publish_formats(eager_text);
     let closed = CloseClipboard();
     published?;
     closed.map_err(|e| format!("CloseClipboard failed: {e}"))?;
@@ -367,7 +374,10 @@ unsafe fn publish(hwnd: HWND) -> Result<u32, String> {
 /// `publish` closes the clipboard on every path — bailing out while holding it
 /// open (and possibly already emptied) would strand the clipboard and leave
 /// the legacy fallback snapshotting nothing.
-unsafe fn publish_formats() -> Result<(), String> {
+///
+/// talkloft: `eager_text` writes the text now instead of promising it (`restore: fixed_delay`
+/// and the clipboard-only path).
+unsafe fn publish_formats(eager_text: Option<&str>) -> Result<(), String> {
     EmptyClipboard().map_err(|e| format!("EmptyClipboard failed: {e}"))?;
 
     for (name, value) in [
@@ -394,6 +404,11 @@ unsafe fn publish_formats() -> Result<(), String> {
         }
     }
 
+    if let Some(text) = eager_text {
+        set_unicode_text(text);
+        return Ok(());
+    }
+
     // NULL handle = delayed rendering: we are only asked for the data (via
     // WM_RENDERFORMAT) when a consumer actually reads it. SetClipboardData
     // returns the handle it was given, so for delayed rendering success is
@@ -418,14 +433,15 @@ fn on_timer(_hwnd: HWND, shared: &WinTxShared) {
             Err(_) => return,
         };
         if st.cancelled {
-            true
-        } else {
-            match evaluate(&st, now) {
-                WaitDecision::KeepWaiting => false,
-                WaitDecision::Finish => {
-                    st.cancelled = true;
-                    true
-                }
+            // A newer transaction already settled this one (`flush_pending`).
+            unsafe { PostQuitMessage(0) };
+            return;
+        }
+        match evaluate(&st, now) {
+            WaitDecision::KeepWaiting => false,
+            WaitDecision::Finish => {
+                st.cancelled = true;
+                true
             }
         }
     };
@@ -454,24 +470,12 @@ fn on_timer(_hwnd: HWND, shared: &WinTxShared) {
         info!("[reliable-paste] settling: no read within timeout, restoring anyway");
     }
 
-    // Auto-submit only once the target demonstrably read the transcript;
-    // pressing Enter after an unconfirmed paste could submit stale content.
-    if shared.auto_submit && receipt {
-        send_auto_submit(shared);
-    }
-
-    let sequence = *shared.sequence.lock().unwrap();
-    let still_ours = !ownership_lost && unsafe { GetClipboardSequenceNumber() } == sequence;
-    if still_ours {
-        unsafe { settle_clipboard(shared) };
-    } else {
-        info!("[reliable-paste] clipboard changed externally; leaving it untouched");
-    }
+    unsafe { settle(shared) };
 
     if let Ok(mut slot) = PENDING.lock() {
         let is_us = slot
             .as_ref()
-            .map(|pending| Arc::as_ptr(pending) as *const WinTxShared == shared as *const _)
+            .map(|pending| std::ptr::eq(Arc::as_ptr(pending), shared))
             .unwrap_or(false);
         if is_us {
             *slot = None;
@@ -509,7 +513,7 @@ fn pump_thread(shared: Arc<WinTxShared>, ready: Sender<Result<(), String>>) {
         let hwnd = match CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             CLASS_NAME,
-            w!("HandyPasteTx"),
+            w!("TalkloftPasteTx"),
             WINDOW_STYLE::default(),
             0,
             0,
@@ -532,13 +536,17 @@ fn pump_thread(shared: Arc<WinTxShared>, ready: Sender<Result<(), String>>) {
             Arc::into_raw(shared.clone()) as *const _ as isize,
         );
 
+        let eager = shared
+            .state
+            .lock()
+            .map(|st| st.fixed_delay.is_some())
+            .unwrap_or(false);
         let published = match snapshot_clipboard(hwnd, &shared) {
-            Ok(()) => match publish(hwnd) {
+            Ok(()) => match publish(hwnd, eager.then_some(shared.text.as_str())) {
                 Ok(sequence) => Ok(sequence),
                 Err(e) => {
                     // publish may have emptied the clipboard before failing;
-                    // put the snapshot back so the legacy fallback's own
-                    // snapshot captures the user's clipboard, not an empty one.
+                    // put the snapshot back so the clipboard is as it was.
                     restore_snapshot(&shared);
                     Err(e)
                 }
@@ -571,25 +579,25 @@ fn pump_thread(shared: Arc<WinTxShared>, ready: Sender<Result<(), String>>) {
     }
 }
 
-pub(super) fn run(
+pub(super) fn paste(
     text: &str,
-    app_handle: &tauri::AppHandle,
-    paste_method: &PasteMethod,
-    enigo: &mut enigo::Enigo,
-    auto_submit: bool,
-    auto_submit_key: AutoSubmitKey,
-    clipboard_handling: ClipboardHandling,
-) -> Result<(), String> {
+    options: &PasteOptions,
+    _main_thread: &Arc<dyn MainThread>,
+    enigo_slot: &EnigoSlot,
+) -> Result<PasteInFlight, PasteError> {
+    // Create enigo before publishing so a failure leaves the clipboard untouched.
+    with_enigo(enigo_slot, |_| Ok(()))?;
+
+    let (report, settled) = mpsc::channel();
     let shared = Arc::new(WinTxShared {
-        state: Mutex::new(TxState::new()),
+        state: Mutex::new(TxState::new(options.restore)),
         text: text.to_string(),
         snapshot: Mutex::new(Vec::new()),
         saved_bitmap: Mutex::new(None),
         sequence: Mutex::new(0),
-        app_handle: app_handle.clone(),
-        auto_submit,
-        auto_submit_key,
-        preserve_transcript: clipboard_handling == ClipboardHandling::CopyToClipboard,
+        enigo: enigo_slot.clone(),
+        press_enter: options.press_enter,
+        report: Mutex::new(Some(report)),
     });
 
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
@@ -600,17 +608,20 @@ pub(super) fn run(
     // why it could not) before injecting the chord.
     match ready_rx.recv() {
         Ok(Ok(())) => {}
-        Ok(Err(e)) => return Err(e),
-        Err(_) => return Err("reliable paste worker died before publishing".to_string()),
+        Ok(Err(e)) => return Err(PasteError::Clipboard(e)),
+        Err(_) => return Err(PasteError::Abandoned),
     }
     info!("[reliable-paste] published transcript (delayed render)");
 
     // Mark injection *before* sending: enigo holds the chord for ~100ms and a
     // fast target may legitimately read while the chord is still held.
     shared.state.lock().unwrap().injected_at = Some(Instant::now());
-    match send_chord(enigo, paste_method) {
+    let sent = with_enigo(enigo_slot, |enigo| {
+        send_chord(enigo, options.chord).map_err(PasteError::Input)
+    });
+    match sent {
         Ok(()) => {
-            info!("[reliable-paste] paste chord sent ({paste_method:?})");
+            info!("[reliable-paste] paste chord sent ({:?})", options.chord);
         }
         Err(e) => {
             // Keep the transaction alive: the worker restores the clipboard
@@ -620,5 +631,21 @@ pub(super) fn run(
         }
     }
 
-    Ok(())
+    Ok(PasteInFlight::new(settled))
+}
+
+/// talkloft: clipboard-only path. Leaves `text` on the clipboard with the history opt-out
+/// markers. Settles any pending paste first so its restore cannot overwrite this.
+pub(super) fn copy_concealed(
+    text: &str,
+    _main_thread: &Arc<dyn MainThread>,
+) -> Result<(), PasteError> {
+    flush_pending();
+    unsafe {
+        OpenClipboard(None)
+            .map_err(|e| PasteError::Clipboard(format!("OpenClipboard failed: {e}")))?;
+        let published = publish_formats(Some(text));
+        let _ = CloseClipboard();
+        published.map_err(PasteError::Clipboard)
+    }
 }

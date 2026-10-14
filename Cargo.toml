@@ -80,3 +80,13 @@ log = "0.4.34"
 fs4 = "1.1.0"
 hound = "3.5.1"
 libtest-mimic = "0.8.2"
+
+# talkloft-platform (구현 1단계 작업 8). 붙여넣기·단축키는 가져온 Handy 48a3d8e 와 같은 판으로 맞춘다
+# (D-04, crates/platform/UPSTREAM.md).
+handy-keys = "0.3.4"
+enigo = "0.6.1"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+core-foundation = "0.10"
+windows = "0.61.3"

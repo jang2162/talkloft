@@ -1,3 +1,5 @@
+// Copied from Handy (https://github.com/cjpais/Handy, MIT, Copyright (c) 2025 CJ Pais).
+// Origin, commit and talkloft changes: crates/platform/UPSTREAM.md.
 //! macOS Secure Event Input detection, monitoring, and fallback.
 //!
 //! When any process enables secure event input (password fields, Terminal's
@@ -11,128 +13,419 @@
 //! - looks up the holding process (best effort — Apple documents no reliable
 //!   API; the IORegistry PID is frequently wrong or absent)
 //! - while secure input is sustained, shadow-registers vulnerable *keyed*
-//!   bindings through the Carbon-backed Tauri global-shortcut path, which is
+//!   bindings through a Carbon-backed global-shortcut path, which is
 //!   not affected by secure input (modifier-only bindings need no fallback)
 //! - dynamically shadows the Cancel binding while recording, so Escape and
 //!   other keyed cancellation shortcuts remain available under secure input
-//! - exposes a count-only keyboard diagnostic for the debug window. Only
-//!   event *kinds* are counted — key identity is never logged or returned.
+//!
+//! talkloft: the Carbon path is Tauri's global-shortcut plugin, which this crate must not
+//! depend on (workspace.md 「가져온 코드 관리」). The desktop app implements
+//! [`FallbackRegistrar`] with it; this module decides what to shadow.
 
-use serde::Serialize;
-use specta::Type;
-use tauri::{AppHandle, Emitter, Manager};
+use std::time::{Duration, Instant};
 
-#[derive(Debug, Clone, Serialize, Type)]
-pub struct SecureInputStatus {
-    /// Secure input is currently enabled (live check)
-    pub enabled: bool,
-    /// Enabled continuously long enough to be considered stuck (not just a
-    /// password field gaining momentary focus)
-    pub sustained: bool,
-    pub culprit_pid: Option<i32>,
-    pub culprit_name: Option<String>,
-    /// Carbon fallback registrations are currently active
-    pub fallback_active: bool,
-    /// Binding ids shadow-registered with identical semantics
-    pub covered_bindings: Vec<String>,
-    /// Side-specific binding ids widened to match either side while shadowed
-    pub degraded_bindings: Vec<String>,
-    /// Binding ids that cannot fire at all (e.g. fn+key, registration failure)
-    pub uncovered_bindings: Vec<String>,
-    /// The user tried to record a shortcut while secure input was active.
-    /// Treated as user impact even when every binding is covered, so the
-    /// warning banner appears and explains why recording refused.
-    pub recorder_blocked: bool,
-}
+use handy_keys::Hotkey;
+use talkloft_config::{HotkeyAction, HotkeyMode, Platform, RegisteredHotkey};
 
-#[derive(Debug, Clone, Serialize, Type)]
-pub struct KeyboardDiagnosticReport {
-    pub secure_input_enabled: bool,
-    pub culprit_pid: Option<i32>,
-    pub culprit_name: Option<String>,
-    /// Counts only — key identity is deliberately never captured.
-    pub key_down: u32,
-    pub key_up: u32,
-    pub flags_changed: u32,
-    pub mouse: u32,
-    pub duration_ms: u32,
-}
+use crate::hotkey::parse_keys;
 
-#[tauri::command]
-#[specta::specta]
-pub fn get_secure_input_status(app: AppHandle) -> SecureInputStatus {
-    imp::status(&app)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn run_keyboard_diagnostic(
-    duration_secs: Option<u32>,
-) -> Result<KeyboardDiagnosticReport, String> {
-    imp::run_diagnostic(duration_secs.unwrap_or(10).clamp(3, 30)).await
-}
+/// How often the monitor thread polls.
+pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// Secure input must be held this long before we treat it as stuck.
+/// Momentary activation (a password field gaining focus) is normal.
+pub const SUSTAIN_THRESHOLD: Duration = Duration::from_secs(3);
 
 /// True if secure input is enabled right now (live check, macOS only).
 pub fn is_enabled_now() -> bool {
     imp::is_enabled()
 }
 
-/// Record that a shortcut-recording attempt was refused because secure input
-/// is active. Flips the warning state so the banner/tray explain the refusal
-/// even when every registered binding is covered by the fallback.
-pub fn note_recorder_blocked(app: &AppHandle) {
-    imp::note_recorder_blocked(app)
+/// The process holding secure input, best effort.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Culprit {
+    pub pid: i32,
+    pub name: String,
 }
 
-/// Register/unregister the dynamic Cancel binding through the Carbon fallback
-/// while a recording and sustained Secure Input overlap.
-pub fn register_cancel_fallback(app: &AppHandle) {
-    imp::register_cancel_fallback(app)
+/// A keyed binding re-registered through the Carbon path while secure input is sustained.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShadowBinding {
+    pub action: HotkeyAction,
+    pub mode: HotkeyMode,
+    /// Carbon has no left/right modifiers, so side-specific modifiers are widened.
+    pub hotkey: Hotkey,
+    /// `hotkey` in Handy notation (`Hotkey::to_handy_string`), which Handy's Tauri
+    /// shortcut path parses.
+    pub accelerator: String,
 }
 
-pub fn unregister_cancel_fallback(app: &AppHandle) {
-    imp::unregister_cancel_fallback(app)
+/// Registers shadows through a path that secure input does not block (Tauri global-shortcut).
+pub trait FallbackRegistrar {
+    fn register(&mut self, shadow: &ShadowBinding) -> Result<(), String>;
+    fn unregister(&mut self, shadow: &ShadowBinding) -> Result<(), String>;
 }
 
-/// Synchronize Carbon fallback registrations with current settings and
-/// lifecycle state while preserving unchanged registrations.
-pub fn reconcile_fallback(app: &AppHandle) {
-    imp::reconcile_fallback(app)
+/// Desired fallback for one binding, computed without plugin calls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShadowPlan {
+    /// Modifier-only or mouse-based; unaffected by secure input.
+    Immune,
+    /// Cannot be represented through Carbon.
+    Uncovered,
+    /// Register this shadow through Carbon.
+    Shadow {
+        shadow: ShadowBinding,
+        degraded: bool,
+    },
 }
 
-/// Managed state + monitor startup. On non-macOS platforms the state exists
-/// but the monitor never runs and everything reports disabled.
-pub fn init(app: &AppHandle) {
-    app.manage(imp::SecureInputState::new());
-    imp::start_monitor(app);
+fn is_mouse_key(key: &handy_keys::Key) -> bool {
+    key.to_string().to_lowercase().starts_with("mouse")
 }
 
-/// Whether the tray should show the warning badge / menu entry.
+/// Build the Carbon-registrable equivalent of a keyed hotkey.
 ///
-/// Only when the user is actually impacted: a binding is degraded or dead.
-/// When every affected binding is covered transparently by the fallback (or
-/// none are affected), the experience is seamless and nothing is shown.
-pub fn tray_warning_active(app: &AppHandle) -> bool {
-    app.try_state::<imp::SecureInputState>()
-        .map(|s| s.warning_active())
-        .unwrap_or(false)
+/// Carbon has no concept of left/right modifiers, so side-specific
+/// modifiers widen to the whole group — returned as `degraded: true` so
+/// the UI can call out the changed matching. The fn key cannot be
+/// expressed at all (`None`).
+fn carbon_equivalent(hotkey: &Hotkey) -> Option<(Hotkey, bool)> {
+    use handy_keys::Modifiers as M;
+
+    if hotkey.modifiers.contains(M::FN) {
+        return None;
+    }
+
+    let mut widened = M::empty();
+    let mut degraded = false;
+    for group in [M::CTRL, M::OPT, M::SHIFT, M::CMD] {
+        if hotkey.modifiers.intersects(group) {
+            widened |= group;
+            if !hotkey.modifiers.contains(group) {
+                // Only one side was specified — matching gets wider
+                degraded = true;
+            }
+        }
+    }
+
+    let carbon_hotkey = Hotkey::new(widened, hotkey.key).ok()?;
+    Some((carbon_hotkey, degraded))
+}
+
+pub fn plan_fallback_binding(binding: &RegisteredHotkey, platform: Platform) -> ShadowPlan {
+    let Ok(hotkey) = parse_keys(&binding.keys, platform) else {
+        tracing::warn!(
+            "SecureInput fallback: {:?} has unparseable binding '{}', skipping",
+            binding.action,
+            binding.keys
+        );
+        return ShadowPlan::Uncovered;
+    };
+
+    match &hotkey.key {
+        // Modifier-only or mouse-based: immune, no shadow needed.
+        None => return ShadowPlan::Immune,
+        Some(k) if is_mouse_key(k) => return ShadowPlan::Immune,
+        Some(_) => {}
+    }
+
+    let Some((carbon_hotkey, degraded)) = carbon_equivalent(&hotkey) else {
+        tracing::warn!(
+            "SecureInput fallback: {:?} ('{}') cannot be expressed via Carbon",
+            binding.action,
+            binding.keys
+        );
+        return ShadowPlan::Uncovered;
+    };
+
+    ShadowPlan::Shadow {
+        shadow: ShadowBinding {
+            action: binding.action.clone(),
+            mode: binding.mode,
+            accelerator: carbon_hotkey.to_handy_string(),
+            hotkey: carbon_hotkey,
+        },
+        degraded,
+    }
+}
+
+/// Which bindings are protected while secure input is sustained.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FallbackReport {
+    /// Shadowed with identical semantics
+    pub covered: Vec<HotkeyAction>,
+    /// Shadowed, but side-specific modifiers widened to either side
+    pub degraded: Vec<HotkeyAction>,
+    /// Cannot fire at all while secure input is held
+    pub uncovered: Vec<HotkeyAction>,
+}
+
+impl FallbackReport {
+    /// User-visible impact exists: some binding is degraded or dead.
+    pub fn warning_active(&self) -> bool {
+        !self.degraded.is_empty() || !self.uncovered.is_empty()
+    }
+}
+
+/// Keeps shadow registrations in sync with the bindings, secure-input state and recording.
+pub struct SecureInputFallback<R: FallbackRegistrar> {
+    registrar: R,
+    platform: Platform,
+    bindings: Vec<RegisteredHotkey>,
+    sustained: bool,
+    cancel_requested: bool,
+    /// Bindings shadow-registered through the Carbon path (possibly
+    /// with widened modifiers), kept so deactivation unregisters the
+    /// exact strings we registered.
+    registered: Vec<ShadowBinding>,
+    report: FallbackReport,
+}
+
+impl<R: FallbackRegistrar> SecureInputFallback<R> {
+    pub fn new(registrar: R, platform: Platform) -> Self {
+        Self {
+            registrar,
+            platform,
+            bindings: Vec::new(),
+            sustained: false,
+            cancel_requested: false,
+            registered: Vec::new(),
+            report: FallbackReport::default(),
+        }
+    }
+
+    pub fn registrar(&self) -> &R {
+        &self.registrar
+    }
+
+    pub fn report(&self) -> &FallbackReport {
+        &self.report
+    }
+
+    pub fn fallback_active(&self) -> bool {
+        !self.registered.is_empty()
+    }
+
+    /// The bindings to protect (`ConfigSet::hotkeys()`).
+    pub fn set_bindings(&mut self, bindings: Vec<RegisteredHotkey>) {
+        self.bindings = bindings;
+        self.reconcile();
+    }
+
+    /// Secure input became sustained (or ended). See [`SustainTracker`].
+    pub fn set_sustained(&mut self, sustained: bool) {
+        self.sustained = sustained;
+        self.reconcile();
+    }
+
+    /// Shadow the Cancel binding only while a recording and sustained Secure Input overlap,
+    /// mirroring when the cancel hotkey itself is registered.
+    pub fn set_cancel_requested(&mut self, requested: bool) {
+        self.cancel_requested = requested;
+        if self.sustained {
+            self.reconcile();
+        }
+    }
+
+    /// Reconcile fallback registrations without replacing unchanged shadows.
+    ///
+    /// Carbon sends a release only to the registration that received the press.
+    /// Replacing a held push-to-talk registration loses its release. See #1999.
+    pub fn reconcile(&mut self) {
+        let previous = std::mem::take(&mut self.registered);
+
+        let mut next = FallbackReport::default();
+        let mut registered = Vec::new();
+        let mut wanted: Vec<(ShadowBinding, bool)> = Vec::new();
+        if self.sustained {
+            for binding in &self.bindings {
+                if binding.action == HotkeyAction::Cancel && !self.cancel_requested {
+                    continue;
+                }
+                match plan_fallback_binding(binding, self.platform) {
+                    ShadowPlan::Immune => {}
+                    ShadowPlan::Uncovered => next.uncovered.push(binding.action.clone()),
+                    ShadowPlan::Shadow { shadow, degraded } => wanted.push((shadow, degraded)),
+                }
+            }
+        }
+
+        // Preserve unchanged registrations; unregister only stale shadows.
+        let (kept, stale): (Vec<ShadowBinding>, Vec<ShadowBinding>) = previous
+            .into_iter()
+            .partition(|prev| wanted.iter().any(|(shadow, _)| shadow == prev));
+        for shadow in stale {
+            if let Err(e) = self.registrar.unregister(&shadow) {
+                tracing::warn!(
+                    "SecureInput fallback: failed to unregister '{}': {}",
+                    shadow.accelerator,
+                    e
+                );
+            }
+        }
+
+        for (shadow, degraded) in wanted {
+            let ok = kept.contains(&shadow) || {
+                match self.registrar.register(&shadow) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        tracing::warn!(
+                            "SecureInput fallback: could not cover {:?} ('{}'): {}",
+                            shadow.action,
+                            shadow.accelerator,
+                            e
+                        );
+                        false
+                    }
+                }
+            };
+            if !ok {
+                next.uncovered.push(shadow.action);
+                continue;
+            }
+            if degraded {
+                next.degraded.push(shadow.action.clone());
+            } else {
+                next.covered.push(shadow.action.clone());
+            }
+            registered.push(shadow);
+        }
+
+        if self.sustained {
+            tracing::info!(
+                "SecureInput fallback active: {} covered, {} degraded, {} uncovered (user impact: {})",
+                next.covered.len(),
+                next.degraded.len(),
+                next.uncovered.len(),
+                next.warning_active()
+            );
+        }
+        self.registered = registered;
+        self.report = next;
+    }
+}
+
+/// A secure-input state change seen by the monitor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecureInputChange {
+    Enabled,
+    Disabled,
+    /// Held for [`SUSTAIN_THRESHOLD`]: keyed shortcuts are blocked, activate the fallback.
+    BecameSustained,
+    /// Released after having been sustained: drop the fallback.
+    SustainEnded,
+}
+
+/// talkloft: the monitor's state transitions, split from the polling thread so they can be
+/// tested with explicit times.
+#[derive(Debug, Clone, Default)]
+pub struct SustainTracker {
+    enabled_since: Option<Instant>,
+    sustained: bool,
+}
+
+impl SustainTracker {
+    pub fn is_sustained(&self) -> bool {
+        self.sustained
+    }
+
+    pub fn observe(&mut self, enabled: bool, now: Instant) -> Vec<SecureInputChange> {
+        let mut changes = Vec::new();
+        match (enabled, self.enabled_since) {
+            (true, None) => {
+                self.enabled_since = Some(now);
+                changes.push(SecureInputChange::Enabled);
+            }
+            (true, Some(since)) => {
+                // Promote to "sustained" after the threshold.
+                if !self.sustained && now.saturating_duration_since(since) >= SUSTAIN_THRESHOLD {
+                    self.sustained = true;
+                    changes.push(SecureInputChange::BecameSustained);
+                }
+            }
+            (false, Some(_)) => {
+                self.enabled_since = None;
+                changes.push(SecureInputChange::Disabled);
+                if std::mem::take(&mut self.sustained) {
+                    changes.push(SecureInputChange::SustainEnded);
+                }
+            }
+            (false, None) => {}
+        }
+        changes
+    }
+}
+
+/// One monitor observation delivered to the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecureInputEvent {
+    pub change: SecureInputChange,
+    /// Looked up when secure input becomes enabled.
+    pub culprit: Option<Culprit>,
+}
+
+/// Polls secure input on a background thread. Dropping it stops the thread.
+pub struct SecureInputMonitor {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl SecureInputMonitor {
+    /// Starts polling. On non-macOS platforms secure input never enables, so nothing is sent.
+    pub fn start(mut on_event: impl FnMut(SecureInputEvent) + Send + 'static) -> Self {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop.clone();
+        let thread = std::thread::Builder::new()
+            .name("talkloft-secure-input".into())
+            .spawn(move || {
+                tracing::info!("secure-input monitor started");
+                let mut tracker = SustainTracker::default();
+                while !thread_stop.load(Ordering::SeqCst) {
+                    std::thread::sleep(POLL_INTERVAL);
+                    for change in tracker.observe(imp::is_enabled(), Instant::now()) {
+                        let culprit = match change {
+                            SecureInputChange::Enabled => imp::lookup_culprit(),
+                            _ => None,
+                        };
+                        match (&change, &culprit) {
+                            (SecureInputChange::Enabled, Some(c)) => {
+                                tracing::info!("SecureInput ENABLED (held by pid {} '{}')", c.pid, c.name)
+                            }
+                            (SecureInputChange::Enabled, None) => {
+                                tracing::info!("SecureInput ENABLED (no visible holder)")
+                            }
+                            (SecureInputChange::Disabled, _) => tracing::info!("SecureInput DISABLED"),
+                            (SecureInputChange::BecameSustained, _) => tracing::warn!(
+                                "SecureInput held for {}s — keyed shortcuts are blocked; activating fallback",
+                                SUSTAIN_THRESHOLD.as_secs()
+                            ),
+                            (SecureInputChange::SustainEnded, _) => {}
+                        }
+                        on_event(SecureInputEvent { change, culprit });
+                    }
+                }
+            })
+            .ok();
+        Self { stop, thread }
+    }
+}
+
+impl Drop for SecureInputMonitor {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::*;
-    use crate::settings::{self, KeyboardImplementation, ShortcutBinding};
-    use log::{debug, error, info, warn};
+    use super::Culprit;
     use std::process::Command;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
-
-    /// How often the monitor thread polls.
-    const POLL_INTERVAL: Duration = Duration::from_secs(1);
-    /// Secure input must be held this long before we treat it as stuck.
-    /// Momentary activation (a password field gaining focus) is normal.
-    const SUSTAIN_THRESHOLD: Duration = Duration::from_secs(3);
 
     #[link(name = "Carbon", kind = "framework")]
     extern "C" {
@@ -144,78 +437,11 @@ mod imp {
         unsafe { IsSecureEventInputEnabled() != 0 }
     }
 
-    #[derive(Debug, Clone)]
-    struct Culprit {
-        pid: i32,
-        name: String,
-    }
-
-    #[derive(Default)]
-    struct FallbackState {
-        /// Bindings shadow-registered through the Tauri/Carbon path (possibly
-        /// with widened modifiers), kept so deactivation unregisters the
-        /// exact strings we registered.
-        registered: Vec<ShortcutBinding>,
-        /// Shadowed with identical semantics
-        covered: Vec<String>,
-        /// Shadowed, but side-specific modifiers widened to either side
-        degraded: Vec<String>,
-        /// Cannot fire at all while secure input is held
-        uncovered: Vec<String>,
-    }
-
-    pub struct SecureInputState {
-        enabled: AtomicBool,
-        sustained: AtomicBool,
-        enabled_since: Mutex<Option<Instant>>,
-        culprit: Mutex<Option<Culprit>>,
-        fallback: Mutex<FallbackState>,
-        /// Serializes fallback registration changes without requiring the
-        /// fallback state lock to be held across global-shortcut plugin calls.
-        fallback_operation: Mutex<()>,
-        recorder_blocked: AtomicBool,
-        cancel_requested: AtomicBool,
-        monitor_started: AtomicBool,
-    }
-
-    impl SecureInputState {
-        pub fn new() -> Self {
-            Self {
-                enabled: AtomicBool::new(false),
-                sustained: AtomicBool::new(false),
-                enabled_since: Mutex::new(None),
-                culprit: Mutex::new(None),
-                fallback: Mutex::new(FallbackState::default()),
-                fallback_operation: Mutex::new(()),
-                recorder_blocked: AtomicBool::new(false),
-                cancel_requested: AtomicBool::new(false),
-                monitor_started: AtomicBool::new(false),
-            }
-        }
-
-        pub fn is_sustained(&self) -> bool {
-            self.sustained.load(Ordering::SeqCst)
-        }
-
-        /// User-visible impact exists: some binding is degraded or dead, or
-        /// the user ran into the blocked shortcut recorder.
-        pub fn warning_active(&self) -> bool {
-            if self.recorder_blocked.load(Ordering::SeqCst) {
-                return true;
-            }
-            if !self.is_sustained() {
-                return false;
-            }
-            let fallback = self.fallback.lock().unwrap();
-            !fallback.degraded.is_empty() || !fallback.uncovered.is_empty()
-        }
-    }
-
     /// Best-effort culprit lookup via the IORegistry session property.
     /// Apple documents no reliable API for this; the PID may be missing
     /// (an app quit while holding secure input) or point at the wrong
     /// process (often the responsible parent, or `loginwindow`).
-    fn lookup_culprit() -> Option<Culprit> {
+    pub fn lookup_culprit() -> Option<Culprit> {
         let out = Command::new("ioreg")
             .args(["-l", "-w", "0"])
             .output()
@@ -246,469 +472,231 @@ mod imp {
 
         Some(Culprit { pid, name })
     }
-
-    pub fn status(app: &AppHandle) -> SecureInputStatus {
-        let enabled = is_enabled();
-        let state = app.state::<SecureInputState>();
-
-        // Culprit discovery shells out to ioreg and is intentionally performed
-        // only by the monitor (or the blocking diagnostic), never by this
-        // synchronous Tauri command.
-        let culprit = state.culprit.lock().unwrap().clone();
-        let fallback = state.fallback.lock().unwrap();
-        SecureInputStatus {
-            enabled,
-            sustained: state.sustained.load(Ordering::SeqCst),
-            culprit_pid: culprit.as_ref().map(|c| c.pid),
-            culprit_name: culprit.map(|c| c.name),
-            fallback_active: !fallback.registered.is_empty(),
-            covered_bindings: fallback.covered.clone(),
-            degraded_bindings: fallback.degraded.clone(),
-            uncovered_bindings: fallback.uncovered.clone(),
-            recorder_blocked: state.recorder_blocked.load(Ordering::SeqCst),
-        }
-    }
-
-    pub fn note_recorder_blocked(app: &AppHandle) {
-        let state = app.state::<SecureInputState>();
-        if !state.recorder_blocked.swap(true, Ordering::SeqCst) {
-            warn!("SecureInput: shortcut recording attempt blocked — surfacing warning");
-            refresh_tray(app);
-            emit_status(app);
-        }
-    }
-
-    fn emit_status(app: &AppHandle) {
-        let payload = status(app);
-        if let Err(e) = app.emit("secure-input-changed", &payload) {
-            error!("Failed to emit secure-input-changed: {e}");
-        }
-    }
-
-    fn refresh_tray(app: &AppHandle) {
-        // No-op before the tray is built; otherwise a diffed, coalesced,
-        // main-thread apply that never blocks this thread.
-        crate::tray::refresh_tray_icon(app);
-    }
-
-    pub fn start_monitor(app: &AppHandle) {
-        let state = app.state::<SecureInputState>();
-        if state.monitor_started.swap(true, Ordering::SeqCst) {
-            return;
-        }
-
-        let app = app.clone();
-        std::thread::spawn(move || {
-            info!("secure-input monitor started");
-            loop {
-                std::thread::sleep(POLL_INTERVAL);
-                let state = app.state::<SecureInputState>();
-                let now_enabled = is_enabled();
-                let was_enabled = state.enabled.swap(now_enabled, Ordering::SeqCst);
-
-                if now_enabled && !was_enabled {
-                    let culprit = lookup_culprit();
-                    match &culprit {
-                        Some(c) => {
-                            info!("SecureInput ENABLED (held by pid {} '{}')", c.pid, c.name)
-                        }
-                        None => info!("SecureInput ENABLED (no visible holder)"),
-                    }
-                    *state.enabled_since.lock().unwrap() = Some(Instant::now());
-                    *state.culprit.lock().unwrap() = culprit;
-                }
-
-                if !now_enabled {
-                    // Clear recorder impact on every disabled sample. A short
-                    // Secure Input episode can otherwise occur entirely
-                    // between polls and leave this flag latched indefinitely.
-                    let was_blocked = state.recorder_blocked.swap(false, Ordering::SeqCst);
-                    if was_enabled {
-                        info!("SecureInput DISABLED");
-                        *state.enabled_since.lock().unwrap() = None;
-                        *state.culprit.lock().unwrap() = None;
-                    }
-
-                    if state.sustained.swap(false, Ordering::SeqCst) {
-                        reconcile_fallback(&app);
-                    } else if was_enabled || was_blocked {
-                        refresh_tray(&app);
-                        emit_status(&app);
-                    }
-                    continue;
-                }
-
-                // Promote to "sustained" after the threshold.
-                if !state.sustained.load(Ordering::SeqCst) {
-                    let held_long_enough = state
-                        .enabled_since
-                        .lock()
-                        .unwrap()
-                        .map(|t| t.elapsed() >= SUSTAIN_THRESHOLD)
-                        .unwrap_or(false);
-                    if held_long_enough {
-                        warn!(
-                            "SecureInput held for {}s — keyed shortcuts are blocked; activating fallback",
-                            SUSTAIN_THRESHOLD.as_secs()
-                        );
-                        state.sustained.store(true, Ordering::SeqCst);
-                        reconcile_fallback(&app);
-                    }
-                }
-            }
-        });
-    }
-
-    fn is_mouse_key(key: &handy_keys::Key) -> bool {
-        key.to_string().to_lowercase().starts_with("mouse")
-    }
-
-    /// Build the Carbon-registrable equivalent of a keyed hotkey.
-    ///
-    /// Carbon has no concept of left/right modifiers, so side-specific
-    /// modifiers widen to the whole group — returned as `degraded: true` so
-    /// the UI can call out the changed matching. The fn key cannot be
-    /// expressed at all (`None`).
-    fn carbon_equivalent(hotkey: &handy_keys::Hotkey) -> Option<(String, bool)> {
-        use handy_keys::Modifiers as M;
-
-        if hotkey.modifiers.contains(M::FN) {
-            return None;
-        }
-
-        let mut widened = M::empty();
-        let mut degraded = false;
-        for group in [M::CTRL, M::OPT, M::SHIFT, M::CMD] {
-            if hotkey.modifiers.intersects(group) {
-                widened |= group;
-                if !hotkey.modifiers.contains(group) {
-                    // Only one side was specified — matching gets wider
-                    degraded = true;
-                }
-            }
-        }
-
-        let carbon_hotkey = handy_keys::Hotkey::new(widened, hotkey.key).ok()?;
-        Some((carbon_hotkey.to_handy_string(), degraded))
-    }
-
-    /// Desired fallback for one binding, computed without plugin calls.
-    enum ShadowPlan {
-        /// Modifier-only or mouse-based; unaffected by secure input.
-        Immune,
-        /// Cannot be represented through Carbon.
-        Uncovered,
-        /// Register this shadow through Carbon.
-        Shadow {
-            shadow: ShortcutBinding,
-            degraded: bool,
-        },
-    }
-
-    fn plan_fallback_binding(id: &str, binding: &ShortcutBinding) -> ShadowPlan {
-        let Ok(hotkey) = binding.current_binding.parse::<handy_keys::Hotkey>() else {
-            warn!(
-                "SecureInput fallback: '{}' has unparseable binding '{}', skipping",
-                id, binding.current_binding
-            );
-            return ShadowPlan::Uncovered;
-        };
-
-        match &hotkey.key {
-            None => {
-                debug!(
-                    "SecureInput fallback: '{}' ('{}') is modifier-only — immune, no shadow needed",
-                    id, binding.current_binding
-                );
-                return ShadowPlan::Immune;
-            }
-            Some(k) if is_mouse_key(k) => {
-                debug!(
-                    "SecureInput fallback: '{}' ('{}') is mouse-based — immune, no shadow needed",
-                    id, binding.current_binding
-                );
-                return ShadowPlan::Immune;
-            }
-            Some(_) => {}
-        }
-
-        let Some((carbon_binding, degraded)) = carbon_equivalent(&hotkey) else {
-            warn!(
-                "SecureInput fallback: '{}' ('{}') cannot be expressed via Carbon",
-                id, binding.current_binding
-            );
-            return ShadowPlan::Uncovered;
-        };
-
-        let mut shadow = binding.clone();
-        shadow.current_binding = carbon_binding;
-        ShadowPlan::Shadow { shadow, degraded }
-    }
-
-    /// Registrations match only when the callback id and Carbon string match.
-    fn same_shadow(a: &ShortcutBinding, b: &ShortcutBinding) -> bool {
-        a.id == b.id && a.current_binding == b.current_binding
-    }
-
-    /// Reconcile fallback registrations without replacing unchanged shadows.
-    /// The operation mutex serializes reconciliations; fallback state is
-    /// unlocked around plugin calls to avoid lock-order inversion.
-    ///
-    /// Carbon sends a release only to the registration that received the press.
-    /// Replacing a held push-to-talk registration loses its release. See #1999.
-    pub fn reconcile_fallback(app: &AppHandle) {
-        let state = app.state::<SecureInputState>();
-        let _operation = state.fallback_operation.lock().unwrap();
-
-        let previous = {
-            let mut fallback = state.fallback.lock().unwrap();
-            std::mem::take(&mut *fallback)
-        };
-
-        let settings = settings::get_settings(app);
-        let eligible = state.is_sustained()
-            && app
-                .try_state::<crate::commands::ShortcutsInitialized>()
-                .is_some()
-            && settings.keyboard_implementation == KeyboardImplementation::HandyKeys;
-
-        let mut next = FallbackState::default();
-        let mut immune = 0usize;
-        let mut wanted: Vec<(String, ShortcutBinding, bool)> = Vec::new();
-        if eligible {
-            for (id, binding) in &settings.bindings {
-                if id == "cancel" && !state.cancel_requested.load(Ordering::SeqCst) {
-                    continue;
-                }
-                if id == "transcribe_with_post_process" && !settings.post_process_enabled {
-                    continue;
-                }
-
-                match plan_fallback_binding(id, binding) {
-                    ShadowPlan::Immune => immune += 1,
-                    ShadowPlan::Uncovered => next.uncovered.push(id.clone()),
-                    ShadowPlan::Shadow { shadow, degraded } => {
-                        wanted.push((id.clone(), shadow, degraded))
-                    }
-                }
-            }
-        }
-
-        // Preserve unchanged registrations; unregister only stale shadows.
-        let (kept, stale): (Vec<ShortcutBinding>, Vec<ShortcutBinding>) =
-            previous.registered.into_iter().partition(|prev| {
-                wanted
-                    .iter()
-                    .any(|(_, shadow, _)| same_shadow(shadow, prev))
-            });
-
-        if !stale.is_empty() {
-            info!(
-                "SecureInput fallback reconciling: removing {} Carbon shadow(s), keeping {}",
-                stale.len(),
-                kept.len()
-            );
-        }
-        for binding in stale {
-            if let Err(e) = crate::shortcut::tauri_impl::unregister_shortcut(app, binding.clone()) {
-                warn!(
-                    "SecureInput fallback: failed to unregister '{}': {}",
-                    binding.current_binding, e
-                );
-            }
-        }
-
-        for (id, shadow, degraded) in wanted {
-            if kept.iter().any(|k| same_shadow(k, &shadow)) {
-                debug!(
-                    "SecureInput fallback: '{}' still registered via Carbon as '{}', left untouched",
-                    id, shadow.current_binding
-                );
-                next.registered.push(shadow);
-                if degraded {
-                    next.degraded.push(id);
-                } else {
-                    next.covered.push(id);
-                }
-                continue;
-            }
-
-            match crate::shortcut::tauri_impl::register_shortcut(app, shadow.clone()) {
-                Ok(()) => {
-                    info!(
-                        "SecureInput fallback: '{}' registered via Carbon as '{}'{}",
-                        id,
-                        shadow.current_binding,
-                        if degraded {
-                            " (widened to either side)"
-                        } else {
-                            ""
-                        }
-                    );
-                    next.registered.push(shadow);
-                    if degraded {
-                        next.degraded.push(id);
-                    } else {
-                        next.covered.push(id);
-                    }
-                }
-                Err(e) => {
-                    warn!(
-                        "SecureInput fallback: could not cover '{}' ('{}'): {}",
-                        id, shadow.current_binding, e
-                    );
-                    next.uncovered.push(id);
-                }
-            }
-        }
-
-        if eligible {
-            info!(
-                "SecureInput fallback active: {} covered, {} degraded, {} uncovered, {} immune (user impact: {})",
-                next.covered.len(),
-                next.degraded.len(),
-                next.uncovered.len(),
-                immune,
-                !next.degraded.is_empty() || !next.uncovered.is_empty()
-            );
-        } else if state.is_sustained()
-            && app
-                .try_state::<crate::commands::ShortcutsInitialized>()
-                .is_none()
-        {
-            debug!("SecureInput fallback deferred until shortcuts are initialized");
-        }
-
-        *state.fallback.lock().unwrap() = next;
-        drop(_operation);
-
-        // The tray sync diffs against what is displayed, so this is free when
-        // the warning state did not change. Lock is released first: the sync
-        // reads app state and must not nest under the operation mutex.
-        refresh_tray(app);
-        emit_status(app);
-    }
-
-    fn schedule_reconcile(app: &AppHandle) {
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            reconcile_fallback(&app);
-        });
-    }
-
-    pub fn register_cancel_fallback(app: &AppHandle) {
-        let state = app.state::<SecureInputState>();
-        state.cancel_requested.store(true, Ordering::SeqCst);
-        // Without sustained Secure Input there are no Carbon shadows to
-        // update. The monitor performs reconciliation when sustained mode is
-        // entered or left, so spawning here would only race the normal tray
-        // state transition for every recording start.
-        if state.is_sustained() {
-            schedule_reconcile(app);
-        }
-    }
-
-    pub fn unregister_cancel_fallback(app: &AppHandle) {
-        let state = app.state::<SecureInputState>();
-        state.cancel_requested.store(false, Ordering::SeqCst);
-        if state.is_sustained() {
-            schedule_reconcile(app);
-        }
-    }
-
-    /// Count-only capture test for the debug window. Opens a short-lived
-    /// keyboard listener and tallies event kinds; key identity is never
-    /// inspected beyond the mouse/keyboard distinction, and nothing about
-    /// individual events is logged or returned.
-    pub async fn run_diagnostic(duration_secs: u32) -> Result<KeyboardDiagnosticReport, String> {
-        tauri::async_runtime::spawn_blocking(move || {
-            let listener = handy_keys::KeyboardListener::new()
-                .map_err(|e| format!("Failed to create keyboard listener: {e}"))?;
-
-            let enabled_at_start = is_enabled();
-            let start = Instant::now();
-            let deadline = start + Duration::from_secs(duration_secs as u64);
-            let (mut key_down, mut key_up, mut flags_changed, mut mouse) = (0u32, 0u32, 0u32, 0u32);
-
-            while Instant::now() < deadline {
-                match listener.try_recv() {
-                    Some(event) => match &event.key {
-                        Some(k) if is_mouse_key(k) => mouse += 1,
-                        Some(_) if event.is_key_down => key_down += 1,
-                        Some(_) => key_up += 1,
-                        None => flags_changed += 1,
-                    },
-                    None => std::thread::sleep(Duration::from_millis(10)),
-                }
-            }
-
-            let enabled = enabled_at_start || is_enabled();
-            let culprit = if enabled { lookup_culprit() } else { None };
-            info!(
-                "keyboard diagnostic: secure_input={} key_down={} key_up={} flags_changed={} mouse={}",
-                enabled, key_down, key_up, flags_changed, mouse
-            );
-
-            Ok(KeyboardDiagnosticReport {
-                secure_input_enabled: enabled,
-                culprit_pid: culprit.as_ref().map(|c| c.pid),
-                culprit_name: culprit.map(|c| c.name),
-                key_down,
-                key_up,
-                flags_changed,
-                mouse,
-                duration_ms: start.elapsed().as_millis() as u32,
-            })
-        })
-        .await
-        .map_err(|e| format!("Diagnostic task failed: {e}"))?
-    }
 }
 
 #[cfg(not(target_os = "macos"))]
 mod imp {
-    use super::*;
-
-    pub struct SecureInputState;
-
-    impl SecureInputState {
-        pub fn new() -> Self {
-            Self
-        }
-        pub fn warning_active(&self) -> bool {
-            false
-        }
-    }
+    use super::Culprit;
 
     pub fn is_enabled() -> bool {
         false
     }
 
-    pub fn start_monitor(_app: &AppHandle) {}
+    pub fn lookup_culprit() -> Option<Culprit> {
+        None
+    }
+}
 
-    pub fn status(_app: &AppHandle) -> SecureInputStatus {
-        SecureInputStatus {
-            enabled: false,
-            sustained: false,
-            culprit_pid: None,
-            culprit_name: None,
-            fallback_active: false,
-            covered_bindings: Vec::new(),
-            degraded_bindings: Vec::new(),
-            uncovered_bindings: Vec::new(),
-            recorder_blocked: false,
+#[cfg(test)]
+mod tests {
+    use handy_keys::{Key, Modifiers};
+    use talkloft_config::{FileKind, HotkeyOrigin, KeyPath};
+
+    use super::*;
+
+    fn binding(action: HotkeyAction, keys: &str) -> RegisteredHotkey {
+        RegisteredHotkey {
+            action,
+            keys: keys.into(),
+            mode: HotkeyMode::PushToTalk,
+            origin: HotkeyOrigin {
+                file: FileKind::Config,
+                path: KeyPath::root().key("hotkeys"),
+            },
         }
     }
 
-    pub fn note_recorder_blocked(_app: &AppHandle) {}
+    fn plan(keys: &str) -> ShadowPlan {
+        plan_fallback_binding(&binding(HotkeyAction::Record, keys), Platform::MacOs)
+    }
 
-    pub fn register_cancel_fallback(_app: &AppHandle) {}
+    #[test]
+    fn modifier_only_and_mouse_bindings_are_immune() {
+        assert_eq!(plan("right_option"), ShadowPlan::Immune);
+        assert_eq!(plan("mouse4"), ShadowPlan::Immune);
+    }
 
-    pub fn unregister_cancel_fallback(_app: &AppHandle) {}
+    #[test]
+    fn keyed_bindings_get_a_carbon_shadow() {
+        let ShadowPlan::Shadow { shadow, degraded } = plan("ctrl+alt+space") else {
+            panic!("shadow expected");
+        };
+        assert!(!degraded);
+        assert_eq!(
+            shadow.hotkey,
+            Hotkey::new(Modifiers::CTRL | Modifiers::OPT, Key::Space).unwrap()
+        );
+        assert_eq!(shadow.accelerator, shadow.hotkey.to_handy_string());
+        assert_eq!(shadow.mode, HotkeyMode::PushToTalk);
+    }
 
-    pub fn reconcile_fallback(_app: &AppHandle) {}
+    #[test]
+    fn side_specific_modifiers_widen_and_degrade() {
+        let ShadowPlan::Shadow { shadow, degraded } = plan("right_cmd+e") else {
+            panic!("shadow expected");
+        };
+        assert!(degraded);
+        assert_eq!(shadow.hotkey, Hotkey::new(Modifiers::CMD, Key::E).unwrap());
+    }
 
-    pub async fn run_diagnostic(_duration_secs: u32) -> Result<KeyboardDiagnosticReport, String> {
-        Err("The keyboard diagnostic is only supported on macOS".to_string())
+    #[test]
+    fn fn_and_unparseable_bindings_are_uncovered() {
+        assert_eq!(plan("fn+e"), ShadowPlan::Uncovered);
+        assert_eq!(plan("hyper+e"), ShadowPlan::Uncovered);
+    }
+
+    #[test]
+    fn tracker_promotes_to_sustained_after_three_seconds() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let mut tracker = SustainTracker::default();
+        assert_eq!(tracker.observe(false, ms(0)), []);
+        assert_eq!(
+            tracker.observe(true, ms(1000)),
+            [SecureInputChange::Enabled]
+        );
+        assert_eq!(tracker.observe(true, ms(3999)), []);
+        assert!(!tracker.is_sustained());
+        assert_eq!(
+            tracker.observe(true, ms(4000)),
+            [SecureInputChange::BecameSustained]
+        );
+        assert_eq!(tracker.observe(true, ms(5000)), []);
+        assert_eq!(
+            tracker.observe(false, ms(6000)),
+            [SecureInputChange::Disabled, SecureInputChange::SustainEnded]
+        );
+        assert!(!tracker.is_sustained());
+    }
+
+    #[test]
+    fn momentary_secure_input_never_sustains() {
+        let t0 = Instant::now();
+        let mut tracker = SustainTracker::default();
+        tracker.observe(true, t0);
+        assert_eq!(
+            tracker.observe(false, t0 + Duration::from_secs(1)),
+            [SecureInputChange::Disabled]
+        );
+        // 다시 켜지면 시간을 처음부터 잰다.
+        tracker.observe(true, t0 + Duration::from_secs(2));
+        assert_eq!(tracker.observe(true, t0 + Duration::from_secs(4)), []);
+    }
+
+    #[derive(Default)]
+    struct FakeCarbon {
+        live: Vec<ShadowBinding>,
+        registrations: usize,
+        refuse: Vec<String>,
+    }
+
+    impl FallbackRegistrar for FakeCarbon {
+        fn register(&mut self, shadow: &ShadowBinding) -> Result<(), String> {
+            if self.refuse.contains(&shadow.accelerator) {
+                return Err("refused".into());
+            }
+            self.registrations += 1;
+            self.live.push(shadow.clone());
+            Ok(())
+        }
+
+        fn unregister(&mut self, shadow: &ShadowBinding) -> Result<(), String> {
+            self.live.retain(|s| s != shadow);
+            Ok(())
+        }
+    }
+
+    fn bindings() -> Vec<RegisteredHotkey> {
+        vec![
+            binding(HotkeyAction::Record, "right_option"),
+            binding(HotkeyAction::Cancel, "escape"),
+            binding(HotkeyAction::PasteLast, "ctrl+alt+v"),
+            binding(HotkeyAction::Profile("en".into()), "right_cmd+e"),
+            binding(HotkeyAction::FixLast, "fn+f"),
+        ]
+    }
+
+    fn actions(shadows: &[ShadowBinding]) -> Vec<HotkeyAction> {
+        shadows.iter().map(|s| s.action.clone()).collect()
+    }
+
+    #[test]
+    fn nothing_is_shadowed_until_sustained() {
+        let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
+        fallback.set_bindings(bindings());
+        assert!(fallback.registrar().live.is_empty());
+        assert!(!fallback.fallback_active());
+        assert!(!fallback.report().warning_active());
+    }
+
+    #[test]
+    fn sustained_secure_input_shadows_keyed_bindings_but_not_cancel_while_idle() {
+        let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
+        fallback.set_bindings(bindings());
+        fallback.set_sustained(true);
+        assert_eq!(
+            actions(&fallback.registrar().live),
+            [HotkeyAction::PasteLast, HotkeyAction::Profile("en".into())]
+        );
+        let report = fallback.report();
+        assert_eq!(report.covered, [HotkeyAction::PasteLast]);
+        assert_eq!(report.degraded, [HotkeyAction::Profile("en".into())]);
+        assert_eq!(report.uncovered, [HotkeyAction::FixLast]);
+        assert!(report.warning_active());
+    }
+
+    #[test]
+    fn cancel_is_shadowed_only_while_requested() {
+        let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
+        fallback.set_bindings(bindings());
+        fallback.set_sustained(true);
+        fallback.set_cancel_requested(true);
+        assert!(actions(&fallback.registrar().live).contains(&HotkeyAction::Cancel));
+        fallback.set_cancel_requested(false);
+        assert!(!actions(&fallback.registrar().live).contains(&HotkeyAction::Cancel));
+    }
+
+    #[test]
+    fn reconcile_keeps_unchanged_shadows_registered() {
+        // Carbon은 누름을 받은 등록에만 뗌을 보낸다. 눌린 채로 다시 등록하면 뗌을 잃는다(Handy #1999).
+        let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
+        fallback.set_bindings(bindings());
+        fallback.set_sustained(true);
+        let before = fallback.registrar().registrations;
+        fallback.set_cancel_requested(true);
+        assert_eq!(
+            fallback.registrar().registrations,
+            before + 1,
+            "cancel만 새로 등록"
+        );
+        fallback.reconcile();
+        assert_eq!(fallback.registrar().registrations, before + 1);
+    }
+
+    #[test]
+    fn sustain_end_unregisters_everything() {
+        let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
+        fallback.set_bindings(bindings());
+        fallback.set_sustained(true);
+        fallback.set_sustained(false);
+        assert!(fallback.registrar().live.is_empty());
+        assert_eq!(*fallback.report(), FallbackReport::default());
+    }
+
+    #[test]
+    fn refused_shadow_is_uncovered() {
+        let carbon = FakeCarbon {
+            refuse: vec![Hotkey::new(Modifiers::CTRL | Modifiers::OPT, Key::V)
+                .unwrap()
+                .to_handy_string()],
+            ..FakeCarbon::default()
+        };
+        let mut fallback = SecureInputFallback::new(carbon, Platform::MacOs);
+        fallback.set_bindings(bindings());
+        fallback.set_sustained(true);
+        assert!(fallback
+            .report()
+            .uncovered
+            .contains(&HotkeyAction::PasteLast));
     }
 }

@@ -5,3 +5,29 @@ edition = "2021" # 가져올 Handy 코드와 같은 에디션 (workspace.md 「�
 rust-version.workspace = true
 license.workspace = true
 publish = false
+
+[dependencies]
+talkloft-config.workspace = true
+handy-keys.workspace = true
+enigo.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-foundation.workspace = true
+objc2-app-kit.workspace = true
+core-foundation.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_DataExchange",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_System_Threading",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_WindowsAndMessaging",
+] }

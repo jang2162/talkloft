@@ -1,8 +1,11 @@
 //! `talkloft traces` 를 실행 파일로 끝까지 돌리는 시험. 임시 DB 에 store API 로 기록을 써 넣고 읽는다.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use common::Sandbox;
 use serde_json::Value;
 use talkloft_store::{
     CorrectionSource, Device, NewCorrection, NewPromptVersion, NewUtterance, OutputMode,
@@ -13,7 +16,9 @@ use talkloft_store::{
 const DAY_MS: i64 = 86_400_000;
 
 fn talkloft(db: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_talkloft"))
+    let sandbox = Sandbox::new();
+    sandbox
+        .command()
         .arg("traces")
         .args(args)
         .arg("--db")
@@ -556,7 +561,8 @@ fn closed_stdout_ends_quietly() {
     }
     drop(store);
     for json_flag in [true, false] {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_talkloft"));
+        let sandbox = Sandbox::new();
+        let mut cmd = sandbox.command();
         cmd.args(["traces", "list", "--limit", "200", "--db"])
             .arg(&db);
         if json_flag {

@@ -1,7 +1,11 @@
 //! `talkloft eval` 을 실행 파일로 끝까지 돌리는 시험. 텍스트 입력만 쓴다(STT·LLM 없음).
 
+mod common;
+
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
+
+use common::Sandbox;
 
 const MANIFEST: &str = "\
 version: 1
@@ -33,7 +37,9 @@ const OUTPUTS_B: &str = r#"{"id":"msg-001","texts":{"stt":"서버 리액트 배�
 "#;
 
 fn talkloft(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_talkloft"))
+    let sandbox = Sandbox::new();
+    sandbox
+        .command()
         .current_dir(dir)
         .env_remove("TALKLOFT_EVAL_AUDIO")
         .args(args)
@@ -329,7 +335,9 @@ fn closed_stdout_ends_quietly() {
             "output too small to fill a pipe: {}",
             full.stdout.len()
         );
-        let mut child = Command::new(env!("CARGO_BIN_EXE_talkloft"))
+        let sandbox = Sandbox::new();
+        let mut child = sandbox
+            .command()
             .current_dir(dir.path())
             .args(&args)
             .stdout(std::process::Stdio::piped())

@@ -1,44 +1,41 @@
 //! `talkloft diagnostics export` 와 CLI 로그 초기화를 실행 파일로 끝까지 돌리는 시험.
 //!
-//! `HOME`·`LOCALAPPDATA`·`APPDATA` 를 임시 폴더로 돌려 실제 데이터 폴더에 로그를 쓰지 않는다.
+//! 실행 파일은 `common::Sandbox` 로 띄운다(실제 데이터 폴더를 건드리지 않는다).
+
+mod common;
 
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
+use common::Sandbox;
 use serde_json::Value;
 
 struct Home {
-    tmp: tempfile::TempDir,
+    sandbox: Sandbox,
 }
 
 impl Home {
     fn new() -> Self {
         Self {
-            tmp: tempfile::tempdir().unwrap(),
+            sandbox: Sandbox::new(),
         }
     }
 
-    /// 이 OS 의 기본 데이터 폴더(data_dir.rs 와 같은 규칙).
+    fn path(&self) -> &Path {
+        self.sandbox.path()
+    }
+
     fn data_dir(&self) -> PathBuf {
-        if cfg!(windows) {
-            self.tmp.path().join("local").join("talkloft")
-        } else {
-            self.tmp
-                .path()
-                .join("Library/Application Support/talkloft/data")
-        }
+        self.sandbox.data_dir()
     }
 
     fn talkloft(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_talkloft"))
+        self.sandbox
+            .command()
             .args(args)
-            .env("HOME", self.tmp.path())
-            .env("LOCALAPPDATA", self.tmp.path().join("local"))
-            .env("APPDATA", self.tmp.path().join("roaming"))
-            .env_remove("TALKLOFT_LOG")
-            .current_dir(self.tmp.path())
+            .current_dir(self.path())
             .output()
             .unwrap()
     }
@@ -67,8 +64,8 @@ fn zip_names(path: &Path) -> Vec<String> {
 }
 
 fn fixture(home: &Home) -> (PathBuf, PathBuf) {
-    let config = home.tmp.path().join("cfg");
-    let data = home.tmp.path().join("data");
+    let config = home.path().join("cfg");
+    let data = home.path().join("data");
     fs::create_dir_all(config.join("prompts")).unwrap();
     fs::create_dir_all(data.join("logs")).unwrap();
     fs::write(config.join("config.yaml"), "version: 1\n").unwrap();
@@ -113,7 +110,7 @@ fn dry_run_lists_without_creating_a_file() {
     );
     assert_eq!(value["output"], Value::Null);
     assert_eq!(value["available_content_logs"], 1);
-    let zips = fs::read_dir(home.tmp.path())
+    let zips = fs::read_dir(home.path())
         .unwrap()
         .filter(|e| {
             e.as_ref()
@@ -130,7 +127,7 @@ fn dry_run_lists_without_creating_a_file() {
 fn export_writes_the_listed_entries() {
     let home = Home::new();
     let (config, data) = fixture(&home);
-    let zip = home.tmp.path().join("out.zip");
+    let zip = home.path().join("out.zip");
     let out = home.talkloft(&[
         "diagnostics",
         "export",

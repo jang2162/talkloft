@@ -30,9 +30,10 @@ use tauri_specta::Event;
 use crate::events::{Notice, PillState};
 
 pub const LABEL: &str = "pill";
-/// 논리 픽셀. 화면(app-ui)이 다듬을 때 함께 고친다.
-const WIDTH: f64 = 260.0;
-const HEIGHT: f64 = 44.0;
+/// 논리 픽셀. 알약 화면(`ui/src/styles.css` 「녹음 알약」)이 창을 가득 채우므로 둘을 함께 고친다. 높이는 두 줄(프로필·음량·
+/// 시간, 그리고 조각 텍스트)이 들어가는 만큼이다.
+const WIDTH: f64 = 320.0;
+const HEIGHT: f64 = 60.0;
 /// 화면 아래 끝에서 띄울 거리(논리 픽셀).
 const BOTTOM_MARGIN: f64 = 72.0;
 /// 캐럿 아래(또는 위)로 띄울 거리(논리 픽셀).

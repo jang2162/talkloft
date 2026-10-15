@@ -6,40 +6,52 @@ import {
   type DiagnosticsExported,
   type DiagnosticsPreview,
 } from "../bindings";
+import { fromResult, type Load } from "./logic";
+import { Badge, ErrorState, Header, Loading } from "./shared";
 
-/** 「일반 → 문제 해결」(logging.md): 내용 디버그 모드 상태와 진단 정보 내보내기. */
+/** 「문제 해결」(logging.md): 내용 디버그 모드 상태와 진단 정보 내보내기. */
 export function Troubleshoot() {
   return (
-    <>
-      <h2>문제 해결</h2>
+    <section>
+      <Header title="문제 해결">문제를 알릴 때 쓸 로그와 진단 정보예요. 앱은 이것을 어디에도 보내지 않아요.</Header>
       <ContentDebug />
       <Diagnostics />
-    </>
+    </section>
   );
 }
 
 function ContentDebug() {
-  const [status, setStatus] = useState<ContentDebugStatus | null>(null);
+  const [load, setLoad] = useState<Load<ContentDebugStatus>>({ state: "loading" });
+  const read = () => void commands.contentDebugStatus().then((r) => setLoad(fromResult(r)));
   useEffect(() => {
-    void commands.contentDebugStatus().then((r) => {
-      if (r.status === "ok") setStatus(r.data);
-    });
-    const off = events.contentDebugStatus.listen((e) => setStatus(e.payload));
+    read();
+    const off = events.contentDebugStatus.listen((e) => setLoad({ state: "ready", data: e.payload }));
     return () => void off.then((f) => f());
   }, []);
 
-  if (!status) return null;
   return (
     <>
-      <h3>내용 디버그 모드</h3>
+      <h2>내용 디버그 모드</h2>
+      {load.state === "loading" && <Loading />}
+      {load.state === "error" && <ErrorState message={load.message} onRetry={read} />}
+      {load.state === "ready" && <ContentDebugBody status={load.data} />}
+    </>
+  );
+}
+
+function ContentDebugBody({ status }: { status: ContentDebugStatus }) {
+  return (
+    <>
       {status.unavailable ? (
-        <p className="warn">로그를 걸지 못해 쓸 수 없어요.</p>
+        <p className="callout tone-warn">로그를 걸지 못해 쓸 수 없어요.</p>
       ) : status.active ? (
-        <p className="warn">
-          켜져 있어요. {status.until_local}까지 받아쓴 내용을 별도 로그 파일에 남겨요.
+        <p className="callout tone-warn">
+          <Badge tone="warn">켜짐</Badge> {status.until_local}까지 받아쓴 내용을 별도 로그 파일에 남겨요.
         </p>
       ) : (
-        <p>꺼져 있어요.</p>
+        <p>
+          <Badge tone="info">꺼짐</Badge> 받아쓴 내용은 로그에 남지 않아요.
+        </p>
       )}
       {/* 켜고 끄는 버튼은 아직 없다: 앱이 설정 파일에 시각을 써 넣는 것은 규칙 6 의 예외로 정해지지 않았다. */}
       <p className="meta">
@@ -78,13 +90,17 @@ function Diagnostics() {
 
   return (
     <>
-      <h3>진단 정보 내보내기</h3>
+      <h2>진단 정보 내보내기</h2>
       <p>로그·설정 파일·시스템 정보를 zip 파일 하나로 만들어요. 어디에도 보내지 않아요.</p>
       {!preview ? (
-        <button onClick={() => showPreview(includeContent)}>포함할 파일 보기</button>
+        <div className="actions">
+          <button type="button" className="secondary" onClick={() => showPreview(includeContent)}>
+            넣을 파일 보기
+          </button>
+        </div>
       ) : (
         <>
-          <ul>
+          <ul className="files">
             {preview.entries.map((e) => (
               <li key={e.path}>
                 <code>{e.path}</code>
@@ -94,7 +110,7 @@ function Diagnostics() {
           </ul>
           <p className="meta">넣지 않는 것: {preview.excluded.join(", ")}</p>
           {preview.content_logs > 0 && (
-            <label>
+            <label className="check">
               <input
                 type="checkbox"
                 checked={includeContent}
@@ -106,20 +122,20 @@ function Diagnostics() {
               내용 디버그 로그도 넣기 (받아쓴 내용이 들어 있어요)
             </label>
           )}
-          <div className="row">
-            <button disabled={busy} onClick={exportZip}>
-              저장할 곳 골라 만들기
+          <div className="actions">
+            <button type="button" disabled={busy} onClick={exportZip}>
+              {busy ? "만드는 중…" : "저장할 곳 골라 만들기"}
             </button>
           </div>
         </>
       )}
       {result && (
-        <p className="ok">
+        <p className="callout tone-ok" role="status">
           만들었어요: <code>{result.path}</code>
           {result.skipped.length > 0 && ` (그사이 지워진 파일 ${result.skipped.length}개는 빠졌어요)`}
         </p>
       )}
-      {error && <pre className="error">{error}</pre>}
+      {error && <ErrorState message={error} />}
     </>
   );
 }

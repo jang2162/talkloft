@@ -11,15 +11,19 @@
 //! 1단계 알약은 키 입력을 받지 않아 nonactivating `NSPanel` 로 바꾸지 않았다 — 키 입력이 필요한 미리보기 패널(5단계)
 //! 때 바꾼다(보고서 「설계와 달라진 점」).
 //!
-//! 위치: 텍스트 커서 근처가 설계지만 캐럿 위치 API 가 platform 에 아직 없어, 설계의 대체 위치인 「활성 화면 아래쪽
-//! 가운데」만 쓴다. 활성 화면은 마우스 커서가 있는 화면으로 본다.
+//! 위치: 숨김에서 보이게 될 때 한 번 캐럿(텍스트 커서)을 읽어 그 아래(넘치면 위)에 놓고, 숨길 때까지 그 자리에 둔다.
+//! 캐럿을 못 읽거나 [`CARET_BUDGET`] 안에 못 읽으면 대체 위치인 「활성 화면(마우스 커서가 있는 화면) 아래쪽 가운데」.
+//! 캐럿 읽기는 마이크를 켠 뒤라 녹음 시작을 늦추지 않고, 알약이 뜨는 것만 그만큼 늦는다. 읽은 위치는 로그에 남기지
+//! 않는다(구현 안내 규칙 3).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use talkloft_platform::{Caret, CaretProbe, Screen, ScreenRect, SystemCaret, place_near_caret};
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, LogicalPosition, Manager, Monitor, PhysicalPosition, Position, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_specta::Event;
 
@@ -31,6 +35,14 @@ const WIDTH: f64 = 260.0;
 const HEIGHT: f64 = 44.0;
 /// 화면 아래 끝에서 띄울 거리(논리 픽셀).
 const BOTTOM_MARGIN: f64 = 72.0;
+/// 캐럿 아래(또는 위)로 띄울 거리(논리 픽셀).
+const CARET_GAP: f64 = 8.0;
+/// 캐럿 읽기 전체 상한. 그 안에 못 읽으면 대체 위치로 띄운다. 알약이 뜨는 것이 이만큼까지 늦을 수 있다 — 길게
+/// 잡으면 녹음이 시작된 줄 모르고, 짧게 잡으면 느린 앱에서 늘 대체 위치가 된다. macOS 는 요청마다 0.1초 상한이 따로
+/// 있다(`talkloft_platform::caret` macOS 구현).
+const CARET_BUDGET: Duration = Duration::from_millis(150);
+/// 캐럿 좌표의 단위. macOS 접근성 좌표는 전역 포인트, Windows 는 물리 픽셀이다(`talkloft_platform::ScreenRect`).
+const CARET_IN_POINTS: bool = cfg!(target_os = "macos");
 /// 알림을 보인 뒤 닫기까지.
 const NOTICE_FOR: Duration = Duration::from_millis(2500);
 /// 녹음을 시작하지 못한 알림. 사유(모델·VAD 모델 없음 등)를 읽을 시간을 더 준다. 같은 사유는 트레이 「할 일」에도 남는다.
@@ -53,11 +65,22 @@ pub fn bottom_center(work_area: Rect, scale: f64) -> (f64, f64) {
     (x.round(), y.max(work_area.y).round())
 }
 
+/// 이 상태를 보고 바꾸는 쪽은 둘이다 — `set`, 그리고 메인 스레드에서 도는 위치 잡기 마무리.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Showing {
+    Hidden,
+    /// 캐럿을 읽는 중. 값은 그 위치 잡기를 시작한 `set` 의 세대 — 그 사이 숨겼다 다시 띄우면 옛 위치 잡기는 버린다.
+    Placing(u64),
+    Shown,
+}
+
 pub struct Pill {
     app: AppHandle,
     /// 알림 자동 닫기가 그 사이 바뀐 상태를 닫지 않게 센다.
     generation: AtomicU64,
     last: Mutex<PillState>,
+    showing: Mutex<Showing>,
+    caret: Arc<dyn CaretProbe + Send + Sync>,
 }
 
 impl Pill {
@@ -80,6 +103,8 @@ impl Pill {
             app: app.clone(),
             generation: AtomicU64::new(0),
             last: Mutex::new(PillState::Hidden),
+            showing: Mutex::new(Showing::Hidden),
+            caret: Arc::new(SystemCaret),
         }))
     }
 
@@ -93,11 +118,40 @@ impl Pill {
             return;
         };
         let visible = !matches!(state, PillState::Hidden);
-        if visible {
-            place(&self.app, &window);
-            show_without_focus(&window);
-        } else {
-            hide(&window);
+        // 잠금 안에서는 상태만 바꾸고 창은 잠금 밖에서 다룬다(`place_and_show` 의 ⚠).
+        let previous = {
+            let mut showing = self.showing.lock().unwrap_or_else(PoisonError::into_inner);
+            let previous = *showing;
+            *showing = match (previous, visible) {
+                (_, false) => Showing::Hidden,
+                (Showing::Hidden, true) => Showing::Placing(generation),
+                // 이미 떠 있거나 위치 잡기가 끝나면 뜬다. 자리는 숨길 때까지 그대로 둔다.
+                (kept, true) => kept,
+            };
+            previous
+        };
+        match (previous, visible) {
+            (_, false) => {
+                // 숨기는 사이 새 녹음이 위치 잡기를 끝냈으면 그 알약을 숨기지 않는다.
+                let this = Arc::clone(self);
+                let target = window.clone();
+                let result = window.run_on_main_thread(move || {
+                    let showing = this.showing.lock().unwrap_or_else(PoisonError::into_inner);
+                    if *showing == Showing::Hidden {
+                        hide(&target);
+                    }
+                });
+                if let Err(error) = result {
+                    tracing::warn!(%error, "pill not hidden");
+                }
+            }
+            (Showing::Hidden, true) => {
+                let this = Arc::clone(self);
+                tauri::async_runtime::spawn(async move {
+                    this.place_and_show(window, generation).await;
+                });
+            }
+            _ => {}
         }
         if let PillState::Notice { notice } = &state {
             let shown_for = match notice {
@@ -114,6 +168,35 @@ impl Pill {
         }
     }
 
+    /// 캐럿을 읽어 위치를 정하고 띄운다.
+    ///
+    /// ⚠ 띄우기는 메인 스레드에서 `showing` 을 다시 보고 한다. 그 사이 `set(Hidden)` 이 왔는데 띄우면 숨김 상태인데
+    /// 알약이 남는다. 잠금을 쥔 채 다른 스레드에서 창을 다루면 안 된다 — `ns_window()`·`hwnd()` 같은 조회는 메인
+    /// 스레드 응답을 기다리므로, 메인 스레드가 `set` 에서 같은 잠금을 기다리면 서로 멈춘다.
+    async fn place_and_show(self: Arc<Self>, window: WebviewWindow, token: u64) {
+        let caret = caret_within(Arc::clone(&self.caret), CARET_BUDGET).await;
+        // 모니터 조회는 메인 스레드를 기다리므로 마무리 밖에서 한다.
+        let position = caret
+            .and_then(|caret| near_caret(&self.app, &caret))
+            .or_else(|| fallback(&self.app));
+        let this = Arc::clone(&self);
+        let target = window.clone();
+        let result = window.run_on_main_thread(move || {
+            let mut showing = this.showing.lock().unwrap_or_else(PoisonError::into_inner);
+            if *showing != Showing::Placing(token) {
+                return;
+            }
+            if let Some(Err(error)) = position.map(|p| target.set_position(p)) {
+                tracing::warn!(%error, "pill not positioned");
+            }
+            show_without_focus(&target);
+            *showing = Showing::Shown;
+        });
+        if let Err(error) = result {
+            tracing::warn!(%error, "pill not shown");
+        }
+    }
+
     /// 화면이 새로 뜬(다시 읽힌) 뒤 지금 상태를 다시 받는다.
     pub fn current(&self) -> PillState {
         self.last
@@ -123,15 +206,74 @@ impl Pill {
     }
 }
 
-fn place(app: &AppHandle, window: &WebviewWindow) {
+/// `budget` 안에 읽은 캐럿. 넘으면 기다리지 않고 `None` — 읽는 스레드는 OS 요청 상한까지 혼자 돌다 끝난다.
+async fn caret_within(probe: Arc<dyn CaretProbe + Send + Sync>, budget: Duration) -> Option<Caret> {
+    let read = tokio::task::spawn_blocking(move || probe.caret());
+    tokio::time::timeout(budget, read).await.ok()?.ok()?
+}
+
+fn near_caret(app: &AppHandle, caret: &Caret) -> Option<Position> {
+    let screens: Vec<Screen> = app
+        .available_monitors()
+        .ok()?
+        .iter()
+        .map(|m| monitor_screen(m, CARET_IN_POINTS))
+        .collect();
+    let (x, y) = place_near_caret(caret, &screens, WIDTH, HEIGHT, CARET_GAP)?;
+    Some(if CARET_IN_POINTS {
+        LogicalPosition::new(x, y).into()
+    } else {
+        PhysicalPosition::new(x, y).into()
+    })
+}
+
+fn monitor_screen(monitor: &Monitor, in_points: bool) -> Screen {
+    let (position, size, area) = (monitor.position(), monitor.size(), monitor.work_area());
+    to_screen(
+        Rect {
+            x: f64::from(position.x),
+            y: f64::from(position.y),
+            width: f64::from(size.width),
+            height: f64::from(size.height),
+        },
+        Rect {
+            x: f64::from(area.position.x),
+            y: f64::from(area.position.y),
+            width: f64::from(area.size.width),
+            height: f64::from(area.size.height),
+        },
+        monitor.scale_factor(),
+        in_points,
+    )
+}
+
+/// Tauri 모니터 값(물리 픽셀)을 캐럿과 같은 단위의 화면으로.
+///
+/// macOS 의 Tauri 「물리 픽셀」은 전역 포인트에 **그 모니터의** 배율을 곱한 값이라(tao `MonitorHandle::position`),
+/// 모니터마다 자기 배율로 나눠야 접근성 좌표(전역 포인트)와 맞는다. 배율이 다른 모니터를 한 배율로 나누면 두 번째
+/// 모니터의 원점이 어긋난다.
+fn to_screen(bounds: Rect, work_area: Rect, scale: f64, in_points: bool) -> Screen {
+    let k = if in_points { 1.0 / scale } else { 1.0 };
+    let convert = |r: Rect| ScreenRect {
+        x: r.x * k,
+        y: r.y * k,
+        width: r.width * k,
+        height: r.height * k,
+    };
+    Screen {
+        bounds: convert(bounds),
+        work_area: convert(work_area),
+        scale: if in_points { 1.0 } else { scale },
+    }
+}
+
+fn fallback(app: &AppHandle) -> Option<Position> {
     let monitor = app
         .cursor_position()
         .ok()
         .and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten())
         .or_else(|| app.primary_monitor().ok().flatten());
-    let Some(monitor) = monitor else {
-        return;
-    };
+    let monitor = monitor?;
     let area = monitor.work_area();
     let (x, y) = bottom_center(
         Rect {
@@ -142,9 +284,7 @@ fn place(app: &AppHandle, window: &WebviewWindow) {
         },
         monitor.scale_factor(),
     );
-    if let Err(error) = window.set_position(PhysicalPosition::new(x, y)) {
-        tracing::warn!(%error, "pill not positioned");
-    }
+    Some(PhysicalPosition::new(x, y).into())
 }
 
 #[cfg(target_os = "macos")]
@@ -248,6 +388,102 @@ mod tests {
         };
         let (x, _) = bottom_center(area, 1.0);
         assert_eq!(x, -1440.0 + (1440.0 - WIDTH) / 2.0);
+    }
+
+    fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn macos_monitors_are_converted_to_points_with_their_own_scale() {
+        // 주 화면 1440×900 포인트 배율 2, 오른쪽에 1920×1080 포인트 배율 1. Tauri 는 각자 자기 배율을 곱해 준다.
+        let main = to_screen(
+            rect(0.0, 0.0, 2880.0, 1800.0),
+            rect(0.0, 50.0, 2880.0, 1750.0),
+            2.0,
+            true,
+        );
+        let right = to_screen(
+            rect(1440.0, 0.0, 1920.0, 1080.0),
+            rect(1440.0, 25.0, 1920.0, 1055.0),
+            1.0,
+            true,
+        );
+        assert_eq!(
+            main.bounds,
+            ScreenRect {
+                x: 0.0,
+                y: 0.0,
+                width: 1440.0,
+                height: 900.0
+            }
+        );
+        assert_eq!(main.work_area.y, 25.0);
+        assert_eq!(main.scale, 1.0);
+        // 두 화면이 포인트 공간에서 맞붙는다.
+        assert_eq!(right.bounds.x, main.bounds.x + main.bounds.width);
+        assert_eq!(right.scale, 1.0);
+    }
+
+    #[test]
+    fn windows_monitors_stay_in_physical_pixels_with_their_scale() {
+        let screen = to_screen(
+            rect(-2560.0, 0.0, 2560.0, 1440.0),
+            rect(-2560.0, 0.0, 2560.0, 1380.0),
+            1.5,
+            false,
+        );
+        assert_eq!(
+            screen.bounds,
+            ScreenRect {
+                x: -2560.0,
+                y: 0.0,
+                width: 2560.0,
+                height: 1440.0
+            }
+        );
+        assert_eq!(screen.scale, 1.5);
+    }
+
+    struct SlowCaret(Duration);
+
+    impl CaretProbe for SlowCaret {
+        fn caret(&self) -> Option<Caret> {
+            std::thread::sleep(self.0);
+            Caret::new(ScreenRect {
+                x: 10.0,
+                y: 10.0,
+                width: 0.0,
+                height: 20.0,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn caret_read_is_abandoned_after_the_budget() {
+        let started = std::time::Instant::now();
+        let caret = caret_within(
+            Arc::new(SlowCaret(Duration::from_secs(2))),
+            Duration::from_millis(50),
+        )
+        .await;
+        assert!(caret.is_none());
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn caret_read_within_the_budget_is_used() {
+        let caret = caret_within(Arc::new(SlowCaret(Duration::ZERO)), Duration::from_secs(5)).await;
+        assert!(caret.is_some());
     }
 
     #[test]

@@ -13,7 +13,7 @@ use talkloft_app::dictation::{
     Context, Delivery, Dictation, HotkeyControl, Output, PendingReceipt, Ports, Recorder,
     Recording, SttSource, UiEvents,
 };
-use talkloft_app::events::{DictationFinished, EditSource, PillState};
+use talkloft_app::events::{DictationFinished, EditSource, PillState, PillTranscriptChanged};
 use talkloft_audio::LevelCallback;
 use talkloft_config::config_file::{LoggingConfig, VadConfig};
 use talkloft_config::{HotkeyAction, Platform};
@@ -162,6 +162,7 @@ impl UiEvents for Quiet {
     fn levels(&self, _: Vec<f32>) {}
     fn finished(&self, _: DictationFinished) {}
     fn open_editor(&self, _: UtteranceId, _: EditSource) {}
+    fn transcript_changed(&self, _: PillTranscriptChanged) {}
 }
 
 #[tokio::test]

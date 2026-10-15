@@ -12,6 +12,11 @@ export const commands = {
 	readiness: () => typedError<Readiness, string>(__TAURI_INVOKE("readiness")),
 	/**  알약 창이 뜰 때 지금 상태를 받는다(이벤트를 놓친 경우). */
 	pillState: () => typedError<PillState, string>(__TAURI_INVOKE("pill_state")),
+	/**
+	 *  녹음 중인 발화의 지금까지 전사된 조각 텍스트. `pill-transcript-changed` 를 받은 알약이 읽는다. 녹음 중이 아니면
+	 *  `None`. 받아쓴 내용이라 로그에 남기지 않는다.
+	 */
+	pillTranscript: () => typedError<string | null, string>(__TAURI_INVOKE("pill_transcript")),
 	recentHistory: (limit: number) => typedError<HistoryItem[], string>(__TAURI_INVOKE("recent_history", { limit })),
 	historyDetail: (id: string) => typedError<{
 	item: HistoryItem,
@@ -76,6 +81,7 @@ export const events = {
 	modelDownload: makeEvent<ModelDownload>("model-download"),
 	navigate: makeEvent<Navigate>("navigate"),
 	pillState: makeEvent<PillState>("pill-state"),
+	pillTranscriptChanged: makeEvent<PillTranscriptChanged>("pill-transcript-changed"),
 	readinessChanged: makeEvent<ReadinessChanged>("readiness-changed"),
 };
 
@@ -282,10 +288,28 @@ export type PillProfile = {
 	source: ProfilePick,
 };
 
-/**  녹음 알약 상태(floating-ui.md 「상태와 화면」의 1단계 범위: 숨김·녹음·처리). 알림은 처리 뒤 잠깐 보인다. */
+/**
+ *  녹음 알약 상태(floating-ui.md 「상태와 화면」의 1단계 범위: 숨김·녹음·처리). 알림은 처리 뒤 잠깐 보인다.
+ * 
+ *  녹음 중 조각 텍스트는 여기 싣지 않는다. [`PillTranscriptChanged`] 를 받은 알약이 명령으로 읽어 간다.
+ */
 export type PillState = { state: "hidden" } | { state: "recording"; profile: PillProfile | null; 
 /**  녹음을 시작한 UTC 밀리초. 경과 시간은 화면이 센다. */
-started_at_ms: number | null } | { state: "processing"; profile: PillProfile | null } | { state: "notice"; notice: Notice };
+started_at_ms: number | null } | { state: "processing"; profile: PillProfile | null } | { state: "notice"; notice: Notice; 
+/**
+ *  다음 녹음 중에 끝난 앞 발화의 알림이다. 녹음 중에는 알약이 녹음을 보이므로 그 녹음의 처리가 끝난 뒤 보인다
+ *  (text-insertion.md 「붙여넣을 수 없는 경우」의 알림).
+ */
+earlier: boolean };
+
+/**
+ *  녹음 중인 발화에 조각 전사가 하나 더 붙었다. 텍스트는 싣지 않는다 — 알약이 `pill_transcript` 명령으로 읽는다
+ *  (이 모듈 머리말).
+ */
+export type PillTranscriptChanged = {
+	/**  지금까지 텍스트가 붙은 조각 수. */
+	chunks: number,
+};
 
 export type PracticeInfo = {
 	/**  handy-keys 표기(`right_option` 등). 녹음 단축키가 없으면 `None`. */

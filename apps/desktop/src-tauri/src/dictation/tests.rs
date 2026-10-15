@@ -24,7 +24,7 @@ use talkloft_store::{Store, UtteranceStatus};
 use tokio::sync::Notify;
 
 use super::*;
-use crate::events::{EditSource, Notice, PillState, ProfilePick};
+use crate::events::{EditSource, Notice, PillState, PillTranscriptChanged, ProfilePick};
 use crate::history;
 
 // --- 가짜 마이크 ---------------------------------------------------------------------------
@@ -345,6 +345,7 @@ struct FakeUi {
     pills: Mutex<Vec<PillState>>,
     finished: Mutex<Vec<DictationFinished>>,
     editors: Mutex<Vec<(UtteranceId, EditSource)>>,
+    transcripts: Mutex<Vec<PillTranscriptChanged>>,
 }
 
 impl UiEvents for FakeUi {
@@ -360,6 +361,10 @@ impl UiEvents for FakeUi {
 
     fn open_editor(&self, id: UtteranceId, source: EditSource) {
         self.editors.lock().unwrap().push((id, source));
+    }
+
+    fn transcript_changed(&self, changed: PillTranscriptChanged) {
+        self.transcripts.lock().unwrap().push(changed);
     }
 }
 
@@ -579,7 +584,8 @@ async fn focus_change_leaves_the_text_on_the_clipboard_only() {
         Some(&PillState::Notice {
             notice: Notice::ClipboardOnly {
                 reason: ClipboardReason::FocusChanged
-            }
+            },
+            earlier: false,
         })
     );
 }
@@ -736,7 +742,8 @@ async fn missing_model_does_not_start_recording() {
     assert!(matches!(
         rig.ui.pills.lock().unwrap().last(),
         Some(PillState::Notice {
-            notice: Notice::NotReady { .. }
+            notice: Notice::NotReady { .. },
+            ..
         })
     ));
 }
@@ -863,7 +870,8 @@ async fn fix_last_without_history_tells_the_user() {
     assert_eq!(
         rig.ui.pills.lock().unwrap().last(),
         Some(&PillState::Notice {
-            notice: Notice::NoHistory
+            notice: Notice::NoHistory,
+            earlier: false,
         })
     );
 }
@@ -881,7 +889,8 @@ async fn silence_inputs_nothing() {
     assert_eq!(
         rig.ui.pills.lock().unwrap().last(),
         Some(&PillState::Notice {
-            notice: Notice::NothingHeard
+            notice: Notice::NothingHeard,
+            earlier: false,
         })
     );
 }
@@ -919,6 +928,7 @@ async fn window_title_never_reaches_the_record() {
 fn no_retry_audio_notice() -> PillState {
     PillState::Notice {
         notice: Notice::NoRetryAudio,
+        earlier: false,
     }
 }
 
@@ -1171,10 +1181,192 @@ async fn retry_that_cannot_start_tells_why_and_stays_idle() {
         Some(&PillState::Notice {
             notice: Notice::NotReady {
                 detail: "vad model missing".into()
-            }
+            },
+            earlier: false,
         })
     );
     assert_eq!(*rig.hotkeys.busy.lock().unwrap(), vec![true, false]);
+}
+
+// --- 알약의 조각 텍스트 -----------------------------------------------------------------
+
+async fn wait_transcripts(rig: &Rig, n: usize) {
+    for _ in 0..500 {
+        if rig.ui.transcripts.lock().unwrap().len() >= n {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("chunk transcripts did not arrive");
+}
+
+/// 녹음 중에 전사된 조각 텍스트를 알약이 읽는다(floating-ui.md 「상태와 화면」). 이벤트에는 텍스트가 없다.
+#[tokio::test]
+async fn chunk_text_so_far_is_readable_while_recording() {
+    let rig = rig(
+        FakeSttSource::new(&["깃헙에", " 올렸어 "]),
+        FakeOutput::new(vec![slack()]),
+    );
+    assert_eq!(rig.dictation.partial_transcript(), None);
+    rig.dictation.handle(&record(CommandKind::Start));
+    wait_transcripts(&rig, 2).await;
+
+    // 사전 치환 전 STT 원문을 core 의 `raw_text` 처럼 공백 하나로 잇는다.
+    assert_eq!(
+        rig.dictation
+            .partial_transcript()
+            .map(|t| t.expose().clone()),
+        Some("깃헙에 올렸어".to_owned())
+    );
+    assert_eq!(
+        *rig.ui.transcripts.lock().unwrap(),
+        vec![
+            PillTranscriptChanged { chunks: 1 },
+            PillTranscriptChanged { chunks: 2 }
+        ]
+    );
+
+    let processing = rig.dictation.handle(&record(CommandKind::Stop)).unwrap();
+    // 키를 떼면 녹음 중 발화가 없으니 읽을 것도 없다.
+    assert_eq!(rig.dictation.partial_transcript(), None);
+    processing.await.unwrap();
+}
+
+/// 키를 뗀 뒤 전사된 꼬리 조각은 알약에 알리지 않는다(처리 중 알약은 조각 텍스트를 보이지 않는다).
+#[tokio::test]
+async fn tail_chunks_after_release_are_not_announced() {
+    let mut stt = FakeSttSource::new(&["안녕", "하세요"]);
+    stt.delay = Duration::from_millis(60);
+    let rig = rig(stt, FakeOutput::new(vec![slack()]));
+    rig.dictation.handle(&record(CommandKind::Start));
+    wait_transcripts(&rig, 1).await;
+    let done = rig
+        .dictation
+        .handle(&record(CommandKind::Stop))
+        .unwrap()
+        .await
+        .unwrap();
+
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    // 두 조각 모두 전사돼 입력됐지만, 알린 것은 녹음 중의 첫 조각뿐이다.
+    assert_eq!(rig.output.pasted_texts(), vec!["안녕 하세요"]);
+    assert_eq!(
+        *rig.ui.transcripts.lock().unwrap(),
+        vec![PillTranscriptChanged { chunks: 1 }]
+    );
+}
+
+// --- 녹음 중에 끝난 앞 발화의 알림 ----------------------------------------------------------
+
+/// 앞 발화를 처리하는 동안 다음 녹음을 시작한다. 앞 발화는 `insert_focus` 앱이 앞에 있을 때 입력하고, 그 사이 다음
+/// 녹음은 계속된다. 돌려주는 것은 앞 발화의 결과다.
+async fn finish_previous_while_recording(rig: &Rig) -> DictationFinished {
+    rig.dictation.handle(&record(CommandKind::Start));
+    let previous = rig.dictation.handle(&record(CommandKind::Stop)).unwrap();
+    rig.dictation.handle(&record(CommandKind::Start));
+    previous.await.unwrap();
+    assert!(rig.dictation.is_recording());
+    wait_finished(rig, 1).await[0].clone()
+}
+
+/// text-insertion.md 「붙여넣을 수 없는 경우」의 알림을 다음 녹음이 덮어 버리지 않는다. 녹음 중에는 녹음 표시를
+/// 지키고, 그 녹음의 처리가 끝나면 앞 발화 알림이라는 표시와 함께 보인다.
+#[tokio::test]
+async fn clipboard_notice_of_the_previous_utterance_shows_after_the_next_recording() {
+    let rig = rig(
+        FakeSttSource::new(&["보낼게"]),
+        // 앞 녹음 시작·다음 녹음 시작 때 Slack, 앞 발화 입력 때 메일(클립보드에만), 다음 발화 입력 때 Slack.
+        FakeOutput::new(vec![slack(), slack(), mail(), slack()]),
+    );
+    let previous = finish_previous_while_recording(&rig).await;
+    assert_eq!(previous.status, "clipboard_only");
+    // 녹음 중에는 알림을 띄우지 않는다.
+    assert!(matches!(
+        rig.ui.pills.lock().unwrap().last(),
+        Some(PillState::Recording { .. })
+    ));
+
+    let next = rig
+        .dictation
+        .handle(&record(CommandKind::Stop))
+        .unwrap()
+        .await
+        .unwrap();
+    assert_eq!(next.status, UtteranceStatus::Inserted);
+    assert_eq!(
+        rig.ui.pills.lock().unwrap().last(),
+        Some(&PillState::Notice {
+            notice: Notice::ClipboardOnly {
+                reason: ClipboardReason::FocusChanged
+            },
+            earlier: true,
+        })
+    );
+    // 녹음마다 켜고, 둘 다 끝난 뒤 한 번 내린다.
+    assert_eq!(*rig.hotkeys.busy.lock().unwrap(), vec![true, true, false]);
+}
+
+/// 다음 녹음을 취소해도 맡아 둔 알림은 보인다.
+#[tokio::test]
+async fn cancelling_the_next_recording_still_shows_the_carried_notice() {
+    let rig = rig(
+        FakeSttSource::new(&["보낼게"]),
+        FakeOutput::new(vec![slack(), slack(), mail()]),
+    );
+    finish_previous_while_recording(&rig).await;
+    rig.dictation
+        .handle(&command(HotkeyAction::Cancel, CommandKind::Trigger));
+    wait_finished(&rig, 2).await;
+    assert_eq!(
+        rig.ui.pills.lock().unwrap().last(),
+        Some(&PillState::Notice {
+            notice: Notice::ClipboardOnly {
+                reason: ClipboardReason::FocusChanged
+            },
+            earlier: true,
+        })
+    );
+}
+
+/// 다음 발화에도 알림이 있으면 그것을 보이고 맡아 둔 것은 버린다. 다음 발화도 클립보드에 남겼으면 앞 발화 텍스트는
+/// 이미 클립보드에 없다 — 앞 발화는 기록 화면에 「클립보드에만」으로 남는다.
+#[tokio::test]
+async fn the_next_utterance_notice_wins_over_the_carried_one() {
+    let rig = rig(
+        FakeSttSource::new(&["보낼게"]),
+        FakeOutput::new(vec![slack(), slack(), mail()]),
+    );
+    finish_previous_while_recording(&rig).await;
+    let next = rig
+        .dictation
+        .handle(&record(CommandKind::Stop))
+        .unwrap()
+        .await
+        .unwrap();
+    assert_eq!(next.status, UtteranceStatus::ClipboardOnly);
+    let pills = rig.ui.pills.lock().unwrap().clone();
+    assert_eq!(
+        pills.last(),
+        Some(&PillState::Notice {
+            notice: Notice::ClipboardOnly {
+                reason: ClipboardReason::FocusChanged
+            },
+            earlier: false,
+        })
+    );
+    assert!(
+        !pills
+            .iter()
+            .any(|p| matches!(p, PillState::Notice { earlier: true, .. })),
+        "{pills:?}"
+    );
+
+    // 그 뒤 발화는 맡아 둔 알림 없이 끝난다.
+    rig.dictate().await;
+    assert_eq!(
+        rig.ui.pills.lock().unwrap().last(),
+        Some(&PillState::Hidden)
+    );
 }
 
 /// 취소처럼 작업을 돌려주지 않는 명령의 처리가 끝나기를 기다린다.

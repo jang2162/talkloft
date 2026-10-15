@@ -8,6 +8,8 @@ use specta::Type;
 use tauri_specta::Event;
 
 /// 녹음 알약 상태(floating-ui.md 「상태와 화면」의 1단계 범위: 숨김·녹음·처리). 알림은 처리 뒤 잠깐 보인다.
+///
+/// 녹음 중 조각 텍스트는 여기 싣지 않는다. [`PillTranscriptChanged`] 를 받은 알약이 명령으로 읽어 간다.
 #[derive(Clone, Debug, PartialEq, Serialize, Type, Event)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum PillState {
@@ -22,7 +24,18 @@ pub enum PillState {
     },
     Notice {
         notice: Notice,
+        /// 다음 녹음 중에 끝난 앞 발화의 알림이다. 녹음 중에는 알약이 녹음을 보이므로 그 녹음의 처리가 끝난 뒤 보인다
+        /// (text-insertion.md 「붙여넣을 수 없는 경우」의 알림).
+        earlier: bool,
     },
+}
+
+/// 녹음 중인 발화에 조각 전사가 하나 더 붙었다. 텍스트는 싣지 않는다 — 알약이 `pill_transcript` 명령으로 읽는다
+/// (이 모듈 머리말).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, Event)]
+pub struct PillTranscriptChanged {
+    /// 지금까지 텍스트가 붙은 조각 수.
+    pub chunks: u32,
 }
 
 /// 알약에 보일 프로필(이름은 프로필 `name`, 없으면 `id`).

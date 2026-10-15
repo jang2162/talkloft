@@ -24,10 +24,12 @@ use tokio::sync::OnceCell;
 use crate::dictation::{
     Delivery, Output, PendingReceipt, Recorder, Recording, SttSource, UiEvents,
 };
-use crate::events::{AudioLevels, DictationFinished, EditSource, PillState, route};
+use crate::events::{
+    AudioLevels, DictationFinished, EditSource, PillState, PillTranscriptChanged, route,
+};
 use crate::readiness::ModelState;
 use crate::shell::idle::{IdleRevert, Lease};
-use crate::shell::pill::Pill;
+use crate::shell::pill::{self, Pill};
 use crate::shell::windows;
 
 // --- 마이크 -----------------------------------------------------------------------------------
@@ -433,5 +435,12 @@ impl UiEvents for TauriUi {
 
     fn open_editor(&self, id: UtteranceId, source: EditSource) {
         windows::open_main(&self.app, &route::edit(&id.to_string(), source));
+    }
+
+    fn transcript_changed(&self, changed: PillTranscriptChanged) {
+        // 알약 창에만 보낸다. 텍스트는 싣지 않는다(알약이 `pill_transcript` 로 읽는다).
+        if let Err(error) = changed.emit_to(&self.app, pill::LABEL) {
+            tracing::warn!(%error, "pill transcript change not delivered");
+        }
     }
 }

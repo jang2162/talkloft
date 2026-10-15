@@ -185,7 +185,7 @@ impl Pill {
             }
             Step::Keep => {}
         }
-        if let PillState::Notice { notice } = &state {
+        if let PillState::Notice { notice, .. } = &state {
             let shown_for = match notice {
                 Notice::NotReady { .. } => NOT_READY_FOR,
                 _ => NOTICE_FOR,

@@ -12,8 +12,9 @@ use talkloft_config::config_file::VadConfig;
 use talkloft_config::profiles::Output as ProfileOutput;
 use talkloft_config::{HotkeyAction, Platform, Profile};
 use talkloft_core::{
-    AudioSource, CancelToken, Outcome, ProfileChoice, ProfileMatcher, ProfileSource,
-    RecordingSession, SessionOutput, SttChain, Trace, TraceContext, TraceRecorder,
+    AudioSource, CancelToken, ChainEntry, Outcome, ProfileChoice, ProfileMatcher, ProfileSource,
+    ProviderError, RecordingSession, Sensitive, SessionOutput, SttCapabilities, SttChain,
+    SttProvider, SttRequest, SttResult, Trace, TraceContext, TraceRecorder, async_trait,
 };
 use talkloft_platform::{
     ClipboardOnlyReason, CommandKind, FocusError, FocusedApp, HotkeyCommand, InsertOptions,
@@ -26,7 +27,8 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::events::{
-    ClipboardReason, DictationFinished, EditSource, Notice, PillProfile, PillState, ProfilePick,
+    ClipboardReason, DictationFinished, EditSource, Notice, PillProfile, PillState,
+    PillTranscriptChanged, ProfilePick,
 };
 use crate::history;
 
@@ -99,6 +101,8 @@ pub trait UiEvents: Send + Sync {
     fn levels(&self, levels: Vec<f32>);
     fn finished(&self, finished: DictationFinished);
     fn open_editor(&self, id: UtteranceId, source: EditSource);
+    /// 녹음 중인 발화에 조각 텍스트가 붙었다. 텍스트는 넘기지 않는다 — 화면이 [`Dictation::partial_transcript`] 로 읽는다.
+    fn transcript_changed(&self, changed: PillTranscriptChanged);
 }
 
 pub struct Ports {
@@ -141,6 +145,8 @@ struct State {
     processing: HashMap<UtteranceId, CancelToken>,
     /// `retry_last` 가 다시 처리할 마지막 녹음 하나.
     last_audio: Option<LastAudio>,
+    /// 녹음 중에 끝난 앞 발화의 알림. 그 녹음의 처리가 끝나면 보인다([`Dictation::settle`]).
+    carried: Option<Notice>,
 }
 
 /// 녹음 중인 발화.
@@ -149,6 +155,107 @@ struct Active {
     /// 세션과 같은 녹음. 키를 뗀 순간 처리 작업을 기다리지 않고 마이크를 멈추고 녹음 전체를 받으려고 따로 쥔다.
     source: Arc<dyn Recording>,
     job: Job,
+    /// 지금까지 전사된 조각 텍스트(알약 표시용).
+    partial: Arc<Partial>,
+}
+
+/// 녹음 중인 발화의 조각 텍스트(floating-ui.md 「상태와 화면」의 녹음 줄). 받아쓴 내용이라 로그에 남기지 않고(규칙 3),
+/// 화면이 명령으로 읽어 간다. 키를 떼면 닫아 꼬리 조각은 더 모으지 않는다 — 처리 중 알약은 조각 텍스트를 보이지 않는다.
+struct Partial {
+    /// `None` 이면 닫혔다.
+    text: Mutex<Option<Sensitive<String>>>,
+    chunks: std::sync::atomic::AtomicU32,
+}
+
+impl Partial {
+    fn open() -> Self {
+        Self {
+            text: Mutex::new(Some(Sensitive::default())),
+            chunks: std::sync::atomic::AtomicU32::new(0),
+        }
+    }
+
+    /// 조각 텍스트를 하나 붙인다. core 의 `raw_text` 처럼 앞뒤 공백을 걷고 공백 하나로 잇는다. 붙였으면 조각 수.
+    fn push(&self, chunk: &str) -> Option<u32> {
+        let chunk = chunk.trim();
+        if chunk.is_empty() {
+            return None;
+        }
+        let mut text = self.text.lock().unwrap_or_else(PoisonError::into_inner);
+        let text = text.as_mut()?;
+        let mut joined = text.expose().clone();
+        if !joined.is_empty() {
+            joined.push(' ');
+        }
+        joined.push_str(chunk);
+        *text = Sensitive::new(joined);
+        Some(
+            self.chunks
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1,
+        )
+    }
+
+    fn close(&self) {
+        *self.text.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    fn get(&self) -> Option<Sensitive<String>> {
+        self.text
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// STT 제공자를 감싸 성공한 조각 텍스트를 [`Partial`] 에 붙인다. 체인·시간 제한·취소는 그대로다.
+struct TeeStt {
+    inner: Arc<dyn SttProvider>,
+    partial: Arc<Partial>,
+    ui: Arc<dyn UiEvents>,
+}
+
+#[async_trait]
+impl SttProvider for TeeStt {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    fn capabilities(&self) -> SttCapabilities {
+        self.inner.capabilities()
+    }
+
+    async fn transcribe(
+        &self,
+        req: SttRequest,
+        cancel: CancelToken,
+    ) -> Result<SttResult, ProviderError> {
+        let result = self.inner.transcribe(req, cancel).await;
+        if let Ok(ok) = &result
+            && let Some(chunks) = self.partial.push(ok.text.expose())
+        {
+            self.ui.transcript_changed(PillTranscriptChanged { chunks });
+        }
+        result
+    }
+}
+
+/// 체인의 칸마다 [`TeeStt`] 를 씌운다.
+fn tee_chain(chain: &SttChain, partial: &Arc<Partial>, ui: &Arc<dyn UiEvents>) -> Arc<SttChain> {
+    Arc::new(SttChain::new(
+        chain
+            .entries()
+            .iter()
+            .map(|entry| {
+                let tee: Arc<dyn SttProvider> = Arc::new(TeeStt {
+                    inner: Arc::clone(&entry.provider),
+                    partial: Arc::clone(partial),
+                    ui: Arc::clone(ui),
+                });
+                ChainEntry::new(tee, entry.timeout)
+            })
+            .collect(),
+    ))
 }
 
 /// 마지막 발화의 오디오(hotkeys-profiles.md 「전역 단축키 목록」). 메모리에만 두고, 다음 녹음이 시작되거나 앱이 끝나면
@@ -222,6 +329,11 @@ impl Dictation {
         self.lock().recording.is_some()
     }
 
+    /// 녹음 중인 발화의 지금까지 전사된 조각 텍스트(알약이 읽는다). 녹음 중이 아니면 `None`.
+    pub fn partial_transcript(&self) -> Option<Sensitive<String>> {
+        self.lock().recording.as_ref().and_then(|a| a.partial.get())
+    }
+
     fn start(self: &Arc<Self>, forced: Option<&str>) -> Option<JoinHandle<Processed>> {
         if self.is_recording() {
             return None;
@@ -259,9 +371,10 @@ impl Dictation {
                 return None;
             }
         };
+        let partial = Arc::new(Partial::open());
         let session = RecordingSession::start(
             Arc::clone(&source) as Arc<dyn AudioSource>,
-            chain,
+            tee_chain(&chain, &partial, &self.ports.ui),
             assembly.stt_settings(profile),
         );
         tracing::info!(
@@ -288,6 +401,7 @@ impl Dictation {
                 session,
                 source,
                 job,
+                partial,
             });
             // 다음 녹음이 시작되면 앞 발화의 오디오는 버린다.
             state.last_audio = None;
@@ -312,7 +426,9 @@ impl Dictation {
             session,
             source,
             job,
+            partial,
         } = active;
+        partial.close();
         // `AudioSource::stop` 은 여러 번 불러도 된다. `finish_at` 이 한 번 더 부른다.
         if job.cancel.is_cancelled() {
             source.stop();
@@ -518,22 +634,47 @@ impl Dictation {
     }
 
     /// 처리 하나가 끝났다. 녹음도 다른 처리도 없으면 `cancel` 을 내리고 알약을 닫거나 알림을 띄운다.
+    ///
+    /// 녹음 중에 끝난 발화의 알림은 버리지 않고 맡아 두었다가(`carried`), 녹음이 끝나고 처리까지 마쳐 한가해지면 보인다
+    /// (text-insertion.md 「붙여넣을 수 없는 경우」의 알림). 그 발화에 자기 알림이 있으면 자기 것을 보이고 맡은 것은
+    /// 버린다 — 알약은 알림을 하나만 보이고, 뒤 발화도 클립보드에 남았으면 앞 발화 텍스트는 이미 클립보드에 없다.
+    /// 버린 알림의 발화는 기록 화면이 「클립보드에만」·「실패」로 따로 표시한다.
     fn settle(&self, id: UtteranceId, notice: Option<Notice>) {
-        let idle = {
+        let (idle, show) = {
             let mut state = self.lock();
             state.processing.remove(&id);
-            state.recording.is_none() && state.processing.is_empty()
+            if state.recording.is_some() {
+                if let Some(notice) = notice {
+                    state.carried = Some(notice);
+                }
+                (false, None)
+            } else {
+                let idle = state.processing.is_empty();
+                let show = match notice {
+                    Some(notice) => {
+                        state.carried = None;
+                        Some(PillState::Notice {
+                            notice,
+                            earlier: false,
+                        })
+                    }
+                    None if idle => Some(match state.carried.take() {
+                        Some(notice) => PillState::Notice {
+                            notice,
+                            earlier: true,
+                        },
+                        None => PillState::Hidden,
+                    }),
+                    None => None,
+                };
+                (idle, show)
+            }
         };
         if idle {
             self.ports.hotkeys.set_busy(false);
         }
-        if self.is_recording() {
-            return;
-        }
-        match notice {
-            Some(notice) => self.ports.ui.pill(PillState::Notice { notice }),
-            None if idle => self.ports.ui.pill(PillState::Hidden),
-            None => {}
+        if let Some(state) = show {
+            self.ports.ui.pill(state);
         }
     }
 
@@ -599,7 +740,10 @@ impl Dictation {
 
     fn notice(&self, notice: Notice) {
         if !self.is_recording() {
-            self.ports.ui.pill(PillState::Notice { notice });
+            self.ports.ui.pill(PillState::Notice {
+                notice,
+                earlier: false,
+            });
         }
     }
 

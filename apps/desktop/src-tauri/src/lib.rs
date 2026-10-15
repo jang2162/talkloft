@@ -29,6 +29,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::startup_error,
             commands::readiness,
             commands::pill_state,
+            commands::pill_transcript,
             commands::recent_history,
             commands::history_detail,
             commands::save_correction,
@@ -56,6 +57,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         ])
         .events(collect_events![
             events::PillState,
+            events::PillTranscriptChanged,
             events::AudioLevels,
             events::DictationFinished,
             events::Navigate,

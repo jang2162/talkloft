@@ -52,6 +52,17 @@ pub fn pill_state(shell: State<'_, Shell>) -> Result<PillState> {
     Ok(services(&shell)?.pill.current())
 }
 
+/// 녹음 중인 발화의 지금까지 전사된 조각 텍스트. `pill-transcript-changed` 를 받은 알약이 읽는다. 녹음 중이 아니면
+/// `None`. 받아쓴 내용이라 로그에 남기지 않는다.
+#[tauri::command]
+#[specta::specta]
+pub fn pill_transcript(shell: State<'_, Shell>) -> Result<Option<String>> {
+    Ok(services(&shell)?
+        .dictation
+        .partial_transcript()
+        .map(|text| text.expose().clone()))
+}
+
 // --- 기록 ---------------------------------------------------------------------------------
 
 #[tauri::command]

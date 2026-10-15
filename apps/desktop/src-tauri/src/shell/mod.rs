@@ -15,7 +15,7 @@ use std::time::Duration;
 use talkloft_config::Platform;
 use talkloft_config::config_file::{LoggingConfig, VadBackend};
 use talkloft_platform::{PermissionState, check_permissions};
-use talkloft_runtime::logging::{self, ContentLog, LogKind, LogOptions, Logging, SystemInfo};
+use talkloft_runtime::logging::{self, ContentLog, LogKind, LogOptions, Logging};
 use talkloft_runtime::{Paths, Runtime, RuntimeOptions};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
@@ -261,19 +261,19 @@ impl Services {
         content_debug::current(self.content.as_ref())
     }
 
-    /// 내용 디버그 모드가 켜지거나 꺼졌으면(끝 시각이 지난 것 포함) 트레이와 화면에 알린다. 1초마다 돈다.
+    /// 내용 디버그 모드 표시를 트레이에 맞추고, 켜지거나 꺼졌으면(끝 시각이 지난 것 포함) 화면에 알린다. 1초마다
+    /// 돈다. 잠근 채 상태를 읽고 반영한다 — 1초 확인과 다시 읽기가 겹쳐도 늦게 읽은 상태가 마지막에 반영된다.
+    /// 트레이는 이미 반영한 것이면 아무것도 하지 않고, 실패했으면 다음 확인 때 다시 시도한다.
     pub fn refresh_content_debug(&self) {
-        let status = self.content_debug();
         let mut last = lock(&self.last_content_debug);
-        if last.as_ref() == Some(&status) {
-            return;
-        }
-        *last = Some(status.clone());
-        drop(last);
+        let status = self.content_debug();
         if let Some(tray) = self.tray.get() {
             tray.set_content_debug(&status);
         }
-        let _ = status.emit(&self.app);
+        if last.as_ref() != Some(&status) {
+            *last = Some(status.clone());
+            let _ = status.emit(&self.app);
+        }
     }
 
     /// 진단 zip 의 입력. `system.txt` 는 runtime 의 `SystemInfo` 뒤에 앱만 아는 줄을 붙인다.
@@ -281,23 +281,16 @@ impl Services {
         &self,
         include_content_logs: bool,
     ) -> talkloft_runtime::logging::DiagnosticsInput {
-        let assembly = self.runtime.assembly();
-        let paths = self.runtime.paths();
-        let mut system = SystemInfo {
-            executable: "talkloft-app",
-            version: env!("CARGO_PKG_VERSION"),
-            data_dir: &paths.data_dir,
-            config: Some(&assembly.config().config),
-            engine: Some(self.runtime.engine()),
-        }
-        .collect();
-        system.extend(diagnostics::app_lines(&AppFacts {
-            spec: model_setup::device_spec(),
-            permissions: check_permissions(),
-            hotkeys: self.hotkeys.state(),
-        }));
+        let system = diagnostics::system_lines(
+            &self.runtime,
+            &AppFacts {
+                spec: model_setup::device_spec(),
+                permissions: check_permissions(),
+                hotkeys: self.hotkeys.state(),
+            },
+        );
         diagnostics::input(
-            paths,
+            self.runtime.paths(),
             system,
             include_content_logs,
             jiff::Zoned::now().date(),
@@ -333,7 +326,7 @@ impl Services {
             return;
         }
         *last = Some(readiness.clone());
-        drop(last);
+        // 잠근 채 알린다: 겹친 두 호출이 반영 순서를 뒤집어 트레이에 낡은 상태가 남지 않게.
         if let Some(tray) = self.tray.get() {
             tray.update(&readiness);
         }

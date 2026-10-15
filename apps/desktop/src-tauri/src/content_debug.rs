@@ -67,6 +67,35 @@ pub fn tray_text(status: &ContentDebugStatus) -> Option<String> {
     })
 }
 
+/// 트레이 아이콘 오른쪽 위에 빨간 점(흰 테두리)을 그린 RGBA. 이미지 자산 없이 앱 아이콘에서 만든다.
+pub fn badge_rgba(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let mut out = rgba.to_vec();
+    let (w, h) = (f64::from(width), f64::from(height));
+    let radius = w.min(h) * 0.24;
+    let ring = (radius * 0.28).max(1.0);
+    let (cx, cy) = (w - radius - ring, radius + ring);
+    for y in 0..height {
+        for x in 0..width {
+            let (dx, dy) = (f64::from(x) + 0.5 - cx, f64::from(y) + 0.5 - cy);
+            let d = (dx * dx + dy * dy).sqrt();
+            let color = if d <= radius {
+                BADGE
+            } else if d <= radius + ring {
+                [255, 255, 255, 255]
+            } else {
+                continue;
+            };
+            let i = ((y * width + x) * 4) as usize;
+            if let Some(px) = out.get_mut(i..i + 4) {
+                px.copy_from_slice(&color);
+            }
+        }
+    }
+    out
+}
+
+const BADGE: [u8; 4] = [229, 72, 77, 255];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,5 +144,21 @@ mod tests {
         assert!(status.unavailable);
         assert!(!status.active);
         assert_eq!(tray_text(&status), None);
+    }
+
+    #[test]
+    fn badge_paints_the_top_right_corner_only() {
+        let (w, h) = (32_u32, 32_u32);
+        let icon = vec![10_u8; (w * h * 4) as usize];
+        let badged = badge_rgba(&icon, w, h);
+        let px = |x: u32, y: u32| &badged[((y * w + x) * 4) as usize..][..4];
+
+        assert_eq!(badged.len(), icon.len());
+        // 점의 가운데(오른쪽 위)는 빨강, 반대쪽 구석과 가운데는 그대로다.
+        assert_eq!(px(w - 10, 9), BADGE);
+        assert_eq!(px(1, h - 2), [10, 10, 10, 10]);
+        assert_eq!(px(w / 2 - 4, h / 2 + 4), [10, 10, 10, 10]);
+        // 흰 테두리가 있다.
+        assert!(badged.chunks(4).any(|p| p == [255, 255, 255, 255]));
     }
 }

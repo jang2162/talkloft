@@ -163,7 +163,6 @@ fn export_writes_app_lines_and_leaves_content_logs_out_by_default() {
     );
     assert!(system.contains("permission.accessibility: granted\n"));
     assert!(system.contains("hotkey.cancel: 실패 keys=escape"));
-    assert!(!system.contains("a91e"), "{system}");
     // 설정 사본은 runtime 이 가린다(앱이 그 길을 거치는지만 본다).
     assert!(!read(&out, "config/config.yaml").contains("PLAIN-5d21"));
 }
@@ -221,4 +220,73 @@ fn file_name_and_extension() {
         with_zip_extension("a/b.ZIP".into()),
         std::path::PathBuf::from("a/b.ZIP")
     );
+}
+
+/// 실제 `Runtime` 으로 만든 `system.txt` 에 사용자 이름이 든 경로(데이터 폴더, `model_path`, 받는 중인 모델 파일)가
+/// 없다. 경로가 섞일 수 있는 곳은 runtime 의 `SystemInfo` 라, 앱이 그것을 거쳐 만드는 줄 전체를 본다.
+#[test]
+fn system_txt_from_the_runtime_has_no_user_paths() {
+    use std::ffi::OsString;
+    use std::sync::Arc;
+
+    use talkloft_config::{FileKind, Platform};
+    use talkloft_engine::catalog::Catalog;
+    use talkloft_engine::models::ModelStore;
+    use talkloft_engine::supervisor::SupervisorOptions;
+    use talkloft_runtime::secrets::MemorySecretStore;
+    use talkloft_runtime::{RuntimeOptions, Secrets};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join(USER);
+    let paths = Paths::new(root.join("config"), root.join("data"));
+    let options = || RuntimeOptions {
+        paths: paths.clone(),
+        platform: Platform::MacOs,
+        secrets: Secrets::new(
+            Arc::new(MemorySecretStore::new()),
+            |_: &str| None::<OsString>,
+        ),
+        resource_dir: None,
+        engine: SupervisorOptions::default(),
+    };
+    // 기본 설정을 만든 뒤 카탈로그 밖 모델(`model_path`)을 사용자 폴더 안에 둔 제공자를 더한다.
+    drop(Runtime::start(options()).unwrap());
+    let config_path = paths.config_dir.join(FileKind::Config.file_name());
+    let text = fs::read_to_string(&config_path).unwrap();
+    let model_path = root.join("models/mine.gguf");
+    let text = text.replacen(
+        "  providers:\n",
+        &format!(
+            "  providers:\n    mine:\n      type: transcribe_cpp\n      model_path: \"{}\"\n",
+            model_path.display().to_string().replace('\\', "/")
+        ),
+        1,
+    );
+    fs::write(&config_path, text).unwrap();
+    // 받다 만 카탈로그 모델 하나(모델 파일 경로가 줄에 새지 않는지).
+    let model = &Catalog::builtin().models[0];
+    let file = &model.files[0];
+    let part = ModelStore::new(&paths.data_dir).file_path(model, file);
+    fs::create_dir_all(part.parent().unwrap()).unwrap();
+    let mut part = part.into_os_string();
+    part.push(".part");
+    fs::write(part, b"abc").unwrap();
+    let (runtime, _) = Runtime::start(options()).unwrap();
+
+    let lines = system_lines(&runtime, &facts());
+
+    assert!(
+        lines.iter().any(|(k, _)| k == "stt.mine.model"),
+        "카탈로그 밖 제공자 줄이 있어야 시험이 경로를 본다: {lines:?}"
+    );
+    assert!(
+        lines.iter().any(|(k, _)| k.starts_with("model.")),
+        "{lines:?}"
+    );
+    assert!(lines.iter().any(|(k, _)| k == "ram"), "{lines:?}");
+    let out = root.join("out.zip");
+    export(&input(&paths, lines, false, today()), &out).unwrap();
+    let system = read(&out, "system.txt");
+    assert!(!system.contains("a91e"), "{system}");
+    assert!(!system.contains("mine.gguf"), "{system}");
 }

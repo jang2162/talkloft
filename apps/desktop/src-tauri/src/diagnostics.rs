@@ -11,8 +11,10 @@ use jiff::civil::Date;
 use serde::Serialize;
 use specta::Type;
 use talkloft_platform::{PermissionState, PermissionStatus};
-use talkloft_runtime::Paths;
-use talkloft_runtime::logging::{DiagnosticsInput, plan_diagnostics, write_diagnostics};
+use talkloft_runtime::logging::{
+    DiagnosticsInput, SystemInfo, plan_diagnostics, write_diagnostics,
+};
+use talkloft_runtime::{Paths, Runtime};
 
 use crate::model_setup::DeviceSpec;
 use crate::readiness::HotkeyState;
@@ -23,6 +25,22 @@ pub struct AppFacts {
     pub spec: DeviceSpec,
     pub permissions: PermissionStatus,
     pub hotkeys: HotkeyState,
+}
+
+/// `system.txt` 의 줄: runtime 의 [`SystemInfo`](실행 파일·OS·STT 제공자·받은 모델·불러온 모델) 뒤에 앱만 아는
+/// 줄([`app_lines`])을 붙인다. 데이터 폴더·모델 파일 경로는 어느 줄에도 넣지 않는다.
+pub fn system_lines(runtime: &Runtime, facts: &AppFacts) -> Vec<(String, String)> {
+    let assembly = runtime.assembly();
+    let mut lines = SystemInfo {
+        executable: "talkloft-app",
+        version: env!("CARGO_PKG_VERSION"),
+        data_dir: &runtime.paths().data_dir,
+        config: Some(&assembly.config().config),
+        engine: Some(runtime.engine()),
+    }
+    .collect();
+    lines.extend(app_lines(facts));
+    lines
 }
 
 /// `SystemInfo::collect` 뒤에 붙일 `이름: 값` 줄.
@@ -193,19 +211,25 @@ pub fn default_file_name(now: &jiff::Zoned) -> String {
 }
 
 /// 만든 zip 을 파일 관리자에서 골라 보인다(logging.md: 「만든 뒤 파일 위치를 연다」).
+#[cfg(windows)]
 pub fn reveal(path: &Path) -> std::io::Result<()> {
-    let mut command = if cfg!(windows) {
-        let mut command = std::process::Command::new("explorer");
-        let mut arg = std::ffi::OsString::from("/select,");
-        arg.push(path);
-        command.arg(arg);
-        command
-    } else {
-        let mut command = std::process::Command::new("open");
-        command.arg("-R").arg(path);
-        command
-    };
-    command.spawn().map(drop)
+    use std::os::windows::process::CommandExt;
+    // explorer 는 인자 전체를 감싼 따옴표(`"/select,C:\a b\c.zip"`, std 가 공백 있는 인자에 붙인다)를 읽지 못해 다른
+    // 폴더를 연다. 경로만 따옴표로 감싸 그대로 넘긴다. Windows 경로에는 따옴표가 들어갈 수 없다.
+    std::process::Command::new("explorer")
+        .raw_arg(format!("/select,\"{}\"", path.display()))
+        .spawn()
+        .map(drop)
+}
+
+/// 만든 zip 을 파일 관리자에서 골라 보인다(logging.md: 「만든 뒤 파일 위치를 연다」).
+#[cfg(not(windows))]
+pub fn reveal(path: &Path) -> std::io::Result<()> {
+    std::process::Command::new("open")
+        .arg("-R")
+        .arg(path)
+        .spawn()
+        .map(drop)
 }
 
 /// 대화 상자가 돌려준 경로에 `.zip` 이 없으면 붙인다.

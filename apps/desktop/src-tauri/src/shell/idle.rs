@@ -82,10 +82,8 @@ impl Drop for Lease {
         let inner = Arc::clone(&self.0);
         self.0.runtime.spawn(async move {
             tokio::time::sleep_until(deadline).await;
-            let idle = {
-                let state = inner.lock();
-                state.leases == 0 && state.generation == generation
-            };
+            // 그 사이 임대가 생겼으면(끝났든 아니든) 세대가 바뀌었다.
+            let idle = inner.lock().generation == generation;
             if idle {
                 (inner.revert)();
             }

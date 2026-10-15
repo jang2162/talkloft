@@ -362,12 +362,20 @@ async fn results_and_cache_default_to_the_manifest_folder() {
     let value: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
     assert_eq!(value["run"]["pipeline"]["cache_hits"], 1);
     assert!(fixture.root().join("results/dflt/items.jsonl").is_file());
+    // 결과 폴더는 스스로 안을 가린다(루트 .gitignore 가 가리지 않는 자리에 생겨도 git 이 보지 않는다).
+    assert_eq!(
+        std::fs::read_to_string(fixture.root().join("results/.gitignore")).unwrap(),
+        "*\n"
+    );
     // 작업 폴더에는 아무것도 생기지 않는다(받아쓴 텍스트가 든 결과·캐시가 .gitignore 밖에 흩어지지 않는다).
     assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
 }
 
 /// 데이터 폴더의 CLI 로그에 받아쓴 내용·정답·LLM 응답이 없다(logging.md 「구현 규칙」 누출 시험). 가장 자세한
-/// 수준(`trace`)으로 돌려 core·runtime·llm·eval 의 모든 로그 자리를 지나게 한다.
+/// 수준(`trace`)으로 돌려 사전 치환·LLM 체인·HTTP 클라이언트의 로그 자리를 지나게 한다. STT 는 캐시에서 꺼내므로
+/// STT 전사 자리(엔진 워커·runtime 의 STT 체인)는 지나지 않는다 — 실제 모델 없이 도는 시험의 한계다. core 의
+/// 녹음 세션·STT 체인은 core 의 `canary_never_reaches_logs_or_debug_output` 이 가짜 STT 로 본다. 엔진 워커의 로그는
+/// 이 시험이 보지 않는다.
 #[tokio::test(flavor = "multi_thread")]
 async fn eval_logs_in_the_data_folder_carry_no_content() {
     let server = llm_server().await;

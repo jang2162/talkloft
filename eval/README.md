@@ -31,7 +31,7 @@
 
 ## 실행
 
-저장소 루트에서 돌린다. 매니페스트 기본 경로 `eval/manifest.yaml`은 작업 폴더 기준이고, 결과·캐시는 매니페스트 옆(`eval/results/`, `eval/cache/`)에 생긴다. 다른 폴더에서는 `--manifest`로 매니페스트를 주면 된다. `eval compare`는 실행 이름을 작업 폴더의 `eval/results/`에서 찾는다(`--results-dir`로 바꾼다).
+저장소 루트에서 돌린다. 매니페스트 기본 경로 `eval/manifest.yaml`은 작업 폴더 기준이고, 결과·캐시는 매니페스트 옆(`eval/results/`, `eval/cache/`)에 생긴다. 다른 폴더에서는 `--manifest`로 매니페스트를 주면 된다. 결과·캐시 폴더 최상위에는 `.gitignore`(`*`)가 없으면 생기므로, 매니페스트를 하위 폴더에 두거나 `--results-dir`·`--cache-dir`로 다른 자리를 줘도 받아쓴 텍스트가 커밋 대상에 뜨지 않는다. `eval compare`는 실행 이름을 작업 폴더의 `eval/results/`에서 찾는다(`--results-dir`로 바꾼다).
 
 준비:
 

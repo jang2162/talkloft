@@ -189,7 +189,7 @@ flowchart LR
 
 오디오는 내 목소리라 저장소에 넣지 않는다. 별도 개인 저장 공간에 두고 백업한다.
 
-매니페스트 기본값 `eval/manifest.yaml`은 작업 폴더 기준이고, 결과·캐시 기본값은 매니페스트 폴더 기준(`results/`·`cache/`)이다. 다른 폴더에서 `--manifest`만 주고 돌려도 받아쓴 텍스트가 든 결과·캐시는 매니페스트 옆에 생긴다. 매니페스트를 저장소 밖에 두면 결과·캐시도 저장소 밖이라 `.gitignore` 보호를 받지 못하므로 `--results-dir`·`--cache-dir`로 경로를 준다. `compare`는 쓰지 않고 읽기만 하므로 실행 이름을 작업 폴더 기준 `--results-dir`(기본 `eval/results`)에서 찾는다. 실행 방법은 [eval/README.md](../../../eval/README.md) 「실행」에 있다.
+매니페스트 기본값 `eval/manifest.yaml`은 작업 폴더 기준이고, 결과·캐시 기본값은 매니페스트 폴더 기준(`results/`·`cache/`)이다. 다른 폴더에서 `--manifest`만 주고 돌려도 받아쓴 텍스트가 든 결과·캐시는 매니페스트 옆에 생긴다. 루트 `.gitignore`는 `eval/results/`·`eval/cache/`만 가리므로, eval은 결과 폴더와 캐시 폴더의 최상위(`--results-dir`·`--cache-dir`로 준 경로 포함)를 만들거나 쓸 때 그 안에 `.gitignore`(`*` 한 줄)가 없으면 만든다. 매니페스트를 하위 폴더(`eval/sets/`)나 저장소 루트에 두어도 결과·캐시가 `git status`에 뜨지 않는다. 이미 있는 `.gitignore`는 건드리지 않는다. 이 보호는 git 저장소 안에서만 뜻이 있다. 결과·캐시를 저장소 밖에 두면 그 자리의 백업·동기화 도구가 받아쓴 텍스트를 가져갈 수 있다. `compare`는 쓰지 않고 읽기만 하므로 실행 이름을 작업 폴더 기준 `--results-dir`(기본 `eval/results`)에서 찾는다. 실행 방법은 [eval/README.md](../../../eval/README.md) 「실행」에 있다.
 
 ## 진행 순서
 

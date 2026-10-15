@@ -89,6 +89,9 @@ pub struct Removed {
 }
 
 /// 검사 항목별 값과 결과. `guard_json` 의 한 칸이다.
+///
+/// eval 의 `items.jsonl` 이 이 모양으로 저장했다가 다시 읽는다(`compare`·`score`). 칸을 더할 때는 옛 결과가
+/// 읽히도록 `#[serde(default)]` 를 붙인다.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GuardReport {
     pub passed: bool,

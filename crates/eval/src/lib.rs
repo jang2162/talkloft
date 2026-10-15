@@ -16,6 +16,7 @@ mod audio;
 mod cache;
 mod compare;
 mod error;
+mod ignore;
 mod manifest;
 mod metrics;
 mod outputs;
@@ -33,6 +34,7 @@ pub use audio::{EvalAudio, SAMPLE_RATE, read_wav};
 pub use cache::{CachedTranscript, SttCache, SttCacheKey, SttModelKey, VadKey};
 pub use compare::{ChangedItem, Comparison, MetricDelta, compare};
 pub use error::EvalError;
+pub use ignore::GITIGNORE_FILE;
 pub use manifest::{
     AudioFiles, MANIFEST_VERSION, Manifest, ManifestError, ManifestItem, Mic, MicFilter, Split,
     SplitFilter,

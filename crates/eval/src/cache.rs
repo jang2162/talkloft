@@ -12,6 +12,7 @@ use talkloft_core::{ChunkTrace, Sensitive, SttProvenance, Transcript, Transcript
 
 use crate::audio::hex;
 use crate::error::EvalError;
+use crate::ignore::create_ignored_dir;
 
 /// 키나 값의 모양을 바꾸면 올린다. 옛 항목은 다른 키가 돼 저절로 무시된다.
 const CACHE_FORMAT: u32 = 3;
@@ -125,6 +126,7 @@ pub struct CachedTranscript {
 /// `eval/cache/stt/` 아래의 파일 하나가 항목 하나다.
 #[derive(Debug, Clone)]
 pub struct SttCache {
+    root: PathBuf,
     dir: PathBuf,
 }
 
@@ -132,6 +134,7 @@ impl SttCache {
     /// `root` 는 `eval/cache` 같은 캐시 폴더다. 처음 쓸 때 만든다.
     pub fn new(root: &Path) -> Self {
         Self {
+            root: root.to_path_buf(),
             dir: root.join("stt"),
         }
     }
@@ -167,6 +170,7 @@ impl SttCache {
         if transcript.status != TranscriptStatus::Complete {
             return Ok(false);
         }
+        create_ignored_dir(&self.root)?;
         std::fs::create_dir_all(&self.dir).map_err(|e| EvalError::io(&self.dir, e))?;
         let key = key
             .clone()

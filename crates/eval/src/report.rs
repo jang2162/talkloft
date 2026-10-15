@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::cache::VadKey;
 use crate::error::EvalError;
+use crate::ignore::create_ignored_dir;
 use crate::manifest::{Mic, MicFilter, SplitFilter};
 use crate::outputs::parse_jsonl;
 use crate::score::{ItemKey, ItemResult, REVIEW_CER_THRESHOLD};
@@ -228,9 +229,12 @@ pub fn write_run(
     items: &[ItemResult],
     summary: &RunSummary,
 ) -> Result<(), EvalError> {
-    if let Some(parent) = dir.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| EvalError::io(parent, e))?;
-    }
+    // 실행 폴더들의 상위 폴더(`--results-dir`)가 결과 폴더의 최상위다.
+    let results_dir = dir
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    create_ignored_dir(results_dir)?;
     std::fs::create_dir(dir).map_err(|e| match e.kind() {
         std::io::ErrorKind::AlreadyExists => EvalError::RunExists(dir.to_path_buf()),
         _ => EvalError::io(dir, e),

@@ -123,6 +123,50 @@ fn dry_run_lists_without_creating_a_file() {
     assert_eq!(zips, 0);
 }
 
+fn zip_text(path: &Path, name: &str) -> String {
+    let mut archive = zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+    let mut file = archive.by_name(name).unwrap();
+    let mut text = String::new();
+    file.read_to_string(&mut text).unwrap();
+    text
+}
+
+#[test]
+fn system_txt_lists_what_runtime_knows_without_paths() {
+    let home = Home::new();
+    let (config, data) = fixture(&home);
+    fs::write(
+        config.join("config.yaml"),
+        "version: 1\nstt:\n  default: local\n  providers:\n    local:\n      type: transcribe_cpp\n      model: whisper-small\n      device: cpu\n",
+    )
+    .unwrap();
+    let zip = home.path().join("out.zip");
+    let out = home.talkloft(&[
+        "diagnostics",
+        "export",
+        "--output",
+        zip.to_str().unwrap(),
+        "--config-dir",
+        config.to_str().unwrap(),
+        "--data-dir",
+        data.to_str().unwrap(),
+    ]);
+    assert!(out.status.success(), "stderr: {}", text(&out.stderr));
+    let system = zip_text(&zip, "system.txt");
+    for line in [
+        "executable: talkloft (CLI)",
+        "stt.local.model: whisper-small",
+        "stt.local.device: cpu",
+    ] {
+        assert!(system.lines().any(|l| l == line), "{line}:\n{system}");
+    }
+    for key in ["os_version: ", "cpu_threads: ", "gpu_backend: "] {
+        assert!(system.contains(key), "{key}:\n{system}");
+    }
+    let home_path = home.path().to_string_lossy();
+    assert!(!system.contains(home_path.as_ref()), "{system}");
+}
+
 #[test]
 fn export_writes_the_listed_entries() {
     let home = Home::new();

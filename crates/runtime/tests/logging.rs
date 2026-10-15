@@ -47,6 +47,10 @@ fn zoned(rfc3339: &str) -> Zoned {
         .to_zoned(jiff::tz::TimeZone::UTC)
 }
 
+fn ts(rfc3339: &str) -> jiff::Timestamp {
+    rfc3339.parse().unwrap()
+}
+
 fn config(level: LogLevel, content_debug_until: Option<&str>) -> LoggingConfig {
     LoggingConfig {
         level,
@@ -194,6 +198,61 @@ fn content_log_is_not_created_when_mode_is_off() {
         names(&logs),
         BTreeSet::from(["app-20261014.log".to_owned()])
     );
+}
+
+#[test]
+fn reloaded_config_turns_content_mode_on_and_off() {
+    let tmp = tempfile::tempdir().unwrap();
+    let logs = tmp.path().join("logs");
+    fs::create_dir_all(&logs).unwrap();
+    // 앞 세션의 내용 로그. 시작할 때(09:00)는 마지막으로 쓴 지 24시간이 안 됐다.
+    let earlier = logs.join("content-20261013.log");
+    fs::write(&earlier, "{}\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&earlier)
+        .unwrap()
+        .set_modified(ts("2026-10-13T10:00:00Z").into())
+        .unwrap();
+    let clock = FakeClock::at("2026-10-14T09:00:00Z");
+    let options = LogOptions::new(LogKind::App, &logs, &config(LogLevel::Info, None));
+    let (dispatch, logging) = logging::build(options, clock.clone()).unwrap();
+    let content = logging.content();
+    assert!(!content.is_active());
+    assert!(earlier.exists());
+
+    // 설정 창이 끝 시각을 넣고 설정을 다시 읽었다. 그 사이 앞 세션 파일은 24시간이 지나 지운다.
+    clock.set("2026-10-14T10:30:00Z");
+    let warnings = logging.apply_config(&config(LogLevel::Info, Some("2026-10-14T11:30:00Z")));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(content.is_active());
+    assert_eq!(content.until(), Some(ts("2026-10-14T11:30:00Z")));
+    assert!(!earlier.exists(), "{:?}", names(&logs));
+    content.record("01JRELOAD", "stt", &Sensitive::from(CANARY));
+
+    // 읽을 수 없는 값이면 끄고, 값은 싣지 않는다.
+    let warnings = logging.apply_config(&config(LogLevel::Info, Some("내일 오후 3시")));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(!warnings[0].contains("오후"), "{warnings:?}");
+    assert!(!content.is_active());
+    content.record("01JOFF", "stt", &Sensitive::from("꺼진-뒤-기록-7e1b"));
+
+    // 다시 켰다가 값을 지우면 꺼진다.
+    logging.apply_config(&config(LogLevel::Info, Some("2026-10-14T11:30:00Z")));
+    assert!(content.is_active());
+    assert!(
+        logging
+            .apply_config(&config(LogLevel::Info, None))
+            .is_empty()
+    );
+    assert!(!content.is_active());
+
+    drop(dispatch);
+    drop(content);
+    drop(logging);
+    let content_log = content_of(&logs, "content-20261014.log");
+    assert!(content_log.contains("01JRELOAD"), "{content_log}");
+    assert!(!content_log.contains("7e1b"), "{content_log}");
 }
 
 #[test]
@@ -393,6 +452,51 @@ fn mcp_never_writes_to_stdout() {
         log.contains("mcp-marker-info") && log.contains("mcp-marker-error"),
         "{log}"
     );
+    assert!(!log.contains(CANARY_MARK), "{log}");
+}
+
+const CONTENT_OPEN_WARNING: &str = "내용 디버그 로그 파일을 열 수 없다";
+
+#[test]
+#[ignore = "자식 프로세스 전용: unopenable_content_log_warns_once 가 띄운다"]
+fn content_open_failure_child() {
+    let Some(dir) = child_dir("content_open_failure_child") else {
+        return;
+    };
+    // 오늘 내용 로그 자리에 폴더가 있어 파일을 열 수 없다. `init` 은 실제 시계를 쓰므로 오늘 날짜로 만든다.
+    let today = Zoned::now().date().strftime("%Y%m%d").to_string();
+    fs::create_dir_all(dir.join(format!("content-{today}.log"))).unwrap();
+    let options = LogOptions::new(
+        LogKind::App,
+        &dir,
+        &config(LogLevel::Info, Some("2999-01-01T00:00:00Z")),
+    );
+    let logging = logging::init(options).unwrap();
+    let content = logging.content();
+    assert!(content.is_active());
+    for _ in 0..3 {
+        content.record("01JOPENFAIL", "stt", &Sensitive::from(CANARY));
+    }
+    tracing::info!("after-records-marker");
+}
+
+#[test]
+fn unopenable_content_log_warns_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let output = run_child("content_open_failure_child", tmp.path());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("test content_open_failure_child ... ok"),
+        "자식 시험이 돌지 않았다:\n{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let log = files(tmp.path())
+        .into_iter()
+        .find(|(name, _)| name.starts_with("app-"))
+        .map(|(_, content)| content)
+        .expect("앱 로그 파일");
+    assert!(log.contains("after-records-marker"), "{log}");
+    assert_eq!(log.matches(CONTENT_OPEN_WARNING).count(), 1, "{log}");
     assert!(!log.contains(CANARY_MARK), "{log}");
 }
 

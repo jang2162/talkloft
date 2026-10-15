@@ -6,6 +6,7 @@
 use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use jiff::Timestamp;
@@ -28,6 +29,9 @@ struct Inner {
     until: Arc<Mutex<Option<Timestamp>>>,
     /// 처음 기록할 때 연다. 모드를 한 번도 켜지 않으면 파일도 쓰기 스레드도 생기지 않는다.
     writer: Mutex<Option<(NonBlocking, WorkerGuard)>>,
+    /// 파일을 못 열었다고 이미 경고했다. 여는 것은 기록마다 다시 해 보지만 경고는 한 번만 남긴다 — 켜져 있는 동안
+    /// 발화마다 같은 경고가 쌓여 다른 줄을 묻지 않게 한다.
+    open_warned: AtomicBool,
 }
 
 impl ContentLog {
@@ -38,6 +42,7 @@ impl ContentLog {
                 clock,
                 until: Arc::new(Mutex::new(until)),
                 writer: Mutex::new(None),
+                open_warned: AtomicBool::new(false),
             }),
         }
     }
@@ -48,7 +53,7 @@ impl ContentLog {
             .is_some_and(|until| until > self.inner.clock.now().timestamp())
     }
 
-    /// 끝나는 시각. 설정 창이 모드를 켜거나 끌 때 앱이 새 값을 넣는다(설정 파일을 다시 읽은 뒤).
+    /// 끝나는 시각. 설정을 다시 읽으면 [`super::Logging::apply_config`] 가 새 값을 넣는다.
     pub fn until(&self) -> Option<Timestamp> {
         *self
             .inner
@@ -93,7 +98,11 @@ impl ContentLog {
                 self.inner.clock.clone(),
                 Box::new(|_: &Path, _: &Path, _| {}),
             ) else {
-                tracing::warn!("내용 디버그 로그 파일을 열 수 없다");
+                if !self.inner.open_warned.swap(true, Ordering::Relaxed) {
+                    tracing::warn!(
+                        "내용 디버그 로그 파일을 열 수 없다. 켜져 있는 동안 내용 기록은 버린다"
+                    );
+                }
                 return;
             };
             *writer = Some(

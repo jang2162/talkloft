@@ -5,7 +5,7 @@
 //!   비차단 쓰기라 받아쓰기 경로를 막지 않는다.
 //! - 내용은 일반 로그에 나가지 않는다. 막는 것은 core 의 `Sensitive` 타입이고, 이 모듈은 내용을 쓰는 길을
 //!   [`ContentLog`] 하나로 따로 둔다 — `tracing` 매크로로는 내용 디버그 로그에 닿지 않는다.
-//! - 충돌 기록([`crash`]), 진단 정보 zip([`diagnostics`]). 엔진 워커 표준 오류의 내용 가림은 engine 크레이트의
+//! - 충돌 기록([`crash`]), 진단 정보 zip([`diagnostics`])과 그 `system.txt`([`SystemInfo`]). 엔진 워커 표준 오류의 내용 가림은 engine 크레이트의
 //!   감독기가 한다(`talkloft_engine` supervisor 의 `forward_worker_log`).
 //!
 //! 로그 폴더 위치는 모른다. 데이터 폴더를 정하는 쪽(runtime 조립)이 넘긴다.
@@ -17,6 +17,7 @@ pub mod diagnostics;
 mod file;
 pub mod retention;
 pub mod secrets;
+mod system_info;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -37,6 +38,7 @@ pub use diagnostics::{
     plan_diagnostics, write_diagnostics,
 };
 pub use retention::Retention;
+pub use system_info::SystemInfo;
 
 /// 로그 수준을 바꾸는 환경 변수. 값은 `tracing-subscriber` 의 `EnvFilter` 문법(예: `talkloft_core=debug`)이고,
 /// 있으면 설정의 `logging.level` 보다 앞선다.
@@ -142,6 +144,22 @@ impl Logging {
     /// 설정을 읽다 무시한 값의 경고. 값은 싣지 않는다(설정 값에 무엇이 들었는지 모른다).
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// 설정을 다시 읽은 뒤 부른다. 내용 디버그 모드의 끝 시각(`content_debug_until`)을 새 값으로 바꾸고, 바뀐
+    /// 끝 시각으로 내용 로그 정리를 한 번 돌린다. 설정 창이 모드를 켜거나 끈 것도 이 길로 들어온다.
+    ///
+    /// 끝 시각을 읽을 수 없으면 시작할 때와 같이 모드를 끄고, 값 없이 경고를 남기고 돌려준다. 수준·보존 기준은
+    /// 다시 반영하지 않는다(로그를 다시 걸 때, 곧 다음 실행부터).
+    pub fn apply_config(&self, config: &LoggingConfig) -> Vec<String> {
+        let mut warnings = Vec::new();
+        let until = parse_until(config.content_debug_until.as_deref(), &mut warnings);
+        for warning in &warnings {
+            tracing::warn!(target: "talkloft_runtime::logging", "{warning}");
+        }
+        self.content.set_until(until);
+        self.content.prune();
+        warnings
     }
 
     /// [`Self::warnings`] 를 현재 구독자로 남긴다. [`init`] 은 걸자마자 부른다.

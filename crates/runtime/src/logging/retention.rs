@@ -111,7 +111,8 @@ fn scan(dir: &Path) -> io::Result<Vec<Found>> {
 }
 
 /// 일반 로그·충돌 기록 중 보존 기간이 지난 것을 지우고, 남은 것의 합이 상한을 넘으면 오래된 것부터 지운다.
-/// `keep` 은 지우지 않는다(지금 쓰고 있는 파일). 지운 파일을 돌려준다.
+/// `keep`(지금 쓰고 있는 파일)과 오늘 날짜 파일은 어느 기준으로도 지우지 않는다 — `retention_days: 0` 이나
+/// 작은 크기 상한이어도 시작할 때 정리가 이제 막 쓰기 시작할 오늘 파일을 지우지 않게 한다. 지운 파일을 돌려준다.
 ///
 /// 한 파일을 못 지우면(Windows 에서 다른 프로세스가 열고 있는 등) 건너뛰고 계속한다 — 다음 교체 때 다시 본다.
 pub fn prune_logs(
@@ -125,7 +126,7 @@ pub fn prune_logs(
         .try_days(i64::from(retention.days))
         .ok()
         .and_then(|span| today.checked_sub(span).ok());
-    let kept = |path: &Path| keep.contains(&path);
+    let protected = |file: &Found| file.date == today || keep.contains(&file.path.as_path());
 
     let mut deleted = Vec::new();
     let mut survivors = Vec::new();
@@ -134,49 +135,49 @@ pub fn prune_logs(
         .filter(|f| f.class != FileClass::Content)
     {
         let expired = cutoff.is_some_and(|cutoff| file.date <= cutoff);
-        if expired && !kept(&file.path) && fs::remove_file(&file.path).is_ok() {
+        if expired && !protected(&file) && fs::remove_file(&file.path).is_ok() {
             deleted.push(file.path);
         } else {
             let size = fs::metadata(&file.path).map_or(0, |m| m.len());
-            survivors.push((file.path, size));
+            survivors.push((file, size));
         }
     }
 
     let mut total: u64 = survivors.iter().map(|(_, size)| size).sum();
-    for (path, size) in survivors {
+    for (file, size) in survivors {
         if total <= retention.max_total_bytes {
             break;
         }
-        if kept(&path) || fs::remove_file(&path).is_err() {
+        if protected(&file) || fs::remove_file(&file.path).is_err() {
             continue;
         }
         total -= size;
-        deleted.push(path);
+        deleted.push(file.path);
     }
     Ok(deleted)
 }
 
-/// 내용 디버그 모드가 꺼지고 [`CONTENT_GRACE`] 가 지난 내용 로그를 지운다. 켜져 있으면(`until` 이 미래) 아무것도
-/// 지우지 않는다.
+/// 꺼진 지 [`CONTENT_GRACE`] 가 지난 내용 로그를 지운다.
 ///
 /// 꺼진 시각은 `until` 이다. `until` 이 없으면(설정에서 지웠거나 읽을 수 없으면) 언제 꺼졌는지 모르므로
 /// 파일을 마지막으로 쓴 시각을 꺼진 시각으로 본다 — 켜져 있던 동안의 마지막 기록 뒤로는 쓰지 않았다.
+///
+/// 켜져 있는 동안(`until` 이 미래)에도 마지막으로 쓴 지 [`CONTENT_GRACE`] 가 지난 파일은 지운다. 모드를 다시
+/// 켰을 때 이전 세션의 파일이 새 세션이 끝날 때까지 남지 않게 하려는 것이다. 지금 세션의 파일은 지워지지 않는다:
+/// 모드는 길어야 24시간이라 세션 중에 쓴 파일은 마지막으로 쓴 시각 + 24시간이 끝 시각보다 늦다.
 pub fn prune_content_logs(
     dir: &Path,
     now: Timestamp,
     until: Option<Timestamp>,
 ) -> io::Result<Vec<PathBuf>> {
-    if until.is_some_and(|until| until > now) {
-        return Ok(Vec::new());
-    }
     let mut deleted = Vec::new();
     for file in scan(dir)?
         .into_iter()
         .filter(|f| f.class == FileClass::Content)
     {
         let off_at = match until {
-            Some(until) => Some(until),
-            None => fs::metadata(&file.path)
+            Some(until) if until <= now => Some(until),
+            _ => fs::metadata(&file.path)
                 .and_then(|m| m.modified())
                 .ok()
                 .and_then(|t| Timestamp::try_from(t).ok()),
@@ -320,6 +321,26 @@ mod tests {
     }
 
     #[test]
+    fn todays_files_survive_zero_retention_and_a_tiny_cap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        write(dir, "app-20261013.log", 40);
+        write(dir, "crash-20261014-080000.log", 40);
+        write(dir, "app-20261014.log", 40);
+        let retention = Retention {
+            days: 0,
+            max_total_bytes: 10,
+        };
+        // 시작할 때 정리는 쓰기 시작할 파일을 아직 열지 않아 `keep` 이 비어 있다.
+        let deleted = prune_logs(dir, date(2026, 10, 14), &retention, &[]).unwrap();
+        assert_eq!(deleted, vec![dir.join("app-20261013.log")]);
+        assert_eq!(
+            names(dir),
+            set(&["crash-20261014-080000.log", "app-20261014.log"])
+        );
+    }
+
+    #[test]
     fn retention_reads_config_in_mebibytes() {
         let r = Retention::from_config(&LoggingConfig::default());
         assert_eq!(r.days, 7);
@@ -368,6 +389,37 @@ mod tests {
         let now = ts("2026-10-14T12:00:00Z");
         assert_eq!(prune_content_logs(dir, now, Some(until)).unwrap().len(), 1);
         assert_eq!(names(dir), set(&["app-20261001.log"]));
+    }
+
+    fn written_at(dir: &Path, name: &str, at: &str) {
+        write(dir, name, 1);
+        fs::File::options()
+            .write(true)
+            .open(dir.join(name))
+            .unwrap()
+            .set_modified(ts(at).into())
+            .unwrap();
+    }
+
+    #[test]
+    fn earlier_session_logs_go_while_the_mode_is_on_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        // 앞 세션(10-12 09:00~10:00)의 파일과, 10-13 19:00 에 24시간으로 다시 켠 지금 세션의 파일.
+        written_at(dir, "content-20261012.log", "2026-10-12T10:00:00Z");
+        written_at(dir, "content-20261013.log", "2026-10-13T19:05:00Z");
+        let until = Some(ts("2026-10-14T19:00:00Z"));
+
+        // 앞 세션 파일은 마지막으로 쓴 지 24시간이 지나 다시 켠 동안에도 지운다.
+        let now = ts("2026-10-13T19:30:00Z");
+        assert_eq!(
+            prune_content_logs(dir, now, until).unwrap(),
+            vec![dir.join("content-20261012.log")]
+        );
+        // 지금 세션의 파일은 세션이 끝나기 직전에도 남는다.
+        let now = ts("2026-10-14T18:59:59Z");
+        assert!(prune_content_logs(dir, now, until).unwrap().is_empty());
+        assert_eq!(names(dir), set(&["content-20261013.log"]));
     }
 
     #[test]

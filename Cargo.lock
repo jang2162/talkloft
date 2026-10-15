@@ -4985,10 +4985,12 @@ dependencies = [
  "talkloft-store",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
  "transcribe-cpp",
+ "wiremock",
  "yaml-rust2",
  "zip",
 ]

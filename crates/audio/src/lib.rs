@@ -27,5 +27,5 @@ pub use capture::{ActiveRecording, AudioCapture, ChunkStream, FinishedRecording,
 pub use device::{list_input_devices, InputDeviceInfo, DEFAULT_INPUT_DEVICE};
 pub use error::AudioError;
 pub use segment::{ChunkBoundary, ChunkSegmenter, SpeechChunk, STT_SAMPLE_RATE};
-pub use source::RecordingSource;
+pub use source::{RecordingSource, ReplaySource};
 pub use vad::VadResources;

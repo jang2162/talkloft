@@ -1,18 +1,21 @@
 //! core 의 `AudioSource`(객체 하나 = 녹음 하나) 구현.
 
+use std::collections::VecDeque;
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
 
 use talkloft_core::{async_trait, AudioChunk, AudioSource};
 
-use crate::capture::{AudioCapture, ChunkStream};
+use crate::capture::{AudioCapture, ChunkStream, FinishedRecording};
 use crate::error::AudioError;
-use crate::segment::SpeechChunk;
+use crate::segment::{ChunkSegmenter, SpeechChunk};
 
 /// 녹음 하나. `AudioCapture` 가 연 마이크 스트림에서 조각을 받는다.
 ///
 /// `stop` 은 녹음기를 멈추고 꼬리 조각을 채널에 넣은 뒤 채널을 닫는다. 그래서 `next_chunk` 는
 /// `stop` 전까지는 쉼·최대 길이로 자른 조각을, `stop` 뒤에는 꼬리 조각 하나를 내고 `None` 으로 끝난다.
 /// 정지가 실패하면 꼬리와 `None` 사이에 `Err` 가 한 번 온다.
+///
+/// 녹음 전체 PCM 이 필요하면(`retry_last`) `stop` 대신 [`RecordingSource::stop_and_take`] 로 멈춘다.
 ///
 /// `stop` 없이 버리면(세션 패닉·중단) 녹음을 취소한다. 안 그러면 `AudioCapture` 가 녹음 중으로 남아
 /// 다음 녹음이 모두 `AlreadyRecording` 이 된다.
@@ -43,6 +46,18 @@ impl RecordingSource {
             },
             recording.first_audio,
         ))
+    }
+
+    /// 녹음을 멈추고 녹음 전체(VAD 를 거치지 않은 16 kHz 모노)를 돌려받는다. 조각 스트림은 `stop` 과 똑같이
+    /// 꼬리 조각을 내고 닫힌다. PCM 은 메모리에만 있다 — 디스크에 쓰지 않는다(구현 안내 규칙 4).
+    ///
+    /// 이미 멈췄거나(`stop`·`stop_and_take`) 취소된 녹음이면 `AudioError::NotRecording` 이다. 정지가 실패하면
+    /// 그 오류이고, 같은 오류가 스트림의 꼬리 조각 다음에도 온다.
+    pub fn stop_and_take(&self) -> Result<FinishedRecording, AudioError> {
+        let capture = self.take_capture().ok_or(AudioError::NotRecording)?;
+        // 2021 에디션은 꼬리 식의 임시 값(잠금)을 `capture` 보다 늦게 버리므로 한 번 묶는다.
+        let finished = lock(&capture).stop();
+        finished
     }
 
     fn take_capture(&self) -> Option<Arc<Mutex<AudioCapture>>> {
@@ -90,13 +105,56 @@ impl AudioSource for RecordingSource {
     }
 
     fn stop(&self) {
-        if let Some(capture) = self.take_capture() {
+        match self.stop_and_take() {
+            // 녹음 PCM 은 버린다. 두 번째 `stop` 은 `NotRecording` 이다.
+            Ok(_) | Err(AudioError::NotRecording) => {}
             // 오류는 스트림에도 들어가 `next_chunk` 가 낸다.
-            if let Err(error) = lock(&capture).stop() {
-                tracing::warn!(%error, "recording stop failed");
-            }
+            Err(error) => tracing::warn!(%error, "recording stop failed"),
         }
     }
+}
+
+/// 메모리에 둔 녹음 하나를 다시 조각으로 낸다(`retry_last`, hotkeys-profiles.md 「전역 단축키 목록」).
+///
+/// 만들 때 녹음 전체를 넘긴 조각 나누기로 한 번에 자른다 — 지금 VAD 설정으로 다시 자르려면 지금 설정으로 만든
+/// [`ChunkSegmenter`] 를 넘긴다. 마이크를 열지 않고, 조각을 다 내면 `stop` 없이도 `None` 으로 끝난다.
+pub struct ReplaySource {
+    chunks: Mutex<VecDeque<AudioChunk>>,
+    input_device: Option<String>,
+}
+
+impl ReplaySource {
+    /// `input_device` 는 원래 녹음의 장치 이름이다(기록 `input_device`). 조각 나누기는 VAD 를 돌리므로
+    /// 녹음 길이만큼 시간이 걸린다 — async 작업 안이면 블로킹 스레드에서 만든다.
+    pub fn new(pcm: &[f32], mut segmenter: ChunkSegmenter, input_device: Option<String>) -> Self {
+        segmenter.reset();
+        let mut chunks = VecDeque::new();
+        let mut emit = |chunk: SpeechChunk| chunks.push_back(to_core_chunk(chunk));
+        segmenter.push(pcm, &mut emit);
+        segmenter.finish(&mut emit);
+        Self {
+            chunks: Mutex::new(chunks),
+            input_device,
+        }
+    }
+}
+
+#[async_trait]
+impl AudioSource for ReplaySource {
+    fn input_device(&self) -> Option<String> {
+        self.input_device.clone()
+    }
+
+    async fn next_chunk(&self) -> Result<Option<AudioChunk>, talkloft_core::AudioError> {
+        Ok(self
+            .chunks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front())
+    }
+
+    /// 다시 녹음할 것이 없다. 남은 조각은 그대로 낸다 — 버리는 것은 core 의 취소 몫이다.
+    fn stop(&self) {}
 }
 
 #[cfg(test)]
@@ -104,7 +162,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::test_support::{fake_capture, samples, silence, tone, Script};
+    use crate::test_support::{energy_segmenter, fake_capture, samples, silence, tone, Script};
 
     fn start(capture: &Arc<Mutex<AudioCapture>>) -> RecordingSource {
         RecordingSource::start(capture).unwrap().0
@@ -269,6 +327,103 @@ mod tests {
         drop(source);
         assert_eq!(script.lock().unwrap().stops, 1);
         assert!(RecordingSource::start(&capture).is_ok());
+    }
+
+    async fn drain(source: &dyn AudioSource) -> Vec<AudioChunk> {
+        let mut chunks = Vec::new();
+        while let Some(chunk) = source.next_chunk().await.unwrap() {
+            chunks.push(chunk);
+        }
+        chunks
+    }
+
+    fn spans(chunks: &[AudioChunk]) -> Vec<(u64, u64, usize)> {
+        chunks
+            .iter()
+            .map(|c| (c.start_ms, c.end_ms, c.pcm.len()))
+            .collect()
+    }
+
+    /// `retry_last` 가 쓸 녹음 전체: 녹음 중 들어온 소리와 `stop` 때 흘려보낸 꼬리까지. 조각 스트림은 `stop`
+    /// 과 똑같이 꼬리 조각을 내고 닫힌다.
+    #[tokio::test]
+    async fn stop_and_take_returns_the_whole_recording_and_ends_the_stream() {
+        let (capture, script) = fake_capture(Script {
+            on_start: two_phrases_and_a_tail(),
+            tail: tone(300),
+            ..Script::default()
+        });
+        let source = start(&capture);
+
+        let finished = source.stop_and_take().unwrap();
+
+        let expected = [two_phrases_and_a_tail(), tone(300)].concat();
+        assert_eq!(finished.pcm.len(), expected.len());
+        assert_eq!(&finished.pcm[..], &expected[..]);
+        let chunks = drain(&source).await;
+        assert_eq!(chunks.len(), 3, "{chunks:?}");
+        assert_eq!(finished.chunk_count, 3);
+        assert_eq!(script.lock().unwrap().stops, 1);
+    }
+
+    #[tokio::test]
+    async fn stop_and_take_after_stop_is_not_recording() {
+        let (capture, script) = fake_capture(script(tone(500)));
+        let source = start(&capture);
+        source.stop();
+        assert!(matches!(
+            source.stop_and_take(),
+            Err(AudioError::NotRecording)
+        ));
+        source.stop();
+        assert_eq!(script.lock().unwrap().stops, 1);
+        assert!(RecordingSource::start(&capture).is_ok());
+    }
+
+    #[tokio::test]
+    async fn stop_and_take_failure_is_returned_and_still_queued_after_the_tail() {
+        let (capture, _) = fake_capture(Script {
+            on_start: tone(500),
+            stop_error: Some("unplugged".into()),
+            ..Script::default()
+        });
+        let source = start(&capture);
+        assert!(matches!(source.stop_and_take(), Err(AudioError::Device(_))));
+        assert!(source.next_chunk().await.unwrap().is_some(), "tail first");
+        assert!(source.next_chunk().await.is_err());
+        assert!(source.next_chunk().await.unwrap().is_none());
+    }
+
+    /// 같은 VAD 설정이면 다시 자른 조각이 녹음 때 조각과 같다.
+    #[tokio::test]
+    async fn replay_cuts_the_same_chunks_as_the_live_recording() {
+        let (capture, _) = fake_capture(Script {
+            on_start: two_phrases_and_a_tail(),
+            tail: tone(300),
+            ..Script::default()
+        });
+        let source = start(&capture);
+        let finished = source.stop_and_take().unwrap();
+        let live = drain(&source).await;
+
+        let replay = ReplaySource::new(&finished.pcm, energy_segmenter(), Some("Synthetic".into()));
+
+        assert_eq!(replay.input_device().as_deref(), Some("Synthetic"));
+        let replayed = drain(&replay).await;
+        assert_eq!(spans(&replayed), spans(&live));
+        assert!(replayed
+            .iter()
+            .zip(&live)
+            .all(|(a, b)| a.pcm[..] == b.pcm[..]));
+        // 다 낸 뒤에는 `stop` 없이도 계속 `None` 이다.
+        assert!(replay.next_chunk().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn replay_of_silence_has_no_chunks() {
+        let replay = ReplaySource::new(&silence(2000), energy_segmenter(), None);
+        replay.stop();
+        assert!(drain(&replay).await.is_empty());
     }
 
     #[test]

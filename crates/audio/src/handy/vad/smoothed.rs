@@ -4,8 +4,9 @@ use super::Result;
 use super::{VadFrame, VadTailReport, VoiceActivityDetector};
 use std::collections::VecDeque;
 
-/// One pre-roll buffer slot. `emitted` and `voiced` exist only to power the
-/// end-of-recording `tail_report()` diagnostic; they never affect emission.
+/// One pre-roll buffer slot. `emitted` keeps the speech-start pre-roll from
+/// re-emitting frames already sent as hangover, and with `voiced` powers the
+/// end-of-recording `tail_report()` diagnostic. `voiced` never affects emission.
 struct BufferedFrame {
     samples: Vec<f32>,
     emitted: bool,

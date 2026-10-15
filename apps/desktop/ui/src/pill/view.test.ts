@@ -1,0 +1,102 @@
+// `pnpm test`(node --test)가 타입을 지우고 돌린다. tsc 대상이 아니다(tsconfig 의 exclude).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { contrast, DEFAULT_COLOR, levelBars, normalizeColor, PILL_BG, PILL_FG, pillHead, pillView, tailText } from "./view.ts";
+
+const profile = (over = {}) => ({
+  id: "ai_coding",
+  name: "AI 코딩",
+  color: "#7c5cff",
+  icon: "⌘",
+  source: "app_match",
+  ...over,
+});
+
+test("녹음: 프로필 이름·아이콘·색과 고른 방식", () => {
+  const view = pillView({ state: "recording", profile: profile(), started_at_ms: 1000 }, "dark");
+  assert.equal(view.kind, "recording");
+  assert.equal(view.startedAt, 1000);
+  assert.equal(view.head.name, "AI 코딩");
+  assert.equal(view.head.icon, "⌘");
+  assert.equal(view.head.accent, "#7c5cff");
+  assert.deepEqual(view.head.pick, { mark: "앱", label: "지금 앱에 맞춰 고른 프로필" });
+});
+
+test("전용 단축키와 앱 매칭을 다른 표시로, 기본 프로필은 표시 없음", () => {
+  assert.equal(pillHead(profile({ source: "hotkey" }), "dark").pick?.mark, "단축키");
+  assert.equal(pillHead(profile({ source: "app_match" }), "dark").pick?.mark, "앱");
+  assert.equal(pillHead(profile({ source: "default" }), "dark").pick, null);
+});
+
+test("프로필이 없거나 색·아이콘이 없으면 기본값", () => {
+  const head = pillHead(null, "light");
+  assert.equal(head.name, "받아쓰기");
+  assert.equal(head.icon, null);
+  assert.equal(head.accent, DEFAULT_COLOR);
+  assert.equal(head.pick, null);
+  assert.equal(pillHead(profile({ color: null, icon: " " }), "dark").icon, null);
+});
+
+test("#rgb 는 #rrggbb 로 펼치고, 그 밖의 값은 기본 색", () => {
+  assert.equal(normalizeColor("#F80"), "#ff8800");
+  assert.equal(normalizeColor("#12ab9F"), "#12ab9f");
+  assert.equal(normalizeColor("red"), null);
+  assert.equal(pillHead(profile({ color: "red" }), "dark").accent, DEFAULT_COLOR);
+});
+
+test("프로필 색이 바탕과 대비가 모자라면 이름은 기본 글자색", () => {
+  // 짙은 남색은 어두운 알약 위에서 읽히지 않는다. 점·막대 색으로는 그대로 쓴다.
+  const dark = pillHead(profile({ color: "#1a237e" }), "dark");
+  assert.equal(dark.nameColor, PILL_FG.dark);
+  assert.equal(dark.accent, "#1a237e");
+  assert.equal(dark.barColor, PILL_FG.dark);
+  // 기본 보라는 어두운 알약에서 막대로는 보이지만(3:1 이상) 글자로는 모자라다(4.5:1 미만).
+  const purple = pillHead(profile(), "dark");
+  assert.equal(purple.barColor, DEFAULT_COLOR);
+  assert.equal(purple.nameColor, PILL_FG.dark);
+  assert.equal(pillHead(profile({ color: "#1a237e" }), "light").nameColor, "#1a237e");
+  // 노랑은 밝은 알약 위에서 읽히지 않는다.
+  assert.equal(pillHead(profile({ color: "#ffeb3b" }), "light").nameColor, PILL_FG.light);
+  for (const theme of ["light", "dark"]) {
+    assert.ok(contrast(PILL_FG[theme], PILL_BG[theme]) >= 4.5, theme);
+  }
+});
+
+test("대비 계산은 WCAG 값과 맞는다", () => {
+  assert.equal(Math.round(contrast("#000000", "#ffffff") * 10) / 10, 21);
+  assert.equal(contrast("#777777", "#777777"), 1);
+});
+
+test("처리 중: 이름과 정리 중. LLM 제공자는 1단계에서 보이지 않는다", () => {
+  const view = pillView({ state: "processing", profile: profile({ name: "메신저" }) }, "light");
+  assert.equal(view.kind, "processing");
+  assert.equal(view.head.name, "메신저");
+  assert.equal("provider" in view, false);
+});
+
+test("알림: 문구·색, 앞 발화 표시", () => {
+  const view = pillView(
+    { state: "notice", notice: { kind: "clipboard_only", reason: "focus_changed" }, earlier: true },
+    "dark",
+  );
+  assert.deepEqual(view, {
+    kind: "notice",
+    text: "앞 받아쓰기: 다른 앱으로 옮겨 가서 클립보드에만 남겼어요",
+    tone: "warn",
+    earlier: true,
+  });
+  assert.deepEqual(pillView({ state: "hidden" }, "dark"), { kind: "hidden" });
+});
+
+test("조각 텍스트는 한 줄로, 넘치면 앞을 자른다", () => {
+  assert.equal(tailText("  깃헙에\n올렸어  "), "깃헙에 올렸어");
+  assert.equal(tailText("가나다라마바", 3), "…라마바");
+  assert.equal(tailText("가나다", 3), "가나다");
+  assert.equal(tailText(null), "");
+  // 글자 단위로 자른다(이모지를 반으로 가르지 않는다).
+  assert.equal(tailText("a😀b", 2), "…😀b");
+});
+
+test("음량 막대는 개수만큼, 바닥과 천장 안에서", () => {
+  assert.deepEqual(levelBars([0, 1, 0.25, 4, -1], 6), [12, 100, 50, 100, 12, 12]);
+});

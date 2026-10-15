@@ -1,0 +1,181 @@
+import type {
+  ModelDownload,
+  ModelFileState,
+  ModelStatus,
+  OnboardingState,
+  OnboardingStep,
+  Permission,
+  Permissions,
+  Readiness,
+} from "../bindings";
+import type { Tone } from "../format.ts";
+
+// 설정 창의 경로·안내 단계·상태 문구를 정하는 순수 함수. `logic.test.ts` 가 시험한다.
+
+/** 명령 하나를 읽는 동안의 화면 상태. */
+export type Load<T> = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; data: T };
+
+export function fromResult<T>(r: { status: "ok"; data: T } | { status: "error"; error: string }): Load<T> {
+  return r.status === "ok" ? { state: "ready", data: r.data } : { state: "error", message: r.error };
+}
+
+/** 탐색 막대의 절. 편집 창은 「기록」 절 안이다. */
+export type Section = "home" | "history" | "troubleshoot" | "onboarding";
+
+export type Route =
+  | { section: "home" }
+  | { section: "history" }
+  | { section: "edit"; id: string; source: "history_edit" | "fix_last" }
+  | { section: "troubleshoot" }
+  | { section: "onboarding"; step: string | null };
+
+/** `#/…` 경로를 화면으로. 모양은 src-tauri `events::route` 와 같다. 모르는 경로는 「일반」. */
+export function parseRoute(hash: string): Route {
+  const [section, ...rest] = hash.replace(/^#/, "").split("/").filter(Boolean);
+  switch (section) {
+    case "history":
+      return { section: "history" };
+    case "edit":
+      return rest[0]
+        ? { section: "edit", id: rest[0], source: rest[1] === "fix_last" ? "fix_last" : "history_edit" }
+        : { section: "history" };
+    case "troubleshoot":
+      return { section: "troubleshoot" };
+    case "onboarding":
+      return { section: "onboarding", step: rest[0] ?? null };
+    default:
+      return { section: "home" };
+  }
+}
+
+export function sectionOf(route: Route): Section {
+  return route.section === "edit" ? "history" : route.section;
+}
+
+/** onboarding.md 「단계」 중 1단계 범위(1~5, 8). 6(LLM)·7(프로필)은 3·4단계에서 더한다. */
+export const STEP_ORDER: OnboardingStep[] = ["intro", "permissions", "microphone", "model", "practice", "try_elsewhere"];
+
+export const STEP_TITLES: Record<OnboardingStep, string> = {
+  intro: "무엇이 어디로 가나요",
+  permissions: "권한",
+  microphone: "마이크",
+  model: "STT 모델",
+  practice: "단축키 연습",
+  try_elsewhere: "다른 앱에서 해 보기",
+};
+
+/** 보일 단계. 설정 파일을 직접 준비한 경우(`missing_only`) 할 일이 있는 단계와 마지막 단계만. */
+export function stepsToShow(state: OnboardingState | null, readiness: Readiness | null): OnboardingStep[] {
+  if (state?.mode !== "missing_only") return STEP_ORDER;
+  const todo = new Set(readiness?.todos.map((t) => t.step) ?? []);
+  return STEP_ORDER.filter((s) => todo.has(s) || s === "try_elsewhere");
+}
+
+/** 지금 단계와 앞뒤. 경로의 단계가 없거나 보이지 않는 단계면 첫 단계. */
+export function stepNav(
+  steps: OnboardingStep[],
+  requested: string | null,
+): { current: OnboardingStep; index: number; prev: OnboardingStep | null; next: OnboardingStep | null } {
+  const found = steps.indexOf(requested as OnboardingStep);
+  const index = found < 0 ? 0 : found;
+  const current = steps[index] ?? "try_elsewhere";
+  return { current, index, prev: steps[index - 1] ?? null, next: steps[index + 1] ?? null };
+}
+
+export function permissionView(permission: Permission | undefined): { label: string; tone: Tone } {
+  switch (permission) {
+    case "granted":
+      return { label: "켜짐", tone: "ok" };
+    case "denied":
+      return { label: "꺼짐", tone: "error" };
+    case "not_determined":
+      return { label: "아직 묻지 않음", tone: "warn" };
+    case "restricted":
+      return { label: "바꿀 수 없음(기기 관리)", tone: "error" };
+    case "not_required":
+      return { label: "필요 없음", tone: "ok" };
+    case "unknown":
+      return { label: "알 수 없음", tone: "info" };
+    case undefined:
+      return { label: "확인 중", tone: "info" };
+  }
+}
+
+const usable = (p: Permission) => p === "granted" || p === "not_required";
+
+/**
+ * 권한 단계에서 저절로 다음 단계로 넘어갈 때(onboarding.md 「권한 (macOS)」: 켜지면 바로 다음 단계로). 1초마다 읽은 두
+ * 값을 비교해, 이번에 마지막 권한이 켜져 둘 다 쓸 수 있게 된 순간에만 `true`. 처음부터 켜져 있었으면 넘기지 않는다 —
+ * 사용자가 화면을 읽을 틈이 없다.
+ */
+export function permissionsJustGranted(before: Permissions | null, after: Permissions): boolean {
+  if (!before) return false;
+  const was = usable(before.accessibility) && usable(before.microphone);
+  const now = usable(after.accessibility) && usable(after.microphone);
+  return !was && now;
+}
+
+export function modelFileText(file: ModelFileState): { label: string; tone: Tone } {
+  switch (file.state) {
+    case "ready":
+      return { label: "받았어요", tone: "ok" };
+    case "missing":
+      return { label: "아직 받지 않았어요", tone: "warn" };
+    case "partial":
+      return { label: "받다 멈췄어요. 받기를 누르면 이어 받아요", tone: "warn" };
+    case "unverified":
+      return { label: "파일은 있는데 확인하지 않았어요. 받기를 누르면 먼저 확인해요", tone: "warn" };
+    case "external":
+      return file.exists
+        ? { label: "설정의 model_path 파일을 써요", tone: "ok" }
+        : { label: "설정의 model_path 파일이 없어요", tone: "error" };
+    case "invalid":
+      return { label: file.detail, tone: "error" };
+  }
+}
+
+/** 받기 진행 표시. `percent` 는 진행 막대 값(모르면 `null`). */
+export function downloadView(event: ModelDownload): { text: string; percent: number | null; tone: Tone } {
+  switch (event.phase) {
+    case "progress": {
+      const percent = event.total ? Math.min(100, Math.floor(((event.downloaded ?? 0) / event.total) * 100)) : null;
+      return { text: percent == null ? "받는 중" : `받는 중 ${percent}%`, percent, tone: "info" };
+    }
+    case "retrying":
+      return { text: `연결이 끊겨 다시 받는 중이에요 (${event.attempt}번째)`, percent: null, tone: "warn" };
+    case "verifying":
+      return { text: "받은 파일을 확인하는 중이에요", percent: 100, tone: "info" };
+    case "finished":
+      return { text: "받았어요", percent: 100, tone: "ok" };
+    case "cancelled":
+      return { text: "멈췄어요. 다시 누르면 이어 받아요", percent: null, tone: "info" };
+    case "failed":
+      return { text: `받지 못했어요: ${event.detail}`, percent: null, tone: "error" };
+  }
+}
+
+/** 남은 공간이 모델보다 작으면 모자란 바이트. 둘 중 하나라도 모르면 `null`(경고하지 않는다). */
+export function diskShortfall(status: ModelStatus): number | null {
+  const size = status.model?.size_bytes;
+  const free = status.disk_free_bytes;
+  if (size == null || free == null || status.file.state === "ready") return null;
+  return free < size ? size - free : null;
+}
+
+/** 저사양 기기에서 바꿀 설정 키(사용자 결정 17 이 정해지기 전에는 앱이 쓰지 않고 안내만 한다). */
+export function lowSpecKey(status: ModelStatus): string | null {
+  const alt = status.low_spec_alternative;
+  return alt ? `stt.providers.${status.provider}.model: ${alt.id}` : null;
+}
+
+/** 단축키 연습은 모델이 준비된 뒤에 열린다(onboarding.md 「STT 모델 추천」). */
+export function practiceOpen(readiness: Readiness | null): boolean {
+  return readiness != null && !readiness.todos.some((t) => t.step === "model");
+}
+
+/** 준비 상태 요약(트레이 맨 위와 같은 말). */
+export function readinessSummary(readiness: Readiness | null): { text: string; tone: Tone } {
+  if (!readiness) return { text: "확인 중", tone: "info" };
+  if (readiness.ready) return { text: "준비됨", tone: "ok" };
+  return { text: `할 일 ${readiness.todos.length}개`, tone: "warn" };
+}

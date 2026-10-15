@@ -12,8 +12,10 @@
     "isolatedModules": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "allowImportingTsExtensions": false,
+    "allowImportingTsExtensions": true,
     "types": []
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src", "vite.config.ts"],
+  // 시험 파일은 `node --test` 가 타입을 지우고 돌린다. @types/node 를 들이지 않아 tsc 대상에서 뺀다(시험 대상 모듈은 tsc 가 본다).
+  "exclude": ["src/**/*.test.ts"]
 }

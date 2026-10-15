@@ -1,0 +1,75 @@
+// `pnpm test`(node --test)가 타입을 지우고 돌린다. tsc 대상이 아니다(tsconfig 의 exclude).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  formatWhen,
+  historyStatus,
+  keyLabel,
+  modeLabel,
+  noticeTone,
+  pillNoticeText,
+  saveMessage,
+} from "./format.ts";
+
+test("save_correction 이 null 이면 저장하지 않았다고 알린다", () => {
+  assert.deepEqual(saveMessage({ status: "ok", data: null }), {
+    text: "바뀐 것이 없어 저장하지 않았어요.",
+    tone: "info",
+  });
+  assert.deepEqual(saveMessage({ status: "ok", data: "01JC0000000000000000000000" }), {
+    text: "저장했어요.",
+    tone: "ok",
+  });
+  assert.deepEqual(saveMessage({ status: "error", error: "기록을 찾지 못했다" }), {
+    text: "기록을 찾지 못했다",
+    tone: "error",
+  });
+});
+
+test("앞 발화의 알림은 그렇다고 밝힌다", () => {
+  const notice = { kind: "clipboard_only", reason: "focus_changed" } as const;
+  assert.equal(pillNoticeText(notice, false), "다른 앱으로 옮겨 가서 클립보드에만 남겼어요");
+  assert.equal(pillNoticeText(notice, true), "앞 받아쓰기: 다른 앱으로 옮겨 가서 클립보드에만 남겼어요");
+});
+
+test("알림 색: 클립보드는 주의, 입력 실패는 오류, 기록 없음은 안내", () => {
+  assert.equal(noticeTone({ kind: "clipboard_only", reason: "paste_failed" }), "warn");
+  assert.equal(noticeTone({ kind: "insert_failed" }), "error");
+  assert.equal(noticeTone({ kind: "not_ready", detail: "x" }), "error");
+  assert.equal(noticeTone({ kind: "no_history" }), "info");
+});
+
+test("기록 상태: 클립보드에만·실패는 눈에 띄고 할 일을 알린다", () => {
+  for (const status of ["clipboard_only", "failed", "insert_unconfirmed"]) {
+    const view = historyStatus(status);
+    assert.ok(view.tone === "warn" || view.tone === "error", status);
+    assert.ok(view.hint, status);
+  }
+  assert.deepEqual(historyStatus("inserted"), { label: "입력함", tone: "ok", hint: null });
+  assert.equal(historyStatus("cancelled").hint, null);
+  // 모르는 값(새 status)은 그대로 보인다.
+  assert.equal(historyStatus("preview").label, "preview");
+});
+
+test("기록 시각은 오늘·어제·그 전으로 나눈다", () => {
+  const now = new Date(2026, 9, 15, 14, 0).getTime();
+  assert.equal(formatWhen(new Date(2026, 9, 15, 9, 5).getTime(), now), "9:05");
+  assert.equal(formatWhen(new Date(2026, 9, 14, 23, 59).getTime(), now), "어제 23:59");
+  assert.equal(formatWhen(new Date(2026, 8, 30, 8, 0).getTime(), now), "9월 30일 8:00");
+  assert.equal(formatWhen(new Date(2025, 11, 31, 8, 0).getTime(), now), "2025년 12월 31일 8:00");
+  assert.equal(formatWhen(null, now), "");
+});
+
+test("단축키 표기를 사람이 읽는 이름으로", () => {
+  assert.equal(keyLabel("right_option", true), "오른쪽 ⌥ Option");
+  assert.equal(keyLabel("right_alt", false), "오른쪽 Alt");
+  assert.equal(keyLabel("cmd+shift+space", true), "⌘ Command + ⇧ Shift + Space");
+  assert.equal(keyLabel("ctrl+k", false), "Ctrl + K");
+  assert.equal(keyLabel("f13", true), "f13");
+});
+
+test("녹음 방식 설명", () => {
+  assert.match(modeLabel("hybrid"), /누른 채/);
+  assert.equal(modeLabel("push_to_talk"), "누르는 동안 녹음");
+  assert.equal(modeLabel("something_new"), "something_new");
+});

@@ -1,5 +1,7 @@
 import type { ClipboardReason, Notice, TodoItem } from "./bindings";
 
+// 화면 문구와 표시를 정하는 순수 함수. `*.test.ts` 가 `node --test` 로 시험한다(값을 가져오는 import 는 `.ts` 를 붙인다).
+
 export function bytes(value: number | null | undefined): string {
   if (value == null) return "-";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -18,6 +20,9 @@ export function elapsed(ms: number): string {
   const s = total % 60;
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
+
+/** 색으로 나눈 알림·상태의 성격. 글자색은 styles.css 의 `--warn` 등이다. */
+export type Tone = "ok" | "info" | "warn" | "error";
 
 const clipboardReasons: Record<ClipboardReason, string> = {
   focus_changed: "다른 앱으로 옮겨 가서 클립보드에만 남겼어요",
@@ -48,6 +53,28 @@ export function noticeText(notice: Notice): string {
   }
 }
 
+/** 알약의 알림 문구. 다음 녹음 중에 끝난 앞 발화의 알림이면 그렇다고 앞에 밝힌다. */
+export function pillNoticeText(notice: Notice, earlier: boolean): string {
+  const text = noticeText(notice);
+  return earlier ? `앞 받아쓰기: ${text}` : text;
+}
+
+export function noticeTone(notice: Notice): Tone {
+  switch (notice.kind) {
+    case "clipboard_only":
+      return "warn";
+    case "insert_failed":
+    case "transcription_failed":
+    case "not_ready":
+      return "error";
+    case "nothing_heard":
+    case "no_history":
+    case "no_retry_audio":
+    case "unsupported":
+      return "info";
+  }
+}
+
 export function todoText(item: TodoItem): string {
   switch (item.kind) {
     case "accessibility_missing":
@@ -61,7 +88,7 @@ export function todoText(item: TodoItem): string {
     case "model_downloading":
       return `STT 모델 받는 중 (${item.percent}%)`;
     case "model_loading":
-      return "STT 모델을 올리는 중";
+      return "STT 모델을 올리는 중이에요";
     case "model_failed":
       return `STT 모델 문제: ${item.detail}`;
     case "vad_model_missing":
@@ -73,10 +100,102 @@ export function todoText(item: TodoItem): string {
   }
 }
 
-export const statusText: Record<string, string> = {
-  inserted: "입력함",
-  insert_unconfirmed: "붙여넣기 확인 안 됨",
-  clipboard_only: "클립보드에만",
-  cancelled: "취소",
-  failed: "실패",
+/** 기록 한 줄의 상태 표시. `hint` 는 사용자가 할 수 있는 일이 있을 때만 있다. */
+export type HistoryStatus = { label: string; tone: Tone; hint: string | null };
+
+export function historyStatus(status: string): HistoryStatus {
+  switch (status) {
+    case "inserted":
+      return { label: "입력함", tone: "ok", hint: null };
+    case "insert_unconfirmed":
+      return {
+        label: "붙여넣기 확인 안 됨",
+        tone: "warn",
+        hint: "앱이 붙여넣기를 받았는지 확인하지 못했어요. 안 들어갔으면 눌러서 텍스트를 가져가세요",
+      };
+    case "clipboard_only":
+      return {
+        label: "클립보드에만",
+        tone: "warn",
+        hint: "붙여넣지 않고 클립보드에만 남겼어요. 그 뒤에 다른 것을 복사했다면 눌러서 텍스트를 가져가세요",
+      };
+    case "cancelled":
+      return { label: "취소", tone: "info", hint: null };
+    case "failed":
+      return { label: "실패", tone: "error", hint: "입력하지 못했어요. 받아쓴 것이 있으면 눌러서 볼 수 있어요" };
+    default:
+      return { label: status, tone: "info", hint: null };
+  }
+}
+
+/** 기록의 시각. 오늘이면 시각만, 어제면 「어제」, 그보다 전이면 날짜를 붙인다(사용자 시간대). */
+export function formatWhen(ms: number | null, now: number): string {
+  if (ms == null) return "";
+  const at = new Date(ms);
+  const time = `${at.getHours()}:${at.getMinutes().toString().padStart(2, "0")}`;
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((day(new Date(now)) - day(at)) / 86_400_000);
+  if (days === 0) return time;
+  if (days === 1) return `어제 ${time}`;
+  const date = `${at.getMonth() + 1}월 ${at.getDate()}일`;
+  return at.getFullYear() === new Date(now).getFullYear()
+    ? `${date} ${time}`
+    : `${at.getFullYear()}년 ${date} ${time}`;
+}
+
+/** `save_correction` 결과 문구. `null` 은 지금 보이는 결과와 같아 저장하지 않은 것이다. */
+export function saveMessage(
+  result: { status: "ok"; data: string | null } | { status: "error"; error: string },
+): { text: string; tone: Tone } {
+  if (result.status === "error") return { text: result.error, tone: "error" };
+  return result.data == null
+    ? { text: "바뀐 것이 없어 저장하지 않았어요.", tone: "info" }
+    : { text: "저장했어요.", tone: "ok" };
+}
+
+const KEY_NAMES: Record<string, [mac: string, other: string]> = {
+  option: ["⌥ Option", "Alt"],
+  alt: ["⌥ Option", "Alt"],
+  cmd: ["⌘ Command", "Win"],
+  command: ["⌘ Command", "Win"],
+  meta: ["⌘ Command", "Win"],
+  ctrl: ["⌃ Control", "Ctrl"],
+  control: ["⌃ Control", "Ctrl"],
+  shift: ["⇧ Shift", "Shift"],
+  fn: ["fn", "Fn"],
+  space: ["Space", "Space"],
+  escape: ["esc", "Esc"],
+  enter: ["Return", "Enter"],
+  tab: ["Tab", "Tab"],
 };
+
+/** handy-keys 표기(`right_option`, `cmd+shift+space`)를 사람이 읽는 키 이름으로. 모르는 키는 그대로 대문자로. */
+export function keyLabel(keys: string, mac: boolean): string {
+  return keys
+    .split("+")
+    .map((part) => {
+      const side = part.match(/^(left|right)_(.+)$/);
+      const name = side ? side[2] : part;
+      const known = KEY_NAMES[name.toLowerCase()];
+      const label = known ? known[mac ? 0 : 1] : name.length === 1 ? name.toUpperCase() : name;
+      if (!side) return label;
+      return `${side[1] === "right" ? "오른쪽" : "왼쪽"} ${label}`;
+    })
+    .join(" + ");
+}
+
+/** 녹음 단축키 방식(hotkeys-profiles.md 「녹음 방식」). */
+export function modeLabel(mode: string): string {
+  switch (mode) {
+    case "hybrid":
+      return "누른 채 말하거나(0.5초 이상), 짧게 눌러 켜고 다시 눌러 끄기";
+    case "push_to_talk":
+      return "누르는 동안 녹음";
+    case "toggle":
+      return "한 번 눌러 시작, 다시 눌러 끝";
+    case "double_tap":
+      return "빠르게 두 번 눌러 시작하고, 다시 두 번 눌러 끝";
+    default:
+      return mode;
+  }
+}

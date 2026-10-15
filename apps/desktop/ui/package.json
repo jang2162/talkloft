@@ -8,7 +8,8 @@
     "build": "tsc && vite build",
     "typecheck": "tsc",
     "lint": "oxlint --deny-warnings",
-    "tauri": "cd .. && tauri"
+    "tauri": "cd .. && tauri",
+    "test": "node --test 'src/**/*.test.ts'"
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.1",

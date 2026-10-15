@@ -70,4 +70,5 @@ jobs:
       - run: git diff --exit-code -- apps/desktop/ui/src/bindings.ts
       - run: pnpm --filter talkloft-ui typecheck
       - run: pnpm --filter talkloft-ui lint
+      - run: pnpm --filter talkloft-ui test
       - run: pnpm --filter talkloft-ui build

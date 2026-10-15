@@ -142,6 +142,7 @@ CLI 설치: 앱 설정 창의 "CLI 설치"가 macOS에서는 앱 번들 안의 `
 - `apps/desktop/ui`: React + TypeScript + Vite, 패키지 관리자는 pnpm.
 - 창 세 종류: 설정 창(탭: 일반, 프로필, 사전, 기록, 통계, 플레이그라운드 안내), 녹음 알약, 미리보기 패널(D-19). 알약과 패널은 같은 웹뷰 페이지의 다른 경로로 띄운다.
 - Rust ↔ TypeScript 타입은 tauri-specta로 생성한다(Handy와 같은 방식). 생성은 `cargo run -p talkloft-app --example export_bindings`이고 결과는 `apps/desktop/ui/src/bindings.ts`다. 생성 파일은 커밋하고, CI의 UI 잡이 같은 명령 뒤 `git diff --exit-code`로 커밋본과 같은지 확인한다. 이 단계 때문에 UI 잡은 앱 전체(엔진 포함)를 빌드한다.
+- 설정 창 경로(일반·기록·문제 해결·편집·안내)는 src-tauri `events::route` 가 원천이다. 같은 값을 바인딩 상수 `ROUTES` 로 내보내고, 화면 라우터와 탐색 막대가 그것을 쓴다. 트레이·`fix_last` 가 여는 경로와 화면 라우터가 어긋나지 않게 하기 위해서다.
 
 ## 가져온 코드 관리 (D-04)
 
@@ -174,11 +175,12 @@ CLI 설치: 앱 설정 창의 "CLI 설치"가 macOS에서는 앱 번들 안의 `
 | --- | --- | --- |
 | 전 크레이트 공통 | macOS(Apple Silicon), Windows | `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test --workspace`. `--all-features`는 쓰지 않는다(engine의 `cuda`가 Windows에서 CUDA 툴킷을 요구한다). Windows 잡은 Vulkan SDK를 판 고정으로 깐다 |
 | core·config·store·eval | Linux (빠른 확인용) | 위와 같음. OS 연동 크레이트는 제외 |
-| UI | macOS | `pnpm typecheck`, `pnpm lint`, tauri-specta 생성 파일 일치 확인(위 「데스크톱 UI」) |
+| UI | macOS | `pnpm typecheck`, `pnpm lint`, `pnpm test`, tauri-specta 생성 파일 일치 확인(위 「데스크톱 UI」) |
 | 엔진 연기 시험 | macOS, Windows | 작은 공개 모델(whisper-tiny)과 transcribe.cpp 예제 음성으로 `talkloft eval` 한 번. 모델은 CI 캐시 |
 | 플랫폼 연동 | 수동 | 붙여넣기 영수증, 선택 텍스트, 포커스 처리는 대상 앱 목록으로 사람이 확인(D-11 검증 목록) |
 
 - core 단위 시험은 가짜 제공자(정해진 응답·지연·오류를 내는 `SttProvider`, `LlmProvider`)로 체인, 폴백, 출력 검사, 프롬프트 조립을 확인한다. 모델과 네트워크 없이 돈다.
+- UI 의 상태 → 문구·표시 로직은 순수 모듈(`ui/src/format.ts`, `pill/view.ts`, `settings/logic.ts`)에 두고 `pnpm test`(Node 내장 `node --test`, 타입은 Node 가 지운다)로 시험한다. 새 개발 의존이 없다. 시험 파일(`*.test.ts`)은 `@types/node` 가 없어 tsc 대상에서 빠지고, 시험 대상 모듈끼리 값을 가져올 때는 `.ts` 확장자를 붙인다.
 - 내 목소리 평가 세트는 CI에서 돌리지 않는다(오디오가 저장소에 없음). 로컬에서 `talkloft eval`로 돌리고 결과 요약만 `eval/reports/`에 커밋한다.
 - `tracing` 범위 구독자(`set_default`·`with_default`)로 로그 내용을 검사하는 시험은 다른 시험과 같은 시험 바이너리에 두지 않고 `tests/` 아래 별도 파일로 둔다. 같은 바이너리에서 병렬로 돌면 로그 줄이 가끔 빠진다(`crates/runtime/tests/logging.rs`, `apps/desktop/src-tauri/tests/content_log.rs`).
 

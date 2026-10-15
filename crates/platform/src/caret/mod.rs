@@ -56,8 +56,9 @@ impl Caret {
         (finite && rect.width >= 0.0 && rect.height > 0.0).then_some(Self(rect))
     }
 
-    /// 배치 계산에만 쓴다. 로그에 넘기지 않는다.
-    pub fn rect(&self) -> ScreenRect {
+    /// 배치 계산([`place_near_caret`])에만 쓴다. 크레이트 밖에 내주지 않는다 — `ScreenRect` 는 `Debug` 로 값을
+    /// 보이므로 꺼낼 수 있으면 로그에 새기 쉽다.
+    fn rect(&self) -> ScreenRect {
         self.0
     }
 }

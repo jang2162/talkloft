@@ -74,6 +74,44 @@ enum Showing {
     Shown,
 }
 
+/// `set` 이 상태를 바꾼 뒤 창에 할 일.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// 메인 스레드에서 [`Showing::still_hidden`] 이면 숨긴다.
+    Hide,
+    /// 캐럿을 읽어 위치를 잡고, 메인 스레드에서 [`Showing::finish_placing`] 이면 띄운다.
+    Place,
+    /// 이미 떠 있거나 위치 잡기가 끝나면 뜬다. 자리는 숨길 때까지 그대로 둔다.
+    Keep,
+}
+
+/// 전이는 창 없이 시험하려고 여기 모았다. 창을 다루는 쪽은 `Pill::set` 과 `Pill::place_and_show` 다.
+impl Showing {
+    /// `set` 이 받은 상태(`visible`)로 다음 상태와 할 일을 정한다. `generation` 은 그 `set` 의 세대.
+    fn on_set(self, visible: bool, generation: u64) -> (Showing, Step) {
+        match (self, visible) {
+            (_, false) => (Showing::Hidden, Step::Hide),
+            (Showing::Hidden, true) => (Showing::Placing(generation), Step::Place),
+            (kept, true) => (kept, Step::Keep),
+        }
+    }
+
+    /// 위치 잡기 마무리(메인 스레드). `token` 의 위치 잡기가 아직 유효하면 `Shown` 으로 바꾸고 `true` — 그때만 띄운다.
+    /// 그 사이 숨겼거나(`Hidden`), 숨겼다 다시 띄워 새 위치 잡기가 시작됐으면(`Placing(다른 세대)`) 버린다.
+    fn finish_placing(&mut self, token: u64) -> bool {
+        if *self != Showing::Placing(token) {
+            return false;
+        }
+        *self = Showing::Shown;
+        true
+    }
+
+    /// 숨기기 마무리(메인 스레드). 그 사이 새 녹음이 시작됐으면(`Placing`·`Shown`) 숨기지 않는다.
+    fn still_hidden(self) -> bool {
+        self == Showing::Hidden
+    }
+}
+
 pub struct Pill {
     app: AppHandle,
     /// 알림 자동 닫기가 그 사이 바뀐 상태를 닫지 않게 센다.
@@ -119,25 +157,19 @@ impl Pill {
         };
         let visible = !matches!(state, PillState::Hidden);
         // 잠금 안에서는 상태만 바꾸고 창은 잠금 밖에서 다룬다(`place_and_show` 의 ⚠).
-        let previous = {
+        let step = {
             let mut showing = self.showing.lock().unwrap_or_else(PoisonError::into_inner);
-            let previous = *showing;
-            *showing = match (previous, visible) {
-                (_, false) => Showing::Hidden,
-                (Showing::Hidden, true) => Showing::Placing(generation),
-                // 이미 떠 있거나 위치 잡기가 끝나면 뜬다. 자리는 숨길 때까지 그대로 둔다.
-                (kept, true) => kept,
-            };
-            previous
+            let (next, step) = showing.on_set(visible, generation);
+            *showing = next;
+            step
         };
-        match (previous, visible) {
-            (_, false) => {
-                // 숨기는 사이 새 녹음이 위치 잡기를 끝냈으면 그 알약을 숨기지 않는다.
+        match step {
+            Step::Hide => {
                 let this = Arc::clone(self);
                 let target = window.clone();
                 let result = window.run_on_main_thread(move || {
                     let showing = this.showing.lock().unwrap_or_else(PoisonError::into_inner);
-                    if *showing == Showing::Hidden {
+                    if showing.still_hidden() {
                         hide(&target);
                     }
                 });
@@ -145,13 +177,13 @@ impl Pill {
                     tracing::warn!(%error, "pill not hidden");
                 }
             }
-            (Showing::Hidden, true) => {
+            Step::Place => {
                 let this = Arc::clone(self);
                 tauri::async_runtime::spawn(async move {
                     this.place_and_show(window, generation).await;
                 });
             }
-            _ => {}
+            Step::Keep => {}
         }
         if let PillState::Notice { notice } = &state {
             let shown_for = match notice {
@@ -183,14 +215,13 @@ impl Pill {
         let target = window.clone();
         let result = window.run_on_main_thread(move || {
             let mut showing = this.showing.lock().unwrap_or_else(PoisonError::into_inner);
-            if *showing != Showing::Placing(token) {
+            if !showing.finish_placing(token) {
                 return;
             }
-            if let Some(Err(error)) = position.map(|p| target.set_position(p)) {
-                tracing::warn!(%error, "pill not positioned");
+            if let Some(position) = position {
+                move_now(&target, position);
             }
             show_without_focus(&target);
-            *showing = Showing::Shown;
         });
         if let Err(error) = result {
             tracing::warn!(%error, "pill not shown");
@@ -285,6 +316,45 @@ fn fallback(app: &AppHandle) -> Option<Position> {
         monitor.scale_factor(),
     );
     Some(PhysicalPosition::new(x, y).into())
+}
+
+/// 메인 스레드에서 부른다. 이 호출이 끝났을 때 창이 이미 그 자리에 있어야 바로 뒤의 띄우기가 새 자리에서 뜬다.
+///
+/// ⚠ macOS 에서 Tauri `set_position` 을 쓰면 안 된다: tao 0.37 `set_outer_position` 은 `setFrameTopLeftPoint` 를
+/// 메인 디스패치 큐에 미뤄 두고(`set_frame_top_left_point_async`) 돌아오므로, 같은 클로저의 `orderFrontRegardless` 가
+/// 먼저 돌아 알약이 지난 자리에서 앞으로 나온 뒤 옮겨진다. 그래서 같은 좌표 변환(창의 지금 배율로 논리 좌표, 주
+/// 화면 높이로 뒤집기 — tao `set_outer_position`·`util::window_position`)을 여기서 하고 바로 옮긴다.
+#[cfg(target_os = "macos")]
+fn move_now(window: &WebviewWindow, position: Position) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSScreen, NSWindow};
+    let (Some(mtm), Ok(scale), Ok(ptr)) = (
+        MainThreadMarker::new(),
+        window.scale_factor(),
+        window.ns_window(),
+    ) else {
+        tracing::warn!("pill not positioned");
+        return;
+    };
+    let Some(main_screen) = NSScreen::screens(mtm).firstObject() else {
+        tracing::warn!("pill not positioned");
+        return;
+    };
+    let logical: LogicalPosition<f64> = position.to_logical(scale);
+    // SAFETY: tao 가 만든 NSWindow 다. 메인 스레드다(MainThreadMarker 를 얻었다).
+    let ns_window = unsafe { &*(ptr as *const NSWindow) };
+    let mut top_left = ns_window.frame().origin;
+    top_left.x = logical.x;
+    top_left.y = main_screen.frame().size.height - logical.y;
+    ns_window.setFrameTopLeftPoint(top_left);
+}
+
+/// Windows 의 `SetWindowPos` 는 같은 스레드에서 동기라 Tauri `set_position` 으로 충분하다.
+#[cfg(not(target_os = "macos"))]
+fn move_now(window: &WebviewWindow, position: Position) {
+    if let Err(error) = window.set_position(position) {
+        tracing::warn!(%error, "pill not positioned");
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -448,6 +518,71 @@ mod tests {
             }
         );
         assert_eq!(screen.scale, 1.5);
+    }
+
+    #[test]
+    fn showing_a_hidden_pill_starts_a_placement_of_that_generation() {
+        assert_eq!(
+            Showing::Hidden.on_set(true, 4),
+            (Showing::Placing(4), Step::Place)
+        );
+    }
+
+    #[test]
+    fn later_visible_states_keep_the_pill_where_it_is() {
+        // 녹음 → 정리 중 → 알림은 같은 자리. 위치 잡기를 다시 시작하지 않는다.
+        assert_eq!(Showing::Shown.on_set(true, 9), (Showing::Shown, Step::Keep));
+        assert_eq!(
+            Showing::Placing(3).on_set(true, 9),
+            (Showing::Placing(3), Step::Keep)
+        );
+    }
+
+    #[test]
+    fn hiding_always_hides() {
+        for from in [Showing::Hidden, Showing::Placing(1), Showing::Shown] {
+            assert_eq!(from.on_set(false, 9), (Showing::Hidden, Step::Hide));
+        }
+    }
+
+    #[test]
+    fn only_the_current_placement_shows_the_pill() {
+        let mut showing = Showing::Placing(2);
+        assert!(!showing.finish_placing(1));
+        assert_eq!(showing, Showing::Placing(2));
+        assert!(showing.finish_placing(2));
+        assert_eq!(showing, Showing::Shown);
+        // 숨긴 뒤 늦게 끝난 위치 잡기는 띄우지 않는다.
+        let mut hidden = Showing::Hidden;
+        assert!(!hidden.finish_placing(2));
+        assert_eq!(hidden, Showing::Hidden);
+    }
+
+    #[test]
+    fn hide_is_skipped_once_a_new_pill_is_on_its_way() {
+        assert!(Showing::Hidden.still_hidden());
+        assert!(!Showing::Placing(3).still_hidden());
+        assert!(!Showing::Shown.still_hidden());
+    }
+
+    /// 녹음 → 숨김 → 바로 다음 녹음. 메인 스레드 마무리들이 늦게, 순서가 섞여 도착한다.
+    #[test]
+    fn hide_and_reshow_race_ends_with_the_new_pill_shown() {
+        let mut showing = Showing::Hidden;
+        let (next, _) = showing.on_set(true, 1);
+        showing = next;
+        let (next, _) = showing.on_set(false, 2);
+        showing = next;
+        let (next, step) = showing.on_set(true, 3);
+        showing = next;
+        assert_eq!(step, Step::Place);
+        // 세대 1 의 위치 잡기가 늦게 끝남 → 버림.
+        assert!(!showing.finish_placing(1));
+        // 세대 2 의 숨기기가 늦게 돎 → 새 알약을 숨기지 않음.
+        assert!(!showing.still_hidden());
+        // 세대 3 의 위치 잡기 → 띄움.
+        assert!(showing.finish_placing(3));
+        assert_eq!(showing, Showing::Shown);
     }
 
     struct SlowCaret(Duration);

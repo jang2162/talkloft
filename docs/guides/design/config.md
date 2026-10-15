@@ -68,7 +68,7 @@ logging:                   # 로그 (D-24)
   level: info
   retention_days: 7
   max_total_mb: 50
-  content_debug_until: null  # 내용 디버그 모드. 설정 창에서 켜면 끝나는 시각(RFC 3339)이 들어감
+  content_debug_until: null  # 내용 디버그 모드. 끝나는 시각(RFC 3339). 지금은 사람이 쓴다(설정 창은 상태만 보인다)
 
 updates:                   # 업데이트 확인 (D-25, 공개 배포 버전)
   auto_check: false        # 첫 실행 안내에서 사용자가 정함
@@ -235,6 +235,7 @@ replacements:              # 사전 치환, STT 출력에 적용
 ## 불러오기, 검증, 변경 반영
 
 - 앱이 시작될 때와 파일이 바뀔 때 다시 읽는다. 바뀐 내용은 다음 발화부터 적용한다. 앱은 설정 파일 다섯 개(`config.yaml`·`profiles.yaml`·`dictionary.yaml`·`prompts/styles.yaml`·`prompts/examples.yaml`)와 `prompts/rules.md`의 수정 시각·크기를 2초마다 비교해 바뀐 것을 안다.
+- 다시 읽기는 한 번에 하나씩 한다(파일 감시와 화면 「다시 읽기」가 겹쳐도 나중에 읽은 설정이 이긴다).
 - 문법 오류나 검증 실패가 있으면 마지막으로 정상이던 설정을 계속 쓰고, 파일 이름과 위치(줄, 키 경로)를 알림으로 보여 준다.
 - 오류 위치는 파일·줄·열(1부터)·키 경로(`profiles[2].match.app` 꼴)로 알린다. 의미 검증 오류는 한 번에 모두 모은다. 타입 오류는 파일마다 첫 하나만 나온다.
 - 한 파일이라도 읽지 못하면 파일 간 검증(제공자 참조, 프로필 단축키 겹침 등)은 건너뛴다. 다른 파일의 파일별 오류는 그대로 보고한다.

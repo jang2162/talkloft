@@ -103,6 +103,8 @@ pub struct AudioChunk {
 - `AudioError`는 `Device`(장치가 없거나 열 수 없음, 권한 거부 포함)와 `Stream`(녹음 중 스트림이 끊김)이다. 설명에는 장치 이름·OS 오류 코드 같은 메타데이터만 넣는다.
 - 구현은 `talkloft-audio`의 `RecordingSource`(cpal 녹음)다. 정지(`stop`)는 녹음기가 남은 소리를 비우는 동안 부른 스레드를 막을 수 있어(정상 수 ms, 장치가 빠졌으면 최대 2초) async 작업 안에서는 `spawn_blocking`으로 부른다. `stop` 없이 버리면 녹음을 취소한다.
 
+녹음 세션은 끝내지 않고 버리면 취소한다. 키를 뗀 시각은 부르는 쪽이 `finish_at` 으로 넘긴다. 세션 취소 신호는 `SessionOutput.cancel` 로 트레이스까지 가서, 녹음이 끝난 뒤 온 취소도 입력하지 않게 한다. 이미 입력한 뒤 온 취소는 기록의 `final_text` 를 지우지 않는다.
+
 ## LLM 제공자
 
 ```rust
@@ -179,7 +181,7 @@ sequenceDiagram
 - 오류 설명(`detail`)에는 상태 코드·종료 코드·출력 검사 항목과 수치 같은 메타데이터만 넣는다. 요청·응답 본문과 API 키는 넣지 않는다(D-24). 이 값은 로그와 `llm_attempts_json`에 그대로 남는다.
 
 - 타임아웃은 두 단계다. 제공자별 `timeout_ms`(기본 2000ms)와, 키를 뗀 뒤부터 잰 발화 전체 예산 `budget_ms`(기본 3500ms). 칸마다 둘 중 이른 마감을 쓴다. 예산이 남지 않으면(정확히 0 포함) 남은 제공자를 부르지 않고 `raw`로 간다. 건너뛴 제공자도 시도 목록에 `skipped_budget`으로 남는다.
-- 「키를 뗀 시각」은 앱이 `RecordingSession::finish()`를 부른 시각이다. 앱은 키 이벤트를 받자마자 불러야 예산이 정확하다.
+- 「키를 뗀 시각」은 단축키 스레드가 뗌을 받은 순간이고, 앱이 `RecordingSession::finish_at` 으로 넘긴다. 앱은 키 이벤트를 받자마자 불러야 예산이 정확하다.
 - 폴백 사유(`llm_skipped_reason`)는 예산이 끝나 부르지 못한 칸이 남았으면 `fallback_budget`, 체인이 비었으면 `fallback_no_provider`, 아니면 마지막으로 시도한 제공자의 오류 분류(`fallback_<분류>`)다.
 - 성공 기준(키를 뗀 뒤 1~2초)은 폴백 없이 첫 제공자가 처리한 경우에 적용한다(평가 지표는 p90). 폴백이 일어난 발화는 `budget_ms`를 넘지 않는 것만 보장하고, 폴백 비율을 따로 측정한다.
 - STT 체인 실패는 MVP에서 로컬 엔진 하나뿐이라, `engine_supervisor`의 GPU → CPU 재시도가 사실상 폴백이다. 그래도 실패하면 오류 알림만 하고 입력하지 않는다.

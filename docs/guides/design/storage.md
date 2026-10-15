@@ -84,13 +84,15 @@ erDiagram
 | `preview_ms` | INTEGER | 미리보기를 연 뒤 입력·취소까지 걸린 시간 (D-19, D-18) |
 | `preview_edit_count` | INTEGER | 미리보기에서 바꾼 조각 수 (D-19) |
 | `audio_ms` | INTEGER | 녹음 길이 |
-| `latency_ms` | INTEGER | 키를 뗀 뒤 입력까지. 미리보기 방식이면 미리보기가 뜰 때까지 (D-19) |
+| `latency_ms` | INTEGER | 키를 뗀 뒤 입력까지. 미리보기 방식이면 미리보기가 뜰 때까지 (D-19). 앞 붙여넣기가 끝나기를 기다린 시간(최대 10초)도 들어간다. 입력하지 못했거나 취소된 발화는 비운다. |
 | `stt_tail_ms`, `llm_ms` | INTEGER | 키를 뗀 뒤 마지막 조각 전사 시간, LLM 시간 |
 | `chunk_count` | INTEGER | VAD 조각 수 |
 | `llm_input_tokens`, `llm_output_tokens` | INTEGER | API 사용량 확인용 |
 | `chunks_json` | TEXT | 조각별 `{start_ms, end_ms, text, stt_ms, context_prompt, provider, model}` 배열. `context_prompt`는 그 조각에 넘긴 앞 조각 문맥(첫 조각은 null). 평가·디버깅용 |
 
 인덱스: `created_at`, `(profile_id, created_at)`, `(app_id, created_at)`.
+
+`retry_last`(hotkeys-profiles.md)로 다시 처리한 결과는 새 행으로 남는다(새 `id`, `mode=dictate`, `input_device` 는 원래 녹음 장치, `audio_ms`·`chunk_count` 는 지금 VAD 설정으로 다시 자른 조각 기준, `latency_ms` 는 `retry_last` 를 누른 때부터). 원래 행은 바꾸지 않는다. 두 행을 잇는 열은 없다.
 
 - 1단계에 채우지 않는 열을 포함해 `id`·`device_id`·`created_at`·`updated_at`·`status` 밖의 열은 모두 NULL을 허용한다. 녹음 직후 취소나 포커스 앱을 못 읽은 경우가 있다.
 - 열거형 열(`status`, `mode`, `selection_source`, `output_mode` 등)에는 CHECK를 걸지 않는다. SQLite는 CHECK를 바꾸려면 테이블을 다시 만들어야 한다. 값 검사는 store의 Rust 열거형이 읽을 때 하고, 모르는 값이면 오류(패닉 아님)다. `llm_skipped_reason`과 `tone_shift`는 자유 문자열이다.

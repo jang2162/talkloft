@@ -58,6 +58,8 @@
 | 9 | `talkloft traces` | `list`, `show`, `diff` 읽기 전용, `--json` | [playground](design/playground.md#cli) |
 | 10 | 로그 | 실행 파일별 로그, 교체·보존, 카나리아 누출 시험이 CI에서 통과, 진단 정보 내보내기 | [logging](design/logging.md) |
 
+작업별 진행 상황과 남은 것은 판단 기록(가장 최근 것부터)을 본다: [1단계 후속 작업](../superpowers/reports/2026-10-15-phase1-followups.md), [데스크톱 앱 셸과 eval 파이프라인](../superpowers/reports/2026-10-14-phase1-app-and-eval.md), [구현 1단계 판단 기록](../superpowers/reports/2026-10-14-phase1-implementation.md). 이 표에는 상태 칸을 두지 않는다.
+
 ## 1단계에서 정할 결정
 
 평가 세트 녹음이 끝나면(사용자 작업, [eval/README.md](../../eval/README.md)) 아래 순서로 정하고, 결과 요약을 `eval/reports/`에 커밋한 뒤 결정 문서를 쓴다.

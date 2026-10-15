@@ -1,6 +1,7 @@
 //! Tauri 쪽 조립: runtime 을 띄우고 받아쓰기 흐름에 실제 포트를 꽂고, 트레이·알약·설정 감시·준비 상태를 돌린다.
 
 pub mod hotkeys;
+pub mod idle;
 pub mod pill;
 pub mod ports;
 pub mod preview;
@@ -124,7 +125,8 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, String> {
     let pill = Pill::create(app).map_err(|e| e.to_string())?;
     let (commands, receiver) = std::sync::mpsc::channel();
     let hotkeys = Hotkeys::new(platform, commands);
-    let stt = EngineStt::new(Arc::clone(&runtime), {
+    let timers = tauri::async_runtime::handle().inner().clone();
+    let stt = EngineStt::new(Arc::clone(&runtime), timers, {
         let app = app.clone();
         move || refresh(&app)
     });

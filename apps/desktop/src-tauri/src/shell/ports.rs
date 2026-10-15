@@ -1,6 +1,6 @@
 //! [`crate::dictation::Ports`] 의 실제 구현: runtime(마이크·STT), platform(포커스·붙여넣기·단축키), Tauri(화면).
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use talkloft_audio::{ChunkSegmenter, LevelCallback, RecordingSource, ReplaySource};
@@ -26,6 +26,7 @@ use crate::dictation::{
 };
 use crate::events::{AudioLevels, DictationFinished, EditSource, PillState, route};
 use crate::readiness::ModelState;
+use crate::shell::idle::{IdleRevert, Lease};
 use crate::shell::pill::Pill;
 use crate::shell::windows;
 
@@ -82,11 +83,15 @@ impl Recording for RecordingSource {
 ///
 /// 올리기는 모두 [`EngineStt::ensure_loaded`] 하나를 거쳐 차례로 한다. 시작 직후의 배경 올리기와 첫 녹음이 같은 엔진에
 /// 모델을 동시에 두 번 올리지 않게 하기 위해서다.
+///
+/// 다른 모델을 쓴 녹음이 모두 끝나고 `stt.idle_unload_s` 동안 다시 쓰지 않으면 기본 모델로 되돌린다([`IdleRevert`]).
+/// 그래야 다음 기본 프로필 녹음의 첫 조각이 모델 올리기를 기다리지 않는다.
 pub struct EngineStt {
     runtime: Arc<Runtime>,
     inner: Mutex<SttState>,
     load_lock: Mutex<()>,
     on_change: Box<dyn Fn() + Send + Sync>,
+    idle: IdleRevert,
 }
 
 struct SttState {
@@ -95,16 +100,55 @@ struct SttState {
 }
 
 impl EngineStt {
-    pub fn new(runtime: Arc<Runtime>, on_change: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
-        Arc::new(Self {
-            runtime,
-            inner: Mutex::new(SttState {
-                loaded: None,
-                status: ModelState::Loading,
-            }),
-            load_lock: Mutex::new(()),
-            on_change: Box::new(on_change),
+    /// 기본 모델로 되돌리는 타이머는 `timers` 에 띄운다.
+    pub fn new(
+        runtime: Arc<Runtime>,
+        timers: tokio::runtime::Handle,
+        on_change: impl Fn() + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Arc::new_cyclic(|this: &Weak<Self>| {
+            let idle = {
+                let runtime = Arc::clone(&runtime);
+                let this = Weak::clone(this);
+                IdleRevert::new(
+                    timers,
+                    move || {
+                        let seconds = runtime.assembly().config().config.stt.idle_unload_s;
+                        Duration::from_secs(u64::from(seconds))
+                    },
+                    move || {
+                        if let Some(stt) = this.upgrade() {
+                            stt.revert_to_default();
+                        }
+                    },
+                )
+            };
+            Self {
+                runtime,
+                inner: Mutex::new(SttState {
+                    loaded: None,
+                    status: ModelState::Loading,
+                }),
+                load_lock: Mutex::new(()),
+                on_change: Box::new(on_change),
+                idle,
+            }
         })
+    }
+
+    /// 다른 모델이 올라가 있으면 지금 설정의 `stt.default` 로 바꿔 올린다(스레드에서). 올린 것이 없거나(올리기 실패)
+    /// 이미 기본 모델이면 아무것도 하지 않는다.
+    fn revert_to_default(self: &Arc<Self>) {
+        let default = self.runtime.assembly().config().config.stt.default.clone();
+        let loaded = self.lock().loaded.as_ref().map(|(name, _)| name.clone());
+        if let Some(loaded) = loaded.filter(|name| *name != default) {
+            tracing::info!(
+                from = loaded,
+                to = default,
+                "stt idle; reverting to the default model"
+            );
+            self.load_default();
+        }
     }
 
     /// 지금 설정의 `stt.default` 를 스레드에서 올린다. 모델이 없으면 [`ModelState::Missing`] 로 남는다.
@@ -214,8 +258,38 @@ impl SttSource for Arc<EngineStt> {
                 })
             }
         };
+        // 체인은 녹음 하나가 끝까지 쥔다. 그동안은 쓰는 중이라 기본 모델로 되돌리지 않는다.
+        let stt = Arc::new(Leased {
+            inner: stt,
+            _lease: self.idle.lease(),
+        });
         // STT 제공자는 하나뿐이라 체인 길이 1이다. 시간 제한은 두지 않는다(설정에 STT 타임아웃이 없다).
         Ok(Arc::new(SttChain::new(vec![ChainEntry::new(stt, None)])))
+    }
+}
+
+/// 녹음 하나가 쓰는 STT. 버려지면(녹음과 그 처리가 끝나 체인을 놓으면) `stt.idle_unload_s` 기다리기가 시작된다.
+struct Leased {
+    inner: Arc<dyn SttProvider>,
+    _lease: Lease,
+}
+
+#[async_trait]
+impl SttProvider for Leased {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    fn capabilities(&self) -> SttCapabilities {
+        self.inner.capabilities()
+    }
+
+    async fn transcribe(
+        &self,
+        req: SttRequest,
+        cancel: CancelToken,
+    ) -> Result<SttResult, ProviderError> {
+        self.inner.transcribe(req, cancel).await
     }
 }
 

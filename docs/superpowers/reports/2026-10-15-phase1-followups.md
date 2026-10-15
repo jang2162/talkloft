@@ -2,18 +2,19 @@
 
 1단계 판단 기록 두 개([구현 1단계 판단 기록](2026-10-14-phase1-implementation.md), [데스크톱 앱 셸과 eval 파이프라인](2026-10-14-phase1-app-and-eval.md)) 뒤에 병합된 후속 작업 여덟 개의 병합 판단, 이월 항목, 사용자 결정, 사람 확인 목록을 모은 시점 기록이다. 앞 두 기록은 고치지 않고, 이 문서의 「앞 기록에서 닫힌 행」으로 가리킨다. 지금 참인 규칙은 설계 문서(`docs/guides/`)가 원본이다.
 
-- 대상: 캐럿 위치와 알약 배치(caret), 조립된 파이프라인 카나리아와 로그 후속(canary-logging), eval 이월 항목(eval-followups), 데스크톱 앱 다지기(app-hardening), 진단 내보내기와 내용 디버그 상태 화면(diagnostics), `retry_last`·`stt.idle_unload_s`(retry-idle), Secure Input 대체 등록(secure-input). 화면 다듬기(ui-polish)는 아직 진행 중이라 이 문서에 들지 않는다.
+- 대상: 캐럿 위치와 알약 배치(caret), 조립된 파이프라인 카나리아와 로그 후속(canary-logging), eval 이월 항목(eval-followups), 데스크톱 앱 다지기(app-hardening), 진단 내보내기와 내용 디버그 상태 화면(diagnostics), `retry_last`·`stt.idle_unload_s`(retry-idle), Secure Input 대체 등록(secure-input), 화면 다듬기(ui-polish).
 - 설계 문서에 반영한 것은 각 설계 문서의 해당 절에 「지금 참인 규칙」으로 옮겼다. 확정된 결정을 바꾸는 것은 옮기지 않고 아래 「사용자 결정이 필요한 것」에 모았다.
 - caret·canary-logging·eval-followups는 설계 문서 문장을 직접 반영해 병합했고 판단 보고서가 남아 있지 않다. 이 세 작업의 남은 것은 아래 항목이 원본이다.
 
 ## 작업별 한 일
 
 - **caret**: 캐럿 위치(macOS `AXBoundsForRange`, Windows `GetGUIThreadInfo`)로 알약을 띄운다. 못 읽으면 활성 화면 아래 가운데 대체 위치를 쓴다. 남은 것은 아래 「이월」과 「사용자 결정」 26번이다.
-- **canary-logging**: 앱 카나리아 시험(일반 로그에 없고 내용 로그에만 있음)과 내용 디버그 상태 화면을 붙였다. 조립 파이프라인 카나리아(`crates/runtime/tests/pipeline_canary.rs`)도 들어갔다. 받아쓰기 흐름은 아직 앱에 있어서, 이 시험은 core 의 같은 단계를 같은 순서로 부른다.
+- **canary-logging**: 내용 디버그 끝 시각 다시 읽기(`Logging::apply_config`), 오늘 날짜 로그를 지우지 않는 보존 규칙, 내용 로그를 마지막 쓰기 24시간 뒤 지우는 규칙, `system.txt` 조립(`logging::SystemInfo`)을 runtime 에 넣었다. 조립 파이프라인 카나리아(`crates/runtime/tests/pipeline_canary.rs`)도 들어갔다. 받아쓰기 흐름은 아직 앱에 있어서, 이 시험은 core 의 같은 단계를 같은 순서로 부른다.
 - **eval-followups**: 파이프라인 키 조립과 결과·캐시 폴더의 `.gitignore`, 경로 문서가 맞다. 키 칸 시험은 이월이다.
 - **app-hardening**: 붙여넣기 거래 직렬화(platform `Paster` 전역 잠금), 녹음 중 설정 다시 읽기 때 단축키 상태 보존, 키 직전 포커스 재확인, 동기 명령의 `async` 전환, `latency_ms` 시작 시점 수정, 입력 직전 취소 확인 세 겹.
 - **diagnostics**: 설정 다시 읽기 때 내용 디버그 끝 시각 반영, 트레이 표시(메뉴 항목, 풍선, macOS 글자, 아이콘 빨간 점), 진단 zip 내보내기(같은 이름 파일은 덮어쓰지 않음), 화면 최소판.
 - **retry-idle**: `RecordingSource::stop_and_take`와 `ReplaySource`로 녹음 전체를 돌려받아 `retry_last`로 다시 처리한다. 기록은 새 발화 행이다. `stt.idle_unload_s`는 앱의 `IdleRevert` 타이머와 `EngineStt` 임대로 기본 모델을 되돌린다.
+- **ui-polish**: 녹음 알약에 조각 텍스트(STT 체인을 감싸 모으고, 텍스트 없는 이벤트 뒤 명령으로 읽는다)·프로필 표시·전용 단축키와 앱 매칭 구분을 넣었다. 녹음 중에 끝난 앞 발화의 `clipboard_only`·`failed` 알림을 맡아 두었다가 그 녹음이 끝나면 차례로 보인다. 설정 창을 한 탐색과 불러오는 중·빈·오류 상태로 정리했고, 첫 실행 안내 1~5·8단계를 설계 흐름대로 다시 만들었다(설정 파일 쓰기는 결정 17 대로 키 안내만). UI 순수 로직 시험은 새 의존 없이 `node --test` 로 돌고 CI UI 잡이 부른다. 경로 상수는 바인딩 한 곳(`events::route::ROUTES`)에서 나온다.
 - **secure-input**: Tauri global-shortcut(macOS 대상 의존성)으로 Secure Input 동안 일반 조합 단축키를 대체 등록한다. 눌림·뗌은 같은 단축키 상태 기계로 들어간다. 트레이에 한 줄 경고를 보인다. 키 직전 재확인은 대상 pid만 읽는다.
 
 ## 병합 때 고친 것
@@ -24,6 +25,7 @@
 | diagnostics | `Cargo.lock` 이 범위 밖 기존 패키지 16개를 낮은 판으로 다시 해석한 것을 main 기준 최소 해석으로 되돌렸다. `system.txt` 줄 조립을 runtime 경로 누출 시험 대상으로 바꿨다. 트레이 아이콘에 빨간 점을 그려 Windows 에서도 켜진 것이 보이게 했다. 트레이 한 단계가 실패하면 1초 뒤 다시 시도한다 |
 | retry-idle | 처리 중 취소한 발화의 오디오가 남는다는 시험을 더했다(리뷰 변이로 실패를 확인). 주석에서 「녹음 중이거나」를 뺐다 |
 | secure-input | 리베이스 뒤 트레이의 내용 디버그 줄과 경고 줄 순서가 어긋나던 버그를 고쳤다(`warning_index`, 두 줄이 같은 잠금에서 움직인다). `Cargo.lock` 을 main 기준 최소 해석으로 다시 만들었다(새 패키지 4개, 기존 패키지 판 변화 0) |
+| ui-polish | 「문제 해결」을 따로 떼면서 트레이 「내용 디버그 모드 켜짐」이 일반 화면으로 가던 회귀를 고쳤다(경로 상수를 바인딩으로 내보내 UI 라우터와 같은 원천을 쓴다). 무음·전사 실패 알림이 맡아 둔 클립보드 알림을 버리던 것을 차례로 보이게 고쳤다(뒤 발화가 클립보드에 남을 때만 앞 클립보드 알림을 버린다). 알림 닫기 타이머가 새 녹음 알약을 숨길 수 있던 경합도 함께 닫혔다 |
 
 ## 이월한 리뷰 항목
 
@@ -41,7 +43,7 @@
 | app-hardening | 앞 붙여넣기 정산이 Windows 에서 두 번 돌 수 있어 복원이 새 게시를 덮을 수 있다 | 범위 밖. 직렬화 뒤 `flush_pending` 은 10초 초과 때만 돌아 드물다 | Windows 실기 확인 때 |
 | app-hardening | `Paster` 허가가 macOS·Windows 정산 경로와 함께 놓이는지 보는 시험이 없다 | 실제 OS 가 필요하다 | `manual-check` 「연달아 붙여넣기」가 덮는다 |
 | app-hardening | 키 직전 재확인이 macOS 메인 스레드 클로저 안에서 돌아, 같은 클로저 안의 앱 전환은 `frontmostApplication` 에 아직 안 보일 수 있다(미검증) | 실제 GUI 전환이 필요하다 | 사용자 결정 22번 |
-| app-hardening | 편집 창이 `save_correction` 의 `null`(바뀐 것 없음)을 구분하지 않고 「저장했어요.」를 보인다 | UI 파일은 이 작업 범위 밖이다 | 화면 다듬기 때. `r.data === null` 이면 「바뀐 것이 없어 저장하지 않았어요.」 |
+| app-hardening | 편집 창이 `save_correction` 의 `null`(바뀐 것 없음)을 구분하지 않고 「저장했어요.」를 보인다 | UI 파일은 이 작업 범위 밖이다 | 닫힘(ui-polish) |
 | app-hardening | `latency_ms` 가 앞 붙여넣기를 기다린 시간(최대 10초)을 포함한다. 이 작업 전 기록의 값은 키를 뗀 시각이 아니라 입력 함수 진입부터 잰 값이다 | 설계 문서에 반영했고 기록 수치 비교만 주의하면 된다 | 통계 화면의 p90 을 읽을 때 |
 | diagnostics | 트레이 항목 넣고 빼기, 풍선 도움말, 저장 대화 상자, 파일 관리자에서 보이기, `Services::reload` 가 `Shell::logging` 으로 `apply_config` 를 넘기는 연결은 결정적 시험이 없다 | Tauri 런타임이 필요하다 | `manual-check` 「내용 디버그 모드」·「진단 정보 내보내기」 |
 | diagnostics | Windows `explorer /select` 에 공백이 든 경로를 넘기는 문제(2회차에서 따옴표로 감쌌다) | Windows 대상 컴파일을 하지 못했다 | Windows 실기 확인. `manual-check` 「진단 정보 내보내기」 공백 폴더 문장 |
@@ -54,6 +56,11 @@
 | secure-input | 쥔 프로세스 이름을 못 찾으면 영어 `(process no longer running)`이 트레이에 보인다. 쥔 앱이 바뀌면 옛 이름이 남는다 | 화면 문구 범위다 | 화면 다듬기 때 한국어 문구로 |
 | secure-input | 탭 경로로 누른 채 Secure Input 이 3초 넘게 이어지면 수정 키 없는 키(`escape` 단독 등)의 뗌은 어디에도 오지 않는다 | 알려진 한계다. 기본 녹음 키(수정 키 단독)는 영향이 없다 | 사람 확인에서 같은 증상이 보이면 다시 연다 |
 | secure-input | Secure Input 대체 등록 앱 접착 코드(누름 즉시·뗌 콜백 뒤, 메인 스레드 갱신)에 시험이 없다 | Tauri·Carbon 이 필요하다. 교착 회피는 소스로 확인했다 | 앱 접착 코드를 다시 손볼 때 |
+| ui-polish | 시험 파일(`*.test.ts`)이 tsc 대상 밖이라 픽스처가 바인딩 타입과 어긋나도 잡히지 않는다. 리뷰어가 시험 파일까지 넣어 검사하니 31건이 나왔고 전부 리터럴 넓히기였다(지금 실제로 어긋난 모양은 없다) | `@types/node` 를 들이지 않기로 했다 | UI 시험을 늘릴 때. 시험용 tsconfig(선언만 둔)로 CI 에서 시험 파일도 검사하고 픽스처에 `as const`·`satisfies` 를 쓴다 |
+| ui-polish | Rust 쪽 오류 문구가 「~다」체로 화면에 그대로 나와 「~어요」체 문구와 한 문장 안에서 섞인다(예: 「녹음할 수 없어요: 모델 … 을 아직 받지 않았다」, 「기록 DB 를 열지 못했다: …」) | 문자열 원천이 이 작업 전부터 있던 src-tauri 오류 메시지다 | 화면 문구를 다시 볼 때. 화면에 보이는 오류는 코드로 받아 UI 가 문구를 고른다 |
+| ui-polish | 권한 단계의 1초 폴링 결과가 단계를 떠난 뒤 도착하면 마이크 단계로 끌려 돌아올 수 있다(재현 못 함) | 권한을 켠 순간과 「다음」을 누른 순간이 한 폴링 안에 겹쳐야 한다 | 안내 화면을 다시 손볼 때. 언마운트 때 늦은 결과를 버린다 |
+| ui-polish | 단축키 연습의 두 과제(누른 채·탭 두 번)를 성공한 입력 순서로만 센다. 실제로 어느 방식으로 눌렀는지 보지 않는다 | 가리려면 `dictation-finished` 에 녹음 방식을 더해야 하고 단축키 셸을 건드린다 | 안내 화면을 다시 손볼 때 |
+| ui-polish | 받아쓰기 흐름의 `settle`·`start` 가 받아쓰기 잠금 밖에서 알약을 불러, 알림 줄이 녹음 알약을 덮는 좁은 창이 있다(이 작업 전에도 있던 것, 재현 못 함) | 결정적 시험이 없다 | 받아쓰기 흐름을 runtime·core 로 내릴 때 |
 | 앞 기록 이월 | 편집·수정 기록, 캐럿, 알약 전체 화면, 개발 빌드 식별자 등은 앞 두 기록의 이월 표와 사용자 결정 표가 원본이다 | 이 작업 범위 밖 | 각 표의 「언제」 |
 
 ## 앞 기록에서 이번에 닫힌 행
@@ -104,17 +111,18 @@
 | caret 의 FFI 선언 한 모듈로 모으기(`caret/macos.rs`·`focus/macos.rs`) | `talkloft-platform` | floating-ui.md 「위치」 |
 | 받아쓰기 흐름을 runtime·core 로 내리기(흐름을 내리는 작업과 함께 카나리아가 앱 대신 그 함수를 부르게 바꾼다) | `talkloft-runtime`, `talkloft-core`, 데스크톱 앱 | logging.md 「구현 규칙」 |
 | Secure Input 대체 등록 시험 보강(누른 채 끄기, 누름·뗌 순서 경합) | 데스크톱 앱, `talkloft-platform` | text-insertion.md 「권한과 Secure Input」 |
-| 화면 다듬기 때 넘길 문구 두 개(저장 안 함 문구, 쥔 앱 이름 한국어 문구) | 데스크톱 앱 UI | floating-ui.md 「상태와 화면」, logging.md 「내용 디버그 모드」 |
+| Secure Input 트레이 경고의 쥔 앱 이름을 못 찾을 때 문구(지금 `crates/platform/src/secure_input.rs` 의 영어 `(process no longer running)`)를 한국어로, 쥔 앱이 바뀌면 이름 갱신 | 데스크톱 앱, `talkloft-platform` | text-insertion.md 「권한과 Secure Input」 |
 
 ## 사람이 확인할 것
 
-`docs/guides/manual-check.md` 「확인 방법」에 새로 들어간 행은 아래와 같다(이 기록은 그 파일을 고치지 않았다).
+`docs/guides/manual-check.md` 「확인 방법」에 새로 들어간 행은 아래와 같다.
 
 - 캐럿 위치 (기존 행. 배율이 다른 모니터 두 대와 선택 길이 0 앱을 더 본다. 통과 기준을 맞춘 뒤 floating-ui.md 「위치」 한계 문장을 넣는다)
 - 연달아 붙여넣기 · 키 직전 포커스 재확인 · 녹음 중 설정 다시 읽기 · 종료 때 로그 (app-hardening)
 - 내용 디버그 모드 · 진단 정보 내보내기 (diagnostics. 공백 폴더 문장은 Windows 에서 본다)
 - retry_last · STT 모델 되돌리기 (retry-idle)
 - Secure Input 대체 단축키 · Secure Input 중 누른 채 끄기 (secure-input)
+- 녹음 알약 모양(투명하지 않은 창 모서리) · 실제 속도의 조각 텍스트 · 다음 녹음 뒤 앞 받아쓰기 알림 (ui-polish)
 
 manual-check.md 에 없는 확인 두 가지는 아래와 같다.
 

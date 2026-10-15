@@ -221,7 +221,8 @@ pub async fn retry_hotkeys(shell: State<'_, Shell>) -> Result<Readiness> {
 #[tauri::command]
 #[specta::specta]
 pub fn restart_app(app: tauri::AppHandle) {
-    app.restart();
+    // 메인 스레드에서 `restart` 를 부르면 Tauri 가 `RunEvent::Exit` 없이 바로 다시 시작해 로그 가드를 버리지 못한다.
+    app.request_restart();
 }
 
 // --- 마이크 -------------------------------------------------------------------------------

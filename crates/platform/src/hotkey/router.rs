@@ -56,6 +56,13 @@ pub struct RegistrationReport {
     pub result: Result<(), RegisterError>,
 }
 
+impl RegistrationReport {
+    /// 등록기가 거절했다(다른 앱이 쥐고 있는 등). 다시 시도하면 될 수 있다. 표기 오류는 다시 해도 같다.
+    pub fn refused(&self) -> bool {
+        matches!(self.result, Err(RegisterError::Backend(_)))
+    }
+}
+
 enum Behavior {
     Record(RecordTrigger),
     Instant,
@@ -111,15 +118,16 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
     /// 등록된 단축키를 `bindings`로 바꾼다.
     ///
     /// 녹음 중에 불려도 녹음이 끊기지 않게, 동작·키·방식이 같은 단축키는 내리지 않고 상태(누르고 있음, 핸즈프리
-    /// 녹음 중 등)째 그대로 둔다. 목록 전체가 같으면 아무것도 하지 않고 지난 결과를 돌려준다. 바뀌거나 빠진
-    /// 단축키만 내리고 새로 등록한다 — 그 단축키로 시작한 녹음은 이 단축키로 끝낼 수 없게 되므로, 앱은 녹음 중
+    /// 녹음 중 등)째 그대로 둔다. 목록 전체가 같고 지난 등록이 모두 성공했으면 아무것도 하지 않고 지난 결과를
+    /// 돌려준다. 실패가 있었으면 같은 목록이어도 실패한 것만 다시 등록한다(다른 앱이 키를 놓은 뒤 「다시 읽기」로
+    /// 회복하는 길). 바뀌거나 빠진 단축키만 내리고 새로 등록한다 — 그 단축키로 시작한 녹음은 이 단축키로 끝낼 수 없게 되므로, 앱은 녹음 중
     /// 바뀐 목록을 녹음이 끝난 뒤로 미룬다.
     ///
     /// `cancel`은 녹음·처리 중에만 가로채므로(hotkeys-profiles.md 「전역 단축키 목록」) 여기서는
     /// 표기만 확인하고, [`set_busy`](Self::set_busy)가 켜질 때 등록한다.
     pub fn set_bindings(&mut self, bindings: Vec<RegisteredHotkey>) -> Vec<RegistrationReport> {
         if let Some((last, reports)) = &self.last {
-            if *last == bindings {
+            if *last == bindings && !reports.iter().any(RegistrationReport::refused) {
                 return reports.clone();
             }
         }
@@ -765,5 +773,64 @@ mod tests {
             r.on_action(&HotkeyAction::Cancel, Released, now).strip(),
             None
         );
+    }
+
+    #[test]
+    fn the_same_list_retries_only_the_hotkeys_that_failed() {
+        let mut r = router();
+        // 다른 앱이 `right_option`을 쥐고 있어 등록이 거절됐다.
+        r.registrar.refuse.push(hk(Modifiers::OPT_RIGHT, None));
+        let reports = r.set_bindings(defaults());
+        assert!(matches!(reports[0].result, Err(RegisterError::Backend(_))));
+
+        // 그동안 프로필 단축키(toggle)로 핸즈프리 녹음 중이다.
+        let profile = r.registrar().id_of(hk(Modifiers::CMD_RIGHT, None));
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let ai = HotkeyAction::Profile("ai_coding".into());
+        assert_eq!(
+            r.on_key(profile, Pressed, ms(0)).strip(),
+            cmd(ai.clone(), CommandKind::Start)
+        );
+
+        // 그 앱이 키를 놓은 뒤 「다시 읽기」: 목록은 같다.
+        r.registrar.refuse.clear();
+        let reports = r.set_bindings(defaults());
+        assert!(reports.iter().all(|rep| rep.result.is_ok()), "{reports:?}");
+        let record = r.registrar().id_of(hk(Modifiers::OPT_RIGHT, None));
+        assert_eq!(
+            r.on_key(record, Pressed, ms(1000)).strip(),
+            None,
+            "녹음 중에는 다른 녹음 단축키를 무시한다"
+        );
+        // 성공해 있던 단축키는 내리지 않아 녹음 상태가 이어진다.
+        assert_eq!(r.registrar().id_of(hk(Modifiers::CMD_RIGHT, None)), profile);
+        assert_eq!(
+            r.on_key(profile, Pressed, ms(4000)).strip(),
+            cmd(ai, CommandKind::Stop)
+        );
+        // 모두 성공한 뒤에는 다시 같은 목록이 와도 등록을 건드리지 않는다.
+        let calls = r.registrar().calls;
+        r.set_bindings(defaults());
+        assert_eq!(r.registrar().calls, calls);
+    }
+
+    #[test]
+    fn a_bad_key_notation_is_not_retried() {
+        let mut r = router();
+        // `cancel`이 올라가 있어, 목록을 다시 처리하면 등록기 호출이 생긴다.
+        r.set_busy(true);
+        let mut list = defaults();
+        list.push(binding(
+            HotkeyAction::FixLast,
+            "hyper+f",
+            HotkeyMode::Hybrid,
+        ));
+        r.set_bindings(list.clone());
+        let calls = r.registrar().calls;
+        // 표기 오류는 다시 해도 같다. 같은 목록이면 등록을 건드리지 않는다.
+        let reports = r.set_bindings(list);
+        assert_eq!(r.registrar().calls, calls);
+        assert!(matches!(reports[4].result, Err(RegisterError::Keys(_))));
     }
 }

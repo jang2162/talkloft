@@ -99,6 +99,9 @@ pub const FIXED_RESTORE_DELAY: Duration = Duration::from_secs(1);
 /// upstream `flush_pending` settles the stale one.
 pub(crate) const GATE_WAIT_LIMIT: Duration = Duration::from_secs(10);
 
+/// talkloft: while waiting for the gate, how often the waiter checks whether it was cancelled.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
+
 /// talkloft: one paste transaction at a time, from taking the gate until the transaction settles.
 /// The permit travels with the settlement report ([`Reporter`]), so it is released exactly when
 /// the guarded restore has run (or the transaction is dropped), not when the caller stops waiting.
@@ -125,24 +128,46 @@ impl TxGate {
 
     /// Waits until no transaction holds the gate, at most `limit`; past that it takes the gate
     /// over (see [`GATE_WAIT_LIMIT`]).
+    #[cfg(test)]
     pub(crate) fn acquire(self: &Arc<Self>, limit: Duration) -> TxPermit {
+        self.acquire_unless(limit, &|| false)
+            .expect("never cancelled")
+    }
+
+    /// Like [`acquire`](Self::acquire), but gives up with `None` as soon as `cancelled` says so
+    /// (checked every [`CANCEL_POLL`]), so a cancelled paste does not sit out the previous
+    /// transaction's receipt wait.
+    pub(crate) fn acquire_unless(
+        self: &Arc<Self>,
+        limit: Duration,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Option<TxPermit> {
         let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let holder = self.holder.lock().unwrap_or_else(PoisonError::into_inner);
-        let (mut holder, waited) = self
-            .freed
-            .wait_timeout_while(holder, limit, |h| h.is_some())
-            .unwrap_or_else(PoisonError::into_inner);
-        if waited.timed_out() && holder.is_some() {
-            tracing::warn!(
-                "[reliable-paste] previous transaction did not settle in {}s; going ahead",
-                limit.as_secs()
-            );
+        let deadline = Instant::now() + limit;
+        let mut holder = self.holder.lock().unwrap_or_else(PoisonError::into_inner);
+        while holder.is_some() {
+            if cancelled() {
+                return None;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                tracing::warn!(
+                    "[reliable-paste] previous transaction did not settle in {}s; going ahead",
+                    limit.as_secs()
+                );
+                break;
+            }
+            holder = self
+                .freed
+                .wait_timeout(holder, left.min(CANCEL_POLL))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
         }
         *holder = Some(id);
-        TxPermit {
+        Some(TxPermit {
             gate: Arc::clone(self),
             id,
-        }
+        })
     }
 }
 
@@ -215,11 +240,12 @@ pub(crate) fn transact<T>(
     guard: &dyn PasteGuard,
     start: impl FnOnce(TxPermit) -> Result<T, PasteError>,
 ) -> Result<T, PasteError> {
-    let permit = gate.acquire(GATE_WAIT_LIMIT);
-    if guard.cancelled() {
+    let permit = gate.acquire_unless(GATE_WAIT_LIMIT, &|| guard.cancelled());
+    // Asked again after taking the gate: the cancel may have come just as the gate freed.
+    let Some(permit) = permit.filter(|_| !guard.cancelled()) else {
         tracing::info!("[reliable-paste] cancelled before touching the clipboard");
         return Err(PasteError::Cancelled);
-    }
+    };
     start(permit)
 }
 
@@ -1061,5 +1087,46 @@ mod tests {
         assert_eq!(*gate.holder.lock().unwrap(), Some(newer.id));
         drop(newer);
         assert!(gate.holder.lock().unwrap().is_none());
+    }
+
+    struct FlagGuard(Arc<std::sync::atomic::AtomicBool>);
+
+    impl PasteGuard for FlagGuard {
+        fn cancelled(&self) -> bool {
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn before_chord(&self) -> Result<(), ClipboardOnlyReason> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_cancel_while_waiting_for_the_gate_returns_without_waiting_for_the_settlement() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::mpsc;
+
+        let gate = Arc::new(TxGate::default());
+        // 앞 거래가 영수증을 기다리는 중이다(정산 전).
+        let previous = gate.acquire(GATE_WAIT_LIMIT);
+
+        let flag = Arc::new(AtomicBool::new(false));
+        let (done_tx, done_rx) = mpsc::channel();
+        let waiter = {
+            let gate = Arc::clone(&gate);
+            let guard = FlagGuard(Arc::clone(&flag));
+            std::thread::spawn(move || {
+                let result = transact(&gate, &guard, |_permit| Ok(()));
+                done_tx.send(result).unwrap();
+            })
+        };
+        assert!(done_rx.recv_timeout(Duration::from_millis(100)).is_err());
+        flag.store(true, Ordering::SeqCst);
+        // 앞 거래는 그대로 잠금을 쥐고 있다. 취소는 정산(최대 10초)을 기다리지 않고 끝난다.
+        assert_eq!(
+            done_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Err(PasteError::Cancelled)
+        );
+        waiter.join().unwrap();
+        assert_eq!(*gate.holder.lock().unwrap(), Some(previous.id));
     }
 }

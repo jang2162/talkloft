@@ -70,6 +70,9 @@ pub struct Services {
     tray: OnceLock<Tray>,
     last_readiness: Mutex<Option<Readiness>>,
     last_accessibility: Mutex<Option<PermissionState>>,
+    /// 다시 읽기의 후처리(단축키 등록·STT 올리기)까지 하나씩 한다. runtime 잠금은 구성을 바꿔 넣는 데까지라,
+    /// 설정 감시와 화면 「다시 읽기」가 겹치면 앞 것이 나중에 옛 단축키를 등록할 수 있다.
+    reload_lock: Mutex<()>,
 }
 
 /// `setup` 에서 부른다. 실패하면 이유를 `Shell::startup_error` 에 남기고 설정 창을 연다.
@@ -173,6 +176,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, String> {
         download_percent: Mutex::new(None),
         tray: OnceLock::new(),
         last_readiness: Mutex::new(None),
+        reload_lock: Mutex::new(()),
         // 시작할 때 이미 한 번 등록을 시도했다(`after_start`). 그때의 권한을 기준으로 바뀜을 본다.
         last_accessibility: Mutex::new(Some(check_permissions().accessibility)),
     }))
@@ -290,6 +294,7 @@ impl Services {
 
     /// 설정을 다시 읽는다. 틀렸으면 이전 설정을 그대로 쓰고 오류 위치를 알린다(config.md).
     pub fn reload(&self) -> ConfigReloaded {
+        let _reloading = lock(&self.reload_lock);
         let before = self.runtime.assembly();
         let outcome = self.runtime.reload();
         let mut messages: Vec<String> = outcome

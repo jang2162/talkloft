@@ -159,28 +159,33 @@ pub fn prune_logs(
 
 /// 꺼진 지 [`CONTENT_GRACE`] 가 지난 내용 로그를 지운다.
 ///
-/// 꺼진 시각은 `until` 이다. `until` 이 없으면(설정에서 지웠거나 읽을 수 없으면) 언제 꺼졌는지 모르므로
-/// 파일을 마지막으로 쓴 시각을 꺼진 시각으로 본다 — 켜져 있던 동안의 마지막 기록 뒤로는 쓰지 않았다.
+/// 꺼진 시각은 `until` 과 파일을 마지막으로 쓴 시각 중 늦은 쪽이다. 마지막 기록보다 먼저 꺼졌을 수는 없으므로,
+/// 사람이 끝 시각을 지난 기록보다 더 과거로 고쳐 껐어도 마지막 기록 뒤 24시간은 남긴다. `until` 이 없으면(설정에서
+/// 지웠거나 읽을 수 없으면) 마지막으로 쓴 시각을 꺼진 시각으로 본다.
 ///
 /// 켜져 있는 동안(`until` 이 미래)에도 마지막으로 쓴 지 [`CONTENT_GRACE`] 가 지난 파일은 지운다. 모드를 다시
-/// 켰을 때 이전 세션의 파일이 새 세션이 끝날 때까지 남지 않게 하려는 것이다. 지금 세션의 파일은 지워지지 않는다:
-/// 모드는 길어야 24시간이라 세션 중에 쓴 파일은 마지막으로 쓴 시각 + 24시간이 끝 시각보다 늦다.
+/// 켰을 때 이전 세션의 파일이 새 세션이 끝날 때까지 남지 않게 하려는 것이다.
+///
+/// 오늘(`today`) 날짜 파일은 지우지 않는다. 내용 로그 쓰기는 오늘 파일에만 쓰고 그 파일을 열어 둔 채로 있어, 지우면
+/// 같은 날 남은 기록이 지워진 파일로 가서 조용히 사라진다. 오늘 파일은 다음 날 정리 때 같은 규칙으로 본다.
 pub fn prune_content_logs(
     dir: &Path,
     now: Timestamp,
+    today: Date,
     until: Option<Timestamp>,
 ) -> io::Result<Vec<PathBuf>> {
     let mut deleted = Vec::new();
     for file in scan(dir)?
         .into_iter()
-        .filter(|f| f.class == FileClass::Content)
+        .filter(|f| f.class == FileClass::Content && f.date != today)
     {
+        let written = fs::metadata(&file.path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| Timestamp::try_from(t).ok());
         let off_at = match until {
-            Some(until) if until <= now => Some(until),
-            _ => fs::metadata(&file.path)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| Timestamp::try_from(t).ok()),
+            Some(until) if until <= now => Some(written.map_or(until, |w| w.max(until))),
+            _ => written,
         };
         let Some(expires) = off_at.and_then(|t| t.checked_add(CONTENT_GRACE).ok()) else {
             continue;
@@ -357,38 +362,17 @@ mod tests {
                 .is_empty()
         );
         assert!(
-            prune_content_logs(&dir, ts("2026-10-14T00:00:00Z"), None)
+            prune_content_logs(&dir, ts("2026-10-14T00:00:00Z"), date(2026, 10, 14), None)
                 .unwrap()
                 .is_empty()
         );
     }
 
-    #[test]
-    fn content_logs_live_until_24h_after_mode_ends() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        write(dir, "content-20261013.log", 1);
-        write(dir, "app-20261001.log", 1);
-        let until = ts("2026-10-13T12:00:00Z");
-
-        // 켜져 있는 동안은 지우지 않는다.
-        let now = ts("2026-10-13T11:00:00Z");
-        assert!(
-            prune_content_logs(dir, now, Some(until))
-                .unwrap()
-                .is_empty()
-        );
-        // 꺼지고 24시간이 안 됐다.
-        let now = ts("2026-10-14T11:59:59Z");
-        assert!(
-            prune_content_logs(dir, now, Some(until))
-                .unwrap()
-                .is_empty()
-        );
-        // 24시간이 지났다. 일반 로그는 이 함수가 건드리지 않는다.
-        let now = ts("2026-10-14T12:00:00Z");
-        assert_eq!(prune_content_logs(dir, now, Some(until)).unwrap().len(), 1);
-        assert_eq!(names(dir), set(&["app-20261001.log"]));
+    /// 시험의 시각은 UTC 라 오늘 날짜도 UTC 로 잡는다.
+    fn prune_content(dir: &Path, now: &str, until: Option<&str>) -> Vec<PathBuf> {
+        let now = ts(now);
+        let today = now.to_zoned(jiff::tz::TimeZone::UTC).date();
+        prune_content_logs(dir, now, today, until.map(ts)).unwrap()
     }
 
     fn written_at(dir: &Path, name: &str, at: &str) {
@@ -402,23 +386,59 @@ mod tests {
     }
 
     #[test]
+    fn content_logs_live_until_24h_after_mode_ends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        written_at(dir, "content-20261013.log", "2026-10-13T11:30:00Z");
+        write(dir, "app-20261001.log", 1);
+        let until = Some("2026-10-13T12:00:00Z");
+
+        // 켜져 있는 동안은 지우지 않는다.
+        assert!(prune_content(dir, "2026-10-13T11:45:00Z", until).is_empty());
+        // 꺼지고 24시간이 안 됐다.
+        assert!(prune_content(dir, "2026-10-14T11:59:59Z", until).is_empty());
+        // 24시간이 지났다. 일반 로그는 이 함수가 건드리지 않는다.
+        assert_eq!(prune_content(dir, "2026-10-14T12:00:00Z", until).len(), 1);
+        assert_eq!(names(dir), set(&["app-20261001.log"]));
+    }
+
+    #[test]
+    fn a_past_end_time_does_not_predate_the_last_write() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        written_at(dir, "content-20261012.log", "2026-10-12T10:00:00Z");
+        // 끝 시각을 마지막 기록보다 훨씬 과거로 고쳐 껐다. 꺼진 시각은 마지막 기록으로 본다.
+        let until = Some("2026-10-01T00:00:00Z");
+        assert!(prune_content(dir, "2026-10-13T09:59:59Z", until).is_empty());
+        assert_eq!(prune_content(dir, "2026-10-13T10:00:00Z", until).len(), 1);
+    }
+
+    #[test]
+    fn todays_content_log_is_never_pruned() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        // 파일 이름의 날짜(사용자 시간대)와 마지막으로 쓴 시각(UTC)이 하루 넘게 벌어질 수 있다(서머타임·시간대 이동).
+        written_at(dir, "content-20261014.log", "2026-10-13T08:00:00Z");
+        assert!(prune_content(dir, "2026-10-14T09:00:00Z", None).is_empty());
+        assert_eq!(prune_content(dir, "2026-10-15T00:00:00Z", None).len(), 1);
+    }
+
+    #[test]
     fn earlier_session_logs_go_while_the_mode_is_on_again() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         // 앞 세션(10-12 09:00~10:00)의 파일과, 10-13 19:00 에 24시간으로 다시 켠 지금 세션의 파일.
         written_at(dir, "content-20261012.log", "2026-10-12T10:00:00Z");
         written_at(dir, "content-20261013.log", "2026-10-13T19:05:00Z");
-        let until = Some(ts("2026-10-14T19:00:00Z"));
+        let until = Some("2026-10-14T19:00:00Z");
 
         // 앞 세션 파일은 마지막으로 쓴 지 24시간이 지나 다시 켠 동안에도 지운다.
-        let now = ts("2026-10-13T19:30:00Z");
         assert_eq!(
-            prune_content_logs(dir, now, until).unwrap(),
+            prune_content(dir, "2026-10-13T19:30:00Z", until),
             vec![dir.join("content-20261012.log")]
         );
         // 지금 세션의 파일은 세션이 끝나기 직전에도 남는다.
-        let now = ts("2026-10-14T18:59:59Z");
-        assert!(prune_content_logs(dir, now, until).unwrap().is_empty());
+        assert!(prune_content(dir, "2026-10-14T18:59:59Z", until).is_empty());
         assert_eq!(names(dir), set(&["content-20261013.log"]));
     }
 
@@ -426,18 +446,8 @@ mod tests {
     fn content_logs_without_until_use_last_write_time() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
-        write(dir, "content-20261013.log", 1);
-        let written = ts("2026-10-13T08:00:00Z");
-        fs::File::options()
-            .write(true)
-            .open(dir.join("content-20261013.log"))
-            .unwrap()
-            .set_modified(written.into())
-            .unwrap();
-
-        let now = ts("2026-10-14T07:59:59Z");
-        assert!(prune_content_logs(dir, now, None).unwrap().is_empty());
-        let now = ts("2026-10-14T08:00:00Z");
-        assert_eq!(prune_content_logs(dir, now, None).unwrap().len(), 1);
+        written_at(dir, "content-20261013.log", "2026-10-13T08:00:00Z");
+        assert!(prune_content(dir, "2026-10-14T07:59:59Z", None).is_empty());
+        assert_eq!(prune_content(dir, "2026-10-14T08:00:00Z", None).len(), 1);
     }
 }

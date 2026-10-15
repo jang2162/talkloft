@@ -168,6 +168,34 @@ fn system_txt_lists_what_runtime_knows_without_paths() {
 }
 
 #[test]
+fn system_txt_says_when_config_cannot_be_read() {
+    let home = Home::new();
+    let (config, data) = fixture(&home);
+    fs::write(config.join("config.yaml"), "version: [깨진-값-5c3e\n").unwrap();
+    let zip = home.path().join("out.zip");
+    let out = home.talkloft(&[
+        "diagnostics",
+        "export",
+        "--output",
+        zip.to_str().unwrap(),
+        "--config-dir",
+        config.to_str().unwrap(),
+        "--data-dir",
+        data.to_str().unwrap(),
+    ]);
+    assert!(out.status.success(), "stderr: {}", text(&out.stderr));
+    let system = zip_text(&zip, "system.txt");
+    assert!(
+        system
+            .lines()
+            .any(|l| l == "config: 읽을 수 없음(해석 실패)"),
+        "{system}"
+    );
+    assert!(!system.contains("stt."), "{system}");
+    assert!(!system.contains("5c3e"), "설정 값을 싣지 않는다:\n{system}");
+}
+
+#[test]
 fn export_writes_the_listed_entries() {
     let home = Home::new();
     let (config, data) = fixture(&home);

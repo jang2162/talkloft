@@ -171,23 +171,35 @@ fn render_plan(plan: &DiagnosticsPlan) -> String {
 /// runtime 이 아는 것(OS·하드웨어 일부·GPU 백엔드·STT 설정·받은 모델). CLI 는 엔진을 띄우지 않으므로 불러온
 /// 모델은 없고, RAM·권한 상태·단축키 등록 결과는 앱만 안다(logging.md 「충돌 기록과 진단 정보 내보내기」).
 fn system_info(data_dir: &Path, config_dir: &Path) -> Vec<(String, String)> {
-    let config = read_config(config_dir);
-    SystemInfo {
+    let (config, problem) = match read_config(config_dir) {
+        Ok(config) => (Some(config), None),
+        Err(problem) => (None, Some(problem)),
+    };
+    let mut entries = SystemInfo {
         executable: "talkloft (CLI)",
         version: env!("CARGO_PKG_VERSION"),
         data_dir,
         config: config.as_ref(),
         engine: None,
     }
-    .collect()
+    .collect();
+    if let Some(problem) = problem {
+        entries.push(("config".to_owned(), problem.to_owned()));
+    }
+    entries
 }
 
-/// `config.yaml` 을 읽기만 한다. 없거나 읽을 수 없으면 STT 설정 줄을 빼고 만든다 — 진단 정보는 설정이 틀렸을 때
-/// 더 필요하다.
-fn read_config(config_dir: &Path) -> Option<talkloft_config::config_file::Config> {
+/// `config.yaml` 을 읽기만 한다. 없거나 읽을 수 없으면 STT 설정 줄을 빼고 그 사유의 종류만 돌려준다 — 진단 정보는
+/// 설정이 틀렸을 때 더 필요하고, 받는 쪽이 「설정이 없다」와 「깨졌다」를 구별해야 한다. 오류 내용은 싣지 않는다
+/// (값이 들어 있을 수 있다).
+fn read_config(config_dir: &Path) -> Result<talkloft_config::config_file::Config, &'static str> {
     let path = config_dir.join("config.yaml");
-    let text = std::fs::read_to_string(&path).ok()?;
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err("없음"),
+        Err(_) => return Err("읽을 수 없음(파일 읽기 실패)"),
+    };
     talkloft_config::parse_config(&path, &text)
-        .ok()
         .map(|loaded| loaded.value)
+        .map_err(|_| "읽을 수 없음(해석 실패)")
 }

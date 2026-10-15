@@ -201,6 +201,43 @@ fn content_log_is_not_created_when_mode_is_off() {
 }
 
 #[test]
+fn turning_off_with_a_long_past_end_keeps_the_open_content_log() {
+    let tmp = tempfile::tempdir().unwrap();
+    let logs = tmp.path().join("logs");
+    let clock = FakeClock::at("2026-10-14T09:00:00Z");
+    let options = LogOptions::new(
+        LogKind::App,
+        &logs,
+        &config(LogLevel::Info, Some("2026-10-14T10:00:00Z")),
+    );
+    let (dispatch, logging) = logging::build(options, clock.clone()).unwrap();
+    let content = logging.content();
+    let path = logs.join("content-20261014.log");
+    clock.set("2026-10-14T09:05:00Z");
+    content.record("01JFIRST", "stt", &Sensitive::from("첫-세션-4a1c"));
+    wait_for(&path, "4a1c");
+
+    // 사람이 끝 시각을 24시간보다 더 과거로 고쳐 껐다. 마지막 기록보다 먼저 꺼졌을 수는 없으므로 지우지 않는다.
+    clock.set("2026-10-14T09:30:00Z");
+    logging.apply_config(&config(LogLevel::Info, Some("2026-10-01T00:00:00Z")));
+    assert!(!content.is_active());
+    assert!(path.exists(), "쓰고 있던 내용 로그가 지워졌다");
+
+    // 같은 날 다시 켜면 같은 파일에 이어 쓴다. 지워진 파일에 써서 조용히 사라지면 안 된다.
+    clock.set("2026-10-14T09:40:00Z");
+    logging.apply_config(&config(LogLevel::Info, Some("2026-10-14T11:00:00Z")));
+    content.record("01JSECOND", "stt", &Sensitive::from("둘째-세션-8b2d"));
+    drop(dispatch);
+    drop(content);
+    drop(logging);
+    let content_log = content_of(&logs, "content-20261014.log");
+    assert!(
+        content_log.contains("4a1c") && content_log.contains("8b2d"),
+        "{content_log}"
+    );
+}
+
+#[test]
 fn reloaded_config_turns_content_mode_on_and_off() {
     let tmp = tempfile::tempdir().unwrap();
     let logs = tmp.path().join("logs");
@@ -463,9 +500,13 @@ fn content_open_failure_child() {
     let Some(dir) = child_dir("content_open_failure_child") else {
         return;
     };
-    // 오늘 내용 로그 자리에 폴더가 있어 파일을 열 수 없다. `init` 은 실제 시계를 쓰므로 오늘 날짜로 만든다.
-    let today = Zoned::now().date().strftime("%Y%m%d").to_string();
-    fs::create_dir_all(dir.join(format!("content-{today}.log"))).unwrap();
+    // 오늘 내용 로그 자리에 폴더가 있어 파일을 열 수 없다. `init` 은 실제 시계를 쓰므로, 여기서 날짜를 잰 뒤 자정을
+    // 넘겨도 막혀 있도록 다음 날 자리도 막는다.
+    let today = Zoned::now().date();
+    for date in [today, today.tomorrow().unwrap()] {
+        let name = format!("content-{}.log", date.strftime("%Y%m%d"));
+        fs::create_dir_all(dir.join(name)).unwrap();
+    }
     let options = LogOptions::new(
         LogKind::App,
         &dir,

@@ -130,7 +130,8 @@ impl ContentLog {
         let until = self.inner.until.clone();
         move || {
             let until = *until.lock().unwrap_or_else(PoisonError::into_inner);
-            let _ = retention::prune_content_logs(&dir, clock.now().timestamp(), until);
+            let now = clock.now();
+            let _ = retention::prune_content_logs(&dir, now.timestamp(), now.date(), until);
         }
     }
 }

@@ -4,11 +4,13 @@
 //! 텍스트는 여기 넣지 않는다 — 단계별 텍스트는 `texts` 에 있고, 이 칸은 수치·이름·분류만 담는다.
 
 use serde::{Deserialize, Serialize};
+use talkloft_core::{ErrorKind, FallbackReason, GuardReport, TranscriptStatus};
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+use crate::playback::PlaybackMode;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ItemRun {
-    /// `fast` 또는 `realtime`.
-    pub mode: String,
+    pub mode: PlaybackMode,
     pub stt: SttRun,
     /// LLM 단계를 두지 않았으면(설정의 체인이 비었음) `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -23,8 +25,7 @@ pub struct SttRun {
     /// 전사를 실제로 처리한 장치(`gpu`·`cpu`). 캐시에서 꺼냈으면 처음 전사한 장치다.
     #[serde(default)]
     pub device: Option<String>,
-    /// `complete`, `cancelled`, 또는 실패 사유(`fallback_*`).
-    pub status: String,
+    pub status: SttStatus,
     /// 캐시에서 꺼냈다. 그러면 조각별 `stt_ms` 는 처음 전사한 실행의 값이고 `stt_tail_ms` 는 없다.
     pub cached: bool,
     /// 녹음 길이(마지막 조각의 끝).
@@ -43,9 +44,7 @@ pub struct ChunkRun {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LlmRun {
-    /// `provider`(제공자가 결과를 냄), `raw`(모두 실패해 치환 결과를 그대로 씀), `skipped`(짧은 발화 등
-    /// 정책으로 건너뜀), `not_run`(STT 실패·무음이라 부르지 않음), `cancelled`.
-    pub outcome: String,
+    pub outcome: LlmOutcome,
     pub provider: Option<String>,
     pub model: Option<String>,
     /// 체인에서 결과를 낸 칸의 순서(0부터). 0보다 크면 폴백이다.
@@ -55,8 +54,8 @@ pub struct LlmRun {
     /// 체인 전체에 걸린 시간.
     pub elapsed_ms: Option<u64>,
     pub attempts: Vec<AttemptRun>,
-    /// 검사까지 간 응답마다 하나. core 의 `GuardReport`(수치와 항목 이름뿐)에 `provider` 를 더한 것이다.
-    pub guard: Vec<serde_json::Value>,
+    /// 검사까지 간 응답마다 하나.
+    pub guard: Vec<GuardRun>,
     pub input_tokens: Option<u32>,
     pub output_tokens: Option<u32>,
 }
@@ -69,16 +68,169 @@ pub struct AttemptRun {
     pub elapsed_ms: u64,
 }
 
+/// 응답 하나의 출력 검사 결과: core 의 `GuardReport`(수치와 항목 이름뿐)에 `provider` 를 더한 것. JSONL 에서는
+/// 한 객체에 펼쳐 쓴다(`{"provider", "passed", "failure", …}`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GuardRun {
+    pub provider: String,
+    #[serde(flatten)]
+    pub report: GuardReport,
+}
+
+/// STT 가 어떻게 끝났는가. JSONL 값은 `complete`·`cancelled`·`audio_error`, 그리고 실패면 core 의 폴백 사유
+/// (`FallbackReason::as_skipped_reason`, `fallback_*`)와 같은 문자열이다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SttStatus {
+    #[default]
+    Complete,
+    Cancelled,
+    /// 전사는 끝났지만 녹음 중 오디오 오류가 있었다.
+    AudioError,
+    FallbackNoProvider,
+    FallbackBudget,
+    FallbackTimeout,
+    FallbackUnavailable,
+    FallbackAuth,
+    FallbackInvalidOutput,
+}
+
+impl SttStatus {
+    pub fn new(status: &TranscriptStatus, audio_error: bool) -> Self {
+        match status {
+            TranscriptStatus::Complete if audio_error => Self::AudioError,
+            TranscriptStatus::Complete => Self::Complete,
+            TranscriptStatus::Cancelled => Self::Cancelled,
+            TranscriptStatus::Failed(reason) => Self::from_fallback(*reason),
+        }
+    }
+
+    fn from_fallback(reason: FallbackReason) -> Self {
+        match reason {
+            FallbackReason::NoProviders => Self::FallbackNoProvider,
+            FallbackReason::BudgetExhausted => Self::FallbackBudget,
+            FallbackReason::Failed(ErrorKind::Timeout) => Self::FallbackTimeout,
+            FallbackReason::Failed(ErrorKind::Unavailable) => Self::FallbackUnavailable,
+            FallbackReason::Failed(ErrorKind::Auth) => Self::FallbackAuth,
+            FallbackReason::Failed(ErrorKind::InvalidOutput) => Self::FallbackInvalidOutput,
+            // core 도 이 사유를 `cancelled` 로 적는다.
+            FallbackReason::Failed(ErrorKind::Cancelled) => Self::Cancelled,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Cancelled => "cancelled",
+            Self::AudioError => "audio_error",
+            Self::FallbackNoProvider => "fallback_no_provider",
+            Self::FallbackBudget => "fallback_budget",
+            Self::FallbackTimeout => "fallback_timeout",
+            Self::FallbackUnavailable => "fallback_unavailable",
+            Self::FallbackAuth => "fallback_auth",
+            Self::FallbackInvalidOutput => "fallback_invalid_output",
+        }
+    }
+}
+
+impl std::fmt::Display for SttStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// LLM 단계가 어떻게 끝났는가.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LlmOutcome {
+    /// 제공자가 결과를 냈다.
+    Provider,
+    /// 모두 실패해 치환 결과를 그대로 썼다.
+    Raw,
+    /// 짧은 발화 등 정책으로 건너뛰었다.
+    Skipped,
+    /// STT 실패·무음이라 부르지 않았다.
+    #[default]
+    NotRun,
+    Cancelled,
+}
+
 impl LlmRun {
     /// 검사에 걸린 응답이 하나라도 있었는가. 검사까지 간 응답이 없으면 `None`.
     pub fn guard_flagged(&self) -> Option<bool> {
         if self.guard.is_empty() {
             return None;
         }
-        Some(
-            self.guard
-                .iter()
-                .any(|g| g.get("passed").and_then(serde_json::Value::as_bool) == Some(false)),
-        )
+        Some(self.guard.iter().any(|g| !g.report.passed))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn json_str<T: Serialize>(value: &T) -> String {
+        serde_json::to_value(value)
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn stt_status_writes_the_core_fallback_reason() {
+        let kinds = [
+            ErrorKind::Timeout,
+            ErrorKind::Unavailable,
+            ErrorKind::Auth,
+            ErrorKind::InvalidOutput,
+            ErrorKind::Cancelled,
+        ];
+        let reasons = [FallbackReason::NoProviders, FallbackReason::BudgetExhausted]
+            .into_iter()
+            .chain(kinds.into_iter().map(FallbackReason::Failed));
+        for reason in reasons {
+            let status = SttStatus::new(&TranscriptStatus::Failed(reason), false);
+            assert_eq!(json_str(&status), reason.as_skipped_reason(), "{reason:?}");
+            assert_eq!(status.as_str(), reason.as_skipped_reason(), "{reason:?}");
+            let back: SttStatus =
+                serde_json::from_value(reason.as_skipped_reason().into()).unwrap();
+            assert_eq!(back, status);
+        }
+        for (status, text) in [
+            (
+                SttStatus::new(&TranscriptStatus::Complete, false),
+                "complete",
+            ),
+            (
+                SttStatus::new(&TranscriptStatus::Complete, true),
+                "audio_error",
+            ),
+            (
+                SttStatus::new(&TranscriptStatus::Cancelled, false),
+                "cancelled",
+            ),
+        ] {
+            assert_eq!(
+                (json_str(&status), status.as_str()),
+                (text.to_owned(), text)
+            );
+        }
+    }
+
+    #[test]
+    fn mode_and_llm_outcome_keep_their_jsonl_strings() {
+        for mode in [PlaybackMode::Fast, PlaybackMode::Realtime] {
+            assert_eq!(json_str(&mode), mode.as_str());
+        }
+        for (outcome, text) in [
+            (LlmOutcome::Provider, "provider"),
+            (LlmOutcome::Raw, "raw"),
+            (LlmOutcome::Skipped, "skipped"),
+            (LlmOutcome::NotRun, "not_run"),
+            (LlmOutcome::Cancelled, "cancelled"),
+        ] {
+            assert_eq!(json_str(&outcome), text);
+        }
     }
 }

@@ -47,7 +47,7 @@ pub use pipeline::{
     run_pipeline,
 };
 pub use playback::{FEED_MS, PlaybackMode, PlaybackSource, Segmenter};
-pub use record::{AttemptRun, ChunkRun, ItemRun, LlmRun, SttRun};
+pub use record::{AttemptRun, ChunkRun, GuardRun, ItemRun, LlmOutcome, LlmRun, SttRun, SttStatus};
 pub use report::{
     ITEMS_FILE, PipelineInfo, RunInfo, SUMMARY_FILE, read_items_jsonl, render_summary_md, write_run,
 };

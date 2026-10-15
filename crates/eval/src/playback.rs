@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use talkloft_core::{AudioChunk, AudioError, AudioSource, async_trait};
 use tokio::sync::{Mutex, Notify, mpsc, oneshot};
 use tokio::time::Instant;
@@ -22,8 +23,9 @@ pub trait Segmenter: Send {
     fn finish(&mut self, emit: &mut dyn FnMut(AudioChunk));
 }
 
-/// 실행 모드.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 실행 모드. `items.jsonl` 의 `run.mode` 값은 [`PlaybackMode::as_str`] 와 같다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PlaybackMode {
     /// 한 번에 넣는다. 정확도만 볼 때 쓴다.
     Fast,

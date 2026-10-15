@@ -52,9 +52,9 @@ struct SelectArgs {
     /// 채점할 녹음 마이크. 판단 기준은 builtin 이다
     #[arg(long, value_enum, default_value_t = MicArg::Builtin)]
     mic: MicArg,
-    /// 실행 결과 폴더들의 상위 폴더
-    #[arg(long, default_value = "eval/results")]
-    results_dir: PathBuf,
+    /// 실행 결과 폴더들의 상위 폴더 [기본: 매니페스트 폴더의 results]
+    #[arg(long)]
+    results_dir: Option<PathBuf>,
     /// 실행 결과 폴더 이름
     #[arg(long)]
     run_id: Option<String>,
@@ -85,9 +85,9 @@ struct RunArgs {
     /// 오디오를 실제 속도로 흘려 조각 전사와 지연을 재현한다. 없으면 한 번에 넣는다(fast)
     #[arg(long)]
     realtime: bool,
-    /// STT 결과 캐시 폴더. fast 는 여기서 읽고, 두 모드 모두 새 결과를 넣는다
-    #[arg(long, default_value = "eval/cache")]
-    cache_dir: PathBuf,
+    /// STT 결과 캐시 폴더. fast 는 여기서 읽고, 두 모드 모두 새 결과를 넣는다 [기본: 매니페스트 폴더의 cache]
+    #[arg(long)]
+    cache_dir: Option<PathBuf>,
     /// STT 캐시를 읽지도 쓰지도 않는다
     #[arg(long)]
     no_cache: bool,
@@ -107,12 +107,37 @@ struct CompareArgs {
     run_a: PathBuf,
     /// 비교할 실행
     run_b: PathBuf,
-    /// 실행 결과 폴더들의 상위 폴더
+    /// 실행 이름을 찾는 폴더. 읽기만 하므로 작업 폴더 기준이다
     #[arg(long, default_value = "eval/results")]
     results_dir: PathBuf,
     /// 결과를 JSON 으로 표준 출력에 쓴다
     #[arg(long)]
     json: bool,
+}
+
+impl SelectArgs {
+    fn results_dir(&self) -> PathBuf {
+        self.results_dir
+            .clone()
+            .unwrap_or_else(|| manifest_dir(&self.manifest).join("results"))
+    }
+}
+
+impl RunArgs {
+    fn cache_dir(&self) -> PathBuf {
+        self.cache_dir
+            .clone()
+            .unwrap_or_else(|| manifest_dir(&self.select.manifest).join("cache"))
+    }
+}
+
+/// 결과·캐시 기본 위치의 기준. 받아쓴 텍스트가 든 결과·캐시가 매니페스트 옆(저장소의 `eval/`, `.gitignore` 가
+/// 가린다)에 생기게 한다 — 작업 폴더 기준이면 다른 폴더에서 `--manifest` 만 주고 돌렸을 때 그 자리에 생긴다.
+fn manifest_dir(manifest: &Path) -> &Path {
+    manifest
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -191,7 +216,7 @@ fn pipeline(args: RunArgs) -> Result<()> {
         Some(id) => checked_run_id(id)?,
         None => default_run_id(),
     };
-    let run_dir = s.results_dir.join(&run_id);
+    let run_dir = s.results_dir().join(&run_id);
     if run_dir.exists() {
         // 수 분 걸리는 실행을 끝낸 뒤에 쓰기에서 실패하지 않게 미리 본다.
         bail!("실행 폴더 `{}`가 이미 있다", run_dir.display());
@@ -218,7 +243,8 @@ fn pipeline(args: RunArgs) -> Result<()> {
     } else {
         PlaybackMode::Fast
     };
-    let cache = pipeline::cache_for(&args.cache_dir, !args.no_cache);
+    let cache_dir = args.cache_dir();
+    let cache = pipeline::cache_for(&cache_dir, !args.no_cache);
     eprintln!(
         "talkloft eval: {} 모드로 녹음 {}개를 돌린다(폴더에 없는 녹음 {absent}개)",
         mode.as_str(),
@@ -249,7 +275,7 @@ fn pipeline(args: RunArgs) -> Result<()> {
             stt: stt_names,
             llm: llm_names,
             vad: vad.clone(),
-            cache: (!args.no_cache).then(|| args.cache_dir.clone()),
+            cache: (!args.no_cache).then_some(cache_dir),
             cache_hits: run.cache_hits,
             stt_failures: run.stt_failures,
         }),
@@ -319,7 +345,7 @@ fn score(args: ScoreArgs) -> Result<()> {
         Some(id) => checked_run_id(id)?,
         None => default_run_id(),
     };
-    let run_dir = s.results_dir.join(&run_id);
+    let run_dir = s.results_dir().join(&run_id);
     let info = RunInfo {
         run_id,
         mode: "score".to_owned(),
@@ -435,6 +461,19 @@ mod tests {
         assert_eq!(format_run_id(11_016 * 86_400 + 3_661), "20000229-010101");
         // 2024-01-01T00:00:00Z = 1704067200
         assert_eq!(format_run_id(1_704_067_200), "20240101-000000");
+    }
+
+    #[test]
+    fn results_and_cache_default_to_the_manifest_folder() {
+        assert_eq!(
+            manifest_dir(Path::new("eval/manifest.yaml")),
+            Path::new("eval")
+        );
+        assert_eq!(
+            manifest_dir(Path::new("/data/set/m.yaml")),
+            Path::new("/data/set")
+        );
+        assert_eq!(manifest_dir(Path::new("m.yaml")), Path::new("."));
     }
 
     #[test]

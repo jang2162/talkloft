@@ -1,6 +1,6 @@
 //! STT 결과 캐시 (evaluation.md 「채점 도구」).
 //!
-//! 키는 (오디오 해시, 모델, 양자화, VAD 설정, 언어, 용어 목록)이다. LLM·프롬프트·사전 치환만 바꿔 다시
+//! 키는 (오디오 해시, 모델, 양자화, VAD 설정·Silero 모델 파일, 언어, 용어 목록)이다. LLM·프롬프트·사전 치환만 바꿔 다시
 //! 돌릴 때 STT 를 다시 돌리지 않는다. 값에는 받아쓴 텍스트가 들어가므로 결과 폴더처럼 git 밖(`eval/cache/`)에
 //! 두고, 로그에는 키 해시만 남긴다.
 
@@ -14,7 +14,7 @@ use crate::audio::hex;
 use crate::error::EvalError;
 
 /// 키나 값의 모양을 바꾸면 올린다. 옛 항목은 다른 키가 돼 저절로 무시된다.
-const CACHE_FORMAT: u32 = 2;
+const CACHE_FORMAT: u32 = 3;
 
 /// 모델 파일 하나를 가리키는 값. 같은 모델이면 같은 전사가 나온다고 보는 범위다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,12 +29,15 @@ pub struct SttModelKey {
     pub engine: Option<String>,
 }
 
-/// 조각 나누기 설정(`vad`). 바꾸면 조각이 달라지고 조각 경계에서 전사가 달라진다.
+/// 조각 나누기 설정(`vad`)과 그 판단에 쓰는 모델 파일. 바꾸면 조각이 달라지고 조각 경계에서 전사가 달라진다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VadKey {
     pub backend: String,
     pub pause_ms: u32,
     pub max_chunk_ms: u32,
+    /// Silero 모델 파일의 크기와 수정 시각(`size:…,mtime:…`). 같은 설정이라도 모델 파일을 바꾸면 쉼 판단이
+    /// 달라진다. Silero 를 쓰지 않거나 파일을 읽지 못하면 `None`.
+    pub silero_model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,6 +264,7 @@ mod tests {
                 backend: "silero".into(),
                 pause_ms: 400,
                 max_chunk_ms: 12_000,
+                silero_model: Some("size:1,mtime:1".into()),
             },
             Some("ko".into()),
             vec!["React".into(), "useEffect".into()],
@@ -367,6 +371,13 @@ mod tests {
             SttCacheKey {
                 vad: VadKey {
                     max_chunk_ms: 8_000,
+                    ..key().vad
+                },
+                ..key()
+            },
+            SttCacheKey {
+                vad: VadKey {
+                    silero_model: Some("size:1,mtime:2".into()),
                     ..key().vad
                 },
                 ..key()

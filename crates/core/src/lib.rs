@@ -49,3 +49,5 @@ pub use transcriber::{
 
 // 다른 크레이트가 core 의 trait 을 구현하거나 부를 때 같은 버전을 쓰도록 다시 내보낸다.
 pub use async_trait::async_trait;
+// core 의 공개 API(`SessionOutput::id`, `Cleaner::new`)에 나오는 저장소 타입. 쓰는 쪽이 store 를 따로 의존하지 않게 한다.
+pub use talkloft_store::{PromptVersionSource, UtteranceId};

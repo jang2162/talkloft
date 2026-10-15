@@ -8,13 +8,13 @@ use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::prompt::BaseStyle;
 use crate::sensitive::Sensitive;
 
 /// 길이 비율 허용 범위(양 끝 포함).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RatioRange {
     pub min: f64,
     pub max: f64,
@@ -57,7 +57,7 @@ impl GuardSettings {
 }
 
 /// 처음 걸린 검사 항목.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GuardFailure {
     /// 정리하고 나니 아무것도 없다.
@@ -79,7 +79,7 @@ impl GuardFailure {
 }
 
 /// 정리 단계에서 지운 것의 개수.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Removed {
     pub think_blocks: u32,
     pub transcript_tags: u32,
@@ -89,7 +89,7 @@ pub struct Removed {
 }
 
 /// 검사 항목별 값과 결과. `guard_json` 의 한 칸이다.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GuardReport {
     pub passed: bool,
     pub failure: Option<GuardFailure>,

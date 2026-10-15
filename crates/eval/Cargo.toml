@@ -8,8 +8,6 @@ publish = false
 
 [dependencies]
 talkloft-core.workspace = true
-# `UtteranceId`: STT 캐시에서 꺼낸 전사로 core 의 `SessionOutput` 을 만들 때만 쓴다.
-talkloft-store.workspace = true
 hound.workspace = true
 serde.workspace = true
 serde_json.workspace = true

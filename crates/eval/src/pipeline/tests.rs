@@ -6,16 +6,20 @@ use std::time::Duration;
 
 use talkloft_config::{ConfigSet, Platform, Sources};
 use talkloft_core::{
-    LlmCapabilities, LlmProvider, LlmRequest, LlmResult, ProviderError, SttCapabilities,
-    SttRequest, SttResult, async_trait,
+    LlmCapabilities, LlmProvider, LlmRequest, LlmResult, PromptVersionSource, ProviderError,
+    SttCapabilities, SttRequest, SttResult, async_trait,
 };
-use talkloft_store::PromptVersionSource;
 
 use super::*;
 use crate::manifest::Mic;
 use crate::playback::FixedSegmenter;
 
 const STT_TEXT: &str = "리액트 훅에서 의존성 배열을 빼먹으면";
+
+/// 타입 있는 기록으로 바꾸기 전(문자열·JSON 값) 코드가 아래 두 시험에서 쓴 `run` 칸 그대로다. JSONL 형식이
+/// 바뀌지 않았음을 고정한다 — 옛 `items.jsonl` 을 `compare`·`score` 가 그대로 읽어야 한다. 키 순서는 형식이 아니다.
+const OLD_RUN_PROVIDER: &str = r#"{"mode":"fast","stt":{"provider":"local","model":"fake-whisper","device":"cpu","status":"complete","cached":false,"audio_ms":2500,"stt_tail_ms":300,"chunks":[{"start_ms":0,"end_ms":1000,"stt_ms":100},{"start_ms":1000,"end_ms":2000,"stt_ms":100},{"start_ms":2000,"end_ms":2500,"stt_ms":100}]},"llm":{"outcome":"provider","provider":"api","model":"api-model","chain_index":0,"reason":null,"elapsed_ms":200,"attempts":[{"provider":"api","outcome":"ok","elapsed_ms":200}],"guard":[{"failure":null,"input_chars":54,"length_range":{"max":1.3,"min":0.5},"length_ratio":1.0185,"max_term_loss":0.3,"output_chars":55,"passed":true,"provider":"api","removed":{"code_fences":0,"labels":0,"quotes":0,"think_blocks":0,"transcript_tags":0},"term_loss":0.0,"terms_missing":0,"terms_total":1}],"input_tokens":10,"output_tokens":8}}"#;
+const OLD_RUN_REJECTED: &str = r#"{"mode":"fast","stt":{"provider":"local","model":"fake-whisper","device":"cpu","status":"complete","cached":false,"audio_ms":2500,"stt_tail_ms":30,"chunks":[{"start_ms":0,"end_ms":1000,"stt_ms":10},{"start_ms":1000,"end_ms":2000,"stt_ms":10},{"start_ms":2000,"end_ms":2500,"stt_ms":10}]},"llm":{"outcome":"raw","provider":null,"model":null,"chain_index":null,"reason":"fallback_invalid_output","elapsed_ms":50,"attempts":[{"provider":"api","outcome":"invalid_output","elapsed_ms":50}],"guard":[{"failure":"length_ratio","input_chars":54,"length_range":{"max":1.3,"min":0.5},"length_ratio":2.9074,"max_term_loss":0.3,"output_chars":157,"passed":false,"provider":"api","removed":{"code_fences":0,"labels":0,"quotes":0,"think_blocks":0,"transcript_tags":0},"term_loss":0.0,"terms_missing":0,"terms_total":1}],"input_tokens":null,"output_tokens":null}}"#;
 
 struct FakeStt {
     calls: AtomicUsize,
@@ -121,6 +125,14 @@ struct Env {
     pause_ms: u32,
     /// 프로필의 `skip_llm_max_words` 덮어쓰기.
     skip_llm_max_words: Option<u32>,
+    /// 캐시 키의 칸들. 시험이 하나씩 바꿔 STT 가 다시 도는지 본다.
+    language: Option<String>,
+    /// `None` 이면 기본 사전의 용어 목록.
+    vocabulary: Option<Vec<String>>,
+    model: String,
+    fingerprint: Option<String>,
+    vad_backend: String,
+    silero_model: Option<String>,
     engine: String,
     /// 가짜 STT 는 늘 `cpu` 로 처리한다.
     devices: Vec<String>,
@@ -145,6 +157,12 @@ impl Env {
             chunk_ms: 1_000,
             pause_ms: 400,
             skip_llm_max_words: None,
+            language: Some("ko".to_owned()),
+            vocabulary: None,
+            model: "local-model".to_owned(),
+            fingerprint: None,
+            vad_backend: "fixed".to_owned(),
+            silero_model: None,
             engine: "fake-engine 1".to_owned(),
             devices: vec!["cpu".to_owned()],
             plans: Mutex::new(Vec::new()),
@@ -186,18 +204,21 @@ impl PipelineEnv for Env {
         Ok(ProfilePlan {
             stt_provider: "local".to_owned(),
             stt_settings: SttSettings {
-                language: Some("ko".to_owned()),
-                vocabulary: self.config.dictionary.vocabulary.clone(),
+                language: self.language.clone(),
+                vocabulary: self
+                    .vocabulary
+                    .clone()
+                    .unwrap_or_else(|| self.config.dictionary.vocabulary.clone()),
             },
             llm,
         })
     }
 
-    fn stt_model_key(&self, provider: &str) -> Result<SttModelKey, EvalError> {
+    fn stt_model_key(&self, _provider: &str) -> Result<SttModelKey, EvalError> {
         Ok(SttModelKey {
-            model: format!("{provider}-model"),
+            model: self.model.clone(),
             quant: Some("Q8_0".to_owned()),
-            fingerprint: None,
+            fingerprint: self.fingerprint.clone(),
             engine: Some(self.engine.clone()),
         })
     }
@@ -221,9 +242,10 @@ impl PipelineEnv for Env {
 
     fn vad_key(&self) -> VadKey {
         VadKey {
-            backend: "fixed".to_owned(),
+            backend: self.vad_backend.clone(),
             pause_ms: self.pause_ms,
             max_chunk_ms: self.chunk_ms as u32,
+            silero_model: self.silero_model.clone(),
         }
     }
 
@@ -297,8 +319,8 @@ async fn fast_run_fills_every_stage_through_the_llm() {
     );
 
     let run = item.run.as_ref().unwrap();
-    assert_eq!(run.mode, "fast");
-    assert_eq!(run.stt.status, "complete");
+    assert_eq!(run.mode, PlaybackMode::Fast);
+    assert_eq!(run.stt.status, SttStatus::Complete);
     assert!(!run.stt.cached);
     assert_eq!(run.stt.audio_ms, 2_500);
     assert_eq!(
@@ -310,15 +332,16 @@ async fn fast_run_fills_every_stage_through_the_llm() {
         vec![(0, 1_000, 100), (1_000, 2_000, 100), (2_000, 2_500, 100)]
     );
     let llm = run.llm.as_ref().unwrap();
-    assert_eq!(llm.outcome, "provider");
+    assert_eq!(llm.outcome, LlmOutcome::Provider);
     assert_eq!(llm.provider.as_deref(), Some("api"));
     assert_eq!(llm.model.as_deref(), Some("api-model"));
     assert_eq!(llm.chain_index, Some(0));
     assert_eq!(llm.elapsed_ms, Some(200));
     assert_eq!(llm.guard.len(), 1);
-    assert_eq!(llm.guard[0]["passed"], true);
-    assert_eq!(llm.guard[0]["provider"], "api");
+    assert!(llm.guard[0].report.passed);
+    assert_eq!(llm.guard[0].provider, "api");
     assert_eq!(llm.guard_flagged(), Some(false));
+    assert_same_json(out.outputs[0].run.as_ref().unwrap(), OLD_RUN_PROVIDER);
     assert_eq!(out.cache_hits, 0);
     assert!(out.stt_failures.is_empty());
 }
@@ -382,10 +405,86 @@ async fn second_fast_run_reads_stt_from_the_cache() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn changing_a_cache_key_part_runs_stt_again() {
+async fn changing_any_cache_key_part_runs_stt_again() {
+    type Change = fn(&mut Env);
+    // 첫 칸은 대조군이다: 아무것도 바꾸지 않으면 캐시에서 꺼낸다(아래 행들이 늘 실패하는 시험이 아님을 보인다).
+    let rows: [(&str, Change, bool); 12] = [
+        ("nothing", |_| {}, true),
+        ("language", |e| e.language = Some("en".to_owned()), false),
+        ("no language", |e| e.language = None, false),
+        (
+            "vocabulary",
+            |e| e.vocabulary = Some(vec!["React".to_owned()]),
+            false,
+        ),
+        (
+            "vocabulary order",
+            |e| {
+                let mut v = e.config.dictionary.vocabulary.clone();
+                v.reverse();
+                e.vocabulary = Some(v);
+            },
+            false,
+        ),
+        ("model", |e| e.model = "other-model".to_owned(), false),
+        (
+            "model file",
+            |e| e.fingerprint = Some("size:2,mtime:2".to_owned()),
+            false,
+        ),
+        ("engine", |e| e.engine = "fake-engine 2".to_owned(), false),
+        ("device", |e| e.devices = vec!["gpu".to_owned()], false),
+        ("vad backend", |e| e.vad_backend = "other".to_owned(), false),
+        ("vad pause", |e| e.pause_ms = 300, false),
+        (
+            "silero model file",
+            |e| e.silero_model = Some("size:1,mtime:2".to_owned()),
+            false,
+        ),
+    ];
+    // 기본 사전의 용어가 둘 이상이어야 순서 행이 뜻이 있다.
+    assert!(Env::new(100, None).config.dictionary.vocabulary.len() >= 2);
+
+    for (name, change, hit) in rows {
+        let cache = tempfile::tempdir().unwrap();
+        run(
+            &Env::new(100, None),
+            vec![input("code-001", "ai_coding")],
+            PlaybackMode::Fast,
+            Some(cache.path()),
+        )
+        .await;
+
+        let mut env = Env::new(100, None);
+        change(Arc::get_mut(&mut env).unwrap());
+        let out = run(
+            &env,
+            vec![input("code-001", "ai_coding")],
+            PlaybackMode::Fast,
+            Some(cache.path()),
+        )
+        .await;
+
+        let expected = if hit { (0, 1) } else { (3, 0) };
+        assert_eq!((env.stt_calls(), out.cache_hits), expected, "{name}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn max_chunk_change_runs_stt_again() {
+    // 조각 길이(`max_chunk_ms`)는 조각 수도 바꾸므로 표와 따로 본다.
     let cache = tempfile::tempdir().unwrap();
-    let env = Env::new(100, None);
     run(
+        &Env::new(100, None),
+        vec![input("code-001", "ai_coding")],
+        PlaybackMode::Fast,
+        Some(cache.path()),
+    )
+    .await;
+
+    let mut env = Env::new(100, None);
+    Arc::get_mut(&mut env).unwrap().chunk_ms = 500;
+    let out = run(
         &env,
         vec![input("code-001", "ai_coding")],
         PlaybackMode::Fast,
@@ -393,18 +492,7 @@ async fn changing_a_cache_key_part_runs_stt_again() {
     )
     .await;
 
-    let mut other = Env::new(100, None);
-    Arc::get_mut(&mut other).unwrap().pause_ms = 300;
-    let out = run(
-        &other,
-        vec![input("code-001", "ai_coding")],
-        PlaybackMode::Fast,
-        Some(cache.path()),
-    )
-    .await;
-
-    assert_eq!(other.stt_calls(), 3);
-    assert_eq!(out.cache_hits, 0);
+    assert_eq!((env.stt_calls(), out.cache_hits), (5, 0));
 }
 
 #[tokio::test(start_paused = true)]
@@ -428,7 +516,7 @@ async fn realtime_measures_tail_latency_from_the_end_of_the_audio() {
     assert_eq!(item.tail_latency_ms, Some(500));
     assert_eq!(Instant::now() - started, Duration::from_millis(3_000));
     let run = item.run.as_ref().unwrap();
-    assert_eq!(run.mode, "realtime");
+    assert_eq!(run.mode, PlaybackMode::Realtime);
     assert_eq!(run.stt.stt_tail_ms, Some(300));
     assert_eq!(text(&item.texts.final_text), Some(CLEANED));
 
@@ -499,7 +587,7 @@ async fn second_provider_or_raw_counts_as_fallback() {
         "raw 는 치환 결과를 그대로 낸다"
     );
     let llm_run = item.run.as_ref().unwrap().llm.as_ref().unwrap();
-    assert_eq!(llm_run.outcome, "raw");
+    assert_eq!(llm_run.outcome, LlmOutcome::Raw);
     assert_eq!(llm_run.reason.as_deref(), Some("fallback_auth"));
 }
 
@@ -524,10 +612,14 @@ async fn rejected_llm_output_is_recorded_and_falls_back() {
     .await;
 
     let llm_run = out.outputs[0].run.as_ref().unwrap().llm.as_ref().unwrap();
-    assert_eq!(llm_run.outcome, "raw");
+    assert_eq!(llm_run.outcome, LlmOutcome::Raw);
     assert_eq!(llm_run.reason.as_deref(), Some("fallback_invalid_output"));
     assert_eq!(llm_run.guard_flagged(), Some(true));
-    assert_eq!(llm_run.guard[0]["failure"], "length_ratio");
+    assert_eq!(
+        llm_run.guard[0].report.failure,
+        Some(talkloft_core::GuardFailure::LengthRatio)
+    );
+    assert_same_json(out.outputs[0].run.as_ref().unwrap(), OLD_RUN_REJECTED);
 }
 
 #[tokio::test(start_paused = true)]
@@ -546,7 +638,7 @@ async fn short_utterance_skips_the_llm_without_counting_as_fallback() {
     assert_eq!(item.fallback, Some(false));
     assert_eq!(item.texts.final_text, item.texts.replaced);
     let llm_run = item.run.as_ref().unwrap().llm.as_ref().unwrap();
-    assert_eq!(llm_run.outcome, "skipped");
+    assert_eq!(llm_run.outcome, LlmOutcome::Skipped);
     assert_eq!(llm_run.reason.as_deref(), Some("short_utterance"));
 }
 
@@ -594,8 +686,8 @@ async fn stt_failure_leaves_texts_empty_and_is_not_cached() {
     );
     assert_eq!(item.texts, StageTexts::default());
     let run = item.run.as_ref().unwrap();
-    assert_eq!(run.stt.status, "fallback_unavailable");
-    assert_eq!(run.llm.as_ref().unwrap().outcome, "not_run");
+    assert_eq!(run.stt.status, SttStatus::FallbackUnavailable);
+    assert_eq!(run.llm.as_ref().unwrap().outcome, LlmOutcome::NotRun);
     assert_eq!(item.fallback, None);
     assert!(
         SttCache::new(cache.path())
@@ -638,7 +730,7 @@ async fn failed_stt_has_no_tail_latency() {
     assert_eq!(item.tail_latency_ms, None);
     assert_eq!(
         item.run.as_ref().unwrap().stt.status,
-        "fallback_unavailable"
+        SttStatus::FallbackUnavailable
     );
 }
 
@@ -734,7 +826,7 @@ async fn progress_reports_each_item_in_order() {
             mode: PlaybackMode::Fast,
             cache: None,
         },
-        |p| seen.push((p.index, p.total, p.key.id.clone(), p.stt_status.to_owned())),
+        |p| seen.push((p.index, p.total, p.key.id.clone(), p.stt_status)),
     )
     .await
     .unwrap();
@@ -742,8 +834,8 @@ async fn progress_reports_each_item_in_order() {
     assert_eq!(
         seen,
         vec![
-            (0, 2, "a-001".to_owned(), "complete".to_owned()),
-            (1, 2, "b-001".to_owned(), "complete".to_owned()),
+            (0, 2, "a-001".to_owned(), SttStatus::Complete),
+            (1, 2, "b-001".to_owned(), SttStatus::Complete),
         ]
     );
     assert_eq!(
@@ -751,4 +843,17 @@ async fn progress_reports_each_item_in_order() {
         1,
         "같은 제공자는 한 번만 올린다"
     );
+}
+
+fn assert_same_json(run: &ItemRun, old: &str) {
+    let old: serde_json::Value = serde_json::from_str(old).unwrap();
+    assert_eq!(serde_json::to_value(run).unwrap(), old);
+}
+
+#[test]
+fn old_run_records_read_back_unchanged() {
+    for old in [OLD_RUN_PROVIDER, OLD_RUN_REJECTED] {
+        let run: ItemRun = serde_json::from_str(old).unwrap();
+        assert_same_json(&run, old);
+    }
 }

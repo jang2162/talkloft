@@ -187,15 +187,24 @@ impl CliEnv {
         }
     }
 
-    pub fn vad_key_of(vad: &VadConfig) -> VadKey {
+    /// 조각 나누기를 정하는 값 전부. 필드를 하나씩 꺼낸다 — `vad` 설정이나 VAD 자원에 필드가 늘면 여기서
+    /// 컴파일이 깨져, 캐시 키에 넣을지 정하게 한다(넣지 않으면 다른 설정의 전사를 캐시에서 꺼낸다).
+    pub fn vad_key_of(vad: &VadConfig, resources: &VadResources) -> VadKey {
+        let VadConfig {
+            backend,
+            pause_ms,
+            max_chunk_ms,
+        } = vad;
+        let VadResources { silero_model } = resources;
+        let (backend, silero_model) = match backend {
+            VadBackend::Silero => ("silero", silero_model.as_deref().and_then(file_fingerprint)),
+            VadBackend::Earshot => ("earshot", None),
+        };
         VadKey {
-            backend: match vad.backend {
-                VadBackend::Silero => "silero",
-                VadBackend::Earshot => "earshot",
-            }
-            .to_owned(),
-            pause_ms: vad.pause_ms,
-            max_chunk_ms: vad.max_chunk_ms,
+            backend: backend.to_owned(),
+            pause_ms: *pause_ms,
+            max_chunk_ms: *max_chunk_ms,
+            silero_model,
         }
     }
 }
@@ -298,7 +307,7 @@ impl PipelineEnv for CliEnv {
     }
 
     fn vad_key(&self) -> VadKey {
-        Self::vad_key_of(&self.vad)
+        Self::vad_key_of(&self.vad, &self.vad_resources)
     }
 
     fn replacer(&self) -> Arc<Replacer> {
@@ -327,8 +336,8 @@ fn devices_for(device: SttDevice) -> Vec<String> {
     }
 }
 
-/// 카탈로그 밖 모델(`model_path`)은 검증된 sha256 이 없다. 큰 파일을 매번 해시하지 않고 크기와 수정 시각으로
-/// 같은 파일인지 본다.
+/// 카탈로그 밖 STT 모델(`model_path`)과 Silero VAD 모델은 검증된 sha256 이 없다. 큰 파일을 매번 해시하지 않고
+/// 크기와 수정 시각으로 같은 파일인지 본다.
 fn file_fingerprint(path: &Path) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
     let mtime = meta
@@ -396,7 +405,7 @@ pub fn cache_for(dir: &Path, enabled: bool) -> Option<SttCache> {
 
 /// 실행에 쓴 설정 파일 원문과 명령줄 덮어쓰기. 파일은 사람이 쓴 원본 그대로 싣는다 — 다시 직렬화하면
 /// 주석과 순서가 사라져 무엇을 바꿨는지 보기 어렵다. API 키는 설정 파일에 참조(`keychain:`·`env:`)로만
-/// 있으므로(규칙 5) 원문에 키 값이 없다.
+/// 있지만(규칙 5) `base_url` 의 userinfo·쿼리에 키를 넣는 서버가 있어 `config.yaml` 의 URL 은 그 둘을 가린다.
 pub fn config_snapshot(captured: &CapturedConfig, overrides: &Overrides, vad: &VadKey) -> String {
     let (config_dir, sources) = (&captured.dir, &captured.sources);
     let mut out = String::from(
@@ -420,12 +429,16 @@ pub fn config_snapshot(captured: &CapturedConfig, overrides: &Overrides, vad: &V
     );
     let _ = writeln!(
         out,
-        "vad: {{ backend: {}, pause_ms: {}, max_chunk_ms: {} }}",
-        vad.backend, vad.pause_ms, vad.max_chunk_ms
+        "vad: {{ backend: {}, pause_ms: {}, max_chunk_ms: {}, silero_model: {} }}",
+        vad.backend,
+        vad.pause_ms,
+        vad.max_chunk_ms,
+        opt(&vad.silero_model)
     );
     out.push_str("files:\n");
+    let config = sources.config.as_deref().map(redact_url_secrets);
     let files = [
-        (FileKind::Config.file_name().to_owned(), &sources.config),
+        (FileKind::Config.file_name().to_owned(), &config),
         (FileKind::Profiles.file_name().to_owned(), &sources.profiles),
         (
             FileKind::Dictionary.file_name().to_owned(),
@@ -460,6 +473,40 @@ fn yaml_string(s: &str) -> String {
     serde_json::to_string(s).expect("string serializes")
 }
 
+const REDACTED: &str = "<redacted>";
+
+/// 원문의 URL(`scheme://…`, 주석 안 포함)마다 userinfo(`user:pass@`)와 쿼리(`?…`, 뒤의 `#…` 까지)를 가린다.
+/// URL 은 공백이나 따옴표에서 끝난다고 본다. 나머지 글자는 그대로 둔다. 가리는 범위는 새는 쪽보다 넓게 잡는다:
+/// 쿼리 앞의 마지막 `@` 까지를 모두 userinfo 로 본다 — 비밀번호에 `/` 를 이스케이프하지 않고 쓴 URL 도
+/// 가리려는 것이고, 경로에 `@` 가 있으면 호스트까지 가려진다.
+fn redact_url_secrets(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (head, tail) = rest.split_at(at + 3);
+        out.push_str(head);
+        let end = tail
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\''))
+            .unwrap_or(tail.len());
+        let (url, after) = tail.split_at(end);
+        let (before_query, query) = url.split_at(url.find('?').unwrap_or(url.len()));
+        match before_query.rfind('@') {
+            Some(i) => {
+                out.push_str(REDACTED);
+                out.push_str(&before_query[i..]);
+            }
+            None => out.push_str(before_query),
+        }
+        if !query.is_empty() {
+            out.push('?');
+            out.push_str(REDACTED);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -480,6 +527,7 @@ mod tests {
             backend: "earshot".into(),
             pause_ms: 300,
             max_chunk_ms: 12_000,
+            silero_model: None,
         };
 
         let captured = CapturedConfig::read(dir.path()).unwrap();
@@ -504,5 +552,96 @@ mod tests {
         assert!(doc["overrides"]["llm"].is_null());
         assert_eq!(doc["overrides"]["vad_pause_ms"].as_i64(), Some(300));
         assert_eq!(doc["vad"]["backend"].as_str(), Some("earshot"));
+    }
+
+    #[test]
+    fn snapshot_hides_url_userinfo_and_query_in_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = "\
+llm:
+  providers:
+    local:
+      base_url: http://localhost:11434/v1   # 그대로 남는다
+    proxy:
+      base_url: \"https://user:s3cret@proxy.example.com/v1?api-key=k3y&x=1#frag\"
+    # 예전 주소: https://old:p/w@old.example.com/v1?token=t0ken
+";
+        std::fs::write(dir.path().join("config.yaml"), config).unwrap();
+        // 프롬프트는 사람이 쓴 내용이라 가리지 않는다.
+        std::fs::create_dir(dir.path().join("prompts")).unwrap();
+        std::fs::write(
+            dir.path().join("prompts/rules.md"),
+            "- 링크 https://example.com/a?b=c 는 그대로\n",
+        )
+        .unwrap();
+        let vad = VadKey {
+            backend: "silero".into(),
+            pause_ms: 400,
+            max_chunk_ms: 12_000,
+            silero_model: Some("size:1,mtime:2".into()),
+        };
+
+        let captured = CapturedConfig::read(dir.path()).unwrap();
+        let text = config_snapshot(&captured, &Overrides::default(), &vad);
+
+        for secret in ["user", "s3cret", "k3y", "frag", "old:p", "p/w", "t0ken"] {
+            assert!(!text.contains(secret), "{secret}: {text}");
+        }
+        let docs = yaml_rust2::YamlLoader::load_from_str(&text).unwrap();
+        let config = docs[0]["files"]["config.yaml"].as_str().unwrap();
+        assert!(
+            config.contains("base_url: http://localhost:11434/v1   # 그대로 남는다"),
+            "{config}"
+        );
+        assert!(
+            config.contains("base_url: \"https://<redacted>@proxy.example.com/v1?<redacted>\""),
+            "{config}"
+        );
+        assert!(
+            config.contains("https://<redacted>@old.example.com/v1?<redacted>\n"),
+            "{config}"
+        );
+        assert_eq!(
+            docs[0]["files"]["prompts/rules.md"].as_str(),
+            Some("- 링크 https://example.com/a?b=c 는 그대로\n")
+        );
+        assert_eq!(
+            docs[0]["vad"]["silero_model"].as_str(),
+            Some("size:1,mtime:2")
+        );
+    }
+
+    #[test]
+    fn vad_key_takes_every_field_and_the_silero_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("silero_vad_v4.onnx");
+        std::fs::write(&model, b"onnx").unwrap();
+        let resources = VadResources {
+            silero_model: Some(model.clone()),
+        };
+        let silero = VadConfig {
+            backend: VadBackend::Silero,
+            pause_ms: 350,
+            max_chunk_ms: 9_000,
+        };
+
+        let key = CliEnv::vad_key_of(&silero, &resources);
+        assert_eq!(
+            (key.backend.as_str(), key.pause_ms, key.max_chunk_ms),
+            ("silero", 350, 9_000)
+        );
+        assert_eq!(key.silero_model, file_fingerprint(&model));
+        assert!(key.silero_model.as_deref().unwrap().starts_with("size:4,"));
+
+        // 같은 이름의 다른 모델 파일이면 다른 키다.
+        std::fs::write(&model, b"other onnx").unwrap();
+        assert_ne!(CliEnv::vad_key_of(&silero, &resources), key);
+
+        // Earshot 은 모델 파일을 쓰지 않는다.
+        let earshot = VadConfig {
+            backend: VadBackend::Earshot,
+            ..silero
+        };
+        assert_eq!(CliEnv::vad_key_of(&earshot, &resources).silero_model, None);
     }
 }

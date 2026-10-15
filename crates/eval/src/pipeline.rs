@@ -16,8 +16,8 @@ use std::sync::Arc;
 use talkloft_core::{
     CancelToken, ChainEntry, Cleaner, LlmChain, LlmOutput, Outcome, RecordingSession, Replacer,
     SessionOutput, SttChain, SttProvider, SttSettings, Trace, TraceContext, TranscriptStatus,
+    UtteranceId,
 };
-use talkloft_store::UtteranceId;
 use tokio::time::Instant;
 
 use crate::audio::EvalAudio;
@@ -25,7 +25,9 @@ use crate::cache::{SttCache, SttCacheKey, SttModelKey, VadKey};
 use crate::error::EvalError;
 use crate::outputs::{StageOutputs, StageTexts};
 use crate::playback::{PlaybackMode, PlaybackSource, Segmenter};
-use crate::record::{AttemptRun, ChunkRun, ItemRun, LlmRun, SttRun};
+use crate::record::{
+    AttemptRun, ChunkRun, GuardRun, ItemRun, LlmOutcome, LlmRun, SttRun, SttStatus,
+};
 use crate::score::ItemKey;
 
 /// LLM 정리 단계. 프로필마다 하나.
@@ -80,7 +82,7 @@ pub struct Progress<'a> {
     pub total: usize,
     pub key: &'a ItemKey,
     pub cached: bool,
-    pub stt_status: &'a str,
+    pub stt_status: SttStatus,
     pub tail_latency_ms: Option<u64>,
 }
 
@@ -209,9 +211,8 @@ pub async fn run_pipeline(
         let stt_status = output
             .run
             .as_ref()
-            .map_or("complete", |r| r.stt.status.as_str())
-            .to_owned();
-        if stt_status != "complete" {
+            .map_or(SttStatus::Complete, |r| r.stt.status);
+        if stt_status != SttStatus::Complete {
             run.stt_failures
                 .push(ItemKey::new(output.id.clone(), output.mic));
         }
@@ -220,7 +221,7 @@ pub async fn run_pipeline(
             total,
             key: &ItemKey::new(output.id.clone(), output.mic),
             cached: is_cached,
-            stt_status: &stt_status,
+            stt_status,
             tail_latency_ms: output.tail_latency_ms,
         });
         run.outputs.push(output);
@@ -289,11 +290,11 @@ async fn finish_item(
         },
     };
     let llm = plan.llm.as_ref().map(|stage| llm_run(&trace, &stage.chain));
-    let fallback = llm.as_ref().and_then(|l| match l.outcome.as_str() {
-        "provider" => Some(l.chain_index.is_some_and(|i| i > 0)),
-        "raw" => Some(true),
-        "skipped" => Some(false),
-        _ => None,
+    let fallback = llm.as_ref().and_then(|l| match l.outcome {
+        LlmOutcome::Provider => Some(l.chain_index.is_some_and(|i| i > 0)),
+        LlmOutcome::Raw => Some(true),
+        LlmOutcome::Skipped => Some(false),
+        LlmOutcome::NotRun | LlmOutcome::Cancelled => None,
     });
     // 꼬리 지연은 오디오 끝부터 최종 텍스트까지다(evaluation.md 「지표」). 실시간 재생에서만 뜻이 있다.
     // STT 가 실패한 발화는 입력할 텍스트가 없어 재지 않는다 — 엔진이 바로 죽으면 0에 가까운 값이 분위수를
@@ -306,14 +307,7 @@ async fn finish_item(
         provider: plan.stt_provider.clone(),
         model: transcript.model.clone(),
         device: transcript.provenance.device.clone(),
-        status: match transcript.status {
-            TranscriptStatus::Complete if trace.session.audio_error.is_some() => {
-                "audio_error".to_owned()
-            }
-            TranscriptStatus::Complete => "complete".to_owned(),
-            TranscriptStatus::Cancelled => "cancelled".to_owned(),
-            TranscriptStatus::Failed(reason) => reason.as_skipped_reason().to_owned(),
-        },
+        status: SttStatus::new(&transcript.status, trace.session.audio_error.is_some()),
         cached,
         audio_ms: trace.session.audio_ms,
         stt_tail_ms: (!cached).then_some(trace.session.stt_tail_ms),
@@ -333,11 +327,7 @@ async fn finish_item(
         texts,
         fallback,
         tail_latency_ms,
-        run: Some(ItemRun {
-            mode: mode.as_str().to_owned(),
-            stt,
-            llm,
-        }),
+        run: Some(ItemRun { mode, stt, llm }),
     }
 }
 
@@ -345,12 +335,12 @@ fn llm_run(trace: &Trace, chain: &LlmChain) -> LlmRun {
     let Some(llm) = &trace.llm else {
         return match &trace.llm_skipped_reason {
             Some(reason) => LlmRun {
-                outcome: "skipped".to_owned(),
+                outcome: LlmOutcome::Skipped,
                 reason: Some(reason.clone()),
                 ..LlmRun::default()
             },
             None => LlmRun {
-                outcome: "not_run".to_owned(),
+                outcome: LlmOutcome::NotRun,
                 ..LlmRun::default()
             },
         };
@@ -369,19 +359,16 @@ fn llm_run(trace: &Trace, chain: &LlmChain) -> LlmRun {
         guard: llm
             .guard
             .iter()
-            .map(|g| {
-                let mut value = serde_json::to_value(&g.report).expect("guard report serializes");
-                if let Some(map) = value.as_object_mut() {
-                    map.insert("provider".to_owned(), g.provider.clone().into());
-                }
-                value
+            .map(|g| GuardRun {
+                provider: g.provider.clone(),
+                report: g.report.clone(),
             })
             .collect(),
         ..LlmRun::default()
     };
     match &llm.output {
         LlmOutput::Provider { provider, result } => {
-            run.outcome = "provider".to_owned();
+            run.outcome = LlmOutcome::Provider;
             run.chain_index = chain
                 .entries()
                 .iter()
@@ -392,10 +379,10 @@ fn llm_run(trace: &Trace, chain: &LlmChain) -> LlmRun {
             run.output_tokens = result.output_tokens;
         }
         LlmOutput::Raw { reason, .. } => {
-            run.outcome = "raw".to_owned();
+            run.outcome = LlmOutcome::Raw;
             run.reason = Some(reason.as_skipped_reason().to_owned());
         }
-        LlmOutput::Cancelled => run.outcome = "cancelled".to_owned(),
+        LlmOutput::Cancelled => run.outcome = LlmOutcome::Cancelled,
     }
     run
 }

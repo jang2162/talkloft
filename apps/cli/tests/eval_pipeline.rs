@@ -79,6 +79,10 @@ impl Fixture {
     }
 
     fn talkloft(&self, extra: &[&str]) -> Output {
+        self.talkloft_env(extra, &[])
+    }
+
+    fn talkloft_env(&self, extra: &[&str], envs: &[(&str, &str)]) -> Output {
         let mut args = vec![
             "eval",
             "--manifest",
@@ -93,13 +97,20 @@ impl Fixture {
             "cache",
         ];
         args.extend_from_slice(extra);
-        self.sandbox
-            .command()
-            .current_dir(self.root())
+        self.talkloft_in(self.root(), &args, envs)
+    }
+
+    /// 작업 폴더와 인자를 모두 정해 돌린다.
+    fn talkloft_in(&self, cwd: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
+        let mut command = self.sandbox.command();
+        command
+            .current_dir(cwd)
             .env_remove("TALKLOFT_EVAL_AUDIO")
-            .args(&args)
-            .output()
-            .unwrap()
+            .args(args);
+        for (key, value) in envs {
+            command.env(key, value);
+        }
+        command.output().unwrap()
     }
 
     /// CLI 가 이 설정으로 만들 캐시 키(`CliEnv::stt_model_key`·`vad_key` 와 `Assembly::stt_settings`).
@@ -127,6 +138,7 @@ impl Fixture {
                 backend: "earshot".into(),
                 pause_ms: 400,
                 max_chunk_ms: 12_000,
+                silero_model: None,
             },
             Some("ko".into()),
             vec![
@@ -310,6 +322,80 @@ async fn fast_run_scores_llm_stage_from_cached_stt() {
     let snapshot = std::fs::read_to_string(run_dir.join("config.snapshot.yaml")).unwrap();
     assert!(snapshot.contains("backend: earshot"), "{snapshot}");
     assert!(snapshot.contains("chain: [local]"), "{snapshot}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn results_and_cache_default_to_the_manifest_folder() {
+    let server = llm_server().await;
+    let fixture = Arc::new(Fixture::new(&format!("{}/v1", server.uri())));
+    // 캐시는 매니페스트 옆 `cache/` 에 있다. 다른 폴더에서 경로만 주고 돌린다.
+    fixture.fill_cache();
+    let elsewhere = fixture.root().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+
+    let f = Arc::clone(&fixture);
+    let cwd = elsewhere.clone();
+    let out = blocking(move || {
+        let root = f.root();
+        let path = |p: &str| root.join(p).display().to_string();
+        let (manifest, audio, config) = (path("manifest.yaml"), path("audio"), path("config"));
+        f.talkloft_in(
+            &cwd,
+            &[
+                "eval",
+                "--manifest",
+                &manifest,
+                "--audio-dir",
+                &audio,
+                "--config-dir",
+                &config,
+                "--run-id",
+                "dflt",
+                "--json",
+            ],
+            &[],
+        )
+    })
+    .await;
+
+    assert!(out.status.success(), "{}", stderr(&out));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(value["run"]["pipeline"]["cache_hits"], 1);
+    assert!(fixture.root().join("results/dflt/items.jsonl").is_file());
+    // 작업 폴더에는 아무것도 생기지 않는다(받아쓴 텍스트가 든 결과·캐시가 .gitignore 밖에 흩어지지 않는다).
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+}
+
+/// 데이터 폴더의 CLI 로그에 받아쓴 내용·정답·LLM 응답이 없다(logging.md 「구현 규칙」 누출 시험). 가장 자세한
+/// 수준(`trace`)으로 돌려 core·runtime·llm·eval 의 모든 로그 자리를 지나게 한다.
+#[tokio::test(flavor = "multi_thread")]
+async fn eval_logs_in_the_data_folder_carry_no_content() {
+    let server = llm_server().await;
+    let fixture = Arc::new(Fixture::new(&format!("{}/v1", server.uri())));
+    fixture.fill_cache();
+    // CLI 는 데이터 폴더가 이미 있을 때만 파일 로그를 건다.
+    let data_dir = fixture.sandbox.data_dir();
+    std::fs::create_dir_all(&data_dir).unwrap();
+
+    let f = Arc::clone(&fixture);
+    let out =
+        blocking(move || f.talkloft_env(&["--run-id", "canary"], &[("TALKLOFT_LOG", "trace")]))
+            .await;
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+    let logs = data_dir.join("logs");
+    let mut text = String::new();
+    for entry in std::fs::read_dir(&logs).unwrap() {
+        text.push_str(&std::fs::read_to_string(entry.unwrap().path()).unwrap());
+    }
+    // 로그가 실제로 모였는지 먼저 본다 — 빈 로그는 무엇이든 통과한다. 사전 치환·LLM 체인 줄이 있으면 발화가
+    // 내용을 다루는 자리(core 의 trace)를 끝까지 지났다.
+    assert!(text.contains("dictionary applied"), "{text}");
+    assert!(text.contains("llm chain finished"), "{text}");
+    for canary in ["카나리아", "리액트", "의존성", "빼먹으면"] {
+        assert!(!text.contains(canary), "{canary}: {text}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -159,17 +159,17 @@ flowchart LR
     - `realtime`(`--realtime`): 오디오를 10 ms 블록으로 실제 속도에 맞춰 흘려 녹음 중 조각 전사를 재현한다. 지연 측정과 D-13 조각 기준 비교에 쓴다. LLM 발화 예산은 앱처럼 오디오 끝(키를 뗀 순간)부터 잰다.
     - `fast`(기본): 오디오를 실제 시간을 기다리지 않고 한 번에 흘린다. 조각 나누기는 `realtime`과 같아 같은 전사가 나온다. 정확도만 볼 때 쓴다. 키를 뗀 순간이 없으므로 LLM 발화 예산은 전사가 끝난 때부터 잰다. 키를 뗀 때부터 재면 긴 발화에서 STT가 예산을 다 써 LLM이 불리지 않는다.
     - 텍스트만: 단계별 출력이 이미 있으면 `talkloft eval score <파일>`로 STT·LLM 없이 채점한다. 입력은 JSONL이고 한 줄은 `items.jsonl` 한 줄의 부분집합(`id`, `mic`(기본 `builtin`), `texts.stt`·`texts.replaced`·`texts.final`, `fallback`, `tail_latency_ms`)이라 이전 실행의 `items.jsonl`을 그대로 다시 채점할 수 있다. 모르는 키는 무시하고, 매니페스트에 없는 `id`와 겹치는 `(id, mic)`는 오류다. 이 모드는 설정 파일을 읽지 않으므로 `config.snapshot.yaml`을 쓰지 않는다.
-- STT 결과는 (오디오 해시, 모델, 양자화, VAD 설정, 언어, 용어 목록) 단위로 캐시한다. LLM 프롬프트만 바꿔 실험할 때 STT를 다시 돌리지 않는다.
-    - 키의 각 칸: 오디오 해시는 WAV 파일 바이트 전체의 sha256이다. 모델은 카탈로그 ID·양자화·검증 기록의 sha256이고, 카탈로그 밖 모델(`model_path`)은 파일 경로와 크기·수정 시각이다(큰 파일을 매번 해시하지 않는다). 모델에는 엔진 판(`transcribe-cpp <판> (<커밋>)`)과 전사를 실제로 처리한 장치(`gpu`·`cpu`)도 함께 든다. 엔진을 올리면 캐시가 저절로 무효가 된다. VAD 설정은 `vad.backend`·`pause_ms`·`max_chunk_ms`다. 용어 목록은 순서까지 든다(순서가 바뀌면 엔진에 다른 프롬프트가 간다).
+- STT 결과는 (오디오 해시, 모델, 양자화, VAD 설정·모델 파일, 언어, 용어 목록) 단위로 캐시한다. LLM 프롬프트만 바꿔 실험할 때 STT를 다시 돌리지 않는다.
+    - 키의 각 칸: 오디오 해시는 WAV 파일 바이트 전체의 sha256이다. 모델은 카탈로그 ID·양자화·검증 기록의 sha256이고, 카탈로그 밖 모델(`model_path`)은 파일 경로와 크기·수정 시각이다(큰 파일을 매번 해시하지 않는다). 모델에는 엔진 판(`transcribe-cpp <판> (<커밋>)`)과 전사를 실제로 처리한 장치(`gpu`·`cpu`)도 함께 든다. 엔진을 올리면 캐시가 저절로 무효가 된다. VAD 설정은 `vad.backend`·`pause_ms`·`max_chunk_ms`와, Silero를 쓰면 그 모델 파일의 크기·수정 시각이다. CLI는 `vad` 설정과 VAD 자원의 필드를 하나씩 꺼내 키를 만든다 — 필드가 늘면 컴파일이 깨져 키에 넣을지 정하게 한다. 용어 목록은 순서까지 든다(순서가 바뀌면 엔진에 다른 프롬프트가 간다).
     - 실제 장치는 전사해야 알므로, 넣을 때는 전사 결과의 장치로 넣고 찾을 때는 설정 `device`가 허락하는 장치를 차례로 본다: `gpu`는 GPU 항목만, `cpu`는 CPU 항목만, `auto`는 GPU 항목 다음 CPU 항목. 캐시에서 꺼낸 발화도 `run.stt.device`에 처음 전사한 장치가 남는다.
     - 끝까지 된(`Complete`) 전사만 넣는다. 저장된 키가 지금 키와 다르면(키 형식 판이 바뀐 옛 항목 포함) 쓰지 않는다.
     - 캐시는 `fast`만 읽는다. `realtime`은 지연을 재므로 늘 STT를 돌리고 결과만 캐시에 넣는다. 캐시에서 꺼내면 STT 시간이 0이 되어 꼬리 지연이 거짓이 된다.
-    - 키가 보지 않는 것: Silero VAD 모델 파일. 모델 파일만 바꿨으면 `--no-cache`로 돌린다.
-    - 위치는 `eval/cache/stt/`이고 `--cache-dir`로 바꾼다. `--no-cache`는 캐시를 읽지도 쓰지도 않는다.
+    - 키가 보지 않는 것: 크기와 수정 시각이 그대로인 채 내용만 바뀐 카탈로그 밖 STT 모델(`model_path`)·Silero 모델 파일. 큰 파일을 해시하지 않기 때문이다. 그렇게 바꿨으면 `--no-cache`로 돌린다.
+    - 위치는 매니페스트 폴더의 `cache/stt/`(기본 매니페스트면 `eval/cache/stt/`)이고 `--cache-dir`로 바꾼다. `--no-cache`는 캐시를 읽지도 쓰지도 않는다.
 - 출력:
-    - `items.jsonl`: 발화별로 단계별 텍스트, 지표, 조각별 시간, 제공자, 출력 검사 결과. 오디오에서 돌린 실행은 `run` 칸에 실행 기록을 둔다: 모드, STT(조각별 `start_ms`·`end_ms`·`stt_ms`, 상태, 캐시 적중 여부, 처리 장치, `stt_tail_ms`), LLM(`outcome`: `provider`·`raw`·`skipped`·`not_run`·`cancelled`, 체인 위치, 사유, 걸린 시간, 시도 목록, 출력 검사 보고서, 토큰 수). `run`에는 텍스트가 없다. 텍스트 입력 채점에는 `run` 칸이 없다
+    - `items.jsonl`: 발화별로 단계별 텍스트, 지표, 조각별 시간, 제공자, 출력 검사 결과. 오디오에서 돌린 실행은 `run` 칸에 실행 기록을 둔다: 모드, STT(조각별 `start_ms`·`end_ms`·`stt_ms`, 상태(`complete`·`cancelled`·`audio_error`·폴백 사유 `fallback_*`), 캐시 적중 여부, 처리 장치, `stt_tail_ms`), LLM(`outcome`: `provider`·`raw`·`skipped`·`not_run`·`cancelled`, 체인 위치, 사유, 걸린 시간, 시도 목록, 출력 검사 보고서, 토큰 수). `run`에는 텍스트가 없다. 텍스트 입력 채점에는 `run` 칸이 없다
     - `summary.md`: 지표 표, 범주별 표, 최종 CER이 높은 발화 목록, 답변·요약 확인 후보. 마이크마다 절을 나누고(`builtin` 기준, `usb` 참고) 목표 칸은 내장 마이크 표에만 둔다. 발화 ID·범주·수치만 싣고 발화 내용은 싣지 않는다(`eval/reports/`에 커밋되므로). 내용은 `items.jsonl`에만 있다
-    - `config.snapshot.yaml`: 실행에 쓴 설정 전체. 설정 폴더의 원문(`config.yaml`·`profiles.yaml`·`dictionary.yaml`·`prompts/rules.md`·`prompts/styles.yaml`·`prompts/examples.yaml`)을 다시 직렬화하지 않고 싣고(주석·순서 보존), 명령줄 덮어쓰기와 실제로 쓴 VAD 값을 함께 적는다. 원문은 `Runtime::start` 바로 뒤에 읽어 둔 것이다(앞에서 읽으면 첫 실행에 만든 기본 파일이 빠진다). 실행 도중 고친 설정 파일은 들어가지 않는다. API 키는 참조(`keychain:`·`env:`)뿐이지만 `base_url`은 원문 그대로 들어간다
+    - `config.snapshot.yaml`: 실행에 쓴 설정 전체. 설정 폴더의 원문(`config.yaml`·`profiles.yaml`·`dictionary.yaml`·`prompts/rules.md`·`prompts/styles.yaml`·`prompts/examples.yaml`)을 다시 직렬화하지 않고 싣고(주석·순서 보존), 명령줄 덮어쓰기와 실제로 쓴 VAD 값(Silero 모델 파일의 크기·수정 시각 포함)을 함께 적는다. 원문은 `Runtime::start` 바로 뒤에 읽어 둔 것이다(앞에서 읽으면 첫 실행에 만든 기본 파일이 빠진다). 실행 도중 고친 설정 파일은 들어가지 않는다. API 키는 참조(`keychain:`·`env:`)뿐이다. `base_url`의 userinfo·쿼리에 키를 넣는 서버가 있어, `config.yaml`의 URL(주석 안 포함)은 userinfo(`user:pass@`)와 쿼리(`?…`)를 `<redacted>`로 가린다. 다른 파일과 나머지 글자는 원문 그대로다
     - `summary.md` 머리에는 프로필별 STT 제공자·LLM 체인, VAD, 캐시 폴더와 적중 수, STT 실패 발화 ID를 적는다
 - 비교: `talkloft eval compare <run-a> <run-b>`가 지표 차이(마이크별)와, 결과가 바뀐 발화를 나란히 보여 준다. 한쪽에만 있는 발화는 따로 적는다.
 - 실행 폴더 이름은 기본으로 실행 시각(UTC, `YYYYMMDD-HHMMSS`)이고 `--run-id`(영숫자와 `-_.`만)로 정한다. 같은 이름이 있으면 덮어쓰지 않고 실패한다.
@@ -189,7 +189,7 @@ flowchart LR
 
 오디오는 내 목소리라 저장소에 넣지 않는다. 별도 개인 저장 공간에 두고 백업한다.
 
-`eval/manifest.yaml`·`eval/results/`·`eval/cache/` 기본값은 작업 폴더 기준 상대 경로다. 저장소 밖에서 돌리면 받아쓴 텍스트가 든 결과·캐시가 그 자리에 생기고 `.gitignore` 보호를 받지 못하므로, 저장소 루트에서 돌리거나 `--manifest`·`--results-dir`·`--cache-dir`로 경로를 준다. 실행 방법은 [eval/README.md](../../../eval/README.md) 「실행」에 있다.
+매니페스트 기본값 `eval/manifest.yaml`은 작업 폴더 기준이고, 결과·캐시 기본값은 매니페스트 폴더 기준(`results/`·`cache/`)이다. 다른 폴더에서 `--manifest`만 주고 돌려도 받아쓴 텍스트가 든 결과·캐시는 매니페스트 옆에 생긴다. 매니페스트를 저장소 밖에 두면 결과·캐시도 저장소 밖이라 `.gitignore` 보호를 받지 못하므로 `--results-dir`·`--cache-dir`로 경로를 준다. `compare`는 쓰지 않고 읽기만 하므로 실행 이름을 작업 폴더 기준 `--results-dir`(기본 `eval/results`)에서 찾는다. 실행 방법은 [eval/README.md](../../../eval/README.md) 「실행」에 있다.
 
 ## 진행 순서
 

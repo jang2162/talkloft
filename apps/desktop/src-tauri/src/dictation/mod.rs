@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use talkloft_audio::LevelCallback;
 use talkloft_config::profiles::Output as ProfileOutput;
@@ -23,6 +22,7 @@ use talkloft_runtime::Assembly;
 use talkloft_runtime::logging::ContentLog;
 use talkloft_store::{Store, UnixMillis, UtteranceId, UtteranceMode, UtteranceStatus};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use crate::events::{
     ClipboardReason, DictationFinished, EditSource, Notice, PillProfile, PillState, ProfilePick,
@@ -39,10 +39,19 @@ pub trait SttSource: Send + Sync {
     fn chain(&self, provider: &str) -> Result<Arc<SttChain>, String>;
 }
 
-/// 포커스 앱 읽기와 입력. 블로킹이다(붙여넣기는 메인 스레드 작업을 기다린다) — 흐름은 `spawn_blocking` 으로 부른다.
+/// 포커스 앱 읽기와 입력. 블로킹이다(붙여넣기는 메인 스레드 작업과 앞 붙여넣기의 정산을 기다린다) — 흐름은
+/// `spawn_blocking` 으로 부른다.
 pub trait Output: Send + Sync {
     fn focused_app(&self) -> Result<FocusedApp, FocusError>;
-    fn insert(&self, text: &str, started_in: &FocusedApp, options: &InsertOptions) -> Delivery;
+    /// 앞 붙여넣기 거래가 끝나기를 기다린 뒤 입력한다. `cancel` 은 그 기다림 뒤 클립보드를 건드리기 전에 다시
+    /// 본다 — 취소됐으면 아무것도 하지 않고 [`Delivery::Cancelled`].
+    fn insert(
+        &self,
+        text: &str,
+        started_in: &FocusedApp,
+        options: &InsertOptions,
+        cancel: CancelToken,
+    ) -> Delivery;
 }
 
 /// 입력 결과.
@@ -53,6 +62,8 @@ pub enum Delivery {
     ClipboardOnly(ClipboardOnlyReason),
     /// 붙여넣지도 클립보드에 남기지도 못했다. 사유에 내용은 없다.
     Lost(String),
+    /// 입력하기 전에 취소됐다. 클립보드도 건드리지 않았다.
+    Cancelled,
 }
 
 pub trait PendingReceipt: Send {
@@ -164,7 +175,7 @@ impl Dictation {
                 });
                 None
             }
-            (_, CommandKind::Stop) => self.stop(),
+            (_, CommandKind::Stop) => self.stop(Instant::from_std(command.at)),
             (HotkeyAction::Cancel, _) => {
                 self.cancel();
                 None
@@ -259,14 +270,14 @@ impl Dictation {
         None
     }
 
-    /// 키를 뗐다. 마이크는 여기서 바로 멈추고(`RecordingSession::finish` 가 키를 뗀 시각을 잰다), 꼬리 전사와
-    /// 입력은 따로 돈다.
-    fn stop(self: &Arc<Self>) -> Option<JoinHandle<Processed>> {
+    /// 키를 `released_at` 에 뗐다(단축키 스레드가 받은 순간). 마이크는 여기서 바로 멈추고, 꼬리 전사와 입력은
+    /// 따로 돈다.
+    fn stop(self: &Arc<Self>, released_at: Instant) -> Option<JoinHandle<Processed>> {
         let active = self.lock().recording.take()?;
-        Some(self.finish(active))
+        Some(self.finish(active, released_at))
     }
 
-    fn finish(self: &Arc<Self>, active: Active) -> JoinHandle<Processed> {
+    fn finish(self: &Arc<Self>, active: Active, released_at: Instant) -> JoinHandle<Processed> {
         let Active {
             session,
             source,
@@ -275,8 +286,8 @@ impl Dictation {
         // `AudioSource::stop` 은 여러 번 불러도 된다. `finish` 가 한 번 더 부른다.
         source.stop();
         self.lock().processing.insert(job.id, job.cancel.clone());
-        // `finish` 의 future 는 처음 poll 될 때 키를 뗀 시각(LLM 예산의 기준)을 잰다. 바로 spawn 해 그 사이를 줄인다.
-        let finishing = session.finish();
+        // 키를 뗀 시각은 LLM 발화 예산과 `latency_ms` 의 기준이다. 처리 작업이 언제 돌든 받은 순간의 시각을 쓴다.
+        let finishing = session.finish_at(released_at);
         if !job.cancel.is_cancelled() {
             self.ports.ui.pill(PillState::Processing {
                 profile: job.pill.clone(),
@@ -304,7 +315,7 @@ impl Dictation {
             tracing::info!(utterance = %active.job.id, "dictation cancelled while recording");
             active.session.cancel();
             self.ports.hotkeys.recording_ended();
-            drop(self.finish(active));
+            drop(self.finish(active, Instant::now()));
         }
     }
 
@@ -319,8 +330,9 @@ impl Dictation {
                 mode: Some(UtteranceMode::Dictate),
             },
         );
+        // `outcome` 은 녹음이 끝난 뒤 온 취소도 본다. 입력 중(앞 붙여넣기를 기다리는 동안)에 온 취소는 `deliver`
+        // 가 넘긴 세션 취소 신호를 platform 이 다시 본다.
         let (status, notice) = match trace.outcome() {
-            _ if job.cancel.is_cancelled() => (UtteranceStatus::Cancelled, None),
             Outcome::Cancelled => (UtteranceStatus::Cancelled, None),
             Outcome::Failed => (UtteranceStatus::Failed, Some(Notice::TranscriptionFailed)),
             // storage.md 의 `status` 에 무음 값이 없다. 입력한 것이 없으니 `failed` 로 남긴다(보고서 참고).
@@ -328,9 +340,14 @@ impl Dictation {
             Outcome::Insert(text) => {
                 let text = text.expose().clone();
                 let options = insert_options(profile.map(|p| &p.output), self.ctx.platform);
-                let (delivery, latency) = self.deliver(text, job.focus.clone(), options).await;
-                trace.latency_ms =
-                    latency.map(|l| u64::try_from(l.as_millis()).unwrap_or(u64::MAX));
+                let delivery = self
+                    .deliver(text, job.focus.clone(), options, job.cancel.clone())
+                    .await;
+                // storage.md `latency_ms`: 키를 뗀 뒤 입력(붙여넣기 키, 또는 클립보드에 남김)까지.
+                if matches!(delivery, Delivery::Pasted(_) | Delivery::ClipboardOnly(_)) {
+                    let latency = trace.released_at().elapsed();
+                    trace.latency_ms = Some(u64::try_from(latency.as_millis()).unwrap_or(u64::MAX));
+                }
                 delivered_status(delivery).await
             }
         };
@@ -353,20 +370,18 @@ impl Dictation {
         Processed { id, status }
     }
 
-    /// 입력하고 키를 뗀 시각부터 입력까지 걸린 시간을 잰다. 붙여넣기는 메인 스레드 작업을 기다리므로 블로킹 스레드에서.
+    /// 입력한다. 붙여넣기는 메인 스레드 작업과 앞 붙여넣기의 정산을 기다리므로 블로킹 스레드에서.
     async fn deliver(
         &self,
         text: String,
         started_in: FocusedApp,
         options: InsertOptions,
-    ) -> (Delivery, Option<Duration>) {
+        cancel: CancelToken,
+    ) -> Delivery {
         let output = Arc::clone(&self.ports.output);
-        let started = tokio::time::Instant::now();
-        let delivery =
-            tokio::task::spawn_blocking(move || output.insert(&text, &started_in, &options))
-                .await
-                .unwrap_or_else(|_| Delivery::Lost("insert task failed".into()));
-        (delivery, Some(started.elapsed()))
+        tokio::task::spawn_blocking(move || output.insert(&text, &started_in, &options, cancel))
+            .await
+            .unwrap_or_else(|_| Delivery::Lost("insert task failed".into()))
     }
 
     /// 처리 하나가 끝났다. 녹음도 다른 처리도 없으면 `cancel` 을 내리고 알약을 닫거나 알림을 띄운다.
@@ -418,7 +433,10 @@ impl Dictation {
                 .and_then(Result::ok)
                 .unwrap_or_default();
             let options = insert_options(None, this.ctx.platform);
-            let (delivery, _) = this.deliver(text.into_inner(), focus, options).await;
+            // 녹음이 아니라 취소 단축키가 걸리지 않는다(녹음·처리 중에만 가로챈다).
+            let delivery = this
+                .deliver(text.into_inner(), focus, options, CancelToken::new())
+                .await;
             let (status, notice) = delivered_status(delivery).await;
             tracing::info!(utterance = %id, status = status.as_str(), "paste_last");
             if let Some(notice) = notice {
@@ -470,7 +488,7 @@ fn record_content(content: &ContentLog, trace: &Trace, status: UtteranceStatus) 
             | UtteranceStatus::InsertUnconfirmed
             | UtteranceStatus::ClipboardOnly
     );
-    if keeps_text && let Outcome::Insert(text) = trace.outcome() {
+    if keeps_text && let Outcome::Insert(text) = trace.outcome_ignoring_cancel() {
         content.record(id, "final", text);
     }
 }
@@ -499,6 +517,7 @@ async fn delivered_status(delivery: Delivery) -> (UtteranceStatus, Option<Notice
             tracing::warn!(%detail, "text was neither pasted nor left on the clipboard");
             (UtteranceStatus::Failed, Some(Notice::InsertFailed))
         }
+        Delivery::Cancelled => (UtteranceStatus::Cancelled, None),
     }
 }
 

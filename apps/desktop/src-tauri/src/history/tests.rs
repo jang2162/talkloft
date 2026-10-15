@@ -138,6 +138,44 @@ fn bad_corrections_are_refused() {
 }
 
 #[test]
+fn saving_the_shown_result_unchanged_adds_no_correction() {
+    let (store, device) = store();
+    let id = insert(&store, device, UtteranceStatus::Inserted, Some("결과"));
+    let save = |text: &str| {
+        save_correction(
+            &store,
+            device,
+            &id.to_string(),
+            text,
+            EditSource::HistoryEdit,
+        )
+        .unwrap()
+    };
+    // 편집 창을 열고 고치지 않고 저장했다.
+    assert_eq!(save("결과"), None);
+    assert!(store.latest_correction(&id).unwrap().is_none());
+    assert!(
+        !recent(&store, 1).unwrap()[0].corrected,
+        "「고침」이 붙지 않는다"
+    );
+
+    let saved = save("고친 결과").expect("바뀌었으면 저장한다");
+    // 지금 보이는 것은 그 수정이다. 같은 것을 다시 저장해도 한 줄뿐이다.
+    assert_eq!(save("고친 결과"), None);
+    assert_eq!(
+        store
+            .latest_correction(&id)
+            .unwrap()
+            .unwrap()
+            .id
+            .to_string(),
+        saved
+    );
+    // 처음 결과로 되돌리는 것은 바뀐 것이다.
+    assert!(save("결과").is_some());
+}
+
+#[test]
 fn debug_output_hides_text() {
     let (store, device) = store();
     insert(&store, device, UtteranceStatus::Inserted, Some("비밀문장"));

@@ -129,7 +129,7 @@ impl Output for SameApp {
         })
     }
 
-    fn insert(&self, _: &str, _: &FocusedApp, _: &InsertOptions) -> Delivery {
+    fn insert(&self, _: &str, _: &FocusedApp, _: &InsertOptions, _: CancelToken) -> Delivery {
         Delivery::Pasted(Box::new(Received))
     }
 }
@@ -185,6 +185,7 @@ async fn content_debug_mode_writes_text_only_to_the_content_log() {
     let press = |kind| HotkeyCommand {
         action: HotkeyAction::Record,
         kind,
+        at: std::time::Instant::now(),
     };
     dictation.handle(&press(CommandKind::Start));
     let done = dictation

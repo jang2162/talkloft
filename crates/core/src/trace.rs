@@ -201,7 +201,17 @@ impl Trace {
         });
     }
 
+    /// 지금 이 발화로 무엇을 할지. `finish` 뒤에 온 취소도 본다 — 입력 직전에 부른다.
     pub fn outcome(&self) -> Outcome<'_> {
+        if self.session.cancel.is_cancelled() {
+            return Outcome::Cancelled;
+        }
+        self.outcome_ignoring_cancel()
+    }
+
+    /// 처리 결과만으로 정한 것. `finish` 뒤에 온 취소는 보지 않는다 — 이미 입력한 발화가 무엇을 입력했는지
+    /// (`final_text`) 정할 때 쓴다. 입력 뒤에 취소 단축키를 눌러도 입력한 텍스트는 기록에 남는다.
+    pub fn outcome_ignoring_cancel(&self) -> Outcome<'_> {
         let session = &self.session;
         match session.transcript.status {
             TranscriptStatus::Cancelled => return Outcome::Cancelled,
@@ -294,7 +304,7 @@ impl Trace {
                 | UtteranceStatus::InsertUnconfirmed
                 | UtteranceStatus::ClipboardOnly
         );
-        if keeps_text && let Outcome::Insert(text) = self.outcome() {
+        if keeps_text && let Outcome::Insert(text) = self.outcome_ignoring_cancel() {
             f.final_text = Some(sensitive(text));
         }
         NewUtterance {

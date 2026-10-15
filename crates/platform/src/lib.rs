@@ -18,14 +18,16 @@ pub mod secure_input;
 pub use caret::{place_near_caret, Caret, CaretProbe, Screen, ScreenRect, SystemCaret};
 pub use focus::{FocusError, FocusProbe, FocusedApp, SystemFocus, WindowTitle};
 pub use hotkey::{
-    CommandKind, HotkeyCommand, HotkeyError, HotkeyService, RegisterError, RegistrationReport,
+    CommandKind, HotkeyCommand, HotkeyError, HotkeyService, KeyEdge, RegisterError,
+    RegistrationReport,
 };
 pub use insert::{
-    ClipboardOnlyReason, InsertBackend, InsertError, InsertOptions, InsertOutcome, TextInserter,
+    CancelCheck, ClipboardOnlyReason, InsertBackend, InsertError, InsertOptions, InsertOutcome,
+    TextInserter,
 };
 pub use main_thread::{MainThread, MainThreadError};
 pub use paste::{
-    ClipboardOutcome, PasteChord, PasteError, PasteInFlight, PasteOptions, PasteSettlement, Paster,
-    ReceiptStatus,
+    ClipboardOutcome, NoGuard, PasteChord, PasteError, PasteGuard, PasteInFlight, PasteOptions,
+    PasteSettlement, Paster, ReceiptStatus,
 };
 pub use permissions::{check_permissions, PermissionState, PermissionStatus};

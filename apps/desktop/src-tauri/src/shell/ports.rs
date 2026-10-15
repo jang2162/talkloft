@@ -277,10 +277,18 @@ impl Output for PlatformOutput {
         SystemFocus.focused_app()
     }
 
-    fn insert(&self, text: &str, started_in: &FocusedApp, options: &InsertOptions) -> Delivery {
-        match self.inserter.insert(text, started_in, options) {
+    fn insert(
+        &self,
+        text: &str,
+        started_in: &FocusedApp,
+        options: &InsertOptions,
+        cancel: CancelToken,
+    ) -> Delivery {
+        let cancelled = Arc::new(move || cancel.is_cancelled());
+        match self.inserter.insert(text, started_in, options, cancelled) {
             Ok(InsertOutcome::Pasted(in_flight)) => Delivery::Pasted(Box::new(Receipt(in_flight))),
             Ok(InsertOutcome::ClipboardOnly(reason)) => Delivery::ClipboardOnly(reason),
+            Ok(InsertOutcome::Cancelled) => Delivery::Cancelled,
             Err(error) => Delivery::Lost(error.to_string()),
         }
     }

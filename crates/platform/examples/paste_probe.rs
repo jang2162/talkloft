@@ -83,12 +83,13 @@ fn main() {
             thread::sleep(Duration::from_secs(3));
         }
         let inserter = TextInserter::new(SystemFocus, Paster::new(main_thread));
-        match inserter.insert(&text, &started, &options) {
+        match inserter.insert(&text, &started, &options, Arc::new(|| false)) {
             Ok(InsertOutcome::Pasted(in_flight)) => {
                 println!("붙여넣기 키 보냄. 정산 대기…");
                 println!("정산: {:?}", in_flight.wait());
             }
             Ok(InsertOutcome::ClipboardOnly(reason)) => println!("클립보드에만 남김: {reason:?}"),
+            Ok(InsertOutcome::Cancelled) => println!("취소됨"),
             Err(e) => println!("실패: {e}"),
         }
     });

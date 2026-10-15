@@ -118,20 +118,27 @@ pub fn detail(store: &Store, id: &str) -> Result<Option<HistoryDetail>, HistoryE
     }))
 }
 
-/// 고친 결과를 수정 로그에 더한다(추가 전용, 가장 최근 행이 유효). 미리보기 조작(`edit_ops_json`)은 5단계라 비운다.
+/// 고친 결과를 수정 로그에 더한다(추가 전용, 가장 최근 행이 유효). 돌려주는 것은 새 수정 행 ID.
+/// 지금 보이는 결과(목록의 `text`)와 같으면 더하지 않고 `None` 이다 — 고치지 않고 저장한 것이 수정 로그에
+/// 「고침」으로 쌓이지 않게. 미리보기 조작(`edit_ops_json`)은 5단계라 비운다.
 pub fn save_correction(
     store: &Store,
     device_id: DeviceId,
     id: &str,
     text: &str,
     source: EditSource,
-) -> Result<String, HistoryError> {
+) -> Result<Option<String>, HistoryError> {
     let utterance_id: UtteranceId = id.parse().map_err(|_| HistoryError::BadId)?;
     if text.trim().is_empty() {
         return Err(HistoryError::EmptyText);
     }
-    if store.get_utterance(&utterance_id)?.is_none() {
+    let Some(utterance) = store.get_utterance(&utterance_id)? else {
         return Err(HistoryError::NotFound);
+    };
+    let (shown, _) = item(store, &utterance)?;
+    if shown.text.as_deref() == Some(text) {
+        tracing::info!(utterance = %utterance_id, "correction unchanged; not saved");
+        return Ok(None);
     }
     let correction = store.add_correction(&NewCorrection {
         utterance_id,
@@ -145,7 +152,7 @@ pub fn save_correction(
         use_as_example: false,
     })?;
     tracing::info!(utterance = %utterance_id, correction = %correction.id, source = correction.source.as_str(), chars = text.chars().count(), "correction saved");
-    Ok(correction.id.to_string())
+    Ok(Some(correction.id.to_string()))
 }
 
 fn item(store: &Store, u: &Utterance) -> Result<(HistoryItem, Option<String>), HistoryError> {

@@ -1,6 +1,9 @@
 //! 화면이 부르는 명령(tauri-specta 로 `ui/src/bindings.ts` 에 타입이 생긴다). 오류는 사람이 읽는 문장이다.
 //!
 //! 받아쓴 텍스트는 기록 명령의 결과로 화면에 간다(기능). 명령 안에서 그 텍스트를 로그에 넣지 않는다.
+//!
+//! 파일·DB·키 저장소·마이크·단축키 스레드를 기다리는 명령은 `async` 로 두고 그 일을 [`blocking`] 으로 돌린다.
+//! 동기 명령은 메인 스레드에서 돌아, 그동안 macOS 붙여넣기(메인 런 루프의 약속 클립보드)와 창 갱신이 멈춘다.
 
 use std::sync::Arc;
 
@@ -35,8 +38,9 @@ pub fn startup_error(shell: State<'_, Shell>) -> Option<String> {
 
 #[tauri::command]
 #[specta::specta]
-pub fn readiness(shell: State<'_, Shell>) -> Result<Readiness> {
-    Ok(services(&shell)?.readiness())
+pub async fn readiness(shell: State<'_, Shell>) -> Result<Readiness> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || services.readiness()).await
 }
 
 /// 알약 창이 뜰 때 지금 상태를 받는다(이벤트를 놓친 경우).
@@ -66,7 +70,7 @@ pub async fn history_detail(shell: State<'_, Shell>, id: String) -> Result<Optio
         .map_err(|e| e.to_string())
 }
 
-/// 고친 결과를 수정 로그에 저장한다. 돌려주는 것은 수정 행 ID.
+/// 고친 결과를 수정 로그에 저장한다. 돌려주는 것은 수정 행 ID. 지금 보이는 결과와 같으면 저장하지 않고 `None`.
 #[tauri::command]
 #[specta::specta]
 pub async fn save_correction(
@@ -74,7 +78,7 @@ pub async fn save_correction(
     id: String,
     text: String,
     source: EditSource,
-) -> Result<String> {
+) -> Result<Option<String>> {
     let services = services(&shell)?;
     let store = Arc::clone(services.runtime.store());
     let device = services.runtime.device_id();
@@ -90,50 +94,53 @@ pub async fn save_correction(
 /// `fix_last` 단축키와 같다: 마지막 결과를 편집 창으로 연다.
 #[tauri::command]
 #[specta::specta]
-pub fn fix_last(shell: State<'_, Shell>) -> Result<Option<String>> {
-    Ok(services(&shell)?
-        .dictation
-        .fix_last()
-        .map(|id| id.to_string()))
+pub async fn fix_last(shell: State<'_, Shell>) -> Result<Option<String>> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || services.dictation.fix_last().map(|id| id.to_string())).await
 }
 
 // --- 첫 실행 안내 -------------------------------------------------------------------------
 
 #[tauri::command]
 #[specta::specta]
-pub fn onboarding_state(shell: State<'_, Shell>) -> Result<OnboardingState> {
-    Ok(services(&shell)?.onboarding.state())
+pub async fn onboarding_state(shell: State<'_, Shell>) -> Result<OnboardingState> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || services.onboarding.state()).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn record_onboarding_step(
+pub async fn record_onboarding_step(
     shell: State<'_, Shell>,
     step: OnboardingStep,
     status: StepStatus,
 ) -> Result<OnboardingState> {
-    services(&shell)?
-        .onboarding
-        .record(step, status)
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || services.onboarding.record(step, status))
+        .await?
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn complete_onboarding(shell: State<'_, Shell>) -> Result<OnboardingState> {
-    services(&shell)?
-        .onboarding
-        .complete(talkloft_store::UnixMillis::now().0)
-        .map_err(|e| e.to_string())
+pub async fn complete_onboarding(shell: State<'_, Shell>) -> Result<OnboardingState> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        services
+            .onboarding
+            .complete(talkloft_store::UnixMillis::now().0)
+    })
+    .await?
+    .map_err(|e| e.to_string())
 }
 
 /// 「설정 도우미 다시 실행」. 설정 파일은 건드리지 않는다.
 #[tauri::command]
 #[specta::specta]
-pub fn restart_onboarding(shell: State<'_, Shell>) -> Result<OnboardingState> {
-    services(&shell)?
-        .onboarding
-        .restart()
+pub async fn restart_onboarding(shell: State<'_, Shell>) -> Result<OnboardingState> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || services.onboarding.restart())
+        .await?
         .map_err(|e| e.to_string())
 }
 
@@ -199,13 +206,16 @@ pub fn open_permission_settings(kind: PermissionKind) -> Result<()> {
 /// 권한을 켠 뒤 단축키를 다시 등록해 본다. 그래도 안 되면 화면이 「앱 다시 시작」을 보인다.
 #[tauri::command]
 #[specta::specta]
-pub fn retry_hotkeys(shell: State<'_, Shell>) -> Result<Readiness> {
-    let services = services(&shell)?;
-    services
-        .hotkeys
-        .ensure_started(services.runtime.assembly().config().hotkeys());
-    services.refresh_readiness();
-    Ok(services.readiness())
+pub async fn retry_hotkeys(shell: State<'_, Shell>) -> Result<Readiness> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        services
+            .hotkeys
+            .ensure_started(services.runtime.assembly().config().hotkeys());
+        services.refresh_readiness();
+        services.readiness()
+    })
+    .await
 }
 
 #[tauri::command]
@@ -258,54 +268,61 @@ pub async fn input_devices(shell: State<'_, Shell>) -> Result<InputDevices> {
 /// 음량 확인을 시작한다. 값은 `audio-levels` 이벤트로 온다. 받아쓰기 녹음 중에는 열지 않는다.
 #[tauri::command]
 #[specta::specta]
-pub fn start_level_preview(shell: State<'_, Shell>) -> Result<()> {
+pub async fn start_level_preview(shell: State<'_, Shell>) -> Result<()> {
     let services = Arc::clone(services(&shell)?);
-    if services.dictation.is_recording() {
-        return Err("받아쓰기 녹음 중이다".into());
-    }
-    let mut preview = lock(&services.preview);
-    if preview.is_some() {
-        return Ok(());
-    }
-    let app = services.app.clone();
-    let levels: talkloft_audio::LevelCallback = Arc::new(move |levels| {
-        use tauri_specta::Event;
-        let _ = crate::events::AudioLevels(levels).emit(&app);
-    });
-    *preview = Some(LevelPreview::start(&services.runtime, levels)?);
-    drop(preview);
-    services.refresh_readiness();
-    Ok(())
+    blocking(move || {
+        if services.dictation.is_recording() {
+            return Err("받아쓰기 녹음 중이다".into());
+        }
+        let mut preview = lock(&services.preview);
+        if preview.is_some() {
+            return Ok(());
+        }
+        let app = services.app.clone();
+        let levels: talkloft_audio::LevelCallback = Arc::new(move |levels| {
+            use tauri_specta::Event;
+            let _ = crate::events::AudioLevels(levels).emit(&app);
+        });
+        *preview = Some(LevelPreview::start(&services.runtime, levels)?);
+        drop(preview);
+        services.refresh_readiness();
+        Ok(())
+    })
+    .await?
 }
 
+/// 마이크 스트림을 닫는 동안(정상 수 ms, 장치가 빠졌으면 최대 2초) 기다린다.
 #[tauri::command]
 #[specta::specta]
-pub fn stop_level_preview(shell: State<'_, Shell>) -> Result<()> {
-    let services = services(&shell)?;
-    lock(&services.preview).take();
-    Ok(())
+pub async fn stop_level_preview(shell: State<'_, Shell>) -> Result<()> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || drop(lock(&services.preview).take())).await
 }
 
 // --- STT 모델 ------------------------------------------------------------------------------
 
 #[tauri::command]
 #[specta::specta]
-pub fn model_status(shell: State<'_, Shell>) -> Result<ModelStatus> {
-    let services = services(&shell)?;
-    let data_dir = &services.runtime.paths().data_dir;
-    Ok(model_setup::status(
-        services.runtime.models(),
-        services.runtime.assembly().config(),
-        services.meets_spec,
-        fs4::available_space(data_dir).ok(),
-    ))
+pub async fn model_status(shell: State<'_, Shell>) -> Result<ModelStatus> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let data_dir = &services.runtime.paths().data_dir;
+        model_setup::status(
+            services.runtime.models(),
+            services.runtime.assembly().config(),
+            services.meets_spec,
+            fs4::available_space(data_dir).ok(),
+        )
+    })
+    .await
 }
 
 /// 받기 시작. 진행은 `model-download` 이벤트로 오고, 끝나면 모델을 올린다. 받는 동안 다른 단계를 진행해도 된다.
 #[tauri::command]
 #[specta::specta]
-pub fn start_model_download(shell: State<'_, Shell>) -> Result<()> {
-    services(&shell)?.start_download()
+pub async fn start_model_download(shell: State<'_, Shell>) -> Result<()> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || services.start_download()).await?
 }
 
 #[tauri::command]
@@ -340,11 +357,12 @@ pub fn practice_info(shell: State<'_, Shell>) -> Result<PracticeInfo> {
     })
 }
 
-/// 설정 폴더를 다시 읽는다(파일 감시가 2초마다 하는 것을 바로).
+/// 설정 폴더를 다시 읽는다(파일 감시가 2초마다 하는 것을 바로). 파일·키 저장소를 읽는 동안 기다린다.
 #[tauri::command]
 #[specta::specta]
-pub fn reload_config(shell: State<'_, Shell>) -> Result<crate::events::ConfigReloaded> {
-    Ok(services(&shell)?.reload())
+pub async fn reload_config(shell: State<'_, Shell>) -> Result<crate::events::ConfigReloaded> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || services.reload()).await
 }
 
 /// 설정 폴더를 파일 관리자로 연다(config.md: MVP 설정 UI 는 파일 열기·다시 읽기).

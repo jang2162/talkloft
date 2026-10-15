@@ -24,6 +24,6 @@ pub mod stt;
 mod tests;
 
 pub use assembly::{Assembly, AssemblyError, KeyProblem};
-pub use paths::Paths;
+pub use paths::{Paths, PathsError};
 pub use runtime::{ReloadOutcome, Runtime, RuntimeError, RuntimeOptions, StartupReport};
 pub use secrets::{SecretError, Secrets};

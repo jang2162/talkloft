@@ -26,15 +26,33 @@ impl Paths {
         }
     }
 
-    /// 이 OS 의 기본 위치. 설계에 없는 OS 나 환경 변수가 비어 있으면 `None`.
+    /// 이 OS 의 기본 위치. 설계에 없는 OS 나 환경 변수가 비어 있으면 `None`. 이유는 [`Paths::resolve`].
     pub fn current() -> Option<Self> {
-        Self::for_os(std::env::consts::OS, |key| std::env::var_os(key))
+        Self::resolve().ok()
     }
 
     pub fn for_os(os: &str, env: impl Fn(&str) -> Option<OsString>) -> Option<Self> {
-        Some(Self::new(
-            config_dir_for(os, &env)?,
-            data_dir_for(os, &env)?,
+        Self::resolve_for(os, env).ok()
+    }
+
+    /// 이 OS 의 기본 위치. 못 정하면 그 이유(설계에 없는 OS, 비어 있는 환경 변수).
+    pub fn resolve() -> Result<Self, PathsError> {
+        Self::resolve_for(std::env::consts::OS, |key| std::env::var_os(key))
+    }
+
+    pub fn resolve_for(
+        os: &str,
+        env: impl Fn(&str) -> Option<OsString>,
+    ) -> Result<Self, PathsError> {
+        let (config_var, data_var) = match os {
+            "macos" => ("HOME", "HOME"),
+            "windows" => ("APPDATA", "LOCALAPPDATA"),
+            _ => return Err(PathsError::UnsupportedOs(os.to_owned())),
+        };
+        let missing = |var: &str| PathsError::MissingVariable(var.to_owned());
+        Ok(Self::new(
+            config_dir_for(os, &env).ok_or_else(|| missing(config_var))?,
+            data_dir_for(os, &env).ok_or_else(|| missing(data_var))?,
         ))
     }
 
@@ -45,6 +63,15 @@ impl Paths {
     pub fn device_id_path(&self) -> PathBuf {
         self.data_dir.join(DEVICE_ID_FILE)
     }
+}
+
+/// 폴더 위치를 정하지 못한 이유.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PathsError {
+    #[error("이 OS({0})의 설정·데이터 폴더 위치가 설계에 없다(macOS·Windows 만)")]
+    UnsupportedOs(String),
+    #[error("환경 변수 `{0}` 가 비어 있어 설정·데이터 폴더 위치를 정할 수 없다")]
+    MissingVariable(String),
 }
 
 /// 이 OS 의 설정 폴더. 설계에 없는 OS 나 환경 변수가 비어 있으면 `None`.
@@ -118,6 +145,34 @@ mod tests {
         let empty = |_: &str| Some(OsString::new());
         assert_eq!(config_dir_for("macos", empty), None);
         assert_eq!(data_dir_for("windows", empty), None);
+    }
+
+    #[test]
+    fn the_reason_names_the_empty_variable_not_the_os() {
+        let empty = |_: &str| Some(OsString::new());
+        assert_eq!(
+            Paths::resolve_for("macos", empty),
+            Err(PathsError::MissingVariable("HOME".into()))
+        );
+        let no_local = |key: &str| (key != "LOCALAPPDATA").then(|| env(key)).flatten();
+        assert_eq!(
+            Paths::resolve_for("windows", no_local),
+            Err(PathsError::MissingVariable("LOCALAPPDATA".into()))
+        );
+        let no_roaming = |key: &str| (key != "APPDATA").then(|| env(key)).flatten();
+        assert_eq!(
+            Paths::resolve_for("windows", no_roaming),
+            Err(PathsError::MissingVariable("APPDATA".into()))
+        );
+        assert_eq!(
+            Paths::resolve_for("linux", env),
+            Err(PathsError::UnsupportedOs("linux".into()))
+        );
+        assert!(
+            PathsError::MissingVariable("HOME".into())
+                .to_string()
+                .contains("HOME")
+        );
     }
 
     #[test]

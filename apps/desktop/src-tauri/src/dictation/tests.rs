@@ -189,6 +189,8 @@ struct FakeOutput {
     receipt: Mutex<ReceiptStatus>,
     pasted: Mutex<Vec<(String, InsertOptions)>>,
     clipboard: Mutex<Vec<String>>,
+    /// 입력을 시작한 뒤(실제로는 앞 붙여넣기 거래를 기다리는 동안) 한 번 돈다.
+    while_waiting: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl FakeOutput {
@@ -198,6 +200,7 @@ impl FakeOutput {
             receipt: Mutex::new(ReceiptStatus::Received),
             pasted: Mutex::new(Vec::new()),
             clipboard: Mutex::new(Vec::new()),
+            while_waiting: Mutex::new(None),
         }
     }
 
@@ -232,7 +235,20 @@ impl Output for FakeOutput {
         }
     }
 
-    fn insert(&self, text: &str, started_in: &FocusedApp, options: &InsertOptions) -> Delivery {
+    /// platform `TextInserter` 처럼 기다린 뒤 클립보드를 건드리기 전에 취소를 다시 본다.
+    fn insert(
+        &self,
+        text: &str,
+        started_in: &FocusedApp,
+        options: &InsertOptions,
+        cancel: CancelToken,
+    ) -> Delivery {
+        if let Some(waiting) = self.while_waiting.lock().unwrap().take() {
+            waiting();
+        }
+        if cancel.is_cancelled() {
+            return Delivery::Cancelled;
+        }
         let now = self.focused_app();
         match plan_insert(started_in, now.as_ref(), options.on_focus_change, true) {
             InsertPlan::Paste => {
@@ -375,7 +391,11 @@ fn rig_with(stt: FakeSttSource, output: FakeOutput, edit: impl FnOnce(&std::path
 }
 
 fn command(action: HotkeyAction, kind: CommandKind) -> HotkeyCommand {
-    HotkeyCommand { action, kind }
+    HotkeyCommand {
+        action,
+        kind,
+        at: std::time::Instant::now(),
+    }
 }
 
 fn record(kind: CommandKind) -> HotkeyCommand {
@@ -581,6 +601,46 @@ async fn cancel_while_processing_inputs_nothing() {
     assert_eq!(done.status, UtteranceStatus::Cancelled);
     assert!(rig.output.pasted_texts().is_empty());
     assert!(rig.output.clipboard.lock().unwrap().is_empty());
+}
+
+/// 전사가 끝나 입력하러 갔는데 앞 발화의 붙여넣기 거래가 아직 끝나지 않아 기다리는 중에 취소했다.
+/// 흐름은 세션 취소 신호를 입력 쪽에 넘겨, 기다림이 끝난 뒤에도 입력하지 않게 한다.
+#[tokio::test]
+async fn cancel_while_waiting_to_insert_inputs_nothing() {
+    let rig = rig(
+        FakeSttSource::new(&["안녕"]),
+        FakeOutput::new(vec![slack(), slack()]),
+    );
+    let dictation = Arc::clone(&rig.dictation);
+    *rig.output.while_waiting.lock().unwrap() = Some(Box::new(move || {
+        dictation.handle(&command(HotkeyAction::Cancel, CommandKind::Trigger));
+    }));
+    let done = rig.dictate().await;
+    assert_eq!(done.status, UtteranceStatus::Cancelled);
+    assert!(rig.output.pasted_texts().is_empty());
+    assert!(rig.output.clipboard.lock().unwrap().is_empty());
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.status, UtteranceStatus::Cancelled);
+    assert_eq!(final_text(&row), None);
+    assert_eq!(row.fields.latency_ms, None);
+}
+
+/// 처리 작업이 늦게 돌아도 키를 뗀 시각은 단축키 스레드가 받은 순간이다(LLM 예산과 `latency_ms` 의 기준).
+#[tokio::test]
+async fn latency_is_measured_from_the_moment_the_key_was_released() {
+    let rig = rig(
+        FakeSttSource::new(&["안녕"]),
+        FakeOutput::new(vec![slack(), slack()]),
+    );
+    rig.dictation.handle(&record(CommandKind::Start));
+    let mut stop = record(CommandKind::Stop);
+    stop.at -= Duration::from_secs(3);
+    let done = rig.dictation.handle(&stop).unwrap().await.unwrap();
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    let latency = rig.row(&done.id).fields.latency_ms.unwrap();
+    assert!(latency >= 3000, "latency_ms {latency}");
+    let tail = rig.row(&done.id).fields.stt_tail_ms.unwrap();
+    assert!(tail >= 3000, "stt_tail_ms {tail}");
 }
 
 #[tokio::test]

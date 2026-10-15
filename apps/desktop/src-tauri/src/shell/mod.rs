@@ -89,7 +89,7 @@ pub fn start(app: &AppHandle) {
 }
 
 fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, String> {
-    let paths = Paths::current().ok_or("이 OS 의 설정·데이터 폴더 위치가 설계에 없다")?;
+    let paths = Paths::resolve().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&paths.data_dir).map_err(|e| {
         format!(
             "{}: 데이터 폴더를 만들지 못했다: {e}",
@@ -114,10 +114,8 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, String> {
     let platform = Platform::current();
 
     let pill = Pill::create(app).map_err(|e| e.to_string())?;
-    let (commands, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-    let hotkeys = Hotkeys::new(platform, move |command| {
-        let _ = commands.send(command);
-    });
+    let (commands, receiver) = std::sync::mpsc::channel();
+    let hotkeys = Hotkeys::new(platform, commands);
     let stt = EngineStt::new(Arc::clone(&runtime), {
         let app = app.clone();
         move || refresh(&app)
@@ -149,10 +147,11 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, String> {
             ui,
         },
     );
-    // 단축키 스레드가 보낸 명령을 받은 순서대로 넘긴다(`Dictation::handle` 의 순서 계약).
+    // 단축키 스레드가 보낸 명령을 받은 순서대로 넘긴다(`Dictation::handle` 의 순서 계약). 녹음 시작은 포커스 앱
+    // 읽기·마이크 열기를 기다리는 블로킹 일이라 블로킹 스레드 하나에서 돈다. 처리 작업은 그 안에서 tokio 로 띄운다.
     let flow = Arc::clone(&dictation);
-    tauri::async_runtime::spawn(async move {
-        while let Some(command) = receiver.recv().await {
+    tauri::async_runtime::spawn_blocking(move || {
+        for command in receiver {
             drop(flow.handle(&command));
         }
     });

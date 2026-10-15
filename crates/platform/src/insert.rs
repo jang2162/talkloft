@@ -3,18 +3,34 @@
 //!
 //! 판단은 OS 없이 시험할 수 있게 [`InsertBackend`]와 [`FocusProbe`] 뒤로 뺐다. 실제 구현은
 //! [`Paster`]와 [`SystemFocus`](crate::focus::SystemFocus)다.
+//!
+//! 포커스는 두 번 본다. 붙여넣을지 정할 때 한 번, 앞 붙여넣기 거래가 끝나기를 기다리고 이전 클립보드를
+//! 저장한 뒤 키를 보내기 직전에 한 번 더([`PasteGuard::before_chord`]). 그 사이에 앱이 바뀌었으면 키를
+//! 보내지 않고 클립보드에만 남긴다(규칙 7). 취소도 기다린 뒤 클립보드를 건드리기 전에 다시 본다.
+
+use std::sync::Arc;
 
 use talkloft_config::profiles::FocusChange;
 
 use crate::focus::{FocusError, FocusProbe, FocusedApp};
-use crate::paste::{PasteError, PasteInFlight, PasteOptions, Paster};
+use crate::paste::{PasteError, PasteGuard, PasteInFlight, PasteOptions, Paster};
+
+/// 발화가 취소됐는지. 앱이 녹음 세션의 취소 신호를 넘긴다(platform 은 core 를 모른다).
+pub type CancelCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// 붙여넣기와 클립보드 쓰기를 하는 쪽.
 pub trait InsertBackend {
     /// macOS 접근성 권한(키 입력에 필요). 다른 OS는 늘 `true`.
     fn can_send_keys(&self) -> bool;
-    fn paste(&self, text: &str, options: &PasteOptions) -> Result<PasteInFlight, PasteError>;
-    fn copy_to_clipboard(&self, text: &str) -> Result<(), PasteError>;
+    /// 앞 거래가 끝나기를 기다린 뒤 붙여넣는다. `guard`를 클립보드를 건드리기 전과 키를 보내기 직전에 묻는다.
+    fn paste(
+        &self,
+        text: &str,
+        options: &PasteOptions,
+        guard: Arc<dyn PasteGuard>,
+    ) -> Result<PasteInFlight, PasteError>;
+    /// 앞 거래가 끝나기를 기다린 뒤 클립보드에 남긴다. 그 사이 취소됐으면 [`PasteError::Cancelled`].
+    fn copy_to_clipboard(&self, text: &str, guard: &dyn PasteGuard) -> Result<(), PasteError>;
 }
 
 impl InsertBackend for Paster {
@@ -22,12 +38,17 @@ impl InsertBackend for Paster {
         crate::permissions::accessibility_granted()
     }
 
-    fn paste(&self, text: &str, options: &PasteOptions) -> Result<PasteInFlight, PasteError> {
-        Paster::paste(self, text, options)
+    fn paste(
+        &self,
+        text: &str,
+        options: &PasteOptions,
+        guard: Arc<dyn PasteGuard>,
+    ) -> Result<PasteInFlight, PasteError> {
+        Paster::paste(self, text, options, guard)
     }
 
-    fn copy_to_clipboard(&self, text: &str) -> Result<(), PasteError> {
-        Paster::copy_to_clipboard(self, text)
+    fn copy_to_clipboard(&self, text: &str, guard: &dyn PasteGuard) -> Result<(), PasteError> {
+        Paster::copy_to_clipboard(self, text, guard)
     }
 }
 
@@ -61,6 +82,8 @@ pub enum InsertOutcome {
     Pasted(PasteInFlight),
     /// 텍스트를 클립보드에 남겼다.
     ClipboardOnly(ClipboardOnlyReason),
+    /// 클립보드를 건드리기 전에 취소됐다. 아무것도 입력하지 않았고 클립보드도 그대로다.
+    Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -108,29 +131,60 @@ pub fn plan_insert(
 }
 
 pub struct TextInserter<F, B> {
-    focus: F,
+    focus: Arc<F>,
     backend: B,
 }
 
-impl<F: FocusProbe, B: InsertBackend> TextInserter<F, B> {
+/// 거래 안에서 다시 보는 것: 취소, 그리고 키를 보내기 직전의 포커스 앱.
+struct InsertGuard<F> {
+    focus: Arc<F>,
+    started_in: FocusedApp,
+    on_focus_change: FocusChange,
+    cancelled: CancelCheck,
+}
+
+impl<F: FocusProbe + Send + Sync> PasteGuard for InsertGuard<F> {
+    fn cancelled(&self) -> bool {
+        (self.cancelled)()
+    }
+
+    fn before_chord(&self) -> Result<(), ClipboardOnlyReason> {
+        // 권한은 처음 판단에서 봤다. 여기서는 그 사이에 바뀔 수 있는 대상만 다시 본다.
+        let now = self.focus.focused_app();
+        match plan_insert(&self.started_in, now.as_ref(), self.on_focus_change, true) {
+            InsertPlan::Paste => Ok(()),
+            InsertPlan::ClipboardOnly(reason) => Err(reason),
+        }
+    }
+}
+
+impl<F: FocusProbe + Send + Sync + 'static, B: InsertBackend> TextInserter<F, B> {
     pub fn new(focus: F, backend: B) -> Self {
-        Self { focus, backend }
+        Self {
+            focus: Arc::new(focus),
+            backend,
+        }
     }
 
     pub fn backend(&self) -> &B {
         &self.backend
     }
 
-    /// `text`를 입력한다. 어떤 경우에도 텍스트는 대상 앱이나 클립보드 중 한 곳에 남는다
+    /// `text`를 입력한다. 취소되지 않았으면 텍스트는 대상 앱이나 클립보드 중 한 곳에 남는다
     /// (구현 안내 규칙 10). 둘 다 실패하면 `Err`.
     ///
-    /// `text`는 로그에 남기지 않는다. 메인 스레드에서 부르지 않는다([`Paster`] 참고).
+    /// 앞 붙여넣기 거래가 끝날 때까지 기다린다(최대 수 초). `cancelled`는 그 뒤 클립보드를 건드리기 전에
+    /// 다시 본다. `text`는 로그에 남기지 않는다. 메인 스레드에서 부르지 않는다([`Paster`] 참고).
     pub fn insert(
         &self,
         text: &str,
         started_in: &FocusedApp,
         options: &InsertOptions,
+        cancelled: CancelCheck,
     ) -> Result<InsertOutcome, InsertError> {
+        if cancelled() {
+            return Ok(InsertOutcome::Cancelled);
+        }
         let now = self.focus.focused_app();
         let plan = plan_insert(
             started_in,
@@ -138,9 +192,21 @@ impl<F: FocusProbe, B: InsertBackend> TextInserter<F, B> {
             options.on_focus_change,
             self.backend.can_send_keys(),
         );
+        let guard = Arc::new(InsertGuard {
+            focus: Arc::clone(&self.focus),
+            started_in: started_in.clone(),
+            on_focus_change: options.on_focus_change,
+            cancelled,
+        });
         let reason = match plan {
-            InsertPlan::Paste => match self.backend.paste(text, &options.paste) {
+            InsertPlan::Paste => match self.backend.paste(text, &options.paste, guard.clone()) {
                 Ok(in_flight) => return Ok(InsertOutcome::Pasted(in_flight)),
+                Err(PasteError::Cancelled) => return Ok(InsertOutcome::Cancelled),
+                Err(PasteError::Withdrawn(reason)) => {
+                    // 텍스트는 이미 클립보드에 있다. 다시 쓰면 그 사이 사용자 복사를 덮을 수 있다.
+                    tracing::info!(reason = ?reason, chars = text.chars().count(), "붙여넣기 직전 대상이 바뀌어 클립보드에만 남김");
+                    return Ok(InsertOutcome::ClipboardOnly(*reason));
+                }
                 Err(e) => {
                     tracing::warn!(error = %e, "붙여넣기를 시작하지 못해 클립보드에 남긴다");
                     ClipboardOnlyReason::PasteFailed(e)
@@ -152,8 +218,9 @@ impl<F: FocusProbe, B: InsertBackend> TextInserter<F, B> {
         if matches!(&reason, ClipboardOnlyReason::PasteFailed(e) if e.text_left_on_clipboard()) {
             return Ok(InsertOutcome::ClipboardOnly(reason));
         }
-        match self.backend.copy_to_clipboard(text) {
+        match self.backend.copy_to_clipboard(text, &*guard) {
             Ok(()) => Ok(InsertOutcome::ClipboardOnly(reason)),
+            Err(PasteError::Cancelled) => Ok(InsertOutcome::Cancelled),
             Err(error) => Err(InsertError::ClipboardFailed { reason, error }),
         }
     }
@@ -162,17 +229,35 @@ impl<F: FocusProbe, B: InsertBackend> TextInserter<F, B> {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::sync::mpsc;
+    use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Mutex};
 
     use super::*;
     use crate::focus::WindowTitle;
 
-    struct FakeFocus(Result<FocusedApp, FocusError>);
+    /// 차례로 돌려준다. 마지막 값은 계속 쓴다.
+    struct FakeFocus(Mutex<VecDeque<Result<FocusedApp, FocusError>>>);
+
+    impl FakeFocus {
+        fn seq(values: Vec<Result<FocusedApp, FocusError>>) -> Self {
+            Self(Mutex::new(values.into()))
+        }
+    }
 
     impl FocusProbe for FakeFocus {
         fn focused_app(&self) -> Result<FocusedApp, FocusError> {
-            self.0.clone()
+            let mut values = self.0.lock().unwrap();
+            if values.len() > 1 {
+                values.pop_front().unwrap()
+            } else {
+                values.front().cloned().unwrap()
+            }
         }
+    }
+
+    fn never() -> CancelCheck {
+        Arc::new(|| false)
     }
 
     #[derive(Default)]
@@ -190,9 +275,22 @@ mod tests {
             !self.denied
         }
 
-        fn paste(&self, text: &str, _: &PasteOptions) -> Result<PasteInFlight, PasteError> {
+        /// 실제 거래 순서를 흉내 낸다: 잠금 → 취소 확인 → 게시 → 포커스 재확인 → 키.
+        fn paste(
+            &self,
+            text: &str,
+            _: &PasteOptions,
+            guard: Arc<dyn PasteGuard>,
+        ) -> Result<PasteInFlight, PasteError> {
+            if guard.cancelled() {
+                return Err(PasteError::Cancelled);
+            }
             if self.paste_fails {
                 return Err(PasteError::Clipboard("busy".into()));
+            }
+            if let Err(reason) = guard.before_chord() {
+                self.copied.borrow_mut().push(text.to_owned());
+                return Err(PasteError::Withdrawn(Box::new(reason)));
             }
             if self.chord_fails {
                 // 실제 Paster는 이때 텍스트를 이미 클립보드에 남겼다.
@@ -203,7 +301,10 @@ mod tests {
             Ok(PasteInFlight::new(mpsc::channel().1))
         }
 
-        fn copy_to_clipboard(&self, text: &str) -> Result<(), PasteError> {
+        fn copy_to_clipboard(&self, text: &str, guard: &dyn PasteGuard) -> Result<(), PasteError> {
+            if guard.cancelled() {
+                return Err(PasteError::Cancelled);
+            }
             if self.copy_fails {
                 return Err(PasteError::Clipboard("locked".into()));
             }
@@ -226,7 +327,7 @@ mod tests {
         now: Result<FocusedApp, FocusError>,
         backend: FakeBackend,
     ) -> TextInserter<FakeFocus, FakeBackend> {
-        TextInserter::new(FakeFocus(now), backend)
+        TextInserter::new(FakeFocus::seq(vec![now]), backend)
     }
 
     const TEXT: &str = "배포 스크립트 다시 돌려 줘";
@@ -235,7 +336,7 @@ mod tests {
     fn same_app_pastes() {
         let ins = inserter(Ok(app(1)), FakeBackend::default());
         let out = ins
-            .insert(TEXT, &app(1), &InsertOptions::default())
+            .insert(TEXT, &app(1), &InsertOptions::default(), never())
             .unwrap();
         assert!(matches!(out, InsertOutcome::Pasted(_)));
         assert_eq!(*ins.backend().pasted.borrow(), [TEXT]);
@@ -246,7 +347,7 @@ mod tests {
     fn focus_change_leaves_text_on_clipboard_only() {
         let ins = inserter(Ok(app(2)), FakeBackend::default());
         let out = ins
-            .insert(TEXT, &app(1), &InsertOptions::default())
+            .insert(TEXT, &app(1), &InsertOptions::default(), never())
             .unwrap();
         assert!(matches!(
             out,
@@ -266,7 +367,7 @@ mod tests {
             on_focus_change: FocusChange::Paste,
             ..InsertOptions::default()
         };
-        let out = ins.insert(TEXT, &app(1), &options).unwrap();
+        let out = ins.insert(TEXT, &app(1), &options, never()).unwrap();
         assert!(matches!(out, InsertOutcome::Pasted(_)));
     }
 
@@ -274,7 +375,7 @@ mod tests {
     fn unreadable_focus_is_treated_as_changed() {
         let ins = inserter(Err(FocusError::NoForegroundApp), FakeBackend::default());
         let out = ins
-            .insert(TEXT, &app(1), &InsertOptions::default())
+            .insert(TEXT, &app(1), &InsertOptions::default(), never())
             .unwrap();
         assert!(matches!(
             out,
@@ -291,7 +392,7 @@ mod tests {
         };
         let ins = inserter(Ok(app(1)), backend);
         let out = ins
-            .insert(TEXT, &app(1), &InsertOptions::default())
+            .insert(TEXT, &app(1), &InsertOptions::default(), never())
             .unwrap();
         assert!(matches!(
             out,
@@ -309,7 +410,7 @@ mod tests {
             on_focus_change: FocusChange::Paste,
             ..InsertOptions::default()
         };
-        let out = ins.insert(TEXT, &app(1), &options).unwrap();
+        let out = ins.insert(TEXT, &app(1), &options, never()).unwrap();
         assert!(matches!(
             out,
             InsertOutcome::ClipboardOnly(ClipboardOnlyReason::InputBlocked)
@@ -324,7 +425,7 @@ mod tests {
         };
         let ins = inserter(Ok(app(1)), backend);
         let out = ins
-            .insert(TEXT, &app(1), &InsertOptions::default())
+            .insert(TEXT, &app(1), &InsertOptions::default(), never())
             .unwrap();
         assert!(matches!(
             out,
@@ -341,7 +442,7 @@ mod tests {
         };
         let ins = inserter(Ok(app(1)), backend);
         let out = ins
-            .insert(TEXT, &app(1), &InsertOptions::default())
+            .insert(TEXT, &app(1), &InsertOptions::default(), never())
             .unwrap();
         assert!(
             matches!(
@@ -364,7 +465,7 @@ mod tests {
         };
         let ins = inserter(Ok(app(2)), backend);
         let err = ins
-            .insert(TEXT, &app(1), &InsertOptions::default())
+            .insert(TEXT, &app(1), &InsertOptions::default(), never())
             .unwrap_err();
         let InsertError::ClipboardFailed { reason, .. } = err;
         assert_eq!(reason, ClipboardOnlyReason::FocusChanged);
@@ -396,5 +497,69 @@ mod tests {
             plan_insert(&start, Ok(&app(1)), FocusChange::Clipboard, true),
             InsertPlan::Paste
         );
+    }
+
+    #[test]
+    fn focus_change_right_before_the_chord_leaves_the_text_on_the_clipboard() {
+        // 처음 판단 때는 같은 앱, 앞 거래를 기다리고 클립보드를 저장한 뒤에는 다른 앱이다.
+        let ins = TextInserter::new(
+            FakeFocus::seq(vec![Ok(app(1)), Ok(app(2))]),
+            FakeBackend::default(),
+        );
+        let out = ins
+            .insert(TEXT, &app(1), &InsertOptions::default(), never())
+            .unwrap();
+        assert!(
+            matches!(
+                out,
+                InsertOutcome::ClipboardOnly(ClipboardOnlyReason::FocusChanged)
+            ),
+            "{out:?}"
+        );
+        assert!(
+            ins.backend().pasted.borrow().is_empty(),
+            "다른 앱에 키를 보내지 않는다"
+        );
+        assert_eq!(*ins.backend().copied.borrow(), [TEXT], "한 번만 남긴다");
+    }
+
+    #[test]
+    fn cancelled_before_inserting_touches_nothing() {
+        let ins = inserter(Ok(app(1)), FakeBackend::default());
+        let out = ins
+            .insert(TEXT, &app(1), &InsertOptions::default(), Arc::new(|| true))
+            .unwrap();
+        assert!(matches!(out, InsertOutcome::Cancelled), "{out:?}");
+        assert!(ins.backend().pasted.borrow().is_empty());
+        assert!(ins.backend().copied.borrow().is_empty());
+    }
+
+    #[test]
+    fn cancel_while_waiting_for_the_previous_paste_is_honoured() {
+        // 처음 확인 때는 취소되지 않았고, 앞 거래를 기다리는 동안 취소됐다.
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let asked = Arc::new(AtomicBool::new(false));
+        let check: CancelCheck = {
+            let cancelled = Arc::clone(&cancelled);
+            let asked = Arc::clone(&asked);
+            Arc::new(move || {
+                let now = cancelled.load(Ordering::SeqCst);
+                if !asked.swap(true, Ordering::SeqCst) {
+                    cancelled.store(true, Ordering::SeqCst);
+                }
+                now
+            })
+        };
+        for focus in [app(1), app(2)] {
+            cancelled.store(false, Ordering::SeqCst);
+            asked.store(false, Ordering::SeqCst);
+            let ins = inserter(Ok(focus), FakeBackend::default());
+            let out = ins
+                .insert(TEXT, &app(1), &InsertOptions::default(), Arc::clone(&check))
+                .unwrap();
+            assert!(matches!(out, InsertOutcome::Cancelled), "{out:?}");
+            assert!(ins.backend().pasted.borrow().is_empty());
+            assert!(ins.backend().copied.borrow().is_empty());
+        }
     }
 }

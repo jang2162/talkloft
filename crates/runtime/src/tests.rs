@@ -295,12 +295,61 @@ fn stt_for_a_model_that_is_not_downloaded_fails_clearly() {
 }
 
 #[test]
+fn reloads_run_one_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, _) =
+        Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
+    let runtime = Arc::new(runtime);
+
+    // 다른 다시 읽기가 도는 중이다(잠금을 쥐고 있다).
+    let held = runtime.reload_lock.lock().unwrap();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let other = {
+        let runtime = Arc::clone(&runtime);
+        std::thread::spawn(move || {
+            let outcome = runtime.reload();
+            done_tx.send(outcome.applied).unwrap();
+        })
+    };
+    assert!(
+        done_rx.recv_timeout(Duration::from_millis(200)).is_err(),
+        "앞 다시 읽기가 끝나기 전에 읽고 바꿔 넣으면 오래된 구성이 이길 수 있다"
+    );
+    drop(held);
+    assert!(done_rx.recv_timeout(Duration::from_secs(10)).unwrap());
+    other.join().unwrap();
+}
+
+#[test]
 fn silero_without_a_model_file_refuses_to_open_the_microphone() {
     let dir = tempfile::tempdir().unwrap();
     let mut options = options(dir.path(), Arc::new(MemorySecretStore::new()));
     // 개발 머신의 환경 변수·실행 파일 옆 모델을 피하려고 자원을 직접 비운다.
     options.resource_dir = None;
+    // 기본 파일의 값에 기대지 않고 Silero 를 명시한다. 마이크를 열지 않는 것은 audio 가 장치보다 모델을 먼저
+    // 확인하기 때문이다.
+    talkloft_config::create_default_files(&options.paths.config_dir, Platform::MacOs).unwrap();
+    edit_config(dir.path(), |text| {
+        let mut in_vad = false;
+        text.lines()
+            .map(|line| {
+                if !line.starts_with(' ') {
+                    in_vad = line.starts_with("vad:");
+                }
+                if in_vad && line.trim_start().starts_with("backend:") {
+                    "  backend: silero".to_owned()
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
     let (runtime, _) = Runtime::start(options).unwrap();
+    assert_eq!(
+        runtime.assembly().config().config.vad.backend,
+        talkloft_config::config_file::VadBackend::Silero
+    );
     let resources = talkloft_audio::VadResources::default();
 
     let result = audio::open_capture(runtime.assembly().config(), &resources, None);

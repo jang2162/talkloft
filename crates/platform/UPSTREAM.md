@@ -54,6 +54,9 @@ git diff <위 해시> -- crates/platform/src/paste crates/platform/src/secure_in
 | `secure_input.rs` | Tauri 단축키 대체 등록 → [`FallbackRegistrar`] trait, Handy 설정의 단축키 목록 → config `RegisteredHotkey` | workspace.md 「가져온 코드 관리」 「Tauri 단축키 대체 등록 부분을 trait으로 분리」 |
 | `secure_input.rs` | 감시 스레드의 상태 전이를 `SustainTracker`로 떼어 시각을 넘겨받게 함 | 3초 유지 경계를 OS 없이 시험하기 위해서다 |
 | `secure_input.rs` | Handy 전용 조건(`transcribe_with_post_process`, 키보드 구현 선택) 제거 | talkloft에 없는 설정이다 |
+| `paste/mod.rs`, `paste/macos.rs`, `paste/windows.rs` | 붙여넣기 거래를 프로세스 전체에서 하나씩 돌린다(`TxGate`). 다음 붙여넣기와 클립보드에만 남기기는 앞 거래가 정산(영수증 대기·Enter·복원)을 마칠 때까지 기다린다. 잠금 허가는 정산 보고(`Reporter`)와 함께 다니다 정산을 보낼 때(또는 거래가 버려질 때) 풀린다. `GATE_WAIT_LIMIT`(10초)를 넘으면 기다리지 않고 들어가고, 그때만 원래의 `flush_pending`이 앞 거래를 정리한다 | Handy는 새 거래가 앞 거래를 영수증 전에 정리(`flush_pending`)해 앞 대상이 옛 클립보드를 붙여넣을 수 있었다. 정리 없이 겹치면 뒤 거래가 앞 발화 텍스트를 「원래 클립보드」로 저장해 사용자가 복사해 둔 것이 사라진다. 시험 `a_second_paste_waits_for_the_first_restore_before_saving_the_clipboard` |
+| `paste/mod.rs`, `paste/macos.rs`, `paste/windows.rs` | `PasteGuard`: 잠금을 얻은 뒤 클립보드를 건드리기 전에 취소를 묻고(취소면 `PasteError::Cancelled`, 클립보드 그대로), 이전 클립보드를 저장하고 게시한 뒤 키를 보내기 직전에 포커스를 다시 묻는다. 앱이 바뀌었으면 키를 보내지 않고 텍스트를 클립보드에 남긴다(`PasteError::Withdrawn`) | 규칙 7. 이전 클립보드 저장이 다른 앱의 약속 데이터를 그 자리에서 만들게 해 포커스 확인과 키 사이가 벌어지고, 앞 거래를 기다리는 몇 초 동안 취소나 앱 전환이 생길 수 있다. 시험 `changed_focus_before_the_chord_leaves_the_text_without_pasting`, `cancelled_while_waiting_touches_nothing` |
+| `secure_input.rs` | `SecureInputMonitor::start`가 감시 스레드를 띄우지 못하면 `io::Result`로 돌려준다 | Handy는 `.ok()`로 삼켜, 일반 조합 단축키의 대체 등록이 없는 채로 아무 보고 없이 지나갔다 |
 | 여러 파일 | 시험 추가, `cargo fmt` 줄바꿈 | |
 
 `paste/`의 영수증 판단(`evaluate`, 조용한 시간 200ms, 시한 8초, 키 입력 실패 시 0.5초, 붙여넣기 키 누름 100ms)과 macOS 약속·Windows 지연 렌더링 방식은 바꾸지 않았다.

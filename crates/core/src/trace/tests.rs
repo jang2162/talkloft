@@ -447,6 +447,29 @@ async fn cancel_after_last_chunk_is_still_cancelled() {
     assert_eq!(trace.outcome(), Outcome::Cancelled);
 }
 
+/// 녹음·전사가 끝난 뒤(입력 직전) 취소했다. 트레이스는 세션의 취소 신호를 보고 아무것도 입력하지 않게 한다.
+/// 이미 입력한 뒤에 온 취소는 기록의 `final_text` 를 지우지 않는다.
+#[tokio::test(start_paused = true)]
+async fn cancel_after_finish_is_seen_by_outcome_but_not_by_the_record() {
+    let session = record_session(vec![Step::ok("리액트", 10)], &[(100, 0, 100)]).await;
+    let token = session.cancel.clone();
+    let trace = Trace::from_session(session, &replacer(), context());
+    assert_eq!(trace.outcome(), Outcome::Insert(&"React".into()));
+
+    token.cancel();
+    assert_eq!(trace.outcome(), Outcome::Cancelled);
+    assert_eq!(
+        trace.outcome_ignoring_cancel(),
+        Outcome::Insert(&"React".into())
+    );
+    let (_, device) = store_with_device();
+    let row = trace.to_new_utterance(device, UtteranceStatus::Inserted);
+    assert_eq!(
+        row.fields.final_text.as_ref().map(|t| t.expose()),
+        Some("React")
+    );
+}
+
 // --- 정리기(출력 검사)와 함께 체인 끝까지 ---
 
 const QUESTION_STT: &str = "리액트에서 useEffect 의존성 배열을 빼먹으면 어떻게 돼";

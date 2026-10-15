@@ -36,19 +36,28 @@
 //! talkloft: `restore: fixed_delay` (profile `output.restore`) publishes the text eagerly instead
 //! of as a promise and restores after [`FIXED_RESTORE_DELAY`], for targets that mishandle
 //! promised data. Nothing in this module logs the text or clipboard contents (logging.md).
+//!
+//! talkloft: transactions are serialized ([`TxGate`]). A paste waits until the previous one has
+//! settled (receipt, Enter, guarded restore) before snapshotting, so a quick second dictation
+//! never saves the first transcript as "the user's clipboard". Upstream settles the previous
+//! transaction early instead (`flush_pending`), which restores before the first target has read;
+//! that path now only runs if a settlement went missing. Inside the transaction a [`PasteGuard`]
+//! is asked twice: before touching the clipboard (cancelled while waiting?) and right before the
+//! chord (is the starting app still in front? rule 7).
 
 // The shared transaction state is compiled on all platforms (for the unit
 // tests), but only the macOS/Windows platform modules consume all of it.
 #![cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use enigo::Enigo;
 use talkloft_config::profiles::{Output, Restore};
 use talkloft_config::Platform;
 
+use crate::insert::ClipboardOnlyReason;
 use crate::main_thread::MainThread;
 
 pub mod chord;
@@ -83,6 +92,136 @@ pub(crate) const FAILED_INJECTION_TIMEOUT: Duration = Duration::from_millis(500)
 /// value open; Handy's legacy path waits 60ms, which is exactly the race receipts fix, so this
 /// errs long — a slow target pasting stale content is worse than the text lingering.
 pub const FIXED_RESTORE_DELAY: Duration = Duration::from_secs(1);
+
+/// talkloft: how long a paste waits for the previous transaction to settle. A transaction settles
+/// within [`RESTORE_TIMEOUT`] plus a quiet period; past this the settlement was lost (main thread
+/// gone, a panic) and waiting longer would only strand the text, so the paste goes ahead and the
+/// upstream `flush_pending` settles the stale one.
+pub(crate) const GATE_WAIT_LIMIT: Duration = Duration::from_secs(10);
+
+/// talkloft: one paste transaction at a time, from taking the gate until the transaction settles.
+/// The permit travels with the settlement report ([`Reporter`]), so it is released exactly when
+/// the guarded restore has run (or the transaction is dropped), not when the caller stops waiting.
+#[derive(Debug, Default)]
+pub(crate) struct TxGate {
+    /// The permit currently holding the gate.
+    holder: Mutex<Option<u64>>,
+    freed: Condvar,
+    next: std::sync::atomic::AtomicU64,
+}
+
+#[derive(Debug)]
+pub(crate) struct TxPermit {
+    gate: Arc<TxGate>,
+    id: u64,
+}
+
+impl TxGate {
+    /// The gate every [`Paster`] shares: the clipboard is one per process.
+    pub(crate) fn shared() -> Arc<Self> {
+        static GATE: OnceLock<Arc<TxGate>> = OnceLock::new();
+        Arc::clone(GATE.get_or_init(Default::default))
+    }
+
+    /// Waits until no transaction holds the gate, at most `limit`; past that it takes the gate
+    /// over (see [`GATE_WAIT_LIMIT`]).
+    pub(crate) fn acquire(self: &Arc<Self>, limit: Duration) -> TxPermit {
+        let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let holder = self.holder.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut holder, waited) = self
+            .freed
+            .wait_timeout_while(holder, limit, |h| h.is_some())
+            .unwrap_or_else(PoisonError::into_inner);
+        if waited.timed_out() && holder.is_some() {
+            tracing::warn!(
+                "[reliable-paste] previous transaction did not settle in {}s; going ahead",
+                limit.as_secs()
+            );
+        }
+        *holder = Some(id);
+        TxPermit {
+            gate: Arc::clone(self),
+            id,
+        }
+    }
+}
+
+impl Drop for TxPermit {
+    fn drop(&mut self) {
+        let mut holder = self
+            .gate
+            .holder
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // A permit that was taken over must not free the gate under the newer holder.
+        if *holder == Some(self.id) {
+            *holder = None;
+            self.gate.freed.notify_one();
+        }
+    }
+}
+
+/// talkloft: the settlement channel plus the gate permit. Sending the settlement (or dropping an
+/// unsettled transaction) frees the gate for the next paste.
+#[derive(Debug)]
+pub(crate) struct Reporter {
+    report: Sender<PasteSettlement>,
+    _permit: TxPermit,
+}
+
+impl Reporter {
+    pub(crate) fn new(report: Sender<PasteSettlement>, permit: TxPermit) -> Self {
+        Self {
+            report,
+            _permit: permit,
+        }
+    }
+
+    pub(crate) fn send(self, settlement: PasteSettlement) {
+        let _ = self.report.send(settlement);
+    }
+}
+
+/// talkloft: what the caller re-checks inside the transaction. Waiting for the previous paste can
+/// take seconds, during which the user may cancel or switch apps.
+pub trait PasteGuard: Send + Sync {
+    /// Asked after taking the gate, before touching the clipboard. `true` ends the paste with
+    /// [`PasteError::Cancelled`] and leaves the clipboard as it was.
+    fn cancelled(&self) -> bool;
+    /// Asked after the old clipboard was saved and the text published, right before the chord
+    /// (rule 7). `Err` sends no chord, leaves the text on the clipboard and ends with
+    /// [`PasteError::Withdrawn`].
+    fn before_chord(&self) -> Result<(), ClipboardOnlyReason>;
+}
+
+/// No re-checks: never cancelled, always paste.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoGuard;
+
+impl PasteGuard for NoGuard {
+    fn cancelled(&self) -> bool {
+        false
+    }
+
+    fn before_chord(&self) -> Result<(), ClipboardOnlyReason> {
+        Ok(())
+    }
+}
+
+/// talkloft: takes the gate, asks `guard` whether the paste was cancelled meanwhile, then runs
+/// `start` holding the permit.
+pub(crate) fn transact<T>(
+    gate: &Arc<TxGate>,
+    guard: &dyn PasteGuard,
+    start: impl FnOnce(TxPermit) -> Result<T, PasteError>,
+) -> Result<T, PasteError> {
+    let permit = gate.acquire(GATE_WAIT_LIMIT);
+    if guard.cancelled() {
+        tracing::info!("[reliable-paste] cancelled before touching the clipboard");
+        return Err(PasteError::Cancelled);
+    }
+    start(permit)
+}
 
 /// Shared, cross-thread record of one paste transaction.
 #[derive(Debug)]
@@ -301,12 +440,19 @@ pub enum PasteError {
     /// so the user can still paste it (rule 10).
     #[error("붙여넣기 키를 보내지 못해 텍스트를 클립보드에 남겼다: {0}")]
     ChordFailed(String),
+    /// talkloft: cancelled while waiting for the previous paste. Nothing was published.
+    #[error("붙여넣기 전에 취소됐다")]
+    Cancelled,
+    /// talkloft: [`PasteGuard::before_chord`] refused (the starting app is no longer in front).
+    /// The chord was not sent and the text was left on the clipboard instead.
+    #[error("붙여넣기 직전에 대상이 바뀌어 텍스트를 클립보드에 남겼다: {0:?}")]
+    Withdrawn(Box<ClipboardOnlyReason>),
 }
 
 impl PasteError {
     /// The text is already on the clipboard; the caller must not copy it again.
     pub fn text_left_on_clipboard(&self) -> bool {
-        matches!(self, Self::ChordFailed(_))
+        matches!(self, Self::ChordFailed(_) | Self::Withdrawn(_))
     }
 }
 
@@ -324,9 +470,20 @@ pub(crate) trait PasteTx {
 }
 
 /// Runs one transaction. A failed chord never restores the old clipboard: the text would then
-/// be neither in the target app nor on the clipboard.
-pub(crate) fn drive(mut tx: impl PasteTx) -> Result<(), PasteError> {
+/// be neither in the target app nor on the clipboard. Neither does a refused `before_chord`.
+pub(crate) fn drive(mut tx: impl PasteTx, guard: &dyn PasteGuard) -> Result<(), PasteError> {
     tx.publish()?;
+    // talkloft: saving the old clipboard can make other apps render promised data, which widens
+    // the gap since the focus check; look again right before the chord (rule 7).
+    if let Err(reason) = guard.before_chord() {
+        tracing::info!("[reliable-paste] target changed before the chord; leaving the text");
+        return match tx.leave_text() {
+            Ok(()) => Err(PasteError::Withdrawn(Box::new(reason))),
+            Err(e) => Err(PasteError::Clipboard(format!(
+                "target changed before the chord and leaving the text failed: {e}"
+            ))),
+        };
+    }
     if let Err(chord) = tx.send_chord() {
         tracing::error!("[reliable-paste] failed to send paste chord: {chord}");
         return match tx.leave_text() {
@@ -390,6 +547,7 @@ pub(crate) fn with_enigo<T>(
 pub struct Paster {
     main_thread: Arc<dyn MainThread>,
     enigo: EnigoSlot,
+    gate: Arc<TxGate>,
 }
 
 impl Paster {
@@ -397,36 +555,57 @@ impl Paster {
         Self {
             main_thread,
             enigo: Arc::new(Mutex::new(None)),
+            gate: TxGate::shared(),
         }
     }
 
-    /// Publishes `text`, sends the paste chord and returns; the restore (and Enter) settle later.
+    /// Waits for the previous paste to settle, then publishes `text`, sends the paste chord and
+    /// returns; the restore (and Enter) settle later. `guard` is asked before touching the
+    /// clipboard and right before the chord ([`PasteGuard`]).
     ///
-    /// `Err` means nothing was published and the clipboard is untouched.
-    pub fn paste(&self, text: &str, options: &PasteOptions) -> Result<PasteInFlight, PasteError> {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        {
-            platform::paste(text, options, &self.main_thread, &self.enigo)
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        {
-            let _ = (text, options, &self.main_thread, &self.enigo);
-            Err(PasteError::Unsupported)
-        }
+    /// `Err` means no chord was sent. The clipboard is untouched, except for
+    /// [`PasteError::text_left_on_clipboard`].
+    pub fn paste(
+        &self,
+        text: &str,
+        options: &PasteOptions,
+        guard: Arc<dyn PasteGuard>,
+    ) -> Result<PasteInFlight, PasteError> {
+        transact(&self.gate, &*guard, |permit| {
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            {
+                platform::paste(
+                    text,
+                    options,
+                    &self.main_thread,
+                    &self.enigo,
+                    Arc::clone(&guard),
+                    permit,
+                )
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            {
+                let _ = (text, options, &self.main_thread, &self.enigo, permit);
+                Err(PasteError::Unsupported)
+            }
+        })
     }
 
     /// Leaves `text` on the clipboard (with the clipboard-history opt-out markers) without
-    /// pasting: the focus changed, or pasting is impossible.
-    pub fn copy_to_clipboard(&self, text: &str) -> Result<(), PasteError> {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        {
-            platform::copy_concealed(text, &self.main_thread)
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        {
-            let _ = (text, &self.main_thread);
-            Err(PasteError::Unsupported)
-        }
+    /// pasting: the focus changed, or pasting is impossible. Waits for the previous paste to
+    /// settle first, so its restore cannot overwrite the text.
+    pub fn copy_to_clipboard(&self, text: &str, guard: &dyn PasteGuard) -> Result<(), PasteError> {
+        transact(&self.gate, guard, |_permit| {
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            {
+                platform::copy_concealed(text, &self.main_thread)
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            {
+                let _ = (text, &self.main_thread);
+                Err(PasteError::Unsupported)
+            }
+        })
     }
 }
 
@@ -660,7 +839,7 @@ mod tests {
 
     fn steps_of(tx: FakeTx) -> (Result<(), PasteError>, Vec<&'static str>) {
         let steps = tx.steps.clone();
-        let result = drive(tx);
+        let result = drive(tx, &NoGuard);
         let steps = steps.borrow().clone();
         (result, steps)
     }
@@ -727,5 +906,160 @@ mod tests {
         let defaults = PasteOptions::from_output(&Output::default(), Platform::MacOs).unwrap();
         assert_eq!(defaults, PasteOptions::default());
         assert!(!defaults.press_enter, "기본값은 Enter 안 누름");
+    }
+
+    // talkloft: re-checks inside the transaction and the gate (rule 7, review: overlapping pastes).
+
+    /// `before_chord` refuses with `refuse`; records when it is asked.
+    struct StepGuard {
+        cancelled: bool,
+        refuse: Option<ClipboardOnlyReason>,
+        steps: std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
+    }
+
+    // The guard only runs on the test thread.
+    unsafe impl Send for StepGuard {}
+    unsafe impl Sync for StepGuard {}
+
+    impl PasteGuard for StepGuard {
+        fn cancelled(&self) -> bool {
+            self.cancelled
+        }
+        fn before_chord(&self) -> Result<(), ClipboardOnlyReason> {
+            self.steps.borrow_mut().push("check_focus");
+            self.refuse.clone().map_or(Ok(()), Err)
+        }
+    }
+
+    fn guarded_steps(
+        refuse: Option<ClipboardOnlyReason>,
+    ) -> (Result<(), PasteError>, Vec<&'static str>) {
+        let tx = FakeTx::default();
+        let steps = tx.steps.clone();
+        let guard = StepGuard {
+            cancelled: false,
+            refuse,
+            steps: steps.clone(),
+        };
+        let result = drive(tx, &guard);
+        let steps = steps.borrow().clone();
+        (result, steps)
+    }
+
+    #[test]
+    fn focus_is_checked_after_publishing_and_before_the_chord() {
+        let (result, steps) = guarded_steps(None);
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            steps,
+            ["publish", "check_focus", "chord", "wait_and_settle"]
+        );
+    }
+
+    #[test]
+    fn changed_focus_before_the_chord_leaves_the_text_without_pasting() {
+        let (result, steps) = guarded_steps(Some(ClipboardOnlyReason::FocusChanged));
+        // 키를 보내지 않는다. 복원하면 텍스트가 어디에도 없으니 클립보드에 남긴다.
+        assert_eq!(steps, ["publish", "check_focus", "leave_text"]);
+        let err = result.unwrap_err();
+        assert_eq!(
+            err,
+            PasteError::Withdrawn(Box::new(ClipboardOnlyReason::FocusChanged))
+        );
+        assert!(err.text_left_on_clipboard());
+    }
+
+    #[test]
+    fn cancelled_while_waiting_touches_nothing() {
+        let gate = Arc::new(TxGate::default());
+        let steps = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let guard = StepGuard {
+            cancelled: true,
+            refuse: None,
+            steps: steps.clone(),
+        };
+        let result = transact(&gate, &guard, |_permit| {
+            steps.borrow_mut().push("publish");
+            Ok(())
+        });
+        assert_eq!(result, Err(PasteError::Cancelled));
+        assert!(steps.borrow().is_empty());
+        // 취소돼도 잠금은 풀린다.
+        assert!(gate.holder.lock().unwrap().is_none());
+    }
+
+    /// A clipboard shared by two transactions: each saves what is there, publishes its text, and
+    /// restores the saved value when its settlement runs.
+    #[test]
+    fn a_second_paste_waits_for_the_first_restore_before_saving_the_clipboard() {
+        use std::sync::mpsc;
+
+        let gate = Arc::new(TxGate::default());
+        let clipboard = Arc::new(Mutex::new("user copy".to_owned()));
+
+        // 첫 거래: 저장·게시하고, 영수증 대기 중(정산 전)인 채로 잠금 허가를 쥐고 있다.
+        let first = transact(&gate, &NoGuard, |permit| {
+            let saved = std::mem::replace(&mut *clipboard.lock().unwrap(), "first text".into());
+            Ok((saved, permit))
+        })
+        .unwrap();
+
+        // 둘째 거래는 다른 스레드에서 시작한다.
+        let (saved_tx, saved_rx) = mpsc::channel();
+        let second = {
+            let gate = Arc::clone(&gate);
+            let clipboard = Arc::clone(&clipboard);
+            std::thread::spawn(move || {
+                transact(&gate, &NoGuard, |_permit| {
+                    let saved =
+                        std::mem::replace(&mut *clipboard.lock().unwrap(), "second text".into());
+                    saved_tx.send(saved).unwrap();
+                    Ok(())
+                })
+            })
+        };
+        assert!(
+            saved_rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "앞 거래가 정산되기 전에 클립보드를 저장하면 앞 발화 텍스트를 「원래 클립보드」로 잡는다"
+        );
+
+        // 첫 거래 정산: 원래 클립보드를 되돌리고 허가를 놓는다.
+        let (saved, permit) = first;
+        *clipboard.lock().unwrap() = saved;
+        drop(permit);
+
+        assert_eq!(
+            saved_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "user copy"
+        );
+        second.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn the_permit_is_released_when_the_settlement_is_reported() {
+        use std::sync::mpsc;
+
+        let gate = Arc::new(TxGate::default());
+        let (report, settled) = mpsc::channel();
+        let reporter = Reporter::new(report, gate.acquire(GATE_WAIT_LIMIT));
+        assert!(gate.holder.lock().unwrap().is_some());
+        reporter.send(PasteSettlement {
+            receipt: ReceiptStatus::Received,
+            enter_sent: false,
+            clipboard: ClipboardOutcome::Restored,
+        });
+        assert!(gate.holder.lock().unwrap().is_none());
+        assert!(settled.recv().is_ok());
+    }
+
+    #[test]
+    fn a_lost_settlement_does_not_block_forever_and_the_old_permit_cannot_free_the_new() {
+        let gate = Arc::new(TxGate::default());
+        let stale = gate.acquire(GATE_WAIT_LIMIT);
+        let newer = gate.acquire(Duration::from_millis(20));
+        drop(stale);
+        assert_eq!(*gate.holder.lock().unwrap(), Some(newer.id));
+        drop(newer);
+        assert!(gate.holder.lock().unwrap().is_none());
     }
 }

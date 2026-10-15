@@ -207,3 +207,56 @@ async fn audio_error_ends_recording_with_error() {
     );
     assert_eq!(stt.calls(), 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn finish_at_measures_the_tail_from_the_given_release() {
+    // 키는 300ms 에 뗐지만 처리 작업은 800ms 에야 `finish_at` 을 불렀다.
+    let audio = FakeAudio::new(&[(100, 0, 100), (100, 100, 200)]);
+    let stt = FakeStt::new("local", vec![Step::ok("가", 1000), Step::ok("나", 1000)]);
+    let session = RecordingSession::start(audio, chain(&stt), settings());
+    tokio::time::sleep(ms(300)).await;
+    let released = Instant::now();
+    tokio::time::sleep(ms(500)).await;
+    let out = session.finish_at(released).await;
+    assert_eq!(out.released_at, released);
+    // 첫 조각 전사가 100ms 에 시작해 둘이 차례로 끝나는 2100ms 까지, 키를 뗀 300ms 부터 잰다.
+    assert_eq!(out.stt_tail_ms, 1800);
+}
+
+#[tokio::test(start_paused = true)]
+async fn dropping_an_unfinished_session_cancels_it() {
+    let audio = FakeAudio::new(&[(100, 0, 100), (5000, 100, 5100)]);
+    let stt = FakeStt::new("local", vec![Step::ok("가", 2000)]);
+    let session = RecordingSession::start(audio.clone(), chain(&stt), settings());
+    tokio::time::sleep(ms(500)).await;
+    let token = session.cancel_token();
+    drop(session);
+    assert!(token.is_cancelled());
+    assert_eq!(audio.stop_calls.load(Ordering::SeqCst), 1);
+    tokio::time::sleep(ms(10)).await;
+    assert!(stt.token.is_cancelled(), "진행 중인 전사도 멈춘다");
+}
+
+#[tokio::test(start_paused = true)]
+async fn dropping_the_finish_future_cancels_the_session() {
+    let audio = FakeAudio::new(&[(100, 0, 100)]);
+    let stt = FakeStt::new("local", vec![Step::ok("가", 2000)]);
+    let session = RecordingSession::start(audio, chain(&stt), settings());
+    tokio::time::sleep(ms(200)).await;
+    let token = session.cancel_token();
+    let finishing = session.finish();
+    // 꼬리 전사를 기다리는 중에 버린다(처리 작업이 중단된 경우).
+    let _ = tokio::time::timeout(ms(100), finishing).await;
+    assert!(token.is_cancelled());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_finished_session_is_not_cancelled() {
+    let audio = FakeAudio::new(&[(100, 0, 100)]);
+    let stt = FakeStt::new("local", vec![Step::ok("가", 10)]);
+    let session = RecordingSession::start(audio, chain(&stt), settings());
+    tokio::time::sleep(ms(200)).await;
+    let out = session.finish().await;
+    assert!(!out.cancel.is_cancelled());
+    assert_eq!(out.transcript.status, TranscriptStatus::Complete);
+}

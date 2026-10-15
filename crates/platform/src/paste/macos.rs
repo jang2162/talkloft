@@ -14,7 +14,7 @@
 //! run loop. The (potentially seconds-long) wait runs on a worker thread; the
 //! guarded restore is dispatched back to the main thread.
 
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -28,8 +28,8 @@ use tracing::{error, info, warn};
 
 use super::chord::{send_chord, send_enter};
 use super::{
-    drive, evaluate, plan_settle, with_enigo, EnigoSlot, PasteError, PasteInFlight, PasteOptions,
-    PasteSettlement, PasteTx, TxState, WaitDecision,
+    drive, evaluate, plan_settle, with_enigo, EnigoSlot, PasteError, PasteGuard, PasteInFlight,
+    PasteOptions, PasteTx, Reporter, TxPermit, TxState, WaitDecision,
 };
 use crate::main_thread::MainThread;
 
@@ -114,7 +114,8 @@ struct MacPending {
     provider: Option<Retained<TalkloftPasteProvider>>,
     press_enter: bool,
     settled: bool,
-    report: Option<Sender<PasteSettlement>>,
+    /// talkloft: carries the gate permit; sending the settlement frees the gate.
+    report: Option<Reporter>,
 }
 
 /// The transaction currently holding the clipboard, if any. A new paste
@@ -218,7 +219,7 @@ fn settle(
     // contents we just replaced (or with the external change).
     p.provider = None;
     if let Some(report) = p.report.take() {
-        let _ = report.send(settlement);
+        report.send(settlement);
     }
 }
 
@@ -349,15 +350,18 @@ pub(super) fn paste(
     options: &PasteOptions,
     main_thread: &Arc<dyn MainThread>,
     enigo_slot: &EnigoSlot,
+    guard: Arc<dyn PasteGuard>,
+    permit: TxPermit,
 ) -> Result<PasteInFlight, PasteError> {
     let (report, settled) = mpsc::channel();
+    let report = Reporter::new(report, permit);
     let text = text.to_owned();
     let options = *options;
     let main = main_thread.clone();
     let slot = enigo_slot.clone();
     on_main(main_thread, move || {
         with_enigo(&slot, |enigo| {
-            run(&text, &options, enigo, &main, &slot, report)
+            run(&text, &options, enigo, &main, &slot, report, &*guard)
         })
     })?;
     Ok(PasteInFlight::new(settled))
@@ -381,25 +385,31 @@ fn run(
     enigo: &mut enigo::Enigo,
     main_thread: &Arc<dyn MainThread>,
     enigo_slot: &EnigoSlot,
-    report: Sender<PasteSettlement>,
+    report: Reporter,
+    guard: &dyn PasteGuard,
 ) -> Result<(), PasteError> {
     // Settle any previous transaction first so the snapshot below captures the
     // user's original clipboard, not the previous transcript.
+    // talkloft: the gate (`paste::TxGate`) already waited for it to settle; this only acts when
+    // a settlement went missing and the gate gave up waiting.
     flush_pending(enigo_slot, enigo);
 
-    drive(MacTx {
-        text,
-        options,
-        enigo,
-        main_thread,
-        enigo_slot,
-        report,
-        pasteboard: NSPasteboard::generalPasteboard(),
-        state: Arc::new(Mutex::new(TxState::new(options.restore))),
-        saved: Vec::new(),
-        change_count: 0,
-        provider: None,
-    })
+    drive(
+        MacTx {
+            text,
+            options,
+            enigo,
+            main_thread,
+            enigo_slot,
+            report,
+            pasteboard: NSPasteboard::generalPasteboard(),
+            state: Arc::new(Mutex::new(TxState::new(options.restore))),
+            saved: Vec::new(),
+            change_count: 0,
+            provider: None,
+        },
+        guard,
+    )
 }
 
 /// talkloft: one transaction as [`PasteTx`] steps (see `paste::drive`).
@@ -409,7 +419,7 @@ struct MacTx<'a> {
     enigo: &'a mut enigo::Enigo,
     main_thread: &'a Arc<dyn MainThread>,
     enigo_slot: &'a EnigoSlot,
-    report: Sender<PasteSettlement>,
+    report: Reporter,
     pasteboard: Retained<NSPasteboard>,
     state: Arc<Mutex<TxState>>,
     saved: Vec<SavedItem>,

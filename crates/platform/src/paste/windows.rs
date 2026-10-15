@@ -31,8 +31,8 @@ use windows::Win32::Foundation::{
 
 use super::chord::{send_chord, send_enter};
 use super::{
-    drive, evaluate, plan_settle, with_enigo, EnigoSlot, PasteError, PasteInFlight, PasteOptions,
-    PasteSettlement, PasteTx, TxState, WaitDecision,
+    drive, evaluate, plan_settle, with_enigo, EnigoSlot, PasteError, PasteGuard, PasteInFlight,
+    PasteOptions, PasteTx, Reporter, TxPermit, TxState, WaitDecision,
 };
 use crate::main_thread::MainThread;
 use windows::Win32::Foundation::GlobalFree;
@@ -78,8 +78,9 @@ pub(super) struct WinTxShared {
     sequence: Mutex<u32>,
     enigo: EnigoSlot,
     press_enter: bool,
-    /// talkloft: receives the settlement once, when the transaction finishes.
-    report: Mutex<Option<Sender<PasteSettlement>>>,
+    /// talkloft: receives the settlement once, when the transaction finishes. Carries the gate
+    /// permit; sending (or dropping the transaction) frees the gate.
+    report: Mutex<Option<Reporter>>,
 }
 
 /// The transaction currently holding the clipboard, if any. A new
@@ -140,7 +141,7 @@ unsafe fn settle(shared: &WinTxShared) {
 
     if let Ok(mut report) = shared.report.lock() {
         if let Some(report) = report.take() {
-            let _ = report.send(plan.settlement(enter_sent, restored));
+            report.send(plan.settlement(enter_sent, restored));
         }
     }
 }
@@ -589,11 +590,14 @@ pub(super) fn paste(
     options: &PasteOptions,
     _main_thread: &Arc<dyn MainThread>,
     enigo_slot: &EnigoSlot,
+    guard: Arc<dyn PasteGuard>,
+    permit: TxPermit,
 ) -> Result<PasteInFlight, PasteError> {
     // Create enigo before publishing so a failure leaves the clipboard untouched.
     with_enigo(enigo_slot, |_| Ok(()))?;
 
     let (report, settled) = mpsc::channel();
+    let report = Reporter::new(report, permit);
     let shared = Arc::new(WinTxShared {
         state: Mutex::new(TxState::new(options.restore)),
         text: text.to_string(),
@@ -604,11 +608,14 @@ pub(super) fn paste(
         press_enter: options.press_enter,
         report: Mutex::new(Some(report)),
     });
-    drive(WinTx {
-        shared,
-        options,
-        enigo_slot,
-    })?;
+    drive(
+        WinTx {
+            shared,
+            options,
+            enigo_slot,
+        },
+        &*guard,
+    )?;
     Ok(PasteInFlight::new(settled))
 }
 

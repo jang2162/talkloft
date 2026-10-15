@@ -23,8 +23,8 @@ export const commands = {
 	audio_ms: number | null,
 	latency_ms: number | null,
 } | null, string>(__TAURI_INVOKE("history_detail", { id })),
-	/**  고친 결과를 수정 로그에 저장한다. 돌려주는 것은 수정 행 ID. */
-	saveCorrection: (id: string, text: string, source: EditSource) => typedError<string, string>(__TAURI_INVOKE("save_correction", { id, text, source })),
+	/**  고친 결과를 수정 로그에 저장한다. 돌려주는 것은 수정 행 ID. 지금 보이는 결과와 같으면 저장하지 않고 `None`. */
+	saveCorrection: (id: string, text: string, source: EditSource) => typedError<string | null, string>(__TAURI_INVOKE("save_correction", { id, text, source })),
 	/**  `fix_last` 단축키와 같다: 마지막 결과를 편집 창으로 연다. */
 	fixLast: () => typedError<string | null, string>(__TAURI_INVOKE("fix_last")),
 	onboardingState: () => typedError<OnboardingState, string>(__TAURI_INVOKE("onboarding_state")),
@@ -41,6 +41,7 @@ export const commands = {
 	inputDevices: () => typedError<InputDevices, string>(__TAURI_INVOKE("input_devices")),
 	/**  음량 확인을 시작한다. 값은 `audio-levels` 이벤트로 온다. 받아쓰기 녹음 중에는 열지 않는다. */
 	startLevelPreview: () => typedError<null, string>(__TAURI_INVOKE("start_level_preview")),
+	/**  마이크 스트림을 닫는 동안(정상 수 ms, 장치가 빠졌으면 최대 2초) 기다린다. */
 	stopLevelPreview: () => typedError<null, string>(__TAURI_INVOKE("stop_level_preview")),
 	modelStatus: () => typedError<ModelStatus, string>(__TAURI_INVOKE("model_status")),
 	/**  받기 시작. 진행은 `model-download` 이벤트로 오고, 끝나면 모델을 올린다. 받는 동안 다른 단계를 진행해도 된다. */
@@ -48,7 +49,7 @@ export const commands = {
 	cancelModelDownload: () => typedError<null, string>(__TAURI_INVOKE("cancel_model_download")),
 	/**  단축키 연습 화면에 보일 녹음 단축키. 결과와 처리 시간은 `dictation-finished` 이벤트로 온다. */
 	practiceInfo: () => typedError<PracticeInfo, string>(__TAURI_INVOKE("practice_info")),
-	/**  설정 폴더를 다시 읽는다(파일 감시가 2초마다 하는 것을 바로). */
+	/**  설정 폴더를 다시 읽는다(파일 감시가 2초마다 하는 것을 바로). 파일·키 저장소를 읽는 동안 기다린다. */
 	reloadConfig: () => typedError<ConfigReloaded, string>(__TAURI_INVOKE("reload_config")),
 	/**  설정 폴더를 파일 관리자로 연다(config.md: MVP 설정 UI 는 파일 열기·다시 읽기). */
 	openConfigFolder: () => typedError<null, string>(__TAURI_INVOKE("open_config_folder")),

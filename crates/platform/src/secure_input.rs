@@ -372,7 +372,12 @@ pub struct SecureInputMonitor {
 
 impl SecureInputMonitor {
     /// Starts polling. On non-macOS platforms secure input never enables, so nothing is sent.
-    pub fn start(mut on_event: impl FnMut(SecureInputEvent) + Send + 'static) -> Self {
+    ///
+    /// talkloft: a failed thread spawn is returned instead of swallowed, so the app can report
+    /// that keyed shortcuts have no fallback.
+    pub fn start(
+        mut on_event: impl FnMut(SecureInputEvent) + Send + 'static,
+    ) -> std::io::Result<Self> {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
 
@@ -407,9 +412,11 @@ impl SecureInputMonitor {
                         on_event(SecureInputEvent { change, culprit });
                     }
                 }
-            })
-            .ok();
-        Self { stop, thread }
+            })?;
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+        })
     }
 }
 

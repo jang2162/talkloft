@@ -13,7 +13,7 @@ pub mod onboarding;
 pub mod readiness;
 pub mod shell;
 
-use tauri::RunEvent;
+use tauri::{Manager, RunEvent};
 use tauri_specta::{Builder, collect_commands, collect_events};
 
 /// 커밋하는 TypeScript 파일. CI 가 다시 만들어 커밋본과 같은지 본다(workspace.md 「데스크톱 UI」).
@@ -82,13 +82,19 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building talkloft-app")
-        .run(|_app, event| {
+        .run(|app, event| match event {
             // 설정 창을 닫아도 트레이 앱으로 계속 돈다. 끝내는 것은 트레이 「종료」(`exit(0)`, 코드가 있다)뿐이다.
-            if let RunEvent::ExitRequested {
+            RunEvent::ExitRequested {
                 code: None, api, ..
-            } = event
-            {
-                api.prevent_exit();
+            } => api.prevent_exit(),
+            // 트레이 「종료」·`restart` 모두 여기를 지난다. 로그 가드를 버려 남은 줄을 쓰고 닫는다 — 프로세스가
+            // 끝나며 버려지지 않은 가드는 마지막 줄을 잃는다.
+            RunEvent::Exit => {
+                if let Some(logging) = shell::lock(&app.state::<shell::Shell>().logging).take() {
+                    tracing::info!("app exiting");
+                    drop(logging);
+                }
             }
+            _ => {}
         });
 }

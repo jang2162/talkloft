@@ -2,6 +2,10 @@
 //!
 //! `HotkeyManager`는 이벤트를 기다리는 동안 등록 요청을 받을 수 없어서, Handy
 //! `shortcut/handy_keys.rs`처럼 한 스레드가 이벤트와 요청을 번갈아 짧게 확인한다.
+//!
+//! 명령은 채널로 내보낸다. 받는 쪽이 늦어도 감시 스레드는 막히지 않으므로, 눌림·뗌을 꺼낸 순간에 찍는
+//! 시각([`HotkeyCommand::at`])이 밀리지 않는다(`hybrid` 0.5초 판정). handy-keys 이벤트에는 시각이 없어
+//! 그 순간이 우리가 아는 가장 이른 시각이다 — 늦어도 [`POLL_INTERVAL`]이다.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
@@ -9,6 +13,8 @@ use std::time::{Duration, Instant};
 
 use handy_keys::{Hotkey, HotkeyId, HotkeyManager, HotkeyState};
 use talkloft_config::{Platform, RegisteredHotkey};
+
+use talkloft_config::HotkeyAction;
 
 use super::router::{HotkeyCommand, HotkeyRouter, KeyRegistrar, RegistrationReport};
 use super::trigger::KeyEdge;
@@ -47,6 +53,7 @@ enum Request {
     SetBindings(Vec<RegisteredHotkey>, Sender<Vec<RegistrationReport>>),
     SetBusy(bool, Sender<Vec<RegistrationReport>>),
     RecordingEnded,
+    Inject(HotkeyAction, KeyEdge, Instant),
     Shutdown,
 }
 
@@ -57,18 +64,16 @@ pub struct HotkeyService {
 }
 
 impl HotkeyService {
-    /// 감시 스레드를 띄운다. 명령은 `on_command`가 감시 스레드에서 받는다(오래 붙잡지 않는다).
+    /// 감시 스레드를 띄운다. 명령은 받은 순서대로 `commands`로 보낸다. 받는 쪽이 사라져도 감시는 계속한다.
     ///
+    /// 감시를 다시 시작해도(권한을 켠 뒤 등) 같은 `Sender`의 복제를 넘기면 받는 쪽은 하나로 둘 수 있다.
     /// 등록한 단축키는 다른 앱으로 전달되지 않게 가로챈다(handy-keys 차단 모드, hotkeys-profiles.md).
-    pub fn start(
-        platform: Platform,
-        on_command: impl FnMut(HotkeyCommand) + Send + 'static,
-    ) -> Result<Self, HotkeyError> {
+    pub fn start(platform: Platform, commands: Sender<HotkeyCommand>) -> Result<Self, HotkeyError> {
         let (requests, request_rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel();
         let thread = thread::Builder::new()
             .name("talkloft-hotkeys".into())
-            .spawn(move || run(platform, request_rx, ready_tx, on_command))
+            .spawn(move || run(platform, request_rx, ready_tx, commands))
             .map_err(|e| HotkeyError::Start(e.to_string()))?;
         match ready_rx.recv() {
             Ok(Ok(())) => Ok(Self {
@@ -105,6 +110,17 @@ impl HotkeyService {
         self.send(Request::RecordingEnded)
     }
 
+    /// handy-keys 밖에서 받은 `action` 단축키의 눌림·뗌(Secure Input 대체 등록, `secure_input`)을 같은
+    /// 상태 기계에 넣는다. `at`은 그 경로가 이벤트를 받은 순간이다. 명령은 [`start`](Self::start)의 채널로 나간다.
+    pub fn inject(
+        &self,
+        action: HotkeyAction,
+        edge: KeyEdge,
+        at: Instant,
+    ) -> Result<(), HotkeyError> {
+        self.send(Request::Inject(action, edge, at))
+    }
+
     fn send(&self, request: Request) -> Result<(), HotkeyError> {
         self.requests
             .send(request)
@@ -125,7 +141,7 @@ fn run(
     platform: Platform,
     requests: Receiver<Request>,
     ready: Sender<Result<(), HotkeyError>>,
-    mut on_command: impl FnMut(HotkeyCommand),
+    commands: Sender<HotkeyCommand>,
 ) {
     let manager = match HotkeyManager::new_with_blocking() {
         Ok(manager) => manager,
@@ -142,16 +158,21 @@ fn run(
     let _ = ready.send(Ok(()));
     tracing::info!("단축키 감시 시작");
 
+    let emit = |command: Option<HotkeyCommand>| {
+        if let Some(command) = command {
+            tracing::debug!(action = ?command.action, kind = ?command.kind, "단축키 명령");
+            // 받는 쪽이 끝났으면(앱 종료 중) 버린다. 보내기는 막히지 않는다.
+            let _ = commands.send(command);
+        }
+    };
     loop {
         while let Some(event) = router.registrar().0.try_recv() {
+            let at = Instant::now();
             let edge = match event.state {
                 HotkeyState::Pressed => KeyEdge::Pressed,
                 HotkeyState::Released => KeyEdge::Released,
             };
-            if let Some(command) = router.on_key(event.id, edge, Instant::now()) {
-                tracing::debug!(action = ?command.action, kind = ?command.kind, "단축키 명령");
-                on_command(command);
-            }
+            emit(router.on_key(event.id, edge, at));
         }
         match requests.recv_timeout(POLL_INTERVAL) {
             Ok(Request::SetBindings(bindings, reply)) => {
@@ -165,6 +186,7 @@ fn run(
                 let _ = reply.send(reports);
             }
             Ok(Request::RecordingEnded) => router.recording_ended(),
+            Ok(Request::Inject(action, edge, at)) => emit(router.on_action(&action, edge, at)),
             Ok(Request::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {}
         }
@@ -197,7 +219,13 @@ mod tests {
     #[ignore = "사람의 키보드를 가로챈다. 수동 확인용"]
     fn registers_real_hotkeys() {
         let platform = Platform::current();
-        let service = HotkeyService::start(platform, |command| println!("{command:?}")).unwrap();
+        let (commands, received) = mpsc::channel();
+        thread::spawn(move || {
+            for command in received {
+                println!("{command:?}");
+            }
+        });
+        let service = HotkeyService::start(platform, commands).unwrap();
         let reports = service
             .set_bindings(vec![RegisteredHotkey {
                 action: talkloft_config::HotkeyAction::Record,

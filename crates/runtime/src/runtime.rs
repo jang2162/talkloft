@@ -15,7 +15,7 @@ use talkloft_store::{DeviceId, Store};
 use crate::assembly::{Assembly, AssemblyError, KeyProblem};
 use crate::audio;
 use crate::device::{self, DeviceError};
-use crate::paths::Paths;
+use crate::paths::{Paths, PathsError};
 use crate::secrets::Secrets;
 use crate::settings::{self, ConfigError};
 use crate::stt::{self, SttError};
@@ -36,7 +36,7 @@ impl RuntimeOptions {
     /// 이 OS 의 기본 폴더, OS 보안 저장소, GPU 허용.
     pub fn system() -> Result<Self, RuntimeError> {
         Ok(Self {
-            paths: Paths::current().ok_or(RuntimeError::UnsupportedOs)?,
+            paths: Paths::resolve()?,
             platform: Platform::current(),
             secrets: Secrets::system(),
             resource_dir: None,
@@ -50,8 +50,8 @@ impl RuntimeOptions {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RuntimeError {
-    #[error("이 OS 의 설정·데이터 폴더 위치가 설계에 없다(macOS·Windows 만)")]
-    UnsupportedOs,
+    #[error(transparent)]
+    Paths(#[from] PathsError),
     #[error(transparent)]
     Config(#[from] ConfigError),
     #[error("{}: 데이터 폴더를 만들지 못했다: {source}", path.display())]
@@ -100,6 +100,9 @@ pub struct Runtime {
     models: ModelStore,
     vad: VadResources,
     current: RwLock<Arc<Assembly>>,
+    /// 다시 읽기를 하나씩 한다. 설정 감시와 화면 「다시 읽기」가 겹치면 먼저 읽은 쪽이 나중에 바꿔 넣어
+    /// 오래된 구성이 이길 수 있다.
+    pub(crate) reload_lock: Mutex<()>,
 }
 
 // 경로와 기기 ID 만 찍는다. 구성은 `Assembly` 의 `Debug` 를 따른다.
@@ -147,6 +150,7 @@ impl Runtime {
             vad: audio::vad_resources(resource_dir.as_deref()),
             engine: EngineSupervisor::with_options(engine),
             current: RwLock::new(Arc::new(assembly)),
+            reload_lock: Mutex::new(()),
             paths,
             platform,
             secrets,
@@ -163,7 +167,13 @@ impl Runtime {
 
     /// 설정 폴더를 다시 읽는다(파일 감시는 앱 몫). 설정이 틀렸거나 구성을 만들지 못하면 이전 구성을
     /// 그대로 쓴다. 키는 새 구성을 만들 때 다시 읽는다 — 설정 창에서 키를 넣은 뒤에도 이것을 부른다.
+    ///
+    /// 여러 곳에서 동시에 불러도 하나씩 돈다: 읽기부터 바꿔 넣기까지 잠근다. 블로킹이다(파일 읽기·키 읽기).
     pub fn reload(&self) -> ReloadOutcome {
+        let _reloading = self
+            .reload_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let previous = self.assembly();
         let reload =
             settings::reload_config(&self.paths.config_dir, self.platform, previous.config());

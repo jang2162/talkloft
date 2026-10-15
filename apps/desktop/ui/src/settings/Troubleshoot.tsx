@@ -7,7 +7,7 @@ import {
   type DiagnosticsPreview,
 } from "../bindings";
 import { fromResult, type Load } from "./logic";
-import { Badge, ErrorState, Header, Loading } from "./shared";
+import { ErrorState, Header, Loading } from "./shared";
 
 /** 「문제 해결」(logging.md): 내용 디버그 모드 상태와 진단 정보 내보내기. */
 export function Troubleshoot() {
@@ -46,12 +46,10 @@ function ContentDebugBody({ status }: { status: ContentDebugStatus }) {
         <p className="callout tone-warn">로그를 걸지 못해 쓸 수 없어요.</p>
       ) : status.active ? (
         <p className="callout tone-warn">
-          <Badge tone="warn">켜짐</Badge> {status.until_local}까지 받아쓴 내용을 별도 로그 파일에 남겨요.
+          켜져 있어요. {status.until_local}까지 받아쓴 내용을 별도 로그 파일에 남겨요.
         </p>
       ) : (
-        <p>
-          <Badge tone="info">꺼짐</Badge> 받아쓴 내용은 로그에 남지 않아요.
-        </p>
+        <p>꺼져 있어요. 받아쓴 내용은 로그에 남지 않아요.</p>
       )}
       {/* 켜고 끄는 버튼은 아직 없다: 앱이 설정 파일에 시각을 써 넣는 것은 규칙 6 의 예외로 정해지지 않았다. */}
       <p className="meta">
@@ -95,7 +93,7 @@ function Diagnostics() {
       {!preview ? (
         <div className="actions">
           <button type="button" className="secondary" onClick={() => showPreview(includeContent)}>
-            넣을 파일 보기
+            포함할 파일 보기
           </button>
         </div>
       ) : (

@@ -46,10 +46,8 @@ export function Settings() {
         <Header title="Talkloft 를 시작하지 못했어요">설정 파일을 고친 뒤 앱을 다시 시작하세요.</Header>
         <pre className="error-text">{startupError}</pre>
         <div className="actions">
-          <button type="button" onClick={() => void commands.openConfigFolder()}>
-            설정 폴더 열기
-          </button>
-          <button type="button" className="secondary" onClick={() => void commands.restartApp()}>
+          {/* 설정 폴더 열기는 시작한 앱(서비스)이 있어야 해서 여기 두지 않는다. */}
+          <button type="button" onClick={() => void commands.restartApp()}>
             앱 다시 시작
           </button>
         </div>
@@ -120,7 +118,7 @@ function Home({ readiness }: { readiness: Readiness | null }) {
             });
           }}
         >
-          {busy ? "읽는 중…" : "지금 다시 읽기"}
+          {busy ? "읽는 중…" : "다시 읽기"}
         </button>
       </div>
       {reload && "error" in reload && <p className="callout tone-error">{reload.error}</p>}

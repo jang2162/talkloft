@@ -3,7 +3,8 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use talkloft_audio::{LevelCallback, RecordingSource};
+use talkloft_audio::{ChunkSegmenter, LevelCallback, RecordingSource, ReplaySource};
+use talkloft_config::config_file::VadConfig;
 use talkloft_core::{
     AudioSource, CancelToken, ChainEntry, ProviderError, SttCapabilities, SttChain, SttProvider,
     SttRequest, SttResult, async_trait,
@@ -20,7 +21,9 @@ use tauri::AppHandle;
 use tauri_specta::Event;
 use tokio::sync::OnceCell;
 
-use crate::dictation::{Delivery, Output, PendingReceipt, Recorder, SttSource, UiEvents};
+use crate::dictation::{
+    Delivery, Output, PendingReceipt, Recorder, Recording, SttSource, UiEvents,
+};
 use crate::events::{AudioLevels, DictationFinished, EditSource, PillState, route};
 use crate::readiness::ModelState;
 use crate::shell::pill::Pill;
@@ -35,7 +38,7 @@ pub struct SystemRecorder {
 }
 
 impl Recorder for SystemRecorder {
-    fn start(&self, levels: LevelCallback) -> Result<Arc<dyn AudioSource>, String> {
+    fn start(&self, levels: LevelCallback) -> Result<Arc<dyn Recording>, String> {
         let capture = self
             .runtime
             .open_capture(Some(levels))
@@ -43,6 +46,31 @@ impl Recorder for SystemRecorder {
         // `RecordingSource` 가 녹음 끝까지 스트림을 쥐고, 멈추면 놓는다. 여기서 쥔 것은 바로 버린다.
         let (source, _first_audio) = RecordingSource::start(&capture).map_err(|e| e.to_string())?;
         Ok(Arc::new(source))
+    }
+
+    fn replay(
+        &self,
+        pcm: &[f32],
+        input_device: Option<String>,
+        vad: &VadConfig,
+    ) -> Result<Arc<dyn AudioSource>, String> {
+        let segmenter = ChunkSegmenter::from_config(vad, self.runtime.vad_resources())
+            .map_err(|e| e.to_string())?;
+        Ok(Arc::new(ReplaySource::new(pcm, segmenter, input_device)))
+    }
+}
+
+impl Recording for RecordingSource {
+    fn stop_and_take(&self) -> Option<Arc<[f32]>> {
+        match RecordingSource::stop_and_take(self) {
+            Ok(finished) => Some(finished.pcm),
+            Err(talkloft_audio::AudioError::NotRecording) => None,
+            Err(error) => {
+                // 오류는 조각 스트림에도 들어가 세션이 낸다. 녹음 전체는 받지 못했으니 다시 처리할 수 없다.
+                tracing::warn!(%error, "recording stop failed");
+                None
+            }
+        }
     }
 }
 

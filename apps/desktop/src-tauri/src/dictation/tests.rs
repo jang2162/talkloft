@@ -34,10 +34,13 @@ struct FakeSource {
     chunks: Mutex<VecDeque<AudioChunk>>,
     stopped: AtomicBool,
     wake: Notify,
+    device: Option<String>,
+    /// `stop_and_take` 가 돌려줄 녹음 전체.
+    pcm: Arc<[f32]>,
 }
 
 impl FakeSource {
-    fn new(n: usize) -> Arc<Self> {
+    fn with(n: usize, device: Option<String>, pcm: Arc<[f32]>) -> Arc<Self> {
         let chunks = (0..n as u64)
             .map(|i| AudioChunk {
                 pcm: Arc::from(vec![0.0_f32; 1600]),
@@ -49,14 +52,21 @@ impl FakeSource {
             chunks: Mutex::new(chunks),
             stopped: AtomicBool::new(false),
             wake: Notify::new(),
+            device,
+            pcm,
         })
     }
+}
+
+/// 녹음마다 다른 값으로 채운 녹음 전체. 다시 처리할 때 어느 녹음이 넘어갔는지 값으로 가린다.
+fn recorded_pcm(value: f32) -> Arc<[f32]> {
+    Arc::from(vec![value; 3200])
 }
 
 #[async_trait]
 impl AudioSource for FakeSource {
     fn input_device(&self) -> Option<String> {
-        Some("Fake Mic".into())
+        self.device.clone()
     }
 
     async fn next_chunk(&self) -> Result<Option<AudioChunk>, AudioError> {
@@ -81,19 +91,59 @@ impl AudioSource for FakeSource {
     }
 }
 
+/// audio `RecordingSource` 처럼 이미 멈춘 녹음에서는 녹음 전체를 받지 못한다.
+impl Recording for FakeSource {
+    fn stop_and_take(&self) -> Option<Arc<[f32]>> {
+        let was_stopped = self.stopped.swap(true, Ordering::SeqCst);
+        self.wake.notify_waiters();
+        (!was_stopped).then(|| Arc::clone(&self.pcm))
+    }
+}
+
+/// `replay` 가 받은 것.
+#[derive(Debug, Clone, PartialEq)]
+struct Replayed {
+    pcm: Vec<f32>,
+    input_device: Option<String>,
+    pause_ms: u32,
+}
+
 #[derive(Default)]
 struct FakeRecorder {
     sources: Mutex<Vec<Arc<FakeSource>>>,
     fail: AtomicBool,
+    replays: Mutex<Vec<Replayed>>,
+    fail_replay: AtomicBool,
 }
 
 impl Recorder for FakeRecorder {
-    fn start(&self, _levels: LevelCallback) -> Result<Arc<dyn AudioSource>, String> {
+    fn start(&self, _levels: LevelCallback) -> Result<Arc<dyn Recording>, String> {
         if self.fail.load(Ordering::SeqCst) {
             return Err("no microphone".into());
         }
-        let source = FakeSource::new(2);
+        let n = self.sources.lock().unwrap().len();
+        let source = FakeSource::with(2, Some("Fake Mic".into()), recorded_pcm(n as f32 + 0.25));
         self.sources.lock().unwrap().push(Arc::clone(&source));
+        Ok(source)
+    }
+
+    fn replay(
+        &self,
+        pcm: &[f32],
+        input_device: Option<String>,
+        vad: &VadConfig,
+    ) -> Result<Arc<dyn AudioSource>, String> {
+        if self.fail_replay.load(Ordering::SeqCst) {
+            return Err("vad model missing".into());
+        }
+        self.replays.lock().unwrap().push(Replayed {
+            pcm: pcm.to_vec(),
+            input_device: input_device.clone(),
+            pause_ms: vad.pause_ms,
+        });
+        // 다시 자른 조각은 모두 이미 있다. 녹음이 아니라 멈출 것도 없다.
+        let source = FakeSource::with(2, input_device, Arc::from(pcm));
+        source.stop();
         Ok(source)
     }
 }
@@ -146,7 +196,8 @@ impl SttProvider for FakeStt {
 }
 
 struct FakeSttSource {
-    words: Vec<&'static str>,
+    /// 체인을 줄 때마다 이 단어들로 새 STT 를 만든다. 시험 중에 바꾸면 다음 체인부터 쓴다.
+    words: Mutex<Vec<&'static str>>,
     delay: Duration,
     ready: AtomicBool,
     asked: Mutex<Vec<String>>,
@@ -155,7 +206,7 @@ struct FakeSttSource {
 impl FakeSttSource {
     fn new(words: &[&'static str]) -> Self {
         Self {
-            words: words.to_vec(),
+            words: Mutex::new(words.to_vec()),
             delay: Duration::from_millis(5),
             ready: AtomicBool::new(true),
             asked: Mutex::new(Vec::new()),
@@ -170,7 +221,14 @@ impl SttSource for FakeSttSource {
             return Err("model not downloaded".into());
         }
         let stt = Arc::new(FakeStt {
-            words: Mutex::new(self.words.iter().map(|w| (*w).to_owned()).collect()),
+            words: Mutex::new(
+                self.words
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|w| (*w).to_owned())
+                    .collect(),
+            ),
             delay: self.delay,
         });
         Ok(Arc::new(SttChain::new(vec![ChainEntry::new(
@@ -333,7 +391,9 @@ struct Rig {
     hotkeys: Arc<FakeHotkeys>,
     ui: Arc<FakeUi>,
     store: Arc<Mutex<Store>>,
-    _dir: tempfile::TempDir,
+    /// 흐름이 「지금 구성」으로 받는 것. [`Rig::reload`] 가 바꾼다.
+    assembly: Arc<Mutex<Arc<Assembly>>>,
+    dir: tempfile::TempDir,
 }
 
 const DICTIONARY: &str = "version: 1\nreplacements:\n  - { match: 깃헙, to: GitHub }\n";
@@ -348,11 +408,7 @@ fn rig_with(stt: FakeSttSource, output: FakeOutput, edit: impl FnOnce(&std::path
     talkloft_config::create_default_files(dir.path(), Platform::MacOs).unwrap();
     fs::write(dir.path().join("dictionary.yaml"), DICTIONARY).unwrap();
     edit(dir.path());
-    let config = settings::load_config(dir.path(), Platform::MacOs)
-        .unwrap()
-        .set;
-    let secrets = Secrets::new(Arc::new(MemorySecretStore::new()), |_| None);
-    let assembly = Arc::new(Assembly::build(config, &secrets).unwrap());
+    let assembly = Arc::new(Mutex::new(assemble(dir.path())));
     let store = Store::open_in_memory().unwrap();
     let device = store.register_device("test").unwrap();
     let store = Arc::new(Mutex::new(store));
@@ -364,7 +420,10 @@ fn rig_with(stt: FakeSttSource, output: FakeOutput, edit: impl FnOnce(&std::path
     let dictation = Dictation::new(
         Context {
             platform: Platform::MacOs,
-            assembly: Arc::new(move || Arc::clone(&assembly)),
+            assembly: {
+                let assembly = Arc::clone(&assembly);
+                Arc::new(move || Arc::clone(&assembly.lock().unwrap()))
+            },
             store: Arc::clone(&store),
             device_id: device.id,
             traces: TraceRecorder::new(Arc::clone(&store), device.id),
@@ -386,8 +445,15 @@ fn rig_with(stt: FakeSttSource, output: FakeOutput, edit: impl FnOnce(&std::path
         hotkeys,
         ui,
         store,
-        _dir: dir,
+        assembly,
+        dir,
     }
+}
+
+fn assemble(dir: &std::path::Path) -> Arc<Assembly> {
+    let config = settings::load_config(dir, Platform::MacOs).unwrap().set;
+    let secrets = Secrets::new(Arc::new(MemorySecretStore::new()), |_| None);
+    Arc::new(Assembly::build(config, &secrets).unwrap())
 }
 
 fn command(action: HotkeyAction, kind: CommandKind) -> HotkeyCommand {
@@ -415,6 +481,17 @@ impl Rig {
             .expect("stop starts processing")
             .await
             .unwrap()
+    }
+
+    /// 설정 파일을 고치고 다시 읽는다(앱의 설정 감시자가 하는 일).
+    fn reload(&self, edit: impl FnOnce(&std::path::Path)) {
+        edit(self.dir.path());
+        *self.assembly.lock().unwrap() = assemble(self.dir.path());
+    }
+
+    fn retry(&self) -> Option<JoinHandle<Processed>> {
+        self.dictation
+            .handle(&command(HotkeyAction::RetryLast, CommandKind::Trigger))
     }
 
     fn row(&self, id: &UtteranceId) -> talkloft_store::Utterance {
@@ -837,22 +914,245 @@ async fn window_title_never_reaches_the_record() {
     assert!(!debug.contains("general"), "{debug}");
 }
 
+// --- retry_last ---------------------------------------------------------------------------
+
+fn no_retry_audio_notice() -> PillState {
+    PillState::Notice {
+        notice: Notice::NoRetryAudio,
+    }
+}
+
+/// 마지막 녹음을 지금 설정(사전·STT)으로 다시 처리해 새 발화로 기록하고 입력한다.
 #[tokio::test]
-async fn retry_last_is_reported_as_unsupported() {
-    let rig = rig(FakeSttSource::new(&[]), FakeOutput::new(vec![slack()]));
-    assert!(
-        rig.dictation
-            .handle(&command(HotkeyAction::RetryLast, CommandKind::Trigger))
-            .is_none()
+async fn retry_last_reprocesses_the_last_recording_with_current_settings() {
+    let rig = rig(
+        FakeSttSource::new(&["깃헙에", "올렸어"]),
+        FakeOutput::new(vec![slack()]),
     );
+    let first = rig.dictate().await;
+    assert_eq!(rig.output.pasted_texts(), vec!["GitHub에 올렸어"]);
+
+    // 사전과 STT 결과가 바뀐 뒤 다시 처리한다.
+    rig.reload(|dir| {
+        fs::write(
+            dir.join("dictionary.yaml"),
+            "version: 1\nreplacements:\n  - { match: 깃헙, to: 깃허브 }\n",
+        )
+        .unwrap();
+    });
+    *rig.stt.words.lock().unwrap() = vec!["깃헙에", "다시 올렸어"];
+    let retried = rig.retry().expect("retry starts processing").await.unwrap();
+
+    assert_eq!(retried.status, UtteranceStatus::Inserted);
+    assert_ne!(retried.id, first.id, "a retry is a new utterance");
+    assert_eq!(
+        rig.output.pasted_texts(),
+        vec!["GitHub에 올렸어", "깃허브에 다시 올렸어"]
+    );
+    // 원래 녹음 전체가 지금 VAD 설정으로 다시 잘렸다.
+    let replays = rig.recorder.replays.lock().unwrap().clone();
+    assert_eq!(
+        replays,
+        vec![Replayed {
+            pcm: recorded_pcm(0.25).to_vec(),
+            input_device: Some("Fake Mic".into()),
+            pause_ms: rig.assembly.lock().unwrap().config().config.vad.pause_ms,
+        }]
+    );
+    // 새 발화는 보통 받아쓰기처럼 기록되고, 원래 발화는 그대로다.
+    let row = rig.row(&retried.id);
+    assert_eq!(row.fields.status, UtteranceStatus::Inserted);
+    assert_eq!(final_text(&row).as_deref(), Some("깃허브에 다시 올렸어"));
+    assert_eq!(row.fields.input_device.as_deref(), Some("Fake Mic"));
+    assert_eq!(row.fields.profile_id.as_deref(), Some("messenger"));
+    assert_eq!(row.fields.mode, Some(UtteranceMode::Dictate));
+    assert!(row.fields.latency_ms.is_some());
+    assert_eq!(
+        final_text(&rig.row(&first.id)).as_deref(),
+        Some("GitHub에 올렸어")
+    );
+    // paste_last·fix_last 의 「마지막 결과」는 다시 처리한 결과다.
+    let last = history::with_store(&rig.store, history::last_result)
+        .unwrap()
+        .unwrap();
+    assert_eq!(last.0, retried.id);
+
+    assert_eq!(
+        *rig.hotkeys.busy.lock().unwrap(),
+        vec![true, false, true, false]
+    );
+    let pills = rig.ui.pills.lock().unwrap().clone();
+    assert!(
+        matches!(&pills[3..], [PillState::Processing { profile: Some(p) }, PillState::Hidden] if p.id == "messenger"),
+        "{pills:?}"
+    );
+
+    // 오디오는 다음 녹음이 시작될 때까지 남아 있어 한 번 더 다시 처리할 수 있다.
+    rig.retry().expect("second retry").await.unwrap();
+    assert_eq!(rig.recorder.replays.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn retry_last_without_a_recording_tells_the_user() {
+    let rig = rig(FakeSttSource::new(&["a"]), FakeOutput::new(vec![slack()]));
+    assert!(rig.retry().is_none());
+    assert_eq!(
+        rig.ui.pills.lock().unwrap().last(),
+        Some(&no_retry_audio_notice())
+    );
+    assert!(rig.stt.asked.lock().unwrap().is_empty());
+    assert!(rig.recorder.replays.lock().unwrap().is_empty());
+    assert!(rig.hotkeys.busy.lock().unwrap().is_empty());
+}
+
+/// 다음 녹음이 시작되면 앞 발화의 오디오는 버린다(hotkeys-profiles.md 「전역 단축키 목록」).
+#[tokio::test]
+async fn starting_the_next_recording_discards_the_audio() {
+    let rig = rig(FakeSttSource::new(&["a"]), FakeOutput::new(vec![slack()]));
+    rig.dictate().await;
+    rig.dictation.handle(&record(CommandKind::Start));
+
+    // 녹음 중에 누르면 아무것도 하지 않는다(알약은 녹음 중 표시를 지킨다).
+    assert!(rig.retry().is_none());
+    assert!(rig.recorder.replays.lock().unwrap().is_empty());
+
+    // 그 녹음을 취소했다. 취소한 녹음은 남지 않고, 앞 발화의 오디오는 이미 버렸다.
+    rig.dictation
+        .handle(&command(HotkeyAction::Cancel, CommandKind::Trigger));
+    wait_finished(&rig, 2).await;
+    assert!(rig.retry().is_none());
+    assert_eq!(
+        rig.ui.pills.lock().unwrap().last(),
+        Some(&no_retry_audio_notice())
+    );
+    assert!(rig.recorder.replays.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn retry_reprocesses_the_latest_recording_only() {
+    let rig = rig(FakeSttSource::new(&["a"]), FakeOutput::new(vec![slack()]));
+    rig.dictate().await;
+    rig.dictate().await;
+    rig.retry().unwrap().await.unwrap();
+    let replays = rig.recorder.replays.lock().unwrap().clone();
+    assert_eq!(replays.len(), 1);
+    assert_eq!(replays[0].pcm, recorded_pcm(1.25).to_vec());
+}
+
+/// 원래 프로필(Slack 의 앱 매칭으로 고른 `messenger`)을 지킨다. 붙여넣을 앱은 누른 순간 앞에 있던 앱(메일)이고,
+/// 규칙 7 은 그 앱과 붙여넣기 직전의 앱을 비교한다.
+#[tokio::test]
+async fn retry_keeps_the_original_profile_and_pastes_into_the_app_in_front() {
+    let rig = rig(
+        FakeSttSource::new(&["보낼게"]),
+        // 녹음 시작·붙여넣기 때 Slack, 다시 처리를 누를 때·붙여넣기 때 메일.
+        FakeOutput::new(vec![slack(), slack(), mail()]),
+    );
+    rig.dictate().await;
+    let retried = rig.retry().unwrap().await.unwrap();
+
+    assert_eq!(retried.status, UtteranceStatus::Inserted);
+    assert_eq!(rig.output.pasted_texts(), vec!["보낼게", "보낼게"]);
+    let row = rig.row(&retried.id);
+    // 메일 앞에서 처음부터 다시 고르면 `document` 다.
+    assert_eq!(row.fields.profile_id.as_deref(), Some("messenger"));
+    assert_eq!(row.fields.app_id.as_deref(), Some("com.apple.mail"));
+    let pills = rig.ui.pills.lock().unwrap().clone();
+    assert!(
+        matches!(pills.iter().rev().nth(1), Some(PillState::Processing { profile: Some(p) }) if p.id == "messenger" && p.source == ProfilePick::AppMatch),
+        "{pills:?}"
+    );
+}
+
+#[tokio::test]
+async fn retry_follows_rule_7_when_the_focus_moves_before_pasting() {
+    let rig = rig(
+        FakeSttSource::new(&["보낼게"]),
+        // 다시 처리를 누를 때 메일, 붙여넣기 직전에 Slack.
+        FakeOutput::new(vec![slack(), slack(), mail(), slack()]),
+    );
+    rig.dictate().await;
+    let retried = rig.retry().unwrap().await.unwrap();
+
+    assert_eq!(retried.status, UtteranceStatus::ClipboardOnly);
+    assert_eq!(rig.output.pasted_texts(), vec!["보낼게"]);
+    assert_eq!(*rig.output.clipboard.lock().unwrap(), vec!["보낼게"]);
+}
+
+/// 원래 프로필이 지금 설정에 없으면 누른 순간의 앞 앱으로 다시 고른다.
+#[tokio::test]
+async fn retry_picks_a_profile_again_when_the_original_is_gone() {
+    let rig = rig(
+        FakeSttSource::new(&["커밋해"]),
+        FakeOutput::new(vec![slack(), slack(), mail()]),
+    );
+    rig.dictation.handle(&command(
+        HotkeyAction::Profile("ai_coding".into()),
+        CommandKind::Start,
+    ));
+    rig.dictation
+        .handle(&command(
+            HotkeyAction::Profile("ai_coding".into()),
+            CommandKind::Stop,
+        ))
+        .unwrap()
+        .await
+        .unwrap();
+    rig.reload(|dir| {
+        let path = dir.join("profiles.yaml");
+        let text = fs::read_to_string(&path)
+            .unwrap()
+            .replace("    enabled: true\n", "    enabled: false\n");
+        fs::write(path, text).unwrap();
+    });
+
+    let retried = rig.retry().unwrap().await.unwrap();
+
+    assert_eq!(
+        rig.row(&retried.id).fields.profile_id.as_deref(),
+        Some("document")
+    );
+}
+
+#[tokio::test]
+async fn cancel_while_retrying_inputs_nothing() {
+    let mut stt = FakeSttSource::new(&["안녕", "하세요"]);
+    stt.delay = Duration::from_millis(300);
+    let rig = rig(stt, FakeOutput::new(vec![slack()]));
+    rig.dictate().await;
+    let retrying = rig.retry().unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    rig.dictation
+        .handle(&command(HotkeyAction::Cancel, CommandKind::Trigger));
+
+    let done = retrying.await.unwrap();
+
+    assert_eq!(done.status, UtteranceStatus::Cancelled);
+    assert_eq!(
+        rig.output.pasted_texts().len(),
+        1,
+        "only the first dictation"
+    );
+    assert_eq!(rig.hotkeys.busy.lock().unwrap().last(), Some(&false));
+}
+
+#[tokio::test]
+async fn retry_that_cannot_start_tells_why_and_stays_idle() {
+    let rig = rig(FakeSttSource::new(&["a"]), FakeOutput::new(vec![slack()]));
+    rig.dictate().await;
+    rig.recorder.fail_replay.store(true, Ordering::SeqCst);
+
+    assert!(rig.retry().is_none());
+
     assert_eq!(
         rig.ui.pills.lock().unwrap().last(),
         Some(&PillState::Notice {
-            notice: Notice::Unsupported {
-                action: "retry_last".into()
+            notice: Notice::NotReady {
+                detail: "vad model missing".into()
             }
         })
     );
+    assert_eq!(*rig.hotkeys.busy.lock().unwrap(), vec![true, false]);
 }
 
 /// 취소처럼 작업을 돌려주지 않는 명령의 처리가 끝나기를 기다린다.

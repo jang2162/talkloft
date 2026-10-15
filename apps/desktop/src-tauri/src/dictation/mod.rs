@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use talkloft_audio::LevelCallback;
+use talkloft_config::config_file::VadConfig;
 use talkloft_config::profiles::Output as ProfileOutput;
 use talkloft_config::{HotkeyAction, Platform, Profile};
 use talkloft_core::{
@@ -31,7 +32,22 @@ use crate::history;
 
 /// 마이크를 열고 녹음 하나를 시작한다. 실제 구현은 runtime 의 `open_capture` + audio 의 `RecordingSource`.
 pub trait Recorder: Send + Sync {
-    fn start(&self, levels: LevelCallback) -> Result<Arc<dyn AudioSource>, String>;
+    fn start(&self, levels: LevelCallback) -> Result<Arc<dyn Recording>, String>;
+    /// 메모리에 둔 녹음(16 kHz 모노)을 `vad` 설정으로 다시 잘라 조각으로 낸다(`retry_last`). 마이크는 열지 않는다.
+    /// 블로킹이다(녹음 전체에 VAD 를 돈다). `input_device` 는 원래 녹음의 장치 이름이다.
+    fn replay(
+        &self,
+        pcm: &[f32],
+        input_device: Option<String>,
+        vad: &VadConfig,
+    ) -> Result<Arc<dyn AudioSource>, String>;
+}
+
+/// 녹음 하나. 조각을 내는 것에 더해, 멈추면서 녹음 전체를 돌려받을 수 있다(audio `RecordingSource::stop_and_take`).
+pub trait Recording: AudioSource {
+    /// 녹음을 멈추고 녹음 전체(VAD 를 거치지 않은 16 kHz 모노)를 돌려받는다. 메모리에만 둔다(구현 안내 규칙 4).
+    /// 이미 멈췄거나 정지가 실패했으면 `None` 이다. 조각 스트림은 [`AudioSource::stop`] 과 똑같이 끝난다.
+    fn stop_and_take(&self) -> Option<Arc<[f32]>>;
 }
 
 /// 설정의 STT 제공자 이름으로 체인을 준다. 모델이 없어 녹음해도 전사할 수 없으면 `Err`(사유).
@@ -123,14 +139,26 @@ struct State {
     recording: Option<Active>,
     /// 처리 중인 발화의 취소 신호. 취소 단축키가 모두 켠다.
     processing: HashMap<UtteranceId, CancelToken>,
+    /// `retry_last` 가 다시 처리할 마지막 녹음 하나.
+    last_audio: Option<LastAudio>,
 }
 
 /// 녹음 중인 발화.
 struct Active {
     session: RecordingSession,
-    /// 세션과 같은 녹음. 키를 뗀 순간 처리 작업을 기다리지 않고 마이크를 멈추려고 따로 쥔다.
-    source: Arc<dyn AudioSource>,
+    /// 세션과 같은 녹음. 키를 뗀 순간 처리 작업을 기다리지 않고 마이크를 멈추고 녹음 전체를 받으려고 따로 쥔다.
+    source: Arc<dyn Recording>,
     job: Job,
+}
+
+/// 마지막 발화의 오디오(hotkeys-profiles.md 「전역 단축키 목록」). 메모리에만 두고, 다음 녹음이 시작되거나 앱이 끝나면
+/// 버린다. 녹음 중에 취소한 녹음은 남기지 않는다 — 취소는 녹음을 버리는 것이다.
+#[derive(Clone)]
+struct LastAudio {
+    pcm: Arc<[f32]>,
+    input_device: Option<String>,
+    /// 원래 발화의 프로필과 고른 방식. 다시 처리할 때 지금 `profiles.yaml` 에서 다시 찾는다.
+    profile: Option<(String, ProfileSource)>,
 }
 
 /// 녹음을 시작할 때 정한 것. 처리 끝까지 그대로 쓴다.
@@ -185,13 +213,7 @@ impl Dictation {
                 self.fix_last();
                 None
             }
-            (HotkeyAction::RetryLast, _) => {
-                // 마지막 발화 오디오를 메모리에 두는 길이 audio 에 아직 없다(보고서 참고).
-                self.notice(Notice::Unsupported {
-                    action: "retry_last".into(),
-                });
-                None
-            }
+            (HotkeyAction::RetryLast, _) => self.retry_last(Instant::from_std(command.at)),
             _ => None,
         }
     }
@@ -237,8 +259,11 @@ impl Dictation {
                 return None;
             }
         };
-        let session =
-            RecordingSession::start(Arc::clone(&source), chain, assembly.stt_settings(profile));
+        let session = RecordingSession::start(
+            Arc::clone(&source) as Arc<dyn AudioSource>,
+            chain,
+            assembly.stt_settings(profile),
+        );
         tracing::info!(
             utterance = %session.id(),
             profile = choice.as_ref().map(|c| c.id.as_str()),
@@ -257,11 +282,16 @@ impl Dictation {
             assembly,
             pill: pill.clone(),
         };
-        self.lock().recording = Some(Active {
-            session,
-            source,
-            job,
-        });
+        {
+            let mut state = self.lock();
+            state.recording = Some(Active {
+                session,
+                source,
+                job,
+            });
+            // 다음 녹음이 시작되면 앞 발화의 오디오는 버린다.
+            state.last_audio = None;
+        }
         self.ports.hotkeys.set_busy(true);
         self.ports.ui.pill(PillState::Recording {
             profile: pill,
@@ -283,9 +313,27 @@ impl Dictation {
             source,
             job,
         } = active;
-        // `AudioSource::stop` 은 여러 번 불러도 된다. `finish` 가 한 번 더 부른다.
-        source.stop();
+        // `AudioSource::stop` 은 여러 번 불러도 된다. `finish_at` 이 한 번 더 부른다.
+        if job.cancel.is_cancelled() {
+            source.stop();
+        } else if let Some(pcm) = source.stop_and_take() {
+            self.lock().last_audio = Some(LastAudio {
+                pcm,
+                input_device: source.input_device(),
+                profile: job.choice.as_ref().map(|c| (c.id.clone(), c.source)),
+            });
+        }
         self.lock().processing.insert(job.id, job.cancel.clone());
+        self.spawn_processing(session, job, released_at)
+    }
+
+    /// 키를 뗀(또는 `retry_last` 를 누른) 뒤의 처리 작업을 띄운다. 발화는 이미 `processing` 에 있어야 한다.
+    fn spawn_processing(
+        self: &Arc<Self>,
+        session: RecordingSession,
+        job: Job,
+        released_at: Instant,
+    ) -> JoinHandle<Processed> {
         // 키를 뗀 시각은 LLM 발화 예산과 `latency_ms` 의 기준이다. 처리 작업이 언제 돌든 받은 순간의 시각을 쓴다.
         let finishing = session.finish_at(released_at);
         if !job.cancel.is_cancelled() {
@@ -298,6 +346,90 @@ impl Dictation {
             let output = finishing.await;
             this.process(job, output).await
         })
+    }
+
+    /// 마지막 발화의 오디오를 지금 설정으로 다시 처리한다(hotkeys-profiles.md 「전역 단축키 목록」). 결과는 새 발화로
+    /// 기록하고, 입력은 보통 받아쓰기와 같은 길(규칙 7, 붙여넣기 직렬화)로 한다. 붙여넣을 「시작한 앱」은 누른 순간
+    /// 앞에 있던 앱이다. 프로필은 원래 발화의 것을 지금 설정에서 다시 찾고, 없거나 꺼졌으면 그 앱으로 다시 고른다.
+    ///
+    /// 다시 처리할 오디오가 없으면(앱을 다시 켰거나, 녹음 중이거나, 녹음 중에 취소했으면) 알린다.
+    fn retry_last(self: &Arc<Self>, pressed_at: Instant) -> Option<JoinHandle<Processed>> {
+        let audio = {
+            let state = self.lock();
+            state
+                .recording
+                .is_none()
+                .then(|| state.last_audio.clone())
+                .flatten()
+        };
+        let Some(audio) = audio else {
+            self.notice(Notice::NoRetryAudio);
+            return None;
+        };
+        let assembly = (self.ctx.assembly)();
+        let focus = self.ports.output.focused_app().unwrap_or_else(|error| {
+            tracing::warn!(%error, "focused app unknown at retry");
+            FocusedApp::default()
+        });
+        let matcher = ProfileMatcher::new(&assembly.config().profiles, self.ctx.platform);
+        let original = audio.profile.as_ref();
+        let mut choice = matcher.choose(
+            original.map(|(id, _)| id.as_str()),
+            focus.app_id.as_deref(),
+            focus.window_title.as_ref().map(|t| t.expose()),
+        );
+        // 원래 프로필을 다시 찾았으면 알약에는 원래 고른 방식(앱 매칭 등)을 보인다.
+        if let (Some(choice), Some((id, source))) = (choice.as_mut(), original)
+            && choice.source == ProfileSource::Hotkey
+            && &choice.id == id
+        {
+            choice.source = *source;
+        }
+        let profile = choice
+            .as_ref()
+            .map(|c| &assembly.config().profiles.profiles[c.index]);
+        let provider = assembly.stt_provider_name(profile).to_owned();
+        let started = self.ports.stt.chain(&provider).and_then(|chain| {
+            self.ports
+                .recorder
+                .replay(
+                    &audio.pcm,
+                    audio.input_device.clone(),
+                    &assembly.config().config.vad,
+                )
+                .map(|source| (chain, source))
+        });
+        let (chain, source) = match started {
+            Ok(started) => started,
+            Err(detail) => {
+                tracing::warn!(provider, %detail, "retry not started");
+                self.notice(Notice::NotReady { detail });
+                return None;
+            }
+        };
+        let session = RecordingSession::start(source, chain, assembly.stt_settings(profile));
+        tracing::info!(
+            utterance = %session.id(),
+            profile = choice.as_ref().map(|c| c.id.as_str()),
+            app_id = focus.app_id.as_deref(),
+            provider,
+            "retry_last started"
+        );
+        let pill = profile
+            .zip(choice.as_ref())
+            .map(|(p, c)| pill_profile(p, c.source));
+        let job = Job {
+            id: session.id(),
+            cancel: session.cancel_token(),
+            focus,
+            choice,
+            assembly,
+            pill,
+        };
+        // 명령은 차례로 오므로 위에서 본 뒤 녹음이 시작됐을 수 없다(`handle` 의 순서 계약).
+        self.lock().processing.insert(job.id, job.cancel.clone());
+        self.ports.hotkeys.set_busy(true);
+        Some(self.spawn_processing(session, job, pressed_at))
     }
 
     /// 취소 단축키: 녹음 중이면 녹음을 버리고, 처리 중인 발화는 입력하지 않는다. 기록에는 `cancelled` 로 남는다.

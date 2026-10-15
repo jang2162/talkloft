@@ -11,11 +11,11 @@ use std::sync::{Arc, Mutex};
 
 use talkloft_app::dictation::{
     Context, Delivery, Dictation, HotkeyControl, Output, PendingReceipt, Ports, Recorder,
-    SttSource, UiEvents,
+    Recording, SttSource, UiEvents,
 };
 use talkloft_app::events::{DictationFinished, EditSource, PillState};
 use talkloft_audio::LevelCallback;
-use talkloft_config::config_file::LoggingConfig;
+use talkloft_config::config_file::{LoggingConfig, VadConfig};
 use talkloft_config::{HotkeyAction, Platform};
 use talkloft_core::{
     AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, ProviderError, Sensitive,
@@ -58,10 +58,26 @@ impl AudioSource for OneChunk {
     }
 }
 
+impl Recording for OneChunk {
+    fn stop_and_take(&self) -> Option<Arc<[f32]>> {
+        self.stop();
+        None
+    }
+}
+
 struct Mic;
 
 impl Recorder for Mic {
-    fn start(&self, _: LevelCallback) -> Result<Arc<dyn AudioSource>, String> {
+    fn replay(
+        &self,
+        _: &[f32],
+        _: Option<String>,
+        _: &VadConfig,
+    ) -> Result<Arc<dyn AudioSource>, String> {
+        Err("this test does not retry".into())
+    }
+
+    fn start(&self, _: LevelCallback) -> Result<Arc<dyn Recording>, String> {
         let chunk = AudioChunk {
             pcm: Arc::from(vec![0.0_f32; 1600]),
             start_ms: 0,

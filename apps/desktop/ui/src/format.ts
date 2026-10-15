@@ -41,6 +41,8 @@ export function noticeText(notice: Notice): string {
       return `녹음할 수 없어요: ${notice.detail}`;
     case "no_history":
       return "아직 기록이 없어요";
+    case "no_retry_audio":
+      return "다시 처리할 녹음이 없어요";
     case "unsupported":
       return `${notice.action} 은 아직 지원하지 않아요`;
   }

@@ -1,8 +1,12 @@
 // `pnpm test`(node --test)가 타입을 지우고 돌린다. tsc 대상이 아니다(tsconfig 의 exclude).
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ROUTES } from "../bindings.ts";
 import {
   diskShortfall,
+  editRoute,
+  hrefOf,
+  onboardingRoute,
   downloadView,
   fromResult,
   lowSpecKey,
@@ -17,6 +21,20 @@ import {
   stepNav,
   stepsToShow,
 } from "./logic.ts";
+
+test("src-tauri 가 여는 경로(바인딩 ROUTES)마다 그 화면이 열린다", () => {
+  // 트레이 「내용 디버그 모드 켜짐」은 ROUTES.troubleshoot, 「기록」은 ROUTES.history, fix_last 는 편집 경로를 연다.
+  assert.deepEqual(parseRoute(hrefOf(ROUTES.home)), { section: "home" });
+  assert.deepEqual(parseRoute(hrefOf(ROUTES.history)), { section: "history" });
+  assert.deepEqual(parseRoute(hrefOf(ROUTES.troubleshoot)), { section: "troubleshoot" });
+  assert.deepEqual(parseRoute(hrefOf(ROUTES.onboarding)), { section: "onboarding", step: null });
+  assert.deepEqual(parseRoute(hrefOf(onboardingRoute("model"))), { section: "onboarding", step: "model" });
+  assert.deepEqual(parseRoute(hrefOf(editRoute("01ABC", "fix_last"))), { section: "edit", id: "01ABC", source: "fix_last" });
+  // 일반 말고는 모두 다른 화면이다(한 경로가 일반으로 떨어지면 메뉴가 엉뚱한 화면을 연다).
+  for (const key of ["history", "troubleshoot", "onboarding", "edit"]) {
+    assert.notEqual(ROUTES[key], ROUTES.home, key);
+  }
+});
 
 test("경로: src-tauri events::route 의 모양", () => {
   assert.deepEqual(parseRoute("#/"), { section: "home" });

@@ -85,6 +85,9 @@ export const events = {
 	readinessChanged: makeEvent<ReadinessChanged>("readiness-changed"),
 };
 
+/* Constants */
+export const ROUTES = {"edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","troubleshoot":"/troubleshoot"} as const;
+
 /* Types */
 /**  마이크 음량(16 대역, 0~1). 녹음 중과 첫 실행 안내의 음량 확인에 쓴다. */
 export type AudioLevels = (number | null)[];

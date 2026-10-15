@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { commands, type EditSource, type HistoryDetail } from "../bindings";
+import { commands, type EditSource, type HistoryDetail, ROUTES } from "../bindings";
 import { formatWhen, historyStatus, saveMessage, type Tone } from "../format";
-import { fromResult, type Load } from "./logic";
+import { fromResult, hrefOf, type Load } from "./logic";
 import { Badge, Empty, ErrorState, Header, isMac, Loading } from "./shared";
 
 /** 결과 편집 창. 기록 화면과 `fix_last` 가 같은 창을 쓰고 `source` 만 다르다. */
@@ -39,7 +39,7 @@ export function Editor({ id, source }: { id: string; source: EditSource }) {
     return (
       <Empty title="이 기록을 찾을 수 없어요">
         <p>지워진 기록일 수 있어요.</p>
-        <a href="#/history">기록으로 돌아가기</a>
+        <a href={hrefOf(ROUTES.history)}>기록으로 돌아가기</a>
       </Empty>
     );
   }
@@ -48,7 +48,7 @@ export function Editor({ id, source }: { id: string; source: EditSource }) {
   return (
     <section>
       <p className="crumb">
-        <a href="#/history">기록</a>
+        <a href={hrefOf(ROUTES.history)}>기록</a>
       </p>
       <Header title={source === "fix_last" ? "방금 결과 고치기" : "결과 고치기"}>
         고친 결과는 수정 기록에 남아요. 이미 입력한 곳의 글은 바뀌지 않아요.

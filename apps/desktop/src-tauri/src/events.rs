@@ -109,20 +109,46 @@ pub struct Navigate {
     pub route: String,
 }
 
-/// 설정 창 경로. 화면(`ui/src`)의 라우터와 같은 모양이어야 한다.
+/// 설정 창 경로. 화면(`ui/src`)의 라우터는 [`ROUTES`](route::ROUTES) 를 바인딩으로 받아 같은 값을 쓴다
+/// (`settings/logic.ts` 의 `parseRoute`·탐색 막대). 여기만 고치면 둘이 함께 바뀐다.
 pub mod route {
+    use serde::Serialize;
+    use specta::Type;
+
     use super::EditSource;
     use crate::readiness::OnboardingStep;
 
     pub const HOME: &str = "/";
     pub const HISTORY: &str = "/history";
+    /// 「문제 해결」: 내용 디버그 모드 상태와 진단 정보 내보내기(트레이 「내용 디버그 모드 켜짐」이 연다).
+    pub const TROUBLESHOOT: &str = "/troubleshoot";
+    const EDIT: &str = "/edit";
+    const ONBOARDING: &str = "/onboarding";
+
+    /// 화면에 내보내는 경로들. `edit`·`onboarding` 은 뒤에 `/<ID>/<source>`·`/<단계>` 가 붙는 머리다.
+    #[derive(Clone, Copy, Debug, Serialize, Type)]
+    pub struct Routes {
+        pub home: &'static str,
+        pub history: &'static str,
+        pub troubleshoot: &'static str,
+        pub edit: &'static str,
+        pub onboarding: &'static str,
+    }
+
+    pub const ROUTES: Routes = Routes {
+        home: HOME,
+        history: HISTORY,
+        troubleshoot: TROUBLESHOOT,
+        edit: EDIT,
+        onboarding: ONBOARDING,
+    };
 
     pub fn edit(utterance_id: &str, source: EditSource) -> String {
         let source = match source {
             EditSource::HistoryEdit => "history_edit",
             EditSource::FixLast => "fix_last",
         };
-        format!("/edit/{utterance_id}/{source}")
+        format!("{EDIT}/{utterance_id}/{source}")
     }
 
     pub fn onboarding(step: OnboardingStep) -> String {
@@ -130,7 +156,7 @@ pub mod route {
             .ok()
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_default();
-        format!("/onboarding/{step}")
+        format!("{ONBOARDING}/{step}")
     }
 }
 

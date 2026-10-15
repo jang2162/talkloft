@@ -66,6 +66,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             model_setup::ModelDownload,
             content_debug::ContentDebugStatus,
         ])
+        // 설정 창 경로. 화면 라우터가 이 값을 쓴다(`events::route`).
+        .constant("ROUTES", events::route::ROUTES)
 }
 
 /// TypeScript 바인딩 내용. 생성 파일의 머리말은 사람이 고치지 않게 알린다.

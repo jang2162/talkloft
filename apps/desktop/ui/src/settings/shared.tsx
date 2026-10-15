@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { commands, events, type Readiness } from "../bindings";
 import { todoText, type Tone } from "../format";
+import { hrefOf, onboardingRoute } from "./logic";
 
 /** 설정 창 안에서 경로를 옮긴다. 경로 모양은 src-tauri `events::route` 와 같다. */
 export function go(route: string) {
@@ -27,7 +28,7 @@ export function ReadinessList({ readiness }: { readiness: Readiness | null }) {
     <ul className="todos">
       {readiness.todos.map((todo, i) => (
         <li key={i}>
-          <a href={`#/onboarding/${todo.step}`}>{todoText(todo.item)}</a>
+          <a href={hrefOf(onboardingRoute(todo.step))}>{todoText(todo.item)}</a>
         </li>
       ))}
     </ul>

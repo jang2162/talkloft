@@ -10,15 +10,18 @@ import {
   type Permissions,
   type PracticeInfo,
   type Readiness,
+  ROUTES,
 } from "../bindings";
 import { bytes, keyLabel, modeLabel } from "../format";
 import {
   diskShortfall,
   downloadView,
   fromResult,
+  hrefOf,
   type Load,
   lowSpecKey,
   modelFileText,
+  onboardingRoute,
   permissionsJustGranted,
   permissionView,
   practiceOpen,
@@ -47,13 +50,13 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
   const finish = async (status: "done" | "skipped") => {
     const r = await commands.recordOnboardingStep(current, status);
     if (r.status === "ok") setState(r.data);
-    if (next) go(`/onboarding/${next}`);
+    if (next) go(onboardingRoute(next));
   };
   const complete = async () => {
     await commands.recordOnboardingStep(current, "done");
     const r = await commands.completeOnboarding();
     if (r.status === "ok") setState(r.data);
-    go("/");
+    go(ROUTES.home);
   };
 
   return (
@@ -63,7 +66,7 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
           const status = statusOf(s);
           return (
             <li key={s} className={s === current ? "current" : status ?? undefined}>
-              <a href={`#/onboarding/${s}`} aria-current={s === current ? "step" : undefined}>
+              <a href={hrefOf(onboardingRoute(s))} aria-current={s === current ? "step" : undefined}>
                 <span className="step-no" aria-hidden>
                   {status === "done" && s !== current ? "✓" : i + 1}
                 </span>
@@ -85,7 +88,7 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
 
       <div className="step-actions">
         {prev ? (
-          <a className="button-link" href={`#/onboarding/${prev}`}>
+          <a className="button-link" href={hrefOf(onboardingRoute(prev))}>
             이전
           </a>
         ) : (
@@ -452,7 +455,7 @@ function PracticeStep({ readiness }: { readiness: Readiness | null }) {
     return (
       <div className="callout tone-info">
         <p>STT 모델이 준비되면 연습할 수 있어요.</p>
-        <a href="#/onboarding/model">모델 단계로 가기</a>
+        <a href={hrefOf(onboardingRoute("model"))}>모델 단계로 가기</a>
       </div>
     );
   }

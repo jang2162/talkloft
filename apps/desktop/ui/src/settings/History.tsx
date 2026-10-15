@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { commands, events, type HistoryItem } from "../bindings";
 import { formatWhen, historyStatus } from "../format";
-import { fromResult, type Load } from "./logic";
+import { editRoute, fromResult, hrefOf, type Load } from "./logic";
 import { Badge, Empty, ErrorState, Header, Loading } from "./shared";
 
 /**
@@ -49,7 +49,7 @@ function Row({ item }: { item: HistoryItem }) {
   const attention = status.tone === "warn" || status.tone === "error" ? `attention-${status.tone}` : undefined;
   return (
     <li className={attention}>
-      <a href={`#/edit/${item.id}/history_edit`}>
+      <a href={hrefOf(editRoute(item.id, "history_edit"))}>
         <span className="history-meta">
           <time>{formatWhen(item.created_at_ms, Date.now())}</time>
           <Badge tone={status.tone}>{status.label}</Badge>

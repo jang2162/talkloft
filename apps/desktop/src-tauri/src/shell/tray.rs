@@ -91,11 +91,12 @@ impl Tray {
             .show_menu_on_left_click(true)
             .on_menu_event(move |app, event| match event.id().as_ref() {
                 STATUS => windows::open_main(app, &first_todo()),
-                CONTENT_DEBUG => windows::open_main(app, route::HOME),
-                OPEN => windows::open_main(app, route::HOME),
-                HISTORY => windows::open_main(app, route::HISTORY),
                 QUIT => app.exit(0),
-                _ => {}
+                id => {
+                    if let Some(route) = menu_route(id) {
+                        windows::open_main(app, route);
+                    }
+                }
             });
         let icons = app.default_window_icon().map(|icon| {
             let normal = icon.clone().to_owned();
@@ -201,9 +202,29 @@ impl Tray {
     }
 }
 
+/// 설정 창의 정해진 화면을 여는 메뉴 항목과 그 경로. 준비 상태(첫 할 일로 감)와 종료는 여기 없다.
+fn menu_route(id: &str) -> Option<&'static str> {
+    match id {
+        // 내용 디버그 상태와 끄는 방법은 「문제 해결」에 있다.
+        CONTENT_DEBUG => Some(route::TROUBLESHOOT),
+        OPEN => Some(route::HOME),
+        HISTORY => Some(route::HISTORY),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn content_debug_menu_opens_troubleshooting() {
+        assert_eq!(menu_route(CONTENT_DEBUG), Some(route::TROUBLESHOOT));
+        assert_eq!(menu_route(OPEN), Some(route::HOME));
+        assert_eq!(menu_route(HISTORY), Some(route::HISTORY));
+        assert_eq!(menu_route(STATUS), None);
+        assert_eq!(menu_route(QUIT), None);
+    }
 
     /// 메뉴 맨 위를 이름 목록으로 흉내 내고, `Tray` 와 같은 자리에 넣고 뺀다.
     #[derive(Default)]

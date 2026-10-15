@@ -1,13 +1,14 @@
-import type {
-  ModelDownload,
-  ModelFileState,
-  ModelStatus,
-  OnboardingState,
-  OnboardingStep,
-  Permission,
-  Permissions,
-  Readiness,
-} from "../bindings";
+import {
+  type ModelDownload,
+  type ModelFileState,
+  type ModelStatus,
+  type OnboardingState,
+  type OnboardingStep,
+  type Permission,
+  type Permissions,
+  type Readiness,
+  ROUTES,
+} from "../bindings.ts";
 import type { Tone } from "../format.ts";
 
 // 설정 창의 경로·안내 단계·상태 문구를 정하는 순수 함수. `logic.test.ts` 가 시험한다.
@@ -29,23 +30,29 @@ export type Route =
   | { section: "troubleshoot" }
   | { section: "onboarding"; step: string | null };
 
-/** `#/…` 경로를 화면으로. 모양은 src-tauri `events::route` 와 같다. 모르는 경로는 「일반」. */
+// 경로는 src-tauri `events::route::ROUTES` 가 원천이다(바인딩으로 받는다). 트레이·`fix_last` 가 여는 경로와 이 라우터가
+// 같은 값을 쓰므로 한쪽만 바뀌는 일이 없다.
+const first = (path: string) => path.split("/").filter(Boolean)[0] ?? "";
+
+/** 경로 → `<a href>` 값. */
+export const hrefOf = (route: string) => `#${route}`;
+
+export const editRoute = (id: string, source: "history_edit" | "fix_last") => `${ROUTES.edit}/${id}/${source}`;
+
+export const onboardingRoute = (step: OnboardingStep) => `${ROUTES.onboarding}/${step}`;
+
+/** `#/…` 경로를 화면으로. 모르는 경로는 「일반」. */
 export function parseRoute(hash: string): Route {
-  const [section, ...rest] = hash.replace(/^#/, "").split("/").filter(Boolean);
-  switch (section) {
-    case "history":
-      return { section: "history" };
-    case "edit":
-      return rest[0]
-        ? { section: "edit", id: rest[0], source: rest[1] === "fix_last" ? "fix_last" : "history_edit" }
-        : { section: "history" };
-    case "troubleshoot":
-      return { section: "troubleshoot" };
-    case "onboarding":
-      return { section: "onboarding", step: rest[0] ?? null };
-    default:
-      return { section: "home" };
+  const [section = "", ...rest] = hash.replace(/^#/, "").split("/").filter(Boolean);
+  if (section === first(ROUTES.history)) return { section: "history" };
+  if (section === first(ROUTES.troubleshoot)) return { section: "troubleshoot" };
+  if (section === first(ROUTES.onboarding)) return { section: "onboarding", step: rest[0] ?? null };
+  if (section === first(ROUTES.edit)) {
+    return rest[0]
+      ? { section: "edit", id: rest[0], source: rest[1] === "fix_last" ? "fix_last" : "history_edit" }
+      : { section: "history" };
   }
+  return { section: "home" };
 }
 
 export function sectionOf(route: Route): Section {

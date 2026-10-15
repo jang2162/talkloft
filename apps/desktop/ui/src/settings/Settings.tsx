@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { commands, events, type ConfigReloaded, type Readiness } from "../bindings";
+import { commands, events, type ConfigReloaded, type Readiness, ROUTES } from "../bindings";
 import { Editor } from "./Editor";
 import { History } from "./History";
-import { parseRoute, readinessSummary, type Route, type Section, sectionOf } from "./logic";
+import { hrefOf, onboardingRoute, parseRoute, readinessSummary, type Route, type Section, sectionOf } from "./logic";
 import { Onboarding } from "./Onboarding";
 import { Badge, go, Header, ReadinessList, useReadiness } from "./shared";
 import { Troubleshoot } from "./Troubleshoot";
@@ -25,10 +25,10 @@ function useRoute(): Route {
 }
 
 const NAV: { section: Section; href: string; label: string }[] = [
-  { section: "home", href: "#/", label: "일반" },
-  { section: "history", href: "#/history", label: "기록" },
-  { section: "troubleshoot", href: "#/troubleshoot", label: "문제 해결" },
-  { section: "onboarding", href: "#/onboarding", label: "설정 도우미" },
+  { section: "home", href: hrefOf(ROUTES.home), label: "일반" },
+  { section: "history", href: hrefOf(ROUTES.history), label: "기록" },
+  { section: "troubleshoot", href: hrefOf(ROUTES.troubleshoot), label: "문제 해결" },
+  { section: "onboarding", href: hrefOf(ROUTES.onboarding), label: "설정 도우미" },
 ];
 
 export function Settings() {
@@ -70,7 +70,7 @@ export function Settings() {
             </li>
           ))}
         </ul>
-        <a className="sidebar-status" href="#/">
+        <a className="sidebar-status" href={hrefOf(ROUTES.home)}>
           <Badge tone={summary.tone}>{summary.text}</Badge>
         </a>
       </nav>
@@ -135,7 +135,7 @@ function Home({ readiness }: { readiness: Readiness | null }) {
         <button
           type="button"
           className="secondary"
-          onClick={() => void commands.restartOnboarding().then(() => go("/onboarding/intro"))}
+          onClick={() => void commands.restartOnboarding().then(() => go(onboardingRoute("intro")))}
         >
           설정 도우미 다시 실행
         </button>

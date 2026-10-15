@@ -1028,6 +1028,28 @@ async fn starting_the_next_recording_discards_the_audio() {
     assert!(rig.recorder.replays.lock().unwrap().is_empty());
 }
 
+/// 처리 중에 취소한 발화의 오디오는 남아 다시 처리할 수 있다(녹음 중 취소와 다르다).
+#[tokio::test]
+async fn audio_cancelled_while_processing_can_be_retried() {
+    let mut stt = FakeSttSource::new(&["안녕", "하세요"]);
+    stt.delay = Duration::from_millis(300);
+    let rig = rig(stt, FakeOutput::new(vec![slack()]));
+    rig.dictation.handle(&record(CommandKind::Start));
+    let processing = rig.dictation.handle(&record(CommandKind::Stop)).unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    rig.dictation
+        .handle(&command(HotkeyAction::Cancel, CommandKind::Trigger));
+    assert_eq!(processing.await.unwrap().status, UtteranceStatus::Cancelled);
+
+    let retried = rig.retry().expect("audio is still there").await.unwrap();
+
+    assert_eq!(retried.status, UtteranceStatus::Inserted);
+    assert_eq!(rig.output.pasted_texts(), vec!["안녕 하세요"]);
+    let replays = rig.recorder.replays.lock().unwrap().clone();
+    assert_eq!(replays.len(), 1);
+    assert_eq!(replays[0].pcm, recorded_pcm(0.25).to_vec());
+}
+
 #[tokio::test]
 async fn retry_reprocesses_the_latest_recording_only() {
     let rig = rig(FakeSttSource::new(&["a"]), FakeOutput::new(vec![slack()]));

@@ -64,7 +64,7 @@ pub enum Notice {
     NotReady { detail: String },
     /// `paste_last`·`fix_last` 에 쓸 기록이 없다.
     NoHistory,
-    /// `retry_last` 로 다시 처리할 오디오가 없다(앱을 다시 켰거나, 녹음 중이거나, 녹음 중에 취소했다).
+    /// `retry_last` 로 다시 처리할 오디오가 없다(앱을 다시 켰거나 녹음 중에 취소했다). 녹음 중에 누르면 알리지 않는다.
     NoRetryAudio,
     /// 1단계에 없는 단축키 동작(`edit_selection`).
     Unsupported { action: String },

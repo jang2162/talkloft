@@ -2,6 +2,9 @@
 //!
 //! 내용 디버그 모드가 켜져 있는 동안(logging.md 「내용 디버그 모드」) 트레이 아이콘에 빨간 점을 붙이고, 메뉴 맨 위에
 //! 그 항목을 넣고, 풍선 도움말과 macOS 메뉴 막대의 아이콘 옆 글자로도 알린다. 끝 시각이 지나면 넷 다 걷는다.
+//!
+//! Secure Input 이 일반 조합 단축키를 막는 동안에는 준비 상태 바로 아래에 경고 한 줄이 생긴다(`secure_input`).
+//! 메뉴 맨 위 차례는 [내용 디버그] → 준비 상태 → [Secure Input 경고]다([`warning_index`]).
 
 use std::sync::Mutex;
 
@@ -13,9 +16,10 @@ use tauri::{AppHandle, Wry};
 use crate::content_debug::{ContentDebugStatus, badge_rgba, tray_text};
 use crate::events::route;
 use crate::readiness::{Readiness, tray_label};
-use crate::shell::windows;
+use crate::shell::{lock, windows};
 
 const STATUS: &str = "readiness";
+const WARNING: &str = "secure_input";
 const OPEN: &str = "open";
 const HISTORY: &str = "history";
 const QUIT: &str = "quit";
@@ -32,7 +36,16 @@ pub struct Tray {
     content_debug: MenuItem<Wry>,
     /// 평소 아이콘과 점을 붙인 아이콘. 앱 아이콘이 없으면 둘 다 `None`(점을 붙이지 않는다).
     icons: Option<(Image<'static>, Image<'static>)>,
+    /// 메뉴 맨 위 줄들을 넣고 빼는 일은 이 잠금 안에서 한다(경고 줄 자리가 내용 디버그 줄에 달려 있다).
     content_debug_state: Mutex<MarkState>,
+    /// 누를 수 없는 Secure Input 경고 줄. 보일 때만 메뉴에 들어 있다.
+    warning: MenuItem<Wry>,
+    shown_warning: Mutex<Option<String>>,
+}
+
+/// Secure Input 경고 줄을 넣을 자리: 준비 상태 바로 아래. 준비 상태 위에 내용 디버그 줄이 있으면 한 칸 밀린다.
+fn warning_index(content_debug_in_menu: bool) -> usize {
+    usize::from(content_debug_in_menu) + 1
 }
 
 /// 트레이에 실제로 반영된 내용 디버그 표시.
@@ -60,6 +73,7 @@ impl Tray {
             true,
             None::<&str>,
         )?;
+        let warning = MenuItem::with_id(app, WARNING, "", false, None::<&str>)?;
         let menu = Menu::with_items(
             app,
             &[
@@ -103,6 +117,8 @@ impl Tray {
             content_debug,
             icons,
             content_debug_state: Mutex::new(MarkState::default()),
+            warning,
+            shown_warning: Mutex::new(None),
         })
     }
 
@@ -159,5 +175,88 @@ impl Tray {
         }))?;
         self.icon
             .set_title(text.is_some().then_some(CONTENT_DEBUG_TITLE))
+    }
+
+    /// Secure Input 경고 줄을 보이거나 내린다. 같은 문구면 아무것도 하지 않는다.
+    pub fn set_warning(&self, warning: Option<String>) {
+        // 내용 디버그 줄을 넣고 빼는 것과 겹치지 않게 같은 잠금을 먼저 잡는다(자리 계산이 그 줄에 달려 있다).
+        let layout = lock(&self.content_debug_state);
+        let mut shown = lock(&self.shown_warning);
+        if *shown == warning {
+            return;
+        }
+        let result = match (&*shown, &warning) {
+            (None, Some(text)) => self.warning.set_text(text).and_then(|()| {
+                self.menu
+                    .insert(&self.warning, warning_index(layout.in_menu))
+            }),
+            (Some(_), Some(text)) => self.warning.set_text(text),
+            (Some(_), None) => self.menu.remove(&self.warning),
+            (None, None) => Ok(()),
+        };
+        match result {
+            Ok(()) => *shown = warning,
+            Err(error) => tracing::warn!(%error, "tray warning not updated"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 메뉴 맨 위를 이름 목록으로 흉내 내고, `Tray` 와 같은 자리에 넣고 뺀다.
+    #[derive(Default)]
+    struct Top {
+        rows: Vec<&'static str>,
+    }
+
+    impl Top {
+        fn new() -> Self {
+            Self {
+                rows: vec!["status"],
+            }
+        }
+        fn has(&self, row: &str) -> bool {
+            self.rows.contains(&row)
+        }
+        fn content_debug(&mut self, on: bool) {
+            // `apply_content_debug`: 늘 맨 위(0)에 넣는다.
+            match (on, self.has("content_debug")) {
+                (true, false) => self.rows.insert(0, "content_debug"),
+                (false, true) => self.rows.retain(|r| *r != "content_debug"),
+                _ => {}
+            }
+        }
+        fn warning(&mut self, on: bool) {
+            match (on, self.has("warning")) {
+                (true, false) => self
+                    .rows
+                    .insert(warning_index(self.has("content_debug")), "warning"),
+                (false, true) => self.rows.retain(|r| *r != "warning"),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn both_top_rows_live_together_in_order() {
+        // 내용 디버그가 먼저 켜진 뒤 Secure Input 경고.
+        let mut top = Top::new();
+        top.content_debug(true);
+        top.warning(true);
+        assert_eq!(top.rows, ["content_debug", "status", "warning"]);
+        top.content_debug(false);
+        assert_eq!(top.rows, ["status", "warning"]);
+        top.warning(false);
+        assert_eq!(top.rows, ["status"]);
+
+        // 반대 차례.
+        let mut top = Top::new();
+        top.warning(true);
+        top.content_debug(true);
+        assert_eq!(top.rows, ["content_debug", "status", "warning"]);
+        top.warning(false);
+        assert_eq!(top.rows, ["content_debug", "status"]);
     }
 }

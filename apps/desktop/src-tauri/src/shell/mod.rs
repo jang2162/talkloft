@@ -5,6 +5,7 @@ pub mod idle;
 pub mod pill;
 pub mod ports;
 pub mod preview;
+pub mod secure_input;
 pub mod tray;
 pub mod watch;
 pub mod windows;
@@ -32,6 +33,7 @@ use hotkeys::Hotkeys;
 use pill::Pill;
 use ports::{EngineStt, PlatformOutput, SystemRecorder, TauriUi};
 use preview::LevelPreview;
+use secure_input::SecureInput;
 use tray::Tray;
 
 /// 권한·단축키를 다시 확인하는 간격(onboarding.md 「권한 (macOS)」: 1초마다).
@@ -62,6 +64,7 @@ pub struct Services {
     pub platform: Platform,
     pub dictation: Arc<Dictation>,
     pub hotkeys: Arc<Hotkeys>,
+    pub secure_input: Arc<SecureInput>,
     pub stt: Arc<EngineStt>,
     pub pill: Arc<Pill>,
     pub onboarding: OnboardingStore,
@@ -124,7 +127,8 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, String> {
 
     let pill = Pill::create(app).map_err(|e| e.to_string())?;
     let (commands, receiver) = std::sync::mpsc::channel();
-    let hotkeys = Hotkeys::new(platform, commands);
+    let secure_input = SecureInput::new(app);
+    let hotkeys = Hotkeys::new(platform, commands, Arc::clone(&secure_input));
     let timers = tauri::async_runtime::handle().inner().clone();
     let stt = EngineStt::new(Arc::clone(&runtime), timers, {
         let app = app.clone();
@@ -175,6 +179,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, String> {
         platform,
         dictation,
         hotkeys,
+        secure_input,
         stt,
         pill,
         onboarding,
@@ -213,6 +218,7 @@ impl Services {
     fn after_start(self: &Arc<Self>) {
         self.hotkeys
             .ensure_started(self.runtime.assembly().config().hotkeys());
+        self.secure_input.start_monitor();
         self.stt.load_default();
 
         let app = self.app.clone();
@@ -320,8 +326,11 @@ impl Services {
             && self.runtime.vad_resources().silero_model.is_none()
     }
 
-    /// 바뀌었으면 트레이와 화면에 알린다.
+    /// 바뀌었으면 트레이와 화면에 알린다. Secure Input 경고는 준비 상태와 따로 트레이에만 보인다.
     pub fn refresh_readiness(&self) {
+        if let Some(tray) = self.tray.get() {
+            tray.set_warning(self.secure_input.tray_warning());
+        }
         let readiness = self.readiness();
         let mut last = lock(&self.last_readiness);
         if last.as_ref() == Some(&readiness) {

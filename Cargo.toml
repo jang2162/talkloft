@@ -110,3 +110,6 @@ specta-typescript = "0.0.12"
 # 진단 정보 내보내기의 저장 위치 대화 상자(logging.md 「충돌 기록과 진단 정보 내보내기」). Rust 쪽 API 만 쓰므로 JS
 # 패키지와 capability 권한은 두지 않는다.
 tauri-plugin-dialog = "2.8"
+# talkloft-app: macOS Secure Input 이 켜진 동안 일반 조합 단축키를 Carbon 경로로 다시 등록한다(text-insertion.md
+# 「권한과 Secure Input」, crates/platform `secure_input`). macOS 대상에서만 쓴다.
+tauri-plugin-global-shortcut = "2.4.1"

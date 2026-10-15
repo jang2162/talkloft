@@ -149,8 +149,9 @@ impl<F: FocusProbe + Send + Sync> PasteGuard for InsertGuard<F> {
     }
 
     fn before_chord(&self) -> Result<(), ClipboardOnlyReason> {
-        // 권한은 처음 판단에서 봤다. 여기서는 그 사이에 바뀔 수 있는 대상만 다시 본다.
-        let now = self.focus.focused_app();
+        // 권한은 처음 판단에서 봤다. 여기서는 그 사이에 바뀔 수 있는 대상만 다시 본다. 메인 스레드에서 돌므로
+        // 비교에 쓰지 않는 창 제목은 읽지 않는다.
+        let now = self.focus.focused_target();
         match plan_insert(&self.started_in, now.as_ref(), self.on_focus_change, true) {
             InsertPlan::Paste => Ok(()),
             InsertPlan::ClipboardOnly(reason) => Err(reason),
@@ -521,6 +522,46 @@ mod tests {
             "다른 앱에 키를 보내지 않는다"
         );
         assert_eq!(*ins.backend().copied.borrow(), [TEXT], "한 번만 남긴다");
+    }
+
+    /// 어느 읽기를 불렀는지 센다.
+    #[derive(Default)]
+    struct CountingFocus {
+        full: std::sync::atomic::AtomicUsize,
+        target: std::sync::atomic::AtomicUsize,
+    }
+
+    impl FocusProbe for CountingFocus {
+        fn focused_app(&self) -> Result<FocusedApp, FocusError> {
+            self.full.fetch_add(1, Ordering::SeqCst);
+            Ok(app(1))
+        }
+
+        fn focused_target(&self) -> Result<FocusedApp, FocusError> {
+            self.target.fetch_add(1, Ordering::SeqCst);
+            Ok(app(1))
+        }
+    }
+
+    #[test]
+    fn the_check_before_the_chord_reads_only_the_target() {
+        // 키 직전 확인은 메인 스레드에서 돈다. 창 제목(macOS 접근성 API, 응답 없는 앱에 0.25초씩)은 비교에 쓰지 않는다.
+        let ins = TextInserter::new(CountingFocus::default(), FakeBackend::default());
+        let out = ins
+            .insert(TEXT, &app(1), &InsertOptions::default(), never())
+            .unwrap();
+        assert!(matches!(out, InsertOutcome::Pasted(_)), "{out:?}");
+        let focus = &ins.focus;
+        assert_eq!(
+            focus.full.load(Ordering::SeqCst),
+            1,
+            "처음 판단만 전부 읽는다"
+        );
+        assert_eq!(
+            focus.target.load(Ordering::SeqCst),
+            1,
+            "키 직전은 대상만 읽는다"
+        );
     }
 
     #[test]

@@ -5,13 +5,17 @@
 //!
 //! 설정을 다시 읽어 단축키 목록이 바뀌어도 녹음·처리 중에는 등록을 바꾸지 않고 끝난 뒤로 미룬다([`BindingSync`]).
 //! 누른 채 말하던 녹음 단축키가 다시 등록되면 키를 떼도 녹음이 끝나지 않는다.
+//!
+//! macOS Secure Input 대체 등록([`SecureInput`])에는 handy-keys 에 넘긴 것과 같은 목록을 같은 때에 넘긴다.
 
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use talkloft_config::{HotkeyAction, Platform, RegisteredHotkey};
-use talkloft_platform::{HotkeyCommand, HotkeyService, RegistrationReport};
+use talkloft_platform::{HotkeyCommand, HotkeyService, KeyEdge, RegistrationReport};
 
+use super::secure_input::SecureInput;
 use crate::dictation::HotkeyControl;
 use crate::readiness::{HotkeyFailure, HotkeyState};
 
@@ -27,6 +31,7 @@ struct Inner {
     reports: Vec<RegistrationReport>,
     start_error: Option<String>,
     sync: BindingSync,
+    secure_input: Arc<SecureInput>,
 }
 
 /// 단축키 목록을 언제 등록기에 넘길지. 같은 목록은 다시 넘기지 않고(지난 등록에 실패가 있으면 다시 시도하려고
@@ -73,7 +78,11 @@ impl BindingSync {
 }
 
 impl Hotkeys {
-    pub fn new(platform: Platform, commands: Sender<HotkeyCommand>) -> Arc<Self> {
+    pub fn new(
+        platform: Platform,
+        commands: Sender<HotkeyCommand>,
+        secure_input: Arc<SecureInput>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             platform,
             commands,
@@ -82,6 +91,7 @@ impl Hotkeys {
                 reports: Vec::new(),
                 start_error: Some("아직 시작하지 않았다".into()),
                 sync: BindingSync::default(),
+                secure_input,
             }),
         })
     }
@@ -103,6 +113,7 @@ impl Hotkeys {
                 inner.start_error = None;
                 inner.reports = service.set_bindings(bindings.clone()).unwrap_or_default();
                 inner.service = Some(service);
+                inner.secure_input.set_bindings(bindings.clone());
                 inner.sync.applied(bindings);
             }
             Err(error) => {
@@ -134,6 +145,15 @@ impl Hotkeys {
         }
     }
 
+    /// handy-keys 밖(Secure Input 대체 등록)에서 받은 눌림·뗌을 단축키 상태 기계에 넣는다. `at` 은 받은 순간이다.
+    pub fn inject(&self, action: HotkeyAction, edge: KeyEdge, at: Instant) {
+        if let Some(service) = &self.lock().service
+            && let Err(error) = service.inject(action, edge, at)
+        {
+            tracing::warn!(%error, "hotkey not injected");
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -155,6 +175,7 @@ impl Inner {
         match service.set_bindings(bindings.clone()) {
             Ok(reports) => {
                 self.reports = reports;
+                self.secure_input.set_bindings(bindings.clone());
                 self.sync.applied(bindings);
             }
             Err(error) => {
@@ -175,6 +196,7 @@ impl HotkeyControl for Hotkeys {
             // `cancel` 등록 실패는 로그에 이미 남았다(platform `log_reports`). 준비 상태에는 넣지 않는다 — 녹음마다 바뀐다.
             drop(reports);
         }
+        inner.secure_input.set_busy(busy);
         if let Some(pending) = inner.sync.set_busy(busy) {
             tracing::info!("applying hotkey bindings deferred while recording");
             inner.apply(pending);

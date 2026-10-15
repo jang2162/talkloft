@@ -74,6 +74,15 @@ pub enum FocusError {
 /// 지금 앞에 있는 앱을 읽는 쪽. 시험은 가짜로 바꾼다.
 pub trait FocusProbe {
     fn focused_app(&self) -> Result<FocusedApp, FocusError>;
+
+    /// 같은 대상인지([`FocusedApp::is_same_target`])와 입력 차단만 볼 때 쓴다. 프로세스 ID·창 핸들·
+    /// `input_blocked`만 채우고 앱 ID와 창 제목은 읽지 않는다.
+    ///
+    /// 붙여넣기 키 직전 확인은 메인 스레드에서 돈다. macOS 창 제목은 접근성 API로 읽어 응답하지 않는 앱에
+    /// 최대 0.25초씩 두 번 걸린다.
+    fn focused_target(&self) -> Result<FocusedApp, FocusError> {
+        self.focused_app()
+    }
 }
 
 /// OS에서 실제로 읽는다. 읽기만 하고 화면·포커스를 바꾸지 않는다.
@@ -89,6 +98,21 @@ impl FocusProbe for SystemFocus {
         #[cfg(target_os = "windows")]
         {
             windows::focused_app()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            Err(FocusError::Unsupported)
+        }
+    }
+
+    fn focused_target(&self) -> Result<FocusedApp, FocusError> {
+        #[cfg(target_os = "macos")]
+        {
+            macos::focused_target()
+        }
+        #[cfg(target_os = "windows")]
+        {
+            windows::focused_target()
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
@@ -161,6 +185,7 @@ mod tests {
     #[ignore = "실제 OS의 포커스 앱을 읽는다. 수동 확인용"]
     fn reads_the_real_focused_app() {
         println!("{:?}", SystemFocus.focused_app());
+        println!("{:?}", SystemFocus.focused_target());
     }
 
     #[test]

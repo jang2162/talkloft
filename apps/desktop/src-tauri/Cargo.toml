@@ -49,6 +49,10 @@ fs4.workspace = true
 objc2.workspace = true
 objc2-app-kit.workspace = true
 libc.workspace = true
+# Secure Input 대체 등록(Carbon 전역 단축키). Windows 에는 Secure Input 이 없다.
+tauri-plugin-global-shortcut.workspace = true
+# 대체 등록할 단축키(platform `ShadowBinding::hotkey`)를 플러그인 단축키로 옮긴다.
+handy-keys.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = ["Win32_System_SystemInformation", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }

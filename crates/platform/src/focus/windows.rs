@@ -26,6 +26,16 @@ impl Drop for OwnedHandle {
 }
 
 pub(super) fn focused_app() -> Result<FocusedApp, FocusError> {
+    read(true)
+}
+
+/// 창 핸들·프로세스 ID·입력 차단만 읽는다(`FocusProbe::focused_target`).
+pub(super) fn focused_target() -> Result<FocusedApp, FocusError> {
+    read(false)
+}
+
+/// `names`가 거짓이면 실행 파일 이름과 창 제목을 읽지 않는다.
+fn read(names: bool) -> Result<FocusedApp, FocusError> {
     // SAFETY: plain Win32 queries on the foreground window; no state is changed.
     unsafe {
         let hwnd = GetForegroundWindow();
@@ -42,12 +52,14 @@ pub(super) fn focused_app() -> Result<FocusedApp, FocusError> {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
             .ok()
             .map(OwnedHandle);
-        let app_id = process.as_ref().and_then(|p| executable_name(p.0));
+        let app_id = names
+            .then(|| process.as_ref().and_then(|p| executable_name(p.0)))
+            .flatten();
         let target_elevated = process.as_ref().and_then(|p| is_elevated(p.0));
         let self_elevated = is_elevated(GetCurrentProcess()).unwrap_or(false);
         Ok(FocusedApp {
             app_id,
-            window_title: window_title(hwnd),
+            window_title: names.then(|| window_title(hwnd)).flatten(),
             pid: Some(pid),
             window: Some(hwnd.0 as isize),
             // 권한을 읽지 못하면 막혔다고 보지 않는다. 잘못 막으면 그 앱에는 영영 붙여넣지 못하고,

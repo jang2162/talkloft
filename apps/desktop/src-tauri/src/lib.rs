@@ -79,9 +79,11 @@ pub fn export_bindings(path: &str) -> Result<(), String> {
 
 pub fn run() {
     let builder = specta_builder();
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .manage(shell::Shell::default())
+    let app = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    // Secure Input 대체 등록(`shell::secure_input`). 화면에서는 쓰지 않아 권한(capabilities)을 열지 않는다.
+    #[cfg(target_os = "macos")]
+    let app = app.plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    app.manage(shell::Shell::default())
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);

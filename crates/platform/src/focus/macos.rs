@@ -48,6 +48,17 @@ pub(super) fn focused_app() -> Result<FocusedApp, FocusError> {
     })
 }
 
+/// 프로세스 ID만 읽는다. 접근성 API를 부르지 않는다(`FocusProbe::focused_target`).
+pub(super) fn focused_target() -> Result<FocusedApp, FocusError> {
+    let app = NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .ok_or(FocusError::NoForegroundApp)?;
+    Ok(FocusedApp {
+        pid: u32::try_from(app.processIdentifier()).ok(),
+        ..FocusedApp::default()
+    })
+}
+
 /// `AXFocusedWindow`의 `AXTitle`. 권한이 없거나 창이 없으면 `None`. 권한 요청 창을 띄우지 않는다.
 fn focused_window_title(pid: i32) -> Option<WindowTitle> {
     // SAFETY: AXUIElementCreateApplication follows the Create Rule; wrapping hands the

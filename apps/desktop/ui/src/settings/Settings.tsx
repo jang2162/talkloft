@@ -4,6 +4,7 @@ import { Editor } from "./Editor";
 import { History } from "./History";
 import { Onboarding } from "./Onboarding";
 import { go, ReadinessList, useReadiness } from "./shared";
+import { Troubleshoot } from "./Troubleshoot";
 
 /** 설정 창 경로. src-tauri `events::route` 와 같은 모양이다. */
 function useRoute(): string {
@@ -65,7 +66,7 @@ export function Settings() {
 
 function Home() {
   const readiness = useReadiness();
-  const [reload, setReload] = useState<string[] | null>(null);
+  const [reload, setReload] = useState<{ applied: boolean; messages: string[] } | null>(null);
   return (
     <section>
       <h1>일반</h1>
@@ -77,7 +78,7 @@ function Home() {
         <button
           onClick={() =>
             void commands.reloadConfig().then((r) => {
-              if (r.status === "ok") setReload(r.data.applied ? [] : r.data.messages);
+              if (r.status === "ok") setReload(r.data);
             })
           }
         >
@@ -91,7 +92,11 @@ function Home() {
           설정 도우미 다시 실행
         </button>
       </div>
-      {reload && (reload.length === 0 ? <p>적용했어요.</p> : <pre className="error">{reload.join("\n")}</pre>)}
+      {reload?.applied && <p>적용했어요.</p>}
+      {reload && reload.messages.length > 0 && (
+        <pre className={reload.applied ? "warn" : "error"}>{reload.messages.join("\n")}</pre>
+      )}
+      <Troubleshoot />
     </section>
   );
 }

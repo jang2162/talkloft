@@ -107,3 +107,6 @@ gethostname = "1.1.0"
 specta = { version = "=2.0.0-rc.25", features = ["derive"] }
 tauri-specta = { version = "=2.0.0-rc.25", features = ["derive", "typescript"] }
 specta-typescript = "0.0.12"
+# 진단 정보 내보내기의 저장 위치 대화 상자(logging.md 「충돌 기록과 진단 정보 내보내기」). Rust 쪽 API 만 쓰므로 JS
+# 패키지와 capability 권한은 두지 않는다.
+tauri-plugin-dialog = "2.8"

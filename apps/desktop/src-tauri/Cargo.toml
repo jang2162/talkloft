@@ -32,6 +32,9 @@ tauri = { workspace = true, features = ["tray-icon", "specta"] }
 tauri-specta.workspace = true
 specta.workspace = true
 specta-typescript.workspace = true
+tauri-plugin-dialog.workspace = true
+# 내용 디버그 모드의 끝 시각을 사용자 시간대로 보이고, 진단 zip 의 오늘 날짜를 정한다.
+jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
@@ -52,4 +55,5 @@ windows = { workspace = true, features = ["Win32_System_SystemInformation", "Win
 
 [dev-dependencies]
 tempfile.workspace = true
+zip.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "test-util"] }

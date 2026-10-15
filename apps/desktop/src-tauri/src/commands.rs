@@ -11,6 +11,8 @@ use serde::Serialize;
 use specta::Type;
 use tauri::State;
 
+use crate::content_debug::ContentDebugStatus;
+use crate::diagnostics::{self, DiagnosticsExported, DiagnosticsPreview};
 use crate::events::{EditSource, PillState};
 use crate::history::{self, HistoryDetail, HistoryItem};
 use crate::model_setup::{self, ModelStatus};
@@ -377,6 +379,60 @@ pub fn open_config_folder(shell: State<'_, Shell>) -> Result<()> {
         .spawn()
         .map(drop)
         .map_err(|e| e.to_string())
+}
+
+// --- 문제 해결 -------------------------------------------------------------------------------
+
+/// 내용 디버그 모드 상태(logging.md 「내용 디버그 모드」). 바뀌면 `content-debug-status` 이벤트로도 온다.
+#[tauri::command]
+#[specta::specta]
+pub fn content_debug_status(shell: State<'_, Shell>) -> Result<ContentDebugStatus> {
+    Ok(services(&shell)?.content_debug())
+}
+
+/// 진단 zip 에 넣을 목록. 만들기 전에 보여 준다.
+#[tauri::command]
+#[specta::specta]
+pub async fn diagnostics_preview(
+    shell: State<'_, Shell>,
+    include_content_logs: bool,
+) -> Result<DiagnosticsPreview> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || diagnostics::preview(&services.diagnostics_input(include_content_logs)))
+        .await?
+}
+
+/// 저장 위치를 대화 상자로 묻고 zip 을 만든 뒤 파일 관리자에서 보인다. 취소하면 `None`.
+#[tauri::command]
+#[specta::specta]
+pub async fn export_diagnostics(
+    shell: State<'_, Shell>,
+    include_content_logs: bool,
+) -> Result<Option<DiagnosticsExported>> {
+    use tauri_plugin_dialog::DialogExt;
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        // 대화 상자를 기다리는 동안 메인 스레드를 막지 않게 블로킹 스레드에서 묻는다.
+        let Some(chosen) = services
+            .app
+            .dialog()
+            .file()
+            .set_title("진단 정보 저장")
+            .set_file_name(diagnostics::default_file_name(&jiff::Zoned::now()))
+            .add_filter("zip", &["zip"])
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let out = diagnostics::with_zip_extension(chosen.into_path().map_err(|e| e.to_string())?);
+        let exported =
+            diagnostics::export(&services.diagnostics_input(include_content_logs), &out)?;
+        if let Err(error) = diagnostics::reveal(&out) {
+            tracing::warn!(%error, "diagnostics file not revealed");
+        }
+        Ok(Some(exported))
+    })
+    .await?
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T> {

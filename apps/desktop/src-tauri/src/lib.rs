@@ -5,12 +5,15 @@
 //! - [`commands`], [`events`]: 화면(React)과 주고받는 것. 타입은 [`specta_builder`] 가 `ui/src/bindings.ts` 로 낸다.
 
 pub mod commands;
+pub mod content_debug;
+pub mod diagnostics;
 pub mod dictation;
 pub mod events;
 pub mod history;
 pub mod model_setup;
 pub mod onboarding;
 pub mod readiness;
+pub mod reload;
 pub mod shell;
 
 use tauri::{Manager, RunEvent};
@@ -47,6 +50,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::practice_info,
             commands::reload_config,
             commands::open_config_folder,
+            commands::content_debug_status,
+            commands::diagnostics_preview,
+            commands::export_diagnostics,
         ])
         .events(collect_events![
             events::PillState,
@@ -56,6 +62,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             events::ReadinessChanged,
             events::ConfigReloaded,
             model_setup::ModelDownload,
+            content_debug::ContentDebugStatus,
         ])
 }
 
@@ -73,6 +80,7 @@ pub fn export_bindings(path: &str) -> Result<(), String> {
 pub fn run() {
     let builder = specta_builder();
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(shell::Shell::default())
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {

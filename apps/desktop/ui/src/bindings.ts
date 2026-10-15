@@ -53,12 +53,25 @@ export const commands = {
 	reloadConfig: () => typedError<ConfigReloaded, string>(__TAURI_INVOKE("reload_config")),
 	/**  설정 폴더를 파일 관리자로 연다(config.md: MVP 설정 UI 는 파일 열기·다시 읽기). */
 	openConfigFolder: () => typedError<null, string>(__TAURI_INVOKE("open_config_folder")),
+	/**  내용 디버그 모드 상태(logging.md 「내용 디버그 모드」). 바뀌면 `content-debug-status` 이벤트로도 온다. */
+	contentDebugStatus: () => typedError<ContentDebugStatus, string>(__TAURI_INVOKE("content_debug_status")),
+	/**  진단 zip 에 넣을 목록. 만들기 전에 보여 준다. */
+	diagnosticsPreview: (includeContentLogs: boolean) => typedError<DiagnosticsPreview, string>(__TAURI_INVOKE("diagnostics_preview", { includeContentLogs })),
+	/**  저장 위치를 대화 상자로 묻고 zip 을 만든 뒤 파일 관리자에서 보인다. 취소하면 `None`. */
+	exportDiagnostics: (includeContentLogs: boolean) => typedError<{
+	/**  사용자가 고른 경로. 화면에만 보이고 로그에는 남기지 않는다. */
+	path: string,
+	written: number,
+	/**  고른 뒤 만들기 전에 사라진 파일(보존 정리로 지워진 로그 등). */
+	skipped: string[],
+} | null, string>(__TAURI_INVOKE("export_diagnostics", { includeContentLogs })),
 };
 
 /** Events */
 export const events = {
 	audioLevels: makeEvent<AudioLevels>("audio-levels"),
 	configReloaded: makeEvent<ConfigReloaded>("config-reloaded"),
+	contentDebugStatus: makeEvent<ContentDebugStatus>("content-debug-status"),
 	dictationFinished: makeEvent<DictationFinished>("dictation-finished"),
 	modelDownload: makeEvent<ModelDownload>("model-download"),
 	navigate: makeEvent<Navigate>("navigate"),
@@ -76,6 +89,36 @@ export type ClipboardReason = "focus_changed" | "focus_unknown" | "accessibility
 export type ConfigReloaded = {
 	applied: boolean,
 	messages: string[],
+};
+
+/**  내용 디버그 모드 상태. 바뀌면 `content-debug-status` 이벤트로도 간다. */
+export type ContentDebugStatus = {
+	/**  지금 받아쓴 내용이 `logs/content-YYYYMMDD.log` 에 쓰인다. */
+	active: boolean,
+	/**  설정의 끝 시각(RFC 3339, UTC). 이미 지난 시각이어도 설정에 있으면 채운다. */
+	until: string | null,
+	/**  끝 시각을 사용자 시간대로 쓴 것(`2026-10-14 15:00`). */
+	until_local: string | null,
+	/**  로그를 걸지 못해 내용 로그도 없다(설정 값과 상관없이 꺼짐). */
+	unavailable: boolean,
+	/**  켜고 끄는 설정 키(`logging.content_debug_until`). */
+	key: string,
+};
+
+export type DiagnosticsExported = {
+	/**  사용자가 고른 경로. 화면에만 보이고 로그에는 남기지 않는다. */
+	path: string,
+	written: number,
+	/**  고른 뒤 만들기 전에 사라진 파일(보존 정리로 지워진 로그 등). */
+	skipped: string[],
+};
+
+/**  만들기 전에 보여 줄 목록(logging.md: 「만들기 전에 포함 목록을 보여 주고」). */
+export type DiagnosticsPreview = {
+	entries: PreviewEntry[],
+	excluded: string[],
+	/**  있는 내용 디버그 로그 파일 수. 0 이면 화면이 「포함」 선택지를 숨긴다. */
+	content_logs: number,
 };
 
 /**  발화 하나가 끝났다(입력·클립보드·취소·실패 모두). 기록 화면 새로 고침과 단축키 연습의 처리 시간 표시에 쓴다. */
@@ -247,6 +290,14 @@ export type PracticeInfo = {
 	record_keys: string | null,
 	/**  `hybrid`, `push_to_talk`, `toggle`, `double_tap`. */
 	record_mode: string,
+};
+
+export type PreviewEntry = {
+	/**  zip 안 경로(`logs/app-20261014.log`, `config/config.yaml`, `system.txt`). */
+	path: string,
+	bytes: number | null,
+	/**  평문 키가 없는지 확인할 수 없어 이유만 넣는 설정 파일. */
+	withheld: boolean,
 };
 
 export type ProfilePick = "hotkey" | "app_match" | "default";

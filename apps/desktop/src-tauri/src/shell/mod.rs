@@ -15,11 +15,13 @@ use std::time::Duration;
 use talkloft_config::Platform;
 use talkloft_config::config_file::{LoggingConfig, VadBackend};
 use talkloft_platform::{PermissionState, check_permissions};
-use talkloft_runtime::logging::{self, LogKind, LogOptions, Logging};
+use talkloft_runtime::logging::{self, ContentLog, LogKind, LogOptions, Logging, SystemInfo};
 use talkloft_runtime::{Paths, Runtime, RuntimeOptions};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
+use crate::content_debug::{self, ContentDebugStatus};
+use crate::diagnostics::{self, AppFacts};
 use crate::dictation::{Context, Dictation, Ports};
 use crate::events::{ConfigReloaded, ReadinessChanged, route};
 use crate::model_setup::{self, DownloadJob, ModelDownload};
@@ -67,6 +69,9 @@ pub struct Services {
     download_percent: Mutex<Option<u8>>,
     /// 기기 사양은 실행 중에 바뀌지 않아 한 번만 잰다.
     pub meets_spec: Option<bool>,
+    /// 내용 디버그 로그. 로그를 걸지 못했으면 `None`. 끝 시각은 다시 읽기가 `Logging::apply_config` 로 바꾼다.
+    content: Option<ContentLog>,
+    last_content_debug: Mutex<Option<ContentDebugStatus>>,
     tray: OnceLock<Tray>,
     last_readiness: Mutex<Option<Readiness>>,
     last_accessibility: Mutex<Option<PermissionState>>,
@@ -138,7 +143,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, String> {
             store: Arc::clone(runtime.store()),
             device_id: runtime.device_id(),
             traces: runtime.trace_recorder().clone(),
-            content,
+            content: content.clone(),
         },
         Ports {
             recorder: Arc::new(SystemRecorder {
@@ -174,6 +179,8 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, String> {
         preview: Mutex::new(None),
         download: Mutex::new(None),
         download_percent: Mutex::new(None),
+        content,
+        last_content_debug: Mutex::new(None),
         tray: OnceLock::new(),
         last_readiness: Mutex::new(None),
         reload_lock: Mutex::new(()),
@@ -247,6 +254,54 @@ impl Services {
                 .ensure_started(self.runtime.assembly().config().hotkeys());
         }
         self.refresh_readiness();
+        self.refresh_content_debug();
+    }
+
+    pub fn content_debug(&self) -> ContentDebugStatus {
+        content_debug::current(self.content.as_ref())
+    }
+
+    /// 내용 디버그 모드가 켜지거나 꺼졌으면(끝 시각이 지난 것 포함) 트레이와 화면에 알린다. 1초마다 돈다.
+    pub fn refresh_content_debug(&self) {
+        let status = self.content_debug();
+        let mut last = lock(&self.last_content_debug);
+        if last.as_ref() == Some(&status) {
+            return;
+        }
+        *last = Some(status.clone());
+        drop(last);
+        if let Some(tray) = self.tray.get() {
+            tray.set_content_debug(&status);
+        }
+        let _ = status.emit(&self.app);
+    }
+
+    /// 진단 zip 의 입력. `system.txt` 는 runtime 의 `SystemInfo` 뒤에 앱만 아는 줄을 붙인다.
+    pub fn diagnostics_input(
+        &self,
+        include_content_logs: bool,
+    ) -> talkloft_runtime::logging::DiagnosticsInput {
+        let assembly = self.runtime.assembly();
+        let paths = self.runtime.paths();
+        let mut system = SystemInfo {
+            executable: "talkloft-app",
+            version: env!("CARGO_PKG_VERSION"),
+            data_dir: &paths.data_dir,
+            config: Some(&assembly.config().config),
+            engine: Some(self.runtime.engine()),
+        }
+        .collect();
+        system.extend(diagnostics::app_lines(&AppFacts {
+            spec: model_setup::device_spec(),
+            permissions: check_permissions(),
+            hotkeys: self.hotkeys.state(),
+        }));
+        diagnostics::input(
+            paths,
+            system,
+            include_content_logs,
+            jiff::Zoned::now().date(),
+        )
     }
 
     pub fn readiness(&self) -> Readiness {
@@ -292,20 +347,19 @@ impl Services {
         }
     }
 
-    /// 설정을 다시 읽는다. 틀렸으면 이전 설정을 그대로 쓰고 오류 위치를 알린다(config.md).
+    /// 설정을 다시 읽는다. 틀렸으면 이전 설정을 그대로 쓰고 오류 위치를 알린다(config.md). 바꿨으면 내용 디버그
+    /// 모드의 끝 시각도 새 값으로 바꾼다(logging.md 「내용 디버그 모드」).
     pub fn reload(&self) -> ConfigReloaded {
         let _reloading = lock(&self.reload_lock);
         let before = self.runtime.assembly();
-        let outcome = self.runtime.reload();
-        let mut messages: Vec<String> = outcome
-            .diagnostics
-            .0
-            .iter()
-            .map(ToString::to_string)
-            .collect();
-        if let Some(error) = &outcome.assembly_error {
-            messages.push(error.to_string());
-        }
+        let shell = self.app.state::<Shell>();
+        let outcome = crate::reload::reload_config(&self.runtime, |config| {
+            lock(&shell.logging)
+                .as_ref()
+                .map(|logging| logging.apply_config(config))
+                .unwrap_or_default()
+        });
+        let messages = outcome.messages;
         if outcome.applied {
             let after = self.runtime.assembly();
             self.hotkeys.set_bindings(after.config().hotkeys());
@@ -331,6 +385,7 @@ impl Services {
         };
         let _ = event.clone().emit(&self.app);
         self.refresh_readiness();
+        self.refresh_content_debug();
         event
     }
 

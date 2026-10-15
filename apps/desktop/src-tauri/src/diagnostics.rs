@@ -1,0 +1,226 @@
+//! 진단 정보 내보내기(logging.md 「충돌 기록과 진단 정보 내보내기」). 고르기·zip 쓰기·설정 사본 가리기는
+//! runtime 의 [`plan_diagnostics`]·[`write_diagnostics`] 가 하고, 앱은 `system.txt` 에 앱만 아는 줄(RAM·GPU 장치·
+//! 권한 상태·단축키 등록 결과)을 더하고 저장 위치를 받는다. 저장 위치는 화면이 대화 상자로 고르고, 이 모듈은 경로를
+//! 받기만 한다(시험이 임시 경로를 넣는다).
+//!
+//! 경로는 `system.txt` 에 넣지 않는다(사용자 이름이 들어 있다). 저장한 zip 경로도 로그에 남기지 않는다.
+
+use std::path::{Path, PathBuf};
+
+use jiff::civil::Date;
+use serde::Serialize;
+use specta::Type;
+use talkloft_platform::{PermissionState, PermissionStatus};
+use talkloft_runtime::Paths;
+use talkloft_runtime::logging::{DiagnosticsInput, plan_diagnostics, write_diagnostics};
+
+use crate::model_setup::DeviceSpec;
+use crate::readiness::HotkeyState;
+
+/// `system.txt` 에 앱이 더하는 것. runtime 의 `SystemInfo` 는 이것들을 모른다.
+#[derive(Debug, Clone)]
+pub struct AppFacts {
+    pub spec: DeviceSpec,
+    pub permissions: PermissionStatus,
+    pub hotkeys: HotkeyState,
+}
+
+/// `SystemInfo::collect` 뒤에 붙일 `이름: 값` 줄.
+pub fn app_lines(facts: &AppFacts) -> Vec<(String, String)> {
+    let mut out = vec![
+        ("ram".to_owned(), bytes_text(facts.spec.ram_bytes)),
+        ("gpu_device".to_owned(), gpu_device(&facts.spec)),
+        (
+            "permission.accessibility".to_owned(),
+            permission_name(facts.permissions.accessibility).to_owned(),
+        ),
+        (
+            "permission.microphone".to_owned(),
+            permission_name(facts.permissions.microphone).to_owned(),
+        ),
+    ];
+    match &facts.hotkeys {
+        HotkeyState::Running { failures } => {
+            out.push((
+                "hotkeys".to_owned(),
+                if failures.is_empty() {
+                    "등록됨".to_owned()
+                } else {
+                    format!("일부 실패({}개)", failures.len())
+                },
+            ));
+            for failure in failures {
+                out.push((
+                    format!("hotkey.{}", failure.action),
+                    format!("실패 keys={} error={}", failure.keys, failure.error),
+                ));
+            }
+        }
+        HotkeyState::NotStarted { detail } => {
+            out.push(("hotkeys".to_owned(), format!("시작 못 함: {detail}")));
+        }
+    }
+    out
+}
+
+fn bytes_text(bytes: Option<u64>) -> String {
+    match bytes {
+        Some(bytes) => format!("{bytes} bytes ({:.1} GiB)", bytes as f64 / GIB),
+        None => "unknown".to_owned(),
+    }
+}
+
+const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+/// GPU 장치. 앱이 이미 재는 값(`model_setup::device_spec`)만 쓴다. 엔진이 실제로 붙은 장치는 runtime 의
+/// `engine.loaded` 줄에 있다.
+fn gpu_device(spec: &DeviceSpec) -> String {
+    match (spec.os, spec.arch) {
+        ("macos", "aarch64") => "Apple Silicon 통합 GPU".to_owned(),
+        ("windows", _) => match spec.nvidia_vram_bytes {
+            Some(0) => "NVIDIA 없음".to_owned(),
+            Some(vram) => format!("NVIDIA VRAM {}", bytes_text(Some(vram))),
+            None => "unknown".to_owned(),
+        },
+        _ => "unknown".to_owned(),
+    }
+}
+
+fn permission_name(state: PermissionState) -> &'static str {
+    match state {
+        PermissionState::Granted => "granted",
+        PermissionState::Denied => "denied",
+        PermissionState::NotDetermined => "not_determined",
+        PermissionState::Restricted => "restricted",
+        PermissionState::NotRequired => "not_required",
+        PermissionState::Unknown => "unknown",
+    }
+}
+
+/// runtime 에 넘길 입력. 로그는 데이터 폴더의 `logs/`, 설정은 설정 폴더.
+pub fn input(
+    paths: &Paths,
+    system: Vec<(String, String)>,
+    include_content_logs: bool,
+    today: Date,
+) -> DiagnosticsInput {
+    DiagnosticsInput {
+        logs_dir: paths.data_dir.join("logs"),
+        config_dir: paths.config_dir.clone(),
+        system,
+        include_content_logs,
+        today,
+    }
+}
+
+/// 만들기 전에 보여 줄 목록(logging.md: 「만들기 전에 포함 목록을 보여 주고」).
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct DiagnosticsPreview {
+    pub entries: Vec<PreviewEntry>,
+    pub excluded: Vec<String>,
+    /// 있는 내용 디버그 로그 파일 수. 0 이면 화면이 「포함」 선택지를 숨긴다.
+    pub content_logs: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct PreviewEntry {
+    /// zip 안 경로(`logs/app-20261014.log`, `config/config.yaml`, `system.txt`).
+    pub path: String,
+    pub bytes: f64,
+    /// 평문 키가 없는지 확인할 수 없어 이유만 넣는 설정 파일.
+    pub withheld: bool,
+}
+
+pub fn preview(input: &DiagnosticsInput) -> Result<DiagnosticsPreview, String> {
+    use talkloft_runtime::logging::diagnostics::EntrySource;
+    let plan = plan_diagnostics(input).map_err(|e| e.to_string())?;
+    Ok(DiagnosticsPreview {
+        entries: plan
+            .entries
+            .iter()
+            .map(|entry| PreviewEntry {
+                path: entry.archive_path.clone(),
+                bytes: entry.bytes as f64,
+                withheld: matches!(entry.source, EntrySource::Withheld { .. }),
+            })
+            .collect(),
+        excluded: plan.excluded.iter().map(|s| (*s).to_owned()).collect(),
+        content_logs: u32::try_from(plan.available_content_logs.len()).unwrap_or(u32::MAX),
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct DiagnosticsExported {
+    /// 사용자가 고른 경로. 화면에만 보이고 로그에는 남기지 않는다.
+    pub path: String,
+    pub written: u32,
+    /// 고른 뒤 만들기 전에 사라진 파일(보존 정리로 지워진 로그 등).
+    pub skipped: Vec<String>,
+}
+
+/// 같은 이름의 파일을 골랐을 때 화면 문구. 대화 상자에서 바꾸기를 승인했어도 덮어쓰지 않는다(logging.md).
+pub const ALREADY_EXISTS: &str =
+    "이미 같은 이름의 파일이 있어 덮어쓰지 않았어요. 다른 이름을 고르세요.";
+
+/// 목록을 고르고 `out` 에 zip 을 쓴다. 같은 이름의 파일이 있으면 덮어쓰지 않고 [`ALREADY_EXISTS`] 오류다.
+pub fn export(input: &DiagnosticsInput, out: &Path) -> Result<DiagnosticsExported, String> {
+    use talkloft_runtime::logging::DiagnosticsError;
+    let plan = plan_diagnostics(input).map_err(|e| e.to_string())?;
+    let summary = write_diagnostics(&plan, out).map_err(|e| match e {
+        DiagnosticsError::Io { source, .. }
+            if source.kind() == std::io::ErrorKind::AlreadyExists =>
+        {
+            ALREADY_EXISTS.to_owned()
+        }
+        e => e.to_string(),
+    })?;
+    tracing::info!(
+        written = summary.written,
+        skipped = summary.skipped.len(),
+        content_logs = input.include_content_logs,
+        "diagnostics exported"
+    );
+    Ok(DiagnosticsExported {
+        path: summary.path.display().to_string(),
+        written: u32::try_from(summary.written).unwrap_or(u32::MAX),
+        skipped: summary.skipped,
+    })
+}
+
+/// 대화 상자에 미리 넣을 파일 이름. 사용자 시간대 기준.
+pub fn default_file_name(now: &jiff::Zoned) -> String {
+    format!("talkloft-diagnostics-{}.zip", now.strftime("%Y%m%d-%H%M%S"))
+}
+
+/// 만든 zip 을 파일 관리자에서 골라 보인다(logging.md: 「만든 뒤 파일 위치를 연다」).
+pub fn reveal(path: &Path) -> std::io::Result<()> {
+    let mut command = if cfg!(windows) {
+        let mut command = std::process::Command::new("explorer");
+        let mut arg = std::ffi::OsString::from("/select,");
+        arg.push(path);
+        command.arg(arg);
+        command
+    } else {
+        let mut command = std::process::Command::new("open");
+        command.arg("-R").arg(path);
+        command
+    };
+    command.spawn().map(drop)
+}
+
+/// 대화 상자가 돌려준 경로에 `.zip` 이 없으면 붙인다.
+pub fn with_zip_extension(path: PathBuf) -> PathBuf {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+    {
+        path
+    } else {
+        let mut path = path.into_os_string();
+        path.push(".zip");
+        PathBuf::from(path)
+    }
+}
+
+#[cfg(test)]
+mod tests;

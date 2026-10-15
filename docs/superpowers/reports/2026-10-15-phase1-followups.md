@@ -9,7 +9,7 @@
 ## 작업별 한 일
 
 - **caret**: 캐럿 위치(macOS `AXBoundsForRange`, Windows `GetGUIThreadInfo`)로 알약을 띄운다. 못 읽으면 활성 화면 아래 가운데 대체 위치를 쓴다. 남은 것은 아래 「이월」과 「사용자 결정」 26번이다.
-- **canary-logging**: 앱 카나리아 시험(일반 로그에 없고 내용 로그에만 있음)과 내용 디버그 상태 화면을 붙였다. 조립된 파이프라인 전체를 도는 카나리아는 이월이다.
+- **canary-logging**: 앱 카나리아 시험(일반 로그에 없고 내용 로그에만 있음)과 내용 디버그 상태 화면을 붙였다. 조립 파이프라인 카나리아(`crates/runtime/tests/pipeline_canary.rs`)도 들어갔다. 받아쓰기 흐름은 아직 앱에 있어서, 이 시험은 core 의 같은 단계를 같은 순서로 부른다.
 - **eval-followups**: 파이프라인 키 조립과 결과·캐시 폴더의 `.gitignore`, 경로 문서가 맞다. 키 칸 시험은 이월이다.
 - **app-hardening**: 붙여넣기 거래 직렬화(platform `Paster` 전역 잠금), 녹음 중 설정 다시 읽기 때 단축키 상태 보존, 키 직전 포커스 재확인, 동기 명령의 `async` 전환, `latency_ms` 시작 시점 수정, 입력 직전 취소 확인 세 겹.
 - **diagnostics**: 설정 다시 읽기 때 내용 디버그 끝 시각 반영, 트레이 표시(메뉴 항목, 풍선, macOS 글자, 아이콘 빨간 점), 진단 zip 내보내기(같은 이름 파일은 덮어쓰지 않음), 화면 최소판.
@@ -33,9 +33,9 @@
 | caret | 선택 길이 0 일 때 `AXBoundsForRange` 가 높이 0 이나 원점을 돌려주는 앱(WebKit·Chromium 계열로 알려짐)에서 대체 위치가 된다 | 미검증 | 「녹음 알약 (캐럿 위치)」 수동 확인 때 |
 | caret | `caret/macos.rs` 와 `focus/macos.rs` 의 접근성 FFI 선언이 겹친다 | 동작 문제가 없다 | 다음 platform 작업 때 한 모듈로 모은다 |
 | caret | floating-ui.md 「위치」에 앱별 한계 문장(Chromium·Electron 은 캐럿을 못 읽어 대체 위치가 많을 수 있다)을 넣는 일 | 수동 확인 뒤에 넣기로 했다 | 「녹음 알약 (캐럿 위치)」 확인 결과가 나온 뒤. 대응 방법은 사용자 결정 26번 |
-| canary-logging | 카나리아가 앱 `Dictation::process` 의 단계 순서를 흉내 낸다 | 받아쓰기 흐름이 runtime·core 로 내려오지 않았다 | 흐름이 내려오면 그 함수를 직접 부른다. 앱은 아직 받아쓰기에서 LLM 을 부르지 않는다(3단계) |
-| canary-logging | 조립된 파이프라인 전체를 도는 카나리아 | 앱 조립 뒤에 할 일 | 로그 항목(1단계 표 10번)과 함께 다음 작업 |
-| eval-followups | `CliEnv::stt_model_key`(양자화·엔진·`model_path` 지문)에 시험이 없다. 표 시험은 eval 파이프라인의 키 조립만 본다 | 시험 추가 범위가 커서 | eval 을 다시 손볼 때. 키 칸을 하나씩 바꿔 STT 가 다시 도는지 보는 표 시험 |
+| canary-logging | 받아쓰기 흐름이 앱 `Dictation::process` 에 있어, 카나리아가 core 의 같은 단계를 같은 순서로 흉내 낸다 | 흐름을 runtime·core 로 내리는 작업이 아직 없다 | 흐름이 내려오면 카나리아가 그 함수를 직접 부르게 바꾼다 |
+| canary-logging | 앱 받아쓰기 흐름에 LLM 호출이 들어가면 카나리아가 그 경로를 지나지 않는다(지금 카나리아의 LLM 은 조립과 요청 로그까지만 지난다) | 앱은 아직 받아쓰기에서 LLM 을 부르지 않는다(3단계) | 3단계에서 앱 흐름이 LLM 을 부를 때 카나리아 발화를 그 경로로 돌린다 |
+| eval-followups | `CliEnv::stt_model_key`(양자화·엔진·`model_path` 지문)의 칸을 바꿔 STT 가 다시 도는지는 시험이 없다. CLI 키가 캐시를 맞히는 것은 기본 설정 하나로 시험된다(`apps/cli/tests/eval_pipeline.rs` 의 `fast_run_scores_llm_stage_from_cached_stt`) | 칸마다 CLI 시험을 늘리면 시험이 느려진다 | eval 을 다시 손볼 때. 키 칸을 하나씩 바꿔 STT 가 다시 도는지 보는 표 시험 |
 | eval-followups | 크기·수정 시각이 같은 채 내용만 바뀐 모델·Silero 파일은 캐시 키가 모른다 | evaluation.md 「채점 도구」에 적혀 있다 | 위와 같이. 넣으면 그 문서의 「키가 보지 않는 것」 줄을 지운다 |
 | eval-followups | `compare` 는 작업 폴더의 `eval/results` 를 찾고 `run` 은 매니페스트 옆에 쓴다 | 의도한 동작이고 문서에 적혀 있다 | 재검토 없음 |
 | app-hardening | 앞 붙여넣기 정산이 Windows 에서 두 번 돌 수 있어 복원이 새 게시를 덮을 수 있다 | 범위 밖. 직렬화 뒤 `flush_pending` 은 10초 초과 때만 돌아 드물다 | Windows 실기 확인 때 |
@@ -45,7 +45,6 @@
 | app-hardening | `latency_ms` 가 앞 붙여넣기를 기다린 시간(최대 10초)을 포함한다. 이 작업 전 기록의 값은 키를 뗀 시각이 아니라 입력 함수 진입부터 잰 값이다 | 설계 문서에 반영했고 기록 수치 비교만 주의하면 된다 | 통계 화면의 p90 을 읽을 때 |
 | diagnostics | 트레이 항목 넣고 빼기, 풍선 도움말, 저장 대화 상자, 파일 관리자에서 보이기, `Services::reload` 가 `Shell::logging` 으로 `apply_config` 를 넘기는 연결은 결정적 시험이 없다 | Tauri 런타임이 필요하다 | `manual-check` 「내용 디버그 모드」·「진단 정보 내보내기」 |
 | diagnostics | Windows `explorer /select` 에 공백이 든 경로를 넘기는 문제(2회차에서 따옴표로 감쌌다) | Windows 대상 컴파일을 하지 못했다 | Windows 실기 확인. `manual-check` 「진단 정보 내보내기」 공백 폴더 문장 |
-| diagnostics | 트레이 아이콘 표시를 메뉴 항목·풍선 도움말·macOS 글자로만 둔 상태에서 1단계가 끝났다 | 아이콘 변형은 화면 다듬기 범위다 | 화면 다듬기 때 아이콘 변형을 같이 정한다 |
 | retry-idle | 다시 처리 중 `retry_last` 를 연달아 누르면 누를 때마다 같은 오디오를 다시 처리해 같은 텍스트가 여러 번 붙는다 | 설계가 정하지 않은 동작이다 | 사용자 결정 25번 |
 | retry-idle | `retry_last` 의 VAD 다시 자르기가 단축키 명령 스레드에서 돈다. 긴 녹음이면 뒤 단축키 명령이 줄을 선다 | 녹음 시작도 같은 계약을 따른다. 길이별 시간을 재지 않았다 | 긴 녹음으로 측정한 뒤 |
 | retry-idle | `EngineStt` 의 임대 연결과 `revert_to_default` 에 자동 시험이 없다 | 실 `Runtime`·엔진이 필요하다 | `manual-check` 「STT 모델 되돌리기」 |
@@ -77,7 +76,7 @@
 - 앱·eval 판단 기록, 「결정 없이 할 수 있는 후속 작업」 **둘째 행**(캐럿): 구현은 대체 위치뿐이던 상태에서 캐럿 위치를 읽는 코드가 들어갔다. 앱별 한계와 Chromium·Electron 대응은 열려 있다(이월 표 caret 행).
 - 앱·eval 판단 기록, 「결정 없이 할 수 있는 후속 작업」 **셋째 행**(Secure Input 대체 등록): 닫힘. 남은 것은 사람 확인 두 줄이다.
 - 앱·eval 판단 기록, 「결정 없이 할 수 있는 후속 작업」 **다섯째 행**(내용 디버그 모드): 부분 닫힘. 트레이 표시, 다시 읽기 때 끝 시각 반영, 상태 화면은 닫혔다. 켜기·끄기 버튼은 사용자 결정 20번이다.
-- 앱·eval 판단 기록, 「결정 없이 할 수 있는 후속 작업」 **조립 파이프라인 카나리아** 행: 열림(이월 표 canary-logging).
+- 앱·eval 판단 기록, 「결정 없이 할 수 있는 후속 작업」 **조립 파이프라인 카나리아** 행: 닫힘. `crates/runtime/tests/pipeline_canary.rs` 가 실제 runtime 조립에 가짜 STT·LLM 을 넣어 `logs/` 전체(충돌 기록 포함)에 카나리아가 없는지 본다. 남은 것은 이월 표 canary-logging 두 행이다.
 - 앱·eval 판단 기록, 8행 「하지 않은 것」 칸의 `retry_last`·`stt.idle_unload_s`: 닫힘.
 
 ## 사용자 결정이 필요한 것
@@ -103,9 +102,9 @@
 | 작업 | 크레이트 | 설계 문서 |
 | --- | --- | --- |
 | caret 의 FFI 선언 한 모듈로 모으기(`caret/macos.rs`·`focus/macos.rs`) | `talkloft-platform` | floating-ui.md 「위치」 |
-| 조립 파이프라인 카나리아(실제 runtime 조립 + 가짜 STT·LLM, `logs/` 전체 확인) | `talkloft-runtime` 또는 데스크톱 앱 시험 | logging.md 「구현 규칙」 |
+| 받아쓰기 흐름을 runtime·core 로 내리기(흐름을 내리는 작업과 함께 카나리아가 앱 대신 그 함수를 부르게 바꾼다) | `talkloft-runtime`, `talkloft-core`, 데스크톱 앱 | logging.md 「구현 규칙」 |
 | Secure Input 대체 등록 시험 보강(누른 채 끄기, 누름·뗌 순서 경합) | 데스크톱 앱, `talkloft-platform` | text-insertion.md 「권한과 Secure Input」 |
-| 화면 다듬기 때 넘길 문구 세 개(저장 안 함 문구, 쥔 앱 이름 한국어, 트레이 아이콘 변형) | 데스크톱 앱 UI | floating-ui.md 「상태와 화면」, logging.md 「내용 디버그 모드」 |
+| 화면 다듬기 때 넘길 문구 두 개(저장 안 함 문구, 쥔 앱 이름 한국어 문구) | 데스크톱 앱 UI | floating-ui.md 「상태와 화면」, logging.md 「내용 디버그 모드」 |
 
 ## 사람이 확인할 것
 
@@ -122,15 +121,15 @@ manual-check.md 에 없는 확인 두 가지는 아래와 같다.
 - **이중 입력**(secure-input): 「보안 키보드 입력」을 끈 직후 1초 안에 `ctrl+alt+v` 를 눌러 두 번 붙는지 본다. 두 번 붙으면 `Behavior::Instant` 에 짧은 중복 무시를 두는 후속 작업을 연다.
 - **frontmostApplication 낡음**(secure-input): 사람 확인 절차는 secure-input 보고서 「하지 못한 것」 2번의 스크립트를 쓴다(도는 동안 앞 앱만 바꾼다). 판정은 앱을 바꿔도 `frontmostApplication=` 값이 그대로이고 `windowServer=` 만 바뀌는 것이다. 결과에 따라 사용자 결정 22번.
 
-「Secure Input 중 누른 채 끄기」의 통과 기준에는 리뷰 지적 1의 문장을 더할 자리가 있다. 「녹음이 계속되면 handy-keys 이벤트 탭이 Carbon 보다 먼저 뗌을 막은 것이다(대체 등록 남기기 방식이 듣지 않는다).」 manual-check.md 를 이 작업에서 읽기만 했으므로, 다음 문서 작업에서 넣는다.
+「Secure Input 중 누른 채 끄기」 통과 기준 끝에 「녹음이 계속되면 handy-keys 이벤트 탭이 Carbon 보다 먼저 뗌을 막은 것이다(대체 등록 남기기 방식이 듣지 않는다).」를 더했다(수정 회차).
 
 ## 지침 문제
 
 | 무엇이 틀렸나·비었나 | 어느 문서 어느 절 | 넣을 문장 |
 | --- | --- | --- |
-| 워커에게 준 워커 브리프의 `orca orchestration ask --question "…"` 에 백틱으로 감싼 낱말을 넣었더니 zsh 가 명령 치환으로 실행해 그 낱말이 질문에서 빠졌다 | `docs/guidelines/base/09-worker-brief.md`(지침 사본, `guideline propose` 대상), 또는 orchestration 스킬의 `ask`·`send` 예시 근처 | 「`--question`·`--body` 에 백틱(`` ` ``)이나 `$` 가 든 글을 넘길 때는 큰따옴표가 아니라 작은따옴표로 감싸거나 heredoc 으로 넘긴다. 큰따옴표 안의 백틱은 셸이 명령으로 실행해 그 부분이 조용히 빠진다.」 |
-| 구분력 실증을 「실패를 기대하고」 돌릴 때 `cargo test` 가 첫 실패 바이너리에서 멈춘다. `--test a --bin b` 로 함께 돌리면 통합 시험 결과가 안 나온다 | `docs/guidelines/base/09-worker-brief.md` 「브리프에는 진단을 요구한다」 절의 구분력 문장 뒤(지침 사본, `guideline propose` 대상). 1단계 판단 기록의 같은 문장과 같은 자리 | 「구분력 실증처럼 실패를 기대하고 돌릴 때는 `--no-fail-fast` 를 붙이거나 대상 시험 바이너리를 하나씩 돌린다.」 |
-| eval 워커 제안: 값 전체를 다시 대조하는 자리(예: 저장된 캐시 키를 지금 키와 비교)가 있으면 직렬화에서 칸을 빼는 변이는 그 대조에 걸려 퇴행이 되지 않는다 | `docs/guidelines/base/09-worker-brief.md` 「브리프에는 진단을 요구한다」 절의 구분력 문장 뒤(지침 사본, `guideline propose` 대상) | 「값 전체를 다시 대조하는 자리(예: 저장된 캐시 키를 지금 키와 비교)가 있으면 직렬화에서 칸을 빼는 변이는 그 대조에 걸려 퇴행이 되지 않는다. 변이는 실제 퇴행이 생길 자리(키를 조립하는 코드)에 건다.」 |
+| 워커에게 준 워커 브리프의 `orca orchestration ask --question "…"` 에 백틱으로 감싼 낱말을 넣었더니 zsh 가 명령 치환으로 실행해 그 낱말이 질문에서 빠졌다 | `docs/guideline/base/09-worker-brief.md`(지침 사본, `guideline propose` 대상), 또는 orchestration 스킬의 `ask`·`send` 예시 근처 | 「`--question`·`--body` 에 백틱(`` ` ``)이나 `$` 가 든 글을 넘길 때는 큰따옴표가 아니라 작은따옴표로 감싸거나 heredoc 으로 넘긴다. 큰따옴표 안의 백틱은 셸이 명령으로 실행해 그 부분이 조용히 빠진다.」 |
+| 구분력 실증을 「실패를 기대하고」 돌릴 때 `cargo test` 가 첫 실패 바이너리에서 멈춘다. `--test a --bin b` 로 함께 돌리면 통합 시험 결과가 안 나온다 | `docs/guideline/base/09-worker-brief.md` 「브리프에는 「됐다/안 됐다」가 아니라 진단을 요구한다」 절의 구분력 문장 뒤(지침 사본, `guideline propose` 대상). 1단계 판단 기록의 같은 문장과 같은 자리 | 「구분력 실증처럼 실패를 기대하고 돌릴 때는 `--no-fail-fast` 를 붙이거나 대상 시험 바이너리를 하나씩 돌린다.」 |
+| eval 워커 제안: 값 전체를 다시 대조하는 자리(예: 저장된 캐시 키를 지금 키와 비교)가 있으면 직렬화에서 칸을 빼는 변이는 그 대조에 걸려 퇴행이 되지 않는다 | `docs/guideline/base/09-worker-brief.md` 「브리프에는 「됐다/안 됐다」가 아니라 진단을 요구한다」 절의 구분력 문장 뒤(지침 사본, `guideline propose` 대상) | 「값 전체를 다시 대조하는 자리(예: 저장된 캐시 키를 지금 키와 비교)가 있으면 직렬화에서 칸을 빼는 변이는 그 대조에 걸려 퇴행이 되지 않는다. 변이는 실제 퇴행이 생길 자리(키를 조립하는 코드)에 건다.」 |
 | 공통 계약 「검증」: `cargo test` 의 `... ok` 줄 수와 `test result` 합이 다르면 시험 출력이 줄에 섞인 것이다(엔진 `killing_a_hung_worker_returns_promptly` 가 그렇다). 워커마다 같은 차이를 다시 조사했다 | 코디네이터 공통 계약 「검증」(저장소 밖 `.superpowers/handoff/p1-common.md`) | 「`cargo test` 의 `... ok` 줄 수와 `test result` 합이 다르면 시험 출력이 줄에 섞였는지 본다(엔진 `killing_a_hung_worker_returns_promptly` 가 그렇다).」 |
 | 공통 계약 「검증」: `Cargo.lock` 을 바꿨을 때 `name`·`version` 줄 diff 로는 기존 패키지의 의존 선택이 바뀐 것을 놓쳤다 | 같은 곳(저장소 밖) | 「`Cargo.lock` 을 바꿨으면 main 의 lock 에서 다시 해석한 것과 비교해 기존 패키지의 `dependencies` 가 바뀌지 않았는지 본다(`git show main:Cargo.lock > Cargo.lock` 후 `cargo metadata --offline`).」 |
 

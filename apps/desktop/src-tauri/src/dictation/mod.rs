@@ -98,6 +98,8 @@ pub trait HotkeyControl: Send + Sync {
 /// 화면으로 보내는 것. 실제 구현은 Tauri 이벤트와 녹음 알약 창.
 pub trait UiEvents: Send + Sync {
     fn pill(&self, state: PillState);
+    /// 알림 여러 개를 차례로 보인다. 앞 알림이 닫힐 때 다음을 띄우고, 그 사이 다른 상태가 오면 남은 것은 버린다.
+    fn pill_sequence(&self, states: Vec<PillState>);
     fn levels(&self, levels: Vec<f32>);
     fn finished(&self, finished: DictationFinished);
     fn open_editor(&self, id: UtteranceId, source: EditSource);
@@ -145,8 +147,8 @@ struct State {
     processing: HashMap<UtteranceId, CancelToken>,
     /// `retry_last` 가 다시 처리할 마지막 녹음 하나.
     last_audio: Option<LastAudio>,
-    /// 녹음 중에 끝난 앞 발화의 알림. 그 녹음의 처리가 끝나면 보인다([`Dictation::settle`]).
-    carried: Option<Notice>,
+    /// 녹음 중에 끝난 앞 발화의 알림(오래된 것부터). 그 녹음의 처리가 끝나면 보인다([`Dictation::settle`]).
+    carried: Vec<Notice>,
 }
 
 /// 녹음 중인 발화.
@@ -636,45 +638,56 @@ impl Dictation {
     /// 처리 하나가 끝났다. 녹음도 다른 처리도 없으면 `cancel` 을 내리고 알약을 닫거나 알림을 띄운다.
     ///
     /// 녹음 중에 끝난 발화의 알림은 버리지 않고 맡아 두었다가(`carried`), 녹음이 끝나고 처리까지 마쳐 한가해지면 보인다
-    /// (text-insertion.md 「붙여넣을 수 없는 경우」의 알림). 그 발화에 자기 알림이 있으면 자기 것을 보이고 맡은 것은
-    /// 버린다 — 알약은 알림을 하나만 보이고, 뒤 발화도 클립보드에 남았으면 앞 발화 텍스트는 이미 클립보드에 없다.
-    /// 버린 알림의 발화는 기록 화면이 「클립보드에만」·「실패」로 따로 표시한다.
+    /// (text-insertion.md 「붙여넣을 수 없는 경우」의 알림). 이 발화에도 알림이 있으면 그것을 먼저 보이고 맡은 것을
+    /// 차례로 이어 보인다. 다만 뒤 발화가 클립보드에 남았으면 앞 발화의 「클립보드에만」 알림은 버린다 — 앞 발화 텍스트는
+    /// 이미 클립보드에 없어 틀린 말이 된다([`carry`]). 버린 알림의 발화는 기록 화면이 「클립보드에만」으로 따로 표시한다.
     fn settle(&self, id: UtteranceId, notice: Option<Notice>) {
-        let (idle, show) = {
+        let (idle, mut show) = {
             let mut state = self.lock();
             state.processing.remove(&id);
             if state.recording.is_some() {
                 if let Some(notice) = notice {
-                    state.carried = Some(notice);
+                    carry(&mut state.carried, notice);
                 }
-                (false, None)
+                (false, Vec::new())
             } else {
                 let idle = state.processing.is_empty();
-                let show = match notice {
-                    Some(notice) => {
-                        state.carried = None;
-                        Some(PillState::Notice {
-                            notice,
-                            earlier: false,
-                        })
+                let own = notice.map(|notice| {
+                    if is_clipboard(&notice) {
+                        state.carried.retain(|n| !is_clipboard(n));
                     }
-                    None if idle => Some(match state.carried.take() {
-                        Some(notice) => PillState::Notice {
+                    PillState::Notice {
+                        notice,
+                        earlier: false,
+                    }
+                });
+                // 다른 처리가 아직 남았으면 맡은 알림은 그것이 끝날 때까지 둔다.
+                let carried: Vec<PillState> = if idle {
+                    state
+                        .carried
+                        .drain(..)
+                        .map(|notice| PillState::Notice {
                             notice,
                             earlier: true,
-                        },
-                        None => PillState::Hidden,
-                    }),
-                    None => None,
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
                 };
+                let mut show: Vec<PillState> = own.into_iter().chain(carried).collect();
+                if show.is_empty() && idle {
+                    show.push(PillState::Hidden);
+                }
                 (idle, show)
             }
         };
         if idle {
             self.ports.hotkeys.set_busy(false);
         }
-        if let Some(state) = show {
-            self.ports.ui.pill(state);
+        match show.len() {
+            0 => {}
+            1 => self.ports.ui.pill(show.remove(0)),
+            _ => self.ports.ui.pill_sequence(show),
         }
     }
 
@@ -750,6 +763,24 @@ impl Dictation {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// 녹음 중에 끝난 발화의 알림을 맡는다. 뒤 발화가 클립보드에 남았으면 앞 발화의 「클립보드에만」 알림은 틀린 말이 되어
+/// 뺀다. 녹음 하나 동안 여러 처리가 끝나도 알약이 너무 오래 알림을 이어 보이지 않게 최근 [`CARRIED_MAX`] 개만 둔다.
+fn carry(carried: &mut Vec<Notice>, notice: Notice) {
+    if is_clipboard(&notice) {
+        carried.retain(|n| !is_clipboard(n));
+    }
+    carried.push(notice);
+    if carried.len() > CARRIED_MAX {
+        carried.drain(..carried.len() - CARRIED_MAX);
+    }
+}
+
+const CARRIED_MAX: usize = 2;
+
+fn is_clipboard(notice: &Notice) -> bool {
+    matches!(notice, Notice::ClipboardOnly { .. })
 }
 
 /// 단계별 내용을 내용 디버그 로그에 남긴다. 꺼져 있으면 `ContentLog` 가 버린다.

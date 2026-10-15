@@ -346,11 +346,18 @@ struct FakeUi {
     finished: Mutex<Vec<DictationFinished>>,
     editors: Mutex<Vec<(UtteranceId, EditSource)>>,
     transcripts: Mutex<Vec<PillTranscriptChanged>>,
+    sequences: Mutex<Vec<Vec<PillState>>>,
 }
 
 impl UiEvents for FakeUi {
     fn pill(&self, state: PillState) {
         self.pills.lock().unwrap().push(state);
+    }
+
+    /// 차례로 보일 알림은 그 순서대로 `pills` 에 넣는다(마지막 것이 끝에 남는다). 묶음은 `sequences` 에도 남긴다.
+    fn pill_sequence(&self, states: Vec<PillState>) {
+        self.sequences.lock().unwrap().push(states.clone());
+        self.pills.lock().unwrap().extend(states);
     }
 
     fn levels(&self, _levels: Vec<f32>) {}
@@ -1328,10 +1335,10 @@ async fn cancelling_the_next_recording_still_shows_the_carried_notice() {
     );
 }
 
-/// 다음 발화에도 알림이 있으면 그것을 보이고 맡아 둔 것은 버린다. 다음 발화도 클립보드에 남겼으면 앞 발화 텍스트는
-/// 이미 클립보드에 없다 — 앞 발화는 기록 화면에 「클립보드에만」으로 남는다.
+/// 다음 발화도 클립보드에 남겼으면 앞 발화의 「클립보드에만」 알림은 버린다. 앞 발화 텍스트는 이미 클립보드에 없다 —
+/// 앞 발화는 기록 화면에 「클립보드에만」으로 남는다.
 #[tokio::test]
-async fn the_next_utterance_notice_wins_over_the_carried_one() {
+async fn a_later_clipboard_notice_replaces_the_carried_clipboard_notice() {
     let rig = rig(
         FakeSttSource::new(&["보낼게"]),
         FakeOutput::new(vec![slack(), slack(), mail()]),
@@ -1366,6 +1373,88 @@ async fn the_next_utterance_notice_wins_over_the_carried_one() {
     assert_eq!(
         rig.ui.pills.lock().unwrap().last(),
         Some(&PillState::Hidden)
+    );
+}
+
+/// 다음 발화가 무음으로 끝나도 맡아 둔 「클립보드에만」 알림을 버리지 않는다 — 다음 발화는 클립보드를 건드리지 않아
+/// 앞 발화 텍스트가 아직 클립보드에 있다. 다음 발화 알림을 먼저, 앞 발화 알림을 이어서 차례로 보인다.
+#[tokio::test]
+async fn silence_after_a_carried_clipboard_notice_shows_both_in_order() {
+    let rig = rig(
+        FakeSttSource::new(&["보낼게"]),
+        // 앞 녹음 시작·다음 녹음 시작 때 Slack, 앞 발화 입력 때 메일(클립보드에만). 다음 발화는 입력할 것이 없다.
+        FakeOutput::new(vec![slack(), slack(), mail()]),
+    );
+    rig.dictation.handle(&record(CommandKind::Start));
+    let previous = rig.dictation.handle(&record(CommandKind::Stop)).unwrap();
+    // 다음 녹음의 STT 는 아무것도 듣지 못한다.
+    rig.stt.words.lock().unwrap().clear();
+    rig.dictation.handle(&record(CommandKind::Start));
+    assert_eq!(
+        previous.await.unwrap().status,
+        UtteranceStatus::ClipboardOnly
+    );
+    assert!(rig.dictation.is_recording());
+
+    let next = rig
+        .dictation
+        .handle(&record(CommandKind::Stop))
+        .unwrap()
+        .await
+        .unwrap();
+    assert_eq!(next.status, UtteranceStatus::Failed);
+    assert_eq!(
+        rig.ui.sequences.lock().unwrap().last(),
+        Some(&vec![
+            PillState::Notice {
+                notice: Notice::NothingHeard,
+                earlier: false,
+            },
+            PillState::Notice {
+                notice: Notice::ClipboardOnly {
+                    reason: ClipboardReason::FocusChanged
+                },
+                earlier: true,
+            },
+        ])
+    );
+}
+
+#[test]
+fn a_later_clipboard_notice_drops_only_earlier_clipboard_notices() {
+    let clipboard = || Notice::ClipboardOnly {
+        reason: ClipboardReason::FocusChanged,
+    };
+    let mut carried = Vec::new();
+    carry(&mut carried, clipboard());
+    carry(&mut carried, Notice::NothingHeard);
+    // 실패·무음은 클립보드를 건드리지 않아 앞 클립보드 알림을 남긴다.
+    assert_eq!(carried, vec![clipboard(), Notice::NothingHeard]);
+    carry(
+        &mut carried,
+        Notice::ClipboardOnly {
+            reason: ClipboardReason::PasteFailed,
+        },
+    );
+    assert_eq!(
+        carried,
+        vec![
+            Notice::NothingHeard,
+            Notice::ClipboardOnly {
+                reason: ClipboardReason::PasteFailed
+            }
+        ]
+    );
+    // 최근 두 개만 둔다.
+    carry(&mut carried, Notice::InsertFailed);
+    assert_eq!(
+        carried,
+        vec![
+            Notice::ClipboardOnly {
+                reason: ClipboardReason::PasteFailed
+            },
+            Notice::InsertFailed
+        ]
     );
 }
 

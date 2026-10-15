@@ -16,6 +16,7 @@
 //! 캐럿 읽기는 마이크를 켠 뒤라 녹음 시작을 늦추지 않고, 알약이 뜨는 것만 그만큼 늦는다. 읽은 위치는 로그에 남기지
 //! 않는다(구현 안내 규칙 3).
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -118,6 +119,11 @@ pub struct Pill {
     /// 알림 자동 닫기가 그 사이 바뀐 상태를 닫지 않게 센다.
     generation: AtomicU64,
     last: Mutex<PillState>,
+    /// 지금 알림이 닫히면 이어 보일 알림들([`Pill::set_sequence`]). 다른 상태가 오면 비운다.
+    ///
+    /// 상태를 바꾸는 쪽(`set`, `set_sequence`, 알림 닫기 타이머)은 모두 이 잠금을 쥔 채 [`Pill::show`] 를 부른다. 타이머가
+    /// 세대를 확인한 뒤 숨기기 전에 새 녹음이 끼어들면, 새 녹음 알약을 숨겨 버리기 때문이다.
+    queued: Mutex<VecDeque<PillState>>,
     showing: Mutex<Showing>,
     caret: Arc<dyn CaretProbe + Send + Sync>,
 }
@@ -142,12 +148,32 @@ impl Pill {
             app: app.clone(),
             generation: AtomicU64::new(0),
             last: Mutex::new(PillState::Hidden),
+            queued: Mutex::new(VecDeque::new()),
             showing: Mutex::new(Showing::Hidden),
             caret: Arc::new(SystemCaret),
         }))
     }
 
     pub fn set(self: &Arc<Self>, state: PillState) {
+        let mut queued = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
+        queued.clear();
+        self.show(state);
+    }
+
+    /// 알림을 차례로 보인다. 앞 알림이 제 시간만큼 보인 뒤 다음으로 바꾸고, 마지막이 닫히면 숨긴다. 그 사이 [`Pill::set`]
+    /// (새 녹음 등)이 오면 남은 것은 버린다.
+    pub fn set_sequence(self: &Arc<Self>, states: Vec<PillState>) {
+        let mut states: VecDeque<PillState> = states.into();
+        let Some(first) = states.pop_front() else {
+            return;
+        };
+        let mut queued = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
+        *queued = states;
+        self.show(first);
+    }
+
+    /// `queued` 를 쥔 채 부른다(그 필드의 ⚠).
+    fn show(self: &Arc<Self>, state: PillState) {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         *self.last.lock().unwrap_or_else(PoisonError::into_inner) = state.clone();
         if let Err(error) = state.clone().emit_to(&self.app, LABEL) {
@@ -194,8 +220,10 @@ impl Pill {
             let this = Arc::clone(self);
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(shown_for).await;
+                let mut queued = this.queued.lock().unwrap_or_else(PoisonError::into_inner);
                 if this.generation.load(Ordering::SeqCst) == generation {
-                    this.set(PillState::Hidden);
+                    let next = queued.pop_front().unwrap_or(PillState::Hidden);
+                    this.show(next);
                 }
             });
         }

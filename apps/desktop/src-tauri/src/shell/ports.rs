@@ -414,6 +414,10 @@ impl UiEvents for TauriUi {
         self.pill.set(state);
     }
 
+    fn pill_sequence(&self, states: Vec<PillState>) {
+        self.pill.set_sequence(states);
+    }
+
     fn levels(&self, levels: Vec<f32>) {
         let mut last = self
             .last_levels

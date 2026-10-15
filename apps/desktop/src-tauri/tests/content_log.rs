@@ -159,6 +159,7 @@ impl HotkeyControl for Quiet {
 
 impl UiEvents for Quiet {
     fn pill(&self, _: PillState) {}
+    fn pill_sequence(&self, _: Vec<PillState>) {}
     fn levels(&self, _: Vec<f32>) {}
     fn finished(&self, _: DictationFinished) {}
     fn open_editor(&self, _: UtteranceId, _: EditSource) {}

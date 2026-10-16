@@ -56,7 +56,9 @@ pub fn settings_from_rows(rows: &SettingsSnapshot) -> (Settings, Vec<Diagnostic>
             },
         }
     }
-    for row in &rows.profiles {
+    // 항목 행의 진단은 행 순서의 색인으로 가리킨다(config 검증 진단의 `profiles[2]` 꼴). 프로필 `id`·치환 `match` 는
+    // 사용자 값이라 싣지 않는다(config.md 「검증과 오류 위치」).
+    for (i, row) in rows.profiles.iter().enumerate() {
         match document(row.body.expose()) {
             Some(body) => settings.profiles.items.push(Entry {
                 key: row.id.clone(),
@@ -64,7 +66,7 @@ pub fn settings_from_rows(rows: &SettingsSnapshot) -> (Settings, Vec<Diagnostic>
             }),
             None => problems.push(not_a_map(
                 Part::Profiles.name(),
-                KeyPath::root().key("profiles").key(row.id.clone()),
+                KeyPath::root().key("profiles").index(i),
             )),
         }
     }
@@ -73,7 +75,7 @@ pub fn settings_from_rows(rows: &SettingsSnapshot) -> (Settings, Vec<Diagnostic>
         .iter()
         .map(|row| row.term.clone())
         .collect();
-    for row in &rows.replacements {
+    for (i, row) in rows.replacements.iter().enumerate() {
         match document(row.body.expose()) {
             Some(body) => settings.dictionary.replacements.push(Entry {
                 key: row.match_text.clone(),
@@ -81,9 +83,7 @@ pub fn settings_from_rows(rows: &SettingsSnapshot) -> (Settings, Vec<Diagnostic>
             }),
             None => problems.push(not_a_map(
                 Part::Dictionary.name(),
-                KeyPath::root()
-                    .key("replacements")
-                    .key(row.match_text.clone()),
+                KeyPath::root().key("replacements").index(i),
             )),
         }
     }

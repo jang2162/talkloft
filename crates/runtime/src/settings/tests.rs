@@ -168,6 +168,123 @@ fn every_unreadable_kind_is_reported_and_the_db_is_left_alone() {
             .iter()
             .any(|d| d.file == Path::new("prompt_styles"))
     );
+
+    // 이 판이 모르는 문서 몫(더 새 판이 같은 판 번호로 더한 몫 등)도 내용 오류다. 건너뛰면 그 몫을 잃은 채 받아쓴다.
+    let (_dir, path) = temp();
+    drop(open(&path));
+    put_raw_document(&path, "future_part", "{}");
+    let error = SettingsDb::open(&path, PLATFORM, device()).unwrap_err();
+    assert_eq!(error.kind, UnreadableKind::Invalid);
+    assert!(
+        error
+            .diagnostics
+            .0
+            .iter()
+            .any(|d| d.path.to_string() == "future_part"),
+        "{}",
+        error.diagnostics
+    );
+}
+
+#[test]
+fn item_row_diagnostics_point_by_index_and_carry_no_user_values() {
+    // config 검증 진단과 같은 꼴(`profiles[2]`, `replacements[0]`)이고, 프로필 `id`·치환 `match` 는 싣지 않는다.
+    let (_dir, path) = temp();
+    drop(open(&path));
+    {
+        let mut store = SettingsStore::open_existing(&path).unwrap();
+        store
+            .write(device(), |w| -> talkloft_store::Result<()> {
+                w.put_profile("CANARY-profile", "zz", "[1]")?;
+                w.put_replacement("CANARY-match", "V", "\"text\"")?;
+                Ok(())
+            })
+            .unwrap();
+    }
+    let rows = SettingsStore::open_read_only(&path)
+        .unwrap()
+        .read_all()
+        .unwrap();
+    let profile = rows
+        .profiles
+        .iter()
+        .position(|r| r.id == "CANARY-profile")
+        .unwrap();
+    let replacement = rows
+        .replacements
+        .iter()
+        .position(|r| r.match_text == "CANARY-match")
+        .unwrap();
+    let error = SettingsDb::open(&path, PLATFORM, device()).unwrap_err();
+    assert_eq!(error.kind, UnreadableKind::Invalid);
+    let paths: Vec<(PathBuf, KeyPath)> = error
+        .diagnostics
+        .0
+        .iter()
+        .map(|d| (d.file.clone(), d.path.clone()))
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            (
+                PathBuf::from("profiles"),
+                KeyPath::root().key("profiles").index(profile)
+            ),
+            (
+                PathBuf::from("dictionary"),
+                KeyPath::root().key("replacements").index(replacement)
+            ),
+        ]
+    );
+    assert!(!error.to_string().contains("CANARY"), "{error}");
+}
+
+#[test]
+fn a_commit_made_while_the_app_opens_is_not_missed() {
+    // 앱이 `data_version` 을 재고 행을 읽는 사이에 CLI 가 커밋한다. 읽은 값에 들었든 다음 `poll` 이 읽든, 실행 중
+    // 설정에는 반드시 들어야 한다(config.md 「다른 프로세스가 쓴 변경」).
+    let (_dir, path) = temp();
+    drop(open(&path));
+    let cli_path = path.clone();
+    BETWEEN_VERSION_AND_READ.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            let mut cli = SettingsStore::open_existing(&cli_path).unwrap();
+            write(
+                &mut cli,
+                device(),
+                PLATFORM,
+                Edit::Import(set_key("vad.pause_ms", json!(321))),
+            )
+            .unwrap();
+        }));
+    });
+    let Opened { mut db, loaded, .. } = open(&path);
+    assert!(
+        BETWEEN_VERSION_AND_READ.with(|hook| hook.borrow().is_none()),
+        "시험 전제: 커밋이 열기 도중에 들었다"
+    );
+    let running = match db.poll() {
+        Some(read) => read.unwrap(),
+        None => loaded,
+    };
+    assert_eq!(
+        running.set.config.vad.pause_ms, 321,
+        "CLI 커밋을 감시가 다시 읽어야 한다"
+    );
+}
+
+thread_local! {
+    static BETWEEN_VERSION_AND_READ: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// [`SettingsDb::open_with`] 가 `data_version` 을 잰 뒤, 행을 읽기 전에 부른다. 시험이 그 사이에 다른 연결의 커밋을
+/// 끼워 넣는 자리다.
+pub(super) fn between_version_and_read() {
+    let hook = BETWEEN_VERSION_AND_READ.with(|hook| hook.borrow_mut().take());
+    if let Some(hook) = hook {
+        hook();
+    }
 }
 
 // --- 쓰기 경로 -------------------------------------------------------------------------
@@ -419,6 +536,77 @@ fn poll_sees_other_connections_commits_but_not_its_own() {
     put_raw_document(&path, "config", r#"{"stt":{"default":"nowhere"}}"#);
     let failed = app.poll().expect("다른 연결의 커밋");
     assert!(failed.unwrap_err().has_errors());
+    assert!(
+        app.poll().is_none(),
+        "틀린 값은 한 번만 알린다(2초마다 다시 알리지 않는다)"
+    );
+}
+
+#[test]
+fn a_transient_read_error_is_retried_on_the_next_poll() {
+    let (_dir, path) = temp();
+    let mut app = open(&path).db;
+    let mut cli = SettingsStore::open_existing(&path).unwrap();
+    write(
+        &mut cli,
+        device(),
+        PLATFORM,
+        Edit::Import(set_key("vad.pause_ms", json!(321))),
+    )
+    .unwrap();
+
+    // 잠깐 난 SQLite 오류(I/O, busy): 알리지 않고 이전 설정을 쓰며, 그 커밋을 읽은 것으로 치지 않는다.
+    let transient = |_: &SettingsStore, _: Platform| {
+        Err(Unreadable::new(UnreadableKind::Corrupt, "disk I/O error"))
+    };
+    assert!(app.poll_with(transient).is_none());
+    let reloaded = app
+        .poll()
+        .expect("다음 틱에 같은 커밋을 다시 읽는다")
+        .unwrap();
+    assert_eq!(reloaded.set.config.vad.pause_ms, 321);
+    assert!(app.poll().is_none());
+}
+
+#[test]
+fn undoing_the_first_import_of_an_empty_document_part_removes_its_row() {
+    // 처음 값에 없는 문서 몫(`prompt_styles`)을 처음 가져온 뒤 되돌리면 행이 사라져야 한다(행이 없으면 빈 문서).
+    // 행이 남으면 되돌리기가 아무것도 하지 않은 셈이다.
+    let (_dir, path) = temp();
+    let mut db = open(&path).db;
+    assert!(
+        stored(&path).prompt_styles.is_empty(),
+        "시험 전제: 처음 값에 스타일이 없다"
+    );
+    let document_names = || -> Vec<String> {
+        SettingsStore::open_read_only(&path)
+            .unwrap()
+            .read_all()
+            .unwrap()
+            .documents
+            .into_iter()
+            .map(|row| row.name)
+            .collect()
+    };
+    assert!(!document_names().contains(&"prompt_styles".to_owned()));
+
+    let mut styles = talkloft_config::settings::Document::new();
+    styles.insert("version".into(), json!(1));
+    let record = db
+        .write(Edit::Import(Change::ReplaceParts(vec![
+            PartValue::PromptStyles(styles),
+        ])))
+        .unwrap()
+        .change
+        .unwrap();
+    assert!(document_names().contains(&"prompt_styles".to_owned()));
+
+    db.write(Edit::Undo(record.id)).unwrap();
+    assert!(
+        !document_names().contains(&"prompt_styles".to_owned()),
+        "빈 문서로 되돌린 몫은 행을 지운다(톰스톤)"
+    );
+    assert!(stored(&path).prompt_styles.is_empty());
 }
 
 // --- 읽지 못함의 선택지 ----------------------------------------------------------------

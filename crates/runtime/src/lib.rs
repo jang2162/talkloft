@@ -27,7 +27,7 @@ mod tests;
 pub use assembly::{Assembly, AssemblyError, DEFAULT_STT_TIMEOUT, KeyProblem};
 pub use paths::{Paths, PathsError};
 pub use runtime::{
-    ReloadOutcome, Runtime, RuntimeError, RuntimeOptions, SettingsSource, SettingsWriteError,
-    SettingsWritten, StartupReport,
+    ReloadOutcome, Runtime, RuntimeError, RuntimeOptions, SettingsReadError, SettingsSource,
+    SettingsWriteError, SettingsWritten, StartupReport,
 };
 pub use secrets::{SecretError, Secrets};

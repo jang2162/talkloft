@@ -304,7 +304,8 @@ mod tests {
     #[test]
     fn the_same_list_is_offered_again_while_a_registration_failed() {
         let mut sync = started("right_option");
-        // 지난 등록에 실패가 있다(다른 앱이 키를 쥐고 있었다). 「다시 읽기」면 같은 목록도 넘겨 다시 시도한다.
+        // 지난 등록에 실패가 있다(다른 앱이 키를 쥐고 있었다). 설정이 바뀌거나 「다시 시도」를 누르면 같은 목록도
+        // 넘겨 다시 시도한다(hotkeys-profiles.md 「녹음 단축키 동작 방식」).
         assert_eq!(
             sync.offer(list("right_option"), true),
             Some(list("right_option"))

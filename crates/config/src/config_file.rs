@@ -7,6 +7,7 @@
 //! (`settings` 모듈의 `fill::built_in_config`, config.md 「기본 설정」).
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,7 @@ use crate::apps::AppSet;
 use crate::diagnostic::KeyPath;
 use crate::hotkey::{HotkeyAction, HotkeyBinding, HotkeyMode, HotkeyOrigin, RegisteredHotkey};
 use crate::platform::Platform;
+use crate::redact::RedactedOption;
 use crate::secret::SecretRef;
 use crate::version::{CURRENT_VERSION, FileKind};
 
@@ -235,7 +237,7 @@ pub enum SttDevice {
 }
 
 /// STT 제공자. `model`(카탈로그 ID)과 `model_path`(카탈로그 밖 모델, D-22) 중 하나만 쓴다.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 pub struct SttProviderConfig {
     #[serde(rename = "type")]
     pub kind: SttProviderType,
@@ -250,6 +252,20 @@ pub struct SttProviderConfig {
     /// 조각 하나의 전사 시간 제한. 넘기면 체인의 다음 칸으로 간다. 없으면 runtime 의 기본값.
     #[serde(default)]
     pub timeout_ms: Option<u32>,
+}
+
+// `model_path` 는 사용자 이름이 들 수 있는 파일 경로라 가린다(`redact.rs` 머리의 경로 규칙).
+impl fmt::Debug for SttProviderConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SttProviderConfig")
+            .field("kind", &self.kind)
+            .field("model", &self.model)
+            .field("model_path", &RedactedOption(self.model_path.as_deref()))
+            .field("quant", &self.quant)
+            .field("device", &self.device)
+            .field("timeout_ms", &self.timeout_ms)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]

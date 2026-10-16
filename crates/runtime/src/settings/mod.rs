@@ -411,8 +411,12 @@ impl SettingsDb {
         } else {
             false
         };
-        let loaded = read_checked(&store, platform)?;
+        // `data_version` 을 행보다 먼저 잰다. 사이에 다른 연결이 커밋하면 다음 `poll` 이 한 번 더 읽을 뿐이다. 거꾸로
+        // 재면 그 커밋이 기억한 판에는 들고 읽은 값에는 없어, 다음 변경 전까지 다시 읽지 않는다.
         let data_version = store.data_version().map_err(corrupt)?;
+        #[cfg(test)]
+        tests::between_version_and_read();
+        let loaded = read_checked(&store, platform)?;
         Ok(Opened {
             db: Self {
                 store,
@@ -432,7 +436,17 @@ impl SettingsDb {
 
     /// 다른 연결이 커밋했으면(`PRAGMA data_version` 이 바뀌었으면) 다시 읽는다. 바뀌지 않았으면 `None`. 앱은 2초마다
     /// 부른다. 다시 읽은 설정이 검증에 실패하면 그 진단이고, 부르는 쪽은 마지막으로 정상이던 설정을 계속 쓴다.
+    ///
+    /// 내용 오류는 그 커밋을 읽은 것으로 쳐 한 번만 알린다. 행을 읽다 난 SQLite 오류(잠깐 난 I/O·busy)는 읽은 것으로
+    /// 치지 않고 `None` 이다 — 다음 틱에 같은 커밋을 다시 읽는다.
     pub fn poll(&mut self) -> Option<Result<LoadedSettings, Diagnostics>> {
+        self.poll_with(read_checked)
+    }
+
+    fn poll_with(
+        &mut self,
+        read: impl FnOnce(&SettingsStore, Platform) -> Result<LoadedSettings, Unreadable>,
+    ) -> Option<Result<LoadedSettings, Diagnostics>> {
         let version = match self.store.data_version() {
             Ok(version) => version,
             Err(error) => {
@@ -443,8 +457,19 @@ impl SettingsDb {
         if version == self.data_version {
             return None;
         }
-        self.data_version = version;
-        Some(self.read())
+        match read(&self.store, self.platform) {
+            Err(unreadable) if unreadable.kind == UnreadableKind::Corrupt => {
+                tracing::warn!(
+                    kind = unreadable.kind.as_str(),
+                    "settings not reread; retrying on the next poll"
+                );
+                None
+            }
+            read => {
+                self.data_version = version;
+                Some(read.map_err(Unreadable::diagnostics_or_detail))
+            }
+        }
     }
 
     /// 바뀌었는지와 상관없이 다시 읽는다.

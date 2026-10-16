@@ -126,3 +126,23 @@ fn settings_value_types_debug_hide_prompt_content_and_window_titles() {
         printed[1]
     );
 }
+
+/// `model_path` 는 사용자 이름이 들 수 있는 파일 경로라 `Debug` 에 싣지 않는다(`redact.rs` 머리의 경로 규칙).
+/// `ConfigSet`·`LoadedSettings` 를 통째로 찍어도 이 타입의 `Debug` 를 지난다.
+#[test]
+fn stt_provider_debug_hides_the_model_path() {
+    use talkloft_config::config_file::{SttDevice, SttProviderConfig, SttProviderType};
+    let provider = SttProviderConfig {
+        kind: SttProviderType::TranscribeCpp,
+        model: None,
+        model_path: Some("/Users/CANARY/models/m.gguf".into()),
+        quant: Some("q5_0".into()),
+        device: SttDevice::Auto,
+        timeout_ms: Some(9000),
+    };
+    for debug in [format!("{provider:?}"), format!("{provider:#?}")] {
+        assert!(!debug.contains(CANARY), "{debug}");
+        assert!(debug.contains("model_path"), "{debug}");
+        assert!(debug.contains("q5_0"), "다른 필드는 그대로 보인다: {debug}");
+    }
+}

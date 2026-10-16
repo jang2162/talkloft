@@ -11,7 +11,7 @@ use talkloft_core::TraceRecorder;
 use talkloft_engine::TranscribeCppStt;
 use talkloft_engine::models::ModelStore;
 use talkloft_engine::supervisor::{EngineSupervisor, SupervisorOptions};
-use talkloft_store::{DeviceId, Store};
+use talkloft_store::{DeviceId, SettingsChange, SettingsChangeId, Store};
 
 use crate::assembly::{Assembly, AssemblyError, KeyProblem};
 use crate::audio;
@@ -101,6 +101,19 @@ pub struct SettingsWritten {
     pub outcome: ReloadOutcome,
 }
 
+/// 설정 DB 읽기([`Runtime::stored_settings`], [`Runtime::settings_changes`], [`Runtime::settings_change`])의 오류.
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsReadError {
+    /// 설정 DB 없이 띄운 runtime(`talkloft eval`)이다.
+    #[error("이 실행은 설정 DB 없이 떴다")]
+    NoDatabase,
+    /// 저장된 값을 읽지 못했거나 검증에 실패했다(다른 판 실행 파일이 쓴 틀린 값 등). 실행 중 구성은 그대로다.
+    #[error("저장된 설정을 읽지 못했다:\n{0}")]
+    Stored(Diagnostics),
+    #[error("설정 DB: {0}")]
+    Store(#[from] talkloft_store::Error),
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsWriteError {
     #[error(transparent)]
@@ -138,6 +151,8 @@ pub struct Runtime {
     /// 변경」). `SettingsSource::Fixed` 면 없다.
     settings: Option<Mutex<SettingsDb>>,
     fixed: Option<Settings>,
+    /// 이번 실행에서 설정 DB를 새로 만들어 처음 값을 넣었다([`StartupReport::settings_created`] 와 같다).
+    settings_created: bool,
     /// 실행 중 설정 바꾸기(쓰기, 다시 읽기)를 하나씩 한다. 겹치면 먼저 읽은 쪽이 나중에 바꿔 넣어 오래된 구성이 이길
     /// 수 있다(config.md 「다시 읽기는 한 번에 하나씩」).
     pub(crate) reload_lock: Mutex<()>,
@@ -204,6 +219,7 @@ impl Runtime {
             current: RwLock::new(Arc::new(assembly)),
             settings: db.map(Mutex::new),
             fixed,
+            settings_created,
             reload_lock: Mutex::new(()),
             paths,
             platform,
@@ -267,6 +283,43 @@ impl Runtime {
             .write(edit)?;
         let outcome = self.replace(Ok(written.loaded.clone()));
         Ok(SettingsWritten { written, outcome })
+    }
+
+    /// 이번 실행에서 설정 DB를 새로 만들어 처음 값을 넣었는가. 첫 실행 안내의 안내 모드가 쓴다(onboarding.md
+    /// 「준비 상태와 다시 실행」). 설정 DB 없이 띄웠으면 `false`.
+    pub fn settings_created(&self) -> bool {
+        self.settings_created
+    }
+
+    /// 지금 설정 DB에 저장된 값과, 그것에 기본값을 채워 검증한 설정. 설정 화면의 가져오기·되돌리기 미리보기의 바탕이다
+    /// (`talkloft_config::settings::import`, [`crate::settings::undo_preview`]). 실행 중 구성과 달리 다른 프로세스가
+    /// 방금 쓴 값도 감시를 기다리지 않고 보인다. 쓰기 경로와 같은 연결에서 읽는다.
+    pub fn stored_settings(&self) -> Result<LoadedSettings, SettingsReadError> {
+        self.with_settings_db(|db| db.read().map_err(SettingsReadError::Stored))
+    }
+
+    /// 최근 변경 기록(새 것부터, 최대 `limit` 개. 설정 DB에는 최근 50개만 남는다).
+    pub fn settings_changes(&self, limit: u32) -> Result<Vec<SettingsChange>, SettingsReadError> {
+        self.with_settings_db(|db| Ok(db.store().recent_changes(limit)?))
+    }
+
+    /// 변경 기록 하나. 없으면(밀려났거나 모르는 ID) `None`.
+    pub fn settings_change(
+        &self,
+        id: &SettingsChangeId,
+    ) -> Result<Option<SettingsChange>, SettingsReadError> {
+        self.with_settings_db(|db| Ok(db.store().get_change(id)?))
+    }
+
+    fn with_settings_db<T>(
+        &self,
+        read: impl FnOnce(&SettingsDb) -> Result<T, SettingsReadError>,
+    ) -> Result<T, SettingsReadError> {
+        let db = self
+            .settings
+            .as_ref()
+            .ok_or(SettingsReadError::NoDatabase)?;
+        read(&db.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// 읽은 설정으로 구성을 바꿔 넣는다. `reload_lock` 을 쥔 채 부른다.

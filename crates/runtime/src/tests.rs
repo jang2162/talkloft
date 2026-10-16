@@ -374,6 +374,71 @@ fn another_processes_commit_is_picked_up_by_polling() {
 }
 
 #[test]
+fn stored_settings_and_change_records_are_read_through_the_runtime() {
+    // 3차(설정 화면·첫 실행 안내)가 쓰는 읽기: 지금 저장된 값, 변경 기록 목록과 한 건, 새로 만들었는지.
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, _) =
+        Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
+    assert!(runtime.settings_created());
+    assert_eq!(
+        runtime.stored_settings().unwrap().settings,
+        talkloft_config::settings::initial_settings(Platform::MacOs)
+    );
+    assert!(runtime.settings_changes(10).unwrap().is_empty());
+
+    let record = runtime
+        .write_settings(Edit::Import(Change::AddTerm("Tauri".into())))
+        .unwrap()
+        .written
+        .change
+        .unwrap();
+    runtime
+        .write_settings(Edit::Screen(set_key("vad.pause_ms", json!(321))))
+        .unwrap();
+    let stored = runtime.stored_settings().unwrap();
+    assert!(
+        stored
+            .settings
+            .dictionary
+            .vocabulary
+            .contains(&"Tauri".to_owned())
+    );
+    assert_eq!(stored.set.config.vad.pause_ms, 321);
+    let changes = runtime.settings_changes(10).unwrap();
+    assert_eq!(
+        changes.iter().map(|c| c.id).collect::<Vec<_>>(),
+        [record.id],
+        "화면 쓰기는 기록에 없다"
+    );
+    assert_eq!(
+        runtime.settings_change(&record.id).unwrap().unwrap().kinds,
+        ["dictionary"]
+    );
+    let missing: talkloft_store::SettingsChangeId = "01JBBBBBBBBBBBBBBBBBBBBBBB".parse().unwrap();
+    assert!(runtime.settings_change(&missing).unwrap().is_none());
+
+    // 다른 연결이 쓴 값도 감시를 기다리지 않고 지금 저장된 값으로 보인다.
+    let mut cli = SettingsStore::open_existing(dir.path().join("data/settings.db")).unwrap();
+    settings::write(
+        &mut cli,
+        runtime.device_id(),
+        Platform::MacOs,
+        Edit::Import(set_key("vad.pause_ms", json!(280))),
+    )
+    .unwrap();
+    assert_eq!(
+        runtime.stored_settings().unwrap().set.config.vad.pause_ms,
+        280
+    );
+    assert_eq!(runtime.settings_changes(10).unwrap().len(), 2);
+    drop(runtime);
+
+    let (again, _) =
+        Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
+    assert!(!again.settings_created());
+}
+
+#[test]
 fn a_fixed_settings_runtime_has_no_database_and_no_write_path() {
     let dir = tempfile::tempdir().unwrap();
     let mut options = options(dir.path(), Arc::new(MemorySecretStore::new()));
@@ -393,6 +458,15 @@ fn a_fixed_settings_runtime_has_no_database_and_no_write_path() {
     assert!(matches!(
         runtime.write_settings(Edit::Screen(set_key("vad.pause_ms", json!(1)))),
         Err(SettingsWriteError::NoDatabase)
+    ));
+    assert!(!runtime.settings_created());
+    assert!(matches!(
+        runtime.stored_settings(),
+        Err(SettingsReadError::NoDatabase)
+    ));
+    assert!(matches!(
+        runtime.settings_changes(10),
+        Err(SettingsReadError::NoDatabase)
     ));
 }
 

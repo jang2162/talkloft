@@ -82,7 +82,8 @@ pub struct Services {
     download_percent: Mutex<Option<u8>>,
     /// 기기 사양은 실행 중에 바뀌지 않아 한 번만 잰다.
     pub meets_spec: Option<bool>,
-    /// 내용 디버그 로그. 로그를 걸지 못했으면 `None`. 끝 시각은 다시 읽기가 `Logging::apply_config` 로 바꾼다.
+    /// 내용 디버그 로그. 로그를 걸지 못했으면 `None`. 끝 시각은 설정이 바뀔 때(쓰기 경로·다른 프로세스가 쓴 변경 감시)
+    /// `after_settings_change` 가 `Logging::apply_config` 로 바꾼다.
     content: Option<ContentLog>,
     last_content_debug: Mutex<Option<ContentDebugStatus>>,
     tray: OnceLock<Tray>,

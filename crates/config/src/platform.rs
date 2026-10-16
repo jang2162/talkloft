@@ -21,7 +21,8 @@ impl Platform {
     pub const fn default_record_keys(self) -> &'static str {
         match self {
             Self::MacOs => "right_option",
-            Self::Windows => "right_alt",
+            // 왼쪽 Ctrl + Windows 키. 수정 키 단독 조합이라 다른 앱 단축키와 겹치지 않는다(hotkeys-profiles.md).
+            Self::Windows => "left_ctrl+cmd",
         }
     }
 }

@@ -230,3 +230,61 @@ fn more_particles_from_review() {
     // 목록에 없는 글자가 붙으면 여전히 다른 단어다.
     assert_eq!(apply(rules, "노드제이에스"), "노드제이에스");
 }
+
+/// 결정 11: 복수 접미사 `들`과 `하다` 활용형도 조사처럼 붙으면 치환한다.
+#[test]
+fn plural_suffix_keeps_trailing_particle() {
+    let rules = vec![rule("컴포넌트", "component")];
+    for (input, expected) in [
+        ("컴포넌트들", "component들"),
+        ("컴포넌트들을", "component들을"),
+        ("컴포넌트들이", "component들이"),
+        ("컴포넌트들로", "component들로"),
+    ] {
+        assert_eq!(apply(rules.clone(), input), expected, "{input}");
+    }
+}
+
+#[test]
+fn verb_forms_are_replaced() {
+    let rules = vec![rule("커밋", "commit")];
+    for (input, expected) in [
+        ("커밋해", "commit해"),
+        ("커밋해요", "commit해요"),
+        ("커밋해서", "commit해서"),
+        ("커밋해서는", "commit해서는"),
+        ("커밋했어", "commit했어"),
+        ("커밋했습니다", "commit했습니다"),
+        ("커밋하는", "commit하는"),
+        ("커밋할", "commit할"),
+        ("커밋할 때", "commit할 때"),
+        ("커밋한", "commit한"),
+        ("커밋합니다", "commit합니다"),
+        ("커밋하다", "commit하다"),
+        ("커밋하다가", "commit하다가"),
+        ("커밋하고", "commit하고"),
+        ("커밋하지만", "commit하지만"),
+    ] {
+        assert_eq!(apply(rules.clone(), input), expected, "{input}");
+    }
+}
+
+/// 「하」로 시작하는 다른 낱말은 활용형이 아니다. 접두 일치로 잡으면 여기서 깨진다.
+#[test]
+fn ha_words_are_not_verb_forms() {
+    let rules = vec![rule("커밋", "commit")];
+    for input in ["커밋하나", "커밋하늘", "커밋하루", "커밋하우스", "커밋해변"]
+    {
+        assert_eq!(apply(rules.clone(), input), input, "{input}");
+    }
+}
+
+#[test]
+fn verb_forms_respect_particles_false() {
+    let rules = vec![Replacement {
+        particles: false,
+        ..rule("커밋", "commit")
+    }];
+    assert_eq!(apply(rules.clone(), "커밋해"), "커밋해");
+    assert_eq!(apply(rules, "커밋 해"), "commit 해");
+}

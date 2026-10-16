@@ -21,6 +21,31 @@ fn provider(server: &MockServer) -> AnthropicLlm {
     .unwrap()
 }
 
+fn provider_for(server: &MockServer, model: &str) -> AnthropicLlm {
+    AnthropicLlm::new(
+        "anthropic-fast",
+        Some(&format!("{}/v1", server.uri())),
+        model,
+        key(),
+    )
+    .unwrap()
+}
+
+/// 받은 요청 본문들.
+async fn bodies(server: &MockServer) -> Vec<serde_json::Value> {
+    let requests = server.received_requests().await.unwrap();
+    requests.iter().map(|r| r.body_json().unwrap()).collect()
+}
+
+/// 본문에서 내용(`system`·`messages`)과 `model` 을 뺀 나머지 = 매개변수.
+fn params_of(body: &serde_json::Value) -> serde_json::Value {
+    let mut params = body.as_object().unwrap().clone();
+    for key in ["model", "system", "messages"] {
+        params.remove(key);
+    }
+    serde_json::Value::Object(params)
+}
+
 fn ok_body(content: serde_json::Value, stop_reason: &str) -> serde_json::Value {
     json!({
         "id": "msg_1",
@@ -181,8 +206,9 @@ async fn empty_content_is_invalid_output() {
 }
 
 #[tokio::test]
-async fn omits_temperature_and_thinking_by_default_and_sends_effort_when_set() {
-    // Opus 4.7 이후·Sonnet 5 이후 등은 기본값이 아닌 temperature 에 400 을 낸다.
+async fn omits_thinking_and_sends_effort_only_when_set() {
+    // 결정 3: `effort` 는 생략하면 보내지 않는다. `thinking` 은 보내지 않는다 — 끄는 방법이 모델마다 달라
+    // (Opus 5.5 는 끌 수 없다) 지연은 effort 로만 줄인다.
     let server = MockServer::start().await;
     mount_ok(
         &server,
@@ -200,14 +226,115 @@ async fn omits_temperature_and_thinking_by_default_and_sends_effort_when_set() {
         .await
         .unwrap();
 
-    let requests = server.received_requests().await.unwrap();
-    let bodies: Vec<serde_json::Value> = requests.iter().map(|r| r.body_json().unwrap()).collect();
+    let bodies = bodies(&server).await;
     for body in &bodies {
-        assert!(body.get("temperature").is_none(), "{body}");
         assert!(body.get("thinking").is_none(), "{body}");
     }
     assert!(bodies[0].get("output_config").is_none(), "{}", bodies[0]);
     assert_eq!(bodies[1]["output_config"], json!({ "effort": "low" }));
+}
+
+#[tokio::test]
+async fn sends_temperature_only_to_models_that_accept_sampling_parameters() {
+    // 결정 3: `temperature` 0 은 받는 모델에만 보낸다. Claude 4.7 이후(Opus 4.7·4.8·5·5.5, Sonnet 5,
+    // Fable)는 보내기만 해도, Sonnet 5.5·Haiku 5.5 는 기본값이 아니면 400 이다. 모르는 모델은 보내지 않는다 —
+    // 새 모델일수록 거부하고, 빠뜨려도 400 은 나지 않는다.
+    let cases = [
+        ("claude-fable-5-1", false),
+        ("claude-fable-5", false),
+        ("claude-opus-5-5", false),
+        ("claude-opus-5", false),
+        ("claude-opus-4-8", false),
+        ("claude-opus-4-7", false),
+        ("claude-sonnet-5-5", false),
+        ("claude-sonnet-5", false),
+        ("claude-haiku-5-5", false),
+        ("claude-fast", false),
+        ("claude-opus-6", false),
+        ("claude-opus-4-6", true),
+        ("claude-sonnet-4-6", true),
+        ("claude-haiku-4-5", true),
+        ("claude-haiku-4-5-20251001", true),
+        ("claude-sonnet-4-5-20250929", true),
+        ("claude-opus-4-1-20250805", true),
+        ("claude-opus-4-20250514", true),
+        ("claude-sonnet-4-0", true),
+        ("claude-3-5-haiku-latest", true),
+        ("claude-3-7-sonnet-20250219", true),
+        // Bedrock·Vertex 꼴 이름도 같은 모델로 본다.
+        ("anthropic.claude-haiku-4-5-20251001-v1:0", true),
+        ("us.anthropic.claude-opus-4-7", false),
+        ("claude-sonnet-4-6@default", true),
+        // 접두어만 같은 다른 버전(4-60 등)은 아니다.
+        ("claude-sonnet-4-60", false),
+    ];
+    for (model, sends) in cases {
+        let server = MockServer::start().await;
+        mount_ok(
+            &server,
+            ok_body(json!([{ "type": "text", "text": "x" }]), "end_turn"),
+        )
+        .await;
+        provider_for(&server, model)
+            .complete(request(), CancelToken::new())
+            .await
+            .unwrap();
+        let body = &bodies(&server).await[0];
+        if sends {
+            assert_eq!(body["temperature"], json!(0.0), "{model}: {body}");
+        } else {
+            assert!(body.get("temperature").is_none(), "{model}: {body}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn request_params_are_exactly_the_sent_parameters() {
+    // 결정 3: 트레이스 `llm_params_json` 에는 제공자가 실제로 보낸 매개변수만 남긴다.
+    let cases = [
+        ("claude-opus-5-5", Some("low")),
+        ("claude-opus-5-5", None),
+        ("claude-haiku-4-5", None),
+        ("claude-sonnet-4-6", Some("max")),
+    ];
+    for (model, effort) in cases {
+        let server = MockServer::start().await;
+        mount_ok(
+            &server,
+            ok_body(json!([{ "type": "text", "text": "x" }]), "end_turn"),
+        )
+        .await;
+        let mut llm = provider_for(&server, model);
+        if let Some(effort) = effort {
+            llm = llm.with_effort(effort);
+        }
+        let req = request();
+        let recorded = llm.request_params(&req).unwrap();
+        llm.complete(req, CancelToken::new()).await.unwrap();
+        let body = &bodies(&server).await[0];
+        assert_eq!(recorded, params_of(body), "{model} {effort:?}");
+        assert_eq!(recorded["max_tokens"], 128, "{model}");
+    }
+}
+
+#[tokio::test]
+async fn request_params_are_none_when_no_request_is_sent() {
+    // 키가 없으면 요청 없이 `Auth` 로 끝난다. 보낸 매개변수가 없다.
+    let server = MockServer::start().await;
+    let llm = AnthropicLlm::new(
+        "anthropic-fast",
+        Some(&format!("{}/v1", server.uri())),
+        "claude-haiku-4-5",
+        None,
+    )
+    .unwrap();
+    assert_eq!(llm.request_params(&request()), None);
+    let error = llm
+        .complete(request(), CancelToken::new())
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Auth);
+    assert!(server.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]

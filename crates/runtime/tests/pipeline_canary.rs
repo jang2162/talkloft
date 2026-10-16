@@ -134,7 +134,8 @@ async fn canary_utterance_reaches_only_the_content_log() {
     assert!(!report.created_files.is_empty(), "첫 실행이어야 한다");
     assert!(!logging.content().is_active());
 
-    // 사람이 설정 파일을 고친다: LLM 체인을 로컬 제공자 하나로, 그 주소를 가짜 서버로, 내용 디버그 모드를 1시간.
+    // 사람이 설정 파일을 고친다: LLM 체인을 로컬 제공자 하나로, 그 주소를 가짜 서버로, 추론 끄기(`reasoning_effort`,
+    // 결정 3)를 켜고, 내용 디버그 모드를 1시간.
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
@@ -159,6 +160,11 @@ async fn canary_utterance_reaches_only_the_content_log() {
                 .replacen(
                     "base_url: http://localhost:11434/v1",
                     &format!("base_url: {}/v1", server.uri()),
+                    1,
+                )
+                .replacen(
+                    "model: qwen3:8b\n",
+                    "model: qwen3:8b\n      reasoning_effort: none\n",
                     1,
                 )
                 .replacen(
@@ -260,9 +266,30 @@ async fn canary_utterance_reaches_only_the_content_log() {
     let requests = server.received_requests().await.unwrap();
     assert_eq!(requests.len(), 1);
     assert!(String::from_utf8_lossy(&requests[0].body).contains(MARK));
+    // 결정 3: 트레이스 `llm_params_json` 은 제공자가 실제로 보낸 매개변수(본문에서 내용과 `model` 을 뺀 것)다.
+    let mut sent: serde_json::Value = requests[0].body_json().unwrap();
+    let sent = sent.as_object_mut().unwrap();
+    sent.remove("model");
+    sent.remove("messages");
+    assert_eq!(
+        sent["reasoning_effort"], "none",
+        "설정의 reasoning_effort 가 요청에 없다"
+    );
+    assert_eq!(sent["temperature"], serde_json::json!(0.0));
     {
         let store = runtime.store().lock().unwrap();
         let row = store.get_utterance(&id).unwrap().expect("발화 행");
+        let recorded: serde_json::Value = serde_json::from_str(
+            row.fields
+                .llm_params_json
+                .as_deref()
+                .expect("llm_params_json"),
+        )
+        .unwrap();
+        assert_eq!(
+            recorded,
+            serde_json::json!([{ "provider": "local", "params": sent }])
+        );
         assert!(row.fields.raw_text.unwrap().expose().contains(MARK));
         assert!(row.fields.final_text.unwrap().expose().contains(MARK));
         let latest = store.latest_correction(&id).unwrap().expect("수정 행");

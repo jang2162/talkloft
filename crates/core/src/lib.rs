@@ -41,7 +41,8 @@ pub use sensitive::Sensitive;
 pub use session::{RecordingSession, SessionOutput};
 pub use stt::{SttCapabilities, SttProvider, SttRequest, SttResult};
 pub use trace::{
-    GuardRecord, LlmTrace, Outcome, RecordError, RecordHandle, Trace, TraceContext, TraceRecorder,
+    GuardRecord, LlmTrace, Outcome, RecordError, RecordHandle, SentParams, Trace, TraceContext,
+    TraceRecorder,
 };
 pub use transcriber::{
     ChunkTrace, StreamingTranscriber, SttProvenance, SttSettings, Transcript, TranscriptStatus,

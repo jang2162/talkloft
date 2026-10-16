@@ -15,6 +15,25 @@ fn provider(server: &MockServer) -> OpenAiCompatibleLlm {
     OpenAiCompatibleLlm::new("local", &format!("{}/v1", server.uri()), "qwen3:8b", key()).unwrap()
 }
 
+fn provider_for(server: &MockServer, model: &str) -> OpenAiCompatibleLlm {
+    OpenAiCompatibleLlm::new("openai-fast", &format!("{}/v1", server.uri()), model, key()).unwrap()
+}
+
+/// 받은 요청 본문들.
+async fn bodies(server: &MockServer) -> Vec<serde_json::Value> {
+    let requests = server.received_requests().await.unwrap();
+    requests.iter().map(|r| r.body_json().unwrap()).collect()
+}
+
+/// 본문에서 내용(`messages`)과 `model` 을 뺀 나머지 = 매개변수.
+fn params_of(body: &serde_json::Value) -> serde_json::Value {
+    let mut params = body.as_object().unwrap().clone();
+    for key in ["model", "messages"] {
+        params.remove(key);
+    }
+    serde_json::Value::Object(params)
+}
+
 fn ok_body(content: serde_json::Value, finish_reason: &str) -> serde_json::Value {
     json!({
         "id": "chatcmpl-1",
@@ -138,6 +157,71 @@ async fn sends_reasoning_effort_only_when_set() {
     let bodies: Vec<serde_json::Value> = requests.iter().map(|r| r.body_json().unwrap()).collect();
     assert!(bodies[0].get("reasoning_effort").is_none(), "{}", bodies[0]);
     assert_eq!(bodies[1]["reasoning_effort"], "none");
+}
+
+#[tokio::test]
+async fn omits_temperature_for_openai_reasoning_models() {
+    // 결정 3: OpenAI 추론 모델(o·gpt-5 계열 이후)은 1 이 아닌 `temperature` 를 거부한다. 로컬 서버와 그 밖의
+    // 모델은 받으므로 D-12 의 0 을 보낸다. OpenRouter 꼴(`openai/…`)도 같은 모델로 본다.
+    let cases = [
+        ("qwen3:8b", true),
+        ("gpt-4o-mini", true),
+        ("gpt-4.1", true),
+        ("gpt-oss:20b", true),
+        ("gemini-2.5-flash", true),
+        ("llama3.2", true),
+        ("o1", false),
+        ("o3-mini", false),
+        ("o4-mini", false),
+        ("gpt-5", false),
+        ("gpt-5-mini", false),
+        ("gpt-5.1", false),
+        ("gpt-5.5", false),
+        ("gpt-6", false),
+        ("openai/gpt-5-mini", false),
+        ("openai/o3", false),
+        ("GPT-5", false),
+    ];
+    for (model, sends) in cases {
+        let server = MockServer::start().await;
+        mount_ok(&server, ok_body(json!("정리됨"), "stop")).await;
+        provider_for(&server, model)
+            .complete(request(), CancelToken::new())
+            .await
+            .unwrap();
+        let body = &bodies(&server).await[0];
+        if sends {
+            assert_eq!(body["temperature"], json!(0.0), "{model}: {body}");
+        } else {
+            assert!(body.get("temperature").is_none(), "{model}: {body}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn request_params_are_exactly_the_sent_parameters() {
+    // 결정 3: 트레이스 `llm_params_json` 에는 제공자가 실제로 보낸 매개변수만 남긴다. 키가 없어도 보낸다.
+    let cases = [
+        ("qwen3:8b", None),
+        ("qwen3:8b", Some("none")),
+        ("gpt-5-mini", Some("minimal")),
+        ("gpt-5-mini", None),
+    ];
+    for (model, effort) in cases {
+        let server = MockServer::start().await;
+        mount_ok(&server, ok_body(json!("정리됨"), "stop")).await;
+        let mut llm =
+            OpenAiCompatibleLlm::new("local", &format!("{}/v1", server.uri()), model, None)
+                .unwrap();
+        if let Some(effort) = effort {
+            llm = llm.with_reasoning_effort(effort);
+        }
+        let req = request();
+        let recorded = llm.request_params(&req).unwrap();
+        llm.complete(req, CancelToken::new()).await.unwrap();
+        let body = &bodies(&server).await[0];
+        assert_eq!(recorded, params_of(body), "{model} {effort:?}");
+    }
 }
 
 #[tokio::test]

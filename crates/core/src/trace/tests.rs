@@ -62,6 +62,19 @@ fn store_with_device() -> (Arc<Mutex<Store>>, DeviceId) {
     (Arc::new(Mutex::new(store)), device.id)
 }
 
+/// `llm.enabled: false` 프로필의 정리기.
+fn disabled_cleaner() -> Cleaner {
+    let profile: talkloft_config::Profile =
+        serde_json::from_value(serde_json::json!({ "id": "plain", "llm": { "enabled": false } }))
+            .unwrap();
+    Cleaner::new(
+        &profile,
+        &talkloft_config::Prompts::default(),
+        &Dictionary::default(),
+        talkloft_store::PromptVersionSource::AppUpdate,
+    )
+}
+
 /// 기본 프로필(`minimal`, `skip_llm_max_words` 4)의 정리기.
 fn cleaner() -> Cleaner {
     cleaner_skipping(4)
@@ -231,8 +244,14 @@ async fn llm_cleanup_records_attempts_and_tone_shift() {
     let params: serde_json::Value =
         serde_json::from_str(f.llm_params_json.as_ref().unwrap()).unwrap();
     // 입력 「React 고쳤거든요」: ASCII 5글자(→ 2) + 한글 5글자(→ 10) = 12. 2배 + 64 (D-12).
-    assert_eq!(params["max_output_tokens"], 88);
-    assert_eq!(params["temperature"], 0.0);
+    // 값은 제공자가 요청에 실은 것이다(`LlmProvider::request_params`). 가짜는 `sent_by` 로 자기를 밝힌다.
+    assert_eq!(
+        params,
+        serde_json::json!([
+            { "provider": "anthropic-fast", "params": { "sent_by": "anthropic-fast", "max_tokens": 88, "temperature": 0.0 } },
+            { "provider": "local", "params": { "sent_by": "local", "max_tokens": 88, "temperature": 0.0 } },
+        ])
+    );
     assert_eq!(
         local.last_user.lock().unwrap().as_deref(),
         Some("<TRANSCRIPT>React 고쳤거든요</TRANSCRIPT>")
@@ -578,6 +597,80 @@ async fn all_rejected_outputs_end_in_raw() {
             .collect::<Vec<_>>(),
         vec!["length_ratio", "length_ratio"]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn llm_params_list_only_requests_a_provider_sent() {
+    // 결정 3: 트레이스에는 제공자가 실제로 보낸 매개변수만 남긴다. 요청을 만들지 않은 칸(키 없음)과
+    // 예산이 끝나 부르지 않은 칸은 빠진다.
+    let session = record_session(vec![Step::ok("리액트 고쳤거든요", 100)], &[(500, 0, 500)]).await;
+    let mut trace = Trace::from_session(session, &replacer(), context());
+    let keyless = FakeLlm::without_request(
+        "anthropic-fast",
+        vec![Step::err(ProviderError::auth("missing api key"), 0)],
+    );
+    let slow = FakeLlm::new("local", vec![Step::ok("늦음", 5000)]);
+    let skipped = FakeLlm::new("openai-fast", vec![Step::ok("안 불림", 10)]);
+    let chain = LlmChain::new(
+        vec![
+            ChainEntry::new(keyless as Arc<dyn LlmProvider>, Some(ms(1000))),
+            ChainEntry::new(slow as Arc<dyn LlmProvider>, None),
+            ChainEntry::new(skipped.clone() as Arc<dyn LlmProvider>, None),
+        ],
+        ms(1000),
+    );
+    trace
+        .run_llm(&chain, &cleaner_skipping(0), &CancelToken::new())
+        .await;
+    assert_eq!(skipped.calls(), 0);
+
+    let row = trace.to_new_utterance(other_device(), UtteranceStatus::Inserted);
+    let f = &row.fields;
+    let attempts: serde_json::Value =
+        serde_json::from_str(f.llm_attempts_json.as_ref().unwrap().expose()).unwrap();
+    let outcomes: Vec<&str> = attempts
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["outcome"].as_str().unwrap())
+        .collect();
+    assert_eq!(outcomes, ["auth", "timeout", "skipped_budget"]);
+    let params: serde_json::Value =
+        serde_json::from_str(f.llm_params_json.as_ref().unwrap()).unwrap();
+    assert_eq!(
+        params,
+        serde_json::json!([
+            { "provider": "local", "params": { "sent_by": "local", "max_tokens": 88, "temperature": 0.0 } },
+        ])
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn disabled_profile_skips_the_llm_with_reason_disabled() {
+    // 결정 14: 프로필 `llm.enabled: false` 면 LLM 을 부르지 않고 `llm_skipped_reason` 에 `disabled` 를 남긴다.
+    // 짧은 발화 기준보다 먼저 본다 — 짧아도 사유는 「꺼짐」이다.
+    for text in ["리액트 고쳐 줘", "리액트 고쳐 줘 지금 바로 부탁해"] {
+        let session = record_session(vec![Step::ok(text, 100)], &[(500, 0, 500)]).await;
+        let mut trace = Trace::from_session(session, &replacer(), context());
+        let llm = FakeLlm::new("local", vec![Step::ok("정리됨", 100)]);
+        trace
+            .run_llm(
+                &llm_chain(&[&llm]),
+                &disabled_cleaner(),
+                &CancelToken::new(),
+            )
+            .await;
+
+        assert_eq!(llm.calls(), 0, "{text}");
+        let replaced = text.replace("리액트", "React");
+        assert_eq!(trace.outcome(), Outcome::Insert(&replaced.clone().into()));
+        let row = trace.to_new_utterance(other_device(), UtteranceStatus::Inserted);
+        let f = &row.fields;
+        assert_eq!(f.llm_skipped_reason.as_deref(), Some("disabled"), "{text}");
+        assert_eq!(f.final_text.as_ref().unwrap().expose(), &replaced);
+        assert_eq!(f.llm_params_json, None);
+        assert_eq!(f.prompt_version_id, None);
+    }
 }
 
 #[tokio::test(start_paused = true)]

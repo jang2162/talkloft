@@ -16,6 +16,12 @@ pub trait LlmProvider: Send + Sync {
     /// 설정의 제공자 이름(`llm.providers` 의 키). 로그·트레이스에 남는다.
     fn id(&self) -> &str;
     fn capabilities(&self) -> LlmCapabilities;
+    /// `req` 로 [`complete`](Self::complete) 가 요청 본문에 싣는 매개변수(내용·`model` 을 뺀 나머지),
+    /// 요청을 보내지 않을 것이면(키 없음 등) `None`. 트레이스 `llm_params_json` 이 이 값을 그대로 남긴다.
+    ///
+    /// 계약: `complete` 는 이 값과 같은 매개변수를 보내야 한다. 다르면 트레이스가 보내지 않은 값을 기록한다
+    /// (D-12 의 `temperature` 0 을 거부하는 모델처럼). 구현은 본문과 이 값을 한 함수에서 만든다.
+    fn request_params(&self, req: &LlmRequest) -> Option<serde_json::Value>;
     /// HTTP 요청은 `cancel` 이 오면 끊는다. 체인은 타임아웃·예산 초과·취소 때 이 토큰을 켜고 future 를 버린다.
     async fn complete(
         &self,
@@ -29,6 +35,8 @@ pub struct LlmRequest {
     pub system: Sensitive<String>,
     /// few-shot 예시 쌍 + 마지막 user 메시지.
     pub messages: Vec<ChatMessage>,
+    /// 원하는 값(D-12 의 0). 실제로 보낼지는 제공자가 모델을 보고 정한다 — 표본 추출 매개변수를 거부하는
+    /// 모델에는 보내지 않는다. 보낸 값은 [`LlmProvider::request_params`] 로 남는다.
     pub temperature: f32,
     pub max_output_tokens: u32,
 }

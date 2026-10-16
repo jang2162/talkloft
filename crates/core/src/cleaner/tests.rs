@@ -458,6 +458,20 @@ fn short_utterances_skip_the_llm() {
     assert_eq!(never.skip_reason(&"React".into()), None);
 }
 
+#[test]
+fn disabled_profiles_skip_the_llm_before_the_word_count() {
+    // 결정 14: 꺼진 프로필은 길이와 상관없이 `disabled`. 짧은 발화여도 「꺼짐」이 사유다.
+    let mut p = profile(None, None);
+    p.llm.enabled = false;
+    let off = cleaner(&p, &Prompts::default(), &Dictionary::default());
+    assert_eq!(off.skip_reason(&"React".into()), Some(SkipReason::Disabled));
+    assert_eq!(
+        off.skip_reason(&"React 고쳐 줘 지금 바로 부탁해".into()),
+        Some(SkipReason::Disabled)
+    );
+    assert_eq!(SkipReason::Disabled.as_str(), "disabled");
+}
+
 // --- 출력 검사 ---
 
 fn check(c: &Cleaner, input: &str, output: &str) -> Checked {

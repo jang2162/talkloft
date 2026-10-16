@@ -981,6 +981,10 @@ mod tests {
         let mut short = f.clone();
         short.llm_skipped_reason = Some("short_utterance".into());
         assert!(!fell_back(&short));
+        // 결정 14: 꺼진 프로필은 정책으로 건너뛴 것이지 폴백이 아니다.
+        let mut disabled = f.clone();
+        disabled.llm_skipped_reason = Some("disabled".into());
+        assert!(!fell_back(&disabled));
 
         // 사용자가 LLM 도중 취소한 것은 제공자 실패가 아니다(core chain 은 `cancelled` 시도를 남긴다).
         let mut cancelled = f.clone();

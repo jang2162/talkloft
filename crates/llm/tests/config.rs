@@ -3,9 +3,15 @@
 mod common;
 
 use common::*;
-use talkloft_config::config_file::{LlmProviderConfig, LlmProviderType};
+use serde_json::json;
+use talkloft_config::config_file::{
+    AnthropicEffort, LlmProviderConfig, LlmProviderType, ReasoningEffort,
+};
 use talkloft_config::{Config, SecretRef};
+use talkloft_core::CancelToken;
 use talkloft_llm::{AnthropicLlm, BuildError, OpenAiCompatibleLlm, provider_from_config};
+use wiremock::matchers::method;
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn openai_config(base_url: Option<&str>) -> LlmProviderConfig {
     LlmProviderConfig {
@@ -14,6 +20,8 @@ fn openai_config(base_url: Option<&str>) -> LlmProviderConfig {
         model: "qwen3:8b".into(),
         api_key: None,
         timeout_ms: None,
+        effort: None,
+        reasoning_effort: None,
     }
 }
 
@@ -52,6 +60,8 @@ fn rejects_config_of_other_type() {
         model: "m".into(),
         api_key: Some(SecretRef::Keychain("anthropic".into())),
         timeout_ms: None,
+        effort: None,
+        reasoning_effort: None,
     };
     assert_eq!(
         OpenAiCompatibleLlm::from_config("a", &anthropic, None).unwrap_err(),
@@ -83,5 +93,67 @@ fn debug_hides_key_and_base_url_credentials() {
     for out in [format!("{openai:?}"), format!("{anthropic:?}")] {
         assert_no_canary(&out);
         assert!(out.contains("openai") || out.contains("anthropic"), "{out}");
+    }
+}
+
+/// 설정 하나로 만든 제공자가 보낸 요청 본문 하나.
+async fn sent_body(
+    id: &str,
+    config: &LlmProviderConfig,
+    reply: serde_json::Value,
+) -> serde_json::Value {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(reply))
+        .mount(&server)
+        .await;
+    let mut config = config.clone();
+    config.base_url = Some(format!("{}/v1", server.uri()));
+    provider_from_config(id, &config, key())
+        .unwrap()
+        .complete(request(), CancelToken::new())
+        .await
+        .unwrap();
+    server.received_requests().await.unwrap()[0]
+        .body_json()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn config_effort_fields_reach_the_request() {
+    // 결정 3: 설정 선택 필드 `effort`(anthropic)·`reasoning_effort`(openai_compatible). 생략하면 보내지 않는다.
+    let anthropic_reply = json!({
+        "content": [{ "type": "text", "text": "x" }],
+        "stop_reason": "end_turn"
+    });
+    let openai_reply =
+        json!({ "choices": [{ "message": { "content": "x" }, "finish_reason": "stop" }] });
+
+    let mut anthropic = LlmProviderConfig {
+        kind: LlmProviderType::Anthropic,
+        base_url: None,
+        model: "claude-opus-5-5".into(),
+        api_key: None,
+        timeout_ms: None,
+        effort: None,
+        reasoning_effort: None,
+    };
+    let body = sent_body("a", &anthropic, anthropic_reply.clone()).await;
+    assert!(body.get("output_config").is_none(), "{body}");
+    for effort in AnthropicEffort::ALL {
+        anthropic.effort = Some(effort);
+        let body = sent_body("a", &anthropic, anthropic_reply.clone()).await;
+        assert_eq!(body["output_config"], json!({ "effort": effort.as_str() }));
+        assert!(body.get("reasoning_effort").is_none(), "{body}");
+    }
+
+    let mut openai = openai_config(Some("http://unused/v1"));
+    let body = sent_body("o", &openai, openai_reply.clone()).await;
+    assert!(body.get("reasoning_effort").is_none(), "{body}");
+    for effort in ReasoningEffort::ALL {
+        openai.reasoning_effort = Some(effort);
+        let body = sent_body("o", &openai, openai_reply.clone()).await;
+        assert_eq!(body["reasoning_effort"], effort.as_str());
+        assert!(body.get("output_config").is_none(), "{body}");
     }
 }

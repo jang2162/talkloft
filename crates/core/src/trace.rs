@@ -52,8 +52,8 @@ pub struct LlmTrace {
     /// 제공자가 결과를 냈으면 `result.text` 는 출력 검사를 통과해 정리된 텍스트다. 원본은 `raw_output`.
     pub output: LlmOutput,
     pub attempts: Vec<Attempt>,
-    pub temperature: f32,
-    pub max_output_tokens: u32,
+    /// 요청을 보낸 칸마다 그 제공자가 실은 매개변수. `llm_params_json` 이 이 목록이다.
+    pub params: Vec<SentParams>,
     pub elapsed_ms: u64,
     /// 이 요청의 system 프롬프트. 기록할 때 `prompt_version` 에 먼저 저장하고 발화는 그 ID만 가리킨다.
     pub prompt: Arc<AssembledPrompt>,
@@ -61,6 +61,14 @@ pub struct LlmTrace {
     pub raw_output: Option<Sensitive<String>>,
     /// 검사까지 간 응답마다 하나(빈 응답은 체인이 먼저 거른다). `guard_json` 이 이 목록이다.
     pub guard: Vec<GuardRecord>,
+}
+
+/// 제공자 하나가 실제로 보낸 매개변수([`LlmProvider::request_params`](crate::LlmProvider::request_params)).
+/// 제공자마다 보내는 것이 다르다(D-12 보완: `temperature` 를 거부하는 모델에는 보내지 않는다).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SentParams {
+    pub provider: String,
+    pub params: Value,
 }
 
 /// 응답 하나의 출력 검사 결과. 내용은 없다.
@@ -176,6 +184,7 @@ impl Trace {
                 checks.last().map(|(_, raw, _)| raw.clone())
             }
         };
+        let params = sent_params(chain, &outcome.attempts, &req);
         let guard = checks
             .drain(..)
             .map(|(provider, _, checked)| GuardRecord {
@@ -192,8 +201,7 @@ impl Trace {
         self.llm = Some(LlmTrace {
             output,
             attempts: outcome.attempts,
-            temperature: req.temperature,
-            max_output_tokens: req.max_output_tokens,
+            params,
             elapsed_ms,
             prompt: cleaner.prompt_arc(),
             raw_output,
@@ -273,10 +281,9 @@ impl Trace {
                 f.guard_json = Some(guard_json(&llm.guard));
             }
             f.llm_attempts_json = Some(attempts_json(&llm.attempts));
-            f.llm_params_json = Some(
-                json!({ "temperature": llm.temperature, "max_output_tokens": llm.max_output_tokens })
-                    .to_string(),
-            );
+            if !llm.params.is_empty() {
+                f.llm_params_json = Some(params_json(&llm.params).to_string());
+            }
             match &llm.output {
                 LlmOutput::Provider { provider, result } => {
                     f.llm_provider = Some(provider.clone());
@@ -363,6 +370,38 @@ fn stt_params_json(trace: &Trace) -> Value {
         "vocabulary_hash": vocabulary_hash(&settings.vocabulary),
         "failed_attempts": attempts_value(&trace.session.transcript.failed_attempts),
     })
+}
+
+/// 체인의 칸과 시도는 같은 순서다(체인은 칸마다 시도를 하나씩 남기고 멈춘다). 예산이 끝나 부르지 않은 칸과
+/// 요청을 만들지 않는 제공자(키 없음)는 보낸 것이 없으므로 뺀다.
+fn sent_params(
+    chain: &LlmChain,
+    attempts: &[Attempt],
+    req: &crate::llm::LlmRequest,
+) -> Vec<SentParams> {
+    chain
+        .entries()
+        .iter()
+        .zip(attempts)
+        .filter(|(_, attempt)| attempt.outcome != AttemptOutcome::SkippedBudget)
+        .filter_map(|(entry, attempt)| {
+            debug_assert_eq!(entry.provider.id(), attempt.provider);
+            entry.provider.request_params(req).map(|params| SentParams {
+                provider: attempt.provider.clone(),
+                params,
+            })
+        })
+        .collect()
+}
+
+/// `[{provider, params}]`. 내용이 없는 값만 들어가므로 일반 `String` 열이다.
+fn params_json(params: &[SentParams]) -> Value {
+    Value::Array(
+        params
+            .iter()
+            .map(|p| json!({ "provider": p.provider, "params": p.params }))
+            .collect(),
+    )
 }
 
 fn hits_json(replaced: &Replaced) -> SensitiveText {

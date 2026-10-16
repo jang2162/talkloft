@@ -13,19 +13,21 @@ use talkloft_core::{
 };
 
 use crate::BuildError;
-use crate::http;
+use crate::{http, sampling};
 
 /// Messages API 의 고정 판. 바꾸면 응답 모양이 달라질 수 있다.
 const API_VERSION: &str = "2023-06-01";
 
-/// `LlmRequest::temperature` 는 보내지 않는다(아래 `MessagesRequest` 주석). 추론은 모델 기본값을 따르고,
-/// 지연은 [`AnthropicLlm::with_effort`] 로만 줄인다.
+/// `LlmRequest::temperature` 는 받는 모델에만 보낸다(`sampling`). 추론은 모델 기본값을 따르고, 지연은
+/// [`AnthropicLlm::with_effort`] 로만 줄인다(아래 `Params` 주석).
 pub struct AnthropicLlm {
     id: String,
     model: String,
     endpoint: Url,
     api_key: Option<SecretString>,
     effort: Option<String>,
+    /// 이 모델이 `temperature` 를 받는가. 모델은 만든 뒤 바뀌지 않으므로 한 번만 판정한다.
+    sends_temperature: bool,
     client: Client,
 }
 
@@ -42,9 +44,11 @@ impl AnthropicLlm {
         api_key: Option<SecretString>,
     ) -> Result<Self, BuildError> {
         let base = http::base_url(base_url.unwrap_or(Self::DEFAULT_BASE_URL))?;
+        let model = model.into();
         Ok(Self {
             id: id.into(),
-            model: model.into(),
+            sends_temperature: sampling::anthropic_accepts_temperature(&model),
+            model,
             endpoint: http::endpoint(&base, "messages")?,
             api_key,
             effort: None,
@@ -54,7 +58,7 @@ impl AnthropicLlm {
 
     /// 요청에 `output_config.effort`(`low`·`medium`·`high`·`xhigh`·`max`)를 넣는다. 추론을 하는
     /// 모델의 지연을 줄이는 공통 손잡이다. Haiku 4.5 같은 옛 모델은 이 필드를 받지 않으므로 기본으로는
-    /// 보내지 않는다.
+    /// 보내지 않는다. 설정에서는 `llm.providers.<id>.effort` 다.
     pub fn with_effort(mut self, effort: impl Into<String>) -> Self {
         self.effort = Some(effort.into());
         self
@@ -69,12 +73,26 @@ impl AnthropicLlm {
         if config.kind != LlmProviderType::Anthropic {
             return Err(BuildError::WrongType);
         }
-        Self::new(
+        let llm = Self::new(
             id,
             config.base_url.as_deref(),
             config.model.as_str(),
             api_key,
-        )
+        )?;
+        Ok(match config.effort {
+            Some(effort) => llm.with_effort(effort.as_str()),
+            None => llm,
+        })
+    }
+
+    /// 요청 본문의 매개변수. 본문([`MessagesRequest`])과 트레이스 기록([`LlmProvider::request_params`])이
+    /// 둘 다 이것으로 만들어 갈라지지 않는다.
+    fn params(&self, req: &LlmRequest) -> Params<'_> {
+        Params {
+            temperature: self.sends_temperature.then_some(req.temperature),
+            max_tokens: req.max_output_tokens,
+            output_config: self.effort.as_deref().map(|effort| OutputConfig { effort }),
+        }
     }
 }
 
@@ -86,23 +104,31 @@ impl fmt::Debug for AnthropicLlm {
             .field("model", &self.model)
             .field("has_api_key", &self.api_key.is_some())
             .field("effort", &self.effort)
+            .field("sends_temperature", &self.sends_temperature)
             .finish_non_exhaustive()
     }
 }
 
-// `temperature` 와 `thinking` 은 보내지 않는다.
-// - Opus 4.7 이후·Opus 5·5.5·Sonnet 5·Fable 은 `temperature`·`top_p`·`top_k` 를 보내기만 해도 400,
-//   Sonnet 5.5·Haiku 5.5 는 기본값이 아닌 값이면 400 이다. 그래서 `LlmRequest::temperature`(D-12 의 0)는
-//   여기서 버린다.
-// - `thinking` 을 생략해도 추론이 꺼지지 않는다. 위 모델들은 생략하면 adaptive 추론이 켜지고, 끄는 방법이
-//   모델마다 다르다(Opus 5.5 는 끌 수 없고, Sonnet 5.5 는 `between_tools` 가 최저, Haiku 5.5 는 effort
-//   `high` 이하에서만 `disabled`). 모델별 분기를 두지 않고 지연은 `output_config.effort` 로 조절한다.
 #[derive(Serialize)]
 struct MessagesRequest<'a> {
     model: &'a str,
     #[serde(skip_serializing_if = "str::is_empty")]
     system: &'a str,
     messages: Vec<Message<'a>>,
+    #[serde(flatten)]
+    params: Params<'a>,
+}
+
+// `temperature` 는 받는 모델에만, `thinking` 은 보내지 않는다.
+// - Opus 4.7 이후·Opus 5·5.5·Sonnet 5·Fable 은 `temperature`·`top_p`·`top_k` 를 보내기만 해도 400,
+//   Sonnet 5.5·Haiku 5.5 는 기본값이 아닌 값이면 400 이다. 어느 모델이 받는지는 `sampling` 한 곳이 정한다.
+// - `thinking` 을 생략해도 추론이 꺼지지 않는다. 위 모델들은 생략하면 adaptive 추론이 켜지고, 끄는 방법이
+//   모델마다 다르다(Opus 5.5 는 끌 수 없고, Sonnet 5.5 는 `between_tools` 가 최저, Haiku 5.5 는 effort
+//   `high` 이하에서만 `disabled`). 모델별 분기를 두지 않고 지연은 `output_config.effort` 로 조절한다.
+#[derive(Serialize)]
+struct Params<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f32>,
     max_tokens: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     output_config: Option<OutputConfig<'a>>,
@@ -168,6 +194,12 @@ impl LlmProvider for AnthropicLlm {
         }
     }
 
+    /// 키가 없으면 요청 없이 `Auth` 로 끝나므로 보낸 것이 없다.
+    fn request_params(&self, req: &LlmRequest) -> Option<serde_json::Value> {
+        self.api_key.as_ref()?;
+        serde_json::to_value(self.params(req)).ok()
+    }
+
     async fn complete(
         &self,
         req: LlmRequest,
@@ -191,8 +223,7 @@ impl LlmProvider for AnthropicLlm {
                     content: m.content.expose(),
                 })
                 .collect(),
-            max_tokens: req.max_output_tokens,
-            output_config: self.effort.as_deref().map(|effort| OutputConfig { effort }),
+            params: self.params(&req),
         };
         let request = self
             .client

@@ -81,6 +81,10 @@ impl LlmProvider for FakeLlm {
         LlmCapabilities::default()
     }
 
+    fn request_params(&self, _req: &LlmRequest) -> Option<serde_json::Value> {
+        None
+    }
+
     async fn complete(
         &self,
         _req: LlmRequest,
@@ -125,6 +129,8 @@ struct Env {
     pause_ms: u32,
     /// 프로필의 `skip_llm_max_words` 덮어쓰기.
     skip_llm_max_words: Option<u32>,
+    /// 프로필의 `llm.enabled` 덮어쓰기.
+    llm_enabled: Option<bool>,
     /// 캐시 키의 칸들. 시험이 하나씩 바꿔 STT 가 다시 도는지 본다.
     language: Option<String>,
     /// `None` 이면 기본 사전의 용어 목록.
@@ -157,6 +163,7 @@ impl Env {
             chunk_ms: 1_000,
             pause_ms: 400,
             skip_llm_max_words: None,
+            llm_enabled: None,
             language: Some("ko".to_owned()),
             vocabulary: None,
             model: "local-model".to_owned(),
@@ -185,6 +192,9 @@ impl PipelineEnv for Env {
             .clone();
         if let Some(words) = self.skip_llm_max_words {
             p.skip_llm_max_words = words;
+        }
+        if let Some(enabled) = self.llm_enabled {
+            p.llm.enabled = enabled;
         }
         let llm = self.llm.as_ref().map(|providers| LlmStage {
             chain: LlmChain::new(
@@ -640,6 +650,30 @@ async fn short_utterance_skips_the_llm_without_counting_as_fallback() {
     let llm_run = item.run.as_ref().unwrap().llm.as_ref().unwrap();
     assert_eq!(llm_run.outcome, LlmOutcome::Skipped);
     assert_eq!(llm_run.reason.as_deref(), Some("short_utterance"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn disabled_profile_skips_the_llm_with_reason_disabled() {
+    // 결정 14: 프로필 `llm.enabled: false` 는 LLM 을 부르지 않고 `disabled` 를 남긴다. 폴백이 아니다.
+    let good = llm("api", 200, Ok(CLEANED));
+    let mut env = Env::new(10, Some(vec![Arc::clone(&good)]));
+    Arc::get_mut(&mut env).unwrap().llm_enabled = Some(false);
+
+    let out = run(
+        &env,
+        vec![input("code-001", "ai_coding")],
+        PlaybackMode::Fast,
+        None,
+    )
+    .await;
+
+    let item = &out.outputs[0];
+    assert_eq!(good.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(item.fallback, Some(false));
+    assert_eq!(item.texts.final_text, item.texts.replaced);
+    let llm_run = item.run.as_ref().unwrap().llm.as_ref().unwrap();
+    assert_eq!(llm_run.outcome, LlmOutcome::Skipped);
+    assert_eq!(llm_run.reason.as_deref(), Some("disabled"));
 }
 
 #[tokio::test(start_paused = true)]

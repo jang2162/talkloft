@@ -121,6 +121,86 @@ fn openai_compatible_needs_base_url() {
 }
 
 #[test]
+fn effort_fields_are_optional_and_read_by_provider_type() {
+    // 결정 3: `anthropic` 의 `effort`, `openai_compatible` 의 `reasoning_effort`. 생략하면 보내지 않는다.
+    use talkloft_config::config_file::{AnthropicEffort, ReasoningEffort};
+    let text = "version: 1\nllm:\n  chain: [a, o, plain]\n  providers:\n    a: { type: anthropic, model: m, effort: low }\n    o: { type: openai_compatible, base_url: http://x, model: m, reasoning_effort: none }\n    plain: { type: anthropic, model: m }\n";
+    let loaded = load(&sources(text, MINIMAL)).unwrap();
+    assert_eq!(loaded.warnings, []);
+    let providers = &loaded.value.config.llm.providers;
+    assert_eq!(providers["a"].effort, Some(AnthropicEffort::Low));
+    assert_eq!(providers["a"].reasoning_effort, None);
+    assert_eq!(providers["o"].reasoning_effort, Some(ReasoningEffort::None));
+    assert_eq!(providers["o"].effort, None);
+    assert_eq!(providers["plain"].effort, None);
+}
+
+#[test]
+fn effort_values_follow_the_provider_api() {
+    use talkloft_config::config_file::{AnthropicEffort, ReasoningEffort};
+    // Anthropic `output_config.effort`: low … max. OpenAI `reasoning_effort`: none … max.
+    let anthropic: Vec<&str> = AnthropicEffort::ALL.iter().map(|e| e.as_str()).collect();
+    assert_eq!(anthropic, ["low", "medium", "high", "xhigh", "max"]);
+    let openai: Vec<&str> = ReasoningEffort::ALL.iter().map(|e| e.as_str()).collect();
+    assert_eq!(
+        openai,
+        ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+    );
+    for value in anthropic {
+        let text = format!(
+            "version: 1\nllm:\n  chain: [a]\n  providers:\n    a: {{ type: anthropic, model: m, effort: {value} }}\n"
+        );
+        assert!(load(&sources(&text, MINIMAL)).is_ok(), "{value}");
+    }
+    for value in openai {
+        let text = format!(
+            "version: 1\nllm:\n  chain: [o]\n  providers:\n    o: {{ type: openai_compatible, base_url: http://x, model: m, reasoning_effort: {value} }}\n"
+        );
+        assert!(load(&sources(&text, MINIMAL)).is_ok(), "{value}");
+    }
+    // Anthropic 에는 `none`·`minimal` 이 없다.
+    for value in ["none", "minimal", "extreme"] {
+        let text = format!(
+            "version: 1\nllm:\n  chain: [a]\n  providers:\n    a: {{ type: anthropic, model: m, effort: {value} }}\n"
+        );
+        let errors = errors(&sources(&text, MINIMAL));
+        find(
+            &errors,
+            "config.yaml",
+            "llm.providers.a.effort",
+            Severity::Error,
+        );
+    }
+    let text = "version: 1\nllm:\n  chain: [o]\n  providers:\n    o: { type: openai_compatible, base_url: http://x, model: m, reasoning_effort: extreme }\n";
+    let errors = errors(&sources(text, MINIMAL));
+    find(
+        &errors,
+        "config.yaml",
+        "llm.providers.o.reasoning_effort",
+        Severity::Error,
+    );
+}
+
+#[test]
+fn effort_fields_belong_to_their_provider_type() {
+    // 다른 종류의 칸에 쓰면 보내지 않는 값이 조용히 남는다. 오류로 알린다.
+    let text = "version: 1\nllm:\n  chain: [a, o]\n  providers:\n    a: { type: anthropic, model: m, reasoning_effort: low }\n    o: { type: openai_compatible, base_url: http://x, model: m, effort: low }\n";
+    let errors = errors(&sources(text, MINIMAL));
+    find(
+        &errors,
+        "config.yaml",
+        "llm.providers.a.reasoning_effort",
+        Severity::Error,
+    );
+    find(
+        &errors,
+        "config.yaml",
+        "llm.providers.o.effort",
+        Severity::Error,
+    );
+}
+
+#[test]
 fn stt_provider_needs_exactly_one_of_model_and_model_path() {
     let both = "version: 1\nstt:\n  default: a\n  providers:\n    a: { type: transcribe_cpp, model: m, model_path: /p }\n    b: { type: transcribe_cpp }\n";
     let errors = errors(&sources(both, MINIMAL));

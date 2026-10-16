@@ -345,6 +345,9 @@ async fn cancel_does_not_wait_for_provider_that_ignores_it() {
         fn capabilities(&self) -> crate::llm::LlmCapabilities {
             Default::default()
         }
+        fn request_params(&self, _: &LlmRequest) -> Option<serde_json::Value> {
+            None
+        }
         async fn complete(
             &self,
             _: LlmRequest,

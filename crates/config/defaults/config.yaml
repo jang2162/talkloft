@@ -66,11 +66,13 @@ llm:
       model: <빠른 소형 등급 모델>
       api_key: keychain:anthropic
       timeout_ms: 2000                # 제공자별로 덮어쓸 수 있음
+      # effort: low                   # 선택. low·medium·high·xhigh·max. 생략하면 보내지 않음(모델 기본값)
     openai-fast:
       type: openai_compatible
       base_url: https://api.openai.com/v1
       model: <빠른 소형 등급 모델>
       api_key: keychain:openai
+      # reasoning_effort: low         # 선택. none·minimal·low·medium·high·xhigh·max. 생략하면 보내지 않음
 
 history:
   enabled: true

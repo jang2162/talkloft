@@ -17,15 +17,17 @@ use talkloft_core::{
 };
 
 use crate::BuildError;
-use crate::http;
+use crate::{http, sampling};
 
-/// `LlmRequest` 의 `temperature`·`max_output_tokens` 를 그대로 보낸다.
+/// `LlmRequest` 의 `max_output_tokens` 를 그대로, `temperature` 는 받는 모델에만 보낸다(`sampling`).
 pub struct OpenAiCompatibleLlm {
     id: String,
     model: String,
     endpoint: Url,
     api_key: Option<SecretString>,
     reasoning_effort: Option<String>,
+    /// 이 모델이 `temperature` 를 받는가. OpenAI 추론 모델은 1 이 아닌 값을 거부한다.
+    sends_temperature: bool,
     text_leaves_device: bool,
     client: Client,
 }
@@ -40,9 +42,11 @@ impl OpenAiCompatibleLlm {
         api_key: Option<SecretString>,
     ) -> Result<Self, BuildError> {
         let base = http::base_url(base_url)?;
+        let model = model.into();
         Ok(Self {
             id: id.into(),
-            model: model.into(),
+            sends_temperature: sampling::openai_accepts_temperature(&model),
+            model,
             endpoint: http::endpoint(&base, "chat/completions")?,
             api_key,
             reasoning_effort: None,
@@ -64,14 +68,30 @@ impl OpenAiCompatibleLlm {
             .base_url
             .as_deref()
             .ok_or(BuildError::MissingBaseUrl)?;
-        Self::new(id, base_url, config.model.as_str(), api_key)
+        let llm = Self::new(id, base_url, config.model.as_str(), api_key)?;
+        Ok(match config.reasoning_effort {
+            Some(effort) => llm.with_reasoning_effort(effort.as_str()),
+            None => llm,
+        })
     }
 
     /// 요청에 `reasoning_effort` 를 넣는다(OpenAI·Gemini 호환 API 의 추론 줄이기, 예: `"none"`,
-    /// `"minimal"`). 받지 않는 서버는 이 필드에 400 을 내므로 기본으로는 보내지 않는다.
+    /// `"minimal"`). 받지 않는 서버는 이 필드에 400 을 내므로 기본으로는 보내지 않는다. 설정에서는
+    /// `llm.providers.<id>.reasoning_effort` 다.
     pub fn with_reasoning_effort(mut self, effort: impl Into<String>) -> Self {
         self.reasoning_effort = Some(effort.into());
         self
+    }
+
+    /// 요청 본문의 매개변수. 본문([`ChatRequest`])과 트레이스 기록([`LlmProvider::request_params`])이
+    /// 둘 다 이것으로 만들어 갈라지지 않는다.
+    fn params(&self, req: &LlmRequest) -> Params<'_> {
+        Params {
+            temperature: self.sends_temperature.then_some(req.temperature),
+            max_tokens: req.max_output_tokens,
+            stream: false,
+            reasoning_effort: self.reasoning_effort.as_deref(),
+        }
     }
 }
 
@@ -82,6 +102,8 @@ impl fmt::Debug for OpenAiCompatibleLlm {
             .field("id", &self.id)
             .field("model", &self.model)
             .field("has_api_key", &self.api_key.is_some())
+            .field("reasoning_effort", &self.reasoning_effort)
+            .field("sends_temperature", &self.sends_temperature)
             .finish_non_exhaustive()
     }
 }
@@ -90,7 +112,14 @@ impl fmt::Debug for OpenAiCompatibleLlm {
 struct ChatRequest<'a> {
     model: &'a str,
     messages: Vec<Message<'a>>,
-    temperature: f32,
+    #[serde(flatten)]
+    params: Params<'a>,
+}
+
+#[derive(Serialize)]
+struct Params<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f32>,
     // OpenAI 는 `max_completion_tokens` 로 옮겨 가는 중이지만 Ollama·llama.cpp·LM Studio 가 모두 받는
     // 이름은 아직 이쪽이다.
     max_tokens: u32,
@@ -159,6 +188,11 @@ impl LlmProvider for OpenAiCompatibleLlm {
         }
     }
 
+    /// 키가 없어도 보낸다(로컬 서버). 그래서 늘 `Some` 이다.
+    fn request_params(&self, req: &LlmRequest) -> Option<serde_json::Value> {
+        serde_json::to_value(self.params(req)).ok()
+    }
+
     async fn complete(
         &self,
         req: LlmRequest,
@@ -180,10 +214,7 @@ impl LlmProvider for OpenAiCompatibleLlm {
         let body = ChatRequest {
             model: &self.model,
             messages,
-            temperature: req.temperature,
-            max_tokens: req.max_output_tokens,
-            stream: false,
-            reasoning_effort: self.reasoning_effort.as_deref(),
+            params: self.params(&req),
         };
 
         let mut request = self.client.post(self.endpoint.clone()).json(&body);

@@ -96,16 +96,28 @@ pub struct FakeLlm {
     pub token: SeenToken,
     /// 받은 요청의 user 메시지(마지막 것).
     pub last_user: Mutex<Option<String>>,
+    /// `false` 면 요청을 만들지 않는 제공자(키 없음)처럼 [`LlmProvider::request_params`] 가 `None` 이다.
+    sends_request: bool,
 }
 
 impl FakeLlm {
     pub fn new(id: &str, steps: Vec<Step>) -> Arc<Self> {
+        Self::build(id, steps, true)
+    }
+
+    /// 요청을 보내지 않고 실패하는 제공자(키 없음 등).
+    pub fn without_request(id: &str, steps: Vec<Step>) -> Arc<Self> {
+        Self::build(id, steps, false)
+    }
+
+    fn build(id: &str, steps: Vec<Step>, sends_request: bool) -> Arc<Self> {
         Arc::new(Self {
             id: id.to_owned(),
             script: Script::new(steps),
             calls: AtomicUsize::new(0),
             token: SeenToken::default(),
             last_user: Mutex::new(None),
+            sends_request,
         })
     }
 
@@ -122,6 +134,17 @@ impl LlmProvider for FakeLlm {
 
     fn capabilities(&self) -> LlmCapabilities {
         LlmCapabilities::default()
+    }
+
+    /// `sent_by` 로 이 값이 트레이스가 아니라 제공자에게서 왔음을 시험이 확인한다.
+    fn request_params(&self, req: &LlmRequest) -> Option<serde_json::Value> {
+        self.sends_request.then(|| {
+            serde_json::json!({
+                "sent_by": self.id,
+                "max_tokens": req.max_output_tokens,
+                "temperature": req.temperature,
+            })
+        })
     }
 
     async fn complete(

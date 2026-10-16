@@ -4,9 +4,9 @@
 //! `Cleaner`, 순서·타임아웃·폴백은 `LlmChain`, 설정 전체를 읽어 체인을 만드는 일과 API 키 해석
 //! (`SecretRef` → 키체인·환경 변수)은 talkloft-runtime 이 한다(providers.md, D-08).
 //!
-//! `LlmRequest::temperature` 는 [`OpenAiCompatibleLlm`] 만 보낸다. [`AnthropicLlm`] 은 버린다 — 최신
-//! Claude 모델이 기본값이 아닌 `temperature` 를 400 으로 거부하기 때문이다(`anthropic.rs` 의
-//! `MessagesRequest` 주석).
+//! `LlmRequest::temperature` 는 받는 모델에만 보낸다(D-12 보완). 최신 Claude 모델과 OpenAI 추론 모델은
+//! 기본값이 아닌 `temperature` 를 400 으로 거부한다. 어느 모델인지는 `sampling` 한 곳이 정하고, 보낸
+//! 매개변수는 `LlmProvider::request_params` 로 트레이스에 남는다.
 //!
 //! 내용 보호(D-24): 요청·응답 본문과 키는 로그·오류 어디에도 내지 않는다. 오류의 `detail` 은
 //! `http 503` 같은 분류 문자열뿐이다.
@@ -14,6 +14,7 @@
 mod anthropic;
 mod http;
 mod openai;
+mod sampling;
 
 use std::sync::Arc;
 

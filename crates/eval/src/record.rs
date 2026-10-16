@@ -49,7 +49,7 @@ pub struct LlmRun {
     pub model: Option<String>,
     /// 체인에서 결과를 낸 칸의 순서(0부터). 0보다 크면 폴백이다.
     pub chain_index: Option<usize>,
-    /// `raw` 의 이유(`fallback_*`) 또는 건너뛴 이유(`short_utterance`).
+    /// `raw` 의 이유(`fallback_*`) 또는 건너뛴 이유(`disabled`·`short_utterance`, core 의 `SkipReason`).
     pub reason: Option<String>,
     /// 체인 전체에 걸린 시간.
     pub elapsed_ms: Option<u64>,
@@ -147,7 +147,7 @@ pub enum LlmOutcome {
     Provider,
     /// 모두 실패해 치환 결과를 그대로 썼다.
     Raw,
-    /// 짧은 발화 등 정책으로 건너뛰었다.
+    /// 꺼진 프로필·짧은 발화 등 정책으로 건너뛰었다.
     Skipped,
     /// STT 실패·무음이라 부르지 않았다.
     #[default]

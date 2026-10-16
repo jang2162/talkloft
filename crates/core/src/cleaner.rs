@@ -20,6 +20,8 @@ pub use prompt::{AssembledPrompt, BASE_PROMPT_VERSION, BaseStyle, ResolvedStyle}
 /// LLM 을 부르지 않은 이유. `utterance.llm_skipped_reason` 에 남는다(storage.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkipReason {
+    /// 프로필이 `llm.enabled: false` 다.
+    Disabled,
     /// 사전 치환 후 단어 수가 `skip_llm_max_words` 이하다.
     ShortUtterance,
 }
@@ -27,6 +29,7 @@ pub enum SkipReason {
 impl SkipReason {
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::Disabled => "disabled",
             Self::ShortUtterance => "short_utterance",
         }
     }
@@ -34,13 +37,14 @@ impl SkipReason {
 
 /// 프로필 하나에 대한 정리기. 설정을 다시 읽을 때 새로 만든다 — 조립된 프롬프트와 그 버전이 여기 고정된다.
 ///
-/// `temperature` 는 D-12 대로 0 을 넣지만 OpenAI 호환 제공자에만 효과가 있다. `talkloft-llm` 의
-/// `AnthropicLlm` 은 최신 Claude 모델이 `temperature` 를 거부하므로 이 값을 보내지 않는다.
+/// `temperature` 는 D-12 대로 0 을 넣는다. 보낼지는 제공자가 모델을 보고 정한다(`LlmRequest::temperature`).
 #[derive(Clone, Debug)]
 pub struct Cleaner {
     prompt: std::sync::Arc<AssembledPrompt>,
     /// 출력 검사의 용어 보존에 쓴다. 프롬프트 내용이라 `Debug` 에 나가지 않게 감싼다.
     vocabulary: Sensitive<Vec<String>>,
+    /// 프로필 `llm.enabled`. 꺼져 있으면 LLM 을 부르지 않는다(결정 14 의 `disabled`).
+    llm_enabled: bool,
     skip_llm_max_words: u32,
     guard: GuardSettings,
 }
@@ -58,6 +62,7 @@ impl Cleaner {
                 profile, prompts, dictionary, source,
             )),
             vocabulary: Sensitive::new(dictionary.vocabulary.clone()),
+            llm_enabled: profile.llm.enabled,
             skip_llm_max_words: profile.skip_llm_max_words,
             guard: GuardSettings::default(),
         }
@@ -86,7 +91,12 @@ impl Cleaner {
     }
 
     /// LLM 을 건너뛸지. 건너뛰면 정리 없이 치환 결과를 그대로 입력한다(cleanup-prompt.md 「짧은 발화 건너뛰기」).
+    /// 꺼진 프로필을 길이보다 먼저 본다 — 통계가 「꺼짐」과 「짧아서 건너뜀」을 가르려면 꺼진 프로필의 짧은
+    /// 발화도 `disabled` 여야 한다.
     pub fn skip_reason(&self, replaced: &Sensitive<String>) -> Option<SkipReason> {
+        if !self.llm_enabled {
+            return Some(SkipReason::Disabled);
+        }
         let words = replaced.expose().split_whitespace().count();
         (words <= self.skip_llm_max_words as usize).then_some(SkipReason::ShortUtterance)
     }

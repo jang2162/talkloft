@@ -81,7 +81,24 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
             );
         }
         if provider.kind == LlmProviderType::OpenaiCompatible && provider.base_url.is_none() {
-            sink.error(path, "`openai_compatible` 제공자에는 `base_url`이 필요하다");
+            sink.error(
+                path.clone(),
+                "`openai_compatible` 제공자에는 `base_url`이 필요하다",
+            );
+        }
+        // 다른 종류의 칸은 제공자가 읽지 않아 보내지 않는다. 설정한 값이 조용히 무시되지 않게 알린다.
+        if provider.kind != LlmProviderType::Anthropic && provider.effort.is_some() {
+            sink.error(
+                path.key("effort"),
+                "`effort`는 `anthropic` 제공자에만 쓴다. `openai_compatible`은 `reasoning_effort`를 쓴다",
+            );
+        }
+        if provider.kind != LlmProviderType::OpenaiCompatible && provider.reasoning_effort.is_some()
+        {
+            sink.error(
+                path.key("reasoning_effort"),
+                "`reasoning_effort`는 `openai_compatible` 제공자에만 쓴다. `anthropic`은 `effort`를 쓴다",
+            );
         }
     }
     check_chain(

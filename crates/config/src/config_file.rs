@@ -313,6 +313,8 @@ impl Default for LlmConfig {
                 model: "qwen3:8b".into(),
                 api_key: None,
                 timeout_ms: None,
+                effort: None,
+                reasoning_effort: None,
             },
         );
         providers.insert(
@@ -323,6 +325,8 @@ impl Default for LlmConfig {
                 model: PLACEHOLDER_FAST_MODEL.into(),
                 api_key: Some(SecretRef::Keychain("anthropic".into())),
                 timeout_ms: Some(2000),
+                effort: None,
+                reasoning_effort: None,
             },
         );
         providers.insert(
@@ -333,6 +337,8 @@ impl Default for LlmConfig {
                 model: PLACEHOLDER_FAST_MODEL.into(),
                 api_key: Some(SecretRef::Keychain("openai".into())),
                 timeout_ms: None,
+                effort: None,
+                reasoning_effort: None,
             },
         );
         Self {
@@ -371,6 +377,78 @@ pub struct LlmProviderConfig {
     /// 없으면 `llm.timeout_ms`.
     #[serde(default)]
     pub timeout_ms: Option<u32>,
+    /// `anthropic` 전용. 요청의 `output_config.effort`. 생략하면 보내지 않는다(모델 기본값).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<AnthropicEffort>,
+    /// `openai_compatible` 전용. 요청의 `reasoning_effort`. 생략하면 보내지 않는다 — 받지 않는 서버가 400 을 낸다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<ReasoningEffort>,
+}
+
+/// Anthropic Messages API `output_config.effort` 의 값. 받는 값은 모델마다 다르다(Haiku 4.5 는 이 필드를
+/// 받지 않고, Opus·Sonnet 4.6 에는 `xhigh` 가 없다). 모델은 설정 검증이 알 수 없어 API 가 거부하게 둔다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AnthropicEffort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl AnthropicEffort {
+    pub const ALL: [Self; 5] = [Self::Low, Self::Medium, Self::High, Self::Xhigh, Self::Max];
+
+    /// 요청 본문에 그대로 싣는 값.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
+        }
+    }
+}
+
+/// OpenAI 호환 API `reasoning_effort` 의 값(OpenAI 추론 안내의 전체 집합). 서버·모델마다 받는 부분집합이
+/// 다르다 — 예를 들어 Gemini 호환 API 는 모델에 따라 `minimal` 을 거부하고, 추론을 끄는 값은 `none` 이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningEffort {
+    None,
+    Minimal,
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl ReasoningEffort {
+    pub const ALL: [Self; 7] = [
+        Self::None,
+        Self::Minimal,
+        Self::Low,
+        Self::Medium,
+        Self::High,
+        Self::Xhigh,
+        Self::Max,
+    ];
+
+    /// 요청 본문에 그대로 싣는 값.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Minimal => "minimal",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]

@@ -195,7 +195,7 @@ impl SettingsStore {
         read_all(&tx)
     }
 
-    /// 변경 기록, 새것부터.
+    /// 변경 기록, 넣은 순서로 새것부터.
     pub fn recent_changes(&self, limit: u32) -> Result<Vec<SettingsChange>> {
         recent_changes(&self.conn, limit)
     }
@@ -282,6 +282,10 @@ impl SettingsStore {
 
 /// [`SettingsStore::write`] 안의 쓰기 트랜잭션. 놓으면(커밋하지 않으면) 롤백된다.
 ///
+/// 항목을 넣는 메서드는 `position` 이 [`position_between`] 이 만드는 꼴이 아니면 쓰지 않고
+/// [`Error::InvalidPosition`] 을 낸다. 그런 값이 들어가면 그 이웃에 넣으려는 나중의 `position_between` 이 원인과
+/// 먼 자리에서 실패하기 때문이다.
+///
 /// 항목을 넣는 메서드는 같은 키가 톰스톤이면 되살린다(`created_at`·`device_id` 는 처음 만든 때 그대로,
 /// 기록 DB와 같다). 값이 그대로면 행을 고치지 않고 `false` 를 돌려준다 — 2단계 동기화가 `updated_at` 으로
 /// 나중 변경을 가리므로, 바꾸지 않은 행의 시각을 올리지 않는다.
@@ -313,6 +317,7 @@ impl SettingsWrite<'_> {
     }
 
     pub fn put_profile(&self, id: &str, position: &str, body: &str) -> Result<bool> {
+        position::validated(position)?;
         self.upsert(
             "INSERT INTO profile (id, device_id, created_at, updated_at, deleted_at, position, body) \
              VALUES (?1, ?2, ?3, ?3, NULL, ?4, ?5) \
@@ -330,6 +335,7 @@ impl SettingsWrite<'_> {
     }
 
     pub fn put_vocabulary_term(&self, term: &str, position: &str) -> Result<bool> {
+        position::validated(position)?;
         self.upsert(
             "INSERT INTO vocabulary_term (term, device_id, created_at, updated_at, deleted_at, position) \
              VALUES (?1, ?2, ?3, ?3, NULL, ?4) \
@@ -345,6 +351,7 @@ impl SettingsWrite<'_> {
     }
 
     pub fn put_replacement(&self, match_text: &str, position: &str, body: &str) -> Result<bool> {
+        position::validated(position)?;
         self.upsert(
             "INSERT INTO replacement \
              (match_text, device_id, created_at, updated_at, deleted_at, position, body) \
@@ -362,7 +369,8 @@ impl SettingsWrite<'_> {
         self.tombstone("replacement", "match_text", match_text)
     }
 
-    /// 변경 기록 한 행을 더하고, [`SETTINGS_CHANGE_KEEP`] 개를 넘는 오래된 행은 실제로 지운다.
+    /// 변경 기록 한 행을 더하고, [`SETTINGS_CHANGE_KEEP`] 개를 넘는 오래된 행은 실제로 지운다. 「오래된」은
+    /// 넣은 순서(`seq`)다 — 시각으로 가리면 시계가 뒤로 간 뒤 방금 넣은 행이 가장 오래된 것으로 보여 바로 지워진다.
     pub fn record_change(
         &self,
         source: SettingsChangeSource,
@@ -380,8 +388,10 @@ impl SettingsWrite<'_> {
         };
         let kinds_json = serde_json::to_string(&change.kinds).expect("string list serializes");
         self.tx.execute(
-            "INSERT INTO settings_change (id, device_id, created_at, updated_at, source, kinds, before) \
-             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6)",
+            "INSERT INTO settings_change \
+             (id, seq, device_id, created_at, updated_at, source, kinds, before) \
+             VALUES (?1, (SELECT coalesce(max(seq), 0) + 1 FROM settings_change), \
+             ?2, ?3, ?3, ?4, ?5, ?6)",
             params![
                 change.id,
                 change.device_id,
@@ -392,8 +402,8 @@ impl SettingsWrite<'_> {
             ],
         )?;
         self.tx.execute(
-            "DELETE FROM settings_change WHERE id NOT IN \
-             (SELECT id FROM settings_change ORDER BY created_at DESC, id DESC LIMIT ?1)",
+            "DELETE FROM settings_change WHERE seq NOT IN \
+             (SELECT seq FROM settings_change ORDER BY seq DESC LIMIT ?1)",
             [SETTINGS_CHANGE_KEEP],
         )?;
         Ok(change)
@@ -433,11 +443,14 @@ fn open_app(
 ) -> Result<SettingsStore, SettingsOpenError> {
     use SettingsOpenError::{TooNew, Unreadable, UpgradeFailed};
 
+    if path.exists() {
+        reject_newer(path, latest)?;
+    }
     let mut conn = Connection::open(path).map_err(|e| Unreadable(e.into()))?;
     // 기록 DB와 같은 이유로 무엇보다 먼저 건다(store.rs `BUSY_TIMEOUT`).
     conn.busy_timeout(crate::store::BUSY_TIMEOUT)
         .map_err(|e| Unreadable(e.into()))?;
-    // 판을 WAL 전환보다 먼저 본다. 더 새 판 DB는 한 바이트도 바꾸지 않는다. SQLite DB가 아니면 여기서 드러난다.
+    // SQLite DB가 아니면 여기서 드러난다. 더 새 판은 위에서 걸렀고, 이 검사는 그 사이에 다른 프로세스가 올린 경우다.
     let found = user_version(&conn).map_err(Unreadable)?;
     if found > latest {
         return Err(TooNew {
@@ -474,6 +487,9 @@ fn open_existing_with(
     if !path.exists() {
         return Err(Missing);
     }
+    if flags.contains(OpenFlags::SQLITE_OPEN_READ_WRITE) {
+        reject_newer(path, latest)?;
+    }
     let conn = Connection::open_with_flags(path, flags).map_err(|e| Unreadable(e.into()))?;
     conn.busy_timeout(crate::store::BUSY_TIMEOUT)
         .map_err(|e| Unreadable(e.into()))?;
@@ -494,6 +510,29 @@ fn open_existing_with(
         conn,
         created: false,
     })
+}
+
+/// 이미 있는 파일의 판을 읽기 전용 연결로 보고 더 새 판이면 [`SettingsOpenError::TooNew`].
+///
+/// 읽기 쓰기 연결로 판을 보면 안 된다. 그 연결이 마지막으로 닫히면서 남은 `-wal` 을 본 파일에 옮겨 쓰고
+/// `-wal` 을 지운다 — 내용은 같아도 더 새 판 앱의 파일을 바꾼 것이다. 읽기 전용 연결은 닫을 때 체크포인트하지
+/// 않는다(`newer_schema_with_a_leftover_wal_is_left_alone`). `immutable` URI 는 쓰지 않는다 — WAL 을 아예
+/// 보지 않아, 판 올리기가 아직 WAL 에만 있으면 옛 판으로 읽는다.
+fn reject_newer(path: &Path, latest: u32) -> Result<(), SettingsOpenError> {
+    use SettingsOpenError::{TooNew, Unreadable};
+
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(path, flags).map_err(|e| Unreadable(e.into()))?;
+    conn.busy_timeout(crate::store::BUSY_TIMEOUT)
+        .map_err(|e| Unreadable(e.into()))?;
+    let found = user_version(&conn).map_err(Unreadable)?;
+    if found > latest {
+        return Err(TooNew {
+            found,
+            supported: latest,
+        });
+    }
+    Ok(())
 }
 
 /// 판을 올리기 전 `<파일>.bak-<이전 판>` 으로 복사한다(distribution.md 「버전과 호환」). 같은 이름이 이미
@@ -605,9 +644,8 @@ fn read_all(conn: &Connection) -> Result<SettingsSnapshot> {
 }
 
 fn recent_changes(conn: &Connection, limit: u32) -> Result<Vec<SettingsChange>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT * FROM settings_change ORDER BY created_at DESC, id DESC LIMIT ?1",
-    )?;
+    let mut stmt =
+        conn.prepare_cached("SELECT * FROM settings_change ORDER BY seq DESC LIMIT ?1")?;
     let rows = stmt.query_map([limit], change_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }

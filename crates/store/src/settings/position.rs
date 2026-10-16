@@ -85,7 +85,7 @@ fn fill_between(
     fill_between(Some(&mid), after, count - left - 1, out)
 }
 
-fn validated(position: &str) -> Result<&[u8]> {
+pub(super) fn validated(position: &str) -> Result<&[u8]> {
     let bytes = position.as_bytes();
     let valid = !bytes.is_empty()
         && bytes.last() != Some(&DIGITS[0])

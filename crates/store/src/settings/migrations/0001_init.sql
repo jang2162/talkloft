@@ -43,8 +43,12 @@ CREATE TABLE replacement (
 
 -- 이 기기의 변경 기록. 동기화하지 않고 최근 50개만 남기며 오래된 행은 실제로 지우므로 deleted_at 을 두지 않는다.
 -- updated_at 은 규칙 14 의 공통 열이라 두고, 행을 고치지 않으므로 늘 created_at 과 같다.
+-- seq 는 넣은 순서(1부터)다. 목록 순서와 50개 넘는 행 지우기는 시각이 아니라 이것을 따른다 — 시계가 뒤로 가면
+-- created_at·ULID 순서가 넣은 순서와 어긋난다. rowid 를 쓰지 않는 것은 VACUUM(백업의 VACUUM INTO 포함)이
+-- INTEGER PRIMARY KEY 가 없는 테이블의 rowid 를 다시 매길 수 있어서다.
 CREATE TABLE settings_change (
     id          TEXT    NOT NULL PRIMARY KEY,
+    seq         INTEGER NOT NULL UNIQUE,
     device_id   TEXT    NOT NULL,
     created_at  INTEGER NOT NULL,
     updated_at  INTEGER NOT NULL,

@@ -16,4 +16,6 @@ thiserror.workspace = true
 ulid.workspace = true
 
 [dev-dependencies]
+# 시험에서만 `progress_handler` 로 읽기 도중에 다른 연결의 커밋을 끼워 넣는다.
+rusqlite = { workspace = true, features = ["hooks"] }
 tempfile.workspace = true

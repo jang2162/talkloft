@@ -82,11 +82,12 @@ fn tables_match_storage_md() {
         columns(&store.conn, "replacement"),
         with(&["match_text", "position", "body"])
     );
-    // settings_change 는 표의 열 + 규칙 14 의 updated_at. 실제로 지우므로 deleted_at 이 없다.
+    // settings_change 는 표의 열 + 규칙 14 의 updated_at + 넣은 순서 seq. 실제로 지우므로 deleted_at 이 없다.
     assert_eq!(
         columns(&store.conn, "settings_change"),
         set(&[
             "id",
+            "seq",
             "created_at",
             "updated_at",
             "device_id",
@@ -823,4 +824,262 @@ fn positions_sort_the_same_in_sqlite() {
         .collect();
     let want: Vec<String> = intended.into_iter().map(|e| e.0).collect();
     assert_eq!(got, want);
+}
+
+// --- 수정 회차 1 ---
+
+#[test]
+fn newer_schema_with_a_leftover_wal_is_left_alone() {
+    let (dir, path) = temp();
+    let v2 = two_versions("ALTER TABLE vocabulary_term ADD COLUMN note TEXT;");
+    let mut store = open_app(&path, &v2, 2).unwrap();
+    put_term(&mut store, device(), "Kubernetes", "V");
+    // 더 새 판 앱이 비정상 종료해 커밋(판 올리기 포함)이 아직 WAL 에만 있다.
+    store
+        .conn
+        .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .unwrap();
+    drop(store);
+    let wal = dir.path().join("settings.db-wal");
+    let main_before = file_bytes(&path);
+    let wal_before = file_bytes(&wal);
+    assert!(!wal_before.is_empty());
+
+    for result in [
+        SettingsStore::open(&path),
+        SettingsStore::open_read_only(&path),
+        SettingsStore::open_existing(&path),
+    ] {
+        assert!(
+            matches!(
+                result,
+                Err(SettingsOpenError::TooNew {
+                    found: 2,
+                    supported: 1
+                })
+            ),
+            "{:?}",
+            result.err()
+        );
+    }
+    assert_eq!(file_bytes(&path), main_before, "main file not checkpointed");
+    assert_eq!(file_bytes(&wal), wal_before, "WAL kept as it was");
+}
+
+#[test]
+fn settings_change_order_follows_insertion_even_if_the_clock_went_back() {
+    let (_dir, path) = temp();
+    let mut store = SettingsStore::open(&path).unwrap();
+    let id = device();
+    for i in 0..SETTINGS_CHANGE_KEEP {
+        store
+            .write(id, |w| {
+                w.record_change(
+                    SettingsChangeSource::Import,
+                    &["dictionary"],
+                    &format!(r#"{{"n":{i}}}"#),
+                )
+            })
+            .unwrap();
+    }
+    // 앞의 50개를 시계가 훨씬 앞서 있던 때 쓴 것으로 만든다(다른 프로세스의 ULID 도 그 시각으로).
+    let future = UnixMillis::now().0 + 1_000_000_000;
+    let ids: Vec<(i64, String)> = {
+        let mut stmt = store
+            .conn
+            .prepare("SELECT seq, id FROM settings_change ORDER BY seq")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    for (n, (seq, old)) in ids.iter().enumerate() {
+        let new_id = ulid::Ulid::from_parts((future + n as i64) as u64, 0).to_string();
+        store
+            .conn
+            .execute(
+                "UPDATE settings_change SET created_at = ?1, updated_at = ?1, id = ?2 WHERE id = ?3",
+                rusqlite::params![future + n as i64, new_id, old],
+            )
+            .unwrap();
+        assert_eq!(*seq, n as i64 + 1);
+    }
+    let oldest: String = store
+        .conn
+        .query_row("SELECT id FROM settings_change WHERE seq = 1", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let second: String = store
+        .conn
+        .query_row("SELECT id FROM settings_change WHERE seq = 2", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+
+    let newest = store
+        .write(id, |w| {
+            w.record_change(SettingsChangeSource::Undo, &["dictionary"], "{}")
+        })
+        .unwrap();
+    assert!(
+        store.get_change(&newest.id).unwrap().is_some(),
+        "just-recorded change survives"
+    );
+    let all = store.recent_changes(100).unwrap();
+    assert_eq!(all.len(), 50);
+    assert_eq!(all[0].id, newest.id, "newest by insertion comes first");
+    assert_eq!(all[49].id.to_string(), second);
+    assert!(
+        store
+            .get_change(&oldest.parse().unwrap())
+            .unwrap()
+            .is_none(),
+        "first inserted is the one removed"
+    );
+}
+
+#[test]
+fn read_all_is_one_snapshot_even_if_another_connection_commits_midway() {
+    let (_dir, path) = temp();
+    let mut store = SettingsStore::open(&path).unwrap();
+    // 첫 SELECT(문서)가 VM 단계를 넉넉히 밟도록 행을 많이 둔다.
+    store
+        .write(device(), |w| {
+            for i in 0..200 {
+                w.put_document(&format!("doc{i:03}"), "{}")?;
+            }
+            Ok::<_, Error>(())
+        })
+        .unwrap();
+
+    // 읽는 연결의 VM 단계마다 불린다. BEGIN 은 몇 단계뿐이라 20번째 부름은 문서 SELECT 도중이다 — 그때
+    // 다른 연결이 다른 테이블(용어)에 커밋한다.
+    let mut other = Some(SettingsStore::open_existing(&path).unwrap());
+    let writer = device();
+    let mut calls = 0;
+    store
+        .conn
+        .progress_handler(
+            1,
+            Some(move || {
+                calls += 1;
+                if calls == 20
+                    && let Some(mut other) = other.take()
+                {
+                    other
+                        .write(writer, |w| w.put_vocabulary_term("midway", "V"))
+                        .unwrap();
+                }
+                false
+            }),
+        )
+        .unwrap();
+    let snap = store.read_all().unwrap();
+    store
+        .conn
+        .progress_handler(1, None::<fn() -> bool>)
+        .unwrap();
+
+    assert_eq!(snap.documents.len(), 200);
+    assert!(
+        snap.vocabulary_terms.is_empty(),
+        "a commit during the read does not leak into the snapshot"
+    );
+    assert_eq!(
+        store.read_all().unwrap().vocabulary_terms.len(),
+        1,
+        "the commit did happen during the first read"
+    );
+}
+
+#[test]
+fn put_rejects_positions_position_between_would_not_make() {
+    let (_dir, path) = temp();
+    let mut store = SettingsStore::open(&path).unwrap();
+    for bad in ["", "V0", "a-b", "가"] {
+        let results: [Result<bool>; 3] = [
+            store.write(device(), |w| w.put_profile("dev", bad, "{}")),
+            store.write(device(), |w| w.put_vocabulary_term("t", bad)),
+            store.write(device(), |w| w.put_replacement("m", bad, "{}")),
+        ];
+        for result in results {
+            assert!(
+                matches!(result, Err(Error::InvalidPosition)),
+                "{bad:?}: {result:?}"
+            );
+        }
+    }
+    assert_eq!(store.read_all().unwrap(), SettingsSnapshot::default());
+}
+
+type Put = fn(&SettingsWrite<'_>, &str, &str) -> Result<bool>;
+type Stamp = fn(&SettingsSnapshot) -> UnixMillis;
+
+#[test]
+fn unchanged_put_does_not_touch_any_kind_of_row() {
+    // (이름, 넣기, 행의 updated_at, position 이 행에 있나, body 가 행에 있나)
+    let cases: [(&str, Put, Stamp, bool, bool); 4] = [
+        (
+            "document",
+            |w, _, body| w.put_document("config", body),
+            |s| s.documents[0].updated_at,
+            false,
+            true,
+        ),
+        (
+            "profile",
+            |w, pos, body| w.put_profile("dev", pos, body),
+            |s| s.profiles[0].updated_at,
+            true,
+            true,
+        ),
+        (
+            "vocabulary_term",
+            |w, pos, _| w.put_vocabulary_term("t", pos),
+            |s| s.vocabulary_terms[0].updated_at,
+            true,
+            false,
+        ),
+        (
+            "replacement",
+            |w, pos, body| w.put_replacement("m", pos, body),
+            |s| s.replacements[0].updated_at,
+            true,
+            true,
+        ),
+    ];
+    for (name, put, stamp, has_position, has_body) in cases {
+        let (_dir, path) = temp();
+        let mut store = SettingsStore::open(&path).unwrap();
+        let id = device();
+        assert!(store.write(id, |w| put(w, "V", r#"{"a":1}"#)).unwrap());
+        let first = stamp(&store.read_all().unwrap());
+
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(
+            !store.write(id, |w| put(w, "V", r#"{"a":1}"#)).unwrap(),
+            "{name}: same values report no change"
+        );
+        assert_eq!(
+            stamp(&store.read_all().unwrap()),
+            first,
+            "{name}: updated_at untouched"
+        );
+
+        if has_body {
+            assert!(store.write(id, |w| put(w, "V", r#"{"a":2}"#)).unwrap());
+            assert!(stamp(&store.read_all().unwrap()) > first, "{name}: body");
+        }
+        if has_position {
+            std::thread::sleep(Duration::from_millis(5));
+            let before = stamp(&store.read_all().unwrap());
+            assert!(store.write(id, |w| put(w, "W", r#"{"a":2}"#)).unwrap());
+            assert!(
+                stamp(&store.read_all().unwrap()) > before,
+                "{name}: position"
+            );
+        }
+    }
 }

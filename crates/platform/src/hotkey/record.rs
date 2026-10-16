@@ -3,8 +3,12 @@
 //!
 //! 수정 키가 아닌 키를 누르는 순간 그때 누른 수정 키와 함께 끝난다. 수정 키만 누르면 모두 뗀 순간 그동안 함께 누른 것으로
 //! 끝난다. 수정 키 하나만 눌렀으면 좌우를 살린다(`right_option` — 왼쪽 Option 은 글자 입력에 그대로 쓰도록). 둘 이상이면
-//! 좌우를 가리지 않는다. 수정 키 없는 Escape 는 취소다. 마우스 단추는 무시한다 — 화면의 「취소」를 누르는 클릭이
-//! 단축키로 기록되면 안 된다.
+//! 좌우를 가리지 않는다. 수정 키 없는 Escape 는 취소다. 마우스 왼쪽·오른쪽 단추는 무시한다 — 화면의 「그만두기」를
+//! 누르는 클릭이나 메뉴를 여는 클릭이 단축키로 기록되면 안 된다. 가운데·옆 단추는 기록한다(hotkeys-profiles.md
+//! 「단축키 종류」의 마우스 버튼).
+//!
+//! 기록기는 어떤 키든 기록한다(`cancel` 의 `escape` 처럼 수정 키 없는 키를 쓰는 동작도 있다). 녹음 단축키로 받는지는
+//! [`record_key_refusal`] 이 정하고, 저장하는 쪽이 부른다.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -85,11 +89,32 @@ impl ComboBuilder {
     }
 }
 
+/// 기록하지 않는 단추. 화면을 누르고 메뉴를 여는 데 쓴다.
 fn is_mouse(key: Key) -> bool {
-    matches!(
-        key,
-        Key::MouseLeft | Key::MouseRight | Key::MouseMiddle | Key::MouseX1 | Key::MouseX2
-    )
+    matches!(key, Key::MouseLeft | Key::MouseRight)
+}
+
+/// 녹음 단축키로 받지 않으면 그 이유. hotkeys-profiles.md 「단축키 종류」의 셋(일반 조합, 수정 키 단독, 마우스 버튼)만
+/// 받고, 수정 키 없는 키는 F 키만 받는다 — 녹음 단축키는 차단 모드로 가로채므로(같은 문서) `a`·`space` 같은 키를
+/// 홀로 쓰면 어느 앱에서도 그 키를 칠 수 없게 된다.
+pub fn record_key_refusal(hotkey: &Hotkey) -> Option<&'static str> {
+    if !hotkey.modifiers.is_empty() {
+        return None;
+    }
+    match hotkey.key {
+        None => None,
+        Some(Key::MouseLeft | Key::MouseRight) => Some("마우스 왼쪽·오른쪽 단추는 녹음 단축키로 쓸 수 없다"),
+        Some(Key::MouseMiddle | Key::MouseX1 | Key::MouseX2) => None,
+        Some(key) if is_function_key(key) => None,
+        Some(_) => Some(
+            "수정 키(ctrl·option·shift·cmd 등) 없이 누르는 키는 F 키만 녹음 단축키로 쓸 수 있다. 수정 키와 함께 누른다",
+        ),
+    }
+}
+
+fn is_function_key(key: Key) -> bool {
+    let name = key.to_string();
+    name.len() > 1 && name.starts_with('F') && name[1..].bytes().all(|b| b.is_ascii_digit())
 }
 
 /// 좌우 중 하나만 눌렀어도 그 수정 키(좌우 모두)로 본다. `FN` 은 그대로.
@@ -293,6 +318,10 @@ mod tests {
             ComboStep::Pending
         );
         assert_eq!(
+            combo.on_event(&key(Modifiers::empty(), Key::MouseRight, true)),
+            ComboStep::Pending
+        );
+        assert_eq!(
             combo.on_event(&key(Modifiers::empty(), Key::A, false)),
             ComboStep::Pending
         );
@@ -301,6 +330,54 @@ mod tests {
             combo.on_event(&modifier(Modifiers::empty(), Modifiers::CMD_LEFT, false)),
             ComboStep::Pending
         );
+    }
+
+    #[test]
+    fn middle_and_side_mouse_buttons_are_recorded() {
+        for (button, name) in [
+            (Key::MouseMiddle, "mousemiddle"),
+            (Key::MouseX1, "mousex1"),
+            (Key::MouseX2, "mousex2"),
+        ] {
+            let step = run(&[key(Modifiers::empty(), button, true)]);
+            let keys = done(step, Platform::MacOs);
+            assert_eq!(keys, name);
+            assert_eq!(
+                parse_keys(&keys, Platform::MacOs).unwrap(),
+                Hotkey::new(Modifiers::empty(), button).unwrap()
+            );
+        }
+    }
+
+    /// hotkeys-profiles.md 「단축키 종류」: 일반 조합, 수정 키 단독, 마우스 버튼. 수정 키 없는 키는 F 키만.
+    #[test]
+    fn record_keys_need_a_modifier_unless_they_are_function_keys_or_mouse_buttons() {
+        let refused = |keys: &str| record_key_refusal(&parse_keys(keys, Platform::MacOs).unwrap());
+        for ok in [
+            "right_option",
+            "ctrl+alt+space",
+            "cmd+a",
+            "fn",
+            "f13",
+            "f5",
+            "mousemiddle",
+            "mousex1",
+        ] {
+            assert_eq!(refused(ok), None, "{ok}");
+        }
+        for no in [
+            "a",
+            "1",
+            "space",
+            "enter",
+            "tab",
+            "backspace",
+            "escape",
+            "mouseleft",
+            "mouseright",
+        ] {
+            assert!(refused(no).is_some(), "{no}");
+        }
     }
 
     /// 설정 표기를 단축키 등록(`parse_keys`)이 같은 조합으로 읽는다.

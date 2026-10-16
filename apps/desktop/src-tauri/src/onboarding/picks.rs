@@ -7,8 +7,10 @@
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use talkloft_config::hotkey::canonical_keys;
 use talkloft_config::settings::{Change, SttModel};
-use talkloft_config::{ConfigSet, KeyPath};
+use talkloft_config::{ConfigSet, KeyPath, Platform};
+use talkloft_platform::hotkey::{parse_keys, record_key_refusal};
 use talkloft_runtime::settings::{Edit, WriteError};
 use talkloft_runtime::{SettingsWriteError, SettingsWritten};
 
@@ -39,40 +41,83 @@ pub enum PickOutcome {
     },
 }
 
-/// 고른 값을 바꿀 것으로. 지금 값과 같으면 `None`.
-pub fn change_for(pick: &OnboardingPick, current: &ConfigSet) -> Result<Option<Change>, String> {
+/// 고른 값으로 무엇을 할지.
+#[derive(Debug, PartialEq)]
+pub enum Decision {
+    /// 지금 값과 같다(앱 기본값 포함). 쓰지 않는다.
+    Unchanged,
+    Write(Change),
+    /// 쓰기 전에 거절한다. 칸 옆에 보일 「키 경로: 이유」.
+    Refuse(String),
+}
+
+/// 고른 값을 바꿀 것으로.
+pub fn decide(
+    pick: &OnboardingPick,
+    current: &ConfigSet,
+    platform: Platform,
+) -> Result<Decision, String> {
     let config = &current.config;
     Ok(match pick {
         OnboardingPick::InputDevice { name } => {
-            (config.audio.input_device != *name).then(|| Change::SetKey {
-                path: KeyPath::parse("audio.input_device"),
-                value: name.clone().into(),
-            })
+            if config.audio.input_device == *name {
+                Decision::Unchanged
+            } else {
+                Decision::Write(Change::SetKey {
+                    path: KeyPath::parse("audio.input_device"),
+                    value: name.clone().into(),
+                })
+            }
         }
         OnboardingPick::LowSpecModel => {
             let id = model_setup::low_spec_model()
                 .ok_or("카탈로그에 저사양 모델이 없다")?
                 .id
                 .clone();
-            let provider = config.stt.providers.get(&config.stt.default);
+            let default = &config.stt.default;
+            let provider = config.stt.providers.get(default);
             let same = provider.is_some_and(|p| {
                 p.model_path.is_none()
                     && p.model
                         .as_deref()
                         .is_some_and(|m| m.eq_ignore_ascii_case(&id))
             });
-            (!same).then_some(Change::SetSttModel(SttModel::Catalog(id)))
+            // 양자화는 앱이 몰래 바꾸지 않는다. 그 모델에 지금 양자화가 없으면 저장하고도 받지 못하므로 거절한다.
+            let quant = provider.and_then(|p| p.quant.as_deref());
+            if same {
+                Decision::Unchanged
+            } else if let Err(error) = model_setup::catalog_target(Some(&id), quant) {
+                Decision::Refuse(format!("stt.providers.{default}.quant: {error}"))
+            } else {
+                Decision::Write(Change::SetSttModel(SttModel::Catalog(id)))
+            }
         }
         OnboardingPick::RecordKeys { keys } => {
+            const PATH: &str = "hotkeys.record";
+            let hotkey = match parse_keys(keys, platform) {
+                Ok(hotkey) => hotkey,
+                Err(error) => return Ok(Decision::Refuse(format!("{PATH}.keys: {error}"))),
+            };
+            if let Some(reason) = record_key_refusal(&hotkey) {
+                return Ok(Decision::Refuse(format!("{PATH}.keys: {reason}")));
+            }
+            // 별칭·순서가 달라도(`right_alt` = `right_option`) 같은 단축키면 같은 값이다.
             let now = config
                 .hotkeys
                 .record
                 .as_ref()
-                .and_then(|b| b.keys.as_deref());
-            (now != Some(keys.as_str())).then(|| Change::SetKey {
-                path: KeyPath::parse("hotkeys.record.keys"),
-                value: keys.clone().into(),
-            })
+                .and_then(|b| b.keys.as_deref())
+                .and_then(|now| canonical_keys(now).ok());
+            if now.is_some() && now == canonical_keys(keys).ok() {
+                Decision::Unchanged
+            } else {
+                // 저장된 `hotkeys.record` 가 줄임 꼴(`record: f13`)·`null`·없음이어도 쓰고, 방식은 그대로 둔다.
+                Decision::Write(Change::SetHotkeyBinding {
+                    path: KeyPath::parse(PATH),
+                    keys: Some(keys.clone().into()),
+                    mode: None,
+                })
+            }
         }
     })
 }
@@ -82,10 +127,17 @@ pub fn change_for(pick: &OnboardingPick, current: &ConfigSet) -> Result<Option<C
 pub fn save(
     pick: &OnboardingPick,
     current: &ConfigSet,
+    platform: Platform,
     write: impl FnOnce(Edit) -> Result<SettingsWritten, SettingsWriteError>,
 ) -> Result<PickOutcome, String> {
-    let Some(change) = change_for(pick, current)? else {
-        return Ok(PickOutcome::Unchanged);
+    let change = match decide(pick, current, platform)? {
+        Decision::Unchanged => return Ok(PickOutcome::Unchanged),
+        Decision::Refuse(message) => {
+            return Ok(PickOutcome::Rejected {
+                messages: vec![message],
+            });
+        }
+        Decision::Write(change) => change,
     };
     match write(Edit::Onboarding(change)) {
         Ok(_) => Ok(PickOutcome::Saved),
@@ -135,7 +187,10 @@ mod tests {
 
     fn pick(runtime: &Runtime, pick: OnboardingPick) -> PickOutcome {
         let current = runtime.stored_settings().unwrap().set;
-        save(&pick, &current, |edit| runtime.write_settings(edit)).unwrap()
+        save(&pick, &current, Platform::MacOs, |edit| {
+            runtime.write_settings(edit)
+        })
+        .unwrap()
     }
 
     /// 두 저장된 값이 `paths` 말고는 같은지 보고, `after` 의 `paths` 값을 돌려준다(없으면 `None`).
@@ -359,15 +414,197 @@ mod tests {
         assert_eq!(record.keys.as_deref(), Some("right_option"));
     }
 
+    fn screen(runtime: &Runtime, path: &str, value: Value) {
+        runtime
+            .write_settings(Edit::Screen(Change::SetKey {
+                path: KeyPath::parse(path),
+                value,
+            }))
+            .unwrap();
+    }
+
+    fn record_keys(keys: &str) -> OnboardingPick {
+        OnboardingPick::RecordKeys { keys: keys.into() }
+    }
+
+    fn stored_record(runtime: &Runtime) -> Option<Value> {
+        stored(runtime)
+            .config
+            .get("hotkeys")
+            .and_then(|h| h.get("record"))
+            .cloned()
+    }
+
+    /// 저장된 `hotkeys.record` 가 줄임 꼴(`record: f13`)·`null`·`{ keys, mode }` 어느 꼴이어도 키를 바꾸고, 저장된
+    /// 방식은 그대로 둔다.
+    #[test]
+    fn record_keys_are_saved_whatever_shape_the_stored_binding_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = start(dir.path());
+        let mode = |runtime: &Runtime| {
+            runtime
+                .assembly()
+                .config()
+                .config
+                .hotkeys
+                .record
+                .clone()
+                .unwrap()
+                .mode
+        };
+
+        screen(&runtime, "hotkeys.record", json!("f13"));
+        assert_eq!(
+            pick(&runtime, record_keys("ctrl+shift+space")),
+            PickOutcome::Saved
+        );
+        assert_eq!(
+            stored_record(&runtime),
+            Some(json!({ "keys": "ctrl+shift+space" }))
+        );
+
+        screen(&runtime, "hotkeys.record", Value::Null);
+        assert_eq!(
+            pick(&runtime, record_keys("ctrl+shift+space")),
+            PickOutcome::Saved
+        );
+        assert_eq!(
+            stored_record(&runtime),
+            Some(json!({ "keys": "ctrl+shift+space" }))
+        );
+
+        screen(
+            &runtime,
+            "hotkeys.record",
+            json!({ "keys": "right_option", "mode": "toggle" }),
+        );
+        assert_eq!(
+            pick(&runtime, record_keys("cmd+shift+k")),
+            PickOutcome::Saved
+        );
+        assert_eq!(
+            stored_record(&runtime),
+            Some(json!({ "keys": "cmd+shift+k", "mode": "toggle" }))
+        );
+        assert_eq!(mode(&runtime), talkloft_config::HotkeyMode::Toggle);
+        // 실행 중 구성도 새 키다(다음 연습부터 쓴다).
+        let record = runtime
+            .assembly()
+            .config()
+            .config
+            .hotkeys
+            .record
+            .clone()
+            .unwrap();
+        assert_eq!(record.keys.as_deref(), Some("cmd+shift+k"));
+    }
+
+    /// hotkeys-profiles.md 「단축키 종류」: 수정 키 없는 키는 F 키만 녹음 단축키로 받는다. 거절하면 아무것도 쓰지 않는다.
+    #[test]
+    fn a_bare_typing_key_is_refused_as_the_record_hotkey() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = start(dir.path());
+        let before = stored(&runtime);
+        for keys in ["a", "space", "enter", "not-a-key"] {
+            let outcome = pick(&runtime, record_keys(keys));
+            let PickOutcome::Rejected { messages } = &outcome else {
+                panic!("{keys}: {outcome:?}");
+            };
+            assert!(
+                messages[0].starts_with("hotkeys.record.keys: "),
+                "{messages:?}"
+            );
+        }
+        assert!(stored(&runtime) == before);
+        assert_eq!(pick(&runtime, record_keys("f13")), PickOutcome::Saved);
+    }
+
+    /// 별칭·순서만 다른 같은 단축키는 쓰지 않는다(hotkeys-profiles.md 「단축키 종류」의 정규화).
+    #[test]
+    fn the_same_hotkey_spelled_differently_is_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = start(dir.path());
+        assert_eq!(
+            pick(&runtime, record_keys("right_alt")),
+            PickOutcome::Unchanged
+        );
+        screen(&runtime, "hotkeys.record.keys", json!("ctrl+shift+space"));
+        let before = stored(&runtime);
+        assert_eq!(
+            pick(&runtime, record_keys("shift+control+space")),
+            PickOutcome::Unchanged
+        );
+        assert!(stored(&runtime) == before);
+    }
+
+    /// 저사양 모델은 `stt.default` 가 가리키는 제공자의 `model` 로 쓰고, 그 제공자의 `model_path` 는 지운다. 다른
+    /// 제공자는 건드리지 않는다.
+    #[test]
+    fn the_low_spec_model_replaces_a_model_path_on_the_default_provider() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = start(dir.path());
+        let gguf = dir.path().join("mine.gguf").display().to_string();
+        screen(
+            &runtime,
+            "stt.providers.mine",
+            json!({ "type": "transcribe_cpp", "model_path": gguf, "quant": "q8_0" }),
+        );
+        screen(&runtime, "stt.default", json!("mine"));
+        let before = stored(&runtime);
+
+        assert_eq!(
+            pick(&runtime, OnboardingPick::LowSpecModel),
+            PickOutcome::Saved
+        );
+        let after = stored(&runtime);
+        assert_eq!(
+            only_changed(
+                &before,
+                &after,
+                &["stt.providers.mine.model", "stt.providers.mine.model_path"]
+            ),
+            [Some(json!("whisper-small")), None]
+        );
+        let assembly = runtime.assembly();
+        let providers = &assembly.config().config.stt.providers;
+        assert_eq!(providers["mine"].model.as_deref(), Some("whisper-small"));
+        assert_eq!(providers["mine"].model_path, None);
+        assert_eq!(
+            providers["local"].model.as_deref(),
+            Some("whisper-large-v3-turbo")
+        );
+    }
+
+    /// 지금 양자화가 그 모델에 없으면 저장하고도 받지 못하므로 거절한다(양자화는 앱이 바꾸지 않는다).
+    #[test]
+    fn the_low_spec_model_is_refused_when_the_current_quant_does_not_exist_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = start(dir.path());
+        screen(&runtime, "stt.providers.local.quant", json!("bf16"));
+        let before = stored(&runtime);
+        let outcome = pick(&runtime, OnboardingPick::LowSpecModel);
+        let PickOutcome::Rejected { messages } = &outcome else {
+            panic!("{outcome:?}");
+        };
+        assert!(
+            messages[0].starts_with("stt.providers.local.quant: "),
+            "{messages:?}"
+        );
+        assert!(stored(&runtime) == before);
+    }
+
     #[test]
     fn a_runtime_without_a_settings_db_reports_an_error() {
         let current = talkloft_config::settings::initial_settings(Platform::MacOs)
             .to_config_set(Platform::MacOs)
             .unwrap()
             .value;
-        let error = save(&OnboardingPick::LowSpecModel, &current, |_| {
-            Err(SettingsWriteError::NoDatabase)
-        })
+        let error = save(
+            &OnboardingPick::LowSpecModel,
+            &current,
+            Platform::MacOs,
+            |_| Err(SettingsWriteError::NoDatabase),
+        )
         .unwrap_err();
         assert!(error.contains("설정 DB"), "{error}");
     }

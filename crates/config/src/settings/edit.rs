@@ -33,6 +33,16 @@ pub enum Change {
     RemoveKey {
         path: KeyPath,
     },
+    /// 단축키 바인딩(`hotkeys.record`처럼 `{ keys, mode }` 맵이나 키 표기 문자열 줄임 꼴을 받는 자리)의 키·방식 중
+    /// 준 것만 정한다. 저장된 값이 맵이면 그 안의 것만 바꾸고, 줄임 꼴·`null`·없음이면 맵으로 바꿔 쓴다 — 줄임 꼴의
+    /// 키와 `null`(「없음」)은 키로 옮긴다. 그래서 키를 바꿔도 방식이, 방식을 바꿔도 키가 기본값으로 돌아가지 않는다.
+    /// 첫 실행 안내와 설정 화면이 같은 규칙을 쓰도록 여기 둔다. 쓰기 경로가 잠금 안에서 다시 읽은 값에 얹으므로 그
+    /// 사이 다른 프로세스가 꼴을 바꿔도 맞게 쓴다.
+    SetHotkeyBinding {
+        path: KeyPath,
+        keys: Option<Value>,
+        mode: Option<Value>,
+    },
     /// `stt.providers.<stt.default>`의 `model`·`model_path` 중 하나를 쓰고 다른 하나는 지운다.
     SetSttModel(SttModel),
     /// 용어를 끝에 더한다. 이미 있으면 그대로 둔다.
@@ -69,6 +79,12 @@ impl fmt::Debug for Change {
                 .field("value", &RedactedValue(value))
                 .finish(),
             Self::RemoveKey { path } => f.debug_struct("RemoveKey").field("path", path).finish(),
+            Self::SetHotkeyBinding { path, keys, mode } => f
+                .debug_struct("SetHotkeyBinding")
+                .field("path", path)
+                .field("keys", &keys.as_ref().map(RedactedValue))
+                .field("mode", &mode.as_ref().map(RedactedValue))
+                .finish(),
             Self::SetSttModel(model) => f.debug_tuple("SetSttModel").field(model).finish(),
             Self::AddTerm(term) => f.debug_tuple("AddTerm").field(term).finish(),
             Self::RemoveTerm(term) => f.debug_tuple("RemoveTerm").field(term).finish(),
@@ -101,6 +117,9 @@ impl Settings {
         match change {
             Change::SetKey { path, value } => set_key(&mut self.config, path, value.clone())?,
             Change::RemoveKey { path } => remove_key(&mut self.config, path)?,
+            Change::SetHotkeyBinding { path, keys, mode } => {
+                self.set_hotkey_binding(path, keys.as_ref(), mode.as_ref())?
+            }
             Change::SetSttModel(model) => self.set_stt_model(model)?,
             Change::AddTerm(term) => {
                 if !self.dictionary.vocabulary.contains(term) {
@@ -141,6 +160,55 @@ impl Settings {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn set_hotkey_binding(
+        &mut self,
+        path: &KeyPath,
+        keys: Option<&Value>,
+        mode: Option<&Value>,
+    ) -> Result<(), EditError> {
+        let names = self::keys(path)?;
+        let current = names
+            .iter()
+            .try_fold(None::<&Value>, |at, key| {
+                let map = match at {
+                    None => Some(&self.config),
+                    Some(Value::Object(map)) => Some(map),
+                    Some(_) => None,
+                };
+                Some(map.and_then(|map| map.get(*key)))
+            })
+            .flatten();
+        let mut next = self.config.clone();
+        if let Some(Value::Object(_)) = current {
+            if let Some(keys) = keys {
+                set_key(&mut next, &path.key("keys"), keys.clone())?;
+            }
+            if let Some(mode) = mode {
+                set_key(&mut next, &path.key("mode"), mode.clone())?;
+            }
+        } else {
+            let mut binding = Map::new();
+            match (keys, current) {
+                (Some(keys), _) => {
+                    binding.insert("keys".into(), keys.clone());
+                }
+                (None, Some(old @ (Value::String(_) | Value::Null))) => {
+                    binding.insert("keys".into(), old.clone());
+                }
+                (None, _) => {}
+            }
+            if let Some(mode) = mode {
+                binding.insert("mode".into(), mode.clone());
+            }
+            if binding.is_empty() {
+                return Ok(());
+            }
+            set_key(&mut next, path, Value::Object(binding))?;
+        }
+        self.config = next;
         Ok(())
     }
 

@@ -429,3 +429,106 @@ fn part_names_and_file_names() {
     }
     assert_eq!(Part::from_file_name("notes.yaml"), None);
 }
+
+// --- 단축키 바인딩 (`Change::SetHotkeyBinding`) ----------------------------------
+
+/// 그 OS 처음 값에 `hotkeys.record` 만 둔(또는 지운) 설정.
+fn record_doc(record: Option<Value>) -> Settings {
+    let mut settings = initial_settings(Platform::MacOs);
+    settings.config.remove("hotkeys");
+    if let Some(record) = record {
+        settings
+            .config
+            .insert("hotkeys".into(), json!({ "record": record }));
+    }
+    settings
+}
+
+fn set_binding(settings: &Settings, keys: Option<Value>, mode: Option<Value>) -> Value {
+    let next = apply(
+        settings,
+        Change::SetHotkeyBinding {
+            path: KeyPath::parse("hotkeys.record"),
+            keys,
+            mode,
+        },
+    );
+    next.config["hotkeys"]["record"].clone()
+}
+
+/// 녹음 단축키는 맵(`{ keys, mode }`)이면 그 안의 것만 바꾸고, 줄임 꼴(문자열)·`null`(없음)·키 없음이면 맵으로 바꿔
+/// 쓴다. 키를 바꿨다고 방식이 기본값으로 돌아가거나, 방식을 바꿨다고 「없음」·줄임 꼴의 키가 기본값으로 돌아가지 않는다.
+#[test]
+fn hotkey_binding_edits_keep_the_other_half_in_every_stored_shape() {
+    let keys = || Some(json!("ctrl+shift+space"));
+    let toggle = || Some(json!("toggle"));
+    // 맵: 키만 바꾸면 방식은 그대로.
+    let map = record_doc(Some(json!({ "keys": "right_option", "mode": "toggle" })));
+    assert_eq!(
+        set_binding(&map, keys(), None),
+        json!({ "keys": "ctrl+shift+space", "mode": "toggle" })
+    );
+    assert_eq!(
+        set_binding(&map, None, Some(json!("push_to_talk"))),
+        json!({ "keys": "right_option", "mode": "push_to_talk" })
+    );
+    // 줄임 꼴(`record: f13`).
+    let short = record_doc(Some(json!("f13")));
+    assert_eq!(
+        set_binding(&short, keys(), None),
+        json!({ "keys": "ctrl+shift+space" })
+    );
+    assert_eq!(
+        set_binding(&short, None, toggle()),
+        json!({ "keys": "f13", "mode": "toggle" })
+    );
+    // 없음(`null`).
+    let none = record_doc(Some(Value::Null));
+    assert_eq!(
+        set_binding(&none, keys(), None),
+        json!({ "keys": "ctrl+shift+space" })
+    );
+    assert_eq!(
+        set_binding(&none, None, toggle()),
+        json!({ "keys": null, "mode": "toggle" })
+    );
+    // 저장된 값이 없음(앱 기본값).
+    let absent = record_doc(None);
+    assert_eq!(
+        set_binding(&absent, keys(), None),
+        json!({ "keys": "ctrl+shift+space" })
+    );
+    assert_eq!(
+        set_binding(&absent, None, toggle()),
+        json!({ "mode": "toggle" })
+    );
+
+    // 읽으면 뜻이 그대로다: 줄임 꼴에 방식을 얹어도 키는 `f13`.
+    let read_back = |settings: &Settings, mode| {
+        let mut next = settings.clone();
+        next.apply(&Change::SetHotkeyBinding {
+            path: KeyPath::parse("hotkeys.record"),
+            keys: None,
+            mode: Some(json!(mode)),
+        })
+        .unwrap();
+        read(&next).config.hotkeys.record.clone().unwrap()
+    };
+    let short = read_back(&short, "toggle");
+    assert_eq!(short.keys.as_deref(), Some("f13"));
+    assert_eq!(short.mode, talkloft_config::HotkeyMode::Toggle);
+    assert_eq!(read_back(&none, "toggle").keys, None);
+}
+
+#[test]
+fn hotkey_binding_edit_needs_a_key_path() {
+    let mut settings = Settings::default();
+    let error = settings
+        .apply(&Change::SetHotkeyBinding {
+            path: KeyPath::parse("profiles[0]"),
+            keys: Some(json!("f13")),
+            mode: None,
+        })
+        .unwrap_err();
+    assert!(matches!(error, EditError::NotAKey { .. }), "{error:?}");
+}

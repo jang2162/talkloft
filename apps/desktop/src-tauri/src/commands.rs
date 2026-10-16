@@ -240,7 +240,9 @@ pub async fn save_onboarding_pick(
             .stored_settings()
             .map_err(|e| e.to_string())?
             .set;
-        picks::save(&pick, &current, |edit| services.write_settings(edit))
+        picks::save(&pick, &current, services.platform, |edit| {
+            services.write_settings(edit)
+        })
     })
     .await?
 }

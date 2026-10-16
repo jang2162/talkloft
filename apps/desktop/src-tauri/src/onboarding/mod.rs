@@ -105,8 +105,18 @@ pub struct OnboardingStore {
 
 impl OnboardingStore {
     /// 앱이 쓰는 자리. 안내 모드는 이번 실행에서 설정 DB를 새로 만들었는지([`Runtime::settings_created`])로 정한다.
+    ///
+    /// 설정 DB를 새로 만든 실행은 상태 파일을 그 자리에서 만들어 `full` 을 남긴다. 첫 단계를 기록할 때 만들면, 안내를
+    /// 하나도 진행하지 않고 끝낸 다음 실행이 「상태 파일이 없고 새로 만들지 않음」이 되어 빠진 항목만 묻는다.
     pub fn for_runtime(runtime: &Runtime) -> Self {
-        Self::new(&runtime.paths().data_dir, runtime.settings_created())
+        let store = Self::new(&runtime.paths().data_dir, runtime.settings_created());
+        if store.created_config
+            && !store.path.exists()
+            && let Err(error) = store.save(&store.load_for_update())
+        {
+            tracing::warn!(%error, "onboarding state not created");
+        }
+        store
     }
 
     pub fn new(data_dir: &Path, created_config: bool) -> Self {
@@ -326,9 +336,18 @@ mod tests {
         );
         drop(runtime);
 
-        // 안내를 하나도 기록하지 않아(상태 파일이 없다) 다시 켰다 = `onboarding.json` 만 지운 경우.
+        // 안내를 하나도 진행하지 않고 끝낸 뒤 다시 켜도 전체 안내다(상태 파일은 첫 실행이 시작할 때 만들었다).
         let runtime = start(&data);
         assert!(!runtime.settings_created());
+        assert_eq!(
+            OnboardingStore::for_runtime(&runtime).state().mode,
+            OnboardingMode::Full
+        );
+        drop(runtime);
+
+        // `onboarding.json` 만 지우고 켰다.
+        std::fs::remove_file(data.join(STATE_FILE)).unwrap();
+        let runtime = start(&data);
         let store = OnboardingStore::for_runtime(&runtime);
         assert_eq!(store.state().mode, OnboardingMode::MissingOnly);
         drop(runtime);

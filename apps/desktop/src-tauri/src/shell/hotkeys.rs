@@ -100,6 +100,11 @@ impl Hotkeys {
         self.lock().service.is_some()
     }
 
+    /// 녹음·처리 중이다. 이때 넘긴 목록은 끝난 뒤로 미뤄진다([`BindingSync`]).
+    pub fn is_busy(&self) -> bool {
+        self.lock().sync.busy
+    }
+
     /// 감시가 꺼져 있으면 켜고 `bindings` 를 등록한다. 이미 돌고 있으면 등록에 실패한 단축키만 다시 시도한다
     /// (화면의 「다시 시도」).
     pub fn ensure_started(&self, bindings: Vec<RegisteredHotkey>) {

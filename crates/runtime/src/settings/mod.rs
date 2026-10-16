@@ -251,9 +251,10 @@ pub fn write(
 /// 바꿀 것이 건드리는 몫. 변경 기록의 `kinds` 와 `before` 가 이 몫들이다.
 pub fn parts_of(change: &Change) -> Vec<Part> {
     match change {
-        Change::SetKey { .. } | Change::RemoveKey { .. } | Change::SetSttModel(_) => {
-            vec![Part::Config]
-        }
+        Change::SetKey { .. }
+        | Change::RemoveKey { .. }
+        | Change::SetHotkeyBinding { .. }
+        | Change::SetSttModel(_) => vec![Part::Config],
         Change::AddTerm(_)
         | Change::RemoveTerm(_)
         | Change::PutReplacement(_)

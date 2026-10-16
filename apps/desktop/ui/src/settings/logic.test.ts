@@ -10,6 +10,7 @@ import {
   downloadView,
   fromResult,
   capturedHotkey,
+  captureSession,
   deviceChoices,
   lowSpecOffer,
   pickResultView,
@@ -163,6 +164,23 @@ test("단축키 기록 결과: 누른 키는 저장으로, 나머지는 문구�
     text: "단축키를 기록하지 못했어요: 접근성 권한이 없어 단축키를 등록할 수 없다",
     tone: "error",
   });
+});
+
+test("단축키 기록: 화면을 떠나면 멈추고 늦게 온 결과를 버린다", async () => {
+  let cancels = 0;
+  let finish;
+  const session = captureSession(() => cancels++);
+  const pending = session.run(() => new Promise((resolve) => (finish = resolve)));
+  session.dispose();
+  assert.equal(cancels, 1);
+  finish({ status: "ok", data: { kind: "keys", keys: "h" } });
+  assert.equal(await pending, null);
+
+  // 기록 중이 아닐 때 떠나면 멈출 것이 없다. 떠나지 않았으면 결과를 그대로 준다.
+  const idle = captureSession(() => cancels++);
+  assert.deepEqual(await idle.run(async () => "f13"), "f13");
+  idle.dispose();
+  assert.equal(cancels, 1);
 });
 
 test("고른 값 저장 결과 문구", () => {

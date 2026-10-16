@@ -214,6 +214,30 @@ export function capturedHotkey(
   }
 }
 
+/**
+ * 단축키 기록 한 번의 수명. 화면이 사라지면(`dispose`) 기록 중인 것을 멈추고(`cancel`), 그 뒤 돌아온 결과는 `null` 로
+ * 버린다 — 단계를 떠난 뒤 다른 앱에서 친 키가 단축키로 저장되면 안 된다.
+ */
+export function captureSession(cancel: () => void) {
+  let disposed = false;
+  let active = false;
+  return {
+    async run<T>(record: () => Promise<T>): Promise<T | null> {
+      active = true;
+      try {
+        const result = await record();
+        return disposed ? null : result;
+      } finally {
+        active = false;
+      }
+    },
+    dispose() {
+      disposed = true;
+      if (active) cancel();
+    },
+  };
+}
+
 export const HOTKEY_RECORDING_TEXT =
   "새 단축키를 누르세요. 수정 키만 쓰려면 눌렀다 떼면 돼요. Esc 를 누르면 그만둬요.";
 

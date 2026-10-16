@@ -21,8 +21,10 @@ impl Platform {
     pub const fn default_record_keys(self) -> &'static str {
         match self {
             Self::MacOs => "right_option",
-            // 왼쪽 Ctrl + Windows 키. 수정 키 단독 조합이라 다른 앱 단축키와 겹치지 않는다(hotkeys-profiles.md).
-            Self::Windows => "left_ctrl+cmd",
+            // 결정 기록은 수정 키 단독이 아닌 조합을 둔다(한국어 키보드의 우측 Alt 는 한/영 키 VK_HANGUL 로 올 수 있다).
+            // Ctrl+Win 처럼 Windows 시스템 단축키의 앞부분이 되는 조합은 피한다. 다른 앱이 같은 조합을
+            // 쓰는지는 확인하지 않았다. AltGr 배열에서는 Ctrl+Alt 가 AltGr 로 읽힐 수 있다.
+            Self::Windows => "ctrl+alt+space",
         }
     }
 }

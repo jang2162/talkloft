@@ -84,6 +84,6 @@ fn record_hotkey_default_differs_by_platform() {
     );
     assert_eq!(
         record(Platform::Windows),
-        Some(HotkeyBinding::new("left_ctrl+cmd", HotkeyMode::Hybrid))
+        Some(HotkeyBinding::new("ctrl+alt+space", HotkeyMode::Hybrid))
     );
 }

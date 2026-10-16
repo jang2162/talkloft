@@ -95,10 +95,10 @@ mod tests {
     }
 
     #[test]
-    fn default_record_keys_are_modifier_only() {
+    fn default_record_keys_parse_to_the_intended_hotkeys() {
         let mac_expected = Hotkey::new(Modifiers::OPT_RIGHT, None).unwrap();
         assert_eq!(mac(Platform::MacOs.default_record_keys()), mac_expected);
-        let win_expected = Hotkey::new(Modifiers::CTRL_LEFT | Modifiers::CMD, None).unwrap();
+        let win_expected = Hotkey::new(Modifiers::CTRL | Modifiers::OPT, Key::Space).unwrap();
         assert_eq!(win(Platform::Windows.default_record_keys()), win_expected);
     }
 

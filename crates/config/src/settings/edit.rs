@@ -170,17 +170,12 @@ impl Settings {
         mode: Option<&Value>,
     ) -> Result<(), EditError> {
         let names = self::keys(path)?;
-        let current = names
+        let (last, parents) = names.split_last().expect("빈 경로는 keys 가 거른다");
+        // 부모가 하나라도 없거나 맵이 아니면 저장된 바인딩도 없다. 거기서 멈추지 않으면 루트의 같은 이름 키를 읽는다.
+        let current = parents
             .iter()
-            .try_fold(None::<&Value>, |at, key| {
-                let map = match at {
-                    None => Some(&self.config),
-                    Some(Value::Object(map)) => Some(map),
-                    Some(_) => None,
-                };
-                Some(map.and_then(|map| map.get(*key)))
-            })
-            .flatten();
+            .try_fold(&self.config, |map, key| map.get(*key)?.as_object())
+            .and_then(|map| map.get(*last));
         let mut next = self.config.clone();
         if let Some(Value::Object(_)) = current {
             if let Some(keys) = keys {

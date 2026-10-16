@@ -532,3 +532,37 @@ fn hotkey_binding_edit_needs_a_key_path() {
         .unwrap_err();
     assert!(matches!(error, EditError::NotAKey { .. }), "{error:?}");
 }
+
+/// 부모(`hotkeys`)가 없으면 저장된 바인딩도 없는 것이다. 루트의 같은 이름 키(`record`)를 바인딩으로 읽지 않는다.
+#[test]
+fn hotkey_binding_edit_does_not_read_a_same_named_root_key_when_the_parent_is_missing() {
+    let mut settings = record_doc(None);
+    settings.config.insert("record".into(), json!("leak"));
+    let next = apply(
+        &settings,
+        Change::SetHotkeyBinding {
+            path: KeyPath::parse("hotkeys.record"),
+            keys: None,
+            mode: Some(json!("toggle")),
+        },
+    );
+    assert_eq!(
+        next.config["hotkeys"]["record"],
+        json!({ "mode": "toggle" })
+    );
+    assert_eq!(next.config["record"], json!("leak"));
+
+    // 부모가 맵이 아니어도(`hotkeys: f13`) 바인딩은 없는 것이다 — 쓰기는 맵이 아닌 부모 아래라 거절된다.
+    let mut odd = record_doc(None);
+    odd.config.insert("hotkeys".into(), json!("f13"));
+    odd.config.insert("record".into(), json!("leak"));
+    let error = odd
+        .clone()
+        .apply(&Change::SetHotkeyBinding {
+            path: KeyPath::parse("hotkeys.record"),
+            keys: None,
+            mode: Some(json!("toggle")),
+        })
+        .unwrap_err();
+    assert!(matches!(error, EditError::NotAMap { .. }), "{error:?}");
+}

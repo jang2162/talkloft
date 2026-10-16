@@ -505,7 +505,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let runtime = start(dir.path());
         let before = stored(&runtime);
-        for keys in ["a", "space", "enter", "not-a-key"] {
+        for keys in ["a", "space", "enter", "shift+a", "not-a-key"] {
             let outcome = pick(&runtime, record_keys(keys));
             let PickOutcome::Rejected { messages } = &outcome else {
                 panic!("{keys}: {outcome:?}");

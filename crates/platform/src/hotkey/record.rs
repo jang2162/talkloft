@@ -96,9 +96,10 @@ fn is_mouse(key: Key) -> bool {
 
 /// 녹음 단축키로 받지 않으면 그 이유. hotkeys-profiles.md 「단축키 종류」의 셋(일반 조합, 수정 키 단독, 마우스 버튼)만
 /// 받고, 수정 키 없는 키는 F 키만 받는다 — 녹음 단축키는 차단 모드로 가로채므로(같은 문서) `a`·`space` 같은 키를
-/// 홀로 쓰면 어느 앱에서도 그 키를 칠 수 없게 된다.
+/// 홀로 쓰면 어느 앱에서도 그 키를 칠 수 없게 된다. Shift 만 붙인 키도 같다(`shift+a` 면 대문자 `A`, `shift+enter` 면
+/// 채팅 앱의 줄바꿈을 칠 수 없다). 그래서 Shift 는 수정 키로 치지 않는다.
 pub fn record_key_refusal(hotkey: &Hotkey) -> Option<&'static str> {
-    if !hotkey.modifiers.is_empty() {
+    if !(hotkey.modifiers - Modifiers::SHIFT).is_empty() {
         return None;
     }
     match hotkey.key {
@@ -107,7 +108,7 @@ pub fn record_key_refusal(hotkey: &Hotkey) -> Option<&'static str> {
         Some(Key::MouseMiddle | Key::MouseX1 | Key::MouseX2) => None,
         Some(key) if is_function_key(key) => None,
         Some(_) => Some(
-            "수정 키(ctrl·option·shift·cmd 등) 없이 누르는 키는 F 키만 녹음 단축키로 쓸 수 있다. 수정 키와 함께 누른다",
+            "수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 누르는 키는 F 키만 녹음 단축키로 쓸 수 있다. 수정 키와 함께 누른다",
         ),
     }
 }
@@ -362,6 +363,10 @@ mod tests {
             "f5",
             "mousemiddle",
             "mousex1",
+            "left_shift",
+            "shift+f13",
+            "ctrl+shift+a",
+            "shift+mousemiddle",
         ] {
             assert_eq!(refused(ok), None, "{ok}");
         }
@@ -375,6 +380,12 @@ mod tests {
             "escape",
             "mouseleft",
             "mouseright",
+            // Shift 만 붙인 입력 키도 그 글자·키(대문자 `A`, `!`, 채팅 앱의 줄바꿈)를 어디서도 칠 수 없게 된다.
+            "shift+a",
+            "shift+1",
+            "shift+space",
+            "shift+enter",
+            "right_shift+a",
         ] {
             assert!(refused(no).is_some(), "{no}");
         }

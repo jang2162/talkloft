@@ -1,6 +1,6 @@
 # D-09 설정 파일 스키마
 
-- 상태: 확정 (2026-10-09)
+- 상태: 확정 (2026-10-09). [D-27](d-27-settings-store.md)로 일부 대체됨: 원본은 사람이 고치는 YAML이 아니라 앱의 설정 DB이고 YAML은 가져오기·내보내기 형식이다(「사람이 직접 고치는 것이 원본」, 「파일을 자동으로 고쳐 쓰지 않는다」, 세부 판단 「사전·프로필의 원본은 YAML」). [D-28](d-28-profiles-dictionary-stt-timeout.md)에서 보완
 - 설계: [docs/guides/design/config.md](../guides/design/config.md)
 
 ## 결정

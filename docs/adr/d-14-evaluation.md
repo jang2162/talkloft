@@ -1,6 +1,6 @@
 # D-14 평가 세트 구성
 
-- 상태: 확정 (2026-10-09)
+- 상태: 확정 (2026-10-09). [D-34](d-34-eval-tail-latency.md)에서 보완(꼬리 지연의 기준 시각)
 - 설계: [docs/guides/design/evaluation.md](../guides/design/evaluation.md)
 - 녹음 카드와 매니페스트: [`eval/`](../../eval/README.md)
 

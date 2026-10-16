@@ -1,6 +1,6 @@
 # D-24 로그와 진단 정보
 
-- 상태: 확정 (2026-10-10)
+- 상태: 확정 (2026-10-10). [D-27](d-27-settings-store.md)(내용 디버그 버튼이 끝 시각을 저장)·[D-33](d-33-diagnostics-overwrite.md)(진단 zip 덮어쓰기)에서 보완
 - 설계: [docs/guides/design/logging.md](../guides/design/logging.md)
 
 ## 결정

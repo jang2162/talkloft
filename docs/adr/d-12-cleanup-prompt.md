@@ -1,6 +1,6 @@
 # D-12 LLM 정리 프롬프트와 답변 방지 규칙
 
-- 상태: 확정 (2026-10-09). 문구와 기준값은 평가 세트(D-14)로 조정한다.
+- 상태: 확정 (2026-10-09). 문구와 기준값은 평가 세트(D-14)로 조정한다. [D-29](d-29-llm-params-guard.md)에서 보완(`temperature`·추론 매개변수, 용어 보존 기준은 30% 「넘으면」, 기준값은 내장값만)
 - 설계: [docs/guides/design/cleanup-prompt.md](../guides/design/cleanup-prompt.md)
 
 ## 결정

@@ -1,6 +1,6 @@
 # D-22 모델 관리
 
-- 상태: 확정 (2026-10-10)
+- 상태: 확정 (2026-10-10). [D-32](d-32-dev-build-silero.md)에서 보완(Silero VAD 모델 파일을 얻는 방법)
 - 설계: [docs/guides/design/models.md](../guides/design/models.md)
 
 ## 결정

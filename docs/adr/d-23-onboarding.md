@@ -1,6 +1,6 @@
 # D-23 첫 실행 안내
 
-- 상태: 확정 (2026-10-10)
+- 상태: 확정 (2026-10-10). [D-27](d-27-settings-store.md)에서 보완: 안내가 고른 값을 설정 DB에 저장하고, 다시 실행하면 바꾼 항목만 저장한다
 - 설계: [docs/guides/design/onboarding.md](../guides/design/onboarding.md)
 
 ## 결정

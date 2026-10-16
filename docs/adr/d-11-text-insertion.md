@@ -1,6 +1,6 @@
 # D-11 OS별 텍스트 입력과 포커스 앱 감지
 
-- 상태: 확정 (2026-10-09)
+- 상태: 확정 (2026-10-09). [D-31](d-31-hotkeys-paste-behavior.md)에서 보완(앞 붙여넣기 대기 상한, 게시 직후 취소)
 - 설계: [docs/guides/design/text-insertion.md](../guides/design/text-insertion.md)
 
 ## 결정

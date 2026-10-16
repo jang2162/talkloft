@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBuildCommand": "bash ../../../scripts/fetch-silero-vad.sh && pnpm build"
+  },
+  "bundle": {
+    "resources": {
+      "resources/silero_vad_v4.onnx": "silero_vad_v4.onnx"
+    }
+  }
+}

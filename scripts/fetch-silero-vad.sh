@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Silero VAD v4 모델(silero_vad_v4.onnx)을 고정 주소에서 받아 sha256 을 확인한다.
 #
-# 앱 빌드(tauri.conf.json 의 beforeBuildCommand)와 개발자가 같이 쓴다. 파일은 저장소에 넣지 않는다
+# 앱 번들 빌드(tauri.bundle.conf.json 의 beforeBuildCommand)와 개발자가 같이 쓴다. 파일은 저장소에 넣지 않는다
 # (.gitignore 가 받은 위치를 가린다). 출처·라이선스는 THIRD_PARTY_NOTICES.md 「Silero VAD」 절.
 #
 #   scripts/fetch-silero-vad.sh                 기본 위치(앱 리소스)에 받는다

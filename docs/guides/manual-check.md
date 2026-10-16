@@ -99,7 +99,7 @@ target/debug/bundle/macos/Talkloft.app/Contents/MacOS/talkloft models download w
 
 ```bash
 pnpm install
-pnpm --dir apps/desktop/ui tauri build --debug --bundles nsis   # 설치 파일
+pnpm --dir apps/desktop/ui bundle --debug --bundles nsis        # 설치 파일
 pnpm --dir apps/desktop/ui tauri dev                            # 또는 개발 서버와 함께 바로 실행
 ```
 

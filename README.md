@@ -12,7 +12,7 @@ Rust 버전은 `rust-toolchain.toml`, node·pnpm 버전은 `mise.toml`이 정한
 pnpm install                                   # UI 의존성 (저장소 루트에서)
 cargo build -p talkloft -p talkloft-app        # CLI, 데스크톱 앱 (개발 모드: UI는 devUrl에서 읽는다)
 pnpm --dir apps/desktop/ui tauri dev           # UI 개발 서버와 함께 앱 실행
-pnpm --dir apps/desktop/ui tauri build         # UI를 빌드해 앱에 넣은 출시 빌드
+pnpm --dir apps/desktop/ui bundle              # UI를 빌드해 앱에 넣은 출시 빌드(Silero VAD 모델을 받아 리소스에 넣는다)
 scripts/macos-dev-build.sh                     # macOS 개발 빌드를 고정 인증서로 서명 (TALKLOFT_SIGNING_IDENTITY)
 ```
 

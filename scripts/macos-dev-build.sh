@@ -44,7 +44,7 @@ fi
 cargo build -p talkloft
 # Tauri 번들러가 스스로 서명하지 않게 한다. 서명은 CLI를 넣은 뒤 아래에서 한 번에 한다.
 env -u APPLE_SIGNING_IDENTITY -u APPLE_CERTIFICATE \
-  pnpm --dir apps/desktop/ui tauri build --debug --bundles app
+  pnpm --dir apps/desktop/ui bundle --debug --bundles app
 
 app="target/debug/bundle/macos/Talkloft.app"
 cp target/debug/talkloft "$app/Contents/MacOS/talkloft"

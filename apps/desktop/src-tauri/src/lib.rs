@@ -40,6 +40,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::record_onboarding_step,
             commands::complete_onboarding,
             commands::restart_onboarding,
+            commands::save_onboarding_pick,
             commands::permission_status,
             commands::open_permission_settings,
             commands::retry_hotkeys,

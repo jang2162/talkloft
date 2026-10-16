@@ -1,4 +1,6 @@
 import {
+  type InputDevices,
+  type ModelChoice,
   type ModelDownload,
   type ModelFileState,
   type ModelStatus,
@@ -6,6 +8,7 @@ import {
   type OnboardingStep,
   type Permission,
   type Permissions,
+  type PickOutcome,
   type Readiness,
   ROUTES,
 } from "../bindings.ts";
@@ -169,10 +172,42 @@ export function diskShortfall(status: ModelStatus): number | null {
   return free < size ? size - free : null;
 }
 
-/** 저사양 기기에서 바꿀 설정 키(사용자 결정 17 이 정해지기 전에는 앱이 쓰지 않고 안내만 한다). */
-export function lowSpecKey(status: ModelStatus): string | null {
+/** 저사양 기기에서 권할 모델. 권장 사양 미만으로 판정했고 아직 그 모델을 쓰지 않을 때만(onboarding.md 「STT 모델 추천」). */
+export function lowSpecOffer(status: ModelStatus): ModelChoice | null {
   const alt = status.low_spec_alternative;
-  return alt ? `stt.providers.${status.provider}.model: ${alt.id}` : null;
+  if (status.meets_spec !== false || !alt) return null;
+  return status.model?.id.toLowerCase() === alt.id.toLowerCase() ? null : alt;
+}
+
+/** 3단계 장치 목록의 한 줄. `name` 이 저장할 값이다(`audio.input_device`). */
+export type DeviceChoice = { name: string; label: string; systemDefault: boolean; used: boolean };
+
+/**
+ * 3단계 장치 목록. 맨 앞은 시스템 기본 장치를 따르는 `default` 다. 설정한 장치가 지금 목록에 없으면(뽑혔으면) 그 이름을
+ * `missing` 으로 알린다.
+ */
+export function deviceChoices(devices: InputDevices): { choices: DeviceChoice[]; missing: string | null } {
+  const configured = devices.configured;
+  const choices: DeviceChoice[] = [
+    { name: "default", label: "시스템 기본 장치", systemDefault: false, used: configured === "default" },
+    ...devices.devices.map((d) => ({ name: d.name, label: d.name, systemDefault: d.is_default, used: configured === d.name })),
+  ];
+  return { choices, missing: choices.some((c) => c.used) ? null : configured };
+}
+
+/** 안내에서 고른 값을 저장한 결과. 검증에 실패하면 저장하지 않고 이유(키 경로)를 보인다(onboarding.md 「단축키 연습」). */
+export function pickResultView(
+  result: { status: "ok"; data: PickOutcome } | { status: "error"; error: string },
+): { text: string; tone: Tone; messages: string[] } {
+  if (result.status === "error") return { text: `저장하지 못했어요: ${result.error}`, tone: "error", messages: [] };
+  switch (result.data.kind) {
+    case "saved":
+      return { text: "저장했어요", tone: "ok", messages: [] };
+    case "unchanged":
+      return { text: "지금 쓰는 값이라 그대로 뒀어요", tone: "info", messages: [] };
+    case "rejected":
+      return { text: "저장하지 않았어요", tone: "error", messages: result.data.messages };
+  }
 }
 
 /** 단축키 연습은 모델이 준비된 뒤에 열린다(onboarding.md 「STT 모델 추천」). */

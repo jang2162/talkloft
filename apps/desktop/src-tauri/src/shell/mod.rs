@@ -221,7 +221,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
         }
     });
 
-    let onboarding = OnboardingStore::new(&runtime.paths().data_dir, report.settings_created);
+    let onboarding = OnboardingStore::for_runtime(&runtime);
     Ok(Arc::new(Services {
         app: app.clone(),
         meets_spec: model_setup::meets_recommended_spec(&model_setup::device_spec()),

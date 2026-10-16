@@ -9,8 +9,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use talkloft_runtime::Runtime;
 
 use crate::readiness::OnboardingStep;
+
+pub mod picks;
 
 pub const STATE_FILE: &str = "onboarding.json";
 const FILE_VERSION: u32 = 1;
@@ -101,6 +104,11 @@ pub struct OnboardingStore {
 }
 
 impl OnboardingStore {
+    /// 앱이 쓰는 자리. 안내 모드는 이번 실행에서 설정 DB를 새로 만들었는지([`Runtime::settings_created`])로 정한다.
+    pub fn for_runtime(runtime: &Runtime) -> Self {
+        Self::new(&runtime.paths().data_dir, runtime.settings_created())
+    }
+
     pub fn new(data_dir: &Path, created_config: bool) -> Self {
         Self {
             path: data_dir.join(STATE_FILE),
@@ -282,6 +290,79 @@ mod tests {
         let restarted = store.restart().unwrap();
         assert!(!restarted.completed);
         assert!(restarted.steps.iter().all(|s| s.status.is_none()));
+    }
+
+    fn start(data_dir: &Path) -> Runtime {
+        use std::ffi::OsString;
+        use std::sync::Arc;
+
+        use talkloft_runtime::secrets::MemorySecretStore;
+        use talkloft_runtime::{Paths, RuntimeOptions, Secrets, SettingsSource};
+
+        Runtime::start(RuntimeOptions {
+            paths: Paths::new(data_dir.to_owned()),
+            platform: talkloft_config::Platform::MacOs,
+            secrets: Secrets::new(Arc::new(MemorySecretStore::new()), |_| None::<OsString>),
+            resource_dir: None,
+            engine: talkloft_engine::supervisor::SupervisorOptions::default(),
+            settings: SettingsSource::Database,
+        })
+        .unwrap()
+        .0
+    }
+
+    /// onboarding.md 「준비 상태와 다시 실행」: 상태 파일이 없고 이번 실행에서 설정 DB를 새로 만들지 않았으면 빠진
+    /// 항목만 묻는다(`onboarding.json` 만 지운 경우, 다른 기기에서 옮겨 온 `settings.db`).
+    #[test]
+    fn mode_follows_whether_this_run_created_the_settings_db() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+
+        let runtime = start(&data);
+        assert!(runtime.settings_created());
+        assert_eq!(
+            OnboardingStore::for_runtime(&runtime).state().mode,
+            OnboardingMode::Full
+        );
+        drop(runtime);
+
+        // 안내를 하나도 기록하지 않아(상태 파일이 없다) 다시 켰다 = `onboarding.json` 만 지운 경우.
+        let runtime = start(&data);
+        assert!(!runtime.settings_created());
+        let store = OnboardingStore::for_runtime(&runtime);
+        assert_eq!(store.state().mode, OnboardingMode::MissingOnly);
+        drop(runtime);
+
+        // 다른 기기에서 옮겨 온 설정 DB.
+        let moved = dir.path().join("moved");
+        std::fs::create_dir_all(&moved).unwrap();
+        for entry in std::fs::read_dir(&data).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with("settings.db") {
+                std::fs::copy(entry.path(), moved.join(name)).unwrap();
+            }
+        }
+        let runtime = start(&moved);
+        assert!(!runtime.settings_created());
+        assert_eq!(
+            OnboardingStore::for_runtime(&runtime).state().mode,
+            OnboardingMode::MissingOnly
+        );
+        drop(runtime);
+
+        // 처음 실행에서 정한 모드는 상태 파일에 남아, 다음 실행(설정 DB를 새로 만들지 않음)에서도 그대로다.
+        let fresh = dir.path().join("fresh");
+        let runtime = start(&fresh);
+        OnboardingStore::for_runtime(&runtime)
+            .record(OnboardingStep::Intro, StepStatus::Done)
+            .unwrap();
+        drop(runtime);
+        let runtime = start(&fresh);
+        assert_eq!(
+            OnboardingStore::for_runtime(&runtime).state().mode,
+            OnboardingMode::Full
+        );
     }
 
     #[test]

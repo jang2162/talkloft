@@ -1,8 +1,8 @@
 //! 첫 실행 안내 4단계(onboarding.md 「STT 모델 추천」): 받을 모델과 크기·남은 디스크 공간, 기기 사양, 받기와 진행률.
 //!
 //! 받는 모델은 `stt.default` 제공자가 가리키는 카탈로그 모델이다 — 앱이 실제로 올리는 것이 그것이다. 사양이
-//! 낮으면 저사양 모델(카탈로그 `recommended: low_spec`)을 함께 보이지만, 그것을 쓰려면 설정의 제공자 모델을
-//! 바꿔야 한다. 안내가 그 값을 쓰기 경로로 저장하는 것은 구현 안내 작업 13 이다(지금은 `talkloft settings` 로 바꾼다).
+//! 낮으면 저사양 모델(카탈로그 `recommended: low_spec`)을 함께 보인다. 그것을 고르면 안내가 먼저 그 제공자의 `model` 을
+//! 쓰기 경로로 저장하고(`onboarding::picks`) 받는다.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -83,6 +83,14 @@ pub enum ModelFileState {
     },
 }
 
+/// 사양이 낮을 때 권하는 카탈로그 모델(`recommended: low_spec`, whisper-small).
+pub fn low_spec_model() -> Option<&'static CatalogModel> {
+    Catalog::builtin()
+        .models
+        .iter()
+        .find(|m| m.recommended == Some(Recommended::LowSpec))
+}
+
 pub fn status(
     models: &ModelStore,
     config: &ConfigSet,
@@ -90,11 +98,7 @@ pub fn status(
     disk_free_bytes: Option<u64>,
 ) -> ModelStatus {
     let provider = config.config.stt.default.clone();
-    let low_spec_alternative = Catalog::builtin()
-        .models
-        .iter()
-        .find(|m| m.recommended == Some(Recommended::LowSpec))
-        .and_then(|m| m.file(None).map(|f| choice(m, f)));
+    let low_spec_alternative = low_spec_model().and_then(|m| m.file(None).map(|f| choice(m, f)));
     let base = ModelStatus {
         provider: provider.clone(),
         model: None,

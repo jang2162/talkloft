@@ -16,6 +16,7 @@ use crate::diagnostics::{self, DiagnosticsExported, DiagnosticsPreview};
 use crate::events::{EditSource, PillState};
 use crate::history::{self, HistoryDetail, HistoryItem};
 use crate::model_setup::{self, ModelStatus};
+use crate::onboarding::picks::{self, OnboardingPick, PickOutcome};
 use crate::onboarding::{OnboardingState, StepStatus};
 use crate::readiness::{self as ready, OnboardingStep, Readiness};
 use crate::settings_db::{ImportFailed, SettingsUnreadable};
@@ -221,6 +222,26 @@ pub async fn complete_onboarding(shell: State<'_, Shell>) -> Result<OnboardingSt
     })
     .await?
     .map_err(|e| e.to_string())
+}
+
+/// 안내에서 고른 값(3단계 입력 장치, 4단계 저사양 모델, 5단계 녹음 단축키)을 쓰기 경로로 저장한다. 지금 값과 같으면
+/// 쓰지 않는다 — 「설정 도우미 다시 실행」은 바꾼 항목만 저장한다(onboarding.md 「준비 상태와 다시 실행」).
+#[tauri::command]
+#[specta::specta]
+pub async fn save_onboarding_pick(
+    shell: State<'_, Shell>,
+    pick: OnboardingPick,
+) -> Result<PickOutcome> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let current = services
+            .runtime
+            .stored_settings()
+            .map_err(|e| e.to_string())?
+            .set;
+        picks::save(&pick, &current, |edit| services.write_settings(edit))
+    })
+    .await?
 }
 
 /// 「설정 도우미 다시 실행」. 설정은 건드리지 않는다.

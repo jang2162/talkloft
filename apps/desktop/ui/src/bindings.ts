@@ -38,6 +38,11 @@ export const commands = {
 	completeOnboarding: () => typedError<OnboardingState, string>(__TAURI_INVOKE("complete_onboarding")),
 	/**  「설정 도우미 다시 실행」. 설정은 건드리지 않는다. */
 	restartOnboarding: () => typedError<OnboardingState, string>(__TAURI_INVOKE("restart_onboarding")),
+	/**
+	 *  안내에서 고른 값(3단계 입력 장치, 4단계 저사양 모델, 5단계 녹음 단축키)을 쓰기 경로로 저장한다. 지금 값과 같으면
+	 *  쓰지 않는다 — 「설정 도우미 다시 실행」은 바꾼 항목만 저장한다(onboarding.md 「준비 상태와 다시 실행」).
+	 */
+	saveOnboardingPick: (pick: OnboardingPick) => typedError<PickOutcome, string>(__TAURI_INVOKE("save_onboarding_pick", { pick })),
 	/**  권한 상태를 읽기만 한다. 요청 창은 띄우지 않는다(마이크는 음량 확인을 시작할 때 시스템이 묻는다). */
 	permissionStatus: () => __TAURI_INVOKE<Permissions>("permission_status"),
 	openPermissionSettings: (kind: PermissionKind) => typedError<null, string>(__TAURI_INVOKE("open_permission_settings", { kind })),
@@ -271,6 +276,15 @@ export type OnboardingMode =
 /**  이미 있는 설정 DB로 처음 켰다. 할 일이 있는 단계만 보인다. */
 "missing_only";
 
+/**  안내에서 고른 값. */
+export type OnboardingPick = 
+/**  3단계 입력 장치: 장치 이름, 또는 시스템 기본 장치를 따르는 `default`. */
+{ kind: "input_device"; name: string } | 
+/**  4단계: 저사양 기기에서 고른 카탈로그 저사양 모델(whisper-small). `stt.default` 제공자의 `model` 로 쓴다. */
+{ kind: "low_spec_model" } | 
+/**  5단계: 바꾼 녹음 단축키(handy-keys 표기). 방식(`hotkeys.record.mode`)은 그대로 둔다. */
+{ kind: "record_keys"; keys: string };
+
 /**  화면이 받는 안내 상태. */
 export type OnboardingState = {
 	completed: boolean,
@@ -301,6 +315,13 @@ export type Permissions = {
 	accessibility: Permission,
 	microphone: Permission,
 };
+
+/**  저장 결과. 화면이 고른 칸 옆에 보인다. */
+export type PickOutcome = { kind: "saved" } | 
+/**  지금 값과 같아 쓰지 않았다. */
+{ kind: "unchanged" } | 
+/**  검증에 실패해 아무것도 쓰지 않았다(단축키 겹침 등). 키 경로와 이유. */
+{ kind: "rejected"; messages: string[] };
 
 /**  알약에 보일 프로필(이름은 프로필 `name`, 없으면 `id`). */
 export type PillProfile = {

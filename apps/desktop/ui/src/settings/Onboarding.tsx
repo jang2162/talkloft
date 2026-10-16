@@ -5,6 +5,7 @@ import {
   type InputDevices,
   type ModelDownload,
   type ModelStatus,
+  type OnboardingPick,
   type OnboardingState,
   type OnboardingStep,
   type Permissions,
@@ -14,16 +15,18 @@ import {
 } from "../bindings";
 import { bytes, keyLabel, modeLabel } from "../format";
 import {
+  deviceChoices,
   diskShortfall,
   downloadView,
   fromResult,
   hrefOf,
   type Load,
-  lowSpecKey,
+  lowSpecOffer,
   modelFileText,
   onboardingRoute,
   permissionsJustGranted,
   permissionView,
+  pickResultView,
   practiceOpen,
   STEP_TITLES,
   stepNav,
@@ -34,8 +37,9 @@ import { Badge, ErrorState, go, isMac, Loading, ReadinessList } from "./shared";
 /**
  * 첫 실행 안내(onboarding.md 「단계」 중 1단계 범위: 1~5, 8). 모든 단계는 건너뛸 수 있다.
  *
- * 설정에 값을 쓰는 일(3단계 입력 장치, 5단계 단축키 바꾸기, 저사양 기기의 모델)은 아직 하지 않고 고칠 키를 안내만 한다
- * — 쓰기 경로로 저장하는 것은 구현 안내 작업 13(첫 실행 안내의 값 저장)이다. 그때까지는 `talkloft settings` 로 바꾼다.
+ * 3단계 입력 장치, 4단계 저사양 모델, 5단계 녹음 단축키는 고르는 그 자리에서 쓰기 경로로 저장한다(`saveOnboardingPick`).
+ * 「다음」·「건너뛰기」는 진행만 남기고 설정을 쓰지 않는다 — 다시 실행해도 사용자가 이번에 바꾼 항목만 저장된다
+ * (onboarding.md 「준비 상태와 다시 실행」).
  */
 export function Onboarding({ step, readiness }: { step: string | null; readiness: Readiness | null }) {
   const [state, setState] = useState<OnboardingState | null>(null);
@@ -268,8 +272,11 @@ function MicrophoneStep() {
   const [heard, setHeard] = useState(false);
   const [quiet, setQuiet] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState<ReturnType<typeof pickResultView> | null>(null);
+  const readDevices = () => void commands.inputDevices().then((r) => setDevices(fromResult(r)));
   useEffect(() => {
-    void commands.inputDevices().then((r) => setDevices(fromResult(r)));
+    readDevices();
     void commands.startLevelPreview().then((r) => r.status === "error" && setError(r.error));
     const off = events.audioLevels.listen((e) => {
       const values = e.payload.map((v) => v ?? 0);
@@ -284,6 +291,21 @@ function MicrophoneStep() {
       void commands.stopLevelPreview();
     };
   }, []);
+  const choose = async (name: string) => {
+    setSaving(true);
+    const result = await savePick({ kind: "input_device", name });
+    setSaved(result);
+    setSaving(false);
+    readDevices();
+    if (result.tone === "ok") {
+      // 음량 확인은 연 장치를 계속 쓴다. 새로 고른 장치로 다시 연다.
+      setHeard(false);
+      await commands.stopLevelPreview();
+      const r = await commands.startLevelPreview();
+      setError(r.status === "error" ? r.error : null);
+    }
+  };
+  const list = devices.state === "ready" ? deviceChoices(devices.data) : null;
   return (
     <>
       <p className="lede">말해 보세요. 막대가 움직이면 소리가 들어오고 있어요.</p>
@@ -305,36 +327,61 @@ function MicrophoneStep() {
 
       <h2>녹음 장치</h2>
       {devices.state === "loading" && <Loading label="장치를 찾는 중이에요" />}
-      {devices.state === "error" && <ErrorState message={devices.message} />}
-      {devices.state === "ready" && (
+      {devices.state === "error" && <ErrorState message={devices.message} onRetry={readDevices} />}
+      {list && (
         <>
           <ul className="devices">
-            {devices.data.devices.map((d) => {
-              const used =
-                devices.data.configured === "default" ? d.is_default : devices.data.configured === d.name;
-              return (
-                <li key={d.name} className={used ? "used" : undefined}>
-                  {d.name}
-                  {d.is_default && <span className="hint"> 시스템 기본</span>}
-                  {used && <Badge tone="ok">쓰는 중</Badge>}
-                </li>
-              );
-            })}
+            {list.choices.map((d) => (
+              <li key={d.name} className={d.used ? "used" : undefined}>
+                {d.label}
+                {d.systemDefault && <span className="hint"> 시스템 기본</span>}
+                {d.used ? (
+                  <Badge tone="ok">쓰는 중</Badge>
+                ) : (
+                  <button type="button" className="secondary" disabled={saving} onClick={() => void choose(d.name)}>
+                    이 장치 쓰기
+                  </button>
+                )}
+              </li>
+            ))}
           </ul>
-          <p className="hint">
-            다른 장치를 쓰려면 <code>talkloft settings export</code> 로 내보낸 <code>config.yaml</code> 의{" "}
-            <code>audio.input_device</code> 에 장치 이름을 적고 <code>talkloft settings import</code> 로 넣으세요.
-            지금 값은 <code>{devices.data.configured}</code> 예요.
-          </p>
+          {list.missing && (
+            <p className="callout tone-warn">설정한 장치 {list.missing} 이 지금 연결돼 있지 않아요. 다른 장치를 고르세요.</p>
+          )}
+          <PickResult result={saved} />
         </>
       )}
     </>
   );
 }
 
+/** 고른 값을 쓰기 경로로 저장한다. 지금 값과 같으면 쓰지 않는다(바꾼 항목만 저장). */
+async function savePick(pick: OnboardingPick) {
+  return pickResultView(await commands.saveOnboardingPick(pick));
+}
+
+/** 저장 결과를 고른 칸 옆에. 검증에 실패하면 키 경로와 이유. */
+function PickResult({ result }: { result: ReturnType<typeof pickResultView> | null }) {
+  if (!result) return null;
+  return (
+    <div className={`tone-text tone-${result.tone}`} role="status">
+      <p>{result.text}</p>
+      {result.messages.length > 0 && (
+        <ul>
+          {result.messages.map((m) => (
+            <li key={m}>{m}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function ModelStep() {
   const [status, setStatus] = useState<Load<ModelStatus>>({ state: "loading" });
   const [progress, setProgress] = useState<ModelDownload | null>(null);
+  const [switching, setSwitching] = useState(false);
+  const [picked, setPicked] = useState<ReturnType<typeof pickResultView> | null>(null);
   const read = () => void commands.modelStatus().then((r) => setStatus(fromResult(r)));
   useEffect(() => {
     read();
@@ -344,13 +391,25 @@ function ModelStep() {
     });
     return () => void off.then((f) => f());
   }, []);
+  // onboarding.md 「STT 모델 추천」: 먼저 `stt.default` 제공자의 `model` 을 저사양 모델로 저장하고 받는다.
+  const switchToLowSpec = async () => {
+    setSwitching(true);
+    const result = await savePick({ kind: "low_spec_model" });
+    setPicked(result);
+    if (result.tone !== "error") {
+      setProgress(null);
+      await commands.startModelDownload();
+    }
+    read();
+    setSwitching(false);
+  };
   if (status.state === "loading") return <Loading label="모델 상태를 확인하는 중이에요" />;
   if (status.state === "error") return <ErrorState message={status.message} onRetry={read} />;
   const s = status.data;
   const model = s.model;
   const file = modelFileText(s.file);
   const shortfall = diskShortfall(s);
-  const lowSpec = lowSpecKey(s);
+  const lowSpec = lowSpecOffer(s);
   const downloading = progress != null && ["progress", "retrying", "verifying"].includes(progress.phase);
   const view = progress ? downloadView(progress) : null;
   return (
@@ -396,13 +455,19 @@ function ModelStep() {
       {s.meets_spec === false && (
         <div className="callout tone-warn">
           <p>이 기기는 권장 사양(Apple Silicon 16GB, 또는 NVIDIA VRAM 8GB) 미만이라 받아쓰기가 느릴 수 있어요.</p>
-          {s.low_spec_alternative && lowSpec && (
-            <p>
-              느리면 더 작은 {s.low_spec_alternative.name}({bytes(s.low_spec_alternative.size_bytes)})를 써 보세요.{" "}
-              <code>talkloft settings export</code> 로 내보낸 <code>config.yaml</code> 에서 <code>{lowSpec}</code> 로 바꾸고{" "}
-              <code>talkloft settings import</code> 로 넣으면 돼요.
-            </p>
+          {lowSpec && (
+            <>
+              <p>
+                더 작은 {lowSpec.name}({bytes(lowSpec.size_bytes)})를 쓰면 빨라져요. 고르면 그 모델을 받아 써요.
+              </p>
+              <div className="actions">
+                <button type="button" disabled={downloading || switching} onClick={() => void switchToLowSpec()}>
+                  {lowSpec.name} 쓰기
+                </button>
+              </div>
+            </>
           )}
+          <PickResult result={picked} />
         </div>
       )}
       {s.file.state !== "ready" && model && (

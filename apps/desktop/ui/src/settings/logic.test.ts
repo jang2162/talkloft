@@ -9,7 +9,9 @@ import {
   onboardingRoute,
   downloadView,
   fromResult,
-  lowSpecKey,
+  deviceChoices,
+  lowSpecOffer,
+  pickResultView,
   modelFileText,
   parseRoute,
   permissionsJustGranted,
@@ -115,10 +117,53 @@ test("남은 공간이 모자랄 때만 모자란 양을 알린다", () => {
   assert.equal(diskShortfall(status({ disk_free_bytes: 1, file: { state: "ready" } })), null);
 });
 
-test("저사양 모델은 바꿀 설정 키를 안내한다", () => {
-  assert.equal(lowSpecKey(status()), null);
+test("저사양 모델은 권장 사양 미만으로 판정했고 아직 쓰지 않을 때만 권한다", () => {
   const alt = { id: "whisper-small", name: "Whisper Small", quant: "q8_0", size_bytes: 200, license: "MIT" };
-  assert.equal(lowSpecKey(status({ low_spec_alternative: alt })), "stt.providers.local.model: whisper-small");
+  assert.equal(lowSpecOffer(status()), null);
+  assert.equal(lowSpecOffer(status({ low_spec_alternative: alt })), null);
+  assert.deepEqual(lowSpecOffer(status({ meets_spec: false, low_spec_alternative: alt })), alt);
+  // 사양을 읽지 못하면 권하지 않는다(onboarding.md 「STT 모델 추천」).
+  assert.equal(lowSpecOffer(status({ meets_spec: null, low_spec_alternative: alt })), null);
+  // 이미 저사양 모델을 쓰면(고른 뒤) 다시 권하지 않는다.
+  assert.equal(lowSpecOffer(status({ meets_spec: false, low_spec_alternative: alt, model: { ...alt } })), null);
+  // 카탈로그 밖 파일(`model_path`)을 쓰는 중이어도 권한다.
+  assert.deepEqual(lowSpecOffer(status({ meets_spec: false, low_spec_alternative: alt, model: null })), alt);
+});
+
+test("입력 장치 목록: 맨 앞은 시스템 기본, 쓰는 장치 표시, 설정한 장치가 없으면 알림", () => {
+  const devices = [
+    { name: "MacBook Pro Microphone", is_default: true },
+    { name: "USB Mic", is_default: false },
+  ];
+  const d = deviceChoices({ devices, configured: "default" });
+  assert.deepEqual(
+    d.choices.map((c) => [c.name, c.label, c.systemDefault, c.used]),
+    [
+      ["default", "시스템 기본 장치", false, true],
+      ["MacBook Pro Microphone", "MacBook Pro Microphone", true, false],
+      ["USB Mic", "USB Mic", false, false],
+    ],
+  );
+  assert.equal(d.missing, null);
+  assert.deepEqual(
+    deviceChoices({ devices, configured: "USB Mic" }).choices.filter((c) => c.used).map((c) => c.name),
+    ["USB Mic"],
+  );
+  assert.equal(deviceChoices({ devices, configured: "Desk Mic" }).missing, "Desk Mic");
+});
+
+test("고른 값 저장 결과 문구", () => {
+  assert.deepEqual(pickResultView({ status: "ok", data: { kind: "saved" } }), { text: "저장했어요", tone: "ok", messages: [] });
+  assert.equal(pickResultView({ status: "ok", data: { kind: "unchanged" } }).tone, "info");
+  assert.deepEqual(
+    pickResultView({ status: "ok", data: { kind: "rejected", messages: ["hotkeys.record: cancel 과 같은 단축키다"] } }),
+    { text: "저장하지 않았어요", tone: "error", messages: ["hotkeys.record: cancel 과 같은 단축키다"] },
+  );
+  assert.deepEqual(pickResultView({ status: "error", error: "설정 DB 잠김" }), {
+    text: "저장하지 못했어요: 설정 DB 잠김",
+    tone: "error",
+    messages: [],
+  });
 });
 
 test("모델 파일 상태와 받기 진행", () => {

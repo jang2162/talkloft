@@ -95,10 +95,11 @@ mod tests {
     }
 
     #[test]
-    fn default_record_keys_are_right_side_modifier_only() {
-        let expected = Hotkey::new(Modifiers::OPT_RIGHT, None).unwrap();
-        assert_eq!(mac(Platform::MacOs.default_record_keys()), expected);
-        assert_eq!(win(Platform::Windows.default_record_keys()), expected);
+    fn default_record_keys_are_modifier_only() {
+        let mac_expected = Hotkey::new(Modifiers::OPT_RIGHT, None).unwrap();
+        assert_eq!(mac(Platform::MacOs.default_record_keys()), mac_expected);
+        let win_expected = Hotkey::new(Modifiers::CTRL_LEFT | Modifiers::CMD, None).unwrap();
+        assert_eq!(win(Platform::Windows.default_record_keys()), win_expected);
     }
 
     #[test]

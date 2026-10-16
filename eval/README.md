@@ -36,8 +36,17 @@
 
 준비:
 
+- 설정: 기본으로 데이터 폴더의 설정 DB(앱이 쓰는 설정)를 읽기 전용으로 읽는다. 앱이 켜져 있어도 된다. 설정 DB가 없으면(앱을 아직 띄우지 않음) 그 OS 기본 설정으로 돌고 경고한다. 평가용으로 설정을 바꿀 때는 앱 설정을 건드리지 않게 내보낸 몫 파일 폴더를 `--config-dir`로 준다. 그 폴더는 가져오기와 같은 읽기·검증으로 읽고 설정 DB에는 넣지 않는다(없는 몫은 그 OS 기본 설정).
+
+    ```bash
+    cargo run -p talkloft -- settings export --output eval-config      # 지금 앱 설정을 몫 파일로. 같은 이름 파일이 있으면 아무것도 쓰지 않는다
+    # eval-config/config.yaml 을 고친다. 저장하지 않은 기본값은 주석 줄(`# pause_ms: 400  # 기본값`)이라 `#`을 풀고 값을 바꾼다
+    cargo run -p talkloft -- eval --config-dir eval-config
+    ```
+
+    앱 설정 자체를 바꾸려면 고친 파일을 `cargo run -p talkloft -- settings import eval-config/config.yaml --yes`로 넣는다(`--yes` 없이는 바뀌는 키만 보인다, 되돌리기는 `settings history`·`settings undo`).
 - STT 모델: `cargo run -p talkloft -- models download whisper-large-v3-turbo`(또는 `whisper-small`). 이 OS의 데이터 폴더에 받는다.
-- VAD 모델: 기본 설정(`vad.backend: silero`)은 `silero_vad_v4.onnx`가 필요하다. 앱 번들 밖에서 돌리므로 환경 변수 `TALKLOFT_SILERO_MODEL`에 파일 경로를 준다. 파일이 없으면 설정 폴더의 `config.yaml`에서 `vad.backend: earshot`으로 바꿔야 돈다. D-13 조각 기준 비교는 앱과 같은 Silero로 한다.
+- VAD 모델: 기본 설정(`vad.backend: silero`)은 `silero_vad_v4.onnx`가 필요하다. 앱 번들 밖에서 돌리므로 환경 변수 `TALKLOFT_SILERO_MODEL`에 파일 경로를 준다. 파일이 없으면 `config.yaml`의 `vad.backend`를 `earshot`으로 바꿔야 돈다(위 「설정」 절차). D-13 조각 기준 비교는 앱과 같은 Silero로 한다.
 - LLM 단계: `config.yaml`의 `llm.chain`(프로필 `llm.chain`이 있으면 그것)을 부른다. 로컬 서버를 쓰면 서버를 띄우고 `llm.providers.<id>.base_url`을 맞춘다. 체인이 비면 LLM 단계 없이 사전 치환까지만 채점한다. 체인의 제공자에는 추론 매개변수를 그 모델이 받는 가장 낮은 값으로 명시한다(`anthropic` 은 `effort`, `openai_compatible` 은 `reasoning_effort`). 생략하면 모델 기본값으로 추론해 지연 비교가 무의미해진다(D-35).
 
 ```bash
@@ -50,7 +59,7 @@ cargo run -p talkloft -- eval compare <run-a> <run-b>  # 두 실행 비교
 cargo run -p talkloft -- eval score <items.jsonl>      # STT·LLM 없이 단계별 텍스트만 다시 채점
 ```
 
-- 결과는 `eval/results/<run-id>/`에 생긴다: `items.jsonl`(발화별 텍스트·지표·실행 기록), `summary.md`(수치만, 발화 내용 없음), `config.snapshot.yaml`(실행에 쓴 설정 원문). 결정에 쓴 실행은 `summary.md`만 `reports/`로 옮겨 커밋한다. `config.snapshot.yaml`은 `base_url`의 userinfo·쿼리를 가리지만 설정 원문이 그대로 들어 있으니 결과 폴더를 통째로 공유하지 않는다.
+- 결과는 `eval/results/<run-id>/`에 생긴다: `items.jsonl`(발화별 텍스트·지표·실행 기록), `summary.md`(수치만, 발화 내용 없음), `config.snapshot.yaml`(실행에 쓴 설정. 설정 DB면 앱 기본값까지 채운 몫별 YAML, `--config-dir`이면 그 폴더의 원문. 맨 위 `source:`가 출처다). 결정에 쓴 실행은 `summary.md`만 `reports/`로 옮겨 커밋한다. `config.snapshot.yaml`은 `base_url`의 userinfo·쿼리를 가리지만 설정 원문이 그대로 들어 있으니 결과 폴더를 통째로 공유하지 않는다.
 - STT 캐시는 `eval/cache/stt/`이고 `fast`만 읽는다. `--no-cache`는 캐시를 읽지도 쓰지도 않는다. Silero 모델 파일은 크기·수정 시각으로 키에 들어간다. 둘이 그대로인 채 내용만 바꿨으면 `--no-cache`로 돌린다. 키 구성은 [평가 설계](../docs/guides/design/evaluation.md) 「채점 도구」에 있다.
 - 처음 돌리면 이 OS의 데이터 폴더에 기록 DB와 `device_id`가 생긴다(앱과 같은 조립 코드를 쓴다). 평가는 트레이스를 기록하지 않는다.
 - `--json`이면 표준 출력에 JSON 값 하나만 쓴다. 진행 안내(발화 ID·상태·지연)는 표준 오류에 나온다.

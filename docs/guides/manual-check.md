@@ -21,7 +21,7 @@ macOS는 접근성·마이크 권한을 서명 정보에 묶어 기억한다. �
 
 기본 설정(`vad.backend: silero`)은 Silero VAD 모델 파일 `silero_vad_v4.onnx`가 있어야 녹음을 연다. 이 파일은 아직 저장소와 앱 번들에 들어 있지 않다(파일 정보와 찾는 순서는 [모델 관리](design/models.md) 「카탈로그」). 둘 중 하나를 한다.
 
-- **Earshot으로 돌린다.** 한 번 실행한 뒤 생기는 설정 파일 `~/Library/Application Support/talkloft/config.yaml`에서 `vad.backend`를 `earshot`으로 바꿔 저장한다. 앱이 2초 안에 다시 읽는다. 모델 파일이 필요 없다.
+- **Earshot으로 돌린다.** 한 번 실행해 설정 DB가 생긴 뒤 아래 「6. 설정 바꾸기」로 `config.yaml`의 `vad.backend`를 `earshot`으로 바꾼다. 앱이 켜져 있으면 2초 안에 반영한다. 모델 파일이 필요 없다.
 - **Silero 모델 파일을 준다.** Handy 저장소의 `src-tauri/resources/models/silero_vad_v4.onnx`(가져온 커밋은 [저장소와 크레이트 구조](design/workspace.md) 「가져온 코드 관리」)를 받아 sha256을 모델 관리 문서의 값과 맞춰 본 뒤, **터미널에서** `TALKLOFT_SILERO_MODEL=<파일 경로>`를 주고 앱 실행 파일을 직접 띄운다(아래 4). Finder나 `open`으로 연 앱은 셸 환경 변수를 받지 않는다.
 
 둘 다 하지 않으면 트레이 맨 위에 「할 일」로 음성 구간 모델이 없다는 항목이 보이고, 녹음 단축키를 누르면 녹음 알약에 「녹음할 수 없어요: …」가 6초 보인다. 이것도 확인 항목이다.
@@ -53,15 +53,30 @@ TALKLOFT_SILERO_MODEL=/경로/silero_vad_v4.onnx target/debug/bundle/macos/Talkl
 target/debug/bundle/macos/Talkloft.app/Contents/MacOS/talkloft models download whisper-large-v3-turbo
 ```
 
+### 6. 설정 바꾸기
+
+설정의 원본은 데이터 폴더의 설정 DB(`settings.db`)다. 설정 화면이 아직 없는 설정은 YAML로 내보내 고친 뒤 가져온다([설정](design/config.md) 「YAML 가져오기·내보내기」). CLI는 번들 안의 것을 쓴다.
+
+```bash
+TALKLOFT=target/debug/bundle/macos/Talkloft.app/Contents/MacOS/talkloft
+$TALKLOFT settings export --output ~/talkloft-settings      # 같은 이름 파일이 있으면 아무것도 쓰지 않는다
+# ~/talkloft-settings/config.yaml 등을 고친다. 저장하지 않은 기본값은 주석 줄(`# pause_ms: 400  # 기본값`)이라 `#`을 풀고 값을 바꾼다
+$TALKLOFT settings import ~/talkloft-settings/config.yaml           # 미리보기만(바뀌는 키 경로)
+$TALKLOFT settings import ~/talkloft-settings/config.yaml --yes     # 쓴다. 앱이 켜져 있으면 2초 안에 반영한다
+$TALKLOFT settings history                                          # 가져오기 기록
+$TALKLOFT settings undo <기록 ID> --yes                             # 되돌리기
+```
+
+아래 표에서 「설정 바꾸기로 …를 넣는다」는 이 절차다. 고친 몫 파일만 골라 가져온다(폴더를 주면 그 안의 몫 파일을 모두 바꾼다).
+
 ### 자리
 
 | 무엇 | macOS | Windows |
 | --- | --- | --- |
-| 설정 폴더 (`config.yaml`·`profiles.yaml`·`dictionary.yaml`) | `~/Library/Application Support/talkloft/` | `%APPDATA%\talkloft\` |
-| 데이터 폴더 (모델, 기록 DB, `onboarding.json`) | `~/Library/Application Support/talkloft/data/` | `%LOCALAPPDATA%\talkloft\` |
+| 데이터 폴더 (설정 DB `settings.db`, 기록 DB, 모델, `onboarding.json`) | `~/Library/Application Support/talkloft/data/` | `%LOCALAPPDATA%\talkloft\` |
 | 앱 로그 | 데이터 폴더의 `logs/app-YYYYMMDD.log` | 같음 |
 
-첫 실행을 처음부터 다시 보려면 앱을 끄고 데이터 폴더의 `onboarding.json`을 지운다. 설정 파일까지 지우면 다음 실행에서 기본 파일을 새로 만들고 전체 안내로 시작한다(설정 파일이 남아 있으면 빠진 항목만 묻는다, [첫 실행 안내](design/onboarding.md) 「준비 상태와 다시 실행」).
+첫 실행을 처음부터 다시 보려면 앱을 끄고 데이터 폴더의 `onboarding.json`을 지운다. 설정 DB까지 처음부터 하려면 `settings.db`(와 `settings.db-wal`·`settings.db-shm`)도 다른 이름으로 옮긴다. 다음 실행에서 설정 DB를 처음 값으로 새로 만들고 전체 안내로 시작한다(설정 DB가 남아 있으면 빠진 항목만 묻는다, [첫 실행 안내](design/onboarding.md) 「준비 상태와 다시 실행」).
 
 ## 확인 방법
 
@@ -76,19 +91,21 @@ target/debug/bundle/macos/Talkloft.app/Contents/MacOS/talkloft models download w
 | 녹음 알약 (전체 화면) | 터미널·IDE를 전체 화면으로 띄운 채 녹음한다. 알약이 그 위에 보이는지 적는다. 받아쓰기 자체는 보이지 않아도 된다 |
 | 대상 앱 | 구현 안내 표의 앱마다 그 앱 입력 칸에서 받아쓴다. 알약 이름이 기대한 프로필인지(터미널 + Claude Code 창은 「AI 코딩 도구」, Slack·카카오톡·Discord는 「메신저」, 메일은 「문서」), 붙여넣은 뒤 원래 클립보드가 돌아오는지, Enter를 누르지 않는지 본다 |
 | 포커스 바뀜·클립보드·취소 | 녹음 중 다른 앱으로 옮겨 가면 붙여넣지 않고 클립보드에만 남고, 알약에 다른 앱으로 옮겨 갔다는 알림이 보인다. Maccy 같은 클립보드 관리자 기록에 받아쓴 텍스트가 없다. 녹음 중·처리 중 `Esc` → 아무것도 입력되지 않고 기록에 「취소」 |
-| 기록·`fix_last`·`paste_last` | 트레이 「기록」 → 목록, 누르면 편집 창, 저장하면 「고침」 표시. `config.yaml`의 `hotkeys`에 `fix_last: ctrl+alt+f`, `paste_last: ctrl+alt+v`를 넣고 저장(2초 안에 다시 읽음) → `fix_last`로 마지막 결과의 편집 창이 열리고, `paste_last`로 고친 결과가 지금 앱에 붙는다 |
+| 기록·`fix_last`·`paste_last` | 트레이 「기록」 → 목록, 누르면 편집 창, 저장하면 「고침」 표시. 설정 바꾸기로 `config.yaml`의 `hotkeys`에 `fix_last: ctrl+alt+f`, `paste_last: ctrl+alt+v`를 넣는다(2초 안에 반영) → `fix_last`로 마지막 결과의 편집 창이 열리고, `paste_last`로 고친 결과가 지금 앱에 붙는다 |
 | 로그 | 앱 로그에서 방금 말한 문장과 창 제목을 `grep`해 나오지 않는지 본다 |
-| `retry_last` | `config.yaml`의 `hotkeys`에 `retry_last: ctrl+alt+r`을 넣고 저장한다. TextEdit에서 받아쓴 뒤 `dictionary.yaml`에 방금 말한 단어의 치환을 넣고 저장(2초 안에 다시 읽음) → `retry_last`. **통과:** 새 치환이 들어간 결과가 지금 앞에 있는 앱에 붙고, 기록에 발화가 둘이다(처음 것은 그대로). 앱을 다시 켠 뒤, 그리고 녹음 중 `Esc`로 취소한 뒤 누르면 알약에 「다시 처리할 녹음이 없어요」가 뜬다 |
-| STT 모델 되돌리기 | `config.yaml`에 `stt.idle_unload_s: 10`을 넣고, `stt.providers`에 기본과 다른 모델을 하나 더 두어 그 모델을 쓰는 프로필을 만든다. 그 프로필로 받아쓴 뒤 10초 기다린다. **통과:** 앱 로그에 `stt idle; reverting to the default model` 줄(`from`·`to` 는 제공자 ID)이 남고, 트레이 맨 위가 잠깐 「할 일 1개」(「STT 모델을 올리는 중」)가 됐다가 「준비됨」으로 돌아온다. 다음 기본 프로필 받아쓰기의 첫 조각이 모델 올리기만큼 늦지 않다. 10초가 지나기 전에 그 프로필로 다시 받아쓰면 그때부터 다시 10초를 잰다 |
-| 설정 오류 | `config.yaml`을 일부러 틀리게 저장 → 설정 창 「다시 읽기」에 파일·줄·키 경로가 보이고, 이전 설정으로 계속 받아써진다 |
+| `retry_last` | 설정 바꾸기로 `config.yaml`의 `hotkeys`에 `retry_last: ctrl+alt+r`을 넣는다. TextEdit에서 받아쓴 뒤 설정 바꾸기로 `dictionary.yaml`에 방금 말한 단어의 치환을 넣는다(2초 안에 반영) → `retry_last`. **통과:** 새 치환이 들어간 결과가 지금 앞에 있는 앱에 붙고, 기록에 발화가 둘이다(처음 것은 그대로). 앱을 다시 켠 뒤, 그리고 녹음 중 `Esc`로 취소한 뒤 누르면 알약에 「다시 처리할 녹음이 없어요」가 뜬다 |
+| STT 모델 되돌리기 | 설정 바꾸기로 `config.yaml`에 `stt.idle_unload_s: 10`을 넣고, `stt.providers`에 기본과 다른 모델을 하나 더 두고, `profiles.yaml`에 그 모델을 쓰는 프로필을 만든다(두 파일을 함께 가져온다). 그 프로필로 받아쓴 뒤 10초 기다린다. **통과:** 앱 로그에 `stt idle; reverting to the default model` 줄(`from`·`to` 는 제공자 ID)이 남고, 트레이 맨 위가 잠깐 「할 일 1개」(「STT 모델을 올리는 중」)가 됐다가 「준비됨」으로 돌아온다. 다음 기본 프로필 받아쓰기의 첫 조각이 모델 올리기만큼 늦지 않다. 10초가 지나기 전에 그 프로필로 다시 받아쓰면 그때부터 다시 10초를 잰다 |
+| 설정 오류 | 내보낸 `config.yaml`을 일부러 틀리게 고쳐(`stt.default: ghost`) `talkloft settings import … --yes` → 파일·줄·키 경로가 보이고 아무것도 쓰지 않는다. 앱은 이전 설정으로 계속 받아쓴다 |
 | 연달아 붙여넣기 | 클립보드에 문장 하나를 복사해 둔다. TextEdit에서 짧은 말을 두 번 바로 이어 받아쓴다(첫 결과가 들어가자마자 다시 누름). **통과:** 두 결과가 차례로 들어가고, 끝난 뒤 `Cmd+V`로 붙여넣으면 처음 복사한 문장이 나온다(받아쓴 텍스트가 아니다) |
 | 키 직전 포커스 재확인 | 붙여넣기를 읽지 않는 곳(Finder 바탕화면 등)에서 받아쓴다 — 영수증이 오지 않아 이 붙여넣기는 8초 동안 정산을 기다린다. 그 8초 안에 같은 곳에서 한 번 더 받아쓰고, 키를 뗀 뒤 바로 TextEdit으로 옮긴다. **통과:** TextEdit에는 아무것도 입력되지 않고(둘째 붙여넣기가 앞 정산을 기다린 뒤 키 직전에 앱이 바뀐 것을 본다), 둘째 텍스트는 클립보드에 남으며 알약에 다른 앱으로 옮겨 갔다는 알림이 보인다 |
-| 녹음 중 설정 다시 읽기 | ① `right_option`을 누른 채 말하는 동안 다른 창에서 `config.yaml`을 내용 그대로 저장한다 → **통과:** 키를 떼면 녹음이 끝나고 입력된다. ② 같은 방법으로 녹음 중에 `hotkeys.record`를 다른 키로 바꿔 저장한다 → **통과:** 지금 녹음은 원래 키를 떼서 끝나고, 그 뒤부터 새 키로만 녹음된다 |
+| 녹음 중 설정 바꾸기 | ① `right_option`을 누른 채 말하는 동안 다른 터미널에서 `talkloft settings import`로 무언가 바꾼 `config.yaml`을 `--yes`로 넣는다(예: `vad.pause_ms`) → **통과:** 키를 떼면 녹음이 끝나고 입력된다. ② 같은 방법으로 녹음 중에 `hotkeys.record`를 다른 키로 바꿔 넣는다 → **통과:** 지금 녹음은 원래 키를 떼서 끝나고, 그 뒤부터 새 키로만 녹음된다 |
+| 다른 프로세스가 쓴 설정 (D-27 「확인할 것」) | 앱을 켠 채 설정 바꾸기로 `hotkeys.paste_last: ctrl+alt+v`를 넣고 `--yes`를 누른 순간부터 잰다. **통과:** 2초 안에 `ctrl+alt+v`가 마지막 결과를 붙이고, 앱 로그에 `settings changed` 줄(`applied=true`)이 하나 생긴다. 설정 창 「일반」을 열어 두었으면 「바뀐 설정을 적용했어요」가 보인다. 이어서 `talkloft settings undo <기록 ID> --yes` → 2초 안에 `ctrl+alt+v`가 더는 동작하지 않는다. 몇 분 동안 아무것도 바꾸지 않으면 `settings changed` 줄이 더 생기지 않는다(앱 자신은 다시 읽지 않는다) |
+| 설정을 읽지 못함 | 앱을 끄고 데이터 폴더에서 `settings.db`를 `settings.db.keep`으로 복사해 둔 뒤 셋 중 하나로 망가뜨린다: ⓐ 깨짐 `printf garbage > settings.db; rm -f settings.db-wal settings.db-shm` ⓑ 더 새 판 `sqlite3 settings.db 'PRAGMA user_version=99'` ⓒ 내용 오류 `sqlite3 settings.db "UPDATE settings_document SET body='{\"stt\":{\"default\":\"ghost\"}}' WHERE name='config'"`. 앱을 띄운다. **통과:** 단축키를 눌러도 녹음되지 않는다. 트레이 맨 위가 「할 일 1개」이고 누르면 설정 창이 열린다. 설정 창이 「설정을 읽지 못해 받아쓰기를 시작하지 않았어요」와 사유(깨짐·더 새 판·내용 오류)를 보이고, ⓒ는 `config: error: stt.default: …` 줄도 보인다(값 `ghost`가 옮겨지지 않는지 본다). ① 「진단 정보 내보내기」 → zip에 `config/settings.withheld.txt`(사유의 종류만)가 있고 `config/config.yaml`은 없으며, `system.txt`에 `settings: 읽을 수 없음(<사유>)` 줄이 있다. ② 「YAML 가져오기 → 파일 고르기」로 `default: ghost`가 든 `profiles.yaml`을 고르면 그 파일·줄이 오류로 보이고 데이터 폴더에 아무것도 생기지 않는다. 맞는 `dictionary.yaml`을 고르면 데이터 폴더에 `settings.db.unreadable-YYYYMMDD-HHMMSS`(와 `-wal`)가 생기고 앱이 다시 시작해 받아쓰기가 되며, 사전에 그 파일의 용어가 있다. ③ 다시 망가뜨리고 「기본값으로 초기화」 → 같은 백업 파일이 하나 더 생기고 앱이 처음 값으로 다시 시작한다. ⓒ에서는 초기화 전에 `talkloft settings export --output x`가 저장된 값을 그대로 꺼내고 `stt.default` 오류를 함께 보인다. 끝나면 앱을 끄고 `settings.db.keep`을 되돌린다 |
 | 종료 때 로그 | 받아쓰기를 한 번 한 뒤 트레이 「종료」 → **통과:** 그날의 앱 로그 마지막 줄이 `app exiting`이다(그 앞에 받아쓰기 기록 줄이 빠짐없이 있다) |
-| 내용 디버그 모드 | `config.yaml` 의 `logging.content_debug_until` 에 2~3분 뒤 시각(예: `"2026-10-15T15:03:00+09:00"`)을 적고 저장한다 → **통과:** 2초 안에 트레이 아이콘 오른쪽 위에 빨간 점이 붙고(Windows 알림 영역도 같다), 트레이 메뉴 맨 위에 「내용 디버그 모드 켜짐 (… 까지)」가 생기고, macOS 메뉴 막대 아이콘 옆에 「내용 기록」이 붙고, 설정 창 「문제 해결」이 「켜져 있어요」로 바뀐다. 받아쓰면 데이터 폴더 `logs/content-YYYYMMDD.log` 에만 문장이 있고 `app-*.log` 에는 없다. 그 시각이 지나면 1초 안에 모두 사라진다. 값을 틀리게(`abc`) 저장하면 「다시 읽기」에 `content_debug_until` 경고가 보이고 꺼진다 |
-| 진단 정보 내보내기 | 설정 창 「문제 해결 → 포함할 파일 보기」 → **통과:** 목록에 `logs/`·`config/`·`system.txt` 가 있고, 내용 로그는 「내용 디버그 로그도 넣기」를 체크했을 때만 생긴다. 「저장할 곳 골라 만들기」 → 저장 대화 상자가 뜨고, 고른 곳에 zip 이 생기며 Finder(Windows 는 탐색기)에서 그 파일이 선택돼 보인다. Windows 는 공백이 든 폴더(예: `OneDrive - 회사`)에 저장해도 그 파일이 선택돼 보인다. 취소하면 아무것도 생기지 않는다. 이미 있는 파일 이름을 골라 대화 상자의 바꾸기를 승인해도 덮어쓰지 않고 「이미 같은 이름의 파일이 있어 덮어쓰지 않았어요」가 보이며 원래 파일은 그대로다. zip 의 `system.txt` 에 `ram`·`gpu_device`·`permission.*`·`hotkeys` 줄이 있고 사용자 이름이 든 경로가 없다 |
-| Secure Input 대체 단축키 | `config.yaml` `hotkeys`에 `paste_last: ctrl+alt+v`, `fix_last: fn+f`를 넣는다. 터미널을 앞에 두고 메뉴 「Terminal → 보안 키보드 입력」을 켠다. **통과:** ① 켜고 3초가 지나기 전에는 트레이에 경고 줄이 없고, 3초가 지나면 준비 상태 바로 아래에 「Secure Input 켜짐 (Terminal): fix_last 동작 안 함」이 생긴다(준비 상태 「할 일」 수는 그대로다). ② 터미널에서 `right_option`으로 녹음하는 중에 `Esc` → 취소된다. `ctrl+alt+v` → 마지막 결과가 붙는다. ③ 「보안 키보드 입력」을 끄면 1~2초 안에 경고 줄이 사라지고, 터미널 밖에서 `Esc`가 평소처럼 다른 앱에 간다. ④ 앱 로그에 `SecureInput ENABLED (held by pid N)`이 있고 `Terminal`이라는 이름은 없다 |
-| Secure Input 중 누른 채 끄기 | `config.yaml`에서 `hotkeys.record: ctrl+alt+space`(push_to_talk 또는 hybrid)로 바꾼다. 터미널에서 「보안 키보드 입력」을 켜고 3초 기다린다. `ctrl+alt+space`를 누른 채 말하면서 마우스로 같은 메뉴를 꺼 「보안 키보드 입력」을 해제하고, 2초 뒤 키를 뗀다. **통과:** 키를 떼는 순간 녹음이 끝나고 입력된다(녹음이 계속되면 실패). 이어서 같은 키로 한 번 더 녹음해 평소처럼 동작하는지 본다. 녹음이 계속되면 handy-keys 이벤트 탭이 Carbon 보다 먼저 뗌을 막은 것이다(대체 등록 남기기 방식이 듣지 않는다). |
+| 내용 디버그 모드 | 설정 바꾸기로 `config.yaml` 의 `logging.content_debug_until` 에 2~3분 뒤 시각(예: `"2026-10-15T15:03:00+09:00"`)을 넣는다 → **통과:** 2초 안에 트레이 아이콘 오른쪽 위에 빨간 점이 붙고(Windows 알림 영역도 같다), 트레이 메뉴 맨 위에 「내용 디버그 모드 켜짐 (… 까지)」가 생기고, macOS 메뉴 막대 아이콘 옆에 「내용 기록」이 붙고, 설정 창 「문제 해결」이 「켜져 있어요」로 바뀐다. 받아쓰면 데이터 폴더 `logs/content-YYYYMMDD.log` 에만 문장이 있고 `app-*.log` 에는 없다. 그 시각이 지나면 1초 안에 모두 사라진다(설정 값은 지워지지 않는다 — `talkloft settings export`로 보면 그 시각이 그대로다). 값을 틀리게(`abc`) 넣으면 설정 창 「일반」에 `content_debug_until` 경고가 보이고 꺼진다 |
+| 진단 정보 내보내기 | 설정 창 「문제 해결 → 포함할 파일 보기」 → **통과:** 목록에 `logs/`·`config/`(설정 DB를 가려 내보낸 YAML, `settings.db` 파일은 없다)·`system.txt` 가 있고, 내용 로그는 「내용 디버그 로그도 넣기」를 체크했을 때만 생긴다. 「저장할 곳 골라 만들기」 → 저장 대화 상자가 뜨고, 고른 곳에 zip 이 생기며 Finder(Windows 는 탐색기)에서 그 파일이 선택돼 보인다. Windows 는 공백이 든 폴더(예: `OneDrive - 회사`)에 저장해도 그 파일이 선택돼 보인다. 취소하면 아무것도 생기지 않는다. 이미 있는 파일 이름을 골라 대화 상자의 바꾸기를 승인해도 덮어쓰지 않고 「이미 같은 이름의 파일이 있어 덮어쓰지 않았어요」가 보이며 원래 파일은 그대로다. zip 의 `system.txt` 에 `ram`·`gpu_device`·`permission.*`·`hotkeys` 줄이 있고 사용자 이름이 든 경로가 없다. `config/config.yaml` 의 `model_path` 는 `<redacted>` 다 |
+| Secure Input 대체 단축키 | 설정 바꾸기로 `config.yaml` `hotkeys`에 `paste_last: ctrl+alt+v`, `fix_last: fn+f`를 넣는다. 터미널을 앞에 두고 메뉴 「Terminal → 보안 키보드 입력」을 켠다. **통과:** ① 켜고 3초가 지나기 전에는 트레이에 경고 줄이 없고, 3초가 지나면 준비 상태 바로 아래에 「Secure Input 켜짐 (Terminal): fix_last 동작 안 함」이 생긴다(준비 상태 「할 일」 수는 그대로다). ② 터미널에서 `right_option`으로 녹음하는 중에 `Esc` → 취소된다. `ctrl+alt+v` → 마지막 결과가 붙는다. ③ 「보안 키보드 입력」을 끄면 1~2초 안에 경고 줄이 사라지고, 터미널 밖에서 `Esc`가 평소처럼 다른 앱에 간다. ④ 앱 로그에 `SecureInput ENABLED (held by pid N)`이 있고 `Terminal`이라는 이름은 없다 |
+| Secure Input 중 누른 채 끄기 | 설정 바꾸기로 `config.yaml`의 `hotkeys.record`를 `ctrl+alt+space`(push_to_talk 또는 hybrid)로 바꾼다. 터미널에서 「보안 키보드 입력」을 켜고 3초 기다린다. `ctrl+alt+space`를 누른 채 말하면서 마우스로 같은 메뉴를 꺼 「보안 키보드 입력」을 해제하고, 2초 뒤 키를 뗀다. **통과:** 키를 떼는 순간 녹음이 끝나고 입력된다(녹음이 계속되면 실패). 이어서 같은 키로 한 번 더 녹음해 평소처럼 동작하는지 본다. 녹음이 계속되면 handy-keys 이벤트 탭이 Carbon 보다 먼저 뗌을 막은 것이다(대체 등록 남기기 방식이 듣지 않는다). |
 | 녹음 알약 (모양) | 녹음·「정리 중」·알림을 각각 띄워 본다(알림은 녹음 중 다른 앱으로 옮겨 가면 뜬다). 밝은 모양과 어두운 모양(시스템 설정 → 화면 모드)에서 한 번씩 본다. **통과:** 알약이 320×60 창을 가득 채운 둥근 모양이고, 글자가 잘리거나 겹치지 않으며, 알림 문구가 두 줄 안에 들어간다. 둥근 모서리 바깥에 흰색·회색 사각 바탕이 비치면 **실패로 적지 않고 「모서리 바탕 보임」으로 따로 적는다** — 알약 창을 투명하게 만들지 않은 것이 원인이고(전에도 같았다), 고치는 것은 사용자 결정 18(알약 창 종류)과 함께 정한다. 녹음 표시·포커스를 지키는 것(위 「녹음 알약」 행)이 깨지면 실패다 |
 | 녹음 알약 (조각 텍스트) | TextEdit 에서 `right_option` 을 누른 채 10초쯤 쉬엄쉬엄 길게 말한다. **통과:** 말하는 동안 알약 둘째 줄에 받아쓴 말이 흐리게 붙어 가고(쉴 때마다 조각 하나씩, 사전 치환 전 STT 원문), 한 줄을 넘으면 앞이 잘리고 끝이 보인다. 키를 떼면 그 줄이 사라지고 「정리 중」이 된다. 곧바로 다시 녹음하면 둘째 줄이 앞 녹음의 말 없이 「듣고 있어요」부터 시작한다. 앱 로그에서 방금 말한 문장을 `grep` 해 나오지 않는다 |
 | 녹음 중에 끝난 앞 발화 알림 | Slack 입력 칸에서 길게 말하고 떼자마자 TextEdit 으로 옮겨 가 곧바로 다시 녹음을 시작한다(앞 발화는 다른 앱으로 옮겨 가서 클립보드에만 남는다). 앞 발화가 끝나는 동안 알약은 녹음 표시를 지킨다. 다음 녹음을 끝낸다. **통과:** 다음 발화가 TextEdit 에 들어간 뒤 알약에 「앞 받아쓰기: 다른 앱으로 옮겨 가서 클립보드에만 남겼어요」가 뜨고, `Cmd+V` 로 앞 발화 텍스트가 나온다. 다음 녹음을 `Esc` 로 취소해도 같은 알림이 뜬다. 다음 녹음에서 아무 말도 하지 않고 떼면 「들린 말이 없어요」가 먼저 뜨고, 그것이 닫힌 뒤 「앞 받아쓰기: …」가 이어 뜬다. 설정 창 「기록」에서 앞 발화 줄에 「클립보드에만」 표시와 안내 문장이 보인다 |

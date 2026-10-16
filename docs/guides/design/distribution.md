@@ -59,6 +59,8 @@ Windows는 개발 중 서명이 필요 없다.
 
 ## 출시 빌드 과정
 
+출시 번들은 `pnpm --dir apps/desktop/ui bundle`(번들 전용 설정 `apps/desktop/src-tauri/tauri.bundle.conf.json`)로만 만든다. 이 설정만 Silero VAD 모델을 받아 리소스에 넣는다([모델 관리](models.md) 「카탈로그」). `pnpm tauri build`를 그대로 부르면 오류 없이 Silero 없는 번들이 나오고, 앱은 실행할 때 VAD 모델이 없다고 본다. 아래 빌드 단계도 이 명령을 쓴다.
+
 ```mermaid
 flowchart LR
     tag["태그 v0.x.y"] --> ci["GitHub Actions<br/>macOS arm64 · Windows x64"]

@@ -148,7 +148,7 @@ examples:
 | `talkloft compare --traces <query> --variant a.yaml --variant b.yaml` | 여러 변형 × 여러 트레이스 비교표 | 없음 |
 | `talkloft prompt propose <patch.yaml>` | 사용자 층 변경안 검증 + 최근 트레이스로 미리보기 + 회귀 확인 | 없음. 제안 ID 반환 |
 | `talkloft prompt apply <proposal-id>` | 제안 적용(설정의 쓰기 경로), 변경 기록, 버전 기록 | 설정 DB 변경 |
-| `talkloft prompt history` / `rollback <변경 기록 ID>` | 이력(프롬프트 버전과 변경 기록 ID), 되돌리기 | 롤백은 설정 DB 변경 |
+| `talkloft prompt history` / `rollback <변경 기록 ID>` | 이력(프롬프트 버전과 변경 기록 ID), 되돌리기. `prompt rollback`은 `talkloft settings undo`와 같은 되돌리기이고, 대상은 에이전트 적용(`agent_apply`) 기록뿐이다 | 롤백은 설정 DB 변경 |
 | `talkloft examples add --from-trace <id> --output "..." [--scope ...]` | 트레이스로 예시 추가 (propose/apply 거침) | 적용 시 변경 |
 | `talkloft dict add --match ... --to ...` | 사전 규칙 추가 (propose/apply 거침) | 적용 시 변경 |
 | `talkloft prompt export` / `import <file>` | 프롬프트 팩 내보내기·가져오기 (가져오기는 propose 거침) | 가져오기 적용 시 변경 |

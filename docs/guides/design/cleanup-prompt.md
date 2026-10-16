@@ -21,7 +21,7 @@ LLM은 받아쓴 문장을 "정리"만 해야 하고, 그 안의 질문에 답�
 - 프롬프트 지시문은 영어로 쓴다. 작은 로컬 모델이 영어 지시를 더 잘 따르고, VoiceInk에서 검증된 문구를 출발점으로 쓸 수 있다. 예시는 한국어·한영 혼용으로 넣는다.
 - 받아쓴 텍스트 안에 `</TRANSCRIPT>`가 있으면 태그를 망가뜨리지 않게 이스케이프한다. `</TRANSCRIPT`(대소문자 무시)를 `<\/TRANSCRIPT`로 바꾼다. 사용자 예시의 `input`도 같은 방식으로 감싼다.
 - 화면 주변 텍스트, 클립보드, 앱 이름은 보내지 않는다. 스타일은 프로필로 이미 정해지기 때문이다. 선택 텍스트는 후속 6단계부터 맥락으로 보낼 수 있다(`<SELECTED_TEXT>`, [D-20](selection-context.md)).
-- 요청 매개변수: `temperature` 0(받는 모델에만, D-29), `max_output_tokens`는 입력 토큰 추정치의 2배 + 64, 추론(reasoning) 기능은 끄거나 최소(설정의 `effort`·`reasoning_effort`, 생략하면 보내지 않는다. Anthropic에는 `thinking`을 보내지 않는다). 표본 추출 매개변수를 거부하는 모델에는 `temperature`를 싣지 않고, 트레이스에는 실제로 실은 매개변수만 남긴다([제공자 인터페이스](providers.md) 「LLM 제공자」).
+- 요청 매개변수: `temperature` 0(받는 모델에만, D-29), `max_output_tokens`는 입력 토큰 추정치의 2배 + 64, 추론(reasoning) 기능은 끄거나 최소(설정의 `effort`·`reasoning_effort`, 생략하면 보내지 않는다. Anthropic에는 `thinking`을 보내지 않는다). 표본 추출 매개변수를 거부하는 모델에는 `temperature`를 싣지 않고, 트레이스에는 실제로 실은 매개변수만 남긴다([제공자 인터페이스](providers.md) 「LLM 제공자」). 기본 설정은 `effort`·`reasoning_effort`를 두지 않아 추론이 모델 기본값으로 돈다. 어떻게 할지는 사용자 결정 29([사용자 결정 반영 판단 기록](../../superpowers/reports/2026-10-16-user-decisions.md))를 기다린다.
 - `max_output_tokens`의 입력 토큰 추정치는 받아쓴 텍스트(user 메시지)만 센다. system을 넣으면 상한이 의미가 없어진다. 공백을 뺀 ASCII 4글자를 1토큰, 그 밖의 글자(한글 등)를 1글자 2토큰으로 넉넉히 잡는다. 모자라면 정리 결과가 잘린다.
 - LLM 정리는 core의 `Trace::run_llm(체인, Cleaner, 취소 토큰)` 하나로만 부른다. 요청은 `Cleaner`가 만들고 체인의 모든 칸에 출력 검사를 끼운다. 검사를 건너뛰고 체인을 돌리거나 정리 요청을 만드는 공개 API는 없다(규칙 9).
 

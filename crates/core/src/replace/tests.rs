@@ -269,13 +269,140 @@ fn verb_forms_are_replaced() {
     }
 }
 
-/// 「하」로 시작하는 다른 낱말은 활용형이 아니다. 접두 일치로 잡으면 여기서 깨진다.
+/// 자주 쓰는 한 토막 꼴. 어간·어미 목록을 고칠 때 이 꼴이 모두 계속 바뀌는지가 회귀 기준선이다.
 #[test]
-fn ha_words_are_not_verb_forms() {
+fn common_verb_forms_are_replaced() {
     let rules = vec![rule("커밋", "commit")];
-    for input in ["커밋하나", "커밋하늘", "커밋하루", "커밋하우스", "커밋해변"]
-    {
-        assert_eq!(apply(rules.clone(), input), input, "{input}");
+    for (input, expected) in [
+        ("커밋들", "commit들"),
+        ("커밋하다", "commit하다"),
+        ("커밋해", "commit해"),
+        ("커밋해요", "commit해요"),
+        ("커밋해서", "commit해서"),
+        ("커밋해도", "commit해도"),
+        ("커밋해야", "commit해야"),
+        ("커밋했", "commit했"),
+        ("커밋했어", "commit했어"),
+        ("커밋했어요", "commit했어요"),
+        ("커밋했다", "commit했다"),
+        ("커밋했고", "commit했고"),
+        ("커밋했지", "commit했지"),
+        ("커밋했던", "commit했던"),
+        ("커밋했습니다", "commit했습니다"),
+        ("커밋하는", "commit하는"),
+        ("커밋하는데", "commit하는데"),
+        ("커밋하면", "commit하면"),
+        ("커밋하니", "commit하니"),
+        ("커밋하지", "commit하지"),
+        ("커밋하며", "commit하며"),
+        ("커밋하자", "commit하자"),
+        ("커밋할", "commit할"),
+        ("커밋할게", "commit할게"),
+        ("커밋한", "commit한"),
+        ("커밋한다", "commit한다"),
+        ("커밋합니다", "commit합니다"),
+        ("커밋하세요", "commit하세요"),
+    ] {
+        assert_eq!(apply(rules.clone(), input), expected, "{input}");
+    }
+}
+
+/// 어간 뒤에 어미를 이어 붙인 꼴.
+#[test]
+fn stem_and_ending_combinations_are_replaced() {
+    let rules = vec![rule("커밋", "commit")];
+    for (input, expected) in [
+        ("커밋했는데", "commit했는데"),
+        ("커밋했으면", "commit했으면"),
+        ("커밋했으니", "commit했으니"),
+        ("커밋했었어", "commit했었어"),
+        ("커밋했을", "commit했을"),
+        ("커밋했지만", "commit했지만"),
+        ("커밋했죠", "commit했죠"),
+        ("커밋했다가", "commit했다가"),
+        ("커밋했나", "commit했나"),
+        ("커밋하기 전에", "commit하기 전에"),
+        ("커밋하게", "commit하게"),
+        ("커밋하려고", "commit하려고"),
+        ("커밋하려면", "commit하려면"),
+        ("커밋하던", "commit하던"),
+        ("커밋하자마자", "commit하자마자"),
+        ("커밋할까", "commit할까"),
+        ("커밋할래", "commit할래"),
+        ("커밋할게요", "commit할게요"),
+        ("커밋한데", "commit한데"),
+        ("커밋한다고", "commit한다고"),
+        ("커밋합시다", "commit합시다"),
+        ("커밋하셨어요", "commit하셨어요"),
+        ("커밋하시고", "commit하시고"),
+        ("커밋해야지", "commit해야지"),
+        ("커밋해야겠다", "commit해야겠다"),
+        ("커밋해야 돼", "commit해야 돼"),
+        ("커밋해야죠", "commit해야죠"),
+        ("커밋하겠습니다", "commit하겠습니다"),
+        ("커밋하겠다", "commit하겠다"),
+        ("커밋하겠어요", "commit하겠어요"),
+        ("커밋했네", "commit했네"),
+        ("커밋하냐", "commit하냐"),
+        ("커밋했냐", "commit했냐"),
+        ("커밋했대", "commit했대"),
+        ("커밋할거야", "commit할거야"),
+        ("커밋할거예요", "commit할거예요"),
+        ("커밋한거", "commit한거"),
+        ("커밋했습니까", "commit했습니까"),
+        ("커밋하기를", "commit하기를"),
+        ("커밋하기로", "commit하기로"),
+        ("커밋하기가", "commit하기가"),
+        ("커밋하기에", "commit하기에"),
+    ] {
+        assert_eq!(apply(rules.clone(), input), expected, "{input}");
+    }
+}
+
+/// 어간 뒤에는 조사 목록이 오지 않는다(「할인」을 막는다). 그 대가로 「활용형 + 조사」는 따로 받지 않으므로,
+/// 활용형 뒤에 흔히 오는 「라」「잖아」「대로」는 어미 목록에 둔다.
+#[test]
+fn particle_like_endings_are_replaced() {
+    let rules = vec![rule("커밋", "commit")];
+    for (input, expected) in [
+        ("커밋해라", "commit해라"),
+        ("커밋하라고", "commit하라고"),
+        ("커밋했잖아", "commit했잖아"),
+        ("커밋하잖아", "commit하잖아"),
+        ("커밋하는대로", "commit하는대로"),
+        ("커밋했던대로", "commit했던대로"),
+        ("커밋한대로", "commit한대로"),
+    ] {
+        assert_eq!(apply(rules.clone(), input), expected, "{input}");
+    }
+}
+
+/// 「해」 뒤의 보조 용언(주다·보다·놓다·두다·버리다·드리다)과 그 어미.
+#[test]
+fn auxiliary_verbs_after_hae_are_replaced() {
+    let rules = vec![rule("커밋", "commit")];
+    for (input, expected) in [
+        ("커밋해줘", "commit해줘"),
+        ("커밋해주세요", "commit해주세요"),
+        ("커밋해줄래", "commit해줄래"),
+        ("커밋해줄게", "commit해줄게"),
+        ("커밋해줬어", "commit해줬어"),
+        ("커밋해주고", "commit해주고"),
+        ("커밋해주면", "commit해주면"),
+        ("커밋해줘야", "commit해줘야"),
+        ("커밋해봐", "commit해봐"),
+        ("커밋해봤어", "commit해봤어"),
+        ("커밋해볼게", "commit해볼게"),
+        ("커밋해보자", "commit해보자"),
+        ("커밋해본", "commit해본"),
+        ("커밋해놓고", "commit해놓고"),
+        ("커밋해놨어", "commit해놨어"),
+        ("커밋해놓은", "commit해놓은"),
+        ("커밋해둘게", "commit해둘게"),
+        ("커밋해버렸어", "commit해버렸어"),
+        ("커밋해드릴게요", "commit해드릴게요"),
+    ] {
+        assert_eq!(apply(rules.clone(), input), expected, "{input}");
     }
 }
 
@@ -289,56 +416,7 @@ fn verb_forms_respect_particles_false() {
     assert_eq!(apply(rules, "커밋 해"), "commit 해");
 }
 
-/// 리뷰 발견 1: 어간 뒤 어미. 평평한 목록으로는 빠지던 흔한 꼴이다.
-#[test]
-fn verb_endings_are_replaced() {
-    let rules = vec![rule("커밋", "commit")];
-    for (input, expected) in [
-        ("커밋했는데", "commit했는데"),
-        ("커밋했으면", "commit했으면"),
-        ("커밋했으니", "commit했으니"),
-        ("커밋했었어", "commit했었어"),
-        ("커밋해줘", "commit해줘"),
-        ("커밋해주세요", "commit해주세요"),
-        ("커밋해봐", "commit해봐"),
-        ("커밋해놓고", "commit해놓고"),
-        ("커밋하기 전에", "commit하기 전에"),
-        ("커밋하게", "commit하게"),
-        ("커밋하려고", "commit하려고"),
-        ("커밋하려면", "commit하려면"),
-        ("커밋할까", "commit할까"),
-        ("커밋할래", "commit할래"),
-        ("커밋합시다", "commit합시다"),
-        ("커밋하셨어요", "commit하셨어요"),
-        ("커밋하시고", "commit하시고"),
-        ("커밋해야겠다", "commit해야겠다"),
-        ("커밋하던", "commit하던"),
-        ("커밋한데", "commit한데"),
-        ("커밋하자마자", "commit하자마자"),
-    ] {
-        assert_eq!(apply(rules.clone(), input), expected, "{input}");
-    }
-}
-
-/// 리뷰 발견 1의 「바뀌는 것」 목록. 어미 목록으로 바꿔도 계속 바뀌어야 한다.
-#[test]
-fn verb_endings_from_review_still_replaced() {
-    let rules = vec![rule("커밋", "commit")];
-    for (input, expected) in [
-        ("커밋했을", "commit했을"),
-        ("커밋했지만", "commit했지만"),
-        ("커밋할게요", "commit할게요"),
-        ("커밋해야지", "commit해야지"),
-        ("커밋했죠", "commit했죠"),
-        ("커밋했다가", "commit했다가"),
-        ("커밋했나", "commit했나"),
-        ("커밋한다고", "commit한다고"),
-    ] {
-        assert_eq!(apply(rules.clone(), input), expected, "{input}");
-    }
-}
-
-/// 「하」로 시작하는 다른 낱말과 어미 밖의 꼴은 활용형이 아니다.
+/// 「하」로 시작하는 다른 낱말과 어미 밖의 꼴은 활용형이 아니다. 접두 일치로 잡으면 여기서 깨진다.
 #[test]
 fn ha_words_and_non_endings_are_not_verb_forms() {
     let rules = vec![rule("커밋", "commit")];
@@ -349,8 +427,11 @@ fn ha_words_and_non_endings_are_not_verb_forms() {
         "커밋하루",
         "커밋하우스",
         "커밋해변",
+        "커밋해시",
         "커밋할인",
         "커밋하",
+        "커밋했보",
+        "커밋하줘",
     ] {
         assert_eq!(apply(rules.clone(), input), input, "{input}");
     }

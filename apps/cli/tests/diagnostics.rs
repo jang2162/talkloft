@@ -63,31 +63,36 @@ fn zip_names(path: &Path) -> Vec<String> {
     names
 }
 
-fn fixture(home: &Home) -> (PathBuf, PathBuf) {
-    let config = home.path().join("cfg");
+/// 데이터 폴더: 설정 DB(처음 값에서 STT 모델을 whisper-small, 장치를 cpu 로), 기록 DB, 로그.
+fn fixture(home: &Home) -> PathBuf {
     let data = home.path().join("data");
-    fs::create_dir_all(config.join("prompts")).unwrap();
     fs::create_dir_all(data.join("logs")).unwrap();
-    fs::write(config.join("config.yaml"), "version: 1\n").unwrap();
-    fs::write(config.join("prompts/rules.md"), "규칙\n").unwrap();
+    common::settings_db(
+        &data,
+        &[
+            (
+                "stt.providers.local.model",
+                serde_json::json!("whisper-small"),
+            ),
+            ("stt.providers.local.device", serde_json::json!("cpu")),
+        ],
+    );
     fs::write(data.join("talkloft.db"), "sqlite").unwrap();
     let today = jiff::Zoned::now().date().strftime("%Y%m%d").to_string();
     fs::write(data.join(format!("logs/app-{today}.log")), "line\n").unwrap();
     fs::write(data.join(format!("logs/content-{today}.log")), "내용\n").unwrap();
-    (config, data)
+    data
 }
 
 #[test]
 fn dry_run_lists_without_creating_a_file() {
     let home = Home::new();
-    let (config, data) = fixture(&home);
+    let data = fixture(&home);
     let out = home.talkloft(&[
         "diagnostics",
         "export",
         "--dry-run",
         "--json",
-        "--config-dir",
-        config.to_str().unwrap(),
         "--data-dir",
         data.to_str().unwrap(),
     ]);
@@ -99,14 +104,21 @@ fn dry_run_lists_without_creating_a_file() {
         .map(|e| e["path"].as_str().unwrap().to_owned())
         .collect();
     let today = jiff::Zoned::now().date().strftime("%Y%m%d").to_string();
-    assert_eq!(
-        paths,
-        [
-            "config/config.yaml".to_owned(),
-            "config/prompts/rules.md".to_owned(),
-            format!("logs/app-{today}.log"),
-            "system.txt".to_owned(),
-        ]
+    // 설정은 설정 DB를 내보낸 사본이고, 설정 DB 파일·기록 DB 는 넣지 않는다.
+    for expected in [
+        "config/config.yaml".to_owned(),
+        "config/profiles.yaml".to_owned(),
+        "config/dictionary.yaml".to_owned(),
+        format!("logs/app-{today}.log"),
+        "system.txt".to_owned(),
+    ] {
+        assert!(paths.contains(&expected), "{expected}: {paths:?}");
+    }
+    assert!(
+        paths.iter().all(|p| !p.contains("settings.db")
+            && !p.contains("talkloft.db")
+            && !p.starts_with("logs/content-")),
+        "{paths:?}"
     );
     assert_eq!(value["output"], Value::Null);
     assert_eq!(value["available_content_logs"], 1);
@@ -134,20 +146,13 @@ fn zip_text(path: &Path, name: &str) -> String {
 #[test]
 fn system_txt_lists_what_runtime_knows_without_paths() {
     let home = Home::new();
-    let (config, data) = fixture(&home);
-    fs::write(
-        config.join("config.yaml"),
-        "version: 1\nstt:\n  default: local\n  providers:\n    local:\n      type: transcribe_cpp\n      model: whisper-small\n      device: cpu\n",
-    )
-    .unwrap();
+    let data = fixture(&home);
     let zip = home.path().join("out.zip");
     let out = home.talkloft(&[
         "diagnostics",
         "export",
         "--output",
         zip.to_str().unwrap(),
-        "--config-dir",
-        config.to_str().unwrap(),
         "--data-dir",
         data.to_str().unwrap(),
     ]);
@@ -155,7 +160,7 @@ fn system_txt_lists_what_runtime_knows_without_paths() {
     let system = zip_text(&zip, "system.txt");
     for line in [
         "executable: talkloft (CLI)",
-        "stt.local.model: whisper-small",
+        "stt.local.model: whisper-small q8_0",
         "stt.local.device: cpu",
     ] {
         assert!(system.lines().any(|l| l == line), "{line}:\n{system}");
@@ -165,40 +170,77 @@ fn system_txt_lists_what_runtime_knows_without_paths() {
     }
     let home_path = home.path().to_string_lossy();
     assert!(!system.contains(home_path.as_ref()), "{system}");
+    assert!(!system.contains("settings:"), "{system}");
+    // 설정 사본은 설정 DB를 내보낸 YAML 이다(진단 사본의 가림이 주석은 걷는다).
+    let config = zip_text(&zip, "config/config.yaml");
+    assert!(config.contains("model: whisper-small"), "{config}");
+    assert!(config.contains("api_key: keychain:anthropic"), "{config}");
 }
 
 #[test]
-fn system_txt_says_when_config_cannot_be_read() {
+fn system_txt_says_when_the_settings_db_is_missing_or_unreadable() {
     let home = Home::new();
-    let (config, data) = fixture(&home);
-    fs::write(config.join("config.yaml"), "version: [깨진-값-5c3e\n").unwrap();
-    let zip = home.path().join("out.zip");
+    let data = fixture(&home);
+    let settings = data.join("settings.db");
+    for (case, prepare, line, notice) in [
+        (
+            "unreadable",
+            Some("not a database 5c3e"),
+            "settings: 읽을 수 없음(깨짐)",
+            "읽지 못했다(깨짐)",
+        ),
+        ("missing", None, "settings: 없음", "없다"),
+    ] {
+        match prepare {
+            Some(bytes) => fs::write(&settings, bytes).unwrap(),
+            None => fs::remove_file(&settings).unwrap(),
+        }
+        let zip = home.path().join(format!("{case}.zip"));
+        let out = home.talkloft(&[
+            "diagnostics",
+            "export",
+            "--output",
+            zip.to_str().unwrap(),
+            "--data-dir",
+            data.to_str().unwrap(),
+        ]);
+        assert!(out.status.success(), "stderr: {}", text(&out.stderr));
+        let system = zip_text(&zip, "system.txt");
+        assert!(system.lines().any(|l| l == line), "{case}: {system}");
+        assert!(!system.contains("stt."), "{system}");
+        assert!(!system.contains("5c3e"), "설정 값을 싣지 않는다:\n{system}");
+        let names = zip_names(&zip);
+        let config: Vec<_> = names.iter().filter(|n| n.starts_with("config/")).collect();
+        assert_eq!(config, ["config/settings.withheld.txt"], "{case}");
+        let withheld = zip_text(&zip, "config/settings.withheld.txt");
+        assert!(withheld.contains(notice), "{case}: {withheld}");
+        assert!(
+            !settings.exists() || prepare.is_some(),
+            "CLI 는 설정 DB를 만들지 않는다"
+        );
+    }
+}
+
+#[test]
+fn the_config_dir_argument_is_gone() {
+    let home = Home::new();
+    let data = fixture(&home);
     let out = home.talkloft(&[
         "diagnostics",
         "export",
-        "--output",
-        zip.to_str().unwrap(),
+        "--dry-run",
         "--config-dir",
-        config.to_str().unwrap(),
+        "cfg",
         "--data-dir",
         data.to_str().unwrap(),
     ]);
-    assert!(out.status.success(), "stderr: {}", text(&out.stderr));
-    let system = zip_text(&zip, "system.txt");
-    assert!(
-        system
-            .lines()
-            .any(|l| l == "config: 읽을 수 없음(해석 실패)"),
-        "{system}"
-    );
-    assert!(!system.contains("stt."), "{system}");
-    assert!(!system.contains("5c3e"), "설정 값을 싣지 않는다:\n{system}");
+    assert!(!out.status.success());
 }
 
 #[test]
 fn export_writes_the_listed_entries() {
     let home = Home::new();
-    let (config, data) = fixture(&home);
+    let data = fixture(&home);
     let zip = home.path().join("out.zip");
     let out = home.talkloft(&[
         "diagnostics",
@@ -206,8 +248,6 @@ fn export_writes_the_listed_entries() {
         "--include-content-logs",
         "--output",
         zip.to_str().unwrap(),
-        "--config-dir",
-        config.to_str().unwrap(),
         "--data-dir",
         data.to_str().unwrap(),
     ]);
@@ -234,8 +274,6 @@ fn export_writes_the_listed_entries() {
         "export",
         "--output",
         zip.to_str().unwrap(),
-        "--config-dir",
-        config.to_str().unwrap(),
         "--data-dir",
         data.to_str().unwrap(),
     ]);
@@ -246,7 +284,7 @@ fn export_writes_the_listed_entries() {
 #[test]
 fn verbose_logs_go_to_stderr_and_file_never_stdout() {
     let home = Home::new();
-    let (config, data) = fixture(&home);
+    let data = fixture(&home);
     // 기본 데이터 폴더가 있어야 CLI 가 로그를 건다.
     fs::create_dir_all(home.data_dir()).unwrap();
     let out = home.talkloft(&[
@@ -256,8 +294,6 @@ fn verbose_logs_go_to_stderr_and_file_never_stdout() {
         "--json",
         "--output",
         "x.zip",
-        "--config-dir",
-        config.to_str().unwrap(),
         "--data-dir",
         data.to_str().unwrap(),
     ]);
@@ -284,13 +320,11 @@ fn verbose_logs_go_to_stderr_and_file_never_stdout() {
 #[test]
 fn without_a_data_folder_the_cli_writes_no_log() {
     let home = Home::new();
-    let (config, data) = fixture(&home);
+    let data = fixture(&home);
     let out = home.talkloft(&[
         "diagnostics",
         "export",
         "--dry-run",
-        "--config-dir",
-        config.to_str().unwrap(),
         "--data-dir",
         data.to_str().unwrap(),
     ]);

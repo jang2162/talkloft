@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use talkloft_audio::{AudioCapture, AudioError, LevelCallback, VadResources};
+use talkloft_config::settings::Settings;
 use talkloft_config::{Diagnostic, Diagnostics, Platform};
 use talkloft_core::TraceRecorder;
 use talkloft_engine::TranscribeCppStt;
@@ -17,8 +18,19 @@ use crate::audio;
 use crate::device::{self, DeviceError};
 use crate::paths::{Paths, PathsError};
 use crate::secrets::Secrets;
-use crate::settings::{self, ConfigError};
+use crate::settings::{
+    Edit, LoadedSettings, SettingsDb, Unreadable, UnreadableKind, WriteError, Written,
+};
 use crate::stt::{self, SttError};
+
+/// 설정을 어디서 얻는가.
+#[derive(Debug, Clone)]
+pub enum SettingsSource {
+    /// 앱: 데이터 폴더의 설정 DB. 없으면 만들고 처음 값을 넣고, 판이 낮으면 올린다. 쓰기 경로와 2초 감시를 쓴다.
+    Database,
+    /// CLI(`talkloft eval`): 이미 읽은 값. 설정 DB를 만들거나 쓰지 않는다(config.md 「CLI가 설정을 읽는 자리」).
+    Fixed(Settings),
+}
 
 /// [`Runtime::start`] 에 넘기는 것. [`RuntimeOptions::system`] 이 앱·CLI 의 기본값이다.
 #[derive(Debug, Clone)]
@@ -30,10 +42,11 @@ pub struct RuntimeOptions {
     pub resource_dir: Option<PathBuf>,
     /// 엔진 워커를 띄우는 방법. 엔진을 만드는 곳은 [`Runtime::start`] 한 곳뿐이다.
     pub engine: SupervisorOptions,
+    pub settings: SettingsSource,
 }
 
 impl RuntimeOptions {
-    /// 이 OS 의 기본 폴더, OS 보안 저장소, GPU 허용.
+    /// 이 OS 의 기본 폴더, OS 보안 저장소, GPU 허용, 설정 DB.
     pub fn system() -> Result<Self, RuntimeError> {
         Ok(Self {
             paths: Paths::resolve()?,
@@ -44,6 +57,7 @@ impl RuntimeOptions {
                 gpu_allowed: true,
                 ..SupervisorOptions::default()
             },
+            settings: SettingsSource::Database,
         })
     }
 }
@@ -52,8 +66,10 @@ impl RuntimeOptions {
 pub enum RuntimeError {
     #[error(transparent)]
     Paths(#[from] PathsError),
+    /// 설정 DB를 읽지 못했다. 앱은 받아쓰기를 시작하지 않고 선택지 셋을 보인다(config.md 「시작할 때 설정 DB를
+    /// 읽지 못하면」). 기록 DB·`device_id` 는 이미 열어 두었다.
     #[error(transparent)]
-    Config(#[from] ConfigError),
+    Settings(Unreadable),
     #[error("{}: 데이터 폴더를 만들지 못했다: {source}", path.display())]
     DataDir {
         path: PathBuf,
@@ -70,10 +86,28 @@ pub enum RuntimeError {
 /// 시작할 때 사용자에게 알릴 것.
 #[derive(Debug, Clone)]
 pub struct StartupReport {
-    /// 이번에 만든 기본 설정 파일. 비어 있지 않으면 첫 실행이다.
-    pub created_files: Vec<PathBuf>,
+    /// 이번 실행에서 설정 DB를 새로 만들어 처음 값을 넣었다. 첫 실행 안내가 쓴다.
+    pub settings_created: bool,
     pub warnings: Vec<Diagnostic>,
     pub key_problems: Vec<KeyProblem>,
+}
+
+/// 쓰기 경로로 설정을 바꾼 결과.
+#[derive(Debug)]
+pub struct SettingsWritten {
+    pub written: Written,
+    /// 실행 중 구성을 바꾼 결과. 커밋한 설정으로 구성을 만들지 못했으면 `applied: false` 와 `assembly_error` 이고, 이전
+    /// 구성을 계속 쓴다(값은 이미 저장됐다).
+    pub outcome: ReloadOutcome,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsWriteError {
+    #[error(transparent)]
+    Write(#[from] WriteError),
+    /// 설정 DB 없이 띄운 runtime(`talkloft eval`)이다.
+    #[error("이 실행은 설정 DB 없이 떴다(쓰기 경로가 없다)")]
+    NoDatabase,
 }
 
 /// 설정을 다시 읽은 결과.
@@ -81,7 +115,7 @@ pub struct StartupReport {
 pub struct ReloadOutcome {
     /// 새 설정으로 바꿨는가. 아니면 이전 구성을 그대로 쓴다.
     pub applied: bool,
-    /// 설정 파일의 오류와 경고(파일·줄·키 경로).
+    /// 설정의 오류와 경고(몫·키 경로).
     pub diagnostics: Diagnostics,
     /// 설정은 맞는데 구성을 만들지 못했다. 이때도 이전 구성을 쓴다.
     pub assembly_error: Option<AssemblyError>,
@@ -100,8 +134,12 @@ pub struct Runtime {
     models: ModelStore,
     vad: VadResources,
     current: RwLock<Arc<Assembly>>,
-    /// 다시 읽기를 하나씩 한다. 설정 감시와 화면 「다시 읽기」가 겹치면 먼저 읽은 쪽이 나중에 바꿔 넣어
-    /// 오래된 구성이 이길 수 있다.
+    /// 앱의 설정 DB 연결. 쓰기 경로와 `data_version` 감시가 같은 연결을 쓴다(config.md 「다른 프로세스가 쓴
+    /// 변경」). `SettingsSource::Fixed` 면 없다.
+    settings: Option<Mutex<SettingsDb>>,
+    fixed: Option<Settings>,
+    /// 실행 중 설정 바꾸기(쓰기, 다시 읽기)를 하나씩 한다. 겹치면 먼저 읽은 쪽이 나중에 바꿔 넣어 오래된 구성이 이길
+    /// 수 있다(config.md 「다시 읽기는 한 번에 하나씩」).
     pub(crate) reload_lock: Mutex<()>,
 }
 
@@ -117,11 +155,12 @@ impl fmt::Debug for Runtime {
 }
 
 impl Runtime {
-    /// 설정을 읽고(첫 실행이면 기본 파일을 만들고) 저장소를 열고 이 기기를 등록하고 구성을 만든다.
+    /// 데이터 폴더와 기록 DB를 열고 이 기기를 등록한 뒤, 설정을 읽고(앱이면 설정 DB를 열고, 없으면 만들어 처음 값을
+    /// 넣고) 구성을 만든다.
     ///
     /// 엔진 워커는 띄우지 않고 마이크도 열지 않는다. 둘 다 느리거나 권한 창을 띄우므로 [`Runtime::load_stt`],
-    /// [`Runtime::open_capture`] 로 부르는 쪽이 정한 때에 한다. 시작할 때 설정이 틀렸으면 쓸 이전 설정이
-    /// 없으므로 오류다.
+    /// [`Runtime::open_capture`] 로 부르는 쪽이 정한 때에 한다. 설정 DB를 읽지 못하면 [`RuntimeError::Settings`] —
+    /// 앱이 스스로 초기화하거나 기본값으로 받아쓰지 않는다(config.md 「시작할 때 설정 DB를 읽지 못하면」).
     pub fn start(options: RuntimeOptions) -> Result<(Self, StartupReport), RuntimeError> {
         let RuntimeOptions {
             paths,
@@ -129,8 +168,8 @@ impl Runtime {
             secrets,
             resource_dir,
             engine,
+            settings,
         } = options;
-        let startup = settings::load_config(&paths.config_dir, platform)?;
         std::fs::create_dir_all(&paths.data_dir).map_err(|source| RuntimeError::DataDir {
             path: paths.data_dir.clone(),
             source,
@@ -138,10 +177,23 @@ impl Runtime {
         let store = Store::open(paths.db_path())?;
         let device_id = device::ensure_device(&store, &paths.data_dir, &device::host_name())?;
         let store = Arc::new(Mutex::new(store));
-        let assembly = Assembly::build(Arc::clone(&startup.set), &secrets)?;
+        let (db, fixed, loaded, settings_created) = match settings {
+            SettingsSource::Database => {
+                let opened = SettingsDb::open(&paths.settings_db_path(), platform, device_id)
+                    .map_err(RuntimeError::Settings)?;
+                (Some(opened.db), None, opened.loaded, opened.created)
+            }
+            SettingsSource::Fixed(settings) => {
+                let loaded = LoadedSettings::check(settings.clone(), platform).map_err(|d| {
+                    RuntimeError::Settings(Unreadable::from_diagnostics(UnreadableKind::Invalid, d))
+                })?;
+                (None, Some(settings), loaded, false)
+            }
+        };
+        let assembly = Assembly::build(Arc::clone(&loaded.set), &secrets)?;
         let report = StartupReport {
-            created_files: startup.created,
-            warnings: startup.warnings,
+            settings_created,
+            warnings: loaded.warnings,
             key_problems: assembly.key_problems().to_vec(),
         };
         let runtime = Self {
@@ -150,6 +202,8 @@ impl Runtime {
             vad: audio::vad_resources(resource_dir.as_deref()),
             engine: EngineSupervisor::with_options(engine),
             current: RwLock::new(Arc::new(assembly)),
+            settings: db.map(Mutex::new),
+            fixed,
             reload_lock: Mutex::new(()),
             paths,
             platform,
@@ -165,40 +219,85 @@ impl Runtime {
         Arc::clone(&self.current.read().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// 설정 폴더를 다시 읽는다(파일 감시는 앱 몫). 설정이 틀렸거나 구성을 만들지 못하면 이전 구성을
-    /// 그대로 쓴다. 키는 새 구성을 만들 때 다시 읽는다 — 설정 창에서 키를 넣은 뒤에도 이것을 부른다.
+    /// 설정 DB를 다시 읽어 구성을 새로 만든다. 설정이 틀렸거나 구성을 만들지 못하면 이전 구성을 그대로 쓴다. 키는
+    /// 새 구성을 만들 때 다시 읽는다 — 설정 창에서 키를 넣은 뒤에도 이것을 부른다. `SettingsSource::Fixed` 면 그 값으로
+    /// 다시 만든다.
     ///
-    /// 여러 곳에서 동시에 불러도 하나씩 돈다: 읽기부터 바꿔 넣기까지 잠근다. 블로킹이다(파일 읽기·키 읽기).
+    /// 여러 곳에서 동시에 불러도 하나씩 돈다: 읽기부터 바꿔 넣기까지 잠근다. 블로킹이다(DB 읽기·키 읽기).
     pub fn reload(&self) -> ReloadOutcome {
         let _reloading = self
             .reload_lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let read = match (&self.settings, &self.fixed) {
+            (Some(db), _) => db.lock().unwrap_or_else(PoisonError::into_inner).read(),
+            (None, Some(settings)) => LoadedSettings::check(settings.clone(), self.platform),
+            (None, None) => unreachable!("설정은 둘 중 하나로 얻는다"),
+        };
+        self.replace(read)
+    }
+
+    /// 다른 프로세스(CLI 등)가 설정 DB에 커밋했으면 다시 읽어 구성을 바꾼다. 바뀌지 않았으면 `None`. 앱이 2초마다
+    /// 부른다(config.md 「다른 프로세스가 쓴 변경」). 앱 자신의 쓰기로는 다시 읽지 않는다.
+    pub fn poll_settings(&self) -> Option<ReloadOutcome> {
+        let db = self.settings.as_ref()?;
+        let _reloading = self
+            .reload_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let read = db.lock().unwrap_or_else(PoisonError::into_inner).poll()?;
+        Some(self.replace(read))
+    }
+
+    /// 쓰기 경로(config.md 「쓰기 경로」). 커밋한 뒤 실행 중인 구성을 바꾼다 — 진행 중인 발화는 시작할 때 받은
+    /// 구성을 끝까지 쓰고 다음 발화부터 새 구성을 쓴다([`Runtime::assembly`]). 단축키·STT·로그를 다시 거는 것은
+    /// 부르는 쪽(앱)이 한다.
+    pub fn write_settings(&self, edit: Edit) -> Result<SettingsWritten, SettingsWriteError> {
+        let db = self
+            .settings
+            .as_ref()
+            .ok_or(SettingsWriteError::NoDatabase)?;
+        let _reloading = self
+            .reload_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let written = db
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .write(edit)?;
+        let outcome = self.replace(Ok(written.loaded.clone()));
+        Ok(SettingsWritten { written, outcome })
+    }
+
+    /// 읽은 설정으로 구성을 바꿔 넣는다. `reload_lock` 을 쥔 채 부른다.
+    fn replace(&self, read: Result<LoadedSettings, Diagnostics>) -> ReloadOutcome {
         let previous = self.assembly();
-        let reload =
-            settings::reload_config(&self.paths.config_dir, self.platform, previous.config());
-        if !reload.applied {
-            return ReloadOutcome {
-                applied: false,
-                diagnostics: reload.diagnostics,
-                assembly_error: None,
-                key_problems: previous.key_problems().to_vec(),
-            };
-        }
-        match Assembly::build(reload.active, &self.secrets) {
+        let loaded = match read {
+            Ok(loaded) => loaded,
+            Err(diagnostics) => {
+                return ReloadOutcome {
+                    applied: false,
+                    diagnostics,
+                    assembly_error: None,
+                    key_problems: previous.key_problems().to_vec(),
+                };
+            }
+        };
+        let diagnostics = Diagnostics(loaded.warnings);
+        match Assembly::build(loaded.set, &self.secrets) {
             Ok(assembly) => {
                 let key_problems = assembly.key_problems().to_vec();
                 *self.current.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(assembly);
                 ReloadOutcome {
                     applied: true,
-                    diagnostics: reload.diagnostics,
+                    diagnostics,
                     assembly_error: None,
                     key_problems,
                 }
             }
             Err(error) => ReloadOutcome {
                 applied: false,
-                diagnostics: reload.diagnostics,
+                diagnostics,
                 assembly_error: Some(error),
                 key_problems: previous.key_problems().to_vec(),
             },

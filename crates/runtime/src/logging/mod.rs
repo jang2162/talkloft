@@ -34,7 +34,7 @@ pub use clock::{Clock, SystemClock};
 pub use content::ContentLog;
 pub use crash::RecentLines;
 pub use diagnostics::{
-    DiagnosticsError, DiagnosticsInput, DiagnosticsPlan, ExportSummary, PlanEntry,
+    DiagnosticsError, DiagnosticsInput, DiagnosticsPlan, ExportSummary, PlanEntry, SettingsCopy,
     plan_diagnostics, replace_diagnostics, write_diagnostics,
 };
 pub use retention::Retention;

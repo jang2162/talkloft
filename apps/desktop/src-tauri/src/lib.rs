@@ -1,7 +1,8 @@
 //! 데스크톱 앱 셸(`talkloft-app`). runtime·platform·core 를 이어 받아쓰기를 끝까지 돌린다.
 //!
 //! - [`dictation`]: 받아쓰기 흐름. OS·Tauri 는 trait 뒤에 있어 가짜로 시험한다.
-//! - [`shell`]: Tauri 쪽 조립 — 실제 포트, 녹음 알약 창, 트레이, 설정 감시, 준비 상태.
+//! - [`shell`]: Tauri 쪽 조립 — 실제 포트, 녹음 알약 창, 트레이, 설정 DB 감시, 준비 상태.
+//! - [`settings_db`]: 시작할 때 설정 DB를 읽지 못했을 때의 선택지(초기화, YAML 가져오기, 진단 정보).
 //! - [`commands`], [`events`]: 화면(React)과 주고받는 것. 타입은 [`specta_builder`] 가 `ui/src/bindings.ts` 로 낸다.
 
 pub mod commands;
@@ -14,6 +15,7 @@ pub mod model_setup;
 pub mod onboarding;
 pub mod readiness;
 pub mod reload;
+pub mod settings_db;
 pub mod shell;
 
 use tauri::{Manager, RunEvent};
@@ -49,8 +51,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::start_model_download,
             commands::cancel_model_download,
             commands::practice_info,
-            commands::reload_config,
-            commands::open_config_folder,
+            commands::settings_unreadable,
+            commands::reset_settings,
+            commands::import_settings,
             commands::content_debug_status,
             commands::diagnostics_preview,
             commands::export_diagnostics,

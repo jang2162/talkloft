@@ -1,7 +1,8 @@
 //! `talkloft eval [--realtime]`: 오디오부터 돌리는 평가를 runtime 으로 조립한다.
 //!
-//! 설정·키·모델·VAD 는 앱과 같은 [`Runtime::start`] 로 얻는다. 평가 쪽에서 제공자를 따로 만들면 앱과 다른
-//! 구성으로 재게 된다(evaluation.md 「채점 도구」).
+//! 키·모델·VAD 는 앱과 같은 [`Runtime::start`] 로 얻는다. 평가 쪽에서 제공자를 따로 만들면 앱과 다른
+//! 구성으로 재게 된다(evaluation.md 「채점 도구」). 설정은 설정 DB를 읽기 전용으로 읽거나 `--config-dir` 의 몫 파일을
+//! 가져오기와 같은 읽기·검증으로 읽고, 어느 쪽도 설정 DB에 쓰지 않는다([`read_settings`]).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -11,13 +12,18 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use talkloft_audio::{ChunkSegmenter, SpeechChunk, VadResources};
 use talkloft_config::config_file::{SttDevice, VadBackend, VadConfig};
-use talkloft_config::{FileKind, Profile, Sources};
+use talkloft_config::settings::{
+    ExportFile, ImportFile, ImportMode, ImportOptions, Part, Settings, import, initial_settings,
+    read_import_files, snapshot,
+};
+use talkloft_config::{Platform, Profile};
 use talkloft_core::{AudioChunk, Cleaner, Replacer, SttProvider};
 use talkloft_eval::{
     EvalError, LlmStage, Manifest, Mic, MicFilter, PipelineEnv, PipelineInput, PipelineOptions,
     PipelineRun, ProfilePlan, Segmenter, SplitFilter, SttCache, SttModelKey, VadKey, read_wav,
 };
-use talkloft_runtime::{Assembly, Paths, Runtime, RuntimeOptions};
+use talkloft_runtime::settings::{CliSettings, read_for_cli};
+use talkloft_runtime::{Assembly, Runtime, RuntimeOptions, SettingsSource};
 use talkloft_store::PromptVersionSource;
 
 /// 실행 결과 폴더에 같이 남기는 설정 사본(evaluation.md 「채점 도구」 출력).
@@ -67,40 +73,98 @@ pub fn read_inputs(
     Ok((inputs, absent))
 }
 
-/// 앱과 같은 방법으로 runtime 을 띄운다. `config_dir` 이 있으면 설정만 그 폴더에서 읽고, 모델·기록이 있는
-/// 데이터 폴더는 이 OS 의 기본 위치를 쓴다(`talkloft models download` 가 받은 모델을 그대로 쓴다).
-/// 실행이 쓴 설정 폴더의 원문. 시작할 때 읽어 둔다 — 실행 중(실시간 모드는 수 분)에 다음 실험을 위해
-/// 고친 설정이 이 실행의 스냅숏에 들어가면 `compare` 에서 무엇이 달랐는지 잘못 읽게 된다.
-pub struct CapturedConfig {
-    pub dir: PathBuf,
-    sources: Sources,
+/// 이 실행이 쓴 설정의 출처와 스냅숏에 실을 몫 파일. 시작할 때 만들어 둔다 — 실행 중(실시간 모드는 수 분)에 다음
+/// 실험을 위해 고친 설정이 이 실행의 스냅숏에 들어가면 `compare` 에서 무엇이 달랐는지 잘못 읽게 된다.
+pub enum CapturedConfig {
+    /// 설정 DB, 또는 설정 DB가 없거나 읽지 못해 쓴 그 OS 기본 설정. 몫 파일은 실제로 쓴 값(저장된 값에 앱 기본값을
+    /// 채운 것)이다(`talkloft_config::settings::snapshot`).
+    Settings {
+        source: SettingsOrigin,
+        files: Vec<ExportFile>,
+    },
+    /// `--config-dir`: 그 폴더 몫 파일의 원문(주석·순서 보존). 없는 몫은 그 OS 기본 설정으로 읽었다.
+    Dir {
+        dir: PathBuf,
+        files: Vec<ImportFile>,
+    },
 }
 
-impl CapturedConfig {
-    pub fn read(dir: &Path) -> Result<Self> {
-        let sources =
-            Sources::read_dir(dir).with_context(|| format!("설정 폴더 `{}`", dir.display()))?;
-        Ok(Self {
+/// 설정 DB 쪽 설정이 어디서 왔는가.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsOrigin {
+    /// 설정 DB를 읽었다.
+    Read,
+    /// 설정 DB가 없다.
+    Missing,
+    /// 설정 DB를 읽지 못했다(사유의 종류).
+    Unreadable(&'static str),
+}
+
+/// 실행에 쓸 설정(config.md 「CLI가 설정을 읽는 자리」의 `talkloft eval` 줄). `config_dir` 이 있으면 그 폴더의 몫 파일을
+/// 그 OS 처음 값 위에 바꾸기로 가져온 값이고, 없으면 설정 DB를 읽기 전용으로 읽은 값이다. 설정 DB가 없거나 읽지 못하면
+/// 그 OS 처음 값으로 돌고 경고한다. 어느 쪽도 설정 DB에 쓰지 않는다.
+///
+/// 돌려주는 [`CapturedConfig`] 의 설정 DB 쪽 몫 파일은 비어 있다 — 실제로 쓴 값은 runtime 을 띄운 뒤 채운다.
+pub fn read_settings(
+    config_dir: Option<&Path>,
+    settings_db: &Path,
+    platform: Platform,
+) -> Result<(Settings, CapturedConfig)> {
+    if let Some(dir) = config_dir {
+        let files = read_import_files(&[dir.to_path_buf()])
+            .map_err(|d| anyhow::anyhow!("{d}"))
+            .with_context(|| format!("--config-dir `{}`", dir.display()))?;
+        let imported = import(
+            &files,
+            &initial_settings(platform),
+            &ImportOptions::new(ImportMode::Replace, platform),
+        )
+        .map_err(|d| anyhow::anyhow!("{d}"))
+        .with_context(|| format!("--config-dir `{}`", dir.display()))?;
+        for warning in &imported.warnings {
+            eprintln!("talkloft eval: 설정 경고: {warning}");
+        }
+        let captured = CapturedConfig::Dir {
             dir: dir.to_path_buf(),
-            sources,
-        })
+            files,
+        };
+        return Ok((imported.settings, captured));
     }
+    let (settings, source) = match read_for_cli(settings_db, platform) {
+        CliSettings::Loaded(loaded) => (loaded.settings, SettingsOrigin::Read),
+        CliSettings::Missing => {
+            eprintln!(
+                "talkloft eval: 설정 DB가 없어({}) 그 OS 기본 설정으로 돈다",
+                settings_db.display()
+            );
+            (initial_settings(platform), SettingsOrigin::Missing)
+        }
+        CliSettings::Unreadable(unreadable) => {
+            eprintln!(
+                "talkloft eval: 설정 DB를 읽지 못해({}) 그 OS 기본 설정으로 돈다: {unreadable}",
+                unreadable.kind.label()
+            );
+            let kind = unreadable.kind.label();
+            (initial_settings(platform), SettingsOrigin::Unreadable(kind))
+        }
+    };
+    let captured = CapturedConfig::Settings {
+        source,
+        files: Vec::new(),
+    };
+    Ok((settings, captured))
 }
 
-/// `Runtime` 과, 그 runtime 이 읽은 설정 폴더의 원문. 원문은 `Runtime::start` 바로 뒤에 읽는다 — 앞에서
-/// 읽으면 첫 실행에 만든 기본 파일이 빠진다.
+/// 앱과 같은 방법으로 runtime 을 띄운다. 설정은 [`read_settings`] 로 얻고, 모델·기록이 있는 데이터 폴더는 이 OS 의
+/// 기본 위치를 쓴다(`talkloft models download` 가 받은 모델을 그대로 쓴다).
 pub fn start_runtime(config_dir: Option<&Path>) -> Result<(Runtime, CapturedConfig)> {
     let mut options = RuntimeOptions::system()?;
-    if let Some(dir) = config_dir {
-        options.paths = Paths::new(dir, options.paths.data_dir);
-    }
+    let settings_db = options.paths.settings_db_path();
+    let (settings, mut captured) = read_settings(config_dir, &settings_db, options.platform)?;
+    options.settings = SettingsSource::Fixed(settings);
     let (runtime, report) = Runtime::start(options)?;
-    let captured = CapturedConfig::read(&runtime.paths().config_dir)?;
-    for file in &report.created_files {
-        eprintln!(
-            "talkloft eval: 기본 설정 파일을 만들었다: {}",
-            file.display()
-        );
+    if let CapturedConfig::Settings { files, .. } = &mut captured {
+        *files = snapshot(runtime.assembly().config());
     }
     for warning in &report.warnings {
         eprintln!("talkloft eval: 설정 경고: {warning}");
@@ -403,19 +467,54 @@ pub fn cache_for(dir: &Path, enabled: bool) -> Option<SttCache> {
     enabled.then(|| SttCache::new(dir))
 }
 
-/// 실행에 쓴 설정 파일 원문과 명령줄 덮어쓰기. 파일은 사람이 쓴 원본 그대로 싣는다 — 다시 직렬화하면
-/// 주석과 순서가 사라져 무엇을 바꿨는지 보기 어렵다. API 키는 설정 파일에 참조(`keychain:`·`env:`)로만
-/// 있지만(규칙 5) `base_url` 의 userinfo·쿼리에 키를 넣는 서버가 있어 `config.yaml` 의 URL 은 그 둘을 가린다.
+/// 실행에 쓴 설정과 명령줄 덮어쓰기(evaluation.md `config.snapshot.yaml`). 설정 DB 쪽이면 실제로 쓴 값(앱 기본값까지
+/// 채운 몫별 YAML)이고, `--config-dir` 이면 그 폴더의 원문을 다시 직렬화하지 않고 싣는다 — 다시 직렬화하면 주석과
+/// 순서가 사라져 무엇을 바꿨는지 보기 어렵다. API 키는 설정에 참조(`keychain:`·`env:`)로만 있지만(규칙 5)
+/// `base_url` 의 userinfo·쿼리에 키를 넣는 서버가 있어 `config.yaml` 의 URL 은 그 둘을 가린다.
 pub fn config_snapshot(captured: &CapturedConfig, overrides: &Overrides, vad: &VadKey) -> String {
-    let (config_dir, sources) = (&captured.dir, &captured.sources);
     let mut out = String::from(
-        "# talkloft eval 이 이 실행에 쓴 설정. files 는 설정 폴더의 원문이고, overrides 는 명령줄 덮어쓰기다.\n",
+        "# talkloft eval 이 이 실행에 쓴 설정. files 는 몫별 YAML 이고, overrides 는 명령줄 덮어쓰기다.\n",
     );
-    let _ = writeln!(
-        out,
-        "config_dir: {}",
-        yaml_string(&config_dir.display().to_string())
-    );
+    let files: Vec<(Part, Option<String>)> = match captured {
+        CapturedConfig::Settings { source, files } => {
+            let source = match source {
+                SettingsOrigin::Read => "settings_db".to_owned(),
+                SettingsOrigin::Missing => "defaults   # 설정 DB가 없어 그 OS 기본 설정".to_owned(),
+                SettingsOrigin::Unreadable(kind) => {
+                    format!("defaults   # 설정 DB를 읽지 못해({kind}) 그 OS 기본 설정")
+                }
+            };
+            let _ = writeln!(out, "source: {source}");
+            Part::ALL
+                .into_iter()
+                .map(|part| {
+                    let text = files
+                        .iter()
+                        .find(|f| f.part == part)
+                        .map(|f| f.text.clone());
+                    (part, text)
+                })
+                .collect()
+        }
+        CapturedConfig::Dir { dir, files } => {
+            out.push_str("source: config_dir\n");
+            let _ = writeln!(
+                out,
+                "config_dir: {}",
+                yaml_string(&dir.display().to_string())
+            );
+            Part::ALL
+                .into_iter()
+                .map(|part| {
+                    let text = files.iter().find(|f| f.part == part).map(|f| match part {
+                        Part::Config => redact_url_secrets(&f.text),
+                        _ => f.text.clone(),
+                    });
+                    (part, text)
+                })
+                .collect()
+        }
+    };
     out.push_str("overrides:\n");
     let opt = |v: &Option<String>| v.as_deref().map_or("null".to_owned(), yaml_string);
     let _ = writeln!(out, "  stt: {}", opt(&overrides.stt));
@@ -436,19 +535,8 @@ pub fn config_snapshot(captured: &CapturedConfig, overrides: &Overrides, vad: &V
         opt(&vad.silero_model)
     );
     out.push_str("files:\n");
-    let config = sources.config.as_deref().map(redact_url_secrets);
-    let files = [
-        (FileKind::Config.file_name().to_owned(), &config),
-        (FileKind::Profiles.file_name().to_owned(), &sources.profiles),
-        (
-            FileKind::Dictionary.file_name().to_owned(),
-            &sources.dictionary,
-        ),
-        ("prompts/rules.md".to_owned(), &sources.rules),
-        (FileKind::Styles.file_name().to_owned(), &sources.styles),
-        (FileKind::Examples.file_name().to_owned(), &sources.examples),
-    ];
-    for (name, text) in files {
+    for (part, text) in files {
+        let name = part.file_name();
         match text {
             Some(text) => {
                 // 들여쓰기를 명시해(`|4`) 첫 줄이 공백으로 시작해도 같은 원문으로 읽힌다. 끝 줄바꿈은 `+` 로 그대로 둔다.
@@ -511,6 +599,94 @@ fn redact_url_secrets(text: &str) -> String {
 mod tests {
     use super::*;
 
+    /// 스냅숏 모양만 보는 시험이라 검증 없이 원문만 읽는다.
+    fn captured_dir(dir: &Path) -> CapturedConfig {
+        CapturedConfig::Dir {
+            dir: dir.to_path_buf(),
+            files: read_import_files(&[dir.to_path_buf()]).unwrap(),
+        }
+    }
+
+    #[test]
+    fn config_dir_is_read_like_an_import_onto_the_os_defaults_without_a_db() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.yaml"),
+            "version: 1\nvad:\n  pause_ms: 280\nstt:\n  providers:\n    local: { type: transcribe_cpp, model: whisper-small }\nllm:\n  chain: [local]\n  providers:\n    local: { type: openai_compatible, base_url: http://localhost:1/v1, model: m }\n",
+        )
+        .unwrap();
+        let db = dir.path().join("data/settings.db");
+        let (settings, captured) = read_settings(Some(dir.path()), &db, Platform::MacOs).unwrap();
+        assert!(matches!(captured, CapturedConfig::Dir { .. }));
+        let set = settings.to_config_set(Platform::MacOs).unwrap().value;
+        assert_eq!(set.config.vad.pause_ms, 280);
+        // 없는 몫(profiles.yaml 등)은 그 OS 기본 설정이다.
+        assert_eq!(
+            settings.profiles,
+            initial_settings(Platform::MacOs).profiles
+        );
+        assert!(!db.exists(), "설정 DB에 넣지 않는다");
+
+        // 가져오기와 같은 검증: 틀린 파일이면 돌지 않는다.
+        std::fs::write(
+            dir.path().join("config.yaml"),
+            "version: 1\nstt:\n  default: ghost\n",
+        )
+        .unwrap();
+        assert!(read_settings(Some(dir.path()), &db, Platform::MacOs).is_err());
+    }
+
+    #[test]
+    fn without_a_settings_db_the_os_defaults_are_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("settings.db");
+        let (settings, captured) = read_settings(None, &db, Platform::MacOs).unwrap();
+        assert_eq!(settings, initial_settings(Platform::MacOs));
+        assert!(matches!(
+            captured,
+            CapturedConfig::Settings {
+                source: SettingsOrigin::Missing,
+                ..
+            }
+        ));
+        assert!(!db.exists(), "CLI 는 설정 DB를 만들지 않는다");
+
+        std::fs::write(&db, b"garbage").unwrap();
+        let (_, captured) = read_settings(None, &db, Platform::MacOs).unwrap();
+        assert!(matches!(
+            captured,
+            CapturedConfig::Settings {
+                source: SettingsOrigin::Unreadable("깨짐"),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_settings_db_snapshot_names_its_source_and_carries_filled_values() {
+        let set = initial_settings(Platform::MacOs)
+            .to_config_set(Platform::MacOs)
+            .unwrap()
+            .value;
+        let captured = CapturedConfig::Settings {
+            source: SettingsOrigin::Read,
+            files: snapshot(&set),
+        };
+        let vad = VadKey {
+            backend: "earshot".into(),
+            pause_ms: 400,
+            max_chunk_ms: 12_000,
+            silero_model: None,
+        };
+        let text = config_snapshot(&captured, &Overrides::default(), &vad);
+        let docs = yaml_rust2::YamlLoader::load_from_str(&text).unwrap();
+        assert_eq!(docs[0]["source"].as_str(), Some("settings_db"));
+        let config = docs[0]["files"]["config.yaml"].as_str().unwrap();
+        // 저장하지 않은 앱 기본값까지 채운다(처음 값은 `vad.pause_ms` 를 저장하지 않는다).
+        assert!(config.contains("pause_ms: 400"), "{config}");
+        assert!(docs[0]["files"]["profiles.yaml"].as_str().is_some());
+    }
+
     #[test]
     fn snapshot_keeps_each_file_verbatim() {
         let dir = tempfile::tempdir().unwrap();
@@ -530,7 +706,7 @@ mod tests {
             silero_model: None,
         };
 
-        let captured = CapturedConfig::read(dir.path()).unwrap();
+        let captured = captured_dir(dir.path());
         // 읽어 둔 뒤 고친 설정은 스냅숏에 들어가지 않는다.
         std::fs::write(
             dir.path().join("config.yaml"),
@@ -581,7 +757,7 @@ llm:
             silero_model: Some("size:1,mtime:2".into()),
         };
 
-        let captured = CapturedConfig::read(dir.path()).unwrap();
+        let captured = captured_dir(dir.path());
         let text = config_snapshot(&captured, &Overrides::default(), &vad);
 
         for secret in ["user", "s3cret", "k3y", "frag", "old:p", "p/w", "t0ken"] {

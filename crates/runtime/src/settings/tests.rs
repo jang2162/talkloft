@@ -1,0 +1,649 @@
+//! 설정 DB 연결 시험. 문장 원본은 config.md 「불러오기, 검증, 변경 반영」·「YAML 가져오기·내보내기」·「CLI가 설정을
+//! 읽는 자리」와 구현 안내 작업 11 완료 조건.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Barrier};
+
+use serde_json::json;
+use talkloft_config::KeyPath;
+use talkloft_config::settings::{ExportOptions, export, read_import_files};
+use talkloft_store::{SettingsStore, UnixMillis};
+
+use super::*;
+
+const PLATFORM: Platform = Platform::MacOs;
+
+fn device() -> DeviceId {
+    // store 의 ULID 생성기를 거치지 않고 고정 값을 쓴다. 기기 ID 는 행의 공통 열일 뿐이다.
+    "01JAAAAAAAAAAAAAAAAAAAAAAA".parse().unwrap()
+}
+
+fn temp() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = SettingsStore::path_in(dir.path());
+    (dir, path)
+}
+
+fn open(path: &Path) -> Opened {
+    SettingsDb::open(path, PLATFORM, device()).unwrap()
+}
+
+fn set_key(path: &str, value: Value) -> Change {
+    Change::SetKey {
+        path: KeyPath::parse(path),
+        value,
+    }
+}
+
+fn stored(path: &Path) -> Settings {
+    let store = SettingsStore::open_read_only(path).unwrap();
+    let (settings, problems) = read_stored(&store).unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    settings
+}
+
+/// 문서 몫 행 하나를 store 로 직접 바꾼다(다른 판 실행 파일·손상 흉내).
+fn put_raw_document(path: &Path, name: &str, body: &str) {
+    let mut store = SettingsStore::open_existing(path).unwrap();
+    store
+        .write(device(), |w| w.put_document(name, body))
+        .unwrap();
+}
+
+// --- 시작할 때 -------------------------------------------------------------------------
+
+#[test]
+fn a_missing_db_is_created_with_the_initial_values() {
+    let (_dir, path) = temp();
+    let opened = open(&path);
+    assert!(opened.created);
+    assert_eq!(opened.loaded.settings, initial_settings(PLATFORM));
+    assert_eq!(stored(&path), initial_settings(PLATFORM));
+    // 처음 값은 기록에 남지 않는다(사용자가 바꾼 것이 아니다).
+    assert!(opened.db.store().recent_changes(10).unwrap().is_empty());
+    drop(opened);
+
+    let again = open(&path);
+    assert!(
+        !again.created,
+        "이미 처음 값이 있으면 새로 만든 것이 아니다"
+    );
+    assert_eq!(again.loaded.settings, initial_settings(PLATFORM));
+}
+
+#[test]
+fn a_db_left_empty_by_a_crash_after_creation_gets_the_initial_values_next_time() {
+    let (_dir, path) = temp();
+    // 마이그레이션만 커밋하고 처음 값을 넣기 전에 죽은 상태.
+    drop(SettingsStore::open(&path).unwrap());
+
+    let opened = open(&path);
+    assert!(
+        opened.created,
+        "빈 DB는 이번 실행에서 새로 만든 것으로 센다"
+    );
+    assert_eq!(stored(&path), initial_settings(PLATFORM));
+}
+
+#[test]
+fn failing_to_insert_the_initial_values_leaves_no_half_filled_db() {
+    let (_dir, path) = temp();
+    // 처음 값 넣기 도중 실패: 검증을 통과하지 못하는 처음 값으로 흉내 낸다.
+    let mut broken = initial_settings(PLATFORM);
+    broken
+        .profiles
+        .document
+        .insert("default".into(), json!("nowhere"));
+    let error = SettingsDb::open_with(&path, PLATFORM, device(), &broken, None).unwrap_err();
+    assert_eq!(error.kind, UnreadableKind::Invalid);
+    let store = SettingsStore::open_read_only(&path).unwrap();
+    assert!(store.is_empty().unwrap(), "롤백되어 행이 하나도 없다");
+    drop(store);
+
+    let opened = open(&path);
+    assert!(opened.created);
+    assert_eq!(stored(&path), initial_settings(PLATFORM));
+}
+
+#[test]
+fn every_unreadable_kind_is_reported_and_the_db_is_left_alone() {
+    // 깨짐: SQLite DB가 아님.
+    let (_dir, path) = temp();
+    std::fs::write(&path, b"not a database at all, just bytes").unwrap();
+    let error = SettingsDb::open(&path, PLATFORM, device()).unwrap_err();
+    assert_eq!(error.kind, UnreadableKind::Corrupt);
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"not a database at all, just bytes"
+    );
+
+    // 더 새 판.
+    let (_dir, path) = temp();
+    drop(open(&path));
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.pragma_update(None, "user_version", 99).unwrap();
+    drop(conn);
+    let before = std::fs::read(&path).unwrap();
+    let error = SettingsDb::open(&path, PLATFORM, device()).unwrap_err();
+    assert_eq!(error.kind, UnreadableKind::TooNew);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    // 판 올리기 실패: 판 0 인데 같은 이름의 테이블이 이미 있어 마이그레이션이 실패한다.
+    let (_dir, path) = temp();
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch("CREATE TABLE profile (x INTEGER);")
+        .unwrap();
+    drop(conn);
+    let error = SettingsDb::open(&path, PLATFORM, device()).unwrap_err();
+    assert_eq!(error.kind, UnreadableKind::UpgradeFailed);
+
+    // 내용 오류: 검증 실패와 JSON 이 아닌 행. 진단은 몫과 키 경로이고 값은 싣지 않는다.
+    let (_dir, path) = temp();
+    drop(open(&path));
+    // 처음 값의 제공자 정의를 지운 config 문서: 제공자 참조가 깨진다. `vad.backend` 의 값은 진단에 옮기지 않는다.
+    put_raw_document(&path, "config", r#"{"vad":{"backend":"CANARY-backend"}}"#);
+    let error = SettingsDb::open(&path, PLATFORM, device()).unwrap_err();
+    assert_eq!(error.kind, UnreadableKind::Invalid);
+    assert!(error.diagnostics.has_errors());
+    assert!(
+        error
+            .diagnostics
+            .0
+            .iter()
+            .any(|d| d.file == Path::new("config") && d.path.to_string().starts_with("vad")),
+        "{}",
+        error.diagnostics
+    );
+    assert!(!error.to_string().contains("CANARY"), "{error}");
+
+    let (_dir, path) = temp();
+    drop(open(&path));
+    put_raw_document(&path, "prompt_styles", "[1, 2");
+    let error = SettingsDb::open(&path, PLATFORM, device()).unwrap_err();
+    assert_eq!(error.kind, UnreadableKind::Invalid);
+    assert!(
+        error
+            .diagnostics
+            .0
+            .iter()
+            .any(|d| d.file == Path::new("prompt_styles"))
+    );
+}
+
+// --- 쓰기 경로 -------------------------------------------------------------------------
+
+#[test]
+fn a_failed_validation_changes_nothing() {
+    let (_dir, path) = temp();
+    let mut opened = open(&path);
+    let before = stored(&path);
+    let error = opened
+        .db
+        .write(Edit::Import(set_key("stt.default", json!("nowhere"))))
+        .unwrap_err();
+    let WriteError::Invalid(diagnostics) = error else {
+        panic!("{error:?}");
+    };
+    assert!(diagnostics.0.iter().any(|d| d.file == Path::new("config")));
+    assert_eq!(stored(&path), before);
+    assert!(
+        opened.db.store().recent_changes(10).unwrap().is_empty(),
+        "변경 기록도 남지 않는다"
+    );
+}
+
+#[test]
+fn screen_edits_are_not_recorded_but_imports_agent_applies_and_undos_are() {
+    let (_dir, path) = temp();
+    let mut opened = open(&path);
+    let db = &mut opened.db;
+
+    let written = db
+        .write(Edit::Screen(set_key("vad.pause_ms", json!(450))))
+        .unwrap();
+    assert!(written.change.is_none());
+    assert_eq!(written.loaded.set.config.vad.pause_ms, 450);
+    db.write(Edit::Onboarding(set_key(
+        "audio.input_device",
+        json!("USB"),
+    )))
+    .unwrap();
+    db.write(Edit::ContentDebug(set_key(
+        "logging.content_debug_until",
+        json!("2999-01-01T00:00:00Z"),
+    )))
+    .unwrap();
+    assert!(db.store().recent_changes(10).unwrap().is_empty());
+
+    let imported = db
+        .write(Edit::Import(Change::AddTerm("Tauri".into())))
+        .unwrap()
+        .change
+        .expect("가져오기는 기록을 남긴다");
+    assert_eq!(imported.source, SettingsChangeSource::Import);
+    assert_eq!(imported.kinds, ["dictionary"]);
+    let agent = db
+        .write(Edit::AgentApply(Change::AddTerm("Vite".into())))
+        .unwrap()
+        .change
+        .unwrap();
+    assert_eq!(agent.source, SettingsChangeSource::AgentApply);
+    assert_eq!(db.store().recent_changes(10).unwrap().len(), 2);
+}
+
+#[test]
+fn undo_restores_the_recorded_parts_and_can_itself_be_undone() {
+    let (_dir, path) = temp();
+    let mut opened = open(&path);
+    let db = &mut opened.db;
+    let original = stored(&path);
+
+    let record = db
+        .write(Edit::Import(Change::ReplaceParts(vec![
+            PartValue::Dictionary(Default::default()),
+            PartValue::Config({
+                let mut config = original.config.clone();
+                config.insert("vad".into(), json!({ "pause_ms": 300 }));
+                config
+            }),
+        ])))
+        .unwrap()
+        .change
+        .unwrap();
+    assert_eq!(record.kinds, ["config", "dictionary"]);
+    // 기록 뒤에 화면에서 같은 몫을 바꾼 값도 함께 되돌아간다(config.md 「되돌리기」).
+    db.write(Edit::Screen(Change::AddTerm("after".into())))
+        .unwrap();
+    let changed = stored(&path);
+
+    let preview = undo_preview(&changed, record.clone(), PLATFORM).unwrap();
+    assert!(preview.check.is_ok());
+    let dictionary = preview
+        .preview
+        .parts
+        .iter()
+        .find(|p| p.part == Part::Dictionary)
+        .unwrap();
+    assert!(dictionary.vocabulary.removed.contains(&"after".to_owned()));
+    assert!(!dictionary.vocabulary.added.is_empty());
+
+    let undone = db.write(Edit::Undo(record.id)).unwrap();
+    let undo_record = undone.change.unwrap();
+    assert_eq!(undo_record.source, SettingsChangeSource::Undo);
+    assert_eq!(stored(&path), original);
+
+    // 되돌리기도 기록에 남아 다시 되돌릴 수 있다.
+    db.write(Edit::Undo(undo_record.id)).unwrap();
+    assert_eq!(stored(&path), changed);
+
+    let missing: SettingsChangeId = "01JBBBBBBBBBBBBBBBBBBBBBBB".parse().unwrap();
+    assert!(matches!(
+        db.write(Edit::Undo(missing)),
+        Err(WriteError::UnknownChange(_))
+    ));
+}
+
+#[test]
+fn the_change_record_before_is_a_map_of_part_names_to_values() {
+    let (_dir, path) = temp();
+    let mut opened = open(&path);
+    let before = stored(&path);
+    let record = opened
+        .db
+        .write(Edit::Import(Change::AddTerm("x".into())))
+        .unwrap()
+        .change
+        .unwrap();
+    let value: Value = serde_json::from_str(record.before.expose()).unwrap();
+    assert_eq!(
+        value,
+        json!({ "dictionary": serde_json::to_value(&before.dictionary).unwrap() })
+    );
+}
+
+#[test]
+fn a_stale_connection_builds_on_the_rows_it_rereads_under_the_lock() {
+    let (_dir, path) = temp();
+    let mut a = open(&path).db;
+    let mut b = SettingsDb::open(&path, PLATFORM, device()).unwrap().db;
+    // a 가 연 뒤 b 가 쓴다. a 가 시작할 때 읽은 값에 얹으면 b 의 용어가 사라진다.
+    b.write(Edit::Screen(Change::AddTerm("from-b".into())))
+        .unwrap();
+    a.write(Edit::Screen(Change::AddTerm("from-a".into())))
+        .unwrap();
+    let vocabulary = stored(&path).dictionary.vocabulary;
+    assert!(vocabulary.contains(&"from-a".to_owned()));
+    assert!(vocabulary.contains(&"from-b".to_owned()));
+}
+
+#[test]
+fn two_connections_writing_at_the_same_time_lose_nothing() {
+    let (_dir, path) = temp();
+    drop(open(&path));
+    let barrier = Arc::new(Barrier::new(2));
+    let handles: Vec<_> = ["app", "cli"]
+        .into_iter()
+        .map(|who| {
+            let path = path.clone();
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                let mut db = SettingsDb::open(&path, PLATFORM, device()).unwrap().db;
+                barrier.wait();
+                for i in 0..15 {
+                    db.write(Edit::Screen(Change::AddTerm(format!("{who}-{i}"))))
+                        .unwrap();
+                }
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    let vocabulary = stored(&path).dictionary.vocabulary;
+    for who in ["app", "cli"] {
+        for i in 0..15 {
+            assert!(vocabulary.contains(&format!("{who}-{i}")), "{who}-{i}");
+        }
+    }
+}
+
+#[test]
+fn appending_an_item_leaves_the_other_rows_untouched() {
+    let (_dir, path) = temp();
+    let mut db = open(&path).db;
+    // 용어 자리를 처음부터 새로 만들 때의 값(`V`, `W`, …)과 다른 값으로 store 에 직접 둔다. 그래야 덧붙일 때 「그대로
+    // 뒀다」와 「다시 만들었다」가 갈린다(쓰기 경로로 만들면 같은 규칙이 앞 쓰기에도 걸려 가리지 못한다).
+    let terms = stored(&path).dictionary.vocabulary;
+    {
+        let mut store = SettingsStore::open_existing(&path).unwrap();
+        store
+            .write(device(), |w| -> talkloft_store::Result<()> {
+                for (i, term) in terms.iter().enumerate() {
+                    w.put_vocabulary_term(term, &format!("{}", i + 1))?;
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    let before = SettingsStore::open_read_only(&path)
+        .unwrap()
+        .read_all()
+        .unwrap();
+    db.write(Edit::Screen(Change::AddTerm("new-term".into())))
+        .unwrap();
+    let after = SettingsStore::open_read_only(&path)
+        .unwrap()
+        .read_all()
+        .unwrap();
+    for row in &before.vocabulary_terms {
+        let same = after
+            .vocabulary_terms
+            .iter()
+            .find(|r| r.term == row.term)
+            .unwrap();
+        assert_eq!(
+            (same.position.as_str(), same.updated_at),
+            (row.position.as_str(), row.updated_at)
+        );
+    }
+    assert_eq!(after.vocabulary_terms.last().unwrap().term, "new-term");
+    assert_eq!(after.documents, before.documents, "다른 몫의 행도 그대로다");
+}
+
+// --- 다른 프로세스가 쓴 변경 ------------------------------------------------------------
+
+#[test]
+fn poll_sees_other_connections_commits_but_not_its_own() {
+    let (_dir, path) = temp();
+    let mut app = open(&path).db;
+    assert!(app.poll().is_none(), "아무도 쓰지 않았다");
+
+    app.write(Edit::Screen(set_key("vad.pause_ms", json!(500))))
+        .unwrap();
+    assert!(app.poll().is_none(), "자기 커밋으로는 다시 읽지 않는다");
+
+    let mut cli = SettingsStore::open_existing(&path).unwrap();
+    write(
+        &mut cli,
+        device(),
+        PLATFORM,
+        Edit::Import(set_key("vad.pause_ms", json!(320))),
+    )
+    .unwrap();
+    let reloaded = app.poll().expect("다른 연결의 커밋").unwrap();
+    assert_eq!(reloaded.set.config.vad.pause_ms, 320);
+    assert!(app.poll().is_none(), "한 번 읽은 변경은 다시 읽지 않는다");
+
+    // 다른 판 실행 파일이 쓴 틀린 값: 진단을 돌려주고 부르는 쪽은 이전 설정을 쓴다.
+    drop(cli);
+    put_raw_document(&path, "config", r#"{"stt":{"default":"nowhere"}}"#);
+    let failed = app.poll().expect("다른 연결의 커밋");
+    assert!(failed.unwrap_err().has_errors());
+}
+
+// --- 읽지 못함의 선택지 ----------------------------------------------------------------
+
+fn unreadable_db(path: &Path) {
+    std::fs::write(path, b"garbage").unwrap();
+    std::fs::write(PathBuf::from(format!("{}-wal", path.display())), b"wal").unwrap();
+}
+
+fn moved_files(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".unreadable-"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn reset_moves_the_unreadable_db_aside_and_starts_from_the_initial_values() {
+    let (dir, path) = temp();
+    unreadable_db(&path);
+    let recovered = reset(&path, PLATFORM, device()).unwrap();
+    let moved = recovered.moved_to.clone().unwrap();
+    assert_eq!(
+        std::fs::read(&moved).unwrap(),
+        b"garbage",
+        "옮긴 파일은 지우지 않는다"
+    );
+    assert_eq!(
+        moved_files(dir.path()).len(),
+        2,
+        "-wal 도 같은 이름 뒤에 붙여 옮긴다"
+    );
+    assert!(recovered.opened.created);
+    drop(recovered);
+    assert_eq!(stored(&path), initial_settings(PLATFORM));
+}
+
+#[test]
+fn recovering_with_an_invalid_import_moves_nothing() {
+    let (dir, path) = temp();
+    unreadable_db(&path);
+    let yaml = tempfile::tempdir().unwrap();
+    std::fs::write(
+        yaml.path().join("profiles.yaml"),
+        "version: 1\ndefault: nowhere\nprofiles: []\n",
+    )
+    .unwrap();
+    let files = read_import_files(&[yaml.path().to_path_buf()]).unwrap();
+    let error = recover_with_import(&path, PLATFORM, device(), &files).unwrap_err();
+    assert!(matches!(error, RecoverError::Import(_)), "{error:?}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"garbage");
+    assert!(moved_files(dir.path()).is_empty());
+}
+
+#[test]
+fn recovering_with_a_valid_import_moves_aside_and_stores_the_picked_parts() {
+    let (dir, path) = temp();
+    unreadable_db(&path);
+    let yaml = tempfile::tempdir().unwrap();
+    std::fs::write(
+        yaml.path().join("dictionary.yaml"),
+        "version: 1\nvocabulary: [Tauri]\nreplacements: []\n",
+    )
+    .unwrap();
+    let files = read_import_files(&[yaml.path().join("dictionary.yaml")]).unwrap();
+    let (recovered, _) = recover_with_import(&path, PLATFORM, device(), &files).unwrap();
+    assert!(recovered.moved_to.is_some());
+    assert_eq!(moved_files(dir.path()).len(), 2);
+    let changes = recovered.opened.db.store().recent_changes(10).unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].kinds, ["dictionary"]);
+    drop(recovered);
+
+    let settings = stored(&path);
+    assert_eq!(settings.dictionary.vocabulary, ["Tauri"]);
+    // 고르지 않은 몫은 그 OS 처음 값이다.
+    assert_eq!(settings.config, initial_settings(PLATFORM).config);
+    assert_eq!(settings.profiles, initial_settings(PLATFORM).profiles);
+}
+
+// --- CLI 의 읽기 -----------------------------------------------------------------------
+
+#[test]
+fn cli_reads_missing_unreadable_and_loaded_dbs_without_creating_or_upgrading() {
+    let (_dir, path) = temp();
+    assert!(matches!(
+        read_for_cli(&path, PLATFORM),
+        CliSettings::Missing
+    ));
+    assert!(!path.exists(), "CLI 는 만들지 않는다");
+
+    // 판 0(앱이 아직 올리지 않음)은 옛 판이고, 올리지 않는다.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("CREATE TABLE t (x);")
+        .unwrap();
+    let CliSettings::Unreadable(error) = read_for_cli(&path, PLATFORM) else {
+        panic!("옛 판");
+    };
+    assert_eq!(error.kind, UnreadableKind::TooOld);
+    std::fs::remove_file(&path).unwrap();
+
+    drop(open(&path));
+    let CliSettings::Loaded(loaded) = read_for_cli(&path, PLATFORM) else {
+        panic!("읽혀야 한다");
+    };
+    assert_eq!(loaded.settings, initial_settings(PLATFORM));
+
+    put_raw_document(
+        &path,
+        "config",
+        r#"{"logging":{"level":"debug"},"stt":{"default":"x"}}"#,
+    );
+    let CliSettings::Unreadable(error) = read_for_cli(&path, PLATFORM) else {
+        panic!("내용 오류");
+    };
+    assert_eq!(error.kind, UnreadableKind::Invalid);
+    // 로그 설정은 읽지 못하면 기본값이다.
+    assert_eq!(
+        logging_config(path.parent().unwrap(), PLATFORM),
+        LoggingConfig::default()
+    );
+}
+
+#[test]
+fn logging_follows_the_stored_logging_section() {
+    let (dir, path) = temp();
+    let mut db = open(&path).db;
+    db.write(Edit::Screen(set_key("logging.retention_days", json!(3))))
+        .unwrap();
+    assert_eq!(logging_config(dir.path(), PLATFORM).retention_days, 3);
+}
+
+// --- 왕복 ------------------------------------------------------------------------------
+
+/// config.md 의 config.yaml·profiles.yaml·dictionary.yaml 예시(문서의 처음 세 YAML 블록).
+fn doc_examples() -> Vec<(Part, String)> {
+    let text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guides/design/config.md"),
+    )
+    .unwrap();
+    let mut blocks = Vec::new();
+    let mut current: Option<String> = None;
+    for line in text.lines() {
+        match &mut current {
+            None if line.trim_start().starts_with("```yaml") => current = Some(String::new()),
+            Some(block) if line.trim_start().starts_with("```") => {
+                blocks.push(std::mem::take(block));
+                current = None;
+            }
+            Some(block) => {
+                block.push_str(line);
+                block.push('\n');
+            }
+            None => {}
+        }
+    }
+    [Part::Config, Part::Profiles, Part::Dictionary]
+        .into_iter()
+        .zip(blocks)
+        .collect()
+}
+
+#[test]
+fn doc_examples_import_export_and_import_again_give_the_same_settings() {
+    let (_dir, path) = temp();
+    let mut db = open(&path).db;
+    let source = tempfile::tempdir().unwrap();
+    for (part, text) in doc_examples() {
+        assert!(text.starts_with("version: 1"), "{part:?} 예시 블록");
+        std::fs::write(source.path().join(part.file_name()), text).unwrap();
+    }
+    let options = ImportOptions::new(ImportMode::Replace, PLATFORM);
+    let files = read_import_files(&[source.path().to_path_buf()]).unwrap();
+    let imported = import(&files, &stored(&path), &options).unwrap();
+    assert!(imported.warnings.is_empty(), "{:?}", imported.warnings);
+    db.write(Edit::Import(imported.change)).unwrap();
+    let first = stored(&path);
+    assert_eq!(first, imported.settings);
+
+    let exported = export(
+        &first,
+        &Part::ALL,
+        &ExportOptions {
+            platform: PLATFORM,
+            redact: false,
+        },
+    );
+    let out = tempfile::tempdir().unwrap();
+    for file in &exported {
+        let target = out.path().join(file.part.file_name());
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(target, &file.text).unwrap();
+    }
+    let files = read_import_files(&[out.path().to_path_buf()]).unwrap();
+    let again = import(&files, &first, &options).unwrap();
+    assert!(
+        again.preview.parts.iter().all(|p| p.is_empty()),
+        "{:?}",
+        again.preview
+    );
+    let rows_before = SettingsStore::open_read_only(&path)
+        .unwrap()
+        .read_all()
+        .unwrap();
+    db.write(Edit::Import(again.change)).unwrap();
+    assert_eq!(stored(&path), first);
+    let rows_after = SettingsStore::open_read_only(&path)
+        .unwrap()
+        .read_all()
+        .unwrap();
+    let stamps = |rows: &talkloft_store::SettingsSnapshot| -> Vec<UnixMillis> {
+        rows.documents
+            .iter()
+            .map(|r| r.updated_at)
+            .chain(rows.profiles.iter().map(|r| r.updated_at))
+            .chain(rows.replacements.iter().map(|r| r.updated_at))
+            .collect()
+    };
+    assert_eq!(
+        stamps(&rows_after),
+        stamps(&rows_before),
+        "같은 설정이라 행을 고치지 않는다"
+    );
+}

@@ -11,7 +11,7 @@ use crate::config_file::SttConfig;
 use crate::diagnostic::{KeyPath, Segment};
 use crate::redact::{Redacted, RedactedValue};
 
-/// 설정 화면의 STT 모델 고르기(config.md 「1단계 설정 화면」). `Debug`는 파일 경로를 가린다(사용자 이름이 든다).
+/// 설정 화면의 STT 모델 고르기(config.md 「1단계 설정 화면」). `Debug`는 파일 경로를 가린다(redact.rs 머리의 경로 규칙).
 #[derive(Clone, PartialEq, Eq)]
 pub enum SttModel {
     /// 카탈로그 모델 ID.

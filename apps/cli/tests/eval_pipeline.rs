@@ -53,8 +53,13 @@ impl Fixture {
         let model = root.join("not-a-model.gguf");
         std::fs::write(&model, b"not a gguf").unwrap();
 
+        // 내보낸 설정을 고쳐 실험하는 폴더(`--config-dir`). 그 OS 기본 YAML 세 몫에서 시작한다.
         let config = root.join("config");
-        talkloft_config::create_default_files(&config, Platform::current()).unwrap();
+        std::fs::create_dir(&config).unwrap();
+        for kind in talkloft_config::defaults::DEFAULT_FILES {
+            let text = talkloft_config::defaults::default_text(kind, Platform::current()).unwrap();
+            std::fs::write(config.join(kind.file_name()), text.as_ref()).unwrap();
+        }
         let path = config.join("config.yaml");
         let text = std::fs::read_to_string(&path).unwrap();
         let text = replace_once(&text, "backend: silero", "backend: earshot");
@@ -610,4 +615,112 @@ fn real_model_fast_and_realtime() {
             assert!(item["tail_latency_ms"].is_u64());
         }
     }
+}
+
+/// `--config-dir` 없이 돌면 데이터 폴더의 설정 DB를 읽기 전용으로 읽는다. 스냅숏은 실제로 쓴 값(앱 기본값까지 채운
+/// 몫별 YAML)이고, `--config-dir` 으로 돈 실행은 설정 DB를 바꾸지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_config_dir_the_settings_db_is_read_and_left_untouched() {
+    use talkloft_config::settings::{ImportMode, ImportOptions, import, read_import_files};
+    use talkloft_runtime::settings::{Edit, SettingsDb};
+
+    let server = llm_server().await;
+    let fixture = Arc::new(Fixture::new(&format!("{}/v1", server.uri())));
+    fixture.fill_cache();
+    // 앱이 만든 설정 DB에 fixture 의 설정 폴더를 가져온 상태.
+    let data_dir = fixture.sandbox.data_dir();
+    common::settings_db(&data_dir, &[]);
+    let db_path = talkloft_store::SettingsStore::path_in(&data_dir);
+    {
+        let platform = Platform::current();
+        let mut db = SettingsDb::open(
+            &db_path,
+            platform,
+            "01JAAAAAAAAAAAAAAAAAAAAAAA".parse().unwrap(),
+        )
+        .unwrap()
+        .db;
+        let files = read_import_files(&[fixture.root().join("config")]).unwrap();
+        let current = talkloft_runtime::settings::read_checked(db.store(), platform)
+            .unwrap()
+            .settings;
+        let imported = import(
+            &files,
+            &current,
+            &ImportOptions::new(ImportMode::Replace, platform),
+        )
+        .unwrap();
+        db.write(Edit::Import(imported.change)).unwrap();
+    }
+    let rows = || {
+        talkloft_store::SettingsStore::open_read_only(&db_path)
+            .unwrap()
+            .read_all()
+            .unwrap()
+    };
+    let before = rows();
+
+    let f = Arc::clone(&fixture);
+    let out = blocking(move || {
+        f.talkloft_in(
+            f.root(),
+            &[
+                "eval",
+                "--manifest",
+                "manifest.yaml",
+                "--audio-dir",
+                "audio",
+                "--results-dir",
+                "results",
+                "--cache-dir",
+                "cache",
+                "--run-id",
+                "db",
+            ],
+            &[],
+        )
+    })
+    .await;
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("설정 DB가 없어"), "{}", stderr(&out));
+    let snapshot =
+        std::fs::read_to_string(fixture.root().join("results/db/config.snapshot.yaml")).unwrap();
+    assert!(snapshot.contains("source: settings_db"), "{snapshot}");
+    assert!(snapshot.contains("backend: earshot"), "{snapshot}");
+    // 저장하지 않은 앱 기본값까지 채운다.
+    assert!(snapshot.contains("max_chunk_ms: 12000"), "{snapshot}");
+    assert_eq!(rows(), before, "eval 은 설정 DB에 쓰지 않는다");
+
+    // `--config-dir` 실행도 설정 DB를 바꾸지 않는다.
+    let f = Arc::clone(&fixture);
+    let out = blocking(move || f.talkloft(&["--run-id", "dir"])).await;
+    assert!(out.status.success(), "{}", stderr(&out));
+    let snapshot =
+        std::fs::read_to_string(fixture.root().join("results/dir/config.snapshot.yaml")).unwrap();
+    assert!(snapshot.contains("source: config_dir"), "{snapshot}");
+    assert_eq!(rows(), before);
+}
+
+/// 설정 DB가 없으면 그 OS 기본 설정으로 돌고 경고한다(돌기 전에 실패해도 경고는 먼저 나온다). 만들지 않는다.
+#[test]
+fn without_a_settings_db_eval_warns_and_does_not_create_one() {
+    let fixture = Fixture::new("http://127.0.0.1:9/v1");
+    let out = fixture.talkloft_in(
+        fixture.root(),
+        &[
+            "eval",
+            "--manifest",
+            "manifest.yaml",
+            "--audio-dir",
+            "audio",
+            "--results-dir",
+            "results",
+            "--run-id",
+            "nodb",
+        ],
+        &[],
+    );
+    assert!(stderr(&out).contains("설정 DB가 없어"), "{}", stderr(&out));
+    let db = talkloft_store::SettingsStore::path_in(fixture.sandbox.data_dir());
+    assert!(!db.exists(), "CLI 는 설정 DB를 만들지 않는다");
 }

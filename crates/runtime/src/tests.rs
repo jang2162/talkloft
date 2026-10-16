@@ -1,4 +1,4 @@
-//! 조립 시험: 임시 설정·데이터 폴더와 가짜 키 저장소로 실제 타입의 구성을 만든다. 모델·네트워크·키체인을
+//! 조립 시험: 임시 데이터 폴더(설정 DB 포함)와 가짜 키 저장소로 실제 타입의 구성을 만든다. 모델·네트워크·키체인을
 //! 쓰지 않는다.
 
 use std::ffi::OsString;
@@ -8,30 +8,67 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use secrecy::SecretString;
-use talkloft_config::{FileKind, Platform};
+use serde_json::{Value, json};
+use talkloft_config::settings::Change;
+use talkloft_config::{KeyPath, Platform};
 use talkloft_engine::supervisor::SupervisorOptions;
+use talkloft_store::SettingsStore;
 
 use crate::secrets::{MemorySecretStore, SecretError, SecretStore};
+use crate::settings::Edit;
 use crate::*;
 
 const CANARY: &str = "sk-ant-CANARY-runtime-9b3e";
 
 fn options(root: &Path, store: Arc<MemorySecretStore>) -> RuntimeOptions {
     RuntimeOptions {
-        paths: Paths::new(root.join("config"), root.join("data")),
+        paths: Paths::new(root.join("data")),
         platform: Platform::MacOs,
         secrets: Secrets::new(store, |name| {
             (name == "TALKLOFT_TEST_OPENAI").then(|| OsString::from(CANARY))
         }),
         resource_dir: None,
         engine: SupervisorOptions::default(),
+        settings: SettingsSource::Database,
     }
 }
 
-fn edit_config(root: &Path, edit: impl FnOnce(String) -> String) {
-    let path = root.join("config").join(FileKind::Config.file_name());
-    let text = fs::read_to_string(&path).unwrap();
-    fs::write(&path, edit(text)).unwrap();
+fn set_key(path: &str, value: Value) -> Change {
+    Change::SetKey {
+        path: KeyPath::parse(path),
+        value,
+    }
+}
+
+/// 설정 DB의 기기 설정 키 하나를 쓰기 경로로 바꾼다(설정 화면 한 칸과 같다).
+fn edit_settings(root: &Path, path: &str, value: Value) {
+    write_change(root, set_key(path, value));
+}
+
+fn write_change(root: &Path, change: Change) {
+    let (runtime, _) = Runtime::start(options(root, Arc::new(MemorySecretStore::new()))).unwrap();
+    runtime.write_settings(Edit::Import(change)).unwrap();
+}
+
+/// 검증을 거치지 않고 `config` 문서 행을 바꾼다(다른 판 실행 파일이 쓴 값·손상 흉내).
+fn put_raw_config(root: &Path, edit: impl FnOnce(&mut serde_json::Map<String, Value>)) {
+    let path = root.join("data/settings.db");
+    let mut store = SettingsStore::open_existing(&path).unwrap();
+    let mut config: serde_json::Map<String, Value> = store
+        .read_all()
+        .unwrap()
+        .documents
+        .iter()
+        .find(|d| d.name == "config")
+        .map(|d| serde_json::from_str(d.body.expose()).unwrap())
+        .unwrap_or_default();
+    edit(&mut config);
+    let device = fs::read_to_string(root.join("data/device_id")).unwrap();
+    store
+        .write(device.trim().parse().unwrap(), |w| {
+            w.put_document("config", &Value::Object(config).to_string())
+        })
+        .unwrap();
 }
 
 fn names(chain: &talkloft_core::LlmChain) -> Vec<(String, Option<Duration>)> {
@@ -49,7 +86,12 @@ fn first_start_creates_config_store_and_device() {
     let (runtime, report) =
         Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
 
-    assert_eq!(report.created_files.len(), 3);
+    assert!(report.settings_created);
+    assert!(dir.path().join("data/settings.db").is_file());
+    assert!(
+        !dir.path().join("config").exists(),
+        "설정 폴더는 만들지 않는다"
+    );
     assert!(dir.path().join("data/talkloft.db").is_file());
     let id = fs::read_to_string(dir.path().join("data/device_id")).unwrap();
     assert_eq!(id.trim(), runtime.device_id().to_string());
@@ -64,42 +106,43 @@ fn second_start_reuses_files_and_device() {
     let (first, _) = Runtime::start(options(dir.path(), Arc::clone(&store))).unwrap();
     let first_id = first.device_id();
     drop(first);
-    let config_path = dir.path().join("config").join(FileKind::Config.file_name());
-    let before = fs::read(&config_path).unwrap();
+    let rows = || {
+        SettingsStore::open_read_only(dir.path().join("data/settings.db"))
+            .unwrap()
+            .read_all()
+            .unwrap()
+    };
+    let before = rows();
 
     let (second, report) = Runtime::start(options(dir.path(), store)).unwrap();
 
-    assert!(report.created_files.is_empty());
+    assert!(!report.settings_created);
     assert_eq!(second.device_id(), first_id);
-    assert_eq!(fs::read(&config_path).unwrap(), before);
+    assert_eq!(rows(), before);
 }
 
 #[test]
 fn invalid_config_at_start_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
-    edit_config(dir.path(), |text| {
-        text.replacen("default: local ", "default: missing ", 1)
+    put_raw_config(dir.path(), |config| {
+        config.insert("stt".into(), json!({ "default": "missing" }));
     });
 
     let result = Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new())));
 
-    assert!(matches!(result, Err(RuntimeError::Config(_))), "{result:?}");
+    assert!(
+        matches!(&result, Err(RuntimeError::Settings(u)) if u.kind == settings::UnreadableKind::Invalid),
+        "{result:?}"
+    );
 }
 
 #[test]
 fn default_chain_uses_provider_and_global_timeouts_and_budget() {
     let dir = tempfile::tempdir().unwrap();
-    Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
     // 전역 기본값과 제공자별 값이 달라야 어느 쪽을 썼는지 가려진다.
-    edit_config(dir.path(), |text| {
-        text.replacen(
-            "timeout_ms: 2000                    #",
-            "timeout_ms: 1500 #",
-            1,
-        )
-        .replacen("budget_ms: 3500", "budget_ms: 3200", 1)
-    });
+    edit_settings(dir.path(), "llm.timeout_ms", json!(1500));
+    edit_settings(dir.path(), "llm.budget_ms", json!(3200));
 
     let (runtime, _) =
         Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
@@ -146,10 +189,7 @@ fn profile_chain_and_stt_settings_follow_the_profile() {
 #[test]
 fn vocabulary_is_dropped_when_use_vocabulary_is_off() {
     let dir = tempfile::tempdir().unwrap();
-    Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
-    edit_config(dir.path(), |text| {
-        text.replacen("use_vocabulary: true", "use_vocabulary: false", 1)
-    });
+    edit_settings(dir.path(), "stt.use_vocabulary", json!(false));
 
     let (runtime, _) =
         Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
@@ -201,22 +241,23 @@ fn missing_key_is_reported_and_only_referenced_keys_are_read() {
 #[test]
 fn command_chain_providers_are_prebuilt_and_their_key_problems_reported() {
     let dir = tempfile::tempdir().unwrap();
-    Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
-    let profiles = dir
-        .path()
-        .join("config")
-        .join(FileKind::Profiles.file_name());
-    let text = fs::read_to_string(&profiles).unwrap();
-    assert_eq!(text.matches("llm: { style: casual }").count(), 1);
-    fs::write(
-        &profiles,
-        text.replacen(
-            "llm: { style: casual }",
-            "llm: { style: casual, command_chain: [openai-fast] }",
-            1,
-        ),
-    )
-    .unwrap();
+    let mut profiles = talkloft_config::settings::initial_settings(Platform::MacOs).profiles;
+    let messenger = profiles
+        .items
+        .iter_mut()
+        .find(|e| e.key == "messenger")
+        .unwrap();
+    assert_eq!(messenger.body["llm"], json!({ "style": "casual" }));
+    messenger.body.insert(
+        "llm".into(),
+        json!({ "style": "casual", "command_chain": ["openai-fast"] }),
+    );
+    write_change(
+        dir.path(),
+        Change::ReplaceParts(vec![talkloft_config::settings::PartValue::Profiles(
+            profiles,
+        )]),
+    );
 
     let (runtime, report) =
         Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
@@ -270,14 +311,89 @@ fn reload_applies_valid_changes_and_keeps_the_previous_assembly_on_errors() {
     assert!(outcome.key_problems.is_empty());
     assert!(!Arc::ptr_eq(&before, &runtime.assembly()));
 
+    // 다른 판 실행 파일이 검증을 거치지 않고 쓴 틀린 값: 다시 읽어도 이전 구성을 그대로 쓴다.
     let good = runtime.assembly();
-    edit_config(dir.path(), |text| {
-        text.replacen("chain: [anthropic-fast, local]", "chain: [ghost]", 1)
+    put_raw_config(dir.path(), |config| {
+        config.insert("llm".into(), json!({ "chain": ["ghost"] }));
     });
     let outcome = runtime.reload();
     assert!(!outcome.applied);
     assert!(outcome.diagnostics.has_errors());
     assert!(Arc::ptr_eq(&good, &runtime.assembly()));
+}
+
+#[test]
+fn writes_replace_the_running_assembly_and_failed_writes_change_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, _) =
+        Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
+    let before = runtime.assembly();
+
+    let written = runtime
+        .write_settings(Edit::Screen(set_key("vad.pause_ms", json!(321))))
+        .unwrap();
+    assert!(written.outcome.applied);
+    assert_eq!(runtime.assembly().config().config.vad.pause_ms, 321);
+    // 진행 중인 발화가 들고 있는 구성은 그대로다(다음 발화부터 새 구성).
+    assert_eq!(before.config().config.vad.pause_ms, 400);
+
+    let current = runtime.assembly();
+    let error = runtime
+        .write_settings(Edit::Screen(set_key("stt.default", json!("ghost"))))
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        SettingsWriteError::Write(settings::WriteError::Invalid(_))
+    ));
+    assert!(Arc::ptr_eq(&current, &runtime.assembly()));
+    // 자기 쓰기로는 다시 읽지 않는다.
+    assert!(runtime.poll_settings().is_none());
+}
+
+#[test]
+fn another_processes_commit_is_picked_up_by_polling() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, _) =
+        Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
+    assert!(runtime.poll_settings().is_none());
+
+    // CLI(`talkloft settings import`)가 다른 연결로 쓴다.
+    let mut cli = SettingsStore::open_existing(dir.path().join("data/settings.db")).unwrap();
+    settings::write(
+        &mut cli,
+        runtime.device_id(),
+        Platform::MacOs,
+        Edit::Import(set_key("vad.pause_ms", json!(280))),
+    )
+    .unwrap();
+
+    let outcome = runtime.poll_settings().expect("다른 연결이 커밋했다");
+    assert!(outcome.applied, "{:?}", outcome.diagnostics);
+    assert_eq!(runtime.assembly().config().config.vad.pause_ms, 280);
+    assert!(runtime.poll_settings().is_none());
+}
+
+#[test]
+fn a_fixed_settings_runtime_has_no_database_and_no_write_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut options = options(dir.path(), Arc::new(MemorySecretStore::new()));
+    let mut fixed = talkloft_config::settings::initial_settings(Platform::MacOs);
+    fixed.apply(&set_key("vad.pause_ms", json!(333))).unwrap();
+    options.settings = SettingsSource::Fixed(fixed);
+
+    let (runtime, report) = Runtime::start(options).unwrap();
+
+    assert!(!report.settings_created);
+    assert!(
+        !dir.path().join("data/settings.db").exists(),
+        "설정 DB를 만들지 않는다"
+    );
+    assert_eq!(runtime.assembly().config().config.vad.pause_ms, 333);
+    assert!(runtime.poll_settings().is_none());
+    assert!(matches!(
+        runtime.write_settings(Edit::Screen(set_key("vad.pause_ms", json!(1)))),
+        Err(SettingsWriteError::NoDatabase)
+    ));
 }
 
 #[test]
@@ -326,25 +442,9 @@ fn silero_without_a_model_file_refuses_to_open_the_microphone() {
     let mut options = options(dir.path(), Arc::new(MemorySecretStore::new()));
     // 개발 머신의 환경 변수·실행 파일 옆 모델을 피하려고 자원을 직접 비운다.
     options.resource_dir = None;
-    // 기본 파일의 값에 기대지 않고 Silero 를 명시한다. 마이크를 열지 않는 것은 audio 가 장치보다 모델을 먼저
-    // 확인하기 때문이다.
-    talkloft_config::create_default_files(&options.paths.config_dir, Platform::MacOs).unwrap();
-    edit_config(dir.path(), |text| {
-        let mut in_vad = false;
-        text.lines()
-            .map(|line| {
-                if !line.starts_with(' ') {
-                    in_vad = line.starts_with("vad:");
-                }
-                if in_vad && line.trim_start().starts_with("backend:") {
-                    "  backend: silero".to_owned()
-                } else {
-                    line.to_owned()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    });
+    // 처음 값에 기대지 않고 Silero 를 명시한다. 마이크를 열지 않는 것은 audio 가 장치보다 모델을 먼저 확인하기
+    // 때문이다.
+    edit_settings(dir.path(), "vad.backend", json!("silero"));
     let (runtime, _) = Runtime::start(options).unwrap();
     assert_eq!(
         runtime.assembly().config().config.vad.backend,
@@ -400,19 +500,12 @@ impl talkloft_core::SttProvider for NamedStt {
 }
 
 fn stt_timeout_config(root: &Path, local_ms: u32) {
-    edit_config(root, |text| {
-        text.replacen(
-            "      device: auto                    # auto | gpu | cpu\n",
-            &format!("      device: auto                    # auto | gpu | cpu\n      timeout_ms: {local_ms}\n"),
-            1,
-        )
-    });
+    edit_settings(root, "stt.providers.local.timeout_ms", json!(local_ms));
 }
 
 #[test]
 fn stt_timeout_is_the_provider_setting_or_a_finite_default() {
     let dir = tempfile::tempdir().unwrap();
-    Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
     stt_timeout_config(dir.path(), 45_000);
 
     let (runtime, _) =
@@ -430,7 +523,6 @@ fn stt_timeout_is_the_provider_setting_or_a_finite_default() {
 #[tokio::test]
 async fn stuck_stt_times_out_after_the_configured_time_and_the_chain_moves_on() {
     let dir = tempfile::tempdir().unwrap();
-    Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
     stt_timeout_config(dir.path(), 50);
     let (runtime, _) =
         Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();

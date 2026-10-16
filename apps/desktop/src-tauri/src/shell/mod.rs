@@ -1,4 +1,5 @@
 //! Tauri 쪽 조립: runtime 을 띄우고 받아쓰기 흐름에 실제 포트를 꽂고, 트레이·알약·설정 감시·준비 상태를 돌린다.
+//! 설정 DB를 읽지 못하면 받아쓰기를 시작하지 않고 트레이와 설정 창으로 선택지만 보인다(`settings_db`).
 
 pub mod hotkeys;
 pub mod idle;
@@ -10,15 +11,18 @@ pub mod tray;
 pub mod watch;
 pub mod windows;
 
-use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use talkloft_config::Platform;
-use talkloft_config::config_file::{LoggingConfig, VadBackend};
+use talkloft_config::config_file::VadBackend;
 use talkloft_platform::{PermissionState, check_permissions};
 use talkloft_runtime::logging::{self, ContentLog, LogKind, LogOptions, Logging};
-use talkloft_runtime::{Paths, Runtime, RuntimeOptions};
+use talkloft_runtime::settings::Edit;
+use talkloft_runtime::{
+    Assembly, Paths, ReloadOutcome, Runtime, RuntimeError, RuntimeOptions, SettingsWriteError,
+    SettingsWritten,
+};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
@@ -29,6 +33,7 @@ use crate::events::{ConfigReloaded, ReadinessChanged, route};
 use crate::model_setup::{self, DownloadJob, ModelDownload};
 use crate::onboarding::OnboardingStore;
 use crate::readiness::{self, ModelState, Readiness, ReadinessInput};
+use crate::settings_db::Recovery;
 use hotkeys::Hotkeys;
 use pill::Pill;
 use ports::{EngineStt, PlatformOutput, SystemRecorder, TauriUi};
@@ -39,11 +44,15 @@ use tray::Tray;
 /// 권한·단축키를 다시 확인하는 간격(onboarding.md 「권한 (macOS)」: 1초마다).
 const TICK: Duration = Duration::from_secs(1);
 
-/// Tauri 관리 상태. 시작에 실패해도 창은 떠서 이유를 보인다(`startup_error`).
+/// Tauri 관리 상태. 시작에 실패해도 창은 떠서 이유를 보인다(`startup_error`). 설정 DB를 읽지 못했으면 받아쓰기 없이
+/// `recovery` 로 선택지를 보인다.
 #[derive(Default)]
 pub struct Shell {
     pub services: OnceLock<Arc<Services>>,
     pub startup_error: Mutex<Option<String>>,
+    pub recovery: OnceLock<Recovery>,
+    /// 받아쓰기 없이 뜬 앱의 트레이(할 일 「설정을 읽지 못함」). 정상으로 떴으면 트레이는 `Services` 가 쥔다.
+    recovery_tray: Mutex<Option<Tray>>,
     /// 버리면 남은 로그를 쓰고 닫는다. 앱이 끝날 때까지 쥔다.
     pub logging: Mutex<Option<Logging>>,
 }
@@ -79,12 +88,26 @@ pub struct Services {
     tray: OnceLock<Tray>,
     last_readiness: Mutex<Option<Readiness>>,
     last_accessibility: Mutex<Option<PermissionState>>,
-    /// 다시 읽기의 후처리(단축키 등록·STT 올리기)까지 하나씩 한다. runtime 잠금은 구성을 바꿔 넣는 데까지라,
-    /// 설정 감시와 화면 「다시 읽기」가 겹치면 앞 것이 나중에 옛 단축키를 등록할 수 있다.
+    /// 설정 바꾸기의 후처리(단축키 등록·STT 올리기)까지 하나씩 한다. runtime 잠금은 구성을 바꿔 넣는 데까지라,
+    /// 설정 감시와 쓰기 경로가 겹치면 앞 것이 나중에 옛 단축키를 등록할 수 있다.
     reload_lock: Mutex<()>,
 }
 
-/// `setup` 에서 부른다. 실패하면 이유를 `Shell::startup_error` 에 남기고 설정 창을 연다.
+/// 시작하지 못한 이유.
+enum StartError {
+    /// 설정 DB를 읽지 못했다. 받아쓰기 없이 선택지를 보인다.
+    Settings(Recovery),
+    Other(String),
+}
+
+impl<E: std::fmt::Display> From<E> for StartError {
+    fn from(error: E) -> Self {
+        Self::Other(error.to_string())
+    }
+}
+
+/// `setup` 에서 부른다. 설정 DB를 읽지 못하면 단축키를 등록하지 않고 트레이에 할 일 「설정을 읽지 못함」을 세고 설정
+/// 창을 연다(이 앱의 알림 관례). 다른 이유로 실패하면 이유를 `Shell::startup_error` 에 남기고 설정 창을 연다.
 pub fn start(app: &AppHandle) {
     let shell = app.state::<Shell>();
     match build(app, &shell) {
@@ -92,7 +115,23 @@ pub fn start(app: &AppHandle) {
             let _ = shell.services.set(Arc::clone(&services));
             services.after_start();
         }
-        Err(error) => {
+        Err(StartError::Settings(recovery)) => {
+            tracing::warn!(
+                kind = recovery.unreadable.kind,
+                "settings database unreadable; dictation not started"
+            );
+            let label = recovery.unreadable.label.clone();
+            let _ = shell.recovery.set(recovery);
+            match Tray::create(app, || route::HOME.to_owned()) {
+                Ok(tray) => {
+                    tray.update(&readiness::settings_unreadable(&label));
+                    *lock(&shell.recovery_tray) = Some(tray);
+                }
+                Err(error) => tracing::warn!(%error, "tray not created"),
+            }
+            windows::open_main(app, route::HOME);
+        }
+        Err(StartError::Other(error)) => {
             tracing::error!(%error, "app did not start");
             *lock(&shell.startup_error) = Some(error);
             windows::open_main(app, route::HOME);
@@ -100,24 +139,35 @@ pub fn start(app: &AppHandle) {
     }
 }
 
-fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, String> {
-    let paths = Paths::resolve().map_err(|e| e.to_string())?;
+fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
+    let paths = Paths::resolve()?;
     std::fs::create_dir_all(&paths.data_dir).map_err(|e| {
-        format!(
+        StartError::Other(format!(
             "{}: 데이터 폴더를 만들지 못했다: {e}",
             paths.data_dir.display()
-        )
+        ))
     })?;
     let logging = init_logging(&paths);
     let content = logging.as_ref().map(Logging::content);
     *lock(&shell.logging) = logging;
 
-    let mut options = RuntimeOptions::system().map_err(|e| e.to_string())?;
-    options.paths = paths;
+    let mut options = RuntimeOptions::system()?;
+    options.paths = paths.clone();
     options.resource_dir = app.path().resource_dir().ok();
-    let (runtime, report) = Runtime::start(options).map_err(|e| e.to_string())?;
+    let platform = options.platform;
+    let (runtime, report) = match Runtime::start(options) {
+        Ok(started) => started,
+        Err(RuntimeError::Settings(unreadable)) => {
+            return Err(StartError::Settings(Recovery::new(
+                paths,
+                platform,
+                &unreadable,
+            )));
+        }
+        Err(error) => return Err(error.into()),
+    };
     tracing::info!(
-        created = report.created_files.len(),
+        settings_created = report.settings_created,
         warnings = report.warnings.len(),
         key_problems = report.key_problems.len(),
         "runtime started"
@@ -125,7 +175,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, String> {
     let runtime = Arc::new(runtime);
     let platform = Platform::current();
 
-    let pill = Pill::create(app).map_err(|e| e.to_string())?;
+    let pill = Pill::create(app)?;
     let (commands, receiver) = std::sync::mpsc::channel();
     let secure_input = SecureInput::new(app);
     let hotkeys = Hotkeys::new(platform, commands, Arc::clone(&secure_input));
@@ -170,8 +220,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, String> {
         }
     });
 
-    let onboarding =
-        OnboardingStore::new(&runtime.paths().data_dir, !report.created_files.is_empty());
+    let onboarding = OnboardingStore::new(&runtime.paths().data_dir, report.settings_created);
     Ok(Arc::new(Services {
         app: app.clone(),
         meets_spec: model_setup::meets_recommended_spec(&model_setup::device_spec()),
@@ -196,22 +245,14 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, String> {
     }))
 }
 
-/// 로그 설정은 `config.yaml` 의 `logging` 을 따른다. 아직 없거나 틀렸으면 기본값 — 설정 오류는 runtime 이 알린다.
+/// 로그 설정은 설정 DB의 `logging` 을 따른다(로그를 건 뒤에 runtime 이 설정 DB를 열므로 읽기 전용으로 본다). 아직
+/// 없거나 읽지 못하면 기본값 — 읽지 못함은 runtime 이 알린다.
 fn init_logging(paths: &Paths) -> Option<Logging> {
-    let config = logging_config(&paths.config_dir);
+    let config = talkloft_runtime::settings::logging_config(&paths.data_dir, Platform::current());
     let options = LogOptions::new(LogKind::App, paths.data_dir.join("logs"), &config).with_env();
     logging::init(options)
         .map_err(|error| eprintln!("talkloft-app: 로그를 걸 수 없다: {error}"))
         .ok()
-}
-
-fn logging_config(config_dir: &Path) -> LoggingConfig {
-    let path = config_dir.join("config.yaml");
-    std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| talkloft_config::parse_config(&path, &text).ok())
-        .map(|loaded| loaded.value.logging)
-        .unwrap_or_default()
 }
 
 impl Services {
@@ -222,9 +263,9 @@ impl Services {
         self.stt.load_default();
 
         let app = self.app.clone();
-        watch::spawn(self.runtime.paths().config_dir.clone(), move || {
+        watch::spawn(move || {
             if let Ok(services) = app.state::<Shell>().services() {
-                services.reload();
+                services.poll_settings();
             }
         });
 
@@ -299,6 +340,7 @@ impl Services {
         );
         diagnostics::input(
             self.runtime.paths(),
+            self.platform,
             system,
             include_content_logs,
             jiff::Zoned::now().date(),
@@ -351,42 +393,54 @@ impl Services {
         }
     }
 
-    /// 설정을 다시 읽는다. 틀렸으면 이전 설정을 그대로 쓰고 오류 위치를 알린다(config.md). 바꿨으면 내용 디버그
-    /// 모드의 끝 시각도 새 값으로 바꾼다(logging.md 「내용 디버그 모드」).
-    pub fn reload(&self) -> ConfigReloaded {
+    /// 다른 프로세스(CLI)가 설정 DB에 커밋했으면 다시 읽어 바꾼다(config.md 「다른 프로세스가 쓴 변경」). 설정 감시가
+    /// 2초마다 부른다. 다시 읽은 설정이 틀렸으면 마지막으로 정상이던 설정을 계속 쓰고 키 경로를 화면에 알린다.
+    pub fn poll_settings(&self) -> Option<ConfigReloaded> {
         let _reloading = lock(&self.reload_lock);
         let before = self.runtime.assembly();
+        let outcome = self.runtime.poll_settings()?;
+        Some(self.after_settings_change(&before, &outcome))
+    }
+
+    /// 쓰기 경로(config.md 「쓰기 경로」). 설정 화면·첫 실행 안내·내용 디버그 버튼·가져오기가 이것을 부른다. 커밋한 뒤
+    /// 단축키·STT·로그를 새 설정에 맞춘다. 오류면 아무것도 쓰지 않았고 실행 중 설정도 그대로다.
+    pub fn write_settings(&self, edit: Edit) -> Result<SettingsWritten, SettingsWriteError> {
+        let _reloading = lock(&self.reload_lock);
+        let before = self.runtime.assembly();
+        let written = self.runtime.write_settings(edit)?;
+        self.after_settings_change(&before, &written.outcome);
+        Ok(written)
+    }
+
+    /// 실행 중 설정이 바뀐 뒤(또는 바꾸지 못한 뒤)의 후처리. 바꿨으면 단축키 목록을 넘기고(녹음·처리 중이면 끝난 뒤
+    /// 등록한다, `Hotkeys::set_bindings`), 기본 STT 가 바뀌었으면 다시 올리고, 내용 디버그 끝 시각을 새 값으로 바꾼다
+    /// (logging.md 「내용 디버그 모드」). 진행 중인 발화는 시작할 때 받은 구성을 끝까지 쓴다.
+    fn after_settings_change(&self, before: &Assembly, outcome: &ReloadOutcome) -> ConfigReloaded {
         let shell = self.app.state::<Shell>();
-        let outcome = crate::reload::reload_config(&self.runtime, |config| {
+        let applied = outcome.applied;
+        let messages = crate::reload::apply_outcome(&self.runtime, outcome, |config| {
             lock(&shell.logging)
                 .as_ref()
                 .map(|logging| logging.apply_config(config))
                 .unwrap_or_default()
-        });
-        let messages = outcome.messages;
-        if outcome.applied {
+        })
+        .messages;
+        if applied {
             let after = self.runtime.assembly();
             self.hotkeys.set_bindings(after.config().hotkeys());
-            let stt = |a: &talkloft_runtime::Assembly| {
+            let stt = |a: &Assembly| {
                 let stt = &a.config().config.stt;
                 (
                     stt.default.clone(),
                     stt.providers.get(&stt.default).cloned(),
                 )
             };
-            if stt(&before) != stt(&after) {
+            if stt(before) != stt(&after) {
                 self.stt.load_default();
             }
         }
-        tracing::info!(
-            applied = outcome.applied,
-            messages = messages.len(),
-            "config reloaded"
-        );
-        let event = ConfigReloaded {
-            applied: outcome.applied,
-            messages,
-        };
+        tracing::info!(applied, messages = messages.len(), "settings changed");
+        let event = ConfigReloaded { applied, messages };
         let _ = event.clone().emit(&self.app);
         self.refresh_readiness();
         self.refresh_content_debug();
@@ -448,6 +502,17 @@ impl Services {
         if let Some(job) = lock(&self.download).as_ref() {
             job.cancel();
         }
+    }
+}
+
+/// 받아쓰기 없이 뜬 앱(설정 DB를 읽지 못함)의 `system.txt` 앱 줄. 단축키는 등록하지 않았다.
+pub fn app_facts_without_hotkeys() -> AppFacts {
+    AppFacts {
+        spec: model_setup::device_spec(),
+        permissions: check_permissions(),
+        hotkeys: readiness::HotkeyState::NotStarted {
+            detail: "설정 DB를 읽지 못해 단축키를 등록하지 않았다".to_owned(),
+        },
     }
 }
 

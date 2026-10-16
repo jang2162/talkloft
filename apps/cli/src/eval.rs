@@ -70,7 +70,8 @@ struct RunArgs {
     /// 평가 오디오(WAV) 폴더
     #[arg(long, env = "TALKLOFT_EVAL_AUDIO")]
     audio_dir: Option<PathBuf>,
-    /// 설정 폴더(config.yaml·profiles.yaml·dictionary.yaml)
+    /// 내보낸 몫 파일 폴더(config.yaml 등). 가져오기와 같은 읽기·검증으로 읽고 설정 DB에는 넣지 않는다(없는 몫은 그 OS
+    /// 기본 설정). 없으면 설정 DB를 읽기 전용으로 읽는다
     #[arg(long)]
     config_dir: Option<PathBuf>,
     /// STT 제공자 덮어쓰기 (예: local-qwen)

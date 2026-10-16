@@ -1,13 +1,11 @@
-//! 설정 폴더 읽기, 파일 간 검증, 다시 읽기 판단.
+//! 몫 원문 묶음([`Sources`])을 읽어 파일 간까지 검증하는 길과 파일 하나 읽기.
 //!
-//! 동작 원본은 docs/guides/design/config.md 「불러오기, 검증, 변경 반영」. 파일 감시와 알림은
-//! 앱(runtime) 몫이고, 여기는 읽은 결과로 무엇을 쓸지 정하는 순수 함수까지만 둔다.
+//! 동작 원본은 docs/guides/design/config.md 「검증과 오류 위치」. 설정의 원본은 설정 DB이고(D-27) 그 값은
+//! `settings::Settings::to_config_set` 이 같은 검증으로 읽는다. 이 길은 원문을 메모리에서 바로 검증하는 시험·도구용이고,
+//! 설정 폴더를 읽지 않는다.
 
 use std::collections::HashSet;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
 
@@ -26,7 +24,7 @@ use crate::version::FileKind;
 /// 사용자 공통 지침 파일. YAML이 아니라 그대로 읽는다.
 pub const RULES_FILE: &str = "prompts/rules.md";
 
-/// 설정 폴더에서 읽은 원문. `None`은 파일이 없다는 뜻이다.
+/// 몫 원문 묶음(시험·도구가 넣는다). `dir` 은 진단에 보일 파일 경로의 기준이다. `None`은 파일이 없다는 뜻이다.
 #[derive(Debug, Clone, Default)]
 pub struct Sources {
     pub dir: PathBuf,
@@ -57,16 +55,6 @@ impl Sources {
         self
     }
 
-    /// 설정 폴더의 파일을 읽는다. 없는 파일은 `None`으로 둔다.
-    pub fn read_dir(dir: &Path) -> Result<Self, LoadError> {
-        let mut sources = Self::new(dir);
-        for kind in FileKind::ALL {
-            *sources.slot(kind) = read_optional(&dir.join(kind.file_name()))?;
-        }
-        sources.rules = read_optional(&dir.join(RULES_FILE))?;
-        Ok(sources)
-    }
-
     pub fn path(&self, kind: FileKind) -> PathBuf {
         self.dir.join(kind.file_name())
     }
@@ -92,17 +80,6 @@ impl Sources {
     }
 }
 
-fn read_optional(path: &Path) -> Result<Option<String>, LoadError> {
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(LoadError::Io {
-            path: path.to_path_buf(),
-            source,
-        }),
-    }
-}
-
 /// 읽기에 성공한 값과 함께 나온 경고.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Loaded<T> {
@@ -110,31 +87,7 @@ pub struct Loaded<T> {
     pub warnings: Vec<Diagnostic>,
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum LoadError {
-    #[error("{}: 읽지 못했다: {source}", path.display())]
-    Io { path: PathBuf, source: io::Error },
-    #[error("{0}")]
-    Invalid(Diagnostics),
-}
-
-impl LoadError {
-    /// 알림에 보일 진단 목록. 읽기 오류도 파일 이름이 붙은 진단 하나로 바꾼다.
-    pub fn diagnostics(&self) -> Diagnostics {
-        match self {
-            Self::Io { path, source } => Diagnostics(vec![Diagnostic {
-                severity: Severity::Error,
-                file: path.clone(),
-                location: None,
-                path: KeyPath::root(),
-                message: format!("읽지 못했다: {source}"),
-            }]),
-            Self::Invalid(diagnostics) => diagnostics.clone(),
-        }
-    }
-}
-
-/// 설정 폴더 전체.
+/// 몫 전체를 읽어 검증한 설정. 설정 DB의 값도 이 타입으로 읽는다(`settings::Settings::to_config_set`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConfigSet {
     pub config: Config,
@@ -151,12 +104,6 @@ pub(crate) struct Contexts {
 }
 
 impl ConfigSet {
-    /// 설정 폴더를 읽고 검증한다.
-    pub fn load_dir(dir: &Path, platform: Platform) -> Result<Loaded<Self>, LoadError> {
-        let sources = Sources::read_dir(dir)?;
-        Self::from_sources(&sources, platform).map_err(LoadError::Invalid)
-    }
-
     /// 원문에서 읽고 검증한다. 오류가 하나라도 있으면 모든 파일의 진단을 모아 돌려준다.
     ///
     /// `config.yaml`·`profiles.yaml`·`dictionary.yaml`이 없으면 그 OS의 기본 파일 내용을
@@ -352,30 +299,3 @@ parse_one!(
     /// `prompts/examples.yaml` 하나만 읽고 검증한다.
     parse_examples, ExamplesFile, FileKind::Examples, validate::examples
 );
-
-/// 다시 읽은 결과로 무엇을 쓸지 정한 것.
-#[derive(Debug, Clone)]
-pub struct Reload {
-    /// 앞으로 쓸 설정. 실패했으면 마지막으로 정상이던 설정이다.
-    pub active: Arc<ConfigSet>,
-    /// 새 설정으로 바꿨는가.
-    pub applied: bool,
-    /// 사용자에게 알릴 진단(오류와 경고).
-    pub diagnostics: Diagnostics,
-}
-
-/// 파일이 바뀌어 다시 읽었을 때: 성공하면 새 설정, 실패하면 이전 설정을 유지한다.
-pub fn reload(previous: &Arc<ConfigSet>, result: Result<Loaded<ConfigSet>, LoadError>) -> Reload {
-    match result {
-        Ok(loaded) => Reload {
-            active: Arc::new(loaded.value),
-            applied: true,
-            diagnostics: Diagnostics(loaded.warnings),
-        },
-        Err(error) => Reload {
-            active: Arc::clone(previous),
-            applied: false,
-            diagnostics: error.diagnostics(),
-        },
-    }
-}

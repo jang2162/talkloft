@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use talkloft_config::Platform;
 use talkloft_config::settings::{
-    Entry, ExportFile, ExportOptions, ImportFile, ImportMode, ImportOptions, Part, Settings,
-    export, import, initial_settings, snapshot,
+    Change, Entry, ExportFile, ExportOptions, ImportFile, ImportMode, ImportOptions, Part,
+    Settings, SttModel, export, import, initial_settings, snapshot,
 };
 
 fn doc(value: Value) -> serde_json::Map<String, Value> {
@@ -256,6 +256,30 @@ fn redacted_export_hides_plaintext_keys_and_url_secrets() {
 
     let unmasked = export(&leaky(), &[Part::Config], &plain());
     assert!(text_of(&unmasked, Part::Config).contains("CANARY-QUERY"));
+}
+
+/// 진단 사본은 파일 경로(`model_path`)도 가린다 — 사용자 이름이 든다(redact.rs 머리의 경로 규칙). 보통 내보내기는
+/// 사용자가 고친 뒤 다시 가져올 파일이라 그대로 쓴다.
+#[test]
+fn redacted_export_hides_model_paths() {
+    let mut settings = initial_settings(Platform::MacOs);
+    let path = std::env::temp_dir().join("CANARY-user/mine.gguf");
+    settings
+        .apply(&Change::SetSttModel(SttModel::File(
+            path.to_string_lossy().into_owned(),
+        )))
+        .unwrap();
+    let options = ExportOptions {
+        platform: Platform::MacOs,
+        redact: true,
+    };
+    let redacted = export(&settings, &[Part::Config], &options);
+    let config = text_of(&redacted, Part::Config);
+    assert!(!config.contains("CANARY-user"), "{config}");
+    assert!(config.contains("model_path: <redacted>"), "{config}");
+    let unmasked = export(&settings, &[Part::Config], &plain());
+    let plain_config = text_of(&unmasked, Part::Config);
+    assert!(plain_config.contains("CANARY-user"), "{plain_config}");
 }
 
 // --- 평가 스냅숏 -------------------------------------------------------------------

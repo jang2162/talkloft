@@ -10,11 +10,13 @@ use std::path::{Path, PathBuf};
 use jiff::civil::Date;
 use serde::Serialize;
 use specta::Type;
+use talkloft_config::Platform;
 use talkloft_platform::{PermissionState, PermissionStatus};
 use talkloft_runtime::logging::{
     DiagnosticsError, DiagnosticsInput, SystemInfo, plan_diagnostics, replace_diagnostics,
     write_diagnostics,
 };
+use talkloft_runtime::settings::diagnostics_settings;
 use talkloft_runtime::{Paths, Runtime};
 
 use crate::model_setup::DeviceSpec;
@@ -116,16 +118,18 @@ fn permission_name(state: PermissionState) -> &'static str {
     }
 }
 
-/// runtime 에 넘길 입력. 로그는 데이터 폴더의 `logs/`, 설정은 설정 폴더.
+/// runtime 에 넘길 입력. 로그는 데이터 폴더의 `logs/`, 설정은 설정 DB를 가려 내보낸 사본이다(설정 DB 파일은 넣지
+/// 않는다). 그사이 설정 DB를 읽지 못하게 됐으면 사본 대신 사유의 종류만 싣는다.
 pub fn input(
     paths: &Paths,
+    platform: Platform,
     system: Vec<(String, String)>,
     include_content_logs: bool,
     today: Date,
 ) -> DiagnosticsInput {
     DiagnosticsInput {
         logs_dir: paths.data_dir.join("logs"),
-        config_dir: paths.config_dir.clone(),
+        settings: diagnostics_settings(&paths.settings_db_path(), platform).copy,
         system,
         include_content_logs,
         today,
@@ -146,7 +150,7 @@ pub struct PreviewEntry {
     /// zip 안 경로(`logs/app-20261014.log`, `config/config.yaml`, `system.txt`).
     pub path: String,
     pub bytes: f64,
-    /// 평문 키가 없는지 확인할 수 없어 이유만 넣는 설정 파일.
+    /// 넣지 않고 이유만 적는 설정 사본(평문 키가 없는지 확인할 수 없거나 설정 DB를 읽지 못함).
     pub withheld: bool,
 }
 

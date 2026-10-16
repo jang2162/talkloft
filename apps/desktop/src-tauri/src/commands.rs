@@ -17,7 +17,8 @@ use crate::events::{EditSource, PillState};
 use crate::history::{self, HistoryDetail, HistoryItem};
 use crate::model_setup::{self, ModelStatus};
 use crate::onboarding::{OnboardingState, StepStatus};
-use crate::readiness::{OnboardingStep, Readiness};
+use crate::readiness::{self as ready, OnboardingStep, Readiness};
+use crate::settings_db::{ImportFailed, SettingsUnreadable};
 use crate::shell::preview::LevelPreview;
 use crate::shell::{Services, Shell, lock};
 
@@ -27,22 +28,97 @@ fn services<'a>(shell: &'a State<'_, Shell>) -> Result<&'a Arc<Services>> {
     shell.services()
 }
 
-/// 시작에 실패했으면 그 이유(설정 파일 오류 위치 등). 정상이면 `None`.
+/// 시작에 실패했으면 그 이유. 정상이거나 설정 DB를 읽지 못한 것이면(그때는 [`settings_unreadable`]) `None`.
 #[tauri::command]
 #[specta::specta]
 pub fn startup_error(shell: State<'_, Shell>) -> Option<String> {
-    shell.services.get().is_none().then(|| {
+    (shell.services.get().is_none() && shell.recovery.get().is_none()).then(|| {
         lock(&shell.startup_error)
             .clone()
             .unwrap_or_else(|| "앱이 아직 시작 중이다".to_owned())
     })
 }
 
+/// 준비 상태. 설정 DB를 읽지 못해 받아쓰기를 시작하지 않았으면 할 일 「설정을 읽지 못함」 하나다.
 #[tauri::command]
 #[specta::specta]
 pub async fn readiness(shell: State<'_, Shell>) -> Result<Readiness> {
+    if let Some(recovery) = shell.recovery.get() {
+        return Ok(ready::settings_unreadable(&recovery.unreadable.label));
+    }
     let services = Arc::clone(services(&shell)?);
     blocking(move || services.readiness()).await
+}
+
+// --- 설정 DB를 읽지 못함 (config.md 「시작할 때 설정 DB를 읽지 못하면」) -----------------
+
+/// 시작할 때 설정 DB를 읽지 못했으면 그 사유. 정상으로 떴으면 `None`.
+#[tauri::command]
+#[specta::specta]
+pub fn settings_unreadable(shell: State<'_, Shell>) -> Option<SettingsUnreadable> {
+    shell.recovery.get().map(|r| r.unreadable.clone())
+}
+
+/// 「기본값으로 초기화」: 원래 설정 DB를 `settings.db.unreadable-…` 로 옮겨 남기고 새로 만든 뒤 앱을 다시 시작한다.
+#[tauri::command]
+#[specta::specta]
+pub async fn reset_settings(app: tauri::AppHandle, shell: State<'_, Shell>) -> Result<()> {
+    let recovery = shell
+        .recovery
+        .get()
+        .cloned()
+        .ok_or("설정 DB를 읽지 못한 상태가 아니다")?;
+    blocking(move || recovery.reset()).await??;
+    app.request_restart();
+    Ok(())
+}
+
+/// 「YAML 가져오기」: 몫 파일(`folder` 면 그 파일들이 든 폴더)을 고르게 하고, 먼저 검증해 통과하면 원래 설정 DB를 옮겨
+/// 남긴 뒤 새로 만들어 넣고 앱을 다시 시작한다. 검증에 실패하면 아무것도 옮기지 않고 오류 위치를 돌려준다. 고르지 않으면
+/// `Ok(None)`.
+#[tauri::command]
+#[specta::specta]
+pub async fn import_settings(
+    app: tauri::AppHandle,
+    shell: State<'_, Shell>,
+    folder: bool,
+) -> Result<Option<ImportFailed>> {
+    use tauri_plugin_dialog::DialogExt;
+    let recovery = shell
+        .recovery
+        .get()
+        .cloned()
+        .ok_or("설정 DB를 읽지 못한 상태가 아니다")?;
+    let dialog = app.clone();
+    let outcome = blocking(
+        move || -> Result<Option<std::result::Result<_, ImportFailed>>> {
+            let picker = dialog.dialog().file().set_title("가져올 설정");
+            let picked = if folder {
+                picker.blocking_pick_folder().map(|p| vec![p])
+            } else {
+                picker
+                    .add_filter("talkloft 설정", &["yaml", "md"])
+                    .blocking_pick_files()
+            };
+            let Some(picked) = picked else {
+                return Ok(None);
+            };
+            let paths = picked
+                .into_iter()
+                .map(|p| p.into_path().map_err(|e| e.to_string()))
+                .collect::<Result<Vec<_>>>()?;
+            Ok(Some(recovery.import(&paths)))
+        },
+    )
+    .await??;
+    match outcome {
+        None => Ok(None),
+        Some(Ok(_)) => {
+            app.request_restart();
+            Ok(None)
+        }
+        Some(Err(failed)) => Ok(Some(failed)),
+    }
 }
 
 /// 알약 창이 뜰 때 지금 상태를 받는다(이벤트를 놓친 경우).
@@ -147,7 +223,7 @@ pub async fn complete_onboarding(shell: State<'_, Shell>) -> Result<OnboardingSt
     .map_err(|e| e.to_string())
 }
 
-/// 「설정 도우미 다시 실행」. 설정 파일은 건드리지 않는다.
+/// 「설정 도우미 다시 실행」. 설정은 건드리지 않는다.
 #[tauri::command]
 #[specta::specta]
 pub async fn restart_onboarding(shell: State<'_, Shell>) -> Result<OnboardingState> {
@@ -371,27 +447,6 @@ pub fn practice_info(shell: State<'_, Shell>) -> Result<PracticeInfo> {
     })
 }
 
-/// 설정 폴더를 다시 읽는다(파일 감시가 2초마다 하는 것을 바로). 파일·키 저장소를 읽는 동안 기다린다.
-#[tauri::command]
-#[specta::specta]
-pub async fn reload_config(shell: State<'_, Shell>) -> Result<crate::events::ConfigReloaded> {
-    let services = Arc::clone(services(&shell)?);
-    blocking(move || services.reload()).await
-}
-
-/// 설정 폴더를 파일 관리자로 연다(config.md: MVP 설정 UI 는 파일 열기·다시 읽기).
-#[tauri::command]
-#[specta::specta]
-pub fn open_config_folder(shell: State<'_, Shell>) -> Result<()> {
-    let dir = services(&shell)?.runtime.paths().config_dir.clone();
-    let program = if cfg!(windows) { "explorer" } else { "open" };
-    std::process::Command::new(program)
-        .arg(&dir)
-        .spawn()
-        .map(drop)
-        .map_err(|e| e.to_string())
-}
-
 // --- 문제 해결 -------------------------------------------------------------------------------
 
 /// 내용 디버그 모드 상태(logging.md 「내용 디버그 모드」). 바뀌면 `content-debug-status` 이벤트로도 온다.
@@ -401,6 +456,39 @@ pub fn content_debug_status(shell: State<'_, Shell>) -> Result<ContentDebugStatu
     Ok(services(&shell)?.content_debug())
 }
 
+/// 진단 zip 의 입력. 설정 DB를 읽지 못한 채 떠 있어도 만든다(그 화면의 선택지 셋 중 하나다).
+fn diagnostics_source(shell: &State<'_, Shell>) -> Result<DiagnosticsSource> {
+    if let Some(recovery) = shell.recovery.get() {
+        return Ok(DiagnosticsSource::Recovery(recovery.clone()));
+    }
+    Ok(DiagnosticsSource::Services(Arc::clone(services(shell)?)))
+}
+
+enum DiagnosticsSource {
+    Services(Arc<Services>),
+    Recovery(crate::settings_db::Recovery),
+}
+
+impl DiagnosticsSource {
+    fn input(&self, include_content_logs: bool) -> talkloft_runtime::logging::DiagnosticsInput {
+        match self {
+            Self::Services(services) => services.diagnostics_input(include_content_logs),
+            Self::Recovery(recovery) => recovery.diagnostics_input(
+                diagnostics::app_lines(&crate::shell::app_facts_without_hotkeys()),
+                include_content_logs,
+                jiff::Zoned::now().date(),
+            ),
+        }
+    }
+
+    fn app(&self) -> Option<&tauri::AppHandle> {
+        match self {
+            Self::Services(services) => Some(&services.app),
+            Self::Recovery(_) => None,
+        }
+    }
+}
+
 /// 진단 zip 에 넣을 목록. 만들기 전에 보여 준다.
 #[tauri::command]
 #[specta::specta]
@@ -408,24 +496,24 @@ pub async fn diagnostics_preview(
     shell: State<'_, Shell>,
     include_content_logs: bool,
 ) -> Result<DiagnosticsPreview> {
-    let services = Arc::clone(services(&shell)?);
-    blocking(move || diagnostics::preview(&services.diagnostics_input(include_content_logs)))
-        .await?
+    let source = diagnostics_source(&shell)?;
+    blocking(move || diagnostics::preview(&source.input(include_content_logs))).await?
 }
 
 /// 저장 위치를 대화 상자로 묻고 zip 을 만든 뒤 파일 관리자에서 보인다. 취소하면 `None`.
 #[tauri::command]
 #[specta::specta]
 pub async fn export_diagnostics(
+    app: tauri::AppHandle,
     shell: State<'_, Shell>,
     include_content_logs: bool,
 ) -> Result<Option<DiagnosticsExported>> {
     use tauri_plugin_dialog::DialogExt;
-    let services = Arc::clone(services(&shell)?);
+    let source = diagnostics_source(&shell)?;
     blocking(move || {
+        let app = source.app().unwrap_or(&app);
         // 대화 상자를 기다리는 동안 메인 스레드를 막지 않게 블로킹 스레드에서 묻는다.
-        let Some(chosen) = services
-            .app
+        let Some(chosen) = app
             .dialog()
             .file()
             .set_title("진단 정보 저장")
@@ -437,8 +525,7 @@ pub async fn export_diagnostics(
         };
         let target =
             diagnostics::SaveTarget::from_dialog(chosen.into_path().map_err(|e| e.to_string())?);
-        let exported =
-            diagnostics::export(&services.diagnostics_input(include_content_logs), &target)?;
+        let exported = diagnostics::export(&source.input(include_content_logs), &target)?;
         if let Err(error) = diagnostics::reveal(&target.path) {
             tracing::warn!(%error, "diagnostics file not revealed");
         }

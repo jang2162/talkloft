@@ -7,6 +7,7 @@ mod eval;
 mod logging;
 mod models;
 mod output;
+mod settings;
 mod traces;
 
 /// 한국어·영어 개발 용어가 섞인 발화를 받아쓰는 talkloft의 CLI.
@@ -33,6 +34,8 @@ enum Command {
     },
     /// 진단 정보 내보내기 (D-24)
     Diagnostics(diagnostics::DiagnosticsArgs),
+    /// 설정 내보내기·가져오기·변경 기록·되돌리기 (D-27)
+    Settings(settings::SettingsArgs),
 }
 
 fn main() -> ExitCode {
@@ -53,6 +56,7 @@ fn main() -> ExitCode {
             }
         },
         Command::Diagnostics(args) => diagnostics::run(args),
+        Command::Settings(args) => settings::run(args),
     }
 }
 
@@ -89,6 +93,39 @@ mod tests {
                 "diagnostics",
                 "export",
                 "--include-content-logs",
+            ],
+            &[
+                "talkloft", "settings", "export", "--output", "out", "--json",
+            ],
+            &[
+                "talkloft",
+                "settings",
+                "export",
+                "-o",
+                "out",
+                "--only",
+                "config,profiles",
+                "--db",
+                "settings.db.unreadable-20261017-090000",
+            ],
+            &[
+                "talkloft",
+                "settings",
+                "import",
+                "a.yaml",
+                "dir",
+                "--merge",
+                "--yes",
+                "--data-dir",
+                "d",
+            ],
+            &["talkloft", "settings", "history", "--json"],
+            &[
+                "talkloft",
+                "settings",
+                "undo",
+                "01JAAAAAAAAAAAAAAAAAAAAAAA",
+                "--yes",
             ],
         ] {
             Cli::try_parse_from(args).unwrap_or_else(|e| panic!("{args:?}: {e}"));

@@ -7,8 +7,9 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
-	/**  시작에 실패했으면 그 이유(설정 파일 오류 위치 등). 정상이면 `None`. */
+	/**  시작에 실패했으면 그 이유. 정상이거나 설정 DB를 읽지 못한 것이면(그때는 [`settings_unreadable`]) `None`. */
 	startupError: () => __TAURI_INVOKE<string | null>("startup_error"),
+	/**  준비 상태. 설정 DB를 읽지 못해 받아쓰기를 시작하지 않았으면 할 일 「설정을 읽지 못함」 하나다. */
 	readiness: () => typedError<Readiness, string>(__TAURI_INVOKE("readiness")),
 	/**  알약 창이 뜰 때 지금 상태를 받는다(이벤트를 놓친 경우). */
 	pillState: () => typedError<PillState, string>(__TAURI_INVOKE("pill_state")),
@@ -35,7 +36,7 @@ export const commands = {
 	onboardingState: () => typedError<OnboardingState, string>(__TAURI_INVOKE("onboarding_state")),
 	recordOnboardingStep: (step: OnboardingStep, status: StepStatus) => typedError<OnboardingState, string>(__TAURI_INVOKE("record_onboarding_step", { step, status })),
 	completeOnboarding: () => typedError<OnboardingState, string>(__TAURI_INVOKE("complete_onboarding")),
-	/**  「설정 도우미 다시 실행」. 설정 파일은 건드리지 않는다. */
+	/**  「설정 도우미 다시 실행」. 설정은 건드리지 않는다. */
 	restartOnboarding: () => typedError<OnboardingState, string>(__TAURI_INVOKE("restart_onboarding")),
 	/**  권한 상태를 읽기만 한다. 요청 창은 띄우지 않는다(마이크는 음량 확인을 시작할 때 시스템이 묻는다). */
 	permissionStatus: () => __TAURI_INVOKE<Permissions>("permission_status"),
@@ -54,10 +55,25 @@ export const commands = {
 	cancelModelDownload: () => typedError<null, string>(__TAURI_INVOKE("cancel_model_download")),
 	/**  단축키 연습 화면에 보일 녹음 단축키. 결과와 처리 시간은 `dictation-finished` 이벤트로 온다. */
 	practiceInfo: () => typedError<PracticeInfo, string>(__TAURI_INVOKE("practice_info")),
-	/**  설정 폴더를 다시 읽는다(파일 감시가 2초마다 하는 것을 바로). 파일·키 저장소를 읽는 동안 기다린다. */
-	reloadConfig: () => typedError<ConfigReloaded, string>(__TAURI_INVOKE("reload_config")),
-	/**  설정 폴더를 파일 관리자로 연다(config.md: MVP 설정 UI 는 파일 열기·다시 읽기). */
-	openConfigFolder: () => typedError<null, string>(__TAURI_INVOKE("open_config_folder")),
+	/**  시작할 때 설정 DB를 읽지 못했으면 그 사유. 정상으로 떴으면 `None`. */
+	settingsUnreadable: () => __TAURI_INVOKE<{
+	/**  `corrupt`·`too_new`·`upgrade_failed`·`invalid`. */
+	kind: string,
+	/**  사유의 종류(「깨짐」·「더 새 판」·「판 올리기 실패」·「내용 오류」). */
+	label: string,
+	/**  내용 오류면 몫과 키 경로가 든 진단 줄. 값은 싣지 않는다(config.md 「검증과 오류 위치」). */
+	messages: string[],
+} | null>("settings_unreadable"),
+	/**  「기본값으로 초기화」: 원래 설정 DB를 `settings.db.unreadable-…` 로 옮겨 남기고 새로 만든 뒤 앱을 다시 시작한다. */
+	resetSettings: () => typedError<null, string>(__TAURI_INVOKE("reset_settings")),
+	/**
+	 *  「YAML 가져오기」: 몫 파일(`folder` 면 그 파일들이 든 폴더)을 고르게 하고, 먼저 검증해 통과하면 원래 설정 DB를 옮겨
+	 *  남긴 뒤 새로 만들어 넣고 앱을 다시 시작한다. 검증에 실패하면 아무것도 옮기지 않고 오류 위치를 돌려준다. 고르지 않으면
+	 *  `Ok(None)`.
+	 */
+	importSettings: (folder: boolean) => typedError<{
+	messages: string[],
+} | null, string>(__TAURI_INVOKE("import_settings", { folder })),
 	/**  내용 디버그 모드 상태(logging.md 「내용 디버그 모드」). 바뀌면 `content-debug-status` 이벤트로도 온다. */
 	contentDebugStatus: () => typedError<ContentDebugStatus, string>(__TAURI_INVOKE("content_debug_status")),
 	/**  진단 zip 에 넣을 목록. 만들기 전에 보여 준다. */
@@ -175,6 +191,11 @@ export type HotkeyFailure = {
 	error: string,
 };
 
+/**  가져오기가 검증에 실패했다. 화면은 이 줄들을 오류 위치로 보인다. */
+export type ImportFailed = {
+	messages: string[],
+};
+
 export type InputDevice = {
 	name: string,
 	is_default: boolean,
@@ -247,7 +268,7 @@ export type Notice =
 export type OnboardingMode = 
 /**  모든 단계를 차례로 보인다. */
 "full" | 
-/**  설정 파일을 사용자가 준비해 두었다. 할 일이 있는 단계만 보인다. */
+/**  이미 있는 설정 DB로 처음 켰다. 할 일이 있는 단계만 보인다. */
 "missing_only";
 
 /**  화면이 받는 안내 상태. */
@@ -325,7 +346,7 @@ export type PreviewEntry = {
 	/**  zip 안 경로(`logs/app-20261014.log`, `config/config.yaml`, `system.txt`). */
 	path: string,
 	bytes: number | null,
-	/**  평문 키가 없는지 확인할 수 없어 이유만 넣는 설정 파일. */
+	/**  넣지 않고 이유만 적는 설정 사본(평문 키가 없는지 확인할 수 없거나 설정 DB를 읽지 못함). */
 	withheld: boolean,
 };
 
@@ -338,6 +359,16 @@ export type Readiness = {
 
 /**  준비 상태가 바뀌었다(트레이와 설정 창이 함께 본다). */
 export type ReadinessChanged = Readiness;
+
+/**  화면에 보일 읽지 못한 사유. */
+export type SettingsUnreadable = {
+	/**  `corrupt`·`too_new`·`upgrade_failed`·`invalid`. */
+	kind: string,
+	/**  사유의 종류(「깨짐」·「더 새 판」·「판 올리기 실패」·「내용 오류」). */
+	label: string,
+	/**  내용 오류면 몫과 키 경로가 든 진단 줄. 값은 싣지 않는다(config.md 「검증과 오류 위치」). */
+	messages: string[],
+};
 
 export type StepStatus = "done" | "skipped";
 
@@ -352,13 +383,20 @@ export type Todo = {
 	step: OnboardingStep,
 };
 
-export type TodoItem = ({ kind: "accessibility_missing" }) & { detail?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "microphone_denied" }) & { detail?: never; model?: never; percent?: never; restart_suggested?: never } | 
+export type TodoItem = 
+/**
+ *  시작할 때 설정 DB를 읽지 못해 받아쓰기를 시작하지 않았다(config.md 「시작할 때 설정 DB를 읽지 못하면」). 이때는
+ *  이 할 일 하나만 센다 — 받아쓰기 흐름이 없어 권한·모델을 볼 자리가 없다. 누르면 설정 창의 그 화면이다.
+ */
+({ kind: "settings_unreadable"; 
+/**  사유의 종류(「깨짐」·「더 새 판」·「판 올리기 실패」·「내용 오류」). */
+label: string }) & { detail?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "accessibility_missing" }) & { detail?: never; label?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "microphone_denied" }) & { detail?: never; label?: never; model?: never; percent?: never; restart_suggested?: never } | 
 /**  아직 묻지 않았다(macOS). 녹음을 처음 열 때 시스템 창이 뜬다. */
-({ kind: "microphone_not_asked" }) & { detail?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "model_missing"; model: string }) & { detail?: never; percent?: never; restart_suggested?: never } | ({ kind: "model_downloading"; percent: number }) & { detail?: never; model?: never; restart_suggested?: never } | ({ kind: "model_loading" }) & { detail?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "model_failed"; detail: string }) & { model?: never; percent?: never; restart_suggested?: never } | 
+({ kind: "microphone_not_asked" }) & { detail?: never; label?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "model_missing"; model: string }) & { detail?: never; label?: never; percent?: never; restart_suggested?: never } | ({ kind: "model_downloading"; percent: number }) & { detail?: never; label?: never; model?: never; restart_suggested?: never } | ({ kind: "model_loading" }) & { detail?: never; label?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "model_failed"; detail: string }) & { label?: never; model?: never; percent?: never; restart_suggested?: never } | 
 /**  Silero VAD 모델 파일이 없다. `TALKLOFT_SILERO_MODEL` 로 파일을 주거나 `vad.backend: earshot` 으로 바꾼다. */
-({ kind: "vad_model_missing" }) & { detail?: never; model?: never; percent?: never; restart_suggested?: never } | 
+({ kind: "vad_model_missing" }) & { detail?: never; label?: never; model?: never; percent?: never; restart_suggested?: never } | 
 /**  접근성 권한은 있는데 단축키 감시를 시작하지 못했다. 앱 다시 시작을 권한다(onboarding.md 「권한 (macOS)」). */
-({ kind: "hotkeys_not_started"; detail: string; restart_suggested: boolean }) & { model?: never; percent?: never } | {
+({ kind: "hotkeys_not_started"; detail: string; restart_suggested: boolean }) & { label?: never; model?: never; percent?: never } | {
 	kind: "hotkey_failed",
 } & HotkeyFailure;
 

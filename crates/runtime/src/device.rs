@@ -36,6 +36,12 @@ pub fn ensure_device(store: &Store, data_dir: &Path, name: &str) -> Result<Devic
     register_and_publish(store, &path, name)
 }
 
+/// 이 기기 ID 를 읽기만 한다. 없으면 `None`. 기록 DB를 열지 않는다 — `talkloft settings import`·`undo` 가 설정 DB에
+/// 쓸 때 쓴다(설정 DB가 있으면 앱이 이미 이 파일을 만들었다).
+pub fn read_device_id(data_dir: &Path) -> Result<Option<DeviceId>, DeviceError> {
+    read_id(&data_dir.join(DEVICE_ID_FILE))
+}
+
 /// 「파일 없음」을 본 뒤에 부른다. 행을 만들고 그 ID 를 파일로 올린다. 그 사이 다른 프로세스(앱과 CLI 가
 /// 동시에 처음 뜬 경우)가 먼저 올렸으면 그 ID 를 따른다.
 fn register_and_publish(store: &Store, path: &Path, name: &str) -> Result<DeviceId, DeviceError> {

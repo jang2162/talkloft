@@ -13,11 +13,11 @@
 
 use std::collections::VecDeque;
 use std::fs;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use talkloft_config::{FileKind, Platform};
+use talkloft_config::settings::Change;
+use talkloft_config::{KeyPath, Platform};
 use talkloft_core::{
     AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, Cleaner, Outcome, ProviderError,
     RecordingSession, Sensitive, SttCapabilities, SttChain, SttProvider, SttRequest, SttResult,
@@ -26,7 +26,8 @@ use talkloft_core::{
 use talkloft_engine::supervisor::SupervisorOptions;
 use talkloft_runtime::logging::{self, LogKind, LogOptions};
 use talkloft_runtime::secrets::{MemorySecretStore, SecretStore};
-use talkloft_runtime::{Paths, Runtime, RuntimeOptions, Secrets};
+use talkloft_runtime::settings::Edit;
+use talkloft_runtime::{Paths, Runtime, RuntimeOptions, Secrets, SettingsSource};
 use talkloft_store::{
     CorrectionSource, NewCorrection, PromptVersionSource, SensitiveText, UtteranceMode,
     UtteranceStatus,
@@ -101,20 +102,23 @@ impl SttProvider for CanaryStt {
     }
 }
 
-fn edit(path: &Path, edit: impl FnOnce(String) -> String) {
-    let text = fs::read_to_string(path).unwrap();
-    let edited = edit(text.clone());
-    assert_ne!(edited, text, "{} 를 고치지 못했다", path.display());
-    fs::write(path, edited).unwrap();
+/// 설정 화면 한 칸처럼 기기 설정 키 하나를 쓰기 경로로 바꾼다.
+fn set(runtime: &Runtime, path: &str, value: serde_json::Value) {
+    runtime
+        .write_settings(Edit::Screen(Change::SetKey {
+            path: KeyPath::parse(path),
+            value,
+        }))
+        .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn canary_utterance_reaches_only_the_content_log() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = Paths::new(dir.path().join("config"), dir.path().join("data"));
+    let paths = Paths::new(dir.path().join("data"));
     let logs_dir = paths.data_dir.join("logs");
 
-    // 앱과 같은 순서: 로그를 먼저 걸고(설정 파일이 아직 없어 기본값) runtime 을 띄운다. 수준은 `TALKLOFT_LOG=trace`
+    // 앱과 같은 순서: 로그를 먼저 걸고(설정 DB가 아직 없어 기본값) runtime 을 띄운다. 수준은 `TALKLOFT_LOG=trace`
     // 와 같게 가장 자세히 둔다.
     let options = LogOptions::new(LogKind::App, &logs_dir, &Default::default())
         .with_directives(Some("trace".to_owned()));
@@ -129,12 +133,13 @@ async fn canary_utterance_reaches_only_the_content_log() {
         secrets,
         resource_dir: None,
         engine: SupervisorOptions::default(),
+        settings: SettingsSource::Database,
     })
     .unwrap();
-    assert!(!report.created_files.is_empty(), "첫 실행이어야 한다");
+    assert!(report.settings_created, "첫 실행이어야 한다");
     assert!(!logging.content().is_active());
 
-    // 사람이 설정 파일을 고친다: LLM 체인을 로컬 제공자 하나로, 그 주소를 가짜 서버로, 추론 끄기(`reasoning_effort`,
+    // 사람이 설정을 바꾼다: LLM 체인을 로컬 제공자 하나로, 그 주소를 가짜 서버로, 추론 끄기(`reasoning_effort`,
     // 결정 3)를 켜고, 내용 디버그 모드를 1시간.
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -153,26 +158,21 @@ async fn canary_utterance_reaches_only_the_content_log() {
         .mount(&server)
         .await;
     let until = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1);
-    edit(
-        &paths.config_dir.join(FileKind::Config.file_name()),
-        |text| {
-            text.replacen("chain: [anthropic-fast, local]", "chain: [local]", 1)
-                .replacen(
-                    "base_url: http://localhost:11434/v1",
-                    &format!("base_url: {}/v1", server.uri()),
-                    1,
-                )
-                .replacen(
-                    "model: qwen3:8b\n",
-                    "model: qwen3:8b\n      reasoning_effort: none\n",
-                    1,
-                )
-                .replacen(
-                    "content_debug_until: null",
-                    &format!("content_debug_until: \"{until}\""),
-                    1,
-                )
-        },
+    set(&runtime, "llm.chain", serde_json::json!(["local"]));
+    set(
+        &runtime,
+        "llm.providers.local.base_url",
+        serde_json::json!(format!("{}/v1", server.uri())),
+    );
+    set(
+        &runtime,
+        "llm.providers.local.reasoning_effort",
+        serde_json::json!("none"),
+    );
+    set(
+        &runtime,
+        "logging.content_debug_until",
+        serde_json::json!(until.to_string()),
     );
     let outcome = runtime.reload();
     assert!(outcome.applied, "{:?}", outcome.diagnostics);

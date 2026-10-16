@@ -51,17 +51,18 @@ function ContentDebugBody({ status }: { status: ContentDebugStatus }) {
       ) : (
         <p>꺼져 있어요. 받아쓴 내용은 로그에 남지 않아요.</p>
       )}
-      {/* 켜고 끄는 버튼은 아직 없다: 앱이 설정 파일에 시각을 써 넣는 것은 규칙 6 의 예외로 정해지지 않았다. */}
+      {/* 켜기·끄기 버튼은 구현 안내 작업 14 가 쓰기 경로(`Edit::ContentDebug`)로 만든다. 그때까지는 내보내 고친 뒤 가져온다. */}
       <p className="meta">
-        켜려면 <code>config.yaml</code> 의 <code>{status.key}</code> 에 끝나는 시각을 적고 저장하세요
-        (예: <code>"2026-10-14T15:00:00+09:00"</code>, 1시간이나 24시간 뒤). 끄려면 <code>null</code> 로
-        되돌려요. 시각이 지나면 저절로 꺼지고, 내용 로그는 꺼진 뒤 24시간이 지나면 지워져요.
+        켜려면 <code>talkloft settings export</code> 로 내보낸 <code>config.yaml</code> 의 <code>{status.key}</code> 에 끝나는
+        시각을 적고(예: <code>"2026-10-14T15:00:00+09:00"</code>, 1시간이나 24시간 뒤) <code>talkloft settings import</code> 로
+        넣으세요. 끄려면 <code>null</code> 로 되돌려 넣어요. 시각이 지나면 저절로 꺼지고, 내용 로그는 꺼진 뒤 24시간이 지나면
+        지워져요.
       </p>
     </>
   );
 }
 
-function Diagnostics() {
+export function Diagnostics() {
   const [includeContent, setIncludeContent] = useState(false);
   const [preview, setPreview] = useState<DiagnosticsPreview | null>(null);
   const [result, setResult] = useState<DiagnosticsExported | null>(null);
@@ -89,7 +90,7 @@ function Diagnostics() {
   return (
     <>
       <h2>진단 정보 내보내기</h2>
-      <p>로그·설정 파일·시스템 정보를 zip 파일 하나로 만들어요. 어디에도 보내지 않아요.</p>
+      <p>로그·설정 사본·시스템 정보를 zip 파일 하나로 만들어요. 어디에도 보내지 않아요.</p>
       {!preview ? (
         <div className="actions">
           <button type="button" className="secondary" onClick={() => showPreview(includeContent)}>
@@ -102,7 +103,7 @@ function Diagnostics() {
             {preview.entries.map((e) => (
               <li key={e.path}>
                 <code>{e.path}</code>
-                {e.withheld ? " (평문 키가 있을 수 있어 이유만 넣어요)" : ""}
+                {e.withheld ? " (설정 사본 대신 이유만 넣어요)" : ""}
               </li>
             ))}
           </ul>

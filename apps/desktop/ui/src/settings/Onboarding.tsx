@@ -34,8 +34,8 @@ import { Badge, ErrorState, go, isMac, Loading, ReadinessList } from "./shared";
 /**
  * 첫 실행 안내(onboarding.md 「단계」 중 1단계 범위: 1~5, 8). 모든 단계는 건너뛸 수 있다.
  *
- * 설정 파일에 값을 쓰는 일(3단계 입력 장치, 5단계 단축키 바꾸기, 저사양 기기의 모델)은 하지 않고 고칠 키를 안내만 한다
- * — 앱이 설정 파일을 고쳐 쓰는 예외가 아직 정해지지 않았다(구현 안내 규칙 6, 판단 기록의 사용자 결정 17).
+ * 설정에 값을 쓰는 일(3단계 입력 장치, 5단계 단축키 바꾸기, 저사양 기기의 모델)은 아직 하지 않고 고칠 키를 안내만 한다
+ * — 쓰기 경로로 저장하는 것은 구현 안내 작업 13(첫 실행 안내의 값 저장)이다. 그때까지는 `talkloft settings` 로 바꾼다.
  */
 export function Onboarding({ step, readiness }: { step: string | null; readiness: Readiness | null }) {
   const [state, setState] = useState<OnboardingState | null>(null);
@@ -322,7 +322,8 @@ function MicrophoneStep() {
             })}
           </ul>
           <p className="hint">
-            다른 장치를 쓰려면 <code>config.yaml</code> 의 <code>audio.input_device</code> 에 장치 이름을 적고 저장하세요.
+            다른 장치를 쓰려면 <code>talkloft settings export</code> 로 내보낸 <code>config.yaml</code> 의{" "}
+            <code>audio.input_device</code> 에 장치 이름을 적고 <code>talkloft settings import</code> 로 넣으세요.
             지금 값은 <code>{devices.data.configured}</code> 예요.
           </p>
         </>
@@ -398,7 +399,8 @@ function ModelStep() {
           {s.low_spec_alternative && lowSpec && (
             <p>
               느리면 더 작은 {s.low_spec_alternative.name}({bytes(s.low_spec_alternative.size_bytes)})를 써 보세요.{" "}
-              <code>config.yaml</code> 에서 <code>{lowSpec}</code> 로 바꾸고 저장하면 돼요.
+              <code>talkloft settings export</code> 로 내보낸 <code>config.yaml</code> 에서 <code>{lowSpec}</code> 로 바꾸고{" "}
+              <code>talkloft settings import</code> 로 넣으면 돼요.
             </p>
           )}
         </div>
@@ -485,8 +487,9 @@ function PracticeStep({ readiness }: { readiness: Readiness | null }) {
         </ul>
       )}
       <p className="hint">
-        다른 키를 쓰려면 <code>config.yaml</code> 의 <code>hotkeys.record.keys</code>(방식은 <code>hotkeys.record.mode</code>)를
-        고치고 저장하세요.
+        다른 키를 쓰려면 <code>talkloft settings export</code> 로 내보낸 <code>config.yaml</code> 의{" "}
+        <code>hotkeys.record.keys</code>(방식은 <code>hotkeys.record.mode</code>)를 고치고 <code>talkloft settings import</code>{" "}
+        로 넣으세요.
       </p>
     </>
   );

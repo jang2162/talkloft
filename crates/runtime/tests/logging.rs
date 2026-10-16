@@ -13,11 +13,13 @@ use std::time::{Duration, Instant};
 
 use jiff::Zoned;
 use talkloft_config::config_file::{LogLevel, LoggingConfig};
+use talkloft_config::settings::{ExportFile, Part};
 use talkloft_core::Sensitive;
 use talkloft_runtime::logging::{
-    self, Clock, DiagnosticsInput, LogKind, LogOptions, plan_diagnostics, replace_diagnostics,
-    write_diagnostics,
+    self, Clock, DiagnosticsInput, LogKind, LogOptions, SettingsCopy, plan_diagnostics,
+    replace_diagnostics, write_diagnostics,
 };
+use talkloft_runtime::settings::UnreadableKind;
 
 /// 이 문자열이 일반 로그 어디에서도 보이면 내용이 샌 것이다.
 const CANARY: &str = "카나리아-c4f1e9 받아쓴 비밀 문장";
@@ -632,38 +634,37 @@ hotkeys:
 
 struct DiagnosticsFixture {
     _tmp: tempfile::TempDir,
-    config_dir: PathBuf,
     data_dir: PathBuf,
+}
+
+/// 설정 DB를 내보낸 사본. 내보내기는 이미 가리지만, 진단 사본은 그 위에서 한 번 더 거른다 — 그 거르기를 보려고
+/// 가리지 않은 평문 키가 든 글을 사본으로 넣는다.
+fn exported_settings() -> SettingsCopy {
+    let file = |part, text: &str| ExportFile {
+        part,
+        text: text.to_owned(),
+    };
+    SettingsCopy::Exported(vec![
+        file(Part::Config, CONFIG_WITH_PLAINTEXT_KEYS),
+        // YAML 로 읽을 수 없는 사본. 확인할 수 없으니 통째로 빠져야 한다.
+        file(
+            Part::Profiles,
+            "version: 1\napi_key: [sk-broken-5b7c\n  : :\n",
+        ),
+        file(Part::Dictionary, "version: 1\n"),
+        file(Part::PromptRules, "규칙\n"),
+        file(Part::PromptStyles, "version: 1\ntoken: sk-style-5b7c\n"),
+    ])
 }
 
 fn diagnostics_fixture() -> DiagnosticsFixture {
     let tmp = tempfile::tempdir().unwrap();
-    let config_dir = tmp.path().join("config");
     let data_dir = tmp.path().join("data");
     let logs = data_dir.join("logs");
-    for dir in [
-        config_dir.join("prompts/.history"),
-        logs.clone(),
-        data_dir.join("audio"),
-    ] {
+    for dir in [logs.clone(), data_dir.join("audio")] {
         fs::create_dir_all(dir).unwrap();
     }
-    fs::write(config_dir.join("config.yaml"), CONFIG_WITH_PLAINTEXT_KEYS).unwrap();
-    // 검증이 거부할 깨진 YAML. 확인할 수 없으니 통째로 빠져야 한다.
-    fs::write(
-        config_dir.join("profiles.yaml"),
-        "version: 1\napi_key: [sk-broken-5b7c\n  : :\n",
-    )
-    .unwrap();
-    fs::write(
-        config_dir.join("prompts/styles.yaml"),
-        "version: 1\ntoken: sk-style-5b7c\n",
-    )
-    .unwrap();
-    fs::write(config_dir.join("dictionary.yaml"), "version: 1\n").unwrap();
-    fs::write(config_dir.join("prompts/rules.md"), "규칙\n").unwrap();
-    fs::write(config_dir.join("prompts/.history/rules-1.md"), "옛 규칙\n").unwrap();
-    fs::write(config_dir.join("secrets.txt"), "other file\n").unwrap();
+    fs::write(data_dir.join("settings.db"), "sqlite").unwrap();
     fs::write(data_dir.join("talkloft.db"), "sqlite").unwrap();
     fs::write(data_dir.join("talkloft.db-wal"), "wal").unwrap();
     fs::write(data_dir.join("audio/0001.wav"), "RIFF").unwrap();
@@ -675,7 +676,6 @@ fn diagnostics_fixture() -> DiagnosticsFixture {
     fs::write(logs.join("notes.txt"), "not a log\n").unwrap();
     DiagnosticsFixture {
         _tmp: tmp,
-        config_dir,
         data_dir,
     }
 }
@@ -683,7 +683,7 @@ fn diagnostics_fixture() -> DiagnosticsFixture {
 fn diagnostics_input(f: &DiagnosticsFixture, include_content_logs: bool) -> DiagnosticsInput {
     DiagnosticsInput {
         logs_dir: f.data_dir.join("logs"),
-        config_dir: f.config_dir.clone(),
+        settings: exported_settings(),
         system: vec![
             ("os".to_owned(), "macos".to_owned()),
             ("app_version".to_owned(), "0.1.0".to_owned()),
@@ -731,7 +731,8 @@ fn diagnostics_plan_lists_entries_before_export() {
     );
     // 내용 디버그 로그는 빠지지만, 사용자가 고를 수 있게 있다는 것은 알린다.
     assert_eq!(plan.available_content_logs.len(), 1);
-    assert!(!plan.excluded.is_empty());
+    assert!(plan.excluded.iter().any(|e| e.contains("설정 DB 파일")));
+    assert!(plan.excluded.iter().any(|e| e.contains("변경 기록")));
 
     let with_content = plan_diagnostics(&diagnostics_input(&f, true)).unwrap();
     assert!(
@@ -818,4 +819,36 @@ fn diagnostics_export_writes_exactly_the_plan_and_masks_plaintext_keys() {
         .unwrap()
         .1;
     assert_eq!(content, CANARY);
+}
+
+#[test]
+fn a_missing_or_unreadable_settings_db_leaves_only_the_reason_kind() {
+    let f = diagnostics_fixture();
+    for (copy, expected) in [
+        (SettingsCopy::Missing, "없다"),
+        (
+            SettingsCopy::Unreadable(UnreadableKind::TooNew),
+            "읽지 못했다(더 새 판)",
+        ),
+    ] {
+        let mut input = diagnostics_input(&f, false);
+        input.settings = copy;
+        let plan = plan_diagnostics(&input).unwrap();
+        let config: Vec<_> = plan
+            .entries
+            .iter()
+            .filter(|e| e.archive_path.starts_with("config/"))
+            .map(|e| e.archive_path.as_str())
+            .collect();
+        assert_eq!(config, ["config/settings.withheld.txt"]);
+        let out = f.data_dir.join(format!("d-{expected}.zip"));
+        write_diagnostics(&plan, &out).unwrap();
+        let entries = zip_entries(&out);
+        let notice = &entries
+            .iter()
+            .find(|(n, _)| n == "config/settings.withheld.txt")
+            .unwrap()
+            .1;
+        assert!(notice.contains(expected), "{notice}");
+    }
 }

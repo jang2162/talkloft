@@ -1,8 +1,9 @@
 //! 내용 디버그 모드의 상태(logging.md 「내용 디버그 모드」): 설정 창의 「문제 해결」 절과 트레이 표시가 쓴다.
 //!
-//! 켜고 끄는 것은 `config.yaml` 의 `logging.content_debug_until` 을 사람이 고쳐서 한다. 앱이 그 키를 써 넣는
-//! 버튼은 두지 않는다 — 규칙 6(앱은 설정 파일을 고쳐 쓰지 않는다)의 예외로 정해지지 않았다(사용자 결정 17 과
-//! 함께 정한다). 끝 시각이 지나면 [`ContentLog`] 가 기록을 버리고, 이 상태도 꺼짐으로 바뀐다.
+//! 켜고 끄는 것은 설정 `logging.content_debug_until`(끝 시각)이다. 설정 창 「문제 해결」의 켜기(1시간·24시간)·끄기
+//! 버튼이 쓰기 경로(`Services::write_settings` 에 `Edit::ContentDebug`)로 그 키를 쓴다(D-27, 구현 안내 작업 14).
+//! 버튼 화면이 생기기 전에는 `talkloft settings export` 로 내보내 고친 뒤 `import` 로 넣는다. 끝 시각이 지나도 앱이
+//! 값을 지우지 않는다(config.md 「쓰기 경로」): [`ContentLog`] 가 기록을 버리고, 이 상태도 꺼짐으로 바뀐다.
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;

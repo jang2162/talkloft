@@ -52,3 +52,32 @@ impl Sandbox {
         }
     }
 }
+
+/// 앱이 처음 뜰 때 만드는 것과 같은 설정 DB(그 OS 처음 값)와 `device_id` 를 `data_dir` 에 만들고, 기기 설정 키를
+/// 설정 화면 한 칸처럼 바꾼다. CLI 는 설정 DB를 만들지 않으므로 시험이 앱 대신 만든다.
+#[allow(dead_code)]
+pub fn settings_db(data_dir: &Path, keys: &[(&str, serde_json::Value)]) -> PathBuf {
+    use talkloft_config::settings::Change;
+    use talkloft_runtime::settings::{Edit, SettingsDb};
+
+    std::fs::create_dir_all(data_dir).unwrap();
+    let device = "01JAAAAAAAAAAAAAAAAAAAAAAA";
+    std::fs::write(
+        data_dir.join(talkloft_runtime::device::DEVICE_ID_FILE),
+        device,
+    )
+    .unwrap();
+    let path = talkloft_store::SettingsStore::path_in(data_dir);
+    let platform = talkloft_config::Platform::current();
+    let mut db = SettingsDb::open(&path, platform, device.parse().unwrap())
+        .unwrap()
+        .db;
+    for (key, value) in keys {
+        db.write(Edit::Screen(Change::SetKey {
+            path: talkloft_config::KeyPath::parse(key),
+            value: value.clone(),
+        }))
+        .unwrap();
+    }
+    path
+}

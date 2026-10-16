@@ -58,6 +58,8 @@ handy-keys.workspace = true
 windows = { workspace = true, features = ["Win32_System_SystemInformation", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+# 설정 DB를 일부러 망가뜨려(판 올리기, 깨진 테이블) 「읽지 못함」 선택지를 시험한다.
+rusqlite.workspace = true
 tempfile.workspace = true
 zip.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "test-util"] }

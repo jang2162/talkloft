@@ -7,16 +7,17 @@
 //! 구독자를 전역으로 건다.
 
 use std::ffi::OsString;
-use std::fs;
 use std::io::Write;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use secrecy::SecretString;
-use talkloft_config::{FileKind, Platform};
+use serde_json::json;
+use talkloft_config::settings::Change;
+use talkloft_config::{KeyPath, Platform};
 use talkloft_engine::supervisor::SupervisorOptions;
 use talkloft_runtime::secrets::{MemorySecretStore, SecretStore};
-use talkloft_runtime::{Paths, Runtime, RuntimeOptions, Secrets};
+use talkloft_runtime::settings::Edit;
+use talkloft_runtime::{Paths, Runtime, RuntimeOptions, Secrets, SettingsSource};
 
 const CANARY: &str = "sk-ant-CANARY-runtime-9b3e";
 
@@ -32,12 +33,6 @@ impl Write for Sink {
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
-}
-
-fn edit_config(root: &Path, edit: impl FnOnce(String) -> String) {
-    let path = root.join("config").join(FileKind::Config.file_name());
-    let text = fs::read_to_string(&path).unwrap();
-    fs::write(&path, edit(text)).unwrap();
 }
 
 #[test]
@@ -56,30 +51,36 @@ fn api_keys_never_reach_logs_or_debug_output() {
         .set("anthropic", &SecretString::from(CANARY.to_owned()))
         .unwrap();
     let options = RuntimeOptions {
-        paths: Paths::new(dir.path().join("config"), dir.path().join("data")),
+        paths: Paths::new(dir.path().join("data")),
         platform: Platform::MacOs,
         secrets: Secrets::new(Arc::clone(&store) as Arc<dyn SecretStore>, |name| {
             (name == "TALKLOFT_TEST_OPENAI").then(|| OsString::from(CANARY))
         }),
         resource_dir: None,
         engine: SupervisorOptions::default(),
+        settings: SettingsSource::Database,
     };
 
     let (runtime, report) = Runtime::start(options).unwrap();
     assert!(report.key_problems.is_empty());
     // env: 참조로 바꾼 제공자와, 키가 사라진 제공자도 함께 거친다.
-    edit_config(dir.path(), |text| {
-        text.replacen(
-            "api_key: keychain:openai",
-            "api_key: env:TALKLOFT_TEST_OPENAI",
-            1,
-        )
-        .replacen(
-            "chain: [anthropic-fast, local]",
-            "chain: [anthropic-fast, openai-fast, local]",
-            1,
-        )
-    });
+    for (path, value) in [
+        (
+            "llm.providers.openai-fast.api_key",
+            json!("env:TALKLOFT_TEST_OPENAI"),
+        ),
+        (
+            "llm.chain",
+            json!(["anthropic-fast", "openai-fast", "local"]),
+        ),
+    ] {
+        runtime
+            .write_settings(Edit::Screen(Change::SetKey {
+                path: KeyPath::parse(path),
+                value,
+            }))
+            .unwrap();
+    }
     let outcome = runtime.reload();
     assert!(outcome.applied, "{:?}", outcome.diagnostics);
     store.delete("anthropic").unwrap();

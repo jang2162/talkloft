@@ -77,6 +77,8 @@ export function noticeTone(notice: Notice): Tone {
 
 export function todoText(item: TodoItem): string {
   switch (item.kind) {
+    case "settings_unreadable":
+      return `설정을 읽지 못해 받아쓰기를 시작하지 않았어요(${item.label})`;
     case "accessibility_missing":
       return "접근성 권한이 없어요";
     case "microphone_denied":

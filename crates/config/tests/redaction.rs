@@ -1,9 +1,7 @@
 //! 프롬프트 내용과 창 제목 정규식이 `Debug`로 새지 않는지 본다(구현 안내 규칙 3).
 //! 소비자가 `tracing::debug!(?config_set)`처럼 통째로 찍어도 내용은 나가지 않아야 한다.
 
-use std::sync::Arc;
-
-use talkloft_config::{ConfigSet, FileKind, LoadError, Platform, Sources, reload};
+use talkloft_config::{ConfigSet, FileKind, Platform, Sources};
 
 const CANARY: &str = "CANARY";
 
@@ -57,14 +55,6 @@ fn redacted_debug_keeps_structure_visible() {
         debug.contains(&format!("<redacted len={instructions}>")),
         "{debug}"
     );
-}
-
-#[test]
-fn reload_debug_hides_prompt_content() {
-    let previous = Arc::new(load());
-    let outcome = reload(&previous, Err(LoadError::Invalid(Default::default())));
-    let debug = format!("{outcome:?}");
-    assert!(!debug.contains(CANARY), "{debug}");
 }
 
 /// 설정 DB 값 타입도 같은 내용을 `serde_json` 값으로 든다. 쓰기 경로가 `?change`·`?imported`를 찍어도 지시문·공통

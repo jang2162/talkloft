@@ -1,0 +1,650 @@
+//! 설정 DB(`settings.db`, D-27): 시작할 때 열기, 쓰기 경로, 다른 프로세스가 쓴 변경 다시 읽기, 읽지 못했을 때의
+//! 선택지, CLI 의 읽기 전용 읽기.
+//!
+//! 원본은 docs/guides/design/config.md 「불러오기, 검증, 변경 반영」·「YAML 가져오기·내보내기」·「CLI가 설정을
+//! 읽는 자리」. 행 읽기·쓰기와 트랜잭션은 talkloft-store, 값의 모양·검증·가져오기는 talkloft-config 가 하고, 여기는
+//! 둘을 잇는다(행 ↔ 값은 [`rows`]).
+
+pub mod rows;
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::{Map, Value};
+use talkloft_config::config_file::LoggingConfig;
+use talkloft_config::settings::{
+    Change, EditError, ImportFile, ImportMode, ImportOptions, Imported, Part, PartValue, Preview,
+    Settings, import, initial_settings, preview,
+};
+use talkloft_config::{ConfigSet, Diagnostic, Diagnostics, Platform};
+use talkloft_store::{
+    DeviceId, SettingsChange, SettingsChangeId, SettingsChangeSource, SettingsOpenError,
+    SettingsStore,
+};
+
+use rows::{settings_from_rows, write_rows};
+
+/// 「읽지 못함」의 종류(config.md 「시작할 때 설정 DB를 읽지 못하면」). 사유의 종류만 보이고 오류 내용은 진단 정보에
+/// 싣지 않는다(logging.md 「충돌 기록과 진단 정보 내보내기」).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnreadableKind {
+    /// 파일을 열 수 없거나 SQLite DB가 아니다. 열린 뒤 행을 읽다 난 SQLite 오류도 여기다.
+    Corrupt,
+    /// 더 새 판 앱이 만든 DB다.
+    TooNew,
+    /// 판을 올리다(또는 올리기 전 백업하다) 실패했다.
+    UpgradeFailed,
+    /// 행의 값을 읽을 수 없거나 검증에 실패했다. 진단에 몫과 키 경로가 있다.
+    Invalid,
+    /// CLI 만: 아직 이 판까지 올리지 않은 DB다. CLI 는 판을 올리지 않는다(config.md 「CLI가 설정을 읽는 자리」).
+    TooOld,
+}
+
+impl UnreadableKind {
+    /// 화면·`system.txt` 에 보이는 이름.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Corrupt => "깨짐",
+            Self::TooNew => "더 새 판",
+            Self::UpgradeFailed => "판 올리기 실패",
+            Self::Invalid => "내용 오류",
+            Self::TooOld => "옛 판",
+        }
+    }
+
+    /// 기계용 이름(`--json`, 화면 바인딩).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Corrupt => "corrupt",
+            Self::TooNew => "too_new",
+            Self::UpgradeFailed => "upgrade_failed",
+            Self::Invalid => "invalid",
+            Self::TooOld => "too_old",
+        }
+    }
+}
+
+/// 설정 DB를 읽지 못했다. 값은 싣지 않는다: 진단 메시지는 config 가 값을 가리고, store 오류는 SQLite 문구뿐이다.
+#[derive(Debug)]
+pub struct Unreadable {
+    pub kind: UnreadableKind,
+    /// 내용 오류의 진단(몫과 키 경로). 다른 종류는 비어 있다.
+    pub diagnostics: Diagnostics,
+    detail: String,
+}
+
+impl Unreadable {
+    fn new(kind: UnreadableKind, detail: impl fmt::Display) -> Self {
+        Self {
+            kind,
+            diagnostics: Diagnostics::default(),
+            detail: detail.to_string(),
+        }
+    }
+
+    fn invalid(diagnostics: Diagnostics) -> Self {
+        Self::from_diagnostics(UnreadableKind::Invalid, diagnostics)
+    }
+
+    pub(crate) fn from_diagnostics(kind: UnreadableKind, diagnostics: Diagnostics) -> Self {
+        Self {
+            kind,
+            detail: diagnostics.to_string(),
+            diagnostics,
+        }
+    }
+
+    fn from_open(error: SettingsOpenError) -> Self {
+        let kind = match &error {
+            SettingsOpenError::Unreadable(_) | SettingsOpenError::Missing => {
+                UnreadableKind::Corrupt
+            }
+            SettingsOpenError::TooNew { .. } => UnreadableKind::TooNew,
+            SettingsOpenError::UpgradeFailed(_) => UnreadableKind::UpgradeFailed,
+            SettingsOpenError::TooOld { .. } => UnreadableKind::TooOld,
+        };
+        Self::new(kind, error)
+    }
+}
+
+impl fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "설정 DB를 읽지 못했다({}): {}",
+            self.kind.label(),
+            self.detail
+        )
+    }
+}
+
+impl std::error::Error for Unreadable {}
+
+/// 저장된 값과, 그것에 앱 기본값을 채워 검증한 설정.
+#[derive(Debug, Clone)]
+pub struct LoadedSettings {
+    pub settings: Settings,
+    pub set: Arc<ConfigSet>,
+    /// 경고(사전 중복, `stats.prices` 등). 쓰고 알린다.
+    pub warnings: Vec<Diagnostic>,
+}
+
+impl LoadedSettings {
+    /// 저장된 값을 읽어 검증한다. 읽지 못한 행이 있거나 검증에 실패하면 그 진단.
+    pub fn check(settings: Settings, platform: Platform) -> Result<Self, Diagnostics> {
+        let loaded = settings.to_config_set(platform)?;
+        Ok(Self {
+            settings,
+            set: Arc::new(loaded.value),
+            warnings: loaded.warnings,
+        })
+    }
+}
+
+/// 설정을 바꾸는 여섯 길(config.md 「쓰기 경로」). 모두 [`write`] 하나를 지난다.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Edit {
+    /// 설정 화면의 한 칸.
+    Screen(Change),
+    /// 첫 실행 안내(입력 장치, 저사양 기기의 모델, 단축키).
+    Onboarding(Change),
+    /// 내용 디버그 켜기·끄기(`logging.content_debug_until`).
+    ContentDebug(Change),
+    /// YAML 가져오기(`talkloft_config::settings::import` 의 [`Imported::change`]).
+    Import(Change),
+    /// 에이전트 제안 적용(D-17 `propose → 확인 → apply`).
+    AgentApply(Change),
+    /// 변경 기록 하나의 이전 값으로 그 몫들을 되돌린다.
+    Undo(SettingsChangeId),
+}
+
+impl Edit {
+    /// 변경 기록을 남기는 길. 화면·첫 실행 안내·내용 디버그 버튼은 한 칸씩 바꾸고 그 자리에서 다시 고칠 수 있어
+    /// 남기지 않는다(config.md 「쓰기 경로」).
+    fn recorded(&self) -> Option<SettingsChangeSource> {
+        match self {
+            Self::Screen(_) | Self::Onboarding(_) | Self::ContentDebug(_) => None,
+            Self::Import(_) => Some(SettingsChangeSource::Import),
+            Self::AgentApply(_) => Some(SettingsChangeSource::AgentApply),
+            Self::Undo(_) => Some(SettingsChangeSource::Undo),
+        }
+    }
+}
+
+/// 쓰기 결과.
+#[derive(Debug, Clone)]
+pub struct Written {
+    /// 커밋한 설정. 실행 중 설정을 이것으로 바꾼다.
+    pub loaded: LoadedSettings,
+    /// 남긴 변경 기록(가져오기·에이전트 적용·되돌리기).
+    pub change: Option<SettingsChange>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum WriteError {
+    /// 저장된 행을 읽지 못했다. 바꿀 것을 얹을 바탕이 없어 쓰지 않았다.
+    #[error("저장된 설정을 읽지 못해 아무것도 쓰지 않았다:\n{0}")]
+    Stored(Diagnostics),
+    #[error(transparent)]
+    Edit(#[from] EditError),
+    /// 바꾼 뒤의 설정 전체가 검증에 실패했다. 아무것도 쓰지 않았다.
+    #[error("설정 검증에 실패해 아무것도 쓰지 않았다:\n{0}")]
+    Invalid(Diagnostics),
+    #[error("변경 기록 `{0}` 이 없다(최근 50개만 남는다)")]
+    UnknownChange(SettingsChangeId),
+    #[error("변경 기록 `{0}` 의 이전 값을 읽지 못했다")]
+    BadChange(SettingsChangeId),
+    #[error("설정 DB: {0}")]
+    Store(#[from] talkloft_store::Error),
+}
+
+/// 쓰기 경로(config.md 「쓰기 경로」). 쓰기 잠금(`BEGIN IMMEDIATE`)을 잡고 지금 행을 다시 읽어 바꿀 것을 얹고, 설정
+/// 전체를 가져오기와 같은 함수로 검증한 뒤, 통과하면 행과 변경 기록을 쓰고 커밋한다. 오류면 아무것도 쓰지 않는다.
+///
+/// 잠금을 잡은 뒤 다시 읽어 얹으므로 앱과 CLI 가 같은 때 써도 한쪽 변경을 덮어 잃지 않는다. 실행 중 설정을 바꾸는
+/// 것은 부르는 쪽(앱의 `Runtime::write_settings`)이 커밋한 뒤에 한다.
+pub fn write(
+    store: &mut SettingsStore,
+    device_id: DeviceId,
+    platform: Platform,
+    edit: Edit,
+) -> Result<Written, WriteError> {
+    let recorded = edit.recorded();
+    store.write(device_id, |w| {
+        let rows = w.read_all()?;
+        let (before, problems) = settings_from_rows(&rows);
+        if !problems.is_empty() {
+            return Err(WriteError::Stored(Diagnostics(problems)));
+        }
+        let (change, parts) = match edit {
+            Edit::Screen(change)
+            | Edit::Onboarding(change)
+            | Edit::ContentDebug(change)
+            | Edit::Import(change)
+            | Edit::AgentApply(change) => {
+                let parts = parts_of(&change);
+                (change, parts)
+            }
+            Edit::Undo(id) => {
+                let record = w
+                    .get_change(&id)?
+                    .ok_or_else(|| WriteError::UnknownChange(id))?;
+                undo_change(&record)?
+            }
+        };
+        let mut after = before.clone();
+        after.apply(&change)?;
+        let loaded = LoadedSettings::check(after, platform).map_err(WriteError::Invalid)?;
+        let change = match recorded {
+            Some(source) => {
+                let names: Vec<&str> = parts.iter().map(|part| part.name()).collect();
+                Some(w.record_change(source, &names, &before_json(&before, &parts))?)
+            }
+            None => None,
+        };
+        write_rows(w, &rows, &loaded.settings)?;
+        Ok(Written { loaded, change })
+    })
+}
+
+/// 바꿀 것이 건드리는 몫. 변경 기록의 `kinds` 와 `before` 가 이 몫들이다.
+pub fn parts_of(change: &Change) -> Vec<Part> {
+    match change {
+        Change::SetKey { .. } | Change::RemoveKey { .. } | Change::SetSttModel(_) => {
+            vec![Part::Config]
+        }
+        Change::AddTerm(_)
+        | Change::RemoveTerm(_)
+        | Change::PutReplacement(_)
+        | Change::RemoveReplacement(_) => vec![Part::Dictionary],
+        Change::ReplaceParts(values) => {
+            let mut parts: Vec<Part> = values.iter().map(PartValue::part).collect();
+            parts.sort();
+            parts.dedup();
+            parts
+        }
+        Change::MergeItems {
+            profiles,
+            dictionary,
+        } => [
+            profiles.as_ref().map(|_| Part::Profiles),
+            dictionary.as_ref().map(|_| Part::Dictionary),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+    }
+}
+
+/// 변경 기록의 `before`: 몫 이름 → 그 몫의 저장된 값(storage.md 「설정 DB」 `settings_change`).
+fn before_json(settings: &Settings, parts: &[Part]) -> String {
+    let mut map = Map::new();
+    for &part in parts {
+        let tagged = serde_json::to_value(settings.part(part)).expect("값은 JSON 으로 쓸 수 있다");
+        let value = match tagged {
+            Value::Object(mut object) => object.remove("value").unwrap_or(Value::Null),
+            other => other,
+        };
+        map.insert(part.name().to_owned(), value);
+    }
+    Value::Object(map).to_string()
+}
+
+/// 변경 기록 하나를 되돌리는 바꿀 것: 그 기록의 이전 값으로 그 몫들을 통째로 바꾼다.
+pub fn undo_change(record: &SettingsChange) -> Result<(Change, Vec<Part>), WriteError> {
+    let bad = || WriteError::BadChange(record.id);
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(record.before.expose()) else {
+        return Err(bad());
+    };
+    let mut values = Vec::new();
+    for (name, value) in map {
+        let tagged = serde_json::json!({ "part": name, "value": value });
+        values.push(serde_json::from_value::<PartValue>(tagged).map_err(|_| bad())?);
+    }
+    let mut parts: Vec<Part> = values.iter().map(PartValue::part).collect();
+    parts.sort();
+    Ok((Change::ReplaceParts(values), parts))
+}
+
+/// 되돌리기 미리보기(config.md 「되돌리기」): 지금 값과 되돌린 값의 차이, 그리고 되돌린 값의 검증 결과.
+#[derive(Debug, Clone)]
+pub struct UndoPreview {
+    pub record: SettingsChange,
+    pub preview: Preview,
+    /// 되돌린 설정 전체의 검증. 오류면 `--yes` 로도 되돌리지 않는다.
+    pub check: Result<LoadedSettings, Diagnostics>,
+}
+
+pub fn undo_preview(
+    current: &Settings,
+    record: SettingsChange,
+    platform: Platform,
+) -> Result<UndoPreview, WriteError> {
+    let (change, parts) = undo_change(&record)?;
+    let mut after = current.clone();
+    after.apply(&change)?;
+    Ok(UndoPreview {
+        preview: preview(current, &after, &parts),
+        check: LoadedSettings::check(after, platform),
+        record,
+    })
+}
+
+/// 앱의 설정 DB 연결. 쓰기 경로와 `data_version` 감시를 **같은 연결**에서 한다 — `data_version` 은 같은 연결의
+/// 커밋으로는 바뀌지 않으므로, 앱 자신의 쓰기로 다시 읽는 일이 없다(config.md 「다른 프로세스가 쓴 변경」).
+pub struct SettingsDb {
+    store: SettingsStore,
+    platform: Platform,
+    device_id: DeviceId,
+    data_version: i64,
+}
+
+impl fmt::Debug for SettingsDb {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SettingsDb")
+            .field("data_version", &self.data_version)
+            .finish_non_exhaustive()
+    }
+}
+
+/// 시작할 때 연 결과.
+#[derive(Debug)]
+pub struct Opened {
+    pub db: SettingsDb,
+    pub loaded: LoadedSettings,
+    /// 이번 실행에서 처음 값을 넣었다(설정 DB를 새로 만들었다). 첫 실행 안내의 안내 모드가 쓴다(onboarding.md
+    /// 「준비 상태와 다시 실행」).
+    pub created: bool,
+}
+
+/// 처음 값과 함께 남길 변경 기록(읽지 못함에서 「YAML 가져오기」로 새로 만들 때).
+struct InitialRecord {
+    parts: Vec<Part>,
+    before: String,
+}
+
+impl SettingsDb {
+    /// 앱이 시작할 때 연다(config.md 「시작할 때」). 없으면 만들고 그 OS 의 처음 값([`initial_settings`])을 넣는다.
+    ///
+    /// 처음 값은 「행이 톰스톤까지 하나도 없고 변경 기록도 없는 DB」에 넣는다([`SettingsStore::is_empty`]). 만들기
+    /// (마이그레이션 커밋)와 처음 값 넣기 사이에 죽어도 다음 실행이 빈 DB를 보고 다시 넣으므로, 처음 값이 반쯤 든 DB나
+    /// 값 없이 「이미 만든」 DB가 남지 않는다. 처음 값 넣기는 쓰기 경로와 같은 검증을 지나 한 트랜잭션으로 커밋한다.
+    pub fn open(
+        path: &Path,
+        platform: Platform,
+        device_id: DeviceId,
+    ) -> Result<Opened, Unreadable> {
+        Self::open_with(path, platform, device_id, &initial_settings(platform), None)
+    }
+
+    fn open_with(
+        path: &Path,
+        platform: Platform,
+        device_id: DeviceId,
+        initial: &Settings,
+        record: Option<InitialRecord>,
+    ) -> Result<Opened, Unreadable> {
+        let mut store = SettingsStore::open(path).map_err(Unreadable::from_open)?;
+        let corrupt =
+            |error: talkloft_store::Error| Unreadable::new(UnreadableKind::Corrupt, error);
+        let created = if store.is_empty().map_err(corrupt)? {
+            store
+                .write(device_id, |w| -> Result<bool, InitError> {
+                    // 잠금을 잡은 뒤 다시 본다: 앱 둘이 같은 때 떠도 처음 값을 두 번 넣지 않는다.
+                    if !w.is_empty()? {
+                        return Ok(false);
+                    }
+                    let checked = LoadedSettings::check(initial.clone(), platform)
+                        .map_err(InitError::Invalid)?;
+                    if let Some(record) = &record {
+                        let names: Vec<&str> = record.parts.iter().map(|p| p.name()).collect();
+                        w.record_change(SettingsChangeSource::Import, &names, &record.before)?;
+                    }
+                    write_rows(w, &w.read_all()?, &checked.settings)?;
+                    Ok(true)
+                })
+                .map_err(|error| match error {
+                    InitError::Invalid(diagnostics) => Unreadable::invalid(diagnostics),
+                    InitError::Store(error) => corrupt(error),
+                })?
+        } else {
+            false
+        };
+        let loaded = read_checked(&store, platform)?;
+        let data_version = store.data_version().map_err(corrupt)?;
+        Ok(Opened {
+            db: Self {
+                store,
+                platform,
+                device_id,
+                data_version,
+            },
+            loaded,
+            created,
+        })
+    }
+
+    /// 쓰기 경로([`write`]).
+    pub fn write(&mut self, edit: Edit) -> Result<Written, WriteError> {
+        write(&mut self.store, self.device_id, self.platform, edit)
+    }
+
+    /// 다른 연결이 커밋했으면(`PRAGMA data_version` 이 바뀌었으면) 다시 읽는다. 바뀌지 않았으면 `None`. 앱은 2초마다
+    /// 부른다. 다시 읽은 설정이 검증에 실패하면 그 진단이고, 부르는 쪽은 마지막으로 정상이던 설정을 계속 쓴다.
+    pub fn poll(&mut self) -> Option<Result<LoadedSettings, Diagnostics>> {
+        let version = match self.store.data_version() {
+            Ok(version) => version,
+            Err(error) => {
+                tracing::warn!(%error, "settings data_version not read");
+                return None;
+            }
+        };
+        if version == self.data_version {
+            return None;
+        }
+        self.data_version = version;
+        Some(self.read())
+    }
+
+    /// 바뀌었는지와 상관없이 다시 읽는다.
+    pub fn read(&self) -> Result<LoadedSettings, Diagnostics> {
+        read_checked(&self.store, self.platform)
+            .map_err(|unreadable| unreadable.diagnostics_or_detail())
+    }
+
+    pub fn store(&self) -> &SettingsStore {
+        &self.store
+    }
+}
+
+impl Unreadable {
+    /// 진단 목록으로. 내용 오류가 아니면 사유 한 줄을 진단으로 만든다.
+    fn diagnostics_or_detail(self) -> Diagnostics {
+        if !self.diagnostics.0.is_empty() {
+            return self.diagnostics;
+        }
+        Diagnostics(vec![Diagnostic {
+            severity: talkloft_config::Severity::Error,
+            file: PathBuf::from(talkloft_store::SETTINGS_DB_FILE),
+            location: None,
+            path: talkloft_config::KeyPath::root(),
+            message: self.to_string(),
+        }])
+    }
+}
+
+#[derive(Debug)]
+enum InitError {
+    Invalid(Diagnostics),
+    Store(talkloft_store::Error),
+}
+
+impl From<talkloft_store::Error> for InitError {
+    fn from(error: talkloft_store::Error) -> Self {
+        Self::Store(error)
+    }
+}
+
+/// 모든 행을 한 읽기 트랜잭션에서 읽어 값으로 바꾸고 검증한다.
+pub fn read_checked(
+    store: &SettingsStore,
+    platform: Platform,
+) -> Result<LoadedSettings, Unreadable> {
+    let (settings, problems) = read_stored(store)?;
+    if !problems.is_empty() {
+        return Err(Unreadable::invalid(Diagnostics(problems)));
+    }
+    LoadedSettings::check(settings, platform).map_err(Unreadable::invalid)
+}
+
+/// 저장된 값만 읽는다(검증하지 않음). 읽지 못한 행은 빼고 그 진단을 함께 돌려준다.
+pub fn read_stored(store: &SettingsStore) -> Result<(Settings, Vec<Diagnostic>), Unreadable> {
+    let rows = store
+        .read_all()
+        .map_err(|error| Unreadable::new(UnreadableKind::Corrupt, error))?;
+    Ok(settings_from_rows(&rows))
+}
+
+/// CLI 가 설정 DB를 연 결과(config.md 「CLI가 설정을 읽는 자리」). CLI 는 설정 DB를 만들지 않고 판을 올리지 않는다.
+#[derive(Debug)]
+pub enum CliSettings {
+    /// 설정 DB가 없다(앱을 아직 띄우지 않았다).
+    Missing,
+    Unreadable(Unreadable),
+    Loaded(LoadedSettings),
+}
+
+/// 읽기 전용으로 열어 읽고 검증한다.
+pub fn read_for_cli(path: &Path, platform: Platform) -> CliSettings {
+    let store = match SettingsStore::open_read_only(path) {
+        Ok(store) => store,
+        Err(SettingsOpenError::Missing) => return CliSettings::Missing,
+        Err(error) => return CliSettings::Unreadable(Unreadable::from_open(error)),
+    };
+    match read_checked(&store, platform) {
+        Ok(loaded) => CliSettings::Loaded(loaded),
+        Err(unreadable) => CliSettings::Unreadable(unreadable),
+    }
+}
+
+/// 로그를 걸 때 쓸 `logging`(config.md 「CLI가 설정을 읽는 자리」 첫 줄). 앱과 CLI 모두 로그를 건 뒤에 설정 DB를
+/// 열므로 여기서는 읽기 전용으로만 본다. 없거나 읽지 못하면 기본값 — 그 사유는 설정을 쓰는 쪽이 알린다.
+pub fn logging_config(data_dir: &Path, platform: Platform) -> LoggingConfig {
+    match read_for_cli(&SettingsStore::path_in(data_dir), platform) {
+        CliSettings::Loaded(loaded) => loaded.set.config.logging.clone(),
+        CliSettings::Missing | CliSettings::Unreadable(_) => LoggingConfig::default(),
+    }
+}
+
+/// 진단 정보의 설정 몫(logging.md 「충돌 기록과 진단 정보 내보내기」): zip 의 설정 사본과 `system.txt` 의 설정 줄.
+#[derive(Debug, Clone)]
+pub struct SettingsDiagnostics {
+    pub copy: crate::logging::SettingsCopy,
+    /// `system.txt` 의 STT 줄을 쓸 설정. 없거나 읽지 못했으면 `None`.
+    pub set: Option<Arc<ConfigSet>>,
+    /// 없거나 읽지 못했을 때 STT 줄 대신 쓰는 `settings: …` 줄. 사유의 종류만 싣는다.
+    pub line: Option<(String, String)>,
+}
+
+/// 설정 DB를 읽기 전용으로 읽어 진단 정보의 설정 몫을 만든다. 앱이 설정을 읽지 못한 채 떠 있을 때도 같다.
+pub fn diagnostics_settings(path: &Path, platform: Platform) -> SettingsDiagnostics {
+    use crate::logging::SettingsCopy;
+    use talkloft_config::settings::{ExportOptions, export};
+
+    let line = |value: String| Some(("settings".to_owned(), value));
+    match read_for_cli(path, platform) {
+        CliSettings::Loaded(loaded) => SettingsDiagnostics {
+            copy: SettingsCopy::Exported(export(
+                &loaded.settings,
+                &Part::ALL,
+                &ExportOptions {
+                    platform,
+                    redact: true,
+                },
+            )),
+            set: Some(loaded.set),
+            line: None,
+        },
+        CliSettings::Missing => SettingsDiagnostics {
+            copy: SettingsCopy::Missing,
+            set: None,
+            line: line("없음".to_owned()),
+        },
+        CliSettings::Unreadable(unreadable) => SettingsDiagnostics {
+            copy: SettingsCopy::Unreadable(unreadable.kind),
+            set: None,
+            line: line(format!("읽을 수 없음({})", unreadable.kind.label())),
+        },
+    }
+}
+
+/// 「기본값으로 초기화」·「YAML 가져오기」의 결과.
+#[derive(Debug)]
+pub struct Recovered {
+    /// 옆으로 옮긴 원래 파일(`settings.db.unreadable-…`). 원래 파일이 없었으면 `None`.
+    pub moved_to: Option<PathBuf>,
+    pub opened: Opened,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RecoverError {
+    /// 가져올 파일이 검증에 실패했다. 아무것도 옮기지 않았다.
+    #[error("가져올 설정이 검증에 실패해 아무것도 옮기지 않았다:\n{0}")]
+    Import(Diagnostics),
+    #[error("읽지 못한 설정 DB를 옆으로 옮기지 못했다: {0}")]
+    Move(talkloft_store::Error),
+    #[error(transparent)]
+    Open(Unreadable),
+}
+
+/// 읽지 못함의 「기본값으로 초기화」(config.md 「시작할 때 설정 DB를 읽지 못하면」): `settings.db` 를
+/// `settings.db.unreadable-YYYYMMDD-HHMMSS` 로 옮기고(지우지 않는다) 새 설정 DB를 처음 값으로 만든다. 그 파일을 연
+/// 연결이 없어야 한다.
+pub fn reset(
+    path: &Path,
+    platform: Platform,
+    device_id: DeviceId,
+) -> Result<Recovered, RecoverError> {
+    let moved_to = move_aside(path)?;
+    let opened = SettingsDb::open(path, platform, device_id).map_err(RecoverError::Open)?;
+    Ok(Recovered { moved_to, opened })
+}
+
+/// 읽지 못함의 「YAML 가져오기」: 고른 파일을 먼저 검증한다(고르지 않은 몫은 그 OS 처음 값). 통과하면 [`reset`] 과
+/// 같이 옮긴 뒤 새 설정 DB를 만들어 그 값을 넣고 가져오기 변경 기록을 남긴다. 검증에 실패하면 아무것도 옮기지 않는다.
+pub fn recover_with_import(
+    path: &Path,
+    platform: Platform,
+    device_id: DeviceId,
+    files: &[ImportFile],
+) -> Result<(Recovered, Imported), RecoverError> {
+    let base = initial_settings(platform);
+    let imported = import(
+        files,
+        &base,
+        &ImportOptions::new(ImportMode::Replace, platform),
+    )
+    .map_err(RecoverError::Import)?;
+    let parts = parts_of(&imported.change);
+    let record = InitialRecord {
+        before: before_json(&base, &parts),
+        parts,
+    };
+    let moved_to = move_aside(path)?;
+    let opened = SettingsDb::open_with(path, platform, device_id, &imported.settings, Some(record))
+        .map_err(RecoverError::Open)?;
+    Ok((Recovered { moved_to, opened }, imported))
+}
+
+fn move_aside(path: &Path) -> Result<Option<PathBuf>, RecoverError> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    SettingsStore::move_aside(path)
+        .map(Some)
+        .map_err(RecoverError::Move)
+}
+
+#[cfg(test)]
+mod tests;

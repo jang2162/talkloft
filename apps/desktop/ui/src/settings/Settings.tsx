@@ -5,7 +5,9 @@ import { History } from "./History";
 import { hrefOf, onboardingRoute, parseRoute, readinessSummary, type Route, type Section, sectionOf } from "./logic";
 import { Onboarding } from "./Onboarding";
 import { Badge, go, Header, ReadinessList, useReadiness } from "./shared";
-import { Troubleshoot } from "./Troubleshoot";
+import { Diagnostics, Troubleshoot } from "./Troubleshoot";
+
+type Unreadable = NonNullable<Awaited<ReturnType<typeof commands.settingsUnreadable>>>;
 
 /** 설정 창 경로. src-tauri `events::route` 와 같은 모양이다. */
 function useRoute(): Route {
@@ -35,18 +37,23 @@ export function Settings() {
   const route = useRoute();
   const readiness = useReadiness();
   const [startupError, setStartupError] = useState<string | null>(null);
+  const [unreadable, setUnreadable] = useState<Unreadable | null>(null);
 
   useEffect(() => {
     void commands.startupError().then(setStartupError);
+    void commands.settingsUnreadable().then(setUnreadable);
   }, []);
+
+  if (unreadable) {
+    return <SettingsUnreadable info={unreadable} />;
+  }
 
   if (startupError) {
     return (
       <main className="startup-error">
-        <Header title="Talkloft 를 시작하지 못했어요">설정 파일을 고친 뒤 앱을 다시 시작하세요.</Header>
+        <Header title="Talkloft 를 시작하지 못했어요">아래 이유를 해결한 뒤 앱을 다시 시작하세요.</Header>
         <pre className="error-text">{startupError}</pre>
         <div className="actions">
-          {/* 설정 폴더 열기는 시작한 앱(서비스)이 있어야 해서 여기 두지 않는다. */}
           <button type="button" onClick={() => void commands.restartApp()}>
             앱 다시 시작
           </button>
@@ -91,46 +98,93 @@ export function Settings() {
   );
 }
 
-function Home({ readiness }: { readiness: Readiness | null }) {
-  const [reload, setReload] = useState<ConfigReloaded | { error: string } | null>(null);
+/**
+ * 시작할 때 설정 DB를 읽지 못해 받아쓰기를 시작하지 않은 화면(config.md 「시작할 때 설정 DB를 읽지 못하면」). 사유의 종류와
+ * 선택지 셋을 보인다. 앱이 스스로 초기화하지 않는다. 꾸밈은 설정 화면 작업(구현 안내 작업 12)이 한다.
+ */
+function SettingsUnreadable({ info }: { info: Unreadable }) {
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string[] | null>(null);
+  const run = (action: () => Promise<string[] | null>) => {
+    setBusy(true);
+    setError(null);
+    void action().then((messages) => {
+      setBusy(false);
+      setError(messages);
+    });
+  };
+  const reset = () =>
+    run(() => commands.resetSettings().then((r) => (r.status === "ok" ? null : [r.error])));
+  const importFrom = (folder: boolean) =>
+    run(() =>
+      commands.importSettings(folder).then((r) => (r.status === "error" ? [r.error] : (r.data?.messages ?? null))),
+    );
+  return (
+    <main className="startup-error">
+      <Header title="설정을 읽지 못해 받아쓰기를 시작하지 않았어요">
+        사유: {info.label}. 기록·모델·로그는 그대로 있어요. 아래 셋 중 하나를 고르세요.
+      </Header>
+      {info.messages.length > 0 && <pre className="error-text">{info.messages.join("\n")}</pre>}
+      <h2>기본값으로 초기화</h2>
+      <p>
+        지금 설정 파일은 지우지 않고 <code>settings.db.unreadable-날짜-시각</code> 으로 옮겨 남긴 뒤, 기본 설정으로 새로 만들고
+        앱을 다시 시작해요. 저장된 값은 <code>talkloft settings export --db &lt;옮긴 파일&gt;</code> 로 꺼낼 수 있어요.
+      </p>
+      <div className="actions">
+        <button type="button" disabled={busy} onClick={reset}>
+          기본값으로 초기화
+        </button>
+      </div>
+      <h2>YAML 가져오기</h2>
+      <p>
+        내보낸 설정 파일(<code>config.yaml</code> 등)을 고르면 먼저 검사해요. 통과하면 지금 설정 파일을 옮겨 남기고 고른 설정으로
+        새로 만들어요. 고르지 않은 몫은 기본 설정이에요. 검사에 실패하면 아무것도 바꾸지 않아요.
+      </p>
+      <div className="actions">
+        <button type="button" disabled={busy} onClick={() => importFrom(false)}>
+          파일 고르기
+        </button>
+        <button type="button" className="secondary" disabled={busy} onClick={() => importFrom(true)}>
+          폴더 고르기
+        </button>
+      </div>
+      {error && (
+        <div className="callout tone-error" role="alert">
+          <p>바꾸지 않았어요.</p>
+          <pre>{error.join("\n")}</pre>
+        </div>
+      )}
+      <Diagnostics />
+    </main>
+  );
+}
+
+function Home({ readiness }: { readiness: Readiness | null }) {
+  const [changed, setChanged] = useState<ConfigReloaded | null>(null);
+  useEffect(() => {
+    const off = events.configReloaded.listen((e) => setChanged(e.payload));
+    return () => void off.then((f) => f());
+  }, []);
   return (
     <section>
       <Header title="일반" />
       <h2>준비 상태</h2>
       <ReadinessList readiness={readiness} />
 
-      <h2>설정 파일</h2>
-      <p>설정은 파일로 고쳐요. 저장하면 2초 안에 다시 읽어요.</p>
-      <div className="actions">
-        <button type="button" onClick={() => void commands.openConfigFolder()}>
-          설정 폴더 열기
-        </button>
-        <button
-          type="button"
-          className="secondary"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            void commands.reloadConfig().then((r) => {
-              setBusy(false);
-              setReload(r.status === "ok" ? r.data : { error: r.error });
-            });
-          }}
-        >
-          {busy ? "읽는 중…" : "다시 읽기"}
-        </button>
-      </div>
-      {reload && "error" in reload && <p className="callout tone-error">{reload.error}</p>}
-      {reload && "applied" in reload && (
-        <div className={`callout tone-${reload.applied ? (reload.messages.length ? "warn" : "ok") : "error"}`} role="status">
-          <p>{reload.applied ? "다시 읽어 적용했어요." : "설정에 오류가 있어 적용하지 않았어요. 마지막으로 정상이던 설정을 계속 써요."}</p>
-          {reload.messages.length > 0 && <pre>{reload.messages.join("\n")}</pre>}
+      <h2>설정</h2>
+      <p>
+        설정은 앱 안에 저장돼요. 화면이 아직 없는 설정은 <code>talkloft settings export --output &lt;폴더&gt;</code> 로 내보내 고친
+        뒤 <code>talkloft settings import &lt;폴더&gt; --yes</code> 로 넣어요. 앱이 켜져 있으면 2초 안에 반영해요.
+      </p>
+      {changed && (
+        <div className={`callout tone-${changed.applied ? (changed.messages.length ? "warn" : "ok") : "error"}`} role="status">
+          <p>{changed.applied ? "바뀐 설정을 적용했어요." : "바뀐 설정에 오류가 있어 적용하지 않았어요. 마지막으로 정상이던 설정을 계속 써요."}</p>
+          {changed.messages.length > 0 && <pre>{changed.messages.join("\n")}</pre>}
         </div>
       )}
 
       <h2>설정 도우미</h2>
-      <p>권한·마이크·모델·단축키를 처음 켰을 때처럼 차례로 확인해요. 설정 파일은 바꾸지 않아요.</p>
+      <p>권한·마이크·모델·단축키를 처음 켰을 때처럼 차례로 확인해요. 설정은 바꾸지 않아요.</p>
       <div className="actions">
         <button
           type="button"

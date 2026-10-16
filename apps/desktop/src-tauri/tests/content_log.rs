@@ -26,7 +26,7 @@ use talkloft_platform::{
 };
 use talkloft_runtime::logging::{self, LogKind, LogOptions, SystemClock};
 use talkloft_runtime::secrets::MemorySecretStore;
-use talkloft_runtime::{Assembly, Secrets, settings};
+use talkloft_runtime::{Assembly, Secrets};
 use talkloft_store::{Store, UtteranceId};
 
 const CANARY: &str = "카나리아깃헙문장";
@@ -174,10 +174,13 @@ async fn content_debug_mode_writes_text_only_to_the_content_log() {
     let (dispatch, logging) = logging::build(options, Arc::new(SystemClock)).unwrap();
     let _guard = tracing::dispatcher::set_default(&dispatch);
 
-    let config_dir = tempfile::tempdir().unwrap();
-    let config = settings::load_config(config_dir.path(), Platform::MacOs)
-        .unwrap()
-        .set;
+    // 새 설정 DB의 처음 값과 같은 설정.
+    let config = Arc::new(
+        talkloft_config::settings::initial_settings(Platform::MacOs)
+            .to_config_set(Platform::MacOs)
+            .unwrap()
+            .value,
+    );
     let secrets = Secrets::new(Arc::new(MemorySecretStore::new()), |_| None);
     let assembly = Arc::new(Assembly::build(config, &secrets).unwrap());
     let store = Store::open_in_memory().unwrap();

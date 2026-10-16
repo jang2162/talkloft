@@ -2,12 +2,10 @@
 //! 「profiles.yaml」, 「dictionary.yaml」, hotkeys-profiles.md 「전역 단축키 목록」.
 
 use std::path::Path;
-use std::sync::Arc;
 
 use talkloft_config::defaults::default_text;
 use talkloft_config::{
-    ConfigSet, Diagnostic, Diagnostics, FileKind, KeyPath, LoadError, Loaded, Platform, Severity,
-    Sources, reload,
+    ConfigSet, Diagnostic, Diagnostics, FileKind, KeyPath, Loaded, Platform, Severity, Sources,
 };
 
 const MINIMAL: &str = "version: 1\n";
@@ -589,36 +587,6 @@ fn rules_md_is_read_verbatim() {
         loaded.value.prompts.rules.as_deref(),
         Some("종결 어미를 바꾸지 말 것.\n")
     );
-}
-
-#[test]
-fn reload_keeps_the_last_good_config_on_error() {
-    let good = Arc::new(load(&sources(MINIMAL, MINIMAL)).unwrap().value);
-
-    let broken =
-        load(&sources("version: 1\nstt:\n  default: nope\n", MINIMAL)).map_err(LoadError::Invalid);
-    let outcome = reload(&good, broken);
-    assert!(!outcome.applied);
-    assert!(Arc::ptr_eq(&outcome.active, &good));
-    assert!(outcome.diagnostics.has_errors());
-
-    let next =
-        load(&sources("version: 1\nvad:\n  pause_ms: 300\n", MINIMAL)).map_err(LoadError::Invalid);
-    let outcome = reload(&good, next);
-    assert!(outcome.applied);
-    assert_eq!(outcome.active.config.vad.pause_ms, 300);
-}
-
-#[test]
-fn reload_turns_io_errors_into_diagnostics() {
-    let good = Arc::new(load(&sources(MINIMAL, MINIMAL)).unwrap().value);
-    let io = LoadError::Io {
-        path: "/cfg/config.yaml".into(),
-        source: std::io::Error::other("denied"),
-    };
-    let outcome = reload(&good, Err(io));
-    assert!(!outcome.applied);
-    assert_eq!(outcome.diagnostics.0[0].file, Path::new("/cfg/config.yaml"));
 }
 
 #[test]

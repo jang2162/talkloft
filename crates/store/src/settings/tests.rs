@@ -673,6 +673,24 @@ fn settings_change_keeps_the_latest_50() {
         .unwrap();
     assert_eq!(rows, 50, "deleted for real, not tombstoned");
 
+    // 50개 지우기를 여러 번 지나도 넣은 순서가 겹치지 않는다(`seq` 를 행 수로 세면 52번째에서 겹친다).
+    let mut last = newest.clone();
+    for i in 0..9 {
+        last = store
+            .write(id, |w| {
+                w.record_change(
+                    SettingsChangeSource::AgentApply,
+                    &["dictionary"],
+                    &format!(r#"{{"more":{i}}}"#),
+                )
+            })
+            .unwrap();
+    }
+    let all = store.recent_changes(100).unwrap();
+    assert_eq!(all.len(), 50);
+    assert_eq!(all[0], last, "the 60th is newest");
+    assert_eq!(all[49].id, ids[10]);
+
     let got = store.get_change(&newest.id).unwrap().unwrap();
     assert_eq!(got.kinds, ["config", "profiles"]);
     assert_eq!(got.source, SettingsChangeSource::Undo);
@@ -1081,5 +1099,45 @@ fn unchanged_put_does_not_touch_any_kind_of_row() {
                 "{name}: position"
             );
         }
+    }
+}
+
+#[test]
+fn is_empty_counts_tombstones_and_change_records() {
+    let (_dir, path) = temp();
+    let mut store = SettingsStore::open(&path).unwrap();
+    let id = device();
+    assert!(store.is_empty().unwrap());
+    assert!(store.write(id, |w| w.is_empty()).unwrap());
+
+    // 항목을 넣었다 지워도 톰스톤이 남아 비어 있지 않다.
+    put_term(&mut store, id, "React", "V");
+    store
+        .write(id, |w| w.delete_vocabulary_term("React"))
+        .unwrap();
+    assert!(store.read_all().unwrap().vocabulary_terms.is_empty());
+    assert!(!store.is_empty().unwrap());
+
+    for (table, write) in [
+        ("settings_document", 0),
+        ("profile", 1),
+        ("replacement", 2),
+        ("settings_change", 3),
+    ] {
+        let (_dir, path) = temp();
+        let mut store = SettingsStore::open(&path).unwrap();
+        store
+            .write(id, |w| -> Result<()> {
+                match write {
+                    0 => drop(w.put_document("config", "{}")?),
+                    1 => drop(w.put_profile("p", "V", "{}")?),
+                    2 => drop(w.put_replacement("m", "V", "{}")?),
+                    _ => drop(w.record_change(SettingsChangeSource::Import, &[], "{}")?),
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(!store.is_empty().unwrap(), "{table}");
+        assert!(!store.write(id, |w| w.is_empty()).unwrap(), "{table}");
     }
 }

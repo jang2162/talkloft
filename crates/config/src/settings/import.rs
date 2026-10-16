@@ -34,11 +34,13 @@ pub struct ImportFile {
     pub text: String,
 }
 
+// 경로도 가린다(redact.rs 머리의 경로 규칙): 사용자가 고른 파일 경로에는 사용자 이름이 든다. 진단(`Diagnostic::file`)은
+// 사용자 앞에 바로 보이는 오류 위치라 경로를 그대로 싣는다.
 impl fmt::Debug for ImportFile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ImportFile")
             .field("part", &self.part)
-            .field("path", &self.path)
+            .field("path", &Redacted(&self.path.to_string_lossy()))
             .field("text", &Redacted(&self.text))
             .finish()
     }
@@ -53,13 +55,24 @@ pub enum ImportMode {
     Merge,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ImportOptions {
     pub mode: ImportMode,
     /// 내장 기본값(녹음 단축키)과 단축키 겹침 검사의 기준 OS.
     pub platform: Platform,
     /// `model_path`의 `~`를 펼칠 홈 폴더. 없으면 `~`로 시작하는 경로는 오류다.
     pub home: Option<PathBuf>,
+}
+
+impl fmt::Debug for ImportOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let home = self.home.as_ref().map(|home| home.to_string_lossy());
+        f.debug_struct("ImportOptions")
+            .field("mode", &self.mode)
+            .field("platform", &self.platform)
+            .field("home", &home.as_deref().map(Redacted))
+            .finish()
+    }
 }
 
 impl ImportOptions {

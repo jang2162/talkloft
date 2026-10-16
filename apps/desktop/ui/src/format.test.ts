@@ -9,6 +9,7 @@ import {
   noticeTone,
   pillNoticeText,
   saveMessage,
+  todoText,
 } from "./format.ts";
 
 test("save_correction 이 null 이면 저장하지 않았다고 알린다", () => {
@@ -74,4 +75,11 @@ test("녹음 방식 설명", () => {
   assert.match(modeLabel("hybrid"), /누른 채/);
   assert.equal(modeLabel("push_to_talk"), "누르는 동안 녹음");
   assert.equal(modeLabel("something_new"), "something_new");
+});
+
+test("설정을 읽지 못함은 사유의 종류와 함께 할 일로 보인다", () => {
+  assert.equal(
+    todoText({ kind: "settings_unreadable", label: "더 새 판" }),
+    "설정을 읽지 못해 받아쓰기를 시작하지 않았어요(더 새 판)",
+  );
 });

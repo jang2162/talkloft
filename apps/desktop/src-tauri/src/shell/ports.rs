@@ -265,7 +265,8 @@ impl SttSource for Arc<EngineStt> {
             inner: stt,
             _lease: self.idle.lease(),
         });
-        // STT 제공자는 하나뿐이라 체인 길이 1이다. 시간 제한은 두지 않는다(설정에 STT 타임아웃이 없다).
+        // STT 제공자는 하나뿐이라 체인 길이 1이다. 시간 제한은 여기서 두지 않는다 — 받아쓰기 흐름이 녹음을 시작할 때의
+        // 구성으로 칸마다 다시 감싸 `stt.providers.<id>.timeout_ms` 를 건다(`dictation` 의 `Assembly::stt_chain`, 결정 7).
         Ok(Arc::new(SttChain::new(vec![ChainEntry::new(stt, None)])))
     }
 }

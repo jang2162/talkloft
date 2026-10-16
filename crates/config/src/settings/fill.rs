@@ -1,7 +1,8 @@
 //! 저장된 값 → `ConfigSet`. 앱 내장 기본값을 채워 YAML과 같은 타입으로 읽고 같은 검증(파일 간 검증 포함)을 돌린다.
 //!
 //! 「기본 설정」(config.md): 내장 기본값이 없는 것은 STT·LLM 제공자 정의, `llm.chain`, 프로필 목록, 사전이다.
-//! `Config::default()`는 기본 YAML을 읽은 결과와 같도록 설계 예시의 제공자·체인을 갖고 있으므로(옛 설정 폴더 길),
+//! `Config::default()`는 기본 YAML을 읽은 결과와 같도록 설계 예시의 제공자·체인을 갖고 있으므로(원문 묶음 길
+//! `ConfigSet::from_sources`의 키 생략 기본값, `tests/defaults.rs`),
 //! 값을 읽을 때의 내장 기본값은 거기서 그 셋을 비운 것이다. 그래서 저장된 값에 제공자가 없으면 제공자가 없다.
 
 use std::collections::HashSet;

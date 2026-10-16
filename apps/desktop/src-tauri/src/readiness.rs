@@ -98,6 +98,12 @@ pub struct Todo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TodoItem {
+    /// 시작할 때 설정 DB를 읽지 못해 받아쓰기를 시작하지 않았다(config.md 「시작할 때 설정 DB를 읽지 못하면」). 이때는
+    /// 이 할 일 하나만 센다 — 받아쓰기 흐름이 없어 권한·모델을 볼 자리가 없다. 누르면 설정 창의 그 화면이다.
+    SettingsUnreadable {
+        /// 사유의 종류(「깨짐」·「더 새 판」·「판 올리기 실패」·「내용 오류」).
+        label: String,
+    },
     AccessibilityMissing,
     MicrophoneDenied,
     /// 아직 묻지 않았다(macOS). 녹음을 처음 열 때 시스템 창이 뜬다.
@@ -183,6 +189,19 @@ pub fn compute(input: &ReadinessInput) -> Readiness {
     Readiness {
         ready: todos.is_empty(),
         todos,
+    }
+}
+
+/// 설정 DB를 읽지 못한 채 떠 있는 앱의 준비 상태.
+pub fn settings_unreadable(label: &str) -> Readiness {
+    Readiness {
+        ready: false,
+        todos: vec![Todo {
+            item: TodoItem::SettingsUnreadable {
+                label: label.to_owned(),
+            },
+            step: OnboardingStep::Intro,
+        }],
     }
 }
 

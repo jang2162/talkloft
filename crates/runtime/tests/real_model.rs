@@ -14,11 +14,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use libtest_mimic::{Arguments, Failed, Trial};
-use talkloft_config::{FileKind, Platform};
+use talkloft_config::Platform;
+use talkloft_config::settings::{Change, SttModel};
 use talkloft_core::SttRequest;
 use talkloft_engine::supervisor::SupervisorOptions;
 use talkloft_runtime::secrets::MemorySecretStore;
-use talkloft_runtime::{Paths, Runtime, RuntimeOptions, Secrets};
+use talkloft_runtime::settings::Edit;
+use talkloft_runtime::{Paths, Runtime, RuntimeOptions, Secrets, SettingsSource};
 
 fn main() {
     if talkloft_engine::is_worker_invocation() {
@@ -49,7 +51,7 @@ fn loads_and_transcribes() -> Result<(), Failed> {
     std::fs::create_dir_all(&data)?;
     link_dir(&source.join("models"), &data.join("models"))?;
 
-    let paths = Paths::new(dir.path().join("config"), &data);
+    let paths = Paths::new(&data);
     let options = |paths: Paths| RuntimeOptions {
         paths,
         platform: Platform::current(),
@@ -59,20 +61,13 @@ fn loads_and_transcribes() -> Result<(), Failed> {
             gpu_allowed: true,
             ..SupervisorOptions::default()
         },
+        settings: SettingsSource::Database,
     };
-    // 첫 실행으로 기본 파일을 만들고, 기본 제공자 `local` 의 모델만 받아 둔 것으로 바꾼다.
-    drop(Runtime::start(options(paths.clone()))?);
-    let config_path = paths.config_dir.join(FileKind::Config.file_name());
-    let text = std::fs::read_to_string(&config_path)?;
-    std::fs::write(
-        &config_path,
-        text.replacen(
-            "model: whisper-large-v3-turbo",
-            &format!("model: {model}"),
-            1,
-        ),
-    )?;
+    // 첫 실행으로 설정 DB를 만들고, 기본 제공자 `local` 의 모델만 받아 둔 것으로 바꾼다(설정 화면의 모델 고르기).
     let (runtime, _) = Runtime::start(options(paths))?;
+    runtime.write_settings(Edit::Screen(Change::SetSttModel(SttModel::Catalog(
+        model.clone(),
+    ))))?;
 
     let name = runtime.assembly().stt_provider_name(None).to_owned();
     let stt = runtime.load_stt(&name)?;

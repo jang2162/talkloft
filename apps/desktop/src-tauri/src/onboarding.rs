@@ -1,7 +1,8 @@
 //! 첫 실행 안내를 어디까지 했는지(onboarding.md 「준비 상태와 다시 실행」). 데이터 폴더의 상태 파일에 남긴다.
 //!
-//! 설정 파일(D-09)이 원본이라 안내 진행은 설정 파일에 쓰지 않는다. 사용자가 설정 파일을 직접 준비해 두었으면
-//! (시작할 때 만든 기본 파일이 없으면) 안내는 빠진 항목(권한, 모델)만 묻는다 — [`OnboardingMode::MissingOnly`].
+//! 안내 진행은 설정이 아니라 이 상태 파일에 남긴다(설정 DB에는 사용자가 정한 설정 값만 둔다, D-27). 이미 있는 설정
+//! DB로 처음 켰으면(이번 실행에서 설정 DB를 새로 만들지 않았으면) 안내는 빠진 항목(권한, 모델)만 묻는다 —
+//! [`OnboardingMode::MissingOnly`].
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -74,7 +75,7 @@ impl OnboardingFile {
 pub enum OnboardingMode {
     /// 모든 단계를 차례로 보인다.
     Full,
-    /// 설정 파일을 사용자가 준비해 두었다. 할 일이 있는 단계만 보인다.
+    /// 이미 있는 설정 DB로 처음 켰다. 할 일이 있는 단계만 보인다.
     MissingOnly,
 }
 
@@ -95,7 +96,7 @@ pub struct StepView {
 #[derive(Debug)]
 pub struct OnboardingStore {
     path: PathBuf,
-    /// 이번 실행에서 기본 설정 파일을 만들었다(첫 실행).
+    /// 이번 실행에서 설정 DB를 새로 만들어 처음 값을 넣었다(첫 실행).
     created_config: bool,
 }
 
@@ -179,7 +180,7 @@ impl OnboardingStore {
         Ok(self.state())
     }
 
-    /// 「설정 도우미 다시 실행」. 설정 파일은 건드리지 않고 진행 기록만 지운다. 사람이 다시 실행했으니 모든 단계를 보인다.
+    /// 「설정 도우미 다시 실행」. 설정은 건드리지 않고 진행 기록만 지운다. 사람이 다시 실행했으니 모든 단계를 보인다.
     pub fn restart(&self) -> io::Result<OnboardingState> {
         self.save(&OnboardingFile::default())?;
         Ok(self.state())

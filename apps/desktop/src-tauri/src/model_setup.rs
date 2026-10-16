@@ -2,7 +2,7 @@
 //!
 //! 받는 모델은 `stt.default` 제공자가 가리키는 카탈로그 모델이다 — 앱이 실제로 올리는 것이 그것이다. 사양이
 //! 낮으면 저사양 모델(카탈로그 `recommended: low_spec`)을 함께 보이지만, 그것을 쓰려면 설정의 제공자 모델을
-//! 바꿔야 한다(보고서의 「설정 파일 고치기」 항목).
+//! 바꿔야 한다. 안내가 그 값을 쓰기 경로로 저장하는 것은 구현 안내 작업 13 이다(지금은 `talkloft settings` 로 바꾼다).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -336,7 +336,6 @@ mod tests {
     use std::fs;
 
     use talkloft_config::Platform;
-    use talkloft_runtime::settings;
 
     use super::*;
 
@@ -391,8 +390,15 @@ mod tests {
         );
     }
 
-    fn config(dir: &std::path::Path) -> std::sync::Arc<ConfigSet> {
-        settings::load_config(dir, Platform::MacOs).unwrap().set
+    /// 그 OS 처음 값으로 읽은 설정(새 설정 DB와 같다). `dir` 은 받은 모델을 찾는 데이터 폴더라 설정과 상관없다.
+    fn config(_dir: &std::path::Path) -> std::sync::Arc<ConfigSet> {
+        let platform = Platform::MacOs;
+        std::sync::Arc::new(
+            talkloft_config::settings::initial_settings(platform)
+                .to_config_set(platform)
+                .unwrap()
+                .value,
+        )
     }
 
     #[test]

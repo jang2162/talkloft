@@ -24,7 +24,7 @@ impl FileKind {
         Self::Examples,
     ];
 
-    /// 설정 폴더 기준 상대 경로.
+    /// 몫 파일 폴더(내보내기·가져오기, 시험의 원문 묶음) 기준 상대 경로.
     pub const fn file_name(self) -> &'static str {
         match self {
             Self::Config => "config.yaml",

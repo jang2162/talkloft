@@ -71,7 +71,7 @@ export const STEP_TITLES: Record<OnboardingStep, string> = {
   try_elsewhere: "다른 앱에서 해 보기",
 };
 
-/** 보일 단계. 설정 파일을 직접 준비한 경우(`missing_only`) 할 일이 있는 단계와 마지막 단계만. */
+/** 보일 단계. 이미 있는 설정 DB로 처음 켠 경우(`missing_only`) 할 일이 있는 단계와 마지막 단계만. */
 export function stepsToShow(state: OnboardingState | null, readiness: Readiness | null): OnboardingStep[] {
   if (state?.mode !== "missing_only") return STEP_ORDER;
   const todo = new Set(readiness?.todos.map((t) => t.step) ?? []);

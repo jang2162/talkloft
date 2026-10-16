@@ -87,17 +87,22 @@ struct Folders {
     out_dir: std::path::PathBuf,
 }
 
-/// 설정 폴더(평문 키가 든 설정 하나)와 로그 폴더(일반·충돌·내용 로그)를 만든다.
+const DEVICE: &str = "01JAAAAAAAAAAAAAAAAAAAAAAA";
+
+/// 데이터 폴더: 설정 DB(그 OS 처음 값)와 로그(일반·충돌·내용 로그).
 fn folders() -> Folders {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join(USER);
-    let paths = Paths::new(root.join("config"), root.join("data"));
-    fs::create_dir_all(&paths.config_dir).unwrap();
-    fs::write(
-        paths.config_dir.join("config.yaml"),
-        "version: 1\nllm:\n  providers:\n    remote:\n      api_key: sk-ant-PLAIN-5d21\n",
-    )
-    .unwrap();
+    let paths = Paths::new(root.join("data"));
+    fs::create_dir_all(&paths.data_dir).unwrap();
+    drop(
+        talkloft_runtime::settings::SettingsDb::open(
+            &paths.settings_db_path(),
+            Platform::MacOs,
+            DEVICE.parse().unwrap(),
+        )
+        .unwrap(),
+    );
     let logs = paths.data_dir.join("logs");
     fs::create_dir_all(&logs).unwrap();
     fs::write(logs.join("app-20261014.log"), "INFO runtime started\n").unwrap();
@@ -145,7 +150,11 @@ fn export_writes_app_lines_and_leaves_content_logs_out_by_default() {
     let system = app_lines(&facts());
     let out = f.out_dir.join("diag.zip");
 
-    let exported = export(&input(&f.paths, system, false, today()), &chosen(&out)).unwrap();
+    let exported = export(
+        &input(&f.paths, Platform::MacOs, system, false, today()),
+        &chosen(&out),
+    )
+    .unwrap();
 
     assert_eq!(exported.path, out.display().to_string());
     let names = names(&out);
@@ -168,14 +177,57 @@ fn export_writes_app_lines_and_leaves_content_logs_out_by_default() {
     );
     assert!(system.contains("permission.accessibility: granted\n"));
     assert!(system.contains("hotkey.cancel: 실패 keys=escape"));
-    // 설정 사본은 runtime 이 가린다(앱이 그 길을 거치는지만 본다).
-    assert!(!read(&out, "config/config.yaml").contains("PLAIN-5d21"));
+    // 설정 사본은 설정 DB를 내보낸 YAML 이다. 설정 DB 파일은 넣지 않는다.
+    assert!(read(&out, "config/config.yaml").contains("api_key: keychain:anthropic"));
+    assert!(
+        !names.iter().any(|n| n.contains("settings.db")),
+        "{names:?}"
+    );
+}
+
+/// 검증을 거치지 않고 평문 키가 들어간 설정 DB(다른 판 실행 파일이 쓴 값 흉내)는 내용 오류라 사본을 싣지 않고 사유의
+/// 종류만 적는다. 키는 zip 어디에도 없다.
+#[test]
+fn a_plaintext_key_slipped_into_the_settings_db_never_reaches_the_zip() {
+    let f = folders();
+    let mut store =
+        talkloft_store::SettingsStore::open_existing(f.paths.settings_db_path()).unwrap();
+    store
+        .write(DEVICE.parse().unwrap(), |w| {
+            w.put_document(
+                "config",
+                r#"{"llm":{"providers":{"remote":{"type":"anthropic","model":"m","api_key":"sk-ant-PLAIN-5d21"}}}}"#,
+            )
+        })
+        .unwrap();
+    drop(store);
+    let out = f.out_dir.join("plain.zip");
+    export(
+        &input(&f.paths, Platform::MacOs, Vec::new(), false, today()),
+        &chosen(&out),
+    )
+    .unwrap();
+    let names = names(&out);
+    assert!(
+        names.contains(&"config/settings.withheld.txt".to_owned()),
+        "{names:?}"
+    );
+    for name in &names {
+        assert!(!read(&out, name).contains("PLAIN-5d21"), "{name}");
+    }
 }
 
 #[test]
 fn content_logs_go_in_only_when_chosen() {
     let f = folders();
-    let preview_off = preview(&input(&f.paths, Vec::new(), false, today())).unwrap();
+    let preview_off = preview(&input(
+        &f.paths,
+        Platform::MacOs,
+        Vec::new(),
+        false,
+        today(),
+    ))
+    .unwrap();
     assert_eq!(preview_off.content_logs, 1);
     assert!(
         !preview_off
@@ -191,7 +243,11 @@ fn content_logs_go_in_only_when_chosen() {
     );
 
     let out = f.out_dir.join("with-content.zip");
-    export(&input(&f.paths, Vec::new(), true, today()), &chosen(&out)).unwrap();
+    export(
+        &input(&f.paths, Platform::MacOs, Vec::new(), true, today()),
+        &chosen(&out),
+    )
+    .unwrap();
     assert!(names(&out).contains(&"logs/content-20261014.log".to_owned()));
 }
 
@@ -201,7 +257,11 @@ fn export_replaces_the_file_the_user_chose_in_the_dialog() {
     let out = f.out_dir.join("diag.zip");
     fs::write(&out, "사람이 둔 파일").unwrap();
 
-    export(&input(&f.paths, Vec::new(), false, today()), &chosen(&out)).unwrap();
+    export(
+        &input(&f.paths, Platform::MacOs, Vec::new(), false, today()),
+        &chosen(&out),
+    )
+    .unwrap();
 
     assert!(names(&out).contains(&"system.txt".to_owned()));
     assert_ne!(fs::read(&out).unwrap(), "사람이 둔 파일".as_bytes());
@@ -215,7 +275,7 @@ fn export_does_not_overwrite_the_zip_name_the_dialog_never_asked_about() {
     fs::write(&out, "사람이 둔 파일").unwrap();
 
     let result = export(
-        &input(&f.paths, Vec::new(), false, today()),
+        &input(&f.paths, Platform::MacOs, Vec::new(), false, today()),
         &SaveTarget::from_dialog(f.out_dir.join("diag")),
     );
 
@@ -256,16 +316,18 @@ fn system_txt_from_the_runtime_has_no_user_paths() {
     use std::ffi::OsString;
     use std::sync::Arc;
 
-    use talkloft_config::{FileKind, Platform};
+    use talkloft_config::KeyPath;
+    use talkloft_config::settings::Change;
     use talkloft_engine::catalog::Catalog;
     use talkloft_engine::models::ModelStore;
     use talkloft_engine::supervisor::SupervisorOptions;
     use talkloft_runtime::secrets::MemorySecretStore;
-    use talkloft_runtime::{RuntimeOptions, Secrets};
+    use talkloft_runtime::settings::Edit;
+    use talkloft_runtime::{RuntimeOptions, Secrets, SettingsSource};
 
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join(USER);
-    let paths = Paths::new(root.join("config"), root.join("data"));
+    let paths = Paths::new(root.join("data"));
     let options = || RuntimeOptions {
         paths: paths.clone(),
         platform: Platform::MacOs,
@@ -275,21 +337,21 @@ fn system_txt_from_the_runtime_has_no_user_paths() {
         ),
         resource_dir: None,
         engine: SupervisorOptions::default(),
+        settings: SettingsSource::Database,
     };
-    // 기본 설정을 만든 뒤 카탈로그 밖 모델(`model_path`)을 사용자 폴더 안에 둔 제공자를 더한다.
-    drop(Runtime::start(options()).unwrap());
-    let config_path = paths.config_dir.join(FileKind::Config.file_name());
-    let text = fs::read_to_string(&config_path).unwrap();
+    // 설정 DB를 만든 뒤 카탈로그 밖 모델(`model_path`)을 사용자 폴더 안에 둔 제공자를 더한다.
+    let (runtime, _) = Runtime::start(options()).unwrap();
     let model_path = root.join("models/mine.gguf");
-    let text = text.replacen(
-        "  providers:\n",
-        &format!(
-            "  providers:\n    mine:\n      type: transcribe_cpp\n      model_path: \"{}\"\n",
-            model_path.display().to_string().replace('\\', "/")
-        ),
-        1,
-    );
-    fs::write(&config_path, text).unwrap();
+    runtime
+        .write_settings(Edit::Screen(Change::SetKey {
+            path: KeyPath::parse("stt.providers.mine"),
+            value: serde_json::json!({
+                "type": "transcribe_cpp",
+                "model_path": model_path.display().to_string(),
+            }),
+        }))
+        .unwrap();
+    drop(runtime);
     // 받다 만 카탈로그 모델 하나(모델 파일 경로가 줄에 새지 않는지).
     let model = &Catalog::builtin().models[0];
     let file = &model.files[0];
@@ -312,8 +374,19 @@ fn system_txt_from_the_runtime_has_no_user_paths() {
     );
     assert!(lines.iter().any(|(k, _)| k == "ram"), "{lines:?}");
     let out = root.join("out.zip");
-    export(&input(&paths, lines, false, today()), &chosen(&out)).unwrap();
+    export(
+        &input(&paths, Platform::MacOs, lines, false, today()),
+        &chosen(&out),
+    )
+    .unwrap();
     let system = read(&out, "system.txt");
     assert!(!system.contains("a91e"), "{system}");
     assert!(!system.contains("mine.gguf"), "{system}");
+    // 설정 사본도 경로를 싣지 않는다(config redact.rs 머리의 경로 규칙).
+    let config = read(&out, "config/config.yaml");
+    assert!(config.contains("mine:"), "{config}");
+    assert!(
+        !config.contains("a91e") && !config.contains("mine.gguf"),
+        "{config}"
+    );
 }

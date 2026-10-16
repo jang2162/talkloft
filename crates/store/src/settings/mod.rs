@@ -200,6 +200,11 @@ impl SettingsStore {
         recent_changes(&self.conn, limit)
     }
 
+    /// 문서·항목 행이 톰스톤까지 하나도 없고 변경 기록도 없다. [`SettingsWrite::is_empty`] 와 같다.
+    pub fn is_empty(&self) -> Result<bool> {
+        is_empty(&self.conn)
+    }
+
     pub fn get_change(&self, id: &SettingsChangeId) -> Result<Option<SettingsChange>> {
         get_change(&self.conn, id)
     }
@@ -299,6 +304,14 @@ impl SettingsWrite<'_> {
     /// 잠금을 잡은 뒤의 지금 행.
     pub fn read_all(&self) -> Result<SettingsSnapshot> {
         read_all(&self.tx)
+    }
+
+    /// 아직 처음 값을 넣지 않은 DB인가: 문서·항목 행이 톰스톤까지 하나도 없고 변경 기록도 없다. runtime 이 이것으로
+    /// 처음 값을 넣을지와 「이번 실행에서 새로 만들었는가」를 정한다 — [`SettingsStore::created`] 는 마이그레이션을
+    /// 커밋한 뒤 처음 값을 넣기 전에 죽으면 다음 실행에서 `false` 가 되어 빈 DB가 남는다. 톰스톤까지 세므로 사용자가
+    /// 항목을 다 지운 DB는 비어 있지 않다(설정 DB의 톰스톤은 지우지 않는다).
+    pub fn is_empty(&self) -> Result<bool> {
+        is_empty(&self.tx)
     }
 
     pub fn put_document(&self, name: &str, body: &str) -> Result<bool> {
@@ -641,6 +654,18 @@ fn read_all(conn: &Connection) -> Result<SettingsSnapshot> {
             },
         )?,
     })
+}
+
+fn is_empty(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM settings_document) \
+         AND NOT EXISTS (SELECT 1 FROM profile) \
+         AND NOT EXISTS (SELECT 1 FROM vocabulary_term) \
+         AND NOT EXISTS (SELECT 1 FROM replacement) \
+         AND NOT EXISTS (SELECT 1 FROM settings_change)",
+        [],
+        |r| r.get(0),
+    )?)
 }
 
 fn recent_changes(conn: &Connection, limit: u32) -> Result<Vec<SettingsChange>> {

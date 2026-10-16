@@ -1,8 +1,8 @@
 //! 진단 정보 내보내기 (logging.md 「충돌 기록과 진단 정보 내보내기」).
 //!
 //! [`plan_diagnostics`] 가 넣을 것을 먼저 고르고(앱은 이 목록을 사용자에게 보여 준다), [`write_diagnostics`]
-//! 가 그 목록 그대로 zip 하나를 만든다. 넣는 것을 허용 목록으로 고르므로 기록 DB·오디오·키체인은 처음부터
-//! 목록에 오르지 않는다. 업로드는 하지 않는다.
+//! 가 그 목록 그대로 zip 하나를 만든다. 넣는 것을 허용 목록으로 고르므로 기록 DB·설정 DB 파일·오디오·키체인은
+//! 처음부터 목록에 오르지 않는다. 설정은 설정 DB를 가려 내보낸 사본([`SettingsCopy`])만 넣는다. 업로드는 하지 않는다.
 
 use std::fs;
 use std::io::{self, Write};
@@ -12,19 +12,33 @@ use jiff::Span;
 use jiff::civil::Date;
 use zip::write::SimpleFileOptions;
 
+use talkloft_config::settings::ExportFile;
+
 use super::retention::{FileClass, classify};
 use super::secrets::{ConfigCopy, sanitize_config};
+use crate::settings::UnreadableKind;
 
 /// 넣는 일반 로그의 날짜 수(오늘 포함). 설계의 「최근 7일」이고 `retention_days` 와는 따로다.
 pub const LOG_DAYS: u32 = 7;
 
-const CONFIG_FILES: [&str; 3] = ["config.yaml", "profiles.yaml", "dictionary.yaml"];
+/// 설정 사본을 넣지 못했을 때의 안내 파일(logging.md 「충돌 기록과 진단 정보 내보내기」).
+pub const SETTINGS_WITHHELD: &str = "config/settings.withheld.txt";
+
+/// zip 에 넣을 설정. 설정 DB 파일은 넣지 않는다.
+#[derive(Debug, Clone)]
+pub enum SettingsCopy {
+    /// 설정 DB를 가려 내보낸 몫 파일(`talkloft_config::settings::export` 의 `redact: true`).
+    Exported(Vec<ExportFile>),
+    /// 설정 DB가 없다.
+    Missing,
+    /// 설정 DB를 읽지 못했다. 사유의 종류만 싣는다.
+    Unreadable(UnreadableKind),
+}
 
 #[derive(Debug, Clone)]
 pub struct DiagnosticsInput {
     pub logs_dir: PathBuf,
-    /// `config.yaml`·`profiles.yaml`·`dictionary.yaml`·`prompts/` 가 있는 설정 폴더.
-    pub config_dir: PathBuf,
+    pub settings: SettingsCopy,
     /// `system.txt` 에 `이름: 값` 으로 쓴다. OS·앱 버전·하드웨어·GPU 백엔드·받은 모델과 해시·권한 상태·단축키
     /// 등록 결과처럼 부르는 쪽이 아는 것을 넣는다. 내용·창 제목·키는 넣지 않는다.
     pub system: Vec<(String, String)>,
@@ -56,16 +70,14 @@ pub struct PlanEntry {
 pub enum EntrySource {
     /// 그대로 넣는다.
     File(PathBuf),
-    /// 설정 파일. 고를 때 읽어 평문 키를 가린 사본(`text`)을 넣는다([`sanitize_config`]).
+    /// 설정 DB의 가린 사본(`text`). YAML 은 고를 때 한 번 더 [`sanitize_config`] 로 거른다.
     Config {
-        path: PathBuf,
         text: String,
     },
-    /// 평문 키가 없는지 확인할 수 없어 넣지 않은 설정 파일. 원래 경로 뒤에 `.withheld.txt` 를 붙인 이름으로
-    /// 이유만 적은 안내를 넣는다.
+    /// 넣지 않은 설정 사본. 그 경로 뒤에 `.withheld.txt` 를 붙인 이름(설정 DB를 읽지 못했으면
+    /// [`SETTINGS_WITHHELD`])으로 이유만 적은 안내를 넣는다.
     Withheld {
-        path: PathBuf,
-        reason: &'static str,
+        reason: String,
     },
     Generated(String),
 }
@@ -97,8 +109,8 @@ fn io_error(path: &Path) -> impl FnOnce(io::Error) -> DiagnosticsError + '_ {
     }
 }
 
-/// 넣을 것을 고른다. 로그는 이름·크기만 보고, 설정 파일은 여기서 읽어 가린 사본을 목록에 담는다 — 앱이
-/// 보여 주는 목록과 zip 에 들어가는 설정 내용이 같아야 한다.
+/// 넣을 것을 고른다. 로그는 이름·크기만 보고, 설정 사본은 여기서 걸러 목록에 담는다 — 앱이 보여 주는 목록과
+/// zip 에 들어가는 설정 내용이 같아야 한다.
 pub fn plan_diagnostics(input: &DiagnosticsInput) -> Result<DiagnosticsPlan, DiagnosticsError> {
     let mut entries = Vec::new();
     let mut available_content_logs = Vec::new();
@@ -125,21 +137,27 @@ pub fn plan_diagnostics(input: &DiagnosticsInput) -> Result<DiagnosticsPlan, Dia
         }
     }
 
-    for name in CONFIG_FILES {
-        let path = input.config_dir.join(name);
-        if path.is_file() {
-            entries.push(config_entry(format!("config/{name}"), path)?);
+    match &input.settings {
+        SettingsCopy::Exported(files) => {
+            for file in files {
+                entries.push(config_entry(
+                    format!("config/{}", file.part.file_name()),
+                    &file.text,
+                ));
+            }
         }
-    }
-    let prompts = input.config_dir.join("prompts");
-    for (relative, path) in walk_visible(&prompts)? {
-        let archive_path = format!("config/prompts/{relative}");
-        // `styles.yaml`·`examples.yaml` 도 설정 파일과 같이 거른다.
-        if relative.ends_with(".yaml") || relative.ends_with(".yml") {
-            entries.push(config_entry(archive_path, path)?);
-        } else {
-            entries.push(file_entry(archive_path, EntrySource::File(path)));
-        }
+        SettingsCopy::Missing => entries.push(file_entry(
+            SETTINGS_WITHHELD.to_owned(),
+            EntrySource::Withheld {
+                reason: "설정 DB가 없다(앱을 아직 띄우지 않았다)".to_owned(),
+            },
+        )),
+        SettingsCopy::Unreadable(kind) => entries.push(file_entry(
+            SETTINGS_WITHHELD.to_owned(),
+            EntrySource::Withheld {
+                reason: format!("설정 DB를 읽지 못했다({})", kind.label()),
+            },
+        )),
     }
 
     let mut system = String::new();
@@ -155,9 +173,10 @@ pub fn plan_diagnostics(input: &DiagnosticsInput) -> Result<DiagnosticsPlan, Dia
     entries.sort_by(|a, b| a.archive_path.cmp(&b.archive_path));
     let mut excluded = vec![
         "기록 DB(받아쓴 내용·트레이스)",
+        "설정 DB 파일(설정은 가린 YAML 사본만 넣는다)",
+        "설정의 변경 기록(이전 설정 값)",
         "오디오",
         "키체인(보안 저장소) 내용",
-        "prompts/.history(이전 프롬프트 버전)",
     ];
     if !input.include_content_logs {
         excluded.push("내용 디버그 로그(따로 고르면 넣는다)");
@@ -169,32 +188,39 @@ pub fn plan_diagnostics(input: &DiagnosticsInput) -> Result<DiagnosticsPlan, Dia
     })
 }
 
-fn config_entry(archive_path: String, path: PathBuf) -> Result<PlanEntry, DiagnosticsError> {
-    let bytes = fs::read(&path).map_err(io_error(&path))?;
-    let copy = match String::from_utf8(bytes) {
-        Ok(text) => sanitize_config(&text),
-        Err(_) => ConfigCopy::Withheld("UTF-8 이 아니어서 평문 키가 없는지 확인할 수 없다"),
-    };
-    Ok(match copy {
-        ConfigCopy::Masked(text) => file_entry(archive_path, EntrySource::Config { path, text }),
+/// 설정 사본 하나. 내보내기가 이미 가렸지만, YAML 은 진단 사본의 규칙(가린 뒤에도 평문 키가 남거나 YAML 로 읽을 수
+/// 없으면 넣지 않는다)으로 한 번 더 거른다. `prompts/rules.md` 는 마크다운 본문이라 그대로 넣는다.
+fn config_entry(archive_path: String, text: &str) -> PlanEntry {
+    if !archive_path.ends_with(".yaml") {
+        return file_entry(
+            archive_path,
+            EntrySource::Config {
+                text: text.to_owned(),
+            },
+        );
+    }
+    match sanitize_config(text) {
+        ConfigCopy::Masked(text) => file_entry(archive_path, EntrySource::Config { text }),
         ConfigCopy::Withheld(reason) => file_entry(
             format!("{archive_path}.withheld.txt"),
-            EntrySource::Withheld { path, reason },
+            EntrySource::Withheld {
+                reason: format!(
+                    "{reason}. 평문 API 키가 있으면 보안 저장소로 옮기고 `keychain:<이름>` 으로 가리킨다"
+                ),
+            },
         ),
-    })
+    }
 }
 
 fn withheld_notice(reason: &str) -> String {
-    format!(
-        "이 설정 파일은 넣지 않았다: {reason}.\n평문 API 키가 있으면 설정 창에서 보안 저장소로 옮기고 `keychain:<이름>` 으로 가리킨다.\n"
-    )
+    format!("이 설정 사본은 넣지 않았다: {reason}.\n")
 }
 
 fn file_entry(archive_path: String, source: EntrySource) -> PlanEntry {
     let bytes = match &source {
         EntrySource::File(path) => fs::metadata(path).map_or(0, |m| m.len()),
-        EntrySource::Config { text, .. } | EntrySource::Generated(text) => text.len() as u64,
-        EntrySource::Withheld { reason, .. } => withheld_notice(reason).len() as u64,
+        EntrySource::Config { text } | EntrySource::Generated(text) => text.len() as u64,
+        EntrySource::Withheld { reason } => withheld_notice(reason).len() as u64,
     };
     PlanEntry {
         archive_path,
@@ -222,34 +248,6 @@ fn list_files(dir: &Path) -> Result<Vec<(String, PathBuf)>, DiagnosticsError> {
     }
     files.sort();
     Ok(files)
-}
-
-/// `.` 으로 시작하는 파일·폴더(`prompts/.history` 등)를 건너뛰고 아래 파일을 모두 모은다.
-fn walk_visible(dir: &Path) -> Result<Vec<(String, PathBuf)>, DiagnosticsError> {
-    let mut out = Vec::new();
-    let mut stack = vec![(String::new(), dir.to_owned())];
-    while let Some((prefix, dir)) = stack.pop() {
-        let entries = match fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(io_error(&dir)(e)),
-        };
-        for entry in entries {
-            let entry = entry.map_err(io_error(&dir))?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
-                continue;
-            }
-            let relative = format!("{prefix}{name}");
-            match entry.file_type() {
-                Ok(t) if t.is_dir() => stack.push((format!("{relative}/"), entry.path())),
-                Ok(t) if t.is_file() => out.push((relative, entry.path())),
-                _ => {}
-            }
-        }
-    }
-    out.sort();
-    Ok(out)
 }
 
 /// 목록 그대로 zip 을 만든다. 있는 파일은 덮어쓰지 않는다(CLI `--output`). 고른 뒤 사라진 파일은 건너뛰고 알린다.
@@ -327,8 +325,8 @@ fn write_zip(
                 }
                 Err(e) => return Err(io_error(path)(e)),
             },
-            EntrySource::Config { text, .. } => text.clone().into_bytes(),
-            EntrySource::Withheld { reason, .. } => withheld_notice(reason).into_bytes(),
+            EntrySource::Config { text } => text.clone().into_bytes(),
+            EntrySource::Withheld { reason } => withheld_notice(reason).into_bytes(),
         };
         zip.start_file(entry.archive_path.as_str(), options)?;
         zip.write_all(&bytes).map_err(io_error(out))?;

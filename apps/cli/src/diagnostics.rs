@@ -9,10 +9,13 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 use serde_json::json;
+use talkloft_config::Platform;
 use talkloft_runtime::logging::diagnostics::EntrySource;
 use talkloft_runtime::logging::{
     DiagnosticsInput, DiagnosticsPlan, SystemInfo, plan_diagnostics, write_diagnostics,
 };
+use talkloft_runtime::settings::{SettingsDiagnostics, diagnostics_settings};
+use talkloft_store::SettingsStore;
 
 use crate::output;
 
@@ -24,7 +27,7 @@ pub struct DiagnosticsArgs {
 
 #[derive(Subcommand)]
 enum DiagnosticsCommand {
-    /// 로그·충돌 기록·설정 파일·시스템 정보를 zip 하나로 만든다 (기록 DB·오디오·키체인은 넣지 않는다)
+    /// 로그·충돌 기록·설정 사본·시스템 정보를 zip 하나로 만든다 (기록 DB·설정 DB 파일·오디오·키체인은 넣지 않는다)
     Export(ExportArgs),
 }
 
@@ -42,12 +45,9 @@ struct ExportArgs {
     /// 결과를 JSON 으로 표준 출력에 쓴다
     #[arg(long)]
     json: bool,
-    /// 데이터 폴더. 없으면 이 OS 의 기본 위치
+    /// 데이터 폴더(로그·설정 DB). 없으면 이 OS 의 기본 위치
     #[arg(long)]
     data_dir: Option<PathBuf>,
-    /// 설정 폴더. 없으면 이 OS 의 기본 위치
-    #[arg(long)]
-    config_dir: Option<PathBuf>,
 }
 
 pub fn run(args: DiagnosticsArgs) -> ExitCode {
@@ -67,16 +67,13 @@ fn run_export(args: ExportArgs) -> Result<()> {
         None => talkloft_runtime::paths::data_dir()
             .context("이 OS 의 데이터 폴더가 정해져 있지 않다. `--data-dir` 로 준다")?,
     };
-    let config_dir = match args.config_dir {
-        Some(dir) => dir,
-        None => talkloft_runtime::paths::config_dir()
-            .context("이 OS 의 설정 폴더가 정해져 있지 않다. `--config-dir` 로 준다")?,
-    };
+    // 설정 사본은 설정 DB를 가려 내보낸 것이다. 설정 DB가 없거나 읽지 못하면 사유의 종류만 싣는다.
+    let settings = diagnostics_settings(&SettingsStore::path_in(&data_dir), Platform::current());
     let now = jiff::Zoned::now();
     let input = DiagnosticsInput {
         logs_dir: data_dir.join("logs"),
-        system: system_info(&data_dir, &config_dir),
-        config_dir,
+        system: system_info(&data_dir, &settings),
+        settings: settings.copy,
         include_content_logs: args.include_content_logs,
         today: now.date(),
     };
@@ -129,12 +126,9 @@ fn run_export(args: ExportArgs) -> Result<()> {
 
 fn source_json(source: &EntrySource) -> serde_json::Value {
     match source {
-        EntrySource::File(path) | EntrySource::Config { path, .. } => {
-            json!({ "file": path.display().to_string() })
-        }
-        EntrySource::Withheld { path, reason } => {
-            json!({ "file": path.display().to_string(), "withheld": reason })
-        }
+        EntrySource::File(path) => json!({ "file": path.display().to_string() }),
+        EntrySource::Config { .. } => json!({ "settings_copy": true }),
+        EntrySource::Withheld { reason } => json!({ "withheld": reason }),
         EntrySource::Generated(_) => serde_json::Value::Null,
     }
 }
@@ -169,37 +163,18 @@ fn render_plan(plan: &DiagnosticsPlan) -> String {
 }
 
 /// runtime 이 아는 것(OS·하드웨어 일부·GPU 백엔드·STT 설정·받은 모델). CLI 는 엔진을 띄우지 않으므로 불러온
-/// 모델은 없고, RAM·권한 상태·단축키 등록 결과는 앱만 안다(logging.md 「충돌 기록과 진단 정보 내보내기」).
-fn system_info(data_dir: &Path, config_dir: &Path) -> Vec<(String, String)> {
-    let (config, problem) = match read_config(config_dir) {
-        Ok(config) => (Some(config), None),
-        Err(problem) => (None, Some(problem)),
-    };
+/// 모델은 없고, RAM·권한 상태·단축키 등록 결과는 앱만 안다(logging.md 「충돌 기록과 진단 정보 내보내기」). 설정 DB가
+/// 없거나 읽지 못하면 STT 줄 대신 `settings: 없음`·`settings: 읽을 수 없음(<사유의 종류>)` 한 줄이다 — 진단 정보는
+/// 설정이 틀렸을 때 더 필요하고, 받는 쪽이 「없다」와 「깨졌다」를 구별해야 한다. 오류 내용은 싣지 않는다.
+fn system_info(data_dir: &Path, settings: &SettingsDiagnostics) -> Vec<(String, String)> {
     let mut entries = SystemInfo {
         executable: "talkloft (CLI)",
         version: env!("CARGO_PKG_VERSION"),
         data_dir,
-        config: config.as_ref(),
+        config: settings.set.as_ref().map(|set| &set.config),
         engine: None,
     }
     .collect();
-    if let Some(problem) = problem {
-        entries.push(("config".to_owned(), problem.to_owned()));
-    }
+    entries.extend(settings.line.clone());
     entries
-}
-
-/// `config.yaml` 을 읽기만 한다. 없거나 읽을 수 없으면 STT 설정 줄을 빼고 그 사유의 종류만 돌려준다 — 진단 정보는
-/// 설정이 틀렸을 때 더 필요하고, 받는 쪽이 「설정이 없다」와 「깨졌다」를 구별해야 한다. 오류 내용은 싣지 않는다
-/// (값이 들어 있을 수 있다).
-fn read_config(config_dir: &Path) -> Result<talkloft_config::config_file::Config, &'static str> {
-    let path = config_dir.join("config.yaml");
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err("없음"),
-        Err(_) => return Err("읽을 수 없음(파일 읽기 실패)"),
-    };
-    talkloft_config::parse_config(&path, &text)
-        .map(|loaded| loaded.value)
-        .map_err(|_| "읽을 수 없음(해석 실패)")
 }

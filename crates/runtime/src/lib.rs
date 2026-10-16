@@ -2,8 +2,9 @@
 //! 띄운다(workspace.md 「크레이트 의존 관계」의 `talkloft-runtime`, D-21).
 //!
 //! - [`Runtime::start`]: 아래를 모두 묶은 진입점. 앱과 CLI 가 이 함수 하나로 같은 구성을 얻는다.
-//! - [`paths`]: 설정 폴더·데이터 폴더 위치.
-//! - [`settings`]: 첫 실행 기본 파일 생성, 설정 읽기와 다시 읽기.
+//! - [`paths`]: 데이터 폴더 위치.
+//! - [`settings`]: 설정 DB(D-27) 열기·처음 값, 쓰기 경로, 다른 프로세스가 쓴 변경 감시, 읽지 못함의 선택지,
+//!   CLI 의 읽기 전용 읽기.
 //! - [`secrets`]: API 키 참조(`keychain:`·`env:`) 해석, 보안 저장소 읽기·쓰기.
 //! - [`device`]: 이 기기 ID(`device_id` 파일과 `device` 행).
 //! - [`Assembly`]: 설정 하나로 만든 LLM 체인·사전 치환·STT 요청 설정.
@@ -25,5 +26,8 @@ mod tests;
 
 pub use assembly::{Assembly, AssemblyError, DEFAULT_STT_TIMEOUT, KeyProblem};
 pub use paths::{Paths, PathsError};
-pub use runtime::{ReloadOutcome, Runtime, RuntimeError, RuntimeOptions, StartupReport};
+pub use runtime::{
+    ReloadOutcome, Runtime, RuntimeError, RuntimeOptions, SettingsSource, SettingsWriteError,
+    SettingsWritten, StartupReport,
+};
 pub use secrets::{SecretError, Secrets};

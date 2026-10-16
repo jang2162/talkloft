@@ -269,9 +269,13 @@ mod tests {
     #[test]
     fn unknown_provider_name_is_an_error_before_any_worker_starts() {
         let dir = tempfile::tempdir().unwrap();
-        let config = crate::settings::load_config(dir.path(), talkloft_config::Platform::MacOs)
-            .unwrap()
-            .set;
+        let platform = talkloft_config::Platform::MacOs;
+        let config = crate::settings::LoadedSettings::check(
+            talkloft_config::settings::initial_settings(platform),
+            platform,
+        )
+        .unwrap()
+        .set;
         let engine = EngineSupervisor::new(false);
 
         let error = load_stt(&engine, &ModelStore::new(dir.path()), &config, "nope").unwrap_err();

@@ -18,8 +18,8 @@ use talkloft_platform::{
     ReceiptStatus, WindowTitle,
 };
 use talkloft_runtime::Assembly;
+use talkloft_runtime::Secrets;
 use talkloft_runtime::secrets::MemorySecretStore;
-use talkloft_runtime::{Secrets, settings};
 use talkloft_store::{Store, UtteranceStatus};
 use tokio::sync::Notify;
 
@@ -446,10 +446,14 @@ fn rig(stt: FakeSttSource, output: FakeOutput) -> Rig {
     rig_with(stt, output, |_| {})
 }
 
-/// 기본 설정 파일(설계 예시 프로필 세 개)에 사전 하나를 더한 설정 폴더로 조립한다. `edit` 로 파일을 더 고친다.
+/// 기본 YAML(설계 예시 프로필 세 개)에 사전 하나를 더한 몫 파일 폴더로 조립한다. `edit` 로 파일을 더 고친다. 폴더는
+/// 설정 DB 대신 쓰는 시험 입력이다 — 가져오기와 같은 읽기·검증으로 그 OS 처음 값 위에 얹는다(`assemble`).
 fn rig_with(stt: FakeSttSource, output: FakeOutput, edit: impl FnOnce(&std::path::Path)) -> Rig {
     let dir = tempfile::tempdir().unwrap();
-    talkloft_config::create_default_files(dir.path(), Platform::MacOs).unwrap();
+    for kind in talkloft_config::defaults::DEFAULT_FILES {
+        let text = talkloft_config::defaults::default_text(kind, Platform::MacOs).unwrap();
+        fs::write(dir.path().join(kind.file_name()), text.as_ref()).unwrap();
+    }
     fs::write(dir.path().join("dictionary.yaml"), DICTIONARY).unwrap();
     edit(dir.path());
     let assembly = Arc::new(Mutex::new(assemble(dir.path())));
@@ -495,7 +499,19 @@ fn rig_with(stt: FakeSttSource, output: FakeOutput, edit: impl FnOnce(&std::path
 }
 
 fn assemble(dir: &std::path::Path) -> Arc<Assembly> {
-    let config = settings::load_config(dir, Platform::MacOs).unwrap().set;
+    use talkloft_config::settings::{
+        ImportMode, ImportOptions, import, initial_settings, read_import_files,
+    };
+    let files = read_import_files(&[dir.to_path_buf()]).unwrap();
+    let options = ImportOptions::new(ImportMode::Replace, Platform::MacOs);
+    let imported = import(&files, &initial_settings(Platform::MacOs), &options).unwrap();
+    let config = Arc::new(
+        imported
+            .settings
+            .to_config_set(Platform::MacOs)
+            .unwrap()
+            .value,
+    );
     let secrets = Secrets::new(Arc::new(MemorySecretStore::new()), |_| None);
     Arc::new(Assembly::build(config, &secrets).unwrap())
 }
@@ -527,7 +543,7 @@ impl Rig {
             .unwrap()
     }
 
-    /// 설정 파일을 고치고 다시 읽는다(앱의 설정 감시자가 하는 일).
+    /// 몫 파일을 고치고 다시 조립한다(설정이 바뀐 뒤 앱이 실행 중 구성을 바꿔 넣는 것과 같다).
     fn reload(&self, edit: impl FnOnce(&std::path::Path)) {
         edit(self.dir.path());
         *self.assembly.lock().unwrap() = assemble(self.dir.path());

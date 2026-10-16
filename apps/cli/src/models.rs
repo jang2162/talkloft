@@ -40,13 +40,15 @@ pub enum ModelsCommand {
 }
 
 pub fn run(command: ModelsCommand) -> Result<()> {
-    let store = ModelStore::new(talkloft_runtime::paths::data_dir().context(
+    let data_dir = talkloft_runtime::paths::data_dir().context(
         "이 OS 의 데이터 폴더가 정해져 있지 않거나 환경 변수가 비어 있다(config.md 「위치」)",
-    )?);
+    )?;
+    let store = ModelStore::new(&data_dir);
     match command {
         ModelsCommand::List { json } => list(&store, json),
         ModelsCommand::Download { id, quant, json } => {
-            download(&store, &id, quant.as_deref(), json)
+            let mirrors = mirrors(&data_dir);
+            download(&store, &id, quant.as_deref(), mirrors, json)
         }
         ModelsCommand::Verify { id, json } => verify(&store, id.as_deref(), json),
     }
@@ -180,7 +182,31 @@ fn find<'a>(id: &str) -> Result<&'a CatalogModel> {
     })
 }
 
-fn download(store: &ModelStore, id: &str, quant: Option<&str>, json: bool) -> Result<()> {
+/// 설정 DB의 `models.mirrors`(config.md 「CLI가 설정을 읽는 자리」). 없으면 대체 주소 없이 받고, 읽지 못하면 그 사유의
+/// 종류를 알리고 같게 한다.
+fn mirrors(data_dir: &std::path::Path) -> Vec<String> {
+    use talkloft_runtime::settings::{CliSettings, read_for_cli};
+    let path = talkloft_store::SettingsStore::path_in(data_dir);
+    match read_for_cli(&path, talkloft_config::Platform::current()) {
+        CliSettings::Loaded(loaded) => loaded.set.config.models.mirrors.clone(),
+        CliSettings::Missing => Vec::new(),
+        CliSettings::Unreadable(unreadable) => {
+            eprintln!(
+                "talkloft models: 설정 DB를 읽지 못해({}) 대체 주소(models.mirrors) 없이 받는다",
+                unreadable.kind.label()
+            );
+            Vec::new()
+        }
+    }
+}
+
+fn download(
+    store: &ModelStore,
+    id: &str,
+    quant: Option<&str>,
+    mirrors: Vec<String>,
+    json: bool,
+) -> Result<()> {
     let model = find(id)?;
     let Some(file) = model.file(quant) else {
         let available: Vec<_> = model.quants().collect();
@@ -192,10 +218,11 @@ fn download(store: &ModelStore, id: &str, quant: Option<&str>, json: bool) -> Re
     };
     let started = Instant::now();
     let mut progress = Progress::new();
-    // TODO(config): 설정 `models.mirrors` 는 talkloft-config 가 들어오면 runtime 을 거쳐 넘긴다.
-    let result = store.download(model, file, &DownloadOptions::default(), &mut |event| {
-        progress.show(&event)
-    });
+    let options = DownloadOptions {
+        mirrors,
+        ..DownloadOptions::default()
+    };
+    let result = store.download(model, file, &options, &mut |event| progress.show(&event));
     progress.finish();
     let done = result.with_context(|| format!("downloading {id} {}", file.quant))?;
     let elapsed = started.elapsed();
@@ -393,5 +420,43 @@ impl Progress {
 
     fn finish(&mut self) {
         self.end_line(&mut std::io::stderr().lock());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mirrors_come_from_the_settings_db_and_are_empty_without_one() {
+        use talkloft_config::settings::Change;
+        use talkloft_runtime::settings::{Edit, SettingsDb};
+
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            mirrors(dir.path()).is_empty(),
+            "설정 DB가 없으면 대체 주소 없음"
+        );
+
+        let path = talkloft_store::SettingsStore::path_in(dir.path());
+        let platform = talkloft_config::Platform::current();
+        let mut db = SettingsDb::open(
+            &path,
+            platform,
+            "01JAAAAAAAAAAAAAAAAAAAAAAA".parse().unwrap(),
+        )
+        .unwrap()
+        .db;
+        db.write(Edit::Screen(Change::SetKey {
+            path: talkloft_config::KeyPath::parse("models.mirrors"),
+            value: serde_json::json!(["https://mirror.example.com/hf"]),
+        }))
+        .unwrap();
+        drop(db);
+        assert_eq!(mirrors(dir.path()), ["https://mirror.example.com/hf"]);
+
+        std::fs::write(&path, b"garbage").unwrap();
+        std::fs::remove_file(path.with_file_name("settings.db-wal")).ok();
+        assert!(mirrors(dir.path()).is_empty(), "읽지 못하면 대체 주소 없음");
     }
 }

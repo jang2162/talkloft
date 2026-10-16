@@ -1,5 +1,6 @@
-//! 설정 폴더와 데이터 폴더(config.md 「위치」). 앱과 CLI 가 이 함수로 같은 폴더를 찾는다 — 모델
-//! (models.md 「모델 파일」의 위치)과 기록 DB 를 둘이 함께 쓰기 때문이다.
+//! 데이터 폴더(config.md 「위치」). 앱과 CLI 가 이 함수로 같은 폴더를 찾는다 — 설정 DB·기록 DB·모델
+//! (models.md 「모델 파일」의 위치)을 둘이 함께 쓰기 때문이다. 설정 폴더는 두지 않는다(D-27): YAML 은 사용자가 고른
+//! 곳으로 내보내고 고른 곳에서 가져온다.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -9,19 +10,16 @@ use crate::device::DEVICE_ID_FILE;
 /// 기록 DB 파일 이름. 데이터 폴더 바로 아래에 둔다(storage.md 의 `data/talkloft.db`).
 pub const DB_FILE: &str = "talkloft.db";
 
-/// 이 실행에서 쓸 두 폴더. 시험과 도구는 [`Paths::new`] 로 임시 폴더를 넣는다.
+/// 이 실행에서 쓸 폴더. 시험과 도구는 [`Paths::new`] 로 임시 폴더를 넣는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
-    /// `config.yaml`·`profiles.yaml`·`dictionary.yaml`·`prompts/`.
-    pub config_dir: PathBuf,
-    /// 기록 DB, `models/`, `device_id`.
+    /// 설정 DB, 기록 DB, `models/`, `logs/`, `device_id`.
     pub data_dir: PathBuf,
 }
 
 impl Paths {
-    pub fn new(config_dir: impl Into<PathBuf>, data_dir: impl Into<PathBuf>) -> Self {
+    pub fn new(data_dir: impl Into<PathBuf>) -> Self {
         Self {
-            config_dir: config_dir.into(),
             data_dir: data_dir.into(),
         }
     }
@@ -44,20 +42,23 @@ impl Paths {
         os: &str,
         env: impl Fn(&str) -> Option<OsString>,
     ) -> Result<Self, PathsError> {
-        let (config_var, data_var) = match os {
-            "macos" => ("HOME", "HOME"),
-            "windows" => ("APPDATA", "LOCALAPPDATA"),
+        let data_var = match os {
+            "macos" => "HOME",
+            "windows" => "LOCALAPPDATA",
             _ => return Err(PathsError::UnsupportedOs(os.to_owned())),
         };
-        let missing = |var: &str| PathsError::MissingVariable(var.to_owned());
-        Ok(Self::new(
-            config_dir_for(os, &env).ok_or_else(|| missing(config_var))?,
-            data_dir_for(os, &env).ok_or_else(|| missing(data_var))?,
-        ))
+        data_dir_for(os, &env)
+            .map(Self::new)
+            .ok_or_else(|| PathsError::MissingVariable(data_var.to_owned()))
     }
 
     pub fn db_path(&self) -> PathBuf {
         self.data_dir.join(DB_FILE)
+    }
+
+    /// 설정 DB(`settings.db`, D-27).
+    pub fn settings_db_path(&self) -> PathBuf {
+        talkloft_store::SettingsStore::path_in(&self.data_dir)
     }
 
     pub fn device_id_path(&self) -> PathBuf {
@@ -68,24 +69,10 @@ impl Paths {
 /// 폴더 위치를 정하지 못한 이유.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PathsError {
-    #[error("이 OS({0})의 설정·데이터 폴더 위치가 설계에 없다(macOS·Windows 만)")]
+    #[error("이 OS({0})의 데이터 폴더 위치가 설계에 없다(macOS·Windows 만)")]
     UnsupportedOs(String),
-    #[error("환경 변수 `{0}` 가 비어 있어 설정·데이터 폴더 위치를 정할 수 없다")]
+    #[error("환경 변수 `{0}` 가 비어 있어 데이터 폴더 위치를 정할 수 없다")]
     MissingVariable(String),
-}
-
-/// 이 OS 의 설정 폴더. 설계에 없는 OS 나 환경 변수가 비어 있으면 `None`.
-pub fn config_dir() -> Option<PathBuf> {
-    config_dir_for(std::env::consts::OS, |key| std::env::var_os(key))
-}
-
-/// macOS 는 `~/Library/Application Support/talkloft/`, Windows 는 `%APPDATA%\talkloft\` 이다.
-pub fn config_dir_for(os: &str, env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    match os {
-        "macos" => Some(non_empty(&env, "HOME")?.join("Library/Application Support/talkloft")),
-        "windows" => Some(non_empty(&env, "APPDATA")?.join("talkloft")),
-        _ => None,
-    }
 }
 
 /// 이 OS 의 데이터 폴더. 설계에 없는 OS 나 환경 변수가 비어 있으면 `None`.
@@ -125,15 +112,13 @@ mod tests {
         assert_eq!(
             Paths::for_os("macos", env),
             Some(Paths::new(
-                "/Users/me/Library/Application Support/talkloft",
-                "/Users/me/Library/Application Support/talkloft/data",
+                "/Users/me/Library/Application Support/talkloft/data"
             ))
         );
         assert_eq!(
             Paths::for_os("windows", env),
             Some(Paths::new(
-                PathBuf::from(r"C:\Users\me\AppData\Roaming").join("talkloft"),
-                PathBuf::from(r"C:\Users\me\AppData\Local").join("talkloft"),
+                PathBuf::from(r"C:\Users\me\AppData\Local").join("talkloft")
             ))
         );
     }
@@ -143,7 +128,7 @@ mod tests {
         assert_eq!(Paths::for_os("linux", env), None);
         assert_eq!(data_dir_for("linux", env), None);
         let empty = |_: &str| Some(OsString::new());
-        assert_eq!(config_dir_for("macos", empty), None);
+        assert_eq!(data_dir_for("macos", empty), None);
         assert_eq!(data_dir_for("windows", empty), None);
     }
 
@@ -159,11 +144,9 @@ mod tests {
             Paths::resolve_for("windows", no_local),
             Err(PathsError::MissingVariable("LOCALAPPDATA".into()))
         );
+        // 설정 폴더는 없으므로 `APPDATA` 는 보지 않는다.
         let no_roaming = |key: &str| (key != "APPDATA").then(|| env(key)).flatten();
-        assert_eq!(
-            Paths::resolve_for("windows", no_roaming),
-            Err(PathsError::MissingVariable("APPDATA".into()))
-        );
+        assert!(Paths::resolve_for("windows", no_roaming).is_ok());
         assert_eq!(
             Paths::resolve_for("linux", env),
             Err(PathsError::UnsupportedOs("linux".into()))
@@ -177,8 +160,9 @@ mod tests {
 
     #[test]
     fn db_and_device_files_live_in_the_data_folder() {
-        let paths = Paths::new("/c", "/d");
+        let paths = Paths::new("/d");
         assert_eq!(paths.db_path(), PathBuf::from("/d/talkloft.db"));
+        assert_eq!(paths.settings_db_path(), PathBuf::from("/d/settings.db"));
         assert_eq!(paths.device_id_path(), PathBuf::from("/d/device_id"));
     }
 }

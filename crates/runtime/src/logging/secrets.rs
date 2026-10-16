@@ -1,4 +1,4 @@
-//! 진단 zip 에 넣을 설정 파일에서 평문 키를 걷는다 (logging.md 「남기지 않는 것」: API 키, 키가 들어간 URL 쿼리).
+//! 진단 zip 에 넣을 설정 사본(설정 DB를 내보낸 YAML)에서 평문 키를 걷는다 (logging.md 「남기지 않는 것」: API 키, 키가 들어간 URL 쿼리).
 //!
 //! 두 단계다. 하나라도 어긋나면 파일을 통째로 빼므로 실패해도 닫힌다.
 //!
@@ -24,7 +24,7 @@ const REDACTED: &str = "<redacted>";
 /// 파일을 통째로 빼게 된다. 1단계 가림은 길이와 관계없이 한다.
 const MIN_SECRET_CHARS: usize = 6;
 
-/// 진단 zip 에 넣을 설정 파일 사본.
+/// 진단 zip 에 넣을 설정 사본.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigCopy {
     /// 평문 키를 가린 사본.

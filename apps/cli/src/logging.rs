@@ -5,18 +5,17 @@
 //!
 //! 데이터 폴더가 아직 없으면(앱을 한 번도 띄우지 않았거나 설계에 없는 OS) 파일 로그를 걸지 않는다 — 폴더를
 //! 만드는 것은 앱의 첫 실행이다. 로그를 걸지 못해도 명령은 그대로 돈다.
+//!
+//! 로그 설정은 설정 DB의 `logging` 이다(config.md 「CLI가 설정을 읽는 자리」). 설정 DB가 없거나 읽지 못하면 기본값 —
+//! 그 사유는 설정을 쓰는 명령이 알린다.
 
-use std::path::Path;
-
-use talkloft_config::config_file::LoggingConfig;
+use talkloft_config::Platform;
 use talkloft_runtime::logging::{self, LogKind, LogOptions, Logging};
 
 /// 버리면 남은 줄을 쓰고 닫는다. `main` 이 끝날 때까지 들고 있는다.
 pub fn init(verbose: bool) -> Option<Logging> {
     let data_dir = talkloft_runtime::paths::data_dir().filter(|dir| dir.is_dir())?;
-    let config = talkloft_runtime::paths::config_dir()
-        .map(|dir| logging_config(&dir))
-        .unwrap_or_default();
+    let config = talkloft_runtime::settings::logging_config(&data_dir, Platform::current());
     let options = LogOptions::new(LogKind::Cli, data_dir.join("logs"), &config)
         .with_stderr(verbose)
         .with_env();
@@ -29,14 +28,4 @@ pub fn init(verbose: bool) -> Option<Logging> {
             None
         }
     }
-}
-
-/// `config.yaml` 의 `logging`. 없거나 읽을 수 없으면 기본값 — 설정 오류는 그 설정을 쓰는 명령이 알린다.
-fn logging_config(config_dir: &Path) -> LoggingConfig {
-    let path = config_dir.join("config.yaml");
-    std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| talkloft_config::parse_config(&path, &text).ok())
-        .map(|loaded| loaded.value.logging)
-        .unwrap_or_default()
 }

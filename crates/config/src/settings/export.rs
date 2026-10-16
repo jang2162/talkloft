@@ -49,8 +49,9 @@ impl fmt::Debug for ExportFile {
 pub struct ExportOptions {
     /// 주석으로 쓰는 앱 기본값(녹음 단축키)의 OS.
     pub platform: Platform,
-    /// 진단 정보의 설정 사본용(logging.md 「충돌 기록과 진단 정보 내보내기」): API 키 자리로 보이는 이름의 평문 값과
-    /// URL의 userinfo·쿼리를 가린다. 가린 파일은 다시 가져와도 원래 값이 되지 않는다.
+    /// 진단 정보의 설정 사본용(logging.md 「충돌 기록과 진단 정보 내보내기」): API 키 자리로 보이는 이름의 평문 값,
+    /// URL의 userinfo·쿼리, 파일 경로(`model_path`, 사용자 이름이 든다)를 가린다. 가린 파일은 다시 가져와도 원래 값이
+    /// 되지 않는다.
     pub redact: bool,
 }
 
@@ -64,7 +65,7 @@ pub fn export(settings: &Settings, parts: &[Part], options: &ExportOptions) -> V
             "# talkloft {} — talkloft에서 내보낸 설정이다. 고친 뒤 가져오기로 넣는다.\n{FORMAT_LINE}{}\n",
             part.file_name(),
             if options.redact {
-                "# 진단용 사본: API 키 자리의 평문 값과 URL의 userinfo·쿼리를 가렸다.\n"
+                "# 진단용 사본: API 키 자리의 평문 값, URL의 userinfo·쿼리, 파일 경로를 가렸다.\n"
             } else {
                 ""
             }
@@ -217,6 +218,12 @@ fn redact(value: &mut Value, under_secret: bool) {
     match value {
         Value::Object(map) => {
             for (key, child) in map.iter_mut() {
+                // 경로 가림 규칙: 사용자 이름이 들 수 있는 파일 경로는 로그(`Debug`)와 진단 정보에 싣지 않는다.
+                // 사용자 앞에 바로 보이는 오류 위치에는 싣는다(redact.rs 머리).
+                if key == "model_path" && child.is_string() {
+                    *child = Value::String(REDACTED.into());
+                    continue;
+                }
                 redact(child, under_secret || is_secret_name(key));
             }
         }

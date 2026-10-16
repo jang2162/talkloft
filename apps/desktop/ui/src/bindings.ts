@@ -60,6 +60,13 @@ export const commands = {
 	cancelModelDownload: () => typedError<null, string>(__TAURI_INVOKE("cancel_model_download")),
 	/**  단축키 연습 화면에 보일 녹음 단축키. 결과와 처리 시간은 `dictation-finished` 이벤트로 온다. */
 	practiceInfo: () => typedError<PracticeInfo, string>(__TAURI_INVOKE("practice_info")),
+	/**
+	 *  누른 키를 하나 기록해 설정 표기로 돌려준다(onboarding.md 「단축키 연습」: 누른 키를 그대로 기록). 저장하지 않는다 —
+	 *  부른 화면이 자기 쓰기 경로 길로 저장한다. 기록하는 동안 전역 단축키는 풀려 있다.
+	 */
+	recordHotkey: () => typedError<RecordedHotkey, string>(__TAURI_INVOKE("record_hotkey")),
+	/**  기록 중인 [`record_hotkey`] 를 멈춘다(결과는 `cancelled`). */
+	cancelHotkeyRecording: () => typedError<null, string>(__TAURI_INVOKE("cancel_hotkey_recording")),
 	/**  시작할 때 설정 DB를 읽지 못했으면 그 사유. 정상으로 떴으면 `None`. */
 	settingsUnreadable: () => __TAURI_INVOKE<{
 	/**  `corrupt`·`too_new`·`upgrade_failed`·`invalid`. */
@@ -380,6 +387,13 @@ export type Readiness = {
 
 /**  준비 상태가 바뀌었다(트레이와 설정 창이 함께 본다). */
 export type ReadinessChanged = Readiness;
+
+/**  기록 결과. */
+export type RecordedHotkey = 
+/**  설정 표기(`right_option`, `ctrl+alt+space`). */
+{ kind: "keys"; keys: string } | 
+/**  Escape 를 눌렀거나 화면이 취소했다. */
+{ kind: "cancelled" } | { kind: "timed_out" };
 
 /**  화면에 보일 읽지 못한 사유. */
 export type SettingsUnreadable = {

@@ -10,6 +10,7 @@ import {
   type Permissions,
   type PickOutcome,
   type Readiness,
+  type RecordedHotkey,
   ROUTES,
 } from "../bindings.ts";
 import type { Tone } from "../format.ts";
@@ -194,6 +195,27 @@ export function deviceChoices(devices: InputDevices): { choices: DeviceChoice[];
   ];
   return { choices, missing: choices.some((c) => c.used) ? null : configured };
 }
+
+/**
+ * 단축키 기록 결과. 누른 키가 있으면 `keys`(부른 화면이 저장한다)이고, 그 밖에는 보일 문구다. 기록 중 문구는
+ * {@link HOTKEY_RECORDING_TEXT}.
+ */
+export function capturedHotkey(
+  result: { status: "ok"; data: RecordedHotkey } | { status: "error"; error: string },
+): { keys: string } | { text: string; tone: Tone } {
+  if (result.status === "error") return { text: `단축키를 기록하지 못했어요: ${result.error}`, tone: "error" };
+  switch (result.data.kind) {
+    case "keys":
+      return { keys: result.data.keys };
+    case "cancelled":
+      return { text: "바꾸지 않았어요", tone: "info" };
+    case "timed_out":
+      return { text: "10초 동안 누른 키가 없어 그만뒀어요", tone: "info" };
+  }
+}
+
+export const HOTKEY_RECORDING_TEXT =
+  "새 단축키를 누르세요. 수정 키만 쓰려면 눌렀다 떼면 돼요. Esc 를 누르면 그만둬요.";
 
 /** 안내에서 고른 값을 저장한 결과. 검증에 실패하면 저장하지 않고 이유(키 경로)를 보인다(onboarding.md 「단축키 연습」). */
 export function pickResultView(

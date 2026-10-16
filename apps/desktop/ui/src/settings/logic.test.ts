@@ -9,6 +9,7 @@ import {
   onboardingRoute,
   downloadView,
   fromResult,
+  capturedHotkey,
   deviceChoices,
   lowSpecOffer,
   pickResultView,
@@ -150,6 +151,18 @@ test("입력 장치 목록: 맨 앞은 시스템 기본, 쓰는 장치 표시, �
     ["USB Mic"],
   );
   assert.equal(deviceChoices({ devices, configured: "Desk Mic" }).missing, "Desk Mic");
+});
+
+test("단축키 기록 결과: 누른 키는 저장으로, 나머지는 문구로", () => {
+  assert.deepEqual(capturedHotkey({ status: "ok", data: { kind: "keys", keys: "ctrl+alt+space" } }), {
+    keys: "ctrl+alt+space",
+  });
+  assert.deepEqual(capturedHotkey({ status: "ok", data: { kind: "cancelled" } }), { text: "바꾸지 않았어요", tone: "info" });
+  assert.equal(capturedHotkey({ status: "ok", data: { kind: "timed_out" } }).tone, "info");
+  assert.deepEqual(capturedHotkey({ status: "error", error: "접근성 권한이 없어 단축키를 등록할 수 없다" }), {
+    text: "단축키를 기록하지 못했어요: 접근성 권한이 없어 단축키를 등록할 수 없다",
+    tone: "error",
+  });
 });
 
 test("고른 값 저장 결과 문구", () => {

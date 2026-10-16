@@ -3,6 +3,7 @@
 
 pub mod hotkeys;
 pub mod idle;
+pub mod key_capture;
 pub mod pill;
 pub mod ports;
 pub mod preview;
@@ -77,6 +78,7 @@ pub struct Services {
     pub stt: Arc<EngineStt>,
     pub pill: Arc<Pill>,
     pub onboarding: OnboardingStore,
+    pub key_capture: key_capture::KeyCapture,
     pub preview: Mutex<Option<LevelPreview>>,
     pub download: Mutex<Option<DownloadJob>>,
     download_percent: Mutex<Option<u8>>,
@@ -233,6 +235,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
         stt,
         pill,
         onboarding,
+        key_capture: key_capture::KeyCapture::default(),
         preview: Mutex::new(None),
         download: Mutex::new(None),
         download_percent: Mutex::new(None),

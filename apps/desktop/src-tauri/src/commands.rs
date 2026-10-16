@@ -20,6 +20,7 @@ use crate::onboarding::picks::{self, OnboardingPick, PickOutcome};
 use crate::onboarding::{OnboardingState, StepStatus};
 use crate::readiness::{self as ready, OnboardingStep, Readiness};
 use crate::settings_db::{ImportFailed, SettingsUnreadable};
+use crate::shell::key_capture::RecordedHotkey;
 use crate::shell::preview::LevelPreview;
 use crate::shell::{Services, Shell, lock};
 
@@ -466,6 +467,23 @@ pub fn practice_info(shell: State<'_, Shell>) -> Result<PracticeInfo> {
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_default(),
     })
+}
+
+/// 누른 키를 하나 기록해 설정 표기로 돌려준다(onboarding.md 「단축키 연습」: 누른 키를 그대로 기록). 저장하지 않는다 —
+/// 부른 화면이 자기 쓰기 경로 길로 저장한다. 기록하는 동안 전역 단축키는 풀려 있다.
+#[tauri::command]
+#[specta::specta]
+pub async fn record_hotkey(shell: State<'_, Shell>) -> Result<RecordedHotkey> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || services.record_hotkey()).await?
+}
+
+/// 기록 중인 [`record_hotkey`] 를 멈춘다(결과는 `cancelled`).
+#[tauri::command]
+#[specta::specta]
+pub fn cancel_hotkey_recording(shell: State<'_, Shell>) -> Result<()> {
+    services(&shell)?.key_capture.cancel();
+    Ok(())
 }
 
 // --- 문제 해결 -------------------------------------------------------------------------------

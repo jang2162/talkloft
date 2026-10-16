@@ -52,6 +52,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::start_model_download,
             commands::cancel_model_download,
             commands::practice_info,
+            commands::record_hotkey,
+            commands::cancel_hotkey_recording,
             commands::settings_unreadable,
             commands::reset_settings,
             commands::import_settings,

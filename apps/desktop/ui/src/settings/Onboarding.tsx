@@ -32,6 +32,7 @@ import {
   stepNav,
   stepsToShow,
 } from "./logic";
+import { HotkeyRecorder } from "./HotkeyRecorder";
 import { Badge, ErrorState, go, isMac, Loading, ReadinessList } from "./shared";
 
 /**
@@ -511,8 +512,15 @@ function ModelStep() {
 function PracticeStep({ readiness }: { readiness: Readiness | null }) {
   const [info, setInfo] = useState<PracticeInfo | null>(null);
   const [results, setResults] = useState<{ status: string; latency: number | null }[]>([]);
+  const [saved, setSaved] = useState<ReturnType<typeof pickResultView> | null>(null);
+  const readInfo = () => void commands.practiceInfo().then((r) => r.status === "ok" && setInfo(r.data));
+  // onboarding.md 「단축키 연습」: 바꾼 키는 바로 저장해 다음 연습부터 쓴다. 겹치면 저장하지 않고 이유를 보인다.
+  const saveKeys = async (keys: string) => {
+    setSaved(await savePick({ kind: "record_keys", keys }));
+    readInfo();
+  };
   useEffect(() => {
-    void commands.practiceInfo().then((r) => r.status === "ok" && setInfo(r.data));
+    readInfo();
     const off = events.dictationFinished.listen((e) =>
       setResults((list) => [...list, { status: e.payload.status, latency: e.payload.latency_ms }]),
     );
@@ -551,11 +559,8 @@ function PracticeStep({ readiness }: { readiness: Readiness | null }) {
           ))}
         </ul>
       )}
-      <p className="hint">
-        다른 키를 쓰려면 <code>talkloft settings export</code> 로 내보낸 <code>config.yaml</code> 의{" "}
-        <code>hotkeys.record.keys</code>(방식은 <code>hotkeys.record.mode</code>)를 고치고 <code>talkloft settings import</code>{" "}
-        로 넣으세요.
-      </p>
+      <HotkeyRecorder onKeys={saveKeys} />
+      <PickResult result={saved} />
     </>
   );
 }

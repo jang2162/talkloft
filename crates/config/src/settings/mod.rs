@@ -18,9 +18,12 @@ mod import;
 mod initial;
 mod preview;
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::redact::{RedactedMap, RedactedOption};
 use crate::version::FileKind;
 
 pub use edit::{Change, EditError, SttModel};
@@ -104,21 +107,24 @@ impl Part {
 }
 
 /// 항목 몫의 항목 하나. `key`는 D-09의 자연 키(프로필 `id`, 치환 `match`)이고 `body`에는 그 키가 없다.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// 이 모듈의 값 타입은 `Debug`를 손으로 쓴다: 본문의 문자열(지시문, 창 제목 정규식, 프롬프트)은 `<redacted len=N>`이고
+/// 몫 이름·자연 키·키 이름·수는 보인다(`src/redact.rs` 머리의 관례, 구현 안내 규칙 3).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub key: String,
     pub body: Document,
 }
 
 /// 프로필 몫: 목록 밖 키(`default`)의 문서와 프로필 항목.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProfilesValue {
     pub document: Document,
     pub items: Vec<Entry>,
 }
 
 /// 사전 몫: 용어(자연 키뿐이라 본문이 없다)와 치환 규칙.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DictionaryValue {
     pub vocabulary: Vec<String>,
     pub replacements: Vec<Entry>,
@@ -127,7 +133,7 @@ pub struct DictionaryValue {
 /// 설정 DB에 저장된 값 전부. 사용자가 정한 키만 있다. 문서 몫의 행이 없으면 빈 문서다.
 ///
 /// 문서 몫에는 `version`을 두지 않는다. 값의 판은 설정 DB의 스키마 판이 정한다.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     pub config: Document,
     pub profiles: ProfilesValue,
@@ -139,7 +145,7 @@ pub struct Settings {
 }
 
 /// 몫 하나의 값. 변경 기록이 바꾸기 전 값을 담고 되돌리기가 그것으로 바꾼다.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "part", content = "value", rename_all = "snake_case")]
 pub enum PartValue {
     Config(Document),
@@ -185,5 +191,71 @@ impl Settings {
             PartValue::PromptStyles(value) => self.prompt_styles = value,
             PartValue::PromptExamples(value) => self.prompt_examples = value,
         }
+    }
+}
+
+impl fmt::Debug for Entry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Entry")
+            .field("key", &self.key)
+            .field("body", &RedactedMap(&self.body))
+            .finish()
+    }
+}
+
+impl fmt::Debug for ProfilesValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProfilesValue")
+            .field("document", &RedactedMap(&self.document))
+            .field("items", &self.items)
+            .finish()
+    }
+}
+
+impl fmt::Debug for DictionaryValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // 용어는 자연 키다(`Dictionary`의 `Debug`도 그대로 보인다).
+        f.debug_struct("DictionaryValue")
+            .field("vocabulary", &self.vocabulary)
+            .field("replacements", &self.replacements)
+            .finish()
+    }
+}
+
+impl fmt::Debug for Settings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Settings")
+            .field("config", &RedactedMap(&self.config))
+            .field("profiles", &self.profiles)
+            .field("dictionary", &self.dictionary)
+            .field(
+                "prompt_rules",
+                &RedactedOption(self.prompt_rules.as_deref()),
+            )
+            .field("prompt_styles", &RedactedMap(&self.prompt_styles))
+            .field("prompt_examples", &RedactedMap(&self.prompt_examples))
+            .finish()
+    }
+}
+
+impl fmt::Debug for PartValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut tuple = f.debug_tuple(match self.part() {
+            Part::Config => "Config",
+            Part::Profiles => "Profiles",
+            Part::Dictionary => "Dictionary",
+            Part::PromptRules => "PromptRules",
+            Part::PromptStyles => "PromptStyles",
+            Part::PromptExamples => "PromptExamples",
+        });
+        match self {
+            Self::Config(document)
+            | Self::PromptStyles(document)
+            | Self::PromptExamples(document) => tuple.field(&RedactedMap(document)),
+            Self::Profiles(value) => tuple.field(value),
+            Self::Dictionary(value) => tuple.field(value),
+            Self::PromptRules(rules) => tuple.field(&RedactedOption(rules.as_deref())),
+        };
+        tuple.finish()
     }
 }

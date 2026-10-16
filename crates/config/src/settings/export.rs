@@ -2,7 +2,7 @@
 //! docs/guides/design/evaluation.md `config.snapshot.yaml` 문장.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -22,18 +22,27 @@ use crate::load::ConfigSet;
 use crate::platform::Platform;
 use crate::profiles::{Profile, ProfilesFile};
 use crate::prompts::{Example, ExampleScope, ExamplesFile, StyleDef, StylesFile};
-use crate::redact::mask_url_secrets;
+use crate::redact::{Redacted, mask_url_secrets};
 use crate::secret::SecretRef;
 use crate::version::CURRENT_VERSION;
 
 const FORMAT_LINE: &str = "# 형식 설명: talkloft 저장소 docs/guides/design/config.md\n";
 const REDACTED: &str = "<redacted>";
 
-/// 내보낸 몫 파일 하나. 쓸 자리는 고른 폴더 아래 `part.file_name()`이다.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 내보낸 몫 파일 하나. 쓸 자리는 고른 폴더 아래 `part.file_name()`이다. `Debug`는 `text`를 가린다.
+#[derive(Clone, PartialEq, Eq)]
 pub struct ExportFile {
     pub part: Part,
     pub text: String,
+}
+
+impl fmt::Debug for ExportFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExportFile")
+            .field("part", &self.part)
+            .field("text", &Redacted(&self.text))
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

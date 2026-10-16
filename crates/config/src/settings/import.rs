@@ -4,6 +4,7 @@
 //! 한다. 쓰기 경로가 트랜잭션 안에서 다시 읽은 값에 얹을 수 있도록 바꿀 것([`Change`])도 함께 돌려준다.
 
 use std::collections::HashSet;
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -20,16 +21,27 @@ use crate::dictionary::Dictionary;
 use crate::platform::Platform;
 use crate::profiles::ProfilesFile;
 use crate::prompts::{ExamplesFile, StylesFile};
+use crate::redact::Redacted;
 use crate::validate;
 use crate::version::FileKind;
 
-/// 가져올 파일 하나. 몫은 파일 이름으로 정한다([`read_import_files`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 가져올 파일 하나. 몫은 파일 이름으로 정한다([`read_import_files`]). `Debug`는 `text`를 가린다.
+#[derive(Clone, PartialEq, Eq)]
 pub struct ImportFile {
     pub part: Part,
     /// 진단에 보일 경로.
     pub path: PathBuf,
     pub text: String,
+}
+
+impl fmt::Debug for ImportFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ImportFile")
+            .field("part", &self.part)
+            .field("path", &self.path)
+            .field("text", &Redacted(&self.text))
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

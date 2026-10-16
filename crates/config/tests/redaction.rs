@@ -66,3 +66,73 @@ fn reload_debug_hides_prompt_content() {
     let debug = format!("{outcome:?}");
     assert!(!debug.contains(CANARY), "{debug}");
 }
+
+/// 설정 DB 값 타입도 같은 내용을 `serde_json` 값으로 든다. 쓰기 경로가 `?change`·`?imported`를 찍어도 지시문·공통
+/// 지침·스타일 규칙·예시 문장·창 제목 정규식·모델 파일 경로가 나가지 않아야 한다. 몫 이름·자연 키·수는 보여도 된다.
+#[test]
+fn settings_value_types_debug_hide_prompt_content_and_window_titles() {
+    use talkloft_config::settings::{
+        Change, ExportOptions, ImportFile, ImportMode, ImportOptions, Part, Settings, SttModel,
+        export, import, initial_settings,
+    };
+    let sources = canary_sources();
+    let files: Vec<ImportFile> = [
+        (Part::Profiles, sources.profiles.clone()),
+        (Part::PromptStyles, sources.styles.clone()),
+        (Part::PromptExamples, sources.examples.clone()),
+        (Part::PromptRules, sources.rules.clone()),
+    ]
+    .into_iter()
+    .map(|(part, text)| ImportFile {
+        part,
+        path: part.file_name().into(),
+        text: text.unwrap(),
+    })
+    .collect();
+    let options = ImportOptions {
+        mode: ImportMode::Replace,
+        platform: Platform::MacOs,
+        home: None,
+    };
+    let imported = import(&files, &initial_settings(Platform::MacOs), &options).unwrap();
+    let settings: Settings = imported.settings.clone();
+    let exported = export(
+        &settings,
+        &Part::ALL,
+        &ExportOptions {
+            platform: Platform::MacOs,
+            redact: false,
+        },
+    );
+    assert!(
+        exported.iter().any(|f| f.text.contains(CANARY)),
+        "시험 전제: 내용이 들어 있다"
+    );
+
+    let mut printed = vec![
+        format!("{imported:?}"),
+        format!("{settings:?}"),
+        format!("{files:?}"),
+        format!("{exported:?}"),
+        format!(
+            "{:?}",
+            Change::SetSttModel(SttModel::File("/Users/CANARY/m.gguf".into()))
+        ),
+        format!(
+            "{:?}",
+            Change::SetKey {
+                path: talkloft_config::KeyPath::parse("hotkeys.record.keys"),
+                value: "CANARY-VALUE".into(),
+            }
+        ),
+    ];
+    printed.extend(Part::ALL.map(|part| format!("{:?}", settings.part(part))));
+    for text in &printed {
+        assert!(!text.contains(CANARY), "{text}");
+    }
+    assert!(
+        printed[1].contains("\"a\""),
+        "자연 키는 보인다: {}",
+        printed[1]
+    );
+}

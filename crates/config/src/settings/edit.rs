@@ -2,14 +2,17 @@
 //! 여기의 [`Settings::apply`]로 얹은 뒤 검증한다. 그래서 바꿀 것은 「결과 값」이 아니라 「무엇을 바꾸는가」로 둔다 —
 //! 그 사이 다른 프로세스가 쓴 변경을 덮어 잃지 않기 위해서다.
 
+use std::fmt;
+
 use serde_json::{Map, Value};
 
 use super::{DictionaryValue, Document, Entry, PartValue, ProfilesValue, Settings};
 use crate::config_file::SttConfig;
 use crate::diagnostic::{KeyPath, Segment};
+use crate::redact::{Redacted, RedactedValue};
 
-/// 설정 화면의 STT 모델 고르기(config.md 「1단계 설정 화면」).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 설정 화면의 STT 모델 고르기(config.md 「1단계 설정 화면」). `Debug`는 파일 경로를 가린다(사용자 이름이 든다).
+#[derive(Clone, PartialEq, Eq)]
 pub enum SttModel {
     /// 카탈로그 모델 ID.
     Catalog(String),
@@ -18,7 +21,8 @@ pub enum SttModel {
 }
 
 /// 바꿀 것. config.md 「쓰기 경로」의 넷(한 키, 항목 하나, 몫 전체, 자연 키로 합치기)을 값 수준에서 나눈 것이다.
-#[derive(Debug, Clone, PartialEq)]
+/// `Debug`는 값과 항목 본문의 문자열을 가린다(`settings` 모듈의 `Entry` 설명).
+#[derive(Clone, PartialEq)]
 pub enum Change {
     /// 기기 설정의 한 키를 정한다. `null`도 사용자 값으로 저장한다(「자동 감지」, 「없음」).
     SetKey {
@@ -45,6 +49,42 @@ pub enum Change {
         profiles: Option<ProfilesValue>,
         dictionary: Option<DictionaryValue>,
     },
+}
+
+impl fmt::Debug for SttModel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Catalog(id) => f.debug_tuple("Catalog").field(id).finish(),
+            Self::File(path) => f.debug_tuple("File").field(&Redacted(path)).finish(),
+        }
+    }
+}
+
+impl fmt::Debug for Change {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SetKey { path, value } => f
+                .debug_struct("SetKey")
+                .field("path", path)
+                .field("value", &RedactedValue(value))
+                .finish(),
+            Self::RemoveKey { path } => f.debug_struct("RemoveKey").field("path", path).finish(),
+            Self::SetSttModel(model) => f.debug_tuple("SetSttModel").field(model).finish(),
+            Self::AddTerm(term) => f.debug_tuple("AddTerm").field(term).finish(),
+            Self::RemoveTerm(term) => f.debug_tuple("RemoveTerm").field(term).finish(),
+            Self::PutReplacement(entry) => f.debug_tuple("PutReplacement").field(entry).finish(),
+            Self::RemoveReplacement(key) => f.debug_tuple("RemoveReplacement").field(key).finish(),
+            Self::ReplaceParts(parts) => f.debug_tuple("ReplaceParts").field(parts).finish(),
+            Self::MergeItems {
+                profiles,
+                dictionary,
+            } => f
+                .debug_struct("MergeItems")
+                .field("profiles", profiles)
+                .field("dictionary", dictionary)
+                .finish(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

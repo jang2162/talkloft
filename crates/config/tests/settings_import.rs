@@ -586,3 +586,102 @@ fn unknown_file_names_empty_folders_and_duplicates_are_errors() {
     assert!(read_import_files(&[dir.path().join("a/config.yaml"), dir.path().join("b")]).is_err());
     assert!(read_import_files(&[dir.path().join("missing.yaml")]).is_err());
 }
+
+// --- 합치기의 파일별 검증 ---------------------------------------------------------
+
+/// 합치기는 합친 몫의 몫별 검증을 파일만으로 한다. 파일 안의 잘못된 정규식·단축키 표기·색·겹친 `id`는 파일 줄·열로
+/// 거부되고 아무것도 바뀌지 않는다(그대로 저장하면 다음 시작 때 설정 DB를 읽지 못한다).
+#[test]
+fn merge_rejects_per_file_errors_with_file_locations() {
+    let text = "version: 1
+profiles:
+  - id: bad
+    match: { window_title: ['(unclosed'] }
+    hotkey: 'notakey+++'
+    display: { color: red }
+  - id: bad
+";
+    let errors = fail(&base(), ImportMode::Merge, &[file(Part::Profiles, text)]);
+    let found: Vec<_> = errors
+        .errors()
+        .map(|e| (e.path.to_string(), e.location.map(|l| l.line)))
+        .collect();
+    for (path, line) in [
+        ("profiles[0].match.window_title[0]", 4),
+        ("profiles[0].hotkey", 5),
+        ("profiles[0].display.color", 6),
+        ("profiles[1].id", 7),
+    ] {
+        assert!(
+            found.contains(&(path.to_owned(), Some(line))),
+            "{path}:{line} 이 없다: {found:?}"
+        );
+    }
+    assert!(
+        errors
+            .errors()
+            .all(|e| e.file.as_path() == std::path::Path::new("profiles.yaml"))
+    );
+}
+
+#[test]
+fn merge_rejects_empty_dictionary_match_with_its_location() {
+    let text = "version: 1\nreplacements:\n  - match: ''\n    to: x\n";
+    let errors = fail(&base(), ImportMode::Merge, &[file(Part::Dictionary, text)]);
+    let error = errors.errors().next().unwrap();
+    assert_eq!(error.path, KeyPath::parse("replacements[0].match"));
+    assert_eq!(error.location.map(|l| l.line), Some(3));
+    assert_eq!(error.file, PathBuf::from("dictionary.yaml"));
+}
+
+/// 합치기의 `default`는 합친 목록에서 찾지만, 합친 목록에도 없으면 파일 자리의 오류다.
+#[test]
+fn merge_rejects_a_default_missing_from_the_merged_list() {
+    let errors = fail(
+        &base(),
+        ImportMode::Merge,
+        &[file(
+            Part::Profiles,
+            "version: 1\ndefault: nope\nprofiles: []\n",
+        )],
+    );
+    let error = errors.errors().next().unwrap();
+    assert_eq!(error.path, KeyPath::parse("default"));
+    assert_eq!(error.location.map(|l| l.line), Some(2));
+}
+
+// --- 순서 바뀜 -------------------------------------------------------------------
+
+/// 프로필 순서는 매칭 순서, 용어 순서는 우선순위다. 항목이 같고 순서만 바뀐 목록도 미리보기가 비지 않는다.
+/// 순서 바뀜은 「바뀜」 수에 넣지 않고 따로 표시한다 — 본문은 그대로라 「바뀜」 목록에 넣으면 무엇이 바뀌었는지 오해한다.
+#[test]
+fn preview_shows_a_reordered_list() {
+    let before = base();
+    let mut after = before.clone();
+    after.profiles.items.reverse();
+    after.dictionary.vocabulary.swap(0, 1);
+    let preview =
+        talkloft_config::settings::preview(&before, &after, &[Part::Profiles, Part::Dictionary]);
+    let profiles = &preview.parts[0];
+    assert!(profiles.profiles.reordered);
+    assert_eq!(profiles.counts(), (0, 0, 0));
+    assert!(!profiles.is_empty());
+    let dictionary = &preview.parts[1];
+    assert!(dictionary.vocabulary.reordered);
+    assert!(!dictionary.replacements.reordered);
+    assert!(!dictionary.is_empty());
+
+    // 끝에 더하거나 지우기만 하면 남은 항목의 순서는 그대로다.
+    let imported = run(
+        &before,
+        ImportMode::Merge,
+        &[file(Part::Profiles, PROFILES_B_D)],
+    );
+    assert!(!imported.preview.parts[0].profiles.reordered);
+    let replaced = run(
+        &before,
+        ImportMode::Replace,
+        &[file(Part::Profiles, PROFILES_B_D)],
+    );
+    assert!(!replaced.preview.parts[0].profiles.reordered);
+}

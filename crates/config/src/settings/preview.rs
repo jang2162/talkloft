@@ -12,6 +12,9 @@ pub struct Changes<T> {
     pub added: Vec<T>,
     pub changed: Vec<T>,
     pub removed: Vec<T>,
+    /// 양쪽에 다 있는 항목의 순서가 바뀌었다(프로필 매칭 순서, 용어 우선순위, 같은 길이 치환의 순서). 본문은 그대로라
+    /// 「바뀜」 수에 넣지 않고 따로 표시한다. 문서 몫의 키 경로에서는 늘 `false`다(목록 값은 통째로 「바뀜」이다).
+    pub reordered: bool,
 }
 
 impl<T> Default for Changes<T> {
@@ -20,13 +23,17 @@ impl<T> Default for Changes<T> {
             added: Vec::new(),
             changed: Vec::new(),
             removed: Vec::new(),
+            reordered: false,
         }
     }
 }
 
 impl<T> Changes<T> {
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.changed.is_empty() && self.removed.is_empty()
+        self.added.is_empty()
+            && self.changed.is_empty()
+            && self.removed.is_empty()
+            && !self.reordered
     }
 }
 
@@ -177,11 +184,26 @@ fn diff_entries(before: &[Entry], after: &[Entry]) -> Changes<String> {
             changes.removed.push(entry.key.clone());
         }
     }
+    changes.reordered = reordered(
+        &before.iter().map(|e| &e.key).collect::<Vec<_>>(),
+        &after.iter().map(|e| &e.key).collect::<Vec<_>>(),
+    );
     changes
+}
+
+/// 양쪽에 다 있는 키만 남겼을 때 순서가 다른가. 끝에 더하거나 지우기만 하면 `false`다.
+fn reordered(before: &[&String], after: &[&String]) -> bool {
+    let kept_before = before.iter().filter(|key| after.contains(key));
+    let kept_after = after.iter().filter(|key| before.contains(key));
+    !kept_before.eq(kept_after)
 }
 
 fn diff_terms(before: &[String], after: &[String]) -> Changes<String> {
     Changes {
+        reordered: reordered(
+            &before.iter().collect::<Vec<_>>(),
+            &after.iter().collect::<Vec<_>>(),
+        ),
         added: after
             .iter()
             .filter(|t| !before.contains(t))

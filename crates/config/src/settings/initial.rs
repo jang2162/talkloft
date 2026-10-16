@@ -77,8 +77,14 @@ fn drop_under(
         }
         path.pop();
     }
+    // 자식을 다 지워 빈 맵이 됐어도 `{}`와 키 없음은 다르게 읽힐 수 있다(기본값이 `null`인 칸의 `{}`는 값이 있다).
+    // 다른 키처럼 읽은 결과가 같을 때만 지운다.
     if !path.is_empty() && node(whole, path).is_some_and(|map| map.is_empty()) {
-        remove(whole, path);
+        let mut without = whole.clone();
+        remove(&mut without, path);
+        if read(&without, platform) == *reference {
+            *whole = without;
+        }
     }
 }
 
@@ -105,4 +111,35 @@ fn remove(document: &mut Document, path: &[String]) {
         }
     }
     map.remove(last);
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// 자식을 하나씩 지워 빈 맵이 된 부모를 지우면 뜻이 바뀔 수 있다. 기본값이 `null`인 단축키 칸에 `{ mode: hybrid }`를
+    /// 쓰면 `{}`는 「키 없는 단축키」, 키 없음은 「단축키 없음」이다. 지금 기본 YAML로는 닿지 않아 일부러 만든 입력이다.
+    #[test]
+    fn dropping_never_changes_what_is_read() {
+        for platform in [Platform::MacOs, Platform::Windows] {
+            let mut config = json!({
+                "hotkeys": { "fix_last": { "mode": "hybrid" } },
+                "vad": { "pause_ms": 400 },
+            })
+            .as_object()
+            .unwrap()
+            .clone();
+            let before = read(&config, platform);
+            assert!(before.hotkeys.fix_last.is_some(), "시험 전제");
+            drop_built_in(&mut config, platform);
+            assert_eq!(read(&config, platform), before, "{platform:?}");
+            assert_eq!(
+                Value::Object(config),
+                json!({ "hotkeys": { "fix_last": {} } }),
+                "{platform:?}"
+            );
+        }
+    }
 }

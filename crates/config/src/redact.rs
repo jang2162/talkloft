@@ -69,3 +69,36 @@ pub(crate) fn mask_url_secrets(text: &str) -> String {
     out.push_str(rest);
     out
 }
+
+/// 값 트리(설정 DB의 몫 본문)의 `Debug`. 맵 키·구조와 숫자·불리언·`null`은 보이고 문자열은 모두
+/// `<redacted len=N>`이다. 본문에는 지시문·창 제목 정규식·프롬프트가 어느 자리에든 올 수 있어 자리로 고르지 않는다.
+pub(crate) struct RedactedValue<'a>(pub &'a serde_json::Value);
+
+impl fmt::Debug for RedactedValue<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use serde_json::Value;
+        match self.0 {
+            Value::Object(map) => RedactedMap(map).fmt(f),
+            Value::Array(items) => f
+                .debug_list()
+                .entries(items.iter().map(RedactedValue))
+                .finish(),
+            Value::String(text) => Redacted(text).fmt(f),
+            other => write!(f, "{other}"),
+        }
+    }
+}
+
+pub(crate) struct RedactedMap<'a>(pub &'a serde_json::Map<String, serde_json::Value>);
+
+impl fmt::Debug for RedactedMap<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_map()
+            .entries(
+                self.0
+                    .iter()
+                    .map(|(key, value)| (key, RedactedValue(value))),
+            )
+            .finish()
+    }
+}

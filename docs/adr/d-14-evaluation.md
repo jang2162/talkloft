@@ -1,6 +1,6 @@
 # D-14 평가 세트 구성
 
-- 상태: 확정 (2026-10-09). [D-34](d-34-eval-tail-latency.md)에서 보완(꼬리 지연의 기준 시각)
+- 상태: 확정 (2026-10-09). [D-34](d-34-eval-tail-latency.md)에서 보완(꼬리 지연의 기준 시각). [D-35](d-35-eval-reasoning-cut-recording.md)에서 보완(LLM 평가 설정의 추론 매개변수)
 - 설계: [docs/guides/design/evaluation.md](../guides/design/evaluation.md)
 - 녹음 카드와 매니페스트: [`eval/`](../../eval/README.md)
 

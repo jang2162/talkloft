@@ -31,7 +31,10 @@
 | 그 밖 | 준비 운전 성공 직후 취소의 좁은 틈, 재로드 준비 운전 시간을 기록하지 않음, 손으로 `tauri build` 를 부르면 Silero 없는 번들, `replace_file` 임시 파일 이름이 오류 메시지에 보임, `retry_in_flight` 가 패닉 뒤 고착 | 다음 엔진·진단 작업 |
 | 문서 | 기본 `dictionary.yaml` 의 `particles` 주석, 기본 YAML 세 파일 머리 주석(옛 규칙 6), 옛 규칙 6 을 말하는 코드 주석(`crates/config/src/defaults.rs`·`version.rs`, `crates/runtime/src/settings.rs`, `apps/desktop/src-tauri/src/content_debug.rs`) | 설정 DB 구현(작업 11) |
 
-## 사용자 결정이 새로 필요한 것
+## 이 묶음에서 새로 생긴 사용자 결정
+
+사용자가 2026-10-17에 정했다: 29는 (a), 30은 알리지 않음. [D-35](../../adr/d-35-eval-reasoning-cut-recording.md)로 기록했다.
+
 
 - 29: 기본 설정 그대로면 Claude 5 계열과 `qwen3:8b` 가 추론을 켠 채 돈다(D-12 「추론은 끄거나 최소로」). (a) 평가 안내에 `effort` 를 명시하게 한다 (b) 끌 수 있는 모델은 `thinking` 을 끈다. D-06·D-07 평가 전에 정한다.
 - 30: 녹음 중 오디오가 끊겨 받은 조각만 입력할 때 알릴지.

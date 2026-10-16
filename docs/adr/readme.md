@@ -1,6 +1,6 @@
 # 결정 로그
 
-결정 항목 34개 중 30개가 확정됐다(D-03은 임시 확정). D-17~D-20은 후속 기능이다. D-27~D-34는 구현 1단계에서 나온 사용자 결정으로 앞 결정을 보완하거나 일부 대체한다. 남은 것 중 D-05~D-07, D-13은 평가 세트(D-14)로 구현 1단계에서 정한다. 결정은 이 표에 한 줄로 남기고, 근거는 ID별 문서에 적는다.
+결정 항목 35개 중 31개가 확정됐다(D-03은 임시 확정). D-17~D-20은 후속 기능이다. D-27~D-35는 구현 1단계에서 나온 사용자 결정으로 앞 결정을 보완하거나 일부 대체한다. 남은 것 중 D-05~D-07, D-13은 평가 세트(D-14)로 구현 1단계에서 정한다. 결정은 이 표에 한 줄로 남기고, 근거는 ID별 문서에 적는다.
 
 상태: 미결 → 검토 중 → 확정. 확정된 결정을 바꿀 때는 새 ID로 결정을 추가하고 기존 문서에 "대체됨"을 적는다.
 
@@ -40,3 +40,4 @@
 | [D-32](d-32-dev-build-silero.md) | macOS 개발 빌드 식별자와 Silero VAD 모델 파일 | 확정 | `scripts/macos-dev-build.sh`, `dev.talkloft.desktop`·`dev.talkloft.cli` 고정. Silero 모델은 빌드가 고정 주소에서 받아 sha256 확인 뒤 리소스로, 개발자는 같은 스크립트 + `TALKLOFT_SILERO_MODEL` ([설계](../guides/design/models.md)) | D-25·D-22 보완 |
 | [D-33](d-33-diagnostics-overwrite.md) | 진단 정보 zip 덮어쓰기 | 확정 | 앱 대화 상자에서 바꾸기를 승인한 경우만 임시 파일 + 바꿔치기로 덮어씀, CLI `--output`은 거부 ([설계](../guides/design/logging.md)) | D-24 보완 |
 | [D-34](d-34-eval-tail-latency.md) | 평가 꼬리 지연의 기준 시각 | 확정 | WAV 끝을 키를 뗀 순간으로, 녹음은 말을 끝내면 바로 멈춤. 끝 무음이 크게 갈리면 `release_ms` ([설계](../guides/design/evaluation.md)) | D-14 보완 |
+| [D-35](d-35-eval-reasoning-cut-recording.md) | 평가 설정의 추론 매개변수, 끊긴 녹음의 알림 | 확정 | LLM 평가 설정에는 `effort`·`reasoning_effort`를 가장 낮은 값으로 명시(앱 기본 설정은 그대로), 끊긴 녹음을 남은 조각으로 입력할 때 알리지 않음 ([설계](../guides/design/evaluation.md)) | D-12·D-14·D-30 보완 |

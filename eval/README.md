@@ -38,7 +38,7 @@
 
 - STT 모델: `cargo run -p talkloft -- models download whisper-large-v3-turbo`(또는 `whisper-small`). 이 OS의 데이터 폴더에 받는다.
 - VAD 모델: 기본 설정(`vad.backend: silero`)은 `silero_vad_v4.onnx`가 필요하다. 앱 번들 밖에서 돌리므로 환경 변수 `TALKLOFT_SILERO_MODEL`에 파일 경로를 준다. 파일이 없으면 설정 폴더의 `config.yaml`에서 `vad.backend: earshot`으로 바꿔야 돈다. D-13 조각 기준 비교는 앱과 같은 Silero로 한다.
-- LLM 단계: `config.yaml`의 `llm.chain`(프로필 `llm.chain`이 있으면 그것)을 부른다. 로컬 서버를 쓰면 서버를 띄우고 `llm.providers.<id>.base_url`을 맞춘다. 체인이 비면 LLM 단계 없이 사전 치환까지만 채점한다.
+- LLM 단계: `config.yaml`의 `llm.chain`(프로필 `llm.chain`이 있으면 그것)을 부른다. 로컬 서버를 쓰면 서버를 띄우고 `llm.providers.<id>.base_url`을 맞춘다. 체인이 비면 LLM 단계 없이 사전 치환까지만 채점한다. 체인의 제공자에는 추론 매개변수를 그 모델이 받는 가장 낮은 값으로 명시한다(`anthropic` 은 `effort`, `openai_compatible` 은 `reasoning_effort`). 생략하면 모델 기본값으로 추론해 지연 비교가 무의미해진다(D-35).
 
 ```bash
 export TALKLOFT_EVAL_AUDIO=/개인/저장/위치/eval-audio

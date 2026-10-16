@@ -344,3 +344,17 @@ string_enum!(
         Discarded => "discarded",
     }
 );
+
+ulid_id!(
+    /// `settings_change.id` (설정 DB 변경 기록). 저장소가 만든다.
+    SettingsChangeId
+);
+
+string_enum!(
+    /// `settings_change.source` (storage.md 「설정 DB」).
+    SettingsChangeSource {
+        Import => "import",
+        AgentApply => "agent_apply",
+        Undo => "undo",
+    }
+);

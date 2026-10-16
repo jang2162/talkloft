@@ -18,7 +18,7 @@ use crate::types::{
 /// 쓰기끼리는 잠금을 기다려야 하므로, 곧바로 `SQLITE_BUSY` 로 실패하지 않게 기다릴 시간을 준다.
 // rusqlite 0.40 의 `Connection::open` 도 같은 5초를 기본으로 걸지만, 라이브러리 기본값이 바뀌어도
 // 이 값이 유지되도록 직접 건다(`busy_timeout_is_set_on_every_open`).
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 기록 DB(`data/talkloft.db`) 연결 하나.
 ///

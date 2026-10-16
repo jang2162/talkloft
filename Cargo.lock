@@ -5056,8 +5056,10 @@ dependencies = [
 name = "talkloft-store"
 version = "0.1.0"
 dependencies = [
+ "jiff",
  "rusqlite",
  "rusqlite_migration",
+ "serde_json",
  "talkloft-config",
  "tempfile",
  "thiserror 2.0.21",

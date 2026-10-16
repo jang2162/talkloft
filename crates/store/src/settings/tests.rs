@@ -1,0 +1,826 @@
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Barrier};
+use std::time::{Duration, Instant};
+
+use rusqlite::Connection;
+use rusqlite::config::DbConfig;
+use rusqlite_migration::{M, Migrations};
+use tempfile::TempDir;
+
+use super::*;
+use crate::types::DeviceId;
+
+fn device() -> DeviceId {
+    DeviceId::from_ulid(crate::types::next_ulid(std::time::SystemTime::now()).unwrap())
+}
+
+fn temp() -> (TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = SettingsStore::path_in(dir.path());
+    (dir, path)
+}
+
+fn columns(conn: &Connection, table: &str) -> BTreeSet<String> {
+    let mut stmt = conn
+        .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
+        .unwrap();
+    stmt.query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+fn set(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(|n| (*n).to_owned()).collect()
+}
+
+/// 시험용 2판 마이그레이션. 1판은 실제 것, 2판은 열 하나를 더한다.
+fn two_versions(second: &'static str) -> Migrations<'static> {
+    Migrations::new(vec![
+        M::up(include_str!("migrations/0001_init.sql")),
+        M::up(second),
+    ])
+}
+
+fn put_term(store: &mut SettingsStore, device: DeviceId, term: &str, position: &str) {
+    store
+        .write(device, |w| w.put_vocabulary_term(term, position))
+        .unwrap();
+}
+
+fn file_bytes(path: &Path) -> Vec<u8> {
+    std::fs::read(path).unwrap()
+}
+
+// --- 스키마 ---
+
+#[test]
+fn tables_match_storage_md() {
+    let (_dir, path) = temp();
+    let store = SettingsStore::open(&path).unwrap();
+    let common = ["device_id", "created_at", "updated_at", "deleted_at"];
+    let with = |extra: &[&str]| {
+        let mut all = set(extra);
+        all.extend(common.iter().map(|c| (*c).to_owned()));
+        all
+    };
+    // storage.md 「설정 DB」 표 + 공통 열.
+    assert_eq!(
+        columns(&store.conn, "settings_document"),
+        with(&["name", "body"])
+    );
+    assert_eq!(
+        columns(&store.conn, "profile"),
+        with(&["id", "position", "body"])
+    );
+    assert_eq!(
+        columns(&store.conn, "vocabulary_term"),
+        with(&["term", "position"])
+    );
+    assert_eq!(
+        columns(&store.conn, "replacement"),
+        with(&["match_text", "position", "body"])
+    );
+    // settings_change 는 표의 열 + 규칙 14 의 updated_at. 실제로 지우므로 deleted_at 이 없다.
+    assert_eq!(
+        columns(&store.conn, "settings_change"),
+        set(&[
+            "id",
+            "created_at",
+            "updated_at",
+            "device_id",
+            "source",
+            "kinds",
+            "before"
+        ])
+    );
+    let strict: i64 = store
+        .conn
+        .query_row(
+            "SELECT count(*) FROM pragma_table_list WHERE schema = 'main' AND strict = 1 \
+             AND name IN ('settings_document', 'profile', 'vocabulary_term', 'replacement', \
+             'settings_change')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(strict, 5);
+}
+
+// --- 열기 ---
+
+#[test]
+fn open_creates_wal_db_with_busy_timeout() {
+    let (_dir, path) = temp();
+    let store = SettingsStore::open(&path).unwrap();
+    assert!(path.exists());
+    assert!(store.created());
+    assert_eq!(store.schema_version().unwrap(), SETTINGS_SCHEMA_VERSION);
+    let mode: String = store
+        .conn
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode, "wal");
+    let timeout: i64 = store
+        .conn
+        .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(timeout, 5000);
+    drop(store);
+
+    let again = SettingsStore::open(&path).unwrap();
+    assert!(!again.created(), "existing DB is not newly created");
+}
+
+#[test]
+fn upgrade_backs_up_the_previous_version_first() {
+    let (dir, path) = temp();
+    let mut v1 = SettingsStore::open(&path).unwrap();
+    let id = device();
+    put_term(&mut v1, id, "Kubernetes", "V");
+    drop(v1);
+
+    let v2 = two_versions("ALTER TABLE vocabulary_term ADD COLUMN note TEXT;");
+    let store = open_app(&path, &v2, 2).unwrap();
+    assert_eq!(store.schema_version().unwrap(), 2);
+    assert!(!store.created());
+
+    let backup = dir.path().join("settings.db.bak-1");
+    assert!(backup.exists(), "backup before migration");
+    let old = Connection::open(&backup).unwrap();
+    let version: u32 = old
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 1, "backup is the pre-upgrade schema");
+    let term: String = old
+        .query_row("SELECT term FROM vocabulary_term", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(term, "Kubernetes");
+    assert!(
+        !columns(&old, "vocabulary_term").contains("note"),
+        "backup taken before the migration ran"
+    );
+}
+
+#[test]
+fn backup_includes_commits_still_in_the_wal() {
+    let (dir, path) = temp();
+    let mut v1 = SettingsStore::open(&path).unwrap();
+    put_term(&mut v1, device(), "Kubernetes", "V");
+    // 닫을 때 WAL 을 본 파일로 옮겨 쓰지 않게 한다 — 앱이 비정상 종료한 뒤와 같다.
+    v1.conn
+        .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .unwrap();
+    drop(v1);
+    assert!(dir.path().join("settings.db-wal").exists());
+
+    let v2 = two_versions("ALTER TABLE vocabulary_term ADD COLUMN note TEXT;");
+    open_app(&path, &v2, 2).unwrap();
+    let old = Connection::open(dir.path().join("settings.db.bak-1")).unwrap();
+    let count: i64 = old
+        .query_row("SELECT count(*) FROM vocabulary_term", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn backup_does_not_overwrite_an_earlier_one() {
+    let (dir, path) = temp();
+    drop(SettingsStore::open(&path).unwrap());
+    let earlier = dir.path().join("settings.db.bak-1");
+    std::fs::write(&earlier, b"earlier backup").unwrap();
+
+    let v2 = two_versions("ALTER TABLE vocabulary_term ADD COLUMN note TEXT;");
+    open_app(&path, &v2, 2).unwrap();
+    assert_eq!(file_bytes(&earlier), b"earlier backup");
+    assert!(dir.path().join("settings.db.bak-1-2").exists());
+}
+
+#[test]
+fn fresh_db_is_not_backed_up() {
+    let (dir, path) = temp();
+    drop(SettingsStore::open(&path).unwrap());
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert!(
+        names.iter().all(|n| !n.contains(".bak-")),
+        "nothing to back up at version 0: {names:?}"
+    );
+}
+
+#[test]
+fn newer_schema_is_not_opened_or_touched() {
+    let (dir, path) = temp();
+    let v2 = two_versions("ALTER TABLE vocabulary_term ADD COLUMN note TEXT;");
+    drop(open_app(&path, &v2, 2).unwrap());
+    // 열 때 남은 -wal·-shm 은 닫으면서 정리된다. 본 파일만 비교한다.
+    let before = file_bytes(&path);
+
+    for result in [
+        SettingsStore::open(&path),
+        SettingsStore::open_read_only(&path),
+        SettingsStore::open_existing(&path),
+    ] {
+        assert!(
+            matches!(
+                result,
+                Err(SettingsOpenError::TooNew {
+                    found: 2,
+                    supported: 1
+                })
+            ),
+            "{:?}",
+            result.err()
+        );
+    }
+    assert_eq!(file_bytes(&path), before, "newer DB left byte-for-byte");
+    assert!(!dir.path().join("settings.db.bak-2").exists());
+}
+
+#[test]
+fn failed_upgrade_is_reported_and_rolled_back() {
+    let (dir, path) = temp();
+    let mut v1 = SettingsStore::open(&path).unwrap();
+    put_term(&mut v1, device(), "Kubernetes", "V");
+    drop(v1);
+
+    let broken = two_versions("ALTER TABLE no_such_table ADD COLUMN x TEXT;");
+    let err = open_app(&path, &broken, 2).err().unwrap();
+    assert!(
+        matches!(err, SettingsOpenError::UpgradeFailed(_)),
+        "{err:?}"
+    );
+    assert!(dir.path().join("settings.db.bak-1").exists());
+
+    let store = SettingsStore::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), 1, "migration rolled back");
+    assert_eq!(store.read_all().unwrap().vocabulary_terms.len(), 1);
+}
+
+#[test]
+fn not_a_database_is_unreadable_and_left_alone() {
+    let (_dir, path) = temp();
+    let garbage =
+        b"this is not an sqlite database, just some bytes long enough to have a header....";
+    std::fs::write(&path, garbage).unwrap();
+    for result in [
+        SettingsStore::open(&path),
+        SettingsStore::open_read_only(&path),
+        SettingsStore::open_existing(&path),
+    ] {
+        assert!(
+            matches!(result, Err(SettingsOpenError::Unreadable(_))),
+            "{:?}",
+            result.err()
+        );
+    }
+    assert_eq!(file_bytes(&path), garbage);
+}
+
+#[test]
+fn cli_opens_neither_create_nor_upgrade() {
+    let (_dir, path) = temp();
+    for result in [
+        SettingsStore::open_read_only(&path),
+        SettingsStore::open_existing(&path),
+    ] {
+        assert!(matches!(result, Err(SettingsOpenError::Missing)));
+    }
+    assert!(!path.exists(), "CLI does not create the settings DB");
+
+    // 판 0(빈 DB)은 앱이 아직 올리지 않은 것이다.
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("CREATE TABLE t (x INTEGER);")
+        .unwrap();
+    for result in [
+        SettingsStore::open_read_only(&path),
+        SettingsStore::open_existing(&path),
+    ] {
+        assert!(
+            matches!(
+                result,
+                Err(SettingsOpenError::TooOld {
+                    found: 0,
+                    supported: 1
+                })
+            ),
+            "{:?}",
+            result.err()
+        );
+    }
+    let version: u32 = Connection::open(&path)
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 0, "CLI does not migrate");
+}
+
+#[test]
+fn read_only_open_cannot_write() {
+    let (_dir, path) = temp();
+    drop(SettingsStore::open(&path).unwrap());
+    let mut ro = SettingsStore::open_read_only(&path).unwrap();
+    assert!(!ro.created());
+    assert!(ro.read_all().unwrap().vocabulary_terms.is_empty());
+    let err = ro.write(device(), |w| w.put_vocabulary_term("x", "V"));
+    assert!(err.is_err());
+
+    let mut rw = SettingsStore::open_existing(&path).unwrap();
+    put_term(&mut rw, device(), "x", "V");
+    assert_eq!(ro.read_all().unwrap().vocabulary_terms.len(), 1);
+}
+
+// --- 옆으로 옮기기 ---
+
+fn zoned(text: &str) -> Zoned {
+    text.parse().unwrap()
+}
+
+#[test]
+fn move_aside_moves_the_wal_pair_with_the_same_suffix() {
+    let (dir, path) = temp();
+    let mut store = SettingsStore::open(&path).unwrap();
+    store
+        .write(device(), |w| {
+            w.put_document("config", r#"{"language":"ko"}"#)
+        })
+        .unwrap();
+    store
+        .conn
+        .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .unwrap();
+    drop(store);
+    let wal = dir.path().join("settings.db-wal");
+    assert!(wal.exists(), "commit still lives in the WAL");
+    let wal_bytes = file_bytes(&wal);
+
+    let now = zoned("2026-10-17T09:05:03+09:00[+09:00]");
+    let moved = SettingsStore::move_aside_at(&path, &now).unwrap();
+    assert_eq!(
+        moved,
+        dir.path().join("settings.db.unreadable-20261017-090503")
+    );
+    assert!(!path.exists());
+    assert!(!wal.exists());
+    assert!(!dir.path().join("settings.db-shm").exists());
+    assert_eq!(
+        file_bytes(
+            &dir.path()
+                .join("settings.db.unreadable-20261017-090503-wal")
+        ),
+        wal_bytes
+    );
+    assert!(
+        dir.path()
+            .join("settings.db.unreadable-20261017-090503-shm")
+            .exists()
+    );
+
+    // 옮긴 파일을 그대로 열면 WAL 에만 있던 커밋까지 보인다(`settings export --db`).
+    let old = SettingsStore::open_read_only(&moved).unwrap();
+    let docs = old.read_all().unwrap().documents;
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].body.expose(), r#"{"language":"ko"}"#);
+    drop(old);
+
+    // 새 설정 DB는 옛 WAL 과 짝지어지지 않는다.
+    let fresh = SettingsStore::open(&path).unwrap();
+    assert!(fresh.created());
+    assert!(fresh.read_all().unwrap().documents.is_empty());
+}
+
+#[test]
+fn move_aside_never_overwrites() {
+    let (dir, path) = temp();
+    let now = zoned("2026-10-17T09:05:03+09:00[+09:00]");
+    std::fs::write(&path, b"first").unwrap();
+    let first = SettingsStore::move_aside_at(&path, &now).unwrap();
+    std::fs::write(&path, b"second").unwrap();
+    std::fs::write(dir.path().join("settings.db-wal"), b"second wal").unwrap();
+    let second = SettingsStore::move_aside_at(&path, &now).unwrap();
+
+    assert_ne!(first, second);
+    assert_eq!(file_bytes(&first), b"first");
+    assert_eq!(file_bytes(&second), b"second");
+    assert_eq!(
+        second,
+        dir.path().join("settings.db.unreadable-20261017-090503-2")
+    );
+    assert_eq!(
+        file_bytes(
+            &dir.path()
+                .join("settings.db.unreadable-20261017-090503-2-wal")
+        ),
+        b"second wal"
+    );
+}
+
+#[test]
+fn move_aside_without_a_db_fails_without_moving() {
+    let (dir, path) = temp();
+    std::fs::write(dir.path().join("settings.db-wal"), b"orphan").unwrap();
+    assert!(SettingsStore::move_aside(&path).is_err());
+    assert!(dir.path().join("settings.db-wal").exists());
+}
+
+// --- 읽기·쓰기 ---
+
+#[test]
+fn read_all_returns_live_rows_in_position_then_key_order() {
+    let (_dir, path) = temp();
+    let mut store = SettingsStore::open(&path).unwrap();
+    let id = device();
+    store
+        .write(id, |w| {
+            w.put_document("profiles", r#"{"default":"dev"}"#)?;
+            w.put_document("config", "{}")?;
+            w.put_profile("slack", "W", r#"{"match":{"app":"Slack"}}"#)?;
+            w.put_profile("dev", "V", "{}")?;
+            // 같은 position 이면 키 순.
+            w.put_vocabulary_term("b", "V")?;
+            w.put_vocabulary_term("a", "V")?;
+            w.put_vocabulary_term("first", "1")?;
+            w.put_replacement("쿠버", "V", r#"{"to":"Kubernetes"}"#)?;
+            w.put_replacement("gone", "W", r#"{"to":"x"}"#)?;
+            w.delete_replacement("gone")?;
+            Ok::<_, Error>(())
+        })
+        .unwrap();
+
+    let snap = store.read_all().unwrap();
+    let names: Vec<_> = snap.documents.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(names, ["config", "profiles"]);
+    let profiles: Vec<_> = snap.profiles.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(profiles, ["dev", "slack"]);
+    assert_eq!(
+        snap.profiles[1].body.expose(),
+        r#"{"match":{"app":"Slack"}}"#
+    );
+    let terms: Vec<_> = snap
+        .vocabulary_terms
+        .iter()
+        .map(|t| t.term.as_str())
+        .collect();
+    assert_eq!(terms, ["first", "a", "b"]);
+    assert_eq!(snap.replacements.len(), 1, "tombstone excluded");
+    assert_eq!(snap.replacements[0].match_text, "쿠버");
+
+    let doc = &snap.documents[0];
+    assert_eq!(doc.device_id, id);
+    assert_eq!(doc.created_at, doc.updated_at);
+    assert_eq!(doc.deleted_at, None);
+    // 본문은 사용자가 쓴 설정이라 Debug 에 내용이 나오지 않는다.
+    assert!(!format!("{snap:?}").contains("Slack"));
+}
+
+#[test]
+fn tombstone_then_put_revives_the_same_row() {
+    let (_dir, path) = temp();
+    let mut store = SettingsStore::open(&path).unwrap();
+    let first_device = device();
+    put_term(&mut store, first_device, "Kubernetes", "V");
+    let created: i64 = store
+        .conn
+        .query_row("SELECT created_at FROM vocabulary_term", [], |r| r.get(0))
+        .unwrap();
+
+    std::thread::sleep(Duration::from_millis(5));
+    let deleted = store
+        .write(device(), |w| w.delete_vocabulary_term("Kubernetes"))
+        .unwrap();
+    assert!(deleted);
+    assert!(store.read_all().unwrap().vocabulary_terms.is_empty());
+    let (deleted_at, updated_at): (Option<i64>, i64) = store
+        .conn
+        .query_row(
+            "SELECT deleted_at, updated_at FROM vocabulary_term WHERE term = 'Kubernetes'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(deleted_at, Some(updated_at), "row kept as a tombstone");
+    assert!(updated_at > created);
+    let again = store
+        .write(device(), |w| w.delete_vocabulary_term("Kubernetes"))
+        .unwrap();
+    assert!(!again, "already deleted");
+
+    std::thread::sleep(Duration::from_millis(5));
+    put_term(&mut store, device(), "Kubernetes", "W");
+    let snap = store.read_all().unwrap();
+    assert_eq!(snap.vocabulary_terms.len(), 1);
+    let term = &snap.vocabulary_terms[0];
+    assert_eq!(term.created_at.0, created, "revived, not recreated");
+    assert_eq!(term.device_id, first_device, "device_id is the creator's");
+    assert_eq!(term.deleted_at, None);
+    assert_eq!(term.position, "W");
+    assert!(term.updated_at.0 > updated_at);
+    let rows: i64 = store
+        .conn
+        .query_row("SELECT count(*) FROM vocabulary_term", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 1);
+}
+
+#[test]
+fn every_item_table_tombstones_and_revives() {
+    let (_dir, path) = temp();
+    let mut store = SettingsStore::open(&path).unwrap();
+    let id = device();
+    store
+        .write(id, |w| {
+            w.put_document("config", "{}")?;
+            w.put_profile("dev", "V", "{}")?;
+            w.put_replacement("쿠버", "V", "{}")?;
+            assert!(w.delete_document("config")?);
+            assert!(w.delete_profile("dev")?);
+            assert!(w.delete_replacement("쿠버")?);
+            assert_eq!(w.read_all()?, SettingsSnapshot::default());
+            assert!(w.put_document("config", "{}")?);
+            assert!(w.put_profile("dev", "V", "{}")?);
+            assert!(w.put_replacement("쿠버", "V", "{}")?);
+            Ok::<_, Error>(())
+        })
+        .unwrap();
+    let snap = store.read_all().unwrap();
+    assert_eq!(
+        (
+            snap.documents.len(),
+            snap.profiles.len(),
+            snap.replacements.len()
+        ),
+        (1, 1, 1)
+    );
+}
+
+#[test]
+fn unchanged_put_does_not_touch_the_row() {
+    let (_dir, path) = temp();
+    let mut store = SettingsStore::open(&path).unwrap();
+    let id = device();
+    store
+        .write(id, |w| w.put_profile("dev", "V", r#"{"a":1}"#))
+        .unwrap();
+    let before = store.read_all().unwrap().profiles[0].clone();
+    std::thread::sleep(Duration::from_millis(5));
+    let changed = store
+        .write(id, |w| w.put_profile("dev", "V", r#"{"a":1}"#))
+        .unwrap();
+    assert!(!changed);
+    assert_eq!(store.read_all().unwrap().profiles[0], before);
+
+    let changed = store
+        .write(id, |w| w.put_profile("dev", "V", r#"{"a":2}"#))
+        .unwrap();
+    assert!(changed);
+    let after = &store.read_all().unwrap().profiles[0];
+    assert!(after.updated_at > before.updated_at);
+    assert_eq!(after.created_at, before.created_at);
+}
+
+#[derive(Debug)]
+struct Invalid;
+
+impl From<Error> for Invalid {
+    fn from(_: Error) -> Self {
+        Invalid
+    }
+}
+
+#[test]
+fn failed_validation_rolls_back_everything() {
+    let (_dir, path) = temp();
+    let mut store = SettingsStore::open(&path).unwrap();
+    let result: Result<(), Invalid> = store.write(device(), |w| {
+        w.put_document("config", "{}")?;
+        w.put_vocabulary_term("x", "V")?;
+        w.record_change(SettingsChangeSource::Import, &["config"], "{}")?;
+        // 검증 실패.
+        Err(Invalid)
+    });
+    assert!(result.is_err());
+    assert_eq!(store.read_all().unwrap(), SettingsSnapshot::default());
+    assert!(store.recent_changes(10).unwrap().is_empty());
+}
+
+#[test]
+fn rows_written_in_one_transaction_share_one_timestamp() {
+    let (_dir, path) = temp();
+    let mut store = SettingsStore::open(&path).unwrap();
+    store
+        .write(device(), |w| {
+            w.put_document("config", "{}")?;
+            std::thread::sleep(Duration::from_millis(5));
+            w.put_vocabulary_term("x", "V")?;
+            w.record_change(
+                SettingsChangeSource::Import,
+                &["config", "dictionary"],
+                "{}",
+            )
+        })
+        .unwrap();
+    let snap = store.read_all().unwrap();
+    let change = &store.recent_changes(1).unwrap()[0];
+    assert_eq!(
+        snap.documents[0].updated_at,
+        snap.vocabulary_terms[0].updated_at
+    );
+    assert_eq!(change.created_at, snap.documents[0].created_at);
+}
+
+// --- 변경 기록 ---
+
+#[test]
+fn settings_change_keeps_the_latest_50() {
+    let (_dir, path) = temp();
+    let mut store = SettingsStore::open(&path).unwrap();
+    let id = device();
+    let mut ids = Vec::new();
+    for i in 0..SETTINGS_CHANGE_KEEP {
+        let change = store
+            .write(id, |w| {
+                w.record_change(
+                    SettingsChangeSource::Import,
+                    &["dictionary"],
+                    &format!(r#"{{"n":{i}}}"#),
+                )
+            })
+            .unwrap();
+        ids.push(change.id);
+    }
+    assert_eq!(store.recent_changes(100).unwrap().len(), 50);
+    assert!(store.get_change(&ids[0]).unwrap().is_some());
+
+    // 51번째.
+    let newest = store
+        .write(id, |w| {
+            w.record_change(SettingsChangeSource::Undo, &["config", "profiles"], "{}")
+        })
+        .unwrap();
+    let all = store.recent_changes(100).unwrap();
+    assert_eq!(all.len(), 50);
+    assert_eq!(all[0], newest, "newest first");
+    assert_eq!(all[49].id, ids[1]);
+    assert!(store.get_change(&ids[0]).unwrap().is_none(), "oldest gone");
+    let rows: i64 = store
+        .conn
+        .query_row("SELECT count(*) FROM settings_change", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 50, "deleted for real, not tombstoned");
+
+    let got = store.get_change(&newest.id).unwrap().unwrap();
+    assert_eq!(got.kinds, ["config", "profiles"]);
+    assert_eq!(got.source, SettingsChangeSource::Undo);
+    assert_eq!(got.device_id, id);
+    assert_eq!(store.recent_changes(3).unwrap().len(), 3);
+}
+
+#[test]
+fn change_can_be_read_inside_the_write() {
+    let (_dir, path) = temp();
+    let mut store = SettingsStore::open(&path).unwrap();
+    let id = device();
+    let change = store
+        .write(id, |w| {
+            w.record_change(
+                SettingsChangeSource::AgentApply,
+                &["prompt_rules"],
+                r#"{"prompt_rules":"old"}"#,
+            )
+        })
+        .unwrap();
+    store
+        .write(id, |w| {
+            let found = w.get_change(&change.id)?.unwrap();
+            assert_eq!(found.before.expose(), r#"{"prompt_rules":"old"}"#);
+            assert_eq!(w.recent_changes(10)?.len(), 1);
+            Ok::<_, Error>(())
+        })
+        .unwrap();
+}
+
+// --- 다른 연결 ---
+
+#[test]
+fn data_version_changes_only_for_the_other_connection() {
+    let (_dir, path) = temp();
+    let mut app = SettingsStore::open(&path).unwrap();
+    let cli_reader = SettingsStore::open_read_only(&path).unwrap();
+    let mut cli = SettingsStore::open_existing(&path).unwrap();
+
+    let app_before = app.data_version().unwrap();
+    let reader_before = cli_reader.data_version().unwrap();
+    put_term(&mut app, device(), "own", "V");
+    assert_eq!(
+        app.data_version().unwrap(),
+        app_before,
+        "own commit does not change data_version"
+    );
+    let reader_after = cli_reader.data_version().unwrap();
+    assert_ne!(
+        reader_after, reader_before,
+        "other connection sees a change"
+    );
+
+    let cli_before = cli.data_version().unwrap();
+    put_term(&mut cli, device(), "from-cli", "W");
+    assert_ne!(
+        app.data_version().unwrap(),
+        app_before,
+        "app notices CLI write"
+    );
+    assert_eq!(cli.data_version().unwrap(), cli_before);
+}
+
+#[test]
+fn concurrent_writers_wait_and_build_on_each_other() {
+    let (_dir, path) = temp();
+    let mut setup = SettingsStore::open(&path).unwrap();
+    setup
+        .write(device(), |w| w.put_document("config", "[]"))
+        .unwrap();
+    drop(setup);
+
+    // 둘 다 「지금 문서를 읽고 → 한 칸 더해 → 쓴다」. 잠금 없이 읽으면 한쪽이 다른 쪽을 덮어 하나가 사라진다.
+    fn append(store: &mut SettingsStore, item: &str, hold: Option<(&Barrier, Duration)>) {
+        store
+            .write(device(), |w| {
+                let snap = w.read_all()?;
+                let mut list: Vec<String> =
+                    serde_json::from_str(snap.documents[0].body.expose()).unwrap();
+                if let Some((barrier, hold)) = hold {
+                    // 잠금을 잡은 채로 다른 쪽이 쓰기를 시작하게 한다.
+                    barrier.wait();
+                    std::thread::sleep(hold);
+                }
+                list.push(item.to_owned());
+                w.put_document("config", &serde_json::to_string(&list).unwrap())
+            })
+            .unwrap();
+    }
+
+    let barrier = Arc::new(Barrier::new(2));
+    let hold = Duration::from_millis(300);
+    let first = {
+        let path = path.clone();
+        let barrier = barrier.clone();
+        std::thread::spawn(move || {
+            let mut app = SettingsStore::open(&path).unwrap();
+            append(&mut app, "app", Some((&barrier, hold)));
+        })
+    };
+    let mut cli = SettingsStore::open_existing(&path).unwrap();
+    barrier.wait();
+    let started = Instant::now();
+    append(&mut cli, "cli", None);
+    let waited = started.elapsed();
+    first.join().unwrap();
+
+    assert!(
+        waited >= hold / 2,
+        "second writer waited for the lock ({waited:?})"
+    );
+    let snap = cli.read_all().unwrap();
+    let list: Vec<String> = serde_json::from_str(snap.documents[0].body.expose()).unwrap();
+    assert_eq!(list, ["app", "cli"], "neither write was lost");
+}
+
+#[test]
+fn positions_sort_the_same_in_sqlite() {
+    let (_dir, path) = temp();
+    let mut store = SettingsStore::open(&path).unwrap();
+    let mut intended: Vec<(String, String)> = Vec::new();
+    // 끝·앞·가운데에 번갈아 넣는다.
+    for i in 0..300_usize {
+        let index = match i % 3 {
+            0 => intended.len(),
+            1 => 0,
+            _ => intended.len() / 2,
+        };
+        let before = index.checked_sub(1).map(|j| intended[j].1.as_str());
+        let after = intended.get(index).map(|e| e.1.as_str());
+        let position = position_between(before, after).unwrap();
+        intended.insert(index, (format!("term{i}"), position));
+    }
+    store
+        .write(device(), |w| {
+            for (term, position) in &intended {
+                w.put_vocabulary_term(term, position)?;
+            }
+            Ok::<_, Error>(())
+        })
+        .unwrap();
+    let got: Vec<String> = store
+        .read_all()
+        .unwrap()
+        .vocabulary_terms
+        .into_iter()
+        .map(|t| t.term)
+        .collect();
+    let want: Vec<String> = intended.into_iter().map(|e| e.0).collect();
+    assert_eq!(got, want);
+}

@@ -1,4 +1,4 @@
-//! SQLite 스키마·마이그레이션·쿼리 (D-10, D-17~D-20 열 포함).
+//! SQLite 스키마·마이그레이션·쿼리. 기록 DB(D-10, D-17~D-20 열 포함)와 설정 DB([`SettingsStore`], D-27).
 //!
 //! API 는 동기다. SQLite 호출은 블로킹이고, 그것을 `spawn_blocking` 으로 감싸는 async 경계는
 //! core 가 진다(workspace.md 「공통 규칙」). [`Store`] 는 `Send` 지만 `Sync` 가 아니다.
@@ -6,6 +6,7 @@
 mod error;
 mod records;
 mod schema;
+mod settings;
 mod store;
 mod types;
 
@@ -18,9 +19,14 @@ pub use records::{
     PromptProposal, PromptVersion, Utterance, UtteranceFields,
 };
 pub use schema::SCHEMA_VERSION;
+pub use settings::{
+    SETTINGS_CHANGE_KEEP, SETTINGS_DB_FILE, SETTINGS_SCHEMA_VERSION, SettingsChange,
+    SettingsDocument, SettingsOpenError, SettingsProfile, SettingsReplacement, SettingsSnapshot,
+    SettingsStore, SettingsVocabularyTerm, SettingsWrite, position_between, positions_between,
+};
 pub use store::Store;
 pub use types::{
     CorrectionId, CorrectionSource, DeviceId, OutputMode, PromptVersionId, PromptVersionSource,
-    ProposalId, ProposalStatus, SelectionSource, SensitiveText, UnixMillis, UnknownValue,
-    UtteranceId, UtteranceMode, UtteranceStatus,
+    ProposalId, ProposalStatus, SelectionSource, SensitiveText, SettingsChangeId,
+    SettingsChangeSource, UnixMillis, UnknownValue, UtteranceId, UtteranceMode, UtteranceStatus,
 };

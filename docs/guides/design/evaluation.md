@@ -26,7 +26,8 @@
 
 - 장비와 환경은 평소 쓸 때와 같게 한다. 기준 마이크는 주로 쓰는 맥북 프로 내장 마이크이고, 평소 작업 자리에서 녹음한다. USB 마이크(썬더볼트 독 연결)로도 동시에 녹음해 참고용으로 둔다(D-15, 아래 "마이크 비교").
 - 문장을 읽지 않는다. 범주별로 "말할 의도"만 적은 카드를 보고 평소처럼 말한다(예: "useEffect 의존성 배열을 빼먹으면 어떻게 되는지 Claude에게 묻기"). 읽는 말에는 필러와 자기 수정이 거의 없어 실제 사용과 달라지기 때문이다.
-- 파일 형식: 16 kHz 모노 16비트 PCM WAV. 다른 형식으로 녹음했으면 변환 스크립트로 맞춘다. 앞뒤 무음은 자르지 않는다. 실제 사용에서도 무음이 들어오고, VAD가 처리해야 할 몫이다.
+- 말을 끝내면 바로 녹음을 멈춘다(D-34). 실시간 재생은 WAV 끝을 키를 뗀 순간으로 보므로, 끝에 무음이 길면 꼬리 지연이 실제보다 작게 나온다. 실제 사용에서도 말을 끝내고 바로 키를 뗀다.
+- 파일 형식: 16 kHz 모노 16비트 PCM WAV. 다른 형식으로 녹음했으면 변환 스크립트로 맞춘다. 녹음한 뒤 앞뒤 무음을 잘라 내지 않는다. 실제 사용에서도 무음이 들어오고, VAD가 처리해야 할 몫이다.
 - 녹음 도구는 앱이 생기기 전에는 간단한 녹음 스크립트를 쓰고, 앱이 생기면 앱의 디버그 녹음(`keep_audio`)으로 추가분을 모은다.
 
 ## 마이크 비교
@@ -123,7 +124,7 @@ items:
 - 여러 발화를 합칠 때는 발화별 비율의 평균이 아니라 분자(오류 수·맞힌 수)와 분모(정답 글자 수·전체 수)를 각각 더해 나눈다. 정답이 빈 발화는 비율을 정의하지 않고 오류 수만 센다.
 - 답변·요약 실패와 출력 검사 오탐은 사람이 센다. 도구는 최종 CER이 0.3을 넘는 발화를 `summary.md`의 「답변·요약 확인 후보」로 올리고, 건수는 집계하지 않는다.
 - 정상 경로는 STT가 끝까지 되고, LLM 체인의 첫 제공자가 처리했거나 짧은 발화라 건너뛰었거나 LLM 단계가 없는 발화다. 목표(p90 2초 이하)는 정상 경로 분위수(`tail_latency_p50`·`tail_latency_p90`)에만 걸고, 폴백 발화를 넣은 분위수(`tail_latency_all_p50`·`tail_latency_all_p90`)는 기록으로 따로 낸다. 폴백 발화는 발화 예산(`budget_ms`)만 보장하고 그 비율을 폴백 비율로 따로 재기 때문이다([제공자 인터페이스](providers.md) 「체인과 폴백」).
-- 실시간 재생은 WAV 끝을 키를 뗀 순간으로 본다. 녹음 끝 무음이 길수록 마지막 조각이 쉼으로 먼저 잘려 꼬리 지연이 작게 나온다.
+- 실시간 재생은 WAV 끝을 키를 뗀 순간으로 본다(D-34). 녹음 끝 무음이 길수록 마지막 조각이 쉼으로 먼저 잘려 꼬리 지연이 작게 나오므로, 녹음은 말을 끝내면 바로 멈춘다(「녹음 방법」). 첫 실시간 실행에서 녹음 끝 무음 길이의 분포가 녹음마다 크게 갈리면, 매니페스트에 발화별 「키를 뗀 시각」(`release_ms`)을 더하고 그 시각을 기준으로 한다.
 - 폴백 판정: `raw`나 체인 두 번째 이후 제공자로 끝나면 폴백, 짧은 발화 건너뛰기는 폴백이 아니다. LLM 단계가 없는 발화와 STT가 실패한 발화는 폴백 비율의 분모에 넣지 않는다.
 - 설정의 LLM 체인이 비면 LLM 단계가 없다. 최종 텍스트는 사전 치환 결과이고 폴백으로 세지 않는다. 「LLM을 쓰지 않는 설정」과 「LLM이 모두 실패한 설정」을 가르기 위해서다.
 - STT가 끝까지 되지 않은 발화(실패·취소·녹음 중 오디오 오류)는 단계 텍스트가 모두 비고 `items.jsonl`의 `run.stt.status`에 사유가 남는다. 모든 지표(꼬리 지연 포함)에서 빠지는 대신, 지표가 조용히 좋아 보이지 않도록 `summary.md`의 「STT 실패」 줄에 발화 ID를 따로 적는다.
@@ -142,7 +143,7 @@ CER 계산 전 정규화:
 
 ```mermaid
 flowchart LR
-    m[manifest.yaml + WAV] --> rt["재생 (realtime·fast)<br/>VAD 조각 나누기"]
+    m[manifest.yaml + WAV] --> rt["재생 (realtime·fast)<br/>VAD 조각 나누기 (audio)"]
     rt --> stt["STT<br/>(결과 캐시)"]
     stt --> rep[사전 치환]
     rep --> llm["LLM 정리<br/>+ 출력 검사"]
@@ -150,15 +151,15 @@ flowchart LR
     sc --> out["results/run-id/<br/>items.jsonl · summary.md"]
 ```
 
-- 입력: 매니페스트, 오디오 폴더, 설정 파일 세 개(D-09). 명령줄로 일부를 덮어쓴다(예: `--stt local-qwen`, `--llm anthropic-fast`, `--vad-pause-ms 300`, `--split dev`). `--split` 기본값은 `dev`다. `holdout`은 명시해야 채점한다. `--mic` 기본값은 `builtin`이다.
+- 입력: 매니페스트, 오디오 폴더, 설정(설정 DB, 또는 `--config-dir`의 YAML). 명령줄로 일부를 덮어쓴다(예: `--stt local-qwen`, `--llm anthropic-fast`, `--vad-pause-ms 300`, `--split dev`). `--split` 기본값은 `dev`다. `holdout`은 명시해야 채점한다. `--mic` 기본값은 `builtin`이다.
     - 녹음은 16 kHz 모노 16비트 PCM WAV만 읽고 변환하지 않는다. 형식이 다르면 첫 발화를 돌리기 전에 멈춘다. 매니페스트에 있는데 폴더에 없는 녹음은 그 발화의 「출력 없음」으로 채점한다.
     - 프로필은 매니페스트 항목의 `profile`로 `profiles.yaml`에서 찾는다. STT 제공자는 `--stt`, 없으면 그 프로필의 STT 설정이다. LLM 체인은 `--llm`이면 그 제공자 하나, 아니면 프로필 `llm.chain`, 그것도 없으면 `config.yaml`의 `llm.chain`이다.
     - 프로필·제공자·모델·VAD 설정 오류는 첫 발화를 돌리기 전에 모두 드러낸다. STT 모델은 STT를 실제로 돌려야 하는 첫 발화에서 한 번만 올린다(캐시만 쓰는 실행은 모델을 올리지 않는다).
-    - `--config-dir`은 설정 폴더만 바꾼다. 모델은 이 OS의 데이터 폴더(`talkloft models download`가 받는 곳)에서 찾는다. 제공자는 앱과 같은 `Runtime::start`로 조립하므로, 처음 돌리면 데이터 폴더에 기록 DB와 `device_id`가 생긴다. 평가는 트레이스를 기록하지 않는다.
+    - 설정은 기본으로 데이터 폴더의 설정 DB를 읽기 전용으로 읽는다(앱이 켜져 있어도 된다). 설정 DB가 없으면 그 OS 기본 설정으로 돌고 경고한다. `--config-dir <폴더>`면 그 폴더의 몫 파일(`config.yaml` 등)을 가져오기와 같은 읽기·검증으로 읽고 설정 DB에는 넣지 않는다(없는 몫은 그 OS 기본 설정). 내보낸 설정을 고쳐 실험할 때 앱 설정을 건드리지 않기 위해서다([설정](config.md) 「CLI가 설정을 읽는 자리」). 모델은 이 OS의 데이터 폴더(`talkloft models download`가 받는 곳)에서 찾는다. 제공자는 앱과 같은 `Runtime::start`로 조립하므로, 처음 돌리면 데이터 폴더에 기록 DB와 `device_id`가 생긴다. 평가는 트레이스를 기록하지 않는다.
 - 실행 모드: 두 모드 모두 앱과 같은 경로(재생 → `ChunkSegmenter` → `RecordingSession` → 오디오 끝에서 `finish` → 사전 치환 → `Trace::run_llm` → 입력할 텍스트)를 돈다.
     - `realtime`(`--realtime`): 오디오를 10 ms 블록으로 실제 속도에 맞춰 흘려 녹음 중 조각 전사를 재현한다. 지연 측정과 D-13 조각 기준 비교에 쓴다. LLM 발화 예산은 앱처럼 오디오 끝(키를 뗀 순간)부터 잰다.
     - `fast`(기본): 오디오를 실제 시간을 기다리지 않고 한 번에 흘린다. 조각 나누기는 `realtime`과 같아 같은 전사가 나온다. 정확도만 볼 때 쓴다. 키를 뗀 순간이 없으므로 LLM 발화 예산은 전사가 끝난 때부터 잰다. 키를 뗀 때부터 재면 긴 발화에서 STT가 예산을 다 써 LLM이 불리지 않는다.
-    - 텍스트만: 단계별 출력이 이미 있으면 `talkloft eval score <파일>`로 STT·LLM 없이 채점한다. 입력은 JSONL이고 한 줄은 `items.jsonl` 한 줄의 부분집합(`id`, `mic`(기본 `builtin`), `texts.stt`·`texts.replaced`·`texts.final`, `fallback`, `tail_latency_ms`)이라 이전 실행의 `items.jsonl`을 그대로 다시 채점할 수 있다. 모르는 키는 무시하고, 매니페스트에 없는 `id`와 겹치는 `(id, mic)`는 오류다. 이 모드는 설정 파일을 읽지 않으므로 `config.snapshot.yaml`을 쓰지 않는다.
+    - 텍스트만: 단계별 출력이 이미 있으면 `talkloft eval score <파일>`로 STT·LLM 없이 채점한다. 입력은 JSONL이고 한 줄은 `items.jsonl` 한 줄의 부분집합(`id`, `mic`(기본 `builtin`), `texts.stt`·`texts.replaced`·`texts.final`, `fallback`, `tail_latency_ms`)이라 이전 실행의 `items.jsonl`을 그대로 다시 채점할 수 있다. 모르는 키는 무시하고, 매니페스트에 없는 `id`와 겹치는 `(id, mic)`는 오류다. 이 모드는 설정을 읽지 않으므로 `config.snapshot.yaml`을 쓰지 않는다.
 - STT 결과는 (오디오 해시, 모델, 양자화, VAD 설정·모델 파일, 언어, 용어 목록) 단위로 캐시한다. LLM 프롬프트만 바꿔 실험할 때 STT를 다시 돌리지 않는다.
     - 키의 각 칸: 오디오 해시는 WAV 파일 바이트 전체의 sha256이다. 모델은 카탈로그 ID·양자화·검증 기록의 sha256이고, 카탈로그 밖 모델(`model_path`)은 파일 경로와 크기·수정 시각이다(큰 파일을 매번 해시하지 않는다). 모델에는 엔진 판(`transcribe-cpp <판> (<커밋>)`)과 전사를 실제로 처리한 장치(`gpu`·`cpu`)도 함께 든다. 엔진을 올리면 캐시가 저절로 무효가 된다. VAD 설정은 `vad.backend`·`pause_ms`·`max_chunk_ms`와, Silero를 쓰면 그 모델 파일의 크기·수정 시각이다. CLI는 `vad` 설정과 VAD 자원의 필드를 하나씩 꺼내 키를 만든다 — 필드가 늘면 컴파일이 깨져 키에 넣을지 정하게 한다. 용어 목록은 순서까지 든다(순서가 바뀌면 엔진에 다른 프롬프트가 간다).
     - 실제 장치는 전사해야 알므로, 넣을 때는 전사 결과의 장치로 넣고 찾을 때는 설정 `device`가 허락하는 장치를 차례로 본다: `gpu`는 GPU 항목만, `cpu`는 CPU 항목만, `auto`는 GPU 항목 다음 CPU 항목. 캐시에서 꺼낸 발화도 `run.stt.device`에 처음 전사한 장치가 남는다.
@@ -169,7 +170,7 @@ flowchart LR
 - 출력:
     - `items.jsonl`: 발화별로 단계별 텍스트, 지표, 조각별 시간, 제공자, 출력 검사 결과. 오디오에서 돌린 실행은 `run` 칸에 실행 기록을 둔다: 모드, STT(조각별 `start_ms`·`end_ms`·`stt_ms`, 상태(`complete`·`cancelled`·`audio_error`·폴백 사유 `fallback_*`), 캐시 적중 여부, 처리 장치, `stt_tail_ms`), LLM(`outcome`: `provider`·`raw`·`skipped`·`not_run`·`cancelled`, 체인 위치, 사유, 걸린 시간, 시도 목록, 출력 검사 보고서, 토큰 수). `run`에는 텍스트가 없다. 텍스트 입력 채점에는 `run` 칸이 없다
     - `summary.md`: 지표 표, 범주별 표, 최종 CER이 높은 발화 목록, 답변·요약 확인 후보. 마이크마다 절을 나누고(`builtin` 기준, `usb` 참고) 목표 칸은 내장 마이크 표에만 둔다. 발화 ID·범주·수치만 싣고 발화 내용은 싣지 않는다(`eval/reports/`에 커밋되므로). 내용은 `items.jsonl`에만 있다
-    - `config.snapshot.yaml`: 실행에 쓴 설정 전체. 설정 폴더의 원문(`config.yaml`·`profiles.yaml`·`dictionary.yaml`·`prompts/rules.md`·`prompts/styles.yaml`·`prompts/examples.yaml`)을 다시 직렬화하지 않고 싣고(주석·순서 보존), 명령줄 덮어쓰기와 실제로 쓴 VAD 값(Silero 모델 파일의 크기·수정 시각 포함)을 함께 적는다. 원문은 `Runtime::start` 바로 뒤에 읽어 둔 것이다(앞에서 읽으면 첫 실행에 만든 기본 파일이 빠진다). 실행 도중 고친 설정 파일은 들어가지 않는다. API 키는 참조(`keychain:`·`env:`)뿐이다. `base_url`의 userinfo·쿼리에 키를 넣는 서버가 있어, `config.yaml`의 URL(주석 안 포함)은 userinfo(`user:pass@`)와 쿼리(`?…`)를 `<redacted>`로 가린다. 다른 파일과 나머지 글자는 원문 그대로다
+    - `config.snapshot.yaml`: 실행에 쓴 설정 전체. 몫별 YAML(`config.yaml`·`profiles.yaml`·`dictionary.yaml`·`prompts/rules.md`·`prompts/styles.yaml`·`prompts/examples.yaml`)을 싣는다. 설정 DB면 실행을 시작할 때 내보내기와 같은 방식으로 만든 것이고, `--config-dir`이면 그 폴더의 원문을 다시 직렬화하지 않고 싣는다(주석·순서 보존). 명령줄 덮어쓰기와 실제로 쓴 VAD 값(Silero 모델 파일의 크기·수정 시각 포함)을 함께 적는다. 실행 도중 바뀐 설정은 들어가지 않는다. API 키는 참조(`keychain:`·`env:`)뿐이다. `base_url`의 userinfo·쿼리에 키를 넣는 서버가 있어, `config.yaml`의 URL(주석 안 포함)은 userinfo(`user:pass@`)와 쿼리(`?…`)를 `<redacted>`로 가린다. 다른 파일과 나머지 글자는 원문 그대로다
     - `summary.md` 머리에는 프로필별 STT 제공자·LLM 체인, VAD, 캐시 폴더와 적중 수, STT 실패 발화 ID를 적는다
 - 비교: `talkloft eval compare <run-a> <run-b>`가 지표 차이(마이크별)와, 결과가 바뀐 발화를 나란히 보여 준다. 한쪽에만 있는 발화는 따로 적는다.
 - 실행 폴더 이름은 기본으로 실행 시각(UTC, `YYYYMMDD-HHMMSS`)이고 `--run-id`(영숫자와 `-_.`만)로 정한다. 같은 이름이 있으면 덮어쓰지 않고 실패한다.

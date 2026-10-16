@@ -74,7 +74,7 @@ flowchart TB
         rec --> stt --> rep --> llm --> ins
     end
     subgraph data[로컬 설정과 데이터]
-        dict["개인 사전<br/>STT 용어 목록 · 음차 → 영어 치환 규칙 (YAML)"]
+        dict["개인 사전<br/>STT 용어 목록 · 음차 → 영어 치환 규칙 (설정 DB)"]
         prof["앱 프로필<br/>포커스 앱으로 톤·정리 강도 선택"]
         log["수정 로그 (SQLite)<br/>원문·최종본 쌍 → 사전 주기 갱신"]
     end
@@ -107,7 +107,7 @@ LLM 정리는 전체 문장이 나온 뒤 한 번만 돌린다. 끝에서 앞부
 
 ## LLM 제공자 설정
 
-정리 단계의 LLM은 설정 파일에서 로컬 모델과 프론티어 모델 API 중 고른다. MVP의 음성 인식은 항상 로컬이므로 오디오는 밖으로 나가지 않고, API를 쓸 때도 나가는 것은 받아쓴 텍스트와 정리 지시문뿐이다.
+정리 단계의 LLM은 설정에서 로컬 모델과 프론티어 모델 API 중 고른다. MVP의 음성 인식은 항상 로컬이므로 오디오는 밖으로 나가지 않고, API를 쓸 때도 나가는 것은 받아쓴 텍스트와 정리 지시문뿐이다.
 
 | 제공자 | 연결 방식 | 적합한 경우 |
 | --- | --- | --- |
@@ -117,7 +117,7 @@ LLM 정리는 전체 문장이 나온 뒤 한 번만 돌린다. 끝에서 앞부
 | Google Gemini | OpenAI 호환 엔드포인트 | 정리 품질 우선 |
 | 기타 | OpenRouter 등 OpenAI 호환 엔드포인트 | 여러 모델 비교 |
 
-구현은 Rust에서 "OpenAI 호환 HTTP 클라이언트 하나 + Anthropic 클라이언트 하나"로 대부분을 덮는다. 인터페이스와 폴백은 [제공자 인터페이스](../design/providers.md), 전체 설정 형식은 [설정 파일 스키마](../design/config.md)에 있다. 아래는 LLM 부분만 줄인 예다.
+구현은 Rust에서 "OpenAI 호환 HTTP 클라이언트 하나 + Anthropic 클라이언트 하나"로 대부분을 덮는다. 인터페이스와 폴백은 [제공자 인터페이스](../design/providers.md), 전체 설정 형식은 [설정 스키마와 저장](../design/config.md)에 있다. 아래는 LLM 부분만 줄인 예다.
 
 ```yaml
 # config.yaml
@@ -145,7 +145,7 @@ profiles:
 
 - 모델 등급: 받아쓰기 정리는 짧고 지연에 민감하므로 각 사의 빠른 소형 등급(Claude Haiku, GPT mini, Gemini Flash 계열)을 기본으로 한다. 큰 모델은 문서 프로필에서만 시험한다.
 - 지연과 장애: 타임아웃을 넘기거나 오류가 나면 `chain`의 다음 제공자로 넘어가, 받아쓰기가 API 때문에 멈추지 않게 한다.
-- 키 보관: API 키는 macOS Keychain·Windows 자격 증명 관리자에 저장하고(Rust `keyring` 크레이트), 설정 파일에는 참조만 둔다.
+- 키 보관: API 키는 macOS Keychain·Windows 자격 증명 관리자에 저장하고(Rust `keyring` 크레이트), 설정에는 참조만 둔다.
 - 전송 범위: 받아쓴 텍스트와 정리 지시문만 보낸다. 앱 이름, 화면 주변 텍스트, 클립보드는 보내지 않는다. 선택 텍스트는 후속 6단계에서 사용자가 켠 경우에만 보낸다([D-20](../design/selection-context.md)).
 - 선택 기준: 같은 평가 세트로 로컬과 API의 품질·지연을 비교해 프로필별 기본값을 정한다. 사용량은 로컬 기록에 남겨 비용을 확인한다.
 
@@ -229,12 +229,12 @@ Handy와 같은 Rust(Tauri) 백엔드 + React·TypeScript 설정 UI 스택으로
 | 단축키·오디오·VAD | `handy-keys`, `cpal`, `vad-rs`(Silero), `rubato` | 크레이트 의존 + Handy `audio_toolkit` 복사 |
 | 로컬 STT | `transcribe-cpp`(Whisper·Qwen3-ASR GGUF), 자식 프로세스 격리 | 크레이트 의존 + Handy `engine_supervisor` 복사 |
 | 스트리밍 전사 | `vad-rs` 쉼 감지로 조각 분리 + 백그라운드 전사 워커 | core에 새로 구현 |
-| 사전 치환 | Rust `regex` 크레이트, YAML 사전 | core에 새로 구현 |
+| 사전 치환 | Rust `regex` 크레이트, 설정 DB의 사전(YAML로 가져오기·내보내기) | core에 새로 구현 |
 | LLM 제공자 | `reqwest` 기반 OpenAI 호환·Anthropic 클라이언트, 로컬은 Ollama·llama.cpp 서버 | core에 새로 구현 |
 | 포커스 앱 감지 | macOS `NSWorkspace`, Windows `GetForegroundWindow` ([설계](../design/text-insertion.md)) | 셸에 새로 구현 |
 | 텍스트 입력 | 클립보드 붙여넣기 + 복원, `enigo` | 셸에 Handy `paste_tx` 복사 후 적응 |
 | API 키 보관 | `keyring` 크레이트 (macOS Keychain, Windows 자격 증명 관리자) | 새로 구현 |
-| 저장소 | SQLite(기록·수정 로그), YAML(사전·프로필) | core에 새로 구현 |
+| 저장소 | SQLite(기록·수정 로그, 설정 DB: 기기 설정·사전·프로필, [D-27](../../adr/d-27-settings-store.md)), YAML(설정 가져오기·내보내기) | core에 새로 구현 |
 | 권한 | macOS 마이크·접근성 | 셸에 새로 구현 (Handy 참고) |
 
 모델 후보:

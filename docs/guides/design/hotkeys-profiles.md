@@ -1,7 +1,7 @@
 # 단축키와 프로필 (D-16)
 
 - 상태: 확정 (2026-10-09)
-- 관련 결정: [D-16](../../adr/d-16-hotkeys-profiles.md), [D-09 설정 파일](config.md)
+- 관련 결정: [D-16](../../adr/d-16-hotkeys-profiles.md), [D-28](../../adr/d-28-profiles-dictionary-stt-timeout.md), [D-31](../../adr/d-31-hotkeys-paste-behavior.md), [D-09 설정](config.md)
 - 참고: VoiceInk `RecordingShortcutManager`, `ModeConfig` (2026-10-01 main)
 
 VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 하나를 고르고, 프로필(VoiceInk의 Mode)마다 자기 단축키와 대상 앱, STT·LLM 설정을 따로 가진다.
@@ -19,9 +19,9 @@ VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 �
 - `double_tap`의 0.7초는 앞 탭을 뗀 때부터 다음 탭을 뗀 때까지다(경계 포함). 세 번째 탭은 앞 쌍에 이어지지 않고 새 쌍을 기다린다.
 - 같은 단축키가 앞서 받아들인 누름에서 0.5초 안에 다시 눌리면 무시하고, 무시한 누름의 뗌도 무시한다(키 떨림 방지, `double_tap` 제외). 뗌을 남기면 `push_to_talk`이 떨림 뗌으로 녹음을 끝낸다.
 - 단축키 종류는 세 가지다. 일반 조합(`ctrl+alt+space`), 수정 키 단독(`right_option`, `fn`처럼 좌우 구분 가능), 마우스 버튼. 모두 handy-keys가 지원한다. `fn`은 macOS만 된다.
-- 설정 파일 표기는 좌우를 앞에 쓴다(`right_option`). handy-keys 표기(`option_right`)로는 `talkloft-platform`이 옮겨 넘긴다. Windows에서 `right_cmd`는 오른쪽 Windows 키다. `+` 키 자체는 `shift+equal`로, 숫자패드 `+`는 `keypadplus`로 쓴다(`ctrl++`은 오류).
+- 설정 표기는 좌우를 앞에 쓴다(`right_option`). handy-keys 표기(`option_right`)로는 `talkloft-platform`이 옮겨 넘긴다. Windows에서 `right_cmd`는 오른쪽 Windows 키다. `+` 키 자체는 `shift+equal`로, 숫자패드 `+`는 `keypadplus`로 쓴다(`ctrl++`은 오류).
 - 겹침 검사(설정 검증)는 표기를 정규화한 뒤 같은 단축키인지로 판단한다. 대소문자와 `+` 순서를 무시하고, `option`·`opt`=`alt`, `command`=`cmd`, `control`=`ctrl`, `esc`=`escape`로 본다(좌우 접두는 유지해 `right_option`=`right_alt`). 완전히 같은 조합만 겹침으로 본다. 꺼진 프로필은 빼고 기기별 덮어쓰기(`hotkeys.profiles.<id>`)는 반영한다.
-- 기본 단축키는 macOS `right_option`, Windows `right_alt` + `hybrid`다. 수정 키 단독이라 다른 앱 단축키와 잘 겹치지 않는다.
+- 기본 단축키는 macOS `right_option` + `hybrid`, Windows `ctrl+cmd`(왼쪽 Ctrl + Windows 키) + `hybrid`다(D-31). macOS는 수정 키 단독이라 다른 앱 단축키와 잘 겹치지 않는다. Windows는 한국어 키보드에서 오른쪽 Alt·오른쪽 Ctrl이 한/영(VK_HANGUL)·한자(VK_HANJA)로 들어올 수 있고 handy-keys의 Windows 키 표에 두 키가 없어, 수정 키끼리의 조합을 임시 기본으로 둔다. 한국어 키보드에서 `right_alt`가 눌리는지 확인하고, 막히면 handy-keys 상류에 두 키 지원을 제안한다. 지원이 들어오면 Windows 기본 키를 다시 정한다.
 - 녹음 단축키는 다른 앱으로 전달되지 않게 가로챈다(handy-keys 차단 모드).
 
 설정을 다시 읽어 단축키 목록이 같으면 다시 등록하지 않는다. 녹음·처리 중에 바뀐 목록은 그 녹음·처리가 끝난 뒤 등록한다. 등록을 바꿀 때 동작·키·방식이 같은 단축키는 내리지 않고 누름 상태를 이어 간다.
@@ -34,7 +34,7 @@ VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 �
 
 | 동작 | 기본값 | 설명 |
 | --- | --- | --- |
-| `record` | macOS `right_option` / Windows `right_alt`, `hybrid` | 포커스 앱으로 프로필을 자동 선택해 녹음 |
+| `record` | macOS `right_option` / Windows `ctrl+cmd`, `hybrid` | 포커스 앱으로 프로필을 자동 선택해 녹음 |
 | `cancel` | `escape` | 녹음·처리 중일 때만 가로챔. 대기 중인 작업을 버리고 아무것도 입력하지 않음 |
 | `paste_last` | 없음 | 마지막 결과를 다시 붙여넣기 |
 | `retry_last` | 없음 | 마지막 발화를 현재 설정으로 다시 처리 (오디오는 메모리에 있는 동안만) |
@@ -44,7 +44,7 @@ VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 �
 
 `retry_last`를 위해 마지막 발화의 오디오 하나만 메모리에 두고, 다음 녹음이 시작되거나 앱이 끝나면 버린다. 디스크에는 쓰지 않는다.
 
-녹음 중에 취소한 녹음은 남기지 않는다(취소는 녹음을 버리는 것이다). 처리 중에 취소한 발화의 오디오는 남아 다시 처리할 수 있다. 다시 처리할 오디오가 없으면(앱을 다시 켰거나 녹음 중에 취소했으면) 알약에 알린다. 녹음 중에 누르면 알리지 않고 무시한다.
+녹음 중에 취소한 녹음은 남기지 않는다(취소는 녹음을 버리는 것이다). 처리 중에 취소한 발화의 오디오는 남아 다시 처리할 수 있다. 다시 처리할 오디오가 없으면(앱을 다시 켰거나 녹음 중에 취소했으면) 알약에 알린다. 녹음 중에 누르면 알리지 않고 무시한다. `retry_last`로 다시 처리하는 중에 또 누르면 무시한다(오디오 복사본도 만들지 않는다, D-31). 연달아 누르면 같은 텍스트가 여러 번 붙기 때문이다.
 
 - 단축키 값은 `escape`처럼 키 표기만 쓰거나 `{ keys, mode }`로 쓴다. `null`이나 `keys: null`은 단축키 없음이다.
 - `cancel`은 녹음·처리 중일 때만 등록한다. 늘 등록하면 모든 앱에서 Esc가 막힌다.
@@ -68,7 +68,7 @@ VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 �
 | `output` | 입력 방식(`auto`/`preview`/`preview_on_change`, [D-19](floating-ui.md)), 붙여넣은 뒤 Enter 누르기, 포커스가 바뀌었을 때 동작, 붙여넣기 키, 클립보드 복원 방식([텍스트 입력](text-insertion.md)) | 바로 입력, Enter 안 누름, 포커스가 바뀌면 클립보드에만 남김 |
 | `display` | 플로팅 UI에 보일 색과 아이콘([D-19](floating-ui.md)). 이름은 프로필 `name` | 기본 색, 아이콘 없음 |
 | `context` | 선택 텍스트 맥락 사용 여부와 한도([D-20](selection-context.md)) | 사용, 4000자 |
-| `enabled` | 끄면 자동 선택과 전용 단축키 모두 비활성 | 켜짐 |
+| `enabled` | 끄면 자동 선택, 전용 단축키, `default` 모두에서 빠진다 | 켜짐 |
 
 ### 어떤 프로필을 쓰나
 
@@ -78,8 +78,12 @@ flowchart TD
     k -- 프로필 전용 단축키 --> p[그 프로필]
     k -- record --> a{포커스 앱이<br/>어떤 프로필 match에 맞나?}
     a -- 맞음 (목록 순서상 처음) --> m[맞은 프로필]
-    a -- 없음 --> d[default 프로필]
+    a -- 없음 --> d{default 프로필이<br/>있고 켜져 있나?}
+    d -- 예 --> dp[default 프로필]
+    d -- 아니오 --> np["프로필 없이<br/>config.yaml 기본값"]
 ```
+
+- `default`가 없거나 꺼졌으면 프로필 없이 기본값(STT `stt.default`·`stt.language`, LLM `llm.chain`·스타일 `minimal`, 출력은 바로 입력·Enter 안 누름·포커스가 바뀌면 클립보드에만)으로 녹음한다. 목록의 다른 프로필을 대신 쓰지 않는다(D-28). 목록 순서를 바꿨다고 아무 앱에서의 출력 설정이 조용히 바뀌면 안 되기 때문이다.
 
 - 프로필은 녹음을 시작할 때 정하고, 녹음 도중 포커스 앱이 바뀌어도 바꾸지 않는다. 결과는 녹음을 시작할 때의 앱에 붙여 넣는다.
 - 녹음은 한 번에 하나다. 녹음 중에는 다른 녹음 단축키를 무시하고, 시작한 단축키나 `cancel`로만 끝낸다. 다른 단축키로 끝내게 하면 프로필이 섞인다.
@@ -99,7 +103,7 @@ LLM은 API면 로딩 비용이 없고, 로컬 서버(Ollama 등)는 서버가 �
 
 ## 설정 예
 
-전역 단축키는 `config.yaml`, 프로필은 `profiles.yaml`에 둔다. 전체 형식은 [설정 파일 스키마](config.md)에 있다.
+전역 단축키는 기기 설정(`config.yaml` 몫), 프로필은 `profiles.yaml` 몫이다. 아래는 가져오기·내보내기 형식이고, 전체 형식은 [설정 스키마와 저장](config.md)에 있다.
 
 ```yaml
 # profiles.yaml

@@ -1,7 +1,7 @@
 # 구현 안내
 
 - 대상: talkloft를 구현하는 사람(또는 에이전트)
-- 기준일: 2026-10-10. 설계는 결정 25개 중 21개 확정, 남은 4개(D-05~D-07, D-13)는 구현 1단계에서 평가로 정한다.
+- 기준일: 2026-10-16. 설계는 결정 34개 중 30개 확정, 남은 4개(D-05~D-07, D-13)는 구현 1단계에서 평가로 정한다.
 
 이 문서는 구현을 시작하기 전에 읽을 순서, 어기면 안 되는 규칙, 1단계 작업과 완료 조건, 구현 중 확인할 것을 한곳에 모은 것이다. 세부 내용은 각 설계 문서가 원본이고, 이 문서는 길잡이다. 둘이 다르면 설계 문서를 따르고 이 문서를 고친다.
 
@@ -13,7 +13,7 @@
 | 2 | [결정 로그](../adr/readme.md) | 확정·미결 결정 한눈에 보기 |
 | 3 | [저장소와 크레이트 구조](design/workspace.md) | 크레이트 경계, 의존 방향, 1단계 구현 순서 |
 | 4 | [제공자 인터페이스](design/providers.md) | core의 trait, 체인, 폴백, 시간 예산 |
-| 5 | [설정 파일 스키마](design/config.md), [로컬 저장소 스키마](design/storage.md) | 1단계 첫 작업 대상 |
+| 5 | [설정 스키마와 저장](design/config.md), [로컬 저장소 스키마](design/storage.md) | 1단계 첫 작업 대상 |
 | 6 | [로그와 진단 정보](design/logging.md) | 첫 줄부터 지켜야 할 내용 보호 규칙 |
 | 7 | [평가 세트와 채점 도구](design/evaluation.md) | `talkloft eval`과 남은 결정을 정하는 방법 |
 | 8 | 작업하는 영역의 설계 문서 | 아래 "문서 지도" |
@@ -28,8 +28,8 @@
 | 2 | 의존은 위에서 아래로만. `talkloft-platform`은 core에 의존하지 않는다 | [D-21](../adr/d-21-workspace.md) |
 | 3 | 받아쓴 텍스트·선택 텍스트·프롬프트·LLM 응답은 `Sensitive<String>`으로 다루고, 로그에는 ID와 수치만 남긴다. 창 제목·클립보드·API 키·오디오는 어떤 로그에도 남기지 않는다 | [D-24](../adr/d-24-logging.md) |
 | 4 | 오디오는 디스크에 쓰지 않는다. 예외는 `keep_audio`(디버그)와 사용자가 켠 최근 오디오 보관뿐 | [D-10](../adr/d-10-storage-schema.md), [D-17](../adr/d-17-playground.md) |
-| 5 | API 키는 OS 보안 저장소에만 둔다. 설정 파일에는 `keychain:`·`env:` 참조만 허용하고 평문 키는 오류로 거부한다 | [D-09](../adr/d-09-config-schema.md) |
-| 6 | 설정 파일은 사람이 쓰는 원본이다. 앱이 자동으로 고쳐 쓰지 않는다(예외: 에이전트 경로의 `propose → 확인 → apply`, 첫 실행 기본 파일 생성) | [D-09](../adr/d-09-config-schema.md), [D-17](../adr/d-17-playground.md) |
+| 5 | API 키는 OS 보안 저장소에만 둔다. 설정(설정 DB와 가져오는 YAML)에는 `keychain:`·`env:` 참조만 허용하고 평문 키는 오류로 거부한다 | [D-09](../adr/d-09-config-schema.md), [D-27](../adr/d-27-settings-store.md) |
+| 6 | 설정의 원본은 앱의 설정 DB다. 사용자가 설정 화면·첫 실행 안내·YAML 가져오기·에이전트 제안 확인으로 바꾼 것만 저장한다. 앱이 사용자 모르게 설정 값을 바꾸지 않는다(스키마 판 올리기는 값의 뜻을 바꾸지 않는다) | [D-27](../adr/d-27-settings-store.md), [D-17](../adr/d-17-playground.md) |
 | 7 | 받아쓴 텍스트는 녹음을 시작한 앱이 아직 앞에 있을 때만 붙여넣는다. 클립보드는 읽기 영수증을 받은 뒤, 아직 우리가 갖고 있을 때만 복원한다 | [D-11](../adr/d-11-text-insertion.md) |
 | 8 | 맥락으로 쓴 선택 텍스트는 덮어쓰지 않는다 | [D-20](../adr/d-20-selection-context.md) |
 | 9 | 사용자 프롬프트 층은 기본 규칙 뒤에 추가만 된다. 답변 금지 규칙과 출력 검사는 끌 수 없다 | [D-12](../adr/d-12-cleanup-prompt.md), [D-17](../adr/d-17-playground.md) |
@@ -37,7 +37,7 @@
 | 11 | 앱은 사용자가 시킨 일에만 네트워크를 쓴다: 모델 받기, 설정한 LLM 호출, API 키 확인. 카탈로그를 받아 오거나 사용 기록을 보내지 않는다 | [D-22](../adr/d-22-models.md), [D-24](../adr/d-24-logging.md) |
 | 12 | 모델은 카탈로그의 고정 리비전에서 받고 sha256이 맞아야 쓴다 | [D-22](../adr/d-22-models.md) |
 | 13 | `talkloft` CLI의 `--json` 출력과 `talkloft mcp`의 표준 출력은 기계용이다. 로그나 안내 문구를 섞지 않는다 | [D-17](../adr/d-17-playground.md), [D-24](../adr/d-24-logging.md) |
-| 14 | DB의 모든 행은 ULID, `created_at`·`updated_at`·`device_id`를 가지고, 삭제는 톰스톤이다. 예외: `prompt_version.id`는 조립된 프롬프트의 해시다(D-17) | [D-10](../adr/d-10-storage-schema.md), [D-17](../adr/d-17-playground.md) |
+| 14 | DB의 모든 행은 ULID, `created_at`·`updated_at`·`device_id`를 가지고, 삭제는 톰스톤이다. 예외: `prompt_version.id`는 조립된 프롬프트의 해시다(D-17). 설정 DB의 행은 D-09의 자연 키(프로필 `id`, 치환 `match`, 용어, 문서 이름)가 기본 키이고, 이 기기의 변경 기록(`settings_change`)은 오래된 것을 실제로 지운다(D-27) | [D-10](../adr/d-10-storage-schema.md), [D-17](../adr/d-17-playground.md), [D-27](../adr/d-27-settings-store.md) |
 | 15 | Handy에서 가져온 코드는 `UPSTREAM.md`(원본 경로·커밋·변경점)와 저작권 고지를 함께 둔다 | [D-04](../adr/d-04-handy-reuse.md), [D-21](../adr/d-21-workspace.md) |
 | 16 | 공통 의존성 버전은 워크스페이스 루트에서 고정한다(`transcribe-cpp =0.3.1` 등) | [D-21](../adr/d-21-workspace.md) |
 
@@ -57,8 +57,12 @@
 | 8 | `platform` + 데스크톱 앱 | 단축키 4방식(handy-keys), 포커스 앱 기록, 붙여넣기와 영수증 복원·클립보드 기록 제외 표시, 녹음 알약(프로필 이름·음량·시간), 첫 실행 안내 1~5·8단계, 트레이 준비 상태, 기록 화면 편집과 `fix_last`. 아래 "수동 확인 목록" 통과 | [hotkeys-profiles](design/hotkeys-profiles.md), [text-insertion](design/text-insertion.md), [floating-ui](design/floating-ui.md), [onboarding](design/onboarding.md) |
 | 9 | `talkloft traces` | `list`, `show`, `diff` 읽기 전용, `--json` | [playground](design/playground.md#cli) |
 | 10 | 로그 | 실행 파일별 로그, 교체·보존, 카나리아 누출 시험이 CI에서 통과, 진단 정보 내보내기 | [logging](design/logging.md) |
+| 11 | 설정 DB와 가져오기·내보내기 | store에 `settings.db` 스키마·마이그레이션(마이그레이션 전 백업). config가 몫별 값(JSON)을 YAML과 같은 타입·같은 검증으로 읽음. runtime의 쓰기 경로(트랜잭션 안에서 다시 읽고 얹기 → 검증 → 커밋 → 실행 중 설정 교체), `data_version` 2초 감시(설정 파일 감시를 걷음), 시작 때 읽지 못함의 세 선택지(초기화는 백업 파일을 남김). YAML 가져오기(바꾸기·합치기, 미리보기, 오류 위치, `model_path`의 `~` 펼침과 상대 경로 거부)·내보내기(저장된 값만, 내보낸 것을 다시 가져오면 같은 설정이 되는 왕복 시험), 변경 기록과 되돌리기. CLI가 설정을 읽는 자리를 설정 DB로 옮기고 `talkloft settings export·import·history·undo`. 설계 문서의 예시 YAML이 가져오기로 그대로 들어감. 새 설정 DB에 기본 YAML을 넣을 때 내장 기본값과 같은 값은 저장하지 않음. 기본 YAML의 머리 주석, `manual-check.md`·`eval/README.md`의 설정 파일 고치기 절차를 이 방식으로 고침 | [config](design/config.md), [storage](design/storage.md#설정-db-settingsdb-d-27) |
+| 12 | 설정 화면 | 기본 항목(단축키, 입력 장치, STT 모델, 언어), 사전(용어·치환 규칙 더하기·지우기), 로그·진단(내용 디버그, 진단 정보 내보내기), 가져오기·내보내기와 되돌리기, API 키 입력. 칸마다 쓰기 경로로 저장하고 검증 오류를 칸 옆에 보임. 상태 → 문구 로직의 UI 시험 | [config](design/config.md#1단계-설정-화면) |
+| 13 | 첫 실행 안내의 값 저장 | 3단계 입력 장치, 4단계 저사양 기기의 whisper-small, 5단계 단축키 바꾸기를 쓰기 경로로 저장. 「설정 도우미 다시 실행」은 바꾼 항목만 저장. 안내 모드는 설정 DB를 새로 만들었는지로 정함 | [onboarding](design/onboarding.md) |
+| 14 | 내용 디버그 버튼 | 설정 창 「문제 해결」에서 1시간·24시간 켜기, 끄기가 `logging.content_debug_until`을 쓰기 경로로 저장. 트레이 표시가 1초 안에 따라감 | [logging](design/logging.md#내용-디버그-모드) |
 
-작업별 진행 상황과 남은 것은 판단 기록(가장 최근 것부터)을 본다: [1단계 후속 작업](../superpowers/reports/2026-10-15-phase1-followups.md), [데스크톱 앱 셸과 eval 파이프라인](../superpowers/reports/2026-10-14-phase1-app-and-eval.md), [구현 1단계 판단 기록](../superpowers/reports/2026-10-14-phase1-implementation.md). 이 표에는 상태 칸을 두지 않는다.
+작업별 진행 상황과 남은 것은 판단 기록(가장 최근 것부터)을 본다: [사용자 결정 반영](../superpowers/reports/2026-10-16-user-decisions.md), [1단계 후속 작업](../superpowers/reports/2026-10-15-phase1-followups.md), [데스크톱 앱 셸과 eval 파이프라인](../superpowers/reports/2026-10-14-phase1-app-and-eval.md), [구현 1단계 판단 기록](../superpowers/reports/2026-10-14-phase1-implementation.md). 이 표에는 상태 칸을 두지 않는다.
 
 ## 1단계에서 정할 결정
 
@@ -69,7 +73,7 @@
 | 1 | D-05 STT 모델 | whisper-large-v3-turbo와 Qwen3-ASR-1.7B를 `dev` 세트로 비교(STT CER, STT 단계 용어 정확도, 꼬리 지연). 기준 마이크는 맥북 내장(D-15) |
 | 2 | D-13 조각 나누기 기준 | 정한 STT 모델로 `--vad-pause-ms` 300·400·500, 최대 조각 길이를 바꿔 실시간 모드로 비교 |
 | 3 | D-06 로컬 LLM, D-07 API LLM | LLM 단계까지 돌려 최종 CER, 용어 정확도, 답변·요약 실패, 말투 유지율, 지연 비교 |
-| 4 | D-12 기준값 | 출력 검사 길이 비율과 용어 보존 기준을 오탐률·누락률로 조정 |
+| 4 | D-12 기준값 | 출력 검사 길이 비율과 용어 보존 기준을 오탐률·누락률로 조정. 기준값은 `talkloft eval`의 명령줄 인자로 바꿔 돌리고(이 평가 전에 인자를 더한다), 고른 값을 앱 내장값으로 고정한다(D-29) |
 | 5 | 확인 | 고른 조합을 `holdout`으로 한 번 확인 |
 | 6 | D-03 재검토 | 고른 모델의 실제 메모리·지연으로 최소·권장 사양 확정 |
 
@@ -83,10 +87,11 @@
 | Windows GPU: Vulkan 기본, CUDA 비교 | 같은 평가 세트로 꼬리 지연 비교 | [D-04](../adr/d-04-handy-reuse.md) |
 | 카카오톡·Discord 번들 ID | `osascript -e 'id of app "KakaoTalk"'` 등 | [config](design/config.md#profilesyaml) |
 | `vad-rs` Handy 포크 커밋 고정 | 가져올 때 커밋 해시를 `Cargo.toml`과 `UPSTREAM.md`에 기록 | [D-04](../adr/d-04-handy-reuse.md) |
+| Handy 최신 녹음 구조(`handy-recorder` + transcribe.cpp 0.4의 Silero VAD)로 옮길지 | 그때까지 Handy `48a3d8e`, transcribe-cpp `=0.3.1`에 고정한다. D-05·D-13 평가가 끝난 뒤 transcribe-cpp 0.4로 올릴 때 함께 본다. 평가 도중 VAD가 바뀌면 D-13 결과가 무효가 된다 | [D-04](../adr/d-04-handy-reuse.md), [workspace](design/workspace.md#가져온-코드-관리-d-04) |
 | 자체 서명 인증서로 다시 빌드해도 접근성 권한이 유지되는지 | 서명 후 두 번 빌드해 권한 화면 확인. 안 되면 무료 Apple Development 인증서 | [D-25](../adr/d-25-distribution.md) |
 | 접근성 권한을 켠 뒤 단축키가 재시작 없이 등록되는지 | 첫 실행 안내에서 확인, 안 되면 재시작 버튼 | [onboarding](design/onboarding.md#권한-macos) |
 | 로컬 소형 LLM에서 템플릿 길이 영향 | 평가 세트로 축약 템플릿과 비교 | [cleanup-prompt](design/cleanup-prompt.md#평가로-조정할-것) |
-| Windows 한국어 키보드에서 기본 녹음 키 `right_alt`가 눌리는지 | 한국어 배열에서 오른쪽 Alt는 한/영(VK_HANGUL), 오른쪽 Ctrl은 한자(VK_HANJA)를 보낼 수 있고 handy-keys의 Windows 키 표에는 둘 다 없다. `cargo test -p talkloft-platform -- --ignored --nocapture registers_real_hotkeys`로 두 키를 모두 본다 | [hotkeys-profiles](design/hotkeys-profiles.md) |
+| Windows 한국어 키보드에서 `right_alt`가 눌리는지(Windows 기본 녹음 키를 수정 키 단독으로 되돌릴 수 있는지) | 한국어 배열에서 오른쪽 Alt는 한/영(VK_HANGUL), 오른쪽 Ctrl은 한자(VK_HANJA)를 보낼 수 있고 handy-keys의 Windows 키 표에는 둘 다 없다. 그래서 Windows 임시 기본은 `ctrl+cmd`다. 맞으면 handy-keys 상류에 두 키 지원을 제안한다(D-31). `cargo test -p talkloft-platform -- --ignored --nocapture registers_real_hotkeys`로 두 키를 모두 본다 | [hotkeys-profiles](design/hotkeys-profiles.md) |
 | 모델이 있어야 도는 엔진 시험(체인 타임아웃·취소 때 워커 정지, 모델 출처, 덤프 금지) | CI에서는 ignored로 빠진다. `TALKLOFT_TEST_MODEL=<whisper-small-Q8_0.gguf> TALKLOFT_TEST_WAV=<16 kHz WAV> cargo test -p talkloft-engine --test supervisor -- --nocapture` | [models](design/models.md) |
 | 실모델로 runtime 조립 끝까지 | `TALKLOFT_E2E_DATA_DIR=<데이터 폴더> cargo test -p talkloft-runtime --test real_model -- --nocapture`(데이터 폴더는 읽기만 한다) | [workspace](design/workspace.md) |
 | 실모델로 `talkloft eval` fast·realtime | `TALKLOFT_REAL_MODEL_DIR=<whisper-small 을 받은 데이터 폴더의 models> TALKLOFT_REAL_AUDIO=<16 kHz 모노 WAV> cargo test -p talkloft --test eval_pipeline -- --ignored --nocapture`(임시 데이터 폴더에 모델을 링크해 돈다). 평가 세트로 돌리는 방법은 [eval/README.md](../../eval/README.md) 「실행」 | [evaluation](design/evaluation.md) |

@@ -1,16 +1,19 @@
 # 제공자 인터페이스 (D-08)
 
 - 상태: 확정 (2026-10-09)
-- 관련 결정: [D-08](../../adr/d-08-provider-interface.md), [D-04](../../adr/d-04-handy-reuse.md)
+- 관련 결정: [D-08](../../adr/d-08-provider-interface.md), [D-30](../../adr/d-30-recording-pipeline.md), [D-28](../../adr/d-28-profiles-dictionary-stt-timeout.md), [D-29](../../adr/d-29-llm-params-guard.md), [D-04](../../adr/d-04-handy-reuse.md)
 
-STT와 LLM은 각각 하나의 trait 뒤에 두고, 제공자는 "요청 한 건을 보내고 결과 한 건을 받는" 운반만 맡는다. VAD 조각 나누기, 앞 조각 문맥 넘기기, 프롬프트 조립, 폴백 순서는 제공자 밖의 core 오케스트레이터가 맡는다. 그래야 로컬 엔진과 원격 API(2단계)가 같은 파이프라인을 그대로 쓴다.
+STT와 LLM은 각각 하나의 trait 뒤에 두고, 제공자는 "요청 한 건을 보내고 결과 한 건을 받는" 운반만 맡는다. VAD 조각 나누기(쉼·최대 길이)는 `talkloft-audio`가 하고, `AudioSource`가 녹음 하나를 순서 있는 조각 스트림으로 낸다(D-30). 앞 조각 문맥 넘기기, 프롬프트 조립, 폴백 순서는 제공자 밖의 core 오케스트레이터가 맡는다. 그래야 로컬 엔진과 원격 API(2단계)가 같은 파이프라인을 그대로 쓴다.
 
 ## 구성 요소
 
 ```mermaid
 flowchart LR
+    subgraph audio[audio 크레이트]
+        src["AudioSource<br/>녹음 · VAD 조각 나누기"]
+    end
     subgraph core[core 크레이트]
-        session["RecordingSession<br/>녹음·VAD 조각"]
+        session["RecordingSession<br/>조각 받기"]
         st["StreamingTranscriber<br/>조각 큐 · 문맥 이어 붙이기"]
         sttc["SttChain<br/>제공자 순서·타임아웃"]
         dict["Replacer<br/>사전 치환"]
@@ -23,7 +26,7 @@ flowchart LR
         oai["OpenAiCompatibleLlm<br/>OpenAI·Gemini·Ollama·llama.cpp"]
         ant["AnthropicLlm"]
     end
-    session --> st --> sttc --> tcpp
+    src --> session --> st --> sttc --> tcpp
     st --> dict --> clean --> llmc
     llmc --> oai
     llmc --> ant
@@ -101,7 +104,7 @@ pub struct AudioChunk {
 - 메서드가 `&self`인 것은 세션이 `next_chunk`를 기다리는 동안 다른 작업에서 `stop`을 부를 수 있어야 해서다.
 - `stop` 뒤에는 아직 자르지 않은 꼬리를 마지막 조각으로 내고, 그다음부터 `Ok(None)`을 낸다. 녹음기를 멈추다 실패하면 꼬리 조각 다음에 `AudioError::Stream`을 한 번 내고 `Ok(None)`으로 끝난다.
 - `AudioError`는 `Device`(장치가 없거나 열 수 없음, 권한 거부 포함)와 `Stream`(녹음 중 스트림이 끊김)이다. 설명에는 장치 이름·OS 오류 코드 같은 메타데이터만 넣는다.
-- 구현은 `talkloft-audio`의 `RecordingSource`(cpal 녹음)다. 정지(`stop`)는 녹음기가 남은 소리를 비우는 동안 부른 스레드를 막을 수 있어(정상 수 ms, 장치가 빠졌으면 최대 2초) async 작업 안에서는 `spawn_blocking`으로 부른다. `stop` 없이 버리면 녹음을 취소한다.
+- 구현은 `talkloft-audio`의 `RecordingSource`(cpal 녹음)다. VAD로 쉼을 찾아 조각을 자르는 것(`ChunkSegmenter`)도 이 안에서 한다. 정지(`stop`)는 녹음기가 남은 소리를 비우는 동안 부른 스레드를 막을 수 있어(정상 수 ms, 장치가 빠졌으면 최대 2초) async 작업 안에서는 `spawn_blocking`으로 부른다. `stop` 없이 버리면 녹음을 취소한다.
 
 녹음 세션은 끝내지 않고 버리면 취소한다. 키를 뗀 시각은 부르는 쪽이 `finish_at` 으로 넘긴다. 세션 취소 신호는 `SessionOutput.cancel` 로 트레이스까지 가서, 녹음이 끝난 뒤 온 취소도 입력하지 않게 한다. 이미 입력한 뒤 온 취소는 기록의 `final_text` 를 지우지 않는다.
 
@@ -151,7 +154,8 @@ pub struct LlmCapabilities {
 - 오류 응답 본문은 읽지 않는다. `detail`에는 고정 문자열과 HTTP 상태 코드만 넣는다.
 - 제공자 안에는 HTTP 타임아웃을 두지 않는다. 체인이 `timeout_ms`·`budget_ms`로 요청을 버린다. 체인 없이 제공자를 직접 부르는 코드에는 타임아웃이 없다.
 - 응답의 종료 사유는 허용 목록으로 본다. OpenAI 호환은 `stop`이나 사유 없음, Anthropic은 `end_turn`·`stop_sequence`나 사유 없음만 성공이다. 출력 한도에서 잘림(`length`, `max_tokens`, `model_context_window_exceeded`)은 `truncated`, 그 밖(`content_filter`, `refusal`, `tool_calls`, `pause_turn`, 모르는 값)은 내용이 있어도 `InvalidOutput`이다. 잘리거나 걸러진 텍스트를 붙여넣으면 말한 내용이 사라지기 때문이다.
-- 추론(reasoning) 기능이 있는 모델은 끄거나 최소로 설정한다. 지연 목표 1~2초와 맞지 않는다.
+- 추론(reasoning) 기능이 있는 모델은 끄거나 최소로 설정한다. 지연 목표 1~2초와 맞지 않는다. 설정의 `effort`(`AnthropicLlm`)·`reasoning_effort`(`OpenAiCompatibleLlm`)가 있을 때만 요청에 싣는다(D-29).
+- `temperature`는 받는 모델에만 보낸다. 표본 추출 매개변수를 거부하는 모델(Claude 4.7 이후, OpenAI 추론 모델 o·gpt-5 계열)에는 싣지 않는다. 어느 모델이 거부하는지 판정하는 규칙은 한 곳에 두고, 그 자리가 정본이다. 트레이스의 `llm_params_json`에는 실제로 요청에 실은 매개변수만 남긴다.
 
 ## 체인과 폴백
 
@@ -185,12 +189,17 @@ sequenceDiagram
 - 폴백 사유(`llm_skipped_reason`)는 예산이 끝나 부르지 못한 칸이 남았으면 `fallback_budget`, 체인이 비었으면 `fallback_no_provider`, 아니면 마지막으로 시도한 제공자의 오류 분류(`fallback_<분류>`)다.
 - 성공 기준(키를 뗀 뒤 1~2초)은 폴백 없이 첫 제공자가 처리한 경우에 적용한다(평가 지표는 p90). 폴백이 일어난 발화는 `budget_ms`를 넘지 않는 것만 보장하고, 폴백 비율을 따로 측정한다.
 - STT 체인 실패는 MVP에서 로컬 엔진 하나뿐이라, `engine_supervisor`의 GPU → CPU 재시도가 사실상 폴백이다. 그래도 실패하면 오류 알림만 하고 입력하지 않는다.
+- STT 칸의 시간 제한은 제공자별 `stt.providers.<id>.timeout_ms`이고, 없으면 runtime의 넉넉한 기본값이다([설정](config.md) 「config.yaml」, D-28). 넘기면 그 칸은 `Timeout`이다. 로컬 엔진이면 워커를 끝낸다(아래 「동시성과 취소」).
+- 한 조각이라도 STT가 실패하면 발화 전체를 입력하지 않는다. 녹음 중 오디오 입력이 끊기면(`AudioError::Stream`), 그때까지 전사에 성공한 조각이 하나 이상이면 그 텍스트로 처리(사전 치환, LLM 정리, 입력)를 이어 간다. 성공한 조각이 없으면 입력하지 않는다(D-30).
+- 전사 결과가 비면(무음) 입력하지 않고 기록의 `status`를 `empty`로 남긴다.
 - 어떤 제공자가 처리했는지와 폴백 사유는 기록(D-10)에 남긴다.
 
 ## 동시성과 취소
 
 - core는 tokio 위에서 돈다. 로컬 STT는 엔진 워커 프로세스가 하나라 조각을 순서대로 처리하는 큐 하나로 충분하다.
-- 녹음 세션마다 `CancelToken` 하나를 만들어 STT 큐, LLM 호출, 붙여넣기 대기까지 전달한다. transcribe-cpp의 `CancelToken`과 HTTP 요청 취소에 연결한다.
+- 녹음 세션마다 `CancelToken` 하나를 만들어 STT 큐, LLM 호출, 붙여넣기 대기까지 전달한다. LLM은 HTTP 요청을 버린다.
+- 로컬 STT 취소는 엔진 워커를 끝낸다(D-30). 세션 취소와 체인의 칸 시간 제한 모두 그렇다. 멈춘 GPU 커널은 협조적 취소로 멈추지 못하기 때문이다. 다음 전사를 위해 모델을 다시 올리고, 처음 올릴 때와 같은 준비 운전을 한다([모델 관리](models.md) 「올리기와 준비 운전」). 협조적 취소(워커 안 transcribe-cpp `CancelToken`)가 필요한지는 D-13 평가에서 시간 제한 빈도와 다시 올리는 시간을 재서 본다.
+- 붙여넣기 약속을 게시하기 직전부터 붙여넣기 키를 보낼 때까지(수 ms) 온 취소는 무시하고 붙여넣기를 마친다(D-31). 게시 뒤에도 취소를 보고 바로 복원하려면 Windows 클립보드 펌프 스레드에 「바로 복원」 경로가 새로 필요하다.
 - 체인은 칸마다 세션 토큰의 자식 토큰을 제공자에게 넘기고, 그 칸이 끝나면(성공·실패·타임아웃·예산 초과·취소 모두) 자식 토큰을 켠다. 그래서 블로킹 제공자는 그 토큰을 보면 타임아웃·예산 초과도 받는다. 자식만 켜지므로 세션과 다음 칸에는 영향이 없다. 체인은 제공자가 취소를 무시해도 기다리지 않고 끊는다.
 - 제공자 객체는 설정을 다시 읽을 때 새로 만들고 `Arc`로 교체한다. 진행 중인 발화는 시작할 때의 제공자를 끝까지 쓴다.
 - API 키는 체인(`llm.chain`, 프로필 `llm.chain`·`llm.command_chain`)에 든 제공자의 것만 시작·다시 읽기 때 읽는다(macOS는 쓰지 않을 항목 때문에 키체인 허락을 묻지 않게). 키를 못 얻은 제공자도 키 없이 만들어 두고 호출 때 `Auth`로 넘어가며, 앱은 시작·다시 읽기 결과의 키 문제 목록으로 한 번 알린다. 빈 키는 없는 것으로 본다. 체인에 없는 제공자는 이름으로 부를 때(평가 도구 등) 그때 만든다.

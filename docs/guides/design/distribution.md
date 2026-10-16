@@ -1,7 +1,7 @@
 # 배포: 서명, 설치 파일, 업데이트 (D-25)
 
 - 상태: 확정 (2026-10-10). 공개 배포는 나중에 한다. Apple Developer Program은 아직 가입하지 않았다.
-- 관련 결정: [D-25](../../adr/d-25-distribution.md), [D-21 크레이트 구조](workspace.md), [D-22 모델 관리](models.md), [D-23 첫 실행](onboarding.md)
+- 관련 결정: [D-25](../../adr/d-25-distribution.md), [D-32](../../adr/d-32-dev-build-silero.md), [D-21 크레이트 구조](workspace.md), [D-22 모델 관리](models.md), [D-23 첫 실행](onboarding.md)
 - 참고: Handy `tauri.conf.json`, `Entitlements.plist`, `.github/workflows/release.yml` (main, 2026-10-08)
 
 배포는 두 시기로 나눈다. 지금(개발과 혼자 사용)은 돈을 들이지 않고 macOS 권한이 빌드마다 풀리지 않게만 한다. 공개 배포 때는 Apple Developer Program에 가입해 서명·공증을 하고, 자동 업데이트를 켠다. 공개 배포에 필요한 설정과 빌드 과정은 지금 만들어 두되, 비밀값이 없으면 서명 단계만 건너뛰게 한다.
@@ -23,6 +23,7 @@ macOS는 마이크·접근성 권한을 앱의 서명 정보에 묶어 기억한
 - 빌드 스크립트는 환경 변수 `TALKLOFT_SIGNING_IDENTITY`가 있으면 그 인증서로, 없으면 임시 서명으로 빌드하고 "접근성 권한이 다시 필요할 수 있음"을 출력한다.
 - 앱(`talkloft-app`)과 CLI(`talkloft`)를 같은 인증서로 서명한다. 키체인 항목 접근 허락(D-21)도 같은 서명끼리면 줄어들 가능성이 높다.
 - **구현 1단계 시작 때 확인할 것:** 자체 서명 인증서로 다시 빌드해도 접근성 권한이 유지되는지. 유지되지 않으면 무료 Apple Development 인증서로 바꾼다.
+- 개발 빌드는 `scripts/macos-dev-build.sh` 로 만든다. 번들 식별자는 `dev.talkloft.desktop`, CLI 서명 식별자는 `dev.talkloft.cli` 로 고정한다. 바꾸면 이미 준 접근성 권한과 키체인 허락이 풀린다(D-32). 스크립트는 CLI 를 번들 안 `Contents/MacOS/talkloft` 에 넣는다.
 
 Windows는 개발 중 서명이 필요 없다.
 
@@ -53,8 +54,8 @@ Windows는 개발 중 서명이 필요 없다.
 ## 버전과 호환
 
 - 버전은 SemVer, 1.0 전까지 `0.x`. 앱, CLI, 카탈로그가 같은 버전을 쓴다.
-- DB 마이그레이션은 앞으로만 간다. 마이그레이션 전에 `talkloft.db`를 `talkloft.db.bak-<이전 버전>`으로 복사해 둔다.
-- 설정 파일은 낮은 `version`을 코드에서 변환해 읽는다(D-09). 앱이 파일을 고쳐 쓰지 않으므로 이전 버전 앱으로 돌아가도 설정 파일은 그대로 쓸 수 있다. DB는 이전 버전으로 되돌리기를 지원하지 않는다(백업으로 복구).
+- DB 마이그레이션은 앞으로만 간다. 마이그레이션 전에 기록 DB와 설정 DB를 각각 `talkloft.db.bak-<이전 버전>`, `settings.db.bak-<이전 버전>`으로 복사해 둔다.
+- DB는 이전 버전으로 되돌리기를 지원하지 않는다(백업으로 복구). 이전 버전 앱은 더 새 판의 설정 DB를 읽지 못함으로 보고 받아쓰기를 시작하지 않는다([설정](config.md) 「시작할 때 설정 DB를 읽지 못하면」). 설정을 이전 버전 앱으로 옮기려면 새 앱에서 YAML로 내보내 가져온다. 가져오는 YAML의 낮은 `version`은 코드에서 변환해 읽는다(D-09).
 
 ## 출시 빌드 과정
 

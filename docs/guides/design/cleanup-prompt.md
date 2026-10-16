@@ -1,7 +1,7 @@
 # LLM 정리 프롬프트와 출력 검사 (D-12)
 
 - 상태: 확정 (2026-10-09). 문구와 기준값은 평가 세트(D-14)로 조정한다.
-- 관련 결정: [D-12](../../adr/d-12-cleanup-prompt.md), [D-08 제공자 인터페이스](providers.md), [D-16 프로필](hotkeys-profiles.md)
+- 관련 결정: [D-12](../../adr/d-12-cleanup-prompt.md), [D-29](../../adr/d-29-llm-params-guard.md), [D-08 제공자 인터페이스](providers.md), [D-16 프로필](hotkeys-profiles.md)
 - 참고: VoiceInk `AIPrompts.enhancementSystemTemplate`, `AIEnhancementOutputFilter` (main, 2026-10-01)
 
 LLM은 받아쓴 문장을 "정리"만 해야 하고, 그 안의 질문에 답하거나 요약하면 안 된다. 이를 프롬프트 구조(받아쓴 텍스트를 태그로 감싸 데이터로 표시)와 출력 검사(답변·요약으로 보이는 결과를 버림) 두 겹으로 막는다. 검사에 걸린 결과는 체인의 다음 제공자로, 끝내 실패하면 사전 치환까지만 한 원문으로 간다.
@@ -12,7 +12,7 @@ LLM은 받아쓴 문장을 "정리"만 해야 하고, 그 안의 질문에 답�
 
 | 부분 | 내용 | 출처 |
 | --- | --- | --- |
-| system | 공통 규칙 + 한국어 규칙 + 스타일 규칙 + 사용자 공통 지침 + 용어 목록 + 프로필 지시문 + 예시 + 출력 요구(아래 템플릿 순서) | 코드에 내장한 기본 층, 사용자 층(`prompts/`), `profiles.yaml`, `dictionary.yaml` |
+| system | 공통 규칙 + 한국어 규칙 + 스타일 규칙 + 사용자 공통 지침 + 용어 목록 + 프로필 지시문 + 예시 + 출력 요구(아래 템플릿 순서) | 코드에 내장한 기본 층, 설정 DB의 사용자 층·프로필·사전 |
 | few-shot 메시지 | 수정 로그에서 고른 "원문 → 원한 결과" 쌍, 최대 3개 (로드맵 7단계부터) | `correction` 테이블(D-10) |
 | user | `<TRANSCRIPT>…</TRANSCRIPT>`로 감싼 사전 치환 후 텍스트 | 파이프라인 |
 
@@ -21,7 +21,7 @@ LLM은 받아쓴 문장을 "정리"만 해야 하고, 그 안의 질문에 답�
 - 프롬프트 지시문은 영어로 쓴다. 작은 로컬 모델이 영어 지시를 더 잘 따르고, VoiceInk에서 검증된 문구를 출발점으로 쓸 수 있다. 예시는 한국어·한영 혼용으로 넣는다.
 - 받아쓴 텍스트 안에 `</TRANSCRIPT>`가 있으면 태그를 망가뜨리지 않게 이스케이프한다. `</TRANSCRIPT`(대소문자 무시)를 `<\/TRANSCRIPT`로 바꾼다. 사용자 예시의 `input`도 같은 방식으로 감싼다.
 - 화면 주변 텍스트, 클립보드, 앱 이름은 보내지 않는다. 스타일은 프로필로 이미 정해지기 때문이다. 선택 텍스트는 후속 6단계부터 맥락으로 보낼 수 있다(`<SELECTED_TEXT>`, [D-20](selection-context.md)).
-- 요청 매개변수: `temperature` 0, `max_output_tokens`는 입력 토큰 추정치의 2배 + 64, 추론(reasoning) 기능은 끄거나 최소.
+- 요청 매개변수: `temperature` 0(받는 모델에만, D-29), `max_output_tokens`는 입력 토큰 추정치의 2배 + 64, 추론(reasoning) 기능은 끄거나 최소(설정의 `effort`·`reasoning_effort`). 표본 추출 매개변수를 거부하는 모델에는 `temperature`를 싣지 않고, 트레이스에는 실제로 실은 매개변수만 남긴다([제공자 인터페이스](providers.md) 「LLM 제공자」).
 - `max_output_tokens`의 입력 토큰 추정치는 받아쓴 텍스트(user 메시지)만 센다. system을 넣으면 상한이 의미가 없어진다. 공백을 뺀 ASCII 4글자를 1토큰, 그 밖의 글자(한글 등)를 1글자 2토큰으로 넉넉히 잡는다. 모자라면 정리 결과가 잘린다.
 - LLM 정리는 core의 `Trace::run_llm(체인, Cleaner, 취소 토큰)` 하나로만 부른다. 요청은 `Cleaner`가 만들고 체인의 모든 칸에 출력 검사를 끼운다. 검사를 건너뛰고 체인을 돌리거나 정리 요청을 만드는 공개 API는 없다(규칙 9).
 
@@ -123,13 +123,15 @@ LLM 응답은 아래 순서로 처리한다. 정리 단계에서 고칠 수 있�
     - 영어 단어는 입력의 ASCII 영숫자 연속 중 글자를 하나 이상 포함한 2글자 이상이다. `vocabulary` 용어는 입력에 나온 것만 센다(사전 전체를 세면 늘 실패한다).
     - 대소문자를 무시하고, 출력에 부분 문자열로 있으면 보존한 것으로 본다. 대소문자 고침은 잃은 것이 아니다.
 
-기준값(스타일별 길이 비율 범위, 30%, 2글자)은 core `GuardSettings`의 기본값이다. 설정 파일 키는 없고, 기준을 바꿀 수는 있어도 검사를 끌 수는 없다.
+기준값(스타일별 길이 비율 범위, 30%, 2글자)은 core `GuardSettings`의 기본값이고 앱 내장값만 둔다(D-29). 설정 키는 없다. 평가는 `talkloft eval`의 명령줄 인자로 기준값을 바꿔 돌리고, D-12 기준값 평가가 끝나면 고른 값을 내장값으로 고정한다. 기준을 바꿀 수는 있어도 검사를 끌 수는 없다.
 
 검사 결과는 응답마다 `guard_json`에 항목·수치로 남긴다: `{provider, passed, failure, removed{think_blocks, transcript_tags, code_fences, quotes, labels}, input_chars, output_chars, length_ratio, length_range, terms_total, terms_missing, term_loss, max_term_loss}`. 빠진 용어의 이름은 내용이라 넣지 않는다. 검사에 걸린 사유(항목·수치)는 디버그 로그에, 응답 원문은 `llm_raw_output`과 내용 디버그 모드 로그에만 남긴다([로그](logging.md) 「남기는 것과 남기지 않는 것」). 모든 제공자가 걸려 `raw`로 끝나면 기록의 `llm_skipped_reason`은 `fallback_invalid_output`이고, `llm_raw_output`에는 마지막으로 걸린 응답이 남는다.
 
 ## 짧은 발화 건너뛰기
 
 사전 치환 후 단어 수가 프로필의 `skip_llm_max_words`(기본 4) 이하면 LLM을 부르지 않는다. 대신 첫 글자 대문자화나 문장부호 같은 정리도 하지 않고, 치환 결과를 그대로 입력한다. 기록에는 `llm_skipped_reason = short_utterance`를 남긴다.
+
+프로필이 LLM을 껐으면(`llm.enabled: false`) 단어 수와 상관없이 LLM을 부르지 않고 치환 결과를 그대로 입력한다. 기록에는 `llm_skipped_reason = disabled`를 남긴다(D-29). 「짧아서 건너뜀」과 「사용자가 끔」을 통계·트레이스에서 가르기 위해서다.
 
 ## few-shot (로드맵 7단계)
 

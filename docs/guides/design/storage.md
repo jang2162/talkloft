@@ -1,9 +1,9 @@
 # 로컬 저장소 스키마 (D-10)
 
-- 상태: 확정 (2026-10-09). D-17~D-20의 후속 기능용 열 추가 (2026-10-10)
-- 관련 결정: [D-10](../../adr/d-10-storage-schema.md), [D-09](config.md)
+- 상태: 확정 (2026-10-09). D-17~D-20의 후속 기능용 열 추가 (2026-10-10). 설정 DB는 D-27 (2026-10-15)
+- 관련 결정: [D-10](../../adr/d-10-storage-schema.md), [D-27 설정 저장](../../adr/d-27-settings-store.md), [D-09](config.md)
 
-기록과 수정 로그는 SQLite 파일 하나(데이터 폴더의 `talkloft.db`, [config](config.md) 「위치」: macOS `~/Library/Application Support/talkloft/data/talkloft.db`, Windows `%LOCALAPPDATA%\talkloft\talkloft.db`)에 둔다. 설정·사전·프로필은 YAML(D-09)이 원본이고 DB에는 넣지 않는다. 2단계 동기화를 위해 처음부터 다음 네 가지를 지킨다.
+기록과 수정 로그는 SQLite 파일 하나(데이터 폴더의 `talkloft.db`, [config](config.md) 「위치」: macOS `~/Library/Application Support/talkloft/data/talkloft.db`, Windows `%LOCALAPPDATA%\talkloft\talkloft.db`)에 둔다. 설정·사전·프로필은 같은 폴더의 다른 파일인 설정 DB에 둔다(아래 「설정 DB」). 기록 DB는 2단계 동기화를 위해 처음부터 다음 네 가지를 지킨다.
 
 - 모든 행의 ID는 ULID 문자열이다. 자동 증가 정수는 기기 간에 겹치므로 쓰지 않는다. ULID는 시간순 정렬도 된다. 예외: `prompt_version.id`는 조립된 프롬프트의 해시다(D-17). 내용 주소라 기기 간에 겹쳐도 같은 내용이다.
 - ULID는 프로세스 전역 단조 생성기 하나로 만든다. 같은 밀리초에 쓴 행도 ID 순서가 쓴 순서와 같다.
@@ -73,10 +73,10 @@ erDiagram
 | `raw_text` | TEXT | 조각별 STT 결과를 이어 붙인 원문 |
 | `replaced_text` | TEXT | 사전 치환 후 텍스트 |
 | `final_text` | TEXT | 실제로 입력한 텍스트. 취소·실패면 NULL |
-| `status` | TEXT | `inserted`, `insert_unconfirmed`(붙여넣기 영수증 없음), `clipboard_only`(포커스 변경 등으로 클립보드에만 남김), `cancelled`, `failed`. `restore: fixed_delay`는 영수증을 보지 않으므로 붙여넣기 키를 보냈으면 `inserted`다. 붙여넣기와 클립보드 쓰기가 모두 실패하면 `failed`이고(`final_text` NULL) 텍스트는 `raw_text`·`replaced_text`에 남는다 |
+| `status` | TEXT | `inserted`, `insert_unconfirmed`(붙여넣기 영수증 없음), `clipboard_only`(포커스 변경 등으로 클립보드에만 남김), `empty`(전사 결과가 비어 입력하지 않음, `final_text` NULL, D-30), `cancelled`, `failed`. `restore: fixed_delay`는 영수증을 보지 않으므로 붙여넣기 키를 보냈으면 `inserted`다. 붙여넣기와 클립보드 쓰기가 모두 실패하면 `failed`이고(`final_text` NULL) 텍스트는 `raw_text`·`replaced_text`에 남는다 |
 | `stt_provider`, `stt_model` | TEXT | 처리한 제공자와 모델 |
 | `llm_provider`, `llm_model` | TEXT | `raw`로 끝났거나 LLM을 건너뛰면 NULL |
-| `llm_skipped_reason` | TEXT | `short_utterance`(짧은 발화라 LLM을 건너뜀), `fallback_<분류>`(마지막으로 시도한 제공자의 오류 분류: `fallback_timeout`·`fallback_unavailable`·`fallback_auth`·`fallback_invalid_output`), `fallback_budget`(발화 예산이 끝나 남은 제공자를 건너뜀), `fallback_no_provider`(체인이 비었음) |
+| `llm_skipped_reason` | TEXT | `short_utterance`(짧은 발화라 LLM을 건너뜀), `fallback_<분류>`(마지막으로 시도한 제공자의 오류 분류: `fallback_timeout`·`fallback_unavailable`·`fallback_auth`·`fallback_invalid_output`), `fallback_budget`(발화 예산이 끝나 남은 제공자를 건너뜀), `fallback_no_provider`(체인이 비었음), `disabled`(프로필이 `llm.enabled: false`라 LLM을 부르지 않음, D-29) |
 | `input_device` | TEXT | 녹음에 실제로 쓴 입력 장치 이름. 설정의 장치가 없어 기본 장치로 녹음했으면 그 장치 이름. 마이크별 품질 비교용 |
 | `mode` | TEXT | `dictate`, `dictate_with_context`, `command` (D-20) |
 | `selected_text`, `selected_text_len`, `selected_text_hash`, `selection_source`, `selection_editable` | TEXT, INTEGER | 선택 텍스트 맥락과, 선택이 있던 곳이 편집 가능했는지 (D-20) |
@@ -92,7 +92,7 @@ erDiagram
 
 인덱스: `created_at`, `(profile_id, created_at)`, `(app_id, created_at)`.
 
-`retry_last`(hotkeys-profiles.md)로 다시 처리한 결과는 새 행으로 남는다(새 `id`, `mode=dictate`, `input_device` 는 원래 녹음 장치, `audio_ms`·`chunk_count` 는 지금 VAD 설정으로 다시 자른 조각 기준, `latency_ms` 는 `retry_last` 를 누른 때부터). 원래 행은 바꾸지 않는다. 두 행을 잇는 열은 없다.
+`retry_last`(hotkeys-profiles.md)로 다시 처리한 결과는 새 행으로 남는다(새 `id`, `mode=dictate`, `input_device` 는 원래 녹음 장치, `audio_ms`·`chunk_count` 는 지금 VAD 설정으로 다시 자른 조각 기준, `latency_ms` 는 `retry_last` 를 누른 때부터). 원래 행은 바꾸지 않는다. 두 행을 잇는 열은 없다. 기록 화면이나 통계가 「같은 녹음을 다시 처리했다」를 가려야 할 때 `retry_of` 열을 더한다(D-31).
 
 - 1단계에 채우지 않는 열을 포함해 `id`·`device_id`·`created_at`·`updated_at`·`status` 밖의 열은 모두 NULL을 허용한다. 녹음 직후 취소나 포커스 앱을 못 읽은 경우가 있다.
 - 열거형 열(`status`, `mode`, `selection_source`, `output_mode` 등)에는 CHECK를 걸지 않는다. SQLite는 CHECK를 바꾸려면 테이블을 다시 만들어야 한다. 값 검사는 store의 Rust 열거형이 읽을 때 하고, 모르는 값이면 오류(패닉 아님)다. `llm_skipped_reason`과 `tone_shift`는 자유 문자열이다.
@@ -116,6 +116,56 @@ erDiagram
 
 - 쌍의 "원문"은 `utterance.raw_text`(STT 원문)와 `utterance.final_text`(LLM 결과) 둘 다 남아 있으므로 따로 복사하지 않는다. 사전 갱신은 `raw_text`와 `corrected_text`를, LLM few-shot은 `replaced_text`와 `corrected_text`를 비교한다.
 - 한 발화에 수정이 여러 번이면 행을 추가한다(추가 전용). 가장 최근 행이 유효하다. 「가장 최근」은 `created_at`이 가장 큰 행이고, 같으면 `id`가 큰 행이다. 삽입 순서(`rowid`)는 기기마다 달라서 쓰지 않는다.
+
+## 설정 DB (`settings.db`, D-27)
+
+설정의 원본은 기록 DB와 다른 SQLite 파일, 데이터 폴더의 `settings.db`에 둔다. 기록 지우기·기록 DB 초기화가 설정을 건드리지 않게 하기 위해서다. 무엇을 어떻게 쓰고 읽는지는 [설정](config.md) 「불러오기, 검증, 변경 반영」에 있다.
+
+- 열기·WAL·`busy_timeout`·`STRICT`·마이그레이션(`rusqlite_migration`, `user_version`)·읽기 전용 연결 규칙은 기록 DB와 같다(아래 「운영」). 마이그레이션은 앱만 하고, 그 전에 백업한다.
+- 값 열(`body`)은 JSON 문자열이다. 값의 모양과 변환(YAML ↔ 값, 값 → `ConfigSet`, 판 사이 변환)은 `talkloft-config`가 정하고, store는 행 읽기·쓰기, 트랜잭션, 마이그레이션을 맡는다. 판을 올릴 때 값 모양을 바꾸는 마이그레이션은 config의 변환 함수를 쓴다.
+- 값에는 사용자가 정한 키만 둔다. 가져온 YAML이나 화면에서 정한 키의 트리이고, 앱 기본값으로 채우지 않는다. 정하지 않은 키는 읽을 때 앱 기본값이 채운다.
+- 행의 키는 D-09의 자연 키다(프로필 `id`, 치환 `match`, 용어 문자열, 문서 이름). 기록 DB의 ULID 규칙의 예외다. 2단계 동기화가 이 키로 항목을 합친다. 그 밖의 공통 열(`created_at`·`updated_at`·`device_id`·`deleted_at`)은 기록 DB와 같다. 지운 항목은 톰스톤으로 남기고, 같은 키를 다시 더하면 그 행을 되살린다.
+- 목록 순서(프로필 매칭 순서, 용어 우선순위, 같은 길이 치환 규칙의 순서)는 `position` 열이 정한다. 사전식으로 비교하는 문자열이고, 두 항목 사이에 넣을 때 그 사이 값을 새로 만들어 다른 행을 고치지 않는다. 같으면 키 순이다.
+
+```mermaid
+erDiagram
+    settings_document {
+        text name PK "config · profiles · prompt_rules · prompt_styles · prompt_examples"
+        text body "JSON"
+    }
+    profile {
+        text id PK "프로필 id"
+        text position
+        text body "JSON"
+    }
+    vocabulary_term {
+        text term PK
+        text position
+    }
+    replacement {
+        text match_text PK "치환 match"
+        text position
+        text body "JSON"
+    }
+    settings_change {
+        text id PK "ULID"
+        text source
+        text before "JSON"
+    }
+```
+
+| 테이블 | 한 행 | 열 |
+| --- | --- | --- |
+| `settings_document` | 문서 몫 하나. `config`(`config.yaml` 몫 전체), `profiles`(`profiles.yaml`의 목록 밖 키: `default`), `prompt_rules`(`prompts/rules.md` 본문, JSON 문자열), `prompt_styles`(`prompts/styles.yaml` 몫), `prompt_examples`(`prompts/examples.yaml` 몫). 행이 없으면 빈 문서로 읽는다 | `name` TEXT PK, `body` TEXT, 공통 열 |
+| `profile` | 프로필 하나 | `id` TEXT PK, `position` TEXT, `body` TEXT(`id` 밖의 프로필 키), 공통 열 |
+| `vocabulary_term` | 용어 하나 | `term` TEXT PK, `position` TEXT, 공통 열 |
+| `replacement` | 치환 규칙 하나 | `match_text` TEXT PK(규칙의 `match`), `position` TEXT, `body` TEXT(`to`, `regex`, `particles`), 공통 열 |
+| `settings_change` | 가져오기·에이전트 적용·되돌리기 한 번 | `id` TEXT PK(ULID), `created_at`, `device_id`, `source`(`import`, `agent_apply`, `undo`), `kinds`(바뀐 몫 이름 JSON 배열), `before`(그 몫들의 바꾸기 전 저장된 값, 몫 이름 → 값 JSON) |
+
+- 공통 열은 `created_at`·`updated_at`(UTC 밀리초), `device_id`, `deleted_at`(NULL 가능)이다. `device_id`는 기록 DB의 `device`와 같은 이 기기 ID(데이터 폴더의 `device_id` 파일)다. 다른 파일이라 외래 키는 걸지 않는다.
+- 프롬프트 사용자 층은 문서 몫이다(2단계 동기화는 파일 단위, 위 「설정」 표). 스타일·예시를 항목 단위로 나눌지는 8단계(플레이그라운드)에서 다시 본다.
+- `settings_change`는 동기화하지 않는 이 기기의 기록이다. 최근 50개만 남기고 오래된 행은 실제로 지운다(톰스톤 규칙의 예외).
+- 설정 DB에는 받아쓴 내용이 없다. 프로필 지시문·프롬프트·창 제목 정규식은 사용자가 쓴 설정이라 들어가며, 진단 정보에는 DB 대신 가린 내보내기 사본만 넣는다([로그](logging.md) 「충돌 기록과 진단 정보 내보내기」).
 
 ## 수정을 어떻게 수집하나
 

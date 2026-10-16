@@ -7,6 +7,7 @@
 //! - [`parse_config`] 등: 파일 하나만 읽고 그 파일 안에서 검증한다.
 //! - [`create_default_files`]: 없는 기본 파일만 만든다.
 //! - [`schema::json_schema`]: 에디터 자동 완성용 JSON Schema.
+//! - [`settings`]: 설정 DB의 값(몫별로 사용자가 정한 키만 담은 트리)과 YAML 가져오기·내보내기.
 
 pub mod apps;
 pub mod config_file;
@@ -22,6 +23,7 @@ pub mod prompts;
 mod redact;
 pub mod schema;
 pub mod secret;
+pub mod settings;
 mod validate;
 pub mod version;
 mod yaml;

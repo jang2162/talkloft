@@ -1,0 +1,301 @@
+//! YAML 내보내기와 평가 스냅숏 시험. 규칙 원본은 docs/guides/design/config.md 「내보내기」,
+//! 가린 사본은 docs/guides/design/logging.md 「충돌 기록과 진단 정보 내보내기」, 스냅숏은 evaluation.md
+//! `config.snapshot.yaml` 문장.
+
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+use talkloft_config::Platform;
+use talkloft_config::settings::{
+    Entry, ExportFile, ExportOptions, ImportFile, ImportMode, ImportOptions, Part, Settings,
+    export, import, initial_settings, snapshot,
+};
+
+fn doc(value: Value) -> serde_json::Map<String, Value> {
+    value.as_object().unwrap().clone()
+}
+
+fn plain() -> ExportOptions {
+    ExportOptions {
+        platform: Platform::MacOs,
+        redact: false,
+    }
+}
+
+fn reimport(files: &[ExportFile], current: &Settings) -> Settings {
+    let files: Vec<_> = files
+        .iter()
+        .map(|f| ImportFile {
+            part: f.part,
+            path: PathBuf::from(f.part.file_name()),
+            text: f.text.clone(),
+        })
+        .collect();
+    let options = ImportOptions {
+        mode: ImportMode::Replace,
+        platform: Platform::MacOs,
+        home: None,
+    };
+    match import(&files, current, &options) {
+        Ok(imported) => {
+            assert_eq!(imported.warnings, [], "다시 가져와도 경고가 없다");
+            imported.settings
+        }
+        Err(errors) => panic!(
+            "{errors}\n---\n{}",
+            files
+                .iter()
+                .map(|f| f.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n---\n")
+        ),
+    }
+}
+
+fn text_of(files: &[ExportFile], part: Part) -> &str {
+    &files.iter().find(|f| f.part == part).unwrap().text
+}
+
+/// 까다로운 값을 고루 담은 설정: 여러 줄 지시문, `#`·`: `·따옴표가 든 문자열, 숫자처럼 보이는 문자열, 점이 든 키,
+/// `null`, 빈 맵·목록, 유니코드.
+fn tricky() -> Settings {
+    let mut settings = initial_settings(Platform::MacOs);
+    settings.config.insert(
+        "hotkeys".into(),
+        json!({ "record": "f5", "paste_last": null, "profiles": { "team.chat": null, "messenger": { "keys": "ctrl+m" } } }),
+    );
+    settings.config.insert(
+        "stats".into(),
+        json!({ "typing_cpm": 280, "prices": { "openai-fast": { "input_per_mtok": 0.15, "output_per_mtok": 0.6, "currency": "USD" } } }),
+    );
+    settings.config.insert(
+        "history".into(),
+        json!({ "retention_days": null, "keep_recent_audio": {} }),
+    );
+    settings
+        .config
+        .insert("models".into(), json!({ "mirrors": [] }));
+    settings.config.insert(
+        "context".into(),
+        json!({ "exclude_apps": ["com.example.a", "B.exe"] }),
+    );
+    let ai = &mut settings.profiles.items[0].body;
+    ai.insert(
+        "name".into(),
+        json!("  앞뒤 공백 # 그리고: 콜론 \"따옴표\" 'ㅎ' "),
+    );
+    ai.insert(
+        "llm".into(),
+        json!({ "chain": ["local"], "style": "minimal", "instructions": "첫 줄\n  들여쓴 둘째 줄\n\n빈 줄 뒤 # 해시\n\n" }),
+    );
+    let messenger = &mut settings.profiles.items[1].body;
+    messenger.insert("name".into(), json!("yes"));
+    messenger.insert("stt".into(), json!({ "language": null }));
+    messenger.insert(
+        "match".into(),
+        json!({ "window_title": ["(?i)^- [x]: .*$", "123", "", "multi\nline"] }),
+    );
+    settings.profiles.items.push(Entry {
+        key: "team.chat".into(),
+        body: doc(json!({ "hotkey": "ctrl+t", "enabled": false })),
+    });
+    settings.dictionary.replacements.push(Entry {
+        key: "- 대시로 시작".into(),
+        body: doc(json!({ "to": "true", "particles": false })),
+    });
+    settings.dictionary.vocabulary.push("null".into());
+    settings.dictionary.vocabulary.push("1.0".into());
+    settings.prompt_rules = Some("  들여쓴 첫 줄\n끝 줄바꿈 없음".into());
+    settings.prompt_styles =
+        doc(json!({ "styles": { "casual": { "extra_rules": ["반말", "이모지: 없음"] } } }));
+    settings.prompt_examples = doc(json!({ "examples": [
+        { "id": "e1", "scope": { "style": "casual" }, "input": "입력\n", "output": "출력", "source": null }
+    ] }));
+    settings
+}
+
+// --- 왕복 ---------------------------------------------------------------------
+
+/// 내보낸 것을 그대로 가져오면 같은 값이 된다.
+#[test]
+fn export_then_import_gives_the_same_values() {
+    for settings in [initial_settings(Platform::MacOs), tricky()] {
+        let files = export(&settings, &Part::ALL, &plain());
+        let back = reimport(&files, &Settings::default());
+        assert_eq!(back, settings);
+    }
+}
+
+/// 저장된 값만 쓴다. 기기 설정에서 저장되지 않은 키는 앱 기본값을 주석 줄로 쓰고, 주석이라 다시 가져와도 저장되지 않는다.
+#[test]
+fn unset_config_keys_are_written_as_commented_defaults() {
+    let mut settings = initial_settings(Platform::MacOs);
+    settings
+        .config
+        .insert("vad".into(), json!({ "pause_ms": 300 }));
+    let files = export(&settings, &[Part::Config], &plain());
+    let text = text_of(&files, Part::Config);
+    assert!(text.contains("\nvad:\n  # backend: silero  # 기본값\n  pause_ms: 300\n  # max_chunk_ms: 12000  # 기본값\n"), "{text}");
+    assert!(
+        text.contains("\n# audio:  # 기본값\n#   input_device: default\n"),
+        "{text}"
+    );
+    assert!(text.contains("\n  # language: ko  # 기본값\n"), "{text}");
+    assert!(
+        !text.contains("\n  # chain"),
+        "chain 은 저장돼 있어 주석이 아니다: {text}"
+    );
+    let back = reimport(&files, &settings);
+    assert_eq!(back.config, settings.config);
+    assert_eq!(back.config["vad"], json!({ "pause_ms": 300 }));
+}
+
+#[test]
+fn exported_files_start_with_the_header_and_follow_schema_order() {
+    let files = export(&initial_settings(Platform::MacOs), &Part::ALL, &plain());
+    for file in &files {
+        assert!(
+            file.text.starts_with(&format!(
+                "# talkloft {} — talkloft에서 내보낸 설정이다. 고친 뒤 가져오기로 넣는다.\n",
+                file.part.file_name()
+            )),
+            "{}",
+            file.text
+        );
+        assert!(file.text.contains("docs/guides/design/config.md"));
+    }
+    let config = text_of(&files, Part::Config);
+    let at = |needle: &str| {
+        config
+            .find(needle)
+            .unwrap_or_else(|| panic!("`{needle}` 없음:\n{config}"))
+    };
+    let order = [
+        "\nversion: 1\n",
+        "\n# hotkeys:",
+        "\n# audio:",
+        "\n# vad:",
+        "\nstt:\n",
+        "\n# logging:",
+        "\n# updates:",
+        "\n# models:",
+        "\nllm:\n",
+        "\n# history:",
+        "\n# context:",
+        "\n# stats:",
+    ];
+    let positions: Vec<_> = order.iter().map(|n| at(n)).collect();
+    assert!(positions.windows(2).all(|w| w[0] < w[1]), "{config}");
+    assert!(at("      type: transcribe_cpp\n      model: whisper") < at("      quant: q8_0"));
+    let profiles = text_of(&files, Part::Profiles);
+    assert!(
+        profiles.contains(
+            "\nprofiles:\n  - id: ai_coding\n    name: AI 코딩 도구\n    enabled: true\n"
+        ),
+        "{profiles}"
+    );
+    assert!(profiles.find("\ndefault: messenger").unwrap() < profiles.find("\nprofiles:").unwrap());
+    let dictionary = text_of(&files, Part::Dictionary);
+    assert!(
+        dictionary.contains("  - match: 리액트\n    to: React\n"),
+        "{dictionary}"
+    );
+}
+
+#[test]
+fn rules_are_written_only_when_stored() {
+    let files = export(&initial_settings(Platform::MacOs), &Part::ALL, &plain());
+    assert!(files.iter().all(|f| f.part != Part::PromptRules));
+    let only = export(
+        &initial_settings(Platform::MacOs),
+        &[Part::Dictionary],
+        &plain(),
+    );
+    assert_eq!(only.len(), 1);
+}
+
+// --- 가린 내보내기 -----------------------------------------------------------------
+
+fn leaky() -> Settings {
+    let mut settings = initial_settings(Platform::MacOs);
+    let providers = settings.config["llm"]["providers"].as_object_mut().unwrap();
+    providers.insert(
+        "proxy".into(),
+        json!({ "type": "openai_compatible", "base_url": "https://user:CANARY-PASS@proxy.example.com/v1?key=CANARY-QUERY", "model": "m", "api_key": "env:PROXY_KEY" }),
+    );
+    providers.insert(
+        "raw-key".into(),
+        json!({ "type": "anthropic", "model": "m", "api_key": "sk-ant-CANARY-KEY" }),
+    );
+    settings.config.insert(
+        "models".into(),
+        json!({ "mirrors": ["https://m.example.com/?token=CANARY-MIRROR"] }),
+    );
+    settings
+}
+
+/// 진단 사본에 쓰는 가린 변형: 키 이름 규칙(`api_key`·`token` 등)의 평문 값과 URL의 userinfo·쿼리를 가린다.
+#[test]
+fn redacted_export_hides_plaintext_keys_and_url_secrets() {
+    let options = ExportOptions {
+        platform: Platform::MacOs,
+        redact: true,
+    };
+    let files = export(&leaky(), &Part::ALL, &options);
+    let config = text_of(&files, Part::Config);
+    assert!(!config.contains("CANARY"), "{config}");
+    assert!(
+        config.contains("proxy.example.com/v1?<redacted>"),
+        "{config}"
+    );
+    assert!(
+        config.contains("api_key: env:PROXY_KEY"),
+        "참조는 그대로: {config}"
+    );
+    assert!(config.contains("api_key: keychain:anthropic"), "{config}");
+
+    let unmasked = export(&leaky(), &[Part::Config], &plain());
+    assert!(text_of(&unmasked, Part::Config).contains("CANARY-QUERY"));
+}
+
+// --- 평가 스냅숏 -------------------------------------------------------------------
+
+/// 평가 스냅숏은 기본값까지 채운 몫별 YAML이고, `config.yaml`의 URL userinfo·쿼리만 가린다.
+#[test]
+fn snapshot_writes_filled_values_and_masks_config_urls() {
+    let mut settings = leaky();
+    settings.config["llm"]["providers"]
+        .as_object_mut()
+        .unwrap()
+        .remove("raw-key");
+    settings.profiles.items[0].body.insert(
+        "name".into(),
+        json!("https://u:p@keep.example.com/?q=profile-text"),
+    );
+    let set = settings.to_config_set(Platform::MacOs).unwrap().value;
+    let files = snapshot(&set);
+    let config = text_of(&files, Part::Config);
+    assert!(
+        config.contains("\n  pause_ms: 400\n"),
+        "기본값도 채운다: {config}"
+    );
+    assert!(!config.contains("# 기본값"), "{config}");
+    assert!(!config.contains("CANARY"), "{config}");
+    let profiles = text_of(&files, Part::Profiles);
+    assert!(
+        profiles.contains("q=profile-text"),
+        "다른 몫은 원문 그대로: {profiles}"
+    );
+    assert!(files.iter().all(|f| f.part != Part::PromptRules));
+
+    // 채운 값 YAML 을 다시 읽으면 같은 설정이다(URL 을 가리지 않은 몫과 키에 한해).
+    let profiles_back = talkloft_config::parse_profiles("profiles.yaml".as_ref(), profiles)
+        .unwrap()
+        .value;
+    assert_eq!(profiles_back, set.profiles);
+    let dictionary = text_of(&files, Part::Dictionary);
+    let dictionary_back = talkloft_config::parse_dictionary("dictionary.yaml".as_ref(), dictionary)
+        .unwrap()
+        .value;
+    assert_eq!(dictionary_back, set.dictionary);
+}

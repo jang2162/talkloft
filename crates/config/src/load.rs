@@ -286,6 +286,8 @@ fn read_kind<T: DeserializeOwned + Default>(
                     spans: Default::default(),
                 },
                 warnings: Vec::new(),
+                raw: serde_json::Value::Null,
+                unknown: Vec::new(),
             });
         }
     };

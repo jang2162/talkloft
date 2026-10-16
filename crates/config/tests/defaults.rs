@@ -1,4 +1,6 @@
-//! 첫 실행 기본 파일 시험. 앱은 설정 파일을 고쳐 쓰지 않는다(구현 안내 규칙 6) — 없는 파일만 만든다.
+//! 기본 YAML 시험. 기본 YAML은 새 설정 DB의 처음 값이다(docs/guides/design/config.md 「기본 설정」, 처음 값 자체는
+//! `tests/settings_values.rs`). `create_default_files`는 설정 DB로 옮기는 작업이 걷을 때까지 남긴 옛 설정 폴더 길이고,
+//! 없는 파일만 만든다.
 
 use std::fs;
 
@@ -86,4 +88,23 @@ fn record_hotkey_default_differs_by_platform() {
         record(Platform::Windows),
         Some(HotkeyBinding::new("ctrl+alt+space", HotkeyMode::Hybrid))
     );
+}
+
+/// config.md 「기본 설정」: 파일 맨 위 주석은 새 설정 DB의 처음 값이고 앱이 설정 DB를 만들 때 넣는다는 것을 말한다.
+#[test]
+fn default_files_say_they_are_the_first_values_of_a_new_settings_db() {
+    for kind in DEFAULT_FILES {
+        let text = default_text(kind, Platform::MacOs).unwrap();
+        let first = text.lines().next().unwrap();
+        assert!(
+            first.starts_with(&format!("# talkloft {} — ", kind.file_name())),
+            "{first}"
+        );
+        assert!(first.contains("새 설정 DB의 처음 값이다"), "{first}");
+        assert!(first.contains("앱이 설정 DB를 만들 때 넣는다"), "{first}");
+        assert!(
+            !text.contains("고쳐 쓰지 않는다"),
+            "옛 규칙 문장이 남았다: {kind:?}"
+        );
+    }
 }

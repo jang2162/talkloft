@@ -118,7 +118,8 @@ pub struct ProfileStt {
     pub provider: Option<String>,
     /// 생략하면 전역 `stt.language`, `null`이면 자동 감지.
     /// (코드에서는 생략이 `None`, `null`이 `Some(None)`이다.)
-    #[serde(deserialize_with = "present")]
+    /// 생략을 생략으로 써야 다시 읽어도 같다(`null`로 쓰면 자동 감지가 된다).
+    #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub language: Option<Option<String>>,
 }
 

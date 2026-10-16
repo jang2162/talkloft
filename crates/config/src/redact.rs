@@ -36,3 +36,36 @@ impl fmt::Debug for RedactedList<'_> {
             .finish()
     }
 }
+
+/// 문자열 속 URL(`scheme://…`)마다 userinfo(`user:pass@`)와 쿼리(`?…`, 뒤의 `#…`까지)를 `<redacted>`로 가린다.
+/// URL은 공백이나 따옴표에서 끝난다고 본다. 가리는 범위는 새는 쪽보다 넓게 잡는다: 쿼리 앞의 마지막 `@`까지를
+/// 모두 userinfo로 본다 — 비밀번호에 `/`를 이스케이프하지 않고 쓴 URL도 가리려는 것이고, 경로에 `@`가 있으면
+/// 호스트까지 가려진다. 규칙은 talkloft CLI의 평가 스냅숏(`apps/cli/src/eval/pipeline.rs` `redact_url_secrets`)과 같다.
+pub(crate) fn mask_url_secrets(text: &str) -> String {
+    const REDACTED: &str = "<redacted>";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (head, tail) = rest.split_at(at + 3);
+        out.push_str(head);
+        let end = tail
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\''))
+            .unwrap_or(tail.len());
+        let (url, after) = tail.split_at(end);
+        let (before_query, query) = url.split_at(url.find('?').unwrap_or(url.len()));
+        match before_query.rfind('@') {
+            Some(i) => {
+                out.push_str(REDACTED);
+                out.push_str(&before_query[i..]);
+            }
+            None => out.push_str(before_query),
+        }
+        if !query.is_empty() {
+            out.push('?');
+            out.push_str(REDACTED);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}

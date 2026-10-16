@@ -1,5 +1,5 @@
-# talkloft profiles.yaml — 사람이 고치는 원본이다. 앱은 이 파일을 고쳐 쓰지 않는다.
-# 형식 설명: talkloft 저장소 docs/guides/design/config.md
+# talkloft profiles.yaml — 새 설정 DB의 처음 값이다. 앱이 설정 DB를 만들 때 넣는다(앱 내장 기본값과 같은 값은 저장하지 않는다).
+# 설정은 설정 창이나 YAML 가져오기로 바꾼다. 형식 설명: talkloft 저장소 docs/guides/design/config.md
 
 version: 1
 default: messenger         # 전용 단축키도 아니고 앱 매칭도 안 될 때

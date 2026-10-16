@@ -3,6 +3,7 @@
 //! 봐야 하는 규칙은 `cross`에 둔다.
 
 use std::collections::{BTreeSet, HashSet};
+use std::path::Path;
 
 use crate::config_file::{Config, LlmProviderType, RAW_PROVIDER};
 use crate::de::FileContext;
@@ -67,6 +68,15 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
             sink.error(
                 stt.key("providers").key(id.clone()),
                 "`model`(카탈로그 ID)과 `model_path` 중 하나만 쓴다",
+            );
+        }
+        // 상대 경로는 어디를 기준으로 읽느냐(앱·CLI의 작업 폴더, 가져온 파일의 자리)에 따라 다른 파일을 가리킨다(D-27).
+        if let Some(path) = &provider.model_path
+            && !Path::new(path).is_absolute()
+        {
+            sink.error(
+                stt.key("providers").key(id.clone()).key("model_path"),
+                "`model_path`는 절대 경로여야 한다. 가져오는 YAML에서는 맨 앞의 `~`를 홈 폴더로 펼친다",
             );
         }
         if provider.timeout_ms == Some(0) {

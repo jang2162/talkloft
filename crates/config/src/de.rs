@@ -50,6 +50,10 @@ pub(crate) struct ParsedFile<T> {
     pub context: FileContext,
     /// 모르는 키, 새 버전 파일 등.
     pub warnings: Vec<Diagnostic>,
+    /// 버전 변환을 마친 값 트리. 모르는 키도 그대로 들어 있다.
+    pub raw: Value,
+    /// 모르는 키의 원래 경로(진단에서처럼 가리지 않은 것). 가져오기가 `raw`에서 뺀다.
+    pub unknown: Vec<KeyPath>,
 }
 
 pub(crate) fn read_typed<T: DeserializeOwned>(
@@ -83,32 +87,54 @@ pub(crate) fn read_typed<T: DeserializeOwned>(
         ));
     }
     let raw = version::migrate(kind, version, document.value);
+    let (value, unknown) = decode(&context, &raw, &mut warnings)?;
+    Ok(ParsedFile {
+        value,
+        context,
+        warnings,
+        raw,
+        unknown,
+    })
+}
 
+/// 값 트리를 타입으로 읽는다. 모르는 키는 `warnings`에 경고로 더하고 그 원래 경로를 돌려준다. 오류가 있으면
+/// 오류 뒤에 그때까지의 경고를 붙여 돌려준다. YAML 파일과 설정 DB의 값이 같이 쓴다.
+pub(crate) fn decode<T: DeserializeOwned>(
+    context: &FileContext,
+    raw: &Value,
+    warnings: &mut Vec<Diagnostic>,
+) -> Result<(T, Vec<KeyPath>), Vec<Diagnostic>> {
     let mut ignored = Vec::new();
     let mut on_ignored = |path: serde_ignored::Path<'_>| ignored.push(ignored_path(&path));
     let result =
-        serde_path_to_error::deserialize(serde_ignored::Deserializer::new(&raw, &mut on_ignored));
+        serde_path_to_error::deserialize(serde_ignored::Deserializer::new(raw, &mut on_ignored));
     let value: T = result.map_err(|error| {
         let path = error_path(error.path());
         let message = mask_values(&error.into_inner().to_string());
-        vec![context.at_value(Severity::Error, path, message)]
+        let mut errors = vec![context.at_value(Severity::Error, path, message)];
+        errors.append(warnings);
+        errors
     })?;
 
     let mut errors = Vec::new();
-    for path in ignored {
+    for path in &ignored {
         let plaintext_secret = path
             .segments()
             .last()
             .is_some_and(|last| matches!(last, Segment::Key(name) if is_secret_name(name)))
-            && lookup(&raw, &path).is_some_and(is_plaintext);
+            && lookup(raw, path).is_some_and(is_plaintext);
         let mut diagnostic = if plaintext_secret {
             context.at_key(
                 Severity::Error,
-                path,
+                path.clone(),
                 "모르는 키지만 API 키 자리로 보이고 값이 참조가 아니다. 평문 키는 거부한다 — 키는 보안 저장소에 넣고 `keychain:<이름>`·`env:<변수>`로 가리킨다".to_owned(),
             )
         } else {
-            context.at_key(Severity::Warning, path, "모르는 키다. 무시한다".to_owned())
+            context.at_key(
+                Severity::Warning,
+                path.clone(),
+                "모르는 키다. 무시한다".to_owned(),
+            )
         };
         // 위치는 원래 경로로 찾았다. 보여 줄 경로에서만 키처럼 보이는 이름을 가린다.
         diagnostic.path = mask_secret_like_keys(&diagnostic.path);
@@ -119,19 +145,15 @@ pub(crate) fn read_typed<T: DeserializeOwned>(
         }
     }
     if !errors.is_empty() {
-        errors.append(&mut warnings);
+        errors.append(warnings);
         return Err(errors);
     }
-    Ok(ParsedFile {
-        value,
-        context,
-        warnings,
-    })
+    Ok((value, ignored))
 }
 
 /// 모르는 키 이름이 API 키·토큰 자리로 보이는가. `keys`(단축키)·`hotkey`·`keychain` 같은
 /// 이름은 걸리지 않게 낱말 단위로 본다.
-fn is_secret_name(name: &str) -> bool {
+pub(crate) fn is_secret_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name == "key"
         || name.ends_with("_key")
@@ -144,7 +166,7 @@ fn is_secret_name(name: &str) -> bool {
 }
 
 /// 참조(`keychain:`·`env:`)도 `null`도 목록·맵도 아닌 값.
-fn is_plaintext(value: &Value) -> bool {
+pub(crate) fn is_plaintext(value: &Value) -> bool {
     match value {
         Value::String(text) => SecretRef::parse(text).is_err(),
         Value::Number(_) | Value::Bool(_) => true,

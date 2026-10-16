@@ -2,6 +2,9 @@
 //!
 //! 키를 생략하면 설계 예시의 값이 들어간다. 그래서 `Config::default()`는 기본 파일
 //! (`defaults/config.yaml`)을 읽은 결과와 같아야 한다 — `defaults` 모듈 시험이 확인한다.
+//!
+//! 설정 DB의 값을 읽을 때 채우는 내장 기본값은 이것과 다르다: 제공자 정의와 `llm.chain`은 비운다
+//! (`settings` 모듈의 `fill::built_in_config`, config.md 「기본 설정」).
 
 use std::collections::BTreeMap;
 

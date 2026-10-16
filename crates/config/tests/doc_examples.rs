@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 
 use talkloft_config::defaults::default_text;
 use talkloft_config::schema::{json_schema, yaml_to_json};
+use talkloft_config::settings::{
+    ImportFile, ImportMode, ImportOptions, Part, Settings, import, initial_settings,
+};
 use talkloft_config::{
     ConfigSet, Diagnostics, FileKind, Platform, Sources, parse_config, parse_dictionary,
     parse_examples, parse_profiles, parse_styles,
@@ -322,4 +325,68 @@ fn default_files_say_the_same_as_config_md() {
             "{kind:?}"
         );
     }
+}
+
+fn import_options() -> ImportOptions {
+    ImportOptions {
+        mode: ImportMode::Replace,
+        platform: Platform::MacOs,
+        home: None,
+    }
+}
+
+fn import_file(part: Part, label: &str, text: String) -> ImportFile {
+    ImportFile {
+        part,
+        path: PathBuf::from(label),
+        text,
+    }
+}
+
+/// 구현 안내 작업 11: 설계 문서의 예시 YAML이 가져오기로 그대로 들어간다(경고 없이). 들어간 값을 읽으면 같은 파일을
+/// 옛 파일 읽기 길로 읽은 것과 같은 설정이다.
+#[test]
+fn config_md_examples_import_as_written() {
+    let blocks = yaml_blocks();
+    let playground = |i| block(&blocks, "design/playground.md", i).text.clone();
+    let files = [
+        import_file(Part::Config, "config.md:config", config_md(0)),
+        import_file(Part::Profiles, "config.md:profiles", config_md(1)),
+        import_file(Part::Dictionary, "config.md:dictionary", config_md(2)),
+        import_file(Part::PromptStyles, "playground.md:styles", playground(0)),
+        import_file(
+            Part::PromptExamples,
+            "playground.md:examples",
+            playground(1),
+        ),
+    ];
+    let imported = import(&files, &Settings::default(), &import_options()).unwrap();
+    assert_eq!(imported.warnings, []);
+    let read = imported.settings.to_config_set(Platform::MacOs).unwrap();
+    assert_eq!(read.warnings, []);
+
+    let sources = Sources::new("/cfg")
+        .with(FileKind::Config, config_md(0))
+        .with(FileKind::Profiles, config_md(1))
+        .with(FileKind::Dictionary, config_md(2))
+        .with(FileKind::Styles, playground(0))
+        .with(FileKind::Examples, playground(1));
+    let from_files = ConfigSet::from_sources(&sources, Platform::MacOs).unwrap();
+    assert_eq!(read.value, from_files.value);
+}
+
+/// 다른 설계 문서의 완전한 파일 예시(hotkeys-profiles.md의 profiles.yaml)도 처음 값 위에 가져오기로 들어간다.
+#[test]
+fn hotkeys_profiles_example_imports_onto_initial_values() {
+    let text = block(&yaml_blocks(), "design/hotkeys-profiles.md", 0)
+        .text
+        .clone();
+    let files = [import_file(Part::Profiles, "hotkeys-profiles.md", text)];
+    let imported = import(
+        &files,
+        &initial_settings(Platform::MacOs),
+        &import_options(),
+    )
+    .unwrap();
+    assert_eq!(imported.warnings, []);
 }

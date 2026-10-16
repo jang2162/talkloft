@@ -1,8 +1,9 @@
-//! 첫 실행 기본 파일. 내용은 docs/guides/design/config.md의 예시 YAML을 그대로 옮긴 것이다
-//! (`defaults/*.yaml`). 문서와 갈라지면 `tests/doc_examples.rs`가 깨진다.
+//! 그 OS의 기본 YAML. 새 설정 DB의 처음 값이다 — 앱이 설정 DB를 만들 때 가져오기 길로 넣고, 앱 내장 기본값과
+//! 같은 값은 거른다(`settings::initial_settings`, docs/guides/design/config.md 「기본 설정」). 내용은 config.md의
+//! 예시 YAML을 그대로 옮긴 것이다(`defaults/*.yaml`). 문서와 갈라지면 `tests/doc_examples.rs`가 깨진다.
 //!
-//! 앱은 설정 파일을 고쳐 쓰지 않는다(구현 안내 규칙 6). 여기서 하는 것은 없는 파일을
-//! 만드는 것뿐이고, 이미 있는 파일은 내용과 상관없이 건드리지 않는다.
+//! `create_default_files`는 설정 DB로 옮기는 작업이 걷을 때까지 남긴 옛 설정 폴더 길이다. 없는 파일만 만들고,
+//! 이미 있는 파일은 내용과 상관없이 건드리지 않는다.
 
 use std::borrow::Cow;
 use std::fs::{self, OpenOptions};

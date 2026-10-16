@@ -403,10 +403,17 @@ pub fn change_for(
                 Ok(hotkey) => hotkey,
                 Err(error) => return refuse(&dotted, error.to_string()),
             };
-            if *action == HotkeyName::Record
+            // 단축키 서비스는 등록한 키를 모두 차단 모드로 가로챈다. 늘 등록되는 단축키(녹음, `paste_last`·`retry_last`·
+            // `fix_last`)에 글자 키 하나를 쓰면 어느 앱에서도 그 키를 칠 수 없으므로 녹음 단축키와 같은 규칙으로 거른다.
+            // `cancel` 은 녹음·처리 중에만 등록되어(`escape` 가 기본값) 예외다.
+            if *action != HotkeyName::Cancel
                 && let Some(reason) = talkloft_platform::hotkey::record_key_refusal(&hotkey)
             {
-                return refuse(&dotted, reason.to_owned());
+                let reason = match action {
+                    HotkeyName::Record => reason.to_owned(),
+                    _ => reason.replace("녹음 단축키", "늘 등록되는 단축키"),
+                };
+                return refuse(&dotted, reason);
             }
             binding(
                 &format!("hotkeys.{}", action.key()),

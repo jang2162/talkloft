@@ -268,7 +268,7 @@ fn changing_the_record_mode_keeps_a_none_or_shorthand_record_key() {
 }
 
 #[test]
-fn the_record_key_refuses_typing_keys_like_the_onboarding_step() {
+fn always_registered_hotkeys_refuse_typing_keys_but_cancel_does_not() {
     let dir = tempfile::tempdir().unwrap();
     let runtime = start(dir.path());
     let before = stored(&runtime);
@@ -287,7 +287,28 @@ fn the_record_key_refuses_typing_keys_like_the_onboarding_step() {
         );
         assert_eq!(stored(&runtime), before, "{keys}");
     }
-    // 다른 전역 단축키에는 이 규칙을 쓰지 않는다(`cancel: escape` 같은 단독 키가 기본값이다).
+    // 늘 등록되는 전역 단축키(`paste_last`·`retry_last`·`fix_last`)도 같다 — 단축키 서비스는 등록한 키를 모두 차단
+    // 모드로 가로채므로, 글자 키 하나를 쓰면 어느 앱에서도 그 키를 칠 수 없게 된다. 이유 문구는 「녹음」이라 하지 않는다.
+    for (action, keys) in [
+        (HotkeyName::PasteLast, "a"),
+        (HotkeyName::RetryLast, "space"),
+        (HotkeyName::FixLast, "shift+a"),
+    ] {
+        let messages = rejected(edit(
+            &runtime,
+            ScreenEdit::SetHotkey {
+                action,
+                keys: keys.into(),
+            },
+        ));
+        let path = format!("hotkeys.{}", action.key());
+        assert!(
+            messages.iter().any(|m| m.contains(&path)),
+            "{keys}: {messages:?}"
+        );
+        assert!(messages.iter().all(|m| !m.contains("녹음")), "{messages:?}");
+        assert_eq!(stored(&runtime), before, "{keys}");
+    }
     saved(edit(
         &runtime,
         ScreenEdit::SetHotkey {
@@ -298,13 +319,23 @@ fn the_record_key_refuses_typing_keys_like_the_onboarding_step() {
     saved(edit(
         &runtime,
         ScreenEdit::SetHotkey {
-            action: HotkeyName::Cancel,
-            keys: "end".into(),
+            action: HotkeyName::PasteLast,
+            keys: "ctrl+alt+v".into(),
         },
     ));
+    // `cancel` 은 녹음·처리 중에만 등록되므로 단독 키(`escape`, `end`)를 그대로 받는다.
+    for keys in ["end", "escape"] {
+        saved(edit(
+            &runtime,
+            ScreenEdit::SetHotkey {
+                action: HotkeyName::Cancel,
+                keys: keys.into(),
+            },
+        ));
+    }
     assert_eq!(
         config_at(&stored(&runtime), "hotkeys.cancel"),
-        Some(&json!({ "keys": "end" }))
+        Some(&json!({ "keys": "escape" }))
     );
 }
 

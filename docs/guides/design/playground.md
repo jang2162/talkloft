@@ -131,7 +131,7 @@ examples:
 
 - 사용자 층 파일이 바뀔 때마다 조립된 system 프롬프트 전체의 해시로 버전을 만든다(`sha256:<hex>`). 내용과 각 층의 원본을 `prompt_version` 테이블에 한 번만 저장하고, 트레이스는 버전 ID만 가리킨다.
 - 버전 행은 그 버전을 쓴 발화를 기록할 때 같은 작업에서 발화보다 먼저 저장한다(`utterance.prompt_version_id`의 외래 키). 같은 ID면 다시 쓰지 않는다. 그래서 system이 같은 두 프로필은 버전 행 하나를 같이 쓰고, 그 행의 `layers_json`은 그 버전을 처음 만든 층의 원본이다.
-- 에이전트를 통해 적용한 변경은 바꾸기 전 값을 설정 DB의 변경 기록에 남긴다([설정](config.md) 「되돌리기」). `talkloft prompt history`, `talkloft prompt rollback <version>`으로 되돌린다.
+- 에이전트를 통해 적용한 변경은 바꾸기 전 값을 설정 DB의 변경 기록에 남긴다([설정](config.md) 「되돌리기」). `talkloft prompt history`는 프롬프트 버전과 그 버전을 만든 변경 기록 ID를 함께 보이고, `talkloft prompt rollback <변경 기록 ID>`가 그 기록을 되돌린다.
 - 사람이 가져오기로 고친 경우도 다음 발화에서 조립된 프롬프트가 바뀌어 버전이 생긴다. 가져오기와 에이전트 적용이 같은 이력에 남는다.
 
 ## CLI
@@ -148,7 +148,7 @@ examples:
 | `talkloft compare --traces <query> --variant a.yaml --variant b.yaml` | 여러 변형 × 여러 트레이스 비교표 | 없음 |
 | `talkloft prompt propose <patch.yaml>` | 사용자 층 변경안 검증 + 최근 트레이스로 미리보기 + 회귀 확인 | 없음. 제안 ID 반환 |
 | `talkloft prompt apply <proposal-id>` | 제안 적용(설정의 쓰기 경로), 변경 기록, 버전 기록 | 설정 DB 변경 |
-| `talkloft prompt history` / `rollback <version>` | 이력, 되돌리기 | 롤백은 설정 DB 변경 |
+| `talkloft prompt history` / `rollback <변경 기록 ID>` | 이력(프롬프트 버전과 변경 기록 ID), 되돌리기 | 롤백은 설정 DB 변경 |
 | `talkloft examples add --from-trace <id> --output "..." [--scope ...]` | 트레이스로 예시 추가 (propose/apply 거침) | 적용 시 변경 |
 | `talkloft dict add --match ... --to ...` | 사전 규칙 추가 (propose/apply 거침) | 적용 시 변경 |
 | `talkloft prompt export` / `import <file>` | 프롬프트 팩 내보내기·가져오기 (가져오기는 propose 거침) | 가져오기 적용 시 변경 |
@@ -216,6 +216,8 @@ examples:
 
 STT 단계 문제(용어 오인식)는 프롬프트가 아니라 사전 규칙이나 STT 용어 목록으로 고치도록 스킬에 적는다.
 
+스킬은 `talkloft settings import`·`undo`를 쓰지 않는다. 사용자 층 변경은 `prompt propose`/`apply`로만 한다. `settings import --yes`는 사람이 쓰는 가져오기라 회귀 확인과 사용자 확인(아래 「안전장치」)을 거치지 않기 때문이다.
+
 ## 안전장치
 
 - 쓰기는 사용자 층(설정 DB의 프롬프트 몫, 프로필 지시문, 사전)만 대상으로 하고, 반드시 `propose` → 사용자 확인 → `apply` 순서를 거친다. MCP 쓰기 도구는 `confirm: true` 없이는 거부한다.
@@ -233,13 +235,13 @@ MVP 1단계부터 기록해야 나중에 플레이그라운드에서 볼 수 있
 
 | 대상 | 추가 | 형식 | 설명 |
 | --- | --- | --- | --- |
-| `utterance` | `stt_params_json` | TEXT | `{model, revision, quant, sha256_prefix, device, language, vocabulary_len, vocabulary_hash, failed_attempts}`. 모델 출처([모델](models.md) 「기록과 재현」), 언어, 용어 목록은 길이와 해시(`fnv1a64:<16자리 hex>`)만. `failed_attempts`는 STT 체인에서 실패한 시도(`llm_attempts_json`과 같은 모양) |
+| `utterance` | `stt_params_json` | TEXT | `{model, revision, quant, sha256_prefix, device, language, vocabulary_len, vocabulary_hash, failed_attempts}`. 모델 출처([모델](models.md) 「기록과 재현」), 언어, 용어 목록은 길이와 해시(`fnv1a64:<16자리 hex>`)만. `failed_attempts`는 STT 체인에서 실패한 시도(`llm_attempts_json`과 같은 모양). `audio_error`는 녹음 중 오디오 입력이 끊겼을 때 `{kind: device\|stream, detail}`, 아니면 `null`이다(D-30). 남은 조각으로 입력해도 `status`는 입력 결과를 따르므로 끊긴 것은 여기에만 남는다 |
 | `utterance` | `chunks_json` 확장 | TEXT | 조각별 문맥 프롬프트·제공자·모델 추가([저장소](storage.md) 「`utterance`」) |
 | `utterance` | `dictionary_hits_json` | TEXT | 적용된 치환 규칙과 위치 `{match, to, start, end, from}` 배열. 위치는 STT 원문의 글자 단위이고, 살린 조사는 범위 밖이다 |
 | `utterance` | `llm_attempts_json` | TEXT | 시도한 제공자별 `{provider, outcome, elapsed_ms, detail?}` 배열. `outcome`은 `ok`, `timeout`, `unavailable`, `auth`, `invalid_output`, `cancelled`, `skipped_budget`(예산이 끝나 부르지 못함). `detail`은 메타데이터(상태 코드, 출력 검사 항목·수치)만 |
 | `utterance` | `prompt_version_id` | TEXT | 쓴 프롬프트 버전 |
 | `utterance` | `fewshot_ids` | TEXT | 쓴 예시 ID 목록(JSON 배열) |
-| `utterance` | `llm_params_json` | TEXT | 제공자가 실제로 보낸 매개변수만(D-29). 예: `{max_output_tokens, temperature?, effort?, reasoning_effort?}`. 거부하는 모델이라 보내지 않은 `temperature`는 싣지 않는다 |
+| `utterance` | `llm_params_json` | TEXT | 요청을 시도한 제공자마다 `{provider, params}` 배열(D-29). `params`는 그 제공자가 요청 본문에 실은 매개변수이고(내용·`model` 제외), 이름은 API 이름 그대로다(`temperature`, `max_tokens`, `stream`, `output_config`, `reasoning_effort`). 거부하는 모델이라 보내지 않은 `temperature`는 없다. 예산으로 건너뛰었거나 요청을 만들지 않은 제공자(키 없음)는 빠진다. 연결 실패·연결 전 시간 초과처럼 본문이 서버에 닿지 않은 시도도 실으려던 값이 남는다 |
 | `utterance` | `llm_raw_output` | TEXT | 출력 검사 전 원본 응답. `raw`로 끝났으면 마지막으로 검사에 걸린 응답 |
 | `utterance` | `guard_json` | TEXT | 출력 검사까지 간 응답마다 항목별 값과 결과([정리 프롬프트](cleanup-prompt.md) 「출력 검사」) |
 | `utterance` | `tone_shift`, `ending_changes` | TEXT, INTEGER | 말투 변화 표시 |

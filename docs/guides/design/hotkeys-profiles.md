@@ -21,7 +21,7 @@ VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 �
 - 단축키 종류는 세 가지다. 일반 조합(`ctrl+alt+space`), 수정 키 단독(`right_option`, `fn`처럼 좌우 구분 가능), 마우스 버튼. 모두 handy-keys가 지원한다. `fn`은 macOS만 된다.
 - 설정 표기는 좌우를 앞에 쓴다(`right_option`). handy-keys 표기(`option_right`)로는 `talkloft-platform`이 옮겨 넘긴다. Windows에서 `right_cmd`는 오른쪽 Windows 키다. `+` 키 자체는 `shift+equal`로, 숫자패드 `+`는 `keypadplus`로 쓴다(`ctrl++`은 오류).
 - 겹침 검사(설정 검증)는 표기를 정규화한 뒤 같은 단축키인지로 판단한다. 대소문자와 `+` 순서를 무시하고, `option`·`opt`=`alt`, `command`=`cmd`, `control`=`ctrl`, `esc`=`escape`로 본다(좌우 접두는 유지해 `right_option`=`right_alt`). 완전히 같은 조합만 겹침으로 본다. 꺼진 프로필은 빼고 기기별 덮어쓰기(`hotkeys.profiles.<id>`)는 반영한다.
-- 기본 단축키는 macOS `right_option` + `hybrid`, Windows `ctrl+cmd`(왼쪽 Ctrl + Windows 키) + `hybrid`다(D-31). macOS는 수정 키 단독이라 다른 앱 단축키와 잘 겹치지 않는다. Windows는 한국어 키보드에서 오른쪽 Alt·오른쪽 Ctrl이 한/영(VK_HANGUL)·한자(VK_HANJA)로 들어올 수 있고 handy-keys의 Windows 키 표에 두 키가 없어, 수정 키끼리의 조합을 임시 기본으로 둔다. 한국어 키보드에서 `right_alt`가 눌리는지 확인하고, 막히면 handy-keys 상류에 두 키 지원을 제안한다. 지원이 들어오면 Windows 기본 키를 다시 정한다.
+- 기본 단축키는 macOS `right_option` + `hybrid`, Windows `ctrl+alt+space` + `hybrid`다(D-31). macOS는 수정 키 단독이라 다른 앱 단축키와 잘 겹치지 않는다. Windows는 한국어 키보드에서 오른쪽 Alt·오른쪽 Ctrl이 한/영(VK_HANGUL)·한자(VK_HANJA)로 들어올 수 있고 handy-keys의 Windows 키 표에 두 키가 없어, 수정 키 단독이 아닌 일반 조합을 임시 기본으로 둔다. Ctrl+Windows 키처럼 수정 키끼리의 조합은 Windows 시스템 단축키(가상 데스크톱 전환 등)의 앞부분이라 기본으로 쓰지 않는다. AltGr를 쓰는 배열(독일어 등)에서는 Ctrl+Alt가 AltGr로 읽혀 이 키가 AltGr+Space가 될 수 있다. 한국어 배열은 AltGr를 쓰지 않는다. 한국어 키보드에서 `right_alt`가 눌리는지 확인하고, 막히면 handy-keys 상류에 두 키 지원을 제안한다. 지원이 들어오면 Windows 기본 키를 다시 정한다.
 - 녹음 단축키는 다른 앱으로 전달되지 않게 가로챈다(handy-keys 차단 모드).
 
 설정을 다시 읽어 단축키 목록이 같으면 다시 등록하지 않는다. 녹음·처리 중에 바뀐 목록은 그 녹음·처리가 끝난 뒤 등록한다. 등록을 바꿀 때 동작·키·방식이 같은 단축키는 내리지 않고 누름 상태를 이어 간다.
@@ -34,7 +34,7 @@ VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 �
 
 | 동작 | 기본값 | 설명 |
 | --- | --- | --- |
-| `record` | macOS `right_option` / Windows `ctrl+cmd`, `hybrid` | 포커스 앱으로 프로필을 자동 선택해 녹음 |
+| `record` | macOS `right_option` / Windows `ctrl+alt+space`, `hybrid` | 포커스 앱으로 프로필을 자동 선택해 녹음 |
 | `cancel` | `escape` | 녹음·처리 중일 때만 가로챔. 대기 중인 작업을 버리고 아무것도 입력하지 않음 |
 | `paste_last` | 없음 | 마지막 결과를 다시 붙여넣기 |
 | `retry_last` | 없음 | 마지막 발화를 현재 설정으로 다시 처리 (오디오는 메모리에 있는 동안만) |

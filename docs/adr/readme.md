@@ -7,7 +7,7 @@
 | ID | 결정 항목 | 상태 | 결론 | 선택지·판단 기준 |
 | --- | --- | --- | --- | --- |
 | [D-01](d-01-mvp-platform.md) | MVP 대상 플랫폼 | 확정 | macOS(Apple Silicon)와 Windows(NVIDIA GPU)를 처음부터 함께 지원 | 텍스트 입력, 권한, GPU 가속을 두 OS에서 모두 검증해야 함 |
-| [D-02](d-02-doc-structure.md) | 설계 문서 관리 | 확정 | 설계 문서는 이 저장소 `docs/`에서 관리, Claude Docs 기획서는 원본으로 동결. 경로는 D-26 | |
+| [D-02](d-02-doc-structure.md) | 설계 문서 관리 | 확정, D-26으로 일부 대체 | 설계 문서는 이 저장소 `docs/`에서 관리, Claude Docs 기획서는 원본으로 동결. 경로는 D-26 | |
 | [D-03](d-03-hardware.md) | 기준 하드웨어 사양 | 임시 확정 | macOS Apple Silicon 메모리 16GB 이상, Windows NVIDIA VRAM 8GB 이상 + RAM 16GB 이상. D-05·D-06 뒤 재검토 | |
 | [D-04](d-04-handy-reuse.md) | Handy 부품 사용 방식 | 확정 | `transcribe-cpp`는 crates.io 버전 고정, 녹음·VAD·엔진 격리 모듈은 Handy에서 core로 복사 | |
 | D-05 | STT 모델 | 미결 | | whisper-large-v3-turbo와 Qwen3-ASR-1.7B를 평가 세트로 비교 (둘 다 transcribe-cpp 지원) |
@@ -32,11 +32,11 @@
 | [D-24](d-24-logging.md) | 로그와 진단 정보 | 확정 | 로그에는 ID·시간·오류 같은 메타데이터만, 내용은 기록 DB에만. 시간 제한 내용 디버그 모드, 누출 시험, 수동 진단 정보 내보내기 ([설계](../guides/design/logging.md)) | |
 | [D-25](d-25-distribution.md) | 배포: 서명, 설치 파일, 업데이트 | 확정 | 지금은 고정 자체 서명 인증서로 개발 빌드 서명(권한 유지). 공개 배포 때 Developer ID 서명·공증, Windows 서명, `.dmg`·NSIS, Tauri 업데이터(자동 확인은 사용자에게 물음) ([설계](../guides/design/distribution.md)) | 공개 배포 시점 미정 |
 | [D-26](d-26-docs-layout.md) | 문서 배치 | 확정 | `docs/` 직속 문서 없이 수명별 갈래(`guides/`, `adr/`)에 두고 파일 이름은 소문자 kebab-case. 팀 공용 지침 `base` 스택을 따름. D-02의 경로 표를 대체 | |
-| [D-27](d-27-settings-store.md) | 설정 저장 | 확정 | 설정의 주인은 앱. 원본은 데이터 폴더의 `settings.db`(기록 DB와 다른 파일), YAML은 가져오기·내보내기 형식. 1단계 설정 화면은 기본 항목·사전·로그·진단, 나머지는 가져오기·내보내기 ([설계](../guides/design/config.md)) | D-09 일부 대체 |
-| [D-28](d-28-profiles-dictionary-stt-timeout.md) | 기본 프로필이 없을 때, 사전 접미사, STT 시간 제한 | 확정 | `default`가 없거나 꺼졌으면 프로필 없이 기본값, 사전 치환은 `들`·`하다` 활용형도 허용, STT 제공자별 `timeout_ms`(값은 D-05 뒤) ([설계](../guides/design/config.md)) | D-09·D-16 보완 |
-| [D-29](d-29-llm-params-guard.md) | LLM 요청 매개변수와 출력 검사 기준 | 확정 | `temperature` 0은 받는 제공자에만, `effort`·`reasoning_effort` 선택 필드, 트레이스는 실제로 보낸 값만. 용어 손실 30% 「넘으면」, 기준값은 내장값만, `disabled` 사유 ([설계](../guides/design/cleanup-prompt.md)) | D-12 보완 |
-| [D-30](d-30-recording-pipeline.md) | VAD 조각 나누기의 자리, 로컬 STT 취소, 무음·끊긴 녹음 | 확정 | 조각 나누기는 `talkloft-audio`, 로컬 STT 취소는 워커 종료 뒤 다시 올려 준비 운전, 무음은 `empty`, 끊긴 녹음은 성공한 조각으로 계속 ([설계](../guides/design/providers.md)) | D-08 일부 대체 |
-| [D-31](d-31-hotkeys-paste-behavior.md) | Windows 기본 녹음 키, 다시 처리, 붙여넣기 대기와 취소 | 확정 | Windows 임시 기본 `ctrl+cmd` + hybrid, `retry_last` 처리 중 누름 무시, `retry_of`는 필요할 때, 붙여넣기 10초 상한·게시 직후 취소 무시는 지금대로 ([설계](../guides/design/hotkeys-profiles.md)) | D-16 일부 대체, D-11 보완 |
+| [D-27](d-27-settings-store.md) | 설정 저장 | 확정 | 설정의 주인은 앱. 원본은 데이터 폴더의 `settings.db`(기록 DB와 다른 파일), YAML은 가져오기·내보내기 형식. 1단계 설정 화면은 기본 항목·사전·로그·진단, 나머지는 가져오기·내보내기 ([설계](../guides/design/config.md)) | D-09·D-17 일부 대체 |
+| [D-28](d-28-profiles-dictionary-stt-timeout.md) | 기본 프로필이 없을 때, 사전 접미사, STT 시간 제한 | 확정 | `default`가 없거나 꺼졌으면 프로필 없이 기본값, 사전 치환은 `들`·`하다` 활용형도 허용, STT 제공자별 `timeout_ms`(값은 D-05 뒤) ([설계](../guides/design/config.md)) | D-08·D-09·D-16 보완 |
+| [D-29](d-29-llm-params-guard.md) | LLM 요청 매개변수와 출력 검사 기준 | 확정 | `temperature` 0은 받는 제공자에만, `effort`·`reasoning_effort` 선택 필드, 트레이스는 실제로 보낸 값만. 용어 손실 30% 「넘으면」, 기준값은 내장값만, `disabled` 사유 ([설계](../guides/design/cleanup-prompt.md)) | D-12·D-10 보완 |
+| [D-30](d-30-recording-pipeline.md) | VAD 조각 나누기의 자리, 로컬 STT 취소, 무음·끊긴 녹음 | 확정 | 조각 나누기는 `talkloft-audio`, 로컬 STT 취소는 워커 종료 뒤 다시 올려 준비 운전, 무음은 `empty`, 끊긴 녹음은 성공한 조각으로 계속 ([설계](../guides/design/providers.md)) | D-08 일부 대체, D-10 보완 |
+| [D-31](d-31-hotkeys-paste-behavior.md) | Windows 기본 녹음 키, 다시 처리, 붙여넣기 대기와 취소 | 확정 | Windows 임시 기본 `ctrl+alt+space` + hybrid, `retry_last` 처리 중 누름 무시, `retry_of`는 필요할 때, 붙여넣기 10초 상한·게시 직후 취소 무시는 지금대로 ([설계](../guides/design/hotkeys-profiles.md)) | D-16 일부 대체, D-11 보완 |
 | [D-32](d-32-dev-build-silero.md) | macOS 개발 빌드 식별자와 Silero VAD 모델 파일 | 확정 | `scripts/macos-dev-build.sh`, `dev.talkloft.desktop`·`dev.talkloft.cli` 고정. Silero 모델은 빌드가 고정 주소에서 받아 sha256 확인 뒤 리소스로, 개발자는 같은 스크립트 + `TALKLOFT_SILERO_MODEL` ([설계](../guides/design/models.md)) | D-25·D-22 보완 |
 | [D-33](d-33-diagnostics-overwrite.md) | 진단 정보 zip 덮어쓰기 | 확정 | 앱 대화 상자에서 바꾸기를 승인한 경우만 임시 파일 + 바꿔치기로 덮어씀, CLI `--output`은 거부 ([설계](../guides/design/logging.md)) | D-24 보완 |
 | [D-34](d-34-eval-tail-latency.md) | 평가 꼬리 지연의 기준 시각 | 확정 | WAV 끝을 키를 뗀 순간으로, 녹음은 말을 끝내면 바로 멈춤. 끝 무음이 크게 갈리면 `release_ms` ([설계](../guides/design/evaluation.md)) | D-14 보완 |

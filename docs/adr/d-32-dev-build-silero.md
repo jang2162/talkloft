@@ -6,7 +6,7 @@
 ## 결정
 
 - macOS 개발 빌드는 `scripts/macos-dev-build.sh`로 만든다. 앱 번들 식별자는 `dev.talkloft.desktop`, CLI 서명 식별자는 `dev.talkloft.cli`로 고정한다. 스크립트는 CLI를 번들 안 `Contents/MacOS/talkloft`에 넣는다.
-- Silero VAD 모델 파일(`silero_vad_v4.onnx`)은 앱 빌드가 고정 주소에서 받아 sha256을 확인한 뒤 앱 리소스에 넣는다. 개발자는 같은 스크립트로 받아 환경 변수 `TALKLOFT_SILERO_MODEL`로 준다.
+- Silero VAD 모델 파일(`silero_vad_v4.onnx`)은 앱 번들 빌드가 `scripts/fetch-silero-vad.sh`로 고정 주소에서 받아 sha256을 확인한 뒤 앱 리소스에 넣는다. 번들 빌드만 이 파일을 요구한다. 개발자와 시험은 같은 스크립트로 받아 환경 변수 `TALKLOFT_SILERO_MODEL`로 준다.
 - 모델 파일은 저장소에 넣지 않는다. 출처와 sha256은 `THIRD_PARTY_NOTICES.md`에 적는다.
 
 ## 근거

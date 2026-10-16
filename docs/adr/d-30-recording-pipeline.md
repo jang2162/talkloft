@@ -1,6 +1,6 @@
 # D-30 VAD 조각 나누기의 자리, 로컬 STT 취소, 무음·끊긴 녹음
 
-- 상태: 확정 (2026-10-15). [D-08](d-08-provider-interface.md)을 보완하고, D-08 「결정」의 「VAD 조각 나누기는 core 오케스트레이터가 맡는다」를 대체한다.
+- 상태: 확정 (2026-10-15). [D-08](d-08-provider-interface.md)을 보완하고, D-08 「결정」 둘째 항목 가운데 VAD 조각 나누기를 core 오케스트레이터가 맡는다는 부분을 대체한다. [D-10](d-10-storage-schema.md)(`utterance.status` `empty`)을 보완한다.
 - 설계: [docs/guides/design/providers.md](../guides/design/providers.md), [docs/guides/design/models.md](../guides/design/models.md) 「올리기와 준비 운전」, [docs/guides/design/storage.md](../guides/design/storage.md) 「`utterance`」
 
 ## 결정

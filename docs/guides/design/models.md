@@ -33,9 +33,10 @@ STT 모델 목록은 앱 안에 넣어 두고(카탈로그), 모델 파일은 �
 - sha256이 없는 파일은 카탈로그에 넣지 않는다. 해시는 Handy 카탈로그의 것을 그대로 옮긴다.
 - 기본 양자화는 세 모델 모두 `Q8_0`이다(위 표의 크기 기준). Handy는 Qwen3-ASR-1.7B의 기본을 `Q5_K_M`으로 두지만 따르지 않는다.
 - 설정의 `model`(카탈로그 ID)과 `quant`는 대소문자를 가리지 않고 카탈로그와 맞춘다(`qwen3-asr-1.7b` = `Qwen3-ASR-1.7B`, `q8_0` = `Q8_0`).
-- VAD 모델(Silero VAD v4, 약 1.8 MB, MIT)은 받지 않고 앱 리소스에 넣는다(Handy와 같음). Earshot은 모델 파일이 필요 없다.
+- VAD 모델(Silero VAD v4, 약 1.8 MB, MIT)은 앱이 실행 중에 받지 않는다. 앱 번들 빌드가 받아 앱 리소스에 넣는다(Handy와 같음). Earshot은 모델 파일이 필요 없다.
     - 파일은 `silero_vad_v4.onnx`(1,807,522 바이트, sha256 `a35ebf52fd3ce5f1469b2a36158dba761bc47b973ea3382b3186ca15b1f5af28`, Handy `src-tauri/resources/models/`)다. 모델 파일은 저장소에 커밋하지 않는다.
-    - 받는 길은 하나다(D-32). `scripts/`의 Silero 받기 스크립트가 고정 주소에서 받아 위 sha256을 확인한다. 앱 빌드는 이 스크립트로 받은 파일을 Tauri 리소스에 넣고, 개발자는 같은 스크립트로 받아 `TALKLOFT_SILERO_MODEL`로 준다(스크립트가 끝에 그 줄을 안내한다). 출처·라이선스(MIT)·sha256은 `THIRD_PARTY_NOTICES.md`에도 적는다.
+    - 받는 길은 하나다(D-32). `scripts/fetch-silero-vad.sh`가 고정 주소에서 받아 위 sha256을 확인한다. 이 파일을 요구하는 것은 앱 번들 빌드뿐이고, 번들 빌드가 이 스크립트로 받은 파일을 Tauri 리소스에 넣는다. 개발 빌드와 시험은 같은 스크립트로 받아 `TALKLOFT_SILERO_MODEL`로 준다(스크립트가 끝에 그 줄을 안내한다).
+    - 스크립트는 `bash`로 돈다. Windows 번들 빌드에서는 PATH에서 Git Bash의 `bash`가 WSL의 `bash`보다 앞에 있어야 한다(WSL의 `bash`로는 돌리지 않는다). 출처·라이선스(MIT)·sha256은 `THIRD_PARTY_NOTICES.md`에도 적는다.
     - runtime은 환경 변수 `TALKLOFT_SILERO_MODEL` → 앱 리소스 폴더 → 실행 파일(링크를 따라간 실제 위치) 옆과 macOS 번들 `Contents/Resources/` 순으로 찾는다. CLI는 앱 번들 안 실행 파일의 심볼릭 링크라 셋째 길로 찾는다. 개발 빌드(`cargo run -p talkloft`)는 번들이 없으므로 환경 변수로 준다.
     - Silero 파일이 없으면 마이크를 열기 전에 `MissingSileroModel` 오류로 알린다. 앱은 이것을 트레이 준비 상태의 할 일로 세고, 녹음 단축키를 누르면 녹음 알약에 녹음할 수 없다는 알림을 보인다. `talkloft eval`은 첫 발화를 돌리기 전에 멈춘다. 모델 파일 없이 돌리려면 `vad.backend: earshot`으로 바꾼다.
 

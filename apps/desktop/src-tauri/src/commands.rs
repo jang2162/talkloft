@@ -26,7 +26,7 @@ use crate::shell::{Services, Shell, lock};
 
 type Result<T> = std::result::Result<T, String>;
 
-fn services<'a>(shell: &'a State<'_, Shell>) -> Result<&'a Arc<Services>> {
+pub(crate) fn services<'a>(shell: &'a State<'_, Shell>) -> Result<&'a Arc<Services>> {
     shell.services()
 }
 
@@ -575,7 +575,9 @@ pub async fn export_diagnostics(
     .await?
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+pub(crate) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T> {
     tauri::async_runtime::spawn_blocking(f)
         .await
         .map_err(|e| e.to_string())

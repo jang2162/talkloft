@@ -416,6 +416,15 @@ impl Services {
         Ok(written)
     }
 
+    /// 설정 창에서 API 키를 넣거나 지운 뒤: 설정 DB와 키를 다시 읽어 구성을 바꾼다(`Runtime::reload`). 설정 값은 그대로라
+    /// 쓰기 경로를 지나지 않는다.
+    pub fn reload_keys(&self) {
+        let _reloading = lock(&self.reload_lock);
+        let before = self.runtime.assembly();
+        let outcome = self.runtime.reload();
+        self.after_settings_change(&before, &outcome);
+    }
+
     /// 실행 중 설정이 바뀐 뒤(또는 바꾸지 못한 뒤)의 후처리. 바꿨으면 단축키 목록을 넘기고(녹음·처리 중이면 끝난 뒤
     /// 등록한다, `Hotkeys::set_bindings`), 기본 STT 가 바뀌었으면 다시 올리고, 내용 디버그 끝 시각을 새 값으로 바꾼다
     /// (logging.md 「내용 디버그 모드」). 진행 중인 발화는 시작할 때 받은 구성을 끝까지 쓴다.

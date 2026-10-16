@@ -1,0 +1,877 @@
+use std::ffi::OsString;
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+
+use secrecy::SecretString;
+use serde_json::json;
+use talkloft_config::settings::PartValue;
+use talkloft_engine::supervisor::SupervisorOptions;
+use talkloft_runtime::logging::{self, LogKind, LogOptions, SystemClock};
+use talkloft_runtime::secrets::MemorySecretStore;
+use talkloft_runtime::{Paths, Runtime, RuntimeOptions, SettingsSource};
+
+use super::*;
+use crate::content_debug;
+
+fn start(root: &Path) -> Runtime {
+    start_with(root, Arc::new(MemorySecretStore::new()))
+}
+
+fn start_with(root: &Path, keys: Arc<MemorySecretStore>) -> Runtime {
+    let options = RuntimeOptions {
+        paths: Paths::new(root.join("data")),
+        platform: Platform::MacOs,
+        secrets: Secrets::new(keys, |_| None::<OsString>),
+        resource_dir: None,
+        engine: SupervisorOptions::default(),
+        settings: SettingsSource::Database,
+    };
+    Runtime::start(options).unwrap().0
+}
+
+fn stored(runtime: &Runtime) -> Settings {
+    runtime.stored_settings().unwrap().settings
+}
+
+fn view(runtime: &Runtime) -> ScreenView {
+    screen_view(&runtime.stored_settings().unwrap(), runtime.secrets())
+}
+
+/// 화면의 「칸 하나 바꾸기」와 같은 길: 바꿀 것을 만들고 쓰기 경로(`Edit::Screen`)로 쓴다.
+fn edit(runtime: &Runtime, edit: ScreenEdit) -> Saved {
+    let loaded = runtime.stored_settings().unwrap();
+    let change = match change_for(&edit, &loaded, Platform::MacOs) {
+        Ok(change) => change,
+        Err(messages) => return Saved::Rejected { messages },
+    };
+    save(
+        |e| runtime.write_settings(e),
+        Edit::Screen(change),
+        || Ok(view(runtime)),
+    )
+    .unwrap()
+}
+
+fn saved(result: Saved) -> (ScreenView, Vec<String>) {
+    match result {
+        Saved::Saved { view, warnings } => (*view, warnings),
+        Saved::Rejected { messages } => panic!("저장하지 않았다: {messages:?}"),
+    }
+}
+
+fn rejected(result: Saved) -> Vec<String> {
+    match result {
+        Saved::Rejected { messages } => messages,
+        Saved::Saved { .. } => panic!("저장했다"),
+    }
+}
+
+fn config_at<'a>(settings: &'a Settings, dotted: &str) -> Option<&'a Value> {
+    let mut parts = dotted.split('.');
+    let mut value = settings.config.get(parts.next()?)?;
+    for part in parts {
+        value = value.get(part)?;
+    }
+    Some(value)
+}
+
+/// `before` 에서 `dotted` 키 하나만 `value` 로(또는 지워) 바꾼 기기 설정.
+fn with_key(before: &Settings, dotted: &str, value: Option<Value>) -> Settings {
+    let mut expected = before.clone();
+    let path = KeyPath::parse(dotted);
+    let change = match value {
+        Some(value) => Change::SetKey { path, value },
+        None => Change::RemoveKey { path },
+    };
+    expected.apply(&change).unwrap();
+    expected
+}
+
+fn field(view: &ScreenView, action: HotkeyName) -> &HotkeyField {
+    view.hotkeys.iter().find(|h| h.action == action).unwrap()
+}
+
+// --- 칸 하나 = 키 하나 (config.md 「1단계 설정 화면」 「쓰기 경로」) ----------------------------------
+
+#[test]
+fn changing_one_field_writes_only_that_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = stored(&runtime);
+
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::SetInputDevice {
+            name: "USB 마이크".into(),
+        },
+    ));
+
+    assert_eq!(
+        stored(&runtime),
+        with_key(&before, "audio.input_device", Some(json!("USB 마이크"))),
+        "그 키 하나만 바뀐다(다른 몫·다른 키는 그대로)"
+    );
+    assert_eq!(view.input_device.value, "USB 마이크");
+    assert_eq!(view.input_device.origin, Origin::Stored);
+    // 실행 중 설정도 바로 바뀐다(다음 발화부터).
+    assert_eq!(
+        runtime.assembly().config().config.audio.input_device,
+        "USB 마이크"
+    );
+    // 화면 쓰기는 변경 기록을 남기지 않는다.
+    assert!(runtime.settings_changes(10).unwrap().is_empty());
+}
+
+#[test]
+fn a_failed_validation_saves_nothing_and_points_at_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = stored(&runtime);
+    let record = field(&view(&runtime), HotkeyName::Record)
+        .keys
+        .clone()
+        .unwrap();
+
+    // 녹음 단축키와 같은 키를 cancel 에: 설정 전체 검증(단축키 겹침)이 거부한다.
+    let messages = rejected(edit(
+        &runtime,
+        ScreenEdit::SetHotkey {
+            action: HotkeyName::Cancel,
+            keys: record,
+        },
+    ));
+    assert!(
+        messages.iter().any(|m| m.contains("hotkeys")),
+        "키 경로가 보인다: {messages:?}"
+    );
+    assert_eq!(stored(&runtime), before);
+
+    // handy-keys 가 읽지 못하는 표기는 쓰기 전에 거른다.
+    let messages = rejected(edit(
+        &runtime,
+        ScreenEdit::SetHotkey {
+            action: HotkeyName::PasteLast,
+            keys: "ctrl+없는키".into(),
+        },
+    ));
+    assert!(
+        messages.iter().any(|m| m.contains("hotkeys.paste_last")),
+        "{messages:?}"
+    );
+    assert_eq!(stored(&runtime), before);
+}
+
+#[test]
+fn reset_removes_the_key_while_auto_and_none_store_null() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = stored(&runtime);
+
+    // 「자동 감지」는 null.
+    let (view, _) = saved(edit(&runtime, ScreenEdit::SetLanguage { language: None }));
+    assert_eq!(
+        config_at(&stored(&runtime), "stt.language"),
+        Some(&Value::Null)
+    );
+    assert_eq!(view.language.value, None);
+    assert_eq!(view.language.origin, Origin::Stored);
+    assert_eq!(runtime.assembly().config().config.stt.language, None);
+
+    // 「기본값으로」는 키를 지운다 — 앱 기본값(ko)을 따른다.
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::Reset {
+            field: ScreenField::Language,
+        },
+    ));
+    assert_eq!(config_at(&stored(&runtime), "stt.language"), None);
+    assert_eq!(view.language.origin, Origin::Default);
+    assert_eq!(view.language.value.as_deref(), Some("ko"));
+    assert_eq!(stored(&runtime), with_key(&before, "stt.language", None));
+
+    // 「없음」은 null, 「기본값으로」는 키 없음(cancel 의 기본값은 escape).
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::NoHotkey {
+            action: HotkeyName::Cancel,
+        },
+    ));
+    assert_eq!(
+        config_at(&stored(&runtime), "hotkeys.cancel"),
+        Some(&Value::Null)
+    );
+    assert_eq!(field(&view, HotkeyName::Cancel).keys, None);
+    assert_eq!(field(&view, HotkeyName::Cancel).origin, Origin::Stored);
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::Reset {
+            field: ScreenField::Hotkey(HotkeyName::Cancel),
+        },
+    ));
+    assert_eq!(config_at(&stored(&runtime), "hotkeys.cancel"), None);
+    assert_eq!(
+        field(&view, HotkeyName::Cancel).keys.as_deref(),
+        Some("escape")
+    );
+    assert_eq!(field(&view, HotkeyName::Cancel).origin, Origin::Default);
+}
+
+#[test]
+fn recording_a_hotkey_keeps_the_mode_and_reads_every_binding_form() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+
+    // 가져온 YAML 의 문자열 꼴(`record: right_shift`)도 키만 바꾼다. 방식은 기본값(hybrid)을 그대로 따른다.
+    let mut config = stored(&runtime).config;
+    config.insert("hotkeys".into(), json!({ "record": "right_shift" }));
+    runtime
+        .write_settings(Edit::Import(Change::ReplaceParts(vec![PartValue::Config(
+            config,
+        )])))
+        .unwrap();
+    assert_eq!(
+        field(&view(&runtime), HotkeyName::Record).origin,
+        Origin::Stored
+    );
+    saved(edit(
+        &runtime,
+        ScreenEdit::SetHotkey {
+            action: HotkeyName::Record,
+            keys: "f13".into(),
+        },
+    ));
+    assert_eq!(
+        config_at(&stored(&runtime), "hotkeys.record"),
+        Some(&json!({ "keys": "f13" }))
+    );
+
+    // 맵 꼴이면 `keys` 만 바꾸고 사용자가 정한 방식은 둔다.
+    saved(edit(
+        &runtime,
+        ScreenEdit::SetRecordMode {
+            mode: "toggle".into(),
+        },
+    ));
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::SetHotkey {
+            action: HotkeyName::Record,
+            keys: "ctrl+alt+space".into(),
+        },
+    ));
+    assert_eq!(
+        config_at(&stored(&runtime), "hotkeys.record"),
+        Some(&json!({ "keys": "ctrl+alt+space", "mode": "toggle" }))
+    );
+    assert_eq!(view.record_mode.value, "toggle");
+    assert_eq!(view.record_mode.origin, Origin::Stored);
+
+    // 녹음 단축키의 「기본값으로」는 `keys` 만 지운다.
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::Reset {
+            field: ScreenField::Hotkey(HotkeyName::Record),
+        },
+    ));
+    assert_eq!(
+        config_at(&stored(&runtime), "hotkeys.record"),
+        Some(&json!({ "mode": "toggle" }))
+    );
+    assert_eq!(
+        field(&view, HotkeyName::Record).keys.as_deref(),
+        Some(Platform::MacOs.default_record_keys())
+    );
+    assert_eq!(field(&view, HotkeyName::Record).origin, Origin::Default);
+
+    // 모르는 방식은 쓰지 않는다.
+    rejected(edit(
+        &runtime,
+        ScreenEdit::SetRecordMode {
+            mode: "hold".into(),
+        },
+    ));
+}
+
+#[test]
+fn the_stt_model_is_a_catalog_id_or_an_absolute_file_never_both() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let provider = view(&runtime).stt.provider;
+    let at = |key: &str| {
+        config_at(
+            &stored(&runtime),
+            &format!("stt.providers.{provider}.{key}"),
+        )
+        .cloned()
+    };
+
+    let file = dir.path().join("models/my.gguf");
+    let change = model_file_change(&file).unwrap();
+    runtime.write_settings(Edit::Screen(change)).unwrap();
+    assert_eq!(at("model_path"), Some(json!(file.to_string_lossy())));
+    assert_eq!(at("model"), None, "model_path 를 쓰면 model 은 지운다");
+    assert_eq!(
+        view(&runtime).stt.model_path.as_deref(),
+        Some(&*file.to_string_lossy())
+    );
+
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::SetCatalogModel {
+            id: "whisper-small".into(),
+        },
+    ));
+    assert_eq!(at("model"), Some(json!("whisper-small")));
+    assert_eq!(at("model_path"), None);
+    assert_eq!(view.stt.model.as_deref(), Some("whisper-small"));
+    assert!(view.stt.catalog.iter().any(|m| m.id == "whisper-small"));
+
+    // 상대 경로·모르는 모델은 쓰지 않는다.
+    assert!(model_file_change(Path::new("models/my.gguf")).is_err());
+    let messages = rejected(edit(
+        &runtime,
+        ScreenEdit::SetCatalogModel {
+            id: "no-such-model".into(),
+        },
+    ));
+    assert!(messages.iter().any(|m| m.contains("no-such-model")));
+}
+
+#[test]
+fn the_catalog_choice_refuses_a_quant_the_model_does_not_ship() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let provider = view(&runtime).stt.provider;
+    runtime
+        .write_settings(Edit::Screen(Change::SetKey {
+            path: KeyPath::parse(&format!("stt.providers.{provider}.quant")),
+            value: json!("q3_x"),
+        }))
+        .unwrap();
+    let before = stored(&runtime);
+    let messages = rejected(edit(
+        &runtime,
+        ScreenEdit::SetCatalogModel {
+            id: "whisper-small".into(),
+        },
+    ));
+    assert!(messages.iter().any(|m| m.contains("q3_x")), "{messages:?}");
+    assert_eq!(
+        stored(&runtime),
+        before,
+        "다른 키(quant)를 몰래 바꾸지 않는다"
+    );
+}
+
+#[test]
+fn dictionary_items_are_added_and_removed_one_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = stored(&runtime);
+
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::AddTerm {
+            term: " Tauri ".into(),
+        },
+    ));
+    assert_eq!(view.vocabulary.last().map(String::as_str), Some("Tauri"));
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::PutReplacement {
+            replacement: ReplacementView {
+                pattern: "타우리".into(),
+                to: "Tauri".into(),
+                regex: false,
+                particles: true,
+            },
+        },
+    ));
+    let added = view.replacements.last().unwrap();
+    assert_eq!(added.pattern, "타우리");
+    let after = stored(&runtime);
+    assert_eq!(after.config, before.config, "사전만 바뀐다");
+    assert_eq!(after.profiles, before.profiles);
+    let entry = after.dictionary.replacements.last().unwrap();
+    assert_eq!(
+        entry.body,
+        json!({ "to": "Tauri" }).as_object().unwrap().clone(),
+        "기본값(regex: false, particles: true)은 적지 않는다"
+    );
+
+    // 같은 match 는 그 자리에서 바꾼다.
+    saved(edit(
+        &runtime,
+        ScreenEdit::PutReplacement {
+            replacement: ReplacementView {
+                pattern: "타우리".into(),
+                to: "Tauri!".into(),
+                regex: true,
+                particles: false,
+            },
+        },
+    ));
+    let entry = stored(&runtime)
+        .dictionary
+        .replacements
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        entry.body,
+        json!({ "to": "Tauri!", "regex": true, "particles": false })
+            .as_object()
+            .unwrap()
+            .clone()
+    );
+
+    saved(edit(
+        &runtime,
+        ScreenEdit::RemoveReplacement {
+            pattern: "타우리".into(),
+        },
+    ));
+    saved(edit(
+        &runtime,
+        ScreenEdit::RemoveTerm {
+            term: "Tauri".into(),
+        },
+    ));
+    assert_eq!(stored(&runtime).dictionary, before.dictionary);
+
+    // 빈 용어·빈 match 는 쓰지 않는다.
+    rejected(edit(&runtime, ScreenEdit::AddTerm { term: "  ".into() }));
+    rejected(edit(
+        &runtime,
+        ScreenEdit::PutReplacement {
+            replacement: ReplacementView {
+                pattern: "".into(),
+                to: "x".into(),
+                regex: false,
+                particles: true,
+            },
+        },
+    ));
+}
+
+#[test]
+fn a_regex_that_does_not_compile_is_saved_with_a_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let (_, warnings) = saved(edit(
+        &runtime,
+        ScreenEdit::PutReplacement {
+            replacement: ReplacementView {
+                pattern: "(열린".into(),
+                to: "x".into(),
+                regex: true,
+                particles: true,
+            },
+        },
+    ));
+    assert!(
+        warnings.iter().any(|w| w.contains("replacements")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn the_view_shows_where_each_value_comes_from_and_which_keys_are_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Arc::new(MemorySecretStore::new());
+    let runtime = start_with(dir.path(), Arc::clone(&keys));
+    let view = view(&runtime);
+
+    assert_eq!(view.input_device.origin, Origin::Default);
+    assert_eq!(view.input_device.value, "default");
+    assert_eq!(view.language.value.as_deref(), Some("ko"));
+    let record = field(&view, HotkeyName::Record);
+    assert_eq!(record.keys.as_deref(), Some("right_option"));
+    assert_eq!(field(&view, HotkeyName::PasteLast).keys, None);
+    assert_eq!(view.hotkeys.len(), HotkeyName::ALL.len());
+    assert!(view.stt.model.is_some());
+    assert!(
+        view.stt
+            .catalog
+            .iter()
+            .all(|m| m.korean_and_english && m.size_bytes.is_some())
+    );
+
+    // 기본 설정의 LLM 제공자가 참조하는 보안 저장소 키(값은 싣지 않는다).
+    let anthropic = view
+        .api_keys
+        .iter()
+        .find(|k| k.name == "anthropic")
+        .unwrap();
+    assert_eq!(anthropic.source, KeySource::Keychain);
+    assert!(!anthropic.present);
+    assert!(!anthropic.providers.is_empty());
+
+    runtime
+        .secrets()
+        .set_api_key("anthropic", SecretString::from("sk-CANARY-screen-77"))
+        .unwrap();
+    let after = screen_view(&runtime.stored_settings().unwrap(), runtime.secrets());
+    assert!(
+        after
+            .api_keys
+            .iter()
+            .any(|k| k.name == "anthropic" && k.present)
+    );
+    assert!(!format!("{after:?}").contains("CANARY"));
+}
+
+// --- 내용 디버그 (logging.md 「내용 디버그 모드」, 구현 안내 작업 14) --------------------------------
+
+#[test]
+fn content_debug_buttons_write_now_plus_the_hours_or_now_to_switch_off() {
+    let now: Timestamp = "2026-10-14T05:00:00Z".parse().unwrap();
+    let seoul = TimeZone::get("Asia/Seoul").unwrap();
+    let until = |change: Change| match change {
+        Change::SetKey { path, value } => {
+            assert_eq!(path, KeyPath::parse(content_debug::UNTIL_KEY));
+            value
+        }
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        until(content_debug_change(Some(1), now, &seoul).unwrap()),
+        json!("2026-10-14T15:00:00+09:00")
+    );
+    assert_eq!(
+        until(content_debug_change(Some(24), now, &seoul).unwrap()),
+        json!("2026-10-15T14:00:00+09:00")
+    );
+    // 끄기는 지금 시각이다(null 이 아니다 — 꺼진 시각을 남긴다).
+    assert_eq!(
+        until(content_debug_change(None, now, &seoul).unwrap()),
+        json!("2026-10-14T14:00:00+09:00")
+    );
+    assert!(content_debug_change(Some(2), now, &seoul).is_err());
+}
+
+#[test]
+fn switching_content_debug_on_and_off_moves_the_tray_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let options = LogOptions::new(
+        LogKind::App,
+        dir.path().join("data/logs"),
+        &runtime.assembly().config().config.logging,
+    );
+    let (_dispatch, logging) = logging::build(options, Arc::new(SystemClock)).unwrap();
+    let press = |hours: Option<i64>| {
+        let now = Timestamp::now();
+        let change = content_debug_change(hours, now, &TimeZone::system()).unwrap();
+        let written = runtime.write_settings(Edit::ContentDebug(change)).unwrap();
+        // 앱의 `Services::after_settings_change` 와 같은 길(그 뒤 `refresh_content_debug` 가 트레이를 맞춘다).
+        crate::reload::apply_outcome(&runtime, &written.outcome, |c| logging.apply_config(c));
+        (now, content_debug::current(Some(&logging.content())))
+    };
+
+    let (_, on) = press(Some(1));
+    assert!(on.active);
+    assert!(content_debug::tray_text(&on).is_some(), "트레이 맨 위 항목");
+
+    let (now, off) = press(None);
+    assert!(!off.active);
+    assert_eq!(content_debug::tray_text(&off), None);
+    // 끄기가 저장한 값은 그 시각이다. 앱은 이 값을 지우지 않는다.
+    let stored_until: Timestamp = config_at(&stored(&runtime), "logging.content_debug_until")
+        .and_then(Value::as_str)
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(stored_until.as_second(), now.as_second());
+    // 내용 디버그 버튼도 변경 기록을 남기지 않는다.
+    assert!(runtime.settings_changes(10).unwrap().is_empty());
+}
+
+// --- 가져오기·되돌리기 (config.md 「YAML 가져오기·내보내기」) -------------------------------------
+
+#[test]
+fn an_import_is_previewed_then_written_and_can_be_undone() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = stored(&runtime);
+    let mut vocabulary = before.dictionary.vocabulary.clone();
+    vocabulary.reverse();
+    vocabulary.push("Vite".into());
+    let folder = dir.path().join("picked");
+    fs::create_dir_all(&folder).unwrap();
+    let yaml = format!(
+        "version: 1\nvocabulary: {}\n",
+        serde_json::to_string(&vocabulary).unwrap()
+    );
+    fs::write(folder.join("dictionary.yaml"), yaml).unwrap();
+
+    let imported = prepare_import(
+        std::slice::from_ref(&folder),
+        false,
+        &before,
+        Platform::MacOs,
+    )
+    .unwrap();
+    let parts = preview_view(&imported.preview);
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].part, "dictionary");
+    assert_eq!(parts[0].file, "dictionary.yaml");
+    assert_eq!(parts[0].vocabulary.added, ["Vite"]);
+    assert!(parts[0].vocabulary.reordered, "순서 바뀜도 보인다");
+    assert_eq!(stored(&runtime), before, "미리보기는 쓰지 않는다");
+
+    let pending = Pending::default();
+    let token = pending.hold_import(imported.change.clone());
+    assert_eq!(pending.take_import(token.wrapping_add(1)), None);
+    let change = pending.take_import(token).unwrap();
+    assert_eq!(pending.take_import(token), None, "한 번만 쓴다");
+    runtime.write_settings(Edit::Import(change)).unwrap();
+    assert_eq!(stored(&runtime).dictionary.vocabulary, vocabulary);
+
+    let history = runtime.settings_changes(50).unwrap();
+    let line = change_view(&history[0], &TimeZone::UTC);
+    assert_eq!(line.source, "import");
+    assert_eq!(line.kinds, ["dictionary"]);
+
+    let record = runtime.settings_change(&history[0].id).unwrap().unwrap();
+    let undo =
+        undo_preview_view(&stored(&runtime), record, Platform::MacOs, &TimeZone::UTC).unwrap();
+    assert!(undo.errors.is_empty());
+    assert_eq!(undo.parts[0].vocabulary.removed, ["Vite"]);
+    assert!(undo.parts[0].vocabulary.reordered);
+    runtime.write_settings(Edit::Undo(history[0].id)).unwrap();
+    assert_eq!(stored(&runtime), before);
+    // 되돌리기도 기록에 남는다.
+    let history = runtime.settings_changes(50).unwrap();
+    assert_eq!(change_view(&history[0], &TimeZone::UTC).source, "undo");
+}
+
+#[test]
+fn an_import_that_fails_validation_shows_where_and_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = stored(&runtime);
+    let file = dir.path().join("config.yaml");
+    fs::write(&file, "version: 1\nstt:\n  default: nowhere\n").unwrap();
+
+    let messages =
+        prepare_import(std::slice::from_ref(&file), false, &before, Platform::MacOs).unwrap_err();
+    assert!(
+        messages.iter().any(|m| m.contains("config.yaml")),
+        "{messages:?}"
+    );
+    // 합치기는 프로필과 사전만.
+    let messages =
+        prepare_import(std::slice::from_ref(&file), true, &before, Platform::MacOs).unwrap_err();
+    assert!(!messages.is_empty());
+    assert_eq!(stored(&runtime), before);
+}
+
+#[test]
+fn undo_preview_shows_screen_edits_made_after_the_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let mut config = stored(&runtime).config;
+    config.insert("vad".into(), json!({ "pause_ms": 450 }));
+    runtime
+        .write_settings(Edit::Import(Change::ReplaceParts(vec![PartValue::Config(
+            config,
+        )])))
+        .unwrap();
+    let id = runtime.settings_changes(1).unwrap()[0].id;
+    // 기록 뒤에 화면에서 바꾼 같은 몫의 값도 함께 되돌아간다 — 미리보기가 그것을 보인다.
+    saved(edit(
+        &runtime,
+        ScreenEdit::SetInputDevice { name: "USB".into() },
+    ));
+    let record = runtime.settings_change(&id).unwrap().unwrap();
+    let undo =
+        undo_preview_view(&stored(&runtime), record, Platform::MacOs, &TimeZone::UTC).unwrap();
+    let keys = &undo.parts[0].keys;
+    // 한쪽에만 있는 맵은 그 맵의 키 경로 하나로 센다(config `preview`).
+    assert_eq!(keys.removed, ["audio", "vad"], "{keys:?}");
+    assert!(undo.errors.is_empty());
+    assert_eq!(undo.change.kinds, ["config"]);
+}
+
+#[test]
+fn undo_preview_refuses_when_another_part_now_depends_on_the_undone_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    // 기기 설정에 LLM 제공자 `extra` 를 더해 가져오고(기록 1), 그 제공자를 쓰는 프로필을 합쳐 가져온다(기록 2).
+    let mut config = stored(&runtime).config;
+    config["llm"]["providers"]["extra"] = json!({
+        "type": "openai_compatible",
+        "base_url": "http://localhost:1/v1",
+        "model": "m",
+    });
+    runtime
+        .write_settings(Edit::Import(Change::ReplaceParts(vec![PartValue::Config(
+            config,
+        )])))
+        .unwrap();
+    let first = runtime.settings_changes(1).unwrap()[0].id;
+    let profile = Entry {
+        key: "uses_extra".into(),
+        body: json!({ "name": "P", "llm": { "chain": ["extra"] } })
+            .as_object()
+            .unwrap()
+            .clone(),
+    };
+    runtime
+        .write_settings(Edit::Import(Change::MergeItems {
+            profiles: Some(talkloft_config::settings::ProfilesValue {
+                document: Map::new(),
+                items: vec![profile],
+            }),
+            dictionary: None,
+        }))
+        .unwrap();
+    let before = stored(&runtime);
+
+    // 기록 1 을 되돌리면 프로필이 모르는 제공자를 가리킨다: 미리보기가 오류를 보이고, 쓰기 경로도 거부한다.
+    let record = runtime.settings_change(&first).unwrap().unwrap();
+    let undo = undo_preview_view(&before, record, Platform::MacOs, &TimeZone::UTC).unwrap();
+    assert!(
+        undo.errors.iter().any(|e| e.contains("extra")),
+        "{:?}",
+        undo.errors
+    );
+    let error = runtime.write_settings(Edit::Undo(first)).unwrap_err();
+    assert!(matches!(
+        error,
+        SettingsWriteError::Write(WriteError::Invalid(_))
+    ));
+    assert_eq!(stored(&runtime), before);
+}
+
+// --- 내보내기 ---------------------------------------------------------------------------------
+
+#[test]
+fn export_overwrites_existing_files_only_when_approved() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let files = export_files(
+        &stored(&runtime),
+        &parts_named(&[]).unwrap(),
+        Platform::MacOs,
+    );
+    let folder = dir.path().join("out");
+    fs::create_dir_all(&folder).unwrap();
+
+    let targets = export_targets(&folder, &files);
+    assert!(targets.iter().any(|t| t.file == "config.yaml" && !t.exists));
+    let written = write_export(&folder, &files, &[]).unwrap();
+    assert!(written.contains(&"config.yaml".to_owned()));
+    assert!(folder.join("config.yaml").is_file());
+
+    // 같은 이름 파일이 있는데 승인하지 않았으면 아무것도 쓰지 않는다.
+    fs::write(folder.join("config.yaml"), "사람이 고친 파일").unwrap();
+    fs::remove_file(folder.join("dictionary.yaml")).unwrap();
+    assert!(
+        export_targets(&folder, &files)
+            .iter()
+            .any(|t| t.file == "config.yaml" && t.exists)
+    );
+    assert!(write_export(&folder, &files, &[]).is_err());
+    // 승인한 목록에 없는 파일이 있어도 그렇다(미리보기 뒤에 생긴 파일).
+    assert!(write_export(&folder, &files, &["profiles.yaml".into()]).is_err());
+    assert_eq!(
+        fs::read_to_string(folder.join("config.yaml")).unwrap(),
+        "사람이 고친 파일"
+    );
+    assert!(
+        !folder.join("dictionary.yaml").exists(),
+        "하나도 쓰지 않는다"
+    );
+
+    // 승인하면 바꿔치기로 덮어쓰고 임시 파일을 남기지 않는다.
+    let approved: Vec<String> = export_targets(&folder, &files)
+        .into_iter()
+        .filter(|t| t.exists)
+        .map(|t| t.file)
+        .collect();
+    assert!(approved.contains(&"config.yaml".to_owned()));
+    write_export(&folder, &files, &approved).unwrap();
+    assert_ne!(
+        fs::read_to_string(folder.join("config.yaml")).unwrap(),
+        "사람이 고친 파일"
+    );
+    let leftovers: Vec<_> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains("tmp") || name.starts_with('.'))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+
+    // 내보낸 폴더를 그대로 가져오면 같은 설정이다(바뀌는 것 없음).
+    let imported = prepare_import(
+        std::slice::from_ref(&folder),
+        false,
+        &stored(&runtime),
+        Platform::MacOs,
+    )
+    .unwrap();
+    assert_eq!(imported.settings, stored(&runtime));
+    assert!(parts_named(&["nope".into()]).is_err());
+}
+
+#[test]
+fn an_export_plan_token_is_taken_once() {
+    let pending = Pending::default();
+    let token = pending.hold_export(PathBuf::from("/x"), vec![Part::Config]);
+    assert_eq!(pending.take_export(token + 1), None);
+    assert_eq!(
+        pending.take_export(token),
+        Some((PathBuf::from("/x"), vec![Part::Config]))
+    );
+    assert_eq!(pending.take_export(token), None);
+}
+
+#[test]
+fn change_lines_use_the_user_time_zone() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    runtime
+        .write_settings(Edit::Import(Change::AddTerm("x".into())))
+        .unwrap();
+    let change = &runtime.settings_changes(1).unwrap()[0];
+    let line = change_view(change, &TimeZone::UTC);
+    assert_eq!(line.id, change.id.to_string());
+    let expected = Timestamp::from_millisecond(change.created_at.0)
+        .unwrap()
+        .to_zoned(TimeZone::UTC)
+        .strftime("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    assert_eq!(line.at_local, expected);
+}
+
+#[test]
+fn edits_from_the_ui_deserialize_from_their_json_shape() {
+    let edit: ScreenEdit = serde_json::from_value(json!({
+        "kind": "reset",
+        "field": { "hotkey": "paste_last" }
+    }))
+    .unwrap();
+    assert_eq!(
+        edit,
+        ScreenEdit::Reset {
+            field: ScreenField::Hotkey(HotkeyName::PasteLast)
+        }
+    );
+    let edit: ScreenEdit = serde_json::from_value(json!({
+        "kind": "put_replacement",
+        "replacement": { "match": "a", "to": "b", "regex": false, "particles": true }
+    }))
+    .unwrap();
+    assert!(matches!(edit, ScreenEdit::PutReplacement { .. }));
+    let edit: ScreenEdit =
+        serde_json::from_value(json!({ "kind": "reset", "field": "language" })).unwrap();
+    assert_eq!(
+        edit,
+        ScreenEdit::Reset {
+            field: ScreenField::Language
+        }
+    );
+}

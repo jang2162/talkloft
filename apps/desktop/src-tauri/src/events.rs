@@ -122,6 +122,12 @@ pub mod route {
     pub const HISTORY: &str = "/history";
     /// 「문제 해결」: 내용 디버그 모드 상태와 진단 정보 내보내기(트레이 「내용 디버그 모드 켜짐」이 연다).
     pub const TROUBLESHOOT: &str = "/troubleshoot";
+    /// 1단계 설정 화면(config.md 「1단계 설정 화면」)의 묶음들.
+    pub const SETTINGS: &str = "/settings";
+    pub const DICTIONARY: &str = "/dictionary";
+    pub const API_KEYS: &str = "/keys";
+    /// 「가져오기·내보내기」: 가져오기, 내보내기, 변경 기록과 되돌리기.
+    pub const TRANSFER: &str = "/transfer";
     const EDIT: &str = "/edit";
     const ONBOARDING: &str = "/onboarding";
 
@@ -131,6 +137,10 @@ pub mod route {
         pub home: &'static str,
         pub history: &'static str,
         pub troubleshoot: &'static str,
+        pub settings: &'static str,
+        pub dictionary: &'static str,
+        pub api_keys: &'static str,
+        pub transfer: &'static str,
         pub edit: &'static str,
         pub onboarding: &'static str,
     }
@@ -139,6 +149,10 @@ pub mod route {
         home: HOME,
         history: HISTORY,
         troubleshoot: TROUBLESHOOT,
+        settings: SETTINGS,
+        dictionary: DICTIONARY,
+        api_keys: API_KEYS,
+        transfer: TRANSFER,
         edit: EDIT,
         onboarding: ONBOARDING,
     };

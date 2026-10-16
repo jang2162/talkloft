@@ -98,6 +98,47 @@ export const commands = {
 	/**  고른 뒤 만들기 전에 사라진 파일(보존 정리로 지워진 로그 등). */
 	skipped: string[],
 } | null, string>(__TAURI_INVOKE("export_diagnostics", { includeContentLogs })),
+	/**  화면에 보일 지금 값. 다른 프로세스(CLI)가 방금 쓴 값도 보인다. */
+	settingsScreen: () => typedError<ScreenView, string>(__TAURI_INVOKE("settings_screen")),
+	/**  칸 하나를 쓰기 경로로 저장한다. 검증에 실패하면 쓰지 않고 `rejected` 로 그 진단을 돌려준다. */
+	saveSetting: (edit: ScreenEdit) => typedError<Saved, string>(__TAURI_INVOKE("save_setting", { edit })),
+	/**  GGUF 파일을 고르게 하고 그 절대 경로를 `model_path` 로 저장한다(`model` 은 지운다). 고르지 않으면 `None`. */
+	pickSttModelFile: () => typedError<{ status: "saved"; view: ScreenView; 
+/**  저장한 뒤의 경고(사전 중복, 정규식 컴파일 실패 등)와, 저장은 했지만 실행 중 설정에 반영하지 못한 이유. */
+warnings: string[] } | { status: "rejected"; messages: string[] } | null, string>(__TAURI_INVOKE("pick_stt_model_file")),
+	/**
+	 *  내용 디버그 켜기(`hours`: 1·24)·끄기(`None`). 끝 시각을 쓰기 경로(`Edit::ContentDebug`)로 저장한다. 트레이와
+	 *  「문제 해결」 표시는 저장한 그 자리에서(`Services::write_settings` 뒤 `refresh_content_debug`) 따라간다.
+	 */
+	setContentDebug: (hours: number | null) => typedError<Saved, string>(__TAURI_INVOKE("set_content_debug", { hours })),
+	/**  API 키를 보안 저장소의 `keychain:<name>` 에 넣고 키를 다시 읽는다. */
+	setApiKey: (name: string, key: string) => typedError<ScreenView, string>(__TAURI_INVOKE("set_api_key", { name, key })),
+	deleteApiKey: (name: string) => typedError<ScreenView, string>(__TAURI_INVOKE("delete_api_key", { name })),
+	/**
+	 *  가져올 파일(`folder` 면 폴더)을 고르게 하고, 지금 저장된 값에 얹어 검증한 미리보기를 만든다. 쓰지 않는다. 고르지
+	 *  않으면 `None`.
+	 */
+	prepareSettingsImport: (folder: boolean, merge: boolean) => typedError<{
+	status: "ready",
+} & ImportPreview | 
+/**  읽기·검증에 실패했다. 오류 위치(파일·줄·키 경로). */
+{ status: "rejected"; messages: string[] } | null, string>(__TAURI_INVOKE("prepare_settings_import", { folder, merge })),
+	/**  미리보기를 확인하면 쓴다. 쓰기 경로가 지금 행을 다시 읽어 얹으므로 그사이 CLI 가 쓴 값을 덮어 잃지 않는다. */
+	applySettingsImport: (token: number) => typedError<Saved, string>(__TAURI_INVOKE("apply_settings_import", { token })),
+	/**  변경 기록(가져오기·에이전트 적용·되돌리기), 새 것부터. */
+	settingsHistory: () => typedError<ChangeView[], string>(__TAURI_INVOKE("settings_history")),
+	/**  되돌리기 미리보기. 되돌리면 검증에 실패하면 `errors` 가 있고 되돌릴 수 없다. */
+	prepareSettingsUndo: (id: string) => typedError<UndoPreview, string>(__TAURI_INVOKE("prepare_settings_undo", { id })),
+	applySettingsUndo: (id: string) => typedError<Saved, string>(__TAURI_INVOKE("apply_settings_undo", { id })),
+	/**  내보낼 폴더를 고르게 하고, 쓸 파일과 같은 이름 파일이 있는지 보인다. 쓰지 않는다. 고르지 않으면 `None`. */
+	prepareSettingsExport: (parts: string[]) => typedError<{
+	token: number,
+	/**  고른 폴더. 사용자 앞에 보이는 화면이라 그대로 싣는다. */
+	folder: string,
+	files: ExportTarget[],
+} | null, string>(__TAURI_INVOKE("prepare_settings_export", { parts })),
+	/**  고른 폴더에 쓴다. 같은 이름 파일은 `overwrite`(화면에서 보고 승인한 이름)만 덮어쓴다. 쓴 파일. */
+	applySettingsExport: (token: number, overwrite: string[]) => typedError<string[], string>(__TAURI_INVOKE("apply_settings_export", { token, overwrite })),
 };
 
 /** Events */
@@ -114,11 +155,50 @@ export const events = {
 };
 
 /* Constants */
-export const ROUTES = {"edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","troubleshoot":"/troubleshoot"} as const;
+export const ROUTES = {"api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","settings":"/settings","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
 
 /* Types */
+/**  LLM 제공자가 참조하는 API 키 하나. 값은 싣지 않는다. */
+export type ApiKeyView = {
+	name: string,
+	source: KeySource,
+	/**  이 키를 쓰는 LLM 제공자 ID. */
+	providers: string[],
+	/**  값이 있다(읽을 수 있다). */
+	present: boolean,
+};
+
 /**  마이크 음량(16 대역, 0~1). 녹음 중과 첫 실행 안내의 음량 확인에 쓴다. */
 export type AudioLevels = (number | null)[];
+
+export type CatalogChoice = {
+	id: string,
+	name: string,
+	/**  지금 양자화(없으면 그 모델의 기본 양자화) 파일의 크기. 화면 바인딩이 64비트 정수를 받지 않아 `f64` 다. */
+	size_bytes: number | null,
+	/**  한국어와 영어를 모두 받는다. */
+	korean_and_english: boolean,
+	/**  지금 기본 STT 제공자가 쓰는 모델이다(대소문자는 가리지 않는다). */
+	current: boolean,
+};
+
+/**  변경 기록 한 줄(config.md 「되돌리기」: 시각, 종류, 바뀐 몫). */
+export type ChangeView = {
+	id: string,
+	/**  사용자 시간대(`2026-10-14 15:00:00`). */
+	at_local: string,
+	/**  `import`·`agent_apply`·`undo`. */
+	source: string,
+	kinds: string[],
+};
+
+/**  몫 하나의 바뀐 것(문자열로). 키 경로는 `a.b` 꼴, 본문 전체(`prompts/rules.md`)는 빈 문자열이다. */
+export type ChangesView = {
+	added: string[],
+	changed: string[],
+	removed: string[],
+	reordered: boolean,
+};
 
 export type ClipboardReason = "focus_changed" | "focus_unknown" | "accessibility_denied" | "input_blocked" | "paste_failed";
 
@@ -170,6 +250,19 @@ export type DictationFinished = {
 /**  결과를 고친 곳(`correction.source`). */
 export type EditSource = "history_edit" | "fix_last";
 
+export type ExportPlan = {
+	token: number,
+	/**  고른 폴더. 사용자 앞에 보이는 화면이라 그대로 싣는다. */
+	folder: string,
+	files: ExportTarget[],
+};
+
+export type ExportTarget = {
+	/**  고른 폴더 기준 경로(`config.yaml`, `prompts/rules.md`). */
+	file: string,
+	exists: boolean,
+};
+
 /**  편집 창이 보일 한 건. */
 export type HistoryDetail = {
 	item: HistoryItem,
@@ -203,9 +296,33 @@ export type HotkeyFailure = {
 	error: string,
 };
 
+export type HotkeyField = {
+	action: HotkeyName,
+	/**  지금 쓰는 키(설정 표기, `right_option` 등). `None` 이면 단축키 없음. */
+	keys: string | null,
+	origin: Origin,
+};
+
+/**  화면의 전역 단축키(hotkeys-profiles.md 「전역 단축키 목록」 중 1단계 화면에 두는 다섯). */
+export type HotkeyName = "record" | "cancel" | "paste_last" | "retry_last" | "fix_last";
+
 /**  가져오기가 검증에 실패했다. 화면은 이 줄들을 오류 위치로 보인다. */
 export type ImportFailed = {
 	messages: string[],
+};
+
+export type ImportPrepared = {
+	status: "ready",
+} & ImportPreview | 
+/**  읽기·검증에 실패했다. 오류 위치(파일·줄·키 경로). */
+{ status: "rejected"; messages: string[] };
+
+export type ImportPreview = {
+	/**  확인할 때 돌려줄 표. 미리보기를 다시 만들면 앞 표는 쓸 수 없다. */
+	token: number,
+	merge: boolean,
+	parts: PartView[],
+	warnings: string[],
 };
 
 export type InputDevice = {
@@ -217,6 +334,18 @@ export type InputDevices = {
 	devices: InputDevice[],
 	/**  설정 `audio.input_device`(장치 이름 또는 `default`). */
 	configured: string,
+};
+
+export type KeySource = 
+/**  OS 보안 저장소(`keychain:<이름>`). 화면에서 넣고 지운다. */
+"keychain" | 
+/**  환경 변수(`env:<변수>`). 화면에서 넣지 않는다. */
+"env";
+
+/**  `stt.language`. `None` 이면 자동 감지. */
+export type LanguageSetting = {
+	value: string | null,
+	origin: Origin,
 };
 
 export type ModelChoice = {
@@ -314,6 +443,19 @@ export type OnboardingStep =
 /**  8. 다른 앱에서 해 보기. */
 "try_elsewhere";
 
+/**  값이 어디서 왔는가. 설정 DB에 그 키가 없으면 앱 기본값이다. `null`(「없음」·「자동 감지」)도 저장된 값이다. */
+export type Origin = "default" | "stored";
+
+export type PartView = {
+	/**  몫 이름(`config`·`profiles`·`dictionary`·`prompt_rules`·`prompt_styles`·`prompt_examples`). */
+	part: string,
+	file: string,
+	keys: ChangesView,
+	profiles: ChangesView,
+	vocabulary: ChangesView,
+	replacements: ChangesView,
+};
+
 export type Permission = "granted" | "denied" | "not_determined" | "restricted" | "not_required" | "unknown";
 
 export type PermissionKind = "accessibility" | "microphone";
@@ -395,6 +537,53 @@ export type RecordedHotkey =
 /**  Escape 를 눌렀거나 화면이 취소했다. */
 { kind: "cancelled" } | { kind: "timed_out" };
 
+export type ReplacementView = {
+	match: string,
+	to: string,
+	regex: boolean,
+	particles: boolean,
+};
+
+/**  쓰기 결과. `Rejected` 는 검증에 실패해 아무것도 쓰지 않은 것이다(칸 옆에 보인다). */
+export type Saved = { status: "saved"; view: ScreenView; 
+/**  저장한 뒤의 경고(사전 중복, 정규식 컴파일 실패 등)와, 저장은 했지만 실행 중 설정에 반영하지 못한 이유. */
+warnings: string[] } | { status: "rejected"; messages: string[] };
+
+/**  화면의 칸 하나에서 바꾼 것. */
+export type ScreenEdit = 
+/**  누른 키를 기록한 단축키. */
+{ kind: "set_hotkey"; action: HotkeyName; keys: string } | 
+/**  「없음」: `null` 을 쓴다. */
+{ kind: "no_hotkey"; action: HotkeyName } | { kind: "set_record_mode"; mode: string } | 
+/**  목록에서 고른 장치 이름. `default` 는 시스템 기본 장치다. */
+{ kind: "set_input_device"; name: string } | 
+/**  카탈로그 모델. `model_path` 는 지운다. */
+{ kind: "set_catalog_model"; id: string } | 
+/**  `ko`·`en`. `None` 이면 「자동 감지」(`null`). */
+{ kind: "set_language"; language: string | null } | 
+/**  「기본값으로」: 그 키를 지운다. */
+{ kind: "reset"; field: ScreenField } | { kind: "add_term"; term: string } | { kind: "remove_term"; term: string } | 
+/**  같은 `match` 가 있으면 그 자리에서 바꾸고 없으면 끝에 더한다. */
+{ kind: "put_replacement"; replacement: ReplacementView } | { kind: "remove_replacement"; pattern: string };
+
+/**  「기본값으로」를 누를 수 있는 칸. */
+export type ScreenField = { hotkey: HotkeyName } | "record_mode" | "input_device" | "language";
+
+export type ScreenView = {
+	hotkeys: HotkeyField[],
+	/**  `hotkeys.record.mode`(`hybrid`·`push_to_talk`·`toggle`·`double_tap`). */
+	record_mode: TextSetting,
+	/**  `audio.input_device`(장치 이름 또는 `default`). */
+	input_device: TextSetting,
+	stt: SttView,
+	language: LanguageSetting,
+	vocabulary: string[],
+	replacements: ReplacementView[],
+	api_keys: ApiKeyView[],
+	/**  저장된 설정의 경고(몫·키 경로). */
+	warnings: string[],
+};
+
 /**  화면에 보일 읽지 못한 사유. */
 export type SettingsUnreadable = {
 	/**  `corrupt`·`too_new`·`upgrade_failed`·`invalid`. */
@@ -410,6 +599,21 @@ export type StepStatus = "done" | "skipped";
 export type StepView = {
 	step: OnboardingStep,
 	status: StepStatus | null,
+};
+
+/**  `stt.providers.<stt.default>` 의 모델. `model`(카탈로그 ID)과 `model_path` 중 하나만 있다. */
+export type SttView = {
+	provider: string,
+	model: string | null,
+	/**  사용자가 고른 GGUF 파일. 사용자 앞에 보이는 화면이라 그대로 싣는다(로그에는 싣지 않는다). */
+	model_path: string | null,
+	quant: string | null,
+	catalog: CatalogChoice[],
+};
+
+export type TextSetting = {
+	value: string,
+	origin: Origin,
 };
 
 export type Todo = {
@@ -434,6 +638,14 @@ label: string }) & { detail?: never; model?: never; percent?: never; restart_sug
 ({ kind: "hotkeys_not_started"; detail: string; restart_suggested: boolean }) & { label?: never; model?: never; percent?: never } | {
 	kind: "hotkey_failed",
 } & HotkeyFailure;
+
+export type UndoPreview = {
+	change: ChangeView,
+	parts: PartView[],
+	/**  되돌리면 설정 검증에 실패한다(그 뒤 다른 몫이 바뀌었다). 있으면 되돌리지 않는다. */
+	errors: string[],
+	warnings: string[],
+};
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

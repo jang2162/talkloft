@@ -1,10 +1,14 @@
 import { useEffect, useState } from "react";
 import { commands, events, type ConfigReloaded, type Readiness, ROUTES } from "../bindings";
+import { ApiKeys } from "./ApiKeys";
+import { Dictionary } from "./Dictionary";
 import { Editor } from "./Editor";
 import { History } from "./History";
 import { hrefOf, onboardingRoute, parseRoute, readinessSummary, type Route, type Section, sectionOf } from "./logic";
 import { Onboarding } from "./Onboarding";
+import { Preferences } from "./Preferences";
 import { Badge, go, Header, ReadinessList, useReadiness } from "./shared";
+import { Transfer } from "./Transfer";
 import { Diagnostics, Troubleshoot } from "./Troubleshoot";
 
 type Unreadable = NonNullable<Awaited<ReturnType<typeof commands.settingsUnreadable>>>;
@@ -28,6 +32,10 @@ function useRoute(): Route {
 
 const NAV: { section: Section; href: string; label: string }[] = [
   { section: "home", href: hrefOf(ROUTES.home), label: "일반" },
+  { section: "settings", href: hrefOf(ROUTES.settings), label: "기본 설정" },
+  { section: "dictionary", href: hrefOf(ROUTES.dictionary), label: "사전" },
+  { section: "api_keys", href: hrefOf(ROUTES.api_keys), label: "API 키" },
+  { section: "transfer", href: hrefOf(ROUTES.transfer), label: "가져오기·내보내기" },
   { section: "history", href: hrefOf(ROUTES.history), label: "기록" },
   { section: "troubleshoot", href: hrefOf(ROUTES.troubleshoot), label: "문제 해결" },
   { section: "onboarding", href: hrefOf(ROUTES.onboarding), label: "설정 도우미" },
@@ -90,6 +98,14 @@ export function Settings() {
           <Editor id={route.id} source={route.source} />
         ) : route.section === "troubleshoot" ? (
           <Troubleshoot />
+        ) : route.section === "settings" ? (
+          <Preferences />
+        ) : route.section === "dictionary" ? (
+          <Dictionary />
+        ) : route.section === "api_keys" ? (
+          <ApiKeys />
+        ) : route.section === "transfer" ? (
+          <Transfer />
         ) : (
           <Home readiness={readiness} />
         )}
@@ -100,7 +116,7 @@ export function Settings() {
 
 /**
  * 시작할 때 설정 DB를 읽지 못해 받아쓰기를 시작하지 않은 화면(config.md 「시작할 때 설정 DB를 읽지 못하면」). 사유의 종류와
- * 선택지 셋을 보인다. 앱이 스스로 초기화하지 않는다. 꾸밈은 설정 화면 작업(구현 안내 작업 12)이 한다.
+ * 선택지 셋을 보인다. 앱이 스스로 초기화하지 않는다.
  */
 function SettingsUnreadable({ info }: { info: Unreadable }) {
   const [busy, setBusy] = useState(false);
@@ -173,8 +189,10 @@ function Home({ readiness }: { readiness: Readiness | null }) {
 
       <h2>설정</h2>
       <p>
-        설정은 앱 안에 저장돼요. 화면이 아직 없는 설정은 <code>talkloft settings export --output &lt;폴더&gt;</code> 로 내보내 고친
-        뒤 <code>talkloft settings import &lt;폴더&gt; --yes</code> 로 넣어요. 앱이 켜져 있으면 2초 안에 반영해요.
+        설정은 앱 안에 저장돼요. 단축키·장치·모델·언어는 <a href={hrefOf(ROUTES.settings)}>기본 설정</a>, 용어와 치환 규칙은{" "}
+        <a href={hrefOf(ROUTES.dictionary)}>사전</a>에서 바꿔요. 화면이 없는 설정은{" "}
+        <a href={hrefOf(ROUTES.transfer)}>가져오기·내보내기</a>에서 내보내 고친 뒤 가져와요. <code>talkloft settings</code> 로 바꿔도
+        앱이 2초 안에 반영해요.
       </p>
       {changed && (
         <div className={`callout tone-${changed.applied ? (changed.messages.length ? "warn" : "ok") : "error"}`} role="status">

@@ -25,10 +25,22 @@ export function fromResult<T>(r: { status: "ok"; data: T } | { status: "error"; 
 }
 
 /** 탐색 막대의 절. 편집 창은 「기록」 절 안이다. */
-export type Section = "home" | "history" | "troubleshoot" | "onboarding";
+export type Section =
+  | "home"
+  | "settings"
+  | "dictionary"
+  | "api_keys"
+  | "transfer"
+  | "history"
+  | "troubleshoot"
+  | "onboarding";
 
 export type Route =
   | { section: "home" }
+  | { section: "settings" }
+  | { section: "dictionary" }
+  | { section: "api_keys" }
+  | { section: "transfer" }
   | { section: "history" }
   | { section: "edit"; id: string; source: "history_edit" | "fix_last" }
   | { section: "troubleshoot" }
@@ -49,6 +61,10 @@ export const onboardingRoute = (step: OnboardingStep) => `${ROUTES.onboarding}/$
 export function parseRoute(hash: string): Route {
   const [section = "", ...rest] = hash.replace(/^#/, "").split("/").filter(Boolean);
   if (section === first(ROUTES.history)) return { section: "history" };
+  if (section === first(ROUTES.settings)) return { section: "settings" };
+  if (section === first(ROUTES.dictionary)) return { section: "dictionary" };
+  if (section === first(ROUTES.api_keys)) return { section: "api_keys" };
+  if (section === first(ROUTES.transfer)) return { section: "transfer" };
   if (section === first(ROUTES.troubleshoot)) return { section: "troubleshoot" };
   if (section === first(ROUTES.onboarding)) return { section: "onboarding", step: rest[0] ?? null };
   if (section === first(ROUTES.edit)) {

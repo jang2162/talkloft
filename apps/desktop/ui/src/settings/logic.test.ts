@@ -31,11 +31,16 @@ test("src-tauri 가 여는 경로(바인딩 ROUTES)마다 그 화면이 열린�
   assert.deepEqual(parseRoute(hrefOf(ROUTES.home)), { section: "home" });
   assert.deepEqual(parseRoute(hrefOf(ROUTES.history)), { section: "history" });
   assert.deepEqual(parseRoute(hrefOf(ROUTES.troubleshoot)), { section: "troubleshoot" });
+  // 1단계 설정 화면의 묶음(config.md 「1단계 설정 화면」).
+  assert.deepEqual(parseRoute(hrefOf(ROUTES.settings)), { section: "settings" });
+  assert.deepEqual(parseRoute(hrefOf(ROUTES.dictionary)), { section: "dictionary" });
+  assert.deepEqual(parseRoute(hrefOf(ROUTES.api_keys)), { section: "api_keys" });
+  assert.deepEqual(parseRoute(hrefOf(ROUTES.transfer)), { section: "transfer" });
   assert.deepEqual(parseRoute(hrefOf(ROUTES.onboarding)), { section: "onboarding", step: null });
   assert.deepEqual(parseRoute(hrefOf(onboardingRoute("model"))), { section: "onboarding", step: "model" });
   assert.deepEqual(parseRoute(hrefOf(editRoute("01ABC", "fix_last"))), { section: "edit", id: "01ABC", source: "fix_last" });
   // 일반 말고는 모두 다른 화면이다(한 경로가 일반으로 떨어지면 메뉴가 엉뚱한 화면을 연다).
-  for (const key of ["history", "troubleshoot", "onboarding", "edit"]) {
+  for (const key of ["history", "troubleshoot", "onboarding", "edit", "settings", "dictionary", "api_keys", "transfer"]) {
     assert.notEqual(ROUTES[key], ROUTES.home, key);
   }
 });

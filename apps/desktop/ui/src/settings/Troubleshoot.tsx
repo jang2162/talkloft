@@ -7,9 +7,11 @@ import {
   type DiagnosticsPreview,
 } from "../bindings";
 import { fromResult, type Load } from "./logic";
+import { contentDebugView } from "./screen";
 import { ErrorState, Header, Loading } from "./shared";
+import { SaveNote, type SaveResult } from "./useScreen";
 
-/** 「문제 해결」(logging.md): 내용 디버그 모드 상태와 진단 정보 내보내기. */
+/** 「문제 해결」(logging.md, 1단계 설정 화면의 「로그·진단」): 내용 디버그 켜기·끄기와 진단 정보 내보내기. */
 export function Troubleshoot() {
   return (
     <section>
@@ -39,24 +41,46 @@ function ContentDebug() {
   );
 }
 
+/**
+ * 켜기(1시간·24시간)는 지금 시각에 고른 시간을 더한 끝 시각을, 끄기는 지금 시각을 `logging.content_debug_until` 에
+ * 쓰기 경로로 저장한다. 바뀐 상태는 `content-debug-status` 이벤트로 오고 트레이도 같은 때 바뀐다.
+ */
 function ContentDebugBody({ status }: { status: ContentDebugStatus }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<SaveResult | null>(null);
+  const view = contentDebugView(status);
+  const press = (hours: number | null) => {
+    setBusy(true);
+    void commands.setContentDebug(hours).then((r) => {
+      setBusy(false);
+      const saved = r.status === "ok" ? r.data : r;
+      // 저장했으면 상태 문구가 알린다. 저장하지 못했을 때만 그 이유를 버튼 옆에 둔다.
+      setResult(saved.status === "saved" && saved.warnings.length === 0 ? null : saved);
+    });
+  };
   return (
     <>
-      {status.unavailable ? (
-        <p className="callout tone-warn">로그를 걸지 못해 쓸 수 없어요.</p>
-      ) : status.active ? (
-        <p className="callout tone-warn">
-          켜져 있어요. {status.until_local}까지 받아쓴 내용을 별도 로그 파일에 남겨요.
-        </p>
-      ) : (
-        <p>꺼져 있어요. 받아쓴 내용은 로그에 남지 않아요.</p>
-      )}
-      {/* 켜기·끄기 버튼은 구현 안내 작업 14 가 쓰기 경로(`Edit::ContentDebug`)로 만든다. 그때까지는 내보내 고친 뒤 가져온다. */}
+      <p className={`callout tone-${view.tone}`} role="status">
+        {view.text}
+      </p>
+      <div className="actions">
+        <button type="button" disabled={busy || !view.canTurnOn} onClick={() => press(1)}>
+          1시간 켜기
+        </button>
+        <button type="button" className="secondary" disabled={busy || !view.canTurnOn} onClick={() => press(24)}>
+          24시간 켜기
+        </button>
+        {view.canTurnOff && (
+          <button type="button" className="secondary" disabled={busy} onClick={() => press(null)}>
+            끄기
+          </button>
+        )}
+      </div>
+      <SaveNote result={result} />
       <p className="meta">
-        켜려면 <code>talkloft settings export</code> 로 내보낸 <code>config.yaml</code> 의 <code>{status.key}</code> 에 끝나는
-        시각을 적고(예: <code>"2026-10-14T15:00:00+09:00"</code>, 1시간이나 24시간 뒤) <code>talkloft settings import</code> 로
-        넣으세요. 끄려면 <code>null</code> 로 되돌려 넣어요. 시각이 지나면 저절로 꺼지고, 내용 로그는 꺼진 뒤 24시간이 지나면
-        지워져요.
+        켜져 있는 동안 받아쓴 내용을 <code>logs/content-날짜.log</code> 에만 따로 남기고, 트레이 아이콘에 빨간 점을 붙여요. 정한
+        시간이 지나면 저절로 꺼지고, 내용 로그는 꺼진 뒤 24시간이 지나면 지워져요. 창 제목·클립보드·API 키는 켜져 있어도 남기지
+        않아요.
       </p>
     </>
   );

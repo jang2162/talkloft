@@ -3,6 +3,7 @@
 //! - [`dictation`]: 받아쓰기 흐름. OS·Tauri 는 trait 뒤에 있어 가짜로 시험한다.
 //! - [`shell`]: Tauri 쪽 조립 — 실제 포트, 녹음 알약 창, 트레이, 설정 DB 감시, 준비 상태.
 //! - [`settings_db`]: 시작할 때 설정 DB를 읽지 못했을 때의 선택지(초기화, YAML 가져오기, 진단 정보).
+//! - [`settings_screen`]: 1단계 설정 화면(칸마다 쓰기 경로로 저장, 가져오기·내보내기·되돌리기, API 키, 내용 디버그 버튼).
 //! - [`commands`], [`events`]: 화면(React)과 주고받는 것. 타입은 [`specta_builder`] 가 `ui/src/bindings.ts` 로 낸다.
 
 pub mod commands;
@@ -16,6 +17,7 @@ pub mod onboarding;
 pub mod readiness;
 pub mod reload;
 pub mod settings_db;
+pub mod settings_screen;
 pub mod shell;
 
 use tauri::{Manager, RunEvent};
@@ -60,6 +62,19 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::content_debug_status,
             commands::diagnostics_preview,
             commands::export_diagnostics,
+            settings_screen::commands::settings_screen,
+            settings_screen::commands::save_setting,
+            settings_screen::commands::pick_stt_model_file,
+            settings_screen::commands::set_content_debug,
+            settings_screen::commands::set_api_key,
+            settings_screen::commands::delete_api_key,
+            settings_screen::commands::prepare_settings_import,
+            settings_screen::commands::apply_settings_import,
+            settings_screen::commands::settings_history,
+            settings_screen::commands::prepare_settings_undo,
+            settings_screen::commands::apply_settings_undo,
+            settings_screen::commands::prepare_settings_export,
+            settings_screen::commands::apply_settings_export,
         ])
         .events(collect_events![
             events::PillState,
@@ -94,6 +109,7 @@ pub fn run() {
     #[cfg(target_os = "macos")]
     let app = app.plugin(tauri_plugin_global_shortcut::Builder::new().build());
     app.manage(shell::Shell::default())
+        .manage(settings_screen::Pending::default())
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);

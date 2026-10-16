@@ -43,6 +43,8 @@ anyhow.workspace = true
 thiserror.workspace = true
 # 모델을 받기 전에 남은 디스크 공간을 보여 준다(onboarding.md 「STT 모델 추천」).
 fs4.workspace = true
+# 설정 창에서 넣은 API 키를 보안 저장소로 넘길 때까지 감싸 둔다(로그·오류 문구에 나가지 않는다).
+secrecy.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # 녹음 알약을 키 윈도로 만들지 않고 앞에 띄운다(`orderFrontRegardless`). 기기 메모리(`sysctl hw.memsize`).

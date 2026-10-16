@@ -1,0 +1,332 @@
+//! 설정 화면이 부르는 명령. 값을 만드는 일은 부모 모듈(Tauri 밖)이 하고, 여기는 대화 상자·`Services`·쥔 미리보기를
+//! 잇는다. 설정 DB를 읽고 쓰는 일은 `busy_timeout`(최대 5초)까지 기다릴 수 있어 모두 [`blocking`] 으로 돌린다.
+//!
+//! 오류는 사람이 읽는 문장이다. API 키 값은 받자마자 `SecretString` 으로 감싸고 로그·오류 문구에 넣지 않는다.
+
+use std::sync::Arc;
+
+use jiff::tz::TimeZone;
+use secrecy::SecretString;
+use talkloft_runtime::settings::{Edit, LoadedSettings};
+use talkloft_store::SettingsChangeId;
+use tauri::State;
+
+use super::{
+    ChangeView, ExportPlan, ImportPrepared, ImportPreview, Pending, Saved, ScreenEdit, ScreenView,
+    UndoPreview,
+};
+use crate::commands::{blocking, services};
+use crate::shell::{Services, Shell};
+
+type Result<T> = std::result::Result<T, String>;
+
+fn stored(services: &Services) -> Result<LoadedSettings> {
+    services
+        .runtime
+        .stored_settings()
+        .map_err(|e| e.to_string())
+}
+
+fn view(services: &Services) -> Result<ScreenView> {
+    Ok(super::screen_view(
+        &stored(services)?,
+        services.runtime.secrets(),
+    ))
+}
+
+fn write(services: &Services, edit: Edit) -> Result<Saved> {
+    super::save(|e| services.write_settings(e), edit, || view(services))
+}
+
+/// 화면에 보일 지금 값. 다른 프로세스(CLI)가 방금 쓴 값도 보인다.
+#[tauri::command]
+#[specta::specta]
+pub async fn settings_screen(shell: State<'_, Shell>) -> Result<ScreenView> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || view(&services)).await?
+}
+
+/// 칸 하나를 쓰기 경로로 저장한다. 검증에 실패하면 쓰지 않고 `rejected` 로 그 진단을 돌려준다.
+#[tauri::command]
+#[specta::specta]
+pub async fn save_setting(shell: State<'_, Shell>, edit: ScreenEdit) -> Result<Saved> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let loaded = stored(&services)?;
+        match super::change_for(&edit, &loaded, services.platform) {
+            Ok(change) => write(&services, Edit::Screen(change)),
+            Err(messages) => Ok(Saved::Rejected { messages }),
+        }
+    })
+    .await?
+}
+
+/// GGUF 파일을 고르게 하고 그 절대 경로를 `model_path` 로 저장한다(`model` 은 지운다). 고르지 않으면 `None`.
+#[tauri::command]
+#[specta::specta]
+pub async fn pick_stt_model_file(
+    app: tauri::AppHandle,
+    shell: State<'_, Shell>,
+) -> Result<Option<Saved>> {
+    use tauri_plugin_dialog::DialogExt;
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let Some(picked) = app
+            .dialog()
+            .file()
+            .set_title("STT 모델 파일 고르기")
+            .add_filter("GGUF 모델", &["gguf"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = picked.into_path().map_err(|e| e.to_string())?;
+        match super::model_file_change(&path) {
+            Ok(change) => write(&services, Edit::Screen(change)).map(Some),
+            Err(messages) => Ok(Some(Saved::Rejected { messages })),
+        }
+    })
+    .await?
+}
+
+/// 내용 디버그 켜기(`hours`: 1·24)·끄기(`None`). 끝 시각을 쓰기 경로(`Edit::ContentDebug`)로 저장한다. 트레이와
+/// 「문제 해결」 표시는 저장한 그 자리에서(`Services::write_settings` 뒤 `refresh_content_debug`) 따라간다.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_content_debug(shell: State<'_, Shell>, hours: Option<i32>) -> Result<Saved> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let change = super::content_debug_change(
+            hours.map(i64::from),
+            jiff::Timestamp::now(),
+            &TimeZone::system(),
+        )?;
+        write(&services, Edit::ContentDebug(change))
+    })
+    .await?
+}
+
+/// API 키를 보안 저장소의 `keychain:<name>` 에 넣고 키를 다시 읽는다.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_api_key(shell: State<'_, Shell>, name: String, key: String) -> Result<ScreenView> {
+    let key = SecretString::from(key);
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        services
+            .runtime
+            .secrets()
+            .set_api_key(&name, key)
+            .map_err(|e| e.to_string())?;
+        tracing::info!("api key stored");
+        services.reload_keys();
+        view(&services)
+    })
+    .await?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_api_key(shell: State<'_, Shell>, name: String) -> Result<ScreenView> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        services
+            .runtime
+            .secrets()
+            .delete_api_key(&name)
+            .map_err(|e| e.to_string())?;
+        tracing::info!("api key deleted");
+        services.reload_keys();
+        view(&services)
+    })
+    .await?
+}
+
+// --- 가져오기·내보내기·되돌리기 --------------------------------------------------------------------
+
+/// 가져올 파일(`folder` 면 폴더)을 고르게 하고, 지금 저장된 값에 얹어 검증한 미리보기를 만든다. 쓰지 않는다. 고르지
+/// 않으면 `None`.
+#[tauri::command]
+#[specta::specta]
+pub async fn prepare_settings_import(
+    app: tauri::AppHandle,
+    shell: State<'_, Shell>,
+    pending: State<'_, Pending>,
+    folder: bool,
+    merge: bool,
+) -> Result<Option<ImportPrepared>> {
+    use tauri_plugin_dialog::DialogExt;
+    let services = Arc::clone(services(&shell)?);
+    let prepared = blocking(move || -> Result<Option<_>> {
+        let picker = app.dialog().file().set_title("가져올 설정");
+        let picked = if folder {
+            picker.blocking_pick_folder().map(|p| vec![p])
+        } else {
+            picker
+                .add_filter("talkloft 설정", &["yaml", "md"])
+                .blocking_pick_files()
+        };
+        let Some(picked) = picked else {
+            return Ok(None);
+        };
+        let paths = picked
+            .into_iter()
+            .map(|p| p.into_path().map_err(|e| e.to_string()))
+            .collect::<Result<Vec<_>>>()?;
+        let stored = stored(&services)?;
+        Ok(Some(super::prepare_import(
+            &paths,
+            merge,
+            &stored.settings,
+            services.platform,
+        )))
+    })
+    .await??;
+    Ok(prepared.map(|prepared| match prepared {
+        Ok(imported) => ImportPrepared::Ready(ImportPreview {
+            parts: super::preview_view(&imported.preview),
+            warnings: super::lines(&imported.warnings),
+            merge,
+            token: pending.hold_import(imported.change),
+        }),
+        Err(messages) => ImportPrepared::Rejected { messages },
+    }))
+}
+
+/// 미리보기를 확인하면 쓴다. 쓰기 경로가 지금 행을 다시 읽어 얹으므로 그사이 CLI 가 쓴 값을 덮어 잃지 않는다.
+#[tauri::command]
+#[specta::specta]
+pub async fn apply_settings_import(
+    shell: State<'_, Shell>,
+    pending: State<'_, Pending>,
+    token: u32,
+) -> Result<Saved> {
+    let change = pending
+        .take_import(token)
+        .ok_or("미리보기가 바뀌었다. 파일을 다시 고른다")?;
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let saved = write(&services, Edit::Import(change));
+        tracing::info!(
+            written = matches!(saved, Ok(Saved::Saved { .. })),
+            "settings imported"
+        );
+        saved
+    })
+    .await?
+}
+
+/// 변경 기록(가져오기·에이전트 적용·되돌리기), 새 것부터.
+#[tauri::command]
+#[specta::specta]
+pub async fn settings_history(shell: State<'_, Shell>) -> Result<Vec<ChangeView>> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let changes = services
+            .runtime
+            .settings_changes(talkloft_store::SETTINGS_CHANGE_KEEP)
+            .map_err(|e| e.to_string())?;
+        let tz = TimeZone::system();
+        Ok(changes.iter().map(|c| super::change_view(c, &tz)).collect())
+    })
+    .await?
+}
+
+fn change_id(id: &str) -> Result<SettingsChangeId> {
+    id.parse()
+        .map_err(|_| format!("`{id}` 는 변경 기록 ID 가 아니다"))
+}
+
+/// 되돌리기 미리보기. 되돌리면 검증에 실패하면 `errors` 가 있고 되돌릴 수 없다.
+#[tauri::command]
+#[specta::specta]
+pub async fn prepare_settings_undo(shell: State<'_, Shell>, id: String) -> Result<UndoPreview> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let id = change_id(&id)?;
+        let record = services
+            .runtime
+            .settings_change(&id)
+            .map_err(|e| e.to_string())?
+            .ok_or("그 변경 기록이 없다(최근 50개만 남는다)")?;
+        super::undo_preview_view(
+            &stored(&services)?.settings,
+            record,
+            services.platform,
+            &TimeZone::system(),
+        )
+    })
+    .await?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn apply_settings_undo(shell: State<'_, Shell>, id: String) -> Result<Saved> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let id = change_id(&id)?;
+        let saved = write(&services, Edit::Undo(id));
+        tracing::info!(
+            written = matches!(saved, Ok(Saved::Saved { .. })),
+            "settings change undone"
+        );
+        saved
+    })
+    .await?
+}
+
+/// 내보낼 폴더를 고르게 하고, 쓸 파일과 같은 이름 파일이 있는지 보인다. 쓰지 않는다. 고르지 않으면 `None`.
+#[tauri::command]
+#[specta::specta]
+pub async fn prepare_settings_export(
+    app: tauri::AppHandle,
+    shell: State<'_, Shell>,
+    pending: State<'_, Pending>,
+    parts: Vec<String>,
+) -> Result<Option<ExportPlan>> {
+    use tauri_plugin_dialog::DialogExt;
+    let parts = super::parts_named(&parts)?;
+    let services = Arc::clone(services(&shell)?);
+    let picked = blocking(move || -> Result<Option<_>> {
+        let Some(folder) = app
+            .dialog()
+            .file()
+            .set_title("설정을 내보낼 폴더")
+            .blocking_pick_folder()
+        else {
+            return Ok(None);
+        };
+        let folder = folder.into_path().map_err(|e| e.to_string())?;
+        let files = super::export_files(&stored(&services)?.settings, &parts, services.platform);
+        let targets = super::export_targets(&folder, &files);
+        Ok(Some((folder, parts, targets)))
+    })
+    .await??;
+    Ok(picked.map(|(folder, parts, files)| ExportPlan {
+        folder: folder.display().to_string(),
+        files,
+        token: pending.hold_export(folder, parts),
+    }))
+}
+
+/// 고른 폴더에 쓴다. 같은 이름 파일은 `overwrite`(화면에서 보고 승인한 이름)만 덮어쓴다. 쓴 파일.
+#[tauri::command]
+#[specta::specta]
+pub async fn apply_settings_export(
+    shell: State<'_, Shell>,
+    pending: State<'_, Pending>,
+    token: u32,
+    overwrite: Vec<String>,
+) -> Result<Vec<String>> {
+    let (folder, parts) = pending
+        .take_export(token)
+        .ok_or("내보내기 계획이 바뀌었다. 폴더를 다시 고른다")?;
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let files = super::export_files(&stored(&services)?.settings, &parts, services.platform);
+        let written = super::write_export(&folder, &files, &overwrite)?;
+        tracing::info!(files = written.len(), "settings exported");
+        Ok(written)
+    })
+    .await?
+}

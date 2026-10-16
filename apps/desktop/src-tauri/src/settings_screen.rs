@@ -1,0 +1,908 @@
+//! 1단계 설정 화면(config.md 「1단계 설정 화면」): 기본 항목(단축키·입력 장치·STT 모델·언어), 사전, API 키,
+//! 가져오기·내보내기와 되돌리기, 그리고 「문제 해결」의 내용 디버그 켜기·끄기(logging.md 「내용 디버그 모드」).
+//!
+//! 칸 하나를 바꾸면 그 값 하나를 바꿀 것([`Change`])으로 만들어 쓰기 경로(`Edit::Screen`)로 저장한다. 검증에 실패하면
+//! 아무것도 쓰지 않고 진단 줄(몫·키 경로)을 돌려준다 — 화면이 그 칸 옆에 보인다. 「기본값으로」는 키를 지우고,
+//! 「자동 감지」·「없음」은 `null` 을 쓴다(config.md 「기본 설정」). 앱이 사용자가 바꾸지 않은 키를 함께 바꾸지 않는다.
+//!
+//! 여기는 Tauri 밖 부분이다(시험이 임시 폴더의 `Runtime` 으로 부른다). 대화 상자와 `Services` 는 `commands` 가 잇는다.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use specta::Type;
+use talkloft_config::settings::{
+    Change, Changes, Entry, ExportFile, ExportOptions, ImportMode, ImportOptions, Imported, Part,
+    PartPreview, Preview, Settings, SttModel, export, import, read_import_files,
+};
+use talkloft_config::{Diagnostic, KeyPath, Platform, SecretRef};
+use talkloft_engine::catalog::Catalog;
+use talkloft_runtime::settings::{Edit, LoadedSettings, WriteError, undo_preview};
+use talkloft_runtime::{Secrets, SettingsWriteError, SettingsWritten};
+use talkloft_store::SettingsChange;
+
+// --- 화면에 보일 값 --------------------------------------------------------------------------
+
+/// 값이 어디서 왔는가. 설정 DB에 그 키가 없으면 앱 기본값이다. `null`(「없음」·「자동 감지」)도 저장된 값이다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    Default,
+    Stored,
+}
+
+/// 화면의 전역 단축키(hotkeys-profiles.md 「전역 단축키 목록」 중 1단계 화면에 두는 다섯).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum HotkeyName {
+    Record,
+    Cancel,
+    PasteLast,
+    RetryLast,
+    FixLast,
+}
+
+impl HotkeyName {
+    pub const ALL: [Self; 5] = [
+        Self::Record,
+        Self::Cancel,
+        Self::PasteLast,
+        Self::RetryLast,
+        Self::FixLast,
+    ];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Record => "record",
+            Self::Cancel => "cancel",
+            Self::PasteLast => "paste_last",
+            Self::RetryLast => "retry_last",
+            Self::FixLast => "fix_last",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct HotkeyField {
+    pub action: HotkeyName,
+    /// 지금 쓰는 키(설정 표기, `right_option` 등). `None` 이면 단축키 없음.
+    pub keys: Option<String>,
+    pub origin: Origin,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct TextSetting {
+    pub value: String,
+    pub origin: Origin,
+}
+
+/// `stt.language`. `None` 이면 자동 감지.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct LanguageSetting {
+    pub value: Option<String>,
+    pub origin: Origin,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct CatalogChoice {
+    pub id: String,
+    pub name: String,
+    /// 지금 양자화(없으면 그 모델의 기본 양자화) 파일의 크기. 화면 바인딩이 64비트 정수를 받지 않아 `f64` 다.
+    pub size_bytes: Option<f64>,
+    /// 한국어와 영어를 모두 받는다.
+    pub korean_and_english: bool,
+    /// 지금 기본 STT 제공자가 쓰는 모델이다(대소문자는 가리지 않는다).
+    pub current: bool,
+}
+
+/// `stt.providers.<stt.default>` 의 모델. `model`(카탈로그 ID)과 `model_path` 중 하나만 있다.
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct SttView {
+    pub provider: String,
+    pub model: Option<String>,
+    /// 사용자가 고른 GGUF 파일. 사용자 앞에 보이는 화면이라 그대로 싣는다(로그에는 싣지 않는다).
+    pub model_path: Option<String>,
+    pub quant: Option<String>,
+    pub catalog: Vec<CatalogChoice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ReplacementView {
+    #[serde(rename = "match")]
+    pub pattern: String,
+    pub to: String,
+    pub regex: bool,
+    pub particles: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum KeySource {
+    /// OS 보안 저장소(`keychain:<이름>`). 화면에서 넣고 지운다.
+    Keychain,
+    /// 환경 변수(`env:<변수>`). 화면에서 넣지 않는다.
+    Env,
+}
+
+/// LLM 제공자가 참조하는 API 키 하나. 값은 싣지 않는다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ApiKeyView {
+    pub name: String,
+    pub source: KeySource,
+    /// 이 키를 쓰는 LLM 제공자 ID.
+    pub providers: Vec<String>,
+    /// 값이 있다(읽을 수 있다).
+    pub present: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct ScreenView {
+    pub hotkeys: Vec<HotkeyField>,
+    /// `hotkeys.record.mode`(`hybrid`·`push_to_talk`·`toggle`·`double_tap`).
+    pub record_mode: TextSetting,
+    /// `audio.input_device`(장치 이름 또는 `default`).
+    pub input_device: TextSetting,
+    pub stt: SttView,
+    pub language: LanguageSetting,
+    pub vocabulary: Vec<String>,
+    pub replacements: Vec<ReplacementView>,
+    pub api_keys: Vec<ApiKeyView>,
+    /// 저장된 설정의 경고(몫·키 경로).
+    pub warnings: Vec<String>,
+}
+
+/// 저장된 값과 그것을 채워 검증한 설정으로 화면 값을 만든다. 키가 있는지는 `secrets` 로 읽어 본다(값은 버린다).
+pub fn screen_view(loaded: &LoadedSettings, secrets: &Secrets) -> ScreenView {
+    let stored = &loaded.settings.config;
+    let config = &loaded.set.config;
+    let has = |dotted: &str| stored_at(stored, dotted).is_some();
+
+    let hotkeys = HotkeyName::ALL
+        .into_iter()
+        .map(|action| {
+            let binding = match action {
+                HotkeyName::Record => &config.hotkeys.record,
+                HotkeyName::Cancel => &config.hotkeys.cancel,
+                HotkeyName::PasteLast => &config.hotkeys.paste_last,
+                HotkeyName::RetryLast => &config.hotkeys.retry_last,
+                HotkeyName::FixLast => &config.hotkeys.fix_last,
+            };
+            let stored = match action {
+                // 녹음 단축키는 맵(`{ keys, mode }`)이면 `keys` 가 있어야 키를 정한 것이다.
+                HotkeyName::Record => match stored_at(stored, "hotkeys.record") {
+                    Some(Value::Object(map)) => map.contains_key("keys"),
+                    Some(_) => true,
+                    None => false,
+                },
+                other => has(&format!("hotkeys.{}", other.key())),
+            };
+            HotkeyField {
+                action,
+                keys: binding.as_ref().and_then(|b| b.keys.clone()),
+                origin: origin(stored),
+            }
+        })
+        .collect();
+
+    let mode = config
+        .hotkeys
+        .record
+        .as_ref()
+        .map(|b| b.mode)
+        .unwrap_or_default();
+    let record_mode = TextSetting {
+        value: serde_json::to_value(mode)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default(),
+        origin: origin(has("hotkeys.record.mode")),
+    };
+
+    let provider = config.stt.default.clone();
+    let definition = config.stt.providers.get(&provider);
+    let quant = definition.and_then(|p| p.quant.clone());
+    let model = definition.and_then(|p| p.model.clone());
+    let catalog = Catalog::builtin()
+        .models
+        .iter()
+        .map(|m| {
+            let file = quant
+                .as_deref()
+                .and_then(|q| m.files.iter().find(|f| f.quant.eq_ignore_ascii_case(q)))
+                .or_else(|| m.file(None));
+            let speaks = |code: &str| m.languages.iter().any(|l| l == code);
+            CatalogChoice {
+                id: m.id.clone(),
+                name: m.name.clone(),
+                size_bytes: file.map(|f| f.size_bytes as f64),
+                korean_and_english: speaks("ko") && speaks("en"),
+                current: model
+                    .as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(&m.id)),
+            }
+        })
+        .collect();
+
+    ScreenView {
+        hotkeys,
+        record_mode,
+        input_device: TextSetting {
+            value: config.audio.input_device.clone(),
+            origin: origin(has("audio.input_device")),
+        },
+        stt: SttView {
+            provider,
+            model,
+            model_path: definition.and_then(|p| p.model_path.clone()),
+            quant,
+            catalog,
+        },
+        language: LanguageSetting {
+            value: config.stt.language.clone(),
+            origin: origin(has("stt.language")),
+        },
+        vocabulary: loaded.set.dictionary.vocabulary.clone(),
+        replacements: loaded
+            .set
+            .dictionary
+            .replacements
+            .iter()
+            .map(|r| ReplacementView {
+                pattern: r.pattern.clone(),
+                to: r.to.clone(),
+                regex: r.regex,
+                particles: r.particles,
+            })
+            .collect(),
+        api_keys: api_keys(&loaded.set.config, secrets),
+        warnings: lines(&loaded.warnings),
+    }
+}
+
+fn origin(stored: bool) -> Origin {
+    if stored {
+        Origin::Stored
+    } else {
+        Origin::Default
+    }
+}
+
+/// 저장된 기기 설정에서 `a.b.c` 자리의 값. 키가 없으면 `None`(값이 `null` 이면 `Some(Null)`).
+fn stored_at<'a>(document: &'a Map<String, Value>, dotted: &str) -> Option<&'a Value> {
+    let mut parts = dotted.split('.');
+    let mut value = document.get(parts.next()?)?;
+    for part in parts {
+        value = value.as_object()?.get(part)?;
+    }
+    Some(value)
+}
+
+/// LLM 제공자가 참조하는 키를 이름별로 모은다. 값은 읽어 보기만 하고 버린다.
+fn api_keys(config: &talkloft_config::Config, secrets: &Secrets) -> Vec<ApiKeyView> {
+    let mut keys: Vec<(SecretRef, ApiKeyView)> = Vec::new();
+    for (id, provider) in &config.llm.providers {
+        let Some(reference) = &provider.api_key else {
+            continue;
+        };
+        if let Some((_, view)) = keys.iter_mut().find(|(r, _)| r == reference) {
+            view.providers.push(id.clone());
+            continue;
+        }
+        let (name, source) = match reference {
+            SecretRef::Keychain(name) => (name.clone(), KeySource::Keychain),
+            SecretRef::Env(name) => (name.clone(), KeySource::Env),
+        };
+        let view = ApiKeyView {
+            name,
+            source,
+            providers: vec![id.clone()],
+            present: secrets.resolve(reference).is_ok(),
+        };
+        keys.push((reference.clone(), view));
+    }
+    keys.into_iter().map(|(_, view)| view).collect()
+}
+
+// --- 칸 하나 바꾸기 ---------------------------------------------------------------------------
+
+/// 「기본값으로」를 누를 수 있는 칸.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenField {
+    Hotkey(HotkeyName),
+    RecordMode,
+    InputDevice,
+    Language,
+}
+
+/// 화면의 칸 하나에서 바꾼 것.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScreenEdit {
+    /// 누른 키를 기록한 단축키.
+    SetHotkey {
+        action: HotkeyName,
+        keys: String,
+    },
+    /// 「없음」: `null` 을 쓴다.
+    NoHotkey {
+        action: HotkeyName,
+    },
+    SetRecordMode {
+        mode: String,
+    },
+    /// 목록에서 고른 장치 이름. `default` 는 시스템 기본 장치다.
+    SetInputDevice {
+        name: String,
+    },
+    /// 카탈로그 모델. `model_path` 는 지운다.
+    SetCatalogModel {
+        id: String,
+    },
+    /// `ko`·`en`. `None` 이면 「자동 감지」(`null`).
+    SetLanguage {
+        language: Option<String>,
+    },
+    /// 「기본값으로」: 그 키를 지운다.
+    Reset {
+        field: ScreenField,
+    },
+    AddTerm {
+        term: String,
+    },
+    RemoveTerm {
+        term: String,
+    },
+    /// 같은 `match` 가 있으면 그 자리에서 바꾸고 없으면 끝에 더한다.
+    PutReplacement {
+        replacement: ReplacementView,
+    },
+    RemoveReplacement {
+        pattern: String,
+    },
+}
+
+/// 칸에서 바꾼 것을 쓰기 경로의 바꿀 것으로. 화면에서 바로 알 수 있는 오류(읽지 못하는 단축키 표기, 그 모델에 없는
+/// 양자화, 빈 값)는 여기서 거른다. 겹침·참조 같은 설정 전체 검증은 쓰기 경로가 한다.
+pub fn change_for(
+    edit: &ScreenEdit,
+    loaded: &LoadedSettings,
+    platform: Platform,
+) -> Result<Change, Vec<String>> {
+    let stored = &loaded.settings.config;
+    let set = |dotted: &str, value: Value| Change::SetKey {
+        path: KeyPath::parse(dotted),
+        value,
+    };
+    let remove = |dotted: &str| Change::RemoveKey {
+        path: KeyPath::parse(dotted),
+    };
+    let refuse =
+        |dotted: &str, message: String| Err(vec![format!("config: error: {dotted}: {message}")]);
+    // 녹음 단축키는 맵(`{ keys, mode }`)이면 그 안의 `keys` 를, 문자열·`null`·없음이면 맵으로 바꿔 쓴다. 문자열 꼴의
+    // 방식은 기본값이라 `{ keys }` 로 바꿔도 뜻이 같다.
+    let record = stored_at(stored, "hotkeys.record");
+    let record_keys = |value: Value| match record {
+        Some(Value::Object(_)) => set("hotkeys.record.keys", value),
+        _ => set("hotkeys.record", json!({ "keys": value })),
+    };
+
+    Ok(match edit {
+        ScreenEdit::SetHotkey { action, keys } => {
+            let dotted = hotkey_path(*action);
+            let keys = keys.trim();
+            if let Err(error) = talkloft_platform::hotkey::parse_keys(keys, platform) {
+                return refuse(&dotted, error.to_string());
+            }
+            let value = Value::String(keys.to_owned());
+            match action {
+                HotkeyName::Record => record_keys(value),
+                _ => set(&dotted, value),
+            }
+        }
+        ScreenEdit::NoHotkey { action } => match action {
+            HotkeyName::Record => record_keys(Value::Null),
+            other => set(&hotkey_path(*other), Value::Null),
+        },
+        ScreenEdit::SetRecordMode { mode } => {
+            if serde_json::from_value::<talkloft_config::HotkeyMode>(json!(mode)).is_err() {
+                return refuse("hotkeys.record.mode", format!("모르는 방식 `{mode}`"));
+            }
+            match record {
+                // 「없음」(`null`)이나 문자열 꼴에 방식만 얹으면 키가 기본값으로 돌아가므로 키를 함께 옮긴다.
+                Some(keys @ (Value::Null | Value::String(_))) => {
+                    set("hotkeys.record", json!({ "keys": keys, "mode": mode }))
+                }
+                _ => set("hotkeys.record.mode", json!(mode)),
+            }
+        }
+        ScreenEdit::SetInputDevice { name } => {
+            if name.trim().is_empty() {
+                return refuse("audio.input_device", "장치 이름이 비었다".into());
+            }
+            set("audio.input_device", json!(name))
+        }
+        ScreenEdit::SetCatalogModel { id } => {
+            let stt = &loaded.set.config.stt;
+            let provider = format!("stt.providers.{}", stt.default);
+            let quant = stt
+                .providers
+                .get(&stt.default)
+                .and_then(|p| p.quant.as_deref());
+            match crate::model_setup::catalog_target(Some(id), quant) {
+                Ok((model, _)) => Change::SetSttModel(SttModel::Catalog(model.id.clone())),
+                Err(error) => {
+                    let key = if crate::model_setup::catalog_target(Some(id), None).is_ok() {
+                        "quant"
+                    } else {
+                        "model"
+                    };
+                    return refuse(&format!("{provider}.{key}"), error);
+                }
+            }
+        }
+        ScreenEdit::SetLanguage { language } => match language.as_deref() {
+            None => set("stt.language", Value::Null),
+            Some(code @ ("ko" | "en")) => set("stt.language", json!(code)),
+            Some(other) => {
+                return refuse(
+                    "stt.language",
+                    format!("화면에서 고를 수 없는 언어 `{other}`"),
+                );
+            }
+        },
+        ScreenEdit::Reset { field } => match field {
+            ScreenField::Hotkey(HotkeyName::Record) => match record {
+                Some(Value::Object(_)) => remove("hotkeys.record.keys"),
+                _ => remove("hotkeys.record"),
+            },
+            ScreenField::Hotkey(other) => remove(&hotkey_path(*other)),
+            ScreenField::RecordMode => remove("hotkeys.record.mode"),
+            ScreenField::InputDevice => remove("audio.input_device"),
+            ScreenField::Language => remove("stt.language"),
+        },
+        ScreenEdit::AddTerm { term } => {
+            let term = term.trim();
+            if term.is_empty() {
+                return Err(vec![
+                    "dictionary: error: vocabulary: 빈 용어는 더하지 않는다".into(),
+                ]);
+            }
+            Change::AddTerm(term.to_owned())
+        }
+        ScreenEdit::RemoveTerm { term } => Change::RemoveTerm(term.clone()),
+        ScreenEdit::PutReplacement { replacement } => {
+            if replacement.pattern.trim().is_empty() {
+                return Err(vec![
+                    "dictionary: error: replacements: `match` 가 비었다".into(),
+                ]);
+            }
+            // 기본값(regex: false, particles: true)은 적지 않는다 — 사용자가 정한 것만 저장한다.
+            let mut body = Map::new();
+            body.insert("to".into(), json!(replacement.to));
+            if replacement.regex {
+                body.insert("regex".into(), json!(true));
+            }
+            if !replacement.particles {
+                body.insert("particles".into(), json!(false));
+            }
+            Change::PutReplacement(Entry {
+                key: replacement.pattern.clone(),
+                body,
+            })
+        }
+        ScreenEdit::RemoveReplacement { pattern } => Change::RemoveReplacement(pattern.clone()),
+    })
+}
+
+fn hotkey_path(action: HotkeyName) -> String {
+    match action {
+        HotkeyName::Record => "hotkeys.record.keys".to_owned(),
+        other => format!("hotkeys.{}", other.key()),
+    }
+}
+
+/// GGUF 파일 고르기. 대화 상자가 준 경로는 절대 경로다. 아니면 거부한다(config.md 「config.yaml」 `model_path`).
+pub fn model_file_change(path: &Path) -> Result<Change, Vec<String>> {
+    if !path.is_absolute() {
+        return Err(vec![
+            "config: error: stt.providers.*.model_path: 절대 경로만 쓴다".into(),
+        ]);
+    }
+    Ok(Change::SetSttModel(SttModel::File(
+        path.to_string_lossy().into_owned(),
+    )))
+}
+
+/// 쓰기 결과. `Rejected` 는 검증에 실패해 아무것도 쓰지 않은 것이다(칸 옆에 보인다).
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Saved {
+    Saved {
+        view: Box<ScreenView>,
+        /// 저장한 뒤의 경고(사전 중복, 정규식 컴파일 실패 등)와, 저장은 했지만 실행 중 설정에 반영하지 못한 이유.
+        warnings: Vec<String>,
+    },
+    Rejected {
+        messages: Vec<String>,
+    },
+}
+
+/// 쓰기 경로로 쓴다. 검증 실패·바꿀 것 오류는 [`Saved::Rejected`], DB 오류 등은 `Err`. 쓴 뒤의 화면 값은 `view` 가
+/// 다시 읽는다.
+pub fn save(
+    write: impl FnOnce(Edit) -> Result<SettingsWritten, SettingsWriteError>,
+    edit: Edit,
+    view: impl FnOnce() -> Result<ScreenView, String>,
+) -> Result<Saved, String> {
+    match write(edit) {
+        Ok(written) => {
+            let mut warnings = lines(&written.outcome.diagnostics.0);
+            if let Some(error) = &written.outcome.assembly_error {
+                warnings.push(format!(
+                    "저장했지만 실행 중 설정에 반영하지 못해 이전 설정을 계속 쓴다: {error}"
+                ));
+            }
+            Ok(Saved::Saved {
+                view: Box::new(view()?),
+                warnings,
+            })
+        }
+        Err(SettingsWriteError::Write(WriteError::Invalid(diagnostics))) => Ok(Saved::Rejected {
+            messages: lines(&diagnostics.0),
+        }),
+        Err(SettingsWriteError::Write(WriteError::Edit(error))) => Ok(Saved::Rejected {
+            messages: vec![error.to_string()],
+        }),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+// --- 내용 디버그 (logging.md 「내용 디버그 모드」) ----------------------------------------------
+
+/// 켤 수 있는 시간(1시간, 24시간).
+pub const CONTENT_DEBUG_HOURS: [i64; 2] = [1, 24];
+
+/// 켜기는 지금 시각에 고른 시간을 더한 끝 시각, 끄기(`None`)는 지금 시각을 `logging.content_debug_until` 에 쓴다.
+/// 끝 시각은 사용자 시간대의 오프셋을 붙인 RFC 3339 다(`2026-10-14T15:00:00+09:00`).
+pub fn content_debug_change(
+    hours: Option<i64>,
+    now: Timestamp,
+    tz: &TimeZone,
+) -> Result<Change, String> {
+    let until = match hours {
+        None => now,
+        Some(hours) if CONTENT_DEBUG_HOURS.contains(&hours) => now
+            .checked_add(SignedDuration::from_hours(hours))
+            .map_err(|e| e.to_string())?,
+        Some(hours) => {
+            return Err(format!(
+                "내용 디버그는 1시간이나 24시간만 켤 수 있다({hours}시간)"
+            ));
+        }
+    };
+    let text = until
+        .to_zoned(tz.clone())
+        .strftime("%Y-%m-%dT%H:%M:%S%:z")
+        .to_string();
+    Ok(Change::SetKey {
+        path: KeyPath::parse(crate::content_debug::UNTIL_KEY),
+        value: Value::String(text),
+    })
+}
+
+// --- 미리보기 (가져오기·되돌리기) ----------------------------------------------------------------
+
+/// 몫 하나의 바뀐 것(문자열로). 키 경로는 `a.b` 꼴, 본문 전체(`prompts/rules.md`)는 빈 문자열이다.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Type)]
+pub struct ChangesView {
+    pub added: Vec<String>,
+    pub changed: Vec<String>,
+    pub removed: Vec<String>,
+    pub reordered: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct PartView {
+    /// 몫 이름(`config`·`profiles`·`dictionary`·`prompt_rules`·`prompt_styles`·`prompt_examples`).
+    pub part: String,
+    pub file: String,
+    pub keys: ChangesView,
+    pub profiles: ChangesView,
+    pub vocabulary: ChangesView,
+    pub replacements: ChangesView,
+}
+
+pub fn preview_view(preview: &Preview) -> Vec<PartView> {
+    preview.parts.iter().map(part_view).collect()
+}
+
+fn part_view(part: &PartPreview) -> PartView {
+    let strings = |changes: &Changes<String>| ChangesView {
+        added: changes.added.clone(),
+        changed: changes.changed.clone(),
+        removed: changes.removed.clone(),
+        reordered: changes.reordered,
+    };
+    let paths = |paths: &[KeyPath]| paths.iter().map(ToString::to_string).collect();
+    PartView {
+        part: part.part.name().to_owned(),
+        file: part.part.file_name().to_owned(),
+        keys: ChangesView {
+            added: paths(&part.keys.added),
+            changed: paths(&part.keys.changed),
+            removed: paths(&part.keys.removed),
+            reordered: part.keys.reordered,
+        },
+        profiles: strings(&part.profiles),
+        vocabulary: strings(&part.vocabulary),
+        replacements: strings(&part.replacements),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ImportPreview {
+    /// 확인할 때 돌려줄 표. 미리보기를 다시 만들면 앞 표는 쓸 수 없다.
+    pub token: u32,
+    pub merge: bool,
+    pub parts: Vec<PartView>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ImportPrepared {
+    Ready(ImportPreview),
+    /// 읽기·검증에 실패했다. 오류 위치(파일·줄·키 경로).
+    Rejected {
+        messages: Vec<String>,
+    },
+}
+
+/// 고른 파일·폴더를 읽어 지금 저장된 값에 얹어 검증하고 미리보기를 만든다(쓰지 않는다).
+pub fn prepare_import(
+    picked: &[PathBuf],
+    merge: bool,
+    stored: &Settings,
+    platform: Platform,
+) -> Result<Imported, Vec<String>> {
+    let files = read_import_files(picked).map_err(|d| lines(&d.0))?;
+    let mode = if merge {
+        ImportMode::Merge
+    } else {
+        ImportMode::Replace
+    };
+    import(&files, stored, &ImportOptions::new(mode, platform)).map_err(|d| lines(&d.0))
+}
+
+/// 변경 기록 한 줄(config.md 「되돌리기」: 시각, 종류, 바뀐 몫).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ChangeView {
+    pub id: String,
+    /// 사용자 시간대(`2026-10-14 15:00:00`).
+    pub at_local: String,
+    /// `import`·`agent_apply`·`undo`.
+    pub source: String,
+    pub kinds: Vec<String>,
+}
+
+pub fn change_view(change: &SettingsChange, tz: &TimeZone) -> ChangeView {
+    ChangeView {
+        id: change.id.to_string(),
+        at_local: Timestamp::from_millisecond(change.created_at.0)
+            .map(|t| {
+                t.to_zoned(tz.clone())
+                    .strftime("%Y-%m-%d %H:%M:%S")
+                    .to_string()
+            })
+            .unwrap_or_default(),
+        source: change.source.to_string(),
+        kinds: change.kinds.clone(),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct UndoPreview {
+    pub change: ChangeView,
+    pub parts: Vec<PartView>,
+    /// 되돌리면 설정 검증에 실패한다(그 뒤 다른 몫이 바뀌었다). 있으면 되돌리지 않는다.
+    pub errors: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+pub fn undo_preview_view(
+    stored: &Settings,
+    record: SettingsChange,
+    platform: Platform,
+    tz: &TimeZone,
+) -> Result<UndoPreview, String> {
+    let change = change_view(&record, tz);
+    let preview = undo_preview(stored, record, platform).map_err(|e| e.to_string())?;
+    let (errors, warnings) = match &preview.check {
+        Ok(loaded) => (Vec::new(), lines(&loaded.warnings)),
+        Err(diagnostics) => (lines(&diagnostics.0), Vec::new()),
+    };
+    Ok(UndoPreview {
+        change,
+        parts: preview_view(&preview.preview),
+        errors,
+        warnings,
+    })
+}
+
+// --- 내보내기 -------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ExportTarget {
+    /// 고른 폴더 기준 경로(`config.yaml`, `prompts/rules.md`).
+    pub file: String,
+    pub exists: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ExportPlan {
+    pub token: u32,
+    /// 고른 폴더. 사용자 앞에 보이는 화면이라 그대로 싣는다.
+    pub folder: String,
+    pub files: Vec<ExportTarget>,
+}
+
+/// 저장된 값만 내보낸다(config.md 「내보내기」). 고른 몫에 저장된 값이 없으면 그 파일은 없다.
+pub fn export_files(settings: &Settings, parts: &[Part], platform: Platform) -> Vec<ExportFile> {
+    export(
+        settings,
+        parts,
+        &ExportOptions {
+            platform,
+            redact: false,
+        },
+    )
+}
+
+pub fn export_targets(folder: &Path, files: &[ExportFile]) -> Vec<ExportTarget> {
+    files
+        .iter()
+        .map(|file| ExportTarget {
+            file: file.part.file_name().to_owned(),
+            exists: folder.join(file.part.file_name()).exists(),
+        })
+        .collect()
+}
+
+/// 몫 파일을 쓴다. 같은 이름 파일은 사용자가 화면에서 그 목록을 보고 승인한 것(`approved`, 폴더 기준 경로)만 같은
+/// 폴더의 임시 파일에 다 쓴 뒤 바꿔치기로 덮어쓴다(config.md 「내보내기」). 승인하지 않은 같은 이름 파일이 하나라도
+/// 있으면 아무것도 쓰지 않는다 — 미리보기 뒤에 생긴 파일도 그렇다. 쓴 파일(폴더 기준).
+pub fn write_export(
+    folder: &Path,
+    files: &[ExportFile],
+    approved: &[String],
+) -> Result<Vec<String>, String> {
+    let targets: Vec<(PathBuf, &ExportFile)> = files
+        .iter()
+        .map(|file| (folder.join(file.part.file_name()), file))
+        .collect();
+    let existing: Vec<&str> = targets
+        .iter()
+        .filter(|(target, file)| {
+            target.exists() && !approved.iter().any(|name| name == file.part.file_name())
+        })
+        .map(|(_, file)| file.part.file_name())
+        .collect();
+    if !existing.is_empty() {
+        return Err(format!(
+            "같은 이름 파일이 있어 아무것도 쓰지 않았다: {}",
+            existing.join(", ")
+        ));
+    }
+    let mut written = Vec::new();
+    for (target, file) in &targets {
+        let name = file.part.file_name();
+        replace_file(target, file.text.as_bytes()).map_err(|e| format!("{name}: {e}"))?;
+        written.push(name.to_owned());
+    }
+    Ok(written)
+}
+
+/// 같은 폴더의 임시 파일에 다 쓴 뒤 바꿔치기한다. 도중에 멈춰도 원래 파일은 그대로다.
+fn replace_file(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let parent = target.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let file_name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temp = parent.join(format!(".{file_name}.talkloft-tmp"));
+    let result = std::fs::File::create(&temp)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&temp, target));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
+/// 이름으로 몫. 비었으면 전부.
+pub fn parts_named(names: &[String]) -> Result<Vec<Part>, String> {
+    if names.is_empty() {
+        return Ok(Part::ALL.to_vec());
+    }
+    names
+        .iter()
+        .map(|name| {
+            Part::ALL
+                .into_iter()
+                .find(|part| part.name() == name)
+                .ok_or_else(|| format!("모르는 몫 `{name}`"))
+        })
+        .collect()
+}
+
+// --- 미리보기와 확인 사이에 쥐는 것 ---------------------------------------------------------------
+
+/// 미리보기와 확인 사이에 쥐는 것. 확인은 미리보기의 표를 돌려줘야 쓴다 — 그사이 다른 미리보기를 만들었으면 앞 표는
+/// 쓸 수 없다. 쓰기 경로는 확인할 때 지금 행을 다시 읽어 얹으므로, 그사이 CLI 가 쓴 값을 덮어 잃지 않는다.
+#[derive(Debug, Default)]
+pub struct Pending {
+    next: Mutex<u32>,
+    import: Mutex<Option<(u32, Change)>>,
+    export: Mutex<Option<(u32, PathBuf, Vec<Part>)>>,
+}
+
+impl Pending {
+    fn token(&self) -> u32 {
+        let mut next = crate::shell::lock(&self.next);
+        *next = next.wrapping_add(1);
+        *next
+    }
+
+    pub fn hold_import(&self, change: Change) -> u32 {
+        let token = self.token();
+        *crate::shell::lock(&self.import) = Some((token, change));
+        token
+    }
+
+    /// 표가 맞으면 쥔 바꿀 것을 꺼낸다(한 번만).
+    pub fn take_import(&self, token: u32) -> Option<Change> {
+        let mut held = crate::shell::lock(&self.import);
+        match held.take() {
+            Some((held_token, change)) if held_token == token => Some(change),
+            other => {
+                *held = other;
+                None
+            }
+        }
+    }
+
+    pub fn hold_export(&self, folder: PathBuf, parts: Vec<Part>) -> u32 {
+        let token = self.token();
+        *crate::shell::lock(&self.export) = Some((token, folder, parts));
+        token
+    }
+
+    pub fn take_export(&self, token: u32) -> Option<(PathBuf, Vec<Part>)> {
+        let mut held = crate::shell::lock(&self.export);
+        match held.take() {
+            Some((held_token, folder, parts)) if held_token == token => Some((folder, parts)),
+            other => {
+                *held = other;
+                None
+            }
+        }
+    }
+}
+
+fn lines(diagnostics: &[Diagnostic]) -> Vec<String> {
+    diagnostics.iter().map(ToString::to_string).collect()
+}
+
+pub mod commands;
+#[cfg(test)]
+mod tests;

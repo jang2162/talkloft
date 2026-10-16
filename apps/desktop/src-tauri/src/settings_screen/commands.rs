@@ -237,12 +237,16 @@ fn change_id(id: &str) -> Result<SettingsChangeId> {
         .map_err(|_| format!("`{id}` 는 변경 기록 ID 가 아니다"))
 }
 
-/// 되돌리기 미리보기. 되돌리면 검증에 실패하면 `errors` 가 있고 되돌릴 수 없다.
+/// 되돌리기 미리보기. 되돌리면 검증에 실패하면 `errors` 가 있고 되돌릴 수 없다. 확인은 돌려준 `token` 으로 한다.
 #[tauri::command]
 #[specta::specta]
-pub async fn prepare_settings_undo(shell: State<'_, Shell>, id: String) -> Result<UndoPreview> {
+pub async fn prepare_settings_undo(
+    shell: State<'_, Shell>,
+    pending: State<'_, Pending>,
+    id: String,
+) -> Result<UndoPreview> {
     let services = Arc::clone(services(&shell)?);
-    blocking(move || {
+    let preview = blocking(move || {
         let id = change_id(&id)?;
         let record = services
             .runtime
@@ -255,16 +259,29 @@ pub async fn prepare_settings_undo(shell: State<'_, Shell>, id: String) -> Resul
             services.platform,
             &TimeZone::system(),
         )
+        .map(|preview| (id, preview))
     })
-    .await?
+    .await??;
+    let (id, preview) = preview;
+    Ok(UndoPreview {
+        token: pending.hold_undo(id),
+        ..preview
+    })
 }
 
+/// 미리보기를 확인하면 되돌린다. 쓰기 경로가 지금 행을 다시 읽고 검증하므로 그사이 바뀐 것이 있으면 거기서 거부된다.
 #[tauri::command]
 #[specta::specta]
-pub async fn apply_settings_undo(shell: State<'_, Shell>, id: String) -> Result<Saved> {
+pub async fn apply_settings_undo(
+    shell: State<'_, Shell>,
+    pending: State<'_, Pending>,
+    token: u32,
+) -> Result<Saved> {
+    let id = pending
+        .take_undo(token)
+        .ok_or("미리보기가 바뀌었다. 되돌리기를 다시 누른다")?;
     let services = Arc::clone(services(&shell)?);
     blocking(move || {
-        let id = change_id(&id)?;
         let saved = write(&services, Edit::Undo(id));
         tracing::info!(
             written = matches!(saved, Ok(Saved::Saved { .. })),

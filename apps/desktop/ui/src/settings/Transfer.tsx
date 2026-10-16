@@ -242,9 +242,9 @@ function HistoryPanel({
       else setError(r.error);
     });
   };
-  const confirm = (id: string) => {
+  const confirm = (token: number) => {
     setBusy(true);
-    void commands.applySettingsUndo(id).then((r) => {
+    void commands.applySettingsUndo(token).then((r) => {
       setBusy(false);
       setUndo(null);
       setResult(r.status === "ok" ? r.data : r);
@@ -292,7 +292,7 @@ function HistoryPanel({
           )}
           <div className="actions">
             {undo.errors.length === 0 && (
-              <button type="button" disabled={busy} onClick={() => confirm(undo.change.id)}>
+              <button type="button" disabled={busy} onClick={() => confirm(undo.token)}>
                 되돌리기
               </button>
             )}

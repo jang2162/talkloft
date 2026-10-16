@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { commands, type HotkeyField, type InputDevices, type ScreenView } from "../bindings";
 import { bytes, modeLabel } from "../format";
+import { HotkeyRecorder } from "./HotkeyRecorder";
 import { fromResult, type Load } from "./logic";
 import {
   deviceOptions,
@@ -22,7 +23,8 @@ export function Preferences() {
   if (load.state === "loading") return <Loading label="설정을 읽는 중이에요" />;
   if (load.state === "error") return <ErrorState message={load.message} onRetry={read} />;
   const view = load.data;
-  const run = (field: string, edit: Parameters<typeof save>[0]) => void save(edit).then((r) => results.set(field, r));
+  const store = (field: string, edit: Parameters<typeof save>[0]) => save(edit).then((r) => results.set(field, r));
+  const run = (field: string, edit: Parameters<typeof save>[0]) => void store(field, edit);
 
   return (
     <section>
@@ -34,7 +36,7 @@ export function Preferences() {
           <HotkeyRow
             key={field.action}
             field={field}
-            onRecorded={(keys) => run(field.action, { kind: "set_hotkey", action: field.action, keys })}
+            onRecorded={(keys) => store(field.action, { kind: "set_hotkey", action: field.action, keys })}
             onNone={() => run(field.action, { kind: "no_hotkey", action: field.action })}
             onReset={() => run(field.action, { kind: "reset", field: { hotkey: field.action } })}
             result={results.of(field.action)}
@@ -122,10 +124,8 @@ export function Preferences() {
 }
 
 /**
- * 단축키 칸. 누른 키를 기록하는 것은 p4-onboard 의 공유 컴포넌트 `HotkeyRecorder`(handy-keys 키 기록, 명령
- * `record_hotkey`)가 맡는다 — 이 화면은 따로 기록기를 두지 않는다. 그 컴포넌트를 병합한 뒤 아래 자리에
- * `<HotkeyRecorder onKeys={onRecorded} />` 를 넣는다. `onRecorded` 는 이미 쓰기 경로(`set_hotkey`)로 잇혀 있어 표기·겹침
- * 오류가 칸 옆에 보인다.
+ * 단축키 칸. 누른 키는 첫 실행 안내와 같은 기록기(`HotkeyRecorder`, 기록하는 동안 전역 단축키를 푼다)가 기록하고,
+ * 저장은 `onRecorded`(쓰기 경로 `set_hotkey`)가 한다 — 표기·녹음 키 거부·겹침 오류가 칸 옆에 보인다.
  */
 function HotkeyRow({
   field,
@@ -135,19 +135,18 @@ function HotkeyRow({
   result,
 }: {
   field: HotkeyField;
-  onRecorded: (keys: string) => void;
+  onRecorded: (keys: string) => Promise<void>;
   onNone: () => void;
   onReset: () => void;
   result: Parameters<typeof SaveNote>[0]["result"];
 }) {
-  void onRecorded; // HotkeyRecorder 를 붙이면 그 `onKeys` 로 넘긴다.
   return (
     <div className="form-row">
       <span className="form-label">{HOTKEY_TITLES[field.action]}</span>
       <div className="form-control">
         {field.keys ? <kbd>{hotkeyText(field, isMac)}</kbd> : <span className="none-text">없음</span>}
         <DefaultBadge origin={field.origin} />
-        {/* HotkeyRecorder 자리(「단축키 바꾸기」). */}
+        <HotkeyRecorder onKeys={onRecorded} label="바꾸기" />
         {field.action !== "record" && field.keys != null && (
           <button type="button" className="secondary" onClick={onNone}>
             없음

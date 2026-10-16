@@ -127,9 +127,10 @@ warnings: string[] } | { status: "rejected"; messages: string[] } | null, string
 	applySettingsImport: (token: number) => typedError<Saved, string>(__TAURI_INVOKE("apply_settings_import", { token })),
 	/**  변경 기록(가져오기·에이전트 적용·되돌리기), 새 것부터. */
 	settingsHistory: () => typedError<ChangeView[], string>(__TAURI_INVOKE("settings_history")),
-	/**  되돌리기 미리보기. 되돌리면 검증에 실패하면 `errors` 가 있고 되돌릴 수 없다. */
+	/**  되돌리기 미리보기. 되돌리면 검증에 실패하면 `errors` 가 있고 되돌릴 수 없다. 확인은 돌려준 `token` 으로 한다. */
 	prepareSettingsUndo: (id: string) => typedError<UndoPreview, string>(__TAURI_INVOKE("prepare_settings_undo", { id })),
-	applySettingsUndo: (id: string) => typedError<Saved, string>(__TAURI_INVOKE("apply_settings_undo", { id })),
+	/**  미리보기를 확인하면 되돌린다. 쓰기 경로가 지금 행을 다시 읽고 검증하므로 그사이 바뀐 것이 있으면 거기서 거부된다. */
+	applySettingsUndo: (token: number) => typedError<Saved, string>(__TAURI_INVOKE("apply_settings_undo", { token })),
 	/**  내보낼 폴더를 고르게 하고, 쓸 파일과 같은 이름 파일이 있는지 보인다. 쓰지 않는다. 고르지 않으면 `None`. */
 	prepareSettingsExport: (parts: string[]) => typedError<{
 	token: number,
@@ -640,6 +641,8 @@ label: string }) & { detail?: never; model?: never; percent?: never; restart_sug
 } & HotkeyFailure;
 
 export type UndoPreview = {
+	/**  확인할 때 돌려줄 표(가져오기와 같다). 명령이 채운다. */
+	token: number,
 	change: ChangeView,
 	parts: PartView[],
 	/**  되돌리면 설정 검증에 실패한다(그 뒤 다른 몫이 바뀌었다). 있으면 되돌리지 않는다. */

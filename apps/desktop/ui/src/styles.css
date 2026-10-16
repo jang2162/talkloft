@@ -585,6 +585,10 @@ select {
   margin: 0;
 }
 
+.form-control .hotkey-recorder .actions {
+  margin: 0;
+}
+
 .none-text {
   color: var(--muted);
 }

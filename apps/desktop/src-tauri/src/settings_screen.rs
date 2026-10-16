@@ -7,6 +7,7 @@
 //!
 //! 여기는 Tauri 밖 부분이다(시험이 임시 폴더의 `Runtime` 으로 부른다). 대화 상자와 `Services` 는 `commands` 가 잇는다.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -23,7 +24,7 @@ use talkloft_config::{Diagnostic, KeyPath, Platform, SecretRef};
 use talkloft_engine::catalog::Catalog;
 use talkloft_runtime::settings::{Edit, LoadedSettings, WriteError, undo_preview};
 use talkloft_runtime::{Secrets, SettingsWriteError, SettingsWritten};
-use talkloft_store::SettingsChange;
+use talkloft_store::{SettingsChange, SettingsChangeId};
 
 // --- 화면에 보일 값 --------------------------------------------------------------------------
 
@@ -100,7 +101,7 @@ pub struct CatalogChoice {
 }
 
 /// `stt.providers.<stt.default>` 의 모델. `model`(카탈로그 ID)과 `model_path` 중 하나만 있다.
-#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+#[derive(Clone, PartialEq, Serialize, Type)]
 pub struct SttView {
     pub provider: String,
     pub model: Option<String>,
@@ -383,42 +384,45 @@ pub fn change_for(
     };
     let refuse =
         |dotted: &str, message: String| Err(vec![format!("config: error: {dotted}: {message}")]);
-    // 녹음 단축키는 맵(`{ keys, mode }`)이면 그 안의 `keys` 를, 문자열·`null`·없음이면 맵으로 바꿔 쓴다. 문자열 꼴의
-    // 방식은 기본값이라 `{ keys }` 로 바꿔도 뜻이 같다.
+    // 단축키 자리의 키·방식은 첫 실행 안내와 같은 공유 편집(`Change::SetHotkeyBinding`)으로 쓴다. 줄임 꼴(문자열)·`null`·없음이면
+    // 쓰기 경로가 잠금 안에서 다시 읽은 값을 보고 `{ keys, mode }` 맵으로 바꿔 쓰므로, 키를 바꿔도 방식이, 방식을 바꿔도
+    // 「없음」이던 키가 기본값으로 돌아가지 않는다.
+    let binding =
+        |dotted: &str, keys: Option<Value>, mode: Option<Value>| Change::SetHotkeyBinding {
+            path: KeyPath::parse(dotted),
+            keys,
+            mode,
+        };
     let record = stored_at(stored, "hotkeys.record");
-    let record_keys = |value: Value| match record {
-        Some(Value::Object(_)) => set("hotkeys.record.keys", value),
-        _ => set("hotkeys.record", json!({ "keys": value })),
-    };
 
     Ok(match edit {
         ScreenEdit::SetHotkey { action, keys } => {
             let dotted = hotkey_path(*action);
             let keys = keys.trim();
-            if let Err(error) = talkloft_platform::hotkey::parse_keys(keys, platform) {
-                return refuse(&dotted, error.to_string());
+            let hotkey = match talkloft_platform::hotkey::parse_keys(keys, platform) {
+                Ok(hotkey) => hotkey,
+                Err(error) => return refuse(&dotted, error.to_string()),
+            };
+            if *action == HotkeyName::Record
+                && let Some(reason) = talkloft_platform::hotkey::record_key_refusal(&hotkey)
+            {
+                return refuse(&dotted, reason.to_owned());
             }
-            let value = Value::String(keys.to_owned());
-            match action {
-                HotkeyName::Record => record_keys(value),
-                _ => set(&dotted, value),
-            }
+            binding(
+                &format!("hotkeys.{}", action.key()),
+                Some(Value::String(keys.to_owned())),
+                None,
+            )
         }
         ScreenEdit::NoHotkey { action } => match action {
-            HotkeyName::Record => record_keys(Value::Null),
+            HotkeyName::Record => binding("hotkeys.record", Some(Value::Null), None),
             other => set(&hotkey_path(*other), Value::Null),
         },
         ScreenEdit::SetRecordMode { mode } => {
             if serde_json::from_value::<talkloft_config::HotkeyMode>(json!(mode)).is_err() {
                 return refuse("hotkeys.record.mode", format!("모르는 방식 `{mode}`"));
             }
-            match record {
-                // 「없음」(`null`)이나 문자열 꼴에 방식만 얹으면 키가 기본값으로 돌아가므로 키를 함께 옮긴다.
-                Some(keys @ (Value::Null | Value::String(_))) => {
-                    set("hotkeys.record", json!({ "keys": keys, "mode": mode }))
-                }
-                _ => set("hotkeys.record.mode", json!(mode)),
-            }
+            binding("hotkeys.record", None, Some(json!(mode)))
         }
         ScreenEdit::SetInputDevice { name } => {
             if name.trim().is_empty() {
@@ -707,6 +711,8 @@ pub fn change_view(change: &SettingsChange, tz: &TimeZone) -> ChangeView {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct UndoPreview {
+    /// 확인할 때 돌려줄 표(가져오기와 같다). 명령이 채운다.
+    pub token: u32,
     pub change: ChangeView,
     pub parts: Vec<PartView>,
     /// 되돌리면 설정 검증에 실패한다(그 뒤 다른 몫이 바뀌었다). 있으면 되돌리지 않는다.
@@ -727,6 +733,7 @@ pub fn undo_preview_view(
         Err(diagnostics) => (lines(&diagnostics.0), Vec::new()),
     };
     Ok(UndoPreview {
+        token: 0,
         change,
         parts: preview_view(&preview.preview),
         errors,
@@ -743,7 +750,7 @@ pub struct ExportTarget {
     pub exists: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Type)]
 pub struct ExportPlan {
     pub token: u32,
     /// 고른 폴더. 사용자 앞에 보이는 화면이라 그대로 싣는다.
@@ -849,10 +856,11 @@ pub fn parts_named(names: &[String]) -> Result<Vec<Part>, String> {
 
 /// 미리보기와 확인 사이에 쥐는 것. 확인은 미리보기의 표를 돌려줘야 쓴다 — 그사이 다른 미리보기를 만들었으면 앞 표는
 /// 쓸 수 없다. 쓰기 경로는 확인할 때 지금 행을 다시 읽어 얹으므로, 그사이 CLI 가 쓴 값을 덮어 잃지 않는다.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Pending {
     next: Mutex<u32>,
     import: Mutex<Option<(u32, Change)>>,
+    undo: Mutex<Option<(u32, SettingsChangeId)>>,
     export: Mutex<Option<(u32, PathBuf, Vec<Part>)>>,
 }
 
@@ -881,6 +889,24 @@ impl Pending {
         }
     }
 
+    /// 되돌리기 미리보기를 보인 기록. 확인은 이 표로만 한다 — 그사이 다른 기록의 미리보기를 열었으면 앞 표는 쓸 수 없다.
+    pub fn hold_undo(&self, id: SettingsChangeId) -> u32 {
+        let token = self.token();
+        *crate::shell::lock(&self.undo) = Some((token, id));
+        token
+    }
+
+    pub fn take_undo(&self, token: u32) -> Option<SettingsChangeId> {
+        let mut held = crate::shell::lock(&self.undo);
+        match held.take() {
+            Some((held_token, id)) if held_token == token => Some(id),
+            other => {
+                *held = other;
+                None
+            }
+        }
+    }
+
     pub fn hold_export(&self, folder: PathBuf, parts: Vec<Part>) -> u32 {
         let token = self.token();
         *crate::shell::lock(&self.export) = Some((token, folder, parts));
@@ -896,6 +922,60 @@ impl Pending {
                 None
             }
         }
+    }
+}
+
+// 사용자 이름이 들 수 있는 경로(`model_path`, 고른 폴더)는 화면에는 그대로 보이지만 로그(`Debug`)에는 싣지 않는다 —
+// crates/config/src/redact.rs 머리의 경로 규칙. 찍는 꼴(`<redacted len=N>`)도 거기와 같다.
+struct HiddenPath<'a>(&'a str);
+
+impl fmt::Debug for HiddenPath<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "<redacted len={}>", self.0.chars().count())
+    }
+}
+
+impl fmt::Debug for SttView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SttView")
+            .field("provider", &self.provider)
+            .field("model", &self.model)
+            .field("model_path", &self.model_path.as_deref().map(HiddenPath))
+            .field("quant", &self.quant)
+            .field("catalog", &self.catalog)
+            .finish()
+    }
+}
+
+impl fmt::Debug for ExportPlan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExportPlan")
+            .field("token", &self.token)
+            .field("folder", &HiddenPath(&self.folder))
+            .field("files", &self.files)
+            .finish()
+    }
+}
+
+impl fmt::Debug for Pending {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let import = crate::shell::lock(&self.import);
+        let export = crate::shell::lock(&self.export);
+        let folder = export
+            .as_ref()
+            .map(|(_, folder, _)| folder.to_string_lossy().into_owned());
+        f.debug_struct("Pending")
+            .field("import_token", &import.as_ref().map(|(token, _)| token))
+            .field(
+                "undo_token",
+                &crate::shell::lock(&self.undo)
+                    .as_ref()
+                    .map(|(token, _)| *token),
+            )
+            .field("export_token", &export.as_ref().map(|(token, _, _)| token))
+            .field("export_folder", &folder.as_deref().map(HiddenPath))
+            .field("export_parts", &export.as_ref().map(|(_, _, parts)| parts))
+            .finish()
     }
 }
 

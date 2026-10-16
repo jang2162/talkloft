@@ -217,6 +217,97 @@ fn reset_removes_the_key_while_auto_and_none_store_null() {
     assert_eq!(field(&view, HotkeyName::Cancel).origin, Origin::Default);
 }
 
+/// 기기 설정의 `hotkeys` 를 통째로 가져온 것처럼 바꾼다(가져오기 길, 화면을 지나지 않는다).
+fn import_hotkeys(runtime: &Runtime, hotkeys: Value) {
+    let mut config = stored(runtime).config;
+    config.insert("hotkeys".into(), hotkeys);
+    runtime
+        .write_settings(Edit::Import(Change::ReplaceParts(vec![PartValue::Config(
+            config,
+        )])))
+        .unwrap();
+}
+
+#[test]
+fn changing_the_record_mode_keeps_a_none_or_shorthand_record_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+
+    // 가져오기로 녹음 단축키를 끈(`null`) 사용자가 방식을 바꿔도 키는 「없음」 그대로다 — 앱 기본값이 되살아나지 않는다.
+    import_hotkeys(&runtime, json!({ "record": null }));
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::SetRecordMode {
+            mode: "toggle".into(),
+        },
+    ));
+    assert_eq!(
+        config_at(&stored(&runtime), "hotkeys.record"),
+        Some(&json!({ "keys": null, "mode": "toggle" }))
+    );
+    assert_eq!(field(&view, HotkeyName::Record).keys, None);
+    assert_eq!(field(&view, HotkeyName::Record).origin, Origin::Stored);
+    assert_eq!(view.record_mode.value, "toggle");
+
+    // 문자열 꼴(`record: right_shift`)이면 그 키를 맵으로 옮긴다(맵이 아니라고 거부하지 않는다).
+    import_hotkeys(&runtime, json!({ "record": "right_shift" }));
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::SetRecordMode {
+            mode: "toggle".into(),
+        },
+    ));
+    assert_eq!(
+        config_at(&stored(&runtime), "hotkeys.record"),
+        Some(&json!({ "keys": "right_shift", "mode": "toggle" }))
+    );
+    assert_eq!(
+        field(&view, HotkeyName::Record).keys.as_deref(),
+        Some("right_shift")
+    );
+}
+
+#[test]
+fn the_record_key_refuses_typing_keys_like_the_onboarding_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = stored(&runtime);
+    // 녹음 단축키는 가로채므로 글자 키·Shift 만 붙인 키는 받지 않는다(platform `record_key_refusal`, 첫 실행 안내와 같은 규칙).
+    for keys in ["a", "space", "shift+a"] {
+        let messages = rejected(edit(
+            &runtime,
+            ScreenEdit::SetHotkey {
+                action: HotkeyName::Record,
+                keys: keys.into(),
+            },
+        ));
+        assert!(
+            messages.iter().any(|m| m.contains("hotkeys.record.keys")),
+            "{keys}: {messages:?}"
+        );
+        assert_eq!(stored(&runtime), before, "{keys}");
+    }
+    // 다른 전역 단축키에는 이 규칙을 쓰지 않는다(`cancel: escape` 같은 단독 키가 기본값이다).
+    saved(edit(
+        &runtime,
+        ScreenEdit::SetHotkey {
+            action: HotkeyName::RetryLast,
+            keys: "f14".into(),
+        },
+    ));
+    saved(edit(
+        &runtime,
+        ScreenEdit::SetHotkey {
+            action: HotkeyName::Cancel,
+            keys: "end".into(),
+        },
+    ));
+    assert_eq!(
+        config_at(&stored(&runtime), "hotkeys.cancel"),
+        Some(&json!({ "keys": "end" }))
+    );
+}
+
 #[test]
 fn recording_a_hotkey_keeps_the_mode_and_reads_every_binding_form() {
     let dir = tempfile::tempdir().unwrap();
@@ -336,6 +427,49 @@ fn the_stt_model_is_a_catalog_id_or_an_absolute_file_never_both() {
         },
     ));
     assert!(messages.iter().any(|m| m.contains("no-such-model")));
+}
+
+#[test]
+fn screen_values_never_print_user_paths_in_debug() {
+    // 사용자 이름이 든 경로는 로그(`Debug`)에 싣지 않는다(crates/config/src/redact.rs 머리의 경로 규칙).
+    const USER: &str = "사용자-폴더-c41d";
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let file = dir.path().join(USER).join("my.gguf");
+    runtime
+        .write_settings(Edit::Screen(model_file_change(&file).unwrap()))
+        .unwrap();
+    let view = view(&runtime);
+    assert!(
+        view.stt.model_path.as_deref().unwrap().contains(USER),
+        "화면에는 보인다"
+    );
+    let saved = Saved::Saved {
+        view: Box::new(view.clone()),
+        warnings: Vec::new(),
+    };
+    let plan = ExportPlan {
+        token: 1,
+        folder: format!("/Users/{USER}/out"),
+        files: Vec::new(),
+    };
+    let pending = Pending::default();
+    pending.hold_export(
+        PathBuf::from(format!("/Users/{USER}/out")),
+        vec![Part::Config],
+    );
+    for printed in [
+        format!("{view:?}"),
+        format!("{:?}", view.stt),
+        format!("{saved:?}"),
+        format!("{plan:?}"),
+        format!("{pending:?}"),
+    ] {
+        assert!(!printed.contains(USER), "{printed}");
+        assert!(printed.contains("<redacted len="), "{printed}");
+    }
+    // 경로가 아닌 값은 그대로 보인다.
+    assert!(format!("{:?}", view.stt).contains(&view.stt.provider));
 }
 
 #[test]
@@ -520,6 +654,34 @@ fn the_view_shows_where_each_value_comes_from_and_which_keys_are_missing() {
             .any(|k| k.name == "anthropic" && k.present)
     );
     assert!(!format!("{after:?}").contains("CANARY"));
+}
+
+#[test]
+fn providers_sharing_one_key_reference_show_as_one_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let mut config = stored(&runtime).config;
+    config["llm"]["providers"]["anthropic-slow"] = json!({
+        "type": "anthropic",
+        "model": "m",
+        "api_key": "keychain:anthropic",
+    });
+    runtime
+        .write_settings(Edit::Import(Change::ReplaceParts(vec![PartValue::Config(
+            config,
+        )])))
+        .unwrap();
+    let keys: Vec<_> = view(&runtime)
+        .api_keys
+        .into_iter()
+        .filter(|k| k.name == "anthropic")
+        .collect();
+    assert_eq!(
+        keys.len(),
+        1,
+        "같은 참조는 한 줄이다(화면의 React key 도 겹치지 않는다)"
+    );
+    assert_eq!(keys[0].providers, ["anthropic-fast", "anthropic-slow"]);
 }
 
 // --- 내용 디버그 (logging.md 「내용 디버그 모드」, 구현 안내 작업 14) --------------------------------
@@ -815,6 +977,31 @@ fn export_overwrites_existing_files_only_when_approved() {
     .unwrap();
     assert_eq!(imported.settings, stored(&runtime));
     assert!(parts_named(&["nope".into()]).is_err());
+}
+
+#[test]
+fn an_undo_is_confirmed_only_with_the_token_of_the_preview_it_showed() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    runtime
+        .write_settings(Edit::Import(Change::AddTerm("first".into())))
+        .unwrap();
+    runtime
+        .write_settings(Edit::Import(Change::AddTerm("second".into())))
+        .unwrap();
+    let changes = runtime.settings_changes(2).unwrap();
+    let pending = Pending::default();
+    let older = pending.hold_undo(changes[1].id);
+    // 그사이 다른 기록의 미리보기를 열었으면 앞 표로는 되돌리지 않는다.
+    let newer = pending.hold_undo(changes[0].id);
+    assert_eq!(pending.take_undo(older), None);
+    assert_eq!(pending.take_undo(newer), Some(changes[0].id));
+    assert_eq!(pending.take_undo(newer), None, "한 번만 쓴다");
+    // 가져오기 표와 되돌리기 표는 서로를 지우지 않는다.
+    let undo = pending.hold_undo(changes[1].id);
+    let import = pending.hold_import(Change::AddTerm("x".into()));
+    assert_eq!(pending.take_undo(undo), Some(changes[1].id));
+    assert!(pending.take_import(import).is_some());
 }
 
 #[test]

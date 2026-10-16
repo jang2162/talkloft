@@ -142,6 +142,8 @@ pub struct TranscribeCppStt {
     provider_id: Arc<str>,
     spec: Arc<ModelSpec>,
     loaded: Arc<LoadedInfo>,
+    /// 워커를 멈춰 다음 전사가 모델을 다시 올려야 하면 참. 그 전사가 준비 운전을 한 번 하고 내린다.
+    reload_pending: Arc<AtomicBool>,
 }
 
 impl fmt::Debug for TranscribeCppStt {
@@ -177,6 +179,7 @@ impl TranscribeCppStt {
             provider_id: Arc::from(spec.id.as_str()),
             spec: Arc::new(spec),
             loaded: Arc::new(loaded),
+            reload_pending: Arc::new(AtomicBool::new(false)),
         };
         let warm_up = stt.warm_up()?;
         info!(
@@ -244,6 +247,13 @@ impl TranscribeCppStt {
     /// 받은 필드를 그대로 쓴다. 모델이 받지 않는 필드를 비우는 것은 `SttChain` 이 [`SttCapabilities`] 를
     /// 보고 한다. 그래도 들어오면 버리고 경고 로그만 남긴다(providers.md).
     pub fn transcribe_blocking(&self, request: &SttRequest) -> Result<EngineResult, EngineError> {
+        // 워커를 멈춘 뒤의 첫 전사는 아래 호출이 모델을 다시 올린다. 그때 준비 운전을 한 번 하고 실제 전사를 한다.
+        // 준비 운전이 실패해도 전사는 계속한다: 실패가 있으면 전사가 그대로 알린다.
+        if self.reload_pending.swap(false, Ordering::SeqCst) {
+            if let Err(error) = self.warm_up() {
+                warn!(model = %self.spec.id, %error, "warm-up after reload failed");
+            }
+        }
         let run = run_options(request, self.engine_capabilities(), &self.spec.id);
         let started = Instant::now();
         let transcript = self.engine.transcribe(request.pcm.to_vec(), run)?;
@@ -270,6 +280,7 @@ impl TranscribeCppStt {
 
     /// 진행 중인 전사와 그 뒤에 줄 선 전사를 멈춘다. 워커를 죽이므로 다음 전사는 모델을 다시 올린다.
     pub fn cancel(&self) {
+        self.reload_pending.store(true, Ordering::SeqCst);
         self.engine.cancel();
     }
 
@@ -311,6 +322,7 @@ impl SttProvider for TranscribeCppStt {
             self.engine.clone(),
             cancel.clone(),
             Arc::clone(&settled),
+            Arc::clone(&self.reload_pending),
             done_rx,
         ));
         let work = {
@@ -331,7 +343,7 @@ impl SttProvider for TranscribeCppStt {
             // 감시 작업에만 맡기지 않는다: 호출한 쪽 런타임이 이 결과를 받자마자 끝나면 감시 작업은 돌지
             // 못하고 사라진다.
             () = cancel.cancelled() => {
-                stop_unless_settled(&self.engine, &settled);
+                stop_unless_settled(&self.engine, &settled, &self.reload_pending);
                 Err(ProviderError::Cancelled)
             }
         }
@@ -343,16 +355,23 @@ async fn stop_on_cancel(
     engine: EngineSupervisor,
     cancel: CancelToken,
     settled: Arc<AtomicBool>,
+    reload_pending: Arc<AtomicBool>,
     done: tokio::sync::oneshot::Receiver<()>,
 ) {
     tokio::select! {
-        () = cancel.cancelled() => stop_unless_settled(&engine, &settled),
+        () = cancel.cancelled() => stop_unless_settled(&engine, &settled, &reload_pending),
         _ = done => {}
     }
 }
 
-fn stop_unless_settled(engine: &EngineSupervisor, settled: &AtomicBool) {
+/// 전사가 아직 안 끝났으면 워커를 멈추고 다음 전사의 준비 운전을 표시한다.
+fn stop_unless_settled(
+    engine: &EngineSupervisor,
+    settled: &AtomicBool,
+    reload_pending: &AtomicBool,
+) {
     if !settled.swap(true, Ordering::SeqCst) {
+        reload_pending.store(true, Ordering::SeqCst);
         engine.cancel();
     }
 }
@@ -440,6 +459,68 @@ mod tests {
         context_prompt: true,
         audio_leaves_device: false,
     };
+
+    /// 워커를 실제로 멈춘 경우에만 다음 전사의 준비 운전을 표시한다. 이미 끝난 전사는 워커를 건드리지 않는다.
+    #[test]
+    fn stopping_the_worker_marks_the_next_transcription_for_warm_up() {
+        let engine = EngineSupervisor::new(false);
+        let reload = Arc::new(AtomicBool::new(false));
+
+        let settled = Arc::new(AtomicBool::new(true));
+        stop_unless_settled(&engine, &settled, &reload);
+        assert!(
+            !reload.load(Ordering::SeqCst),
+            "a finished transcription keeps the worker"
+        );
+
+        let settled = Arc::new(AtomicBool::new(false));
+        stop_unless_settled(&engine, &settled, &reload);
+        assert!(reload.load(Ordering::SeqCst));
+    }
+
+    /// 취소로 워커를 멈춘 뒤 첫 전사는 모델을 다시 올리면서 준비 운전을 한 번 한다. 다음 전사부터는 하지 않는다.
+    /// 모델 파일이 필요하다(없으면 ignored):
+    /// `TALKLOFT_TEST_MODEL=<gguf> TALKLOFT_TEST_WAV=<16 kHz mono wav> cargo test -p talkloft-engine --lib reload -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs TALKLOFT_TEST_MODEL and TALKLOFT_TEST_WAV"]
+    fn first_transcription_after_a_cancel_warms_up_the_reloaded_model() {
+        let model = std::env::var_os("TALKLOFT_TEST_MODEL").expect("set TALKLOFT_TEST_MODEL");
+        let wav = std::env::var_os("TALKLOFT_TEST_WAV").expect("set TALKLOFT_TEST_WAV");
+        let mut reader = hound::WavReader::open(wav).expect("read wav");
+        let pcm: Vec<f32> = reader
+            .samples::<i16>()
+            .map(|s| s.expect("wav sample") as f32 / 32768.0)
+            .collect();
+        let request = SttRequest {
+            pcm: Arc::from(pcm),
+            language: Some("ko".into()),
+            vocabulary: Vec::new(),
+            context_prompt: None,
+        };
+        let stt = TranscribeCppStt::load(
+            EngineSupervisor::new(true),
+            ModelSpec::from_path("test-model", PathBuf::from(model)),
+        )
+        .expect("load");
+
+        stt.cancel();
+        assert!(stt.reload_pending.load(Ordering::SeqCst));
+        let started = Instant::now();
+        stt.transcribe_blocking(&request)
+            .expect("transcribe after reload");
+        eprintln!(
+            "after cancel: reload + warm-up + transcribe = {:?}",
+            started.elapsed()
+        );
+        assert!(!stt.reload_pending.load(Ordering::SeqCst));
+        let started = Instant::now();
+        stt.transcribe_blocking(&request)
+            .expect("second transcribe");
+        eprintln!(
+            "next utterance, model already warm: {:?}",
+            started.elapsed()
+        );
+    }
 
     #[test]
     fn request_fields_reach_the_run_options() {

@@ -1,6 +1,6 @@
 # D-23 첫 실행 안내
 
-- 상태: 확정 (2026-10-10). [D-27](d-27-settings-store.md)에서 보완: 안내가 고른 값을 설정 DB에 저장하고, 다시 실행하면 바꾼 항목만 저장한다
+- 상태: 확정 (2026-10-10). [D-27](d-27-settings-store.md)에서 보완: 안내가 고른 값을 설정 DB에 저장하고, 다시 실행하면 바꾼 항목만 저장한다. [D-36](d-36-settings-recovery-export-typing-keys.md)에서 보완: 설정을 읽지 못함에서 초기화·가져오기로 만든 설정 DB는 다시 시작한 실행에서 새로 만든 것으로 세지 않는다
 - 설계: [docs/guides/design/onboarding.md](../guides/design/onboarding.md)
 
 ## 결정

@@ -121,11 +121,15 @@ erDiagram
 
 설정의 원본은 기록 DB와 다른 SQLite 파일, 데이터 폴더의 `settings.db`에 둔다. 기록 지우기·기록 DB 초기화가 설정을 건드리지 않게 하기 위해서다. 무엇을 어떻게 쓰고 읽는지는 [설정](config.md) 「불러오기, 검증, 변경 반영」에 있다.
 
-- 열기·WAL·`busy_timeout`·`STRICT`·마이그레이션(`rusqlite_migration`, `user_version`)·읽기 전용 연결 규칙은 기록 DB와 같다(아래 「운영」). 마이그레이션은 앱만 하고, 그 전에 백업한다.
+- 열기·WAL·`busy_timeout`·`STRICT`·마이그레이션(`rusqlite_migration`, `user_version`)·읽기 전용 연결 규칙은 기록 DB와 같다(아래 「운영」). 마이그레이션은 앱만 하고, 그 전에 백업한다(이름은 [배포](distribution.md) 「버전과 호환」). 스키마 판은 기록 DB와 따로 센다.
+- 앱도 이미 있는 설정 DB의 판은 읽기 전용 연결로 먼저 보고, 판이 맞을 때만 읽기 쓰기로 연다. 읽기 쓰기 연결은 닫을 때 남은 WAL을 본 파일에 옮겨 써서, 열지 않을 더 새 판 DB를 바꾸기 때문이다.
 - 값 열(`body`)은 JSON 문자열이다. 값의 모양과 변환(YAML ↔ 값, 값 → `ConfigSet`, 판 사이 변환)은 `talkloft-config`가 정하고, store는 행 읽기·쓰기, 트랜잭션, 마이그레이션을 맡는다. 판을 올릴 때 값 모양을 바꾸는 마이그레이션은 config의 변환 함수를 쓴다.
 - 값에는 사용자가 정한 키만 둔다. 가져온 YAML이나 화면에서 정한 키의 트리이고, 앱 기본값으로 채우지 않는다. 정하지 않은 키는 읽을 때 앱 기본값이 채운다.
-- 행의 키는 D-09의 자연 키다(프로필 `id`, 치환 `match`, 용어 문자열, 문서 이름). 기록 DB의 ULID 규칙의 예외다. 2단계 동기화가 이 키로 항목을 합친다. 그 밖의 공통 열(`created_at`·`updated_at`·`device_id`·`deleted_at`)은 기록 DB와 같다. 지운 항목은 톰스톤으로 남기고, 같은 키를 다시 더하면 그 행을 되살린다.
-- 목록 순서(프로필 매칭 순서, 용어 우선순위, 같은 길이 치환 규칙의 순서)는 `position` 열이 정한다. 사전식으로 비교하는 문자열이고, 두 항목 사이에 넣을 때 그 사이 값을 새로 만들어 다른 행을 고치지 않는다. 같으면 키 순이다. 사이 값을 만드는 함수는 구현자가 고르고, 그 함수가 정본이다(구현할 때 이 자리에 함수 이름을 적는다).
+- 행의 키는 D-09의 자연 키다(프로필 `id`, 치환 `match`, 용어 문자열, 문서 이름). 기록 DB의 ULID 규칙의 예외다. 2단계 동기화가 이 키로 항목을 합친다. 그 밖의 공통 열(`created_at`·`updated_at`·`device_id`·`deleted_at`)은 기록 DB와 같다. 지운 항목은 톰스톤으로 남기고, 같은 키를 다시 더하면 그 행을 되살린다(`created_at`은 처음 만든 때 그대로).
+- 값이 그대로인 넣기는 행을 고치지 않는다(`updated_at`을 올리지 않는다). 가져오기의 바꾸기가 몫 전체를 다시 넣어도 바뀐 항목만 시각이 오른다. 2단계 동기화가 `updated_at`으로 나중 변경을 가리기 때문이다. 한 쓰기 트랜잭션 안의 행은 시각이 하나다.
+- 목록 순서(프로필 매칭 순서, 용어 우선순위, 같은 길이 치환 규칙의 순서)는 `position` 열이 정한다. 사전식으로 비교하는 문자열이고, 두 항목 사이에 넣을 때 그 사이 값을 새로 만들어 다른 행을 고치지 않는다. 같으면 키 순이다. 사이 값을 만드는 함수는 `talkloft_store::position_between`(여럿을 한꺼번에 만들 때는 `positions_between`)이고, 그 함수가 정본이다. 값은 `0-9A-Za-z` 글자(ASCII 순이라 SQLite의 BINARY 비교와 같다)이고 끝이 `0`이 아니다. 항목을 넣는 메서드는 이 꼴이 아닌 `position`을 거부한다.
+    - 쓰기 경로는 순서가 그대로인 항목의 `position`을 두고, 새로 들어오거나 자리를 옮긴 항목에만 이웃 사이 값을 만든다. 끝에 더하기만 하면 다른 행은 바뀌지 않는다.
+    - 같은 `position`을 가진 두 이웃 사이에는 다른 행을 고치지 않고 넣을 값이 없다. 1단계 쓰기 길에서는 같은 값이 생기지 않는다. 2단계 동기화에서 생기면 그 구간의 `position`을 새로 매긴다.
 - 설정 DB의 톰스톤은 지우지 않는다. 항목 수가 작아 쌓여도 부담이 없다. 2단계 동기화에서 다시 본다.
 
 ```mermaid
@@ -157,15 +161,16 @@ erDiagram
 
 | 테이블 | 한 행 | 열 |
 | --- | --- | --- |
-| `settings_document` | 문서 몫 하나. `config`(`config.yaml` 몫 전체), `profiles`(`profiles.yaml`의 목록 밖 키: `default`), `prompt_rules`(`prompts/rules.md` 본문, JSON 문자열), `prompt_styles`(`prompts/styles.yaml` 몫), `prompt_examples`(`prompts/examples.yaml` 몫). 행이 없으면 빈 문서로 읽는다 | `name` TEXT PK, `body` TEXT, 공통 열 |
+| `settings_document` | 문서 몫 하나. `config`(`config.yaml` 몫 전체), `profiles`(`profiles.yaml`의 목록 밖 키: `default`), `prompt_rules`(`prompts/rules.md` 본문, JSON 문자열), `prompt_styles`(`prompts/styles.yaml` 몫), `prompt_examples`(`prompts/examples.yaml` 몫). 행이 없으면 빈 문서로 읽는다. 빈 문서는 `{}` 행을 쓰지 않고 행을 톰스톤으로 둔다 | `name` TEXT PK, `body` TEXT, 공통 열 |
 | `profile` | 프로필 하나 | `id` TEXT PK, `position` TEXT, `body` TEXT(`id` 밖의 프로필 키), 공통 열 |
 | `vocabulary_term` | 용어 하나 | `term` TEXT PK, `position` TEXT, 공통 열 |
 | `replacement` | 치환 규칙 하나 | `match_text` TEXT PK(규칙의 `match`), `position` TEXT, `body` TEXT(`to`, `regex`, `particles`), 공통 열 |
-| `settings_change` | 가져오기·에이전트 적용·되돌리기 한 번 | `id` TEXT PK(ULID), `created_at`, `device_id`, `source`(`import`, `agent_apply`, `undo`), `kinds`(바뀐 몫 이름 JSON 배열), `before`(그 몫들의 바꾸기 전 저장된 값, 몫 이름 → 값 JSON) |
+| `settings_change` | 가져오기·에이전트 적용·되돌리기 한 번 | `id` TEXT PK(ULID), `seq`(넣은 순서, 1부터), `created_at`, `updated_at`(늘 `created_at`과 같다), `device_id`, `source`(`import`, `agent_apply`, `undo`), `kinds`(바뀐 몫 이름 JSON 배열), `before`(그 몫들의 바꾸기 전 저장된 값, 몫 이름 → 값 JSON) |
 
-- 공통 열은 `created_at`·`updated_at`(UTC 밀리초), `device_id`, `deleted_at`(NULL 가능)이다. `device_id`는 기록 DB의 `device`와 같은 이 기기 ID(데이터 폴더의 `device_id` 파일)다. 다른 파일이라 외래 키는 걸지 않는다.
+- 공통 열은 `created_at`·`updated_at`(UTC 밀리초), `device_id`, `deleted_at`(NULL 가능)이다. `device_id`는 기록 DB의 `device`와 같은 이 기기 ID(데이터 폴더의 `device_id` 파일)다. 다른 파일이라 외래 키는 걸지 않는다. 항목 행의 `device_id`는 그 행을 처음 만든 기기이고, 고치거나 되살려도 바꾸지 않는다.
+- 처음 값을 넣었는지는 `SettingsStore::is_empty`로 본다. 문서·항목 행이 톰스톤까지 하나도 없고 변경 기록도 없으면 비었다. 톰스톤까지 세므로 사용자가 항목을 다 지운 DB는 비어 있지 않다([설정](config.md) 「시작할 때」).
 - 프롬프트 사용자 층은 문서 몫이다(2단계 동기화는 파일 단위, 위 「설정」 표). 스타일·예시를 항목 단위로 나눌지는 8단계(플레이그라운드)에서 다시 본다.
-- `settings_change`는 동기화하지 않는 이 기기의 기록이다. 최근 50개만 남기고 오래된 행은 실제로 지운다(톰스톤 규칙의 예외).
+- `settings_change`는 동기화하지 않는 이 기기의 기록이다. 최근 50개만 남기고 오래된 행은 실제로 지운다(톰스톤 규칙의 예외). 최근의 기준은 넣은 순서(`seq`)다. 시계가 뒤로 가도 방금 넣은 기록을 지우지 않는다. 목록 순서도 `seq`를 따르고 시각은 보여 주기용이다.
 - 설정 DB에는 받아쓴 내용이 없다. 프로필 지시문·프롬프트·창 제목 정규식은 사용자가 쓴 설정이라 들어가며, 진단 정보에는 DB 대신 가린 내보내기 사본만 넣는다([로그](logging.md) 「충돌 기록과 진단 정보 내보내기」).
 
 ## 수정을 어떻게 수집하나

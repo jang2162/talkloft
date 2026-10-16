@@ -1,7 +1,7 @@
 # 구현 안내
 
 - 대상: talkloft를 구현하는 사람(또는 에이전트)
-- 기준일: 2026-10-16. 설계는 결정 35개 중 31개 확정, 남은 4개(D-05~D-07, D-13)는 구현 1단계에서 평가로 정한다.
+- 기준일: 2026-10-17. 설계는 결정 36개 중 32개 확정, 남은 4개(D-05~D-07, D-13)는 구현 1단계에서 평가로 정한다.
 
 이 문서는 구현을 시작하기 전에 읽을 순서, 어기면 안 되는 규칙, 1단계 작업과 완료 조건, 구현 중 확인할 것을 한곳에 모은 것이다. 세부 내용은 각 설계 문서가 원본이고, 이 문서는 길잡이다. 둘이 다르면 설계 문서를 따르고 이 문서를 고친다.
 
@@ -62,7 +62,7 @@
 | 13 | 첫 실행 안내의 값 저장 | 3단계 입력 장치, 4단계 저사양 기기의 whisper-small, 5단계 단축키 바꾸기를 쓰기 경로로 저장. 「설정 도우미 다시 실행」은 바꾼 항목만 저장. 안내 모드는 설정 DB를 새로 만들었는지로 정함 | [onboarding](design/onboarding.md) |
 | 14 | 내용 디버그 버튼 | 설정 창 「문제 해결」에서 1시간·24시간 켜기, 끄기가 `logging.content_debug_until`을 쓰기 경로로 저장. 트레이 표시가 1초 안에 따라감 | [logging](design/logging.md#내용-디버그-모드) |
 
-작업별 진행 상황과 남은 것은 판단 기록(가장 최근 것부터)을 본다: [사용자 결정 반영 묶음](../superpowers/reports/2026-10-17-user-decisions-impl.md), [사용자 결정 반영](../superpowers/reports/2026-10-16-user-decisions.md), [1단계 후속 작업](../superpowers/reports/2026-10-15-phase1-followups.md), [데스크톱 앱 셸과 eval 파이프라인](../superpowers/reports/2026-10-14-phase1-app-and-eval.md), [구현 1단계 판단 기록](../superpowers/reports/2026-10-14-phase1-implementation.md). 이 표에는 상태 칸을 두지 않는다.
+작업별 진행 상황과 남은 것은 판단 기록(가장 최근 것부터)을 본다: [설정 DB 묶음](../superpowers/reports/2026-10-17-settings-db.md), [사용자 결정 반영 묶음](../superpowers/reports/2026-10-17-user-decisions-impl.md), [사용자 결정 반영](../superpowers/reports/2026-10-16-user-decisions.md), [1단계 후속 작업](../superpowers/reports/2026-10-15-phase1-followups.md), [데스크톱 앱 셸과 eval 파이프라인](../superpowers/reports/2026-10-14-phase1-app-and-eval.md), [구현 1단계 판단 기록](../superpowers/reports/2026-10-14-phase1-implementation.md). 이 표에는 상태 칸을 두지 않는다.
 
 ## 1단계에서 정할 결정
 
@@ -126,7 +126,7 @@ cargo run -p talkloft-platform --example paste_probe -- --switch                
 
 ## 결정을 바꿀 때
 
-1. 확정된 결정은 고쳐 쓰지 않는다. 새 ID(D-36…)로 결정 문서를 추가하고, 기존 문서 상태 줄에 "D-xx에서 보완" 또는 "D-xx로 대체됨"을 적는다.
+1. 확정된 결정은 고쳐 쓰지 않는다. 새 ID(D-37…)로 결정 문서를 추가하고, 기존 문서 상태 줄에 "D-xx에서 보완" 또는 "D-xx로 대체됨"을 적는다.
 2. 해당 설계 문서를 새 결정에 맞게 고치고, 결정 로그 표와 이 문서의 규칙 표를 함께 고친다.
 3. 결정 문서 형식: 상태(날짜), 설계 링크, 결정, 근거, 검토한 대안(있으면), 확인할 것.
 4. 설계 문서와 결정 문서는 한국어 "~한다"체, 다이어그램은 Mermaid로 쓴다.

@@ -133,7 +133,7 @@ export type DiagnosticsPreview = {
 /**  발화 하나가 끝났다(입력·클립보드·취소·실패 모두). 기록 화면 새로 고침과 단축키 연습의 처리 시간 표시에 쓴다. */
 export type DictationFinished = {
 	utterance_id: string,
-	/**  `utterance.status` 값(`inserted`, `insert_unconfirmed`, `clipboard_only`, `cancelled`, `failed`). */
+	/**  `utterance.status` 값(`inserted`, `insert_unconfirmed`, `clipboard_only`, `cancelled`, `failed`, `empty`). */
 	status: string,
 	/**  키를 뗀 뒤 붙여넣기 키를 보내거나 클립보드에 남기기까지. */
 	latency_ms: number | null,

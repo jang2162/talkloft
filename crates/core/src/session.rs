@@ -9,7 +9,7 @@ use tokio::time::Instant;
 use crate::audio::{AudioError, AudioSource};
 use crate::cancel::CancelToken;
 use crate::chain::SttChain;
-use crate::transcriber::{StreamingTranscriber, SttSettings, Transcript};
+use crate::transcriber::{StreamingTranscriber, SttSettings, Transcript, TranscriptStatus};
 
 /// 녹음을 시작할 때 만들고 키를 뗄 때 [`RecordingSession::finish_at`] 한다.
 ///
@@ -46,10 +46,19 @@ pub struct SessionOutput {
     pub input_device: Option<String>,
     /// 조각마다 STT 에 넘긴 언어·용어 목록(`stt_params_json`).
     pub stt_settings: SttSettings,
-    /// 녹음 중 오디오 입력이 끊겼으면 그 오류. 그때까지 받은 조각은 전사돼 있다.
+    /// 녹음 중 오디오 입력이 끊겼으면 그 오류. 그때까지 받은 조각은 전사돼 있다([`SessionOutput::has_transcript`]).
     pub audio_error: Option<AudioError>,
     /// 이 세션의 취소 신호. `finish` 뒤에 온 취소도 여기서 보인다([`crate::Trace::outcome`]).
     pub cancel: CancelToken,
+}
+
+impl SessionOutput {
+    /// 이 전사로 처리를 이어 가는가(치환·LLM·입력). 모든 조각의 STT 가 성공해야 한다. 녹음 중 오디오가 끊겼으면
+    /// 그 전에 성공한 조각이 하나 이상 있을 때만 그 텍스트로 이어 간다(결정 6, providers.md 「체인과 폴백」).
+    pub fn has_transcript(&self) -> bool {
+        self.transcript.status == TranscriptStatus::Complete
+            && (self.audio_error.is_none() || !self.transcript.chunks.is_empty())
+    }
 }
 
 impl RecordingSession {

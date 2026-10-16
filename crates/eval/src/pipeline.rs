@@ -15,8 +15,7 @@ use std::sync::Arc;
 
 use talkloft_core::{
     CancelToken, ChainEntry, Cleaner, LlmChain, LlmOutput, Outcome, RecordingSession, Replacer,
-    SessionOutput, SttChain, SttProvider, SttSettings, Trace, TraceContext, TranscriptStatus,
-    UtteranceId,
+    SessionOutput, SttChain, SttProvider, SttSettings, Trace, TraceContext, UtteranceId,
 };
 use tokio::time::Instant;
 
@@ -241,8 +240,8 @@ async fn load_chain(
         .map_err(|e| {
             EvalError::Pipeline(format!("STT 제공자 `{provider}` 를 올리다 멈췄다: {e}"))
         })??;
-    // 앱처럼 제공자 하나짜리 체인이다(providers.md: MVP 는 프로필마다 STT 제공자 하나). 조각별 타임아웃은
-    // 설정에 없다.
+    // 앱처럼 제공자 하나짜리 체인이다(providers.md: MVP 는 프로필마다 STT 제공자 하나). 앱과 달리 조각 시간
+    // 제한(`stt.providers.<id>.timeout_ms`)을 두지 않는다 — 평가는 느린 조각의 STT 시간을 재야지 실패로 바꾸면 안 된다.
     Ok(Arc::new(SttChain::new(vec![ChainEntry::new(stt, None)])))
 }
 
@@ -279,8 +278,8 @@ async fn finish_item(
     let finished_at = Instant::now();
 
     let transcript = &trace.session.transcript;
-    let stt_ok =
-        transcript.status == TranscriptStatus::Complete && trace.session.audio_error.is_none();
+    // 앱과 같은 판정이다: 끊긴 오디오도 성공한 조각이 있으면 그 텍스트로 이어 간다(결정 6). 끊겼다는 것은 `stt` 상태가 남긴다.
+    let stt_ok = trace.session.has_transcript();
     let texts = StageTexts {
         stt: stt_ok.then(|| transcript.text.clone()),
         replaced: trace.replaced.as_ref().map(|r| r.text.clone()),

@@ -729,3 +729,138 @@ async fn recording_saves_the_prompt_version_once_before_the_utterance() {
         assert_eq!(row.fields.prompt_version_id.as_ref(), Some(&version.id));
     }
 }
+
+// --- 녹음 중 오디오가 끊긴 발화 (결정 6) ---
+
+/// 조각을 차례로 낸 뒤 입력이 끊긴다(장치를 뽑은 것처럼).
+struct CutAudio {
+    chunks: Mutex<std::collections::VecDeque<crate::audio::AudioChunk>>,
+}
+
+impl CutAudio {
+    fn after(chunks: usize) -> Arc<Self> {
+        let chunks = (0..chunks as u64)
+            .map(|i| crate::audio::AudioChunk {
+                pcm: vec![0.0_f32; 1600].into(),
+                start_ms: i * 100,
+                end_ms: i * 100 + 100,
+            })
+            .collect();
+        Arc::new(Self {
+            chunks: Mutex::new(chunks),
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::audio::AudioSource for CutAudio {
+    fn input_device(&self) -> Option<String> {
+        Some("Fake Mic".to_owned())
+    }
+
+    async fn next_chunk(
+        &self,
+    ) -> Result<Option<crate::audio::AudioChunk>, crate::audio::AudioError> {
+        match self.chunks.lock().unwrap().pop_front() {
+            Some(chunk) => Ok(Some(chunk)),
+            None => Err(crate::audio::AudioError::Stream(
+                "device unplugged".to_owned(),
+            )),
+        }
+    }
+
+    fn stop(&self) {}
+}
+
+async fn record_cut(steps: Vec<Step>, chunks: usize) -> SessionOutput {
+    let stt = FakeStt::new("local", steps);
+    let chain = Arc::new(SttChain::new(vec![ChainEntry::new(
+        stt as Arc<dyn SttProvider>,
+        None,
+    )]));
+    let session = RecordingSession::start(CutAudio::after(chunks), chain, SttSettings::default());
+    tokio::time::sleep(ms(2000)).await;
+    session.finish().await
+}
+
+fn stt_params(row: &NewUtterance) -> Value {
+    serde_json::from_str(row.fields.stt_params_json.as_ref().unwrap()).unwrap()
+}
+
+/// 성공한 조각이 하나 이상이면 그 텍스트로 처리를 이어 간다(치환·LLM·입력).
+#[tokio::test(start_paused = true)]
+async fn audio_cut_after_chunks_continues_with_their_text() {
+    let session = record_cut(
+        vec![Step::ok("리액트 컴포넌트", 10), Step::ok("만들어", 10)],
+        2,
+    )
+    .await;
+    assert!(session.audio_error.is_some());
+    let mut trace = Trace::from_session(session, &replacer(), context());
+    assert_eq!(
+        trace.outcome(),
+        Outcome::Insert(&Sensitive::from("React 컴포넌트 만들어"))
+    );
+
+    let a = FakeLlm::new("a", vec![Step::ok("React 컴포넌트 만들어.", 1)]);
+    let chain = LlmChain::new(
+        vec![ChainEntry::new(a.clone() as Arc<dyn LlmProvider>, None)],
+        ms(3500),
+    );
+    trace
+        .run_llm(&chain, &cleaner_skipping(0), &CancelToken::new())
+        .await;
+    assert_eq!(a.calls(), 1);
+    assert_eq!(
+        trace.outcome(),
+        Outcome::Insert(&Sensitive::from("React 컴포넌트 만들어."))
+    );
+
+    let row = trace.to_new_utterance(other_device(), UtteranceStatus::Inserted);
+    assert_eq!(
+        row.fields.final_text.as_ref().unwrap().expose(),
+        "React 컴포넌트 만들어."
+    );
+    assert_eq!(row.fields.chunk_count, Some(2));
+    // 「오디오가 중간에 끊겼다」는 `stt_params_json` 의 `audio_error` 로 남는다. 끊기지 않았으면 `null`.
+    assert_eq!(
+        stt_params(&row)["audio_error"],
+        serde_json::json!({ "kind": "stream", "detail": "device unplugged" })
+    );
+}
+
+/// 한 조각이라도 STT 가 실패하면 앞 조각이 있어도 발화 전체를 입력하지 않는다.
+#[tokio::test(start_paused = true)]
+async fn audio_cut_with_a_failed_chunk_inserts_nothing() {
+    let session = record_cut(
+        vec![
+            Step::ok("리액트", 10),
+            Step::err(ProviderError::unavailable("gpu and cpu failed"), 10),
+        ],
+        2,
+    )
+    .await;
+    let trace = Trace::from_session(session, &replacer(), context());
+    assert_eq!(trace.outcome(), Outcome::Failed);
+    let row = trace.to_new_utterance(other_device(), UtteranceStatus::Failed);
+    assert_eq!(row.fields.replaced_text, None);
+    assert_eq!(row.fields.final_text, None);
+    assert_eq!(stt_params(&row)["audio_error"]["kind"], "stream");
+}
+
+/// 조각이 하나도 나오기 전에 끊기면 이어 갈 텍스트가 없다. 실패다.
+#[tokio::test(start_paused = true)]
+async fn audio_cut_before_any_chunk_is_failed() {
+    let session = record_cut(vec![Step::ok("x", 10)], 0).await;
+    let trace = Trace::from_session(session, &replacer(), context());
+    assert_eq!(trace.outcome(), Outcome::Failed);
+    assert!(trace.replaced.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn uncut_recording_has_no_audio_error() {
+    let session = record_session(vec![Step::ok("a", 10)], &[(100, 0, 100)]).await;
+    let trace = Trace::from_session(session, &replacer(), context());
+    let row = trace.to_new_utterance(other_device(), UtteranceStatus::Inserted);
+    assert_eq!(stt_params(&row)["audio_error"], Value::Null);
+}

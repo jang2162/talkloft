@@ -12,9 +12,9 @@ use talkloft_config::config_file::VadConfig;
 use talkloft_config::profiles::Output as ProfileOutput;
 use talkloft_config::{HotkeyAction, Platform, Profile};
 use talkloft_core::{
-    AudioSource, CancelToken, ChainEntry, Outcome, ProfileChoice, ProfileMatcher, ProfileSource,
-    ProviderError, RecordingSession, Sensitive, SessionOutput, SttCapabilities, SttChain,
-    SttProvider, SttRequest, SttResult, Trace, TraceContext, TraceRecorder, async_trait,
+    AudioSource, CancelToken, Outcome, ProfileChoice, ProfileMatcher, ProfileSource, ProviderError,
+    RecordingSession, Sensitive, SessionOutput, SttCapabilities, SttChain, SttProvider, SttRequest,
+    SttResult, Trace, TraceContext, TraceRecorder, async_trait,
 };
 use talkloft_platform::{
     ClipboardOnlyReason, CommandKind, FocusError, FocusedApp, HotkeyCommand, InsertOptions,
@@ -242,22 +242,38 @@ impl SttProvider for TeeStt {
     }
 }
 
-/// 체인의 칸마다 [`TeeStt`] 를 씌운다.
-fn tee_chain(chain: &SttChain, partial: &Arc<Partial>, ui: &Arc<dyn UiEvents>) -> Arc<SttChain> {
-    Arc::new(SttChain::new(
-        chain
-            .entries()
-            .iter()
-            .map(|entry| {
-                let tee: Arc<dyn SttProvider> = Arc::new(TeeStt {
-                    inner: Arc::clone(&entry.provider),
-                    partial: Arc::clone(partial),
-                    ui: Arc::clone(ui),
-                });
-                ChainEntry::new(tee, entry.timeout)
-            })
-            .collect(),
-    ))
+/// 체인의 칸마다 [`TeeStt`] 를 씌운다. 시간 제한은 [`timed_chain`].
+fn tee_chain(
+    chain: &SttChain,
+    assembly: &Assembly,
+    partial: &Arc<Partial>,
+    ui: &Arc<dyn UiEvents>,
+) -> Arc<SttChain> {
+    timed_chain(chain, assembly, |inner| {
+        Arc::new(TeeStt {
+            inner,
+            partial: Arc::clone(partial),
+            ui: Arc::clone(ui),
+        })
+    })
+}
+
+/// 칸마다 녹음을 시작할 때의 구성이 정한 STT 시간 제한을 둔다([`Assembly::stt_chain`], 결정 7). [`SttSource`] 가 준
+/// 체인의 시간 제한은 버린다 — 제공자를 올리는 쪽은 설정을 모르고, 설정을 다시 읽어도 진행 중인 발화는 시작할 때의
+/// 값을 끝까지 쓴다.
+fn timed_chain(
+    chain: &SttChain,
+    assembly: &Assembly,
+    wrap: impl Fn(Arc<dyn SttProvider>) -> Arc<dyn SttProvider>,
+) -> Arc<SttChain> {
+    Arc::new(
+        assembly.stt_chain(
+            chain
+                .entries()
+                .iter()
+                .map(|entry| wrap(Arc::clone(&entry.provider))),
+        ),
+    )
 }
 
 /// 마지막 발화의 오디오(hotkeys-profiles.md 「전역 단축키 목록」). 메모리에만 두고, 다음 녹음이 시작되거나 앱이 끝나면
@@ -376,7 +392,7 @@ impl Dictation {
         let partial = Arc::new(Partial::open());
         let session = RecordingSession::start(
             Arc::clone(&source) as Arc<dyn AudioSource>,
-            tee_chain(&chain, &partial, &self.ports.ui),
+            tee_chain(&chain, &assembly, &partial, &self.ports.ui),
             assembly.stt_settings(profile),
         );
         tracing::info!(
@@ -526,7 +542,11 @@ impl Dictation {
                 return None;
             }
         };
-        let session = RecordingSession::start(source, chain, assembly.stt_settings(profile));
+        let session = RecordingSession::start(
+            source,
+            timed_chain(&chain, &assembly, |stt| stt),
+            assembly.stt_settings(profile),
+        );
         tracing::info!(
             utterance = %session.id(),
             profile = choice.as_ref().map(|c| c.id.as_str()),
@@ -586,8 +606,7 @@ impl Dictation {
         let (status, notice) = match trace.outcome() {
             Outcome::Cancelled => (UtteranceStatus::Cancelled, None),
             Outcome::Failed => (UtteranceStatus::Failed, Some(Notice::TranscriptionFailed)),
-            // storage.md 의 `status` 에 무음 값이 없다. 입력한 것이 없으니 `failed` 로 남긴다(보고서 참고).
-            Outcome::Empty => (UtteranceStatus::Failed, Some(Notice::NothingHeard)),
+            Outcome::Empty => (UtteranceStatus::Empty, Some(Notice::NothingHeard)),
             Outcome::Insert(text) => {
                 let text = text.expose().clone();
                 let options = insert_options(profile.map(|p| &p.output), self.ctx.platform);
@@ -857,7 +876,7 @@ fn pill_profile(profile: &Profile, source: ProfileSource) -> PillProfile {
         source: match source {
             ProfileSource::Hotkey => ProfilePick::Hotkey,
             ProfileSource::AppMatch => ProfilePick::AppMatch,
-            ProfileSource::Default | ProfileSource::FirstEnabled => ProfilePick::Default,
+            ProfileSource::Default => ProfilePick::Default,
         },
     }
 }

@@ -286,6 +286,8 @@ string_enum!(
         ClipboardOnly => "clipboard_only",
         Cancelled => "cancelled",
         Failed => "failed",
+        // 받아쓴 것이 없다(무음). 입력하지 않는다(결정 6).
+        Empty => "empty",
     }
 );
 

@@ -155,6 +155,7 @@ mod tests {
             model_path: None,
             quant: quant.map(str::to_owned),
             device: SttDevice::Auto,
+            timeout_ms: None,
         }
     }
 

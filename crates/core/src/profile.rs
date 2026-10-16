@@ -18,8 +18,6 @@ pub enum ProfileSource {
     AppMatch,
     /// `profiles.yaml` 의 `default`.
     Default,
-    /// `default` 가 없거나 꺼진 프로필을 가리킨다. 목록에서 처음 켜진 프로필을 쓴다.
-    FirstEnabled,
 }
 
 /// 고른 프로필. `index` 는 `ProfilesFile::profiles` 안의 위치다.
@@ -36,8 +34,6 @@ pub struct ProfileMatcher {
     rules: Vec<Rule>,
     /// `default` 가 가리키는 켜진 프로필.
     default: Option<usize>,
-    /// 목록에서 처음 켜진 프로필.
-    first_enabled: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -63,7 +59,6 @@ impl fmt::Debug for ProfileMatcher {
         f.debug_struct("ProfileMatcher")
             .field("rules (id, enabled, apps, titles)", &rules)
             .field("default", &self.default)
-            .field("first_enabled", &self.first_enabled)
             .finish()
     }
 }
@@ -104,16 +99,13 @@ impl ProfileMatcher {
             .as_deref()
             .and_then(enabled)
             .map(|r| r.index);
-        let first_enabled = rules.iter().find(|r| r.enabled).map(|r| r.index);
-        Self {
-            rules,
-            default,
-            first_enabled,
-        }
+        Self { rules, default }
     }
 
     /// `forced` 는 프로필 전용 단축키로 고른 프로필 ID, `app_id` 는 macOS 번들 ID 또는 Windows 실행 파일
-    /// 이름이다. 켜진 프로필이 하나도 없으면 `None` — 그때는 `config.yaml` 의 기본값으로 녹음한다.
+    /// 이름이다. 전용 단축키도 앱 매칭도 아니고 `default` 가 없거나 꺼진 프로필을 가리키면 `None` — 그때는
+    /// `config.yaml` 의 기본값으로 녹음한다(결정 7). 목록의 다른 프로필로 대신하지 않는다: 그러면 첫 프로필의
+    /// 출력 설정(`press_enter` 등)이 아무 앱에서나 쓰이고, 목록 순서만 바꿔도 동작이 조용히 바뀐다.
     ///
     /// 전용 단축키의 프로필이 없거나 꺼졌으면(설정을 다시 읽은 사이) 앱 매칭으로 넘어간다.
     pub fn choose(
@@ -133,15 +125,11 @@ impl ProfileMatcher {
         if let Some(rule) = self.enabled_rule(|r| r.matches(app_id, window_title)) {
             return Some(pick(rule, ProfileSource::AppMatch));
         }
-        let (index, source) = match (self.default, self.first_enabled) {
-            (Some(index), _) => (index, ProfileSource::Default),
-            (None, Some(index)) => (index, ProfileSource::FirstEnabled),
-            (None, None) => return None,
-        };
+        let index = self.default?;
         self.rules
             .iter()
             .find(|r| r.index == index)
-            .map(|rule| pick(rule, source))
+            .map(|rule| pick(rule, ProfileSource::Default))
     }
 
     fn enabled_rule(&self, test: impl Fn(&Rule) -> bool) -> Option<&Rule> {

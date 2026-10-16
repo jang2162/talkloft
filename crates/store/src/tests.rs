@@ -510,6 +510,32 @@ fn utterance_round_trip_every_enum_value() {
     }
 }
 
+/// 결정 6: 무음 발화는 `empty` 로 남는다. 열에 CHECK 가 없어 마이그레이션 없이 옛 DB 에도 쓰인다.
+#[test]
+fn empty_status_is_stored_as_empty() {
+    let (store, device) = store_with_device();
+    assert_eq!(UtteranceStatus::Empty.as_str(), "empty");
+    assert_eq!(
+        "empty".parse::<UtteranceStatus>().ok(),
+        Some(UtteranceStatus::Empty)
+    );
+    let u = insert(
+        &store,
+        &device,
+        UtteranceFields::new(UtteranceStatus::Empty),
+    );
+    let status: String = store
+        .conn
+        .query_row(
+            "SELECT status FROM utterance WHERE id = ?1",
+            [u.id.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(status, "empty");
+    assert_eq!(store.get_utterance(&u.id).unwrap(), Some(u));
+}
+
 #[test]
 fn correction_round_trip() {
     let (store, device) = store_with_device();

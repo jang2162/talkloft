@@ -359,3 +359,119 @@ fn silero_without_a_model_file_refuses_to_open_the_microphone() {
         Err(talkloft_audio::AudioError::MissingSileroModel)
     ));
 }
+
+// --- STT 시간 제한 (결정 7) ---
+
+/// 이름만 다른 가짜 STT. `hang` 이면 끝나지 않는다(멈춘 엔진).
+struct NamedStt {
+    id: &'static str,
+    hang: bool,
+}
+
+#[talkloft_core::async_trait]
+impl talkloft_core::SttProvider for NamedStt {
+    fn id(&self) -> &str {
+        self.id
+    }
+
+    fn capabilities(&self) -> talkloft_core::SttCapabilities {
+        talkloft_core::SttCapabilities::default()
+    }
+
+    async fn transcribe(
+        &self,
+        _req: talkloft_core::SttRequest,
+        _cancel: talkloft_core::CancelToken,
+    ) -> Result<talkloft_core::SttResult, talkloft_core::ProviderError> {
+        if self.hang {
+            std::future::pending::<()>().await;
+        }
+        Ok(talkloft_core::SttResult {
+            text: talkloft_core::Sensitive::from(self.id),
+            language: None,
+            elapsed: Duration::ZERO,
+            model: "fake".into(),
+            revision: None,
+            quant: None,
+            sha256_prefix: None,
+            device: None,
+        })
+    }
+}
+
+fn stt_timeout_config(root: &Path, local_ms: u32) {
+    edit_config(root, |text| {
+        text.replacen(
+            "      device: auto                    # auto | gpu | cpu\n",
+            &format!("      device: auto                    # auto | gpu | cpu\n      timeout_ms: {local_ms}\n"),
+            1,
+        )
+    });
+}
+
+#[test]
+fn stt_timeout_is_the_provider_setting_or_a_finite_default() {
+    let dir = tempfile::tempdir().unwrap();
+    Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
+    stt_timeout_config(dir.path(), 45_000);
+
+    let (runtime, _) =
+        Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
+    let assembly = runtime.assembly();
+
+    assert_eq!(assembly.stt_timeout("local"), Duration::from_millis(45_000));
+    // 값이 없는 제공자와 설정에 없는 이름(평가 도구가 따로 올린 것 등)은 runtime 기본값이다. 끝이 있어야 한다.
+    assert_eq!(assembly.stt_timeout("local-qwen"), DEFAULT_STT_TIMEOUT);
+    assert_eq!(assembly.stt_timeout("nope"), DEFAULT_STT_TIMEOUT);
+    assert_eq!(DEFAULT_STT_TIMEOUT, Duration::from_secs(60));
+}
+
+/// 멈춘 STT 는 설정한 시간 뒤 시간 초과로 끝나고, 체인은 다음 칸으로 넘어간다.
+#[tokio::test]
+async fn stuck_stt_times_out_after_the_configured_time_and_the_chain_moves_on() {
+    let dir = tempfile::tempdir().unwrap();
+    Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
+    stt_timeout_config(dir.path(), 50);
+    let (runtime, _) =
+        Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
+    let chain = runtime.assembly().stt_chain([
+        Arc::new(NamedStt {
+            id: "local",
+            hang: true,
+        }) as Arc<dyn talkloft_core::SttProvider>,
+        Arc::new(NamedStt {
+            id: "local-qwen",
+            hang: false,
+        }),
+    ]);
+    assert_eq!(
+        chain
+            .entries()
+            .iter()
+            .map(|e| e.timeout)
+            .collect::<Vec<_>>(),
+        vec![Some(Duration::from_millis(50)), Some(DEFAULT_STT_TIMEOUT)]
+    );
+
+    let req = talkloft_core::SttRequest {
+        pcm: Arc::from(vec![0.0_f32; 160]),
+        language: None,
+        vocabulary: Vec::new(),
+        context_prompt: None,
+    };
+    let started = std::time::Instant::now();
+    let out = tokio::time::timeout(
+        Duration::from_secs(10),
+        chain.transcribe(&req, None, &talkloft_core::CancelToken::new()),
+    )
+    .await
+    .expect("the stuck provider is cut off by its timeout");
+
+    match &out.output {
+        talkloft_core::SttOutput::Provider { provider, .. } => assert_eq!(provider, "local-qwen"),
+        other => panic!("expected the next provider's result, got {other:?}"),
+    }
+    assert_eq!(out.attempts[0].provider, "local");
+    assert_eq!(out.attempts[0].outcome.as_str(), "timeout");
+    assert!(started.elapsed() >= Duration::from_millis(50));
+}

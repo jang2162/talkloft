@@ -23,7 +23,7 @@ pub mod stt;
 #[cfg(test)]
 mod tests;
 
-pub use assembly::{Assembly, AssemblyError, KeyProblem};
+pub use assembly::{Assembly, AssemblyError, DEFAULT_STT_TIMEOUT, KeyProblem};
 pub use paths::{Paths, PathsError};
 pub use runtime::{ReloadOutcome, Runtime, RuntimeError, RuntimeOptions, StartupReport};
 pub use secrets::{SecretError, Secrets};

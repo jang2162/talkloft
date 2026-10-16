@@ -9,10 +9,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use talkloft_config::{ConfigSet, Profile};
-use talkloft_core::{ChainEntry, LlmChain, LlmProvider, Replacer, SttSettings};
+use talkloft_core::{
+    ChainEntry, LlmChain, LlmProvider, Replacer, SttChain, SttProvider, SttSettings,
+};
 use talkloft_llm::BuildError;
 
 use crate::secrets::{SecretError, Secrets};
+
+/// `stt.providers.<id>.timeout_ms` 가 없을 때 조각 하나의 전사 시간 제한(결정 7). 값은 D-05 평가 뒤에 다시 정한다.
+///
+/// 정상 전사가 잘리지 않을 만큼 넉넉해야 한다. 시간 초과는 로컬 엔진 워커를 끝내고 다시 올리게 하므로(결정 5)
+/// 잘못 자르면 비싸다. 잴 것은 조각 하나다: 조각은 `vad.max_chunk_ms`(기본 12초)를 넘지 않고, 첫 조각의 호출
+/// 안에 모델 올리기(앱의 지연 올리기)와 GPU 실패 뒤 CPU 재시도가 들어갈 수 있다. 12초 조각을 실시간의 5배
+/// 느리기까지 기다려도 60초다. 그보다 느린 엔진은 쓸 수 없는 것으로 보고 멈춘 것으로 친다.
+pub const DEFAULT_STT_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum AssemblyError {
@@ -134,6 +144,35 @@ impl Assembly {
         profile
             .and_then(|p| p.stt.provider.as_deref())
             .unwrap_or(&self.config.config.stt.default)
+    }
+
+    /// STT 제공자 하나의 조각 시간 제한. 그 제공자의 `timeout_ms`, 없으면 [`DEFAULT_STT_TIMEOUT`].
+    /// 설정에 없는 이름도 기본값이다.
+    pub fn stt_timeout(&self, provider: &str) -> Duration {
+        self.config
+            .config
+            .stt
+            .providers
+            .get(provider)
+            .and_then(|p| p.timeout_ms)
+            .map_or(DEFAULT_STT_TIMEOUT, |ms| {
+                Duration::from_millis(u64::from(ms))
+            })
+    }
+
+    /// 올린 STT 제공자들로 순서대로 체인을 만든다. 칸마다 그 제공자 `id` 의 [`Assembly::stt_timeout`] 을 둔다 —
+    /// 시간이 넘으면 체인이 다음 칸으로 간다(providers.md 「체인과 폴백」). STT 에는 발화 예산이 없어 이 값이
+    /// 멈춘 엔진을 끊는 유일한 끝이다.
+    pub fn stt_chain(&self, providers: impl IntoIterator<Item = Arc<dyn SttProvider>>) -> SttChain {
+        SttChain::new(
+            providers
+                .into_iter()
+                .map(|provider| {
+                    let timeout = self.stt_timeout(provider.id());
+                    ChainEntry::new(provider, Some(timeout))
+                })
+                .collect(),
+        )
     }
 
     /// STT 요청에 매번 넣는 값. 언어는 프로필의 `stt.language`(`null` 이면 자동 감지), 없으면

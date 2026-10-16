@@ -13,6 +13,7 @@ use talkloft_store::{
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+use crate::audio::AudioError;
 use crate::cancel::CancelToken;
 use crate::chain::{Attempt, AttemptOutcome, LlmChain, LlmOutput};
 use crate::cleaner::{AssembledPrompt, Checked, Cleaner, GuardReport};
@@ -36,7 +37,7 @@ pub struct TraceContext {
 pub struct Trace {
     pub context: TraceContext,
     pub session: SessionOutput,
-    /// STT 가 끝까지 됐을 때만 있다.
+    /// 처리를 이어 갈 전사가 있을 때만 있다([`SessionOutput::has_transcript`]).
     pub replaced: Option<Replaced>,
     pub llm: Option<LlmTrace>,
     /// LLM 입력(치환 후)과 결과의 말투 비교. LLM 이 결과를 냈을 때만 있다.
@@ -92,15 +93,15 @@ pub enum Outcome<'a> {
 }
 
 impl Trace {
-    /// 녹음 결과에 사전 치환을 적용한다. STT 가 끝까지 되지 않았으면 치환하지 않는다.
+    /// 녹음 결과에 사전 치환을 적용한다. 이어 갈 전사가 없으면(STT 실패, 조각 전에 끊긴 오디오) 치환하지 않는다.
     pub fn from_session(
         session: SessionOutput,
         replacer: &Replacer,
         context: TraceContext,
     ) -> Self {
-        let stt_ok = session.transcript.status == TranscriptStatus::Complete
-            && session.audio_error.is_none();
-        let replaced = stt_ok.then(|| replacer.apply(&session.transcript.text));
+        let replaced = session
+            .has_transcript()
+            .then(|| replacer.apply(&session.transcript.text));
         if let Some(r) = &replaced {
             tracing::debug!(utterance = %session.id, hits = r.hits.len(), "dictionary applied");
         }
@@ -224,7 +225,7 @@ impl Trace {
         match session.transcript.status {
             TranscriptStatus::Cancelled => return Outcome::Cancelled,
             TranscriptStatus::Failed(_) => return Outcome::Failed,
-            TranscriptStatus::Complete if session.audio_error.is_some() => return Outcome::Failed,
+            TranscriptStatus::Complete if !session.has_transcript() => return Outcome::Failed,
             TranscriptStatus::Complete => {}
         }
         let text = match &self.llm {
@@ -354,7 +355,9 @@ fn chunks_json(trace: &Trace) -> SensitiveText {
 }
 
 /// 내용이 없는 값만 들어가므로 일반 `String` 열이다. 모델 출처는 models.md 「기록과 재현」, 용어 목록은
-/// 해시와 길이만 남긴다(playground.md 「저장소 변경」). STT 실패 시도도 여기 둔다 — STT 폴백을 담을 열이 따로 없다.
+/// 해시와 길이만 남긴다(playground.md 「저장소 변경」). STT 실패 시도와 녹음 중 끊긴 오디오(`audio_error`)도
+/// 여기 둔다 — 담을 열이 따로 없다. 끊긴 발화도 남은 조각으로 입력되면 `status` 는 `inserted` 라, 끊겼다는 것은
+/// 이 칸에만 남는다.
 fn stt_params_json(trace: &Trace) -> Value {
     let settings = &trace.session.stt_settings;
     let transcript = &trace.session.transcript;
@@ -369,6 +372,7 @@ fn stt_params_json(trace: &Trace) -> Value {
         "vocabulary_len": settings.vocabulary.len(),
         "vocabulary_hash": vocabulary_hash(&settings.vocabulary),
         "failed_attempts": attempts_value(&trace.session.transcript.failed_attempts),
+        "audio_error": trace.session.audio_error.as_ref().map(audio_error_value),
     })
 }
 
@@ -402,6 +406,15 @@ fn params_json(params: &[SentParams]) -> Value {
             .map(|p| json!({ "provider": p.provider, "params": p.params }))
             .collect(),
     )
+}
+
+/// 설명에는 장치 이름·OS 오류 코드 같은 메타데이터만 있다([`AudioError`]).
+fn audio_error_value(error: &AudioError) -> Value {
+    let (kind, detail) = match error {
+        AudioError::Device(detail) => ("device", detail),
+        AudioError::Stream(detail) => ("stream", detail),
+    };
+    json!({ "kind": kind, "detail": detail })
 }
 
 fn hits_json(replaced: &Replaced) -> SensitiveText {

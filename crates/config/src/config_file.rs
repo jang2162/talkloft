@@ -192,6 +192,7 @@ impl Default for SttConfig {
                 model_path: None,
                 quant: Some("q8_0".into()),
                 device: SttDevice::Auto,
+                timeout_ms: None,
             },
         );
         providers.insert(
@@ -202,6 +203,7 @@ impl Default for SttConfig {
                 model_path: None,
                 quant: Some("q8_0".into()),
                 device: SttDevice::Auto,
+                timeout_ms: None,
             },
         );
         Self {
@@ -242,6 +244,9 @@ pub struct SttProviderConfig {
     pub quant: Option<String>,
     #[serde(default)]
     pub device: SttDevice,
+    /// 조각 하나의 전사 시간 제한. 넘기면 체인의 다음 칸으로 간다. 없으면 runtime 의 기본값.
+    #[serde(default)]
+    pub timeout_ms: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]

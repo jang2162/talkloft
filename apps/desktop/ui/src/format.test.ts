@@ -47,6 +47,8 @@ test("기록 상태: 클립보드에만·실패는 눈에 띄고 할 일을 알�
   }
   assert.deepEqual(historyStatus("inserted"), { label: "입력함", tone: "ok", hint: null });
   assert.equal(historyStatus("cancelled").hint, null);
+  // 무음(결정 6)은 실패가 아니다. 할 일도 없다.
+  assert.deepEqual(historyStatus("empty"), { label: "들린 말 없음", tone: "info", hint: null });
   // 모르는 값(새 status)은 그대로 보인다.
   assert.equal(historyStatus("preview").label, "preview");
 });

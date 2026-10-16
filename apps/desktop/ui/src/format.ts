@@ -121,6 +121,8 @@ export function historyStatus(status: string): HistoryStatus {
       };
     case "cancelled":
       return { label: "취소", tone: "info", hint: null };
+    case "empty":
+      return { label: "들린 말 없음", tone: "info", hint: null };
     case "failed":
       return { label: "실패", tone: "error", hint: "입력하지 못했어요. 받아쓴 것이 있으면 눌러서 볼 수 있어요" };
     default:

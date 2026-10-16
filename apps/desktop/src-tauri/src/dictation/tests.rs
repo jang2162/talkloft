@@ -37,6 +37,8 @@ struct FakeSource {
     device: Option<String>,
     /// `stop_and_take` 가 돌려줄 녹음 전체.
     pcm: Arc<[f32]>,
+    /// 조각을 다 낸 뒤 키를 떼기 전에 입력이 끊긴다(장치를 뽑은 것처럼).
+    cut: AtomicBool,
 }
 
 impl FakeSource {
@@ -54,6 +56,7 @@ impl FakeSource {
             wake: Notify::new(),
             device,
             pcm,
+            cut: AtomicBool::new(false),
         })
     }
 }
@@ -73,6 +76,10 @@ impl AudioSource for FakeSource {
         loop {
             if let Some(chunk) = self.chunks.lock().unwrap().pop_front() {
                 return Ok(Some(chunk));
+            }
+            // 키를 먼저 떼도 끊긴 것으로 끝난다. 그래야 시험이 키를 떼는 시각에 따라 갈리지 않는다.
+            if self.cut.load(Ordering::SeqCst) {
+                return Err(AudioError::Stream("device unplugged".into()));
             }
             if self.stopped.load(Ordering::SeqCst) {
                 return Ok(None);
@@ -112,6 +119,8 @@ struct Replayed {
 struct FakeRecorder {
     sources: Mutex<Vec<Arc<FakeSource>>>,
     fail: AtomicBool,
+    /// 새 녹음은 조각 둘을 낸 뒤 끊긴다.
+    cut: AtomicBool,
     replays: Mutex<Vec<Replayed>>,
     fail_replay: AtomicBool,
 }
@@ -123,6 +132,9 @@ impl Recorder for FakeRecorder {
         }
         let n = self.sources.lock().unwrap().len();
         let source = FakeSource::with(2, Some("Fake Mic".into()), recorded_pcm(n as f32 + 0.25));
+        source
+            .cut
+            .store(self.cut.load(Ordering::SeqCst), Ordering::SeqCst);
         self.sources.lock().unwrap().push(Arc::clone(&source));
         Ok(source)
     }
@@ -160,6 +172,11 @@ impl FakeRecorder {
 struct FakeStt {
     words: Mutex<VecDeque<String>>,
     delay: Duration,
+    /// 이 번째(0부터) 조각에서 실패한다.
+    fail_at: Option<usize>,
+    /// 끝나지 않는다(멈춘 엔진). 취소 신호도 보지 않는다.
+    hang: bool,
+    calls: AtomicUsize,
 }
 
 #[async_trait]
@@ -177,9 +194,16 @@ impl SttProvider for FakeStt {
         _req: SttRequest,
         cancel: CancelToken,
     ) -> Result<SttResult, ProviderError> {
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.hang {
+            std::future::pending::<()>().await;
+        }
         tokio::select! {
             _ = cancel.cancelled() => return Err(ProviderError::Cancelled),
             _ = tokio::time::sleep(self.delay) => {}
+        }
+        if self.fail_at == Some(call) {
+            return Err(ProviderError::unavailable("gpu and cpu failed"));
         }
         let text = self.words.lock().unwrap().pop_front().unwrap_or_default();
         Ok(SttResult {
@@ -201,6 +225,8 @@ struct FakeSttSource {
     delay: Duration,
     ready: AtomicBool,
     asked: Mutex<Vec<String>>,
+    fail_at: Option<usize>,
+    hang: bool,
 }
 
 impl FakeSttSource {
@@ -210,6 +236,8 @@ impl FakeSttSource {
             delay: Duration::from_millis(5),
             ready: AtomicBool::new(true),
             asked: Mutex::new(Vec::new()),
+            fail_at: None,
+            hang: false,
         }
     }
 }
@@ -230,7 +258,11 @@ impl SttSource for FakeSttSource {
                     .collect(),
             ),
             delay: self.delay,
+            fail_at: self.fail_at,
+            hang: self.hang,
+            calls: AtomicUsize::new(0),
         });
+        // 흐름이 설정의 시간 제한으로 바꿔 끼우는지 보려고 여기서는 시간 제한을 두지 않는다.
         Ok(Arc::new(SttChain::new(vec![ChainEntry::new(
             stt as Arc<dyn SttProvider>,
             None,
@@ -892,6 +924,13 @@ async fn silence_inputs_nothing() {
     let done = rig.dictate().await;
     assert!(rig.output.pasted_texts().is_empty());
     assert!(rig.output.clipboard.lock().unwrap().is_empty());
+    // 결정 6: 무음은 실패가 아니라 `empty` 로 남는다.
+    assert_eq!(done.status, UtteranceStatus::Empty);
+    assert_eq!(rig.row(&done.id).fields.status, UtteranceStatus::Empty);
+    assert_eq!(
+        rig.ui.finished.lock().unwrap().last().unwrap().status,
+        "empty"
+    );
     assert_eq!(final_text(&rig.row(&done.id)), None);
     assert_eq!(
         rig.ui.pills.lock().unwrap().last(),
@@ -1402,7 +1441,7 @@ async fn silence_after_a_carried_clipboard_notice_shows_both_in_order() {
         .unwrap()
         .await
         .unwrap();
-    assert_eq!(next.status, UtteranceStatus::Failed);
+    assert_eq!(next.status, UtteranceStatus::Empty);
     assert_eq!(
         rig.ui.sequences.lock().unwrap().last(),
         Some(&vec![
@@ -1488,4 +1527,119 @@ fn clipboard_reasons_map_one_to_one() {
         clipboard_reason(&ClipboardOnlyReason::FocusUnknown(FocusError::Unsupported)),
         ClipboardReason::FocusUnknown
     );
+}
+
+// --- 끊긴 녹음·STT 시간 제한·기본 프로필 (결정 6·7) ---------------------------------------------
+
+fn stt_params(row: &talkloft_store::Utterance) -> serde_json::Value {
+    serde_json::from_str(row.fields.stt_params_json.as_ref().unwrap()).unwrap()
+}
+
+/// 결정 6: 녹음 중 오디오가 끊겨도 성공한 조각이 있으면 그 텍스트로 치환·입력까지 간다.
+#[tokio::test]
+async fn audio_cut_mid_recording_inserts_the_chunks_already_transcribed() {
+    let rig = rig(
+        FakeSttSource::new(&["깃헙에", "올렸어"]),
+        FakeOutput::new(vec![slack(), slack()]),
+    );
+    rig.recorder.cut.store(true, Ordering::SeqCst);
+    let done = rig.dictate().await;
+
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert_eq!(rig.output.pasted_texts(), vec!["GitHub에 올렸어"]);
+    let row = rig.row(&done.id);
+    assert_eq!(final_text(&row).as_deref(), Some("GitHub에 올렸어"));
+    assert_eq!(row.fields.chunk_count, Some(2));
+    assert_eq!(stt_params(&row)["audio_error"]["kind"], "stream");
+}
+
+/// 결정 6: 끊긴 녹음이어도 한 조각이라도 STT 가 실패하면 발화 전체를 입력하지 않는다.
+#[tokio::test]
+async fn audio_cut_with_a_failed_chunk_inserts_nothing() {
+    let mut stt = FakeSttSource::new(&["깃헙에", "올렸어"]);
+    stt.fail_at = Some(1);
+    let rig = rig(stt, FakeOutput::new(vec![slack(), slack()]));
+    rig.recorder.cut.store(true, Ordering::SeqCst);
+    let done = rig.dictate().await;
+
+    assert_eq!(done.status, UtteranceStatus::Failed);
+    assert!(rig.output.pasted_texts().is_empty());
+    assert!(rig.output.clipboard.lock().unwrap().is_empty());
+    assert_eq!(final_text(&rig.row(&done.id)), None);
+    assert_eq!(
+        rig.ui.pills.lock().unwrap().last(),
+        Some(&PillState::Notice {
+            notice: Notice::TranscriptionFailed,
+            earlier: false,
+        })
+    );
+}
+
+/// 결정 7: 멈춘 STT 는 `stt.providers.<id>.timeout_ms` 뒤에 끊긴다. 제공자가 하나뿐이라 다음 칸이 없어 실패로 끝난다.
+#[tokio::test]
+async fn stuck_stt_gives_up_after_the_configured_timeout() {
+    let mut stt = FakeSttSource::new(&["안녕"]);
+    stt.hang = true;
+    let rig = rig_with(stt, FakeOutput::new(vec![slack(), slack()]), |dir| {
+        let path = dir.join("config.yaml");
+        let text = fs::read_to_string(&path).unwrap().replacen(
+            "      device: auto                    # auto | gpu | cpu\n",
+            "      device: auto                    # auto | gpu | cpu\n      timeout_ms: 50\n",
+            1,
+        );
+        assert!(text.contains("timeout_ms: 50"));
+        fs::write(&path, text).unwrap();
+    });
+    let done = tokio::time::timeout(Duration::from_secs(10), rig.dictate())
+        .await
+        .expect("the configured STT timeout ends the utterance");
+
+    assert_eq!(done.status, UtteranceStatus::Failed);
+    assert!(rig.output.pasted_texts().is_empty());
+    let attempts = &stt_params(&rig.row(&done.id))["failed_attempts"];
+    assert_eq!(attempts[0]["provider"], "local");
+    assert_eq!(attempts[0]["outcome"], "timeout");
+}
+
+/// 결정 7: `default` 가 없으면 맞는 앱이 없는 발화는 프로필 없이 `config.yaml` 기본값으로 입력한다. 목록의 첫 프로필
+/// (`ai_coding`)의 출력 설정이 다른 앱에 쓰이지 않는다.
+#[tokio::test]
+async fn without_a_default_profile_other_apps_do_not_get_the_first_profile() {
+    for edit in [
+        // `default` 를 지웠다.
+        (
+            "default: messenger         # 전용 단축키도 아니고 앱 매칭도 안 될 때\n",
+            "",
+        ),
+        // `default` 가 꺼진 프로필을 가리킨다.
+        (
+            "    llm: { style: casual }",
+            "    llm: { style: casual }\n    enabled: false",
+        ),
+    ] {
+        let rig = rig_with(
+            FakeSttSource::new(&["보낼게"]),
+            FakeOutput::new(vec![app("com.example.Unknown", 303)]),
+            |dir| {
+                let path = dir.join("profiles.yaml");
+                let original = fs::read_to_string(&path).unwrap();
+                // 첫 프로필의 출력 설정이 새면 Enter 가 눌린다.
+                let text = original.replacen(edit.0, edit.1, 1).replacen(
+                    "      press_enter: false",
+                    "      press_enter: true",
+                    1,
+                );
+                assert_ne!(text, original);
+                assert!(text.contains("press_enter: true"));
+                fs::write(&path, text).unwrap();
+            },
+        );
+        let done = rig.dictate().await;
+
+        assert_eq!(done.status, UtteranceStatus::Inserted, "{edit:?}");
+        let pasted = rig.output.pasted.lock().unwrap().clone();
+        assert_eq!(pasted.len(), 1);
+        assert!(!pasted[0].1.paste.press_enter, "{edit:?}");
+        assert_eq!(rig.row(&done.id).fields.profile_id, None, "{edit:?}");
+    }
 }

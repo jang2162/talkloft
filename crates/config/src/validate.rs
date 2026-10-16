@@ -69,6 +69,12 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
                 "`model`(카탈로그 ID)과 `model_path` 중 하나만 쓴다",
             );
         }
+        if provider.timeout_ms == Some(0) {
+            sink.error(
+                stt.key("providers").key(id.clone()).key("timeout_ms"),
+                "`timeout_ms`는 1 이상이어야 한다(생략하면 기본값)",
+            );
+        }
     }
 
     let llm = root().key("llm");

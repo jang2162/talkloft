@@ -97,7 +97,7 @@ pub enum ClipboardReason {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, Event)]
 pub struct DictationFinished {
     pub utterance_id: String,
-    /// `utterance.status` 값(`inserted`, `insert_unconfirmed`, `clipboard_only`, `cancelled`, `failed`).
+    /// `utterance.status` 값(`inserted`, `insert_unconfirmed`, `clipboard_only`, `cancelled`, `failed`, `empty`).
     pub status: String,
     /// 키를 뗀 뒤 붙여넣기 키를 보내거나 클립보드에 남기기까지.
     pub latency_ms: Option<u32>,

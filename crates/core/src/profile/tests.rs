@@ -192,10 +192,10 @@ profiles:
     match: { macos_bundle: [com.tinyspeck.slackmacgap] }
 "#,
     );
-    // `plain` 은 match 가 없어 앱 매칭으로는 고르지 않는다. 여기서 `plain` 이 나온 것은 첫 켜진 프로필이라서다.
+    // `plain` 은 match 가 없어 앱 매칭으로는 고르지 않는다. `default` 도 없으니 프로필 없이 녹음한다.
     assert_eq!(
         choose(&file, Platform::MacOs, None, Some("com.apple.mail"), None),
-        picked("plain", ProfileSource::FirstEnabled)
+        None
     );
 }
 
@@ -237,8 +237,10 @@ fn unknown_forced_profile_falls_back_to_matching() {
     );
 }
 
+/// 결정 7: `default` 가 없거나 꺼진 프로필을 가리키면 목록의 다른 프로필로 대신하지 않고 프로필 없이
+/// `config.yaml` 기본값으로 녹음한다.
 #[test]
-fn missing_or_disabled_default_uses_the_first_enabled_profile() {
+fn missing_or_disabled_default_means_no_profile() {
     let no_default = profiles(
         r#"
 profiles:
@@ -248,10 +250,7 @@ profiles:
   - id: b
 "#,
     );
-    assert_eq!(
-        choose(&no_default, Platform::MacOs, None, None, None),
-        picked("a", ProfileSource::FirstEnabled)
-    );
+    assert_eq!(choose(&no_default, Platform::MacOs, None, None, None), None);
     let disabled_default = profiles(
         r#"
 default: muted
@@ -263,7 +262,38 @@ profiles:
     );
     assert_eq!(
         choose(&disabled_default, Platform::MacOs, None, None, None),
-        picked("a", ProfileSource::FirstEnabled)
+        None
+    );
+}
+
+/// 리뷰가 지적한 위험: 설계 예시에서 `default` 를 빼면 첫 프로필 `ai_coding` 의 출력 설정(`press_enter` 등)이
+/// 아무 앱에서나 쓰였다. 이제 맞는 앱이 없으면 어느 프로필도 고르지 않는다. 맞는 앱은 그대로 그 프로필이다.
+#[test]
+fn removing_default_does_not_hand_unmatched_apps_to_the_first_profile() {
+    let mut file = design_profiles();
+    file.default = None;
+    for app in [Some("com.example.Unknown"), None] {
+        assert_eq!(
+            choose(&file, Platform::MacOs, None, app, None),
+            None,
+            "{app:?}"
+        );
+    }
+    assert_eq!(
+        choose(&file, Platform::MacOs, None, Some("com.apple.mail"), None),
+        picked("document", ProfileSource::AppMatch)
+    );
+    // 목록 순서를 바꿔도 맞지 않는 앱의 결과는 그대로다.
+    file.profiles.reverse();
+    assert_eq!(
+        choose(
+            &file,
+            Platform::MacOs,
+            None,
+            Some("com.example.Unknown"),
+            None
+        ),
+        None
     );
 }
 

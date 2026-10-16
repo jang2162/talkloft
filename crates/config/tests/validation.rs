@@ -208,6 +208,25 @@ fn stt_provider_needs_exactly_one_of_model_and_model_path() {
     find(&errors, "config.yaml", "stt.providers.b", Severity::Error);
 }
 
+/// 결정 7: STT 제공자마다 선택 `timeout_ms`. 없으면 `None`(runtime 이 기본값을 쓴다). 0 이면 그 칸을 부르기도
+/// 전에 시간이 끝나므로 오류다.
+#[test]
+fn stt_provider_timeout_is_optional_and_positive() {
+    let text = "version: 1\nstt:\n  default: a\n  providers:\n    a: { type: transcribe_cpp, model: m, timeout_ms: 45000 }\n    b: { type: transcribe_cpp, model: m }\n";
+    let set = load(&sources(text, MINIMAL)).unwrap().value;
+    assert_eq!(set.config.stt.providers["a"].timeout_ms, Some(45_000));
+    assert_eq!(set.config.stt.providers["b"].timeout_ms, None);
+
+    let zero = "version: 1\nstt:\n  default: a\n  providers:\n    a: { type: transcribe_cpp, model: m, timeout_ms: 0 }\n";
+    let errors = errors(&sources(zero, MINIMAL));
+    find(
+        &errors,
+        "config.yaml",
+        "stt.providers.a.timeout_ms",
+        Severity::Error,
+    );
+}
+
 #[test]
 fn unused_providers_are_allowed() {
     // 설계 예시의 openai-fast·local-qwen처럼 정의만 하고 안 쓰는 제공자.

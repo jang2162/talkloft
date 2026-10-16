@@ -288,3 +288,70 @@ fn verb_forms_respect_particles_false() {
     assert_eq!(apply(rules.clone(), "커밋해"), "커밋해");
     assert_eq!(apply(rules, "커밋 해"), "commit 해");
 }
+
+/// 리뷰 발견 1: 어간 뒤 어미. 평평한 목록으로는 빠지던 흔한 꼴이다.
+#[test]
+fn verb_endings_are_replaced() {
+    let rules = vec![rule("커밋", "commit")];
+    for (input, expected) in [
+        ("커밋했는데", "commit했는데"),
+        ("커밋했으면", "commit했으면"),
+        ("커밋했으니", "commit했으니"),
+        ("커밋했었어", "commit했었어"),
+        ("커밋해줘", "commit해줘"),
+        ("커밋해주세요", "commit해주세요"),
+        ("커밋해봐", "commit해봐"),
+        ("커밋해놓고", "commit해놓고"),
+        ("커밋하기 전에", "commit하기 전에"),
+        ("커밋하게", "commit하게"),
+        ("커밋하려고", "commit하려고"),
+        ("커밋하려면", "commit하려면"),
+        ("커밋할까", "commit할까"),
+        ("커밋할래", "commit할래"),
+        ("커밋합시다", "commit합시다"),
+        ("커밋하셨어요", "commit하셨어요"),
+        ("커밋하시고", "commit하시고"),
+        ("커밋해야겠다", "commit해야겠다"),
+        ("커밋하던", "commit하던"),
+        ("커밋한데", "commit한데"),
+        ("커밋하자마자", "commit하자마자"),
+    ] {
+        assert_eq!(apply(rules.clone(), input), expected, "{input}");
+    }
+}
+
+/// 리뷰 발견 1의 「바뀌는 것」 목록. 어미 목록으로 바꿔도 계속 바뀌어야 한다.
+#[test]
+fn verb_endings_from_review_still_replaced() {
+    let rules = vec![rule("커밋", "commit")];
+    for (input, expected) in [
+        ("커밋했을", "commit했을"),
+        ("커밋했지만", "commit했지만"),
+        ("커밋할게요", "commit할게요"),
+        ("커밋해야지", "commit해야지"),
+        ("커밋했죠", "commit했죠"),
+        ("커밋했다가", "commit했다가"),
+        ("커밋했나", "commit했나"),
+        ("커밋한다고", "commit한다고"),
+    ] {
+        assert_eq!(apply(rules.clone(), input), expected, "{input}");
+    }
+}
+
+/// 「하」로 시작하는 다른 낱말과 어미 밖의 꼴은 활용형이 아니다.
+#[test]
+fn ha_words_and_non_endings_are_not_verb_forms() {
+    let rules = vec![rule("커밋", "commit")];
+    for input in [
+        "커밋하나",
+        "커밋하나만",
+        "커밋하늘",
+        "커밋하루",
+        "커밋하우스",
+        "커밋해변",
+        "커밋할인",
+        "커밋하",
+    ] {
+        assert_eq!(apply(rules.clone(), input), input, "{input}");
+    }
+}

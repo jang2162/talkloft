@@ -35,7 +35,8 @@ pub struct Replacement {
     /// `true`면 `pattern`을 Rust `regex` 문법으로 읽는다. 컴파일에 실패한 규칙은 건너뛰고 경고한다.
     #[serde(default)]
     pub regex: bool,
-    /// 뒤에 붙은 한국어 조사를 살려 둔 채 치환한다.
+    /// 뒤에 붙은 한국어 조사·복수 접미사 `들`·`하다` 활용형을 살려 둔 채 치환한다.
+    /// `false`면 뒤가 단어 경계일 때만 치환한다.
     #[serde(default = "yes")]
     pub particles: bool,
 }

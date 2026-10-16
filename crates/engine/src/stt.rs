@@ -247,17 +247,17 @@ impl TranscribeCppStt {
     /// 받은 필드를 그대로 쓴다. 모델이 받지 않는 필드를 비우는 것은 `SttChain` 이 [`SttCapabilities`] 를
     /// 보고 한다. 그래도 들어오면 버리고 경고 로그만 남긴다(providers.md).
     pub fn transcribe_blocking(&self, request: &SttRequest) -> Result<EngineResult, EngineError> {
-        // 워커를 멈춘 뒤의 첫 전사는 아래 호출이 모델을 다시 올린다. 그때 준비 운전을 한 번 하고 실제 전사를 한다.
-        // 준비 운전이 실패해도 전사는 계속한다: 실패가 있으면 전사가 그대로 알린다.
-        if self.reload_pending.swap(false, Ordering::SeqCst) {
-            if let Err(error) = self.warm_up() {
-                warn!(model = %self.spec.id, %error, "warm-up after reload failed");
-            }
-        }
         let run = run_options(request, self.engine_capabilities(), &self.spec.id);
-        let started = Instant::now();
-        let transcript = self.engine.transcribe(request.pcm.to_vec(), run)?;
-        let elapsed = started.elapsed();
+        let (transcript, elapsed) = warm_up_then(
+            &self.reload_pending,
+            &self.spec.id,
+            || self.warm_up(),
+            || {
+                let started = Instant::now();
+                let transcript = self.engine.transcribe(request.pcm.to_vec(), run)?;
+                Ok((transcript, started.elapsed()))
+            },
+        )?;
         // 실행 직후에 읽어야 이번 실행의 장치다(다시 시도로 CPU 로 옮겨 갔을 수 있다).
         let provenance = self.provenance();
         Ok(EngineResult {
@@ -362,6 +362,32 @@ async fn stop_on_cancel(
         () = cancel.cancelled() => stop_unless_settled(&engine, &settled, &reload_pending),
         _ = done => {}
     }
+}
+
+/// 워커를 멈춘 뒤의 첫 전사(`reload_pending`)면 `transcribe` 앞에 준비 운전을 한 번 한다. 준비 운전이 모델을
+/// 다시 올린다.
+///
+/// 준비 운전이 취소되면 `transcribe` 를 보내지 않고 `Cancelled` 다. 취소는 그 순간 들어와 있던 요청만 멈추므로
+/// (`EngineSupervisor::cancel`), 보내면 버려진 발화가 새 워커에서 끝까지 돌고 다음 발화가 그 뒤에 줄을 선다.
+/// 다른 실패는 경고만 남기고 전사를 계속한다. 실패가 남아 있으면 전사가 그대로 알린다.
+fn warm_up_then<T>(
+    reload_pending: &AtomicBool,
+    model: &str,
+    warm_up: impl FnOnce() -> Result<Duration, EngineError>,
+    transcribe: impl FnOnce() -> Result<T, EngineError>,
+) -> Result<T, EngineError> {
+    if reload_pending.swap(false, Ordering::SeqCst) {
+        match warm_up() {
+            Ok(_) => {}
+            Err(EngineError::Cancelled) => {
+                // 워커가 또 멈췄으니 다음 전사가 다시 올린다.
+                reload_pending.store(true, Ordering::SeqCst);
+                return Err(EngineError::Cancelled);
+            }
+            Err(error) => warn!(model, %error, "warm-up after reload failed"),
+        }
+    }
+    transcribe()
 }
 
 /// 전사가 아직 안 끝났으면 워커를 멈추고 다음 전사의 준비 운전을 표시한다.
@@ -476,6 +502,73 @@ mod tests {
         let settled = Arc::new(AtomicBool::new(false));
         stop_unless_settled(&engine, &settled, &reload);
         assert!(reload.load(Ordering::SeqCst));
+    }
+
+    /// 준비 운전 횟수와 전사 횟수를 센다.
+    #[derive(Default)]
+    struct Calls {
+        warm_up: std::cell::Cell<u32>,
+        transcribe: std::cell::Cell<u32>,
+    }
+
+    impl Calls {
+        fn run(
+            &self,
+            reload: &AtomicBool,
+            warm_up: Result<Duration, EngineError>,
+        ) -> Result<(), EngineError> {
+            warm_up_then(
+                reload,
+                "m",
+                || {
+                    self.warm_up.set(self.warm_up.get() + 1);
+                    warm_up
+                },
+                || {
+                    self.transcribe.set(self.transcribe.get() + 1);
+                    Ok(())
+                },
+            )
+        }
+    }
+
+    #[test]
+    fn the_first_transcription_after_a_reload_warms_up_once() {
+        let calls = Calls::default();
+        let reload = AtomicBool::new(true);
+
+        calls.run(&reload, Ok(Duration::ZERO)).unwrap();
+        assert_eq!((calls.warm_up.get(), calls.transcribe.get()), (1, 1));
+        assert!(!reload.load(Ordering::SeqCst));
+
+        calls.run(&reload, Ok(Duration::ZERO)).unwrap();
+        assert_eq!((calls.warm_up.get(), calls.transcribe.get()), (1, 2));
+    }
+
+    /// 준비 운전 중에 취소되면 버려진 발화를 새 워커로 보내지 않는다. 다음 전사가 다시 준비 운전을 한다.
+    #[test]
+    fn a_cancelled_warm_up_does_not_send_the_transcription() {
+        let calls = Calls::default();
+        let reload = AtomicBool::new(true);
+
+        let result = calls.run(&reload, Err(EngineError::Cancelled));
+
+        assert!(matches!(result, Err(EngineError::Cancelled)), "{result:?}");
+        assert_eq!((calls.warm_up.get(), calls.transcribe.get()), (1, 0));
+        assert!(reload.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_failed_warm_up_still_transcribes() {
+        let calls = Calls::default();
+        let reload = AtomicBool::new(true);
+
+        calls
+            .run(&reload, Err(EngineError::Failed("gpu".into())))
+            .unwrap();
+
+        assert_eq!((calls.warm_up.get(), calls.transcribe.get()), (1, 1));
+        assert!(!reload.load(Ordering::SeqCst));
     }
 
     /// 취소로 워커를 멈춘 뒤 첫 전사는 모델을 다시 올리면서 준비 운전을 한 번 한다. 다음 전사부터는 하지 않는다.

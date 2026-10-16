@@ -227,7 +227,8 @@ fn export_writes_the_listed_entries() {
         "{names:?}"
     );
 
-    // 같은 경로로 다시 만들면 덮어쓰지 않고 실패한다.
+    // 같은 경로로 다시 만들면 덮어쓰지 않고 실패한다(앱의 대화 상자 승인 경로와 달리 CLI 는 거부한다).
+    let before = fs::read(&zip).unwrap();
     let again = home.talkloft(&[
         "diagnostics",
         "export",
@@ -239,6 +240,7 @@ fn export_writes_the_listed_entries() {
         data.to_str().unwrap(),
     ]);
     assert!(!again.status.success());
+    assert_eq!(fs::read(&zip).unwrap(), before);
 }
 
 #[test]

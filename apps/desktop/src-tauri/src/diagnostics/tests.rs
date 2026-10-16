@@ -191,15 +191,15 @@ fn content_logs_go_in_only_when_chosen() {
 }
 
 #[test]
-fn export_does_not_overwrite_an_existing_file() {
+fn export_replaces_the_file_the_user_chose_in_the_dialog() {
     let f = folders();
     let out = f.out_dir.join("diag.zip");
     fs::write(&out, "사람이 둔 파일").unwrap();
 
-    let result = export(&input(&f.paths, Vec::new(), false, today()), &out);
+    export(&input(&f.paths, Vec::new(), false, today()), &out).unwrap();
 
-    assert_eq!(result, Err(ALREADY_EXISTS.to_owned()));
-    assert_eq!(fs::read_to_string(&out).unwrap(), "사람이 둔 파일");
+    assert!(names(&out).contains(&"system.txt".to_owned()));
+    assert_ne!(fs::read(&out).unwrap(), "사람이 둔 파일".as_bytes());
 }
 
 #[test]

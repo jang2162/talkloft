@@ -15,7 +15,8 @@ use jiff::Zoned;
 use talkloft_config::config_file::{LogLevel, LoggingConfig};
 use talkloft_core::Sensitive;
 use talkloft_runtime::logging::{
-    self, Clock, DiagnosticsInput, LogKind, LogOptions, plan_diagnostics, write_diagnostics,
+    self, Clock, DiagnosticsInput, LogKind, LogOptions, plan_diagnostics, replace_diagnostics,
+    write_diagnostics,
 };
 
 /// 이 문자열이 일반 로그 어디에서도 보이면 내용이 샌 것이다.
@@ -789,6 +790,24 @@ fn diagnostics_export_writes_exactly_the_plan_and_masks_plaintext_keys() {
 
     // 있는 파일을 덮어쓰지 않는다.
     assert!(write_diagnostics(&plan, &out).is_err());
+
+    // 앱이 저장 대화 상자에서 승인한 경로는 덮어쓴다. 임시 파일은 남기지 않는다.
+    fs::write(&out, "사람이 둔 파일").unwrap();
+    let summary = replace_diagnostics(&plan, &out).unwrap();
+    assert_eq!(summary.path, out);
+    let replaced: Vec<_> = zip_entries(&out).into_iter().map(|(n, _)| n).collect();
+    let planned: Vec<_> = plan
+        .entries
+        .iter()
+        .map(|e| e.archive_path.clone())
+        .collect();
+    assert_eq!(replaced, planned);
+    let leftovers: Vec<_> = fs::read_dir(&f.data_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".part"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
 
     let with_content = plan_diagnostics(&diagnostics_input(&f, true)).unwrap();
     let out = f.data_dir.join("with-content.zip");

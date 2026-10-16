@@ -1,5 +1,5 @@
 //! 진단 정보 내보내기(logging.md 「충돌 기록과 진단 정보 내보내기」). 고르기·zip 쓰기·설정 사본 가리기는
-//! runtime 의 [`plan_diagnostics`]·[`write_diagnostics`] 가 하고, 앱은 `system.txt` 에 앱만 아는 줄(RAM·GPU 장치·
+//! runtime 의 [`plan_diagnostics`]·[`replace_diagnostics`] 가 하고, 앱은 `system.txt` 에 앱만 아는 줄(RAM·GPU 장치·
 //! 권한 상태·단축키 등록 결과)을 더하고 저장 위치를 받는다. 저장 위치는 화면이 대화 상자로 고르고, 이 모듈은 경로를
 //! 받기만 한다(시험이 임시 경로를 넣는다).
 //!
@@ -12,7 +12,7 @@ use serde::Serialize;
 use specta::Type;
 use talkloft_platform::{PermissionState, PermissionStatus};
 use talkloft_runtime::logging::{
-    DiagnosticsInput, SystemInfo, plan_diagnostics, write_diagnostics,
+    DiagnosticsInput, SystemInfo, plan_diagnostics, replace_diagnostics,
 };
 use talkloft_runtime::{Paths, Runtime};
 
@@ -176,22 +176,11 @@ pub struct DiagnosticsExported {
     pub skipped: Vec<String>,
 }
 
-/// 같은 이름의 파일을 골랐을 때 화면 문구. 대화 상자에서 바꾸기를 승인했어도 덮어쓰지 않는다(logging.md).
-pub const ALREADY_EXISTS: &str =
-    "이미 같은 이름의 파일이 있어 덮어쓰지 않았어요. 다른 이름을 고르세요.";
-
-/// 목록을 고르고 `out` 에 zip 을 쓴다. 같은 이름의 파일이 있으면 덮어쓰지 않고 [`ALREADY_EXISTS`] 오류다.
+/// 목록을 고르고 `out` 에 zip 을 쓴다. `out` 은 저장 대화 상자에서 고른 경로다(덮어쓰기 승인, logging.md).
+/// 같은 폴더의 임시 파일에 다 쓴 뒤 바꿔치기로 바꾸므로 실패하면 원래 파일이 남는다.
 pub fn export(input: &DiagnosticsInput, out: &Path) -> Result<DiagnosticsExported, String> {
-    use talkloft_runtime::logging::DiagnosticsError;
     let plan = plan_diagnostics(input).map_err(|e| e.to_string())?;
-    let summary = write_diagnostics(&plan, out).map_err(|e| match e {
-        DiagnosticsError::Io { source, .. }
-            if source.kind() == std::io::ErrorKind::AlreadyExists =>
-        {
-            ALREADY_EXISTS.to_owned()
-        }
-        e => e.to_string(),
-    })?;
+    let summary = replace_diagnostics(&plan, out).map_err(|e| e.to_string())?;
     tracing::info!(
         written = summary.written,
         skipped = summary.skipped.len(),

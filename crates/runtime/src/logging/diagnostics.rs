@@ -252,7 +252,7 @@ fn walk_visible(dir: &Path) -> Result<Vec<(String, PathBuf)>, DiagnosticsError> 
     Ok(out)
 }
 
-/// 목록 그대로 zip 을 만든다. 있는 파일은 덮어쓰지 않는다. 고른 뒤 사라진 파일은 건너뛰고 알린다.
+/// 목록 그대로 zip 을 만든다. 있는 파일은 덮어쓰지 않는다(CLI `--output`). 고른 뒤 사라진 파일은 건너뛰고 알린다.
 pub fn write_diagnostics(
     plan: &DiagnosticsPlan,
     out: &Path,
@@ -262,6 +262,55 @@ pub fn write_diagnostics(
         .create_new(true)
         .open(out)
         .map_err(io_error(out))?;
+    write_zip(plan, file, out)
+}
+
+/// 앱의 저장 대화 상자에서 사용자가 고른 경로에 zip 을 만든다. 고른 경로가 곧 덮어쓰기 승인이다(OS 저장 대화 상자가
+/// 있는 파일에 「바꾸기」를 묻고, 취소하면 경로를 돌려주지 않는다). 같은 폴더의 임시 파일에 다 쓴 뒤 바꿔치기로 바꾸므로
+/// 쓰는 도중 실패하면 원래 파일이 그대로 남는다.
+pub fn replace_diagnostics(
+    plan: &DiagnosticsPlan,
+    out: &Path,
+) -> Result<ExportSummary, DiagnosticsError> {
+    replace_file(out, |file, tmp| write_zip(plan, file, tmp)).map(|summary| ExportSummary {
+        path: out.to_owned(),
+        ..summary
+    })
+}
+
+/// `out` 과 같은 폴더의 임시 파일에 `write` 로 쓴 뒤 `out` 으로 바꿔친다. 실패하면 임시 파일만 지운다.
+/// `write` 는 임시 파일과 그 경로를 받는다.
+fn replace_file<T>(
+    out: &Path,
+    write: impl FnOnce(fs::File, &Path) -> Result<T, DiagnosticsError>,
+) -> Result<T, DiagnosticsError> {
+    let dir = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = out.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = dir.join(format!(".{name}.{}.part", std::process::id()));
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(io_error(&tmp))?;
+    let result = write(file, &tmp).and_then(|value| {
+        fs::rename(&tmp, out).map_err(io_error(out))?;
+        Ok(value)
+    });
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// zip 을 `file` 에 쓰고 디스크까지 동기화한다.
+fn write_zip(
+    plan: &DiagnosticsPlan,
+    file: fs::File,
+    out: &Path,
+) -> Result<ExportSummary, DiagnosticsError> {
     let mut zip = zip::ZipWriter::new(file);
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let mut written = 0;
@@ -284,10 +333,71 @@ pub fn write_diagnostics(
         zip.write_all(&bytes).map_err(io_error(out))?;
         written += 1;
     }
-    zip.finish()?;
+    let file = zip.finish()?;
+    file.sync_all().map_err(io_error(out))?;
     Ok(ExportSummary {
         path: out.to_owned(),
         written,
         skipped,
     })
+}
+
+#[cfg(test)]
+mod replace_tests {
+    use super::*;
+
+    fn tmp_files(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".part"))
+            .collect()
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_original_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("diag.zip");
+        fs::write(&out, "기존 파일").unwrap();
+
+        let result = replace_file(&out, |mut file, tmp| {
+            file.write_all(b"partial").unwrap();
+            Err::<(), _>(io_error(tmp)(io::Error::other("disk full")))
+        });
+
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&out).unwrap(), "기존 파일");
+        assert!(tmp_files(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_successful_write_replaces_the_original_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("diag.zip");
+        fs::write(&out, "기존 파일").unwrap();
+
+        replace_file(&out, |mut file, _| {
+            file.write_all(b"new").unwrap();
+            Ok(())
+        })
+        .unwrap();
+
+        assert_eq!(fs::read_to_string(&out).unwrap(), "new");
+        assert!(tmp_files(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn write_diagnostics_still_refuses_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("diag.zip");
+        fs::write(&out, "기존 파일").unwrap();
+        let plan = DiagnosticsPlan {
+            entries: Vec::new(),
+            available_content_logs: Vec::new(),
+            excluded: Vec::new(),
+        };
+
+        assert!(write_diagnostics(&plan, &out).is_err());
+        assert_eq!(fs::read_to_string(&out).unwrap(), "기존 파일");
+    }
 }

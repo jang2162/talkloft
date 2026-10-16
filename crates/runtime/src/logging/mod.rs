@@ -35,7 +35,7 @@ pub use content::ContentLog;
 pub use crash::RecentLines;
 pub use diagnostics::{
     DiagnosticsError, DiagnosticsInput, DiagnosticsPlan, ExportSummary, PlanEntry,
-    plan_diagnostics, write_diagnostics,
+    plan_diagnostics, replace_diagnostics, write_diagnostics,
 };
 pub use retention::Retention;
 pub use system_info::SystemInfo;

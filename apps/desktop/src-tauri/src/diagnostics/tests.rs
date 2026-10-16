@@ -112,6 +112,11 @@ fn folders() -> Folders {
     }
 }
 
+/// 대화 상자가 `.zip` 경로를 돌려준 경우.
+fn chosen(path: &Path) -> SaveTarget {
+    SaveTarget::from_dialog(path.to_owned())
+}
+
 fn today() -> Date {
     Date::constant(2026, 10, 14)
 }
@@ -140,7 +145,7 @@ fn export_writes_app_lines_and_leaves_content_logs_out_by_default() {
     let system = app_lines(&facts());
     let out = f.out_dir.join("diag.zip");
 
-    let exported = export(&input(&f.paths, system, false, today()), &out).unwrap();
+    let exported = export(&input(&f.paths, system, false, today()), &chosen(&out)).unwrap();
 
     assert_eq!(exported.path, out.display().to_string());
     let names = names(&out);
@@ -186,7 +191,7 @@ fn content_logs_go_in_only_when_chosen() {
     );
 
     let out = f.out_dir.join("with-content.zip");
-    export(&input(&f.paths, Vec::new(), true, today()), &out).unwrap();
+    export(&input(&f.paths, Vec::new(), true, today()), &chosen(&out)).unwrap();
     assert!(names(&out).contains(&"logs/content-20261014.log".to_owned()));
 }
 
@@ -196,10 +201,26 @@ fn export_replaces_the_file_the_user_chose_in_the_dialog() {
     let out = f.out_dir.join("diag.zip");
     fs::write(&out, "사람이 둔 파일").unwrap();
 
-    export(&input(&f.paths, Vec::new(), false, today()), &out).unwrap();
+    export(&input(&f.paths, Vec::new(), false, today()), &chosen(&out)).unwrap();
 
     assert!(names(&out).contains(&"system.txt".to_owned()));
     assert_ne!(fs::read(&out).unwrap(), "사람이 둔 파일".as_bytes());
+}
+
+/// 대화 상자의 「바꾸기」 확인은 `.zip` 을 붙이기 전 이름에 대한 것이다. 붙인 이름의 파일은 승인 없이 바꾸지 않는다.
+#[test]
+fn export_does_not_overwrite_the_zip_name_the_dialog_never_asked_about() {
+    let f = folders();
+    let out = f.out_dir.join("diag.zip");
+    fs::write(&out, "사람이 둔 파일").unwrap();
+
+    let result = export(
+        &input(&f.paths, Vec::new(), false, today()),
+        &SaveTarget::from_dialog(f.out_dir.join("diag")),
+    );
+
+    assert_eq!(result, Err(ALREADY_EXISTS.to_owned()));
+    assert_eq!(fs::read_to_string(&out).unwrap(), "사람이 둔 파일");
 }
 
 #[test]
@@ -213,12 +234,18 @@ fn file_name_and_extension() {
         "talkloft-diagnostics-20261014-150405.zip"
     );
     assert_eq!(
-        with_zip_extension("a/진단".into()),
-        std::path::PathBuf::from("a/진단.zip")
+        SaveTarget::from_dialog("a/진단".into()),
+        SaveTarget {
+            path: "a/진단.zip".into(),
+            replace_approved: false,
+        }
     );
     assert_eq!(
-        with_zip_extension("a/b.ZIP".into()),
-        std::path::PathBuf::from("a/b.ZIP")
+        SaveTarget::from_dialog("a/b.ZIP".into()),
+        SaveTarget {
+            path: "a/b.ZIP".into(),
+            replace_approved: true,
+        }
     );
 }
 
@@ -285,7 +312,7 @@ fn system_txt_from_the_runtime_has_no_user_paths() {
     );
     assert!(lines.iter().any(|(k, _)| k == "ram"), "{lines:?}");
     let out = root.join("out.zip");
-    export(&input(&paths, lines, false, today()), &out).unwrap();
+    export(&input(&paths, lines, false, today()), &chosen(&out)).unwrap();
     let system = read(&out, "system.txt");
     assert!(!system.contains("a91e"), "{system}");
     assert!(!system.contains("mine.gguf"), "{system}");

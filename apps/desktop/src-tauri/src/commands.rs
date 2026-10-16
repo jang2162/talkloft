@@ -435,10 +435,11 @@ pub async fn export_diagnostics(
         else {
             return Ok(None);
         };
-        let out = diagnostics::with_zip_extension(chosen.into_path().map_err(|e| e.to_string())?);
+        let target =
+            diagnostics::SaveTarget::from_dialog(chosen.into_path().map_err(|e| e.to_string())?);
         let exported =
-            diagnostics::export(&services.diagnostics_input(include_content_logs), &out)?;
-        if let Err(error) = diagnostics::reveal(&out) {
+            diagnostics::export(&services.diagnostics_input(include_content_logs), &target)?;
+        if let Err(error) = diagnostics::reveal(&target.path) {
             tracing::warn!(%error, "diagnostics file not revealed");
         }
         Ok(Some(exported))

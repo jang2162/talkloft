@@ -21,6 +21,9 @@ node_modules/
 # 데스크톱 UI 빌드 산출물과 Tauri가 빌드 때 만드는 스키마
 /apps/desktop/ui/dist/
 /apps/desktop/src-tauri/gen/
+# Silero VAD 모델은 scripts/fetch-silero-vad.sh 가 받는다(저장소에 넣지 않는다)
+/apps/desktop/src-tauri/resources/silero_vad_v4.onnx
+/apps/desktop/src-tauri/resources/*.part
 
 # START Ruler Generated Files
 /.agents/skills

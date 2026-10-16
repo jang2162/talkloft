@@ -48,3 +48,35 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Silero VAD
+
+- 원본: <https://github.com/snakers4/silero-vad> (태그 `v4.0`, 파일 `files/silero_vad.onnx`)
+- 파일: `silero_vad_v4.onnx`, 1,807,522 바이트, sha256 `a35ebf52fd3ce5f1469b2a36158dba761bc47b973ea3382b3186ca15b1f5af28`
+- 라이선스: MIT
+- 들어간 곳: 저장소에는 넣지 않는다. `scripts/fetch-silero-vad.sh` 가 받아 sha256 을 확인하고, 앱 빌드가 `apps/desktop/src-tauri/resources/` 에 두어 앱 번들에 넣는다. 개발 실행은 같은 스크립트의 출력 줄(`TALKLOFT_SILERO_MODEL`)을 쓴다.
+- 기준 문서: [models.md](docs/guides/design/models.md) 「카탈로그」 VAD 항목. Handy 와 같은 파일이다.
+
+```text
+MIT License
+
+Copyright (c) 2020-present Silero Team
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

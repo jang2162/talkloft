@@ -43,7 +43,7 @@ pnpm --filter talkloft-ui lint
     - [배포: 서명, 설치 파일, 업데이트](docs/guides/design/distribution.md)
     - [단축키와 프로필](docs/guides/design/hotkeys-profiles.md)
     - [제공자 인터페이스](docs/guides/design/providers.md)
-    - [설정 파일 스키마](docs/guides/design/config.md)
+    - [설정 스키마와 저장](docs/guides/design/config.md)
     - [로컬 저장소 스키마](docs/guides/design/storage.md)
     - [텍스트 입력과 포커스 앱 감지](docs/guides/design/text-insertion.md)
     - [LLM 정리 프롬프트와 출력 검사](docs/guides/design/cleanup-prompt.md)

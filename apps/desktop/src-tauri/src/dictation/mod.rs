@@ -147,6 +147,8 @@ struct State {
     processing: HashMap<UtteranceId, CancelToken>,
     /// `retry_last` 가 다시 처리할 마지막 녹음 하나.
     last_audio: Option<LastAudio>,
+    /// 처리 중인 `retry_last` 의 발화. 이 동안 다시 누른 `retry_last` 는 무시한다(결정 25).
+    retry_in_flight: Option<UtteranceId>,
     /// 녹음 중에 끝난 앞 발화의 알림(오래된 것부터). 그 녹음의 처리가 끝나면 보인다([`Dictation::settle`]).
     carried: Vec<Notice>,
 }
@@ -486,11 +488,15 @@ impl Dictation {
     /// 기록하고, 입력은 보통 받아쓰기와 같은 길(규칙 7, 붙여넣기 직렬화)로 한다. 붙여넣을 「시작한 앱」은 누른 순간
     /// 앞에 있던 앱이다. 프로필은 원래 발화의 것을 지금 설정에서 다시 찾고, 없거나 꺼졌으면 그 앱으로 다시 고른다.
     ///
+    /// 처리 중인 재시도가 있으면 알림 없이 무시한다(결정 25).
     /// 다시 처리할 오디오가 없으면(앱을 다시 켰거나 녹음 중에 취소했으면) 알린다. 녹음 중에 누르면 알약의 녹음 표시를
     /// 지키려고 알림 없이 무시한다(`notice`).
     fn retry_last(self: &Arc<Self>, pressed_at: Instant) -> Option<JoinHandle<Processed>> {
         let audio = {
             let state = self.lock();
+            if state.retry_in_flight.is_some() {
+                return None;
+            }
             state
                 .recording
                 .is_none()
@@ -566,7 +572,11 @@ impl Dictation {
             pill,
         };
         // 명령은 차례로 오므로 위에서 본 뒤 녹음이 시작됐을 수 없다(`handle` 의 순서 계약).
-        self.lock().processing.insert(job.id, job.cancel.clone());
+        {
+            let mut state = self.lock();
+            state.processing.insert(job.id, job.cancel.clone());
+            state.retry_in_flight = Some(job.id);
+        }
         self.ports.hotkeys.set_busy(true);
         Some(self.spawn_processing(session, job, pressed_at))
     }
@@ -664,6 +674,9 @@ impl Dictation {
         let (idle, mut show) = {
             let mut state = self.lock();
             state.processing.remove(&id);
+            if state.retry_in_flight == Some(id) {
+                state.retry_in_flight = None;
+            }
             if state.recording.is_some() {
                 if let Some(notice) = notice {
                     carry(&mut state.carried, notice);

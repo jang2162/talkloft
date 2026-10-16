@@ -1117,6 +1117,24 @@ async fn retry_reprocesses_the_latest_recording_only() {
     assert_eq!(replays[0].pcm, recorded_pcm(1.25).to_vec());
 }
 
+/// 처리 중인 `retry_last` 를 다시 누르면 무시한다(결정 25). 두 번째 누름은 오디오 복사도 처리도 만들지 않는다.
+/// 처리가 끝나면 다시 누를 수 있다.
+#[tokio::test]
+async fn retry_pressed_again_while_processing_is_ignored() {
+    let rig = rig(FakeSttSource::new(&["a"]), FakeOutput::new(vec![slack()]));
+    rig.dictate().await;
+    let first = rig.retry().expect("first retry starts processing");
+    assert!(rig.retry().is_none(), "a second press is ignored");
+    assert_eq!(rig.recorder.replays.lock().unwrap().len(), 1);
+    first.await.unwrap();
+
+    rig.retry()
+        .expect("retry after the first finished")
+        .await
+        .unwrap();
+    assert_eq!(rig.recorder.replays.lock().unwrap().len(), 2);
+}
+
 /// 원래 프로필(Slack 의 앱 매칭으로 고른 `messenger`)을 지킨다. 붙여넣을 앱은 누른 순간 앞에 있던 앱(메일)이고,
 /// 규칙 7 은 그 앱과 붙여넣기 직전의 앱을 비교한다.
 #[tokio::test]

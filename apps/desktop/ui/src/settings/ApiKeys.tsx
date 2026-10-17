@@ -1,22 +1,26 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { type ApiKeyView, commands, events } from "../bindings";
-import { fromResult, type Load } from "./logic";
+import { commandGate, fromResult, type Load } from "./logic";
 import { apiKeyText } from "./screen";
 import { Badge, Empty, ErrorState, Header, Loading } from "./shared";
 
 /**
  * 「API 키」(config.md 「1단계 설정 화면」): LLM 제공자가 참조하는 `keychain:<이름>` 키를 OS 보안 저장소에 넣고 지운다.
  * 넣은 키는 다시 보이지 않는다. 설정 값은 바꾸지 않으므로 쓰기 경로를 지나지 않는다. 키 상태는 보안 저장소를 읽으므로
- * 설정 화면 값과 따로 읽는다(`api_keys`). 다른 곳에서 설정이 바뀌면 참조가 바뀌었을 수 있어 다시 읽는다.
+ * 설정 화면 값과 따로 읽는다(`api_keys`). 다른 곳에서 설정이 바뀌면 참조가 바뀌었을 수 있어 다시 읽되, 키를 넣고 지우는
+ * 명령이 도는 동안 온 알림은 건너뛴다(`commandGate`).
  */
 export function ApiKeys() {
   const [load, setLoad] = useState<Load<ApiKeyView[]>>({ state: "loading" });
+  const gate = useRef(commandGate()).current;
   const read = useCallback(() => void commands.apiKeys().then((r) => setLoad(fromResult(r))), []);
   useEffect(() => {
     read();
-    const off = events.configReloaded.listen(() => read());
+    const off = events.configReloaded.listen(() => {
+      if (gate.shouldReload()) read();
+    });
     return () => void off.then((f) => f());
-  }, [read]);
+  }, [read, gate]);
   if (load.state === "loading") return <Loading label="키를 확인하는 중이에요" />;
   if (load.state === "error") return <ErrorState message={load.message} onRetry={read} />;
   const keys = load.data;
@@ -31,7 +35,7 @@ export function ApiKeys() {
       ) : (
         <ul className="key-list">
           {keys.map((key) => (
-            <KeyRow key={`${key.source}:${key.name}`} apiKey={key} onChanged={setKeys} />
+            <KeyRow key={`${key.source}:${key.name}`} apiKey={key} gate={gate} onChanged={setKeys} />
           ))}
         </ul>
       )}
@@ -39,7 +43,15 @@ export function ApiKeys() {
   );
 }
 
-function KeyRow({ apiKey, onChanged }: { apiKey: ApiKeyView; onChanged: (keys: ApiKeyView[]) => void }) {
+function KeyRow({
+  apiKey,
+  gate,
+  onChanged,
+}: {
+  apiKey: ApiKeyView;
+  gate: ReturnType<typeof commandGate>;
+  onChanged: (keys: ApiKeyView[]) => void;
+}) {
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +60,7 @@ function KeyRow({ apiKey, onChanged }: { apiKey: ApiKeyView; onChanged: (keys: A
   const run = (action: () => ReturnType<typeof commands.deleteApiKey>) => {
     setBusy(true);
     setError(null);
-    void action().then((r) => {
+    void gate.run(action).then((r) => {
       setBusy(false);
       if (r.status === "ok") {
         onChanged(r.data);

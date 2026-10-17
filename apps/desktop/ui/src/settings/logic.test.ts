@@ -11,6 +11,7 @@ import {
   fromResult,
   capturedHotkey,
   captureSession,
+  commandGate,
   deviceChoices,
   lowSpecOffer,
   pickResultView,
@@ -186,6 +187,27 @@ test("단축키 기록: 화면을 떠나면 멈추고 늦게 온 결과를 버�
   assert.deepEqual(await idle.run(async () => "f13"), "f13");
   idle.dispose();
   assert.equal(cancels, 1);
+});
+
+test("자기 명령이 도는 동안 온 설정 바뀜 알림은 다시 읽지 않는다(명령 결과가 이미 다시 읽은 값이다)", async () => {
+  const gate = commandGate();
+  assert.equal(gate.shouldReload(), true, "다른 곳(CLI)이 바꾼 것은 다시 읽는다");
+  let finish: (value: string) => void = () => {};
+  const pending = gate.run(() => new Promise<string>((resolve) => (finish = resolve)));
+  assert.equal(gate.shouldReload(), false, "키를 넣는 동안 온 알림은 건너뛴다");
+  finish("keys");
+  assert.equal(await pending, "keys");
+  assert.equal(gate.shouldReload(), true);
+
+  // 두 명령이 겹치면 둘 다 끝나야 다시 읽는다. 실패해도 문이 닫힌 채 남지 않는다.
+  let first: () => void = () => {};
+  const a = gate.run(() => new Promise<void>((resolve) => (first = resolve)));
+  const b = gate.run(() => Promise.reject(new Error("잠김")));
+  await assert.rejects(b);
+  assert.equal(gate.shouldReload(), false);
+  first();
+  await a;
+  assert.equal(gate.shouldReload(), true);
 });
 
 test("고른 값 저장 결과 문구", () => {

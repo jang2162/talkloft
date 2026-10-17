@@ -255,6 +255,26 @@ export function captureSession(cancel: () => void) {
   };
 }
 
+/**
+ * 화면이 부른 명령이 도는 동안 온 `config-reloaded` 를 건너뛸지. 그 명령(API 키 넣기·지우기)이 runtime 을 다시 읽어
+ * 알림을 내고, 다시 읽은 뒤의 값을 결과로 돌려준다 — 알림마다 또 읽으면 보안 저장소를 한 번 더 열어 잠긴 키체인이면
+ * 암호 창이 연달아 뜬다. 명령 결과가 다시 읽은 값이므로 건너뛰어도 낡은 값이 남지 않는다.
+ */
+export function commandGate() {
+  let running = 0;
+  return {
+    async run<T>(command: () => Promise<T>): Promise<T> {
+      running += 1;
+      try {
+        return await command();
+      } finally {
+        running -= 1;
+      }
+    },
+    shouldReload: () => running === 0,
+  };
+}
+
 export const HOTKEY_RECORDING_TEXT =
   "새 단축키를 누르세요. 수정 키만 쓰려면 눌렀다 떼면 돼요. Esc 를 누르면 그만둬요.";
 

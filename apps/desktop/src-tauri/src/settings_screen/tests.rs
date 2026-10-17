@@ -797,9 +797,9 @@ fn a_store_that_cannot_be_read_is_not_shown_as_missing() {
     );
 }
 
-/// 환경 변수 참조(`env:<변수>`)도 있음·없음을 나눈다.
+/// 환경 변수 참조(`env:<변수>`)도 있음·없음·읽지 못함을 나눈다.
 #[test]
-fn an_env_reference_is_present_only_when_the_variable_is_set() {
+fn an_env_reference_is_present_missing_or_unreadable() {
     let mut config = talkloft_config::settings::initial_settings(Platform::MacOs)
         .to_config_set(Platform::MacOs)
         .unwrap()
@@ -816,6 +816,23 @@ fn an_env_reference_is_present_only_when_the_variable_is_set() {
     assert_eq!(key(&unset).source, KeySource::Env);
     assert_eq!(key(&unset).state, KeyState::Missing);
     assert_eq!(key(&set).state, KeyState::Present);
+
+    // 변수는 있지만 값이 UTF-8 이 아니면 「없음」이 아니라 「읽지 못함」이다. 그런 값은 unix 에서만 만들 수 있다.
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let garbled = Secrets::new(Arc::new(MemorySecretStore::new()), |name| {
+            (name == "TALKLOFT_SCREEN_KEY").then(|| OsString::from_vec(vec![b's', b'k', 0xff]))
+        });
+        let KeyState::Unreadable { reason } = key(&garbled).state else {
+            panic!("{:?}", key(&garbled));
+        };
+        assert!(reason.contains("TALKLOFT_SCREEN_KEY"), "{reason}");
+        assert!(
+            !reason.contains("sk"),
+            "값의 일부가 이유에 실렸다: {reason}"
+        );
+    }
 }
 
 #[test]

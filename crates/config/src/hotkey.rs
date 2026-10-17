@@ -148,6 +148,85 @@ fn canonical_part(part: &str) -> String {
     }
 }
 
+/// 마우스 왼쪽·오른쪽 단추를 수정 키 없이 쓸 때의 거부 이유.
+const MOUSE_BUTTON_REFUSAL: &str = "마우스 왼쪽·오른쪽 단추는 수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 늘 등록되는 단축키로 쓸 수 없다";
+
+/// 수정 키 없는 입력 키를 쓸 때의 거부 이유.
+const TYPING_KEY_REFUSAL: &str = "수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 누르는 키는 F 키만 늘 등록되는 단축키로 쓸 수 있다. 그 키를 어느 앱에서도 칠 수 없게 되기 때문이다. 수정 키와 함께 쓴다";
+
+/// `cancel`을 뺀 늘 등록되는 단축키(녹음, `paste_last`·`retry_last`·`fix_last`·`edit_selection`, 프로필 단축키)로
+/// 받지 않으면 그 이유(D-36, hotkeys-profiles.md 「녹음 단축키 동작 방식」).
+///
+/// 판정은 여기 한 곳에 둔다. 설정 검증(가져오기·쓰기 경로)이 이것을 부르고, 설정 화면·첫 실행 안내가 쓰는
+/// `talkloft_platform::hotkey::record_key_refusal`도 누른 키를 설정 표기로 옮겨 이것을 부른다.
+///
+/// 단축키 서비스는 등록한 키를 차단 모드로 가로채므로 `a`·`space` 같은 키를 홀로 쓰면 어느 앱에서도 그 키를 칠 수 없다.
+/// Shift 만 붙인 키도 같다(`shift+a`면 대문자 `A`, `shift+enter`면 채팅 앱의 줄바꿈). 그래서 Shift는 수정 키로 치지
+/// 않는다. 받는 것은 Shift 밖의 수정 키가 있는 조합, 수정 키 단독, F 키, 마우스 가운데·옆 단추다.
+///
+/// 이름은 handy-keys 0.3.4가 읽는 별칭(`Modifiers::parse_single`, `Key::from_str`)을 따르고, 모르는 이름은 입력 키로
+/// 본다. platform의 `record_key_refusal_agrees_with_handy_keys_aliases` 시험이 별칭 목록이 handy-keys와 같은지 본다.
+/// 표기가 틀렸으면(빈 칸, 키가 둘) `None`이다 — 그 오류는 표기 검사와 등록이 알린다.
+pub fn typing_key_refusal(keys: &str) -> Option<&'static str> {
+    let mut key = None;
+    for part in keys.split('+') {
+        let part = part.trim().to_lowercase();
+        if part.is_empty() {
+            return None;
+        }
+        match modifier_kind(&part) {
+            Some(ModifierKind::Shift) => {}
+            Some(ModifierKind::Other) => return None,
+            None if key.is_some() => return None,
+            None => key = Some(part),
+        }
+    }
+    match key?.as_str() {
+        "mouseleft" | "leftclick" | "lmb" | "mouse1" | "mouseright" | "rightclick" | "rmb"
+        | "mouse2" => Some(MOUSE_BUTTON_REFUSAL),
+        "mousemiddle" | "middleclick" | "mmb" | "mouse3" | "mousex1" | "mouse4" | "back"
+        | "xbutton1" | "mousex2" | "mouse5" | "forward" | "xbutton2" => None,
+        key if is_function_key(key) => None,
+        _ => Some(TYPING_KEY_REFUSAL),
+    }
+}
+
+enum ModifierKind {
+    Shift,
+    Other,
+}
+
+/// 수정 키 이름이면 그 종류. 설정 표기는 좌우를 앞에 쓰고(`right_option`), handy-keys 표기는 뒤에 쓴다(`option_right`).
+fn modifier_kind(part: &str) -> Option<ModifierKind> {
+    let name = match part.split_once('_') {
+        Some(("left" | "right", name)) => name,
+        _ => part,
+    };
+    match name {
+        "shift" | "shiftleft" | "shift_left" | "lshift" | "shiftright" | "shift_right"
+        | "rshift" => Some(ModifierKind::Shift),
+        "cmd" | "command" | "meta" | "super" | "win" | "windows" | "ctrl" | "control" | "opt"
+        | "option" | "alt" | "fn" | "function" | "cmdleft" | "cmd_left" | "lcmd"
+        | "commandleft" | "command_left" | "lcommand" | "superleft" | "super_left" | "winleft"
+        | "win_left" | "windowsleft" | "windows_left" | "metaleft" | "meta_left" | "ctrlleft"
+        | "ctrl_left" | "lctrl" | "controlleft" | "control_left" | "lcontrol" | "optleft"
+        | "opt_left" | "lopt" | "optionleft" | "option_left" | "loption" | "altleft"
+        | "alt_left" | "lalt" | "cmdright" | "cmd_right" | "rcmd" | "commandright"
+        | "command_right" | "rcommand" | "superright" | "super_right" | "winright"
+        | "win_right" | "windowsright" | "windows_right" | "metaright" | "meta_right"
+        | "ctrlright" | "ctrl_right" | "rctrl" | "controlright" | "control_right" | "rcontrol"
+        | "optright" | "opt_right" | "ropt" | "optionright" | "option_right" | "roption"
+        | "altright" | "alt_right" | "ralt" | "altgr" => Some(ModifierKind::Other),
+        _ => None,
+    }
+}
+
+/// `f1`…`f24`. handy-keys가 읽지 않는 번호(`f25`)는 등록이 알린다.
+fn is_function_key(key: &str) -> bool {
+    key.strip_prefix('f')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 impl<'de> Deserialize<'de> for HotkeyBinding {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -244,6 +323,58 @@ mod tests {
         assert_eq!(canonical_keys("right_option"), canonical_keys("right_alt"));
         assert_eq!(canonical_keys("cmd+space"), canonical_keys("command+space"));
         assert_ne!(canonical_keys("left_alt"), canonical_keys("right_alt"));
+    }
+
+    /// D-36 「결정」의 받는 것과 받지 않는 것. 별칭은 handy-keys가 읽는 이름이다.
+    #[test]
+    fn typing_key_refusal_follows_d36() {
+        for ok in [
+            "right_option",
+            "option_right",
+            "ropt",
+            "altgr",
+            "ctrl+alt+space",
+            "cmd+a",
+            "lcmd+a",
+            "super+a",
+            "fn",
+            "fn+a",
+            "f5",
+            "F13",
+            "shift+f13",
+            "left_shift",
+            "rshift",
+            "ctrl+shift+a",
+            "mousemiddle",
+            "mouse4",
+            "back",
+            "xbutton2",
+            "shift+mousemiddle",
+            "ctrl+mouseleft",
+        ] {
+            assert_eq!(typing_key_refusal(ok), None, "{ok}");
+        }
+        for (no, reason) in [
+            ("a", TYPING_KEY_REFUSAL),
+            ("1", TYPING_KEY_REFUSAL),
+            ("space", TYPING_KEY_REFUSAL),
+            ("Enter", TYPING_KEY_REFUSAL),
+            ("tab", TYPING_KEY_REFUSAL),
+            ("backspace", TYPING_KEY_REFUSAL),
+            ("escape", TYPING_KEY_REFUSAL),
+            ("right", TYPING_KEY_REFUSAL),
+            ("shift+a", TYPING_KEY_REFUSAL),
+            ("right_shift + a", TYPING_KEY_REFUSAL),
+            ("lshift+enter", TYPING_KEY_REFUSAL),
+            ("mouseleft", MOUSE_BUTTON_REFUSAL),
+            ("shift+rmb", MOUSE_BUTTON_REFUSAL),
+        ] {
+            assert_eq!(typing_key_refusal(no), Some(reason), "{no}");
+        }
+        // 표기 오류는 다른 검사의 몫이다.
+        for malformed in ["", "a+b", "shift++a"] {
+            assert_eq!(typing_key_refusal(malformed), None, "{malformed}");
+        }
     }
 
     #[test]

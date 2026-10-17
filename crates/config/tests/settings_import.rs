@@ -685,3 +685,51 @@ fn preview_shows_a_reordered_list() {
     );
     assert!(!replaced.preview.parts[0].profiles.reordered);
 }
+
+// --- 입력 키 단축키 (D-36) ---------------------------------------------------------
+
+/// D-36 「결정」: 가져오기 검증에도 입력 키 규칙을 건다. 거부되면 그 키 경로와 이유를 보이고 아무것도 바꾸지 않는다.
+#[test]
+fn import_refuses_typing_keys_for_always_registered_hotkeys() {
+    let text = format!(
+        "version: 1\nhotkeys:\n  record: a\n  paste_last: shift+a\n  profiles:\n    ai_coding: space\n{PROVIDERS}"
+    );
+    let errors = fail(&base(), ImportMode::Replace, &[file(Part::Config, &text)]);
+    let mut paths: Vec<_> = errors.errors().map(|e| e.path.to_string()).collect();
+    paths.sort();
+    assert_eq!(
+        paths,
+        [
+            "hotkeys.paste_last",
+            "hotkeys.profiles.ai_coding",
+            "hotkeys.record"
+        ]
+    );
+    assert!(
+        errors
+            .errors()
+            .all(|e| e.file == Path::new("config.yaml") && e.message.contains("수정 키")),
+        "{errors}"
+    );
+
+    let profiles = "version: 1\nprofiles:\n  - id: messenger\n    hotkey: space\n";
+    let errors = fail(
+        &base(),
+        ImportMode::Merge,
+        &[file(Part::Profiles, profiles)],
+    );
+    let error = errors.errors().next().unwrap();
+    assert_eq!(error.path, KeyPath::parse("profiles[0].hotkey"));
+}
+
+#[test]
+fn import_accepts_cancel_escape_function_keys_and_combinations() {
+    let text = format!(
+        "version: 1\nhotkeys:\n  record: f5\n  cancel: escape\n  paste_last: ctrl+alt+space\n{PROVIDERS}"
+    );
+    let imported = run(&base(), ImportMode::Replace, &[file(Part::Config, &text)]);
+    assert_eq!(
+        imported.settings.config["hotkeys"],
+        json!({ "record": "f5", "cancel": "escape", "paste_last": "ctrl+alt+space" })
+    );
+}

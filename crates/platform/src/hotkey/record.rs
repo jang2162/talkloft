@@ -7,8 +7,8 @@
 //! 누르는 클릭이나 메뉴를 여는 클릭이 단축키로 기록되면 안 된다. 가운데·옆 단추는 기록한다(hotkeys-profiles.md
 //! 「단축키 종류」의 마우스 버튼).
 //!
-//! 기록기는 어떤 키든 기록한다(`cancel` 의 `escape` 처럼 수정 키 없는 키를 쓰는 동작도 있다). 녹음 단축키로 받는지는
-//! [`record_key_refusal`] 이 정하고, 저장하는 쪽이 부른다.
+//! 기록기는 어떤 키든 기록한다(`cancel` 의 `escape` 처럼 수정 키 없는 키를 쓰는 동작도 있다). 늘 등록되는 단축키로
+//! 받는지는 [`record_key_refusal`] 이 정하고, 저장하는 쪽이 부른다.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -31,14 +31,14 @@ pub enum Captured {
 
 /// 받은 키 이벤트로 조합을 만든다. 운영체제 없이 시험한다.
 #[derive(Debug)]
-pub struct ComboBuilder {
+pub(crate) struct ComboBuilder {
     /// 지금 누른 것 중 하나라도 있는 동안 함께 누른 수정 키(좌우 구분).
     peak: Modifiers,
 }
 
 /// [`ComboBuilder::on_event`] 의 결과.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ComboStep {
+pub(crate) enum ComboStep {
     Pending,
     Done(Hotkey),
     Cancelled,
@@ -60,7 +60,7 @@ impl Default for ComboBuilder {
 }
 
 impl ComboBuilder {
-    pub fn on_event(&mut self, event: &KeyEvent) -> ComboStep {
+    pub(crate) fn on_event(&mut self, event: &KeyEvent) -> ComboStep {
         match event.key {
             Some(key) if is_mouse(key) => ComboStep::Pending,
             Some(_) if !event.is_key_down => ComboStep::Pending,
@@ -94,28 +94,11 @@ fn is_mouse(key: Key) -> bool {
     matches!(key, Key::MouseLeft | Key::MouseRight)
 }
 
-/// 녹음 단축키로 받지 않으면 그 이유. hotkeys-profiles.md 「단축키 종류」의 셋(일반 조합, 수정 키 단독, 마우스 버튼)만
-/// 받고, 수정 키 없는 키는 F 키만 받는다 — 녹음 단축키는 차단 모드로 가로채므로(같은 문서) `a`·`space` 같은 키를
-/// 홀로 쓰면 어느 앱에서도 그 키를 칠 수 없게 된다. Shift 만 붙인 키도 같다(`shift+a` 면 대문자 `A`, `shift+enter` 면
-/// 채팅 앱의 줄바꿈을 칠 수 없다). 그래서 Shift 는 수정 키로 치지 않는다.
+/// `cancel` 을 뺀 늘 등록되는 단축키로 받지 않으면 그 이유(D-36). 판정은 설정 검증과 같은
+/// `talkloft_config::hotkey::typing_key_refusal` 한 곳에 있고, 여기서는 누른 키를 설정 표기로 옮겨 그것을 부른다.
+/// 판정에 OS 는 상관없어 표기는 macOS 이름으로 만든다(`fn` 이 살아 있는 쪽).
 pub fn record_key_refusal(hotkey: &Hotkey) -> Option<&'static str> {
-    if !(hotkey.modifiers - Modifiers::SHIFT).is_empty() {
-        return None;
-    }
-    match hotkey.key {
-        None => None,
-        Some(Key::MouseLeft | Key::MouseRight) => Some("마우스 왼쪽·오른쪽 단추는 녹음 단축키로 쓸 수 없다"),
-        Some(Key::MouseMiddle | Key::MouseX1 | Key::MouseX2) => None,
-        Some(key) if is_function_key(key) => None,
-        Some(_) => Some(
-            "수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 누르는 키는 F 키만 녹음 단축키로 쓸 수 있다. 수정 키와 함께 누른다",
-        ),
-    }
-}
-
-fn is_function_key(key: Key) -> bool {
-    let name = key.to_string();
-    name.len() > 1 && name.starts_with('F') && name[1..].bytes().all(|b| b.is_ascii_digit())
+    talkloft_config::hotkey::typing_key_refusal(&to_config_notation(hotkey, Platform::MacOs))
 }
 
 /// 좌우 중 하나만 눌렀어도 그 수정 키(좌우 모두)로 본다. `FN` 은 그대로.
@@ -389,6 +372,202 @@ mod tests {
         ] {
             assert!(refused(no).is_some(), "{no}");
         }
+    }
+
+    /// config 의 판정은 표기 문자열을, 이 함수는 handy-keys 가 읽은 `Hotkey` 를 본다. handy-keys 가 읽는 별칭
+    /// (`Modifiers::parse_single`, `Key::from_str`, handy-keys 0.3.4)을 config 가 다르게 나누면 가져오기와 화면의 판정이
+    /// 갈리므로, 별칭마다 원래 표기로 본 판정과 handy-keys 를 거친 판정이 같은지 본다.
+    #[test]
+    fn record_key_refusal_agrees_with_handy_keys_aliases() {
+        let modifiers = [
+            "",
+            "shift",
+            "shiftleft",
+            "shift_left",
+            "lshift",
+            "shiftright",
+            "shift_right",
+            "rshift",
+            "left_shift",
+            "right_shift",
+            "cmd",
+            "command",
+            "meta",
+            "super",
+            "win",
+            "windows",
+            "ctrl",
+            "control",
+            "opt",
+            "option",
+            "alt",
+            "fn",
+            "function",
+            "cmdleft",
+            "cmd_left",
+            "lcmd",
+            "commandleft",
+            "command_left",
+            "lcommand",
+            "superleft",
+            "super_left",
+            "winleft",
+            "win_left",
+            "windowsleft",
+            "windows_left",
+            "metaleft",
+            "meta_left",
+            "ctrlleft",
+            "ctrl_left",
+            "lctrl",
+            "controlleft",
+            "control_left",
+            "lcontrol",
+            "optleft",
+            "opt_left",
+            "lopt",
+            "optionleft",
+            "option_left",
+            "loption",
+            "altleft",
+            "alt_left",
+            "lalt",
+            "cmdright",
+            "cmd_right",
+            "rcmd",
+            "commandright",
+            "command_right",
+            "rcommand",
+            "superright",
+            "super_right",
+            "winright",
+            "win_right",
+            "windowsright",
+            "windows_right",
+            "metaright",
+            "meta_right",
+            "ctrlright",
+            "ctrl_right",
+            "rctrl",
+            "controlright",
+            "control_right",
+            "rcontrol",
+            "optright",
+            "opt_right",
+            "ropt",
+            "optionright",
+            "option_right",
+            "roption",
+            "altright",
+            "alt_right",
+            "ralt",
+            "altgr",
+            "left_option",
+            "right_option",
+            "left_cmd",
+            "right_cmd",
+            "left_ctrl",
+            "right_alt",
+            "right_win",
+        ];
+        let keys = [
+            "",
+            "a",
+            "z",
+            "0",
+            "num9",
+            "playpause",
+            "stop",
+            "f",
+            "f1",
+            "f12",
+            "f24",
+            "space",
+            "return",
+            "enter",
+            "tab",
+            "escape",
+            "esc",
+            "delete",
+            "backspace",
+            "forwarddelete",
+            "del",
+            "insert",
+            "home",
+            "end",
+            "pageup",
+            "left",
+            "rightarrow",
+            "up",
+            "down",
+            "-",
+            "minus",
+            "=",
+            "[",
+            "]",
+            "\\",
+            ";",
+            "'",
+            ",",
+            ".",
+            "/",
+            "`",
+            "grave",
+            "§",
+            "yen",
+            "eisu",
+            "kana",
+            "keypad0",
+            "keypadenter",
+            "keypadplus",
+            "capslock",
+            "caps",
+            "numlock",
+            "printscreen",
+            "menu",
+            "mouseleft",
+            "leftclick",
+            "lmb",
+            "mouse1",
+            "mouseright",
+            "rightclick",
+            "rmb",
+            "mouse2",
+            "mousemiddle",
+            "middleclick",
+            "mmb",
+            "mouse3",
+            "mousex1",
+            "mouse4",
+            "back",
+            "xbutton1",
+            "mousex2",
+            "mouse5",
+            "forward",
+            "xbutton2",
+            "dictation",
+            "globe",
+        ];
+        let mut checked = 0;
+        for modifier in modifiers {
+            for key in keys {
+                let keys = [modifier, key]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("+");
+                let Ok(hotkey) = parse_keys(&keys, Platform::MacOs) else {
+                    continue;
+                };
+                assert_eq!(
+                    record_key_refusal(&hotkey),
+                    talkloft_config::hotkey::typing_key_refusal(&keys),
+                    "{keys}"
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 5000, "{checked}");
     }
 
     /// 설정 표기를 단축키 등록(`parse_keys`)이 같은 조합으로 읽는다.

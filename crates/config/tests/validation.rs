@@ -334,7 +334,7 @@ fn display_color_must_be_hex() {
 
 #[test]
 fn global_hotkeys_must_not_collide() {
-    let text = "version: 1\nhotkeys:\n  paste_last: Escape\n";
+    let text = "version: 1\nhotkeys:\n  cancel: f6\n  paste_last: F6\n";
     let errors = errors(&sources(text, MINIMAL));
     let error = find(
         &errors,
@@ -395,7 +395,7 @@ fn device_override_replaces_the_profile_hotkey() {
     let disabled = "version: 1\nhotkeys:\n  profiles:\n    a: null\n";
     assert_eq!(warnings(&sources(disabled, &profiles(body))), []);
 
-    let clash = "version: 1\nhotkeys:\n  profiles:\n    a: escape\n";
+    let clash = "version: 1\nhotkeys:\n  profiles:\n    a: right_option\n";
     let errors = errors(&sources(clash, &profiles("  - id: a\n")));
     find(
         &errors,
@@ -415,6 +415,71 @@ fn device_override_for_unknown_profile_warns() {
         "hotkeys.profiles.ghost",
         Severity::Warning,
     );
+}
+
+// --- 입력 키 단축키 (D-36) ------------------------------------------------------
+
+/// D-36 「결정」: `cancel`을 뺀 늘 등록되는 단축키는 수정 키 없는 입력 키와 Shift만 붙인 입력 키를 받지 않는다.
+/// 프로필 전용 단축키(`profiles[].hotkey`, `hotkeys.profiles.<id>`)도 늘 등록된다.
+#[test]
+fn always_registered_hotkeys_refuse_typing_keys() {
+    let config = "version: 1
+hotkeys:
+  record: a
+  paste_last: shift+a
+  retry_last: Space
+  fix_last: right_shift+enter
+  edit_selection: mouseleft
+  profiles:
+    b: tab
+";
+    let body = "  - id: a\n    hotkey: backspace\n  - id: b\n";
+    let errors = errors(&sources(config, &profiles(body)));
+    for path in [
+        "hotkeys.record",
+        "hotkeys.paste_last",
+        "hotkeys.retry_last",
+        "hotkeys.fix_last",
+        "hotkeys.edit_selection",
+        "hotkeys.profiles.b",
+    ] {
+        let error = find(&errors, "config.yaml", path, Severity::Error);
+        assert!(
+            error.message.contains("수정 키"),
+            "{path}: {}",
+            error.message
+        );
+        // 녹음 밖의 자리에도 보이는 문구라 「녹음 단축키」라 하지 않는다.
+        assert!(!error.message.contains("녹음"), "{path}: {}", error.message);
+    }
+    find(
+        &errors,
+        "profiles.yaml",
+        "profiles[0].hotkey",
+        Severity::Error,
+    );
+    assert_eq!(errors.len(), 7, "{errors:#?}");
+}
+
+/// D-36 「결정」의 받는 것: 일반 조합, 수정 키 단독, 수정 키 없는 F 키, 마우스 가운데·옆 단추. `cancel`은
+/// 녹음·처리 중에만 등록되므로 단독 키를 받는다.
+#[test]
+fn always_registered_hotkeys_accept_combinations_function_keys_and_side_buttons() {
+    let config = "version: 1
+hotkeys:
+  record: f5
+  cancel: end
+  paste_last: ctrl+alt+space
+  retry_last: shift+f13
+  fix_last: mousemiddle
+  edit_selection: ctrl+mouseleft
+  profiles:
+    b: { keys: mouse4, mode: toggle }
+";
+    let body = "  - id: a\n    hotkey: right_cmd\n  - id: b\n";
+    assert_eq!(warnings(&sources(config, &profiles(body))), []);
+    let escape = "version: 1\nhotkeys:\n  cancel: escape\n  record: left_shift\n";
+    assert_eq!(warnings(&sources(escape, MINIMAL)), []);
 }
 
 #[test]

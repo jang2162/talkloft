@@ -298,6 +298,75 @@ fn an_invalid_import_names_the_file_and_line_and_writes_nothing() {
     assert_eq!(home.rows(), before);
 }
 
+/// 기본 config.yaml 의 단축키 줄을 바꾼 파일을 `dir` 에 쓴다.
+fn config_with_hotkeys(dir: &Path, record: &str, paste_last: &str, profiles: &str) -> PathBuf {
+    let text = talkloft_config::defaults::default_text(
+        talkloft_config::FileKind::Config,
+        talkloft_config::Platform::MacOs,
+    )
+    .unwrap()
+    .replace("    keys: right_option", &format!("    keys: {record}"))
+    .replace("  paste_last: null", &format!("  paste_last: {paste_last}"))
+    .replace(
+        "  edit_selection: null",
+        &format!("  edit_selection: null\n  profiles:\n{profiles}"),
+    );
+    fs::create_dir_all(dir).unwrap();
+    let path = dir.join("config.yaml");
+    fs::write(&path, text).unwrap();
+    path
+}
+
+/// D-36: 늘 등록되는 단축키(프로필 단축키 포함)에 입력 키를 넣는 가져오기는 그 키 경로와 이유를 보이고 쓰지 않는다.
+#[test]
+fn import_refuses_typing_keys_for_always_registered_hotkeys() {
+    let home = Home::new().with_db();
+    let before = home.rows();
+    let file = config_with_hotkeys(
+        &home.path().join("in"),
+        "a",
+        "shift+a",
+        "    ai_coding: space\n",
+    );
+    for args in [vec!["import"], vec!["import", "--yes"]] {
+        let mut args = args;
+        args.insert(1, file.to_str().unwrap());
+        let out = home.talkloft(&args);
+        assert!(!out.status.success(), "{args:?}");
+        let err = stderr(&out);
+        for path in [
+            "hotkeys.record",
+            "hotkeys.paste_last",
+            "hotkeys.profiles.ai_coding",
+        ] {
+            assert!(
+                err.contains(&format!("error: {path}: 수정 키")),
+                "{path}: {err}"
+            );
+        }
+        assert_eq!(home.rows(), before);
+    }
+
+    let file = config_with_hotkeys(
+        &home.path().join("ok"),
+        "f5",
+        "ctrl+alt+space",
+        "    ai_coding: right_cmd\n",
+    );
+    let value = json_of(&home.talkloft(&["import", file.to_str().unwrap(), "--yes", "--json"]));
+    assert_eq!(value["change"]["kinds"], json!(["config"]));
+    let config = home
+        .rows()
+        .documents
+        .into_iter()
+        .find(|d| d.name == "config")
+        .unwrap();
+    let body: Value = serde_json::from_str(config.body.expose()).unwrap();
+    assert_eq!(body["hotkeys"]["record"]["keys"], "f5");
+    assert_eq!(body["hotkeys"]["cancel"], "escape");
+    assert_eq!(body["hotkeys"]["paste_last"], "ctrl+alt+space");
+}
+
 #[test]
 fn merge_keeps_items_missing_from_the_file() {
     let home = Home::new().with_db();

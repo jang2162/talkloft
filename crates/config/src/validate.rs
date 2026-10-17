@@ -9,7 +9,9 @@ use crate::config_file::{Config, LlmProviderType, RAW_PROVIDER};
 use crate::de::FileContext;
 use crate::diagnostic::{Diagnostic, KeyPath, Severity};
 use crate::dictionary::Dictionary;
-use crate::hotkey::{HotkeyAction, HotkeyBinding, HotkeyOrigin, canonical_keys};
+use crate::hotkey::{
+    HotkeyAction, HotkeyBinding, HotkeyOrigin, canonical_keys, typing_key_refusal,
+};
 use crate::load::{ConfigSet, Contexts};
 use crate::profiles::ProfilesFile;
 use crate::prompts::{BUILTIN_STYLES, ExamplesFile, StylesFile};
@@ -146,6 +148,12 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
         match canonical_keys(&hotkey.keys) {
             Err(error) => sink.error(hotkey.origin.path, error.to_string()),
             Ok(canonical) => {
+                // `cancel`은 녹음·처리 중에만 등록되므로 단독 키(`escape`)를 받는다(D-36).
+                if hotkey.action != HotkeyAction::Cancel
+                    && let Some(reason) = typing_key_refusal(&hotkey.keys)
+                {
+                    sink.error(hotkey.origin.path.clone(), reason);
+                }
                 report_collision(&mut seen, canonical, hotkey.origin, |path, message| {
                     sink.error(path, message);
                 })
@@ -154,9 +162,15 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
     }
 }
 
+/// 프로필 단축키. 늘 등록되므로 입력 키 규칙(D-36)도 건다. 꺼진 프로필도 본다 — 켜는 순간 등록되기 때문이다.
 fn check_keys(sink: &mut Sink<'_>, path: KeyPath, binding: Option<&HotkeyBinding>) {
-    if let Some(Err(error)) = binding.and_then(HotkeyBinding::canonical_keys) {
+    let Some(keys) = binding.and_then(|b| b.keys.as_deref()) else {
+        return;
+    };
+    if let Err(error) = canonical_keys(keys) {
         sink.error(path, error.to_string());
+    } else if let Some(reason) = typing_key_refusal(keys) {
+        sink.error(path, reason);
     }
 }
 

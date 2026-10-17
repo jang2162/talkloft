@@ -51,7 +51,7 @@ pub struct KeyCapture {
 }
 
 impl KeyCapture {
-    /// `capture` 를 돌린다. 이미 기록 중이면 오류다. 끝나면 다음 기록을 받는다.
+    /// `capture` 를 돌린다. 이미 기록 중이면 오류다. 끝나면(패닉해도) 다음 기록을 받는다.
     pub fn run<T>(&self, capture: impl FnOnce(&AtomicBool) -> T) -> Result<T, String> {
         let stop = {
             let mut slot = lock(&self.stop);
@@ -60,9 +60,8 @@ impl KeyCapture {
             }
             Arc::clone(slot.insert(Arc::new(AtomicBool::new(false))))
         };
-        let result = capture(&stop);
-        lock(&self.stop).take();
-        Ok(result)
+        let _free = FreeSlot(&self.stop);
+        Ok(capture(&stop))
     }
 
     /// 기록 중이면 멈춘다(결과는 `Cancelled`).
@@ -70,6 +69,16 @@ impl KeyCapture {
         if let Some(stop) = lock(&self.stop).as_ref() {
             stop.store(true, Ordering::Release);
         }
+    }
+}
+
+/// 버려질 때 기록 슬롯을 비운다. 기록기가 패닉해도(앱은 `blocking` 의 `JoinError` 로 살아남는다) 그 뒤 기록이 모두
+/// 「이미 기록하는 중」으로 거부되지 않는다.
+struct FreeSlot<'a>(&'a Mutex<Option<Arc<AtomicBool>>>);
+
+impl Drop for FreeSlot<'_> {
+    fn drop(&mut self) {
+        lock(self.0).take();
     }
 }
 
@@ -341,13 +350,25 @@ mod tests {
     #[test]
     fn hotkeys_are_registered_again_even_if_the_capture_panics() {
         let fake = running();
+        let capture = KeyCapture::default();
+        // 앱(`Services::record_hotkey`)과 같이 `KeyCapture::run` 안에서 기록한다.
+        let record = |captured: fn() -> Result<Captured, HotkeyError>| {
+            capture.run(|_| record_released(&fake, configured, captured))
+        };
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            record_released(&fake, configured, || panic!("기록기 고장"))
+            record(|| panic!("기록기 고장"))
         }));
         assert!(panicked.is_err());
         assert_eq!(calls(&fake), vec![Vec::new(), configured()]);
-        // 다음 기록도 받는다.
-        assert!(record_released(&fake, configured, || Ok(Captured::Cancelled)).is_ok());
+        // 다음 기록도 받는다: 「이미 기록하는 중」으로 거부되지 않고 다시 풀었다가 등록한다.
+        assert_eq!(
+            record(|| Ok(Captured::Cancelled)),
+            Ok(Ok(RecordedHotkey::Cancelled))
+        );
+        assert_eq!(
+            calls(&fake),
+            vec![Vec::new(), configured(), Vec::new(), configured()]
+        );
     }
 
     #[test]

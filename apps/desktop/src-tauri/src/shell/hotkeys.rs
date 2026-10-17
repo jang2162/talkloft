@@ -88,7 +88,8 @@ impl BindingSync {
     }
 
     /// 단축키 칸 기록을 시작한다. 등록기에 넘길 빈 목록(모두 푼다)을 돌려준다. 녹음·처리 중이면 시작하지 않는다(`None`)
-    /// — 그때는 목록을 넘겨도 미뤄져 풀리지 않는다.
+    /// — 그때는 목록을 넘겨도 미뤄져 풀리지 않는다. 기록은 한 번에 하나다(`key_capture::KeyCapture` 가 보장한다).
+    /// `capturing` 이 하나뿐이라 겹친 기록이 있으면 먼저 끝난 쪽이 다른 기록 중에 다시 등록한다.
     pub fn begin_capture(&mut self) -> Option<Vec<RegisteredHotkey>> {
         if self.busy {
             return None;

@@ -339,6 +339,9 @@ pub struct SettingsDb {
     platform: Platform,
     device_id: DeviceId,
     data_version: i64,
+    /// 깨져 다시 읽지 못했다고 이미 `warn` 한 커밋(`data_version`). 같은 커밋은 2초마다 다시 읽으므로 그 뒤로는
+    /// `debug` 로 남긴다. 다시 읽기에 성공한 뒤 다시 깨지는 것은 새 커밋이라 다시 `warn` 이다.
+    warned_corrupt: Option<i64>,
 }
 
 impl fmt::Debug for SettingsDb {
@@ -424,6 +427,7 @@ impl SettingsDb {
                 platform,
                 device_id,
                 data_version,
+                warned_corrupt: None,
             },
             loaded,
             created,
@@ -439,7 +443,7 @@ impl SettingsDb {
     /// 부른다. 다시 읽은 설정이 검증에 실패하면 그 진단이고, 부르는 쪽은 마지막으로 정상이던 설정을 계속 쓴다.
     ///
     /// 내용 오류는 그 커밋을 읽은 것으로 쳐 한 번만 알린다. 행을 읽다 난 SQLite 오류(잠깐 난 I/O·busy)는 읽은 것으로
-    /// 치지 않고 `None` 이다 — 다음 틱에 같은 커밋을 다시 읽는다.
+    /// 치지 않고 `None` 이다 — 다음 틱에 같은 커밋을 다시 읽는다. 그 로그는 커밋마다 처음 한 번만 `warn` 이다.
     pub fn poll(&mut self) -> Option<Result<LoadedSettings, Diagnostics>> {
         self.poll_with(read_checked)
     }
@@ -460,10 +464,18 @@ impl SettingsDb {
         }
         match read(&self.store, self.platform) {
             Err(unreadable) if unreadable.kind == UnreadableKind::Corrupt => {
-                tracing::warn!(
-                    kind = unreadable.kind.as_str(),
-                    "settings not reread; retrying on the next poll"
-                );
+                if self.warned_corrupt == Some(version) {
+                    tracing::debug!(
+                        kind = unreadable.kind.as_str(),
+                        "settings not reread; retrying on the next poll"
+                    );
+                } else {
+                    tracing::warn!(
+                        kind = unreadable.kind.as_str(),
+                        "settings not reread; retrying on the next poll"
+                    );
+                    self.warned_corrupt = Some(version);
+                }
                 None
             }
             read => {

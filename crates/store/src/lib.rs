@@ -9,6 +9,7 @@ mod schema;
 mod settings;
 mod store;
 mod types;
+mod upgrade;
 
 #[cfg(test)]
 mod tests;

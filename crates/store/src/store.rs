@@ -2,6 +2,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, ToSql, params};
+use rusqlite_migration::Migrations;
 use ulid::Ulid;
 
 use crate::error::{Error, Result};
@@ -13,6 +14,7 @@ use crate::schema::{MIGRATIONS, SCHEMA_VERSION};
 use crate::types::{
     CorrectionId, DeviceId, PromptVersionId, ProposalId, UnixMillis, UtteranceId, next_ulid,
 };
+use crate::upgrade::{backup_before_upgrade, user_version};
 
 /// 앱이 쓰는 동안 CLI(`talkloft traces`)가 같은 파일을 읽는다(D-17). WAL 이라 읽기는 막히지 않지만
 /// 쓰기끼리는 잠금을 기다려야 하므로, 곧바로 `SQLITE_BUSY` 로 실패하지 않게 기다릴 시간을 준다.
@@ -29,8 +31,14 @@ pub struct Store {
 }
 
 impl Store {
-    /// 파일을 열고(없으면 만들고) WAL 로 바꾼 뒤 마이그레이션을 끝까지 돌린다.
+    /// 파일을 열고(없으면 만들고) WAL 로 바꾼 뒤 마이그레이션을 끝까지 돌린다. 판이 낮으면 올리기 전에
+    /// `<파일>.bak-<이전 판>` 으로 백업하고, 백업에 실패하면 올리지 않고 오류를 돌려준다.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_with(path.as_ref(), &MIGRATIONS, SCHEMA_VERSION)
+    }
+
+    /// [`Self::open`] 의 마이그레이션 목록을 바꿔 끼울 수 있는 꼴. 시험이 판 올리기를 흉내 낼 때 쓴다.
+    pub(crate) fn open_with(path: &Path, migrations: &Migrations<'_>, latest: u32) -> Result<Self> {
         let conn = Connection::open(path)?;
         // WAL 전환은 쓰기 잠금을 잡는다. 앱과 CLI 가 새 파일을 동시에 처음 열 때 뒤에 연 쪽이
         // 곧바로 SQLITE_BUSY 로 실패하지 않도록 대기 시간을 전환보다 먼저 건다.
@@ -39,7 +47,12 @@ impl Store {
         if !mode.eq_ignore_ascii_case("wal") {
             return Err(Error::JournalMode(mode));
         }
-        Self::init(conn)
+        // 판 0은 방금 만든 빈 DB라 백업할 것이 없다. 더 새 판은 마이그레이션이 거부한다(아래 `to_latest`).
+        let found = user_version(&conn)?;
+        if found > 0 && found < latest {
+            backup_before_upgrade(&conn, path, found)?;
+        }
+        Self::init(conn, migrations)
     }
 
     /// 이미 있는 파일을 읽기 전용으로 연다. `talkloft traces` 처럼 기록을 보기만 하는 쪽이 쓴다(D-17).
@@ -73,21 +86,19 @@ impl Store {
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
-        Self::init(conn)
+        Self::init(conn, &MIGRATIONS)
     }
 
-    fn init(mut conn: Connection) -> Result<Self> {
+    fn init(mut conn: Connection, migrations: &Migrations<'_>) -> Result<Self> {
         // SQLite 는 연결마다 외래 키 검사가 꺼진 채로 시작한다.
         conn.pragma_update(None, "foreign_keys", true)?;
-        MIGRATIONS.to_latest(&mut conn)?;
+        migrations.to_latest(&mut conn)?;
         Ok(Self { conn })
     }
 
     /// `PRAGMA user_version`.
     pub fn schema_version(&self) -> Result<u32> {
-        Ok(self
-            .conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))?)
+        user_version(&self.conn)
     }
 
     fn next_id(&self) -> Result<(Ulid, UnixMillis)> {

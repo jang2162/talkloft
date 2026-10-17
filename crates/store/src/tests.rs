@@ -990,6 +990,108 @@ fn closed_file_store(dir: &std::path::Path) -> (std::path::PathBuf, Utterance) {
     (path, utterance)
 }
 
+// --- 판 올리기 전 백업 (distribution.md 「버전과 호환」) ---
+
+/// 시험용 2판 기록 DB 마이그레이션. 1판은 실제 것, 2판은 열 하나를 더한다.
+fn record_two_versions() -> rusqlite_migration::Migrations<'static> {
+    rusqlite_migration::Migrations::new(vec![
+        rusqlite_migration::M::up(include_str!("migrations/0001_init.sql")),
+        rusqlite_migration::M::up("ALTER TABLE device ADD COLUMN note TEXT;"),
+    ])
+}
+
+fn file_names(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn record_db_upgrade_backs_up_the_previous_version_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = closed_file_store(dir.path());
+
+    let store = Store::open_with(&path, &record_two_versions(), 2).unwrap();
+    assert_eq!(store.schema_version().unwrap(), 2);
+
+    let backup = dir.path().join("talkloft.db.bak-1");
+    assert!(backup.exists(), "{:?}", file_names(dir.path()));
+    let old = rusqlite::Connection::open(&backup).unwrap();
+    let version: u32 = old
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 1, "backup is the pre-upgrade schema");
+    let names: i64 = old
+        .query_row("SELECT count(*) FROM device WHERE name = 'host'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(names, 1);
+    let old = Store { conn: old };
+    assert!(
+        table_info(&old, "device").iter().all(|c| c.name != "note"),
+        "backup taken before the migration ran"
+    );
+}
+
+#[test]
+fn record_db_backup_includes_commits_still_in_the_wal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("talkloft.db");
+    let store = Store::open(&path).unwrap();
+    store.register_device("host").unwrap();
+    // 닫을 때 WAL 을 본 파일로 옮겨 쓰지 않게 한다 — 앱이 비정상 종료한 뒤와 같다.
+    store
+        .conn
+        .set_db_config(
+            rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+            true,
+        )
+        .unwrap();
+    drop(store);
+    assert!(dir.path().join("talkloft.db-wal").exists());
+
+    Store::open_with(&path, &record_two_versions(), 2).unwrap();
+    let old = rusqlite::Connection::open(dir.path().join("talkloft.db.bak-1")).unwrap();
+    let count: i64 = old
+        .query_row("SELECT count(*) FROM device", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn record_db_backup_does_not_overwrite_an_earlier_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = closed_file_store(dir.path());
+    let earlier = dir.path().join("talkloft.db.bak-1");
+    std::fs::write(&earlier, b"earlier backup").unwrap();
+    std::fs::write(dir.path().join("talkloft.db.bak-1-2"), b"second").unwrap();
+
+    Store::open_with(&path, &record_two_versions(), 2).unwrap();
+    assert_eq!(std::fs::read(&earlier).unwrap(), b"earlier backup");
+    assert_eq!(
+        std::fs::read(dir.path().join("talkloft.db.bak-1-2")).unwrap(),
+        b"second"
+    );
+    assert!(dir.path().join("talkloft.db.bak-1-3").exists());
+}
+
+#[test]
+fn record_db_is_not_backed_up_when_created_or_already_current() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("talkloft.db");
+    drop(Store::open(&path).unwrap());
+    drop(Store::open(&path).unwrap());
+    assert!(
+        file_names(dir.path()).iter().all(|n| !n.contains(".bak-")),
+        "{:?}",
+        file_names(dir.path())
+    );
+}
+
 #[test]
 fn read_only_open_reads_rows() {
     let dir = tempfile::tempdir().unwrap();

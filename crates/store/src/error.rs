@@ -19,7 +19,7 @@ pub enum Error {
         "database schema version {found} is older than this build expects ({supported}); open the talkloft app once to upgrade it"
     )]
     SchemaTooOld { found: u32, supported: u32 },
-    /// 설정 DB 백업·옮기기의 파일 작업.
+    /// 판 올리기 전 백업과 설정 DB 옮기기의 파일 작업.
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
     /// [`position_between`](crate::position_between) 에 넘긴 값이 그 함수가 만드는 꼴이 아니거나 순서가 거꾸로다.

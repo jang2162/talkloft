@@ -9,7 +9,6 @@ mod position;
 #[cfg(test)]
 mod tests;
 
-use std::io;
 use std::path::{Path, PathBuf};
 
 use jiff::Zoned;
@@ -20,6 +19,7 @@ use crate::error::{Error, Result};
 use crate::types::{
     DeviceId, SensitiveText, SettingsChangeId, SettingsChangeSource, UnixMillis, next_ulid,
 };
+use crate::upgrade::{backup_before_upgrade, user_version, with_suffix};
 
 pub use position::{position_between, positions_between};
 
@@ -478,7 +478,7 @@ fn open_app(
         return Err(Unreadable(Error::JournalMode(mode)));
     }
     if found > 0 && found < latest {
-        backup(&conn, path, found).map_err(UpgradeFailed)?;
+        backup_before_upgrade(&conn, path, found).map_err(UpgradeFailed)?;
     }
     migrations
         .to_latest(&mut conn)
@@ -546,41 +546,6 @@ fn reject_newer(path: &Path, latest: u32) -> Result<(), SettingsOpenError> {
         });
     }
     Ok(())
-}
-
-/// 판을 올리기 전 `<파일>.bak-<이전 판>` 으로 복사한다(distribution.md 「버전과 호환」). 같은 이름이 이미
-/// 있으면(올리기가 실패한 뒤 다시 여는 경우 등) 덮지 않고 `-2`, `-3`… 을 붙인다.
-fn backup(conn: &Connection, path: &Path, found: u32) -> Result<PathBuf> {
-    let target = (1..)
-        .map(|n| {
-            let suffix = if n == 1 {
-                format!(".bak-{found}")
-            } else {
-                format!(".bak-{found}-{n}")
-            };
-            with_suffix(path, &suffix)
-        })
-        .find(|t| !t.exists())
-        .expect("an unused name exists");
-    // 파일 복사는 WAL 에만 있는 커밋을 빠뜨린다. `VACUUM INTO` 는 WAL 까지 합친 한 시점의 DB를 새 파일에 쓴다.
-    let target_str = target.to_str().ok_or_else(|| {
-        Error::Io(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "settings database path is not UTF-8",
-        ))
-    })?;
-    conn.execute("VACUUM INTO ?1", [target_str])?;
-    Ok(target)
-}
-
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(suffix);
-    PathBuf::from(name)
-}
-
-fn user_version(conn: &Connection) -> Result<u32> {
-    Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
 }
 
 fn read_all(conn: &Connection) -> Result<SettingsSnapshot> {

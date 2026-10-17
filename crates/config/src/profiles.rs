@@ -96,10 +96,15 @@ pub struct AppMatch {
 
 impl fmt::Debug for AppMatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            macos_bundle,
+            windows_exe,
+            window_title,
+        } = self;
         f.debug_struct("AppMatch")
-            .field("macos_bundle", &self.macos_bundle)
-            .field("windows_exe", &self.windows_exe)
-            .field("window_title", &RedactedList(&self.window_title))
+            .field("macos_bundle", macos_bundle)
+            .field("windows_exe", windows_exe)
+            .field("window_title", &RedactedList(window_title))
             .finish()
     }
 }
@@ -140,15 +145,19 @@ pub struct ProfileLlm {
 
 impl fmt::Debug for ProfileLlm {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            enabled,
+            chain,
+            command_chain,
+            style,
+            instructions,
+        } = self;
         f.debug_struct("ProfileLlm")
-            .field("enabled", &self.enabled)
-            .field("chain", &self.chain)
-            .field("command_chain", &self.command_chain)
-            .field("style", &self.style)
-            .field(
-                "instructions",
-                &RedactedOption(self.instructions.as_deref()),
-            )
+            .field("enabled", enabled)
+            .field("chain", chain)
+            .field("command_chain", command_chain)
+            .field("style", style)
+            .field("instructions", &RedactedOption(instructions.as_deref()))
             .finish()
     }
 }

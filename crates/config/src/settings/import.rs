@@ -38,10 +38,11 @@ pub struct ImportFile {
 // 사용자 앞에 바로 보이는 오류 위치라 경로를 그대로 싣는다.
 impl fmt::Debug for ImportFile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { part, path, text } = self;
         f.debug_struct("ImportFile")
-            .field("part", &self.part)
-            .field("path", &Redacted(&self.path.to_string_lossy()))
-            .field("text", &Redacted(&self.text))
+            .field("part", part)
+            .field("path", &Redacted(&path.to_string_lossy()))
+            .field("text", &Redacted(text))
             .finish()
     }
 }

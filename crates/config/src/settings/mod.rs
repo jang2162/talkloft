@@ -196,44 +196,55 @@ impl Settings {
 
 impl fmt::Debug for Entry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { key, body } = self;
         f.debug_struct("Entry")
-            .field("key", &self.key)
-            .field("body", &RedactedMap(&self.body))
+            .field("key", key)
+            .field("body", &RedactedMap(body))
             .finish()
     }
 }
 
 impl fmt::Debug for ProfilesValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { document, items } = self;
         f.debug_struct("ProfilesValue")
-            .field("document", &RedactedMap(&self.document))
-            .field("items", &self.items)
+            .field("document", &RedactedMap(document))
+            .field("items", items)
             .finish()
     }
 }
 
 impl fmt::Debug for DictionaryValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            vocabulary,
+            replacements,
+        } = self;
         // 용어는 자연 키다(`Dictionary`의 `Debug`도 그대로 보인다).
         f.debug_struct("DictionaryValue")
-            .field("vocabulary", &self.vocabulary)
-            .field("replacements", &self.replacements)
+            .field("vocabulary", vocabulary)
+            .field("replacements", replacements)
             .finish()
     }
 }
 
 impl fmt::Debug for Settings {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            config,
+            profiles,
+            dictionary,
+            prompt_rules,
+            prompt_styles,
+            prompt_examples,
+        } = self;
         f.debug_struct("Settings")
-            .field("config", &RedactedMap(&self.config))
-            .field("profiles", &self.profiles)
-            .field("dictionary", &self.dictionary)
-            .field(
-                "prompt_rules",
-                &RedactedOption(self.prompt_rules.as_deref()),
-            )
-            .field("prompt_styles", &RedactedMap(&self.prompt_styles))
-            .field("prompt_examples", &RedactedMap(&self.prompt_examples))
+            .field("config", &RedactedMap(config))
+            .field("profiles", profiles)
+            .field("dictionary", dictionary)
+            .field("prompt_rules", &RedactedOption(prompt_rules.as_deref()))
+            .field("prompt_styles", &RedactedMap(prompt_styles))
+            .field("prompt_examples", &RedactedMap(prompt_examples))
             .finish()
     }
 }

@@ -38,9 +38,10 @@ pub struct ExportFile {
 
 impl fmt::Debug for ExportFile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { part, text } = self;
         f.debug_struct("ExportFile")
-            .field("part", &self.part)
-            .field("text", &Redacted(&self.text))
+            .field("part", part)
+            .field("text", &Redacted(text))
             .finish()
     }
 }

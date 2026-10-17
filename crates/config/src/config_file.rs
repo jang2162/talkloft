@@ -257,13 +257,21 @@ pub struct SttProviderConfig {
 // `model_path` 는 사용자 이름이 들 수 있는 파일 경로라 가린다(`redact.rs` 머리의 경로 규칙).
 impl fmt::Debug for SttProviderConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            kind,
+            model,
+            model_path,
+            quant,
+            device,
+            timeout_ms,
+        } = self;
         f.debug_struct("SttProviderConfig")
-            .field("kind", &self.kind)
-            .field("model", &self.model)
-            .field("model_path", &RedactedOption(self.model_path.as_deref()))
-            .field("quant", &self.quant)
-            .field("device", &self.device)
-            .field("timeout_ms", &self.timeout_ms)
+            .field("kind", kind)
+            .field("model", model)
+            .field("model_path", &RedactedOption(model_path.as_deref()))
+            .field("quant", quant)
+            .field("device", device)
+            .field("timeout_ms", timeout_ms)
             .finish()
     }
 }

@@ -24,10 +24,15 @@ pub struct Prompts {
 
 impl fmt::Debug for Prompts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            rules,
+            styles,
+            examples,
+        } = self;
         f.debug_struct("Prompts")
-            .field("rules", &RedactedOption(self.rules.as_deref()))
-            .field("styles", &self.styles)
-            .field("examples", &self.examples)
+            .field("rules", &RedactedOption(rules.as_deref()))
+            .field("styles", styles)
+            .field("examples", examples)
             .finish()
     }
 }
@@ -67,9 +72,10 @@ pub struct StyleDef {
 
 impl fmt::Debug for StyleDef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { base, extra_rules } = self;
         f.debug_struct("StyleDef")
-            .field("base", &self.base)
-            .field("extra_rules", &RedactedList(&self.extra_rules))
+            .field("base", base)
+            .field("extra_rules", &RedactedList(extra_rules))
             .finish()
     }
 }
@@ -107,12 +113,19 @@ pub struct Example {
 
 impl fmt::Debug for Example {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            id,
+            scope,
+            input,
+            output,
+            source,
+        } = self;
         f.debug_struct("Example")
-            .field("id", &self.id)
-            .field("scope", &self.scope)
-            .field("input", &Redacted(&self.input))
-            .field("output", &Redacted(&self.output))
-            .field("source", &self.source)
+            .field("id", id)
+            .field("scope", scope)
+            .field("input", &Redacted(input))
+            .field("output", &Redacted(output))
+            .field("source", source)
             .finish()
     }
 }

@@ -67,10 +67,15 @@ pub struct ImportOptions {
 
 impl fmt::Debug for ImportOptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let home = self.home.as_ref().map(|home| home.to_string_lossy());
+        let Self {
+            mode,
+            platform,
+            home,
+        } = self;
+        let home = home.as_ref().map(|home| home.to_string_lossy());
         f.debug_struct("ImportOptions")
-            .field("mode", &self.mode)
-            .field("platform", &self.platform)
+            .field("mode", mode)
+            .field("platform", platform)
             .field("home", &home.as_deref().map(Redacted))
             .finish()
     }

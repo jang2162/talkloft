@@ -1079,6 +1079,54 @@ fn record_db_backup_does_not_overwrite_an_earlier_one() {
     assert!(dir.path().join("talkloft.db.bak-1-3").exists());
 }
 
+/// 마이그레이션이 실패하면 판을 올리지 않는다(한 트랜잭션이라 롤백). 백업은 그 전에 만들어 남는다.
+#[test]
+fn record_db_failed_upgrade_keeps_the_backup_and_rolls_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, utterance) = closed_file_store(dir.path());
+    let broken = rusqlite_migration::Migrations::new(vec![
+        rusqlite_migration::M::up(include_str!("migrations/0001_init.sql")),
+        rusqlite_migration::M::up("ALTER TABLE no_such_table ADD COLUMN note TEXT;"),
+    ]);
+
+    assert!(matches!(
+        Store::open_with(&path, &broken, 2),
+        Err(Error::Migration(_))
+    ));
+    assert!(
+        dir.path().join("talkloft.db.bak-1").exists(),
+        "{:?}",
+        file_names(dir.path())
+    );
+    let store = Store::open_read_only(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), 1);
+    assert_eq!(store.get_utterance(&utterance.id).unwrap(), Some(utterance));
+}
+
+/// 백업에 실패하면 판을 올리지 않는다(distribution.md 「버전과 호환」). 백업 자리를 없는 폴더를 가리키는 심볼릭
+/// 링크로 막는다 — `exists()` 는 링크를 따라가 빈 자리로 보고, `VACUUM INTO` 는 그 링크로 파일을 만들지 못한다.
+#[cfg(unix)]
+#[test]
+fn record_db_backup_failure_leaves_the_version_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = closed_file_store(dir.path());
+    std::os::unix::fs::symlink(
+        dir.path().join("missing").join("x.db"),
+        dir.path().join("talkloft.db.bak-1"),
+    )
+    .unwrap();
+
+    assert!(Store::open_with(&path, &record_two_versions(), 2).is_err());
+    let store = Store::open_read_only(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), 1);
+    assert!(
+        table_info(&store, "device")
+            .iter()
+            .all(|c| c.name != "note"),
+        "migration did not run"
+    );
+}
+
 #[test]
 fn record_db_is_not_backed_up_when_created_or_already_current() {
     let dir = tempfile::tempdir().unwrap();

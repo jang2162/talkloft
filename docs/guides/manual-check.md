@@ -19,12 +19,13 @@ macOS는 접근성·마이크 권한을 서명 정보에 묶어 기억한다. �
 
 ### 2. 음성 구간(VAD) 모델
 
-기본 설정(`vad.backend: silero`)은 Silero VAD 모델 파일 `silero_vad_v4.onnx`가 있어야 녹음을 연다. 이 파일은 아직 저장소와 앱 번들에 들어 있지 않다(파일 정보와 찾는 순서는 [모델 관리](design/models.md) 「카탈로그」). 둘 중 하나를 한다.
+기본 설정(`vad.backend: silero`)은 Silero VAD 모델 파일 `silero_vad_v4.onnx`가 있어야 녹음을 연다. 아래 「3. 빌드와 서명」의 스크립트가 번들 빌드로 `scripts/fetch-silero-vad.sh`를 불러 이 파일을 고정 주소에서 받고 sha256을 확인한 뒤 앱 번들 `Contents/Resources/`에 넣는다(D-32. 파일 정보와 찾는 순서는 [모델 관리](design/models.md) 「카탈로그」). 그래서 따로 할 일이 없다. 빌드할 때 네트워크가 필요하고, 이미 받은 파일의 sha256이 맞으면 다시 받지 않는다.
 
-- **Earshot으로 돌린다.** 한 번 실행해 설정 DB가 생긴 뒤 아래 「6. 설정 바꾸기」로 `config.yaml`의 `vad.backend`를 `earshot`으로 바꾼다. 앱이 켜져 있으면 2초 안에 반영한다. 모델 파일이 필요 없다.
-- **Silero 모델 파일을 준다.** Handy 저장소의 `src-tauri/resources/models/silero_vad_v4.onnx`(가져온 커밋은 [저장소와 크레이트 구조](design/workspace.md) 「가져온 코드 관리」)를 받아 sha256을 모델 관리 문서의 값과 맞춰 본 뒤, **터미널에서** `TALKLOFT_SILERO_MODEL=<파일 경로>`를 주고 앱 실행 파일을 직접 띄운다(아래 4). Finder나 `open`으로 연 앱은 셸 환경 변수를 받지 않는다.
+- 확인: 빌드 뒤 `ls target/debug/bundle/macos/Talkloft.app/Contents/Resources/silero_vad_v4.onnx`.
+- 번들 없이 띄울 때(`cargo run -p talkloft-app` 등)는 `scripts/fetch-silero-vad.sh`가 끝에 출력하는 `TALKLOFT_SILERO_MODEL=…` 줄을 주고 **터미널에서** 띄운다. Finder나 `open`으로 연 앱은 셸 환경 변수를 받지 않는다.
+- 모델 파일 없이 보려면 아래 「6. 설정 바꾸기」로 `config.yaml`의 `vad.backend`를 `earshot`으로 바꾼다. 앱이 켜져 있으면 2초 안에 반영한다.
 
-둘 다 하지 않으면 트레이 맨 위에 「할 일」로 음성 구간 모델이 없다는 항목이 보이고, 녹음 단축키를 누르면 녹음 알약에 「녹음할 수 없어요: …」가 6초 보인다. 이것도 확인 항목이다.
+모델 파일을 찾지 못하면 트레이 맨 위에 「할 일」로 음성 구간 모델이 없다는 항목이 보이고, 녹음 단축키를 누르면 녹음 알약에 「녹음할 수 없어요: …」가 6초 보인다. 이것도 확인 항목이다(번들의 파일을 잠시 옮겨 두고 띄워 본다).
 
 ### 3. 빌드와 서명
 
@@ -41,8 +42,8 @@ TALKLOFT_SIGNING_IDENTITY="talkloft local signing" scripts/macos-dev-build.sh
 
 ```bash
 open target/debug/bundle/macos/Talkloft.app
-# Silero 모델 파일을 줄 때
-TALKLOFT_SILERO_MODEL=/경로/silero_vad_v4.onnx target/debug/bundle/macos/Talkloft.app/Contents/MacOS/talkloft-app
+# 로그를 터미널에서 보며 띄울 때
+target/debug/bundle/macos/Talkloft.app/Contents/MacOS/talkloft-app
 ```
 
 ### 5. STT 모델

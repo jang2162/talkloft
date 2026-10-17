@@ -62,7 +62,7 @@
 | 13 | 첫 실행 안내의 값 저장 | 3단계 입력 장치, 4단계 저사양 기기의 whisper-small, 5단계 단축키 바꾸기를 쓰기 경로로 저장. 「설정 도우미 다시 실행」은 바꾼 항목만 저장. 안내 모드는 설정 DB를 새로 만들었는지로 정함 | [onboarding](design/onboarding.md) |
 | 14 | 내용 디버그 버튼 | 설정 창 「문제 해결」에서 1시간·24시간 켜기, 끄기가 `logging.content_debug_until`을 쓰기 경로로 저장. 트레이 표시가 1초 안에 따라감 | [logging](design/logging.md#내용-디버그-모드) |
 
-작업별 진행 상황과 남은 것은 판단 기록(가장 최근 것부터)을 본다: [설정 DB 묶음](../superpowers/reports/2026-10-17-settings-db.md), [사용자 결정 반영 묶음](../superpowers/reports/2026-10-17-user-decisions-impl.md), [사용자 결정 반영](../superpowers/reports/2026-10-16-user-decisions.md), [1단계 후속 작업](../superpowers/reports/2026-10-15-phase1-followups.md), [데스크톱 앱 셸과 eval 파이프라인](../superpowers/reports/2026-10-14-phase1-app-and-eval.md), [구현 1단계 판단 기록](../superpowers/reports/2026-10-14-phase1-implementation.md). 이 표에는 상태 칸을 두지 않는다.
+작업별 진행 상황과 남은 것은 판단 기록(가장 최근 것부터)을 본다: [설정 DB 후속 묶음](../superpowers/reports/2026-10-17-settings-db-followups.md), [설정 DB 묶음](../superpowers/reports/2026-10-17-settings-db.md), [사용자 결정 반영 묶음](../superpowers/reports/2026-10-17-user-decisions-impl.md), [사용자 결정 반영](../superpowers/reports/2026-10-16-user-decisions.md), [1단계 후속 작업](../superpowers/reports/2026-10-15-phase1-followups.md), [데스크톱 앱 셸과 eval 파이프라인](../superpowers/reports/2026-10-14-phase1-app-and-eval.md), [구현 1단계 판단 기록](../superpowers/reports/2026-10-14-phase1-implementation.md). 이 표에는 상태 칸을 두지 않는다.
 
 ## 1단계에서 정할 결정
 

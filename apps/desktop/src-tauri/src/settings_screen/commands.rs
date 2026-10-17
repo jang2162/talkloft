@@ -59,7 +59,7 @@ pub async fn save_setting(shell: State<'_, Shell>, edit: ScreenEdit) -> Result<S
         let loaded = stored(&services)?;
         match super::change_for(&edit, &loaded, services.platform) {
             Ok(change) => write(&services, Edit::Screen(change)),
-            Err(messages) => Ok(Saved::Rejected { messages }),
+            Err(errors) => Ok(Saved::Rejected { errors }),
         }
     })
     .await?
@@ -87,7 +87,7 @@ pub async fn pick_stt_model_file(
         let path = picked.into_path().map_err(|e| e.to_string())?;
         match super::model_file_change(&path) {
             Ok(change) => write(&services, Edit::Screen(change)).map(Some),
-            Err(messages) => Ok(Some(Saved::Rejected { messages })),
+            Err(errors) => Ok(Some(Saved::Rejected { errors })),
         }
     })
     .await?

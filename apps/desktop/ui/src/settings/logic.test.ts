@@ -191,10 +191,13 @@ test("단축키 기록: 화면을 떠나면 멈추고 늦게 온 결과를 버�
 test("고른 값 저장 결과 문구", () => {
   assert.deepEqual(pickResultView({ status: "ok", data: { kind: "saved" } }), { text: "저장했어요", tone: "ok", messages: [] });
   assert.equal(pickResultView({ status: "ok", data: { kind: "unchanged" } }).tone, "info");
-  assert.deepEqual(
-    pickResultView({ status: "ok", data: { kind: "rejected", messages: ["hotkeys.record: cancel 과 같은 단축키다"] } }),
-    { text: "저장하지 않았어요", tone: "error", messages: ["hotkeys.record: cancel 과 같은 단축키다"] },
-  );
+  // 거부 이유는 설정 화면과 같은 칸 옆 오류(몫·키 경로·이유)로 오고, 같은 문구로 보인다.
+  const errors = [{ part: "config", path: "hotkeys.record", message: "cancel 과 같은 단축키다" }];
+  assert.deepEqual(pickResultView({ status: "ok", data: { kind: "rejected", errors } }), {
+    text: "저장하지 않았어요",
+    tone: "error",
+    messages: ["hotkeys.record: cancel 과 같은 단축키다"],
+  });
   assert.deepEqual(pickResultView({ status: "error", error: "설정 DB 잠김" }), {
     text: "저장하지 못했어요: 설정 DB 잠김",
     tone: "error",

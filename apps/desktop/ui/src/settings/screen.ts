@@ -2,6 +2,7 @@ import type {
   ApiKeyView,
   ContentDebugStatus,
   ExportPlan,
+  FieldError,
   HotkeyField,
   HotkeyName,
   InputDevice,
@@ -53,7 +54,13 @@ export function deviceOptions(devices: InputDevice[], configured: string): { val
   return options;
 }
 
-/** 칸 저장 결과. 저장하지 않았으면 진단 줄(몫·키 경로)을 그 칸 옆에 보인다. */
+/** 칸 옆 오류 한 줄(설정 화면과 첫 실행 안내가 같이 쓴다). 칸 대부분은 기기 설정이라 다른 몫일 때만 몫 이름을 붙인다. */
+export function fieldErrorText(error: FieldError): string {
+  const where = [error.part === "config" ? "" : partLabel(error.part), error.path].filter(Boolean).join(" ");
+  return where ? `${where}: ${error.message}` : error.message;
+}
+
+/** 칸 저장 결과. 저장하지 않았으면 오류 줄(키 경로와 이유)을 그 칸 옆에 보인다. */
 export function savedMessage(result: Saved | { status: "error"; error: string }): {
   text: string;
   tone: Tone;
@@ -65,7 +72,7 @@ export function savedMessage(result: Saved | { status: "error"; error: string })
         ? { text: "저장했어요. 확인할 것이 있어요.", tone: "warn", details: result.warnings }
         : { text: "저장했어요.", tone: "ok", details: [] };
     case "rejected":
-      return { text: "저장하지 않았어요.", tone: "error", details: result.messages };
+      return { text: "저장하지 않았어요.", tone: "error", details: result.errors.map(fieldErrorText) };
     case "error":
       return { text: `저장하지 못했어요: ${result.error}`, tone: "error", details: [] };
   }

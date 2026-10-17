@@ -7,6 +7,7 @@ import {
   contentDebugView,
   deviceOptions,
   exportConflicts,
+  fieldErrorText,
   hotkeyText,
   HOTKEY_TITLES,
   LANGUAGES,
@@ -48,6 +49,13 @@ test("입력 장치 목록: 시스템 기본이 맨 위, 연결되지 않은 저
   assert.deepEqual(missing.at(-1), { value: "빠진 장치", label: "빠진 장치 (연결 안 됨)" });
 });
 
+test("칸 옆 오류 한 줄: 키 경로와 이유, 기기 설정이 아닌 몫이면 몫 이름도", () => {
+  assert.equal(fieldErrorText({ part: "config", path: "hotkeys.record.keys", message: "글자 키다" }), "hotkeys.record.keys: 글자 키다");
+  assert.equal(fieldErrorText({ part: "dictionary", path: "vocabulary", message: "빈 용어" }), "사전 vocabulary: 빈 용어");
+  assert.equal(fieldErrorText({ part: "prompt_rules", path: "", message: "비었다" }), "프롬프트 공통 지침: 비었다");
+  assert.equal(fieldErrorText({ part: "config", path: "", message: "키 경로가 아니다" }), "키 경로가 아니다");
+});
+
 test("저장 결과 문구: 저장함, 경고와 함께 저장함, 저장하지 않음(진단 줄)", () => {
   assert.deepEqual(savedMessage({ status: "saved", view: {}, warnings: [] }), {
     text: "저장했어요.",
@@ -57,10 +65,10 @@ test("저장 결과 문구: 저장함, 경고와 함께 저장함, 저장하지 
   const warn = savedMessage({ status: "saved", view: {}, warnings: ["dictionary: warning: replacements[0]: x"] });
   assert.equal(warn.tone, "warn");
   assert.deepEqual(warn.details, ["dictionary: warning: replacements[0]: x"]);
-  const no = savedMessage({ status: "rejected", messages: ["config: error: hotkeys.cancel: 겹친다"] });
+  const no = savedMessage({ status: "rejected", errors: [{ part: "config", path: "hotkeys.cancel", message: "겹친다" }] });
   assert.equal(no.tone, "error");
   assert.equal(no.text, "저장하지 않았어요.");
-  assert.deepEqual(no.details, ["config: error: hotkeys.cancel: 겹친다"]);
+  assert.deepEqual(no.details, ["hotkeys.cancel: 겹친다"]);
   assert.equal(savedMessage({ status: "error", error: "DB 잠김" }).text, "저장하지 못했어요: DB 잠김");
 });
 

@@ -105,7 +105,7 @@ export const commands = {
 	/**  GGUF 파일을 고르게 하고 그 절대 경로를 `model_path` 로 저장한다(`model` 은 지운다). 고르지 않으면 `None`. */
 	pickSttModelFile: () => typedError<{ status: "saved"; view: ScreenView; 
 /**  저장한 뒤의 경고(사전 중복, 정규식 컴파일 실패 등)와, 저장은 했지만 실행 중 설정에 반영하지 못한 이유. */
-warnings: string[] } | { status: "rejected"; messages: string[] } | null, string>(__TAURI_INVOKE("pick_stt_model_file")),
+warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, string>(__TAURI_INVOKE("pick_stt_model_file")),
 	/**
 	 *  내용 디버그 켜기(`hours`: 1·24)·끄기(`None`). 끝 시각을 쓰기 경로(`Edit::ContentDebug`)로 저장한다. 트레이와
 	 *  「문제 해결」 표시는 저장한 그 자리에서(`Services::write_settings` 뒤 `refresh_content_debug`) 따라간다.
@@ -263,6 +263,18 @@ export type ExportTarget = {
 	/**  고른 폴더 기준 경로(`config.yaml`, `prompts/rules.md`). */
 	file: string,
 	exists: boolean,
+};
+
+/**
+ *  칸 옆에 보일 검증 오류 하나. 설정 화면([`Saved::Rejected`])과 첫 실행 안내(`onboarding::picks::PickOutcome`)가
+ *  같이 쓴다. 이유에는 키 이름 같은 구조 정보만 있다(진단과 같다, crates/config/src/diagnostic.rs 머리).
+ */
+export type FieldError = {
+	/**  몫 이름(`config`·`profiles`·`dictionary`·`prompt_rules` …). */
+	part: string,
+	/**  그 몫 안의 키 경로(`hotkeys.cancel`, `replacements[0]`). 몫 전체의 오류면 빈 문자열. */
+	path: string,
+	message: string,
 };
 
 /**  편집 창이 보일 한 건. */
@@ -481,8 +493,8 @@ export type Permissions = {
 export type PickOutcome = { kind: "saved" } | 
 /**  지금 값과 같아 쓰지 않았다. */
 { kind: "unchanged" } | 
-/**  검증에 실패해 아무것도 쓰지 않았다(단축키 겹침 등). 키 경로와 이유. */
-{ kind: "rejected"; messages: string[] };
+/**  검증에 실패해 아무것도 쓰지 않았다(단축키 겹침 등). 설정 화면과 같은 칸 옆 오류다. */
+{ kind: "rejected"; errors: FieldError[] };
 
 /**  알약에 보일 프로필(이름은 프로필 `name`, 없으면 `id`). */
 export type PillProfile = {
@@ -559,7 +571,7 @@ export type ReplacementView = {
 /**  쓰기 결과. `Rejected` 는 검증에 실패해 아무것도 쓰지 않은 것이다(칸 옆에 보인다). */
 export type Saved = { status: "saved"; view: ScreenView; 
 /**  저장한 뒤의 경고(사전 중복, 정규식 컴파일 실패 등)와, 저장은 했지만 실행 중 설정에 반영하지 못한 이유. */
-warnings: string[] } | { status: "rejected"; messages: string[] };
+warnings: string[] } | { status: "rejected"; errors: FieldError[] };
 
 /**  화면의 칸 하나에서 바꾼 것. */
 export type ScreenEdit = 

@@ -15,6 +15,7 @@ use talkloft_runtime::settings::{Edit, WriteError};
 use talkloft_runtime::{SettingsWriteError, SettingsWritten};
 
 use crate::model_setup;
+use crate::settings_screen::FieldError;
 
 /// 안내에서 고른 값.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Type)]
@@ -35,9 +36,9 @@ pub enum PickOutcome {
     Saved,
     /// 지금 값과 같아 쓰지 않았다.
     Unchanged,
-    /// 검증에 실패해 아무것도 쓰지 않았다(단축키 겹침 등). 키 경로와 이유.
+    /// 검증에 실패해 아무것도 쓰지 않았다(단축키 겹침 등). 설정 화면과 같은 칸 옆 오류다.
     Rejected {
-        messages: Vec<String>,
+        errors: Vec<FieldError>,
     },
 }
 
@@ -47,8 +48,8 @@ pub enum Decision {
     /// 지금 값과 같다(앱 기본값 포함). 쓰지 않는다.
     Unchanged,
     Write(Change),
-    /// 쓰기 전에 거절한다. 칸 옆에 보일 「키 경로: 이유」.
-    Refuse(String),
+    /// 쓰기 전에 거절한다. 칸 옆에 보일 키 경로와 이유.
+    Refuse(FieldError),
 }
 
 /// 고른 값을 바꿀 것으로.
@@ -87,19 +88,28 @@ pub fn decide(
             if same {
                 Decision::Unchanged
             } else if let Err(error) = model_setup::catalog_target(Some(&id), quant) {
-                Decision::Refuse(format!("stt.providers.{default}.quant: {error}"))
+                Decision::Refuse(FieldError::config(
+                    &format!("stt.providers.{default}.quant"),
+                    error,
+                ))
             } else {
                 Decision::Write(Change::SetSttModel(SttModel::Catalog(id)))
             }
         }
         OnboardingPick::RecordKeys { keys } => {
             const PATH: &str = "hotkeys.record";
+            let refuse = |reason: String| {
+                Ok(Decision::Refuse(FieldError::config(
+                    &format!("{PATH}.keys"),
+                    reason,
+                )))
+            };
             let hotkey = match parse_keys(keys, platform) {
                 Ok(hotkey) => hotkey,
-                Err(error) => return Ok(Decision::Refuse(format!("{PATH}.keys: {error}"))),
+                Err(error) => return refuse(error.to_string()),
             };
             if let Some(reason) = record_key_refusal(&hotkey) {
-                return Ok(Decision::Refuse(format!("{PATH}.keys: {reason}")));
+                return refuse(reason.to_owned());
             }
             // 별칭·순서가 달라도(`right_alt` = `right_option`) 같은 단축키면 같은 값이다.
             let now = config
@@ -132,9 +142,9 @@ pub fn save(
 ) -> Result<PickOutcome, String> {
     let change = match decide(pick, current, platform)? {
         Decision::Unchanged => return Ok(PickOutcome::Unchanged),
-        Decision::Refuse(message) => {
+        Decision::Refuse(error) => {
             return Ok(PickOutcome::Rejected {
-                messages: vec![message],
+                errors: vec![error],
             });
         }
         Decision::Write(change) => change,
@@ -143,10 +153,7 @@ pub fn save(
         Ok(_) => Ok(PickOutcome::Saved),
         Err(SettingsWriteError::Write(WriteError::Invalid(diagnostics))) => {
             Ok(PickOutcome::Rejected {
-                messages: diagnostics
-                    .errors()
-                    .map(|d| format!("{}: {}", d.path, d.message))
-                    .collect(),
+                errors: FieldError::from_diagnostics(&diagnostics),
             })
         }
         Err(error) => Err(error.to_string()),
@@ -395,12 +402,18 @@ mod tests {
                 keys: "escape".into(),
             },
         );
-        let PickOutcome::Rejected { messages } = outcome else {
+        let PickOutcome::Rejected { errors } = outcome else {
             panic!("겹치는 단축키가 저장됐다: {outcome:?}");
         };
         assert!(
-            messages.iter().any(|m| m.contains("hotkeys.")),
-            "키 경로가 있어야 한다: {messages:?}"
+            errors
+                .iter()
+                .any(|e| e.part == "config" && e.path.starts_with("hotkeys.")),
+            "키 경로가 있어야 한다: {errors:?}"
+        );
+        assert!(
+            errors.iter().all(|e| !e.message.starts_with("hotkeys.")),
+            "키 경로는 이유와 따로 온다: {errors:?}"
         );
         assert!(stored(&runtime) == before);
         let record = runtime
@@ -507,13 +520,13 @@ mod tests {
         let before = stored(&runtime);
         for keys in ["a", "space", "enter", "shift+a", "not-a-key"] {
             let outcome = pick(&runtime, record_keys(keys));
-            let PickOutcome::Rejected { messages } = &outcome else {
+            let PickOutcome::Rejected { errors } = &outcome else {
                 panic!("{keys}: {outcome:?}");
             };
-            assert!(
-                messages[0].starts_with("hotkeys.record.keys: "),
-                "{messages:?}"
-            );
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert_eq!(errors[0].part, "config");
+            assert_eq!(errors[0].path, "hotkeys.record.keys");
+            assert!(!errors[0].message.is_empty());
         }
         assert!(stored(&runtime) == before);
         assert_eq!(pick(&runtime, record_keys("f13")), PickOutcome::Saved);
@@ -583,13 +596,10 @@ mod tests {
         screen(&runtime, "stt.providers.local.quant", json!("bf16"));
         let before = stored(&runtime);
         let outcome = pick(&runtime, OnboardingPick::LowSpecModel);
-        let PickOutcome::Rejected { messages } = &outcome else {
+        let PickOutcome::Rejected { errors } = &outcome else {
             panic!("{outcome:?}");
         };
-        assert!(
-            messages[0].starts_with("stt.providers.local.quant: "),
-            "{messages:?}"
-        );
+        assert_eq!(errors[0].path, "stt.providers.local.quant", "{errors:?}");
         assert!(stored(&runtime) == before);
     }
 

@@ -14,6 +14,7 @@ import {
   ROUTES,
 } from "../bindings.ts";
 import type { Tone } from "../format.ts";
+import { fieldErrorText } from "./screen.ts";
 
 // 설정 창의 경로·안내 단계·상태 문구를 정하는 순수 함수. `logic.test.ts` 가 시험한다.
 
@@ -268,7 +269,7 @@ export function pickResultView(
     case "unchanged":
       return { text: "지금 쓰는 값이라 그대로 뒀어요", tone: "info", messages: [] };
     case "rejected":
-      return { text: "저장하지 않았어요", tone: "error", messages: result.data.messages };
+      return { text: "저장하지 않았어요", tone: "error", messages: result.data.errors.map(fieldErrorText) };
   }
 }
 

@@ -50,7 +50,7 @@ fn edit(runtime: &Runtime, edit: ScreenEdit) -> Saved {
     let loaded = runtime.stored_settings().unwrap();
     let change = match change_for(&edit, &loaded, Platform::MacOs) {
         Ok(change) => change,
-        Err(messages) => return Saved::Rejected { messages },
+        Err(errors) => return Saved::Rejected { errors },
     };
     save(
         |e| runtime.write_settings(e),
@@ -63,15 +63,23 @@ fn edit(runtime: &Runtime, edit: ScreenEdit) -> Saved {
 fn saved(result: Saved) -> (ScreenView, Vec<String>) {
     match result {
         Saved::Saved { view, warnings } => (*view, warnings),
-        Saved::Rejected { messages } => panic!("저장하지 않았다: {messages:?}"),
+        Saved::Rejected { errors } => panic!("저장하지 않았다: {errors:?}"),
     }
 }
 
-fn rejected(result: Saved) -> Vec<String> {
+fn rejected_errors(result: Saved) -> Vec<FieldError> {
     match result {
-        Saved::Rejected { messages } => messages,
+        Saved::Rejected { errors } => errors,
         Saved::Saved { .. } => panic!("저장했다"),
     }
+}
+
+/// 거부 이유를 「몫: 키 경로: 이유」 한 줄씩. 구조는 `rejections_are_structured_by_part_key_path_and_message` 가 본다.
+fn rejected(result: Saved) -> Vec<String> {
+    rejected_errors(result)
+        .into_iter()
+        .map(|e| format!("{}: {}: {}", e.part, e.path, e.message))
+        .collect()
 }
 
 fn config_at<'a>(settings: &'a Settings, dotted: &str) -> Option<&'a Value> {
@@ -128,6 +136,56 @@ fn changing_one_field_writes_only_that_key() {
     );
     // 화면 쓰기는 변경 기록을 남기지 않는다.
     assert!(runtime.settings_changes(10).unwrap().is_empty());
+}
+
+/// 칸 옆에 보일 검증 오류는 몫·키 경로·이유로 나뉜다(첫 실행 안내와 같은 타입). 쓰기 전에 거른 것도, 설정 전체 검증이
+/// 거부한 것도 같다. 경고는 거부 이유가 아니라 싣지 않는다.
+#[test]
+fn rejections_are_structured_by_part_key_path_and_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+
+    let errors = rejected_errors(edit(
+        &runtime,
+        ScreenEdit::SetHotkey {
+            action: HotkeyName::PasteLast,
+            keys: "ctrl+없는키".into(),
+        },
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].part, "config");
+    assert_eq!(errors[0].path, "hotkeys.paste_last");
+    assert!(!errors[0].message.is_empty());
+    assert!(
+        !errors[0].message.contains("hotkeys.paste_last"),
+        "{errors:?}"
+    );
+
+    // 설정 전체 검증(단축키 겹침)의 진단도 몫과 키 경로가 따로 온다.
+    let errors = rejected_errors(edit(
+        &runtime,
+        ScreenEdit::SetHotkey {
+            action: HotkeyName::Cancel,
+            keys: "right_option".into(),
+        },
+    ));
+    assert!(!errors.is_empty());
+    assert!(
+        errors
+            .iter()
+            .all(|e| e.part == "config" && e.path.starts_with("hotkeys.")),
+        "{errors:?}"
+    );
+
+    let errors = rejected_errors(edit(&runtime, ScreenEdit::AddTerm { term: "  ".into() }));
+    assert_eq!(
+        (errors[0].part.as_str(), errors[0].path.as_str()),
+        ("dictionary", "vocabulary")
+    );
+    assert_eq!(
+        serde_json::to_value(&errors[0]).unwrap(),
+        json!({ "part": "dictionary", "path": "vocabulary", "message": errors[0].message })
+    );
 }
 
 #[test]

@@ -393,13 +393,56 @@ pub enum ScreenEdit {
     },
 }
 
+/// 칸 옆에 보일 검증 오류 하나. 설정 화면([`Saved::Rejected`])과 첫 실행 안내(`onboarding::picks::PickOutcome`)가
+/// 같이 쓴다. 이유에는 키 이름 같은 구조 정보만 있다(진단과 같다, crates/config/src/diagnostic.rs 머리).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct FieldError {
+    /// 몫 이름(`config`·`profiles`·`dictionary`·`prompt_rules` …).
+    pub part: String,
+    /// 그 몫 안의 키 경로(`hotkeys.cancel`, `replacements[0]`). 몫 전체의 오류면 빈 문자열.
+    pub path: String,
+    pub message: String,
+}
+
+impl FieldError {
+    pub fn new(part: &str, path: &str, message: impl Into<String>) -> Self {
+        Self {
+            part: part.to_owned(),
+            path: path.to_owned(),
+            message: message.into(),
+        }
+    }
+
+    /// 기기 설정(`config`)의 키 하나.
+    pub fn config(path: &str, message: impl Into<String>) -> Self {
+        Self::new("config", path, message)
+    }
+
+    /// 쓰기 경로가 거부한 까닭. 설정 DB의 진단은 파일 자리에 몫 이름이 있다. 경고는 저장하지 않은 까닭이 아니라 뺀다.
+    pub fn from_diagnostics(diagnostics: &talkloft_config::Diagnostics) -> Vec<Self> {
+        diagnostics
+            .errors()
+            .map(|d| Self {
+                part: d.file.display().to_string(),
+                path: d.path.to_string(),
+                message: d.message.clone(),
+            })
+            .collect()
+    }
+
+    /// 쓰기 경로가 바꿀 것을 얹지 못했다. 이유가 기기 설정의 키 경로를 이미 말한다(`EditError`).
+    pub fn from_edit(error: &talkloft_config::settings::EditError) -> Self {
+        Self::config("", error.to_string())
+    }
+}
+
 /// 칸에서 바꾼 것을 쓰기 경로의 바꿀 것으로. 화면에서 바로 알 수 있는 오류(읽지 못하는 단축키 표기, 그 모델에 없는
 /// 양자화, 빈 값)는 여기서 거른다. 겹침·참조 같은 설정 전체 검증은 쓰기 경로가 한다.
 pub fn change_for(
     edit: &ScreenEdit,
     loaded: &LoadedSettings,
     platform: Platform,
-) -> Result<Change, Vec<String>> {
+) -> Result<Change, Vec<FieldError>> {
     let stored = &loaded.settings.config;
     let set = |dotted: &str, value: Value| Change::SetKey {
         path: KeyPath::parse(dotted),
@@ -408,8 +451,7 @@ pub fn change_for(
     let remove = |dotted: &str| Change::RemoveKey {
         path: KeyPath::parse(dotted),
     };
-    let refuse =
-        |dotted: &str, message: String| Err(vec![format!("config: error: {dotted}: {message}")]);
+    let refuse = |dotted: &str, message: String| Err(vec![FieldError::config(dotted, message)]);
     // 단축키 자리의 키·방식은 첫 실행 안내와 같은 공유 편집(`Change::SetHotkeyBinding`)으로 쓴다. 줄임 꼴(문자열)·`null`·없음이면
     // 쓰기 경로가 잠금 안에서 다시 읽은 값을 보고 `{ keys, mode }` 맵으로 바꿔 쓰므로, 키를 바꿔도 방식이, 방식을 바꿔도
     // 「없음」이던 키가 기본값으로 돌아가지 않는다.
@@ -505,18 +547,22 @@ pub fn change_for(
         ScreenEdit::AddTerm { term } => {
             let term = term.trim();
             if term.is_empty() {
-                return Err(vec![
-                    "dictionary: error: vocabulary: 빈 용어는 더하지 않는다".into(),
-                ]);
+                return Err(vec![FieldError::new(
+                    "dictionary",
+                    "vocabulary",
+                    "빈 용어는 더하지 않는다",
+                )]);
             }
             Change::AddTerm(term.to_owned())
         }
         ScreenEdit::RemoveTerm { term } => Change::RemoveTerm(term.clone()),
         ScreenEdit::PutReplacement { replacement } => {
             if replacement.pattern.trim().is_empty() {
-                return Err(vec![
-                    "dictionary: error: replacements: `match` 가 비었다".into(),
-                ]);
+                return Err(vec![FieldError::new(
+                    "dictionary",
+                    "replacements",
+                    "`match` 가 비었다",
+                )]);
             }
             // 기본값(regex: false, particles: true)은 적지 않는다 — 사용자가 정한 것만 저장한다.
             let mut body = Map::new();
@@ -544,11 +590,12 @@ fn hotkey_path(action: HotkeyName) -> String {
 }
 
 /// GGUF 파일 고르기. 대화 상자가 준 경로는 절대 경로다. 아니면 거부한다(config.md 「config.yaml」 `model_path`).
-pub fn model_file_change(path: &Path) -> Result<Change, Vec<String>> {
+pub fn model_file_change(path: &Path) -> Result<Change, Vec<FieldError>> {
     if !path.is_absolute() {
-        return Err(vec![
-            "config: error: stt.providers.*.model_path: 절대 경로만 쓴다".into(),
-        ]);
+        return Err(vec![FieldError::config(
+            "stt.providers.*.model_path",
+            "절대 경로만 쓴다",
+        )]);
     }
     Ok(Change::SetSttModel(SttModel::File(
         path.to_string_lossy().into_owned(),
@@ -565,7 +612,7 @@ pub enum Saved {
         warnings: Vec<String>,
     },
     Rejected {
-        messages: Vec<String>,
+        errors: Vec<FieldError>,
     },
 }
 
@@ -590,10 +637,10 @@ pub fn save(
             })
         }
         Err(SettingsWriteError::Write(WriteError::Invalid(diagnostics))) => Ok(Saved::Rejected {
-            messages: lines(&diagnostics.0),
+            errors: FieldError::from_diagnostics(&diagnostics),
         }),
         Err(SettingsWriteError::Write(WriteError::Edit(error))) => Ok(Saved::Rejected {
-            messages: vec![error.to_string()],
+            errors: vec![FieldError::from_edit(&error)],
         }),
         Err(error) => Err(error.to_string()),
     }

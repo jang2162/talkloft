@@ -146,13 +146,17 @@ export function exportConflicts(plan: ExportPlan): string[] {
 
 // --- API 키·내용 디버그 ---------------------------------------------------------------------------
 
-export function apiKeyText(key: ApiKeyView): { label: string; tone: Tone } {
-  if (key.source === "env") {
-    return key.present
-      ? { label: `환경 변수 ${key.name} 에서 읽어요`, tone: "ok" }
-      : { label: `환경 변수 ${key.name} 가 없어요`, tone: "warn" };
+/** 키 상태 문구. 읽지 못했으면(저장소 잠김·거부) 「없음」과 나눠 보이고 그 이유를 칸 옆에 둔다. */
+export function apiKeyText(key: ApiKeyView): { label: string; tone: Tone; reason: string | null } {
+  const env = key.source === "env";
+  switch (key.state.kind) {
+    case "present":
+      return { label: env ? `환경 변수 ${key.name} 에서 읽어요` : "넣어 둠", tone: "ok", reason: null };
+    case "missing":
+      return { label: env ? `환경 변수 ${key.name} 가 없어요` : "아직 없음", tone: "warn", reason: null };
+    case "unreadable":
+      return { label: env ? `환경 변수 ${key.name} 를 읽지 못함` : "읽지 못함", tone: "error", reason: key.state.reason };
   }
-  return key.present ? { label: "넣어 둠", tone: "ok" } : { label: "아직 없음", tone: "warn" };
 }
 
 /** 「문제 해결」의 내용 디버그(logging.md 「내용 디버그 모드」). 켜져 있어도 시간을 다시 고르면 지금부터 다시 센다. */

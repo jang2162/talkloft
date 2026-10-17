@@ -13,6 +13,7 @@ use std::sync::Mutex;
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
+use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use specta::Type;
@@ -22,6 +23,7 @@ use talkloft_config::settings::{
 };
 use talkloft_config::{Diagnostic, KeyPath, Platform, SecretRef};
 use talkloft_engine::catalog::Catalog;
+use talkloft_runtime::secrets::SecretError;
 use talkloft_runtime::settings::{Edit, LoadedSettings, WriteError, undo_preview};
 use talkloft_runtime::{Secrets, SettingsWriteError, SettingsWritten};
 use talkloft_store::{SettingsChange, SettingsChangeId};
@@ -129,6 +131,20 @@ pub enum KeySource {
     Env,
 }
 
+/// API 키가 있는가. 키 값이나 그 일부는 싣지 않는다(구현 안내 규칙 3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum KeyState {
+    Present,
+    /// 항목이 없거나 비었다(환경 변수면 없거나 비었다).
+    Missing,
+    /// 저장소가 잠겼거나 접근을 거부하는 등 읽지 못했다. 이유는 참조 이름과 OS 가 준 사유뿐이다(`SecretError`). 「없음」
+    /// 으로 보이면 사용자가 이미 넣은 키를 다시 넣으려 하므로 따로 둔다.
+    Unreadable {
+        reason: String,
+    },
+}
+
 /// LLM 제공자가 참조하는 API 키 하나. 값은 싣지 않는다.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct ApiKeyView {
@@ -136,8 +152,7 @@ pub struct ApiKeyView {
     pub source: KeySource,
     /// 이 키를 쓰는 LLM 제공자 ID.
     pub providers: Vec<String>,
-    /// 값이 있다(읽을 수 있다).
-    pub present: bool,
+    pub state: KeyState,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Type)]
@@ -151,13 +166,13 @@ pub struct ScreenView {
     pub language: LanguageSetting,
     pub vocabulary: Vec<String>,
     pub replacements: Vec<ReplacementView>,
-    pub api_keys: Vec<ApiKeyView>,
     /// 저장된 설정의 경고(몫·키 경로).
     pub warnings: Vec<String>,
 }
 
-/// 저장된 값과 그것을 채워 검증한 설정으로 화면 값을 만든다. 키가 있는지는 `secrets` 로 읽어 본다(값은 버린다).
-pub fn screen_view(loaded: &LoadedSettings, secrets: &Secrets) -> ScreenView {
+/// 저장된 값과 그것을 채워 검증한 설정으로 화면 값을 만든다. 보안 저장소는 읽지 않는다 — 칸을 저장할 때마다 키체인을
+/// 열지 않게 API 키 상태는 [`api_key_status`] 가 따로 읽는다.
+pub fn screen_view(loaded: &LoadedSettings) -> ScreenView {
     let stored = &loaded.settings.config;
     let config = &loaded.set.config;
     let has = |dotted: &str| stored_at(stored, dotted).is_some();
@@ -259,7 +274,6 @@ pub fn screen_view(loaded: &LoadedSettings, secrets: &Secrets) -> ScreenView {
                 particles: r.particles,
             })
             .collect(),
-        api_keys: api_keys(&loaded.set.config, secrets),
         warnings: lines(&loaded.warnings),
     }
 }
@@ -282,8 +296,8 @@ fn stored_at<'a>(document: &'a Map<String, Value>, dotted: &str) -> Option<&'a V
     Some(value)
 }
 
-/// LLM 제공자가 참조하는 키를 이름별로 모은다. 값은 읽어 보기만 하고 버린다.
-fn api_keys(config: &talkloft_config::Config, secrets: &Secrets) -> Vec<ApiKeyView> {
+/// LLM 제공자가 참조하는 키를 이름별로 모아 있는지 읽어 본다. 값은 읽어 보기만 하고 버린다.
+pub fn api_key_status(config: &talkloft_config::Config, secrets: &Secrets) -> Vec<ApiKeyView> {
     let mut keys: Vec<(SecretRef, ApiKeyView)> = Vec::new();
     for (id, provider) in &config.llm.providers {
         let Some(reference) = &provider.api_key else {
@@ -301,11 +315,23 @@ fn api_keys(config: &talkloft_config::Config, secrets: &Secrets) -> Vec<ApiKeyVi
             name,
             source,
             providers: vec![id.clone()],
-            present: secrets.resolve(reference).is_ok(),
+            state: key_state(secrets.resolve(reference)),
         };
         keys.push((reference.clone(), view));
     }
     keys.into_iter().map(|(_, view)| view).collect()
+}
+
+fn key_state(resolved: Result<SecretString, SecretError>) -> KeyState {
+    match resolved {
+        Ok(_) => KeyState::Present,
+        Err(SecretError::MissingKeychain { .. } | SecretError::MissingEnv { .. }) => {
+            KeyState::Missing
+        }
+        Err(error) => KeyState::Unreadable {
+            reason: error.to_string(),
+        },
+    }
 }
 
 // --- 칸 하나 바꾸기 ---------------------------------------------------------------------------

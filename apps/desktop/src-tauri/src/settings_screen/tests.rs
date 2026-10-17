@@ -35,7 +35,14 @@ fn stored(runtime: &Runtime) -> Settings {
 }
 
 fn view(runtime: &Runtime) -> ScreenView {
-    screen_view(&runtime.stored_settings().unwrap(), runtime.secrets())
+    screen_view(&runtime.stored_settings().unwrap())
+}
+
+fn keys(runtime: &Runtime) -> Vec<ApiKeyView> {
+    api_key_status(
+        &runtime.stored_settings().unwrap().set.config,
+        runtime.secrets(),
+    )
 }
 
 /// 화면의 「칸 하나 바꾸기」와 같은 길: 바꿀 것을 만들고 쓰기 경로(`Edit::Screen`)로 쓴다.
@@ -662,29 +669,95 @@ fn the_view_shows_where_each_value_comes_from_and_which_keys_are_missing() {
             .iter()
             .all(|m| m.korean_and_english && m.size_bytes.is_some())
     );
+}
 
-    // 기본 설정의 LLM 제공자가 참조하는 보안 저장소 키(값은 싣지 않는다).
-    let anthropic = view
-        .api_keys
-        .iter()
-        .find(|k| k.name == "anthropic")
-        .unwrap();
-    assert_eq!(anthropic.source, KeySource::Keychain);
-    assert!(!anthropic.present);
-    assert!(!anthropic.providers.is_empty());
+// --- API 키 상태 (config.md 「1단계 설정 화면」 API 키) ----------------------------------------------
+
+/// 가져오기마다 실패하는 보안 저장소(잠김·접근 거부).
+struct LockedStore;
+
+impl talkloft_runtime::secrets::SecretStore for LockedStore {
+    fn get(&self, _: &str) -> Result<Option<SecretString>, talkloft_runtime::secrets::StoreError> {
+        Err(talkloft_runtime::secrets::StoreError::new(
+            "user interaction is not allowed",
+        ))
+    }
+    fn set(&self, _: &str, _: &SecretString) -> Result<(), talkloft_runtime::secrets::StoreError> {
+        Ok(())
+    }
+    fn delete(&self, _: &str) -> Result<bool, talkloft_runtime::secrets::StoreError> {
+        Ok(false)
+    }
+}
+
+fn anthropic(keys: &[ApiKeyView]) -> &ApiKeyView {
+    keys.iter().find(|k| k.name == "anthropic").unwrap()
+}
+
+/// 기본 설정의 LLM 제공자가 참조하는 보안 저장소 키는 넣기 전에는 없음, 넣은 뒤에는 있음이다. 값은 어디에도 싣지 않는다.
+#[test]
+fn a_key_is_missing_until_it_is_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = keys(&runtime);
+    let key = anthropic(&before);
+    assert_eq!(key.source, KeySource::Keychain);
+    assert_eq!(key.state, KeyState::Missing);
+    assert!(!key.providers.is_empty());
 
     runtime
         .secrets()
         .set_api_key("anthropic", SecretString::from("sk-CANARY-screen-77"))
         .unwrap();
-    let after = screen_view(&runtime.stored_settings().unwrap(), runtime.secrets());
+    let after = keys(&runtime);
+    assert_eq!(anthropic(&after).state, KeyState::Present);
+    let shown = format!("{after:?} {}", serde_json::to_string(&after).unwrap());
+    assert!(!shown.contains("CANARY"), "{shown}");
+}
+
+/// 저장소 오류(잠김·거부)는 「없음」이 아니라 「읽지 못함」이고 그 이유를 싣는다.
+#[test]
+fn a_store_that_cannot_be_read_is_not_shown_as_missing() {
+    let config = talkloft_config::settings::initial_settings(Platform::MacOs)
+        .to_config_set(Platform::MacOs)
+        .unwrap()
+        .value
+        .config;
+    let secrets = Secrets::new(Arc::new(LockedStore), |_| None::<OsString>);
+    let keys = api_key_status(&config, &secrets);
+    let KeyState::Unreadable { reason } = &anthropic(&keys).state else {
+        panic!("{keys:?}");
+    };
     assert!(
-        after
-            .api_keys
-            .iter()
-            .any(|k| k.name == "anthropic" && k.present)
+        reason.contains("user interaction is not allowed"),
+        "{reason}"
     );
-    assert!(!format!("{after:?}").contains("CANARY"));
+    assert!(reason.contains("anthropic"), "{reason}");
+    assert_eq!(
+        serde_json::to_value(&anthropic(&keys).state).unwrap()["kind"],
+        "unreadable"
+    );
+}
+
+/// 환경 변수 참조(`env:<변수>`)도 있음·없음을 나눈다.
+#[test]
+fn an_env_reference_is_present_only_when_the_variable_is_set() {
+    let mut config = talkloft_config::settings::initial_settings(Platform::MacOs)
+        .to_config_set(Platform::MacOs)
+        .unwrap()
+        .value
+        .config;
+    for provider in config.llm.providers.values_mut() {
+        provider.api_key = Some(SecretRef::Env("TALKLOFT_SCREEN_KEY".into()));
+    }
+    let unset = Secrets::new(Arc::new(MemorySecretStore::new()), |_| None::<OsString>);
+    let set = Secrets::new(Arc::new(MemorySecretStore::new()), |name| {
+        (name == "TALKLOFT_SCREEN_KEY").then(|| OsString::from("sk-CANARY-env-12"))
+    });
+    let key = |secrets: &Secrets| api_key_status(&config, secrets).remove(0);
+    assert_eq!(key(&unset).source, KeySource::Env);
+    assert_eq!(key(&unset).state, KeyState::Missing);
+    assert_eq!(key(&set).state, KeyState::Present);
 }
 
 #[test]
@@ -702,8 +775,7 @@ fn providers_sharing_one_key_reference_show_as_one_key() {
             config,
         )])))
         .unwrap();
-    let keys: Vec<_> = view(&runtime)
-        .api_keys
+    let keys: Vec<_> = keys(&runtime)
         .into_iter()
         .filter(|k| k.name == "anthropic")
         .collect();

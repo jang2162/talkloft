@@ -12,8 +12,8 @@ use talkloft_store::SettingsChangeId;
 use tauri::State;
 
 use super::{
-    ChangeView, ExportPlan, ImportPrepared, ImportPreview, Pending, Saved, ScreenEdit, ScreenView,
-    UndoPreview,
+    ApiKeyView, ChangeView, ExportPlan, ImportPrepared, ImportPreview, Pending, Saved, ScreenEdit,
+    ScreenView, UndoPreview,
 };
 use crate::commands::{blocking, services};
 use crate::shell::{Services, Shell};
@@ -28,8 +28,12 @@ fn stored(services: &Services) -> Result<LoadedSettings> {
 }
 
 fn view(services: &Services) -> Result<ScreenView> {
-    Ok(super::screen_view(
-        &stored(services)?,
+    Ok(super::screen_view(&stored(services)?))
+}
+
+fn keys(services: &Services) -> Result<Vec<ApiKeyView>> {
+    Ok(super::api_key_status(
+        &stored(services)?.set.config,
         services.runtime.secrets(),
     ))
 }
@@ -106,10 +110,22 @@ pub async fn set_content_debug(shell: State<'_, Shell>, hours: Option<i32>) -> R
     .await?
 }
 
-/// API 키를 보안 저장소의 `keychain:<name>` 에 넣고 키를 다시 읽는다.
+/// LLM 제공자가 참조하는 API 키와 그 상태(있음·없음·읽지 못함). 보안 저장소를 읽으므로 화면 값과 따로 부른다.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_api_key(shell: State<'_, Shell>, name: String, key: String) -> Result<ScreenView> {
+pub async fn api_keys(shell: State<'_, Shell>) -> Result<Vec<ApiKeyView>> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || keys(&services)).await?
+}
+
+/// API 키를 보안 저장소의 `keychain:<name>` 에 넣고 키 상태를 다시 읽는다.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_api_key(
+    shell: State<'_, Shell>,
+    name: String,
+    key: String,
+) -> Result<Vec<ApiKeyView>> {
     let key = SecretString::from(key);
     let services = Arc::clone(services(&shell)?);
     blocking(move || {
@@ -120,14 +136,14 @@ pub async fn set_api_key(shell: State<'_, Shell>, name: String, key: String) -> 
             .map_err(|e| e.to_string())?;
         tracing::info!("api key stored");
         services.reload_keys();
-        view(&services)
+        keys(&services)
     })
     .await?
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn delete_api_key(shell: State<'_, Shell>, name: String) -> Result<ScreenView> {
+pub async fn delete_api_key(shell: State<'_, Shell>, name: String) -> Result<Vec<ApiKeyView>> {
     let services = Arc::clone(services(&shell)?);
     blocking(move || {
         services
@@ -137,7 +153,7 @@ pub async fn delete_api_key(shell: State<'_, Shell>, name: String) -> Result<Scr
             .map_err(|e| e.to_string())?;
         tracing::info!("api key deleted");
         services.reload_keys();
-        view(&services)
+        keys(&services)
     })
     .await?
 }

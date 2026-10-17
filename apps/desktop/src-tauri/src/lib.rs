@@ -66,6 +66,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             settings_screen::commands::save_setting,
             settings_screen::commands::pick_stt_model_file,
             settings_screen::commands::set_content_debug,
+            settings_screen::commands::api_keys,
             settings_screen::commands::set_api_key,
             settings_screen::commands::delete_api_key,
             settings_screen::commands::prepare_settings_import,

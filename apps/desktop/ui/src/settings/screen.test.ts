@@ -117,16 +117,22 @@ test("내보내기: 같은 이름 파일이 있으면 그 목록을 보이고 �
   assert.deepEqual(exportConflicts({ token: 1, folder: "/f", files: [] }), []);
 });
 
-test("API 키 상태(값은 보이지 않는다)", () => {
-  assert.deepEqual(apiKeyText({ name: "anthropic", source: "keychain", providers: ["a"], present: true }), {
-    label: "넣어 둠",
+test("API 키 상태: 있음·없음·읽지 못함을 나눠 보이고, 읽지 못하면 이유를 함께 둔다(값은 보이지 않는다)", () => {
+  const key = (source: "keychain" | "env", state: object, name = "anthropic") => ({ name, source, providers: ["a"], state });
+  assert.deepEqual(apiKeyText(key("keychain", { kind: "present" })), { label: "넣어 둠", tone: "ok", reason: null });
+  assert.deepEqual(apiKeyText(key("keychain", { kind: "missing" })), { label: "아직 없음", tone: "warn", reason: null });
+  const locked = apiKeyText(key("keychain", { kind: "unreadable", reason: "보안 저장소의 `keychain:anthropic` 를 다루지 못했다: locked" }));
+  assert.equal(locked.label, "읽지 못함");
+  assert.equal(locked.tone, "error");
+  assert.equal(locked.reason, "보안 저장소의 `keychain:anthropic` 를 다루지 못했다: locked");
+  assert.deepEqual(apiKeyText(key("env", { kind: "present" }, "MY_KEY")), {
+    label: "환경 변수 MY_KEY 에서 읽어요",
     tone: "ok",
+    reason: null,
   });
-  assert.deepEqual(apiKeyText({ name: "anthropic", source: "keychain", providers: ["a"], present: false }), {
-    label: "아직 없음",
-    tone: "warn",
-  });
-  assert.equal(apiKeyText({ name: "MY_KEY", source: "env", providers: ["a"], present: false }).label, "환경 변수 MY_KEY 가 없어요");
+  assert.equal(apiKeyText(key("env", { kind: "missing" }, "MY_KEY")).label, "환경 변수 MY_KEY 가 없어요");
+  const env = apiKeyText(key("env", { kind: "unreadable", reason: "UTF-8 이 아니다" }, "MY_KEY"));
+  assert.deepEqual(env, { label: "환경 변수 MY_KEY 를 읽지 못함", tone: "error", reason: "UTF-8 이 아니다" });
 });
 
 const debug = (over = {}) => ({ active: false, until: null, until_local: null, unavailable: false, key: "logging.content_debug_until", ...over });

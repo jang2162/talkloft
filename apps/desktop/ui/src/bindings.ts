@@ -111,9 +111,11 @@ warnings: string[] } | { status: "rejected"; messages: string[] } | null, string
 	 *  「문제 해결」 표시는 저장한 그 자리에서(`Services::write_settings` 뒤 `refresh_content_debug`) 따라간다.
 	 */
 	setContentDebug: (hours: number | null) => typedError<Saved, string>(__TAURI_INVOKE("set_content_debug", { hours })),
-	/**  API 키를 보안 저장소의 `keychain:<name>` 에 넣고 키를 다시 읽는다. */
-	setApiKey: (name: string, key: string) => typedError<ScreenView, string>(__TAURI_INVOKE("set_api_key", { name, key })),
-	deleteApiKey: (name: string) => typedError<ScreenView, string>(__TAURI_INVOKE("delete_api_key", { name })),
+	/**  LLM 제공자가 참조하는 API 키와 그 상태(있음·없음·읽지 못함). 보안 저장소를 읽으므로 화면 값과 따로 부른다. */
+	apiKeys: () => typedError<ApiKeyView[], string>(__TAURI_INVOKE("api_keys")),
+	/**  API 키를 보안 저장소의 `keychain:<name>` 에 넣고 키 상태를 다시 읽는다. */
+	setApiKey: (name: string, key: string) => typedError<ApiKeyView[], string>(__TAURI_INVOKE("set_api_key", { name, key })),
+	deleteApiKey: (name: string) => typedError<ApiKeyView[], string>(__TAURI_INVOKE("delete_api_key", { name })),
 	/**
 	 *  가져올 파일(`folder` 면 폴더)을 고르게 하고, 지금 저장된 값에 얹어 검증한 미리보기를 만든다. 쓰지 않는다. 고르지
 	 *  않으면 `None`.
@@ -165,8 +167,7 @@ export type ApiKeyView = {
 	source: KeySource,
 	/**  이 키를 쓰는 LLM 제공자 ID. */
 	providers: string[],
-	/**  값이 있다(읽을 수 있다). */
-	present: boolean,
+	state: KeyState,
 };
 
 /**  마이크 음량(16 대역, 0~1). 녹음 중과 첫 실행 안내의 음량 확인에 쓴다. */
@@ -342,6 +343,16 @@ export type KeySource =
 "keychain" | 
 /**  환경 변수(`env:<변수>`). 화면에서 넣지 않는다. */
 "env";
+
+/**  API 키가 있는가. 키 값이나 그 일부는 싣지 않는다(구현 안내 규칙 3). */
+export type KeyState = { kind: "present" } | 
+/**  항목이 없거나 비었다(환경 변수면 없거나 비었다). */
+{ kind: "missing" } | 
+/**
+ *  저장소가 잠겼거나 접근을 거부하는 등 읽지 못했다. 이유는 참조 이름과 OS 가 준 사유뿐이다(`SecretError`). 「없음」
+ *  으로 보이면 사용자가 이미 넣은 키를 다시 넣으려 하므로 따로 둔다.
+ */
+{ kind: "unreadable"; reason: string };
 
 /**  `stt.language`. `None` 이면 자동 감지. */
 export type LanguageSetting = {
@@ -580,7 +591,6 @@ export type ScreenView = {
 	language: LanguageSetting,
 	vocabulary: string[],
 	replacements: ReplacementView[],
-	api_keys: ApiKeyView[],
 	/**  저장된 설정의 경고(몫·키 경로). */
 	warnings: string[],
 };

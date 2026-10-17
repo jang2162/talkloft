@@ -4,7 +4,8 @@
 //! 를 다시 불러 등록한다(onboarding.md 「권한 (macOS)」: 1초마다 확인).
 //!
 //! 설정을 다시 읽어 단축키 목록이 바뀌어도 녹음·처리 중에는 등록을 바꾸지 않고 끝난 뒤로 미룬다([`BindingSync`]).
-//! 누른 채 말하던 녹음 단축키가 다시 등록되면 키를 떼도 녹음이 끝나지 않는다.
+//! 누른 채 말하던 녹음 단축키가 다시 등록되면 키를 떼도 녹음이 끝나지 않는다. 단축키 칸을 기록하는 동안도 같다 — 기록하려고
+//! 풀어 둔 단축키가 다시 등록되면 누른 키가 기록기에 오지 않는다(`key_capture`).
 //!
 //! macOS Secure Input 대체 등록([`SecureInput`])에는 handy-keys 에 넘긴 것과 같은 목록을 같은 때에 넘긴다.
 
@@ -35,10 +36,12 @@ struct Inner {
 }
 
 /// 단축키 목록을 언제 등록기에 넘길지. 같은 목록은 다시 넘기지 않고(지난 등록에 실패가 있으면 다시 시도하려고
-/// 넘긴다), 녹음·처리 중에 바뀐 목록은 끝난 뒤로 미룬다.
+/// 넘긴다), 녹음·처리 중이나 단축키 칸 기록 중에 바뀐 목록은 둘 다 끝난 뒤로 미룬다.
 #[derive(Debug, Default)]
 pub struct BindingSync {
     busy: bool,
+    /// 단축키 칸을 기록하는 중이다(전역 단축키를 모두 풀어 두었다).
+    capturing: bool,
     /// 등록기에 마지막으로 넘긴 목록.
     applied: Option<Vec<RegisteredHotkey>>,
     /// 바쁜 동안 들어와 미룬 목록. 마지막 것만 남긴다.
@@ -58,11 +61,15 @@ impl BindingSync {
             self.pending = None;
             return None;
         }
-        if self.busy {
+        if self.deferring() {
             self.pending = Some(bindings);
             return None;
         }
         Some(bindings)
+    }
+
+    fn deferring(&self) -> bool {
+        self.busy || self.capturing
     }
 
     /// 등록기에 넘겼다.
@@ -73,7 +80,32 @@ impl BindingSync {
     /// 녹음·처리 중인지 바뀌었다. 끝났으면 미뤄 둔 목록을 돌려준다.
     pub fn set_busy(&mut self, busy: bool) -> Option<Vec<RegisteredHotkey>> {
         self.busy = busy;
-        if busy { None } else { self.pending.take() }
+        if self.deferring() {
+            None
+        } else {
+            self.pending.take()
+        }
+    }
+
+    /// 단축키 칸 기록을 시작한다. 등록기에 넘길 빈 목록(모두 푼다)을 돌려준다. 녹음·처리 중이면 시작하지 않는다(`None`)
+    /// — 그때는 목록을 넘겨도 미뤄져 풀리지 않는다.
+    pub fn begin_capture(&mut self) -> Option<Vec<RegisteredHotkey>> {
+        if self.busy {
+            return None;
+        }
+        self.capturing = true;
+        Some(Vec::new())
+    }
+
+    /// 기록이 끝났다(기록·취소·시간 초과·오류 모두). `configured` 는 끝난 때 읽은 설정의 목록이라 기록 중에 미룬 것보다
+    /// 새것이므로 그것을 대신한다. 녹음·처리 중이면 이것도 끝난 뒤로 미룬다.
+    pub fn end_capture(
+        &mut self,
+        configured: Vec<RegisteredHotkey>,
+    ) -> Option<Vec<RegisteredHotkey>> {
+        self.capturing = false;
+        self.pending = None;
+        self.offer(configured, false)
     }
 }
 
@@ -100,11 +132,6 @@ impl Hotkeys {
         self.lock().service.is_some()
     }
 
-    /// 녹음·처리 중이다. 이때 넘긴 목록은 끝난 뒤로 미뤄진다([`BindingSync`]).
-    pub fn is_busy(&self) -> bool {
-        self.lock().sync.busy
-    }
-
     /// 감시가 꺼져 있으면 켜고 `bindings` 를 등록한다. 이미 돌고 있으면 등록에 실패한 단축키만 다시 시도한다
     /// (화면의 「다시 시도」).
     pub fn ensure_started(&self, bindings: Vec<RegisteredHotkey>) {
@@ -113,6 +140,12 @@ impl Hotkeys {
             inner.offer(bindings);
             return;
         }
+        // 기록 중에 권한을 켜 감시가 처음 켜졌으면 기록이 끝날 때까지 아무것도 등록하지 않는다(`end_capture` 가 등록한다).
+        let bindings = if inner.sync.capturing {
+            Vec::new()
+        } else {
+            bindings
+        };
         match HotkeyService::start(self.platform, self.commands.clone()) {
             Ok(service) => {
                 inner.start_error = None;
@@ -136,6 +169,25 @@ impl Hotkeys {
             return;
         }
         inner.offer(bindings);
+    }
+
+    /// 단축키 칸 기록을 시작한다: 전역 단축키를 모두 풀고, 끝날 때까지 들어오는 목록은 미룬다. 녹음·처리 중이면
+    /// `false` 이고 아무것도 바꾸지 않는다.
+    pub fn begin_capture(&self) -> bool {
+        let mut inner = self.lock();
+        let Some(release) = inner.sync.begin_capture() else {
+            return false;
+        };
+        inner.apply(release);
+        true
+    }
+
+    /// 기록이 끝났다. `configured`(지금 설정의 목록)를 등록한다. 녹음·처리 중이면 끝난 뒤에 한다.
+    pub fn end_capture(&self, configured: Vec<RegisteredHotkey>) {
+        let mut inner = self.lock();
+        if let Some(bindings) = inner.sync.end_capture(configured) {
+            inner.apply(bindings);
+        }
     }
 
     pub fn state(&self) -> HotkeyState {
@@ -319,5 +371,60 @@ mod tests {
         sync.set_busy(true);
         assert_eq!(sync.offer(list("right_option"), true), None);
         assert_eq!(sync.set_busy(false), Some(list("right_option")));
+    }
+
+    /// 단축키 칸을 기록하는 동안 다른 칸을 저장하거나 감시가 CLI 쓰기를 읽어도 풀어 둔 단축키를 다시 등록하지 않는다.
+    /// 기록이 끝나면 그때의 목록 하나만 넘긴다.
+    #[test]
+    fn lists_offered_while_capturing_wait_until_the_capture_ends() {
+        let mut sync = started("right_option");
+        assert_eq!(
+            sync.begin_capture(),
+            Some(Vec::new()),
+            "기록 동안 모두 푼다"
+        );
+        sync.applied(Vec::new());
+        assert_eq!(sync.offer(list("right_cmd"), false), None);
+        assert_eq!(sync.offer(list("right_ctrl"), true), None);
+        assert_eq!(
+            sync.end_capture(list("right_ctrl")),
+            Some(list("right_ctrl"))
+        );
+        sync.applied(list("right_ctrl"));
+        assert_eq!(sync.set_busy(false), None, "미룬 것은 끝날 때 이미 넘겼다");
+    }
+
+    #[test]
+    fn a_capture_does_not_start_while_recording_or_processing() {
+        let mut sync = started("right_option");
+        sync.set_busy(true);
+        assert_eq!(sync.begin_capture(), None);
+        assert_eq!(sync.offer(list("right_cmd"), false), None);
+        assert_eq!(sync.set_busy(false), Some(list("right_cmd")));
+    }
+
+    /// 기록 중에 받아쓰기가 시작돼 끝나도(트레이 등) 기록이 끝나기 전에는 다시 등록하지 않는다.
+    #[test]
+    fn dictation_ending_during_a_capture_does_not_register_again() {
+        let mut sync = started("right_option");
+        sync.begin_capture();
+        sync.applied(Vec::new());
+        sync.set_busy(true);
+        assert_eq!(sync.offer(list("right_cmd"), false), None);
+        assert_eq!(sync.set_busy(false), None, "아직 기록 중이다");
+        assert_eq!(sync.end_capture(list("right_cmd")), Some(list("right_cmd")));
+    }
+
+    /// 녹음·처리 중에 기록이 끝나면 받아쓰기가 끝난 뒤 한 번 등록한다.
+    #[test]
+    fn a_capture_ending_while_busy_registers_after_dictation_ends() {
+        let mut sync = started("right_option");
+        sync.begin_capture();
+        sync.applied(Vec::new());
+        assert_eq!(sync.offer(list("right_cmd"), false), None);
+        sync.set_busy(true);
+        assert_eq!(sync.end_capture(list("right_cmd")), None);
+        assert_eq!(sync.set_busy(false), Some(list("right_cmd")));
+        assert_eq!(sync.set_busy(false), None);
     }
 }

@@ -2,8 +2,9 @@
 //! 저장은 부른 화면이 자기 쓰기 경로 길로 한다(첫 실행 안내는 `save_onboarding_pick`).
 //!
 //! 기록하는 동안 전역 단축키를 모두 풀어 둔다. 지금 녹음 키를 누르면 받아쓰기가 시작되고, 등록된 단축키는 다른 앱으로
-//! 가지 않게 가로채져(handy-keys 차단 모드) 기록기에 오지 않을 수 있어서다. 끝나면(기록·취소·시간 초과·오류 모두)
-//! 그때의 설정으로 다시 등록한다.
+//! 가지 않게 가로채져(handy-keys 차단 모드) 기록기에 오지 않을 수 있어서다. 기록하는 동안 설정이 바뀌어도(다른 칸 저장,
+//! 감시가 읽은 CLI 쓰기) 다시 등록하지 않고, 끝나면(기록·취소·시간 초과·오류 모두) 그때의 설정으로 한 번 등록한다
+//! (`hotkeys::BindingSync`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -74,37 +75,53 @@ impl KeyCapture {
 
 /// 기록하는 동안 풀고 끝나면 다시 등록할 전역 단축키. 앱은 [`Hotkeys`].
 pub trait Registrations {
-    /// 녹음·처리 중이다. 이때는 목록을 바꿔도 끝난 뒤로 미뤄져 풀리지 않는다.
-    fn is_busy(&self) -> bool;
-    fn set_bindings(&self, bindings: Vec<RegisteredHotkey>);
+    /// 모두 풀고, 끝날 때까지 들어오는 목록은 미룬다. 녹음·처리 중이면 `false`(풀지 않는다).
+    fn begin_capture(&self) -> bool;
+    /// `configured` 를 등록한다(녹음·처리 중이면 끝난 뒤).
+    fn end_capture(&self, configured: Vec<RegisteredHotkey>);
 }
 
 impl Registrations for Hotkeys {
-    fn is_busy(&self) -> bool {
-        Hotkeys::is_busy(self)
+    fn begin_capture(&self) -> bool {
+        Hotkeys::begin_capture(self)
     }
 
-    fn set_bindings(&self, bindings: Vec<RegisteredHotkey>) {
-        Hotkeys::set_bindings(self, bindings);
+    fn end_capture(&self, configured: Vec<RegisteredHotkey>) {
+        Hotkeys::end_capture(self, configured);
     }
 }
 
-/// 전역 단축키를 모두 풀고 `capture` 를 돌린 뒤, 결과와 상관없이(기록·취소·시간 초과·오류) `configured` 로 다시
+/// 전역 단축키를 모두 풀고 `capture` 를 돌린 뒤, 결과와 상관없이(기록·취소·시간 초과·오류, 패닉도) `configured` 로 다시
 /// 등록한다. 녹음·처리 중이면 풀리지 않으므로(지금 녹음 키가 받아쓰기를 시작하고 기록기에 안 올 수 있다) 하지 않는다.
-pub fn record_released(
-    hotkeys: &impl Registrations,
-    configured: impl FnOnce() -> Vec<RegisteredHotkey>,
+pub fn record_released<R: Registrations, F: FnOnce() -> Vec<RegisteredHotkey>>(
+    hotkeys: &R,
+    configured: F,
     capture: impl FnOnce() -> Result<Captured, HotkeyError>,
 ) -> Result<RecordedHotkey, String> {
-    if hotkeys.is_busy() {
+    if !hotkeys.begin_capture() {
         return Err("받아쓰기가 끝난 뒤 다시 누른다".into());
     }
-    hotkeys.set_bindings(Vec::new());
-    let captured = capture();
-    hotkeys.set_bindings(configured());
-    captured
+    let _registered_again = EndCapture {
+        hotkeys,
+        configured: Some(configured),
+    };
+    capture()
         .map(RecordedHotkey::from)
         .map_err(|e| e.to_string())
+}
+
+/// 버려질 때 기록을 끝낸다. 기록기가 패닉해도 단축키가 풀린 채 남지 않는다.
+struct EndCapture<'a, R: Registrations, F: FnOnce() -> Vec<RegisteredHotkey>> {
+    hotkeys: &'a R,
+    configured: Option<F>,
+}
+
+impl<R: Registrations, F: FnOnce() -> Vec<RegisteredHotkey>> Drop for EndCapture<'_, R, F> {
+    fn drop(&mut self) {
+        if let Some(configured) = self.configured.take() {
+            self.hotkeys.end_capture(configured());
+        }
+    }
 }
 
 impl Services {
@@ -128,6 +145,7 @@ mod tests {
     use std::sync::mpsc;
     use std::thread;
 
+    use super::super::hotkeys::BindingSync;
     use super::*;
 
     #[test]
@@ -156,21 +174,68 @@ mod tests {
         assert_eq!(capture.run(|stop| stop.load(Ordering::Acquire)), Ok(false));
     }
 
-    /// 가짜 등록기: 받은 목록을 차례로 남긴다.
+    /// 가짜 등록기: 앱의 [`Hotkeys`] 처럼 [`BindingSync`] 로 언제 넘길지 정하고, 등록기에 넘긴 목록을 차례로 남긴다.
     #[derive(Default)]
     struct FakeRegistrations {
-        busy: bool,
+        sync: Mutex<BindingSync>,
         calls: Mutex<Vec<Vec<RegisteredHotkey>>>,
     }
 
-    impl Registrations for FakeRegistrations {
-        fn is_busy(&self) -> bool {
-            self.busy
+    impl FakeRegistrations {
+        fn apply(&self, sync: &mut BindingSync, bindings: Option<Vec<RegisteredHotkey>>) {
+            if let Some(bindings) = bindings {
+                sync.applied(bindings.clone());
+                self.calls.lock().unwrap().push(bindings);
+            }
         }
 
-        fn set_bindings(&self, bindings: Vec<RegisteredHotkey>) {
-            self.calls.lock().unwrap().push(bindings);
+        /// 설정을 다시 읽었다(다른 칸 저장, 감시가 읽은 CLI 쓰기).
+        fn offer(&self, bindings: Vec<RegisteredHotkey>) {
+            let mut sync = self.sync.lock().unwrap();
+            let offered = sync.offer(bindings, false);
+            self.apply(&mut sync, offered);
         }
+
+        /// 받아쓰기 녹음·처리가 시작되거나 끝났다.
+        fn set_busy(&self, busy: bool) {
+            let mut sync = self.sync.lock().unwrap();
+            let pending = sync.set_busy(busy);
+            self.apply(&mut sync, pending);
+        }
+    }
+
+    impl Registrations for FakeRegistrations {
+        fn begin_capture(&self) -> bool {
+            let mut sync = self.sync.lock().unwrap();
+            let release = sync.begin_capture();
+            let started = release.is_some();
+            self.apply(&mut sync, release);
+            started
+        }
+
+        fn end_capture(&self, configured: Vec<RegisteredHotkey>) {
+            let mut sync = self.sync.lock().unwrap();
+            let bindings = sync.end_capture(configured);
+            self.apply(&mut sync, bindings);
+        }
+    }
+
+    fn calls(fake: &FakeRegistrations) -> Vec<Vec<RegisteredHotkey>> {
+        fake.calls.lock().unwrap().clone()
+    }
+
+    /// 앱처럼 지금 설정의 목록을 등록해 둔 등록기.
+    fn running() -> FakeRegistrations {
+        let fake = FakeRegistrations::default();
+        fake.sync.lock().unwrap().applied(configured());
+        fake
+    }
+
+    /// 기록하는 동안 다른 칸에서 저장한 설정의 목록.
+    fn changed() -> Vec<RegisteredHotkey> {
+        let mut list = configured();
+        list[0].keys = "f13".into();
+        list
     }
 
     fn configured() -> Vec<RegisteredHotkey> {
@@ -188,30 +253,101 @@ mod tests {
         assert!(!list.is_empty());
         for captured in [
             Ok(Captured::Keys("f13".into())),
+            Ok(Captured::Cancelled),
             Ok(Captured::TimedOut),
             Err(HotkeyError::AccessibilityNotGranted),
         ] {
-            let fake = FakeRegistrations::default();
+            let fake = running();
             let failed = captured.is_err();
             let result = record_released(&fake, configured, || {
                 // 기록하는 동안에는 이미 풀려 있다.
-                assert_eq!(*fake.calls.lock().unwrap(), vec![Vec::new()]);
+                assert_eq!(calls(&fake), vec![Vec::new()]);
                 captured
             });
             assert_eq!(result.is_err(), failed);
-            assert_eq!(*fake.calls.lock().unwrap(), vec![Vec::new(), list.clone()]);
+            assert_eq!(calls(&fake), vec![Vec::new(), list.clone()]);
         }
     }
 
     #[test]
     fn recording_is_refused_while_dictation_is_busy() {
-        let fake = FakeRegistrations {
-            busy: true,
-            ..Default::default()
-        };
+        let fake = running();
+        fake.set_busy(true);
         let result = record_released(&fake, configured, || panic!("기록하지 않는다"));
         assert!(result.is_err());
-        assert!(fake.calls.lock().unwrap().is_empty());
+        assert!(calls(&fake).is_empty());
+    }
+
+    /// 기록하는 동안 다른 칸을 저장했거나 감시가 CLI 쓰기를 읽었다. 풀어 둔 단축키를 그때 다시 등록하지 않고, 기록이
+    /// 끝난 뒤(기록·취소·시간 초과·오류 모두) 마지막 목록 하나만 등록한다.
+    #[test]
+    fn settings_changed_while_recording_are_registered_once_after_it_ends() {
+        for captured in [
+            Ok(Captured::Keys("f14".into())),
+            Ok(Captured::Cancelled),
+            Ok(Captured::TimedOut),
+            Err(HotkeyError::AccessibilityNotGranted),
+        ] {
+            let fake = running();
+            let current = Mutex::new(configured());
+            let _ = record_released(
+                &fake,
+                || current.lock().unwrap().clone(),
+                || {
+                    *current.lock().unwrap() = changed();
+                    fake.offer(configured());
+                    fake.offer(changed());
+                    assert_eq!(calls(&fake), vec![Vec::new()], "기록 중에 다시 등록했다");
+                    captured
+                },
+            );
+            assert_eq!(calls(&fake), vec![Vec::new(), changed()]);
+        }
+    }
+
+    /// 기록 중 미루기와 녹음·처리 중 미루기가 겹친다: 기록 중에 받아쓰기가 끝나도 등록하지 않고, 받아쓰기 중에 기록이
+    /// 끝나면 받아쓰기가 끝난 뒤 한 번 등록한다.
+    #[test]
+    fn deferral_while_recording_and_while_dictating_overlap() {
+        let fake = running();
+        let current = Mutex::new(configured());
+        let result = record_released(
+            &fake,
+            || current.lock().unwrap().clone(),
+            || {
+                fake.set_busy(true);
+                *current.lock().unwrap() = changed();
+                fake.offer(changed());
+                fake.set_busy(false);
+                assert_eq!(calls(&fake), vec![Vec::new()], "아직 기록 중이다");
+                // 기록이 끝날 때 다시 받아쓰는 중이다.
+                fake.set_busy(true);
+                Ok(Captured::TimedOut)
+            },
+        );
+        assert_eq!(result, Ok(RecordedHotkey::TimedOut));
+        assert_eq!(
+            calls(&fake),
+            vec![Vec::new()],
+            "받아쓰는 중에 다시 등록했다"
+        );
+        fake.set_busy(false);
+        assert_eq!(calls(&fake), vec![Vec::new(), changed()]);
+        fake.set_busy(false);
+        assert_eq!(calls(&fake).len(), 2);
+    }
+
+    /// 기록이 도중에 패닉해도 단축키를 풀린 채로 두지 않는다.
+    #[test]
+    fn hotkeys_are_registered_again_even_if_the_capture_panics() {
+        let fake = running();
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            record_released(&fake, configured, || panic!("기록기 고장"))
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(calls(&fake), vec![Vec::new(), configured()]);
+        // 다음 기록도 받는다.
+        assert!(record_released(&fake, configured, || Ok(Captured::Cancelled)).is_ok());
     }
 
     #[test]

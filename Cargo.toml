@@ -83,6 +83,8 @@ libtest-mimic = "0.8.2"
 
 # talkloft-platform (구현 1단계 작업 8). 붙여넣기·단축키는 가져온 Handy 48a3d8e 와 같은 판으로 맞춘다
 # (D-04, crates/platform/UPSTREAM.md).
+# 올릴 때: 입력 키 판정의 별칭 목록(talkloft-config `hotkey::modifier_kind`·`typing_key_refusal`)과 그 대조 시험
+# (talkloft-platform `record_key_refusal_agrees_with_handy_keys_aliases`)을 새 판의 `Modifiers::parse_single`·`Key::from_str` 에 맞춘다.
 handy-keys = "0.3.4"
 enigo = "0.6.1"
 objc2 = "0.6"

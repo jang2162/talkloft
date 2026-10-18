@@ -11,7 +11,7 @@
 //! 뜨더라도 사람이 권한을 켜러 가는 순간에만 뜨고, 앱을 켜자마자는 뜨지 않는다.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex, PoisonError};
 use std::time::Duration;
 
 /// 이 실행에서 [`open_accessibility_settings`] 를 불렀다. 그 뒤로만 탭 시험을 한다(머리 주석).
@@ -19,6 +19,10 @@ static ACCESSIBILITY_SETTINGS_OPENED: AtomicBool = AtomicBool::new(false);
 
 /// 이 실행에서 [`request_microphone`] 이 받은 답. 0 없음, 1 허용, 2 거부.
 static MICROPHONE_ANSWER: AtomicU8 = AtomicU8::new(0);
+
+/// 요청은 한 번에 하나다([`request_alone`]).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+static MICROPHONE_REQUEST: Mutex<()> = Mutex::new(());
 
 /// 요청 창 앞에서 사람이 고르기를 기다리는 시간. 넘으면 지금 상태를 다시 읽어 돌려준다 — 창은 그대로 떠 있고, 그 뒤에
 /// 고른 것은 1초 읽기가 알아챈다. 사람이 안내 문구를 읽고 고르기에 넉넉하게 잡았다(실측 아님).
@@ -161,27 +165,48 @@ fn open_url(target: &str) -> std::io::Result<()> {
 pub fn request_microphone() -> PermissionState {
     #[cfg(target_os = "macos")]
     {
-        let state = request_with(
-            microphone_state,
-            macos::has_microphone_usage_description(),
-            macos::request_microphone_access,
-            MICROPHONE_REQUEST_TIMEOUT,
-        );
-        let answer = match state {
-            PermissionState::Granted => 1,
-            PermissionState::Denied => 2,
-            _ => 0,
-        };
-        if answer != 0 {
-            MICROPHONE_ANSWER.store(answer, Ordering::Relaxed);
-        }
-        tracing::info!(state = ?state, "microphone request answered");
-        state
+        request_alone(
+            &MICROPHONE_REQUEST,
+            || {
+                request_with(
+                    microphone_state,
+                    macos::has_microphone_usage_description(),
+                    macos::request_microphone_access,
+                    MICROPHONE_REQUEST_TIMEOUT,
+                )
+            },
+            |state| {
+                let answer = match state {
+                    PermissionState::Granted => 1,
+                    PermissionState::Denied => 2,
+                    _ => 0,
+                };
+                if answer != 0 {
+                    MICROPHONE_ANSWER.store(answer, Ordering::Relaxed);
+                }
+            },
+        )
     }
     #[cfg(not(target_os = "macos"))]
     {
         microphone_state()
     }
+}
+
+/// 도는 요청이 있으면 그것이 끝나고 답을 남길 때까지 기다린 뒤 `request` 를 부른다. 그때는 이미 정해졌거나 받은 답이
+/// 있어 묻지 않고 같은 답을 돌려준다. 요청 창이 떠 있는 동안 단계를 넘기면 음량 확인이 다시 부르고, 개발 실행의
+/// StrictMode 도 화면 효과를 두 번 돌린다 — 그때 요청 API 를 한 번 더 부르지 않는다. 앞 요청이 시간 제한으로 끝났으면
+/// 아직 묻지 않음이라 다시 묻는다.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn request_alone(
+    lock: &Mutex<()>,
+    request: impl FnOnce() -> PermissionState,
+    remember: impl FnOnce(PermissionState),
+) -> PermissionState {
+    let _alone = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    let state = request();
+    remember(state);
+    state
 }
 
 /// `ask` 는 답을 보낼 쪽을 받아 요청을 시작하고 바로 돌아온다. 답은 아무 스레드에서나 온다(Apple 문서: 완료 처리기는
@@ -196,6 +221,7 @@ fn request_with(
 ) -> PermissionState {
     let state = read();
     if state != PermissionState::NotDetermined {
+        tracing::debug!(state = ?state, "microphone already determined; not requesting");
         return state;
     }
     if !has_usage_description {
@@ -204,10 +230,22 @@ fn request_with(
     }
     let (reply, answer) = mpsc::channel();
     ask(reply);
+    // 이 두 줄은 요청 창으로 실제로 물었을 때만 남는다(manual-check.md 「권한 (마이크 요청)」이 센다).
     match answer.recv_timeout(timeout) {
-        Ok(true) => PermissionState::Granted,
-        Ok(false) => PermissionState::Denied,
-        Err(_) => read(),
+        Ok(granted) => {
+            let state = if granted {
+                PermissionState::Granted
+            } else {
+                PermissionState::Denied
+            };
+            tracing::info!(state = ?state, "microphone request answered");
+            state
+        }
+        Err(_) => {
+            let state = read();
+            tracing::info!(state = ?state, "microphone request timed out");
+            state
+        }
     }
 }
 
@@ -285,12 +323,21 @@ mod macos {
         let Some(class) = AnyClass::get(c"AVCaptureDevice") else {
             return;
         };
-        let handler = RcBlock::new(move |granted: Bool| {
+        let completion = move |granted: Bool| {
             let _ = reply.send(granted.as_bool());
-        });
+        };
+        // block2 는 스레드 안전 블록을 타입으로 표현하지 못한다. completion 은 다른 스레드에서 불리고 거기서 마지막으로
+        // 해제될 수 있으므로, 잡은 것이 `Send + Sync` 인지 여기서 컴파일러가 본다(`Rc`·`Cell` 을 넣으면 막힌다).
+        fn send_and_sync<T: Send + Sync>(_: &T) {}
+        send_and_sync(&completion);
+        let handler = RcBlock::new(completion);
         // SAFETY: `requestAccessForMediaType:completionHandler:` is a class method taking an AVMediaType (NSString)
-        // and a `void (^)(BOOL)` block; it copies the block and returns immediately. The caller checked the usage
-        // description, without which this raises an Objective-C exception.
+        // and a `void (^)(BOOL)` block; it copies the block (`_Block_copy` retains this heap block) and returns
+        // immediately, so dropping `handler` here only releases our reference. The completion runs on an arbitrary
+        // queue and may also drop the block there; that is sound because the closure only captures an
+        // `mpsc::Sender<bool>`, which is `Send + Sync` (checked by `send_and_sync` above). A late call after the
+        // receiver timed out just gets `Err` from `send`. The caller checked the usage description, without which
+        // this raises an Objective-C exception.
         unsafe {
             let _: () = msg_send![
                 class,
@@ -474,6 +521,67 @@ mod tests {
         assert!(
             !asked.get(),
             "사용 문구가 없으면 묻지 않는다(요청 API 가 예외를 던진다)"
+        );
+    }
+
+    #[test]
+    fn a_second_request_while_one_is_open_waits_for_its_answer_instead_of_asking() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::{Arc, Mutex};
+
+        /// `request_microphone` 과 같은 조립. 받은 답은 `answer`(`MICROPHONE_ANSWER` 자리)에 남고, 실제 읽기는 늘
+        /// 「아직 묻지 않음」이다(읽기가 따라오지 않는 경우).
+        fn spawn(
+            lock: &Arc<Mutex<()>>,
+            answer: &Arc<AtomicU8>,
+            asks: &Arc<AtomicUsize>,
+            ask: impl FnOnce(mpsc::Sender<bool>) + Send + 'static,
+        ) -> std::thread::JoinHandle<PermissionState> {
+            let (lock, answer, asks) = (Arc::clone(lock), Arc::clone(answer), Arc::clone(asks));
+            std::thread::spawn(move || {
+                let read = || {
+                    let known =
+                        (answer.load(Ordering::SeqCst) == 1).then_some(PermissionState::Granted);
+                    with_answer(PermissionState::NotDetermined, known)
+                };
+                let ask = |reply| {
+                    asks.fetch_add(1, Ordering::SeqCst);
+                    ask(reply)
+                };
+                request_alone(
+                    &lock,
+                    || request_with(read, true, ask, Duration::from_secs(5)),
+                    |state| {
+                        if state == PermissionState::Granted {
+                            answer.store(1, Ordering::SeqCst);
+                        }
+                    },
+                )
+            })
+        }
+
+        let lock = Arc::new(Mutex::new(()));
+        let answer = Arc::new(AtomicU8::new(0));
+        let asks = Arc::new(AtomicUsize::new(0));
+        // 첫 요청: 요청 창이 떠 있다(답을 보낼 쪽을 붙든다).
+        let (asked_tx, asked_rx) = mpsc::channel();
+        let first = spawn(&lock, &answer, &asks, move |reply| {
+            asked_tx.send(reply).unwrap()
+        });
+        let reply = asked_rx.recv().unwrap();
+        // 그 사이 음량 확인이 다시 부른다. 가짜는 바로 허용으로 답해, 막지 못해도 멈추지 않고 실패한다.
+        let second = spawn(&lock, &answer, &asks, |reply| {
+            let _ = reply.send(true);
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        reply.send(true).unwrap();
+
+        assert_eq!(first.join().unwrap(), PermissionState::Granted);
+        assert_eq!(second.join().unwrap(), PermissionState::Granted);
+        assert_eq!(
+            asks.load(Ordering::SeqCst),
+            1,
+            "두 번째 요청은 묻지 않고 첫 요청의 답을 받는다"
         );
     }
 

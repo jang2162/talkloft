@@ -17,6 +17,7 @@ import {
 import { bytes, keyLabel, modeLabel } from "../format";
 import {
   afterGrant,
+  askMicrophone,
   deviceChoices,
   diskShortfall,
   downloadView,
@@ -209,16 +210,12 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
     return () => window.clearInterval(timer);
   }, []);
   const [requestMicrophone] = useState(() =>
-    singleFlight(async () => {
-      const set = (r: MicRequest) => {
+    singleFlight(() =>
+      askMicrophone(commands.requestMicrophone, (r) => {
         micRequestNow.current = r;
         setMicRequest(r);
-      };
-      set({ state: "requesting" });
-      const r = await commands.requestMicrophone();
-      set(r.status === "ok" ? { state: "answered", result: r.data } : { state: "idle" });
-      readNow.current();
-    }),
+      }).finally(() => readNow.current()),
+    ),
   );
   const pending =
     grantedAt.current !== null && permissions

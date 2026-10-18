@@ -16,6 +16,7 @@ import {
   captureSession,
   commandGate,
   deviceChoices,
+  askMicrophone,
   lowSpecOffer,
   microphoneAction,
   previewAfterAsking,
@@ -201,6 +202,24 @@ test("마이크 요청 중에는 버튼을 누를 수 없고, 겹쳐 눌러도 �
   await assert.rejects(failing());
   await assert.rejects(failing());
   assert.equal(calls, 3);
+});
+
+test("마이크 요청: 묻는 동안 잠그고, 명령이 던지거나 거부돼도 잠금이 풀린다", async () => {
+  const seen = [];
+  const set = (r) => seen.push(r.state === "answered" ? `answered:${r.result}` : r.state);
+  await askMicrophone(async () => ({ status: "ok", data: "granted" }), set);
+  assert.deepEqual(seen, ["requesting", "answered:granted"]);
+  seen.length = 0;
+  await askMicrophone(async () => ({ status: "error", error: "no" }), set);
+  assert.deepEqual(seen, ["requesting", "idle"]);
+  // `typedError` 는 Error 를 다시 던진다. 그때도 버튼이 영구히 막히지 않는다.
+  seen.length = 0;
+  await assert.rejects(
+    askMicrophone(async () => {
+      throw new Error("ipc");
+    }, set),
+  );
+  assert.deepEqual(seen, ["requesting", "idle"]);
 });
 
 test("음량 확인은 먼저 마이크를 묻고 연다. 떠나면 열지 않거나 연 것을 닫는다", async () => {

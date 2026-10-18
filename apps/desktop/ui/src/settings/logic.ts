@@ -156,6 +156,24 @@ export function withMicRequest(polled: Permissions, request: MicRequest): Permis
   return { ...polled, microphone: request.result };
 }
 
+/**
+ * 「권한 요청」 한 번. 묻는 동안 `requesting` 이고, 끝나면 답(`answered`)이나 `idle` 이다. 명령이 던져도(`typedError` 는
+ * `Error` 를 다시 던진다) `idle` 로 돌려 버튼이 막힌 채 남지 않게 한다.
+ */
+export async function askMicrophone(
+  request: () => Promise<{ status: "ok"; data: Permission } | { status: "error"; error: string }>,
+  set: (request: MicRequest) => void,
+): Promise<void> {
+  set({ state: "requesting" });
+  let next: MicRequest = { state: "idle" };
+  try {
+    const r = await request();
+    if (r.status === "ok") next = { state: "answered", result: r.data };
+  } finally {
+    set(next);
+  }
+}
+
 /** 마이크 줄의 버튼. 묻는 동안에도 같은 버튼을 보이되 누르지 못하게 한다. */
 export function microphoneAction(
   microphone: Permission | undefined,

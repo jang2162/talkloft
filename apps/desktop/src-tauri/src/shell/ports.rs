@@ -366,7 +366,8 @@ impl PlatformOutput {
     }
 }
 
-struct Receipt(PasteInFlight);
+/// 붙여넣기 거래의 정산. 정산이 오지 않으면 platform 의 제한 시간 뒤 「영수증 없음」이다.
+pub(crate) struct Receipt(pub(crate) PasteInFlight);
 
 impl PendingReceipt for Receipt {
     fn wait(self: Box<Self>) -> ReceiptStatus {

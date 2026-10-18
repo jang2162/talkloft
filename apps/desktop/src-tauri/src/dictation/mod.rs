@@ -74,7 +74,7 @@ pub trait Output: Send + Sync {
 
 /// 입력 결과.
 pub enum Delivery {
-    /// 붙여넣기 키를 보냈다. 영수증은 [`PendingReceipt::wait`] 로 받는다(최대 8초).
+    /// 붙여넣기 키를 보냈다. 영수증은 [`PendingReceipt::wait`] 로 받는다(최대 platform `SETTLE_WAIT_LIMIT`, 약 10초).
     Pasted(Box<dyn PendingReceipt>),
     /// 텍스트를 클립보드에 남겼다.
     ClipboardOnly(ClipboardOnlyReason),
@@ -833,7 +833,7 @@ fn record_content(content: &ContentLog, trace: &Trace, status: UtteranceStatus) 
     }
 }
 
-/// 입력 결과를 기록 `status` 와 알림으로. 붙여넣었으면 영수증을 기다린다(최대 8초, 블로킹 스레드에서).
+/// 입력 결과를 기록 `status` 와 알림으로. 붙여넣었으면 영수증을 기다린다(최대 약 10초, 블로킹 스레드에서).
 async fn delivered_status(delivery: Delivery) -> (UtteranceStatus, Option<Notice>) {
     match delivery {
         Delivery::Pasted(pending) => {

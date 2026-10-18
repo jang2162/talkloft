@@ -93,6 +93,14 @@ pub(crate) const FAILED_INJECTION_TIMEOUT: Duration = Duration::from_millis(500)
 /// errs long — a slow target pasting stale content is worse than the text lingering.
 pub const FIXED_RESTORE_DELAY: Duration = Duration::from_secs(1);
 
+/// talkloft: how long [`PasteInFlight::wait`] waits for the settlement. The waiter decides within
+/// [`RESTORE_TIMEOUT`] of publishing (receipts that keep coming do not extend it), a quiet period
+/// covers the last read, and the margin covers handing the Enter and restore to the main thread.
+/// Past this the settlement was lost and the paste is reported unconfirmed.
+pub const SETTLE_WAIT_LIMIT: Duration = RESTORE_TIMEOUT
+    .saturating_add(QUIET_PERIOD)
+    .saturating_add(Duration::from_secs(2));
+
 /// talkloft: how long a paste waits for the previous transaction to settle. A transaction settles
 /// within [`RESTORE_TIMEOUT`] plus a quiet period; past this the settlement was lost (main thread
 /// gone, a panic) and waiting longer would only strand the text, so the paste goes ahead and the
@@ -527,17 +535,35 @@ pub(crate) fn drive(mut tx: impl PasteTx, guard: &dyn PasteGuard) -> Result<(), 
 #[derive(Debug)]
 pub struct PasteInFlight {
     settled: Receiver<PasteSettlement>,
+    limit: Duration,
 }
 
 impl PasteInFlight {
     pub(crate) fn new(settled: Receiver<PasteSettlement>) -> Self {
-        Self { settled }
+        Self::with_limit(settled, SETTLE_WAIT_LIMIT)
     }
 
-    /// Blocks until the transaction settles (at most [`RESTORE_TIMEOUT`] plus a quiet period
-    /// after the chord). `None` if the transaction was dropped without reporting.
+    /// A paste whose settlement arrives on `settled`, waited for at most `limit`. Callers
+    /// other than [`Paster`] use it to fake a transaction in tests.
+    pub fn with_limit(settled: Receiver<PasteSettlement>, limit: Duration) -> Self {
+        Self { settled, limit }
+    }
+
+    /// Blocks until the transaction settles, at most [`SETTLE_WAIT_LIMIT`]. `None` if the
+    /// transaction was dropped without reporting or did not settle in time; the paste is then
+    /// unconfirmed. A late settlement still runs and frees the gate; nobody reads its report.
     pub fn wait(self) -> Option<PasteSettlement> {
-        self.settled.recv().ok()
+        match self.settled.recv_timeout(self.limit) {
+            Ok(settlement) => Some(settlement),
+            Err(RecvTimeoutError::Timeout) => {
+                tracing::warn!(
+                    "[reliable-paste] no settlement within {}ms; reporting the paste unconfirmed",
+                    self.limit.as_millis()
+                );
+                None
+            }
+            Err(RecvTimeoutError::Disconnected) => None,
+        }
     }
 
     pub fn wait_timeout(&self, timeout: Duration) -> Result<PasteSettlement, RecvTimeoutError> {
@@ -1087,6 +1113,64 @@ mod tests {
         assert_eq!(*gate.holder.lock().unwrap(), Some(newer.id));
         drop(newer);
         assert!(gate.holder.lock().unwrap().is_none());
+    }
+
+    // talkloft: a settlement that never comes (2026-10-18: the main thread never finished settling).
+
+    #[test]
+    fn a_settlement_that_never_comes_ends_the_wait_within_the_limit() {
+        use std::sync::mpsc;
+
+        // 거래는 살아 있지만(보내는 쪽을 쥠) 정산을 보내지 않는다.
+        let (report, settled) = mpsc::channel::<PasteSettlement>();
+        let in_flight = PasteInFlight::with_limit(settled, Duration::from_millis(50));
+        let (done_tx, done_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done_tx.send(in_flight.wait());
+        });
+        assert_eq!(
+            done_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("정산이 오지 않으면 기다리기가 끝나지 않는다"),
+            None,
+            "정산 안 됨"
+        );
+        drop(report);
+    }
+
+    #[test]
+    fn the_settle_wait_covers_the_restore_timeout_and_a_quiet_period() {
+        assert!(SETTLE_WAIT_LIMIT > RESTORE_TIMEOUT + QUIET_PERIOD);
+        assert_eq!(
+            PasteInFlight::new(std::sync::mpsc::channel().1).limit,
+            SETTLE_WAIT_LIMIT
+        );
+    }
+
+    #[test]
+    fn after_an_unsettled_paste_the_next_one_takes_the_gate() {
+        use std::sync::mpsc;
+
+        let gate = Arc::new(TxGate::default());
+        // 정산이 영영 돌지 않은 거래: 보고자(와 허가)를 쥔 채 남아 있다.
+        let (report, settled) = mpsc::channel();
+        let stuck = Reporter::new(report, gate.acquire(GATE_WAIT_LIMIT));
+        assert_eq!(
+            PasteInFlight::with_limit(settled, Duration::from_millis(20)).wait(),
+            None
+        );
+
+        let next = gate
+            .acquire_unless(Duration::from_millis(50), &|| false)
+            .expect("취소하지 않았다");
+        assert_eq!(*gate.holder.lock().unwrap(), Some(next.id));
+        // 다음 붙여넣기의 `flush_pending` 이 늦게 정산해도 새 허가를 풀지 않는다.
+        stuck.send(PasteSettlement {
+            receipt: ReceiptStatus::NotReceived,
+            enter_sent: false,
+            clipboard: ClipboardOutcome::Restored,
+        });
+        assert_eq!(*gate.holder.lock().unwrap(), Some(next.id));
     }
 
     struct FlagGuard(Arc<std::sync::atomic::AtomicBool>);

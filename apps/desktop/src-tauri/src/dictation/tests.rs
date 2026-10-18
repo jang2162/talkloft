@@ -281,6 +281,8 @@ struct FakeOutput {
     clipboard: Mutex<Vec<String>>,
     /// 입력을 시작한 뒤(실제로는 앞 붙여넣기 거래를 기다리는 동안) 한 번 돈다.
     while_waiting: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// 다음 붙여넣기가 `receipt` 대신 돌려줄 영수증(한 번).
+    next_receipt: Mutex<Option<Box<dyn PendingReceipt>>>,
 }
 
 impl FakeOutput {
@@ -291,6 +293,7 @@ impl FakeOutput {
             pasted: Mutex::new(Vec::new()),
             clipboard: Mutex::new(Vec::new()),
             while_waiting: Mutex::new(None),
+            next_receipt: Mutex::new(None),
         }
     }
 
@@ -346,7 +349,10 @@ impl Output for FakeOutput {
                     .lock()
                     .unwrap()
                     .push((text.to_owned(), *options));
-                Delivery::Pasted(Box::new(FixedReceipt(*self.receipt.lock().unwrap())))
+                let next = self.next_receipt.lock().unwrap().take();
+                Delivery::Pasted(
+                    next.unwrap_or_else(|| Box::new(FixedReceipt(*self.receipt.lock().unwrap()))),
+                )
             }
             InsertPlan::ClipboardOnly(reason) => {
                 self.clipboard.lock().unwrap().push(text.to_owned());
@@ -677,6 +683,27 @@ async fn paste_without_receipt_is_recorded_as_unconfirmed() {
         rig.row(&done.id).fields.status,
         UtteranceStatus::InsertUnconfirmed
     );
+}
+
+/// 2026-10-18: 메인 스레드가 정산을 끝내지 못해 영수증 대기가 끝나지 않았다. 실제 영수증(`shell::ports::Receipt`)은 제한
+/// 시간이 지나면 「정산 안 됨」으로 돌아오고, 발화는 확인 안 된 입력으로 끝난다.
+#[tokio::test]
+async fn a_paste_that_never_settles_still_finishes_the_utterance_unconfirmed() {
+    let output = FakeOutput::new(vec![slack(), slack()]);
+    let (never_sent, settled) = std::sync::mpsc::channel();
+    *output.next_receipt.lock().unwrap() = Some(Box::new(crate::shell::ports::Receipt(
+        talkloft_platform::PasteInFlight::with_limit(settled, Duration::from_millis(50)),
+    )));
+    let rig = rig(FakeSttSource::new(&["안녕"]), output);
+    let done = tokio::time::timeout(Duration::from_secs(5), rig.dictate())
+        .await
+        .expect("정산이 오지 않아도 발화는 끝난다");
+    assert_eq!(done.status, UtteranceStatus::InsertUnconfirmed);
+    assert_eq!(
+        rig.row(&done.id).fields.status,
+        UtteranceStatus::InsertUnconfirmed
+    );
+    drop(never_sent);
 }
 
 #[tokio::test]

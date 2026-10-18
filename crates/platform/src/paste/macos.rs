@@ -24,7 +24,7 @@ use objc2::runtime::ProtocolObject;
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
 use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardTypeString, NSPasteboardWriting};
 use objc2_foundation::{NSArray, NSData, NSInteger, NSObject, NSString, NSThread};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use super::chord::{send_chord, send_enter};
 use super::{
@@ -167,24 +167,34 @@ fn restore(pasteboard: &NSPasteboard, saved: &[SavedItem]) -> bool {
 /// from within `paste` (which holds the lock), otherwise locks it itself.
 fn settle(
     pending: &Arc<Mutex<MacPending>>,
+    pasteboard: &NSPasteboard,
     enigo_slot: &EnigoSlot,
     enigo: Option<&mut enigo::Enigo>,
 ) {
-    let mut p = match pending.lock() {
-        Ok(p) => p,
-        Err(_) => return,
-    };
+    // talkloft: a poisoned lock still holds a usable record. Returning instead would keep the
+    // `Reporter` (and its gate permit) here, and the paste would never report.
+    let mut p = pending.lock().unwrap_or_else(|poisoned| {
+        warn!("[reliable-paste] transaction lock poisoned; settling anyway");
+        poisoned.into_inner()
+    });
     if p.settled {
+        debug!("[reliable-paste] already settled");
         return;
     }
     p.settled = true;
 
-    let pasteboard = NSPasteboard::generalPasteboard();
     let still_ours = pasteboard.changeCount() == p.change_count;
-    let Ok(state) = p.state.lock() else {
-        return;
+    // talkloft: decide, then let go of the state before touching the pasteboard. Replacing our
+    // promise makes AppKit call `pasteboardChangedOwner:` on the provider synchronously on this
+    // thread, and that callback locks the same state: held across `restore`, the main thread
+    // waited on itself forever (UPSTREAM.md).
+    let plan = {
+        let state = p.state.lock().unwrap_or_else(|poisoned| {
+            warn!("[reliable-paste] transaction state poisoned; settling anyway");
+            poisoned.into_inner()
+        });
+        plan_settle(&state, still_ours, p.press_enter)
     };
-    let plan = plan_settle(&state, still_ours, p.press_enter);
 
     // Auto-submit only once the target demonstrably read the transcript;
     // pressing Enter after an unconfirmed paste could submit stale content.
@@ -205,7 +215,7 @@ fn settle(
     if !plan.restore {
         info!("[reliable-paste] clipboard changed externally; leaving it untouched");
     } else {
-        restored = restore(&pasteboard, &p.saved);
+        restored = restore(pasteboard, &p.saved);
         if restored {
             info!("[reliable-paste] restored previous clipboard");
         } else {
@@ -213,7 +223,6 @@ fn settle(
         }
     }
     let settlement = plan.settlement(enter_sent, restored);
-    drop(state);
 
     // Release the owner; any outstanding promise dies with the pasteboard
     // contents we just replaced (or with the external change).
@@ -231,7 +240,12 @@ fn flush_pending(enigo_slot: &EnigoSlot, enigo: &mut enigo::Enigo) {
         Err(_) => None,
     };
     if let Some(previous) = previous {
-        settle(&previous, enigo_slot, Some(enigo));
+        settle(
+            &previous,
+            &NSPasteboard::generalPasteboard(),
+            enigo_slot,
+            Some(enigo),
+        );
     }
 }
 
@@ -284,7 +298,15 @@ fn spawn_waiter(
 
         let pending_for_finish = pending.clone();
         let dispatched = main_thread.run(Box::new(move || {
-            settle(&pending_for_finish, &enigo_slot, None);
+            // talkloft: tells "the main thread never ran this" from "settle stopped inside".
+            debug!("[reliable-paste] settle started on the main thread");
+            settle(
+                &pending_for_finish,
+                &NSPasteboard::generalPasteboard(),
+                &enigo_slot,
+                None,
+            );
+            debug!("[reliable-paste] settle finished on the main thread");
             if let Ok(mut slot) = PENDING.lock() {
                 let is_us = slot
                     .as_ref()
@@ -499,5 +521,69 @@ impl PasteTx for MacTx<'_> {
             *slot = Some(pending.clone());
         }
         spawn_waiter(pending, self.main_thread.clone(), self.enigo_slot.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use talkloft_config::profiles::Restore;
+
+    use super::*;
+    use crate::paste::{ClipboardOutcome, PasteSettlement, TxGate, GATE_WAIT_LIMIT};
+
+    /// Publishes a promise owned by a real provider on a private pasteboard (never the user's
+    /// clipboard), with `saved` as the clipboard to restore.
+    fn pending_on(
+        pasteboard: &Retained<NSPasteboard>,
+        saved: &str,
+    ) -> (Arc<Mutex<MacPending>>, mpsc::Receiver<PasteSettlement>) {
+        let state = Arc::new(Mutex::new(TxState::new(Restore::Receipt)));
+        let provider = TalkloftPasteProvider::new(state.clone(), "transcript".into());
+        let types = published_types();
+        let change_count: NSInteger =
+            unsafe { msg_send![&**pasteboard, declareTypes: &*types, owner: &*provider] };
+        assert!(change_count > 0);
+        let (report, settled) = mpsc::channel();
+        let pending = MacPending {
+            state,
+            saved: vec![SavedItem {
+                entries: vec![("public.utf8-plain-text".into(), saved.as_bytes().to_vec())],
+            }],
+            change_count,
+            provider: Some(provider),
+            press_enter: false,
+            settled: false,
+            report: Some(Reporter::new(
+                report,
+                Arc::new(TxGate::default()).acquire(GATE_WAIT_LIMIT),
+            )),
+        };
+        (Arc::new(Mutex::new(pending)), settled)
+    }
+
+    /// The 2026-10-18 hang: replacing our promise makes AppKit call the provider's
+    /// `pasteboardChangedOwner:` synchronously on the same thread. Settling must not hold the
+    /// transaction state lock across that, or the (main) thread waits on itself forever.
+    #[test]
+    fn restoring_does_not_wait_on_the_ownership_callback() {
+        let (done_tx, done_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let pasteboard = NSPasteboard::pasteboardWithUniqueName();
+            let (pending, settled) = pending_on(&pasteboard, "user copy");
+            settle(&pending, &pasteboard, &Arc::new(Mutex::new(None)), None);
+            let restored = pasteboard
+                .stringForType(unsafe { NSPasteboardTypeString })
+                .map(|s| s.to_string());
+            let _: () = unsafe { msg_send![&*pasteboard, releaseGlobally] };
+            let _ = done_tx.send((settled.try_recv().ok(), restored));
+        });
+        let (settlement, restored) = done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("정산이 소유권 콜백을 기다리며 멈췄다");
+        assert_eq!(
+            settlement.map(|s| s.clipboard),
+            Some(ClipboardOutcome::Restored)
+        );
+        assert_eq!(restored.as_deref(), Some("user copy"));
     }
 }

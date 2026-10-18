@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ROUTES } from "../bindings.ts";
 import {
+  afterGrant,
+  GRANT_SETTLE_MS,
   diskShortfall,
   editRoute,
   hrefOf,
@@ -107,6 +109,27 @@ test("마지막 권한이 켜진 순간에만 다음 단계로 간다", () => {
   assert.equal(permissionsJustGranted(p("denied", "not_determined"), p("granted", "not_determined")), false);
   // Windows 는 접근성이 필요 없다.
   assert.equal(permissionsJustGranted(p("not_required", "denied"), p("not_required", "granted")), true);
+});
+
+test("권한이 켜진 뒤: 단축키 감시가 돌 때만 넘기고, 못 켰으면 머물러 「앱 다시 시작」", () => {
+  const p = (accessibility, microphone = "granted") => ({ accessibility, microphone });
+  const r = (...kinds) => ({ ready: kinds.length === 0, todos: kinds.map((k) => todo("permissions", k)) });
+  const settled = GRANT_SETTLE_MS;
+  // ① 접근성 켜짐 + 감시 돎(준비 상태에 권한·감시 할 일이 없다) → 넘긴다. 다른 할 일(모델)은 상관없다.
+  assert.equal(afterGrant(p("granted"), r(), 0), "advance");
+  assert.equal(afterGrant(p("granted"), r("model_missing"), 0), "advance");
+  // ② 접근성 켜짐 + 감시 실패 → 넘기지 않는다. 백엔드가 등록을 다시 해 볼 틈 동안은 기다리고, 그 뒤 「앱 다시 시작」.
+  assert.equal(afterGrant(p("granted"), r("hotkeys_not_started"), 0), "wait");
+  assert.equal(afterGrant(p("granted"), r("hotkeys_not_started"), settled - 1), "wait");
+  assert.equal(afterGrant(p("granted"), r("hotkeys_not_started"), settled), "restart");
+  // 백엔드가 아직 권한 변화를 보지 못했거나 준비 상태를 아직 받지 못했으면 기다린다.
+  assert.equal(afterGrant(p("granted"), r("accessibility_missing"), settled * 10), "wait");
+  assert.equal(afterGrant(p("granted"), null, settled * 10), "wait");
+  // ③ 접근성 꺼짐(다시 꺼졌다) → 넘기지 않는다.
+  assert.equal(afterGrant(p("denied"), r("accessibility_missing"), settled), "wait");
+  assert.equal(afterGrant(p("granted", "denied"), r(), settled), "wait");
+  // 접근성이 없는 OS(Windows)는 마이크만 보고 넘긴다.
+  assert.equal(afterGrant(p("not_required"), r("hotkeys_not_started"), 0), "advance");
 });
 
 test("설정을 열고 돌아왔는데 접근성이 그대로면 「앱 다시 시작」을 권한다", () => {

@@ -16,6 +16,7 @@ import {
 } from "../bindings";
 import { bytes, keyLabel, modeLabel } from "../format";
 import {
+  afterGrant,
   deviceChoices,
   diskShortfall,
   downloadView,
@@ -174,22 +175,29 @@ function IntroStep() {
 function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null; onGranted: () => void }) {
   const [permissions, setPermissions] = useState<Permissions | null>(null);
   const before = useRef<Permissions | null>(null);
+  const grantedAt = useRef<number | null>(null);
   const granted = useRef(onGranted);
   granted.current = onGranted;
   useEffect(() => {
-    // 사용자가 시스템 설정에서 권한을 켜면 1초 안에 알아채고, 마지막 권한이 켜진 순간 다음 단계로 간다
-    // (onboarding.md 「권한 (macOS)」).
+    // 사용자가 시스템 설정에서 권한을 켜면 1초 안에 알아채고, 마지막 권한이 켜진 순간부터 넘길지 본다
+    // (onboarding.md 「권한 (macOS)」). 1초마다 읽어 다시 그리므로 아래 `afterGrant` 판정도 1초마다 다시 한다.
     const read = () =>
       void commands.permissionStatus().then((p) => {
-        const justGranted = permissionsJustGranted(before.current, p);
+        if (permissionsJustGranted(before.current, p)) grantedAt.current = Date.now();
         before.current = p;
         setPermissions(p);
-        if (justGranted) granted.current();
       });
     read();
     const timer = window.setInterval(read, 1000);
     return () => window.clearInterval(timer);
   }, []);
+  const pending =
+    grantedAt.current !== null && permissions ? afterGrant(permissions, readiness, Date.now() - grantedAt.current) : null;
+  useEffect(() => {
+    if (pending !== "advance") return;
+    grantedAt.current = null;
+    granted.current();
+  }, [pending]);
   const [trip, setTrip] = useState<SettingsTrip>("idle");
   useEffect(() => {
     const off = getCurrentWindow().onFocusChanged(({ payload: focused }) =>
@@ -197,7 +205,10 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
     );
     return () => void off.then((f) => f());
   }, []);
-  const restart = readiness?.todos.some((t) => t.item.kind === "hotkeys_not_started" && t.item.restart_suggested);
+  // 막 켜진 뒤 백엔드가 감시를 켜 보는 동안에는 감시 실패를 보이지 않는다(`GRANT_SETTLE_MS`).
+  const restart =
+    pending !== "wait" &&
+    readiness?.todos.some((t) => t.item.kind === "hotkeys_not_started" && t.item.restart_suggested);
   const mic = permissions?.microphone;
   const ax = permissions?.accessibility;
   const restartForAx = !restart && offerRestartForAccessibility(trip, ax);
@@ -277,7 +288,7 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
       )}
       {restart && (
         <div className="callout tone-warn">
-          <p>권한을 켰는데 단축키가 등록되지 않았어요.</p>
+          <p>권한은 켜졌지만 앱을 다시 시작해야 단축키가 켜져요.</p>
           <div className="actions">
             <button type="button" className="secondary" onClick={() => void commands.retryHotkeys()}>
               다시 시도

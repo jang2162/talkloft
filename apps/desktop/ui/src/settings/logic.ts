@@ -132,15 +132,41 @@ export function permissionView(permission: Permission | undefined): { label: str
 const usable = (p: Permission) => p === "granted" || p === "not_required";
 
 /**
- * 권한 단계에서 저절로 다음 단계로 넘어갈 때(onboarding.md 「권한 (macOS)」: 켜지면 바로 다음 단계로). 1초마다 읽은 두
- * 값을 비교해, 이번에 마지막 권한이 켜져 둘 다 쓸 수 있게 된 순간에만 `true`. 처음부터 켜져 있었으면 넘기지 않는다 —
- * 사용자가 화면을 읽을 틈이 없다.
+ * 권한 단계에서 저절로 다음 단계로 넘길지 보기 시작할 때(onboarding.md 「권한 (macOS)」: 켜지면 바로 다음 단계로. 넘길지는
+ * `afterGrant`). 1초마다 읽은 두 값을 비교해, 이번에 마지막 권한이 켜져 둘 다 쓸 수 있게 된 순간에만 `true`. 처음부터
+ * 켜져 있었으면 넘기지 않는다 — 사용자가 화면을 읽을 틈이 없다.
  */
 export function permissionsJustGranted(before: Permissions | null, after: Permissions): boolean {
   if (!before) return false;
   const was = usable(before.accessibility) && usable(before.microphone);
   const now = usable(after.accessibility) && usable(after.microphone);
   return !was && now;
+}
+
+/**
+ * 권한이 켜진 뒤 단축키 감시가 실패한 것으로 볼 때까지 기다리는 시간. 백엔드는 1초마다 권한을 보고 바뀌었으면 감시를
+ * 켠 뒤 준비 상태를 낸다(`Services::tick`). 그 사이 다른 길로 나온 준비 상태에는 감시 실패가 잠깐 남아 있을 수 있어,
+ * 한 번의 확인 주기와 여유만큼은 믿지 않는다 — 버튼이 떴다 사라지지 않게.
+ */
+export const GRANT_SETTLE_MS = 2500;
+
+/**
+ * 권한 단계에서 마지막 권한이 켜진 뒤(`permissionsJustGranted`) 다음 단계로 넘길지. 접근성이 켜졌으면 단축키 감시도
+ * 돌 때만 넘긴다 — 켜진 권한을 macOS 가 단축키 라이브러리에 반영하지 않으면 감시가 시작되지 않고, 그때는 이 단계에
+ * 머물러 「앱 다시 시작」을 보인다. 판정은 백엔드가 낸 준비 상태로 한다. `elapsedMs` 는 켜진 것을 본 뒤 지난 시간.
+ */
+export function afterGrant(
+  permissions: Permissions,
+  readiness: Readiness | null,
+  elapsedMs: number,
+): "advance" | "wait" | "restart" {
+  if (!usable(permissions.accessibility) || !usable(permissions.microphone)) return "wait";
+  if (permissions.accessibility !== "granted") return "advance";
+  if (!readiness) return "wait";
+  const has = (kind: string) => readiness.todos.some((t) => t.item.kind === kind);
+  if (has("accessibility_missing")) return "wait";
+  if (has("hotkeys_not_started")) return elapsedMs < GRANT_SETTLE_MS ? "wait" : "restart";
+  return "advance";
 }
 
 /**

@@ -88,6 +88,8 @@ libtest-mimic = "0.8.2"
 handy-keys = "0.3.4"
 enigo = "0.6.1"
 objc2 = "0.6"
+# 마이크 요청의 완료 처리기(Objective-C 블록). objc2 와 같은 판 묶음이다.
+block2 = "0.6.2"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
 core-foundation = "0.10"

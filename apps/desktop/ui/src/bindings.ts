@@ -43,8 +43,14 @@ export const commands = {
 	 *  쓰지 않는다 — 「설정 도우미 다시 실행」은 바꾼 항목만 저장한다(onboarding.md 「준비 상태와 다시 실행」).
 	 */
 	saveOnboardingPick: (pick: OnboardingPick) => typedError<PickOutcome, string>(__TAURI_INVOKE("save_onboarding_pick", { pick })),
-	/**  권한 상태를 읽기만 한다. 요청 창은 띄우지 않는다(마이크는 음량 확인을 시작할 때 시스템이 묻는다). */
+	/**  권한 상태를 읽기만 한다. 요청 창은 띄우지 않는다(마이크는 [`request_microphone`]). */
 	permissionStatus: () => __TAURI_INVOKE<Permissions>("permission_status"),
+	/**
+	 *  마이크를 아직 묻지 않았으면 시스템 요청 창으로 묻고 답을 돌려준다. 이미 정해졌으면 지금 상태다. 사람이 고를 때까지
+	 *  기다리고, 시간 제한(`MICROPHONE_REQUEST_TIMEOUT`)을 넘으면 지금 상태를 다시 읽어 돌려준다. 첫 실행 안내의
+	 *  「권한 요청」과 그 단계를 건너뛰고 온 음량 확인에서만 부른다(talkloft-platform `permissions` 머리 주석).
+	 */
+	requestMicrophone: () => typedError<Permission, string>(__TAURI_INVOKE("request_microphone")),
 	openPermissionSettings: (kind: PermissionKind) => typedError<null, string>(__TAURI_INVOKE("open_permission_settings", { kind })),
 	/**  권한을 켠 뒤 단축키를 다시 등록해 본다. 그래도 안 되면 화면이 「앱 다시 시작」을 보인다. */
 	retryHotkeys: () => typedError<Readiness, string>(__TAURI_INVOKE("retry_hotkeys")),

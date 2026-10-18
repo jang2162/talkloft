@@ -25,6 +25,8 @@ import {
   hrefOf,
   type Load,
   lowSpecOffer,
+  type MicRequest,
+  microphoneAction,
   modelFileText,
   offerRestartForAccessibility,
   onboardingRoute,
@@ -32,11 +34,14 @@ import {
   permissionView,
   pickResultView,
   practiceOpen,
+  previewAfterAsking,
   settingsTrip,
   type SettingsTrip,
+  singleFlight,
   STEP_TITLES,
   stepNav,
   stepsToShow,
+  withMicRequest,
 } from "./logic";
 import { HotkeyRecorder } from "./HotkeyRecorder";
 import { Badge, ErrorState, go, isMac, Loading, ReadinessList } from "./shared";
@@ -182,21 +187,39 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
   latestReadiness.current = readiness;
   const granted = useRef(onGranted);
   granted.current = onGranted;
+  const [micRequest, setMicRequest] = useState<MicRequest>({ state: "idle" });
+  // 1초 읽기가 지금 요청 상태를 보도록 ref 에도 둔다. 답을 받은 즉시 읽어야 하므로 다시 그리기를 기다리지 않는다.
+  const micRequestNow = useRef(micRequest);
+  const readNow = useRef(() => {});
   useEffect(() => {
     // 사용자가 시스템 설정에서 권한을 켜면 1초 안에 알아채고, 마지막 권한이 켜진 순간부터 넘길지 본다
     // (onboarding.md 「권한 (macOS)」). 1초마다 읽어 다시 그리므로 아래 `afterGrant` 판정도 1초마다 다시 한다.
     const read = () =>
-      void commands.permissionStatus().then((p) => {
+      void commands.permissionStatus().then((polled) => {
+        const p = withMicRequest(polled, micRequestNow.current);
         if (permissionsJustGranted(before.current, p)) {
           grantedAt.current = { at: Date.now(), failing: hotkeysFailing(latestReadiness.current) };
         }
         before.current = p;
         setPermissions(p);
       });
+    readNow.current = read;
     read();
     const timer = window.setInterval(read, 1000);
     return () => window.clearInterval(timer);
   }, []);
+  const [requestMicrophone] = useState(() =>
+    singleFlight(async () => {
+      const set = (r: MicRequest) => {
+        micRequestNow.current = r;
+        setMicRequest(r);
+      };
+      set({ state: "requesting" });
+      const r = await commands.requestMicrophone();
+      set(r.status === "ok" ? { state: "answered", result: r.data } : { state: "idle" });
+      readNow.current();
+    }),
+  );
   const pending =
     grantedAt.current !== null && permissions
       ? afterGrant(permissions, readiness, Date.now() - grantedAt.current.at, grantedAt.current.failing)
@@ -218,6 +241,7 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
     pending !== "wait" &&
     readiness?.todos.some((t) => t.item.kind === "hotkeys_not_started" && t.item.restart_suggested);
   const mic = permissions?.microphone;
+  const micAction = permissions ? microphoneAction(mic, micRequest) : null;
   const ax = permissions?.accessibility;
   const restartForAx = !restart && offerRestartForAccessibility(trip, ax);
   return (
@@ -242,15 +266,11 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
               <Badge tone={permissionView(mic).tone}>{permissionView(mic).label}</Badge>
             </td>
             <td>
-              {mic === "not_determined" ? (
-                <button
-                  type="button"
-                  // 마이크를 한 번 열면 시스템이 권한을 묻는다.
-                  onClick={() => void commands.startLevelPreview().then(() => commands.stopLevelPreview())}
-                >
-                  권한 요청
+              {micAction?.kind === "request" ? (
+                <button type="button" disabled={micAction.busy} onClick={() => void requestMicrophone()}>
+                  {micAction.busy ? "요청 창에서 골라 주세요" : "권한 요청"}
                 </button>
-              ) : mic === "denied" || mic === "restricted" ? (
+              ) : micAction?.kind === "settings" ? (
                 <button type="button" className="secondary" onClick={() => void commands.openPermissionSettings("microphone")}>
                   설정 열기
                 </button>
@@ -325,18 +345,27 @@ function MicrophoneStep() {
   const readDevices = () => void commands.inputDevices().then((r) => setDevices(fromResult(r)));
   useEffect(() => {
     readDevices();
-    void commands.startLevelPreview().then((r) => r.status === "error" && setError(r.error));
+    let timer: number | undefined;
+    // 4초는 음량 확인을 시작한 뒤부터 센다. 요청 창 앞에서 고르는 동안 「소리가 전혀 안 들어와요」가 뜨지 않게.
+    const preview = previewAfterAsking({
+      ask: () => commands.requestMicrophone(),
+      open: () => commands.startLevelPreview(),
+      close: () => void commands.stopLevelPreview(),
+      opened: (r) => {
+        if (r.status === "error") setError(r.error);
+        timer = window.setTimeout(() => setQuiet(true), SILENCE_HINT_AFTER_MS);
+      },
+    });
     const off = events.audioLevels.listen((e) => {
       const values = e.payload.map((v) => v ?? 0);
       const v = values.length ? Math.max(...values) : 0;
       setLevel(v);
       if (v > 0.02) setHeard(true);
     });
-    const timer = window.setTimeout(() => setQuiet(true), SILENCE_HINT_AFTER_MS);
     return () => {
       window.clearTimeout(timer);
       void off.then((f) => f());
-      void commands.stopLevelPreview();
+      preview.dispose();
     };
   }, []);
   const choose = async (name: string) => {

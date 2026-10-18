@@ -44,6 +44,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::restart_onboarding,
             commands::save_onboarding_pick,
             commands::permission_status,
+            commands::request_microphone,
             commands::open_permission_settings,
             commands::retry_hotkeys,
             commands::restart_app,

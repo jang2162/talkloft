@@ -293,7 +293,7 @@ fn permission(state: talkloft_platform::PermissionState) -> Permission {
     }
 }
 
-/// 권한 상태를 읽기만 한다. 요청 창은 띄우지 않는다(마이크는 음량 확인을 시작할 때 시스템이 묻는다).
+/// 권한 상태를 읽기만 한다. 요청 창은 띄우지 않는다(마이크는 [`request_microphone`]).
 #[tauri::command]
 #[specta::specta]
 pub fn permission_status() -> Permissions {
@@ -302,6 +302,15 @@ pub fn permission_status() -> Permissions {
         accessibility: permission(status.accessibility),
         microphone: permission(status.microphone),
     }
+}
+
+/// 마이크를 아직 묻지 않았으면 시스템 요청 창으로 묻고 답을 돌려준다. 이미 정해졌으면 지금 상태다. 사람이 고를 때까지
+/// 기다리고, 시간 제한(`MICROPHONE_REQUEST_TIMEOUT`)을 넘으면 지금 상태를 다시 읽어 돌려준다. 첫 실행 안내의
+/// 「권한 요청」과 그 단계를 건너뛰고 온 음량 확인에서만 부른다(talkloft-platform `permissions` 머리 주석).
+#[tauri::command]
+#[specta::specta]
+pub async fn request_microphone() -> Result<Permission> {
+    blocking(|| permission(talkloft_platform::permissions::request_microphone())).await
 }
 
 #[tauri::command]

@@ -143,6 +143,84 @@ export function permissionsJustGranted(before: Permissions | null, after: Permis
   return !was && now;
 }
 
+/** 권한 단계의 마이크 「권한 요청」 한 번(`requestMicrophone`). `answered` 는 명령이 돌려준 상태다. */
+export type MicRequest = { state: "idle" } | { state: "requesting" } | { state: "answered"; result: Permission };
+
+/**
+ * 1초 읽기에 마이크 요청의 답을 얹는다. 읽은 값이 「아직 묻지 않음」이면 답을 믿는다 — 요청 창에서 허용해도 그 실행의
+ * 상태 읽기가 따라오지 않은 일이 있었다(talkloft-platform `request_microphone`). 읽은 값이 정해져 있으면 그것을 따른다.
+ * 이 결과가 `permissionsJustGranted`·`afterGrant` 에 들어가므로 마이크가 이번에 켜진 순간도 넘김 판정을 탄다.
+ */
+export function withMicRequest(polled: Permissions, request: MicRequest): Permissions {
+  if (request.state !== "answered" || polled.microphone !== "not_determined") return polled;
+  return { ...polled, microphone: request.result };
+}
+
+/** 마이크 줄의 버튼. 묻는 동안에도 같은 버튼을 보이되 누르지 못하게 한다. */
+export function microphoneAction(
+  microphone: Permission | undefined,
+  request: MicRequest,
+): { kind: "request"; busy: boolean } | { kind: "settings" } | null {
+  if (request.state === "requesting") return { kind: "request", busy: true };
+  if (microphone === "not_determined") return { kind: "request", busy: false };
+  if (microphone === "denied" || microphone === "restricted") return { kind: "settings" };
+  return null;
+}
+
+/**
+ * 도는 동안 다시 부르면 아무것도 하지 않고 `null`. 버튼을 막는 것(`busy`)은 다시 그린 뒤에야 먹으므로, 그 전에 들어온
+ * 누름도 여기서 막는다.
+ */
+export function singleFlight<T>(run: () => Promise<T>): () => Promise<T | null> {
+  let running = false;
+  return async () => {
+    if (running) return null;
+    running = true;
+    try {
+      return await run();
+    } finally {
+      running = false;
+    }
+  };
+}
+
+/**
+ * 음량 확인 단계의 마이크 열기. 아직 묻지 않았으면 먼저 묻고(`ask` — 이미 정해졌으면 바로 돌아온다) 연다. 권한 단계를
+ * 건너뛰고 왔을 때도 요청 창을 같은 길로 띄우기 위해서다. 묻다가 실패해도 연다(전처럼 여는 순간 시스템이 묻는다).
+ *
+ * `dispose`(단계를 떠남): 여는 중이면 열린 뒤 닫는다 — 닫기를 먼저 보내면 여는 쪽이 나중에 열어 마이크가 열린 채
+ * 남는다. 그 밖에는 바로 닫고(묻는 동안 장치를 골라 다시 열었을 수 있다. 열린 것이 없으면 닫기는 아무 일도 하지 않는다),
+ * 묻는 중이었으면 열지 않는다.
+ */
+export function previewAfterAsking<R>(steps: {
+  ask: () => Promise<unknown>;
+  open: () => Promise<R>;
+  close: () => void;
+  opened: (result: R) => void;
+}): { settled: Promise<void>; dispose: () => void } {
+  let phase: "asking" | "opening" | "open" = "asking";
+  let left = false;
+  const settled = (async () => {
+    await steps.ask().catch(() => undefined);
+    if (left) return;
+    phase = "opening";
+    const result = await steps.open();
+    if (left) {
+      steps.close();
+      return;
+    }
+    phase = "open";
+    steps.opened(result);
+  })();
+  return {
+    settled,
+    dispose: () => {
+      left = true;
+      if (phase !== "opening") steps.close();
+    },
+  };
+}
+
 /**
  * 권한이 켜진 뒤 단축키 감시가 실패한 것으로 볼 때까지 기다리는 시간. 백엔드는 1초마다 권한을 보고 바뀌었으면 감시를
  * 켠 뒤 준비 상태를 낸다(`Services::tick`). 그 사이 다른 길로 나온 준비 상태에는 감시 실패가 잠깐 남아 있을 수 있어,

@@ -17,6 +17,10 @@ import {
   commandGate,
   deviceChoices,
   lowSpecOffer,
+  microphoneAction,
+  previewAfterAsking,
+  singleFlight,
+  withMicRequest,
   pickResultView,
   modelFileText,
   offerRestartForAccessibility,
@@ -136,6 +140,113 @@ test("권한이 켜진 뒤: 단축키 감시가 돌 때만 넘기고, 못 켰으
   assert.equal(afterGrant(p("granted", "denied"), r(), settled), "wait");
   // 접근성이 없는 OS(Windows)는 마이크만 보고 넘긴다.
   assert.equal(afterGrant(p("not_required"), r("hotkeys_not_started"), 0), "advance");
+});
+
+test("마이크 요청의 답이 허용이면 1초 읽기가 「아직 묻지 않음」이어도 켜짐이고, 마지막 권한이면 넘김 판정을 탄다", () => {
+  const polled = { accessibility: "granted", microphone: "not_determined" };
+  const answered = (result) => ({ state: "answered", result });
+  const r = (...kinds) => ({ ready: false, todos: kinds.map((k) => todo("permissions", k)) });
+  const before = withMicRequest(polled, { state: "requesting" });
+  assert.equal(before.microphone, "not_determined");
+  const after = withMicRequest(polled, answered("granted"));
+  assert.equal(after.microphone, "granted");
+  assert.equal(permissionView(after.microphone).label, "켜짐");
+  // 마이크가 마지막 권한이었다 → 이번에 켜졌다(D-37 「마지막 권한이 이번에 켜졌고…」). 준비 상태가 아직 마이크를
+  // 「아직 묻지 않음」으로 세고 있어도 넘김 판정은 감시만 본다.
+  assert.equal(permissionsJustGranted(before, after), true);
+  assert.equal(afterGrant(after, r("microphone_not_asked"), 0), "advance");
+  // 감시가 이미 실패하고 있었으면 넘기지 않고 「앱 다시 시작」(D-37).
+  assert.equal(afterGrant(after, r("hotkeys_not_started"), 0, true), "restart");
+  // 접근성이 아직 꺼져 있으면 마이크가 켜져도 넘기지 않는다.
+  const axOff = withMicRequest({ accessibility: "denied", microphone: "not_determined" }, answered("granted"));
+  assert.equal(permissionsJustGranted(withMicRequest(axOff, { state: "idle" }), axOff), false);
+  // 읽은 값이 정해져 있으면 읽은 값을 따른다(실행 중에 시스템 설정에서 바꿨다). 시간 제한으로 「아직 묻지 않음」을
+  // 돌려받았으면 덮지 않는다.
+  assert.equal(withMicRequest({ accessibility: "granted", microphone: "denied" }, answered("granted")).microphone, "denied");
+  assert.equal(withMicRequest(polled, answered("not_determined")).microphone, "not_determined");
+  assert.equal(withMicRequest(polled, { state: "idle" }).microphone, "not_determined");
+});
+
+test("마이크 요청의 답이 거부면 「설정 열기」", () => {
+  const answered = { state: "answered", result: "denied" };
+  const mic = withMicRequest({ accessibility: "granted", microphone: "not_determined" }, answered).microphone;
+  assert.equal(mic, "denied");
+  assert.deepEqual(microphoneAction(mic, answered), { kind: "settings" });
+  assert.deepEqual(microphoneAction("restricted", { state: "idle" }), { kind: "settings" });
+  assert.deepEqual(microphoneAction("not_determined", { state: "idle" }), { kind: "request", busy: false });
+  assert.equal(microphoneAction("granted", { state: "idle" }), null);
+  assert.equal(microphoneAction("unknown", { state: "idle" }), null);
+});
+
+test("마이크 요청 중에는 버튼을 누를 수 없고, 겹쳐 눌러도 한 번만 묻는다", async () => {
+  assert.deepEqual(microphoneAction("not_determined", { state: "requesting" }), { kind: "request", busy: true });
+  let calls = 0;
+  let finish: (value: string) => void = () => {};
+  const ask = singleFlight(() => {
+    calls++;
+    return new Promise<string>((resolve) => (finish = resolve));
+  });
+  const first = ask();
+  // 다시 그리기 전에 들어온 두 번째 누름도 막는다(이번에 4번 눌렸다). 막지 못하면 두 번째도 답을 기다리므로 짧게 끊는다.
+  const second = await Promise.race([ask(), new Promise((resolve) => setTimeout(() => resolve("waiting"), 50))]);
+  assert.equal(second, null);
+  assert.equal(calls, 1);
+  finish("granted");
+  assert.equal(await first, "granted");
+  // 끝난 뒤에는 다시 물을 수 있다. 실패해도 막힌 채 남지 않는다.
+  const failing = singleFlight(async () => {
+    calls++;
+    throw new Error("x");
+  });
+  await assert.rejects(failing());
+  await assert.rejects(failing());
+  assert.equal(calls, 3);
+});
+
+test("음량 확인은 먼저 마이크를 묻고 연다. 떠나면 열지 않거나 연 것을 닫는다", async () => {
+  const log: string[] = [];
+  const steps = (gate?: Promise<void>) => ({
+    ask: async () => {
+      log.push("ask");
+      await gate;
+    },
+    open: async () => {
+      log.push("open");
+      return "ok";
+    },
+    close: () => log.push("close"),
+    opened: (r: string) => log.push(`opened:${r}`),
+  });
+  const normal = previewAfterAsking(steps());
+  await normal.settled;
+  normal.dispose();
+  assert.deepEqual(log, ["ask", "open", "opened:ok", "close"]);
+
+  // 요청 창 앞에 있는 동안 떠나면 열지 않는다(닫기는 그 사이 장치를 골라 연 것을 닫는다).
+  log.length = 0;
+  let answer: () => void = () => {};
+  const leaving = previewAfterAsking(steps(new Promise((resolve) => (answer = resolve))));
+  leaving.dispose();
+  answer();
+  await leaving.settled;
+  assert.deepEqual(log, ["ask", "close"]);
+
+  // 여는 중에 떠나면 열린 뒤 닫는다(닫기가 먼저 가면 열린 채 남는다). 묻기에 실패해도 연다.
+  log.length = 0;
+  let opened: (r: string) => void = () => {};
+  const opening = previewAfterAsking({
+    ...steps(),
+    ask: async () => {
+      throw new Error("no services");
+    },
+    open: () => new Promise<string>((resolve) => (opened = resolve)),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  opening.dispose();
+  assert.deepEqual(log, []);
+  opened("ok");
+  await opening.settled;
+  assert.deepEqual(log, ["close"]);
 });
 
 test("설정을 열고 돌아왔는데 접근성이 그대로면 「앱 다시 시작」을 권한다", () => {

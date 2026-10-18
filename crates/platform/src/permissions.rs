@@ -1,17 +1,28 @@
 //! 권한 확인(text-insertion.md 「권한과 Secure Input」, onboarding.md 「권한 (macOS)」).
 //!
 //! 여기 있는 확인 함수는 읽기만 한다. 권한 요청 창을 띄우는 API(`AXIsProcessTrustedWithOptions`의
-//! 프롬프트, `AVCaptureDevice requestAccess`)는 부르지 않는다 — 언제 물을지는 첫 실행 안내가 정한다.
+//! 프롬프트, `AVCaptureDevice requestAccess`)는 확인 함수에서 부르지 않는다 — 언제 물을지는 첫 실행 안내가 정한다.
+//! 마이크 요청 창은 [`request_microphone`] 만 띄우고, 그것은 첫 실행 안내(권한 단계의 「권한 요청」, 그 단계를
+//! 건너뛰고 온 음량 확인)에서만 부른다.
 //!
 //! 예외 하나: 접근성 판정의 이벤트 탭 시험([`accessibility_granted`])은 권한이 없을 때 접근성 요청 창을 띄울 수
 //! 있다(Apple 개발자 포럼 122492 의 사용자 보고: 능동 탭은 접근성, 듣기 전용 탭은 입력 모니터링 요청이 뜬다.
 //! 실증하지 못했다). 그래서 이 실행에서 사람이 접근성 「시스템 설정 열기」를 누른 뒤에만 탭을 만든다 — 창이
 //! 뜨더라도 사람이 권한을 켜러 가는 순간에만 뜨고, 앱을 켜자마자는 뜨지 않는다.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
 
 /// 이 실행에서 [`open_accessibility_settings`] 를 불렀다. 그 뒤로만 탭 시험을 한다(머리 주석).
 static ACCESSIBILITY_SETTINGS_OPENED: AtomicBool = AtomicBool::new(false);
+
+/// 이 실행에서 [`request_microphone`] 이 받은 답. 0 없음, 1 허용, 2 거부.
+static MICROPHONE_ANSWER: AtomicU8 = AtomicU8::new(0);
+
+/// 요청 창 앞에서 사람이 고르기를 기다리는 시간. 넘으면 지금 상태를 다시 읽어 돌려준다 — 창은 그대로 떠 있고, 그 뒤에
+/// 고른 것은 1초 읽기가 알아챈다. 사람이 안내 문구를 읽고 고르기에 넉넉하게 잡았다(실측 아님).
+pub const MICROPHONE_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// 권한 하나의 상태.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,16 +151,89 @@ fn open_url(target: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+/// 마이크 권한을 묻는다(macOS 시스템 요청 창, `AVCaptureDevice requestAccessForMediaType:`). 아직 묻지 않았을 때만
+/// 묻고, 이미 정해졌으면 지금 상태를 바로 돌려준다. 사람이 고르거나 [`MICROPHONE_REQUEST_TIMEOUT`] 이 지날 때까지
+/// 이 스레드를 막는다. 다른 OS에서는 묻지 않고 지금 상태를 돌려준다.
+///
+/// 마이크를 열어(CoreAudio) 띄운 요청 창으로 허용하면, 그 실행의 `authorizationStatusForMediaType:` 이 「아직 묻지
+/// 않음」에 머물렀다(Darwin 27, 개발 빌드). 이 API 로 물으면 같은 프레임워크가 답을 받는다. 그래도 읽기가 따라오지
+/// 않으면 받은 답을 이 실행의 상태로 쓴다([`with_answer`]).
+pub fn request_microphone() -> PermissionState {
+    #[cfg(target_os = "macos")]
+    {
+        let state = request_with(
+            microphone_state,
+            macos::has_microphone_usage_description(),
+            macos::request_microphone_access,
+            MICROPHONE_REQUEST_TIMEOUT,
+        );
+        let answer = match state {
+            PermissionState::Granted => 1,
+            PermissionState::Denied => 2,
+            _ => 0,
+        };
+        if answer != 0 {
+            MICROPHONE_ANSWER.store(answer, Ordering::Relaxed);
+        }
+        tracing::info!(state = ?state, "microphone request answered");
+        state
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        microphone_state()
+    }
+}
+
+/// `ask` 는 답을 보낼 쪽을 받아 요청을 시작하고 바로 돌아온다. 답은 아무 스레드에서나 온다(Apple 문서: 완료 처리기는
+/// 메인 큐가 아닐 수 있다). 사용 문구가 없으면 묻지 않는다 — 요청 API 가 예외를 던지고, 예외는 Rust 로 넘어오면
+/// 프로세스를 끝낸다.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn request_with(
+    read: impl Fn() -> PermissionState,
+    has_usage_description: bool,
+    ask: impl FnOnce(mpsc::Sender<bool>),
+    timeout: Duration,
+) -> PermissionState {
+    let state = read();
+    if state != PermissionState::NotDetermined {
+        return state;
+    }
+    if !has_usage_description {
+        tracing::warn!("NSMicrophoneUsageDescription missing; not requesting microphone access");
+        return state;
+    }
+    let (reply, answer) = mpsc::channel();
+    ask(reply);
+    match answer.recv_timeout(timeout) {
+        Ok(true) => PermissionState::Granted,
+        Ok(false) => PermissionState::Denied,
+        Err(_) => read(),
+    }
+}
+
+/// 읽은 값이 「아직 묻지 않음」인데 이 실행에서 요청의 답을 받았으면 그 답. 읽은 값이 정해져 있으면 그것을 따른다
+/// — 사람이 실행 중에 시스템 설정에서 바꾼 것이다.
+fn with_answer(read: PermissionState, answer: Option<PermissionState>) -> PermissionState {
+    match (read, answer) {
+        (PermissionState::NotDetermined, Some(answer)) => answer,
+        _ => read,
+    }
+}
+
 fn microphone_state() -> PermissionState {
+    let answer = match MICROPHONE_ANSWER.load(Ordering::Relaxed) {
+        1 => Some(PermissionState::Granted),
+        2 => Some(PermissionState::Denied),
+        _ => None,
+    };
+    with_answer(read_microphone_state(), answer)
+}
+
+#[cfg(target_os = "macos")]
+fn read_microphone_state() -> PermissionState {
     use objc2::msg_send;
     use objc2::runtime::AnyClass;
-    use objc2_foundation::{NSInteger, NSString};
-
-    #[link(name = "AVFoundation", kind = "framework")]
-    unsafe extern "C" {
-        static AVMediaTypeAudio: &'static NSString;
-    }
+    use objc2_foundation::NSInteger;
 
     let Some(class) = AnyClass::get(c"AVCaptureDevice") else {
         return PermissionState::Unknown;
@@ -157,7 +241,7 @@ fn microphone_state() -> PermissionState {
     // SAFETY: `authorizationStatusForMediaType:` is a class method taking an AVMediaType
     // (NSString) and returning AVAuthorizationStatus (NSInteger). It only reads state.
     let status: NSInteger =
-        unsafe { msg_send![class, authorizationStatusForMediaType: AVMediaTypeAudio] };
+        unsafe { msg_send![class, authorizationStatusForMediaType: macos::AVMediaTypeAudio] };
     match status {
         0 => PermissionState::NotDetermined,
         1 => PermissionState::Restricted,
@@ -168,13 +252,53 @@ fn microphone_state() -> PermissionState {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn microphone_state() -> PermissionState {
+fn read_microphone_state() -> PermissionState {
     PermissionState::Unknown
 }
 
 #[cfg(target_os = "macos")]
 mod macos {
     use std::ffi::c_void;
+    use std::sync::mpsc;
+
+    use block2::RcBlock;
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, Bool};
+    use objc2_foundation::{NSBundle, NSString};
+
+    #[link(name = "AVFoundation", kind = "framework")]
+    unsafe extern "C" {
+        pub(super) static AVMediaTypeAudio: &'static NSString;
+    }
+
+    /// 앱의 Info.plist(번들이 아니면 실행 파일에 넣은 것)에 마이크 사용 문구가 있는가.
+    pub(super) fn has_microphone_usage_description() -> bool {
+        let key = NSString::from_str("NSMicrophoneUsageDescription");
+        NSBundle::mainBundle()
+            .objectForInfoDictionaryKey(&key)
+            .is_some()
+    }
+
+    /// 요청을 시작하고 바로 돌아온다. 답은 `reply` 로 온다. 클래스가 없으면 `reply` 를 버려 기다리는 쪽이 바로
+    /// 다시 읽게 한다.
+    pub(super) fn request_microphone_access(reply: mpsc::Sender<bool>) {
+        let Some(class) = AnyClass::get(c"AVCaptureDevice") else {
+            return;
+        };
+        let handler = RcBlock::new(move |granted: Bool| {
+            let _ = reply.send(granted.as_bool());
+        });
+        // SAFETY: `requestAccessForMediaType:completionHandler:` is a class method taking an AVMediaType (NSString)
+        // and a `void (^)(BOOL)` block; it copies the block and returns immediately. The caller checked the usage
+        // description, without which this raises an Objective-C exception.
+        unsafe {
+            let _: () = msg_send![
+                class,
+                requestAccessForMediaType: AVMediaTypeAudio,
+                completionHandler: &*handler
+            ];
+        }
+    }
 
     type CfMachPortRef = *mut c_void;
 
@@ -249,6 +373,8 @@ mod macos {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
 
     /// 실제 권한 상태를 읽어 출력한다. 읽기만 하고 요청 창을 띄우지 않는다.
     ///
@@ -282,6 +408,103 @@ mod tests {
         assert!(trusted(|| false, true, probe(true)));
         assert!(probed.get());
         assert!(!trusted(|| false, true, probe(false)));
+    }
+
+    fn ask_answering(answer: Option<bool>) -> impl FnOnce(mpsc::Sender<bool>) {
+        move |reply| {
+            // completion 은 다른 스레드에서 온다(Apple 문서). 답이 없으면 보낼 쪽을 붙든 채 시간 제한을 기다리게 한다.
+            std::thread::spawn(move || match answer {
+                Some(granted) => {
+                    let _ = reply.send(granted);
+                }
+                None => {
+                    std::thread::sleep(Duration::from_millis(300));
+                    drop(reply);
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn microphone_request_returns_the_answer_from_the_completion_thread() {
+        let read = || PermissionState::NotDetermined;
+        let long = Duration::from_secs(5);
+        assert_eq!(
+            request_with(read, true, ask_answering(Some(true)), long),
+            PermissionState::Granted
+        );
+        assert_eq!(
+            request_with(read, true, ask_answering(Some(false)), long),
+            PermissionState::Denied
+        );
+    }
+
+    #[test]
+    fn microphone_request_times_out_to_a_fresh_read() {
+        let reads = std::cell::Cell::new(0);
+        let read = || {
+            reads.set(reads.get() + 1);
+            PermissionState::NotDetermined
+        };
+        let started = std::time::Instant::now();
+        let state = request_with(read, true, ask_answering(None), Duration::from_millis(50));
+        assert_eq!(state, PermissionState::NotDetermined);
+        assert!(
+            started.elapsed() < Duration::from_millis(250),
+            "시간 제한에서 멈춘다"
+        );
+        assert_eq!(reads.get(), 2, "넘으면 지금 상태를 다시 읽는다");
+    }
+
+    #[test]
+    fn microphone_request_asks_only_when_not_determined_and_described() {
+        let asked = std::cell::Cell::new(false);
+        let ask = |_: mpsc::Sender<bool>| asked.set(true);
+        let long = Duration::from_secs(5);
+        assert_eq!(
+            request_with(|| PermissionState::Denied, true, ask, long),
+            PermissionState::Denied
+        );
+        assert!(!asked.get(), "이미 정해졌으면 묻지 않는다");
+        let ask = |_: mpsc::Sender<bool>| asked.set(true);
+        assert_eq!(
+            request_with(|| PermissionState::NotDetermined, false, ask, long),
+            PermissionState::NotDetermined
+        );
+        assert!(
+            !asked.get(),
+            "사용 문구가 없으면 묻지 않는다(요청 API 가 예외를 던진다)"
+        );
+    }
+
+    #[test]
+    fn answered_request_covers_a_read_stuck_at_not_determined() {
+        use PermissionState::*;
+        assert_eq!(with_answer(NotDetermined, Some(Granted)), Granted);
+        assert_eq!(with_answer(NotDetermined, Some(Denied)), Denied);
+        assert_eq!(with_answer(NotDetermined, None), NotDetermined);
+        // 읽은 값이 정해져 있으면 그것을 따른다(사람이 실행 중에 시스템 설정에서 바꿨다).
+        assert_eq!(with_answer(Denied, Some(Granted)), Denied);
+        assert_eq!(with_answer(Granted, Some(Denied)), Granted);
+    }
+
+    /// 시험 실행 파일에는 사용 문구가 없어 [`request_microphone`] 이 요청 창을 띄우지 않는다. 이것이 깨지면 아래
+    /// 수동 확인 시험이 사람 화면에 창을 띄운다.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn test_binary_has_no_microphone_usage_description() {
+        assert!(!macos::has_microphone_usage_description());
+    }
+
+    /// 실제 요청 창을 띄운다(사람 화면). 사용 문구가 있는 번들에서만 묻는다 — `cargo test` 실행 파일에는 없어 지금
+    /// 상태만 돌려준다. 번들 앱에서 보는 방법은 manual-check.md 「권한」.
+    ///
+    /// `cargo test -p talkloft-platform -- --ignored --nocapture requests_real_microphone`
+    #[test]
+    #[ignore = "실제 마이크 요청 창을 띄울 수 있다. 수동 확인용"]
+    fn requests_real_microphone() {
+        println!("{:?}", request_microphone());
+        println!("{:?}", check_permissions());
     }
 
     #[test]

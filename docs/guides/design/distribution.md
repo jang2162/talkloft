@@ -24,6 +24,7 @@ macOS는 마이크·접근성 권한을 앱의 서명 정보에 묶어 기억한
 - 앱(`talkloft-app`)과 CLI(`talkloft`)를 같은 인증서로 서명한다. 키체인 항목 접근 허락(D-21)도 같은 서명끼리면 줄어들 가능성이 높다.
 - **구현 1단계 시작 때 확인할 것:** 자체 서명 인증서로 다시 빌드해도 접근성 권한이 유지되는지. 유지되지 않으면 무료 Apple Development 인증서로 바꾼다.
 - 개발 빌드는 `scripts/macos-dev-build.sh` 로 만든다. 번들 식별자는 `dev.talkloft.desktop`, CLI 서명 식별자는 `dev.talkloft.cli` 로 고정한다. 바꾸면 이미 준 접근성 권한과 키체인 허락이 풀린다(D-32). 스크립트는 CLI 를 번들 안 `Contents/MacOS/talkloft` 에 넣는다.
+- 앱 `Info.plist` 에는 마이크 사용 문구(`NSMicrophoneUsageDescription`)가 있어야 한다. 없으면 macOS 는 요청 창을 띄우지 않고 마이크를 조용히 막는다. 소스는 `apps/desktop/src-tauri/Info.plist` 이고 Tauri 번들러가 합친다. 개발 빌드 스크립트는 번들에 이 문구가 없으면 실패한다. 공개 배포 빌드도 같은 파일을 쓴다.
 
 Windows는 개발 중 서명이 필요 없다.
 

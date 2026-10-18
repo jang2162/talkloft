@@ -55,6 +55,11 @@ env -u APPLE_SIGNING_IDENTITY -u APPLE_CERTIFICATE \
   pnpm --dir apps/desktop/ui bundle --debug --bundles app
 
 app="target/debug/bundle/macos/Talkloft.app"
+# 사용 문구가 없으면 macOS는 마이크 요청 창을 띄우지 않고 조용히 막는다(소스: apps/desktop/src-tauri/Info.plist).
+if ! /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Contents/Info.plist" >/dev/null 2>&1; then
+  echo "error: $app/Contents/Info.plist 에 NSMicrophoneUsageDescription 이 없다." >&2
+  exit 1
+fi
 cp target/debug/talkloft "$app/Contents/MacOS/talkloft"
 
 # 안쪽 실행 파일부터 서명하고 번들을 마지막에 서명한다(--deep 은 쓰지 않는다).

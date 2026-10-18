@@ -143,6 +143,27 @@ export function permissionsJustGranted(before: Permissions | null, after: Permis
   return !was && now;
 }
 
+/**
+ * 접근성 「설정 열기」를 누른 뒤의 왕복. 누르고(`opened`), 시스템 설정으로 창이 포커스를 잃고(`away`), 다시 이 창으로
+ * 돌아온 것(`back`)을 센다. 다시 누르면 처음부터 센다.
+ */
+export type SettingsTrip = "idle" | "opened" | "away" | "back";
+
+export function settingsTrip(trip: SettingsTrip, event: "open" | "blur" | "focus"): SettingsTrip {
+  if (event === "open") return "opened";
+  if (event === "blur" && trip === "opened") return "away";
+  if (event === "focus" && trip === "away") return "back";
+  return trip;
+}
+
+/**
+ * 시스템 설정에서 돌아왔는데 접근성이 여전히 꺼져 있으면 「앱 다시 시작」을 권한다. macOS 는 실행 중에 켠 접근성
+ * 권한을 그 프로세스에 반영하지 않을 때가 있어(Darwin 27 실측), 켰는데도 1초 확인이 그대로일 수 있다.
+ */
+export function offerRestartForAccessibility(trip: SettingsTrip, accessibility: Permission | undefined): boolean {
+  return trip === "back" && accessibility === "denied";
+}
+
 export function modelFileText(file: ModelFileState): { label: string; tone: Tone } {
   switch (file.state) {
     case "ready":

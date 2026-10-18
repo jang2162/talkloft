@@ -198,6 +198,16 @@ impl OnboardingStore {
         Ok(self.state())
     }
 
+    /// 안내를 열 단계. 기록(마침·건너뜀)이 없는 첫 단계이고, 모두 기록됐으면 마지막 단계다. 「앱 다시 시작」으로 켠
+    /// 실행이 그 단계부터 이어지게 한다.
+    pub fn resume_step(&self) -> OnboardingStep {
+        let (file, _) = self.load();
+        OnboardingStep::ALL
+            .into_iter()
+            .find(|&step| file.status(step).is_none())
+            .unwrap_or(OnboardingStep::TryElsewhere)
+    }
+
     /// 「설정 도우미 다시 실행」. 설정은 건드리지 않고 진행 기록만 지운다. 사람이 다시 실행했으니 모든 단계를 보인다.
     pub fn restart(&self) -> io::Result<OnboardingState> {
         self.save(&OnboardingFile::default())?;
@@ -285,6 +295,28 @@ mod tests {
             OnboardingStore::new(dir.path(), false).state().mode,
             OnboardingMode::Full
         );
+    }
+
+    #[test]
+    fn next_launch_resumes_at_the_first_unrecorded_step() {
+        // 권한 단계의 「앱 다시 시작」: 1단계만 마치고 다시 켜면 권한 단계부터 이어진다.
+        let dir = tempfile::tempdir().unwrap();
+        let store = OnboardingStore::new(dir.path(), true);
+        assert_eq!(store.resume_step(), OnboardingStep::Intro);
+        store
+            .record(OnboardingStep::Intro, StepStatus::Done)
+            .unwrap();
+        let again = OnboardingStore::new(dir.path(), false);
+        assert_eq!(again.resume_step(), OnboardingStep::Permissions);
+        // 건너뛴 단계도 기록이다.
+        again
+            .record(OnboardingStep::Permissions, StepStatus::Skipped)
+            .unwrap();
+        assert_eq!(again.resume_step(), OnboardingStep::Microphone);
+        for step in OnboardingStep::ALL {
+            again.record(step, StepStatus::Done).unwrap();
+        }
+        assert_eq!(again.resume_step(), OnboardingStep::TryElsewhere);
     }
 
     #[test]

@@ -16,12 +16,14 @@ import {
   lowSpecOffer,
   pickResultView,
   modelFileText,
+  offerRestartForAccessibility,
   parseRoute,
   permissionsJustGranted,
   permissionView,
   practiceOpen,
   readinessSummary,
   sectionOf,
+  settingsTrip,
   STEP_ORDER,
   stepNav,
   stepsToShow,
@@ -105,6 +107,21 @@ test("마지막 권한이 켜진 순간에만 다음 단계로 간다", () => {
   assert.equal(permissionsJustGranted(p("denied", "not_determined"), p("granted", "not_determined")), false);
   // Windows 는 접근성이 필요 없다.
   assert.equal(permissionsJustGranted(p("not_required", "denied"), p("not_required", "granted")), true);
+});
+
+test("설정을 열고 돌아왔는데 접근성이 그대로면 「앱 다시 시작」을 권한다", () => {
+  const trip = (...events) => events.reduce(settingsTrip, "idle");
+  assert.equal(offerRestartForAccessibility(trip("open", "blur", "focus"), "denied"), true);
+  // 돌아오기 전(시스템 설정을 보는 중)이나, 열지 않고 창만 오간 것은 아니다.
+  assert.equal(offerRestartForAccessibility(trip("open"), "denied"), false);
+  assert.equal(offerRestartForAccessibility(trip("open", "blur"), "denied"), false);
+  assert.equal(offerRestartForAccessibility(trip("blur", "focus"), "denied"), false);
+  // 켜졌으면(또는 아직 읽지 못했으면) 권하지 않는다.
+  assert.equal(offerRestartForAccessibility(trip("open", "blur", "focus"), "granted"), false);
+  assert.equal(offerRestartForAccessibility(trip("open", "blur", "focus"), undefined), false);
+  // 돌아온 뒤 또 오가도 그대로이고, 다시 누르면 처음부터 센다.
+  assert.equal(trip("open", "blur", "focus", "blur", "focus"), "back");
+  assert.equal(trip("open", "blur", "focus", "open"), "opened");
 });
 
 const status = (over = {}) => ({

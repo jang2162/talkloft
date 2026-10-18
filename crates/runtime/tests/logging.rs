@@ -370,6 +370,53 @@ fn level_follows_config_and_directives_override_it() {
     );
 }
 
+/// ONNX 런타임(`ort`)은 Silero VAD 세션을 만들 때마다 `info` 를 수천 줄 남긴다. 설정 수준이 `info` 이상이어도
+/// `ort` 는 `warn` 까지만 남기고, `TALKLOFT_LOG` 가 `ort` 를 직접 고르면 그 값을 따른다.
+#[test]
+fn ort_is_capped_at_warn_unless_directives_name_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let clock = FakeClock::at("2026-10-14T09:00:00Z");
+    let run = |name: &str, level: LogLevel, directives: Option<&str>| {
+        let logs = tmp.path().join(name);
+        let options = LogOptions::new(LogKind::App, &logs, &config(level, None))
+            .with_directives(directives.map(str::to_owned));
+        let (dispatch, logging) = logging::build(options, clock.clone()).unwrap();
+        tracing::dispatcher::with_default(&dispatch, || {
+            tracing::info!(target: "ort::logging", "ort-info");
+            tracing::warn!(target: "ort::logging", "ort-warn");
+            tracing::debug!(target: "talkloft_core", "core-debug");
+            tracing::info!("plain-info");
+        });
+        drop(dispatch);
+        drop(logging);
+        content_of(&logs, "app-20261014.log")
+    };
+
+    for level in [LogLevel::Info, LogLevel::Debug, LogLevel::Trace] {
+        let log = run(&format!("{level:?}"), level, None);
+        assert!(!log.contains("ort-info"), "{level:?}: {log}");
+        assert!(
+            log.contains("ort-warn") && log.contains("plain-info"),
+            "{level:?}: {log}"
+        );
+    }
+    // 설정 수준이 `warn` 보다 낮으면 `ort` 만 올려 주지 않는다.
+    let log = run("error", LogLevel::Error, None);
+    assert!(!log.contains("ort-warn"), "{log}");
+
+    let log = run("env-debug", LogLevel::Info, Some("debug"));
+    assert!(
+        log.contains("core-debug") && !log.contains("ort-info"),
+        "{log}"
+    );
+    assert!(log.contains("ort-warn"), "{log}");
+    let log = run("env-ort", LogLevel::Info, Some("warn,ort=info"));
+    assert!(
+        log.contains("ort-info") && !log.contains("plain-info"),
+        "{log}"
+    );
+}
+
 #[test]
 fn invalid_settings_fall_back_and_are_reported_without_values() {
     let tmp = tempfile::tempdir().unwrap();

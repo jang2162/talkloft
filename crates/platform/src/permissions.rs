@@ -43,15 +43,27 @@ pub fn check_permissions() -> PermissionStatus {
 }
 
 /// 키 입력·단축키에 필요한 접근성 권한이 있는가. macOS가 아니면 늘 `true`.
+///
+/// `AXIsProcessTrusted()` 가 거짓이면 이벤트 탭을 만들어 한 번 더 본다. 실행 중에 시스템 설정에서 켠 권한을
+/// `AXIsProcessTrusted()` 가 그 프로세스에 반영하지 않는 일이 있어서다(Darwin 27 에서 4분 넘게 거짓, 다시 켜자
+/// 바로 참). 탭 생성은 만들 때마다 권한을 다시 묻는다고 알려져 있다(Apple 개발자 포럼 727984: 「재시작 없이 바뀐
+/// 권한을 알아내는 믿을 만한 방법은 CGEventTapCreate 가 NULL 인지 보는 것뿐」). 실행 중에 켠 권한이 이 길로
+/// 잡히는지는 사람이 확인한다(manual-check.md).
 pub fn accessibility_granted() -> bool {
     #[cfg(target_os = "macos")]
     {
-        handy_keys::check_accessibility()
+        trusted(handy_keys::check_accessibility, macos::event_tap_allowed)
     }
     #[cfg(not(target_os = "macos"))]
     {
         true
     }
+}
+
+/// 1초마다 불리므로 탭 시험은 `ax` 가 거짓일 때만 한다.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn trusted(ax: impl FnOnce() -> bool, probe: impl FnOnce() -> bool) -> bool {
+    ax() || probe()
 }
 
 /// 시스템 설정의 접근성 화면을 연다(macOS). 다른 OS에서는 아무것도 하지 않는다.
@@ -124,6 +136,80 @@ fn microphone_state() -> PermissionState {
     PermissionState::Unknown
 }
 
+#[cfg(target_os = "macos")]
+mod macos {
+    use std::ffi::c_void;
+
+    type CfMachPortRef = *mut c_void;
+
+    // CGEventTapLocation::kCGSessionEventTap, CGEventTapPlacement::kCGHeadInsertEventTap,
+    // CGEventTapOptions::kCGEventTapOptionDefault, CGEventType::kCGEventKeyDown.
+    const SESSION_EVENT_TAP: u32 = 1;
+    const HEAD_INSERT_EVENT_TAP: u32 = 0;
+    const TAP_OPTION_DEFAULT: u32 = 0;
+    const KEY_DOWN: u64 = 10;
+
+    type TapCallback = unsafe extern "C" fn(
+        proxy: *mut c_void,
+        event_type: u32,
+        event: *mut c_void,
+        user_info: *mut c_void,
+    ) -> *mut c_void;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventTapCreate(
+            tap: u32,
+            place: u32,
+            options: u32,
+            events_of_interest: u64,
+            callback: TapCallback,
+            user_info: *mut c_void,
+        ) -> CfMachPortRef;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFMachPortInvalidate(port: CfMachPortRef);
+        fn CFRelease(value: *const c_void);
+    }
+
+    unsafe extern "C" fn pass_through(
+        _proxy: *mut c_void,
+        _event_type: u32,
+        event: *mut c_void,
+        _user_info: *mut c_void,
+    ) -> *mut c_void {
+        event
+    }
+
+    /// handy-keys 가 단축키에 쓰는 것과 같은 능동(`Default`) 키 탭을 만들 수 있는가. 만들면 런루프에 붙이지 않고
+    /// 바로 해제한다.
+    ///
+    /// 듣기 전용(`ListenOnly`) 탭으로 보지 않는다 — 그것은 입력 모니터링 권한으로도 만들어져, 접근성 없이 단축키를
+    /// 등록할 수 없는데도 참이 된다. 이 탭이 생기면 handy-keys 의 탭도 생긴다는 뜻이라 거짓 양성이 없다.
+    pub(super) fn event_tap_allowed() -> bool {
+        // SAFETY: plain C call with valid constants and a callback that never runs — the port is never added
+        // to a run loop. A non-null result is an owned (+1) CFMachPort, released below exactly once.
+        unsafe {
+            let tap = CGEventTapCreate(
+                SESSION_EVENT_TAP,
+                HEAD_INSERT_EVENT_TAP,
+                TAP_OPTION_DEFAULT,
+                1 << KEY_DOWN,
+                pass_through,
+                std::ptr::null_mut(),
+            );
+            if tap.is_null() {
+                return false;
+            }
+            CFMachPortInvalidate(tap);
+            CFRelease(tap);
+            true
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,5 +221,39 @@ mod tests {
     #[ignore = "실제 OS 권한 상태를 읽는다. 수동 확인용"]
     fn reads_real_permission_status() {
         println!("{:?}", check_permissions());
+    }
+
+    #[test]
+    fn event_tap_is_tried_only_when_ax_says_no() {
+        let probed = std::cell::Cell::new(false);
+        let probed = &probed;
+        let probe = |answer| {
+            move || {
+                probed.set(true);
+                answer
+            }
+        };
+        assert!(trusted(|| true, probe(false)));
+        assert!(
+            !probed.get(),
+            "AXIsProcessTrusted 가 참이면 탭을 만들지 않는다"
+        );
+        assert!(trusted(|| false, probe(true)));
+        assert!(probed.get());
+        assert!(!trusted(|| false, probe(false)));
+    }
+
+    /// `AXIsProcessTrusted()` 와 탭 시험을 따로 읽어 출력한다. 요청 창을 띄우지 않는다.
+    ///
+    /// `cargo test -p talkloft-platform -- --ignored --nocapture reads_real_event_tap_probe`
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "실제 OS 권한 상태를 읽는다. 수동 확인용"]
+    fn reads_real_event_tap_probe() {
+        println!(
+            "AXIsProcessTrusted={} event_tap_allowed={}",
+            handy_keys::check_accessibility(),
+            macos::event_tap_allowed()
+        );
     }
 }

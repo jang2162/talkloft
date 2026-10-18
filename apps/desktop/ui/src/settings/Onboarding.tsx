@@ -1,3 +1,4 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "react";
 import {
   commands,
@@ -23,11 +24,14 @@ import {
   type Load,
   lowSpecOffer,
   modelFileText,
+  offerRestartForAccessibility,
   onboardingRoute,
   permissionsJustGranted,
   permissionView,
   pickResultView,
   practiceOpen,
+  settingsTrip,
+  type SettingsTrip,
   STEP_TITLES,
   stepNav,
   stepsToShow,
@@ -186,9 +190,17 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
     const timer = window.setInterval(read, 1000);
     return () => window.clearInterval(timer);
   }, []);
+  const [trip, setTrip] = useState<SettingsTrip>("idle");
+  useEffect(() => {
+    const off = getCurrentWindow().onFocusChanged(({ payload: focused }) =>
+      setTrip((t) => settingsTrip(t, focused ? "focus" : "blur")),
+    );
+    return () => void off.then((f) => f());
+  }, []);
   const restart = readiness?.todos.some((t) => t.item.kind === "hotkeys_not_started" && t.item.restart_suggested);
   const mic = permissions?.microphone;
   const ax = permissions?.accessibility;
+  const restartForAx = !restart && offerRestartForAccessibility(trip, ax);
   return (
     <>
       <p className="lede">두 가지만 써요. 화면 기록이나 입력 모니터링은 묻지 않아요.</p>
@@ -235,7 +247,13 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
               </td>
               <td>
                 {ax !== "granted" && permissions && (
-                  <button type="button" onClick={() => void commands.openPermissionSettings("accessibility")}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTrip((t) => settingsTrip(t, "open"));
+                      void commands.openPermissionSettings("accessibility");
+                    }}
+                  >
                     설정 열기
                   </button>
                 )}
@@ -246,6 +264,16 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
       </table>
       {ax !== "not_required" && ax !== "granted" && (
         <p className="hint">시스템 설정의 접근성 목록에서 Talkloft 를 켜면 이 화면이 알아채고 다음 단계로 가요.</p>
+      )}
+      {restartForAx && (
+        <div className="callout tone-warn">
+          <p>켰는데도 그대로면 앱을 다시 시작해야 반영돼요.</p>
+          <div className="actions">
+            <button type="button" onClick={() => void commands.restartApp()}>
+              앱 다시 시작
+            </button>
+          </div>
+        </div>
       )}
       {restart && (
         <div className="callout tone-warn">

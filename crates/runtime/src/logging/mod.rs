@@ -250,9 +250,13 @@ pub fn build(
     ))
 }
 
+/// 기본 수준보다 낮춰 두는 대상. ONNX 런타임(`ort`, Silero VAD)은 세션을 만들고 메모리를 잡을 때마다 `info` 를
+/// 남겨 앱을 1분 켠 로그 5100줄 중 5002줄을 차지했다. 지시문이 이 대상을 직접 고르면 그 값을 따른다.
+const QUIET_TARGETS: &[(&str, LogLevel)] = &[("ort", LogLevel::Warn)];
+
 fn filter(level: LogLevel, directives: Option<&str>, warnings: &mut Vec<String>) -> EnvFilter {
     if let Some(directives) = directives {
-        match EnvFilter::try_new(directives) {
+        match EnvFilter::try_new(with_quiet_targets(directives, LogLevel::Trace)) {
             Ok(filter) => return filter,
             // 값을 싣지 않는다: 지시문에 무엇을 붙여 넣었는지 모른다.
             Err(_) => warnings.push(format!(
@@ -261,7 +265,31 @@ fn filter(level: LogLevel, directives: Option<&str>, warnings: &mut Vec<String>)
             )),
         }
     }
-    EnvFilter::new(level_name(level))
+    EnvFilter::new(with_quiet_targets(level_name(level), level))
+}
+
+/// `directives` 뒤에 [`QUIET_TARGETS`] 를 붙인다. 이미 그 대상을 고른 지시문이면 붙이지 않는다. 붙이는 수준은
+/// `ceiling` 보다 많이 남기지 않는다 — 설정 수준이 `error` 인데 `ort=warn` 을 붙이면 `ort` 만 더 남게 된다.
+fn with_quiet_targets(directives: &str, ceiling: LogLevel) -> String {
+    let named = |target: &str| {
+        directives.split(',').any(|d| {
+            let name = d.trim().split(['=', '[']).next().unwrap_or("");
+            name == target || name.starts_with(&format!("{target}::"))
+        })
+    };
+    let mut out = directives.to_owned();
+    for &(target, quiet) in QUIET_TARGETS {
+        if !named(target) {
+            // `LogLevel` 은 error, warn, … trace 순서로 선언돼 있다. 둘 중 덜 남기는 쪽.
+            let level = if (quiet as u8) <= (ceiling as u8) {
+                quiet
+            } else {
+                ceiling
+            };
+            out.push_str(&format!(",{target}={}", level_name(level)));
+        }
+    }
+    out
 }
 
 fn level_name(level: LogLevel) -> &'static str {

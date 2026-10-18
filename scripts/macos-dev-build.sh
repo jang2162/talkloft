@@ -25,6 +25,14 @@ fi
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
+# 루트 node_modules 가 작업 공간 설정 전의 것이면 ui 패키지에 tauri 가 없어 번들 단계에서야
+# `sh: tauri: command not found` 로 멈춘다. cargo build 를 기다리기 전에 알린다.
+if [[ ! -x apps/desktop/ui/node_modules/.bin/tauri ]]; then
+  echo "error: apps/desktop/ui/node_modules/.bin/tauri 가 없다." >&2
+  echo "       먼저 저장소 루트에서 pnpm install 을 돌린다." >&2
+  exit 1
+fi
+
 identity="${TALKLOFT_SIGNING_IDENTITY:-}"
 if [[ -n "$identity" ]]; then
   # -v 를 붙이지 않는다. 자체 서명 루트 인증서는 신뢰 설정에 따라 「유효」 목록에서

@@ -290,10 +290,7 @@ impl Services {
         });
 
         if !self.onboarding.state().completed {
-            windows::open_main(
-                &self.app,
-                &route::onboarding(readiness::OnboardingStep::Intro),
-            );
+            windows::open_main(&self.app, &route::onboarding(self.onboarding.resume_step()));
         }
     }
 

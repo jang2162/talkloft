@@ -256,7 +256,7 @@ const QUIET_TARGETS: &[(&str, LogLevel)] = &[("ort", LogLevel::Warn)];
 
 fn filter(level: LogLevel, directives: Option<&str>, warnings: &mut Vec<String>) -> EnvFilter {
     if let Some(directives) = directives {
-        match EnvFilter::try_new(with_quiet_targets(directives, LogLevel::Trace)) {
+        match EnvFilter::try_new(with_quiet_targets(directives, global_level(directives))) {
             Ok(filter) => return filter,
             // 값을 싣지 않는다: 지시문에 무엇을 붙여 넣었는지 모른다.
             Err(_) => warnings.push(format!(
@@ -265,28 +265,47 @@ fn filter(level: LogLevel, directives: Option<&str>, warnings: &mut Vec<String>)
             )),
         }
     }
-    EnvFilter::new(with_quiet_targets(level_name(level), level))
+    let level = level_name(level);
+    EnvFilter::new(with_quiet_targets(level, Some(level)))
 }
 
-/// `directives` 뒤에 [`QUIET_TARGETS`] 를 붙인다. 이미 그 대상을 고른 지시문이면 붙이지 않는다. 붙이는 수준은
-/// `ceiling` 보다 많이 남기지 않는다 — 설정 수준이 `error` 인데 `ort=warn` 을 붙이면 `ort` 만 더 남게 된다.
-fn with_quiet_targets(directives: &str, ceiling: LogLevel) -> String {
-    let named = |target: &str| {
-        directives.split(',').any(|d| {
-            let name = d.trim().split(['=', '[']).next().unwrap_or("");
-            name == target || name.starts_with(&format!("{target}::"))
-        })
-    };
+/// `EnvFilter` 의 수준 이름을 남기는 정도로. `off` 가 가장 적다.
+fn level_rank(name: &str) -> Option<u8> {
+    ["off", "error", "warn", "info", "debug", "trace"]
+        .iter()
+        .position(|l| l.eq_ignore_ascii_case(name))
+        .map(|i| i as u8)
+}
+
+/// 지시문의 전역 수준: 대상 없이 수준만 쓴 지시 중 마지막 것(`EnvFilter` 도 마지막 것이 이긴다).
+fn global_level(directives: &str) -> Option<&str> {
+    directives
+        .split(',')
+        .map(str::trim)
+        .rfind(|d| level_rank(d).is_some())
+}
+
+/// `directives` 뒤에 [`QUIET_TARGETS`] 를 붙인다. 붙이는 수준은 전역 수준 `ceiling` 보다 많이 남기지 않는다 —
+/// 전역이 `error`·`off` 인데 `ort=warn` 을 붙이면 `ort` 만 더 남게 된다. 전역 수준이 없으면 붙이지 않는다(그 대상은
+/// 이미 어느 지시에도 안 걸려 꺼져 있다). 지시문이 그 대상을 이름 그대로 고르면 붙이지 않는다. 하위 대상
+/// (`ort::logging`)만 고른 것은 고른 것으로 보지 않는다 — `EnvFilter` 는 긴 대상이 이기므로 그 하위 대상만 풀린다.
+fn with_quiet_targets(directives: &str, ceiling: Option<&str>) -> String {
     let mut out = directives.to_owned();
+    let Some(ceiling) = ceiling.and_then(|c| level_rank(c).map(|rank| (c, rank))) else {
+        return out;
+    };
     for &(target, quiet) in QUIET_TARGETS {
-        if !named(target) {
-            // `LogLevel` 은 error, warn, … trace 순서로 선언돼 있다. 둘 중 덜 남기는 쪽.
-            let level = if (quiet as u8) <= (ceiling as u8) {
+        let named = directives
+            .split(',')
+            .any(|d| d.trim().split(['=', '[']).next() == Some(target));
+        if !named {
+            let quiet = level_name(quiet);
+            let level = if level_rank(quiet) <= Some(ceiling.1) {
                 quiet
             } else {
-                ceiling
+                ceiling.0
             };
-            out.push_str(&format!(",{target}={}", level_name(level)));
+            out.push_str(&format!(",{target}={level}"));
         }
     }
     out

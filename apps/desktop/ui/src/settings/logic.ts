@@ -154,19 +154,28 @@ export const GRANT_SETTLE_MS = 2500;
  * 권한 단계에서 마지막 권한이 켜진 뒤(`permissionsJustGranted`) 다음 단계로 넘길지. 접근성이 켜졌으면 단축키 감시도
  * 돌 때만 넘긴다 — 켜진 권한을 macOS 가 단축키 라이브러리에 반영하지 않으면 감시가 시작되지 않고, 그때는 이 단계에
  * 머물러 「앱 다시 시작」을 보인다. 판정은 백엔드가 낸 준비 상태로 한다. `elapsedMs` 는 켜진 것을 본 뒤 지난 시간.
+ *
+ * `failingAtGrant`: 켜진 것을 본 순간 이미 감시 실패가 있었다(`hotkeysFailing`). 접근성은 처음부터 켜져 있고 마이크가
+ * 마지막이었던 경우다 — 유예를 두면 이미 보이던 「앱 다시 시작」이 2.5초 숨었다 다시 나온다.
  */
 export function afterGrant(
   permissions: Permissions,
   readiness: Readiness | null,
   elapsedMs: number,
+  failingAtGrant = false,
 ): "advance" | "wait" | "restart" {
   if (!usable(permissions.accessibility) || !usable(permissions.microphone)) return "wait";
   if (permissions.accessibility !== "granted") return "advance";
   if (!readiness) return "wait";
   const has = (kind: string) => readiness.todos.some((t) => t.item.kind === kind);
   if (has("accessibility_missing")) return "wait";
-  if (has("hotkeys_not_started")) return elapsedMs < GRANT_SETTLE_MS ? "wait" : "restart";
+  if (has("hotkeys_not_started")) return failingAtGrant || elapsedMs >= GRANT_SETTLE_MS ? "restart" : "wait";
   return "advance";
+}
+
+/** 준비 상태에 「권한은 있는데 단축키 감시를 시작하지 못함」이 있다. */
+export function hotkeysFailing(readiness: Readiness | null): boolean {
+  return readiness?.todos.some((t) => t.item.kind === "hotkeys_not_started") ?? false;
 }
 
 /**

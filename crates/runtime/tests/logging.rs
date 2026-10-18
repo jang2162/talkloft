@@ -384,6 +384,7 @@ fn ort_is_capped_at_warn_unless_directives_name_it() {
         tracing::dispatcher::with_default(&dispatch, || {
             tracing::info!(target: "ort::logging", "ort-info");
             tracing::warn!(target: "ort::logging", "ort-warn");
+            tracing::info!(target: "ort::session", "ort-session-info");
             tracing::debug!(target: "talkloft_core", "core-debug");
             tracing::info!("plain-info");
         });
@@ -413,6 +414,24 @@ fn ort_is_capped_at_warn_unless_directives_name_it() {
     let log = run("env-ort", LogLevel::Info, Some("warn,ort=info"));
     assert!(
         log.contains("ort-info") && !log.contains("plain-info"),
+        "{log}"
+    );
+    // 지시문의 전역 수준(대상 없는 수준, 마지막 것)이 `warn` 보다 낮으면 그것을 따른다. 전역 수준이 없으면
+    // `ort` 는 어느 지시에도 걸리지 않아 꺼져 있다.
+    for directives in ["error", "off", "info,error", "talkloft_core=debug"] {
+        let log = run(
+            &format!("env-{directives}"),
+            LogLevel::Info,
+            Some(directives),
+        );
+        assert!(!log.contains("ort-warn"), "{directives}: {log}");
+    }
+    let log = run("env-core", LogLevel::Info, Some("talkloft_core=debug"));
+    assert!(log.contains("core-debug"), "{log}");
+    // 하위 대상 하나만 고르면 그 대상만 풀리고 나머지 `ort` 는 `warn` 이다.
+    let log = run("env-sub", LogLevel::Info, Some("info,ort::logging=info"));
+    assert!(
+        log.contains("ort-info") && !log.contains("ort-session-info"),
         "{log}"
     );
 }

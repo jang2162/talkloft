@@ -2,6 +2,16 @@
 //!
 //! 여기 있는 확인 함수는 읽기만 한다. 권한 요청 창을 띄우는 API(`AXIsProcessTrustedWithOptions`의
 //! 프롬프트, `AVCaptureDevice requestAccess`)는 부르지 않는다 — 언제 물을지는 첫 실행 안내가 정한다.
+//!
+//! 예외 하나: 접근성 판정의 이벤트 탭 시험([`accessibility_granted`])은 권한이 없을 때 접근성 요청 창을 띄울 수
+//! 있다(Apple 개발자 포럼 122492 의 사용자 보고: 능동 탭은 접근성, 듣기 전용 탭은 입력 모니터링 요청이 뜬다.
+//! 실증하지 못했다). 그래서 이 실행에서 사람이 접근성 「시스템 설정 열기」를 누른 뒤에만 탭을 만든다 — 창이
+//! 뜨더라도 사람이 권한을 켜러 가는 순간에만 뜨고, 앱을 켜자마자는 뜨지 않는다.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// 이 실행에서 [`open_accessibility_settings`] 를 불렀다. 그 뒤로만 탭 시험을 한다(머리 주석).
+static ACCESSIBILITY_SETTINGS_OPENED: AtomicBool = AtomicBool::new(false);
 
 /// 권한 하나의 상태.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,17 +52,23 @@ pub fn check_permissions() -> PermissionStatus {
     }
 }
 
-/// 키 입력·단축키에 필요한 접근성 권한이 있는가. macOS가 아니면 늘 `true`.
+/// 권한 상태 표시·준비 상태·단축키 다시 등록에 쓰는 접근성 판정. macOS가 아니면 늘 `true`.
 ///
-/// `AXIsProcessTrusted()` 가 거짓이면 이벤트 탭을 만들어 한 번 더 본다. 실행 중에 시스템 설정에서 켠 권한을
-/// `AXIsProcessTrusted()` 가 그 프로세스에 반영하지 않는 일이 있어서다(Darwin 27 에서 4분 넘게 거짓, 다시 켜자
-/// 바로 참). 탭 생성은 만들 때마다 권한을 다시 묻는다고 알려져 있다(Apple 개발자 포럼 727984: 「재시작 없이 바뀐
-/// 권한을 알아내는 믿을 만한 방법은 CGEventTapCreate 가 NULL 인지 보는 것뿐」). 실행 중에 켠 권한이 이 길로
-/// 잡히는지는 사람이 확인한다(manual-check.md).
+/// `AXIsProcessTrusted()` 가 거짓이고 이 실행에서 접근성 설정 화면을 열었으면 이벤트 탭을 만들어 한 번 더 본다.
+/// 실행 중에 시스템 설정에서 켠 권한을 `AXIsProcessTrusted()` 가 그 프로세스에 반영하지 않는 일이 있어서다(Darwin
+/// 27 에서 4분 넘게 거짓, 다시 켜자 바로 참). 탭 생성은 만들 때마다 권한을 다시 묻는다고 알려져 있다(Apple 개발자
+/// 포럼 727984: 「재시작 없이 바뀐 권한을 알아내는 믿을 만한 방법은 CGEventTapCreate 가 NULL 인지 보는 것뿐」).
+/// 실행 중에 켠 권한이 이 길로 잡히는지는 사람이 확인한다(manual-check.md).
+///
+/// 이것이 참이어도 키 보내기가 먹는다는 뜻은 아니다 — 키를 보낼지는 [`accessibility_trusted_by_ax`] 로 정한다.
 pub fn accessibility_granted() -> bool {
     #[cfg(target_os = "macos")]
     {
-        trusted(handy_keys::check_accessibility, macos::event_tap_allowed)
+        trusted(
+            handy_keys::check_accessibility,
+            ACCESSIBILITY_SETTINGS_OPENED.load(Ordering::Relaxed),
+            macos::event_tap_allowed,
+        )
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -60,22 +76,42 @@ pub fn accessibility_granted() -> bool {
     }
 }
 
-/// 1초마다 불리므로 탭 시험은 `ax` 가 거짓일 때만 한다.
+/// `AXIsProcessTrusted()` 만 본 접근성 판정(탭 시험 없음). 붙여넣기 키 보내기에 쓴다 — 탭은 되는데 이것이 거짓인
+/// 상태에서 `CGEventPost` 가 먹는지 확인한 적이 없다. macOS가 아니면 늘 `true`.
+pub fn accessibility_trusted_by_ax() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        handy_keys::check_accessibility()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
+/// 1초마다 불리므로 탭 시험은 `ax` 가 거짓일 때만, 그리고 설정 화면을 연 뒤에만 한다.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn trusted(ax: impl FnOnce() -> bool, probe: impl FnOnce() -> bool) -> bool {
-    ax() || probe()
+fn trusted(ax: impl FnOnce() -> bool, settings_opened: bool, probe: impl FnOnce() -> bool) -> bool {
+    ax() || (settings_opened && probe())
 }
 
 /// 시스템 설정의 접근성 화면을 연다(macOS). 다른 OS에서는 아무것도 하지 않는다.
 pub fn open_accessibility_settings() -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     {
-        handy_keys::open_accessibility_settings()
+        mark_opened_then(handy_keys::open_accessibility_settings)
     }
     #[cfg(not(target_os = "macos"))]
     {
         Ok(())
     }
+}
+
+/// 여는 데 실패해도 표시는 남긴다. 사람은 이미 권한을 켜러 가려 했다.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn mark_opened_then(open: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+    ACCESSIBILITY_SETTINGS_OPENED.store(true, Ordering::Relaxed);
+    open()
 }
 
 /// 마이크 개인정보 설정 화면을 연다.
@@ -224,7 +260,7 @@ mod tests {
     }
 
     #[test]
-    fn event_tap_is_tried_only_when_ax_says_no() {
+    fn event_tap_is_tried_only_when_ax_says_no_after_settings_were_opened() {
         let probed = std::cell::Cell::new(false);
         let probed = &probed;
         let probe = |answer| {
@@ -233,17 +269,31 @@ mod tests {
                 answer
             }
         };
-        assert!(trusted(|| true, probe(false)));
+        assert!(trusted(|| true, true, probe(false)));
         assert!(
             !probed.get(),
             "AXIsProcessTrusted 가 참이면 탭을 만들지 않는다"
         );
-        assert!(trusted(|| false, probe(true)));
+        assert!(!trusted(|| false, false, probe(true)));
+        assert!(
+            !probed.get(),
+            "설정 화면을 열기 전에는 탭을 만들지 않는다(요청 창이 뜰 수 있다)"
+        );
+        assert!(trusted(|| false, true, probe(true)));
         assert!(probed.get());
-        assert!(!trusted(|| false, probe(false)));
+        assert!(!trusted(|| false, true, probe(false)));
     }
 
-    /// `AXIsProcessTrusted()` 와 탭 시험을 따로 읽어 출력한다. 요청 창을 띄우지 않는다.
+    #[test]
+    fn opening_accessibility_settings_marks_this_run() {
+        // 실제 시스템 설정은 열지 않는다(사람 화면). 여는 함수가 실패해도 표시는 남는다.
+        let result = mark_opened_then(|| Err(std::io::Error::other("no settings app")));
+        assert!(result.is_err());
+        assert!(ACCESSIBILITY_SETTINGS_OPENED.load(Ordering::Relaxed));
+    }
+
+    /// `AXIsProcessTrusted()` 와 탭 시험을 따로 읽어 출력한다. 돌리는 터미널 앱에 접근성이 없으면 탭 시험이
+    /// 요청 창을 띄울 수 있다(머리 주석).
     ///
     /// `cargo test -p talkloft-platform -- --ignored --nocapture reads_real_event_tap_probe`
     #[cfg(target_os = "macos")]

@@ -5,6 +5,7 @@ import { ROUTES } from "../bindings.ts";
 import {
   afterGrant,
   GRANT_SETTLE_MS,
+  hotkeysFailing,
   diskShortfall,
   editRoute,
   hrefOf,
@@ -122,6 +123,11 @@ test("권한이 켜진 뒤: 단축키 감시가 돌 때만 넘기고, 못 켰으
   assert.equal(afterGrant(p("granted"), r("hotkeys_not_started"), 0), "wait");
   assert.equal(afterGrant(p("granted"), r("hotkeys_not_started"), settled - 1), "wait");
   assert.equal(afterGrant(p("granted"), r("hotkeys_not_started"), settled), "restart");
+  // 켜진 순간 이미 감시 실패가 보이고 있었으면(마이크가 마지막) 유예 없이 「앱 다시 시작」 — 숨었다 나오지 않게.
+  assert.equal(afterGrant(p("granted"), r("hotkeys_not_started"), 0, true), "restart");
+  assert.equal(hotkeysFailing(r("hotkeys_not_started")), true);
+  assert.equal(hotkeysFailing(r("accessibility_missing")), false);
+  assert.equal(hotkeysFailing(null), false);
   // 백엔드가 아직 권한 변화를 보지 못했거나 준비 상태를 아직 받지 못했으면 기다린다.
   assert.equal(afterGrant(p("granted"), r("accessibility_missing"), settled * 10), "wait");
   assert.equal(afterGrant(p("granted"), null, settled * 10), "wait");

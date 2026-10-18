@@ -21,6 +21,7 @@ import {
   diskShortfall,
   downloadView,
   fromResult,
+  hotkeysFailing,
   hrefOf,
   type Load,
   lowSpecOffer,
@@ -175,7 +176,10 @@ function IntroStep() {
 function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null; onGranted: () => void }) {
   const [permissions, setPermissions] = useState<Permissions | null>(null);
   const before = useRef<Permissions | null>(null);
-  const grantedAt = useRef<number | null>(null);
+  const grantedAt = useRef<{ at: number; failing: boolean } | null>(null);
+  // 1초 읽기는 처음 한 번 건 콜백이라 지금 준비 상태를 이 ref 로 본다.
+  const latestReadiness = useRef(readiness);
+  latestReadiness.current = readiness;
   const granted = useRef(onGranted);
   granted.current = onGranted;
   useEffect(() => {
@@ -183,7 +187,9 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
     // (onboarding.md 「권한 (macOS)」). 1초마다 읽어 다시 그리므로 아래 `afterGrant` 판정도 1초마다 다시 한다.
     const read = () =>
       void commands.permissionStatus().then((p) => {
-        if (permissionsJustGranted(before.current, p)) grantedAt.current = Date.now();
+        if (permissionsJustGranted(before.current, p)) {
+          grantedAt.current = { at: Date.now(), failing: hotkeysFailing(latestReadiness.current) };
+        }
         before.current = p;
         setPermissions(p);
       });
@@ -192,7 +198,9 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
     return () => window.clearInterval(timer);
   }, []);
   const pending =
-    grantedAt.current !== null && permissions ? afterGrant(permissions, readiness, Date.now() - grantedAt.current) : null;
+    grantedAt.current !== null && permissions
+      ? afterGrant(permissions, readiness, Date.now() - grantedAt.current.at, grantedAt.current.failing)
+      : null;
   useEffect(() => {
     if (pending !== "advance") return;
     grantedAt.current = null;

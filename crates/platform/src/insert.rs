@@ -35,7 +35,7 @@ pub trait InsertBackend {
 
 impl InsertBackend for Paster {
     fn can_send_keys(&self) -> bool {
-        crate::permissions::accessibility_granted()
+        crate::permissions::accessibility_trusted_by_ax()
     }
 
     fn paste(

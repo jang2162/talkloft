@@ -11,6 +11,10 @@
 //! 1단계 알약은 키 입력을 받지 않아 nonactivating `NSPanel` 로 바꾸지 않았다 — 키 입력이 필요한 미리보기 패널(5단계)
 //! 때 바꾼다(보고서 「설계와 달라진 점」).
 //!
+//! 다른 앱의 전체 화면 Space: macOS 는 창을 만든 직후 `collectionBehavior` 에 `FullScreenAuxiliary` 를 더한다(보고서
+//! 결정 18 (c)). Tauri `visible_on_all_workspaces` 는 `CanJoinAllSpaces` 만 켠다(tao 0.37 `set_visible_on_all_workspaces`).
+//! 적용된 값은 info 로그 「pill collection behavior」로 남긴다.
+//!
 //! 위치: 숨김에서 보이게 될 때 한 번 캐럿(텍스트 커서)을 읽어 그 아래(넘치면 위)에 놓고, 숨길 때까지 그 자리에 둔다.
 //! 캐럿을 못 읽거나 [`CARET_BUDGET`] 안에 못 읽으면 대체 위치인 「활성 화면(마우스 커서가 있는 화면) 아래쪽 가운데」.
 //! 캐럿 읽기는 마이크를 켠 뒤라 녹음 시작을 늦추지 않고, 알약이 뜨는 것만 그만큼 늦는다. 읽은 위치는 로그에 남기지
@@ -144,6 +148,7 @@ impl Pill {
             .visible(false)
             .build()?;
         window.set_ignore_cursor_events(true)?;
+        join_full_screen_spaces(&window);
         Ok(Arc::new(Self {
             app: app.clone(),
             generation: AtomicU64::new(0),
@@ -404,6 +409,48 @@ fn show_without_focus(window: &WebviewWindow) {
     }
 }
 
+/// 알약 창에 줄 `collectionBehavior`. 지금 값에 모든 Space(`CanJoinAllSpaces`)와 다른 앱의 전체 화면 Space
+/// (`FullScreenAuxiliary`)를 더한다.
+///
+/// ⚠ `FullScreenPrimary`·`FullScreenAuxiliary`·`FullScreenNone` 은 하나만 줄 수 있어(AppKit 문서) 나머지 둘은 뺀다.
+#[cfg(target_os = "macos")]
+fn pill_collection_behavior(
+    current: objc2_app_kit::NSWindowCollectionBehavior,
+) -> objc2_app_kit::NSWindowCollectionBehavior {
+    use objc2_app_kit::NSWindowCollectionBehavior as B;
+    current.difference(B::FullScreenPrimary | B::FullScreenNone)
+        | B::CanJoinAllSpaces
+        | B::FullScreenAuxiliary
+}
+
+/// 창을 만든 직후 한 번 부른다. AppKit 호출은 메인 스레드에서 한다.
+#[cfg(target_os = "macos")]
+fn join_full_screen_spaces(window: &WebviewWindow) {
+    use objc2_app_kit::NSWindow;
+    let Ok(ptr) = window.ns_window() else {
+        tracing::warn!("pill collection behavior not set");
+        return;
+    };
+    // 포인터는 Send 가 아니라 주소로 넘긴다. 창은 앱이 끝날 때까지 살아 있다.
+    let address = ptr as usize;
+    let result = window.run_on_main_thread(move || {
+        // SAFETY: tao 가 만든 NSWindow 다. AppKit 호출은 메인 스레드에서 한다.
+        let ns_window = unsafe { &*(address as *const NSWindow) };
+        ns_window.setCollectionBehavior(pill_collection_behavior(ns_window.collectionBehavior()));
+        // 수동 확인용: 다시 읽은 값. 0x1(CanJoinAllSpaces)과 0x100(FullScreenAuxiliary)이 켜져 있어야 한다.
+        tracing::info!(
+            collection_behavior = %format_args!("{:#x}", ns_window.collectionBehavior().0),
+            "pill collection behavior"
+        );
+    });
+    if let Err(error) = result {
+        tracing::warn!(%error, "pill collection behavior not set");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn join_full_screen_spaces(_window: &WebviewWindow) {}
+
 #[cfg(target_os = "macos")]
 fn hide(window: &WebviewWindow) {
     if let Err(error) = window.hide() {
@@ -648,6 +695,29 @@ mod tests {
     async fn caret_read_within_the_budget_is_used() {
         let caret = caret_within(Arc::new(SlowCaret(Duration::ZERO)), Duration::from_secs(5)).await;
         assert!(caret.is_some());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pill_joins_all_spaces_and_other_apps_full_screen_spaces() {
+        use objc2_app_kit::NSWindowCollectionBehavior as B;
+        // tao 가 `visible_on_all_workspaces(true)` 로 만든 값.
+        let behavior = pill_collection_behavior(B::CanJoinAllSpaces);
+        assert!(behavior.contains(B::CanJoinAllSpaces | B::FullScreenAuxiliary));
+        assert!(
+            pill_collection_behavior(B::Default)
+                .contains(B::CanJoinAllSpaces | B::FullScreenAuxiliary)
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pill_keeps_other_behavior_and_drops_conflicting_full_screen_flags() {
+        use objc2_app_kit::NSWindowCollectionBehavior as B;
+        let behavior =
+            pill_collection_behavior(B::IgnoresCycle | B::FullScreenPrimary | B::FullScreenNone);
+        assert!(behavior.contains(B::IgnoresCycle));
+        assert!(!behavior.intersects(B::FullScreenPrimary | B::FullScreenNone));
     }
 
     #[test]

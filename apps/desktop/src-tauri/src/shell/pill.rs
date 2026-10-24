@@ -13,6 +13,7 @@
 //!
 //! 다른 앱의 전체 화면 Space: macOS 는 창을 만든 직후 `collectionBehavior` 에 `FullScreenAuxiliary` 를 더한다(보고서
 //! 결정 18 (c)). Tauri `visible_on_all_workspaces` 는 `CanJoinAllSpaces` 만 켠다(tao 0.37 `set_visible_on_all_workspaces`).
+//! 창 레벨도 [`pill_window_level`] 로 올린다. 둘 다 앱이 Accessory 정책일 때만 효과가 있다(`windows::ACTIVATION_POLICY`).
 //! 적용된 값은 info 로그 「pill collection behavior」로 남긴다.
 //!
 //! 위치: 숨김에서 보이게 될 때 한 번 캐럿(텍스트 커서)을 읽어 그 아래(넘치면 위)에 놓고, 숨길 때까지 그 자리에 둔다.
@@ -423,6 +424,19 @@ fn pill_collection_behavior(
         | B::FullScreenAuxiliary
 }
 
+/// 알약 창 레벨: `NSScreenSaverWindowLevel`(1000). tao `always_on_top` 은 `NSFloatingWindowLevel`(3)이다.
+///
+/// 근거가 갈려 높은 쪽을 골랐다(사람의 확인을 한 번에 끝내려고). 애플 DTS(developer.apple.com/forums/thread/826308)는
+/// `.floating`(3)·`.statusBar`(25)가 다른 앱의 전체 화면 콘텐츠 아래라 `.screenSaver` 가 필요하다고 하고, Electron
+/// `SetVisibleOnAllWorkspaces` 는 레벨을 바꾸지 않고 Dock 숨김과 `collectionBehavior` 만으로 띄운다.
+///
+/// ⚠ 대가: 메뉴 막대·Dock·시스템 대화 상자·알림 배너보다 위에 그려져 그 위를 가린다. 알약은 커서 이벤트를 무시해 아래
+/// 창의 클릭을 막지는 않고, 녹음·알림 동안만 보인다.
+#[cfg(target_os = "macos")]
+fn pill_window_level() -> objc2_app_kit::NSWindowLevel {
+    objc2_app_kit::NSScreenSaverWindowLevel
+}
+
 /// 창을 만든 직후 한 번 부른다. AppKit 호출은 메인 스레드에서 한다.
 #[cfg(target_os = "macos")]
 fn join_full_screen_spaces(window: &WebviewWindow) {
@@ -437,9 +451,11 @@ fn join_full_screen_spaces(window: &WebviewWindow) {
         // SAFETY: tao 가 만든 NSWindow 다. AppKit 호출은 메인 스레드에서 한다.
         let ns_window = unsafe { &*(address as *const NSWindow) };
         ns_window.setCollectionBehavior(pill_collection_behavior(ns_window.collectionBehavior()));
-        // 수동 확인용: 다시 읽은 값. 0x1(CanJoinAllSpaces)과 0x100(FullScreenAuxiliary)이 켜져 있어야 한다.
+        ns_window.setLevel(pill_window_level());
+        // 수동 확인용: 다시 읽은 값. 0x1(CanJoinAllSpaces)과 0x100(FullScreenAuxiliary)이 켜져 있고 레벨이 1000 이어야 한다.
         tracing::info!(
             collection_behavior = %format_args!("{:#x}", ns_window.collectionBehavior().0),
+            window_level = ns_window.level(),
             "pill collection behavior"
         );
     });
@@ -718,6 +734,16 @@ mod tests {
             pill_collection_behavior(B::IgnoresCycle | B::FullScreenPrimary | B::FullScreenNone);
         assert!(behavior.contains(B::IgnoresCycle));
         assert!(!behavior.intersects(B::FullScreenPrimary | B::FullScreenNone));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pill_floats_above_other_apps_full_screen_content() {
+        // DTS: `.statusBar`(25) 까지는 다른 앱의 전체 화면 콘텐츠 아래다.
+        let status = objc2_app_kit::NSStatusWindowLevel;
+        let screen_saver = objc2_app_kit::NSScreenSaverWindowLevel;
+        assert!(pill_window_level() > status);
+        assert_eq!(pill_window_level(), screen_saver);
     }
 
     #[test]

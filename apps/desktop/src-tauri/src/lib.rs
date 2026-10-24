@@ -110,7 +110,9 @@ pub fn run() {
     // Secure Input 대체 등록(`shell::secure_input`). 화면에서는 쓰지 않아 권한(capabilities)을 열지 않는다.
     #[cfg(target_os = "macos")]
     let app = app.plugin(tauri_plugin_global_shortcut::Builder::new().build());
-    app.manage(shell::Shell::default())
+    #[allow(unused_mut)]
+    let mut app = app
+        .manage(shell::Shell::default())
         .manage(settings_screen::Pending::default())
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
@@ -119,20 +121,24 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building talkloft-app")
-        .run(|app, event| match event {
-            // 설정 창을 닫아도 트레이 앱으로 계속 돈다. 끝내는 것은 트레이 「종료」(`exit(0)`, 코드가 있다)뿐이다.
-            RunEvent::ExitRequested {
-                code: None, api, ..
-            } => api.prevent_exit(),
-            // 트레이 「종료」·`restart` 모두 여기를 지난다. 로그 가드를 버려 남은 줄을 쓰고 닫는다 — 프로세스가
-            // 끝나며 버려지지 않은 가드는 마지막 줄을 잃는다.
-            RunEvent::Exit => {
-                if let Some(logging) = shell::lock(&app.state::<shell::Shell>().logging).take() {
-                    tracing::info!("app exiting");
-                    drop(logging);
-                }
+        .expect("error while building talkloft-app");
+    // `setup` 이 아니라 여기서 건다: `setup` 은 tao 가 실행 직후 정책을 적용한 뒤에 돌아 그 사이 Dock 아이콘이 보인다
+    // (`shell::windows::ACTIVATION_POLICY`).
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(shell::windows::ACTIVATION_POLICY);
+    app.run(|app, event| match event {
+        // 설정 창을 닫아도 트레이 앱으로 계속 돈다. 끝내는 것은 트레이 「종료」(`exit(0)`, 코드가 있다)뿐이다.
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => api.prevent_exit(),
+        // 트레이 「종료」·`restart` 모두 여기를 지난다. 로그 가드를 버려 남은 줄을 쓰고 닫는다 — 프로세스가
+        // 끝나며 버려지지 않은 가드는 마지막 줄을 잃는다.
+        RunEvent::Exit => {
+            if let Some(logging) = shell::lock(&app.state::<shell::Shell>().logging).take() {
+                tracing::info!("app exiting");
+                drop(logging);
             }
-            _ => {}
-        });
+        }
+        _ => {}
+    });
 }

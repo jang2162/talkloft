@@ -113,7 +113,10 @@ impl<E: std::fmt::Display> From<E> for StartError {
 /// 창을 연다(이 앱의 알림 관례). 다른 이유로 실패하면 이유를 `Shell::startup_error` 에 남기고 설정 창을 연다.
 pub fn start(app: &AppHandle) {
     let shell = app.state::<Shell>();
-    match build(app, &shell) {
+    let built = build(app, &shell);
+    // 로그는 `build` 가 연다.
+    windows::log_activation_policy();
+    match built {
         Ok(services) => {
             let _ = shell.services.set(Arc::clone(&services));
             services.after_start();

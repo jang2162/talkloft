@@ -32,7 +32,6 @@ use crate::events::{
 };
 use crate::history;
 
-/// 마이크를 열고 녹음 하나를 시작한다. 실제 구현은 runtime 의 `open_capture` + audio 의 `RecordingSource`.
 /// 녹음·다시 처리를 시작하지 못했다. 화면에는 `reason` 만 가고(알약의 「녹음할 수 없어요」), `detail`(Rust 오류
 /// 문장)은 로그에만 남긴다.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +40,7 @@ pub struct NotStarted {
     pub detail: String,
 }
 
+/// 마이크를 열고 녹음 하나를 시작한다. 실제 구현은 runtime 의 `open_capture` + audio 의 `RecordingSource`.
 pub trait Recorder: Send + Sync {
     fn start(&self, levels: LevelCallback) -> Result<Arc<dyn Recording>, NotStarted>;
     /// 메모리에 둔 녹음(16 kHz 모노)을 `vad` 설정으로 다시 잘라 조각으로 낸다(`retry_last`). 마이크는 열지 않는다.

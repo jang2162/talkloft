@@ -248,6 +248,32 @@ fn repeated_failed_upgrades_reuse_the_backup_until_the_db_changes() {
     assert_eq!(backups(), ["settings.db.bak-1", "settings.db.bak-1-2"]);
 }
 
+/// 행 수는 그대로이고 값만 바뀐 원본(UPDATE)도 바뀐 것으로 본다(D-41). 행 수가 달라지는 경우만 보면 값 비교가
+/// 깨져도 시험이 통과한다.
+#[test]
+fn failed_upgrade_backs_up_again_when_only_a_value_changed() {
+    let (dir, path) = temp();
+    let id = device();
+    let mut v1 = SettingsStore::open(&path).unwrap();
+    put_term(&mut v1, id, "Kubernetes", "V");
+    drop(v1);
+    let broken = two_versions("ALTER TABLE no_such_table ADD COLUMN x TEXT;");
+
+    assert!(open_app(&path, &broken, 2).is_err());
+    assert!(dir.path().join("settings.db.bak-1").exists());
+
+    let mut v1 = SettingsStore::open(&path).unwrap();
+    put_term(&mut v1, id, "Kubernetes", "W");
+    let count: i64 = v1
+        .conn
+        .query_row("SELECT count(*) FROM vocabulary_term", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1, "same row, new value");
+    drop(v1);
+    assert!(open_app(&path, &broken, 2).is_err());
+    assert!(dir.path().join("settings.db.bak-1-2").exists());
+}
+
 #[test]
 fn fresh_db_is_not_backed_up() {
     let (dir, path) = temp();

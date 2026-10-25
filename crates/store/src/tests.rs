@@ -1131,6 +1131,30 @@ fn record_db_repeated_failed_upgrades_reuse_the_backup_until_the_db_changes() {
     assert_eq!(backups(), ["talkloft.db.bak-1", "talkloft.db.bak-1-2"]);
 }
 
+/// 행 수는 그대로이고 값만 바뀐 원본도 바뀐 것으로 본다(D-41). 톰스톤은 행을 지우지 않고 `deleted_at` 만 고친다.
+#[test]
+fn record_db_failed_upgrade_backs_up_again_when_only_a_value_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, utterance) = closed_file_store(dir.path());
+    let broken = rusqlite_migration::Migrations::new(vec![
+        rusqlite_migration::M::up(include_str!("migrations/0001_init.sql")),
+        rusqlite_migration::M::up("ALTER TABLE no_such_table ADD COLUMN note TEXT;"),
+    ]);
+
+    assert!(Store::open_with(&path, &broken, 2).is_err());
+    assert!(dir.path().join("talkloft.db.bak-1").exists());
+
+    let store = Store::open(&path).unwrap();
+    assert!(store.delete_utterance(&utterance.id).unwrap());
+    drop(store);
+    assert!(Store::open_with(&path, &broken, 2).is_err());
+    assert!(
+        dir.path().join("talkloft.db.bak-1-2").exists(),
+        "{:?}",
+        file_names(dir.path())
+    );
+}
+
 /// 백업에 실패하면 판을 올리지 않는다(distribution.md 「버전과 호환」). 백업 자리를 없는 폴더를 가리키는 심볼릭
 /// 링크로 막는다 — `exists()` 는 링크를 따라가 빈 자리로 보고, `VACUUM INTO` 는 그 링크로 파일을 만들지 못한다.
 #[cfg(unix)]

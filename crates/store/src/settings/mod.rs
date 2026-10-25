@@ -137,6 +137,36 @@ pub struct SettingsChange {
     pub before: SensitiveText,
 }
 
+/// [`SettingsStore::open_read_only`] 로 연 설정 DB. 읽기 메서드는 [`SettingsStore`] 의 것을 그대로 쓰고
+/// (`Deref`), 쓰기([`SettingsStore::write`])는 `&mut SettingsStore` 가 있어야 해서 부를 수 없다.
+/// 읽기 전용 연결에 쓰다가 실행 중에 실패하는 대신 컴파일이 막는다.
+///
+/// ```compile_fail
+/// # fn f(path: &std::path::Path, device: talkloft_store::DeviceId) {
+/// let mut store = talkloft_store::SettingsStore::open_read_only(path).unwrap();
+/// let _ = store.write(device, |w| w.put_vocabulary_term("x", "V"));
+/// # }
+/// ```
+///
+/// 같은 코드가 [`SettingsStore::open_existing`] 으로 연 값에서는 컴파일된다:
+///
+/// ```no_run
+/// # fn f(path: &std::path::Path, device: talkloft_store::DeviceId) {
+/// let mut store = talkloft_store::SettingsStore::open_existing(path).unwrap();
+/// let _ = store.write(device, |w| w.put_vocabulary_term("x", "V"));
+/// # }
+/// ```
+pub struct ReadOnlySettingsStore(pub(crate) SettingsStore);
+
+// 읽기 메서드를 하나씩 옮겨 적지 않으려고 `Deref` 를 쓴다. `DerefMut` 는 두지 않는다 — 그것이 쓰기를 막는 자리다.
+impl std::ops::Deref for ReadOnlySettingsStore {
+    type Target = SettingsStore;
+
+    fn deref(&self) -> &SettingsStore {
+        &self.0
+    }
+}
+
 /// 설정 DB 연결 하나. 기록 DB의 [`Store`](crate::Store) 와 같이 블로킹이고 `Send` 지만 `Sync` 가 아니다.
 pub struct SettingsStore {
     pub(crate) conn: Connection,
@@ -156,10 +186,12 @@ impl SettingsStore {
     }
 
     /// CLI 의 읽기 전용 열기(`talkloft settings export` 등). 파일을 만들지 않고 판을 올리지 않는다.
-    /// 판이 [`SETTINGS_SCHEMA_VERSION`] 과 다르면 열지 않는다.
-    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self, SettingsOpenError> {
+    /// 판이 [`SETTINGS_SCHEMA_VERSION`] 과 다르면 열지 않는다. 돌려준 값에는 [`Self::write`] 가 없다.
+    pub fn open_read_only(
+        path: impl AsRef<Path>,
+    ) -> Result<ReadOnlySettingsStore, SettingsOpenError> {
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        open_existing_with(path.as_ref(), flags, SETTINGS_SCHEMA_VERSION)
+        open_existing_with(path.as_ref(), flags, SETTINGS_SCHEMA_VERSION).map(ReadOnlySettingsStore)
     }
 
     /// CLI 의 읽기 쓰기 열기(`talkloft settings import`·`undo`). 읽기 전용 열기와 같이 파일을 만들지 않고

@@ -222,7 +222,7 @@ fn newer_schema_is_not_opened_or_touched() {
 
     for result in [
         SettingsStore::open(&path),
-        SettingsStore::open_read_only(&path),
+        SettingsStore::open_read_only(&path).map(|ro| ro.0),
         SettingsStore::open_existing(&path),
     ] {
         assert!(
@@ -269,7 +269,7 @@ fn not_a_database_is_unreadable_and_left_alone() {
     std::fs::write(&path, garbage).unwrap();
     for result in [
         SettingsStore::open(&path),
-        SettingsStore::open_read_only(&path),
+        SettingsStore::open_read_only(&path).map(|ro| ro.0),
         SettingsStore::open_existing(&path),
     ] {
         assert!(
@@ -285,7 +285,7 @@ fn not_a_database_is_unreadable_and_left_alone() {
 fn cli_opens_neither_create_nor_upgrade() {
     let (_dir, path) = temp();
     for result in [
-        SettingsStore::open_read_only(&path),
+        SettingsStore::open_read_only(&path).map(|ro| ro.0),
         SettingsStore::open_existing(&path),
     ] {
         assert!(matches!(result, Err(SettingsOpenError::Missing)));
@@ -298,7 +298,7 @@ fn cli_opens_neither_create_nor_upgrade() {
         .execute_batch("CREATE TABLE t (x INTEGER);")
         .unwrap();
     for result in [
-        SettingsStore::open_read_only(&path),
+        SettingsStore::open_read_only(&path).map(|ro| ro.0),
         SettingsStore::open_existing(&path),
     ] {
         assert!(
@@ -327,7 +327,9 @@ fn read_only_open_cannot_write() {
     let mut ro = SettingsStore::open_read_only(&path).unwrap();
     assert!(!ro.created());
     assert!(ro.read_all().unwrap().vocabulary_terms.is_empty());
-    let err = ro.write(device(), |w| w.put_vocabulary_term("x", "V"));
+    // 바깥에서는 `write` 를 부를 수 없다(`ReadOnlySettingsStore` 의 compile_fail 문서 시험). 안쪽 연결도
+    // 읽기 전용으로 열렸는지 본다.
+    let err = ro.0.write(device(), |w| w.put_vocabulary_term("x", "V"));
     assert!(err.is_err());
 
     let mut rw = SettingsStore::open_existing(&path).unwrap();
@@ -865,7 +867,7 @@ fn newer_schema_with_a_leftover_wal_is_left_alone() {
 
     for result in [
         SettingsStore::open(&path),
-        SettingsStore::open_read_only(&path),
+        SettingsStore::open_read_only(&path).map(|ro| ro.0),
         SettingsStore::open_existing(&path),
     ] {
         assert!(

@@ -21,9 +21,10 @@ pub use records::{
 };
 pub use schema::SCHEMA_VERSION;
 pub use settings::{
-    SETTINGS_CHANGE_KEEP, SETTINGS_DB_FILE, SETTINGS_SCHEMA_VERSION, SettingsChange,
-    SettingsDocument, SettingsOpenError, SettingsProfile, SettingsReplacement, SettingsSnapshot,
-    SettingsStore, SettingsVocabularyTerm, SettingsWrite, position_between, positions_between,
+    ReadOnlySettingsStore, SETTINGS_CHANGE_KEEP, SETTINGS_DB_FILE, SETTINGS_SCHEMA_VERSION,
+    SettingsChange, SettingsDocument, SettingsOpenError, SettingsProfile, SettingsReplacement,
+    SettingsSnapshot, SettingsStore, SettingsVocabularyTerm, SettingsWrite, position_between,
+    positions_between,
 };
 pub use store::Store;
 pub use types::{

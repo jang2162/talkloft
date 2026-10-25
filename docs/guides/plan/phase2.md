@@ -8,7 +8,7 @@
 
 | 영역 | MVP | 2단계 |
 | --- | --- | --- |
-| 플랫폼 | 데스크톱 (macOS, Windows) | macOS, Windows, (Linux), iOS, Android |
+| 플랫폼 | 데스크톱 (macOS) | macOS, Windows, (Linux), iOS, Android |
 | 모델 실행 | STT 로컬, LLM 로컬 또는 프론티어 API | 로컬, 내 추론 서버(통합 처리 포함), 사용자 API 키 중 선택 |
 | 언어 | 한국어 + 영어 | 언어 팩 방식으로 다국어, 혼용 언어 쌍 설정 |
 | 기기 간 연동 | 없음 | 셀프 호스팅 서버로 사전·프로필·기록 동기화 |
@@ -189,6 +189,8 @@ MVP부터 핵심 로직을 Tauri와 독립된 코어 크레이트로 만들어 �
 5. Android IME: 서버·API 제공자 기본, 소형 로컬 STT 선택.
 6. iOS 키보드: 본 앱 녹음 흐름 프로토타입 검증 후 본 개발.
 7. 다국어 언어 팩: 한국어·영어 팩을 기준 형식으로 공개하고 기여 가이드 작성.
+
+Windows 데스크톱 지원도 2단계에서 한다([D-40](../../adr/d-40-defer-windows-support.md)). 모바일 앱(Android IME, iOS 키보드)과 함께 하고, 데스크톱 배포판의 Windows 설치 파일은 그 뒤에 낸다. 할 일은 D-40 「확인할 것」에 있다: CI의 Windows 링크와 시험, Windows 수동 확인, Vulkan 기본과 CUDA 비교, Windows 기본 녹음 키(D-31), 평가 세트로 macOS와 결과 비교.
 
 MVP에서 미리 준비할 것 (나중에 다시 만들지 않도록). 모두 설계에 반영했다:
 

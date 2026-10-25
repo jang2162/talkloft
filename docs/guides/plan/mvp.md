@@ -14,13 +14,13 @@
 
 ## 범위
 
-MVP는 macOS·Windows 데스크톱에서 "음성 인식 → 후처리 → 입력"만 다룬다([D-01](../../adr/d-01-mvp-platform.md)). 모바일, 다국어, 기기 간 동기화, BYO API는 [2단계 확장 계획](phase2.md)에서 다룬다.
+MVP는 macOS 데스크톱에서 "음성 인식 → 후처리 → 입력"만 다룬다([D-01](../../adr/d-01-mvp-platform.md), [D-40](../../adr/d-40-defer-windows-support.md)). Windows 데스크톱은 9단계 뒤 [2단계 확장 계획](phase2.md)의 모바일 앱과 함께 지원한다. 모바일, 다국어, 기기 간 동기화, BYO API도 2단계에서 다룬다.
 
 | 구분 | 항목 |
 | --- | --- |
 | 포함 | 전역 단축키 녹음(VoiceInk 방식 동작 4가지, 프로필 전용 단축키), 로컬 STT, 개발 용어 사전 치환, LLM 정리(로컬 또는 프론티어 API), 앱별 프로필, 현재 앱에 자동 입력, 로컬 기록 |
 | 포함 (후속) | 플로팅 UI 미리보기·부분 편집([설계](../design/floating-ui.md)), 선택 텍스트 맥락과 음성 명령 편집([설계](../design/selection-context.md)), 수정 로그 기반 개인화, 플레이그라운드(에이전트로 보정 과정 확인·프롬프트 조절, [설계](../design/playground.md)), 사용 통계 대시보드([설계](../design/stats-dashboard.md)) |
-| 제외 | 번역, 검색, 결제 (모바일·다국어·계정 연동·다른 사용자 지원은 2단계) |
+| 제외 | 번역, 검색, 결제 (Windows·모바일·다국어·계정 연동·다른 사용자 지원은 2단계) |
 
 ## 참고 서비스 분석: Typeless
 
@@ -256,6 +256,8 @@ Handy와 같은 Rust(Tauri) 백엔드 + React·TypeScript 설정 UI 스택으로
 ## 단계별 로드맵
 
 각 단계는 앞 단계가 평가 세트에서 개선을 보인 뒤 진행한다. 수정 로그 수집은 1단계부터 넣어 둔다.
+
+1~9단계는 macOS만 대상으로 한다. 완료 조건·수동 확인·평가에 Windows를 넣지 않는다. Windows 지원은 9단계 뒤 [2단계](phase2.md)의 모바일 앱과 함께 한다([D-40](../../adr/d-40-defer-windows-support.md)). 이미 있는 Windows 코드와 설계는 그대로 두고, CI가 Windows 컴파일만 확인한다.
 
 1. 기본 앱: core 크레이트와 데스크톱 셸 골격, 첫 실행 안내([D-23](../design/onboarding.md))와 모델 받기([D-22](../design/models.md)), `talkloft` CLI(`eval`, 읽기 전용 `traces`), 트레이스 기록, Handy에서 가져온 모듈과 transcribe-cpp로 녹음·VAD·whisper-large-v3-turbo 전사, 단축키와 붙여넣기, 녹음 상태와 프로필을 보여 주는 플로팅 알약 UI, 수정 로그 저장, VAD 조각 스트리밍 전사 적용.
 2. 용어 처리: LLM 복원 프롬프트와 정규식 치환 사전을 먼저 적용하고, `ko` 고정과 STT 용어 힌트는 평가 세트로 효과를 확인한 뒤 넣는다.

@@ -1,12 +1,12 @@
 # 결정 로그
 
-결정 항목 39개 중 35개가 확정됐다(D-03은 임시 확정). D-17~D-20은 후속 기능이다. D-27~D-35는 구현 1단계에서 나온 사용자 결정, D-36은 구현 1단계의 설정 DB 작업에서, D-37은 첫 수동 확인에서 정한 작은 결정, D-38은 수동 확인을 기다리던 사용자 결정(녹음 알약 창의 종류), D-39는 받아쓰기 기록에서 찾은 STT 문제(Whisper가 받아쓴 `Glossary`)로 정한 결정으로 앞 결정을 보완하거나 일부 대체한다. 남은 것 중 D-05~D-07, D-13은 평가 세트(D-14)로 구현 1단계에서 정한다. 결정은 이 표에 한 줄로 남기고, 근거는 ID별 문서에 적는다.
+결정 항목 40개 중 36개가 확정됐다(D-03은 임시 확정). D-17~D-20은 후속 기능이다. D-27~D-35는 구현 1단계에서 나온 사용자 결정, D-36은 구현 1단계의 설정 DB 작업에서, D-37은 첫 수동 확인에서 정한 작은 결정, D-38은 수동 확인을 기다리던 사용자 결정(녹음 알약 창의 종류), D-39는 받아쓰기 기록에서 찾은 STT 문제(Whisper가 받아쓴 `Glossary`)로 정한 결정, D-40은 Windows 지원 시점을 옮긴 사용자 결정으로 앞 결정을 보완하거나 일부 대체한다. 남은 것 중 D-05~D-07, D-13은 평가 세트(D-14)로 구현 1단계에서 정한다. 결정은 이 표에 한 줄로 남기고, 근거는 ID별 문서에 적는다.
 
 상태: 미결 → 검토 중 → 확정. 확정된 결정을 바꿀 때는 새 ID로 결정을 추가하고 기존 문서에 "대체됨"을 적는다.
 
 | ID | 결정 항목 | 상태 | 결론 | 선택지·판단 기준 |
 | --- | --- | --- | --- | --- |
-| [D-01](d-01-mvp-platform.md) | MVP 대상 플랫폼 | 확정 | macOS(Apple Silicon)와 Windows(NVIDIA GPU)를 처음부터 함께 지원 | 텍스트 입력, 권한, GPU 가속을 두 OS에서 모두 검증해야 함 |
+| [D-01](d-01-mvp-platform.md) | MVP 대상 플랫폼 | 확정, D-40으로 일부 대체 | macOS(Apple Silicon)와 Windows(NVIDIA GPU)를 지원. 지원 시점은 D-40(Windows는 9단계 뒤) | 텍스트 입력, 권한, GPU 가속을 두 OS에서 모두 검증해야 함 |
 | [D-02](d-02-doc-structure.md) | 설계 문서 관리 | 확정, D-26으로 일부 대체 | 설계 문서는 이 저장소 `docs/`에서 관리, Claude Docs 기획서는 원본으로 동결. 경로는 D-26 | |
 | [D-03](d-03-hardware.md) | 기준 하드웨어 사양 | 임시 확정 | macOS Apple Silicon 메모리 16GB 이상, Windows NVIDIA VRAM 8GB 이상 + RAM 16GB 이상. D-05·D-06 뒤 재검토 | |
 | [D-04](d-04-handy-reuse.md) | Handy 부품 사용 방식 | 확정 | `transcribe-cpp`는 crates.io 버전 고정, 녹음·VAD·엔진 격리 모듈은 Handy에서 core로 복사 | |
@@ -26,7 +26,7 @@
 | [D-18](d-18-stats-dashboard.md) | 사용 통계 대시보드 (후속) | 확정 | 사용량·절약 시간·품질·속도·비용을 로컬 기록에서 계산, 앱 통계 탭·`talkloft stats`·MCP로 제공 ([설계](../guides/design/stats-dashboard.md)) | |
 | [D-19](d-19-floating-ui.md) | 플로팅 UI와 미리보기 편집 (후속) | 확정 | 녹음 알약에 프로필 표시, 프로필별 `auto`/`preview`/`preview_on_change`, 문장 조각 단위 고치기·원문 되돌리기·다시 말하기 ([설계](../guides/design/floating-ui.md)) | |
 | [D-20](d-20-selection-context.md) | 선택 텍스트 맥락과 명령 편집 (후속) | 확정 | 녹음 시작 때 선택 텍스트를 읽어 맥락으로 사용, `edit_selection` 단축키는 선택 텍스트를 말로 고치는 명령 방식 ([설계](../guides/design/selection-context.md)) | |
-| [D-21](d-21-workspace.md) | 저장소와 크레이트 구조 | 확정 | 라이브러리 10개 + 실행 파일 2개(`talkloft-app`, `talkloft` CLI). core는 OS·UI를 모르고 trait으로 구현을 주입받음. Handy 코드는 출처 기록과 함께 audio·engine·platform에 복사 ([설계](../guides/design/workspace.md)). 라이선스 MIT | |
+| [D-21](d-21-workspace.md) | 저장소와 크레이트 구조 | 확정, D-40으로 일부 대체 | 라이브러리 10개 + 실행 파일 2개(`talkloft-app`, `talkloft` CLI). core는 OS·UI를 모르고 trait으로 구현을 주입받음. Handy 코드는 출처 기록과 함께 audio·engine·platform에 복사 ([설계](../guides/design/workspace.md)). 라이선스 MIT | |
 | [D-22](d-22-models.md) | 모델 관리 | 확정 | 카탈로그를 실행 파일에 내장, Hugging Face 고정 리비전에서 받아 sha256 검증, 앱·CLI가 같은 모델 폴더 사용, 시작 때 준비 운전 ([설계](../guides/design/models.md)) | |
 | [D-23](d-23-onboarding.md) | 첫 실행 안내 | 확정 | 데이터 흐름 안내 → 권한(마이크·접근성) → 마이크 → 모델 받기 → 단축키 연습 → LLM → 프로필 → 다른 앱에서 해 보기, 건너뛴 항목은 트레이 "준비 상태"로 ([설계](../guides/design/onboarding.md)) | |
 | [D-24](d-24-logging.md) | 로그와 진단 정보 | 확정 | 로그에는 ID·시간·오류 같은 메타데이터만, 내용은 기록 DB에만. 시간 제한 내용 디버그 모드, 누출 시험, 수동 진단 정보 내보내기 ([설계](../guides/design/logging.md)) | |
@@ -45,3 +45,4 @@
 | [D-37](d-37-accessibility-granted-while-running.md) | 실행 중에 켠 접근성 권한 | 확정 | `AXIsProcessTrusted()`가 거짓이면 「설정 열기」를 누른 뒤에만 능동 키 탭 생성으로 한 번 더 확인(키 보내기는 쓰지 않음), 권한 단계는 단축키 감시가 돌 때만 넘기고 아니면 「앱 다시 시작」, 다시 켠 실행은 기록 없는 첫 단계부터 ([설계](../guides/design/onboarding.md)) | D-23 보완. 탭 판정이 실행 중 권한을 잡는지·요청 창이 뜨는지는 수동 확인 |
 | [D-38](d-38-macos-accessory-pill-full-screen.md) | macOS 녹음 알약과 다른 앱의 전체 화면 | 확정 | macOS 활성화 정책은 늘 Accessory(`Info.plist` `LSUIElement` + `run` 앞 `set_activation_policy`), 알약은 `CanJoinAllSpaces`·`FullScreenAuxiliary` + 창 레벨 1000, 활성화하지 않는 일반 창 그대로. 사람이 연 창은 열 때 앞으로. `NSPanel`은 5단계 미리보기 패널 때 ([설계](../guides/design/floating-ui.md)) | D-19·D-11 보완. 대가는 Dock 아이콘·메뉴 막대·Cmd+Tab 항목 없음, 알약이 메뉴 막대·Dock·시스템 대화 상자를 가림. 포커스·Dock·트레이 창·복사 붙여넣기는 수동 확인 |
 | [D-39](d-39-whisper-no-stt-vocabulary.md) | Whisper와 STT 용어 목록 | 확정 | 모델 계열이 Whisper면 사전 용어 목록을 STT에 넘기지 않음(문맥 프롬프트는 넘김, 정리 프롬프트의 용어는 그대로, 다른 STT는 그대로). 사용자 설정은 바꾸지 않고 모델 능력으로 다룸. 트레이스의 용어 길이·해시는 실제로 실은 것, 평가 캐시 형식 4 ([설계](../guides/design/providers.md)) | D-04 보완, D-20 보완. 근거는 transcribe.cpp가 용어를 ` Glossary: …`로 Whisper 앞 문맥에 넣는 것과 합성 음성 대조 실험. 대가는 Whisper 출력의 영어 철자를 사전 치환에 기댐. 사람 목소리로 다시 확인 |
+| [D-40](d-40-defer-windows-support.md) | Windows 지원 시점 | 확정 | MVP 로드맵 1~9단계는 macOS만 대상, Windows 지원은 9단계 뒤 모바일 앱과 함께. 있는 Windows 코드·설계는 지우지 않고 확인·완료 조건에서만 뺌. CI Windows 잡은 링크 없는 fmt·clippy만(코디네이터 판단, `cargo test`의 `vulkan-1.lib` 링크 실패와 시험은 Windows 지원 단계에서) ([설계](../guides/plan/mvp.md)) | D-01 일부 대체, D-21 일부 대체(CI). 대가는 Windows 코드가 시험 없이 컴파일만 확인되고 Windows 전용 확인 항목이 그 단계까지 열려 있음 |

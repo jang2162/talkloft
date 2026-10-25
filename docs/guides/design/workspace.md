@@ -174,10 +174,11 @@ CLI 설치: 앱 설정 창의 "CLI 설치"가 macOS에서는 앱 번들 안의 `
 
 | 대상 | 실행 환경 | 내용 |
 | --- | --- | --- |
-| 전 크레이트 공통 | macOS(Apple Silicon), Windows | `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test --workspace`. `--all-features`는 쓰지 않는다(engine의 `cuda`가 Windows에서 CUDA 툴킷을 요구한다). Windows 잡은 Vulkan SDK를 판 고정으로 깐다 |
+| 전 크레이트 공통 | macOS(Apple Silicon) | `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test --workspace`. `--all-features`는 쓰지 않는다(engine의 `cuda`가 Windows에서 CUDA 툴킷을 요구한다) |
+| 전 크레이트 컴파일 | Windows | 링크하지 않는 `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`만. `cargo test`와 링크(`vulkan-1.lib`를 찾지 못해 실패한다)는 Windows 지원 단계에서 다시 켠다([D-40](../../adr/d-40-defer-windows-support.md)). 빌드 스크립트가 쓰는 Vulkan SDK를 판 고정으로 깐다 |
 | core·config·store·eval | Linux (빠른 확인용) | 위와 같음. OS 연동 크레이트는 제외 |
 | UI | macOS | `pnpm typecheck`, `pnpm lint`, `pnpm test`, tauri-specta 생성 파일 일치 확인(위 「데스크톱 UI」) |
-| 엔진 연기 시험 | macOS, Windows | 작은 공개 모델(whisper-tiny)과 transcribe.cpp 예제 음성으로 `talkloft eval` 한 번. 모델은 CI 캐시 |
+| 엔진 연기 시험 | macOS (Windows는 Windows 지원 단계, D-40) | 작은 공개 모델(whisper-tiny)과 transcribe.cpp 예제 음성으로 `talkloft eval` 한 번. 모델은 CI 캐시 |
 | 플랫폼 연동 | 수동 | 붙여넣기 영수증, 선택 텍스트, 포커스 처리는 대상 앱 목록으로 사람이 확인(D-11 검증 목록) |
 
 - core 단위 시험은 가짜 제공자(정해진 응답·지연·오류를 내는 `SttProvider`, `LlmProvider`)로 체인, 폴백, 출력 검사, 프롬프트 조립을 확인한다. 모델과 네트워크 없이 돈다.

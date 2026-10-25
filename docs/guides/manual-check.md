@@ -137,7 +137,7 @@ $TALKLOFT settings undo <기록 ID> --yes                             # 되돌�
 
 ## Windows
 
-같은 목록을 반복한다. 서명 스크립트는 없다.
+Windows 지원 단계([D-40](../adr/d-40-defer-windows-support.md))에서 한다. MVP 로드맵 1~9단계에서는 이 절을 돌리지 않는다. 그때 위 목록을 같은 방식으로 반복한다. 서명 스크립트는 없다.
 
 ```bash
 pnpm install

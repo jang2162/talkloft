@@ -1,6 +1,6 @@
 # D-21 저장소와 크레이트 구조
 
-- 상태: 확정 (2026-10-10)
+- 상태: 확정 (2026-10-10). 「결정」의 CI 줄 가운데 Windows에서 test를 돌린다는 부분은 [D-40](d-40-defer-windows-support.md)으로 대체됨(Windows 잡은 Windows 지원 단계까지 fmt·clippy만)
 - 설계: [docs/guides/design/workspace.md](../guides/design/workspace.md)
 
 ## 결정

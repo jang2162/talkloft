@@ -13,33 +13,42 @@ env:
 
 jobs:
   rust:
-    name: rust (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    name: rust (macos-latest)
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
       # 인자 없이 부르면 rust-toolchain.toml 의 버전과 컴포넌트를 설치한다.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      # Windows x86_64 의 talkloft-engine 은 transcribe-cpp 를 Vulkan 으로 빌드한다(workspace.md 「공통 규칙」).
-      # transcribe-cpp-sys 의 cmake 빌드가 Vulkan SDK(헤더·로더·glslc)를 찾으므로 SDK 를 판 고정으로 깐다.
-      # GPU 없는 러너라 실행 때는 CPU 백엔드로 떨어진다. 그래도 엔진이 vulkan-1.dll 을 찾으므로 런타임도 깐다.
       # macOS 는 Metal 라이브러리를 실행 파일에 넣어(GGML_METAL_EMBED_LIBRARY) 따로 깔 것이 없다.
       # cmake 는 GitHub 의 macOS·Windows 이미지에 들어 있다.
-      - if: runner.os == 'Windows'
-        uses: jakoch/install-vulkan-sdk-action@37effcfa045411f8bfbbda26df2fd1b3bf3436fa # v1.6.0
-        with:
-          vulkan_version: 1.4.341.1
-          install_runtime: true
-          cache: true
       - run: cargo fmt --all --check
       # --all-features 를 쓰지 않는다: talkloft-engine 의 `cuda` 가 Windows 에서 CUDA 툴킷을 요구한다.
       # 다른 크레이트에는 기능 플래그가 없어, 기본 기능이 `cuda` 를 뺀 전부다. clippy 와 test 가 같은 기능으로 돈다.
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+
+  # Windows 는 MVP 로드맵 뒤에 지원한다(D-40). 그때까지 Windows 분기가 컴파일되는지만 본다.
+  # clippy 는 빌드 스크립트는 돌리지만 실행 파일·시험을 링크하지 않는다. cargo test 의 링크는
+  # vulkan-1.lib 를 찾지 못해 실패하므로(LNK1181) 시험과 함께 Windows 지원 단계에서 다시 켠다.
+  rust-windows:
+    name: rust (windows-latest, check only)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      # Windows x86_64 의 talkloft-engine 은 transcribe-cpp 를 Vulkan 으로 빌드한다(workspace.md 「공통 규칙」).
+      # transcribe-cpp-sys 의 cmake 빌드가 Vulkan SDK(헤더·로더·glslc)를 찾으므로 링크하지 않는 검사에도
+      # SDK 를 판 고정으로 깐다. 런타임은 시험을 다시 켤 때 엔진이 vulkan-1.dll 을 찾는 데 쓴다.
+      - uses: jakoch/install-vulkan-sdk-action@37effcfa045411f8bfbbda26df2fd1b3bf3436fa # v1.6.0
+        with:
+          vulkan_version: 1.4.341.1
+          install_runtime: true
+          cache: true
+      - run: cargo fmt --all --check
+      # --all-features 를 쓰지 않는 이유는 rust 잡의 주석과 같다(`cuda` 가 CUDA 툴킷을 요구한다).
+      - run: cargo clippy --workspace --all-targets -- -D warnings
 
   # OS 연동이 없는 크레이트만 빠르게 확인한다(workspace.md 「테스트와 CI」).
   rust-linux:

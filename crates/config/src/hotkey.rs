@@ -26,7 +26,7 @@ pub enum HotkeyMode {
 /// `keys`가 없으면 자리는 있지만 아직 지정하지 않은 단축키다(`edit_selection: { keys: null }`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HotkeyBinding {
-    /// handy-keys 표기(`right_option`, `ctrl+alt+space` 등).
+    /// 설정 파일 표기(좌우는 앞: `right_option`). handy-keys 표기(`option_right`)로는 talkloft-platform 이 옮긴다.
     pub keys: Option<String>,
     pub mode: HotkeyMode,
 }
@@ -65,7 +65,7 @@ pub struct HotkeyOrigin {
     pub path: KeyPath,
 }
 
-/// 실제로 등록할 단축키 하나. `keys`는 파일에 적힌 표기 그대로다(handy-keys에 넘긴다).
+/// 실제로 등록할 단축키 하나. `keys`는 파일에 적힌 표기 그대로다(talkloft-platform 이 handy-keys 표기로 옮겨 넘긴다).
 ///
 /// 「단축키 없음」(`null`, `{ keys: null }`), 꺼진 프로필, 기기별 덮어쓰기는 이미 풀려 있다.
 /// 목록은 `HotkeysConfig::registered`와 `ConfigSet::hotkeys`가 만든다.
@@ -102,49 +102,301 @@ pub enum KeysError {
     EmptyPart,
     #[error("같은 키가 단축키 표기에 두 번 나온다")]
     Repeated,
+    #[error("수정 키가 아닌 키가 둘 이상이다. 단축키에는 수정 키 밖의 키를 하나만 쓴다")]
+    TwoKeys,
+    #[error("`fn`은 좌우를 가르지 않는다. `fn`으로 쓴다")]
+    SidedFn,
+    #[error(
+        "`plus`라는 키 이름은 없다(`+`는 칸을 나누는 기호다). 숫자 자판의 +는 `keypadplus`, 본 자판의 +는 `shift+equal`로 쓴다"
+    )]
+    Plus,
+}
+
+/// 수정 키 묶음. 좌우가 있는 키는 같은 묶음이다(handy-keys `Modifiers`의 묶음과 같다).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ModifierGroup {
+    Cmd,
+    Ctrl,
+    Alt,
+    Shift,
+    Fn,
+}
+
+impl ModifierGroup {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Cmd => "cmd",
+            Self::Ctrl => "ctrl",
+            Self::Alt => "alt",
+            Self::Shift => "shift",
+            Self::Fn => "fn",
+        }
+    }
+}
+
+/// 수정 키의 좌우. `Either`는 좌우를 가르지 않은 표기(`alt`)라 어느 쪽 키에도 맞는다(handy-keys
+/// `Modifiers::matches`). 한 표기에 왼쪽과 오른쪽이 둘 다 있으면 handy-keys도 좌우 없는 것으로 읽는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Either,
+    Left,
+    Right,
+}
+
+impl Side {
+    /// 두 표기가 한 번의 누름에 함께 맞을 수 있는가. 왼쪽과 오른쪽을 동시에 누르는 것은 치지 않는다.
+    fn meets(self, other: Self) -> bool {
+        self == Self::Either || other == Self::Either || self == other
+    }
+}
+
+/// 단축키 표기 하나를 읽은 것. 겹침 검사가 쓴다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Chord {
+    /// 묶음 순서로 정렬돼 있고 묶음마다 하나다.
+    modifiers: Vec<(ModifierGroup, Side)>,
+    key: Option<String>,
+}
+
+/// 두 단축키가 어떻게 겹치는가.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Overlap {
+    /// 한 번의 누름에 둘이 함께 맞는다(같은 표기이거나, 좌우 없는 수정 키가 좌우 지정 키에도 맞는다).
+    Same,
+    /// 수정 키만 쓴 단축키가 다른 단축키를 누르는 도중에 먼저 맞는다(`right_option`과 `right_option+e`).
+    Prefix,
+}
+
+impl Chord {
+    pub(crate) fn parse(keys: &str) -> Result<Self, KeysError> {
+        let keys = keys.trim();
+        if keys.is_empty() {
+            return Err(KeysError::Empty);
+        }
+        let mut modifiers: Vec<(ModifierGroup, Side)> = Vec::new();
+        let mut key = None;
+        for part in keys.split('+') {
+            let part = part.trim().to_lowercase();
+            if part.is_empty() {
+                return Err(KeysError::EmptyPart);
+            }
+            match modifier(&part) {
+                Some((ModifierGroup::Fn, side)) if side != Side::Either => {
+                    return Err(KeysError::SidedFn);
+                }
+                Some((group, side)) => match modifiers.iter_mut().find(|(g, _)| *g == group) {
+                    Some((_, seen)) if *seen == side => return Err(KeysError::Repeated),
+                    // 왼쪽과 오른쪽, 또는 좌우 없는 것과 한쪽: handy-keys는 비트를 합쳐 좌우 없는 것으로 읽는다.
+                    Some((_, seen)) => *seen = Side::Either,
+                    None => modifiers.push((group, side)),
+                },
+                None if part == "plus" => return Err(KeysError::Plus),
+                None => {
+                    let name = canonical_key(&part).to_owned();
+                    match &key {
+                        Some(seen) if *seen == name => return Err(KeysError::Repeated),
+                        Some(_) => return Err(KeysError::TwoKeys),
+                        None => key = Some(name),
+                    }
+                }
+            }
+        }
+        modifiers.sort_by_key(|(group, _)| *group);
+        Ok(Self { modifiers, key })
+    }
+
+    /// `self`와 `other`가 함께 눌릴 수 있으면 그 꼴. 왼쪽과 오른쪽을 동시에 누르는 것은 치지 않는다.
+    pub(crate) fn overlap(&self, other: &Self) -> Option<Overlap> {
+        if self.key.is_some() && other.key.is_some() {
+            return (self.key == other.key && self.same_modifiers(other)).then_some(Overlap::Same);
+        }
+        if self.key.is_none() && other.key.is_none() && self.same_modifiers(other) {
+            return Some(Overlap::Same);
+        }
+        // 수정 키만 쓴 쪽은 수정 키를 누르는 순간 맞는다(handy-keys는 수정 키 이벤트로 그 단축키를 누른다). 다른
+        // 단축키의 수정 키를 그 쪽 수정 키부터 누르면 먼저 맞고, 키를 마저 눌러도 떼어지지 않는다. 짧은 쪽이 좌우를
+        // 정했고 긴 쪽이 좌우를 쓰지 않았으면(`right_option`과 `ctrl+alt+e`) 긴 쪽을 반대쪽 키로 누르면 되므로 치지
+        // 않는다 — macOS 기본 녹음 단축키가 `right_option`이라 이것까지 알리면 흔한 조합이 모두 걸린다.
+        let self_first = match (&self.key, &other.key) {
+            (None, None) => self.modifiers.len() <= other.modifiers.len(),
+            (key, _) => key.is_none(),
+        };
+        let (short, long) = if self_first {
+            (self, other)
+        } else {
+            (other, self)
+        };
+        let covered = short.modifiers.iter().all(|(group, side)| {
+            long.modifiers
+                .iter()
+                .any(|(g, s)| g == group && (*side == Side::Either || side == s))
+        });
+        (short.key.is_none() && covered).then_some(Overlap::Prefix)
+    }
+
+    /// 수정 키가 아닌 키의 정규 이름.
+    pub(crate) fn key(&self) -> Option<&str> {
+        self.key.as_deref()
+    }
+
+    pub(crate) fn has_fn(&self) -> bool {
+        self.modifiers
+            .iter()
+            .any(|(group, _)| *group == ModifierGroup::Fn)
+    }
+
+    fn same_modifiers(&self, other: &Self) -> bool {
+        self.modifiers.len() == other.modifiers.len() && self.within(other)
+    }
+
+    /// `self`의 수정 키가 모두 `other`에도 있고 좌우가 맞는다.
+    fn within(&self, other: &Self) -> bool {
+        self.modifiers.iter().all(|(group, side)| {
+            other
+                .modifiers
+                .iter()
+                .any(|(g, s)| g == group && side.meets(*s))
+        })
+    }
+}
+
+impl fmt::Display for Chord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut first = true;
+        let mut sep = |f: &mut fmt::Formatter<'_>| {
+            let result = if first { Ok(()) } else { f.write_str("+") };
+            first = false;
+            result
+        };
+        for (group, side) in &self.modifiers {
+            sep(f)?;
+            match side {
+                Side::Either => write!(f, "{}", group.name())?,
+                Side::Left => write!(f, "left_{}", group.name())?,
+                Side::Right => write!(f, "right_{}", group.name())?,
+            }
+        }
+        if let Some(key) = &self.key {
+            sep(f)?;
+            f.write_str(key)?;
+        }
+        Ok(())
+    }
 }
 
 /// 같은 키를 다르게 쓴 표기를 하나로 모은다: 소문자, 별칭 통일, `+` 조합은 순서 무시.
 ///
-/// handy-keys 표기 전체 명세를 이 크레이트가 알지 못하므로 별칭은 확실한 것만 둔다.
-/// macOS의 option과 Windows의 alt는 같은 물리 키라 같은 이름으로 모은다.
+/// 별칭은 handy-keys 0.3.4가 같은 키로 읽는 이름(`Modifiers::parse_single`, `Key::from_str`)을 따른다. 설정 표기의
+/// 좌우 접두(`right_option`)와 handy-keys 표기의 좌우 접미(`option_right`, `ropt`)를 모두 읽는다. macOS의 option과
+/// Windows의 alt, macOS의 cmd와 Windows 키는 같은 물리 키라 같은 이름으로 모은다. platform의
+/// `config_aliases_agree_with_handy_keys` 시험이 여기서 같다고 보는 짝이 handy-keys에서도 같은지 본다.
+/// handy-keys가 읽지 못하는 것이 확실한 표기(키가 둘, 좌우를 붙인 `fn`, `plus`)는 오류다. 그 밖의 모르는 이름은
+/// 등록(platform)이 알린다.
 pub fn canonical_keys(keys: &str) -> Result<String, KeysError> {
-    let keys = keys.trim();
-    if keys.is_empty() {
-        return Err(KeysError::Empty);
-    }
-    let mut parts = Vec::new();
-    for part in keys.split('+') {
-        let part = part.trim().to_lowercase();
-        if part.is_empty() {
-            return Err(KeysError::EmptyPart);
-        }
-        parts.push(canonical_part(&part));
-    }
-    parts.sort();
-    let before = parts.len();
-    parts.dedup();
-    if parts.len() != before {
-        return Err(KeysError::Repeated);
-    }
-    Ok(parts.join("+"))
+    Chord::parse(keys).map(|chord| chord.to_string())
 }
 
-fn canonical_part(part: &str) -> String {
-    let (side, name) = match part.split_once('_') {
-        Some((side @ ("left" | "right"), name)) => (Some(side), name),
-        _ => (None, part),
+/// 수정 키 이름이면 그 묶음과 좌우. handy-keys가 읽는 이름과 설정 표기의 좌우 접두(`right_option`)를 받는다.
+fn modifier(part: &str) -> Option<(ModifierGroup, Side)> {
+    if part == "altgr" {
+        return Some((ModifierGroup::Alt, Side::Right));
+    }
+    let group = |name: &str| match name {
+        "cmd" | "command" | "meta" | "super" | "win" | "windows" => Some(ModifierGroup::Cmd),
+        "ctrl" | "control" => Some(ModifierGroup::Ctrl),
+        "opt" | "option" | "alt" => Some(ModifierGroup::Alt),
+        "shift" => Some(ModifierGroup::Shift),
+        "fn" | "function" => Some(ModifierGroup::Fn),
+        _ => None,
     };
-    let name = match name {
-        "option" | "opt" => "alt",
-        "command" => "cmd",
-        "control" => "ctrl",
+    if let Some(group) = group(part) {
+        return Some((group, Side::Either));
+    }
+    // 설정 표기 `right_option`, handy-keys 표기 `option_right`·`optionright`.
+    for (side, prefix, suffix) in [
+        (Side::Left, "left_", "left"),
+        (Side::Right, "right_", "right"),
+    ] {
+        let name = part.strip_prefix(prefix).or_else(|| {
+            part.strip_suffix(suffix)
+                .map(|name| name.strip_suffix('_').unwrap_or(name))
+        });
+        if let Some(group) = name.and_then(group) {
+            return Some((group, side));
+        }
+    }
+    // handy-keys 표기 `lcmd`·`ropt`. `lsuper`·`rwin`은 handy-keys가 읽지 않는다.
+    let short = |name: &str| match name {
+        "cmd" | "command" => Some(ModifierGroup::Cmd),
+        "ctrl" | "control" => Some(ModifierGroup::Ctrl),
+        "opt" | "option" | "alt" => Some(ModifierGroup::Alt),
+        "shift" => Some(ModifierGroup::Shift),
+        _ => None,
+    };
+    if let Some(group) = part.strip_prefix('l').and_then(short) {
+        return Some((group, Side::Left));
+    }
+    part.strip_prefix('r')
+        .and_then(short)
+        .map(|group| (group, Side::Right))
+}
+
+/// 수정 키가 아닌 키의 별칭을 handy-keys `Key::from_str`의 한 이름으로 모은다. 모르는 이름은 그대로 둔다.
+fn canonical_key(name: &str) -> &str {
+    match name {
+        "num0" => "0",
+        "num1" => "1",
+        "num2" => "2",
+        "num3" => "3",
+        "num4" => "4",
+        "num5" => "5",
+        "num6" => "6",
+        "num7" => "7",
+        "num8" => "8",
+        "num9" => "9",
+        "return" => "enter",
         "esc" => "escape",
+        // handy-keys의 `delete`는 지우기(backspace) 키다. 앞으로 지우기는 `forwarddelete`·`del`이다.
+        "backspace" => "delete",
+        "del" => "forwarddelete",
+        "ins" => "insert",
+        "break" => "pause",
+        "leftarrow" => "left",
+        "rightarrow" => "right",
+        "uparrow" => "up",
+        "downarrow" => "down",
+        "-" => "minus",
+        "=" | "equals" => "equal",
+        "[" => "leftbracket",
+        "]" => "rightbracket",
+        "\\" => "backslash",
+        ";" => "semicolon",
+        "'" => "quote",
+        "," => "comma",
+        "." => "period",
+        "/" => "slash",
+        "`" | "backtick" => "grave",
+        "§" => "section",
+        "¥" | "jisyen" => "yen",
+        "jiseisu" | "英数" => "eisu",
+        "jiskana" | "かな" => "kana",
+        "keypad." => "keypaddecimal",
+        "keypad*" => "keypadmultiply",
+        "keypad/" => "keypaddivide",
+        "keypad-" => "keypadminus",
+        "keypad=" => "keypadequals",
+        "keypad," => "keypadcomma",
+        "caps" => "capslock",
+        "scroll" => "scrolllock",
+        "prtsc" | "sysrq" => "printscreen",
+        "menu" | "apps" | "application" => "contextmenu",
+        "leftclick" | "lmb" | "mouse1" => "mouseleft",
+        "rightclick" | "rmb" | "mouse2" => "mouseright",
+        "middleclick" | "mmb" | "mouse3" => "mousemiddle",
+        "mouse4" | "back" | "xbutton1" => "mousex1",
+        "mouse5" | "forward" | "xbutton2" => "mousex2",
+        "voice" | "globe" => "dictation",
         other => other,
-    };
-    match side {
-        Some(side) => format!("{side}_{name}"),
-        None => name.to_owned(),
     }
 }
 
@@ -198,27 +450,10 @@ enum ModifierKind {
 
 /// 수정 키 이름이면 그 종류. 설정 표기는 좌우를 앞에 쓰고(`right_option`), handy-keys 표기는 뒤에 쓴다(`option_right`).
 fn modifier_kind(part: &str) -> Option<ModifierKind> {
-    let name = match part.split_once('_') {
-        Some(("left" | "right", name)) => name,
-        _ => part,
-    };
-    match name {
-        "shift" | "shiftleft" | "shift_left" | "lshift" | "shiftright" | "shift_right"
-        | "rshift" => Some(ModifierKind::Shift),
-        "cmd" | "command" | "meta" | "super" | "win" | "windows" | "ctrl" | "control" | "opt"
-        | "option" | "alt" | "fn" | "function" | "cmdleft" | "cmd_left" | "lcmd"
-        | "commandleft" | "command_left" | "lcommand" | "superleft" | "super_left" | "winleft"
-        | "win_left" | "windowsleft" | "windows_left" | "metaleft" | "meta_left" | "ctrlleft"
-        | "ctrl_left" | "lctrl" | "controlleft" | "control_left" | "lcontrol" | "optleft"
-        | "opt_left" | "lopt" | "optionleft" | "option_left" | "loption" | "altleft"
-        | "alt_left" | "lalt" | "cmdright" | "cmd_right" | "rcmd" | "commandright"
-        | "command_right" | "rcommand" | "superright" | "super_right" | "winright"
-        | "win_right" | "windowsright" | "windows_right" | "metaright" | "meta_right"
-        | "ctrlright" | "ctrl_right" | "rctrl" | "controlright" | "control_right" | "rcontrol"
-        | "optright" | "opt_right" | "ropt" | "optionright" | "option_right" | "roption"
-        | "altright" | "alt_right" | "ralt" | "altgr" => Some(ModifierKind::Other),
-        _ => None,
-    }
+    modifier(part).map(|(group, _)| match group {
+        ModifierGroup::Shift => ModifierKind::Shift,
+        _ => ModifierKind::Other,
+    })
 }
 
 /// `f1`…`f24`. handy-keys가 읽지 않는 번호(`f25`)는 등록이 알린다.
@@ -274,7 +509,7 @@ impl JsonSchema for HotkeyBinding {
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         let mode = generator.subschema_for::<HotkeyMode>();
         json_schema!({
-            "description": "단축키. handy-keys 표기 문자열(예: right_option, ctrl+alt+space) 또는 { keys, mode }.",
+            "description": "단축키. 설정 파일 표기 문자열(좌우는 앞: right_option, ctrl+alt+space) 또는 { keys, mode }. handy-keys 표기(option_right)로는 talkloft-platform 이 옮긴다.",
             "oneOf": [
                 { "type": "string" },
                 {
@@ -382,5 +617,99 @@ mod tests {
         assert_eq!(canonical_keys("  "), Err(KeysError::Empty));
         assert_eq!(canonical_keys("ctrl++e"), Err(KeysError::EmptyPart));
         assert_eq!(canonical_keys("ctrl+control+e"), Err(KeysError::Repeated));
+        assert_eq!(canonical_keys("e+E"), Err(KeysError::Repeated));
+    }
+
+    /// handy-keys 0.3.4가 같은 키로 읽는 표기는 같은 정규형이다(첫 기록 config 이월 항목).
+    #[test]
+    fn canonical_keys_follows_handy_keys_aliases() {
+        for (a, b) in [
+            ("win+a", "cmd+a"),
+            ("super+a", "meta+a"),
+            ("windows+a", "command+a"),
+            ("right_win", "right_cmd"),
+            ("right_cmd", "cmd_right"),
+            ("rcmd", "right_command"),
+            ("right_option", "option_right"),
+            ("ropt", "right_alt"),
+            ("altgr", "right_alt"),
+            ("lshift+f13", "left_shift+f13"),
+            ("shiftleft+f13", "left_shift+f13"),
+            ("ctrl+return", "ctrl+enter"),
+            ("ctrl+backspace", "ctrl+delete"),
+            ("ctrl+=", "ctrl+equal"),
+            ("ctrl+equals", "ctrl+equal"),
+            ("ctrl+num1", "ctrl+1"),
+            ("ctrl+del", "ctrl+forwarddelete"),
+            ("ctrl+mouse4", "ctrl+back"),
+            ("ctrl+globe", "ctrl+dictation"),
+            ("function+a", "fn+a"),
+            // 한 표기의 왼쪽과 오른쪽은 handy-keys에서 좌우 없는 것이다.
+            ("left_alt+right_alt+e", "alt+e"),
+        ] {
+            assert_eq!(canonical_keys(a), canonical_keys(b), "{a} / {b}");
+            assert!(canonical_keys(a).is_ok(), "{a}");
+        }
+        for (a, b) in [
+            ("left_alt", "right_alt"),
+            ("alt", "right_alt"),
+            ("ctrl+delete", "ctrl+del"),
+            ("cmd+a", "ctrl+a"),
+        ] {
+            assert_ne!(canonical_keys(a), canonical_keys(b), "{a} / {b}");
+        }
+    }
+
+    /// 등록(handy-keys)이 읽지 못하는 것이 확실한 표기는 검증에서 거부한다(첫 기록 config 이월 항목).
+    #[test]
+    fn canonical_keys_rejects_what_registration_cannot_read() {
+        assert_eq!(canonical_keys("ctrl+plus"), Err(KeysError::Plus));
+        for sided in [
+            "right_fn",
+            "left_fn",
+            "fn_right",
+            "fnleft",
+            "right_function",
+        ] {
+            assert_eq!(canonical_keys(sided), Err(KeysError::SidedFn), "{sided}");
+        }
+        assert_eq!(canonical_keys("ctrl+a+b"), Err(KeysError::TwoKeys));
+    }
+
+    #[test]
+    fn chord_overlap_follows_handy_keys_matching() {
+        let overlap = |a: &str, b: &str| {
+            let (a, b) = (Chord::parse(a).unwrap(), Chord::parse(b).unwrap());
+            let forward = a.overlap(&b);
+            assert_eq!(forward, b.overlap(&a), "symmetric");
+            forward
+        };
+        let same = Some(Overlap::Same);
+        let prefix = Some(Overlap::Prefix);
+        for (a, b, expected) in [
+            ("ctrl+alt+e", "alt+control+E", same),
+            // 좌우 없는 수정 키는 오른쪽 키에도 맞는다.
+            ("alt+space", "right_alt+space", same),
+            ("cmd+e", "right_cmd+e", same),
+            ("alt", "right_option", same),
+            ("right_alt", "altgr", same),
+            ("left_alt+space", "right_alt+space", None),
+            ("ctrl+e", "ctrl+shift+e", None),
+            ("ctrl+e", "ctrl+f", None),
+            // 수정 키만 쓴 단축키가 다른 단축키를 누르는 도중에 먼저 맞는다.
+            ("right_option", "right_option+e", prefix),
+            ("alt", "right_alt+e", prefix),
+            ("ctrl+alt", "ctrl+alt+space", prefix),
+            ("ctrl", "ctrl+shift", prefix),
+            ("fn", "fn+e", prefix),
+            // 짧은 쪽이 좌우를 정했고 긴 쪽이 좌우를 쓰지 않았으면 반대쪽 키로 누르면 된다.
+            ("right_option", "ctrl+alt+e", None),
+            ("right_option", "left_option+e", None),
+            ("ctrl", "cmd+e", None),
+            ("fn", "e", None),
+            ("ctrl+fn", "ctrl+e", None),
+        ] {
+            assert_eq!(overlap(a, b), expected, "{a} / {b}");
+        }
     }
 }

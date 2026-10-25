@@ -10,11 +10,12 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
+use talkloft_config::schema::{json_schema, schema_path};
 use talkloft_config::settings::{
     Changes, ExportOptions, ImportMode, ImportOptions, Part, PartPreview, Preview, export, import,
     read_import_files,
 };
-use talkloft_config::{Diagnostic, Diagnostics, Platform};
+use talkloft_config::{Diagnostic, Diagnostics, FileKind, Platform};
 use talkloft_runtime::settings::{
     Edit, LoadedSettings, Unreadable, read_checked, read_stored, undo_preview, write,
 };
@@ -38,6 +39,9 @@ pub struct SettingsArgs {
 enum SettingsCommand {
     /// 저장된 설정을 몫 파일(config.yaml 등)로 쓴다. 앱 기본값으로 채우지 않는다
     Export(ExportArgs),
+    /// 에디터 자동 완성·검사용 JSON Schema 파일을 내보내기와 같은 자리(config.schema.json, prompts/styles.schema.json 등)에
+    /// 쓴다. 내보낸 YAML 맨 위의 `# yaml-language-server: $schema=…` 줄이 이 파일을 가리킨다. 설정 DB는 열지 않는다
+    Schema(SchemaArgs),
     /// 몫 파일을 가져온다. --yes 없이는 무엇이 바뀌는지만 보인다
     Import(ImportArgs),
     /// 가져오기·에이전트 적용·되돌리기의 변경 기록(최근 50개)
@@ -57,6 +61,15 @@ struct ExportArgs {
     /// 이 설정 DB 파일에서 내보낸다(초기화가 옮겨 둔 settings.db.unreadable-… 등)
     #[arg(long)]
     db: Option<PathBuf>,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+struct SchemaArgs {
+    /// 쓸 폴더(보통 `settings export --output` 의 폴더). 같은 이름 파일이 하나라도 있으면 아무것도 쓰지 않는다
+    #[arg(long, short)]
+    output: PathBuf,
     #[arg(long)]
     json: bool,
 }
@@ -97,6 +110,7 @@ pub fn run(args: SettingsArgs) -> ExitCode {
     let data_dir = args.data_dir;
     let result = match args.command {
         SettingsCommand::Export(export) => run_export(data_dir, export),
+        SettingsCommand::Schema(schema) => run_schema(schema),
         SettingsCommand::Import(import) => run_import(data_dir, import),
         SettingsCommand::History(history) => run_history(data_dir, history),
         SettingsCommand::Undo(undo) => run_undo(data_dir, undo),
@@ -197,6 +211,59 @@ fn device_id(data_dir: &Path) -> Result<talkloft_store::DeviceId> {
 
 // --- export ----------------------------------------------------------------------------
 
+/// 파일을 새로 쓴다. 같은 이름 파일이 하나라도 있으면 아무것도 쓰지 않는다(D-36 「덮어쓰지 않는다」). 확인과 쓰기
+/// 사이에 생긴 파일은 `create_new` 가 막는다 — 그때는 앞서 쓴 파일이 남는다.
+fn write_new_files(targets: &[(PathBuf, &str)]) -> Result<()> {
+    let existing: Vec<String> = targets
+        .iter()
+        .filter(|(target, _)| target.exists())
+        .map(|(target, _)| target.display().to_string())
+        .collect();
+    if !existing.is_empty() {
+        bail!(
+            "같은 이름 파일이 있어 아무것도 쓰지 않았다: {}",
+            existing.join(", ")
+        );
+    }
+    for (target, text) in targets {
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).with_context(|| format!("{}", parent.display()))?;
+        }
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(target)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()))
+            .with_context(|| format!("{}", target.display()))?;
+    }
+    Ok(())
+}
+
+/// JSON Schema 는 타입에서 만든다. 설정 DB·데이터 폴더를 읽지 않는다(`--data-dir` 도 보지 않는다).
+fn run_schema(args: SchemaArgs) -> Result<()> {
+    let texts: Vec<(PathBuf, String)> = FileKind::ALL
+        .into_iter()
+        .map(|kind| {
+            let text = format!("{}\n", serde_json::to_string_pretty(&json_schema(kind))?);
+            Ok((args.output.join(schema_path(kind)), text))
+        })
+        .collect::<Result<_>>()?;
+    let targets: Vec<(PathBuf, &str)> = texts
+        .iter()
+        .map(|(target, text)| (target.clone(), text.as_str()))
+        .collect();
+    write_new_files(&targets)?;
+    let files: Vec<String> = targets
+        .iter()
+        .map(|(target, _)| target.display().to_string())
+        .collect();
+    if args.json {
+        return Ok(output::print(&format!("{}\n", json!({ "files": files })))?);
+    }
+    let text: String = files.iter().map(|file| format!("썼다: {file}\n")).collect();
+    Ok(output::print(&text)?)
+}
+
 fn run_export(data_dir_arg: Option<PathBuf>, args: ExportArgs) -> Result<()> {
     let platform = Platform::current();
     let path = match args.db {
@@ -221,28 +288,7 @@ fn run_export(data_dir_arg: Option<PathBuf>, args: ExportArgs) -> Result<()> {
         .iter()
         .map(|file| (args.output.join(file.part.file_name()), file.text.as_str()))
         .collect();
-    let existing: Vec<String> = targets
-        .iter()
-        .filter(|(target, _)| target.exists())
-        .map(|(target, _)| target.display().to_string())
-        .collect();
-    if !existing.is_empty() {
-        bail!(
-            "같은 이름 파일이 있어 아무것도 쓰지 않았다: {}",
-            existing.join(", ")
-        );
-    }
-    for (target, text) in &targets {
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).with_context(|| format!("{}", parent.display()))?;
-        }
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(target)
-            .and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()))
-            .with_context(|| format!("{}", target.display()))?;
-    }
+    write_new_files(&targets)?;
     tracing::info!(files = targets.len(), "settings exported");
 
     let mut diagnostics = problems;

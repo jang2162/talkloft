@@ -186,7 +186,11 @@ fn export_writes_stored_values_and_refuses_to_overwrite_anything() {
     assert!(files.iter().any(|f| f.ends_with("profiles.yaml")));
     assert_eq!(value["valid"], true);
     let config = fs::read_to_string(home.path().join("out/config.yaml")).unwrap();
-    assert!(config.starts_with("# talkloft config.yaml"), "{config}");
+    assert!(
+        config.starts_with("# yaml-language-server: $schema=config.schema.json\n"),
+        "{config}"
+    );
+    assert!(config.contains("\n# talkloft config.yaml"), "{config}");
     // 저장하지 않은 앱 기본값은 주석 줄이다.
     assert!(config.contains("# "), "{config}");
 
@@ -219,6 +223,78 @@ fn export_writes_stored_values_and_refuses_to_overwrite_anything() {
             .status
             .success()
     );
+}
+
+/// `settings schema` 는 설정 DB 없이 돈다(타입에서 만든다). 내보낸 YAML 맨 위의 `$schema` 줄이 같은 폴더에 쓴 스키마
+/// 파일을 가리킨다.
+#[test]
+fn schema_writes_files_the_exported_yaml_points_to_without_reading_settings() {
+    let bare = Home::new();
+    let value = json_of(&bare.talkloft(&["schema", "--output", "out", "--json"]));
+    let mut files: Vec<String> = value["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            let path = PathBuf::from(f.as_str().unwrap());
+            let rel = path.strip_prefix(bare.path()).unwrap_or(&path).to_owned();
+            rel.to_string_lossy().replace('\\', "/")
+        })
+        .collect();
+    files.sort();
+    assert_eq!(
+        files,
+        [
+            "out/config.schema.json",
+            "out/dictionary.schema.json",
+            "out/profiles.schema.json",
+            "out/prompts/examples.schema.json",
+            "out/prompts/styles.schema.json",
+        ]
+    );
+    for file in &files {
+        let schema: Value =
+            serde_json::from_str(&fs::read_to_string(bare.path().join(file)).unwrap()).unwrap();
+        assert!(
+            schema["title"].as_str().unwrap().starts_with("talkloft "),
+            "{file}"
+        );
+    }
+    // 설정 DB도 데이터 폴더도 만들지 않는다.
+    assert!(!bare.data_dir().exists());
+
+    // 하나라도 있으면 아무것도 쓰지 않는다.
+    fs::remove_file(bare.path().join("out/profiles.schema.json")).unwrap();
+    let out = bare.talkloft(&["schema", "--output", "out"]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("아무것도 쓰지 않았다"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!bare.path().join("out/profiles.schema.json").exists());
+
+    // 내보낸 몫 파일과 같은 폴더에 쓰면 머리의 `$schema` 가 그 파일을 가리킨다.
+    let home = Home::new().with_db();
+    ok(&home.talkloft(&["export", "--output", "out"]));
+    ok(&home.talkloft(&["schema", "--output", "out"]));
+    let mut checked = 0;
+    for part in ["config.yaml", "profiles.yaml", "dictionary.yaml"] {
+        let yaml = home.path().join("out").join(part);
+        let Ok(text) = fs::read_to_string(&yaml) else {
+            continue;
+        };
+        checked += 1;
+        let first = text.lines().next().unwrap();
+        let schema = first
+            .strip_prefix("# yaml-language-server: $schema=")
+            .unwrap_or_else(|| panic!("{part}: {first}"));
+        assert!(
+            yaml.parent().unwrap().join(schema).is_file(),
+            "{part}: {schema}"
+        );
+    }
+    assert!(checked >= 2, "내보낸 YAML 이 없다");
 }
 
 #[test]

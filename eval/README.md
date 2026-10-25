@@ -60,6 +60,6 @@ cargo run -p talkloft -- eval score <items.jsonl>      # STT·LLM 없이 단계�
 ```
 
 - 결과는 `eval/results/<run-id>/`에 생긴다: `items.jsonl`(발화별 텍스트·지표·실행 기록), `summary.md`(수치만, 발화 내용 없음), `config.snapshot.yaml`(실행에 쓴 설정. 설정 DB면 앱 기본값까지 채운 몫별 YAML, `--config-dir`이면 그 폴더의 원문. 맨 위 `source:`가 출처다). 결정에 쓴 실행은 `summary.md`만 `reports/`로 옮겨 커밋한다. `config.snapshot.yaml`은 `base_url`의 userinfo·쿼리를 가리지만 설정 원문이 그대로 들어 있으니 결과 폴더를 통째로 공유하지 않는다.
-- STT 캐시는 `eval/cache/stt/`이고 `fast`만 읽는다. `--no-cache`는 캐시를 읽지도 쓰지도 않는다. Silero 모델 파일은 크기·수정 시각으로 키에 들어간다. 둘이 그대로인 채 내용만 바꿨으면 `--no-cache`로 돌린다. 키 구성은 [평가 설계](../docs/guides/design/evaluation.md) 「채점 도구」에 있다.
+- STT 캐시는 `eval/cache/stt/`이고 `fast`만 읽는다. `--no-cache`는 캐시를 읽지도 쓰지도 않는다. Silero 모델 파일은 내용의 sha256으로, 카탈로그 밖 STT 모델(`model_path`)은 크기·수정 시각과 파일의 변경 시각(ctime)·inode로 키에 들어가 내용을 바꾸면 다시 전사한다. Windows에서 `model_path` 파일의 크기·수정 시각을 그대로 둔 채 내용만 바꿨으면 `--no-cache`로 돌린다. 키 구성은 [평가 설계](../docs/guides/design/evaluation.md) 「채점 도구」에 있다.
 - 처음 돌리면 이 OS의 데이터 폴더에 기록 DB와 `device_id`가 생긴다(앱과 같은 조립 코드를 쓴다). 평가는 트레이스를 기록하지 않는다.
 - `--json`이면 표준 출력에 JSON 값 하나만 쓴다. 진행 안내(발화 ID·상태·지연)는 표준 오류에 나온다.

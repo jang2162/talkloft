@@ -46,6 +46,24 @@ pub fn schema_file_name(kind: FileKind) -> String {
     format!("{}.schema.json", stem.trim_end_matches(".yaml"))
 }
 
+/// 내보낸 폴더 안에서 스키마 파일이 놓일 자리(`config.schema.json`, `prompts/styles.schema.json` 등). 몫 파일 옆이라
+/// 내보낸 YAML 머리의 `$schema=<schema_file_name>`이 그대로 가리킨다(`talkloft settings schema`가 이 자리에 쓴다).
+pub fn schema_path(kind: FileKind) -> String {
+    let name = kind.file_name();
+    match name.rsplit_once('/') {
+        Some((dir, _)) => format!("{dir}/{}", schema_file_name(kind)),
+        None => schema_file_name(kind),
+    }
+}
+
+/// 내보낸 YAML 맨 위의 두 줄: 에디터(yaml-language-server)가 스키마를 찾는 줄과 스키마 파일을 얻는 방법.
+pub fn schema_header(kind: FileKind) -> String {
+    format!(
+        "# yaml-language-server: $schema={}\n# 스키마 파일(에디터 자동 완성·검사)은 `talkloft settings schema --output <내보낸 폴더>`로 만든다.\n",
+        schema_file_name(kind)
+    )
+}
+
 /// YAML 원문을 스키마 검증용 JSON 값으로 바꾼다. 스칼라 해석은 설정을 읽을 때와 같다.
 pub fn yaml_to_json(text: &str) -> Result<Value, String> {
     yaml::parse(text)

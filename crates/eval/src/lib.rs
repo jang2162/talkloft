@@ -51,7 +51,8 @@ pub use pipeline::{
 pub use playback::{FEED_MS, PlaybackMode, PlaybackSource, Segmenter};
 pub use record::{AttemptRun, ChunkRun, GuardRun, ItemRun, LlmOutcome, LlmRun, SttRun, SttStatus};
 pub use report::{
-    ITEMS_FILE, PipelineInfo, RunInfo, SUMMARY_FILE, read_items_jsonl, render_summary_md, write_run,
+    ITEMS_FILE, MIXED_SPLITS_WARNING, PipelineInfo, RunInfo, SUMMARY_FILE, read_items_jsonl,
+    render_summary_md, write_run, write_run_with,
 };
 pub use score::{
     ItemKey, ItemMetrics, ItemResult, REVIEW_CER_THRESHOLD, Scoring, StageRatios, score_item,

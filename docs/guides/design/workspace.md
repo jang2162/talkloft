@@ -126,7 +126,7 @@ flowchart TB
 | 실행 파일 | 크레이트 | 역할 |
 | --- | --- | --- |
 | `talkloft-app` | `apps/desktop/src-tauri` | 데스크톱 앱. 단축키 대기, 플로팅 UI, 설정 창 |
-| `talkloft` | `apps/cli` | CLI: `eval`, `traces`, `replay`, `compare`, `prompt`, `examples`, `dict`, `stats`, `mcp`, `skill` (D-14, D-17, D-18) |
+| `talkloft` | `apps/cli` | CLI: `eval`, `traces`, `settings`(`export`·`import`·`history`·`undo`·`schema`, D-27·D-36), `replay`, `compare`, `prompt`, `examples`, `dict`, `stats`, `mcp`, `skill` (D-14, D-17, D-18) |
 
 두 실행 파일 모두 첫 줄에서 엔진 워커 호출인지 확인한다(`--transcribe-worker`, Handy 방식). STT를 쓰는 실행 파일은 자기 자신을 워커로 다시 띄우므로, 엔진이 죽어도 앱이나 CLI는 살아 있다.
 

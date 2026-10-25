@@ -5,7 +5,6 @@
 //! `ConfigSet::from_sources`의 키 생략 기본값, `tests/defaults.rs`),
 //! 값을 읽을 때의 내장 기본값은 거기서 그 셋을 비운 것이다. 그래서 저장된 값에 제공자가 없으면 제공자가 없다.
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 
 use serde::de::DeserializeOwned;
@@ -233,11 +232,9 @@ pub(crate) fn check(
     else {
         return Err(Diagnostics(diagnostics));
     };
-    // 사전 검증을 건너뛴 몫(합친 사전)도 같은 `match`는 앞의 것만 쓴다. 가져오기는 그렇게 저장한다.
-    let mut seen = HashSet::new();
-    dictionary
-        .replacements
-        .retain(|rule| seen.insert(rule.pattern.clone()));
+    // 사전 검증을 건너뛴 몫(합친 사전)도 같은 `match`는 앞의 것만 쓰고 읽을 수 없는 정규식 규칙은 뺀다. 가져오기는
+    // 중복을 앞의 것만 저장한다.
+    validate::drop_unusable_rules(&mut dictionary.replacements);
     let set = ConfigSet {
         config,
         profiles,

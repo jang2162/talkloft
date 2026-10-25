@@ -4913,6 +4913,7 @@ dependencies = [
 name = "talkloft-config"
 version = "0.1.0"
 dependencies = [
+ "jiff",
  "jsonschema",
  "regex",
  "schemars 1.2.3",

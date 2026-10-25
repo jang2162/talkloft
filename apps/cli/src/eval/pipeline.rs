@@ -18,6 +18,7 @@ use talkloft_config::settings::{
 };
 use talkloft_config::{Platform, Profile};
 use talkloft_core::{AudioChunk, Cleaner, Replacer, SttProvider};
+use talkloft_engine::ModelSpec;
 use talkloft_eval::{
     EvalError, LlmStage, Manifest, Mic, MicFilter, PipelineEnv, PipelineInput, PipelineOptions,
     PipelineRun, ProfilePlan, Segmenter, SplitFilter, SttCache, SttModelKey, VadKey, read_wav,
@@ -261,7 +262,10 @@ impl CliEnv {
         } = vad;
         let VadResources { silero_model } = resources;
         let (backend, silero_model) = match backend {
-            VadBackend::Silero => ("silero", silero_model.as_deref().and_then(file_fingerprint)),
+            VadBackend::Silero => (
+                "silero",
+                silero_model.as_deref().and_then(content_fingerprint),
+            ),
             VadBackend::Earshot => ("earshot", None),
         };
         VadKey {
@@ -327,23 +331,7 @@ impl PipelineEnv for CliEnv {
             })?;
         let spec = talkloft_runtime::stt::model_spec(self.runtime.models(), provider, config)
             .map_err(pipeline_error)?;
-        Ok(match &spec.catalog {
-            Some((model, file)) => SttModelKey {
-                model: model.id.clone(),
-                quant: Some(file.quant.clone()),
-                fingerprint: Some(format!(
-                    "sha256:{}",
-                    spec.verified_sha256.as_deref().unwrap_or(&file.sha256)
-                )),
-                engine: Some(engine_version()),
-            },
-            None => SttModelKey {
-                model: spec.path.display().to_string(),
-                quant: None,
-                fingerprint: file_fingerprint(&spec.path),
-                engine: Some(engine_version()),
-            },
-        })
+        Ok(model_key_of(&spec, engine_version()))
     }
 
     fn stt_devices(&self, provider: &str) -> Vec<String> {
@@ -400,8 +388,40 @@ fn devices_for(device: SttDevice) -> Vec<String> {
     }
 }
 
-/// 카탈로그 밖 STT 모델(`model_path`)과 Silero VAD 모델은 검증된 sha256 이 없다. 큰 파일을 매번 해시하지 않고
-/// 크기와 수정 시각으로 같은 파일인지 본다.
+/// 올릴 모델을 가리키는 키. `ModelSpec` 의 필드를 하나씩 꺼낸다 — 필드가 늘면 여기서 컴파일이 깨져 키에 넣을지 정하게
+/// 한다. `id` 는 설정의 제공자 이름이라 넣지 않는다(이름만 바꾼 같은 모델은 같은 전사다).
+fn model_key_of(spec: &ModelSpec, engine: String) -> SttModelKey {
+    let ModelSpec {
+        id: _,
+        path,
+        catalog,
+        verified_sha256,
+    } = spec;
+    match catalog {
+        // 카탈로그 모델은 검증 기록의 sha256 이 내용을 가리킨다(올릴 때 검증 기록이 카탈로그와 맞아야 한다, 규칙 12).
+        Some((model, file)) => SttModelKey {
+            model: model.id.clone(),
+            quant: Some(file.quant.clone()),
+            fingerprint: Some(format!(
+                "sha256:{}",
+                verified_sha256.as_deref().unwrap_or(&file.sha256)
+            )),
+            engine: Some(engine),
+        },
+        None => SttModelKey {
+            model: path.display().to_string(),
+            quant: None,
+            fingerprint: file_fingerprint(path),
+            engine: Some(engine),
+        },
+    }
+}
+
+/// 카탈로그 밖 STT 모델(`model_path`)의 지문. 검증 기록이 없고, 수백 MB~수 GB 파일을 실행마다 해시하면 디버그 빌드에서
+/// 수십 초가 걸린다(270 MB 에 약 12초). 그래서 내용을 바꾸면 함께 바뀌는 파일 정보로 대신한다: 크기·수정 시각과 Unix 의
+/// 변경 시각(ctime, 나노초)·inode. ctime 은 내용을 쓸 때마다 바뀌고 사용자가 되돌릴 수 없어(`touch` 는 수정 시각만
+/// 되돌린다), 크기와 수정 시각을 그대로 둔 채 내용만 바꾼 파일도 다른 지문이 된다. 옮기거나 권한만 바꿔도 지문이
+/// 바뀌는데, 그때는 STT 를 다시 돌릴 뿐이다. Unix 밖(Windows, D-40)은 크기와 수정 시각뿐이다.
 fn file_fingerprint(path: &Path) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
     let mtime = meta
@@ -409,7 +429,26 @@ fn file_fingerprint(path: &Path) -> Option<String> {
         .ok()?
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?;
-    Some(format!("size:{},mtime:{}", meta.len(), mtime.as_secs()))
+    let mut fingerprint = format!("size:{},mtime:{}", meta.len(), mtime.as_nanos());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let _ = write!(
+            fingerprint,
+            ",ctime:{}.{:09},ino:{}",
+            meta.ctime(),
+            meta.ctime_nsec(),
+            meta.ino()
+        );
+    }
+    Some(fingerprint)
+}
+
+/// Silero VAD 모델(앱 리소스, 약 2 MB)의 내용 sha256. 작아서 실행마다 해시해도 싸다(검증 기록은 없다).
+fn content_fingerprint(path: &Path) -> Option<String> {
+    talkloft_engine::models::sha256_file(path)
+        .ok()
+        .map(|sha256| format!("sha256:{sha256}"))
 }
 
 /// 앱의 녹음과 같은 `ChunkSegmenter`. 조각 모양만 core 의 것으로 옮긴다(audio 의 `RecordingSource` 와 같은 변환).
@@ -787,6 +826,90 @@ llm:
         );
     }
 
+    /// 같은 길이의 다른 내용을 쓰고 수정 시각을 되돌린다(`touch -m` 으로 되돌린 것과 같다).
+    fn rewrite_keeping_size_and_mtime(path: &Path, contents: &[u8]) {
+        let before = std::fs::metadata(path).unwrap();
+        assert_eq!(before.len(), contents.len() as u64);
+        std::fs::write(path, contents).unwrap();
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(before.modified().unwrap()).unwrap();
+        let after = std::fs::metadata(path).unwrap();
+        assert_eq!(
+            (after.len(), after.modified().unwrap()),
+            (before.len(), before.modified().unwrap())
+        );
+    }
+
+    /// `CliEnv::stt_model_key` 의 칸을 하나씩 바꾸면 키가 달라진다(첫 행은 대조군). 키가 다르면 STT 를 다시 도는 것은
+    /// eval 의 `changing_any_cache_key_part_runs_stt_again` 이 본다.
+    #[test]
+    fn model_key_changes_with_each_part_of_the_model() {
+        let catalog = &talkloft_engine::catalog::Catalog::builtin().models[0];
+        let file = catalog.files[0].clone();
+        let base = ModelSpec {
+            id: "local".into(),
+            path: "/models/a.gguf".into(),
+            catalog: Some((catalog.clone(), file.clone())),
+            verified_sha256: Some("aa".into()),
+        };
+        let key = |spec: &ModelSpec, engine: &str| model_key_of(spec, engine.to_owned());
+        let base_key = key(&base, "engine 1");
+        type Change = fn(&mut ModelSpec, &mut &'static str);
+        let rows: [(&str, Change, bool); 7] = [
+            ("nothing", |_, _| {}, true),
+            ("provider name", |s, _| s.id = "renamed".into(), true),
+            (
+                "catalog model",
+                |s, _| s.catalog.as_mut().unwrap().0.id = "other-model".into(),
+                false,
+            ),
+            (
+                "quant",
+                |s, _| s.catalog.as_mut().unwrap().1.quant = "q5_0".into(),
+                false,
+            ),
+            (
+                "verified sha256",
+                |s, _| s.verified_sha256 = Some("bb".into()),
+                false,
+            ),
+            (
+                "catalog sha256 without a verification record",
+                |s, _| {
+                    s.verified_sha256 = None;
+                    s.catalog.as_mut().unwrap().1.sha256 = "cc".into();
+                },
+                false,
+            ),
+            ("engine", |_, e| *e = "engine 2", false),
+        ];
+        for (name, change, same) in rows {
+            let mut spec = base.clone();
+            let mut engine = "engine 1";
+            change(&mut spec, &mut engine);
+            let changed = key(&spec, engine);
+            assert_eq!(changed == base_key, same, "{name}: {changed:?}");
+        }
+
+        // 카탈로그 밖 모델: 경로, 그리고 크기·수정 시각이 같은 채 내용만 바뀐 파일.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("custom.gguf");
+        std::fs::write(&path, b"gguf-1").unwrap();
+        let own = ModelSpec::from_path("local", &path);
+        let own_key = key(&own, "engine 1");
+        assert_eq!(own_key.quant, None);
+        assert_eq!(key(&own, "engine 1"), own_key);
+        assert_ne!(
+            key(
+                &ModelSpec::from_path("local", dir.path().join("other.gguf")),
+                "engine 1"
+            ),
+            own_key
+        );
+        rewrite_keeping_size_and_mtime(&path, b"gguf-2");
+        assert_ne!(key(&own, "engine 1"), own_key, "내용만 바뀐 모델 파일");
+    }
+
     #[test]
     fn vad_key_takes_every_field_and_the_silero_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -806,11 +929,11 @@ llm:
             (key.backend.as_str(), key.pause_ms, key.max_chunk_ms),
             ("silero", 350, 9_000)
         );
-        assert_eq!(key.silero_model, file_fingerprint(&model));
-        assert!(key.silero_model.as_deref().unwrap().starts_with("size:4,"));
+        assert_eq!(key.silero_model, content_fingerprint(&model));
+        assert!(key.silero_model.as_deref().unwrap().starts_with("sha256:"));
 
-        // 같은 이름의 다른 모델 파일이면 다른 키다.
-        std::fs::write(&model, b"other onnx").unwrap();
+        // 같은 이름의 다른 모델 파일이면 다른 키다. 크기와 수정 시각까지 같아도 그렇다.
+        rewrite_keeping_size_and_mtime(&model, b"ONNX");
         assert_ne!(CliEnv::vad_key_of(&silero, &resources), key);
 
         // Earshot 은 모델 파일을 쓰지 않는다.

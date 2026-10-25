@@ -6,9 +6,9 @@ use std::fmt::Write as _;
 use serde::Serialize;
 use talkloft_core::Sensitive;
 
-use crate::manifest::Mic;
+use crate::manifest::{Mic, Split};
 use crate::outputs::StageTexts;
-use crate::report::key_list;
+use crate::report::{MIXED_SPLITS_WARNING, key_list};
 use crate::score::{ItemKey, ItemResult};
 use crate::summary::{Aggregate, Unit, format_value, mic_role};
 
@@ -20,6 +20,8 @@ pub struct Comparison {
     pub changed: Vec<ChangedItem>,
     pub only_in_a: Vec<ItemKey>,
     pub only_in_b: Vec<ItemKey>,
+    /// 지표 차이를 그대로 읽으면 안 되는 까닭(발화 집합이 다름, dev·holdout 섞임). 표 위에 보인다.
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -106,11 +108,27 @@ pub fn compare(a: &[ItemResult], b: &[ItemResult]) -> Comparison {
             });
         }
     }
+    let only_in_b: Vec<ItemKey> = map_b.into_keys().collect();
+    let mut warnings = Vec::new();
+    if !only_in_a.is_empty() || !only_in_b.is_empty() {
+        warnings.push(format!(
+            "두 실행의 발화 집합이 다르다(A에만 {}개, B에만 {}개). 지표에는 한쪽에만 있는 발화도 들어 있어 차이가 같은 발화끼리의 비교가 아니다",
+            only_in_a.len(),
+            only_in_b.len()
+        ));
+    }
+    for (name, items) in [("A", a), ("B", b)] {
+        let has = |split| items.iter().any(|i| i.split == split);
+        if has(Split::Dev) && has(Split::Holdout) {
+            warnings.push(format!("{name}: {MIXED_SPLITS_WARNING}"));
+        }
+    }
     Comparison {
         metrics,
         changed,
         only_in_a,
-        only_in_b: map_b.into_keys().collect(),
+        only_in_b,
+        warnings,
     }
 }
 
@@ -119,6 +137,12 @@ impl Comparison {
     /// 표준 출력으로 보여 주는 것이라 로그 규칙(D-24)의 대상이 아니다.
     pub fn render(&self) -> String {
         let mut out = String::new();
+        for warning in &self.warnings {
+            let _ = writeln!(out, "> 경고: {warning}");
+        }
+        if !self.warnings.is_empty() {
+            out.push('\n');
+        }
         for (&mic, deltas) in &self.metrics {
             let _ = writeln!(
                 out,

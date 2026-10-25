@@ -163,13 +163,12 @@ fn restore(pasteboard: &NSPasteboard, saved: &[SavedItem]) -> bool {
 
 /// Settles a transaction exactly once: sends the owed auto-submit Enter and
 /// restores the previous clipboard, guarded so we never clobber a newer copy.
-/// Must run on the main thread. Uses the already-locked enigo when called
-/// from within `paste` (which holds the lock), otherwise locks it itself.
+/// Must run on the main thread. talkloft: `send_enter` presses Enter; callers pass the
+/// already-locked enigo from within `paste` (which holds the lock), or lock it themselves.
 fn settle(
     pending: &Arc<Mutex<MacPending>>,
     pasteboard: &NSPasteboard,
-    enigo_slot: &EnigoSlot,
-    enigo: Option<&mut enigo::Enigo>,
+    send_enter: &mut dyn FnMut() -> Result<(), String>,
 ) {
     // talkloft: a poisoned lock still holds a usable record. Returning instead would keep the
     // `Reporter` (and its gate permit) here, and the paste would never report.
@@ -188,7 +187,7 @@ fn settle(
     // promise makes AppKit call `pasteboardChangedOwner:` on the provider synchronously on this
     // thread, and that callback locks the same state: held across `restore`, the main thread
     // waited on itself forever (UPSTREAM.md).
-    let plan = {
+    let mut plan = {
         let state = p.state.lock().unwrap_or_else(|poisoned| {
             warn!("[reliable-paste] transaction state poisoned; settling anyway");
             poisoned.into_inner()
@@ -200,14 +199,14 @@ fn settle(
     // pressing Enter after an unconfirmed paste could submit stale content.
     let mut enter_sent = false;
     if plan.send_enter {
-        let sent = match enigo {
-            Some(e) => send_enter(e),
-            None => with_enigo(enigo_slot, |e| send_enter(e).map_err(PasteError::Input))
-                .map_err(|e| e.to_string()),
-        };
-        match sent {
+        match send_enter() {
             Ok(()) => enter_sent = true,
             Err(e) => warn!("[reliable-paste] failed to send Enter: {e}"),
+        }
+        // talkloft: Enter can make the target (or the user, meanwhile) copy something; look at
+        // the changeCount again so the restore never overwrites that newer copy (rule 7).
+        if plan.restore && pasteboard.changeCount() != p.change_count {
+            plan.restore = false;
         }
     }
 
@@ -234,18 +233,15 @@ fn settle(
 
 /// If a previous transaction is still holding the clipboard, settle it now so
 /// the caller's snapshot captures the user's original clipboard content.
-fn flush_pending(enigo_slot: &EnigoSlot, enigo: &mut enigo::Enigo) {
+fn flush_pending(enigo: &mut enigo::Enigo) {
     let previous = match PENDING.lock() {
         Ok(mut slot) => slot.take(),
         Err(_) => None,
     };
     if let Some(previous) = previous {
-        settle(
-            &previous,
-            &NSPasteboard::generalPasteboard(),
-            enigo_slot,
-            Some(enigo),
-        );
+        settle(&previous, &NSPasteboard::generalPasteboard(), &mut || {
+            send_enter(enigo)
+        });
     }
 }
 
@@ -258,9 +254,14 @@ fn spawn_waiter(
         let outcome = loop {
             thread::sleep(Duration::from_millis(15));
             let (decision, state_snapshot) = {
+                // talkloft: these two early returns leave the transaction to the next paste's
+                // `flush_pending` (after `GATE_WAIT_LIMIT`); say so instead of going quiet.
                 let p = match pending.lock() {
                     Ok(p) => p,
-                    Err(_) => return,
+                    Err(_) => {
+                        warn!("[reliable-paste] transaction lock poisoned; the waiter stops without settling");
+                        return;
+                    }
                 };
                 if p.settled {
                     // A newer paste settled this transaction already.
@@ -276,7 +277,10 @@ fn spawn_waiter(
                         );
                         (evaluate(&st, now), snapshot)
                     }
-                    Err(_) => return,
+                    Err(_) => {
+                        warn!("[reliable-paste] transaction state poisoned; the waiter stops without settling");
+                        return;
+                    }
                 };
                 result
             };
@@ -303,8 +307,10 @@ fn spawn_waiter(
             settle(
                 &pending_for_finish,
                 &NSPasteboard::generalPasteboard(),
-                &enigo_slot,
-                None,
+                &mut || {
+                    with_enigo(&enigo_slot, |e| send_enter(e).map_err(PasteError::Input))
+                        .map_err(|e| e.to_string())
+                },
             );
             debug!("[reliable-paste] settle finished on the main thread");
             if let Ok(mut slot) = PENDING.lock() {
@@ -351,20 +357,72 @@ fn write_concealed(pasteboard: &NSPasteboard, text: &str) -> Result<NSInteger, S
     Ok(pasteboard.changeCount())
 }
 
-/// Runs `task` on the main thread and waits for its result. Runs inline when already there,
-/// so a main-thread caller does not deadlock waiting on itself.
+/// talkloft: how long a paste or copy waits for the main thread to run its task. The task itself
+/// takes well under a second (snapshot, publish, chord); past this the main thread is stuck, and
+/// waiting longer would hang this paste and, through the gate, every paste after it.
+const MAIN_THREAD_LIMIT: Duration = Duration::from_secs(5);
+
+/// talkloft: what [`on_main`] saw.
+enum OnMain<T> {
+    Finished(Result<T, PasteError>),
+    /// The main thread started the task but did not finish it within the limit. It may still
+    /// publish and send the chord, so the caller must not report "nothing happened".
+    StillRunning,
+}
+
+/// Runs `task` on the main thread and waits for its result, at most `limit`. Runs inline when
+/// already there, so a main-thread caller does not deadlock waiting on itself.
+///
+/// talkloft: a task the main thread has not started by then is taken back and dropped (with the
+/// gate permit it carries), so it can never run late; the result is [`PasteError::Abandoned`].
 fn on_main<T: Send + 'static>(
     main_thread: &Arc<dyn MainThread>,
+    limit: Duration,
     task: impl FnOnce() -> Result<T, PasteError> + Send + 'static,
-) -> Result<T, PasteError> {
+) -> OnMain<T> {
     if NSThread::isMainThread_class() {
-        return task();
+        return OnMain::Finished(task());
     }
+    type Task<T> = Box<dyn FnOnce() -> Result<T, PasteError> + Send>;
+    let slot: Arc<Mutex<Option<Task<T>>>> = Arc::new(Mutex::new(Some(Box::new(task))));
+    let take = |slot: &Mutex<Option<Task<T>>>| {
+        slot.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    };
     let (tx, rx) = mpsc::channel();
-    main_thread.run(Box::new(move || {
-        let _ = tx.send(task());
-    }))?;
-    rx.recv().map_err(|_| PasteError::Abandoned)?
+    let main_slot = Arc::clone(&slot);
+    if let Err(e) = main_thread.run(Box::new(move || {
+        if let Some(task) = take(&main_slot) {
+            let _ = tx.send(task());
+        }
+    })) {
+        return OnMain::Finished(Err(e.into()));
+    }
+    match rx.recv_timeout(limit) {
+        Ok(result) => OnMain::Finished(result),
+        Err(mpsc::RecvTimeoutError::Disconnected) => OnMain::Finished(Err(PasteError::Abandoned)),
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            if take(&slot).is_some() {
+                warn!(
+                    "[reliable-paste] main thread did not start the task in {}ms; giving up",
+                    limit.as_millis()
+                );
+                return OnMain::Finished(Err(PasteError::Abandoned));
+            }
+            // Started: it may have finished just now.
+            match rx.try_recv() {
+                Ok(result) => OnMain::Finished(result),
+                Err(_) => {
+                    warn!(
+                        "[reliable-paste] main thread did not finish the task in {}ms",
+                        limit.as_millis()
+                    );
+                    OnMain::StillRunning
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn paste(
@@ -381,11 +439,17 @@ pub(super) fn paste(
     let options = *options;
     let main = main_thread.clone();
     let slot = enigo_slot.clone();
-    on_main(main_thread, move || {
+    let started = on_main(main_thread, MAIN_THREAD_LIMIT, move || {
         with_enigo(&slot, |enigo| {
             run(&text, &options, enigo, &main, &slot, report, &*guard)
         })
-    })?;
+    });
+    match started {
+        OnMain::Finished(result) => result?,
+        // talkloft: the chord may or may not go out. The settlement (or its absence) decides,
+        // so the paste ends confirmed or unconfirmed instead of hanging.
+        OnMain::StillRunning => {}
+    }
     Ok(PasteInFlight::new(settled))
 }
 
@@ -394,11 +458,16 @@ pub(super) fn copy_concealed(
     main_thread: &Arc<dyn MainThread>,
 ) -> Result<(), PasteError> {
     let text = text.to_owned();
-    on_main(main_thread, move || {
+    let written = on_main(main_thread, MAIN_THREAD_LIMIT, move || {
         write_concealed(&NSPasteboard::generalPasteboard(), &text)
             .map(|_| ())
             .map_err(PasteError::Clipboard)
-    })
+    });
+    match written {
+        OnMain::Finished(result) => result,
+        // Unconfirmed: report it as not left on the clipboard (the text is still in history).
+        OnMain::StillRunning => Err(PasteError::Abandoned),
+    }
 }
 
 fn run(
@@ -414,7 +483,7 @@ fn run(
     // user's original clipboard, not the previous transcript.
     // talkloft: the gate (`paste::TxGate`) already waited for it to settle; this only acts when
     // a settlement went missing and the gate gave up waiting.
-    flush_pending(enigo_slot, enigo);
+    flush_pending(enigo);
 
     drive(
         MacTx {
@@ -536,8 +605,16 @@ mod tests {
     fn pending_on(
         pasteboard: &Retained<NSPasteboard>,
         saved: &str,
+        press_enter: bool,
     ) -> (Arc<Mutex<MacPending>>, mpsc::Receiver<PasteSettlement>) {
-        let state = Arc::new(Mutex::new(TxState::new(Restore::Receipt)));
+        let mut tx_state = TxState::new(Restore::Receipt);
+        if press_enter {
+            // 대상이 붙여넣은 뒤 읽었다(Enter 는 영수증이 있을 때만 보낸다).
+            let now = Instant::now();
+            tx_state.injected_at = Some(now - Duration::from_millis(10));
+            tx_state.record_receipt(now);
+        }
+        let state = Arc::new(Mutex::new(tx_state));
         let provider = TalkloftPasteProvider::new(state.clone(), "transcript".into());
         let types = published_types();
         let change_count: NSInteger =
@@ -551,7 +628,7 @@ mod tests {
             }],
             change_count,
             provider: Some(provider),
-            press_enter: false,
+            press_enter,
             settled: false,
             report: Some(Reporter::new(
                 report,
@@ -569,8 +646,10 @@ mod tests {
         let (done_tx, done_rx) = mpsc::channel();
         thread::spawn(move || {
             let pasteboard = NSPasteboard::pasteboardWithUniqueName();
-            let (pending, settled) = pending_on(&pasteboard, "user copy");
-            settle(&pending, &pasteboard, &Arc::new(Mutex::new(None)), None);
+            let (pending, settled) = pending_on(&pasteboard, "user copy", false);
+            settle(&pending, &pasteboard, &mut || {
+                unreachable!("Enter 를 보낼 거래가 아니다")
+            });
             let restored = pasteboard
                 .stringForType(unsafe { NSPasteboardTypeString })
                 .map(|s| s.to_string());
@@ -585,5 +664,124 @@ mod tests {
             Some(ClipboardOutcome::Restored)
         );
         assert_eq!(restored.as_deref(), Some("user copy"));
+    }
+
+    /// Enter 를 보내는 사이 클립보드가 바뀌면(대상이 복사했거나 사용자가 복사함) 복원하지 않는다. 바뀐 것은 Enter
+    /// 전에 본 changeCount 로는 모른다.
+    #[test]
+    fn a_copy_made_while_sending_enter_is_not_overwritten() {
+        let (done_tx, done_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let pasteboard = NSPasteboard::pasteboardWithUniqueName();
+            let (pending, settled) = pending_on(&pasteboard, "user copy", true);
+            let mut enter_presses = 0;
+            settle(&pending, &pasteboard, &mut || {
+                enter_presses += 1;
+                pasteboard.clearContents();
+                pasteboard.setString_forType(&NSString::from_str("copied after enter"), unsafe {
+                    NSPasteboardTypeString
+                });
+                Ok(())
+            });
+            let left = pasteboard
+                .stringForType(unsafe { NSPasteboardTypeString })
+                .map(|s| s.to_string());
+            let _: () = unsafe { msg_send![&*pasteboard, releaseGlobally] };
+            let _ = done_tx.send((enter_presses, settled.try_recv().ok(), left));
+        });
+        let (enter_presses, settlement, left) = done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("정산이 끝나지 않았다");
+        assert_eq!(enter_presses, 1);
+        assert_eq!(
+            settlement.map(|s| (s.enter_sent, s.clipboard)),
+            Some((true, ClipboardOutcome::KeptNewerCopy))
+        );
+        assert_eq!(left.as_deref(), Some("copied after enter"));
+    }
+
+    /// 넘겨받은 작업을 쥐기만 하고 돌리지 않는 메인 스레드(2026-10-18: 메인 스레드가 멈췄다).
+    #[derive(Default)]
+    struct StuckMainThread(Mutex<Vec<Box<dyn FnOnce() + Send>>>);
+
+    impl MainThread for StuckMainThread {
+        fn run(
+            &self,
+            task: Box<dyn FnOnce() + Send + 'static>,
+        ) -> Result<(), crate::main_thread::MainThreadError> {
+            self.0.lock().unwrap().push(task);
+            Ok(())
+        }
+    }
+
+    /// 넘겨받은 작업을 다른 스레드에서 바로 돌린다.
+    struct SpawningMainThread;
+
+    impl MainThread for SpawningMainThread {
+        fn run(
+            &self,
+            task: Box<dyn FnOnce() + Send + 'static>,
+        ) -> Result<(), crate::main_thread::MainThreadError> {
+            thread::spawn(task);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_stuck_main_thread_ends_the_wait_and_frees_the_gate() {
+        let gate = Arc::new(TxGate::default());
+        let permit = gate.acquire(GATE_WAIT_LIMIT);
+        let stuck = Arc::new(StuckMainThread::default());
+        let main: Arc<dyn MainThread> = stuck.clone();
+        let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let task_ran = Arc::clone(&ran);
+        let (done_tx, done_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let outcome = on_main(&main, Duration::from_millis(50), move || {
+                let _permit = permit;
+                task_ran.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            });
+            let _ = done_tx.send(matches!(
+                outcome,
+                OnMain::Finished(Err(PasteError::Abandoned))
+            ));
+        });
+        assert!(
+            done_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("메인 스레드가 멈추면 붙여넣기도 영영 기다린다"),
+            "시작하지 못한 작업은 버림"
+        );
+        // 버린 작업이 쥔 허가가 풀려 다음 붙여넣기가 기다리지 않는다.
+        assert!(gate.holder.lock().unwrap().is_none());
+        // 메인 스레드가 늦게 돌아와도 버린 작업은 돌지 않는다.
+        let late: Vec<_> = stuck.0.lock().unwrap().drain(..).collect();
+        assert_eq!(late.len(), 1);
+        for task in late {
+            task();
+        }
+        assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_task_the_main_thread_started_but_did_not_finish_is_reported_still_running() {
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (done_tx, done_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let main: Arc<dyn MainThread> = Arc::new(SpawningMainThread);
+            let outcome = on_main(&main, Duration::from_millis(50), move || {
+                let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                Ok(())
+            });
+            let _ = done_tx.send(matches!(outcome, OnMain::StillRunning));
+        });
+        assert!(
+            done_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("끝나지 않는 작업을 영영 기다린다"),
+            "시작했으면 돌고 있다고 알린다"
+        );
+        drop(release_tx);
     }
 }

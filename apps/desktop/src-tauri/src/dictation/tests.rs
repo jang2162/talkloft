@@ -24,7 +24,9 @@ use talkloft_store::{Store, UtteranceStatus};
 use tokio::sync::Notify;
 
 use super::*;
-use crate::events::{EditSource, Notice, PillState, PillTranscriptChanged, ProfilePick};
+use crate::events::{
+    EditSource, Notice, PillState, PillTranscriptChanged, ProfilePick, RecordStyle,
+};
 use crate::history;
 
 // --- 가짜 마이크 ---------------------------------------------------------------------------
@@ -527,6 +529,7 @@ fn command(action: HotkeyAction, kind: CommandKind) -> HotkeyCommand {
         action,
         kind,
         at: std::time::Instant::now(),
+        held: false,
     }
 }
 
@@ -1587,6 +1590,37 @@ fn clipboard_reasons_map_one_to_one() {
     assert_eq!(
         clipboard_reason(&ClipboardOnlyReason::FocusUnknown(FocusError::Unsupported)),
         ClipboardReason::FocusUnknown
+    );
+}
+
+/// 단축키 연습이 과제를 가리도록 `dictation-finished` 가 녹음을 끝낸 방식을 싣는다. 다시 처리한 발화에는 없다.
+#[tokio::test]
+async fn dictation_finished_says_how_the_recording_was_ended() {
+    let rig = rig(
+        FakeSttSource::new(&["깃헙에", "올렸어", "깃헙에", "올렸어", "깃헙에", "올렸어"]),
+        FakeOutput::new(vec![slack(), slack(), slack(), slack(), slack(), slack()]),
+    );
+    let styles = || {
+        rig.ui
+            .finished
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|f| f.record_style)
+            .collect::<Vec<_>>()
+    };
+
+    assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+    let held = HotkeyCommand {
+        held: true,
+        ..record(CommandKind::Stop)
+    };
+    rig.dictation.handle(&held).unwrap().await.unwrap();
+    rig.dictate().await;
+    rig.retry().unwrap().await.unwrap();
+    assert_eq!(
+        styles(),
+        [Some(RecordStyle::Held), Some(RecordStyle::Tapped), None]
     );
 }
 

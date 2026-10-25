@@ -207,6 +207,7 @@ async fn content_debug_mode_writes_text_only_to_the_content_log() {
         action: HotkeyAction::Record,
         kind,
         at: std::time::Instant::now(),
+        held: false,
     };
     dictation.handle(&press(CommandKind::Start));
     let done = dictation

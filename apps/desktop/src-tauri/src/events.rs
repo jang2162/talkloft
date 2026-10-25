@@ -101,6 +101,25 @@ pub struct DictationFinished {
     pub status: String,
     /// 키를 뗀 뒤 붙여넣기 키를 보내거나 클립보드에 남기기까지.
     pub latency_ms: Option<u32>,
+    /// 녹음 단축키로 녹음을 어떻게 끝냈는가. 단축키 연습이 과제(누른 채, 짧게 눌러 켜고 끄기)를 가린다. 녹음 단축키로
+    /// 끝내지 않았으면(`retry_last` 다시 처리, 녹음 중 취소) 없다.
+    pub record_style: Option<RecordStyle>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordStyle {
+    /// 누른 채 녹음하다 키를 떼서 끝냈다(`push_to_talk`, `hybrid` 길게).
+    Held,
+    /// 다시 눌러 끝냈다(`toggle`, `hybrid` 짧게, `double_tap`).
+    Tapped,
+}
+
+impl RecordStyle {
+    /// 단축키의 녹음 종료 명령에서. [`talkloft_platform::HotkeyCommand::held`].
+    pub fn of_stop(held: bool) -> Self {
+        if held { Self::Held } else { Self::Tapped }
+    }
 }
 
 /// 설정 창을 이 화면으로 옮긴다(`fix_last` 의 편집 창, 트레이의 「할 일」 → 안내 단계). 경로는 [`route`] 가 만든다.

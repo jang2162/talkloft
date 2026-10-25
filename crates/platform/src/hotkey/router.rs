@@ -38,6 +38,9 @@ pub struct HotkeyCommand {
     /// 눌림·뗌을 받은 순간. 녹음 종료면 키를 뗀 시각이라 LLM 발화 예산의 기준이 된다. 명령을 처리하는 쪽이
     /// 늦게 꺼내도 이 시각은 밀리지 않는다.
     pub at: Instant,
+    /// 녹음 종료([`CommandKind::Stop`])에만 뜻이 있다: 누른 채 녹음하다 키를 떼서 끝났으면 `true`(`push_to_talk`,
+    /// `hybrid` 길게), 다시 눌러 끝냈거나 두 번 탭으로 끝냈으면 `false`. 시작·한 번에 끝나는 동작에서는 늘 `false`.
+    pub held: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -283,6 +286,7 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
                 action: HotkeyAction::Cancel,
                 kind: CommandKind::Trigger,
                 at,
+                held: false,
             });
         }
         if self.owner.is_some_and(|owner| owner != id) {
@@ -295,22 +299,23 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
             }
         }
         let entry = self.entries.get_mut(&id)?;
-        let kind = match &mut entry.behavior {
+        let (kind, held) = match &mut entry.behavior {
             Behavior::Instant => {
                 return (edge == KeyEdge::Pressed).then(|| HotkeyCommand {
                     action: entry.action.clone(),
                     kind: CommandKind::Trigger,
                     at,
+                    held: false,
                 });
             }
             Behavior::Record(trigger) => match trigger.on_edge(edge, at)? {
                 TriggerCommand::Start => {
                     self.owner = Some(id);
-                    CommandKind::Start
+                    (CommandKind::Start, false)
                 }
-                TriggerCommand::Stop => {
+                TriggerCommand::Stop { held } => {
                     self.owner = None;
-                    CommandKind::Stop
+                    (CommandKind::Stop, held)
                 }
             },
         };
@@ -318,6 +323,7 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
             action: entry.action.clone(),
             kind,
             at,
+            held,
         })
     }
 
@@ -337,6 +343,7 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
                     action: HotkeyAction::Cancel,
                     kind: CommandKind::Trigger,
                     at,
+                    held: false,
                 },
             );
         }
@@ -533,6 +540,29 @@ mod tests {
             r.on_key(id, Released, t0 + Duration::from_secs(2)).strip(),
             cmd(HotkeyAction::Record, CommandKind::Stop)
         );
+    }
+
+    /// 단축키 연습이 과제를 가리는 값: 길게 눌러 뗀 종료는 `held`, 짧게 눌러 켜고 다시 눌러 끈 종료는 아니다.
+    #[test]
+    fn stop_says_whether_the_recording_was_held() {
+        let mut r = router();
+        r.set_bindings(defaults());
+        let id = r.registrar().id_of(hk(Modifiers::OPT_RIGHT, None));
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+
+        let start = r.on_key(id, Pressed, at(0)).unwrap();
+        assert!(!start.held);
+        let held = r.on_key(id, Released, at(2000)).unwrap();
+        assert_eq!((held.kind, held.held), (CommandKind::Stop, true));
+
+        assert_eq!(
+            r.on_key(id, Pressed, at(3000)).unwrap().kind,
+            CommandKind::Start
+        );
+        assert_eq!(r.on_key(id, Released, at(3100)), None, "짧은 탭은 핸즈프리");
+        let tapped = r.on_key(id, Pressed, at(6000)).unwrap();
+        assert_eq!((tapped.kind, tapped.held), (CommandKind::Stop, false));
     }
 
     #[test]

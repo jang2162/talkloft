@@ -28,7 +28,7 @@ use tokio::time::Instant;
 
 use crate::events::{
     ClipboardReason, DictationFinished, EditSource, Notice, PillProfile, PillState,
-    PillTranscriptChanged, ProfilePick,
+    PillTranscriptChanged, ProfilePick, RecordStyle,
 };
 use crate::history;
 
@@ -296,6 +296,8 @@ struct Job {
     choice: Option<ProfileChoice>,
     assembly: Arc<Assembly>,
     pill: Option<PillProfile>,
+    /// 녹음 단축키로 끝냈으면 그 방식(`DictationFinished::record_style`). 끝낼 때 넣는다.
+    record_style: Option<RecordStyle>,
 }
 
 impl Job {
@@ -330,7 +332,10 @@ impl Dictation {
                 });
                 None
             }
-            (_, CommandKind::Stop) => self.stop(Instant::from_std(command.at)),
+            (_, CommandKind::Stop) => self.stop(
+                Instant::from_std(command.at),
+                RecordStyle::of_stop(command.held),
+            ),
             (HotkeyAction::Cancel, _) => {
                 self.cancel();
                 None
@@ -414,6 +419,7 @@ impl Dictation {
             choice,
             assembly,
             pill: pill.clone(),
+            record_style: None,
         };
         {
             let mut state = self.lock();
@@ -436,8 +442,13 @@ impl Dictation {
 
     /// 키를 `released_at` 에 뗐다(단축키 스레드가 받은 순간). 마이크는 여기서 바로 멈추고, 꼬리 전사와 입력은
     /// 따로 돈다.
-    fn stop(self: &Arc<Self>, released_at: Instant) -> Option<JoinHandle<Processed>> {
-        let active = self.lock().recording.take()?;
+    fn stop(
+        self: &Arc<Self>,
+        released_at: Instant,
+        style: RecordStyle,
+    ) -> Option<JoinHandle<Processed>> {
+        let mut active = self.lock().recording.take()?;
+        active.job.record_style = Some(style);
         Some(self.finish(active, released_at))
     }
 
@@ -570,6 +581,7 @@ impl Dictation {
             choice,
             assembly,
             pill,
+            record_style: None,
         };
         // 명령은 차례로 오므로 위에서 본 뒤 녹음이 시작됐을 수 없다(`handle` 의 순서 계약).
         {
@@ -645,6 +657,7 @@ impl Dictation {
             latency_ms: trace
                 .latency_ms
                 .map(|l| u32::try_from(l).unwrap_or(u32::MAX)),
+            record_style: job.record_style,
         });
         self.settle(id, notice);
         Processed { id, status }

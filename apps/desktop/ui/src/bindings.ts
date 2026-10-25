@@ -253,6 +253,11 @@ export type DictationFinished = {
 	status: string,
 	/**  키를 뗀 뒤 붙여넣기 키를 보내거나 클립보드에 남기기까지. */
 	latency_ms: number | null,
+	/**
+	 *  녹음 단축키로 녹음을 어떻게 끝냈는가. 단축키 연습이 과제(누른 채, 짧게 눌러 켜고 끄기)를 가린다. 녹음 단축키로
+	 *  끝내지 않았으면(`retry_last` 다시 처리, 녹음 중 취소) 없다.
+	 */
+	record_style: RecordStyle | null,
 };
 
 /**  결과를 고친 곳(`correction.source`). */
@@ -559,6 +564,12 @@ export type Readiness = {
 
 /**  준비 상태가 바뀌었다(트레이와 설정 창이 함께 본다). */
 export type ReadinessChanged = Readiness;
+
+export type RecordStyle = 
+/**  누른 채 녹음하다 키를 떼서 끝냈다(`push_to_talk`, `hybrid` 길게). */
+"held" | 
+/**  다시 눌러 끝냈다(`toggle`, `hybrid` 짧게, `double_tap`). */
+"tapped";
 
 /**  기록 결과. */
 export type RecordedHotkey = 

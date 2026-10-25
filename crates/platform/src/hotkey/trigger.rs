@@ -22,7 +22,11 @@ pub enum KeyEdge {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TriggerCommand {
     Start,
-    Stop,
+    /// `held`: 누른 채 녹음하다 키를 떼서 끝났다(`push_to_talk`, `hybrid` 길게). 다시 눌러 끝냈거나(`toggle`,
+    /// `hybrid` 짧게) 두 번 탭으로 끝냈으면(`double_tap`) `false`.
+    Stop {
+        held: bool,
+    },
 }
 
 /// 녹음 단축키 하나의 상태.
@@ -90,7 +94,7 @@ impl RecordTrigger {
                 self.recording = false;
                 self.held_since = None;
                 self.swallow_release = true;
-                Some(TriggerCommand::Stop)
+                Some(TriggerCommand::Stop { held: false })
             }
             (_, true) => None,
             (HotkeyMode::Toggle, false) => {
@@ -117,7 +121,7 @@ impl RecordTrigger {
         };
         if stop {
             self.recording = false;
-            Some(TriggerCommand::Stop)
+            Some(TriggerCommand::Stop { held: true })
         } else {
             None
         }
@@ -133,7 +137,7 @@ impl RecordTrigger {
                 Some(if self.recording {
                     TriggerCommand::Start
                 } else {
-                    TriggerCommand::Stop
+                    TriggerCommand::Stop { held: false }
                 })
             }
             _ => {
@@ -160,7 +164,12 @@ impl RecordTrigger {
 mod tests {
     use super::*;
     use KeyEdge::{Pressed, Released};
-    use TriggerCommand::{Start, Stop};
+    use TriggerCommand::Start;
+
+    /// 누른 채 녹음하다 떼서 끝남.
+    const HELD: TriggerCommand = TriggerCommand::Stop { held: true };
+    /// 다시 눌러(또는 두 번 탭으로) 끝남.
+    const TAPPED: TriggerCommand = TriggerCommand::Stop { held: false };
 
     /// 기준 시각에서 `ms` 뒤.
     struct Clock(Instant);
@@ -186,7 +195,7 @@ mod tests {
     #[test]
     fn hybrid_long_press_records_while_held() {
         let out = run(HotkeyMode::Hybrid, &[(Pressed, 0), (Released, 2000)]);
-        assert_eq!(out, [Some(Start), Some(Stop)]);
+        assert_eq!(out, [Some(Start), Some(HELD)]);
     }
 
     #[test]
@@ -200,7 +209,7 @@ mod tests {
                 (Released, 3100),
             ],
         );
-        assert_eq!(out, [Some(Start), None, Some(Stop), None]);
+        assert_eq!(out, [Some(Start), None, Some(TAPPED), None]);
     }
 
     #[test]
@@ -210,7 +219,7 @@ mod tests {
         let at_boundary = run(HotkeyMode::Hybrid, &[(Pressed, 0), (Released, 500)]);
         assert_eq!(
             at_boundary,
-            [Some(Start), Some(Stop)],
+            [Some(Start), Some(HELD)],
             "500ms부터 누르는 동안 녹음"
         );
     }
@@ -227,13 +236,13 @@ mod tests {
                 (Released, 7000),
             ],
         );
-        assert_eq!(out, [Some(Start), None, Some(Stop), None]);
+        assert_eq!(out, [Some(Start), None, Some(TAPPED), None]);
     }
 
     #[test]
     fn push_to_talk_starts_on_press_and_stops_on_release() {
         let out = run(HotkeyMode::PushToTalk, &[(Pressed, 0), (Released, 100)]);
-        assert_eq!(out, [Some(Start), Some(Stop)]);
+        assert_eq!(out, [Some(Start), Some(HELD)]);
     }
 
     #[test]
@@ -247,7 +256,7 @@ mod tests {
                 (Released, 2100),
             ],
         );
-        assert_eq!(out, [Some(Start), None, Some(Stop), None]);
+        assert_eq!(out, [Some(Start), None, Some(TAPPED), None]);
     }
 
     #[test]
@@ -267,7 +276,16 @@ mod tests {
         );
         assert_eq!(
             out,
-            [None, None, None, Some(Start), None, None, None, Some(Stop)]
+            [
+                None,
+                None,
+                None,
+                Some(Start),
+                None,
+                None,
+                None,
+                Some(TAPPED)
+            ]
         );
     }
 
@@ -347,7 +365,7 @@ mod tests {
     #[test]
     fn repress_at_half_a_second_counts() {
         let out = run(HotkeyMode::Toggle, &[(Pressed, 0), (Pressed, 500)]);
-        assert_eq!(out, [Some(Start), Some(Stop)]);
+        assert_eq!(out, [Some(Start), Some(TAPPED)]);
     }
 
     #[test]

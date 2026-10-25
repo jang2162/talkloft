@@ -30,6 +30,7 @@ import {
   permissionsJustGranted,
   permissionView,
   practiceOpen,
+  practiceTasks,
   readinessSummary,
   sectionOf,
   settingsTrip,
@@ -461,4 +462,20 @@ test("단계를 옮긴 뒤 늦게 돌아온 진행 기록은 다음 단계로 �
   finishLate();
   assert.equal(await late, false);
   assert.deepEqual(went, ["microphone"], "떠난 마이크 단계로 끌려 돌아가지 않는다");
+});
+
+test("단축키 연습은 실제로 누른 방식으로 과제를 센다", () => {
+  const r = (status: string, style: "held" | "tapped" | null) => ({ status, style });
+  // 누른 채 두 번 해도 둘째 과제(짧게 눌러 켜고 끄기)는 마치지 않는다.
+  assert.deepEqual(practiceTasks([r("inserted", "held"), r("inserted", "held")]), { held: true, tapped: false });
+  assert.deepEqual(practiceTasks([r("inserted", "tapped")]), { held: false, tapped: true });
+  // 입력하지 못한 발화와 단축키로 끝내지 않은 발화(다시 처리)는 세지 않는다.
+  assert.deepEqual(practiceTasks([r("empty", "held"), r("failed", "tapped"), r("inserted", null)]), {
+    held: false,
+    tapped: false,
+  });
+  assert.deepEqual(practiceTasks([r("insert_unconfirmed", "tapped"), r("inserted", "held")]), {
+    held: true,
+    tapped: true,
+  });
 });

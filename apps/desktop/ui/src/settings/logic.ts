@@ -10,6 +10,7 @@ import {
   type Permissions,
   type PickOutcome,
   type Readiness,
+  type RecordStyle,
   type RecordedHotkey,
   ROUTES,
 } from "../bindings.ts";
@@ -465,6 +466,22 @@ export function pickResultView(
 /** 단축키 연습은 모델이 준비된 뒤에 열린다(onboarding.md 「STT 모델 추천」). */
 export function practiceOpen(readiness: Readiness | null): boolean {
   return readiness != null && !readiness.todos.some((t) => t.step === "model");
+}
+
+/**
+ * 단축키 연습의 두 과제(onboarding.md 「단축키 연습」): 누른 채 말하고 떼기(`held`), 짧게 눌러 켜고 다시 눌러 끄기
+ * (`tapped`). 입력까지 간 발화 중 그 방식으로 녹음을 끝낸 것이 있어야 마친 것이다. 입력한 순서로 세지 않는다 — 같은 방식으로
+ * 두 번 해도 둘째 과제는 마치지 않는다.
+ */
+export function practiceTasks(results: { status: string; style: RecordStyle | null }[]): {
+  held: boolean;
+  tapped: boolean;
+} {
+  const inserted = results.filter((r) => r.status === "inserted" || r.status === "insert_unconfirmed");
+  return {
+    held: inserted.some((r) => r.style === "held"),
+    tapped: inserted.some((r) => r.style === "tapped"),
+  };
 }
 
 /** 준비 상태 요약(트레이 맨 위와 같은 말). */

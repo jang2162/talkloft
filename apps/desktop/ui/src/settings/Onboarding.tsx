@@ -12,6 +12,7 @@ import {
   type Permissions,
   type PracticeInfo,
   type Readiness,
+  type RecordStyle,
   ROUTES,
 } from "../bindings";
 import { bytes, keyLabel, modeLabel } from "../format";
@@ -35,6 +36,7 @@ import {
   permissionView,
   pickResultView,
   practiceOpen,
+  practiceTasks,
   previewAfterAsking,
   recordThenAdvance,
   settingsTrip,
@@ -601,7 +603,9 @@ function ModelStep() {
 
 function PracticeStep({ readiness }: { readiness: Readiness | null }) {
   const [info, setInfo] = useState<PracticeInfo | null>(null);
-  const [results, setResults] = useState<{ status: string; latency: number | null }[]>([]);
+  const [results, setResults] = useState<{ status: string; latency: number | null; style: RecordStyle | null }[]>(
+    [],
+  );
   const [saved, setSaved] = useState<ReturnType<typeof pickResultView> | null>(null);
   const readInfo = () => void commands.practiceInfo().then((r) => r.status === "ok" && setInfo(r.data));
   // onboarding.md 「단축키 연습」: 바꾼 키는 바로 저장해 다음 연습부터 쓴다. 겹치면 저장하지 않고 이유를 보인다.
@@ -612,7 +616,10 @@ function PracticeStep({ readiness }: { readiness: Readiness | null }) {
   useEffect(() => {
     readInfo();
     const off = events.dictationFinished.listen((e) =>
-      setResults((list) => [...list, { status: e.payload.status, latency: e.payload.latency_ms }]),
+      setResults((list) => [
+        ...list,
+        { status: e.payload.status, latency: e.payload.latency_ms, style: e.payload.record_style },
+      ]),
     );
     return () => void off.then((f) => f());
   }, []);
@@ -624,7 +631,7 @@ function PracticeStep({ readiness }: { readiness: Readiness | null }) {
       </div>
     );
   }
-  const done = results.filter((r) => r.status === "inserted" || r.status === "insert_unconfirmed").length;
+  const done = practiceTasks(results);
   const keys = info?.record_keys;
   return (
     <>
@@ -634,8 +641,8 @@ function PracticeStep({ readiness }: { readiness: Readiness | null }) {
         {info && <span className="hint">{modeLabel(info.record_mode)}</span>}
       </p>
       <ol className="tasks">
-        <li className={done >= 1 ? "done" : undefined}>단축키를 누른 채 말하고, 다 말하면 떼세요.</li>
-        <li className={done >= 2 ? "done" : undefined}>
+        <li className={done.held ? "done" : undefined}>단축키를 누른 채 말하고, 다 말하면 떼세요.</li>
+        <li className={done.tapped ? "done" : undefined}>
           이번엔 단축키를 짧게 한 번 눌러 녹음을 켜고, 말한 뒤 다시 한 번 눌러 끝내세요.
         </li>
       </ol>

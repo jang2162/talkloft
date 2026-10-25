@@ -32,7 +32,8 @@ pub struct SttRequest {
     pub pcm: Arc<[f32]>,
     /// `"ko"` 고정 또는 `None`(자동 감지).
     pub language: Option<String>,
-    /// 우선순위 순 용어 목록(`dictionary.yaml` 의 `vocabulary`). 설정 값이라 보호 대상이 아니다.
+    /// 우선순위 순 용어 목록(`dictionary.yaml` 의 `vocabulary`). 제공자가 엔진에 넘기므로 평문이지만, 사용자가 쓴
+    /// 말이라 로그에는 남기지 않는다 — 이 타입의 `Debug` 는 개수만 낸다(`SttSettings` 는 `Sensitive` 로 가린다).
     pub vocabulary: Vec<String>,
     /// 앞 조각까지의 전사 텍스트. 받아쓴 내용이라 보호한다(규칙 3).
     pub context_prompt: Option<Sensitive<String>>,

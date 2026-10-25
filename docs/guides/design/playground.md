@@ -142,7 +142,7 @@ examples:
 | --- | --- | --- |
 | `talkloft traces list [--since 1d] [--profile messenger] [--tone-changed] [--fallback] [--corrected] [--limit 20]` | 트레이스 목록 | 없음 |
 | `talkloft traces show <id> [--prompt]` | 단계별 상세. `--prompt`면 LLM에 보낸 요청을 프롬프트 버전(system 텍스트·층), LLM 입력, 요청 매개변수, few-shot ID로 재구성해 포함(요청 원본은 저장하지 않는다. few-shot 본문은 ID만 있어 7단계에서 다시 본다, D-29) | 없음 |
-| `talkloft traces diff <id>` | 원문 → 치환 → 최종 → (있으면) 수정, 단어 단위 차이와 말투 변화. 없는 단계는 빠진다 | 없음 |
+| `talkloft traces diff <id>` | 원문 → 치환 → 최종 → (있으면) 수정, 단어 단위 차이와 말투 변화. 없는 단계는 빠진다. 말투를 재지 않은 발화(LLM 단계를 지나지 않음)는 바뀐 종결 어미를 「재지 않음」으로 보인다 | 없음 |
 | `talkloft prompt show [--profile id] [--layers]` | 지금 적용되는 프롬프트, 층별 출처 | 없음 |
 | `talkloft replay <id...> [--llm provider] [--model m] [--style s] [--rules-file f] [--instructions "..."] [--from stt\|replace\|llm]` | 바꾼 설정으로 다시 돌려 원래 결과와 비교 | 없음 (API 호출 비용만) |
 | `talkloft compare --traces <query> --variant a.yaml --variant b.yaml` | 여러 변형 × 여러 트레이스 비교표 | 없음 |
@@ -156,7 +156,7 @@ examples:
 
 `traces`의 규칙:
 
-- DB를 읽기 전용으로 연다([저장소](storage.md) 「운영」). 톰스톤인 발화는 목록에서 빠지고 `show`·`diff`도 거부한다.
+- DB를 읽기 전용으로 연다([저장소](storage.md) 「운영」). 톰스톤인 발화는 목록에서 빠지고 `show`·`diff`도 거부한다. WAL DB는 읽기만 해도 같은 폴더에 `-shm` 파일을 만들어야 해서, 쓰기 권한이 없는 폴더의 DB는 열지 못한다. 이때 SQLite의 「쓰려 했다」 오류 대신 폴더에 쓰기 권한이 없다는 것과, 쓸 수 있는 폴더로 DB를(`-wal`이 있으면 함께) 복사해 `--db`로 주라고 알린다.
 - `--tone-changed`: `tone_shift`가 있거나 `ending_changes`가 0보다 크다(등급은 같아도 어미가 바뀐 경우 포함).
 - `--fallback`: 셋 중 하나다. `llm_skipped_reason`이 `fallback_`으로 시작한다. `llm_attempts_json`에 `ok`도 `cancelled`도 아닌 시도가 있다(`skipped_budget` 포함). `stt_params_json.failed_attempts`에 `cancelled`가 아닌 시도가 있다. 사용자 취소는 폴백으로 세지 않는다.
 - `--limit`은 거른 뒤에 자른다(기본 20).

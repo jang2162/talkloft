@@ -15,6 +15,9 @@ use crate::score::{ItemKey, ItemResult, REVIEW_CER_THRESHOLD};
 use crate::summary::{Aggregate, RunSummary, Summary, Unit, format_value, mic_role};
 
 pub const ITEMS_FILE: &str = "items.jsonl";
+
+/// `--split all` 로 채점한 표의 경고. 결정은 dev 로만 한다(evaluation.md 「평가 세트」).
+pub const MIXED_SPLITS_WARNING: &str = "dev 와 holdout 발화를 한 표에 섞었다(`--split all`). 프롬프트·기준값은 dev 로만 맞추고 holdout 은 최종 확인에 따로 채점한다";
 pub const SUMMARY_FILE: &str = "summary.md";
 
 /// 실행 하나의 조건. `summary.md` 머리에 쓴다.
@@ -60,9 +63,14 @@ pub fn render_summary_md(info: &RunInfo, summary: &RunSummary) -> String {
     let mut md = String::new();
     let _ = writeln!(md, "# 평가 결과 {}\n", info.run_id);
     let _ = writeln!(md, "- 모드: {}", info.mode);
-    let _ = writeln!(md, "- 매니페스트: {}", info.manifest.display());
+    let home = std::env::home_dir();
+    let _ = writeln!(
+        md,
+        "- 매니페스트: {}",
+        shown_path(&info.manifest, home.as_deref())
+    );
     if let Some(input) = &info.input {
-        let _ = writeln!(md, "- 입력: {}", input.display());
+        let _ = writeln!(md, "- 입력: {}", shown_path(input, home.as_deref()));
     }
     let _ = writeln!(
         md,
@@ -70,11 +78,14 @@ pub fn render_summary_md(info: &RunInfo, summary: &RunSummary) -> String {
         filter_name(&info.split),
         filter_name(&info.mic)
     );
+    if info.split == SplitFilter::All {
+        let _ = writeln!(md, "- 경고: {MIXED_SPLITS_WARNING}");
+    }
     let _ = writeln!(md, "- 채점한 발화: {}", summary.items());
     let _ = writeln!(md, "- 건너뛴 출력 줄: {}", info.skipped);
     let _ = writeln!(md, "- 출력 없음: {}", key_list(&info.missing));
     if let Some(p) = &info.pipeline {
-        render_pipeline(&mut md, p);
+        render_pipeline(&mut md, p, home.as_deref());
     }
     if !info.tone_classifier {
         md.push_str("- 말투 등급·종결 어미 유지율은 말투 분류기를 붙이지 않아 재지 않았다.\n");
@@ -88,7 +99,17 @@ pub fn render_summary_md(info: &RunInfo, summary: &RunSummary) -> String {
     md
 }
 
-fn render_pipeline(md: &mut String, p: &PipelineInfo) {
+/// 홈 폴더 아래 경로는 `~/…` 로 쓴다. `summary.md` 는 `eval/reports/` 에 커밋될 수 있는데 명령줄에 준 절대 경로에는
+/// 사용자 이름이 들어 있다(logging.md 「경로」 규칙과 같은 까닭). 상대 경로와 홈 밖의 경로는 그대로다.
+fn shown_path(path: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+fn render_pipeline(md: &mut String, p: &PipelineInfo, home: Option<&Path>) {
     let names = |map: &std::collections::BTreeMap<String, String>| {
         map.iter()
             .map(|(profile, name)| format!("{profile}={name}"))
@@ -119,7 +140,7 @@ fn render_pipeline(md: &mut String, p: &PipelineInfo) {
             let _ = writeln!(
                 md,
                 "- STT 캐시: {} (적중 {}개)",
-                dir.display(),
+                shown_path(dir, home),
                 p.cache_hits
             );
         }
@@ -229,6 +250,18 @@ pub fn write_run(
     items: &[ItemResult],
     summary: &RunSummary,
 ) -> Result<(), EvalError> {
+    write_run_with(dir, info, items, summary, &[])
+}
+
+/// [`write_run`] 에 실행 폴더의 다른 파일(`config.snapshot.yaml` 등, 폴더 안 이름과 내용)을 더해 쓴다. 쓰다 실패하면
+/// 만든 실행 폴더를 지운다 — 반쯤 찬 폴더가 남으면 다음 실행이 같은 이름을 쓰지 못하고 `compare` 가 그것을 읽는다.
+pub fn write_run_with(
+    dir: &Path,
+    info: &RunInfo,
+    items: &[ItemResult],
+    summary: &RunSummary,
+    extra: &[(&str, &[u8])],
+) -> Result<(), EvalError> {
     // 실행 폴더들의 상위 폴더(`--results-dir`)가 결과 폴더의 최상위다.
     let results_dir = dir
         .parent()
@@ -239,7 +272,21 @@ pub fn write_run(
         std::io::ErrorKind::AlreadyExists => EvalError::RunExists(dir.to_path_buf()),
         _ => EvalError::io(dir, e),
     })?;
+    let written = write_run_files(dir, info, items, summary, extra);
+    if written.is_err() {
+        // 지우지 못해도 쓰기 오류를 알린다. 남은 폴더는 그 오류 문구의 경로로 찾을 수 있다.
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    written
+}
 
+fn write_run_files(
+    dir: &Path,
+    info: &RunInfo,
+    items: &[ItemResult],
+    summary: &RunSummary,
+    extra: &[(&str, &[u8])],
+) -> Result<(), EvalError> {
     let items_path = dir.join(ITEMS_FILE);
     let mut jsonl = Vec::new();
     for item in items {
@@ -251,7 +298,11 @@ pub fn write_run(
     write_file(
         &dir.join(SUMMARY_FILE),
         render_summary_md(info, summary).as_bytes(),
-    )
+    )?;
+    for (name, contents) in extra {
+        write_file(&dir.join(name), contents)?;
+    }
+    Ok(())
 }
 
 fn write_file(path: &Path, contents: &[u8]) -> Result<(), EvalError> {

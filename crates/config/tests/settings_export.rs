@@ -154,10 +154,18 @@ fn unset_config_keys_are_written_as_commented_defaults() {
 fn exported_files_start_with_the_header_and_follow_schema_order() {
     let files = export(&initial_settings(Platform::MacOs), &Part::ALL, &plain());
     for file in &files {
+        // 맨 위 줄은 에디터(yaml-language-server)가 몫 파일 옆의 스키마 파일을 찾는 줄이다.
+        let name = file.part.file_name();
+        let schema = name
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .replace(".yaml", ".schema.json");
         assert!(
             file.text.starts_with(&format!(
-                "# talkloft {} — talkloft에서 내보낸 설정이다. 고친 뒤 가져오기로 넣는다.\n",
-                file.part.file_name()
+                "# yaml-language-server: $schema={schema}\n\
+                 # 스키마 파일(에디터 자동 완성·검사)은 `talkloft settings schema --output <내보낸 폴더>`로 만든다.\n\
+                 # talkloft {name} — talkloft에서 내보낸 설정이다. 고친 뒤 가져오기로 넣는다.\n",
             )),
             "{}",
             file.text
@@ -212,6 +220,13 @@ fn rules_are_written_only_when_stored() {
         &plain(),
     );
     assert_eq!(only.len(), 1);
+
+    // 마크다운 본문이라 스키마 줄도 머리 주석도 달지 않는다.
+    let rules = export(&tricky(), &[Part::PromptRules], &plain());
+    assert_eq!(
+        text_of(&rules, Part::PromptRules),
+        "  들여쓴 첫 줄\n끝 줄바꿈 없음"
+    );
 }
 
 // --- 가린 내보내기 -----------------------------------------------------------------

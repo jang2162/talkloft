@@ -24,7 +24,9 @@ use talkloft_store::{Store, UtteranceStatus};
 use tokio::sync::Notify;
 
 use super::*;
-use crate::events::{EditSource, Notice, PillState, PillTranscriptChanged, ProfilePick};
+use crate::events::{
+    EditSource, NotReadyReason, Notice, PillState, PillTranscriptChanged, ProfilePick, RecordStyle,
+};
 use crate::history;
 
 // --- 가짜 마이크 ---------------------------------------------------------------------------
@@ -126,9 +128,12 @@ struct FakeRecorder {
 }
 
 impl Recorder for FakeRecorder {
-    fn start(&self, _levels: LevelCallback) -> Result<Arc<dyn Recording>, String> {
+    fn start(&self, _levels: LevelCallback) -> Result<Arc<dyn Recording>, NotStarted> {
         if self.fail.load(Ordering::SeqCst) {
-            return Err("no microphone".into());
+            return Err(NotStarted {
+                reason: NotReadyReason::NoMicrophone,
+                detail: "no input device found".into(),
+            });
         }
         let n = self.sources.lock().unwrap().len();
         let source = FakeSource::with(2, Some("Fake Mic".into()), recorded_pcm(n as f32 + 0.25));
@@ -144,9 +149,12 @@ impl Recorder for FakeRecorder {
         pcm: &[f32],
         input_device: Option<String>,
         vad: &VadConfig,
-    ) -> Result<Arc<dyn AudioSource>, String> {
+    ) -> Result<Arc<dyn AudioSource>, NotStarted> {
         if self.fail_replay.load(Ordering::SeqCst) {
-            return Err("vad model missing".into());
+            return Err(NotStarted {
+                reason: NotReadyReason::VadFailed,
+                detail: "vad model missing".into(),
+            });
         }
         self.replays.lock().unwrap().push(Replayed {
             pcm: pcm.to_vec(),
@@ -243,10 +251,15 @@ impl FakeSttSource {
 }
 
 impl SttSource for FakeSttSource {
-    fn chain(&self, provider: &str) -> Result<Arc<SttChain>, String> {
+    fn chain(&self, provider: &str) -> Result<Arc<SttChain>, NotStarted> {
         self.asked.lock().unwrap().push(provider.to_owned());
         if !self.ready.load(Ordering::SeqCst) {
-            return Err("model not downloaded".into());
+            return Err(NotStarted {
+                reason: NotReadyReason::ModelMissing {
+                    model: "whisper-small".into(),
+                },
+                detail: "model whisper-small not downloaded".into(),
+            });
         }
         let stt = Arc::new(FakeStt {
             words: Mutex::new(
@@ -532,6 +545,7 @@ fn command(action: HotkeyAction, kind: CommandKind) -> HotkeyCommand {
         action,
         kind,
         at: std::time::Instant::now(),
+        held: false,
     }
 }
 
@@ -826,13 +840,17 @@ async fn missing_model_does_not_start_recording() {
     );
     assert_eq!(rig.hotkeys.ended.load(Ordering::SeqCst), 1);
     assert!(rig.hotkeys.busy.lock().unwrap().is_empty());
-    assert!(matches!(
+    assert_eq!(
         rig.ui.pills.lock().unwrap().last(),
-        Some(PillState::Notice {
-            notice: Notice::NotReady { .. },
-            ..
+        Some(&PillState::Notice {
+            notice: Notice::NotReady {
+                reason: NotReadyReason::ModelMissing {
+                    model: "whisper-small".into()
+                }
+            },
+            earlier: false,
         })
-    ));
+    );
 }
 
 #[tokio::test]
@@ -842,6 +860,16 @@ async fn microphone_failure_does_not_leave_the_shortcut_stuck() {
     rig.dictation.handle(&record(CommandKind::Start));
     assert!(!rig.dictation.is_recording());
     assert_eq!(rig.hotkeys.ended.load(Ordering::SeqCst), 1);
+    // 알약에는 까닭만 간다. 오류 문장(`detail`)은 화면에 싣지 않는다.
+    assert_eq!(
+        rig.ui.pills.lock().unwrap().last(),
+        Some(&PillState::Notice {
+            notice: Notice::NotReady {
+                reason: NotReadyReason::NoMicrophone
+            },
+            earlier: false,
+        })
+    );
 }
 
 #[tokio::test]
@@ -1308,7 +1336,7 @@ async fn retry_that_cannot_start_tells_why_and_stays_idle() {
         rig.ui.pills.lock().unwrap().last(),
         Some(&PillState::Notice {
             notice: Notice::NotReady {
-                detail: "vad model missing".into()
+                reason: NotReadyReason::VadFailed
             },
             earlier: false,
         })
@@ -1611,6 +1639,37 @@ fn clipboard_reasons_map_one_to_one() {
     );
 }
 
+/// 단축키 연습이 과제를 가리도록 `dictation-finished` 가 녹음을 끝낸 방식을 싣는다. 다시 처리한 발화에는 없다.
+#[tokio::test]
+async fn dictation_finished_says_how_the_recording_was_ended() {
+    let rig = rig(
+        FakeSttSource::new(&["깃헙에", "올렸어", "깃헙에", "올렸어", "깃헙에", "올렸어"]),
+        FakeOutput::new(vec![slack(), slack(), slack(), slack(), slack(), slack()]),
+    );
+    let styles = || {
+        rig.ui
+            .finished
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|f| f.record_style)
+            .collect::<Vec<_>>()
+    };
+
+    assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+    let held = HotkeyCommand {
+        held: true,
+        ..record(CommandKind::Stop)
+    };
+    rig.dictation.handle(&held).unwrap().await.unwrap();
+    rig.dictate().await;
+    rig.retry().unwrap().await.unwrap();
+    assert_eq!(
+        styles(),
+        [Some(RecordStyle::Held), Some(RecordStyle::Tapped), None]
+    );
+}
+
 // --- 끊긴 녹음·STT 시간 제한·기본 프로필 (결정 6·7) ---------------------------------------------
 
 fn stt_params(row: &talkloft_store::Utterance) -> serde_json::Value {
@@ -1633,6 +1692,33 @@ async fn audio_cut_mid_recording_inserts_the_chunks_already_transcribed() {
     assert_eq!(final_text(&row).as_deref(), Some("GitHub에 올렸어"));
     assert_eq!(row.fields.chunk_count, Some(2));
     assert_eq!(stt_params(&row)["audio_error"]["kind"], "stream");
+}
+
+/// 결정 6: 끊긴 녹음의 받은 조각이 모두 무음이면 무음과 같다 — `empty` 로 남기고 아무것도 입력하지 않는다.
+#[tokio::test]
+async fn audio_cut_with_only_silent_chunks_is_empty() {
+    let rig = rig(
+        FakeSttSource::new(&["", " "]),
+        FakeOutput::new(vec![slack(), slack()]),
+    );
+    rig.recorder.cut.store(true, Ordering::SeqCst);
+    let done = rig.dictate().await;
+
+    assert_eq!(done.status, UtteranceStatus::Empty);
+    assert!(rig.output.pasted_texts().is_empty());
+    assert!(rig.output.clipboard.lock().unwrap().is_empty());
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.status, UtteranceStatus::Empty);
+    assert_eq!(final_text(&row), None);
+    assert_eq!(row.fields.chunk_count, Some(2));
+    assert_eq!(stt_params(&row)["audio_error"]["kind"], "stream");
+    assert_eq!(
+        rig.ui.pills.lock().unwrap().last(),
+        Some(&PillState::Notice {
+            notice: Notice::NothingHeard,
+            earlier: false,
+        })
+    );
 }
 
 /// 결정 6: 끊긴 녹음이어도 한 조각이라도 STT 가 실패하면 발화 전체를 입력하지 않는다.

@@ -23,6 +23,7 @@ use crate::platform::Platform;
 use crate::profiles::{Profile, ProfilesFile};
 use crate::prompts::{Example, ExampleScope, ExamplesFile, StyleDef, StylesFile};
 use crate::redact::{Redacted, mask_url_secrets};
+use crate::schema::schema_header;
 use crate::secret::SecretRef;
 use crate::version::CURRENT_VERSION;
 
@@ -58,12 +59,14 @@ pub struct ExportOptions {
 
 /// 고른 몫의 저장된 값만 YAML로 쓴다. 기기 설정에서 저장되지 않은 키는 앱 기본값을 주석 줄로 쓴다.
 ///
+/// YAML 몫은 맨 위에 에디터가 JSON Schema 를 찾는 줄과 스키마 파일을 얻는 방법(`schema::schema_header`)을 단다.
 /// `prompts/rules.md`는 저장된 본문이 있을 때만 쓰고 머리 주석을 달지 않는다 — 마크다운 본문이라 주석도 내용이 된다.
 pub fn export(settings: &Settings, parts: &[Part], options: &ExportOptions) -> Vec<ExportFile> {
     let mut files = Vec::new();
     for &part in Part::ALL.iter().filter(|part| parts.contains(part)) {
         let header = format!(
-            "# talkloft {} — talkloft에서 내보낸 설정이다. 고친 뒤 가져오기로 넣는다.\n{FORMAT_LINE}{}\n",
+            "{}# talkloft {} — talkloft에서 내보낸 설정이다. 고친 뒤 가져오기로 넣는다.\n{FORMAT_LINE}{}\n",
+            part.file_kind().map(schema_header).unwrap_or_default(),
             part.file_name(),
             if options.redact {
                 "# 진단용 사본: API 키 자리의 평문 값, URL의 userinfo·쿼리, 파일 경로를 가렸다.\n"

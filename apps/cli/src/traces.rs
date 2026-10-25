@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use crate::output;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 use talkloft_store::{
@@ -147,7 +147,30 @@ fn open(db: &Path) -> Result<Store> {
             db.display()
         );
     }
-    Store::open_read_only(db).with_context(|| format!("기록 DB `{}` 를 열 수 없다", db.display()))
+    Store::open_read_only(db).map_err(|error| {
+        if is_read_only_failure(&error) {
+            let folder = db.parent().unwrap_or(Path::new("."));
+            anyhow!(
+                "기록 DB `{}` 를 열 수 없다: 폴더 `{}` 에 쓰기 권한이 없다. 기록 DB 는 WAL 이라 읽기만 해도 같은 폴더에 \
+                 공유 메모리 파일(`-shm`)을 만든다. 쓰기 권한이 있는 폴더로 DB 파일을(`-wal` 파일이 있으면 함께) 복사해 \
+                 `--db` 로 준다",
+                db.display(),
+                folder.display()
+            )
+        } else {
+            anyhow::Error::new(error).context(format!("기록 DB `{}` 를 열 수 없다", db.display()))
+        }
+    })
+}
+
+/// 읽기 전용 열기가 「쓰려 했다」로 실패했다. SQLite 는 WAL DB 를 읽을 때도 `-shm` 을 만들거나 쓰므로, 폴더나 그 파일에
+/// 쓰기 권한이 없으면 `SQLITE_READONLY` 계열(폴더면 `SQLITE_READONLY_DIRECTORY`)로 실패한다.
+fn is_read_only_failure(error: &talkloft_store::Error) -> bool {
+    matches!(
+        error,
+        talkloft_store::Error::Sqlite(rusqlite::Error::SqliteFailure(failure, _))
+            if failure.code == rusqlite::ErrorCode::ReadOnly
+    )
 }
 
 fn load(store: &Store, id: &str) -> Result<(Utterance, Option<Correction>)> {
@@ -677,10 +700,11 @@ fn render_diff(v: &Value) -> String {
     }
     let tone = &v["tone"];
     let shift = tone["shift"].as_str().unwrap_or("없음");
+    // 종결 어미는 LLM 단계를 지나 말투를 잰 발화에만 있다. 재지 않은 것을 「-개」로 쓰지 않는다.
     let endings = tone["ending_changes"]
         .as_i64()
-        .map_or("-".to_owned(), |n| n.to_string());
-    w!(out, "  말투 변화: {shift}, 바뀐 종결 어미 {endings}개");
+        .map_or("재지 않음".to_owned(), |n| format!("{n}개"));
+    w!(out, "  말투 변화: {shift}, 바뀐 종결 어미 {endings}");
     out
 }
 

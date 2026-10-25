@@ -20,12 +20,30 @@ pub struct Measured<T> {
     pub items: usize,
 }
 
-impl<T: Add<Output = T> + Copy + Default> Measured<T> {
+impl<T: Add<Output = T> + Copy + Default + Denominator> Measured<T> {
+    /// 분모가 0인 값(용어가 없는 발화의 용어 정확도 등)은 잰 것이 아니라 발화 수에 넣지 않는다. 합에는 더해도 같다.
     fn add(&mut self, value: Option<T>) {
-        if let Some(value) = value {
+        if let Some(value) = value.filter(|v| v.denominator() > 0) {
             self.value = self.value + value;
             self.items += 1;
         }
+    }
+}
+
+/// 비율의 분모. [`Measured::add`] 가 「재지 않음」을 가른다.
+pub trait Denominator {
+    fn denominator(&self) -> usize;
+}
+
+impl Denominator for Ratio {
+    fn denominator(&self) -> usize {
+        self.total
+    }
+}
+
+impl Denominator for CharErrors {
+    fn denominator(&self) -> usize {
+        self.reference_len
     }
 }
 

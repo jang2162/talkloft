@@ -12,6 +12,7 @@ import {
   type Permissions,
   type PracticeInfo,
   type Readiness,
+  type RecordStyle,
   ROUTES,
 } from "../bindings";
 import { bytes, keyLabel, modeLabel } from "../format";
@@ -35,7 +36,9 @@ import {
   permissionView,
   pickResultView,
   practiceOpen,
+  practiceTasks,
   previewAfterAsking,
+  recordThenAdvance,
   settingsTrip,
   type SettingsTrip,
   singleFlight,
@@ -64,10 +67,20 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
   const { current, index, prev, next } = stepNav(steps, step);
   const statusOf = (s: OnboardingStep) => state?.steps.find((v) => v.step === s)?.status ?? null;
 
+  // 진행 기록이 돌아왔을 때 아직 그 단계인지 본다(`recordThenAdvance`). 다시 그릴 때마다 새로 맞춘다.
+  const currentNow = useRef(current);
+  currentNow.current = current;
   const finish = async (status: "done" | "skipped") => {
-    const r = await commands.recordOnboardingStep(current, status);
-    if (r.status === "ok") setState(r.data);
-    if (next) go(onboardingRoute(next));
+    const from = current;
+    await recordThenAdvance(
+      from,
+      async () => {
+        const r = await commands.recordOnboardingStep(from, status);
+        if (r.status === "ok") setState(r.data);
+      },
+      () => currentNow.current,
+      () => next && go(onboardingRoute(next)),
+    );
   };
   const complete = async () => {
     await commands.recordOnboardingStep(current, "done");
@@ -195,8 +208,11 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
   useEffect(() => {
     // 사용자가 시스템 설정에서 권한을 켜면 1초 안에 알아채고, 마지막 권한이 켜진 순간부터 넘길지 본다
     // (onboarding.md 「권한 (macOS)」). 1초마다 읽어 다시 그리므로 아래 `afterGrant` 판정도 1초마다 다시 한다.
+    // 단계를 떠난 뒤 도착한 읽기는 버린다. 그 결과로 「막 켜짐」을 판정하면 떠난 단계를 한 번 더 넘긴다.
+    let left = false;
     const read = () =>
       void commands.permissionStatus().then((polled) => {
+        if (left) return;
         const p = withMicRequest(polled, micRequestNow.current);
         if (permissionsJustGranted(before.current, p)) {
           grantedAt.current = { at: Date.now(), failing: hotkeysFailing(latestReadiness.current) };
@@ -207,7 +223,10 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
     readNow.current = read;
     read();
     const timer = window.setInterval(read, 1000);
-    return () => window.clearInterval(timer);
+    return () => {
+      left = true;
+      window.clearInterval(timer);
+    };
   }, []);
   const [requestMicrophone] = useState(() =>
     singleFlight(() =>
@@ -584,7 +603,9 @@ function ModelStep() {
 
 function PracticeStep({ readiness }: { readiness: Readiness | null }) {
   const [info, setInfo] = useState<PracticeInfo | null>(null);
-  const [results, setResults] = useState<{ status: string; latency: number | null }[]>([]);
+  const [results, setResults] = useState<{ status: string; latency: number | null; style: RecordStyle | null }[]>(
+    [],
+  );
   const [saved, setSaved] = useState<ReturnType<typeof pickResultView> | null>(null);
   const readInfo = () => void commands.practiceInfo().then((r) => r.status === "ok" && setInfo(r.data));
   // onboarding.md 「단축키 연습」: 바꾼 키는 바로 저장해 다음 연습부터 쓴다. 겹치면 저장하지 않고 이유를 보인다.
@@ -595,7 +616,10 @@ function PracticeStep({ readiness }: { readiness: Readiness | null }) {
   useEffect(() => {
     readInfo();
     const off = events.dictationFinished.listen((e) =>
-      setResults((list) => [...list, { status: e.payload.status, latency: e.payload.latency_ms }]),
+      setResults((list) => [
+        ...list,
+        { status: e.payload.status, latency: e.payload.latency_ms, style: e.payload.record_style },
+      ]),
     );
     return () => void off.then((f) => f());
   }, []);
@@ -607,7 +631,7 @@ function PracticeStep({ readiness }: { readiness: Readiness | null }) {
       </div>
     );
   }
-  const done = results.filter((r) => r.status === "inserted" || r.status === "insert_unconfirmed").length;
+  const done = practiceTasks(results);
   const keys = info?.record_keys;
   return (
     <>
@@ -617,8 +641,8 @@ function PracticeStep({ readiness }: { readiness: Readiness | null }) {
         {info && <span className="hint">{modeLabel(info.record_mode)}</span>}
       </p>
       <ol className="tasks">
-        <li className={done >= 1 ? "done" : undefined}>단축키를 누른 채 말하고, 다 말하면 떼세요.</li>
-        <li className={done >= 2 ? "done" : undefined}>
+        <li className={done.held ? "done" : undefined}>단축키를 누른 채 말하고, 다 말하면 떼세요.</li>
+        <li className={done.tapped ? "done" : undefined}>
           이번엔 단축키를 짧게 한 번 눌러 녹음을 켜고, 말한 뒤 다시 한 번 눌러 끝내세요.
         </li>
       </ol>

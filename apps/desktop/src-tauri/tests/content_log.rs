@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use talkloft_app::dictation::{
-    Context, Delivery, Dictation, HotkeyControl, Output, PendingReceipt, Ports, Recorder,
-    Recording, SttSource, UiEvents,
+    Context, Delivery, Dictation, HotkeyControl, NotStarted, Output, PendingReceipt, Ports,
+    Recorder, Recording, SttSource, UiEvents,
 };
 use talkloft_app::events::{DictationFinished, EditSource, PillState, PillTranscriptChanged};
 use talkloft_audio::LevelCallback;
@@ -73,11 +73,11 @@ impl Recorder for Mic {
         _: &[f32],
         _: Option<String>,
         _: &VadConfig,
-    ) -> Result<Arc<dyn AudioSource>, String> {
-        Err("this test does not retry".into())
+    ) -> Result<Arc<dyn AudioSource>, NotStarted> {
+        unreachable!("this test does not retry")
     }
 
-    fn start(&self, _: LevelCallback) -> Result<Arc<dyn Recording>, String> {
+    fn start(&self, _: LevelCallback) -> Result<Arc<dyn Recording>, NotStarted> {
         let chunk = AudioChunk {
             pcm: Arc::from(vec![0.0_f32; 1600]),
             start_ms: 0,
@@ -118,7 +118,7 @@ impl SttProvider for Stt {
 }
 
 impl SttSource for Stt {
-    fn chain(&self, _: &str) -> Result<Arc<SttChain>, String> {
+    fn chain(&self, _: &str) -> Result<Arc<SttChain>, NotStarted> {
         Ok(Arc::new(SttChain::new(vec![ChainEntry::new(
             Arc::new(Stt) as Arc<dyn SttProvider>,
             None,
@@ -207,6 +207,7 @@ async fn content_debug_mode_writes_text_only_to_the_content_log() {
         action: HotkeyAction::Record,
         kind,
         at: std::time::Instant::now(),
+        held: false,
     };
     dictation.handle(&press(CommandKind::Start));
     let done = dictation

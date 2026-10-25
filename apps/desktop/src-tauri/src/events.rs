@@ -73,14 +73,37 @@ pub enum Notice {
     TranscriptionFailed,
     /// 받아쓴 것이 없다(무음).
     NothingHeard,
-    /// 녹음을 시작할 수 없다(모델 없음, 마이크 오류 등). 준비 상태에도 남는다.
-    NotReady { detail: String },
+    /// 녹음을 시작할 수 없다(모델 없음, 마이크 오류 등). 준비 상태에도 남는다. 문구는 화면이 `reason` 으로 고른다 —
+    /// Rust 오류 문장(「~다」체·영어)은 「~어요」체 화면 문구에 섞이므로 싣지 않고 로그에만 남긴다.
+    NotReady { reason: NotReadyReason },
     /// `paste_last`·`fix_last` 에 쓸 기록이 없다.
     NoHistory,
     /// `retry_last` 로 다시 처리할 오디오가 없다(앱을 다시 켰거나 녹음 중에 취소했다). 녹음 중에 누르면 알리지 않는다.
     NoRetryAudio,
     /// 1단계에 없는 단축키 동작(`edit_selection`).
     Unsupported { action: String },
+}
+
+/// [`Notice::NotReady`] 의 까닭.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NotReadyReason {
+    /// 이 STT 모델을 아직 받지 않았다.
+    ModelMissing { model: String },
+    /// STT 모델을 받는 중이다.
+    ModelDownloading,
+    /// STT 모델을 엔진에 올리는 중이다.
+    ModelLoading,
+    /// STT 모델을 쓸 수 없다(올리기·받기 실패, 설정 오류).
+    ModelFailed,
+    /// 입력 장치가 없다.
+    NoMicrophone,
+    /// 마이크 권한이 없다.
+    MicrophoneDenied,
+    /// 마이크를 열지 못했다.
+    MicrophoneFailed,
+    /// 음성 구간 감지(VAD)를 준비하지 못했다(Silero 모델 없음 등).
+    VadFailed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
@@ -101,6 +124,25 @@ pub struct DictationFinished {
     pub status: String,
     /// 키를 뗀 뒤 붙여넣기 키를 보내거나 클립보드에 남기기까지.
     pub latency_ms: Option<u32>,
+    /// 녹음 단축키로 녹음을 어떻게 끝냈는가. 단축키 연습이 과제(누른 채, 짧게 눌러 켜고 끄기)를 가린다. 녹음 단축키로
+    /// 끝내지 않았으면(`retry_last` 다시 처리, 녹음 중 취소) 없다.
+    pub record_style: Option<RecordStyle>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordStyle {
+    /// 누른 채 녹음하다 키를 떼서 끝냈다(`push_to_talk`, `hybrid` 길게).
+    Held,
+    /// 다시 눌러 끝냈다(`toggle`, `hybrid` 짧게, `double_tap`).
+    Tapped,
+}
+
+impl RecordStyle {
+    /// 단축키의 녹음 종료 명령에서. [`talkloft_platform::HotkeyCommand::held`].
+    pub fn of_stop(held: bool) -> Self {
+        if held { Self::Held } else { Self::Tapped }
+    }
 }
 
 /// 설정 창을 이 화면으로 옮긴다(`fix_last` 의 편집 창, 트레이의 「할 일」 → 안내 단계). 경로는 [`route`] 가 만든다.

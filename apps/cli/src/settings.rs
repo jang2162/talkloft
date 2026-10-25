@@ -10,16 +10,18 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
+use talkloft_config::schema::{json_schema, schema_path};
 use talkloft_config::settings::{
     Changes, ExportOptions, ImportMode, ImportOptions, Part, PartPreview, Preview, export, import,
     read_import_files,
 };
-use talkloft_config::{Diagnostic, Diagnostics, Platform};
+use talkloft_config::{Diagnostic, Diagnostics, FileKind, Platform};
 use talkloft_runtime::settings::{
     Edit, LoadedSettings, Unreadable, read_checked, read_stored, undo_preview, write,
 };
 use talkloft_store::{
-    SETTINGS_CHANGE_KEEP, SettingsChange, SettingsChangeId, SettingsOpenError, SettingsStore,
+    ReadOnlySettingsStore, SETTINGS_CHANGE_KEEP, SettingsChange, SettingsChangeId,
+    SettingsOpenError, SettingsStore,
 };
 
 use crate::output;
@@ -37,6 +39,9 @@ pub struct SettingsArgs {
 enum SettingsCommand {
     /// 저장된 설정을 몫 파일(config.yaml 등)로 쓴다. 앱 기본값으로 채우지 않는다
     Export(ExportArgs),
+    /// 에디터 자동 완성·검사용 JSON Schema 파일을 내보내기와 같은 자리(config.schema.json, prompts/styles.schema.json 등)에
+    /// 쓴다. 내보낸 YAML 맨 위의 `# yaml-language-server: $schema=…` 줄이 이 파일을 가리킨다. 설정 DB는 열지 않는다
+    Schema(SchemaArgs),
     /// 몫 파일을 가져온다. --yes 없이는 무엇이 바뀌는지만 보인다
     Import(ImportArgs),
     /// 가져오기·에이전트 적용·되돌리기의 변경 기록(최근 50개)
@@ -56,6 +61,15 @@ struct ExportArgs {
     /// 이 설정 DB 파일에서 내보낸다(초기화가 옮겨 둔 settings.db.unreadable-… 등)
     #[arg(long)]
     db: Option<PathBuf>,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+struct SchemaArgs {
+    /// 쓸 폴더(보통 `settings export --output` 의 폴더). 같은 이름 파일이 하나라도 있으면 아무것도 쓰지 않는다
+    #[arg(long, short)]
+    output: PathBuf,
     #[arg(long)]
     json: bool,
 }
@@ -96,6 +110,7 @@ pub fn run(args: SettingsArgs) -> ExitCode {
     let data_dir = args.data_dir;
     let result = match args.command {
         SettingsCommand::Export(export) => run_export(data_dir, export),
+        SettingsCommand::Schema(schema) => run_schema(schema),
         SettingsCommand::Import(import) => run_import(data_dir, import),
         SettingsCommand::History(history) => run_history(data_dir, history),
         SettingsCommand::Undo(undo) => run_undo(data_dir, undo),
@@ -130,13 +145,45 @@ fn open_error(path: &Path, error: SettingsOpenError) -> anyhow::Error {
     }
 }
 
-fn open(path: &Path, write: bool) -> Result<SettingsStore> {
-    let opened = if write {
-        SettingsStore::open_existing(path)
-    } else {
-        SettingsStore::open_read_only(path)
-    };
-    opened.map_err(|e| open_error(path, e))
+fn open_read_only(path: &Path) -> Result<ReadOnlySettingsStore> {
+    SettingsStore::open_read_only(path).map_err(|e| open_error(path, e))
+}
+
+/// `import`·`undo` 가 연 설정 DB. `--yes` 일 때만 쓰기 연결로 열고, 미리보기는 읽기 전용 연결로 본다.
+enum Opened {
+    ReadOnly(ReadOnlySettingsStore),
+    Writable(SettingsStore),
+}
+
+impl Opened {
+    fn open(path: &Path, write: bool) -> Result<Self> {
+        if write {
+            SettingsStore::open_existing(path)
+                .map(Self::Writable)
+                .map_err(|e| open_error(path, e))
+        } else {
+            open_read_only(path).map(Self::ReadOnly)
+        }
+    }
+
+    /// 쓰기 연결이면 그것을, 미리보기면 `None`.
+    fn writable(&mut self) -> Option<&mut SettingsStore> {
+        match self {
+            Self::ReadOnly(_) => None,
+            Self::Writable(store) => Some(store),
+        }
+    }
+}
+
+impl std::ops::Deref for Opened {
+    type Target = SettingsStore;
+
+    fn deref(&self) -> &SettingsStore {
+        match self {
+            Self::ReadOnly(store) => store,
+            Self::Writable(store) => store,
+        }
+    }
 }
 
 /// `import`·`undo` 의 바탕. 읽지 못하는 설정 DB(내용 오류 포함)에는 쓰지 않는다 — 바꿀 것을 얹을 바탕이 없다.
@@ -164,6 +211,59 @@ fn device_id(data_dir: &Path) -> Result<talkloft_store::DeviceId> {
 
 // --- export ----------------------------------------------------------------------------
 
+/// 파일을 새로 쓴다. 같은 이름 파일이 하나라도 있으면 아무것도 쓰지 않는다(D-36 「덮어쓰지 않는다」). 확인과 쓰기
+/// 사이에 생긴 파일은 `create_new` 가 막는다 — 그때는 앞서 쓴 파일이 남는다.
+fn write_new_files(targets: &[(PathBuf, &str)]) -> Result<()> {
+    let existing: Vec<String> = targets
+        .iter()
+        .filter(|(target, _)| target.exists())
+        .map(|(target, _)| target.display().to_string())
+        .collect();
+    if !existing.is_empty() {
+        bail!(
+            "같은 이름 파일이 있어 아무것도 쓰지 않았다: {}",
+            existing.join(", ")
+        );
+    }
+    for (target, text) in targets {
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).with_context(|| format!("{}", parent.display()))?;
+        }
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(target)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()))
+            .with_context(|| format!("{}", target.display()))?;
+    }
+    Ok(())
+}
+
+/// JSON Schema 는 타입에서 만든다. 설정 DB·데이터 폴더를 읽지 않는다(`--data-dir` 도 보지 않는다).
+fn run_schema(args: SchemaArgs) -> Result<()> {
+    let texts: Vec<(PathBuf, String)> = FileKind::ALL
+        .into_iter()
+        .map(|kind| {
+            let text = format!("{}\n", serde_json::to_string_pretty(&json_schema(kind))?);
+            Ok((args.output.join(schema_path(kind)), text))
+        })
+        .collect::<Result<_>>()?;
+    let targets: Vec<(PathBuf, &str)> = texts
+        .iter()
+        .map(|(target, text)| (target.clone(), text.as_str()))
+        .collect();
+    write_new_files(&targets)?;
+    let files: Vec<String> = targets
+        .iter()
+        .map(|(target, _)| target.display().to_string())
+        .collect();
+    if args.json {
+        return Ok(output::print(&format!("{}\n", json!({ "files": files })))?);
+    }
+    let text: String = files.iter().map(|file| format!("썼다: {file}\n")).collect();
+    Ok(output::print(&text)?)
+}
+
 fn run_export(data_dir_arg: Option<PathBuf>, args: ExportArgs) -> Result<()> {
     let platform = Platform::current();
     let path = match args.db {
@@ -171,7 +271,7 @@ fn run_export(data_dir_arg: Option<PathBuf>, args: ExportArgs) -> Result<()> {
         None => SettingsStore::path_in(data_dir(data_dir_arg)?),
     };
     let parts = parse_parts(&args.only)?;
-    let store = open(&path, false)?;
+    let store = open_read_only(&path)?;
     // 스키마 판이 같으면 검증에 실패한 DB도 저장된 값 그대로 내보낸다(복구용). 읽지 못한 행은 빼고 알린다.
     let (settings, problems) =
         read_stored(&store).map_err(|u| anyhow!("{}: {u}", path.display()))?;
@@ -188,28 +288,7 @@ fn run_export(data_dir_arg: Option<PathBuf>, args: ExportArgs) -> Result<()> {
         .iter()
         .map(|file| (args.output.join(file.part.file_name()), file.text.as_str()))
         .collect();
-    let existing: Vec<String> = targets
-        .iter()
-        .filter(|(target, _)| target.exists())
-        .map(|(target, _)| target.display().to_string())
-        .collect();
-    if !existing.is_empty() {
-        bail!(
-            "같은 이름 파일이 있어 아무것도 쓰지 않았다: {}",
-            existing.join(", ")
-        );
-    }
-    for (target, text) in &targets {
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).with_context(|| format!("{}", parent.display()))?;
-        }
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(target)
-            .and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()))
-            .with_context(|| format!("{}", target.display()))?;
-    }
+    write_new_files(&targets)?;
     tracing::info!(files = targets.len(), "settings exported");
 
     let mut diagnostics = problems;
@@ -268,7 +347,7 @@ fn run_import(data_dir_arg: Option<PathBuf>, args: ImportArgs) -> Result<()> {
     let platform = Platform::current();
     let data_dir = data_dir(data_dir_arg)?;
     let path = SettingsStore::path_in(&data_dir);
-    let mut store = open(&path, args.yes)?;
+    let mut store = Opened::open(&path, args.yes)?;
     let current = readable(&store, &path, platform)?;
     let mode = if args.merge {
         ImportMode::Merge
@@ -283,9 +362,9 @@ fn run_import(data_dir_arg: Option<PathBuf>, args: ImportArgs) -> Result<()> {
     )
     .map_err(diagnostics_error)?;
 
-    let written = if args.yes {
+    let written = if let Some(store) = store.writable() {
         let written = write(
-            &mut store,
+            store,
             device_id(&data_dir)?,
             platform,
             Edit::Import(imported.change.clone()),
@@ -309,7 +388,7 @@ fn run_import(data_dir_arg: Option<PathBuf>, args: ImportArgs) -> Result<()> {
 fn run_history(data_dir_arg: Option<PathBuf>, args: HistoryArgs) -> Result<()> {
     let path = SettingsStore::path_in(data_dir(data_dir_arg)?);
     // 값을 해석하지 않으므로 내용 오류인 DB에서도 기록은 보인다.
-    let store = open(&path, false)?;
+    let store = open_read_only(&path)?;
     let changes = store.recent_changes(SETTINGS_CHANGE_KEEP)?;
     if args.json {
         let value = json!({ "changes": changes.iter().map(change_json).collect::<Vec<_>>() });
@@ -361,7 +440,7 @@ fn run_undo(data_dir_arg: Option<PathBuf>, args: UndoArgs) -> Result<()> {
         .id
         .parse()
         .map_err(|_| anyhow!("`{}` 는 변경 기록 ID 가 아니다", args.id))?;
-    let mut store = open(&path, args.yes)?;
+    let mut store = Opened::open(&path, args.yes)?;
     let current = readable(&store, &path, platform)?;
     let record = store.get_change(&id)?.with_context(|| {
         format!("변경 기록 `{id}` 이 없다(최근 {SETTINGS_CHANGE_KEEP}개만 남는다)")
@@ -374,8 +453,8 @@ fn run_undo(data_dir_arg: Option<PathBuf>, args: UndoArgs) -> Result<()> {
                 .context("되돌리면 설정 검증에 실패해 되돌리지 않는다(그 뒤 다른 몫이 바뀌었다)"));
         }
     };
-    let written = if args.yes {
-        let written = write(&mut store, device_id(&data_dir)?, platform, Edit::Undo(id))?;
+    let written = if let Some(store) = store.writable() {
+        let written = write(store, device_id(&data_dir)?, platform, Edit::Undo(id))?;
         tracing::info!("settings change undone");
         written.change
     } else {

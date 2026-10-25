@@ -127,12 +127,26 @@ impl Fixture {
             .unwrap()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap();
+        // `file_fingerprint` 와 같은 꼴: 크기·수정 시각(나노초)과 Unix 의 ctime·inode. Unix 밖에서는 덧붙이지 않아
+        // `mut` 이 쓰이지 않는다.
+        #[allow(unused_mut)]
+        let mut fingerprint = format!("size:{},mtime:{}", meta.len(), mtime.as_nanos());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            fingerprint.push_str(&format!(
+                ",ctime:{}.{:09},ino:{}",
+                meta.ctime(),
+                meta.ctime_nsec(),
+                meta.ino()
+            ));
+        }
         SttCacheKey::new(
             audio.sha256,
             SttModelKey {
                 model: self.model.display().to_string(),
                 quant: None,
-                fingerprint: Some(format!("size:{},mtime:{}", meta.len(), mtime.as_secs())),
+                fingerprint: Some(fingerprint),
                 engine: Some(format!(
                     "transcribe-cpp {} ({})",
                     transcribe_cpp::compiled_version(),

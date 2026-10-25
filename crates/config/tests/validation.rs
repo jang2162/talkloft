@@ -491,6 +491,223 @@ fn malformed_hotkey_keys_are_errors() {
     find(&errors, "config.yaml", "hotkeys.fix_last", Severity::Error);
 }
 
+#[test]
+fn hotkey_aliases_and_sideless_modifiers_collide() {
+    // 별칭(`return`=`enter`)과 좌우 없는 수정 키(`alt`가 오른쪽 Alt에도 맞음)도 같은 단축키로 본다.
+    let text = "version: 1\nhotkeys:\n  fix_last: ctrl+return\n  paste_last: Ctrl+Enter\n";
+    let found = errors(&sources(text, MINIMAL));
+    let error = find(&found, "config.yaml", "hotkeys.fix_last", Severity::Error);
+    assert!(
+        error.message.contains("hotkeys.paste_last"),
+        "{}",
+        error.message
+    );
+
+    let body = "  - id: a\n    hotkey: ctrl+alt+e\n  - id: b\n    hotkey: ctrl+right_option+e\n";
+    let found = errors(&sources(MINIMAL, &profiles(body)));
+    find(
+        &found,
+        "profiles.yaml",
+        "profiles[1].hotkey",
+        Severity::Error,
+    );
+
+    // 기본 녹음 단축키 `right_option`과 `altgr`는 같은 키다.
+    let found = errors(&sources(
+        MINIMAL,
+        &profiles("  - id: a\n    hotkey: altgr\n"),
+    ));
+    find(
+        &found,
+        "profiles.yaml",
+        "profiles[0].hotkey",
+        Severity::Error,
+    );
+}
+
+#[test]
+fn modifier_only_hotkey_inside_another_combination_warns() {
+    // 녹음 단축키 `right_option`은 `right_option+1`을 누르는 도중에 먼저 눌린다.
+    let body = "  - id: a\n    hotkey: right_option+1\n";
+    let found = warnings(&sources(MINIMAL, &profiles(body)));
+    let warning = find(
+        &found,
+        "profiles.yaml",
+        "profiles[0].hotkey",
+        Severity::Warning,
+    );
+    assert!(
+        warning.message.contains("hotkeys.record"),
+        "{}",
+        warning.message
+    );
+
+    // 좌우를 쓰지 않은 조합은 왼쪽 option으로 누르면 되므로 알리지 않는다.
+    let body = "  - id: a\n    hotkey: ctrl+alt+e\n";
+    assert_eq!(warnings(&sources(MINIMAL, &profiles(body))), []);
+}
+
+#[test]
+fn hotkeys_that_registration_cannot_read_are_errors() {
+    let text = "version: 1\nhotkeys:\n  fix_last: ctrl+plus\n  paste_last: right_fn\n  retry_last: ctrl+a+b\n";
+    let found = errors(&sources(text, MINIMAL));
+    for path in [
+        "hotkeys.fix_last",
+        "hotkeys.paste_last",
+        "hotkeys.retry_last",
+    ] {
+        find(&found, "config.yaml", path, Severity::Error);
+    }
+    let found = errors(&sources(
+        MINIMAL,
+        &profiles("  - id: a\n    hotkey: ctrl+plus\n"),
+    ));
+    find(
+        &found,
+        "profiles.yaml",
+        "profiles[0].hotkey",
+        Severity::Error,
+    );
+}
+
+// --- 값 형식 -------------------------------------------------------------------
+
+#[test]
+fn vad_lengths_must_be_positive() {
+    let text = "version: 1\nvad:\n  pause_ms: 0\n  max_chunk_ms: 0\n";
+    let found = errors(&sources(text, MINIMAL));
+    find(&found, "config.yaml", "vad.pause_ms", Severity::Error);
+    find(&found, "config.yaml", "vad.max_chunk_ms", Severity::Error);
+    let ok = "version: 1\nvad:\n  pause_ms: 1\n  max_chunk_ms: 1\n";
+    assert_eq!(warnings(&sources(ok, MINIMAL)), []);
+}
+
+#[test]
+fn content_debug_until_must_be_rfc3339_or_warns() {
+    let text = "version: 1\nlogging:\n  content_debug_until: tomorrow\n";
+    let found = warnings(&sources(text, MINIMAL));
+    find(
+        &found,
+        "config.yaml",
+        "logging.content_debug_until",
+        Severity::Warning,
+    );
+    let ok = "version: 1\nlogging:\n  content_debug_until: '2026-10-14T15:00:00+09:00'\n";
+    assert_eq!(warnings(&sources(ok, MINIMAL)), []);
+}
+
+#[test]
+fn paste_keys_must_be_sendable() {
+    for ok in [
+        "ctrl+shift+v",
+        "cmd+V",
+        "shift+insert",
+        "ctrl+space",
+        "ctrl+num1",
+    ] {
+        let body = format!("  - id: a\n    output: {{ paste_keys: '{ok}' }}\n");
+        assert_eq!(warnings(&sources(MINIMAL, &profiles(&body))), [], "{ok}");
+    }
+    for bad in [
+        "ctrl+f5",
+        "fn+v",
+        "ctrl+v+x",
+        "ctrl",
+        "ctrl+enter",
+        "ctrl++v",
+    ] {
+        let body = format!("  - id: a\n    output: {{ paste_keys: '{bad}' }}\n");
+        let found = errors(&sources(MINIMAL, &profiles(&body)));
+        find(
+            &found,
+            "profiles.yaml",
+            "profiles[0].output.paste_keys",
+            Severity::Error,
+        );
+    }
+}
+
+// --- 비밀 가리기 ---------------------------------------------------------------
+
+#[test]
+fn secrets_pasted_as_map_keys_are_masked_in_reference_errors() {
+    // 제공자 ID 자리에 붙여 넣은 키가 참조 오류 문구와 경로로 나가지 않는다.
+    let leak = "sk-ant-api03-LEAK7abc";
+    let text = format!("version: 1\nstt:\n  default: {leak}\nllm:\n  chain: [{leak}]\n");
+    let found = errors(&sources(&text, MINIMAL));
+    assert!(found.len() >= 2, "{found:#?}");
+    for error in &found {
+        assert!(!error.to_string().contains("LEAK7"), "{error}");
+    }
+    let warn = format!(
+        "version: 1\nstats:\n  prices:\n    {leak}: {{ input_per_mtok: 1, output_per_mtok: 1 }}\n"
+    );
+    let found = warnings(&sources(&warn, MINIMAL));
+    assert!(!found.is_empty());
+    for warning in &found {
+        assert!(!warning.to_string().contains("LEAK7"), "{warning}");
+        // 위치는 원래 키로 찾는다.
+        assert!(warning.location.is_some(), "{warning}");
+    }
+    // 낱말을 이은 제공자 ID 는 그대로 보인다.
+    for id in [
+        "openrouter-claude-sonnet-4-5-20250929",
+        "openrouter-qwen2.5-coder-32b-instruct",
+        "anthropic-claude-3.5-sonnet-20241022",
+    ] {
+        let text = format!("version: 1\nstt:\n  default: {id}\n");
+        let found = errors(&sources(&text, MINIMAL));
+        assert!(found.iter().any(|e| e.message.contains(id)), "{found:#?}");
+    }
+}
+
+#[test]
+fn tokens_split_by_separators_are_still_masked() {
+    // 알려진 접두사가 없어도 `-`·`_`·`.`로 끊긴 무작위 토큰은 가린다. 경로(모르는 키)와 문구(참조 오류) 둘 다다.
+    for leak in [
+        "Ab3dEf6hIj9kLm2n-Op5qRs8tUv1wXy4z",
+        "Ab3dEf6hIj9kLm2n_Op5qRs8tUv1wXy4z",
+        "Ab3dEf6hIj9kLm2n.Op5qRs8tUv1wXy4z",
+        "sk-proj-Ab3dEf6hIj9kLm2n",
+    ] {
+        let found = warnings(&sources(&format!("version: 1\n{leak}: 1\n"), MINIMAL));
+        assert!(!found.is_empty(), "{leak}");
+        for warning in &found {
+            let shown = warning.to_string();
+            assert!(!shown.contains("Ab3dEf6h"), "{shown}");
+            assert!(!shown.contains("Op5qRs8t"), "{shown}");
+        }
+        let text = format!("version: 1\nstt:\n  default: {leak}\n");
+        let found = errors(&sources(&text, MINIMAL));
+        assert!(!found.is_empty(), "{leak}");
+        for error in &found {
+            let shown = error.to_string();
+            assert!(!shown.contains("Ab3dEf6h"), "{shown}");
+            assert!(!shown.contains("Op5qRs8t"), "{shown}");
+        }
+    }
+}
+
+#[test]
+fn yaml_parse_errors_mask_secret_like_keys() {
+    // 같은 키를 두 번 쓰면 파싱 단계 오류가 그 키를 경로에 싣는다. 검증 진단과 같이 가린다.
+    for leak in [
+        "sk-ant-api03-LEAK7abcdefghijklmnop",
+        "Ab3dEf6hIj9kLm2n-Op5qRs8tUv1wXy4z",
+    ] {
+        let price = "{ input_per_mtok: 1, output_per_mtok: 1 }";
+        let text =
+            format!("version: 1\nstats:\n  prices:\n    {leak}: {price}\n    {leak}: {price}\n");
+        let found = errors(&sources(&text, MINIMAL));
+        assert_eq!(found.len(), 1, "{found:#?}");
+        let shown = found[0].to_string();
+        assert!(shown.contains("같은 키"), "{shown}");
+        assert!(!shown.contains("LEAK7"), "{shown}");
+        assert!(!shown.contains("Op5qRs8t"), "{shown}");
+        assert!(found[0].location.is_some(), "{shown}");
+    }
+}
+
 // --- dictionary.yaml -----------------------------------------------------------
 
 fn with_dictionary(text: &str) -> Sources {
@@ -534,15 +751,24 @@ fn duplicate_replacement_match_warns_and_keeps_the_first() {
 }
 
 #[test]
-fn invalid_regex_rules_only_warn() {
-    let text = "version: 1\nreplacements:\n  - { match: '쿠버(네', regex: true, to: Kubernetes }\n";
-    let warnings = warnings(&with_dictionary(text));
+fn invalid_regex_rules_warn_and_are_left_out() {
+    // 중복 규칙처럼 config 가 값에서 뺀다. core 는 받은 규칙만 쓴다(처리 자리가 하나다).
+    let text = "version: 1\nreplacements:\n  - { match: '쿠버(네', regex: true, to: Kubernetes }\n  - { match: 뷰, to: Vue }\n";
+    let loaded = load(&with_dictionary(text)).unwrap();
     find(
-        &warnings,
+        &loaded.warnings,
         "dictionary.yaml",
         "replacements[0].match",
         Severity::Warning,
     );
+    let kept: Vec<_> = loaded
+        .value
+        .dictionary
+        .replacements
+        .iter()
+        .map(|r| r.pattern.as_str())
+        .collect();
+    assert_eq!(kept, ["뷰"]);
 }
 
 #[test]

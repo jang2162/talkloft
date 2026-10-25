@@ -253,6 +253,11 @@ export type DictationFinished = {
 	status: string,
 	/**  키를 뗀 뒤 붙여넣기 키를 보내거나 클립보드에 남기기까지. */
 	latency_ms: number | null,
+	/**
+	 *  녹음 단축키로 녹음을 어떻게 끝냈는가. 단축키 연습이 과제(누른 채, 짧게 눌러 켜고 끄기)를 가린다. 녹음 단축키로
+	 *  끝내지 않았으면(`retry_last` 다시 처리, 녹음 중 취소) 없다.
+	 */
+	record_style: RecordStyle | null,
 };
 
 /**  결과를 고친 곳(`correction.source`). */
@@ -417,6 +422,25 @@ export type Navigate = {
 	route: string,
 };
 
+/**  [`Notice::NotReady`] 의 까닭. */
+export type NotReadyReason = 
+/**  이 STT 모델을 아직 받지 않았다. */
+{ kind: "model_missing"; model: string } | 
+/**  STT 모델을 받는 중이다. */
+{ kind: "model_downloading" } | 
+/**  STT 모델을 엔진에 올리는 중이다. */
+{ kind: "model_loading" } | 
+/**  STT 모델을 쓸 수 없다(올리기·받기 실패, 설정 오류). */
+{ kind: "model_failed" } | 
+/**  입력 장치가 없다. */
+{ kind: "no_microphone" } | 
+/**  마이크 권한이 없다. */
+{ kind: "microphone_denied" } | 
+/**  마이크를 열지 못했다. */
+{ kind: "microphone_failed" } | 
+/**  음성 구간 감지(VAD)를 준비하지 못했다(Silero 모델 없음 등). */
+{ kind: "vad_failed" };
+
 /**  사용자에게 잠깐 알릴 것. 내용(받아쓴 텍스트·창 제목)은 넣지 않는다. */
 export type Notice = 
 /**  붙여넣지 않고 클립보드에만 남겼다(text-insertion.md 「붙여넣을 수 없는 경우」). */
@@ -427,8 +451,11 @@ export type Notice =
 { kind: "transcription_failed" } | 
 /**  받아쓴 것이 없다(무음). */
 { kind: "nothing_heard" } | 
-/**  녹음을 시작할 수 없다(모델 없음, 마이크 오류 등). 준비 상태에도 남는다. */
-{ kind: "not_ready"; detail: string } | 
+/**
+ *  녹음을 시작할 수 없다(모델 없음, 마이크 오류 등). 준비 상태에도 남는다. 문구는 화면이 `reason` 으로 고른다 —
+ *  Rust 오류 문장(「~다」체·영어)은 「~어요」체 화면 문구에 섞이므로 싣지 않고 로그에만 남긴다.
+ */
+{ kind: "not_ready"; reason: NotReadyReason } | 
 /**  `paste_last`·`fix_last` 에 쓸 기록이 없다. */
 { kind: "no_history" } | 
 /**  `retry_last` 로 다시 처리할 오디오가 없다(앱을 다시 켰거나 녹음 중에 취소했다). 녹음 중에 누르면 알리지 않는다. */
@@ -559,6 +586,12 @@ export type Readiness = {
 
 /**  준비 상태가 바뀌었다(트레이와 설정 창이 함께 본다). */
 export type ReadinessChanged = Readiness;
+
+export type RecordStyle = 
+/**  누른 채 녹음하다 키를 떼서 끝냈다(`push_to_talk`, `hybrid` 길게). */
+"held" | 
+/**  다시 눌러 끝냈다(`toggle`, `hybrid` 짧게, `double_tap`). */
+"tapped";
 
 /**  기록 결과. */
 export type RecordedHotkey = 

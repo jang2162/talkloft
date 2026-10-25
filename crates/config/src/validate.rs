@@ -8,9 +8,9 @@ use std::path::Path;
 use crate::config_file::{Config, LlmProviderType, RAW_PROVIDER};
 use crate::de::FileContext;
 use crate::diagnostic::{Diagnostic, KeyPath, Severity};
-use crate::dictionary::Dictionary;
+use crate::dictionary::{Dictionary, Replacement};
 use crate::hotkey::{
-    HotkeyAction, HotkeyBinding, HotkeyOrigin, canonical_keys, typing_key_refusal,
+    Chord, HotkeyAction, HotkeyBinding, HotkeyOrigin, Overlap, typing_key_refusal,
 };
 use crate::load::{ConfigSet, Contexts};
 use crate::profiles::ProfilesFile;
@@ -145,20 +145,46 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
     }
     let mut seen = Vec::new();
     for hotkey in config.hotkeys.registered() {
-        match canonical_keys(&hotkey.keys) {
+        match Chord::parse(&hotkey.keys) {
             Err(error) => sink.error(hotkey.origin.path, error.to_string()),
-            Ok(canonical) => {
+            Ok(chord) => {
                 // `cancel`은 녹음·처리 중에만 등록되므로 단독 키(`escape`)를 받는다(D-36).
                 if hotkey.action != HotkeyAction::Cancel
                     && let Some(reason) = typing_key_refusal(&hotkey.keys)
                 {
                     sink.error(hotkey.origin.path.clone(), reason);
                 }
-                report_collision(&mut seen, canonical, hotkey.origin, |path, message| {
-                    sink.error(path, message);
-                })
+                report_collision(
+                    &mut seen,
+                    chord,
+                    hotkey.origin,
+                    |severity, path, message| match severity {
+                        Severity::Error => sink.error(path, message),
+                        Severity::Warning => sink.warn(path, message),
+                    },
+                )
             }
         }
+    }
+
+    let vad = root().key("vad");
+    for (key, value) in [
+        ("pause_ms", config.vad.pause_ms),
+        ("max_chunk_ms", config.vad.max_chunk_ms),
+    ] {
+        if value == 0 {
+            sink.error(vad.key(key), "1 이상이어야 한다");
+        }
+    }
+
+    if let Some(until) = &config.logging.content_debug_until
+        && until.trim().parse::<jiff::Timestamp>().is_err()
+    {
+        // 앱(runtime)은 읽지 못하는 값을 꺼진 것으로 본다. 설정 전체를 거부할 일은 아니라 경고다.
+        sink.warn(
+            root().key("logging").key("content_debug_until"),
+            "RFC 3339 시각(예: 2026-10-14T15:00:00+09:00)으로 읽을 수 없어 내용 디버그 모드는 꺼진 것으로 본다",
+        );
     }
 }
 
@@ -167,7 +193,7 @@ fn check_keys(sink: &mut Sink<'_>, path: KeyPath, binding: Option<&HotkeyBinding
     let Some(keys) = binding.and_then(|b| b.keys.as_deref()) else {
         return;
     };
-    if let Err(error) = canonical_keys(keys) {
+    if let Err(error) = Chord::parse(keys) {
         sink.error(path, error.to_string());
     } else if let Some(reason) = typing_key_refusal(keys) {
         sink.error(path, reason);
@@ -193,24 +219,45 @@ fn check_chain(sink: &mut Sink<'_>, path: &KeyPath, chain: &[String], defined: &
 
 // --- 단축키 겹침 ----------------------------------------------------------------
 
-/// 앞에 같은 단축키가 있으면 뒤에 나온 자리에 오류를 붙인다.
+/// 앞에 겹치는 단축키가 있으면 뒤에 나온 자리에 알린다. 함께 눌리면 오류, 수정 키만 쓴 단축키가 다른 단축키의
+/// 앞부분이면 경고다(hotkeys-profiles.md 「녹음 단축키 동작 방식」).
 fn report_collision(
-    seen: &mut Vec<(String, HotkeyOrigin)>,
-    canonical: String,
+    seen: &mut Vec<(Chord, HotkeyOrigin)>,
+    chord: Chord,
     origin: HotkeyOrigin,
-    mut report: impl FnMut(KeyPath, String),
+    mut report: impl FnMut(Severity, KeyPath, String),
 ) {
-    if let Some((_, first)) = seen.iter().find(|(keys, _)| *keys == canonical) {
-        report(
-            origin.path.clone(),
-            format!(
-                "{}의 `{}`와 같은 단축키다. 단축키는 서로 겹치면 안 된다",
-                first.file.file_name(),
-                first.path
-            ),
-        );
+    // 오류가 경고보다 먼저다: 한 자리에 하나만 알린다.
+    let mut found: Option<(Overlap, &HotkeyOrigin)> = None;
+    for (other, first) in seen.iter() {
+        match chord.overlap(other) {
+            Some(Overlap::Same) => {
+                found = Some((Overlap::Same, first));
+                break;
+            }
+            Some(Overlap::Prefix) if found.is_none() => found = Some((Overlap::Prefix, first)),
+            _ => {}
+        }
     }
-    seen.push((canonical, origin));
+    if let Some((overlap, first)) = found {
+        let (file, path) = (first.file.file_name(), &first.path);
+        let (severity, message) = match overlap {
+            Overlap::Same => (
+                Severity::Error,
+                format!(
+                    "{file}의 `{path}`와 함께 눌리는 단축키다. 단축키는 서로 겹치면 안 된다(좌우를 쓰지 않은 수정 키는 왼쪽·오른쪽 키에 모두 맞는다)"
+                ),
+            ),
+            Overlap::Prefix => (
+                Severity::Warning,
+                format!(
+                    "{file}의 `{path}`와 수정 키가 겹친다. 수정 키만 쓴 쪽은 다른 쪽을 누르는 도중에 먼저 눌린다"
+                ),
+            ),
+        };
+        report(severity, origin.path.clone(), message);
+    }
+    seen.push((chord, origin));
 }
 
 /// 등록할 단축키 전부(`ConfigSet::hotkeys`)로 겹침을 본다. 전역 단축키끼리의 겹침은
@@ -219,20 +266,25 @@ fn hotkey_collisions(set: &ConfigSet, contexts: &Contexts, out: &mut Vec<Diagnos
     let mut seen = Vec::new();
     for hotkey in set.hotkeys() {
         // 표기가 틀린 단축키는 파일별 검증이 이미 오류로 보고했다.
-        let Ok(canonical) = canonical_keys(&hotkey.keys) else {
+        let Ok(chord) = Chord::parse(&hotkey.keys) else {
             continue;
         };
         if !matches!(hotkey.action, HotkeyAction::Profile(_)) {
-            seen.push((canonical, hotkey.origin));
+            seen.push((chord, hotkey.origin));
             continue;
         }
         let context = match hotkey.origin.file {
             FileKind::Config => &contexts.config,
             _ => &contexts.profiles,
         };
-        report_collision(&mut seen, canonical, hotkey.origin, |path, message| {
-            out.push(context.at_value(Severity::Error, path, message));
-        });
+        report_collision(
+            &mut seen,
+            chord,
+            hotkey.origin,
+            |severity, path, message| {
+                out.push(context.at_value(severity, path, message));
+            },
+        );
     }
 }
 
@@ -255,6 +307,11 @@ pub(crate) fn profiles(file: &ProfilesFile, context: &FileContext, out: &mut Vec
             );
         }
         check_keys(&mut sink, path.key("hotkey"), profile.hotkey.as_ref());
+        if let Some(keys) = &profile.output.paste_keys
+            && let Some(problem) = paste_keys_problem(keys)
+        {
+            sink.error(path.key("output").key("paste_keys"), problem);
+        }
         for (j, pattern) in profile.app_match.window_title.iter().enumerate() {
             if let Some(problem) = regex_problem(pattern) {
                 sink.error(
@@ -282,6 +339,23 @@ pub(crate) fn profiles(file: &ProfilesFile, context: &FileContext, out: &mut Vec
     }
 }
 
+/// 붙여넣기 키로 보낼 수 없는 표기면 그 이유. 보내는 쪽(talkloft-platform `PasteChord::from_keys`)이 받는 것과 같다:
+/// 글자·숫자·`space`·`insert` 하나와 `fn` 밖의 수정 키. `insert`는 Windows만 보낼 수 있지만 OS를 가리지 않고 받는다 —
+/// macOS에서는 platform이 붙여넣기 설정을 만들 때 거부한다.
+fn paste_keys_problem(keys: &str) -> Option<String> {
+    let chord = match Chord::parse(keys) {
+        Ok(chord) => chord,
+        Err(error) => return Some(error.to_string()),
+    };
+    let sendable = chord.key().is_some_and(|key| {
+        matches!(key, "space" | "insert")
+            || (key.len() == 1 && key.bytes().all(|b| b.is_ascii_alphanumeric()))
+    });
+    (!sendable || chord.has_fn()).then(|| {
+        "붙여넣기 키는 글자·숫자·`space`(Windows는 `insert`도) 하나와 수정 키(`fn` 제외)의 조합만 쓴다".to_owned()
+    })
+}
+
 fn is_hex_color(color: &str) -> bool {
     color
         .strip_prefix('#')
@@ -302,9 +376,9 @@ fn regex_problem(pattern: &str) -> Option<String> {
 
 // --- dictionary.yaml -----------------------------------------------------------
 
-/// 같은 `match`가 다시 나오면 경고하고 뒤의 규칙을 `dict`에서 뺀다. 사전 쪽 문제는 그 규칙만
-/// 건너뛰고 경고한다는 설계(config.md 「dictionary.yaml」)를 따른다 — 중복 하나로 설정 전체를
-/// 거부해 마지막 정상 설정으로 돌아가지 않게 하기 위해서다.
+/// 같은 `match`가 다시 나오거나 정규식으로 읽을 수 없는 규칙은 경고하고 `dict`에서 뺀다. 사전 쪽 문제는 그 규칙만
+/// 건너뛰고 경고한다는 설계(config.md 「dictionary.yaml」)를 따른다 — 규칙 하나로 설정 전체를 거부해 마지막 정상
+/// 설정으로 돌아가지 않게 하기 위해서다. 빼는 것은 읽은 값에서뿐이고 설정 DB의 행은 그대로다(규칙 6).
 pub(crate) fn dictionary(dict: &mut Dictionary, context: &FileContext, out: &mut Vec<Diagnostic>) {
     let mut sink = Sink { context, out };
     let mut words = HashSet::new();
@@ -314,7 +388,7 @@ pub(crate) fn dictionary(dict: &mut Dictionary, context: &FileContext, out: &mut
         }
     }
     let mut patterns = HashSet::new();
-    let mut duplicates = HashSet::new();
+    let mut dropped = HashSet::new();
     for (i, rule) in dict.replacements.iter().enumerate() {
         let path = root().key("replacements").index(i).key("match");
         if rule.pattern.is_empty() {
@@ -326,7 +400,7 @@ pub(crate) fn dictionary(dict: &mut Dictionary, context: &FileContext, out: &mut
                 path,
                 "같은 `match`의 규칙이 이미 있다. 앞의 규칙만 쓰고 이 규칙은 건너뛴다",
             );
-            duplicates.insert(i);
+            dropped.insert(i);
             continue;
         }
         if rule.regex
@@ -336,13 +410,23 @@ pub(crate) fn dictionary(dict: &mut Dictionary, context: &FileContext, out: &mut
                 path,
                 format!("정규식으로 읽을 수 없어 이 규칙은 건너뛴다: {problem}"),
             );
+            dropped.insert(i);
         }
     }
     let mut index = 0;
     dict.replacements.retain(|_| {
-        let keep = !duplicates.contains(&index);
+        let keep = !dropped.contains(&index);
         index += 1;
         keep
+    });
+}
+
+/// 경고 없이 `dictionary`와 같은 규칙으로 규칙을 뺀다: 같은 `match`는 앞의 것만, 정규식으로 읽을 수 없는 규칙은 뺀다.
+/// 사전 검증을 건너뛴 몫(합친 사전)이 쓴다.
+pub(crate) fn drop_unusable_rules(rules: &mut Vec<Replacement>) {
+    let mut seen = HashSet::new();
+    rules.retain(|rule| {
+        seen.insert(rule.pattern.clone()) && !(rule.regex && regex_problem(&rule.pattern).is_some())
     });
 }
 

@@ -630,8 +630,14 @@ fn a_download_in_progress_elsewhere_is_busy() {
 
     let held = hold_lock(dir.path());
     let err = download(&store, &model, &options(&server)).unwrap_err();
-    assert!(matches!(&err, ModelError::Busy(name) if name == FILENAME), "{err:?}");
-    assert!(server.ranges.lock().unwrap().is_empty(), "requested while busy");
+    assert!(
+        matches!(&err, ModelError::Busy(name) if name == FILENAME),
+        "{err:?}"
+    );
+    assert!(
+        server.ranges.lock().unwrap().is_empty(),
+        "requested while busy"
+    );
 
     drop(held);
     download(&store, &model, &options(&server)).unwrap();
@@ -651,9 +657,12 @@ fn the_lock_is_taken_before_looking_at_the_downloaded_file() {
     let _held = hold_lock(dir.path());
     let mut events = 0;
     let err = store
-        .download(&model, model.file(None).unwrap(), &options(&server), &mut |_| {
-            events += 1
-        })
+        .download(
+            &model,
+            model.file(None).unwrap(),
+            &options(&server),
+            &mut |_| events += 1,
+        )
         .unwrap_err();
     assert!(matches!(err, ModelError::Busy(_)), "{err:?}");
     assert_eq!(events, 0, "looked at the file without the lock");

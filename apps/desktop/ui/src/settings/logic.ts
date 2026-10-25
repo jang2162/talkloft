@@ -99,6 +99,23 @@ export function stepsToShow(state: OnboardingState | null, readiness: Readiness 
   return STEP_ORDER.filter((s) => todo.has(s) || s === "try_elsewhere");
 }
 
+/**
+ * 「다음」·「건너뛰기」·권한 단계의 자동 넘김: 진행을 기록한 뒤, 그사이 다른 단계로 옮기지 않았을 때만 다음 단계로 간다.
+ * 권한을 켠 순간과 「다음」을 누른 순간이 겹치면 넘김이 두 번 돈다. 늦게 돌아온 쪽이 그대로 가면 이미 떠난 단계의
+ * 「다음」으로 끌려 돌아간다. 갔으면 `true`.
+ */
+export async function recordThenAdvance<S>(
+  from: S,
+  record: () => Promise<void>,
+  current: () => S,
+  advance: () => void,
+): Promise<boolean> {
+  await record();
+  if (current() !== from) return false;
+  advance();
+  return true;
+}
+
 /** 지금 단계와 앞뒤. 경로의 단계가 없거나 보이지 않는 단계면 첫 단계. */
 export function stepNav(
   steps: OnboardingStep[],

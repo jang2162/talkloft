@@ -20,6 +20,7 @@ import {
   lowSpecOffer,
   microphoneAction,
   previewAfterAsking,
+  recordThenAdvance,
   singleFlight,
   withMicRequest,
   pickResultView,
@@ -435,4 +436,29 @@ test("준비 상태 요약은 트레이와 같은 말", () => {
 test("명령 결과를 화면 상태로", () => {
   assert.deepEqual(fromResult({ status: "ok", data: 3 }), { state: "ready", data: 3 });
   assert.deepEqual(fromResult({ status: "error", error: "x" }), { state: "error", message: "x" });
+});
+
+test("단계를 옮긴 뒤 늦게 돌아온 진행 기록은 다음 단계로 넘기지 않는다", async () => {
+  let step = "permissions";
+  const went: string[] = [];
+  let finishLate = () => {};
+  // 권한 단계의 자동 넘김: 기록이 늦게 돌아온다.
+  const late = recordThenAdvance(
+    "permissions",
+    () => new Promise<void>((resolve) => (finishLate = resolve)),
+    () => step,
+    () => went.push("microphone"),
+  );
+  // 그사이 「다음」으로 마이크 단계, 다시 모델 단계로 옮겼다.
+  assert.equal(
+    await recordThenAdvance("permissions", async () => {}, () => step, () => {
+      went.push("microphone");
+      step = "microphone";
+    }),
+    true,
+  );
+  step = "model";
+  finishLate();
+  assert.equal(await late, false);
+  assert.deepEqual(went, ["microphone"], "떠난 마이크 단계로 끌려 돌아가지 않는다");
 });

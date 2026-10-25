@@ -36,6 +36,7 @@ import {
   pickResultView,
   practiceOpen,
   previewAfterAsking,
+  recordThenAdvance,
   settingsTrip,
   type SettingsTrip,
   singleFlight,
@@ -64,10 +65,20 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
   const { current, index, prev, next } = stepNav(steps, step);
   const statusOf = (s: OnboardingStep) => state?.steps.find((v) => v.step === s)?.status ?? null;
 
+  // 진행 기록이 돌아왔을 때 아직 그 단계인지 본다(`recordThenAdvance`). 다시 그릴 때마다 새로 맞춘다.
+  const currentNow = useRef(current);
+  currentNow.current = current;
   const finish = async (status: "done" | "skipped") => {
-    const r = await commands.recordOnboardingStep(current, status);
-    if (r.status === "ok") setState(r.data);
-    if (next) go(onboardingRoute(next));
+    const from = current;
+    await recordThenAdvance(
+      from,
+      async () => {
+        const r = await commands.recordOnboardingStep(from, status);
+        if (r.status === "ok") setState(r.data);
+      },
+      () => currentNow.current,
+      () => next && go(onboardingRoute(next)),
+    );
   };
   const complete = async () => {
     await commands.recordOnboardingStep(current, "done");
@@ -195,8 +206,11 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
   useEffect(() => {
     // 사용자가 시스템 설정에서 권한을 켜면 1초 안에 알아채고, 마지막 권한이 켜진 순간부터 넘길지 본다
     // (onboarding.md 「권한 (macOS)」). 1초마다 읽어 다시 그리므로 아래 `afterGrant` 판정도 1초마다 다시 한다.
+    // 단계를 떠난 뒤 도착한 읽기는 버린다. 그 결과로 「막 켜짐」을 판정하면 떠난 단계를 한 번 더 넘긴다.
+    let left = false;
     const read = () =>
       void commands.permissionStatus().then((polled) => {
+        if (left) return;
         const p = withMicRequest(polled, micRequestNow.current);
         if (permissionsJustGranted(before.current, p)) {
           grantedAt.current = { at: Date.now(), failing: hotkeysFailing(latestReadiness.current) };
@@ -207,7 +221,10 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
     readNow.current = read;
     read();
     const timer = window.setInterval(read, 1000);
-    return () => window.clearInterval(timer);
+    return () => {
+      left = true;
+      window.clearInterval(timer);
+    };
   }, []);
   const [requestMicrophone] = useState(() =>
     singleFlight(() =>

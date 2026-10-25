@@ -641,7 +641,11 @@ mod tests {
         calls.run(&reload, Ok(Duration::from_millis(999))).unwrap();
 
         let logs = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
-        assert_eq!(logs.matches("reloaded model warmed up").count(), 1, "{logs}");
+        assert_eq!(
+            logs.matches("reloaded model warmed up").count(),
+            1,
+            "{logs}"
+        );
         assert!(logs.contains("warm_up_ms=420"), "{logs}");
     }
 

@@ -382,7 +382,10 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("error=backend down"), "{text}");
-        assert!(text.contains("vad failed during recording frames=3"), "{text}");
+        assert!(
+            text.contains("vad failed during recording frames=3"),
+            "{text}"
+        );
     }
 
     #[test]

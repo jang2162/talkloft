@@ -419,7 +419,9 @@ fn stop_after_stream_error_returns_without_waiting_for_pause() {
         "stop waited {:?}",
         stop_sent.elapsed()
     );
-    worker.join().expect("consumer exits so the stream is rebuilt");
+    worker
+        .join()
+        .expect("consumer exits so the stream is rebuilt");
     assert!(stream_error.load(Ordering::Acquire));
 }
 

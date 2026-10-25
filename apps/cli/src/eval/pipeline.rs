@@ -429,6 +429,8 @@ fn file_fingerprint(path: &Path) -> Option<String> {
         .ok()?
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?;
+    // Unix 밖에서는 아래 블록이 빠져 고칠 일이 없다.
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut fingerprint = format!("size:{},mtime:{}", meta.len(), mtime.as_nanos());
     #[cfg(unix)]
     {

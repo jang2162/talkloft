@@ -10,6 +10,7 @@ import {
   type Permissions,
   type PickOutcome,
   type Readiness,
+  type RecordStyle,
   type RecordedHotkey,
   ROUTES,
 } from "../bindings.ts";
@@ -97,6 +98,23 @@ export function stepsToShow(state: OnboardingState | null, readiness: Readiness 
   if (state?.mode !== "missing_only") return STEP_ORDER;
   const todo = new Set(readiness?.todos.map((t) => t.step) ?? []);
   return STEP_ORDER.filter((s) => todo.has(s) || s === "try_elsewhere");
+}
+
+/**
+ * 「다음」·「건너뛰기」·권한 단계의 자동 넘김: 진행을 기록한 뒤, 그사이 다른 단계로 옮기지 않았을 때만 다음 단계로 간다.
+ * 권한을 켠 순간과 「다음」을 누른 순간이 겹치면 넘김이 두 번 돈다. 늦게 돌아온 쪽이 그대로 가면 이미 떠난 단계의
+ * 「다음」으로 끌려 돌아간다. 갔으면 `true`.
+ */
+export async function recordThenAdvance<S>(
+  from: S,
+  record: () => Promise<void>,
+  current: () => S,
+  advance: () => void,
+): Promise<boolean> {
+  await record();
+  if (current() !== from) return false;
+  advance();
+  return true;
 }
 
 /** 지금 단계와 앞뒤. 경로의 단계가 없거나 보이지 않는 단계면 첫 단계. */
@@ -448,6 +466,22 @@ export function pickResultView(
 /** 단축키 연습은 모델이 준비된 뒤에 열린다(onboarding.md 「STT 모델 추천」). */
 export function practiceOpen(readiness: Readiness | null): boolean {
   return readiness != null && !readiness.todos.some((t) => t.step === "model");
+}
+
+/**
+ * 단축키 연습의 두 과제(onboarding.md 「단축키 연습」): 누른 채 말하고 떼기(`held`), 짧게 눌러 켜고 다시 눌러 끄기
+ * (`tapped`). 입력까지 간 발화 중 그 방식으로 녹음을 끝낸 것이 있어야 마친 것이다. 입력한 순서로 세지 않는다 — 같은 방식으로
+ * 두 번 해도 둘째 과제는 마치지 않는다.
+ */
+export function practiceTasks(results: { status: string; style: RecordStyle | null }[]): {
+  held: boolean;
+  tapped: boolean;
+} {
+  const inserted = results.filter((r) => r.status === "inserted" || r.status === "insert_unconfirmed");
+  return {
+    held: inserted.some((r) => r.style === "held"),
+    tapped: inserted.some((r) => r.style === "tapped"),
+  };
 }
 
 /** 준비 상태 요약(트레이 맨 위와 같은 말). */

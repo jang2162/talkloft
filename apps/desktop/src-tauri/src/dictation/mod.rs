@@ -27,14 +27,22 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::events::{
-    ClipboardReason, DictationFinished, EditSource, Notice, PillProfile, PillState,
-    PillTranscriptChanged, ProfilePick,
+    ClipboardReason, DictationFinished, EditSource, NotReadyReason, Notice, PillProfile, PillState,
+    PillTranscriptChanged, ProfilePick, RecordStyle,
 };
 use crate::history;
 
+/// 녹음·다시 처리를 시작하지 못했다. 화면에는 `reason` 만 가고(알약의 「녹음할 수 없어요」), `detail`(Rust 오류
+/// 문장)은 로그에만 남긴다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotStarted {
+    pub reason: NotReadyReason,
+    pub detail: String,
+}
+
 /// 마이크를 열고 녹음 하나를 시작한다. 실제 구현은 runtime 의 `open_capture` + audio 의 `RecordingSource`.
 pub trait Recorder: Send + Sync {
-    fn start(&self, levels: LevelCallback) -> Result<Arc<dyn Recording>, String>;
+    fn start(&self, levels: LevelCallback) -> Result<Arc<dyn Recording>, NotStarted>;
     /// 메모리에 둔 녹음(16 kHz 모노)을 `vad` 설정으로 다시 잘라 조각으로 낸다(`retry_last`). 마이크는 열지 않는다.
     /// 블로킹이다(녹음 전체에 VAD 를 돈다). `input_device` 는 원래 녹음의 장치 이름이다.
     fn replay(
@@ -42,7 +50,7 @@ pub trait Recorder: Send + Sync {
         pcm: &[f32],
         input_device: Option<String>,
         vad: &VadConfig,
-    ) -> Result<Arc<dyn AudioSource>, String>;
+    ) -> Result<Arc<dyn AudioSource>, NotStarted>;
 }
 
 /// 녹음 하나. 조각을 내는 것에 더해, 멈추면서 녹음 전체를 돌려받을 수 있다(audio `RecordingSource::stop_and_take`).
@@ -54,7 +62,7 @@ pub trait Recording: AudioSource {
 
 /// 설정의 STT 제공자 이름으로 체인을 준다. 모델이 없어 녹음해도 전사할 수 없으면 `Err`(사유).
 pub trait SttSource: Send + Sync {
-    fn chain(&self, provider: &str) -> Result<Arc<SttChain>, String>;
+    fn chain(&self, provider: &str) -> Result<Arc<SttChain>, NotStarted>;
 }
 
 /// 포커스 앱 읽기와 입력. 블로킹이다(붙여넣기는 메인 스레드 작업과 앞 붙여넣기의 정산을 기다린다) — 흐름은
@@ -296,6 +304,8 @@ struct Job {
     choice: Option<ProfileChoice>,
     assembly: Arc<Assembly>,
     pill: Option<PillProfile>,
+    /// 녹음 단축키로 끝냈으면 그 방식(`DictationFinished::record_style`). 끝낼 때 넣는다.
+    record_style: Option<RecordStyle>,
 }
 
 impl Job {
@@ -330,7 +340,10 @@ impl Dictation {
                 });
                 None
             }
-            (_, CommandKind::Stop) => self.stop(Instant::from_std(command.at)),
+            (_, CommandKind::Stop) => self.stop(
+                Instant::from_std(command.at),
+                RecordStyle::of_stop(command.held),
+            ),
             (HotkeyAction::Cancel, _) => {
                 self.cancel();
                 None
@@ -384,10 +397,10 @@ impl Dictation {
         });
         let (chain, source) = match started {
             Ok(started) => started,
-            Err(detail) => {
+            Err(NotStarted { reason, detail }) => {
                 tracing::warn!(provider, %detail, "recording not started");
                 self.ports.hotkeys.recording_ended();
-                self.notice(Notice::NotReady { detail });
+                self.notice(Notice::NotReady { reason });
                 return None;
             }
         };
@@ -414,6 +427,7 @@ impl Dictation {
             choice,
             assembly,
             pill: pill.clone(),
+            record_style: None,
         };
         {
             let mut state = self.lock();
@@ -436,8 +450,13 @@ impl Dictation {
 
     /// 키를 `released_at` 에 뗐다(단축키 스레드가 받은 순간). 마이크는 여기서 바로 멈추고, 꼬리 전사와 입력은
     /// 따로 돈다.
-    fn stop(self: &Arc<Self>, released_at: Instant) -> Option<JoinHandle<Processed>> {
-        let active = self.lock().recording.take()?;
+    fn stop(
+        self: &Arc<Self>,
+        released_at: Instant,
+        style: RecordStyle,
+    ) -> Option<JoinHandle<Processed>> {
+        let mut active = self.lock().recording.take()?;
+        active.job.record_style = Some(style);
         Some(self.finish(active, released_at))
     }
 
@@ -542,9 +561,9 @@ impl Dictation {
         });
         let (chain, source) = match started {
             Ok(started) => started,
-            Err(detail) => {
+            Err(NotStarted { reason, detail }) => {
                 tracing::warn!(provider, %detail, "retry not started");
-                self.notice(Notice::NotReady { detail });
+                self.notice(Notice::NotReady { reason });
                 return None;
             }
         };
@@ -570,6 +589,7 @@ impl Dictation {
             choice,
             assembly,
             pill,
+            record_style: None,
         };
         // 명령은 차례로 오므로 위에서 본 뒤 녹음이 시작됐을 수 없다(`handle` 의 순서 계약).
         {
@@ -645,6 +665,7 @@ impl Dictation {
             latency_ms: trace
                 .latency_ms
                 .map(|l| u32::try_from(l).unwrap_or(u32::MAX)),
+            record_style: job.record_style,
         });
         self.settle(id, notice);
         Processed { id, status }

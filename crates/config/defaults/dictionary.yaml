@@ -19,4 +19,4 @@ replacements:              # 사전 치환, STT 출력에 적용
     to: Kubernetes
   - match: 톡 로프트
     to: talkloft
-    particles: false       # 기본 true: 뒤에 붙은 조사(을, 를, 이, 가 …)를 살려 둔 채 치환
+    particles: false       # 기본 true: 뒤에 붙은 조사·「들」·「하다」 활용형(을, 들을, 했어 …)을 살려 둔 채 치환

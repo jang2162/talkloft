@@ -63,10 +63,13 @@ pub fn open_main(app: &AppHandle, route: &str) {
     match built {
         // 새 창도 앱을 활성화한다. tao 는 만들 때 `makeKeyAndOrderFront` 만 해 앱이 활성화되지 않고, 트레이 메뉴를 눌러도
         // 앱은 활성화되지 않아(Accessory 정책) 창이 다른 앱 창 뒤에 뜰 수 있다. `set_focus` 가 `activateIgnoringOtherApps`
-        // 를 부른다(tao `util::set_focus`).
+        // 를 부른다(tao `util::set_focus`). 다른 OS 는 D-40 의 Windows 지원 단계에서 본다.
+        #[cfg(target_os = "macos")]
         Ok(window) => {
             let _ = window.set_focus();
         }
+        #[cfg(not(target_os = "macos"))]
+        Ok(_) => {}
         Err(error) => tracing::warn!(%error, "settings window not opened"),
     }
 }

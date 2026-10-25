@@ -19,7 +19,8 @@ use talkloft_runtime::settings::{
     Edit, LoadedSettings, Unreadable, read_checked, read_stored, undo_preview, write,
 };
 use talkloft_store::{
-    SETTINGS_CHANGE_KEEP, SettingsChange, SettingsChangeId, SettingsOpenError, SettingsStore,
+    ReadOnlySettingsStore, SETTINGS_CHANGE_KEEP, SettingsChange, SettingsChangeId,
+    SettingsOpenError, SettingsStore,
 };
 
 use crate::output;
@@ -130,13 +131,45 @@ fn open_error(path: &Path, error: SettingsOpenError) -> anyhow::Error {
     }
 }
 
-fn open(path: &Path, write: bool) -> Result<SettingsStore> {
-    let opened = if write {
-        SettingsStore::open_existing(path)
-    } else {
-        SettingsStore::open_read_only(path)
-    };
-    opened.map_err(|e| open_error(path, e))
+fn open_read_only(path: &Path) -> Result<ReadOnlySettingsStore> {
+    SettingsStore::open_read_only(path).map_err(|e| open_error(path, e))
+}
+
+/// `import`·`undo` 가 연 설정 DB. `--yes` 일 때만 쓰기 연결로 열고, 미리보기는 읽기 전용 연결로 본다.
+enum Opened {
+    ReadOnly(ReadOnlySettingsStore),
+    Writable(SettingsStore),
+}
+
+impl Opened {
+    fn open(path: &Path, write: bool) -> Result<Self> {
+        if write {
+            SettingsStore::open_existing(path)
+                .map(Self::Writable)
+                .map_err(|e| open_error(path, e))
+        } else {
+            open_read_only(path).map(Self::ReadOnly)
+        }
+    }
+
+    /// 쓰기 연결이면 그것을, 미리보기면 `None`.
+    fn writable(&mut self) -> Option<&mut SettingsStore> {
+        match self {
+            Self::ReadOnly(_) => None,
+            Self::Writable(store) => Some(store),
+        }
+    }
+}
+
+impl std::ops::Deref for Opened {
+    type Target = SettingsStore;
+
+    fn deref(&self) -> &SettingsStore {
+        match self {
+            Self::ReadOnly(store) => store,
+            Self::Writable(store) => store,
+        }
+    }
 }
 
 /// `import`·`undo` 의 바탕. 읽지 못하는 설정 DB(내용 오류 포함)에는 쓰지 않는다 — 바꿀 것을 얹을 바탕이 없다.
@@ -171,7 +204,7 @@ fn run_export(data_dir_arg: Option<PathBuf>, args: ExportArgs) -> Result<()> {
         None => SettingsStore::path_in(data_dir(data_dir_arg)?),
     };
     let parts = parse_parts(&args.only)?;
-    let store = open(&path, false)?;
+    let store = open_read_only(&path)?;
     // 스키마 판이 같으면 검증에 실패한 DB도 저장된 값 그대로 내보낸다(복구용). 읽지 못한 행은 빼고 알린다.
     let (settings, problems) =
         read_stored(&store).map_err(|u| anyhow!("{}: {u}", path.display()))?;
@@ -268,7 +301,7 @@ fn run_import(data_dir_arg: Option<PathBuf>, args: ImportArgs) -> Result<()> {
     let platform = Platform::current();
     let data_dir = data_dir(data_dir_arg)?;
     let path = SettingsStore::path_in(&data_dir);
-    let mut store = open(&path, args.yes)?;
+    let mut store = Opened::open(&path, args.yes)?;
     let current = readable(&store, &path, platform)?;
     let mode = if args.merge {
         ImportMode::Merge
@@ -283,9 +316,9 @@ fn run_import(data_dir_arg: Option<PathBuf>, args: ImportArgs) -> Result<()> {
     )
     .map_err(diagnostics_error)?;
 
-    let written = if args.yes {
+    let written = if let Some(store) = store.writable() {
         let written = write(
-            &mut store,
+            store,
             device_id(&data_dir)?,
             platform,
             Edit::Import(imported.change.clone()),
@@ -309,7 +342,7 @@ fn run_import(data_dir_arg: Option<PathBuf>, args: ImportArgs) -> Result<()> {
 fn run_history(data_dir_arg: Option<PathBuf>, args: HistoryArgs) -> Result<()> {
     let path = SettingsStore::path_in(data_dir(data_dir_arg)?);
     // 값을 해석하지 않으므로 내용 오류인 DB에서도 기록은 보인다.
-    let store = open(&path, false)?;
+    let store = open_read_only(&path)?;
     let changes = store.recent_changes(SETTINGS_CHANGE_KEEP)?;
     if args.json {
         let value = json!({ "changes": changes.iter().map(change_json).collect::<Vec<_>>() });
@@ -361,7 +394,7 @@ fn run_undo(data_dir_arg: Option<PathBuf>, args: UndoArgs) -> Result<()> {
         .id
         .parse()
         .map_err(|_| anyhow!("`{}` 는 변경 기록 ID 가 아니다", args.id))?;
-    let mut store = open(&path, args.yes)?;
+    let mut store = Opened::open(&path, args.yes)?;
     let current = readable(&store, &path, platform)?;
     let record = store.get_change(&id)?.with_context(|| {
         format!("변경 기록 `{id}` 이 없다(최근 {SETTINGS_CHANGE_KEEP}개만 남는다)")
@@ -374,8 +407,8 @@ fn run_undo(data_dir_arg: Option<PathBuf>, args: UndoArgs) -> Result<()> {
                 .context("되돌리면 설정 검증에 실패해 되돌리지 않는다(그 뒤 다른 몫이 바뀌었다)"));
         }
     };
-    let written = if args.yes {
-        let written = write(&mut store, device_id(&data_dir)?, platform, Edit::Undo(id))?;
+    let written = if let Some(store) = store.writable() {
+        let written = write(store, device_id(&data_dir)?, platform, Edit::Undo(id))?;
         tracing::info!("settings change undone");
         written.change
     } else {

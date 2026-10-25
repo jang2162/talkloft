@@ -61,6 +61,8 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt $CRATES --check
+      # core·platform 의 금지 의존(구현 안내 규칙 1·2). `cargo tree --target all` 이라 모든 OS 의 의존을 여기서 함께 본다.
+      - run: scripts/check-forbidden-deps.sh
       - run: cargo clippy $CRATES --all-targets -- -D warnings
       - run: cargo test $CRATES
 

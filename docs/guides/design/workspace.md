@@ -142,7 +142,7 @@ CLI 설치: 앱 설정 창의 "CLI 설치"가 macOS에서는 앱 번들 안의 `
 - `apps/desktop/ui`: React + TypeScript + Vite, 패키지 관리자는 pnpm.
 - 창 세 종류: 설정 창(탭: 일반, 프로필, 사전, 기록, 통계, 플레이그라운드 안내), 녹음 알약, 미리보기 패널(D-19). 알약과 패널은 같은 웹뷰 페이지의 다른 경로로 띄운다.
 - Rust ↔ TypeScript 타입은 tauri-specta로 생성한다(Handy와 같은 방식). 생성은 `cargo run -p talkloft-app --example export_bindings`이고 결과는 `apps/desktop/ui/src/bindings.ts`다. 생성 파일은 커밋하고, CI의 UI 잡이 같은 명령 뒤 `git diff --exit-code`로 커밋본과 같은지 확인한다. 이 단계 때문에 UI 잡은 앱 전체(엔진 포함)를 빌드한다.
-- 앱 화면이 사용자에게 보이는 안내 문구는 「~어요」체로 쓴다. 설정 검증의 진단 문구는 CLI와 화면이 같이 쓰므로 「~다」체이고, 화면은 그것을 「~어요」체 안내 아래에 그대로 붙인다. YAML 가져오기·되돌리기 확인·저장 뒤 경고는 진단 줄(`<파일>:<줄>:<칸>: error: <키 경로>: <이유>`, 설정 DB의 값이면 파일 자리에 몫 이름이 오고 줄·칸이 없다)을 CLI와 같은 모양으로, 칸 저장과 첫 실행 안내의 거부는 「키 경로: 이유」로 붙인다([설정](config.md) 「1단계 설정 화면」).
+- 앱 화면이 사용자에게 보이는 안내 문구는 「~어요」체로 쓴다. 설정 검증의 진단 문구는 CLI와 화면이 같이 쓰므로 「~다」체이고, 화면은 그것을 「~어요」체 안내 아래에 그대로 붙인다. YAML 가져오기·되돌리기 확인·저장 뒤 경고는 진단 줄(`<파일>:<줄>:<칸>: error: <키 경로>: <이유>`, 설정 DB의 값이면 파일 자리에 몫 이름이 오고 줄·칸이 없다)을 CLI와 같은 모양으로, 칸 저장과 첫 실행 안내의 거부는 「키 경로: 이유」로 붙인다([설정](config.md) 「1단계 설정 화면」). 녹음을 시작하지 못한 알림(알약의 「녹음할 수 없어요」)은 src-tauri 가 Rust 오류 문장 대신 까닭 코드(`events::NotReadyReason`: 모델 없음·받는 중·올리는 중·쓸 수 없음, 마이크 없음·권한 없음·열지 못함, 음성 구간 감지 실패)를 보내고 화면이 「~어요」체 문구를 고른다(`format.ts` 의 `notReadyText`). 오류 문장은 로그에만 남긴다. 준비 상태 할 일의 `model_failed`·`hotkeys_not_started`·`hotkey_failed`, 모델 받기 실패(`model-download` 의 `failed`)와 모델 파일 `invalid` 의 사유, 명령의 오류 결과는 아직 Rust 문장을 그대로 붙인다.
 - 설정 창 경로(일반·기록·문제 해결·편집·안내)는 src-tauri `events::route` 가 원천이다. 같은 값을 바인딩 상수 `ROUTES` 로 내보내고, 화면 라우터와 탐색 막대가 그것을 쓴다. 트레이·`fix_last` 가 여는 경로와 화면 라우터가 어긋나지 않게 하기 위해서다.
 
 ## 가져온 코드 관리 (D-04)
@@ -177,6 +177,7 @@ CLI 설치: 앱 설정 창의 "CLI 설치"가 macOS에서는 앱 번들 안의 `
 | 전 크레이트 공통 | macOS(Apple Silicon) | `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test --workspace`. `--all-features`는 쓰지 않는다(engine의 `cuda`가 Windows에서 CUDA 툴킷을 요구한다) |
 | 전 크레이트 컴파일 | Windows | 링크하지 않는 `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`만. `cargo test`와 링크(`vulkan-1.lib`를 찾지 못해 실패한다)는 Windows 지원 단계에서 다시 켠다([D-40](../../adr/d-40-defer-windows-support.md)). 빌드 스크립트가 쓰는 Vulkan SDK를 판 고정으로 깐다 |
 | core·config·store·eval | Linux (빠른 확인용) | 위와 같음. OS 연동 크레이트는 제외 |
+| 금지 의존 | Linux | `scripts/check-forbidden-deps.sh`: `cargo tree --target all`(모든 OS 의 일반·빌드 의존)로 core 에 Tauri·reqwest·hyper·cpal·transcribe-cpp·handy-keys·OS API 크레이트·위층 talkloft 크레이트가, platform 에 Tauri·core 가 없는지 본다. 이름으로 고른 목록이라 목록 밖의 크레이트와 시험 전용 의존은 보지 않는다. 새 OS·UI·네트워크·STT 의존을 들이면 목록에도 더한다 |
 | UI | macOS | `pnpm typecheck`, `pnpm lint`, `pnpm test`, tauri-specta 생성 파일 일치 확인(위 「데스크톱 UI」) |
 | 엔진 연기 시험 | macOS (Windows는 Windows 지원 단계, D-40) | 작은 공개 모델(whisper-tiny)과 transcribe.cpp 예제 음성으로 `talkloft eval` 한 번. 모델은 CI 캐시 |
 | 플랫폼 연동 | 수동 | 붙여넣기 영수증, 선택 텍스트, 포커스 처리는 대상 앱 목록으로 사람이 확인(D-11 검증 목록) |

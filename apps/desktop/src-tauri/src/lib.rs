@@ -110,7 +110,8 @@ pub fn run() {
     // Secure Input 대체 등록(`shell::secure_input`). 화면에서는 쓰지 않아 권한(capabilities)을 열지 않는다.
     #[cfg(target_os = "macos")]
     let app = app.plugin(tauri_plugin_global_shortcut::Builder::new().build());
-    #[allow(unused_mut)]
+    // macOS 만 아래에서 `app` 을 고친다(`set_activation_policy`).
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut app = app
         .manage(shell::Shell::default())
         .manage(settings_screen::Pending::default())

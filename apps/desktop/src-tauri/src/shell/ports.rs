@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use talkloft_audio::{ChunkSegmenter, LevelCallback, RecordingSource, ReplaySource};
+use talkloft_audio::{AudioError, ChunkSegmenter, LevelCallback, RecordingSource, ReplaySource};
 use talkloft_config::config_file::VadConfig;
 use talkloft_core::{
     AudioSource, CancelToken, ChainEntry, ProviderError, SttCapabilities, SttChain, SttProvider,
@@ -22,10 +22,11 @@ use tauri_specta::Event;
 use tokio::sync::OnceCell;
 
 use crate::dictation::{
-    Delivery, Output, PendingReceipt, Recorder, Recording, SttSource, UiEvents,
+    Delivery, NotStarted, Output, PendingReceipt, Recorder, Recording, SttSource, UiEvents,
 };
 use crate::events::{
-    AudioLevels, DictationFinished, EditSource, PillState, PillTranscriptChanged, route,
+    AudioLevels, DictationFinished, EditSource, NotReadyReason, PillState, PillTranscriptChanged,
+    route,
 };
 use crate::readiness::ModelState;
 use crate::shell::idle::{IdleRevert, Lease};
@@ -41,13 +42,13 @@ pub struct SystemRecorder {
 }
 
 impl Recorder for SystemRecorder {
-    fn start(&self, levels: LevelCallback) -> Result<Arc<dyn Recording>, String> {
+    fn start(&self, levels: LevelCallback) -> Result<Arc<dyn Recording>, NotStarted> {
         let capture = self
             .runtime
             .open_capture(Some(levels))
-            .map_err(|e| e.to_string())?;
+            .map_err(audio_not_started)?;
         // `RecordingSource` 가 녹음 끝까지 스트림을 쥐고, 멈추면 놓는다. 여기서 쥔 것은 바로 버린다.
-        let (source, _first_audio) = RecordingSource::start(&capture).map_err(|e| e.to_string())?;
+        let (source, _first_audio) = RecordingSource::start(&capture).map_err(audio_not_started)?;
         Ok(Arc::new(source))
     }
 
@@ -56,11 +57,48 @@ impl Recorder for SystemRecorder {
         pcm: &[f32],
         input_device: Option<String>,
         vad: &VadConfig,
-    ) -> Result<Arc<dyn AudioSource>, String> {
+    ) -> Result<Arc<dyn AudioSource>, NotStarted> {
         let segmenter = ChunkSegmenter::from_config(vad, self.runtime.vad_resources())
-            .map_err(|e| e.to_string())?;
+            .map_err(audio_not_started)?;
         Ok(Arc::new(ReplaySource::new(pcm, segmenter, input_device)))
     }
+}
+
+/// audio 오류를 화면 문구의 까닭으로 나눈다. 오류 문장(영어)은 로그에만 간다.
+pub(crate) fn audio_not_started(error: AudioError) -> NotStarted {
+    let reason = match &error {
+        AudioError::NoInputDevice => NotReadyReason::NoMicrophone,
+        AudioError::PermissionDenied(_) => NotReadyReason::MicrophoneDenied,
+        AudioError::MissingSileroModel | AudioError::InvalidVadSetting(_) | AudioError::Vad(_) => {
+            NotReadyReason::VadFailed
+        }
+        AudioError::Device(_) | AudioError::NotRecording | AudioError::AlreadyRecording => {
+            NotReadyReason::MicrophoneFailed
+        }
+    };
+    NotStarted {
+        reason,
+        detail: error.to_string(),
+    }
+}
+
+/// STT 모델 상태를 화면 문구의 까닭으로 나눈다.
+pub(crate) fn model_not_started(state: ModelState) -> NotStarted {
+    let (reason, detail) = match state {
+        ModelState::Missing { model } => {
+            let detail = format!("model {model} not downloaded");
+            (NotReadyReason::ModelMissing { model }, detail)
+        }
+        ModelState::Downloading { percent } => (
+            NotReadyReason::ModelDownloading,
+            format!("model downloading ({percent}%)"),
+        ),
+        ModelState::Loading | ModelState::Ready => {
+            (NotReadyReason::ModelLoading, "model loading".to_owned())
+        }
+        ModelState::Failed { detail } => (NotReadyReason::ModelFailed, detail),
+    };
+    NotStarted { reason, detail }
 }
 
 impl Recording for RecordingSource {
@@ -69,7 +107,8 @@ impl Recording for RecordingSource {
             Ok(finished) => Some(finished.pcm),
             Err(talkloft_audio::AudioError::NotRecording) => None,
             Err(error) => {
-                // 오류는 조각 스트림에도 들어가 세션이 낸다. 녹음 전체는 받지 못했으니 다시 처리할 수 없다.
+                // 오류는 조각 스트림에도 들어가 세션이 `audio_error` 로 남기고, 그때까지 받은 조각으로 처리를 이어 간다
+                // (결정 6). 녹음 전체는 받지 못했으니 이 녹음은 다시 처리할 수 없다.
                 tracing::warn!(%error, "recording stop failed");
                 None
             }
@@ -244,15 +283,11 @@ impl EngineStt {
 }
 
 impl SttSource for Arc<EngineStt> {
-    fn chain(&self, provider: &str) -> Result<Arc<SttChain>, String> {
+    fn chain(&self, provider: &str) -> Result<Arc<SttChain>, NotStarted> {
         let stt: Arc<dyn SttProvider> = match self.loaded(provider) {
             Some(stt) => stt,
             None => {
-                self.check(provider).map_err(|state| match state {
-                    ModelState::Missing { model } => format!("모델 `{model}` 을 아직 받지 않았다"),
-                    ModelState::Failed { detail } => detail,
-                    _ => "STT 모델이 준비되지 않았다".to_owned(),
-                })?;
+                self.check(provider).map_err(model_not_started)?;
                 Arc::new(LazyStt {
                     name: provider.to_owned(),
                     owner: Arc::clone(self),
@@ -296,7 +331,7 @@ impl SttProvider for Leased {
     }
 }
 
-/// 첫 전사 때 모델을 올리는 제공자.
+/// 첫 전사 때 모델을 올리는 제공자. 올리는 시간은 첫 조각의 STT 시간 제한(`timeout_ms`, 결정 7) 안에 든다.
 struct LazyStt {
     name: String,
     owner: Arc<EngineStt>,
@@ -448,5 +483,54 @@ impl UiEvents for TauriUi {
         if let Err(error) = changed.emit_to(&self.app, pill::LABEL) {
             tracing::warn!(%error, "pill transcript change not delivered");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 화면은 까닭으로 문구를 고르고, audio·engine 의 오류 문장은 로그에만 간다(F15 「Rust 오류 문구」).
+    #[test]
+    fn start_errors_become_reasons_and_keep_the_detail_for_the_log() {
+        let cases = [
+            (AudioError::NoInputDevice, NotReadyReason::NoMicrophone),
+            (
+                AudioError::PermissionDenied("denied".into()),
+                NotReadyReason::MicrophoneDenied,
+            ),
+            (
+                AudioError::Device("stream config rejected".into()),
+                NotReadyReason::MicrophoneFailed,
+            ),
+            (AudioError::MissingSileroModel, NotReadyReason::VadFailed),
+        ];
+        for (error, reason) in cases {
+            let detail = error.to_string();
+            assert_eq!(audio_not_started(error), NotStarted { reason, detail });
+        }
+
+        let missing = model_not_started(ModelState::Missing {
+            model: "whisper-small".into(),
+        });
+        assert_eq!(
+            missing.reason,
+            NotReadyReason::ModelMissing {
+                model: "whisper-small".into()
+            }
+        );
+        let failed = model_not_started(ModelState::Failed {
+            detail: "`stt.providers` 에 `x` 가 없다".into(),
+        });
+        assert_eq!(failed.reason, NotReadyReason::ModelFailed);
+        assert_eq!(failed.detail, "`stt.providers` 에 `x` 가 없다");
+        assert_eq!(
+            model_not_started(ModelState::Downloading { percent: 40 }).reason,
+            NotReadyReason::ModelDownloading
+        );
+        assert_eq!(
+            model_not_started(ModelState::Loading).reason,
+            NotReadyReason::ModelLoading
+        );
     }
 }

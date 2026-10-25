@@ -198,6 +198,82 @@ fn backup_does_not_overwrite_an_earlier_one() {
     assert!(dir.path().join("settings.db.bak-1-2").exists());
 }
 
+/// 판 올리기가 계속 실패해도 원본이 그대로면 백업이 하나뿐이다(D-41). 원본이 바뀌면 다음 실패 때 새로 만든다.
+#[test]
+fn repeated_failed_upgrades_reuse_the_backup_until_the_db_changes() {
+    let (dir, path) = temp();
+    let mut v1 = SettingsStore::open(&path).unwrap();
+    put_term(&mut v1, device(), "Kubernetes", "V");
+    drop(v1);
+    let broken = two_versions("ALTER TABLE no_such_table ADD COLUMN x TEXT;");
+    let backups = || {
+        let mut names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.contains(".bak-"))
+            .collect();
+        names.sort();
+        names
+    };
+
+    assert!(open_app(&path, &broken, 2).is_err());
+    let first = file_bytes(&dir.path().join("settings.db.bak-1"));
+    assert!(open_app(&path, &broken, 2).is_err());
+    assert!(open_app(&path, &broken, 2).is_err());
+    assert_eq!(
+        backups(),
+        ["settings.db.bak-1"],
+        "same content, no new backup"
+    );
+    assert_eq!(file_bytes(&dir.path().join("settings.db.bak-1")), first);
+
+    // 이 판을 아는 실행 파일(이전 버전 앱)이 그사이에 썼다. 커밋이 아직 WAL 에만 있어도 바뀐 것으로 본다.
+    let mut v1 = SettingsStore::open(&path).unwrap();
+    put_term(&mut v1, device(), "Terraform", "V");
+    v1.conn
+        .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .unwrap();
+    drop(v1);
+    assert!(open_app(&path, &broken, 2).is_err());
+    assert_eq!(backups(), ["settings.db.bak-1", "settings.db.bak-1-2"]);
+    let newer = Connection::open(dir.path().join("settings.db.bak-1-2")).unwrap();
+    let count: i64 = newer
+        .query_row("SELECT count(*) FROM vocabulary_term", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 2);
+    drop(newer);
+
+    // 비교는 백업 옆에 파일을 남기지 않는다.
+    assert!(open_app(&path, &broken, 2).is_err());
+    assert_eq!(backups(), ["settings.db.bak-1", "settings.db.bak-1-2"]);
+}
+
+/// 행 수는 그대로이고 값만 바뀐 원본(UPDATE)도 바뀐 것으로 본다(D-41). 행 수가 달라지는 경우만 보면 값 비교가
+/// 깨져도 시험이 통과한다.
+#[test]
+fn failed_upgrade_backs_up_again_when_only_a_value_changed() {
+    let (dir, path) = temp();
+    let id = device();
+    let mut v1 = SettingsStore::open(&path).unwrap();
+    put_term(&mut v1, id, "Kubernetes", "V");
+    drop(v1);
+    let broken = two_versions("ALTER TABLE no_such_table ADD COLUMN x TEXT;");
+
+    assert!(open_app(&path, &broken, 2).is_err());
+    assert!(dir.path().join("settings.db.bak-1").exists());
+
+    let mut v1 = SettingsStore::open(&path).unwrap();
+    put_term(&mut v1, id, "Kubernetes", "W");
+    let count: i64 = v1
+        .conn
+        .query_row("SELECT count(*) FROM vocabulary_term", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1, "same row, new value");
+    drop(v1);
+    assert!(open_app(&path, &broken, 2).is_err());
+    assert!(dir.path().join("settings.db.bak-1-2").exists());
+}
+
 #[test]
 fn fresh_db_is_not_backed_up() {
     let (dir, path) = temp();
@@ -222,7 +298,7 @@ fn newer_schema_is_not_opened_or_touched() {
 
     for result in [
         SettingsStore::open(&path),
-        SettingsStore::open_read_only(&path),
+        SettingsStore::open_read_only(&path).map(|ro| ro.0),
         SettingsStore::open_existing(&path),
     ] {
         assert!(
@@ -269,7 +345,7 @@ fn not_a_database_is_unreadable_and_left_alone() {
     std::fs::write(&path, garbage).unwrap();
     for result in [
         SettingsStore::open(&path),
-        SettingsStore::open_read_only(&path),
+        SettingsStore::open_read_only(&path).map(|ro| ro.0),
         SettingsStore::open_existing(&path),
     ] {
         assert!(
@@ -285,7 +361,7 @@ fn not_a_database_is_unreadable_and_left_alone() {
 fn cli_opens_neither_create_nor_upgrade() {
     let (_dir, path) = temp();
     for result in [
-        SettingsStore::open_read_only(&path),
+        SettingsStore::open_read_only(&path).map(|ro| ro.0),
         SettingsStore::open_existing(&path),
     ] {
         assert!(matches!(result, Err(SettingsOpenError::Missing)));
@@ -298,7 +374,7 @@ fn cli_opens_neither_create_nor_upgrade() {
         .execute_batch("CREATE TABLE t (x INTEGER);")
         .unwrap();
     for result in [
-        SettingsStore::open_read_only(&path),
+        SettingsStore::open_read_only(&path).map(|ro| ro.0),
         SettingsStore::open_existing(&path),
     ] {
         assert!(
@@ -327,7 +403,9 @@ fn read_only_open_cannot_write() {
     let mut ro = SettingsStore::open_read_only(&path).unwrap();
     assert!(!ro.created());
     assert!(ro.read_all().unwrap().vocabulary_terms.is_empty());
-    let err = ro.write(device(), |w| w.put_vocabulary_term("x", "V"));
+    // 바깥에서는 `write` 를 부를 수 없다(`ReadOnlySettingsStore` 의 compile_fail 문서 시험). 안쪽 연결도
+    // 읽기 전용으로 열렸는지 본다.
+    let err = ro.0.write(device(), |w| w.put_vocabulary_term("x", "V"));
     assert!(err.is_err());
 
     let mut rw = SettingsStore::open_existing(&path).unwrap();
@@ -865,7 +943,7 @@ fn newer_schema_with_a_leftover_wal_is_left_alone() {
 
     for result in [
         SettingsStore::open(&path),
-        SettingsStore::open_read_only(&path),
+        SettingsStore::open_read_only(&path).map(|ro| ro.0),
         SettingsStore::open_existing(&path),
     ] {
         assert!(

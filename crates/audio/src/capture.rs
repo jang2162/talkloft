@@ -1,11 +1,11 @@
 //! 마이크 녹음 → VAD 조각 스트림. core 의 `AudioSource` 를 이 타입에 붙인다(구현 1단계 작업 4·6).
 
 use std::fmt;
-use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use talkloft_config::config_file::{AudioConfig, VadConfig};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::sync::oneshot;
 
 use crate::device::resolve_input_device;
 use crate::error::AudioError;
@@ -40,8 +40,10 @@ impl ChunkStream {
 /// `start` 결과.
 pub struct ActiveRecording {
     pub chunks: ChunkStream,
-    /// 장치가 첫 샘플을 보내면 한 번 신호가 온다. 블루투스·USB 장치는 스트림을 연 뒤에도 늦게 온다.
-    pub first_audio: mpsc::Receiver<()>,
+    /// 녹음의 첫 소리(무음 포함)가 조각 나누기에 들어오면 한 번 신호가 온다. 블루투스·USB 장치는 스트림을
+    /// 연 뒤에도 늦게 온다. async 에서는 `.await`, 그 밖에서는 `blocking_recv`·`try_recv` 로 받는다. 첫 소리
+    /// 없이 녹음이 끝나거나 취소되면 오류(`RecvError`)로 끝난다.
+    pub first_audio: oneshot::Receiver<()>,
 }
 
 /// `stop` 결과. 메모리에만 있다 — 디스크에 쓰는 것은 `keep_audio` 를 켠 호출자만 한다(구현 안내 규칙 4).
@@ -64,6 +66,8 @@ impl fmt::Debug for FinishedRecording {
 pub(crate) struct SessionFeed {
     segmenter: ChunkSegmenter,
     tx: Option<UnboundedSender<StreamItem>>,
+    /// 이 녹음에 아직 소리가 들어오지 않았으면 있다. 첫 프레임에 꺼내 신호를 보낸다.
+    first_audio: Option<oneshot::Sender<()>>,
     chunk_count: u32,
 }
 
@@ -72,20 +76,28 @@ impl SessionFeed {
         Self {
             segmenter,
             tx: None,
+            first_audio: None,
             chunk_count: 0,
         }
     }
 
-    pub(crate) fn begin(&mut self) -> ChunkStream {
+    /// 녹음 하나를 시작한다. 둘째 값은 [`ActiveRecording::first_audio`] 다.
+    pub(crate) fn begin(&mut self) -> (ChunkStream, oneshot::Receiver<()>) {
         self.segmenter.reset();
         self.chunk_count = 0;
         let (tx, rx) = unbounded_channel();
         self.tx = Some(tx);
-        ChunkStream { rx }
+        let (first_tx, first_rx) = oneshot::channel();
+        self.first_audio = Some(first_tx);
+        (ChunkStream { rx }, first_rx)
     }
 
     pub(crate) fn feed(&mut self, frame: &[f32]) {
         let Some(tx) = &self.tx else { return };
+        if let Some(first_audio) = self.first_audio.take() {
+            // 받는 쪽이 신호를 버렸어도(쓰지 않는 호출자) 녹음은 이어진다.
+            let _ = first_audio.send(());
+        }
         let count = &mut self.chunk_count;
         self.segmenter.push(frame, &mut |chunk| {
             *count += 1;
@@ -96,6 +108,7 @@ impl SessionFeed {
 
     /// 마지막 조각을 내보내고, 녹음기 정지가 실패했으면 그 오류를 넣은 뒤 스트림을 닫는다.
     pub(crate) fn finish(&mut self, error: Option<AudioError>) -> u32 {
+        self.first_audio = None;
         if let Some(tx) = self.tx.take() {
             let count = &mut self.chunk_count;
             self.segmenter.finish(&mut |chunk| {
@@ -112,6 +125,7 @@ impl SessionFeed {
     /// 남은 소리를 버리고 스트림을 닫는다. 이미 보낸 조각을 버리는 것은 core 몫이다(mvp.md 5번).
     pub(crate) fn cancel(&mut self) {
         self.tx = None;
+        self.first_audio = None;
         self.segmenter.reset();
     }
 }
@@ -128,7 +142,7 @@ fn lock(feed: &Mutex<SessionFeed>) -> std::sync::MutexGuard<'_, SessionFeed> {
 pub(crate) trait Recorder: Send {
     /// 장치가 끊겼다 다시 꽂혀 스트림을 새로 만들어야 하면 만든다.
     fn ensure_open(&mut self) -> Result<(), AudioError>;
-    fn start(&mut self) -> Result<mpsc::Receiver<()>, AudioError>;
+    fn start(&mut self) -> Result<(), AudioError>;
     fn stop(&mut self) -> Result<Vec<f32>, AudioError>;
     fn close(&mut self);
 }
@@ -149,9 +163,11 @@ impl Recorder for MicRecorder {
         Ok(())
     }
 
-    fn start(&mut self) -> Result<mpsc::Receiver<()>, AudioError> {
+    fn start(&mut self) -> Result<(), AudioError> {
+        // Handy 녹음기의 첫 소리 신호는 동기 채널이라 쓰지 않는다. 같은 신호를 `SessionFeed` 가 첫 프레임에 낸다.
         self.recorder
             .start(VadPolicy::Disabled)
+            .map(drop)
             .map_err(AudioError::from_recorder)
     }
 
@@ -231,9 +247,9 @@ impl AudioCapture {
             return Err(AudioError::AlreadyRecording);
         }
         self.recorder.ensure_open()?;
-        let chunks = lock(&self.feed).begin();
+        let (chunks, first_audio) = lock(&self.feed).begin();
         match self.recorder.start() {
-            Ok(first_audio) => {
+            Ok(()) => {
                 self.recording = true;
                 Ok(ActiveRecording {
                     chunks,
@@ -321,7 +337,7 @@ mod tests {
     fn frames_before_begin_are_ignored() {
         let mut feed = always_voice_feed();
         feed.feed(&[0.5; 480]);
-        let mut stream = feed.begin();
+        let (mut stream, _) = feed.begin();
         assert_eq!(feed.finish(None), 0);
         assert!(stream.blocking_next().is_none());
     }
@@ -329,7 +345,7 @@ mod tests {
     #[test]
     fn finish_sends_the_last_chunk_and_closes_the_stream() {
         let mut feed = always_voice_feed();
-        let mut stream = feed.begin();
+        let (mut stream, _) = feed.begin();
         for _ in 0..20 {
             feed.feed(&[0.5; 480]);
         }
@@ -343,7 +359,7 @@ mod tests {
     #[test]
     fn cancel_closes_the_stream_without_a_final_chunk() {
         let mut feed = always_voice_feed();
-        let mut stream = feed.begin();
+        let (mut stream, _) = feed.begin();
         for _ in 0..20 {
             feed.feed(&[0.5; 480]);
         }
@@ -351,7 +367,7 @@ mod tests {
         assert!(stream.blocking_next().is_none());
         // 취소 뒤에 들어온 소리는 다음 녹음에 섞이지 않는다.
         feed.feed(&[0.5; 480]);
-        let mut next = feed.begin();
+        let (mut next, _) = feed.begin();
         assert_eq!(feed.finish(None), 0);
         assert!(next.blocking_next().is_none());
     }
@@ -360,7 +376,7 @@ mod tests {
     fn each_recording_starts_numbering_from_zero() {
         let mut feed = always_voice_feed();
         for _ in 0..2 {
-            let mut stream = feed.begin();
+            let (mut stream, _) = feed.begin();
             feed.feed(&[0.5; 480 * 10]);
             feed.finish(None);
             assert_eq!(stream.blocking_next().unwrap().unwrap().index, 0);
@@ -370,7 +386,7 @@ mod tests {
     #[tokio::test]
     async fn chunks_arrive_on_an_async_receiver() {
         let mut feed = always_voice_feed();
-        let mut stream = feed.begin();
+        let (mut stream, _) = feed.begin();
         feed.feed(&[0.5; 480 * 10]);
         feed.finish(None);
         assert!(stream.next().await.is_some());
@@ -380,7 +396,7 @@ mod tests {
     #[test]
     fn earshot_feed_ignores_silence() {
         let mut feed = feed();
-        let mut stream = feed.begin();
+        let (mut stream, _) = feed.begin();
         feed.feed(&vec![0.0; 16_000 * 2]);
         assert_eq!(feed.finish(None), 0);
         assert!(stream.blocking_next().is_none());
@@ -434,6 +450,51 @@ mod tests {
         capture.start().unwrap();
         capture.cancel().unwrap();
         assert!(capture.start().is_ok());
+    }
+
+    /// 첫 소리 신호는 녹음을 시작할 때가 아니라 소리가 처음 들어올 때 온다.
+    #[test]
+    fn first_audio_fires_on_the_first_frame_not_on_start() {
+        let (capture, _) = fake_capture(Script {
+            tail: silence(100),
+            ..Script::default()
+        });
+        let mut capture = capture.lock().unwrap();
+        let mut recording = capture.start().unwrap();
+        assert!(matches!(
+            recording.first_audio.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        // 가짜 녹음기는 `stop` 안에서 꼬리 소리를 넣는다. 무음도 첫 소리다.
+        capture.stop().unwrap();
+        assert!(recording.first_audio.try_recv().is_ok());
+    }
+
+    /// 소리가 한 번도 들어오지 않고 녹음이 끝나면 신호 대신 닫힘으로 끝난다(기다리던 쪽이 멈추지 않는다).
+    #[test]
+    fn first_audio_closes_when_the_recording_ends_silent() {
+        let (capture, _) = fake_capture(Script::default());
+        let mut capture = capture.lock().unwrap();
+        let mut stopped = capture.start().unwrap();
+        capture.stop().unwrap();
+        assert!(matches!(
+            stopped.first_audio.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        ));
+        let mut cancelled = capture.start().unwrap();
+        capture.cancel().unwrap();
+        assert!(matches!(
+            cancelled.first_audio.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        ));
+    }
+
+    /// async 쪽은 블로킹 없이 기다린다.
+    #[tokio::test]
+    async fn first_audio_can_be_awaited() {
+        let (capture, _) = fake_capture(script_tone());
+        let recording = capture.lock().unwrap().start().unwrap();
+        recording.first_audio.await.unwrap();
     }
 
     fn script_tone() -> Script {

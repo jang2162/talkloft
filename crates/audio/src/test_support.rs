@@ -1,6 +1,6 @@
 //! 시험용: 마이크 대신 합성 신호를 내는 녹음기와 결정적 VAD.
 
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::capture::{AudioCapture, Recorder, SessionFeed};
@@ -77,16 +77,14 @@ impl Recorder for FakeRecorder {
         Ok(())
     }
 
-    fn start(&mut self) -> Result<mpsc::Receiver<()>, AudioError> {
+    fn start(&mut self) -> Result<(), AudioError> {
         let on_start = {
             let mut script = self.script.lock().unwrap();
             script.starts += 1;
             script.on_start.clone()
         };
         self.feed(&on_start);
-        let (tx, rx) = mpsc::channel();
-        let _ = tx.send(());
-        Ok(rx)
+        Ok(())
     }
 
     fn stop(&mut self) -> Result<Vec<f32>, AudioError> {

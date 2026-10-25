@@ -1,7 +1,7 @@
 //! core 의 `AudioSource`(객체 하나 = 녹음 하나) 구현.
 
 use std::collections::VecDeque;
-use std::sync::{mpsc, Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use talkloft_core::{async_trait, AudioChunk, AudioSource};
 
@@ -27,13 +27,14 @@ pub struct RecordingSource {
 }
 
 impl RecordingSource {
-    /// 녹음을 시작한다. 두 번째 값은 장치가 첫 샘플을 보내면 한 번 신호가 온다(녹음 알약 표시용).
+    /// 녹음을 시작한다. 두 번째 값은 첫 소리가 들어오면 한 번 신호가 온다(녹음 알약 표시용,
+    /// [`ActiveRecording::first_audio`](crate::capture::ActiveRecording::first_audio)).
     ///
     /// `capture` 는 녹음이 끝날 때까지 이 객체가 함께 쥔다. 같은 `AudioCapture` 로 녹음이 진행 중이면
     /// `AudioError::AlreadyRecording` 이다.
     pub fn start(
         capture: &Arc<Mutex<AudioCapture>>,
-    ) -> Result<(Self, mpsc::Receiver<()>), AudioError> {
+    ) -> Result<(Self, tokio::sync::oneshot::Receiver<()>), AudioError> {
         let mut guard = lock(capture);
         let recording = guard.start()?;
         let input_device = Some(guard.device_name().to_owned());

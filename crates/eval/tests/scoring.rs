@@ -1,9 +1,10 @@
 //! 채점·요약·결과 파일·비교 시험. 단계별 출력이 이미 있는 텍스트로만 돈다(STT·LLM 없음).
 
 use talkloft_eval::{
-    CharErrors, CoreToneClassifier, EvalError, ItemKey, ItemResult, Manifest, Mic, MicFilter,
-    Ratio, RunInfo, RunSummary, SplitFilter, Summary, ToneClassifier, compare, parse_stage_outputs,
-    read_items_jsonl, render_summary_md, score_outputs, write_run,
+    CharErrors, CoreToneClassifier, EvalError, ItemKey, ItemResult, MIXED_SPLITS_WARNING, Manifest,
+    Mic, MicFilter, Ratio, RunInfo, RunSummary, SplitFilter, Summary, ToneClassifier, compare,
+    parse_stage_outputs, read_items_jsonl, render_summary_md, score_outputs, write_run,
+    write_run_with,
 };
 
 const MANIFEST: &str = "\
@@ -253,10 +254,11 @@ fn summary_md_format() {
         "| 지표 | 값 | 발화 수 | 목표 |",
         "| STT CER | 38.5% | 2 | - |",
         "| 최종 CER | 64.3% | 2 | - |",
-        "| 영어 용어 정확도 (STT) | 0.0% | 2 | - |",
-        "| 영어 용어 정확도 (치환 후) | 100.0% | 2 | - |",
-        "| 영어 용어 정확도 (최종) | 100.0% | 2 | 95% 이상 |",
-        "| 과잉 복원율 | 100.0% | 2 | 0% |",
+        // 용어·`keep_korean` 이 없는 short-001 은 분모가 0이라 잰 발화 수에 들지 않는다.
+        "| 영어 용어 정확도 (STT) | 0.0% | 1 | - |",
+        "| 영어 용어 정확도 (치환 후) | 100.0% | 1 | - |",
+        "| 영어 용어 정확도 (최종) | 100.0% | 1 | 95% 이상 |",
+        "| 과잉 복원율 | 100.0% | 1 | 0% |",
         "| 말투 등급 유지율 | 50.0% | 2 | 98% 이상 |",
         "| 종결 어미 유지율 | 50.0% | 2 | 기록 |",
         "| 폴백 비율 | 100.0% | 1 | 기록 |",
@@ -355,6 +357,52 @@ fn items_jsonl_round_trips_and_rescores() {
 }
 
 #[test]
+fn a_run_that_fails_to_write_leaves_no_folder() {
+    let scoring = score(Some(&TONE));
+    let dir = tempfile::tempdir().unwrap();
+    let run_dir = dir.path().join("results/broken");
+    let summary = RunSummary::from_items(&scoring.items, MicFilter::Builtin);
+    // 없는 하위 폴더의 파일은 쓰지 못한다(items.jsonl·summary.md 를 쓴 뒤에 실패한다).
+    let extra: &[(&str, &[u8])] = &[("no-such-dir/config.snapshot.yaml", b"x")];
+    let err =
+        write_run_with(&run_dir, &run_info(vec![]), &scoring.items, &summary, extra).unwrap_err();
+    assert!(matches!(err, EvalError::Io { .. }), "{err}");
+    assert!(!run_dir.exists());
+    // 같은 이름으로 다시 쓸 수 있다.
+    write_run_with(
+        &run_dir,
+        &run_info(vec![]),
+        &scoring.items,
+        &summary,
+        &[("config.snapshot.yaml", b"x")],
+    )
+    .unwrap();
+    assert!(run_dir.join("config.snapshot.yaml").is_file());
+}
+
+#[test]
+fn summary_md_shows_home_paths_with_a_tilde_and_warns_on_mixed_splits() {
+    let scoring = score(Some(&TONE));
+    let summary = RunSummary::from_items(&scoring.items, MicFilter::Builtin);
+    let home = std::env::home_dir().expect("시험은 홈 폴더가 있는 환경에서 돈다");
+    let mut info = run_info(vec![]);
+    info.manifest = home.join("sets/manifest.yaml");
+    info.input = Some(home.join("out/outputs.jsonl"));
+    let md = render_summary_md(&info, &summary);
+    assert!(md.contains("- 매니페스트: ~/sets/manifest.yaml"), "{md}");
+    assert!(md.contains("- 입력: ~/out/outputs.jsonl"), "{md}");
+    assert!(!md.contains(&*home.to_string_lossy()), "{md}");
+    assert!(!md.contains("경고"), "{md}");
+
+    info.split = SplitFilter::All;
+    let md = render_summary_md(&info, &summary);
+    assert!(
+        md.contains(&format!("- 경고: {MIXED_SPLITS_WARNING}")),
+        "{md}"
+    );
+}
+
+#[test]
 fn compare_shows_metric_deltas_and_changed_items() {
     let manifest = Manifest::parse(MANIFEST).unwrap();
     let run = |outputs: &str| {
@@ -399,6 +447,23 @@ fn compare_shows_metric_deltas_and_changed_items() {
     assert!(text.contains("server React 배포했습니다."), "{text}");
     assert!(text.contains("서버 React 배포했어요."), "{text}");
     assert!(text.contains("hold-001 (builtin)"), "{text}");
+
+    // 발화 집합이 다르고 A 는 dev·holdout 을 섞었다(`--split all`). 둘 다 표 위에 경고한다.
+    assert_eq!(cmp.warnings.len(), 2, "{:?}", cmp.warnings);
+    assert!(
+        cmp.warnings[0].contains("A에만 1개, B에만 0개"),
+        "{:?}",
+        cmp.warnings
+    );
+    assert_eq!(cmp.warnings[1], format!("A: {MIXED_SPLITS_WARNING}"));
+    assert!(
+        text.starts_with("> 경고: 두 실행의 발화 집합이 다르다"),
+        "{text}"
+    );
+    // 같은 발화 집합이면 경고가 없다.
+    let same = compare(&b, &b);
+    assert!(same.warnings.is_empty(), "{:?}", same.warnings);
+    assert!(!same.render().contains("경고"));
 }
 
 const USB_OUTPUTS: &str = r#"{"id":"msg-001","mic":"usb","texts":{"stt":"서버 React 배포했어","replaced":"서버 React 배포했어","final":"서버 React 배포했어요."}}"#;

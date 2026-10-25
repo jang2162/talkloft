@@ -180,6 +180,42 @@ fn compare_two_runs() {
     assert!(text.contains("서버 React 배포했어요."), "{text}");
 }
 
+/// 실행 이름은 작업 폴더에 같은 이름 폴더가 있어도 `--results-dir` 안의 실행을 연다. 작업 폴더의 것은 `./이름` 으로
+/// 가리킨다.
+#[test]
+fn compare_prefers_the_results_dir_over_a_same_named_folder() {
+    let dir = setup();
+    assert!(score(dir.path(), "a.jsonl", "run-a", &[]).status.success());
+    assert!(score(dir.path(), "b.jsonl", "run-b", &[]).status.success());
+    std::fs::create_dir(dir.path().join("run-a")).unwrap();
+    std::fs::write(dir.path().join("run-a/items.jsonl"), "not json\n").unwrap();
+
+    let args = [
+        "eval",
+        "compare",
+        "run-a",
+        "run-b",
+        "--results-dir",
+        "results",
+        "--json",
+    ];
+    let out = talkloft(dir.path(), &args);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+
+    let out = talkloft(
+        dir.path(),
+        &[
+            "eval",
+            "compare",
+            "./run-a",
+            "run-b",
+            "--results-dir",
+            "results",
+        ],
+    );
+    assert!(!out.status.success(), "{}", stdout(&out));
+}
+
 #[test]
 fn compare_missing_run_fails() {
     let dir = setup();

@@ -18,9 +18,9 @@ use crate::output;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use talkloft_eval::{
-    CoreToneClassifier, ITEMS_FILE, Manifest, Mic, MicFilter, PipelineInfo, PipelineOptions,
-    PlaybackMode, RunInfo, RunSummary, SplitFilter, ToneClassifier, compare, read_items_jsonl,
-    read_stage_outputs, score_outputs, write_run,
+    CoreToneClassifier, ITEMS_FILE, MIXED_SPLITS_WARNING, Manifest, Mic, MicFilter, PipelineInfo,
+    PipelineOptions, PlaybackMode, RunInfo, RunSummary, SplitFilter, ToneClassifier, compare,
+    read_items_jsonl, read_stage_outputs, score_outputs, write_run, write_run_with,
 };
 
 #[derive(Args)]
@@ -281,11 +281,14 @@ fn pipeline(args: RunArgs) -> Result<()> {
             stt_failures: run.stt_failures,
         }),
     };
-    write_run(&run_dir, &info, &scoring.items, &summary)?;
     let snapshot = pipeline::config_snapshot(&captured_config, &overrides, &vad);
-    let snapshot_path = run_dir.join(pipeline::CONFIG_SNAPSHOT_FILE);
-    std::fs::write(&snapshot_path, snapshot)
-        .with_context(|| format!("`{}`", snapshot_path.display()))?;
+    write_run_with(
+        &run_dir,
+        &info,
+        &scoring.items,
+        &summary,
+        &[(pipeline::CONFIG_SNAPSHOT_FILE, snapshot.as_bytes())],
+    )?;
 
     eprintln!(
         "talkloft eval: 발화 {}개 채점, 출력 없음 {}개, STT 캐시 적중 {}개",
@@ -298,6 +301,9 @@ fn pipeline(args: RunArgs) -> Result<()> {
 
 /// 채점 결과를 표준 출력에 쓴다. `--json` 이면 JSON 값 하나만 쓴다(규칙 13).
 fn print_result(json: bool, info: &RunInfo, run_dir: &Path, summary: &RunSummary) -> Result<()> {
+    if info.split == SplitFilter::All {
+        eprintln!("talkloft eval: 경고: {MIXED_SPLITS_WARNING}");
+    }
     if json {
         let value = serde_json::json!({
             "run_id": info.run_id,
@@ -379,6 +385,12 @@ fn compare_runs(args: CompareArgs) -> Result<()> {
     let a = load(&args.run_a)?;
     let b = load(&args.run_b)?;
     let comparison = compare(&a, &b);
+    // 사람용 출력은 표 위에 싣는다. `--json` 이면 `warnings` 칸에 있고, 표준 오류에도 알린다.
+    if args.json {
+        for warning in &comparison.warnings {
+            eprintln!("talkloft eval: 경고: {warning}");
+        }
+    }
     if args.json {
         output::print(&format!("{}\n", serde_json::to_string_pretty(&comparison)?))?;
     } else {
@@ -392,12 +404,20 @@ fn compare_runs(args: CompareArgs) -> Result<()> {
     Ok(())
 }
 
-/// 실행 폴더 경로가 있으면 그것을, 없으면 `results_dir` 안의 이름으로 본다.
+/// 이름 하나(`baseline`)는 `results_dir` 안의 실행으로 먼저 본다 — 작업 폴더에 같은 이름 폴더가 있어도 실행 이름이
+/// 이긴다. `results_dir` 에 없을 때만 작업 폴더의 그 폴더를 쓴다. 경로(`./baseline`, `a/b`, 절대 경로)는 폴더가 있으면
+/// 그대로 쓴다.
 fn resolve_run(run: &Path, results_dir: &Path) -> PathBuf {
-    if run.is_dir() {
-        run.to_path_buf()
+    let mut components = run.components();
+    let bare = matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    );
+    let named = results_dir.join(run);
+    if (bare && named.is_dir()) || !run.is_dir() {
+        named
     } else {
-        results_dir.join(run)
+        run.to_path_buf()
     }
 }
 

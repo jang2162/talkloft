@@ -23,7 +23,8 @@ pub struct SttModelKey {
     /// 카탈로그 모델 ID, 카탈로그 밖 모델이면 파일 경로.
     pub model: String,
     pub quant: Option<String>,
-    /// 파일 내용을 가리키는 값: 검증된 sha256, 없으면 크기와 수정 시각. 같은 이름의 다른 파일을 가른다.
+    /// 파일 내용을 가리키는 값: 검증된 sha256, 없으면 내용을 바꾸면 함께 바뀌는 파일 정보(크기·수정 시각과 Unix 의
+    /// ctime·inode). 같은 이름의 다른 파일을 가른다.
     pub fingerprint: Option<String>,
     /// STT 엔진 판(예: `transcribe-cpp 0.3.1 (abc1234)`). 엔진을 올리면 같은 모델이라도 전사가 달라질 수
     /// 있으므로 옛 엔진의 결과를 쓰지 않는다.
@@ -36,7 +37,7 @@ pub struct VadKey {
     pub backend: String,
     pub pause_ms: u32,
     pub max_chunk_ms: u32,
-    /// Silero 모델 파일의 크기와 수정 시각(`size:…,mtime:…`). 같은 설정이라도 모델 파일을 바꾸면 쉼 판단이
+    /// Silero 모델 파일 내용의 sha256(`sha256:…`). 같은 설정이라도 모델 파일을 바꾸면 쉼 판단이
     /// 달라진다. Silero 를 쓰지 않거나 파일을 읽지 못하면 `None`.
     pub silero_model: Option<String>,
 }

@@ -1,6 +1,6 @@
 # D-20 선택 텍스트 맥락과 명령 편집
 
-- 상태: 확정 (2026-10-10). 후속 6단계. 기존 로드맵의 "음성 명령 편집"을 대체.
+- 상태: 확정 (2026-10-10). 후속 6단계. 기존 로드맵의 "음성 명령 편집"을 대체. [D-39](d-39-whisper-no-stt-vocabulary.md)에서 보완(STT 용어 목록에 더한 용어는 Whisper에 넘기지 않는다)
 - 설계: [docs/guides/design/selection-context.md](../guides/design/selection-context.md)
 
 ## 결정

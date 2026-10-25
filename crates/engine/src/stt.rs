@@ -211,13 +211,13 @@ impl TranscribeCppStt {
         &self.spec.id
     }
 
-    /// 올린 모델에 물어본 기능.
+    /// 올린 모델에 물어본 기능. 엔진이 받는다고 해도 넘기지 않는 것은 뺀다([`stt_capabilities`]).
     pub fn engine_capabilities(&self) -> SttCapabilities {
-        SttCapabilities {
-            vocabulary: self.loaded.supports_vocabulary,
-            context_prompt: self.loaded.supports_context_prompt,
-            audio_leaves_device: false,
-        }
+        stt_capabilities(
+            &self.loaded.arch,
+            self.loaded.supports_vocabulary,
+            self.loaded.supports_context_prompt,
+        )
     }
 
     /// 지금 올라가 있는 장치 기준의 기록용 정보.
@@ -437,6 +437,19 @@ fn provider_error(error: EngineError, sensitive: &[String]) -> ProviderError {
     }
 }
 
+/// transcribe.cpp 가 보고한 기능(`arch` 는 모델 계열 이름)을 체인에 알리는 기능으로.
+///
+/// Whisper 에는 용어 목록을 넘기지 않는다(D-39). transcribe.cpp 는 용어를 ` Glossary: React, …` 로 만들어 앞 문맥
+/// 자리(`<|startofprev|>`)에 넣는데, Whisper 가 그 `Glossary` 를 받아쓰거나 한국어 발화를 다른 언어로 낸다.
+/// 문맥 프롬프트는 그대로 넘긴다.
+fn stt_capabilities(arch: &str, vocabulary: bool, context_prompt: bool) -> SttCapabilities {
+    SttCapabilities {
+        vocabulary: vocabulary && !arch.eq_ignore_ascii_case("whisper"),
+        context_prompt,
+        audio_leaves_device: false,
+    }
+}
+
 fn run_options(request: &SttRequest, capabilities: SttCapabilities, model: &str) -> RunOptions {
     let mut run = RunOptions {
         language: request.language.clone(),
@@ -621,6 +634,24 @@ mod tests {
         assert_eq!(run.language.as_deref(), Some("ko"));
         assert_eq!(run.vocabulary, ["쿠버네티스", "kubectl"]);
         assert_eq!(run.prompt.as_deref(), Some("앞 조각에서 말한 내용"));
+    }
+
+    /// D-39: Whisper 는 엔진이 용어를 받는다고 해도 넘기지 않는다. 문맥은 넘긴다. 다른 계열은 그대로 넘긴다.
+    #[test]
+    fn whisper_gets_no_vocabulary_but_other_models_do() {
+        let whisper = stt_capabilities("whisper", true, true);
+        assert!(!whisper.vocabulary);
+        let run = run_options(&request(), whisper, "whisper-small");
+        assert!(run.vocabulary.is_empty());
+        assert_eq!(run.prompt.as_deref(), Some("앞 조각에서 말한 내용"));
+
+        let qwen = stt_capabilities("qwen3_asr", true, true);
+        assert_eq!(qwen, ALL);
+        let run = run_options(&request(), qwen, "qwen3-asr-1.7b");
+        assert_eq!(run.vocabulary, ["쿠버네티스", "kubectl"]);
+
+        // 엔진이 받지 않는다고 하면 계열과 상관없이 넘기지 않는다.
+        assert!(!stt_capabilities("qwen3_asr", false, true).vocabulary);
     }
 
     #[test]

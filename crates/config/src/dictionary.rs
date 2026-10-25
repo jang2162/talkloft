@@ -10,7 +10,7 @@ use crate::version::CURRENT_VERSION;
 #[serde(default)]
 pub struct Dictionary {
     pub version: u32,
-    /// STT 용어 힌트와 LLM 프롬프트에 함께 쓰는 목록. 앞쪽이 우선이다.
+    /// STT 용어 힌트(Whisper 제외, D-39)와 LLM 프롬프트에 함께 쓰는 목록. 앞쪽이 우선이다.
     pub vocabulary: Vec<String>,
     /// 사전 치환. STT 출력에 적용한다.
     pub replacements: Vec<Replacement>,

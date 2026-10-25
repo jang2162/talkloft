@@ -82,6 +82,7 @@ fn transcript() -> Transcript {
         model: None,
         language: None,
         provenance: SttProvenance::default(),
+        vocabulary: Vec::new(),
         failed_attempts: Vec::new(),
     }
 }

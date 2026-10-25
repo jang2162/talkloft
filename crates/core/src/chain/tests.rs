@@ -456,7 +456,9 @@ async fn stt_falls_back_and_times_out() {
         .transcribe(&stt_req(), None, &CancelToken::new())
         .await;
     match &out.output {
-        SttOutput::Provider { provider, result } => {
+        SttOutput::Provider {
+            provider, result, ..
+        } => {
             assert_eq!(provider, "c");
             assert_eq!(result.text.expose(), "리액트");
         }
@@ -529,12 +531,19 @@ async fn stt_cancel() {
 async fn stt_drops_fields_the_provider_cannot_take() {
     let plain = FakeStt::with_caps("plain", vec![Step::ok("x", 1)], Default::default());
     let full = FakeStt::new("full", vec![Step::ok("x", 1)]);
+    let mut sent = Vec::new();
     for p in [&plain, &full] {
         let chain = SttChain::new(vec![stt_entry(p, None)]);
-        chain
+        let out = chain
             .transcribe(&stt_req(), None, &CancelToken::new())
             .await;
+        match out.output {
+            SttOutput::Provider { vocabulary, .. } => sent.push(vocabulary),
+            other => panic!("{other:?}"),
+        }
     }
+    // 결과는 설정의 용어가 아니라 그 제공자에게 실제로 실은 용어를 알린다(트레이스용).
+    assert_eq!(sent, vec![Vec::new(), vec!["React".to_owned()]]);
     let plain_req = plain.requests.lock().unwrap()[0].clone();
     assert!(plain_req.vocabulary.is_empty());
     assert!(plain_req.context_prompt.is_none());

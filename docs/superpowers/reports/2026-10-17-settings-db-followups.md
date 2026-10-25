@@ -139,3 +139,20 @@
 | 앱 | `lib.rs`의 `run`에서 `let mut app` 위 `#[allow(unused_mut)]`는 macOS 밖에서만 필요하고 이유 주석이 없다. `#[cfg_attr(not(target_os = "macos"), allow(unused_mut))]`가 정확하다 | 다음에 `lib.rs`를 고칠 때 |
 | CI | 이 수정의 Windows 교차 검사(`cargo clippy -p talkloft-app --target x86_64-pc-windows-msvc`)는 C 의존성(`aws-lc-sys`)이 `windows.h`를 찾지 못해 돌리지 못했다. cfg 가드는 정적으로만 봤다 | Windows CI 때 |
 | 앱 | 배선은 시험이 잡지 못한다. 알약의 `collectionBehavior`·창 레벨 적용 호출, `run` 앞의 `set_activation_policy`, 새 창의 `set_focus`를 하나씩 지워도 시험이 모두 통과한다. 앱 로그 두 줄(`app activation policy`, `pill collection behavior`)과 수동 확인이 보증이다(D-38 「확인할 것」) | 창·`NSApp`을 띄우는 시험 수단이 생길 때 |
+
+## 덧붙임: 받아쓰기 원문의 `Glossary` 수정 (2026-10-25)
+
+받아쓰기 원문에 말하지 않은 `Glossary`가 나왔다(발화 기록 45건 중 8건). transcribe.cpp가 사전 용어 목록을 ` Glossary: …`로 만들어 Whisper 앞 문맥 자리에 넣는 것이 원인이라, Whisper에는 STT 용어 목록을 넘기지 않게 했다(이 덧붙임과 같은 커밋). [D-39](../../adr/d-39-whisper-no-stt-vocabulary.md)로 기록했다. 트레이스의 `vocabulary_len`·`vocabulary_hash`는 실제로 실은 용어를 남기고, 평가 STT 캐시 형식은 4로 올렸다. 합성 음성 대조 실험의 수치와 다시 재는 법은 D-39 「근거」에 있다.
+
+- 위 store 이월 행과 알약 덧붙임의 「이후 빈 ID(D-39…)로 제안한다」(판 올리기 백업 규칙)는 D-39가 이 결정에 쓰였으므로 이후 빈 ID(D-40…)로 제안한다.
+- 사람 목소리로 다시 볼 것은 D-39 「확인할 것」에 있다.
+
+이월한 것:
+
+| 영역 | 무엇 | 다시 볼 때 |
+| --- | --- | --- |
+| core·engine | 용어 목록이 있는 동안 Whisper 받아쓰기는 조각마다 `provider ignores vocabulary; dropped` 경고를 남긴다. 기본 설정(Whisper, `use_vocabulary: true`)에서 늘 나오는 정상 동작이 경고 수준으로 쌓인다 | 로그 수준을 다시 볼 때. 모델 능력으로 버리는 것을 `info`로 낮출지 |
+| engine | 실제 모델 시험 `logs_never_carry_prompt_vocabulary_or_transcript`를 Whisper 모델로 돌리면 용어가 워커에 가지 않아 워커 로그의 용어 가리기를 보지 못한다(문맥 프롬프트는 본다) | Qwen3-ASR 모델로 그 시험을 돌릴 때 |
+| engine | 모델 카탈로그의 `capabilities.vocabulary`는 Whisper도 참이다(엔진 기능 그대로). 지금 이 값을 읽는 코드는 없다 | 설정 화면에 모델 기능을 보일 때(D-39 「대가」) |
+| 앱 | 모델이 올라가기 전에 시작한 발화는 `LazyStt`가 용어를 받지 않는다고 알려, 그 발화의 첫 조각에는 Qwen3-ASR에도 용어가 실리지 않는다. 트레이스는 실제로 실은 것을 남긴다 | Qwen3-ASR 용어 효과를 잴 때 |
+| 문서 | transcribe-cpp 0.4.1이 같은 프롬프트 꼴이라는 것은 진단 때 본 것이고 이 수정에서 다시 보지 않았다 | 엔진 판을 올릴 때(D-39 「확인할 것」) |

@@ -1,6 +1,6 @@
 # D-04 Handy 부품 사용 방식
 
-- 상태: 확정 (2026-10-09)
+- 상태: 확정 (2026-10-09). [D-39](d-39-whisper-no-stt-vocabulary.md)에서 보완(Whisper에는 STT 용어 목록을 넘기지 않는다. 「다른 결정에 주는 영향」의 D-12·D-13 줄)
 - 조사 기준: Handy main 브랜치(`Cargo.toml` 기준 v0.9.8), crates.io API, 2026-10-09
 
 ## 결정

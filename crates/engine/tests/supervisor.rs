@@ -459,7 +459,8 @@ fn stt_provider_transcribes() -> Result<(), Failed> {
     let provider: Arc<dyn SttProvider> = Arc::new(stt.with_id("local"));
     let caps = provider.capabilities();
     println!("capabilities: {caps:?}");
-    if caps.audio_leaves_device || !caps.vocabulary || !caps.context_prompt {
+    // Whisper 에는 용어 목록을 넘기지 않는다(D-39). 문맥 프롬프트는 넘긴다.
+    if caps.audio_leaves_device || caps.vocabulary || !caps.context_prompt {
         return Err(format!("unexpected capabilities for whisper: {caps:?}").into());
     }
     let result =

@@ -179,7 +179,7 @@ pub struct SttConfig {
     pub default: String,
     /// `null`이면 자동 감지.
     pub language: Option<String>,
-    /// dictionary.yaml의 vocabulary를 STT에 전달한다.
+    /// dictionary.yaml의 vocabulary를 STT에 전달한다. 받지 않는 모델(Whisper, D-39)에는 체인이 넘기지 않는다.
     pub use_vocabulary: bool,
     /// 다른 모델을 쓴 뒤 이 시간 동안 안 쓰면 기본 모델로 되돌린다.
     pub idle_unload_s: u32,

@@ -43,6 +43,9 @@ pub struct Transcript {
     pub language: Option<String>,
     /// 마지막으로 성공한 조각의 모델 파일 출처(models.md 「기록과 재현」).
     pub provenance: SttProvenance,
+    /// 마지막으로 성공한 조각의 제공자에게 실제로 실은 용어 목록. 제공자가 받지 않으면 체인이 버리므로
+    /// 설정의 용어와 다를 수 있다(D-39: Whisper 는 받지 않는다). 성공한 조각이 없으면 비어 있다.
+    pub vocabulary: Vec<String>,
     /// 실패한 시도만 모은 것(폴백 사유 기록용). 성공한 시도는 `chunks` 에 있다.
     pub failed_attempts: Vec<Attempt>,
 }
@@ -114,6 +117,7 @@ impl Transcript {
             model: None,
             language: None,
             provenance: SttProvenance::default(),
+            vocabulary: Vec::new(),
             failed_attempts: Vec::new(),
         }
     }
@@ -146,7 +150,11 @@ async fn run(
             .partition(|a| !matches!(a.outcome, crate::chain::AttemptOutcome::Succeeded));
         out.failed_attempts.extend(failed);
         match outcome.output {
-            SttOutput::Provider { provider, result } => {
+            SttOutput::Provider {
+                provider,
+                result,
+                vocabulary,
+            } => {
                 let text = result.text.expose().trim();
                 if !text.is_empty() {
                     if !joined.is_empty() {
@@ -174,6 +182,7 @@ async fn run(
                     sha256_prefix: result.sha256_prefix,
                     device: result.device,
                 };
+                out.vocabulary = vocabulary;
             }
             SttOutput::Failed { reason } => {
                 tracing::warn!(

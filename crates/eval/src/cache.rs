@@ -15,7 +15,7 @@ use crate::error::EvalError;
 use crate::ignore::create_ignored_dir;
 
 /// 키나 값의 모양을 바꾸면 올린다. 옛 항목은 다른 키가 돼 저절로 무시된다.
-const CACHE_FORMAT: u32 = 3;
+const CACHE_FORMAT: u32 = 4;
 
 /// 모델 파일 하나를 가리키는 값. 같은 모델이면 같은 전사가 나온다고 보는 범위다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +100,8 @@ struct Entry {
     quant: Option<String>,
     sha256_prefix: Option<String>,
     device: Option<String>,
+    /// STT 에 실제로 실은 용어 목록(`Transcript::vocabulary`). 키의 `vocabulary` 는 설정의 것이다.
+    vocabulary: Vec<String>,
     audio_ms: u64,
     chunks: Vec<EntryChunk>,
 }
@@ -197,6 +199,7 @@ impl Entry {
             quant: t.provenance.quant.clone(),
             sha256_prefix: t.provenance.sha256_prefix.clone(),
             device: t.provenance.device.clone(),
+            vocabulary: t.vocabulary.clone(),
             audio_ms,
             chunks: t
                 .chunks
@@ -240,6 +243,7 @@ impl Entry {
                 sha256_prefix: self.sha256_prefix,
                 device: self.device,
             },
+            vocabulary: self.vocabulary,
             failed_attempts: Vec::new(),
         };
         CachedTranscript {
@@ -297,6 +301,7 @@ mod tests {
                 device: Some("gpu".into()),
                 ..SttProvenance::default()
             },
+            vocabulary: vec!["React".into()],
             failed_attempts: Vec::new(),
         }
     }
@@ -322,6 +327,8 @@ mod tests {
         assert_eq!(t.chunks[0].stt_ms, 120);
         assert_eq!(t.provenance.quant.as_deref(), Some("q8_0"));
         assert_eq!(t.model.as_deref(), Some("whisper-small"));
+        // 키의 용어(설정)가 아니라 STT 에 실제로 실은 용어가 돌아온다.
+        assert_eq!(t.vocabulary, ["React"]);
     }
 
     #[test]

@@ -6,8 +6,8 @@ use super::*;
 use crate::chain::{ChainEntry, FallbackReason};
 use crate::fakes::{FakeAudio, FakeStt, Step};
 use crate::provider::{ErrorKind, ProviderError};
-use crate::stt::SttProvider;
-use crate::transcriber::TranscriptStatus;
+use crate::stt::{SttCapabilities, SttProvider};
+use crate::transcriber::{Transcript, TranscriptStatus};
 
 fn ms(v: u64) -> Duration {
     Duration::from_millis(v)
@@ -160,6 +160,52 @@ async fn cancel_during_recording_stops_and_outputs_nothing() {
     assert!(audio.stop_calls.load(Ordering::SeqCst) >= 1);
     // 세 번째 조각은 전사하지 않는다.
     assert_eq!(stt.calls(), 2);
+}
+
+/// 기록하는 용어 목록은 모델·출처와 같이 마지막으로 성공한 조각의 제공자에게 실제로 실은 것이다. 용어를 받지
+/// 않는 제공자(Whisper, D-39)가 실패해 다음 제공자로 넘어간 조각이 있어도 마지막 조각을 따른다.
+#[tokio::test(start_paused = true)]
+async fn recorded_vocabulary_is_what_the_last_successful_chunk_was_sent() {
+    async fn run(chunks: &[(u64, u64, u64)]) -> Transcript {
+        let audio = FakeAudio::new(chunks);
+        let plain = FakeStt::with_caps(
+            "plain",
+            vec![
+                Step::ok("가", 1),
+                Step::err(ProviderError::unavailable("worker exited"), 1),
+                Step::ok("다", 1),
+            ],
+            SttCapabilities {
+                vocabulary: false,
+                context_prompt: true,
+                audio_leaves_device: false,
+            },
+        );
+        let full = FakeStt::new("full", vec![Step::ok("나", 1)]);
+        let chain = Arc::new(SttChain::new(
+            [&plain, &full]
+                .into_iter()
+                .map(|p| ChainEntry::new(p.clone() as Arc<dyn SttProvider>, None))
+                .collect(),
+        ));
+        let session = RecordingSession::start(audio, chain, settings());
+        tokio::time::sleep(ms(100)).await;
+        session.finish().await.transcript
+    }
+
+    // 둘째 조각은 plain 이 실패해 full 이 받았다.
+    let t = run(&[(10, 0, 10), (10, 10, 20)]).await;
+    assert_eq!(t.text.expose(), "가 나");
+    assert_eq!(t.model.as_deref(), Some("full-model"));
+    assert_eq!(t.vocabulary, ["React", "useEffect"]);
+
+    // 셋째 조각은 다시 plain 이 받았다.
+    let t = run(&[(10, 0, 10), (10, 10, 20), (10, 20, 30)]).await;
+    assert_eq!(t.text.expose(), "가 나 다");
+    let providers: Vec<_> = t.chunks.iter().map(|c| c.provider.as_str()).collect();
+    assert_eq!(providers, ["plain", "full", "plain"]);
+    assert_eq!(t.model.as_deref(), Some("plain-model"));
+    assert!(t.vocabulary.is_empty());
 }
 
 #[tokio::test(start_paused = true)]

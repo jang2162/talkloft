@@ -18,7 +18,7 @@ STT 모델 목록은 앱 안에 넣어 두고(카탈로그), 모델 파일은 �
 | `files[]` | `{quant: Q8_0, filename, size_bytes: 886MB, sha256}` | 양자화별 파일 |
 | `default_quant` | `Q8_0` | 기본 양자화 |
 | `license` | `apache-2.0` | 설정 화면에 표시 |
-| `languages`, `capabilities` | `ko` 포함, vocabulary·context prompt 지원 | 프로필 검증과 기능 표시 |
+| `languages`, `capabilities` | `ko` 포함, vocabulary·context prompt 지원 | 프로필 검증과 기능 표시. 엔진이 받는 기능 그대로다. Whisper는 `vocabulary`가 참이어도 STT에 용어 목록을 넘기지 않는다(D-39) |
 | `recommended` | 기본 / 저사양 / 실험 | 첫 실행 추천에 사용. D-05 결과로 정한다. 그때까지는 whisper-small만 저사양(`low_spec`)이고 나머지는 비어 있다 |
 
 처음 넣을 모델(D-05 후보와 저사양용):

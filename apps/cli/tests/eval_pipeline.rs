@@ -176,6 +176,7 @@ impl Fixture {
                 device: Some("cpu".into()),
                 ..SttProvenance::default()
             },
+            vocabulary: Vec::new(),
             failed_attempts: Vec::new(),
         };
         let cache = SttCache::new(&self.root().join("cache"));

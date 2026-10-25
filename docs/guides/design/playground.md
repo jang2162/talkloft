@@ -53,7 +53,7 @@ flowchart LR
 | 단계 | 남기는 것 |
 | --- | --- |
 | 입력 | 앱 ID, 프로필, 입력 장치, 녹음 길이, (선택) 최근 오디오 |
-| STT | 제공자·모델·양자화·장치, 언어, 넘긴 용어 목록, 조각별 문맥 프롬프트와 결과·시간, 이어 붙인 원문 |
+| STT | 제공자·모델·양자화·장치, 언어, 실제로 넘긴 용어 목록, 조각별 문맥 프롬프트와 결과·시간, 이어 붙인 원문 |
 | 사전 치환 | 적용된 규칙 목록(어떤 `match`가 무엇으로 바뀌었는지), 치환 후 텍스트 |
 | LLM | 시도한 제공자 순서와 각 결과(성공·타임아웃·출력 검사 실패), 모델, 요청 매개변수, 프롬프트 버전, few-shot 예시 ID, 원본 응답, 출력 검사 결과 |
 | 결과 | 최종 텍스트, 입력 상태, 단계별 지연, 토큰 수, 말투 변화 표시, 이후 사용자 수정 |
@@ -214,7 +214,7 @@ examples:
 6. 사용자가 확인하면 `prompt apply`. 확인 없이 적용하지 않는다.
 7. 다음 며칠간 `traces list --since`로 효과를 확인하자고 안내한다.
 
-STT 단계 문제(용어 오인식)는 프롬프트가 아니라 사전 규칙이나 STT 용어 목록으로 고치도록 스킬에 적는다.
+STT 단계 문제(용어 오인식)는 프롬프트가 아니라 사전 규칙이나 STT 용어 목록으로 고치도록 스킬에 적는다. Whisper 모델은 STT 용어 목록을 받지 않으므로(D-39, 트레이스의 `vocabulary_len`이 0) 사전 치환 규칙으로 고친다.
 
 스킬은 `talkloft settings import`·`undo`를 쓰지 않는다. 사용자 층 변경은 `prompt propose`/`apply`로만 한다. `settings import --yes`는 사람이 쓰는 가져오기라 회귀 확인과 사용자 확인(아래 「안전장치」)을 거치지 않기 때문이다.
 
@@ -235,7 +235,7 @@ MVP 1단계부터 기록해야 나중에 플레이그라운드에서 볼 수 있
 
 | 대상 | 추가 | 형식 | 설명 |
 | --- | --- | --- | --- |
-| `utterance` | `stt_params_json` | TEXT | `{model, revision, quant, sha256_prefix, device, language, vocabulary_len, vocabulary_hash, failed_attempts}`. 모델 출처([모델](models.md) 「기록과 재현」), 언어, 용어 목록은 길이와 해시(`fnv1a64:<16자리 hex>`)만. `failed_attempts`는 STT 체인에서 실패한 시도(`llm_attempts_json`과 같은 모양). `audio_error`는 녹음 중 오디오 입력이 끊겼을 때 `{kind: device\|stream, detail}`, 아니면 `null`이다(D-30). 남은 조각으로 입력해도 `status`는 입력 결과를 따르므로 끊긴 것은 여기에만 남는다 |
+| `utterance` | `stt_params_json` | TEXT | `{model, revision, quant, sha256_prefix, device, language, vocabulary_len, vocabulary_hash, failed_attempts}`. 모델 출처([모델](models.md) 「기록과 재현」), 언어, 용어 목록은 길이와 해시(`fnv1a64:<16자리 hex>`)만. 용어 목록은 설정의 것이 아니라 모델·출처와 같이 마지막으로 성공한 조각의 제공자에게 실제로 실은 것이다(Whisper는 받지 않아 길이 0, D-39). 싣지 않았으면 `stt.use_vocabulary: false`일 때와 같은 값이다. `failed_attempts`는 STT 체인에서 실패한 시도(`llm_attempts_json`과 같은 모양). `audio_error`는 녹음 중 오디오 입력이 끊겼을 때 `{kind: device\|stream, detail}`, 아니면 `null`이다(D-30). 남은 조각으로 입력해도 `status`는 입력 결과를 따르므로 끊긴 것은 여기에만 남는다 |
 | `utterance` | `chunks_json` 확장 | TEXT | 조각별 문맥 프롬프트·제공자·모델 추가([저장소](storage.md) 「`utterance`」) |
 | `utterance` | `dictionary_hits_json` | TEXT | 적용된 치환 규칙과 위치 `{match, to, start, end, from}` 배열. 위치는 STT 원문의 글자 단위이고, 살린 조사는 범위 밖이다 |
 | `utterance` | `llm_attempts_json` | TEXT | 시도한 제공자별 `{provider, outcome, elapsed_ms, detail?}` 배열. `outcome`은 `ok`, `timeout`, `unavailable`, `auth`, `invalid_output`, `cancelled`, `skipped_budget`(예산이 끝나 부르지 못함). `detail`은 메타데이터(상태 코드, 출력 검사 항목·수치)만 |

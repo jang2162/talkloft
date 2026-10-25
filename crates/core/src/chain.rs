@@ -1,6 +1,6 @@
 //! 제공자 순서대로 시도하는 체인 (providers.md 「체인과 폴백」).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -409,6 +409,8 @@ pub enum SttOutput {
     Provider {
         provider: String,
         result: Box<SttResult>,
+        /// 이 제공자에게 실제로 실은 용어 목록. 제공자가 받지 않으면 비어 있다([`crate::SttCapabilities`]).
+        vocabulary: Vec<String>,
     },
     Failed {
         reason: FallbackReason,
@@ -433,11 +435,20 @@ impl SttChain {
         deadline: Option<Instant>,
         cancel: &CancelToken,
     ) -> SttChainOutcome {
+        // 칸은 차례로 부르고 성공하면 멈추므로, 마지막으로 부른 칸이 성공한 칸이다. 그 칸에 실은 용어를 남긴다.
+        // 능력은 부를 때마다 다시 묻는다(첫 전사 때 모델을 올리는 제공자는 올리기 전에 용어를 받지 않는다).
+        let sent_vocabulary = Mutex::new(Vec::new());
         let (run, attempts) = run_entries(
             &self.entries,
             deadline,
             cancel,
-            |p: &(dyn SttProvider + 'static), c| p.transcribe(fit_request(p, req), c),
+            |p: &(dyn SttProvider + 'static), c| {
+                let req = fit_request(p, req);
+                *sent_vocabulary
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = req.vocabulary.clone();
+                p.transcribe(req, c)
+            },
             |_, _| Ok(()),
         )
         .await;
@@ -445,6 +456,9 @@ impl SttChain {
             Run::Done(i, result) => SttOutput::Provider {
                 provider: self.entries[i].provider.id().to_owned(),
                 result: Box::new(result),
+                vocabulary: sent_vocabulary
+                    .into_inner()
+                    .unwrap_or_else(PoisonError::into_inner),
             },
             Run::Fallback(reason) => SttOutput::Failed { reason },
             Run::Cancelled => SttOutput::Cancelled,

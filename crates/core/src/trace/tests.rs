@@ -12,7 +12,7 @@ use crate::fakes::{FakeAudio, FakeLlm, FakeStt, Step};
 use crate::llm::LlmProvider;
 use crate::provider::ProviderError;
 use crate::session::RecordingSession;
-use crate::stt::SttProvider;
+use crate::stt::{SttCapabilities, SttProvider};
 use crate::transcriber::SttSettings;
 
 fn ms(v: u64) -> Duration {
@@ -194,6 +194,47 @@ async fn dictation_without_llm_is_recorded_to_store() {
             .unwrap()
             .starts_with("fnv1a64:")
     );
+}
+
+/// STT 가 용어를 받지 않아(Whisper, D-39) 버린 발화는 용어를 넘기지 않은 것으로 남는다. 값은 용어 목록이 빈
+/// 때(`stt.use_vocabulary: false`)와 같다.
+#[tokio::test(start_paused = true)]
+async fn vocabulary_the_stt_did_not_take_is_recorded_as_none_sent() {
+    async fn params(caps: SttCapabilities, vocabulary: &[&str]) -> serde_json::Value {
+        let audio = FakeAudio::new(&[(500, 0, 500)]);
+        let stt = FakeStt::with_caps("local", vec![Step::ok("음 리액트에서", 200)], caps);
+        let chain = Arc::new(SttChain::new(vec![ChainEntry::new(
+            stt as Arc<dyn SttProvider>,
+            None,
+        )]));
+        let settings = SttSettings {
+            language: Some("ko".to_owned()),
+            vocabulary: vocabulary.iter().map(|&v| v.to_owned()).collect(),
+        };
+        let session = RecordingSession::start(audio, chain, settings);
+        tokio::time::sleep(ms(2000)).await;
+        let trace = Trace::from_session(session.finish().await, &replacer(), context());
+        stt_params_json(&trace)
+    }
+    let takes = SttCapabilities {
+        vocabulary: true,
+        context_prompt: true,
+        audio_leaves_device: false,
+    };
+    let no_vocabulary = SttCapabilities {
+        vocabulary: false,
+        ..takes
+    };
+
+    let dropped = params(no_vocabulary, &["React"]).await;
+    let off = params(takes, &[]).await;
+    let sent = params(takes, &["React"]).await;
+
+    assert_eq!(dropped["vocabulary_len"], 0);
+    assert_eq!(dropped["vocabulary_len"], off["vocabulary_len"]);
+    assert_eq!(dropped["vocabulary_hash"], off["vocabulary_hash"]);
+    assert_eq!(sent["vocabulary_len"], 1);
+    assert_ne!(sent["vocabulary_hash"], off["vocabulary_hash"]);
 }
 
 #[tokio::test(start_paused = true)]

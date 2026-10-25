@@ -355,12 +355,14 @@ fn chunks_json(trace: &Trace) -> SensitiveText {
 }
 
 /// 내용이 없는 값만 들어가므로 일반 `String` 열이다. 모델 출처는 models.md 「기록과 재현」, 용어 목록은
-/// 해시와 길이만 남긴다(playground.md 「저장소 변경」). STT 실패 시도와 녹음 중 끊긴 오디오(`audio_error`)도
+/// 해시와 길이만 남긴다(playground.md 「저장소 변경」). 용어 목록은 설정의 것이 아니라 STT 에 실제로 실은 것이다
+/// (모델·출처와 같이 마지막으로 성공한 조각의 제공자 기준). STT 실패 시도와 녹음 중 끊긴 오디오(`audio_error`)도
 /// 여기 둔다 — 담을 열이 따로 없다. 끊긴 발화도 남은 조각으로 입력되면 `status` 는 `inserted` 라, 끊겼다는 것은
 /// 이 칸에만 남는다.
 fn stt_params_json(trace: &Trace) -> Value {
     let settings = &trace.session.stt_settings;
     let transcript = &trace.session.transcript;
+    let vocabulary = &transcript.vocabulary;
     let p = &transcript.provenance;
     json!({
         "model": transcript.model,
@@ -369,8 +371,8 @@ fn stt_params_json(trace: &Trace) -> Value {
         "sha256_prefix": p.sha256_prefix,
         "device": p.device,
         "language": settings.language,
-        "vocabulary_len": settings.vocabulary.len(),
-        "vocabulary_hash": vocabulary_hash(&settings.vocabulary),
+        "vocabulary_len": vocabulary.len(),
+        "vocabulary_hash": vocabulary_hash(vocabulary),
         "failed_attempts": attempts_value(&trace.session.transcript.failed_attempts),
         "audio_error": trace.session.audio_error.as_ref().map(audio_error_value),
     })

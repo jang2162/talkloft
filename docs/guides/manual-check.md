@@ -40,6 +40,8 @@ TALKLOFT_SIGNING_IDENTITY="talkloft local signing" scripts/macos-dev-build.sh
 
 `TALKLOFT_SIGNING_IDENTITY` 는 `security find-identity -p codesigning` 에 나오는 이름을 쓴다. 이미 띄워 쓰던 앱과 같은 인증서로 서명해야 접근성·마이크 권한이 이어진다(`codesign -dvv <앱> 2>&1 | grep Authority` 로 확인).
 
+`pnpm tauri build`(또는 `cargo tauri build`)를 손으로 부르지 않는다. 오류 없이 Silero VAD 모델이 빠진 번들이 나와 녹음을 열지 못한다. 위 스크립트가 쓰는 `pnpm --dir apps/desktop/ui bundle`만 번들 전용 설정(`tauri.bundle.conf.json`)으로 모델을 받아 넣는다([배포](design/distribution.md)).
+
 결과는 `target/debug/bundle/macos/Talkloft.app`이고, CLI는 번들 안 `Contents/MacOS/talkloft`에 들어 있다. 다시 빌드한 뒤 접근성 권한이 그대로 유지되는지도 확인한다(구현 안내 「구현 중 확인할 것」).
 
 ### 4. 실행

@@ -415,7 +415,12 @@ fn warm_up_then<T>(
 ) -> Result<T, EngineError> {
     if reload_pending.swap(false, Ordering::SeqCst) {
         match warm_up() {
-            Ok(_) => {}
+            // 이 시간만큼 이 발화가 늦어진다(처음 올릴 때의 「transcription model ready」와 같은 값).
+            Ok(took) => info!(
+                model,
+                warm_up_ms = took.as_millis() as u64,
+                "reloaded model warmed up"
+            ),
             Err(EngineError::Cancelled) => {
                 // 워커가 또 멈췄으니 다음 전사가 다시 올린다.
                 reload_pending.store(true, Ordering::SeqCst);
@@ -606,6 +611,38 @@ mod tests {
         assert!(matches!(result, Err(EngineError::Cancelled)), "{result:?}");
         assert_eq!((calls.warm_up.get(), calls.transcribe.get()), (1, 0));
         assert!(reload.load(Ordering::SeqCst));
+    }
+
+    /// 다시 올린 뒤 준비 운전에 든 시간을 남긴다(처음 올릴 때처럼). 그만큼 그 발화가 늦어진다.
+    #[test]
+    fn the_reload_warm_up_time_is_logged() {
+        #[derive(Clone, Default)]
+        struct Buf(Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Buf {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let buf = Buf::default();
+        let writer = buf.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        let calls = Calls::default();
+        let reload = AtomicBool::new(true);
+        calls.run(&reload, Ok(Duration::from_millis(420))).unwrap();
+        calls.run(&reload, Ok(Duration::from_millis(999))).unwrap();
+
+        let logs = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(logs.matches("reloaded model warmed up").count(), 1, "{logs}");
+        assert!(logs.contains("warm_up_ms=420"), "{logs}");
     }
 
     #[test]

@@ -1614,6 +1614,33 @@ async fn audio_cut_mid_recording_inserts_the_chunks_already_transcribed() {
     assert_eq!(stt_params(&row)["audio_error"]["kind"], "stream");
 }
 
+/// 결정 6: 끊긴 녹음의 받은 조각이 모두 무음이면 무음과 같다 — `empty` 로 남기고 아무것도 입력하지 않는다.
+#[tokio::test]
+async fn audio_cut_with_only_silent_chunks_is_empty() {
+    let rig = rig(
+        FakeSttSource::new(&["", " "]),
+        FakeOutput::new(vec![slack(), slack()]),
+    );
+    rig.recorder.cut.store(true, Ordering::SeqCst);
+    let done = rig.dictate().await;
+
+    assert_eq!(done.status, UtteranceStatus::Empty);
+    assert!(rig.output.pasted_texts().is_empty());
+    assert!(rig.output.clipboard.lock().unwrap().is_empty());
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.status, UtteranceStatus::Empty);
+    assert_eq!(final_text(&row), None);
+    assert_eq!(row.fields.chunk_count, Some(2));
+    assert_eq!(stt_params(&row)["audio_error"]["kind"], "stream");
+    assert_eq!(
+        rig.ui.pills.lock().unwrap().last(),
+        Some(&PillState::Notice {
+            notice: Notice::NothingHeard,
+            earlier: false,
+        })
+    );
+}
+
 /// 결정 6: 끊긴 녹음이어도 한 조각이라도 STT 가 실패하면 발화 전체를 입력하지 않는다.
 #[tokio::test]
 async fn audio_cut_with_a_failed_chunk_inserts_nothing() {

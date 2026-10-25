@@ -69,7 +69,8 @@ impl Recording for RecordingSource {
             Ok(finished) => Some(finished.pcm),
             Err(talkloft_audio::AudioError::NotRecording) => None,
             Err(error) => {
-                // 오류는 조각 스트림에도 들어가 세션이 낸다. 녹음 전체는 받지 못했으니 다시 처리할 수 없다.
+                // 오류는 조각 스트림에도 들어가 세션이 `audio_error` 로 남기고, 그때까지 받은 조각으로 처리를 이어 간다
+                // (결정 6). 녹음 전체는 받지 못했으니 이 녹음은 다시 처리할 수 없다.
                 tracing::warn!(%error, "recording stop failed");
                 None
             }
@@ -296,7 +297,7 @@ impl SttProvider for Leased {
     }
 }
 
-/// 첫 전사 때 모델을 올리는 제공자.
+/// 첫 전사 때 모델을 올리는 제공자. 올리는 시간은 첫 조각의 STT 시간 제한(`timeout_ms`, 결정 7) 안에 든다.
 struct LazyStt {
     name: String,
     owner: Arc<EngineStt>,

@@ -5,6 +5,7 @@
 //! 만든다. 실제 GPU 드라이버 충돌은 만들 수 없어서 「GPU 백엔드를 올린 워커가 죽는다」를 주입으로 흉내 낸다.
 //!
 //! 모델이 필요한 시험은 아래 환경 변수가 있을 때만 돌고, 없으면 ignored 로 보고된다(CI 를 깨지 않음).
+//! 모델은 Whisper·Qwen3-ASR 어느 gguf 든 된다.
 //!
 //! ```text
 //! TALKLOFT_TEST_MODEL=<gguf> TALKLOFT_TEST_WAV=<16 kHz mono 16-bit wav> \
@@ -456,12 +457,14 @@ fn logs_carry_no_content() -> Result<(), Failed> {
 /// core 의 `SttProvider` 로 부른다: 설정 이름, 올린 모델의 기능, 결과의 모델 ID 가 맞는다.
 fn stt_provider_transcribes() -> Result<(), Failed> {
     let (stt, pcm) = load_stt(Vec::new())?;
+    let arch = stt.engine().loaded().ok_or("model not loaded")?.arch;
     let provider: Arc<dyn SttProvider> = Arc::new(stt.with_id("local"));
     let caps = provider.capabilities();
     println!("capabilities: {caps:?}");
-    // Whisper 에는 용어 목록을 넘기지 않는다(D-39). 문맥 프롬프트는 넘긴다.
-    if caps.audio_leaves_device || caps.vocabulary || !caps.context_prompt {
-        return Err(format!("unexpected capabilities for whisper: {caps:?}").into());
+    // Whisper 에는 용어 목록을 넘기지 않는다(D-39). 다른 계열(Qwen3-ASR)은 받는다. 문맥 프롬프트는 둘 다 넘긴다.
+    let vocabulary = !arch.eq_ignore_ascii_case("whisper");
+    if caps.audio_leaves_device || caps.vocabulary != vocabulary || !caps.context_prompt {
+        return Err(format!("unexpected capabilities for {arch}: {caps:?}").into());
     }
     let result =
         runtime().block_on(provider.transcribe(korean_request(&pcm), CancelToken::new()))?;

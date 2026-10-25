@@ -5,7 +5,7 @@
 
 ## 결정
 
-- 모델 계열이 Whisper(transcribe.cpp가 보고하는 계열 이름 `whisper`)면 사전의 용어 목록(`vocabulary`)을 STT에 넘기지 않는다. `TranscribeCppStt`가 이 모델은 용어를 받지 않는다고 알리고, `SttChain`이 [D-08](d-08-provider-interface.md)의 규칙대로 요청에서 뺀다(조각마다 경고 한 줄, 용어 내용은 남기지 않는다).
+- 모델 계열이 Whisper(transcribe.cpp가 보고하는 계열 이름 `whisper`)면 사전의 용어 목록(`vocabulary`)을 STT에 넘기지 않는다. `TranscribeCppStt`가 이 모델은 용어를 받지 않는다고 알리고, `SttChain`이 [제공자 설계](../guides/design/providers.md) 「STT 제공자」의 규칙(기능이 없는 모델이면 해당 필드를 버린다)대로 요청에서 뺀다(조각마다 경고 한 줄, 용어 내용은 남기지 않는다).
 - 앞 조각 텍스트를 넘기는 문맥 프롬프트(`context_prompt`)는 Whisper에도 그대로 넘긴다.
 - 용어 목록의 STT 밖 쓰임은 그대로다: 정리 프롬프트의 `<CUSTOM_VOCABULARY>`, 출력 검사의 영어 용어 보존([D-12](d-12-cleanup-prompt.md)).
 - Whisper가 아닌 STT(Qwen3-ASR, 2단계의 원격 제공자)에는 지금처럼 넘긴다.

@@ -1,7 +1,7 @@
 # 텍스트 입력과 포커스 앱 감지 (D-11)
 
 - 상태: 확정 (2026-10-09)
-- 관련 결정: [D-11](../../adr/d-11-text-insertion.md), [D-31](../../adr/d-31-hotkeys-paste-behavior.md), [D-16 단축키와 프로필](hotkeys-profiles.md), [D-04 Handy 부품](../../adr/d-04-handy-reuse.md)
+- 관련 결정: [D-11](../../adr/d-11-text-insertion.md), [D-31](../../adr/d-31-hotkeys-paste-behavior.md), [D-38](../../adr/d-38-macos-accessory-pill-full-screen.md), [D-16 단축키와 프로필](hotkeys-profiles.md), [D-04 Handy 부품](../../adr/d-04-handy-reuse.md)
 - 참고: Handy `paste_tx`, `secure_input` (main, 2026-10-08), VoiceInk `CursorPaster`, `ActiveWindowService` (main, 2026-10-01)
 
 녹음을 시작할 때 포커스 앱을 기록해 프로필을 고르고, 처리가 끝나면 같은 앱이 아직 앞에 있을 때만 클립보드 붙여넣기로 입력한다. 클립보드는 "대상 앱이 실제로 읽었다"는 신호(읽기 영수증)를 받은 뒤 원래 내용으로 되돌린다.
@@ -45,7 +45,7 @@ sequenceDiagram
 - 창 제목은 프로필 매칭(`window_title`)에만 쓰고 기록이나 LLM에 보내지 않는다. 기록에는 앱 ID만 남긴다(D-10).
 - macOS 창 제목 읽기는 접근성 요청 시간 제한을 0.25초로 둔다. 응답 없는 앱 때문에 녹음 시작 경로에서 기본 6초를 기다리지 않게 하기 위해서다.
 - 같은 앱 판정: macOS는 같은 프로세스면 다른 창이어도 같은 대상이다. Windows는 창 핸들과 프로세스가 모두 같아야 한다. 앱을 알아내지 못했으면 같은 대상으로 보지 않는다.
-- 녹음 표시 창은 포커스를 빼앗지 않아야 한다. macOS는 활성화되지 않는 패널(Handy의 `tauri-nspanel` 방식), Windows는 `WS_EX_NOACTIVATE` 창을 쓴다.
+- 녹음 표시 창은 포커스를 빼앗지 않아야 한다. macOS는 키·메인 창이 될 수 없는 일반 창을 활성화 없이(`orderFrontRegardless`) 띄우고 앱은 Accessory 정책으로 돈다([D-38](../../adr/d-38-macos-accessory-pill-full-screen.md), [플로팅 UI](floating-ui.md) 「포커스 처리」). 키 입력을 받는 미리보기 패널(5단계)은 활성화되지 않는 패널(`NSPanel`, Handy의 `tauri-nspanel` 방식)이다. Windows는 `WS_EX_NOACTIVATE` 창을 쓴다.
     - Windows는 창을 띄우고 숨기는 것도 OS 호출(`ShowWindow`의 `SW_SHOWNOACTIVATE`·`SW_HIDE`)로 한다. 창 라이브러리(tao)의 일반 표시는 `SW_SHOW`(활성화)라, 알약이 포커스를 가져가면 붙여넣기 직전의 같은 앱 판정이 늘 「바뀜」이 되어 모든 받아쓰기가 클립보드에만 남는다. OS 호출로 띄운 창은 창 라이브러리가 숨긴 줄로 알고 있으므로 숨길 때도 같은 OS 호출을 쓴다.
 
 붙여넣기 키 직전 재확인은 같은 대상인지만 본다. macOS 는 프로세스 ID, Windows 는 창 핸들·프로세스 ID·입력 차단만 읽고 앱 ID·창 제목은 읽지 않는다(메인 스레드에서 돌기 때문이다).

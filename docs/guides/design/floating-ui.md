@@ -1,7 +1,7 @@
 # 플로팅 UI와 미리보기 편집 (D-19)
 
 - 상태: 확정 (2026-10-10). 녹음 표시(프로필 표시 포함)는 MVP 1단계, 미리보기 편집은 후속 5단계.
-- 관련 결정: [D-19](../../adr/d-19-floating-ui.md), [D-11 텍스트 입력](text-insertion.md), [D-16 단축키와 프로필](hotkeys-profiles.md), [D-20 선택 텍스트 맥락](selection-context.md)
+- 관련 결정: [D-19](../../adr/d-19-floating-ui.md), [D-38 녹음 알약과 전체 화면](../../adr/d-38-macos-accessory-pill-full-screen.md), [D-11 텍스트 입력](text-insertion.md), [D-16 단축키와 프로필](hotkeys-profiles.md), [D-20 선택 텍스트 맥락](selection-context.md)
 
 녹음하는 동안 화면에 떠 있는 작은 창(플로팅 UI)에 지금 쓰는 프로필과 녹음 상태를 보여 준다. 프로필에서 미리보기를 켜면, 정리된 텍스트를 바로 붙여넣지 않고 이 창에 문장 단위로 보여 주고, 사용자가 부분부분 고친 뒤 입력한다.
 
@@ -83,7 +83,16 @@ stateDiagram-v2
 
 ## 포커스 처리
 
-미리보기에서 키 입력을 받으려면 패널이 키보드 포커스를 가져야 하지만, 붙여넣을 대상 앱은 그대로 유지해야 한다.
+녹음 알약(1단계)은 키 입력을 받지 않으므로 키보드 포커스를 갖지 않고, 대상 앱을 활성 앱으로 둔다([D-38](../../adr/d-38-macos-accessory-pill-full-screen.md)).
+
+| OS | 녹음 알약 |
+| --- | --- |
+| macOS | 키·메인 창이 될 수 없는 일반 창을 `orderFrontRegardless`로만 띄운다(앱을 활성화하지 않음). 앱은 활성화 정책 Accessory로 돌고(Dock 아이콘·메뉴 막대 없음), 알약은 `CanJoinAllSpaces`·`FullScreenAuxiliary`와 창 레벨 `NSScreenSaverWindowLevel`(1000)로 다른 앱의 전체 화면 Space 위에도 뜬다. Regular 앱의 창은 다른 앱의 전체 화면 위에 올라가지 않는다 |
+| Windows | `WS_EX_NOACTIVATE` 창을 `SW_SHOWNOACTIVATE`로 띄운다([D-11 텍스트 입력](text-insertion.md) 「포커스 앱 감지」) |
+
+⚠ macOS에서 Accessory 정책을 되돌리면 알약이 다른 앱의 전체 화면 Space에서 다시 사라진다. 알약 레벨 1000은 알약이 보이는 동안 메뉴 막대·Dock·시스템 대화 상자를 가린다(커서 이벤트는 무시해 클릭은 막지 않음).
+
+미리보기 패널(5단계)에서 키 입력을 받으려면 패널이 키보드 포커스를 가져야 하지만, 붙여넣을 대상 앱은 그대로 유지해야 한다.
 
 | OS | 방식 |
 | --- | --- |
@@ -97,7 +106,7 @@ stateDiagram-v2
 - 녹음 알약: 텍스트 커서 근처. macOS는 접근성 API의 선택 범위 위치(`AXBoundsForRange`), Windows는 `GetGUIThreadInfo`의 캐럿 위치를 쓴다. 위치를 못 얻으면 활성 화면(마우스 커서가 있는 화면) 아래쪽 가운데.
     - 알약은 숨김에서 보이게 될 때 캐럿을 한 번 읽어 캐럿(선택 범위) 아래 8pt 에 가로 가운데로 놓고, 아래가 작업 영역을 넘으면 위로, 위도 넘으면 작업 영역 안으로 끌어넣는다. 숨길 때까지 그 자리에 둔다. 캐럿이 든 화면은 화면 전체 범위로 고르고, 어느 화면에도 없으면 대체 위치를 쓴다. 캐럿 읽기는 0.15초 안에 못 끝나면 대체 위치로 띄운다(macOS 접근성 요청은 요청마다 0.1초 상한). 읽은 위치는 로그에 남기지 않는다.
 - 미리보기 패널: 커서 아래에 펼치되 화면을 넘어가면 위로 펼친다. 사용자가 옮긴 위치를 앱별로 기억한다.
-- 녹음 알약은 포커스를 빼앗지 않는다(D-11의 `WS_EX_NOACTIVATE`, nonactivating 패널).
+- 녹음 알약은 포커스를 빼앗지 않는다. macOS는 키·메인 창이 될 수 없는 일반 창, Windows는 `WS_EX_NOACTIVATE` 창이다(「포커스 처리」, D-38). macOS는 다른 앱의 전체 화면 Space 위에도 뜬다.
 
 ## 기록과 학습
 

@@ -121,3 +121,21 @@
 | platform | 정산 대기 스레드의 조기 반환 둘(잠금 독)은 로그 없이 빠진다 | 같은 때 |
 | platform | 시험용 생성자(`with_limit`)가 공개 API 에 있다 | platform 공개 API 를 정리할 때 |
 | 앱 | 마이크 요청이 60초 시간 제한을 넘긴 뒤 온 답은 기억하지 않는다(1초 읽기가 따라온다) | 수동 확인에서 문제가 보이면 |
+
+## 덧붙임: 첫 수동 확인의 알약 전체 화면 수정 (2026-10-25)
+
+다른 앱의 전체 화면 Space 위에 녹음 알약이 보이지 않았다. 알약에 `FullScreenAuxiliary`를 더하고(`276d54d`), 앱을 Accessory 정책으로 돌리며 알약 창 레벨을 1000으로 올렸다(`8be014c`). 사용자는 「2 + A」(Accessory 정책을 늘 쓰고 Dock 아이콘을 숨겨도 된다, 확인은 한 번에, `NSPanel`은 5단계)를 골랐고, 이 빌드로 전체 화면 위 알약을 확인했다. [D-38](../../adr/d-38-macos-accessory-pill-full-screen.md)로 기록했다.
+
+- 사용자 결정 18(「macOS 녹음 알약 창의 종류」, [사용자 결정 기록](2026-10-16-user-decisions.md)에서 「기다림」): 닫힘(D-38). 고른 것은 [앱·eval 판단 기록](2026-10-14-phase1-app-and-eval.md) 「사용자 결정이 필요한 것」 18의 (b)·(c)에 Accessory 정책과 창 레벨을 더한 것이다. 그 18의 「고르면 바뀔 문서 자리」(D-19·D-11 보완, text-insertion.md 「포커스 앱 감지」 녹음 표시 창 줄, floating-ui.md 「위치」 마지막 줄과 「포커스 처리」)를 고쳤다.
+- 앱·eval 판단 기록, 이월 표 **「다른 앱의 전체 화면 Space 위에 알약이 안 보일 수 있다」** 행: 닫힘(D-38).
+- 위 store 이월 행의 「D-38 후보」(판 올리기 백업 규칙)는 D-38이 알약 결정에 쓰였으므로 이후 빈 ID(D-39…)로 제안한다.
+- 아직 결과를 받지 않은 수동 확인(전체 화면에서의 입력·포커스, Dock 아이콘 없음, 트레이로 연 창, 설정 창 복사·붙여넣기, 일반 화면 회귀)은 D-38 「확인할 것」에 있다.
+
+리뷰에서 이월한 것:
+
+| 영역 | 무엇 | 다시 볼 때 |
+| --- | --- | --- |
+| 앱 | `open_main`이 새로 만든 창에 부르는 `set_focus`는 cfg 가드가 없어 Windows·Linux에서도 돈다. 주석은 macOS 이유만 말한다. Tauri 창 기본이 `focused(true)`라 실질 변화는 거의 없을 것이다 | Windows 수동 확인 때. 필요하면 `cfg(target_os = "macos")`로 묶는다 |
+| 앱 | `lib.rs`의 `run`에서 `let mut app` 위 `#[allow(unused_mut)]`는 macOS 밖에서만 필요하고 이유 주석이 없다. `#[cfg_attr(not(target_os = "macos"), allow(unused_mut))]`가 정확하다 | 다음에 `lib.rs`를 고칠 때 |
+| CI | 이 수정의 Windows 교차 검사(`cargo clippy -p talkloft-app --target x86_64-pc-windows-msvc`)는 C 의존성(`aws-lc-sys`)이 `windows.h`를 찾지 못해 돌리지 못했다. cfg 가드는 정적으로만 봤다 | Windows CI 때 |
+| 앱 | 배선은 시험이 잡지 못한다. 알약의 `collectionBehavior`·창 레벨 적용 호출, `run` 앞의 `set_activation_policy`, 새 창의 `set_focus`를 하나씩 지워도 시험이 모두 통과한다. 앱 로그 두 줄(`app activation policy`, `pill collection behavior`)과 수동 확인이 보증이다(D-38 「확인할 것」) | 창·`NSApp`을 띄우는 시험 수단이 생길 때 |

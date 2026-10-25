@@ -11,6 +11,8 @@
 
 macOS는 접근성·마이크 권한을 서명 정보에 묶어 기억한다. 고정 인증서로 서명해야 다시 빌드해도 권한이 유지된다.
 
+이미 쓰는 코드 서명 인증서(Developer ID·Apple Development 등)가 있으면 새로 만들지 않고 그것을 쓴다. 인증서를 바꾸면 접근성·마이크 권한을 다시 줘야 한다.
+
 1. 키체인 접근 → 메뉴 「키체인 접근 → 인증서 지원 → 인증서 생성…」
 2. 이름 `talkloft local signing`, 신원 유형 「자체 서명 루트」, 인증서 유형 「코드 서명」
 3. 확인: `security find-identity -p codesigning`

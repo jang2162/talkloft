@@ -55,6 +55,7 @@ git diff <위 해시> -- crates/audio/src/handy
 | `audio/device.rs` | `list_output_devices` 를 지웠다 | 출력 장치는 Handy 의 효과음용이다. talkloft 설계에 효과음이 없다 |
 | `vad/smoothed.rs` | 시작 판정 때 이미 내보낸 프레임을 프리롤에서 다시 내지 않는다(`filter(\|f\| !f.emitted)`) | 상류가 원본 커밋 다음에 고친 버그(Handy `7b2a28a`)를 미리 옮겼다. 쉼 직후 말소리의 프리롤이 앞 조각 말끝과 겹쳐 같은 소리가 두 조각에 들어간다. 시험 `preroll_does_not_repeat_hangover_frames` |
 | `vad/smoothed.rs` | 시험 하나 추가(위) | 위 수정의 회귀 방지 |
+| `vad/smoothed.rs` | 안쪽 VAD 가 실패하면 버퍼의 프레임을 모두 내보낸 것으로 표시한 뒤 오류를 낸다. 시험 `failed_frame_is_not_repeated_in_preroll` | 부르는 쪽(`crate::segment`, 이 디렉터리의 `handle_frame`)은 판정 못 한 프레임을 말소리로 넘긴다. 표시하지 않으면 바로 뒤 시작 판정의 프리롤이 그 프레임을 다시 내고, 그보다 오래된 프레임을 그 뒤에 낸다 |
 | `vad/smoothed.rs` | `BufferedFrame` 주석의 「`emitted`·`voiced` 는 진단용이고 내보내기에 영향이 없다」를 고쳤다 | 위 프리롤 수정 뒤로는 `emitted` 가 프리롤에서 다시 낼 프레임을 거른다. 원래 주석이 틀린 말이 됐다 |
 | 여러 파일 | `cargo fmt` 줄바꿈 | 워크스페이스 포맷 |
 

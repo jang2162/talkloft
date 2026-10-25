@@ -67,7 +67,19 @@ impl VoiceActivityDetector for SmoothedVad {
         }
 
         // 2. Delegate to the wrapped boolean VAD
-        let is_voice = self.inner_vad.is_voice(frame)?;
+        let is_voice = match self.inner_vad.is_voice(frame) {
+            Ok(is_voice) => is_voice,
+            Err(error) => {
+                // talkloft change: callers send an unjudged frame on as speech
+                // themselves. Count everything buffered as handled, so the next
+                // onset's pre-roll neither repeats this frame nor sends older
+                // frames after it.
+                for buffered in self.frame_buffer.iter_mut() {
+                    buffered.emitted = true;
+                }
+                return Err(error);
+            }
+        };
         if let Some(last) = self.frame_buffer.back_mut() {
             last.voiced = is_voice;
         }
@@ -219,6 +231,47 @@ mod tests {
             }
         }
         assert_eq!(emitted, vec![1.0, 2.0, 3.0, 4.0, 5.0]);
+    }
+
+    /// Inner VAD that fails on the frames marked `None`.
+    struct FailingVad {
+        script: VecDeque<Option<bool>>,
+    }
+
+    impl VoiceActivityDetector for FailingVad {
+        fn push_frame<'a>(&'a mut self, frame: &'a [f32]) -> Result<VadFrame<'a>> {
+            match self.script.pop_front().flatten() {
+                Some(true) => Ok(VadFrame::Speech(frame)),
+                Some(false) => Ok(VadFrame::Noise),
+                None => bail!("scripted failure"),
+            }
+        }
+
+        fn frame_samples(&self) -> usize {
+            4
+        }
+    }
+
+    // talkloft addition: callers send a frame the VAD failed on as speech
+    // (segment.rs, recorder.rs `handle_frame`). The onset right after must not
+    // send that frame again in its pre-roll, nor older frames after it.
+    #[test]
+    fn failed_frame_is_not_repeated_in_preroll() {
+        let script = [Some(false), None, Some(true), Some(true)];
+        let inner = FailingVad {
+            script: script.into_iter().collect(),
+        };
+        let mut vad = SmoothedVad::new(Box::new(inner), 3, 2, 1);
+        let mut emitted = Vec::new();
+        for value in 1..=4 {
+            let input = frame(value as f32);
+            match vad.push_frame(&input) {
+                Ok(VadFrame::Speech(out)) => emitted.extend(out.chunks(4).map(|f| f[0])),
+                Ok(VadFrame::Noise) => {}
+                Err(_) => emitted.push(value as f32),
+            }
+        }
+        assert_eq!(emitted, vec![2.0, 3.0, 4.0]);
     }
 
     #[test]

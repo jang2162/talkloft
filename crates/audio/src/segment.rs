@@ -70,6 +70,8 @@ pub struct ChunkSegmenter {
     /// VAD 에 넣은 샘플 수(녹음 시작부터).
     fed: u64,
     next_index: u32,
+    /// 이 녹음에서 VAD 가 판정하지 못한 프레임 수. 첫 오류 때 한 번, 녹음 끝에 합계를 한 번 기록한다.
+    vad_errors: u32,
 }
 
 impl ChunkSegmenter {
@@ -93,6 +95,7 @@ impl ChunkSegmenter {
             current_start: 0,
             fed: 0,
             next_index: 0,
+            vad_errors: 0,
         })
     }
 
@@ -129,6 +132,9 @@ impl ChunkSegmenter {
                 "vad tail at stop"
             );
         }
+        if self.vad_errors > 0 {
+            tracing::warn!(frames = self.vad_errors, "vad failed during recording");
+        }
         self.reset();
     }
 
@@ -140,16 +146,24 @@ impl ChunkSegmenter {
         self.current_start = 0;
         self.fed = 0;
         self.next_index = 0;
+        self.vad_errors = 0;
     }
 
     fn push_frame(&mut self, frame: &[f32], emit: &mut impl FnMut(SpeechChunk)) {
         self.fed += frame.len() as u64;
-        // Handy 녹음기와 같이 VAD 오류는 말소리로 본다. 소리를 버리는 것보다 낫다.
-        match self
-            .detector
-            .push_frame(frame)
-            .unwrap_or(VadFrame::Speech(frame))
-        {
+        // Handy 녹음기와 같이 VAD 오류는 말소리로 본다. 소리를 버리는 것보다 낫다. 오류 문구에는 크기와
+        // 백엔드 오류만 있다(샘플은 없다). 프레임마다 찍으면 백엔드가 고장 났을 때 30 ms 마다 쌓이므로 첫 번만.
+        let detected = match self.detector.push_frame(frame) {
+            Ok(detected) => detected,
+            Err(error) => {
+                self.vad_errors += 1;
+                if self.vad_errors == 1 {
+                    tracing::warn!(%error, "vad failed; treating frame as speech");
+                }
+                VadFrame::Speech(frame)
+            }
+        };
+        match detected {
             VadFrame::Speech(out) => {
                 if self.current.is_empty() {
                     // 스무딩 VAD 는 프리롤까지 이어진 소리를 한 번에 내므로 시작 위치를 거꾸로 센다.
@@ -285,6 +299,90 @@ mod tests {
 
     fn concat(parts: &[Vec<f32>]) -> Vec<f32> {
         parts.concat()
+    }
+
+    /// 정해 둔 프레임 번호에서 실패하고, 나머지는 `EnergyVad` 와 같이 판정한다.
+    struct FailsOn {
+        frames: std::ops::Range<usize>,
+        seen: usize,
+    }
+
+    impl VoiceActivityDetector for FailsOn {
+        fn push_frame<'a>(
+            &'a mut self,
+            frame: &'a [f32],
+        ) -> crate::handy::vad::Result<VadFrame<'a>> {
+            let index = self.seen;
+            self.seen += 1;
+            if self.frames.contains(&index) {
+                return Err(crate::vad::VadError("backend down".into()));
+            }
+            let rms = (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt();
+            Ok(if rms > 0.05 {
+                VadFrame::Speech(frame)
+            } else {
+                VadFrame::Noise
+            })
+        }
+
+        fn frame_samples(&self) -> usize {
+            480
+        }
+    }
+
+    /// 이 스레드의 로그를 모은다. 돌려준 함수가 지금까지 모은 글을 낸다.
+    fn capture_logs() -> (tracing::subscriber::DefaultGuard, impl Fn() -> String) {
+        #[derive(Clone, Default)]
+        struct Buf(Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Buf {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let buf = Buf::default();
+        let writer = buf.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+        (guard, move || {
+            String::from_utf8(buf.0.lock().unwrap().clone()).unwrap()
+        })
+    }
+
+    /// VAD 가 판정하지 못한 프레임은 말소리로 넘기고, 첫 오류와 녹음 끝의 합계만 기록한다.
+    #[test]
+    fn vad_errors_are_logged_once_and_counted_at_stop() {
+        let (_guard, logs) = capture_logs();
+        // 프레임 20~22(600~690 ms)는 무음 속이다. 실패한 프레임은 말소리로 넘어가 짧은 조각이 된다.
+        let inner = FailsOn {
+            frames: 20..23,
+            seen: 0,
+        };
+        let mut seg = ChunkSegmenter::new(smooth(Box::new(inner), 400).unwrap(), 12_000).unwrap();
+        let signal = concat(&[silence(1000), tone(1000, 0.5), silence(600)]);
+        let chunks = run(&mut seg, &signal);
+        assert_eq!(chunks[0].pcm.len(), 3 * 480);
+        // 뒤의 말소리 조각 프리롤이 실패한 프레임을 다시 싣지 않는다(겹치지 않는다).
+        assert_eq!(chunks.len(), 2);
+        assert!(
+            chunks[1].start_ms >= chunks[0].start_ms + chunks[0].duration_ms(),
+            "{chunks:?}"
+        );
+        let text = logs();
+        assert_eq!(
+            text.matches("vad failed; treating frame as speech").count(),
+            1,
+            "{text}"
+        );
+        assert!(text.contains("error=backend down"), "{text}");
+        assert!(text.contains("vad failed during recording frames=3"), "{text}");
     }
 
     #[test]

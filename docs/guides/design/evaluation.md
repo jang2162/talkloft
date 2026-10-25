@@ -180,7 +180,7 @@ flowchart LR
 - 비교: `talkloft eval compare <run-a> <run-b>`가 지표 차이(마이크별)와, 결과가 바뀐 발화를 나란히 보여 준다. 한쪽에만 있는 발화는 따로 적는다.
 - 실행 폴더 이름은 기본으로 실행 시각(UTC, `YYYYMMDD-HHMMSS`)이고 `--run-id`(영숫자와 `-_.`만)로 정한다. 같은 이름이 있으면 덮어쓰지 않고 실패한다.
 - `--json`이면 표준 출력에는 JSON 값 하나만 쓰고, 진행 안내와 오류는 표준 오류에 쓴다.
-- 두 OS(D-01)에서 같은 세트를 돌려 정확도는 같고 지연만 다른지 확인한다.
+- 두 OS(D-01)에서 같은 세트를 돌려 정확도는 같고 지연만 다른지 확인한다. Windows는 Windows 지원 단계에서 한다([D-40](../../adr/d-40-defer-windows-support.md)).
 - 보조 데이터: 공개 한영 혼용 벤치마크 [HiKE](https://github.com/ThetaOne-AI/HiKE)를 STT 단계만 돌려 일반 성능을 확인한다. 같은 매니페스트 형식으로 변환해 쓴다.
 
 ## 저장 위치

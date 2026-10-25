@@ -7,9 +7,9 @@
 
 - MVP 로드맵 1~9단계는 macOS(Apple Silicon)만 대상으로 한다. 각 단계의 완료 조건·수동 확인·평가에 Windows를 넣지 않는다.
 - Windows 지원은 9단계 뒤, [2단계 확장 계획](../guides/plan/phase2.md)의 모바일 앱(Android IME, iOS 키보드)과 함께 한다.
-- 이미 있는 Windows 코드(`cfg(windows)` 분기, `WS_EX_NOACTIVATE` 녹음 알약, [D-31](d-31-hotkeys-paste-behavior.md)의 기본 녹음 키 등)와 설계 문서의 Windows 동작 설계는 지우지 않는다. 확인·완료 조건에서만 뺀다.
+- 이미 있는 Windows 코드(`cfg(windows)` 분기, `WS_EX_NOACTIVATE` 녹음 알약, [D-31](d-31-hotkeys-paste-behavior.md)의 기본 녹음 키 등)와 설계 문서의 Windows 동작 설계는 지우지 않는다. 확인·완료 조건에서만 뺀다. 이 항목은 사용자 결정이 아니라 작업을 나눈 코디네이터의 판단이다.
 - CI의 Windows 잡은 링크하지 않는 검사만 한다: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`. `cargo test`와 링크는 Windows 지원 단계에서 다시 켠다. Vulkan SDK 설치 단계는 남긴다(빌드 스크립트가 쓴다). 이 항목은 사용자 결정이 아니라 작업을 나눈 코디네이터의 판단이다.
-- 그러므로 1~9단계에서 만드는 코드도 Windows에서 컴파일은 되어야 한다. macOS 전용 구현은 `cfg(target_os = "macos")`로 가르고, Windows 쪽을 구현하지 않더라도 컴파일되는 형태로 둔다.
+- 그러므로 1~9단계에서 만드는 코드도 Windows에서 컴파일은 되어야 한다. macOS 전용 구현은 `cfg(target_os = "macos")`로 가르고, Windows 쪽을 구현하지 않더라도 컴파일되는 형태로 둔다. 이 항목도 위 CI 항목에서 나온 코디네이터의 판단이다.
 
 ## 근거
 

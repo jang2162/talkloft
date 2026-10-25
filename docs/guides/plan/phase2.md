@@ -184,13 +184,13 @@ MVP부터 핵심 로직을 Tauri와 독립된 코어 크레이트로 만들어 �
 
 1. 코어 확장: MVP의 코어 크레이트에 동기화 클라이언트를 더하고 UniFFI 바인딩을 만들어, MVP 평가 세트로 데스크톱과 모바일 결과가 같은지 확인한다.
 2. 제공자 확장: MVP의 LLM 제공자(로컬·프론티어 API)에 클라우드 STT API와 셀프 호스팅 서버를 더하고, 라우팅·폴백을 플랫폼 공통 코어로 옮긴다.
-3. 데스크톱 배포판: Tauri 앱으로 macOS·Windows 설치 파일, 설정 UI, 키 보안 저장소 연동.
+3. 데스크톱 배포판: Tauri 앱으로 macOS 설치 파일, 설정 UI, 키 보안 저장소 연동. Windows 설치 파일은 아래 Windows 지원과 함께 낸다.
 4. 동기화 서버와 모델 릴레이: 동기화 서버(Docker 이미지, 계정·초대, QR 기기 연결, 종단간 암호화 동기화)를 먼저 만든다. 추론 서버는 Ollama·LM Studio·whisper 서버 주소를 등록해 연결하고, 모델 릴레이(통합 처리 조율, 인증, 라우팅·폴백)는 그다음 선택 단계로 만든다.
 5. Android IME: 서버·API 제공자 기본, 소형 로컬 STT 선택.
 6. iOS 키보드: 본 앱 녹음 흐름 프로토타입 검증 후 본 개발.
 7. 다국어 언어 팩: 한국어·영어 팩을 기준 형식으로 공개하고 기여 가이드 작성.
 
-Windows 데스크톱 지원도 2단계에서 한다([D-40](../../adr/d-40-defer-windows-support.md)). 모바일 앱(Android IME, iOS 키보드)과 함께 하고, 데스크톱 배포판의 Windows 설치 파일은 그 뒤에 낸다. 할 일은 D-40 「확인할 것」에 있다: CI의 Windows 링크와 시험, Windows 수동 확인, Vulkan 기본과 CUDA 비교, Windows 기본 녹음 키(D-31), 평가 세트로 macOS와 결과 비교.
+Windows 데스크톱 지원도 2단계에서 한다([D-40](../../adr/d-40-defer-windows-support.md)). 모바일 앱(Android IME, iOS 키보드)과 함께 하고, 데스크톱 배포판의 Windows 설치 파일도 Windows 지원과 함께 낸다. 할 일은 D-40 「확인할 것」에 있다: CI의 Windows 링크와 시험, Windows 수동 확인, Vulkan 기본과 CUDA 비교, Windows 기본 녹음 키(D-31), 평가 세트로 macOS와 결과 비교.
 
 MVP에서 미리 준비할 것 (나중에 다시 만들지 않도록). 모두 설계에 반영했다:
 

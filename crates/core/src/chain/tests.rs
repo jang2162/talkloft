@@ -370,6 +370,52 @@ async fn cancel_does_not_wait_for_provider_that_ignores_it() {
     assert_eq!(start.elapsed(), ms(100));
 }
 
+/// 응답과 취소가 같은 깨움에 함께 준비되면 취소가 이긴다(`select!` 의 `biased`). `biased` 가 없으면
+/// `select!` 가 가지를 무작위로 골라 반쯤은 응답이 이기므로, 여러 번 돌려 한 번이라도 지면 깨진다.
+#[tokio::test(start_paused = true)]
+async fn cancel_wins_when_ready_with_the_response() {
+    /// 응답 직전에 바깥 취소를 켜고 한 번 양보한다. 다시 깨어날 때는 취소와 응답이 둘 다 준비돼 있다.
+    struct CancelsThenAnswers(CancelToken);
+    #[async_trait::async_trait]
+    impl LlmProvider for CancelsThenAnswers {
+        fn id(&self) -> &str {
+            "racer"
+        }
+        fn capabilities(&self) -> crate::llm::LlmCapabilities {
+            Default::default()
+        }
+        fn request_params(&self, _: &LlmRequest) -> Option<serde_json::Value> {
+            None
+        }
+        async fn complete(
+            &self,
+            _: LlmRequest,
+            _: CancelToken,
+        ) -> Result<LlmResult, ProviderError> {
+            tokio::time::sleep(ms(100)).await;
+            self.0.cancel();
+            tokio::task::yield_now().await;
+            Ok(LlmResult {
+                text: "응답".into(),
+                model: "racer-model".into(),
+                input_tokens: None,
+                output_tokens: None,
+                elapsed: ms(100),
+            })
+        }
+    }
+    for _ in 0..64 {
+        let cancel = CancelToken::new();
+        let provider = Arc::new(CancelsThenAnswers(cancel.clone()));
+        let chain = LlmChain::new(vec![ChainEntry::new(provider, None)], ms(3500));
+        let out = chain
+            .run(&req(), "raw".into(), Instant::now(), &cancel)
+            .await;
+        assert!(matches!(out.output, LlmOutput::Cancelled));
+        assert_eq!(kinds(&out.attempts), vec![("racer", "cancelled", 100)]);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn cancelled_before_start_calls_nobody() {
     let a = FakeLlm::new("a", vec![Step::ok("x", 10)]);

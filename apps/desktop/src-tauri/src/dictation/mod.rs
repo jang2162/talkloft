@@ -478,9 +478,15 @@ impl Dictation {
             });
         }
         let this = Arc::clone(self);
+        let unsettled = SettleIfUnfinished {
+            dictation: Arc::clone(self),
+            id: Some(job.id),
+        };
         tokio::spawn(async move {
             let output = finishing.await;
-            this.process(job, output).await
+            let processed = this.process(job, output).await;
+            unsettled.finished();
+            processed
         })
     }
 
@@ -794,6 +800,29 @@ impl Dictation {
 
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// 처리 작업이 `settle` 에 닿지 못하고 끝나면(패닉) 그 발화를 정리한다. 안 그러면 처리 중으로 남아 `retry_last` 가
+/// 앱을 다시 켤 때까지 무시되고 단축키가 바쁨으로 남는다. 알림은 띄우지 않는다(무엇이 잘못됐는지 모른다).
+struct SettleIfUnfinished {
+    dictation: Arc<Dictation>,
+    id: Option<UtteranceId>,
+}
+
+impl SettleIfUnfinished {
+    /// 처리가 끝까지 갔다(`process` 가 이미 `settle` 했다).
+    fn finished(mut self) {
+        self.id = None;
+    }
+}
+
+impl Drop for SettleIfUnfinished {
+    fn drop(&mut self) {
+        if let Some(id) = self.id.take() {
+            tracing::warn!(utterance = %id, "dictation processing ended without settling");
+            self.dictation.settle(id, None);
+        }
     }
 }
 

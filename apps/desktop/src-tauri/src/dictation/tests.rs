@@ -380,6 +380,8 @@ impl HotkeyControl for FakeHotkeys {
 
 #[derive(Default)]
 struct FakeUi {
+    /// 켜면 다음 `finished` 가 패닉한다(처리 작업이 `settle` 앞에서 패닉하는 경우).
+    panic_on_finished: AtomicBool,
     pills: Mutex<Vec<PillState>>,
     finished: Mutex<Vec<DictationFinished>>,
     editors: Mutex<Vec<(UtteranceId, EditSource)>>,
@@ -401,6 +403,9 @@ impl UiEvents for FakeUi {
     fn levels(&self, _levels: Vec<f32>) {}
 
     fn finished(&self, finished: DictationFinished) {
+        if self.panic_on_finished.swap(false, Ordering::SeqCst) {
+            panic!("injected panic before settling");
+        }
         self.finished.lock().unwrap().push(finished);
     }
 
@@ -1176,6 +1181,22 @@ async fn retry_pressed_again_while_processing_is_ignored() {
         .await
         .unwrap();
     assert_eq!(rig.recorder.replays.lock().unwrap().len(), 2);
+}
+
+/// 처리 작업이 패닉해도 그 재시도를 처리 중으로 남기지 않는다: 다음 `retry_last` 가 무시되지 않고, 단축키 바쁨이 풀린다.
+#[tokio::test]
+async fn a_retry_that_panics_does_not_block_the_next_one() {
+    let rig = rig(FakeSttSource::new(&["a"]), FakeOutput::new(vec![slack()]));
+    rig.dictate().await;
+    rig.ui.panic_on_finished.store(true, Ordering::SeqCst);
+    let panicked = rig.retry().expect("retry starts processing").await;
+    assert!(panicked.unwrap_err().is_panic());
+    assert_eq!(rig.hotkeys.busy.lock().unwrap().last(), Some(&false));
+
+    rig.retry()
+        .expect("the next retry is not ignored")
+        .await
+        .unwrap();
 }
 
 /// 원래 프로필(Slack 의 앱 매칭으로 고른 `messenger`)을 지킨다. 붙여넣을 앱은 누른 순간 앞에 있던 앱(메일)이고,

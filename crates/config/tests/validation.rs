@@ -650,10 +650,62 @@ fn secrets_pasted_as_map_keys_are_masked_in_reference_errors() {
         assert!(warning.location.is_some(), "{warning}");
     }
     // 낱말을 이은 제공자 ID 는 그대로 보인다.
-    let id = "openrouter-claude-sonnet-4-5-20250929";
-    let text = format!("version: 1\nstt:\n  default: {id}\n");
-    let found = errors(&sources(&text, MINIMAL));
-    assert!(found.iter().any(|e| e.message.contains(id)), "{found:#?}");
+    for id in [
+        "openrouter-claude-sonnet-4-5-20250929",
+        "openrouter-qwen2.5-coder-32b-instruct",
+        "anthropic-claude-3.5-sonnet-20241022",
+    ] {
+        let text = format!("version: 1\nstt:\n  default: {id}\n");
+        let found = errors(&sources(&text, MINIMAL));
+        assert!(found.iter().any(|e| e.message.contains(id)), "{found:#?}");
+    }
+}
+
+#[test]
+fn tokens_split_by_separators_are_still_masked() {
+    // 알려진 접두사가 없어도 `-`·`_`·`.`로 끊긴 무작위 토큰은 가린다. 경로(모르는 키)와 문구(참조 오류) 둘 다다.
+    for leak in [
+        "Ab3dEf6hIj9kLm2n-Op5qRs8tUv1wXy4z",
+        "Ab3dEf6hIj9kLm2n_Op5qRs8tUv1wXy4z",
+        "Ab3dEf6hIj9kLm2n.Op5qRs8tUv1wXy4z",
+        "sk-proj-Ab3dEf6hIj9kLm2n",
+    ] {
+        let found = warnings(&sources(&format!("version: 1\n{leak}: 1\n"), MINIMAL));
+        assert!(!found.is_empty(), "{leak}");
+        for warning in &found {
+            let shown = warning.to_string();
+            assert!(!shown.contains("Ab3dEf6h"), "{shown}");
+            assert!(!shown.contains("Op5qRs8t"), "{shown}");
+        }
+        let text = format!("version: 1\nstt:\n  default: {leak}\n");
+        let found = errors(&sources(&text, MINIMAL));
+        assert!(!found.is_empty(), "{leak}");
+        for error in &found {
+            let shown = error.to_string();
+            assert!(!shown.contains("Ab3dEf6h"), "{shown}");
+            assert!(!shown.contains("Op5qRs8t"), "{shown}");
+        }
+    }
+}
+
+#[test]
+fn yaml_parse_errors_mask_secret_like_keys() {
+    // 같은 키를 두 번 쓰면 파싱 단계 오류가 그 키를 경로에 싣는다. 검증 진단과 같이 가린다.
+    for leak in [
+        "sk-ant-api03-LEAK7abcdefghijklmnop",
+        "Ab3dEf6hIj9kLm2n-Op5qRs8tUv1wXy4z",
+    ] {
+        let price = "{ input_per_mtok: 1, output_per_mtok: 1 }";
+        let text =
+            format!("version: 1\nstats:\n  prices:\n    {leak}: {price}\n    {leak}: {price}\n");
+        let found = errors(&sources(&text, MINIMAL));
+        assert_eq!(found.len(), 1, "{found:#?}");
+        let shown = found[0].to_string();
+        assert!(shown.contains("같은 키"), "{shown}");
+        assert!(!shown.contains("LEAK7"), "{shown}");
+        assert!(!shown.contains("Op5qRs8t"), "{shown}");
+        assert!(found[0].location.is_some(), "{shown}");
+    }
 }
 
 // --- dictionary.yaml -----------------------------------------------------------

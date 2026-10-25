@@ -70,13 +70,14 @@ pub(crate) fn read_typed<T: DeserializeOwned>(
     path: &Path,
     text: &str,
 ) -> Result<ParsedFile<T>, Vec<Diagnostic>> {
+    // 파싱 오류(같은 키 두 번 등)도 경로에 키가 든다. 검증 진단과 같이 가린다.
     let document = yaml::parse(text).map_err(|error| {
         vec![Diagnostic {
             severity: Severity::Error,
             file: path.to_path_buf(),
             location: error.location,
-            path: error.path,
-            message: error.message,
+            path: mask_secret_like_keys(&error.path),
+            message: mask_secret_like_words(&error.message),
         }]
     })?;
     let context = FileContext {
@@ -203,9 +204,9 @@ fn mask_secret_like_keys(path: &KeyPath) -> KeyPath {
         })
 }
 
-/// 문구 속 낱말(영숫자·`_`·`-`가 이어진 것) 중 비밀처럼 보이는 것을 가린다.
+/// 문구 속 낱말(영숫자·`_`·`-`·`.`가 이어진 것) 중 비밀처럼 보이는 것을 가린다.
 fn mask_secret_like_words(message: &str) -> String {
-    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    let is_word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
     let mut out = String::with_capacity(message.len());
     let mut rest = message;
     while let Some(start) = rest.find(is_word) {
@@ -224,8 +225,9 @@ fn mask_secret_like_words(message: &str) -> String {
     out
 }
 
-/// 알려진 키 접두사(`sk-` 등), UUID, 또는 공백 없이 글자와 숫자가 섞인 24자 이상의 토큰. 토큰은 `_`·`-` 없이 이어진
-/// 영숫자가 20자 이상이어야 한다 — `anthropic-claude-sonnet-4-5-20250929` 같은 낱말을 이은 제공자 ID 는 가리지 않는다.
+/// 알려진 키 접두사(`sk-` 등), UUID, 또는 공백 없이 글자와 숫자가 섞인 24자 이상의 토큰. 토큰 중 `_`·`-`·`.`로 나눈
+/// 조각이 모두 낱말처럼 보이는 것만 뺀다 — `anthropic-claude-sonnet-4-5-20250929` 같은 제공자 ID 를 살리려는 것이다.
+/// 무작위 토큰은 `-`로 끊겨 있어도 글자·숫자가 뒤섞인 긴 조각이 남으므로 가려진다. 헷갈리면 가리는 쪽이다.
 fn looks_like_secret(key: &str) -> bool {
     let groups: Vec<&str> = key.split('-').collect();
     if groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12])
@@ -246,16 +248,34 @@ fn looks_like_secret(key: &str) -> bool {
         "AIza",
         "hf_",
     ];
-    if PREFIXES.iter().any(|prefix| key.starts_with(prefix)) {
+    // 경로를 이은 낱말(`stats.prices.sk-…`)도 조각마다 접두사를 본다.
+    if key
+        .split('.')
+        .any(|part| PREFIXES.iter().any(|prefix| part.starts_with(prefix)))
+    {
         return true;
     }
     key.chars().count() >= 24
         && key
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
         && key.chars().any(|c| c.is_ascii_digit())
         && key.chars().any(|c| c.is_ascii_alphabetic())
-        && key.split(['_', '-']).any(|run| run.len() >= 20)
+        && !key.split(['_', '-', '.']).all(is_wordlike_piece)
+}
+
+/// 제공자 ID 의 조각처럼 보이는가: 글자만, 숫자만, 4자 이하(`4o`·`8x7b`), 또는 8자 이하에 글자·숫자가 한 번만
+/// 바뀌는 것(`api03`·`qwen2`·`llama3`).
+fn is_wordlike_piece(piece: &str) -> bool {
+    let changes = piece
+        .as_bytes()
+        .windows(2)
+        .filter(|pair| pair[0].is_ascii_digit() != pair[1].is_ascii_digit())
+        .count();
+    piece.bytes().all(|b| b.is_ascii_alphabetic())
+        || piece.bytes().all(|b| b.is_ascii_digit())
+        || piece.len() <= 4
+        || (piece.len() <= 8 && changes <= 1)
 }
 
 fn check_version(context: &FileContext, value: &Value) -> Result<u32, Vec<Diagnostic>> {

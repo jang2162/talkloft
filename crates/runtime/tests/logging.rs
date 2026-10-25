@@ -411,6 +411,17 @@ fn ort_is_capped_at_warn_unless_directives_name_it() {
         "{log}"
     );
     assert!(log.contains("ort-warn"), "{log}");
+    // 숫자로 쓴 전역 수준(`tracing` 은 0=off … 5=trace 로 읽는다)도 같다.
+    let log = run("env-4", LogLevel::Info, Some("4"));
+    assert!(
+        log.contains("core-debug") && !log.contains("ort-info") && log.contains("ort-warn"),
+        "{log}"
+    );
+    let log = run("env-1", LogLevel::Info, Some("1"));
+    assert!(
+        !log.contains("ort-warn") && !log.contains("plain-info"),
+        "{log}"
+    );
     let log = run("env-ort", LogLevel::Info, Some("warn,ort=info"));
     assert!(
         log.contains("ort-info") && !log.contains("plain-info"),

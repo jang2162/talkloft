@@ -269,8 +269,11 @@ fn filter(level: LogLevel, directives: Option<&str>, warnings: &mut Vec<String>)
     EnvFilter::new(with_quiet_targets(level, Some(level)))
 }
 
-/// `EnvFilter` 의 수준 이름을 남기는 정도로. `off` 가 가장 적다.
+/// `EnvFilter` 의 수준 이름을 남기는 정도로. `off` 가 가장 적다. `tracing` 처럼 숫자 0(`off`)~5(`trace`)도 읽는다.
 fn level_rank(name: &str) -> Option<u8> {
+    if let Ok(rank) = name.parse::<usize>() {
+        return u8::try_from(rank).ok().filter(|rank| *rank <= 5);
+    }
     ["off", "error", "warn", "info", "debug", "trace"]
         .iter()
         .position(|l| l.eq_ignore_ascii_case(name))

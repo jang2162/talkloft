@@ -1103,6 +1103,34 @@ fn record_db_failed_upgrade_keeps_the_backup_and_rolls_back() {
     assert_eq!(store.get_utterance(&utterance.id).unwrap(), Some(utterance));
 }
 
+/// 기록 DB도 설정 DB와 같다(D-41): 원본이 그대로면 실패한 판 올리기를 몇 번 거듭해도 백업은 하나다.
+#[test]
+fn record_db_repeated_failed_upgrades_reuse_the_backup_until_the_db_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = closed_file_store(dir.path());
+    let broken = rusqlite_migration::Migrations::new(vec![
+        rusqlite_migration::M::up(include_str!("migrations/0001_init.sql")),
+        rusqlite_migration::M::up("ALTER TABLE no_such_table ADD COLUMN note TEXT;"),
+    ]);
+    let backups = || {
+        file_names(dir.path())
+            .into_iter()
+            .filter(|n| n.contains(".bak-"))
+            .collect::<Vec<_>>()
+    };
+
+    for _ in 0..3 {
+        assert!(Store::open_with(&path, &broken, 2).is_err());
+    }
+    assert_eq!(backups(), ["talkloft.db.bak-1"]);
+
+    let store = Store::open(&path).unwrap();
+    store.register_device("another").unwrap();
+    drop(store);
+    assert!(Store::open_with(&path, &broken, 2).is_err());
+    assert_eq!(backups(), ["talkloft.db.bak-1", "talkloft.db.bak-1-2"]);
+}
+
 /// 백업에 실패하면 판을 올리지 않는다(distribution.md 「버전과 호환」). 백업 자리를 없는 폴더를 가리키는 심볼릭
 /// 링크로 막는다 — `exists()` 는 링크를 따라가 빈 자리로 보고, `VACUUM INTO` 는 그 링크로 파일을 만들지 못한다.
 #[cfg(unix)]

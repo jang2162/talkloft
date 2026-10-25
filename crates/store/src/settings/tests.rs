@@ -198,6 +198,56 @@ fn backup_does_not_overwrite_an_earlier_one() {
     assert!(dir.path().join("settings.db.bak-1-2").exists());
 }
 
+/// 판 올리기가 계속 실패해도 원본이 그대로면 백업이 하나뿐이다(D-41). 원본이 바뀌면 다음 실패 때 새로 만든다.
+#[test]
+fn repeated_failed_upgrades_reuse_the_backup_until_the_db_changes() {
+    let (dir, path) = temp();
+    let mut v1 = SettingsStore::open(&path).unwrap();
+    put_term(&mut v1, device(), "Kubernetes", "V");
+    drop(v1);
+    let broken = two_versions("ALTER TABLE no_such_table ADD COLUMN x TEXT;");
+    let backups = || {
+        let mut names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.contains(".bak-"))
+            .collect();
+        names.sort();
+        names
+    };
+
+    assert!(open_app(&path, &broken, 2).is_err());
+    let first = file_bytes(&dir.path().join("settings.db.bak-1"));
+    assert!(open_app(&path, &broken, 2).is_err());
+    assert!(open_app(&path, &broken, 2).is_err());
+    assert_eq!(
+        backups(),
+        ["settings.db.bak-1"],
+        "same content, no new backup"
+    );
+    assert_eq!(file_bytes(&dir.path().join("settings.db.bak-1")), first);
+
+    // 이 판을 아는 실행 파일(이전 버전 앱)이 그사이에 썼다. 커밋이 아직 WAL 에만 있어도 바뀐 것으로 본다.
+    let mut v1 = SettingsStore::open(&path).unwrap();
+    put_term(&mut v1, device(), "Terraform", "V");
+    v1.conn
+        .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .unwrap();
+    drop(v1);
+    assert!(open_app(&path, &broken, 2).is_err());
+    assert_eq!(backups(), ["settings.db.bak-1", "settings.db.bak-1-2"]);
+    let newer = Connection::open(dir.path().join("settings.db.bak-1-2")).unwrap();
+    let count: i64 = newer
+        .query_row("SELECT count(*) FROM vocabulary_term", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 2);
+    drop(newer);
+
+    // 비교는 백업 옆에 파일을 남기지 않는다.
+    assert!(open_app(&path, &broken, 2).is_err());
+    assert_eq!(backups(), ["settings.db.bak-1", "settings.db.bak-1-2"]);
+}
+
 #[test]
 fn fresh_db_is_not_backed_up() {
     let (dir, path) = temp();

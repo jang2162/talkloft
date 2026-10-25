@@ -1,6 +1,6 @@
 # D-25 배포: 서명, 설치 파일, 업데이트
 
-- 상태: 확정 (2026-10-10). 공개 배포는 나중, Apple Developer Program은 아직 미가입. [D-32](d-32-dev-build-silero.md)에서 보완(개발 빌드 식별자)
+- 상태: 확정 (2026-10-10). 공개 배포는 나중, Apple Developer Program은 아직 미가입. [D-32](d-32-dev-build-silero.md)에서 보완(개발 빌드 식별자), [D-41](d-41-reuse-unchanged-upgrade-backup.md)에서 보완(내용이 그대로인 DB의 판 올리기 전 백업)
 - 설계: [docs/guides/design/distribution.md](../guides/design/distribution.md)
 
 ## 결정

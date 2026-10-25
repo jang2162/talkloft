@@ -627,8 +627,35 @@ mod tests {
         assert!(reload.load(Ordering::SeqCst));
     }
 
-    /// 이 스레드의 `info` 이상 로그를 모은다. 돌려준 함수가 지금까지 모은 글을 낸다.
-    fn capture_logs() -> (tracing::subscriber::DefaultGuard, impl Fn() -> String) {
+    const LOG_CHILD_ENV: &str = "TALKLOFT_ENGINE_LOG_CHILD";
+
+    /// 로그를 보는 시험의 몸통 `child`(ignored)를 이 시험 바이너리의 자식 프로세스로 돌린다(runtime `settings/tests.rs`
+    /// 와 같은 방식). 범위 구독자(`set_default`)로 보면, 병렬로 도는 다른 시험이 구독자 없이 같은 로그 자리를 먼저
+    /// 지날 때 tracing 이 그 자리를 「받는 구독자 없음」으로 기억해 두어 줄이 가끔 빠진다.
+    fn run_log_child(child: &str) {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                child,
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(LOG_CHILD_ENV, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains(&format!("test {child} ... ok")),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// 자식 프로세스에서 `info` 이상 로그를 전역 구독자로 모은다. 돌려준 함수가 지금까지 모은 글을 낸다.
+    /// 자식이 아니면(그냥 `--ignored` 로 돈 것) `None` 이다.
+    fn capture_logs() -> Option<impl Fn() -> String> {
+        std::env::var_os(LOG_CHILD_ENV)?;
         #[derive(Clone, Default)]
         struct Buf(Arc<std::sync::Mutex<Vec<u8>>>);
         impl std::io::Write for Buf {
@@ -646,16 +673,22 @@ mod tests {
             .with_ansi(false)
             .with_writer(move || writer.clone())
             .finish();
-        let guard = tracing::subscriber::set_default(subscriber);
-        (guard, move || {
-            String::from_utf8(buf.0.lock().unwrap().clone()).unwrap()
-        })
+        tracing::subscriber::set_global_default(subscriber).unwrap();
+        Some(move || String::from_utf8(buf.0.lock().unwrap().clone()).unwrap())
     }
 
     /// 다시 올린 뒤 준비 운전에 든 시간을 남긴다(처음 올릴 때처럼). 그만큼 그 발화가 늦어진다.
     #[test]
     fn the_reload_warm_up_time_is_logged() {
-        let (_guard, logs) = capture_logs();
+        run_log_child("stt::tests::the_reload_warm_up_time_is_logged_child");
+    }
+
+    #[test]
+    #[ignore = "자식 프로세스 전용: the_reload_warm_up_time_is_logged 가 띄운다"]
+    fn the_reload_warm_up_time_is_logged_child() {
+        let Some(logs) = capture_logs() else {
+            return;
+        };
 
         let calls = Calls::default();
         let reload = AtomicBool::new(true);
@@ -674,7 +707,15 @@ mod tests {
     /// D-42: 받지 않는 필드는 모델을 올릴 때 `info` 한 번. 다 받는 모델은 남기지 않는다.
     #[test]
     fn unused_request_fields_are_logged_once_at_load() {
-        let (_guard, logs) = capture_logs();
+        run_log_child("stt::tests::unused_request_fields_are_logged_once_at_load_child");
+    }
+
+    #[test]
+    #[ignore = "자식 프로세스 전용: unused_request_fields_are_logged_once_at_load 가 띄운다"]
+    fn unused_request_fields_are_logged_once_at_load_child() {
+        let Some(logs) = capture_logs() else {
+            return;
+        };
         log_unused_fields("whisper-small", stt_capabilities("whisper", true, true));
         log_unused_fields("qwen3-asr", stt_capabilities("qwen3_asr", true, true));
         let logs = logs();

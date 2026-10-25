@@ -330,8 +330,35 @@ mod tests {
         }
     }
 
-    /// 이 스레드의 로그를 모은다. 돌려준 함수가 지금까지 모은 글을 낸다.
-    fn capture_logs() -> (tracing::subscriber::DefaultGuard, impl Fn() -> String) {
+    const LOG_CHILD_ENV: &str = "TALKLOFT_AUDIO_LOG_CHILD";
+
+    /// 로그를 보는 시험의 몸통 `child`(ignored)를 이 시험 바이너리의 자식 프로세스로 돌린다(runtime `settings/tests.rs`
+    /// 와 같은 방식). 범위 구독자(`set_default`)로 보면, 병렬로 도는 다른 시험이 구독자 없이 같은 로그 자리를 먼저
+    /// 지날 때 tracing 이 그 자리를 「받는 구독자 없음」으로 기억해 두어 줄이 가끔 빠진다.
+    fn run_log_child(child: &str) {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                child,
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(LOG_CHILD_ENV, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains(&format!("test {child} ... ok")),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// 자식 프로세스에서 로그를 전역 구독자로 모은다. 돌려준 함수가 지금까지 모은 글을 낸다.
+    /// 자식이 아니면(그냥 `--ignored` 로 돈 것) `None` 이다.
+    fn capture_logs() -> Option<impl Fn() -> String> {
+        std::env::var_os(LOG_CHILD_ENV)?;
         #[derive(Clone, Default)]
         struct Buf(Arc<std::sync::Mutex<Vec<u8>>>);
         impl std::io::Write for Buf {
@@ -350,16 +377,22 @@ mod tests {
             .with_ansi(false)
             .with_writer(move || writer.clone())
             .finish();
-        let guard = tracing::subscriber::set_default(subscriber);
-        (guard, move || {
-            String::from_utf8(buf.0.lock().unwrap().clone()).unwrap()
-        })
+        tracing::subscriber::set_global_default(subscriber).unwrap();
+        Some(move || String::from_utf8(buf.0.lock().unwrap().clone()).unwrap())
     }
 
     /// VAD 가 판정하지 못한 프레임은 말소리로 넘기고, 첫 오류와 녹음 끝의 합계만 기록한다.
     #[test]
     fn vad_errors_are_logged_once_and_counted_at_stop() {
-        let (_guard, logs) = capture_logs();
+        run_log_child("segment::tests::vad_errors_are_logged_once_and_counted_at_stop_child");
+    }
+
+    #[test]
+    #[ignore = "자식 프로세스 전용: vad_errors_are_logged_once_and_counted_at_stop 이 띄운다"]
+    fn vad_errors_are_logged_once_and_counted_at_stop_child() {
+        let Some(logs) = capture_logs() else {
+            return;
+        };
         // 프레임 20~22(600~690 ms)는 무음 속이다. 실패한 프레임은 말소리로 넘어가 짧은 조각이 된다.
         let inner = FailsOn {
             frames: 20..23,

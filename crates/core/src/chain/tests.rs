@@ -598,9 +598,41 @@ async fn stt_drops_fields_the_provider_cannot_take() {
     assert_eq!(full_req.context_prompt.unwrap().expose(), "앞 조각");
 }
 
+const DROPPED_CHILD: &str = "chain::tests::dropped_fields_are_logged_at_debug_child";
+const LOG_CHILD_ENV: &str = "TALKLOFT_CHAIN_LOG_CHILD";
+
 /// 받지 않는 필드를 버리는 것은 조각마다 생기는 정상 동작이라 `debug` 다(D-42). 경고로 쌓지 않는다.
+///
+/// 로그는 이 시험 바이너리를 자식 프로세스로 다시 띄워 전역 구독자로 본다(runtime `settings/tests.rs` 와 같은 방식).
+/// 범위 구독자(`set_default`)로 보면, 병렬로 도는 `stt_drops_fields_the_provider_cannot_take` 가 구독자 없이 같은
+/// `debug!` 자리를 먼저 지날 때 tracing 이 그 자리를 「받는 구독자 없음」으로 기억해 두어 줄이 가끔 빠진다.
+#[test]
+fn dropped_fields_are_logged_at_debug() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            DROPPED_CHILD,
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(LOG_CHILD_ENV, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains(&format!("test {DROPPED_CHILD} ... ok")),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[tokio::test(start_paused = true)]
-async fn dropped_fields_are_logged_at_debug() {
+#[ignore = "자식 프로세스 전용: dropped_fields_are_logged_at_debug 가 띄운다"]
+async fn dropped_fields_are_logged_at_debug_child() {
+    if std::env::var_os(LOG_CHILD_ENV).is_none() {
+        return;
+    }
     #[derive(Clone, Default)]
     struct Buf(Arc<std::sync::Mutex<Vec<u8>>>);
     impl std::io::Write for Buf {
@@ -619,7 +651,7 @@ async fn dropped_fields_are_logged_at_debug() {
         .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    tracing::subscriber::set_global_default(subscriber).unwrap();
 
     let plain = FakeStt::with_caps("plain", vec![Step::ok("x", 1)], Default::default());
     let chain = SttChain::new(vec![stt_entry(&plain, None)]);

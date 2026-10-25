@@ -6,7 +6,9 @@ import {
   historyStatus,
   keyLabel,
   modeLabel,
+  noticeText,
   noticeTone,
+  notReadyText,
   pillNoticeText,
   saveMessage,
   todoText,
@@ -36,7 +38,7 @@ test("앞 발화의 알림은 그렇다고 밝힌다", () => {
 test("알림 색: 클립보드는 주의, 입력 실패는 오류, 기록 없음은 안내", () => {
   assert.equal(noticeTone({ kind: "clipboard_only", reason: "paste_failed" }), "warn");
   assert.equal(noticeTone({ kind: "insert_failed" }), "error");
-  assert.equal(noticeTone({ kind: "not_ready", detail: "x" }), "error");
+  assert.equal(noticeTone({ kind: "not_ready", reason: { kind: "model_failed" } }), "error");
   assert.equal(noticeTone({ kind: "no_history" }), "info");
 });
 
@@ -82,4 +84,29 @@ test("설정을 읽지 못함은 사유의 종류와 함께 할 일로 보인다
     todoText({ kind: "settings_unreadable", label: "더 새 판" }),
     "설정을 읽지 못해 받아쓰기를 시작하지 않았어요(더 새 판)",
   );
+});
+
+test("녹음할 수 없는 까닭은 「~어요」체 문구로, Rust 오류 문장 없이", () => {
+  assert.equal(
+    noticeText({ kind: "not_ready", reason: { kind: "model_missing", model: "whisper-small" } }),
+    "녹음할 수 없어요: STT 모델(whisper-small)을 아직 받지 않았어요",
+  );
+  assert.equal(
+    noticeText({ kind: "not_ready", reason: { kind: "no_microphone" } }),
+    "녹음할 수 없어요: 마이크를 찾지 못했어요",
+  );
+  const kinds = [
+    "model_downloading",
+    "model_loading",
+    "model_failed",
+    "no_microphone",
+    "microphone_denied",
+    "microphone_failed",
+    "vad_failed",
+  ] as const;
+  for (const kind of kinds) {
+    const text = notReadyText({ kind });
+    assert.match(text, /요$/, kind);
+    assert.doesNotMatch(text, /다$/, kind);
+  }
 });

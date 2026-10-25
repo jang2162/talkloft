@@ -25,7 +25,7 @@ use tokio::sync::Notify;
 
 use super::*;
 use crate::events::{
-    EditSource, Notice, PillState, PillTranscriptChanged, ProfilePick, RecordStyle,
+    EditSource, NotReadyReason, Notice, PillState, PillTranscriptChanged, ProfilePick, RecordStyle,
 };
 use crate::history;
 
@@ -128,9 +128,12 @@ struct FakeRecorder {
 }
 
 impl Recorder for FakeRecorder {
-    fn start(&self, _levels: LevelCallback) -> Result<Arc<dyn Recording>, String> {
+    fn start(&self, _levels: LevelCallback) -> Result<Arc<dyn Recording>, NotStarted> {
         if self.fail.load(Ordering::SeqCst) {
-            return Err("no microphone".into());
+            return Err(NotStarted {
+                reason: NotReadyReason::NoMicrophone,
+                detail: "no input device found".into(),
+            });
         }
         let n = self.sources.lock().unwrap().len();
         let source = FakeSource::with(2, Some("Fake Mic".into()), recorded_pcm(n as f32 + 0.25));
@@ -146,9 +149,12 @@ impl Recorder for FakeRecorder {
         pcm: &[f32],
         input_device: Option<String>,
         vad: &VadConfig,
-    ) -> Result<Arc<dyn AudioSource>, String> {
+    ) -> Result<Arc<dyn AudioSource>, NotStarted> {
         if self.fail_replay.load(Ordering::SeqCst) {
-            return Err("vad model missing".into());
+            return Err(NotStarted {
+                reason: NotReadyReason::VadFailed,
+                detail: "vad model missing".into(),
+            });
         }
         self.replays.lock().unwrap().push(Replayed {
             pcm: pcm.to_vec(),
@@ -245,10 +251,15 @@ impl FakeSttSource {
 }
 
 impl SttSource for FakeSttSource {
-    fn chain(&self, provider: &str) -> Result<Arc<SttChain>, String> {
+    fn chain(&self, provider: &str) -> Result<Arc<SttChain>, NotStarted> {
         self.asked.lock().unwrap().push(provider.to_owned());
         if !self.ready.load(Ordering::SeqCst) {
-            return Err("model not downloaded".into());
+            return Err(NotStarted {
+                reason: NotReadyReason::ModelMissing {
+                    model: "whisper-small".into(),
+                },
+                detail: "model whisper-small not downloaded".into(),
+            });
         }
         let stt = Arc::new(FakeStt {
             words: Mutex::new(
@@ -824,13 +835,17 @@ async fn missing_model_does_not_start_recording() {
     );
     assert_eq!(rig.hotkeys.ended.load(Ordering::SeqCst), 1);
     assert!(rig.hotkeys.busy.lock().unwrap().is_empty());
-    assert!(matches!(
+    assert_eq!(
         rig.ui.pills.lock().unwrap().last(),
-        Some(PillState::Notice {
-            notice: Notice::NotReady { .. },
-            ..
+        Some(&PillState::Notice {
+            notice: Notice::NotReady {
+                reason: NotReadyReason::ModelMissing {
+                    model: "whisper-small".into()
+                }
+            },
+            earlier: false,
         })
-    ));
+    );
 }
 
 #[tokio::test]
@@ -840,6 +855,16 @@ async fn microphone_failure_does_not_leave_the_shortcut_stuck() {
     rig.dictation.handle(&record(CommandKind::Start));
     assert!(!rig.dictation.is_recording());
     assert_eq!(rig.hotkeys.ended.load(Ordering::SeqCst), 1);
+    // 알약에는 까닭만 간다. 오류 문장(`detail`)은 화면에 싣지 않는다.
+    assert_eq!(
+        rig.ui.pills.lock().unwrap().last(),
+        Some(&PillState::Notice {
+            notice: Notice::NotReady {
+                reason: NotReadyReason::NoMicrophone
+            },
+            earlier: false,
+        })
+    );
 }
 
 #[tokio::test]
@@ -1290,7 +1315,7 @@ async fn retry_that_cannot_start_tells_why_and_stays_idle() {
         rig.ui.pills.lock().unwrap().last(),
         Some(&PillState::Notice {
             notice: Notice::NotReady {
-                detail: "vad model missing".into()
+                reason: NotReadyReason::VadFailed
             },
             earlier: false,
         })

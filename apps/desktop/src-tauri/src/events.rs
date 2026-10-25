@@ -73,14 +73,37 @@ pub enum Notice {
     TranscriptionFailed,
     /// 받아쓴 것이 없다(무음).
     NothingHeard,
-    /// 녹음을 시작할 수 없다(모델 없음, 마이크 오류 등). 준비 상태에도 남는다.
-    NotReady { detail: String },
+    /// 녹음을 시작할 수 없다(모델 없음, 마이크 오류 등). 준비 상태에도 남는다. 문구는 화면이 `reason` 으로 고른다 —
+    /// Rust 오류 문장(「~다」체·영어)은 「~어요」체 화면 문구에 섞이므로 싣지 않고 로그에만 남긴다.
+    NotReady { reason: NotReadyReason },
     /// `paste_last`·`fix_last` 에 쓸 기록이 없다.
     NoHistory,
     /// `retry_last` 로 다시 처리할 오디오가 없다(앱을 다시 켰거나 녹음 중에 취소했다). 녹음 중에 누르면 알리지 않는다.
     NoRetryAudio,
     /// 1단계에 없는 단축키 동작(`edit_selection`).
     Unsupported { action: String },
+}
+
+/// [`Notice::NotReady`] 의 까닭.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NotReadyReason {
+    /// 이 STT 모델을 아직 받지 않았다.
+    ModelMissing { model: String },
+    /// STT 모델을 받는 중이다.
+    ModelDownloading,
+    /// STT 모델을 엔진에 올리는 중이다.
+    ModelLoading,
+    /// STT 모델을 쓸 수 없다(올리기·받기 실패, 설정 오류).
+    ModelFailed,
+    /// 입력 장치가 없다.
+    NoMicrophone,
+    /// 마이크 권한이 없다.
+    MicrophoneDenied,
+    /// 마이크를 열지 못했다.
+    MicrophoneFailed,
+    /// 음성 구간 감지(VAD)를 준비하지 못했다(Silero 모델 없음 등).
+    VadFailed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]

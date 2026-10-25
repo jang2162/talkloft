@@ -27,14 +27,22 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::events::{
-    ClipboardReason, DictationFinished, EditSource, Notice, PillProfile, PillState,
+    ClipboardReason, DictationFinished, EditSource, NotReadyReason, Notice, PillProfile, PillState,
     PillTranscriptChanged, ProfilePick, RecordStyle,
 };
 use crate::history;
 
 /// 마이크를 열고 녹음 하나를 시작한다. 실제 구현은 runtime 의 `open_capture` + audio 의 `RecordingSource`.
+/// 녹음·다시 처리를 시작하지 못했다. 화면에는 `reason` 만 가고(알약의 「녹음할 수 없어요」), `detail`(Rust 오류
+/// 문장)은 로그에만 남긴다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotStarted {
+    pub reason: NotReadyReason,
+    pub detail: String,
+}
+
 pub trait Recorder: Send + Sync {
-    fn start(&self, levels: LevelCallback) -> Result<Arc<dyn Recording>, String>;
+    fn start(&self, levels: LevelCallback) -> Result<Arc<dyn Recording>, NotStarted>;
     /// 메모리에 둔 녹음(16 kHz 모노)을 `vad` 설정으로 다시 잘라 조각으로 낸다(`retry_last`). 마이크는 열지 않는다.
     /// 블로킹이다(녹음 전체에 VAD 를 돈다). `input_device` 는 원래 녹음의 장치 이름이다.
     fn replay(
@@ -42,7 +50,7 @@ pub trait Recorder: Send + Sync {
         pcm: &[f32],
         input_device: Option<String>,
         vad: &VadConfig,
-    ) -> Result<Arc<dyn AudioSource>, String>;
+    ) -> Result<Arc<dyn AudioSource>, NotStarted>;
 }
 
 /// 녹음 하나. 조각을 내는 것에 더해, 멈추면서 녹음 전체를 돌려받을 수 있다(audio `RecordingSource::stop_and_take`).
@@ -54,7 +62,7 @@ pub trait Recording: AudioSource {
 
 /// 설정의 STT 제공자 이름으로 체인을 준다. 모델이 없어 녹음해도 전사할 수 없으면 `Err`(사유).
 pub trait SttSource: Send + Sync {
-    fn chain(&self, provider: &str) -> Result<Arc<SttChain>, String>;
+    fn chain(&self, provider: &str) -> Result<Arc<SttChain>, NotStarted>;
 }
 
 /// 포커스 앱 읽기와 입력. 블로킹이다(붙여넣기는 메인 스레드 작업과 앞 붙여넣기의 정산을 기다린다) — 흐름은
@@ -389,10 +397,10 @@ impl Dictation {
         });
         let (chain, source) = match started {
             Ok(started) => started,
-            Err(detail) => {
+            Err(NotStarted { reason, detail }) => {
                 tracing::warn!(provider, %detail, "recording not started");
                 self.ports.hotkeys.recording_ended();
-                self.notice(Notice::NotReady { detail });
+                self.notice(Notice::NotReady { reason });
                 return None;
             }
         };
@@ -553,9 +561,9 @@ impl Dictation {
         });
         let (chain, source) = match started {
             Ok(started) => started,
-            Err(detail) => {
+            Err(NotStarted { reason, detail }) => {
                 tracing::warn!(provider, %detail, "retry not started");
-                self.notice(Notice::NotReady { detail });
+                self.notice(Notice::NotReady { reason });
                 return None;
             }
         };

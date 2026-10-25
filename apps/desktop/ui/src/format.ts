@@ -1,4 +1,4 @@
-import type { ClipboardReason, Notice, TodoItem } from "./bindings";
+import type { ClipboardReason, Notice, NotReadyReason, TodoItem } from "./bindings";
 
 // 화면 문구와 표시를 정하는 순수 함수. `*.test.ts` 가 `node --test` 로 시험한다(값을 가져오는 import 는 `.ts` 를 붙인다).
 
@@ -32,6 +32,28 @@ const clipboardReasons: Record<ClipboardReason, string> = {
   paste_failed: "붙여넣지 못해 클립보드에만 남겼어요",
 };
 
+/** 녹음을 시작하지 못한 까닭. src-tauri 는 오류 문장 대신 이 코드를 보낸다(문장은 로그에만). */
+export function notReadyText(reason: NotReadyReason): string {
+  switch (reason.kind) {
+    case "model_missing":
+      return `STT 모델(${reason.model})을 아직 받지 않았어요`;
+    case "model_downloading":
+      return "STT 모델을 받는 중이에요";
+    case "model_loading":
+      return "STT 모델을 올리는 중이에요";
+    case "model_failed":
+      return "STT 모델을 쓸 수 없어요";
+    case "no_microphone":
+      return "마이크를 찾지 못했어요";
+    case "microphone_denied":
+      return "마이크 권한이 없어요";
+    case "microphone_failed":
+      return "마이크를 열지 못했어요";
+    case "vad_failed":
+      return "음성 구간 감지를 준비하지 못했어요";
+  }
+}
+
 export function noticeText(notice: Notice): string {
   switch (notice.kind) {
     case "clipboard_only":
@@ -43,7 +65,7 @@ export function noticeText(notice: Notice): string {
     case "nothing_heard":
       return "들린 말이 없어요";
     case "not_ready":
-      return `녹음할 수 없어요: ${notice.detail}`;
+      return `녹음할 수 없어요: ${notReadyText(notice.reason)}`;
     case "no_history":
       return "아직 기록이 없어요";
     case "no_retry_audio":

@@ -5,7 +5,7 @@
 //! 의 오류 문구(URL·입력 일부가 들어간다)는 옮기지 않는다(D-24).
 
 use reqwest::header::HeaderValue;
-use reqwest::{Client, RequestBuilder, StatusCode, Url};
+use reqwest::{Client, RequestBuilder, Response, StatusCode, Url};
 use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
 use talkloft_core::{CancelToken, ProviderError};
@@ -21,6 +21,11 @@ pub(crate) const ABNORMAL_STOP: &str = "abnormal stop";
 pub(crate) const MISSING_API_KEY: &str = "missing api key";
 const INVALID_API_KEY: &str = "invalid api key";
 const MALFORMED_RESPONSE: &str = "malformed response";
+const RESPONSE_TOO_LARGE: &str = "response too large";
+
+/// 성공 응답 본문을 이만큼까지만 읽는다. 정리 응답은 `max_output_tokens` 로 수 KB 안쪽이라 넉넉하다.
+/// 상한이 없으면 고장 난(또는 악의적인) 서버가 체인 타임아웃까지 메모리를 끝없이 채울 수 있다.
+const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const CONNECT_FAILED: &str = "connect failed";
 const REQUEST_FAILED: &str = "request failed";
 
@@ -98,7 +103,7 @@ pub(crate) async fn send_json<T: DeserializeOwned>(
             // 오류 본문은 읽지 않는다. 요청 내용이나 키를 되돌려 주는 서버가 있다.
             return Err(classify_status(status));
         }
-        let body = response.bytes().await.map_err(classify_transport)?;
+        let body = read_capped(response, MAX_RESPONSE_BYTES).await?;
         serde_json::from_slice(&body).map_err(|_| ProviderError::invalid_output(MALFORMED_RESPONSE))
     };
     tokio::select! {
@@ -106,6 +111,18 @@ pub(crate) async fn send_json<T: DeserializeOwned>(
         () = cancel.cancelled() => Err(ProviderError::Cancelled),
         result = call => result,
     }
+}
+
+/// 본문을 조각으로 읽다가 `limit` 을 넘으면 그 자리에서 멈춘다(`Content-Length` 를 믿지 않는다).
+async fn read_capped(mut response: Response, limit: usize) -> Result<Vec<u8>, ProviderError> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(classify_transport)? {
+        if body.len() + chunk.len() > limit {
+            return Err(ProviderError::invalid_output(RESPONSE_TOO_LARGE));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 fn classify_status(status: StatusCode) -> ProviderError {
@@ -126,5 +143,18 @@ fn classify_transport(error: reqwest::Error) -> ProviderError {
         ProviderError::unavailable(CONNECT_FAILED)
     } else {
         ProviderError::unavailable(REQUEST_FAILED)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_header_is_marked_sensitive() {
+        let value = secret_header("Bearer ", &SecretString::from("sk-test")).unwrap();
+        assert!(value.is_sensitive());
+        // 민감 표시가 붙은 헤더 값은 `Debug` 로 찍어도 내용이 나오지 않는다(reqwest 요청 로그 경로).
+        assert_eq!(format!("{value:?}"), "Sensitive");
     }
 }

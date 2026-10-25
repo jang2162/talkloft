@@ -356,6 +356,27 @@ async fn malformed_success_body_is_invalid_output_without_content() {
 }
 
 #[tokio::test]
+async fn oversized_success_body_is_invalid_output() {
+    // 올바른 JSON 이어도 1 MiB 를 넘는 본문은 끝까지 읽지 않는다.
+    let server = MockServer::start().await;
+    mount_ok(&server, ok_body(json!("가".repeat(400 * 1024)), "stop")).await;
+    let error = provider(&server)
+        .complete(request(), CancelToken::new())
+        .await
+        .unwrap_err();
+    assert_eq!(error, ProviderError::invalid_output("response too large"));
+
+    // 상한 바로 아래 크기는 그대로 읽는다.
+    let server = MockServer::start().await;
+    mount_ok(&server, ok_body(json!("가".repeat(300 * 1024)), "stop")).await;
+    let result = provider(&server)
+        .complete(request(), CancelToken::new())
+        .await
+        .unwrap();
+    assert_eq!(result.text.expose().chars().count(), 300 * 1024);
+}
+
+#[tokio::test]
 async fn connection_refused_is_unavailable() {
     let llm = OpenAiCompatibleLlm::new("local", &closed_base_url().await, "m", key()).unwrap();
     let error = llm

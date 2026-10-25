@@ -155,6 +155,7 @@ pub struct LlmCapabilities {
 - `text_leaves_device`: `AnthropicLlm`은 늘 `true`, `OpenAiCompatibleLlm`은 `base_url`의 호스트가 `localhost`나 루프백 IP일 때만 `false`다(같은 망의 다른 기기는 `true`).
 - 리다이렉트를 따라가지 않는다(키·내용이 설정하지 않은 주소로 가지 않게, 규칙 11). 루프백 주소로 보내는 요청은 환경 변수 프록시(`HTTP_PROXY` 등)를 거치지 않는다. 원격 주소는 환경 변수 프록시를 따른다.
 - 오류 응답 본문은 읽지 않는다. `detail`에는 고정 문자열과 HTTP 상태 코드만 넣는다.
+- 성공 응답 본문은 1 MiB까지만 읽는다. 넘으면 그 자리에서 읽기를 멈추고 `InvalidOutput`(`response too large`)이다. 고장 난 서버가 체인 타임아웃까지 메모리를 채우지 못하게 한다.
 - 제공자 안에는 HTTP 타임아웃을 두지 않는다. 체인이 `timeout_ms`·`budget_ms`로 요청을 버린다. 체인 없이 제공자를 직접 부르는 코드에는 타임아웃이 없다.
 - 응답의 종료 사유는 허용 목록으로 본다. OpenAI 호환은 `stop`이나 사유 없음, Anthropic은 `end_turn`·`stop_sequence`나 사유 없음만 성공이다. 출력 한도에서 잘림(`length`, `max_tokens`, `model_context_window_exceeded`)은 `truncated`, 그 밖(`content_filter`, `refusal`, `tool_calls`, `pause_turn`, 모르는 값)은 내용이 있어도 `InvalidOutput`이다. 잘리거나 걸러진 텍스트를 붙여넣으면 말한 내용이 사라지기 때문이다.
 - 추론(reasoning) 기능이 있는 모델은 끄거나 최소로 설정한다. 지연 목표 1~2초와 맞지 않는다. 추론은 제공자 설정으로만 줄인다: `AnthropicLlm`은 설정의 `effort`를 `output_config.effort`로, `OpenAiCompatibleLlm`은 `reasoning_effort`를 그대로 싣고, 설정에 없으면 싣지 않는다(D-29). `thinking`은 보내지 않는다. 끄는 방법이 모델마다 다르고 끌 수 없는 모델도 있어서다.
@@ -183,7 +184,7 @@ sequenceDiagram
 | `Timeout` | 제공자별 타임아웃 초과 | 다음 제공자 |
 | `Unavailable` | 연결 실패, HTTP 5xx, 429, 그 밖의 3xx·4xx(401·403 제외, 리다이렉트는 따라가지 않음), 엔진 워커 중단 | 다음 제공자. 같은 발화 안에서 재시도하지 않음 |
 | `Auth` | HTTP 401·403, 키 없음 | 다음 제공자 + 사용자에게 한 번 알림 |
-| `InvalidOutput` | 빈 응답(공백뿐 포함), 모양이 다른 응답, 출력 한도에서 잘린 응답, 비정상 종료 사유, 출력 검사 실패(D-12) | 다음 제공자 |
+| `InvalidOutput` | 빈 응답(공백뿐 포함), 모양이 다른 응답, 1 MiB를 넘는 응답, 출력 한도에서 잘린 응답, 비정상 종료 사유, 출력 검사 실패(D-12) | 다음 제공자 |
 | `Cancelled` | 취소 단축키. 제공자가 스스로 `Cancelled`를 낸 경우도 같다 | 즉시 중단, 아무것도 입력하지 않음 |
 
 - 오류 설명(`detail`)에는 상태 코드·종료 코드·출력 검사 항목과 수치 같은 메타데이터만 넣는다. 요청·응답 본문과 API 키는 넣지 않는다(D-24). 이 값은 로그와 `llm_attempts_json`에 그대로 남는다.

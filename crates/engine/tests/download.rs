@@ -600,3 +600,77 @@ fn a_file_without_a_record_is_hashed_before_it_counts() {
     assert!(got.already_present);
     assert_eq!(store.verified_sha256(&model, file), Some(sha256_hex(&body)));
 }
+
+fn lock_path(dir: &Path) -> std::path::PathBuf {
+    dir.join("models")
+        .join("test-model")
+        .join(format!("{FILENAME}.lock"))
+}
+
+/// 다른 프로세스(앱·CLI)가 받는 중인 것을 흉내 낸다: 잠금 파일을 열어 잠근 채 돌려준다.
+fn hold_lock(dir: &Path) -> std::fs::File {
+    std::fs::create_dir_all(lock_path(dir).parent().unwrap()).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lock_path(dir))
+        .unwrap();
+    file.try_lock().unwrap();
+    file
+}
+
+#[test]
+fn a_download_in_progress_elsewhere_is_busy() {
+    let body = content();
+    let server = serve(body.clone(), vec![Behavior::Serve], false);
+    let dir = tempfile::tempdir().unwrap();
+    let store = ModelStore::new(dir.path());
+    let model = model_for(&body);
+
+    let held = hold_lock(dir.path());
+    let err = download(&store, &model, &options(&server)).unwrap_err();
+    assert!(matches!(&err, ModelError::Busy(name) if name == FILENAME), "{err:?}");
+    assert!(server.ranges.lock().unwrap().is_empty(), "requested while busy");
+
+    drop(held);
+    download(&store, &model, &options(&server)).unwrap();
+}
+
+/// 받은 파일 확인도 잠금 안에서 한다. 다른 쪽이 잠근 동안에는 이미 있는 파일도 보지 않는다(그쪽이
+/// 지우고 다시 받는 중일 수 있다).
+#[test]
+fn the_lock_is_taken_before_looking_at_the_downloaded_file() {
+    let body = content();
+    let server = serve(body.clone(), vec![Behavior::Serve], false);
+    let dir = tempfile::tempdir().unwrap();
+    let store = ModelStore::new(dir.path());
+    let model = model_for(&body);
+    download(&store, &model, &options(&server)).unwrap();
+
+    let _held = hold_lock(dir.path());
+    let mut events = 0;
+    let err = store
+        .download(&model, model.file(None).unwrap(), &options(&server), &mut |_| {
+            events += 1
+        })
+        .unwrap_err();
+    assert!(matches!(err, ModelError::Busy(_)), "{err:?}");
+    assert_eq!(events, 0, "looked at the file without the lock");
+}
+
+/// 잠금 파일을 지우면, 그 파일을 이미 연 쪽과 새로 만든 쪽이 서로 다른 파일을 잠가 함께 받는다.
+#[test]
+fn the_lock_file_is_left_in_place() {
+    let body = content();
+    let server = serve(body.clone(), vec![Behavior::Serve], false);
+    let dir = tempfile::tempdir().unwrap();
+    let store = ModelStore::new(dir.path());
+    let model = model_for(&body);
+
+    download(&store, &model, &options(&server)).unwrap();
+    assert!(lock_path(dir.path()).exists());
+    // 남은 잠금 파일은 다음 받기를 막지 않는다(잠금은 파일이 아니라 OS 잠금이다).
+    let again = download(&store, &model, &options(&server)).unwrap();
+    assert!(again.already_present);
+}

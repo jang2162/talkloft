@@ -263,37 +263,14 @@ impl ModelStore {
     ) -> Result<Downloaded, ModelError> {
         let path = self.file_path(model, file);
         let part = self.part_path(model, file);
-        fs::create_dir_all(path.parent().expect("model file has a parent"))?;
+        let dir = path.parent().expect("model file has a parent");
+        fs::create_dir_all(dir)?;
 
-        if path.exists() {
-            on_event(DownloadEvent::Verifying);
-            match check_file(&path, file)? {
-                Ok(sha256) => {
-                    self.record_verified(model, file, &sha256)?;
-                    return Ok(Downloaded {
-                        path,
-                        size_bytes: file.size_bytes,
-                        sha256,
-                        already_present: true,
-                        resumed_from: 0,
-                    });
-                }
-                Err(reason) => {
-                    warn!(model = %model.id, quant = %file.quant, %reason, "downloaded model failed verification; downloading it again");
-                    self.clear_verified(model, file)?;
-                    fs::remove_file(&path)?;
-                }
-            }
-        }
-        // 원래 이름의 파일이 없으면 남은 기록은 낡은 것이다.
-        self.clear_verified(model, file)?;
-
-        // 앱과 CLI 가 같은 파일을 동시에 받지 않게 잠근다. 잠금은 `.part` 와 따로 둔다: `.part` 는
-        // 받는 중에 지우고 다시 만들 수 있다.
-        let lock_path = self
-            .models_dir
-            .join(&model.id)
-            .join(format!("{}.lock", file.filename));
+        // 앱과 CLI 가 같은 파일을 동시에 받지 않게 잠근다. 받은 파일 확인도 잠금 안에서 한다 — 밖에서 보면
+        // 다른 쪽이 그 사이에 지우거나 바꿀 수 있다. 잠금은 `.part` 와 따로 둔다: `.part` 는 받는 중에 지우고
+        // 다시 만들 수 있다. 잠금 파일은 지우지 않는다: 지우면 이미 열어 둔 쪽은 지워진 파일을 잠그고, 새로
+        // 연 쪽은 새 파일을 잠가 둘이 함께 받는다.
+        let lock_path = dir.join(format!("{}.lock", file.filename));
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -308,7 +285,6 @@ impl ModelStore {
         }
         let result = self.download_locked(model, file, &path, &part, options, on_event);
         drop(lock);
-        let _ = fs::remove_file(&lock_path);
         result
     }
 
@@ -321,6 +297,29 @@ impl ModelStore {
         options: &DownloadOptions,
         on_event: &mut dyn FnMut(DownloadEvent),
     ) -> Result<Downloaded, ModelError> {
+        if path.exists() {
+            on_event(DownloadEvent::Verifying);
+            match check_file(path, file)? {
+                Ok(sha256) => {
+                    self.record_verified(model, file, &sha256)?;
+                    return Ok(Downloaded {
+                        path: path.to_path_buf(),
+                        size_bytes: file.size_bytes,
+                        sha256,
+                        already_present: true,
+                        resumed_from: 0,
+                    });
+                }
+                Err(reason) => {
+                    warn!(model = %model.id, quant = %file.quant, %reason, "downloaded model failed verification; downloading it again");
+                    self.clear_verified(model, file)?;
+                    fs::remove_file(path)?;
+                }
+            }
+        }
+        // 원래 이름의 파일이 없으면 남은 기록은 낡은 것이다.
+        self.clear_verified(model, file)?;
+
         let resumed_from = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
         let remaining = file.size_bytes.saturating_sub(resumed_from);
         let available = fs4::available_space(&self.models_dir)?;

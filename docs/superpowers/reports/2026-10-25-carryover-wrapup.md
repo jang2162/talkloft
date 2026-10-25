@@ -193,6 +193,7 @@ I L52의 Windows `fn` 경고 부분은 D-40 단계로, F15 L60(#37)의 남은 �
 | core | 카나리아 시험 `crates/core/src/trace/tests.rs` `canary_never_reaches_logs_or_debug_output`도 `set_default` 범위 구독자다. 병렬 실행에서 줄이 빠지면 실패하지 않고 약해진다 | core 시험을 다시 손볼 때. 자식 프로세스 꼴(`1538d47`)로 |
 | store | 기록 DB `Store::open_read_only`는 아직 쓰기 메서드가 있는 `Store`를 돌려준다(쓰기 메서드가 `&self`라 #29의 방법이 먹지 않는다) | store를 다시 손볼 때 |
 | CI | `scripts/check-forbidden-deps.sh`는 판이 여럿인 `windows`에서 `cargo tree -i`가 모호해 경로를 보이지 못한다(실패 판정은 그대로). 기본 기능만 본다 | core에 기능 플래그가 생길 때 |
+| engine | 모델을 올릴 때 남기는 info 줄의 문구가 「model takes no vocabulary or context prompt」인데 필드는 `vocabulary=false context_prompt=true`다(Whisper는 문맥 프롬프트를 받는다). 동작은 맞고 문구만 「둘 다 안 받는다」로 읽힌다(`crates/engine/src/stt.rs` D-42 줄) | 다음 엔진 작업 때. 실제로 빼는 필드만 문구에 넣는다 |
 
 ## 그대로 열린 것
 
@@ -220,6 +221,7 @@ I L52의 Windows `fn` 경고 부분은 D-40 단계로, F15 L60(#37)의 남은 �
 ## 지침 문제
 
 - **결정 문서 형식에 「대가」 절이 없었다**(W4). D-40·D-41은 「대가」 절을 둔다. 구현 안내 「결정을 바꿀 때」 3번 형식 줄에 「대가(있으면)」를 이 기록과 같은 커밋에서 넣었다.
+- **OS 가드 블록 안에서만 바뀌는 변수가 Windows CI에서만 깨졌다**(병합 뒤 push, 실행 40205376792). `apps/cli/src/eval/pipeline.rs` `file_fingerprint`의 `let mut`이 `#[cfg(unix)]` 블록에서만 쓰여 Windows `check only` 잡이 `unused_mut`(`-D warnings`)로 실패했다. 묶음 리뷰와 합친 상태 검증이 모두 macOS에서만 돌아 잡지 못했다. `6ab8804`에서 `#[cfg_attr(not(unix), allow(unused_mut))]`로 고쳐 CI 네 잡이 통과했고, 구현 안내 「구현 중 확인할 것」에 한 줄을 넣었다(`8e18fa2`).
 - **로그 줄을 보는 시험의 범위 구독자 함정이 시험 파일 주석에만 있었다**(R2). 그래서 새 시험 4개가 같은 함정을 밟았다. 구현 안내 「구현 중 확인할 것」 표에 R2가 준 문장으로 한 줄을 넣었고, 「「로그에 없어야 한다」만 보는 시험(카나리아)도 같다」를 덧붙였다(F2가 찾은 core 카나리아).
 - **CLI 목록에 `models`·`diagnostics`가 빠져 있었다**(W1). workspace.md 「실행 파일」 표의 `talkloft` 행에 w1-report의 문장대로 더했다.
 - **브리프가 없는 명령과 틀린 문서 자리를 가리켰다**: W1 브리프의 「이미 있는 `talkloft config schema --out`」은 없었고(새로 `settings schema --output`을 만듦), W4 브리프의 「storage.md 의 백업 규칙 문장」은 distribution.md 「버전과 호환」에 있었다. 브리프를 쓰기 전에 가리키는 명령·절이 지금 있는지 본다.

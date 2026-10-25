@@ -747,7 +747,7 @@ mod tests {
 
     /// 다른 모델이 올라간 뒤에도 핸들은 자기 모델로 전사한다(엔진이 바꿔 올린다). 서로 다른 모델 두 개가 필요하다
     /// (없으면 ignored):
-    /// `cargo build -p talkloft && TALKLOFT_TRANSCRIBE_WORKER_EXE=target/debug/talkloft TALKLOFT_TEST_MODEL=<gguf>
+    /// `cargo build -p talkloft && TALKLOFT_TRANSCRIBE_WORKER_EXE=$PWD/target/debug/talkloft TALKLOFT_TEST_MODEL=<gguf>
     /// TALKLOFT_TEST_MODEL_OTHER=<다른 모델 gguf> cargo test -p talkloft-engine --lib own_model -- --ignored --nocapture`
     #[test]
     #[ignore = "needs TALKLOFT_TEST_MODEL, TALKLOFT_TEST_MODEL_OTHER and TALKLOFT_TRANSCRIBE_WORKER_EXE"]

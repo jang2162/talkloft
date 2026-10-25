@@ -1681,7 +1681,7 @@ mod unit_tests {
 /// the stream tests a model that can stream.
 /// Run with (the debug CLI is the worker; any `--transcribe-worker`
 /// executable works):
-/// `cargo build -p talkloft && TALKLOFT_TRANSCRIBE_WORKER_EXE=target/debug/talkloft
+/// `cargo build -p talkloft && TALKLOFT_TRANSCRIBE_WORKER_EXE=$PWD/target/debug/talkloft
 ///  TALKLOFT_TEST_MODEL=<gguf> TALKLOFT_TEST_WAV=<16 kHz mono wav>
 ///  cargo test -p talkloft-engine --lib supervisor -- --ignored --nocapture --test-threads=1`
 #[cfg(test)]

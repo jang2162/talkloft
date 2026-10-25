@@ -78,7 +78,7 @@ pub struct SttCapabilities {
 
 - MVP 구현은 `TranscribeCppStt` 하나다. Handy에서 가져온 `engine_supervisor`의 `transcribe(pcm, RunOptions)`를 블로킹 스레드에서 호출하고, `SttRequest`를 `RunOptions`의 `language`, `vocabulary`, `prompt`로 옮긴다.
 - 받아쓴 내용·프롬프트·응답 필드는 `Sensitive<String>`이다(D-24). 제공자 구현만 `expose()`로 꺼낸다.
-- 기능이 없는 모델이면 해당 필드를 버리고 경고 로그만 남긴다(예: 문맥 프롬프트를 받지 않는 모델). 버리는 것은 `SttChain`이 제공자마다 하고(조각마다 경고 한 줄), 제공자 구현은 받은 필드를 그대로 쓴다. 체인 결과(`SttOutput::Provider`)에는 그 제공자에게 실제로 실은 용어 목록이 함께 온다(트레이스용).
+- 기능이 없는 모델이면 해당 필드를 버린다(예: 문맥 프롬프트를 받지 않는 모델). 버리는 것은 `SttChain`이 제공자마다 하고(조각마다 `debug` 한 줄), 제공자 구현은 받은 필드를 그대로 쓴다. 모델이 영구히 받지 않는 필드는 `TranscribeCppStt`가 모델을 올릴 때 `info`로 한 번 남긴다(D-42). 체인이 걸렀어야 할 필드가 엔진까지 오면 `warn`이다. 체인 결과(`SttOutput::Provider`)에는 그 제공자에게 실제로 실은 용어 목록이 함께 온다(트레이스용).
 - Whisper 계열(transcribe.cpp 계열 이름 `whisper`)은 엔진이 용어를 받는다고 해도 `TranscribeCppStt`가 `vocabulary`를 거짓으로 알린다. transcribe.cpp가 용어를 ` Glossary: …`로 앞 문맥 자리에 넣어 Whisper가 그 낱말을 받아쓰거나 한국어 발화를 다른 언어로 내기 때문이다(D-39). 문맥 프롬프트는 넘긴다. 다른 계열은 엔진이 알린 그대로다.
 - `SttResult`의 `revision`·`quant`·`sha256_prefix`는 카탈로그 모델일 때만 있다(`model_path` 모델은 `None`). `device`는 `device: auto`에서 GPU 실패 → CPU 재시도를 거쳤으면 `cpu`다. 이 값들은 트레이스의 `stt_params_json`에 남는다([모델](models.md) 「기록과 재현」).
 - 2단계의 `OpenAiCompatibleStt`는 `/v1/audio/transcriptions`에 `language`, `prompt`를 그대로 보낸다. 같은 trait이라 오케스트레이터는 바뀌지 않는다.
@@ -103,9 +103,9 @@ pub struct AudioChunk {
 
 - 객체 하나가 녹음 하나다. 녹음을 시작하는 쪽이 새로 만들어 `RecordingSession`에 넘긴다.
 - 메서드가 `&self`인 것은 세션이 `next_chunk`를 기다리는 동안 다른 작업에서 `stop`을 부를 수 있어야 해서다.
-- `stop` 뒤에는 아직 자르지 않은 꼬리를 마지막 조각으로 내고, 그다음부터 `Ok(None)`을 낸다. 녹음기를 멈추다 실패하면 꼬리 조각 다음에 `AudioError::Stream`을 한 번 내고 `Ok(None)`으로 끝난다.
+- `stop` 뒤에는 아직 자르지 않은 꼬리를 마지막 조각으로 내고, 그다음부터 `Ok(None)`을 낸다. 녹음기를 멈추다 실패하거나 녹음 중에 입력 스트림이 끊겼으면(장치를 뽑음) 꼬리 조각 다음에 `AudioError::Stream`을 한 번 내고 `Ok(None)`으로 끝난다. 끊긴 녹음은 D-30대로 다룬다.
 - `AudioError`는 `Device`(장치가 없거나 열 수 없음, 권한 거부 포함)와 `Stream`(녹음 중 스트림이 끊김)이다. 설명에는 장치 이름·OS 오류 코드 같은 메타데이터만 넣는다.
-- 구현은 `talkloft-audio`의 `RecordingSource`(cpal 녹음)다. VAD로 쉼을 찾아 조각을 자르는 것(`ChunkSegmenter`)도 이 안에서 한다. 정지(`stop`)는 녹음기가 남은 소리를 비우는 동안 부른 스레드를 막을 수 있어(정상 수 ms, 장치가 빠졌으면 최대 2초) async 작업 안에서는 `spawn_blocking`으로 부른다. `stop` 없이 버리면 녹음을 취소한다.
+- 구현은 `talkloft-audio`의 `RecordingSource`(cpal 녹음)다. VAD로 쉼을 찾아 조각을 자르는 것(`ChunkSegmenter`)도 이 안에서 한다. 정지(`stop`)는 녹음기가 남은 소리를 비우는 동안 부른 스레드를 막을 수 있어(정상 수 ms. 장치가 빠져 오디오 백엔드가 스트림 오류를 알리면 기다리지 않고, 알리지 않은 채 콜백만 멈추면 최대 2초) async 작업 안에서는 `spawn_blocking`으로 부른다. `stop` 없이 버리면 녹음을 취소한다.
 
 녹음 세션은 끝내지 않고 버리면 취소한다. 키를 뗀 시각은 부르는 쪽이 `finish_at` 으로 넘긴다. 세션 취소 신호는 `SessionOutput.cancel` 로 트레이스까지 가서, 녹음이 끝난 뒤 온 취소도 입력하지 않게 한다. 이미 입력한 뒤 온 취소는 기록의 `final_text` 를 지우지 않는다.
 

@@ -195,6 +195,7 @@ impl TranscribeCppStt {
             warm_up_ms = warm_up.as_millis() as u64,
             "transcription model ready"
         );
+        log_unused_fields(&stt.spec.id, stt.engine_capabilities());
         Ok(stt)
     }
 
@@ -467,6 +468,19 @@ fn sensitive_values(req: &SttRequest) -> Vec<String> {
         .collect()
 }
 
+/// 이 모델이 영구히 받지 않는 요청 필드를 올릴 때 한 번 남긴다(D-42). 체인은 그 필드를 조각마다 `debug` 로만
+/// 남기고 버리므로, 기본 로그 수준에서 「왜 용어가 안 실리나」는 이 줄로 안다.
+fn log_unused_fields(model: &str, caps: SttCapabilities) {
+    if !caps.vocabulary || !caps.context_prompt {
+        info!(
+            model,
+            vocabulary = caps.vocabulary,
+            context_prompt = caps.context_prompt,
+            "model takes no vocabulary or context prompt; requests leave them out"
+        );
+    }
+}
+
 /// 엔진 오류를 체인의 분류로. 워커가 죽거나 멈춘 것, transcribe.cpp 오류는 모두 `Unavailable` 이다
 /// (같은 발화 안에서 재시도하지 않는다: GPU → CPU 재시도는 엔진이 이미 했다). `detail` 은 로그와
 /// 트레이스에 남으므로 프롬프트·용어를 담을 수 있는 메시지는 길이만 남긴다(D-24).
@@ -613,9 +627,8 @@ mod tests {
         assert!(reload.load(Ordering::SeqCst));
     }
 
-    /// 다시 올린 뒤 준비 운전에 든 시간을 남긴다(처음 올릴 때처럼). 그만큼 그 발화가 늦어진다.
-    #[test]
-    fn the_reload_warm_up_time_is_logged() {
+    /// 이 스레드의 `info` 이상 로그를 모은다. 돌려준 함수가 지금까지 모은 글을 낸다.
+    fn capture_logs() -> (tracing::subscriber::DefaultGuard, impl Fn() -> String) {
         #[derive(Clone, Default)]
         struct Buf(Arc<std::sync::Mutex<Vec<u8>>>);
         impl std::io::Write for Buf {
@@ -633,20 +646,46 @@ mod tests {
             .with_ansi(false)
             .with_writer(move || writer.clone())
             .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
+        let guard = tracing::subscriber::set_default(subscriber);
+        (guard, move || {
+            String::from_utf8(buf.0.lock().unwrap().clone()).unwrap()
+        })
+    }
+
+    /// 다시 올린 뒤 준비 운전에 든 시간을 남긴다(처음 올릴 때처럼). 그만큼 그 발화가 늦어진다.
+    #[test]
+    fn the_reload_warm_up_time_is_logged() {
+        let (_guard, logs) = capture_logs();
 
         let calls = Calls::default();
         let reload = AtomicBool::new(true);
         calls.run(&reload, Ok(Duration::from_millis(420))).unwrap();
         calls.run(&reload, Ok(Duration::from_millis(999))).unwrap();
 
-        let logs = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        let logs = logs();
         assert_eq!(
             logs.matches("reloaded model warmed up").count(),
             1,
             "{logs}"
         );
         assert!(logs.contains("warm_up_ms=420"), "{logs}");
+    }
+
+    /// D-42: 받지 않는 필드는 모델을 올릴 때 `info` 한 번. 다 받는 모델은 남기지 않는다.
+    #[test]
+    fn unused_request_fields_are_logged_once_at_load() {
+        let (_guard, logs) = capture_logs();
+        log_unused_fields("whisper-small", stt_capabilities("whisper", true, true));
+        log_unused_fields("qwen3-asr", stt_capabilities("qwen3_asr", true, true));
+        let logs = logs();
+        let lines: Vec<&str> = logs
+            .lines()
+            .filter(|l| l.contains("model takes no vocabulary"))
+            .collect();
+        assert_eq!(lines.len(), 1, "{logs}");
+        assert!(lines[0].contains("INFO"), "{logs}");
+        assert!(lines[0].contains("whisper-small"), "{logs}");
+        assert!(lines[0].contains("vocabulary=false"), "{logs}");
     }
 
     #[test]

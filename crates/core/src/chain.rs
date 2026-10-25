@@ -427,7 +427,7 @@ impl SttChain {
         &self.entries
     }
 
-    /// 조각 하나를 전사한다. 제공자가 지원하지 않는 필드(용어 목록, 문맥 프롬프트)는 버리고 경고한다.
+    /// 조각 하나를 전사한다. 제공자가 지원하지 않는 필드(용어 목록, 문맥 프롬프트)는 버린다(D-42: `debug` 한 줄).
     /// `deadline` 이 있으면 그 시각을 넘기지 않는다.
     pub async fn transcribe(
         &self,
@@ -467,18 +467,21 @@ impl SttChain {
     }
 }
 
+/// 버리는 것은 `debug` 다(D-42). 모델이 영구히 받지 않는 기능이면(Whisper 의 용어 목록, D-39) 조각마다 생기는 정상
+/// 동작이라, 그 사실은 제공자가 모델을 올릴 때 `info` 로 한 번 남긴다. 모델을 올리기 전이라 능력을 모르는 제공자
+/// (앱의 첫 전사 때 올리는 제공자)가 버리는 것도 여기 같은 줄이다 — 트레이스가 실제로 실은 용어를 남긴다.
 fn fit_request(provider: &dyn SttProvider, req: &SttRequest) -> SttRequest {
     let caps = provider.capabilities();
     let mut req = req.clone();
     if !caps.vocabulary && !req.vocabulary.is_empty() {
-        tracing::warn!(
+        tracing::debug!(
             provider = provider.id(),
             "provider ignores vocabulary; dropped"
         );
         req.vocabulary.clear();
     }
     if !caps.context_prompt && req.context_prompt.is_some() {
-        tracing::warn!(
+        tracing::debug!(
             provider = provider.id(),
             "provider ignores context prompt; dropped"
         );

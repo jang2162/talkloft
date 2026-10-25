@@ -49,7 +49,7 @@ async fn record_session(steps: Vec<Step>, chunks: &[(u64, u64, u64)]) -> Session
     )]));
     let settings = SttSettings {
         language: Some("ko".to_owned()),
-        vocabulary: vec!["React".to_owned()],
+        vocabulary: Sensitive::new(vec!["React".to_owned()]),
     };
     let session = RecordingSession::start(audio, chain, settings);
     tokio::time::sleep(ms(2000)).await;
@@ -209,7 +209,7 @@ async fn vocabulary_the_stt_did_not_take_is_recorded_as_none_sent() {
         )]));
         let settings = SttSettings {
             language: Some("ko".to_owned()),
-            vocabulary: vocabulary.iter().map(|&v| v.to_owned()).collect(),
+            vocabulary: Sensitive::new(vocabulary.iter().map(|&v| v.to_owned()).collect()),
         };
         let session = RecordingSession::start(audio, chain, settings);
         tokio::time::sleep(ms(2000)).await;

@@ -79,7 +79,7 @@ fn loads_and_transcribes() -> Result<(), Failed> {
     let result = stt.transcribe_blocking(&SttRequest {
         pcm: Arc::from(vec![0.0_f32; 16_000]),
         language: settings.language,
-        vocabulary: settings.vocabulary,
+        vocabulary: settings.vocabulary.expose().clone(),
         context_prompt: None,
     })?;
     println!(

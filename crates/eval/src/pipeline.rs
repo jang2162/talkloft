@@ -149,7 +149,7 @@ pub async fn run_pipeline(
             model_keys[&plan.stt_provider].clone(),
             vad.clone(),
             plan.stt_settings.language.clone(),
-            plan.stt_settings.vocabulary.clone(),
+            plan.stt_settings.vocabulary.expose().clone(),
         );
         let cached = match (&options.cache, read_cache) {
             (Some(cache), true) => devices[&plan.stt_provider]

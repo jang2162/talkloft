@@ -7,7 +7,7 @@ use std::time::Duration;
 use talkloft_config::{ConfigSet, Platform, Sources};
 use talkloft_core::{
     LlmCapabilities, LlmProvider, LlmRequest, LlmResult, PromptVersionSource, ProviderError,
-    SttCapabilities, SttRequest, SttResult, async_trait,
+    Sensitive, SttCapabilities, SttRequest, SttResult, async_trait,
 };
 
 use super::*;
@@ -215,10 +215,11 @@ impl PipelineEnv for Env {
             stt_provider: "local".to_owned(),
             stt_settings: SttSettings {
                 language: self.language.clone(),
-                vocabulary: self
-                    .vocabulary
-                    .clone()
-                    .unwrap_or_else(|| self.config.dictionary.vocabulary.clone()),
+                vocabulary: Sensitive::new(
+                    self.vocabulary
+                        .clone()
+                        .unwrap_or_else(|| self.config.dictionary.vocabulary.clone()),
+                ),
             },
             llm,
         })

@@ -17,8 +17,9 @@ use crate::stt::SttRequest;
 pub struct SttSettings {
     /// `"ko"` 또는 `None`(자동 감지).
     pub language: Option<String>,
-    /// `stt.use_vocabulary` 가 꺼져 있으면 비운다.
-    pub vocabulary: Vec<String>,
+    /// `stt.use_vocabulary` 가 꺼져 있으면 비운다. 사용자가 쓴 용어(프로젝트·사람 이름 등)라 `Cleaner` 의 용어처럼
+    /// 가린다 — `{:?}` 로 찍혀도 개수만 나온다.
+    pub vocabulary: Sensitive<Vec<String>>,
 }
 
 /// VAD 조각을 받은 순서대로 STT 에 넣고, 앞 조각까지의 텍스트를 다음 요청의 `context_prompt` 로 넘긴다.
@@ -140,7 +141,7 @@ async fn run(
         let req = SttRequest {
             pcm: chunk.pcm,
             language: settings.language.clone(),
-            vocabulary: settings.vocabulary.clone(),
+            vocabulary: settings.vocabulary.expose().clone(),
             context_prompt: context_prompt.clone(),
         };
         let outcome = chain.transcribe(&req, None, &cancel).await;

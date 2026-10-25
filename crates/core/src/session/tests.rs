@@ -6,6 +6,7 @@ use super::*;
 use crate::chain::{ChainEntry, FallbackReason};
 use crate::fakes::{FakeAudio, FakeStt, Step};
 use crate::provider::{ErrorKind, ProviderError};
+use crate::sensitive::Sensitive;
 use crate::stt::{SttCapabilities, SttProvider};
 use crate::transcriber::{Transcript, TranscriptStatus};
 
@@ -23,7 +24,7 @@ fn chain(stt: &Arc<FakeStt>) -> Arc<SttChain> {
 fn settings() -> SttSettings {
     SttSettings {
         language: Some("ko".to_owned()),
-        vocabulary: vec!["React".to_owned(), "useEffect".to_owned()],
+        vocabulary: Sensitive::new(vec!["React".to_owned(), "useEffect".to_owned()]),
     }
 }
 
@@ -305,4 +306,19 @@ async fn a_finished_session_is_not_cancelled() {
     let out = session.finish().await;
     assert!(!out.cancel.is_cancelled());
     assert_eq!(out.transcript.status, TranscriptStatus::Complete);
+}
+
+/// 용어 목록은 사용자가 쓴 말(프로젝트·사람 이름)이라 설정 값을 `{:?}` 로 찍어도 개수만 나온다.
+#[test]
+fn stt_settings_debug_hides_the_vocabulary() {
+    let settings = SttSettings {
+        language: Some("ko".to_owned()),
+        vocabulary: Sensitive::new(vec!["사내프로젝트-카나리아".to_owned(), "React".to_owned()]),
+    };
+    let text = format!("{settings:?}");
+    assert!(
+        !text.contains("카나리아") && !text.contains("React"),
+        "{text}"
+    );
+    assert!(text.contains("<redacted items=2>"), "{text}");
 }

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use talkloft_config::{ConfigSet, Profile};
 use talkloft_core::{
-    ChainEntry, LlmChain, LlmProvider, Replacer, SttChain, SttProvider, SttSettings,
+    ChainEntry, LlmChain, LlmProvider, Replacer, Sensitive, SttChain, SttProvider, SttSettings,
 };
 use talkloft_llm::BuildError;
 
@@ -190,7 +190,7 @@ impl Assembly {
         };
         SttSettings {
             language,
-            vocabulary,
+            vocabulary: Sensitive::new(vocabulary),
         }
     }
 }

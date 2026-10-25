@@ -182,8 +182,8 @@ fn profile_chain_and_stt_settings_follow_the_profile() {
     assert_eq!(assembly.stt_provider_name(Some(ai_coding)), "local");
     let settings = assembly.stt_settings(None);
     assert_eq!(settings.language.as_deref(), Some("ko"));
-    assert_eq!(settings.vocabulary, config.dictionary.vocabulary);
-    assert!(!settings.vocabulary.is_empty());
+    assert_eq!(settings.vocabulary.expose(), &config.dictionary.vocabulary);
+    assert!(!settings.vocabulary.expose().is_empty());
 }
 
 #[test]
@@ -194,7 +194,14 @@ fn vocabulary_is_dropped_when_use_vocabulary_is_off() {
     let (runtime, _) =
         Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
 
-    assert!(runtime.assembly().stt_settings(None).vocabulary.is_empty());
+    assert!(
+        runtime
+            .assembly()
+            .stt_settings(None)
+            .vocabulary
+            .expose()
+            .is_empty()
+    );
 }
 
 #[test]

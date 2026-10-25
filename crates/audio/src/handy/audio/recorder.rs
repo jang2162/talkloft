@@ -970,8 +970,13 @@ fn run_consumer(
                         transport.pause_acknowledged.store(false, Ordering::Relaxed);
                         transport.pause_requested.store(true, Ordering::Release);
                         let pause_started = Instant::now();
+                        // talkloft change: once the backend reported a stream error
+                        // (e.g. the device was unplugged) the callback that would
+                        // acknowledge the pause may never run again. Stop waiting
+                        // instead of blocking stop() for the whole timeout.
                         while !transport.pause_acknowledged.load(Ordering::Acquire)
                             && pause_started.elapsed() < PAUSE_ACK_TIMEOUT
+                            && !stream_error.load(Ordering::Acquire)
                         {
                             let drained =
                                 processor.drain(&mut sample_consumer, ChunkDisposition::Capture);

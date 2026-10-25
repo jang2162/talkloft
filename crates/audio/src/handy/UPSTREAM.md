@@ -57,9 +57,10 @@ git diff <위 해시> -- crates/audio/src/handy
 | `vad/smoothed.rs` | 시험 하나 추가(위) | 위 수정의 회귀 방지 |
 | `vad/smoothed.rs` | 안쪽 VAD 가 실패하면 버퍼의 프레임을 모두 내보낸 것으로 표시한 뒤 오류를 낸다. 시험 `failed_frame_is_not_repeated_in_preroll` | 부르는 쪽(`crate::segment`, 이 디렉터리의 `handle_frame`)은 판정 못 한 프레임을 말소리로 넘긴다. 표시하지 않으면 바로 뒤 시작 판정의 프리롤이 그 프레임을 다시 내고, 그보다 오래된 프레임을 그 뒤에 낸다 |
 | `vad/smoothed.rs` | `BufferedFrame` 주석의 「`emitted`·`voiced` 는 진단용이고 내보내기에 영향이 없다」를 고쳤다 | 위 프리롤 수정 뒤로는 `emitted` 가 프리롤에서 다시 낼 프레임을 거른다. 원래 주석이 틀린 말이 됐다 |
+| `audio/recorder.rs` | 정지 때 일시 정지 확인을 기다리는 동안 스트림 오류(`stream_error`)가 켜져 있으면 기다리지 않는다. 시험 `stop_after_stream_error_returns_without_waiting_for_pause`(`audio/recorder/tests.rs`) | 장치를 뽑으면 일시 정지를 확인해 줄 콜백이 다시 오지 않아, `stop` 을 부른 스레드(core 의 받아쓰기 끝내기)가 `PAUSE_ACK_TIMEOUT`(2초)만큼 막혔다. 기다리지 않아도 스트림은 다음 시작 때 다시 연다(원래의 복구 방식) |
 | 여러 파일 | `cargo fmt` 줄바꿈 | 워크스페이스 포맷 |
 
-`audio/recorder.rs` 의 녹음 동작(링 버퍼, 일시 정지 경계, 리샘플러 꼬리 비우기, 장치 재연결)은 바꾸지 않았다. talkloft 는 녹음기를 VAD 없이(`VadPolicy::Disabled`) 열고, 쉼으로 조각을 자르는 일은 `crate::segment` 가 한다.
+`audio/recorder.rs` 의 녹음 동작(링 버퍼, 일시 정지 경계, 리샘플러 꼬리 비우기, 장치 재연결)은 위 표의 스트림 오류 때 기다리지 않는 것 말고는 바꾸지 않았다. talkloft 는 녹음기를 VAD 없이(`VadPolicy::Disabled`) 열고, 쉼으로 조각을 자르는 일은 `crate::segment` 가 한다.
 
 ## 상류 변경 확인 (분기마다, D-04 운영 원칙)
 

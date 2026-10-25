@@ -13,6 +13,9 @@ use crate::handy::{AudioRecorder, VadPolicy};
 use crate::segment::{ChunkSegmenter, SpeechChunk};
 use crate::vad::VadResources;
 
+/// 녹음 중에 입력 스트림이 끊겼을 때 스트림에 넣는 오류의 설명.
+const STREAM_LOST: &str = "input stream lost during recording";
+
 /// 녹음 알약의 음량 표시용 주파수 대역별 크기(0~1, 16개). Handy 시각화 값 그대로다.
 pub type LevelCallback = Arc<dyn Fn(Vec<f32>) + Send + Sync + 'static>;
 
@@ -144,6 +147,8 @@ pub(crate) trait Recorder: Send {
     fn ensure_open(&mut self) -> Result<(), AudioError>;
     fn start(&mut self) -> Result<(), AudioError>;
     fn stop(&mut self) -> Result<Vec<f32>, AudioError>;
+    /// 스트림이 끊겨 다시 열어야 한다(장치가 빠짐, 콜백이 멈춤). `stop` 뒤에 보면 녹음 중에 끊겼는지다.
+    fn stream_lost(&self) -> bool;
     fn close(&mut self);
 }
 
@@ -174,6 +179,10 @@ impl Recorder for MicRecorder {
     fn stop(&mut self) -> Result<Vec<f32>, AudioError> {
         // Handy 녹음기의 stop 은 링 버퍼와 리샘플러 꼬리까지 콜백으로 넘긴 뒤에 돌아온다.
         self.recorder.stop().map_err(AudioError::from_recorder)
+    }
+
+    fn stream_lost(&self) -> bool {
+        self.recorder.needs_reopen()
     }
 
     fn close(&mut self) {
@@ -265,6 +274,9 @@ impl AudioCapture {
 
     /// 녹음 끝. 녹음기가 남은 소리를 다 흘려보낸 뒤 마지막 조각을 내고 스트림을 닫는다.
     /// 녹음기 정지가 실패하면 그 오류를 돌려주고, 같은 오류가 스트림의 꼬리 조각 다음에도 온다.
+    ///
+    /// 녹음 중에 입력 스트림이 끊겼으면(장치를 뽑음) 끊기기 전까지의 녹음을 돌려주고, 스트림에는 꼬리 조각
+    /// 다음에 [`AudioError::Device`] 를 넣는다. core 는 그것을 끊긴 녹음으로 다룬다(D-30).
     pub fn stop(&mut self) -> Result<FinishedRecording, AudioError> {
         if !self.recording {
             return Err(AudioError::NotRecording);
@@ -272,7 +284,16 @@ impl AudioCapture {
         self.recording = false;
         // 순서가 중요하다: 녹음기가 꼬리 소리를 다 넣은 뒤에야 마지막 조각을 자를 수 있다.
         let pcm = self.recorder.stop();
-        let chunk_count = lock(&self.feed).finish(pcm.as_ref().err().cloned());
+        let stream_error = match &pcm {
+            Err(error) => Some(error.clone()),
+            // 녹음을 시작할 때 끊긴 스트림은 다시 열었으므로, 지금 끊겨 있으면 녹음 중에 끊긴 것이다.
+            Ok(_) if self.recorder.stream_lost() => {
+                tracing::warn!("input stream lost during recording");
+                Some(AudioError::Device(STREAM_LOST.into()))
+            }
+            Ok(_) => None,
+        };
+        let chunk_count = lock(&self.feed).finish(stream_error);
         let pcm = pcm?;
         Ok(FinishedRecording {
             pcm: pcm.into(),
@@ -495,6 +516,23 @@ mod tests {
         let (capture, _) = fake_capture(script_tone());
         let recording = capture.lock().unwrap().start().unwrap();
         recording.first_audio.await.unwrap();
+    }
+
+    /// 녹음 중에 장치가 빠지면 끊기기 전까지의 녹음은 돌려주고, 스트림은 꼬리 조각 뒤에 오류를 낸다.
+    #[test]
+    fn stream_lost_during_recording_is_reported_after_the_tail() {
+        let (capture, script) = fake_capture(script_tone());
+        let mut capture = capture.lock().unwrap();
+        let mut recording = capture.start().unwrap();
+        script.lock().unwrap().stream_lost = true;
+        let finished = capture.stop().unwrap();
+        assert_eq!(finished.pcm.len(), tone(500).len());
+        assert!(matches!(recording.chunks.blocking_next(), Some(Ok(_))));
+        assert!(matches!(
+            recording.chunks.blocking_next(),
+            Some(Err(AudioError::Device(message))) if message == STREAM_LOST
+        ));
+        assert!(recording.chunks.blocking_next().is_none());
     }
 
     fn script_tone() -> Script {

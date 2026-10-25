@@ -381,6 +381,48 @@ fn missing_callback_at_stop_marks_stream_for_rebuild_and_returns_samples() {
     assert!(observed_error.load(Ordering::Acquire));
 }
 
+// talkloft addition: with the stream already failed (device unplugged), stop()
+// must not wait out PAUSE_ACK_TIMEOUT for a callback that will never come.
+#[test]
+fn stop_after_stream_error_returns_without_waiting_for_pause() {
+    let (_producer, consumer) = RingBuffer::<f32>::new(16_000);
+    let transport = Arc::new(CaptureTransportState::default());
+    let stream_error = Arc::new(AtomicBool::new(false));
+    let worker_error = Arc::clone(&stream_error);
+    let (cmd_tx, cmd_rx) = mpsc::channel();
+    let worker_transport = Arc::clone(&transport);
+    let worker = thread::spawn(move || {
+        run_consumer(
+            CaptureProcessor::new(16_000, None, None, None, Instant::now()),
+            consumer,
+            cmd_rx,
+            worker_transport,
+            worker_error,
+        );
+    });
+
+    let (ready_tx, _ready_rx) = mpsc::channel();
+    cmd_tx
+        .send(Cmd::Start(VadPolicy::Disabled, Instant::now(), ready_tx))
+        .expect("start");
+    // What the CPAL error callback does when the device goes away.
+    stream_error.store(true, Ordering::Release);
+    let stop_sent = Instant::now();
+    let (reply_tx, reply_rx) = mpsc::channel();
+    cmd_tx.send(Cmd::Stop(reply_tx)).expect("stop");
+
+    reply_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("stop still returns captured samples");
+    assert!(
+        stop_sent.elapsed() < super::PAUSE_ACK_TIMEOUT / 4,
+        "stop waited {:?}",
+        stop_sent.elapsed()
+    );
+    worker.join().expect("consumer exits so the stream is rebuilt");
+    assert!(stream_error.load(Ordering::Acquire));
+}
+
 #[test]
 fn detects_access_is_denied() {
     assert!(is_microphone_access_denied("Access is denied"));

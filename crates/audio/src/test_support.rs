@@ -55,6 +55,8 @@ pub(crate) struct Script {
     pub stop_delay: Duration,
     /// 있으면 `stop` 이 이 설명으로 실패한다.
     pub stop_error: Option<String>,
+    /// 참이면 입력 스트림이 끊긴 것으로 보인다(장치를 뽑음).
+    pub stream_lost: bool,
     pub starts: u32,
     pub stops: u32,
 }
@@ -107,6 +109,10 @@ impl Recorder for FakeRecorder {
                 Ok(all)
             }
         }
+    }
+
+    fn stream_lost(&self) -> bool {
+        self.script.lock().unwrap().stream_lost
     }
 
     fn close(&mut self) {}

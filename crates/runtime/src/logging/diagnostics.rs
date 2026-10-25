@@ -271,17 +271,16 @@ pub fn replace_diagnostics(
     plan: &DiagnosticsPlan,
     out: &Path,
 ) -> Result<ExportSummary, DiagnosticsError> {
-    replace_file(out, |file, tmp| write_zip(plan, file, tmp)).map(|summary| ExportSummary {
-        path: out.to_owned(),
-        ..summary
-    })
+    replace_file(out, |file| write_zip(plan, file, out))
 }
 
 /// `out` 과 같은 폴더의 임시 파일에 `write` 로 쓴 뒤 `out` 으로 바꿔친다. 실패하면 임시 파일만 지운다.
-/// `write` 는 임시 파일과 그 경로를 받는다.
+///
+/// 오류는 임시 파일이 아니라 `out` 을 가리킨다. 임시 파일 이름(`.<이름>.<pid>.part`)은 사용자가 고른 적 없는 이름이라
+/// 화면 오류에 보이면 무슨 파일인지 알 수 없다. 그래서 `write` 에도 임시 파일 경로를 넘기지 않는다.
 fn replace_file<T>(
     out: &Path,
-    write: impl FnOnce(fs::File, &Path) -> Result<T, DiagnosticsError>,
+    write: impl FnOnce(fs::File) -> Result<T, DiagnosticsError>,
 ) -> Result<T, DiagnosticsError> {
     let dir = out
         .parent()
@@ -293,8 +292,8 @@ fn replace_file<T>(
         .write(true)
         .create_new(true)
         .open(&tmp)
-        .map_err(io_error(&tmp))?;
-    let result = write(file, &tmp).and_then(|value| {
+        .map_err(io_error(out))?;
+    let result = write(file).and_then(|value| {
         fs::rename(&tmp, out).map_err(io_error(out))?;
         Ok(value)
     });
@@ -359,9 +358,9 @@ mod replace_tests {
         let out = dir.path().join("diag.zip");
         fs::write(&out, "기존 파일").unwrap();
 
-        let result = replace_file(&out, |mut file, tmp| {
+        let result = replace_file(&out, |mut file| {
             file.write_all(b"partial").unwrap();
-            Err::<(), _>(io_error(tmp)(io::Error::other("disk full")))
+            Err::<(), _>(io_error(&out)(io::Error::other("disk full")))
         });
 
         assert!(result.is_err());
@@ -375,7 +374,7 @@ mod replace_tests {
         let out = dir.path().join("diag.zip");
         fs::write(&out, "기존 파일").unwrap();
 
-        replace_file(&out, |mut file, _| {
+        replace_file(&out, |mut file| {
             file.write_all(b"new").unwrap();
             Ok(())
         })
@@ -383,6 +382,26 @@ mod replace_tests {
 
         assert_eq!(fs::read_to_string(&out).unwrap(), "new");
         assert!(tmp_files(dir.path()).is_empty());
+    }
+
+    /// 임시 파일을 만들지 못하면(폴더가 없음 등) 오류는 사용자가 고른 경로를 말한다. 임시 이름은 보이지 않는다.
+    #[test]
+    fn a_failed_temp_file_is_reported_as_the_chosen_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("gone").join("diag.zip");
+        let plan = DiagnosticsPlan {
+            entries: Vec::new(),
+            available_content_logs: Vec::new(),
+            excluded: Vec::new(),
+        };
+
+        let error = replace_diagnostics(&plan, &out).unwrap_err();
+
+        assert!(
+            matches!(&error, DiagnosticsError::Io { path, .. } if path == &out),
+            "{error:?}"
+        );
+        assert!(!error.to_string().contains(".part"), "{error}");
     }
 
     #[test]

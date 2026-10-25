@@ -182,7 +182,10 @@ pub struct SecureInputFallback<R: FallbackRegistrar> {
     /// They stay registered after they stop being wanted: Carbon sends the release only to the
     /// registration that received the press, and handy-keys never reports a release for a press it
     /// did not see, so dropping a held shadow would leave a push-to-talk recording running.
-    held: Vec<ShadowBinding>,
+    /// Counted per press: the app notes a press at once but a release only after the callback, so
+    /// pressing the key again in between must not let the first release drop the registration.
+    /// (Carbon hot keys do not auto-repeat, so a held key is one press.)
+    held: Vec<(ShadowBinding, u32)>,
     report: FallbackReport,
 }
 
@@ -238,14 +241,21 @@ impl<R: FallbackRegistrar> SecureInputFallback<R> {
     pub fn note_edge(&mut self, shadow: &ShadowBinding, edge: KeyEdge) {
         match edge {
             KeyEdge::Pressed => {
-                if self.registered.contains(shadow) && !self.held.contains(shadow) {
-                    self.held.push(shadow.clone());
+                if !self.registered.contains(shadow) {
+                    return;
+                }
+                match self.held.iter_mut().find(|(s, _)| s == shadow) {
+                    Some((_, presses)) => *presses += 1,
+                    None => self.held.push((shadow.clone(), 1)),
                 }
             }
             KeyEdge::Released => {
-                let before = self.held.len();
-                self.held.retain(|s| s != shadow);
-                if self.held.len() != before {
+                let Some(i) = self.held.iter().position(|(s, _)| s == shadow) else {
+                    return;
+                };
+                self.held[i].1 -= 1;
+                if self.held[i].1 == 0 {
+                    self.held.remove(i);
                     self.reconcile();
                 }
             }
@@ -281,8 +291,9 @@ impl<R: FallbackRegistrar> SecureInputFallback<R> {
             .partition(|prev| wanted.iter().any(|(shadow, _)| shadow == prev));
         // talkloft: a held shadow waits for its release (see `held`). It is not reported: it is
         // no longer protecting anything, only finishing a press.
-        let (lingering, stale): (Vec<ShadowBinding>, Vec<ShadowBinding>) =
-            stale.into_iter().partition(|prev| self.held.contains(prev));
+        let (lingering, stale): (Vec<ShadowBinding>, Vec<ShadowBinding>) = stale
+            .into_iter()
+            .partition(|prev| self.held.iter().any(|(s, _)| s == prev));
         registered.extend(lingering);
         for shadow in stale {
             if let Err(e) = self.registrar.unregister(&shadow) {
@@ -760,6 +771,30 @@ mod tests {
         fallback.note_edge(&shadow, KeyEdge::Released);
         assert!(fallback.registrar().live.is_empty(), "떼면 내린다");
         assert!(!fallback.fallback_active());
+    }
+
+    #[test]
+    fn a_press_between_a_release_and_its_late_note_keeps_the_shadow() {
+        // 앱은 누름을 바로 적고 뗌은 콜백이 끝난 뒤에 적는다. 그 사이 같은 키를 다시 누르면 첫 뗌이 늦게 적힐 때
+        // 등록을 내려, 두 번째 누름의 뗌이 어디에도 오지 않는다.
+        let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
+        fallback.set_bindings(vec![binding(HotkeyAction::Record, "ctrl+alt+space")]);
+        fallback.set_sustained(true);
+        let shadow = shadow_of(&fallback, HotkeyAction::Record);
+        fallback.note_edge(&shadow, KeyEdge::Pressed);
+        fallback.set_sustained(false);
+
+        // 첫 뗌(아직 적히지 않음) 뒤 다시 누름이 먼저 적히고, 그다음 첫 뗌이 적힌다.
+        fallback.note_edge(&shadow, KeyEdge::Pressed);
+        fallback.note_edge(&shadow, KeyEdge::Released);
+        assert_eq!(
+            actions(&fallback.registrar().live),
+            [HotkeyAction::Record],
+            "두 번째 누름의 뗌을 기다린다"
+        );
+
+        fallback.note_edge(&shadow, KeyEdge::Released);
+        assert!(fallback.registrar().live.is_empty(), "마지막 뗌에 내린다");
     }
 
     #[test]

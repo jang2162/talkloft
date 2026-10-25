@@ -65,3 +65,5 @@ rusqlite.workspace = true
 tempfile.workspace = true
 zip.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "test-util"] }
+# 정산이 오지 않는 붙여넣기를 흉내 낸다(`PasteInFlight::with_limit`).
+talkloft-platform = { workspace = true, features = ["test-support"] }

@@ -6,6 +6,8 @@
 //!
 //! Handy에서 가져온 코드(`paste/`, `secure_input.rs`)의 출처와 바꾼 점은 `UPSTREAM.md`에 있다.
 
+#[cfg(target_os = "macos")]
+mod ax;
 pub mod caret;
 pub mod focus;
 pub mod hotkey;

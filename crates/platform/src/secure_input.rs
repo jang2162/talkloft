@@ -182,7 +182,10 @@ pub struct SecureInputFallback<R: FallbackRegistrar> {
     /// They stay registered after they stop being wanted: Carbon sends the release only to the
     /// registration that received the press, and handy-keys never reports a release for a press it
     /// did not see, so dropping a held shadow would leave a push-to-talk recording running.
-    held: Vec<ShadowBinding>,
+    /// Counted per press: the app notes a press at once but a release only after the callback, so
+    /// pressing the key again in between must not let the first release drop the registration.
+    /// (Carbon hot keys do not auto-repeat, so a held key is one press.)
+    held: Vec<(ShadowBinding, u32)>,
     report: FallbackReport,
 }
 
@@ -238,14 +241,21 @@ impl<R: FallbackRegistrar> SecureInputFallback<R> {
     pub fn note_edge(&mut self, shadow: &ShadowBinding, edge: KeyEdge) {
         match edge {
             KeyEdge::Pressed => {
-                if self.registered.contains(shadow) && !self.held.contains(shadow) {
-                    self.held.push(shadow.clone());
+                if !self.registered.contains(shadow) {
+                    return;
+                }
+                match self.held.iter_mut().find(|(s, _)| s == shadow) {
+                    Some((_, presses)) => *presses += 1,
+                    None => self.held.push((shadow.clone(), 1)),
                 }
             }
             KeyEdge::Released => {
-                let before = self.held.len();
-                self.held.retain(|s| s != shadow);
-                if self.held.len() != before {
+                let Some(i) = self.held.iter().position(|(s, _)| s == shadow) else {
+                    return;
+                };
+                self.held[i].1 -= 1;
+                if self.held[i].1 == 0 {
+                    self.held.remove(i);
                     self.reconcile();
                 }
             }
@@ -281,8 +291,9 @@ impl<R: FallbackRegistrar> SecureInputFallback<R> {
             .partition(|prev| wanted.iter().any(|(shadow, _)| shadow == prev));
         // talkloft: a held shadow waits for its release (see `held`). It is not reported: it is
         // no longer protecting anything, only finishing a press.
-        let (lingering, stale): (Vec<ShadowBinding>, Vec<ShadowBinding>) =
-            stale.into_iter().partition(|prev| self.held.contains(prev));
+        let (lingering, stale): (Vec<ShadowBinding>, Vec<ShadowBinding>) = stale
+            .into_iter()
+            .partition(|prev| self.held.iter().any(|(s, _)| s == prev));
         registered.extend(lingering);
         for shadow in stale {
             if let Err(e) = self.registrar.unregister(&shadow) {
@@ -344,6 +355,9 @@ pub enum SecureInputChange {
     BecameSustained,
     /// Released after having been sustained: drop the fallback.
     SustainEnded,
+    /// talkloft: still enabled, but the holder looked up again differs from the last one sent
+    /// (another app took it, or the holder is gone).
+    HolderChanged,
 }
 
 /// talkloft: the monitor's state transitions, split from the polling thread so they can be
@@ -390,8 +404,58 @@ impl SustainTracker {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecureInputEvent {
     pub change: SecureInputChange,
-    /// Looked up when secure input becomes enabled.
+    /// Looked up when secure input becomes enabled, and again for [`SecureInputChange::HolderChanged`].
     pub culprit: Option<Culprit>,
+}
+
+/// talkloft: attaches the holder to the tracker's changes and, while secure input stays enabled,
+/// looks it up again on every poll so a new holder replaces the old name. Split from the polling
+/// thread so it can be tested with a fake lookup.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct HolderWatch {
+    /// The holder last sent to the app.
+    last: Option<Culprit>,
+}
+
+impl HolderWatch {
+    /// `changes` from [`SustainTracker::observe`] for this poll; `enabled` is what it observed.
+    pub(crate) fn events(
+        &mut self,
+        changes: Vec<SecureInputChange>,
+        enabled: bool,
+        mut lookup: impl FnMut() -> Option<Culprit>,
+    ) -> Vec<SecureInputEvent> {
+        let mut looked_up = false;
+        let mut events: Vec<SecureInputEvent> = changes
+            .into_iter()
+            .map(|change| {
+                let culprit = match change {
+                    SecureInputChange::Enabled => {
+                        looked_up = true;
+                        self.last = lookup();
+                        self.last.clone()
+                    }
+                    SecureInputChange::Disabled => {
+                        self.last = None;
+                        None
+                    }
+                    _ => None,
+                };
+                SecureInputEvent { change, culprit }
+            })
+            .collect();
+        if enabled && !looked_up {
+            let now = lookup();
+            if now != self.last {
+                self.last = now.clone();
+                events.push(SecureInputEvent {
+                    change: SecureInputChange::HolderChanged,
+                    culprit: now,
+                });
+            }
+        }
+        events
+    }
 }
 
 /// Polls secure input on a background thread. Dropping it stops the thread.
@@ -418,13 +482,14 @@ impl SecureInputMonitor {
             .spawn(move || {
                 tracing::info!("secure-input monitor started");
                 let mut tracker = SustainTracker::default();
+                let mut holder = HolderWatch::default();
                 while !thread_stop.load(Ordering::SeqCst) {
                     std::thread::sleep(POLL_INTERVAL);
-                    for change in tracker.observe(imp::is_enabled(), Instant::now()) {
-                        let culprit = match change {
-                            SecureInputChange::Enabled => imp::lookup_culprit(),
-                            _ => None,
-                        };
+                    let enabled = imp::is_enabled();
+                    let changes = tracker.observe(enabled, Instant::now());
+                    for SecureInputEvent { change, culprit } in
+                        holder.events(changes, enabled, imp::lookup_culprit)
+                    {
                         match (&change, &culprit) {
                             // talkloft: the holder's name is shown in the tray only, never logged.
                             (SecureInputChange::Enabled, Some(c)) => {
@@ -438,6 +503,12 @@ impl SecureInputMonitor {
                                 "SecureInput held for {}s — keyed shortcuts are blocked; activating fallback",
                                 SUSTAIN_THRESHOLD.as_secs()
                             ),
+                            (SecureInputChange::HolderChanged, Some(c)) => {
+                                tracing::info!("SecureInput holder changed (pid {})", c.pid)
+                            }
+                            (SecureInputChange::HolderChanged, None) => {
+                                tracing::info!("SecureInput holder changed (no visible holder)")
+                            }
                             (SecureInputChange::SustainEnded, _) => {}
                         }
                         on_event(SecureInputEvent { change, culprit });
@@ -460,9 +531,13 @@ impl Drop for SecureInputMonitor {
     }
 }
 
+/// talkloft: shown in the tray in place of the holder's name when its process is gone (the tray
+/// shows the name in parentheses).
+pub const HOLDER_GONE: &str = "이미 끝난 프로세스";
+
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::Culprit;
+    use super::{Culprit, HOLDER_GONE};
     use std::process::Command;
 
     #[link(name = "Carbon", kind = "framework")]
@@ -480,8 +555,11 @@ mod imp {
     /// (an app quit while holding secure input) or point at the wrong
     /// process (often the responsible parent, or `loginwindow`).
     pub fn lookup_culprit() -> Option<Culprit> {
+        // talkloft: the session property sits on the registry root, so depth 1 is enough. The
+        // whole registry (`-l` alone) took about 2.4s and 13 MB; depth 1 about 20ms, which the
+        // monitor can afford on every poll while secure input is enabled.
         let out = Command::new("ioreg")
-            .args(["-l", "-w", "0"])
+            .args(["-d", "1", "-l", "-w", "0"])
             .output()
             .ok()?;
         let text = String::from_utf8_lossy(&out.stdout);
@@ -506,7 +584,7 @@ mod imp {
                 (!trimmed.is_empty())
                     .then(|| trimmed.rsplit('/').next().unwrap_or(trimmed).to_string())
             })
-            .unwrap_or_else(|| "(process no longer running)".to_string());
+            .unwrap_or_else(|| HOLDER_GONE.to_string());
 
         Some(Culprit { pid, name })
     }
@@ -620,6 +698,86 @@ mod tests {
         // 다시 켜지면 시간을 처음부터 잰다.
         tracker.observe(true, t0 + Duration::from_secs(2));
         assert_eq!(tracker.observe(true, t0 + Duration::from_secs(4)), []);
+    }
+
+    fn culprit(pid: i32, name: &str) -> Option<Culprit> {
+        Some(Culprit {
+            pid,
+            name: name.into(),
+        })
+    }
+
+    #[test]
+    fn a_new_holder_while_enabled_replaces_the_old_name() {
+        let mut watch = HolderWatch::default();
+        let enabled = watch.events(vec![SecureInputChange::Enabled], true, || {
+            culprit(1, "Terminal")
+        });
+        assert_eq!(
+            enabled,
+            [SecureInputEvent {
+                change: SecureInputChange::Enabled,
+                culprit: culprit(1, "Terminal"),
+            }],
+            "켜진 순간 찾은 이름은 한 번만 찾는다"
+        );
+        assert_eq!(
+            watch.events(vec![], true, || culprit(1, "Terminal")),
+            [],
+            "같은 앱이면 알리지 않는다"
+        );
+        assert_eq!(
+            watch.events(vec![SecureInputChange::BecameSustained], true, || {
+                culprit(2, "1Password")
+            }),
+            [
+                SecureInputEvent {
+                    change: SecureInputChange::BecameSustained,
+                    culprit: None,
+                },
+                SecureInputEvent {
+                    change: SecureInputChange::HolderChanged,
+                    culprit: culprit(2, "1Password"),
+                },
+            ]
+        );
+        assert_eq!(
+            watch.events(vec![], true, || None),
+            [SecureInputEvent {
+                change: SecureInputChange::HolderChanged,
+                culprit: None,
+            }],
+            "쥔 앱을 못 찾게 되면 옛 이름을 지운다"
+        );
+    }
+
+    #[test]
+    fn a_disabled_secure_input_is_not_looked_up() {
+        let mut watch = HolderWatch::default();
+        watch.events(vec![SecureInputChange::Enabled], true, || {
+            culprit(1, "Terminal")
+        });
+        let mut lookups = 0;
+        let events = watch.events(vec![SecureInputChange::Disabled], false, || {
+            lookups += 1;
+            culprit(1, "Terminal")
+        });
+        assert_eq!(lookups, 0);
+        assert_eq!(
+            events,
+            [SecureInputEvent {
+                change: SecureInputChange::Disabled,
+                culprit: None,
+            }]
+        );
+        // 다시 켜지면 같은 앱이어도 이름을 실어 보낸다.
+        assert_eq!(
+            watch.events(vec![SecureInputChange::Enabled], true, || {
+                culprit(1, "Terminal")
+            })[0]
+                .culprit,
+            culprit(1, "Terminal")
+        );
     }
 
     #[derive(Default)]
@@ -760,6 +918,30 @@ mod tests {
         fallback.note_edge(&shadow, KeyEdge::Released);
         assert!(fallback.registrar().live.is_empty(), "떼면 내린다");
         assert!(!fallback.fallback_active());
+    }
+
+    #[test]
+    fn a_press_between_a_release_and_its_late_note_keeps_the_shadow() {
+        // 앱은 누름을 바로 적고 뗌은 콜백이 끝난 뒤에 적는다. 그 사이 같은 키를 다시 누르면 첫 뗌이 늦게 적힐 때
+        // 등록을 내려, 두 번째 누름의 뗌이 어디에도 오지 않는다.
+        let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
+        fallback.set_bindings(vec![binding(HotkeyAction::Record, "ctrl+alt+space")]);
+        fallback.set_sustained(true);
+        let shadow = shadow_of(&fallback, HotkeyAction::Record);
+        fallback.note_edge(&shadow, KeyEdge::Pressed);
+        fallback.set_sustained(false);
+
+        // 첫 뗌(아직 적히지 않음) 뒤 다시 누름이 먼저 적히고, 그다음 첫 뗌이 적힌다.
+        fallback.note_edge(&shadow, KeyEdge::Pressed);
+        fallback.note_edge(&shadow, KeyEdge::Released);
+        assert_eq!(
+            actions(&fallback.registrar().live),
+            [HotkeyAction::Record],
+            "두 번째 누름의 뗌을 기다린다"
+        );
+
+        fallback.note_edge(&shadow, KeyEdge::Released);
+        assert!(fallback.registrar().live.is_empty(), "마지막 뗌에 내린다");
     }
 
     #[test]

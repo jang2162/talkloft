@@ -34,7 +34,7 @@ pub struct SecureInputStatus {
 impl SecureInputStatus {
     pub fn on_event(&mut self, event: &SecureInputEvent) {
         match event.change {
-            SecureInputChange::Enabled => {
+            SecureInputChange::Enabled | SecureInputChange::HolderChanged => {
                 self.holder = event.culprit.as_ref().map(|c| c.name.clone());
             }
             SecureInputChange::Disabled => self.holder = None,
@@ -189,7 +189,9 @@ mod mac {
                     match event.change {
                         SecureInputChange::BecameSustained => fallback.set_sustained(true),
                         SecureInputChange::SustainEnded => fallback.set_sustained(false),
-                        SecureInputChange::Enabled | SecureInputChange::Disabled => {}
+                        SecureInputChange::Enabled
+                        | SecureInputChange::Disabled
+                        | SecureInputChange::HolderChanged => {}
                     }
                 });
             }) {
@@ -539,6 +541,18 @@ mod tests {
         assert_eq!(
             status.tray_warning().as_deref(),
             Some("Secure Input 켜짐 (Terminal): fix_last 동작 안 함")
+        );
+        // 켜진 채 다른 앱이 쥐면 이름이 따라 바뀐다.
+        status.on_event(&SecureInputEvent {
+            change: SecureInputChange::HolderChanged,
+            culprit: Some(Culprit {
+                pid: 7,
+                name: "1Password".into(),
+            }),
+        });
+        assert_eq!(
+            status.tray_warning().as_deref(),
+            Some("Secure Input 켜짐 (1Password): fix_last 동작 안 함")
         );
         observe(&mut tracker, &mut status, false, s(4));
         assert_eq!(status.tray_warning(), None, "꺼지면 바로 내린다");

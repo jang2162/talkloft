@@ -461,7 +461,8 @@ pub enum PasteError {
     Unsupported,
     #[error(transparent)]
     MainThread(#[from] crate::main_thread::MainThreadError),
-    /// The paste never started (e.g. main thread went away before running it).
+    /// The paste never started (e.g. main thread went away before running it, or did not start it
+    /// within the limit), or a clipboard copy the main thread did not finish in time.
     #[error("붙여넣기 작업이 끝나기 전에 사라졌다")]
     Abandoned,
     #[error("키 입력을 준비하지 못했다: {0}")]
@@ -540,11 +541,16 @@ pub struct PasteInFlight {
 
 impl PasteInFlight {
     pub(crate) fn new(settled: Receiver<PasteSettlement>) -> Self {
-        Self::with_limit(settled, SETTLE_WAIT_LIMIT)
+        Self {
+            settled,
+            limit: SETTLE_WAIT_LIMIT,
+        }
     }
 
-    /// A paste whose settlement arrives on `settled`, waited for at most `limit`. Callers
-    /// other than [`Paster`] use it to fake a transaction in tests.
+    /// A paste whose settlement arrives on `settled`, waited for at most `limit`. Only for tests
+    /// that fake a transaction; other crates turn on the `test-support` feature in their
+    /// dev-dependencies.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_limit(settled: Receiver<PasteSettlement>, limit: Duration) -> Self {
         Self { settled, limit }
     }
@@ -1155,14 +1161,22 @@ mod tests {
         // 정산이 영영 돌지 않은 거래: 보고자(와 허가)를 쥔 채 남아 있다.
         let (report, settled) = mpsc::channel();
         let stuck = Reporter::new(report, gate.acquire(GATE_WAIT_LIMIT));
-        assert_eq!(
-            PasteInFlight::with_limit(settled, Duration::from_millis(20)).wait(),
-            None
-        );
-
-        let next = gate
-            .acquire_unless(Duration::from_millis(50), &|| false)
-            .expect("취소하지 않았다");
+        // 기다리기에 시간 제한이 빠지면 영영 끝나지 않는다. 시험이 멈추지 않고 실패하게 다른 스레드에서 기다린다.
+        let (done_tx, done_rx) = mpsc::channel();
+        {
+            let gate = Arc::clone(&gate);
+            std::thread::spawn(move || {
+                let unsettled =
+                    PasteInFlight::with_limit(settled, Duration::from_millis(20)).wait();
+                let next = gate.acquire_unless(Duration::from_millis(50), &|| false);
+                let _ = done_tx.send((unsettled, next));
+            });
+        }
+        let (unsettled, next) = done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("정산되지 않은 거래 뒤 다음 붙여넣기가 기다리기를 끝내지 못했다");
+        assert_eq!(unsettled, None);
+        let next = next.expect("취소하지 않았다");
         assert_eq!(*gate.holder.lock().unwrap(), Some(next.id));
         // 다음 붙여넣기의 `flush_pending` 이 늦게 정산해도 새 허가를 풀지 않는다.
         stuck.send(PasteSettlement {

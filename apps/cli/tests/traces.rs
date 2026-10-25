@@ -573,3 +573,40 @@ fn closed_stdout_ends_quietly() {
         assert!(err.is_empty(), "json={json_flag} stderr: {err}");
     }
 }
+
+/// 쓰기 권한 없는 폴더의 기록 DB 는 SQLite 의 「쓰려 했다」 대신 할 일을 알린다. 읽기 전용 열기도 WAL 의 `-shm` 을
+/// 만들어야 해서 실패한다.
+#[cfg(unix)]
+#[test]
+fn a_db_in_a_read_only_folder_explains_what_to_do() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    let dir = fx.db.parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // root 는 권한을 무시한다. 그때는 이 시험이 보는 상황이 생기지 않는다.
+    let writable = std::fs::write(dir.join("probe"), b"").is_ok();
+    let out = talkloft(&fx.db, &["list", "--json"]);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if writable {
+        eprintln!("권한을 무시하는 사용자라 건너뛴다");
+        return;
+    }
+    assert!(!out.status.success());
+    assert!(stdout(&out).is_empty());
+    let err = stderr(&out);
+    assert!(err.contains("쓰기 권한이 없다"), "{err}");
+    assert!(err.contains("--db"), "{err}");
+    assert!(!err.contains("attempt to write"), "{err}");
+}
+
+#[test]
+fn diff_human_says_endings_were_not_measured() {
+    let fx = fixture();
+    let out = talkloft(&fx.db, &["diff", &fx.cancelled.id.to_string()]);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.contains("바뀐 종결 어미 재지 않음"), "{text}");
+    assert!(!text.contains("-개"), "{text}");
+    let out = talkloft(&fx.db, &["diff", &fx.full.id.to_string()]);
+    assert!(stdout(&out).contains("개"), "{}", stdout(&out));
+}

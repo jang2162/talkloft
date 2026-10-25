@@ -29,10 +29,11 @@ anyhow.workspace = true
 clap = { workspace = true, features = ["env"] }
 serde.workspace = true
 serde_json.workspace = true
+# `talkloft traces` 가 읽기 전용 열기의 SQLite 오류 종류(쓰기 권한 없는 폴더)를 가려 할 일을 알린다. store 와 같은 판이다.
+rusqlite.workspace = true
 
 [dev-dependencies]
 zip.workspace = true
-rusqlite.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 yaml-rust2.workspace = true

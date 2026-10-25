@@ -177,6 +177,7 @@ CLI 설치: 앱 설정 창의 "CLI 설치"가 macOS에서는 앱 번들 안의 `
 | 전 크레이트 공통 | macOS(Apple Silicon) | `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test --workspace`. `--all-features`는 쓰지 않는다(engine의 `cuda`가 Windows에서 CUDA 툴킷을 요구한다) |
 | 전 크레이트 컴파일 | Windows | 링크하지 않는 `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`만. `cargo test`와 링크(`vulkan-1.lib`를 찾지 못해 실패한다)는 Windows 지원 단계에서 다시 켠다([D-40](../../adr/d-40-defer-windows-support.md)). 빌드 스크립트가 쓰는 Vulkan SDK를 판 고정으로 깐다 |
 | core·config·store·eval | Linux (빠른 확인용) | 위와 같음. OS 연동 크레이트는 제외 |
+| 금지 의존 | Linux | `scripts/check-forbidden-deps.sh`: `cargo tree --target all`(모든 OS 의 일반·빌드 의존)로 core 에 Tauri·reqwest·hyper·cpal·transcribe-cpp·handy-keys·OS API 크레이트·위층 talkloft 크레이트가, platform 에 Tauri·core 가 없는지 본다. 이름으로 고른 목록이라 목록 밖의 크레이트와 시험 전용 의존은 보지 않는다. 새 OS·UI·네트워크·STT 의존을 들이면 목록에도 더한다 |
 | UI | macOS | `pnpm typecheck`, `pnpm lint`, `pnpm test`, tauri-specta 생성 파일 일치 확인(위 「데스크톱 UI」) |
 | 엔진 연기 시험 | macOS (Windows는 Windows 지원 단계, D-40) | 작은 공개 모델(whisper-tiny)과 transcribe.cpp 예제 음성으로 `talkloft eval` 한 번. 모델은 CI 캐시 |
 | 플랫폼 연동 | 수동 | 붙여넣기 영수증, 선택 텍스트, 포커스 처리는 대상 앱 목록으로 사람이 확인(D-11 검증 목록) |

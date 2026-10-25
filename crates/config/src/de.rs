@@ -8,7 +8,7 @@ use regex::Regex;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::diagnostic::{Diagnostic, KeyPath, Segment, Severity};
+use crate::diagnostic::{Diagnostic, KeyPath, Location, Segment, Severity};
 use crate::secret::SecretRef;
 use crate::version::{self, CURRENT_VERSION, FileKind};
 use crate::yaml::{self, SpanIndex};
@@ -23,23 +23,32 @@ pub(crate) struct FileContext {
 impl FileContext {
     /// 값의 위치를 가리키는 진단.
     pub fn at_value(&self, severity: Severity, path: KeyPath, message: String) -> Diagnostic {
-        Diagnostic {
-            severity,
-            file: self.path.clone(),
-            location: self.spans.value(&path),
-            path,
-            message,
-        }
+        let location = self.spans.value(&path);
+        self.diagnostic(severity, location, &path, &message)
     }
 
     /// 키 이름의 위치를 가리키는 진단.
     pub fn at_key(&self, severity: Severity, path: KeyPath, message: String) -> Diagnostic {
+        let location = self.spans.key(&path);
+        self.diagnostic(severity, location, &path, &message)
+    }
+
+    /// 위치는 원래 경로로 찾고, 보여 줄 경로와 문구에서는 비밀처럼 보이는 낱말을 가린다. 맵 키(제공자 ID, 모르는 키
+    /// 이름)에 붙여 넣은 API 키가 경로와 참조 오류 문구(「제공자 `…`가 없다」)로 나가지 않게 한다 — 진단은 알림과
+    /// 로그로 나간다(구현 안내 규칙 3·5).
+    fn diagnostic(
+        &self,
+        severity: Severity,
+        location: Option<Location>,
+        path: &KeyPath,
+        message: &str,
+    ) -> Diagnostic {
         Diagnostic {
             severity,
             file: self.path.clone(),
-            location: self.spans.key(&path),
-            path,
-            message,
+            location,
+            path: mask_secret_like_keys(path),
+            message: mask_secret_like_words(message),
         }
     }
 }
@@ -123,7 +132,7 @@ pub(crate) fn decode<T: DeserializeOwned>(
             .last()
             .is_some_and(|last| matches!(last, Segment::Key(name) if is_secret_name(name)))
             && lookup(raw, path).is_some_and(is_plaintext);
-        let mut diagnostic = if plaintext_secret {
+        let diagnostic = if plaintext_secret {
             context.at_key(
                 Severity::Error,
                 path.clone(),
@@ -136,8 +145,6 @@ pub(crate) fn decode<T: DeserializeOwned>(
                 "모르는 키다. 무시한다".to_owned(),
             )
         };
-        // 위치는 원래 경로로 찾았다. 보여 줄 경로에서만 키처럼 보이는 이름을 가린다.
-        diagnostic.path = mask_secret_like_keys(&diagnostic.path);
         if diagnostic.is_error() {
             errors.push(diagnostic);
         } else {
@@ -196,8 +203,38 @@ fn mask_secret_like_keys(path: &KeyPath) -> KeyPath {
         })
 }
 
-/// 알려진 키 접두사(`sk-` 등)이거나, 공백 없이 글자와 숫자가 섞인 24자 이상의 토큰.
+/// 문구 속 낱말(영숫자·`_`·`-`가 이어진 것) 중 비밀처럼 보이는 것을 가린다.
+fn mask_secret_like_words(message: &str) -> String {
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(start) = rest.find(is_word) {
+        out.push_str(&rest[..start]);
+        let word = &rest[start..];
+        let end = word.find(|c: char| !is_word(c)).unwrap_or(word.len());
+        let (word, after) = word.split_at(end);
+        if looks_like_secret(word) {
+            out.push_str(&format!("<redacted len={}>", word.chars().count()));
+        } else {
+            out.push_str(word);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// 알려진 키 접두사(`sk-` 등), UUID, 또는 공백 없이 글자와 숫자가 섞인 24자 이상의 토큰. 토큰은 `_`·`-` 없이 이어진
+/// 영숫자가 20자 이상이어야 한다 — `anthropic-claude-sonnet-4-5-20250929` 같은 낱말을 이은 제공자 ID 는 가리지 않는다.
 fn looks_like_secret(key: &str) -> bool {
+    let groups: Vec<&str> = key.split('-').collect();
+    if groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12])
+        && groups
+            .iter()
+            .all(|g| g.chars().all(|c| c.is_ascii_hexdigit()))
+    {
+        return true;
+    }
     const PREFIXES: [&str; 9] = [
         "sk-",
         "sk_",
@@ -218,6 +255,7 @@ fn looks_like_secret(key: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
         && key.chars().any(|c| c.is_ascii_digit())
         && key.chars().any(|c| c.is_ascii_alphabetic())
+        && key.split(['_', '-']).any(|run| run.len() >= 20)
 }
 
 fn check_version(context: &FileContext, value: &Value) -> Result<u32, Vec<Diagnostic>> {

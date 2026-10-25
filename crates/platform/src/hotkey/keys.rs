@@ -218,6 +218,22 @@ mod tests {
             ("ctrl+alt+e", "control+option+e"),
             ("esc", "escape"),
             ("Ctrl+Alt+E", "alt + control + e"),
+            ("win+a", "cmd+a"),
+            ("super+a", "meta+a"),
+            ("right_win", "right_cmd"),
+            ("cmd_right", "right_cmd"),
+            ("ropt", "right_alt"),
+            ("altgr", "right_alt"),
+            ("lshift+f13", "left_shift+f13"),
+            ("left_alt+right_alt+e", "alt+e"),
+            ("ctrl+return", "ctrl+enter"),
+            ("ctrl+backspace", "ctrl+delete"),
+            ("ctrl+=", "ctrl+equal"),
+            ("ctrl+num1", "ctrl+1"),
+            ("ctrl+del", "ctrl+forwarddelete"),
+            ("ctrl+mouse4", "ctrl+back"),
+            ("ctrl+globe", "ctrl+dictation"),
+            ("function+a", "fn+a"),
         ];
         for (a, b) in pairs {
             assert_eq!(

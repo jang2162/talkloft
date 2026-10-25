@@ -611,8 +611,15 @@ fn chain_timeout_stops_the_hung_worker() -> Result<(), Failed> {
     ) {
         return Err(format!("expected a timeout, got {:?}", outcome.output).into());
     }
+    // 다음 전사는 새 워커에서 모델을 다시 올리고 준비 운전까지 한다. 바쁜 기기에서는 그것만 2초를 넘으므로
+    // (whisper-small 4초), 같은 제공자에 넉넉한 제한을 둔다. 멈춘 워커가 살아 있으면 그 뒤에 줄 서서 이 제한에
+    // 걸리고, 아래 20초 검사도 그것을 본다.
+    let next_chain = SttChain::new(vec![ChainEntry::new(
+        Arc::new(stt) as Arc<dyn SttProvider>,
+        Some(Duration::from_secs(30)),
+    )]);
     let next_started = Instant::now();
-    let next = rt.block_on(chain.transcribe(&korean_request(&pcm), None, &CancelToken::new()));
+    let next = rt.block_on(next_chain.transcribe(&korean_request(&pcm), None, &CancelToken::new()));
     let took = next_started.elapsed();
     println!("next chain run took {took:?}: {:?}", next.output);
     if !matches!(next.output, SttOutput::Provider { .. }) || took > Duration::from_secs(20) {

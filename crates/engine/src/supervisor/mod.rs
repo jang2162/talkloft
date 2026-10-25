@@ -42,7 +42,7 @@ pub use protocol::{DeviceInfo, DeviceSelector, LoadedInfo};
 pub(crate) use redact::redact_error_detail;
 pub use supervisor::{
     EngineError, EngineSupervisor, Finalized, LoadSpec, StreamHandle, StreamProgress,
-    SupervisorOptions, Unloading,
+    SupervisorOptions, TranscribeTicket, Unloading,
 };
 
 /// Hidden first argument that turns the executable into a worker.

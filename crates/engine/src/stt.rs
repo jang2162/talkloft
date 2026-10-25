@@ -22,6 +22,7 @@ use crate::catalog::{CatalogModel, ModelFile};
 use crate::models::{LocalState, ModelError, ModelStore};
 use crate::supervisor::{
     redact_error_detail, DeviceSelector, EngineError, EngineSupervisor, LoadSpec, LoadedInfo,
+    TranscribeTicket,
 };
 
 /// 준비 운전에 쓰는 무음 길이: 16 kHz 로 1초(models.md 「올리기와 준비 운전」).
@@ -141,6 +142,8 @@ pub struct TranscribeCppStt {
     /// 설정의 제공자 이름(`stt.providers` 의 키). 기본은 모델 ID.
     provider_id: Arc<str>,
     spec: Arc<ModelSpec>,
+    /// 이 핸들의 모델을 올린 값. 전사마다 엔진에 넘겨, 그사이 다른 모델이 올라갔으면 이 모델로 바꿔 올리게 한다.
+    load: Arc<LoadSpec>,
     loaded: Arc<LoadedInfo>,
     /// 워커를 멈춰 다음 전사가 모델을 다시 올려야 하면 참. 그 전사가 준비 운전을 한 번 하고 내린다.
     reload_pending: Arc<AtomicBool>,
@@ -169,15 +172,17 @@ impl TranscribeCppStt {
         backend: Backend,
     ) -> Result<Self, EngineError> {
         let started = Instant::now();
-        let loaded = engine.load(LoadSpec {
+        let load = LoadSpec {
             path: spec.path.clone(),
             backend,
             device: DeviceSelector::Auto,
-        })?;
+        };
+        let loaded = engine.load(load.clone())?;
         let stt = Self {
             engine,
             provider_id: Arc::from(spec.id.as_str()),
             spec: Arc::new(spec),
+            load: Arc::new(load),
             loaded: Arc::new(loaded),
             reload_pending: Arc::new(AtomicBool::new(false)),
         };
@@ -202,9 +207,19 @@ impl TranscribeCppStt {
     /// 1초 무음을 한 번 전사해 GPU 커널과 캐시를 준비한다. 걸린 시간을 돌려준다.
     pub fn warm_up(&self) -> Result<Duration, EngineError> {
         let started = Instant::now();
-        self.engine
-            .transcribe(vec![0.0; WARM_UP_SAMPLES], RunOptions::default())?;
+        self.engine.transcribe_with(
+            self.ticket(),
+            vec![0.0; WARM_UP_SAMPLES],
+            RunOptions::default(),
+        )?;
         Ok(started.elapsed())
+    }
+
+    /// 지금부터의 취소를 보고 이 핸들의 모델에서 도는 전사 요청표. 같은 엔진에 그사이 다른 모델이 올라갔으면(프로필
+    /// 전환, 기본 모델로 되돌리기) 엔진이 이 모델로 바꿔 올린 뒤 전사한다 — 다른 모델로 전사되고 트레이스에는 이
+    /// 모델로 남는 일이 없다.
+    fn ticket(&self) -> TranscribeTicket {
+        self.engine.ticket(Some(LoadSpec::clone(&self.load)))
     }
 
     pub fn model_id(&self) -> &str {
@@ -247,6 +262,15 @@ impl TranscribeCppStt {
     /// 받은 필드를 그대로 쓴다. 모델이 받지 않는 필드를 비우는 것은 `SttChain` 이 [`SttCapabilities`] 를
     /// 보고 한다. 그래도 들어오면 버리고 경고 로그만 남긴다(providers.md).
     pub fn transcribe_blocking(&self, request: &SttRequest) -> Result<EngineResult, EngineError> {
+        self.transcribe_blocking_with(request, self.ticket())
+    }
+
+    /// `ticket` 을 받은 뒤의 취소가 이 전사를 멈춘다 — 아직 엔진에 보내기 전에 온 취소도.
+    fn transcribe_blocking_with(
+        &self,
+        request: &SttRequest,
+        ticket: TranscribeTicket,
+    ) -> Result<EngineResult, EngineError> {
         let run = run_options(request, self.engine_capabilities(), &self.spec.id);
         let (transcript, elapsed) = warm_up_then(
             &self.reload_pending,
@@ -254,7 +278,9 @@ impl TranscribeCppStt {
             || self.warm_up(),
             || {
                 let started = Instant::now();
-                let transcript = self.engine.transcribe(request.pcm.to_vec(), run)?;
+                let transcript = self
+                    .engine
+                    .transcribe_with(ticket, request.pcm.to_vec(), run)?;
                 Ok((transcript, started.elapsed()))
             },
         )?;
@@ -327,8 +353,19 @@ impl SttProvider for TranscribeCppStt {
         ));
         let work = {
             let settled = Arc::clone(&settled);
+            let cancel = cancel.clone();
             tokio::task::spawn_blocking(move || {
-                let result = this.transcribe_blocking(&req);
+                // 블로킹 작업은 늦게 시작할 수 있다. 그 전에 온 취소를 놓치면 버려진 전사가 워커에서 끝까지 돌고 다음
+                // 발화가 그 뒤에 줄을 선다. 요청표를 먼저 잡고 토큰을 본다: 취소는 토큰을 켠 **뒤에** 엔진을 멈추므로
+                // (`stop_on_cancel`), 표보다 먼저 온 취소는 토큰에 보이고 표 뒤에 온 취소는 엔진이 막는다. 표를 이
+                // 작업 밖(이 함수 입구)에서 잡으면 앞 전사의 늦게 온 취소가 이 전사를 멈춘다(체인 타임아웃 뒤).
+                // 시작 전에 취소됐으면 준비 운전도 하지 않는다(그 몫은 다음 전사가 한다).
+                let ticket = this.ticket();
+                let result = if cancel.is_cancelled() {
+                    Err(EngineError::Cancelled)
+                } else {
+                    this.transcribe_blocking_with(&req, ticket)
+                };
                 settled.store(true, Ordering::SeqCst);
                 drop(done_tx);
                 result
@@ -626,6 +663,124 @@ mod tests {
             "next utterance, model already warm: {:?}",
             started.elapsed()
         );
+    }
+
+    /// 다른 모델이 올라간 뒤에도 핸들은 자기 모델로 전사한다(엔진이 바꿔 올린다). 서로 다른 모델 두 개가 필요하다
+    /// (없으면 ignored):
+    /// `cargo build -p talkloft && TALKLOFT_TRANSCRIBE_WORKER_EXE=target/debug/talkloft TALKLOFT_TEST_MODEL=<gguf>
+    /// TALKLOFT_TEST_MODEL_OTHER=<다른 모델 gguf> cargo test -p talkloft-engine --lib own_model -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs TALKLOFT_TEST_MODEL, TALKLOFT_TEST_MODEL_OTHER and TALKLOFT_TRANSCRIBE_WORKER_EXE"]
+    fn a_handle_transcribes_on_its_own_model_after_another_was_loaded() {
+        let model = std::env::var_os("TALKLOFT_TEST_MODEL").expect("set TALKLOFT_TEST_MODEL");
+        let other =
+            std::env::var_os("TALKLOFT_TEST_MODEL_OTHER").expect("set TALKLOFT_TEST_MODEL_OTHER");
+        let engine = EngineSupervisor::new(true);
+        let first = TranscribeCppStt::load(engine.clone(), ModelSpec::from_path("first", model))
+            .expect("load first");
+        let second = TranscribeCppStt::load(engine.clone(), ModelSpec::from_path("second", other))
+            .expect("load second");
+        let variant = |stt: &TranscribeCppStt| stt.loaded.variant.clone();
+        let current = || engine.loaded().expect("a model is loaded").variant;
+        assert_ne!(
+            variant(&first),
+            variant(&second),
+            "pick two different models"
+        );
+        assert_eq!(current(), variant(&second));
+
+        let silence = SttRequest {
+            pcm: Arc::from(vec![0.0f32; WARM_UP_SAMPLES]),
+            language: Some("ko".into()),
+            vocabulary: Vec::new(),
+            context_prompt: None,
+        };
+        // 앞 핸들이 쥔 녹음의 다음 조각: 지금 올라간 다른 모델이 아니라 제 모델로 전사한다.
+        first
+            .transcribe_blocking(&silence)
+            .expect("first after second");
+        assert_eq!(current(), variant(&first));
+        second
+            .transcribe_blocking(&silence)
+            .expect("second after first");
+        assert_eq!(current(), variant(&second));
+    }
+
+    /// 요청표를 받은 뒤 엔진에 보내기 전에 온 취소는 그 전사를 멈춘다(모델이 필요하다, 위와 같은 명령).
+    #[test]
+    #[ignore = "needs TALKLOFT_TEST_MODEL and TALKLOFT_TRANSCRIBE_WORKER_EXE"]
+    fn a_cancel_before_the_blocking_call_stops_it() {
+        let model = std::env::var_os("TALKLOFT_TEST_MODEL").expect("set TALKLOFT_TEST_MODEL");
+        let stt = TranscribeCppStt::load(
+            EngineSupervisor::new(true),
+            ModelSpec::from_path("test-model", PathBuf::from(model)),
+        )
+        .expect("load");
+        let silence = SttRequest {
+            pcm: Arc::from(vec![0.0f32; WARM_UP_SAMPLES * 5]),
+            language: Some("ko".into()),
+            vocabulary: Vec::new(),
+            context_prompt: None,
+        };
+        let ticket = stt.ticket();
+        stt.engine.cancel();
+        let started = Instant::now();
+        let result = stt.transcribe_blocking_with(&silence, ticket);
+        assert!(matches!(result, Err(EngineError::Cancelled)), "{result:?}");
+        eprintln!("cancelled before the call: {:?}", started.elapsed());
+        // 취소가 워커를 건드리지 않았으므로(보낸 것이 없다) 다음 전사는 그대로 된다.
+        stt.transcribe_blocking(&silence)
+            .expect("next transcription");
+    }
+
+    /// 블로킹 작업이 시작되기 전에 온 취소: 버려진 전사가 엔진에 가지 않는다(준비 운전도 하지 않아 다음 전사 몫으로
+    /// 남는다). 블로킹 스레드를 하나로 묶고 미리 막아 두어 「시작 전」을 만든다. 모델이 필요하다(위와 같은 명령).
+    #[test]
+    #[ignore = "needs TALKLOFT_TEST_MODEL and TALKLOFT_TRANSCRIBE_WORKER_EXE"]
+    fn a_cancel_before_the_blocking_task_starts_sends_nothing() {
+        let model = std::env::var_os("TALKLOFT_TEST_MODEL").expect("set TALKLOFT_TEST_MODEL");
+        let stt = TranscribeCppStt::load(
+            EngineSupervisor::new(true),
+            ModelSpec::from_path("test-model", PathBuf::from(model)),
+        )
+        .expect("load");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (release, wait) = std::sync::mpsc::channel::<()>();
+            let blocker = tokio::task::spawn_blocking(move || wait.recv());
+            let cancel = CancelToken::new();
+            let task = {
+                let stt = stt.clone();
+                let cancel = cancel.clone();
+                let silence = SttRequest {
+                    pcm: Arc::from(vec![0.0f32; WARM_UP_SAMPLES]),
+                    language: Some("ko".into()),
+                    vocabulary: Vec::new(),
+                    context_prompt: None,
+                };
+                tokio::spawn(async move { stt.transcribe(silence, cancel).await })
+            };
+            // 전사 작업이 블로킹 일을 줄 세우고 기다리기 시작할 때까지 돌린다.
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            cancel.cancel();
+            let result = task.await.unwrap();
+            assert!(
+                matches!(result, Err(ProviderError::Cancelled)),
+                "{result:?}"
+            );
+            release.send(()).unwrap();
+            blocker.await.unwrap().unwrap();
+            // 블로킹 스레드가 하나라 줄 선 순서대로 돈다: 이 작업이 끝나면 버려진 전사의 블로킹 일도 끝났다.
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+        });
+        // 취소가 워커를 멈췄다고 표시했고, 버려진 전사는 그 표시를 쓰지(준비 운전을 하지) 않았다.
+        assert!(stt.reload_pending.load(Ordering::SeqCst));
     }
 
     #[test]

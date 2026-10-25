@@ -140,6 +140,14 @@ impl LoadSpec {
     }
 }
 
+/// talkloft addition: when, and for which model, a transcription was asked
+/// for. See [`EngineSupervisor::ticket`].
+#[derive(Debug, Clone)]
+pub struct TranscribeTicket {
+    epoch: u64,
+    model: Option<LoadSpec>,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     /// [`EngineSupervisor::cancel`] stopped the work.
@@ -178,6 +186,7 @@ enum Command {
         pcm: Vec<f32>,
         run: RunOptions,
         epoch: u64,
+        model: Option<LoadSpec>,
         reply: Reply<Result<Transcript, EngineError>>,
     },
     StreamBegin {
@@ -424,11 +433,34 @@ impl EngineSupervisor {
     /// Transcribe 16 kHz mono PCM with the loaded model. A worker crash or
     /// hang is retried once in a fresh worker (on CPU if it was on the GPU).
     pub fn transcribe(&self, pcm: Vec<f32>, run: RunOptions) -> Result<Transcript, EngineError> {
-        let epoch = self.shared.epoch();
+        self.transcribe_with(self.ticket(None), pcm, run)
+    }
+
+    /// talkloft addition. Take a [`TranscribeTicket`] now, for a transcription
+    /// sent later with [`transcribe_with`](Self::transcribe_with). A
+    /// [`cancel`](Self::cancel) from this point on stops that transcription,
+    /// even one that comes before it is sent. With `model`, the transcription
+    /// runs on that model: if another one is loaded by then, it is loaded in
+    /// its place first.
+    pub fn ticket(&self, model: Option<LoadSpec>) -> TranscribeTicket {
+        TranscribeTicket {
+            epoch: self.shared.epoch(),
+            model,
+        }
+    }
+
+    /// [`transcribe`](Self::transcribe) against a ticket taken earlier.
+    pub fn transcribe_with(
+        &self,
+        ticket: TranscribeTicket,
+        pcm: Vec<f32>,
+        run: RunOptions,
+    ) -> Result<Transcript, EngineError> {
         self.ask(|reply| Command::Transcribe {
             pcm,
             run,
-            epoch,
+            epoch: ticket.epoch,
+            model: ticket.model,
             reply,
         })
         .unwrap_or_else(|| Err(engine_stopped()))
@@ -562,6 +594,13 @@ fn engine_stopped() -> EngineError {
     EngineError::Failed("the transcription engine has stopped".to_string())
 }
 
+/// talkloft addition: whether a transcription made for `wanted` would run on
+/// another model (or none). Paths name the model; the backend may have moved
+/// to CPU after a GPU failure.
+fn runs_another_model(current: Option<&LoadSpec>, wanted: &LoadSpec) -> bool {
+    current.is_none_or(|current| current.path != wanted.path)
+}
+
 fn not_loaded() -> EngineError {
     EngineError::Failed("no transcription model is loaded".to_string())
 }
@@ -657,9 +696,10 @@ impl Owner {
                     pcm,
                     run,
                     epoch,
+                    model,
                     reply,
                 } => {
-                    let _ = reply.send(self.transcribe(&pcm, &run, epoch));
+                    let _ = reply.send(self.transcribe(&pcm, &run, epoch, model));
                 }
                 Command::StreamBegin {
                     active,
@@ -885,7 +925,18 @@ impl Owner {
         pcm: &[f32],
         run: &RunOptions,
         epoch: u64,
+        model: Option<LoadSpec>,
     ) -> Result<Transcript, EngineError> {
+        if self.shared.cancelled_since(epoch) {
+            return Err(EngineError::Cancelled);
+        }
+        // talkloft: a handle made for one model must not run on another one
+        // loaded since (a profile switch in between). Paths name the model;
+        // the rest of the spec may have moved to CPU after a GPU failure.
+        if let Some(model) = model.filter(|model| runs_another_model(self.spec.as_ref(), model)) {
+            info!("Loading the model this transcription was made for");
+            self.load(model)?;
+        }
         // A stream left open would make the worker refuse the run.
         self.end_stream();
         self.shared.redactor.set(sensitive_values(run));
@@ -1555,6 +1606,47 @@ mod unit_tests {
         assert!(envs
             .iter()
             .all(|(k, _)| k != "TRANSCRIBE_BACKENDS" && k != "HOME"));
+    }
+
+    fn spec_at(path: &str, backend: Backend) -> LoadSpec {
+        LoadSpec {
+            path: PathBuf::from(path),
+            backend,
+            device: DeviceSelector::Auto,
+        }
+    }
+
+    // talkloft addition: a cancel after the ticket stops the transcription
+    // even when it comes before the call, and before any model is loaded
+    // for it (loading here would need a worker and fail differently).
+    #[test]
+    fn a_ticket_sees_a_cancel_that_came_before_the_call() {
+        let engine = EngineSupervisor::new(false);
+        let ticket = engine.ticket(Some(spec_at("/no/such/model.gguf", Backend::Auto)));
+        engine.cancel();
+        let result = engine.transcribe_with(ticket, vec![0.0; 160], RunOptions::default());
+        assert!(matches!(result, Err(EngineError::Cancelled)), "{result:?}");
+
+        // A ticket taken after the cancel is not stopped by it.
+        let result =
+            engine.transcribe_with(engine.ticket(None), vec![0.0; 160], RunOptions::default());
+        assert!(
+            matches!(&result, Err(EngineError::Failed(m)) if m.contains("no transcription model")),
+            "{result:?}"
+        );
+    }
+
+    // talkloft addition.
+    #[test]
+    fn another_model_is_told_apart_by_path() {
+        let small = spec_at("/models/small.gguf", Backend::Auto);
+        assert!(runs_another_model(None, &small));
+        assert!(!runs_another_model(Some(&small), &small));
+        // The same file after a GPU failure moved the worker to CPU.
+        let on_cpu = spec_at("/models/small.gguf", Backend::Cpu);
+        assert!(!runs_another_model(Some(&on_cpu), &small));
+        let turbo = spec_at("/models/turbo.gguf", Backend::Auto);
+        assert!(runs_another_model(Some(&turbo), &small));
     }
 
     #[test]

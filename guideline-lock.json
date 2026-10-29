@@ -1,7 +1,7 @@
 {
   "version": 2,
   "revisions": {
-    "default": 25
+    "default": 32
   },
   "sources": {
     "default:mcp/codegraph": "01d216780214053bd3728391bbb87db603034af0d566ca43dc52bc228378cc00",
@@ -13,13 +13,13 @@
     "default:rules/base/04-citation.md": "87b96849e759914d0ce71c96e1e48d4cf783e0632f56cf3ea8c06241a9229ae8",
     "default:rules/base/05-verification.md": "f781c9a139fb99592276239352afb95cbaf7c905b31812bebfd98f46eb1dd728",
     "default:rules/base/06-worktree-setup.md": "4fb84f38bbe4bb6b47e6d6a1c57f9df3a358f75d52737c029dac4c4fa653c66b",
-    "default:rules/base/07-worktree-cleanup.md": "acfd9442e38a843ac88f0210fb7674ff435c2b4e3e0db65d6f0fd942c79f7a9f",
-    "default:rules/base/08-shared-resources.md": "f68b3db0fea9443d254766dc5739596f79c986c20c82f76002e40876b22cf97d",
-    "default:rules/base/09-worker-brief.md": "f8bfeacc7060334737380faf6cef4cd1a386f5c510cbc28ad27af13f3e20c23a",
-    "default:rules/base/10-package-manager.md": "4393e7b5203dbdf3cae0b02259a3989023c359f751a9c109fe10315283412c22",
+    "default:rules/base/07-worktree-cleanup.md": "3d863656af30d5ce1a68fb338ec31583db48bc3b2ae0997a3e18f3ee0cbf2fe1",
+    "default:rules/base/08-shared-resources.md": "3b7644b877d6828350c24eaaecccd31d35b29308424df50ca29680d6afbd365f",
+    "default:rules/base/09-worker-brief.md": "ac2f0fd7e49b63041ee92bae73ab3f46f5a5666da4c94697d57220099af72fdc",
+    "default:rules/base/10-package-manager.md": "806ebd01304ffd9074c89775ecf643e3d88a83f2adb65399bfb5d32bcd59835b",
     "default:rules/base/11-docs-layout.md": "8def8e3594ee2bad6e268e1bc64b01bb337228cdd0d3d2771abe033c08bb4bd2",
     "default:rules/base/12-handoff-docs.md": "af802bc8c52903064076d2973d2da191bfcc8f6c849917ede35394cab9ac48a2",
-    "default:rules/base/SETUP.md": "a77b269479829fadbb5958a3337e42bae48d4cda4376cda1eded9df524e0ac8f",
+    "default:rules/base/SETUP.md": "81c3c324112f164aaf89d13166ae4e57642ab6937e9ad855d3787d7d48e52103",
     "default:rules/codegraph/00-index.md": "dfb04e418ad4e592a161c6cc0d895ba534c7191106b3945d91f4c29dde211f8e",
     "default:rules/codegraph/01-orca-setup.md": "02b018ad80d5b31cf8269fde51afdafdf34e9a4d07a5d0e32d69e0498d10a5b6",
     "default:rules/codegraph/SETUP.md": "3ce9d694c54a14d50a99af943df5764dc228fc2f3d5a5e61358bc6143d808d96",
@@ -28,7 +28,7 @@
     "default:rules/komodo/02-override.md": "06bce5f009fafa0173c91f0e6729ef538f36d2d18c28729b3790c94e8589ea28",
     "default:rules/lefthook/00-toolchain.md": "1b778edb3d410653acc7c23acc3967268125e08da90522289fd6386d2af21589",
     "default:rules/lefthook/01-pre-push.md": "abacc327081e93b49348ff865cae466c25ff2a2fd4c3a1330a0c94ea51d943c3",
-    "default:rules/lefthook/02-post-checkout.md": "b1ae4b5a5c77b92d6b1614d37d8ae1f31c6fb774e88b093d3bdc6e0b8ada91e0",
+    "default:rules/lefthook/02-post-checkout.md": "169934a65474ff98bd9e2923034e7dc2568cff496632ac34ab439a56c44347b9",
     "default:rules/mise/00-source.md": "6694bcfb4a8af598cf02642c41c7989f22977de9b913e2e327201e7892792f97",
     "default:rules/mise/01-path.md": "2e25464ea31b9db5388074df777b3628418ed032d0495963ed23a4a70b36c15d",
     "default:rules/mise/02-pnpm.md": "9cbc7883c4b75918af7241daa2c63a97264f4f3d4e8ab7a99328089ca39f1a15",
@@ -82,12 +82,12 @@
       "items": [
         "default:rules/base/10-package-manager.md"
       ],
-      "hash": "ba6bb1c11815ad9721fc42f18519f55f850623c7db27a03cd17f68407ff0d161"
+      "hash": "09bf1d2cc4b1ff455fbabcf040777fde1628030c8d606c5fe06550cd1afabe40"
     },
     {
       "path": ".ruler/base/99-reference.md",
       "items": [],
-      "hash": "151b74b4da8f97bcd1cab781cb6939e17a6a929af4371c87f8fe2ed3a47836fe"
+      "hash": "76d69f9c1691b0eb6f611def80013bdabe1ae0b85595e1dd09b85f83e3675085"
     },
     {
       "path": ".ruler/codegraph/99-reference.md",
@@ -107,7 +107,7 @@
     {
       "path": ".ruler/lefthook/99-reference.md",
       "items": [],
-      "hash": "348ba3000dfcba5292a0ab1fb4647864367c122ebdae4cf1a9389fb986a3782f"
+      "hash": "a78ff06ba45a91286322686b0cb13eed7ffe88e740715e04451a6a2946abd588"
     },
     {
       "path": ".ruler/mise/99-reference.md",
@@ -265,21 +265,21 @@
       "items": [
         "default:rules/base/07-worktree-cleanup.md"
       ],
-      "hash": "d16a098164002372b51b96c303ce70eea1d4ff5ec4d849abfcbd324b161115f0"
+      "hash": "895e90036287b03f3f898c4fa0b1270d3d34b6293fe982b4b1b273936f73cbf5"
     },
     {
       "path": "docs/guideline/base/08-shared-resources.md",
       "items": [
         "default:rules/base/08-shared-resources.md"
       ],
-      "hash": "1669f1ed97b43f6adbbabe58fa0c94e32f8e86c6e4b2f9ee2719be0eb9e611ef"
+      "hash": "d52ddc75fd5577ce791aa912575ea8413c95db9a7f28c5ce09019f6aab1d3763"
     },
     {
       "path": "docs/guideline/base/09-worker-brief.md",
       "items": [
         "default:rules/base/09-worker-brief.md"
       ],
-      "hash": "7c08b69056987d19444f2c2c68e915898e57f0cedab1f437d953008ccda61eec"
+      "hash": "2a2ca3188794177eeab94dc5c27fb98fb2362e7eb4107023ac02ed1f086bfa10"
     },
     {
       "path": "docs/guideline/base/11-docs-layout.md",
@@ -300,7 +300,7 @@
       "items": [
         "default:rules/base/SETUP.md"
       ],
-      "hash": "a77b269479829fadbb5958a3337e42bae48d4cda4376cda1eded9df524e0ac8f"
+      "hash": "81c3c324112f164aaf89d13166ae4e57642ab6937e9ad855d3787d7d48e52103"
     },
     {
       "path": "docs/guideline/codegraph/00-index.md",
@@ -363,7 +363,7 @@
       "items": [
         "default:rules/lefthook/02-post-checkout.md"
       ],
-      "hash": "3e470fa35bfd4919ac0e6ceaa1f03d772dd5811e7bdde969dad4eff341f3c983"
+      "hash": "1ee47cc351889490722dbfe23f9cd16ea3e3483c380771f54caae4d65f3f2a14"
     },
     {
       "path": "docs/guideline/mise/00-source.md",

@@ -476,7 +476,8 @@ impl Services {
             return Err("`model_path` 로 지정한 모델은 받지 않는다".into());
         }
         let (model, file) =
-            model_setup::catalog_target(provider.model.as_deref(), provider.quant.as_deref())?;
+            model_setup::catalog_target(provider.model.as_deref(), provider.quant.as_deref())
+                .map_err(|e| e.to_string())?;
         let this = Arc::clone(self);
         *lock(&self.download_percent) = Some(0);
         let job = DownloadJob::start(
@@ -524,6 +525,7 @@ pub fn app_facts_without_hotkeys() -> AppFacts {
         spec: model_setup::device_spec(),
         permissions: check_permissions(),
         hotkeys: readiness::HotkeyState::NotStarted {
+            reason: readiness::HotkeyStartFailure::SettingsUnreadable,
             detail: "설정 DB를 읽지 못해 단축키를 등록하지 않았다".to_owned(),
         },
     }

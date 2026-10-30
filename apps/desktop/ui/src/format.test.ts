@@ -2,10 +2,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  bytes,
+  downloadFailureText,
   formatWhen,
   historyStatus,
   keyLabel,
   modeLabel,
+  modelProblemText,
   noticeText,
   noticeTone,
   notReadyText,
@@ -83,6 +86,67 @@ test("설정을 읽지 못함은 사유의 종류와 함께 할 일로 보인다
   assert.equal(
     todoText({ kind: "settings_unreadable", label: "더 새 판" }),
     "설정을 읽지 못해 받아쓰기를 시작하지 않았어요(더 새 판)",
+  );
+});
+
+/** 화면 문구가 「~어요」체로 끝나는지(덧붙인 원문 앞에서 끊어 본다). */
+function assertPolite(text: string, label: string) {
+  const sentence = text.split(": ")[0].replace(/\(.*\)$/, "");
+  assert.match(sentence, /요$/, label);
+  assert.doesNotMatch(text, /다\.?$/, label);
+}
+
+test("할 일의 모델·단축키 문제는 까닭 코드로 문구를 고른다", () => {
+  const problems = [
+    { kind: "unknown_provider", provider: "local" },
+    { kind: "no_model" },
+    { kind: "unknown_model", model: "whisper-tiny" },
+    { kind: "unknown_quant", model: "whisper-small", quant: "Q2" },
+    { kind: "not_downloaded", model: "whisper-small" },
+    { kind: "missing_file", path: "/m/a.gguf" },
+    { kind: "unverified" },
+    { kind: "unreadable" },
+    { kind: "load_failed" },
+  ] as const;
+  for (const problem of problems) {
+    assertPolite(modelProblemText(problem), problem.kind);
+  }
+  // 사용자가 고칠 때 필요한 경로는 문구 뒤에 붙인다.
+  assert.equal(modelProblemText({ kind: "missing_file", path: "/m/a.gguf" }), "모델 파일이 없어요: /m/a.gguf");
+  assert.equal(
+    todoText({ kind: "model_failed", problem: { kind: "load_failed" } }),
+    "STT 모델을 쓸 수 없어요: 모델을 올리지 못했어요",
+  );
+  for (const reason of ["not_yet", "accessibility", "failed", "stopped", "settings_unreadable"] as const) {
+    assertPolite(todoText({ kind: "hotkeys_not_started", reason, restart_suggested: true }), reason);
+  }
+  assert.equal(
+    todoText({ kind: "hotkey_failed", action: "cancel", keys: "escape", reason: "refused" }),
+    "단축키 escape (cancel)를 등록하지 못했어요. 다른 단축키와 겹치거나 다른 앱이 쓰고 있을 수 있어요",
+  );
+  assertPolite(todoText({ kind: "hotkey_failed", action: "record", keys: "x", reason: "invalid_keys" }), "invalid");
+});
+
+test("모델 받기 실패는 까닭 코드로 문구를 고른다", () => {
+  const failures = [
+    { kind: "no_space", needed: 2_000_000_000, available: 1_000_000_000 },
+    { kind: "network" },
+    { kind: "http", status: 404 },
+    { kind: "verification" },
+    { kind: "busy" },
+    { kind: "io", detail: "Permission denied (os error 13)" },
+    { kind: "other" },
+  ] as const;
+  for (const failure of failures) {
+    assertPolite(downloadFailureText(failure), failure.kind);
+  }
+  assert.equal(
+    downloadFailureText({ kind: "no_space", needed: 2_000_000_000, available: 1_000_000_000 }),
+    `디스크 공간이 모자라요(필요 ${bytes(2_000_000_000)}, 남은 공간 ${bytes(1_000_000_000)})`,
+  );
+  assert.equal(
+    downloadFailureText({ kind: "io", detail: "Permission denied (os error 13)" }),
+    "파일을 쓰지 못했어요: Permission denied (os error 13)",
   );
 });
 

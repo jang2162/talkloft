@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use talkloft_platform::PermissionState;
 
+use crate::model_setup::ModelProblem;
+
 /// 첫 실행 안내 단계(onboarding.md 「단계」 중 1단계 범위: 1~5, 8).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
@@ -48,8 +50,10 @@ pub enum ModelState {
     Downloading {
         percent: u8,
     },
-    /// 받았지만 올리지 못했거나 받기에 실패했다. 사유에 내용은 없다(경로·오류 종류).
+    /// 받았지만 올리지 못했거나 설정이 가리키는 모델을 쓸 수 없다. `detail` 은 로그에 남길 오류 문장이다(내용은
+    /// 없다: 경로·오류 종류).
     Failed {
+        problem: ModelProblem,
         detail: String,
     },
 }
@@ -59,8 +63,39 @@ pub enum ModelState {
 pub enum HotkeyState {
     /// 감시가 돌고 있다. 등록하지 못한 단축키 목록.
     Running { failures: Vec<HotkeyFailure> },
-    /// 감시를 시작하지 못했다. 접근성 권한이 없으면 권한 쪽 할 일로 이미 센다.
-    NotStarted { detail: String },
+    /// 감시를 시작하지 못했다. 접근성 권한이 없으면 권한 쪽 할 일로 이미 센다. `detail` 은 로그·진단 정보에 남길 오류
+    /// 문장이다.
+    NotStarted {
+        reason: HotkeyStartFailure,
+        detail: String,
+    },
+}
+
+/// 단축키 감시를 시작하지 못한 까닭. 화면이 「~어요」체 문구를 고른다(`format.ts` 의 `todoText`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum HotkeyStartFailure {
+    /// 앱이 아직 감시를 켜지 않았다.
+    NotYet,
+    /// 접근성 권한이 없어 키보드 이벤트를 받을 수 없다.
+    Accessibility,
+    /// 감시 스레드를 띄우지 못했거나 등록기가 시작하지 못했다.
+    Failed,
+    /// 감시 스레드가 멈췄다.
+    Stopped,
+    /// 설정 DB를 읽지 못해 단축키를 등록하지 않았다(받아쓰기 없이 뜬 앱).
+    SettingsUnreadable,
+}
+
+impl HotkeyStartFailure {
+    pub fn of(error: &talkloft_platform::HotkeyError) -> Self {
+        use talkloft_platform::HotkeyError as E;
+        match error {
+            E::AccessibilityNotGranted => Self::Accessibility,
+            E::Start(_) => Self::Failed,
+            E::Stopped => Self::Stopped,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -68,7 +103,20 @@ pub struct HotkeyFailure {
     /// `record`, `cancel`, `profile:ai_coding` 처럼.
     pub action: String,
     pub keys: String,
+    pub reason: HotkeyFailureReason,
+    /// 등록기의 오류 문장. 진단 정보(`system.txt`)와 로그에만 쓰고 화면으로 보내지 않는다.
+    #[serde(skip)]
     pub error: String,
+}
+
+/// 단축키 하나를 등록하지 못한 까닭.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum HotkeyFailureReason {
+    /// 키 표기를 읽지 못했다. 다시 시도해도 같다.
+    InvalidKeys,
+    /// 등록기가 거절했다(같은 키 중복, 다른 앱이 쥠 등). 다시 시도하면 될 수 있다.
+    Refused,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,14 +163,15 @@ pub enum TodoItem {
         percent: u8,
     },
     ModelLoading,
+    /// 문구는 화면이 `problem` 으로 고른다.
     ModelFailed {
-        detail: String,
+        problem: ModelProblem,
     },
     /// Silero VAD 모델 파일이 없다. `TALKLOFT_SILERO_MODEL` 로 파일을 주거나 `vad.backend: earshot` 으로 바꾼다.
     VadModelMissing,
     /// 접근성 권한은 있는데 단축키 감시를 시작하지 못했다. 앱 다시 시작을 권한다(onboarding.md 「권한 (macOS)」).
     HotkeysNotStarted {
-        detail: String,
+        reason: HotkeyStartFailure,
         restart_suggested: bool,
     },
     HotkeyFailed(HotkeyFailure),
@@ -160,9 +209,9 @@ pub fn compute(input: &ReadinessInput) -> Readiness {
             TodoItem::ModelDownloading { percent: *percent },
             OnboardingStep::Model,
         ),
-        ModelState::Failed { detail } => push(
+        ModelState::Failed { problem, .. } => push(
             TodoItem::ModelFailed {
-                detail: detail.clone(),
+                problem: problem.clone(),
             },
             OnboardingStep::Model,
         ),
@@ -178,9 +227,9 @@ pub fn compute(input: &ReadinessInput) -> Readiness {
         }
         // 권한이 없어서라면 권한 할 일 하나로 충분하다.
         HotkeyState::NotStarted { .. } if accessibility_missing => {}
-        HotkeyState::NotStarted { detail } => push(
+        HotkeyState::NotStarted { reason, .. } => push(
             TodoItem::HotkeysNotStarted {
-                detail: detail.clone(),
+                reason: *reason,
                 restart_suggested: true,
             },
             OnboardingStep::Permissions,
@@ -252,6 +301,7 @@ mod tests {
             accessibility: PermissionState::Denied,
             model: ModelState::Downloading { percent: 40 },
             hotkeys: HotkeyState::NotStarted {
+                reason: HotkeyStartFailure::Accessibility,
                 detail: "접근성 권한이 없어 단축키를 등록할 수 없다".into(),
             },
             ..all_good()
@@ -274,6 +324,7 @@ mod tests {
     fn hotkeys_failing_with_permission_suggests_restart() {
         let input = ReadinessInput {
             hotkeys: HotkeyState::NotStarted {
+                reason: HotkeyStartFailure::Failed,
                 detail: "event tap".into(),
             },
             ..all_good()
@@ -282,7 +333,7 @@ mod tests {
             items(&input),
             vec![(
                 TodoItem::HotkeysNotStarted {
-                    detail: "event tap".into(),
+                    reason: HotkeyStartFailure::Failed,
                     restart_suggested: true
                 },
                 OnboardingStep::Permissions
@@ -295,6 +346,7 @@ mod tests {
         let failure = HotkeyFailure {
             action: "profile:ai_coding".into(),
             keys: "right_cmd".into(),
+            reason: HotkeyFailureReason::Refused,
             error: "taken".into(),
         };
         let input = ReadinessInput {
@@ -305,6 +357,17 @@ mod tests {
         };
         assert_eq!(compute(&input).todos.len(), 2);
         assert_eq!(compute(&input).todos[0].step, OnboardingStep::Practice);
+        // 등록기의 오류 문장은 화면으로 보내지 않는다(진단 정보에만).
+        let sent = serde_json::to_value(&compute(&input).todos[0].item).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({
+                "kind": "hotkey_failed",
+                "action": "profile:ai_coding",
+                "keys": "right_cmd",
+                "reason": "refused"
+            })
+        );
     }
 
     #[test]
@@ -351,7 +414,10 @@ mod tests {
         for model in [
             ModelState::Loading,
             ModelState::Missing { model: "m".into() },
-            ModelState::Failed { detail: "x".into() },
+            ModelState::Failed {
+                problem: ModelProblem::LoadFailed,
+                detail: "x".into(),
+            },
         ] {
             let input = ReadinessInput {
                 model,

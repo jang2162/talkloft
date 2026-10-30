@@ -14,11 +14,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use talkloft_config::{HotkeyAction, Platform, RegisteredHotkey};
-use talkloft_platform::{HotkeyCommand, HotkeyService, KeyEdge, RegistrationReport};
+use talkloft_platform::{HotkeyCommand, HotkeyService, KeyEdge, RegisterError, RegistrationReport};
 
 use super::secure_input::SecureInput;
 use crate::dictation::HotkeyControl;
-use crate::readiness::{HotkeyFailure, HotkeyState};
+use crate::readiness::{HotkeyFailure, HotkeyFailureReason, HotkeyStartFailure, HotkeyState};
 
 pub struct Hotkeys {
     platform: Platform,
@@ -30,7 +30,7 @@ pub struct Hotkeys {
 struct Inner {
     service: Option<HotkeyService>,
     reports: Vec<RegistrationReport>,
-    start_error: Option<String>,
+    start_error: Option<(HotkeyStartFailure, String)>,
     sync: BindingSync,
     secure_input: Arc<SecureInput>,
 }
@@ -122,7 +122,7 @@ impl Hotkeys {
             inner: Mutex::new(Inner {
                 service: None,
                 reports: Vec::new(),
-                start_error: Some("아직 시작하지 않았다".into()),
+                start_error: Some((HotkeyStartFailure::NotYet, "아직 시작하지 않았다".into())),
                 sync: BindingSync::default(),
                 secure_input,
             }),
@@ -157,7 +157,7 @@ impl Hotkeys {
             }
             Err(error) => {
                 tracing::warn!(%error, "hotkeys not started");
-                inner.start_error = Some(error.to_string());
+                inner.start_error = Some((HotkeyStartFailure::of(&error), error.to_string()));
             }
         }
     }
@@ -197,9 +197,12 @@ impl Hotkeys {
             (Some(_), _) => HotkeyState::Running {
                 failures: failures(&inner.reports),
             },
-            (None, error) => HotkeyState::NotStarted {
-                detail: error.clone().unwrap_or_default(),
-            },
+            (None, error) => {
+                let (reason, detail) = error
+                    .clone()
+                    .unwrap_or((HotkeyStartFailure::Failed, String::new()));
+                HotkeyState::NotStarted { reason, detail }
+            }
         }
     }
 
@@ -239,7 +242,7 @@ impl Inner {
             Err(error) => {
                 tracing::warn!(%error, "hotkey service stopped");
                 self.service = None;
-                self.start_error = Some(error.to_string());
+                self.start_error = Some((HotkeyStartFailure::of(&error), error.to_string()));
             }
         }
     }
@@ -287,6 +290,10 @@ fn failures(reports: &[RegistrationReport]) -> Vec<HotkeyFailure> {
             r.result.as_ref().err().map(|e| HotkeyFailure {
                 action: action_name(&r.hotkey.action),
                 keys: r.hotkey.keys.clone(),
+                reason: match e {
+                    RegisterError::Keys(_) => HotkeyFailureReason::InvalidKeys,
+                    RegisterError::Backend(_) => HotkeyFailureReason::Refused,
+                },
                 error: e.to_string(),
             })
         })

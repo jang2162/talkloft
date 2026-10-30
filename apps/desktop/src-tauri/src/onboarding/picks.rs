@@ -90,7 +90,7 @@ pub fn decide(
             } else if let Err(error) = model_setup::catalog_target(Some(&id), quant) {
                 Decision::Refuse(FieldError::config(
                     &format!("stt.providers.{default}.quant"),
-                    error,
+                    error.to_string(),
                 ))
             } else {
                 Decision::Write(Change::SetSttModel(SttModel::Catalog(id)))

@@ -14,7 +14,7 @@ import {
   type RecordedHotkey,
   ROUTES,
 } from "../bindings.ts";
-import type { Tone } from "../format.ts";
+import { downloadFailureText, modelProblemText, type Tone } from "../format.ts";
 import { fieldErrorText } from "./screen.ts";
 
 // 설정 창의 경로·안내 단계·상태 문구를 정하는 순수 함수. `logic.test.ts` 가 시험한다.
@@ -328,7 +328,7 @@ export function modelFileText(file: ModelFileState): { label: string; tone: Tone
         ? { label: "설정의 model_path 파일을 써요", tone: "ok" }
         : { label: "설정의 model_path 파일이 없어요", tone: "error" };
     case "invalid":
-      return { label: file.detail, tone: "error" };
+      return { label: modelProblemText(file.problem), tone: "error" };
   }
 }
 
@@ -348,7 +348,7 @@ export function downloadView(event: ModelDownload): { text: string; percent: num
     case "cancelled":
       return { text: "멈췄어요. 다시 누르면 이어 받아요", percent: null, tone: "info" };
     case "failed":
-      return { text: `받지 못했어요: ${event.detail}`, percent: null, tone: "error" };
+      return { text: `받지 못했어요: ${downloadFailureText(event.failure)}`, percent: null, tone: "error" };
   }
 }
 

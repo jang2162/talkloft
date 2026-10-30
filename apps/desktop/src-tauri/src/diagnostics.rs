@@ -77,7 +77,7 @@ pub fn app_lines(facts: &AppFacts) -> Vec<(String, String)> {
                 ));
             }
         }
-        HotkeyState::NotStarted { detail } => {
+        HotkeyState::NotStarted { detail, .. } => {
             out.push(("hotkeys".to_owned(), format!("시작 못 함: {detail}")));
         }
     }

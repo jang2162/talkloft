@@ -1,4 +1,13 @@
-import type { ClipboardReason, Notice, NotReadyReason, TodoItem } from "./bindings";
+import type {
+  ClipboardReason,
+  DownloadFailure,
+  HotkeyFailureReason,
+  HotkeyStartFailure,
+  ModelProblem,
+  Notice,
+  NotReadyReason,
+  TodoItem,
+} from "./bindings";
 
 // 화면 문구와 표시를 정하는 순수 함수. `*.test.ts` 가 `node --test` 로 시험한다(값을 가져오는 import 는 `.ts` 를 붙인다).
 
@@ -53,6 +62,63 @@ export function notReadyText(reason: NotReadyReason): string {
       return "음성 구간 감지를 준비하지 못했어요";
   }
 }
+
+/** 설정이 가리키는 STT 모델을 쓸 수 없는 까닭(준비 상태 할 일, 모델 단계의 파일 상태). */
+export function modelProblemText(problem: ModelProblem): string {
+  switch (problem.kind) {
+    case "unknown_provider":
+      return `설정의 STT 제공자(${problem.provider})가 stt.providers 에 없어요`;
+    case "no_model":
+      return "STT 제공자 설정에 모델이 없어요";
+    case "unknown_model":
+      return `카탈로그에 없는 모델이에요(${problem.model}). 카탈로그 밖 모델은 모델 파일을 직접 골라 주세요`;
+    case "unknown_quant":
+      return `모델(${problem.model})에 양자화 ${problem.quant}가 없어요`;
+    case "not_downloaded":
+      return `STT 모델(${problem.model})을 아직 받지 않았어요`;
+    case "missing_file":
+      return `모델 파일이 없어요: ${problem.path}`;
+    case "unverified":
+      return "받은 모델 파일을 확인하지 못했어요. 받기를 누르면 먼저 확인해요";
+    case "unreadable":
+      return "모델 파일을 읽지 못했어요";
+    case "load_failed":
+      return "모델을 올리지 못했어요";
+  }
+}
+
+/** 모델 받기에 실패한 까닭. */
+export function downloadFailureText(failure: DownloadFailure): string {
+  switch (failure.kind) {
+    case "no_space":
+      return `디스크 공간이 모자라요(필요 ${bytes(failure.needed)}, 남은 공간 ${bytes(failure.available)})`;
+    case "network":
+      return "서버에 연결하지 못했어요. 네트워크를 확인해 주세요";
+    case "http":
+      return `서버가 오류로 답했어요(HTTP ${failure.status})`;
+    case "verification":
+      return "받은 파일이 카탈로그와 맞지 않아요. 다시 받아 주세요";
+    case "busy":
+      return "다른 talkloft(CLI 등)가 이 모델을 받는 중이에요";
+    case "io":
+      return `파일을 쓰지 못했어요: ${failure.detail}`;
+    case "other":
+      return "모델을 받지 못했어요";
+  }
+}
+
+const hotkeyStartFailures: Record<HotkeyStartFailure, string> = {
+  not_yet: "단축키를 아직 등록하지 않았어요",
+  accessibility: "접근성 권한이 없어 단축키를 등록하지 못했어요",
+  failed: "단축키 감시를 시작하지 못했어요",
+  stopped: "단축키 감시가 멈췄어요",
+  settings_unreadable: "설정을 읽지 못해 단축키를 등록하지 않았어요",
+};
+
+const hotkeyFailureReasons: Record<HotkeyFailureReason, string> = {
+  invalid_keys: "키 이름을 읽을 수 없어요",
+  refused: "다른 단축키와 겹치거나 다른 앱이 쓰고 있을 수 있어요",
+};
 
 export function noticeText(notice: Notice): string {
   switch (notice.kind) {
@@ -114,13 +180,13 @@ export function todoText(item: TodoItem): string {
     case "model_loading":
       return "STT 모델을 올리는 중이에요";
     case "model_failed":
-      return `STT 모델 문제: ${item.detail}`;
+      return `STT 모델을 쓸 수 없어요: ${modelProblemText(item.problem)}`;
     case "vad_model_missing":
       return "음성 구간 모델(Silero VAD)이 없어 녹음할 수 없어요. 설정에서 vad.backend 를 earshot 으로 바꾸거나 TALKLOFT_SILERO_MODEL 로 모델 파일을 알려 주세요";
     case "hotkeys_not_started":
-      return `단축키를 등록하지 못했어요: ${item.detail}`;
+      return hotkeyStartFailures[item.reason];
     case "hotkey_failed":
-      return `단축키 ${item.keys} (${item.action}) 등록 실패: ${item.error}`;
+      return `단축키 ${item.keys} (${item.action})를 등록하지 못했어요. ${hotkeyFailureReasons[item.reason]}`;
   }
 }
 

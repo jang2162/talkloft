@@ -260,6 +260,26 @@ export type DictationFinished = {
 	record_style: RecordStyle | null,
 };
 
+/**
+ *  받기에 실패한 까닭. 화면은 `kind` 로 「~어요」체 문구를 고른다(`format.ts` 의 `downloadFailureText`). 오류 문장은
+ *  로그에만 남긴다.
+ */
+export type DownloadFailure = 
+/**  디스크 공간이 모자란다(바이트). */
+{ kind: "no_space"; needed: number | null; available: number | null } | 
+/**  서버에 닿지 못했다(모든 주소에서). */
+{ kind: "network" } | 
+/**  서버가 오류 상태로 답했다. */
+{ kind: "http"; status: number } | 
+/**  받은 파일이 카탈로그의 sha256·크기와 맞지 않는다. */
+{ kind: "verification" } | 
+/**  다른 프로세스(CLI)가 같은 모델을 받는 중이다. */
+{ kind: "busy" } | 
+/**  파일을 쓰거나 읽지 못했다. `detail` 은 OS 오류 문장이다(권한 없음, 공간 없음 등 — 사용자가 고칠 때 필요하다). */
+{ kind: "io"; detail: string } | 
+/**  그 밖의 실패(받기 전에 카탈로그에서 거른 것들이라 보통 오지 않는다). */
+{ kind: "other" };
+
 /**  결과를 고친 곳(`correction.source`). */
 export type EditSource = "history_edit" | "fix_last";
 
@@ -318,8 +338,15 @@ export type HotkeyFailure = {
 	/**  `record`, `cancel`, `profile:ai_coding` 처럼. */
 	action: string,
 	keys: string,
-	error: string,
+	reason: HotkeyFailureReason,
 };
+
+/**  단축키 하나를 등록하지 못한 까닭. */
+export type HotkeyFailureReason = 
+/**  키 표기를 읽지 못했다. 다시 시도해도 같다. */
+"invalid_keys" | 
+/**  등록기가 거절했다(같은 키 중복, 다른 앱이 쥠 등). 다시 시도하면 될 수 있다. */
+"refused";
 
 export type HotkeyField = {
 	action: HotkeyName,
@@ -330,6 +357,19 @@ export type HotkeyField = {
 
 /**  화면의 전역 단축키(hotkeys-profiles.md 「전역 단축키 목록」 중 1단계 화면에 두는 다섯). */
 export type HotkeyName = "record" | "cancel" | "paste_last" | "retry_last" | "fix_last";
+
+/**  단축키 감시를 시작하지 못한 까닭. 화면이 「~어요」체 문구를 고른다(`format.ts` 의 `todoText`). */
+export type HotkeyStartFailure = 
+/**  앱이 아직 감시를 켜지 않았다. */
+"not_yet" | 
+/**  접근성 권한이 없어 키보드 이벤트를 받을 수 없다. */
+"accessibility" | 
+/**  감시 스레드를 띄우지 못했거나 등록기가 시작하지 못했다. */
+"failed" | 
+/**  감시 스레드가 멈췄다. */
+"stopped" | 
+/**  설정 DB를 읽지 못해 단축키를 등록하지 않았다(받아쓰기 없이 뜬 앱). */
+"settings_unreadable";
 
 /**  가져오기가 검증에 실패했다. 화면은 이 줄들을 오류 위치로 보인다. */
 export type ImportFailed = {
@@ -392,7 +432,7 @@ export type ModelChoice = {
 };
 
 /**  화면으로 보내는 받기 진행(`model-download` 이벤트의 값). */
-export type ModelDownload = { phase: "progress"; downloaded: number | null; total: number | null } | { phase: "retrying"; attempt: number } | { phase: "verifying" } | { phase: "finished" } | { phase: "cancelled" } | { phase: "failed"; detail: string };
+export type ModelDownload = { phase: "progress"; downloaded: number | null; total: number | null } | { phase: "retrying"; attempt: number } | { phase: "verifying" } | { phase: "finished" } | { phase: "cancelled" } | { phase: "failed"; failure: DownloadFailure };
 
 export type ModelFileState = { state: "missing" } | { state: "partial"; bytes: number | null } | 
 /**  받았고 검증 기록이 카탈로그와 맞는다. */
@@ -402,7 +442,23 @@ export type ModelFileState = { state: "missing" } | { state: "partial"; bytes: n
 /**  `model_path` 로 지정한 카탈로그 밖 파일. */
 { state: "external"; exists: boolean } | 
 /**  설정이 가리키는 것을 찾지 못했다(제공자·모델·양자화 이름). */
-{ state: "invalid"; detail: string };
+{ state: "invalid"; problem: ModelProblem };
+
+/**
+ *  설정이 가리키는 STT 모델을 쓸 수 없는 까닭. 화면은 `kind` 로 「~어요」체 문구를 고른다(`format.ts` 의
+ *  `modelProblemText`). `Display`(「~다」체)는 로그·진단 정보와 칸 거부 사유(「키 경로: 이유」)에 쓴다.
+ */
+export type ModelProblem = { kind: "unknown_provider"; provider: string } | { kind: "no_model" } | { kind: "unknown_model"; model: string } | { kind: "unknown_quant"; model: string; quant: string } | 
+/**  올리려는 사이 받은 파일이 없어졌다(보통은 준비 상태가 먼저 「받아야 함」으로 나눈다). */
+{ kind: "not_downloaded"; model: string } | 
+/**  `model_path` 로 지정한 파일이 없다. 경로는 사용자가 고칠 때 필요해 싣는다. */
+{ kind: "missing_file"; path: string } | 
+/**  받은 파일의 검증 기록이 카탈로그와 맞지 않는다. 받기를 다시 누르면 검증부터 한다. */
+{ kind: "unverified" } | 
+/**  모델 파일을 읽지 못했다(입출력 오류 등). */
+{ kind: "unreadable" } | 
+/**  엔진이 모델을 올리지 못했다. */
+{ kind: "load_failed" };
 
 export type ModelStatus = {
 	/**  `stt.default`. */
@@ -691,13 +747,15 @@ export type TodoItem =
  */
 ({ kind: "settings_unreadable"; 
 /**  사유의 종류(「깨짐」·「더 새 판」·「판 올리기 실패」·「내용 오류」). */
-label: string }) & { detail?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "accessibility_missing" }) & { detail?: never; label?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "microphone_denied" }) & { detail?: never; label?: never; model?: never; percent?: never; restart_suggested?: never } | 
+label: string }) & { model?: never; percent?: never; problem?: never; reason?: never; restart_suggested?: never } | ({ kind: "accessibility_missing" }) & { label?: never; model?: never; percent?: never; problem?: never; reason?: never; restart_suggested?: never } | ({ kind: "microphone_denied" }) & { label?: never; model?: never; percent?: never; problem?: never; reason?: never; restart_suggested?: never } | 
 /**  아직 묻지 않았다(macOS). 녹음을 처음 열 때 시스템 창이 뜬다. */
-({ kind: "microphone_not_asked" }) & { detail?: never; label?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "model_missing"; model: string }) & { detail?: never; label?: never; percent?: never; restart_suggested?: never } | ({ kind: "model_downloading"; percent: number }) & { detail?: never; label?: never; model?: never; restart_suggested?: never } | ({ kind: "model_loading" }) & { detail?: never; label?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "model_failed"; detail: string }) & { label?: never; model?: never; percent?: never; restart_suggested?: never } | 
+({ kind: "microphone_not_asked" }) & { label?: never; model?: never; percent?: never; problem?: never; reason?: never; restart_suggested?: never } | ({ kind: "model_missing"; model: string }) & { label?: never; percent?: never; problem?: never; reason?: never; restart_suggested?: never } | ({ kind: "model_downloading"; percent: number }) & { label?: never; model?: never; problem?: never; reason?: never; restart_suggested?: never } | ({ kind: "model_loading" }) & { label?: never; model?: never; percent?: never; problem?: never; reason?: never; restart_suggested?: never } | 
+/**  문구는 화면이 `problem` 으로 고른다. */
+({ kind: "model_failed"; problem: ModelProblem }) & { label?: never; model?: never; percent?: never; reason?: never; restart_suggested?: never } | 
 /**  Silero VAD 모델 파일이 없다. `TALKLOFT_SILERO_MODEL` 로 파일을 주거나 `vad.backend: earshot` 으로 바꾼다. */
-({ kind: "vad_model_missing" }) & { detail?: never; label?: never; model?: never; percent?: never; restart_suggested?: never } | 
+({ kind: "vad_model_missing" }) & { label?: never; model?: never; percent?: never; problem?: never; reason?: never; restart_suggested?: never } | 
 /**  접근성 권한은 있는데 단축키 감시를 시작하지 못했다. 앱 다시 시작을 권한다(onboarding.md 「권한 (macOS)」). */
-({ kind: "hotkeys_not_started"; detail: string; restart_suggested: boolean }) & { label?: never; model?: never; percent?: never } | {
+({ kind: "hotkeys_not_started"; reason: HotkeyStartFailure; restart_suggested: boolean }) & { label?: never; model?: never; percent?: never; problem?: never } | {
 	kind: "hotkey_failed",
 } & HotkeyFailure;
 

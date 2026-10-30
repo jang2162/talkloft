@@ -408,14 +408,20 @@ test("고른 값 저장 결과 문구", () => {
 test("모델 파일 상태와 받기 진행", () => {
   assert.equal(modelFileText({ state: "ready" }).tone, "ok");
   assert.equal(modelFileText({ state: "external", exists: false }).tone, "error");
-  assert.deepEqual(modelFileText({ state: "invalid", detail: "모델 x 없음" }), { label: "모델 x 없음", tone: "error" });
+  assert.deepEqual(modelFileText({ state: "invalid", problem: { kind: "unknown_model", model: "x" } }), {
+    label: "카탈로그에 없는 모델이에요(x). 카탈로그 밖 모델은 모델 파일을 직접 골라 주세요",
+    tone: "error",
+  });
   assert.deepEqual(downloadView({ phase: "progress", downloaded: 250, total: 1000 }), {
     text: "받는 중 25%",
     percent: 25,
     tone: "info",
   });
   assert.equal(downloadView({ phase: "progress", downloaded: 5, total: null }).percent, null);
-  assert.equal(downloadView({ phase: "failed", detail: "sha256 다름" }).text, "받지 못했어요: sha256 다름");
+  assert.equal(
+    downloadView({ phase: "failed", failure: { kind: "verification" } }).text,
+    "받지 못했어요: 받은 파일이 카탈로그와 맞지 않아요. 다시 받아 주세요",
+  );
   assert.equal(downloadView({ phase: "retrying", attempt: 2 }).tone, "warn");
 });
 

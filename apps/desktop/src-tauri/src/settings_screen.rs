@@ -515,7 +515,7 @@ pub fn change_for(
                     } else {
                         "model"
                     };
-                    return refuse(&format!("{provider}.{key}"), error);
+                    return refuse(&format!("{provider}.{key}"), error.to_string());
                 }
             }
         }

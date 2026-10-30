@@ -1,7 +1,7 @@
 //! 설정 화면이 부르는 명령. 값을 만드는 일은 부모 모듈(Tauri 밖)이 하고, 여기는 대화 상자·`Services`·쥔 미리보기를
 //! 잇는다. 설정 DB를 읽고 쓰는 일은 `busy_timeout`(최대 5초)까지 기다릴 수 있어 모두 [`blocking`] 으로 돌린다.
 //!
-//! 오류는 사람이 읽는 문장이다. API 키 값은 받자마자 `SecretString` 으로 감싸고 로그·오류 문구에 넣지 않는다.
+//! 오류는 까닭 코드다([`CommandError`]). API 키 값은 받자마자 `SecretString` 으로 감싸고 로그·오류에 넣지 않는다.
 
 use std::sync::Arc;
 
@@ -15,16 +15,14 @@ use super::{
     ApiKeyView, ChangeView, ExportPlan, ImportPrepared, ImportPreview, Pending, Saved, ScreenEdit,
     ScreenView, UndoPreview,
 };
-use crate::commands::{blocking, services};
+use crate::commands::{CommandError, CommandResult as Result, blocking, services};
 use crate::shell::{Services, Shell};
-
-type Result<T> = std::result::Result<T, String>;
 
 fn stored(services: &Services) -> Result<LoadedSettings> {
     services
         .runtime
         .stored_settings()
-        .map_err(|e| e.to_string())
+        .map_err(CommandError::of_settings_read)
 }
 
 fn view(services: &Services) -> Result<ScreenView> {
@@ -84,7 +82,9 @@ pub async fn pick_stt_model_file(
         else {
             return Ok(None);
         };
-        let path = picked.into_path().map_err(|e| e.to_string())?;
+        let path = picked
+            .into_path()
+            .map_err(|e| CommandError::PickedPath.logged(e))?;
         match super::model_file_change(&path) {
             Ok(change) => write(&services, Edit::Screen(change)).map(Some),
             Err(errors) => Ok(Some(Saved::Rejected { errors })),
@@ -104,7 +104,8 @@ pub async fn set_content_debug(shell: State<'_, Shell>, hours: Option<i32>) -> R
             hours.map(i64::from),
             jiff::Timestamp::now(),
             &TimeZone::system(),
-        )?;
+        )
+        .map_err(|e| CommandError::Internal.logged(e))?;
         write(&services, Edit::ContentDebug(change))
     })
     .await?
@@ -133,7 +134,7 @@ pub async fn set_api_key(
             .runtime
             .secrets()
             .set_api_key(&name, key)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| CommandError::Keychain.logged(e))?;
         tracing::info!("api key stored");
         services.reload_keys();
         keys(&services)
@@ -150,7 +151,7 @@ pub async fn delete_api_key(shell: State<'_, Shell>, name: String) -> Result<Vec
             .runtime
             .secrets()
             .delete_api_key(&name)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| CommandError::Keychain.logged(e))?;
         tracing::info!("api key deleted");
         services.reload_keys();
         keys(&services)
@@ -187,7 +188,10 @@ pub async fn prepare_settings_import(
         };
         let paths = picked
             .into_iter()
-            .map(|p| p.into_path().map_err(|e| e.to_string()))
+            .map(|p| {
+                p.into_path()
+                    .map_err(|e| CommandError::PickedPath.logged(e))
+            })
             .collect::<Result<Vec<_>>>()?;
         let stored = stored(&services)?;
         Ok(Some(super::prepare_import(
@@ -217,9 +221,7 @@ pub async fn apply_settings_import(
     pending: State<'_, Pending>,
     token: u32,
 ) -> Result<Saved> {
-    let change = pending
-        .take_import(token)
-        .ok_or("미리보기가 바뀌었다. 파일을 다시 고른다")?;
+    let change = pending.take_import(token).ok_or(CommandError::Expired)?;
     let services = Arc::clone(services(&shell)?);
     blocking(move || {
         let saved = write(&services, Edit::Import(change));
@@ -241,7 +243,7 @@ pub async fn settings_history(shell: State<'_, Shell>) -> Result<Vec<ChangeView>
         let changes = services
             .runtime
             .settings_changes(talkloft_store::SETTINGS_CHANGE_KEEP)
-            .map_err(|e| e.to_string())?;
+            .map_err(CommandError::of_settings_read)?;
         let tz = TimeZone::system();
         Ok(changes.iter().map(|c| super::change_view(c, &tz)).collect())
     })
@@ -249,8 +251,7 @@ pub async fn settings_history(shell: State<'_, Shell>) -> Result<Vec<ChangeView>
 }
 
 fn change_id(id: &str) -> Result<SettingsChangeId> {
-    id.parse()
-        .map_err(|_| format!("`{id}` 는 변경 기록 ID 가 아니다"))
+    id.parse().map_err(|_| CommandError::ChangeNotFound)
 }
 
 /// 되돌리기 미리보기. 되돌리면 검증에 실패하면 `errors` 가 있고 되돌릴 수 없다. 확인은 돌려준 `token` 으로 한다.
@@ -267,8 +268,8 @@ pub async fn prepare_settings_undo(
         let record = services
             .runtime
             .settings_change(&id)
-            .map_err(|e| e.to_string())?
-            .ok_or("그 변경 기록이 없다(최근 50개만 남는다)")?;
+            .map_err(CommandError::of_settings_read)?
+            .ok_or(CommandError::ChangeNotFound)?;
         super::undo_preview_view(
             &stored(&services)?.settings,
             record,
@@ -293,9 +294,7 @@ pub async fn apply_settings_undo(
     pending: State<'_, Pending>,
     token: u32,
 ) -> Result<Saved> {
-    let id = pending
-        .take_undo(token)
-        .ok_or("미리보기가 바뀌었다. 되돌리기를 다시 누른다")?;
+    let id = pending.take_undo(token).ok_or(CommandError::Expired)?;
     let services = Arc::clone(services(&shell)?);
     blocking(move || {
         let saved = write(&services, Edit::Undo(id));
@@ -318,7 +317,7 @@ pub async fn prepare_settings_export(
     parts: Vec<String>,
 ) -> Result<Option<ExportPlan>> {
     use tauri_plugin_dialog::DialogExt;
-    let parts = super::parts_named(&parts)?;
+    let parts = super::parts_named(&parts).map_err(|e| CommandError::Internal.logged(e))?;
     let services = Arc::clone(services(&shell)?);
     let picked = blocking(move || -> Result<Option<_>> {
         let Some(folder) = app
@@ -329,7 +328,9 @@ pub async fn prepare_settings_export(
         else {
             return Ok(None);
         };
-        let folder = folder.into_path().map_err(|e| e.to_string())?;
+        let folder = folder
+            .into_path()
+            .map_err(|e| CommandError::PickedPath.logged(e))?;
         let files = super::export_files(&stored(&services)?.settings, &parts, services.platform);
         let targets = super::export_targets(&folder, &files);
         Ok(Some((folder, parts, targets)))
@@ -351,9 +352,7 @@ pub async fn apply_settings_export(
     token: u32,
     overwrite: Vec<String>,
 ) -> Result<Vec<String>> {
-    let (folder, parts) = pending
-        .take_export(token)
-        .ok_or("내보내기 계획이 바뀌었다. 폴더를 다시 고른다")?;
+    let (folder, parts) = pending.take_export(token).ok_or(CommandError::Expired)?;
     let services = Arc::clone(services(&shell)?);
     blocking(move || {
         let files = super::export_files(&stored(&services)?.settings, &parts, services.platform);

@@ -69,7 +69,10 @@ test("저장 결과 문구: 저장함, 경고와 함께 저장함, 저장하지 
   assert.equal(no.tone, "error");
   assert.equal(no.text, "저장하지 않았어요.");
   assert.deepEqual(no.details, ["hotkeys.cancel: 겹친다"]);
-  assert.equal(savedMessage({ status: "error", error: "DB 잠김" }).text, "저장하지 못했어요: DB 잠김");
+  assert.equal(
+    savedMessage({ status: "error", error: { kind: "settings_write" } }).text,
+    "저장하지 못했어요: 설정을 저장하지 못했어요",
+  );
 });
 
 const changes = (over = {}) => ({ added: [], changed: [], removed: [], reordered: false, ...over });

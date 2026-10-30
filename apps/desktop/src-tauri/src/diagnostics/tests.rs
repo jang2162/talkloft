@@ -281,7 +281,7 @@ fn export_does_not_overwrite_the_zip_name_the_dialog_never_asked_about() {
         &SaveTarget::from_dialog(f.out_dir.join("diag")),
     );
 
-    assert_eq!(result, Err(ALREADY_EXISTS.to_owned()));
+    assert_eq!(result, Err(CommandError::DiagnosticsExists));
     assert_eq!(fs::read_to_string(&out).unwrap(), "사람이 둔 파일");
 }
 

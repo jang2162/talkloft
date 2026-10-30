@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { commands, events, type ConfigReloaded, type Readiness, ROUTES } from "../bindings";
+import { commandErrorText } from "../format";
 import { ApiKeys } from "./ApiKeys";
 import { Dictionary } from "./Dictionary";
 import { Editor } from "./Editor";
@@ -130,10 +131,10 @@ function SettingsUnreadable({ info }: { info: Unreadable }) {
     });
   };
   const reset = () =>
-    run(() => commands.resetSettings().then((r) => (r.status === "ok" ? null : [r.error])));
+    run(() => commands.resetSettings().then((r) => (r.status === "ok" ? null : [commandErrorText(r.error)])));
   const importFrom = (folder: boolean) =>
     run(() =>
-      commands.importSettings(folder).then((r) => (r.status === "error" ? [r.error] : (r.data?.messages ?? null))),
+      commands.importSettings(folder).then((r) => (r.status === "error" ? [commandErrorText(r.error)] : (r.data?.messages ?? null))),
     );
   return (
     <main className="startup-error">

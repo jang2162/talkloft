@@ -1,4 +1,4 @@
-//! 화면이 부르는 명령(tauri-specta 로 `ui/src/bindings.ts` 에 타입이 생긴다). 오류는 사람이 읽는 문장이다.
+//! 화면이 부르는 명령(tauri-specta 로 `ui/src/bindings.ts` 에 타입이 생긴다). 오류는 까닭 코드다([`CommandError`]).
 //!
 //! 받아쓴 텍스트는 기록 명령의 결과로 화면에 간다(기능). 명령 안에서 그 텍스트를 로그에 넣지 않는다.
 //!
@@ -24,7 +24,11 @@ use crate::shell::key_capture::RecordedHotkey;
 use crate::shell::preview::LevelPreview;
 use crate::shell::{Services, Shell, lock};
 
-type Result<T> = std::result::Result<T, String>;
+mod error;
+
+pub use error::{CommandError, CommandResult};
+
+type Result<T> = CommandResult<T>;
 
 pub(crate) fn services<'a>(shell: &'a State<'_, Shell>) -> Result<&'a Arc<Services>> {
     shell.services()
@@ -69,8 +73,10 @@ pub async fn reset_settings(app: tauri::AppHandle, shell: State<'_, Shell>) -> R
         .recovery
         .get()
         .cloned()
-        .ok_or("설정 DB를 읽지 못한 상태가 아니다")?;
-    blocking(move || recovery.reset()).await??;
+        .ok_or(CommandError::NotRecovering)?;
+    blocking(move || recovery.reset())
+        .await?
+        .map_err(|e| CommandError::SettingsReset.logged(e))?;
     app.request_restart();
     Ok(())
 }
@@ -90,7 +96,7 @@ pub async fn import_settings(
         .recovery
         .get()
         .cloned()
-        .ok_or("설정 DB를 읽지 못한 상태가 아니다")?;
+        .ok_or(CommandError::NotRecovering)?;
     let dialog = app.clone();
     let outcome = blocking(
         move || -> Result<Option<std::result::Result<_, ImportFailed>>> {
@@ -107,7 +113,10 @@ pub async fn import_settings(
             };
             let paths = picked
                 .into_iter()
-                .map(|p| p.into_path().map_err(|e| e.to_string()))
+                .map(|p| {
+                    p.into_path()
+                        .map_err(|e| CommandError::PickedPath.logged(e))
+                })
                 .collect::<Result<Vec<_>>>()?;
             Ok(Some(recovery.import(&paths)))
         },
@@ -149,7 +158,7 @@ pub async fn recent_history(shell: State<'_, Shell>, limit: u32) -> Result<Vec<H
     let store = Arc::clone(services(&shell)?.runtime.store());
     blocking(move || history::with_store(&store, |s| history::recent(s, limit.min(500))))
         .await?
-        .map_err(|e| e.to_string())
+        .map_err(CommandError::of_history)
 }
 
 #[tauri::command]
@@ -158,7 +167,7 @@ pub async fn history_detail(shell: State<'_, Shell>, id: String) -> Result<Optio
     let store = Arc::clone(services(&shell)?.runtime.store());
     blocking(move || history::with_store(&store, |s| history::detail(s, &id)))
         .await?
-        .map_err(|e| e.to_string())
+        .map_err(CommandError::of_history)
 }
 
 /// 고친 결과를 수정 로그에 저장한다. 돌려주는 것은 수정 행 ID. 지금 보이는 결과와 같으면 저장하지 않고 `None`.
@@ -179,7 +188,7 @@ pub async fn save_correction(
         })
     })
     .await?
-    .map_err(|e| e.to_string())
+    .map_err(CommandError::of_history)
 }
 
 /// `fix_last` 단축키와 같다: 마지막 결과를 편집 창으로 연다.
@@ -209,7 +218,7 @@ pub async fn record_onboarding_step(
     let services = Arc::clone(services(&shell)?);
     blocking(move || services.onboarding.record(step, status))
         .await?
-        .map_err(|e| e.to_string())
+        .map_err(|e| CommandError::OnboardingFile.logged(e))
 }
 
 #[tauri::command]
@@ -222,7 +231,7 @@ pub async fn complete_onboarding(shell: State<'_, Shell>) -> Result<OnboardingSt
             .complete(talkloft_store::UnixMillis::now().0)
     })
     .await?
-    .map_err(|e| e.to_string())
+    .map_err(|e| CommandError::OnboardingFile.logged(e))
 }
 
 /// 안내에서 고른 값(3단계 입력 장치, 4단계 저사양 모델, 5단계 녹음 단축키)을 쓰기 경로로 저장한다. 지금 값과 같으면
@@ -238,7 +247,7 @@ pub async fn save_onboarding_pick(
         let current = services
             .runtime
             .stored_settings()
-            .map_err(|e| e.to_string())?
+            .map_err(CommandError::of_settings_read)?
             .set;
         picks::save(&pick, &current, services.platform, |edit| {
             services.write_settings(edit)
@@ -254,7 +263,7 @@ pub async fn restart_onboarding(shell: State<'_, Shell>) -> Result<OnboardingSta
     let services = Arc::clone(services(&shell)?);
     blocking(move || services.onboarding.restart())
         .await?
-        .map_err(|e| e.to_string())
+        .map_err(|e| CommandError::OnboardingFile.logged(e))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
@@ -322,7 +331,7 @@ pub fn open_permission_settings(kind: PermissionKind) -> Result<()> {
         }
         PermissionKind::Microphone => talkloft_platform::permissions::open_microphone_settings(),
     }
-    .map_err(|e| e.to_string())
+    .map_err(|e| CommandError::OpenSystemSettings.logged(e))
 }
 
 /// 권한을 켠 뒤 단축키를 다시 등록해 본다. 그래도 안 되면 화면이 「앱 다시 시작」을 보인다.
@@ -375,7 +384,7 @@ pub async fn input_devices(shell: State<'_, Shell>) -> Result<InputDevices> {
         .clone();
     let devices = blocking(talkloft_audio::list_input_devices)
         .await?
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| CommandError::InputDevices.logged(e))?;
     Ok(InputDevices {
         devices: devices
             .into_iter()
@@ -395,7 +404,7 @@ pub async fn start_level_preview(shell: State<'_, Shell>) -> Result<()> {
     let services = Arc::clone(services(&shell)?);
     blocking(move || {
         if services.dictation.is_recording() {
-            return Err("받아쓰기 녹음 중이다".into());
+            return Err(CommandError::DictationBusy);
         }
         let mut preview = lock(&services.preview);
         if preview.is_some() {
@@ -573,8 +582,11 @@ pub async fn export_diagnostics(
         else {
             return Ok(None);
         };
-        let target =
-            diagnostics::SaveTarget::from_dialog(chosen.into_path().map_err(|e| e.to_string())?);
+        let target = diagnostics::SaveTarget::from_dialog(
+            chosen
+                .into_path()
+                .map_err(|e| CommandError::PickedPath.logged(e))?,
+        );
         let exported = diagnostics::export(&source.input(include_content_logs), &target)?;
         if let Err(error) = diagnostics::reveal(&target.path) {
             tracing::warn!(%error, "diagnostics file not revealed");
@@ -589,5 +601,5 @@ pub(crate) async fn blocking<T: Send + 'static>(
 ) -> Result<T> {
     tauri::async_runtime::spawn_blocking(f)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| CommandError::Internal.logged(e))
 }

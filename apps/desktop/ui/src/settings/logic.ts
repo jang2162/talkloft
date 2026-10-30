@@ -1,4 +1,5 @@
 import {
+  type CommandError,
   type InputDevices,
   type ModelChoice,
   type ModelDownload,
@@ -14,7 +15,7 @@ import {
   type RecordedHotkey,
   ROUTES,
 } from "../bindings.ts";
-import { downloadFailureText, modelProblemText, type Tone } from "../format.ts";
+import { commandErrorText, downloadFailureText, modelProblemText, type Tone } from "../format.ts";
 import { fieldErrorText } from "./screen.ts";
 
 // 설정 창의 경로·안내 단계·상태 문구를 정하는 순수 함수. `logic.test.ts` 가 시험한다.
@@ -22,8 +23,8 @@ import { fieldErrorText } from "./screen.ts";
 /** 명령 하나를 읽는 동안의 화면 상태. */
 export type Load<T> = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; data: T };
 
-export function fromResult<T>(r: { status: "ok"; data: T } | { status: "error"; error: string }): Load<T> {
-  return r.status === "ok" ? { state: "ready", data: r.data } : { state: "error", message: r.error };
+export function fromResult<T>(r: { status: "ok"; data: T } | { status: "error"; error: CommandError }): Load<T> {
+  return r.status === "ok" ? { state: "ready", data: r.data } : { state: "error", message: commandErrorText(r.error) };
 }
 
 /** 탐색 막대의 절. 편집 창은 「기록」 절 안이다. */
@@ -179,7 +180,7 @@ export function withMicRequest(polled: Permissions, request: MicRequest): Permis
  * `Error` 를 다시 던진다) `idle` 로 돌려 버튼이 막힌 채 남지 않게 한다.
  */
 export async function askMicrophone(
-  request: () => Promise<{ status: "ok"; data: Permission } | { status: "error"; error: string }>,
+  request: () => Promise<{ status: "ok"; data: Permission } | { status: "error"; error: CommandError }>,
   set: (request: MicRequest) => void,
 ): Promise<void> {
   set({ state: "requesting" });
@@ -388,9 +389,9 @@ export function deviceChoices(devices: InputDevices): { choices: DeviceChoice[];
  * {@link HOTKEY_RECORDING_TEXT}.
  */
 export function capturedHotkey(
-  result: { status: "ok"; data: RecordedHotkey } | { status: "error"; error: string },
+  result: { status: "ok"; data: RecordedHotkey } | { status: "error"; error: CommandError },
 ): { keys: string } | { text: string; tone: Tone } {
-  if (result.status === "error") return { text: `단축키를 기록하지 못했어요: ${result.error}`, tone: "error" };
+  if (result.status === "error") return { text: commandErrorText(result.error), tone: "error" };
   switch (result.data.kind) {
     case "keys":
       return { keys: result.data.keys };
@@ -450,9 +451,10 @@ export const HOTKEY_RECORDING_TEXT =
 
 /** 안내에서 고른 값을 저장한 결과. 검증에 실패하면 저장하지 않고 이유(키 경로)를 보인다(onboarding.md 「단축키 연습」). */
 export function pickResultView(
-  result: { status: "ok"; data: PickOutcome } | { status: "error"; error: string },
+  result: { status: "ok"; data: PickOutcome } | { status: "error"; error: CommandError },
 ): { text: string; tone: Tone; messages: string[] } {
-  if (result.status === "error") return { text: `저장하지 못했어요: ${result.error}`, tone: "error", messages: [] };
+  if (result.status === "error")
+    return { text: `저장하지 못했어요: ${commandErrorText(result.error)}`, tone: "error", messages: [] };
   switch (result.data.kind) {
     case "saved":
       return { text: "저장했어요", tone: "ok", messages: [] };

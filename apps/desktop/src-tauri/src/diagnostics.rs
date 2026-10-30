@@ -19,6 +19,8 @@ use talkloft_runtime::logging::{
 use talkloft_runtime::settings::diagnostics_settings;
 use talkloft_runtime::{Paths, Runtime};
 
+use crate::commands::CommandError;
+
 use crate::model_setup::DeviceSpec;
 use crate::readiness::HotkeyState;
 
@@ -154,9 +156,9 @@ pub struct PreviewEntry {
     pub withheld: bool,
 }
 
-pub fn preview(input: &DiagnosticsInput) -> Result<DiagnosticsPreview, String> {
+pub fn preview(input: &DiagnosticsInput) -> Result<DiagnosticsPreview, CommandError> {
     use talkloft_runtime::logging::diagnostics::EntrySource;
-    let plan = plan_diagnostics(input).map_err(|e| e.to_string())?;
+    let plan = plan_diagnostics(input).map_err(unreadable)?;
     Ok(DiagnosticsPreview {
         entries: plan
             .entries
@@ -181,9 +183,12 @@ pub struct DiagnosticsExported {
     pub skipped: Vec<String>,
 }
 
-/// 같은 이름의 파일이 있는데 바꾸기 승인이 없을 때 화면 문구.
-pub const ALREADY_EXISTS: &str =
-    "이미 같은 이름의 파일이 있어 덮어쓰지 않았어요. 다른 이름을 고르세요.";
+/// 넣을 것을 고르지 못했다. 오류 문장(데이터 폴더 안 경로와 OS 오류)은 화면에 붙인다.
+fn unreadable(error: DiagnosticsError) -> CommandError {
+    CommandError::DiagnosticsUnreadable {
+        detail: error.to_string(),
+    }
+}
 
 /// zip 을 쓸 경로와, 그 이름의 파일을 바꿔도 되는지.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,12 +223,14 @@ impl SaveTarget {
 }
 
 /// 목록을 고르고 `target` 에 zip 을 쓴다. 바꾸기를 승인한 이름이면 같은 폴더의 임시 파일에 다 쓴 뒤 바꿔치기로
-/// 바꾸므로 실패하면 원래 파일이 남는다(logging.md). 승인이 없으면 있는 파일을 덮어쓰지 않고 [`ALREADY_EXISTS`] 오류다.
+/// 바꾸므로 실패하면 원래 파일이 남는다(logging.md). 승인이 없으면 있는 파일을 덮어쓰지 않고
+/// [`CommandError::DiagnosticsExists`] 다. 쓰기 오류의 문장에는 사용자가 고른 경로가 들어 있어 로그에 남기지 않고
+/// 화면에만 붙인다.
 pub fn export(
     input: &DiagnosticsInput,
     target: &SaveTarget,
-) -> Result<DiagnosticsExported, String> {
-    let plan = plan_diagnostics(input).map_err(|e| e.to_string())?;
+) -> Result<DiagnosticsExported, CommandError> {
+    let plan = plan_diagnostics(input).map_err(unreadable)?;
     let summary = if target.replace_approved {
         replace_diagnostics(&plan, &target.path)
     } else {
@@ -233,9 +240,11 @@ pub fn export(
         DiagnosticsError::Io { source, .. }
             if source.kind() == std::io::ErrorKind::AlreadyExists =>
         {
-            ALREADY_EXISTS.to_owned()
+            CommandError::DiagnosticsExists
         }
-        e => e.to_string(),
+        e => CommandError::FileWrite {
+            detail: e.to_string(),
+        },
     })?;
     tracing::info!(
         written = summary.written,

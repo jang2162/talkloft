@@ -1,5 +1,6 @@
 import type {
   ApiKeyView,
+  CommandError,
   ContentDebugStatus,
   ExportPlan,
   FieldError,
@@ -9,7 +10,7 @@ import type {
   PartView,
   Saved,
 } from "../bindings.ts";
-import { keyLabel, type Tone } from "../format.ts";
+import { commandErrorText, keyLabel, type Tone } from "../format.ts";
 
 // 1단계 설정 화면(config.md 「1단계 설정 화면」)의 상태 → 문구와 단축키 기록. `screen.test.ts` 가 시험한다.
 
@@ -61,7 +62,7 @@ export function fieldErrorText(error: FieldError): string {
 }
 
 /** 칸 저장 결과. 저장하지 않았으면 오류 줄(키 경로와 이유)을 그 칸 옆에 보인다. */
-export function savedMessage(result: Saved | { status: "error"; error: string }): {
+export function savedMessage(result: Saved | { status: "error"; error: CommandError }): {
   text: string;
   tone: Tone;
   details: string[];
@@ -74,7 +75,7 @@ export function savedMessage(result: Saved | { status: "error"; error: string })
     case "rejected":
       return { text: "저장하지 않았어요.", tone: "error", details: result.errors.map(fieldErrorText) };
     case "error":
-      return { text: `저장하지 못했어요: ${result.error}`, tone: "error", details: [] };
+      return { text: `저장하지 못했어요: ${commandErrorText(result.error)}`, tone: "error", details: [] };
   }
 }
 

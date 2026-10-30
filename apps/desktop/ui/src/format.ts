@@ -1,5 +1,6 @@
 import type {
   ClipboardReason,
+  CommandError,
   DownloadFailure,
   HotkeyFailureReason,
   HotkeyStartFailure,
@@ -104,6 +105,73 @@ export function downloadFailureText(failure: DownloadFailure): string {
       return `파일을 쓰지 못했어요: ${failure.detail}`;
     case "other":
       return "모델을 받지 못했어요";
+  }
+}
+
+/**
+ * 명령이 실패한 까닭. src-tauri 는 오류 문장 대신 이 코드를 보낸다(문장은 로그에만). 경로·파일 이름·OS 오류 문장처럼
+ * 사용자가 고칠 때 필요한 원문만 문구 뒤에 붙는다.
+ */
+export function commandErrorText(error: CommandError): string {
+  switch (error.kind) {
+    case "starting":
+      return "앱이 아직 시작 중이에요. 잠시 뒤 다시 해 주세요";
+    case "start_failed":
+      return "앱이 시작하지 못했어요. 앱을 다시 켜 주세요";
+    case "not_recovering":
+      return "설정을 읽지 못한 채 떴을 때만 할 수 있어요";
+    case "dictation_busy":
+      return "받아쓰기가 끝난 뒤 다시 해 주세요";
+    case "capture_busy":
+      return "이미 단축키를 기록하는 중이에요";
+    case "capture_failed":
+      return error.reason === "accessibility" ? "접근성 권한이 없어 키를 기록하지 못했어요" : "키를 기록하지 못했어요";
+    case "history_store":
+      return "기록을 읽거나 저장하지 못했어요";
+    case "history_not_found":
+      return "그 기록을 찾지 못했어요";
+    case "empty_text":
+      return "고친 텍스트가 비었어요";
+    case "onboarding_file":
+      return "안내 진행 상태를 저장하지 못했어요";
+    case "settings_unreadable":
+      return error.messages.length > 0
+        ? `저장된 설정을 읽지 못했어요:\n${error.messages.join("\n")}`
+        : "저장된 설정을 읽지 못했어요";
+    case "settings_write":
+      return "설정을 저장하지 못했어요";
+    case "settings_reset":
+      return "설정을 처음 값으로 다시 만들지 못했어요. 앱을 다시 켜 보고, 그래도 안 되면 진단 정보를 저장해 알려 주세요";
+    case "change_not_found":
+      return "그 변경 기록이 없어요(최근 50개만 남아요)";
+    case "change_unreadable":
+      return "그 변경 기록의 이전 값을 읽지 못했어요";
+    case "expired":
+      return "그사이 미리보기가 바뀌었어요. 처음부터 다시 해 주세요";
+    case "keychain":
+      return "보안 저장소(키체인)를 쓰지 못했어요";
+    case "microphone":
+      return notReadyText(error.reason);
+    case "input_devices":
+      return "입력 장치 목록을 읽지 못했어요";
+    case "open_system_settings":
+      return "시스템 설정을 열지 못했어요";
+    case "model":
+      return modelProblemText(error.problem);
+    case "external_model":
+      return "직접 고른 모델 파일(model_path)은 받지 않아요";
+    case "picked_path":
+      return "고른 것을 파일 경로로 쓸 수 없어요";
+    case "export_exists":
+      return `같은 이름 파일이 있어 아무것도 쓰지 않았어요: ${error.files.join(", ")}`;
+    case "diagnostics_exists":
+      return "이미 같은 이름의 파일이 있어 덮어쓰지 않았어요. 다른 이름을 고르세요";
+    case "diagnostics_unreadable":
+      return `진단 정보에 넣을 것을 모으지 못했어요: ${error.detail}`;
+    case "file_write":
+      return `파일을 쓰지 못했어요: ${error.detail}`;
+    case "internal":
+      return "앱 안에서 오류가 났어요. 문제 해결의 진단 정보로 알려 주세요";
   }
 }
 
@@ -237,9 +305,9 @@ export function formatWhen(ms: number | null, now: number): string {
 
 /** `save_correction` 결과 문구. `null` 은 지금 보이는 결과와 같아 저장하지 않은 것이다. */
 export function saveMessage(
-  result: { status: "ok"; data: string | null } | { status: "error"; error: string },
+  result: { status: "ok"; data: string | null } | { status: "error"; error: CommandError },
 ): { text: string; tone: Tone } {
-  if (result.status === "error") return { text: result.error, tone: "error" };
+  if (result.status === "error") return { text: commandErrorText(result.error), tone: "error" };
   return result.data == null
     ? { text: "바뀐 것이 없어 저장하지 않았어요.", tone: "info" }
     : { text: "저장했어요.", tone: "ok" };

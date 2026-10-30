@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   bytes,
+  commandErrorText,
   downloadFailureText,
   formatWhen,
   historyStatus,
@@ -26,8 +27,8 @@ test("save_correction 이 null 이면 저장하지 않았다고 알린다", () =
     text: "저장했어요.",
     tone: "ok",
   });
-  assert.deepEqual(saveMessage({ status: "error", error: "기록을 찾지 못했다" }), {
-    text: "기록을 찾지 못했다",
+  assert.deepEqual(saveMessage({ status: "error", error: { kind: "history_not_found" } }), {
+    text: "그 기록을 찾지 못했어요",
     tone: "error",
   });
 });
@@ -173,4 +174,54 @@ test("녹음할 수 없는 까닭은 「~어요」체 문구로, Rust 오류 문
     assert.match(text, /요$/, kind);
     assert.doesNotMatch(text, /다$/, kind);
   }
+});
+
+test("명령 오류는 까닭 코드로 「~어요」체 문구를 고르고, 고칠 때 필요한 원문만 붙인다", () => {
+  const errors = [
+    { kind: "starting" },
+    { kind: "start_failed" },
+    { kind: "not_recovering" },
+    { kind: "dictation_busy" },
+    { kind: "capture_busy" },
+    { kind: "capture_failed", reason: "accessibility" },
+    { kind: "capture_failed", reason: "failed" },
+    { kind: "history_store" },
+    { kind: "history_not_found" },
+    { kind: "empty_text" },
+    { kind: "onboarding_file" },
+    { kind: "settings_unreadable", messages: [] },
+    { kind: "settings_write" },
+    { kind: "settings_reset" },
+    { kind: "change_not_found" },
+    { kind: "change_unreadable" },
+    { kind: "expired" },
+    { kind: "keychain" },
+    { kind: "microphone", reason: { kind: "microphone_denied" } },
+    { kind: "input_devices" },
+    { kind: "open_system_settings" },
+    { kind: "model", problem: { kind: "no_model" } },
+    { kind: "external_model" },
+    { kind: "picked_path" },
+    { kind: "export_exists", files: ["config.yaml"] },
+    { kind: "diagnostics_exists" },
+    { kind: "diagnostics_unreadable", detail: "logs: x" },
+    { kind: "file_write", detail: "config.yaml: x" },
+    { kind: "internal" },
+  ] as const;
+  for (const error of errors) {
+    assertPolite(commandErrorText(error), error.kind);
+  }
+  assert.equal(
+    commandErrorText({ kind: "export_exists", files: ["config.yaml", "profiles.yaml"] }),
+    "같은 이름 파일이 있어 아무것도 쓰지 않았어요: config.yaml, profiles.yaml",
+  );
+  assert.equal(
+    commandErrorText({ kind: "microphone", reason: { kind: "microphone_denied" } }),
+    "마이크 권한이 없어요",
+  );
+  // 저장된 설정의 진단 줄(CLI 와 같은 꼴)은 「~어요」체 안내 아래에 그대로 붙는다.
+  assert.equal(
+    commandErrorText({ kind: "settings_unreadable", messages: ["config: error: stt.default: 없는 제공자다"] }),
+    "저장된 설정을 읽지 못했어요:\nconfig: error: stt.default: 없는 제공자다",
+  );
 });

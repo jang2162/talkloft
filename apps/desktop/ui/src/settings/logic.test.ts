@@ -212,7 +212,7 @@ test("마이크 요청: 묻는 동안 잠그고, 명령이 던지거나 거부�
   await askMicrophone(async () => ({ status: "ok", data: "granted" }), set);
   assert.deepEqual(seen, ["requesting", "answered:granted"]);
   seen.length = 0;
-  await askMicrophone(async () => ({ status: "error", error: "no" }), set);
+  await askMicrophone(async () => ({ status: "error", error: { kind: "internal" } }), set);
   assert.deepEqual(seen, ["requesting", "idle"]);
   // `typedError` 는 Error 를 다시 던진다. 그때도 버튼이 영구히 막히지 않는다.
   seen.length = 0;
@@ -344,8 +344,12 @@ test("단축키 기록 결과: 누른 키는 저장으로, 나머지는 문구�
   });
   assert.deepEqual(capturedHotkey({ status: "ok", data: { kind: "cancelled" } }), { text: "바꾸지 않았어요", tone: "info" });
   assert.equal(capturedHotkey({ status: "ok", data: { kind: "timed_out" } }).tone, "info");
-  assert.deepEqual(capturedHotkey({ status: "error", error: "접근성 권한이 없어 단축키를 등록할 수 없다" }), {
-    text: "단축키를 기록하지 못했어요: 접근성 권한이 없어 단축키를 등록할 수 없다",
+  assert.deepEqual(capturedHotkey({ status: "error", error: { kind: "capture_failed", reason: "accessibility" } }), {
+    text: "접근성 권한이 없어 키를 기록하지 못했어요",
+    tone: "error",
+  });
+  assert.deepEqual(capturedHotkey({ status: "error", error: { kind: "dictation_busy" } }), {
+    text: "받아쓰기가 끝난 뒤 다시 해 주세요",
     tone: "error",
   });
 });
@@ -398,8 +402,8 @@ test("고른 값 저장 결과 문구", () => {
     tone: "error",
     messages: ["hotkeys.record: cancel 과 같은 단축키다"],
   });
-  assert.deepEqual(pickResultView({ status: "error", error: "설정 DB 잠김" }), {
-    text: "저장하지 못했어요: 설정 DB 잠김",
+  assert.deepEqual(pickResultView({ status: "error", error: { kind: "settings_write" } }), {
+    text: "저장하지 못했어요: 설정을 저장하지 못했어요",
     tone: "error",
     messages: [],
   });
@@ -442,7 +446,10 @@ test("준비 상태 요약은 트레이와 같은 말", () => {
 
 test("명령 결과를 화면 상태로", () => {
   assert.deepEqual(fromResult({ status: "ok", data: 3 }), { state: "ready", data: 3 });
-  assert.deepEqual(fromResult({ status: "error", error: "x" }), { state: "error", message: "x" });
+  assert.deepEqual(fromResult({ status: "error", error: { kind: "history_store" } }), {
+    state: "error",
+    message: "기록을 읽거나 저장하지 못했어요",
+  });
 });
 
 test("단계를 옮긴 뒤 늦게 돌아온 진행 기록은 다음 단계로 넘기지 않는다", async () => {

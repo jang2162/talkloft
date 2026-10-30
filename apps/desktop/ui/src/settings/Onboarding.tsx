@@ -15,7 +15,7 @@ import {
   type RecordStyle,
   ROUTES,
 } from "../bindings";
-import { bytes, keyLabel, modeLabel } from "../format";
+import { bytes, commandErrorText, keyLabel, modeLabel } from "../format";
 import {
   afterGrant,
   askMicrophone,
@@ -368,7 +368,7 @@ function MicrophoneStep() {
       open: () => commands.startLevelPreview(),
       close: () => void commands.stopLevelPreview(),
       opened: (r) => {
-        if (r.status === "error") setError(r.error);
+        if (r.status === "error") setError(commandErrorText(r.error));
         timer = window.setTimeout(() => setQuiet(true), SILENCE_HINT_AFTER_MS);
       },
     });
@@ -395,7 +395,7 @@ function MicrophoneStep() {
       setHeard(false);
       await commands.stopLevelPreview();
       const r = await commands.startLevelPreview();
-      setError(r.status === "error" ? r.error : null);
+      setError(r.status === "error" ? commandErrorText(r.error) : null);
     }
   };
   const list = devices.state === "ready" ? deviceChoices(devices.data) : null;

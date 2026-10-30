@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod guard;
 mod pipeline;
 
 use std::sync::Arc;
@@ -18,9 +19,9 @@ use crate::output;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use talkloft_eval::{
-    CoreToneClassifier, ITEMS_FILE, MIXED_SPLITS_WARNING, Manifest, Mic, MicFilter, PipelineInfo,
-    PipelineOptions, PlaybackMode, RunInfo, RunSummary, SplitFilter, ToneClassifier, compare,
-    read_items_jsonl, read_stage_outputs, score_outputs, write_run, write_run_with,
+    CoreToneClassifier, GuardInfo, ITEMS_FILE, MIXED_SPLITS_WARNING, Manifest, Mic, MicFilter,
+    PipelineInfo, PipelineOptions, PlaybackMode, RunInfo, RunSummary, SplitFilter, ToneClassifier,
+    compare, read_items_jsonl, read_stage_outputs, score_outputs, write_run, write_run_with,
 };
 
 #[derive(Args)]
@@ -92,6 +93,8 @@ struct RunArgs {
     /// STT 캐시를 읽지도 쓰지도 않는다
     #[arg(long)]
     no_cache: bool,
+    #[command(flatten)]
+    guard: guard::GuardArgs,
 }
 
 #[derive(Args)]
@@ -229,6 +232,7 @@ fn pipeline(args: RunArgs) -> Result<()> {
         stt: args.stt.clone(),
         llm: args.llm.clone(),
         vad_pause_ms: args.vad_pause_ms,
+        guard: args.guard.clone(),
     };
     let env = Arc::new(pipeline::CliEnv::new(
         Arc::clone(&runtime),
@@ -276,6 +280,7 @@ fn pipeline(args: RunArgs) -> Result<()> {
             stt: stt_names,
             llm: llm_names,
             vad: vad.clone(),
+            guard: GuardInfo::from(env.guard()),
             cache: (!args.no_cache).then_some(cache_dir),
             cache_hits: run.cache_hits,
             stt_failures: run.stt_failures,

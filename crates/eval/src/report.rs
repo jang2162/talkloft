@@ -5,6 +5,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use talkloft_core::{GuardSettings, RatioRange};
 
 use crate::cache::VadKey;
 use crate::error::EvalError;
@@ -48,11 +49,43 @@ pub struct PipelineInfo {
     /// 프로필별 LLM 체인(제공자 이름 순서, 끝의 `raw` 는 빼고). 비었으면 LLM 단계가 없다.
     pub llm: std::collections::BTreeMap<String, Vec<String>>,
     pub vad: VadKey,
+    /// LLM 출력 검사 기준. 기준값 평가(D-12)에서 실행마다 바꿔 돌린다.
+    pub guard: GuardInfo,
     /// STT 캐시 폴더. 끄면 `None`.
     pub cache: Option<PathBuf>,
     pub cache_hits: usize,
     /// STT 가 끝까지 되지 않은 발화.
     pub stt_failures: Vec<ItemKey>,
+}
+
+/// 실행에 쓴 출력 검사 기준(cleanup-prompt.md 「기준값」). `GuardSettings` 를 그대로 옮긴다.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GuardInfo {
+    pub minimal: RatioRange,
+    pub casual: RatioRange,
+    pub polished: RatioRange,
+    pub max_term_loss: f64,
+    pub min_term_chars: usize,
+}
+
+impl From<&GuardSettings> for GuardInfo {
+    /// 필드를 하나씩 꺼낸다 — 기준이 늘면 여기서 컴파일이 깨져 실행 기록에 넣을지 정하게 한다.
+    fn from(g: &GuardSettings) -> Self {
+        let GuardSettings {
+            minimal,
+            casual,
+            polished,
+            max_term_loss,
+            min_term_chars,
+        } = g;
+        Self {
+            minimal: *minimal,
+            casual: *casual,
+            polished: *polished,
+            max_term_loss: *max_term_loss,
+            min_term_chars: *min_term_chars,
+        }
+    }
 }
 
 /// `summary.md` 를 만든다.
@@ -134,6 +167,22 @@ fn render_pipeline(md: &mut String, p: &PipelineInfo, home: Option<&Path>) {
         md,
         "- VAD: {}, pause_ms {}, max_chunk_ms {}",
         p.vad.backend, p.vad.pause_ms, p.vad.max_chunk_ms
+    );
+    let g = &p.guard;
+    let range = |r: &RatioRange| format!("{}..{}", r.min, r.max);
+    let defaults = if *g == GuardInfo::from(&GuardSettings::default()) {
+        "앱 내장값"
+    } else {
+        "명령줄로 바꿈"
+    };
+    let _ = writeln!(
+        md,
+        "- 출력 검사 기준({defaults}): 길이 비율 minimal {}, casual {}, polished {}, 용어 손실 {} 초과면 실패, 용어 {}글자 이상",
+        range(&g.minimal),
+        range(&g.casual),
+        range(&g.polished),
+        g.max_term_loss,
+        g.min_term_chars
     );
     match &p.cache {
         Some(dir) => {

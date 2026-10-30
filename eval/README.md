@@ -55,11 +55,13 @@ cargo run -p talkloft -- eval                          # fast: 정확도. STT �
 cargo run -p talkloft -- eval --realtime               # 실제 속도로 재생해 꼬리 지연까지 잰다(캐시를 읽지 않음)
 cargo run -p talkloft -- eval --realtime --vad-pause-ms 300 --run-id pause-300   # D-13 비교
 cargo run -p talkloft -- eval --llm anthropic-fast     # LLM 제공자만 바꿔 STT 캐시를 다시 쓴다
+cargo run -p talkloft -- eval --guard-casual 0.3..1.6 --guard-max-term-loss 0.2 --run-id guard-a   # D-12 기준값 비교
 cargo run -p talkloft -- eval compare <run-a> <run-b>  # 두 실행 비교
 cargo run -p talkloft -- eval score <items.jsonl>      # STT·LLM 없이 단계별 텍스트만 다시 채점
 ```
 
 - 결과는 `eval/results/<run-id>/`에 생긴다: `items.jsonl`(발화별 텍스트·지표·실행 기록), `summary.md`(수치만, 발화 내용 없음), `config.snapshot.yaml`(실행에 쓴 설정. 설정 DB면 앱 기본값까지 채운 몫별 YAML, `--config-dir`이면 그 폴더의 원문. 맨 위 `source:`가 출처다). 결정에 쓴 실행은 `summary.md`만 `reports/`로 옮겨 커밋한다. `config.snapshot.yaml`은 `base_url`의 userinfo·쿼리를 가리지만 설정 원문이 그대로 들어 있으니 결과 폴더를 통째로 공유하지 않는다.
+- 출력 검사 기준값(D-12)은 설정에 없고 명령줄로만 바꾼다: `--guard-minimal`·`--guard-casual`·`--guard-polished`(스타일별 길이 비율 범위 `MIN..MAX`, 양 끝 포함), `--guard-max-term-loss`(용어 손실 비율이 이 값을 넘으면 실패, 0~1), `--guard-min-term-chars`(이 글자 수 이상인 영어 단어만 용어로 센다). 주지 않은 값은 앱 내장값이다. STT 캐시 키에 들지 않아 기준값만 바꾼 실행은 STT를 다시 돌리지 않는다. 쓴 값은 `summary.md` 머리(「출력 검사 기준」 줄)와 `config.snapshot.yaml`의 `guard:`에 남는다.
 - STT 캐시는 `eval/cache/stt/`이고 `fast`만 읽는다. `--no-cache`는 캐시를 읽지도 쓰지도 않는다. Silero 모델 파일은 내용의 sha256으로, 카탈로그 밖 STT 모델(`model_path`)은 크기·수정 시각과 파일의 변경 시각(ctime)·inode로 키에 들어가 내용을 바꾸면 다시 전사한다. Windows에서 `model_path` 파일의 크기·수정 시각을 그대로 둔 채 내용만 바꿨으면 `--no-cache`로 돌린다. 키 구성은 [평가 설계](../docs/guides/design/evaluation.md) 「채점 도구」에 있다.
 - 처음 돌리면 이 OS의 데이터 폴더에 기록 DB와 `device_id`가 생긴다(앱과 같은 조립 코드를 쓴다). 평가는 트레이스를 기록하지 않는다.
 - `--json`이면 표준 출력에 JSON 값 하나만 쓴다. 진행 안내(발화 ID·상태·지연)는 표준 오류에 나온다.

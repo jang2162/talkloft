@@ -335,4 +335,59 @@ mod tests {
             .collect();
         assert_eq!(config, ["config/settings.withheld.txt"]);
     }
+
+    /// 사건의 칸을 `이름=값` 줄로 모아 두는 구독자.
+    #[derive(Clone, Default)]
+    struct Lines(Arc<std::sync::Mutex<Vec<String>>>);
+
+    struct Line(String);
+
+    impl tracing::field::Visit for Line {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.push_str(&format!(" {}={value:?}", field.name()));
+        }
+    }
+
+    impl tracing::Subscriber for Lines {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut line = Line(String::new());
+            event.record(&mut line);
+            self.0.lock().unwrap().push(line.0);
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// 초기화하지 못한 까닭(이 기기 ID 파일이 ULID 한 줄이 아님)은 그 파일 경로째 화면으로 가고, 로그에는 경로가 없다
+    /// (logging.md 「구현 규칙」의 파일 경로). 범위 구독자로 보지만, 이 `warn!` 자리를 지나는 시험은 이것 하나라 다른
+    /// 시험이 그 자리를 「받는 구독자 없음」으로 먼저 굳히지 않는다.
+    #[test]
+    fn a_failed_reset_shows_the_path_but_does_not_log_it() {
+        let (_dir, recovery) = unreadable(corrupt);
+        let device_id = recovery.paths.data_dir.join(device::DEVICE_ID_FILE);
+        std::fs::write(&device_id, "not a ulid\n").unwrap();
+        let error = recovery.reset().unwrap_err();
+
+        let lines = Lines::default();
+        let sent = tracing::subscriber::with_default(lines.clone(), || {
+            crate::commands::CommandError::of_settings_reset(error)
+        });
+
+        let path = device_id.display().to_string();
+        let crate::commands::CommandError::SettingsReset { detail } = sent else {
+            panic!("{sent:?}");
+        };
+        assert!(detail.contains(&path), "{detail}");
+        let lines = lines.0.lock().unwrap();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines.iter().all(|l| !l.contains(&path)), "{lines:?}");
+    }
 }

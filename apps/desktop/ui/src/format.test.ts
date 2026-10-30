@@ -191,7 +191,7 @@ test("명령 오류는 까닭 코드로 「~어요」체 문구를 고르고, �
     { kind: "onboarding_file" },
     { kind: "settings_unreadable", messages: [] },
     { kind: "settings_write" },
-    { kind: "settings_reset" },
+    { kind: "settings_reset", detail: "device_id: x" },
     { kind: "change_not_found" },
     { kind: "change_unreadable" },
     { kind: "expired" },
@@ -218,6 +218,11 @@ test("명령 오류는 까닭 코드로 「~어요」체 문구를 고르고, �
   assert.equal(
     commandErrorText({ kind: "microphone", reason: { kind: "microphone_denied" } }),
     "마이크 권한이 없어요",
+  );
+  // 초기화하지 못한 까닭은 어느 파일을 고칠지 알도록 원문째 붙는다(로그에는 남기지 않는다).
+  assert.equal(
+    commandErrorText({ kind: "settings_reset", detail: "/data/device_id: ULID 한 줄이 아니다" }),
+    "설정을 처음 값으로 다시 만들지 못했어요: /data/device_id: ULID 한 줄이 아니다",
   );
   // 저장된 설정의 진단 줄(CLI 와 같은 꼴)은 「~어요」체 안내 아래에 그대로 붙는다.
   assert.equal(

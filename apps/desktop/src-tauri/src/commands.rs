@@ -76,7 +76,7 @@ pub async fn reset_settings(app: tauri::AppHandle, shell: State<'_, Shell>) -> R
         .ok_or(CommandError::NotRecovering)?;
     blocking(move || recovery.reset())
         .await?
-        .map_err(|e| CommandError::SettingsReset.logged(e))?;
+        .map_err(CommandError::of_settings_reset)?;
     app.request_restart();
     Ok(())
 }

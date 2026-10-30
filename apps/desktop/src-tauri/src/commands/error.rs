@@ -42,8 +42,9 @@ pub enum CommandError {
     SettingsUnreadable { messages: Vec<String> },
     /// 설정 DB에 쓰지 못했다.
     SettingsWrite,
-    /// 설정 DB를 처음 값으로 다시 만들지 못했다(옮기기·만들기·이 기기 ID 읽기). 오류 문장은 로그에 있다.
-    SettingsReset,
+    /// 설정 DB를 처음 값으로 다시 만들지 못했다(옮기기·만들기·이 기기 ID 읽기). `detail` 은 그 오류 문장이다. 데이터
+    /// 폴더 경로가 들 수 있어 로그에는 남기지 않는다([`CommandError::of_settings_reset`]).
+    SettingsReset { detail: String },
     /// 그 변경 기록이 없다(최근 50개만 남는다).
     ChangeNotFound,
     /// 그 변경 기록의 이전 값을 읽지 못했다.
@@ -83,6 +84,14 @@ impl CommandError {
     pub fn logged(self, error: impl Display) -> Self {
         tracing::warn!(kind = ?self, %error, "command failed");
         self
+    }
+
+    /// 「기본값으로 초기화」가 실패한 까닭. 오류 문장에는 사용자 이름이 든 데이터 폴더 경로(이 기기 ID 파일 등)가 들 수
+    /// 있다. 사용자가 어느 파일을 고칠지 알도록 화면에는 붙이고, 로그에는 원문 없이 남긴다(logging.md 「구현 규칙」의
+    /// 파일 경로).
+    pub fn of_settings_reset(detail: String) -> Self {
+        tracing::warn!(kind = "SettingsReset", "command failed");
+        Self::SettingsReset { detail }
     }
 
     pub fn of_history(error: HistoryError) -> Self {

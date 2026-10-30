@@ -141,7 +141,7 @@ export function commandErrorText(error: CommandError): string {
     case "settings_write":
       return "설정을 저장하지 못했어요";
     case "settings_reset":
-      return "설정을 처음 값으로 다시 만들지 못했어요. 앱을 다시 켜 보고, 그래도 안 되면 진단 정보를 저장해 알려 주세요";
+      return `설정을 처음 값으로 다시 만들지 못했어요: ${error.detail}`;
     case "change_not_found":
       return "그 변경 기록이 없어요(최근 50개만 남아요)";
     case "change_unreadable":

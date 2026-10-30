@@ -235,8 +235,11 @@ export type CommandError =
 { kind: "settings_unreadable"; messages: string[] } | 
 /**  설정 DB에 쓰지 못했다. */
 { kind: "settings_write" } | 
-/**  설정 DB를 처음 값으로 다시 만들지 못했다(옮기기·만들기·이 기기 ID 읽기). 오류 문장은 로그에 있다. */
-{ kind: "settings_reset" } | 
+/**
+ *  설정 DB를 처음 값으로 다시 만들지 못했다(옮기기·만들기·이 기기 ID 읽기). `detail` 은 그 오류 문장이다. 데이터
+ *  폴더 경로가 들 수 있어 로그에는 남기지 않는다([`CommandError::of_settings_reset`]).
+ */
+{ kind: "settings_reset"; detail: string } | 
 /**  그 변경 기록이 없다(최근 50개만 남는다). */
 { kind: "change_not_found" } | 
 /**  그 변경 기록의 이전 값을 읽지 못했다. */

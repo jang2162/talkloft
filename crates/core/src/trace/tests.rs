@@ -398,9 +398,41 @@ const CANARY: &str = "카나리아7f3e";
 /// 한글 어미로 끝나 말투 분류가 어미를 잡는 카나리아.
 const CANARY_TAIL: &str = "카나리호랑이요";
 
+const CANARY_CHILD: &str = "trace::tests::canary_never_reaches_logs_or_debug_output_child";
+const LOG_CHILD_ENV: &str = "TALKLOFT_TRACE_LOG_CHILD";
+
 /// 받아쓰기 전체(녹음 → STT → 치환 → LLM → 기록)를 debug 로그를 켜고 돌려도 내용이 로그에 나가지 않는다.
+///
+/// 로그는 이 시험 바이너리를 자식 프로세스로 다시 띄워 전역 구독자로 본다(`chain/tests.rs` 의
+/// `dropped_fields_are_logged_at_debug` 와 같은 방식). 범위 구독자(`set_default`)로 보면 병렬로 도는 다른 시험이
+/// 구독자 없이 같은 로그 자리를 먼저 지날 때 그 줄이 빠진다. 「없어야 한다」만 보는 시험이라 실패하지 않고 약해진다.
+#[test]
+fn canary_never_reaches_logs_or_debug_output() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            CANARY_CHILD,
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(LOG_CHILD_ENV, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains(&format!("test {CANARY_CHILD} ... ok")),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[tokio::test(start_paused = true)]
-async fn canary_never_reaches_logs_or_debug_output() {
+#[ignore = "자식 프로세스 전용: canary_never_reaches_logs_or_debug_output 가 띄운다"]
+async fn canary_never_reaches_logs_or_debug_output_child() {
+    if std::env::var_os(LOG_CHILD_ENV).is_none() {
+        return;
+    }
     #[derive(Clone, Default)]
     struct Buf(Arc<Mutex<Vec<u8>>>);
     impl Write for Buf {
@@ -419,7 +451,7 @@ async fn canary_never_reaches_logs_or_debug_output() {
         .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    tracing::subscriber::set_global_default(subscriber).unwrap();
 
     let session = record_session(
         vec![

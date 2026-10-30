@@ -1,8 +1,11 @@
 //! 실행 중 설정이 바뀐 뒤의 Tauri 밖 부분(config.md 「불러오기, 검증, 변경 반영」). 설정 감시(다른 프로세스가 쓴 변경)와
 //! 쓰기 경로 두 길 모두 `Services::after_settings_change` 를 거쳐 여기에 온다. 단축키·STT 다시 걸기는 그쪽이 한다.
 
+use talkloft_config::KeyPath;
 use talkloft_config::config_file::LoggingConfig;
 use talkloft_runtime::{ReloadOutcome, Runtime};
+
+use crate::content_debug::UNTIL_KEY;
 
 /// 바뀐 결과.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +19,9 @@ pub struct Reloaded {
 /// runtime 이 바꿔 넣은 결과(`outcome`)를 화면 문구로 모으고, 바꿨으면 새 `logging` 을 `apply_logging` 에 넘긴다(앱에서는
 /// `Logging::apply_config` — 내용 디버그 모드의 끝 시각을 새 값으로 바꾼다, logging.md 「내용 디버그 모드」).
 /// 바꾸지 않았으면 부르지 않는다: 이전 구성을 계속 쓰므로 끝 시각도 이전 값이다.
+///
+/// 끝 시각을 읽지 못하면 설정 검증과 `apply_logging` 이 같은 뜻의 경고를 하나씩 낸다. 검증 진단에 그 키 경고가 있으면
+/// `apply_logging` 쪽 그 키 경고는 싣지 않는다(로그에는 `apply_logging` 이 이미 남겼다).
 pub fn apply_outcome(
     runtime: &Runtime,
     outcome: &ReloadOutcome,
@@ -31,8 +37,14 @@ pub fn apply_outcome(
         messages.push(error.to_string());
     }
     if outcome.applied {
+        let until_key = KeyPath::parse(UNTIL_KEY);
+        let until_diagnosed = outcome.diagnostics.0.iter().any(|d| d.path == until_key);
         let assembly = runtime.assembly();
-        messages.extend(apply_logging(&assembly.config().config.logging));
+        messages.extend(
+            apply_logging(&assembly.config().config.logging)
+                .into_iter()
+                .filter(|warning| !(until_diagnosed && warning.contains(UNTIL_KEY))),
+        );
     }
     Reloaded {
         applied: outcome.applied,
@@ -48,8 +60,8 @@ mod tests {
 
     use jiff::Timestamp;
     use serde_json::{Value, json};
+    use talkloft_config::Platform;
     use talkloft_config::settings::Change;
-    use talkloft_config::{KeyPath, Platform};
     use talkloft_engine::supervisor::SupervisorOptions;
     use talkloft_runtime::logging::{self, LogKind, LogOptions, SystemClock};
     use talkloft_runtime::secrets::MemorySecretStore;
@@ -108,11 +120,14 @@ mod tests {
         let reloaded = apply_outcome(&runtime, &outcome, |c| logging.apply_config(c));
         assert!(reloaded.applied);
         assert_eq!(logging.content().until(), None);
-        assert!(
+        // 검증 경고와 runtime 경고가 같은 뜻이라 한 줄만 싣는다.
+        assert_eq!(
             reloaded
                 .messages
                 .iter()
-                .any(|m| m.contains("content_debug_until")),
+                .filter(|m| m.contains("content_debug_until"))
+                .count(),
+            1,
             "{reloaded:?}"
         );
         assert!(reloaded.messages.iter().all(|m| !m.contains("7f3c")));
@@ -123,6 +138,18 @@ mod tests {
         let outcome = set_until(&runtime, Value::Null);
         apply_outcome(&runtime, &outcome, |c| logging.apply_config(c));
         assert_eq!(logging.content().until(), None);
+    }
+
+    #[test]
+    fn a_logging_warning_without_its_diagnostic_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = start(dir.path());
+        // 검증은 통과한 값인데 `apply_logging` 이 그 키 경고를 냈다: 검증 진단이 없으니 싣는다.
+        let outcome = set_until(&runtime, json!("2999-01-01T00:00:00Z"));
+        let warning = "logging.content_debug_until 경고".to_owned();
+        let reloaded = apply_outcome(&runtime, &outcome, |_| vec![warning.clone()]);
+
+        assert_eq!(reloaded.messages, vec![warning]);
     }
 
     #[test]

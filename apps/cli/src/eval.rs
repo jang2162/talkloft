@@ -3,6 +3,7 @@
 //! - `talkloft eval [--realtime]`: 오디오부터 STT·사전 치환·LLM 정리까지 앱과 같은 core 경로로 돌려
 //!   채점한다(`pipeline` 모듈).
 //! - `score`: 이미 있는 단계별 출력(JSONL)을 채점한다. `compare`: 두 실행 비교.
+//! - `durations`: 녹음 길이를 매니페스트 `duration_ms` 에 채운다(`durations` 모듈).
 //!
 //! `--json` 이면 표준 출력에는 JSON 값 하나만 쓴다(규칙 13). 진행 안내와 오류는 표준 오류로 간다.
 
@@ -10,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod durations;
 mod guard;
 mod pipeline;
 
@@ -39,6 +41,8 @@ enum EvalCommand {
     Score(ScoreArgs),
     /// 두 실행의 지표 차이와 결과가 바뀐 발화를 보여 준다
     Compare(CompareArgs),
+    /// 녹음 파일 길이로 매니페스트의 duration_ms 를 채운다. 기본은 미리보기, --write 로 쓴다
+    Durations(durations::DurationsArgs),
 }
 
 /// 실행 결과 폴더 이름은 실행 시각(UTC)이 기본이다.
@@ -182,6 +186,7 @@ pub fn run(args: EvalArgs) -> ExitCode {
     let result = match args.command {
         Some(EvalCommand::Score(args)) => score(args),
         Some(EvalCommand::Compare(args)) => compare_runs(args),
+        Some(EvalCommand::Durations(args)) => durations::run(args),
         None => pipeline(args.run),
     };
     match result {

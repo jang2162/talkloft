@@ -28,7 +28,7 @@
 - `expected`: 그 프로필 스타일로 실제로 입력되길 원하는 최종 텍스트.
 - `terms`: 정확한 철자와 대소문자로 나와야 하는 영어 용어.
 - `keep_korean`: 한글로 남아야 하는 외래어(서버, 로그인 등).
-- `duration_ms`: 오디오 길이.
+- `duration_ms`: 오디오 길이. 손으로 재지 않고 `cargo run -p talkloft -- eval durations`로 채운다(아래 「실행」).
 
 ## 실행
 
@@ -58,7 +58,11 @@ cargo run -p talkloft -- eval --llm anthropic-fast     # LLM 제공자만 바꿔
 cargo run -p talkloft -- eval --guard-casual 0.3..1.6 --guard-max-term-loss 0.2 --run-id guard-a   # D-12 기준값 비교
 cargo run -p talkloft -- eval compare <run-a> <run-b>  # 두 실행 비교
 cargo run -p talkloft -- eval score <items.jsonl>      # STT·LLM 없이 단계별 텍스트만 다시 채점
+cargo run -p talkloft -- eval durations                # 녹음 길이로 채울 duration_ms 미리보기
+cargo run -p talkloft -- eval durations --write        # 매니페스트에 쓴다
 ```
+
+- `eval durations`는 오디오 폴더(`TALKLOFT_EVAL_AUDIO` 또는 `--audio-dir`)에서 발화마다 `audio.builtin` 녹음(`<id>.builtin.wav`)의 길이를 읽어 `duration_ms`와 견준다. 기본은 미리보기(바뀔 발화 ID와 값)이고 `--write`를 줘야 쓴다. 쓸 때는 각 항목의 `duration_ms:` 줄 값만 바꾸고 주석·줄 순서·다른 줄은 그대로 둔다. 녹음 파일이 없는 발화는 건너뛰고 개수를 알린다. 형식이 틀린 녹음(16 kHz 모노 16비트 PCM이 아님)이 있거나 `duration_ms:` 줄이 없는 항목이 있으면 아무것도 쓰지 않고 멈춘다. 이미 값이 있어도 녹음 길이와 다르면 녹음 길이로 바꾼다.
 
 - 결과는 `eval/results/<run-id>/`에 생긴다: `items.jsonl`(발화별 텍스트·지표·실행 기록), `summary.md`(수치만, 발화 내용 없음), `config.snapshot.yaml`(실행에 쓴 설정. 설정 DB면 앱 기본값까지 채운 몫별 YAML, `--config-dir`이면 그 폴더의 원문. 맨 위 `source:`가 출처다). 결정에 쓴 실행은 `summary.md`만 `reports/`로 옮겨 커밋한다. `config.snapshot.yaml`은 `base_url`의 userinfo·쿼리를 가리지만 설정 원문이 그대로 들어 있으니 결과 폴더를 통째로 공유하지 않는다.
 - 출력 검사 기준값(D-12)은 설정에 없고 명령줄로만 바꾼다: `--guard-minimal`·`--guard-casual`·`--guard-polished`(스타일별 길이 비율 범위 `MIN..MAX`, 양 끝 포함), `--guard-max-term-loss`(용어 손실 비율이 이 값을 넘으면 실패, 0~1), `--guard-min-term-chars`(이 글자 수 이상인 영어 단어만 용어로 센다). 주지 않은 값은 앱 내장값이다. STT 캐시 키에 들지 않아 기준값만 바꾼 실행은 STT를 다시 돌리지 않는다. 쓴 값은 `summary.md` 머리(「출력 검사 기준」 줄)와 `config.snapshot.yaml`의 `guard:`에 남는다.

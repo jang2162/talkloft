@@ -91,7 +91,13 @@ impl RecordingSession {
     /// `Cancelled` 로 낸다.
     pub fn cancel(&self) {
         self.cancel.cancel();
-        self.source.stop();
+        // 정지는 부른 스레드를 최대 2초 막을 수 있어(providers.md 「오디오 입력」) async 작업 안이면 블로킹 풀로
+        // 넘기고 기다리지 않는다. 취소는 위 신호로 이미 끝났다.
+        let source = Arc::clone(&self.source);
+        match tokio::runtime::Handle::try_current() {
+            Ok(rt) => drop(rt.spawn_blocking(move || source.stop())),
+            Err(_) => source.stop(),
+        }
     }
 
     /// 키를 뗐다. 처음 poll 될 때를 키를 뗀 시각으로 본다. 그 시각을 아는 쪽은 [`finish_at`](Self::finish_at).
@@ -102,7 +108,12 @@ impl RecordingSession {
     /// 키를 `released_at` 에 뗐다. 꼬리 조각까지 전사하고 결과를 낸다. `released_at` 은 LLM 발화 예산과
     /// `stt_tail_ms` 의 기준이라, 단축키를 받은 순간 찍은 시각을 넘긴다(처리 작업이 늦게 돌아도 밀리지 않게).
     pub async fn finish_at(mut self, released_at: Instant) -> SessionOutput {
-        self.source.stop();
+        let source = Arc::clone(&self.source);
+        if let Err(e) = tokio::task::spawn_blocking(move || source.stop()).await
+            && e.is_panic()
+        {
+            std::panic::resume_unwind(e.into_panic());
+        }
         let pump = self
             .pump
             .take()

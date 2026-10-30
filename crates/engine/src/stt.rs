@@ -471,14 +471,19 @@ fn sensitive_values(req: &SttRequest) -> Vec<String> {
 /// 이 모델이 영구히 받지 않는 요청 필드를 올릴 때 한 번 남긴다(D-42). 체인은 그 필드를 조각마다 `debug` 로만
 /// 남기고 버리므로, 기본 로그 수준에서 「왜 용어가 안 실리나」는 이 줄로 안다.
 fn log_unused_fields(model: &str, caps: SttCapabilities) {
-    if !caps.vocabulary || !caps.context_prompt {
-        info!(
-            model,
-            vocabulary = caps.vocabulary,
-            context_prompt = caps.context_prompt,
-            "model takes no vocabulary or context prompt; requests leave them out"
-        );
-    }
+    // 문구에는 실제로 빼는 필드만 넣는다(Whisper 는 용어만 빼고 문맥 프롬프트는 받는다).
+    let unused = match (caps.vocabulary, caps.context_prompt) {
+        (true, true) => return,
+        (false, true) => "vocabulary; requests leave it out",
+        (true, false) => "context prompt; requests leave it out",
+        (false, false) => "vocabulary or context prompt; requests leave them out",
+    };
+    info!(
+        model,
+        vocabulary = caps.vocabulary,
+        context_prompt = caps.context_prompt,
+        "model takes no {unused}"
+    );
 }
 
 /// 엔진 오류를 체인의 분류로. 워커가 죽거나 멈춘 것, transcribe.cpp 오류는 모두 `Unavailable` 이다
@@ -718,15 +723,32 @@ mod tests {
         };
         log_unused_fields("whisper-small", stt_capabilities("whisper", true, true));
         log_unused_fields("qwen3-asr", stt_capabilities("qwen3_asr", true, true));
+        log_unused_fields("no-prompt", stt_capabilities("other", true, false));
+        log_unused_fields("bare", stt_capabilities("other", false, false));
         let logs = logs();
         let lines: Vec<&str> = logs
             .lines()
-            .filter(|l| l.contains("model takes no vocabulary"))
+            .filter(|l| l.contains("model takes no"))
             .collect();
-        assert_eq!(lines.len(), 1, "{logs}");
-        assert!(lines[0].contains("INFO"), "{logs}");
+        assert_eq!(lines.len(), 3, "{logs}");
+        assert!(lines.iter().all(|l| l.contains("INFO")), "{logs}");
+        // 문구는 실제로 빼는 필드만 말한다. Whisper 는 문맥 프롬프트를 받는다.
         assert!(lines[0].contains("whisper-small"), "{logs}");
+        assert!(
+            lines[0].contains("model takes no vocabulary; requests leave it out"),
+            "{logs}"
+        );
         assert!(lines[0].contains("vocabulary=false"), "{logs}");
+        assert!(lines[0].contains("context_prompt=true"), "{logs}");
+        assert!(
+            lines[1].contains("model takes no context prompt; requests leave it out"),
+            "{logs}"
+        );
+        assert!(
+            lines[2]
+                .contains("model takes no vocabulary or context prompt; requests leave them out"),
+            "{logs}"
+        );
     }
 
     #[test]

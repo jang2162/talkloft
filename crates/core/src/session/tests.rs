@@ -279,8 +279,9 @@ async fn dropping_an_unfinished_session_cancels_it() {
     let token = session.cancel_token();
     drop(session);
     assert!(token.is_cancelled());
-    assert_eq!(audio.stop_calls.load(Ordering::SeqCst), 1);
+    // 정지는 블로킹 풀에서 돈다. 멈춘 시계는 그 작업이 끝날 때까지 나아가지 않는다.
     tokio::time::sleep(ms(10)).await;
+    assert_eq!(audio.stop_calls.load(Ordering::SeqCst), 1);
     assert!(stt.token.is_cancelled(), "진행 중인 전사도 멈춘다");
 }
 
@@ -321,4 +322,114 @@ fn stt_settings_debug_hides_the_vocabulary() {
         "{text}"
     );
     assert!(text.contains("<redacted items=2>"), "{text}");
+}
+
+/// `stop` 이 문이 열리기를 최대 2초 기다리는 녹음 소스(남은 소리를 비우는 동안 막히는 녹음기). 문은 async 쪽에서만
+/// 연다. 정지가 tokio 워커에서 돌면 그 워커가 막혀 문을 열 수 없으므로 정지가 시간 초과로 끝난다.
+struct GatedStop {
+    gate: std::sync::Mutex<bool>,
+    opened: std::sync::Condvar,
+    /// 정지 호출마다 문이 열려서 끝났는가(시간 초과면 `false`).
+    stops: std::sync::Mutex<Vec<bool>>,
+    stopped: std::sync::atomic::AtomicBool,
+    stop_notify: tokio::sync::Notify,
+}
+
+impl GatedStop {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            gate: std::sync::Mutex::new(false),
+            opened: std::sync::Condvar::new(),
+            stops: std::sync::Mutex::new(Vec::new()),
+            stopped: std::sync::atomic::AtomicBool::new(false),
+            stop_notify: tokio::sync::Notify::new(),
+        })
+    }
+
+    fn open(&self) {
+        *self.gate.lock().unwrap() = true;
+        self.opened.notify_all();
+    }
+
+    /// 정지가 `n` 번 끝나기를 기다려 결과를 낸다.
+    async fn stops(&self, n: usize) -> Vec<bool> {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let stops = self.stops.lock().unwrap().clone();
+                if stops.len() >= n {
+                    return stops;
+                }
+                tokio::time::sleep(ms(5)).await;
+            }
+        })
+        .await
+        .expect("stop calls finish")
+    }
+}
+
+#[async_trait::async_trait]
+impl AudioSource for GatedStop {
+    fn input_device(&self) -> Option<String> {
+        None
+    }
+
+    async fn next_chunk(&self) -> Result<Option<crate::audio::AudioChunk>, AudioError> {
+        let notified = self.stop_notify.notified();
+        if !self.stopped.load(Ordering::SeqCst) {
+            notified.await;
+        }
+        Ok(None)
+    }
+
+    fn stop(&self) {
+        let gate = self.gate.lock().unwrap();
+        let (gate, _) = self
+            .opened
+            .wait_timeout_while(gate, Duration::from_secs(2), |open| !*open)
+            .unwrap();
+        self.stops.lock().unwrap().push(*gate);
+        drop(gate);
+        self.stopped.store(true, Ordering::SeqCst);
+        self.stop_notify.notify_waiters();
+    }
+}
+
+/// 취소 단축키는 async 작업 안에서 온다. 정지가 그 워커를 막지 않는다(providers.md 「오디오 입력」의 `spawn_blocking`).
+#[tokio::test]
+async fn cancel_stops_the_source_off_the_async_worker() {
+    let audio = GatedStop::new();
+    let stt = FakeStt::new("local", vec![Step::ok("가", 1)]);
+    let session = RecordingSession::start(audio.clone(), chain(&stt), settings());
+    session.cancel();
+    // 정지가 이 워커에서 돌았다면 여기 오기 전에 시간 초과로 끝났다.
+    audio.open();
+    let out = session.finish().await;
+    assert_eq!(out.transcript.status, TranscriptStatus::Cancelled);
+    assert_eq!(audio.stops(2).await, vec![true, true]);
+}
+
+/// 키를 뗀 뒤 꼬리를 비우는 정지도 워커를 막지 않는다. 그동안 다른 작업이 돈다.
+#[tokio::test]
+async fn finish_stops_the_source_off_the_async_worker() {
+    let audio = GatedStop::new();
+    let stt = FakeStt::new("local", vec![Step::ok("가", 1)]);
+    let session = RecordingSession::start(audio.clone(), chain(&stt), settings());
+    let opener = Arc::clone(&audio);
+    tokio::spawn(async move { opener.open() });
+    let out = session.finish().await;
+    assert_eq!(out.transcript.status, TranscriptStatus::Complete);
+    assert_eq!(audio.stops(1).await, vec![true]);
+}
+
+/// 트레이스에 남는 전사 결과의 용어 목록도 `{:?}` 로 찍으면 개수만 나온다.
+#[test]
+fn transcript_debug_hides_the_vocabulary() {
+    let mut transcript = Transcript::failed_without_output();
+    transcript.vocabulary = vec!["사내프로젝트-카나리아".to_owned(), "React".to_owned()];
+    let text = format!("{transcript:?}");
+    assert!(
+        !text.contains("카나리아") && !text.contains("React"),
+        "{text}"
+    );
+    assert!(text.contains("vocabulary_len: 2"), "{text}");
 }

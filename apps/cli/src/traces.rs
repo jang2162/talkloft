@@ -16,7 +16,8 @@ use anyhow::{Result, anyhow, bail};
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 use talkloft_store::{
-    Correction, SensitiveText, Store, UnixMillis, Utterance, UtteranceFields, UtteranceId,
+    Correction, ReadOnlyStore, SensitiveText, Store, UnixMillis, Utterance, UtteranceFields,
+    UtteranceId,
 };
 
 /// 사람용 출력을 한 줄씩 문자열에 모은다. 다 모은 뒤 [`output::print`] 로 한 번에 쓴다.
@@ -139,7 +140,7 @@ fn dispatch(args: TracesArgs) -> Result<()> {
     Ok(())
 }
 
-fn open(db: &Path) -> Result<Store> {
+fn open(db: &Path) -> Result<ReadOnlyStore> {
     // 없는 파일을 SQLite 의 「열 수 없다」 대신 알아볼 수 있는 문구로 알린다. 읽기 전용 열기는 파일을 만들지 않는다.
     if !db.exists() {
         bail!(
@@ -173,7 +174,7 @@ fn is_read_only_failure(error: &talkloft_store::Error) -> bool {
     )
 }
 
-fn load(store: &Store, id: &str) -> Result<(Utterance, Option<Correction>)> {
+fn load(store: &ReadOnlyStore, id: &str) -> Result<(Utterance, Option<Correction>)> {
     let parsed: UtteranceId = id
         .parse()
         .map_err(|e| anyhow!("발화 ID `{id}` 가 ULID 가 아니다: {e}"))?;
@@ -209,7 +210,7 @@ struct Row {
     correction: Option<Correction>,
 }
 
-fn list_rows(store: &Store, args: &ListArgs) -> Result<Vec<Row>> {
+fn list_rows(store: &ReadOnlyStore, args: &ListArgs) -> Result<Vec<Row>> {
     let since = args.since.map(|d| {
         let ms = i64::try_from(d.as_millis()).unwrap_or(i64::MAX);
         UnixMillis::now().0.saturating_sub(ms)
@@ -438,7 +439,7 @@ fn show_json(u: &Utterance, correction: Option<&Correction>, prompt: Option<Valu
 
 /// 트레이스가 가리키는 프롬프트 버전. 원본 요청은 남기지 않으므로 system 텍스트와 층으로 보인다
 /// (LLM 입력은 `replace.text`, 매개변수는 `llm.params`).
-fn prompt_json(store: &Store, f: &UtteranceFields) -> Result<Value> {
+fn prompt_json(store: &ReadOnlyStore, f: &UtteranceFields) -> Result<Value> {
     let Some(id) = &f.prompt_version_id else {
         return Ok(Value::Null);
     };

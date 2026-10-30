@@ -60,8 +60,8 @@ impl Store {
     /// 파일을 만들지 않고, WAL 전환·마이그레이션도 하지 않는다. 앱이 쓰는 중이어도 WAL 이라 읽을 수 있다.
     /// `user_version` 이 이 판의 [`SCHEMA_VERSION`] 과 다르면 열지 않는다 — 더 새 판은 열 뜻이 바뀌었을 수
     /// 있고([`Error::SchemaTooNew`]), 옛 판은 열이 모자란다([`Error::SchemaTooOld`]).
-    /// 이렇게 연 값의 쓰기 메서드는 모두 오류를 낸다.
-    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {
+    /// 돌려준 [`ReadOnlyStore`] 에는 쓰기 메서드가 없다.
+    pub fn open_read_only(path: impl AsRef<Path>) -> Result<ReadOnlyStore> {
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let conn = Connection::open_with_flags(path, flags)?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
@@ -79,7 +79,7 @@ impl Store {
                 supported: SCHEMA_VERSION,
             });
         }
-        Ok(store)
+        Ok(ReadOnlyStore(store))
     }
 
     /// 시험용 메모리 DB. 메모리 DB는 WAL 을 쓸 수 없어 `journal_mode` 가 `memory` 다.
@@ -423,6 +423,59 @@ impl Store {
         );
         let changed = self.conn.prepare_cached(&sql)?.execute(params![now, id])?;
         Ok(changed > 0)
+    }
+}
+
+/// [`Store::open_read_only`] 로 연 기록 DB. 읽기 메서드만 옮겨 둔다.
+///
+/// 기록 DB 의 쓰기 메서드는 `&self` 라 설정 DB 의 [`ReadOnlySettingsStore`](crate::ReadOnlySettingsStore) 처럼
+/// `Deref` 만 두는 방법으로는 막히지 않는다. 그래서 [`Store`] 를 감싸고 읽기만 내놓는다. 읽기 전용 연결에 쓰다가
+/// 실행 중에 실패하는 대신 컴파일이 막는다.
+///
+/// ```compile_fail
+/// # fn f(path: &std::path::Path) {
+/// let store = talkloft_store::Store::open_read_only(path).unwrap();
+/// let _ = store.register_device("x");
+/// # }
+/// ```
+///
+/// 같은 코드가 [`Store::open`] 으로 연 값에서는 컴파일된다:
+///
+/// ```no_run
+/// # fn f(path: &std::path::Path) {
+/// let store = talkloft_store::Store::open(path).unwrap();
+/// let _ = store.register_device("x");
+/// # }
+/// ```
+pub struct ReadOnlyStore(pub(crate) Store);
+
+impl ReadOnlyStore {
+    pub fn schema_version(&self) -> Result<u32> {
+        self.0.schema_version()
+    }
+
+    pub fn get_device(&self, id: &DeviceId) -> Result<Option<Device>> {
+        self.0.get_device(id)
+    }
+
+    pub fn get_utterance(&self, id: &UtteranceId) -> Result<Option<Utterance>> {
+        self.0.get_utterance(id)
+    }
+
+    pub fn recent_utterances(&self, limit: u32) -> Result<Vec<Utterance>> {
+        self.0.recent_utterances(limit)
+    }
+
+    pub fn latest_correction(&self, utterance_id: &UtteranceId) -> Result<Option<Correction>> {
+        self.0.latest_correction(utterance_id)
+    }
+
+    pub fn get_prompt_version(&self, id: &PromptVersionId) -> Result<Option<PromptVersion>> {
+        self.0.get_prompt_version(id)
+    }
+
+    pub fn get_prompt_proposal(&self, id: &ProposalId) -> Result<Option<PromptProposal>> {
+        self.0.get_prompt_proposal(id)
     }
 }
 

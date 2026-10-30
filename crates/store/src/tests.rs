@@ -1172,7 +1172,7 @@ fn record_db_backup_failure_leaves_the_version_alone() {
     let store = Store::open_read_only(&path).unwrap();
     assert_eq!(store.schema_version().unwrap(), 1);
     assert!(
-        table_info(&store, "device")
+        table_info(&store.0, "device")
             .iter()
             .all(|c| c.name != "note"),
         "migration did not run"
@@ -1245,8 +1245,10 @@ fn read_only_store_rejects_writes() {
     let dir = tempfile::tempdir().unwrap();
     let (path, utterance) = closed_file_store(dir.path());
     let store = Store::open_read_only(&path).unwrap();
-    assert!(store.register_device("other").is_err());
-    assert!(store.delete_utterance(&utterance.id).is_err());
+    // 바깥에서는 쓰기 메서드를 부를 수 없다(`ReadOnlyStore` 의 compile_fail 문서 시험). 안쪽 연결도 읽기 전용으로
+    // 열렸는지 본다.
+    assert!(store.0.register_device("other").is_err());
+    assert!(store.0.delete_utterance(&utterance.id).is_err());
     drop(store);
     let store = Store::open(&path).unwrap();
     assert!(store.get_utterance(&utterance.id).unwrap().is_some());
@@ -1323,6 +1325,7 @@ fn read_only_open_sets_busy_timeout() {
     let (path, _) = closed_file_store(dir.path());
     let store = Store::open_read_only(&path).unwrap();
     let ms: i64 = store
+        .0
         .conn
         .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
         .unwrap();

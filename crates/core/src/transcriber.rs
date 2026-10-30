@@ -1,5 +1,6 @@
 //! 조각 전사 (providers.md 「구성 요소」의 `StreamingTranscriber`).
 
+use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -32,7 +33,7 @@ pub struct StreamingTranscriber {
 }
 
 /// 전사 결과. 실패·취소여도 그때까지의 조각은 남긴다(트레이스용).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Transcript {
     /// 조각 텍스트를 공백 하나로 이어 붙인 원문(`raw_text`).
     pub text: Sensitive<String>,
@@ -46,9 +47,38 @@ pub struct Transcript {
     pub provenance: SttProvenance,
     /// 마지막으로 성공한 조각의 제공자에게 실제로 실은 용어 목록. 제공자가 받지 않으면 체인이 버리므로
     /// 설정의 용어와 다를 수 있다(D-39: Whisper 는 받지 않는다). 성공한 조각이 없으면 비어 있다.
+    /// 사용자가 쓴 말이라 이 타입의 `Debug` 는 개수만 낸다([`SttRequest`] 와 같다).
     pub vocabulary: Vec<String>,
     /// 실패한 시도만 모은 것(폴백 사유 기록용). 성공한 시도는 `chunks` 에 있다.
     pub failed_attempts: Vec<Attempt>,
+}
+
+// derive 하면 용어 목록이 평문으로 찍힌다. 필드를 더하면 아래 분해가 컴파일 오류로 알려 준다.
+impl fmt::Debug for Transcript {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            text,
+            chunks,
+            status,
+            provider,
+            model,
+            language,
+            provenance,
+            vocabulary,
+            failed_attempts,
+        } = self;
+        f.debug_struct("Transcript")
+            .field("text", text)
+            .field("chunks", chunks)
+            .field("status", status)
+            .field("provider", provider)
+            .field("model", model)
+            .field("language", language)
+            .field("provenance", provenance)
+            .field("vocabulary_len", &vocabulary.len())
+            .field("failed_attempts", failed_attempts)
+            .finish()
+    }
 }
 
 /// [`crate::SttResult`] 의 출처 필드. 제공자가 모르면 `None`.

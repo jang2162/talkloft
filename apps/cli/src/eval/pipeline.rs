@@ -17,7 +17,7 @@ use talkloft_config::settings::{
     read_import_files, snapshot,
 };
 use talkloft_config::{Platform, Profile};
-use talkloft_core::{AudioChunk, Cleaner, Replacer, SttProvider};
+use talkloft_core::{AudioChunk, Cleaner, GuardSettings, RatioRange, Replacer, SttProvider};
 use talkloft_engine::ModelSpec;
 use talkloft_eval::{
     EvalError, LlmStage, Manifest, Mic, MicFilter, PipelineEnv, PipelineInput, PipelineOptions,
@@ -26,6 +26,8 @@ use talkloft_eval::{
 use talkloft_runtime::settings::{CliSettings, read_for_cli};
 use talkloft_runtime::{Assembly, Runtime, RuntimeOptions, SettingsSource};
 use talkloft_store::PromptVersionSource;
+
+use super::guard::GuardArgs;
 
 /// 실행 결과 폴더에 같이 남기는 설정 사본(evaluation.md 「채점 도구」 출력).
 pub const CONFIG_SNAPSHOT_FILE: &str = "config.snapshot.yaml";
@@ -36,6 +38,8 @@ pub struct Overrides {
     pub stt: Option<String>,
     pub llm: Option<String>,
     pub vad_pause_ms: Option<u32>,
+    /// 출력 검사 기준값. LLM 단계 뒤의 일이라 STT 캐시 키에 들지 않는다.
+    pub guard: GuardArgs,
 }
 
 /// 오디오 폴더에서 고른 split·마이크의 녹음을 읽는다. 매니페스트에 적혔지만 폴더에 없는 녹음은 돌리지 않고
@@ -187,6 +191,7 @@ pub struct CliEnv {
     overrides: Overrides,
     vad: VadConfig,
     vad_resources: VadResources,
+    guard: GuardSettings,
 }
 
 impl CliEnv {
@@ -197,13 +202,20 @@ impl CliEnv {
             vad.pause_ms = pause_ms;
         }
         let vad_resources = runtime.vad_resources().clone();
+        let guard = overrides.guard.settings();
         Self {
             runtime,
             assembly,
             overrides,
             vad,
             vad_resources,
+            guard,
         }
+    }
+
+    /// 이 실행의 출력 검사 기준(core 기본값에 명령줄 덮어쓰기).
+    pub fn guard(&self) -> &GuardSettings {
+        &self.guard
     }
 
     fn profile(&self, id: &str) -> Result<&Profile, EvalError> {
@@ -309,7 +321,8 @@ impl PipelineEnv for CliEnv {
                 &self.assembly.config().prompts,
                 &self.assembly.config().dictionary,
                 PromptVersionSource::AppUpdate,
-            ),
+            )
+            .with_guard(self.guard.clone()),
         });
         Ok(ProfilePlan {
             stt_provider,
@@ -567,6 +580,31 @@ pub fn config_snapshot(captured: &CapturedConfig, overrides: &Overrides, vad: &V
             .vad_pause_ms
             .map_or("null".to_owned(), |v| v.to_string())
     );
+    let range =
+        |r: Option<RatioRange>| r.map_or("null".to_owned(), |r| format!("[{}, {}]", r.min, r.max));
+    let g = &overrides.guard;
+    let _ = writeln!(
+        out,
+        "  guard: {{ minimal: {}, casual: {}, polished: {}, max_term_loss: {}, min_term_chars: {} }}",
+        range(g.guard_minimal),
+        range(g.guard_casual),
+        range(g.guard_polished),
+        g.guard_max_term_loss
+            .map_or("null".to_owned(), |v| v.to_string()),
+        g.guard_min_term_chars
+            .map_or("null".to_owned(), |v| v.to_string()),
+    );
+    // 실제로 쓴 기준. 덮어쓰지 않은 값은 그 판의 core 기본값이라, 내장값이 바뀌어도 어느 기준으로 돌았는지 남는다.
+    let used = g.settings();
+    let _ = writeln!(
+        out,
+        "guard: {{ minimal: {}, casual: {}, polished: {}, max_term_loss: {}, min_term_chars: {} }}",
+        range(Some(used.minimal)),
+        range(Some(used.casual)),
+        range(Some(used.polished)),
+        used.max_term_loss,
+        used.min_term_chars,
+    );
     let _ = writeln!(
         out,
         "vad: {{ backend: {}, pause_ms: {}, max_chunk_ms: {}, silero_model: {} }}",
@@ -739,6 +777,11 @@ mod tests {
             stt: Some("local".into()),
             llm: None,
             vad_pause_ms: Some(300),
+            guard: GuardArgs {
+                guard_casual: Some(RatioRange { min: 0.3, max: 1.6 }),
+                guard_max_term_loss: Some(0.25),
+                ..GuardArgs::default()
+            },
         };
         let vad = VadKey {
             backend: "earshot".into(),
@@ -768,6 +811,24 @@ mod tests {
         assert_eq!(doc["overrides"]["stt"].as_str(), Some("local"));
         assert!(doc["overrides"]["llm"].is_null());
         assert_eq!(doc["overrides"]["vad_pause_ms"].as_i64(), Some(300));
+        // 기준값: 덮어쓴 것만 overrides 에, 실제로 쓴 값은 모두 guard 에.
+        let o = &doc["overrides"]["guard"];
+        assert!(o["minimal"].is_null());
+        assert_eq!(o["casual"][0].as_f64(), Some(0.3));
+        assert_eq!(o["casual"][1].as_f64(), Some(1.6));
+        assert_eq!(o["max_term_loss"].as_f64(), Some(0.25));
+        assert!(o["min_term_chars"].is_null());
+        let used = &doc["guard"];
+        let d = GuardSettings::default();
+        assert_eq!(used["minimal"][0].as_f64(), Some(d.minimal.min));
+        assert_eq!(used["minimal"][1].as_f64(), Some(d.minimal.max));
+        assert_eq!(used["casual"][0].as_f64(), Some(0.3));
+        assert_eq!(used["polished"][1].as_f64(), Some(d.polished.max));
+        assert_eq!(used["max_term_loss"].as_f64(), Some(0.25));
+        assert_eq!(
+            used["min_term_chars"].as_i64(),
+            Some(d.min_term_chars as i64)
+        );
         assert_eq!(doc["vad"]["backend"].as_str(), Some("earshot"));
     }
 

@@ -24,6 +24,9 @@ pub enum EvalError {
     /// 평가 오디오를 읽을 수 없거나 형식이 다르다.
     #[error("`{path}`: {message}", path = path.display())]
     Audio { path: PathBuf, message: String },
+    /// 매니페스트 원문을 고칠 수 없다(`talkloft eval durations`). 메시지에는 발화 ID 만 넣는다.
+    #[error("매니페스트를 고칠 수 없다: {0}")]
+    ManifestEdit(String),
     /// 설정·제공자 준비 실패. 메시지에는 설정 이름·경로 같은 메타데이터만 넣는다.
     #[error("{0}")]
     Pipeline(String),

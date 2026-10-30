@@ -338,6 +338,10 @@ async fn fast_run_scores_llm_stage_from_cached_stt() {
         "{summary}"
     );
     assert!(summary.contains("| LLM 지연 p50 |"), "{summary}");
+    assert!(
+        summary.contains("- 출력 검사 기준(앱 내장값): 길이 비율 minimal 0.5..1.3,"),
+        "{summary}"
+    );
     assert!(!summary.contains("카나리아"), "{summary}");
     let snapshot = std::fs::read_to_string(run_dir.join("config.snapshot.yaml")).unwrap();
     assert!(snapshot.contains("backend: earshot"), "{snapshot}");
@@ -475,6 +479,88 @@ async fn llm_override_and_vad_override_change_the_run() {
     assert!(!out.status.success());
     assert!(stderr(&out).contains("nope"), "{}", stderr(&out));
     assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}
+
+/// 출력 검사 기준값을 명령줄로 바꾸면 그 기준으로 LLM 응답을 검사하고, 쓴 값이 실행 기록 세 곳(`items.jsonl` 의
+/// 검사 보고서, `summary.md` 머리, `config.snapshot.yaml`)에 남는다. LLM 단계 뒤의 일이라 STT 캐시는 그대로 적중한다.
+#[tokio::test(flavor = "multi_thread")]
+async fn guard_overrides_change_the_check_and_are_recorded() {
+    let server = llm_server().await;
+    let fixture = Arc::new(Fixture::new(&format!("{}/v1", server.uri())));
+    fixture.fill_cache();
+
+    // 기본 기준이면 통과하는 응답(`fast_run_scores_llm_stage_from_cached_stt`)을, 어느 스타일이든 길이 비율이 3 이상이어야
+    // 하는 기준으로 걸리게 한다.
+    let f = Arc::clone(&fixture);
+    let out = blocking(move || {
+        f.talkloft(&[
+            "--run-id",
+            "g1",
+            "--json",
+            "--guard-minimal",
+            "3..4",
+            "--guard-casual",
+            "3..4",
+            "--guard-polished",
+            "3..4",
+            "--guard-max-term-loss",
+            "0.25",
+            "--guard-min-term-chars",
+            "3",
+        ])
+    })
+    .await;
+    let err = stderr(&out);
+    assert!(out.status.success(), "{err}");
+    let value: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(
+        value["run"]["pipeline"]["cache_hits"], 1,
+        "STT 캐시 키는 그대로다"
+    );
+    let guard = &value["run"]["pipeline"]["guard"];
+    assert_eq!(
+        guard["casual"],
+        serde_json::json!({ "min": 3.0, "max": 4.0 })
+    );
+    assert_eq!(guard["max_term_loss"], 0.25);
+    assert_eq!(guard["min_term_chars"], 3);
+
+    let run_dir = fixture.root().join("results/g1");
+    let items = std::fs::read_to_string(run_dir.join("items.jsonl")).unwrap();
+    let item: serde_json::Value = serde_json::from_str(items.lines().next().unwrap()).unwrap();
+    assert_eq!(item["fallback"], true);
+    assert_eq!(item["run"]["llm"]["outcome"], "raw");
+    let report = &item["run"]["llm"]["guard"][0];
+    assert_eq!(report["passed"], false);
+    assert_eq!(report["failure"], "length_ratio");
+    assert_eq!(
+        report["length_range"],
+        serde_json::json!({ "min": 3.0, "max": 4.0 })
+    );
+    assert_eq!(report["max_term_loss"], 0.25);
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+    let summary = std::fs::read_to_string(run_dir.join("summary.md")).unwrap();
+    assert!(
+        summary.contains(
+            "- 출력 검사 기준(명령줄로 바꿈): 길이 비율 minimal 3..4, casual 3..4, polished 3..4, 용어 손실 0.25 초과면 실패, 용어 3글자 이상"
+        ),
+        "{summary}"
+    );
+    let snapshot = std::fs::read_to_string(run_dir.join("config.snapshot.yaml")).unwrap();
+    assert!(
+        snapshot.contains(
+            "guard: { minimal: [3, 4], casual: [3, 4], polished: [3, 4], max_term_loss: 0.25, min_term_chars: 3 }"
+        ),
+        "{snapshot}"
+    );
+
+    // 범위가 거꾸로면 돌리기 전에 인자 오류다.
+    let f = Arc::clone(&fixture);
+    let out = blocking(move || f.talkloft(&["--run-id", "g2", "--guard-casual", "1.4..0.4"])).await;
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("--guard-casual"), "{}", stderr(&out));
+    assert!(!fixture.root().join("results/g2").exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]

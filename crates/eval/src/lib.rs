@@ -6,6 +6,7 @@
 //! - [`read_stage_outputs`] → [`score_outputs`]: 단계별 출력(JSONL)을 정답과 맞대어 채점한다.
 //! - [`Summary::from_items`] → [`write_run`]: `items.jsonl`·`summary.md` 쓰기.
 //! - [`read_items_jsonl`] → [`compare`]: 두 실행 비교.
+//! - [`plan_durations`] → [`set_durations`]: 녹음 길이를 매니페스트 `duration_ms` 에 채운다.
 //! - [`read_wav`] → [`run_pipeline`]: 오디오부터 STT·사전 치환·LLM 정리까지 앱과 같은 core 경로로 돌린다.
 //!   제공자는 [`PipelineEnv`] 로, 조각 나누기는 [`Segmenter`] 로 받는다. STT 결과는 [`SttCache`] 에 둔다.
 //!
@@ -15,6 +16,7 @@
 mod audio;
 mod cache;
 mod compare;
+mod durations;
 mod error;
 mod ignore;
 mod manifest;
@@ -33,6 +35,7 @@ mod yaml;
 pub use audio::{EvalAudio, SAMPLE_RATE, read_wav};
 pub use cache::{CachedTranscript, SttCache, SttCacheKey, SttModelKey, VadKey};
 pub use compare::{ChangedItem, Comparison, MetricDelta, compare};
+pub use durations::{DurationChange, DurationPlan, plan_durations, set_durations};
 pub use error::EvalError;
 pub use ignore::GITIGNORE_FILE;
 pub use manifest::{
@@ -51,8 +54,8 @@ pub use pipeline::{
 pub use playback::{FEED_MS, PlaybackMode, PlaybackSource, Segmenter};
 pub use record::{AttemptRun, ChunkRun, GuardRun, ItemRun, LlmOutcome, LlmRun, SttRun, SttStatus};
 pub use report::{
-    ITEMS_FILE, MIXED_SPLITS_WARNING, PipelineInfo, RunInfo, SUMMARY_FILE, read_items_jsonl,
-    render_summary_md, write_run, write_run_with,
+    GuardInfo, ITEMS_FILE, MIXED_SPLITS_WARNING, PipelineInfo, RunInfo, SUMMARY_FILE,
+    read_items_jsonl, render_summary_md, write_run, write_run_with,
 };
 pub use score::{
     ItemKey, ItemMetrics, ItemResult, REVIEW_CER_THRESHOLD, Scoring, StageRatios, score_item,

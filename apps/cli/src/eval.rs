@@ -3,6 +3,7 @@
 //! - `talkloft eval [--realtime]`: 오디오부터 STT·사전 치환·LLM 정리까지 앱과 같은 core 경로로 돌려
 //!   채점한다(`pipeline` 모듈).
 //! - `score`: 이미 있는 단계별 출력(JSONL)을 채점한다. `compare`: 두 실행 비교.
+//! - `durations`: 녹음 길이를 매니페스트 `duration_ms` 에 채운다(`durations` 모듈).
 //!
 //! `--json` 이면 표준 출력에는 JSON 값 하나만 쓴다(규칙 13). 진행 안내와 오류는 표준 오류로 간다.
 
@@ -10,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod durations;
+mod guard;
 mod pipeline;
 
 use std::sync::Arc;
@@ -18,9 +21,9 @@ use crate::output;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use talkloft_eval::{
-    CoreToneClassifier, ITEMS_FILE, MIXED_SPLITS_WARNING, Manifest, Mic, MicFilter, PipelineInfo,
-    PipelineOptions, PlaybackMode, RunInfo, RunSummary, SplitFilter, ToneClassifier, compare,
-    read_items_jsonl, read_stage_outputs, score_outputs, write_run, write_run_with,
+    CoreToneClassifier, GuardInfo, ITEMS_FILE, MIXED_SPLITS_WARNING, Manifest, Mic, MicFilter,
+    PipelineInfo, PipelineOptions, PlaybackMode, RunInfo, RunSummary, SplitFilter, ToneClassifier,
+    compare, read_items_jsonl, read_stage_outputs, score_outputs, write_run, write_run_with,
 };
 
 #[derive(Args)]
@@ -38,6 +41,8 @@ enum EvalCommand {
     Score(ScoreArgs),
     /// 두 실행의 지표 차이와 결과가 바뀐 발화를 보여 준다
     Compare(CompareArgs),
+    /// 녹음 파일 길이로 매니페스트의 duration_ms 를 채운다. 기본은 미리보기, --write 로 쓴다
+    Durations(durations::DurationsArgs),
 }
 
 /// 실행 결과 폴더 이름은 실행 시각(UTC)이 기본이다.
@@ -92,6 +97,8 @@ struct RunArgs {
     /// STT 캐시를 읽지도 쓰지도 않는다
     #[arg(long)]
     no_cache: bool,
+    #[command(flatten)]
+    guard: guard::GuardArgs,
 }
 
 #[derive(Args)]
@@ -176,15 +183,17 @@ impl From<MicArg> for MicFilter {
 }
 
 pub fn run(args: EvalArgs) -> ExitCode {
-    let result = match args.command {
-        Some(EvalCommand::Score(args)) => score(args),
-        Some(EvalCommand::Compare(args)) => compare_runs(args),
-        None => pipeline(args.run),
+    // 오류 머리말은 그 하위 명령의 요약 줄과 같게 둔다.
+    let (prefix, result) = match args.command {
+        Some(EvalCommand::Score(args)) => ("talkloft eval", score(args)),
+        Some(EvalCommand::Compare(args)) => ("talkloft eval", compare_runs(args)),
+        Some(EvalCommand::Durations(args)) => ("talkloft eval durations", durations::run(args)),
+        None => ("talkloft eval", pipeline(args.run)),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("talkloft eval: {error:#}");
+            eprintln!("{prefix}: {error:#}");
             ExitCode::FAILURE
         }
     }
@@ -229,6 +238,7 @@ fn pipeline(args: RunArgs) -> Result<()> {
         stt: args.stt.clone(),
         llm: args.llm.clone(),
         vad_pause_ms: args.vad_pause_ms,
+        guard: args.guard.clone(),
     };
     let env = Arc::new(pipeline::CliEnv::new(
         Arc::clone(&runtime),
@@ -276,6 +286,7 @@ fn pipeline(args: RunArgs) -> Result<()> {
             stt: stt_names,
             llm: llm_names,
             vad: vad.clone(),
+            guard: GuardInfo::from(env.guard()),
             cache: (!args.no_cache).then_some(cache_dir),
             cache_hits: run.cache_hits,
             stt_failures: run.stt_failures,

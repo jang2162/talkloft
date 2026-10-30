@@ -537,14 +537,44 @@ pub const HOLDER_GONE: &str = "이미 끝난 프로세스";
 
 #[cfg(target_os = "macos")]
 mod imp {
+    use std::ffi::c_void;
+
+    use core_foundation::array::CFArray;
+    use core_foundation::base::{kCFAllocatorDefault, CFAllocatorRef, CFType, CFTypeRef, TCFType};
+    use core_foundation::dictionary::CFDictionary;
+    use core_foundation::number::CFNumber;
+    use core_foundation::string::{CFString, CFStringRef};
+
     use super::{Culprit, HOLDER_GONE};
-    use std::process::Command;
 
     #[link(name = "Carbon", kind = "framework")]
     extern "C" {
         // Carbon HIToolbox; Boolean is an unsigned char
         fn IsSecureEventInputEnabled() -> u8;
     }
+
+    // talkloft: mach_port_t and io_object_t are both natural_t (u32).
+    #[link(name = "IOKit", kind = "framework")]
+    extern "C" {
+        fn IORegistryGetRootEntry(main_port: u32) -> u32;
+        fn IORegistryEntryCreateCFProperty(
+            entry: u32,
+            key: CFStringRef,
+            allocator: CFAllocatorRef,
+            options: u32,
+        ) -> CFTypeRef;
+        fn IOObjectRelease(object: u32) -> i32;
+    }
+
+    // libproc, part of libSystem.
+    extern "C" {
+        fn proc_pidpath(pid: i32, buffer: *mut c_void, buffer_size: u32) -> i32;
+    }
+
+    /// `kIOMainPortDefault` (`MACH_PORT_NULL`).
+    const IO_MAIN_PORT_DEFAULT: u32 = 0;
+    /// `PROC_PIDPATHINFO_MAXSIZE` (4 * `MAXPATHLEN`).
+    const PROC_PIDPATH_MAX: usize = 4 * 1024;
 
     pub fn is_enabled() -> bool {
         unsafe { IsSecureEventInputEnabled() != 0 }
@@ -554,39 +584,156 @@ mod imp {
     /// Apple documents no reliable API for this; the PID may be missing
     /// (an app quit while holding secure input) or point at the wrong
     /// process (often the responsible parent, or `loginwindow`).
+    ///
+    /// talkloft: the monitor calls this on every poll while secure input is enabled, so it reads
+    /// the registry root's `IOConsoleUsers` and the executable path in-process instead of running
+    /// `ioreg` and `ps` (two processes and about 20ms per poll).
     pub fn lookup_culprit() -> Option<Culprit> {
-        // talkloft: the session property sits on the registry root, so depth 1 is enough. The
-        // whole registry (`-l` alone) took about 2.4s and 13 MB; depth 1 about 20ms, which the
-        // monitor can afford on every poll while secure input is enabled.
-        let out = Command::new("ioreg")
-            .args(["-d", "1", "-l", "-w", "0"])
-            .output()
-            .ok()?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        let pid: i32 = text
-            .lines()
-            .find_map(|l| l.split("\"kCGSSessionSecureInputPID\"=").nth(1))?
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect::<String>()
-            .parse()
-            .ok()?;
-
-        // `ps -o comm=` returns the full executable path; show just the
-        // binary name ("Terminal", not ".../Terminal.app/Contents/MacOS/Terminal")
-        let name = Command::new("ps")
-            .args(["-o", "comm=", "-p", &pid.to_string()])
-            .output()
-            .ok()
-            .and_then(|o| {
-                let raw = String::from_utf8_lossy(&o.stdout);
-                let trimmed = raw.trim();
-                (!trimmed.is_empty())
-                    .then(|| trimmed.rsplit('/').next().unwrap_or(trimmed).to_string())
-            })
-            .unwrap_or_else(|| HOLDER_GONE.to_string());
-
+        let pid = secure_input_pid(&console_users()?)?;
+        let name = process_name(pid).unwrap_or_else(|| HOLDER_GONE.to_string());
         Some(Culprit { pid, name })
+    }
+
+    /// The registry root's `IOConsoleUsers` property: what `ioreg -d 1 -l` printed.
+    fn console_users() -> Option<CFType> {
+        let key = CFString::from_static_string("IOConsoleUsers");
+        // SAFETY: the root entry is released below; the property follows the Create Rule, so
+        // wrapping hands the reference to CFType, which releases it on drop.
+        unsafe {
+            let root = IORegistryGetRootEntry(IO_MAIN_PORT_DEFAULT);
+            if root == 0 {
+                return None;
+            }
+            let value = IORegistryEntryCreateCFProperty(
+                root,
+                key.as_concrete_TypeRef(),
+                kCFAllocatorDefault,
+                0,
+            );
+            IOObjectRelease(root);
+            (!value.is_null()).then(|| CFType::wrap_under_create_rule(value))
+        }
+    }
+
+    /// `kCGSSessionSecureInputPID` of the first console session that has it.
+    pub(super) fn secure_input_pid(users: &CFType) -> Option<i32> {
+        let key = CFString::from_static_string("kCGSSessionSecureInputPID");
+        users.downcast::<CFArray>()?.iter().find_map(|session| {
+            // SAFETY: the array holds its elements alive while we read them.
+            let session = unsafe { CFType::wrap_under_get_rule(*session) };
+            let session = session.downcast::<CFDictionary>()?;
+            let pid = session.find(key.as_CFTypeRef())?;
+            // SAFETY: as above, the dictionary holds its values.
+            unsafe { CFType::wrap_under_get_rule(*pid) }
+                .downcast::<CFNumber>()?
+                .to_i32()
+        })
+    }
+
+    /// The binary name ("Terminal", not ".../Terminal.app/Contents/MacOS/Terminal"), or `None`
+    /// once the process is gone.
+    pub(super) fn process_name(pid: i32) -> Option<String> {
+        let mut buffer = vec![0u8; PROC_PIDPATH_MAX];
+        // SAFETY: the buffer is writable for its whole length.
+        let len = unsafe { proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
+        if len <= 0 {
+            return None;
+        }
+        buffer.truncate(len as usize);
+        let path = String::from_utf8_lossy(&buffer);
+        Some(path.rsplit('/').next().unwrap_or(&path).to_string())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::process::Command;
+
+        use super::*;
+
+        fn session(pairs: &[(&'static str, CFType)]) -> CFType {
+            let pairs: Vec<(CFString, CFType)> = pairs
+                .iter()
+                .map(|(k, v)| (CFString::from_static_string(k), v.clone()))
+                .collect();
+            CFDictionary::from_CFType_pairs(&pairs).as_CFType()
+        }
+
+        #[test]
+        fn the_pid_comes_from_the_first_session_that_has_one() {
+            let user = |name| CFString::from_static_string(name).as_CFType();
+            let pid = |n: i32| CFNumber::from(n).as_CFType();
+            let users = CFArray::from_CFTypes(&[
+                session(&[("kCGSSessionUserNameKey", user("other"))]),
+                session(&[
+                    ("kCGSSessionUserNameKey", user("me")),
+                    ("kCGSSessionSecureInputPID", pid(412)),
+                ]),
+                session(&[("kCGSSessionSecureInputPID", pid(7))]),
+            ]);
+            assert_eq!(secure_input_pid(&users.as_CFType()), Some(412));
+
+            let none = CFArray::from_CFTypes(&[session(&[("kCGSSessionUserNameKey", user("me"))])]);
+            assert_eq!(
+                secure_input_pid(&none.as_CFType()),
+                None,
+                "아무도 쥐지 않음"
+            );
+            assert_eq!(secure_input_pid(&user("me")), None, "배열이 아님");
+        }
+
+        #[test]
+        fn a_process_is_named_by_its_binary_until_it_is_gone() {
+            let me = std::env::current_exe().unwrap();
+            assert_eq!(
+                process_name(std::process::id() as i32).as_deref(),
+                me.file_name().and_then(|n| n.to_str())
+            );
+            // loginwindow 처럼 다른 사용자(root)의 프로세스도 이름이 나와야 한다.
+            assert_eq!(process_name(1).as_deref(), Some("launchd"));
+
+            let mut child = Command::new("/usr/bin/true").spawn().unwrap();
+            let pid = child.id() as i32;
+            child.wait().unwrap();
+            assert_eq!(process_name(pid), None);
+        }
+
+        #[link(name = "Carbon", kind = "framework")]
+        extern "C" {
+            fn EnableSecureEventInput() -> i32;
+            fn DisableSecureEventInput() -> i32;
+        }
+
+        /// Turns Secure Input on for the whole session for a moment, so it is not run by default:
+        /// `cargo test -p talkloft-platform --lib secure_input -- --ignored`.
+        #[test]
+        #[ignore = "turns Secure Input on for the whole login session"]
+        fn the_lookup_agrees_with_ioreg_and_ps() {
+            unsafe { EnableSecureEventInput() };
+            let found = lookup_culprit();
+            let ioreg = Command::new("ioreg")
+                .args(["-d", "1", "-l", "-w", "0"])
+                .output()
+                .unwrap();
+            unsafe { DisableSecureEventInput() };
+
+            let text = String::from_utf8_lossy(&ioreg.stdout);
+            let pid: i32 = text
+                .split("\"kCGSSessionSecureInputPID\"=")
+                .nth(1)
+                .expect("ioreg 에 쥔 pid 가 있다")
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse()
+                .unwrap();
+            let ps = Command::new("ps")
+                .args(["-o", "comm=", "-p", &pid.to_string()])
+                .output()
+                .unwrap();
+            let comm = String::from_utf8_lossy(&ps.stdout);
+            let name = comm.trim().rsplit('/').next().unwrap().to_string();
+            assert_eq!(found, Some(Culprit { pid, name }));
+        }
     }
 }
 

@@ -203,8 +203,10 @@ fn settle(
             Ok(()) => enter_sent = true,
             Err(e) => warn!("[reliable-paste] failed to send Enter: {e}"),
         }
-        // talkloft: Enter can make the target (or the user, meanwhile) copy something; look at
-        // the changeCount again so the restore never overwrites that newer copy (rule 7).
+        // talkloft: look at the changeCount again so the restore does not overwrite a copy made
+        // between the first look and sending Enter. A copy the target makes in reaction to Enter
+        // usually lands after the restore, so it survives anyway (rule 7, text-insertion.md
+        // 「붙여넣기」 step 7).
         if plan.restore && pasteboard.changeCount() != p.change_count {
             plan.restore = false;
         }
@@ -666,8 +668,8 @@ mod tests {
         assert_eq!(restored.as_deref(), Some("user copy"));
     }
 
-    /// Enter 를 보내는 사이 클립보드가 바뀌면(대상이 복사했거나 사용자가 복사함) 복원하지 않는다. 바뀐 것은 Enter
-    /// 전에 본 changeCount 로는 모른다.
+    /// 처음 본 뒤 Enter 를 보내는 사이 클립보드가 바뀌면 복원하지 않는다. 바뀐 것은 Enter 전에 본 changeCount
+    /// 로는 모른다.
     #[test]
     fn a_copy_made_while_sending_enter_is_not_overwritten() {
         let (done_tx, done_rx) = mpsc::channel();

@@ -88,13 +88,16 @@ fn read_cards(path: &std::path::Path) -> Vec<Card> {
             header.clear();
             continue;
         }
-        let Some(row) = line.strip_prefix('|') else {
+        let line = line.trim();
+        if !line.starts_with('|') {
             continue;
-        };
-        let cells: Vec<String> = row
+        }
+        // 빈 칸도 칸이다. 버리면 뒤 칸이 앞으로 당겨져 헤더 위치와 어긋난다.
+        let cells: Vec<String> = line
+            .trim_start_matches('|')
+            .trim_end_matches('|')
             .split('|')
             .map(|c| c.trim().to_owned())
-            .filter(|c| !c.is_empty())
             .collect();
         if cells.first().is_some_and(|c| c == "ID") {
             header = cells;
@@ -106,6 +109,11 @@ fn read_cards(path: &std::path::Path) -> Vec<Card> {
         else {
             continue;
         };
+        assert_eq!(
+            cells.len(),
+            header.len(),
+            "{id}: 칸 수가 헤더와 다르다 (셀 안의 `|` 등)"
+        );
         let column = |name: &str| {
             header
                 .iter()

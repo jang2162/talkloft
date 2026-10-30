@@ -148,7 +148,7 @@ fn an_item_without_a_duration_line_is_an_error_and_nothing_changes() {
     let text = MANIFEST.replace("    duration_ms: 1500\n", "");
     let err = set_durations(&text, &[change("a", None, 1), change("c", None, 2)]).unwrap_err();
     let message = err.to_string();
-    assert!(message.contains("c"), "{message}");
+    assert!(message.contains("발화: c."), "{message}");
     assert!(!message.contains("카나리아"), "{message}");
 
     // 항목 안에서 들여쓰기가 다른 줄은 고치지 않는다. 여러 줄 메모 안의 `duration_ms:` 글자는 메모 내용이다.

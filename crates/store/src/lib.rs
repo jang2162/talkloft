@@ -26,7 +26,7 @@ pub use settings::{
     SettingsSnapshot, SettingsStore, SettingsVocabularyTerm, SettingsWrite, position_between,
     positions_between,
 };
-pub use store::Store;
+pub use store::{ReadOnlyStore, Store};
 pub use types::{
     CorrectionId, CorrectionSource, DeviceId, OutputMode, PromptVersionId, PromptVersionSource,
     ProposalId, ProposalStatus, SelectionSource, SensitiveText, SettingsChangeId,

@@ -420,3 +420,16 @@ async fn finish_stops_the_source_off_the_async_worker() {
     assert_eq!(out.transcript.status, TranscriptStatus::Complete);
     assert_eq!(audio.stops(1).await, vec![true]);
 }
+
+/// 트레이스에 남는 전사 결과의 용어 목록도 `{:?}` 로 찍으면 개수만 나온다.
+#[test]
+fn transcript_debug_hides_the_vocabulary() {
+    let mut transcript = Transcript::failed_without_output();
+    transcript.vocabulary = vec!["사내프로젝트-카나리아".to_owned(), "React".to_owned()];
+    let text = format!("{transcript:?}");
+    assert!(
+        !text.contains("카나리아") && !text.contains("React"),
+        "{text}"
+    );
+    assert!(text.contains("vocabulary_len: 2"), "{text}");
+}

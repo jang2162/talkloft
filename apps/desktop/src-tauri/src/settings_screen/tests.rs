@@ -1114,9 +1114,28 @@ fn export_overwrites_existing_files_only_when_approved() {
             .iter()
             .any(|t| t.file == "config.yaml" && t.exists)
     );
-    assert!(write_export(&folder, &files, &[]).is_err());
+    assert_eq!(
+        write_export(&folder, &files, &[]).unwrap_err(),
+        CommandError::ExportExists {
+            files: vec![
+                "config.yaml".into(),
+                "profiles.yaml".into(),
+                "prompts/styles.yaml".into(),
+                "prompts/examples.yaml".into()
+            ]
+        }
+    );
     // 승인한 목록에 없는 파일이 있어도 그렇다(미리보기 뒤에 생긴 파일).
-    assert!(write_export(&folder, &files, &["profiles.yaml".into()]).is_err());
+    assert_eq!(
+        write_export(&folder, &files, &["profiles.yaml".into()]).unwrap_err(),
+        CommandError::ExportExists {
+            files: vec![
+                "config.yaml".into(),
+                "prompts/styles.yaml".into(),
+                "prompts/examples.yaml".into()
+            ]
+        }
+    );
     assert_eq!(
         fs::read_to_string(folder.join("config.yaml")).unwrap(),
         "사람이 고친 파일"

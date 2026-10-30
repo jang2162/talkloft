@@ -13,6 +13,7 @@ use specta::Type;
 use talkloft_config::ConfigSet;
 use talkloft_engine::catalog::{Catalog, CatalogModel, ModelFile, Recommended};
 use talkloft_engine::models::{DownloadEvent, DownloadOptions, LocalState, ModelError, ModelStore};
+use talkloft_runtime::stt::SttError;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 /// D-03 권장 사양(mvp.md 「하드웨어 기준」): Apple Silicon 16GB 이상, 또는 VRAM 8GB 이상 NVIDIA GPU.
@@ -79,8 +80,72 @@ pub enum ModelFileState {
     },
     /// 설정이 가리키는 것을 찾지 못했다(제공자·모델·양자화 이름).
     Invalid {
-        detail: String,
+        problem: ModelProblem,
     },
+}
+
+/// 설정이 가리키는 STT 모델을 쓸 수 없는 까닭. 화면은 `kind` 로 「~어요」체 문구를 고른다(`format.ts` 의
+/// `modelProblemText`). `Display`(「~다」체)는 로그·진단 정보와 칸 거부 사유(「키 경로: 이유」)에 쓴다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, thiserror::Error)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ModelProblem {
+    #[error("`stt.providers` 에 `{provider}` 가 없다")]
+    UnknownProvider { provider: String },
+    #[error("제공자에 `model` 이 없다")]
+    NoModel,
+    #[error("모델 `{model}` 은 카탈로그에 없다")]
+    UnknownModel { model: String },
+    #[error("모델 `{model}` 에 양자화 `{quant}` 가 없다")]
+    UnknownQuant { model: String, quant: String },
+    /// 올리려는 사이 받은 파일이 없어졌다(보통은 준비 상태가 먼저 「받아야 함」으로 나눈다).
+    #[error("모델 `{model}` 을 아직 받지 않았다")]
+    NotDownloaded { model: String },
+    /// `model_path` 로 지정한 파일이 없다. 경로는 사용자가 고칠 때 필요해 싣는다.
+    #[error("{path}: 모델 파일이 없다")]
+    MissingFile { path: String },
+    /// 받은 파일의 검증 기록이 카탈로그와 맞지 않는다. 받기를 다시 누르면 검증부터 한다.
+    #[error("모델 파일의 검증 기록이 카탈로그와 맞지 않는다")]
+    Unverified,
+    /// 모델 파일을 읽지 못했다(입출력 오류 등).
+    #[error("모델 파일을 읽지 못했다")]
+    Unreadable,
+    /// 엔진이 모델을 올리지 못했다.
+    #[error("모델을 올리지 못했다")]
+    LoadFailed,
+}
+
+impl ModelProblem {
+    /// runtime 이 모델을 올리지(또는 올릴 수 있는지 보지) 못한 까닭에서. 아직 받지 않은 것은 문제가 아니라 받을
+    /// 일이라 부르는 쪽이 먼저 나눈다(`ModelState::Missing`).
+    pub fn of_stt(error: &SttError) -> Self {
+        match error {
+            SttError::UnknownProvider(provider) => Self::UnknownProvider {
+                provider: provider.clone(),
+            },
+            SttError::NoModel { .. } => Self::NoModel,
+            SttError::UnknownModel { model, .. } => Self::UnknownModel {
+                model: model.clone(),
+            },
+            SttError::NotDownloaded { model, .. } => Self::NotDownloaded {
+                model: model.clone(),
+            },
+            SttError::MissingModelFile { path, .. } => Self::MissingFile {
+                path: path.display().to_string(),
+            },
+            SttError::Model { source, .. } => match source {
+                ModelError::UnknownModel(model) => Self::UnknownModel {
+                    model: model.clone(),
+                },
+                ModelError::UnknownQuant { model, quant, .. } => Self::UnknownQuant {
+                    model: model.clone(),
+                    quant: quant.clone(),
+                },
+                ModelError::Unverified { .. } | ModelError::Verification { .. } => Self::Unverified,
+                _ => Self::Unreadable,
+            },
+            SttError::Engine { .. } => Self::LoadFailed,
+        }
+    }
 }
 
 /// 사양이 낮을 때 권하는 카탈로그 모델(`recommended: low_spec`, whisper-small).
@@ -110,7 +175,9 @@ pub fn status(
     let Some(target) = config.config.stt.providers.get(&provider) else {
         return ModelStatus {
             file: ModelFileState::Invalid {
-                detail: format!("`stt.providers` 에 `{provider}` 가 없다"),
+                problem: ModelProblem::UnknownProvider {
+                    provider: provider.clone(),
+                },
             },
             ..base
         };
@@ -138,8 +205,8 @@ pub fn status(
             },
             ..base
         },
-        Err(detail) => ModelStatus {
-            file: ModelFileState::Invalid { detail },
+        Err(problem) => ModelStatus {
+            file: ModelFileState::Invalid { problem },
             ..base
         },
     }
@@ -149,13 +216,15 @@ pub fn status(
 pub fn catalog_target(
     model: Option<&str>,
     quant: Option<&str>,
-) -> Result<(&'static CatalogModel, &'static ModelFile), String> {
-    let id = model.ok_or("제공자에 `model` 이 없다")?;
+) -> Result<(&'static CatalogModel, &'static ModelFile), ModelProblem> {
+    let id = model.ok_or(ModelProblem::NoModel)?;
     let model = Catalog::builtin()
         .models
         .iter()
         .find(|m| m.id.eq_ignore_ascii_case(id))
-        .ok_or_else(|| format!("모델 `{id}` 은 카탈로그에 없다"))?;
+        .ok_or_else(|| ModelProblem::UnknownModel {
+            model: id.to_owned(),
+        })?;
     let file = match quant {
         Some(quant) => model
             .files
@@ -163,12 +232,9 @@ pub fn catalog_target(
             .find(|f| f.quant.eq_ignore_ascii_case(quant)),
         None => model.file(None),
     }
-    .ok_or_else(|| {
-        format!(
-            "모델 `{}` 에 양자화 `{}` 가 없다",
-            model.id,
-            quant.unwrap_or("-")
-        )
+    .ok_or_else(|| ModelProblem::UnknownQuant {
+        model: model.id.clone(),
+        quant: quant.unwrap_or("-").to_owned(),
     })?;
     Ok((model, file))
 }
@@ -192,7 +258,50 @@ pub enum ModelDownload {
     Verifying,
     Finished,
     Cancelled,
-    Failed { detail: String },
+    Failed { failure: DownloadFailure },
+}
+
+/// 받기에 실패한 까닭. 화면은 `kind` 로 「~어요」체 문구를 고른다(`format.ts` 의 `downloadFailureText`). 오류 문장은
+/// 로그에만 남긴다.
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DownloadFailure {
+    /// 디스크 공간이 모자란다(바이트).
+    NoSpace { needed: f64, available: f64 },
+    /// 서버에 닿지 못했다(모든 주소에서).
+    Network,
+    /// 서버가 오류 상태로 답했다.
+    Http { status: u16 },
+    /// 받은 파일이 카탈로그의 sha256·크기와 맞지 않는다.
+    Verification,
+    /// 다른 프로세스(CLI)가 같은 모델을 받는 중이다.
+    Busy,
+    /// 파일을 쓰거나 읽지 못했다. `detail` 은 OS 오류 문장이다(권한 없음, 공간 없음 등 — 사용자가 고칠 때 필요하다).
+    Io { detail: String },
+    /// 그 밖의 실패(받기 전에 카탈로그에서 거른 것들이라 보통 오지 않는다).
+    Other,
+}
+
+impl DownloadFailure {
+    pub fn of(error: &ModelError) -> Self {
+        match error {
+            ModelError::InsufficientSpace { needed, available } => Self::NoSpace {
+                needed: *needed as f64,
+                available: *available as f64,
+            },
+            ModelError::Network { .. } => Self::Network,
+            ModelError::Http { status, .. } => Self::Http { status: *status },
+            ModelError::Verification { .. } => Self::Verification,
+            ModelError::Busy(_) => Self::Busy,
+            ModelError::Io(error) => Self::Io {
+                detail: error.to_string(),
+            },
+            ModelError::UnknownModel(_)
+            | ModelError::UnknownQuant { .. }
+            | ModelError::Unverified { .. }
+            | ModelError::Cancelled => Self::Other,
+        }
+    }
 }
 
 /// 진행 중인 받기 하나. 버려도 받기는 끝까지 간다 — 멈추려면 [`DownloadJob::cancel`].
@@ -244,7 +353,7 @@ impl DownloadJob {
                     Err(error) => {
                         tracing::warn!(model = %model.id, %error, "model download failed");
                         ModelDownload::Failed {
-                            detail: error.to_string(),
+                            failure: DownloadFailure::of(&error),
                         }
                     }
                 });
@@ -447,9 +556,115 @@ mod tests {
 
     #[test]
     fn unknown_catalog_names_are_invalid() {
-        assert!(catalog_target(Some("no-such"), None).is_err());
-        assert!(catalog_target(Some("whisper-small"), Some("q2_x")).is_err());
-        assert!(catalog_target(None, None).is_err());
+        assert_eq!(
+            catalog_target(Some("no-such"), None).unwrap_err(),
+            ModelProblem::UnknownModel {
+                model: "no-such".into()
+            }
+        );
+        assert_eq!(
+            catalog_target(Some("whisper-small"), Some("q2_x")).unwrap_err(),
+            ModelProblem::UnknownQuant {
+                model: "whisper-small".into(),
+                quant: "q2_x".into()
+            }
+        );
+        assert_eq!(
+            catalog_target(None, None).unwrap_err(),
+            ModelProblem::NoModel
+        );
         assert!(catalog_target(Some("WHISPER-SMALL"), None).is_ok());
+        // 칸 거부 사유와 로그는 「~다」체 문장 그대로다.
+        assert_eq!(
+            ModelProblem::NoModel.to_string(),
+            "제공자에 `model` 이 없다"
+        );
+    }
+
+    #[test]
+    fn stt_errors_become_problem_codes() {
+        let provider = || "local".to_owned();
+        let cases = [
+            (
+                SttError::UnknownProvider("x".into()),
+                ModelProblem::UnknownProvider {
+                    provider: "x".into(),
+                },
+            ),
+            (
+                SttError::NoModel {
+                    provider: provider(),
+                },
+                ModelProblem::NoModel,
+            ),
+            (
+                SttError::MissingModelFile {
+                    provider: provider(),
+                    path: "/m/a.gguf".into(),
+                },
+                ModelProblem::MissingFile {
+                    path: "/m/a.gguf".into(),
+                },
+            ),
+            (
+                SttError::Model {
+                    provider: provider(),
+                    source: ModelError::Unverified {
+                        model: "m".into(),
+                        quant: "Q8_0".into(),
+                    },
+                },
+                ModelProblem::Unverified,
+            ),
+            (
+                SttError::Model {
+                    provider: provider(),
+                    source: ModelError::Io(std::io::Error::other("x")),
+                },
+                ModelProblem::Unreadable,
+            ),
+        ];
+        for (error, problem) in cases {
+            assert_eq!(ModelProblem::of_stt(&error), problem, "{error}");
+        }
+    }
+
+    #[test]
+    fn download_errors_become_failure_codes() {
+        assert_eq!(
+            DownloadFailure::of(&ModelError::InsufficientSpace {
+                needed: 10,
+                available: 3
+            }),
+            DownloadFailure::NoSpace {
+                needed: 10.0,
+                available: 3.0
+            }
+        );
+        assert_eq!(
+            DownloadFailure::of(&ModelError::Network {
+                url: "https://x".into(),
+                message: "dns".into()
+            }),
+            DownloadFailure::Network
+        );
+        assert_eq!(
+            DownloadFailure::of(&ModelError::Http {
+                status: 404,
+                url: "https://x".into()
+            }),
+            DownloadFailure::Http { status: 404 }
+        );
+        assert_eq!(
+            DownloadFailure::of(&ModelError::Busy("m".into())),
+            DownloadFailure::Busy
+        );
+        let io = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            DownloadFailure::of(&ModelError::Io(io)),
+            DownloadFailure::Io {
+                detail: std::io::Error::from(std::io::ErrorKind::PermissionDenied).to_string()
+            }
+        );
     }
 }

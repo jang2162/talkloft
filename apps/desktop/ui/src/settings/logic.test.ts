@@ -212,7 +212,7 @@ test("마이크 요청: 묻는 동안 잠그고, 명령이 던지거나 거부�
   await askMicrophone(async () => ({ status: "ok", data: "granted" }), set);
   assert.deepEqual(seen, ["requesting", "answered:granted"]);
   seen.length = 0;
-  await askMicrophone(async () => ({ status: "error", error: "no" }), set);
+  await askMicrophone(async () => ({ status: "error", error: { kind: "internal" } }), set);
   assert.deepEqual(seen, ["requesting", "idle"]);
   // `typedError` 는 Error 를 다시 던진다. 그때도 버튼이 영구히 막히지 않는다.
   seen.length = 0;
@@ -344,8 +344,12 @@ test("단축키 기록 결과: 누른 키는 저장으로, 나머지는 문구�
   });
   assert.deepEqual(capturedHotkey({ status: "ok", data: { kind: "cancelled" } }), { text: "바꾸지 않았어요", tone: "info" });
   assert.equal(capturedHotkey({ status: "ok", data: { kind: "timed_out" } }).tone, "info");
-  assert.deepEqual(capturedHotkey({ status: "error", error: "접근성 권한이 없어 단축키를 등록할 수 없다" }), {
-    text: "단축키를 기록하지 못했어요: 접근성 권한이 없어 단축키를 등록할 수 없다",
+  assert.deepEqual(capturedHotkey({ status: "error", error: { kind: "capture_failed", reason: "accessibility" } }), {
+    text: "접근성 권한이 없어 키를 기록하지 못했어요",
+    tone: "error",
+  });
+  assert.deepEqual(capturedHotkey({ status: "error", error: { kind: "dictation_busy" } }), {
+    text: "받아쓰기가 끝난 뒤 다시 해 주세요",
     tone: "error",
   });
 });
@@ -398,8 +402,8 @@ test("고른 값 저장 결과 문구", () => {
     tone: "error",
     messages: ["hotkeys.record: cancel 과 같은 단축키다"],
   });
-  assert.deepEqual(pickResultView({ status: "error", error: "설정 DB 잠김" }), {
-    text: "저장하지 못했어요: 설정 DB 잠김",
+  assert.deepEqual(pickResultView({ status: "error", error: { kind: "settings_write" } }), {
+    text: "저장하지 못했어요: 설정을 저장하지 못했어요",
     tone: "error",
     messages: [],
   });
@@ -408,14 +412,20 @@ test("고른 값 저장 결과 문구", () => {
 test("모델 파일 상태와 받기 진행", () => {
   assert.equal(modelFileText({ state: "ready" }).tone, "ok");
   assert.equal(modelFileText({ state: "external", exists: false }).tone, "error");
-  assert.deepEqual(modelFileText({ state: "invalid", detail: "모델 x 없음" }), { label: "모델 x 없음", tone: "error" });
+  assert.deepEqual(modelFileText({ state: "invalid", problem: { kind: "unknown_model", model: "x" } }), {
+    label: "카탈로그에 없는 모델이에요(x). 카탈로그 밖 모델은 모델 파일을 직접 골라 주세요",
+    tone: "error",
+  });
   assert.deepEqual(downloadView({ phase: "progress", downloaded: 250, total: 1000 }), {
     text: "받는 중 25%",
     percent: 25,
     tone: "info",
   });
   assert.equal(downloadView({ phase: "progress", downloaded: 5, total: null }).percent, null);
-  assert.equal(downloadView({ phase: "failed", detail: "sha256 다름" }).text, "받지 못했어요: sha256 다름");
+  assert.equal(
+    downloadView({ phase: "failed", failure: { kind: "verification" } }).text,
+    "받지 못했어요: 받은 파일이 카탈로그와 맞지 않아요. 다시 받아 주세요",
+  );
   assert.equal(downloadView({ phase: "retrying", attempt: 2 }).tone, "warn");
 });
 
@@ -436,7 +446,10 @@ test("준비 상태 요약은 트레이와 같은 말", () => {
 
 test("명령 결과를 화면 상태로", () => {
   assert.deepEqual(fromResult({ status: "ok", data: 3 }), { state: "ready", data: 3 });
-  assert.deepEqual(fromResult({ status: "error", error: "x" }), { state: "error", message: "x" });
+  assert.deepEqual(fromResult({ status: "error", error: { kind: "history_store" } }), {
+    state: "error",
+    message: "기록을 읽거나 저장하지 못했어요",
+  });
 });
 
 test("단계를 옮긴 뒤 늦게 돌아온 진행 기록은 다음 단계로 넘기지 않는다", async () => {
@@ -466,16 +479,55 @@ test("단계를 옮긴 뒤 늦게 돌아온 진행 기록은 다음 단계로 �
 
 test("단축키 연습은 실제로 누른 방식으로 과제를 센다", () => {
   const r = (status: string, style: "held" | "tapped" | null) => ({ status, style });
+  const done = (mode: string, results: ReturnType<typeof r>[]) =>
+    practiceTasks(mode, results).map((t) => [t.style, t.done]);
   // 누른 채 두 번 해도 둘째 과제(짧게 눌러 켜고 끄기)는 마치지 않는다.
-  assert.deepEqual(practiceTasks([r("inserted", "held"), r("inserted", "held")]), { held: true, tapped: false });
-  assert.deepEqual(practiceTasks([r("inserted", "tapped")]), { held: false, tapped: true });
+  assert.deepEqual(done("hybrid", [r("inserted", "held"), r("inserted", "held")]), [
+    ["held", true],
+    ["tapped", false],
+  ]);
+  assert.deepEqual(done("hybrid", [r("inserted", "tapped")]), [
+    ["held", false],
+    ["tapped", true],
+  ]);
   // 입력하지 못한 발화와 단축키로 끝내지 않은 발화(다시 처리)는 세지 않는다.
-  assert.deepEqual(practiceTasks([r("empty", "held"), r("failed", "tapped"), r("inserted", null)]), {
-    held: false,
-    tapped: false,
-  });
-  assert.deepEqual(practiceTasks([r("insert_unconfirmed", "tapped"), r("inserted", "held")]), {
-    held: true,
-    tapped: true,
-  });
+  assert.deepEqual(done("hybrid", [r("empty", "held"), r("failed", "tapped"), r("inserted", null)]), [
+    ["held", false],
+    ["tapped", false],
+  ]);
+  assert.deepEqual(done("hybrid", [r("insert_unconfirmed", "tapped"), r("inserted", "held")]), [
+    ["held", true],
+    ["tapped", true],
+  ]);
+});
+
+test("단축키 연습 과제는 녹음 방식이 낼 수 있는 끝내기만 낸다", () => {
+  // talkloft-platform `hotkey::trigger`: 방식마다 녹음을 끝내는 길.
+  const ends: Record<string, string[]> = {
+    hybrid: ["held", "tapped"],
+    push_to_talk: ["held"],
+    toggle: ["tapped"],
+    double_tap: ["tapped"],
+  };
+  for (const [mode, styles] of Object.entries(ends)) {
+    const tasks = practiceTasks(mode, []);
+    assert.deepEqual(
+      tasks.map((t) => t.style),
+      styles,
+      mode,
+    );
+    // 그 방식으로 끝낸 발화들이면 과제를 모두 마친다.
+    const all = practiceTasks(
+      mode,
+      styles.map((style) => ({ status: "inserted", style: style as "held" | "tapped" })),
+    );
+    assert.ok(
+      all.every((t) => t.done),
+      mode,
+    );
+  }
+  // 방식마다 문구가 다르다(같은 `tapped` 라도 두 번 누르기는 그렇다고 쓴다).
+  assert.match(practiceTasks("double_tap", [])[0].text, /두 번/);
+  assert.doesNotMatch(practiceTasks("toggle", [])[0].text, /짧게|이번엔/);
+  assert.equal(practiceTasks("unknown", []).length, 2, "모르는 방식은 기본값 hybrid 로 본다");
 });

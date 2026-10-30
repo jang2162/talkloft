@@ -2,10 +2,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  bytes,
+  commandErrorText,
+  downloadFailureText,
   formatWhen,
   historyStatus,
   keyLabel,
   modeLabel,
+  modelProblemText,
   noticeText,
   noticeTone,
   notReadyText,
@@ -23,8 +27,8 @@ test("save_correction 이 null 이면 저장하지 않았다고 알린다", () =
     text: "저장했어요.",
     tone: "ok",
   });
-  assert.deepEqual(saveMessage({ status: "error", error: "기록을 찾지 못했다" }), {
-    text: "기록을 찾지 못했다",
+  assert.deepEqual(saveMessage({ status: "error", error: { kind: "history_not_found" } }), {
+    text: "그 기록을 찾지 못했어요",
     tone: "error",
   });
 });
@@ -86,6 +90,67 @@ test("설정을 읽지 못함은 사유의 종류와 함께 할 일로 보인다
   );
 });
 
+/** 화면 문구가 「~어요」체로 끝나는지(덧붙인 원문 앞에서 끊어 본다). */
+function assertPolite(text: string, label: string) {
+  const sentence = text.split(": ")[0].replace(/\(.*\)$/, "");
+  assert.match(sentence, /요$/, label);
+  assert.doesNotMatch(text, /다\.?$/, label);
+}
+
+test("할 일의 모델·단축키 문제는 까닭 코드로 문구를 고른다", () => {
+  const problems = [
+    { kind: "unknown_provider", provider: "local" },
+    { kind: "no_model" },
+    { kind: "unknown_model", model: "whisper-tiny" },
+    { kind: "unknown_quant", model: "whisper-small", quant: "Q2" },
+    { kind: "not_downloaded", model: "whisper-small" },
+    { kind: "missing_file", path: "/m/a.gguf" },
+    { kind: "unverified" },
+    { kind: "unreadable" },
+    { kind: "load_failed" },
+  ] as const;
+  for (const problem of problems) {
+    assertPolite(modelProblemText(problem), problem.kind);
+  }
+  // 사용자가 고칠 때 필요한 경로는 문구 뒤에 붙인다.
+  assert.equal(modelProblemText({ kind: "missing_file", path: "/m/a.gguf" }), "모델 파일이 없어요: /m/a.gguf");
+  assert.equal(
+    todoText({ kind: "model_failed", problem: { kind: "load_failed" } }),
+    "STT 모델을 쓸 수 없어요: 모델을 올리지 못했어요",
+  );
+  for (const reason of ["not_yet", "accessibility", "failed", "stopped", "settings_unreadable"] as const) {
+    assertPolite(todoText({ kind: "hotkeys_not_started", reason, restart_suggested: true }), reason);
+  }
+  assert.equal(
+    todoText({ kind: "hotkey_failed", action: "cancel", keys: "escape", reason: "refused" }),
+    "단축키 escape (cancel)를 등록하지 못했어요. 다른 단축키와 겹치거나 다른 앱이 쓰고 있을 수 있어요",
+  );
+  assertPolite(todoText({ kind: "hotkey_failed", action: "record", keys: "x", reason: "invalid_keys" }), "invalid");
+});
+
+test("모델 받기 실패는 까닭 코드로 문구를 고른다", () => {
+  const failures = [
+    { kind: "no_space", needed: 2_000_000_000, available: 1_000_000_000 },
+    { kind: "network" },
+    { kind: "http", status: 404 },
+    { kind: "verification" },
+    { kind: "busy" },
+    { kind: "io", detail: "Permission denied (os error 13)" },
+    { kind: "other" },
+  ] as const;
+  for (const failure of failures) {
+    assertPolite(downloadFailureText(failure), failure.kind);
+  }
+  assert.equal(
+    downloadFailureText({ kind: "no_space", needed: 2_000_000_000, available: 1_000_000_000 }),
+    `디스크 공간이 모자라요(필요 ${bytes(2_000_000_000)}, 남은 공간 ${bytes(1_000_000_000)})`,
+  );
+  assert.equal(
+    downloadFailureText({ kind: "io", detail: "Permission denied (os error 13)" }),
+    "파일을 쓰지 못했어요: Permission denied (os error 13)",
+  );
+});
+
 test("녹음할 수 없는 까닭은 「~어요」체 문구로, Rust 오류 문장 없이", () => {
   assert.equal(
     noticeText({ kind: "not_ready", reason: { kind: "model_missing", model: "whisper-small" } }),
@@ -109,4 +174,59 @@ test("녹음할 수 없는 까닭은 「~어요」체 문구로, Rust 오류 문
     assert.match(text, /요$/, kind);
     assert.doesNotMatch(text, /다$/, kind);
   }
+});
+
+test("명령 오류는 까닭 코드로 「~어요」체 문구를 고르고, 고칠 때 필요한 원문만 붙인다", () => {
+  const errors = [
+    { kind: "starting" },
+    { kind: "start_failed" },
+    { kind: "not_recovering" },
+    { kind: "dictation_busy" },
+    { kind: "capture_busy" },
+    { kind: "capture_failed", reason: "accessibility" },
+    { kind: "capture_failed", reason: "failed" },
+    { kind: "history_store" },
+    { kind: "history_not_found" },
+    { kind: "empty_text" },
+    { kind: "onboarding_file" },
+    { kind: "settings_unreadable", messages: [] },
+    { kind: "settings_write" },
+    { kind: "settings_reset", detail: "device_id: x" },
+    { kind: "change_not_found" },
+    { kind: "change_unreadable" },
+    { kind: "expired" },
+    { kind: "keychain" },
+    { kind: "microphone", reason: { kind: "microphone_denied" } },
+    { kind: "input_devices" },
+    { kind: "open_system_settings" },
+    { kind: "model", problem: { kind: "no_model" } },
+    { kind: "external_model" },
+    { kind: "picked_path" },
+    { kind: "export_exists", files: ["config.yaml"] },
+    { kind: "diagnostics_exists" },
+    { kind: "diagnostics_unreadable", detail: "logs: x" },
+    { kind: "file_write", detail: "config.yaml: x" },
+    { kind: "internal" },
+  ] as const;
+  for (const error of errors) {
+    assertPolite(commandErrorText(error), error.kind);
+  }
+  assert.equal(
+    commandErrorText({ kind: "export_exists", files: ["config.yaml", "profiles.yaml"] }),
+    "같은 이름 파일이 있어 아무것도 쓰지 않았어요: config.yaml, profiles.yaml",
+  );
+  assert.equal(
+    commandErrorText({ kind: "microphone", reason: { kind: "microphone_denied" } }),
+    "마이크 권한이 없어요",
+  );
+  // 초기화하지 못한 까닭은 어느 파일을 고칠지 알도록 원문째 붙는다(로그에는 남기지 않는다).
+  assert.equal(
+    commandErrorText({ kind: "settings_reset", detail: "/data/device_id: ULID 한 줄이 아니다" }),
+    "설정을 처음 값으로 다시 만들지 못했어요: /data/device_id: ULID 한 줄이 아니다",
+  );
+  // 저장된 설정의 진단 줄(CLI 와 같은 꼴)은 「~어요」체 안내 아래에 그대로 붙는다.
+  assert.equal(
+    commandErrorText({ kind: "settings_unreadable", messages: ["config: error: stt.default: 없는 제공자다"] }),
+    "저장된 설정을 읽지 못했어요:\nconfig: error: stt.default: 없는 제공자다",
+  );
 });

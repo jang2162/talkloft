@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { commands, events, type Saved, type ScreenEdit, type ScreenView } from "../bindings";
+import { commands, events, type CommandError, type Saved, type ScreenEdit, type ScreenView } from "../bindings";
 import { fromResult, type Load } from "./logic";
 import { savedMessage } from "./screen";
 import { Badge } from "./shared";
 
-export type SaveResult = Saved | { status: "error"; error: string };
+export type SaveResult = Saved | { status: "error"; error: CommandError };
 
 /**
  * 설정 화면 값. 저장 결과의 값으로 바로 바꾸고, 다른 곳(CLI·가져오기)에서 바뀌면(`config-reloaded`) 다시 읽는다.

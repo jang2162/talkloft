@@ -2,7 +2,7 @@ use std::fs;
 use std::io::Read;
 
 use super::*;
-use crate::readiness::HotkeyFailure;
+use crate::readiness::{HotkeyFailure, HotkeyFailureReason, HotkeyStartFailure};
 
 /// 사용자 이름 대신 쓰는 표식. 경로가 `system.txt` 에 새면 이것이 보인다.
 const USER: &str = "사용자-폴더-a91e";
@@ -23,6 +23,7 @@ fn facts() -> AppFacts {
             failures: vec![HotkeyFailure {
                 action: "cancel".into(),
                 keys: "escape".into(),
+                reason: HotkeyFailureReason::Refused,
                 error: "이미 다른 앱이 쓴다".into(),
             }],
         },
@@ -55,6 +56,7 @@ fn app_lines_add_ram_gpu_permissions_and_hotkey_results() {
 
     let not_started = app_lines(&AppFacts {
         hotkeys: HotkeyState::NotStarted {
+            reason: HotkeyStartFailure::Accessibility,
             detail: "접근성 권한이 없다".into(),
         },
         ..facts()
@@ -279,7 +281,7 @@ fn export_does_not_overwrite_the_zip_name_the_dialog_never_asked_about() {
         &SaveTarget::from_dialog(f.out_dir.join("diag")),
     );
 
-    assert_eq!(result, Err(ALREADY_EXISTS.to_owned()));
+    assert_eq!(result, Err(CommandError::DiagnosticsExists));
     assert_eq!(fs::read_to_string(&out).unwrap(), "사람이 둔 파일");
 }
 

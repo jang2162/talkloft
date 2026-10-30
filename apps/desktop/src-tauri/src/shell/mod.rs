@@ -27,11 +27,12 @@ use talkloft_runtime::{
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
+use crate::commands::CommandError;
 use crate::content_debug::{self, ContentDebugStatus};
 use crate::diagnostics::{self, AppFacts};
 use crate::dictation::{Context, Dictation, Ports};
 use crate::events::{ConfigReloaded, ReadinessChanged, route};
-use crate::model_setup::{self, DownloadJob, ModelDownload};
+use crate::model_setup::{self, DownloadJob, ModelDownload, ModelProblem};
 use crate::onboarding::OnboardingStore;
 use crate::readiness::{self, ModelState, Readiness, ReadinessInput};
 use crate::settings_db::Recovery;
@@ -59,11 +60,13 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn services(&self) -> Result<&Arc<Services>, String> {
+    pub fn services(&self) -> Result<&Arc<Services>, CommandError> {
         self.services.get().ok_or_else(|| {
-            lock(&self.startup_error)
-                .clone()
-                .unwrap_or_else(|| "앱이 아직 시작 중이다".to_owned())
+            if lock(&self.startup_error).is_some() {
+                CommandError::StartFailed
+            } else {
+                CommandError::Starting
+            }
         })
     }
 }
@@ -461,7 +464,7 @@ impl Services {
     }
 
     /// `stt.default` 모델 받기. 이미 받는 중이면 그대로 둔다. 끝나면 모델을 올린다.
-    pub fn start_download(self: &Arc<Self>) -> Result<(), String> {
+    pub fn start_download(self: &Arc<Self>) -> Result<(), CommandError> {
         let mut download = lock(&self.download);
         if download.as_ref().is_some_and(|job| !job.is_finished()) {
             return Ok(());
@@ -471,12 +474,17 @@ impl Services {
         let provider = stt
             .providers
             .get(&stt.default)
-            .ok_or_else(|| format!("`stt.providers` 에 `{}` 가 없다", stt.default))?;
+            .ok_or_else(|| CommandError::Model {
+                problem: ModelProblem::UnknownProvider {
+                    provider: stt.default.clone(),
+                },
+            })?;
         if provider.model_path.is_some() {
-            return Err("`model_path` 로 지정한 모델은 받지 않는다".into());
+            return Err(CommandError::ExternalModel);
         }
         let (model, file) =
-            model_setup::catalog_target(provider.model.as_deref(), provider.quant.as_deref())?;
+            model_setup::catalog_target(provider.model.as_deref(), provider.quant.as_deref())
+                .map_err(|problem| CommandError::Model { problem })?;
         let this = Arc::clone(self);
         *lock(&self.download_percent) = Some(0);
         let job = DownloadJob::start(
@@ -486,7 +494,7 @@ impl Services {
             assembly.config().config.models.mirrors.clone(),
             move |event| this.on_download(event),
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| CommandError::Internal.logged(e))?;
         *download = Some(job);
         drop(download);
         self.refresh_readiness();
@@ -524,6 +532,7 @@ pub fn app_facts_without_hotkeys() -> AppFacts {
         spec: model_setup::device_spec(),
         permissions: check_permissions(),
         hotkeys: readiness::HotkeyState::NotStarted {
+            reason: readiness::HotkeyStartFailure::SettingsUnreadable,
             detail: "설정 DB를 읽지 못해 단축키를 등록하지 않았다".to_owned(),
         },
     }

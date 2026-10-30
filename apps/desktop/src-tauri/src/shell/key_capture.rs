@@ -17,6 +17,8 @@ use talkloft_platform::{Captured, HotkeyError, capture_keys};
 
 use super::hotkeys::Hotkeys;
 use super::{Services, lock};
+use crate::commands::CommandError;
+use crate::readiness::HotkeyStartFailure;
 
 /// 이 시간 안에 누르지 않으면 기록을 그만둔다.
 pub const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -52,11 +54,11 @@ pub struct KeyCapture {
 
 impl KeyCapture {
     /// `capture` 를 돌린다. 이미 기록 중이면 오류다. 끝나면(패닉해도) 다음 기록을 받는다.
-    pub fn run<T>(&self, capture: impl FnOnce(&AtomicBool) -> T) -> Result<T, String> {
+    pub fn run<T>(&self, capture: impl FnOnce(&AtomicBool) -> T) -> Result<T, CommandError> {
         let stop = {
             let mut slot = lock(&self.stop);
             if slot.is_some() {
-                return Err("이미 단축키를 기록하는 중이다".into());
+                return Err(CommandError::CaptureBusy);
             }
             Arc::clone(slot.insert(Arc::new(AtomicBool::new(false))))
         };
@@ -106,17 +108,20 @@ pub fn record_released<R: Registrations, F: FnOnce() -> Vec<RegisteredHotkey>>(
     hotkeys: &R,
     configured: F,
     capture: impl FnOnce() -> Result<Captured, HotkeyError>,
-) -> Result<RecordedHotkey, String> {
+) -> Result<RecordedHotkey, CommandError> {
     if !hotkeys.begin_capture() {
-        return Err("받아쓰기가 끝난 뒤 다시 누른다".into());
+        return Err(CommandError::DictationBusy);
     }
     let _registered_again = EndCapture {
         hotkeys,
         configured: Some(configured),
     };
-    capture()
-        .map(RecordedHotkey::from)
-        .map_err(|e| e.to_string())
+    capture().map(RecordedHotkey::from).map_err(|e| {
+        CommandError::CaptureFailed {
+            reason: HotkeyStartFailure::of(&e),
+        }
+        .logged(e)
+    })
 }
 
 /// 버려질 때 기록을 끝낸다. 기록기가 패닉해도 단축키가 풀린 채 남지 않는다.
@@ -135,9 +140,9 @@ impl<R: Registrations, F: FnOnce() -> Vec<RegisteredHotkey>> Drop for EndCapture
 
 impl Services {
     /// 누른 키를 하나 기록한다(최대 [`CAPTURE_TIMEOUT`]). 받아쓰기 녹음·처리 중에는 하지 않는다.
-    pub fn record_hotkey(&self) -> Result<RecordedHotkey, String> {
+    pub fn record_hotkey(&self) -> Result<RecordedHotkey, CommandError> {
         if self.dictation.is_recording() {
-            return Err("받아쓰기가 끝난 뒤 다시 누른다".into());
+            return Err(CommandError::DictationBusy);
         }
         self.key_capture.run(|stop| {
             record_released(
@@ -173,7 +178,7 @@ mod tests {
         });
         started_rx.recv().unwrap();
         // 기록 중에는 두 번째를 받지 않는다.
-        assert!(capture.run(|_| ()).is_err());
+        assert_eq!(capture.run(|_| ()), Err(CommandError::CaptureBusy));
         capture.cancel();
         assert_eq!(worker.join().unwrap(), Ok("stopped"));
         // 끝났으면 다음 기록을 받고, 앞의 취소가 남아 있지 않다.
@@ -273,7 +278,16 @@ mod tests {
                 assert_eq!(calls(&fake), vec![Vec::new()]);
                 captured
             });
-            assert_eq!(result.is_err(), failed);
+            if failed {
+                assert_eq!(
+                    result,
+                    Err(CommandError::CaptureFailed {
+                        reason: HotkeyStartFailure::Accessibility
+                    })
+                );
+            } else {
+                assert!(result.is_ok());
+            }
             assert_eq!(calls(&fake), vec![Vec::new(), list.clone()]);
         }
     }
@@ -283,7 +297,7 @@ mod tests {
         let fake = running();
         fake.set_busy(true);
         let result = record_released(&fake, configured, || panic!("기록하지 않는다"));
-        assert!(result.is_err());
+        assert_eq!(result, Err(CommandError::DictationBusy));
         assert!(calls(&fake).is_empty());
     }
 

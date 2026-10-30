@@ -8,16 +8,19 @@ use talkloft_audio::{LevelCallback, RecordingSource};
 use talkloft_core::AudioSource;
 use talkloft_runtime::Runtime;
 
+use super::ports::audio_not_started;
+use crate::commands::CommandError;
+
 pub struct LevelPreview {
     source: Arc<RecordingSource>,
 }
 
 impl LevelPreview {
-    pub fn start(runtime: &Runtime, levels: LevelCallback) -> Result<Self, String> {
+    pub fn start(runtime: &Runtime, levels: LevelCallback) -> Result<Self, CommandError> {
         let capture = runtime
             .open_capture(Some(levels))
-            .map_err(|e| e.to_string())?;
-        let (source, _) = RecordingSource::start(&capture).map_err(|e| e.to_string())?;
+            .map_err(microphone_error)?;
+        let (source, _) = RecordingSource::start(&capture).map_err(microphone_error)?;
         let source = Arc::new(source);
         let drain = Arc::clone(&source);
         // 조각을 꺼내 버린다. 꺼내지 않으면 채널에 쌓인다. `stop` 뒤 `None` 으로 끝난다.
@@ -26,6 +29,15 @@ impl LevelPreview {
         );
         Ok(Self { source })
     }
+}
+
+/// 받아쓰기 알림과 같은 까닭으로 나눈다. 오류 문장은 로그에만 간다.
+fn microphone_error(error: talkloft_audio::AudioError) -> CommandError {
+    let not_started = audio_not_started(error);
+    CommandError::Microphone {
+        reason: not_started.reason,
+    }
+    .logged(not_started.detail)
 }
 
 impl Drop for LevelPreview {

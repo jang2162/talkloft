@@ -10,15 +10,15 @@ export const commands = {
 	/**  시작에 실패했으면 그 이유. 정상이거나 설정 DB를 읽지 못한 것이면(그때는 [`settings_unreadable`]) `None`. */
 	startupError: () => __TAURI_INVOKE<string | null>("startup_error"),
 	/**  준비 상태. 설정 DB를 읽지 못해 받아쓰기를 시작하지 않았으면 할 일 「설정을 읽지 못함」 하나다. */
-	readiness: () => typedError<Readiness, string>(__TAURI_INVOKE("readiness")),
+	readiness: () => typedError<Readiness, CommandError>(__TAURI_INVOKE("readiness")),
 	/**  알약 창이 뜰 때 지금 상태를 받는다(이벤트를 놓친 경우). */
-	pillState: () => typedError<PillState, string>(__TAURI_INVOKE("pill_state")),
+	pillState: () => typedError<PillState, CommandError>(__TAURI_INVOKE("pill_state")),
 	/**
 	 *  녹음 중인 발화의 지금까지 전사된 조각 텍스트. `pill-transcript-changed` 를 받은 알약이 읽는다. 녹음 중이 아니면
 	 *  `None`. 받아쓴 내용이라 로그에 남기지 않는다.
 	 */
-	pillTranscript: () => typedError<string | null, string>(__TAURI_INVOKE("pill_transcript")),
-	recentHistory: (limit: number) => typedError<HistoryItem[], string>(__TAURI_INVOKE("recent_history", { limit })),
+	pillTranscript: () => typedError<string | null, CommandError>(__TAURI_INVOKE("pill_transcript")),
+	recentHistory: (limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("recent_history", { limit })),
 	historyDetail: (id: string) => typedError<{
 	item: HistoryItem,
 	raw_text: string | null,
@@ -28,21 +28,21 @@ export const commands = {
 	stt_model: string | null,
 	audio_ms: number | null,
 	latency_ms: number | null,
-} | null, string>(__TAURI_INVOKE("history_detail", { id })),
+} | null, CommandError>(__TAURI_INVOKE("history_detail", { id })),
 	/**  고친 결과를 수정 로그에 저장한다. 돌려주는 것은 수정 행 ID. 지금 보이는 결과와 같으면 저장하지 않고 `None`. */
-	saveCorrection: (id: string, text: string, source: EditSource) => typedError<string | null, string>(__TAURI_INVOKE("save_correction", { id, text, source })),
+	saveCorrection: (id: string, text: string, source: EditSource) => typedError<string | null, CommandError>(__TAURI_INVOKE("save_correction", { id, text, source })),
 	/**  `fix_last` 단축키와 같다: 마지막 결과를 편집 창으로 연다. */
-	fixLast: () => typedError<string | null, string>(__TAURI_INVOKE("fix_last")),
-	onboardingState: () => typedError<OnboardingState, string>(__TAURI_INVOKE("onboarding_state")),
-	recordOnboardingStep: (step: OnboardingStep, status: StepStatus) => typedError<OnboardingState, string>(__TAURI_INVOKE("record_onboarding_step", { step, status })),
-	completeOnboarding: () => typedError<OnboardingState, string>(__TAURI_INVOKE("complete_onboarding")),
+	fixLast: () => typedError<string | null, CommandError>(__TAURI_INVOKE("fix_last")),
+	onboardingState: () => typedError<OnboardingState, CommandError>(__TAURI_INVOKE("onboarding_state")),
+	recordOnboardingStep: (step: OnboardingStep, status: StepStatus) => typedError<OnboardingState, CommandError>(__TAURI_INVOKE("record_onboarding_step", { step, status })),
+	completeOnboarding: () => typedError<OnboardingState, CommandError>(__TAURI_INVOKE("complete_onboarding")),
 	/**  「설정 도우미 다시 실행」. 설정은 건드리지 않는다. */
-	restartOnboarding: () => typedError<OnboardingState, string>(__TAURI_INVOKE("restart_onboarding")),
+	restartOnboarding: () => typedError<OnboardingState, CommandError>(__TAURI_INVOKE("restart_onboarding")),
 	/**
 	 *  안내에서 고른 값(3단계 입력 장치, 4단계 저사양 모델, 5단계 녹음 단축키)을 쓰기 경로로 저장한다. 지금 값과 같으면
 	 *  쓰지 않는다 — 「설정 도우미 다시 실행」은 바꾼 항목만 저장한다(onboarding.md 「준비 상태와 다시 실행」).
 	 */
-	saveOnboardingPick: (pick: OnboardingPick) => typedError<PickOutcome, string>(__TAURI_INVOKE("save_onboarding_pick", { pick })),
+	saveOnboardingPick: (pick: OnboardingPick) => typedError<PickOutcome, CommandError>(__TAURI_INVOKE("save_onboarding_pick", { pick })),
 	/**  권한 상태를 읽기만 한다. 요청 창은 띄우지 않는다(마이크는 [`request_microphone`]). */
 	permissionStatus: () => __TAURI_INVOKE<Permissions>("permission_status"),
 	/**
@@ -50,29 +50,29 @@ export const commands = {
 	 *  기다리고, 시간 제한(`MICROPHONE_REQUEST_TIMEOUT`)을 넘으면 지금 상태를 다시 읽어 돌려준다. 첫 실행 안내의
 	 *  「권한 요청」과 그 단계를 건너뛰고 온 음량 확인에서만 부른다(talkloft-platform `permissions` 머리 주석).
 	 */
-	requestMicrophone: () => typedError<Permission, string>(__TAURI_INVOKE("request_microphone")),
-	openPermissionSettings: (kind: PermissionKind) => typedError<null, string>(__TAURI_INVOKE("open_permission_settings", { kind })),
+	requestMicrophone: () => typedError<Permission, CommandError>(__TAURI_INVOKE("request_microphone")),
+	openPermissionSettings: (kind: PermissionKind) => typedError<null, CommandError>(__TAURI_INVOKE("open_permission_settings", { kind })),
 	/**  권한을 켠 뒤 단축키를 다시 등록해 본다. 그래도 안 되면 화면이 「앱 다시 시작」을 보인다. */
-	retryHotkeys: () => typedError<Readiness, string>(__TAURI_INVOKE("retry_hotkeys")),
+	retryHotkeys: () => typedError<Readiness, CommandError>(__TAURI_INVOKE("retry_hotkeys")),
 	restartApp: () => __TAURI_INVOKE<void>("restart_app"),
-	inputDevices: () => typedError<InputDevices, string>(__TAURI_INVOKE("input_devices")),
+	inputDevices: () => typedError<InputDevices, CommandError>(__TAURI_INVOKE("input_devices")),
 	/**  음량 확인을 시작한다. 값은 `audio-levels` 이벤트로 온다. 받아쓰기 녹음 중에는 열지 않는다. */
-	startLevelPreview: () => typedError<null, string>(__TAURI_INVOKE("start_level_preview")),
+	startLevelPreview: () => typedError<null, CommandError>(__TAURI_INVOKE("start_level_preview")),
 	/**  마이크 스트림을 닫는 동안(정상 수 ms, 장치가 빠졌으면 최대 2초) 기다린다. */
-	stopLevelPreview: () => typedError<null, string>(__TAURI_INVOKE("stop_level_preview")),
-	modelStatus: () => typedError<ModelStatus, string>(__TAURI_INVOKE("model_status")),
+	stopLevelPreview: () => typedError<null, CommandError>(__TAURI_INVOKE("stop_level_preview")),
+	modelStatus: () => typedError<ModelStatus, CommandError>(__TAURI_INVOKE("model_status")),
 	/**  받기 시작. 진행은 `model-download` 이벤트로 오고, 끝나면 모델을 올린다. 받는 동안 다른 단계를 진행해도 된다. */
-	startModelDownload: () => typedError<null, string>(__TAURI_INVOKE("start_model_download")),
-	cancelModelDownload: () => typedError<null, string>(__TAURI_INVOKE("cancel_model_download")),
+	startModelDownload: () => typedError<null, CommandError>(__TAURI_INVOKE("start_model_download")),
+	cancelModelDownload: () => typedError<null, CommandError>(__TAURI_INVOKE("cancel_model_download")),
 	/**  단축키 연습 화면에 보일 녹음 단축키. 결과와 처리 시간은 `dictation-finished` 이벤트로 온다. */
-	practiceInfo: () => typedError<PracticeInfo, string>(__TAURI_INVOKE("practice_info")),
+	practiceInfo: () => typedError<PracticeInfo, CommandError>(__TAURI_INVOKE("practice_info")),
 	/**
 	 *  누른 키를 하나 기록해 설정 표기로 돌려준다(onboarding.md 「단축키 연습」: 누른 키를 그대로 기록). 저장하지 않는다 —
 	 *  부른 화면이 자기 쓰기 경로 길로 저장한다. 기록하는 동안 전역 단축키는 풀려 있다.
 	 */
-	recordHotkey: () => typedError<RecordedHotkey, string>(__TAURI_INVOKE("record_hotkey")),
+	recordHotkey: () => typedError<RecordedHotkey, CommandError>(__TAURI_INVOKE("record_hotkey")),
 	/**  기록 중인 [`record_hotkey`] 를 멈춘다(결과는 `cancelled`). */
-	cancelHotkeyRecording: () => typedError<null, string>(__TAURI_INVOKE("cancel_hotkey_recording")),
+	cancelHotkeyRecording: () => typedError<null, CommandError>(__TAURI_INVOKE("cancel_hotkey_recording")),
 	/**  시작할 때 설정 DB를 읽지 못했으면 그 사유. 정상으로 떴으면 `None`. */
 	settingsUnreadable: () => __TAURI_INVOKE<{
 	/**  `corrupt`·`too_new`·`upgrade_failed`·`invalid`. */
@@ -83,7 +83,7 @@ export const commands = {
 	messages: string[],
 } | null>("settings_unreadable"),
 	/**  「기본값으로 초기화」: 원래 설정 DB를 `settings.db.unreadable-…` 로 옮겨 남기고 새로 만든 뒤 앱을 다시 시작한다. */
-	resetSettings: () => typedError<null, string>(__TAURI_INVOKE("reset_settings")),
+	resetSettings: () => typedError<null, CommandError>(__TAURI_INVOKE("reset_settings")),
 	/**
 	 *  「YAML 가져오기」: 몫 파일(`folder` 면 그 파일들이 든 폴더)을 고르게 하고, 먼저 검증해 통과하면 원래 설정 DB를 옮겨
 	 *  남긴 뒤 새로 만들어 넣고 앱을 다시 시작한다. 검증에 실패하면 아무것도 옮기지 않고 오류 위치를 돌려준다. 고르지 않으면
@@ -91,11 +91,11 @@ export const commands = {
 	 */
 	importSettings: (folder: boolean) => typedError<{
 	messages: string[],
-} | null, string>(__TAURI_INVOKE("import_settings", { folder })),
+} | null, CommandError>(__TAURI_INVOKE("import_settings", { folder })),
 	/**  내용 디버그 모드 상태(logging.md 「내용 디버그 모드」). 바뀌면 `content-debug-status` 이벤트로도 온다. */
-	contentDebugStatus: () => typedError<ContentDebugStatus, string>(__TAURI_INVOKE("content_debug_status")),
+	contentDebugStatus: () => typedError<ContentDebugStatus, CommandError>(__TAURI_INVOKE("content_debug_status")),
 	/**  진단 zip 에 넣을 목록. 만들기 전에 보여 준다. */
-	diagnosticsPreview: (includeContentLogs: boolean) => typedError<DiagnosticsPreview, string>(__TAURI_INVOKE("diagnostics_preview", { includeContentLogs })),
+	diagnosticsPreview: (includeContentLogs: boolean) => typedError<DiagnosticsPreview, CommandError>(__TAURI_INVOKE("diagnostics_preview", { includeContentLogs })),
 	/**  저장 위치를 대화 상자로 묻고 zip 을 만든 뒤 파일 관리자에서 보인다. 취소하면 `None`. */
 	exportDiagnostics: (includeContentLogs: boolean) => typedError<{
 	/**  사용자가 고른 경로. 화면에만 보이고 로그에는 남기지 않는다. */
@@ -103,25 +103,25 @@ export const commands = {
 	written: number,
 	/**  고른 뒤 만들기 전에 사라진 파일(보존 정리로 지워진 로그 등). */
 	skipped: string[],
-} | null, string>(__TAURI_INVOKE("export_diagnostics", { includeContentLogs })),
+} | null, CommandError>(__TAURI_INVOKE("export_diagnostics", { includeContentLogs })),
 	/**  화면에 보일 지금 값. 다른 프로세스(CLI)가 방금 쓴 값도 보인다. */
-	settingsScreen: () => typedError<ScreenView, string>(__TAURI_INVOKE("settings_screen")),
+	settingsScreen: () => typedError<ScreenView, CommandError>(__TAURI_INVOKE("settings_screen")),
 	/**  칸 하나를 쓰기 경로로 저장한다. 검증에 실패하면 쓰지 않고 `rejected` 로 그 진단을 돌려준다. */
-	saveSetting: (edit: ScreenEdit) => typedError<Saved, string>(__TAURI_INVOKE("save_setting", { edit })),
+	saveSetting: (edit: ScreenEdit) => typedError<Saved, CommandError>(__TAURI_INVOKE("save_setting", { edit })),
 	/**  GGUF 파일을 고르게 하고 그 절대 경로를 `model_path` 로 저장한다(`model` 은 지운다). 고르지 않으면 `None`. */
 	pickSttModelFile: () => typedError<{ status: "saved"; view: ScreenView; 
 /**  저장한 뒤의 경고(사전 중복, 정규식 컴파일 실패 등)와, 저장은 했지만 실행 중 설정에 반영하지 못한 이유. */
-warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, string>(__TAURI_INVOKE("pick_stt_model_file")),
+warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, CommandError>(__TAURI_INVOKE("pick_stt_model_file")),
 	/**
 	 *  내용 디버그 켜기(`hours`: 1·24)·끄기(`None`). 끝 시각을 쓰기 경로(`Edit::ContentDebug`)로 저장한다. 트레이와
 	 *  「문제 해결」 표시는 저장한 그 자리에서(`Services::write_settings` 뒤 `refresh_content_debug`) 따라간다.
 	 */
-	setContentDebug: (hours: number | null) => typedError<Saved, string>(__TAURI_INVOKE("set_content_debug", { hours })),
+	setContentDebug: (hours: number | null) => typedError<Saved, CommandError>(__TAURI_INVOKE("set_content_debug", { hours })),
 	/**  LLM 제공자가 참조하는 API 키와 그 상태(있음·없음·읽지 못함). 보안 저장소를 읽으므로 화면 값과 따로 부른다. */
-	apiKeys: () => typedError<ApiKeyView[], string>(__TAURI_INVOKE("api_keys")),
+	apiKeys: () => typedError<ApiKeyView[], CommandError>(__TAURI_INVOKE("api_keys")),
 	/**  API 키를 보안 저장소의 `keychain:<name>` 에 넣고 키 상태를 다시 읽는다. */
-	setApiKey: (name: string, key: string) => typedError<ApiKeyView[], string>(__TAURI_INVOKE("set_api_key", { name, key })),
-	deleteApiKey: (name: string) => typedError<ApiKeyView[], string>(__TAURI_INVOKE("delete_api_key", { name })),
+	setApiKey: (name: string, key: string) => typedError<ApiKeyView[], CommandError>(__TAURI_INVOKE("set_api_key", { name, key })),
+	deleteApiKey: (name: string) => typedError<ApiKeyView[], CommandError>(__TAURI_INVOKE("delete_api_key", { name })),
 	/**
 	 *  가져올 파일(`folder` 면 폴더)을 고르게 하고, 지금 저장된 값에 얹어 검증한 미리보기를 만든다. 쓰지 않는다. 고르지
 	 *  않으면 `None`.
@@ -130,24 +130,24 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, stri
 	status: "ready",
 } & ImportPreview | 
 /**  읽기·검증에 실패했다. 오류 위치(파일·줄·키 경로). */
-{ status: "rejected"; messages: string[] } | null, string>(__TAURI_INVOKE("prepare_settings_import", { folder, merge })),
+{ status: "rejected"; messages: string[] } | null, CommandError>(__TAURI_INVOKE("prepare_settings_import", { folder, merge })),
 	/**  미리보기를 확인하면 쓴다. 쓰기 경로가 지금 행을 다시 읽어 얹으므로 그사이 CLI 가 쓴 값을 덮어 잃지 않는다. */
-	applySettingsImport: (token: number) => typedError<Saved, string>(__TAURI_INVOKE("apply_settings_import", { token })),
+	applySettingsImport: (token: number) => typedError<Saved, CommandError>(__TAURI_INVOKE("apply_settings_import", { token })),
 	/**  변경 기록(가져오기·에이전트 적용·되돌리기), 새 것부터. */
-	settingsHistory: () => typedError<ChangeView[], string>(__TAURI_INVOKE("settings_history")),
+	settingsHistory: () => typedError<ChangeView[], CommandError>(__TAURI_INVOKE("settings_history")),
 	/**  되돌리기 미리보기. 되돌리면 검증에 실패하면 `errors` 가 있고 되돌릴 수 없다. 확인은 돌려준 `token` 으로 한다. */
-	prepareSettingsUndo: (id: string) => typedError<UndoPreview, string>(__TAURI_INVOKE("prepare_settings_undo", { id })),
+	prepareSettingsUndo: (id: string) => typedError<UndoPreview, CommandError>(__TAURI_INVOKE("prepare_settings_undo", { id })),
 	/**  미리보기를 확인하면 되돌린다. 쓰기 경로가 지금 행을 다시 읽고 검증하므로 그사이 바뀐 것이 있으면 거기서 거부된다. */
-	applySettingsUndo: (token: number) => typedError<Saved, string>(__TAURI_INVOKE("apply_settings_undo", { token })),
+	applySettingsUndo: (token: number) => typedError<Saved, CommandError>(__TAURI_INVOKE("apply_settings_undo", { token })),
 	/**  내보낼 폴더를 고르게 하고, 쓸 파일과 같은 이름 파일이 있는지 보인다. 쓰지 않는다. 고르지 않으면 `None`. */
 	prepareSettingsExport: (parts: string[]) => typedError<{
 	token: number,
 	/**  고른 폴더. 사용자 앞에 보이는 화면이라 그대로 싣는다. */
 	folder: string,
 	files: ExportTarget[],
-} | null, string>(__TAURI_INVOKE("prepare_settings_export", { parts })),
+} | null, CommandError>(__TAURI_INVOKE("prepare_settings_export", { parts })),
 	/**  고른 폴더에 쓴다. 같은 이름 파일은 `overwrite`(화면에서 보고 승인한 이름)만 덮어쓴다. 쓴 파일. */
-	applySettingsExport: (token: number, overwrite: string[]) => typedError<string[], string>(__TAURI_INVOKE("apply_settings_export", { token, overwrite })),
+	applySettingsExport: (token: number, overwrite: string[]) => typedError<string[], CommandError>(__TAURI_INVOKE("apply_settings_export", { token, overwrite })),
 };
 
 /** Events */
@@ -210,6 +210,67 @@ export type ChangesView = {
 
 export type ClipboardReason = "focus_changed" | "focus_unknown" | "accessibility_denied" | "input_blocked" | "paste_failed";
 
+export type CommandError = 
+/**  앱이 아직 시작 중이다. */
+{ kind: "starting" } | 
+/**  앱이 시작하지 못했다. 사유는 `startup_error` 가 보인다. */
+{ kind: "start_failed" } | 
+/**  설정 DB를 읽지 못한 채 뜬 앱에서만 하는 일(초기화·가져오기)인데 그 상태가 아니다. */
+{ kind: "not_recovering" } | 
+/**  받아쓰기 녹음·처리 중이라 하지 않았다(음량 확인, 단축키 기록). */
+{ kind: "dictation_busy" } | 
+/**  이미 단축키를 기록하는 중이다. */
+{ kind: "capture_busy" } | 
+/**  단축키를 기록하지 못했다. */
+{ kind: "capture_failed"; reason: HotkeyStartFailure } | 
+/**  기록 DB를 읽거나 쓰지 못했다. */
+{ kind: "history_store" } | 
+/**  그 발화가 기록에 없다. */
+{ kind: "history_not_found" } | 
+/**  고친 텍스트가 비었다. */
+{ kind: "empty_text" } | 
+/**  첫 실행 안내의 진행 파일을 쓰지 못했다. */
+{ kind: "onboarding_file" } | 
+/**  저장된 설정을 읽지 못했다. 검증에 실패한 값이면 그 진단 줄(설정 진단과 같은 꼴, 값 없음). */
+{ kind: "settings_unreadable"; messages: string[] } | 
+/**  설정 DB에 쓰지 못했다. */
+{ kind: "settings_write" } | 
+/**
+ *  설정 DB를 처음 값으로 다시 만들지 못했다(옮기기·만들기·이 기기 ID 읽기). `detail` 은 그 오류 문장이다. 데이터
+ *  폴더 경로가 들 수 있어 로그에는 남기지 않는다([`CommandError::of_settings_reset`]).
+ */
+{ kind: "settings_reset"; detail: string } | 
+/**  그 변경 기록이 없다(최근 50개만 남는다). */
+{ kind: "change_not_found" } | 
+/**  그 변경 기록의 이전 값을 읽지 못했다. */
+{ kind: "change_unreadable" } | 
+/**  미리보기·계획을 쥐고 있는 사이 바뀌었다. 처음부터 다시 고른다. */
+{ kind: "expired" } | 
+/**  보안 저장소(키체인)를 읽거나 쓰지 못했다. */
+{ kind: "keychain" } | 
+/**  마이크를 열지 못했다(받아쓰기 알림과 같은 까닭). */
+{ kind: "microphone"; reason: NotReadyReason } | 
+/**  입력 장치 목록을 읽지 못했다. */
+{ kind: "input_devices" } | 
+/**  시스템 설정 창을 열지 못했다. */
+{ kind: "open_system_settings" } | 
+/**  설정이 가리키는 STT 모델을 받을 수 없다. */
+{ kind: "model"; problem: ModelProblem } | 
+/**  `model_path` 로 지정한 모델은 받지 않는다. */
+{ kind: "external_model" } | 
+/**  대화 상자가 고른 것을 파일 경로로 쓸 수 없다. */
+{ kind: "picked_path" } | 
+/**  내보낼 폴더에 같은 이름 파일이 있어 아무것도 쓰지 않았다. */
+{ kind: "export_exists"; files: string[] } | 
+/**  진단 zip 을 저장할 자리에 같은 이름 파일이 있다(바꾸기를 승인하지 않았다). */
+{ kind: "diagnostics_exists" } | 
+/**  진단 정보에 넣을 것을 모으지 못했다. */
+{ kind: "diagnostics_unreadable"; detail: string } | 
+/**  파일을 쓰지 못했다(내보내기·진단 zip). `detail` 은 파일과 OS 오류 문장이다. */
+{ kind: "file_write"; detail: string } | 
+/**  앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등). */
+{ kind: "internal" };
+
 /**  설정을 다시 읽었다. `messages` 는 오류·경고 위치(파일·줄·키 경로)와 사유다 — 설정 값이지 받아쓴 내용이 아니다. */
 export type ConfigReloaded = {
 	applied: boolean,
@@ -259,6 +320,26 @@ export type DictationFinished = {
 	 */
 	record_style: RecordStyle | null,
 };
+
+/**
+ *  받기에 실패한 까닭. 화면은 `kind` 로 「~어요」체 문구를 고른다(`format.ts` 의 `downloadFailureText`). 오류 문장은
+ *  로그에만 남긴다.
+ */
+export type DownloadFailure = 
+/**  디스크 공간이 모자란다(바이트). */
+{ kind: "no_space"; needed: number | null; available: number | null } | 
+/**  서버에 닿지 못했다(모든 주소에서). */
+{ kind: "network" } | 
+/**  서버가 오류 상태로 답했다. */
+{ kind: "http"; status: number } | 
+/**  받은 파일이 카탈로그의 sha256·크기와 맞지 않는다. */
+{ kind: "verification" } | 
+/**  다른 프로세스(CLI)가 같은 모델을 받는 중이다. */
+{ kind: "busy" } | 
+/**  파일을 쓰거나 읽지 못했다. `detail` 은 OS 오류 문장이다(권한 없음, 공간 없음 등 — 사용자가 고칠 때 필요하다). */
+{ kind: "io"; detail: string } | 
+/**  그 밖의 실패(받기 전에 카탈로그에서 거른 것들이라 보통 오지 않는다). */
+{ kind: "other" };
 
 /**  결과를 고친 곳(`correction.source`). */
 export type EditSource = "history_edit" | "fix_last";
@@ -318,8 +399,15 @@ export type HotkeyFailure = {
 	/**  `record`, `cancel`, `profile:ai_coding` 처럼. */
 	action: string,
 	keys: string,
-	error: string,
+	reason: HotkeyFailureReason,
 };
+
+/**  단축키 하나를 등록하지 못한 까닭. */
+export type HotkeyFailureReason = 
+/**  키 표기를 읽지 못했다. 다시 시도해도 같다. */
+"invalid_keys" | 
+/**  등록기가 거절했다(같은 키 중복, 다른 앱이 쥠 등). 다시 시도하면 될 수 있다. */
+"refused";
 
 export type HotkeyField = {
 	action: HotkeyName,
@@ -330,6 +418,19 @@ export type HotkeyField = {
 
 /**  화면의 전역 단축키(hotkeys-profiles.md 「전역 단축키 목록」 중 1단계 화면에 두는 다섯). */
 export type HotkeyName = "record" | "cancel" | "paste_last" | "retry_last" | "fix_last";
+
+/**  단축키 감시를 시작하지 못한 까닭. 화면이 「~어요」체 문구를 고른다(`format.ts` 의 `todoText`). */
+export type HotkeyStartFailure = 
+/**  앱이 아직 감시를 켜지 않았다. */
+"not_yet" | 
+/**  접근성 권한이 없어 키보드 이벤트를 받을 수 없다. */
+"accessibility" | 
+/**  감시 스레드를 띄우지 못했거나 등록기가 시작하지 못했다. */
+"failed" | 
+/**  감시 스레드가 멈췄다. */
+"stopped" | 
+/**  설정 DB를 읽지 못해 단축키를 등록하지 않았다(받아쓰기 없이 뜬 앱). */
+"settings_unreadable";
 
 /**  가져오기가 검증에 실패했다. 화면은 이 줄들을 오류 위치로 보인다. */
 export type ImportFailed = {
@@ -392,7 +493,7 @@ export type ModelChoice = {
 };
 
 /**  화면으로 보내는 받기 진행(`model-download` 이벤트의 값). */
-export type ModelDownload = { phase: "progress"; downloaded: number | null; total: number | null } | { phase: "retrying"; attempt: number } | { phase: "verifying" } | { phase: "finished" } | { phase: "cancelled" } | { phase: "failed"; detail: string };
+export type ModelDownload = { phase: "progress"; downloaded: number | null; total: number | null } | { phase: "retrying"; attempt: number } | { phase: "verifying" } | { phase: "finished" } | { phase: "cancelled" } | { phase: "failed"; failure: DownloadFailure };
 
 export type ModelFileState = { state: "missing" } | { state: "partial"; bytes: number | null } | 
 /**  받았고 검증 기록이 카탈로그와 맞는다. */
@@ -402,7 +503,23 @@ export type ModelFileState = { state: "missing" } | { state: "partial"; bytes: n
 /**  `model_path` 로 지정한 카탈로그 밖 파일. */
 { state: "external"; exists: boolean } | 
 /**  설정이 가리키는 것을 찾지 못했다(제공자·모델·양자화 이름). */
-{ state: "invalid"; detail: string };
+{ state: "invalid"; problem: ModelProblem };
+
+/**
+ *  설정이 가리키는 STT 모델을 쓸 수 없는 까닭. 화면은 `kind` 로 「~어요」체 문구를 고른다(`format.ts` 의
+ *  `modelProblemText`). `Display`(「~다」체)는 로그·진단 정보와 칸 거부 사유(「키 경로: 이유」)에 쓴다.
+ */
+export type ModelProblem = { kind: "unknown_provider"; provider: string } | { kind: "no_model" } | { kind: "unknown_model"; model: string } | { kind: "unknown_quant"; model: string; quant: string } | 
+/**  올리려는 사이 받은 파일이 없어졌다(보통은 준비 상태가 먼저 「받아야 함」으로 나눈다). */
+{ kind: "not_downloaded"; model: string } | 
+/**  `model_path` 로 지정한 파일이 없다. 경로는 사용자가 고칠 때 필요해 싣는다. */
+{ kind: "missing_file"; path: string } | 
+/**  받은 파일의 검증 기록이 카탈로그와 맞지 않는다. 받기를 다시 누르면 검증부터 한다. */
+{ kind: "unverified" } | 
+/**  모델 파일을 읽지 못했다(입출력 오류 등). */
+{ kind: "unreadable" } | 
+/**  엔진이 모델을 올리지 못했다. */
+{ kind: "load_failed" };
 
 export type ModelStatus = {
 	/**  `stt.default`. */
@@ -691,13 +808,15 @@ export type TodoItem =
  */
 ({ kind: "settings_unreadable"; 
 /**  사유의 종류(「깨짐」·「더 새 판」·「판 올리기 실패」·「내용 오류」). */
-label: string }) & { detail?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "accessibility_missing" }) & { detail?: never; label?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "microphone_denied" }) & { detail?: never; label?: never; model?: never; percent?: never; restart_suggested?: never } | 
+label: string }) & { model?: never; percent?: never; problem?: never; reason?: never; restart_suggested?: never } | ({ kind: "accessibility_missing" }) & { label?: never; model?: never; percent?: never; problem?: never; reason?: never; restart_suggested?: never } | ({ kind: "microphone_denied" }) & { label?: never; model?: never; percent?: never; problem?: never; reason?: never; restart_suggested?: never } | 
 /**  아직 묻지 않았다(macOS). 녹음을 처음 열 때 시스템 창이 뜬다. */
-({ kind: "microphone_not_asked" }) & { detail?: never; label?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "model_missing"; model: string }) & { detail?: never; label?: never; percent?: never; restart_suggested?: never } | ({ kind: "model_downloading"; percent: number }) & { detail?: never; label?: never; model?: never; restart_suggested?: never } | ({ kind: "model_loading" }) & { detail?: never; label?: never; model?: never; percent?: never; restart_suggested?: never } | ({ kind: "model_failed"; detail: string }) & { label?: never; model?: never; percent?: never; restart_suggested?: never } | 
+({ kind: "microphone_not_asked" }) & { label?: never; model?: never; percent?: never; problem?: never; reason?: never; restart_suggested?: never } | ({ kind: "model_missing"; model: string }) & { label?: never; percent?: never; problem?: never; reason?: never; restart_suggested?: never } | ({ kind: "model_downloading"; percent: number }) & { label?: never; model?: never; problem?: never; reason?: never; restart_suggested?: never } | ({ kind: "model_loading" }) & { label?: never; model?: never; percent?: never; problem?: never; reason?: never; restart_suggested?: never } | 
+/**  문구는 화면이 `problem` 으로 고른다. */
+({ kind: "model_failed"; problem: ModelProblem }) & { label?: never; model?: never; percent?: never; reason?: never; restart_suggested?: never } | 
 /**  Silero VAD 모델 파일이 없다. `TALKLOFT_SILERO_MODEL` 로 파일을 주거나 `vad.backend: earshot` 으로 바꾼다. */
-({ kind: "vad_model_missing" }) & { detail?: never; label?: never; model?: never; percent?: never; restart_suggested?: never } | 
+({ kind: "vad_model_missing" }) & { label?: never; model?: never; percent?: never; problem?: never; reason?: never; restart_suggested?: never } | 
 /**  접근성 권한은 있는데 단축키 감시를 시작하지 못했다. 앱 다시 시작을 권한다(onboarding.md 「권한 (macOS)」). */
-({ kind: "hotkeys_not_started"; detail: string; restart_suggested: boolean }) & { label?: never; model?: never; percent?: never } | {
+({ kind: "hotkeys_not_started"; reason: HotkeyStartFailure; restart_suggested: boolean }) & { label?: never; model?: never; percent?: never; problem?: never } | {
 	kind: "hotkey_failed",
 } & HotkeyFailure;
 

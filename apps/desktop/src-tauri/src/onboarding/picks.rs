@@ -14,6 +14,7 @@ use talkloft_platform::hotkey::{parse_keys, record_key_refusal};
 use talkloft_runtime::settings::{Edit, WriteError};
 use talkloft_runtime::{SettingsWriteError, SettingsWritten};
 
+use crate::commands::CommandError;
 use crate::model_setup;
 use crate::settings_screen::FieldError;
 
@@ -90,7 +91,7 @@ pub fn decide(
             } else if let Err(error) = model_setup::catalog_target(Some(&id), quant) {
                 Decision::Refuse(FieldError::config(
                     &format!("stt.providers.{default}.quant"),
-                    error,
+                    error.to_string(),
                 ))
             } else {
                 Decision::Write(Change::SetSttModel(SttModel::Catalog(id)))
@@ -139,16 +140,17 @@ pub fn save(
     current: &ConfigSet,
     platform: Platform,
     write: impl FnOnce(Edit) -> Result<SettingsWritten, SettingsWriteError>,
-) -> Result<PickOutcome, String> {
-    let change = match decide(pick, current, platform)? {
-        Decision::Unchanged => return Ok(PickOutcome::Unchanged),
-        Decision::Refuse(error) => {
-            return Ok(PickOutcome::Rejected {
-                errors: vec![error],
-            });
-        }
-        Decision::Write(change) => change,
-    };
+) -> Result<PickOutcome, CommandError> {
+    let change =
+        match decide(pick, current, platform).map_err(|e| CommandError::Internal.logged(e))? {
+            Decision::Unchanged => return Ok(PickOutcome::Unchanged),
+            Decision::Refuse(error) => {
+                return Ok(PickOutcome::Rejected {
+                    errors: vec![error],
+                });
+            }
+            Decision::Write(change) => change,
+        };
     match write(Edit::Onboarding(change)) {
         Ok(_) => Ok(PickOutcome::Saved),
         Err(SettingsWriteError::Write(WriteError::Invalid(diagnostics))) => {
@@ -156,7 +158,7 @@ pub fn save(
                 errors: FieldError::from_diagnostics(&diagnostics),
             })
         }
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(CommandError::of_settings_write(error)),
     }
 }
 
@@ -616,6 +618,6 @@ mod tests {
             |_| Err(SettingsWriteError::NoDatabase),
         )
         .unwrap_err();
-        assert!(error.contains("설정 DB"), "{error}");
+        assert_eq!(error, CommandError::Internal);
     }
 }

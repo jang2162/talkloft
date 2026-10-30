@@ -6,6 +6,7 @@ import {
   type DiagnosticsExported,
   type DiagnosticsPreview,
 } from "../bindings";
+import { commandErrorText } from "../format";
 import { fromResult, type Load } from "./logic";
 import { contentDebugView } from "./screen";
 import { ErrorState, Header, Loading } from "./shared";
@@ -97,7 +98,7 @@ export function Diagnostics() {
     setError(null);
     void commands.diagnosticsPreview(include).then((r) => {
       if (r.status === "ok") setPreview(r.data);
-      else setError(r.error);
+      else setError(commandErrorText(r.error));
     });
   };
 
@@ -106,7 +107,7 @@ export function Diagnostics() {
     setError(null);
     void commands.exportDiagnostics(includeContent).then((r) => {
       setBusy(false);
-      if (r.status === "error") setError(r.error);
+      if (r.status === "error") setError(commandErrorText(r.error));
       else if (r.data) setResult(r.data);
     });
   };

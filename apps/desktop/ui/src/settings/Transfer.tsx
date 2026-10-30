@@ -8,6 +8,7 @@ import {
   type PartView,
   type UndoPreview,
 } from "../bindings";
+import { commandErrorText } from "../format";
 import { fromResult, type Load } from "./logic";
 import { changeSourceLabel, exportConflicts, partLabel, previewSummary } from "./screen";
 import { Empty, ErrorState, Header, Loading } from "./shared";
@@ -77,7 +78,7 @@ function ImportPanel({ onWritten }: { onWritten: () => void }) {
     setPreview(null);
     void commands.prepareSettingsImport(folder, merge).then((r) => {
       setBusy(false);
-      if (r.status === "error") setProblem([r.error]);
+      if (r.status === "error") setProblem([commandErrorText(r.error)]);
       else if (r.data?.status === "ready") setPreview(r.data);
       else if (r.data?.status === "rejected") setProblem(r.data.messages);
     });
@@ -152,7 +153,7 @@ function ExportPanel() {
       setBusy(false);
       setPlan(null);
       if (r.status === "ok") setDone({ folder: target.folder, files: r.data });
-      else setError(r.error);
+      else setError(commandErrorText(r.error));
     });
   };
   const pick = () => {
@@ -161,7 +162,7 @@ function ExportPanel() {
     setDone(null);
     void commands.prepareSettingsExport(parts).then((r) => {
       setBusy(false);
-      if (r.status === "error") return setError(r.error);
+      if (r.status === "error") return setError(commandErrorText(r.error));
       if (!r.data) return;
       // 같은 이름 파일이 없으면 바로 쓴다. 있으면 그 목록을 보이고 덮어쓸지 묻는다.
       if (exportConflicts(r.data).length === 0) write(r.data, []);
@@ -239,7 +240,7 @@ function HistoryPanel({
     setResult(null);
     void commands.prepareSettingsUndo(id).then((r) => {
       if (r.status === "ok") setUndo(r.data);
-      else setError(r.error);
+      else setError(commandErrorText(r.error));
     });
   };
   const confirm = (token: number) => {

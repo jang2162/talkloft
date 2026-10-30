@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type ApiKeyView, commands, events } from "../bindings";
+import { commandErrorText } from "../format";
 import { commandGate, fromResult, type Load } from "./logic";
 import { apiKeyText } from "./screen";
 import { Badge, Empty, ErrorState, Header, Loading } from "./shared";
@@ -65,7 +66,7 @@ function KeyRow({
       if (r.status === "ok") {
         onChanged(r.data);
         setValue("");
-      } else setError(r.error);
+      } else setError(commandErrorText(r.error));
     });
   };
   return (

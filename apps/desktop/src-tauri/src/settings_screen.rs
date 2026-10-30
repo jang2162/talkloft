@@ -28,6 +28,8 @@ use talkloft_runtime::settings::{Edit, LoadedSettings, WriteError, undo_preview}
 use talkloft_runtime::{Secrets, SettingsWriteError, SettingsWritten};
 use talkloft_store::{SettingsChange, SettingsChangeId};
 
+use crate::commands::CommandError;
+
 // --- 화면에 보일 값 --------------------------------------------------------------------------
 
 /// 값이 어디서 왔는가. 설정 DB에 그 키가 없으면 앱 기본값이다. `null`(「없음」·「자동 감지」)도 저장된 값이다.
@@ -515,7 +517,7 @@ pub fn change_for(
                     } else {
                         "model"
                     };
-                    return refuse(&format!("{provider}.{key}"), error);
+                    return refuse(&format!("{provider}.{key}"), error.to_string());
                 }
             }
         }
@@ -616,8 +618,8 @@ pub enum Saved {
 pub fn save(
     write: impl FnOnce(Edit) -> Result<SettingsWritten, SettingsWriteError>,
     edit: Edit,
-    view: impl FnOnce() -> Result<ScreenView, String>,
-) -> Result<Saved, String> {
+    view: impl FnOnce() -> Result<ScreenView, CommandError>,
+) -> Result<Saved, CommandError> {
     match write(edit) {
         Ok(written) => {
             let mut warnings = lines(&written.outcome.diagnostics.0);
@@ -637,7 +639,7 @@ pub fn save(
         Err(SettingsWriteError::Write(WriteError::Edit(error))) => Ok(Saved::Rejected {
             errors: vec![FieldError::from_edit(&error)],
         }),
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(CommandError::of_settings_write(error)),
     }
 }
 
@@ -800,9 +802,9 @@ pub fn undo_preview_view(
     record: SettingsChange,
     platform: Platform,
     tz: &TimeZone,
-) -> Result<UndoPreview, String> {
+) -> Result<UndoPreview, CommandError> {
     let change = change_view(&record, tz);
-    let preview = undo_preview(stored, record, platform).map_err(|e| e.to_string())?;
+    let preview = undo_preview(stored, record, platform).map_err(CommandError::of_write)?;
     let (errors, warnings) = match &preview.check {
         Ok(loaded) => (Vec::new(), lines(&loaded.warnings)),
         Err(diagnostics) => (lines(&diagnostics.0), Vec::new()),
@@ -862,28 +864,27 @@ pub fn write_export(
     folder: &Path,
     files: &[ExportFile],
     approved: &[String],
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, CommandError> {
     let targets: Vec<(PathBuf, &ExportFile)> = files
         .iter()
         .map(|file| (folder.join(file.part.file_name()), file))
         .collect();
-    let existing: Vec<&str> = targets
+    let existing: Vec<String> = targets
         .iter()
         .filter(|(target, file)| {
             target.exists() && !approved.iter().any(|name| name == file.part.file_name())
         })
-        .map(|(_, file)| file.part.file_name())
+        .map(|(_, file)| file.part.file_name().to_owned())
         .collect();
     if !existing.is_empty() {
-        return Err(format!(
-            "같은 이름 파일이 있어 아무것도 쓰지 않았다: {}",
-            existing.join(", ")
-        ));
+        return Err(CommandError::ExportExists { files: existing });
     }
     let mut written = Vec::new();
     for (target, file) in &targets {
         let name = file.part.file_name();
-        replace_file(target, file.text.as_bytes()).map_err(|e| format!("{name}: {e}"))?;
+        replace_file(target, file.text.as_bytes()).map_err(|e| CommandError::FileWrite {
+            detail: format!("{name}: {e}"),
+        })?;
         written.push(name.to_owned());
     }
     Ok(written)

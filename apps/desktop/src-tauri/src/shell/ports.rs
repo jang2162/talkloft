@@ -28,6 +28,7 @@ use crate::events::{
     AudioLevels, DictationFinished, EditSource, NotReadyReason, PillState, PillTranscriptChanged,
     route,
 };
+use crate::model_setup::ModelProblem;
 use crate::readiness::ModelState;
 use crate::shell::idle::{IdleRevert, Lease};
 use crate::shell::pill::{self, Pill};
@@ -96,7 +97,7 @@ pub(crate) fn model_not_started(state: ModelState) -> NotStarted {
         ModelState::Loading | ModelState::Ready => {
             (NotReadyReason::ModelLoading, "model loading".to_owned())
         }
-        ModelState::Failed { detail } => (NotReadyReason::ModelFailed, detail),
+        ModelState::Failed { detail, .. } => (NotReadyReason::ModelFailed, detail),
     };
     NotStarted { reason, detail }
 }
@@ -234,6 +235,7 @@ impl EngineStt {
                 tracing::warn!(provider, %error, "stt not loaded");
                 let detail = error.to_string();
                 self.set_status(ModelState::Failed {
+                    problem: ModelProblem::of_stt(&error),
                     detail: detail.clone(),
                 });
                 Err(detail)
@@ -257,8 +259,12 @@ impl EngineStt {
     fn check(&self, provider: &str) -> Result<(), ModelState> {
         let assembly = self.runtime.assembly();
         let Some(config) = assembly.config().config.stt.providers.get(provider) else {
+            let problem = ModelProblem::UnknownProvider {
+                provider: provider.to_owned(),
+            };
             return Err(ModelState::Failed {
-                detail: format!("`stt.providers` 에 `{provider}` 가 없다"),
+                detail: problem.to_string(),
+                problem,
             });
         };
         match talkloft_runtime::stt::model_spec(self.runtime.models(), provider, config) {
@@ -267,6 +273,7 @@ impl EngineStt {
                 Err(ModelState::Missing { model })
             }
             Err(error) => Err(ModelState::Failed {
+                problem: ModelProblem::of_stt(&error),
                 detail: error.to_string(),
             }),
         }
@@ -520,6 +527,9 @@ mod tests {
             }
         );
         let failed = model_not_started(ModelState::Failed {
+            problem: ModelProblem::UnknownProvider {
+                provider: "x".into(),
+            },
             detail: "`stt.providers` 에 `x` 가 없다".into(),
         });
         assert_eq!(failed.reason, NotReadyReason::ModelFailed);

@@ -183,16 +183,17 @@ impl From<MicArg> for MicFilter {
 }
 
 pub fn run(args: EvalArgs) -> ExitCode {
-    let result = match args.command {
-        Some(EvalCommand::Score(args)) => score(args),
-        Some(EvalCommand::Compare(args)) => compare_runs(args),
-        Some(EvalCommand::Durations(args)) => durations::run(args),
-        None => pipeline(args.run),
+    // 오류 머리말은 그 하위 명령의 요약 줄과 같게 둔다.
+    let (prefix, result) = match args.command {
+        Some(EvalCommand::Score(args)) => ("talkloft eval", score(args)),
+        Some(EvalCommand::Compare(args)) => ("talkloft eval", compare_runs(args)),
+        Some(EvalCommand::Durations(args)) => ("talkloft eval durations", durations::run(args)),
+        None => ("talkloft eval", pipeline(args.run)),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("talkloft eval: {error:#}");
+            eprintln!("{prefix}: {error:#}");
             ExitCode::FAILURE
         }
     }

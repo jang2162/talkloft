@@ -181,6 +181,11 @@ fn without_an_audio_folder_it_fails_and_writes_nothing() {
     let out = durations(dir.path(), &["--write"], &[]);
     assert!(!out.status.success());
     assert!(
+        stderr(&out).starts_with("talkloft eval durations: "),
+        "{}",
+        stderr(&out)
+    );
+    assert!(
         stderr(&out).contains("TALKLOFT_EVAL_AUDIO"),
         "{}",
         stderr(&out)

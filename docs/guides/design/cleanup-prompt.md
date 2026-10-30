@@ -123,7 +123,7 @@ LLM 응답은 아래 순서로 처리한다. 정리 단계에서 고칠 수 있�
     - 영어 단어는 입력의 ASCII 영숫자 연속 중 글자를 하나 이상 포함한 2글자 이상이다. `vocabulary` 용어는 입력에 나온 것만 센다(사전 전체를 세면 늘 실패한다).
     - 대소문자를 무시하고, 출력에 부분 문자열로 있으면 보존한 것으로 본다. 대소문자 고침은 잃은 것이 아니다.
 
-기준값(스타일별 길이 비율 범위, 30%, 2글자)은 core `GuardSettings`의 기본값이고 앱 내장값만 둔다(D-29). 설정 키는 없다. 평가는 `talkloft eval`의 명령줄 인자로 기준값을 바꿔 돌리고, D-12 기준값 평가가 끝나면 고른 값을 내장값으로 고정한다. 기준을 바꿀 수는 있어도 검사를 끌 수는 없다.
+기준값(스타일별 길이 비율 범위, 30%, 2글자)은 core `GuardSettings`의 기본값이고 앱 내장값만 둔다(D-29). 설정 키는 없다. 평가는 `talkloft eval`의 `--guard-*` 인자([평가](evaluation.md) 「채점 도구」)로 기준값을 바꿔 돌리고, D-12 기준값 평가가 끝나면 고른 값을 내장값으로 고정한다. 기준을 바꿀 수는 있어도 검사를 끌 수는 없다.
 
 검사 결과는 응답마다 `guard_json`에 항목·수치로 남긴다: `{provider, passed, failure, removed{think_blocks, transcript_tags, code_fences, quotes, labels}, input_chars, output_chars, length_ratio, length_range, terms_total, terms_missing, term_loss, max_term_loss}`. 빠진 용어의 이름은 내용이라 넣지 않는다. 검사에 걸린 사유(항목·수치)는 디버그 로그에, 응답 원문은 `llm_raw_output`과 내용 디버그 모드 로그에만 남긴다([로그](logging.md) 「남기는 것과 남기지 않는 것」). 모든 제공자가 걸려 `raw`로 끝나면 기록의 `llm_skipped_reason`은 `fallback_invalid_output`이고, `llm_raw_output`에는 마지막으로 걸린 응답이 남는다.
 

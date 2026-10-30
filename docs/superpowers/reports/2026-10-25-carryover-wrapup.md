@@ -251,3 +251,49 @@ I L52의 Windows `fn` 경고 부분은 D-40 단계로, F15 L60(#37)의 남은 �
 - **본 것:** TextEdit은 커서 아래에 떴다. Chrome(웹 페이지 입력 칸), Claude 데스크톱(메시지 칸), Orca는 화면 아래 가운데(대체 위치)에 떴다. VS Code는 확인하지 않았다. 알약 위치는 로그에 남지 않으므로(floating-ui.md 「위치」) 사람이 눈으로 본 것이 근거다.
 - floating-ui.md 「위치」의 녹음 알약 항목에 앱별 한계와 「대상 앱의 접근성 상태를 바꾸지 않는다」를 이 기록과 같은 커밋에서 더했다. 이것으로 B 행 F15 L37(floating-ui.md 앱별 한계 문장, 「수동 확인 결과가 나온 뒤」)도 닫는다. 열린 것은 74에서 73항목(B 62, W 11)이 된다.
 - 사용자 결정 표(2026-10-16 기록)의 「기다림」 4건(18·22·23·26)이 모두 닫혔다. 18은 D-38, 22·23·26은 이 기록의 덧붙임 절들이 닫았다.
+
+## 덧붙임: 녹음 없이 한 정리 (2026-10-31)
+
+사용자가 평가 세트를 녹음하는 동안 「확인 없이 병렬로 처리 가능한 항목」을 네 묶음으로 나눠 처리했다(사용자 2026-10-31 「확인 없이 병렬로 처리 가능한 항목들 진행해줘」). 묶음마다 구현 워커와 독립 리뷰어가 따로 실증했고, 네 묶음을 합친 `main`을 따로 검사했다.
+
+### 위 「이번에 새로 남긴 이월」 표에서 닫은 것
+
+- platform · Secure Input이 켜진 동안 1초마다 `ioreg`·`ps`를 띄운다 → IOKit(`IOConsoleUsers`)·`proc_pidpath` 직접 읽기. 리뷰어가 프로세스 띄우기를 가로채 세어 조회당 2개 → 0개를 확인했다.
+- 문서 · text-insertion.md 「붙여넣기」의 Enter 뒤 재확인 근거 문장(R3 문장으로, `crates/platform/UPSTREAM.md`·`paste/macos.rs` 주석도 맞춤).
+- 앱 · 단축키 연습 과제가 hybrid 전용 → 녹음 방식마다 끝낼 수 있는 과제(onboarding.md 「단축키 연습」).
+- 앱 · 화면에 Rust 「~다」체 문장이 붙는 경로(#37 남은 것) → 준비 상태 할 일, 모델 받기·모델 파일 오류, 설정 창의 모든 명령 오류를 종류 코드로 넘기고 화면이 문구를 고른다. 남은 넷은 아래 새 이월.
+- config·runtime·앱 · `content_debug_until` 경고 두 줄 → 한 줄(`apps/desktop/src-tauri/src/reload.rs` `apply_outcome`).
+- core · `session.rs`의 `cancel`·`finish_at`이 async 안에서 `AudioSource::stop`을 바로 부른다 → `spawn_blocking`.
+- core · 트레이스 `Transcript.vocabulary`의 `derive(Debug)` → 손으로 쓴 `Debug`가 용어 개수만 보인다(타입은 아래 새 이월).
+- core · 카나리아 시험의 범위 구독자 → 자식 프로세스 꼴.
+- store · 기록 DB `Store::open_read_only` → 쓰기 메서드가 없는 `ReadOnlyStore`.
+- engine · 모델을 올릴 때의 info 줄 문구 → 필드 값에 맞는 문구. 확정된 [D-42](../../adr/d-42-stt-dropped-field-log-level.md) 본문은 옛 문구를 인용한 채 둔다(결정 문서는 고쳐 쓰지 않는다).
+
+평가 준비로 `talkloft eval`에 출력 검사 기준값 인자(`--guard-*`, 구현 안내 「평가 결정 순서」 4번이 「이 평가 전에 인자를 더한다」로 미뤄 둔 것), 녹음 파일 길이를 매니페스트에 채우는 `talkloft eval durations`를 더했고, 저장소 매니페스트 시험이 정답을 채워도 깨지지 않게 바꿨다(code-001 `usb` 줄을 지움). Qwen3-ASR-1.7B 모델을 받아 검증했다(D-05 비교용).
+
+### 리뷰에서 고친 것
+
+- ui · 「기본값으로 초기화」 실패 문장(데이터 폴더 경로가 들 수 있다)을 이번 코드화가 로그로 옮겼다 → 원문은 화면 `detail`로만, 로그는 고정 문구. `.logged(e)` 25곳 중 같은 꼴은 이것뿐이었다.
+- eval · 매니페스트 시험의 `read_cards`가 빈 칸을 버려 칸이 밀렸다(카드에 빈 칸이 생기면 거짓 패닉).
+- platform · `UPSTREAM.md` 두 행(옛 넓은 근거, 이름이 `ps`와 다른 경우).
+
+### 이번에 새로 남긴 이월
+
+| 영역 | 무엇 | 다시 볼 때 |
+| --- | --- | --- |
+| 앱 | 아직 Rust 「~다」 문장이 화면에 붙는 넷: 시작 실패 사유(`startup_error`), 설정 DB를 읽지 못한 화면의 가져오기 실패 한 줄과 초기화 실패 까닭(`ImportFailed::one`·`CommandError::SettingsReset`의 `detail`), 설정 반영의 구성 오류 줄(`AssemblyError`), API 키 「읽지 못함」의 이유(`KeyState::Unreadable`의 `reason`). 목록은 workspace.md 「데스크톱 UI」 | 화면 문구를 다시 볼 때 |
+| 앱 | `shell/ports.rs`의 `stt not loaded` 경고가 `SttError::MissingModelFile`의 `Display`를 남겨 `model_path`가 로그에 든다(logging.md 파일 경로 줄 위반, 이번 변경 전부터) | 로그 가림을 다시 볼 때. `ModelProblem`의 종류만 남기면 된다 |
+| 앱 | 단축키 연습의 `practice_info`를 읽지 못하면 과제 목록이 통째로 안 보이고 안내도 없다(진행은 막히지 않는다) | 안내 화면을 다시 손볼 때 |
+| 앱 | `Shell::services()`의 `Starting`/`StartFailed` 나눔과 음량 확인의 마이크 오류는 시험이 없다 | UI·명령 시험 틀을 들일 때 |
+| core | `RecordingSession::cancel`은 tokio 런타임 맥락이면(블로킹 풀 스레드 포함) 정지를 기다리지 않고 넘긴다. 「취소가 돌아오면 마이크가 멈춰 있다」가 「멈추는 중일 수 있다」로 약해졌다(`AlreadyRecording`은 아주 좁은 틈에서만). 넘긴 정지의 패닉은 로그 없이 삼켜진다 | 앱 종료·연속 녹음 경로를 볼 때, 또는 취소 직후 `AlreadyRecording`이 보고될 때 |
+| core | 런타임이 내려가는 중의 `cancel`은 정지 작업이 돌지 않을 수 있다(소스를 버리는 것으로 취소된다) | 앱 종료 경로를 볼 때 |
+| eval | `Transcript.vocabulary`는 여전히 평문 `Vec<String>`이다(`Debug`만 가렸다). `Sensitive`로 바꾸려면 `crates/eval/src/cache.rs`를 함께 고친다 | eval 캐시를 다시 손볼 때 |
+| eval | `talkloft eval compare`는 두 실행의 출력 검사 기준이 다른지 알리지 않는다(기준은 `summary.md` 머리에만 있다) | D-12 기준값 평가를 시작할 때 |
+| platform | `the_lookup_agrees_with_ioreg_and_ps`는 `#[ignore]`라 CI에서 돌지 않는다. IOKit 조회가 실제와 맞는지는 손으로 돌릴 때만 확인된다(`cargo test -p talkloft-platform --lib secure_input -- --include-ignored`) | Secure Input 조회를 다시 고칠 때 |
+| CLI | `talkloft models download`는 모델 이름의 대소문자를 가린다(카탈로그 `Qwen3-ASR-1.7B`). 앱의 `find_model`은 가리지 않고, 기본 설정 `stt.providers.local-qwen.model`은 `qwen3-asr-1.7b`라 CLI에 그 이름을 그대로 넘기면 「unknown model」이다 | CLI `models`를 다시 손볼 때. 앱과 같게 `eq_ignore_ascii_case` |
+
+### 지침 문제
+
+- **맥에서 교차 대상 clippy가 돌지 않는다**(eval·core 리뷰어). 공통 계약이 「Windows·Linux 대상 clippy」를 요구했지만 C 의존의 빌드 스크립트가 교차 C 툴체인을 찾지 못해 멈춘다. 구현 안내 「구현 중 확인할 것」의 OS 가드 행에 대신 할 일을 이 기록과 같은 커밋에서 넣었다.
+- **Rust 모듈 루트 파일이 브리프 범위 글롭에 들지 않는다**(eval 구현자). `apps/cli/src/eval/**`는 `apps/cli/src/eval.rs`를 덮지 않는다. `base` 스택 `09-worker-brief.md` 「병합 전에 `git diff --name-only` 를 브리프의 파일 목록과 대조한다」 절에 「Rust 모듈은 `foo.rs`와 `foo/**`가 한 모듈이다. 범위에 둘 다 적는다」를 더할 만하다(사본이라 `guideline propose` 대상).
+- 구현 안내 「평가 결정 순서」 4번과 cleanup-prompt.md 「기준값」 문단을 `--guard-*` 인자 이름으로 고쳤고, manual-check.md 「단축키 연습」에 다른 녹음 방식의 확인을 더했다(이 기록과 같은 커밋).

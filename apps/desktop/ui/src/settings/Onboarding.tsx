@@ -631,7 +631,6 @@ function PracticeStep({ readiness }: { readiness: Readiness | null }) {
       </div>
     );
   }
-  const done = practiceTasks(results);
   const keys = info?.record_keys;
   return (
     <>
@@ -640,12 +639,15 @@ function PracticeStep({ readiness }: { readiness: Readiness | null }) {
         {keys ? <kbd>{keyLabel(keys, isMac)}</kbd> : <Badge tone="error">녹음 단축키가 없어요</Badge>}
         {info && <span className="hint">{modeLabel(info.record_mode)}</span>}
       </p>
-      <ol className="tasks">
-        <li className={done.held ? "done" : undefined}>단축키를 누른 채 말하고, 다 말하면 떼세요.</li>
-        <li className={done.tapped ? "done" : undefined}>
-          이번엔 단축키를 짧게 한 번 눌러 녹음을 켜고, 말한 뒤 다시 한 번 눌러 끝내세요.
-        </li>
-      </ol>
+      {info && (
+        <ol className="tasks">
+          {practiceTasks(info.record_mode, results).map((task) => (
+            <li key={task.style} className={task.done ? "done" : undefined}>
+              {task.text}
+            </li>
+          ))}
+        </ol>
+      )}
       <textarea className="practice" placeholder="여기를 누르고 단축키로 말해 보세요" rows={4} />
       {results.length > 0 && (
         <ul className="results">

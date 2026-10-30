@@ -466,16 +466,55 @@ test("단계를 옮긴 뒤 늦게 돌아온 진행 기록은 다음 단계로 �
 
 test("단축키 연습은 실제로 누른 방식으로 과제를 센다", () => {
   const r = (status: string, style: "held" | "tapped" | null) => ({ status, style });
+  const done = (mode: string, results: ReturnType<typeof r>[]) =>
+    practiceTasks(mode, results).map((t) => [t.style, t.done]);
   // 누른 채 두 번 해도 둘째 과제(짧게 눌러 켜고 끄기)는 마치지 않는다.
-  assert.deepEqual(practiceTasks([r("inserted", "held"), r("inserted", "held")]), { held: true, tapped: false });
-  assert.deepEqual(practiceTasks([r("inserted", "tapped")]), { held: false, tapped: true });
+  assert.deepEqual(done("hybrid", [r("inserted", "held"), r("inserted", "held")]), [
+    ["held", true],
+    ["tapped", false],
+  ]);
+  assert.deepEqual(done("hybrid", [r("inserted", "tapped")]), [
+    ["held", false],
+    ["tapped", true],
+  ]);
   // 입력하지 못한 발화와 단축키로 끝내지 않은 발화(다시 처리)는 세지 않는다.
-  assert.deepEqual(practiceTasks([r("empty", "held"), r("failed", "tapped"), r("inserted", null)]), {
-    held: false,
-    tapped: false,
-  });
-  assert.deepEqual(practiceTasks([r("insert_unconfirmed", "tapped"), r("inserted", "held")]), {
-    held: true,
-    tapped: true,
-  });
+  assert.deepEqual(done("hybrid", [r("empty", "held"), r("failed", "tapped"), r("inserted", null)]), [
+    ["held", false],
+    ["tapped", false],
+  ]);
+  assert.deepEqual(done("hybrid", [r("insert_unconfirmed", "tapped"), r("inserted", "held")]), [
+    ["held", true],
+    ["tapped", true],
+  ]);
+});
+
+test("단축키 연습 과제는 녹음 방식이 낼 수 있는 끝내기만 낸다", () => {
+  // talkloft-platform `hotkey::trigger`: 방식마다 녹음을 끝내는 길.
+  const ends: Record<string, string[]> = {
+    hybrid: ["held", "tapped"],
+    push_to_talk: ["held"],
+    toggle: ["tapped"],
+    double_tap: ["tapped"],
+  };
+  for (const [mode, styles] of Object.entries(ends)) {
+    const tasks = practiceTasks(mode, []);
+    assert.deepEqual(
+      tasks.map((t) => t.style),
+      styles,
+      mode,
+    );
+    // 그 방식으로 끝낸 발화들이면 과제를 모두 마친다.
+    const all = practiceTasks(
+      mode,
+      styles.map((style) => ({ status: "inserted", style: style as "held" | "tapped" })),
+    );
+    assert.ok(
+      all.every((t) => t.done),
+      mode,
+    );
+  }
+  // 방식마다 문구가 다르다(같은 `tapped` 라도 두 번 누르기는 그렇다고 쓴다).
+  assert.match(practiceTasks("double_tap", [])[0].text, /두 번/);
+  assert.doesNotMatch(practiceTasks("toggle", [])[0].text, /짧게|이번엔/);
+  assert.equal(practiceTasks("unknown", []).length, 2, "모르는 방식은 기본값 hybrid 로 본다");
 });

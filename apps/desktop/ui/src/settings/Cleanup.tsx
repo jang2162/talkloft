@@ -4,10 +4,12 @@ import {
   commands,
   events,
   type LlmView,
+  type LocalServerInstall,
   type LocalServerProbe,
   type ModelList,
   type ScreenEdit,
 } from "../bindings";
+import { commandErrorText } from "../format";
 import { commandGate } from "./logic";
 import { KeyRow } from "./ApiKeys";
 import {
@@ -15,6 +17,7 @@ import {
   apiTransmissionNotice,
   chainText,
   foundServers,
+  listModelsOnOpen,
   LLM_METHODS,
   llmFieldDimmed,
   llmMethodLabel,
@@ -95,7 +98,7 @@ export function CleanupSection({
 
       <div className={llmFieldDimmed(method, "local") ? "form dimmed" : "form"}>
         <h3>로컬 서버</h3>
-        <LocalRows llm={llm} save={save} resultOf={resultOf} />
+        <LocalRows llm={llm} method={method} save={save} resultOf={resultOf} />
       </div>
 
       {llm.profiles.length > 0 && (
@@ -198,10 +201,12 @@ function ApiKeyRow({ llm }: { llm: LlmView }) {
 
 function LocalRows({
   llm,
+  method,
   save,
   resultOf,
 }: {
   llm: LlmView;
+  method: LlmView["method"];
   save: (field: string, edit: ScreenEdit) => Promise<SaveResult>;
   resultOf: (field: string) => SaveResult | null;
 }) {
@@ -209,17 +214,27 @@ function LocalRows({
   const [models, setModels] = useState<ModelList | null>(null);
   const [probes, setProbes] = useState<LocalServerProbe[] | null>(null);
   const [finding, setFinding] = useState(false);
-  // 저장된 주소의 모델 목록을 한 번 읽는다(모델 칸을 열 때·주소를 저장한 뒤). 늦게 온 다른 주소의 결과는 버린다.
+  // 모델 목록은 주소 하나에 한 번 읽는다. 늦게 온 다른 주소의 결과는 버린다(`latest`).
+  const listedFor = useRef<string | null>(null);
+  const latest = useRef<string | null>(null);
+  const list = useCallback((target: string) => {
+    listedFor.current = target;
+    latest.current = target;
+    setModels(null);
+    void commands.localLlmModels(target).then((result) => latest.current === target && setModels(result));
+  }, []);
+  // 묶음을 열 때·다른 곳에서 바뀌어 다시 읽을 때: 방식이 로컬을 쓸 때만(`listModelsOnOpen`).
   const url = llm.local_base_url;
   useEffect(() => {
-    setModels(null);
-    if (!url) return;
-    let stale = false;
-    void commands.localLlmModels(url).then((list) => !stale && setModels(list));
-    return () => {
-      stale = true;
-    };
-  }, [url]);
+    if (url !== latest.current) setModels(null);
+    if (listModelsOnOpen(method, url, listedFor.current) && url) list(url);
+  }, [method, url, list]);
+  // 주소를 저장한 뒤에는 방식과 상관없이 그 주소를 읽는다(사용자가 시킨 일).
+  const saveUrl = (base_url: string) =>
+    void save("local_base_url", { kind: "set_local_base_url", base_url }).then((r) => {
+      const saved = r.status === "saved" ? r.view.llm.local_base_url : null;
+      if (saved) list(saved);
+    });
   const find = async () => {
     setFinding(true);
     setProbes(await commands.findLocalLlmServers());
@@ -236,7 +251,7 @@ function LocalRows({
             className="inline-form"
             onSubmit={(e) => {
               e.preventDefault();
-              void save("local_base_url", { kind: "set_local_base_url", base_url: draft });
+              saveUrl(draft);
             }}
           >
             <input
@@ -266,7 +281,7 @@ function LocalRows({
                     <button
                       type="button"
                       className="secondary"
-                      onClick={() => void save("local_base_url", { kind: "set_local_base_url", base_url: s.baseUrl })}
+                      onClick={() => saveUrl(s.baseUrl)}
                     >
                       이 서버 쓰기
                     </button>
@@ -334,18 +349,30 @@ function LocalModelText({
   );
 }
 
-/** 두 후보 모두 응답하지 않았다. 설치 안내 주소를 보인다(설정 창은 바깥 브라우저를 열지 않으므로 주소를 글로). */
+/** 두 후보 모두 응답하지 않았다. 설치 안내 링크를 누르면 기본 브라우저로 연다(주소는 백엔드에 고정). */
 export function NotFound() {
+  const [error, setError] = useState<string | null>(null);
+  const open = (server: LocalServerInstall) =>
+    void commands.openLocalServerInstall(server).then((r) => setError(r.status === "error" ? commandErrorText(r.error) : null));
   return (
     <div className="callout tone-warn" role="status">
       <p>로컬 서버를 찾지 못했어요. Ollama 나 LM Studio 를 설치하고 켠 뒤 다시 찾아 보세요.</p>
       <ul>
         {LOCAL_SERVER_INSTALL.map((i) => (
-          <li key={i.name}>
-            {i.name}: <code>{i.url}</code>
+          <li key={i.server}>
+            <a
+              href="#"
+              onClick={(e) => {
+                e.preventDefault();
+                open(i.server);
+              }}
+            >
+              {i.name}
+            </a>
           </li>
         ))}
       </ul>
+      {error && <p className="error-text">{error}</p>}
     </div>
   );
 }

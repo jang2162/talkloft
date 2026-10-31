@@ -202,34 +202,48 @@ pub async fn store_and_check_api_key(
 ) -> Result<ApiKeyChecked> {
     let key = SecretString::from(key);
     let services = Arc::clone(services(&shell)?);
+    // 제공자 정의를 읽지 못해도 키는 저장한다(확인만 「확인하지 못함」).
     let provider = {
         let services = Arc::clone(&services);
         blocking(move || {
-            Ok::<_, CommandError>(
-                stored(&services)?
+            stored(&services).map(|loaded| {
+                loaded
                     .set
                     .config
                     .llm
                     .providers
                     .get(llm::API_PROVIDER)
-                    .cloned(),
-            )
+                    .cloned()
+            })
         })
-        .await??
+        .await?
+        .map_err(|error| tracing::warn!(?error, "settings unreadable; api key stored unchecked"))
     };
-    let check = llm::check_api_key(provider.as_ref(), key.clone(), llm::KEY_CHECK_TIMEOUT).await;
-    blocking(move || {
-        services
-            .runtime
-            .secrets()
-            .set_api_key(&name, key)
-            .map_err(|e| CommandError::Keychain.logged(e))?;
-        tracing::info!("api key stored");
-        services.reload_keys();
-        Ok(ApiKeyChecked {
-            check,
-            keys: keys(&services)?,
+    let (check, keys) =
+        llm::check_then_store(provider, key, llm::KEY_CHECK_TIMEOUT, |key| async move {
+            blocking(move || {
+                services
+                    .runtime
+                    .secrets()
+                    .set_api_key(&name, key)
+                    .map_err(|e| CommandError::Keychain.logged(e))?;
+                tracing::info!("api key stored");
+                services.reload_keys();
+                keys(&services)
+            })
+            .await?
         })
+        .await?;
+    Ok(ApiKeyChecked { check, keys })
+}
+
+/// 「찾기」로 못 찾았을 때의 설치 안내를 기본 브라우저로 연다. 화면은 어느 서버인지만 넘기고 주소는 고정이다.
+#[tauri::command]
+#[specta::specta]
+pub async fn open_local_server_install(server: llm::LocalServerInstall) -> Result<()> {
+    blocking(move || {
+        talkloft_platform::permissions::open_url(server.url())
+            .map_err(|e| CommandError::OpenLink.logged(e))
     })
     .await?
 }

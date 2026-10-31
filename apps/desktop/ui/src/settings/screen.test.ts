@@ -16,7 +16,10 @@ import {
   previewSummary,
   savedMessage,
   API_TRANSMISSION_TEXT,
+  apiKeyReady,
   apiTransmissionNotice,
+  listModelsOnOpen,
+  LOCAL_SERVER_INSTALL,
   chainText,
   foundServers,
   keyCheckText,
@@ -270,4 +273,44 @@ test("키 확인 결과: 통과는 ok, 키·모델 문제는 error, 확인 못 �
   for (const check of [{ kind: "invalid_key" }, { kind: "unreachable" }, { kind: "not_configured" }]) {
     assert.match(keyCheckText(check).text, /저장했/, check.kind);
   }
+});
+
+test("묶음을 열 때 모델 목록은 방식이 로컬을 쓸 때만, 저장된 주소를 한 번", () => {
+  const url = "http://192.168.0.5:11434/v1";
+  assert.deepEqual(
+    METHODS.filter((m) => listModelsOnOpen(m, url, null)),
+    ["api_then_local", "local_only"],
+  );
+  // 사용자 지정·주소 없음은 보내지 않는다.
+  assert.equal(listModelsOnOpen(null, url, null), false);
+  assert.equal(listModelsOnOpen("local_only", null, null), false);
+  // 같은 주소는 다시 읽지 않는다(다른 곳에서 바뀐 설정을 다시 읽어도). 주소가 바뀌면 읽는다.
+  assert.equal(listModelsOnOpen("local_only", url, url), false);
+  assert.equal(listModelsOnOpen("local_only", "http://localhost:1234/v1", url), true);
+});
+
+test("설치 안내 링크는 서버 이름만 넘긴다(주소는 백엔드 고정)", () => {
+  assert.deepEqual(
+    LOCAL_SERVER_INSTALL.map((i) => i.server),
+    ["ollama", "lm_studio"],
+  );
+  assert.ok(LOCAL_SERVER_INSTALL.every((i) => !("url" in i)));
+});
+
+test("다시 실행: keychain 키가 이미 있으면 다시 넣지 않고 API 를 고를 수 있다", () => {
+  const llm = { api_key: "anthropic", api_key_env: false };
+  const key = (state, source = "keychain", name = "anthropic") => ({ name, source, providers: ["anthropic-fast"], state });
+  assert.equal(apiKeyReady([key({ kind: "present" })], llm), true);
+  assert.equal(apiKeyReady([key({ kind: "missing" })], llm), false);
+  assert.equal(apiKeyReady([key({ kind: "unreadable", reason: "locked" })], llm), false);
+  assert.equal(apiKeyReady([key({ kind: "present" }, "keychain", "openai")], llm), false);
+  assert.equal(apiKeyReady(null, llm), false);
+  // 환경 변수 참조는 원래 「API만 쓰기」 단추가 따로 있다.
+  assert.equal(apiKeyReady([key({ kind: "present" }, "env")], { api_key: "anthropic", api_key_env: true }), false);
+});
+
+test("키 확인: 설정을 읽지 못했어도 키는 저장했다고 알린다", () => {
+  const view = keyCheckText({ kind: "settings_unreadable" });
+  assert.equal(view.tone, "warn");
+  assert.match(view.text, /저장했/);
 });

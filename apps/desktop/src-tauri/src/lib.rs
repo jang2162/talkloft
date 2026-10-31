@@ -74,6 +74,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             settings_screen::commands::local_llm_models,
             settings_screen::commands::llm_memory_below_recommended,
             settings_screen::commands::store_and_check_api_key,
+            settings_screen::commands::open_local_server_install,
             settings_screen::commands::prepare_settings_import,
             settings_screen::commands::apply_settings_import,
             settings_screen::commands::settings_history,

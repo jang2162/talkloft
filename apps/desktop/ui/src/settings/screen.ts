@@ -9,6 +9,7 @@ import type {
   InputDevice,
   KeyCheck,
   LlmMethod,
+  LocalServerInstall,
   LocalServerProbe,
   ModelList,
   ModelListFailure,
@@ -277,11 +278,32 @@ export function foundServers(probes: LocalServerProbe[]): {
   return { found, none: found.length === 0 };
 }
 
-/** 「찾기」로 못 찾았을 때 보일 설치 안내. */
-export const LOCAL_SERVER_INSTALL = [
-  { name: "Ollama", url: "https://ollama.com/download" },
-  { name: "LM Studio", url: "https://lmstudio.ai" },
+/**
+ * 「찾기」로 못 찾았을 때 보일 설치 안내 링크. 누르면 백엔드가 고정 주소를 기본 브라우저로 연다(`openLocalServerInstall`) —
+ * 화면은 어느 서버인지만 넘긴다.
+ */
+export const LOCAL_SERVER_INSTALL: { server: LocalServerInstall; name: string }[] = [
+  { server: "ollama", name: "Ollama 내려받기" },
+  { server: "lm_studio", name: "LM Studio 내려받기" },
 ];
+
+/**
+ * 「정리 방식」 묶음을 열 때(또는 다른 곳에서 설정이 바뀌어 다시 읽을 때) 저장된 주소의 모델 목록을 읽을지. 방식이 로컬을
+ * 쓸 때(「API 먼저」·「로컬만」)만, 저장된 주소가 있고 그 주소를 아직 읽지 않았을 때만이다(config.md, 규칙 11). 주소 칸을
+ * 저장한 뒤에는 방식과 상관없이 읽는다 — 그것은 저장한 자리에서 따로 부른다.
+ */
+export function listModelsOnOpen(method: LlmMethod | null, url: string | null, listedFor: string | null): boolean {
+  return usesLocal(method) && url != null && url !== listedFor;
+}
+
+/**
+ * 안내의 API 고르기에서 키를 다시 넣지 않고 「API만」을 고를 수 있는가: `anthropic-fast` 가 참조하는 `keychain:` 키가 이미
+ * 보안 저장소에 있다(「설정 도우미 다시 실행」).
+ */
+export function apiKeyReady(keys: ApiKeyView[] | null, llm: { api_key: string | null; api_key_env: boolean }): boolean {
+  if (!keys || !llm.api_key || llm.api_key_env) return false;
+  return keys.some((k) => k.source === "keychain" && k.name === llm.api_key && k.state.kind === "present");
+}
 
 /** 로컬 모델 칸: 목록을 받았으면 고르기, 못 받았으면 글칸과 이유. 지금 모델이 목록에 없으면 끝에 둔다. */
 export function localModelChoices(
@@ -309,5 +331,7 @@ export function keyCheckText(check: KeyCheck): { text: string; tone: Tone } {
       return { text: `키를 저장했어요. 확인 요청이 실패했어요(${check.detail}).`, tone: "warn" };
     case "not_configured":
       return { text: "키를 저장했어요. 설정에 anthropic-fast 제공자가 없어 확인하지 못했어요.", tone: "warn" };
+    case "settings_unreadable":
+      return { text: "키를 저장했어요. 설정을 읽지 못해 확인하지는 못했어요.", tone: "warn" };
   }
 }

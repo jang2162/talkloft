@@ -4,6 +4,7 @@ import {
   commands,
   events,
   type InputDevices,
+  type ApiKeyView,
   type KeyCheck,
   type LlmView,
   type LocalServerProbe,
@@ -56,6 +57,7 @@ import { NotFound } from "./Cleanup";
 import { HotkeyRecorder } from "./HotkeyRecorder";
 import {
   API_TRANSMISSION_TEXT,
+  apiKeyReady,
   foundServers,
   keyCheckText,
   llmMethodLabel,
@@ -836,6 +838,11 @@ function ApiLlmChoice({ llm, onSaved }: { llm: LlmView; onSaved: () => void }) {
   const [check, setCheck] = useState<KeyCheck | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<ReturnType<typeof pickResultView> | null>(null);
+  // 「설정 도우미 다시 실행」에서 키가 이미 있으면 다시 넣지 않고 「API만」을 고를 수 있게 키 상태를 읽는다.
+  const [keys, setKeys] = useState<ApiKeyView[] | null>(null);
+  useEffect(() => {
+    void commands.apiKeys().then((r) => r.status === "ok" && setKeys(r.data));
+  }, []);
   const chooseApi = async () => {
     setSaved(await savePick({ kind: "llm_method", method: "api_only" }));
     onSaved();
@@ -847,6 +854,7 @@ function ApiLlmChoice({ llm, onSaved }: { llm: LlmView; onSaved: () => void }) {
     const r = await commands.storeAndCheckApiKey(name, key);
     if (r.status === "ok") {
       setCheck(r.data.check);
+      setKeys(r.data.keys);
       setKey("");
       await chooseApi();
     } else setError(commandErrorText(r.error));
@@ -885,6 +893,11 @@ function ApiLlmChoice({ llm, onSaved }: { llm: LlmView; onSaved: () => void }) {
               <button type="submit" disabled={busy || !key.trim()}>
                 {busy ? "확인하는 중" : "키 저장하고 확인"}
               </button>
+              {apiKeyReady(keys, llm) && (
+                <button type="button" className="secondary" disabled={busy} onClick={() => void chooseApi()}>
+                  지금 키로 API만 쓰기
+                </button>
+              )}
             </form>
           ) : (
             <>

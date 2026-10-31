@@ -141,7 +141,9 @@ pub fn open_microphone_settings() -> std::io::Result<()> {
     open_url(target)
 }
 
-fn open_url(target: &str) -> std::io::Result<()> {
+/// 시스템 설정 화면이나 주소를 OS 기본 처리기(macOS `open`, Windows `start`)로 연다. 부르는 쪽이 고정된 대상만 넘긴다 —
+/// 화면에서 받은 임의 문자열을 넘기지 않는다(Windows 는 `cmd` 를 거친다).
+pub fn open_url(target: &str) -> std::io::Result<()> {
     let mut command = if cfg!(windows) {
         let mut c = std::process::Command::new("cmd");
         c.args(["/C", "start", "", target]);

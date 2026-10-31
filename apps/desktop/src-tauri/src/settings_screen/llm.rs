@@ -8,6 +8,7 @@
 //! 안내의 키 확인. 로그에는 결과의 분류만 남긴다 — 주소·모델 목록·키·응답 본문은 싣지 않는다(규칙 3).
 
 use std::fmt;
+use std::future::Future;
 use std::time::Duration;
 
 use secrecy::SecretString;
@@ -31,6 +32,24 @@ pub const LOCAL_SERVER_CANDIDATES: [(&str, &str); 2] = [
     ("Ollama", "http://localhost:11434/v1"),
     ("LM Studio", "http://localhost:1234/v1"),
 ];
+
+/// 「찾기」로 못 찾았을 때의 설치 안내(config.md·onboarding.md 「정리 방식(LLM)」). 화면은 어느 서버인지만 넘기고, 여는
+/// 주소는 여기 고정된 둘뿐이다 — 화면에서 임의 주소를 열게 하지 않는다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalServerInstall {
+    Ollama,
+    LmStudio,
+}
+
+impl LocalServerInstall {
+    pub fn url(self) -> &'static str {
+        match self {
+            Self::Ollama => "https://ollama.com/download",
+            Self::LmStudio => "https://lmstudio.ai",
+        }
+    }
+}
 
 /// 모델 목록 읽기(`GET /models`)의 시간 제한. 설계에 값이 없다. 로컬 서버는 바로 답하므로 짧게 두어, 서버가 없을 때
 /// 「찾기」가 오래 멈추지 않게 한다.
@@ -326,6 +345,8 @@ pub enum KeyCheck {
     Failed { detail: String },
     /// `anthropic-fast` 제공자가 없거나 `anthropic` 꼴이 아니라 확인하지 못했다.
     NotConfigured,
+    /// 설정 DB를 읽지 못해 제공자 정의를 몰라 확인하지 못했다(키는 저장한다).
+    SettingsUnreadable,
 }
 
 impl KeyCheck {
@@ -337,8 +358,33 @@ impl KeyCheck {
             Self::Unreachable => "unreachable",
             Self::Failed { .. } => "failed",
             Self::NotConfigured => "not_configured",
+            Self::SettingsUnreadable => "settings_unreadable",
         }
     }
+}
+
+/// 키 확인 요청의 지시문과 본문. 고정 문장이다 — 받아쓴 내용이나 사용자 값을 싣지 않는다.
+const KEY_CHECK_SYSTEM: &str = "받아쓴 문장의 띄어쓰기와 문장 부호만 고쳐 그대로 돌려준다.";
+const KEY_CHECK_TEXT: &str = "키 확인 문장입니다";
+
+/// 안내의 「키 저장하고 확인」: 확인한 뒤 결과와 상관없이 `store` 로 키를 넣는다(onboarding.md 「정리 방식(LLM)」 —
+/// 「실패해도 키는 저장하고 이유를 보인다」). 제공자 정의를 읽지 못했으면(`Err`, 설정 DB 읽기 실패) 확인 요청을
+/// 보내지 않고 [`KeyCheck::SettingsUnreadable`] 로 둔 채 저장은 계속한다. 저장이 실패한 것만 오류다.
+pub async fn check_then_store<T, E, Fut>(
+    provider: Result<Option<LlmProviderConfig>, ()>,
+    key: SecretString,
+    timeout: Duration,
+    store: impl FnOnce(SecretString) -> Fut,
+) -> Result<(KeyCheck, T), E>
+where
+    Fut: Future<Output = Result<T, E>>,
+{
+    let check = match &provider {
+        Ok(provider) => check_api_key(provider.as_ref(), key.clone(), timeout).await,
+        Err(()) => KeyCheck::SettingsUnreadable,
+    };
+    let stored = store(key).await?;
+    Ok((check, stored))
 }
 
 /// `anthropic-fast` 정의로 짧은 정리 요청을 한 번 보내 인증 오류·없는 모델을 가른다.
@@ -355,10 +401,10 @@ pub async fn check_api_key(
         Err(_) => return KeyCheck::NotConfigured,
     };
     let request = LlmRequest {
-        system: Sensitive::from("받아쓴 문장의 띄어쓰기와 문장 부호만 고쳐 그대로 돌려준다."),
+        system: Sensitive::from(KEY_CHECK_SYSTEM),
         messages: vec![ChatMessage {
             role: ChatRole::User,
-            content: Sensitive::from("키 확인 문장입니다"),
+            content: Sensitive::from(KEY_CHECK_TEXT),
         }],
         temperature: 0.0,
         max_output_tokens: 32,

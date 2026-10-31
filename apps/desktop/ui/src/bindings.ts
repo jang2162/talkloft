@@ -136,6 +136,8 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	 *  `keychain:<name>` 에 넣는다(onboarding.md 「정리 방식(LLM)」 — 네트워크가 없을 수 있다).
 	 */
 	storeAndCheckApiKey: (name: string, key: string) => typedError<ApiKeyChecked, CommandError>(__TAURI_INVOKE("store_and_check_api_key", { name, key })),
+	/**  「찾기」로 못 찾았을 때의 설치 안내를 기본 브라우저로 연다. 화면은 어느 서버인지만 넘기고 주소는 고정이다. */
+	openLocalServerInstall: (server: LocalServerInstall) => typedError<null, CommandError>(__TAURI_INVOKE("open_local_server_install", { server })),
 	/**
 	 *  가져올 파일(`folder` 면 폴더)을 고르게 하고, 지금 저장된 값에 얹어 검증한 미리보기를 만든다. 쓰지 않는다. 고르지
 	 *  않으면 `None`.
@@ -274,6 +276,8 @@ export type CommandError =
 { kind: "input_devices" } | 
 /**  시스템 설정 창을 열지 못했다. */
 { kind: "open_system_settings" } | 
+/**  기본 브라우저로 안내 주소를 열지 못했다. */
+{ kind: "open_link" } | 
 /**  설정이 가리키는 STT 모델을 받을 수 없다. */
 { kind: "model"; problem: ModelProblem } | 
 /**  `model_path` 로 지정한 모델은 받지 않는다. */
@@ -495,7 +499,9 @@ export type KeyCheck =
 /**  그 밖의 분류(`http 529` 등). 고정 분류 문자열뿐이다. */
 { kind: "failed"; detail: string } | 
 /**  `anthropic-fast` 제공자가 없거나 `anthropic` 꼴이 아니라 확인하지 못했다. */
-{ kind: "not_configured" };
+{ kind: "not_configured" } | 
+/**  설정 DB를 읽지 못해 제공자 정의를 몰라 확인하지 못했다(키는 저장한다). */
+{ kind: "settings_unreadable" };
 
 export type KeySource = 
 /**  OS 보안 저장소(`keychain:<이름>`). 화면에서 넣고 지운다. */
@@ -548,6 +554,12 @@ export type LlmView = {
 	local_model: string | null,
 	profiles: ProfileLlmView[],
 };
+
+/**
+ *  「찾기」로 못 찾았을 때의 설치 안내(config.md·onboarding.md 「정리 방식(LLM)」). 화면은 어느 서버인지만 넘기고, 여는
+ *  주소는 여기 고정된 둘뿐이다 — 화면에서 임의 주소를 열게 하지 않는다.
+ */
+export type LocalServerInstall = "ollama" | "lm_studio";
 
 /**  「찾기」가 물어본 서버 하나. */
 export type LocalServerProbe = {

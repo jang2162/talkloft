@@ -128,3 +128,18 @@ async fn a_redirect_is_not_followed() {
         ListModelsError::Status(302)
     );
 }
+
+#[tokio::test]
+async fn a_response_over_one_mebibyte_is_refused() {
+    // 모델 ID 하나가 1 MiB 를 넘는 목록. 고장 난 서버가 메모리를 끝없이 채우지 못하게 한다.
+    let huge = "m".repeat(1024 * 1024 + 1);
+    let server = serve(200, json!({ "data": [{ "id": huge }] })).await;
+    assert_eq!(
+        list_models(&base(&server), SHORT).await.unwrap_err(),
+        ListModelsError::TooLarge
+    );
+    // 상한 안쪽은 받는다.
+    let fits = "m".repeat(1024 * 1024 - 64);
+    let server = serve(200, json!({ "data": [{ "id": fits }] })).await;
+    assert_eq!(list_models(&base(&server), SHORT).await.unwrap().len(), 1);
+}

@@ -641,3 +641,121 @@ fn an_output_problem_still_means_the_key_works() {
         KeyCheck::Unreachable
     );
 }
+
+// --- 키 확인 뒤 저장 (onboarding.md 「정리 방식(LLM)」: 실패해도 키는 저장한다) ------------------------------
+
+/// `keychain:anthropic` 에 넣는 `store`. 넣은 뒤 그 키를 읽어 돌려준다.
+fn memory_store(
+    secrets: &Secrets,
+) -> impl FnOnce(SecretString) -> std::future::Ready<Result<(), String>> + '_ {
+    move |key| {
+        std::future::ready(
+            secrets
+                .set_api_key("anthropic", key)
+                .map_err(|e| e.to_string()),
+        )
+    }
+}
+
+fn stored_key(secrets: &Secrets) -> Option<String> {
+    use secrecy::ExposeSecret;
+    secrets
+        .resolve(&SecretRef::Keychain("anthropic".into()))
+        .ok()
+        .map(|k| k.expose_secret().to_owned())
+}
+
+fn memory_secrets() -> Secrets {
+    Secrets::new(Arc::new(MemorySecretStore::new()), |_| None::<OsString>)
+}
+
+#[tokio::test]
+async fn the_key_is_stored_whatever_the_check_says() {
+    let bad_key = messages_server(ResponseTemplate::new(401)).await;
+    let slow = messages_server(ResponseTemplate::new(200).set_delay(Duration::from_secs(5))).await;
+    let mut offline = anthropic_at(&slow);
+    offline.base_url = Some(dead_address());
+    let cases = [
+        (anthropic_at(&bad_key), KeyCheck::InvalidKey),
+        (anthropic_at(&slow), KeyCheck::Unreachable),
+        (offline, KeyCheck::Unreachable),
+    ];
+    for (config, expected) in cases {
+        let secrets = memory_secrets();
+        let (check, ()) = check_then_store(
+            Ok(Some(config)),
+            key(),
+            Duration::from_millis(300),
+            memory_store(&secrets),
+        )
+        .await
+        .unwrap();
+        assert_eq!(check, expected);
+        assert_eq!(stored_key(&secrets).as_deref(), Some("sk-ant-test-key"));
+    }
+    // 제공자가 없어 확인하지 못해도 저장한다.
+    let secrets = memory_secrets();
+    let (check, ()) = check_then_store(Ok(None), key(), SHORT, memory_store(&secrets))
+        .await
+        .unwrap();
+    assert_eq!(check, KeyCheck::NotConfigured);
+    assert_eq!(stored_key(&secrets).as_deref(), Some("sk-ant-test-key"));
+}
+
+const SHORT: Duration = Duration::from_secs(2);
+
+#[tokio::test]
+async fn unreadable_settings_store_the_key_without_sending_a_check() {
+    let server = messages_server(ResponseTemplate::new(200)).await;
+    let secrets = memory_secrets();
+    let (check, ()) = check_then_store(Err(()), key(), SHORT, memory_store(&secrets))
+        .await
+        .unwrap();
+    assert_eq!(check, KeyCheck::SettingsUnreadable);
+    assert_eq!(stored_key(&secrets).as_deref(), Some("sk-ant-test-key"));
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_store_is_the_only_error() {
+    let server = messages_server(ResponseTemplate::new(401)).await;
+    let result: Result<(KeyCheck, ()), &str> =
+        check_then_store(Ok(Some(anthropic_at(&server))), key(), SHORT, |_| {
+            std::future::ready(Err("keychain locked"))
+        })
+        .await;
+    assert_eq!(result, Err("keychain locked"));
+}
+
+/// 키 확인 요청은 고정 문장 하나다(받아쓴 내용·사용자 값이 실리지 않는다).
+#[tokio::test]
+async fn the_key_check_sends_a_fixed_sentence() {
+    let server = messages_server(ResponseTemplate::new(401)).await;
+    check_api_key(Some(&anthropic_at(&server)), key(), SHORT).await;
+    let requests = server.received_requests().await.unwrap();
+    let body: Value = requests[0].body_json().unwrap();
+    assert_eq!(
+        body["system"],
+        json!("받아쓴 문장의 띄어쓰기와 문장 부호만 고쳐 그대로 돌려준다.")
+    );
+    assert_eq!(
+        body["messages"],
+        json!([{ "role": "user", "content": "키 확인 문장입니다" }])
+    );
+    assert_eq!(body["model"], json!("claude-haiku-5-5"));
+}
+
+// --- 설치 안내 링크 ----------------------------------------------------------------------------------
+
+#[test]
+fn install_links_open_only_two_fixed_addresses() {
+    assert_eq!(
+        LocalServerInstall::Ollama.url(),
+        "https://ollama.com/download"
+    );
+    assert_eq!(LocalServerInstall::LmStudio.url(), "https://lmstudio.ai");
+    // 화면은 서버 이름만 넘긴다. 주소를 넘기면 읽지 못한다.
+    let picked: LocalServerInstall = serde_json::from_value(json!("lm_studio")).unwrap();
+    assert_eq!(picked, LocalServerInstall::LmStudio);
+    assert!(serde_json::from_value::<LocalServerInstall>(json!("https://example.com")).is_err());
+}

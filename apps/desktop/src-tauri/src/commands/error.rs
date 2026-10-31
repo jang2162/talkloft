@@ -59,6 +59,8 @@ pub enum CommandError {
     InputDevices,
     /// 시스템 설정 창을 열지 못했다.
     OpenSystemSettings,
+    /// 기본 브라우저로 안내 주소를 열지 못했다.
+    OpenLink,
     /// 설정이 가리키는 STT 모델을 받을 수 없다.
     Model { problem: ModelProblem },
     /// `model_path` 로 지정한 모델은 받지 않는다.

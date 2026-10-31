@@ -2245,14 +2245,20 @@ async fn cancel_during_cleanup_inputs_nothing() {
     rig.dictation
         .handle(&command(HotkeyAction::Cancel, CommandKind::Trigger));
 
-    let done = tokio::time::timeout(Duration::from_secs(5), processing)
+    // 제공자 시간 제한(기본 2초)보다 짧게 기다린다. 취소가 LLM 단계에 닿지 않으면 시간 제한으로 끝나 여기서 걸린다.
+    let done = tokio::time::timeout(Duration::from_millis(500), processing)
         .await
-        .expect("cancel stops the llm call")
+        .expect("cancel stops the llm call before the provider timeout")
         .unwrap();
 
     assert_eq!(done.status, UtteranceStatus::Cancelled);
     assert!(rig.output.pasted_texts().is_empty());
     assert!(rig.output.clipboard.lock().unwrap().is_empty());
+    // 체인은 그 칸에서 취소로 멈췄다. 다음 칸으로 넘어가거나 시간 제한으로 끝나지 않았다.
+    assert_eq!(
+        attempts(&rig.row(&done.id)),
+        vec!["anthropic-fast:cancelled"]
+    );
     // 제공자에게 넘긴 토큰도 켜졌다(HTTP 요청을 버린다).
     assert!(
         llm.token
@@ -2550,4 +2556,59 @@ async fn a_long_retranscription_still_gets_cleaned() {
         latency >= stt_ms,
         "latency_ms {latency} < stt_tail_ms {stt_ms}"
     );
+}
+
+/// 녹음 중에 설정이 바뀌어도(체인에서 첫 제공자를 빼고 프로필의 정리를 끔) 이 발화는 녹음을 시작할 때의 체인·프로필로
+/// 정리한다(providers.md 「동시성과 취소」). 다음 발화부터 새 설정을 쓴다.
+#[tokio::test]
+async fn a_reload_during_recording_does_not_change_the_cleanup() {
+    let rig = rig(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![slack()]),
+    );
+    let first = FakeLlm::new("anthropic-fast", vec![llm_ok(CLEANED)]);
+    let second = FakeLlm::new("local", vec![llm_ok("로컬이 정리한 문장 하나 둘 셋.")]);
+    rig.llm.set(Arc::clone(&first));
+    rig.llm.set(Arc::clone(&second));
+
+    rig.dictation.handle(&record(CommandKind::Start));
+    rig.reload(|dir| {
+        let edit = |file: &str, from: &str, to: &str| {
+            let path = dir.join(file);
+            let original = fs::read_to_string(&path).unwrap();
+            let text = original.replacen(from, to, 1);
+            assert_ne!(text, original, "{file}");
+            fs::write(&path, text).unwrap();
+        };
+        edit(
+            "config.yaml",
+            "  chain: [anthropic-fast, local]",
+            "  chain: [local]",
+        );
+        edit(
+            "profiles.yaml",
+            "    llm: { style: casual }",
+            "    llm: { style: casual, enabled: false }",
+        );
+    });
+    let done = rig
+        .dictation
+        .handle(&record(CommandKind::Stop))
+        .unwrap()
+        .await
+        .unwrap();
+
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+    assert_eq!((first.calls(), second.calls()), (1, 0));
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.llm_provider.as_deref(), Some("anthropic-fast"));
+    assert_eq!(row.fields.llm_skipped_reason, None);
+
+    // 다음 발화는 바뀐 설정(정리 끔)을 쓴다.
+    let next = rig.dictate().await;
+    assert_eq!(
+        rig.row(&next.id).fields.llm_skipped_reason.as_deref(),
+        Some("disabled")
+    );
+    assert_eq!(first.calls(), 1);
 }

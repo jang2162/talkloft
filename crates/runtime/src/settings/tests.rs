@@ -946,3 +946,93 @@ fn doc_examples_import_export_and_import_again_give_the_same_settings() {
         "같은 설정이라 행을 고치지 않는다"
     );
 }
+
+// --- 프로필 편집 (설정 화면 「프로필」, D-49) ----------------------------------------------
+
+/// 프로필이 고른 모델의 제공자를 기기 설정에 만들고 프로필이 가리키게 하는 것은 한 쓰기다. 두 몫이 함께 커밋되고,
+/// 검증에 실패하면 어느 몫도 바뀌지 않는다.
+#[test]
+fn a_profile_model_pick_writes_both_parts_in_one_transaction() {
+    let (_dir, path) = temp();
+    let mut db = open(&path).db;
+    let written = db
+        .write(Edit::Screen(Change::SetProfileSttModel {
+            id: "messenger".into(),
+            model: "whisper-small".into(),
+        }))
+        .unwrap();
+    assert!(
+        written.change.is_none(),
+        "화면 쓰기는 변경 기록을 남기지 않는다"
+    );
+    let after = stored(&path);
+    assert_eq!(
+        after.config["stt"]["providers"]["local-whisper-small"]["model"],
+        json!("whisper-small")
+    );
+    let messenger = after
+        .profiles
+        .items
+        .iter()
+        .find(|e| e.key == "messenger")
+        .unwrap();
+    assert_eq!(
+        messenger.body["stt"]["provider"],
+        json!("local-whisper-small")
+    );
+    assert_eq!(
+        written
+            .loaded
+            .set
+            .profiles
+            .get("messenger")
+            .unwrap()
+            .stt
+            .provider
+            .as_deref(),
+        Some("local-whisper-small")
+    );
+
+    // 같은 쓰기에 프로필 몫의 오류가 섞이면 기기 설정에 만든 제공자도 남지 않는다.
+    let before = stored(&path);
+    let error = db
+        .write(Edit::Screen(Change::SetProfileKey {
+            id: "document".into(),
+            path: KeyPath::parse("llm.style"),
+            value: json!("no-such-style"),
+        }))
+        .unwrap_err();
+    assert!(matches!(error, WriteError::Invalid(_)), "{error:?}");
+    assert_eq!(stored(&path), before);
+}
+
+/// 지운 프로필(톰스톤)과 같은 `id` 로 다시 만들 수 있고, 옮긴 순서가 그대로 다시 읽힌다.
+#[test]
+fn profiles_can_be_removed_recreated_and_reordered() {
+    let (_dir, path) = temp();
+    let mut db = open(&path).db;
+    db.write(Edit::Screen(Change::RemoveProfile("document".into())))
+        .unwrap();
+    let ids =
+        |s: &Settings| -> Vec<String> { s.profiles.items.iter().map(|e| e.key.clone()).collect() };
+    assert_eq!(ids(&stored(&path)), ["ai_coding", "messenger"]);
+    db.write(Edit::Screen(Change::AddProfile(
+        talkloft_config::settings::Entry {
+            key: "document".into(),
+            body: json!({ "name": "다시" }).as_object().unwrap().clone(),
+        },
+    )))
+    .unwrap();
+    db.write(Edit::Screen(Change::MoveProfile {
+        id: "document".into(),
+        up: true,
+    }))
+    .unwrap();
+    let after = stored(&path);
+    assert_eq!(ids(&after), ["ai_coding", "document", "messenger"]);
+    assert_eq!(after.profiles.items[1].body["name"], json!("다시"));
+    // 기본 프로필을 지우면 같은 쓰기에서 `default` 도 지운다.
+    db.write(Edit::Screen(Change::RemoveProfile("messenger".into())))
+        .unwrap();
+    assert!(!stored(&path).profiles.document.contains_key("default"));
+}

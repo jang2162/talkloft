@@ -1090,6 +1090,18 @@ button.chip-remove {
   color: var(--pill-muted);
 }
 
+/* 지금 정리를 맡은 LLM 제공자 이름. 길면 줄여 알약 한 줄을 넘지 않게 한다. */
+.pill-provider {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 12em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--pill-muted);
+}
+
 .pill-dots::after {
   content: "";
   display: inline-block;

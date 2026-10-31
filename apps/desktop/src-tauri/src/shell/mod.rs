@@ -30,7 +30,7 @@ use tauri_specta::Event;
 use crate::commands::CommandError;
 use crate::content_debug::{self, ContentDebugStatus};
 use crate::diagnostics::{self, AppFacts};
-use crate::dictation::{Context, Dictation, Ports};
+use crate::dictation::{ConfiguredLlm, Context, Dictation, Ports};
 use crate::events::{ConfigReloaded, ReadinessChanged, route};
 use crate::model_setup::{self, DownloadJob, ModelDownload, ModelProblem};
 use crate::onboarding::OnboardingStore;
@@ -215,6 +215,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
                 runtime: Arc::clone(&runtime),
             }),
             stt: Arc::new(Arc::clone(&stt)),
+            llm: Arc::new(ConfiguredLlm),
             output: Arc::new(PlatformOutput::new(app.clone())),
             hotkeys: hotkeys.clone(),
             ui,

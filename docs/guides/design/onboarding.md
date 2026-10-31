@@ -45,7 +45,7 @@ Windows는 별도 권한이 없다. 대신 "마이크 개인정보 설정에서 
 
     | 기기 | 추천 |
     | --- | --- |
-    | Apple Silicon 16GB 이상, 또는 NVIDIA VRAM 8GB 이상 | 기본 모델 (D-05에서 정한 것) |
+    | Apple Silicon 16GB 이상, 또는 NVIDIA VRAM 8GB 이상 | whisper-large-v3-turbo (카탈로그의 기본, D-05) |
     | 그 밖 (D-03 최소 사양 미만) | whisper-small, 그리고 "권장 사양 미만" 안내 |
 
 - 모델 크기와 남은 디스크 공간을 함께 보여 준다. 받는 중에는 5·6·7단계를 진행할 수 있고, 5단계 연습은 모델이 준비된 뒤에 열린다.

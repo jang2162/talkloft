@@ -400,7 +400,7 @@ flowchart LR
 | 칸 | 하는 일 | 쓰는 키 |
 | --- | --- | --- |
 | 방식 | 「API 먼저, 실패하면 로컬」·「로컬만」·「API만」·「LLM 없이(사전 치환까지)」 중 하나 | `llm.chain`(각각 `[anthropic-fast, local]`·`[local]`·`[anthropic-fast]`·`[]`) |
-| API 모델 | 모델 이름 글칸. 비우면 저장하지 않는다. 「기본값으로」는 키를 지워 앱 기본값(`claude-haiku-5-5`, D-07)으로 | `llm.providers.anthropic-fast.model` |
+| API 모델 | 모델 이름 글칸. 비우면 저장하지 않는다. 「기본 모델로」는 `claude-haiku-5-5`(D-07)를 값으로 써 넣는다. LLM 제공자 정의에는 내장 기본값이 없어(아래 「기본 설정」) 키를 지우면 필수 필드가 빠져 저장되지 않기 때문이다. 앱 판이 기본 모델을 바꿔도 따라가지 않는다 | `llm.providers.anthropic-fast.model` |
 | API 키 | 위 절의 API 키 입력과 같은 칸(`keychain:anthropic`) | 보안 저장소 |
 | 로컬 서버 주소 | 글칸과 「찾기」 | `llm.providers.local.base_url` |
 | 로컬 모델 | 서버가 알려 준 모델 목록에서 고르기. 목록을 못 받으면 글칸 | `llm.providers.local.model` |

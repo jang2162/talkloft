@@ -432,7 +432,7 @@ flowchart LR
 - 지우기는 확인을 받는다. 기본 프로필을 지우면 같은 쓰기에서 `default`도 지운다. 이 기기의 덮어쓰기(`hotkeys.profiles.<id>`)는 지우지 않는다(설정 검증이 경고한다).
 - 순서는 앱 매칭에서 처음 맞는 것을 고르는 순서다. 목록 위에 그 뜻을 한 줄로 적는다.
 - 언어의 「기본 따름」은 키를 지우고, 「자동 감지」는 `null`을 쓴다(위 「기본 설정」의 키 없음과 `null`).
-- STT 모델: 고른 카탈로그 모델과 양자화를 가진 로컬 제공자(`type: transcribe_cpp`, `model_path` 없음)가 있으면 그 ID를 쓴다(대소문자 무시). 없으면 `config` 몫에 `local-<카탈로그 ID 소문자>`(겹치면 `-2`…)를 `stt.default` 제공자의 `quant`·`device`로 만들고 같은 쓰기에서 가리킨다. 그 양자화가 모델에 없으면 저장하지 않고 칸 옆에 알린다. 「기본 모델 따름」은 `stt.provider`를 지운다. 프로필이 더는 쓰지 않는 제공자는 지우지 않는다. 고른 모델이 `stt.default`와 다르면 「녹음을 시작할 때 모델을 바꿔 올려 첫 조각이 늦어진다」를, 받지 않았으면 받기 단추를 보인다.
+- STT 모델: 고른 카탈로그 모델과 양자화를 가진 로컬 제공자(`type: transcribe_cpp`, `model_path` 없음)가 있으면 그 ID를 쓴다(대소문자 무시). 없으면 `config` 몫에 `local-<카탈로그 ID 소문자>`(겹치면 `-2`…)를 `stt.default` 제공자의 `quant`·`device`로 만들고 같은 쓰기에서 가리킨다. `stt.default`가 파일 제공자(`model_path`)면 `quant`는 옮기지 않고 카탈로그 기본을 쓴다(D-50. 검사와 저장이 같은 값을 본다). 그 양자화가 모델에 없으면 저장하지 않고 칸 옆에 알린다. 「기본 모델 따름」은 `stt.provider`를 지운다. 프로필이 더는 쓰지 않는 제공자는 지우지 않는다. 고른 모델이 `stt.default`와 다르면 「녹음을 시작할 때 모델을 바꿔 올려 첫 조각이 늦어진다」를, 받지 않았으면 받기 단추를 보인다.
 - 정리 방식: 「설정 화면의 방식 따름」(`llm.chain` 지움, `llm.enabled` 켬), 「API 먼저, 실패하면 로컬」·「로컬만」·「API만」(`llm.chain`, 값은 위 「정리 방식」 표와 같다), 「정리 안 함」(`llm.enabled: false`, 체인은 남긴다). 저장된 체인이 넷과 다르면 「사용자 지정」을 보이고 고르기 전까지 바꾸지 않는다. 방식이 API를 쓰면 전송 안내를, 로컬을 쓰고 24GB 미만이면 메모리 경고를 위 절과 같이 보인다.
 - 스타일은 내장 셋과 `prompts/styles.yaml`의 이름에서 고른다. 추가 지시문을 비우면 키를 지운다.
 - 대상 앱 목록은 macOS 표준 폴더(`/Applications`, `/Applications/Utilities`, `/System/Applications`, `/System/Applications/Utilities`, `~/Applications`)의 `.app`에서 이름과 번들 ID를 읽는다. 화면을 열 때 한 번 읽고 로그에 남기지 않는다. 저장된 번들 ID가 목록에 없으면 ID 그대로 보인다. `windows_exe`는 보이기만 한다.

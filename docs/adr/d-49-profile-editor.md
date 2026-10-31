@@ -1,6 +1,6 @@
 # D-49 프로필 편집 화면과 첫 실행 안내 7단계의 범위
 
-- 상태: 확정 (2026-11-01). 사용자 결정(화면 항목, 목록 조작, STT 모델 고르기, 정리 방식, 대상 앱 고르기, 7단계 범위). 세부 규칙(만드는 제공자 ID, 복제·지우기 때의 처리)은 코디네이터 판단. [D-27](d-27-settings-store.md)의 「나머지는 가져오기·내보내기」에서 프로필을 화면으로 옮긴다. [D-47](d-47-feature-first-roadmap.md) 순서 2(4단계: 앱별 프로필)다.
+- 상태: 확정 (2026-11-01). 사용자 결정(화면 항목, 목록 조작, STT 모델 고르기, 정리 방식, 대상 앱 고르기, 7단계 범위). 세부 규칙(만드는 제공자 ID, 복제·지우기 때의 처리)은 코디네이터 판단. [D-27](d-27-settings-store.md)의 「나머지는 가져오기·내보내기」에서 프로필을 화면으로 옮긴다. [D-47](d-47-feature-first-roadmap.md) 순서 2(4단계: 앱별 프로필)다. [D-50](d-50-profile-stt-quant-from-file-default.md)에서 보완(기본 STT 제공자가 파일이면 새 제공자는 카탈로그 기본 양자화).
 - 설계: [docs/guides/design/config.md](../guides/design/config.md) 「설정 화면: 프로필」, [docs/guides/design/onboarding.md](../guides/design/onboarding.md) 「프로필」, [docs/guides/design/hotkeys-profiles.md](../guides/design/hotkeys-profiles.md)
 
 ## 결정

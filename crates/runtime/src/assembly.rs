@@ -16,7 +16,7 @@ use talkloft_llm::BuildError;
 
 use crate::secrets::{SecretError, Secrets};
 
-/// `stt.providers.<id>.timeout_ms` 가 없을 때 조각 하나의 전사 시간 제한(결정 7). 값은 D-05 평가 뒤에 다시 정한다.
+/// `stt.providers.<id>.timeout_ms` 가 없을 때 조각 하나의 전사 시간 제한(결정 7). 값은 D-28 에서 Qwen3-ASR-1.7B(D-44 기본) 지연 측정으로 다시 정한다.
 ///
 /// 정상 전사가 잘리지 않을 만큼 넉넉해야 한다. 시간 초과는 로컬 엔진 워커를 끝내고 다시 올리게 하므로(결정 5)
 /// 잘못 자르면 비싸다. 잴 것은 조각 하나다: 조각은 `vad.max_chunk_ms`(기본 12초)를 넘지 않고, 첫 조각의 호출

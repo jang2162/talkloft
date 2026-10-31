@@ -55,14 +55,14 @@ fn initial_values_store_only_what_has_no_built_in_default() {
             Value::Object(settings.config.clone()),
             json!({
                 "stt": { "providers": {
-                    "local": { "type": "transcribe_cpp", "model": "whisper-large-v3-turbo", "quant": "q8_0", "device": "auto" },
-                    "local-qwen": { "type": "transcribe_cpp", "model": "qwen3-asr-1.7b", "quant": "q8_0" },
+                    "local": { "type": "transcribe_cpp", "model": "qwen3-asr-1.7b", "quant": "q8_0", "device": "auto" },
+                    "local-whisper": { "type": "transcribe_cpp", "model": "whisper-large-v3-turbo", "quant": "q8_0" },
                 } },
                 "llm": {
                     "chain": ["anthropic-fast", "local"],
                     "providers": {
-                        "local": { "type": "openai_compatible", "base_url": "http://localhost:11434/v1", "model": "qwen3:8b" },
-                        "anthropic-fast": { "type": "anthropic", "model": "<빠른 소형 등급 모델>", "api_key": "keychain:anthropic", "timeout_ms": 2000 },
+                        "local": { "type": "openai_compatible", "base_url": "http://localhost:11434/v1", "model": "gemma4:e4b", "reasoning_effort": "none" },
+                        "anthropic-fast": { "type": "anthropic", "model": "claude-haiku-5-5", "api_key": "keychain:anthropic", "timeout_ms": 2000, "effort": "low" },
                         "openai-fast": { "type": "openai_compatible", "base_url": "https://api.openai.com/v1", "model": "<빠른 소형 등급 모델>", "api_key": "keychain:openai" },
                     },
                 },
@@ -311,24 +311,24 @@ fn stt_model_choice_writes_one_of_model_and_model_path() {
     assert!(local.get("model_path").is_none());
 
     // 기본 제공자를 바꿨으면 그 제공자에 쓴다.
-    let qwen_default = apply(
+    let whisper_default = apply(
         &base,
         Change::SetKey {
             path: KeyPath::parse("stt.default"),
-            value: json!("local-qwen"),
+            value: json!("local-whisper"),
         },
     );
-    let qwen = apply(
-        &qwen_default,
+    let whisper = apply(
+        &whisper_default,
         Change::SetSttModel(SttModel::Catalog("whisper-small".into())),
     );
     assert_eq!(
-        qwen.config["stt"]["providers"]["local-qwen"]["model"],
+        whisper.config["stt"]["providers"]["local-whisper"]["model"],
         json!("whisper-small")
     );
     assert_eq!(
-        qwen.config["stt"]["providers"]["local"]["model"],
-        json!("whisper-large-v3-turbo")
+        whisper.config["stt"]["providers"]["local"]["model"],
+        json!("qwen3-asr-1.7b")
     );
 }
 

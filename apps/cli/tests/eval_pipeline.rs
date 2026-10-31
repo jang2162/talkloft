@@ -65,7 +65,7 @@ impl Fixture {
         let text = replace_once(&text, "backend: silero", "backend: earshot");
         let text = replace_once(
             &text,
-            "model: whisper-large-v3-turbo   # 모델 카탈로그 ID\n      quant: q8_0\n",
+            "model: qwen3-asr-1.7b           # 모델 카탈로그 ID. 기본 모델 (D-44)\n      quant: q8_0\n",
             &format!("model_path: {}\n", serde_json::to_string(&model).unwrap()),
         );
         // 키체인을 읽는 제공자가 체인에 없게 한다(시험이 사람의 키체인을 건드리지 않게).

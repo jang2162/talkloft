@@ -194,7 +194,7 @@ fn exported_files_start_with_the_header_and_follow_schema_order() {
     ];
     let positions: Vec<_> = order.iter().map(|n| at(n)).collect();
     assert!(positions.windows(2).all(|w| w[0] < w[1]), "{config}");
-    assert!(at("      type: transcribe_cpp\n      model: whisper") < at("      quant: q8_0"));
+    assert!(at("      type: transcribe_cpp\n      model: qwen3") < at("      quant: q8_0"));
     let profiles = text_of(&files, Part::Profiles);
     assert!(
         profiles.contains(

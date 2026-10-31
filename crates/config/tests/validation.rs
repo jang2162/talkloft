@@ -227,7 +227,7 @@ fn stt_provider_timeout_is_optional_and_positive() {
 
 #[test]
 fn unused_providers_are_allowed() {
-    // 설계 예시의 openai-fast·local-qwen처럼 정의만 하고 안 쓰는 제공자.
+    // 설계 예시의 openai-fast·local-whisper처럼 정의만 하고 안 쓰는 제공자.
     assert_eq!(warnings(&sources(MINIMAL, MINIMAL)), []);
 }
 

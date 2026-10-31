@@ -193,7 +193,7 @@ impl Default for SttConfig {
             "local".into(),
             SttProviderConfig {
                 kind: SttProviderType::TranscribeCpp,
-                model: Some("whisper-large-v3-turbo".into()),
+                model: Some("qwen3-asr-1.7b".into()),
                 model_path: None,
                 quant: Some("q8_0".into()),
                 device: SttDevice::Auto,
@@ -201,10 +201,10 @@ impl Default for SttConfig {
             },
         );
         providers.insert(
-            "local-qwen".into(),
+            "local-whisper".into(),
             SttProviderConfig {
                 kind: SttProviderType::TranscribeCpp,
-                model: Some("qwen3-asr-1.7b".into()),
+                model: Some("whisper-large-v3-turbo".into()),
                 model_path: None,
                 quant: Some("q8_0".into()),
                 device: SttDevice::Auto,
@@ -342,11 +342,11 @@ impl Default for LlmConfig {
             LlmProviderConfig {
                 kind: LlmProviderType::OpenaiCompatible,
                 base_url: Some("http://localhost:11434/v1".into()),
-                model: "qwen3:8b".into(),
+                model: "gemma4:e4b".into(),
                 api_key: None,
                 timeout_ms: None,
                 effort: None,
-                reasoning_effort: None,
+                reasoning_effort: Some(ReasoningEffort::None),
             },
         );
         providers.insert(
@@ -354,10 +354,10 @@ impl Default for LlmConfig {
             LlmProviderConfig {
                 kind: LlmProviderType::Anthropic,
                 base_url: None,
-                model: PLACEHOLDER_FAST_MODEL.into(),
+                model: "claude-haiku-5-5".into(),
                 api_key: Some(SecretRef::Keychain("anthropic".into())),
                 timeout_ms: Some(2000),
-                effort: None,
+                effort: Some(AnthropicEffort::Low),
                 reasoning_effort: None,
             },
         );
@@ -382,7 +382,7 @@ impl Default for LlmConfig {
     }
 }
 
-/// 설계 예시가 쓰는 모델 이름 자리표시자. 실제 모델은 D-07에서 정한다.
+/// `openai-fast` 예시의 모델 이름 자리표시자. OpenAI 모델은 재지 않았고, 잰 뒤 새 결정으로 정한다(D-07).
 pub const PLACEHOLDER_FAST_MODEL: &str = "<빠른 소형 등급 모델>";
 
 /// 체인 끝에 자동으로 붙는 원문 폴백의 이름. 제공자 ID로 쓸 수 없다.

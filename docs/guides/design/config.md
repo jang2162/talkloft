@@ -56,13 +56,13 @@ stt:
   providers:
     local:
       type: transcribe_cpp
-      model: whisper-large-v3-turbo   # 모델 카탈로그 ID
+      model: qwen3-asr-1.7b           # 모델 카탈로그 ID. 기본 모델 (D-44)
       quant: q8_0
       device: auto                    # auto | gpu | cpu
       # timeout_ms: 60000             # 선택. 조각 하나 전사의 시간 제한 (D-28). 생략하면 60초
-    local-qwen:
+    local-whisper:
       type: transcribe_cpp
-      model: qwen3-asr-1.7b
+      model: whisper-large-v3-turbo
       quant: q8_0
     # my-model:              # 카탈로그 밖 모델: model 대신 model_path (D-22)
     #   type: transcribe_cpp
@@ -88,13 +88,14 @@ llm:
     local:
       type: openai_compatible
       base_url: http://localhost:11434/v1
-      model: qwen3:8b
+      model: gemma4:e4b               # D-06
+      reasoning_effort: none          # 추론 끔 (D-06, D-12)
     anthropic-fast:
       type: anthropic
-      model: <빠른 소형 등급 모델>
+      model: claude-haiku-5-5         # D-07
       api_key: keychain:anthropic
       timeout_ms: 2000                # 제공자별로 덮어쓸 수 있음
-      # effort: low                   # 선택. low·medium·high·xhigh·max. 생략하면 보내지 않음 (D-29)
+      effort: low                     # 선택. low·medium·high·xhigh·max. 생략하면 보내지 않음 (D-07, D-29)
     openai-fast:
       type: openai_compatible
       base_url: https://api.openai.com/v1

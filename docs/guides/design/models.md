@@ -1,7 +1,7 @@
 # 모델 관리 (D-22)
 
 - 상태: 확정 (2026-10-10)
-- 관련 결정: [D-22](../../adr/d-22-models.md), [D-32](../../adr/d-32-dev-build-silero.md), [D-30](../../adr/d-30-recording-pipeline.md), [D-04 Handy 부품](../../adr/d-04-handy-reuse.md), [D-05 STT 모델](../../adr/d-05-stt-model.md), [D-21 크레이트 구조](workspace.md)
+- 관련 결정: [D-22](../../adr/d-22-models.md), [D-32](../../adr/d-32-dev-build-silero.md), [D-30](../../adr/d-30-recording-pipeline.md), [D-04 Handy 부품](../../adr/d-04-handy-reuse.md), [D-05 STT 모델](../../adr/d-05-stt-model.md), [D-44 기본 STT 모델](../../adr/d-44-stt-default-qwen3-asr.md), [D-21 크레이트 구조](workspace.md)
 - 참고: Handy `catalog/catalog.json`(버전 2, 2026-08-17 생성), transcribe.cpp `catalog/*.json` (main, 2026-10-08)
 
 STT 모델 목록은 앱 안에 넣어 두고(카탈로그), 모델 파일은 사용자가 고를 때만 Hugging Face의 고정된 리비전에서 받아 sha256으로 검증한다. 앱이 몰래 네트워크로 목록을 받아 오지 않고, 같은 앱 버전이면 같은 모델 파일을 쓰므로 평가 결과도 재현된다. 로컬 LLM은 Ollama 같은 서버가 관리하므로 앱은 연결과 모델 존재만 확인한다.
@@ -19,14 +19,14 @@ STT 모델 목록은 앱 안에 넣어 두고(카탈로그), 모델 파일은 �
 | `default_quant` | `Q8_0` | 기본 양자화 |
 | `license` | `apache-2.0` | 설정 화면에 표시 |
 | `languages`, `capabilities` | `ko` 포함, vocabulary·context prompt 지원 | 프로필 검증과 기능 표시. 엔진이 받는 기능 그대로다. Whisper는 `vocabulary`가 참이어도 STT에 용어 목록을 넘기지 않는다(D-39) |
-| `recommended` | 기본 / 저사양 / 실험 | 첫 실행 추천에 사용. D-05로 whisper-large-v3-turbo가 기본, whisper-small이 저사양(`low_spec`)이고 Qwen3-ASR-1.7B는 비어 있다 |
+| `recommended` | 기본 / 저사양 / 실험 | 첫 실행 추천에 사용. D-44로 Qwen3-ASR-1.7B가 기본, whisper-small이 저사양(`low_spec`)이고 whisper-large-v3-turbo는 비어 있다 |
 
-카탈로그의 모델(D-05):
+카탈로그의 모델(D-05, 기본은 D-44):
 
 | 모델 | Q8_0 크기 | 용도 |
 | --- | --- | --- |
-| whisper-large-v3-turbo | 886 MB | 기본 |
-| Qwen3-ASR-1.7B | 2.19 GB | 고를 수 있는 선택지(추천 없음) |
+| Qwen3-ASR-1.7B | 2.19 GB | 기본 |
+| whisper-large-v3-turbo | 886 MB | 고를 수 있는 선택지(추천 없음) |
 | whisper-small | 270 MB | 저사양·CPU 전용 대체 |
 
 - 카탈로그 생성 스크립트는 Handy 카탈로그(Handy 저장소의 `src-tauri/src/catalog/catalog.json`, 가져온 코드와 같은 커밋)에서 위 모델만 골라 우리 형식으로 바꾼다. 세 모델 모두 Handy 카탈로그에 리비전·sha256과 함께 있다. 스크립트는 네트워크를 쓰지 않는다. 입력은 `https://raw.githubusercontent.com/cjpais/Handy/<Handy 커밋>/src-tauri/src/catalog/catalog.json` 파일 하나만 받아 쓴다. 생성기를 고쳐 돌리기 전에 고치지 않은 생성기의 출력이 커밋된 `catalog.json`과 같은지 먼저 본다.

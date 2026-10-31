@@ -1,6 +1,6 @@
 # D-05 STT 모델
 
-- 상태: 확정 (2026-10-31). [D-14](d-14-evaluation.md)의 평가 세트로 정했다. [D-03](d-03-hardware.md) 재검토와 [D-28](d-28-profiles-dictionary-stt-timeout.md)의 STT `timeout_ms` 값이 이 결정을 입력으로 쓴다.
+- 상태: 확정 (2026-10-31), [D-44](d-44-stt-default-qwen3-asr.md)로 대체됨(기본 모델을 Qwen3-ASR-1.7B로, 「다시 여는 조건」이 걸림). [D-14](d-14-evaluation.md)의 평가 세트로 정했다. [D-03](d-03-hardware.md) 재검토와 [D-28](d-28-profiles-dictionary-stt-timeout.md)의 STT `timeout_ms` 값이 이 결정을 입력으로 쓴다.
 - 설계: [docs/guides/design/models.md](../guides/design/models.md) 「카탈로그」, [docs/guides/design/onboarding.md](../guides/design/onboarding.md) 「STT 모델 추천」, [docs/guides/design/evaluation.md](../guides/design/evaluation.md)
 
 ## 결정

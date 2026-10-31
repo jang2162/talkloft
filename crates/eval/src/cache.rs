@@ -15,7 +15,7 @@ use crate::error::EvalError;
 use crate::ignore::create_ignored_dir;
 
 /// 키나 값의 모양을 바꾸면 올린다. 옛 항목은 다른 키가 돼 저절로 무시된다.
-const CACHE_FORMAT: u32 = 4;
+const CACHE_FORMAT: u32 = 5;
 
 /// 모델 파일 하나를 가리키는 값. 같은 모델이면 같은 전사가 나온다고 보는 범위다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +103,8 @@ struct Entry {
     device: Option<String>,
     /// STT 에 실제로 실은 용어 목록(`Transcript::vocabulary`). 키의 `vocabulary` 는 설정의 것이다.
     vocabulary: Vec<String>,
+    /// 제공자가 용어 목록 덤프를 지운 조각 수(`Transcript::vocabulary_echo_chunks`, D-43).
+    vocabulary_echo_chunks: u32,
     audio_ms: u64,
     chunks: Vec<EntryChunk>,
 }
@@ -201,6 +203,7 @@ impl Entry {
             sha256_prefix: t.provenance.sha256_prefix.clone(),
             device: t.provenance.device.clone(),
             vocabulary: t.vocabulary.clone(),
+            vocabulary_echo_chunks: t.vocabulary_echo_chunks,
             audio_ms,
             chunks: t
                 .chunks
@@ -246,6 +249,7 @@ impl Entry {
             },
             vocabulary: self.vocabulary,
             failed_attempts: Vec::new(),
+            vocabulary_echo_chunks: self.vocabulary_echo_chunks,
         };
         CachedTranscript {
             transcript,
@@ -304,6 +308,7 @@ mod tests {
             },
             vocabulary: vec!["React".into()],
             failed_attempts: Vec::new(),
+            vocabulary_echo_chunks: 0,
         }
     }
 

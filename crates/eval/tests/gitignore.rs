@@ -84,6 +84,7 @@ fn transcript() -> Transcript {
         provenance: SttProvenance::default(),
         vocabulary: Vec::new(),
         failed_attempts: Vec::new(),
+        vocabulary_echo_chunks: 0,
     }
 }
 

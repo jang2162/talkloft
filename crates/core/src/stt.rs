@@ -68,6 +68,9 @@ pub struct SttResult {
     pub sha256_prefix: Option<String>,
     /// 실제로 처리한 장치(`"gpu"`, `"cpu"`). `device: auto` 에서 GPU 실패 → CPU 재시도를 거쳤으면 `"cpu"`.
     pub device: Option<String>,
+    /// 모델이 요청의 용어 목록을 통째로 받아쓴 것을 제공자가 `text` 에서 지웠는가(D-43). 트레이스
+    /// `stt_params_json` 의 `vocabulary_echo_chunks` 가 이것을 센다.
+    pub vocabulary_echo_removed: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

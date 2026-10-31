@@ -51,6 +51,8 @@ pub struct Transcript {
     pub vocabulary: Vec<String>,
     /// 실패한 시도만 모은 것(폴백 사유 기록용). 성공한 시도는 `chunks` 에 있다.
     pub failed_attempts: Vec<Attempt>,
+    /// 제공자가 용어 목록 덤프를 지운 조각 수([`crate::SttResult::vocabulary_echo_removed`], D-43).
+    pub vocabulary_echo_chunks: u32,
 }
 
 // derive 하면 용어 목록이 평문으로 찍힌다. 필드를 더하면 아래 분해가 컴파일 오류로 알려 준다.
@@ -66,6 +68,7 @@ impl fmt::Debug for Transcript {
             provenance,
             vocabulary,
             failed_attempts,
+            vocabulary_echo_chunks,
         } = self;
         f.debug_struct("Transcript")
             .field("text", text)
@@ -77,6 +80,7 @@ impl fmt::Debug for Transcript {
             .field("provenance", provenance)
             .field("vocabulary_len", &vocabulary.len())
             .field("failed_attempts", failed_attempts)
+            .field("vocabulary_echo_chunks", vocabulary_echo_chunks)
             .finish()
     }
 }
@@ -150,6 +154,7 @@ impl Transcript {
             provenance: SttProvenance::default(),
             vocabulary: Vec::new(),
             failed_attempts: Vec::new(),
+            vocabulary_echo_chunks: 0,
         }
     }
 }
@@ -214,6 +219,7 @@ async fn run(
                     device: result.device,
                 };
                 out.vocabulary = vocabulary;
+                out.vocabulary_echo_chunks += u32::from(result.vocabulary_echo_removed);
             }
             SttOutput::Failed { reason } => {
                 tracing::warn!(

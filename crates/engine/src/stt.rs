@@ -15,7 +15,7 @@ use talkloft_core::{
     async_trait, CancelToken, ProviderError, Sensitive, SttCapabilities, SttProvider, SttRequest,
     SttResult,
 };
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use transcribe_cpp::{Backend, RunOptions};
 
 use crate::catalog::{CatalogModel, ModelFile};
@@ -42,6 +42,8 @@ pub struct EngineResult {
     pub segments: Vec<TimedSegment>,
     /// 이 전사를 실제로 처리한 모델·장치. GPU 실패 뒤 CPU 로 다시 시도했으면 `device` 가 `"cpu"`.
     pub provenance: ModelProvenance,
+    /// 모델이 통째로 받아쓴 용어 목록을 텍스트 앞에서 지웠는가([`strip_vocabulary_echo`], D-43).
+    pub vocabulary_echo_removed: bool,
 }
 
 /// 원본 오디오 기준 밀리초.
@@ -274,6 +276,7 @@ impl TranscribeCppStt {
     ) -> Result<EngineResult, EngineError> {
         let mut run = run_options(request, self.engine_capabilities(), &self.spec.id);
         run.language = model_language(run.language.as_deref(), &self.loaded.capabilities.languages);
+        let sent_vocabulary = run.vocabulary.clone();
         let (transcript, elapsed) = warm_up_then(
             &self.reload_pending,
             &self.spec.id,
@@ -288,21 +291,37 @@ impl TranscribeCppStt {
         )?;
         // 실행 직후에 읽어야 이번 실행의 장치다(다시 시도로 CPU 로 옮겨 갔을 수 있다).
         let provenance = self.provenance();
+        let segments = transcript
+            .segments
+            .into_iter()
+            .map(|s| TimedSegment {
+                t0_ms: s.t0_ms,
+                t1_ms: s.t1_ms,
+                text: Sensitive::new(s.text),
+            })
+            .collect();
+        let output = clean_output(
+            &self.loaded.arch,
+            &transcript.text,
+            segments,
+            &sent_vocabulary,
+        );
+        if output.vocabulary_echo_removed {
+            // 조각마다 생길 수 있는 줄이라 `debug` 다(D-42). 횟수는 트레이스 `vocabulary_echo_chunks` 가 남긴다.
+            debug!(
+                model = %self.spec.id,
+                terms = sent_vocabulary.len(),
+                "removed the vocabulary the model echoed"
+            );
+        }
         Ok(EngineResult {
-            text: Sensitive::new(transcript.text.trim().to_string()),
+            text: output.text,
             language: transcript.language.or_else(|| request.language.clone()),
             elapsed,
             model: self.spec.id.clone(),
-            segments: transcript
-                .segments
-                .into_iter()
-                .map(|s| TimedSegment {
-                    t0_ms: s.t0_ms,
-                    t1_ms: s.t1_ms,
-                    text: Sensitive::new(s.text),
-                })
-                .collect(),
+            segments: output.segments,
             provenance,
+            vocabulary_echo_removed: output.vocabulary_echo_removed,
         })
     }
 
@@ -458,6 +477,7 @@ fn stt_result(result: EngineResult) -> SttResult {
         quant: provenance.quant,
         sha256_prefix: provenance.sha256_prefix,
         device: Some(provenance.device.to_string()),
+        vocabulary_echo_removed: result.vocabulary_echo_removed,
     }
 }
 
@@ -503,7 +523,8 @@ fn provider_error(error: EngineError, sensitive: &[String]) -> ProviderError {
 ///
 /// Whisper 에는 용어 목록을 넘기지 않는다(D-39). transcribe.cpp 는 용어를 ` Glossary: React, …` 로 만들어 앞 문맥
 /// 자리(`<|startofprev|>`)에 넣는데, Whisper 가 그 `Glossary` 를 받아쓰거나 한국어 발화를 다른 언어로 낸다.
-/// 문맥 프롬프트는 그대로 넘긴다.
+/// 문맥 프롬프트는 그대로 넘긴다. Qwen3-ASR 에는 용어를 넘긴다 — 평가에서 용어 정확도 이득이 있었고, 통째로 받아쓴
+/// 용어 목록은 [`strip_vocabulary_echo`] 가 지운다(D-43).
 fn stt_capabilities(arch: &str, vocabulary: bool, context_prompt: bool) -> SttCapabilities {
     SttCapabilities {
         vocabulary: vocabulary && !arch.eq_ignore_ascii_case("whisper"),
@@ -532,6 +553,71 @@ fn model_language(requested: Option<&str>, listed: &[String]) -> Option<String> 
         .find(|tag| primary(tag) == wanted)
         .cloned()
         .or_else(|| Some(requested.to_owned()))
+}
+
+/// 엔진 출력에서 [`EngineResult`] 로 옮길 텍스트·조각.
+struct CleanOutput {
+    text: Sensitive<String>,
+    segments: Vec<TimedSegment>,
+    vocabulary_echo_removed: bool,
+}
+
+/// 엔진 출력을 다듬는다: 앞뒤 공백을 빼고, 이 요청에 실은 용어 목록(`sent_vocabulary`)을 모델이 통째로 받아쓴 것을
+/// 지운다([`strip_vocabulary_echo`], D-43). 조각 시각의 첫 조각도 텍스트와 같게 지운다(덤프는 맨 앞에 붙는다).
+fn clean_output(
+    arch: &str,
+    text: &str,
+    mut segments: Vec<TimedSegment>,
+    sent_vocabulary: &[String],
+) -> CleanOutput {
+    let raw = text.trim();
+    let echo = strip_vocabulary_echo(arch, raw, sent_vocabulary);
+    if let (Some(_), Some(first)) = (echo, segments.first_mut()) {
+        if let Some(rest) = strip_vocabulary_echo(arch, first.text.expose().trim(), sent_vocabulary)
+        {
+            first.text = Sensitive::new(rest.to_owned());
+        }
+    }
+    CleanOutput {
+        text: Sensitive::new(echo.unwrap_or(raw).to_owned()),
+        segments,
+        vocabulary_echo_removed: echo.is_some(),
+    }
+}
+
+/// transcribe.cpp 가 보고하는 Qwen3-ASR 계열 이름.
+const QWEN3_ASR: &str = "qwen3_asr";
+
+/// 덤프 바로 뒤에 와도 덤프로 보는 문장 부호. 덤프와 함께 지운다.
+const ECHO_TRAILING_PUNCTUATION: [char; 6] = ['.', ',', '!', '?', '。', '、'];
+
+/// D-43: Qwen3-ASR 이 받은 용어 목록을 통째로 받아쓴 것을 텍스트 앞에서 지우고 남은 텍스트를 돌려준다(빈 문자열일 수
+/// 있다). 지울 것이 없으면 `None`.
+///
+/// transcribe.cpp 는 Qwen3-ASR 에 용어를 공백 하나로 이어 시스템 메시지에 넣는다(`transcribe-cpp-sys` 0.3.1
+/// `src/arch/qwen3_asr/model.cpp` 의 `encode_system_context`, 빈 용어는 뺀다). 모델이 그 문자열을 받아쓴 발화 앞에
+/// 그대로 내는 일이 있다. 그 문자열과 같은 접두일 때만 지운다: 용어의 순서·철자·대소문자가 같아야 하고, 허용하는
+/// 변형은 앞 공백과 낱말 사이 공백의 개수·종류뿐이다. 덤프 바로 뒤는 끝·공백·[`ECHO_TRAILING_PUNCTUATION`] 이어야
+/// 하고(`Tauri앱` 처럼 붙어 있으면 지우지 않는다), 뒤따르는 공백·문장 부호도 함께 지운다. 일부 용어만 나온 것,
+/// 쉼표로 이은 것, 텍스트 가운데에 나온 것은 지우지 않는다. 다른 계열은 용어를 다른 꼴로 실으므로 보지 않는다.
+fn strip_vocabulary_echo<'a>(arch: &str, text: &'a str, vocabulary: &[String]) -> Option<&'a str> {
+    if !arch.eq_ignore_ascii_case(QWEN3_ASR) {
+        return None;
+    }
+    let mut words = vocabulary.iter().flat_map(|term| term.split_whitespace());
+    let mut rest = text.trim_start().strip_prefix(words.next()?)?;
+    for word in words {
+        let spaced = rest.trim_start();
+        if spaced.len() == rest.len() {
+            return None;
+        }
+        rest = spaced.strip_prefix(word)?;
+    }
+    let boundary = |c: char| c.is_whitespace() || ECHO_TRAILING_PUNCTUATION.contains(&c);
+    match rest.chars().next() {
+        Some(c) if !boundary(c) => None,
+        _ => Some(rest.trim_start_matches(boundary)),
+    }
 }
 
 fn run_options(request: &SttRequest, capabilities: SttCapabilities, model: &str) -> RunOptions {
@@ -975,6 +1061,111 @@ mod tests {
         assert!(!stt_capabilities("qwen3_asr", false, true).vocabulary);
     }
 
+    fn dictionary() -> Vec<String> {
+        ["React", "useEffect", "Kubernetes", "talkloft", "Tauri"]
+            .map(String::from)
+            .to_vec()
+    }
+
+    /// D-43: Qwen3-ASR 이 용어 목록을 엔진이 실은 꼴 그대로(공백으로 이어) 맨 앞에 받아쓴 것만 지운다. 허용하는 변형은
+    /// 앞 공백, 낱말 사이 공백의 개수·종류, 덤프 뒤의 공백·문장 부호뿐이다.
+    #[test]
+    fn a_qwen_vocabulary_echo_is_removed_only_as_the_whole_list_in_front() {
+        let terms = dictionary();
+        let strip = |text| strip_vocabulary_echo("qwen3_asr", text, &terms);
+
+        assert_eq!(
+            strip("React useEffect Kubernetes talkloft Tauri 배포 스크립트 고쳐 줘"),
+            Some("배포 스크립트 고쳐 줘")
+        );
+        assert_eq!(
+            strip("  React  useEffect\tKubernetes\ntalkloft Tauri. 배포"),
+            Some("배포")
+        );
+        assert_eq!(
+            strip("React useEffect Kubernetes talkloft Tauri,배포"),
+            Some("배포")
+        );
+        assert_eq!(strip("React useEffect Kubernetes talkloft Tauri"), Some(""));
+        assert_eq!(
+            strip("React useEffect Kubernetes talkloft Tauri?"),
+            Some("")
+        );
+
+        for text in [
+            "React useEffect Kubernetes talkloft 배포", // 일부만
+            "React, useEffect, Kubernetes, talkloft, Tauri 배포", // 쉼표로 이음
+            "react useeffect kubernetes talkloft tauri 배포", // 대소문자
+            "useEffect React Kubernetes talkloft Tauri 배포", // 순서
+            "ReactuseEffect Kubernetes talkloft Tauri 배포", // 낱말 사이 공백 없음
+            "React useEffect Kubernetes talkloft Tauri앱 배포", // 마지막 용어에 붙은 말
+            "배포 React useEffect Kubernetes talkloft Tauri", // 맨 앞이 아님
+            "React에서 useEffect 쓸 때",
+        ] {
+            assert_eq!(strip(text), None, "{text}");
+        }
+
+        // 다른 계열은 용어를 다른 꼴로 싣는다. 실은 용어가 없으면 지울 것도 없다.
+        let echo = "React useEffect Kubernetes talkloft Tauri 배포";
+        assert_eq!(strip_vocabulary_echo("whisper", echo, &terms), None);
+        assert_eq!(strip_vocabulary_echo("qwen3_asr", echo, &[]), None);
+
+        // 엔진처럼 빈 용어는 빼고, 여러 낱말 용어는 낱말마다 본다.
+        let multi = vec![
+            "React Testing Library".to_owned(),
+            "  ".to_owned(),
+            "Vitest".to_owned(),
+        ];
+        assert_eq!(
+            strip_vocabulary_echo("qwen3_asr", "React Testing Library Vitest 시험", &multi),
+            Some("시험")
+        );
+    }
+
+    /// D-43: 전사 결과의 텍스트와 첫 조각에서 덤프를 지우고 지웠다고 알린다. 이 요청에 용어를 싣지 않았으면
+    /// (`stt.use_vocabulary: false`) 같은 말로 시작해도 그대로 둔다.
+    #[test]
+    fn the_engine_output_loses_the_echo_of_the_vocabulary_it_was_sent() {
+        let terms = dictionary();
+        let segments = || {
+            vec![
+                TimedSegment {
+                    t0_ms: 0,
+                    t1_ms: 0,
+                    text: Sensitive::from(" React useEffect Kubernetes talkloft Tauri 배포 "),
+                },
+                TimedSegment {
+                    t0_ms: 0,
+                    t1_ms: 0,
+                    text: Sensitive::from("다음"),
+                },
+            ]
+        };
+        let text = " React useEffect Kubernetes talkloft Tauri 배포 다음 ";
+
+        let sent = clean_output("qwen3_asr", text, segments(), &terms);
+        assert!(sent.vocabulary_echo_removed);
+        assert_eq!(sent.text.expose(), "배포 다음");
+        assert_eq!(sent.segments[0].text.expose(), "배포");
+        assert_eq!(sent.segments[1].text.expose(), "다음");
+
+        let not_sent = clean_output("qwen3_asr", text, segments(), &[]);
+        assert!(!not_sent.vocabulary_echo_removed);
+        assert_eq!(
+            not_sent.text.expose(),
+            "React useEffect Kubernetes talkloft Tauri 배포 다음"
+        );
+
+        let only_echo = clean_output(
+            "qwen3_asr",
+            "React useEffect Kubernetes talkloft Tauri.",
+            Vec::new(),
+            &terms,
+        );
+        assert!(only_echo.vocabulary_echo_removed);
+        assert_eq!(only_echo.text.expose(), "");
+    }
+
     #[test]
     fn unsupported_fields_are_dropped() {
         let run = run_options(&request(), SttCapabilities::default(), "m");
@@ -1033,6 +1224,7 @@ mod tests {
                 backend: "MTL0".into(),
                 verified: false,
             },
+            vocabulary_echo_removed: false,
         };
         let out = format!("{result:?}");
         assert!(!out.contains("카나리아"), "{out}");

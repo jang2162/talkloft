@@ -21,6 +21,8 @@ use crate::stt::{SttCapabilities, SttProvider, SttRequest, SttResult};
 pub struct Step {
     pub delay: Duration,
     pub result: Result<String, ProviderError>,
+    /// STT 각본 전용: 제공자가 용어 목록 덤프를 지웠다고 알린다(`SttResult::vocabulary_echo_removed`).
+    pub vocabulary_echo_removed: bool,
 }
 
 impl Step {
@@ -28,6 +30,15 @@ impl Step {
         Self {
             delay: Duration::from_millis(delay_ms),
             result: Ok(text.to_owned()),
+            vocabulary_echo_removed: false,
+        }
+    }
+
+    /// 제공자가 받아쓴 텍스트에서 용어 목록 덤프를 지운 STT 결과(D-43). `text` 는 지운 뒤의 텍스트다.
+    pub fn ok_echo_removed(text: &str, delay_ms: u64) -> Self {
+        Self {
+            vocabulary_echo_removed: true,
+            ..Self::ok(text, delay_ms)
         }
     }
 
@@ -35,6 +46,7 @@ impl Step {
         Self {
             delay: Duration::from_millis(delay_ms),
             result: Err(error),
+            vocabulary_echo_removed: false,
         }
     }
 }
@@ -236,6 +248,7 @@ impl SttProvider for FakeStt {
         self.requests.lock().unwrap().push(req);
         let step = self.script.next();
         let delay = step.delay;
+        let vocabulary_echo_removed = step.vocabulary_echo_removed;
         self.token.set(&cancel);
         let text = play(step, &cancel).await?;
         Ok(SttResult {
@@ -247,6 +260,7 @@ impl SttProvider for FakeStt {
             quant: Some("q8_0".to_owned()),
             sha256_prefix: Some("0123456789ab".to_owned()),
             device: Some("gpu".to_owned()),
+            vocabulary_echo_removed,
         })
     }
 }

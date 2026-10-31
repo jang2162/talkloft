@@ -98,6 +98,7 @@ impl SttProvider for CanaryStt {
             quant: None,
             sha256_prefix: None,
             device: None,
+            vocabulary_echo_removed: false,
         })
     }
 }

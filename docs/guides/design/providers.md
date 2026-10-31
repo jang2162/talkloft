@@ -67,6 +67,7 @@ pub struct SttResult {
     pub quant: Option<String>,      // 양자화, 소문자(q8_0)
     pub sha256_prefix: Option<String>, // 검증한 모델 파일 sha256 앞 12자(소문자)
     pub device: Option<String>,     // 실제로 처리한 장치 "gpu" | "cpu"
+    pub vocabulary_echo_removed: bool, // 받아쓴 용어 목록 덤프를 text 에서 지웠는가(D-43)
 }
 
 pub struct SttCapabilities {
@@ -81,6 +82,7 @@ pub struct SttCapabilities {
 - 받아쓴 내용·프롬프트·응답 필드는 `Sensitive<String>`이다(D-24). 제공자 구현만 `expose()`로 꺼낸다.
 - 기능이 없는 모델이면 해당 필드를 버린다(예: 문맥 프롬프트를 받지 않는 모델). 버리는 것은 `SttChain`이 제공자마다 하고(조각마다 `debug` 한 줄), 제공자 구현은 받은 필드를 그대로 쓴다. 모델이 영구히 받지 않는 필드는 `TranscribeCppStt`가 모델을 올릴 때 `info`로 한 번 남긴다(D-42). 체인이 걸렀어야 할 필드가 엔진까지 오면 `warn`이다. 체인 결과(`SttOutput::Provider`)에는 그 제공자에게 실제로 실은 용어 목록이 함께 온다(트레이스용).
 - Whisper 계열(transcribe.cpp 계열 이름 `whisper`)은 엔진이 용어를 받는다고 해도 `TranscribeCppStt`가 `vocabulary`를 거짓으로 알린다. transcribe.cpp가 용어를 ` Glossary: …`로 앞 문맥 자리에 넣어 Whisper가 그 낱말을 받아쓰거나 한국어 발화를 다른 언어로 내기 때문이다(D-39). 문맥 프롬프트는 넘긴다. 다른 계열은 엔진이 알린 그대로다.
+- Qwen3-ASR 계열(`qwen3_asr`)에는 용어 목록을 넘긴다. 평가에서 용어 정확도 이득이 있었다(D-43). transcribe.cpp는 용어를 공백 하나로 이어 시스템 메시지에 넣는데, 모델이 그 문자열을 받아쓴 텍스트 맨 앞에 그대로 내는 일이 있다. `TranscribeCppStt`는 그 요청에 실은 용어가 3개 이상(빈 용어는 세지 않는다)이고 조각 텍스트가 그 용어 목록을 그 꼴 그대로(앞 공백과 낱말 사이 공백의 개수·종류만 달라도 되고, 바로 뒤는 끝·공백·문장 부호) 맨 앞에 담으면 그 부분과 뒤따르는 공백·문장 부호를 지우고 `SttResult::vocabulary_echo_removed`를 참으로 알린다. 지운 뒤 비면 빈 조각이다. 일부 용어만 나온 것과 용어가 2개 이하인 사전의 덤프는 지우지 않는다. 지운 조각마다 `debug` 한 줄을 남기고(D-42), 지운 조각 수는 트레이스 `stt_params_json`의 `vocabulary_echo_chunks`에 남는다. 다음 조각의 문맥 프롬프트는 지운 뒤의 텍스트다.
 - `SttResult`의 `revision`·`quant`·`sha256_prefix`는 카탈로그 모델일 때만 있다(`model_path` 모델은 `None`). `device`는 `device: auto`에서 GPU 실패 → CPU 재시도를 거쳤으면 `cpu`다. 이 값들은 트레이스의 `stt_params_json`에 남는다([모델](models.md) 「기록과 재현」).
 - 2단계의 `OpenAiCompatibleStt`는 `/v1/audio/transcriptions`에 `language`, `prompt`를 그대로 보낸다. 같은 trait이라 오케스트레이터는 바뀌지 않는다.
 - transcribe-cpp의 네이티브 스트리밍(`Stream::feed`)은 스트리밍 전용 모델용이라 쓰지 않는다. Whisper·Qwen3-ASR은 조각 단위 `run`으로 처리한다.

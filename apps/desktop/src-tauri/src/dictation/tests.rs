@@ -223,6 +223,7 @@ impl SttProvider for FakeStt {
             quant: None,
             sha256_prefix: None,
             device: None,
+            vocabulary_echo_removed: false,
         })
     }
 }

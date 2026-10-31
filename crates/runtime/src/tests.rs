@@ -576,6 +576,7 @@ impl talkloft_core::SttProvider for NamedStt {
             quant: None,
             sha256_prefix: None,
             device: None,
+            vocabulary_echo_removed: false,
         })
     }
 }

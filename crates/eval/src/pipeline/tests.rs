@@ -60,6 +60,7 @@ impl SttProvider for FakeStt {
             quant: Some("q8_0".into()),
             sha256_prefix: None,
             device: Some("cpu".into()),
+            vocabulary_echo_removed: false,
         })
     }
 }

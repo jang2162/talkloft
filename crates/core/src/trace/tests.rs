@@ -237,6 +237,35 @@ async fn vocabulary_the_stt_did_not_take_is_recorded_as_none_sent() {
     assert_ne!(sent["vocabulary_hash"], off["vocabulary_hash"]);
 }
 
+/// D-43: 제공자가 용어 목록 덤프를 지운 조각 수가 남는다(내용은 남지 않는다). 다음 조각의 문맥은 지운 뒤의
+/// 텍스트다.
+#[tokio::test(start_paused = true)]
+async fn chunks_whose_vocabulary_echo_was_removed_are_counted() {
+    async fn run(first: Step) -> (serde_json::Value, Vec<Option<String>>) {
+        let audio = FakeAudio::new(&[(500, 0, 500), (500, 500, 1000), (500, 1000, 1500)]);
+        let stt = FakeStt::new("local", vec![first, Step::ok("배포", 200)]);
+        let chain = Arc::new(SttChain::new(vec![ChainEntry::new(
+            Arc::clone(&stt) as Arc<dyn SttProvider>,
+            None,
+        )]));
+        let settings = SttSettings {
+            language: Some("ko".to_owned()),
+            vocabulary: Sensitive::new(vec!["React".to_owned()]),
+        };
+        let session = RecordingSession::start(audio, chain, settings);
+        tokio::time::sleep(ms(3000)).await;
+        let trace = Trace::from_session(session.finish().await, &replacer(), context());
+        (stt_params_json(&trace), stt.context_prompts())
+    }
+
+    let (removed, prompts) = run(Step::ok_echo_removed("스크립트", 200)).await;
+    let (kept, _) = run(Step::ok("스크립트", 200)).await;
+
+    assert_eq!(removed["vocabulary_echo_chunks"], 1);
+    assert_eq!(kept["vocabulary_echo_chunks"], 0);
+    assert_eq!(prompts[1].as_deref(), Some("스크립트"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn llm_cleanup_records_attempts_and_tone_shift() {
     let session = record_session(vec![Step::ok("리액트 고쳤거든요", 100)], &[(500, 0, 500)]).await;

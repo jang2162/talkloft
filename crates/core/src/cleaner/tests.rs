@@ -547,7 +547,7 @@ fn an_answer_instead_of_the_cleaned_question_is_rejected() {
                   그래서 무한 루프가 생길 수 있으니 의존성을 정확히 적어 주세요.";
     let out = check(&c, INPUT, answer);
     assert_eq!(out.report.failure, Some(GuardFailure::LengthRatio));
-    assert!(out.report.length_ratio.unwrap() > 1.3);
+    assert!(out.report.length_ratio.unwrap() > 2.0);
     assert!(out.detail().contains("length_ratio"));
 }
 
@@ -559,15 +559,23 @@ fn a_summary_is_rejected() {
     let out = check(&c, input, "메모리 문제로 파드가 재시작됨.");
     assert_eq!(out.report.failure, Some(GuardFailure::LengthRatio));
     assert!(out.report.length_ratio.unwrap() < 0.5);
-    // CrashLoopBackOff(영어 단어이자 사전 용어, 한 번만 센다), OOMKilled, limit, leak.
-    assert_eq!(out.report.terms_total, 4);
-    assert_eq!(out.report.terms_missing, 4);
+    // 사전 용어 CrashLoopBackOff 하나만 센다. 사전 밖 영어(OOMKilled, limit, leak)는 세지 않는다(D-45).
+    assert_eq!(out.report.terms_total, 1);
+    assert_eq!(out.report.terms_missing, 1);
+}
+
+fn with_vocabulary(vocabulary: &[&str]) -> Cleaner {
+    cleaner(
+        &profile(Some("minimal"), None),
+        &Prompts::default(),
+        &dictionary(vocabulary),
+    )
 }
 
 #[test]
-fn losing_too_many_english_terms_is_rejected() {
-    let c = minimal();
-    // 용어: React, useEffect, deps, array 넷. 하나 빠짐(25%)은 통과, 둘(50%)은 실패.
+fn losing_too_many_vocabulary_terms_is_rejected() {
+    let c = with_vocabulary(&["React", "useEffect", "deps", "array", "Absent"]);
+    // 용어: 입력에 나온 사전 용어 React, useEffect, deps, array 넷. 하나 빠짐(25%)은 통과, 둘(50%)은 실패.
     let input = "React useEffect deps array 확인해";
     let ok = check(&c, input, "React useEffect deps 배열 확인해");
     assert!(ok.report.passed, "{:?}", ok.report);
@@ -575,19 +583,55 @@ fn losing_too_many_english_terms_is_rejected() {
     let bad = check(&c, input, "React 이펙트 디프스 array 확인해");
     assert_eq!(bad.report.failure, Some(GuardFailure::TermLoss));
     assert_eq!(bad.report.term_loss, Some(0.5));
-    // 대소문자만 바뀐 것은 잃은 것이 아니다. 한 글자 단어는 세지 않는다.
+    assert!(bad.detail().contains("term_loss 2/4"), "{}", bad.detail());
+    // 대소문자만 바뀐 것은 잃은 것이 아니다. 입력에서도 대소문자를 무시하고 찾는다.
     let case = check(
         &c,
-        "react a useeffect 확인해 줘",
-        "React a useEffect 확인해 줘.",
+        "react useeffect 확인해 줘",
+        "React useEffect 확인해 줘.",
     );
-    assert!(case.report.passed);
-    assert_eq!(case.report.terms_total, 2);
+    assert!(case.report.passed, "{:?}", case.report);
+    assert_eq!((case.report.terms_total, case.report.terms_missing), (2, 0));
+    // 출력에 부분 문자열로 들어 있으면 남은 것이다(조사가 붙은 「React에서」).
+    let attached = check(&c, "React useEffect 확인해", "React에서 useEffect를 확인해");
+    assert!(attached.report.passed, "{:?}", attached.report);
+    assert_eq!(attached.report.terms_missing, 0);
+}
+
+#[test]
+fn english_words_outside_the_vocabulary_are_not_terms() {
+    // D-45: STT 가 깨뜨린 영어를 LLM 이 바로잡아 원래 낱말이 사라진 것은 정상 정리다.
+    let c = minimal();
+    let out = check(&c, "CURSE Look 상태", "CrashLoopBackOff 상태");
+    assert!(out.report.passed, "{:?}", out.report);
+    assert_eq!((out.report.terms_total, out.report.terms_missing), (0, 0));
+    assert_eq!(out.report.term_loss, None);
+    // 사전 밖 영어를 전부 잃어도 통과다. 비율 검사는 그대로 본다.
+    let out = check(
+        &c,
+        "PNP Winstool ExplainAnalyze vi 테스트 돌려",
+        "pnpm EXPLAIN ANALYZE Vitest 테스트 돌려",
+    );
+    assert!(out.report.passed, "{:?}", out.report);
+    assert_eq!(out.report.terms_total, 0);
+    // 사전이 비어 있으면 용어 보존 검사는 늘 통과다.
+    let empty = cleaner(
+        &profile(None, None),
+        &Prompts::default(),
+        &Dictionary::default(),
+    );
+    let out = check(
+        &empty,
+        "React useEffect deps array",
+        "리액트 유즈이펙트 뎁스 배열",
+    );
+    assert!(out.report.passed, "{:?}", out.report);
+    assert_eq!(out.report.term_loss, None);
 }
 
 #[test]
 fn term_loss_boundary_is_exclusive_at_thirty_percent() {
-    let c = minimal();
+    let c = with_vocabulary(&["aa", "bb", "cc", "dd", "ee", "ff", "gg", "hh", "ii", "jj"]);
     // 열 개 중 세 개(30%) 누락은 통과, 네 개(40%)는 실패.
     let input = "aa bb cc dd ee ff gg hh ii jj 확인";
     let three = check(&c, input, "aa bb cc dd ee ff gg 확인 셋 빠짐");
@@ -595,6 +639,7 @@ fn term_loss_boundary_is_exclusive_at_thirty_percent() {
     assert_eq!(three.report.term_loss, Some(0.3));
     let four = check(&c, input, "aa bb cc dd ee ff 확인 넷 빠짐 x");
     assert_eq!(four.report.failure, Some(GuardFailure::TermLoss));
+    assert_eq!(four.report.term_loss, Some(0.4));
 }
 
 #[test]
@@ -602,32 +647,33 @@ fn vocabulary_terms_in_the_input_count_as_terms() {
     let mut d = dictionary(&["토스페이먼츠", "Absent"]);
     d.vocabulary.push("Kafka".to_owned());
     let c = cleaner(&profile(None, None), &Prompts::default(), &d);
-    // 용어: 토스페이먼츠(사전), API. 입력에 없는 사전 용어(Absent, Kafka)는 세지 않는다.
+    // 용어: 토스페이먼츠(사전) 하나. 입력에 없는 사전 용어(Absent, Kafka)와 사전 밖 영어(API)는 세지 않는다.
     let out = check(
         &c,
         "토스페이먼츠 API 연동 코드 봐 줘",
         "토스 API 연동 코드 봐 줘.",
     );
-    assert_eq!((out.report.terms_total, out.report.terms_missing), (2, 1));
+    assert_eq!((out.report.terms_total, out.report.terms_missing), (1, 1));
     assert_eq!(out.report.failure, Some(GuardFailure::TermLoss));
 }
 
 #[test]
 fn length_ratio_bounds_are_inclusive_per_style() {
-    // 공백을 뺀 글자 수로 잰다. 입력 10글자.
+    // 공백을 뺀 글자 수로 잰다. 입력 10글자. 상한은 세 스타일 모두 2.0이다(D-45).
     let input = "가나다라마바사아자차";
     let cases = [
         ("minimal", 5, true),
         ("minimal", 4, false),
-        ("minimal", 13, true),
-        ("minimal", 14, false),
+        ("minimal", 20, true),
+        ("minimal", 21, false),
         ("casual", 4, true),
         ("casual", 3, false),
-        ("casual", 14, true),
-        ("casual", 15, false),
+        ("casual", 20, true),
+        ("casual", 21, false),
         ("polished", 4, true),
-        ("polished", 18, true),
-        ("polished", 19, false),
+        ("polished", 3, false),
+        ("polished", 20, true),
+        ("polished", 21, false),
     ];
     for (style, out_len, passes) in cases {
         let c = cleaner(
@@ -663,18 +709,18 @@ fn length_ratio_bounds_are_inclusive_per_style() {
 #[test]
 fn thresholds_are_settings_with_design_defaults() {
     let g = GuardSettings::default();
-    assert_eq!((g.minimal.min, g.minimal.max), (0.5, 1.3));
-    assert_eq!((g.casual.min, g.casual.max), (0.4, 1.4));
-    assert_eq!((g.polished.min, g.polished.max), (0.4, 1.8));
+    // D-45 「결정」의 표.
+    assert_eq!((g.minimal.min, g.minimal.max), (0.5, 2.0));
+    assert_eq!((g.casual.min, g.casual.max), (0.4, 2.0));
+    assert_eq!((g.polished.min, g.polished.max), (0.4, 2.0));
     assert_eq!(g.max_term_loss, 0.3);
-    assert_eq!(g.min_term_chars, 2);
 
     let loose = minimal().with_guard(GuardSettings {
         minimal: RatioRange { min: 0.1, max: 5.0 },
         ..GuardSettings::default()
     });
-    let answer =
-        "React에서 useEffect 의존성 배열을 빼먹으면 매번 다시 실행됩니다. 의존성을 적어 주세요.";
+    let answer = "React에서 useEffect의 의존성 배열을 빼먹으면 매 렌더링마다 이펙트가 다시 실행됩니다. \
+                  그래서 무한 루프가 생길 수 있으니 의존성을 정확히 적어 주세요.";
     assert!(check(&loose, INPUT, answer).report.passed);
     assert!(!check(&minimal(), INPUT, answer).report.passed);
 }

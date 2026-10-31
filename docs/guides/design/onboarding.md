@@ -70,7 +70,7 @@ Windows는 별도 권한이 없다. 대신 "마이크 개인정보 설정에서 
 
 | 선택 | 하는 일 |
 | --- | --- |
-| 로컬 서버 | `localhost:11434`(Ollama), `localhost:1234`(LM Studio)를 찾아 보고, 응답하면 모델 목록에서 고르게 함. 없으면 설치 안내 주소(`https://ollama.com/download`, `https://lmstudio.ai`. 앱이 바깥 브라우저를 열지 않아 글로 보인다). macOS 기기 메모리가 24GB(D-46 권장 사양) 미만이면 「메모리가 권장 사양(24GB)보다 작아 다른 앱이 느려질 수 있다」를 함께 보여 주고, 고르는 것은 막지 않음 |
+| 로컬 서버 | `localhost:11434`(Ollama), `localhost:1234`(LM Studio)를 찾아 보고, 응답하면 모델 목록에서 고르게 함. 없으면 설치 안내 링크(`https://ollama.com/download`, `https://lmstudio.ai`. 누르면 기본 브라우저로 연다). macOS 기기 메모리가 24GB(D-46 권장 사양) 미만이면 「메모리가 권장 사양(24GB)보다 작아 다른 앱이 느려질 수 있다」를 함께 보여 주고, 고르는 것은 막지 않음 |
 | API | 제공자(Anthropic, OpenAI, Gemini, OpenAI 호환 주소)를 고르고 키를 입력. 키는 OS 보안 저장소에 저장하고 설정에는 참조만 남김(D-09). 저장 전에 짧은 요청으로 키를 확인 |
 | LLM 없이 | 사전 치환까지만 한다. 나중에 설정 창에서 켤 수 있음 |
 

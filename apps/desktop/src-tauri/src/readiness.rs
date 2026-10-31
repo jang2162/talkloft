@@ -7,7 +7,7 @@ use talkloft_platform::PermissionState;
 
 use crate::model_setup::ModelProblem;
 
-/// 첫 실행 안내 단계(onboarding.md 「단계」 중 1단계 범위: 1~5, 8).
+/// 첫 실행 안내 단계(onboarding.md 「단계」 중 1~6, 8. 7단계 프로필은 로드맵 4단계에서 더한다).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
 )]
@@ -23,17 +23,20 @@ pub enum OnboardingStep {
     Model,
     /// 5. 단축키 연습.
     Practice,
+    /// 6. 정리 방식(LLM). 준비 상태의 할 일은 없다(건너뛰면 지금 체인 그대로).
+    Llm,
     /// 8. 다른 앱에서 해 보기.
     TryElsewhere,
 }
 
 impl OnboardingStep {
-    pub const ALL: [OnboardingStep; 6] = [
+    pub const ALL: [OnboardingStep; 7] = [
         Self::Intro,
         Self::Permissions,
         Self::Microphone,
         Self::Model,
         Self::Practice,
+        Self::Llm,
         Self::TryElsewhere,
     ];
 }

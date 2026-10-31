@@ -168,6 +168,8 @@ pub struct ScreenView {
     pub language: LanguageSetting,
     pub vocabulary: Vec<String>,
     pub replacements: Vec<ReplacementView>,
+    /// 「정리 방식(LLM)」(config.md 「설정 화면: 정리 방식(LLM)」).
+    pub llm: llm::LlmView,
     /// 저장된 설정의 경고(몫·키 경로).
     pub warnings: Vec<String>,
 }
@@ -276,6 +278,7 @@ pub fn screen_view(loaded: &LoadedSettings) -> ScreenView {
                 particles: r.particles,
             })
             .collect(),
+        llm: llm::llm_view(&loaded.set),
         warnings: lines(&loaded.warnings),
     }
 }
@@ -346,6 +349,8 @@ pub enum ScreenField {
     RecordMode,
     InputDevice,
     Language,
+    /// 「정리 방식」의 API 모델(`llm.providers.anthropic-fast.model`).
+    ApiModel,
 }
 
 /// 화면의 칸 하나에서 바꾼 것.
@@ -392,6 +397,22 @@ pub enum ScreenEdit {
     },
     RemoveReplacement {
         pattern: String,
+    },
+    /// 「정리 방식」: 방식 넷 중 하나를 `llm.chain` 으로 쓴다.
+    SetLlmMethod {
+        method: llm::LlmMethod,
+    },
+    /// `llm.providers.anthropic-fast.model`. 비우면 저장하지 않는다.
+    SetApiModel {
+        model: String,
+    },
+    /// `llm.providers.local.base_url`. 「찾기」에서 고른 서버도 이것으로 저장한다.
+    SetLocalBaseUrl {
+        base_url: String,
+    },
+    /// `llm.providers.local.model`.
+    SetLocalModel {
+        model: String,
     },
 }
 
@@ -540,6 +561,7 @@ pub fn change_for(
             ScreenField::RecordMode => remove("hotkeys.record.mode"),
             ScreenField::InputDevice => remove("audio.input_device"),
             ScreenField::Language => remove("stt.language"),
+            ScreenField::ApiModel => set(llm::API_MODEL_KEY, json!(llm::DEFAULT_API_MODEL)),
         },
         ScreenEdit::AddTerm { term } => {
             let term = term.trim();
@@ -576,6 +598,19 @@ pub fn change_for(
             })
         }
         ScreenEdit::RemoveReplacement { pattern } => Change::RemoveReplacement(pattern.clone()),
+        ScreenEdit::SetLlmMethod { method } => set("llm.chain", json!(method.chain())),
+        ScreenEdit::SetApiModel { model } => match llm::model_name(model) {
+            Ok(model) => set(llm::API_MODEL_KEY, json!(model)),
+            Err(message) => return refuse(llm::API_MODEL_KEY, message),
+        },
+        ScreenEdit::SetLocalBaseUrl { base_url } => match llm::base_url(base_url) {
+            Ok(url) => set(llm::LOCAL_BASE_URL_KEY, json!(url)),
+            Err(message) => return refuse(llm::LOCAL_BASE_URL_KEY, message),
+        },
+        ScreenEdit::SetLocalModel { model } => match llm::model_name(model) {
+            Ok(model) => set(llm::LOCAL_MODEL_KEY, json!(model)),
+            Err(message) => return refuse(llm::LOCAL_MODEL_KEY, message),
+        },
     })
 }
 
@@ -1060,5 +1095,6 @@ fn lines(diagnostics: &[Diagnostic]) -> Vec<String> {
 }
 
 pub mod commands;
+pub mod llm;
 #[cfg(test)]
 mod tests;

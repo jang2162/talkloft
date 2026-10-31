@@ -4,6 +4,9 @@ import {
   commands,
   events,
   type InputDevices,
+  type KeyCheck,
+  type LlmView,
+  type LocalServerProbe,
   type ModelDownload,
   type ModelStatus,
   type OnboardingPick,
@@ -14,6 +17,7 @@ import {
   type Readiness,
   type RecordStyle,
   ROUTES,
+  type ScreenView,
 } from "../bindings";
 import { bytes, commandErrorText, keyLabel, modeLabel } from "../format";
 import {
@@ -39,6 +43,7 @@ import {
   practiceTasks,
   previewAfterAsking,
   recordThenAdvance,
+  savePicksInOrder,
   settingsTrip,
   type SettingsTrip,
   singleFlight,
@@ -47,13 +52,23 @@ import {
   stepsToShow,
   withMicRequest,
 } from "./logic";
+import { NotFound } from "./Cleanup";
 import { HotkeyRecorder } from "./HotkeyRecorder";
+import {
+  API_TRANSMISSION_TEXT,
+  foundServers,
+  keyCheckText,
+  llmMethodLabel,
+  LOW_MEMORY_TEXT,
+  lowMemoryWarning,
+} from "./screen";
 import { Badge, ErrorState, go, isMac, Loading, ReadinessList } from "./shared";
 
 /**
- * 첫 실행 안내(onboarding.md 「단계」 중 1단계 범위: 1~5, 8). 모든 단계는 건너뛸 수 있다.
+ * 첫 실행 안내(onboarding.md 「단계」 중 1~6, 8). 모든 단계는 건너뛸 수 있다.
  *
- * 3단계 입력 장치, 4단계 저사양 모델, 5단계 녹음 단축키는 고르는 그 자리에서 쓰기 경로로 저장한다(`saveOnboardingPick`).
+ * 3단계 입력 장치, 4단계 저사양 모델, 5단계 녹음 단축키, 6단계 정리 방식은 고르는 그 자리에서 쓰기 경로로 저장한다
+ * (`saveOnboardingPick`).
  * 「다음」·「건너뛰기」는 진행만 남기고 설정을 쓰지 않는다 — 다시 실행해도 사용자가 이번에 바꾼 항목만 저장된다
  * (onboarding.md 「준비 상태와 다시 실행」).
  */
@@ -165,6 +180,8 @@ function Step({
       return <ModelStep />;
     case "practice":
       return <PracticeStep readiness={readiness} />;
+    case "llm":
+      return <LlmStep />;
     case "try_elsewhere":
       return <TryElsewhereStep readiness={readiness} />;
   }
@@ -185,7 +202,7 @@ function IntroStep() {
         </div>
         <div>
           <dt>나중에 API 로 정리하기를 고르면</dt>
-          <dd>받아쓴 텍스트만 그 회사로 가요. 목소리는 가지 않아요. 지금은 정리를 쓰지 않아요.</dd>
+          <dd>받아쓴 텍스트만 그 회사로 가요. 목소리는 가지 않아요. 정리 방식은 6단계에서 골라요.</dd>
         </div>
       </dl>
     </>
@@ -687,5 +704,234 @@ function TryElsewhereStep({ readiness }: { readiness: Readiness | null }) {
       <h2>남은 할 일</h2>
       <ReadinessList readiness={readiness} />
     </>
+  );
+}
+
+type LlmChoice = "local" | "api" | "none";
+
+/**
+ * 6단계 정리 방식(onboarding.md 「정리 방식(LLM)」): 로컬 서버 → 「로컬만」(주소·모델), API → 「API만」(키), LLM 없이 →
+ * `[]`. 설정 화면 「정리 방식」과 같은 키를 같은 쓰기 경로(`saveOnboardingPick`)로 저장하고, 지금 값과 같으면 쓰지 않는다.
+ * 「API 먼저, 실패하면 로컬」은 설정 화면에서 고른다.
+ */
+function LlmStep() {
+  const [view, setView] = useState<Load<ScreenView>>({ state: "loading" });
+  const read = () => void commands.settingsScreen().then((r) => setView(fromResult(r)));
+  const [below, setBelow] = useState<boolean | null>(null);
+  const [choice, setChoice] = useState<LlmChoice | null>(null);
+  useEffect(() => {
+    read();
+    void commands.llmMemoryBelowRecommended().then((r) => r.status === "ok" && setBelow(r.data));
+  }, []);
+  if (view.state === "loading") return <Loading label="지금 설정을 읽는 중이에요" />;
+  if (view.state === "error") return <ErrorState message={view.message} onRetry={read} />;
+  const llm = view.data.llm;
+  const choices: { value: LlmChoice; label: string; hint: string }[] = [
+    { value: "local", label: "로컬 서버", hint: "Ollama·LM Studio 로 이 컴퓨터 안에서 정리해요." },
+    { value: "api", label: "API (Anthropic)", hint: "받아쓴 텍스트를 Anthropic 으로 보내 정리해요." },
+    { value: "none", label: "LLM 없이", hint: "사전 치환까지만 해요. 나중에 설정 창에서 켤 수 있어요." },
+  ];
+  return (
+    <>
+      <p className="lede">받아쓴 말을 LLM 으로 다듬을지 골라요. 건너뛰면 지금 설정을 그대로 써요.</p>
+      <p className="hint">지금: {llmMethodLabel(llm.method, llm.chain)}</p>
+      <ul className="choices" aria-label="정리 방식">
+        {choices.map((c) => (
+          <li key={c.value}>
+            <label className="check">
+              <input type="radio" name="onboarding-llm" checked={choice === c.value} onChange={() => setChoice(c.value)} />
+              <span>
+                {c.label} <span className="hint">{c.hint}</span>
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      {choice === "local" && <LocalLlmChoice below={below} onSaved={read} />}
+      {choice === "api" && <ApiLlmChoice llm={llm} onSaved={read} />}
+      {choice === "none" && <NoLlmChoice onSaved={read} />}
+      <p className="hint">「API 먼저, 실패하면 로컬」은 설정 창의 「정리 방식」에서 골라요.</p>
+    </>
+  );
+}
+
+function LocalLlmChoice({ below, onSaved }: { below: boolean | null; onSaved: () => void }) {
+  const [probes, setProbes] = useState<LocalServerProbe[] | null>(null);
+  const [finding, setFinding] = useState(false);
+  const [server, setServer] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState<ReturnType<typeof pickResultView> | null>(null);
+  const find = async () => {
+    setFinding(true);
+    setProbes(await commands.findLocalLlmServers());
+    setFinding(false);
+  };
+  const found = probes ? foundServers(probes) : null;
+  const picked = found?.found.find((s) => s.baseUrl === server) ?? null;
+  // 주소 → 모델 → 방식 차례로. 앞이 거부되면 멈춘다.
+  const use = async (baseUrl: string, model: string) => {
+    setSaving(true);
+    const result = await savePicksInOrder(
+      [
+        { kind: "local_llm_server", base_url: baseUrl } as const,
+        { kind: "local_llm_model", model } as const,
+        { kind: "llm_method", method: "local_only" } as const,
+      ],
+      savePick,
+    );
+    setSaved(result);
+    setSaving(false);
+    onSaved();
+  };
+  return (
+    <div className="form">
+      {lowMemoryWarning("local_only", below) && <p className="callout tone-warn">{LOW_MEMORY_TEXT}</p>}
+      <div className="actions">
+        <button type="button" disabled={finding} onClick={() => void find()}>
+          {finding ? "찾는 중" : "로컬 서버 찾기"}
+        </button>
+      </div>
+      {found && !found.none && (
+        <ul className="server-list" aria-label="찾은 로컬 서버">
+          {found.found.map((s) => (
+            <li key={s.baseUrl}>
+              <label className="check">
+                <input type="radio" name="onboarding-server" checked={server === s.baseUrl} onChange={() => setServer(s.baseUrl)} />
+                <span>
+                  {s.name} <code>{s.baseUrl}</code> <span className="hint">모델 {s.models.length}개</span>
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+      {found?.none && <NotFound />}
+      {picked && (
+        <>
+          <h2>모델</h2>
+          {picked.models.length === 0 ? (
+            <p className="hint">이 서버에 받은 모델이 없어요. 모델을 받은 뒤 다시 찾아 보세요.</p>
+          ) : (
+            <ul className="server-list" aria-label="모델">
+              {picked.models.map((m) => (
+                <li key={m}>
+                  <span>{m}</span>
+                  <button type="button" className="secondary" disabled={saving} onClick={() => void use(picked.baseUrl, m)}>
+                    이 모델 쓰기
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+      <PickResult result={saved} />
+    </div>
+  );
+}
+
+function ApiLlmChoice({ llm, onSaved }: { llm: LlmView; onSaved: () => void }) {
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [check, setCheck] = useState<KeyCheck | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<ReturnType<typeof pickResultView> | null>(null);
+  const chooseApi = async () => {
+    setSaved(await savePick({ kind: "llm_method", method: "api_only" }));
+    onSaved();
+  };
+  // 키를 확인한 뒤 결과와 상관없이 넣고(네트워크가 없을 수 있다), 방식을 「API만」으로 저장한다.
+  const storeKey = async (name: string) => {
+    setBusy(true);
+    setError(null);
+    const r = await commands.storeAndCheckApiKey(name, key);
+    if (r.status === "ok") {
+      setCheck(r.data.check);
+      setKey("");
+      await chooseApi();
+    } else setError(commandErrorText(r.error));
+    setBusy(false);
+  };
+  const checked = check ? keyCheckText(check) : null;
+  return (
+    <div className="form">
+      <p className="callout tone-info">{API_TRANSMISSION_TEXT}</p>
+      {!llm.api_defined ? (
+        <p className="callout tone-warn">
+          설정에 <code>anthropic-fast</code> 제공자가 없어 여기서 고를 수 없어요. 「가져오기·내보내기」로 넣어 주세요.
+        </p>
+      ) : (
+        <>
+          <p className="hint">
+            모델 <code>{llm.api_model}</code>. 설정 창의 「정리 방식」에서 바꿀 수 있어요.
+          </p>
+          {llm.api_key && !llm.api_key_env ? (
+            <form
+              className="inline-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (llm.api_key) void storeKey(llm.api_key);
+              }}
+            >
+              <input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                aria-label="Anthropic API 키"
+                placeholder="키 붙여넣기"
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+              />
+              <button type="submit" disabled={busy || !key.trim()}>
+                {busy ? "확인하는 중" : "키 저장하고 확인"}
+              </button>
+            </form>
+          ) : (
+            <>
+              <p className="hint">
+                {llm.api_key
+                  ? `키는 환경 변수 ${llm.api_key} 에서 읽어요.`
+                  : "이 제공자는 키를 참조하지 않아요."}
+              </p>
+              <div className="actions">
+                <button type="button" onClick={() => void chooseApi()}>
+                  API만 쓰기
+                </button>
+              </div>
+            </>
+          )}
+          <p className="hint">키는 OS 보안 저장소에만 넣고, 설정에는 참조(keychain:{llm.api_key ?? "이름"})만 남아요.</p>
+        </>
+      )}
+      {checked && (
+        <p className={`tone-text tone-${checked.tone}`} role="status">
+          {checked.text}
+        </p>
+      )}
+      {error && <ErrorState message={error} />}
+      <PickResult result={saved} />
+    </div>
+  );
+}
+
+function NoLlmChoice({ onSaved }: { onSaved: () => void }) {
+  const [saved, setSaved] = useState<ReturnType<typeof pickResultView> | null>(null);
+  return (
+    <div className="form">
+      <div className="actions">
+        <button
+          type="button"
+          onClick={() =>
+            void savePick({ kind: "llm_method", method: "no_llm" }).then((r) => {
+              setSaved(r);
+              onSaved();
+            })
+          }
+        >
+          LLM 없이 쓰기
+        </button>
+      </div>
+      <PickResult result={saved} />
+    </div>
   );
 }

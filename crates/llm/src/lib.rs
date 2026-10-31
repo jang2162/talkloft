@@ -13,6 +13,7 @@
 
 mod anthropic;
 mod http;
+mod models;
 mod openai;
 mod sampling;
 
@@ -22,6 +23,7 @@ use talkloft_config::config_file::{LlmProviderConfig, LlmProviderType};
 use talkloft_core::LlmProvider;
 
 pub use anthropic::AnthropicLlm;
+pub use models::{ListModelsError, check_base_url, list_models};
 pub use openai::OpenAiCompatibleLlm;
 // 키를 넘기는 쪽(runtime)이 같은 판의 비밀 값 타입을 쓰도록 다시 내보낸다.
 pub use secrecy::SecretString;

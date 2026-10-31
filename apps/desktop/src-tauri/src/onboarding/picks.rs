@@ -1,4 +1,4 @@
-//! 첫 실행 안내에서 고른 값을 설정 DB에 저장한다(onboarding.md 「단계」 3·4·5단계). 저장은 설정 화면과 같은
+//! 첫 실행 안내에서 고른 값을 설정 DB에 저장한다(onboarding.md 「단계」 3·4·5·6단계). 저장은 설정 화면과 같은
 //! 쓰기 경로의 「첫 실행 안내」 길(`Edit::Onboarding`)이다(config.md 「쓰기 경로」).
 //!
 //! 고른 값이 지금 값과 같으면 쓰지 않는다. 「설정 도우미 다시 실행」은 이번에 바꾼 항목만 저장한다(onboarding.md
@@ -17,6 +17,7 @@ use talkloft_runtime::{SettingsWriteError, SettingsWritten};
 use crate::commands::CommandError;
 use crate::model_setup;
 use crate::settings_screen::FieldError;
+use crate::settings_screen::llm::{self, LlmMethod};
 
 /// 안내에서 고른 값.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Type)]
@@ -28,6 +29,13 @@ pub enum OnboardingPick {
     LowSpecModel,
     /// 5단계: 바꾼 녹음 단축키(handy-keys 표기). 방식(`hotkeys.record.mode`)은 그대로 둔다.
     RecordKeys { keys: String },
+    /// 6단계: 정리 방식. 로컬 서버는 「로컬만」, API 는 「API만」, LLM 없이는 `[]`(onboarding.md 「정리 방식(LLM)」).
+    /// 설정 화면의 방식 칸과 같은 키(`llm.chain`)다.
+    LlmMethod { method: LlmMethod },
+    /// 6단계 로컬 서버: 「찾기」에서 고른 서버 주소(`llm.providers.local.base_url`).
+    LocalLlmServer { base_url: String },
+    /// 6단계 로컬 서버: 그 서버의 모델 목록에서 고른 모델(`llm.providers.local.model`).
+    LocalLlmModel { model: String },
 }
 
 /// 저장 결과. 화면이 고른 칸 옆에 보인다.
@@ -130,7 +138,42 @@ pub fn decide(
                 })
             }
         }
+        OnboardingPick::LlmMethod { method } => {
+            let chain = method.chain();
+            if config.llm.chain == chain {
+                Decision::Unchanged
+            } else {
+                Decision::Write(set_key("llm.chain", chain.into()))
+            }
+        }
+        OnboardingPick::LocalLlmServer { base_url } => {
+            let local = config.llm.providers.get(llm::LOCAL_PROVIDER);
+            match llm::base_url(base_url) {
+                Err(reason) => {
+                    Decision::Refuse(FieldError::config(llm::LOCAL_BASE_URL_KEY, reason))
+                }
+                Ok(url) if local.and_then(|p| p.base_url.as_deref()) == Some(url.as_str()) => {
+                    Decision::Unchanged
+                }
+                Ok(url) => Decision::Write(set_key(llm::LOCAL_BASE_URL_KEY, url.into())),
+            }
+        }
+        OnboardingPick::LocalLlmModel { model } => {
+            let local = config.llm.providers.get(llm::LOCAL_PROVIDER);
+            match llm::model_name(model) {
+                Err(reason) => Decision::Refuse(FieldError::config(llm::LOCAL_MODEL_KEY, reason)),
+                Ok(model) if local.is_some_and(|p| p.model == model) => Decision::Unchanged,
+                Ok(model) => Decision::Write(set_key(llm::LOCAL_MODEL_KEY, model.into())),
+            }
+        }
     })
+}
+
+fn set_key(dotted: &str, value: serde_json::Value) -> Change {
+    Change::SetKey {
+        path: KeyPath::parse(dotted),
+        value,
+    }
 }
 
 /// 고른 값을 쓰기 경로로 저장한다. `current` 는 지금 저장된 설정(`Runtime::stored_settings`), `write` 는 쓰기 경로
@@ -599,6 +642,117 @@ mod tests {
             panic!("{outcome:?}");
         };
         assert_eq!(errors[0].path, "stt.providers.local.quant", "{errors:?}");
+        assert!(stored(&runtime) == before);
+    }
+
+    // --- 6단계 정리 방식(LLM) (onboarding.md 「정리 방식(LLM)」) -------------------------------------------
+
+    fn method(method: LlmMethod) -> OnboardingPick {
+        OnboardingPick::LlmMethod { method }
+    }
+
+    /// 로컬 서버 → 「로컬만」(주소·모델), API → 「API만」, LLM 없이 → `[]`. 각 고르기는 설정 화면과 같은 키 하나만 쓴다.
+    #[test]
+    fn step_six_writes_the_same_keys_as_the_settings_screen() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = start(dir.path());
+
+        let before = stored(&runtime);
+        let outcome = pick(
+            &runtime,
+            OnboardingPick::LocalLlmServer {
+                base_url: "http://localhost:1234/v1".into(),
+            },
+        );
+        assert_eq!(outcome, PickOutcome::Saved);
+        let after = stored(&runtime);
+        assert_eq!(
+            only_changed(&before, &after, &["llm.providers.local.base_url"]),
+            [Some(json!("http://localhost:1234/v1"))]
+        );
+
+        let before = after;
+        let outcome = pick(
+            &runtime,
+            OnboardingPick::LocalLlmModel {
+                model: "qwen3:8b".into(),
+            },
+        );
+        assert_eq!(outcome, PickOutcome::Saved);
+        let after = stored(&runtime);
+        assert_eq!(
+            only_changed(&before, &after, &["llm.providers.local.model"]),
+            [Some(json!("qwen3:8b"))]
+        );
+
+        for (m, chain) in [
+            (LlmMethod::LocalOnly, json!(["local"])),
+            (LlmMethod::ApiOnly, json!(["anthropic-fast"])),
+            (LlmMethod::NoLlm, json!([])),
+        ] {
+            let before = stored(&runtime);
+            assert_eq!(pick(&runtime, method(m)), PickOutcome::Saved, "{m:?}");
+            let after = stored(&runtime);
+            assert_eq!(only_changed(&before, &after, &["llm.chain"]), [Some(chain)]);
+            assert_eq!(runtime.assembly().config().config.llm.chain, m.chain());
+        }
+        // 안내의 쓰기는 변경 기록을 남기지 않는다.
+        assert!(runtime.settings_changes(10).unwrap().is_empty());
+    }
+
+    /// 「설정 도우미 다시 실행」: 지금 값과 같은 방식·주소·모델은 쓰지 않는다.
+    #[test]
+    fn step_six_writes_nothing_when_the_pick_is_the_current_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = start(dir.path());
+        let before = stored(&runtime);
+        for p in [
+            // 새 설정 DB의 체인은 「API 먼저」다.
+            method(LlmMethod::ApiThenLocal),
+            OnboardingPick::LocalLlmServer {
+                base_url: " http://localhost:11434/v1 ".into(),
+            },
+            OnboardingPick::LocalLlmModel {
+                model: "gemma4:e4b".into(),
+            },
+        ] {
+            assert_eq!(pick(&runtime, p.clone()), PickOutcome::Unchanged, "{p:?}");
+        }
+        assert!(stored(&runtime) == before);
+
+        assert_eq!(
+            pick(&runtime, method(LlmMethod::LocalOnly)),
+            PickOutcome::Saved
+        );
+        assert_eq!(
+            pick(&runtime, method(LlmMethod::LocalOnly)),
+            PickOutcome::Unchanged
+        );
+    }
+
+    #[test]
+    fn step_six_refuses_an_unusable_address_or_empty_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = start(dir.path());
+        let before = stored(&runtime);
+        for (p, key) in [
+            (
+                OnboardingPick::LocalLlmServer {
+                    base_url: "localhost:11434".into(),
+                },
+                "llm.providers.local.base_url",
+            ),
+            (
+                OnboardingPick::LocalLlmModel { model: " ".into() },
+                "llm.providers.local.model",
+            ),
+        ] {
+            let outcome = pick(&runtime, p);
+            let PickOutcome::Rejected { errors } = &outcome else {
+                panic!("{outcome:?}");
+            };
+            assert_eq!(errors[0].path, key);
+        }
         assert!(stored(&runtime) == before);
     }
 

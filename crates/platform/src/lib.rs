@@ -6,6 +6,7 @@
 //!
 //! Handy에서 가져온 코드(`paste/`, `secure_input.rs`)의 출처와 바꾼 점은 `UPSTREAM.md`에 있다.
 
+pub mod apps;
 #[cfg(target_os = "macos")]
 mod ax;
 pub mod caret;
@@ -17,6 +18,7 @@ pub mod paste;
 pub mod permissions;
 pub mod secure_input;
 
+pub use apps::{installed_apps, InstalledApp};
 pub use caret::{place_near_caret, Caret, CaretProbe, Screen, ScreenRect, SystemCaret};
 pub use focus::{FocusError, FocusProbe, FocusedApp, SystemFocus, WindowTitle};
 pub use hotkey::{

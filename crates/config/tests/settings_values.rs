@@ -566,3 +566,475 @@ fn hotkey_binding_edit_does_not_read_a_same_named_root_key_when_the_parent_is_mi
         .unwrap_err();
     assert!(matches!(error, EditError::NotAMap { .. }), "{error:?}");
 }
+
+// --- 프로필 편집 (설정 화면 「프로필」, D-49) ------------------------------------------
+
+fn profile<'a>(settings: &'a Settings, id: &str) -> &'a serde_json::Map<String, Value> {
+    &settings
+        .profiles
+        .items
+        .iter()
+        .find(|e| e.key == id)
+        .unwrap_or_else(|| panic!("no profile {id}"))
+        .body
+}
+
+fn ids(settings: &Settings) -> Vec<&str> {
+    settings
+        .profiles
+        .items
+        .iter()
+        .map(|e| e.key.as_str())
+        .collect()
+}
+
+/// 칸 하나는 그 프로필 본문의 키 하나만 바꾼다. 지우면 비게 된 부모 맵도 지운다. 다른 프로필은 그대로다.
+#[test]
+fn profile_keys_are_set_and_removed_inside_one_profile() {
+    let settings = initial_settings(Platform::MacOs);
+    let next = apply(
+        &settings,
+        Change::SetProfileKey {
+            id: "messenger".into(),
+            path: KeyPath::parse("output.press_enter"),
+            value: json!(true),
+        },
+    );
+    assert_eq!(
+        profile(&next, "messenger")["output"],
+        json!({ "press_enter": true })
+    );
+    assert_eq!(
+        profile(&next, "messenger")["llm"],
+        json!({ "style": "casual" })
+    );
+    assert!(profile(&next, "document") == profile(&settings, "document"));
+    assert!(
+        read(&next)
+            .profiles
+            .get("messenger")
+            .unwrap()
+            .output
+            .press_enter
+    );
+
+    let removed = apply(
+        &next,
+        Change::RemoveProfileKey {
+            id: "messenger".into(),
+            path: KeyPath::parse("output.press_enter"),
+        },
+    );
+    assert!(!profile(&removed, "messenger").contains_key("output"));
+    assert!(removed == settings);
+
+    // 없는 프로필은 바꾸지 않고 오류다. 값은 그대로다.
+    let mut copy = settings.clone();
+    let error = copy
+        .apply(&Change::SetProfileKey {
+            id: "nope".into(),
+            path: KeyPath::parse("enabled"),
+            value: json!(false),
+        })
+        .unwrap_err();
+    assert_eq!(error, EditError::NoProfile);
+    assert!(!error.to_string().contains("nope"), "{error}");
+    assert!(copy == settings);
+}
+
+/// 프로필 전용 단축키도 녹음 단축키와 같은 규칙: 저장된 꼴이 맵이면 그 안의 것만, 아니면 맵으로 바꿔 쓴다.
+#[test]
+fn profile_hotkey_keeps_the_other_half() {
+    let settings = initial_settings(Platform::MacOs);
+    let next = apply(
+        &settings,
+        Change::SetProfileHotkey {
+            id: "ai_coding".into(),
+            keys: Some(json!("ctrl+alt+k")),
+            mode: None,
+        },
+    );
+    assert_eq!(
+        profile(&next, "ai_coding")["hotkey"],
+        json!({ "keys": "ctrl+alt+k", "mode": "hybrid" })
+    );
+    let next = apply(
+        &settings,
+        Change::SetProfileHotkey {
+            id: "messenger".into(),
+            keys: None,
+            mode: Some(json!("toggle")),
+        },
+    );
+    assert_eq!(
+        profile(&next, "messenger")["hotkey"],
+        json!({ "mode": "toggle" })
+    );
+    let next = apply(
+        &next,
+        Change::SetProfileHotkey {
+            id: "messenger".into(),
+            keys: Some(json!("f13")),
+            mode: None,
+        },
+    );
+    assert_eq!(
+        profile(&next, "messenger")["hotkey"],
+        json!({ "keys": "f13", "mode": "toggle" })
+    );
+}
+
+/// 새로 만들기는 끝에 더하고 같은 `id` 는 덮어쓰지 않는다. 지우기는 `default` 가 그 프로필이면 함께 지운다.
+#[test]
+fn profiles_are_added_removed_and_moved_by_id() {
+    let settings = initial_settings(Platform::MacOs);
+    let added = apply(
+        &settings,
+        Change::AddProfile(entry("slack", json!({ "name": "슬랙" }))),
+    );
+    assert_eq!(ids(&added), ["ai_coding", "messenger", "document", "slack"]);
+
+    let mut copy = added.clone();
+    assert_eq!(
+        copy.apply(&Change::AddProfile(entry("slack", json!({})))),
+        Err(EditError::ProfileExists)
+    );
+    assert!(copy == added);
+
+    // 기본 프로필(messenger)을 지우면 `default` 도 같이 지운다.
+    assert_eq!(added.profiles.document["default"], json!("messenger"));
+    let removed = apply(&added, Change::RemoveProfile("messenger".into()));
+    assert_eq!(ids(&removed), ["ai_coding", "document", "slack"]);
+    assert!(!removed.profiles.document.contains_key("default"));
+    // 기본이 아닌 프로필을 지우면 `default` 는 그대로다.
+    let removed = apply(&added, Change::RemoveProfile("document".into()));
+    assert_eq!(removed.profiles.document["default"], json!("messenger"));
+
+    let up = apply(
+        &added,
+        Change::MoveProfile {
+            id: "document".into(),
+            up: true,
+        },
+    );
+    assert_eq!(ids(&up), ["ai_coding", "document", "messenger", "slack"]);
+    let down = apply(
+        &added,
+        Change::MoveProfile {
+            id: "ai_coding".into(),
+            up: false,
+        },
+    );
+    assert_eq!(ids(&down), ["messenger", "ai_coding", "document", "slack"]);
+    // 끝에서는 그대로다.
+    for (id, up) in [("ai_coding", true), ("slack", false)] {
+        let same = apply(&added, Change::MoveProfile { id: id.into(), up });
+        assert!(same == added, "{id} {up}");
+    }
+
+    let defaulted = apply(&added, Change::SetDefaultProfile(Some("slack".into())));
+    assert_eq!(defaulted.profiles.document["default"], json!("slack"));
+    let cleared = apply(&defaulted, Change::SetDefaultProfile(None));
+    assert!(!cleared.profiles.document.contains_key("default"));
+}
+
+fn stt_providers(settings: &Settings) -> &serde_json::Map<String, Value> {
+    settings.config["stt"]["providers"].as_object().unwrap()
+}
+
+/// 화면처럼 `profile_model_quant` 로 양자화를 정해 고른다.
+fn pick_model(settings: &Settings, id: &str, model: &str) -> Settings {
+    pick_model_with(settings, id, model, settings.profile_model_quant())
+}
+
+fn pick_model_with(settings: &Settings, id: &str, model: &str, quant: Option<String>) -> Settings {
+    apply(
+        settings,
+        Change::SetProfileSttModel {
+            id: id.into(),
+            model: model.into(),
+            quant,
+        },
+    )
+}
+
+/// 새 제공자에 쓸 양자화: `stt.default` 가 카탈로그 모델이면 그 `quant`, 파일(`model_path`)이면 남은 `quant` 가
+/// 있어도 `None`(카탈로그 기본). 만드는 제공자는 실은 양자화를 쓴다 — 화면이 검사한 값과 갈리지 않는다.
+#[test]
+fn the_quant_for_a_new_profile_provider_ignores_a_file_providers_quant() {
+    let settings = initial_settings(Platform::MacOs);
+    assert_eq!(settings.profile_model_quant().as_deref(), Some("q8_0"));
+
+    let mut file = settings.clone();
+    let local = file.config["stt"]["providers"]["local"]
+        .as_object_mut()
+        .unwrap();
+    local.remove("model");
+    local.insert("model_path".into(), json!("/m/mine.gguf"));
+    local.insert("quant".into(), json!("BF16"));
+    assert_eq!(file.profile_model_quant(), None);
+    let created = pick_model(&file, "messenger", "whisper-small");
+    assert_eq!(
+        stt_providers(&created)["local-whisper-small"],
+        json!({ "type": "transcribe_cpp", "model": "whisper-small", "device": "auto" })
+    );
+
+    let mut bare = settings.clone();
+    bare.config["stt"]["providers"]["local"]
+        .as_object_mut()
+        .unwrap()
+        .remove("quant");
+    assert_eq!(bare.profile_model_quant(), None);
+}
+
+/// 양자화는 `Option` 끼리 비교한다: 한쪽만 적었으면 같은 제공자로 치지 않는다(카탈로그 기본으로 풀지 않는다).
+#[test]
+fn a_provider_is_reused_only_when_both_quants_are_absent_or_equal() {
+    let settings = initial_settings(Platform::MacOs);
+    // local-whisper 는 q8_0 이다. 양자화 없이 고르면 다시 쓰지 않는다.
+    let unset = pick_model_with(&settings, "messenger", "whisper-large-v3-turbo", None);
+    assert_eq!(
+        profile(&unset, "messenger")["stt"]["provider"],
+        json!("local-whisper-large-v3-turbo")
+    );
+    assert!(
+        stt_providers(&unset)["local-whisper-large-v3-turbo"]
+            .get("quant")
+            .is_none()
+    );
+    // 양자화를 적지 않은 제공자는 양자화를 적어 고를 때 다시 쓰지 않고, 적지 않고 고를 때 다시 쓴다.
+    let mut bare = settings.clone();
+    bare.config["stt"]["providers"]["mine"] =
+        json!({ "type": "transcribe_cpp", "model": "whisper-small" });
+    let quanted = pick_model_with(&bare, "messenger", "whisper-small", Some("Q8_0".into()));
+    assert_eq!(
+        profile(&quanted, "messenger")["stt"]["provider"],
+        json!("local-whisper-small")
+    );
+    let reused = pick_model_with(&bare, "messenger", "whisper-small", None);
+    assert_eq!(
+        profile(&reused, "messenger")["stt"]["provider"],
+        json!("mine")
+    );
+}
+
+/// 프로필 목록 키에 값 하나를 더하고 뺀다: 이미 있으면·없으면 그대로, 다른 항목은 지키고, 비면 키와 빈 `match` 를
+/// 지운다. 목록이 아닌 값에는 얹지 않는다.
+#[test]
+fn profile_list_items_are_added_and_removed_by_value() {
+    let settings = initial_settings(Platform::MacOs);
+    let path = || KeyPath::parse("match.macos_bundle");
+    let add = |s: &Settings, value: &str| {
+        apply(
+            s,
+            Change::AddProfileListItem {
+                id: "document".into(),
+                path: path(),
+                value: value.into(),
+            },
+        )
+    };
+    let remove = |s: &Settings, value: &str| {
+        apply(
+            s,
+            Change::RemoveProfileListItem {
+                id: "document".into(),
+                path: path(),
+                value: value.into(),
+            },
+        )
+    };
+    let added = add(&settings, "com.microsoft.Word");
+    assert_eq!(
+        profile(&added, "document")["match"]["macos_bundle"],
+        json!(["com.apple.mail", "com.microsoft.Word"])
+    );
+    assert!(
+        add(&added, "com.microsoft.Word") == added,
+        "이미 있으면 그대로"
+    );
+    assert!(remove(&added, "com.nope") == added, "없으면 그대로");
+    let one = remove(&added, "com.apple.mail");
+    assert_eq!(
+        profile(&one, "document")["match"]["macos_bundle"],
+        json!(["com.microsoft.Word"])
+    );
+
+    // 비게 되면 키를 지운다. 다른 키가 남은 `match` 는 남는다.
+    let empty = remove(&one, "com.microsoft.Word");
+    let m = &profile(&empty, "document")["match"];
+    assert!(m.get("macos_bundle").is_none(), "{m}");
+    assert_eq!(m["windows_exe"], json!(["OUTLOOK.EXE"]));
+    // `match` 가 그 목록 하나뿐이면 `match` 도 지운다. 없는 목록에 더하면 만든다.
+    let mut only = settings.clone();
+    only.profiles
+        .items
+        .iter_mut()
+        .find(|e| e.key == "document")
+        .unwrap()
+        .body
+        .insert("match".into(), json!({ "macos_bundle": ["a.b"] }));
+    let gone = remove(&only, "a.b");
+    assert!(!profile(&gone, "document").contains_key("match"));
+    let back = add(&gone, "a.b");
+    assert_eq!(
+        profile(&back, "document")["match"],
+        json!({ "macos_bundle": ["a.b"] })
+    );
+
+    let mut copy = settings.clone();
+    assert_eq!(
+        copy.apply(&Change::AddProfileListItem {
+            id: "document".into(),
+            path: KeyPath::parse("match"),
+            value: "x".into(),
+        }),
+        Err(EditError::NotAList {
+            path: KeyPath::parse("match")
+        })
+    );
+    assert_eq!(
+        copy.apply(&Change::RemoveProfileListItem {
+            id: "nope".into(),
+            path: path(),
+            value: "x".into(),
+        }),
+        Err(EditError::NoProfile)
+    );
+    assert!(copy == settings);
+}
+
+/// D-49: 같은 모델·양자화의 로컬 제공자가 있으면 그것을 쓰고(대소문자 무시), 없으면 `local-<ID 소문자>` 를 `stt.default`
+/// 의 `quant`·`device` 로 만들어 같은 쓰기에서 가리킨다. 겹치면 `-2`. 쓰지 않게 된 제공자는 지우지 않는다.
+#[test]
+fn profile_stt_model_reuses_or_creates_a_local_provider() {
+    let settings = initial_settings(Platform::MacOs);
+    // 기본 YAML 의 local-whisper(whisper-large-v3-turbo, q8_0)를 다시 쓴다.
+    let reused = pick_model(&settings, "messenger", "Whisper-Large-V3-Turbo");
+    assert_eq!(
+        profile(&reused, "messenger")["stt"],
+        json!({ "provider": "local-whisper" })
+    );
+    assert!(stt_providers(&reused) == stt_providers(&settings));
+    // stt.default 와 같은 모델은 stt.default 제공자다.
+    let same = pick_model(&settings, "messenger", "qwen3-asr-1.7b");
+    assert_eq!(
+        profile(&same, "messenger")["stt"]["provider"],
+        json!("local")
+    );
+
+    // 없으면 만든다: stt.default(local)의 quant·device 를 옮긴다(timeout_ms 등 다른 필드는 옮기지 않는다).
+    let mut base = settings.clone();
+    base.config["stt"]["providers"]["local"]["timeout_ms"] = json!(30000);
+    let created = pick_model(&base, "messenger", "Whisper-Small");
+    assert_eq!(
+        stt_providers(&created)["local-whisper-small"],
+        json!({ "type": "transcribe_cpp", "model": "Whisper-Small", "quant": "q8_0", "device": "auto" })
+    );
+    assert_eq!(
+        profile(&created, "messenger")["stt"]["provider"],
+        json!("local-whisper-small")
+    );
+    let read_back = read(&created);
+    assert_eq!(
+        read_back
+            .profiles
+            .get("messenger")
+            .unwrap()
+            .stt
+            .provider
+            .as_deref(),
+        Some("local-whisper-small")
+    );
+
+    // 다른 프로필이 같은 모델을 고르면 만든 것을 다시 쓴다(제공자가 늘지 않는다).
+    let again = pick_model(&created, "document", "whisper-small");
+    assert_eq!(stt_providers(&again).len(), stt_providers(&created).len());
+    assert_eq!(
+        profile(&again, "document")["stt"]["provider"],
+        json!("local-whisper-small")
+    );
+
+    // 이름이 이미 있지만 다른 것(양자화가 다름)이면 -2 를 붙인다.
+    let mut taken = settings.clone();
+    taken.config["stt"]["providers"]["local-whisper-small"] =
+        json!({ "type": "transcribe_cpp", "model": "whisper-small", "quant": "f16" });
+    let numbered = pick_model(&taken, "messenger", "whisper-small");
+    assert!(stt_providers(&numbered).contains_key("local-whisper-small-2"));
+    assert_eq!(
+        stt_providers(&numbered)["local-whisper-small"]["quant"],
+        json!("f16")
+    );
+    // 파일(model_path)로 쓰는 제공자는 같은 모델로 치지 않는다.
+    let mut file = settings.clone();
+    file.config["stt"]["providers"]["mine"] =
+        json!({ "type": "transcribe_cpp", "model_path": "/m/whisper-small.gguf" });
+    let created = pick_model(&file, "messenger", "whisper-small");
+    assert_eq!(
+        profile(&created, "messenger")["stt"]["provider"],
+        json!("local-whisper-small")
+    );
+
+    // 다른 모델로 바꾸거나 「기본 모델 따름」(키 지우기)으로 돌아가도 만든 제공자는 남는다.
+    let back = apply(
+        &again,
+        Change::RemoveProfileKey {
+            id: "messenger".into(),
+            path: KeyPath::parse("stt.provider"),
+        },
+    );
+    assert!(stt_providers(&back).contains_key("local-whisper-small"));
+    assert!(!profile(&back, "messenger").contains_key("stt"));
+
+    // 없는 프로필이면 기기 설정도 바꾸지 않는다.
+    let mut copy = settings.clone();
+    assert_eq!(
+        copy.apply(&Change::SetProfileSttModel {
+            id: "nope".into(),
+            model: "whisper-small".into(),
+            quant: None,
+        }),
+        Err(EditError::NoProfile)
+    );
+    assert!(copy == settings);
+}
+
+/// 여럿을 한 번에: 모두 얹히거나, 하나라도 실패하면 아무것도 얹히지 않는다.
+#[test]
+fn a_batch_applies_all_or_nothing() {
+    let settings = initial_settings(Platform::MacOs);
+    let both = apply(
+        &settings,
+        Change::Batch(vec![
+            Change::RemoveProfileKey {
+                id: "ai_coding".into(),
+                path: KeyPath::parse("llm.chain"),
+            },
+            Change::RemoveProfileKey {
+                id: "ai_coding".into(),
+                path: KeyPath::parse("llm.enabled"),
+            },
+        ]),
+    );
+    let llm = &profile(&both, "ai_coding")["llm"];
+    assert!(
+        llm.get("chain").is_none() && llm.get("enabled").is_none(),
+        "{llm}"
+    );
+
+    let mut copy = settings.clone();
+    let error = copy
+        .apply(&Change::Batch(vec![
+            Change::RemoveProfileKey {
+                id: "ai_coding".into(),
+                path: KeyPath::parse("llm.chain"),
+            },
+            Change::RemoveProfileKey {
+                id: "nope".into(),
+                path: KeyPath::parse("llm.enabled"),
+            },
+        ]))
+        .unwrap_err();
+    assert_eq!(error, EditError::NoProfile);
+    assert!(copy == settings);
+}

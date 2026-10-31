@@ -59,6 +59,65 @@ pub enum Change {
         profiles: Option<ProfilesValue>,
         dictionary: Option<DictionaryValue>,
     },
+    /// 프로필 하나의 본문 안 키를 정한다(`path`는 본문 기준: `llm.style`). 설정 화면 「프로필」(D-49)의 칸 하나다.
+    SetProfileKey {
+        id: String,
+        path: KeyPath,
+        value: Value,
+    },
+    /// 프로필 하나의 본문 안 키를 지운다. 비게 된 부모 맵도 지운다(「기본 따름」, 빈 추가 지시문).
+    RemoveProfileKey {
+        id: String,
+        path: KeyPath,
+    },
+    /// 프로필 전용 단축키(`hotkey`)의 키·방식 중 준 것만 정한다. 규칙은 [`Change::SetHotkeyBinding`]과 같다.
+    SetProfileHotkey {
+        id: String,
+        keys: Option<Value>,
+        mode: Option<Value>,
+    },
+    /// 새 프로필을 목록 끝에 더한다. 같은 `id`가 있으면 오류다(복제·새로 만들기는 덮어쓰지 않는다).
+    AddProfile(Entry),
+    /// 프로필을 지운다. `default`가 이 프로필이면 같은 쓰기에서 `default`도 지운다(D-49). 이 기기의 단축키
+    /// 덮어쓰기(`hotkeys.profiles.<id>`)는 지우지 않는다.
+    RemoveProfile(String),
+    /// 프로필을 한 칸 위(`up`)나 아래로 옮긴다. 끝에 있으면 그대로다. 앱 매칭은 목록 위에서부터 처음 맞는 것이다.
+    MoveProfile {
+        id: String,
+        up: bool,
+    },
+    /// 프로필 몫의 `default`를 정한다. `None`이면 지운다.
+    SetDefaultProfile(Option<String>),
+    /// 프로필의 STT 모델을 카탈로그 모델로 정한다(D-49). `quant` 로 같은 모델을 쓰는 로컬 제공자(`type:
+    /// transcribe_cpp`, `model_path` 없음, 모델 ID·양자화는 대소문자 무시)가 있으면 그 ID를, 없으면 기기 설정에
+    /// `local-<모델 ID 소문자>`(겹치면 `-2`…)를 `quant` 와 `stt.default` 제공자의 `device`로 만들어 같은 쓰기에서
+    /// 프로필의 `stt.provider`가 가리키게 한다. 쓰지 않게 된 제공자는 지우지 않는다.
+    ///
+    /// `quant` 는 부르는 쪽이 [`Settings::profile_model_quant`]로 정하고 그 모델에 있는지 카탈로그로 본 값이다.
+    /// 검사한 양자화와 쓰는 양자화가 갈리지 않도록 값으로 싣는다(`None` 은 카탈로그 기본 양자화).
+    SetProfileSttModel {
+        id: String,
+        model: String,
+        quant: Option<String>,
+    },
+    /// 프로필 본문의 문자열 목록(`match.macos_bundle`·`match.window_title`)에 값 하나를 끝에 더한다. 같은 값이
+    /// 이미 있으면 그대로다. 목록이 없으면 만든다. 쓰기 경로가 잠금 안에서 다시 읽은 목록에 얹으므로 그 사이 다른
+    /// 프로세스가 더한 항목을 덮지 않는다.
+    AddProfileListItem {
+        id: String,
+        path: KeyPath,
+        value: String,
+    },
+    /// 프로필 본문의 문자열 목록에서 같은 값을 뺀다. 없으면 그대로다. 비게 된 목록과 비게 된 부모 맵(`match`)도
+    /// 지운다.
+    RemoveProfileListItem {
+        id: String,
+        path: KeyPath,
+        value: String,
+    },
+    /// 여럿을 차례로 얹는다. 하나라도 실패하면 값은 그대로다. 한 칸이 키 둘을 함께 바꿀 때 쓴다(프로필 정리 방식의
+    /// 「설정 화면의 방식 따름」: `llm.chain`을 지우고 `llm.enabled`를 켠다).
+    Batch(Vec<Change>),
 }
 
 impl fmt::Debug for SttModel {
@@ -99,6 +158,50 @@ impl fmt::Debug for Change {
                 .field("profiles", profiles)
                 .field("dictionary", dictionary)
                 .finish(),
+            Self::SetProfileKey { id, path, value } => f
+                .debug_struct("SetProfileKey")
+                .field("id", id)
+                .field("path", path)
+                .field("value", &RedactedValue(value))
+                .finish(),
+            Self::RemoveProfileKey { id, path } => f
+                .debug_struct("RemoveProfileKey")
+                .field("id", id)
+                .field("path", path)
+                .finish(),
+            Self::SetProfileHotkey { id, keys, mode } => f
+                .debug_struct("SetProfileHotkey")
+                .field("id", id)
+                .field("keys", &keys.as_ref().map(RedactedValue))
+                .field("mode", &mode.as_ref().map(RedactedValue))
+                .finish(),
+            Self::AddProfile(entry) => f.debug_tuple("AddProfile").field(entry).finish(),
+            Self::RemoveProfile(id) => f.debug_tuple("RemoveProfile").field(id).finish(),
+            Self::MoveProfile { id, up } => f
+                .debug_struct("MoveProfile")
+                .field("id", id)
+                .field("up", up)
+                .finish(),
+            Self::SetDefaultProfile(id) => f.debug_tuple("SetDefaultProfile").field(id).finish(),
+            Self::SetProfileSttModel { id, model, quant } => f
+                .debug_struct("SetProfileSttModel")
+                .field("id", id)
+                .field("model", model)
+                .field("quant", quant)
+                .finish(),
+            Self::AddProfileListItem { id, path, value } => f
+                .debug_struct("AddProfileListItem")
+                .field("id", id)
+                .field("path", path)
+                .field("value", &Redacted(value))
+                .finish(),
+            Self::RemoveProfileListItem { id, path, value } => f
+                .debug_struct("RemoveProfileListItem")
+                .field("id", id)
+                .field("path", path)
+                .field("value", &Redacted(value))
+                .finish(),
+            Self::Batch(changes) => f.debug_tuple("Batch").field(changes).finish(),
         }
     }
 }
@@ -109,6 +212,14 @@ pub enum EditError {
     NotAKey { path: KeyPath },
     #[error("`{path}`: 맵이 아닌 값 아래에는 키를 둘 수 없다")]
     NotAMap { path: KeyPath },
+    /// 고치려는 프로필이 없다(다른 곳에서 지웠을 수 있다). 프로필 `id`는 싣지 않는다 — 설정 DB 진단과 같이 자연 키를
+    /// 오류 문구에 옮기지 않는다(config.md 「검증과 오류 위치」).
+    #[error("고치려는 프로필이 없다(다른 곳에서 지웠을 수 있다)")]
+    NoProfile,
+    #[error("같은 `id`의 프로필이 이미 있다")]
+    ProfileExists,
+    #[error("`{path}`: 목록이 아닌 값에는 항목을 더하거나 뺄 수 없다")]
+    NotAList { path: KeyPath },
 }
 
 impl Settings {
@@ -159,8 +270,216 @@ impl Settings {
                     }
                 }
             }
+            Change::SetProfileKey { id, path, value } => {
+                let body = self.profile_body(id)?;
+                let mut next = body.clone();
+                set_key(&mut next, path, value.clone())?;
+                *body = next;
+            }
+            Change::RemoveProfileKey { id, path } => {
+                let body = self.profile_body(id)?;
+                remove_key(body, path)?;
+            }
+            Change::SetProfileHotkey { id, keys, mode } => {
+                let body = self.profile_body(id)?;
+                let mut next = body.clone();
+                set_binding(
+                    &mut next,
+                    &KeyPath::root().key("hotkey"),
+                    keys.as_ref(),
+                    mode.as_ref(),
+                )?;
+                *body = next;
+            }
+            Change::AddProfile(entry) => {
+                if self.profiles.items.iter().any(|e| e.key == entry.key) {
+                    return Err(EditError::ProfileExists);
+                }
+                self.profiles.items.push(entry.clone());
+            }
+            Change::RemoveProfile(id) => {
+                let index = self.profile_index(id)?;
+                self.profiles.items.remove(index);
+                if self
+                    .profiles
+                    .document
+                    .get("default")
+                    .and_then(Value::as_str)
+                    == Some(id)
+                {
+                    self.profiles.document.remove("default");
+                }
+            }
+            Change::MoveProfile { id, up } => {
+                let index = self.profile_index(id)?;
+                let to = if *up {
+                    index.checked_sub(1)
+                } else {
+                    Some(index + 1).filter(|&to| to < self.profiles.items.len())
+                };
+                if let Some(to) = to {
+                    self.profiles.items.swap(index, to);
+                }
+            }
+            Change::SetDefaultProfile(id) => match id {
+                Some(id) => {
+                    self.profiles
+                        .document
+                        .insert("default".into(), Value::String(id.clone()));
+                }
+                None => {
+                    self.profiles.document.remove("default");
+                }
+            },
+            Change::SetProfileSttModel { id, model, quant } => {
+                self.set_profile_stt_model(id, model, quant.as_deref())?
+            }
+            Change::AddProfileListItem { id, path, value } => {
+                let body = self.profile_body(id)?;
+                let current = list_at(body, path)?;
+                if !current.iter().any(|item| item.as_str() == Some(value)) {
+                    let mut items = current.to_vec();
+                    items.push(Value::String(value.clone()));
+                    let mut next = body.clone();
+                    set_key(&mut next, path, Value::Array(items))?;
+                    *body = next;
+                }
+            }
+            Change::RemoveProfileListItem { id, path, value } => {
+                let body = self.profile_body(id)?;
+                let mut items = list_at(body, path)?.to_vec();
+                let before = items.len();
+                items.retain(|item| item.as_str() != Some(value));
+                if items.len() != before {
+                    if items.is_empty() {
+                        remove_key(body, path)?;
+                    } else {
+                        set_key(body, path, Value::Array(items))?;
+                    }
+                }
+            }
+            Change::Batch(changes) => {
+                let mut next = self.clone();
+                for change in changes {
+                    next.apply(change)?;
+                }
+                *self = next;
+            }
         }
         Ok(())
+    }
+
+    fn profile_index(&self, id: &str) -> Result<usize, EditError> {
+        self.profiles
+            .items
+            .iter()
+            .position(|e| e.key == id)
+            .ok_or(EditError::NoProfile)
+    }
+
+    fn profile_body(&mut self, id: &str) -> Result<&mut Document, EditError> {
+        let index = self.profile_index(id)?;
+        Ok(&mut self.profiles.items[index].body)
+    }
+
+    /// 프로필이 새로 고른 카탈로그 모델에 쓸 양자화([`Change::SetProfileSttModel`]). `stt.default` 제공자가 카탈로그
+    /// 모델(`model_path` 없음)이고 `quant`를 적었으면 그 값, 아니면 `None`(카탈로그 기본 양자화)이다. 파일로 쓰는
+    /// 제공자의 `quant`는 그 파일의 것이라 다른 카탈로그 모델에 옮기지 않는다.
+    pub fn profile_model_quant(&self) -> Option<String> {
+        let default = self.stt_default();
+        let base = self
+            .config
+            .get("stt")
+            .and_then(|stt| stt.get("providers"))
+            .and_then(|p| p.get(&default))
+            .and_then(Value::as_object)?;
+        if base.contains_key("model_path") {
+            return None;
+        }
+        base.get("quant").and_then(Value::as_str).map(str::to_owned)
+    }
+
+    fn set_profile_stt_model(
+        &mut self,
+        id: &str,
+        model: &str,
+        quant: Option<&str>,
+    ) -> Result<(), EditError> {
+        let index = self.profile_index(id)?;
+        let default = self.stt_default();
+        let providers = self
+            .config
+            .get("stt")
+            .and_then(|stt| stt.get("providers"))
+            .and_then(Value::as_object);
+        let base = providers
+            .and_then(|p| p.get(&default))
+            .and_then(Value::as_object);
+        let same_quant = |other: Option<&str>| match (quant, other) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            (None, None) => true,
+            _ => false,
+        };
+        let serves = |definition: &Value| {
+            let field = |name: &str| definition.get(name).and_then(Value::as_str);
+            field("type") == Some("transcribe_cpp")
+                && definition.get("model_path").is_none()
+                && field("model").is_some_and(|m| m.eq_ignore_ascii_case(model))
+                && same_quant(field("quant"))
+        };
+        // `stt.default` 제공자가 맞으면 그것을 먼저 쓴다(모델을 바꿔 올리지 않는다). 나머지는 저장 순서다.
+        let found = providers.and_then(|p| {
+            p.get(&default)
+                .filter(|d| serves(d))
+                .map(|_| default.clone())
+                .or_else(|| {
+                    p.iter()
+                        .find(|(_, definition)| serves(definition))
+                        .map(|(key, _)| key.clone())
+                })
+        });
+        let mut next = self.clone();
+        let provider = match found {
+            Some(provider) => provider,
+            None => {
+                let stem = format!("local-{}", model.to_lowercase());
+                let taken = |name: &str| providers.is_some_and(|p| p.contains_key(name));
+                let provider = std::iter::once(stem.clone())
+                    .chain((2..).map(|n| format!("{stem}-{n}")))
+                    .find(|name| !taken(name))
+                    .expect("끝없는 후보 중 하나는 비어 있다");
+                let mut definition = Map::new();
+                definition.insert("type".into(), Value::String("transcribe_cpp".into()));
+                definition.insert("model".into(), Value::String(model.to_owned()));
+                if let Some(quant) = quant {
+                    definition.insert("quant".into(), Value::String(quant.to_owned()));
+                }
+                if let Some(device) = base.and_then(|b| b.get("device")) {
+                    definition.insert("device".into(), device.clone());
+                }
+                let path = KeyPath::root()
+                    .key("stt")
+                    .key("providers")
+                    .key(provider.as_str());
+                set_key(&mut next.config, &path, Value::Object(definition))?;
+                provider
+            }
+        };
+        set_key(
+            &mut next.profiles.items[index].body,
+            &KeyPath::root().key("stt").key("provider"),
+            Value::String(provider),
+        )?;
+        *self = next;
+        Ok(())
+    }
+
+    /// 기본 STT 제공자 ID. 저장된 값이 없으면 앱 기본값(`local`)이다. 읽을 때 채우는 값과 같은 것을 본다.
+    fn stt_default(&self) -> String {
+        match self.config.get("stt").and_then(|stt| stt.get("default")) {
+            Some(Value::String(id)) => id.clone(),
+            _ => SttConfig::default().default,
+        }
     }
 
     fn set_hotkey_binding(
@@ -169,50 +488,14 @@ impl Settings {
         keys: Option<&Value>,
         mode: Option<&Value>,
     ) -> Result<(), EditError> {
-        let names = self::keys(path)?;
-        let (last, parents) = names.split_last().expect("빈 경로는 keys 가 거른다");
-        // 부모가 하나라도 없거나 맵이 아니면 저장된 바인딩도 없다. 거기서 멈추지 않으면 루트의 같은 이름 키를 읽는다.
-        let current = parents
-            .iter()
-            .try_fold(&self.config, |map, key| map.get(*key)?.as_object())
-            .and_then(|map| map.get(*last));
         let mut next = self.config.clone();
-        if let Some(Value::Object(_)) = current {
-            if let Some(keys) = keys {
-                set_key(&mut next, &path.key("keys"), keys.clone())?;
-            }
-            if let Some(mode) = mode {
-                set_key(&mut next, &path.key("mode"), mode.clone())?;
-            }
-        } else {
-            let mut binding = Map::new();
-            match (keys, current) {
-                (Some(keys), _) => {
-                    binding.insert("keys".into(), keys.clone());
-                }
-                (None, Some(old @ (Value::String(_) | Value::Null))) => {
-                    binding.insert("keys".into(), old.clone());
-                }
-                (None, _) => {}
-            }
-            if let Some(mode) = mode {
-                binding.insert("mode".into(), mode.clone());
-            }
-            if binding.is_empty() {
-                return Ok(());
-            }
-            set_key(&mut next, path, Value::Object(binding))?;
-        }
+        set_binding(&mut next, path, keys, mode)?;
         self.config = next;
         Ok(())
     }
 
     fn set_stt_model(&mut self, model: &SttModel) -> Result<(), EditError> {
-        // 기본 제공자는 저장된 값이 없으면 앱 기본값(`local`)이다. 읽을 때 채우는 값과 같은 것을 본다.
-        let default = match self.config.get("stt").and_then(|stt| stt.get("default")) {
-            Some(Value::String(id)) => id.clone(),
-            _ => SttConfig::default().default,
-        };
+        let default = self.stt_default();
         let provider = KeyPath::root().key("stt").key("providers").key(default);
         let (set, clear, value) = match model {
             SttModel::Catalog(id) => ("model", "model_path", id),
@@ -223,6 +506,65 @@ impl Settings {
         remove_key(&mut next, &provider.key(clear))?;
         self.config = next;
         Ok(())
+    }
+}
+
+/// 단축키 바인딩 자리(`path`)의 키·방식 중 준 것만 정한다([`Change::SetHotkeyBinding`]). 실패하면 `document`가
+/// 반쯤 바뀌어 있을 수 있으므로 부르는 쪽은 사본에 부른다.
+fn set_binding(
+    document: &mut Document,
+    path: &KeyPath,
+    keys: Option<&Value>,
+    mode: Option<&Value>,
+) -> Result<(), EditError> {
+    let names = self::keys(path)?;
+    let (last, parents) = names.split_last().expect("빈 경로는 keys 가 거른다");
+    // 부모가 하나라도 없거나 맵이 아니면 저장된 바인딩도 없다. 거기서 멈추지 않으면 루트의 같은 이름 키를 읽는다.
+    let current = parents
+        .iter()
+        .try_fold(&*document, |map, key| map.get(*key)?.as_object())
+        .and_then(|map| map.get(*last))
+        .cloned();
+    if let Some(Value::Object(_)) = current {
+        if let Some(keys) = keys {
+            set_key(document, &path.key("keys"), keys.clone())?;
+        }
+        if let Some(mode) = mode {
+            set_key(document, &path.key("mode"), mode.clone())?;
+        }
+        return Ok(());
+    }
+    let mut binding = Map::new();
+    match (keys, &current) {
+        (Some(keys), _) => {
+            binding.insert("keys".into(), keys.clone());
+        }
+        (None, Some(old @ (Value::String(_) | Value::Null))) => {
+            binding.insert("keys".into(), old.clone());
+        }
+        (None, _) => {}
+    }
+    if let Some(mode) = mode {
+        binding.insert("mode".into(), mode.clone());
+    }
+    if binding.is_empty() {
+        return Ok(());
+    }
+    set_key(document, path, Value::Object(binding))
+}
+
+/// `path`의 목록. 키가 없거나 `null`이면 빈 목록이고, 목록이 아니면 오류다.
+fn list_at<'a>(document: &'a Document, path: &KeyPath) -> Result<&'a [Value], EditError> {
+    let names = keys(path)?;
+    let (last, parents) = names.split_last().expect("빈 경로는 keys 가 거른다");
+    let found = parents
+        .iter()
+        .try_fold(document, |map, key| map.get(*key)?.as_object())
+        .and_then(|map| map.get(*last));
+    match found {
+        None | Some(Value::Null) => Ok(&[]),
+        Some(Value::Array(items)) => Ok(items),
+        Some(_) => Err(EditError::NotAList { path: path.clone() }),
     }
 }
 

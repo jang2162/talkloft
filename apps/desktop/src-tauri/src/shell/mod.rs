@@ -466,10 +466,6 @@ impl Services {
 
     /// `stt.default` 모델 받기. 이미 받는 중이면 그대로 둔다. 끝나면 모델을 올린다.
     pub fn start_download(self: &Arc<Self>) -> Result<(), CommandError> {
-        let mut download = lock(&self.download);
-        if download.as_ref().is_some_and(|job| !job.is_finished()) {
-            return Ok(());
-        }
         let assembly = self.runtime.assembly();
         let stt = &assembly.config().config.stt;
         let provider = stt
@@ -486,6 +482,27 @@ impl Services {
         let (model, file) =
             model_setup::catalog_target(provider.model.as_deref(), provider.quant.as_deref())
                 .map_err(|problem| CommandError::Model { problem })?;
+        self.start_download_of(model, file, false)
+    }
+
+    /// 카탈로그 모델 파일 하나 받기(설정 화면 「프로필」의 받기 단추, D-49). 같은 파일을 이미 받고 있으면 오류 없이
+    /// 그대로 둔다. `busy_is_error` 면 다른 파일을 받는 중일 때 [`CommandError::ModelDownloadBusy`] 다(받기는 한 번에
+    /// 하나다). 판정은 [`model_setup::when_downloading`].
+    pub fn start_download_of(
+        self: &Arc<Self>,
+        model: &'static talkloft_engine::catalog::CatalogModel,
+        file: &'static talkloft_engine::catalog::ModelFile,
+        busy_is_error: bool,
+    ) -> Result<(), CommandError> {
+        let mut download = lock(&self.download);
+        let running = download
+            .as_ref()
+            .filter(|job| !job.is_finished())
+            .map(|job| job.file());
+        if let Some(result) = model_setup::when_downloading(running, file, busy_is_error) {
+            return result;
+        }
+        let assembly = self.runtime.assembly();
         let this = Arc::clone(self);
         *lock(&self.download_percent) = Some(0);
         let job = DownloadJob::start(

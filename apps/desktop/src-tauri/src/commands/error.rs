@@ -65,6 +65,8 @@ pub enum CommandError {
     Model { problem: ModelProblem },
     /// `model_path` 로 지정한 모델은 받지 않는다.
     ExternalModel,
+    /// 다른 모델을 받는 중이다(받기는 한 번에 하나다).
+    ModelDownloadBusy,
     /// 대화 상자가 고른 것을 파일 경로로 쓸 수 없다.
     PickedPath,
     /// 내보낼 폴더에 같은 이름 파일이 있어 아무것도 쓰지 않았다.

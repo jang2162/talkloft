@@ -170,6 +170,8 @@ pub struct ScreenView {
     pub replacements: Vec<ReplacementView>,
     /// 「정리 방식(LLM)」(config.md 「설정 화면: 정리 방식(LLM)」).
     pub llm: llm::LlmView,
+    /// 「프로필」(config.md 「설정 화면: 프로필」, D-49).
+    pub profiles: profiles::ProfilesView,
     /// 저장된 설정의 경고(몫·키 경로).
     pub warnings: Vec<String>,
 }
@@ -279,6 +281,7 @@ pub fn screen_view(loaded: &LoadedSettings) -> ScreenView {
             })
             .collect(),
         llm: llm::llm_view(&loaded.set),
+        profiles: profiles::profiles_view(loaded),
         warnings: lines(&loaded.warnings),
     }
 }
@@ -1096,5 +1099,6 @@ fn lines(diagnostics: &[Diagnostic]) -> Vec<String> {
 
 pub mod commands;
 pub mod llm;
+pub mod profiles;
 #[cfg(test)]
 mod tests;

@@ -102,4 +102,4 @@ API를 고르면 "받아쓴 텍스트가 이 회사로 전송됩니다"를 1단�
 
 ## 1단계 범위
 
-MVP 1단계에서는 1~5단계와 8단계만 만들었다. 6단계(LLM)는 로드맵 3단계의 기능 부분([D-47](../../adr/d-47-feature-first-roadmap.md) 순서 1)에서 더했고, 7단계(프로필)는 4단계([D-47](../../adr/d-47-feature-first-roadmap.md) 순서 2, [D-49](../../adr/d-49-profile-editor.md))에서 더한다. 그전까지는 기본값으로 동작한다.
+MVP 1단계에서는 1~5단계와 8단계만 만들었다. 6단계(LLM)는 로드맵 3단계의 기능 부분([D-47](../../adr/d-47-feature-first-roadmap.md) 순서 1)에서 더했고, 7단계(프로필)는 4단계([D-47](../../adr/d-47-feature-first-roadmap.md) 순서 2, [D-49](../../adr/d-49-profile-editor.md))에서 더했다.

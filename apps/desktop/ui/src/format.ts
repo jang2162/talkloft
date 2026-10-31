@@ -162,6 +162,8 @@ export function commandErrorText(error: CommandError): string {
       return modelProblemText(error.problem);
     case "external_model":
       return "직접 고른 모델 파일(model_path)은 받지 않아요";
+    case "model_download_busy":
+      return "다른 모델을 받는 중이에요. 끝난 뒤 다시 눌러 주세요";
     case "picked_path":
       return "고른 것을 파일 경로로 쓸 수 없어요";
     case "export_exists":

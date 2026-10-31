@@ -32,6 +32,7 @@ export type Section =
   | "home"
   | "settings"
   | "dictionary"
+  | "profiles"
   | "api_keys"
   | "transfer"
   | "history"
@@ -42,6 +43,7 @@ export type Route =
   | { section: "home" }
   | { section: "settings" }
   | { section: "dictionary" }
+  | { section: "profiles" }
   | { section: "api_keys" }
   | { section: "transfer" }
   | { section: "history" }
@@ -66,6 +68,7 @@ export function parseRoute(hash: string): Route {
   if (section === first(ROUTES.history)) return { section: "history" };
   if (section === first(ROUTES.settings)) return { section: "settings" };
   if (section === first(ROUTES.dictionary)) return { section: "dictionary" };
+  if (section === first(ROUTES.profiles)) return { section: "profiles" };
   if (section === first(ROUTES.api_keys)) return { section: "api_keys" };
   if (section === first(ROUTES.transfer)) return { section: "transfer" };
   if (section === first(ROUTES.troubleshoot)) return { section: "troubleshoot" };
@@ -82,7 +85,7 @@ export function sectionOf(route: Route): Section {
   return route.section === "edit" ? "history" : route.section;
 }
 
-/** onboarding.md 「단계」 중 1~6, 8. 7(프로필)은 로드맵 4단계에서 더한다. */
+/** onboarding.md 「단계」 1~8. */
 export const STEP_ORDER: OnboardingStep[] = [
   "intro",
   "permissions",
@@ -90,6 +93,7 @@ export const STEP_ORDER: OnboardingStep[] = [
   "model",
   "practice",
   "llm",
+  "profiles",
   "try_elsewhere",
 ];
 
@@ -100,6 +104,7 @@ export const STEP_TITLES: Record<OnboardingStep, string> = {
   model: "STT 모델",
   practice: "단축키 연습",
   llm: "정리 방식",
+  profiles: "프로필",
   try_elsewhere: "다른 앱에서 해 보기",
 };
 

@@ -314,3 +314,122 @@ test("키 확인: 설정을 읽지 못했어도 키는 저장했다고 알린다
   assert.equal(view.tone, "warn");
   assert.match(view.text, /저장했/);
 });
+
+// --- 프로필 (config.md 「설정 화면: 프로필」, D-49) ---------------------------------------------
+
+import {
+  appChoices,
+  appLabel,
+  deleteConfirmText,
+  hotkeyOverrideText,
+  installedMatches,
+  LOADS_ANOTHER_MODEL_TEXT,
+  matchedAppsText,
+  NO_MATCHING_APP_TEXT,
+  PROFILE_LANGUAGES,
+  PROFILE_LLM_METHODS,
+  PROFILE_MODEL_CUSTOM,
+  PROFILE_MODEL_FOLLOW,
+  PROFILE_ORDER_TEXT,
+  profileEffectiveMethod,
+  profileHotkeyText,
+  profileLanguageChoice,
+  profileLlmMethodLabel,
+  profileModelNeedsDownload,
+  profileModelValue,
+  profileName,
+} from "./screen.ts";
+
+const installed = [
+  { name: "Slack", bundle_id: "com.tinyspeck.slackmacgap" },
+  { name: "카카오톡", bundle_id: "com.kakao.KakaoTalkMac" },
+  { name: "Mail", bundle_id: "com.apple.mail" },
+];
+
+test("프로필 이름: 없으면 id, 목록 위 한 줄은 매칭 순서를 말한다", () => {
+  assert.equal(profileName({ id: "messenger", name: null }), "messenger");
+  assert.equal(profileName({ id: "messenger", name: "메신저" }), "메신저");
+  assert.match(PROFILE_ORDER_TEXT, /위에서부터 처음 맞는/);
+});
+
+test("정리 방식 다섯: 따름·체인 셋·정리 안 함, 넷과 다른 체인은 사용자 지정", () => {
+  assert.deepEqual(
+    PROFILE_LLM_METHODS.map((m) => m.value),
+    ["follow", "api_then_local", "local_only", "api_only", "off"],
+  );
+  assert.equal(profileLlmMethodLabel("follow", null), "설정 화면의 방식 따름");
+  assert.equal(profileLlmMethodLabel("off", ["local"]), "정리 안 함");
+  assert.equal(profileLlmMethodLabel(null, ["local", "anthropic-fast"]), "사용자 지정 ([local, anthropic-fast])");
+  assert.equal(profileLlmMethodLabel(null, []), "사용자 지정 ([])");
+});
+
+test("전송 안내·메모리 경고는 프로필이 실제로 쓰는 방식으로 정한다(따름이면 설정 화면의 방식)", () => {
+  assert.equal(profileEffectiveMethod("follow", "api_only"), "api_only");
+  assert.equal(profileEffectiveMethod("follow", null), null);
+  assert.equal(profileEffectiveMethod("local_only", "api_only"), "local_only");
+  assert.equal(profileEffectiveMethod("off", "api_only"), null);
+  assert.equal(profileEffectiveMethod(null, "api_only"), null);
+  // D-48 칸과 같은 판정 함수에 넘긴다.
+  assert.ok(apiTransmissionNotice(profileEffectiveMethod("follow", "api_then_local")));
+  assert.ok(!apiTransmissionNotice(profileEffectiveMethod("off", "api_then_local")));
+  assert.ok(lowMemoryWarning(profileEffectiveMethod("local_only", "api_only"), true));
+  assert.ok(!lowMemoryWarning(profileEffectiveMethod("api_only", "local_only"), true));
+});
+
+test("언어: 기본 따름(키 없음)·한국어·영어·자동 감지(null), 가져온 다른 값은 그대로", () => {
+  assert.deepEqual(
+    PROFILE_LANGUAGES.map((l) => l.value),
+    ["follow", "ko", "en", "auto"],
+  );
+  assert.equal(profileLanguageChoice({ follows: true, value: null }), "follow");
+  assert.equal(profileLanguageChoice({ follows: false, value: null }), "auto");
+  assert.equal(profileLanguageChoice({ follows: false, value: "en" }), "en");
+  assert.equal(profileLanguageChoice({ follows: false, value: "ja" }), null);
+});
+
+test("대상 앱: 설치된 앱이면 이름, 아니면 번들 ID 그대로(대소문자 무시), 고른 앱은 목록에서 뺀다", () => {
+  assert.equal(appLabel("COM.APPLE.MAIL", installed), "Mail");
+  assert.equal(appLabel("com.hnc.Discord", installed), "com.hnc.Discord");
+  assert.deepEqual(
+    appChoices(installed, ["com.apple.Mail"]).map((a) => a.name),
+    ["Slack", "카카오톡"],
+  );
+});
+
+test("7단계: 프로필의 번들 ID 중 설치된 앱 이름, 없으면 「맞는 앱이 없다」", () => {
+  // 번들 ID 는 대소문자를 가리지 않고 맞춘다(config.md 「profiles.yaml」).
+  const messenger = ["com.tinyspeck.slackmacgap", "COM.KAKAO.KAKAOTALKMAC", "com.hnc.Discord"];
+  assert.deepEqual(installedMatches(messenger, installed), ["Slack", "카카오톡"]);
+  assert.equal(matchedAppsText(messenger, installed), "Slack, 카카오톡");
+  assert.equal(matchedAppsText(["com.apple.Terminal"], installed), NO_MATCHING_APP_TEXT);
+  assert.equal(matchedAppsText([], []), NO_MATCHING_APP_TEXT);
+});
+
+test("전용 단축키와 이 기기 덮어쓰기 문구", () => {
+  assert.equal(profileHotkeyText({ hotkey: null }, true), "없음");
+  assert.equal(profileHotkeyText({ hotkey: "right_cmd" }, true), "오른쪽 ⌘ Command");
+  assert.match(hotkeyOverrideText({ keys: null }, true), /꺼 두었어요/);
+  assert.match(hotkeyOverrideText({ keys: "ctrl+alt+j" }, true), /덮어써요/);
+});
+
+test("지우기 확인: 기본 프로필이면 D-49 문장을 넣고, 덮어쓰기가 있으면 남는다고 알린다", () => {
+  const base = { id: "messenger", name: "메신저", is_default: false, hotkey_override: null };
+  assert.equal(deleteConfirmText(base), "「메신저」 프로필을 지울까요?");
+  assert.match(
+    deleteConfirmText({ ...base, is_default: true }),
+    /기본 프로필이 없어지면 맞는 프로필이 없는 앱은 기본 설정으로 받아써요/,
+  );
+  assert.match(deleteConfirmText({ ...base, hotkey_override: { keys: null } }), /덮어쓰기는 남아요/);
+});
+
+test("STT 모델 칸: 따름은 빈 값, 카탈로그 모델은 카탈로그 표기, 그 밖은 사용자 지정. 받지 않았으면 받기", () => {
+  const catalog = [{ id: "whisper-small", name: "Whisper small", size_bytes: 1, korean_and_english: true, current: false }];
+  const stt = { provider: null, model: null, custom: false, loads_another_model: false, model_ready: null };
+  assert.equal(profileModelValue(stt, catalog), PROFILE_MODEL_FOLLOW);
+  assert.equal(profileModelValue({ ...stt, provider: "local-whisper-small", model: "Whisper-Small" }, catalog), "whisper-small");
+  assert.equal(profileModelValue({ ...stt, provider: "mine", custom: true }, catalog), PROFILE_MODEL_CUSTOM);
+  assert.ok(profileModelNeedsDownload({ ...stt, model_ready: false }));
+  assert.ok(!profileModelNeedsDownload({ ...stt, model_ready: true }));
+  assert.ok(!profileModelNeedsDownload(stt));
+  assert.match(LOADS_ANOTHER_MODEL_TEXT, /첫 조각이 늦어져요/);
+});

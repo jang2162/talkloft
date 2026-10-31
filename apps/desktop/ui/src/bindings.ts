@@ -122,6 +122,12 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	/**  API 키를 보안 저장소의 `keychain:<name>` 에 넣고 키 상태를 다시 읽는다. */
 	setApiKey: (name: string, key: string) => typedError<ApiKeyView[], CommandError>(__TAURI_INVOKE("set_api_key", { name, key })),
 	deleteApiKey: (name: string) => typedError<ApiKeyView[], CommandError>(__TAURI_INVOKE("delete_api_key", { name })),
+	/**  프로필 칸 하나를 쓰기 경로로 저장한다(config.md 「설정 화면: 프로필」). 검증에 실패하면 쓰지 않고 `rejected`. */
+	saveProfile: (edit: ProfileEdit) => typedError<Saved, CommandError>(__TAURI_INVOKE("save_profile", { edit })),
+	/**  설치된 앱 목록(macOS 표준 폴더의 `.app`). 프로필 화면·7단계를 열 때 한 번 부른다. 로그에는 남기지 않는다. */
+	installedApps: () => typedError<InstalledAppView[], CommandError>(__TAURI_INVOKE("installed_apps")),
+	/**  프로필이 고른 카탈로그 모델을 받는다. 진행은 `model-download` 이벤트로 온다. 다른 받기가 도는 중이면 오류다. */
+	startProfileModelDownload: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("start_profile_model_download", { id })),
 	/**
 	 *  「찾기」: Ollama(`localhost:11434`)와 LM Studio(`localhost:1234`)에 `GET /models` 를 한 번씩 보낸다. 누를 때만
 	 *  부른다(규칙 11). 응답한 서버의 모델 목록과, 응답하지 않은 서버의 이유 분류.
@@ -180,7 +186,7 @@ export const events = {
 };
 
 /* Constants */
-export const ROUTES = {"api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","settings":"/settings","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
+export const ROUTES = {"api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","profiles":"/profiles","settings":"/settings","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
 
 /* Types */
 /**  키 확인 결과와, 넣은 뒤 다시 읽은 키 상태. */
@@ -282,6 +288,8 @@ export type CommandError =
 { kind: "model"; problem: ModelProblem } | 
 /**  `model_path` 로 지정한 모델은 받지 않는다. */
 { kind: "external_model" } | 
+/**  다른 모델을 받는 중이다(받기는 한 번에 하나다). */
+{ kind: "model_download_busy" } | 
 /**  대화 상자가 고른 것을 파일 경로로 쓸 수 없다. */
 { kind: "picked_path" } | 
 /**  내보낼 폴더에 같은 이름 파일이 있어 아무것도 쓰지 않았다. */
@@ -443,6 +451,12 @@ export type HotkeyField = {
 /**  화면의 전역 단축키(hotkeys-profiles.md 「전역 단축키 목록」 중 1단계 화면에 두는 다섯). */
 export type HotkeyName = "record" | "cancel" | "paste_last" | "retry_last" | "fix_last";
 
+/**  이 기기의 전용 단축키 덮어쓰기(`hotkeys.profiles.<id>`). */
+export type HotkeyOverrideView = {
+	/**  덮어쓴 키. `None` 이면 이 기기에서 그 프로필 전용 단축키를 끈다(`null`). */
+	keys: string | null,
+};
+
 /**  단축키 감시를 시작하지 못한 까닭. 화면이 「~어요」체 문구를 고른다(`format.ts` 의 `todoText`). */
 export type HotkeyStartFailure = 
 /**  앱이 아직 감시를 켜지 않았다. */
@@ -484,6 +498,12 @@ export type InputDevices = {
 	devices: InputDevice[],
 	/**  설정 `audio.input_device`(장치 이름 또는 `default`). */
 	configured: string,
+};
+
+/**  설치된 앱 하나(대상 앱 고르기, 7단계의 맞는 앱 이름). 화면에만 보이고 로그에는 남기지 않는다. */
+export type InstalledAppView = {
+	name: string,
+	bundle_id: string,
 };
 
 /**  안내의 키 확인 결과(onboarding.md 「정리 방식(LLM)」). 실패해도 키는 저장한다. */
@@ -698,7 +718,12 @@ export type OnboardingPick =
 /**  6단계 로컬 서버: 「찾기」에서 고른 서버 주소(`llm.providers.local.base_url`). */
 { kind: "local_llm_server"; base_url: string } | 
 /**  6단계 로컬 서버: 그 서버의 모델 목록에서 고른 모델(`llm.providers.local.model`). */
-{ kind: "local_llm_model"; model: string };
+{ kind: "local_llm_model"; model: string } | 
+/**
+ *  7단계: 프로필 하나 켜기·끄기(`profiles` 몫의 그 프로필 `enabled`, onboarding.md 「프로필」). 설정 화면 「프로필」의
+ *  켜기 칸과 같은 바꿀 것이다.
+ */
+{ kind: "profile_enabled"; id: string; enabled: boolean };
 
 /**  화면이 받는 안내 상태. */
 export type OnboardingState = {
@@ -707,7 +732,7 @@ export type OnboardingState = {
 	steps: StepView[],
 };
 
-/**  첫 실행 안내 단계(onboarding.md 「단계」 중 1~6, 8. 7단계 프로필은 로드맵 4단계에서 더한다). */
+/**  첫 실행 안내 단계(onboarding.md 「단계」 1~8). */
 export type OnboardingStep = 
 /**  1. 무엇이 어디로 가는지. */
 "intro" | 
@@ -721,6 +746,8 @@ export type OnboardingStep =
 "practice" | 
 /**  6. 정리 방식(LLM). 준비 상태의 할 일은 없다(건너뛰면 지금 체인 그대로). */
 "llm" | 
+/**  7. 프로필: 목록과 맞는 설치 앱 보기, 켜고 끄기(D-49). 준비 상태의 할 일은 없다(건너뛰면 지금 프로필 그대로). */
+"profiles" | 
 /**  8. 다른 앱에서 해 보기. */
 "try_elsewhere";
 
@@ -806,6 +833,57 @@ export type PreviewEntry = {
 	withheld: boolean,
 };
 
+/**  프로필 화면의 칸 하나에서 바꾼 것. `Debug` 는 칸 이름과 프로필 `id` 만 낸다(지시문·정규식 값은 싣지 않는다). */
+export type ProfileEdit = 
+/**  새로 만들기. `copy_from` 이 있으면 그 프로필을 `id`·`name`·`hotkey` 빼고 복제한다. */
+{ kind: "create"; id: string; copy_from: string | null } | { kind: "delete"; id: string } | { kind: "move"; id: string; up: boolean } | 
+/**  비우면 `name` 을 지운다(녹음 알약에 `id` 를 보인다). */
+{ kind: "set_name"; id: string; name: string } | { kind: "set_enabled"; id: string; enabled: boolean } | { kind: "make_default"; id: string } | { kind: "clear_default" } | 
+/**  누른 키를 기록한 전용 단축키. */
+{ kind: "set_hotkey"; id: string; keys: string } | { kind: "set_hotkey_mode"; id: string; mode: string } | 
+/**  「없음」: `hotkey` 를 지운다. */
+{ kind: "no_hotkey"; id: string } | 
+/**  「이 기기 덮어쓰기 지우기」: 기기 설정의 `hotkeys.profiles.<id>` 를 지운다. */
+{ kind: "clear_hotkey_override"; id: string } | { kind: "add_app"; id: string; bundle_id: string } | { kind: "remove_app"; id: string; bundle_id: string } | { kind: "add_window_title"; id: string; pattern: string } | 
+/**  같은 정규식을 뺀다(화면이 낡아도 엉뚱한 줄을 지우지 않도록 자리가 아니라 값으로). */
+{ kind: "remove_window_title"; id: string; pattern: string } | 
+/**  카탈로그 모델 ID. `None` 이면 「기본 모델 따름」(`stt.provider` 를 지운다). */
+{ kind: "set_stt_model"; id: string; model: string | null } | { kind: "set_language"; id: string; language: ProfileLanguage } | { kind: "set_llm_method"; id: string; method: ProfileLlmMethod } | 
+/**  `None` 이면 지운다(`minimal`). */
+{ kind: "set_style"; id: string; style: string | null } | 
+/**  비우면 키를 지운다. */
+{ kind: "set_instructions"; id: string; text: string } | 
+/**  `None` 이면 지운다(앱 기본값 4). */
+{ kind: "set_skip_llm_max_words"; id: string; words: number | null } | { kind: "set_press_enter"; id: string; on: boolean } | 
+/**  `clipboard`·`paste`. */
+{ kind: "set_on_focus_change"; id: string; value: string } | 
+/**  `None` 이면 「기본(Cmd+V)」: 키를 지운다. */
+{ kind: "set_paste_keys"; id: string; keys: string | null } | 
+/**  `receipt`·`fixed_delay`. */
+{ kind: "set_restore"; id: string; value: string } | 
+/**  `None` 이면 지운다. */
+{ kind: "set_color"; id: string; color: string | null } | { kind: "set_icon"; id: string; icon: string | null };
+
+/**  언어 칸(config.md 「설정 화면: 프로필」). */
+export type ProfileLanguage = 
+/**  키를 지운다(`stt.language` 를 따른다). */
+"follow" | "ko" | "en" | 
+/**  `null`. */
+"auto";
+
+/**  받아쓸 언어. `follows` 면 키가 없다(「기본 따름」). 아니면 `value`(`None` 은 자동 감지). */
+export type ProfileLanguageView = {
+	follows: boolean,
+	value: string | null,
+};
+
+/**  프로필의 정리 방식(D-49). D-48 의 넷 중 「LLM 없이」 대신 「설정 화면의 방식 따름」과 「정리 안 함」이 있다. */
+export type ProfileLlmMethod = 
+/**  `llm.chain` 없음, `llm.enabled` 켬: 설정 화면 「정리 방식」을 따른다. */
+"follow" | "api_then_local" | "local_only" | "api_only" | 
+/**  `llm.enabled: false`. 체인은 남긴다. */
+"off";
+
 /**  자기 체인을 가졌거나 정리를 끈 프로필. 이 프로필에는 방식 칸이 적용되지 않는다. */
 export type ProfileLlmView = {
 	id: string,
@@ -818,6 +896,66 @@ export type ProfileLlmView = {
 };
 
 export type ProfilePick = "hotkey" | "app_match" | "default";
+
+export type ProfileSttView = {
+	/**  `stt.provider`. 없으면 「기본 모델 따름」. */
+	provider: string | null,
+	/**  그 제공자가 쓰는 카탈로그 모델 ID(카탈로그 표기). 파일(`model_path`)이거나 카탈로그에 없는 모델이면 `None`. */
+	model: string | null,
+	/**  제공자가 카탈로그 모델이 아니다(파일, 카탈로그 밖 ID, 없는 제공자). 고르기 전까지 그대로 둔다. */
+	custom: boolean,
+	/**  녹음을 시작할 때 `stt.default` 와 다른 모델을 바꿔 올린다(첫 조각이 늦어진다). */
+	loads_another_model: boolean,
+	/**  그 모델 파일을 받아 검증까지 했는가. 카탈로그 모델이 아니거나 읽지 않았으면 `None`. */
+	model_ready: boolean | null,
+};
+
+export type ProfileView = {
+	id: string,
+	/**  저장된 `name`. 없으면 녹음 알약에 `id` 를 보인다. */
+	name: string | null,
+	enabled: boolean,
+	is_default: boolean,
+	/**  전용 단축키(설정 표기). 없으면 `None`. */
+	hotkey: string | null,
+	/**  전용 단축키의 동작 방식(`hybrid`·`push_to_talk`·`toggle`·`double_tap`). */
+	hotkey_mode: string,
+	hotkey_override: HotkeyOverrideView | null,
+	macos_bundle: string[],
+	/**  화면에서는 보이기만 한다(D-40). */
+	windows_exe: string[],
+	window_title: string[],
+	stt: ProfileSttView,
+	language: ProfileLanguageView,
+	/**  `None` 이면 「사용자 지정」(가져오기로 넣은 체인). */
+	llm_method: ProfileLlmMethod | null,
+	llm_chain: string[] | null,
+	/**  저장된 스타일. 없으면 `minimal`(앱 기본값). */
+	style: string | null,
+	instructions: string | null,
+	skip_llm_max_words: number,
+	skip_llm_max_words_stored: boolean,
+	press_enter: boolean,
+	/**  `clipboard`·`paste`. */
+	on_focus_change: string,
+	/**  `None` 이면 Cmd+V / Ctrl+V. */
+	paste_keys: string | null,
+	/**  `receipt`·`fixed_delay`. */
+	restore: string,
+	color: string | null,
+	icon: string | null,
+};
+
+export type ProfilesView = {
+	/**  목록 순서 그대로(앱 매칭은 위에서부터 처음 맞는 것). */
+	profiles: ProfileView[],
+	/**  저장된 `default`. */
+	default: string | null,
+	/**  고를 수 있는 스타일: 내장 셋과 `prompts/styles.yaml` 의 이름. */
+	styles: string[],
+	/**  목록에 없는 프로필의 이 기기 덮어쓰기(`hotkeys.profiles.<id>`). 설정 검증이 경고하고 쓰지 않는다. */
+	orphan_overrides: string[],
+};
 
 export type Readiness = {
 	ready: boolean,
@@ -894,6 +1032,8 @@ export type ScreenView = {
 	replacements: ReplacementView[],
 	/**  「정리 방식(LLM)」(config.md 「설정 화면: 정리 방식(LLM)」). */
 	llm: LlmView,
+	/**  「프로필」(config.md 「설정 화면: 프로필」, D-49). */
+	profiles: ProfilesView,
 	/**  저장된 설정의 경고(몫·키 경로). */
 	warnings: string[],
 };

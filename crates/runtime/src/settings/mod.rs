@@ -255,6 +255,23 @@ pub fn parts_of(change: &Change) -> Vec<Part> {
         | Change::RemoveKey { .. }
         | Change::SetHotkeyBinding { .. }
         | Change::SetSttModel(_) => vec![Part::Config],
+        Change::SetProfileKey { .. }
+        | Change::RemoveProfileKey { .. }
+        | Change::SetProfileHotkey { .. }
+        | Change::AddProfileListItem { .. }
+        | Change::RemoveProfileListItem { .. }
+        | Change::AddProfile(_)
+        | Change::RemoveProfile(_)
+        | Change::MoveProfile { .. }
+        | Change::SetDefaultProfile(_) => vec![Part::Profiles],
+        // 프로필이 가리킬 제공자를 기기 설정에 만들 수 있다(D-49). 두 몫을 한 트랜잭션에 쓴다.
+        Change::SetProfileSttModel { .. } => vec![Part::Config, Part::Profiles],
+        Change::Batch(changes) => {
+            let mut parts: Vec<Part> = changes.iter().flat_map(parts_of).collect();
+            parts.sort();
+            parts.dedup();
+            parts
+        }
         Change::AddTerm(_)
         | Change::RemoveTerm(_)
         | Change::PutReplacement(_)

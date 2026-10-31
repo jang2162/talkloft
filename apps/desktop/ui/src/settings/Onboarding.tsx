@@ -4,6 +4,7 @@ import {
   commands,
   events,
   type InputDevices,
+  type InstalledAppView,
   type ApiKeyView,
   type KeyCheck,
   type LlmView,
@@ -58,6 +59,9 @@ import { HotkeyRecorder } from "./HotkeyRecorder";
 import {
   API_TRANSMISSION_TEXT,
   apiKeyReady,
+  matchedAppsText,
+  profileHotkeyText,
+  profileName,
   foundServers,
   keyCheckText,
   llmMethodLabel,
@@ -67,9 +71,10 @@ import {
 import { Badge, ErrorState, go, isMac, Loading, ReadinessList } from "./shared";
 
 /**
- * 첫 실행 안내(onboarding.md 「단계」 중 1~6, 8). 모든 단계는 건너뛸 수 있다.
+ * 첫 실행 안내(onboarding.md 「단계」 1~8). 모든 단계는 건너뛸 수 있다.
  *
- * 3단계 입력 장치, 4단계 저사양 모델, 5단계 녹음 단축키, 6단계 정리 방식은 고르는 그 자리에서 쓰기 경로로 저장한다
+ * 3단계 입력 장치, 4단계 저사양 모델, 5단계 녹음 단축키, 6단계 정리 방식, 7단계 프로필 켜고 끄기는 고르는 그 자리에서
+ * 쓰기 경로로 저장한다
  * (`saveOnboardingPick`).
  * 「다음」·「건너뛰기」는 진행만 남기고 설정을 쓰지 않는다 — 다시 실행해도 사용자가 이번에 바꾼 항목만 저장된다
  * (onboarding.md 「준비 상태와 다시 실행」).
@@ -184,6 +189,8 @@ function Step({
       return <PracticeStep readiness={readiness} />;
     case "llm":
       return <LlmStep />;
+    case "profiles":
+      return <ProfilesStep />;
     case "try_elsewhere":
       return <TryElsewhereStep readiness={readiness} />;
   }
@@ -946,5 +953,62 @@ function NoLlmChoice({ onSaved }: { onSaved: () => void }) {
       </div>
       <PickResult result={saved} />
     </div>
+  );
+}
+
+/**
+ * 7단계 프로필(onboarding.md 「프로필」, D-49): 프로필마다 이름, 켜짐, 기본 표시, 이 기기에 설치된 맞는 앱 이름, 전용
+ * 단축키를 보이고 켜기·끄기만 한다. 켜고 끄기는 `enabled` 를 쓰기 경로로 저장하고, 지금 값과 같으면 쓰지 않는다. 다른
+ * 칸은 설정 화면 「프로필」로 안내한다. 설치된 앱 목록은 이 단계를 열 때 한 번 읽는다.
+ */
+function ProfilesStep() {
+  const [view, setView] = useState<Load<ScreenView>>({ state: "loading" });
+  const [installed, setInstalled] = useState<InstalledAppView[] | null>(null);
+  const [saved, setSaved] = useState<{ id: string; result: ReturnType<typeof pickResultView> } | null>(null);
+  const read = () => void commands.settingsScreen().then((r) => setView(fromResult(r)));
+  useEffect(() => {
+    read();
+    void commands.installedApps().then((r) => setInstalled(r.status === "ok" ? r.data : []));
+  }, []);
+  if (view.state === "loading") return <Loading label="프로필을 읽는 중이에요" />;
+  if (view.state === "error") return <ErrorState message={view.message} onRetry={read} />;
+  const profiles = view.data.profiles.profiles;
+  const toggle = async (id: string, enabled: boolean) => {
+    const result = await savePick({ kind: "profile_enabled", id, enabled });
+    setSaved({ id, result });
+    read();
+  };
+  return (
+    <>
+      <p className="lede">
+        앱마다 받아쓰기·정리를 다르게 하는 프로필이에요. 쓰지 않을 프로필은 꺼 두세요. 건너뛰면 지금 프로필을 그대로 써요.
+      </p>
+      {profiles.length === 0 ? (
+        <p className="hint">프로필이 없어요. 모든 앱이 기본 설정으로 받아써요.</p>
+      ) : (
+        <ul className="onboarding-profiles" aria-label="프로필">
+          {profiles.map((p) => (
+            <li key={p.id}>
+              <label className="check">
+                <input type="checkbox" checked={p.enabled} onChange={(e) => void toggle(p.id, e.target.checked)} />
+                <span>
+                  {p.icon && <span aria-hidden>{p.icon} </span>}
+                  <strong>{profileName(p)}</strong> {p.is_default && <Badge tone="info">기본</Badge>}{" "}
+                  {!p.enabled && <Badge tone="warn">꺼짐</Badge>}
+                </span>
+              </label>
+              <span className="hint">
+                맞는 앱: {installed == null ? "확인하는 중" : matchedAppsText(p.macos_bundle, installed)}
+              </span>
+              {p.hotkey && <span className="hint">전용 단축키: {profileHotkeyText(p, isMac)}</span>}
+              {saved?.id === p.id && <PickResult result={saved.result} />}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="hint">
+        대상 앱·모델·정리 방식 같은 다른 칸은 설정 창의 <a href={hrefOf(ROUTES.profiles)}>프로필</a>에서 고쳐요.
+      </p>
+    </>
   );
 }

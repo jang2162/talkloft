@@ -2,8 +2,11 @@ import type {
   ApiKeyView,
   CommandError,
   ContentDebugStatus,
+  CatalogChoice,
   ExportPlan,
   FieldError,
+  HotkeyOverrideView,
+  InstalledAppView,
   HotkeyField,
   HotkeyName,
   InputDevice,
@@ -14,7 +17,10 @@ import type {
   ModelList,
   ModelListFailure,
   PartView,
+  ProfileLanguage,
+  ProfileLlmMethod,
   ProfileLlmView,
+  ProfileView,
   Saved,
 } from "../bindings.ts";
 import { commandErrorText, keyLabel, type Tone } from "../format.ts";
@@ -334,4 +340,127 @@ export function keyCheckText(check: KeyCheck): { text: string; tone: Tone } {
     case "settings_unreadable":
       return { text: "키를 저장했어요. 설정을 읽지 못해 확인하지는 못했어요.", tone: "warn" };
   }
+}
+
+// --- 프로필 (config.md 「설정 화면: 프로필」, D-49) -------------------------------------------------
+
+/** 목록 위에 적는 한 줄(config.md: 순서는 앱 매칭에서 처음 맞는 것을 고르는 순서다). */
+export const PROFILE_ORDER_TEXT = "앱 매칭은 위에서부터 처음 맞는 프로필을 써요.";
+
+/** 녹음 알약에 보일 이름. `name` 이 없으면 `id`. */
+export function profileName(profile: Pick<ProfileView, "id" | "name">): string {
+  return profile.name ?? profile.id;
+}
+
+/** 프로필 정리 방식 다섯(D-49). 체인 셋의 말은 「정리 방식」 칸과 같다. */
+export const PROFILE_LLM_METHODS: { value: ProfileLlmMethod; label: string }[] = [
+  { value: "follow", label: "설정 화면의 방식 따름" },
+  { value: "api_then_local", label: "API 먼저, 실패하면 로컬" },
+  { value: "local_only", label: "로컬만" },
+  { value: "api_only", label: "API만" },
+  { value: "off", label: "정리 안 함" },
+];
+
+/** 저장된 체인이 넷과 다르면(`null`) 「사용자 지정」과 그 체인. */
+export function profileLlmMethodLabel(method: ProfileLlmMethod | null, chain: string[] | null): string {
+  if (method == null) return `사용자 지정 (${chainText(chain ?? [])})`;
+  return PROFILE_LLM_METHODS.find((m) => m.value === method)?.label ?? method;
+}
+
+/**
+ * 프로필이 실제로 쓰는 방식(전송 안내·메모리 경고 판정용). 「따름」이면 설정 화면의 방식, 「정리 안 함」·「사용자 지정」이면
+ * 판단하지 않는다(`null`) — D-48 칸과 같은 조건이다.
+ */
+export function profileEffectiveMethod(method: ProfileLlmMethod | null, global: LlmMethod | null): LlmMethod | null {
+  switch (method) {
+    case "follow":
+      return global;
+    case "api_then_local":
+    case "local_only":
+    case "api_only":
+      return method;
+    default:
+      return null;
+  }
+}
+
+/** 언어 칸: 「기본 따름」(키 지움)·한국어·영어·자동 감지(`null`). */
+export const PROFILE_LANGUAGES: { value: ProfileLanguage; label: string }[] = [
+  { value: "follow", label: "기본 따름" },
+  { value: "ko", label: "한국어" },
+  { value: "en", label: "영어" },
+  { value: "auto", label: "자동 감지" },
+];
+
+/** 저장된 언어 → 고르기 값. 가져온 다른 값(`ja` 등)은 `null` 이고 화면이 그 값을 그대로 보인다. */
+export function profileLanguageChoice(language: ProfileView["language"]): ProfileLanguage | null {
+  if (language.follows) return "follow";
+  if (language.value == null) return "auto";
+  if (language.value === "ko" || language.value === "en") return language.value;
+  return null;
+}
+
+/** 저장된 번들 ID 의 보일 이름: 설치된 앱이면 그 이름, 아니면 ID 그대로(대소문자 무시로 비교한다). */
+export function appLabel(bundleId: string, installed: InstalledAppView[]): string {
+  return installed.find((a) => a.bundle_id.toLowerCase() === bundleId.toLowerCase())?.name ?? bundleId;
+}
+
+/** 목록에서 더할 수 있는 앱: 이미 고른 번들 ID 는 뺀다. */
+export function appChoices(installed: InstalledAppView[], picked: string[]): InstalledAppView[] {
+  const taken = new Set(picked.map((b) => b.toLowerCase()));
+  return installed.filter((a) => !taken.has(a.bundle_id.toLowerCase()));
+}
+
+/** 7단계: `match.macos_bundle` 중 이 기기에 설치된 앱의 이름(onboarding.md 「프로필」). 없으면 그 문구. */
+export const NO_MATCHING_APP_TEXT = "이 기기에 맞는 앱이 없어요";
+
+export function installedMatches(bundles: string[], installed: InstalledAppView[]): string[] {
+  const names: string[] = [];
+  for (const bundle of bundles) {
+    const app = installed.find((a) => a.bundle_id.toLowerCase() === bundle.toLowerCase());
+    if (app && !names.includes(app.name)) names.push(app.name);
+  }
+  return names;
+}
+
+export function matchedAppsText(bundles: string[], installed: InstalledAppView[]): string {
+  const names = installedMatches(bundles, installed);
+  return names.length ? names.join(", ") : NO_MATCHING_APP_TEXT;
+}
+
+/** 전용 단축키 문구. 없으면 「없음」. */
+export function profileHotkeyText(profile: Pick<ProfileView, "hotkey">, mac: boolean): string {
+  return profile.hotkey == null ? "없음" : keyLabel(profile.hotkey, mac);
+}
+
+/** 이 기기 덮어쓰기 문구(`hotkeys.profiles.<id>`). `null` 값은 이 기기에서 끈 것이다. */
+export function hotkeyOverrideText(override: HotkeyOverrideView, mac: boolean): string {
+  return override.keys == null
+    ? "이 기기에서는 전용 단축키를 꺼 두었어요"
+    : `이 기기에서는 ${keyLabel(override.keys, mac)} 로 덮어써요`;
+}
+
+/** 지우기 확인 문구. 기본 프로필이면 D-49 의 문장을 더한다. */
+export function deleteConfirmText(profile: Pick<ProfileView, "id" | "name" | "is_default" | "hotkey_override">): string {
+  const lines = [`「${profileName(profile)}」 프로필을 지울까요?`];
+  if (profile.is_default) lines.push("기본 프로필이 없어지면 맞는 프로필이 없는 앱은 기본 설정으로 받아써요.");
+  if (profile.hotkey_override) lines.push("이 기기의 전용 단축키 덮어쓰기는 남아요(설정 검증이 경고해요).");
+  return lines.join(" ");
+}
+
+/** STT 모델 칸의 고르기 값: 「기본 모델 따름」은 빈 값, 카탈로그 모델은 그 ID, 카탈로그가 아닌 제공자는 `custom`. */
+export const PROFILE_MODEL_FOLLOW = "";
+export const PROFILE_MODEL_CUSTOM = "__custom__";
+
+export function profileModelValue(stt: ProfileView["stt"], catalog: CatalogChoice[]): string {
+  if (stt.provider == null) return PROFILE_MODEL_FOLLOW;
+  if (stt.custom || stt.model == null) return PROFILE_MODEL_CUSTOM;
+  return catalog.find((c) => c.id.toLowerCase() === stt.model!.toLowerCase())?.id ?? PROFILE_MODEL_CUSTOM;
+}
+
+export const LOADS_ANOTHER_MODEL_TEXT = "녹음을 시작할 때 모델을 바꿔 올려 첫 조각이 늦어져요.";
+
+/** 받기 단추를 보일까: 카탈로그 모델이고 아직 받지 않았을 때만. */
+export function profileModelNeedsDownload(stt: ProfileView["stt"]): boolean {
+  return stt.model_ready === false;
 }

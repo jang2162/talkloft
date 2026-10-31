@@ -535,13 +535,24 @@ test("단축키 연습 과제는 녹음 방식이 낼 수 있는 끝내기만 �
   assert.equal(practiceTasks("unknown", []).length, 2, "모르는 방식은 기본값 hybrid 로 본다");
 });
 
-test("6단계 정리 방식은 단축키 연습과 다른 앱에서 해 보기 사이에 있다", () => {
-  assert.deepEqual(STEP_ORDER, ["intro", "permissions", "microphone", "model", "practice", "llm", "try_elsewhere"]);
+test("6단계 정리 방식은 단축키 연습과 7단계 프로필 사이에 있다", () => {
+  assert.deepEqual(STEP_ORDER, ["intro", "permissions", "microphone", "model", "practice", "llm", "profiles", "try_elsewhere"]);
   assert.equal(STEP_TITLES.llm, "정리 방식");
-  assert.deepEqual(stepNav(STEP_ORDER, "llm"), { current: "llm", index: 5, prev: "practice", next: "try_elsewhere" });
+  assert.deepEqual(stepNav(STEP_ORDER, "llm"), { current: "llm", index: 5, prev: "practice", next: "profiles" });
   // 할 일이 없으므로 빠진 것만 묻는 안내에는 나오지 않는다(onboarding.md: 권한·모델만 묻는다).
   const missing = { completed: false, mode: "missing_only", steps: [] };
   assert.ok(!stepsToShow(missing, { ready: false, todos: [todo("model")] }).includes("llm"));
+});
+
+test("7단계 프로필은 정리 방식과 다른 앱에서 해 보기 사이에 있고, 할 일이 없어 빠진 것만 묻는 안내에는 없다", () => {
+  assert.equal(STEP_TITLES.profiles, "프로필");
+  assert.deepEqual(stepNav(STEP_ORDER, "profiles"), { current: "profiles", index: 6, prev: "llm", next: "try_elsewhere" });
+  const missing = { completed: false, mode: "missing_only", steps: [] };
+  assert.ok(!stepsToShow(missing, { ready: false, todos: [todo("model")] }).includes("profiles"));
+});
+
+test("프로필 화면 경로", () => {
+  assert.deepEqual(parseRoute(hrefOf(ROUTES.profiles)), { section: "profiles" });
 });
 
 const ok = { text: "저장했어요", tone: "ok", messages: [] };

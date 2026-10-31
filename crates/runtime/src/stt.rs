@@ -268,7 +268,7 @@ mod tests {
     }
 
     /// 첫 실행 안내는 `stt.default` 제공자의 모델을 받는다(onboarding.md 「STT 모델 추천」). 그 모델이 카탈로그의
-    /// 기본(D-05)이어야 권장 사양 기기에 whisper-large-v3-turbo 를 추천한다.
+    /// 기본(D-44)이어야 권장 사양 기기에 Qwen3-ASR-1.7B 를 추천한다.
     #[test]
     fn default_provider_uses_the_catalog_default_model() {
         let catalog = Catalog::builtin();
@@ -313,7 +313,7 @@ mod tests {
         let error = load_stt(&engine, &ModelStore::new(dir.path()), &config, "nope").unwrap_err();
 
         assert!(matches!(error, SttError::UnknownProvider(ref name) if name == "nope"));
-        // 기본 설정의 `local`(whisper-large-v3-turbo)은 받지 않았으므로 워커를 띄우기 전에 멈춘다.
+        // 기본 설정의 `local`(qwen3-asr-1.7b)은 받지 않았으므로 워커를 띄우기 전에 멈춘다.
         assert!(matches!(
             load_stt(&engine, &ModelStore::new(dir.path()), &config, "local"),
             Err(SttError::NotDownloaded { .. })

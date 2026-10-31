@@ -521,8 +521,8 @@ mod tests {
         let status = status(&models, &config(dir.path()), Some(false), Some(10 * GIB));
         assert_eq!(status.provider, "local");
         let model = status.model.unwrap();
-        // config.md 기본 파일: `local` 은 whisper-large-v3-turbo q8_0.
-        assert_eq!(model.id, "whisper-large-v3-turbo");
+        // config.md 기본 파일: `local` 은 qwen3-asr-1.7b q8_0(D-44). 카탈로그 ID 의 대소문자로 돌려준다.
+        assert_eq!(model.id, "Qwen3-ASR-1.7B");
         assert_eq!(model.quant, "Q8_0");
         assert!(model.size_bytes > 0.0);
         assert_eq!(status.file, ModelFileState::Missing);
@@ -534,7 +534,7 @@ mod tests {
     fn partial_and_unverified_files_are_reported() {
         let dir = tempfile::tempdir().unwrap();
         let models = ModelStore::new(dir.path());
-        let (model, file) = catalog_target(Some("whisper-large-v3-turbo"), Some("q8_0")).unwrap();
+        let (model, file) = catalog_target(Some("qwen3-asr-1.7b"), Some("q8_0")).unwrap();
         let path = models.file_path(model, file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(

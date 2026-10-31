@@ -486,7 +486,7 @@ fn stt_for_a_model_that_is_not_downloaded_fails_clearly() {
     let error = runtime.load_stt("local").unwrap_err();
 
     assert!(
-        matches!(&error, stt::SttError::NotDownloaded { model, .. } if model == "whisper-large-v3-turbo"),
+        matches!(&error, stt::SttError::NotDownloaded { model, .. } if model == "Qwen3-ASR-1.7B"),
         "{error:?}"
     );
 }
@@ -596,7 +596,7 @@ fn stt_timeout_is_the_provider_setting_or_a_finite_default() {
 
     assert_eq!(assembly.stt_timeout("local"), Duration::from_millis(45_000));
     // 값이 없는 제공자와 설정에 없는 이름(평가 도구가 따로 올린 것 등)은 runtime 기본값이다. 끝이 있어야 한다.
-    assert_eq!(assembly.stt_timeout("local-qwen"), DEFAULT_STT_TIMEOUT);
+    assert_eq!(assembly.stt_timeout("local-whisper"), DEFAULT_STT_TIMEOUT);
     assert_eq!(assembly.stt_timeout("nope"), DEFAULT_STT_TIMEOUT);
     assert_eq!(DEFAULT_STT_TIMEOUT, Duration::from_secs(60));
 }
@@ -614,7 +614,7 @@ async fn stuck_stt_times_out_after_the_configured_time_and_the_chain_moves_on() 
             hang: true,
         }) as Arc<dyn talkloft_core::SttProvider>,
         Arc::new(NamedStt {
-            id: "local-qwen",
+            id: "local-whisper",
             hang: false,
         }),
     ]);
@@ -642,7 +642,9 @@ async fn stuck_stt_times_out_after_the_configured_time_and_the_chain_moves_on() 
     .expect("the stuck provider is cut off by its timeout");
 
     match &out.output {
-        talkloft_core::SttOutput::Provider { provider, .. } => assert_eq!(provider, "local-qwen"),
+        talkloft_core::SttOutput::Provider { provider, .. } => {
+            assert_eq!(provider, "local-whisper")
+        }
         other => panic!("expected the next provider's result, got {other:?}"),
     }
     assert_eq!(out.attempts[0].provider, "local");

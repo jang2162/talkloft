@@ -13,11 +13,11 @@ Handy 카탈로그는 Handy 저장소의 src-tauri/src/catalog/catalog.json 이�
 import json
 import sys
 
-# 카탈로그의 모델(models.md 「카탈로그」). recommended 는 D-05 대로다: whisper-large-v3-turbo 가 기본, whisper-small 이
-# 저사양 대체이고, Qwen3-ASR-1.7B 는 고를 수 있게만 두고 비운다.
+# 카탈로그의 모델(models.md 「카탈로그」). recommended 는 D-44 대로다: Qwen3-ASR-1.7B 가 기본, whisper-small 이
+# 저사양 대체이고, whisper-large-v3-turbo 는 고를 수 있게만 두고 비운다.
 MODELS = {
-    "whisper-large-v3-turbo": {"repo": "handy-computer/whisper-large-v3-turbo-gguf", "recommended": "default"},
-    "Qwen3-ASR-1.7B": {"repo": "handy-computer/Qwen3-ASR-1.7B-gguf", "recommended": None},
+    "whisper-large-v3-turbo": {"repo": "handy-computer/whisper-large-v3-turbo-gguf", "recommended": None},
+    "Qwen3-ASR-1.7B": {"repo": "handy-computer/Qwen3-ASR-1.7B-gguf", "recommended": "default"},
     "whisper-small": {"repo": "handy-computer/whisper-small-gguf", "recommended": "low_spec"},
 }
 

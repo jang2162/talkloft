@@ -411,7 +411,7 @@ fn cross_file_checks_use_the_current_values_for_other_parts() {
     assert_eq!(error.path, KeyPath::parse("profiles[0].stt.provider"));
     assert_eq!(error.location.map(|l| l.line), Some(4));
 
-    let present = "version: 1\nprofiles:\n  - id: a\n    stt: { provider: local-qwen }\n    llm: { chain: [openai-fast] }\n";
+    let present = "version: 1\nprofiles:\n  - id: a\n    stt: { provider: local-whisper }\n    llm: { chain: [openai-fast] }\n";
     run(
         &base(),
         ImportMode::Replace,
@@ -419,11 +419,11 @@ fn cross_file_checks_use_the_current_values_for_other_parts() {
     );
 
     // config.yaml 만 가져오면서 지금 프로필이 쓰는 제공자를 없애면 오류다.
-    let text = with_custom_model(&abs_model()).replace("    local-qwen:\n      type: transcribe_cpp\n      model: qwen3-asr-1.7b\n      quant: q8_0\n", "");
+    let text = with_custom_model(&abs_model()).replace("    local-whisper:\n      type: transcribe_cpp\n      model: whisper-large-v3-turbo\n      quant: q8_0\n", "");
     let mut current = base();
     current.profiles.items[0]
         .body
-        .insert("stt".into(), json!({ "provider": "local-qwen" }));
+        .insert("stt".into(), json!({ "provider": "local-whisper" }));
     let errors = fail(&current, ImportMode::Replace, &[file(Part::Config, &text)]);
     let error = errors.errors().next().unwrap();
     assert_eq!(error.file, PathBuf::from("profiles"));

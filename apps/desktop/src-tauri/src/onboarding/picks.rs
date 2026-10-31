@@ -584,10 +584,7 @@ mod tests {
         let providers = &assembly.config().config.stt.providers;
         assert_eq!(providers["mine"].model.as_deref(), Some("whisper-small"));
         assert_eq!(providers["mine"].model_path, None);
-        assert_eq!(
-            providers["local"].model.as_deref(),
-            Some("whisper-large-v3-turbo")
-        );
+        assert_eq!(providers["local"].model.as_deref(), Some("qwen3-asr-1.7b"));
     }
 
     /// 지금 양자화가 그 모델에 없으면 저장하고도 받지 못하므로 거절한다(양자화는 앱이 바꾸지 않는다).

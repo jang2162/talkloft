@@ -79,7 +79,7 @@ struct RunArgs {
     /// 기본 설정). 없으면 설정 DB를 읽기 전용으로 읽는다
     #[arg(long)]
     config_dir: Option<PathBuf>,
-    /// STT 제공자 덮어쓰기 (예: local-qwen)
+    /// STT 제공자 덮어쓰기 (예: local-whisper)
     #[arg(long)]
     stt: Option<String>,
     /// LLM 제공자 덮어쓰기 (예: anthropic-fast)

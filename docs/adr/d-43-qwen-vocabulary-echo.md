@@ -7,6 +7,8 @@
 
 - Qwen3-ASR(transcribe.cpp가 보고하는 계열 이름 `qwen3_asr`)에는 사전의 용어 목록(`vocabulary`)을 지금처럼 STT에 넘긴다.
 - `TranscribeCppStt`가 조각마다 받아쓴 텍스트가 그 요청에 실은 용어 목록을 엔진이 실은 꼴 그대로 맨 앞에 담고 있으면 그 부분을 지운다.
+    - 조건: 그 요청에 실은 용어(빈 용어는 세지 않는다)가 3개 이상일 때만 지운다. 2개 이하면 덤프가 나와도 지우지 않는다.
+        - 3은 측정값이 아니라 판단값이다. 용어가 한두 개인 사전에서는 사용자가 그 용어로 말을 시작하는 정상 발화와 덤프를 텍스트만으로 가를 수 없다. 예를 들어 사전이 `React` 하나면 「React로 시작하는 모든 조각」에서 그 낱말이 지워지고, `React.` 한 마디는 빈 조각이 된다. 측정된 덤프는 용어 5개였으므로 이 조건으로 측정 범위를 잃지 않는다.
     - 엔진이 실은 꼴: 빈 용어를 뺀 용어를 순서대로 공백 하나로 이은 문자열이다(아래 「근거」).
     - 같다고 보는 범위: 용어의 순서·철자·대소문자가 같아야 한다. 허용하는 변형은 앞 공백과 낱말 사이 공백의 개수·종류뿐이다. 덤프 바로 뒤는 텍스트 끝·공백·문장 부호(`.` `,` `!` `?` `。` `、`)여야 하고, 뒤따르는 공백·문장 부호도 함께 지운다.
     - 지우지 않는 것: 일부 용어만 나온 것, 쉼표로 이은 것, 대소문자나 순서가 다른 것, 마지막 용어에 말이 붙은 것(`Tauri앱`), 텍스트 가운데에 나온 것. 이 범위는 `talkloft-engine`의 단위 시험이 못 박는다(아래 「확인할 것」).
@@ -53,7 +55,8 @@
 - 일부 용어만 쏟은 덤프, 순서·대소문자·구분자가 바뀐 덤프, 텍스트 가운데의 덤프는 지우지 못한다. 이 표본에서는 그런 꼴이 나오지 않았다.
 - 두 번째 조각부터는 시스템 메시지에 용어 뒤로 앞 조각 텍스트(문맥 프롬프트)가 붙는다. 모델이 용어와 문맥을 함께 쏟으면 용어 부분만 지워지고 문맥 부분은 남는다.
 - 엔진이 컨텍스트 창 예산을 넘겨 용어를 앞에서부터 일부만 실은 요청에서는 실린 것과 설정의 목록이 달라 덤프를 지우지 못한다. 예산은 수천 토큰이라 사전 용어 목록으로는 닿지 않는다.
-- 사용자가 사전의 용어를 그 순서대로 이어 말하며 발화를 시작하면 그 부분도 지워진다.
+- 용어가 2개 이하인 사전의 덤프는 지우지 않는다. 그런 사전에서 덤프가 나면 사용자가 말하지 않은 용어가 그대로 입력된다.
+- 용어가 3개 이상인 사전에서 사용자가 사전의 용어를 전부 그 순서대로 이어 말하며 발화를 시작하면 그 부분도 지워진다.
 - 덤프를 지운 조각 수는 트레이스에만 남고, 기본 로그 수준(`info`)에는 남지 않는다.
 
 ## 확인할 것
@@ -61,4 +64,4 @@
 - 실제 사용 트레이스에서 `stt_params_json`의 `vocabulary_echo_chunks`가 0이 아닌 발화의 빈도를 본다(`talkloft traces`). 지우지 못한 덤프(일부 용어, 다른 꼴)가 원문에 남는지도 함께 본다. 빈도가 높거나 다른 꼴이 나오면 이 결정을 다시 잰다.
 - transcribe-cpp 판을 올릴 때 Qwen3-ASR 용어 프롬프트(`qwen3_asr/model.cpp`의 `encode_system_context`)의 꼴이 바뀌었는지 본다. 머리·구분자·꼬리가 바뀌면 지우기의 기준 문자열도 바꾼다.
 - 다른 계열(cohere, parakeet 등)을 카탈로그에 넣을 때 그 계열이 용어 기능을 켜는지 보고, 켜면 같은 대조로 잰다.
-- 시험이 보증하는 것: 덤프로 보는 범위와 보지 않는 범위, 다른 계열·용어를 싣지 않은 요청은 그대로 두는 것, 전사 결과의 텍스트와 첫 조각에서 지우고 지웠다고 알리는 것(`talkloft-engine`의 `stt` 단위 시험 `a_qwen_vocabulary_echo_is_removed_only_as_the_whole_list_in_front`, `the_engine_output_loses_the_echo_of_the_vocabulary_it_was_sent`), 지운 조각 수가 트레이스에 남고 다음 조각의 문맥이 지운 뒤의 텍스트인 것(`talkloft-core`의 `chunks_whose_vocabulary_echo_was_removed_are_counted`). Qwen3-ASR에 용어를 넘기는 것은 D-39의 시험(`whisper_gets_no_vocabulary_but_other_models_do`)이 그대로 본다.
+- 시험이 보증하는 것: 덤프로 보는 범위와 보지 않는 범위, 용어가 2개 이하인 사전에서는 그 용어로 시작하는 발화를 그대로 두고 3개부터 지우는 것(`a_vocabulary_of_two_or_fewer_terms_is_never_stripped`), 다른 계열·용어를 싣지 않은 요청은 그대로 두는 것, 전사 결과의 텍스트와 첫 조각에서 지우고 지웠다고 알리는 것(`talkloft-engine`의 `stt` 단위 시험 `a_qwen_vocabulary_echo_is_removed_only_as_the_whole_list_in_front`, `the_engine_output_loses_the_echo_of_the_vocabulary_it_was_sent`), 지운 조각 수가 트레이스에 남고 다음 조각의 문맥이 지운 뒤의 텍스트인 것(`talkloft-core`의 `chunks_whose_vocabulary_echo_was_removed_are_counted`). Qwen3-ASR에 용어를 넘기는 것은 D-39의 시험(`whisper_gets_no_vocabulary_but_other_models_do`)이 그대로 본다.

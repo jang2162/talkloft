@@ -591,8 +591,12 @@ const QWEN3_ASR: &str = "qwen3_asr";
 /// 덤프 바로 뒤에 와도 덤프로 보는 문장 부호. 덤프와 함께 지운다.
 const ECHO_TRAILING_PUNCTUATION: [char; 6] = ['.', ',', '!', '?', '。', '、'];
 
+/// 덤프를 지우는 최소 용어 수(빈 용어는 세지 않는다). 측정값이 아니라 판단값이다(D-43): 용어가 한두 개인 사전에서는
+/// 사용자가 그 용어로 말을 시작하는 정상 발화와 덤프를 가를 수 없다. 측정된 덤프는 5개였다.
+const MIN_ECHO_TERMS: usize = 3;
+
 /// D-43: Qwen3-ASR 이 받은 용어 목록을 통째로 받아쓴 것을 텍스트 앞에서 지우고 남은 텍스트를 돌려준다(빈 문자열일 수
-/// 있다). 지울 것이 없으면 `None`.
+/// 있다). 지울 것이 없으면 `None`. 실은 용어가 [`MIN_ECHO_TERMS`] 보다 적으면 지우지 않는다.
 ///
 /// transcribe.cpp 는 Qwen3-ASR 에 용어를 공백 하나로 이어 시스템 메시지에 넣는다(`transcribe-cpp-sys` 0.3.1
 /// `src/arch/qwen3_asr/model.cpp` 의 `encode_system_context`, 빈 용어는 뺀다). 모델이 그 문자열을 받아쓴 발화 앞에
@@ -602,6 +606,13 @@ const ECHO_TRAILING_PUNCTUATION: [char; 6] = ['.', ',', '!', '?', '。', '、'];
 /// 쉼표로 이은 것, 텍스트 가운데에 나온 것은 지우지 않는다. 다른 계열은 용어를 다른 꼴로 실으므로 보지 않는다.
 fn strip_vocabulary_echo<'a>(arch: &str, text: &'a str, vocabulary: &[String]) -> Option<&'a str> {
     if !arch.eq_ignore_ascii_case(QWEN3_ASR) {
+        return None;
+    }
+    let loaded_terms = vocabulary
+        .iter()
+        .filter(|term| !term.trim().is_empty())
+        .count();
+    if loaded_terms < MIN_ECHO_TERMS {
         return None;
     }
     let mut words = vocabulary.iter().flat_map(|term| term.split_whitespace());
@@ -1115,10 +1126,49 @@ mod tests {
             "React Testing Library".to_owned(),
             "  ".to_owned(),
             "Vitest".to_owned(),
+            "Playwright".to_owned(),
         ];
         assert_eq!(
-            strip_vocabulary_echo("qwen3_asr", "React Testing Library Vitest 시험", &multi),
+            strip_vocabulary_echo(
+                "qwen3_asr",
+                "React Testing Library Vitest Playwright 시험",
+                &multi
+            ),
             Some("시험")
+        );
+    }
+
+    /// D-43: 실은 용어가 2개 이하면 덤프처럼 보여도 지우지 않는다 — 그 용어로 말을 시작하는 정상 발화와 가를 수
+    /// 없다. 빈 용어는 세지 않는다. 3개부터는 통째로 받아쓴 목록을 지운다.
+    #[test]
+    fn a_vocabulary_of_two_or_fewer_terms_is_never_stripped() {
+        let qwen = |text, terms: &[&str]| {
+            let terms: Vec<String> = terms.iter().map(|t| (*t).to_owned()).collect();
+            strip_vocabulary_echo("qwen3_asr", text, &terms).map(str::to_owned)
+        };
+
+        for text in ["React 컴포넌트 고쳐 줘", "React.", "React, Vue 비교"] {
+            assert_eq!(qwen(text, &["React"]), None, "{text}");
+        }
+        assert_eq!(
+            qwen("React useEffect 훅에서", &["React", "useEffect"]),
+            None
+        );
+        assert_eq!(
+            qwen("React useEffect 훅에서", &["React", " ", "useEffect"]),
+            None
+        );
+
+        assert_eq!(
+            qwen(
+                "React useEffect Tauri 배포",
+                &["React", "useEffect", "Tauri"]
+            ),
+            Some("배포".to_owned())
+        );
+        assert_eq!(
+            qwen("React useEffect Tauri.", &["React", "useEffect", "Tauri"]),
+            Some(String::new())
         );
     }
 

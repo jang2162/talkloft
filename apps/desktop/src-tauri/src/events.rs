@@ -170,6 +170,8 @@ pub mod route {
     /// 1단계 설정 화면(config.md 「1단계 설정 화면」)의 묶음들.
     pub const SETTINGS: &str = "/settings";
     pub const DICTIONARY: &str = "/dictionary";
+    /// 「프로필」(config.md 「설정 화면: 프로필」, D-49).
+    pub const PROFILES: &str = "/profiles";
     pub const API_KEYS: &str = "/keys";
     /// 「가져오기·내보내기」: 가져오기, 내보내기, 변경 기록과 되돌리기.
     pub const TRANSFER: &str = "/transfer";
@@ -184,6 +186,7 @@ pub mod route {
         pub troubleshoot: &'static str,
         pub settings: &'static str,
         pub dictionary: &'static str,
+        pub profiles: &'static str,
         pub api_keys: &'static str,
         pub transfer: &'static str,
         pub edit: &'static str,
@@ -196,6 +199,7 @@ pub mod route {
         troubleshoot: TROUBLESHOOT,
         settings: SETTINGS,
         dictionary: DICTIONARY,
+        profiles: PROFILES,
         api_keys: API_KEYS,
         transfer: TRANSFER,
         edit: EDIT,

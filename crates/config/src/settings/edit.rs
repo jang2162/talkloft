@@ -97,6 +97,9 @@ pub enum Change {
         id: String,
         model: String,
     },
+    /// 여럿을 차례로 얹는다. 하나라도 실패하면 값은 그대로다. 한 칸이 키 둘을 함께 바꿀 때 쓴다(프로필 정리 방식의
+    /// 「설정 화면의 방식 따름」: `llm.chain`을 지우고 `llm.enabled`를 켠다).
+    Batch(Vec<Change>),
 }
 
 impl fmt::Debug for SttModel {
@@ -167,6 +170,7 @@ impl fmt::Debug for Change {
                 .field("id", id)
                 .field("model", model)
                 .finish(),
+            Self::Batch(changes) => f.debug_tuple("Batch").field(changes).finish(),
         }
     }
 }
@@ -295,6 +299,13 @@ impl Settings {
                 }
             },
             Change::SetProfileSttModel { id, model } => self.set_profile_stt_model(id, model)?,
+            Change::Batch(changes) => {
+                let mut next = self.clone();
+                for change in changes {
+                    next.apply(change)?;
+                }
+                *self = next;
+            }
         }
         Ok(())
     }

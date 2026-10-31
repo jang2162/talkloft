@@ -1,4 +1,4 @@
-//! 첫 실행 안내에서 고른 값을 설정 DB에 저장한다(onboarding.md 「단계」 3·4·5·6단계). 저장은 설정 화면과 같은
+//! 첫 실행 안내에서 고른 값을 설정 DB에 저장한다(onboarding.md 「단계」 3·4·5·6·7단계). 저장은 설정 화면과 같은
 //! 쓰기 경로의 「첫 실행 안내」 길(`Edit::Onboarding`)이다(config.md 「쓰기 경로」).
 //!
 //! 고른 값이 지금 값과 같으면 쓰지 않는다. 「설정 도우미 다시 실행」은 이번에 바꾼 항목만 저장한다(onboarding.md
@@ -36,6 +36,9 @@ pub enum OnboardingPick {
     LocalLlmServer { base_url: String },
     /// 6단계 로컬 서버: 그 서버의 모델 목록에서 고른 모델(`llm.providers.local.model`).
     LocalLlmModel { model: String },
+    /// 7단계: 프로필 하나 켜기·끄기(`profiles` 몫의 그 프로필 `enabled`, onboarding.md 「프로필」). 설정 화면 「프로필」의
+    /// 켜기 칸과 같은 바꿀 것이다.
+    ProfileEnabled { id: String, enabled: bool },
 }
 
 /// 저장 결과. 화면이 고른 칸 옆에 보인다.
@@ -166,6 +169,20 @@ pub fn decide(
                 Ok(model) => Decision::Write(set_key(llm::LOCAL_MODEL_KEY, model.into())),
             }
         }
+        OnboardingPick::ProfileEnabled { id, enabled } => match current.profiles.get(id) {
+            // 안내를 연 뒤 다른 곳에서 지웠다. 쓰기 경로도 거부하지만 여기서 칸 옆 오류로 보인다.
+            None => Decision::Refuse(FieldError::new(
+                "profiles",
+                "enabled",
+                "고치려는 프로필이 없다(다른 곳에서 지웠을 수 있다)",
+            )),
+            Some(profile) if profile.enabled == *enabled => Decision::Unchanged,
+            Some(_) => Decision::Write(Change::SetProfileKey {
+                id: id.clone(),
+                path: KeyPath::parse("enabled"),
+                value: (*enabled).into(),
+            }),
+        },
     })
 }
 
@@ -754,6 +771,82 @@ mod tests {
             assert_eq!(errors[0].path, key);
         }
         assert!(stored(&runtime) == before);
+    }
+
+    // --- 7단계 프로필 (onboarding.md 「프로필」) ---------------------------------------------------------
+
+    fn profile_body(runtime: &Runtime, id: &str) -> serde_json::Map<String, Value> {
+        stored(runtime)
+            .profiles
+            .items
+            .into_iter()
+            .find(|e| e.key == id)
+            .unwrap()
+            .body
+    }
+
+    /// 켜기·끄기는 그 프로필의 `enabled` 하나만 쓴다. 지금 값(앱 기본값 포함)과 같으면 쓰지 않는다.
+    #[test]
+    fn step_seven_writes_only_the_enabled_key_and_skips_the_current_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = start(dir.path());
+        let before = stored(&runtime);
+        // messenger 는 `enabled` 를 저장하지 않았다(앱 기본값 켜짐). 켜기를 골라도 키를 만들지 않는다.
+        let on = |id: &str, enabled| OnboardingPick::ProfileEnabled {
+            id: id.into(),
+            enabled,
+        };
+        assert_eq!(
+            pick(&runtime, on("messenger", true)),
+            PickOutcome::Unchanged
+        );
+        // ai_coding 은 `enabled: true` 를 적어 두었다.
+        assert_eq!(
+            pick(&runtime, on("ai_coding", true)),
+            PickOutcome::Unchanged
+        );
+        assert!(stored(&runtime) == before);
+
+        assert_eq!(pick(&runtime, on("messenger", false)), PickOutcome::Saved);
+        let after = stored(&runtime);
+        assert!(after.config == before.config && after.dictionary == before.dictionary);
+        assert_eq!(profile_body(&runtime, "messenger")["enabled"], json!(false));
+        let mut rest = after.profiles.clone();
+        rest.items.retain(|e| e.key != "messenger");
+        let mut was = before.profiles.clone();
+        was.items.retain(|e| e.key != "messenger");
+        assert!(rest == was, "다른 프로필은 그대로다");
+        assert!(
+            !runtime
+                .assembly()
+                .config()
+                .profiles
+                .get("messenger")
+                .unwrap()
+                .enabled
+        );
+        assert_eq!(
+            pick(&runtime, on("messenger", false)),
+            PickOutcome::Unchanged
+        );
+        assert!(runtime.settings_changes(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn step_seven_refuses_a_profile_that_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = start(dir.path());
+        let outcome = pick(
+            &runtime,
+            OnboardingPick::ProfileEnabled {
+                id: "gone".into(),
+                enabled: false,
+            },
+        );
+        let PickOutcome::Rejected { errors } = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(errors[0].part, "profiles");
     }
 
     #[test]

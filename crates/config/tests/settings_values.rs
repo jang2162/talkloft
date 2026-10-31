@@ -845,3 +845,43 @@ fn profile_stt_model_reuses_or_creates_a_local_provider() {
     );
     assert!(copy == settings);
 }
+
+/// 여럿을 한 번에: 모두 얹히거나, 하나라도 실패하면 아무것도 얹히지 않는다.
+#[test]
+fn a_batch_applies_all_or_nothing() {
+    let settings = initial_settings(Platform::MacOs);
+    let both = apply(
+        &settings,
+        Change::Batch(vec![
+            Change::RemoveProfileKey {
+                id: "ai_coding".into(),
+                path: KeyPath::parse("llm.chain"),
+            },
+            Change::RemoveProfileKey {
+                id: "ai_coding".into(),
+                path: KeyPath::parse("llm.enabled"),
+            },
+        ]),
+    );
+    let llm = &profile(&both, "ai_coding")["llm"];
+    assert!(
+        llm.get("chain").is_none() && llm.get("enabled").is_none(),
+        "{llm}"
+    );
+
+    let mut copy = settings.clone();
+    let error = copy
+        .apply(&Change::Batch(vec![
+            Change::RemoveProfileKey {
+                id: "ai_coding".into(),
+                path: KeyPath::parse("llm.chain"),
+            },
+            Change::RemoveProfileKey {
+                id: "nope".into(),
+                path: KeyPath::parse("llm.enabled"),
+            },
+        ]))
+        .unwrap_err();
+    assert_eq!(error, EditError::NoProfile);
+    assert!(copy == settings);
+}

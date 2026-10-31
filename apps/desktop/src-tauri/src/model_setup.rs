@@ -212,6 +212,14 @@ pub fn status(
     }
 }
 
+/// 그 카탈로그 파일을 받아 sha256 검증까지 마쳤는가(설정 화면 「프로필」의 받기 단추, D-49).
+pub fn file_ready(models: &ModelStore, model: &CatalogModel, file: &ModelFile) -> bool {
+    matches!(
+        models.local_state(model, file),
+        LocalState::Present { verified: true, .. }
+    )
+}
+
 /// 설정의 모델 ID·양자화로 카탈로그 파일을 찾는다. 대소문자는 가리지 않는다(runtime `stt::model_spec` 과 같다).
 pub fn catalog_target(
     model: Option<&str>,

@@ -94,6 +94,8 @@ objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
 core-foundation = "0.10"
 windows = "0.61.3"
+# 설치된 앱의 `Info.plist`(이진·XML 둘 다) 읽기. 설정 화면 「프로필」의 대상 앱 목록(D-49). tauri 가 이미 쓰는 판이다.
+plist = "1.10.1"
 
 # talkloft-runtime 로그 (구현 1단계 작업 10, logging.md)
 tracing-appender = "0.2.5"

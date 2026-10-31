@@ -12,6 +12,7 @@ use talkloft_store::SettingsChangeId;
 use tauri::State;
 
 use super::llm::{self, KeyCheck, LocalServerProbe, ModelList};
+use super::profiles::{self, InstalledAppView, ProfileEdit};
 use super::{
     ApiKeyView, ChangeView, ExportPlan, ImportPrepared, ImportPreview, Pending, Saved, ScreenEdit,
     ScreenView, UndoPreview,
@@ -27,7 +28,13 @@ fn stored(services: &Services) -> Result<LoadedSettings> {
 }
 
 fn view(services: &Services) -> Result<ScreenView> {
-    Ok(super::screen_view(&stored(services)?))
+    let loaded = stored(services)?;
+    let mut view = super::screen_view(&loaded);
+    let models = services.runtime.models();
+    profiles::mark_model_ready(&mut view.profiles, &loaded.set, |model, file| {
+        crate::model_setup::file_ready(models, model, file)
+    });
+    Ok(view)
 }
 
 fn keys(services: &Services) -> Result<Vec<ApiKeyView>> {
@@ -60,6 +67,48 @@ pub async fn save_setting(shell: State<'_, Shell>, edit: ScreenEdit) -> Result<S
             Ok(change) => write(&services, Edit::Screen(change)),
             Err(errors) => Ok(Saved::Rejected { errors }),
         }
+    })
+    .await?
+}
+
+/// 프로필 칸 하나를 쓰기 경로로 저장한다(config.md 「설정 화면: 프로필」). 검증에 실패하면 쓰지 않고 `rejected`.
+#[tauri::command]
+#[specta::specta]
+pub async fn save_profile(shell: State<'_, Shell>, edit: ProfileEdit) -> Result<Saved> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let loaded = stored(&services)?;
+        match profiles::profile_change(&edit, &loaded, services.platform) {
+            Ok(change) => write(&services, Edit::Screen(change)),
+            Err(errors) => Ok(Saved::Rejected { errors }),
+        }
+    })
+    .await?
+}
+
+/// 설치된 앱 목록(macOS 표준 폴더의 `.app`). 프로필 화면·7단계를 열 때 한 번 부른다. 로그에는 남기지 않는다.
+#[tauri::command]
+#[specta::specta]
+pub async fn installed_apps() -> Result<Vec<InstalledAppView>> {
+    blocking(|| {
+        talkloft_platform::installed_apps()
+            .into_iter()
+            .map(InstalledAppView::from)
+            .collect()
+    })
+    .await
+}
+
+/// 프로필이 고른 카탈로그 모델을 받는다. 진행은 `model-download` 이벤트로 온다. 다른 받기가 도는 중이면 오류다.
+#[tauri::command]
+#[specta::specta]
+pub async fn start_profile_model_download(shell: State<'_, Shell>, id: String) -> Result<()> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let loaded = stored(&services)?;
+        let (model, file) =
+            profiles::profile_model(&loaded.set, &id).ok_or(CommandError::ExternalModel)?;
+        services.start_download_of(model, file, true)
     })
     .await?
 }

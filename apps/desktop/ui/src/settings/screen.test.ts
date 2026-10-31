@@ -397,7 +397,8 @@ test("대상 앱: 설치된 앱이면 이름, 아니면 번들 ID 그대로(대�
 });
 
 test("7단계: 프로필의 번들 ID 중 설치된 앱 이름, 없으면 「맞는 앱이 없다」", () => {
-  const messenger = ["com.tinyspeck.slackmacgap", "com.kakao.KakaoTalkMac", "com.hnc.Discord"];
+  // 번들 ID 는 대소문자를 가리지 않고 맞춘다(config.md 「profiles.yaml」).
+  const messenger = ["com.tinyspeck.slackmacgap", "COM.KAKAO.KAKAOTALKMAC", "com.hnc.Discord"];
   assert.deepEqual(installedMatches(messenger, installed), ["Slack", "카카오톡"]);
   assert.equal(matchedAppsText(messenger, installed), "Slack, 카카오톡");
   assert.equal(matchedAppsText(["com.apple.Terminal"], installed), NO_MATCHING_APP_TEXT);

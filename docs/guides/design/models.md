@@ -29,7 +29,7 @@ STT 모델 목록은 앱 안에 넣어 두고(카탈로그), 모델 파일은 �
 | Qwen3-ASR-1.7B | 2.19 GB | 고를 수 있는 선택지(추천 없음) |
 | whisper-small | 270 MB | 저사양·CPU 전용 대체 |
 
-- 카탈로그 생성 스크립트는 Handy 카탈로그(Handy 저장소의 `src-tauri/src/catalog/catalog.json`, 가져온 코드와 같은 커밋)에서 위 모델만 골라 우리 형식으로 바꾼다. 세 모델 모두 Handy 카탈로그에 리비전·sha256과 함께 있다. 스크립트는 네트워크를 쓰지 않는다.
+- 카탈로그 생성 스크립트는 Handy 카탈로그(Handy 저장소의 `src-tauri/src/catalog/catalog.json`, 가져온 코드와 같은 커밋)에서 위 모델만 골라 우리 형식으로 바꾼다. 세 모델 모두 Handy 카탈로그에 리비전·sha256과 함께 있다. 스크립트는 네트워크를 쓰지 않는다. 입력은 `https://raw.githubusercontent.com/cjpais/Handy/<Handy 커밋>/src-tauri/src/catalog/catalog.json` 파일 하나만 받아 쓴다. 생성기를 고쳐 돌리기 전에 고치지 않은 생성기의 출력이 커밋된 `catalog.json`과 같은지 먼저 본다.
 - sha256이 없는 파일은 카탈로그에 넣지 않는다. 해시는 Handy 카탈로그의 것을 그대로 옮긴다.
 - 기본 양자화는 세 모델 모두 `Q8_0`이다(위 표의 크기 기준). Handy는 Qwen3-ASR-1.7B의 기본을 `Q5_K_M`으로 두지만 따르지 않는다.
 - 설정의 `model`(카탈로그 ID)과 `quant`는 대소문자를 가리지 않고 카탈로그와 맞춘다(`qwen3-asr-1.7b` = `Qwen3-ASR-1.7B`, `q8_0` = `Q8_0`).

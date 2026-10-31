@@ -42,6 +42,7 @@ Windows는 별도 권한이 없다. 대신 "마이크 개인정보 설정에서 
 ## STT 모델 추천
 
 - 카탈로그(D-22)의 `recommended`와 기기 사양으로 고른다.
+- 권장 사양 기기의 추천은 카탈로그의 `recommended: default`를 직접 읽지 않고 `stt.default` 제공자의 모델이다. 앱 기본 설정이 카탈로그의 기본 모델을 가리키는 것은 시험(`talkloft-runtime` `default_provider_uses_the_catalog_default_model`)이 지킨다.
 
     | 기기 | 추천 |
     | --- | --- |

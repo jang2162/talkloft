@@ -4,7 +4,9 @@
     python3 -I crates/engine/catalog/generate.py <Handy catalog.json> <Handy 커밋> > crates/engine/catalog/catalog.json
 
 Handy 카탈로그는 Handy 저장소의 src-tauri/src/catalog/catalog.json 이다. 받은 저장소는 읽기만 하고 그 안의
-스크립트를 실행하지 않는다. 만든 파일은 커밋하고 talkloft-engine 이 실행 파일에 넣는다(include_str!).
+스크립트를 실행하지 않는다. 저장소를 통째로 받지 않아도 된다: 그 커밋의 파일 하나
+(https://raw.githubusercontent.com/cjpais/Handy/<Handy 커밋>/src-tauri/src/catalog/catalog.json)만 받아 쓴다.
+생성기를 고쳐 돌리기 전에 고치지 않은 생성기의 출력이 커밋된 catalog.json 과 같은지 먼저 본다. 만든 파일은 커밋하고 talkloft-engine 이 실행 파일에 넣는다(include_str!).
 네트워크를 쓰지 않는다: 해시는 Handy 카탈로그의 것을 그대로 옮기고, 해시가 없는 파일은 넣지 않는다.
 """
 

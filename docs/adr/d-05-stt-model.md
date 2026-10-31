@@ -60,4 +60,4 @@
 - D-03 재검토: whisper-large-v3-turbo를 올린 상태의 실제 메모리.
 - D-28: STT 제공자 `timeout_ms` 값을 위 지연 측정으로 정한다.
 - transcribe-cpp를 0.4로 올릴 때 이 비교를 다시 잰다.
-- 카탈로그의 `recommended` 값이 이 결정과 맞는지는 `talkloft models list`와 첫 실행 안내의 추천으로 본다.
+- 카탈로그의 `recommended` 값이 이 결정과 맞는지는 `talkloft models list --json`의 `recommended`와 첫 실행 안내의 추천으로 본다(텍스트 출력에는 `recommended`가 없다). 시험 `recommended_follows_d05`(`talkloft-engine`)가 이 값을 지킨다.

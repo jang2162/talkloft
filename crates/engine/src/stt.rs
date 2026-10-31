@@ -272,7 +272,8 @@ impl TranscribeCppStt {
         request: &SttRequest,
         ticket: TranscribeTicket,
     ) -> Result<EngineResult, EngineError> {
-        let run = run_options(request, self.engine_capabilities(), &self.spec.id);
+        let mut run = run_options(request, self.engine_capabilities(), &self.spec.id);
+        run.language = model_language(run.language.as_deref(), &self.loaded.capabilities.languages);
         let (transcript, elapsed) = warm_up_then(
             &self.reload_pending,
             &self.spec.id,
@@ -509,6 +510,28 @@ fn stt_capabilities(arch: &str, vocabulary: bool, context_prompt: bool) -> SttCa
         context_prompt,
         audio_leaves_device: false,
     }
+}
+
+/// 요청의 언어(`"ko"`)를 모델이 알린 표기(`"ko-KR"` 등)로. 규칙과 이유는 providers.md 「STT 제공자」.
+/// 엔진은 목록에 글자 그대로 없는 언어를 오류 문장만 남기고 거부하므로, 여기를 건너뛰면 그 모델은 조각마다
+/// `Unavailable` 로 조용히 폴백한다.
+fn model_language(requested: Option<&str>, listed: &[String]) -> Option<String> {
+    let requested = requested?;
+    if listed.iter().any(|tag| tag == requested) {
+        return Some(requested.to_owned());
+    }
+    let primary = |tag: &str| {
+        tag.split(['-', '_'])
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    };
+    let wanted = primary(requested);
+    listed
+        .iter()
+        .find(|tag| primary(tag) == wanted)
+        .cloned()
+        .or_else(|| Some(requested.to_owned()))
 }
 
 fn run_options(request: &SttRequest, capabilities: SttCapabilities, model: &str) -> RunOptions {
@@ -958,6 +981,34 @@ mod tests {
         assert!(run.vocabulary.is_empty());
         assert!(run.prompt.is_none());
         assert_eq!(run.language.as_deref(), Some("ko"));
+    }
+
+    /// nemotron-3.5-asr-streaming 은 언어를 `ko-KR` 처럼 지역까지 붙여 알리고 그 표기만 받는다. `ko` 를 그대로
+    /// 보내면 엔진이 `unsupported language` 로 모든 조각을 거부한다.
+    #[test]
+    fn the_language_is_spelled_the_way_the_model_lists_it() {
+        let nemotron: Vec<String> = ["en-US", "en-GB", "ko-KR"].map(String::from).into();
+        assert_eq!(
+            model_language(Some("ko"), &nemotron).as_deref(),
+            Some("ko-KR")
+        );
+        // 같은 언어가 여럿이면 모델이 먼저 알린 것.
+        assert_eq!(
+            model_language(Some("EN"), &nemotron).as_deref(),
+            Some("en-US")
+        );
+        // 모델이 그대로 받는 값과 자동 감지는 바꾸지 않는다.
+        assert_eq!(
+            model_language(Some("en-GB"), &nemotron).as_deref(),
+            Some("en-GB")
+        );
+        assert_eq!(model_language(None, &nemotron), None);
+        let qwen: Vec<String> = ["en", "ko", "zh"].map(String::from).into();
+        assert_eq!(model_language(Some("ko"), &qwen).as_deref(), Some("ko"));
+        // 언어를 알리지 않는 모델, 그 언어가 없는 모델에는 받은 값을 그대로 보낸다(없는 언어는 엔진이 거부한다).
+        assert_eq!(model_language(Some("ko"), &[]).as_deref(), Some("ko"));
+        let english: Vec<String> = ["en-US"].map(String::from).into();
+        assert_eq!(model_language(Some("ko"), &english).as_deref(), Some("ko"));
     }
 
     /// 규칙 3: Debug 로 찍어도 내용이 나가지 않는다.

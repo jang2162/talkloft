@@ -77,7 +77,7 @@ pub struct SttCapabilities {
 ```
 
 - MVP 구현은 `TranscribeCppStt` 하나다. Handy에서 가져온 `engine_supervisor`의 `transcribe(pcm, RunOptions)`를 블로킹 스레드에서 호출하고, `SttRequest`를 `RunOptions`의 `language`, `vocabulary`, `prompt`로 옮긴다.
-- 언어는 모델이 알린 표기로 옮긴다. transcribe.cpp는 요청의 언어를 모델이 알린 언어 목록과 글자 그대로 맞춰 보고, 없으면 전사를 거부한다(`unsupported language`). nemotron-3.5-asr-streaming처럼 `ko-KR`로 알리는 모델에 `ko`를 그대로 보내면 모든 조각이 실패한다. 그래서 목록에 그대로 없으면 주 언어(`-` 앞)가 같은 첫 항목으로 바꿔 넘긴다. 그런 항목도 없으면 받은 값을 그대로 넘겨 엔진이 거부하게 한다 — 그 언어를 받지 않는 모델을 자동 감지로 돌리지 않는다. 트레이스·결과의 언어는 요청의 값(`ko`)이다.
+- 언어는 모델이 알린 표기로 옮긴다. transcribe.cpp는 요청의 언어를 모델이 알린 언어 목록과 글자 그대로 맞춰 보고, 없으면 전사를 거부한다(`unsupported language`). nemotron-3.5-asr-streaming처럼 `ko-KR`로 알리는 모델에 `ko`를 그대로 보내면 모든 조각이 실패한다. 그래서 목록에 그대로 없으면 주 언어(`-`·`_` 앞)가 같은 첫 항목으로 바꿔 넘긴다. 그런 항목도 없으면 받은 값을 그대로 넘겨 엔진이 거부하게 한다 — 그 언어를 받지 않는 모델을 자동 감지로 돌리지 않는다. 트레이스·결과의 언어는 요청의 값(`ko`)이다.
 - 받아쓴 내용·프롬프트·응답 필드는 `Sensitive<String>`이다(D-24). 제공자 구현만 `expose()`로 꺼낸다.
 - 기능이 없는 모델이면 해당 필드를 버린다(예: 문맥 프롬프트를 받지 않는 모델). 버리는 것은 `SttChain`이 제공자마다 하고(조각마다 `debug` 한 줄), 제공자 구현은 받은 필드를 그대로 쓴다. 모델이 영구히 받지 않는 필드는 `TranscribeCppStt`가 모델을 올릴 때 `info`로 한 번 남긴다(D-42). 체인이 걸렀어야 할 필드가 엔진까지 오면 `warn`이다. 체인 결과(`SttOutput::Provider`)에는 그 제공자에게 실제로 실은 용어 목록이 함께 온다(트레이스용).
 - Whisper 계열(transcribe.cpp 계열 이름 `whisper`)은 엔진이 용어를 받는다고 해도 `TranscribeCppStt`가 `vocabulary`를 거짓으로 알린다. transcribe.cpp가 용어를 ` Glossary: …`로 앞 문맥 자리에 넣어 Whisper가 그 낱말을 받아쓰거나 한국어 발화를 다른 언어로 내기 때문이다(D-39). 문맥 프롬프트는 넘긴다. 다른 계열은 엔진이 알린 그대로다.

@@ -69,7 +69,7 @@ erDiagram
 | `created_at`, `updated_at`, `deleted_at` | INTEGER | UTC 밀리초, `deleted_at`은 NULL 가능 |
 | `app_id` | TEXT | macOS 번들 ID 또는 Windows 실행 파일 이름 |
 | `profile_id` | TEXT | `profiles.yaml`의 `id` |
-| `language` | TEXT | STT가 쓴 언어 |
+| `language` | TEXT | 요청한 STT 언어(`stt.language`, 예: `ko`). 엔진에는 모델이 알린 표기(`ko-KR` 등)로 옮겨 넘기지만 여기에는 요청 값을 남긴다([제공자](providers.md) 「STT 제공자」). 자동 감지면 모델이 감지한 언어 |
 | `raw_text` | TEXT | 조각별 STT 결과를 이어 붙인 원문 |
 | `replaced_text` | TEXT | 사전 치환 후 텍스트 |
 | `final_text` | TEXT | 실제로 입력한 텍스트. 취소·실패면 NULL |

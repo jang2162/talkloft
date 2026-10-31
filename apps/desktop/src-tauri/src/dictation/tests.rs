@@ -2493,3 +2493,61 @@ async fn a_hanging_chain_gives_up_at_the_utterance_budget() {
     let latency = row.fields.latency_ms.unwrap();
     assert!(latency < 2000, "latency_ms {latency}");
 }
+
+/// 발화 예산을 300ms 로 줄이고 STT 조각 하나에 200ms 가 걸리게 한 리그. 조각 둘을 전사하는 데 예산보다 오래 걸린다.
+fn slow_stt_rig() -> Rig {
+    let mut stt = FakeSttSource::new(&LONG_WORDS);
+    stt.delay = Duration::from_millis(200);
+    let rig = rig_with(stt, FakeOutput::new(vec![slack()]), |dir| {
+        let path = dir.join("config.yaml");
+        let original = fs::read_to_string(&path).unwrap();
+        let text = original.replacen("budget_ms: 3500", "budget_ms: 300", 1);
+        assert_ne!(text, original);
+        fs::write(&path, text).unwrap();
+    });
+    rig.llm
+        .set(FakeLlm::new("anthropic-fast", vec![llm_ok(CLEANED)]));
+    rig
+}
+
+/// 키를 뗀 발화의 LLM 예산은 키를 뗀 시각부터다(providers.md 「체인과 폴백」). 꼬리 전사가 예산을 다 쓰면 정리 없이
+/// 사전 치환 결과를 입력한다.
+#[tokio::test]
+async fn a_dictation_budget_still_starts_at_key_release() {
+    let rig = slow_stt_rig();
+
+    let done = rig.dictate().await;
+
+    assert_eq!(rig.output.pasted_texts(), vec![LONG_REPLACED]);
+    let row = rig.row(&done.id);
+    assert_eq!(
+        row.fields.llm_skipped_reason.as_deref(),
+        Some("fallback_budget")
+    );
+    assert_eq!(
+        attempts(&row),
+        vec!["anthropic-fast:skipped_budget", "local:skipped_budget"]
+    );
+}
+
+/// `retry_last` 는 녹음 전체를 다시 전사하므로 LLM 예산을 다시 전사가 끝난 때부터 잰다. 예산보다 오래 걸린 다시 전사
+/// 뒤에도 정리한다. 지연(`latency_ms`)은 그대로 누른 때부터다.
+#[tokio::test]
+async fn a_long_retranscription_still_gets_cleaned() {
+    let rig = slow_stt_rig();
+    rig.dictate().await;
+
+    let retried = rig.retry().expect("retry starts processing").await.unwrap();
+
+    assert_eq!(rig.output.pasted_texts(), vec![LONG_REPLACED, CLEANED]);
+    let row = rig.row(&retried.id);
+    assert_eq!(row.fields.llm_provider.as_deref(), Some("anthropic-fast"));
+    assert_eq!(row.fields.llm_skipped_reason, None);
+    let stt_ms = row.fields.stt_tail_ms.unwrap();
+    let latency = row.fields.latency_ms.unwrap();
+    assert!(stt_ms >= 300, "stt_tail_ms {stt_ms}");
+    assert!(
+        latency >= stt_ms,
+        "latency_ms {latency} < stt_tail_ms {stt_ms}"
+    );
+}

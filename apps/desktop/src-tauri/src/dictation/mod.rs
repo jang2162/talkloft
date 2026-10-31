@@ -394,6 +394,8 @@ struct Job {
     pill: Option<PillProfile>,
     /// 녹음 단축키로 끝냈으면 그 방식(`DictationFinished::record_style`). 끝낼 때 넣는다.
     record_style: Option<RecordStyle>,
+    /// `retry_last` 의 다시 처리다. LLM 발화 예산을 누른 때가 아니라 다시 전사가 끝난 때부터 잰다([`Dictation::process`]).
+    retry: bool,
 }
 
 impl Job {
@@ -516,6 +518,7 @@ impl Dictation {
             assembly,
             pill: pill.clone(),
             record_style: None,
+            retry: false,
         };
         {
             let mut state = self.lock();
@@ -685,6 +688,7 @@ impl Dictation {
             assembly,
             pill,
             record_style: None,
+            retry: true,
         };
         // 명령은 차례로 오므로 위에서 본 뒤 녹음이 시작됐을 수 없다(`handle` 의 순서 계약).
         {
@@ -715,8 +719,15 @@ impl Dictation {
         }
     }
 
-    async fn process(self: Arc<Self>, job: Job, output: SessionOutput) -> Processed {
+    async fn process(self: Arc<Self>, job: Job, mut output: SessionOutput) -> Processed {
         let profile = job.profile();
+        // `latency_ms` 는 키를 뗀(`retry_last` 는 누른) 때부터 잰다(storage.md). LLM 발화 예산은 core 가 세션의
+        // `released_at` 부터 잰다. `retry_last` 는 녹음 전체를 다시 전사하므로 그 시간이 예산을 다 써 정리 없이 입력되지
+        // 않게, 다시 전사가 끝난 지금을 예산의 기준으로 넘긴다. 키를 뗀 발화는 키를 뗀 시각 그대로다(providers.md).
+        let latency_from = output.released_at;
+        if job.retry {
+            output.released_at = Instant::now();
+        }
         let mut trace = Trace::from_session(
             output,
             job.assembly.replacer(),
@@ -743,7 +754,7 @@ impl Dictation {
                     .await;
                 // storage.md `latency_ms`: 키를 뗀 뒤 입력(붙여넣기 키, 또는 클립보드에 남김)까지.
                 if matches!(delivery, Delivery::Pasted(_) | Delivery::ClipboardOnly(_)) {
-                    let latency = trace.released_at().elapsed();
+                    let latency = latency_from.elapsed();
                     trace.latency_ms = Some(u64::try_from(latency.as_millis()).unwrap_or(u64::MAX));
                 }
                 delivered_status(delivery).await

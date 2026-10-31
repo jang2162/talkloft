@@ -156,6 +156,8 @@ export function commandErrorText(error: CommandError): string {
       return "입력 장치 목록을 읽지 못했어요";
     case "open_system_settings":
       return "시스템 설정을 열지 못했어요";
+    case "open_link":
+      return "브라우저로 열지 못했어요";
     case "model":
       return modelProblemText(error.problem);
     case "external_model":

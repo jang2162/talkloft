@@ -234,8 +234,8 @@ pub async fn complete_onboarding(shell: State<'_, Shell>) -> Result<OnboardingSt
     .map_err(|e| CommandError::OnboardingFile.logged(e))
 }
 
-/// 안내에서 고른 값(3단계 입력 장치, 4단계 저사양 모델, 5단계 녹음 단축키)을 쓰기 경로로 저장한다. 지금 값과 같으면
-/// 쓰지 않는다 — 「설정 도우미 다시 실행」은 바꾼 항목만 저장한다(onboarding.md 「준비 상태와 다시 실행」).
+/// 안내에서 고른 값(3단계 입력 장치, 4단계 저사양 모델, 5단계 녹음 단축키, 6단계 정리 방식)을 쓰기 경로로 저장한다.
+/// 지금 값과 같으면 쓰지 않는다 — 「설정 도우미 다시 실행」은 바꾼 항목만 저장한다(onboarding.md 「준비 상태와 다시 실행」).
 #[tauri::command]
 #[specta::specta]
 pub async fn save_onboarding_pick(

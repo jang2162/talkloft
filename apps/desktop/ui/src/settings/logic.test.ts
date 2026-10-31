@@ -24,6 +24,9 @@ import {
   singleFlight,
   withMicRequest,
   pickResultView,
+  combinePickResults,
+  savePicksInOrder,
+  STEP_TITLES,
   modelFileText,
   offerRestartForAccessibility,
   parseRoute,
@@ -530,4 +533,44 @@ test("단축키 연습 과제는 녹음 방식이 낼 수 있는 끝내기만 �
   assert.match(practiceTasks("double_tap", [])[0].text, /두 번/);
   assert.doesNotMatch(practiceTasks("toggle", [])[0].text, /짧게|이번엔/);
   assert.equal(practiceTasks("unknown", []).length, 2, "모르는 방식은 기본값 hybrid 로 본다");
+});
+
+test("6단계 정리 방식은 단축키 연습과 다른 앱에서 해 보기 사이에 있다", () => {
+  assert.deepEqual(STEP_ORDER, ["intro", "permissions", "microphone", "model", "practice", "llm", "try_elsewhere"]);
+  assert.equal(STEP_TITLES.llm, "정리 방식");
+  assert.deepEqual(stepNav(STEP_ORDER, "llm"), { current: "llm", index: 5, prev: "practice", next: "try_elsewhere" });
+  // 할 일이 없으므로 빠진 것만 묻는 안내에는 나오지 않는다(onboarding.md: 권한·모델만 묻는다).
+  const missing = { completed: false, mode: "missing_only", steps: [] };
+  assert.ok(!stepsToShow(missing, { ready: false, todos: [todo("model")] }).includes("llm"));
+});
+
+const ok = { text: "저장했어요", tone: "ok", messages: [] };
+const same = { text: "지금 쓰는 값이라 그대로 뒀어요", tone: "info", messages: [] };
+const refused = { text: "저장하지 않았어요", tone: "error", messages: ["llm.providers.local.base_url: 주소가 비었다"] };
+
+test("6단계의 여러 저장 결과: 거부가 이기고, 하나라도 썼으면 저장, 모두 같으면 그대로", () => {
+  assert.deepEqual(combinePickResults([same, ok, same]), ok);
+  assert.deepEqual(combinePickResults([same, same]), same);
+  assert.deepEqual(combinePickResults([ok, refused]), refused);
+  assert.deepEqual(combinePickResults([]), same);
+});
+
+test("6단계 고르기는 차례로 저장하고, 거부되면 뒤의 것(방식)을 보내지 않는다", async () => {
+  const sent = [];
+  const result = await savePicksInOrder(["server", "model", "method"], async (pick) => {
+    sent.push(pick);
+    return pick === "model" ? refused : ok;
+  });
+  assert.deepEqual(sent, ["server", "model"]);
+  assert.deepEqual(result, refused);
+
+  const all = [];
+  assert.deepEqual(
+    await savePicksInOrder(["server", "model", "method"], async (pick) => {
+      all.push(pick);
+      return same;
+    }),
+    same,
+  );
+  assert.deepEqual(all, ["server", "model", "method"]);
 });

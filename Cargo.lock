@@ -4876,6 +4876,7 @@ dependencies = [
  "talkloft-config",
  "talkloft-core",
  "talkloft-engine",
+ "talkloft-llm",
  "talkloft-platform",
  "talkloft-runtime",
  "talkloft-store",
@@ -4889,6 +4890,7 @@ dependencies = [
  "tokio",
  "tracing",
  "windows 0.61.3",
+ "wiremock",
  "zip",
 ]
 

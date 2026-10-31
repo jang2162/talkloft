@@ -82,8 +82,16 @@ export function sectionOf(route: Route): Section {
   return route.section === "edit" ? "history" : route.section;
 }
 
-/** onboarding.md 「단계」 중 1단계 범위(1~5, 8). 6(LLM)·7(프로필)은 3·4단계에서 더한다. */
-export const STEP_ORDER: OnboardingStep[] = ["intro", "permissions", "microphone", "model", "practice", "try_elsewhere"];
+/** onboarding.md 「단계」 중 1~6, 8. 7(프로필)은 로드맵 4단계에서 더한다. */
+export const STEP_ORDER: OnboardingStep[] = [
+  "intro",
+  "permissions",
+  "microphone",
+  "model",
+  "practice",
+  "llm",
+  "try_elsewhere",
+];
 
 export const STEP_TITLES: Record<OnboardingStep, string> = {
   intro: "무엇이 어디로 가나요",
@@ -91,6 +99,7 @@ export const STEP_TITLES: Record<OnboardingStep, string> = {
   microphone: "마이크",
   model: "STT 모델",
   practice: "단축키 연습",
+  llm: "정리 방식",
   try_elsewhere: "다른 앱에서 해 보기",
 };
 
@@ -463,6 +472,31 @@ export function pickResultView(
     case "rejected":
       return { text: "저장하지 않았어요", tone: "error", messages: result.data.errors.map(fieldErrorText) };
   }
+}
+
+/**
+ * 6단계에서 한 선택을 저장한 여러 결과(주소·모델·방식)를 한 줄로. 하나라도 거부됐으면 그 이유, 하나라도 썼으면 「저장」,
+ * 모두 지금 값과 같았으면 「그대로」. 거부된 뒤의 고르기는 보내지 않는다(`savePicksInOrder`).
+ */
+export function combinePickResults(results: ReturnType<typeof pickResultView>[]): ReturnType<typeof pickResultView> {
+  const failed = results.find((r) => r.tone === "error");
+  if (failed) return failed;
+  if (results.some((r) => r.tone === "ok")) return { text: "저장했어요", tone: "ok", messages: [] };
+  return { text: "지금 쓰는 값이라 그대로 뒀어요", tone: "info", messages: [] };
+}
+
+/** 고르기 여럿을 차례로 저장한다. 하나가 거부되면 멈춘다 — 주소를 저장하지 못했는데 방식만 「로컬만」이 되지 않게. */
+export async function savePicksInOrder<P>(
+  picks: P[],
+  save: (pick: P) => Promise<ReturnType<typeof pickResultView>>,
+): Promise<ReturnType<typeof pickResultView>> {
+  const results: ReturnType<typeof pickResultView>[] = [];
+  for (const pick of picks) {
+    const result = await save(pick);
+    results.push(result);
+    if (result.tone === "error") break;
+  }
+  return combinePickResults(results);
 }
 
 /** 단축키 연습은 모델이 준비된 뒤에 열린다(onboarding.md 「STT 모델 추천」). */

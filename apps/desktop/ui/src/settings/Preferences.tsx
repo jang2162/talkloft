@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { commands, type HotkeyField, type InputDevices, type ScreenView } from "../bindings";
 import { bytes, modeLabel } from "../format";
+import { CleanupSection } from "./Cleanup";
 import { HotkeyRecorder } from "./HotkeyRecorder";
 import { fromResult, type Load } from "./logic";
 import {
@@ -14,8 +15,8 @@ import { ErrorState, Header, isMac, Loading } from "./shared";
 import { DefaultBadge, SaveNote, useFieldResults, useScreen } from "./useScreen";
 
 /**
- * 「기본 설정」(config.md 「1단계 설정 화면」의 기본 묶음): 단축키, 입력 장치, STT 모델, 언어. 칸을 바꾸면 그 값 하나를
- * 쓰기 경로로 저장하고, 검증 오류면 그 칸 옆에 보이고 저장하지 않는다.
+ * 「기본 설정」(config.md 「1단계 설정 화면」의 기본 묶음과 「정리 방식」): 단축키, 입력 장치, STT 모델, 언어, 정리 방식.
+ * 칸을 바꾸면 그 값 하나를 쓰기 경로로 저장하고, 검증 오류면 그 칸 옆에 보이고 저장하지 않는다.
  */
 export function Preferences() {
   const { load, read, save, apply } = useScreen();
@@ -116,8 +117,20 @@ export function Preferences() {
         </div>
       </div>
 
+      <h2>정리 방식</h2>
+      <CleanupSection
+        llm={view.llm}
+        save={(field, edit) =>
+          save(edit).then((r) => {
+            results.set(field, r);
+            return r;
+          })
+        }
+        resultOf={results.of}
+      />
+
       <p className="hint">
-        LLM 제공자·프롬프트·프로필 같은 나머지 설정은 「가져오기·내보내기」에서 내보내 고친 뒤 가져와요.
+        프롬프트·프로필 같은 나머지 설정은 「가져오기·내보내기」에서 내보내 고친 뒤 가져와요.
       </p>
     </section>
   );

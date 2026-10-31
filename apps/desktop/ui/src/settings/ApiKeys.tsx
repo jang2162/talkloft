@@ -44,7 +44,8 @@ export function ApiKeys() {
   );
 }
 
-function KeyRow({
+/** 키 하나의 줄. 「정리 방식」의 API 키 칸도 이 줄을 그대로 쓴다(config.md 「설정 화면: 정리 방식(LLM)」). */
+export function KeyRow({
   apiKey,
   gate,
   onChanged,

@@ -28,6 +28,8 @@ talkloft-core.workspace = true
 talkloft-audio.workspace = true
 talkloft-store.workspace = true
 talkloft-config.workspace = true
+# 설정 화면 「정리 방식」의 로컬 서버 모델 목록(`GET /models`)과 첫 실행 안내의 API 키 확인 요청.
+talkloft-llm.workspace = true
 tauri = { workspace = true, features = ["tray-icon", "specta"] }
 tauri-specta.workspace = true
 specta.workspace = true
@@ -63,6 +65,8 @@ windows = { workspace = true, features = ["Win32_System_SystemInformation", "Win
 # 설정 DB를 일부러 망가뜨려(판 올리기, 깨진 테이블) 「읽지 못함」 선택지를 시험한다.
 rusqlite.workspace = true
 tempfile.workspace = true
+# 「찾기」·키 확인을 가짜 서버로 시험한다.
+wiremock.workspace = true
 zip.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "test-util"] }
 # 정산이 오지 않는 붙여넣기를 흉내 낸다(`PasteInFlight::with_limit`).

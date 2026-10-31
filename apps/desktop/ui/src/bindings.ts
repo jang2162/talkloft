@@ -39,8 +39,8 @@ export const commands = {
 	/**  「설정 도우미 다시 실행」. 설정은 건드리지 않는다. */
 	restartOnboarding: () => typedError<OnboardingState, CommandError>(__TAURI_INVOKE("restart_onboarding")),
 	/**
-	 *  안내에서 고른 값(3단계 입력 장치, 4단계 저사양 모델, 5단계 녹음 단축키)을 쓰기 경로로 저장한다. 지금 값과 같으면
-	 *  쓰지 않는다 — 「설정 도우미 다시 실행」은 바꾼 항목만 저장한다(onboarding.md 「준비 상태와 다시 실행」).
+	 *  안내에서 고른 값(3단계 입력 장치, 4단계 저사양 모델, 5단계 녹음 단축키, 6단계 정리 방식)을 쓰기 경로로 저장한다.
+	 *  지금 값과 같으면 쓰지 않는다 — 「설정 도우미 다시 실행」은 바꾼 항목만 저장한다(onboarding.md 「준비 상태와 다시 실행」).
 	 */
 	saveOnboardingPick: (pick: OnboardingPick) => typedError<PickOutcome, CommandError>(__TAURI_INVOKE("save_onboarding_pick", { pick })),
 	/**  권한 상태를 읽기만 한다. 요청 창은 띄우지 않는다(마이크는 [`request_microphone`]). */
@@ -123,6 +123,22 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	setApiKey: (name: string, key: string) => typedError<ApiKeyView[], CommandError>(__TAURI_INVOKE("set_api_key", { name, key })),
 	deleteApiKey: (name: string) => typedError<ApiKeyView[], CommandError>(__TAURI_INVOKE("delete_api_key", { name })),
 	/**
+	 *  「찾기」: Ollama(`localhost:11434`)와 LM Studio(`localhost:1234`)에 `GET /models` 를 한 번씩 보낸다. 누를 때만
+	 *  부른다(규칙 11). 응답한 서버의 모델 목록과, 응답하지 않은 서버의 이유 분류.
+	 */
+	findLocalLlmServers: () => __TAURI_INVOKE<LocalServerProbe[]>("find_local_llm_servers"),
+	/**  주소 하나의 모델 목록. 주소 칸을 저장한 뒤와 모델 칸을 열 때 부른다. */
+	localLlmModels: (baseUrl: string) => __TAURI_INVOKE<ModelList>("local_llm_models", { baseUrl }),
+	/**  로컬 LLM 을 쓰기에 메모리가 권장 사양(24GB, D-46)보다 작은가. macOS 가 아니거나 읽지 못하면 `None`. */
+	llmMemoryBelowRecommended: () => typedError<boolean | null, CommandError>(__TAURI_INVOKE("llm_memory_below_recommended")),
+	/**
+	 *  첫 실행 안내의 API 키: `anthropic-fast` 의 모델로 짧은 정리 요청을 한 번 보내 키를 확인한 뒤, 결과와 상관없이
+	 *  `keychain:<name>` 에 넣는다(onboarding.md 「정리 방식(LLM)」 — 네트워크가 없을 수 있다).
+	 */
+	storeAndCheckApiKey: (name: string, key: string) => typedError<ApiKeyChecked, CommandError>(__TAURI_INVOKE("store_and_check_api_key", { name, key })),
+	/**  「찾기」로 못 찾았을 때의 설치 안내를 기본 브라우저로 연다. 화면은 어느 서버인지만 넘기고 주소는 고정이다. */
+	openLocalServerInstall: (server: LocalServerInstall) => typedError<null, CommandError>(__TAURI_INVOKE("open_local_server_install", { server })),
+	/**
 	 *  가져올 파일(`folder` 면 폴더)을 고르게 하고, 지금 저장된 값에 얹어 검증한 미리보기를 만든다. 쓰지 않는다. 고르지
 	 *  않으면 `None`.
 	 */
@@ -167,6 +183,12 @@ export const events = {
 export const ROUTES = {"api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","settings":"/settings","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
 
 /* Types */
+/**  키 확인 결과와, 넣은 뒤 다시 읽은 키 상태. */
+export type ApiKeyChecked = {
+	check: KeyCheck,
+	keys: ApiKeyView[],
+};
+
 /**  LLM 제공자가 참조하는 API 키 하나. 값은 싣지 않는다. */
 export type ApiKeyView = {
 	name: string,
@@ -254,6 +276,8 @@ export type CommandError =
 { kind: "input_devices" } | 
 /**  시스템 설정 창을 열지 못했다. */
 { kind: "open_system_settings" } | 
+/**  기본 브라우저로 안내 주소를 열지 못했다. */
+{ kind: "open_link" } | 
 /**  설정이 가리키는 STT 모델을 받을 수 없다. */
 { kind: "model"; problem: ModelProblem } | 
 /**  `model_path` 로 지정한 모델은 받지 않는다. */
@@ -462,6 +486,23 @@ export type InputDevices = {
 	configured: string,
 };
 
+/**  안내의 키 확인 결과(onboarding.md 「정리 방식(LLM)」). 실패해도 키는 저장한다. */
+export type KeyCheck = 
+/**  정리 요청이 인증을 지났다. */
+{ kind: "valid" } | 
+/**  HTTP 401·403. */
+{ kind: "invalid_key" } | 
+/**  HTTP 404: 설정의 모델이 없다(또는 이 키로 쓸 수 없다). */
+{ kind: "model_not_found"; model: string } | 
+/**  시간 안에 답이 없거나 연결하지 못했다. 네트워크가 없을 수 있다. */
+{ kind: "unreachable" } | 
+/**  그 밖의 분류(`http 529` 등). 고정 분류 문자열뿐이다. */
+{ kind: "failed"; detail: string } | 
+/**  `anthropic-fast` 제공자가 없거나 `anthropic` 꼴이 아니라 확인하지 못했다. */
+{ kind: "not_configured" } | 
+/**  설정 DB를 읽지 못해 제공자 정의를 몰라 확인하지 못했다(키는 저장한다). */
+{ kind: "settings_unreadable" };
+
 export type KeySource = 
 /**  OS 보안 저장소(`keychain:<이름>`). 화면에서 넣고 지운다. */
 "keychain" | 
@@ -484,6 +525,50 @@ export type LanguageSetting = {
 	origin: Origin,
 };
 
+/**  화면의 방식 네 가지(D-48). 값은 기기 설정 `llm.chain` 이다. */
+export type LlmMethod = 
+/**  「API 먼저, 실패하면 로컬」: `[anthropic-fast, local]`(앱 기본값). */
+"api_then_local" | 
+/**  「로컬만」: `[local]`. */
+"local_only" | 
+/**  「API만」: `[anthropic-fast]`. */
+"api_only" | 
+/**  「LLM 없이(사전 치환까지)」: `[]`. */
+"no_llm";
+
+/**  「정리 방식」 칸들의 지금 값. 보안 저장소는 읽지 않는다(키 상태는 `api_keys` 가 따로 읽는다). */
+export type LlmView = {
+	/**  저장된 `llm.chain` 의 방식. `None` 이면 「사용자 지정」. */
+	method: LlmMethod | null,
+	chain: string[],
+	/**  `llm.providers.anthropic-fast` 가 있고 `anthropic` 꼴인가. 없으면 API 칸은 저장하면 검증이 거부한다. */
+	api_defined: boolean,
+	api_model: string | null,
+	/**  `anthropic-fast` 가 참조하는 키(`keychain:<이름>` 의 이름). 화면은 API 키 칸 중 이 이름을 보인다. */
+	api_key: string | null,
+	/**  키가 환경 변수(`env:`)면 화면에서 넣지 않는다. */
+	api_key_env: boolean,
+	local_defined: boolean,
+	/**  사용자 앞에 보이는 값이라 그대로 싣는다. `Debug` 는 가린다(`user:pass@` 가 있을 수 있다). */
+	local_base_url: string | null,
+	local_model: string | null,
+	profiles: ProfileLlmView[],
+};
+
+/**
+ *  「찾기」로 못 찾았을 때의 설치 안내(config.md·onboarding.md 「정리 방식(LLM)」). 화면은 어느 서버인지만 넘기고, 여는
+ *  주소는 여기 고정된 둘뿐이다 — 화면에서 임의 주소를 열게 하지 않는다.
+ */
+export type LocalServerInstall = "ollama" | "lm_studio";
+
+/**  「찾기」가 물어본 서버 하나. */
+export type LocalServerProbe = {
+	/**  `Ollama`·`LM Studio`. */
+	name: string,
+	base_url: string,
+	result: ModelList,
+};
+
 export type ModelChoice = {
 	id: string,
 	name: string,
@@ -504,6 +589,17 @@ export type ModelFileState = { state: "missing" } | { state: "partial"; bytes: n
 { state: "external"; exists: boolean } | 
 /**  설정이 가리키는 것을 찾지 못했다(제공자·모델·양자화 이름). */
 { state: "invalid"; problem: ModelProblem };
+
+export type ModelList = 
+/**  서버가 준 ID 그대로, 준 순서대로(거르지 않는다). */
+{ kind: "listed"; models: string[] } | { kind: "failed"; reason: ModelListFailure };
+
+/**  모델 목록을 받지 못한 이유(`talkloft_llm::ListModelsError` 의 분류). 화면이 문구를 고른다. */
+export type ModelListFailure = "invalid_url" | "timeout" | "connect" | 
+/**  HTTP 상태가 200 이 아니다. */
+"status" | 
+/**  모델 목록이 아닌 응답(OpenAI 호환 서버가 아님). */
+"not_openai_compatible" | "request";
 
 /**
  *  설정이 가리키는 STT 모델을 쓸 수 없는 까닭. 화면은 `kind` 로 「~어요」체 문구를 고른다(`format.ts` 의
@@ -593,7 +689,16 @@ export type OnboardingPick =
 /**  4단계: 저사양 기기에서 고른 카탈로그 저사양 모델(whisper-small). `stt.default` 제공자의 `model` 로 쓴다. */
 { kind: "low_spec_model" } | 
 /**  5단계: 바꾼 녹음 단축키(handy-keys 표기). 방식(`hotkeys.record.mode`)은 그대로 둔다. */
-{ kind: "record_keys"; keys: string };
+{ kind: "record_keys"; keys: string } | 
+/**
+ *  6단계: 정리 방식. 로컬 서버는 「로컬만」, API 는 「API만」, LLM 없이는 `[]`(onboarding.md 「정리 방식(LLM)」).
+ *  설정 화면의 방식 칸과 같은 키(`llm.chain`)다.
+ */
+{ kind: "llm_method"; method: LlmMethod } | 
+/**  6단계 로컬 서버: 「찾기」에서 고른 서버 주소(`llm.providers.local.base_url`). */
+{ kind: "local_llm_server"; base_url: string } | 
+/**  6단계 로컬 서버: 그 서버의 모델 목록에서 고른 모델(`llm.providers.local.model`). */
+{ kind: "local_llm_model"; model: string };
 
 /**  화면이 받는 안내 상태. */
 export type OnboardingState = {
@@ -602,7 +707,7 @@ export type OnboardingState = {
 	steps: StepView[],
 };
 
-/**  첫 실행 안내 단계(onboarding.md 「단계」 중 1단계 범위: 1~5, 8). */
+/**  첫 실행 안내 단계(onboarding.md 「단계」 중 1~6, 8. 7단계 프로필은 로드맵 4단계에서 더한다). */
 export type OnboardingStep = 
 /**  1. 무엇이 어디로 가는지. */
 "intro" | 
@@ -614,6 +719,8 @@ export type OnboardingStep =
 "model" | 
 /**  5. 단축키 연습. */
 "practice" | 
+/**  6. 정리 방식(LLM). 준비 상태의 할 일은 없다(건너뛰면 지금 체인 그대로). */
+"llm" | 
 /**  8. 다른 앱에서 해 보기. */
 "try_elsewhere";
 
@@ -699,6 +806,17 @@ export type PreviewEntry = {
 	withheld: boolean,
 };
 
+/**  자기 체인을 가졌거나 정리를 끈 프로필. 이 프로필에는 방식 칸이 적용되지 않는다. */
+export type ProfileLlmView = {
+	id: string,
+	/**  보일 이름(`name`, 없으면 `id`). */
+	name: string,
+	/**  `llm.enabled: false` 면 정리하지 않는다(체인이 있어도). */
+	cleanup: boolean,
+	/**  `profiles.*.llm.chain`. 없으면 방식 칸을 따르지만 정리를 끈 프로필이라 목록에 있다. */
+	chain: string[] | null,
+};
+
 export type ProfilePick = "hotkey" | "app_match" | "default";
 
 export type Readiness = {
@@ -749,10 +867,20 @@ export type ScreenEdit =
 /**  「기본값으로」: 그 키를 지운다. */
 { kind: "reset"; field: ScreenField } | { kind: "add_term"; term: string } | { kind: "remove_term"; term: string } | 
 /**  같은 `match` 가 있으면 그 자리에서 바꾸고 없으면 끝에 더한다. */
-{ kind: "put_replacement"; replacement: ReplacementView } | { kind: "remove_replacement"; pattern: string };
+{ kind: "put_replacement"; replacement: ReplacementView } | { kind: "remove_replacement"; pattern: string } | 
+/**  「정리 방식」: 방식 넷 중 하나를 `llm.chain` 으로 쓴다. */
+{ kind: "set_llm_method"; method: LlmMethod } | 
+/**  `llm.providers.anthropic-fast.model`. 비우면 저장하지 않는다. */
+{ kind: "set_api_model"; model: string } | 
+/**  `llm.providers.local.base_url`. 「찾기」에서 고른 서버도 이것으로 저장한다. */
+{ kind: "set_local_base_url"; base_url: string } | 
+/**  `llm.providers.local.model`. */
+{ kind: "set_local_model"; model: string };
 
 /**  「기본값으로」를 누를 수 있는 칸. */
-export type ScreenField = { hotkey: HotkeyName } | "record_mode" | "input_device" | "language";
+export type ScreenField = { hotkey: HotkeyName } | "record_mode" | "input_device" | "language" | 
+/**  「정리 방식」의 API 모델(`llm.providers.anthropic-fast.model`). */
+"api_model";
 
 export type ScreenView = {
 	hotkeys: HotkeyField[],
@@ -764,6 +892,8 @@ export type ScreenView = {
 	language: LanguageSetting,
 	vocabulary: string[],
 	replacements: ReplacementView[],
+	/**  「정리 방식(LLM)」(config.md 「설정 화면: 정리 방식(LLM)」). */
+	llm: LlmView,
 	/**  저장된 설정의 경고(몫·키 경로). */
 	warnings: string[],
 };

@@ -15,6 +15,21 @@ import {
   partLabel,
   previewSummary,
   savedMessage,
+  API_TRANSMISSION_TEXT,
+  apiKeyReady,
+  apiTransmissionNotice,
+  listModelsOnOpen,
+  LOCAL_SERVER_INSTALL,
+  chainText,
+  foundServers,
+  keyCheckText,
+  LLM_METHODS,
+  llmFieldDimmed,
+  llmMethodLabel,
+  localModelChoices,
+  lowMemoryWarning,
+  modelListFailureText,
+  profileLlmText,
 } from "./screen.ts";
 
 test("단축키 칸 문구: 없으면 「없음」, 이름은 사람이 읽는 키", () => {
@@ -164,4 +179,138 @@ test("내용 디버그: 켜져 있으면 끝 시각과 끄기, 꺼져 있으면 
   // 지난 끝 시각은 꺼진 것이다(앱은 값을 지우지 않는다).
   assert.equal(contentDebugView(debug({ until: "x", until_local: "2026-10-01 09:00" })).canTurnOff, false);
   assert.equal(contentDebugView(debug({ unavailable: true })).canTurnOn, false);
+});
+
+// --- 정리 방식(LLM) ---
+
+const METHODS = ["api_then_local", "local_only", "api_only", "no_llm"];
+
+test("정리 방식: 네 가지가 설계 표 순서, 저장된 체인이 다르면 「사용자 지정」과 그 체인", () => {
+  assert.deepEqual(
+    LLM_METHODS.map((m) => m.value),
+    METHODS,
+  );
+  assert.equal(llmMethodLabel("api_then_local", ["anthropic-fast", "local"]), "API 먼저, 실패하면 로컬");
+  assert.equal(llmMethodLabel("no_llm", []), "LLM 없이 (사전 치환까지)");
+  assert.equal(llmMethodLabel(null, ["local", "anthropic-fast"]), "사용자 지정 ([local, anthropic-fast])");
+  assert.equal(chainText([]), "[]");
+});
+
+test("메모리 경고: 로컬을 쓰는 방식이고 24GB 미만으로 판정됐을 때만", () => {
+  const shown = METHODS.filter((m) => lowMemoryWarning(m, true));
+  assert.deepEqual(shown, ["api_then_local", "local_only"]);
+  for (const m of METHODS) {
+    assert.equal(lowMemoryWarning(m, false), false, m);
+    // 판정하지 못했으면(macOS 가 아니거나 읽지 못함) 보이지 않는다.
+    assert.equal(lowMemoryWarning(m, null), false, m);
+  }
+  // 「사용자 지정」은 어느 제공자를 쓰는지 화면이 판단하지 않는다.
+  assert.equal(lowMemoryWarning(null, true), false);
+});
+
+test("전송 안내: API 를 쓰는 방식일 때만, 1단계와 같은 표현", () => {
+  assert.deepEqual(
+    METHODS.filter((m) => apiTransmissionNotice(m)),
+    ["api_then_local", "api_only"],
+  );
+  assert.equal(apiTransmissionNotice(null), false);
+  assert.match(API_TRANSMISSION_TEXT, /받아쓴 텍스트/);
+});
+
+test("쓰지 않는 칸은 흐리게(숨기지 않음), 사용자 지정이면 흐리게 하지 않는다", () => {
+  const dim = (m) => [llmFieldDimmed(m, "api"), llmFieldDimmed(m, "local")];
+  assert.deepEqual(dim("api_then_local"), [false, false]);
+  assert.deepEqual(dim("local_only"), [true, false]);
+  assert.deepEqual(dim("api_only"), [false, true]);
+  assert.deepEqual(dim("no_llm"), [true, true]);
+  assert.deepEqual(dim(null), [false, false]);
+});
+
+test("자기 체인을 가진 프로필과 정리 안 하는 프로필 줄", () => {
+  assert.equal(
+    profileLlmText({ id: "ai_coding", name: "AI 코딩 도구", cleanup: true, chain: ["local"] }),
+    "AI 코딩 도구: [local]",
+  );
+  assert.equal(profileLlmText({ id: "messenger", name: "메신저", cleanup: false, chain: ["local"] }), "메신저: 정리 안 함");
+});
+
+test("찾기 결과: 응답한 서버만, 없으면 none", () => {
+  const probes = [
+    { name: "Ollama", base_url: "http://localhost:11434/v1", result: { kind: "failed", reason: "connect" } },
+    { name: "LM Studio", base_url: "http://localhost:1234/v1", result: { kind: "listed", models: ["qwen3:8b"] } },
+  ];
+  assert.deepEqual(foundServers(probes), {
+    found: [{ name: "LM Studio", baseUrl: "http://localhost:1234/v1", models: ["qwen3:8b"] }],
+    none: false,
+  });
+  assert.deepEqual(foundServers([probes[0]]), { found: [], none: true });
+  for (const reason of ["invalid_url", "timeout", "connect", "status", "not_openai_compatible", "request"]) {
+    assert.ok(modelListFailureText(reason), reason);
+  }
+});
+
+test("로컬 모델 칸: 목록이면 고르기(지금 모델이 없으면 끝에), 못 받으면 글칸과 이유", () => {
+  assert.deepEqual(localModelChoices({ kind: "listed", models: ["a", "b"] }, "b"), { kind: "list", models: ["a", "b"] });
+  assert.deepEqual(localModelChoices({ kind: "listed", models: ["a"] }, "gemma4:e4b"), {
+    kind: "list",
+    models: ["a", "gemma4:e4b"],
+  });
+  assert.deepEqual(localModelChoices(null, "a"), { kind: "text", reason: null });
+  assert.deepEqual(localModelChoices({ kind: "failed", reason: "connect" }, "a"), {
+    kind: "text",
+    reason: "서버가 켜져 있지 않아요",
+  });
+});
+
+test("키 확인 결과: 통과는 ok, 키·모델 문제는 error, 확인 못 함은 warn(키는 저장됨)", () => {
+  assert.equal(keyCheckText({ kind: "valid" }).tone, "ok");
+  assert.equal(keyCheckText({ kind: "invalid_key" }).tone, "error");
+  const model = keyCheckText({ kind: "model_not_found", model: "claude-x" });
+  assert.equal(model.tone, "error");
+  assert.match(model.text, /claude-x/);
+  assert.equal(keyCheckText({ kind: "unreachable" }).tone, "warn");
+  assert.match(keyCheckText({ kind: "failed", detail: "http 529" }).text, /http 529/);
+  for (const check of [{ kind: "invalid_key" }, { kind: "unreachable" }, { kind: "not_configured" }]) {
+    assert.match(keyCheckText(check).text, /저장했/, check.kind);
+  }
+});
+
+test("묶음을 열 때 모델 목록은 방식이 로컬을 쓸 때만, 저장된 주소를 한 번", () => {
+  const url = "http://192.168.0.5:11434/v1";
+  assert.deepEqual(
+    METHODS.filter((m) => listModelsOnOpen(m, url, null)),
+    ["api_then_local", "local_only"],
+  );
+  // 사용자 지정·주소 없음은 보내지 않는다.
+  assert.equal(listModelsOnOpen(null, url, null), false);
+  assert.equal(listModelsOnOpen("local_only", null, null), false);
+  // 같은 주소는 다시 읽지 않는다(다른 곳에서 바뀐 설정을 다시 읽어도). 주소가 바뀌면 읽는다.
+  assert.equal(listModelsOnOpen("local_only", url, url), false);
+  assert.equal(listModelsOnOpen("local_only", "http://localhost:1234/v1", url), true);
+});
+
+test("설치 안내 링크는 서버 이름만 넘긴다(주소는 백엔드 고정)", () => {
+  assert.deepEqual(
+    LOCAL_SERVER_INSTALL.map((i) => i.server),
+    ["ollama", "lm_studio"],
+  );
+  assert.ok(LOCAL_SERVER_INSTALL.every((i) => !("url" in i)));
+});
+
+test("다시 실행: keychain 키가 이미 있으면 다시 넣지 않고 API 를 고를 수 있다", () => {
+  const llm = { api_key: "anthropic", api_key_env: false };
+  const key = (state, source = "keychain", name = "anthropic") => ({ name, source, providers: ["anthropic-fast"], state });
+  assert.equal(apiKeyReady([key({ kind: "present" })], llm), true);
+  assert.equal(apiKeyReady([key({ kind: "missing" })], llm), false);
+  assert.equal(apiKeyReady([key({ kind: "unreadable", reason: "locked" })], llm), false);
+  assert.equal(apiKeyReady([key({ kind: "present" }, "keychain", "openai")], llm), false);
+  assert.equal(apiKeyReady(null, llm), false);
+  // 환경 변수 참조는 원래 「API만 쓰기」 단추가 따로 있다.
+  assert.equal(apiKeyReady([key({ kind: "present" }, "env")], { api_key: "anthropic", api_key_env: true }), false);
+});
+
+test("키 확인: 설정을 읽지 못했어도 키는 저장했다고 알린다", () => {
+  const view = keyCheckText({ kind: "settings_unreadable" });
+  assert.equal(view.tone, "warn");
+  assert.match(view.text, /저장했/);
 });

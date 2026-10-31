@@ -7,12 +7,19 @@ import type {
   HotkeyField,
   HotkeyName,
   InputDevice,
+  KeyCheck,
+  LlmMethod,
+  LocalServerInstall,
+  LocalServerProbe,
+  ModelList,
+  ModelListFailure,
   PartView,
+  ProfileLlmView,
   Saved,
 } from "../bindings.ts";
 import { commandErrorText, keyLabel, type Tone } from "../format.ts";
 
-// 1단계 설정 화면(config.md 「1단계 설정 화면」)의 상태 → 문구와 단축키 기록. `screen.test.ts` 가 시험한다.
+// 설정 화면(config.md 「1단계 설정 화면」·「설정 화면: 정리 방식(LLM)」)의 상태 → 문구. `screen.test.ts` 가 시험한다.
 
 // --- 칸 문구 ---------------------------------------------------------------------------------
 
@@ -186,4 +193,145 @@ export function contentDebugView(status: ContentDebugStatus): {
     };
   }
   return { text: "꺼져 있어요. 받아쓴 내용은 로그에 남지 않아요.", tone: "info", canTurnOn: true, canTurnOff: false };
+}
+
+// --- 정리 방식(LLM) (config.md 「설정 화면: 정리 방식(LLM)」, D-48) ----------------------------------------
+
+/** 방식 네 가지. 순서는 설계 표 그대로다. */
+export const LLM_METHODS: { value: LlmMethod; label: string }[] = [
+  { value: "api_then_local", label: "API 먼저, 실패하면 로컬" },
+  { value: "local_only", label: "로컬만" },
+  { value: "api_only", label: "API만" },
+  { value: "no_llm", label: "LLM 없이 (사전 치환까지)" },
+];
+
+/** 저장된 체인이 넷과 다르면(`null`) 「사용자 지정」과 그 체인. */
+export function llmMethodLabel(method: LlmMethod | null, chain: string[]): string {
+  if (method == null) return `사용자 지정 (${chainText(chain)})`;
+  return LLM_METHODS.find((m) => m.value === method)?.label ?? method;
+}
+
+export function chainText(chain: string[]): string {
+  return chain.length ? `[${chain.join(", ")}]` : "[]";
+}
+
+const usesLocal = (method: LlmMethod | null) => method === "api_then_local" || method === "local_only";
+const usesApi = (method: LlmMethod | null) => method === "api_then_local" || method === "api_only";
+
+/**
+ * 방식이 쓰지 않는 칸은 숨기지 않고 흐리게 둔다(값은 남는다). 「사용자 지정」이면 어느 칸이 쓰이는지 화면이 판단하지
+ * 않으므로 흐리게 하지 않는다.
+ */
+export function llmFieldDimmed(method: LlmMethod | null, field: "api" | "local"): boolean {
+  if (method == null) return false;
+  return field === "api" ? !usesApi(method) : !usesLocal(method);
+}
+
+export const LOW_MEMORY_TEXT = "메모리가 권장 사양(24GB)보다 작아 다른 앱이 느려질 수 있어요.";
+
+/**
+ * D-46 메모리 경고: 방식이 로컬을 쓰고(「API 먼저」·「로컬만」) macOS 기기 메모리가 24GB 미만일 때만. 판정하지 못했으면
+ * (`null`) 보이지 않는다. 고르는 것은 막지 않는다.
+ */
+export function lowMemoryWarning(method: LlmMethod | null, belowRecommended: boolean | null): boolean {
+  return usesLocal(method) && belowRecommended === true;
+}
+
+export const API_TRANSMISSION_TEXT = "받아쓴 텍스트가 Anthropic으로 전송돼요. 목소리는 가지 않아요.";
+
+/** 방식이 API 를 쓰면 전송 안내(첫 실행 안내 1단계와 같은 표현). */
+export function apiTransmissionNotice(method: LlmMethod | null): boolean {
+  return usesApi(method);
+}
+
+/** 이 칸을 따르지 않는 프로필 한 줄. */
+export function profileLlmText(profile: ProfileLlmView): string {
+  if (!profile.cleanup) return `${profile.name}: 정리 안 함`;
+  return `${profile.name}: ${chainText(profile.chain ?? [])}`;
+}
+
+export function modelListFailureText(reason: ModelListFailure): string {
+  switch (reason) {
+    case "invalid_url":
+      return "주소가 http:// 나 https:// 로 시작하는 주소가 아니에요";
+    case "timeout":
+      return "2초 안에 응답하지 않았어요";
+    case "connect":
+      return "서버가 켜져 있지 않아요";
+    case "status":
+      return "서버가 모델 목록을 주지 않았어요";
+    case "not_openai_compatible":
+      return "OpenAI 호환 서버의 응답이 아니에요";
+    case "request":
+      return "요청이 실패했어요";
+  }
+}
+
+/** 「찾기」 결과: 응답한 서버와, 하나도 없는지. */
+export function foundServers(probes: LocalServerProbe[]): {
+  found: { name: string; baseUrl: string; models: string[] }[];
+  none: boolean;
+} {
+  const found = probes.flatMap((p) =>
+    p.result.kind === "listed" ? [{ name: p.name, baseUrl: p.base_url, models: p.result.models }] : [],
+  );
+  return { found, none: found.length === 0 };
+}
+
+/**
+ * 「찾기」로 못 찾았을 때 보일 설치 안내 링크. 누르면 백엔드가 고정 주소를 기본 브라우저로 연다(`openLocalServerInstall`) —
+ * 화면은 어느 서버인지만 넘긴다.
+ */
+export const LOCAL_SERVER_INSTALL: { server: LocalServerInstall; name: string }[] = [
+  { server: "ollama", name: "Ollama 내려받기" },
+  { server: "lm_studio", name: "LM Studio 내려받기" },
+];
+
+/**
+ * 「정리 방식」 묶음을 열 때(또는 다른 곳에서 설정이 바뀌어 다시 읽을 때) 저장된 주소의 모델 목록을 읽을지. 방식이 로컬을
+ * 쓸 때(「API 먼저」·「로컬만」)만, 저장된 주소가 있고 그 주소를 아직 읽지 않았을 때만이다(config.md, 규칙 11). 주소 칸을
+ * 저장한 뒤에는 방식과 상관없이 읽는다 — 그것은 저장한 자리에서 따로 부른다.
+ */
+export function listModelsOnOpen(method: LlmMethod | null, url: string | null, listedFor: string | null): boolean {
+  return usesLocal(method) && url != null && url !== listedFor;
+}
+
+/**
+ * 안내의 API 고르기에서 키를 다시 넣지 않고 「API만」을 고를 수 있는가: `anthropic-fast` 가 참조하는 `keychain:` 키가 이미
+ * 보안 저장소에 있다(「설정 도우미 다시 실행」).
+ */
+export function apiKeyReady(keys: ApiKeyView[] | null, llm: { api_key: string | null; api_key_env: boolean }): boolean {
+  if (!keys || !llm.api_key || llm.api_key_env) return false;
+  return keys.some((k) => k.source === "keychain" && k.name === llm.api_key && k.state.kind === "present");
+}
+
+/** 로컬 모델 칸: 목록을 받았으면 고르기, 못 받았으면 글칸과 이유. 지금 모델이 목록에 없으면 끝에 둔다. */
+export function localModelChoices(
+  list: ModelList | null,
+  current: string | null,
+): { kind: "list"; models: string[] } | { kind: "text"; reason: string | null } {
+  if (list == null) return { kind: "text", reason: null };
+  if (list.kind === "failed") return { kind: "text", reason: modelListFailureText(list.reason) };
+  const models = current != null && !list.models.includes(current) ? [...list.models, current] : list.models;
+  return { kind: "list", models };
+}
+
+/** 첫 실행 안내의 키 확인 결과(onboarding.md 「정리 방식(LLM)」). 실패해도 키는 저장했다. */
+export function keyCheckText(check: KeyCheck): { text: string; tone: Tone } {
+  switch (check.kind) {
+    case "valid":
+      return { text: "키를 저장했고, 정리 요청이 통과했어요.", tone: "ok" };
+    case "invalid_key":
+      return { text: "키를 저장했지만 Anthropic 이 이 키를 받지 않았어요. 키를 다시 확인해 주세요.", tone: "error" };
+    case "model_not_found":
+      return { text: `키를 저장했지만 모델 ${check.model} 을 찾지 못했어요. 설정 창에서 API 모델을 고쳐 주세요.`, tone: "error" };
+    case "unreachable":
+      return { text: "키를 저장했어요. 네트워크에 닿지 않아 확인하지는 못했어요.", tone: "warn" };
+    case "failed":
+      return { text: `키를 저장했어요. 확인 요청이 실패했어요(${check.detail}).`, tone: "warn" };
+    case "not_configured":
+      return { text: "키를 저장했어요. 설정에 anthropic-fast 제공자가 없어 확인하지 못했어요.", tone: "warn" };
+    case "settings_unreadable":
+      return { text: "키를 저장했어요. 설정을 읽지 못해 확인하지는 못했어요.", tone: "warn" };
+  }
 }

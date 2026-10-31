@@ -1175,3 +1175,23 @@ button.chip-remove {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+/* 「정리 방식」에서 지금 방식이 쓰지 않는 칸. 숨기지 않고 흐리게 둔다(값은 남는다, config.md). */
+.dimmed {
+  opacity: 0.55;
+}
+
+.server-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+}
+
+.server-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}

@@ -11,6 +11,7 @@ use talkloft_runtime::settings::{Edit, LoadedSettings};
 use talkloft_store::SettingsChangeId;
 use tauri::State;
 
+use super::llm::{self, KeyCheck, LocalServerProbe, ModelList};
 use super::{
     ApiKeyView, ChangeView, ExportPlan, ImportPrepared, ImportPreview, Pending, Saved, ScreenEdit,
     ScreenView, UndoPreview,
@@ -155,6 +156,94 @@ pub async fn delete_api_key(shell: State<'_, Shell>, name: String) -> Result<Vec
         tracing::info!("api key deleted");
         services.reload_keys();
         keys(&services)
+    })
+    .await?
+}
+
+// --- 정리 방식(LLM) ---------------------------------------------------------------------------------
+
+/// 「찾기」: Ollama(`localhost:11434`)와 LM Studio(`localhost:1234`)에 `GET /models` 를 한 번씩 보낸다. 누를 때만
+/// 부른다(규칙 11). 응답한 서버의 모델 목록과, 응답하지 않은 서버의 이유 분류.
+#[tauri::command]
+#[specta::specta]
+pub async fn find_local_llm_servers() -> Vec<LocalServerProbe> {
+    llm::probe_servers(&llm::LOCAL_SERVER_CANDIDATES, llm::LIST_MODELS_TIMEOUT).await
+}
+
+/// 주소 하나의 모델 목록. 주소 칸을 저장한 뒤와 모델 칸을 열 때 부른다.
+#[tauri::command]
+#[specta::specta]
+pub async fn local_llm_models(base_url: String) -> ModelList {
+    llm::model_list(&base_url, llm::LIST_MODELS_TIMEOUT).await
+}
+
+/// 로컬 LLM 을 쓰기에 메모리가 권장 사양(24GB, D-46)보다 작은가. macOS 가 아니거나 읽지 못하면 `None`.
+#[tauri::command]
+#[specta::specta]
+pub async fn llm_memory_below_recommended() -> Result<Option<bool>> {
+    blocking(|| llm::below_llm_recommended(&crate::model_setup::device_spec())).await
+}
+
+/// 키 확인 결과와, 넣은 뒤 다시 읽은 키 상태.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct ApiKeyChecked {
+    pub check: KeyCheck,
+    pub keys: Vec<ApiKeyView>,
+}
+
+/// 첫 실행 안내의 API 키: `anthropic-fast` 의 모델로 짧은 정리 요청을 한 번 보내 키를 확인한 뒤, 결과와 상관없이
+/// `keychain:<name>` 에 넣는다(onboarding.md 「정리 방식(LLM)」 — 네트워크가 없을 수 있다).
+#[tauri::command]
+#[specta::specta]
+pub async fn store_and_check_api_key(
+    shell: State<'_, Shell>,
+    name: String,
+    key: String,
+) -> Result<ApiKeyChecked> {
+    let key = SecretString::from(key);
+    let services = Arc::clone(services(&shell)?);
+    // 제공자 정의를 읽지 못해도 키는 저장한다(확인만 「확인하지 못함」).
+    let provider = {
+        let services = Arc::clone(&services);
+        blocking(move || {
+            stored(&services).map(|loaded| {
+                loaded
+                    .set
+                    .config
+                    .llm
+                    .providers
+                    .get(llm::API_PROVIDER)
+                    .cloned()
+            })
+        })
+        .await?
+        .map_err(|error| tracing::warn!(?error, "settings unreadable; api key stored unchecked"))
+    };
+    let (check, keys) =
+        llm::check_then_store(provider, key, llm::KEY_CHECK_TIMEOUT, |key| async move {
+            blocking(move || {
+                services
+                    .runtime
+                    .secrets()
+                    .set_api_key(&name, key)
+                    .map_err(|e| CommandError::Keychain.logged(e))?;
+                tracing::info!("api key stored");
+                services.reload_keys();
+                keys(&services)
+            })
+            .await?
+        })
+        .await?;
+    Ok(ApiKeyChecked { check, keys })
+}
+
+/// 「찾기」로 못 찾았을 때의 설치 안내를 기본 브라우저로 연다. 화면은 어느 서버인지만 넘기고 주소는 고정이다.
+#[tauri::command]
+#[specta::specta]
+pub async fn open_local_server_install(server: llm::LocalServerInstall) -> Result<()> {
+    blocking(move || {
+        talkloft_platform::permissions::open_url(server.url())
+            .map_err(|e| CommandError::OpenLink.logged(e))
     })
     .await?
 }

@@ -117,7 +117,7 @@
         "vocabulary": true,
         "context_prompt": true
       },
-      "recommended": null,
+      "recommended": "default",
       "default_quant": "Q8_0",
       "files": [
         {

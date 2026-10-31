@@ -145,6 +145,7 @@ mod tests {
     use std::fs;
 
     use talkloft_config::config_file::SttProviderType;
+    use talkloft_engine::catalog::Recommended;
 
     use super::*;
 
@@ -264,6 +265,37 @@ mod tests {
         assert_eq!(backend(SttDevice::Gpu), Backend::Metal);
         #[cfg(windows)]
         assert_eq!(backend(SttDevice::Gpu), Backend::Vulkan);
+    }
+
+    /// 첫 실행 안내는 `stt.default` 제공자의 모델을 받는다(onboarding.md 「STT 모델 추천」). 그 모델이 카탈로그의
+    /// 기본(D-05)이어야 권장 사양 기기에 whisper-large-v3-turbo 를 추천한다.
+    #[test]
+    fn default_provider_uses_the_catalog_default_model() {
+        let catalog = Catalog::builtin();
+        let defaults: Vec<_> = catalog
+            .models
+            .iter()
+            .filter(|m| m.recommended == Some(Recommended::Default))
+            .collect();
+        assert_eq!(defaults.len(), 1, "catalog has exactly one default model");
+        for platform in [
+            talkloft_config::Platform::MacOs,
+            talkloft_config::Platform::Windows,
+        ] {
+            let config = crate::settings::LoadedSettings::check(
+                talkloft_config::settings::initial_settings(platform),
+                platform,
+            )
+            .unwrap()
+            .set;
+            let stt = &config.config.stt;
+            let model = stt.providers[&stt.default].model.as_deref().unwrap();
+            assert_eq!(
+                find_model(catalog, model).map(|m| m.id.as_str()),
+                Some(defaults[0].id.as_str()),
+                "{platform:?}"
+            );
+        }
     }
 
     #[test]

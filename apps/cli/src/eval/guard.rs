@@ -9,7 +9,7 @@ use talkloft_core::{GuardSettings, RatioRange};
 /// 명령줄로 준 기준값. 주지 않은 것은 core 기본값이다.
 #[derive(Args, Debug, Clone, Default)]
 pub struct GuardArgs {
-    /// 출력 검사의 minimal 스타일 길이 비율 범위(양 끝 포함, 예: 0.5..1.3) [기본: 앱 내장값]
+    /// 출력 검사의 minimal 스타일 길이 비율 범위(양 끝 포함, 예: 0.5..2.0) [기본: 앱 내장값]
     #[arg(long, value_name = "MIN..MAX", value_parser = parse_range)]
     pub guard_minimal: Option<RatioRange>,
     /// 출력 검사의 casual 스타일 길이 비율 범위(양 끝 포함) [기본: 앱 내장값]
@@ -18,12 +18,9 @@ pub struct GuardArgs {
     /// 출력 검사의 polished 스타일 길이 비율 범위(양 끝 포함) [기본: 앱 내장값]
     #[arg(long, value_name = "MIN..MAX", value_parser = parse_range)]
     pub guard_polished: Option<RatioRange>,
-    /// 입력 용어 중 출력에서 사라진 비율이 이 값을 넘으면 검사 실패(0~1) [기본: 앱 내장값]
+    /// 입력에 나온 사전 용어 중 출력에서 사라진 비율이 이 값을 넘으면 검사 실패(0~1) [기본: 앱 내장값]
     #[arg(long, value_name = "RATIO", value_parser = parse_term_loss)]
     pub guard_max_term_loss: Option<f64>,
-    /// 이 글자 수 이상인 영어 단어만 용어로 센다(1 이상) [기본: 앱 내장값]
-    #[arg(long, value_name = "N", value_parser = parse_term_chars)]
-    pub guard_min_term_chars: Option<usize>,
 }
 
 impl GuardArgs {
@@ -35,14 +32,12 @@ impl GuardArgs {
             casual,
             polished,
             max_term_loss,
-            min_term_chars,
         } = GuardSettings::default();
         GuardSettings {
             minimal: self.guard_minimal.unwrap_or(minimal),
             casual: self.guard_casual.unwrap_or(casual),
             polished: self.guard_polished.unwrap_or(polished),
             max_term_loss: self.guard_max_term_loss.unwrap_or(max_term_loss),
-            min_term_chars: self.guard_min_term_chars.unwrap_or(min_term_chars),
         }
     }
 }
@@ -50,7 +45,7 @@ impl GuardArgs {
 fn parse_range(s: &str) -> Result<RatioRange, String> {
     let (min, max) = s
         .split_once("..")
-        .ok_or_else(|| format!("`MIN..MAX` 꼴이어야 한다(예: 0.5..1.3): `{s}`"))?;
+        .ok_or_else(|| format!("`MIN..MAX` 꼴이어야 한다(예: 0.5..2.0): `{s}`"))?;
     let number = |v: &str| {
         v.trim()
             .parse::<f64>()
@@ -73,14 +68,6 @@ fn parse_term_loss(s: &str) -> Result<f64, String> {
         .ok_or_else(|| format!("0 이상 1 이하의 비율이어야 한다: `{s}`"))
 }
 
-fn parse_term_chars(s: &str) -> Result<usize, String> {
-    s.trim()
-        .parse::<usize>()
-        .ok()
-        .filter(|n| *n >= 1)
-        .ok_or_else(|| format!("1 이상의 정수여야 한다: `{s}`"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,7 +84,6 @@ mod tests {
         assert_eq!(g.casual, RatioRange { min: 0.3, max: 1.6 });
         assert_eq!(g.max_term_loss, 0.2);
         assert_eq!(g.minimal, GuardSettings::default().minimal);
-        assert_eq!(g.min_term_chars, GuardSettings::default().min_term_chars);
     }
 
     #[test]
@@ -116,10 +102,6 @@ mod tests {
         assert_eq!(parse_term_loss("0"), Ok(0.0));
         for bad in ["1.1", "-0.1", "NaN", "x"] {
             assert!(parse_term_loss(bad).is_err(), "{bad}");
-        }
-        assert_eq!(parse_term_chars("3"), Ok(3));
-        for bad in ["0", "-1", "2.5"] {
-            assert!(parse_term_chars(bad).is_err(), "{bad}");
         }
     }
 }

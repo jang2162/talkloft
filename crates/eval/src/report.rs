@@ -65,7 +65,6 @@ pub struct GuardInfo {
     pub casual: RatioRange,
     pub polished: RatioRange,
     pub max_term_loss: f64,
-    pub min_term_chars: usize,
 }
 
 impl From<&GuardSettings> for GuardInfo {
@@ -76,14 +75,12 @@ impl From<&GuardSettings> for GuardInfo {
             casual,
             polished,
             max_term_loss,
-            min_term_chars,
         } = g;
         Self {
             minimal: *minimal,
             casual: *casual,
             polished: *polished,
             max_term_loss: *max_term_loss,
-            min_term_chars: *min_term_chars,
         }
     }
 }
@@ -177,12 +174,11 @@ fn render_pipeline(md: &mut String, p: &PipelineInfo, home: Option<&Path>) {
     };
     let _ = writeln!(
         md,
-        "- 출력 검사 기준({defaults}): 길이 비율 minimal {}, casual {}, polished {}, 용어 손실 {} 초과면 실패, 용어 {}글자 이상",
+        "- 출력 검사 기준({defaults}): 길이 비율 minimal {}, casual {}, polished {}, 사전 용어 손실 {} 초과면 실패",
         range(&g.minimal),
         range(&g.casual),
         range(&g.polished),
-        g.max_term_loss,
-        g.min_term_chars
+        g.max_term_loss
     );
     match &p.cache {
         Some(dir) => {

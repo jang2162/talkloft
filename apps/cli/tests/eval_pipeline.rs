@@ -340,7 +340,9 @@ async fn fast_run_scores_llm_stage_from_cached_stt() {
     );
     assert!(summary.contains("| LLM 지연 p50 |"), "{summary}");
     assert!(
-        summary.contains("- 출력 검사 기준(앱 내장값): 길이 비율 minimal 0.5..1.3,"),
+        summary.contains(
+            "- 출력 검사 기준(앱 내장값): 길이 비율 minimal 0.5..2, casual 0.4..2, polished 0.4..2, 사전 용어 손실 0.3 초과면 실패\n"
+        ),
         "{summary}"
     );
     assert!(!summary.contains("카나리아"), "{summary}");
@@ -506,8 +508,6 @@ async fn guard_overrides_change_the_check_and_are_recorded() {
             "3..4",
             "--guard-max-term-loss",
             "0.25",
-            "--guard-min-term-chars",
-            "3",
         ])
     })
     .await;
@@ -524,7 +524,7 @@ async fn guard_overrides_change_the_check_and_are_recorded() {
         serde_json::json!({ "min": 3.0, "max": 4.0 })
     );
     assert_eq!(guard["max_term_loss"], 0.25);
-    assert_eq!(guard["min_term_chars"], 3);
+    assert!(guard.get("min_term_chars").is_none(), "D-45 로 없앤 칸이다");
 
     let run_dir = fixture.root().join("results/g1");
     let items = std::fs::read_to_string(run_dir.join("items.jsonl")).unwrap();
@@ -544,14 +544,14 @@ async fn guard_overrides_change_the_check_and_are_recorded() {
     let summary = std::fs::read_to_string(run_dir.join("summary.md")).unwrap();
     assert!(
         summary.contains(
-            "- 출력 검사 기준(명령줄로 바꿈): 길이 비율 minimal 3..4, casual 3..4, polished 3..4, 용어 손실 0.25 초과면 실패, 용어 3글자 이상"
+            "- 출력 검사 기준(명령줄로 바꿈): 길이 비율 minimal 3..4, casual 3..4, polished 3..4, 사전 용어 손실 0.25 초과면 실패\n"
         ),
         "{summary}"
     );
     let snapshot = std::fs::read_to_string(run_dir.join("config.snapshot.yaml")).unwrap();
     assert!(
         snapshot.contains(
-            "guard: { minimal: [3, 4], casual: [3, 4], polished: [3, 4], max_term_loss: 0.25, min_term_chars: 3 }"
+            "guard: { minimal: [3, 4], casual: [3, 4], polished: [3, 4], max_term_loss: 0.25 }"
         ),
         "{snapshot}"
     );
@@ -562,6 +562,18 @@ async fn guard_overrides_change_the_check_and_are_recorded() {
     assert!(!out.status.success());
     assert!(stderr(&out).contains("--guard-casual"), "{}", stderr(&out));
     assert!(!fixture.root().join("results/g2").exists());
+
+    // `--guard-min-term-chars` 는 D-45 로 없앴다. 주면 돌리기 전에 인자 오류다.
+    let f = Arc::clone(&fixture);
+    let out =
+        blocking(move || f.talkloft(&["--run-id", "g3", "--guard-min-term-chars", "3"])).await;
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("--guard-min-term-chars"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!fixture.root().join("results/g3").exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]

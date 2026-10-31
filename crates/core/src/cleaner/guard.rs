@@ -20,28 +20,25 @@ pub struct RatioRange {
     pub max: f64,
 }
 
-/// 출력 검사 기준. 기본값은 cleanup-prompt.md 의 초기값이고, 평가 세트의 오탐률·누락률로 조정한다
-/// (D-12 「평가로 조정할 것」). 기준을 바꿀 수는 있어도 검사를 끌 수는 없다(규칙 9).
+/// 출력 검사 기준. 기본값은 평가 세트의 오탐률로 정한 값이다(cleanup-prompt.md 「기준값」, D-45).
+/// 기준을 바꿀 수는 있어도 검사를 끌 수는 없다(규칙 9).
 #[derive(Clone, Debug, PartialEq)]
 pub struct GuardSettings {
     pub minimal: RatioRange,
     pub casual: RatioRange,
     pub polished: RatioRange,
-    /// 입력 용어 중 출력에서 사라진 비율이 이 값을 **넘으면** 실패다. cleanup-prompt.md 는 「넘으면」,
-    /// D-12 는 「이상」이라 적었다 — 설계 문서(원본)를 따른다.
+    /// 입력에 나온 사전 용어 중 출력에서 사라진 비율이 이 값을 **넘으면** 실패다. cleanup-prompt.md 는
+    /// 「넘으면」, D-12 는 「이상」이라 적었다 — 설계 문서(원본)를 따른다.
     pub max_term_loss: f64,
-    /// 이 글자 수 이상인 영어 단어만 용어로 센다.
-    pub min_term_chars: usize,
 }
 
 impl Default for GuardSettings {
     fn default() -> Self {
         Self {
-            minimal: RatioRange { min: 0.5, max: 1.3 },
-            casual: RatioRange { min: 0.4, max: 1.4 },
-            polished: RatioRange { min: 0.4, max: 1.8 },
+            minimal: RatioRange { min: 0.5, max: 2.0 },
+            casual: RatioRange { min: 0.4, max: 2.0 },
+            polished: RatioRange { min: 0.4, max: 2.0 },
             max_term_loss: 0.3,
-            min_term_chars: 2,
         }
     }
 }
@@ -64,7 +61,7 @@ pub enum GuardFailure {
     Empty,
     /// 길이 비율이 범위 밖이다. 위로 넘으면 답변을 덧붙였을, 아래로 넘으면 요약했을 가능성이 높다.
     LengthRatio,
-    /// 입력의 영어 용어·사전 용어를 너무 많이 잃었다.
+    /// 입력에 나온 사전 용어를 너무 많이 잃었다.
     TermLoss,
 }
 
@@ -154,7 +151,7 @@ pub(crate) fn check(
     let length_ratio =
         (output_chars > 0 && input_chars > 0).then(|| output_chars as f64 / input_chars as f64);
 
-    let terms = terms(input, vocabulary, settings.min_term_chars);
+    let terms = terms(input, vocabulary);
     let lowered = cleaned.to_lowercase();
     let terms_missing = terms
         .iter()
@@ -291,26 +288,17 @@ fn count_non_space(s: &str) -> usize {
     s.chars().filter(|c| !c.is_whitespace()).count()
 }
 
-static ENGLISH_WORD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[A-Za-z0-9]+").expect("valid regex"));
-
-/// 입력의 영어 단어(글자 하나 이상 든 ASCII 영숫자 연속, `min_chars` 이상)와 입력에 나온 사전 용어.
-/// 소문자로 맞춰 겹치는 것을 한 번만 센다 — 대소문자만 고친 것은 잃은 것이 아니다.
-fn terms(input: &str, vocabulary: &[String], min_chars: usize) -> BTreeSet<String> {
+/// 입력에 나온 사전 용어. 소문자로 맞춰 겹치는 것을 한 번만 센다 — 대소문자만 고친 것은 잃은 것이 아니다.
+///
+/// 입력의 영어 단어는 세지 않는다(D-45). 이 앱의 입력에서 사전 밖 영어는 대개 STT 가 깨뜨린 것이고, 그것을
+/// 바로잡는 것이 정리의 일이라 사라져도 잃은 것이 아니다.
+fn terms(input: &str, vocabulary: &[String]) -> BTreeSet<String> {
     let lowered = input.to_lowercase();
-    let mut out: BTreeSet<String> = ENGLISH_WORD
-        .find_iter(&lowered)
-        .map(|m| m.as_str())
-        .filter(|w| w.len() >= min_chars && w.chars().any(|c| c.is_ascii_alphabetic()))
-        .map(str::to_owned)
-        .collect();
-    for term in vocabulary {
-        let term = term.trim().to_lowercase();
-        if !term.is_empty() && lowered.contains(&term) {
-            out.insert(term);
-        }
-    }
-    out
+    vocabulary
+        .iter()
+        .map(|term| term.trim().to_lowercase())
+        .filter(|term| !term.is_empty() && lowered.contains(term.as_str()))
+        .collect()
 }
 
 fn round4(v: f64) -> f64 {

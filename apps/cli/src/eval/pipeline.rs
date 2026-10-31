@@ -585,25 +585,22 @@ pub fn config_snapshot(captured: &CapturedConfig, overrides: &Overrides, vad: &V
     let g = &overrides.guard;
     let _ = writeln!(
         out,
-        "  guard: {{ minimal: {}, casual: {}, polished: {}, max_term_loss: {}, min_term_chars: {} }}",
+        "  guard: {{ minimal: {}, casual: {}, polished: {}, max_term_loss: {} }}",
         range(g.guard_minimal),
         range(g.guard_casual),
         range(g.guard_polished),
         g.guard_max_term_loss
-            .map_or("null".to_owned(), |v| v.to_string()),
-        g.guard_min_term_chars
             .map_or("null".to_owned(), |v| v.to_string()),
     );
     // 실제로 쓴 기준. 덮어쓰지 않은 값은 그 판의 core 기본값이라, 내장값이 바뀌어도 어느 기준으로 돌았는지 남는다.
     let used = g.settings();
     let _ = writeln!(
         out,
-        "guard: {{ minimal: {}, casual: {}, polished: {}, max_term_loss: {}, min_term_chars: {} }}",
+        "guard: {{ minimal: {}, casual: {}, polished: {}, max_term_loss: {} }}",
         range(Some(used.minimal)),
         range(Some(used.casual)),
         range(Some(used.polished)),
         used.max_term_loss,
-        used.min_term_chars,
     );
     let _ = writeln!(
         out,
@@ -817,18 +814,17 @@ mod tests {
         assert_eq!(o["casual"][0].as_f64(), Some(0.3));
         assert_eq!(o["casual"][1].as_f64(), Some(1.6));
         assert_eq!(o["max_term_loss"].as_f64(), Some(0.25));
-        assert!(o["min_term_chars"].is_null());
+        assert!(o["min_term_chars"].is_badvalue(), "D-45 로 없앤 칸이다");
         let used = &doc["guard"];
         let d = GuardSettings::default();
-        assert_eq!(used["minimal"][0].as_f64(), Some(d.minimal.min));
-        assert_eq!(used["minimal"][1].as_f64(), Some(d.minimal.max));
-        assert_eq!(used["casual"][0].as_f64(), Some(0.3));
-        assert_eq!(used["polished"][1].as_f64(), Some(d.polished.max));
+        // 소수부가 0인 값(2.0)은 `2` 로 적혀 YAML 정수로 읽힌다.
+        let num = |y: &yaml_rust2::Yaml| y.as_f64().or_else(|| y.as_i64().map(|i| i as f64));
+        assert_eq!(num(&used["minimal"][0]), Some(d.minimal.min));
+        assert_eq!(num(&used["minimal"][1]), Some(d.minimal.max));
+        assert_eq!(num(&used["casual"][0]), Some(0.3));
+        assert_eq!(num(&used["polished"][1]), Some(d.polished.max));
         assert_eq!(used["max_term_loss"].as_f64(), Some(0.25));
-        assert_eq!(
-            used["min_term_chars"].as_i64(),
-            Some(d.min_term_chars as i64)
-        );
+        assert!(used["min_term_chars"].is_badvalue(), "D-45 로 없앤 칸이다");
         assert_eq!(doc["vad"]["backend"].as_str(), Some("earshot"));
     }
 

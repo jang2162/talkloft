@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use talkloft_config::{ConfigSet, Platform, Sources};
 use talkloft_core::{
-    LlmCapabilities, LlmProvider, LlmRequest, LlmResult, PromptVersionSource, ProviderError,
-    Sensitive, SttCapabilities, SttRequest, SttResult, async_trait,
+    GuardSettings, LlmCapabilities, LlmProvider, LlmRequest, LlmResult, PromptVersionSource,
+    ProviderError, Sensitive, SttCapabilities, SttRequest, SttResult, async_trait,
 };
 
 use super::*;
@@ -353,7 +353,10 @@ async fn fast_run_fills_every_stage_through_the_llm() {
     assert!(llm.guard[0].report.passed);
     assert_eq!(llm.guard[0].provider, "api");
     assert_eq!(llm.guard_flagged(), Some(false));
-    assert_same_json(out.outputs[0].run.as_ref().unwrap(), OLD_RUN_PROVIDER);
+    assert_same_json(
+        out.outputs[0].run.as_ref().unwrap(),
+        &current_range(OLD_RUN_PROVIDER),
+    );
     assert_eq!(out.cache_hits, 0);
     assert!(out.stt_failures.is_empty());
 }
@@ -631,7 +634,10 @@ async fn rejected_llm_output_is_recorded_and_falls_back() {
         llm_run.guard[0].report.failure,
         Some(talkloft_core::GuardFailure::LengthRatio)
     );
-    assert_same_json(out.outputs[0].run.as_ref().unwrap(), OLD_RUN_REJECTED);
+    assert_same_json(
+        out.outputs[0].run.as_ref().unwrap(),
+        &current_range(OLD_RUN_REJECTED),
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -879,6 +885,22 @@ async fn progress_reports_each_item_in_order() {
         1,
         "같은 제공자는 한 번만 올린다"
     );
+}
+
+/// 옛 기록은 D-45 전의 길이 비율 범위(minimal 0.5..1.3)로 검사했다. 바뀐 것은 값이지 형식이 아니라, 지금
+/// 실행과 비교할 때만 그 칸을 지금 내장값으로 바꾼다. 옛 기록을 그대로 읽는 것은
+/// `old_run_records_read_back_unchanged` 가 본다.
+fn current_range(old: &str) -> String {
+    const OLD: &str = r#""length_range":{"max":1.3,"min":0.5}"#;
+    assert_eq!(old.matches(OLD).count(), 1, "{old}");
+    let now = GuardSettings::default().minimal;
+    old.replace(
+        OLD,
+        &format!(
+            r#""length_range":{{"max":{:?},"min":{:?}}}"#,
+            now.max, now.min
+        ),
+    )
 }
 
 fn assert_same_json(run: &ItemRun, old: &str) {

@@ -1,6 +1,6 @@
 # D-27 설정 저장: 앱의 설정 DB
 
-- 상태: 확정 (2026-10-15). [D-09](d-09-config-schema.md)의 「세 파일 모두 사람이 직접 고치는 것이 원본」, 「파일을 자동으로 고쳐 쓰지 않는다」와 세부 판단 「사전·프로필의 원본은 YAML」을 대체한다. [D-17](d-17-playground.md)의 「적용할 때마다 버전과 이전 파일을 남긴다」, 「각 사용자의 지침은 자기 설정 폴더의 사용자 층에만 있다」의 저장 자리를 대체한다. [D-10](d-10-storage-schema.md), [D-23](d-23-onboarding.md), [D-24](d-24-logging.md)를 보완한다. [D-36](d-36-settings-recovery-export-typing-keys.md)에서 보완: 읽지 못함은 설정 창과 트레이 할 일로 알리고, 앱의 설정 내보내기는 화면에서 승인한 같은 이름 파일만 덮어쓴다.
+- 상태: 확정 (2026-10-15). [D-09](d-09-config-schema.md)의 「세 파일 모두 사람이 직접 고치는 것이 원본」, 「파일을 자동으로 고쳐 쓰지 않는다」와 세부 판단 「사전·프로필의 원본은 YAML」을 대체한다. [D-17](d-17-playground.md)의 「적용할 때마다 버전과 이전 파일을 남긴다」, 「각 사용자의 지침은 자기 설정 폴더의 사용자 층에만 있다」의 저장 자리를 대체한다. [D-10](d-10-storage-schema.md), [D-23](d-23-onboarding.md), [D-24](d-24-logging.md)를 보완한다. [D-36](d-36-settings-recovery-export-typing-keys.md)에서 보완: 읽지 못함은 설정 창과 트레이 할 일로 알리고, 앱의 설정 내보내기는 화면에서 승인한 같은 이름 파일만 덮어쓴다. [D-48](d-48-llm-settings-screen.md)에서 보완(설정 화면에 「정리 방식(LLM)」 칸).
 - 설계: [docs/guides/design/config.md](../guides/design/config.md), [docs/guides/design/storage.md](../guides/design/storage.md) 「설정 DB」
 
 ## 결정

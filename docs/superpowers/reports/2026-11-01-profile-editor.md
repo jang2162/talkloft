@@ -27,13 +27,12 @@
 - **지우기 확인은 화면 안의 확인 줄**이다(OS 대화 상자가 아니다). 기본 프로필이면 D-49 문장을, 덮어쓰기가 있으면 「남는다」를 더한다.
 - **같은 모델의 제공자를 찾을 때 `stt.default` 제공자를 먼저 본다.** 같은 모델·양자화면 녹음 때 모델을 바꿔 올리지 않는다. 양자화는 `Option` 끼리 비교한다 — `stt.default` 에 `quant` 가 없으면 `quant` 를 적은 제공자는 같은 것으로 치지 않는다(카탈로그 기본 양자화로 풀어 비교하려면 config 크레이트가 카탈로그를 알아야 한다).
 - **「받기」는 한 번에 하나다.** `Services::start_download_of` 로 넓혔고, 다른 받기가 도는 중이면 새 까닭 `CommandError::ModelDownloadBusy` 다. 받는 동안 트레이에는 기본 모델 받기와 같은 「모델 받는 중」이 보인다. 다 받으면 기본 모델 올리기를 부르는데, 이미 올라가 있으면 아무것도 하지 않는다.
-- **설치된 앱의 하위 폴더는 한 단계까지만 본다**(`/Applications/<회사>/<앱>.app`). `/Applications/Utilities` 처럼 목록에 있는 폴더를 두 번 읽어도 번들 ID 로 하나만 남긴다.
 - 설정 화면 「정리 방식」의 프로필 줄 아래 안내를 「프로필에서 고쳐요」 링크로 바꿨고, 「기본 설정」 끝의 안내도 프로필을 가리키게 했다.
 - [첫 실행 안내](../../guides/design/onboarding.md) 「1단계 범위」 끝 문장을 지금 상태(7단계를 더했다)로 고쳤다.
 
 ## 원본과 다르게 한 것
 
-없다. D-50 후보로 물을 것은 생기지 않았다.
+- **설치된 앱 목록은 표준 폴더의 `.app` 에 더해, `.app` 이 아닌 하위 폴더 한 단계 아래의 `.app` 도 읽는다**(`/Applications/<회사>/<앱>.app`). D-49·설계는 「표준 폴더의 `.app`」만 적었다. 회사 폴더에 넣어 설치하는 앱(Adobe·JetBrains Toolbox·Microsoft 일부 등)이 흔해, 그대로 두면 목록에서 빠지고 번들 ID 를 직접 입력해야 한다. 한 단계로 멈춰 읽는 양과 시간을 묶었고, `/Applications/Utilities` 처럼 목록에 있는 폴더를 두 번 읽어도 번들 ID 로 하나만 남긴다. 읽는 폴더(표준 다섯 곳)와 로그 규칙은 그대로라 결정의 뜻(표준 위치의 앱을 고르게 한다)을 넓힐 뿐 바꾸지 않는다고 보고 D-50 은 제안하지 않았다. 다르게 정하려면 D-49 「대가」의 「표준 폴더의 앱만 읽는다」를 보완하는 결정이 필요하다.
 
 ## 검증
 
@@ -66,6 +65,35 @@
 | UI: 「따름」 판정 안 함 / 설치 앱 대소문자 구분 / 기본 프로필 확인 문장 빠짐 / 다른 언어를 고르기 값으로 봄 / 고른 앱을 목록에 남김 / 사용자 지정 모델을 「따름」으로 / 7단계가 순서에 없음 / 프로필 경로 모름 | `screen.test.ts`·`logic.test.ts` 의 해당 시험 |
 
 `profile_edits_are_not_recorded` 는 새 코드가 아니라 기존 `Edit::recorded`(화면 쓰기는 기록하지 않음)를 프로필 쓰기에 대해 다시 본다. 새 코드를 되돌려 깨지는 자리가 없다.
+
+## 리뷰 반영
+
+리뷰(「고친 뒤 병합」)의 지적을 커밋 `3acfa13` 에서 고쳤다.
+
+| 지적 | 고친 것 |
+| --- | --- |
+| [중요] 화면의 양자화 검사와 쓰기 경로의 제공자 생성이 다른 양자화를 봤다(`stt.default` 가 `model_path` 인데 `quant: BF16` 이 남아 있으면 화면은 카탈로그 기본으로 검사하고 쓰기는 BF16 을 복사) | `Settings::profile_model_quant` 하나가 「새 제공자에 쓸 양자화」를 정한다: `stt.default` 제공자가 카탈로그 모델(`model_path` 없음)이고 `quant` 를 적었으면 그 값, 아니면 `None`(카탈로그 기본). 파일 제공자의 `quant` 는 그 파일의 것이라 다른 모델에 옮기지 않는다. 화면이 이 값으로 카탈로그를 검사하고 **그 값을 `Change::SetProfileSttModel { quant }` 에 실어** 쓰기 경로가 같은 값으로 찾고 만든다. 함수만 같게 하고 쓰기 경로가 잠금 안에서 다시 계산하면, 화면을 연 뒤 CLI 가 `stt.default` 를 바꿨을 때 검사하지 않은 양자화가 저장될 수 있어 값으로 실었다(「무엇을 바꾸는가」 원칙의 예외가 아니라 「검사한 이 양자화로」가 바꿀 것의 내용이다). `device` 는 그대로 `stt.default` 에서 옮긴다 |
+| [사소] `Option` 양자화 비교 시험 없음 | `(None, Some)`·`(Some, None)` 을 각각 같은 것으로 바꾸면 실패하는 시험 |
+| [사소] 「정리 안 함」 → 「따름」 시험 없음 | 정리 방식 시험에 두 단계를 더했다(`llm.enabled` 가 남으면 실패) |
+| [사소] `parts_of(SetProfileSttModel)` 을 지키는 시험 없음 | 기록하는 쓰기(에이전트 적용)로 고른 뒤 되돌리면 두 몫이 다 돌아오는지 본다(기록의 `kinds` 가 `config`·`profiles`) |
+| [사소] 앱·창 제목 목록을 트랜잭션 밖 값으로 통째로 쓰고, 창 제목은 화면 자리로 뺐다 | `Change::AddProfileListItem`·`RemoveProfileListItem`(값 하나 더하기·빼기, 이미 있으면·없으면 그대로, 비게 된 목록과 `match` 는 지운다, 목록이 아니면 `EditError::NotAList`). 화면의 `remove_window_title` 은 `index` 대신 `pattern` 을 받는다(바인딩 다시 만듦). 번들 ID 의 대소문자 무시 중복 거부는 화면 단계에 그대로 두고, 바꿀 것은 같은 문자열만 같은 값으로 본다 — 창 제목 정규식은 대소문자가 뜻을 바꾸므로 한 규칙으로 두었다. 창 제목은 같은 정규식을 두 번 더해도 하나만 남는다 |
+| [사소] `start_download_of` 주석과 판정이 달랐다 | 같은 파일을 이미 받는 중이면 `busy_is_error` 여도 오류 없이 그대로 둔다(단추를 두 번 눌러도 이어진다). 다른 파일이면 프로필 단추만 `ModelDownloadBusy`. 판정은 `model_setup::when_downloading` 이고 `DownloadJob` 이 받는 파일을 안다 |
+| 판단 기록 | 하위 폴더 한 단계 읽기를 「원본과 다르게 한 것」으로 옮겼다 |
+
+검증: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` 경고 없음. `cargo test --workspace --no-fail-fast` 63개 바이너리에서 통과 1311, 실패 0, 무시 55(새 시험 7개: config 3, runtime 1, 앱 화면 2, 받기 판정 1. 「정리 안 함 → 따름」은 기존 시험에 더했다). UI `pnpm typecheck`·`pnpm lint` 통과, `pnpm test` 86개 통과.
+
+구분력(되돌린 것 → 실패한 시험):
+
+| 되돌린 것 | 실패한 시험 |
+| --- | --- |
+| 만드는 제공자가 실은 양자화 대신 `stt.default` 의 `quant` 를 복사 | `the_quant_for_a_new_profile_provider_ignores_a_file_providers_quant`, `a_provider_is_reused_only_when_both_quants_are_absent_or_equal`, `a_file_default_providers_quant_is_neither_checked_nor_copied` |
+| `profile_model_quant` 가 `model_path` 를 보지 않음 | `the_quant_for_a_new_profile_provider_…`, `a_file_default_providers_quant_…` |
+| 양자화 `(None, Some)` 을 같다고 봄 / `(Some, None)` 을 같다고 봄 | `a_provider_is_reused_only_when_both_quants_are_absent_or_equal`(각각) |
+| 「따름」이 `llm.chain` 만 지움 | `llm_method_writes_chain_and_enabled` |
+| `parts_of(SetProfileSttModel)` 이 `profiles` 하나 | `undoing_a_recorded_profile_model_pick_restores_both_parts` |
+| 더하기가 이미 있는 값도 더함 / 빼기가 빈 목록을 남김 | `profile_list_items_are_added_and_removed_by_value`(각각) |
+| 화면의 앱 더하기·빼기가 화면 값으로 목록을 통째로 씀 | `list_fields_build_on_the_list_read_inside_the_write`(각각) |
+| 같은 파일을 받는 중에도 프로필 단추가 `ModelDownloadBusy` | `a_second_download_request_while_one_runs` |
 
 ## 남은 것
 

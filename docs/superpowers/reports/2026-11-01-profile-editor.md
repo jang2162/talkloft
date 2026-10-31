@@ -112,3 +112,21 @@
     - 같은 창 제목 정규식을 다시 더하면 알림 없이 그대로다(앱은 「이미 있는 앱이다」로 거부). 같은 문자열이면 거부해 맞춘다.
     - 화면은 번들 ID 중복을 대소문자 무시로 거부하지만 `AddProfileListItem`은 대소문자까지 같아야 같은 것으로 본다. 화면을 연 사이 CLI가 대소문자만 다른 ID를 넣는 경합에서만 둘이 생긴다.
     - `Settings::profile_model_quant`가 `model_path: null`도 파일 제공자로 본다(`contains_key`). 파싱된 설정은 `null`을 없음으로 본다. 값이 `null`이 아닌지까지 본다.
+
+## D-47 dev 평가
+
+[D-47](../../adr/d-47-feature-first-roadmap.md)·D-49 「확인할 것」. 검증 워커가 기준 실행(`final-dev-rt`)의 설정 스냅숏을 몫 파일로 꺼내 같은 조합(STT `local-qwen`, 체인 `anthropic-fast → lm-gemma4e4b`, realtime, dev 40발화, 같은 길이 비율 기준)으로 돌렸다. 결과 [eval/reports/profiles-dev-rt.md](../../../eval/reports/profiles-dev-rt.md).
+
+| 지표 | final-dev-rt | profiles-dev-rt |
+| --- | --- | --- |
+| 최종 CER | 31.3% | 30.2% |
+| 영어 용어 정확도 (최종) | 56.8% | 56.8% |
+| 말투 등급 유지율 | 72.1% | 75.4% |
+| 과잉 복원율 | 0.0% | 0.0% |
+| 꼬리 지연 p50 / p90 (정상 경로) | 1177 / 1667 ms | 1096 / 1453 ms |
+| 폴백 비율 | 5.0% | 5.0% |
+
+판정: 나빠지지 않았다. STT 결과는 40발화 모두 같고, 바뀐 9발화는 LLM 응답만 달랐다(정리·프롬프트 코드는 기준 뒤 바뀌지 않았다). 그래서 차이는 LLM 응답의 흔들림이다.
+
+- 기준 실행은 `--guard-min-term-chars 100`을 줬는데 이 옵션은 D-45(`5764b60`)에서 없어졌다. 새 실행은 D-45 동작(사전 용어 손실만 셈)이라 출력 검사 분모가 36에서 34로 바뀌었다.
+- 이월: 새 실행의 `fix-003`은 `anthropic` 시도가 `invalid_output`인데 그 발화의 `run.llm.guard`가 비어 「출력 검사에 걸림」에 세지 않았다. 평가 보고의 집계 구멍일 수 있다(이번 변경과 무관). 따로 본다.

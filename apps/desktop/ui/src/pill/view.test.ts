@@ -67,11 +67,25 @@ test("대비 계산은 WCAG 값과 맞는다", () => {
   assert.equal(contrast("#777777", "#777777"), 1);
 });
 
-test("처리 중: 이름과 정리 중. LLM 제공자는 1단계에서 보이지 않는다", () => {
-  const view = pillView({ state: "processing", profile: profile({ name: "메신저" }) }, "light");
+test("처리 중: 이름과 지금 정리를 맡은 LLM 제공자", () => {
+  const view = pillView(
+    { state: "processing", profile: profile({ name: "메신저" }), llm_provider: "anthropic-fast" },
+    "light",
+  );
   assert.equal(view.kind, "processing");
+  if (view.kind !== "processing") return;
   assert.equal(view.head.name, "메신저");
-  assert.equal("provider" in view, false);
+  assert.equal(view.llmProvider, "anthropic-fast");
+});
+
+test("처리 중: LLM 을 부르기 전과 부르지 않는 발화는 제공자가 없다", () => {
+  for (const llm_provider of [null, "", "  "]) {
+    const view = pillView({ state: "processing", profile: null, llm_provider }, "dark");
+    assert.equal(view.kind, "processing");
+    if (view.kind !== "processing") return;
+    assert.equal(view.head.name, "받아쓰기");
+    assert.equal(view.llmProvider, null, JSON.stringify(llm_provider));
+  }
 });
 
 test("알림: 문구·색, 앞 발화 표시", () => {

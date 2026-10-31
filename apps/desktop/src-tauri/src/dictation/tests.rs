@@ -1,6 +1,6 @@
 //! 가짜 단축키 이벤트·STT·붙여넣기로 받아쓰기 흐름 전체를 돌린다. 마이크·키보드·클립보드는 건드리지 않는다.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -284,6 +284,168 @@ impl SttSource for FakeSttSource {
     }
 }
 
+// --- 가짜 LLM -----------------------------------------------------------------------------
+
+/// 한 번의 호출: `delay` 만큼 걸려 응답 텍스트나 오류를 낸다. 기다리는 동안 취소되면 `Cancelled`.
+#[derive(Clone)]
+struct LlmStep {
+    delay: Duration,
+    result: Result<&'static str, ProviderError>,
+}
+
+fn llm_ok(text: &'static str) -> LlmStep {
+    LlmStep {
+        delay: Duration::from_millis(5),
+        result: Ok(text),
+    }
+}
+
+fn llm_err(error: ProviderError) -> LlmStep {
+    LlmStep {
+        delay: Duration::from_millis(5),
+        result: Err(error),
+    }
+}
+
+/// 각본을 차례로 쓰고 마지막 각본은 되풀이한다. core 의 `fakes::FakeLlm` 은 core 시험 전용이라 앱 시험은 따로 둔다.
+struct FakeLlm {
+    id: String,
+    steps: Mutex<VecDeque<LlmStep>>,
+    /// `false` 면 키가 없는 제공자처럼 요청을 만들지 않는다(`request_params` 가 `None`).
+    sends_request: bool,
+    calls: AtomicUsize,
+    /// 받은 마지막 user 메시지.
+    last_user: Mutex<Option<String>>,
+    /// 받은 마지막 취소 토큰. 체인이 칸을 끝내면 이 토큰을 켠다.
+    token: Mutex<Option<CancelToken>>,
+}
+
+impl FakeLlm {
+    fn new(id: &str, steps: Vec<LlmStep>) -> Arc<Self> {
+        Self::build(id, steps, true)
+    }
+
+    /// 키가 없는 제공자: 요청을 보내지 않고 바로 `Auth`(providers.md 오류 분류 표 「키 없음」).
+    fn keyless(id: &str) -> Arc<Self> {
+        Self::build(
+            id,
+            vec![LlmStep {
+                delay: Duration::ZERO,
+                result: Err(ProviderError::auth("no api key")),
+            }],
+            false,
+        )
+    }
+
+    fn build(id: &str, steps: Vec<LlmStep>, sends_request: bool) -> Arc<Self> {
+        assert!(!steps.is_empty());
+        Arc::new(Self {
+            id: id.to_owned(),
+            steps: Mutex::new(steps.into()),
+            sends_request,
+            calls: AtomicUsize::new(0),
+            last_user: Mutex::new(None),
+            token: Mutex::new(None),
+        })
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl LlmProvider for FakeLlm {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn capabilities(&self) -> LlmCapabilities {
+        LlmCapabilities::default()
+    }
+
+    fn request_params(&self, req: &LlmRequest) -> Option<serde_json::Value> {
+        self.sends_request
+            .then(|| serde_json::json!({ "max_tokens": req.max_output_tokens }))
+    }
+
+    async fn complete(
+        &self,
+        req: LlmRequest,
+        cancel: CancelToken,
+    ) -> Result<LlmResult, ProviderError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        *self.last_user.lock().unwrap() = req.messages.last().map(|m| m.content.expose().clone());
+        *self.token.lock().unwrap() = Some(cancel.clone());
+        let step = {
+            let mut steps = self.steps.lock().unwrap();
+            if steps.len() > 1 {
+                steps.pop_front().unwrap()
+            } else {
+                steps.front().cloned().unwrap()
+            }
+        };
+        tokio::select! {
+            _ = cancel.cancelled() => return Err(ProviderError::Cancelled),
+            _ = tokio::time::sleep(step.delay) => {}
+        }
+        Ok(LlmResult {
+            text: Sensitive::new(step.result?.to_owned()),
+            model: format!("{}-model", self.id),
+            input_tokens: Some(10),
+            output_tokens: Some(5),
+            elapsed: step.delay,
+        })
+    }
+}
+
+/// 설정의 체인(칸·시간 제한·예산)을 그대로 만들고 제공자만 가짜로 바꾼다. 가짜를 정하지 않은 칸은 키 없는 제공자다 —
+/// 시험이 실제 서버(기본 설정의 `localhost:11434`)에 닿지 않게 한다. `real` 이면 설정의 실제 제공자를 쓴다.
+#[derive(Default)]
+struct FakeLlmSource {
+    providers: Mutex<HashMap<String, Arc<FakeLlm>>>,
+    real: AtomicBool,
+    /// 체인을 만들 때마다 받은 프로필 ID.
+    asked: Mutex<Vec<Option<String>>>,
+}
+
+impl FakeLlmSource {
+    fn set(&self, llm: Arc<FakeLlm>) {
+        self.providers.lock().unwrap().insert(llm.id.clone(), llm);
+    }
+}
+
+impl LlmSource for FakeLlmSource {
+    fn chain(
+        &self,
+        assembly: &Assembly,
+        profile: Option<&talkloft_config::Profile>,
+    ) -> Result<LlmChain, AssemblyError> {
+        self.asked
+            .lock()
+            .unwrap()
+            .push(profile.map(|p| p.id.clone()));
+        let chain = assembly.profile_llm_chain(profile)?;
+        if self.real.load(Ordering::SeqCst) {
+            return Ok(chain);
+        }
+        let providers = self.providers.lock().unwrap();
+        let entries = chain
+            .entries()
+            .iter()
+            .map(|entry| {
+                let id = entry.provider.id();
+                let fake = providers
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| FakeLlm::keyless(id));
+                ChainEntry::new(fake as Arc<dyn LlmProvider>, entry.timeout)
+            })
+            .collect();
+        Ok(LlmChain::new(entries, chain.budget()))
+    }
+}
+
 // --- 가짜 포커스·붙여넣기 ------------------------------------------------------------------
 
 /// 붙여넣을지는 platform 의 판단(`plan_insert`)을 그대로 쓴다. 실제 클립보드·키 입력만 기록으로 바꾼다.
@@ -456,6 +618,7 @@ struct Rig {
     dictation: Arc<Dictation>,
     recorder: Arc<FakeRecorder>,
     stt: Arc<FakeSttSource>,
+    llm: Arc<FakeLlmSource>,
     output: Arc<FakeOutput>,
     hotkeys: Arc<FakeHotkeys>,
     ui: Arc<FakeUi>,
@@ -487,6 +650,7 @@ fn rig_with(stt: FakeSttSource, output: FakeOutput, edit: impl FnOnce(&std::path
     let store = Arc::new(Mutex::new(store));
     let recorder = Arc::new(FakeRecorder::default());
     let stt = Arc::new(stt);
+    let llm = Arc::new(FakeLlmSource::default());
     let output = Arc::new(output);
     let hotkeys = Arc::new(FakeHotkeys::default());
     let ui = Arc::new(FakeUi::default());
@@ -505,6 +669,7 @@ fn rig_with(stt: FakeSttSource, output: FakeOutput, edit: impl FnOnce(&std::path
         Ports {
             recorder: recorder.clone(),
             stt: stt.clone(),
+            llm: llm.clone(),
             output: output.clone(),
             hotkeys: hotkeys.clone(),
             ui: ui.clone(),
@@ -514,6 +679,7 @@ fn rig_with(stt: FakeSttSource, output: FakeOutput, edit: impl FnOnce(&std::path
         dictation,
         recorder,
         stt,
+        llm,
         output,
         hotkeys,
         ui,
@@ -1116,7 +1282,7 @@ async fn retry_last_reprocesses_the_last_recording_with_current_settings() {
     );
     let pills = rig.ui.pills.lock().unwrap().clone();
     assert!(
-        matches!(&pills[3..], [PillState::Processing { profile: Some(p) }, PillState::Hidden] if p.id == "messenger"),
+        matches!(&pills[3..], [PillState::Processing { profile: Some(p), .. }, PillState::Hidden] if p.id == "messenger"),
         "{pills:?}"
     );
 
@@ -1248,7 +1414,7 @@ async fn retry_keeps_the_original_profile_and_pastes_into_the_app_in_front() {
     assert_eq!(row.fields.app_id.as_deref(), Some("com.apple.mail"));
     let pills = rig.ui.pills.lock().unwrap().clone();
     assert!(
-        matches!(pills.iter().rev().nth(1), Some(PillState::Processing { profile: Some(p) }) if p.id == "messenger" && p.source == ProfilePick::AppMatch),
+        matches!(pills.iter().rev().nth(1), Some(PillState::Processing { profile: Some(p), .. }) if p.id == "messenger" && p.source == ProfilePick::AppMatch),
         "{pills:?}"
     );
 }
@@ -1811,4 +1977,638 @@ async fn without_a_default_profile_other_apps_do_not_get_the_first_profile() {
         assert!(!pasted[0].1.paste.press_enter, "{edit:?}");
         assert_eq!(rig.row(&done.id).fields.profile_id, None, "{edit:?}");
     }
+}
+
+// --- LLM 정리 -----------------------------------------------------------------------------
+
+/// 사전 치환 뒤 다섯 단어: 프로필 기본 `skip_llm_max_words`(4)를 넘어 LLM 을 부른다.
+const LONG_WORDS: [&str; 2] = ["깃헙에 코드를", "올렸어 확인해 줄래"];
+const LONG_REPLACED: &str = "GitHub에 코드를 올렸어 확인해 줄래";
+const CLEANED: &str = "GitHub에 코드를 올렸어. 확인해 줄래?";
+
+fn processing_providers(rig: &Rig) -> Vec<Option<String>> {
+    rig.ui
+        .pills
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|p| match p {
+            PillState::Processing { llm_provider, .. } => Some(llm_provider.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// 기록의 `llm_attempts_json` 을 `제공자:결과` 목록으로.
+fn attempts(row: &talkloft_store::Utterance) -> Vec<String> {
+    let json = row
+        .fields
+        .llm_attempts_json
+        .as_ref()
+        .expect("llm_attempts_json");
+    let value: serde_json::Value = serde_json::from_str(json.expose()).unwrap();
+    value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            format!(
+                "{}:{}",
+                a["provider"].as_str().unwrap(),
+                a["outcome"].as_str().unwrap()
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn cleaned_text_is_inserted_and_traced() {
+    let rig = rig(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![slack(), slack()]),
+    );
+    let llm = FakeLlm::new("anthropic-fast", vec![llm_ok(CLEANED)]);
+    rig.llm.set(Arc::clone(&llm));
+
+    let done = rig.dictate().await;
+
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+    // 정리기는 사전 치환 결과를 태그로 감싸 보낸다(cleanup-prompt.md 「요청 구성」).
+    assert_eq!(
+        llm.last_user.lock().unwrap().as_deref(),
+        Some(format!("<TRANSCRIPT>{LONG_REPLACED}</TRANSCRIPT>").as_str())
+    );
+    // 체인은 녹음을 시작할 때 고른 프로필로 만든다.
+    assert_eq!(
+        *rig.llm.asked.lock().unwrap(),
+        vec![Some("messenger".to_owned())]
+    );
+
+    let row = rig.row(&done.id);
+    assert_eq!(final_text(&row).as_deref(), Some(CLEANED));
+    assert_eq!(
+        row.fields.replaced_text.as_ref().map(|t| t.expose()),
+        Some(LONG_REPLACED)
+    );
+    assert_eq!(row.fields.llm_provider.as_deref(), Some("anthropic-fast"));
+    assert_eq!(
+        row.fields.llm_model.as_deref(),
+        Some("anthropic-fast-model")
+    );
+    assert_eq!(row.fields.llm_skipped_reason, None);
+    assert!(row.fields.llm_ms.is_some());
+    assert_eq!(
+        row.fields.llm_raw_output.as_ref().map(|t| t.expose()),
+        Some(CLEANED)
+    );
+    assert!(row.fields.guard_json.is_some());
+    // 프롬프트 버전은 발화보다 먼저 저장되고, 사용자 층이 없으면 앱 내장 층의 버전이다.
+    let version_id = row
+        .fields
+        .prompt_version_id
+        .clone()
+        .expect("prompt version");
+    let version = rig
+        .store
+        .lock()
+        .unwrap()
+        .get_prompt_version(&version_id)
+        .unwrap()
+        .expect("prompt_version row");
+    assert_eq!(version.source, PromptVersionSource::AppUpdate);
+    assert_eq!(version.base_version, talkloft_core::BASE_PROMPT_VERSION);
+    assert!(
+        version
+            .system_text
+            .expose()
+            .contains("<SYSTEM_INSTRUCTIONS>")
+    );
+
+    // 알약: 키를 떼면 「정리 중」, LLM 을 부르면 그 제공자를 보이고 끝나면 닫는다.
+    assert_eq!(
+        processing_providers(&rig),
+        vec![None, Some("anthropic-fast".to_owned())]
+    );
+    assert_eq!(
+        rig.ui.pills.lock().unwrap().last(),
+        Some(&PillState::Hidden)
+    );
+}
+
+#[tokio::test]
+async fn a_failed_provider_falls_back_to_the_next_and_the_pill_follows() {
+    let rig = rig(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![slack(), slack()]),
+    );
+    let first = FakeLlm::new(
+        "anthropic-fast",
+        vec![llm_err(ProviderError::unavailable("http 503"))],
+    );
+    let second = FakeLlm::new("local", vec![llm_ok(CLEANED)]);
+    rig.llm.set(Arc::clone(&first));
+    rig.llm.set(Arc::clone(&second));
+
+    let done = rig.dictate().await;
+
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+    assert_eq!((first.calls(), second.calls()), (1, 1));
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.llm_provider.as_deref(), Some("local"));
+    let tried = attempts(&row);
+    assert_eq!(tried, vec!["anthropic-fast:unavailable", "local:ok"]);
+    assert_eq!(
+        processing_providers(&rig),
+        vec![
+            None,
+            Some("anthropic-fast".to_owned()),
+            Some("local".to_owned())
+        ]
+    );
+}
+
+/// 출력 검사에 걸린 응답(답변을 덧붙여 길이 비율 2.0 을 넘음)은 입력하지 않고, 체인이 모두 실패하면 사전 치환 결과를
+/// 입력한다.
+#[tokio::test]
+async fn when_every_provider_fails_the_replaced_text_is_inserted() {
+    let rig = rig(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![slack(), slack()]),
+    );
+    let answer = "GitHub에 코드를 올렸어 확인해 줄래? 네, 확인해 보니 코드에는 문제가 없고 테스트도 모두 통과합니다. 바로 병합해도 됩니다.";
+    rig.llm
+        .set(FakeLlm::new("anthropic-fast", vec![llm_ok(answer)]));
+    rig.llm.set(FakeLlm::new(
+        "local",
+        vec![llm_err(ProviderError::unavailable("connection refused"))],
+    ));
+
+    let done = rig.dictate().await;
+
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert_eq!(rig.output.pasted_texts(), vec![LONG_REPLACED]);
+    let row = rig.row(&done.id);
+    assert_eq!(final_text(&row).as_deref(), Some(LONG_REPLACED));
+    assert_eq!(row.fields.llm_provider, None);
+    assert_eq!(
+        row.fields.llm_skipped_reason.as_deref(),
+        Some("fallback_unavailable")
+    );
+    // 걸린 응답은 기록의 원본 응답 칸에만 남는다.
+    assert_eq!(
+        row.fields.llm_raw_output.as_ref().map(|t| t.expose()),
+        Some(answer)
+    );
+    let tried = attempts(&row);
+    assert_eq!(
+        tried,
+        vec!["anthropic-fast:invalid_output", "local:unavailable"]
+    );
+}
+
+#[tokio::test]
+async fn a_short_utterance_skips_the_llm() {
+    let rig = rig(
+        FakeSttSource::new(&["깃헙에", "올렸어"]),
+        FakeOutput::new(vec![slack(), slack()]),
+    );
+    let llm = FakeLlm::new("anthropic-fast", vec![llm_ok(CLEANED)]);
+    rig.llm.set(Arc::clone(&llm));
+
+    let done = rig.dictate().await;
+
+    assert_eq!(rig.output.pasted_texts(), vec!["GitHub에 올렸어"]);
+    assert_eq!(llm.calls(), 0);
+    let row = rig.row(&done.id);
+    assert_eq!(
+        row.fields.llm_skipped_reason.as_deref(),
+        Some("short_utterance")
+    );
+    assert_eq!(row.fields.prompt_version_id, None);
+    assert_eq!(processing_providers(&rig), vec![None]);
+}
+
+#[tokio::test]
+async fn a_profile_with_llm_disabled_never_calls_the_llm() {
+    let rig = rig_with(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![slack(), slack()]),
+        |dir| {
+            let path = dir.join("profiles.yaml");
+            let original = fs::read_to_string(&path).unwrap();
+            let text = original.replacen(
+                "    llm: { style: casual }",
+                "    llm: { style: casual, enabled: false }",
+                1,
+            );
+            assert_ne!(text, original);
+            fs::write(&path, text).unwrap();
+        },
+    );
+    let llm = FakeLlm::new("anthropic-fast", vec![llm_ok(CLEANED)]);
+    rig.llm.set(Arc::clone(&llm));
+
+    let done = rig.dictate().await;
+
+    assert_eq!(rig.output.pasted_texts(), vec![LONG_REPLACED]);
+    assert_eq!(llm.calls(), 0);
+    assert_eq!(
+        rig.row(&done.id).fields.llm_skipped_reason.as_deref(),
+        Some("disabled")
+    );
+}
+
+#[tokio::test]
+async fn cancel_during_cleanup_inputs_nothing() {
+    let rig = rig(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![slack(), slack()]),
+    );
+    let llm = FakeLlm::new(
+        "anthropic-fast",
+        vec![LlmStep {
+            delay: Duration::from_secs(30),
+            result: Ok(CLEANED),
+        }],
+    );
+    rig.llm.set(Arc::clone(&llm));
+    rig.dictation.handle(&record(CommandKind::Start));
+    let processing = rig.dictation.handle(&record(CommandKind::Stop)).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while llm.calls() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the llm is called after the tail transcription");
+    rig.dictation
+        .handle(&command(HotkeyAction::Cancel, CommandKind::Trigger));
+
+    // 제공자 시간 제한(기본 2초)보다 짧게 기다린다. 취소가 LLM 단계에 닿지 않으면 시간 제한으로 끝나 여기서 걸린다.
+    let done = tokio::time::timeout(Duration::from_millis(500), processing)
+        .await
+        .expect("cancel stops the llm call before the provider timeout")
+        .unwrap();
+
+    assert_eq!(done.status, UtteranceStatus::Cancelled);
+    assert!(rig.output.pasted_texts().is_empty());
+    assert!(rig.output.clipboard.lock().unwrap().is_empty());
+    // 체인은 그 칸에서 취소로 멈췄다. 다음 칸으로 넘어가거나 시간 제한으로 끝나지 않았다.
+    assert_eq!(
+        attempts(&rig.row(&done.id)),
+        vec!["anthropic-fast:cancelled"]
+    );
+    // 제공자에게 넘긴 토큰도 켜졌다(HTTP 요청을 버린다).
+    assert!(
+        llm.token
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(CancelToken::is_cancelled)
+    );
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.status, UtteranceStatus::Cancelled);
+    assert_eq!(final_text(&row), None);
+    assert_eq!(rig.hotkeys.busy.lock().unwrap().last(), Some(&false));
+    assert_eq!(
+        rig.ui.pills.lock().unwrap().last(),
+        Some(&PillState::Hidden)
+    );
+}
+
+#[tokio::test]
+async fn retry_last_cleans_the_reprocessed_text() {
+    let rig = rig(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![slack()]),
+    );
+    let llm = FakeLlm::new(
+        "anthropic-fast",
+        vec![
+            llm_ok(CLEANED),
+            llm_ok("GitHub에 코드를 올렸어. 확인해 줄래!"),
+        ],
+    );
+    rig.llm.set(Arc::clone(&llm));
+    rig.dictate().await;
+
+    let retried = rig.retry().expect("retry starts processing").await.unwrap();
+
+    assert_eq!(
+        rig.output.pasted_texts(),
+        vec![CLEANED, "GitHub에 코드를 올렸어. 확인해 줄래!"]
+    );
+    assert_eq!(llm.calls(), 2);
+    let row = rig.row(&retried.id);
+    assert_eq!(row.fields.llm_provider.as_deref(), Some("anthropic-fast"));
+    assert!(row.fields.prompt_version_id.is_some());
+    assert_eq!(
+        processing_providers(&rig),
+        vec![
+            None,
+            Some("anthropic-fast".to_owned()),
+            None,
+            Some("anthropic-fast".to_owned())
+        ]
+    );
+}
+
+/// 다음 녹음이 시작된 뒤에 앞 발화의 LLM 칸이 시작돼도 알약은 녹음을 보인다.
+#[tokio::test]
+async fn the_provider_is_not_shown_over_the_next_recording() {
+    let mut stt = FakeSttSource::new(&LONG_WORDS);
+    stt.delay = Duration::from_millis(200);
+    let rig = rig(stt, FakeOutput::new(vec![slack()]));
+    let llm = FakeLlm::new("anthropic-fast", vec![llm_ok(CLEANED)]);
+    rig.llm.set(Arc::clone(&llm));
+    rig.dictation.handle(&record(CommandKind::Start));
+    let first = rig.dictation.handle(&record(CommandKind::Stop)).unwrap();
+    // 앞 발화의 꼬리 전사가 끝나기 전에 다음 녹음을 시작한다.
+    rig.dictation.handle(&record(CommandKind::Start));
+    assert!(rig.dictation.is_recording());
+
+    first.await.unwrap();
+
+    assert_eq!(llm.calls(), 1);
+    assert!(
+        matches!(
+            rig.ui.pills.lock().unwrap().last(),
+            Some(PillState::Recording { .. })
+        ),
+        "{:?}",
+        rig.ui.pills.lock().unwrap()
+    );
+    assert_eq!(processing_providers(&rig), vec![None]);
+}
+
+/// 프로필 없이 녹음해도(hotkeys-profiles.md 「어떤 프로필을 쓰나」) `llm.chain` 과 기본 스타일로 정리한다.
+#[tokio::test]
+async fn without_a_profile_the_default_chain_cleans() {
+    let rig = rig_with(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![app("com.example.Unknown", 303)]),
+        |dir| {
+            let path = dir.join("profiles.yaml");
+            let original = fs::read_to_string(&path).unwrap();
+            let text = original.replacen(
+                "default: messenger         # 전용 단축키도 아니고 앱 매칭도 안 될 때\n",
+                "",
+                1,
+            );
+            assert_ne!(text, original);
+            fs::write(&path, text).unwrap();
+        },
+    );
+    let llm = FakeLlm::new("anthropic-fast", vec![llm_ok(CLEANED)]);
+    rig.llm.set(Arc::clone(&llm));
+
+    let done = rig.dictate().await;
+
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+    assert_eq!(*rig.llm.asked.lock().unwrap(), vec![None]);
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.profile_id, None);
+    assert_eq!(row.fields.llm_provider.as_deref(), Some("anthropic-fast"));
+}
+
+/// 사용자 층(공통 지침)이 있으면 프롬프트 버전은 사용자가 고친 것으로 남는다.
+#[tokio::test]
+async fn a_user_prompt_layer_is_recorded_as_a_user_edit() {
+    let rig = rig_with(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![slack(), slack()]),
+        |dir| {
+            fs::create_dir_all(dir.join("prompts")).unwrap();
+            fs::write(dir.join("prompts/rules.md"), "Keep emoji as spoken.\n").unwrap();
+        },
+    );
+    rig.llm
+        .set(FakeLlm::new("anthropic-fast", vec![llm_ok(CLEANED)]));
+
+    let done = rig.dictate().await;
+
+    let version_id = rig.row(&done.id).fields.prompt_version_id.unwrap();
+    let version = rig
+        .store
+        .lock()
+        .unwrap()
+        .get_prompt_version(&version_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(version.source, PromptVersionSource::UserEdit);
+    assert!(
+        version
+            .system_text
+            .expose()
+            .contains("Keep emoji as spoken.")
+    );
+}
+
+/// 설정의 실제 제공자로: 키가 없는 Anthropic 은 요청 없이 넘어가고, 꺼진 로컬 서버는 연결이 거부돼 넘어가 사전 치환
+/// 결과가 발화 예산 안에 입력된다.
+#[tokio::test]
+async fn unusable_real_providers_fall_back_to_the_replaced_text_within_the_budget() {
+    // 비어 있는 루프백 포트. 묶었다가 놓으면 그 포트로의 연결은 거부된다.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let rig = rig_with(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![slack(), slack()]),
+        |dir| {
+            let path = dir.join("config.yaml");
+            let original = fs::read_to_string(&path).unwrap();
+            let text = original.replacen(
+                "http://localhost:11434/v1",
+                &format!("http://127.0.0.1:{port}/v1"),
+                1,
+            );
+            assert_ne!(text, original);
+            fs::write(&path, text).unwrap();
+        },
+    );
+    rig.llm.real.store(true, Ordering::SeqCst);
+    let budget_ms = u64::from(rig.assembly.lock().unwrap().config().config.llm.budget_ms);
+
+    let done = rig.dictate().await;
+
+    assert_eq!(rig.output.pasted_texts(), vec![LONG_REPLACED]);
+    let row = rig.row(&done.id);
+    let outcomes = attempts(&row);
+    assert_eq!(outcomes, vec!["anthropic-fast:auth", "local:unavailable"]);
+    assert_eq!(
+        row.fields.llm_skipped_reason.as_deref(),
+        Some("fallback_unavailable")
+    );
+    // 키 없는 제공자는 요청을 만들지 않아 보낸 매개변수가 없다.
+    let params: serde_json::Value =
+        serde_json::from_str(row.fields.llm_params_json.as_deref().unwrap()).unwrap();
+    let sent: Vec<&str> = params
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["provider"].as_str().unwrap())
+        .collect();
+    assert_eq!(sent, vec!["local"]);
+    let llm_ms = u64::try_from(row.fields.llm_ms.unwrap()).unwrap();
+    assert!(llm_ms <= budget_ms, "llm_ms {llm_ms} > budget {budget_ms}");
+}
+
+/// 제공자가 답하지 않아도 발화 예산(`llm.budget_ms`)이 끝나면 사전 치환 결과를 입력한다.
+#[tokio::test]
+async fn a_hanging_chain_gives_up_at_the_utterance_budget() {
+    let rig = rig_with(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![slack(), slack()]),
+        |dir| {
+            let path = dir.join("config.yaml");
+            let original = fs::read_to_string(&path).unwrap();
+            let text = original.replacen("budget_ms: 3500", "budget_ms: 300", 1);
+            assert_ne!(text, original);
+            fs::write(&path, text).unwrap();
+        },
+    );
+    for id in ["anthropic-fast", "local"] {
+        rig.llm.set(FakeLlm::new(
+            id,
+            vec![LlmStep {
+                delay: Duration::from_secs(30),
+                result: Ok(CLEANED),
+            }],
+        ));
+    }
+
+    let done = tokio::time::timeout(Duration::from_secs(5), rig.dictate())
+        .await
+        .expect("the budget ends the chain");
+
+    assert_eq!(rig.output.pasted_texts(), vec![LONG_REPLACED]);
+    let row = rig.row(&done.id);
+    assert_eq!(
+        row.fields.llm_skipped_reason.as_deref(),
+        Some("fallback_budget")
+    );
+    let outcomes = attempts(&row);
+    assert_eq!(
+        outcomes,
+        vec!["anthropic-fast:timeout", "local:skipped_budget"]
+    );
+    let latency = row.fields.latency_ms.unwrap();
+    assert!(latency < 2000, "latency_ms {latency}");
+}
+
+/// 발화 예산을 300ms 로 줄이고 STT 조각 하나에 200ms 가 걸리게 한 리그. 조각 둘을 전사하는 데 예산보다 오래 걸린다.
+fn slow_stt_rig() -> Rig {
+    let mut stt = FakeSttSource::new(&LONG_WORDS);
+    stt.delay = Duration::from_millis(200);
+    let rig = rig_with(stt, FakeOutput::new(vec![slack()]), |dir| {
+        let path = dir.join("config.yaml");
+        let original = fs::read_to_string(&path).unwrap();
+        let text = original.replacen("budget_ms: 3500", "budget_ms: 300", 1);
+        assert_ne!(text, original);
+        fs::write(&path, text).unwrap();
+    });
+    rig.llm
+        .set(FakeLlm::new("anthropic-fast", vec![llm_ok(CLEANED)]));
+    rig
+}
+
+/// 키를 뗀 발화의 LLM 예산은 키를 뗀 시각부터다(providers.md 「체인과 폴백」). 꼬리 전사가 예산을 다 쓰면 정리 없이
+/// 사전 치환 결과를 입력한다.
+#[tokio::test]
+async fn a_dictation_budget_still_starts_at_key_release() {
+    let rig = slow_stt_rig();
+
+    let done = rig.dictate().await;
+
+    assert_eq!(rig.output.pasted_texts(), vec![LONG_REPLACED]);
+    let row = rig.row(&done.id);
+    assert_eq!(
+        row.fields.llm_skipped_reason.as_deref(),
+        Some("fallback_budget")
+    );
+    assert_eq!(
+        attempts(&row),
+        vec!["anthropic-fast:skipped_budget", "local:skipped_budget"]
+    );
+}
+
+/// `retry_last` 는 녹음 전체를 다시 전사하므로 LLM 예산을 다시 전사가 끝난 때부터 잰다. 예산보다 오래 걸린 다시 전사
+/// 뒤에도 정리한다. 지연(`latency_ms`)은 그대로 누른 때부터다.
+#[tokio::test]
+async fn a_long_retranscription_still_gets_cleaned() {
+    let rig = slow_stt_rig();
+    rig.dictate().await;
+
+    let retried = rig.retry().expect("retry starts processing").await.unwrap();
+
+    assert_eq!(rig.output.pasted_texts(), vec![LONG_REPLACED, CLEANED]);
+    let row = rig.row(&retried.id);
+    assert_eq!(row.fields.llm_provider.as_deref(), Some("anthropic-fast"));
+    assert_eq!(row.fields.llm_skipped_reason, None);
+    let stt_ms = row.fields.stt_tail_ms.unwrap();
+    let latency = row.fields.latency_ms.unwrap();
+    assert!(stt_ms >= 300, "stt_tail_ms {stt_ms}");
+    assert!(
+        latency >= stt_ms,
+        "latency_ms {latency} < stt_tail_ms {stt_ms}"
+    );
+}
+
+/// 녹음 중에 설정이 바뀌어도(체인에서 첫 제공자를 빼고 프로필의 정리를 끔) 이 발화는 녹음을 시작할 때의 체인·프로필로
+/// 정리한다(providers.md 「동시성과 취소」). 다음 발화부터 새 설정을 쓴다.
+#[tokio::test]
+async fn a_reload_during_recording_does_not_change_the_cleanup() {
+    let rig = rig(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![slack()]),
+    );
+    let first = FakeLlm::new("anthropic-fast", vec![llm_ok(CLEANED)]);
+    let second = FakeLlm::new("local", vec![llm_ok("로컬이 정리한 문장 하나 둘 셋.")]);
+    rig.llm.set(Arc::clone(&first));
+    rig.llm.set(Arc::clone(&second));
+
+    rig.dictation.handle(&record(CommandKind::Start));
+    rig.reload(|dir| {
+        let edit = |file: &str, from: &str, to: &str| {
+            let path = dir.join(file);
+            let original = fs::read_to_string(&path).unwrap();
+            let text = original.replacen(from, to, 1);
+            assert_ne!(text, original, "{file}");
+            fs::write(&path, text).unwrap();
+        };
+        edit(
+            "config.yaml",
+            "  chain: [anthropic-fast, local]",
+            "  chain: [local]",
+        );
+        edit(
+            "profiles.yaml",
+            "    llm: { style: casual }",
+            "    llm: { style: casual, enabled: false }",
+        );
+    });
+    let done = rig
+        .dictation
+        .handle(&record(CommandKind::Stop))
+        .unwrap()
+        .await
+        .unwrap();
+
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+    assert_eq!((first.calls(), second.calls()), (1, 0));
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.llm_provider.as_deref(), Some("anthropic-fast"));
+    assert_eq!(row.fields.llm_skipped_reason, None);
+
+    // 다음 발화는 바뀐 설정(정리 끔)을 쓴다.
+    let next = rig.dictate().await;
+    assert_eq!(
+        rig.row(&next.id).fields.llm_skipped_reason.as_deref(),
+        Some("disabled")
+    );
+    assert_eq!(first.calls(), 1);
 }

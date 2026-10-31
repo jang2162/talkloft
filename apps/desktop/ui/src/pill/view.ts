@@ -29,8 +29,8 @@ export type PillHead = {
 export type PillView =
   | { kind: "hidden" }
   | { kind: "recording"; head: PillHead; startedAt: number | null }
-  // 처리 중 「사용 중인 LLM 제공자」는 1단계 앱이 LLM 을 부르지 않아 보이지 않는다(mvp.md 로드맵: LLM 정리는 3단계).
-  | { kind: "processing"; head: PillHead }
+  // `llmProvider` 는 지금 정리를 맡은 LLM 제공자 이름이다. STT 꼬리를 처리하는 동안과 LLM 을 부르지 않는 발화는 `null`.
+  | { kind: "processing"; head: PillHead; llmProvider: string | null }
   | { kind: "notice"; text: string; tone: Tone; earlier: boolean };
 
 export function pillView(state: PillState, theme: Theme): PillView {
@@ -40,7 +40,11 @@ export function pillView(state: PillState, theme: Theme): PillView {
     case "recording":
       return { kind: "recording", head: pillHead(state.profile, theme), startedAt: state.started_at_ms };
     case "processing":
-      return { kind: "processing", head: pillHead(state.profile, theme) };
+      return {
+        kind: "processing",
+        head: pillHead(state.profile, theme),
+        llmProvider: state.llm_provider?.trim() || null,
+      };
     case "notice":
       return {
         kind: "notice",

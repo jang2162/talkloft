@@ -1,18 +1,22 @@
 //! 받아쓰기 흐름(text-insertion.md 「흐름」): 녹음 단축키 → 포커스 앱 기록 → 녹음·조각 전사 → 사전 치환 →
 //! 시작한 앱이 아직 앞이면 붙여넣기, 아니면 클립보드에만(규칙 7) → 트레이스 기록.
 //!
-//! OS·Tauri 를 만지는 일은 [`Ports`] 의 trait 뒤에 있다. 시험은 가짜 단축키 이벤트·STT·붙여넣기로 돈다.
-//! 1단계 앱은 LLM 정리를 부르지 않고 사전 치환 결과(`raw`)를 입력한다(mvp.md 로드맵: LLM 정리는 3단계).
+//! 사전 치환 뒤에는 core 의 `Trace::run_llm` 으로 LLM 정리를 한다(cleanup-prompt.md, 규칙 9). 정리가 결과를 내면 그것을,
+//! 체인이 모두 실패하면 사전 치환 결과(`raw`)를 입력한다.
+//!
+//! OS·Tauri 를 만지는 일은 [`Ports`] 의 trait 뒤에 있다. 시험은 가짜 단축키 이벤트·STT·LLM·붙여넣기로 돈다.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use talkloft_audio::LevelCallback;
 use talkloft_config::config_file::VadConfig;
 use talkloft_config::profiles::Output as ProfileOutput;
 use talkloft_config::{HotkeyAction, Platform, Profile};
 use talkloft_core::{
-    AudioSource, CancelToken, Outcome, ProfileChoice, ProfileMatcher, ProfileSource, ProviderError,
+    AudioSource, CancelToken, ChainEntry, Cleaner, LlmCapabilities, LlmChain, LlmProvider,
+    LlmRequest, LlmResult, Outcome, ProfileChoice, ProfileMatcher, ProfileSource, ProviderError,
     RecordingSession, Sensitive, SessionOutput, SttCapabilities, SttChain, SttProvider, SttRequest,
     SttResult, Trace, TraceContext, TraceRecorder, async_trait,
 };
@@ -20,9 +24,11 @@ use talkloft_platform::{
     ClipboardOnlyReason, CommandKind, FocusError, FocusedApp, HotkeyCommand, InsertOptions,
     PasteOptions, ReceiptStatus,
 };
-use talkloft_runtime::Assembly;
 use talkloft_runtime::logging::ContentLog;
-use talkloft_store::{Store, UnixMillis, UtteranceId, UtteranceMode, UtteranceStatus};
+use talkloft_runtime::{Assembly, AssemblyError};
+use talkloft_store::{
+    PromptVersionSource, Store, UnixMillis, UtteranceId, UtteranceMode, UtteranceStatus,
+};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -63,6 +69,29 @@ pub trait Recording: AudioSource {
 /// 설정의 STT 제공자 이름으로 체인을 준다. 모델이 없어 녹음해도 전사할 수 없으면 `Err`(사유).
 pub trait SttSource: Send + Sync {
     fn chain(&self, provider: &str) -> Result<Arc<SttChain>, NotStarted>;
+}
+
+/// 녹음을 시작할 때의 구성과 프로필로 LLM 정리 체인을 만든다. 실제 구현은 [`ConfiguredLlm`](설정의 제공자).
+/// 시험은 같은 칸·시간 제한·예산에 가짜 제공자를 넣는다.
+pub trait LlmSource: Send + Sync {
+    fn chain(
+        &self,
+        assembly: &Assembly,
+        profile: Option<&Profile>,
+    ) -> Result<LlmChain, AssemblyError>;
+}
+
+/// 설정의 체인(프로필 `llm.chain`, 없으면 `llm.chain`)과 제공자를 그대로 쓴다([`Assembly::profile_llm_chain`]).
+pub struct ConfiguredLlm;
+
+impl LlmSource for ConfiguredLlm {
+    fn chain(
+        &self,
+        assembly: &Assembly,
+        profile: Option<&Profile>,
+    ) -> Result<LlmChain, AssemblyError> {
+        assembly.profile_llm_chain(profile)
+    }
 }
 
 /// 포커스 앱 읽기와 입력. 블로킹이다(붙여넣기는 메인 스레드 작업과 앞 붙여넣기의 정산을 기다린다) — 흐름은
@@ -118,6 +147,7 @@ pub trait UiEvents: Send + Sync {
 pub struct Ports {
     pub recorder: Arc<dyn Recorder>,
     pub stt: Arc<dyn SttSource>,
+    pub llm: Arc<dyn LlmSource>,
     pub output: Arc<dyn Output>,
     pub hotkeys: Arc<dyn HotkeyControl>,
     pub ui: Arc<dyn UiEvents>,
@@ -286,6 +316,64 @@ fn timed_chain(
     )
 }
 
+/// LLM 제공자를 감싸 요청을 보내기 직전에 그 제공자를 알약에 보인다. 체인이 폴백하면 다음 칸이 다시 보이므로 알약은
+/// 지금 부르는 제공자를 따라간다. 요청·응답·시간 제한·취소는 그대로다.
+struct ShownLlm {
+    inner: Arc<dyn LlmProvider>,
+    dictation: Arc<Dictation>,
+    pill: Option<PillProfile>,
+    cancel: CancelToken,
+}
+
+#[async_trait]
+impl LlmProvider for ShownLlm {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    fn capabilities(&self) -> LlmCapabilities {
+        self.inner.capabilities()
+    }
+
+    fn request_params(&self, req: &LlmRequest) -> Option<serde_json::Value> {
+        self.inner.request_params(req)
+    }
+
+    async fn complete(
+        &self,
+        req: LlmRequest,
+        cancel: CancelToken,
+    ) -> Result<LlmResult, ProviderError> {
+        self.dictation
+            .show_llm_provider(self.pill.clone(), &self.cancel, self.inner.id());
+        self.inner.complete(req, cancel).await
+    }
+}
+
+/// 프로필 없이 녹음할 때(hotkeys-profiles.md 「어떤 프로필을 쓰나」)의 LLM 설정: 체인은 `llm.chain`, 스타일 `minimal`,
+/// 정리 켬, 짧은 발화 기준은 프로필 기본값. 설정 파일에서 항목을 모두 생략한 프로필과 같게 읽는다. `id` 는 빈
+/// 문자열이라(설정 검증이 프로필 ID 로 받지 않는다) 프로필 범위 예시와 맞지 않는다.
+fn profile_defaults() -> Profile {
+    serde_json::from_value(serde_json::json!({ "id": "" }))
+        .expect("a profile with only an id has defaults for every other field")
+}
+
+/// `prompt_version.source`(이 버전이 처음 생긴 이유). 앱은 프롬프트가 왜 바뀌었는지 모르므로, 사용자 층(공통 지침,
+/// 스타일 파일, 예시 파일, 프로필 지시문)이 비어 있으면 앱 내장 층만으로 된 것(`app_update`), 아니면 사용자가 고친 것
+/// (`user_edit`)으로 본다.
+fn prompt_source(profile: &Profile, prompts: &talkloft_config::Prompts) -> PromptVersionSource {
+    let blank = |text: Option<&str>| text.is_none_or(|t| t.trim().is_empty());
+    let user_layer = !blank(prompts.rules.as_deref())
+        || !prompts.styles.styles.is_empty()
+        || !prompts.examples.examples.is_empty()
+        || !blank(profile.llm.instructions.as_deref());
+    if user_layer {
+        PromptVersionSource::UserEdit
+    } else {
+        PromptVersionSource::AppUpdate
+    }
+}
+
 /// 마지막 발화의 오디오(hotkeys-profiles.md 「전역 단축키 목록」). 메모리에만 두고, 다음 녹음이 시작되거나 앱이 끝나면
 /// 버린다. 녹음 중에 취소한 녹음은 남기지 않는다 — 취소는 녹음을 버리는 것이다.
 #[derive(Clone)]
@@ -306,6 +394,8 @@ struct Job {
     pill: Option<PillProfile>,
     /// 녹음 단축키로 끝냈으면 그 방식(`DictationFinished::record_style`). 끝낼 때 넣는다.
     record_style: Option<RecordStyle>,
+    /// `retry_last` 의 다시 처리다. LLM 발화 예산을 누른 때가 아니라 다시 전사가 끝난 때부터 잰다([`Dictation::process`]).
+    retry: bool,
 }
 
 impl Job {
@@ -428,6 +518,7 @@ impl Dictation {
             assembly,
             pill: pill.clone(),
             record_style: None,
+            retry: false,
         };
         {
             let mut state = self.lock();
@@ -494,6 +585,7 @@ impl Dictation {
         if !job.cancel.is_cancelled() {
             self.ports.ui.pill(PillState::Processing {
                 profile: job.pill.clone(),
+                llm_provider: None,
             });
         }
         let this = Arc::clone(self);
@@ -596,6 +688,7 @@ impl Dictation {
             assembly,
             pill,
             record_style: None,
+            retry: true,
         };
         // 명령은 차례로 오므로 위에서 본 뒤 녹음이 시작됐을 수 없다(`handle` 의 순서 계약).
         {
@@ -626,8 +719,15 @@ impl Dictation {
         }
     }
 
-    async fn process(self: Arc<Self>, job: Job, output: SessionOutput) -> Processed {
+    async fn process(self: Arc<Self>, job: Job, mut output: SessionOutput) -> Processed {
         let profile = job.profile();
+        // `latency_ms` 는 키를 뗀(`retry_last` 는 누른) 때부터 잰다(storage.md). LLM 발화 예산은 core 가 세션의
+        // `released_at` 부터 잰다. `retry_last` 는 녹음 전체를 다시 전사하므로 그 시간이 예산을 다 써 정리 없이 입력되지
+        // 않게, 다시 전사가 끝난 지금을 예산의 기준으로 넘긴다. 키를 뗀 발화는 키를 뗀 시각 그대로다(providers.md).
+        let latency_from = output.released_at;
+        if job.retry {
+            output.released_at = Instant::now();
+        }
         let mut trace = Trace::from_session(
             output,
             job.assembly.replacer(),
@@ -637,6 +737,9 @@ impl Dictation {
                 mode: Some(UtteranceMode::Dictate),
             },
         );
+        if matches!(trace.outcome(), Outcome::Insert(_)) {
+            self.clean(&mut trace, &job, profile).await;
+        }
         // `outcome` 은 녹음이 끝난 뒤 온 취소도 본다. 입력 중(앞 붙여넣기를 기다리는 동안)에 온 취소는 `deliver`
         // 가 넘긴 세션 취소 신호를 platform 이 다시 본다.
         let (status, notice) = match trace.outcome() {
@@ -651,7 +754,7 @@ impl Dictation {
                     .await;
                 // storage.md `latency_ms`: 키를 뗀 뒤 입력(붙여넣기 키, 또는 클립보드에 남김)까지.
                 if matches!(delivery, Delivery::Pasted(_) | Delivery::ClipboardOnly(_)) {
-                    let latency = trace.released_at().elapsed();
+                    let latency = latency_from.elapsed();
                     trace.latency_ms = Some(u64::try_from(latency.as_millis()).unwrap_or(u64::MAX));
                 }
                 delivered_status(delivery).await
@@ -675,6 +778,75 @@ impl Dictation {
         });
         self.settle(id, notice);
         Processed { id, status }
+    }
+
+    /// LLM 정리(cleanup-prompt.md). 체인과 정리기는 녹음을 시작할 때의 구성·프로필(`job`)로 만든다 — 그 사이 설정을
+    /// 다시 읽어도 이 발화는 시작할 때의 제공자를 끝까지 쓴다(providers.md 「동시성과 취소」). 발화 예산은 키를 뗀
+    /// 시각부터 core 가 잰다. 체인을 만들지 못하면(설정 검증이 막지 못한 제공자 이름) 빈 체인으로 돌려
+    /// `fallback_no_provider` 로 남긴다.
+    async fn clean(self: &Arc<Self>, trace: &mut Trace, job: &Job, profile: Option<&Profile>) {
+        let assembly = &job.assembly;
+        let chain = self
+            .ports
+            .llm
+            .chain(assembly, profile)
+            .unwrap_or_else(|error| {
+                tracing::warn!(utterance = %job.id, %error, "llm chain not built");
+                LlmChain::new(
+                    Vec::new(),
+                    Duration::from_millis(u64::from(assembly.config().config.llm.budget_ms)),
+                )
+            });
+        let chain = self.shown_chain(&chain, job);
+        let no_profile;
+        let profile = match profile {
+            Some(profile) => profile,
+            None => {
+                no_profile = profile_defaults();
+                &no_profile
+            }
+        };
+        let prompts = &assembly.config().prompts;
+        let cleaner = Cleaner::new(
+            profile,
+            prompts,
+            &assembly.config().dictionary,
+            prompt_source(profile, prompts),
+        );
+        trace.run_llm(&chain, &cleaner, &job.cancel).await;
+    }
+
+    /// 칸마다 [`ShownLlm`] 을 씌운다. 시간 제한과 예산은 그대로다.
+    fn shown_chain(self: &Arc<Self>, chain: &LlmChain, job: &Job) -> LlmChain {
+        let entries = chain
+            .entries()
+            .iter()
+            .map(|entry| {
+                let shown = ShownLlm {
+                    inner: Arc::clone(&entry.provider),
+                    dictation: Arc::clone(self),
+                    pill: job.pill.clone(),
+                    cancel: job.cancel.clone(),
+                };
+                ChainEntry::new(Arc::new(shown) as Arc<dyn LlmProvider>, entry.timeout)
+            })
+            .collect();
+        LlmChain::new(entries, chain.budget())
+    }
+
+    /// 처리 중 알약에 지금 부르는 LLM 제공자를 보인다(floating-ui.md 「상태와 화면」의 처리). 다음 녹음이 시작됐으면
+    /// 알약은 그 녹음을 보이고 있으므로, 취소됐으면 알약이 곧 닫히므로 건드리지 않는다. 녹음 시작과 엇갈리지 않게
+    /// 상태를 잠근 채 보낸다 — 녹음이 먼저 잡았으면 여기서 보지 않고, 여기가 먼저면 녹음 알약이 뒤에 덮는다.
+    fn show_llm_provider(&self, pill: Option<PillProfile>, cancel: &CancelToken, provider: &str) {
+        let state = self.lock();
+        if state.recording.is_some() || cancel.is_cancelled() {
+            return;
+        }
+        self.ports.ui.pill(PillState::Processing {
+            profile: pill,
+            llm_provider: Some(provider.to_owned()),
+        });
+        drop(state);
     }
 
     /// 입력한다. 붙여넣기는 메인 스레드 작업과 앞 붙여넣기의 정산을 기다리므로 블로킹 스레드에서.
@@ -871,6 +1043,10 @@ fn record_content(content: &ContentLog, trace: &Trace, status: UtteranceStatus) 
     content.record(id, "stt", &trace.session.transcript.text);
     if let Some(replaced) = &trace.replaced {
         content.record(id, "replaced", &replaced.text);
+    }
+    // 출력 검사 전 LLM 응답 원문(cleanup-prompt.md 「출력 검사」: `llm_raw_output` 과 내용 디버그 모드 로그에만).
+    if let Some(raw) = trace.llm.as_ref().and_then(|l| l.raw_output.as_ref()) {
+        content.record(id, "llm_raw", raw);
     }
     let keeps_text = matches!(
         status,

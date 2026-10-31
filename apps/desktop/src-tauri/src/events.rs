@@ -21,6 +21,9 @@ pub enum PillState {
     },
     Processing {
         profile: Option<PillProfile>,
+        /// 지금 정리를 맡은 LLM 제공자(설정의 제공자 이름). 키를 뗀 뒤 STT 꼬리를 처리하는 동안과 LLM 을 부르지 않는
+        /// 발화(짧은 발화, 정리 끔)는 `None` 이다. 체인이 다음 제공자로 넘어가면 그 이름으로 다시 온다.
+        llm_provider: Option<String>,
     },
     Notice {
         notice: Notice,

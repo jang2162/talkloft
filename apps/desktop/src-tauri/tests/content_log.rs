@@ -10,26 +10,31 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use talkloft_app::dictation::{
-    Context, Delivery, Dictation, HotkeyControl, NotStarted, Output, PendingReceipt, Ports,
-    Recorder, Recording, SttSource, UiEvents,
+    Context, Delivery, Dictation, HotkeyControl, LlmSource, NotStarted, Output, PendingReceipt,
+    Ports, Recorder, Recording, SttSource, UiEvents,
 };
 use talkloft_app::events::{DictationFinished, EditSource, PillState, PillTranscriptChanged};
 use talkloft_audio::LevelCallback;
 use talkloft_config::config_file::{LoggingConfig, VadConfig};
-use talkloft_config::{HotkeyAction, Platform};
+use talkloft_config::{HotkeyAction, Platform, Profile};
 use talkloft_core::{
-    AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, ProviderError, Sensitive,
-    SttCapabilities, SttChain, SttProvider, SttRequest, SttResult, TraceRecorder, async_trait,
+    AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, LlmCapabilities, LlmChain,
+    LlmProvider, LlmRequest, LlmResult, ProviderError, Sensitive, SttCapabilities, SttChain,
+    SttProvider, SttRequest, SttResult, TraceRecorder, async_trait,
 };
 use talkloft_platform::{
     CommandKind, FocusError, FocusedApp, HotkeyCommand, InsertOptions, ReceiptStatus,
 };
 use talkloft_runtime::logging::{self, LogKind, LogOptions, SystemClock};
 use talkloft_runtime::secrets::MemorySecretStore;
-use talkloft_runtime::{Assembly, Secrets};
+use talkloft_runtime::{Assembly, AssemblyError, Secrets};
 use talkloft_store::{Store, UtteranceId};
 
 const CANARY: &str = "카나리아깃헙문장";
+/// 받아쓴 발화. 다섯 단어라 프로필 기본 `skip_llm_max_words`(4)를 넘어 LLM 정리까지 간다.
+const SPOKEN: &str = "카나리아깃헙문장 하나 둘 셋 넷";
+/// LLM 응답. 받아쓴 것과 다른 카나리아를 넣어 정리 단계의 내용도 따로 찾는다.
+const CLEANED: &str = "카나리아정리문장 하나 둘 셋 넷.";
 
 struct OneChunk(Mutex<VecDeque<AudioChunk>>, AtomicBool, tokio::sync::Notify);
 
@@ -105,7 +110,7 @@ impl SttProvider for Stt {
 
     async fn transcribe(&self, _: SttRequest, _: CancelToken) -> Result<SttResult, ProviderError> {
         Ok(SttResult {
-            text: Sensitive::new(CANARY.to_owned()),
+            text: Sensitive::new(SPOKEN.to_owned()),
             language: None,
             elapsed: std::time::Duration::ZERO,
             model: "fake".into(),
@@ -124,6 +129,48 @@ impl SttSource for Stt {
             Arc::new(Stt) as Arc<dyn SttProvider>,
             None,
         )])))
+    }
+}
+
+/// 설정의 체인 첫 칸을 정리 결과를 내는 가짜 제공자로 바꾼다(실제 서버에 닿지 않게).
+struct Llm;
+
+#[async_trait]
+impl LlmProvider for Llm {
+    fn id(&self) -> &str {
+        "anthropic-fast"
+    }
+
+    fn capabilities(&self) -> LlmCapabilities {
+        LlmCapabilities::default()
+    }
+
+    fn request_params(&self, _: &LlmRequest) -> Option<serde_json::Value> {
+        Some(serde_json::json!({}))
+    }
+
+    async fn complete(&self, _: LlmRequest, _: CancelToken) -> Result<LlmResult, ProviderError> {
+        Ok(LlmResult {
+            text: Sensitive::new(CLEANED.to_owned()),
+            model: "fake".into(),
+            input_tokens: None,
+            output_tokens: None,
+            elapsed: std::time::Duration::ZERO,
+        })
+    }
+}
+
+impl LlmSource for Llm {
+    fn chain(
+        &self,
+        assembly: &Assembly,
+        profile: Option<&Profile>,
+    ) -> Result<LlmChain, AssemblyError> {
+        let chain = assembly.profile_llm_chain(profile)?;
+        Ok(LlmChain::new(
+            vec![ChainEntry::new(Arc::new(Llm) as Arc<dyn LlmProvider>, None)],
+            chain.budget(),
+        ))
     }
 }
 
@@ -199,6 +246,7 @@ async fn content_debug_mode_writes_text_only_to_the_content_log() {
         Ports {
             recorder: Arc::new(Mic),
             stt: Arc::new(Stt),
+            llm: Arc::new(Llm),
             output: Arc::new(SameApp),
             hotkeys: Arc::new(Quiet),
             ui: Arc::new(Quiet),
@@ -233,10 +281,13 @@ async fn content_debug_mode_writes_text_only_to_the_content_log() {
             general.push_str(&text);
         }
     }
-    for label in ["\"stt\"", "\"replaced\"", "\"final\""] {
+    for label in ["\"stt\"", "\"replaced\"", "\"llm_raw\"", "\"final\""] {
         assert!(content.contains(label), "{label} missing: {content}");
     }
     assert!(content.contains(CANARY), "{content}");
+    // 정리 결과가 입력됐다(LLM 단계를 지났다).
+    assert!(content.contains(CLEANED), "{content}");
+    assert!(general.contains("llm chain finished"), "{general}");
     // 일반 로그는 이 발화를 처음부터 끝까지 적었다(비어 있으면 아래 단언이 아무것도 보지 않는다).
     assert!(general.contains("dictation started"), "{general}");
     assert!(general.contains("dictation finished"), "{general}");

@@ -297,7 +297,7 @@ fn config_md_examples_load_together_without_warnings() {
 
 #[test]
 fn hotkeys_profiles_example_loads_with_config_md() {
-    // 제공자(local-qwen, anthropic-fast)와 단축키(right_cmd, ctrl+alt+e)는 config.md 예시와 맞고,
+    // 제공자(local-whisper, anthropic-fast)와 단축키(right_cmd, ctrl+alt+e)는 config.md 예시와 맞고,
     // `default: messenger`가 가리키는 프로필도 블록 안에 있다.
     let text = block(&yaml_blocks(), "design/hotkeys-profiles.md", 0)
         .text

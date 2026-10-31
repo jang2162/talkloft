@@ -137,7 +137,7 @@ profiles:
   - id: english
     name: 영어 문서
     hotkey: { keys: ctrl+alt+e, mode: toggle }
-    stt: { provider: local-qwen, language: en }  # 다른 모델: 시작할 때 모델 교체
+    stt: { provider: local-whisper, language: en }  # 다른 모델: 시작할 때 모델 교체
     llm: { chain: [anthropic-fast, local], style: polished }
 
   - id: messenger

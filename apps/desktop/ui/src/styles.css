@@ -1195,3 +1195,102 @@ button.chip-remove {
   padding: 6px 0;
   border-bottom: 1px solid var(--line);
 }
+
+/* 「프로필」(config.md 「설정 화면: 프로필」): 왼쪽 목록, 오른쪽 고른 프로필의 칸. 좁으면 위아래로 쌓는다. */
+.profiles {
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+@media (max-width: 760px) {
+  .profiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.profile-list ol {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+}
+
+.profile-list li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.profile-list li.current {
+  background: var(--accent-soft);
+}
+
+button.profile-pick {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  text-align: left;
+  padding: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.profile-order {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.profile-order button {
+  padding: 2px 8px;
+}
+
+.profile-list .inline-form input {
+  flex: 1 1 120px;
+}
+
+.profile-editor h2 {
+  margin-top: 0;
+}
+
+.profile-editor h3 {
+  margin: 20px 0 4px;
+  font-size: 14px;
+}
+
+.stack-form {
+  display: grid;
+  gap: 8px;
+  flex: 1 1 100%;
+  justify-items: start;
+}
+
+.stack-form textarea {
+  width: 100%;
+  font: inherit;
+  font-size: 14px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--fg);
+  box-sizing: border-box;
+}
+
+.onboarding-profiles {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+}
+
+.onboarding-profiles li {
+  display: grid;
+  gap: 2px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}

@@ -7,10 +7,11 @@ import {
   type LocalServerInstall,
   type LocalServerProbe,
   type ModelList,
+  ROUTES,
   type ScreenEdit,
 } from "../bindings";
 import { commandErrorText } from "../format";
-import { commandGate } from "./logic";
+import { commandGate, hrefOf } from "./logic";
 import { KeyRow } from "./ApiKeys";
 import {
   API_TRANSMISSION_TEXT,
@@ -103,7 +104,9 @@ export function CleanupSection({
 
       {llm.profiles.length > 0 && (
         <>
-          <p className="hint">이 프로필은 위 방식을 따르지 않아요. 프로필의 체인은 가져오기로 고쳐요.</p>
+          <p className="hint">
+            이 프로필은 위 방식을 따르지 않아요. 프로필의 정리 방식은 <a href={hrefOf(ROUTES.profiles)}>프로필</a>에서 고쳐요.
+          </p>
           <ul className="choices" aria-label="자기 체인을 가진 프로필">
             {llm.profiles.map((p) => (
               <li key={p.id}>{profileLlmText(p)}</li>

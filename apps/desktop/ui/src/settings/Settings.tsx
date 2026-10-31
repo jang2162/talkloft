@@ -8,6 +8,7 @@ import { History } from "./History";
 import { hrefOf, onboardingRoute, parseRoute, readinessSummary, type Route, type Section, sectionOf } from "./logic";
 import { Onboarding } from "./Onboarding";
 import { Preferences } from "./Preferences";
+import { Profiles } from "./Profiles";
 import { Badge, go, Header, ReadinessList, useReadiness } from "./shared";
 import { Transfer } from "./Transfer";
 import { Diagnostics, Troubleshoot } from "./Troubleshoot";
@@ -35,6 +36,7 @@ const NAV: { section: Section; href: string; label: string }[] = [
   { section: "home", href: hrefOf(ROUTES.home), label: "일반" },
   { section: "settings", href: hrefOf(ROUTES.settings), label: "기본 설정" },
   { section: "dictionary", href: hrefOf(ROUTES.dictionary), label: "사전" },
+  { section: "profiles", href: hrefOf(ROUTES.profiles), label: "프로필" },
   { section: "api_keys", href: hrefOf(ROUTES.api_keys), label: "API 키" },
   { section: "transfer", href: hrefOf(ROUTES.transfer), label: "가져오기·내보내기" },
   { section: "history", href: hrefOf(ROUTES.history), label: "기록" },
@@ -103,6 +105,8 @@ export function Settings() {
           <Preferences />
         ) : route.section === "dictionary" ? (
           <Dictionary />
+        ) : route.section === "profiles" ? (
+          <Profiles />
         ) : route.section === "api_keys" ? (
           <ApiKeys />
         ) : route.section === "transfer" ? (

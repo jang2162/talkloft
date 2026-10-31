@@ -558,7 +558,7 @@ function TargetRows({
                   type="button"
                   className="chip-remove"
                   aria-label={`정규식 ${i + 1} 빼기`}
-                  onClick={() => void save("titles", { kind: "remove_window_title", id, index: i })}
+                  onClick={() => void save("titles", { kind: "remove_window_title", id, pattern: p })}
                 >
                   ×
                 </button>

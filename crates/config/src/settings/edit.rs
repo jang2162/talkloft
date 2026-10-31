@@ -88,14 +88,32 @@ pub enum Change {
     },
     /// 프로필 몫의 `default`를 정한다. `None`이면 지운다.
     SetDefaultProfile(Option<String>),
-    /// 프로필의 STT 모델을 카탈로그 모델로 정한다(D-49). `stt.default` 제공자의 양자화로 같은 모델을 쓰는 로컬
-    /// 제공자(`type: transcribe_cpp`, `model_path` 없음, 모델 ID·양자화는 대소문자 무시)가 있으면 그 ID를, 없으면
-    /// 기기 설정에 `local-<모델 ID 소문자>`(겹치면 `-2`…)를 `stt.default` 제공자의 `quant`·`device`로 만들어 같은
-    /// 쓰기에서 프로필의 `stt.provider`가 가리키게 한다. 쓰지 않게 된 제공자는 지우지 않는다. 양자화가 그 모델에
-    /// 있는지는 카탈로그를 아는 부르는 쪽이 본다.
+    /// 프로필의 STT 모델을 카탈로그 모델로 정한다(D-49). `quant` 로 같은 모델을 쓰는 로컬 제공자(`type:
+    /// transcribe_cpp`, `model_path` 없음, 모델 ID·양자화는 대소문자 무시)가 있으면 그 ID를, 없으면 기기 설정에
+    /// `local-<모델 ID 소문자>`(겹치면 `-2`…)를 `quant` 와 `stt.default` 제공자의 `device`로 만들어 같은 쓰기에서
+    /// 프로필의 `stt.provider`가 가리키게 한다. 쓰지 않게 된 제공자는 지우지 않는다.
+    ///
+    /// `quant` 는 부르는 쪽이 [`Settings::profile_model_quant`]로 정하고 그 모델에 있는지 카탈로그로 본 값이다.
+    /// 검사한 양자화와 쓰는 양자화가 갈리지 않도록 값으로 싣는다(`None` 은 카탈로그 기본 양자화).
     SetProfileSttModel {
         id: String,
         model: String,
+        quant: Option<String>,
+    },
+    /// 프로필 본문의 문자열 목록(`match.macos_bundle`·`match.window_title`)에 값 하나를 끝에 더한다. 같은 값이
+    /// 이미 있으면 그대로다. 목록이 없으면 만든다. 쓰기 경로가 잠금 안에서 다시 읽은 목록에 얹으므로 그 사이 다른
+    /// 프로세스가 더한 항목을 덮지 않는다.
+    AddProfileListItem {
+        id: String,
+        path: KeyPath,
+        value: String,
+    },
+    /// 프로필 본문의 문자열 목록에서 같은 값을 뺀다. 없으면 그대로다. 비게 된 목록과 비게 된 부모 맵(`match`)도
+    /// 지운다.
+    RemoveProfileListItem {
+        id: String,
+        path: KeyPath,
+        value: String,
     },
     /// 여럿을 차례로 얹는다. 하나라도 실패하면 값은 그대로다. 한 칸이 키 둘을 함께 바꿀 때 쓴다(프로필 정리 방식의
     /// 「설정 화면의 방식 따름」: `llm.chain`을 지우고 `llm.enabled`를 켠다).
@@ -165,10 +183,23 @@ impl fmt::Debug for Change {
                 .field("up", up)
                 .finish(),
             Self::SetDefaultProfile(id) => f.debug_tuple("SetDefaultProfile").field(id).finish(),
-            Self::SetProfileSttModel { id, model } => f
+            Self::SetProfileSttModel { id, model, quant } => f
                 .debug_struct("SetProfileSttModel")
                 .field("id", id)
                 .field("model", model)
+                .field("quant", quant)
+                .finish(),
+            Self::AddProfileListItem { id, path, value } => f
+                .debug_struct("AddProfileListItem")
+                .field("id", id)
+                .field("path", path)
+                .field("value", &Redacted(value))
+                .finish(),
+            Self::RemoveProfileListItem { id, path, value } => f
+                .debug_struct("RemoveProfileListItem")
+                .field("id", id)
+                .field("path", path)
+                .field("value", &Redacted(value))
                 .finish(),
             Self::Batch(changes) => f.debug_tuple("Batch").field(changes).finish(),
         }
@@ -187,6 +218,8 @@ pub enum EditError {
     NoProfile,
     #[error("같은 `id`의 프로필이 이미 있다")]
     ProfileExists,
+    #[error("`{path}`: 목록이 아닌 값에는 항목을 더하거나 뺄 수 없다")]
+    NotAList { path: KeyPath },
 }
 
 impl Settings {
@@ -298,7 +331,33 @@ impl Settings {
                     self.profiles.document.remove("default");
                 }
             },
-            Change::SetProfileSttModel { id, model } => self.set_profile_stt_model(id, model)?,
+            Change::SetProfileSttModel { id, model, quant } => {
+                self.set_profile_stt_model(id, model, quant.as_deref())?
+            }
+            Change::AddProfileListItem { id, path, value } => {
+                let body = self.profile_body(id)?;
+                let current = list_at(body, path)?;
+                if !current.iter().any(|item| item.as_str() == Some(value)) {
+                    let mut items = current.to_vec();
+                    items.push(Value::String(value.clone()));
+                    let mut next = body.clone();
+                    set_key(&mut next, path, Value::Array(items))?;
+                    *body = next;
+                }
+            }
+            Change::RemoveProfileListItem { id, path, value } => {
+                let body = self.profile_body(id)?;
+                let mut items = list_at(body, path)?.to_vec();
+                let before = items.len();
+                items.retain(|item| item.as_str() != Some(value));
+                if items.len() != before {
+                    if items.is_empty() {
+                        remove_key(body, path)?;
+                    } else {
+                        set_key(body, path, Value::Array(items))?;
+                    }
+                }
+            }
             Change::Batch(changes) => {
                 let mut next = self.clone();
                 for change in changes {
@@ -323,7 +382,29 @@ impl Settings {
         Ok(&mut self.profiles.items[index].body)
     }
 
-    fn set_profile_stt_model(&mut self, id: &str, model: &str) -> Result<(), EditError> {
+    /// 프로필이 새로 고른 카탈로그 모델에 쓸 양자화([`Change::SetProfileSttModel`]). `stt.default` 제공자가 카탈로그
+    /// 모델(`model_path` 없음)이고 `quant`를 적었으면 그 값, 아니면 `None`(카탈로그 기본 양자화)이다. 파일로 쓰는
+    /// 제공자의 `quant`는 그 파일의 것이라 다른 카탈로그 모델에 옮기지 않는다.
+    pub fn profile_model_quant(&self) -> Option<String> {
+        let default = self.stt_default();
+        let base = self
+            .config
+            .get("stt")
+            .and_then(|stt| stt.get("providers"))
+            .and_then(|p| p.get(&default))
+            .and_then(Value::as_object)?;
+        if base.contains_key("model_path") {
+            return None;
+        }
+        base.get("quant").and_then(Value::as_str).map(str::to_owned)
+    }
+
+    fn set_profile_stt_model(
+        &mut self,
+        id: &str,
+        model: &str,
+        quant: Option<&str>,
+    ) -> Result<(), EditError> {
         let index = self.profile_index(id)?;
         let default = self.stt_default();
         let providers = self
@@ -334,7 +415,6 @@ impl Settings {
         let base = providers
             .and_then(|p| p.get(&default))
             .and_then(Value::as_object);
-        let quant = base.and_then(|b| b.get("quant")).and_then(Value::as_str);
         let same_quant = |other: Option<&str>| match (quant, other) {
             (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
             (None, None) => true,
@@ -371,10 +451,11 @@ impl Settings {
                 let mut definition = Map::new();
                 definition.insert("type".into(), Value::String("transcribe_cpp".into()));
                 definition.insert("model".into(), Value::String(model.to_owned()));
-                for field in ["quant", "device"] {
-                    if let Some(value) = base.and_then(|b| b.get(field)) {
-                        definition.insert(field.into(), value.clone());
-                    }
+                if let Some(quant) = quant {
+                    definition.insert("quant".into(), Value::String(quant.to_owned()));
+                }
+                if let Some(device) = base.and_then(|b| b.get("device")) {
+                    definition.insert("device".into(), device.clone());
                 }
                 let path = KeyPath::root()
                     .key("stt")
@@ -470,6 +551,21 @@ fn set_binding(
         return Ok(());
     }
     set_key(document, path, Value::Object(binding))
+}
+
+/// `path`의 목록. 키가 없거나 `null`이면 빈 목록이고, 목록이 아니면 오류다.
+fn list_at<'a>(document: &'a Document, path: &KeyPath) -> Result<&'a [Value], EditError> {
+    let names = keys(path)?;
+    let (last, parents) = names.split_last().expect("빈 경로는 keys 가 거른다");
+    let found = parents
+        .iter()
+        .try_fold(document, |map, key| map.get(*key)?.as_object())
+        .and_then(|map| map.get(*last));
+    match found {
+        None | Some(Value::Null) => Ok(&[]),
+        Some(Value::Array(items)) => Ok(items),
+        Some(_) => Err(EditError::NotAList { path: path.clone() }),
+    }
 }
 
 fn put_entry(items: &mut Vec<Entry>, entry: &Entry) {

@@ -844,7 +844,9 @@ export type ProfileEdit =
 /**  「없음」: `hotkey` 를 지운다. */
 { kind: "no_hotkey"; id: string } | 
 /**  「이 기기 덮어쓰기 지우기」: 기기 설정의 `hotkeys.profiles.<id>` 를 지운다. */
-{ kind: "clear_hotkey_override"; id: string } | { kind: "add_app"; id: string; bundle_id: string } | { kind: "remove_app"; id: string; bundle_id: string } | { kind: "add_window_title"; id: string; pattern: string } | { kind: "remove_window_title"; id: string; index: number } | 
+{ kind: "clear_hotkey_override"; id: string } | { kind: "add_app"; id: string; bundle_id: string } | { kind: "remove_app"; id: string; bundle_id: string } | { kind: "add_window_title"; id: string; pattern: string } | 
+/**  같은 정규식을 뺀다(화면이 낡아도 엉뚱한 줄을 지우지 않도록 자리가 아니라 값으로). */
+{ kind: "remove_window_title"; id: string; pattern: string } | 
 /**  카탈로그 모델 ID. `None` 이면 「기본 모델 따름」(`stt.provider` 를 지운다). */
 { kind: "set_stt_model"; id: string; model: string | null } | { kind: "set_language"; id: string; language: ProfileLanguage } | { kind: "set_llm_method"; id: string; method: ProfileLlmMethod } | 
 /**  `None` 이면 지운다(`minimal`). */

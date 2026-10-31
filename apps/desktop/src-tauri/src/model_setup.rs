@@ -15,6 +15,8 @@ use talkloft_engine::catalog::{Catalog, CatalogModel, ModelFile, Recommended};
 use talkloft_engine::models::{DownloadEvent, DownloadOptions, LocalState, ModelError, ModelStore};
 use talkloft_runtime::stt::SttError;
 
+use crate::commands::CommandError;
+
 const GIB: u64 = 1024 * 1024 * 1024;
 /// D-03 권장 사양(mvp.md 「하드웨어 기준」): Apple Silicon 16GB 이상, 또는 VRAM 8GB 이상 NVIDIA GPU.
 const MAC_MIN_RAM: u64 = 16 * GIB;
@@ -314,8 +316,25 @@ impl DownloadFailure {
 
 /// 진행 중인 받기 하나. 버려도 받기는 끝까지 간다 — 멈추려면 [`DownloadJob::cancel`].
 pub struct DownloadJob {
+    file: &'static ModelFile,
     cancel: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+}
+
+/// 받기가 도는 중일 때 새 받기 요청을 어떻게 할지. `running` 은 아직 끝나지 않은 받기의 파일이다. `None` 이면 새로
+/// 시작한다. 같은 파일을 받는 중이면 오류 없이 그대로 둔다(단추를 두 번 눌러도 이어진다). 다른 파일이면
+/// `busy_is_error` 일 때 [`CommandError::ModelDownloadBusy`](받기는 한 번에 하나다), 아니면 그대로 둔다.
+pub fn when_downloading(
+    running: Option<&ModelFile>,
+    wanted: &ModelFile,
+    busy_is_error: bool,
+) -> Option<Result<(), CommandError>> {
+    let running = running?;
+    if running.filename == wanted.filename || !busy_is_error {
+        Some(Ok(()))
+    } else {
+        Some(Err(CommandError::ModelDownloadBusy))
+    }
 }
 
 impl DownloadJob {
@@ -367,9 +386,15 @@ impl DownloadJob {
                 });
             })?;
         Ok(Self {
+            file,
             cancel,
             thread: Some(thread),
         })
+    }
+
+    /// 받는 파일.
+    pub fn file(&self) -> &'static ModelFile {
+        self.file
     }
 
     pub fn cancel(&self) {
@@ -472,6 +497,21 @@ mod tests {
             ram_bytes: ram,
             nvidia_vram_bytes: vram,
         }
+    }
+
+    /// 받기는 한 번에 하나: 같은 파일을 받는 중이면 그대로 두고, 다른 파일이면 프로필 받기 단추만 오류다.
+    #[test]
+    fn a_second_download_request_while_one_runs() {
+        let catalog = Catalog::builtin();
+        let model = catalog.model("whisper-small").unwrap();
+        let (a, b) = (&model.files[0], &model.files[1]);
+        assert_eq!(when_downloading(None, a, true), None);
+        assert_eq!(when_downloading(Some(a), a, true), Some(Ok(())));
+        assert_eq!(
+            when_downloading(Some(b), a, true),
+            Some(Err(CommandError::ModelDownloadBusy))
+        );
+        assert_eq!(when_downloading(Some(b), a, false), Some(Ok(())));
     }
 
     #[test]

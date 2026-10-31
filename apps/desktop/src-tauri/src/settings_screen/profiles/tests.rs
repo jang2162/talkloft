@@ -743,12 +743,64 @@ fn apps_and_window_titles_are_added_and_removed() {
     ));
     saved(edit(
         &runtime,
-        ProfileEdit::RemoveWindowTitle { id: id(), index: 0 },
+        ProfileEdit::RemoveWindowTitle {
+            id: id(),
+            pattern: "(?i)draft".into(),
+        },
     ));
     assert_eq!(
         body(&stored(&runtime), "document")["match"]["window_title"],
         json!(["memo"])
     );
+}
+
+/// 목록 칸은 낡은 화면 값으로 목록을 통째로 쓰지 않는다: 화면을 연 뒤 CLI 가 바꾼 항목이 남고, 빼기는 자리가 아니라
+/// 값으로 뺀다.
+#[test]
+fn list_fields_build_on_the_list_read_inside_the_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let id = || "document".to_owned();
+    let stale = runtime.stored_settings().unwrap();
+    let change = |edit: ProfileEdit| profile_change(&edit, &stale, Platform::MacOs).unwrap();
+    let add_app = change(ProfileEdit::AddApp {
+        id: id(),
+        bundle_id: "com.microsoft.Word".into(),
+    });
+    let remove_mail = change(ProfileEdit::RemoveApp {
+        id: id(),
+        bundle_id: "com.apple.mail".into(),
+    });
+    let remove_memo = change(ProfileEdit::RemoveWindowTitle {
+        id: id(),
+        pattern: "memo".into(),
+    });
+
+    // 화면을 연 뒤 다른 프로세스가 앱과 창 제목을 더했다.
+    for (dotted, value) in [
+        (
+            "match.macos_bundle",
+            json!(["com.apple.mail", "com.apple.Notes"]),
+        ),
+        ("match.window_title", json!(["draft", "memo"])),
+    ] {
+        runtime
+            .write_settings(Edit::Import(Change::SetProfileKey {
+                id: id(),
+                path: KeyPath::parse(dotted),
+                value,
+            }))
+            .unwrap();
+    }
+    for change in [add_app, remove_mail, remove_memo] {
+        runtime.write_settings(Edit::Screen(change)).unwrap();
+    }
+    let m = &body(&stored(&runtime), "document")["match"];
+    assert_eq!(
+        m["macos_bundle"],
+        json!(["com.apple.Notes", "com.microsoft.Word"])
+    );
+    assert_eq!(m["window_title"], json!(["draft"]));
 }
 
 /// 정리 방식 다섯: 따름(체인·켜기 지움), 체인 셋(체인 쓰고 켜기 지움), 정리 안 함(꺼짐, 체인 남김).
@@ -812,6 +864,23 @@ fn llm_method_writes_chain_and_enabled() {
     let v = get("ai_coding", &view(&runtime));
     assert_eq!(v.llm_method, Some(ProfileLlmMethod::Follow));
     assert_eq!(v.llm_chain, None);
+
+    // 「정리 안 함」 다음 「따름」: 꺼짐도 지운다.
+    for method in [ProfileLlmMethod::Off, ProfileLlmMethod::Follow] {
+        saved(edit(
+            &runtime,
+            ProfileEdit::SetLlmMethod { id: id(), method },
+        ));
+    }
+    let l = llm(&runtime);
+    assert!(
+        l.get("chain").is_none() && l.get("enabled").is_none(),
+        "{l}"
+    );
+    assert_eq!(
+        get("ai_coding", &view(&runtime)).llm_method,
+        Some(ProfileLlmMethod::Follow)
+    );
 }
 
 /// STT 모델: 같은 모델·양자화의 제공자를 다시 쓰고, 없으면 `config` 몫에 만들어 같은 쓰기에서 가리킨다. 그 양자화가
@@ -916,6 +985,41 @@ fn a_quant_the_model_lacks_is_refused_next_to_the_field() {
         ("profiles", "stt.provider")
     );
     assert!(stored(&runtime) == before);
+}
+
+/// `stt.default` 가 파일(`model_path`)이면 남은 `quant` 는 그 파일의 것이다. 화면 검사와 만드는 제공자가 같은
+/// 양자화(카탈로그 기본)를 쓴다 — 그 모델에 없는 양자화의 제공자가 저장되지 않는다.
+#[test]
+fn a_file_default_providers_quant_is_neither_checked_nor_copied() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    runtime
+        .write_settings(Edit::Import(Change::Batch(vec![
+            Change::RemoveKey {
+                path: KeyPath::parse("stt.providers.local.model"),
+            },
+            Change::SetKey {
+                path: KeyPath::parse("stt.providers.local.model_path"),
+                value: json!("/m/mine.gguf"),
+            },
+            Change::SetKey {
+                path: KeyPath::parse("stt.providers.local.quant"),
+                value: json!("BF16"),
+            },
+        ])))
+        .unwrap();
+    saved(edit(
+        &runtime,
+        ProfileEdit::SetSttModel {
+            id: "messenger".into(),
+            model: Some("whisper-small".into()),
+        },
+    ));
+    let after = stored(&runtime);
+    assert_eq!(
+        after.config["stt"]["providers"]["local-whisper-small"],
+        json!({ "type": "transcribe_cpp", "model": "whisper-small", "device": "auto" })
+    );
 }
 
 /// 받기 단추: 프로필 모델 파일을 받아 두었는지는 모델 저장소가 정한다. 「기본 모델 따름」이면 칸이 없다.

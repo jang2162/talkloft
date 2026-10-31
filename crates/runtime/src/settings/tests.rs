@@ -959,6 +959,7 @@ fn a_profile_model_pick_writes_both_parts_in_one_transaction() {
         .write(Edit::Screen(Change::SetProfileSttModel {
             id: "messenger".into(),
             model: "whisper-small".into(),
+            quant: Some("q8_0".into()),
         }))
         .unwrap();
     assert!(
@@ -1004,6 +1005,26 @@ fn a_profile_model_pick_writes_both_parts_in_one_transaction() {
         .unwrap_err();
     assert!(matches!(error, WriteError::Invalid(_)), "{error:?}");
     assert_eq!(stored(&path), before);
+}
+
+/// 프로필 모델 고르기는 두 몫을 바꾸므로 기록하는 쓰기의 이전 값도 두 몫이고, 되돌리면 만든 제공자도 사라진다.
+#[test]
+fn undoing_a_recorded_profile_model_pick_restores_both_parts() {
+    let (_dir, path) = temp();
+    let mut db = open(&path).db;
+    let original = stored(&path);
+    let record = db
+        .write(Edit::AgentApply(Change::SetProfileSttModel {
+            id: "messenger".into(),
+            model: "whisper-small".into(),
+            quant: Some("q8_0".into()),
+        }))
+        .unwrap()
+        .change
+        .unwrap();
+    assert_eq!(record.kinds, ["config", "profiles"]);
+    db.write(Edit::Undo(record.id)).unwrap();
+    assert_eq!(stored(&path), original);
 }
 
 /// 지운 프로필(톰스톤)과 같은 `id` 로 다시 만들 수 있고, 옮긴 순서가 그대로 다시 읽힌다.

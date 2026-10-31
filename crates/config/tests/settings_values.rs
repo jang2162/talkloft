@@ -742,14 +742,166 @@ fn stt_providers(settings: &Settings) -> &serde_json::Map<String, Value> {
     settings.config["stt"]["providers"].as_object().unwrap()
 }
 
+/// 화면처럼 `profile_model_quant` 로 양자화를 정해 고른다.
 fn pick_model(settings: &Settings, id: &str, model: &str) -> Settings {
+    pick_model_with(settings, id, model, settings.profile_model_quant())
+}
+
+fn pick_model_with(settings: &Settings, id: &str, model: &str, quant: Option<String>) -> Settings {
     apply(
         settings,
         Change::SetProfileSttModel {
             id: id.into(),
             model: model.into(),
+            quant,
         },
     )
+}
+
+/// 새 제공자에 쓸 양자화: `stt.default` 가 카탈로그 모델이면 그 `quant`, 파일(`model_path`)이면 남은 `quant` 가
+/// 있어도 `None`(카탈로그 기본). 만드는 제공자는 실은 양자화를 쓴다 — 화면이 검사한 값과 갈리지 않는다.
+#[test]
+fn the_quant_for_a_new_profile_provider_ignores_a_file_providers_quant() {
+    let settings = initial_settings(Platform::MacOs);
+    assert_eq!(settings.profile_model_quant().as_deref(), Some("q8_0"));
+
+    let mut file = settings.clone();
+    let local = file.config["stt"]["providers"]["local"]
+        .as_object_mut()
+        .unwrap();
+    local.remove("model");
+    local.insert("model_path".into(), json!("/m/mine.gguf"));
+    local.insert("quant".into(), json!("BF16"));
+    assert_eq!(file.profile_model_quant(), None);
+    let created = pick_model(&file, "messenger", "whisper-small");
+    assert_eq!(
+        stt_providers(&created)["local-whisper-small"],
+        json!({ "type": "transcribe_cpp", "model": "whisper-small", "device": "auto" })
+    );
+
+    let mut bare = settings.clone();
+    bare.config["stt"]["providers"]["local"]
+        .as_object_mut()
+        .unwrap()
+        .remove("quant");
+    assert_eq!(bare.profile_model_quant(), None);
+}
+
+/// 양자화는 `Option` 끼리 비교한다: 한쪽만 적었으면 같은 제공자로 치지 않는다(카탈로그 기본으로 풀지 않는다).
+#[test]
+fn a_provider_is_reused_only_when_both_quants_are_absent_or_equal() {
+    let settings = initial_settings(Platform::MacOs);
+    // local-whisper 는 q8_0 이다. 양자화 없이 고르면 다시 쓰지 않는다.
+    let unset = pick_model_with(&settings, "messenger", "whisper-large-v3-turbo", None);
+    assert_eq!(
+        profile(&unset, "messenger")["stt"]["provider"],
+        json!("local-whisper-large-v3-turbo")
+    );
+    assert!(
+        stt_providers(&unset)["local-whisper-large-v3-turbo"]
+            .get("quant")
+            .is_none()
+    );
+    // 양자화를 적지 않은 제공자는 양자화를 적어 고를 때 다시 쓰지 않고, 적지 않고 고를 때 다시 쓴다.
+    let mut bare = settings.clone();
+    bare.config["stt"]["providers"]["mine"] =
+        json!({ "type": "transcribe_cpp", "model": "whisper-small" });
+    let quanted = pick_model_with(&bare, "messenger", "whisper-small", Some("Q8_0".into()));
+    assert_eq!(
+        profile(&quanted, "messenger")["stt"]["provider"],
+        json!("local-whisper-small")
+    );
+    let reused = pick_model_with(&bare, "messenger", "whisper-small", None);
+    assert_eq!(
+        profile(&reused, "messenger")["stt"]["provider"],
+        json!("mine")
+    );
+}
+
+/// 프로필 목록 키에 값 하나를 더하고 뺀다: 이미 있으면·없으면 그대로, 다른 항목은 지키고, 비면 키와 빈 `match` 를
+/// 지운다. 목록이 아닌 값에는 얹지 않는다.
+#[test]
+fn profile_list_items_are_added_and_removed_by_value() {
+    let settings = initial_settings(Platform::MacOs);
+    let path = || KeyPath::parse("match.macos_bundle");
+    let add = |s: &Settings, value: &str| {
+        apply(
+            s,
+            Change::AddProfileListItem {
+                id: "document".into(),
+                path: path(),
+                value: value.into(),
+            },
+        )
+    };
+    let remove = |s: &Settings, value: &str| {
+        apply(
+            s,
+            Change::RemoveProfileListItem {
+                id: "document".into(),
+                path: path(),
+                value: value.into(),
+            },
+        )
+    };
+    let added = add(&settings, "com.microsoft.Word");
+    assert_eq!(
+        profile(&added, "document")["match"]["macos_bundle"],
+        json!(["com.apple.mail", "com.microsoft.Word"])
+    );
+    assert!(
+        add(&added, "com.microsoft.Word") == added,
+        "이미 있으면 그대로"
+    );
+    assert!(remove(&added, "com.nope") == added, "없으면 그대로");
+    let one = remove(&added, "com.apple.mail");
+    assert_eq!(
+        profile(&one, "document")["match"]["macos_bundle"],
+        json!(["com.microsoft.Word"])
+    );
+
+    // 비게 되면 키를 지운다. 다른 키가 남은 `match` 는 남는다.
+    let empty = remove(&one, "com.microsoft.Word");
+    let m = &profile(&empty, "document")["match"];
+    assert!(m.get("macos_bundle").is_none(), "{m}");
+    assert_eq!(m["windows_exe"], json!(["OUTLOOK.EXE"]));
+    // `match` 가 그 목록 하나뿐이면 `match` 도 지운다. 없는 목록에 더하면 만든다.
+    let mut only = settings.clone();
+    only.profiles
+        .items
+        .iter_mut()
+        .find(|e| e.key == "document")
+        .unwrap()
+        .body
+        .insert("match".into(), json!({ "macos_bundle": ["a.b"] }));
+    let gone = remove(&only, "a.b");
+    assert!(!profile(&gone, "document").contains_key("match"));
+    let back = add(&gone, "a.b");
+    assert_eq!(
+        profile(&back, "document")["match"],
+        json!({ "macos_bundle": ["a.b"] })
+    );
+
+    let mut copy = settings.clone();
+    assert_eq!(
+        copy.apply(&Change::AddProfileListItem {
+            id: "document".into(),
+            path: KeyPath::parse("match"),
+            value: "x".into(),
+        }),
+        Err(EditError::NotAList {
+            path: KeyPath::parse("match")
+        })
+    );
+    assert_eq!(
+        copy.apply(&Change::RemoveProfileListItem {
+            id: "nope".into(),
+            path: path(),
+            value: "x".into(),
+        }),
+        Err(EditError::NoProfile)
+    );
+    assert!(copy == settings);
 }
 
 /// D-49: 같은 모델·양자화의 로컬 제공자가 있으면 그것을 쓰고(대소문자 무시), 없으면 `local-<ID 소문자>` 를 `stt.default`
@@ -840,6 +992,7 @@ fn profile_stt_model_reuses_or_creates_a_local_provider() {
         copy.apply(&Change::SetProfileSttModel {
             id: "nope".into(),
             model: "whisper-small".into(),
+            quant: None,
         }),
         Err(EditError::NoProfile)
     );

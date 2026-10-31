@@ -258,6 +258,8 @@ pub fn parts_of(change: &Change) -> Vec<Part> {
         Change::SetProfileKey { .. }
         | Change::RemoveProfileKey { .. }
         | Change::SetProfileHotkey { .. }
+        | Change::AddProfileListItem { .. }
+        | Change::RemoveProfileListItem { .. }
         | Change::AddProfile(_)
         | Change::RemoveProfile(_)
         | Change::MoveProfile { .. }

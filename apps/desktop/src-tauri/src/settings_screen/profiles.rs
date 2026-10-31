@@ -420,9 +420,10 @@ pub enum ProfileEdit {
         id: String,
         pattern: String,
     },
+    /// 같은 정규식을 뺀다(화면이 낡아도 엉뚱한 줄을 지우지 않도록 자리가 아니라 값으로).
     RemoveWindowTitle {
         id: String,
-        index: u32,
+        pattern: String,
     },
     /// 카탈로그 모델 ID. `None` 이면 「기본 모델 따름」(`stt.provider` 를 지운다).
     SetSttModel {
@@ -568,13 +569,17 @@ pub fn profile_change(
             })
             .unwrap_or_default()
     };
-    // 목록을 통째로 쓴다. 비면 키를 지운다(비게 된 `match` 도 지워진다).
-    let put_list = |id: &str, dotted: &str, items: Vec<String>| {
-        if items.is_empty() {
-            remove(id, dotted)
-        } else {
-            set_key(id, dotted, json!(items))
-        }
+    // 목록은 통째로 쓰지 않고 값 하나를 더하고 뺀다. 쓰기 경로가 잠금 안에서 다시 읽은 목록에 얹으므로 그 사이 CLI 가
+    // 바꾼 항목을 덮지 않는다. 비게 된 목록과 `match` 는 빼기가 지운다.
+    let add_item = |id: &str, dotted: &str, value: &str| Change::AddProfileListItem {
+        id: id.to_owned(),
+        path: KeyPath::parse(dotted),
+        value: value.to_owned(),
+    };
+    let remove_item = |id: &str, dotted: &str, value: &str| Change::RemoveProfileListItem {
+        id: id.to_owned(),
+        path: KeyPath::parse(dotted),
+        value: value.to_owned(),
     };
 
     Ok(match edit {
@@ -651,48 +656,37 @@ pub fn profile_change(
             if bundle_id.is_empty() {
                 return refuse("match.macos_bundle", "번들 ID 가 비었다".into());
             }
-            let mut apps = list(id, "match.macos_bundle");
             // 번들 ID 는 대소문자를 가리지 않고 비교한다(config.md 「profiles.yaml」).
-            if apps.iter().any(|a| a.eq_ignore_ascii_case(bundle_id)) {
+            if list(id, "match.macos_bundle")
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case(bundle_id))
+            {
                 return refuse("match.macos_bundle", "이미 있는 앱이다".into());
             }
-            apps.push(bundle_id.to_owned());
-            put_list(id, "match.macos_bundle", apps)
+            add_item(id, "match.macos_bundle", bundle_id)
         }
         ProfileEdit::RemoveApp { id, bundle_id } => {
-            let mut apps = list(id, "match.macos_bundle");
-            apps.retain(|a| a != bundle_id);
-            put_list(id, "match.macos_bundle", apps)
+            remove_item(id, "match.macos_bundle", bundle_id)
         }
         ProfileEdit::AddWindowTitle { id, pattern } => {
             if pattern.trim().is_empty() {
                 return refuse("match.window_title", "정규식이 비었다".into());
             }
-            let mut patterns = list(id, "match.window_title");
-            patterns.push(pattern.clone());
-            put_list(id, "match.window_title", patterns)
+            add_item(id, "match.window_title", pattern)
         }
-        ProfileEdit::RemoveWindowTitle { id, index } => {
-            let mut patterns = list(id, "match.window_title");
-            let index = *index as usize;
-            if index < patterns.len() {
-                patterns.remove(index);
-            }
-            put_list(id, "match.window_title", patterns)
+        ProfileEdit::RemoveWindowTitle { id, pattern } => {
+            remove_item(id, "match.window_title", pattern)
         }
         ProfileEdit::SetSttModel { id, model } => match model {
             None => remove(id, "stt.provider"),
             Some(model) => {
-                let stt = &loaded.set.config.stt;
-                let quant = stt
-                    .providers
-                    .get(&stt.default)
-                    .filter(|p| p.model_path.is_none())
-                    .and_then(|p| p.quant.as_deref());
-                match crate::model_setup::catalog_target(Some(model), quant) {
+                // 검사한 양자화를 바꿀 것에 실어, 쓰기 경로가 만드는 제공자도 같은 양자화를 쓴다.
+                let quant = loaded.settings.profile_model_quant();
+                match crate::model_setup::catalog_target(Some(model), quant.as_deref()) {
                     Ok((catalog, _)) => Change::SetProfileSttModel {
                         id: id.clone(),
                         model: catalog.id.clone(),
+                        quant,
                     },
                     // 양자화는 앱이 바꾸지 않는다(D-49). 바꾸려면 내보내 고친 뒤 가져온다.
                     Err(problem) => return refuse("stt.provider", problem.to_string()),

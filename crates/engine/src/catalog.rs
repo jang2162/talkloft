@@ -36,7 +36,7 @@ pub struct CatalogModel {
     pub license: String,
     pub languages: Vec<String>,
     pub capabilities: CatalogCapabilities,
-    /// 첫 실행 추천. D-05 결과로 정하며, 정해지기 전에는 `None`.
+    /// 첫 실행 추천(D-05). 추천하지 않는 모델은 `None`.
     pub recommended: Option<Recommended>,
     pub default_quant: String,
     pub files: Vec<ModelFile>,
@@ -115,6 +115,24 @@ mod tests {
         assert_eq!(
             ids,
             ["whisper-large-v3-turbo", "Qwen3-ASR-1.7B", "whisper-small"]
+        );
+    }
+
+    /// D-05 「결정」: whisper-large-v3-turbo 가 기본, whisper-small 이 저사양, Qwen3-ASR-1.7B 는 추천 없음.
+    #[test]
+    fn recommended_follows_d05() {
+        let recommended: Vec<_> = Catalog::builtin()
+            .models
+            .iter()
+            .map(|m| (m.id.as_str(), m.recommended))
+            .collect();
+        assert_eq!(
+            recommended,
+            [
+                ("whisper-large-v3-turbo", Some(Recommended::Default)),
+                ("Qwen3-ASR-1.7B", None),
+                ("whisper-small", Some(Recommended::LowSpec)),
+            ]
         );
     }
 

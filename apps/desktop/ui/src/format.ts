@@ -262,8 +262,13 @@ export function todoText(item: TodoItem): string {
     case "hotkeys_not_started":
       return hotkeyStartFailures[item.reason];
     case "hotkey_failed":
-      return `단축키 ${item.keys} (${item.action})를 등록하지 못했어요. ${hotkeyFailureReasons[item.reason]}`;
+      return `단축키 ${item.keys} (${hotkeyActionText(item.action)})를 등록하지 못했어요. ${hotkeyFailureReasons[item.reason]}`;
   }
+}
+
+/** 등록 실패에 보일 단축키 이름. 미리보기 `Tab` 은 설정 칸이 없는 고정 키라(D-51) 동작 이름 대신 이것으로 보인다. */
+function hotkeyActionText(action: string): string {
+  return action === "preview" ? "미리보기 Tab" : action;
 }
 
 /** 기록 한 줄의 상태 표시. `hint` 는 사용자가 할 수 있는 일이 있을 때만 있다. */

@@ -2826,7 +2826,11 @@ async fn tab_while_only_processing_is_ignored() {
     let processing = rig.speak();
     rig.dictation
         .handle(&command(HotkeyAction::Preview, CommandKind::Trigger));
-    let done = processing.await.unwrap();
+    // 패널이 뜨면 결정을 기다려 끝나지 않는다.
+    let done = tokio::time::timeout(Duration::from_secs(5), processing)
+        .await
+        .expect("inserted without a preview panel")
+        .unwrap();
     assert_eq!(done.status, UtteranceStatus::Inserted);
     assert!(rig.ui.previews.lock().unwrap().is_empty());
     assert_eq!(rig.row(&done.id).fields.output_mode, Some(OutputMode::Auto));

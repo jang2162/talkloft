@@ -218,17 +218,21 @@ struct State {
 impl State {
     /// 열린 미리보기 패널의 발화 말고 처리 중인 발화가 있다(바쁨, `cancel`·`Tab` 등록).
     fn processing_besides_panel(&self) -> bool {
-        self.waiting_behind_panel() > 0
+        self.processing_count_besides_panel() > 0
     }
 
-    /// 열린 미리보기 패널의 발화 말고 처리 중인 발화 수. 패널이 열려 있으면 패널 뒤에 기다리는 받아쓰기다.
-    fn waiting_behind_panel(&self) -> u32 {
+    fn processing_count_besides_panel(&self) -> usize {
         let panel = self.preview.as_ref().map(|p| p.id);
-        let count = self
-            .processing
+        self.processing
             .keys()
             .filter(|id| Some(**id) != panel)
-            .count();
+            .count()
+    }
+
+    /// 패널 뒤에 기다리는 받아쓰기 수: 열린 패널의 발화 말고 처리 중인 발화와 진행 중인 녹음. 녹음은 떼면 그대로 처리로
+    /// 넘어가므로 패널이 뜰 때 센 수가 늘지 않는다(패널은 녹음을 마친 발화에만 뜨므로 녹음이 패널 발화일 수는 없다).
+    fn waiting_behind_panel(&self) -> u32 {
+        let count = self.processing_count_besides_panel() + usize::from(self.recording.is_some());
         u32::try_from(count).unwrap_or(u32::MAX)
     }
 

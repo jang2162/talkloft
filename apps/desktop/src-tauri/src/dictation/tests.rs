@@ -3185,6 +3185,39 @@ async fn the_global_cancel_cancels_only_the_panel_while_another_utterance_waits(
     global_cancel_with_another_utterance(Duration::from_millis(800)).await;
 }
 
+/// 앞 발화가 정리되는 동안 뒤 발화를 녹음하기 시작했고 그 녹음 중에 앞 패널이 뜨면, 녹음 중인 발화도 패널 뒤에 기다리는
+/// 받아쓰기로 센다 — 떼면 그대로 처리로 넘어가 패널을 기다리고, 화면은 패널이 뜰 때 수를 읽는다.
+#[tokio::test]
+async fn a_recording_in_progress_counts_as_waiting_behind_the_panel() {
+    let rig = preview_rig("auto", vec![slack()]);
+    rig.llm.set(FakeLlm::new(
+        "anthropic-fast",
+        vec![
+            LlmStep {
+                delay: Duration::from_millis(300),
+                result: Ok(CLEANED),
+            },
+            llm_ok(CLEANED),
+        ],
+    ));
+    let first = rig.speak_with_tab();
+    assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+    let view = rig.wait_preview().await;
+    assert_eq!(view.waiting, 1);
+    let second = rig
+        .dictation
+        .handle(&record(CommandKind::Stop))
+        .expect("stop starts processing");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(rig.output.pasted_texts().is_empty());
+    assert!(!second.is_finished());
+    rig.dictation.preview_submit(false, None).unwrap();
+    let (first, second) = (finished(first).await, finished(second).await);
+    assert_eq!(first.status, UtteranceStatus::Inserted);
+    assert_eq!(second.status, UtteranceStatus::Inserted);
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED, CLEANED]);
+}
+
 /// 앞 패널을 기다린 시간(앞 발화의 편집 시간)은 뒤 발화의 지연(`latency_ms`)에 넣지 않는다.
 #[tokio::test]
 async fn waiting_for_the_previous_panel_is_not_preview_latency() {

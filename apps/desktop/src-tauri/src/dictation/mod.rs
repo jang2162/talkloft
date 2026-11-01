@@ -218,8 +218,24 @@ struct State {
 impl State {
     /// 열린 미리보기 패널의 발화 말고 처리 중인 발화가 있다(바쁨, `cancel`·`Tab` 등록).
     fn processing_besides_panel(&self) -> bool {
+        self.waiting_behind_panel() > 0
+    }
+
+    /// 열린 미리보기 패널의 발화 말고 처리 중인 발화 수. 패널이 열려 있으면 패널 뒤에 기다리는 받아쓰기다.
+    fn waiting_behind_panel(&self) -> u32 {
         let panel = self.preview.as_ref().map(|p| p.id);
-        self.processing.keys().any(|id| Some(*id) != panel)
+        let count = self
+            .processing
+            .keys()
+            .filter(|id| Some(**id) != panel)
+            .count();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
+    /// 열린 패널의 지금 상태.
+    fn preview_view(&self) -> Option<PreviewView> {
+        let waiting = self.waiting_behind_panel();
+        self.preview.as_ref().map(|open| open.view(waiting))
     }
 }
 
@@ -474,7 +490,7 @@ impl Dictation {
                 self.cancel();
                 None
             }
-            (HotkeyAction::PasteLast, _) => Some(self.paste_last()),
+            (HotkeyAction::PasteLast, _) => self.paste_last(),
             (HotkeyAction::FixLast, _) => {
                 self.fix_last();
                 None
@@ -501,9 +517,8 @@ impl Dictation {
         if self.is_recording() {
             return None;
         }
-        // 미리보기 중의 녹음 단축키는 B(다시 말하기, D-51)의 자리다. 그때까지는 녹음을 시작하지 않는다.
-        if self.lock().preview.is_some() {
-            tracing::info!("recording ignored while a preview is open");
+        // 미리보기 중의 녹음 단축키는 B(다시 말하기, D-51)의 자리다. 그때까지는 녹음을 시작하지 않고 알린다.
+        if self.refused_while_preview("recording") {
             self.ports.hotkeys.recording_ended();
             return None;
         }
@@ -655,7 +670,13 @@ impl Dictation {
     /// 처리 중인 재시도가 있으면 알림 없이 무시한다(결정 25).
     /// 다시 처리할 오디오가 없으면(앱을 다시 켰거나 녹음 중에 취소했으면) 알린다. 녹음 중에 누르면 알약의 녹음 표시를
     /// 지키려고 알림 없이 무시한다(`notice`).
+    ///
+    /// 미리보기 패널이 열려 있으면 거절하고 알린다(녹음 단축키와 같다) — 기다리게 하면 패널을 오래 두는 동안 누른 것이
+    /// 보이지 않게 쌓인다. 다시 처리할 녹음은 그대로 남는다.
     fn retry_last(self: &Arc<Self>, pressed_at: Instant) -> Option<JoinHandle<Processed>> {
+        if self.refused_while_preview("retry_last") {
+            return None;
+        }
         let audio = {
             let state = self.lock();
             if state.retry_in_flight.is_some() {
@@ -749,18 +770,22 @@ impl Dictation {
     }
 
     /// 취소 단축키: 녹음 중이면 녹음을 버리고, 처리 중인 발화는 입력하지 않는다. 기록에는 `cancelled` 로 남는다.
-    /// 열린 미리보기 패널의 발화는 끊지 않는다 — 그 발화의 취소는 패널의 `Esc` 다.
+    ///
+    /// 미리보기 패널이 열려 있으면 패널만 취소하고(패널의 `Esc` 와 같다, D-52 로 결과가 남는다) 다른 녹음·처리는 끊지
+    /// 않는다. 다른 처리가 남아 바쁨이 켜진 동안은 패널의 `Esc` 를 이 단축키가 먼저 받는다 — 그때 뒤 발화를 끊으면
+    /// `auto` 발화는 결과가 남지 않아 되찾을 수 없다.
     fn cancel(self: &Arc<Self>) {
         let (active, processing) = {
             let mut state = self.lock();
+            if let Some(open) = state.preview.as_mut() {
+                if let Some(decide) = open.decision.take() {
+                    let _ = decide.send(Decision::Cancel);
+                }
+                tracing::info!(utterance = %open.id, "global cancel closes the preview");
+                return;
+            }
             let active = state.recording.take();
-            let panel = state.preview.as_ref().map(|p| p.id);
-            let processing: Vec<CancelToken> = state
-                .processing
-                .iter()
-                .filter(|(id, _)| Some(**id) != panel)
-                .map(|(_, token)| token.clone())
-                .collect();
+            let processing: Vec<CancelToken> = state.processing.values().cloned().collect();
             (active, processing)
         };
         for token in processing {
@@ -1073,11 +1098,7 @@ impl Dictation {
 
     /// 열린 미리보기의 지금 상태(패널이 읽는다). 받아쓴 내용이라 로그에 남기지 않는다.
     pub fn preview_view(&self) -> Result<PreviewView, PreviewError> {
-        self.lock()
-            .preview
-            .as_ref()
-            .map(OpenPreview::view)
-            .ok_or(PreviewError::NotOpen)
+        self.lock().preview_view().ok_or(PreviewError::NotOpen)
     }
 
     /// 패널 조작 하나(고치기, 원문으로, 지우기, 전체 편집).
@@ -1085,7 +1106,7 @@ impl Dictation {
         let mut state = self.lock();
         let open = state.preview.as_mut().ok_or(PreviewError::NotOpen)?;
         op.apply(&mut open.draft)?;
-        Ok(open.view())
+        state.preview_view().ok_or(PreviewError::NotOpen)
     }
 
     /// `Enter`(`enter` 면 `⌘Enter`). 녹음을 시작한 앱이 더 이상 앞에 없으면 넣지 않고 어디에 넣을지 묻는다 — 화면이
@@ -1302,10 +1323,14 @@ impl Dictation {
         }
     }
 
-    /// 마지막 결과(가장 최근 수정, 없으면 입력한 텍스트)를 지금 앞에 있는 앱에 다시 붙여넣는다.
-    fn paste_last(self: &Arc<Self>) -> JoinHandle<Processed> {
+    /// 마지막 결과(가장 최근 수정, 없으면 입력한 텍스트)를 지금 앞에 있는 앱에 다시 붙여넣는다. 미리보기 패널이 열려
+    /// 있으면 거절하고 알린다(`retry_last` 와 같다).
+    fn paste_last(self: &Arc<Self>) -> Option<JoinHandle<Processed>> {
+        if self.refused_while_preview("paste_last") {
+            return None;
+        }
         let this = Arc::clone(self);
-        tokio::spawn(async move {
+        Some(tokio::spawn(async move {
             let store = Arc::clone(&this.ctx.store);
             let last = tokio::task::spawn_blocking(move || {
                 history::with_store(&store, history::last_result)
@@ -1331,8 +1356,8 @@ impl Dictation {
                 .and_then(Result::ok)
                 .unwrap_or_default();
             let options = insert_options(None, this.ctx.platform);
-            // 녹음이 아니라 취소 단축키가 걸리지 않는다(녹음·처리 중에만 가로챈다). 미리보기 패널이 열려 있으면 닫힐
-            // 때까지 기다리고, 그 뒤에도 누른 때의 앱이 앞에 있을 때만 붙여넣는다.
+            // 녹음이 아니라 취소 단축키가 걸리지 않는다(녹음·처리 중에만 가로챈다). 누른 뒤 기록을 읽는 사이 미리보기
+            // 패널이 열렸으면 닫힐 때까지 기다리고, 그 뒤에도 누른 때의 앱이 앞에 있을 때만 붙여넣는다.
             let (delivery, _) = this
                 .deliver(text.into_inner(), focus, options, CancelToken::new(), None)
                 .await;
@@ -1342,7 +1367,7 @@ impl Dictation {
                 this.notice(notice);
             }
             Processed { id, status }
-        })
+        }))
     }
 
     /// 마지막 결과를 편집 창으로 연다. 고를 기록이 없으면 알린다.
@@ -1361,6 +1386,16 @@ impl Dictation {
                 None
             }
         }
+    }
+
+    /// 미리보기 패널이 열려 있으면 `action` 을 하지 않고 알린다(floating-ui.md 「포커스 처리」). 거절했으면 `true`.
+    fn refused_while_preview(&self, action: &'static str) -> bool {
+        if self.lock().preview.is_none() {
+            return false;
+        }
+        tracing::info!(action, "refused while a preview is open");
+        self.notice(Notice::PreviewOpen);
+        true
     }
 
     fn notice(&self, notice: Notice) {

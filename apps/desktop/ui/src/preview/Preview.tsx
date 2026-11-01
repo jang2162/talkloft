@@ -19,6 +19,7 @@ import {
   type PanelMode,
   panelKey,
   summaryLines,
+  waitingText,
 } from "./view";
 
 const MAC = navigator.platform.toLowerCase().includes("mac");
@@ -263,6 +264,7 @@ export function Preview() {
           </div>
         </div>
       )}
+      {waitingText(view.waiting) && <p className="preview-waiting">{waitingText(view.waiting)}</p>}
       {error && (
         <p className="preview-error" role="alert">
           {error}

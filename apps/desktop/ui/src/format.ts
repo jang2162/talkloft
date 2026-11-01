@@ -212,6 +212,8 @@ export function noticeText(notice: Notice): string {
       return "아직 기록이 없어요";
     case "no_retry_audio":
       return "다시 처리할 녹음이 없어요";
+    case "preview_open":
+      return "미리보기를 먼저 끝내 주세요";
     case "unsupported":
       return `${notice.action} 은 아직 지원하지 않아요`;
   }
@@ -234,6 +236,7 @@ export function noticeTone(notice: Notice): Tone {
     case "nothing_heard":
     case "no_history":
     case "no_retry_audio":
+    case "preview_open":
     case "unsupported":
       return "info";
   }

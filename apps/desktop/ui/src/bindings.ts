@@ -711,6 +711,8 @@ export type Notice =
 { kind: "no_history" } | 
 /**  `retry_last` 로 다시 처리할 오디오가 없다(앱을 다시 켰거나 녹음 중에 취소했다). 녹음 중에 누르면 알리지 않는다. */
 { kind: "no_retry_audio" } | 
+/**  미리보기 패널이 열려 있어 녹음·`retry_last`·`paste_last` 를 하지 않았다(floating-ui.md 「포커스 처리」). */
+{ kind: "preview_open" } | 
 /**  1단계에 없는 단축키 동작(`edit_selection`). */
 { kind: "unsupported"; action: string };
 
@@ -900,6 +902,11 @@ export type PreviewView = {
 	whole: boolean,
 	edit_count: number,
 	summary: TraceSummary,
+	/**
+	 *  이 패널 뒤에 기다리는 받아쓰기 수(패널이 뜨기 전에 녹음해 정리 중이거나 입력 차례를 기다리는 발화). 패널이 닫힐
+	 *  때까지 입력하지 않으므로 보인다. 패널이 상태를 읽을 때 센다.
+	 */
+	waiting: number,
 };
 
 /**  프로필 화면의 칸 하나에서 바꾼 것. `Debug` 는 칸 이름과 프로필 `id` 만 낸다(지시문·정규식 값은 싣지 않는다). */

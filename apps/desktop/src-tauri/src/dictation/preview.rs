@@ -101,6 +101,9 @@ pub struct PreviewView {
     pub whole: bool,
     pub edit_count: u32,
     pub summary: TraceSummary,
+    /// 이 패널 뒤에 기다리는 받아쓰기 수(패널이 뜨기 전에 녹음해 정리 중이거나 입력 차례를 기다리는 발화). 패널이 닫힐
+    /// 때까지 입력하지 않으므로 보인다. 패널이 상태를 읽을 때 센다.
+    pub waiting: u32,
 }
 
 impl fmt::Debug for PreviewView {
@@ -192,7 +195,7 @@ impl PreviewOp {
 }
 
 impl OpenPreview {
-    pub(super) fn view(&self) -> PreviewView {
+    pub(super) fn view(&self, waiting: u32) -> PreviewView {
         let segments = self
             .draft
             .segments()
@@ -214,6 +217,7 @@ impl OpenPreview {
             whole: self.draft.is_whole(),
             edit_count: self.draft.edit_count(),
             summary: self.summary.clone(),
+            waiting,
         }
     }
 }

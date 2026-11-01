@@ -1,7 +1,7 @@
 // `pnpm test`(node --test)가 타입을 지우고 돌린다. tsc 대상이 아니다(tsconfig 의 exclude).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { appName, changeMark, clampIndex, headerParts, keyHints, opLabel, panelKey, summaryLines } from "./view.ts";
+import { appName, changeMark, clampIndex, headerParts, keyHints, opLabel, panelKey, summaryLines, waitingText } from "./view.ts";
 
 const key = (over = {}) => ({ key: "", code: "", meta: false, ctrl: false, shift: false, composing: false, ...over });
 
@@ -120,4 +120,9 @@ test("선택 칸은 조각 수 안에 있다", () => {
   assert.equal(clampIndex(5, 2), 1);
   assert.equal(clampIndex(-1, 2), 0);
   assert.equal(clampIndex(0, 0), 0);
+});
+
+test("뒤에 기다리는 받아쓰기가 있을 때만 그 수를 한 줄로 보인다", () => {
+  assert.equal(waitingText(0), null);
+  assert.match(waitingText(2) ?? "", /뒤에 기다리는 받아쓰기 2개/);
 });

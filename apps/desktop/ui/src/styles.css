@@ -1456,6 +1456,13 @@ button.profile-pick {
   gap: 8px;
 }
 
+.preview-waiting {
+  margin: 0;
+  padding: 4px 12px;
+  color: var(--pill-muted);
+  font-size: 12px;
+}
+
 .preview-error {
   margin: 0;
   padding: 4px 12px;

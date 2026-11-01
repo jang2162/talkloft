@@ -91,6 +91,8 @@ pub enum Notice {
     NoHistory,
     /// `retry_last` 로 다시 처리할 오디오가 없다(앱을 다시 켰거나 녹음 중에 취소했다). 녹음 중에 누르면 알리지 않는다.
     NoRetryAudio,
+    /// 미리보기 패널이 열려 있어 녹음·`retry_last`·`paste_last` 를 하지 않았다(floating-ui.md 「포커스 처리」).
+    PreviewOpen,
     /// 1단계에 없는 단축키 동작(`edit_selection`).
     Unsupported { action: String },
 }

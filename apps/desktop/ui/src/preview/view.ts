@@ -149,6 +149,14 @@ export function askTargetText(original: string | null, current: string | null): 
   return `${from}이(가) 더 이상 앞에 없어요. ${from}으로 돌아가 넣을까요, ${now}에 넣을까요?`;
 }
 
+/**
+ * 패널 뒤에 기다리는 받아쓰기 한 줄. 패널이 뜨기 전에 녹음한 발화는 패널이 닫힐 때까지 입력하지 않으므로 알린다.
+ * 없으면 `null`.
+ */
+export function waitingText(waiting: number): string | null {
+  return waiting > 0 ? `뒤에 기다리는 받아쓰기 ${waiting}개 — 이 미리보기를 끝내면 이어서 입력해요` : null;
+}
+
 /** 선택 칸을 조각 수 안으로. */
 export function clampIndex(index: number, count: number): number {
   if (count <= 0) return 0;

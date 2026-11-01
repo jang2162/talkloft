@@ -84,7 +84,7 @@ erDiagram
 | `preview_ms` | INTEGER | 미리보기를 연 뒤 입력·취소까지 걸린 시간 (D-19, D-18) |
 | `preview_edit_count` | INTEGER | 미리보기에서 바꾼 조각 수 (D-19) |
 | `audio_ms` | INTEGER | 녹음 길이 |
-| `latency_ms` | INTEGER | 키를 뗀 뒤 입력까지. 미리보기 방식이면 미리보기가 뜰 때까지 (D-19). 앞 붙여넣기가 끝나기를 기다린 시간(최대 10초)도 들어간다. 입력하지 못했거나 취소된 발화는 비운다. |
+| `latency_ms` | INTEGER | 키를 뗀 뒤 입력까지. 미리보기 방식이면 미리보기가 뜰 때까지 (D-19). 앞 붙여넣기가 끝나기를 기다린 시간(최대 10초)도 들어간다. 열린 미리보기 패널이 닫히기를 기다린 시간(다른 발화의 편집 시간)은 넣지 않는다. 입력하지 못했거나 취소된 발화는 비운다. 미리보기면 패널이 떴을 때 남긴다(D-51). |
 | `stt_tail_ms`, `llm_ms` | INTEGER | 키를 뗀 뒤 마지막 조각 전사 시간, LLM 시간 |
 | `chunk_count` | INTEGER | VAD 조각 수 |
 | `llm_input_tokens`, `llm_output_tokens` | INTEGER | API 사용량 확인용 |

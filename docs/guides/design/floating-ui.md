@@ -17,7 +17,7 @@
 
 녹음 중에 `Tab`을 누르면 이번 발화만 미리보기로 바꾼다(`auto`인 프로필에서도).
 
-미리보기는 5단계([D-47](../../adr/d-47-feature-first-roadmap.md) 순서 3, 범위는 [D-51](../../adr/d-51-preview-editing-scope.md))에서 만든다. 그전에는 `preview`·`preview_on_change` 프로필도 `auto`처럼 바로 입력하고, 기록의 `output_mode`는 비워 둔다.
+미리보기는 5단계([D-47](../../adr/d-47-feature-first-roadmap.md) 순서 3, 범위는 [D-51](../../adr/d-51-preview-editing-scope.md))에서 만든다. A(D-51)에서 입력 방식 판정·`Tab`·macOS 패널을 만들었다. `1`~`9` 다시 정리와 다시 말하기는 B, Windows 패널 동작은 D-40 단계다.
 
 ## 상태와 화면
 

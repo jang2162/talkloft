@@ -459,6 +459,8 @@ struct FakeOutput {
     while_waiting: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// 다음 붙여넣기가 `receipt` 대신 돌려줄 영수증(한 번).
     next_receipt: Mutex<Option<Box<dyn PendingReceipt>>>,
+    /// `activate` 로 앞으로 가져온 앱. 가져오면 그 앱이 앞에 있는 것으로 바꾼다.
+    activated: Mutex<Vec<FocusedApp>>,
 }
 
 impl FakeOutput {
@@ -470,6 +472,7 @@ impl FakeOutput {
             clipboard: Mutex::new(Vec::new()),
             while_waiting: Mutex::new(None),
             next_receipt: Mutex::new(None),
+            activated: Mutex::new(Vec::new()),
         }
     }
 
@@ -536,6 +539,12 @@ impl Output for FakeOutput {
             }
         }
     }
+
+    fn activate(&self, target: &FocusedApp) -> bool {
+        self.activated.lock().unwrap().push(target.clone());
+        *self.focus.lock().unwrap() = VecDeque::from([Ok(target.clone())]);
+        true
+    }
 }
 
 #[derive(Default)]
@@ -563,6 +572,8 @@ struct FakeUi {
     editors: Mutex<Vec<(UtteranceId, EditSource)>>,
     transcripts: Mutex<Vec<PillTranscriptChanged>>,
     sequences: Mutex<Vec<Vec<PillState>>>,
+    /// 미리보기 패널을 띄우고(`Some`) 닫은(`None`) 차례.
+    previews: Mutex<Vec<Option<UtteranceId>>>,
 }
 
 impl UiEvents for FakeUi {
@@ -591,6 +602,10 @@ impl UiEvents for FakeUi {
 
     fn transcript_changed(&self, changed: PillTranscriptChanged) {
         self.transcripts.lock().unwrap().push(changed);
+    }
+
+    fn preview(&self, open: Option<UtteranceId>) {
+        self.previews.lock().unwrap().push(open);
     }
 }
 
@@ -2611,4 +2626,356 @@ async fn a_reload_during_recording_does_not_change_the_cleanup() {
         Some("disabled")
     );
     assert_eq!(first.calls(), 1);
+}
+
+// --- 미리보기 (floating-ui.md 「입력 방식」·「미리보기 패널」, D-51·D-52) -----------------------
+
+/// 메신저 프로필(Slack)의 입력 방식을 바꾼다.
+fn messenger_mode(mode: &str) -> impl FnOnce(&std::path::Path) {
+    let mode = mode.to_owned();
+    move |dir| {
+        let path = dir.join("profiles.yaml");
+        let text = fs::read_to_string(&path).unwrap().replace(
+            "    llm: { style: casual }",
+            &format!("    llm: {{ style: casual }}\n    output: {{ mode: {mode} }}"),
+        );
+        fs::write(&path, text).unwrap();
+    }
+}
+
+fn preview_rig(mode: &str, focus: Vec<FocusedApp>) -> Rig {
+    let rig = rig_with(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(focus),
+        messenger_mode(mode),
+    );
+    rig.llm
+        .set(FakeLlm::new("anthropic-fast", vec![llm_ok(CLEANED)]));
+    rig
+}
+
+impl Rig {
+    /// 녹음 단축키를 누르고 떼서 처리를 시작한다. 처리 작업을 돌려준다(미리보기면 결정을 기다린다).
+    fn speak(&self) -> JoinHandle<Processed> {
+        assert!(self.dictation.handle(&record(CommandKind::Start)).is_none());
+        self.dictation
+            .handle(&record(CommandKind::Stop))
+            .expect("stop starts processing")
+    }
+
+    /// 미리보기 패널이 뜰 때까지 기다린다.
+    async fn wait_preview(&self) -> PreviewView {
+        for _ in 0..400 {
+            if let Ok(view) = self.dictation.preview_view() {
+                return view;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("preview did not open");
+    }
+
+    fn corrections(&self, id: &UtteranceId) -> Vec<talkloft_store::Correction> {
+        let store = self.store.lock().unwrap();
+        store.latest_correction(id).unwrap().into_iter().collect()
+    }
+}
+
+#[tokio::test]
+async fn preview_profile_shows_segments_and_inserts_the_edited_text() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    let view = rig.wait_preview().await;
+
+    // 패널을 띄우는 동안 붙여넣지 않는다. 알약은 닫고, 패널이 키 입력을 받는 동안 취소·Tab 단축키는 내린다.
+    assert!(rig.output.pasted_texts().is_empty());
+    assert_eq!(
+        *rig.ui.previews.lock().unwrap(),
+        vec![Some(view.utterance_id.parse().unwrap())]
+    );
+    assert_eq!(
+        rig.ui.pills.lock().unwrap().last(),
+        Some(&PillState::Hidden)
+    );
+    assert_eq!(*rig.hotkeys.busy.lock().unwrap(), vec![true, false]);
+    assert_eq!(
+        view.segments
+            .iter()
+            .map(|s| (s.text.as_str(), s.original.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("GitHub에 코드를 올렸어.", "GitHub에 코드를 올렸어"),
+            ("확인해 줄래?", "확인해 줄래"),
+        ]
+    );
+    assert_eq!(view.header.llm_provider.as_deref(), Some("anthropic-fast"));
+    assert_eq!(
+        view.header.app_id.as_deref(),
+        Some("com.tinyspeck.slackmacgap")
+    );
+    assert_eq!(
+        view.header.profile.as_ref().map(|p| p.id.as_str()),
+        Some("messenger")
+    );
+    assert_eq!(view.summary.stt_model.as_deref(), Some("fake-model"));
+    assert_eq!(view.summary.replacements.len(), 1);
+    assert_eq!(view.summary.replacements[0].to, "GitHub");
+    assert!(view.summary.prompt_version.is_some());
+
+    let view = rig
+        .dictation
+        .preview_apply(&PreviewOp::Edit {
+            index: 1,
+            text: "봐 줘.".into(),
+        })
+        .unwrap();
+    assert_eq!(view.text, "GitHub에 코드를 올렸어. 봐 줘.");
+    assert_eq!(
+        rig.dictation.preview_submit(false, None),
+        Ok(PreviewSubmit::Inserting)
+    );
+    let done = processing.await.unwrap();
+
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert_eq!(
+        rig.output.pasted_texts(),
+        vec!["GitHub에 코드를 올렸어. 봐 줘."]
+    );
+    assert_eq!(*rig.ui.previews.lock().unwrap().last().unwrap(), None);
+    assert!(rig.dictation.preview_view().is_err());
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.output_mode, Some(OutputMode::Preview));
+    assert_eq!(row.fields.preview_edit_count, Some(1));
+    assert!(row.fields.preview_ms.is_some());
+    assert!(row.fields.latency_ms.is_some());
+    // `final_text` 는 패널에 띄운 정리 결과, 고친 것은 수정 로그(D-52 질문 3).
+    assert_eq!(final_text(&row).as_deref(), Some(CLEANED));
+    let corrections = rig.corrections(&done.id);
+    assert_eq!(corrections.len(), 1);
+    assert_eq!(
+        corrections[0].source,
+        talkloft_store::CorrectionSource::PreviewEdit
+    );
+    assert_eq!(
+        corrections[0].corrected_text.expose(),
+        "GitHub에 코드를 올렸어. 봐 줘."
+    );
+    assert_eq!(
+        corrections[0].edit_ops_json.as_ref().map(|j| j.expose()),
+        Some(r#"[{"op":"edit","segment":1}]"#)
+    );
+}
+
+#[tokio::test]
+async fn auto_profile_inserts_at_once_and_records_the_mode() {
+    let rig = preview_rig("auto", vec![slack()]);
+    let done = rig.dictate().await;
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+    assert!(rig.ui.previews.lock().unwrap().is_empty());
+    assert_eq!(rig.row(&done.id).fields.output_mode, Some(OutputMode::Auto));
+    assert_eq!(rig.row(&done.id).fields.preview_ms, None);
+}
+
+#[tokio::test]
+async fn tab_while_recording_previews_only_this_utterance() {
+    let rig = preview_rig("auto", vec![slack()]);
+    rig.dictation.handle(&record(CommandKind::Start));
+    rig.dictation
+        .handle(&command(HotkeyAction::Preview, CommandKind::Trigger));
+    let processing = rig
+        .dictation
+        .handle(&record(CommandKind::Stop))
+        .expect("processing");
+    rig.wait_preview().await;
+    rig.dictation.preview_submit(false, None).unwrap();
+    let first = processing.await.unwrap();
+    assert_eq!(
+        rig.row(&first.id).fields.output_mode,
+        Some(OutputMode::Preview)
+    );
+    // 다음 발화는 다시 프로필대로 바로 입력한다.
+    let second = rig.dictate().await;
+    assert_eq!(
+        rig.row(&second.id).fields.output_mode,
+        Some(OutputMode::Auto)
+    );
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED, CLEANED]);
+}
+
+#[tokio::test]
+async fn tab_while_processing_also_previews() {
+    let rig = preview_rig("auto", vec![slack()]);
+    // 정리가 끝나기 전에 Tab 을 누른다.
+    rig.llm.set(FakeLlm::new(
+        "anthropic-fast",
+        vec![LlmStep {
+            delay: Duration::from_millis(200),
+            result: Ok(CLEANED),
+        }],
+    ));
+    let processing = rig.speak();
+    rig.dictation
+        .handle(&command(HotkeyAction::Preview, CommandKind::Trigger));
+    rig.wait_preview().await;
+    rig.dictation.preview_cancel().unwrap();
+    processing.await.unwrap();
+}
+
+#[tokio::test]
+async fn preview_on_change_previews_a_fallback_and_skips_an_unchanged_result() {
+    // 정리 결과가 말투를 바꾸지 않았다 → 바로 입력.
+    let rig = preview_rig("preview_on_change", vec![slack()]);
+    let done = rig.dictate().await;
+    assert_eq!(rig.row(&done.id).fields.output_mode, Some(OutputMode::Auto));
+
+    // 제공자가 모두 실패해 원문으로 폴백 → 미리보기.
+    let rig = rig_with(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![slack()]),
+        messenger_mode("preview_on_change"),
+    );
+    let processing = rig.speak();
+    let view = rig.wait_preview().await;
+    assert_eq!(view.header.llm_provider, None);
+    assert!(
+        view.header
+            .llm_note
+            .as_deref()
+            .unwrap()
+            .starts_with("fallback_")
+    );
+    rig.dictation.preview_submit(false, None).unwrap();
+    let done = processing.await.unwrap();
+    assert_eq!(
+        rig.row(&done.id).fields.output_mode,
+        Some(OutputMode::Preview)
+    );
+    assert_eq!(rig.output.pasted_texts(), vec![LONG_REPLACED]);
+}
+
+/// D-52: `Esc` 로 취소한 발화는 결과를 남기고 `paste_last` 가 그것을 붙인다.
+#[tokio::test]
+async fn escape_keeps_the_result_for_paste_last() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.dictation
+        .preview_apply(&PreviewOp::Revert { index: 0 })
+        .unwrap();
+    rig.dictation.preview_cancel().unwrap();
+    let done = processing.await.unwrap();
+
+    assert_eq!(done.status, UtteranceStatus::Cancelled);
+    assert!(rig.output.pasted_texts().is_empty());
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.status, UtteranceStatus::Cancelled);
+    assert_eq!(final_text(&row).as_deref(), Some(CLEANED));
+    assert_eq!(row.fields.preview_edit_count, Some(1));
+    let edited = "GitHub에 코드를 올렸어 확인해 줄래?";
+    assert_eq!(rig.corrections(&done.id)[0].corrected_text.expose(), edited);
+
+    let pasted = rig
+        .dictation
+        .handle(&command(HotkeyAction::PasteLast, CommandKind::Trigger))
+        .unwrap()
+        .await
+        .unwrap();
+    assert_eq!(pasted.id, done.id);
+    assert_eq!(rig.output.pasted_texts(), vec![edited]);
+}
+
+#[tokio::test]
+async fn cancel_before_the_panel_opens_keeps_nothing() {
+    let rig = preview_rig("preview", vec![slack()]);
+    rig.llm.set(FakeLlm::new(
+        "anthropic-fast",
+        vec![LlmStep {
+            delay: Duration::from_millis(200),
+            result: Ok(CLEANED),
+        }],
+    ));
+    let processing = rig.speak();
+    rig.dictation
+        .handle(&command(HotkeyAction::Cancel, CommandKind::Trigger));
+    let done = processing.await.unwrap();
+    assert_eq!(done.status, UtteranceStatus::Cancelled);
+    assert!(rig.ui.previews.lock().unwrap().is_empty());
+    assert_eq!(final_text(&rig.row(&done.id)), None);
+}
+
+#[tokio::test]
+async fn command_enter_presses_enter_this_time() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.dictation.preview_submit(true, None).unwrap();
+    processing.await.unwrap();
+    let pasted = rig.output.pasted.lock().unwrap().clone();
+    assert!(pasted[0].1.paste.press_enter);
+}
+
+#[tokio::test]
+async fn moving_to_another_app_asks_where_to_insert() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    *rig.output.focus.lock().unwrap() = VecDeque::from([Ok(mail())]);
+
+    assert_eq!(
+        rig.dictation.preview_submit(false, None),
+        Ok(PreviewSubmit::AskTarget {
+            original_app: Some("com.tinyspeck.slackmacgap".into()),
+            current_app: Some("com.apple.mail".into()),
+        })
+    );
+    // 묻는 동안 패널은 열려 있다.
+    assert!(rig.dictation.preview_view().is_ok());
+    rig.dictation
+        .preview_submit(false, Some(PreviewTarget::Original))
+        .unwrap();
+    let done = processing.await.unwrap();
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert_eq!(*rig.output.activated.lock().unwrap(), vec![slack()]);
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+}
+
+#[tokio::test]
+async fn choosing_the_current_app_inserts_there() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    *rig.output.focus.lock().unwrap() = VecDeque::from([Ok(mail())]);
+    rig.dictation
+        .preview_submit(false, Some(PreviewTarget::Current))
+        .unwrap();
+    let done = processing.await.unwrap();
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert!(rig.output.activated.lock().unwrap().is_empty());
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+}
+
+#[tokio::test]
+async fn recording_does_not_start_while_a_preview_is_open() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+    assert!(!rig.dictation.is_recording());
+    assert_eq!(rig.hotkeys.ended.load(Ordering::SeqCst), 1);
+    rig.dictation.preview_cancel().unwrap();
+    processing.await.unwrap();
+}
+
+#[tokio::test]
+async fn deleting_everything_and_entering_inserts_nothing() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.dictation
+        .preview_apply(&PreviewOp::EditAll { text: "  ".into() })
+        .unwrap();
+    rig.dictation.preview_submit(false, None).unwrap();
+    let done = processing.await.unwrap();
+    assert_eq!(done.status, UtteranceStatus::Cancelled);
+    assert!(rig.output.pasted_texts().is_empty());
+    assert!(rig.corrections(&done.id).is_empty());
 }

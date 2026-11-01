@@ -77,6 +77,10 @@ pub enum CommandError {
     DiagnosticsUnreadable { detail: String },
     /// 파일을 쓰지 못했다(내보내기·진단 zip). `detail` 은 파일과 OS 오류 문장이다.
     FileWrite { detail: String },
+    /// 미리보기 패널이 열려 있지 않다(이미 입력·취소했다).
+    PreviewClosed,
+    /// 미리보기에 그 조각이 없다.
+    PreviewSegment,
     /// 앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등).
     Internal,
 }
@@ -103,6 +107,13 @@ impl CommandError {
             HistoryError::Store(error) => Self::HistoryStore.logged(error),
             HistoryError::BadId | HistoryError::NotFound => Self::HistoryNotFound,
             HistoryError::EmptyText => Self::EmptyText,
+        }
+    }
+
+    pub fn of_preview(error: crate::dictation::PreviewError) -> Self {
+        match error {
+            crate::dictation::PreviewError::NotOpen => Self::PreviewClosed,
+            crate::dictation::PreviewError::NoSegment => Self::PreviewSegment,
         }
     }
 

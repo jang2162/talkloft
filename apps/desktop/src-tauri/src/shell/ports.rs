@@ -32,6 +32,7 @@ use crate::model_setup::ModelProblem;
 use crate::readiness::ModelState;
 use crate::shell::idle::{IdleRevert, Lease};
 use crate::shell::pill::{self, Pill};
+use crate::shell::preview_panel::PreviewPanel;
 use crate::shell::windows;
 
 // --- 마이크 -----------------------------------------------------------------------------------
@@ -440,6 +441,12 @@ impl Output for PlatformOutput {
             Err(error) => Delivery::Lost(error.to_string()),
         }
     }
+
+    fn activate(&self, target: &FocusedApp) -> bool {
+        talkloft_platform::activate(target)
+            .map_err(|error| tracing::warn!(%error, "target app not activated"))
+            .is_ok()
+    }
 }
 
 // --- 화면 -----------------------------------------------------------------------------------
@@ -450,6 +457,7 @@ const LEVEL_INTERVAL: Duration = Duration::from_millis(33);
 pub struct TauriUi {
     pub app: AppHandle,
     pub pill: Arc<Pill>,
+    pub preview: Arc<PreviewPanel>,
     pub last_levels: Mutex<Option<Instant>>,
 }
 
@@ -490,6 +498,10 @@ impl UiEvents for TauriUi {
         if let Err(error) = changed.emit_to(&self.app, pill::LABEL) {
             tracing::warn!(%error, "pill transcript change not delivered");
         }
+    }
+
+    fn preview(&self, open: Option<UtteranceId>) {
+        self.preview.set(open);
     }
 }
 

@@ -13,7 +13,8 @@ use tauri::State;
 
 use crate::content_debug::ContentDebugStatus;
 use crate::diagnostics::{self, DiagnosticsExported, DiagnosticsPreview};
-use crate::events::{EditSource, PillState};
+use crate::dictation::{PreviewOp, PreviewSubmit, PreviewTarget, PreviewView};
+use crate::events::{EditSource, PillState, PreviewPanelState};
 use crate::history::{self, HistoryDetail, HistoryItem};
 use crate::model_setup::{self, ModelStatus};
 use crate::onboarding::picks::{self, OnboardingPick, PickOutcome};
@@ -148,6 +149,60 @@ pub fn pill_transcript(shell: State<'_, Shell>) -> Result<Option<String>> {
         .dictation
         .partial_transcript()
         .map(|text| text.expose().clone()))
+}
+
+// --- 미리보기 패널 (floating-ui.md 「미리보기 패널」) --------------------------------------
+
+/// 패널 창이 뜰 때 지금 상태를 받는다(이벤트를 놓친 경우).
+#[tauri::command]
+#[specta::specta]
+pub fn preview_panel_state(shell: State<'_, Shell>) -> Result<PreviewPanelState> {
+    Ok(services(&shell)?.preview_panel.current())
+}
+
+/// 열린 미리보기의 조각·위쪽 줄·트레이스 요약. 받아쓴 내용이라 로그에 남기지 않는다.
+#[tauri::command]
+#[specta::specta]
+pub fn preview_view(shell: State<'_, Shell>) -> Result<PreviewView> {
+    services(&shell)?
+        .dictation
+        .preview_view()
+        .map_err(CommandError::of_preview)
+}
+
+/// 조각 고치기·원문으로·지우기·전체 편집. 바뀐 상태를 돌려준다.
+#[tauri::command]
+#[specta::specta]
+pub fn preview_apply(shell: State<'_, Shell>, op: PreviewOp) -> Result<PreviewView> {
+    services(&shell)?
+        .dictation
+        .preview_apply(&op)
+        .map_err(CommandError::of_preview)
+}
+
+/// `Enter`(`enter` 면 `⌘Enter`). 녹음을 시작한 앱이 더 이상 앞에 없으면 `ask_target` 을 돌려주고, 화면이 고른
+/// `target` 으로 다시 부른다. 포커스 앱을 읽으므로 블로킹 스레드에서 돈다.
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_submit(
+    shell: State<'_, Shell>,
+    enter: bool,
+    target: Option<PreviewTarget>,
+) -> Result<PreviewSubmit> {
+    let dictation = Arc::clone(&services(&shell)?.dictation);
+    blocking(move || dictation.preview_submit(enter, target))
+        .await?
+        .map_err(CommandError::of_preview)
+}
+
+/// `Esc`. 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52).
+#[tauri::command]
+#[specta::specta]
+pub fn preview_cancel(shell: State<'_, Shell>) -> Result<()> {
+    services(&shell)?
+        .dictation
+        .preview_cancel()
+        .map_err(CommandError::of_preview)
 }
 
 // --- 기록 ---------------------------------------------------------------------------------

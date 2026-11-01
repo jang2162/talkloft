@@ -60,6 +60,14 @@ pub enum ProfilePick {
     Default,
 }
 
+/// 미리보기 패널(floating-ui.md 「미리보기 패널」). 조각 텍스트는 싣지 않는다 — 패널이 `preview_view` 명령으로 읽는다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, Event)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PreviewPanelState {
+    Hidden,
+    Open { utterance_id: String },
+}
+
 /// 마이크 음량(16 대역, 0~1). 녹음 중과 첫 실행 안내의 음량 확인에 쓴다.
 #[derive(Clone, Debug, PartialEq, Serialize, Type, Event)]
 pub struct AudioLevels(pub Vec<f32>);

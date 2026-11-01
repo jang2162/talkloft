@@ -18,6 +18,19 @@ export const commands = {
 	 *  `None`. 받아쓴 내용이라 로그에 남기지 않는다.
 	 */
 	pillTranscript: () => typedError<string | null, CommandError>(__TAURI_INVOKE("pill_transcript")),
+	/**  패널 창이 뜰 때 지금 상태를 받는다(이벤트를 놓친 경우). */
+	previewPanelState: () => typedError<PreviewPanelState, CommandError>(__TAURI_INVOKE("preview_panel_state")),
+	/**  열린 미리보기의 조각·위쪽 줄·트레이스 요약. 받아쓴 내용이라 로그에 남기지 않는다. */
+	previewView: () => typedError<PreviewView, CommandError>(__TAURI_INVOKE("preview_view")),
+	/**  조각 고치기·원문으로·지우기·전체 편집. 바뀐 상태를 돌려준다. */
+	previewApply: (op: PreviewOp) => typedError<PreviewView, CommandError>(__TAURI_INVOKE("preview_apply", { op })),
+	/**
+	 *  `Enter`(`enter` 면 `⌘Enter`). 녹음을 시작한 앱이 더 이상 앞에 없으면 `ask_target` 을 돌려주고, 화면이 고른
+	 *  `target` 으로 다시 부른다. 포커스 앱을 읽으므로 블로킹 스레드에서 돈다.
+	 */
+	previewSubmit: (enter: boolean, target: "original" | "current" | null) => typedError<PreviewSubmit, CommandError>(__TAURI_INVOKE("preview_submit", { enter, target })),
+	/**  `Esc`. 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52). */
+	previewCancel: () => typedError<null, CommandError>(__TAURI_INVOKE("preview_cancel")),
 	recentHistory: (limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("recent_history", { limit })),
 	historyDetail: (id: string) => typedError<{
 	item: HistoryItem,
@@ -182,6 +195,7 @@ export const events = {
 	navigate: makeEvent<Navigate>("navigate"),
 	pillState: makeEvent<PillState>("pill-state"),
 	pillTranscriptChanged: makeEvent<PillTranscriptChanged>("pill-transcript-changed"),
+	previewPanelState: makeEvent<PreviewPanelState>("preview-panel-state"),
 	readinessChanged: makeEvent<ReadinessChanged>("readiness-changed"),
 };
 
@@ -300,6 +314,10 @@ export type CommandError =
 { kind: "diagnostics_unreadable"; detail: string } | 
 /**  파일을 쓰지 못했다(내보내기·진단 zip). `detail` 은 파일과 OS 오류 문장이다. */
 { kind: "file_write"; detail: string } | 
+/**  미리보기 패널이 열려 있지 않다(이미 입력·취소했다). */
+{ kind: "preview_closed" } | 
+/**  미리보기에 그 조각이 없다. */
+{ kind: "preview_segment" } | 
 /**  앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등). */
 { kind: "internal" };
 
@@ -833,6 +851,57 @@ export type PreviewEntry = {
 	withheld: boolean,
 };
 
+/**  패널 위쪽 줄(floating-ui.md 「미리보기 패널」): 프로필, 붙여넣을 앱, LLM 제공자. */
+export type PreviewHeader = {
+	profile: PillProfile | null,
+	/**  붙여넣을 앱(번들 ID). */
+	app_id: string | null,
+	/**  결과를 낸 LLM 제공자. 정리하지 않았거나 원문으로 끝났으면 `None` 이고 까닭은 `llm_note`. */
+	llm_provider: string | null,
+	/**  `utterance.llm_skipped_reason` 값(`fallback_auth`, `short_utterance` 등). */
+	llm_note: string | null,
+};
+
+/**  패널 조작 하나. */
+export type PreviewOp = { op: "edit"; index: number; text: string } | { op: "revert"; index: number } | { op: "delete"; index: number } | { op: "edit_all"; text: string };
+
+/**  미리보기 패널(floating-ui.md 「미리보기 패널」). 조각 텍스트는 싣지 않는다 — 패널이 `preview_view` 명령으로 읽는다. */
+export type PreviewPanelState = { state: "hidden" } | { state: "open"; utterance_id: string };
+
+export type PreviewSegment = {
+	text: string,
+	/**  이 조각에 맞춘 LLM 입력(사전 치환 후) 부분. */
+	original: string,
+	tone_changed: boolean,
+	ending_changed: boolean,
+	words_changed: boolean,
+	/**  처음과 달라졌으면 마지막 조작: `edit`, `revert`, `delete`. */
+	op: string | null,
+};
+
+/**  입력을 눌렀을 때. 다른 앱으로 갔으면 어디에 넣을지 묻는다(floating-ui.md 「포커스 처리」 끝 문단). */
+export type PreviewSubmit = 
+/**  패널을 닫고 넣는다. */
+{ kind: "inserting" } | 
+/**  녹음을 시작한 앱이 더 이상 앞에 있지 않다. `preview_submit` 를 `target` 과 함께 다시 부른다. */
+{ kind: "ask_target"; original_app: string | null; current_app: string | null };
+
+/**  `AskTarget` 뒤에 고른 곳. */
+export type PreviewTarget = "original" | "current";
+
+/**  패널이 읽는 지금 상태. 받아쓴 텍스트가 들어 있어 명령 응답으로만 보내고 로그에 쓰지 않는다(`Debug` 는 수만). */
+export type PreviewView = {
+	utterance_id: string,
+	header: PreviewHeader,
+	segments: PreviewSegment[],
+	/**  지금 입력하면 들어갈 텍스트. */
+	text: string,
+	/**  전체 편집(`⌘E`)을 했다. 조각 대신 고친 전체 하나를 보인다. */
+	whole: boolean,
+	edit_count: number,
+	summary: TraceSummary,
+};
+
 /**  프로필 화면의 칸 하나에서 바꾼 것. `Debug` 는 칸 이름과 프로필 `id` 만 낸다(지시문·정규식 값은 싣지 않는다). */
 export type ProfileEdit = 
 /**  새로 만들기. `copy_from` 이 있으면 그 프로필을 `id`·`name`·`hotkey` 빼고 복제한다. */
@@ -978,6 +1047,11 @@ export type RecordedHotkey =
 /**  Escape 를 눌렀거나 화면이 취소했다. */
 { kind: "cancelled" } | { kind: "timed_out" };
 
+export type ReplacementHit = {
+	from: string,
+	to: string,
+};
+
 export type ReplacementView = {
 	match: string,
 	to: string,
@@ -1094,6 +1168,17 @@ label: string }) & { model?: never; percent?: never; problem?: never; reason?: n
 ({ kind: "hotkeys_not_started"; reason: HotkeyStartFailure; restart_suggested: boolean }) & { label?: never; model?: never; percent?: never; problem?: never } | {
 	kind: "hotkey_failed",
 } & HotkeyFailure;
+
+/**  `ⓘ` 트레이스 요약(STT 모델, 사전 치환, 프롬프트 버전). */
+export type TraceSummary = {
+	stt_provider: string | null,
+	stt_model: string | null,
+	/**  적용된 사전 치환(받아쓴 원문 → 바꾼 말). 받아쓴 내용이라 명령으로만 보낸다. */
+	replacements: ReplacementHit[],
+	/**  `prompt_version.id`(조립된 system 프롬프트의 해시). LLM 을 부르지 않았으면 `None`. */
+	prompt_version: string | null,
+	base_prompt_version: string | null,
+};
 
 export type UndoPreview = {
 	/**  확인할 때 돌려줄 표(가져오기와 같다). 명령이 채운다. */

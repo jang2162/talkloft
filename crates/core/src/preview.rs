@@ -424,6 +424,11 @@ impl PreviewDraft {
         true
     }
 
+    /// 전체 편집을 했다.
+    pub fn is_whole(&self) -> bool {
+        self.whole.is_some()
+    }
+
     /// 전체 편집. 이 뒤로는 조각 대신 고친 전체 하나를 다룬다.
     pub fn edit_all(&mut self, text: &str) {
         self.whole = Some(Sensitive::new(text.trim().to_owned()));

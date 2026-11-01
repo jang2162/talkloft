@@ -7,6 +7,7 @@ pub mod key_capture;
 pub mod pill;
 pub mod ports;
 pub mod preview;
+pub mod preview_panel;
 pub mod secure_input;
 pub mod tray;
 pub mod watch;
@@ -40,6 +41,7 @@ use hotkeys::Hotkeys;
 use pill::Pill;
 use ports::{EngineStt, PlatformOutput, SystemRecorder, TauriUi};
 use preview::LevelPreview;
+use preview_panel::PreviewPanel;
 use secure_input::SecureInput;
 use tray::Tray;
 
@@ -80,6 +82,7 @@ pub struct Services {
     pub secure_input: Arc<SecureInput>,
     pub stt: Arc<EngineStt>,
     pub pill: Arc<Pill>,
+    pub preview_panel: Arc<PreviewPanel>,
     pub onboarding: OnboardingStore,
     pub key_capture: key_capture::KeyCapture,
     pub preview: Mutex<Option<LevelPreview>>,
@@ -185,6 +188,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
     let platform = Platform::current();
 
     let pill = Pill::create(app)?;
+    let preview_panel = PreviewPanel::create(app)?;
     let (commands, receiver) = std::sync::mpsc::channel();
     let secure_input = SecureInput::new(app);
     let hotkeys = Hotkeys::new(platform, commands, Arc::clone(&secure_input));
@@ -196,6 +200,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
     let ui = Arc::new(TauriUi {
         app: app.clone(),
         pill: Arc::clone(&pill),
+        preview: Arc::clone(&preview_panel),
         last_levels: Mutex::new(None),
     });
     let dictation = Dictation::new(
@@ -241,6 +246,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
         secure_input,
         stt,
         pill,
+        preview_panel,
         onboarding,
         key_capture: key_capture::KeyCapture::default(),
         preview: Mutex::new(None),

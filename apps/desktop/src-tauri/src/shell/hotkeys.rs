@@ -136,6 +136,7 @@ impl Hotkeys {
     /// 감시가 꺼져 있으면 켜고 `bindings` 를 등록한다. 이미 돌고 있으면 등록에 실패한 단축키만 다시 시도한다
     /// (화면의 「다시 시도」).
     pub fn ensure_started(&self, bindings: Vec<RegisteredHotkey>) {
+        let bindings = with_preview(bindings);
         let mut inner = self.lock();
         if inner.service.is_some() {
             inner.offer(bindings);
@@ -165,6 +166,7 @@ impl Hotkeys {
     /// 설정을 다시 읽은 뒤. 목록이 같으면 아무것도 하지 않고, 녹음·처리 중이면 끝난 뒤로 미룬다. 감시가 꺼져
     /// 있으면 다음 `ensure_started` 때 그때의 설정으로 등록한다.
     pub fn set_bindings(&self, bindings: Vec<RegisteredHotkey>) {
+        let bindings = with_preview(bindings);
         let mut inner = self.lock();
         if inner.service.is_none() {
             return;
@@ -185,6 +187,7 @@ impl Hotkeys {
 
     /// 기록이 끝났다. `configured`(지금 설정의 목록)를 등록한다. 녹음·처리 중이면 끝난 뒤에 한다.
     pub fn end_capture(&self, configured: Vec<RegisteredHotkey>) {
+        let configured = with_preview(configured);
         let mut inner = self.lock();
         if let Some(bindings) = inner.sync.end_capture(configured) {
             inner.apply(bindings);
@@ -280,7 +283,26 @@ pub fn action_name(action: &HotkeyAction) -> String {
         HotkeyAction::FixLast => "fix_last".into(),
         HotkeyAction::EditSelection => "edit_selection".into(),
         HotkeyAction::Profile(id) => format!("profile:{id}"),
+        HotkeyAction::Preview => "preview".into(),
     }
+}
+
+/// 설정의 단축키 목록에 녹음 중 `Tab`(이번 발화만 미리보기, D-51)을 더한다. 설정 칸이 없는 고정 키이고 `cancel` 처럼
+/// 녹음·처리 중에만 등록된다(platform `HotkeyAction::only_while_busy`). 사용자가 `cancel` 을 `tab` 으로 두었으면 둘이
+/// 겹쳐 뒤의 것(이것)의 등록이 거절된다 — 그때 `Tab` 은 취소다.
+pub fn with_preview(mut bindings: Vec<RegisteredHotkey>) -> Vec<RegisteredHotkey> {
+    bindings.push(RegisteredHotkey {
+        action: HotkeyAction::Preview,
+        keys: talkloft_config::PREVIEW_KEYS.to_owned(),
+        mode: talkloft_config::HotkeyMode::Hybrid,
+        origin: talkloft_config::HotkeyOrigin {
+            file: talkloft_config::FileKind::Config,
+            path: talkloft_config::KeyPath::root()
+                .key("hotkeys")
+                .key("preview"),
+        },
+    });
+    bindings
 }
 
 fn failures(reports: &[RegistrationReport]) -> Vec<HotkeyFailure> {

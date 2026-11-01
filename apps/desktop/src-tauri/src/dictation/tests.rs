@@ -2729,6 +2729,8 @@ async fn preview_profile_shows_segments_and_inserts_the_edited_text() {
         })
         .unwrap();
     assert_eq!(view.text, "GitHub에 코드를 올렸어. 봐 줘.");
+    // 고치는 시간은 지연(`latency_ms`)에 넣지 않고 `preview_ms` 로 따로 남는다(floating-ui.md 「지연 기준」).
+    tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(
         rig.dictation.preview_submit(false, None),
         Ok(PreviewSubmit::Inserting)
@@ -2745,8 +2747,16 @@ async fn preview_profile_shows_segments_and_inserts_the_edited_text() {
     let row = rig.row(&done.id);
     assert_eq!(row.fields.output_mode, Some(OutputMode::Preview));
     assert_eq!(row.fields.preview_edit_count, Some(1));
-    assert!(row.fields.preview_ms.is_some());
-    assert!(row.fields.latency_ms.is_some());
+    assert!(
+        row.fields.preview_ms.unwrap() >= 300,
+        "{:?}",
+        row.fields.preview_ms
+    );
+    assert!(
+        row.fields.latency_ms.unwrap() < 300,
+        "{:?}",
+        row.fields.latency_ms
+    );
     // `final_text` 는 패널에 띄운 정리 결과, 고친 것은 수정 로그(D-52 질문 3).
     assert_eq!(final_text(&row).as_deref(), Some(CLEANED));
     let corrections = rig.corrections(&done.id);
@@ -2978,4 +2988,39 @@ async fn deleting_everything_and_entering_inserts_nothing() {
     assert_eq!(done.status, UtteranceStatus::Cancelled);
     assert!(rig.output.pasted_texts().is_empty());
     assert!(rig.corrections(&done.id).is_empty());
+}
+
+/// 앞 발화의 패널을 기다리던 뒤 발화가 그 사이 취소되면 패널을 띄우지 않고 결과도 남기지 않는다(패널 전 취소).
+#[tokio::test]
+async fn an_utterance_cancelled_while_waiting_for_the_panel_is_not_shown() {
+    let rig = preview_rig("preview", vec![slack()]);
+    rig.llm.set(FakeLlm::new(
+        "anthropic-fast",
+        vec![LlmStep {
+            delay: Duration::from_millis(100),
+            result: Ok(CLEANED),
+        }],
+    ));
+    let first = rig.speak();
+    let second = rig.speak();
+    rig.wait_preview().await;
+    // 뒤 발화도 정리를 마치고 패널 차례를 기다린다.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    rig.dictation
+        .handle(&command(HotkeyAction::Cancel, CommandKind::Trigger));
+    let (first, second) = (first.await.unwrap(), second.await.unwrap());
+    let opened: Vec<_> = rig
+        .ui
+        .previews
+        .lock()
+        .unwrap()
+        .iter()
+        .flatten()
+        .copied()
+        .collect();
+    assert_eq!(opened, vec![first.id]);
+    // 앞 발화는 패널에서 취소된 것이라 결과를 남기고(D-52), 뒤 발화는 남기지 않는다.
+    assert_eq!(final_text(&rig.row(&first.id)).as_deref(), Some(CLEANED));
+    assert_eq!(second.status, UtteranceStatus::Cancelled);
+    assert_eq!(final_text(&rig.row(&second.id)), None);
 }

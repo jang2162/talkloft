@@ -371,6 +371,18 @@ function ProfileEditor({
 
       <h3>출력</h3>
       <div className="form">
+        <Row label="입력 방식">
+          <select
+            aria-label="입력 방식"
+            value={profile.output_mode}
+            onChange={(e) => run("output_mode", { kind: "set_output_mode", id, value: e.target.value })}
+          >
+            <option value="auto">바로 입력</option>
+            <option value="preview">항상 미리보기</option>
+            <option value="preview_on_change">바뀌었을 때만 미리보기</option>
+          </select>
+          <SaveNote result={resultOf("output_mode")} />
+        </Row>
         <Row label="붙여넣은 뒤 Enter">
           <label className="check">
             <input

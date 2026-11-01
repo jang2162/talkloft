@@ -923,7 +923,9 @@ export type ProfileEdit =
 /**  비우면 키를 지운다. */
 { kind: "set_instructions"; id: string; text: string } | 
 /**  `None` 이면 지운다(앱 기본값 4). */
-{ kind: "set_skip_llm_max_words"; id: string; words: number | null } | { kind: "set_press_enter"; id: string; on: boolean } | 
+{ kind: "set_skip_llm_max_words"; id: string; words: number | null } | 
+/**  `auto`·`preview`·`preview_on_change`. */
+{ kind: "set_output_mode"; id: string; value: string } | { kind: "set_press_enter"; id: string; on: boolean } | 
 /**  `clipboard`·`paste`. */
 { kind: "set_on_focus_change"; id: string; value: string } | 
 /**  `None` 이면 「기본(Cmd+V)」: 키를 지운다. */
@@ -1004,6 +1006,8 @@ export type ProfileView = {
 	instructions: string | null,
 	skip_llm_max_words: number,
 	skip_llm_max_words_stored: boolean,
+	/**  입력 방식 `output.mode`: `auto`·`preview`·`preview_on_change`(floating-ui.md 「입력 방식」, D-51). */
+	output_mode: string,
 	press_enter: boolean,
 	/**  `clipboard`·`paste`. */
 	on_focus_change: string,

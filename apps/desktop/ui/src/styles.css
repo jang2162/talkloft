@@ -66,7 +66,8 @@ body.settings-window {
   background: var(--bg);
 }
 
-body.pill-window {
+body.pill-window,
+body.preview-window {
   background: transparent;
   overflow: hidden;
   user-select: none;
@@ -1293,4 +1294,179 @@ button.profile-pick {
   gap: 2px;
   padding: 10px 0;
   border-bottom: 1px solid var(--line);
+}
+
+/* --- 미리보기 패널 ---------------------------------------------------------------------------
+ * 창(src-tauri `shell::preview_panel` 의 WIDTH×HEIGHT, 560×360)을 가득 채운다. 조각이 많으면 목록만 스크롤한다.
+ */
+
+.preview {
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--pill-bg);
+  color: var(--pill-fg);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow: hidden;
+  outline: none;
+}
+
+.preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.preview-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+.preview-head-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-info {
+  border: none;
+  background: none;
+  color: var(--pill-muted);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.preview-info[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.preview-summary {
+  margin: 0;
+  padding: 6px 12px 6px 28px;
+  border-bottom: 1px solid var(--line);
+  color: var(--pill-muted);
+  font-size: 12px;
+}
+
+.preview-segments {
+  flex: 1;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.preview-segment {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 5px 12px;
+  cursor: text;
+}
+
+.preview-segment.selected {
+  background: var(--accent-soft);
+}
+
+.preview-segment.deleted .preview-text {
+  text-decoration: line-through;
+  color: var(--pill-muted);
+}
+
+.preview-index {
+  flex: none;
+  min-width: 1.4em;
+  color: var(--pill-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.preview-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.preview-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.preview-original {
+  color: var(--pill-muted);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.preview-marks {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.preview-mark {
+  color: var(--warn);
+}
+
+.preview-op {
+  color: var(--info);
+}
+
+.preview-editor {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 2px 6px;
+  resize: none;
+}
+
+.preview-editor-all {
+  min-height: 160px;
+}
+
+.preview-ask {
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--warn-soft);
+}
+
+.preview-ask p {
+  margin: 0 0 6px;
+}
+
+.preview-ask-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.preview-error {
+  margin: 0;
+  padding: 4px 12px;
+  color: var(--error);
+}
+
+.preview-keys {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 12px;
+  border-top: 1px solid var(--line);
+  color: var(--pill-muted);
+  font-size: 11px;
 }

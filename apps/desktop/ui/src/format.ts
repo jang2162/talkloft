@@ -174,6 +174,10 @@ export function commandErrorText(error: CommandError): string {
       return `진단 정보에 넣을 것을 모으지 못했어요: ${error.detail}`;
     case "file_write":
       return `파일을 쓰지 못했어요: ${error.detail}`;
+    case "preview_closed":
+      return "미리보기가 이미 닫혔어요";
+    case "preview_segment":
+      return "그 문장이 없어요";
     case "internal":
       return "앱 안에서 오류가 났어요. 문제 해결의 진단 정보로 알려 주세요";
   }

@@ -83,9 +83,10 @@ pub struct HotkeyRouter<R: KeyRegistrar> {
     registrar: R,
     platform: Platform,
     entries: HashMap<R::Id, Entry>,
-    /// 등록할 `cancel` 단축키. 바쁠 때만 `cancel_ids`로 올라가 있다.
+    /// 녹음·처리 중에만 등록할 단축키(`cancel`, 미리보기 `Tab`, [`HotkeyAction::only_while_busy`]). 바쁠 때만
+    /// `busy_ids`로 올라가 있다.
     cancel: Vec<(RegisteredHotkey, Hotkey)>,
-    cancel_ids: Vec<R::Id>,
+    busy_ids: Vec<(R::Id, HotkeyAction)>,
     busy: bool,
     /// 지금 녹음을 시작한 녹음 단축키.
     owner: Option<R::Id>,
@@ -107,7 +108,7 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
             platform,
             entries: HashMap::new(),
             cancel: Vec::new(),
-            cancel_ids: Vec::new(),
+            busy_ids: Vec::new(),
             busy: false,
             owner: None,
             last: None,
@@ -126,7 +127,7 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
     /// 회복하는 길). 바뀌거나 빠진 단축키만 내리고 새로 등록한다 — 그 단축키로 시작한 녹음은 이 단축키로 끝낼 수 없게 되므로, 앱은 녹음 중
     /// 바뀐 목록을 녹음이 끝난 뒤로 미룬다.
     ///
-    /// `cancel`은 녹음·처리 중에만 가로채므로(hotkeys-profiles.md 「전역 단축키 목록」) 여기서는
+    /// `cancel`(과 미리보기 `Tab`)은 녹음·처리 중에만 가로채므로(hotkeys-profiles.md 「전역 단축키 목록」) 여기서는
     /// 표기만 확인하고, [`set_busy`](Self::set_busy)가 켜질 때 등록한다.
     pub fn set_bindings(&mut self, bindings: Vec<RegisteredHotkey>) -> Vec<RegistrationReport> {
         if let Some((last, reports)) = &self.last {
@@ -145,7 +146,7 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
         let mut kept = vec![false; bindings.len()];
         for (i, (binding, hotkey)) in bindings.iter().zip(&parsed).enumerate() {
             let Ok(hotkey) = hotkey else { continue };
-            if binding.action == HotkeyAction::Cancel {
+            if binding.action.only_while_busy() {
                 continue;
             }
             let same = previous.iter().find_map(|(id, e)| {
@@ -161,7 +162,7 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
         for (id, _) in previous.drain() {
             self.registrar.unregister(id);
         }
-        for id in self.cancel_ids.drain(..) {
+        for (id, _) in self.busy_ids.drain(..) {
             self.registrar.unregister(id);
         }
         self.cancel.clear();
@@ -191,10 +192,10 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
                 });
                 continue;
             }
-            if binding.action == HotkeyAction::Cancel {
+            if binding.action.only_while_busy() {
                 self.cancel.push((binding.clone(), hotkey));
                 let result = if self.busy {
-                    self.register_cancel(hotkey)
+                    self.register_cancel(hotkey, &binding.action)
                 } else {
                     Ok(())
                 };
@@ -233,25 +234,29 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
         reports
     }
 
-    fn register_cancel(&mut self, hotkey: Hotkey) -> Result<(), RegisterError> {
+    fn register_cancel(
+        &mut self,
+        hotkey: Hotkey,
+        action: &HotkeyAction,
+    ) -> Result<(), RegisterError> {
         let id = self
             .registrar
             .register(hotkey)
             .map_err(RegisterError::Backend)?;
-        self.cancel_ids.push(id);
+        self.busy_ids.push((id, action.clone()));
         Ok(())
     }
 
-    /// 녹음·처리 중인지 알린다. 켜면 `cancel`을 등록하고 끄면 내린다.
+    /// 녹음·처리 중인지 알린다. 켜면 `cancel`(과 미리보기 `Tab`)을 등록하고 끄면 내린다.
     ///
-    /// 돌려주는 것은 이번에 등록을 시도한 `cancel`의 결과다. 상태가 그대로면 비어 있다.
+    /// 돌려주는 것은 이번에 등록을 시도한 그 단축키들의 결과다. 상태가 그대로면 비어 있다.
     pub fn set_busy(&mut self, busy: bool) -> Vec<RegistrationReport> {
         if self.busy == busy {
             return Vec::new();
         }
         self.busy = busy;
         if !busy {
-            for id in self.cancel_ids.drain(..) {
+            for (id, _) in self.busy_ids.drain(..) {
                 self.registrar.unregister(id);
             }
             return Vec::new();
@@ -260,7 +265,7 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
         cancel
             .into_iter()
             .map(|(binding, hotkey)| RegistrationReport {
-                result: self.register_cancel(hotkey),
+                result: self.register_cancel(hotkey, &binding.action),
                 hotkey: binding,
             })
             .collect()
@@ -281,9 +286,9 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
     /// 녹음은 한 번에 하나다. 한 녹음 단축키가 시작한 녹음이 끝나기 전에는 다른 녹음 단축키의
     /// 눌림을 무시한다.
     pub fn on_key(&mut self, id: R::Id, edge: KeyEdge, at: Instant) -> Option<HotkeyCommand> {
-        if self.cancel_ids.contains(&id) {
-            return (edge == KeyEdge::Pressed).then_some(HotkeyCommand {
-                action: HotkeyAction::Cancel,
+        if let Some((_, action)) = self.busy_ids.iter().find(|(busy, _)| *busy == id) {
+            return (edge == KeyEdge::Pressed).then(|| HotkeyCommand {
+                action: action.clone(),
                 kind: CommandKind::Trigger,
                 at,
                 held: false,
@@ -330,22 +335,21 @@ impl<R: KeyRegistrar> HotkeyRouter<R> {
     /// 등록기 밖에서 받은 눌림·뗌(Secure Input 대체 등록 등)을 같은 상태 기계에 넣는다.
     ///
     /// `action`의 단축키가 등록돼 있는 것처럼 [`on_key`](Self::on_key)와 똑같이 처리한다. 그래서 같은 단축키가
-    /// 등록기와 대체 경로 양쪽에서 들어와도 녹음 상태는 하나다. `cancel`은 녹음·처리 중에만 낸다.
+    /// 등록기와 대체 경로 양쪽에서 들어와도 녹음 상태는 하나다. `cancel`·미리보기 `Tab`은 녹음·처리 중에만 낸다.
     pub fn on_action(
         &mut self,
         action: &HotkeyAction,
         edge: KeyEdge,
         at: Instant,
     ) -> Option<HotkeyCommand> {
-        if *action == HotkeyAction::Cancel {
-            return (self.busy && !self.cancel.is_empty() && edge == KeyEdge::Pressed).then_some(
-                HotkeyCommand {
-                    action: HotkeyAction::Cancel,
-                    kind: CommandKind::Trigger,
-                    at,
-                    held: false,
-                },
-            );
+        if action.only_while_busy() {
+            let bound = self.cancel.iter().any(|(b, _)| b.action == *action);
+            return (self.busy && bound && edge == KeyEdge::Pressed).then(|| HotkeyCommand {
+                action: action.clone(),
+                kind: CommandKind::Trigger,
+                at,
+                held: false,
+            });
         }
         let id = self
             .entries
@@ -487,6 +491,36 @@ mod tests {
         assert!(!r.registrar().live.values().any(|h| *h == escape));
         // 내린 뒤 늦게 도착한 이벤트는 버린다.
         assert_eq!(r.on_key(id, Pressed, now).strip(), None);
+    }
+
+    /// 녹음 중 `Tab`(이번 발화만 미리보기, D-51)도 `cancel`처럼 바쁠 때만 등록하고 그 동작을 낸다.
+    #[test]
+    fn preview_tab_is_registered_only_while_busy() {
+        let mut r = router();
+        let mut bindings = defaults();
+        bindings.push(binding(HotkeyAction::Preview, "tab", HotkeyMode::Hybrid));
+        let reports = r.set_bindings(bindings);
+        assert!(reports.iter().all(|rep| rep.result.is_ok()), "{reports:?}");
+        let tab = hk(Modifiers::empty(), Key::Tab);
+        assert!(!r.registrar().live.values().any(|h| *h == tab));
+
+        r.set_busy(true);
+        let id = r.registrar().id_of(tab);
+        let now = Instant::now();
+        assert_eq!(
+            r.on_key(id, Pressed, now).strip(),
+            cmd(HotkeyAction::Preview, CommandKind::Trigger)
+        );
+        assert_eq!(
+            r.on_action(&HotkeyAction::Preview, Pressed, now).strip(),
+            cmd(HotkeyAction::Preview, CommandKind::Trigger)
+        );
+        r.set_busy(false);
+        assert!(!r.registrar().live.values().any(|h| *h == tab));
+        assert_eq!(
+            r.on_action(&HotkeyAction::Preview, Pressed, now).strip(),
+            None
+        );
     }
 
     #[test]

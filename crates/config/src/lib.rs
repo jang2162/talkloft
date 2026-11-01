@@ -31,7 +31,9 @@ pub use apps::AppSet;
 pub use config_file::Config;
 pub use diagnostic::{Diagnostic, Diagnostics, KeyPath, Location, Segment, Severity};
 pub use dictionary::{Dictionary, Replacement};
-pub use hotkey::{HotkeyAction, HotkeyBinding, HotkeyMode, HotkeyOrigin, RegisteredHotkey};
+pub use hotkey::{
+    HotkeyAction, HotkeyBinding, HotkeyMode, HotkeyOrigin, PREVIEW_KEYS, RegisteredHotkey,
+};
 pub use load::{
     ConfigSet, Loaded, RULES_FILE, Sources, parse_config, parse_dictionary, parse_examples,
     parse_profiles, parse_styles,

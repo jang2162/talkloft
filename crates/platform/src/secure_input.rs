@@ -228,7 +228,8 @@ impl<R: FallbackRegistrar> SecureInputFallback<R> {
     }
 
     /// Shadow the Cancel binding only while a recording and sustained Secure Input overlap,
-    /// mirroring when the cancel hotkey itself is registered.
+    /// mirroring when the cancel hotkey itself is registered. talkloft: the preview `Tab`
+    /// ([`HotkeyAction::only_while_busy`]) follows the same rule.
     pub fn set_cancel_requested(&mut self, requested: bool) {
         self.cancel_requested = requested;
         if self.sustained {
@@ -274,7 +275,7 @@ impl<R: FallbackRegistrar> SecureInputFallback<R> {
         let mut wanted: Vec<(ShadowBinding, bool)> = Vec::new();
         if self.sustained {
             for binding in &self.bindings {
-                if binding.action == HotkeyAction::Cancel && !self.cancel_requested {
+                if binding.action.only_while_busy() && !self.cancel_requested {
                     continue;
                 }
                 match plan_fallback_binding(binding, self.platform) {
@@ -998,6 +999,18 @@ mod tests {
         assert!(actions(&fallback.registrar().live).contains(&HotkeyAction::Cancel));
         fallback.set_cancel_requested(false);
         assert!(!actions(&fallback.registrar().live).contains(&HotkeyAction::Cancel));
+    }
+
+    #[test]
+    fn preview_tab_is_shadowed_only_while_requested() {
+        let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
+        let mut list = bindings();
+        list.push(binding(HotkeyAction::Preview, "tab"));
+        fallback.set_bindings(list);
+        fallback.set_sustained(true);
+        assert!(!actions(&fallback.registrar().live).contains(&HotkeyAction::Preview));
+        fallback.set_cancel_requested(true);
+        assert!(actions(&fallback.registrar().live).contains(&HotkeyAction::Preview));
     }
 
     #[test]

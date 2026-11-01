@@ -1,7 +1,7 @@
 //! macOS: `NSWorkspace.frontmostApplication`의 번들 ID·프로세스 ID와 접근성 API 창 제목.
 
 use core_foundation::string::CFString;
-use objc2_app_kit::NSWorkspace;
+use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace};
 
 use super::{FocusError, FocusedApp, WindowTitle};
 use crate::ax;
@@ -50,4 +50,16 @@ fn focused_window_title(pid: i32) -> Option<WindowTitle> {
     let title = ax::copy_attribute(&window, "AXTitle")?.downcast_into::<CFString>()?;
     let title = title.to_string();
     (!title.is_empty()).then(|| WindowTitle::new(title))
+}
+
+/// `NSRunningApplication.activateWithOptions`. 앱이 끝났거나 활성화를 거절하면 오류.
+pub(super) fn activate(pid: u32) -> Result<(), FocusError> {
+    let pid = i32::try_from(pid).map_err(|_| FocusError::NoForegroundApp)?;
+    let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .ok_or(FocusError::NoForegroundApp)?;
+    if app.activateWithOptions(NSApplicationActivationOptions::empty()) {
+        Ok(())
+    } else {
+        Err(FocusError::Os("activation refused".into()))
+    }
 }

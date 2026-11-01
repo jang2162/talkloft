@@ -85,6 +85,27 @@ pub trait FocusProbe {
     }
 }
 
+/// `target`(녹음을 시작한 앱)을 앞으로 가져온다. 미리보기 중 사용자가 다른 앱으로 간 뒤 「원래 앱에 넣기」를 골랐을 때만
+/// 쓴다(floating-ui.md 「포커스 처리」 끝 문단). 요청만 보내고 기다리지 않는다 — 앞에 왔는지는 붙여넣기 직전의 같은 앱
+/// 확인(D-11)이 다시 본다. macOS 14 부터는 앞의 앱이 양보하지 않으면 활성화가 무시될 수 있고, 그러면 클립보드에만 남는다.
+///
+/// Windows 는 Windows 지원 단계(D-40)에서 만든다. 지금은
+/// [`FocusError::Unsupported`].
+pub fn activate(target: &FocusedApp) -> Result<(), FocusError> {
+    let Some(pid) = target.pid else {
+        return Err(FocusError::NoForegroundApp);
+    };
+    #[cfg(target_os = "macos")]
+    {
+        macos::activate(pid)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pid;
+        Err(FocusError::Unsupported)
+    }
+}
+
 /// OS에서 실제로 읽는다. 읽기만 하고 화면·포커스를 바꾸지 않는다.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemFocus;

@@ -20,7 +20,7 @@ pub mod secure_input;
 
 pub use apps::{installed_apps, InstalledApp};
 pub use caret::{place_near_caret, Caret, CaretProbe, Screen, ScreenRect, SystemCaret};
-pub use focus::{FocusError, FocusProbe, FocusedApp, SystemFocus, WindowTitle};
+pub use focus::{activate, FocusError, FocusProbe, FocusedApp, SystemFocus, WindowTitle};
 pub use hotkey::{
     capture_keys, Captured, CommandKind, HotkeyCommand, HotkeyError, HotkeyService, KeyEdge,
     RegisterError, RegistrationReport,

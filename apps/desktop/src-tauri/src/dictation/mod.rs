@@ -190,8 +190,13 @@ pub struct Dictation {
     ctx: Context,
     ports: Ports,
     state: Mutex<State>,
-    /// 미리보기 패널은 한 번에 하나다. 두 발화가 함께 미리보기로 가면 뒤 것은 앞 패널이 닫힐 때까지 기다린다.
-    preview_slot: tokio::sync::Mutex<()>,
+    /// 미리보기 패널의 차례. 패널은 쓰기로 쥐어 한 번에 하나이고(두 발화가 함께 미리보기로 가면 뒤 것은 앞 패널이 닫힐
+    /// 때까지 기다린다), 다른 입력(다른 발화·`retry_last`·`paste_last`)은 읽기로 쥐어 패널이 열린 동안 기다린다 — 패널은
+    /// 비활성 키 패널이라 대상 앱이 앞에 남아 같은 앱 확인을 지나고, 붙여넣기 키는 키 윈도인 패널로 간다. 패널의
+    /// 발화는 자기 입력을 마칠 때까지 쥔다. 공정 잠금이라 기다린 차례대로 간다.
+    panel_gate: Arc<tokio::sync::RwLock<()>>,
+    /// 패널을 띄웠던 발화의 기록을 마쳤다(앱 종료가 기다린다, [`Dictation::close_preview_on_exit`]).
+    preview_recorded: tokio::sync::Notify,
 }
 
 #[derive(Default)]
@@ -205,10 +210,17 @@ struct State {
     retry_in_flight: Option<UtteranceId>,
     /// 녹음 중에 끝난 앞 발화의 알림(오래된 것부터). 그 녹음의 처리가 끝나면 보인다([`Dictation::settle`]).
     carried: Vec<Notice>,
-    /// 처리 중인 발화의 「이번만 미리보기」(`Tab`) 표시. 처리 중에 눌러도 붙는다.
-    this_time: HashMap<UtteranceId, Arc<AtomicBool>>,
-    /// 열려 있는 미리보기 패널.
+    /// 열려 있는 미리보기 패널. 그 발화는 `processing` 에 남지만 바쁨(`cancel`·`Tab` 등록)에 넣지 않고 전역 `cancel`
+    /// 도 끊지 않는다 — 패널의 `Esc` 가 그 발화의 취소다.
     preview: Option<OpenPreview>,
+}
+
+impl State {
+    /// 열린 미리보기 패널의 발화 말고 처리 중인 발화가 있다(바쁨, `cancel`·`Tab` 등록).
+    fn processing_besides_panel(&self) -> bool {
+        let panel = self.preview.as_ref().map(|p| p.id);
+        self.processing.keys().any(|id| Some(*id) != panel)
+    }
 }
 
 /// 녹음 중인 발화.
@@ -416,7 +428,7 @@ struct Job {
     record_style: Option<RecordStyle>,
     /// `retry_last` 의 다시 처리다. LLM 발화 예산을 누른 때가 아니라 다시 전사가 끝난 때부터 잰다([`Dictation::process`]).
     retry: bool,
-    /// 녹음·처리 중에 `Tab` 을 눌렀다(이번 발화만 미리보기, floating-ui.md 「입력 방식」).
+    /// 녹음 중에 `Tab` 을 눌렀다(이번 발화만 미리보기, floating-ui.md 「입력 방식」).
     this_time: Arc<AtomicBool>,
 }
 
@@ -434,7 +446,8 @@ impl Dictation {
             ctx,
             ports,
             state: Mutex::new(State::default()),
-            preview_slot: tokio::sync::Mutex::new(()),
+            panel_gate: Arc::new(tokio::sync::RwLock::new(())),
+            preview_recorded: tokio::sync::Notify::new(),
         })
     }
 
@@ -603,11 +616,7 @@ impl Dictation {
                 profile: job.choice.as_ref().map(|c| (c.id.clone(), c.source)),
             });
         }
-        {
-            let mut state = self.lock();
-            state.processing.insert(job.id, job.cancel.clone());
-            state.this_time.insert(job.id, Arc::clone(&job.this_time));
-        }
+        self.lock().processing.insert(job.id, job.cancel.clone());
         self.spawn_processing(session, job, released_at)
     }
 
@@ -733,7 +742,6 @@ impl Dictation {
         {
             let mut state = self.lock();
             state.processing.insert(job.id, job.cancel.clone());
-            state.this_time.insert(job.id, Arc::clone(&job.this_time));
             state.retry_in_flight = Some(job.id);
         }
         self.ports.hotkeys.set_busy(true);
@@ -741,11 +749,18 @@ impl Dictation {
     }
 
     /// 취소 단축키: 녹음 중이면 녹음을 버리고, 처리 중인 발화는 입력하지 않는다. 기록에는 `cancelled` 로 남는다.
+    /// 열린 미리보기 패널의 발화는 끊지 않는다 — 그 발화의 취소는 패널의 `Esc` 다.
     fn cancel(self: &Arc<Self>) {
         let (active, processing) = {
             let mut state = self.lock();
             let active = state.recording.take();
-            let processing: Vec<CancelToken> = state.processing.values().cloned().collect();
+            let panel = state.preview.as_ref().map(|p| p.id);
+            let processing: Vec<CancelToken> = state
+                .processing
+                .iter()
+                .filter(|(id, _)| Some(**id) != panel)
+                .map(|(_, token)| token.clone())
+                .collect();
             (active, processing)
         };
         for token in processing {
@@ -812,11 +827,12 @@ impl Dictation {
                             draft,
                             enter,
                             started_in,
+                            turn,
                         } => {
                             options.paste.press_enter |= enter;
                             let inserted = draft.text().expose().clone();
                             edited = Some(draft);
-                            Some((inserted, started_in))
+                            Some((inserted, started_in, Some(turn)))
                         }
                         Previewed::Cancelled { draft } => {
                             edited = draft;
@@ -824,22 +840,22 @@ impl Dictation {
                         }
                     }
                 } else {
-                    Some((text, job.focus.clone()))
+                    Some((text, job.focus.clone(), None))
                 };
                 match target {
                     None => (UtteranceStatus::Cancelled, None),
-                    Some((text, started_in)) => {
-                        let delivery = self
-                            .deliver(text, started_in, options, job.cancel.clone())
+                    Some((text, started_in, turn)) => {
+                        let (delivery, waited) = self
+                            .deliver(text, started_in, options, job.cancel.clone(), turn)
                             .await;
-                        // storage.md `latency_ms`: 키를 뗀 뒤 입력(붙여넣기 키, 또는 클립보드에 남김)까지. 미리보기면
-                        // 패널이 뜰 때까지라 `run_preview` 가 이미 채웠다.
+                        // storage.md `latency_ms`: 키를 뗀 뒤 입력(붙여넣기 키, 또는 클립보드에 남김)까지. 열린 미리보기
+                        // 패널이 닫히기를 기다린 시간(남의 편집 시간)은 뺀다. 미리보기면 패널이 뜰 때까지라
+                        // `run_preview` 가 이미 채웠다.
                         if mode == OutputMode::Auto
                             && matches!(delivery, Delivery::Pasted(_) | Delivery::ClipboardOnly(_))
                         {
-                            let latency = latency_from.elapsed();
                             trace.latency_ms =
-                                Some(u64::try_from(latency.as_millis()).unwrap_or(u64::MAX));
+                                Some(millis(latency_from.elapsed().saturating_sub(waited)));
                         }
                         delivered_status(delivery).await
                     }
@@ -858,6 +874,9 @@ impl Dictation {
             }
             Err(error) => tracing::warn!(utterance = %id, %error, "trace not recorded"),
         }
+        if trace.preview.is_some() {
+            self.preview_recorded.notify_waiters();
+        }
         tracing::info!(utterance = %id, status = status.as_str(), latency_ms = trace.latency_ms, "dictation finished");
         self.ports.ui.finished(DictationFinished {
             utterance_id: id.to_string(),
@@ -872,10 +891,13 @@ impl Dictation {
     }
 
     /// 미리보기 패널을 띄우고 사용자의 결정을 기다린다(floating-ui.md 「미리보기 패널」). 지연(`latency_ms`)은 키를 뗀 뒤
-    /// 패널이 뜰 때까지, 편집 시간은 `preview_ms` 로 따로 남긴다(「지연 기준」).
+    /// 패널이 뜰 때까지(앞 패널이 닫히기를 기다린 시간은 뺀다), 편집 시간은 `preview_ms` 로 따로 남긴다(「지연 기준」).
+    /// 패널이 떴으면 취소·입력 실패여도 `latency_ms` 를 남긴다(storage.md).
     ///
     /// 패널이 떠 있는 동안은 녹음·처리 중이 아니므로 `cancel`·`Tab` 단축키를 내린다(다른 처리가 남았으면 그대로 둔다) —
     /// 사용자가 다른 앱으로 가도 그 앱에서 Esc·Tab 이 막히지 않게. `Esc` 는 패널이 받는다.
+    ///
+    /// 입력으로 끝나면 패널의 차례(`turn`)를 쥔 채 돌려준다 — 그 입력을 마칠 때까지 다른 패널·입력이 끼어들지 않게.
     async fn run_preview(
         self: &Arc<Self>,
         job: &Job,
@@ -884,7 +906,12 @@ impl Dictation {
         latency_from: Instant,
         on_focus_change: talkloft_config::profiles::FocusChange,
     ) -> Previewed {
-        let _slot = self.preview_slot.lock().await;
+        let waiting = Instant::now();
+        let turn = tokio::select! {
+            turn = Arc::clone(&self.panel_gate).write_owned() => turn,
+            () = job.cancel.cancelled() => return Previewed::Cancelled { draft: None },
+        };
+        let waited = waiting.elapsed();
         if job.cancel.is_cancelled() {
             return Previewed::Cancelled { draft: None };
         }
@@ -907,7 +934,7 @@ impl Dictation {
                 decision: Some(decide),
             });
             let recording = state.recording.is_some();
-            (!recording && state.processing.len() <= 1, recording)
+            (!recording && !state.processing_besides_panel(), recording)
         };
         if release {
             self.ports.hotkeys.set_busy(false);
@@ -915,8 +942,7 @@ impl Dictation {
         if !recording {
             self.ports.ui.pill(PillState::Hidden);
         }
-        trace.latency_ms =
-            Some(u64::try_from(latency_from.elapsed().as_millis()).unwrap_or(u64::MAX));
+        trace.latency_ms = Some(millis(latency_from.elapsed().saturating_sub(waited)));
         self.ports.ui.preview(Some(job.id));
         tracing::info!(utterance = %job.id, latency_ms = trace.latency_ms, "preview opened");
         let opened_at = Instant::now();
@@ -959,6 +985,7 @@ impl Dictation {
                     draft,
                     enter,
                     started_in,
+                    turn,
                 }
             }
             _ => Previewed::Cancelled { draft: Some(draft) },
@@ -1009,18 +1036,39 @@ impl Dictation {
         }
     }
 
-    /// 녹음·처리 중 `Tab`: 녹음 중인 발화, 없으면 처리 중인 발화를 이번만 미리보기로 바꾼다.
+    /// 녹음 중 `Tab`: 녹음 중인 발화를 이번만 미리보기로 바꾼다(floating-ui.md 「입력 방식」). 녹음 중이 아니면(처리
+    /// 중에만 등록돼 있을 때) 무시한다 — 처리 중인 발화가 여럿이면 어느 것인지 정할 수 없다.
     fn preview_this_time(&self) {
-        let state = self.lock();
-        match &state.recording {
-            Some(active) => active.job.this_time.store(true, Ordering::SeqCst),
-            None => {
-                for flag in state.this_time.values() {
-                    flag.store(true, Ordering::SeqCst);
-                }
+        match &self.lock().recording {
+            Some(active) => {
+                active.job.this_time.store(true, Ordering::SeqCst);
+                tracing::info!(utterance = %active.job.id, "preview requested for this utterance");
             }
+            None => tracing::info!("preview key ignored while not recording"),
         }
-        tracing::info!("preview requested for this utterance");
+    }
+
+    /// 앱이 끝난다. 열린 미리보기 패널이 있으면 `Esc` 와 같이 취소하고(D-52: `cancelled` + 패널에 띄운 결과, 고쳤으면
+    /// 수정 행), 그 기록을 `limit` 까지 기다린다. 넘기면 기다리지 않고 끝낸다 — 종료를 막지 않는다.
+    pub async fn close_preview_on_exit(&self, limit: Duration) {
+        let recorded = self.preview_recorded.notified();
+        tokio::pin!(recorded);
+        // 결정을 보내기 전에 기다림을 걸어 둔다 — 기록이 먼저 끝나도 알림을 놓치지 않는다.
+        recorded.as_mut().enable();
+        let id = {
+            let mut state = self.lock();
+            let Some(open) = state.preview.as_mut() else {
+                return;
+            };
+            if let Some(decide) = open.decision.take() {
+                let _ = decide.send(Decision::Cancel);
+            }
+            open.id
+        };
+        tracing::info!(utterance = %id, "preview cancelled at exit");
+        if tokio::time::timeout(limit, recorded).await.is_err() {
+            tracing::warn!(utterance = %id, "preview not recorded before exit");
+        }
     }
 
     /// 열린 미리보기의 지금 상태(패널이 읽는다). 받아쓴 내용이라 로그에 남기지 않는다.
@@ -1155,17 +1203,43 @@ impl Dictation {
     }
 
     /// 입력한다. 붙여넣기는 메인 스레드 작업과 앞 붙여넣기의 정산을 기다리므로 블로킹 스레드에서.
+    ///
+    /// 미리보기 패널의 발화는 패널의 차례(`turn`)를 쥔 채 부른다. 다른 입력은 열린 패널이 닫힐 때까지 기다린다
+    /// ([`Dictation::panel_gate`]). 같은 앱 확인(규칙 7)은 기다린 뒤 입력할 때 한다. 기다리는 동안 취소되면 입력하지
+    /// 않는다. 패널을 기다린 시간을 함께 돌려준다.
     async fn deliver(
         &self,
         text: String,
         started_in: FocusedApp,
         options: InsertOptions,
         cancel: CancelToken,
-    ) -> Delivery {
+        turn: Option<tokio::sync::OwnedRwLockWriteGuard<()>>,
+    ) -> (Delivery, Duration) {
+        let mut waited = Duration::ZERO;
+        let other = match turn {
+            Some(_) => None,
+            None => match Arc::clone(&self.panel_gate).try_read_owned() {
+                Ok(other) => Some(other),
+                Err(_) => {
+                    tracing::info!("input waits for the preview panel to close");
+                    let waiting = Instant::now();
+                    let other = tokio::select! {
+                        other = Arc::clone(&self.panel_gate).read_owned() => other,
+                        () = cancel.cancelled() => return (Delivery::Cancelled, waiting.elapsed()),
+                    };
+                    waited = waiting.elapsed();
+                    Some(other)
+                }
+            },
+        };
         let output = Arc::clone(&self.ports.output);
-        tokio::task::spawn_blocking(move || output.insert(&text, &started_in, &options, cancel))
-            .await
-            .unwrap_or_else(|_| Delivery::Lost("insert task failed".into()))
+        let delivery = tokio::task::spawn_blocking(move || {
+            output.insert(&text, &started_in, &options, cancel)
+        })
+        .await
+        .unwrap_or_else(|_| Delivery::Lost("insert task failed".into()));
+        drop((turn, other));
+        (delivery, waited)
     }
 
     /// 처리 하나가 끝났다. 녹음도 다른 처리도 없으면 `cancel` 을 내리고 알약을 닫거나 알림을 띄운다.
@@ -1178,7 +1252,6 @@ impl Dictation {
         let (idle, mut show) = {
             let mut state = self.lock();
             state.processing.remove(&id);
-            state.this_time.remove(&id);
             if state.retry_in_flight == Some(id) {
                 state.retry_in_flight = None;
             }
@@ -1188,7 +1261,8 @@ impl Dictation {
                 }
                 (false, Vec::new())
             } else {
-                let idle = state.processing.is_empty();
+                // 열린 미리보기 패널의 발화는 바쁨에 넣지 않는다 — 패널이 떠 있는 동안 `cancel`·`Tab` 을 내린다.
+                let idle = !state.processing_besides_panel();
                 let own = notice.map(|notice| {
                     if is_clipboard(&notice) {
                         state.carried.retain(|n| !is_clipboard(n));
@@ -1257,9 +1331,10 @@ impl Dictation {
                 .and_then(Result::ok)
                 .unwrap_or_default();
             let options = insert_options(None, this.ctx.platform);
-            // 녹음이 아니라 취소 단축키가 걸리지 않는다(녹음·처리 중에만 가로챈다).
-            let delivery = this
-                .deliver(text.into_inner(), focus, options, CancelToken::new())
+            // 녹음이 아니라 취소 단축키가 걸리지 않는다(녹음·처리 중에만 가로챈다). 미리보기 패널이 열려 있으면 닫힐
+            // 때까지 기다리고, 그 뒤에도 누른 때의 앱이 앞에 있을 때만 붙여넣는다.
+            let (delivery, _) = this
+                .deliver(text.into_inner(), focus, options, CancelToken::new(), None)
                 .await;
             let (status, notice) = delivered_status(delivery).await;
             tracing::info!(utterance = %id, status = status.as_str(), "paste_last");
@@ -1309,9 +1384,15 @@ enum Previewed {
         /// `⌘Enter`.
         enter: bool,
         started_in: FocusedApp,
+        /// 패널의 차례. 입력을 마칠 때까지 쥔다.
+        turn: tokio::sync::OwnedRwLockWriteGuard<()>,
     },
-    /// `Esc`, 다 지우고 입력, 취소 단축키. 패널을 띄우기 전에 취소됐으면 `draft` 가 없다.
+    /// `Esc`, 다 지우고 입력, 앱 종료. 패널을 띄우기 전에 취소됐으면 `draft` 가 없다.
     Cancelled { draft: Option<PreviewDraft> },
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// 원래 앱을 앞으로 가져온 뒤 앞에 왔는지 볼 횟수와 간격(최대 0.5초).

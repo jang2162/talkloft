@@ -1,6 +1,6 @@
 # D-16 녹음 단축키와 프로필
 
-- 상태: 확정 (2026-10-09). [D-28](d-28-profiles-dictionary-stt-timeout.md)(기본 프로필이 없을 때)·[D-31](d-31-hotkeys-paste-behavior.md)(`retry_last` 연타)·[D-36](d-36-settings-recovery-export-typing-keys.md)(늘 등록되는 단축키는 입력 키를 받지 않음)에서 보완. Windows 기본 녹음 키 `right_alt`는 D-31로 대체됨
+- 상태: 확정 (2026-10-09). [D-28](d-28-profiles-dictionary-stt-timeout.md)(기본 프로필이 없을 때)·[D-31](d-31-hotkeys-paste-behavior.md)(`retry_last` 연타)·[D-36](d-36-settings-recovery-export-typing-keys.md)(늘 등록되는 단축키는 입력 키를 받지 않음)·[D-52](d-52-preview-cancel-keeps-result.md)(`paste_last`·`fix_last`가 미리보기에서 취소한 발화도 고름)에서 보완. Windows 기본 녹음 키 `right_alt`는 D-31로 대체됨
 - 설계: [docs/guides/design/hotkeys-profiles.md](../guides/design/hotkeys-profiles.md)
 
 ## 결정

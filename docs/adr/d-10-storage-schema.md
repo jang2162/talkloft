@@ -1,6 +1,6 @@
 # D-10 로컬 저장소 스키마
 
-- 상태: 확정 (2026-10-09), [D-17](d-17-playground.md)에서 보완 (2026-10-10). [D-27](d-27-settings-store.md)(설정 DB는 다른 파일), [D-29](d-29-llm-params-guard.md)(`llm_skipped_reason` `disabled`), [D-30](d-30-recording-pipeline.md)(`status` `empty`)에서 보완
+- 상태: 확정 (2026-10-09), [D-17](d-17-playground.md)에서 보완 (2026-10-10). [D-27](d-27-settings-store.md)(설정 DB는 다른 파일), [D-29](d-29-llm-params-guard.md)(`llm_skipped_reason` `disabled`), [D-30](d-30-recording-pipeline.md)(`status` `empty`)·[D-52](d-52-preview-cancel-keeps-result.md)(미리보기에서 취소한 발화의 `final_text`)에서 보완
 - 설계: [docs/guides/design/storage.md](../guides/design/storage.md)
 
 ## 결정

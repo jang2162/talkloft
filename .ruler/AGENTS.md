@@ -1,6 +1,6 @@
 # talkloft 작업 안내 (에이전트용)
 
-단축키를 누르고 말하면 한국어·영어 개발 용어가 섞인 발화를 정리해 지금 쓰는 앱에 입력하는 로컬 받아쓰기 앱이다. 구현 1단계를 마쳤고(2026-11-01, [마감 기록](docs/superpowers/reports/2026-11-01-phase1-close.md)), 다음은 [D-47](docs/adr/d-47-feature-first-roadmap.md)의 진행 순서대로 기능 작업이다. 순서 1(앱에서 LLM 정리)은 병합했고, 지금은 순서 2(앱별 프로필, [D-49](docs/adr/d-49-profile-editor.md))다. 1단계 작업과 완료 조건은 [구현 안내](docs/guides/implementation-guide.md)에 있다.
+단축키를 누르고 말하면 한국어·영어 개발 용어가 섞인 발화를 정리해 지금 쓰는 앱에 입력하는 로컬 받아쓰기 앱이다. 구현 1단계를 마쳤고(2026-11-01, [마감 기록](docs/superpowers/reports/2026-11-01-phase1-close.md)), 다음은 [D-47](docs/adr/d-47-feature-first-roadmap.md)의 진행 순서대로 기능 작업이다. 순서 1(앱에서 LLM 정리)은 병합했고, 순서 2(앱별 프로필, [D-49](docs/adr/d-49-profile-editor.md))도 병합했고, 지금은 순서 3(미리보기 편집, [D-51](docs/adr/d-51-preview-editing-scope.md))이다. 1단계 작업과 완료 조건은 [구현 안내](docs/guides/implementation-guide.md)에 있다.
 
 ## 시작 전에
 
@@ -13,7 +13,7 @@
 - 받아쓴 내용·선택 텍스트·프롬프트는 `Sensitive<String>`으로 다루고 로그에 남기지 않는다. API 키는 보안 저장소에만.
 - 오디오는 디스크에 쓰지 않는다(디버그·사용자 선택 예외만).
 - 설정의 원본은 앱의 설정 DB다([D-27](docs/adr/d-27-settings-store.md)). 사용자가 설정 화면·첫 실행 안내·YAML 가져오기·에이전트 제안 확인으로 바꾼 것만 저장하고, 앱이 사용자 모르게 값을 바꾸지 않는다.
-- 설계와 다르게 구현해야 하면 코드부터 바꾸지 말고, 새 결정 문서(D-51…)를 제안한다.
+- 설계와 다르게 구현해야 하면 코드부터 바꾸지 말고, 새 결정 문서(D-52…)를 제안한다.
 
 ## 문서 규칙
 

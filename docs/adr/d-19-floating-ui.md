@@ -1,6 +1,6 @@
 # D-19 플로팅 UI와 미리보기 편집
 
-- 상태: 확정 (2026-10-10). 녹음 알약(프로필 표시)은 MVP 1단계, 미리보기 편집은 후속 5단계. [D-38](d-38-macos-accessory-pill-full-screen.md)에서 보완(macOS 녹음 알약 창의 종류와 다른 앱의 전체 화면)
+- 상태: 확정 (2026-10-10). 녹음 알약(프로필 표시)은 MVP 1단계, 미리보기 편집은 후속 5단계. [D-38](d-38-macos-accessory-pill-full-screen.md)에서 보완(macOS 녹음 알약 창의 종류와 다른 앱의 전체 화면). [D-51](d-51-preview-editing-scope.md)에서 보완(5단계의 이번 범위, 패널 위치 기억은 뒤로)
 - 설계: [docs/guides/design/floating-ui.md](../guides/design/floating-ui.md)
 
 ## 결정

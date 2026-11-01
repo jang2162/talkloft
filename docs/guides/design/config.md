@@ -425,7 +425,7 @@ flowchart LR
 | 대상 | 앱(설치된 앱 목록에서 고르기, 번들 ID 직접 입력, 빼기), 창 제목 정규식 | `match.macos_bundle`, `match.window_title` |
 | 받아쓰기 | STT 모델(「기본 모델 따름」 또는 카탈로그 모델), 언어(「기본 따름」·한국어·영어·자동 감지) | `stt.provider`(필요하면 `config` 몫의 `stt.providers`), `stt.language` |
 | 정리 | 정리 방식, 스타일, 추가 지시문, LLM 건너뛸 단어 수 | `llm.enabled`·`chain`·`style`·`instructions`, `skip_llm_max_words` |
-| 출력 | 붙여넣은 뒤 Enter, 포커스가 바뀌었을 때(클립보드에만·그대로 붙여넣기), 붙여넣기 키, 클립보드 복원(영수증·고정 지연) | `output.press_enter`·`on_focus_change`·`paste_keys`·`restore` |
+| 출력 | 입력 방식(바로 입력·항상 미리보기·바뀌었을 때만, D-51), 붙여넣은 뒤 Enter, 포커스가 바뀌었을 때(클립보드에만·그대로 붙여넣기), 붙여넣기 키, 클립보드 복원(영수증·고정 지연) | `output.mode`·`press_enter`·`on_focus_change`·`paste_keys`·`restore` |
 | 표시 | 색, 아이콘 | `display.color`·`icon` |
 
 - `id`는 새로 만들 때 사용자가 입력하고 그 뒤로 화면에서 바꾸지 않는다. 빈 것과 겹치는 것은 칸 옆 오류다. 복제는 `id`·`name`·`hotkey`를 빼고 복사한다.
@@ -438,7 +438,7 @@ flowchart LR
 - 대상 앱 목록은 macOS 표준 폴더(`/Applications`, `/Applications/Utilities`, `/System/Applications`, `/System/Applications/Utilities`, `~/Applications`)의 `.app`에서 이름과 번들 ID를 읽는다. 화면을 열 때 한 번 읽고 로그에 남기지 않는다. 저장된 번들 ID가 목록에 없으면 ID 그대로 보인다. `windows_exe`는 보이기만 한다.
 - 전용 단축키는 위 「1단계 설정 화면」의 단축키 칸과 같은 기록기·거부 규칙이다. `hotkeys.profiles.<id>` 덮어쓰기가 있으면 칸 아래에 그 값과 「이 기기 덮어쓰기 지우기」를 둔다.
 - 붙여넣기 키는 「기본(Cmd+V)」과 직접 입력이다. 검증은 `output.paste_keys` 규칙(위 「profiles.yaml」)을 쓰기 경로가 한다.
-- 화면에 없는 필드(`output.mode`, `context`, `llm.command_chain`, `match.windows_exe`)는 가져오기로 고친다.
+- 화면에 없는 필드(`context`, `llm.command_chain`, `match.windows_exe`)는 가져오기로 고친다.
 
 ## 기본 설정
 

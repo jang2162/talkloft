@@ -966,3 +966,113 @@ async fn uncut_recording_has_no_audio_error() {
     let row = trace.to_new_utterance(other_device(), UtteranceStatus::Inserted);
     assert_eq!(stt_params(&row)["audio_error"], Value::Null);
 }
+
+// --- 입력 방식과 미리보기 기록 (floating-ui.md 「입력 방식」, D-51·D-52) ---
+
+use crate::preview::output_mode;
+use talkloft_config::profiles::OutputMode as Mode;
+
+async fn cleaned_with(stt: &str, steps: Vec<Vec<Step>>) -> Trace {
+    let session = record_session(vec![Step::ok(stt, 100)], &[(500, 0, 500)]).await;
+    let mut trace = Trace::from_session(session, &replacer(), context());
+    let providers: Vec<Arc<FakeLlm>> = steps
+        .into_iter()
+        .enumerate()
+        .map(|(i, steps)| FakeLlm::new(&format!("p{i}"), steps))
+        .collect();
+    let refs: Vec<&Arc<FakeLlm>> = providers.iter().collect();
+    trace
+        .run_llm(&llm_chain(&refs), &cleaner_skipping(0), &CancelToken::new())
+        .await;
+    trace
+}
+
+#[tokio::test(start_paused = true)]
+async fn auto_and_preview_profiles_follow_the_setting_and_tab() {
+    let trace = cleaned_with("리액트 고쳤어", vec![vec![Step::ok("React 고쳤어.", 100)]]).await;
+    assert_eq!(output_mode(Mode::Auto, false, &trace), OutputMode::Auto);
+    assert_eq!(output_mode(Mode::Auto, true, &trace), OutputMode::Preview);
+    assert_eq!(
+        output_mode(Mode::Preview, false, &trace),
+        OutputMode::Preview
+    );
+    // 말투도 그대로고 폴백도 없으면 바로 입력한다.
+    assert_eq!(
+        output_mode(Mode::PreviewOnChange, false, &trace),
+        OutputMode::Auto
+    );
+    assert_eq!(
+        output_mode(Mode::PreviewOnChange, true, &trace),
+        OutputMode::Preview
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn preview_on_change_previews_a_tone_shift() {
+    let trace = cleaned_with(
+        "리액트 고쳤거든요",
+        vec![vec![Step::ok("React 고쳤습니다.", 100)]],
+    )
+    .await;
+    assert_eq!(
+        output_mode(Mode::PreviewOnChange, false, &trace),
+        OutputMode::Preview
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn preview_on_change_previews_a_fallback() {
+    // 체인이 모두 실패해 원문으로 끝났다.
+    let failed = cleaned_with(
+        "리액트 고쳤어",
+        vec![vec![Step::err(ProviderError::auth("http 401"), 50)]],
+    )
+    .await;
+    assert_eq!(
+        output_mode(Mode::PreviewOnChange, false, &failed),
+        OutputMode::Preview
+    );
+    // 앞 칸이 실패하고 뒤 칸이 받았다(출력 검사에 걸린 것도 실패 시도다).
+    let second = cleaned_with(
+        "리액트 고쳤어",
+        vec![
+            vec![Step::err(ProviderError::unavailable("down"), 50)],
+            vec![Step::ok("React 고쳤어.", 100)],
+        ],
+    )
+    .await;
+    assert_eq!(
+        output_mode(Mode::PreviewOnChange, false, &second),
+        OutputMode::Preview
+    );
+    // 체인이 빈 것은 LLM 을 쓰지 않는 설정이라 폴백이 아니다.
+    let empty = cleaned_with("리액트 고쳤어", vec![]).await;
+    assert_eq!(
+        output_mode(Mode::PreviewOnChange, false, &empty),
+        OutputMode::Auto
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn preview_cancel_keeps_the_shown_result_and_the_preview_columns() {
+    let mut trace = cleaned_with("리액트 고쳤어", vec![vec![Step::ok("React 고쳤어.", 100)]]).await;
+    trace.output_mode = Some(OutputMode::Preview);
+    trace.preview = Some(PreviewRecord {
+        preview_ms: 4200,
+        edit_count: 1,
+        cancelled: true,
+    });
+    trace.session.cancel.cancel();
+    let row = trace.to_new_utterance(other_device(), UtteranceStatus::Cancelled);
+    let f = &row.fields;
+    assert_eq!(f.output_mode, Some(OutputMode::Preview));
+    assert_eq!(f.preview_ms, Some(4200));
+    assert_eq!(f.preview_edit_count, Some(1));
+    assert_eq!(f.final_text.as_ref().unwrap().expose(), "React 고쳤어.");
+
+    // 패널을 열기 전에 취소된 발화는 지금처럼 결과를 남기지 않는다.
+    trace.preview = None;
+    let row = trace.to_new_utterance(other_device(), UtteranceStatus::Cancelled);
+    assert_eq!(row.fields.final_text, None);
+    assert_eq!(row.fields.preview_ms, None);
+}

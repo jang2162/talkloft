@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use talkloft_store::{
-    DeviceId, NewPromptVersion, NewUtterance, SensitiveText, Store, UtteranceFields, UtteranceId,
-    UtteranceMode, UtteranceStatus,
+    DeviceId, NewPromptVersion, NewUtterance, OutputMode, SensitiveText, Store, UtteranceFields,
+    UtteranceId, UtteranceMode, UtteranceStatus,
 };
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -44,8 +44,23 @@ pub struct Trace {
     pub tone: Option<ToneComparison>,
     /// LLM 을 정책으로 건너뛴 이유(`short_utterance` 등). 체인이 `raw` 로 끝난 이유는 `llm` 에 있다.
     pub llm_skipped_reason: Option<String>,
-    /// 키를 뗀 뒤 입력까지. 붙여넣기를 마친 쪽이 채운다.
+    /// 키를 뗀 뒤 입력까지(미리보기면 패널이 뜰 때까지). 붙여넣기를 마친 쪽이 채운다.
     pub latency_ms: Option<u64>,
+    /// 이번 발화가 간 입력 방식(`utterance.output_mode`, [`crate::preview::output_mode`]). 입력할 것이 있을 때만 정한다.
+    pub output_mode: Option<OutputMode>,
+    /// 미리보기를 띄웠으면 그 결과.
+    pub preview: Option<PreviewRecord>,
+}
+
+/// 미리보기 패널을 닫은 결과(storage.md `preview_ms`·`preview_edit_count`). 내용은 없다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreviewRecord {
+    /// 패널을 연 뒤 입력·취소까지(편집 시간). 지연(`latency_ms`)에는 넣지 않는다.
+    pub preview_ms: u64,
+    /// 바꾼 조각 수.
+    pub edit_count: u32,
+    /// `Esc` 로 취소했다. 결과는 `final_text` 에 남는다(D-52).
+    pub cancelled: bool,
 }
 
 #[derive(Debug)]
@@ -113,6 +128,8 @@ impl Trace {
             tone: None,
             llm_skipped_reason: None,
             latency_ms: None,
+            output_mode: None,
+            preview: None,
         }
     }
 
@@ -306,12 +323,22 @@ impl Trace {
             f.ending_changes = Some(i64::from(tone.ending_changes));
         }
 
-        let keeps_text = matches!(
-            status,
-            UtteranceStatus::Inserted
-                | UtteranceStatus::InsertUnconfirmed
-                | UtteranceStatus::ClipboardOnly
-        );
+        f.output_mode = self.output_mode;
+        if let Some(preview) = &self.preview {
+            f.preview_ms = Some(to_i64(preview.preview_ms));
+            f.preview_edit_count = Some(i64::from(preview.edit_count));
+        }
+
+        // 미리보기에서 `Esc` 로 취소한 발화는 패널에 띄운 결과를 남긴다(D-52). `paste_last` 가 그것을 붙인다.
+        let kept_by_preview =
+            status == UtteranceStatus::Cancelled && self.preview.is_some_and(|p| p.cancelled);
+        let keeps_text = kept_by_preview
+            || matches!(
+                status,
+                UtteranceStatus::Inserted
+                    | UtteranceStatus::InsertUnconfirmed
+                    | UtteranceStatus::ClipboardOnly
+            );
         if keeps_text && let Outcome::Insert(text) = self.outcome_ignoring_cancel() {
             f.final_text = Some(sensitive(text));
         }

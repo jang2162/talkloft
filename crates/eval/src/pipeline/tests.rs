@@ -1111,7 +1111,11 @@ async fn a_remote_first_route_loads_the_local_model_only_when_needed_and_caches_
     let providers: Vec<_> = stt.chunks.iter().map(|c| c.provider.as_deref()).collect();
     assert_eq!(providers, [Some("remote"); 3]);
     assert!(stt.failed_attempts.is_empty());
-    assert_eq!(cache_entries(cache.path()), 1, "대조: 첫 칸만 쓴 전사는 항목이 생긴다");
+    assert_eq!(
+        cache_entries(cache.path()),
+        1,
+        "대조: 첫 칸만 쓴 전사는 항목이 생긴다"
+    );
 
     let again = Env::remote_first(Vec::new());
     let second = run(

@@ -376,7 +376,11 @@ async fn does_not_follow_redirects() {
             .await
             .unwrap_err();
         assert_eq!(error, ProviderError::unavailable(format!("http {status}")));
-        assert_eq!(server.received_requests().await.unwrap().len(), 1, "{status}");
+        assert_eq!(
+            server.received_requests().await.unwrap().len(),
+            1,
+            "{status}"
+        );
     }
 }
 

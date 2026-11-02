@@ -74,7 +74,7 @@ erDiagram
 | `replaced_text` | TEXT | 사전 치환 후 텍스트 |
 | `final_text` | TEXT | 실제로 입력한 텍스트. 취소·실패면 NULL |
 | `status` | TEXT | `inserted`, `insert_unconfirmed`(붙여넣기 영수증 없음), `clipboard_only`(포커스 변경 등으로 클립보드에만 남김), `empty`(전사 결과가 비어 입력하지 않음, `final_text` NULL, D-30), `cancelled`, `failed`. `restore: fixed_delay`는 영수증을 보지 않으므로 붙여넣기 키를 보냈으면 `inserted`다. 붙여넣기와 클립보드 쓰기가 모두 실패하면 `failed`이고(`final_text` NULL) 텍스트는 `raw_text`·`replaced_text`에 남는다 |
-| `stt_provider`, `stt_model` | TEXT | 처리한 제공자와 모델 |
+| `stt_provider`, `stt_model` | TEXT | 처리한 제공자와 모델. STT 체인(D-55)에서 조각마다 제공자가 다르면 마지막으로 성공한 조각의 것이다(조각별은 트레이스 `chunks_json`) |
 | `llm_provider`, `llm_model` | TEXT | `raw`로 끝났거나 LLM을 건너뛰면 NULL |
 | `llm_skipped_reason` | TEXT | `short_utterance`(짧은 발화라 LLM을 건너뜀), `fallback_<분류>`(마지막으로 시도한 제공자의 오류 분류: `fallback_timeout`·`fallback_unavailable`·`fallback_auth`·`fallback_invalid_output`), `fallback_budget`(발화 예산이 끝나 남은 제공자를 건너뜀), `fallback_no_provider`(체인이 비었음), `disabled`(프로필이 `llm.enabled: false`라 LLM을 부르지 않음, D-29) |
 | `input_device` | TEXT | 녹음에 실제로 쓴 입력 장치 이름. 설정의 장치가 없어 기본 장치로 녹음했으면 그 장치 이름. 마이크별 품질 비교용 |

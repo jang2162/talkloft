@@ -19,7 +19,7 @@ talkloft/
 │   ├── core/                  # talkloft-core    파이프라인·trait·체인·프롬프트·출력 검사·플레이그라운드·통계
 │   ├── audio/                 # talkloft-audio   녹음·리샘플링·VAD·조각 나누기 (Handy audio_toolkit 복사)
 │   ├── engine/                # talkloft-engine  transcribe.cpp 격리 실행·STT 제공자·모델 관리 (Handy engine_supervisor 복사)
-│   ├── llm/                   # talkloft-llm     OpenAI 호환·Anthropic 클라이언트
+│   ├── llm/                   # talkloft-llm     OpenAI 호환·Anthropic 클라이언트, 원격 STT
 │   ├── platform/              # talkloft-platform 데스크톱 OS 연동: 단축키·포커스 앱·선택 텍스트·붙여넣기·권한 (Handy paste_tx 복사)
 │   ├── eval/                  # talkloft-eval    평가 지표와 실행기
 │   ├── mcp/                   # talkloft-mcp     MCP 서버 (플레이그라운드 서비스 노출)
@@ -113,7 +113,7 @@ flowchart TB
 | `talkloft-core` | `RecordingSession`, `StreamingTranscriber`, `SttProvider`·`LlmProvider`·`AudioSource` trait, `SttChain`·`LlmChain`, 사전 치환, 프롬프트 층 조립·출력 검사(D-12), 프로필 결정, 말투 변화 분석, 트레이스 기록, 플레이그라운드 서비스(D-17), 통계 계산(D-18) | Tauri, OS API, reqwest, transcribe-cpp, cpal |
 | `talkloft-audio` | `AudioSource` 구현(cpal 녹음), 리샘플링(rubato), VAD(Silero·Earshot), VAD 조각 나누기(`ChunkSegmenter`: 쉼·최대 길이, D-30) | Tauri, UI |
 | `talkloft-engine` | `SttProvider` 구현(`TranscribeCppStt`), 엔진 워커 프로세스 격리와 CPU 재시도, 모델 카탈로그·다운로드·검증 | Tauri, UI |
-| `talkloft-llm` | `LlmProvider` 구현(`OpenAiCompatibleLlm`, `AnthropicLlm`), HTTP 오류 분류 | Tauri, UI |
+| `talkloft-llm` | `LlmProvider` 구현(`OpenAiCompatibleLlm`, `AnthropicLlm`), 원격 `SttProvider` 구현(`OpenAiCompatibleStt`, D-55), HTTP 오류 분류 | Tauri, UI |
 | `talkloft-platform` | handy-keys 단축키, 포커스 앱·창 제목, 선택 텍스트 읽기와 편집 가능 판단, 캐럿 위치, 붙여넣기와 읽기 영수증 복원, 클립보드 기록 제외 표시, 권한 확인. 단축키 목록과 출력 설정은 config 타입으로 받는다 | Tauri(메인 스레드 실행은 trait으로 주입받음), core |
 | `talkloft-eval` | CER·용어 정확도·말투 유지율 등 지표, 매니페스트 읽기, 실시간 재생 실행기, 결과 비교 | Tauri, platform |
 | `talkloft-mcp` | MCP 서버(stdio), 도구·리소스를 플레이그라운드 서비스에 연결 | Tauri, platform |

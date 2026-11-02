@@ -1,6 +1,6 @@
 # D-39 Whisper에 STT 용어 목록을 넘기지 않는다
 
-- 상태: 확정 (2026-10-25). [D-04](d-04-handy-reuse.md) 「다른 결정에 주는 영향」의 D-12·D-13 줄(Whisper와 Qwen3-ASR 모두 용어 목록을 STT 엔진 기능으로 처리)을 보완한다. [D-20](d-20-selection-context.md)이 STT 용어 목록에 더하는 선택 텍스트의 용어도 Whisper에는 닿지 않는다. [D-42](d-42-stt-dropped-field-log-level.md)에서 보완(버린 용어의 로그 수준: 조각마다 `debug`, 모델을 올릴 때 `info` 한 번). [D-43](d-43-qwen-vocabulary-echo.md)에서 보완(Qwen3-ASR에는 넘기고 통째로 받아쓴 용어 목록을 지움, 평가 캐시 형식 5)
+- 상태: 확정 (2026-10-25). [D-04](d-04-handy-reuse.md) 「다른 결정에 주는 영향」의 D-12·D-13 줄(Whisper와 Qwen3-ASR 모두 용어 목록을 STT 엔진 기능으로 처리)을 보완한다. [D-20](d-20-selection-context.md)이 STT 용어 목록에 더하는 선택 텍스트의 용어도 Whisper에는 닿지 않는다. [D-42](d-42-stt-dropped-field-log-level.md)에서 보완(버린 용어의 로그 수준: 조각마다 `debug`, 모델을 올릴 때 `info` 한 번). [D-43](d-43-qwen-vocabulary-echo.md)에서 보완(Qwen3-ASR에는 넘기고 통째로 받아쓴 용어 목록을 지움, 평가 캐시 형식 5). [D-55](d-55-remote-stt-and-stt-chain.md)에서 보완(원격 STT는 용어를 `prompt` 앞에 길이 제한 안에서 싣고 실제로 실은 수를 트레이스에 남김, 제공자마다 `vocabulary: false`로 끔)
 - 설계: [docs/guides/design/providers.md](../guides/design/providers.md) 「STT 제공자」, [docs/guides/design/playground.md](../guides/design/playground.md) 「저장소 변경 (D-10 확장)」, [docs/guides/design/evaluation.md](../guides/design/evaluation.md) 「채점 도구」
 
 ## 결정

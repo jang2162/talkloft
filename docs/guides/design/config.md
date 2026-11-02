@@ -1,7 +1,7 @@
 # 설정 스키마와 저장 (D-09, D-27)
 
 - 상태: 확정 (2026-10-09). 저장 방식은 D-27 (2026-10-15)
-- 관련 결정: [D-09](../../adr/d-09-config-schema.md), [D-27 설정 저장](../../adr/d-27-settings-store.md), [D-28](../../adr/d-28-profiles-dictionary-stt-timeout.md), [D-36](../../adr/d-36-settings-recovery-export-typing-keys.md), [D-08](providers.md), [D-16 단축키와 프로필](hotkeys-profiles.md)
+- 관련 결정: [D-09](../../adr/d-09-config-schema.md), [D-27 설정 저장](../../adr/d-27-settings-store.md), [D-28](../../adr/d-28-profiles-dictionary-stt-timeout.md), [D-36](../../adr/d-36-settings-recovery-export-typing-keys.md), [D-48](../../adr/d-48-llm-settings-screen.md), [D-49](../../adr/d-49-profile-editor.md), [D-55](../../adr/d-55-remote-stt-and-stt-chain.md), [D-08](providers.md), [D-16 단축키와 프로필](hotkeys-profiles.md)
 
 설정의 원본은 앱의 설정 DB(`settings.db`)다. 사람은 설정 화면으로 고치고, 화면이 아직 없는 설정은 YAML로 내보내 고친 뒤 가져온다. 아래 YAML 세 파일과 프롬프트 사용자 층(`prompts/`, [D-17](playground.md#프롬프트-구조-사용자별-층))은 그 가져오기·내보내기 형식이다. 화면에서 바꾼 값도 가져오기와 같은 검증을 거친다. DB의 테이블은 [저장소](storage.md) 「설정 DB」에 있다.
 
@@ -49,10 +49,12 @@ vad:
   max_chunk_ms: 12000      # 쉼 없이 이 길이를 넘으면 가장 조용한 지점에서 자름
 
 stt:
-  default: local           # 프로필이 지정하지 않을 때 쓰는 제공자. 앱이 켜져 있는 동안 올려 둠
+  default: local           # 이 기기 모델 제공자. 프로필이 지정하지 않을 때 쓴다. mode: local 이면 앱이 켜져 있는 동안 올려 둠
+  # mode: local            # local | remote_first | remote_only. 원격 STT를 쓰는 방식, 생략하면 local (D-55)
+  # remote: remote         # 원격 STT 제공자 ID. mode 가 원격을 쓰면 필수
   language: ko             # null이면 자동 감지
   use_vocabulary: true     # dictionary.yaml의 vocabulary를 STT에 전달(Whisper 모델은 받지 않음, D-39)
-  idle_unload_s: 120       # 다른 모델을 쓴 뒤 이 시간 동안 안 쓰면 기본 모델로 되돌림
+  idle_unload_s: 120       # 다른 모델을 쓴 뒤 이 시간 동안 안 쓰면 기본 모델로 되돌림(원격을 쓰면 내림)
   providers:
     local:
       type: transcribe_cpp
@@ -67,6 +69,13 @@ stt:
     # my-model:              # 카탈로그 밖 모델: model 대신 model_path (D-22)
     #   type: transcribe_cpp
     #   model_path: /path/to/model.gguf   # 절대 경로. 가져올 때 ~는 홈 폴더로 펼친다
+    # remote:                # 원격 STT: OpenAI 전사 API 형식 서버 (D-55)
+    #   type: openai_compatible
+    #   base_url: http://100.64.0.10:8080/v1
+    #   model: whisper-large-v3-turbo     # 서버의 모델 이름
+    #   api_key: keychain:remote-stt      # 선택
+    #   timeout_ms: 10000                 # 선택. 생략하면 10초
+    #   vocabulary: true                  # 선택. 사전 용어를 prompt 에 싣는다. 생략하면 true
 
 logging:                   # 로그 (D-24)
   level: info
@@ -125,10 +134,12 @@ stats:                     # 통계 대시보드 (D-18)
 
 규칙:
 
-- 제공자 `type`: `transcribe_cpp`(STT), `openai_compatible`, `anthropic`(LLM). Gemini와 OpenRouter는 `openai_compatible`로 쓴다.
-- STT 제공자는 `model`(카탈로그 ID)과 `model_path` 중 정확히 하나를 쓴다. `model`과 `quant`는 대소문자를 가리지 않고 카탈로그와 맞춘다(`qwen3-asr-1.7b` = `Qwen3-ASR-1.7B`, `q8_0` = `Q8_0`).
+- 제공자 `type`: STT는 `transcribe_cpp`(이 기기 모델)와 `openai_compatible`(원격 전사 서버, D-55), LLM은 `openai_compatible`과 `anthropic`이다. Gemini와 OpenRouter는 `openai_compatible`로 쓴다.
+- `transcribe_cpp` STT 제공자는 `model`(카탈로그 ID)과 `model_path` 중 정확히 하나를 쓴다. `base_url`·`api_key`·`vocabulary`를 쓰면 오류다.
+- `openai_compatible` STT 제공자는 `base_url`(버전 경로까지, `http(s)`)과 `model`(서버의 모델 이름, 카탈로그와 맞추지 않는다)이 필수다. `api_key`(참조), `timeout_ms`, `vocabulary`(불리언, 생략하면 참)는 선택이다. `model_path`·`quant`·`device`를 쓰면 오류다. 요청 모양은 [제공자 인터페이스](providers.md) 「원격 STT 제공자」.
+- `stt.default`와 프로필 `stt.provider`는 `transcribe_cpp` 제공자여야 한다. `stt.remote`는 `openai_compatible` STT 제공자여야 한다. `stt.mode`가 `remote_first`·`remote_only`인데 `stt.remote`가 없으면 오류다. `stt.mode: local`이면 `stt.remote`는 남아 있어도 쓰지 않는다. 방식별 체인은 [제공자 인터페이스](providers.md) 「STT 방식과 체인」. `model`과 `quant`는 대소문자를 가리지 않고 카탈로그와 맞춘다(`qwen3-asr-1.7b` = `Qwen3-ASR-1.7B`, `q8_0` = `Q8_0`).
 - `model_path`는 절대 경로로 저장한다. 가져올 때 맨 앞의 `~`(`~`, `~/…`)는 홈 폴더로 펼쳐 저장하고, 상대 경로는 검증 오류라 가져오기를 거부한다. 설정 화면에서 고른 파일은 늘 절대 경로다.
-- STT 제공자의 `timeout_ms`는 선택이고 1 이상이다. 조각 하나를 전사하는 시간 제한이고, 넘기면 그 칸은 `Timeout`이다([제공자 인터페이스](providers.md) 「체인과 폴백」). 생략하면 runtime 기본값 60초(`talkloft-runtime` `DEFAULT_STT_TIMEOUT`)다. 조각은 `vad.max_chunk_ms`(기본 12초)를 넘지 않고, 첫 조각 호출 안에 모델 올리기와 GPU 실패 뒤 CPU 재시도가 들어갈 수 있어, 12초 조각을 실시간의 5배 느리기까지 기다리는 값이다. 로컬 엔진에서 시간 제한은 워커를 끝내고 다시 올리게 하므로(D-30) 짧게 잡으면 비싸다. 값은 [D-44](../../adr/d-44-stt-default-qwen3-asr.md)(기본 Qwen3-ASR-1.7B)의 지연 측정으로 다시 정한다(D-44 「확인할 것」). STT에는 발화 예산(`budget_ms`)이 없다. 평가 도구(`talkloft eval`)는 STT 시간 제한을 두지 않는다(느린 조각의 시간을 재야 한다).
+- STT 제공자의 `timeout_ms`는 선택이고 1 이상이다. 조각 하나를 전사하는 시간 제한이고, 넘기면 그 칸은 `Timeout`이다([제공자 인터페이스](providers.md) 「체인과 폴백」). 생략하면 종류별 runtime 기본값이다: `openai_compatible`은 10초(D-55, 판단값. 원격이 멈췄을 때 첫 폴백을 오래 기다리지 않게), `transcribe_cpp`는 60초(`talkloft-runtime` `DEFAULT_STT_TIMEOUT`)다. 아래는 `transcribe_cpp`의 60초 근거다. 조각은 `vad.max_chunk_ms`(기본 12초)를 넘지 않고, 첫 조각 호출 안에 모델 올리기와 GPU 실패 뒤 CPU 재시도가 들어갈 수 있어, 12초 조각을 실시간의 5배 느리기까지 기다리는 값이다. 로컬 엔진에서 시간 제한은 워커를 끝내고 다시 올리게 하므로(D-30) 짧게 잡으면 비싸다. 값은 [D-44](../../adr/d-44-stt-default-qwen3-asr.md)(기본 Qwen3-ASR-1.7B)의 지연 측정으로 다시 정한다(D-44 「확인할 것」). STT에는 발화 예산(`budget_ms`)이 없다. 평가 도구(`talkloft eval`)는 STT 시간 제한을 두지 않는다(느린 조각의 시간을 재야 한다).
 - LLM 제공자는 `model`이 필수다. `openai_compatible`은 `base_url`도 필수다.
 - LLM 제공자의 `base_url`은 버전 경로까지 적는다(`.../v1`). `anthropic`은 생략하면 `https://api.anthropic.com/v1`이다.
 - 추론 정도는 선택 필드다(D-29). `effort`(`low`·`medium`·`high`·`xhigh`·`max`)는 `anthropic`에만, `reasoning_effort`(`none`·`minimal`·`low`·`medium`·`high`·`xhigh`·`max`)는 `openai_compatible`에만 쓴다. 다른 종류의 제공자에 쓰면 오류다(보내지 않는 값이 남으면 사람이 추론을 껐다고 믿게 된다). 생략하면 요청에 싣지 않고 모델 기본값으로 돈다. `reasoning_effort`는 서버·모델마다 이 중 일부만 받는다.
@@ -389,9 +400,9 @@ flowchart LR
 - 카탈로그 모델을 고를 때 지금 `quant`가 그 모델에 없으면 저장하지 않고 칸 옆에 알린다. 양자화는 앱이 바꾸지 않는다(바꾸려면 내보내 고친 뒤 가져온다).
 - 언어 칸은 한국어(`ko`)·영어(`en`)·자동 감지(`null`)만 고른다. 가져온 다른 값(`ja` 등)은 그대로 보이고 고르기 목록 끝에 남는다.
 - 치환 규칙의 기본값(`regex: false`, `particles: true`)은 저장하지 않는다. 같은 `match`로 다시 더하면 그 자리에서 바꾼다.
-- API 키 입력은 LLM 제공자가 참조하는 이름만 보인다. `keychain:`은 넣기·지우기, `env:`는 상태만 보인다. 키 상태는 있음·없음·읽지 못함 셋이다. 보안 저장소가 잠겼거나 접근을 거부해 읽지 못하면(`env:` 값이 UTF-8이 아닐 때도) 「없음」과 나눠 보이고 그 이유(참조 이름과 OS 사유, 키 값은 싣지 않는다)를 칸 옆에 둔다. 「지우기」는 있음일 때만 보이고, 읽지 못함이어도 넣기(덮어쓰기)는 둔다. 설정 화면 값을 만들 때는 보안 저장소를 읽지 않는다. 키 상태는 API 키 절을 열 때, 다른 곳에서 설정이 바뀐 뒤, 키를 넣고 지운 뒤에 따로 읽는다(넣기·지우기 명령이 도는 동안 온 설정 바뀜 알림으로는 다시 읽지 않는다 — 명령 결과가 이미 다시 읽은 값이다). 칸 저장 뒤 구성을 다시 만들 때는 `llm.chain`이 참조하는 키를 runtime이 읽는다. 키를 넣거나 지운 뒤에는 설정 값이 그대로라 쓰기 경로를 지나지 않고 runtime이 키를 다시 읽는다(`Runtime::reload`).
+- API 키 입력은 LLM 제공자와 `stt.remote` 제공자가 참조하는 이름만 보인다. `keychain:`은 넣기·지우기, `env:`는 상태만 보인다. 키 상태는 있음·없음·읽지 못함 셋이다. 보안 저장소가 잠겼거나 접근을 거부해 읽지 못하면(`env:` 값이 UTF-8이 아닐 때도) 「없음」과 나눠 보이고 그 이유(참조 이름과 OS 사유, 키 값은 싣지 않는다)를 칸 옆에 둔다. 「지우기」는 있음일 때만 보이고, 읽지 못함이어도 넣기(덮어쓰기)는 둔다. 설정 화면 값을 만들 때는 보안 저장소를 읽지 않는다. 키 상태는 API 키 절을 열 때, 다른 곳에서 설정이 바뀐 뒤, 키를 넣고 지운 뒤에 따로 읽는다(넣기·지우기 명령이 도는 동안 온 설정 바뀜 알림으로는 다시 읽지 않는다 — 명령 결과가 이미 다시 읽은 값이다). 칸 저장 뒤 구성을 다시 만들 때는 `llm.chain`과 (원격을 쓰는 방식이면) `stt.remote`가 참조하는 키를 runtime이 읽는다. 키를 넣거나 지운 뒤에는 설정 값이 그대로라 쓰기 경로를 지나지 않고 runtime이 키를 다시 읽는다(`Runtime::reload`).
 - API 키 입력(보안 저장소 저장)과 「가져오기·내보내기」(가져오기, 내보내기, 변경 기록과 되돌리기)를 함께 둔다.
-- 화면이 없는 설정(아래 「정리 방식」 칸 밖의 LLM 제공자·체인, 프롬프트, 아래 「프로필」 칸 밖의 프로필 필드, VAD, 기록, 선택 텍스트, 통계 등)은 내보내 고친 뒤 가져온다.
+- 화면이 없는 설정(아래 「정리 방식」 칸 밖의 LLM 제공자·체인, 아래 「음성 인식(STT) 방식」 칸 밖의 원격 STT 필드(`timeout_ms`·`vocabulary`), 프롬프트, 아래 「프로필」 칸 밖의 프로필 필드, VAD, 기록, 선택 텍스트, 통계 등)은 내보내 고친 뒤 가져온다.
 
 ## 설정 화면: 정리 방식(LLM)
 
@@ -402,16 +413,40 @@ flowchart LR
 | 방식 | 「API 먼저, 실패하면 로컬」·「로컬만」·「API만」·「LLM 없이(사전 치환까지)」 중 하나 | `llm.chain`(각각 `[anthropic-fast, local]`·`[local]`·`[anthropic-fast]`·`[]`) |
 | API 모델 | 모델 이름 글칸. 비우면 저장하지 않는다. 「기본 모델로」는 `claude-haiku-5-5`(D-07)를 값으로 써 넣는다. LLM 제공자 정의에는 내장 기본값이 없어(아래 「기본 설정」) 키를 지우면 필수 필드가 빠져 저장되지 않기 때문이다. 앱 판이 기본 모델을 바꿔도 따라가지 않는다 | `llm.providers.anthropic-fast.model` |
 | API 키 | 위 절의 API 키 입력과 같은 칸(`keychain:anthropic`) | 보안 저장소 |
-| 로컬 서버 주소 | 글칸과 「찾기」 | `llm.providers.local.base_url` |
-| 로컬 모델 | 서버가 알려 준 모델 목록에서 고르기. 목록을 못 받으면 글칸 | `llm.providers.local.model` |
+| 자체 서버 주소 | 글칸과 「찾기」. 이 기기의 서버(Ollama·LM Studio)나 내 서버(같은 망·사설망의 GPU 서버)의 주소 | `llm.providers.local.base_url` |
+| 자체 서버 모델 | 서버가 알려 준 모델 목록에서 고르기. 목록을 못 받으면 글칸 | `llm.providers.local.model` |
 
 - 저장된 `llm.chain`이 위 넷과 다르면 방식 칸은 「사용자 지정」을 보이고, 고르기 전까지 바꾸지 않는다. 방식에 따라 쓰지 않는 칸(「API만」의 로컬 칸 등)은 숨기지 않고 흐리게 둔다(값은 남는다).
-- 「찾기」는 누를 때만 `http://localhost:11434/v1`(Ollama)과 `http://localhost:1234/v1`(LM Studio)에 `GET /models`를 보낸다(규칙 11, 사용자가 시킨 일). 응답한 서버를 고르면 주소를 저장하고 그 서버의 모델 목록을 보인다. 둘 다 응답하지 않으면 칸 옆에 「로컬 서버를 찾지 못했다」와 설치 안내 링크(첫 실행 안내와 같다)를 둔다. 주소 칸을 저장한 뒤와, 방식이 로컬을 쓸 때(「API 먼저」·「로컬만」) 「정리 방식」 묶음을 열면(저장된 주소가 있으면) 그 주소에 `GET /models`를 한 번 보낸다. 한 주소의 시간 제한은 2초다.
+- 화면의 방식 이름 「로컬」은 이 제공자(`local`)를 가리킨다. 주소가 원격이어도 같은 칸이다(D-55). 원격 주소는 글칸에 직접 넣는다(`http://100.x.y.z:11434/v1`).
+- 「찾기」는 누를 때만 `http://localhost:11434/v1`(Ollama)과 `http://localhost:1234/v1`(LM Studio)에 `GET /models`를 보낸다(규칙 11, 사용자가 시킨 일). 다른 기기는 찾지 않는다. 응답한 서버를 고르면 주소를 저장하고 그 서버의 모델 목록을 보인다. 둘 다 응답하지 않으면 칸 옆에 「로컬 서버를 찾지 못했다」와 설치 안내 링크(첫 실행 안내와 같다)를 둔다. 주소 칸을 저장한 뒤와, 방식이 로컬을 쓸 때(「API 먼저」·「로컬만」) 「정리 방식」 묶음을 열면(저장된 주소가 있으면) 그 주소에 `GET /models`를 한 번 보낸다. 한 주소의 시간 제한은 2초다.
 - 모델 목록의 항목은 서버가 주는 ID 그대로다. 임베딩 모델 등 정리에 쓸 수 없는 것도 섞여 나오며 거르지 않는다.
-- 방식이 로컬을 쓰고(「API 먼저」·「로컬만」) macOS 기기 메모리가 24GB 미만이면 칸 아래에 「메모리가 권장 사양(24GB)보다 작아 다른 앱이 느려질 수 있다」를 보인다([D-46](../../adr/d-46-hardware-spec.md)). 고르는 것은 막지 않는다.
-- 방식이 API를 쓰면 「받아쓴 텍스트가 Anthropic으로 전송된다」를 칸 아래에 보인다(첫 실행 안내 1단계와 같은 표현).
+- 방식이 로컬을 쓰고(「API 먼저」·「로컬만」) 자체 서버 주소가 없거나 루프백(`localhost`·루프백 IP)이고 macOS 기기 메모리가 24GB 미만이면 칸 아래에 「메모리가 권장 사양(24GB)보다 작아 다른 앱이 느려질 수 있다」를 보인다([D-46](../../adr/d-46-hardware-spec.md)). 고르는 것은 막지 않는다.
+- 방식이 API를 쓰면 「받아쓴 텍스트가 Anthropic으로 전송된다」를 칸 아래에 보인다(첫 실행 안내 1단계와 같은 표현). 방식이 로컬을 쓰고 자체 서버 주소가 루프백이 아니면 「받아쓴 텍스트가 <호스트>로 전송된다」를 보인다(호스트는 주소의 호스트 부분, D-55). 판정은 `OpenAiCompatibleLlm`의 `text_leaves_device`와 같다.
 - 자기 체인을 가진 프로필(`profiles.*.llm.chain`)은 이 칸을 따르지 않는다. 칸 아래에 그 프로필 이름과 체인을 보인다(기본 `ai_coding`: `[local]`). `llm.enabled: false`인 프로필도 이름과 「정리 안 함」으로 보인다.
 - 다른 필드(`timeout_ms`·`budget_ms`·`effort`·`reasoning_effort`, 다른 제공자)는 화면에 없다. 가져오기로 고친다.
+
+## 설정 화면: 음성 인식(STT) 방식
+
+[D-55](../../adr/d-55-remote-stt-and-stt-chain.md). 무음 트랙 원격 연결([D-53](../../adr/d-53-two-track-roadmap.md))에서 더한다. 체인 편집기가 아니라 방식 셋 중 하나를 고르는 칸이다(D-48과 같은 까닭). 칸마다 쓰기 경로로 저장하는 것은 위 절들과 같다.
+
+| 칸 | 하는 일 | 쓰는 키 |
+| --- | --- | --- |
+| 방식 | 「이 기기만」·「원격 먼저, 실패하면 이 기기」·「원격만」 | `stt.mode`(「이 기기만」은 키를 지운다, 나머지는 `remote_first`·`remote_only`) |
+| 원격 서버 주소 | 글칸. 버전 경로까지(`http://100.64.0.10:8080/v1`) | `stt.providers.<stt.remote>.base_url` |
+| 원격 모델 | 글칸. 서버의 모델 이름(whisper.cpp 서버는 무시하지만 비울 수 없다) | `stt.providers.<stt.remote>.model` |
+| 인증 키 | 「키 사용」 켜기·끄기. 켜면 API 키 절에 `remote-stt` 칸이 생긴다 | `stt.providers.<stt.remote>.api_key`(`keychain:remote-stt` 또는 지움) |
+| 연결 확인 | 단추. 저장된 설정으로 한 번 보낸다 | 저장하지 않는다 |
+
+- 원격 제공자가 없으면(`stt.remote`가 없음) 주소와 모델 칸은 함께 저장한다. 한 쓰기에서 `stt.providers.remote`(`type: openai_compatible`, `base_url`, `model`)를 만들고 `stt.remote: remote`를 쓴다. 그 이름의 제공자가 이미 있으면(가져온 것) `remote-2`부터 번호를 붙인다. 원격 제공자가 있으면 각 칸을 따로 저장하고, 가져오기로 넣은 다른 ID의 제공자면 그 ID의 값을 고친다.
+- 원격 제공자가 없을 때 「원격 먼저」·「원격만」을 고르면 저장하지 않고 칸 옆에 「원격 서버 주소와 모델을 먼저 저장한다」를 보인다(화면 단계 오류).
+- 주소는 저장하기 전에 LLM 주소와 같은 검사(`http(s)`, 호스트 있음)를 한다.
+- 「키 사용」을 끄면 `api_key` 참조만 지운다. 보안 저장소의 키는 API 키 절에서 지운다(다른 제공자가 같은 이름을 참조할 수 있다).
+- 연결 확인은 누를 때만 보낸다(규칙 11). 저장된 주소·모델·언어·키로 1초짜리 무음(16 kHz 0 샘플) WAV를 `POST {base_url}/audio/transcriptions`에 한 번 보낸다. `prompt`는 싣지 않는다(받아쓴 내용·사전 용어가 나가지 않는다). 시간 제한은 20초(모델을 늦게 올리는 서버를 기다린다, 판단값)다. 응답 텍스트는 보이지 않고 버린다. 결과는 「연결됨(걸린 시간)」, 「인증 실패(401·403)」, 「경로가 없음(404, 주소에 `/v1`까지 적었는지)」, 「서버 오류(상태 코드)」, 「연결 실패」, 「시간 초과」, 「응답 모양이 다름」, 「키가 없음」으로 나눈다. 로그에는 분류와 상태 코드만 남긴다.
+- 방식이 원격을 쓰면 칸 아래에 전송 표시를 둔다: 주소가 루프백이 아니면 「말한 오디오와 사전 용어·앞 문장이 <호스트>로 전송된다」, 루프백이면 「이 기기의 서버로 보낸다」. 원격 제공자의 `vocabulary: false`면 「사전 용어」를 빼고 보인다.
+- 방식이 원격을 쓰지 않으면 원격 칸은 흐리게 두고 값은 남는다(D-48과 같다).
+- 「원격 먼저」이고 이 기기 모델(`stt.default`)을 받지 않았으면 「원격이 실패하면 받아쓰지 못한다」와 받기 단추를 보인다. 「원격만」이면 위 「1단계 설정 화면」의 STT 모델 칸 옆에 「원격만 쓰는 동안은 쓰지 않는다」를 보인다.
+- 방식은 기기 전체 하나다. 프로필 편집의 STT 모델 칸(아래 「프로필」)은 이 기기 모델을 고르고, 원격을 쓰는 방식이면 그 프로필의 폴백 모델이 된다. 그 칸 아래에 지금 방식을 한 줄로 보인다.
+- 화면에 없는 필드(`timeout_ms`, `vocabulary`, 다른 원격 제공자)는 가져오기로 고친다.
 
 ## 설정 화면: 프로필
 
@@ -433,7 +468,7 @@ flowchart LR
 - 지우기는 확인을 받는다. 기본 프로필을 지우면 같은 쓰기에서 `default`도 지운다. 이 기기의 덮어쓰기(`hotkeys.profiles.<id>`)는 지우지 않는다(설정 검증이 경고한다).
 - 순서는 앱 매칭에서 처음 맞는 것을 고르는 순서다. 목록 위에 그 뜻을 한 줄로 적는다.
 - 언어의 「기본 따름」은 키를 지우고, 「자동 감지」는 `null`을 쓴다(위 「기본 설정」의 키 없음과 `null`).
-- STT 모델: 고른 카탈로그 모델과 양자화를 가진 로컬 제공자(`type: transcribe_cpp`, `model_path` 없음)가 있으면 그 ID를 쓴다(대소문자 무시). 없으면 `config` 몫에 `local-<카탈로그 ID 소문자>`(겹치면 `-2`…)를 `stt.default` 제공자의 `quant`·`device`로 만들고 같은 쓰기에서 가리킨다. `stt.default`가 파일 제공자(`model_path`)면 `quant`는 옮기지 않고 카탈로그 기본을 쓴다(D-50. 검사와 저장이 같은 값을 본다). 그 양자화가 모델에 없으면 저장하지 않고 칸 옆에 알린다. 「기본 모델 따름」은 `stt.provider`를 지운다. 프로필이 더는 쓰지 않는 제공자는 지우지 않는다. 고른 모델이 `stt.default`와 다르면 「녹음을 시작할 때 모델을 바꿔 올려 첫 조각이 늦어진다」를, 받지 않았으면 받기 단추를 보인다.
+- STT 모델: 고른 카탈로그 모델과 양자화를 가진 로컬 제공자(`type: transcribe_cpp`, `model_path` 없음)가 있으면 그 ID를 쓴다(대소문자 무시). 없으면 `config` 몫에 `local-<카탈로그 ID 소문자>`(겹치면 `-2`…)를 `stt.default` 제공자의 `quant`·`device`로 만들고 같은 쓰기에서 가리킨다. `stt.default`가 파일 제공자(`model_path`)면 `quant`는 옮기지 않고 카탈로그 기본을 쓴다(D-50. 검사와 저장이 같은 값을 본다). 그 양자화가 모델에 없으면 저장하지 않고 칸 옆에 알린다. 「기본 모델 따름」은 `stt.provider`를 지운다. 프로필이 더는 쓰지 않는 제공자는 지우지 않는다. 고른 모델이 `stt.default`와 다르면 「녹음을 시작할 때 모델을 바꿔 올려 첫 조각이 늦어진다」를(방식이 원격을 쓰면 이 안내 대신 「원격이 실패하면 이 모델로 받아쓴다」를), 받지 않았으면 받기 단추를 보인다.
 - 정리 방식: 「설정 화면의 방식 따름」(`llm.chain` 지움, `llm.enabled` 켬), 「API 먼저, 실패하면 로컬」·「로컬만」·「API만」(`llm.chain`, 값은 위 「정리 방식」 표와 같다), 「정리 안 함」(`llm.enabled: false`, 체인은 남긴다). 저장된 체인이 넷과 다르면 「사용자 지정」을 보이고 고르기 전까지 바꾸지 않는다. 방식이 API를 쓰면 전송 안내를, 로컬을 쓰고 24GB 미만이면 메모리 경고를 위 절과 같이 보인다.
 - 스타일은 내장 셋과 `prompts/styles.yaml`의 이름에서 고른다. 추가 지시문을 비우면 키를 지운다.
 - 대상 앱 목록은 macOS 표준 폴더(`/Applications`, `/Applications/Utilities`, `/System/Applications`, `/System/Applications/Utilities`, `~/Applications`)의 `.app`에서 이름과 번들 ID를 읽는다. 화면을 열 때 한 번 읽고 로그에 남기지 않는다. 저장된 번들 ID가 목록에 없으면 ID 그대로 보인다. `windows_exe`는 보이기만 한다.

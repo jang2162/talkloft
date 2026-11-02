@@ -7,6 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::apps::AppSet;
+use crate::config_file::SttMode;
 use crate::hotkey::HotkeyBinding;
 use crate::redact::{RedactedList, RedactedOption};
 use crate::version::CURRENT_VERSION;
@@ -119,8 +120,11 @@ impl AppMatch {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(default)]
 pub struct ProfileStt {
-    /// 없으면 `stt.default`.
+    /// 이 기기 모델(`transcribe_cpp`) 제공자. 없으면 `stt.default`.
     pub provider: Option<String>,
+    /// STT 방식(D-55). 없으면 `stt.mode`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<SttMode>,
     /// 생략하면 전역 `stt.language`, `null`이면 자동 감지.
     /// (코드에서는 생략이 `None`, `null`이 `Some(None)`이다.)
     /// 생략을 생략으로 써야 다시 읽어도 같다(`null`로 쓰면 자동 감지가 된다).

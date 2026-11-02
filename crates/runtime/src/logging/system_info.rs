@@ -60,7 +60,7 @@ impl SystemInfo<'_> {
                 out.push((format!("stt.{name}.model"), model));
                 out.push((
                     format!("stt.{name}.device"),
-                    device_name(provider.device).to_owned(),
+                    device_name(provider.device()).to_owned(),
                 ));
             }
         }

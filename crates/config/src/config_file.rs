@@ -175,8 +175,13 @@ impl Default for VadConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(default)]
 pub struct SttConfig {
-    /// 프로필이 지정하지 않을 때 쓰는 제공자 ID.
+    /// 프로필이 지정하지 않을 때 쓰는 이 기기 모델(`transcribe_cpp`) 제공자 ID.
     pub default: String,
+    /// 원격 STT를 쓰는 방식(D-55). 프로필 `stt.mode`가 덮어쓴다.
+    pub mode: SttMode,
+    /// 원격 STT 제공자(`openai_compatible`) ID. 기기나 어느 프로필의 방식이 원격을 쓰면 필수(D-55).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
     /// `null`이면 자동 감지.
     pub language: Option<String>,
     /// dictionary.yaml의 vocabulary를 STT에 전달한다. 받지 않는 모델(Whisper, D-39)에는 체인이 넘기지 않는다.
@@ -192,27 +197,24 @@ impl Default for SttConfig {
         providers.insert(
             "local".into(),
             SttProviderConfig {
-                kind: SttProviderType::TranscribeCpp,
                 model: Some("qwen3-asr-1.7b".into()),
-                model_path: None,
                 quant: Some("q8_0".into()),
-                device: SttDevice::Auto,
-                timeout_ms: None,
+                device: Some(SttDevice::Auto),
+                ..SttProviderConfig::transcribe_cpp()
             },
         );
         providers.insert(
             "local-whisper".into(),
             SttProviderConfig {
-                kind: SttProviderType::TranscribeCpp,
                 model: Some("whisper-large-v3-turbo".into()),
-                model_path: None,
                 quant: Some("q8_0".into()),
-                device: SttDevice::Auto,
-                timeout_ms: None,
+                ..SttProviderConfig::transcribe_cpp()
             },
         );
         Self {
             default: "local".into(),
+            mode: SttMode::Local,
+            remote: None,
             language: Some("ko".into()),
             use_vocabulary: true,
             idle_unload_s: 120,
@@ -221,10 +223,62 @@ impl Default for SttConfig {
     }
 }
 
+/// STT 경로 이름에서 원격 칸과 이 기기 칸을 잇는 글자(`remote>local`, D-55).
+pub const STT_ROUTE_SEPARATOR: char = '>';
+
+impl SttConfig {
+    /// 방식 `mode`와 이 기기 모델 `local`로 만든 STT 경로 이름(providers.md 「STT 방식과 체인」).
+    /// `local`이면 이 기기 모델 ID 그대로, `remote_first`면 `<원격 ID>><이 기기 모델 ID>`, `remote_only`면 원격 ID다.
+    /// 원격 방식인데 `stt.remote`가 없으면(설정 검증이 거부한다) 이 기기 모델 ID다.
+    pub fn route_name(&self, mode: SttMode, local: &str) -> String {
+        match (mode, self.remote.as_deref()) {
+            (SttMode::RemoteFirst, Some(remote)) => {
+                format!("{remote}{STT_ROUTE_SEPARATOR}{local}")
+            }
+            (SttMode::RemoteOnly, Some(remote)) => remote.to_owned(),
+            _ => local.to_owned(),
+        }
+    }
+}
+
+/// 발화의 STT 체인을 정하는 방식(D-55, providers.md 「STT 방식과 체인」).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SttMode {
+    /// `[이 기기 모델]`.
+    #[default]
+    Local,
+    /// `[stt.remote, 이 기기 모델]`.
+    RemoteFirst,
+    /// `[stt.remote]`.
+    RemoteOnly,
+}
+
+impl SttMode {
+    pub const ALL: [Self; 3] = [Self::Local, Self::RemoteFirst, Self::RemoteOnly];
+
+    /// 원격 STT 제공자를 쓰는가.
+    pub fn uses_remote(self) -> bool {
+        !matches!(self, Self::Local)
+    }
+
+    /// 설정에 쓰는 값.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::RemoteFirst => "remote_first",
+            Self::RemoteOnly => "remote_only",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SttProviderType {
+    /// 이 기기 모델(transcribe.cpp).
     TranscribeCpp,
+    /// OpenAI 전사 API 형식의 원격 서버(D-55).
+    OpenaiCompatible,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -236,7 +290,9 @@ pub enum SttDevice {
     Cpu,
 }
 
-/// STT 제공자. `model`(카탈로그 ID)과 `model_path`(카탈로그 밖 모델, D-22) 중 하나만 쓴다.
+/// STT 제공자. 종류마다 쓰는 필드가 다르다(config.md 「config.yaml」 규칙):
+/// `transcribe_cpp`는 `model`(카탈로그 ID)과 `model_path`(카탈로그 밖 모델, D-22) 중 하나와 `quant`·`device`,
+/// `openai_compatible`(D-55)은 `base_url`·`model`(서버의 모델 이름)과 `api_key`·`vocabulary`.
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 pub struct SttProviderConfig {
     #[serde(rename = "type")]
@@ -247,14 +303,62 @@ pub struct SttProviderConfig {
     pub model_path: Option<String>,
     #[serde(default)]
     pub quant: Option<String>,
-    #[serde(default)]
-    pub device: SttDevice,
-    /// 조각 하나의 전사 시간 제한. 넘기면 체인의 다음 칸으로 간다. 없으면 runtime 의 기본값.
+    /// `transcribe_cpp` 전용. 생략하면 `auto`([`Self::device`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<SttDevice>,
+    /// 조각 하나의 전사 시간 제한. 넘기면 체인의 다음 칸으로 간다. 없으면 runtime 의 종류별 기본값.
     #[serde(default)]
     pub timeout_ms: Option<u32>,
+    /// `openai_compatible` 전용. 버전 경로까지(`http://host:8080/v1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    /// `openai_compatible` 전용. 없으면 `Authorization`을 싣지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<SecretRef>,
+    /// `openai_compatible` 전용. 사전 용어를 `prompt`에 싣는가. 생략하면 참([`Self::sends_vocabulary`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vocabulary: Option<bool>,
 }
 
-// `model_path` 는 사용자 이름이 들 수 있는 파일 경로라 가린다(`redact.rs` 머리의 경로 규칙).
+impl SttProviderConfig {
+    /// 필드를 비운 `transcribe_cpp` 제공자. 채울 칸만 덮어쓰는 바탕이다.
+    pub fn transcribe_cpp() -> Self {
+        Self {
+            kind: SttProviderType::TranscribeCpp,
+            model: None,
+            model_path: None,
+            quant: None,
+            device: None,
+            timeout_ms: None,
+            base_url: None,
+            api_key: None,
+            vocabulary: None,
+        }
+    }
+
+    /// `openai_compatible` 제공자.
+    pub fn openai_compatible(base_url: impl Into<String>, model: impl Into<String>) -> Self {
+        Self {
+            kind: SttProviderType::OpenaiCompatible,
+            model: Some(model.into()),
+            base_url: Some(base_url.into()),
+            ..Self::transcribe_cpp()
+        }
+    }
+
+    /// 엔진에 넘길 장치. 생략하면 `auto`.
+    pub fn device(&self) -> SttDevice {
+        self.device.unwrap_or_default()
+    }
+
+    /// 원격 제공자가 사전 용어를 `prompt`에 싣는가. 생략하면 참(D-39, D-55).
+    pub fn sends_vocabulary(&self) -> bool {
+        self.vocabulary.unwrap_or(true)
+    }
+}
+
+// `model_path` 는 사용자 이름이 들 수 있는 파일 경로라 가린다(`redact.rs` 머리의 경로 규칙). `base_url` 은
+// userinfo·쿼리에 키를 넣는 서버가 있어 가린다(원격 STT 제공자 로그에 주소를 남기지 않는다, providers.md).
 impl fmt::Debug for SttProviderConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self {
@@ -264,6 +368,9 @@ impl fmt::Debug for SttProviderConfig {
             quant,
             device,
             timeout_ms,
+            base_url,
+            api_key,
+            vocabulary,
         } = self;
         f.debug_struct("SttProviderConfig")
             .field("kind", kind)
@@ -272,6 +379,9 @@ impl fmt::Debug for SttProviderConfig {
             .field("quant", quant)
             .field("device", device)
             .field("timeout_ms", timeout_ms)
+            .field("base_url", &RedactedOption(base_url.as_deref()))
+            .field("api_key", api_key)
+            .field("vocabulary", vocabulary)
             .finish()
     }
 }

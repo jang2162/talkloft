@@ -113,7 +113,7 @@ pub fn load_stt(
         .get(provider_name)
         .ok_or_else(|| SttError::UnknownProvider(provider_name.to_owned()))?;
     let spec = model_spec(models, provider_name, provider)?;
-    TranscribeCppStt::load_with(engine.clone(), spec, backend(provider.device))
+    TranscribeCppStt::load_with(engine.clone(), spec, backend(provider.device()))
         .map(|stt| stt.with_id(provider_name))
         .map_err(|source| SttError::Engine {
             provider: provider_name.to_owned(),

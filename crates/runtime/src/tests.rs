@@ -664,11 +664,14 @@ mod warm_up {
     /// `anthropic`), `anthropic-fast` 를 두고
     /// 기본 체인을 `chain` 으로 한 구성. 프로필은 `on`(체인 없음)·`off`(정리 꺼짐)·`api-first`(API 가 맨 앞).
     fn assembly(server: &MockServer, chain: &[&str]) -> Assembly {
+        assembly_at(&format!("{}/v1", server.uri()), chain)
+    }
+
+    fn assembly_at(base_url: &str, chain: &[&str]) -> Assembly {
         let mut set = talkloft_config::settings::initial_settings(Platform::MacOs)
             .to_config_set(Platform::MacOs)
             .unwrap()
             .value;
-        let base_url = format!("{}/v1", server.uri());
         let llm = &mut set.config.llm;
         llm.providers.insert(
             "self-hosted".into(),
@@ -788,6 +791,14 @@ mod warm_up {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(requests(&server).await, 0);
+    }
+
+    /// tokio 런타임 밖에서 부르면 대상이어도 띄우지 않고(`None`) 패닉하지 않는다.
+    #[test]
+    fn outside_an_async_runtime_nothing_is_spawned() {
+        let assembly = assembly_at("http://127.0.0.1:9/v1", &["self-hosted"]);
+        assert_eq!(assembly.warm_up_target(None), Some("self-hosted"));
+        assert!(assembly.warm_llm(None).is_none());
     }
 
     /// 같은 제공자의 준비 운전이 도는 동안 다시 불러도 겹쳐 보내지 않고, 끝나면 다시 보낸다.

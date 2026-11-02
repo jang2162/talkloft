@@ -81,11 +81,34 @@
 
 띄운 것: 코디네이터 heartbeat 를 보내는 백그라운드 셸 루프 하나 / 끈 것: 그 루프(보고 전에 멈춤). 시험의 가짜 HTTP 서버(wiremock)는 시험 프로세스 안에서 시험과 함께 끝났다.
 
+## 리뷰 반영
+
+리뷰어 판정: 「병합 가능」. 막힘·중요 발견 없음, 사소 6건. 리뷰어가 따로 되돌려 본 구분력 12건이 모두 실패했다. 코디네이터 판정대로 1~5를 고치고 6은 이월했다.
+
+| # | 지적 | 처리 |
+| --- | --- | --- |
+| 1 | `Settings::set_profile_stt_model` 의 재사용 판정(`serves`)이 `model_path: null` 을 파일 제공자로 봐, 같은 모델의 제공자를 두고 `local-<모델>` 을 새로 만든다 | `is_none_or(Value::is_null)` 로 `profile_model_quant` 와 맞췄다. 시험 `a_provider_with_a_null_model_path_is_reused` |
+| 2 | providers.md 「준비 운전 (D-54)」 끝 줄이 이미 붙은 것처럼 읽힌다 | 「아직 붙지 않았다 — 지금은 어디서도 `warm_llm` 을 부르지 않고, 음성 트랙에서 붙인다(D-54 「확인할 것」)」를 더했다 |
+| 3 | core `trace.rs` 의 `error_detail` 이 새 `ProviderError::detail` 과 같다 | `e.detail()` 로 바꾸고 함수를 지웠다. 트레이스와 평가가 같은 정의를 쓴다. 동작은 같다(core 트레이스 시험 그대로 통과) |
+| 4 | tokio 런타임 밖 호출 시험이 없다 | 일반 `#[test]` `outside_an_async_runtime_nothing_is_spawned`: 대상인 구성에서 `warm_llm(None)` 이 `None` 이고 패닉하지 않는다. 시험 구성 도우미를 주소로 받게 나눴다(`assembly_at`) |
+| 5 | `paste::macos` 의 on_main 50 ms 시험도 부하에 민감하다 | 「페이스트보드 확인 대기」 실패 판정에 그 경우를 한 줄 더했다. 코드는 고치지 않았다 |
+| 6 | 준비 운전 대상을 「키 없음」만으로 가른다 | 이월. 「남은 것」에 한 줄 |
+
+구분력(되돌린 것 → 실패한 시험, 복구 뒤 `git status` 깨끗):
+
+| 되돌린 것 | 실패한 시험 |
+| --- | --- |
+| `serves` 를 `get("model_path").is_none()` 로 | `a_provider_with_a_null_model_path_is_reused` |
+| `Handle::try_current` 를 `Handle::current()` 로(런타임 밖에서 패닉) | `outside_an_async_runtime_nothing_is_spawned` |
+
+리뷰 반영 뒤 검증: `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 경고 없음(종료 코드 0). `cargo test --workspace --no-fail-fast -- --skip paste::macos` 는 시험 바이너리 63개에서 통과 1318, 실패 0, 무시 55다(앞 1316 + 새 시험 2개). UI 코드와 바인딩은 바뀌지 않았다. 띄운 것: 없음(heartbeat 는 명령 한 번씩 보냈다) / 끈 것: 없음.
+
 ## 남은 것
 
 - 「받기」 진행 문구, 창 제목 정규식 고치기(빼고 다시 더하기), 고른 프로필이 경로에 남지 않음 — 프로필 편집 판단 기록 「남은 것」의 나머지는 이번 묶음 밖이라 그대로다.
 - `profiles-dev-rt` 의 `fix-003` 이 ② 중 어느 사유였는지는 기록이 없어 모른다. 다음 평가부터 시도의 `detail` 로 보인다.
 - 4번의 원인을 ① 동시 실행과 ② 서버 지연 중 하나로 가르지 못했다(실패 출력이 없다). 고친 뒤에도 실패하면 그 출력(「정산이 … 멈췄다」 패닉인지, 값 비교 실패인지)으로 가른다.
+- 준비 운전 대상은 「`api_key` 없음」만으로 자체 서버를 가른다(D-54 대로). 로컬 서버에 형식상 키(LM Studio 인증, 예제의 더미 키)를 적어 둔 사용자는 준비 운전을 받지 않는다. 다시 볼 일이 생기면 `base_url` 이 루프백인지도 함께 보는 안이 있다(리뷰 사소 6, 이월).
 - D-53 「두 트랙이 부딪히지 않게」 둘째 항목의 「`paste::macos` 시험은 시스템 공유 페이스트보드를 쓴다」는 위 진단과 다르다(아래 「지침 보고」).
 
 ## 음성 확인 묶음
@@ -121,7 +144,7 @@ for i in $(seq 20); do cargo test -q -p talkloft-platform --lib -- paste::macos 
 for i in 1 2 3; do cargo test --workspace --no-fail-fast 2>&1 | grep -E 'paste::macos|test result: FAILED'; done
 ```
 
-실패하면 출력의 패닉 메시지로 가른다: 「정산이 소유권 콜백을 기다리며 멈췄다」·「정산이 끝나지 않았다」면 30초 안에 정산이 끝나지 않은 것(서버 지연이 아니라 진짜 멈춤일 수 있다), `assert_eq` 실패(`KeptNewerCopy`·다른 문자열)면 `changeCount` 가 바뀐 것이다.
+실패하면 출력의 패닉 메시지로 가른다: 「정산이 소유권 콜백을 기다리며 멈췄다」·「정산이 끝나지 않았다」면 30초 안에 정산이 끝나지 않은 것(서버 지연이 아니라 진짜 멈춤일 수 있다), `assert_eq` 실패(`KeptNewerCopy`·다른 문자열)면 `changeCount` 가 바뀐 것이다. 페이스트보드를 쓰지 않는 `a_task_the_main_thread_started_but_did_not_finish_is_reported_still_running` 이 「시작했으면 돌고 있다고 알린다」로 실패하면 이번 수정과 무관한 부하 문제다: 가짜 메인 스레드(`SpawningMainThread`)가 새 스레드를 50 ms 안에 띄우지 못해 `on_main` 이 작업을 되가져가 `Abandoned` 를 낸 것이다(이번에 고치지 않았다).
 
 ## 지침 보고
 

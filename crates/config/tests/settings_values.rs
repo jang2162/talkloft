@@ -826,6 +826,22 @@ fn a_provider_is_reused_only_when_both_quants_are_absent_or_equal() {
     );
 }
 
+/// `model_path: null` 은 파싱된 설정에서 없음이라 카탈로그 제공자다. 같은 모델·양자화면 다시 쓴다(새 제공자를
+/// 만들지 않는다).
+#[test]
+fn a_provider_with_a_null_model_path_is_reused() {
+    let mut settings = initial_settings(Platform::MacOs);
+    settings.config["stt"]["providers"]["mine"] = json!({
+        "type": "transcribe_cpp", "model": "whisper-small", "model_path": null
+    });
+    let picked = pick_model_with(&settings, "messenger", "whisper-small", None);
+    assert_eq!(
+        profile(&picked, "messenger")["stt"]["provider"],
+        json!("mine")
+    );
+    assert!(!stt_providers(&picked).contains_key("local-whisper-small"));
+}
+
 /// 더하기의 「이미 있음」: 번들 ID 는 대소문자를 가리지 않고(설정 화면의 거부와 같다), 창 제목 정규식은 같은 문자열만
 /// 같은 값이다(대소문자가 정규식의 뜻을 바꾼다).
 #[test]

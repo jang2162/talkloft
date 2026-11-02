@@ -437,7 +437,8 @@ impl Settings {
         let serves = |definition: &Value| {
             let field = |name: &str| definition.get(name).and_then(Value::as_str);
             field("type") == Some("transcribe_cpp")
-                && definition.get("model_path").is_none()
+                // `model_path: null` 은 없음이다(파싱된 설정과 같다, `profile_model_quant`).
+                && definition.get("model_path").is_none_or(Value::is_null)
                 && field("model").is_some_and(|m| m.eq_ignore_ascii_case(model))
                 && same_quant(field("quant"))
         };

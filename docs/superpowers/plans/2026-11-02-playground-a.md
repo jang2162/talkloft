@@ -12,7 +12,7 @@
 
 | 빈 곳 | 정한 것 |
 | --- | --- |
-| core에 있으면서 네트워크를 모르는 서비스 | core `playground`가 서비스다: 트레이스 고르기, 변형을 설정에 얹기, 지금 프롬프트 보기, 실험 계획(시작 텍스트·프로필·정리기)과 예상 호출 수, 실행, 결과 모양(JSONL 줄 포함). 네트워크를 아는 LLM 제공자는 trait `LlmChains`로 받고(runtime이 `Assembly`로 구현), 결과 저장은 trait `RunSink`로 받는다(runtime이 `playground/runs/`에 파일로). 실행은 `RunSink`를 반드시 받아 저장을 건너뛰는 길이 없다. CLI는 runtime의 `playground::open(data_dir)`(설정 DB·기록 DB를 읽기 전용으로 열고 키 저장소를 잡음)로 재료를 얻어 core 서비스를 부르는 얇은 껍데기다 |
+| core에 있으면서 네트워크를 모르는 서비스 | core `playground`가 서비스다: 트레이스 고르기, 변형을 설정에 얹기, 지금 프롬프트 보기, 실험 계획(시작 텍스트·프로필·정리기)과 예상 호출 수, 실행, 결과 모양(JSONL 줄 포함). 네트워크를 아는 LLM 제공자는 trait `LlmChains`로 받고(runtime이 `Assembly`로 구현), 결과 저장은 trait `RunSink`로 받는다(runtime이 `playground/runs/`에 파일로). 실행은 `RunSink`를 반드시 받아 저장을 건너뛰는 길이 없다. CLI는 설정 DB(runtime `settings::read_for_cli`)와 기록 DB(`Store::open_read_only`)를 읽기 전용으로 직접 열고, runtime의 `AssemblyChains`(키 저장소 포함)·`RunFiles`를 재료로 넣어 core 서비스를 부르는 얇은 껍데기다 |
 | 기록 DB에 쓰지 않음을 어떻게 지키나 | 기록 DB를 `Store::open_read_only`(`ReadOnlyStore`)로만 연다 — 쓰기 메서드가 타입에 없다. 설정 DB도 `read_for_cli`(읽기 전용). `Runtime::start`를 쓰지 않는다(기록 DB를 만들고 판을 올린다) |
 | `replay --from` | 기본은 `llm`. `llm`: 트레이스의 `replaced_text`(그때의 LLM 입력)에서 LLM 단계만 다시 돈다. `replace`: 트레이스의 `raw_text`(STT 원문)에 지금(변형을 얹은) 사전 치환을 적용한 뒤 LLM. `stt`: 「보관된 오디오가 없다」 오류(D-56) |
 | 트레이스에 없는 값으로 재구성 | 다시 돌리기는 기록 당시 설정을 되살리지 않는다. 지금 설정 DB에 변형을 얹은 설정으로 돈다(프롬프트 버전이 같으면 같은 프롬프트다 — 결과의 `prompt_version_id`로 비교). 프로필: 트레이스의 `profile_id`가 지금 설정에 있으면 그것, `NULL`이면 앱처럼 프로필 없음(기본값), 지워져 없으면 프로필 없음으로 돌고 결과에 `profile_missing: true`. 시작 텍스트가 없는 트레이스(STT 실패·취소)는 그 칸을 `skipped`(사유 `no_input`)로 남기고 호출 수에 넣지 않는다. 없는 ID·톰스톤 ID는 명령 실패 |
@@ -31,7 +31,7 @@
 | --- | --- | --- |
 | 1 | core: `Trace::run_llm` 본문을 crate 안 `clean_text`로 꺼냄(다시 돌리기가 같은 검사 경로를 쓴다) | `crates/core/src/trace.rs` |
 | 2 | core `playground`: 트레이스 고르기(`TraceFilter`·`TraceQuery`, `tone_changed`·`fell_back`), 변형(`Variant`, 설정에 얹기·검증), 프롬프트 보기(`PromptView`, 층별 출처), 실험(`Experiment` 계획·예상 호출 수·`--yes` 검사·실행·`RunReport`·JSONL 줄), trait `LlmChains`·`RunSink` | `crates/core/src/playground/*.rs`(새), `crates/core/src/lib.rs` |
-| 3 | config: 변형 파일을 읽을 YAML → JSON 값 공개 함수(위치 붙은 오류) | `crates/config/src/yaml.rs`·`lib.rs` |
+| 3 | config: 변형 파일을 타입으로 읽는 공개 함수 `read_yaml_typed`(문법·모르는 키·타입 오류에 설정 YAML과 같은 위치 붙은 진단) | `crates/config/src/de.rs`·`lib.rs` |
 | 4 | runtime `playground`: `open(data_dir)`, `Assembly`로 `LlmChains` 구현, 파일 `RunSink`(권한) | `crates/runtime/src/playground.rs`(새), `lib.rs` |
 | 5 | CLI: `prompt show`, `replay`, `compare`, `--data-dir`(로그도 따름), 사람용·JSON 출력, `traces list`가 core 거르기를 씀 | `apps/cli/src/playground.rs`(새), `main.rs`, `traces.rs` |
 | 6 | 시험(아래), fmt·clippy·전체 시험 | 각 `tests` |

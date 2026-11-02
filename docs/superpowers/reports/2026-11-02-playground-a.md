@@ -9,7 +9,7 @@
 | --- | --- |
 | core `playground`(새) | 서비스 뼈대. `prompt_view`(조립된 system과 층·출처), `select_traces`·`TraceQuery`(`traces list` 거르기와 `compare --traces` 문법, `tone_changed`·`fell_back`·`parse_since`를 CLI에서 옮김), `Variant`(설정에 얹기·검증), `plan_experiment` → `Experiment::run`(예상 호출 수, 100회 확인, 체인 만들기, 앱과 같은 정리 경로, `RunSink`에 JSONL 남기기), 결과 모양(`RunReport`·`RunResult`·`Replayed`·`Original`), trait `LlmChains`·`VariantChains`·`RunSink` |
 | core `trace.rs` | `Trace::run_llm` 본문을 crate 안 `clean_text`로 꺼냄(시그니처 그대로). 다시 돌리기가 같은 출력 검사·말투 비교·매개변수 기록을 쓴다 |
-| config | `parse_yaml_value`(변형 파일을 위치 붙은 오류로 읽기) |
+| config | `read_yaml_typed`(변형 파일을 설정 YAML과 같은 위치 붙은 진단으로 타입까지 읽기, 모르는 키는 오류) |
 | runtime `playground`(새) | `AssemblyChains`(변형 설정마다 앱과 같은 `Assembly`, 키 문제는 경고), `RunFiles`(`playground/runs/<실행 ULID>-<종류>.jsonl`, unix 0700/0600, 덮지 않음) |
 | CLI | `talkloft prompt show [--profile] [--layers]`, `talkloft replay <id...> [--llm] [--model] [--style] [--rules-file] [--instructions] [--from] [--yes]`, `talkloft compare --traces <query> --variant <yaml>... [--from] [--yes]`. 모두 `--data-dir`(로그도 따름)·`--json`. `traces list`가 core 거르기를 부름 |
 | 문서 | playground.md(「전체 구조」 경계, 「CLI」의 `prompt show`·`replay`·`compare` 규칙, 「안전장치」 호출 수 정의, 「저장소 변경」의 runs 파일, 「로드맵」 A·B·C·음성 트랙), config.md 「CLI가 설정을 읽는 자리」 두 줄, workspace.md `cli --> store` 문단 |
@@ -63,6 +63,34 @@ core의 `replay_does_not_touch_the_history_db`는 되돌려 볼 자리가 없다
 - 음성 트랙에 넘길 것: 최근 오디오 보관과 `replay --from stt`(D-56). 선택 텍스트(명령 방식, D-20)가 들어오면 다시 돌리기도 `mode: command` 트레이스에 프로필 `command_chain`을 써야 한다 — 지금은 앱처럼 `chain`만 쓴다. 앱의 `profile_defaults`·`prompt_source`(`dictation/`)와 core의 `no_profile`이 같은 일을 따로 한다 — `dictation/`을 만질 수 있을 때 core 것을 부르게 한다.
 - 변형마다 `Assembly`를 만들어 체인에 든 모든 제공자(프로필의 `command_chain` 포함)의 키를 읽는다(`talkloft eval`과 같다). 쓰지 않을 제공자의 키를 macOS 키체인이 물을 수 있다.
 - `playground/runs/`는 지우지 않는다(사람 몫). 쌓이는 것을 정리하는 명령은 없다.
+- 결과는 실행이 모두 끝난 뒤 한 번에 남는다. 중간에 끊으면(Ctrl-C) 이미 쓴 호출의 결과가 남지 않는다. B의 `propose` 회귀 확인처럼 긴 실행이 늘면 결과를 줄 단위로 덧붙여 쓰는 `RunSink`를 검토한다(리뷰 사소 4).
+- 다시 돌린 결과(`Replayed`)에 few-shot ID가 없다. 지금은 예시가 system 안에 있어 `prompt_version_id`로 갈음되지만, 7단계 수정 로그 few-shot이 메시지로 가면 트레이스의 `fewshot_ids`처럼 결과에도 실어야 한다(리뷰 사소 5, D-29).
+
+## 리뷰 반영
+
+리뷰 판정은 「고친 뒤 병합」(막힘 없음, 중요 1, 사소 6)이었다. 코디네이터 판정대로 처리했다.
+
+| 발견 | 처리 |
+| --- | --- |
+| 중요 1: 인자 없는 `prompt show`가 꺼진 `default` 프로필을 앱이 쓰는 프로필로 보임 | 고침. `prompt_view`가 앱과 같은 `ProfileMatcher::new(…).choose(None, None, None)`을 부른다(판정 복제 없음). `--profile`로 고른 꺼진 프로필은 그대로 보인다. 시험: `prompt_view_picks_the_profile_the_app_would_use_and_lists_layers_in_order`에 꺼진 기본 프로필 → 프로필 없음(`minimal`) 단언. 사람용 문구 「맞는 앱이 없고 기본 프로필이 없거나 꺼졌을 때」. playground.md 「CLI」 문장 고침 |
+| 사소 2: `replay`·`compare`의 기록 DB 오류가 없는 `--db`를 안내 | 고침. `traces::open`이 안내할 플래그(`DbHint::DbFile`·`DataDir`)를 받는다. 시험: `failures_leave_stdout_empty`에 설정 DB만 있는 폴더 → `--data-dir` 안내, `--db` 없음 |
+| 사소 3: 변형 YAML의 모르는 키·타입 오류에 위치가 없음 | 고침(비용이 작았다). config에 `read_yaml_typed`를 더해 몫 파일과 같은 `decode`(위치 붙은 진단)를 쓰고, 모르는 키는 경고가 아니라 오류로 올린다. 오류는 `파일:줄:열: error: 키 경로: 문구`다. `parse_yaml_value`는 걷었다. 시험: config `typed_yaml_errors_carry_locations_and_unknown_keys_are_errors`, CLI `bad.yaml:1:` 단언. 계획 작업 순서 3행과 playground.md 변형 규칙을 맞춤 |
+| 사소 4: 중단하면 이미 쓴 호출의 결과가 남지 않음 | 이월. 「남은 것」에 한 줄 |
+| 사소 5: 다시 돌린 결과에 few-shot ID 없음 | 이월. 「남은 것」에 한 줄 |
+| 사소 6: 지금과 다른 문서 | mvp.md 「단계별 로드맵」 3단계 줄의 `replay`를 8단계 A에서 만든다(D-56)로, 계획의 없는 함수 `playground::open` 문장을 실제 구조(CLI가 `read_for_cli`·`Store::open_read_only`로 열고 `AssemblyChains`·`RunFiles`만 runtime 것)로 고침. selection-context.md는 음성 트랙 몫이라 고치지 않음(「남은 것」 음성 트랙 줄) |
+| 사소 7: `profile=` 빈 값의 오류 문구 | 고침. `since=`·`profile=`·`limit=`에 값이 없으면 「`<키>=` 에 값이 없다」. 시험: `query_takes_ids_or_filters_but_not_both`에 세 키의 문구 단언 |
+
+구분력(되돌린 뒤 `--no-fail-fast`, 매번 복구):
+
+| 되돌린 것 | 실패한 시험 |
+| --- | --- |
+| `default`를 `enabled`를 보지 않고 고름(옛 판정) | core `prompt_view_picks_the_profile_the_app_would_use_and_lists_layers_in_order` |
+| `replay`가 `DbHint::DbFile`로 안내 | CLI `failures_leave_stdout_empty` |
+| CLI가 변형을 위치 없는 `Variant::from_value` 오류로 읽음 | CLI `failures_leave_stdout_empty` |
+| `read_yaml_typed`가 모르는 키를 오류로 올리지 않음 | config `typed_yaml_errors_carry_locations_and_unknown_keys_are_errors` |
+| 빈 값 갈래를 뺌 | core `query_takes_ids_or_filters_but_not_both` |
+
+반영 뒤 검증: `cargo fmt --all --check` 종료 0, `cargo clippy --workspace --all-targets -- -D warnings` 종료 0, `cargo test --workspace --no-fail-fast -- --skip paste::macos` 종료 0 — `test result` 줄 65개 합계 통과 1419, 실패 0, 무시 55(새 시험 1개는 config, 나머지는 기존 시험에 단언을 더함). `... ok` 줄로 세면 1418이고, 1건 차이는 앞과 같은 엔진 시험(`killing_a_hung_worker_returns_promptly`)의 출력이 끼어든 줄이다.
 
 ## 음성 확인 묶음·앱 화면 확인
 

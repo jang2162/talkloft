@@ -137,7 +137,7 @@ stats:                     # 통계 대시보드 (D-18)
 - 제공자 `type`: STT는 `transcribe_cpp`(이 기기 모델)와 `openai_compatible`(원격 전사 서버, D-55), LLM은 `openai_compatible`과 `anthropic`이다. Gemini와 OpenRouter는 `openai_compatible`로 쓴다.
 - `transcribe_cpp` STT 제공자는 `model`(카탈로그 ID)과 `model_path` 중 정확히 하나를 쓴다. `base_url`·`api_key`·`vocabulary`를 쓰면 오류다.
 - `openai_compatible` STT 제공자는 `base_url`(버전 경로까지, `http(s)`)과 `model`(서버의 모델 이름, 카탈로그와 맞추지 않는다)이 필수다. `api_key`(참조), `timeout_ms`, `vocabulary`(불리언, 생략하면 참)는 선택이다. `model_path`·`quant`·`device`를 쓰면 오류다. 요청 모양은 [제공자 인터페이스](providers.md) 「원격 STT 제공자」.
-- `stt.default`와 프로필 `stt.provider`는 `transcribe_cpp` 제공자여야 한다. `stt.remote`는 `openai_compatible` STT 제공자여야 한다. `stt.mode`가 `remote_first`·`remote_only`인데 `stt.remote`가 없으면 오류다. `stt.mode: local`이면 `stt.remote`는 남아 있어도 쓰지 않는다. 방식별 체인은 [제공자 인터페이스](providers.md) 「STT 방식과 체인」. `model`과 `quant`는 대소문자를 가리지 않고 카탈로그와 맞춘다(`qwen3-asr-1.7b` = `Qwen3-ASR-1.7B`, `q8_0` = `Q8_0`).
+- `stt.default`와 프로필 `stt.provider`는 `transcribe_cpp` 제공자여야 한다. `stt.remote`는 `openai_compatible` STT 제공자여야 한다. 기기나 어느 프로필(꺼진 프로필 포함)의 `stt.mode`가 `remote_first`·`remote_only`인데 `stt.remote`가 없으면 오류다. 원격을 쓰는 방식이 하나도 없으면 `stt.remote`는 남아 있어도 쓰지 않는다. 원격 경로 이름(`<stt.remote>><이 기기 모델 ID>`)이 어떤 STT 제공자 ID와 글자까지 같으면 오류다(경로 이름으로 체인을 고르기 때문이다). 방식별 체인과 경로 이름은 [제공자 인터페이스](providers.md) 「STT 방식과 체인」. `model`과 `quant`는 대소문자를 가리지 않고 카탈로그와 맞춘다(`qwen3-asr-1.7b` = `Qwen3-ASR-1.7B`, `q8_0` = `Q8_0`).
 - `model_path`는 절대 경로로 저장한다. 가져올 때 맨 앞의 `~`(`~`, `~/…`)는 홈 폴더로 펼쳐 저장하고, 상대 경로는 검증 오류라 가져오기를 거부한다. 설정 화면에서 고른 파일은 늘 절대 경로다.
 - STT 제공자의 `timeout_ms`는 선택이고 1 이상이다. 조각 하나를 전사하는 시간 제한이고, 넘기면 그 칸은 `Timeout`이다([제공자 인터페이스](providers.md) 「체인과 폴백」). 생략하면 종류별 runtime 기본값이다: `openai_compatible`은 10초(D-55, 판단값. 원격이 멈췄을 때 첫 폴백을 오래 기다리지 않게), `transcribe_cpp`는 60초(`talkloft-runtime` `DEFAULT_STT_TIMEOUT`)다. 아래는 `transcribe_cpp`의 60초 근거다. 조각은 `vad.max_chunk_ms`(기본 12초)를 넘지 않고, 첫 조각 호출 안에 모델 올리기와 GPU 실패 뒤 CPU 재시도가 들어갈 수 있어, 12초 조각을 실시간의 5배 느리기까지 기다리는 값이다. 로컬 엔진에서 시간 제한은 워커를 끝내고 다시 올리게 하므로(D-30) 짧게 잡으면 비싸다. 값은 [D-44](../../adr/d-44-stt-default-qwen3-asr.md)(기본 Qwen3-ASR-1.7B)의 지연 측정으로 다시 정한다(D-44 「확인할 것」). STT에는 발화 예산(`budget_ms`)이 없다. 평가 도구(`talkloft eval`)는 STT 시간 제한을 두지 않는다(느린 조각의 시간을 재야 한다).
 - LLM 제공자는 `model`이 필수다. `openai_compatible`은 `base_url`도 필수다.
@@ -170,6 +170,7 @@ profiles:
       window_title: ['(?i)claude code']           # 정규식, 선택
     stt:
       provider: local      # 생략하면 stt.default
+      # mode: local        # 선택. local | remote_first | remote_only. 생략하면 stt.mode (D-55)
       language: ko         # 생략하면 stt.language
     llm:
       enabled: true
@@ -431,7 +432,7 @@ flowchart LR
 
 | 칸 | 하는 일 | 쓰는 키 |
 | --- | --- | --- |
-| 방식 | 「이 기기만」·「원격 먼저, 실패하면 이 기기」·「원격만」 | `stt.mode`(「이 기기만」은 키를 지운다, 나머지는 `remote_first`·`remote_only`) |
+| 기본 방식 | 「이 기기만」·「원격 먼저, 실패하면 이 기기」·「원격만」. 프로필이 덮어쓰지 않을 때의 방식 | `stt.mode`(「이 기기만」은 키를 지운다, 나머지는 `remote_first`·`remote_only`) |
 | 원격 서버 주소 | 글칸. 버전 경로까지(`http://100.64.0.10:8080/v1`) | `stt.providers.<stt.remote>.base_url` |
 | 원격 모델 | 글칸. 서버의 모델 이름(whisper.cpp 서버는 무시하지만 비울 수 없다) | `stt.providers.<stt.remote>.model` |
 | 인증 키 | 「키 사용」 켜기·끄기. 켜면 API 키 절에 `remote-stt` 칸이 생긴다 | `stt.providers.<stt.remote>.api_key`(`keychain:remote-stt` 또는 지움) |
@@ -445,7 +446,7 @@ flowchart LR
 - 방식이 원격을 쓰면 칸 아래에 전송 표시를 둔다: 주소가 루프백이 아니면 「말한 오디오와 사전 용어·앞 문장이 <호스트>로 전송된다」, 루프백이면 「이 기기의 서버로 보낸다」. 원격 제공자의 `vocabulary: false`면 「사전 용어」를 빼고 보인다.
 - 방식이 원격을 쓰지 않으면 원격 칸은 흐리게 두고 값은 남는다(D-48과 같다).
 - 「원격 먼저」이고 이 기기 모델(`stt.default`)을 받지 않았으면 「원격이 실패하면 받아쓰지 못한다」와 받기 단추를 보인다. 「원격만」이면 위 「1단계 설정 화면」의 STT 모델 칸 옆에 「원격만 쓰는 동안은 쓰지 않는다」를 보인다.
-- 방식은 기기 전체 하나다. 프로필 편집의 STT 모델 칸(아래 「프로필」)은 이 기기 모델을 고르고, 원격을 쓰는 방식이면 그 프로필의 폴백 모델이 된다. 그 칸 아래에 지금 방식을 한 줄로 보인다.
+- 이 칸은 기본 방식이다. 자기 방식을 가진 프로필(`profiles.*.stt.mode`)은 따르지 않고, 칸 아래에 그 프로필 이름과 방식을 보인다(D-48의 자기 체인 프로필 목록과 같다). 프로필의 방식은 아래 「프로필」의 방식 칸에서 고친다.
 - 화면에 없는 필드(`timeout_ms`, `vocabulary`, 다른 원격 제공자)는 가져오기로 고친다.
 
 ## 설정 화면: 프로필
@@ -458,7 +459,7 @@ flowchart LR
 | 기본 | 이름, 켜기, 「기본 프로필로」 | `name`, `enabled`, `default` |
 | 단축키 | 전용 녹음 단축키(누른 키 기록), 동작 방식, 「없음」 | `hotkey` |
 | 대상 | 앱(설치된 앱 목록에서 고르기, 번들 ID 직접 입력, 빼기), 창 제목 정규식 | `match.macos_bundle`, `match.window_title` |
-| 받아쓰기 | STT 모델(「기본 모델 따름」 또는 카탈로그 모델), 언어(「기본 따름」·한국어·영어·자동 감지) | `stt.provider`(필요하면 `config` 몫의 `stt.providers`), `stt.language` |
+| 받아쓰기 | STT 방식(「기본 방식 따름」·이 기기만·원격 먼저·원격만, D-55), STT 모델(「기본 모델 따름」 또는 카탈로그 모델), 언어(「기본 따름」·한국어·영어·자동 감지) | `stt.mode`, `stt.provider`(필요하면 `config` 몫의 `stt.providers`), `stt.language` |
 | 정리 | 정리 방식, 스타일, 추가 지시문, LLM 건너뛸 단어 수 | `llm.enabled`·`chain`·`style`·`instructions`, `skip_llm_max_words` |
 | 출력 | 입력 방식(바로 입력·항상 미리보기·바뀌었을 때만, D-51), 붙여넣은 뒤 Enter, 포커스가 바뀌었을 때(클립보드에만·그대로 붙여넣기), 붙여넣기 키, 클립보드 복원(영수증·고정 지연) | `output.mode`·`press_enter`·`on_focus_change`·`paste_keys`·`restore` |
 | 표시 | 색, 아이콘 | `display.color`·`icon` |
@@ -468,14 +469,15 @@ flowchart LR
 - 지우기는 확인을 받는다. 기본 프로필을 지우면 같은 쓰기에서 `default`도 지운다. 이 기기의 덮어쓰기(`hotkeys.profiles.<id>`)는 지우지 않는다(설정 검증이 경고한다).
 - 순서는 앱 매칭에서 처음 맞는 것을 고르는 순서다. 목록 위에 그 뜻을 한 줄로 적는다.
 - 언어의 「기본 따름」은 키를 지우고, 「자동 감지」는 `null`을 쓴다(위 「기본 설정」의 키 없음과 `null`).
-- STT 모델: 고른 카탈로그 모델과 양자화를 가진 로컬 제공자(`type: transcribe_cpp`, `model_path` 없음)가 있으면 그 ID를 쓴다(대소문자 무시). 없으면 `config` 몫에 `local-<카탈로그 ID 소문자>`(겹치면 `-2`…)를 `stt.default` 제공자의 `quant`·`device`로 만들고 같은 쓰기에서 가리킨다. `stt.default`가 파일 제공자(`model_path`)면 `quant`는 옮기지 않고 카탈로그 기본을 쓴다(D-50. 검사와 저장이 같은 값을 본다). 그 양자화가 모델에 없으면 저장하지 않고 칸 옆에 알린다. 「기본 모델 따름」은 `stt.provider`를 지운다. 프로필이 더는 쓰지 않는 제공자는 지우지 않는다. 고른 모델이 `stt.default`와 다르면 「녹음을 시작할 때 모델을 바꿔 올려 첫 조각이 늦어진다」를(방식이 원격을 쓰면 이 안내 대신 「원격이 실패하면 이 모델로 받아쓴다」를), 받지 않았으면 받기 단추를 보인다.
+- STT 모델: 고른 카탈로그 모델과 양자화를 가진 로컬 제공자(`type: transcribe_cpp`, `model_path` 없음)가 있으면 그 ID를 쓴다(대소문자 무시). 없으면 `config` 몫에 `local-<카탈로그 ID 소문자>`(겹치면 `-2`…)를 `stt.default` 제공자의 `quant`·`device`로 만들고 같은 쓰기에서 가리킨다. `stt.default`가 파일 제공자(`model_path`)면 `quant`는 옮기지 않고 카탈로그 기본을 쓴다(D-50. 검사와 저장이 같은 값을 본다). 그 양자화가 모델에 없으면 저장하지 않고 칸 옆에 알린다. 「기본 모델 따름」은 `stt.provider`를 지운다. 프로필이 더는 쓰지 않는 제공자는 지우지 않는다. 이 프로필의 방식이 `local`이고 고른 모델이 `stt.default`와 다르거나 기본 방식이 원격이면(앱이 그 모델을 올려 두지 않는다) 「녹음을 시작할 때 모델을 올려 첫 조각이 늦어진다」를(이 프로필의 방식이 원격 먼저면 이 안내 대신 「원격이 실패하면 이 모델로 받아쓴다」를), 받지 않았으면 받기 단추를 보인다.
+- STT 방식: 「기본 방식 따름」은 프로필 `stt.mode`를 지우고, 나머지 셋은 `local`·`remote_first`·`remote_only`를 쓴다(「이 기기만」도 값으로 쓴다 — 기본 방식이 원격이어도 이 프로필은 이 기기로 받아쓰게 하는 덮어쓰기다). 원격 서버(`stt.remote`)가 없으면 원격 방식은 저장하지 않고 칸 옆에 「설정 화면의 음성 인식(STT) 방식에서 원격 서버를 먼저 저장한다」를 보인다. 방식이 원격을 쓰면 STT 전송 표시를 「음성 인식(STT) 방식」 절과 같이 보이고, 「원격만」이면 STT 모델 칸을 흐리게 둔다(값은 남는다). 「원격 먼저」면 STT 모델 칸 아래 안내는 「원격이 실패하면 이 모델로 받아쓴다」이고, 그 모델을 받지 않았으면 받기 단추를 보인다.
 - 정리 방식: 「설정 화면의 방식 따름」(`llm.chain` 지움, `llm.enabled` 켬), 「API 먼저, 실패하면 로컬」·「로컬만」·「API만」(`llm.chain`, 값은 위 「정리 방식」 표와 같다), 「정리 안 함」(`llm.enabled: false`, 체인은 남긴다). 저장된 체인이 넷과 다르면 「사용자 지정」을 보이고 고르기 전까지 바꾸지 않는다. 방식이 API를 쓰면 전송 안내를, 로컬을 쓰고 24GB 미만이면 메모리 경고를 위 절과 같이 보인다.
 - 스타일은 내장 셋과 `prompts/styles.yaml`의 이름에서 고른다. 추가 지시문을 비우면 키를 지운다.
 - 대상 앱 목록은 macOS 표준 폴더(`/Applications`, `/Applications/Utilities`, `/System/Applications`, `/System/Applications/Utilities`, `~/Applications`)의 `.app`에서 이름과 번들 ID를 읽는다. 화면을 열 때 한 번 읽고 로그에 남기지 않는다. 저장된 번들 ID가 목록에 없으면 ID 그대로 보인다. `windows_exe`는 보이기만 한다.
 - 이미 있는 대상을 다시 더하면 저장하지 않고 칸 옆에 알린다. 번들 ID는 대소문자를 가리지 않고 같은 것으로 보고(쓰기 경로의 더하기도 같다. 화면을 연 사이 CLI가 대소문자만 다른 ID를 넣어도 둘이 되지 않는다), 창 제목 정규식은 같은 문자열만 같은 것으로 본다(대소문자가 정규식의 뜻을 바꾼다).
 - 전용 단축키는 위 「1단계 설정 화면」의 단축키 칸과 같은 기록기·거부 규칙이다. `hotkeys.profiles.<id>` 덮어쓰기가 있으면 칸 아래에 그 값과 「이 기기 덮어쓰기 지우기」를 둔다.
 - 붙여넣기 키는 「기본(Cmd+V)」과 직접 입력이다. 검증은 `output.paste_keys` 규칙(위 「profiles.yaml」)을 쓰기 경로가 한다.
-- 화면에 없는 필드(`context`, `llm.command_chain`, `match.windows_exe`)는 가져오기로 고친다.
+- 화면에 없는 필드(`context`, `llm.command_chain`, `match.windows_exe`)는 가져오기로 고친다. 프로필마다 다른 원격 서버는 없다(`stt.remote`는 기기에 하나).
 
 ## 기본 설정
 

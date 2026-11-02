@@ -209,14 +209,22 @@ pub fn run_prompt(args: PromptArgs) -> ExitCode {
 }
 
 fn prompt_show(data_dir: Option<PathBuf>, json: bool, args: ShowArgs) -> Result<()> {
-    let data_dir = crate::settings::data_dir(data_dir)?;
-    let settings = read_settings(&data_dir)?;
-    let view = playground::prompt_view(&settings, args.profile.as_deref())?;
+    let view = prompt_view_in(data_dir, args.profile.as_deref())?;
     if json {
         return print_json(&view.to_json(args.layers));
     }
     output::print(&render_prompt(&view, args.layers))?;
     Ok(())
+}
+
+/// `prompt show` 의 값(MCP `get_prompt` 도 이것의 `to_json`).
+pub(crate) fn prompt_view_in(
+    data_dir: Option<PathBuf>,
+    profile: Option<&str>,
+) -> Result<PromptView> {
+    let data_dir = crate::settings::data_dir(data_dir)?;
+    let settings = read_settings(&data_dir)?;
+    Ok(playground::prompt_view(&settings, profile)?)
 }
 
 fn render_prompt(view: &PromptView, layers: bool) -> String {
@@ -363,23 +371,48 @@ fn experiment(
     variants: Vec<Variant>,
     options: RunOptions,
 ) -> Result<()> {
-    // `--from stt` 는 DB 를 열기 전에 끝낸다 — 데이터 폴더가 없어도 같은 안내가 나간다.
-    if options.from == ReplayFrom::Stt {
-        return Err(PlaygroundError::NoAudio.into());
-    }
-    let data_dir = crate::settings::data_dir(options.data_dir)?;
-    let settings = read_settings(&data_dir)?;
-    let history = open_history(&data_dir)?;
-    let experiment = playground::plan_experiment(
-        &history,
-        &settings,
+    let report = run_experiment(
+        options.data_dir,
         ExperimentRequest {
             kind,
             traces,
             variants,
             from: options.from,
         },
+        options.yes,
+        |estimated, limit| {
+            anyhow!(
+                "예상 호출 수 {estimated}회가 한 번에 허용하는 {limit}회를 넘는다. 트레이스나 변형을 줄이거나, 비용을 확인했으면 `--yes` 를 붙여 다시 실행한다"
+            )
+        },
     )?;
+    if options.json {
+        return print_json(&report.to_json());
+    }
+    output::print(&render_report(&report))?;
+    Ok(())
+}
+
+/// 예상 호출 수가 한도를 넘었을 때 껍데기의 확인 방법(CLI `--yes`, MCP `confirm_calls`)을 알리는 오류.
+pub(crate) type TooManyCalls = fn(u64, u64) -> anyhow::Error;
+
+/// `replay`·`compare` 의 실행(MCP `replay`·`compare_variants` 도 같다). 예상 호출 수와 경고는 표준 오류에 쓴다 —
+/// 표준 출력은 결과(`--json`)나 MCP 프로토콜 몫이다(규칙 13).
+pub(crate) fn run_experiment(
+    data_dir: Option<PathBuf>,
+    request: ExperimentRequest,
+    confirmed: bool,
+    too_many: TooManyCalls,
+) -> Result<RunReport> {
+    // `--from stt` 는 DB 를 열기 전에 끝낸다 — 데이터 폴더가 없어도 같은 안내가 나간다.
+    if request.from == ReplayFrom::Stt {
+        return Err(PlaygroundError::NoAudio.into());
+    }
+    let kind = request.kind;
+    let data_dir = crate::settings::data_dir(data_dir)?;
+    let settings = read_settings(&data_dir)?;
+    let history = open_history(&data_dir)?;
+    let experiment = playground::plan_experiment(&history, &settings, request)?;
     // 다시 돌리는 동안 기록 DB 를 열어 두지 않는다. 계획이 필요한 것을 모두 읽었다.
     drop(history);
     let estimate = experiment.estimate();
@@ -396,23 +429,17 @@ fn experiment(
         .enable_all()
         .build()
         .context("비동기 런타임을 만들 수 없다")?;
-    // 확인(`--yes`) 검사는 core 의 실행 안에 있다 — 껍데기마다 따로 두면 빠뜨린 껍데기가 확인 없이 돈다.
+    // 확인 검사는 core 의 실행 안에 있다 — 껍데기마다 따로 두면 빠뜨린 껍데기가 확인 없이 돈다.
     let report = runtime
-        .block_on(experiment.run(options.yes, &chains, &sink))
+        .block_on(experiment.run(confirmed, &chains, &sink))
         .map_err(|error| match error {
-            PlaygroundError::TooManyCalls { estimated, limit } => anyhow!(
-                "예상 호출 수 {estimated}회가 한 번에 허용하는 {limit}회를 넘는다. 트레이스나 변형을 줄이거나, 비용을 확인했으면 `--yes` 를 붙여 다시 실행한다"
-            ),
+            PlaygroundError::TooManyCalls { estimated, limit } => too_many(estimated, limit),
             other => other.into(),
         })?;
     for warning in &report.warnings {
         eprintln!("talkloft {}: {warning}", kind.as_str());
     }
-    if options.json {
-        return print_json(&report.to_json());
-    }
-    output::print(&render_report(&report))?;
-    Ok(())
+    Ok(report)
 }
 
 // --- 설정·기록 DB ---

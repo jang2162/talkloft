@@ -1,0 +1,500 @@
+//! `talkloft prompt show`·`replay`·`compare` (playground.md 「CLI」, D-17·D-56). core 의 플레이그라운드 서비스를 부르는
+//! 얇은 껍데기다.
+//!
+//! 설정 DB·기록 DB 는 읽기 전용으로만 연다. 다시 돌린 결과는 기록 DB 가 아니라 데이터 폴더 `playground/runs/` 에
+//! JSONL 로 남는다. `--json` 이면 표준 출력에는 JSON 값 하나만 쓰고, 예상 호출 수 같은 안내는 표준 오류에 쓴다
+//! (규칙 13). 실패하면 표준 출력에는 아무것도 쓰지 않는다.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use anyhow::{Context, Result, anyhow, bail};
+use clap::{Args, Subcommand};
+use talkloft_config::{ConfigSet, Platform};
+use talkloft_core::playground::{
+    self, ExperimentKind, ExperimentRequest, PlaygroundError, PromptView, ReplayFrom,
+    ReplayOutcome, RunReport, RunResult, TraceQuery, Variant,
+};
+use talkloft_runtime::playground::{AssemblyChains, RunFiles};
+use talkloft_runtime::settings::{CliSettings, read_for_cli};
+use talkloft_store::{ReadOnlyStore, SettingsStore, UtteranceId};
+
+use crate::output;
+
+/// 사람용 출력을 한 줄씩 문자열에 모은다.
+macro_rules! w {
+    ($out:expr, $($arg:tt)*) => {{
+        $out.push_str(&format!($($arg)*));
+        $out.push('\n');
+    }};
+}
+
+#[derive(Args)]
+pub struct PromptArgs {
+    #[command(subcommand)]
+    command: PromptCommand,
+    /// 데이터 폴더(설정 DB가 있는 곳). 없으면 이 OS 의 기본 위치
+    #[arg(long, global = true)]
+    data_dir: Option<PathBuf>,
+    /// 결과를 JSON 으로 표준 출력에 쓴다
+    #[arg(long, global = true)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+enum PromptCommand {
+    /// 지금 적용되는 정리 프롬프트(system)와 층별 출처
+    Show(ShowArgs),
+}
+
+#[derive(Args)]
+struct ShowArgs {
+    /// 이 프로필의 프롬프트. 없으면 맞는 앱이 없을 때 쓰는 프로필(`default`, 없으면 프로필 없음)
+    #[arg(long)]
+    profile: Option<String>,
+    /// 층(기본 템플릿·스타일·사용자 지침·용어·프로필 지시문·예시)과 출처를 함께 보인다
+    #[arg(long)]
+    layers: bool,
+}
+
+/// `replay`·`compare` 공통.
+#[derive(Args)]
+struct RunOptions {
+    /// 어느 단계부터 다시 돌리나: llm(치환 후 텍스트로 LLM 만), replace(STT 원문에 사전 치환부터), stt(보관된 오디오가
+    /// 있어야 한다 — 아직 없다)
+    #[arg(long, default_value = "llm", value_parser = parse_from)]
+    from: ReplayFrom,
+    /// 예상 호출 수가 한 번에 100회를 넘어도 돌린다
+    #[arg(long)]
+    yes: bool,
+    /// 데이터 폴더(설정 DB·기록 DB가 있는 곳). 결과도 그 아래 playground/runs/ 에 남는다. 없으면 이 OS 의 기본 위치
+    #[arg(long)]
+    data_dir: Option<PathBuf>,
+    /// 결과를 JSON 으로 표준 출력에 쓴다
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+pub struct ReplayArgs {
+    /// 다시 돌릴 발화 ID(ULID). 여럿 줄 수 있다
+    #[arg(required = true)]
+    ids: Vec<String>,
+    /// 정리 체인을 이 제공자 하나로(`llm.providers` 의 ID)
+    #[arg(long)]
+    llm: Option<String>,
+    /// 모델 이름(`--llm` 과 함께)
+    #[arg(long, requires = "llm")]
+    model: Option<String>,
+    /// 스타일(minimal·casual·polished 또는 사용자 스타일)
+    #[arg(long)]
+    style: Option<String>,
+    /// 사용자 공통 지침을 이 파일 내용으로 바꿔서
+    #[arg(long)]
+    rules_file: Option<PathBuf>,
+    /// 프로필 지시문을 이것으로 바꿔서
+    #[arg(long)]
+    instructions: Option<String>,
+    #[command(flatten)]
+    options: RunOptions,
+}
+
+#[derive(Args)]
+pub struct CompareArgs {
+    /// 비교할 트레이스: 쉼표로 나눈 발화 ID, 또는 거르기(since=1d, profile=<id>, limit=N, tone-changed, fallback,
+    /// corrected). 빈 문자열은 최근 20개
+    #[arg(long)]
+    traces: String,
+    /// 변형 YAML(name, llm, model, style, rules, rules_add, instructions). 빈 파일은 지금 설정 그대로. 여러 번 준다
+    #[arg(long = "variant", required = true)]
+    variants: Vec<PathBuf>,
+    #[command(flatten)]
+    options: RunOptions,
+}
+
+impl PromptArgs {
+    pub fn data_dir(&self) -> Option<&Path> {
+        self.data_dir.as_deref()
+    }
+}
+
+impl ReplayArgs {
+    pub fn data_dir(&self) -> Option<&Path> {
+        self.options.data_dir.as_deref()
+    }
+}
+
+impl CompareArgs {
+    pub fn data_dir(&self) -> Option<&Path> {
+        self.options.data_dir.as_deref()
+    }
+}
+
+fn parse_from(text: &str) -> Result<ReplayFrom, String> {
+    ReplayFrom::parse(text).ok_or_else(|| format!("`{text}`: stt, replace, llm 중 하나다"))
+}
+
+fn finish(command: &str, result: Result<()>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("talkloft {command}: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+// --- prompt show ---
+
+pub fn run_prompt(args: PromptArgs) -> ExitCode {
+    let PromptCommand::Show(show) = args.command;
+    finish("prompt show", prompt_show(args.data_dir, args.json, show))
+}
+
+fn prompt_show(data_dir: Option<PathBuf>, json: bool, args: ShowArgs) -> Result<()> {
+    let data_dir = crate::settings::data_dir(data_dir)?;
+    let settings = read_settings(&data_dir)?;
+    let view = playground::prompt_view(&settings, args.profile.as_deref())?;
+    if json {
+        return print_json(&view.to_json(args.layers));
+    }
+    output::print(&render_prompt(&view, args.layers))?;
+    Ok(())
+}
+
+fn render_prompt(view: &PromptView, layers: bool) -> String {
+    let mut out = String::new();
+    let profile = match (&view.profile_id, view.profile_source) {
+        (Some(id), playground::ProfileSource::Default) => {
+            format!("{id} (맞는 앱이 없을 때 쓰는 기본 프로필)")
+        }
+        (Some(id), _) => id.clone(),
+        (None, _) => "프로필 없음 (맞는 앱도 기본 프로필도 없을 때)".to_owned(),
+    };
+    w!(out, "프로필: {profile}");
+    w!(out, "프롬프트 버전: {}", view.version_id);
+    w!(out, "스타일: {} (바탕 {})", view.style, view.base_style);
+    w!(out, "");
+    w!(out, "{}", view.system.expose());
+    if layers {
+        w!(out, "");
+        w!(out, "## 층 (조립 순서)");
+        w!(out, "");
+        w!(out, "| 층 | 출처 | 내용 |");
+        w!(out, "| --- | --- | --- |");
+        for layer in view.layers.expose() {
+            let origin = match layer["origin"].as_str().unwrap_or_default() {
+                "builtin" => "앱 내장".to_owned(),
+                other => format!("설정 DB `{other}`"),
+            };
+            w!(
+                out,
+                "| {} | {} | {} |",
+                layer["layer"].as_str().unwrap_or_default(),
+                origin,
+                layer_summary(layer)
+            );
+        }
+    }
+    out
+}
+
+fn layer_summary(layer: &serde_json::Value) -> String {
+    let count = |key: &str| layer[key].as_array().map_or(0, Vec::len);
+    let text_len = |key: &str| {
+        layer[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(|t| format!("{}자", t.chars().count()))
+    };
+    match layer["layer"].as_str().unwrap_or_default() {
+        "base_template" => format!("판 {}", layer["version"].as_str().unwrap_or("-")),
+        "base_style" => format!(
+            "{} 규칙 {}개",
+            layer["name"].as_str().unwrap_or("-"),
+            count("rules")
+        ),
+        "user_style" => match count("rules") {
+            0 => "없음".to_owned(),
+            n => format!("{} 추가 규칙 {n}개", layer["name"].as_str().unwrap_or("-")),
+        },
+        "user_rules" => text_len("text").unwrap_or_else(|| "없음".to_owned()),
+        "vocabulary" => match count("terms") {
+            0 => "없음".to_owned(),
+            n => format!("용어 {n}개"),
+        },
+        "profile_instructions" => text_len("text").unwrap_or_else(|| "없음".to_owned()),
+        "builtin_examples" | "user_examples" => match count("examples") {
+            0 => "없음".to_owned(),
+            n => format!("예시 {n}개"),
+        },
+        _ => "-".to_owned(),
+    }
+}
+
+// --- replay·compare ---
+
+pub fn run_replay(args: ReplayArgs) -> ExitCode {
+    finish("replay", replay(args))
+}
+
+pub fn run_compare(args: CompareArgs) -> ExitCode {
+    finish("compare", compare(args))
+}
+
+fn replay(args: ReplayArgs) -> Result<()> {
+    let mut ids = Vec::with_capacity(args.ids.len());
+    for id in &args.ids {
+        let parsed: UtteranceId = id
+            .parse()
+            .map_err(|e| anyhow!("발화 ID `{id}` 가 ULID 가 아니다: {e}"))?;
+        ids.push(parsed);
+    }
+    let rules = match &args.rules_file {
+        Some(path) => Some(
+            std::fs::read_to_string(path)
+                .with_context(|| format!("`{}` 를 읽을 수 없다", path.display()))?,
+        ),
+        None => None,
+    };
+    let variant = Variant {
+        name: Some("replay".to_owned()),
+        llm: args.llm.map(|p| vec![p]),
+        model: args.model,
+        style: args.style,
+        rules,
+        rules_add: Vec::new(),
+        instructions: args.instructions,
+    };
+    experiment(
+        ExperimentKind::Replay,
+        TraceQuery::Ids(ids),
+        vec![variant],
+        args.options,
+    )
+}
+
+fn compare(args: CompareArgs) -> Result<()> {
+    let query = TraceQuery::parse(&args.traces)?;
+    let mut variants = Vec::with_capacity(args.variants.len());
+    for path in &args.variants {
+        variants.push(read_variant(path)?);
+    }
+    experiment(ExperimentKind::Compare, query, variants, args.options)
+}
+
+/// 변형 YAML. 이름이 없으면 파일 이름에서 확장자를 뺀 것이다.
+fn read_variant(path: &Path) -> Result<Variant> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("변형 파일 `{}` 를 읽을 수 없다", path.display()))?;
+    let value = talkloft_config::parse_yaml_value(path, &text).map_err(|d| anyhow!("{d}"))?;
+    let mut variant =
+        Variant::from_value(value).map_err(|e| anyhow!("변형 파일 `{}`: {e}", path.display()))?;
+    if variant.name.is_none() {
+        variant.name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+    }
+    Ok(variant)
+}
+
+fn experiment(
+    kind: ExperimentKind,
+    traces: TraceQuery,
+    variants: Vec<Variant>,
+    options: RunOptions,
+) -> Result<()> {
+    // `--from stt` 는 DB 를 열기 전에 끝낸다 — 데이터 폴더가 없어도 같은 안내가 나간다.
+    if options.from == ReplayFrom::Stt {
+        return Err(PlaygroundError::NoAudio.into());
+    }
+    let data_dir = crate::settings::data_dir(options.data_dir)?;
+    let settings = read_settings(&data_dir)?;
+    let history = open_history(&data_dir)?;
+    let experiment = playground::plan_experiment(
+        &history,
+        &settings,
+        ExperimentRequest {
+            kind,
+            traces,
+            variants,
+            from: options.from,
+        },
+    )?;
+    // 다시 돌리는 동안 기록 DB 를 열어 두지 않는다. 계획이 필요한 것을 모두 읽었다.
+    drop(history);
+    let estimate = experiment.estimate();
+    eprintln!(
+        "talkloft {}: 실행 {}회, 예상 LLM 호출 {}회(폴백이 끝까지 가면 최대 {}회)",
+        kind.as_str(),
+        estimate.runs,
+        estimate.estimated_calls,
+        estimate.max_calls
+    );
+    let chains = AssemblyChains::new(talkloft_runtime::Secrets::system());
+    let sink = RunFiles::in_data_dir(&data_dir);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("비동기 런타임을 만들 수 없다")?;
+    // 확인(`--yes`) 검사는 core 의 실행 안에 있다 — 껍데기마다 따로 두면 빠뜨린 껍데기가 확인 없이 돈다.
+    let report = runtime
+        .block_on(experiment.run(options.yes, &chains, &sink))
+        .map_err(|error| match error {
+            PlaygroundError::TooManyCalls { estimated, limit } => anyhow!(
+                "예상 호출 수 {estimated}회가 한 번에 허용하는 {limit}회를 넘는다. 트레이스나 변형을 줄이거나, 비용을 확인했으면 `--yes` 를 붙여 다시 실행한다"
+            ),
+            other => other.into(),
+        })?;
+    for warning in &report.warnings {
+        eprintln!("talkloft {}: {warning}", kind.as_str());
+    }
+    if options.json {
+        return print_json(&report.to_json());
+    }
+    output::print(&render_report(&report))?;
+    Ok(())
+}
+
+// --- 설정·기록 DB ---
+
+/// 설정 DB 를 읽기 전용으로 읽는다. 없거나 읽지 못하면 오류다 — 다른 설정(그 OS 기본값)으로 돌면 앱과 다른 결과를
+/// 앱의 결과처럼 보이게 된다.
+fn read_settings(data_dir: &Path) -> Result<Arc<ConfigSet>> {
+    let path = SettingsStore::path_in(data_dir);
+    match read_for_cli(&path, Platform::current()) {
+        CliSettings::Loaded(loaded) => Ok(loaded.set),
+        CliSettings::Missing => bail!(
+            "{}: 설정 DB가 없다. 설정 DB는 앱이 처음 뜰 때 만든다(다른 데이터 폴더면 `--data-dir`)",
+            path.display()
+        ),
+        CliSettings::Unreadable(unreadable) => bail!(
+            "{}: {unreadable}\n설정 DB를 읽지 못했다. 앱의 「설정을 읽지 못함」 화면에서 초기화하거나 YAML 을 가져온다",
+            path.display()
+        ),
+    }
+}
+
+fn open_history(data_dir: &Path) -> Result<ReadOnlyStore> {
+    crate::traces::open(&data_dir.join(talkloft_runtime::paths::DB_FILE))
+}
+
+fn print_json(value: &serde_json::Value) -> Result<()> {
+    output::print(&format!("{}\n", serde_json::to_string_pretty(value)?))?;
+    Ok(())
+}
+
+// --- 사람용 결과 ---
+
+fn render_report(report: &RunReport) -> String {
+    let mut out = String::new();
+    w!(
+        out,
+        "실행 {} ({}, --from {}): 실행 {}회, 예상 LLM 호출 {}회",
+        report.id,
+        report.kind.as_str(),
+        report.from.as_str(),
+        report.estimate.runs,
+        report.estimate.estimated_calls
+    );
+    if let Some(file) = &report.saved_to {
+        w!(out, "기록: {file}");
+    }
+    if report.results.is_empty() {
+        w!(out, "");
+        w!(out, "조건에 맞는 발화가 없다.");
+        return out;
+    }
+    if report.kind == ExperimentKind::Compare {
+        w!(out, "");
+        w!(
+            out,
+            "| 변형 | 실행 | LLM | raw | 건너뜀 | 원래와 다름 | 말투 변화 | 출력 검사 걸림 |"
+        );
+        w!(out, "| --- | --- | --- | --- | --- | --- | --- | --- |");
+        for s in report.summary() {
+            w!(
+                out,
+                "| {} | {} | {} | {} | {} | {} | {} | {} |",
+                s["variant"].as_str().unwrap_or_default(),
+                s["runs"],
+                s["llm"],
+                s["raw"],
+                s["skipped"],
+                s["changed"],
+                s["tone_changed"],
+                s["guard_rejections"]
+            );
+        }
+    }
+    let mut current: Option<&str> = None;
+    for r in &report.results {
+        if current != Some(r.trace_id.as_str()) {
+            current = Some(r.trace_id.as_str());
+            w!(out, "");
+            let profile = match (&r.profile_id, r.profile_missing) {
+                (_, true) => "프로필 없음(기록의 프로필이 지금 설정에 없다)".to_owned(),
+                (Some(p), false) => p.clone(),
+                (None, false) => "프로필 없음".to_owned(),
+            };
+            w!(out, "## {} · {profile}", r.trace_id);
+            w!(
+                out,
+                "입력: {}",
+                text_or_dash(r.input.as_ref().map(|t| t.expose().as_str()))
+            );
+            let o = &r.original;
+            let original_by = match (&o.llm_provider, &o.llm_skipped_reason) {
+                (Some(p), _) => p.clone(),
+                (None, Some(reason)) => format!("({reason})"),
+                (None, None) => "-".to_owned(),
+            };
+            w!(
+                out,
+                "원래: {} [{original_by}, 말투 {}]",
+                text_or_dash(o.final_text.as_ref().map(|t| t.expose().as_str())),
+                tone(o.tone_shift.as_deref(), o.ending_changes)
+            );
+        }
+        w!(out, "{}", render_result(r));
+    }
+    out
+}
+
+fn render_result(r: &RunResult) -> String {
+    let p = &r.replay;
+    let by = match p.outcome {
+        ReplayOutcome::Llm => p.provider.clone().unwrap_or_default(),
+        ReplayOutcome::Raw => format!("raw ({})", p.reason.as_deref().unwrap_or("-")),
+        ReplayOutcome::Skipped => format!("건너뜀 ({})", p.reason.as_deref().unwrap_or("-")),
+        ReplayOutcome::Cancelled => "취소".to_owned(),
+    };
+    let same = match r.same_as_original() {
+        Some(true) => " — 원래와 같음",
+        Some(false) => " — 원래와 다름",
+        None => "",
+    };
+    format!(
+        "{}: {} [{by}, 말투 {}]{same}",
+        r.variant,
+        text_or_dash(p.text.as_ref().map(|t| t.expose().as_str())),
+        tone(p.tone_shift.as_deref(), p.ending_changes.map(i64::from))
+    )
+}
+
+fn tone(shift: Option<&str>, endings: Option<i64>) -> String {
+    match (shift, endings) {
+        (Some(shift), Some(n)) if n > 0 => format!("{shift}, 어미 {n}"),
+        (Some(shift), _) => shift.to_owned(),
+        (None, Some(n)) if n > 0 => format!("어미 {n}"),
+        (None, Some(_)) => "그대로".to_owned(),
+        (None, None) => "재지 않음".to_owned(),
+    }
+}
+
+fn text_or_dash(text: Option<&str>) -> String {
+    match text {
+        Some(t) => t.replace('\n', " / "),
+        None => "-".to_owned(),
+    }
+}

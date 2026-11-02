@@ -8,6 +8,7 @@ mod eval;
 mod logging;
 mod models;
 mod output;
+mod playground;
 mod settings;
 mod traces;
 
@@ -37,6 +38,12 @@ enum Command {
     Diagnostics(diagnostics::DiagnosticsArgs),
     /// 설정 내보내기·가져오기·변경 기록·되돌리기 (D-27)
     Settings(settings::SettingsArgs),
+    /// 정리 프롬프트 보기 (D-17)
+    Prompt(playground::PromptArgs),
+    /// 트레이스를 바꾼 설정으로 다시 돌려 원래 결과와 비교 (기록 DB 에 쓰지 않는다, D-17)
+    Replay(playground::ReplayArgs),
+    /// 여러 트레이스 × 여러 변형 비교표 (기록 DB 에 쓰지 않는다, D-17)
+    Compare(playground::CompareArgs),
 }
 
 impl Command {
@@ -45,6 +52,9 @@ impl Command {
         match self {
             Command::Settings(args) => args.data_dir(),
             Command::Diagnostics(args) => args.data_dir(),
+            Command::Prompt(args) => args.data_dir(),
+            Command::Replay(args) => args.data_dir(),
+            Command::Compare(args) => args.data_dir(),
             Command::Eval(_) | Command::Traces(_) | Command::Models { .. } => None,
         }
     }
@@ -69,6 +79,9 @@ fn main() -> ExitCode {
         },
         Command::Diagnostics(args) => diagnostics::run(args),
         Command::Settings(args) => settings::run(args),
+        Command::Prompt(args) => playground::run_prompt(args),
+        Command::Replay(args) => playground::run_replay(args),
+        Command::Compare(args) => playground::run_compare(args),
     }
 }
 
@@ -132,6 +145,48 @@ mod tests {
                 "d",
             ],
             &["talkloft", "settings", "history", "--json"],
+            &[
+                "talkloft",
+                "prompt",
+                "show",
+                "--profile",
+                "code",
+                "--layers",
+                "--json",
+            ],
+            &["talkloft", "prompt", "--data-dir", "d", "show"],
+            &[
+                "talkloft",
+                "replay",
+                "01JAAAAAAAAAAAAAAAAAAAAAAA",
+                "01JAAAAAAAAAAAAAAAAAAAAAAB",
+                "--llm",
+                "local",
+                "--model",
+                "gemma",
+                "--style",
+                "casual",
+                "--rules-file",
+                "rules.md",
+                "--instructions",
+                "그대로 둘 것",
+                "--from",
+                "replace",
+                "--yes",
+                "--json",
+                "--data-dir",
+                "d",
+            ],
+            &[
+                "talkloft",
+                "compare",
+                "--traces",
+                "since=1d,limit=5",
+                "--variant",
+                "a.yaml",
+                "--variant",
+                "b.yaml",
+            ],
             &[
                 "talkloft",
                 "settings",

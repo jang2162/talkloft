@@ -1,7 +1,8 @@
 //! `talkloft traces list|show|diff` (playground.md 「CLI」, D-17). 읽기 전용이다.
 //!
 //! 기록 DB 를 [`Store::open_read_only`] 로 연다. 앱이 쓰는 중이어도 읽고, 파일을 만들거나 마이그레이션하지 않는다.
-//! core 의 플레이그라운드 서비스가 아직 없어서 store 를 직접 읽는다 — 서비스가 생기면 그 뒤로 옮긴다.
+//! 목록의 거르기는 core 플레이그라운드 서비스([`talkloft_core::playground::select_traces`])를 부른다. `show`·`diff`
+//! 의 조립은 아직 이 파일에 있다 — MCP 의 `get_trace`·`diff_trace`(작업 C)가 쓸 때 서비스로 옮긴다.
 //!
 //! 사용자가 자기 기록을 보려고 부르는 명령이라 받아쓴 텍스트를 표준 출력에 쓴다. 오류 문구에는 발화 ID 와
 //! 경로만 싣는다. `--json` 이면 표준 출력에는 JSON 값 하나만 쓴다(규칙 13).
@@ -15,6 +16,7 @@ use crate::output;
 use anyhow::{Result, anyhow, bail};
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
+use talkloft_core::playground::{self, TraceRow as Row};
 use talkloft_store::{
     Correction, ReadOnlyStore, SensitiveText, Store, UnixMillis, Utterance, UtteranceFields,
     UtteranceId,
@@ -53,7 +55,7 @@ enum TracesCommand {
 #[derive(Args)]
 struct ListArgs {
     /// 이 기간 안의 발화만 (예: 30m, 12h, 1d, 2w)
-    #[arg(long, value_parser = parse_since)]
+    #[arg(long, value_parser = playground::parse_since)]
     since: Option<Duration>,
     /// 이 프로필의 발화만
     #[arg(long)]
@@ -140,7 +142,7 @@ fn dispatch(args: TracesArgs) -> Result<()> {
     Ok(())
 }
 
-fn open(db: &Path) -> Result<ReadOnlyStore> {
+pub(crate) fn open(db: &Path) -> Result<ReadOnlyStore> {
     // 없는 파일을 SQLite 의 「열 수 없다」 대신 알아볼 수 있는 문구로 알린다. 읽기 전용 열기는 파일을 만들지 않는다.
     if !db.exists() {
         bail!(
@@ -205,72 +207,16 @@ fn db_path_for(os: &str, env: impl Fn(&str) -> Option<OsString>) -> Option<PathB
 
 // --- list ---
 
-struct Row {
-    utterance: Utterance,
-    correction: Option<Correction>,
-}
-
 fn list_rows(store: &ReadOnlyStore, args: &ListArgs) -> Result<Vec<Row>> {
-    let since = args.since.map(|d| {
-        let ms = i64::try_from(d.as_millis()).unwrap_or(i64::MAX);
-        UnixMillis::now().0.saturating_sub(ms)
-    });
-    // 거르기는 store 에 쿼리가 없어 여기서 한다. 목록은 새것부터라 기간 밖이 나오면 멈춘다.
-    let mut rows = Vec::new();
-    for utterance in store.recent_utterances(u32::MAX)? {
-        if rows.len() >= args.limit {
-            break;
-        }
-        if since.is_some_and(|since| utterance.created_at.0 < since) {
-            break;
-        }
-        let f = &utterance.fields;
-        if args
-            .profile
-            .as_ref()
-            .is_some_and(|p| f.profile_id.as_ref() != Some(p))
-        {
-            continue;
-        }
-        if args.tone_changed && !tone_changed(f) {
-            continue;
-        }
-        if args.fallback && !fell_back(f) {
-            continue;
-        }
-        let correction = store.latest_correction(&utterance.id)?;
-        if args.corrected && correction.is_none() {
-            continue;
-        }
-        rows.push(Row {
-            utterance,
-            correction,
-        });
-    }
-    Ok(rows)
-}
-
-/// 말투 등급이 바뀌었거나, 등급은 같아도 종결 어미가 바뀐 문장이 있다(playground.md 「말투 변화 감지」).
-fn tone_changed(f: &UtteranceFields) -> bool {
-    f.tone_shift.is_some() || f.ending_changes.is_some_and(|n| n > 0)
-}
-
-/// LLM 이 폴백으로 끝났거나(`fallback_*`), 체인에서 실패한 시도가 있었거나, STT 시도가 실패했다.
-/// 사용자가 취소한 시도(`cancelled`)는 제공자 실패가 아니라 세지 않는다.
-fn fell_back(f: &UtteranceFields) -> bool {
-    let failed = |attempts: Option<&Value>| {
-        attempts.and_then(Value::as_array).is_some_and(|a| {
-            a.iter()
-                .any(|t| t["outcome"] != "ok" && t["outcome"] != "cancelled")
-        })
+    let filter = playground::TraceFilter {
+        since: args.since,
+        profile: args.profile.clone(),
+        tone_changed: args.tone_changed,
+        fallback: args.fallback,
+        corrected: args.corrected,
+        limit: args.limit,
     };
-    let llm_attempts = json_column(f.llm_attempts_json.as_ref().map(SensitiveText::expose));
-    let stt_params = json_column(f.stt_params_json.as_deref());
-    f.llm_skipped_reason
-        .as_deref()
-        .is_some_and(|r| r.starts_with("fallback_"))
-        || failed(Some(&llm_attempts))
-        || failed(stt_params.get("failed_attempts"))
+    Ok(playground::select_traces(store, &filter)?)
 }
 
 fn list_json(row: &Row) -> Value {
@@ -289,7 +235,7 @@ fn list_json(row: &Row) -> Value {
         "llm_provider": f.llm_provider,
         "llm_model": f.llm_model,
         "llm_skipped_reason": f.llm_skipped_reason,
-        "fallback": fell_back(f),
+        "fallback": playground::fell_back(f),
         "audio_ms": f.audio_ms,
         "latency_ms": f.latency_ms,
         "tone_shift": f.tone_shift,
@@ -824,22 +770,6 @@ fn json_column(text: Option<&str>) -> Value {
     }
 }
 
-/// `30m`, `12h`, `1d`, `2w`.
-fn parse_since(s: &str) -> Result<Duration, String> {
-    let bad = || format!("`{s}` 는 기간이 아니다. 30m, 12h, 1d, 2w 처럼 쓴다");
-    let split = s.find(|c: char| !c.is_ascii_digit()).ok_or_else(bad)?;
-    let (n, unit) = s.split_at(split);
-    let n: u64 = n.parse().map_err(|_| bad())?;
-    let secs = match unit {
-        "m" => 60,
-        "h" => 3_600,
-        "d" => 86_400,
-        "w" => 604_800,
-        _ => return Err(bad()),
-    };
-    Ok(Duration::from_secs(n.checked_mul(secs).ok_or_else(bad)?))
-}
-
 /// `YYYY-MM-DDTHH:MM:SSZ`.
 fn format_utc(t: UnixMillis) -> String {
     let secs = t.0.div_euclid(1000);
@@ -931,26 +861,6 @@ mod tests {
     }
 
     #[test]
-    fn since_units() {
-        assert_eq!(parse_since("30m"), Ok(Duration::from_secs(1_800)));
-        assert_eq!(parse_since("12h"), Ok(Duration::from_secs(43_200)));
-        assert_eq!(parse_since("1d"), Ok(Duration::from_secs(86_400)));
-        assert_eq!(parse_since("2w"), Ok(Duration::from_secs(1_209_600)));
-        for bad in [
-            "",
-            "d",
-            "1",
-            "1y",
-            "-1d",
-            "1.5d",
-            "1 d",
-            "99999999999999999999d",
-        ] {
-            assert!(parse_since(bad).is_err(), "{bad:?}");
-        }
-    }
-
-    #[test]
     fn db_path_follows_config_md_locations() {
         let env = |key: &str| match key {
             "HOME" => Some(OsString::from("/Users/me")),
@@ -984,59 +894,6 @@ mod tests {
             "2024-01-01T01:01:01Z"
         );
         assert_eq!(format_utc(UnixMillis(-1)), "1969-12-31T23:59:59Z");
-    }
-
-    #[test]
-    fn fallback_detection() {
-        let mut f = UtteranceFields::new(talkloft_store::UtteranceStatus::Inserted);
-        assert!(!fell_back(&f));
-        f.llm_attempts_json = Some(SensitiveText::new(r#"[{"outcome":"ok"}]"#));
-        f.stt_params_json = Some(r#"{"failed_attempts":[]}"#.into());
-        assert!(!fell_back(&f));
-
-        let mut llm_chain = f.clone();
-        llm_chain.llm_attempts_json = Some(SensitiveText::new(
-            r#"[{"outcome":"Timeout"},{"outcome":"ok"}]"#,
-        ));
-        assert!(fell_back(&llm_chain));
-
-        let mut raw = f.clone();
-        raw.llm_skipped_reason = Some("fallback_auth".into());
-        assert!(fell_back(&raw));
-        let mut short = f.clone();
-        short.llm_skipped_reason = Some("short_utterance".into());
-        assert!(!fell_back(&short));
-        // 결정 14: 꺼진 프로필은 정책으로 건너뛴 것이지 폴백이 아니다.
-        let mut disabled = f.clone();
-        disabled.llm_skipped_reason = Some("disabled".into());
-        assert!(!fell_back(&disabled));
-
-        // 사용자가 LLM 도중 취소한 것은 제공자 실패가 아니다(core chain 은 `cancelled` 시도를 남긴다).
-        let mut cancelled = f.clone();
-        cancelled.llm_attempts_json = Some(SensitiveText::new(r#"[{"outcome":"cancelled"}]"#));
-        assert!(!fell_back(&cancelled));
-        let mut stt_cancelled = f.clone();
-        stt_cancelled.stt_params_json =
-            Some(r#"{"failed_attempts":[{"outcome":"cancelled"}]}"#.into());
-        assert!(!fell_back(&stt_cancelled));
-
-        let mut stt = f.clone();
-        stt.stt_params_json = Some(r#"{"failed_attempts":[{"outcome":"Unavailable"}]}"#.into());
-        assert!(fell_back(&stt));
-    }
-
-    #[test]
-    fn tone_change_counts_endings_within_the_same_level() {
-        let mut f = UtteranceFields::new(talkloft_store::UtteranceStatus::Inserted);
-        assert!(!tone_changed(&f));
-        f.ending_changes = Some(0);
-        assert!(!tone_changed(&f));
-        // "~거든요" → "~요": 등급은 해요체 그대로지만 말맛이 바뀌었다.
-        f.ending_changes = Some(1);
-        assert!(tone_changed(&f));
-        f.ending_changes = None;
-        f.tone_shift = Some("haeyo→hapsyo".into());
-        assert!(tone_changed(&f));
     }
 
     #[test]

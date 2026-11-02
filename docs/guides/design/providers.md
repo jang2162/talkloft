@@ -122,6 +122,8 @@ pub trait LlmProvider: Send + Sync {
     /// `complete`가 요청 본문에 실을 매개변수(내용·`model` 제외). 요청을 보내지 않을 것이면(키 없음 등) None
     fn request_params(&self, req: &LlmRequest) -> Option<serde_json::Value>;
     async fn complete(&self, req: LlmRequest, cancel: CancelToken) -> Result<LlmResult, ProviderError>;
+    /// 준비 운전(D-54). 기본 구현은 아무것도 보내지 않는다
+    async fn warm_up(&self, cancel: CancelToken) -> Result<(), ProviderError> { Ok(()) }
 }
 
 pub struct LlmRequest {
@@ -164,6 +166,16 @@ pub struct LlmCapabilities {
 - 추론(reasoning) 기능이 있는 모델은 끄거나 최소로 설정한다. 지연 목표 1~2초와 맞지 않는다. 추론은 제공자 설정으로만 줄인다: `AnthropicLlm`은 설정의 `effort`를 `output_config.effort`로, `OpenAiCompatibleLlm`은 `reasoning_effort`를 그대로 싣고, 설정에 없으면 싣지 않는다(D-29). `thinking`은 보내지 않는다. 끄는 방법이 모델마다 다르고 끌 수 없는 모델도 있어서다.
 - `temperature`는 받는 모델에만 보낸다. 표본 추출 매개변수를 거부하는 모델(Claude 4.7 이후, OpenAI 추론 모델 o·gpt-5 계열)에는 싣지 않는다. 판정은 `crates/llm/src/sampling.rs`가 모델 이름으로 한다. Anthropic은 `temperature`를 받는 모델의 목록, OpenAI 호환은 거부하는 모델의 규칙이고, 목록은 그 한 곳에서 고친다. 목록이 낡으면 Anthropic 쪽은 결정성만 잃고, OpenAI 쪽은 400으로 그 칸이 `Unavailable`이 되며 트레이스에 보낸 값이 남는다.
 - 제공자는 `request_params`로 요청 본문에 실을 매개변수를 내고, 트레이스의 `llm_params_json`이 그것을 칸마다 남긴다([플레이그라운드](playground.md) 「저장소 변경 (D-10 확장)」). `complete`는 이 값과 같은 매개변수를 보내야 하므로 구현은 본문과 이 값을 한 함수에서 만든다.
+
+## 준비 운전 (D-54)
+
+LM Studio·Ollama 같은 자체 서버는 쓰지 않는 모델을 내린다(TTL). 내려 간 뒤 첫 정리 요청은 모델을 올리느라 수 초(관찰 8.4초) 걸려 제공자별 시간 제한(2초)에 끊기고 원문이 입력된다. 그래서 녹음을 시작할 때 그 발화가 부를 자체 서버에 짧은 요청을 먼저 보내, 말하는 동안 모델을 올린다([D-54](../../adr/d-54-llm-warm-up-at-recording-start.md)).
+
+- 대상: 이번 발화의 정리 체인(아래 「체인과 폴백」과 같은 체인: 프로필의 `llm.chain`, 없으면 `llm.chain`) 맨 앞 칸이 `openai_compatible`이고 `api_key`가 없을 때 그 제공자 하나. 맨 앞이 API(`anthropic`, 키 있는 `openai_compatible`)거나 프로필 정리가 꺼졌거나(`llm.enabled: false`) 체인이 비었으면 보내지 않는다. 판정은 runtime `Assembly::warm_up_target`이다.
+- 요청: `OpenAiCompatibleLlm::warm_up`이 `POST {base_url}/chat/completions`에 정리 요청과 같은 `model`, 고정 내용(`Hi`)의 user 메시지 하나, `max_tokens: 1`, `stream: false`를 보낸다. `temperature`·`reasoning_effort`는 싣지 않는다. 받아쓴 내용·사전·프롬프트가 없다. 응답은 성공 상태이고 JSON인지만 보고 버린다. 키가 있으면 `Authorization`을 싣지만 runtime은 키 없는 제공자에만 부른다. `AnthropicLlm`은 trait 기본 구현이라 보내지 않는다.
+- runtime `Assembly::warm_llm(profile)`이 따로 띄우고 결과를 기다리지 않는다. 시간 제한은 30초(`WARM_UP_LIMIT`)이고 정리 요청의 `timeout_ms`·`budget_ms`·체인과 섞지 않는다. 녹음을 취소해도 끝까지 둔다. 같은 제공자의 준비 운전이 돌고 있으면 겹쳐 보내지 않는다(구성 하나 안에서).
+- 트레이스·발화 기록에 남기지 않는다. 로그는 `debug` 한 줄(제공자 ID, 끝남·실패·시간 초과, 실패면 오류 분류, 걸린 시간)이다.
+- 녹음을 시작하지 못했으면(`NotStarted`) 보내지 않는다. 녹음 시작에서 부르는 자리는 데스크톱 앱의 받아쓰기 시작이다.
 
 ## 체인과 폴백
 

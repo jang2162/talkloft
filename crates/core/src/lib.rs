@@ -45,7 +45,8 @@ pub use trace::{
     TraceRecorder,
 };
 pub use transcriber::{
-    ChunkTrace, StreamingTranscriber, SttProvenance, SttSettings, Transcript, TranscriptStatus,
+    ChunkAttempt, ChunkTrace, StreamingTranscriber, SttProvenance, SttSettings, Transcript,
+    TranscriptStatus,
 };
 
 // 다른 크레이트가 core 의 trait 을 구현하거나 부를 때 같은 버전을 쓰도록 다시 내보낸다.

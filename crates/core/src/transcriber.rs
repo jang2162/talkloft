@@ -1,5 +1,6 @@
 //! 조각 전사 (providers.md 「구성 요소」의 `StreamingTranscriber`).
 
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,7 +10,8 @@ use tokio::task::JoinHandle;
 
 use crate::audio::AudioChunk;
 use crate::cancel::CancelToken;
-use crate::chain::{Attempt, FallbackReason, SttChain, SttOutput};
+use crate::chain::{Attempt, AttemptOutcome, FallbackReason, SttChain, SttOutput};
+use crate::provider::ErrorKind;
 use crate::sensitive::Sensitive;
 use crate::stt::SttRequest;
 
@@ -24,6 +26,9 @@ pub struct SttSettings {
 }
 
 /// VAD 조각을 받은 순서대로 STT 에 넣고, 앞 조각까지의 텍스트를 다음 요청의 `context_prompt` 로 넘긴다.
+///
+/// 한 조각에서 실패한 칸(취소 제외)은 이 녹음의 남은 조각에서 건너뛴다(D-55, providers.md 「STT 방식과 체인」).
+/// 원격이 시간 제한으로 실패하면 조각마다 시간 제한만큼 늦어지기 때문이다. 다음 녹음은 새 전사기라 다시 맨 앞부터다.
 ///
 /// 녹음은 STT 를 기다리지 않는다: 조각은 큐에 쌓이고 작업 하나가 순서대로 처리한다. 로컬 엔진은
 /// 워커 프로세스가 하나라 큐 하나로 충분하다(providers.md 「동시성과 취소」).
@@ -49,8 +54,8 @@ pub struct Transcript {
     /// 설정의 용어와 다를 수 있다(D-39: Whisper 는 받지 않는다). 성공한 조각이 없으면 비어 있다.
     /// 사용자가 쓴 말이라 이 타입의 `Debug` 는 개수만 낸다([`SttRequest`] 와 같다).
     pub vocabulary: Vec<String>,
-    /// 실패한 시도만 모은 것(폴백 사유 기록용). 성공한 시도는 `chunks` 에 있다.
-    pub failed_attempts: Vec<Attempt>,
+    /// 실패한 시도만 모은 것(폴백 사유 기록용)과 그 조각 번호. 성공한 시도는 `chunks` 에 있다.
+    pub failed_attempts: Vec<ChunkAttempt>,
     /// 제공자가 용어 목록 덤프를 지운 조각 수([`crate::SttResult::vocabulary_echo_removed`], D-43).
     pub vocabulary_echo_chunks: u32,
 }
@@ -83,6 +88,14 @@ impl fmt::Debug for Transcript {
             .field("vocabulary_echo_chunks", vocabulary_echo_chunks)
             .finish()
     }
+}
+
+/// 조각 하나의 STT 시도(트레이스 `stt_params_json.failed_attempts`, D-55).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChunkAttempt {
+    /// 발화 안의 조각 번호(0부터, `chunks_json` 의 순서와 같다).
+    pub chunk: usize,
+    pub attempt: Attempt,
 }
 
 /// [`crate::SttResult`] 의 출처 필드. 제공자가 모르면 `None`.
@@ -167,7 +180,11 @@ async fn run(
 ) -> Transcript {
     let mut out = Transcript::empty(TranscriptStatus::Complete);
     let mut joined = String::new();
+    let mut skip = HashSet::new();
+    let mut index = 0;
     while let Some(chunk) = rx.recv().await {
+        let chunk_index = index;
+        index += 1;
         if cancel.is_cancelled() {
             out.status = TranscriptStatus::Cancelled;
             break;
@@ -179,12 +196,22 @@ async fn run(
             vocabulary: settings.vocabulary.expose().clone(),
             context_prompt: context_prompt.clone(),
         };
-        let outcome = chain.transcribe(&req, None, &cancel).await;
+        let outcome = chain.transcribe_skipping(&req, None, &cancel, &skip).await;
         let (failed, ok): (Vec<Attempt>, Vec<Attempt>) = outcome
             .attempts
             .into_iter()
-            .partition(|a| !matches!(a.outcome, crate::chain::AttemptOutcome::Succeeded));
-        out.failed_attempts.extend(failed);
+            .partition(|a| !matches!(a.outcome, AttemptOutcome::Succeeded));
+        for attempt in failed {
+            if let AttemptOutcome::Failed(error) = &attempt.outcome
+                && error.kind() != ErrorKind::Cancelled
+            {
+                skip.insert(attempt.provider.clone());
+            }
+            out.failed_attempts.push(ChunkAttempt {
+                chunk: chunk_index,
+                attempt,
+            });
+        }
         match outcome.output {
             SttOutput::Provider {
                 provider,

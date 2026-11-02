@@ -34,6 +34,7 @@
 - 원격 STT 키 줄(`remote-stt`)은 「음성 인식(STT) 방식」 묶음에도 「API 키」 절과 같은 줄(`KeyRow`)로 보인다. 「API 키」 머리말을 「LLM 정리와 원격 STT 서버에 쓰는 키」로 고쳤다.
 - 「정리 방식」의 「찾기」 아래에 「이 기기의 Ollama·LM Studio 만 찾는다, 내 서버는 주소를 직접 적는다」 한 줄을 더했다.
 - 기존 시험 셋을 고쳤다: core `recorded_vocabulary_is_what_the_last_successful_chunk_was_sent`(옛 동작 「실패한 칸을 다음 조각에서 다시 부름」을 못 박고 있어 D-55 규칙으로 시나리오를 바꿨다. 의도 「기록하는 용어는 마지막 성공 조각 기준」은 그대로), config `de.rs`의 모르는 키 시험(`api_key`가 이제 아는 키라 `auth_key`로), 평가의 옛 기록 비교(새 칸을 더하는 도우미).
+- (리뷰 반영 회차) CLI 로그가 명령이 받은 `--data-dir`을 따르게 고쳤다(`settings`·`diagnostics`). 원격 연결 범위 밖이지만, 무음 트랙이 실제 데이터 폴더를 건드리지 않고 CLI를 돌리는 데 필요해 이번에 넣었다(아래 「리뷰 반영」).
 - 실제 원격 서버 평가는 `HOME`을 scratchpad로 바꾼 격리 데이터 폴더에서 돌렸다(모델 파일은 심볼릭 링크, 검증 기록은 복사). 아래 「지침 보고」 2의 까닭이다.
 
 ## 설계와 다르게 한 것
@@ -96,7 +97,7 @@
 
 - 근거: Whisper 계열 원격 서버(whisper.cpp)에서 용어를 실으면 STT 용어 정확도는 +6.8%p지만, 용어가 없는 한국어 발화가 결정적으로 영어로 깨진다(dev 40개 중 2개가 CER 0에서 0.55 이상으로). 용어 철자는 STT 뒤의 사전 치환이 이미 맡는다(D-39 「근거」). 원격 서버는 Whisper 계열이 많다(D-55 「근거」).
 - 제안: 새 결정으로 `stt.providers.<id>.vocabulary`의 생략 값을 거짓으로 바꾼다(D-39를 원격에도 적용). 설정 화면 전송 표시는 이미 `vocabulary`를 따른다. 용어를 받는 원격 모델(예: Qwen3-ASR 서버)이 생기면 그 제공자에서 `vocabulary: true`를 가져오기로 켠다.
-- 바꾸지 않았다(브리프). 지금 기본값은 참이다.
+- 리뷰 반영 회차에서 받아들였다: 코디네이터 결정으로 생략 값을 거짓으로 바꾸고, D-55가 아직 main에 없어 새 번호 대신 D-55를 고쳤다(아래 「리뷰 반영」).
 
 ### 폴백 확인
 
@@ -116,8 +117,8 @@
 
 ## 남은 것
 
-- 결정 제안: 원격 `vocabulary` 기본값(위).
-- CLI 로그가 `--data-dir`을 따르지 않는다(`apps/cli/src/logging.rs:17`이 늘 기본 데이터 폴더). 그래서 `settings export --db … --data-dir <scratchpad>`로도 실제 데이터 폴더 `logs/cli-20261102.log`에 내용 없는 한 줄(`settings exported files=5`, 14:32)이 남았다. 그 뒤 평가는 격리 `HOME`으로 돌려 더 남기지 않았다(파일 크기 1,176 바이트 그대로 확인).
+- 실제 데이터 폴더 `logs/cli-20261102.log`에 남은 내용 없는 한 줄(`settings exported files=5`, 14:32)은 그대로 있다(실제 데이터 폴더에 쓰지 않는다는 계약이라 지우지 않았다). 그 원인(CLI 로그가 `--data-dir`을 따르지 않음)은 리뷰 반영 회차에서 고쳤다. `talkloft eval`은 `--data-dir`이 없어 여전히 `HOME` 격리로 돌린다(`eval/README.md` 「실행」).
+- 연결 시간 제한 분류 순서에 구분력이 없다(리뷰 사소 5). `crates/llm/src/http.rs` `classify_transport`는 `is_connect`를 `is_timeout`보다 먼저 봐 연결 시간 제한(3초)을 `Unavailable`(`connect failed`)로 두는데, 두 분기를 뒤집어도 `talkloft-llm` 시험 74개가 모두 통과한다(리뷰어 실증). 연결이 응답 없이 걸리는 경우를 결정적으로 만들기 어려워 이월한다. 고칠 방향 후보: `connect_timeout`을 시험에서 짧게 주입할 수 있게 하고, `accept` 백로그를 채운 리스너(받아들이지 않아 연결이 걸림)로 그 시간을 넘긴다.
 - 평가 `items.jsonl`에 `vocabulary_echo_chunks`가 없어 원격 덤프 지우기를 평가로 셀 수 없다.
 - 「기본이 `local`이고 한 프로필만 원격 먼저일 때 기본 모델은 그대로 올라가 있음」은 실제 모델 없이 칸을 만드는 것이 모델을 내리거나 올리지 않는 것까지만 시험했다(시험에서 실제 모델을 올리지 않는다).
 - 판단값(원격 시간 제한 10초, 연결 3초, `prompt` 100·120자, 연결 확인 20초)은 다시 재지 않았다. 평가에서 원격 시간 초과는 0건이었다(평가는 시간 제한을 두지 않는다).
@@ -128,6 +129,7 @@
 
 - 기본은 이 기기만, 한 프로필만 원격 먼저로 둔 채 두 프로필로 번갈아 받아써 각 발화의 조각별 제공자가 맞는지(`talkloft traces show`).
 - 원격 먼저로 받아쓰다 원격 서버를 끄면 첫 조각이 이 기기 모델로 입력되는지, 알약에 「모델 준비 중」이 뜨지 않는지, 트레이 준비 상태.
+- 기본 방식이 원격 먼저일 때 폴백으로 이 기기 모델을 올리는 동안과 그 올리기가 실패한 뒤의 트레이 상태(리뷰 사소 6). `ensure_loaded`가 그 때도 상태를 `Loading` → `Ready`/`Failed`로 바꿔 「올리는 중」이 잠깐 보이고, 실패하면 다음 기본 모델 올리기(설정 바뀜·받기 끝남) 전까지 「올리지 못함」 할 일이 남는다. 폴백 모델이 고장 났다는 뜻이라 틀린 표시는 아니다.
 - 원격만 방식에서 모델을 받지 않은 기기의 첫 실행·트레이 상태.
 - 설정 화면 「음성 인식(STT) 방식」의 연결 확인·전송 표시.
 
@@ -157,6 +159,52 @@
 3. **빈 곳: whisper.cpp 서버의 언어.** config.md 「config.yaml」의 원격 STT 규칙과 「설정 화면: 음성 인식(STT) 방식」에 서버 쪽 설정이 없다.
    - 어느 문서: [config.md](../../guides/design/config.md) 「설정 화면: 음성 인식(STT) 방식」(또는 사용자 안내가 생기면 그곳).
    - 넣을 문장: 「whisper.cpp `whisper-server`(1.9.5에서 확인)는 요청의 `language` 칸을 따르지 않고 서버를 띄울 때의 `-l`(기본 `en`)을 쓴다. 한국어로 받아쓰려면 `-l ko`로 띄운다. `prompt` 칸은 따른다.」 `eval/README.md`에는 이번에 적었다.
+
+처리(리뷰 반영 회차):
+
+- 1: 코디네이터가 사용자에게 올렸다.
+- 2: 처리했다. CLI 로그가 명령이 받은 `--data-dir`을 따르고([logging.md](../../guides/design/logging.md) 「파일과 보존」), `eval/README.md` 「실행」에 실제 데이터 폴더를 건드리지 않고 돌리는 법(`settings export --db … --data-dir …`, `talkloft eval`은 `HOME` 격리와 모델 링크)을 적었다. D-53은 고치지 않았다.
+- 3: 처리했다. [config.md](../../guides/design/config.md) 「설정 화면: 음성 인식(STT) 방식」 끝에 넣었다.
+
+## 리뷰 반영
+
+리뷰 판정은 「고친 뒤 병합」(막힘 없음, 중요 1, 사소 5)이다. 코디네이터 판정대로 처리했다.
+
+| 발견 | 처리 |
+| --- | --- |
+| 중요 1: 평가 STT 캐시 키가 원격 제공자의 `vocabulary`를 모름 | 고쳤다. 원격 키의 엔진 칸이 용어를 싣지 않으면 `openai_compatible prompt-v1 no-vocab`, 실으면 `openai_compatible prompt-v1`(`apps/cli/src/eval/pipeline.rs` `remote_model_key`). 생략은 뺌과 같은 키다. 시험 `the_remote_cache_key_tells_vocabulary_on_from_off`. D-55 「평가」, evaluation.md 「채점 도구」, `eval/README.md` 원격 줄을 맞췄다 |
+| 사소 2: providers.md 로그 문장 | 「제공자는 로그를 남기지 않는다. 체인이 칸마다 제공자 ID·오류 분류(HTTP 상태 포함)·걸린 시간을 남긴다」로 |
+| 사소 3: providers.md 「체인과 폴백」 첫 문단 | 「발화의 방식(프로필 `stt.mode`, 없으면 기기 `stt.mode`)」으로 |
+| 사소 4: 설계 문서의 연대기·작업 지시 말투 | providers.md(「이미 있다」 줄 삭제, 「받아쓰기 흐름은 고치지 않는다」 삭제, 「지금처럼」 둘), hotkeys-profiles.md(「지금처럼」, 「지금의 제공자 이름」, 「위 정책은 이렇게 바뀐다」), models.md·onboarding.md(「지금처럼」), config.md(「무음 트랙 원격 연결에서 더한다」)를 지금을 말하는 문장으로. 찾은 범위: `git diff d7b0ef9..HEAD -- docs/guides/design`의 더한 줄 |
+| 사소 5: 연결 시간 제한 분류 순서에 시험 없음 | 이월(「남은 것」에 고칠 방향 후보) |
+| 사소 6: 원격 기본에서 폴백 올리기 동안·실패 뒤 트레이 상태 | 코드는 고치지 않고 「음성 확인 묶음」에 한 줄 |
+
+원격 `vocabulary` 기본값(코디네이터 결정, 리뷰어 찬성):
+
+- 코드: `SttProviderConfig::sends_vocabulary`의 생략 값을 거짓으로. 시험 `remote_stt_vocabulary_is_off_unless_turned_on`(생략은 끔, `vocabulary: true`는 켬).
+- 문서: D-55(상태 줄에 「원격 `vocabulary` 기본값(거짓)은 코디네이터 판단(평가 근거)」, 결정 문장, 근거에 평가 수치와 리뷰어가 짚은 범주별 STT CER 표, 「확인할 것」 첫 항목을 결과로), config.md(필드 설명·기본 YAML 주석·전송 표시), providers.md(능력 줄, 「`prompt` 조립」에 용어 부분은 `vocabulary: true`일 때만), 기본 YAML(`crates/config/defaults/config.yaml` 주석 줄), `eval/README.md`.
+- D-39는 고치지 않았다(상태 줄에 이미 「D-55에서 보완」이 있다).
+- 설정 화면: 전송 표시는 백엔드가 `sends_vocabulary()`를 그대로 넘기므로(`settings_screen/stt.rs`) 문구 로직을 고칠 것이 없다. 화면이 만든 원격 제공자(`vocabulary`를 적지 않음)는 이제 「사전 용어」 없이 보인다. 옛 기본값을 단언하던 셸 시험 `the_first_server_save_creates_the_remote_provider_and_stt_remote`는 전체 시험에서 떨어져(되돌리기 실증을 패키지 둘로만 돌려 못 봤다) 새 기본값으로 고쳤다. `RemoteSttView::vocabulary`의 문서 주석이 바뀌어 바인딩(`apps/desktop/ui/src/bindings.ts`)을 재생성했다.
+- dev 평가를 하지 않는 근거는 그대로다: 내장 기본값과 기본 YAML은 `stt.mode: local`이고 원격 제공자가 없어(기본 YAML의 원격 제공자는 주석 줄) 생략 값이 쓰이는 자리가 기본 설정에 없다. `design_default_files_load_without_errors_or_warnings`·`stt_mode_defaults_to_local_and_remote_is_unused`가 통과한다.
+
+CLI 로그(코디네이터 판정 7):
+
+- 설계 판단: config.md 「위치」의 데이터 폴더는 설정 DB·기록 DB·모델·로그를 담고, `settings`·`diagnostics`의 `--data-dir`은 그 데이터 폴더를 받는다. 받은 폴더의 `logs/`에 쓰는 것이 설계에 맞다고 보고 고쳤다(ask 없음).
+- 코드: `apps/cli/src/main.rs`의 `Command::data_dir`가 받은 `--data-dir`을 `logging::init`에 넘긴다. 없으면 이 OS의 기본 위치, 폴더가 없으면 로그를 걸지 않는 규칙은 그대로다. `eval`·`traces`·`models`는 `--data-dir`이 없어 기본 위치다.
+- 시험: `logs_go_to_the_given_data_dir_not_the_default_one`(샌드박스 `HOME` 아래 기본 데이터 폴더를 만들어 두고 `--data-dir`로 다른 폴더를 주면 그 폴더의 `logs/`에만 `cli-*.log`). 옛 동작을 못 박던 `verbose_logs_go_to_stderr_and_file_never_stdout`(진단 내보내기)는 받은 폴더의 `logs/`를 보고 기본 폴더에 쓰지 않았는지 보도록 고쳤다.
+- 문서: logging.md 「파일과 보존」 표의 CLI 줄, `eval/README.md` 「실행」 준비 목록.
+
+리뷰 반영 구분력:
+
+| 대상 | 되돌린 것 | 결과 |
+| --- | --- | --- |
+| `vocabulary` 기본값 | `unwrap_or(false)` → `unwrap_or(true)` | `talkloft-config`·`talkloft`에서 2 실패: `remote_stt_vocabulary_is_off_unless_turned_on`, `the_remote_cache_key_tells_vocabulary_on_from_off` |
+| 캐시 키 | 엔진 칸 분기를 늘 「실음」으로(`if true \|\| …`) | `talkloft` 92 통과, 1 실패: `the_remote_cache_key_tells_vocabulary_on_from_off` |
+| CLI 로그 위치 | `logging::init`에 늘 `None` | `talkloft`의 `settings`·`diagnostics` 시험에서 2 실패: `logs_go_to_the_given_data_dir_not_the_default_one`, `verbose_logs_go_to_stderr_and_file_never_stdout` |
+
+되돌린 뒤 복구했다. CLI 로그 변형을 `git checkout -- apps/cli/src/main.rs`로 되돌리다 아직 커밋하지 않은 `main.rs` 수정까지 지워 다시 적용했고, 다시 적용한 뒤 `talkloft` 시험 94개가 통과했다.
+
+리뷰 반영 검증(출력은 파일로 받고 종료 코드를 따로 봤다): `cargo fmt --all --check` 0, `cargo clippy --workspace --all-targets -- -D warnings` 0, `cargo test --workspace --no-fail-fast -- --skip paste::macos` 0 — `test result` 합계 통과 1394, 실패 0, 무시 55(`dictation::tests` 60개 고치지 않은 채 통과). UI `pnpm test` 93개 통과, `pnpm typecheck`·`pnpm lint` 0. 원격 서버 평가는 다시 돌리지 않았다(기본값만 바뀌고 두 조건은 이미 쟀다). 띄운 것: 없음(끝나는 `cargo`·`pnpm` 명령뿐) / 끈 것: 해당 없음.
 
 ## 띄운 것·끈 것
 

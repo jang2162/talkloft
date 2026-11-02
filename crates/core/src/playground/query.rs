@@ -63,8 +63,11 @@ impl TraceQuery {
                 None => (item, None),
             };
             match (key, value) {
+                (key @ ("since" | "profile" | "limit"), Some("")) => {
+                    return Err(bad(format!("`{key}=` 에 값이 없다")));
+                }
                 ("since", Some(v)) => filter.since = Some(parse_since(v).map_err(bad)?),
-                ("profile", Some(v)) if !v.is_empty() => filter.profile = Some(v.to_owned()),
+                ("profile", Some(v)) => filter.profile = Some(v.to_owned()),
                 ("limit", Some(v)) => {
                     filter.limit = v
                         .parse::<usize>()

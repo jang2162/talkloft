@@ -29,6 +29,7 @@ mod yaml;
 
 pub use apps::AppSet;
 pub use config_file::Config;
+pub use de::read_yaml_typed;
 pub use diagnostic::{Diagnostic, Diagnostics, KeyPath, Location, Segment, Severity};
 pub use dictionary::{Dictionary, Replacement};
 pub use hotkey::{HotkeyAction, HotkeyBinding, HotkeyMode, HotkeyOrigin, RegisteredHotkey};
@@ -41,4 +42,3 @@ pub use profiles::{Profile, ProfilesFile};
 pub use prompts::{ExamplesFile, Prompts, StylesFile};
 pub use secret::SecretRef;
 pub use version::{CURRENT_VERSION, FileKind};
-pub use yaml::parse_value as parse_yaml_value;

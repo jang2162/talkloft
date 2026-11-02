@@ -258,6 +258,10 @@ fn query_takes_ids_or_filters_but_not_both() {
     ] {
         assert!(TraceQuery::parse(&bad).is_err(), "{bad}");
     }
+    for key in ["profile", "since", "limit"] {
+        let err = TraceQuery::parse(&format!("tone-changed,{key}=")).unwrap_err();
+        assert_eq!(err.to_string(), format!("`{key}=` 에 값이 없다"));
+    }
 }
 
 #[test]
@@ -382,6 +386,21 @@ fn prompt_view_picks_the_profile_the_app_would_use_and_lists_layers_in_order() {
     let default = prompt_view(&with_default, None).unwrap();
     assert_eq!(default.profile_source, ProfileSource::Default);
     assert_eq!(default.profile_id.as_deref(), Some("messenger"));
+
+    // `default` 가 꺼진 프로필이면 앱은 프로필 없음으로 녹음한다(`ProfileMatcher`). 그 프로필을 보이면 안 된다.
+    let off_default = settings_with(
+        &format!(
+            "{PROFILES}  - id: off\n    enabled: false\n    llm: {{ style: casual }}\ndefault: off\n"
+        ),
+        None,
+    );
+    let off = prompt_view(&off_default, None).unwrap();
+    assert_eq!(off.profile_source, ProfileSource::None);
+    assert_eq!(off.profile_id, None);
+    assert_eq!(off.style, "minimal");
+    // `--profile` 로 고르면 꺼진 프로필도 보인다(켜기 전에 확인).
+    let chosen = prompt_view(&off_default, Some("off")).unwrap();
+    assert_eq!(chosen.style, "casual");
 
     assert!(matches!(
         prompt_view(&set, Some("ghost")),

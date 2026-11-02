@@ -104,7 +104,7 @@ fn dispatch(args: TracesArgs) -> Result<()> {
         Some(db) => db,
         None => default_db_path()?,
     };
-    let store = open(&db)?;
+    let store = open(&db, DbHint::DbFile)?;
     let value = match args.command {
         TracesCommand::List(list) => {
             let rows = list_rows(&store, &list)?;
@@ -142,12 +142,44 @@ fn dispatch(args: TracesArgs) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn open(db: &Path) -> Result<ReadOnlyStore> {
+/// 기록 DB 를 다른 곳에서 열려면 사람이 무엇을 주는가. 명령마다 받는 플래그가 다르다 — 없는 플래그를 안내하면
+/// 안내대로 해도 명령줄 오류가 난다.
+#[derive(Clone, Copy)]
+pub(crate) enum DbHint {
+    /// `traces --db <파일>`.
+    DbFile,
+    /// `replay`·`compare --data-dir <폴더>`: 기록 DB 와 설정 DB 가 같은 폴더에 있어야 한다.
+    DataDir,
+}
+
+impl DbHint {
+    fn other_path(self) -> &'static str {
+        match self {
+            Self::DbFile => "경로가 다르면 `--db` 로 준다",
+            Self::DataDir => "데이터 폴더가 다르면 `--data-dir` 로 준다",
+        }
+    }
+
+    fn copy_elsewhere(self) -> &'static str {
+        match self {
+            Self::DbFile => {
+                "쓰기 권한이 있는 폴더로 DB 파일을(`-wal` 파일이 있으면 함께) 복사해 `--db` 로 준다"
+            }
+            Self::DataDir => {
+                "쓰기 권한이 있는 폴더로 기록 DB 와 설정 DB 파일을(`-wal` 파일이 있으면 함께) 복사해 그 폴더를 \
+                 `--data-dir` 로 준다"
+            }
+        }
+    }
+}
+
+pub(crate) fn open(db: &Path, hint: DbHint) -> Result<ReadOnlyStore> {
     // 없는 파일을 SQLite 의 「열 수 없다」 대신 알아볼 수 있는 문구로 알린다. 읽기 전용 열기는 파일을 만들지 않는다.
     if !db.exists() {
         bail!(
-            "기록 DB `{}` 가 없다. 앱으로 받아쓰기를 한 번 했는지, 경로가 다르면 `--db` 로 준다",
-            db.display()
+            "기록 DB `{}` 가 없다. 앱으로 받아쓰기를 한 번 했는지, {}",
+            db.display(),
+            hint.other_path()
         );
     }
     Store::open_read_only(db).map_err(|error| {
@@ -155,10 +187,10 @@ pub(crate) fn open(db: &Path) -> Result<ReadOnlyStore> {
             let folder = db.parent().unwrap_or(Path::new("."));
             anyhow!(
                 "기록 DB `{}` 를 열 수 없다: 폴더 `{}` 에 쓰기 권한이 없다. 기록 DB 는 WAL 이라 읽기만 해도 같은 폴더에 \
-                 공유 메모리 파일(`-shm`)을 만든다. 쓰기 권한이 있는 폴더로 DB 파일을(`-wal` 파일이 있으면 함께) 복사해 \
-                 `--db` 로 준다",
+                 공유 메모리 파일(`-shm`)을 만든다. {}",
                 db.display(),
-                folder.display()
+                folder.display(),
+                hint.copy_elsewhere()
             )
         } else {
             anyhow::Error::new(error).context(format!("기록 DB `{}` 를 열 수 없다", db.display()))

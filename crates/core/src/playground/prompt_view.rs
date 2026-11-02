@@ -1,11 +1,12 @@
 //! 지금 적용되는 정리 프롬프트와 층별 출처 (`talkloft prompt show`, playground.md 「프롬프트 구조: 사용자별 층」).
 
 use serde_json::{Value, json};
-use talkloft_config::{ConfigSet, Profile};
+use talkloft_config::{ConfigSet, Platform, Profile};
 use talkloft_store::PromptVersionSource;
 
 use super::{PlaygroundError, no_profile};
 use crate::cleaner::{BASE_PROMPT_VERSION, Cleaner};
+use crate::profile::ProfileMatcher;
 use crate::sensitive::Sensitive;
 
 /// 어느 프로필의 프롬프트인가.
@@ -15,7 +16,7 @@ pub enum ProfileSource {
     Argument,
     /// `profiles.yaml` 의 `default`. 맞는 앱이 없을 때 앱이 쓰는 프로필이다.
     Default,
-    /// 프로필 없음. `default` 도 없을 때 앱이 쓰는 기본값이다.
+    /// 프로필 없음. `default` 가 없거나 꺼진 프로필일 때 앱이 쓰는 기본값이다.
     None,
 }
 
@@ -71,8 +72,8 @@ impl PromptView {
     }
 }
 
-/// 지금 설정으로 조립한 프롬프트. `profile` 이 없으면 앱이 맞는 앱이 없을 때 쓰는 프로필(`default`, 없으면 프로필
-/// 없음)이다. 켜지 않은 프로필도 그 프롬프트를 보인다 — 프로필을 켜기 전에 확인하는 데 쓴다.
+/// 지금 설정으로 조립한 프롬프트. `profile` 이 없으면 앱이 맞는 앱이 없을 때 쓰는 프로필(`default` 가 켜진 프로필을
+/// 가리키면 그것, 없거나 꺼졌으면 프로필 없음)이다. 켜지 않은 프로필도 그 프롬프트를 보인다 — 프로필을 켜기 전에 확인하는 데 쓴다.
 pub fn prompt_view(
     settings: &ConfigSet,
     profile: Option<&str>,
@@ -86,11 +87,12 @@ pub fn prompt_view(
                 .ok_or_else(|| PlaygroundError::UnknownProfile(id.to_owned()))?,
             ProfileSource::Argument,
         ),
-        None => match settings
-            .profiles
-            .default
-            .as_deref()
-            .and_then(|id| settings.profiles.get(id))
+        // 앱이 녹음을 시작할 때와 같은 판정이다: 전용 단축키도 맞는 앱도 없을 때 `default` 가 켜진 프로필이면 그것,
+        // 없거나 꺼졌으면 프로필 없음. 판정을 복제하면 꺼진 기본 프로필처럼 앱이 쓰지 않는 프롬프트를 보이게 된다.
+        // 인자가 모두 `None` 이면 앱 조건을 보지 않으므로 플랫폼은 결과를 바꾸지 않는다.
+        None => match ProfileMatcher::new(&settings.profiles, Platform::current())
+            .choose(None, None, None)
+            .and_then(|choice| settings.profiles.profiles.get(choice.index))
         {
             Some(p) => (p.clone(), ProfileSource::Default),
             None => (no_profile(), ProfileSource::None),

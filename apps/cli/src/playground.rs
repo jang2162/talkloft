@@ -170,7 +170,7 @@ fn render_prompt(view: &PromptView, layers: bool) -> String {
             format!("{id} (맞는 앱이 없을 때 쓰는 기본 프로필)")
         }
         (Some(id), _) => id.clone(),
-        (None, _) => "프로필 없음 (맞는 앱도 기본 프로필도 없을 때)".to_owned(),
+        (None, _) => "프로필 없음 (맞는 앱이 없고 기본 프로필이 없거나 꺼졌을 때)".to_owned(),
     };
     w!(out, "프로필: {profile}");
     w!(out, "프롬프트 버전: {}", view.version_id);
@@ -289,9 +289,12 @@ fn compare(args: CompareArgs) -> Result<()> {
 fn read_variant(path: &Path) -> Result<Variant> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("변형 파일 `{}` 를 읽을 수 없다", path.display()))?;
-    let value = talkloft_config::parse_yaml_value(path, &text).map_err(|d| anyhow!("{d}"))?;
-    let mut variant =
-        Variant::from_value(value).map_err(|e| anyhow!("변형 파일 `{}`: {e}", path.display()))?;
+    // 오류는 설정 YAML 과 같은 진단(`파일:줄:열: error: 키 경로: 문구`)이다.
+    let mut variant: Variant =
+        talkloft_config::read_yaml_typed(path, &text).map_err(|diagnostics| {
+            let lines: Vec<String> = diagnostics.iter().map(ToString::to_string).collect();
+            anyhow!("변형 파일을 읽을 수 없다:\n{}", lines.join("\n"))
+        })?;
     if variant.name.is_none() {
         variant.name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
     }
@@ -376,7 +379,10 @@ fn read_settings(data_dir: &Path) -> Result<Arc<ConfigSet>> {
 }
 
 fn open_history(data_dir: &Path) -> Result<ReadOnlyStore> {
-    crate::traces::open(&data_dir.join(talkloft_runtime::paths::DB_FILE))
+    crate::traces::open(
+        &data_dir.join(talkloft_runtime::paths::DB_FILE),
+        crate::traces::DbHint::DataDir,
+    )
 }
 
 fn print_json(value: &serde_json::Value) -> Result<()> {

@@ -276,6 +276,10 @@ async fn failures_leave_stdout_empty() {
         "--json",
     ]));
     assert!(err.contains("rulez"), "{err}");
+    assert!(
+        err.contains("bad.yaml:1:"),
+        "변형 파일 오류에 줄이 붙는다: {err}"
+    );
 
     let err = failed(&home.run(&[
         "compare",
@@ -299,6 +303,20 @@ async fn failures_leave_stdout_empty() {
     ]));
     assert!(err.contains("설정 DB가 없다"), "{err}");
     assert!(!empty.join("talkloft.db").exists());
+
+    // 설정 DB 는 있고 기록 DB 가 없는 데이터 폴더: 이 명령의 플래그(`--data-dir`)를 안내한다(`--db` 는 `traces` 것).
+    let no_history = home.sandbox.path().join("no-history");
+    common::settings_db(&no_history, &[]);
+    let err = failed(&home.talkloft(&[
+        "replay",
+        &id,
+        "--json",
+        "--data-dir",
+        no_history.to_str().unwrap(),
+    ]));
+    assert!(err.contains("기록 DB"), "{err}");
+    assert!(err.contains("--data-dir"), "{err}");
+    assert!(!err.contains("--db"), "{err}");
 
     assert_eq!(home.requests().await, 0);
 }

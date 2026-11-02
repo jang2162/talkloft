@@ -360,7 +360,7 @@ flowchart LR
 
 에이전트의 `propose → 확인 → apply`([플레이그라운드](playground.md) 「안전장치」)에서 `apply`는 이 쓰기 경로로 쓰고 변경 기록(출처 `agent_apply`)을 남긴다. `talkloft prompt rollback`은 그 기록을 되돌린다(`settings undo`와 같은 되돌리기, 대상은 `agent_apply` 기록뿐).
 
-- 바꿀 것은 쓰기 잠금을 잡고 다시 읽은 저장된 값으로 만든다(runtime `settings::write_agent_apply`). 제안이 바꾸는 몫들의 저장된 값이 제안 때와 다르면(해시) 아무것도 쓰지 않고 거부한다 — 미리보기가 보지 않은 값 위에 얹지 않기 위해서다. 같으면 그 값에 변경안을 다시 얹어 몫 전체를 바꾼다(`Change::ReplaceParts`). 변경 기록의 몫은 값이 바뀐 사용자 층 몫이다.
+- 바꿀 것은 쓰기 잠금을 잡고 다시 읽은 저장된 값으로 만든다(runtime `settings::write_agent_apply`). 제안이 바꾸는 몫들의 저장된 값이 제안 때와 다르면(해시) 아무것도 쓰지 않고 거부한다 — 미리보기가 보지 않은 값 위에 얹지 않기 위해서다. 같으면 그 값에 변경안을 다시 얹어 몫 전체를 바꾼다(`Change::ReplaceParts`). 다시 얹어 바뀌는 몫이 제안 때와 다르면 해시가 같아도 거부한다(제안 때 건너뛴 항목의 몫이 그사이 달라졌다). 변경 기록의 몫은 값이 바뀐 사용자 층 몫이고, `write_agent_apply`는 돌려준 몫이나 바꿀 것이 사용자 층 밖(`config`)이면 거부한다(변경안 문법과 겹 방어).
 - 변경안·제안·이력·팩의 규칙은 [플레이그라운드](playground.md) 「CLI」의 변경안 절에 있다.
 
 ## CLI가 설정을 읽는 자리

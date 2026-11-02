@@ -69,7 +69,7 @@
 
 ## 남은 것
 
-- C 에 넘길 것: MCP 의 `propose_prompt_change` 는 `Patch::from_value` → `resolve` → `plan_proposal` → `run`(`confirm_calls` 로 `confirmed`), `apply_prompt_change`·`rollback_prompt` 는 `confirm: true` 일 때만 runtime `apply_proposal`(`force` 인자)·`rollback`, `list_prompt_history` 는 `prompt_history`. 재료(`PlaygroundStore`·`SettingsStore`·`AssemblyChains`·`RunFiles`·`EvalScorer`)는 CLI 가 만들어 넘긴다(`mcp --> runtime`·`mcp --> eval` 간선을 만들지 않는다). `EvalScorer` 는 지금 CLI 안에 있다 — C 에서 함께 쓰려면 CLI 모듈에서 꺼내 넘긴다. 몫별 미리보기 JSON(`settings_preview`)도 CLI 의 `settings::preview_json` 이다.
+- C 에 넘길 것: MCP 의 `propose_prompt_change` 는 `Patch::from_value` → `resolve` → `plan_proposal` → `run`(`confirm_calls` 로 `confirmed`), `apply_prompt_change`·`rollback_prompt` 는 `confirm: true` 일 때만 runtime `apply_proposal`(`force` 인자)·`rollback`, `list_prompt_history` 는 `prompt_history`. 제안 행은 runtime `record_proposal`(회귀 확인 결과 → 열린 제안) 하나로만 넣는다 — store 의 `insert_prompt_proposal` 을 직접 부르지 않는다. 재료(`PlaygroundStore`·`SettingsStore`·`AssemblyChains`·`RunFiles`·`EvalScorer`)는 CLI 가 만들어 넘긴다(`mcp --> runtime`·`mcp --> eval` 간선을 만들지 않는다). `EvalScorer` 는 지금 CLI 안에 있다 — C 에서 함께 쓰려면 CLI 모듈에서 꺼내 넘긴다. 몫별 미리보기 JSON(`settings_preview`)도 CLI 의 `settings::preview_json` 이다.
 - 제안의 `discarded` 상태는 쓰지 않는다. 묵은 제안은 `apply` 가 해시로 거부할 뿐 목록에서 치우는 명령은 없다.
 - `examples add --from-trace` 의 입력은 그 발화의 LLM 입력(치환 후)이다. 수정 로그(`correction`)를 출력으로 쓰는 길(7단계 few-shot)은 없다.
 - 회귀 확인의 「답변·요약」 경고 문턱은 「조금이라도 늘면」이다. 실제 LLM 의 흔들림으로 경고가 잦으면 평가로 문턱을 다시 본다.
@@ -87,3 +87,36 @@
 - 무엇이 빠졌나 2: CLI 시험의 가짜 LLM 응답은 기본 사전(`리액트→React`, `유즈 이펙트→useEffect`)을 지난 입력의 영어 용어를 지켜야 출력 검사(용어 손실)를 지난다. 한글 그대로 둔 가짜 응답은 모두 `raw` 로 끝나 「LLM 결과」를 보는 시험이 엉뚱하게 실패한다(이번에 한 번 걸렸다).
   - 어느 문서 어느 절: 같은 표.
   - 넣을 문장(새 줄): 「| 가짜 LLM 응답이 출력 검사를 지나는지 | `common::settings_db` 는 기본 사전을 넣으므로 입력의 `리액트`·`유즈 이펙트` 는 `React`·`useEffect` 로 바뀐다. 가짜 응답에 그 용어를 영어로 두지 않으면 용어 손실로 `raw` 가 된다(`apps/cli/tests/proposal.rs` 의 `CLEANED`) | [cleanup-prompt](design/cleanup-prompt.md) |」
+
+## 리뷰 반영
+
+리뷰 판정은 「고친 뒤 병합」(중요 1, 사소 6). 코디네이터 판정으로 1~7 모두 고쳤다.
+
+| 발견 | 처리 | 시험 |
+| --- | --- | --- |
+| 중요 1: `apply` 가 제안의 바뀌는 몫 밖을 쓸 수 있다 | `apply_proposal` 의 쓰기 잠금 안에서, 다시 얹은 결과의 바뀌는 몫이 제안의 `parts` 와 다르면 `WriteError::Rejected`(다시 `propose`). 리뷰의 고칠 방향 ①(가장 작은 것). playground.md 「변경안·제안의 규칙」 넷째 줄, config.md 「에이전트 제안」 첫 줄에 문장 | runtime `apply_refuses_when_its_parts_differ_from_the_proposal`(리뷰 재현과 같은 순서: 적용 → 같은 줄+사전 제안 → 되돌림 → 적용 거부, 아무것도 쓰지 않음) |
+| 사소 2: `propose` 가 `device_id`·기록 DB 쓰기 연결을 LLM 호출 뒤에 확인 | 둘 다 회귀 확인 전에 읽고 연다. 쓰기 금지 파일은 SQLite 가 오류 없이 읽기 전용으로 열기 때문에, `Store::open_for_playground` 가 `is_readonly` 면 오류를 낸다 | CLI `propose_checks_the_device_id_and_a_writable_history_before_any_call`(기기 ID 파일 없음·DB 0444 각각 호출 0, 제안 행 0) |
+| 사소 3a: `write_agent_apply` 가 사용자 층 밖도 쓴다 | 돌려준 몫과 `parts_of(change)` 가 모두 `USER_LAYER_PARTS` 가 아니면 거부(겹 방어) | runtime `agent_apply_writes_only_the_user_layer`(선언 몫 `config`, 선언은 `prompt_rules` 인데 바꿀 것이 `vad.pause_ms` — 둘 다 거부) |
+| 사소 3b: 아무 행이나 넣을 수 있는 제안 행 경로 | runtime `playground::record_proposal(history, device_id, &ProposalOutcome)` — 회귀 확인 결과의 `patch_json`·`preview_json` 을 열린 제안으로 넣는다. CLI 는 이것만 부른다. store 메서드는 크레이트 경계 때문에 공개로 두고 문서 주석에 이 길을 적었다 | runtime `a_recorded_proposal_carries_the_outcome_and_its_warnings`(경고가 행에 실려 `--force` 없이 거부, 경고 없으면 적용) |
+| 사소 4: `rollback` 의 비교 「전」을 잠금 밖에서 읽음 | `Written` 에 잠금 안에서 다시 읽은 `before: Settings` 를 더했다(데스크톱·`dictation/` 은 이 구조체를 리터럴로 만들지 않는다). `rollback`·`apply_proposal` 둘 다 이것과 견준다(`apply` 의 닫힘 밖 변수도 걷음) | 없음 — 미리보기와 쓰기 사이에 다른 쓰기를 끼울 고리가 없어 경합을 시험으로 재현하지 못했다. 기존 `rollback_takes_only_agent_apply_records` 가 버전 기록(출처 `rollback`)을 계속 본다 |
+| 사소 5: 예시 같은 것 판정이 `scope` 를 안 봄 | 범위까지 비교하고, 다르면 기존 「같은 `id` 가 다른 내용으로 있음」 오류(설계 「변경안·제안의 규칙」 첫 줄의 의미 오류와 같은 길). 건너뛰면 준 범위가 조용히 버려지므로 오류를 골랐다. 범위 없음과 빈 범위는 같다. playground.md 에 「입력·출력·범위 중 하나라도 다름」 | core `an_example_with_the_same_id_but_another_scope_is_a_clash` |
+| 사소 6: `rules.append` 이미 있음이 부분 문자열 | 덩어리의 줄들이 연속한 줄로 있는지(줄 끝 공백 무시). playground.md 문법 블록 주석 | core `rules_append_matches_whole_lines`(`- a` 대 `- ab`, 줄을 걸치는 덩어리, 줄 끝 공백) |
+| 사소 7: 문서 | 계획 「C 가 쓸 모양」의 없는 이름 → `Patch::from_value`, `record_proposal` 더함. playground.md 「저장소 변경」 평가 항목 결과 줄 → 「`trace_id` 가 `null` 이고 `eval_item` 이 붙는다」 | - |
+
+구분력(프로덕션 코드를 되돌려 `--no-fail-fast`, 매번 `git checkout -- <파일>` 로 복구, 끝에 `git status --short` 비어 있음):
+
+| 되돌린 것 | 실패한 시험 |
+| --- | --- |
+| 바뀌는 몫 비교 끔 | runtime `apply_refuses_when_its_parts_differ_from_the_proposal` |
+| `write_agent_apply` 사용자 층 검사 끔 | runtime `agent_apply_writes_only_the_user_layer` |
+| `record_proposal` 이 미리보기를 싣지 않음 | runtime `a_recorded_proposal_carries_the_outcome_and_its_warnings` |
+| `propose` 가 기기 ID·쓰기 연결을 예전처럼 회귀 확인 뒤에 | CLI `propose_checks_the_device_id_and_a_writable_history_before_any_call`(호출 수 단언) |
+| `open_for_playground` 읽기 전용 검사 끔 | 같은 CLI 시험(DB 0444 단계) |
+| 예시 범위 비교 끔 | core `an_example_with_the_same_id_but_another_scope_is_a_clash` |
+| `rules.append` 를 부분 문자열로 | core `rules_append_matches_whole_lines` |
+
+사소 4 는 시험이 없어 실증하지 못했다(위 표).
+
+검증: `cargo fmt --all --check` 종료 0, `cargo clippy --workspace --all-targets -- -D warnings` 종료 0, `cargo test --workspace --no-fail-fast -- --skip paste::macos` 종료 0 — `test result` 줄 66개 합계 통과 1452·실패 0·무시 55(리뷰 때 1446 + 새 시험 6).
+
+dev 평가: 여전히 필요 없다. 바꾼 것은 제안 적용의 거부 조건, 변경안 판정(예시 범위·`rules.append`), CLI 의 확인 순서뿐이고 기본 설정과 정리 결과는 그대로다.

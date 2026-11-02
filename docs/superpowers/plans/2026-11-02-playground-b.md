@@ -34,7 +34,7 @@
 
 ## C 가 쓸 모양
 
-- 서비스 함수: `playground::read_patch_value`(값 → `Patch`), `Patch::resolve(&ReadOnlyStore)`, `plan_proposal(store, settings, platform, ProposalRequest)` → `ProposalPlan::run(confirmed, chains, sink, scorer)` → `ProposalOutcome`(제안 행에 넣을 `patch_json`·`preview_json`과 `--json` 출력). 적용·되돌리기는 runtime `playground::apply_proposal`·`rollback`(설정 DB 쓰기 + 프롬프트 버전 기록 + 제안 상태). MCP 의 `apply_prompt_change`·`rollback_prompt`는 `confirm: true`일 때만 이 함수를 부르고(`--yes`·`--force`는 도구 인자 `force`로), 재료(`PlaygroundStore`·`SettingsStore`·`AssemblyChains`·`RunFiles`·`EvalScorer`)는 CLI 가 만들어 넘긴다(`mcp --> runtime` 간선을 만들지 않는다).
+- 서비스 함수: `Patch::from_value`(값 → `Patch`), `Patch::resolve(&ReadOnlyStore)`, `plan_proposal(store, settings, platform, ProposalRequest)` → `ProposalPlan::run(confirmed, chains, sink, scorer)` → `ProposalOutcome`(제안 행에 넣을 `patch_json`·`preview_json`과 `--json` 출력) → runtime `playground::record_proposal`(제안 행을 넣는 유일한 길, 열린 제안. 리뷰 반영에서 더함). 적용·되돌리기는 runtime `playground::apply_proposal`·`rollback`(설정 DB 쓰기 + 프롬프트 버전 기록 + 제안 상태). MCP 의 `apply_prompt_change`·`rollback_prompt`는 `confirm: true`일 때만 이 함수를 부르고(`--yes`·`--force`는 도구 인자 `force`로), 재료(`PlaygroundStore`·`SettingsStore`·`AssemblyChains`·`RunFiles`·`EvalScorer`)는 CLI 가 만들어 넘긴다(`mcp --> runtime` 간선을 만들지 않는다).
 - `propose_prompt_change`의 결과는 `--json` 출력과 같은 값이다.
 
 ## 작업 순서

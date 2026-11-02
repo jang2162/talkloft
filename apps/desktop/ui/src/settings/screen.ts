@@ -516,7 +516,7 @@ export function remoteFieldsDimmed(mode: SpeechMode): boolean {
 
 /**
  * 전송 표시: 방식이 원격을 쓰고 원격 서버가 있으면, 루프백이 아닐 때 「말한 오디오와 사전 용어·앞 문장이 <호스트>로
- * 전송돼요」(`vocabulary: false` 면 사전 용어를 뺀다), 루프백이면 「이 기기의 서버로 보내요」.
+ * 전송돼요」(용어를 싣지 않는 제공자면 사전 용어를 뺀다. `vocabulary` 생략·`false`), 루프백이면 「이 기기의 서버로 보내요」.
  */
 export function speechTransmissionText(
   mode: SpeechMode,

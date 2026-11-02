@@ -82,7 +82,7 @@ pub struct RemoteSttView {
     pub key: Option<String>,
     /// 키가 환경 변수(`env:`)면 화면에서 넣지 않는다.
     pub key_env: bool,
-    /// 사전 용어를 `prompt` 에 싣는가(`vocabulary`, 생략하면 참). 전송 표시가 「사전 용어」를 넣을지 정한다.
+    /// 사전 용어를 `prompt` 에 싣는가(`vocabulary`, 생략하면 거짓, D-55). 전송 표시가 「사전 용어」를 넣을지 정한다.
     pub vocabulary: bool,
     /// 주소의 호스트(전송 표시의 「<호스트>로 전송된다」). 읽을 수 없는 주소면 `None`.
     pub host: Option<String>,

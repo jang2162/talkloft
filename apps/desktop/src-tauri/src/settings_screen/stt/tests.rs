@@ -172,7 +172,8 @@ fn the_first_server_save_creates_the_remote_provider_and_stt_remote() {
     assert_eq!(remote.model.as_deref(), Some("whisper-large-v3-turbo"));
     assert_eq!(remote.host.as_deref(), Some("100.64.0.10"));
     assert!(!remote.loopback);
-    assert!(remote.vocabulary);
+    // 화면이 만든 제공자는 `vocabulary` 를 적지 않아 용어를 싣지 않는다(D-55).
+    assert!(!remote.vocabulary);
     assert_eq!(remote.key, None);
     let stt = stt_doc(&stored(&runtime));
     assert_eq!(stt["remote"], "remote");

@@ -4,13 +4,17 @@
 //! - [`select_traces`]·[`TraceQuery`]: 트레이스 고르기(`traces list` 의 거르기, `compare --traces`).
 //! - [`plan_experiment`] → [`Experiment::run`]: 다시 돌리기·비교(`replay`·`compare`). 예상 호출 수와 확인
 //!   ([`CALL_LIMIT`]), 결과 기록([`RunSink`])이 실행 안에 있어 건너뛰는 길이 없다.
+//! - [`Patch`] → [`ResolvedPatch`] → [`plan_proposal`] → [`ProposalPlan::run`]: 변경안 검증과 회귀 확인(`prompt
+//!   propose`). 적용(`apply`)·되돌리기는 설정 DB 의 쓰기 경로를 지나므로 runtime 몫이다. [`export_pack`]: 프롬프트 팩.
 //!
 //! 이 서비스는 네트워크를 모른다(규칙 1): LLM 체인은 [`LlmChains`] 로, 결과를 남길 자리는 [`RunSink`] 로 받는다.
 //! 기록 DB 는 [`ReadOnlyStore`](talkloft_store::ReadOnlyStore) 로만 받는다 — 다시 돌리기가 기록 DB 에 쓸 길이 타입에
 //! 없다. 설정은 값([`ConfigSet`](talkloft_config::ConfigSet))으로 받고 쓰지 않는다.
 
 mod experiment;
+mod patch;
 mod prompt_view;
+mod proposal;
 mod query;
 mod variant;
 
@@ -19,15 +23,69 @@ mod tests;
 
 pub use experiment::{
     CALL_LIMIT, CallEstimate, Experiment, ExperimentKind, ExperimentRequest, LlmChains, Original,
-    ReplayFrom, ReplayOutcome, Replayed, RunReport, RunResult, RunSink, VariantChains,
-    plan_experiment,
+    Probe, ReplayFrom, ReplayOutcome, Replayed, RunReport, RunResult, RunSink, RunWriter,
+    VariantChains, plan_experiment,
+};
+pub use patch::{
+    Applied, DictionaryPatch, ExampleAdd, ExamplesPatch, MissingProfile, PACK_HEADER, Patch,
+    PatchRecord, ProfilePatch, ReplacementAdd, ReplacementsAdd, ResolvedPatch, RulesPatch,
+    ScopePatch, StylePatch, TermsAdd, USER_LAYER_PARTS, base_digest, export_pack,
 };
 pub use prompt_view::{ProfileSource, PromptView, prompt_view};
+pub use proposal::{
+    AFTER, ANSWER_CER, BEFORE, EvalSet, ProposalError, ProposalOutcome, ProposalPlan,
+    ProposalRequest, ProposalWarning, Scorer, VariantMetrics, compare, plan_proposal,
+    preview_warnings,
+};
 pub use query::{
     DEFAULT_TRACE_LIMIT, TraceFilter, TraceQuery, TraceRow, fell_back, parse_since, select_traces,
     tone_changed,
 };
 pub use variant::Variant;
+
+use talkloft_config::ConfigSet;
+use talkloft_store::{DeviceId, NewPromptVersion, PromptVersionSource};
+
+use crate::Cleaner;
+
+/// 지금 설정의 모든 프로필과 프로필 없음 중, `after` 에서 조립한 system 이 `before` 와 다른 것의 프로필 버전 행
+/// (playground.md 「프롬프트 버전」). `prompt apply`·`rollback` 이 앱보다 먼저 남겨, 앱이 그 버전을 처음 써도 행의
+/// 출처가 `agent_apply`·`rollback` 으로 남게 한다. 같은 버전은 하나만.
+pub fn changed_prompt_versions(
+    before: &ConfigSet,
+    after: &ConfigSet,
+    source: PromptVersionSource,
+    device_id: DeviceId,
+) -> Vec<NewPromptVersion> {
+    let cleaner = |set: &ConfigSet, profile: &Profile| {
+        Cleaner::new(profile, &set.prompts, &set.dictionary, source)
+    };
+    let mut profiles: Vec<Profile> = vec![no_profile()];
+    profiles.extend(after.profiles.profiles.iter().cloned());
+    let mut out: Vec<NewPromptVersion> = Vec::new();
+    for profile in &profiles {
+        let new = cleaner(after, profile);
+        let old = if profile.id.is_empty() {
+            Some(cleaner(before, profile))
+        } else {
+            before
+                .profiles
+                .profiles
+                .iter()
+                .find(|p| p.id == profile.id)
+                .map(|p| cleaner(before, p))
+        };
+        let new = new.prompt();
+        if old.as_ref().map(|o| o.prompt().version_id()) == Some(new.version_id()) {
+            continue;
+        }
+        if out.iter().any(|v| &v.id == new.version_id()) {
+            continue;
+        }
+        out.push(new.to_new_prompt_version(device_id));
+    }
+    out
+}
 
 use talkloft_config::Profile;
 

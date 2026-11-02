@@ -215,7 +215,7 @@ async fn replay_calls_the_llm_and_writes_only_the_runs_file() {
     assert_eq!(results[0]["original"]["final_text"], CANARY);
     assert_eq!(results[0]["same_as_original"], false);
 
-    // 결과 파일: 데이터 폴더 playground/runs/<실행 ID>-replay.jsonl, 첫 줄 실행 + 결과 두 줄.
+    // 결과 파일: 데이터 폴더 playground/runs/<실행 ID>-replay.jsonl, 첫 줄 실행 + 결과 두 줄 + 끝 줄.
     let file = PathBuf::from(json["run"]["file"].as_str().unwrap());
     let run_id = json["run"]["id"].as_str().unwrap();
     assert_eq!(
@@ -229,8 +229,9 @@ async fn replay_calls_the_llm_and_writes_only_the_runs_file() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(lines.len(), 3);
+    assert_eq!(lines.len(), 4);
     assert_eq!(lines[0]["type"], "run");
+    assert_eq!(lines[3]["type"], "end");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

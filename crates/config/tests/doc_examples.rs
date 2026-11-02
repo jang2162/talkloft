@@ -53,6 +53,7 @@ const EXPECTED: &[(&str, &[Use])] = &[
             File(FileKind::Styles),
             File(FileKind::Examples),
             NotConfig("`talkloft prompt propose`의 변경안(patch.yaml). 설정 파일이 아니라 core 몫"),
+            NotConfig("변경안 전체 문법. core `playground::Patch` 가 읽는다(core 시험)"),
         ],
     ),
     ("design/text-insertion.md", &[ProfileFragment]),
@@ -267,8 +268,9 @@ fn design_yaml_examples_are_read_as_written() {
             documents += read;
         }
     }
-    // 보고서의 수와 맞춘다: 블록 14개 중 12개를 읽고(YAML 문서 13개), 2개는 설정이 아니다.
-    assert_eq!((total, read_blocks, documents), (14, 12, 13));
+    // 보고서의 수와 맞춘다: 블록 15개 중 12개를 읽고(YAML 문서 13개), 3개는 설정이 아니다(변경안 두 블록은 core
+    // 시험 `the_patch_examples_in_the_design_doc_parse` 가 읽는다).
+    assert_eq!((total, read_blocks, documents), (15, 12, 13));
 }
 
 fn config_md(index: usize) -> String {

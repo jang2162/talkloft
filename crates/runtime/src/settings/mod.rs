@@ -195,6 +195,10 @@ pub enum WriteError {
     UnknownChange(SettingsChangeId),
     #[error("변경 기록 `{0}` 의 이전 값을 읽지 못했다")]
     BadChange(SettingsChangeId),
+    /// 잠금 안에서 다시 읽은 값에 바꿀 것을 만들 수 없었다(에이전트 제안의 바탕이 그사이 바뀌었다 등). 아무것도 쓰지
+    /// 않았다.
+    #[error("{0}")]
+    Rejected(String),
     #[error("설정 DB: {0}")]
     Store(#[from] talkloft_store::Error),
 }
@@ -211,28 +215,66 @@ pub fn write(
     edit: Edit,
 ) -> Result<Written, WriteError> {
     let recorded = edit.recorded();
-    store.write(device_id, |w| {
-        let rows = w.read_all()?;
-        let (before, problems) = settings_from_rows(&rows);
-        if !problems.is_empty() {
-            return Err(WriteError::Stored(Diagnostics(problems)));
-        }
-        let (change, parts) = match edit {
+    write_inner(
+        store,
+        device_id,
+        platform,
+        recorded,
+        |w, _before| match edit {
             Edit::Screen(change)
             | Edit::Onboarding(change)
             | Edit::ContentDebug(change)
             | Edit::Import(change)
             | Edit::AgentApply(change) => {
                 let parts = parts_of(&change);
-                (change, parts)
+                Ok((change, parts))
             }
             Edit::Undo(id) => {
                 let record = w
                     .get_change(&id)?
                     .ok_or_else(|| WriteError::UnknownChange(id))?;
-                undo_change(&record)?
+                undo_change(&record)
             }
-        };
+        },
+    )
+}
+
+/// 에이전트 제안 적용(D-17 `propose → 확인 → apply`, config.md 「에이전트 제안」). [`write`] 와 같은 쓰기 경로이고
+/// 변경 기록 출처는 `agent_apply` 다. 다른 점 하나: 바꿀 것을 쓰기 잠금을 잡고 다시 읽은 저장된 값으로 `make` 가
+/// 만든다 — 제안의 바탕(바꾸는 몫의 값)이 그사이 바뀌었는지 그 자리에서 보고, 바뀌었으면 `make` 가 거부한다
+/// ([`WriteError::Rejected`], 아무것도 쓰지 않음). 돌려준 몫들이 변경 기록의 `kinds`·`before` 다.
+pub fn write_agent_apply(
+    store: &mut SettingsStore,
+    device_id: DeviceId,
+    platform: Platform,
+    make: impl FnOnce(&Settings) -> Result<(Change, Vec<Part>), String>,
+) -> Result<Written, WriteError> {
+    write_inner(
+        store,
+        device_id,
+        platform,
+        Some(SettingsChangeSource::AgentApply),
+        |_, before| make(before).map_err(WriteError::Rejected),
+    )
+}
+
+fn write_inner(
+    store: &mut SettingsStore,
+    device_id: DeviceId,
+    platform: Platform,
+    recorded: Option<SettingsChangeSource>,
+    make: impl FnOnce(
+        &mut talkloft_store::SettingsWrite<'_>,
+        &Settings,
+    ) -> Result<(Change, Vec<Part>), WriteError>,
+) -> Result<Written, WriteError> {
+    store.write(device_id, |w| {
+        let rows = w.read_all()?;
+        let (before, problems) = settings_from_rows(&rows);
+        if !problems.is_empty() {
+            return Err(WriteError::Stored(Diagnostics(problems)));
+        }
+        let (change, parts) = make(w, &before)?;
         let mut after = before.clone();
         after.apply(&change)?;
         let loaded = LoadedSettings::check(after, platform).map_err(WriteError::Invalid)?;

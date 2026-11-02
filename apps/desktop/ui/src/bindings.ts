@@ -720,8 +720,8 @@ export type OnboardingPick =
 /**  6단계 로컬 서버: 그 서버의 모델 목록에서 고른 모델(`llm.providers.local.model`). */
 { kind: "local_llm_model"; model: string } | 
 /**
- *  7단계: 프로필 하나 켜기·끄기(`profiles` 몫의 그 프로필 `enabled`, onboarding.md 「프로필」). 설정 화면 「프로필」의
- *  켜기 칸과 같은 바꿀 것이다.
+ *  7단계: 프로필 하나 켜기·끄기(`profiles` 몫의 그 프로필 `enabled`, onboarding.md 「프로필」). 끄기는 `false` 를
+ *  쓰고 켜기는 키를 지운다(앱 기본값이 켜짐). 설정 화면 「프로필」의 켜기 칸과 같은 바꿀 것이다.
  */
 { kind: "profile_enabled"; id: string; enabled: boolean };
 

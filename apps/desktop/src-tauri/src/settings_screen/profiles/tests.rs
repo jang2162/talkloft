@@ -366,6 +366,15 @@ fn each_field_writes_one_key_of_one_profile() {
             "enabled",
             Some(json!(false)),
         ),
+        // 켜기는 키를 지운다(앱 기본값이 켜짐). 앱 기본값과 같은 값을 굳히지 않는다.
+        (
+            ProfileEdit::SetEnabled {
+                id: id(),
+                enabled: true,
+            },
+            "enabled",
+            None,
+        ),
         (
             ProfileEdit::SetLanguage {
                 id: id(),
@@ -512,9 +521,9 @@ fn each_field_writes_one_key_of_one_profile() {
         }
         assert_eq!(value, expected, "{label}");
     }
-    // 읽으면 뜻대로다.
+    // 읽으면 뜻대로다. 껐다 켠 프로필은 키 없이 켜짐으로 읽힌다.
     let v = get("messenger", &view(&runtime));
-    assert!(!v.enabled && v.press_enter && v.language.follows);
+    assert!(v.enabled && v.press_enter && v.language.follows);
     assert_eq!(
         (v.on_focus_change.as_str(), v.restore.as_str()),
         ("paste", "fixed_delay")
@@ -751,6 +760,26 @@ fn apps_and_window_titles_are_added_and_removed() {
     assert_eq!(
         body(&stored(&runtime), "document")["match"]["window_title"],
         json!(["memo"])
+    );
+    // 같은 정규식을 다시 더하면 앱처럼 칸 옆에 알린다. 대소문자가 다르면 다른 정규식이다.
+    let errors = rejected(edit(
+        &runtime,
+        ProfileEdit::AddWindowTitle {
+            id: id(),
+            pattern: "memo".into(),
+        },
+    ));
+    assert_eq!(errors[0].path, "match.window_title");
+    saved(edit(
+        &runtime,
+        ProfileEdit::AddWindowTitle {
+            id: id(),
+            pattern: "MEMO".into(),
+        },
+    ));
+    assert_eq!(
+        body(&stored(&runtime), "document")["match"]["window_title"],
+        json!(["memo", "MEMO"])
     );
 }
 

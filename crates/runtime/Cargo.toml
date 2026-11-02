@@ -29,6 +29,8 @@ yaml-rust2.workspace = true
 zip.workspace = true
 # `device_id` 를 임시 파일에 쓰고 덮어쓰지 않는 이름 바꾸기로 올린다(device.rs `write_new`).
 tempfile.workspace = true
+# LLM 준비 운전(D-54)을 따로 띄우고 시간 제한을 둔다. core 가 같은 기능으로 이미 쓰는 크레이트다.
+tokio = { workspace = true, features = ["rt", "time"] }
 
 # 대상 OS 의 보안 저장소(workspace.md: macOS 키체인, Windows 자격 증명 관리자). 다른 OS 는 기능 없이
 # 빌드만 된다 — keyring 3 은 그때 프로세스 안 가짜 저장소를 쓰므로 키가 남지 않는다.

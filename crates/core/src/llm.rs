@@ -28,6 +28,14 @@ pub trait LlmProvider: Send + Sync {
         req: LlmRequest,
         cancel: CancelToken,
     ) -> Result<LlmResult, ProviderError>;
+
+    /// 준비 운전(D-54): 서버가 모델을 올려 두도록 짧은 요청을 한 번 보낸다. 받아쓴 내용·사전·프롬프트를 담지 않는
+    /// 고정 요청이고 응답은 버린다. 보낼지, 시간 제한, 겹침 방지는 부르는 쪽이 정한다. 기본 구현은 아무것도 보내지
+    /// 않는다 — 모델을 올려 둘 서버가 없는 제공자(원격 API)다.
+    async fn warm_up(&self, cancel: CancelToken) -> Result<(), ProviderError> {
+        let _ = cancel;
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug)]

@@ -448,7 +448,7 @@ fn attempts_value(attempts: &[Attempt]) -> Value {
                     "elapsed_ms": to_i64(u64::try_from(a.elapsed.as_millis()).unwrap_or(u64::MAX)),
                 });
                 if let AttemptOutcome::Failed(e) = &a.outcome
-                    && let Some(detail) = error_detail(e)
+                    && let Some(detail) = e.detail()
                 {
                     v["detail"] = Value::from(detail);
                 }
@@ -473,14 +473,6 @@ fn guard_json(records: &[GuardRecord]) -> SensitiveText {
 
 fn attempts_json(attempts: &[Attempt]) -> SensitiveText {
     sensitive_json(attempts_value(attempts))
-}
-
-fn error_detail(e: &crate::provider::ProviderError) -> Option<&str> {
-    use crate::provider::ProviderError::*;
-    match e {
-        Unavailable { detail } | Auth { detail } | InvalidOutput { detail } => Some(detail),
-        Timeout | Cancelled => None,
-    }
 }
 
 /// 용어 목록의 FNV-1a 64비트 해시. 같은 목록이면 실행·버전에 상관없이 같은 값이어야 해서

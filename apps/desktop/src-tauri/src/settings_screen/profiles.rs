@@ -615,7 +615,10 @@ pub fn profile_change(
             "" => remove(id, "name"),
             name => set_key(id, "name", json!(name)),
         },
-        ProfileEdit::SetEnabled { id, enabled } => set_key(id, "enabled", json!(enabled)),
+        // 켜기는 키를 지운다(앱 기본값이 켜짐). 앱 기본값과 같은 값을 굳히지 않는다 — 첫 실행 안내 7단계와 같은
+        // 바꿀 것이다(onboarding.md 「프로필」).
+        ProfileEdit::SetEnabled { id, enabled: true } => remove(id, "enabled"),
+        ProfileEdit::SetEnabled { id, enabled: false } => set_key(id, "enabled", json!(false)),
         ProfileEdit::MakeDefault { id } => Change::SetDefaultProfile(Some(id.clone())),
         ProfileEdit::ClearDefault => Change::SetDefaultProfile(None),
         ProfileEdit::SetHotkey { id, keys } => {
@@ -671,6 +674,10 @@ pub fn profile_change(
         ProfileEdit::AddWindowTitle { id, pattern } => {
             if pattern.trim().is_empty() {
                 return refuse("match.window_title", "정규식이 비었다".into());
+            }
+            // 정규식은 대소문자가 뜻을 바꾸므로 같은 문자열만 같은 것으로 본다(앱과 달리).
+            if list(id, "match.window_title").iter().any(|p| p == pattern) {
+                return refuse("match.window_title", "이미 있는 정규식이다".into());
             }
             add_item(id, "match.window_title", pattern)
         }

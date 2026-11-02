@@ -66,6 +66,12 @@ pub struct AttemptRun {
     /// `ok`, 오류 분류 이름, `skipped_budget`.
     pub outcome: String,
     pub elapsed_ms: u64,
+    /// 실패의 설명(core `ProviderError::detail`: 항목 이름·HTTP 상태·수치뿐). `invalid_output` 은 출력 검사에
+    /// 걸린 것(`output check: …`, 그 응답의 보고서가 `guard` 에 있다)과 제공자가 검사 전에 낸 것(`empty response`·
+    /// `truncated`·`refused`·`content filtered`·`abnormal stop`·`malformed response`·`response too large`, `guard` 에
+    /// 없다)을 이 값으로 가른다. 이 칸을 더하기 전의 기록과 시간 초과에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 /// 응답 하나의 출력 검사 결과: core 의 `GuardReport`(수치와 항목 이름뿐)에 `provider` 를 더한 것. JSONL 에서는

@@ -128,6 +128,19 @@ struct Params<'a> {
     reasoning_effort: Option<&'a str>,
 }
 
+/// 준비 운전 요청(D-54). 정리 요청과 같은 모델 이름이라 서버가 같은 모델을 올린다. 매개변수는 모두가 받는
+/// `max_tokens`·`stream` 만 싣는다(`temperature`·`reasoning_effort` 는 모델을 올리는 데 쓰이지 않는다).
+#[derive(Serialize)]
+struct WarmUpRequest<'a> {
+    model: &'a str,
+    messages: [Message<'a>; 1],
+    max_tokens: u32,
+    stream: bool,
+}
+
+/// 준비 운전에 보내는 고정 내용. 받아쓴 내용·사전·프롬프트가 아니다.
+const WARM_UP_TEXT: &str = "Hi";
+
 #[derive(Serialize)]
 struct Message<'a> {
     role: &'static str,
@@ -245,5 +258,25 @@ impl LlmProvider for OpenAiCompatibleLlm {
             output_tokens: usage.as_ref().and_then(|u| u.completion_tokens),
             elapsed: started.elapsed(),
         })
+    }
+
+    /// 고정 내용에 `max_tokens: 1` 로 한 번 보낸다. 응답은 성공 상태이고 JSON 이면 되고, 내용·종료 사유(1토큰이라
+    /// 대개 `length`)는 보지 않는다.
+    async fn warm_up(&self, cancel: CancelToken) -> Result<(), ProviderError> {
+        let body = WarmUpRequest {
+            model: &self.model,
+            messages: [Message {
+                role: "user",
+                content: WARM_UP_TEXT,
+            }],
+            max_tokens: 1,
+            stream: false,
+        };
+        let mut request = self.client.post(self.endpoint.clone()).json(&body);
+        if let Some(key) = &self.api_key {
+            request = request.header(AUTHORIZATION, http::secret_header("Bearer ", key)?);
+        }
+        let _: serde::de::IgnoredAny = http::send_json(request, &cancel).await?;
+        Ok(())
     }
 }

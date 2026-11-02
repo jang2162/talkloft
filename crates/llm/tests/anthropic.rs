@@ -469,3 +469,11 @@ fn defaults_to_public_api_and_always_leaves_device() {
         "https://api.anthropic.com/v1"
     );
 }
+
+/// 원격 API 는 준비 운전을 하지 않는다(trait 기본 구현, D-54): 요청을 보내지 않는다.
+#[tokio::test]
+async fn warm_up_sends_nothing() {
+    let server = MockServer::start().await;
+    provider(&server).warm_up(CancelToken::new()).await.unwrap();
+    assert!(server.received_requests().await.unwrap().is_empty());
+}

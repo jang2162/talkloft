@@ -159,6 +159,41 @@ pub(crate) fn decode<T: DeserializeOwned>(
     Ok((value, ignored))
 }
 
+/// 설정 몫이 아닌 YAML(플레이그라운드 변형 파일 등)을 타입으로 읽는다. 몫 파일과 같은 위치 붙은 진단을 내되 `version`
+/// 을 보지 않고, 모르는 키는 경고가 아니라 오류다 — 실험 파일의 오타가 조용히 무시되면 비교하지 않은 것을 비교한
+/// 것처럼 보인다. 빈 문서는 빈 맵으로 읽는다.
+pub fn read_yaml_typed<T: DeserializeOwned>(path: &Path, text: &str) -> Result<T, Vec<Diagnostic>> {
+    let document = yaml::parse(text).map_err(|error| {
+        vec![Diagnostic {
+            severity: Severity::Error,
+            file: path.to_path_buf(),
+            location: error.location,
+            path: mask_secret_like_keys(&error.path),
+            message: mask_secret_like_words(&error.message),
+        }]
+    })?;
+    let context = FileContext {
+        path: path.to_path_buf(),
+        spans: document.spans,
+    };
+    let raw = match document.value {
+        Value::Null => Value::Object(serde_json::Map::new()),
+        other => other,
+    };
+    let mut warnings = Vec::new();
+    let (value, _) = decode(&context, &raw, &mut warnings)?;
+    if !warnings.is_empty() {
+        return Err(warnings
+            .into_iter()
+            .map(|d| Diagnostic {
+                severity: Severity::Error,
+                ..d
+            })
+            .collect());
+    }
+    Ok(value)
+}
+
 /// 모르는 키 이름이 API 키·토큰 자리로 보이는가. `keys`(단축키)·`hotkey`·`keychain` 같은
 /// 이름은 걸리지 않게 낱말 단위로 본다.
 pub(crate) fn is_secret_name(name: &str) -> bool {
@@ -382,6 +417,42 @@ mod tests {
     fn only(diagnostics: Vec<Diagnostic>) -> Diagnostic {
         assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
         diagnostics.into_iter().next().unwrap()
+    }
+
+    /// 몫 파일이 아닌 YAML: 모르는 키(`deny_unknown_fields` 가 아닌 타입에서도)와 타입 오류가 줄·열이 붙은 오류다.
+    #[test]
+    fn typed_yaml_errors_carry_locations_and_unknown_keys_are_errors() {
+        #[derive(Debug, Default, PartialEq, serde::Deserialize)]
+        #[serde(default)]
+        struct Small {
+            name: Option<String>,
+            items: Vec<String>,
+        }
+        let path = Path::new("v.yaml");
+        assert_eq!(
+            read_yaml_typed::<Small>(path, "").unwrap(),
+            Small::default()
+        );
+        assert_eq!(
+            read_yaml_typed::<Small>(path, "name: a\n")
+                .unwrap()
+                .name
+                .as_deref(),
+            Some("a")
+        );
+
+        let unknown = only(read_yaml_typed::<Small>(path, "name: a\nnmae: b\n").unwrap_err());
+        assert!(unknown.is_error());
+        assert_eq!(unknown.location.map(|l| l.line), Some(2));
+        assert_eq!(unknown.path.to_string(), "nmae");
+
+        let typed = only(read_yaml_typed::<Small>(path, "name: a\nitems: 3\n").unwrap_err());
+        assert_eq!(typed.location.map(|l| l.line), Some(2));
+        assert_eq!(typed.path.to_string(), "items");
+
+        let syntax = only(read_yaml_typed::<Small>(path, "items: [a\n").unwrap_err());
+        assert!(syntax.location.is_some());
+        assert!(syntax.to_string().starts_with("v.yaml:"), "{syntax}");
     }
 
     #[test]

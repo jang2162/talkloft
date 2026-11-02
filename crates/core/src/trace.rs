@@ -141,73 +141,23 @@ impl Trace {
             self.llm_skipped_reason = Some(reason.as_str().to_owned());
             return;
         }
-        let req = cleaner.request(&input);
-        let started = Instant::now();
-        // 칸마다 (제공자, 원본 응답, 검사 결과). 체인은 결과를 낸 칸에서 멈추므로 그 칸이 마지막이다.
-        let checks: Mutex<Vec<(String, Sensitive<String>, Checked)>> = Mutex::new(Vec::new());
-        let outcome = chain
-            .run_guarded(
-                &req,
-                input.clone(),
-                self.session.released_at,
-                cancel,
-                |provider, result| {
-                    let checked = cleaner.check(&input, &result.text);
-                    let verdict = if checked.report.passed {
-                        Ok(())
-                    } else {
-                        // 사유는 항목 이름·수치뿐이다. 걸린 응답 내용은 로그에 남기지 않는다(D-24).
-                        let detail = checked.detail();
-                        tracing::debug!(utterance = %self.session.id, provider, %detail, "llm output rejected");
-                        Err(detail)
-                    };
-                    lock(&checks).push((provider.to_owned(), result.text.clone(), checked));
-                    verdict
-                },
-            )
-            .await;
-        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let mut checks = checks.into_inner().unwrap_or_else(|p| p.into_inner());
-
-        let mut output = outcome.output;
-        let raw_output = match &mut output {
-            LlmOutput::Provider { provider, result } => {
-                let (checked_provider, raw, checked) = checks
-                    .last()
-                    .cloned()
-                    .expect("a provider result always passed the output check");
-                debug_assert_eq!(&checked_provider, provider);
-                result.text = checked.text;
-                self.tone = Some(tone::compare(input.expose(), result.text.expose()));
-                Some(raw)
-            }
-            LlmOutput::Raw { .. } | LlmOutput::Cancelled => {
-                checks.last().map(|(_, raw, _)| raw.clone())
-            }
-        };
-        let params = sent_params(chain, &outcome.attempts, &req);
-        let guard = checks
-            .drain(..)
-            .map(|(provider, _, checked)| GuardRecord {
-                provider,
-                report: checked.report,
-            })
-            .collect();
+        let cleaned = clean_text(
+            chain,
+            cleaner,
+            &input,
+            self.session.released_at,
+            cancel,
+            &self.session.id.to_string(),
+        )
+        .await;
         tracing::info!(
             utterance = %self.id(),
-            attempts = outcome.attempts.len(),
-            elapsed_ms,
+            attempts = cleaned.llm.attempts.len(),
+            elapsed_ms = cleaned.llm.elapsed_ms,
             "llm chain finished"
         );
-        self.llm = Some(LlmTrace {
-            output,
-            attempts: outcome.attempts,
-            params,
-            elapsed_ms,
-            prompt: cleaner.prompt_arc(),
-            raw_output,
-            guard,
-        });
+        self.tone = cleaned.tone;
+        self.llm = Some(cleaned.llm);
     }
 
     /// 지금 이 발화로 무엇을 할지. `finish` 뒤에 온 취소도 본다 — 입력 직전에 부른다.
@@ -323,6 +273,91 @@ impl Trace {
     }
 }
 
+/// [`clean_text`] 의 결과: LLM 단계 기록과, 제공자가 결과를 냈으면 입력과 결과의 말투 비교.
+pub(crate) struct Cleaned {
+    pub llm: LlmTrace,
+    pub tone: Option<ToneComparison>,
+}
+
+/// 치환 후 텍스트 `input` 을 정리한다. 요청은 `cleaner` 가 만들고 체인의 칸마다 출력 검사(D-12)를 거친다 —
+/// 검사를 건너뛰는 경로는 없다(규칙 9). 발화 예산은 `released_at` 부터 잰다. 받아쓰기([`Trace::run_llm`])와
+/// 플레이그라운드 다시 돌리기가 이 함수 하나를 쓴다 — 다시 돌리기가 앱과 다른 검사를 하면 실험 결과가 앱과 달라진다.
+/// `log_id` 는 로그에 남길 ID(발화 ID 등)뿐이다.
+pub(crate) async fn clean_text(
+    chain: &LlmChain,
+    cleaner: &Cleaner,
+    input: &Sensitive<String>,
+    released_at: Instant,
+    cancel: &CancelToken,
+    log_id: &str,
+) -> Cleaned {
+    let req = cleaner.request(input);
+    let started = Instant::now();
+    // 칸마다 (제공자, 원본 응답, 검사 결과). 체인은 결과를 낸 칸에서 멈추므로 그 칸이 마지막이다.
+    let checks: Mutex<Vec<(String, Sensitive<String>, Checked)>> = Mutex::new(Vec::new());
+    let outcome = chain
+        .run_guarded(
+            &req,
+            input.clone(),
+            released_at,
+            cancel,
+            |provider, result| {
+                let checked = cleaner.check(input, &result.text);
+                let verdict = if checked.report.passed {
+                    Ok(())
+                } else {
+                    // 사유는 항목 이름·수치뿐이다. 걸린 응답 내용은 로그에 남기지 않는다(D-24).
+                    let detail = checked.detail();
+                    tracing::debug!(utterance = log_id, provider, %detail, "llm output rejected");
+                    Err(detail)
+                };
+                lock(&checks).push((provider.to_owned(), result.text.clone(), checked));
+                verdict
+            },
+        )
+        .await;
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let mut checks = checks.into_inner().unwrap_or_else(|p| p.into_inner());
+
+    let mut output = outcome.output;
+    let mut tone_comparison = None;
+    let raw_output = match &mut output {
+        LlmOutput::Provider { provider, result } => {
+            let (checked_provider, raw, checked) = checks
+                .last()
+                .cloned()
+                .expect("a provider result always passed the output check");
+            debug_assert_eq!(&checked_provider, provider);
+            result.text = checked.text;
+            tone_comparison = Some(tone::compare(input.expose(), result.text.expose()));
+            Some(raw)
+        }
+        LlmOutput::Raw { .. } | LlmOutput::Cancelled => {
+            checks.last().map(|(_, raw, _)| raw.clone())
+        }
+    };
+    let params = sent_params(chain, &outcome.attempts, &req);
+    let guard = checks
+        .drain(..)
+        .map(|(provider, _, checked)| GuardRecord {
+            provider,
+            report: checked.report,
+        })
+        .collect();
+    Cleaned {
+        llm: LlmTrace {
+            output,
+            attempts: outcome.attempts,
+            params,
+            elapsed_ms,
+            prompt: cleaner.prompt_arc(),
+            raw_output,
+            guard,
+        },
+        tone: tone_comparison,
+    }
+}
+
 // 내용이 든 JSON 은 `SensitiveText` 열에만 넣는다. `expose()` 는 저장소 쓰기 경로라 허용된다(logging.md).
 
 fn sensitive(text: &Sensitive<String>) -> SensitiveText {
@@ -402,7 +437,7 @@ fn sent_params(
 }
 
 /// `[{provider, params}]`. 내용이 없는 값만 들어가므로 일반 `String` 열이다.
-fn params_json(params: &[SentParams]) -> Value {
+pub(crate) fn params_json(params: &[SentParams]) -> Value {
     Value::Array(
         params
             .iter()
@@ -451,7 +486,7 @@ fn chunk_attempts_value(attempts: &[crate::transcriber::ChunkAttempt]) -> Value 
     )
 }
 
-fn attempts_value(attempts: &[Attempt]) -> Value {
+pub(crate) fn attempts_value(attempts: &[Attempt]) -> Value {
     Value::Array(attempts.iter().map(attempt_value).collect())
 }
 
@@ -471,15 +506,21 @@ fn attempt_value(a: &Attempt) -> Value {
 
 /// 검사 보고서는 수치뿐이지만 열이 `SensitiveText` 라 같은 길로 넣는다.
 fn guard_json(records: &[GuardRecord]) -> SensitiveText {
-    let records: Vec<Value> = records
-        .iter()
-        .map(|r| {
-            let mut v = serde_json::to_value(&r.report).unwrap_or(Value::Null);
-            v["provider"] = Value::from(r.provider.as_str());
-            v
-        })
-        .collect();
-    sensitive_json(Value::Array(records))
+    sensitive_json(guard_value(records))
+}
+
+/// `guard_json` 의 값: 응답마다 검사 보고서에 제공자 ID 를 더한 것.
+pub(crate) fn guard_value(records: &[GuardRecord]) -> Value {
+    Value::Array(
+        records
+            .iter()
+            .map(|r| {
+                let mut v = serde_json::to_value(&r.report).unwrap_or(Value::Null);
+                v["provider"] = Value::from(r.provider.as_str());
+                v
+            })
+            .collect(),
+    )
 }
 
 fn attempts_json(attempts: &[Attempt]) -> SensitiveText {

@@ -3,13 +3,14 @@
 //! 오디오·STT·LLM 은 이 크레이트의 trait([`AudioSource`], [`SttProvider`], [`LlmProvider`])으로만
 //! 쓴다(규칙 1). 받아쓴 내용은 [`Sensitive`] 로 다룬다(규칙 3).
 //!
-//! 후속 작업이 들어올 자리: 플레이그라운드 서비스 `playground`(D-17), 통계 `stats`(D-18).
+//! 플레이그라운드 서비스는 [`playground`](D-17)다. 후속 작업이 들어올 자리: 통계 `stats`(D-18).
 
 mod audio;
 mod cancel;
 mod chain;
 mod cleaner;
 mod llm;
+pub mod playground;
 mod profile;
 mod provider;
 mod replace;

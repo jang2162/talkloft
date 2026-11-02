@@ -369,6 +369,8 @@ flowchart LR
 | `talkloft diagnostics export` | 설정 DB → `system.txt`의 STT 줄과 zip의 설정 사본 | 설정 사본 대신 「없음」 |
 | `talkloft models download` | `models.mirrors` | 대체 주소 없음 |
 | `talkloft traces` | 읽지 않는다(기록 DB만) | - |
+| `talkloft prompt show [--profile id] [--layers] [--data-dir <폴더>] [--json]` | 설정 DB(읽기 전용) | 오류 |
+| `talkloft replay`·`compare [--data-dir <폴더>]` | 설정 DB와 기록 DB(둘 다 읽기 전용)에 변형을 얹는다. 둘 다 쓰지 않고 결과는 `playground/runs/`에 남긴다([플레이그라운드](playground.md) 「CLI」) | 오류(다른 설정으로 돌면 앱과 다른 결과가 된다) |
 | `talkloft settings export --output <폴더> [--only <몫,...>] [--db <파일>] [--json]` | 설정 DB(`--db`면 그 파일) | 오류 |
 | `talkloft settings schema --output <폴더> [--json]` | 읽지 않는다(스키마는 설정 타입에서 만든다. `--data-dir`도 보지 않는다). 몫 파일 자리마다 `<몫>.schema.json`을 쓰고, 같은 이름 파일이 하나라도 있으면 `settings export`처럼 아무것도 쓰지 않는다 | 그대로 돈다 |
 | `talkloft settings import <경로...> [--merge] [--yes] [--json]` | 설정 DB에 쓴다. `--yes` 없이는 미리보기만 보이고 쓰지 않는다 | 오류(설정 DB는 앱이 만든다) |

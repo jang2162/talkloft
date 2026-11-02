@@ -315,7 +315,7 @@ pub struct SttProviderConfig {
     /// `openai_compatible` 전용. 없으면 `Authorization`을 싣지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<SecretRef>,
-    /// `openai_compatible` 전용. 사전 용어를 `prompt`에 싣는가. 생략하면 참([`Self::sends_vocabulary`]).
+    /// `openai_compatible` 전용. 사전 용어를 `prompt`에 싣는가. 생략하면 거짓([`Self::sends_vocabulary`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vocabulary: Option<bool>,
 }
@@ -351,9 +351,10 @@ impl SttProviderConfig {
         self.device.unwrap_or_default()
     }
 
-    /// 원격 제공자가 사전 용어를 `prompt`에 싣는가. 생략하면 참(D-39, D-55).
+    /// 원격 제공자가 사전 용어를 `prompt`에 싣는가. 생략하면 거짓(D-55): Whisper 계열 서버에서 용어가 짧은 한국어
+    /// 발화를 영어로 깨뜨렸다(D-39와 같은 해). 용어를 받는 서버면 그 제공자에 `vocabulary: true`.
     pub fn sends_vocabulary(&self) -> bool {
-        self.vocabulary.unwrap_or(true)
+        self.vocabulary.unwrap_or(false)
     }
 }
 

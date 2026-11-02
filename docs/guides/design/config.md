@@ -75,7 +75,7 @@ stt:
     #   model: whisper-large-v3-turbo     # 서버의 모델 이름
     #   api_key: keychain:remote-stt      # 선택
     #   timeout_ms: 10000                 # 선택. 생략하면 10초
-    #   vocabulary: true                  # 선택. 사전 용어를 prompt 에 싣는다. 생략하면 true
+    #   vocabulary: true                  # 선택. 사전 용어를 prompt 에 싣는다. 생략하면 false (D-55)
 
 logging:                   # 로그 (D-24)
   level: info
@@ -136,7 +136,7 @@ stats:                     # 통계 대시보드 (D-18)
 
 - 제공자 `type`: STT는 `transcribe_cpp`(이 기기 모델)와 `openai_compatible`(원격 전사 서버, D-55), LLM은 `openai_compatible`과 `anthropic`이다. Gemini와 OpenRouter는 `openai_compatible`로 쓴다.
 - `transcribe_cpp` STT 제공자는 `model`(카탈로그 ID)과 `model_path` 중 정확히 하나를 쓴다. `base_url`·`api_key`·`vocabulary`를 쓰면 오류다.
-- `openai_compatible` STT 제공자는 `base_url`(버전 경로까지, `http(s)`)과 `model`(서버의 모델 이름, 카탈로그와 맞추지 않는다)이 필수다. `api_key`(참조), `timeout_ms`, `vocabulary`(불리언, 생략하면 참)는 선택이다. `model_path`·`quant`·`device`를 쓰면 오류다. 요청 모양은 [제공자 인터페이스](providers.md) 「원격 STT 제공자」.
+- `openai_compatible` STT 제공자는 `base_url`(버전 경로까지, `http(s)`)과 `model`(서버의 모델 이름, 카탈로그와 맞추지 않는다)이 필수다. `api_key`(참조), `timeout_ms`, `vocabulary`(불리언, 사전 용어를 `prompt`에 싣는가, 생략하면 거짓, [D-55](../../adr/d-55-remote-stt-and-stt-chain.md))는 선택이다. Whisper 계열 서버는 용어를 실으면 짧은 한국어 발화가 영어로 깨지므로, 용어를 받는 서버에서만 `vocabulary: true`로 켠다. `model_path`·`quant`·`device`를 쓰면 오류다. 요청 모양은 [제공자 인터페이스](providers.md) 「원격 STT 제공자」.
 - `stt.default`와 프로필 `stt.provider`는 `transcribe_cpp` 제공자여야 한다. `stt.remote`는 `openai_compatible` STT 제공자여야 한다. 기기나 어느 프로필(꺼진 프로필 포함)의 `stt.mode`가 `remote_first`·`remote_only`인데 `stt.remote`가 없으면 오류다. 원격을 쓰는 방식이 하나도 없으면 `stt.remote`는 남아 있어도 쓰지 않는다. 원격 경로 이름(`<stt.remote>><이 기기 모델 ID>`)이 어떤 STT 제공자 ID와 글자까지 같으면 오류다(경로 이름으로 체인을 고르기 때문이다). 방식별 체인과 경로 이름은 [제공자 인터페이스](providers.md) 「STT 방식과 체인」. `model`과 `quant`는 대소문자를 가리지 않고 카탈로그와 맞춘다(`qwen3-asr-1.7b` = `Qwen3-ASR-1.7B`, `q8_0` = `Q8_0`).
 - `model_path`는 절대 경로로 저장한다. 가져올 때 맨 앞의 `~`(`~`, `~/…`)는 홈 폴더로 펼쳐 저장하고, 상대 경로는 검증 오류라 가져오기를 거부한다. 설정 화면에서 고른 파일은 늘 절대 경로다.
 - STT 제공자의 `timeout_ms`는 선택이고 1 이상이다. 조각 하나를 전사하는 시간 제한이고, 넘기면 그 칸은 `Timeout`이다([제공자 인터페이스](providers.md) 「체인과 폴백」). 생략하면 종류별 runtime 기본값이다: `openai_compatible`은 10초(D-55, 판단값. 원격이 멈췄을 때 첫 폴백을 오래 기다리지 않게), `transcribe_cpp`는 60초(`talkloft-runtime` `DEFAULT_STT_TIMEOUT`)다. 아래는 `transcribe_cpp`의 60초 근거다. 조각은 `vad.max_chunk_ms`(기본 12초)를 넘지 않고, 첫 조각 호출 안에 모델 올리기와 GPU 실패 뒤 CPU 재시도가 들어갈 수 있어, 12초 조각을 실시간의 5배 느리기까지 기다리는 값이다. 로컬 엔진에서 시간 제한은 워커를 끝내고 다시 올리게 하므로(D-30) 짧게 잡으면 비싸다. 값은 [D-44](../../adr/d-44-stt-default-qwen3-asr.md)(기본 Qwen3-ASR-1.7B)의 지연 측정으로 다시 정한다(D-44 「확인할 것」). STT에는 발화 예산(`budget_ms`)이 없다. 평가 도구(`talkloft eval`)는 STT 시간 제한을 두지 않는다(느린 조각의 시간을 재야 한다).
@@ -428,7 +428,7 @@ flowchart LR
 
 ## 설정 화면: 음성 인식(STT) 방식
 
-[D-55](../../adr/d-55-remote-stt-and-stt-chain.md). 무음 트랙 원격 연결([D-53](../../adr/d-53-two-track-roadmap.md))에서 더한다. 체인 편집기가 아니라 방식 셋 중 하나를 고르는 칸이다(D-48과 같은 까닭). 칸마다 쓰기 경로로 저장하는 것은 위 절들과 같다.
+[D-55](../../adr/d-55-remote-stt-and-stt-chain.md). 체인 편집기가 아니라 방식 셋 중 하나를 고르는 칸이다(D-48과 같은 까닭). 칸마다 쓰기 경로로 저장하는 것은 위 절들과 같다.
 
 | 칸 | 하는 일 | 쓰는 키 |
 | --- | --- | --- |
@@ -443,11 +443,12 @@ flowchart LR
 - 주소는 저장하기 전에 LLM 주소와 같은 검사(`http(s)`, 호스트 있음)를 한다.
 - 「키 사용」을 끄면 `api_key` 참조만 지운다. 보안 저장소의 키는 API 키 절에서 지운다(다른 제공자가 같은 이름을 참조할 수 있다).
 - 연결 확인은 누를 때만 보낸다(규칙 11). 저장된 주소·모델·언어·키로 1초짜리 무음(16 kHz 0 샘플) WAV를 `POST {base_url}/audio/transcriptions`에 한 번 보낸다. `prompt`는 싣지 않는다(받아쓴 내용·사전 용어가 나가지 않는다). 시간 제한은 20초(모델을 늦게 올리는 서버를 기다린다, 판단값)다. 응답 텍스트는 보이지 않고 버린다. 결과는 「연결됨(걸린 시간)」, 「인증 실패(401·403)」, 「경로가 없음(404, 주소에 `/v1`까지 적었는지)」, 「서버 오류(상태 코드)」, 「연결 실패」, 「시간 초과」, 「응답 모양이 다름」, 「키가 없음」으로 나눈다. 로그에는 분류와 상태 코드만 남긴다.
-- 방식이 원격을 쓰면 칸 아래에 전송 표시를 둔다: 주소가 루프백이 아니면 「말한 오디오와 사전 용어·앞 문장이 <호스트>로 전송된다」, 루프백이면 「이 기기의 서버로 보낸다」. 원격 제공자의 `vocabulary: false`면 「사전 용어」를 빼고 보인다.
+- 방식이 원격을 쓰면 칸 아래에 전송 표시를 둔다: 주소가 루프백이 아니면 「말한 오디오와 사전 용어·앞 문장이 <호스트>로 전송된다」, 루프백이면 「이 기기의 서버로 보낸다」. 원격 제공자가 용어를 싣지 않으면(`vocabulary` 생략 또는 `false`) 「사전 용어」를 빼고 보인다.
 - 방식이 원격을 쓰지 않으면 원격 칸은 흐리게 두고 값은 남는다(D-48과 같다).
 - 「원격 먼저」이고 이 기기 모델(`stt.default`)을 받지 않았으면 「원격이 실패하면 받아쓰지 못한다」와 받기 단추를 보인다. 「원격만」이면 위 「1단계 설정 화면」의 STT 모델 칸 옆에 「원격만 쓰는 동안은 쓰지 않는다」를 보인다.
 - 이 칸은 기본 방식이다. 자기 방식을 가진 프로필(`profiles.*.stt.mode`)은 따르지 않고, 칸 아래에 그 프로필 이름과 방식을 보인다(D-48의 자기 체인 프로필 목록과 같다). 프로필의 방식은 아래 「프로필」의 방식 칸에서 고친다.
 - 화면에 없는 필드(`timeout_ms`, `vocabulary`, 다른 원격 제공자)는 가져오기로 고친다.
+- 원격 서버 쪽 설정은 화면이 바꾸지 못한다. whisper.cpp `whisper-server`(1.9.5에서 확인)는 요청의 `language` 칸을 따르지 않고 서버를 띄울 때의 `-l`(기본 `en`)을 쓴다. 한국어로 받아쓰려면 `-l ko`로 띄운다. `prompt` 칸은 따른다.
 
 ## 설정 화면: 프로필
 

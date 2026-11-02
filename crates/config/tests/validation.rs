@@ -924,6 +924,18 @@ fn remote_stt_provider_and_modes_load() {
     assert!(set.stt_remote_in_use());
 }
 
+/// 원격 STT 는 `vocabulary` 를 생략하면 용어를 싣지 않는다(D-55). 켜려면 `vocabulary: true`.
+#[test]
+fn remote_stt_vocabulary_is_off_unless_turned_on() {
+    let omitted = load(&sources(&stt_with_remote("", REMOTE_FIELDS), MINIMAL))
+        .expect("읽힌다")
+        .value;
+    assert!(!omitted.config.stt.providers["remote"].sends_vocabulary());
+    let on = stt_with_remote("", &format!("{REMOTE_FIELDS}      vocabulary: true\n"));
+    let on = load(&sources(&on, MINIMAL)).expect("읽힌다").value;
+    assert!(on.config.stt.providers["remote"].sends_vocabulary());
+}
+
 #[test]
 fn stt_mode_defaults_to_local_and_remote_is_unused() {
     let set = load(&sources(MINIMAL, MINIMAL)).expect("읽힌다").value;

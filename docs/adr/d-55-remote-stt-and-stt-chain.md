@@ -1,6 +1,6 @@
 # D-55 원격 STT 제공자, STT 방식(체인), 원격 LLM 주소
 
-- 상태: 확정 (2026-11-02). 사용자 결정 셋: 설정 화면에 STT 방식 칸과 원격 서버 칸·연결 확인을 둔다(체인 편집기는 만들지 않는다), STT 체인 맨 앞이 원격이면 이 기기 모델은 원격이 실패해 그 칸에 처음 올 때 올린다, STT 방식은 프로필마다 고를 수 있다(기기 전체 기본 + 프로필이 덮어씀, 설정 화면의 방식 칸은 기본, 프로필 편집 화면에 방식 칸). 검증 서버는 이 맥의 whisper.cpp `whisper-server`(모델은 저장소 밖 `~/talkloft-remote-stt`)도 사용자 결정이다. 설정 모양·경로 이름·폴백 규칙·요청 모양·`prompt` 조립·시간 제한·평가·원격 LLM 표시는 워커 판단(코디네이터 판정 전). [D-08](d-08-provider-interface.md)을 보완하고 [제공자 인터페이스](../guides/design/providers.md)의 「STT는 프로필마다 제공자 하나, 체인은 2단계」를 대체한다. [D-22](d-22-models.md)(앱 시작 때 기본 모델을 올림), [D-28](d-28-profiles-dictionary-stt-timeout.md)(STT 시간 제한의 기본값), [D-39](d-39-whisper-no-stt-vocabulary.md)(원격 STT에 싣는 용어와 기록), [D-48](d-48-llm-settings-screen.md)(정리 방식 칸의 자체 서버 주소 표시)을 보완한다. [D-53](d-53-two-track-roadmap.md) 무음 순서 3이다.
+- 상태: 확정 (2026-11-02). 사용자 결정 셋: 설정 화면에 STT 방식 칸과 원격 서버 칸·연결 확인을 둔다(체인 편집기는 만들지 않는다), STT 체인 맨 앞이 원격이면 이 기기 모델은 원격이 실패해 그 칸에 처음 올 때 올린다, STT 방식은 프로필마다 고를 수 있다(기기 전체 기본 + 프로필이 덮어씀, 설정 화면의 방식 칸은 기본, 프로필 편집 화면에 방식 칸). 검증 서버는 이 맥의 whisper.cpp `whisper-server`(모델은 저장소 밖 `~/talkloft-remote-stt`)도 사용자 결정이다. 설정 모양·경로 이름·폴백 규칙·요청 모양·`prompt` 조립·시간 제한·평가·원격 LLM 표시는 워커 판단(코디네이터 판정 전). 원격 `vocabulary` 기본값(거짓)은 코디네이터 판단(평가 근거, 2026-11-02). [D-08](d-08-provider-interface.md)을 보완하고 [제공자 인터페이스](../guides/design/providers.md)의 「STT는 프로필마다 제공자 하나, 체인은 2단계」를 대체한다. [D-22](d-22-models.md)(앱 시작 때 기본 모델을 올림), [D-28](d-28-profiles-dictionary-stt-timeout.md)(STT 시간 제한의 기본값), [D-39](d-39-whisper-no-stt-vocabulary.md)(원격 STT에 싣는 용어와 기록), [D-48](d-48-llm-settings-screen.md)(정리 방식 칸의 자체 서버 주소 표시)을 보완한다. [D-53](d-53-two-track-roadmap.md) 무음 순서 3이다.
 - 설계: [docs/guides/design/providers.md](../guides/design/providers.md) 「원격 STT 제공자」·「체인과 폴백」, [docs/guides/design/config.md](../guides/design/config.md) 「config.yaml」·「설정 화면: 음성 인식(STT) 방식」·「설정 화면: 정리 방식(LLM)」, [docs/guides/design/models.md](../guides/design/models.md) 「올리기와 준비 운전」, [docs/guides/design/evaluation.md](../guides/design/evaluation.md) 「채점 도구」
 
 ## 결정
@@ -8,10 +8,10 @@
 ### 원격 STT 제공자
 
 - STT 제공자 종류에 `openai_compatible`을 더한다. 구현은 `OpenAiCompatibleStt`(`talkloft-llm` 크레이트, HTTP 클라이언트와 오류 분류를 LLM 제공자와 같이 쓴다)이고, OpenAI 전사 API 형식(`POST {base_url}/audio/transcriptions`, multipart)을 쓰는 서버에 붙는다: OpenAI, whisper.cpp `whisper-server`, faster-whisper 기반 서버 등.
-- 설정은 `stt.providers.<id>`의 `type: openai_compatible`, `base_url`(필수, 버전 경로까지), `model`(필수, 서버의 모델 이름), `api_key`(선택, `keychain:`·`env:` 참조만), `timeout_ms`(선택, 생략하면 10초), `vocabulary`(선택, 사전 용어를 `prompt`에 싣는가, 생략하면 참)다. `model_path`·`quant`·`device`는 이 종류에 쓰면 오류다.
+- 설정은 `stt.providers.<id>`의 `type: openai_compatible`, `base_url`(필수, 버전 경로까지), `model`(필수, 서버의 모델 이름), `api_key`(선택, `keychain:`·`env:` 참조만), `timeout_ms`(선택, 생략하면 10초), `vocabulary`(선택, 사전 용어를 `prompt`에 싣는가, 생략하면 거짓. 켜려면 그 제공자에 `vocabulary: true`)다. `model_path`·`quant`·`device`는 이 종류에 쓰면 오류다.
 - 요청: 조각 PCM(16 kHz 모노 f32)을 메모리에서 16비트 PCM WAV로 인코딩해 `file`로 싣고, `model`, `language`(설정에 있을 때), `prompt`(비지 않았을 때), `response_format: json`을 보낸다. 디스크에 쓰지 않는다(규칙 4). 응답은 `text` 문자열이 있는 JSON 객체여야 하고, 빈 `text`는 무음 조각이다.
 - 오류 분류·리다이렉트 금지·오류 본문을 읽지 않음·성공 본문 1 MiB 상한·루프백은 프록시 없이·키 헤더(`Authorization: Bearer`)는 `OpenAiCompatibleLlm`과 같다. 키 참조가 있는데 키를 얻지 못했으면 보내지 않고 `Auth`다. 연결 시간 제한 3초를 둔다(넘으면 `Unavailable`, `connect failed`).
-- 능력: `vocabulary`는 설정의 `vocabulary`, `context_prompt`는 참, `audio_leaves_device`는 `base_url`이 루프백이 아니면 참이다.
+- 능력: `vocabulary`는 설정의 `vocabulary`(생략하면 거짓), `context_prompt`는 참, `audio_leaves_device`는 `base_url`이 루프백이 아니면 참이다.
 
 ### `prompt` 하나에 용어와 문맥을 싣는 방법
 
@@ -64,7 +64,7 @@
 ### 평가
 
 - `talkloft eval`은 `--stt <id>`면 그 제공자 하나(원격 ID도 된다), 없으면 앱과 같은 방식으로 체인을 만든다(원격을 쓰면 이 기기 모델은 처음 필요할 때 올린다). 평가는 지금처럼 STT 시간 제한을 두지 않는다.
-- STT 캐시 키의 모델 칸은 체인 첫 칸의 것이다. 원격이면 `model`=서버 모델 이름, `fingerprint`=`openai_compatible:<base_url, userinfo·쿼리 제거>`, `engine`=`openai_compatible prompt-v1`(`prompt` 조립 판)이다. 캐시에는 모든 조각을 첫 칸이 처리하고 실패한 시도가 없는 전사만 넣는다. 키 모양이 바뀌지 않아 캐시 형식 판은 그대로다.
+- STT 캐시 키의 모델 칸은 체인 첫 칸의 것이다. 원격이면 `model`=서버 모델 이름, `fingerprint`=`openai_compatible:<base_url, userinfo·쿼리 제거>`, `engine`=`openai_compatible prompt-v1`(`prompt` 조립 판)이고, 용어를 싣지 않는 제공자(`vocabulary` 생략·`false`)면 뒤에 ` no-vocab`을 붙인다. 키의 용어 목록 칸은 설정의 사전 용어라 제공자의 `vocabulary`를 모르므로, 엔진 칸이 가르지 않으면 용어 실음·뺌 두 조건이 같은 키로 서로의 전사를 읽는다. 캐시에는 모든 조각을 첫 칸이 처리하고 실패한 시도가 없는 전사만 넣는다. 키 모양이 바뀌지 않아 캐시 형식 판은 그대로다.
 
 ### 2단계에 남기는 것
 
@@ -85,7 +85,15 @@
 - 원격 시간 제한 10초: 조각은 12초를 넘지 않고(D-13), GPU 서버는 실시간보다 훨씬 빠르다. 60초면 서버가 멈췄을 때 첫 폴백까지 1분을 기다린다. 판단값이고 실제 사용 트레이스로 다시 잰다. 연결 3초: Tailscale 상대가 꺼져 있으면 연결이 응답 없이 걸려, 시간 제한 전체를 기다리지 않고 바로 폴백하게 한다.
 - `prompt` 길이: OpenAI 문서와 Whisper 계열 서버(faster-whisper는 `max_length // 2 - 1` 토큰)는 `prompt`의 뒤쪽 224토큰 남짓만 쓰고 앞을 버린다. 토크나이저를 모르므로 글자 수로 미리 잘라 서버의 자르기가 걸리지 않게 하고, 그래도 걸리면 앞(용어)이 먼저 빠지도록 문맥을 뒤에 둔다. Whisper의 `prompt`는 「앞 텍스트」 자리라 소리 바로 앞에 앞 조각의 끝이 오는 것이 자연스럽다. 100·120자는 판단값이다.
 - 머리말을 붙이지 않는 까닭: D-39에서 transcribe.cpp가 붙인 ` Glossary:`를 Whisper가 그대로 받아썼다.
-- 용어를 기본으로 싣는 까닭: D-39가 원격 제공자에는 넘긴다고 정했다. 원격 서버는 Whisper 계열이 많고 D-39는 Whisper에 용어를 넘길 때 해를 쟀으므로, 제공자마다 `vocabulary: false`로 끌 수 있게 하고 2부의 실제 서버 평가로 다시 잰다(「확인할 것」).
+- 용어를 기본으로 싣지 않는 까닭: 실제 서버(whisper.cpp `whisper-server` 1.9.5, `whisper-large-v3-turbo`, 루프백)로 dev 40발화를 조건마다 fast 3회, `--no-cache`로 쟀다(사전 용어 5개, LLM 끔, 요약 `eval/reports/d55-fast-remote-vocab-on.md`·`d55-fast-remote-vocab-off.md`·`d55-fast-local-whisper.md`, 판단 기록 [2026-11-02 원격 연결](../superpowers/reports/2026-11-02-remote-connection.md) 「실제 원격 서버 평가」).
+
+    | 조건 | STT CER | 영어 용어 정확도(STT) | `short` STT CER | `self_correction` STT CER | `messenger` STT CER |
+    | --- | --- | --- | --- | --- | --- |
+    | 원격, 용어 실음(`vocabulary: true`) | 23.0% | 27.3% | 75.0% | 26.0% | 11.4% |
+    | 원격, 용어 뺌 | 21.3% | 20.5% | 25.0% | 2.0% | 0.0% |
+    | 이 기기 Whisper(기준선) | 21.2% | 22.7% | | | |
+
+    용어를 실으면 STT 용어 정확도는 오르지만(+6.8%p, 17개 중), 용어가 없는 한국어 발화가 3회 모두 같은 영어로 깨졌다(`fix-002` STT CER 0 → 1.23, `msg-002` 0 → 0.55, `short-002` 최종 CER 75.0% → 225.0%). 나아진 범주는 `ai_coding_question`(49.1% → 43.6%)·`term_heavy`(44.3% → 35.2%)뿐이다. D-39가 이 기기 Whisper에서 본 해(짧은 한국어 발화가 다른 언어로 깨짐)와 같은 모양이고, 용어 철자는 STT 뒤의 사전 치환이 맡는다(D-39 「근거」). 원격 서버는 Whisper 계열이 많으므로 생략 값을 거짓으로 두고, 용어를 받는 원격 모델(예: Qwen3-ASR 서버)이면 그 제공자에서 `vocabulary: true`로 켠다. 한계: 서버 하나, dev 40발화, 사전 용어 5개(100자 상한에 닿는 사전은 재지 않았다).
 - 연결 확인을 무음 전사로 하는 까닭: `GET /models`는 whisper.cpp 서버에 없다. 전사 요청 하나는 주소·경로·키·모델 이름을 한 번에 확인하고, 모델을 늦게 올리는 서버는 그 요청으로 미리 올린다. 내용이 없어 사용자가 시킨 일 밖의 데이터가 나가지 않는다.
 - 원격 LLM: 코드로 확인했다 — `crates/llm`의 `http::base_url`(주소 검증), `http::client`(루프백만 프록시 끔), `OpenAiCompatibleLlm`의 `text_leaves_device`, runtime `Assembly::warm_up_target`. 화면의 메모리 경고는 기기 사양만 보고 주소를 보지 않아, 원격 서버를 쓰는 사용자에게 틀린 경고가 나간다.
 - 평가 캐시에 폴백이 섞인 전사를 넣지 않는 까닭: 원격 실패는 망 상태라 재현되지 않는다. 넣으면 한 번의 끊김이 그 뒤 실행에 계속 적중한다.
@@ -118,7 +126,7 @@
 
 ## 확인할 것
 
-- 2부: 실제 OpenAI 호환 전사 서버(whisper.cpp `whisper-server`)로 평가 세트를 돌려, 용어를 싣는 것(`vocabulary: true`)과 싣지 않는 것을 D-39와 같은 방법으로 비교한다(용어 끼어듦, 한국어 발화 깨짐, 실행마다 바뀜, STT 용어 정확도). 해가 보이면 `vocabulary` 기본값을 새 결정으로 바꾼다.
+- 결과(2026-11-02): whisper.cpp `whisper-server`로 용어 실음·뺌을 D-39와 같은 방법으로 비교했다. 용어를 실으면 용어가 없는 짧은 한국어 발화가 결정적으로 영어로 깨져 생략 값을 거짓으로 정했다(「근거」). 용어를 받는 원격 모델이 생기면 그 서버로 다시 잰다.
 - 2부: 같은 서버로 `prompt` 길이(100·120자)에서 서버가 자른다는 경고가 나는지 서버 로그로 본다.
 - (음성 트랙, 실제 앱) 원격 먼저 방식으로 받아쓰다 원격 서버를 끄면 첫 조각이 이 기기 모델로 입력되는지, 알약·트레이 상태, `talkloft traces show`의 조각별 제공자.
 - 실제 사용 트레이스에서 원격 칸의 `Timeout` 빈도로 10초를 다시 잰다.

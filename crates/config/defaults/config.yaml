@@ -48,7 +48,7 @@ stt:
     #   model: whisper-large-v3-turbo     # 서버의 모델 이름
     #   api_key: keychain:remote-stt      # 선택
     #   timeout_ms: 10000                 # 선택. 생략하면 10초
-    #   vocabulary: true                  # 선택. 사전 용어를 prompt 에 싣는다. 생략하면 true
+    #   vocabulary: true                  # 선택. 사전 용어를 prompt 에 싣는다. 생략하면 false (D-55)
 
 logging:                   # 로그 (D-24)
   level: info

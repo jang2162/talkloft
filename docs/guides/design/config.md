@@ -358,7 +358,10 @@ flowchart LR
 
 ### 에이전트 제안 (D-17)
 
-에이전트의 `propose → 확인 → apply`([플레이그라운드](playground.md) 「안전장치」)에서 `apply`는 이 쓰기 경로로 쓰고 변경 기록을 남긴다. `talkloft prompt rollback`은 그 기록을 되돌린다.
+에이전트의 `propose → 확인 → apply`([플레이그라운드](playground.md) 「안전장치」)에서 `apply`는 이 쓰기 경로로 쓰고 변경 기록(출처 `agent_apply`)을 남긴다. `talkloft prompt rollback`은 그 기록을 되돌린다(`settings undo`와 같은 되돌리기, 대상은 `agent_apply` 기록뿐).
+
+- 바꿀 것은 쓰기 잠금을 잡고 다시 읽은 저장된 값으로 만든다(runtime `settings::write_agent_apply`). 제안이 바꾸는 몫들의 저장된 값이 제안 때와 다르면(해시) 아무것도 쓰지 않고 거부한다 — 미리보기가 보지 않은 값 위에 얹지 않기 위해서다. 같으면 그 값에 변경안을 다시 얹어 몫 전체를 바꾼다(`Change::ReplaceParts`). 다시 얹어 바뀌는 몫이 제안 때와 다르면 해시가 같아도 거부한다(제안 때 건너뛴 항목의 몫이 그사이 달라졌다). 변경 기록의 몫은 값이 바뀐 사용자 층 몫이고, `write_agent_apply`는 돌려준 몫이나 바꿀 것이 사용자 층 밖(`config`)이면 거부한다(변경안 문법과 겹 방어).
+- 변경안·제안·이력·팩의 규칙은 [플레이그라운드](playground.md) 「CLI」의 변경안 절에 있다.
 
 ## CLI가 설정을 읽는 자리
 
@@ -375,8 +378,12 @@ flowchart LR
 | `talkloft settings schema --output <폴더> [--json]` | 읽지 않는다(스키마는 설정 타입에서 만든다. `--data-dir`도 보지 않는다). 몫 파일 자리마다 `<몫>.schema.json`을 쓰고, 같은 이름 파일이 하나라도 있으면 `settings export`처럼 아무것도 쓰지 않는다 | 그대로 돈다 |
 | `talkloft settings import <경로...> [--merge] [--yes] [--json]` | 설정 DB에 쓴다. `--yes` 없이는 미리보기만 보이고 쓰지 않는다 | 오류(설정 DB는 앱이 만든다) |
 | `talkloft settings history [--json]` / `undo <기록 ID> [--yes]` | 변경 기록과 되돌리기. `undo`도 `--yes` 없이는 무엇이 바뀌는지만 보인다 | 오류 |
+| `talkloft prompt propose`·`import`, `examples add`, `dict add [--data-dir <폴더>]` | 설정 DB(읽기 전용)에 변경안을 얹어 검증하고 회귀 확인을 돌린다. 설정 DB에 쓰지 않고, 제안은 기록 DB의 `prompt_proposal`에 남긴다([플레이그라운드](playground.md) 「CLI」) | 오류 |
+| `talkloft prompt apply <제안 ID> [--force]` | 설정 DB에 쓴다(아래 「에이전트 제안」) | 오류 |
+| `talkloft prompt history` / `rollback <기록 ID> [--yes]` | 변경 기록(사용자 층 몫만)과 되돌리기. `rollback`은 `agent_apply` 기록만, `--yes` 없이는 미리보기 | 오류 |
+| `talkloft prompt export --output <파일>` | 설정 DB(읽기 전용)의 사용자 층을 프롬프트 팩 하나로 쓴다. 같은 이름 파일이 있으면 쓰지 않는다 | 오류 |
 
-- `--only`는 몫 이름(`config`·`profiles`·`dictionary`·`prompt_rules`·`prompt_styles`·`prompt_examples`)을 쉼표로 준다. `settings import`·`undo`는 이 기기 ID를 데이터 폴더의 `device_id` 파일에서 읽는다(없으면 오류). `settings import`·`undo`의 미리보기는 몫별 수와 「순서 바뀜」을 함께 보인다(`--json`이면 `preview[].reordered`와 목록마다 `reordered`).
+- `--only`는 몫 이름(`config`·`profiles`·`dictionary`·`prompt_rules`·`prompt_styles`·`prompt_examples`)을 쉼표로 준다. `settings import`·`undo`와 `prompt propose`·`apply`·`rollback --yes`는 이 기기 ID를 데이터 폴더의 `device_id` 파일에서 읽는다(없으면 오류). `settings import`·`undo`의 미리보기는 몫별 수와 「순서 바뀜」을 함께 보인다(`--json`이면 `preview[].reordered`와 목록마다 `reordered`).
 - 설정 DB를 읽지 못하면(「시작할 때 설정 DB를 읽지 못하면」의 사유) 로그 초기화는 기본값을 쓰고, `eval`·`diagnostics export`·`models download`는 「설정 DB가 없을 때」와 같게 하되 사유의 종류를 알린다. `settings import`·`undo`는 거부한다. `settings history`는 값을 해석하지 않으므로 내용 오류인 설정 DB에서도 보인다.
 - `talkloft settings export`는 스키마 판이 같으면 검증에 실패한 설정 DB도 저장된 값 그대로 내보낸다(복구용. 경고와 오류 키 경로를 함께 보인다). `--db <파일>`로 초기화가 옮겨 둔 `settings.db.unreadable-*`에서도 내보낼 수 있다.
 - 설정 DB의 위치는 데이터 폴더를 따른다. 데이터 폴더가 정해지지 않은 OS에서는 `--data-dir`로 준다. `diagnostics export`의 `--config-dir` 인자는 걷는다.

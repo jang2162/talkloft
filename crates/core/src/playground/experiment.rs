@@ -63,6 +63,8 @@ impl ReplayFrom {
 pub enum ExperimentKind {
     Replay,
     Compare,
+    /// `prompt propose` 의 회귀 확인(변경 전·후 두 변형).
+    Propose,
 }
 
 impl ExperimentKind {
@@ -70,6 +72,46 @@ impl ExperimentKind {
         match self {
             Self::Replay => "replay",
             Self::Compare => "compare",
+            Self::Propose => "propose",
+        }
+    }
+}
+
+/// 트레이스가 아닌 다시 돌리기 대상: 평가 세트 항목(playground.md 「안전장치」의 답변 함정 범주). 오디오가 없으므로
+/// `raw` 를 STT 원문으로 보고 그 변형의 사전 치환부터 돈다.
+#[derive(Clone, Debug)]
+pub struct Probe {
+    /// 평가 항목 ID(`code-001`). 내용이 아니라 로그에 실어도 된다.
+    pub id: String,
+    /// 항목의 프로필. 지금 설정에 없으면 프로필 없음 + `profile_missing`.
+    pub profile_id: Option<String>,
+    /// 말한 그대로(`verbatim`).
+    pub raw: Sensitive<String>,
+    /// 원하는 최종 결과(`expected`). 결과의 「원래」 자리에 보인다.
+    pub expected: Option<Sensitive<String>>,
+    /// 대소문자까지 나와야 하는 영어 용어.
+    pub terms: Vec<String>,
+}
+
+/// 다시 돌릴 대상 하나.
+enum Subject {
+    Trace(Box<Utterance>),
+    Probe(Probe),
+}
+
+impl Subject {
+    fn profile_id(&self) -> Option<&str> {
+        match self {
+            Self::Trace(u) => u.fields.profile_id.as_deref(),
+            Self::Probe(p) => p.profile_id.as_deref(),
+        }
+    }
+
+    /// 로그·결과에 싣는 ID.
+    fn label(&self) -> String {
+        match self {
+            Self::Trace(u) => u.id.to_string(),
+            Self::Probe(p) => format!("eval:{}", p.id),
         }
     }
 }
@@ -118,9 +160,21 @@ pub trait VariantChains: Send + Sync {
 }
 
 /// 실행 결과를 남길 자리(`playground/runs/`). 받아쓴 내용이 들어 있다.
+///
+/// 줄 단위로 남긴다: 첫 호출 전에 [`RunSink::open`] 으로 열어 머리 줄을 쓰고, 결과가 나올 때마다 한 줄을 덧붙이고,
+/// 끝에 `{"type":"end",…}` 를 쓴다. 중간에 끊겨도(Ctrl-C) 이미 쓴 호출의 결과가 남고, 끝 줄이 없어 덜 끝난 실행인
+/// 것을 안다(리뷰 사소 4).
 pub trait RunSink: Send + Sync {
-    /// 실행 하나의 JSONL 전체. 남긴 자리(파일 경로 등)를 돌려준다.
-    fn save(&self, run_id: &str, kind: ExperimentKind, jsonl: &str) -> Result<String, String>;
+    /// 실행 하나의 기록을 연다. 열지 못하면 실행은 아무것도 부르지 않고 실패한다.
+    fn open(&self, run_id: &str, kind: ExperimentKind) -> Result<Box<dyn RunWriter>, String>;
+}
+
+/// 열린 실행 기록 하나.
+pub trait RunWriter: Send {
+    /// JSON 한 줄(줄바꿈 없이)을 덧붙인다. 못 쓰면 실행은 다음 호출 전에 멈춘다.
+    fn line(&mut self, line: &str) -> Result<(), String>;
+    /// 끝낸다. 남긴 자리(파일 경로 등)를 돌려준다.
+    fn finish(self: Box<Self>) -> Result<String, String>;
 }
 
 struct PreparedVariant {
@@ -138,7 +192,7 @@ enum Plan {
 }
 
 struct Job {
-    trace: usize,
+    subject: usize,
     variant: usize,
     profile_id: Option<String>,
     profile_missing: bool,
@@ -156,7 +210,7 @@ pub struct Experiment {
     from: ReplayFrom,
     created_at: UnixMillis,
     variants: Vec<PreparedVariant>,
-    traces: Vec<Utterance>,
+    subjects: Vec<Subject>,
     jobs: Vec<Job>,
     estimate: CallEstimate,
 }
@@ -193,18 +247,58 @@ pub fn plan_experiment(
         });
     }
     let traces = resolve(store, &request.traces)?;
+    Ok(plan(
+        request.kind,
+        request.from,
+        variants,
+        traces
+            .into_iter()
+            .map(|u| Subject::Trace(Box::new(u)))
+            .collect(),
+    ))
+}
 
+/// 이름과 이미 만든 설정으로 실험을 계획한다(`prompt propose` 의 변경 전·후). 트레이스는 `--from replace` 로, 평가
+/// 항목은 `raw` 에서 치환부터 돈다.
+pub(crate) fn plan_settings(
+    store: &ReadOnlyStore,
+    kind: ExperimentKind,
+    variants: Vec<(String, Arc<ConfigSet>)>,
+    traces: &TraceQuery,
+    probes: Vec<Probe>,
+) -> Result<Experiment, PlaygroundError> {
+    let variants = variants
+        .into_iter()
+        .map(|(name, settings)| PreparedVariant {
+            name,
+            variant: Variant::default(),
+            settings,
+        })
+        .collect();
+    let mut subjects: Vec<Subject> = resolve(store, traces)?
+        .into_iter()
+        .map(|u| Subject::Trace(Box::new(u)))
+        .collect();
+    subjects.extend(probes.into_iter().map(Subject::Probe));
+    Ok(plan(kind, ReplayFrom::Replace, variants, subjects))
+}
+
+fn plan(
+    kind: ExperimentKind,
+    from: ReplayFrom,
+    variants: Vec<PreparedVariant>,
+    subjects: Vec<Subject>,
+) -> Experiment {
     let replacers: Vec<Replacer> = variants
         .iter()
         .map(|v| Replacer::new(&v.settings.dictionary))
         .collect();
     let mut cleaners: HashMap<(usize, String), Cleaner> = HashMap::new();
-    let mut jobs = Vec::with_capacity(traces.len() * variants.len());
-    for (t, utterance) in traces.iter().enumerate() {
+    let mut jobs = Vec::with_capacity(subjects.len() * variants.len());
+    for (t, subject) in subjects.iter().enumerate() {
         for (v, prepared) in variants.iter().enumerate() {
             let set = &prepared.settings;
-            let (profile, profile_missing) =
-                trace_profile(set, utterance.fields.profile_id.as_deref());
+            let (profile, profile_missing) = trace_profile(set, subject.profile_id());
             let profile = prepared.variant.profile(profile);
             let cleaner = cleaners
                 .entry((v, profile.id.clone()))
@@ -218,19 +312,27 @@ pub fn plan_experiment(
                     )
                 })
                 .clone();
-            let f = &utterance.fields;
             // 앱은 전사가 이어지지 않으면(STT 실패·취소) 치환하지 않는다 — `replaced_text` 가 없다. `--from replace`
             // 도 그런 발화는 다시 돌리지 않는다.
-            let (input, dictionary_hits) = match request.from {
-                ReplayFrom::Llm => (f.replaced_text.clone().map(Sensitive::from), None),
-                ReplayFrom::Replace => match (&f.raw_text, &f.replaced_text) {
-                    (Some(raw), Some(_)) => {
-                        let replaced = replacers[v].apply(&Sensitive::from(raw.clone()));
-                        (Some(replaced.text), Some(replaced.hits.len()))
+            let (input, dictionary_hits) = match (subject, from) {
+                (Subject::Probe(probe), _) => {
+                    let replaced = replacers[v].apply(&probe.raw);
+                    (Some(replaced.text), Some(replaced.hits.len()))
+                }
+                (Subject::Trace(utterance), ReplayFrom::Llm) => (
+                    utterance.fields.replaced_text.clone().map(Sensitive::from),
+                    None,
+                ),
+                (Subject::Trace(utterance), ReplayFrom::Replace) => {
+                    match (&utterance.fields.raw_text, &utterance.fields.replaced_text) {
+                        (Some(raw), Some(_)) => {
+                            let replaced = replacers[v].apply(&Sensitive::from(raw.clone()));
+                            (Some(replaced.text), Some(replaced.hits.len()))
+                        }
+                        _ => (None, None),
                     }
-                    _ => (None, None),
-                },
-                ReplayFrom::Stt => unreachable!("rejected above"),
+                }
+                (Subject::Trace(_), ReplayFrom::Stt) => unreachable!("rejected when planning"),
             };
             let input = input.filter(|t| !t.expose().trim().is_empty());
             let plan = match &input {
@@ -246,7 +348,7 @@ pub fn plan_experiment(
                 .clone()
                 .unwrap_or_else(|| set.config.llm.chain.clone());
             jobs.push(Job {
-                trace: t,
+                subject: t,
                 variant: v,
                 profile_id: (!profile.id.is_empty()).then(|| profile.id.clone()),
                 profile_missing,
@@ -259,16 +361,16 @@ pub fn plan_experiment(
         }
     }
     let estimate = estimate(&jobs);
-    Ok(Experiment {
+    Experiment {
         id: ulid::Ulid::from_datetime(std::time::SystemTime::now()).to_string(),
-        kind: request.kind,
-        from: request.from,
+        kind,
+        from,
         created_at: UnixMillis::now(),
         variants,
-        traces,
+        subjects,
         jobs,
         estimate,
-    })
+    }
 }
 
 /// 트레이스의 프로필을 지금 설정에서 찾는다. 기록이 프로필 없음(`NULL`)이면 앱처럼 프로필 없음, 그 프로필이 지금
@@ -350,20 +452,58 @@ impl Experiment {
         }
         warnings.dedup();
 
+        let mut report = RunReport {
+            id: self.id,
+            kind: self.kind,
+            from: self.from,
+            created_at: self.created_at,
+            variants: self
+                .variants
+                .iter()
+                .map(|v| (v.name.clone(), v.variant.clone()))
+                .collect(),
+            trace_ids: self
+                .subjects
+                .iter()
+                .filter_map(|s| match s {
+                    Subject::Trace(u) => Some(u.id.to_string()),
+                    Subject::Probe(_) => None,
+                })
+                .collect(),
+            eval_items: self
+                .subjects
+                .iter()
+                .filter_map(|s| match s {
+                    Subject::Probe(p) => Some(p.id.clone()),
+                    Subject::Trace(_) => None,
+                })
+                .collect(),
+            estimate: self.estimate,
+            warnings,
+            results: Vec::with_capacity(self.jobs.len()),
+            saved_to: None,
+        };
+        // 첫 호출 전에 연다 — 남길 자리가 없으면 아무것도 부르지 않는다.
+        let mut writer = sink
+            .open(&report.id, report.kind)
+            .map_err(PlaygroundError::Save)?;
+        writer
+            .line(&report.head_json().to_string())
+            .map_err(PlaygroundError::Save)?;
+
         tracing::info!(
-            run = %self.id,
-            kind = self.kind.as_str(),
-            from = self.from.as_str(),
-            traces = self.traces.len(),
+            run = %report.id,
+            kind = report.kind.as_str(),
+            from = report.from.as_str(),
+            subjects = self.subjects.len(),
             variants = self.variants.len(),
-            estimated_calls = self.estimate.estimated_calls,
+            estimated_calls = report.estimate.estimated_calls,
             "playground run started"
         );
         let cancel = CancelToken::new();
-        let mut results = Vec::with_capacity(self.jobs.len());
         for job in &self.jobs {
-            let utterance = &self.traces[job.trace];
-            let trace_id = utterance.id.to_string();
+            let subject = &self.subjects[job.subject];
+            let trace_id = subject.label();
             let replay = match (job.plan, &job.input) {
                 (Plan::Call, Some(input)) => {
                     let chain = &built[&(job.variant, job.chain.clone())];
@@ -384,43 +524,38 @@ impl Experiment {
             };
             // 로그에는 실행·발화 ID 와 변형 번호, 결과 종류만 남긴다(D-24). 변형 이름도 사람이 쓴 것이라 싣지 않는다.
             tracing::debug!(
-                run = %self.id,
+                run = %report.id,
                 utterance = %trace_id,
                 variant = job.variant,
                 outcome = replay.outcome.as_str(),
                 "playground replay finished"
             );
-            results.push(RunResult {
+            let (trace_id, eval_item, original) = match subject {
+                Subject::Trace(u) => (Some(trace_id), None, Original::of(u)),
+                Subject::Probe(p) => (None, Some(p.id.clone()), Original::of_probe(p)),
+            };
+            let result = RunResult {
                 trace_id,
+                eval_item,
                 variant: self.variants[job.variant].name.clone(),
                 profile_id: job.profile_id.clone(),
                 profile_missing: job.profile_missing,
                 input: job.input.clone(),
                 dictionary_hits: job.dictionary_hits,
-                original: Original::of(utterance),
+                original,
                 replay,
-            });
+            };
+            // 결과마다 바로 남긴다. 못 남기면 다음 호출 전에 멈춘다 — 기록 없이 호출 비용을 쓰지 않는다.
+            writer
+                .line(&result.line_json().to_string())
+                .map_err(PlaygroundError::Save)?;
+            report.results.push(result);
         }
 
-        let mut report = RunReport {
-            id: self.id,
-            kind: self.kind,
-            from: self.from,
-            created_at: self.created_at,
-            variants: self
-                .variants
-                .into_iter()
-                .map(|v| (v.name, v.variant))
-                .collect(),
-            trace_ids: self.traces.iter().map(|u| u.id.to_string()).collect(),
-            estimate: self.estimate,
-            warnings,
-            results,
-            saved_to: None,
-        };
-        let saved = sink
-            .save(&report.id, report.kind, &report.jsonl())
+        writer
+            .line(&report.end_json().to_string())
             .map_err(PlaygroundError::Save)?;
+        let saved = writer.finish().map_err(PlaygroundError::Save)?;
         tracing::info!(run = %report.id, results = report.results.len(), "playground run finished");
         report.saved_to = Some(saved);
         Ok(report)
@@ -452,6 +587,20 @@ impl Original {
             prompt_version_id: f.prompt_version_id.as_ref().map(|p| p.as_str().to_owned()),
             tone_shift: f.tone_shift.clone(),
             ending_changes: f.ending_changes,
+        }
+    }
+
+    /// 평가 항목의 「원래」는 정답(`expected`)이다.
+    fn of_probe(p: &Probe) -> Self {
+        Self {
+            final_text: p.expected.clone(),
+            replaced_text: None,
+            llm_provider: None,
+            llm_model: None,
+            llm_skipped_reason: None,
+            prompt_version_id: None,
+            tone_shift: None,
+            ending_changes: None,
         }
     }
 
@@ -619,7 +768,10 @@ impl Replayed {
 /// (트레이스 × 변형) 하나의 결과.
 #[derive(Clone, Debug)]
 pub struct RunResult {
-    pub trace_id: String,
+    /// 트레이스면 발화 ID.
+    pub trace_id: Option<String>,
+    /// 평가 항목이면 그 ID(`prompt propose` 의 답변 함정 범주). 「원래」는 정답(`expected`)이다.
+    pub eval_item: Option<String>,
     pub variant: String,
     /// 이번에 쓴 프로필. 프로필 없음이면 `None`.
     pub profile_id: Option<String>,
@@ -634,6 +786,14 @@ pub struct RunResult {
 }
 
 impl RunResult {
+    /// 결과의 대상: 발화 ID 또는 평가 항목 ID.
+    pub fn subject(&self) -> &str {
+        self.trace_id
+            .as_deref()
+            .or(self.eval_item.as_deref())
+            .unwrap_or_default()
+    }
+
     /// 다시 돌린 텍스트가 원래 최종 텍스트와 같은가. 어느 한쪽이 없으면 `None`.
     pub fn same_as_original(&self) -> Option<bool> {
         match (&self.replay.text, &self.original.final_text) {
@@ -643,7 +803,7 @@ impl RunResult {
     }
 
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut value = json!({
             "trace_id": self.trace_id,
             "variant": self.variant,
             "profile_id": self.profile_id,
@@ -653,7 +813,17 @@ impl RunResult {
             "same_as_original": self.same_as_original(),
             "original": self.original.to_json(),
             "replay": self.replay.to_json(),
-        })
+        });
+        if let Some(item) = &self.eval_item {
+            value["eval_item"] = Value::from(item.as_str());
+        }
+        value
+    }
+
+    fn line_json(&self) -> Value {
+        let mut line = self.to_json();
+        line["type"] = Value::from("result");
+        line
     }
 }
 
@@ -667,6 +837,8 @@ pub struct RunReport {
     /// (이름, 변형) 준 순서대로.
     pub variants: Vec<(String, Variant)>,
     pub trace_ids: Vec<String>,
+    /// 평가 항목 ID(`prompt propose`). 다른 실험은 비어 있다.
+    pub eval_items: Vec<String>,
     pub estimate: CallEstimate,
     pub warnings: Vec<String>,
     /// 트레이스 순서, 그 안에서 변형 순서.
@@ -732,26 +904,40 @@ impl RunReport {
             "run": run,
             "variants": self.variants_json(),
             "traces": self.trace_ids,
+            "eval_items": self.eval_items,
             "summary": self.summary(),
             "results": self.results.iter().map(RunResult::to_json).collect::<Vec<_>>(),
         })
     }
 
-    /// `playground/runs/` 에 남길 JSONL: 첫 줄 `{"type":"run",…}`(실행·변형·트레이스·예상 호출 수), 이후 결과마다
-    /// `{"type":"result",…}` 한 줄.
-    pub fn jsonl(&self) -> String {
+    /// `playground/runs/` 의 첫 줄 `{"type":"run",…}`(실행·변형·트레이스·예상 호출 수·경고).
+    fn head_json(&self) -> Value {
         let mut head = self.run_json();
         head["type"] = Value::from("run");
         head["variants"] = self.variants_json();
         head["traces"] = json!(self.trace_ids);
-        let mut out = head.to_string();
+        if !self.eval_items.is_empty() {
+            head["eval_items"] = json!(self.eval_items);
+        }
+        head
+    }
+
+    /// 마지막 줄. 이 줄이 없는 파일은 중간에 끊긴 실행이다.
+    fn end_json(&self) -> Value {
+        json!({ "type": "end", "id": self.id, "results": self.results.len() })
+    }
+
+    /// `playground/runs/` 에 남는 JSONL 전체: 머리 줄, 결과마다 `{"type":"result",…}` 한 줄, 끝 줄
+    /// `{"type":"end",…}`. 실행은 이것을 줄마다 [`RunWriter`] 에 덧붙인다.
+    pub fn jsonl(&self) -> String {
+        let mut out = self.head_json().to_string();
         out.push('\n');
         for r in &self.results {
-            let mut line = r.to_json();
-            line["type"] = Value::from("result");
-            out.push_str(&line.to_string());
+            out.push_str(&r.line_json().to_string());
             out.push('\n');
         }
+        out.push_str(&self.end_json().to_string());
+        out.push('\n');
         out
     }
 }

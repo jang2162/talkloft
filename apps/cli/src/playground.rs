@@ -1,4 +1,5 @@
-//! `talkloft prompt show`·`replay`·`compare` (playground.md 「CLI」, D-17·D-56). core 의 플레이그라운드 서비스를 부르는
+//! `talkloft prompt show`·`replay`·`compare` (playground.md 「CLI」, D-17·D-56). `prompt` 의 쓰기 쪽 하위 명령은
+//! `proposal.rs` 로 넘긴다. core 의 플레이그라운드 서비스를 부르는
 //! 얇은 껍데기다.
 //!
 //! 설정 DB·기록 DB 는 읽기 전용으로만 연다. 다시 돌린 결과는 기록 DB 가 아니라 데이터 폴더 `playground/runs/` 에
@@ -46,6 +47,50 @@ pub struct PromptArgs {
 enum PromptCommand {
     /// 지금 적용되는 정리 프롬프트(system)와 층별 출처
     Show(ShowArgs),
+    /// 사용자 층 변경안(patch.yaml)을 검증하고 최근 트레이스·평가 세트 답변 함정으로 변경 전·후를 다시 돌려 견준 제안을
+    /// 만든다. 설정은 바꾸지 않는다(적용은 `prompt apply`)
+    Propose {
+        /// 변경안 YAML(rules·styles·profiles·examples·dictionary)
+        file: PathBuf,
+        #[command(flatten)]
+        options: crate::proposal::ProposeOptions,
+    },
+    /// 제안을 적용한다(설정 DB 의 쓰기 경로, 변경 기록 `agent_apply`). 회귀 확인 경고가 있으면 --force 없이 거부한다
+    Apply {
+        /// 제안 ID(`prompt propose` 가 낸 것)
+        id: String,
+        /// 회귀 확인 경고가 있어도 적용한다
+        #[arg(long)]
+        force: bool,
+    },
+    /// 사용자 층 변경 기록(제안·프롬프트 버전과 함께)과 프롬프트 버전 이력
+    History {
+        /// 보일 프롬프트 버전 수
+        #[arg(long, default_value_t = 50)]
+        limit: u32,
+    },
+    /// 에이전트 적용(`agent_apply`) 기록 하나를 되돌린다(`settings undo` 와 같은 되돌리기). --yes 없이는 무엇이
+    /// 바뀌는지만 보인다
+    Rollback {
+        /// 변경 기록 ID(`prompt history`)
+        id: String,
+        /// 미리보기 뒤 실제로 되돌린다
+        #[arg(long)]
+        yes: bool,
+    },
+    /// 사용자 층 전체를 프롬프트 팩(변경안 파일 하나)으로 쓴다. 같은 이름 파일이 있으면 쓰지 않는다
+    Export {
+        /// 쓸 파일
+        #[arg(long, short)]
+        output: PathBuf,
+    },
+    /// 프롬프트 팩을 가져오는 제안을 만든다(`propose` 와 같은 회귀 확인. 이 설정에 없는 프로필의 지시문은 건너뛴다)
+    Import {
+        /// 팩 파일(`prompt export` 가 쓴 것)
+        file: PathBuf,
+        #[command(flatten)]
+        options: crate::proposal::ProposeOptions,
+    },
 }
 
 #[derive(Args)]
@@ -148,8 +193,19 @@ fn finish(command: &str, result: Result<()>) -> ExitCode {
 // --- prompt show ---
 
 pub fn run_prompt(args: PromptArgs) -> ExitCode {
-    let PromptCommand::Show(show) = args.command;
-    finish("prompt show", prompt_show(args.data_dir, args.json, show))
+    use crate::proposal::PromptWrite;
+    let write = match args.command {
+        PromptCommand::Show(show) => {
+            return finish("prompt show", prompt_show(args.data_dir, args.json, show));
+        }
+        PromptCommand::Propose { file, options } => PromptWrite::Propose { file, options },
+        PromptCommand::Import { file, options } => PromptWrite::Import { file, options },
+        PromptCommand::Apply { id, force } => PromptWrite::Apply { id, force },
+        PromptCommand::History { limit } => PromptWrite::History { limit },
+        PromptCommand::Rollback { id, yes } => PromptWrite::Rollback { id, yes },
+        PromptCommand::Export { output } => PromptWrite::Export { output },
+    };
+    crate::proposal::run_prompt(write, args.data_dir, args.json)
 }
 
 fn prompt_show(data_dir: Option<PathBuf>, json: bool, args: ShowArgs) -> Result<()> {
@@ -435,15 +491,15 @@ fn render_report(report: &RunReport) -> String {
     }
     let mut current: Option<&str> = None;
     for r in &report.results {
-        if current != Some(r.trace_id.as_str()) {
-            current = Some(r.trace_id.as_str());
+        if current != Some(r.subject()) {
+            current = Some(r.subject());
             w!(out, "");
             let profile = match (&r.profile_id, r.profile_missing) {
                 (_, true) => "프로필 없음(기록의 프로필이 지금 설정에 없다)".to_owned(),
                 (Some(p), false) => p.clone(),
                 (None, false) => "프로필 없음".to_owned(),
             };
-            w!(out, "## {} · {profile}", r.trace_id);
+            w!(out, "## {} · {profile}", r.subject());
             w!(
                 out,
                 "입력: {}",

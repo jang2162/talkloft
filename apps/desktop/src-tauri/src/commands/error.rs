@@ -135,7 +135,10 @@ impl CommandError {
             WriteError::UnknownChange(_) => Self::ChangeNotFound,
             WriteError::BadChange(_) => Self::ChangeUnreadable,
             WriteError::Store(error) => Self::SettingsWrite.logged(error),
-            error @ (WriteError::Edit(_) | WriteError::Invalid(_)) => Self::Internal.logged(error),
+            // 앱은 에이전트 제안을 적용하지 않는다(`Rejected` 는 CLI 의 `prompt apply` 만 낸다).
+            error @ (WriteError::Edit(_) | WriteError::Invalid(_) | WriteError::Rejected(_)) => {
+                Self::Internal.logged(error)
+            }
         }
     }
 }

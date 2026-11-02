@@ -9,6 +9,7 @@ mod logging;
 mod models;
 mod output;
 mod playground;
+mod proposal;
 mod settings;
 mod traces;
 
@@ -38,8 +39,12 @@ enum Command {
     Diagnostics(diagnostics::DiagnosticsArgs),
     /// 설정 내보내기·가져오기·변경 기록·되돌리기 (D-27)
     Settings(settings::SettingsArgs),
-    /// 정리 프롬프트 보기 (D-17)
+    /// 정리 프롬프트 보기·변경 제안·적용·이력·되돌리기·팩 (D-17)
     Prompt(playground::PromptArgs),
+    /// 사용자 예시 추가 제안 (D-17, 적용은 `prompt apply`)
+    Examples(proposal::ExamplesArgs),
+    /// 사전 치환 규칙 추가 제안 (D-17, 적용은 `prompt apply`)
+    Dict(proposal::DictArgs),
     /// 트레이스를 바꾼 설정으로 다시 돌려 원래 결과와 비교 (기록 DB 에 쓰지 않는다, D-17)
     Replay(playground::ReplayArgs),
     /// 여러 트레이스 × 여러 변형 비교표 (기록 DB 에 쓰지 않는다, D-17)
@@ -55,6 +60,8 @@ impl Command {
             Command::Prompt(args) => args.data_dir(),
             Command::Replay(args) => args.data_dir(),
             Command::Compare(args) => args.data_dir(),
+            Command::Examples(args) => args.data_dir(),
+            Command::Dict(args) => args.data_dir(),
             Command::Eval(_) | Command::Traces(_) | Command::Models { .. } => None,
         }
     }
@@ -82,6 +89,8 @@ fn main() -> ExitCode {
         Command::Prompt(args) => playground::run_prompt(args),
         Command::Replay(args) => playground::run_replay(args),
         Command::Compare(args) => playground::run_compare(args),
+        Command::Examples(args) => proposal::run_examples(args),
+        Command::Dict(args) => proposal::run_dict(args),
     }
 }
 
@@ -193,6 +202,61 @@ mod tests {
                 "undo",
                 "01JAAAAAAAAAAAAAAAAAAAAAAA",
                 "--yes",
+            ],
+            &[
+                "talkloft",
+                "prompt",
+                "propose",
+                "patch.yaml",
+                "--traces",
+                "since=1d",
+                "--eval-manifest",
+                "eval/manifest.yaml",
+                "--yes",
+                "--json",
+                "--data-dir",
+                "d",
+            ],
+            &[
+                "talkloft",
+                "prompt",
+                "apply",
+                "01JAAAAAAAAAAAAAAAAAAAAAAA",
+                "--force",
+            ],
+            &["talkloft", "prompt", "history", "--limit", "5", "--json"],
+            &[
+                "talkloft",
+                "prompt",
+                "rollback",
+                "01JAAAAAAAAAAAAAAAAAAAAAAA",
+                "--yes",
+            ],
+            &["talkloft", "prompt", "export", "--output", "pack.yaml"],
+            &["talkloft", "prompt", "import", "pack.yaml", "--yes"],
+            &[
+                "talkloft",
+                "examples",
+                "add",
+                "--from-trace",
+                "01JAAAAAAAAAAAAAAAAAAAAAAA",
+                "--output",
+                "아 그거 고쳤거든.",
+                "--scope",
+                "profile=messenger",
+                "--json",
+            ],
+            &[
+                "talkloft",
+                "dict",
+                "add",
+                "--match",
+                "쿠버네티스",
+                "--to",
+                "Kubernetes",
+                "--no-particles",
+                "--data-dir",
+                "d",
             ],
         ] {
             Cli::try_parse_from(args).unwrap_or_else(|e| panic!("{args:?}: {e}"));

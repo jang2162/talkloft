@@ -115,7 +115,7 @@ items:
 | 꼬리 지연 (폴백 포함) | 위와 같고 폴백 발화까지 넣은 p50·p90 | 실시간 재생 모드 | 기록만 |
 | 폴백 비율 | `raw`나 두 번째 이후 제공자로 처리된 비율 | 최종 | 기록만 (목표 없음) |
 | LLM 지연 | LLM 체인에 걸린 시간, p50·p90. 체인을 부른 발화만 | 최종 | 기록만 |
-| 출력 검사에 걸린 발화 | 출력 검사에 걸린 응답이 하나라도 있었던 발화 / 응답이 출력 검사까지 간 발화. 출력 검사 오탐을 사람이 셀 때의 모수 | 최종 | 기록만 |
+| 출력 검사에 걸린 발화 | 출력 검사에 걸린 응답이 하나라도 있었던 발화 / 응답이 출력 검사까지 간 발화. 출력 검사 오탐을 사람이 셀 때의 모수. 제공자가 검사 전에 낸 `invalid_output`(빈 응답·잘림·거절·형식 오류 등)은 응답이 검사까지 가지 않았으므로 분자·분모 어디에도 들지 않는다. 그런 시도는 폴백 비율과 시도 목록의 `detail`로 본다 | 최종 | 기록만 |
 
 목표는 기준 마이크(맥북 프로 내장) 녹음에서 판단한다. USB 마이크 녹음은 같은 지표를 참고로 낸다.
 
@@ -174,7 +174,7 @@ flowchart LR
     - 키가 보지 않는 것: Windows(D-40 뒤)에서 크기와 수정 시각이 그대로인 채 내용만 바뀐 카탈로그 밖 STT 모델(`model_path`). Unix 밖에서는 ctime·inode를 넣지 않기 때문이다. 그렇게 바꿨으면 `--no-cache`로 돌린다. 카탈로그 모델은 검증 기록의 sha256이 키라, 검증 기록 뒤 같은 이름·크기로 내용만 바뀐 파일은 올릴 때처럼 키도 모른다([모델](models.md), `talkloft models verify`가 잡는다).
     - 위치는 매니페스트 폴더의 `cache/stt/`(기본 매니페스트면 `eval/cache/stt/`)이고 `--cache-dir`로 바꾼다. `--no-cache`는 캐시를 읽지도 쓰지도 않는다.
 - 출력:
-    - `items.jsonl`: 발화별로 단계별 텍스트, 지표, 조각별 시간, 제공자, 출력 검사 결과. 오디오에서 돌린 실행은 `run` 칸에 실행 기록을 둔다: 모드, STT(조각별 `start_ms`·`end_ms`·`stt_ms`, 상태(`complete`·`cancelled`·`audio_error`·폴백 사유 `fallback_*`), 캐시 적중 여부, 처리 장치, `stt_tail_ms`), LLM(`outcome`: `provider`·`raw`·`skipped`·`not_run`·`cancelled`, 체인 위치, 사유, 걸린 시간, 시도 목록, 출력 검사 보고서, 토큰 수). `run`에는 텍스트가 없다. 텍스트 입력 채점에는 `run` 칸이 없다
+    - `items.jsonl`: 발화별로 단계별 텍스트, 지표, 조각별 시간, 제공자, 출력 검사 결과. 오디오에서 돌린 실행은 `run` 칸에 실행 기록을 둔다: 모드, STT(조각별 `start_ms`·`end_ms`·`stt_ms`, 상태(`complete`·`cancelled`·`audio_error`·폴백 사유 `fallback_*`), 캐시 적중 여부, 처리 장치, `stt_tail_ms`), LLM(`outcome`: `provider`·`raw`·`skipped`·`not_run`·`cancelled`, 체인 위치, 사유, 걸린 시간, 시도 목록, 출력 검사 보고서, 토큰 수). 시도마다 제공자, 결과(`ok`·오류 분류·`skipped_budget`), 걸린 시간, 실패면 설명(`detail`: 항목 이름·HTTP 상태·수치뿐)을 둔다. 결과가 `invalid_output`인 시도는 `detail`이 `output check: …`이면 출력 검사에 걸린 것이고(그 응답의 보고서가 출력 검사 보고서 목록에 있다), `empty response`·`truncated`·`refused`·`content filtered`·`abnormal stop`·`malformed response`·`response too large`이면 제공자 쪽에서 실패해 검사까지 가지 않은 것이다(보고서가 없다). `detail`은 이 칸을 더하기 전의 기록(2026-11-02 전)과 시간 초과에는 없다. `run`에는 텍스트가 없다. 텍스트 입력 채점에는 `run` 칸이 없다
     - `summary.md`: 지표 표, 범주별 표, 최종 CER이 높은 발화 목록, 답변·요약 확인 후보. 마이크마다 절을 나누고(`builtin` 기준, `usb` 참고) 목표 칸은 내장 마이크 표에만 둔다. 발화 ID·범주·수치만 싣고 발화 내용은 싣지 않는다(`eval/reports/`에 커밋되므로). 내용은 `items.jsonl`에만 있다. 머리의 매니페스트·입력·캐시 경로는 홈 폴더 아래면 `~/…`로 쓴다(명령줄의 절대 경로에 사용자 이름이 든다). 지표의 「발화 수」는 그 지표를 잰 발화 수다 — 분모가 0인 발화(용어가 없는 발화의 용어 정확도, `keep_korean`이 없는 발화의 과잉 복원율 등)는 세지 않는다. `--split all`이면 dev와 holdout을 한 표에 섞었다고 경고한다
     - `config.snapshot.yaml`: 실행에 쓴 설정 전체. 몫별 YAML(`config.yaml`·`profiles.yaml`·`dictionary.yaml`·`prompts/rules.md`·`prompts/styles.yaml`·`prompts/examples.yaml`)을 싣는다. 설정 DB면 실행을 시작할 때 실제로 쓴 값(저장된 값에 앱 기본값을 채운 것)을 몫별 YAML로 싣는다. 내보내기와 달리 기본값까지 채워, 앱 판이 내장 기본값을 바꿔도 두 실행의 설정 차이가 스냅숏에 보이게 한다(저장된 값만 보려면 `talkloft settings export`). `--config-dir`이면 그 폴더의 원문을 다시 직렬화하지 않고 싣는다(주석·순서 보존). 맨 위 `source:` 줄이 출처다: `settings_db`, `defaults`(설정 DB가 없거나 읽지 못해 그 OS 기본 설정을 썼다. 사유를 주석으로 단다), `config_dir`. 명령줄 덮어쓰기와 실제로 쓴 VAD 값(Silero 모델 파일 내용의 sha256 포함), 실제로 쓴 출력 검사 기준(`guard:`, 덮어쓰지 않은 값은 그 판의 내장값)을 함께 적는다. 실행 도중 바뀐 설정은 들어가지 않는다. API 키는 참조(`keychain:`·`env:`)뿐이다. `base_url`의 userinfo·쿼리에 키를 넣는 서버가 있어, `config.yaml`의 URL(주석 안 포함)은 userinfo(`user:pass@`)와 쿼리(`?…`)를 `<redacted>`로 가린다. 다른 파일과 나머지 글자는 원문 그대로다
     - `summary.md` 머리에는 프로필별 STT 제공자·LLM 체인, VAD, 출력 검사 기준(앱 내장값인지 명령줄로 바꿨는지와 값), 캐시 폴더와 적중 수, STT 실패 발화 ID를 적는다

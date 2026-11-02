@@ -95,7 +95,8 @@ pub struct Aggregate {
     /// LLM 체인에 걸린 시간(체인을 부른 발화만).
     pub llm_ms: Option<Latency>,
     /// 출력 검사에 걸린 응답이 있었던 발화 / 응답이 검사까지 간 발화. 출력 검사 오탐을 사람이 셀 때의
-    /// 모수다(evaluation.md 「지표」 출력 검사 오탐).
+    /// 모수다(evaluation.md 「지표」 출력 검사 오탐). 제공자가 검사 전에 낸 `invalid_output`(거절·잘림·빈 응답 등)은
+    /// 응답이 검사까지 가지 않아 분자·분모 어디에도 없다 — 시도의 `detail` 로 본다.
     pub guard_flagged: Measured<Ratio>,
 }
 

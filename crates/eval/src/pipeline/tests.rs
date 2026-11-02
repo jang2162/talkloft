@@ -634,9 +634,43 @@ async fn rejected_llm_output_is_recorded_and_falls_back() {
         llm_run.guard[0].report.failure,
         Some(talkloft_core::GuardFailure::LengthRatio)
     );
+    // 옛 기록에 시도의 `detail` 이 더해졌다. 출력 검사에 걸린 것은 그 사유다.
     assert_same_json(
         out.outputs[0].run.as_ref().unwrap(),
-        &current_range(OLD_RUN_REJECTED),
+        &with_attempt_detail(
+            &current_range(OLD_RUN_REJECTED),
+            "output check: length_ratio 2.91 outside 0.50..2.00",
+        ),
+    );
+}
+
+/// 제공자가 검사 전에 낸 `invalid_output`(거절·잘림·빈 응답 등)은 출력 검사까지 가지 않았으므로 `guard` 에 없고
+/// 「출력 검사에 걸린 발화」에 세지 않는다. 무엇이었는지는 시도의 `detail` 이 남긴다(`profiles-dev-rt` 의 `fix-003`).
+#[tokio::test(start_paused = true)]
+async fn provider_side_invalid_output_is_told_apart_by_the_attempt_detail() {
+    let refused = llm("api", 50, Err(ProviderError::invalid_output("refused")));
+    let env = Env::new(10, Some(vec![refused]));
+
+    let out = run(
+        &env,
+        vec![input("code-001", "ai_coding")],
+        PlaybackMode::Fast,
+        None,
+    )
+    .await;
+
+    let llm_run = out.outputs[0].run.as_ref().unwrap().llm.as_ref().unwrap();
+    assert_eq!(llm_run.outcome, LlmOutcome::Raw);
+    assert_eq!(llm_run.reason.as_deref(), Some("fallback_invalid_output"));
+    assert!(llm_run.guard.is_empty());
+    assert_eq!(llm_run.guard_flagged(), None);
+    assert_eq!(
+        llm_run
+            .attempts
+            .iter()
+            .map(|a| (a.outcome.as_str(), a.detail.as_deref()))
+            .collect::<Vec<_>>(),
+        vec![("invalid_output", Some("refused"))]
     );
 }
 
@@ -900,6 +934,16 @@ fn current_range(old: &str) -> String {
             r#""length_range":{{"max":{:?},"min":{:?}}}"#,
             now.max, now.min
         ),
+    )
+}
+
+/// 옛 기록의 실패한 시도 하나에 `detail` 을 더한다(이 칸을 더하기 전의 기록이다).
+fn with_attempt_detail(old: &str, detail: &str) -> String {
+    const OLD: &str = r#""outcome":"invalid_output","elapsed_ms":50}"#;
+    assert_eq!(old.matches(OLD).count(), 1, "{old}");
+    old.replace(
+        OLD,
+        &format!(r#""outcome":"invalid_output","elapsed_ms":50,"detail":"{detail}"}}"#),
     )
 }
 

@@ -14,8 +14,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use talkloft_core::{
-    CancelToken, ChainEntry, Cleaner, LlmChain, LlmOutput, Outcome, RecordingSession, Replacer,
-    SessionOutput, SttChain, SttProvider, SttSettings, Trace, TraceContext, UtteranceId,
+    AttemptOutcome, CancelToken, ChainEntry, Cleaner, LlmChain, LlmOutput, Outcome,
+    RecordingSession, Replacer, SessionOutput, SttChain, SttProvider, SttSettings, Trace,
+    TraceContext, UtteranceId,
 };
 use tokio::time::Instant;
 
@@ -354,6 +355,10 @@ fn llm_run(trace: &Trace, chain: &LlmChain) -> LlmRun {
                 provider: a.provider.clone(),
                 outcome: a.outcome.as_str().to_owned(),
                 elapsed_ms: millis(a.elapsed),
+                detail: match &a.outcome {
+                    AttemptOutcome::Failed(error) => error.detail().map(str::to_owned),
+                    AttemptOutcome::Succeeded | AttemptOutcome::SkippedBudget => None,
+                },
             })
             .collect(),
         guard: llm

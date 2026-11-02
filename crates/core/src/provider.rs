@@ -46,6 +46,16 @@ impl ProviderError {
         }
     }
 
+    /// 설명 문자열. 시간 초과·취소에는 없다. 메타데이터뿐이라(위 타입 설명) 트레이스·평가 기록에 남겨도 된다.
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Unavailable { detail }
+            | Self::Auth { detail }
+            | Self::InvalidOutput { detail } => Some(detail),
+            Self::Timeout | Self::Cancelled => None,
+        }
+    }
+
     pub fn kind(&self) -> ErrorKind {
         match self {
             Self::Timeout => ErrorKind::Timeout,

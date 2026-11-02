@@ -1111,6 +1111,7 @@ async fn a_remote_first_route_loads_the_local_model_only_when_needed_and_caches_
     let providers: Vec<_> = stt.chunks.iter().map(|c| c.provider.as_deref()).collect();
     assert_eq!(providers, [Some("remote"); 3]);
     assert!(stt.failed_attempts.is_empty());
+    assert_eq!(cache_entries(cache.path()), 1, "대조: 첫 칸만 쓴 전사는 항목이 생긴다");
 
     let again = Env::remote_first(Vec::new());
     let second = run(
@@ -1153,6 +1154,8 @@ async fn a_remote_failure_falls_back_per_chunk_and_the_mixed_transcript_is_not_c
     assert_eq!(stt.failed_attempts[0].provider, "remote");
     assert_eq!(stt.failed_attempts[0].outcome, "unavailable");
     assert_eq!(stt.failed_attempts[0].detail.as_deref(), Some("http 503"));
+    // 캐시 항목 자체가 없다(장치 칸이 달라 조회만 빗나가는 것이 아니다).
+    assert_eq!(cache_entries(cache.path()), 0);
 
     // 다음 발화는 다시 원격부터다(체인을 같이 써도 건너뛰기가 새지 않는다).
     let out = run(
@@ -1183,6 +1186,26 @@ async fn a_remote_failure_falls_back_per_chunk_and_the_mixed_transcript_is_not_c
     .await;
     assert_eq!(second.cache_hits, 0, "폴백이 섞인 전사는 캐시에 없다");
     assert_eq!(again.remote_calls(), 3);
+}
+
+/// 캐시 폴더 아래 항목 파일(`*.json`) 수.
+fn cache_entries(root: &std::path::Path) -> usize {
+    fn walk(dir: &std::path::Path, n: &mut usize) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, n);
+            } else if path.extension().is_some_and(|e| e == "json") {
+                *n += 1;
+            }
+        }
+    }
+    let mut n = 0;
+    walk(root, &mut n);
+    n
 }
 
 #[test]

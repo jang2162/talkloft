@@ -96,7 +96,7 @@ flowchart TB
 실행 파일은 runtime을 거치지 않고 아래층 크레이트를 직접 써도 된다. 지켜야 하는 것은 라이브러리 크레이트끼리의 화살표다. 지금 실행 파일이 아래층을 직접 쓰는 자리는 다음과 같다. eval은 core의 공개 API에 나오는 store 타입(`UtteranceId`·`PromptVersionSource`)을 core가 다시 내보낸 것으로 쓰고 store를 직접 의존하지 않는다.
 
 - `app --> engine`, `cli --> engine`: 두 실행 파일 모두 첫 줄에서 엔진 워커 진입(`talkloft_engine::run_worker`)을 부른다. CLI는 `talkloft models` 하위 명령도 engine의 카탈로그·받기를 직접 쓴다.
-- `cli --> store`: 플레이그라운드 서비스(core)가 생기기 전까지 `talkloft traces`가 `talkloft-store`를 읽기 전용(`Store::open_read_only`)으로 직접 읽는다. MCP의 `get_trace` 등이 생기면 조회·필터·차이 계산을 core 플레이그라운드 서비스로 옮기고 CLI는 그것을 부른다.
+- `cli --> store`: CLI가 기록 DB를 읽기 전용(`Store::open_read_only`)으로 열어 core 플레이그라운드 서비스에 넘긴다(`traces`·`replay`·`compare`). `traces list`의 거르기는 서비스가 하고, `traces show`·`diff`의 조립은 아직 CLI에 있다 — MCP의 `get_trace`·`diff_trace`가 생기면 서비스로 옮긴다. 설정 DB 경로(`SettingsStore::path_in`)도 store 것을 쓴다.
 - `cli --> config`: CLI 로그를 걸 때 설정의 `logging` 절을 읽는다. `talkloft eval`은 실행에 쓴 설정을 `config.snapshot.yaml`에 싣고, `--config-dir`의 YAML을 가져오기와 같은 읽기·검증으로 읽는다. `talkloft settings`가 YAML 가져오기·내보내기를 쓴다.
 - `cli --> audio`, `cli --> core`: `talkloft eval`이 앱과 같은 조각 나누기(`ChunkSegmenter`)와 core 녹음 세션 경로로 평가를 돈다. 오디오 재생 실행기(`talkloft-eval`)는 audio(cpal)를 모르므로 조각 나누기를 trait으로 받고, CLI가 audio의 것을 넣어 준다.
 - `app --> audio`: 녹음기(`RecordingSource`), 음량 콜백, 입력 장치 목록.

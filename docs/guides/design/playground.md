@@ -42,6 +42,8 @@ flowchart LR
 ```
 
 - 기능 구현은 core 크레이트의 `playground` 서비스 하나다. CLI와 MCP 서버는 같은 서비스를 다른 방식으로 노출하는 얇은 껍데기다.
+- 서비스는 네트워크와 파일을 모른다(규칙 1). 트레이스 고르기, 실험 변형을 설정에 얹기, 지금 프롬프트 보기, 다시 돌리기의 계획(시작 텍스트·프로필·정리기)과 예상 호출 수, 실행, 결과 모양이 서비스 몫이다. LLM 체인은 서비스가 받는 trait(`LlmChains`)으로 runtime이 앱과 같은 `Assembly`로 만들어 넣고, 결과를 남길 자리도 trait(`RunSink`)으로 runtime이 `playground/runs/` 파일로 넣는다. 실행은 결과 자리를 반드시 받아 남기지 않고 끝나는 길이 없다.
+- 서비스는 기록 DB를 읽기 전용 연결(`ReadOnlyStore`)로만 받고 설정은 값으로 받는다. 다시 돌리기가 기록 DB·설정 DB에 쓸 길이 타입에 없다. 설정 DB에 쓰는 것(`prompt apply` 등)은 runtime의 설정 쓰기 경로를 지난다.
 - CLI와 MCP 서버는 `talkloft` CLI 실행 파일의 하위 명령이다. 데스크톱 앱(`talkloft-app`)과는 실행 파일을 나눈다(Windows GUI 앱은 콘솔 출력이 없어서, [D-21](workspace.md#실행-파일)). 평가 도구도 `talkloft eval`로 합친다.
 - 앱이 꺼져 있어도 동작한다. 기록 DB와 설정 DB는 WAL 모드라 앱이 쓰는 중에도 읽을 수 있다. CLI가 설정 DB에 쓴 변경은 앱이 켜져 있으면 2초 안에 알아채 다음 발화부터 적용한다([설정](config.md) 「다른 프로세스가 쓴 변경」).
 - 다시 돌리기는 앱과 같은 제공자 설정과 API 키(OS 보안 저장소)를 쓴다.
@@ -145,8 +147,8 @@ examples:
 | `talkloft traces show <id> [--prompt]` | 단계별 상세. `--prompt`면 LLM에 보낸 요청을 프롬프트 버전(system 텍스트·층), LLM 입력, 요청 매개변수, few-shot ID로 재구성해 포함(요청 원본은 저장하지 않는다. few-shot 본문은 ID만 있어 7단계에서 다시 본다, D-29) | 없음 |
 | `talkloft traces diff <id>` | 원문 → 치환 → 최종 → (있으면) 수정, 단어 단위 차이와 말투 변화. 없는 단계는 빠진다. 말투를 재지 않은 발화(LLM 단계를 지나지 않음)는 바뀐 종결 어미를 「재지 않음」으로 보인다 | 없음 |
 | `talkloft prompt show [--profile id] [--layers]` | 지금 적용되는 프롬프트, 층별 출처 | 없음 |
-| `talkloft replay <id...> [--llm provider] [--model m] [--style s] [--rules-file f] [--instructions "..."] [--from stt\|replace\|llm]` | 바꾼 설정으로 다시 돌려 원래 결과와 비교 | 없음 (API 호출 비용만) |
-| `talkloft compare --traces <query> --variant a.yaml --variant b.yaml` | 여러 변형 × 여러 트레이스 비교표 | 없음 |
+| `talkloft replay <id...> [--llm provider] [--model m] [--style s] [--rules-file f] [--instructions "..."] [--from stt\|replace\|llm] [--yes]` | 바꾼 설정으로 다시 돌려 원래 결과와 비교 | 없음 (API 호출 비용만) |
+| `talkloft compare --traces <query> --variant a.yaml --variant b.yaml [--from replace\|llm] [--yes]` | 여러 변형 × 여러 트레이스 비교표 | 없음 |
 | `talkloft prompt propose <patch.yaml>` | 사용자 층 변경안 검증 + 최근 트레이스로 미리보기 + 회귀 확인 | 없음. 제안 ID 반환 |
 | `talkloft prompt apply <proposal-id>` | 제안 적용(설정의 쓰기 경로), 변경 기록, 버전 기록 | 설정 DB 변경 |
 | `talkloft prompt history` / `rollback <변경 기록 ID>` | 이력(프롬프트 버전과 변경 기록 ID), 되돌리기. `prompt rollback`은 `talkloft settings undo`와 같은 되돌리기이고, 대상은 에이전트 적용(`agent_apply`) 기록뿐이다 | 롤백은 설정 DB 변경 |
@@ -162,6 +164,18 @@ examples:
 - `--fallback`: 셋 중 하나다. `llm_skipped_reason`이 `fallback_`으로 시작한다. `llm_attempts_json`에 `ok`도 `cancelled`도 아닌 시도가 있다(`skipped_budget` 포함). `stt_params_json.failed_attempts`에 `cancelled`가 아닌 시도가 있다. 사용자 취소는 폴백으로 세지 않는다.
 - `--limit`은 거른 뒤에 자른다(기본 20).
 - 시각은 UTC로 보인다(사람용 출력 머리글에 「(UTC)」).
+
+`prompt show`·`replay`·`compare`의 규칙:
+
+- `--data-dir`로 데이터 폴더를 받는다(없으면 이 OS 기본 위치). 설정 DB와 기록 DB를 읽기 전용으로 열고, 둘 중 하나가 없거나 읽지 못하면 실패한다 — 다른 설정(OS 기본값)으로 돌면 앱과 다른 결과를 앱의 결과처럼 보이게 된다.
+- `prompt show`는 `--profile`이 없으면 맞는 앱이 없을 때 앱이 쓰는 프로필(`profiles.yaml`의 `default`, 없으면 프로필 없음)의 프롬프트다. 켜지 않은 프로필도 보인다. `--layers`는 조립 순서대로 층(`base_template`·`base_style`·`user_style`·`user_rules`·`vocabulary`·`profile_instructions`·`builtin_examples`·`user_examples`)과 출처(앱 내장 `builtin` 또는 설정 DB의 몫 이름 — `settings export --only`와 같은 이름)를 보인다.
+- 다시 돌리기는 기록 당시 설정을 되살리지 않는다. 지금 설정에 변형을 얹은 설정으로 돈다(기록에는 프롬프트 버전 ID와 매개변수만 있고 그때의 설정 전체는 없다). 같은 프롬프트였는지는 결과의 `prompt_version_id`로 본다. 조립·출력 검사·건너뛰기·체인 폴백은 앱의 받아쓰기와 같은 core 함수다. 발화 예산은 실행마다 그 실행을 시작한 순간부터 잰다.
+- `--from`은 기본 `llm`이다. `llm`은 트레이스의 치환 후 텍스트(그때의 LLM 입력)로 LLM 단계만, `replace`는 STT 원문에 지금(변형을 얹은) 사전 치환을 적용한 뒤 LLM, `stt`는 보관된 오디오가 없다는 오류다(최근 오디오 보관은 음성 트랙 몫, D-56). 전사가 이어지지 않은 트레이스(치환 후 텍스트 없음)는 어느 쪽이든 다시 돌리지 않고 `skipped`(`no_input`)로 남는다.
+- 프로필은 트레이스의 `profile_id`를 지금 설정에서 찾는다. 기록이 프로필 없음이면 앱처럼 프로필 없음, 그 프로필을 지웠으면 프로필 없음으로 돌고 결과에 `profile_missing: true`를 단다. 없는 발화 ID·톰스톤은 명령 실패다.
+- 변형: `replay`의 `--llm`(체인을 그 제공자 하나로)·`--model`(`--llm`과 함께, 그 제공자의 모델)·`--style`·`--rules-file`(사용자 공통 지침 전체를 파일 내용으로)·`--instructions`(프로필 지시문)는 변형 하나다. `compare --variant`는 같은 것을 YAML 맵으로 쓴다: `name`(없으면 파일 이름에서 확장자 뺀 것), `llm`(문자열 하나나 목록), `model`(`llm`이 한 칸일 때만), `style`, `rules`(공통 지침 전체를 바꿈), `rules_add`(공통 지침 끝에 `- …` 줄을 더함), `instructions`. 모르는 키·없는 제공자·없는 스타일은 오류다. 빈 파일은 지금 설정 그대로다. 변형은 사용자 층과 체인·모델만 바꾸고 조립은 앱과 같으므로 사용자 층은 기본 규칙 뒤에만 붙는다(규칙 9).
+- `compare --traces <query>`: 쉼표로 나눈 항목이다. 항목은 발화 ID(ULID)이거나 `traces list`와 같은 거르기(`since=1d`, `profile=<id>`, `limit=N`, `tone-changed`, `fallback`, `corrected`)다. ID와 거르기를 섞지 않는다. 빈 문자열은 최근 20개다.
+- 결과는 (트레이스 × 변형)마다 원래 기록(최종 텍스트·제공자·프롬프트 버전·말투 변화)과 다시 돌린 결과(종류 `llm`·`raw`·`skipped`·`cancelled`, 텍스트, 제공자·모델, 사유, 시도·매개변수·출력 검사, 프롬프트 버전, 말투 변화)를 나란히 싣는다. 다시 돌린 결과의 말투 변화는 트레이스와 같은 정의로 이번 LLM 입력 → 새 결과를 잰다(LLM이 결과를 냈을 때만). 원래와의 비교는 `same_as_original`(최종 텍스트가 같은가)이다. `compare`는 변형마다 실행·종류별·원래와 다름·말투 변화·출력 검사에 걸린 응답 수를 함께 싣는다.
+- 예상 호출 수(아래 「안전장치」)는 실행 전에 표준 오류에 한 줄로 보이고(`--json`이어도 표준 출력에는 섞지 않는다) 결과의 `run`에도 싣는다. 다시 돌린 결과는 받아쓴 내용을 담고 있어 표준 출력에 싣는다(`traces show`와 같다). 로그에는 실행·발화 ID, 변형 번호, 결과 종류, 수만 남긴다.
 
 변경안(`patch.yaml`)은 사용자 층만 대상으로 한다.
 
@@ -228,7 +242,9 @@ STT 단계 문제(용어 오인식)는 프롬프트가 아니라 사전 규칙�
     - 답변·요약이 늘거나 용어 정확도가 떨어지면 제안에 경고를 붙이고, `apply`는 `--force` 없이는 거부한다.
 - 사용자 지침이 기본 템플릿의 답변 금지 규칙을 끌 수는 없다. 사용자 층은 기본 규칙 뒤에 "추가"만 된다.
 - 프라이버시: 트레이스에는 받아쓴 모든 내용이 들어 있다. 에이전트에 연결하면 에이전트가 쓰는 모델 제공자에게 그 내용이 전달된다. 연결 안내와 `talkloft mcp` 첫 실행 때 이 점을 알린다. `--redact`를 주면 트레이스 본문 대신 길이·차이 위치만 보낸다.
-- 다시 돌리기의 API 비용: `replay`·`compare`·`propose`는 실행 전 예상 호출 수를 보여 주고, 한 번에 100회를 넘으면 `--yes`를 요구한다.
+- 다시 돌리기의 API 비용: `replay`·`compare`·`propose`는 실행 전 예상 호출 수를 보여 주고, 한 번에 100회를 넘으면 `--yes`를 요구한다(100회 정확히는 돈다).
+    - 예상 호출 수는 (트레이스 × 변형) 중 LLM 단계까지 가는 실행 수다: 시작 텍스트가 있고, 건너뛰기(`disabled`·`short_utterance`)에 걸리지 않고, 체인이 비지 않은 것. 체인 폴백이 끝까지 가면 실행마다 체인 칸 수만큼 부르므로 그 합(`max_calls`)도 함께 보인다. 100회 기준은 정상 경로의 수(`estimated_calls`)다. 로컬 LLM도 센다.
+    - 이 확인은 서비스의 실행 안에 있어 CLI·MCP 어느 껍데기도 건너뛸 수 없다. 거부하면 제공자를 하나도 부르지 않고 키도 읽지 않으며 결과 파일도 남기지 않는다.
 
 ## 저장소 변경 (D-10 확장)
 
@@ -254,10 +270,15 @@ MVP 1단계부터 기록해야 나중에 플레이그라운드에서 볼 수 있
 
 `replay`·`compare` 결과는 DB에 넣지 않고 데이터 폴더의 `playground/runs/`에 JSONL로 남긴다. 기록이 실제 사용 데이터와 섞이지 않게 하기 위해서다.
 
+- 실행 하나가 파일 하나다: `playground/runs/<실행 ULID>-<replay|compare>.jsonl`. 첫 줄은 `{"type":"run", …}`(실행 ID·종류·시각 `created_at_ms`·`from`·변형·트레이스 ID·실행 수·예상 호출 수·경고), 그 뒤 (트레이스 × 변형)마다 `{"type":"result", …}` 한 줄이다(결과 줄의 모양은 `--json` 출력의 `results[]`와 같다).
+- 받아쓴 내용이 들어 있어 unix에서는 새로 만드는 폴더를 0700, 파일을 0600으로 만든다. 같은 이름이 있으면 덮지 않는다. 앱은 이 폴더를 지우지 않는다 — 지우는 것은 사람 몫이다. 진단 정보 내보내기에도 넣지 않는다.
+- 결과를 남기지 못하면 명령은 실패다. 결과가 어디에도 없는 실행을 성공으로 보이지 않는다.
+
 ## 로드맵
 
 | 시점 | 내용 |
 | --- | --- |
 | MVP 1단계 | 트레이스 열과 `prompt_version` 기록, 말투 변화 표시. `talkloft` CLI에 `eval`, `traces list/show/diff` (읽기 전용) |
-| MVP 3단계 (LLM 정리) | 프롬프트 층 구조(설정 DB의 사용자 층, 가져오기·내보내기는 `prompts/`), `prompt show`, `replay` — 프롬프트 튜닝에 바로 쓴다 |
-| 후속 8단계 (플레이그라운드) | `compare`, `propose/apply/rollback`, 예시·사전 추가, MCP 서버, 에이전트 스킬, 프롬프트 팩, 최근 오디오 보관 |
+| MVP 3단계 (LLM 정리) | 프롬프트 층 구조(설정 DB의 사용자 층, 가져오기·내보내기는 `prompts/`) |
+| 후속 8단계 (플레이그라운드, [D-56](../../adr/d-56-playground-scope.md)) | 셋으로 나눠 차례로 병합한다. A(읽기·실험): core `playground` 서비스, `prompt show`, `replay`(`--from replace`·`llm`), `compare`, `playground/runs/`, 예상 호출 수 확인. B(쓰기·안전장치): `prompt propose`(회귀 확인)·`apply`·`history`·`rollback`, `examples add`, `dict add`, 프롬프트 팩. C: `talkloft mcp`, `talkloft skill install` |
+| 음성 트랙 | 최근 오디오 보관과 `replay --from stt`(D-56). 그때까지 `--from stt`는 오류다 |

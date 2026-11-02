@@ -144,19 +144,16 @@ fn find_model<'a>(catalog: &'a Catalog, id: &str) -> Option<&'a CatalogModel> {
 mod tests {
     use std::fs;
 
-    use talkloft_config::config_file::SttProviderType;
     use talkloft_engine::catalog::Recommended;
 
     use super::*;
 
     fn provider(model: Option<&str>, quant: Option<&str>) -> SttProviderConfig {
         SttProviderConfig {
-            kind: SttProviderType::TranscribeCpp,
             model: model.map(str::to_owned),
-            model_path: None,
             quant: quant.map(str::to_owned),
-            device: SttDevice::Auto,
-            timeout_ms: None,
+            device: Some(SttDevice::Auto),
+            ..SttProviderConfig::transcribe_cpp()
         }
     }
 

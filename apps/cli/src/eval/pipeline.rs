@@ -355,7 +355,7 @@ impl PipelineEnv for CliEnv {
             .stt
             .providers
             .get(provider)
-            .map(|p| p.device);
+            .map(|p| p.device());
         devices_for(device.unwrap_or(SttDevice::Auto))
     }
 

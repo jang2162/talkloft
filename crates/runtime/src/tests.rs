@@ -651,3 +651,178 @@ async fn stuck_stt_times_out_after_the_configured_time_and_the_chain_moves_on() 
     assert_eq!(out.attempts[0].outcome.as_str(), "timeout");
     assert!(started.elapsed() >= Duration::from_millis(50));
 }
+
+// --- LLM 준비 운전 (D-54) ---------------------------------------------------------------------------------
+
+mod warm_up {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+
+    /// `self-hosted`(키 없는 자체 서버, `server` 를 가리킴), `keyed`(같은 형식에 키), `anthropic-fast` 를 두고
+    /// 기본 체인을 `chain` 으로 한 구성. 프로필은 `on`(체인 없음)·`off`(정리 꺼짐)·`api-first`(API 가 맨 앞).
+    fn assembly(server: &MockServer, chain: &[&str]) -> Assembly {
+        let mut set = talkloft_config::settings::initial_settings(Platform::MacOs)
+            .to_config_set(Platform::MacOs)
+            .unwrap()
+            .value;
+        let base_url = format!("{}/v1", server.uri());
+        let llm = &mut set.config.llm;
+        llm.providers.insert(
+            "self-hosted".into(),
+            serde_json::from_value(json!({
+                "type": "openai_compatible", "base_url": base_url, "model": "gemma4:e4b"
+            }))
+            .unwrap(),
+        );
+        llm.providers.insert(
+            "keyed".into(),
+            serde_json::from_value(json!({
+                "type": "openai_compatible", "base_url": base_url, "model": "gpt-x",
+                "api_key": "env:TALKLOFT_TEST_OPENAI"
+            }))
+            .unwrap(),
+        );
+        llm.chain = chain.iter().map(|&c| c.to_owned()).collect();
+        set.profiles.profiles = vec![
+            serde_json::from_value(json!({ "id": "on" })).unwrap(),
+            serde_json::from_value(json!({ "id": "off", "llm": { "enabled": false } })).unwrap(),
+            serde_json::from_value(
+                json!({ "id": "api-first", "llm": { "chain": ["anthropic-fast", "self-hosted"] } }),
+            )
+            .unwrap(),
+        ];
+        let secrets = Secrets::new(Arc::new(MemorySecretStore::new()), |name| {
+            (name == "TALKLOFT_TEST_OPENAI").then(|| OsString::from(CANARY))
+        });
+        Assembly::build(Arc::new(set), &secrets).unwrap()
+    }
+
+    fn profile<'a>(assembly: &'a Assembly, id: &str) -> Option<&'a talkloft_config::Profile> {
+        assembly
+            .config()
+            .profiles
+            .profiles
+            .iter()
+            .find(|p| p.id == id)
+    }
+
+    async fn mount(server: &MockServer, delay: Duration) {
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "choices": [] }))
+                    .set_delay(delay),
+            )
+            .mount(server)
+            .await;
+    }
+
+    async fn requests(server: &MockServer) -> usize {
+        server.received_requests().await.unwrap().len()
+    }
+
+    /// 대상은 이번 발화의 체인 맨 앞 칸이 키 없는 `openai_compatible` 일 때뿐이다.
+    #[tokio::test]
+    async fn only_a_keyless_openai_compatible_provider_at_the_front_is_warmed() {
+        let server = MockServer::start().await;
+        let local_first = assembly(&server, &["self-hosted", "anthropic-fast"]);
+        assert_eq!(local_first.warm_up_target(None), Some("self-hosted"));
+        assert_eq!(
+            local_first.warm_up_target(profile(&local_first, "on")),
+            Some("self-hosted"),
+            "체인이 없는 프로필은 기본 체인"
+        );
+        assert_eq!(
+            local_first.warm_up_target(profile(&local_first, "api-first")),
+            None,
+            "프로필 체인의 맨 앞이 API"
+        );
+        assert_eq!(
+            local_first.warm_up_target(profile(&local_first, "off")),
+            None,
+            "정리가 꺼진 프로필"
+        );
+        for chain in [
+            &["anthropic-fast", "self-hosted"][..],
+            &["keyed", "self-hosted"],
+            &[],
+        ] {
+            assert_eq!(
+                assembly(&server, chain).warm_up_target(None),
+                None,
+                "{chain:?}"
+            );
+        }
+    }
+
+    /// 대상이 아니면 아무것도 보내지 않는다(API 맨 앞, 정리 꺼짐, 키 있는 자체 형식).
+    #[tokio::test]
+    async fn nothing_is_sent_when_there_is_no_target() {
+        let server = MockServer::start().await;
+        mount(&server, Duration::ZERO).await;
+        let local_first = assembly(&server, &["self-hosted"]);
+        assert!(local_first.warm_llm(profile(&local_first, "off")).is_none());
+        assert!(
+            local_first
+                .warm_llm(profile(&local_first, "api-first"))
+                .is_none()
+        );
+        assert!(assembly(&server, &["keyed"]).warm_llm(None).is_none());
+        assert!(
+            assembly(&server, &["anthropic-fast", "self-hosted"])
+                .warm_llm(None)
+                .is_none()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(requests(&server).await, 0);
+    }
+
+    /// 같은 제공자의 준비 운전이 도는 동안 다시 불러도 겹쳐 보내지 않고, 끝나면 다시 보낸다.
+    #[tokio::test]
+    async fn a_running_warm_up_is_not_sent_twice() {
+        let server = MockServer::start().await;
+        mount(&server, Duration::from_millis(300)).await;
+        let assembly = assembly(&server, &["self-hosted", "anthropic-fast"]);
+
+        let first = assembly.warm_llm(None).expect("대상이다");
+        assert!(assembly.warm_llm(None).is_none(), "진행 중");
+        assert!(
+            assembly.warm_llm(profile(&assembly, "on")).is_none(),
+            "같은 제공자를 고르는 다른 프로필도"
+        );
+        first.await.unwrap();
+        assert_eq!(requests(&server).await, 1);
+
+        assembly
+            .warm_llm(None)
+            .expect("끝났으니 다시")
+            .await
+            .unwrap();
+        assert_eq!(requests(&server).await, 2);
+    }
+
+    /// 시간 제한을 넘기면 요청을 버리고 끝나며, 진행 중 표시도 풀린다.
+    #[tokio::test]
+    async fn a_warm_up_past_its_limit_ends_and_frees_the_provider() {
+        let server = MockServer::start().await;
+        mount(&server, Duration::from_secs(20)).await;
+        let assembly = assembly(&server, &["self-hosted"]);
+
+        let started = std::time::Instant::now();
+        assembly
+            .warm_llm_within(None, Duration::from_millis(100))
+            .unwrap()
+            .await
+            .unwrap();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(
+            assembly
+                .warm_llm_within(None, Duration::from_millis(100))
+                .is_some()
+        );
+        assert_eq!(WARM_UP_LIMIT, Duration::from_secs(30));
+    }
+}

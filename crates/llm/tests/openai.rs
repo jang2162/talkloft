@@ -450,3 +450,47 @@ async fn text_leaves_device_unless_loopback() {
         assert_eq!(llm.id(), "p");
     }
 }
+
+// --- 준비 운전 (D-54) -------------------------------------------------------------------------------------
+
+/// 준비 운전은 고정 내용에 `max_tokens: 1` 하나만 싣는다. 키가 없으면 `Authorization` 을 보내지 않는다. 응답의
+/// 내용·종료 사유(1토큰이라 `length`)는 보지 않는다.
+#[tokio::test]
+async fn warm_up_sends_a_fixed_one_token_request_without_a_key() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .and(body_json(json!({
+            "model": "gemma4:e4b",
+            "messages": [{ "role": "user", "content": "Hi" }],
+            "max_tokens": 1,
+            "stream": false
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_body(json!("H"), "length")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let llm =
+        OpenAiCompatibleLlm::new("local", &format!("{}/v1", server.uri()), "gemma4:e4b", None)
+            .unwrap()
+            .with_reasoning_effort("none");
+
+    llm.warm_up(CancelToken::new()).await.unwrap();
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].headers.get("authorization").is_none());
+}
+
+/// 서버 오류는 분류해 돌려준다(부르는 쪽이 `debug` 한 줄로 남긴다). 오류에 본문이 실리지 않는다.
+#[tokio::test]
+async fn warm_up_reports_a_server_error_by_kind() {
+    let server = MockServer::start().await;
+    mount_status(&server, 404).await;
+    let error = provider(&server)
+        .warm_up(CancelToken::new())
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Unavailable);
+    assert_no_canary(&format!("{error:?} {error}"));
+}

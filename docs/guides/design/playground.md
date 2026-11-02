@@ -43,7 +43,7 @@ flowchart LR
 
 - 기능 구현은 core 크레이트의 `playground` 서비스 하나다. CLI와 MCP 서버는 같은 서비스를 다른 방식으로 노출하는 얇은 껍데기다.
 - 서비스는 네트워크와 파일을 모른다(규칙 1). 트레이스 고르기, 실험 변형을 설정에 얹기, 지금 프롬프트 보기, 다시 돌리기의 계획(시작 텍스트·프로필·정리기)과 예상 호출 수, 실행, 결과 모양이 서비스 몫이다. LLM 체인은 서비스가 받는 trait(`LlmChains`)으로 runtime이 앱과 같은 `Assembly`로 만들어 넣고, 결과를 남길 자리도 trait(`RunSink`)으로 runtime이 `playground/runs/` 파일로 넣는다. 실행은 결과 자리를 반드시 받아 남기지 않고 끝나는 길이 없다.
-- 서비스는 기록 DB를 읽기 전용 연결(`ReadOnlyStore`)로만 받고 설정은 값으로 받는다. 다시 돌리기가 기록 DB·설정 DB에 쓸 길이 타입에 없다. 설정 DB에 쓰는 것(`prompt apply` 등)은 runtime의 설정 쓰기 경로를 지난다.
+- 서비스는 기록 DB를 읽기 전용 연결(`ReadOnlyStore`)로만 받고 설정은 값으로 받는다. 다시 돌리기가 기록 DB·설정 DB에 쓸 길이 타입에 없다. 설정 DB에 쓰는 것(`prompt apply`·`rollback`)은 runtime의 설정 쓰기 경로를 지난다(runtime `playground::apply_proposal`·`rollback`). 제안(`prompt propose`)은 서비스가 만든 값을 껍데기가 기록 DB의 `prompt_proposal`에 넣는다 — 그 연결(store `PlaygroundStore`)은 파일을 만들지 않고 판을 올리지 않으며, 쓰기 메서드가 제안과 프롬프트 버전뿐이다.
 - CLI와 MCP 서버는 `talkloft` CLI 실행 파일의 하위 명령이다. 데스크톱 앱(`talkloft-app`)과는 실행 파일을 나눈다(Windows GUI 앱은 콘솔 출력이 없어서, [D-21](workspace.md#실행-파일)). 평가 도구도 `talkloft eval`로 합친다.
 - 앱이 꺼져 있어도 동작한다. 기록 DB와 설정 DB는 WAL 모드라 앱이 쓰는 중에도 읽을 수 있다. CLI가 설정 DB에 쓴 변경은 앱이 켜져 있으면 2초 안에 알아채 다음 발화부터 적용한다([설정](config.md) 「다른 프로세스가 쓴 변경」).
 - 다시 돌리기는 앱과 같은 제공자 설정과 API 키(OS 보안 저장소)를 쓴다.
@@ -135,7 +135,7 @@ examples:
 - 버전 행은 그 버전을 쓴 발화를 기록할 때 같은 작업에서 발화보다 먼저 저장한다(`utterance.prompt_version_id`의 외래 키). 같은 ID면 다시 쓰지 않는다. 그래서 system이 같은 두 프로필은 버전 행 하나를 같이 쓰고, 그 행의 `layers_json`은 그 버전을 처음 만든 층의 원본이다.
 - 에이전트를 통해 적용한 변경은 바꾸기 전 값을 설정 DB의 변경 기록에 남긴다([설정](config.md) 「되돌리기」). `talkloft prompt history`는 프롬프트 버전과 그 버전을 만든 변경 기록 ID를 함께 보이고, `talkloft prompt rollback <변경 기록 ID>`가 그 기록을 되돌린다.
 - 사람이 가져오기로 고친 경우도 다음 발화에서 조립된 프롬프트가 바뀌어 버전이 생긴다. 가져오기와 에이전트 적용이 같은 이력에 남는다.
-- 앱이 발화를 기록할 때 새 버전의 `source`는 사용자 층(공통 지침·스타일·예시·프로필 지시문)이 모두 비어 있으면 `app_update`, 하나라도 있으면 `user_edit`다. 앱은 프롬프트가 바뀐 이유를 모르므로, 에이전트 적용·되돌리기로 생긴 버전도 앱이 처음 쓰면 `user_edit`로 남는다.
+- 앱이 발화를 기록할 때 새 버전의 `source`는 사용자 층(공통 지침·스타일·예시·프로필 지시문)이 모두 비어 있으면 `app_update`, 하나라도 있으면 `user_edit`다. 앱은 프롬프트가 바뀐 이유를 모른다. 그래서 `prompt apply`·`prompt rollback`은 설정을 쓴 뒤 바뀐 버전(지금 설정의 모든 프로필과 프로필 없음 중 조립한 system이 바뀐 것)을 앱보다 먼저 출처 `agent_apply`·`rollback`으로 남긴다. 같은 ID면 다시 쓰지 않으므로 앱이 그 버전을 처음 써도 행은 그 출처로 남는다. 이미 있던 버전(예: 되돌려 예전 버전으로 돌아감)은 처음 출처 그대로다.
 
 ## CLI
 
@@ -149,12 +149,12 @@ examples:
 | `talkloft prompt show [--profile id] [--layers]` | 지금 적용되는 프롬프트, 층별 출처 | 없음 |
 | `talkloft replay <id...> [--llm provider] [--model m] [--style s] [--rules-file f] [--instructions "..."] [--from stt\|replace\|llm] [--yes]` | 바꾼 설정으로 다시 돌려 원래 결과와 비교 | 없음 (API 호출 비용만) |
 | `talkloft compare --traces <query> --variant a.yaml --variant b.yaml [--from replace\|llm] [--yes]` | 여러 변형 × 여러 트레이스 비교표 | 없음 |
-| `talkloft prompt propose <patch.yaml>` | 사용자 층 변경안 검증 + 최근 트레이스로 미리보기 + 회귀 확인 | 없음. 제안 ID 반환 |
-| `talkloft prompt apply <proposal-id>` | 제안 적용(설정의 쓰기 경로), 변경 기록, 버전 기록 | 설정 DB 변경 |
-| `talkloft prompt history` / `rollback <변경 기록 ID>` | 이력(프롬프트 버전과 변경 기록 ID), 되돌리기. `prompt rollback`은 `talkloft settings undo`와 같은 되돌리기이고, 대상은 에이전트 적용(`agent_apply`) 기록뿐이다 | 롤백은 설정 DB 변경 |
-| `talkloft examples add --from-trace <id> --output "..." [--scope ...]` | 트레이스로 예시 추가 (propose/apply 거침) | 적용 시 변경 |
-| `talkloft dict add --match ... --to ...` | 사전 규칙 추가 (propose/apply 거침) | 적용 시 변경 |
-| `talkloft prompt export` / `import <file>` | 프롬프트 팩 내보내기·가져오기 (가져오기는 propose 거침) | 가져오기 적용 시 변경 |
+| `talkloft prompt propose <patch.yaml> [--traces <query>] [--eval-manifest <파일>] [--yes]` | 사용자 층 변경안 검증 + 최근 트레이스·평가 세트 답변 함정으로 변경 전·후 다시 돌리기 + 회귀 확인 | 기록 DB의 `prompt_proposal` 한 행, `playground/runs/`. 제안 ID 반환 |
+| `talkloft prompt apply <proposal-id> [--force]` | 제안 적용(설정의 쓰기 경로), 변경 기록(`agent_apply`), 버전 기록. 경고가 있는 제안은 `--force` 없이 거부 | 설정 DB 변경 |
+| `talkloft prompt history [--limit N]` / `rollback <변경 기록 ID> [--yes]` | 이력(사용자 층 변경 기록과 그 제안·프롬프트 버전, 프롬프트 버전 목록), 되돌리기. `prompt rollback`은 `talkloft settings undo`와 같은 되돌리기이고(`--yes` 없이는 미리보기), 대상은 에이전트 적용(`agent_apply`) 기록뿐이다 | 롤백은 설정 DB 변경 |
+| `talkloft examples add --from-trace <id> --output "..." [--scope style=<s>\|profile=<p>] [--id <id>]` | 트레이스로 예시 추가 제안 (propose 와 같은 길, 적용은 `prompt apply`) | `propose`와 같다 |
+| `talkloft dict add --match ... --to ... [--regex] [--no-particles]` | 사전 치환 규칙 추가 제안 (같은 `match`면 바꿈) | `propose`와 같다 |
+| `talkloft prompt export --output <파일>` / `import <file>` | 프롬프트 팩 내보내기·가져오기 (가져오기는 propose 거침) | 내보내기는 새 파일만, 가져오기는 `propose`와 같다 |
 | `talkloft eval ...` | 평가 세트 실행 (D-14의 채점 도구) | 없음 |
 
 `traces`의 규칙:
@@ -193,6 +193,37 @@ examples:
       output: "아 그거 내가 어제 고쳤거든. 확인해 봐."
       scope: { profile: messenger }
 ```
+
+```yaml
+# 전체 문법 (모두 선택, 하나는 있어야 한다)
+version: 1                       # 없으면 1
+rules:
+  add: [줄...]                   # 공통 지침 끝에 `- 줄`. 같은 줄이 있으면 건너뜀
+  append: "본문"                 # 본문 덩어리를 끝에 덧붙임(팩). 같은 덩어리가 있으면 건너뜀
+styles:
+  casual: { add: [규칙...] }     # 내장 스타일: 추가 규칙
+  terse_ko: { base: minimal, add: [규칙...] }   # 새 스타일: base 는 내장만
+profiles:
+  <id>: { instructions: "..." }  # 있는 프로필의 지시문만 바꿈(빈 문자열은 지움)
+examples:
+  add:
+    - { id: ex-1, input: "...", output: "...", scope: { style: casual }, source: utterance/<id> }
+    - { from_trace: <발화 ID>, output: "..." }   # input 대신. id 를 빼면 ex-<ULID>
+dictionary:
+  vocabulary: { add: [용어...] }
+  replacements: { add: [{ match: 쿠버네티스, to: Kubernetes, regex: false, particles: true }] }   # 같은 match 면 바꿈
+```
+
+변경안·제안의 규칙:
+
+- 모르는 키는 오류다. 그래서 기본 템플릿·기본 스타일·출력 검사·체인·모델·프로필의 다른 키를 바꾸는 변경안은 문법에서 거부된다(규칙 9). 문법·타입·모르는 키 오류에는 설정 YAML과 같이 파일·줄·열·키 경로가 붙고, 의미 오류(없는 프로필, 내장 스타일에 `base`, `base`가 내장이 아님, 빈 줄·출력, `from_trace`와 `input`을 함께 줌, 없는·톰스톤·전사가 이어지지 않은 발화, 같은 예시 `id`가 다른 내용으로 있음)는 키 경로(`examples.add[0].from_trace`)로 모두 모아 알린다. 바뀌는 것이 하나도 없는 변경안은 오류다.
+- `from_trace`는 그 발화의 치환 후 텍스트(LLM 입력)를 예시 `input`으로, `source`를 `utterance/<id>`로 쓴다. 이것을 푼 변경안을 제안에 저장하므로 적용할 때 발화를 다시 읽지 않는다.
+- 얹는 곳은 설정 DB에 저장된 값이고, 얹은 설정 전체를 쓰기 경로와 같은 검증으로 본다(오류면 거부, 경고는 싣는다). 바뀐 몫(`prompt_rules`·`prompt_styles`·`prompt_examples`·`profiles`·`dictionary`)이 적용의 변경 기록 몫이다.
+- 제안은 바뀌는 몫들의 저장된 값의 해시(`base_digest`)를 묶는다. `apply`는 쓰기 잠금을 잡고 다시 읽은 그 몫들의 해시가 같을 때만 다시 읽은 값에 변경안을 얹는다. 다르면(그사이 가져오기·화면·다른 제안이 같은 몫을 바꿈) 아무것도 쓰지 않고 다시 `propose`하라고 알린다. 다른 몫이 바뀐 것은 막지 않는다. 열린(`open`) 제안만 적용하고, 적용하면 `applied`가 된다.
+- `apply`는 설정 DB를 먼저 커밋하고(실제 효과), 그 뒤 기록 DB에 프롬프트 버전과 적용 표시를 남긴다. 뒤쪽이 실패하면 「설정은 적용했다(변경 기록 ID)」와 함께 실패로 알린다 — 같은 제안을 다시 적용해도 해시가 달라 두 번 얹히지 않는다.
+- `prompt history`는 사용자 층 몫을 바꾼 변경 기록(가져오기·에이전트 적용·되돌리기, 새것부터)과 기록 DB의 프롬프트 버전(새것부터)을 보인다. 에이전트 적용 기록에는 그 제안 ID와 바뀐 프롬프트 버전이 붙고, 그 버전에는 변경 기록 ID가 붙는다(제안의 적용 표시가 둘을 잇는다). 다른 길로 생긴 버전은 변경 기록을 모른다.
+- 이 명령들(`prompt propose·apply·history·rollback·export·import`, `examples add`, `dict add`)도 `--data-dir`(로그도 따른다)·`--json`을 받고, 설정 DB·기록 DB가 없거나 읽지 못하면 실패한다(CLI는 둘 다 만들지 않고 판을 올리지 않는다). 쓰는 명령(제안 행, `apply`, `rollback --yes`)은 데이터 폴더의 `device_id`가 있어야 한다. 실패하면 `--json`이어도 표준 출력은 비운다. 로그에는 제안·실행·변경 기록·발화 ID와 수, 몫 이름만 남긴다.
+- 프롬프트 팩은 변경안 파일 그 자체다. `prompt export`는 지금 사용자 층 전체를 쓴다: 공통 지침 본문 → `rules.append`, 스타일 → `styles`, 예시(원래 `id`·`source`) → `examples.add`, 지시문이 있는 프로필 → `profiles`, 사전 → `dictionary`. 맨 위에 팩이라는 주석을 단다. 같은 이름 파일이 있으면 쓰지 않는다. `prompt import`는 `propose`와 같은 길이고, 받는 쪽에 없는 프로필의 지시문만 오류 대신 건너뛰고 결과의 `notes`에 남긴다. 같은 팩을 다시 가져오면 바뀌는 것이 없어 오류다.
 
 ## MCP 서버
 
@@ -237,9 +268,9 @@ STT 단계 문제(용어 오인식)는 프롬프트가 아니라 사전 규칙�
 
 - 쓰기는 사용자 층(설정 DB의 프롬프트 몫, 프로필 지시문, 사전)만 대상으로 하고, 반드시 `propose` → 사용자 확인 → `apply` 순서를 거친다. MCP 쓰기 도구는 `confirm: true` 없이는 거부한다.
 - `propose`는 자동 회귀 확인을 한다.
-    - 최근 트레이스 K개(기본 20)와, 있으면 평가 세트 `dev`에서 답변 함정 범주(D-14)를 다시 돌린다.
-    - 출력 검사 실패, 답변·요약으로 보이는 결과, 말투 등급 유지율, 영어 용어 정확도를 변경 전과 비교한다.
-    - 답변·요약이 늘거나 용어 정확도가 떨어지면 제안에 경고를 붙이고, `apply`는 `--force` 없이는 거부한다.
+    - 최근 트레이스 K개(기본 20, `--traces`로 `compare`와 같은 문법)와, 있으면 평가 세트 `dev`에서 답변 함정 범주(D-14 「구성」의 `ai_coding_question`)를 변경 전(지금 설정)·후(얹은 설정) 두 변형으로 다시 돌린다. 시작은 늘 `--from replace`다(사전 변경도 비교에 든다). 평가 세트는 오디오 없이 매니페스트의 `verbatim`을 STT 원문으로 보고 그 변형의 사전 치환부터 돌며, 프로필은 항목의 `profile`을 지금 설정에서 찾는다. 매니페스트는 `--eval-manifest`, 없으면 작업 폴더의 `eval/manifest.yaml`(`talkloft eval`과 같은 기본)이고 그것도 없으면 건너뛰고 결과에 사유를 싣는다.
+    - 출력 검사 실패, 답변·요약으로 보이는 결과, 말투 등급 유지율, 영어 용어 정확도를 변경 전과 비교한다. 답변·요약으로 보이는 실행은 출력 검사가 응답을 길이 비율·용어 손실로 거부했거나, LLM 결과가 기준 텍스트와 CER 0.3을 넘게 다른 것이다(기준은 평가 항목이면 `expected`, 트레이스면 이번 LLM 입력. 평가의 「답변·요약 확인 후보」와 같은 수). 말투 등급 유지율은 이번 LLM 입력 → 결과, 영어 용어 정확도는 평가 항목이면 `terms`, 트레이스면 이번 LLM 입력에 나온 사전 용어가 결과에 나온 비율이다(LLM 결과만 센다). CER·용어 판정은 `talkloft eval`과 같은 함수다.
+    - 답변·요약이 늘거나 용어 정확도가 떨어지면 제안에 경고를 붙이고, `apply`는 `--force` 없이는 거부한다. 변경 전이나 후에 출력 검사까지 간 응답이 하나도 없으면 견줄 수 없으므로 「확인하지 못함」 경고를 붙인다. 문턱은 「조금이라도」다 — LLM이 흔들려 경고가 날 수 있고, 사람이 결과를 보고 `--force`로 넘긴다.
 - 사용자 지침이 기본 템플릿의 답변 금지 규칙을 끌 수는 없다. 사용자 층은 기본 규칙 뒤에 "추가"만 된다.
 - 프라이버시: 트레이스에는 받아쓴 모든 내용이 들어 있다. 에이전트에 연결하면 에이전트가 쓰는 모델 제공자에게 그 내용이 전달된다. 연결 안내와 `talkloft mcp` 첫 실행 때 이 점을 알린다. `--redact`를 주면 트레이스 본문 대신 길이·차이 위치만 보낸다.
 - 다시 돌리기의 API 비용: `replay`·`compare`·`propose`는 실행 전 예상 호출 수를 보여 주고, 한 번에 100회를 넘으면 `--yes`를 요구한다(100회 정확히는 돈다).
@@ -264,13 +295,14 @@ MVP 1단계부터 기록해야 나중에 플레이그라운드에서 볼 수 있
 | `utterance` | `tone_shift`, `ending_changes` | TEXT, INTEGER | 말투 변화 표시 |
 | `utterance` | `audio_path` | TEXT | 최근 오디오 보관이 켜진 경우만 |
 | 새 테이블 `prompt_version` | `id`(해시), `created_at`, `base_version`, `system_text`, `layers_json`, `source`(`app_update`, `user_edit`, `agent_apply`, `rollback`) + `device_id`, `updated_at`, `deleted_at` | TEXT(시각은 INTEGER) | 프롬프트 버전 |
-| 새 테이블 `prompt_proposal` | `id`, `created_at`, `patch_json`, `preview_json`, `status`(`open`, `applied`, `discarded`) + `device_id`, `updated_at`, `deleted_at` | TEXT(시각은 INTEGER) | 제안과 미리보기 결과 |
+| 새 테이블 `prompt_proposal` | `id`, `created_at`, `patch_json`, `preview_json`, `status`(`open`, `applied`, `discarded`) + `device_id`, `updated_at`, `deleted_at` | TEXT(시각은 INTEGER) | 제안과 미리보기 결과. `patch_json`은 `{version, patch(from_trace 를 푼 변경안), parts, base_digest, missing_profiles}`, `preview_json`은 회귀 확인 요약 `{run{id, file, …}, parts, notes, config_warnings, eval_set, metrics{before, after}, warnings[{code, message}]}`(결과 본문은 runs 파일에)이고, 적용하면 `applied{change_id, prompt_version_ids, applied_at_ms}`를 더한다. `discarded`는 아직 쓰지 않는다(묵은 제안은 `apply`가 해시로 거부한다) |
 
 두 새 테이블의 `device_id`·`updated_at`·`deleted_at`은 모든 행에 두는 규칙(구현 안내 규칙 14)에 맞춘 열이다. `prompt_version.id`는 그 규칙의 ULID 예외다.
 
 `replay`·`compare` 결과는 DB에 넣지 않고 데이터 폴더의 `playground/runs/`에 JSONL로 남긴다. 기록이 실제 사용 데이터와 섞이지 않게 하기 위해서다.
 
-- 실행 하나가 파일 하나다: `playground/runs/<실행 ULID>-<replay|compare>.jsonl`. 첫 줄은 `{"type":"run", …}`(실행 ID·종류·시각 `created_at_ms`·`from`·변형·트레이스 ID·실행 수·예상 호출 수·경고), 그 뒤 (트레이스 × 변형)마다 `{"type":"result", …}` 한 줄이다(결과 줄의 모양은 `--json` 출력의 `results[]`와 같다).
+- 실행 하나가 파일 하나다: `playground/runs/<실행 ULID>-<replay|compare|propose>.jsonl`. 첫 줄은 `{"type":"run", …}`(실행 ID·종류·시각 `created_at_ms`·`from`·변형·트레이스 ID·(`propose`면) 평가 항목 ID·실행 수·예상 호출 수·경고), 그 뒤 (트레이스 × 변형)마다 `{"type":"result", …}` 한 줄(모양은 `--json` 출력의 `results[]`와 같다. 평가 항목이면 `trace_id` 대신 `eval_item`), 끝에 `{"type":"end", "results": N}`이다.
+- 줄 단위로 쓴다: 첫 호출 전에 파일을 열어 첫 줄을 쓰고, 결과가 나올 때마다 한 줄을 덧붙인다. 중간에 끊으면(Ctrl-C) 이미 부른 결과가 남고, 끝 줄이 없어 덜 끝난 실행인 것을 안다. 줄을 쓰지 못하면 다음 호출 전에 멈춘다. 파일을 열지 못하면 아무것도 부르지 않는다.
 - 받아쓴 내용이 들어 있어 unix에서는 새로 만드는 폴더를 0700, 파일을 0600으로 만든다. 같은 이름이 있으면 덮지 않는다. 앱은 이 폴더를 지우지 않는다 — 지우는 것은 사람 몫이다. 진단 정보 내보내기에도 넣지 않는다.
 - 결과를 남기지 못하면 명령은 실패다. 결과가 어디에도 없는 실행을 성공으로 보이지 않는다.
 
@@ -280,5 +312,5 @@ MVP 1단계부터 기록해야 나중에 플레이그라운드에서 볼 수 있
 | --- | --- |
 | MVP 1단계 | 트레이스 열과 `prompt_version` 기록, 말투 변화 표시. `talkloft` CLI에 `eval`, `traces list/show/diff` (읽기 전용) |
 | MVP 3단계 (LLM 정리) | 프롬프트 층 구조(설정 DB의 사용자 층, 가져오기·내보내기는 `prompts/`) |
-| 후속 8단계 (플레이그라운드, [D-56](../../adr/d-56-playground-scope.md)) | 셋으로 나눠 차례로 병합한다. A(읽기·실험): core `playground` 서비스, `prompt show`, `replay`(`--from replace`·`llm`), `compare`, `playground/runs/`, 예상 호출 수 확인. B(쓰기·안전장치): `prompt propose`(회귀 확인)·`apply`·`history`·`rollback`, `examples add`, `dict add`, 프롬프트 팩. C: `talkloft mcp`, `talkloft skill install` |
+| 후속 8단계 (플레이그라운드, [D-56](../../adr/d-56-playground-scope.md)) | 셋으로 나눠 차례로 병합한다. A(읽기·실험, 병합): core `playground` 서비스, `prompt show`, `replay`(`--from replace`·`llm`), `compare`, `playground/runs/`, 예상 호출 수 확인. B(쓰기·안전장치, 만듦): `prompt propose`(회귀 확인)·`apply`·`history`·`rollback`, `examples add`, `dict add`, 프롬프트 팩(`prompt export`·`import`), 줄 단위 runs 파일. C(남음): `talkloft mcp`, `talkloft skill install` |
 | 음성 트랙 | 최근 오디오 보관과 `replay --from stt`(D-56). 그때까지 `--from stt`는 오류다 |

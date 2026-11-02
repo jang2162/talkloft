@@ -4,8 +4,10 @@ mod common;
 
 use common::*;
 use serde_json::json;
-use talkloft_core::{CancelToken, LlmProvider, ProviderError};
-use talkloft_llm::{AnthropicLlm, OpenAiCompatibleLlm};
+use std::sync::Arc;
+
+use talkloft_core::{CancelToken, LlmProvider, ProviderError, SttProvider, SttRequest};
+use talkloft_llm::{AnthropicLlm, OpenAiCompatibleLlm, OpenAiCompatibleStt};
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -16,6 +18,7 @@ async fn loopback_endpoints_bypass_env_proxy_but_remote_ones_use_it() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "choices": [{ "message": { "content": "via proxy" }, "finish_reason": "stop" }],
             "content": [{ "type": "text", "text": "via proxy" }],
+            "text": "via proxy",
             "stop_reason": "end_turn"
         })))
         .mount(&proxy)
@@ -50,7 +53,42 @@ async fn loopback_endpoints_bypass_env_proxy_but_remote_ones_use_it() {
             llm.id()
         );
     }
+    // 원격 STT(D-55)도 같다: 루프백은 프록시를 거치지 않는다.
+    let stt_request = || SttRequest {
+        pcm: Arc::from(vec![0.0f32; 160]),
+        language: None,
+        vocabulary: Vec::new(),
+        context_prompt: None,
+    };
+    for base in [&closed, &localhost] {
+        let stt = OpenAiCompatibleStt::new("remote", base, "m", false, None, true).unwrap();
+        let error = stt
+            .transcribe(stt_request(), CancelToken::new())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error,
+            ProviderError::unavailable("connect failed"),
+            "{base}"
+        );
+    }
     assert!(proxy.received_requests().await.unwrap().is_empty());
+
+    let remote_stt = OpenAiCompatibleStt::new(
+        "remote",
+        "http://stt.example.invalid/v1",
+        "m",
+        false,
+        None,
+        true,
+    )
+    .unwrap();
+    let result = remote_stt
+        .transcribe(stt_request(), CancelToken::new())
+        .await
+        .unwrap();
+    assert_eq!(result.text.expose(), "via proxy");
+    assert_eq!(proxy.received_requests().await.unwrap().len(), 1);
 
     // 원격 주소는 사용자가 둔 프록시를 따른다(회사망에서는 프록시 없이 나갈 수 없다).
     let remote =
@@ -60,5 +98,5 @@ async fn loopback_endpoints_bypass_env_proxy_but_remote_ones_use_it() {
         .await
         .unwrap();
     assert_eq!(result.text.expose(), "via proxy");
-    assert_eq!(proxy.received_requests().await.unwrap().len(), 1);
+    assert_eq!(proxy.received_requests().await.unwrap().len(), 2);
 }

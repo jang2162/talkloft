@@ -1207,6 +1207,82 @@ fn patch_problems_name_the_key_path() {
     assert!(clash[0].starts_with("examples.add[0].id:"), "{clash:?}");
 }
 
+/// 같은 `id`·입력·출력이어도 범위가 다르면 「다른 내용」이다 — 건너뛰면 준 범위가 조용히 버려진다.
+#[test]
+fn an_example_with_the_same_id_but_another_scope_is_a_clash() {
+    let before = stored();
+    let first = resolved(json!({ "examples": { "add": [
+        { "id": "ex-1", "input": "a", "output": "b", "scope": { "style": "casual" } }
+    ] } }))
+    .apply(&before, MissingProfile::Error)
+    .unwrap();
+    for scope in [
+        json!({ "profile": "messenger" }),
+        json!({ "style": "polished" }),
+        json!({}),
+    ] {
+        let clash = resolved(json!({ "examples": { "add": [
+            { "id": "ex-1", "input": "a", "output": "b", "scope": scope }
+        ] } }))
+        .apply(&first.after, MissingProfile::Error)
+        .err()
+        .unwrap_or_else(|| panic!("{scope}: 다른 범위인데 건너뛰었다"));
+        assert!(clash[0].starts_with("examples.add[0].id:"), "{clash:?}");
+    }
+    // 범위까지 같으면 같은 예시라 건너뛴다(바뀌는 것이 없다).
+    let same = resolved(json!({ "examples": { "add": [
+        { "id": "ex-1", "input": "a", "output": "b", "scope": { "style": "casual" } }
+    ] } }))
+    .apply(&first.after, MissingProfile::Error)
+    .err()
+    .unwrap();
+    assert_eq!(
+        same,
+        vec!["바뀌는 것이 없다(모두 이미 있거나 같은 값이다)".to_owned()]
+    );
+    // 범위 없음과 빈 범위는 같다.
+    let bare = resolved(json!({ "examples": { "add": [
+        { "id": "ex-2", "input": "a", "output": "b" }
+    ] } }))
+    .apply(&before, MissingProfile::Error)
+    .unwrap();
+    assert!(
+        resolved(json!({ "examples": { "add": [
+            { "id": "ex-2", "input": "a", "output": "b", "scope": {} }
+        ] } }))
+        .apply(&bare.after, MissingProfile::Error)
+        .is_err_and(|p| p[0].starts_with("바뀌는 것이 없다"))
+    );
+}
+
+/// `rules.append` 의 「이미 있음」은 줄 경계로 본다: 기존 줄의 일부(`- a` 와 `- ab`)는 있는 것이 아니다.
+#[test]
+fn rules_append_matches_whole_lines() {
+    let before = stored();
+    let first = resolved(json!({ "rules": { "append": "- ab\n- cd" } }))
+        .apply(&before, MissingProfile::Error)
+        .unwrap();
+    let applied = resolved(json!({ "rules": { "append": "- a" } }))
+        .apply(&first.after, MissingProfile::Error)
+        .expect("`- a` 는 `- ab` 의 일부일 뿐 있는 줄이 아니다");
+    assert_eq!(
+        applied.after.prompt_rules.as_deref(),
+        Some("- ab\n- cd\n- a")
+    );
+    assert!(applied.notes.is_empty(), "{:?}", applied.notes);
+    // 한 줄 안에서 줄을 걸치는 덩어리(`b\n- c`)도 있는 것이 아니다.
+    let across = resolved(json!({ "rules": { "append": "b\n- c" } }))
+        .apply(&first.after, MissingProfile::Error)
+        .unwrap();
+    assert!(across.notes.is_empty(), "{:?}", across.notes);
+    // 연속한 줄로 그대로 있으면(줄 끝 공백은 보지 않는다) 건너뛴다.
+    let again = resolved(json!({ "rules": { "append": "- ab  \n- cd" } }))
+        .apply(&first.after, MissingProfile::Error)
+        .err()
+        .unwrap();
+    assert!(again[0].starts_with("바뀌는 것이 없다"), "{again:?}");
+}
+
 #[test]
 fn examples_from_a_trace_take_its_llm_input() {
     let history = History::new(vec![

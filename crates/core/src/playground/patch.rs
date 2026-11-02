@@ -390,7 +390,7 @@ impl ResolvedPatch {
             let block = block.trim();
             if block.is_empty() {
                 problems.push("rules.append: 비었다".to_owned());
-            } else if rules.contains(block) {
+            } else if contains_lines(&rules, block) {
                 notes.push("rules.append: 이미 있는 본문이라 건너뛴다".to_owned());
             } else {
                 push_block(&mut rules, block);
@@ -614,10 +614,32 @@ fn example_value(example: &Example) -> Value {
     Value::Object(value)
 }
 
+/// 같은 `id` 의 예시가 같은 내용인가: 입력·출력·범위(`scope`)가 모두 같다. 범위만 다른 것도 「다른 내용」이다 —
+/// 건너뛰면 사람이 준 범위가 조용히 버려진다. 범위가 없는 것과 빈 범위는 같다.
 fn same_example(existing: &Value, new: &Value) -> bool {
+    let scope = |v: &Value, key: &str| {
+        v.get("scope")
+            .and_then(|s| s.get(key))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
     ["input", "output"]
         .iter()
         .all(|key| existing.get(*key) == new.get(*key))
+        && ["style", "profile"]
+            .iter()
+            .all(|key| scope(existing, key) == scope(new, key))
+}
+
+/// `block` 의 줄들이 `text` 안에 연속한 줄로 있는가(줄 끝 공백은 보지 않는다). 부분 문자열로 보면 `- a` 가 `- ab`
+/// 안에 있다고 판정한다.
+fn contains_lines(text: &str, block: &str) -> bool {
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    let block: Vec<&str> = block.lines().map(str::trim_end).collect();
+    !block.is_empty()
+        && lines
+            .windows(block.len())
+            .any(|window| window == block.as_slice())
 }
 
 /// 바꾸는 몫들의 저장된 값의 해시(`sha256:<hex>`). 제안에 묶고, `apply` 가 쓰기 잠금 안에서 다시 읽은 값과 견준다

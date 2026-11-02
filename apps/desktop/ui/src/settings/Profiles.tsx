@@ -17,7 +17,8 @@ import {
   appLabel,
   deleteConfirmText,
   hotkeyOverrideText,
-  LOADS_ANOTHER_MODEL_TEXT,
+  localOnThisDevice,
+  localTransmissionText,
   LOW_MEMORY_TEXT,
   lowMemoryWarning,
   MODES,
@@ -30,9 +31,14 @@ import {
   profileHotkeyText,
   profileLanguageChoice,
   profileLlmMethodLabel,
+  PROFILE_SPEECH_MODES,
+  profileModelDimmed,
   profileModelNeedsDownload,
+  profileModelNote,
   profileModelValue,
   profileName,
+  profileSpeechValue,
+  speechTransmissionText,
 } from "./screen";
 import { Badge, Empty, ErrorState, Header, isMac, Loading } from "./shared";
 import { type SaveResult, SaveNote, useFieldResults, useScreen } from "./useScreen";
@@ -618,28 +624,53 @@ function SttRows({
     });
     return () => void off.then((f) => f());
   }, [reread]);
+  const modelNote = profileModelNote(profile.stt);
+  const transmission = speechTransmissionText(profile.stt.effective_mode, view.speech.remote);
   return (
     <div className="form">
-      <Row label="STT 모델">
+      <Row label="STT 방식">
         <select
-          aria-label="STT 모델"
-          value={value}
-          onChange={(e) => {
-            if (e.target.value === PROFILE_MODEL_CUSTOM) return;
-            void save("stt", { kind: "set_stt_model", id, model: e.target.value || null });
-          }}
+          aria-label="STT 방식"
+          value={profileSpeechValue(profile.stt)}
+          onChange={(e) =>
+            void save("stt_mode", {
+              kind: "set_stt_mode",
+              id,
+              mode: (e.target.value || null) as (typeof PROFILE_SPEECH_MODES)[number]["value"],
+            })
+          }
         >
-          <option value={PROFILE_MODEL_FOLLOW}>기본 모델 따름</option>
-          {catalog.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
+          {PROFILE_SPEECH_MODES.map((m) => (
+            <option key={m.label} value={m.value ?? ""}>
+              {m.label}
             </option>
           ))}
-          {value === PROFILE_MODEL_CUSTOM && (
-            <option value={PROFILE_MODEL_CUSTOM}>사용자 지정 ({profile.stt.provider})</option>
-          )}
         </select>
-        {profile.stt.loads_another_model && <p className="hint">{LOADS_ANOTHER_MODEL_TEXT}</p>}
+        {transmission && <p className="hint">{transmission}</p>}
+        <SaveNote result={resultOf("stt_mode")} />
+      </Row>
+      <Row label="STT 모델">
+        <div className={profileModelDimmed(profile.stt) ? "dimmed" : undefined}>
+          <select
+            aria-label="STT 모델"
+            value={value}
+            onChange={(e) => {
+              if (e.target.value === PROFILE_MODEL_CUSTOM) return;
+              void save("stt", { kind: "set_stt_model", id, model: e.target.value || null });
+            }}
+          >
+            <option value={PROFILE_MODEL_FOLLOW}>기본 모델 따름</option>
+            {catalog.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+            {value === PROFILE_MODEL_CUSTOM && (
+              <option value={PROFILE_MODEL_CUSTOM}>사용자 지정 ({profile.stt.provider})</option>
+            )}
+          </select>
+        </div>
+        {modelNote && <p className="hint">{modelNote}</p>}
         {profileModelNeedsDownload(profile.stt) && (
           <p className="hint">
             이 모델을 아직 받지 않았어요.{" "}
@@ -725,7 +756,10 @@ function CleanupRows({
             </li>
           )}
         </ul>
-        {lowMemoryWarning(effective, below) && <p className="callout tone-warn">{LOW_MEMORY_TEXT}</p>}
+        {lowMemoryWarning(effective, below, localOnThisDevice(view.llm)) && (
+          <p className="callout tone-warn">{LOW_MEMORY_TEXT}</p>
+        )}
+        {localTransmissionText(effective, view.llm) && <p className="hint">{localTransmissionText(effective, view.llm)}</p>}
         {apiTransmissionNotice(effective) && <p className="hint">{API_TRANSMISSION_TEXT}</p>}
         <SaveNote result={resultOf("llm_method")} />
       </Row>

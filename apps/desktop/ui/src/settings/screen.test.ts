@@ -433,3 +433,118 @@ test("STT 모델 칸: 따름은 빈 값, 카탈로그 모델은 카탈로그 표
   assert.ok(!profileModelNeedsDownload(stt));
   assert.match(LOADS_ANOTHER_MODEL_TEXT, /첫 조각이 늦어져요/);
 });
+
+// --- 음성 인식(STT) 방식 (D-55) -------------------------------------------------------------------
+
+import {
+  localOnThisDevice,
+  localTransmissionText,
+  PROFILE_SPEECH_MODES,
+  profileModelDimmed,
+  profileModelNote,
+  profileSpeechText,
+  profileSpeechValue,
+  REMOTE_FALLBACK_MODEL_TEXT,
+  REMOTE_ONLY_MODEL_TEXT,
+  remoteCheckText,
+  remoteFieldsDimmed,
+  remoteFirstWithoutModel,
+  SPEECH_MODES,
+  speechModeLabel,
+  speechTransmissionText,
+  LOADS_ANOTHER_MODEL_TEXT as LOADS_TEXT,
+} from "./screen.ts";
+
+test("STT 방식 셋과 프로필의 「기본 방식 따름」", () => {
+  assert.deepEqual(
+    SPEECH_MODES.map((m) => m.value),
+    ["local", "remote_first", "remote_only"],
+  );
+  assert.equal(speechModeLabel("remote_first"), "원격 먼저, 실패하면 이 기기");
+  assert.equal(PROFILE_SPEECH_MODES[0].value, null);
+  assert.equal(PROFILE_SPEECH_MODES[0].label, "기본 방식 따름");
+  assert.equal(profileSpeechText({ id: "m", name: "메신저", mode: "remote_only" }), "메신저: 원격만");
+});
+
+test("원격 칸은 방식이 원격을 쓰지 않을 때만 흐리다", () => {
+  assert.equal(remoteFieldsDimmed("local"), true);
+  assert.equal(remoteFieldsDimmed("remote_first"), false);
+  assert.equal(remoteFieldsDimmed("remote_only"), false);
+});
+
+test("STT 전송 표시: 원격을 쓸 때만, 루프백이면 이 기기, 아니면 호스트와 실리는 것", () => {
+  const remote = { loopback: false, host: "100.64.0.10", vocabulary: true };
+  assert.equal(speechTransmissionText("local", remote), null);
+  assert.equal(speechTransmissionText("remote_first", null), null);
+  assert.equal(
+    speechTransmissionText("remote_first", remote),
+    "말한 오디오와 사전 용어·앞 문장이 100.64.0.10로 전송돼요.",
+  );
+  assert.equal(
+    speechTransmissionText("remote_only", { ...remote, vocabulary: false }),
+    "말한 오디오와 앞 문장이 100.64.0.10로 전송돼요.",
+  );
+  assert.match(speechTransmissionText("remote_only", { ...remote, loopback: true }) ?? "", /이 기기의 서버/);
+});
+
+test("원격 먼저에서 이 기기 모델을 받지 않았으면 안내한다(판정 못 했으면 보이지 않는다)", () => {
+  assert.equal(remoteFirstWithoutModel("remote_first", false), true);
+  assert.equal(remoteFirstWithoutModel("remote_first", true), false);
+  assert.equal(remoteFirstWithoutModel("remote_first", null), false);
+  assert.equal(remoteFirstWithoutModel("remote_only", false), false);
+  assert.equal(remoteFirstWithoutModel("local", false), false);
+});
+
+test("연결 확인 결과는 분류마다 문구가 다르다", () => {
+  const connected = remoteCheckText({ kind: "connected", elapsed_ms: 1234 });
+  assert.equal(connected.tone, "ok");
+  assert.equal(connected.text, "연결됐어요 (1.2초)");
+  assert.match(remoteCheckText({ kind: "auth_failed", status: 401 }).text, /인증.*401/);
+  assert.match(remoteCheckText({ kind: "not_found" }).text, /\/v1/);
+  assert.match(remoteCheckText({ kind: "server_error", status: 503 }).text, /503/);
+  const kinds = [
+    "connect_failed",
+    "timed_out",
+    "malformed_response",
+    "missing_key",
+    "invalid_address",
+    "not_configured",
+  ] as const;
+  const texts = new Set(kinds.map((kind) => remoteCheckText({ kind }).text));
+  assert.equal(texts.size, kinds.length);
+  for (const kind of kinds) assert.notEqual(remoteCheckText({ kind }).tone, "ok", kind);
+});
+
+test("프로필 STT 모델 칸: 원격 먼저면 폴백, 원격만이면 쓰지 않고 흐림, 이 기기만은 올리기 안내", () => {
+  const stt = (effective_mode: "local" | "remote_first" | "remote_only", loads_another_model = false) => ({
+    provider: null,
+    model: null,
+    custom: false,
+    loads_another_model,
+    model_ready: null,
+    mode: null,
+    effective_mode,
+  });
+  assert.equal(profileModelNote(stt("remote_first")), REMOTE_FALLBACK_MODEL_TEXT);
+  assert.equal(profileModelNote(stt("remote_only")), REMOTE_ONLY_MODEL_TEXT);
+  assert.equal(profileModelNote(stt("local", true)), LOADS_TEXT);
+  assert.equal(profileModelNote(stt("local")), null);
+  assert.equal(profileModelDimmed(stt("remote_only")), true);
+  assert.equal(profileModelDimmed(stt("remote_first")), false);
+  assert.equal(profileSpeechValue({ ...stt("local"), mode: null }), "");
+  assert.equal(profileSpeechValue({ ...stt("local"), mode: "local" }), "local");
+});
+
+test("정리 방식: 메모리 경고는 자체 서버가 이 기기일 때만, 원격 주소면 호스트로 전송 표시", () => {
+  const here = { local_base_url: "http://localhost:11434/v1", local_loopback: true, local_host: "localhost" };
+  const none = { local_base_url: null, local_loopback: false, local_host: null };
+  const away = { local_base_url: "http://100.64.0.10:11434/v1", local_loopback: false, local_host: "100.64.0.10" };
+  assert.equal(localOnThisDevice(here), true);
+  assert.equal(localOnThisDevice(none), true);
+  assert.equal(localOnThisDevice(away), false);
+  assert.equal(lowMemoryWarning("local_only", true, localOnThisDevice(here)), true);
+  assert.equal(lowMemoryWarning("local_only", true, localOnThisDevice(away)), false);
+  assert.equal(localTransmissionText("local_only", here), null);
+  assert.equal(localTransmissionText("api_only", away), null);
+  assert.match(localTransmissionText("api_then_local", away) ?? "", /100\.64\.0\.10로 전송돼요/);
+});

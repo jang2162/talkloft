@@ -4951,11 +4951,13 @@ dependencies = [
  "sha2",
  "talkloft-config",
  "talkloft-store",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "ulid",
 ]
 
 [[package]]

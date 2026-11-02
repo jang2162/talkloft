@@ -18,7 +18,10 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 tokio-util.workspace = true
 tracing.workspace = true
+# 플레이그라운드 실행 ID(`playground/runs/` 파일 이름). store 의 ID 와 같은 판이다.
+ulid.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 tracing-subscriber.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "test-util"] }

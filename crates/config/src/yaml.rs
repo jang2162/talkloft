@@ -49,6 +49,20 @@ pub(crate) struct YamlError {
     pub message: String,
 }
 
+/// 설정 몫이 아닌 YAML(플레이그라운드 변형 파일 등)을 값 트리로 읽는다. 오류는 파일·위치가 붙은 진단 하나다.
+/// 몫 파일처럼 `version` 을 보거나 타입으로 읽지 않는다 — 그것은 부르는 쪽이 한다.
+pub fn parse_value(file: &std::path::Path, text: &str) -> Result<Value, crate::Diagnostic> {
+    parse(text)
+        .map(|document| document.value)
+        .map_err(|error| crate::Diagnostic {
+            severity: crate::Severity::Error,
+            file: file.to_path_buf(),
+            location: error.location,
+            path: error.path,
+            message: error.message,
+        })
+}
+
 /// 별칭을 펼친 뒤의 노드 수 상한. 별칭을 겹겹이 걸어 크기를 지수로 불리는 파일을 막는다.
 const MAX_NODES: usize = 100_000;
 

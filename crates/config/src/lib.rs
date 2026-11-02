@@ -41,3 +41,4 @@ pub use profiles::{Profile, ProfilesFile};
 pub use prompts::{ExamplesFile, Prompts, StylesFile};
 pub use secret::SecretRef;
 pub use version::{CURRENT_VERSION, FileKind};
+pub use yaml::parse_value as parse_yaml_value;

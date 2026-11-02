@@ -1,0 +1,146 @@
+//! 지금 적용되는 정리 프롬프트와 층별 출처 (`talkloft prompt show`, playground.md 「프롬프트 구조: 사용자별 층」).
+
+use serde_json::{Value, json};
+use talkloft_config::{ConfigSet, Profile};
+use talkloft_store::PromptVersionSource;
+
+use super::{PlaygroundError, no_profile};
+use crate::cleaner::{BASE_PROMPT_VERSION, Cleaner};
+use crate::sensitive::Sensitive;
+
+/// 어느 프로필의 프롬프트인가.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileSource {
+    /// `--profile` 로 골랐다.
+    Argument,
+    /// `profiles.yaml` 의 `default`. 맞는 앱이 없을 때 앱이 쓰는 프로필이다.
+    Default,
+    /// 프로필 없음. `default` 도 없을 때 앱이 쓰는 기본값이다.
+    None,
+}
+
+impl ProfileSource {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Argument => "argument",
+            Self::Default => "default",
+            Self::None => "none",
+        }
+    }
+}
+
+/// 조립된 system 프롬프트와 층. `Debug` 는 버전·스타일만 보인다(본문은 내용 보호 대상).
+pub struct PromptView {
+    pub profile_id: Option<String>,
+    pub profile_source: ProfileSource,
+    pub version_id: String,
+    pub style: String,
+    pub base_style: String,
+    pub system: Sensitive<String>,
+    /// 조립 순서대로 층마다 `{layer, origin, …}`. 사용자 층이 그대로 들어 있어 내용 보호 대상이다.
+    pub layers: Sensitive<Vec<Value>>,
+}
+
+impl std::fmt::Debug for PromptView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PromptView")
+            .field("profile_id", &self.profile_id)
+            .field("profile_source", &self.profile_source)
+            .field("version_id", &self.version_id)
+            .field("style", &self.style)
+            .field("system", &self.system)
+            .field("layers", &self.layers.expose().len())
+            .finish()
+    }
+}
+
+impl PromptView {
+    /// `--json` 출력. 사용자가 자기 프롬프트를 보려고 부르는 출력이라 본문을 싣는다(`traces show` 와 같다).
+    pub fn to_json(&self, with_layers: bool) -> Value {
+        let mut v = json!({
+            "profile": { "id": self.profile_id, "source": self.profile_source.as_str() },
+            "version_id": self.version_id,
+            "base_version": BASE_PROMPT_VERSION,
+            "style": { "name": self.style, "base": self.base_style },
+            "system": self.system.expose(),
+        });
+        if with_layers {
+            v["layers"] = Value::Array(self.layers.expose().clone());
+        }
+        v
+    }
+}
+
+/// 지금 설정으로 조립한 프롬프트. `profile` 이 없으면 앱이 맞는 앱이 없을 때 쓰는 프로필(`default`, 없으면 프로필
+/// 없음)이다. 켜지 않은 프로필도 그 프롬프트를 보인다 — 프로필을 켜기 전에 확인하는 데 쓴다.
+pub fn prompt_view(
+    settings: &ConfigSet,
+    profile: Option<&str>,
+) -> Result<PromptView, PlaygroundError> {
+    let (profile, source): (Profile, ProfileSource) = match profile {
+        Some(id) => (
+            settings
+                .profiles
+                .get(id)
+                .cloned()
+                .ok_or_else(|| PlaygroundError::UnknownProfile(id.to_owned()))?,
+            ProfileSource::Argument,
+        ),
+        None => match settings
+            .profiles
+            .default
+            .as_deref()
+            .and_then(|id| settings.profiles.get(id))
+        {
+            Some(p) => (p.clone(), ProfileSource::Default),
+            None => (no_profile(), ProfileSource::None),
+        },
+    };
+    let cleaner = Cleaner::new(
+        &profile,
+        &settings.prompts,
+        &settings.dictionary,
+        PromptVersionSource::AppUpdate,
+    );
+    let prompt = cleaner.prompt();
+    let layers: Value = serde_json::from_str(prompt.layers_json().expose()).unwrap_or(Value::Null);
+    Ok(PromptView {
+        profile_id: (!profile.id.is_empty()).then(|| profile.id.clone()),
+        profile_source: source,
+        version_id: prompt.version_id().as_str().to_owned(),
+        style: prompt.style().name().to_owned(),
+        base_style: prompt.style().base().as_str().to_owned(),
+        system: prompt.system().clone(),
+        layers: Sensitive::new(layer_list(&layers, &profile.id)),
+    })
+}
+
+/// 조립이 남긴 층 원본(`layers_json`)을 조립 순서의 목록으로. `origin` 은 앱 내장(`builtin`)이거나 설정 DB 의 몫
+/// 이름(`settings export --only` 와 같은 이름)이다. 빈 사용자 층도 `null` 로 보인다 — 어디에 쓰면 되는지 알 수 있게.
+fn layer_list(layers: &Value, profile_id: &str) -> Vec<Value> {
+    let style = &layers["style"];
+    let examples = layers["examples"].as_array().cloned().unwrap_or_default();
+    let (builtin_examples, user_examples): (Vec<Value>, Vec<Value>) = examples
+        .into_iter()
+        .partition(|ex| ex["origin"] == "builtin");
+    vec![
+        json!({ "layer": "base_template", "origin": "builtin", "version": layers["base_version"] }),
+        json!({
+            "layer": "base_style", "origin": "builtin",
+            "name": style["base"], "rules": style["builtin_rules"],
+        }),
+        json!({
+            "layer": "user_style", "origin": "prompt_styles",
+            "name": style["name"], "rules": style["user_rules"],
+        }),
+        json!({ "layer": "user_rules", "origin": "prompt_rules", "text": layers["rules"] }),
+        json!({ "layer": "vocabulary", "origin": "dictionary", "terms": layers["vocabulary"] }),
+        json!({
+            "layer": "profile_instructions", "origin": "profiles",
+            "profile": (!profile_id.is_empty()).then_some(profile_id),
+            "text": layers["profile"]["instructions"],
+        }),
+        json!({ "layer": "builtin_examples", "origin": "builtin", "examples": builtin_examples }),
+        json!({ "layer": "user_examples", "origin": "prompt_examples", "examples": user_examples }),
+    ]
+}

@@ -2,6 +2,7 @@
 //!
 //! - [`prompt_view`]: 지금 적용되는 정리 프롬프트와 층별 출처(`prompt show`).
 //! - [`select_traces`]·[`TraceQuery`]: 트레이스 고르기(`traces list` 의 거르기, `compare --traces`).
+//! - [`trace_list_json`]·[`trace_detail`]·[`trace_diff`]: 트레이스 보기의 JSON(`traces list·show·diff`).
 //! - [`plan_experiment`] → [`Experiment::run`]: 다시 돌리기·비교(`replay`·`compare`). 예상 호출 수와 확인
 //!   ([`CALL_LIMIT`]), 결과 기록([`RunSink`])이 실행 안에 있어 건너뛰는 길이 없다.
 //! - [`Patch`] → [`ResolvedPatch`] → [`plan_proposal`] → [`ProposalPlan::run`]: 변경안 검증과 회귀 확인(`prompt
@@ -16,6 +17,7 @@ mod patch;
 mod prompt_view;
 mod proposal;
 mod query;
+mod trace_view;
 mod variant;
 
 #[cfg(test)]
@@ -40,6 +42,9 @@ pub use proposal::{
 pub use query::{
     DEFAULT_TRACE_LIMIT, TraceFilter, TraceQuery, TraceRow, fell_back, parse_since, select_traces,
     tone_changed,
+};
+pub use trace_view::{
+    civil_from_days, format_utc, load_trace, trace_detail, trace_diff, trace_list_json,
 };
 pub use variant::Variant;
 

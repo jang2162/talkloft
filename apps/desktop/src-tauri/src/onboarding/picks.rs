@@ -36,8 +36,8 @@ pub enum OnboardingPick {
     LocalLlmServer { base_url: String },
     /// 6단계 로컬 서버: 그 서버의 모델 목록에서 고른 모델(`llm.providers.local.model`).
     LocalLlmModel { model: String },
-    /// 7단계: 프로필 하나 켜기·끄기(`profiles` 몫의 그 프로필 `enabled`, onboarding.md 「프로필」). 설정 화면 「프로필」의
-    /// 켜기 칸과 같은 바꿀 것이다.
+    /// 7단계: 프로필 하나 켜기·끄기(`profiles` 몫의 그 프로필 `enabled`, onboarding.md 「프로필」). 끄기는 `false` 를
+    /// 쓰고 켜기는 키를 지운다(앱 기본값이 켜짐). 설정 화면 「프로필」의 켜기 칸과 같은 바꿀 것이다.
     ProfileEnabled { id: String, enabled: bool },
 }
 
@@ -177,10 +177,15 @@ pub fn decide(
                 "고치려는 프로필이 없다(다른 곳에서 지웠을 수 있다)",
             )),
             Some(profile) if profile.enabled == *enabled => Decision::Unchanged,
+            // 켜기는 키를 지운다(앱 기본값이 켜짐). 껐다 다시 켠 프로필에 처음에 없던 `enabled: true` 를 남기지 않는다.
+            Some(_) if *enabled => Decision::Write(Change::RemoveProfileKey {
+                id: id.clone(),
+                path: KeyPath::parse("enabled"),
+            }),
             Some(_) => Decision::Write(Change::SetProfileKey {
                 id: id.clone(),
                 path: KeyPath::parse("enabled"),
-                value: (*enabled).into(),
+                value: false.into(),
             }),
         },
     })
@@ -829,6 +834,24 @@ mod tests {
             pick(&runtime, on("messenger", false)),
             PickOutcome::Unchanged
         );
+
+        // 다시 켜면 `enabled: true` 를 쓰지 않고 키를 지운다 — 처음 값(키 없음)으로 돌아간다.
+        assert_eq!(pick(&runtime, on("messenger", true)), PickOutcome::Saved);
+        assert!(!profile_body(&runtime, "messenger").contains_key("enabled"));
+        assert!(stored(&runtime) == before, "껐다 켜면 처음 값 그대로");
+        assert!(
+            runtime
+                .assembly()
+                .config()
+                .profiles
+                .get("messenger")
+                .unwrap()
+                .enabled
+        );
+        // `enabled: true` 를 적어 둔 프로필도 껐다 켜면 키가 없어진다(읽는 값은 같은 켜짐).
+        assert_eq!(pick(&runtime, on("ai_coding", false)), PickOutcome::Saved);
+        assert_eq!(pick(&runtime, on("ai_coding", true)), PickOutcome::Saved);
+        assert!(!profile_body(&runtime, "ai_coding").contains_key("enabled"));
         assert!(runtime.settings_changes(10).unwrap().is_empty());
     }
 

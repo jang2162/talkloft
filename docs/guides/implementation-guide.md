@@ -1,7 +1,7 @@
 # 구현 안내
 
 - 대상: talkloft를 구현하는 사람(또는 에이전트)
-- 기준일: 2026-11-02. 설계는 결정 53개가 모두 확정됐다(D-03은 D-46으로, D-05는 D-44로 대체됨). 1단계는 마감했다([마감 기록](../superpowers/reports/2026-11-01-phase1-close.md)). 2단계로 넘긴 것은 그 기록 「2단계로 넘기는 것」에 있다. 진행 순서는 [D-47](../adr/d-47-feature-first-roadmap.md)(기능 작업 먼저)이고, 순서 1(앱에서 LLM 정리)과 순서 2(앱별 프로필, [D-49](../adr/d-49-profile-editor.md))는 병합했다. 남은 기능 작업은 [D-53](../adr/d-53-two-track-roadmap.md)의 두 트랙으로 따로 진행한다. 음성 트랙은 미리보기 편집([D-51](../adr/d-51-preview-editing-scope.md)) → 선택 텍스트, 무음 트랙은 이월 정리 → 원격 연결(원격 STT·STT 체인) → 플레이그라운드 → 통계다. 두 트랙이 부딪히지 않게 지킬 것(실제 앱·실제 데이터 폴더를 건드리지 않음, `paste::macos` 시험을 빼고 도는 때, 트랙별 파일 몫)은 D-53 「두 트랙이 부딪히지 않게」에 있다.
+- 기준일: 2026-11-02. 설계는 결정 54개가 모두 확정됐다(D-03은 D-46으로, D-05는 D-44로 대체됨). 1단계는 마감했다([마감 기록](../superpowers/reports/2026-11-01-phase1-close.md)). 2단계로 넘긴 것은 그 기록 「2단계로 넘기는 것」에 있다. 진행 순서는 [D-47](../adr/d-47-feature-first-roadmap.md)(기능 작업 먼저)이고, 순서 1(앱에서 LLM 정리)과 순서 2(앱별 프로필, [D-49](../adr/d-49-profile-editor.md))는 병합했다. 남은 기능 작업은 [D-53](../adr/d-53-two-track-roadmap.md)의 두 트랙으로 따로 진행한다. 음성 트랙은 미리보기 편집([D-51](../adr/d-51-preview-editing-scope.md)) → 선택 텍스트, 무음 트랙은 이월 정리 → 원격 연결(원격 STT·STT 방식, [D-55](../adr/d-55-remote-stt-and-stt-chain.md)) → 플레이그라운드 → 통계다. 두 트랙이 부딪히지 않게 지킬 것(실제 앱·실제 데이터 폴더를 건드리지 않음, `paste::macos` 시험을 빼고 도는 때, 트랙별 파일 몫)은 D-53 「두 트랙이 부딪히지 않게」에 있다.
 
 이 문서는 구현을 시작하기 전에 읽을 순서, 어기면 안 되는 규칙, 1단계 작업과 완료 조건, 구현 중 확인할 것을 한곳에 모은 것이다. 세부 내용은 각 설계 문서가 원본이고, 이 문서는 길잡이다. 둘이 다르면 설계 문서를 따르고 이 문서를 고친다.
 
@@ -34,7 +34,7 @@
 | 8 | 맥락으로 쓴 선택 텍스트는 덮어쓰지 않는다 | [D-20](../adr/d-20-selection-context.md) |
 | 9 | 사용자 프롬프트 층은 기본 규칙 뒤에 추가만 된다. 답변 금지 규칙과 출력 검사는 끌 수 없다 | [D-12](../adr/d-12-cleanup-prompt.md), [D-17](../adr/d-17-playground.md) |
 | 10 | LLM 체인 끝에는 항상 `raw`가 있다. 어떤 실패에도 무언가는 입력되거나 클립보드에 남는다(취소 제외) | [D-08](../adr/d-08-provider-interface.md) |
-| 11 | 앱은 사용자가 시킨 일에만 네트워크를 쓴다: 모델 받기, 설정한 LLM 호출(녹음을 시작할 때 그 발화가 부를 자체 서버의 준비 운전 포함), API 키 확인. 카탈로그를 받아 오거나 사용 기록을 보내지 않는다 | [D-22](../adr/d-22-models.md), [D-24](../adr/d-24-logging.md), [D-54](../adr/d-54-llm-warm-up-at-recording-start.md) |
+| 11 | 앱은 사용자가 시킨 일에만 네트워크를 쓴다: 모델 받기, 설정한 LLM 호출(녹음을 시작할 때 그 발화가 부를 자체 서버의 준비 운전 포함), 설정한 원격 STT 호출, API 키 확인, 원격 STT 연결 확인(누를 때만). 카탈로그를 받아 오거나 사용 기록을 보내지 않고, 원격 서버가 살아 있는지 주기적으로 묻지 않는다 | [D-22](../adr/d-22-models.md), [D-24](../adr/d-24-logging.md), [D-54](../adr/d-54-llm-warm-up-at-recording-start.md), [D-55](../adr/d-55-remote-stt-and-stt-chain.md) |
 | 12 | 모델은 카탈로그의 고정 리비전에서 받고 sha256이 맞아야 쓴다 | [D-22](../adr/d-22-models.md) |
 | 13 | `talkloft` CLI의 `--json` 출력과 `talkloft mcp`의 표준 출력은 기계용이다. 로그나 안내 문구를 섞지 않는다 | [D-17](../adr/d-17-playground.md), [D-24](../adr/d-24-logging.md) |
 | 14 | DB의 모든 행은 ULID, `created_at`·`updated_at`·`device_id`를 가지고, 삭제는 톰스톤이다. 예외: `prompt_version.id`는 조립된 프롬프트의 해시다(D-17). 설정 DB의 행은 D-09의 자연 키(프로필 `id`, 치환 `match`, 용어, 문서 이름)가 기본 키이고, 이 기기의 변경 기록(`settings_change`)은 오래된 것을 실제로 지운다(D-27) | [D-10](../adr/d-10-storage-schema.md), [D-17](../adr/d-17-playground.md), [D-27](../adr/d-27-settings-store.md) |

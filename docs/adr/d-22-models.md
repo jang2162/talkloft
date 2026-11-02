@@ -1,6 +1,6 @@
 # D-22 모델 관리
 
-- 상태: 확정 (2026-10-10). [D-32](d-32-dev-build-silero.md)에서 보완(Silero VAD 모델 파일을 얻는 방법)
+- 상태: 확정 (2026-10-10). [D-32](d-32-dev-build-silero.md)에서 보완(Silero VAD 모델 파일을 얻는 방법). [D-55](d-55-remote-stt-and-stt-chain.md)에서 보완(STT 방식이 원격을 쓰면 앱 시작 때 기본 모델을 올리지 않고 처음 폴백 때 올림)
 - 설계: [docs/guides/design/models.md](../guides/design/models.md)
 
 ## 결정

@@ -24,6 +24,14 @@ pub trait SttProvider: Send + Sync {
         req: SttRequest,
         cancel: CancelToken,
     ) -> Result<SttResult, ProviderError>;
+
+    /// `req` 를 보내면 그 용어 중 앞에서부터 실제로 실을 수. `None` 이면 전부다(D-55). 길이 때문에 앞의 일부만 싣는
+    /// 제공자(원격 STT 의 `prompt`)가 알리고, 체인은 트레이스에 그만큼만 남긴다(D-39 「기록은 STT에 실제로 실은 것을
+    /// 남긴다」). 실을 수는 요청만으로 정해지므로 결과가 아니라 요청에 묻는다.
+    fn vocabulary_sent(&self, req: &SttRequest) -> Option<usize> {
+        let _ = req;
+        None
+    }
 }
 
 #[derive(Clone)]

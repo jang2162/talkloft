@@ -273,6 +273,7 @@ fn config_order() -> Order {
     }
     hotkeys.profiles = BTreeMap::from([("*".to_owned(), Some(binding()))]);
     sample.stt.language = Some("x".into());
+    sample.stt.remote = Some("x".into());
     sample.stt.providers = BTreeMap::from([(
         "*".to_owned(),
         SttProviderConfig {
@@ -280,8 +281,11 @@ fn config_order() -> Order {
             model: Some("x".into()),
             model_path: Some("x".into()),
             quant: Some("x".into()),
-            device: Default::default(),
+            device: Some(Default::default()),
             timeout_ms: Some(1),
+            base_url: Some("x".into()),
+            api_key: Some(SecretRef::Keychain("x".into())),
+            vocabulary: Some(true),
         },
     )]);
     sample.logging.content_debug_until = Some("x".into());
@@ -318,6 +322,7 @@ fn order(part: Part) -> Order {
             profile.name = Some("x".into());
             profile.hotkey = Some(binding());
             profile.stt.provider = Some("x".into());
+            profile.stt.mode = Some(Default::default());
             profile.stt.language = Some(Some("x".into()));
             profile.llm.chain = Some(vec!["x".into()]);
             profile.llm.command_chain = Some(vec!["x".into()]);

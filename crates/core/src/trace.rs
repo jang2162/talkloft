@@ -373,7 +373,7 @@ fn stt_params_json(trace: &Trace) -> Value {
         "language": settings.language,
         "vocabulary_len": vocabulary.len(),
         "vocabulary_hash": vocabulary_hash(vocabulary),
-        "failed_attempts": attempts_value(&trace.session.transcript.failed_attempts),
+        "failed_attempts": chunk_attempts_value(&trace.session.transcript.failed_attempts),
         "vocabulary_echo_chunks": transcript.vocabulary_echo_chunks,
         "audio_error": trace.session.audio_error.as_ref().map(audio_error_value),
     })
@@ -437,25 +437,36 @@ fn hits_json(replaced: &Replaced) -> SensitiveText {
     sensitive_json(Value::Array(hits))
 }
 
-fn attempts_value(attempts: &[Attempt]) -> Value {
+/// STT 실패 시도: [`attempts_value`] 의 칸에 조각 번호(`chunk`, 0부터)를 더한다(D-55).
+fn chunk_attempts_value(attempts: &[crate::transcriber::ChunkAttempt]) -> Value {
     Value::Array(
         attempts
             .iter()
             .map(|a| {
-                let mut v = json!({
-                    "provider": a.provider,
-                    "outcome": a.outcome.as_str(),
-                    "elapsed_ms": to_i64(u64::try_from(a.elapsed.as_millis()).unwrap_or(u64::MAX)),
-                });
-                if let AttemptOutcome::Failed(e) = &a.outcome
-                    && let Some(detail) = e.detail()
-                {
-                    v["detail"] = Value::from(detail);
-                }
+                let mut v = attempt_value(&a.attempt);
+                v["chunk"] = Value::from(a.chunk);
                 v
             })
             .collect(),
     )
+}
+
+fn attempts_value(attempts: &[Attempt]) -> Value {
+    Value::Array(attempts.iter().map(attempt_value).collect())
+}
+
+fn attempt_value(a: &Attempt) -> Value {
+    let mut v = json!({
+        "provider": a.provider,
+        "outcome": a.outcome.as_str(),
+        "elapsed_ms": to_i64(u64::try_from(a.elapsed.as_millis()).unwrap_or(u64::MAX)),
+    });
+    if let AttemptOutcome::Failed(e) = &a.outcome
+        && let Some(detail) = e.detail()
+    {
+        v["detail"] = Value::from(detail);
+    }
+    v
 }
 
 /// 검사 보고서는 수치뿐이지만 열이 `SensitiveText` 라 같은 길로 넣는다.

@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -16,7 +17,7 @@ mod traces;
 struct Cli {
     #[command(subcommand)]
     command: Command,
-    /// 로그를 표준 오류에도 쓴다 (파일 로그는 늘 데이터 폴더의 logs/ 에)
+    /// 로그를 표준 오류에도 쓴다 (파일 로그는 늘 데이터 폴더의 logs/ 에. --data-dir 을 받으면 그 폴더)
     #[arg(long, short, global = true)]
     verbose: bool,
 }
@@ -38,13 +39,24 @@ enum Command {
     Settings(settings::SettingsArgs),
 }
 
+impl Command {
+    /// 이 명령이 `--data-dir` 로 받은 데이터 폴더. 로그도 그 아래 `logs/` 에 쓴다(logging.md 「파일과 보존」).
+    fn data_dir(&self) -> Option<&Path> {
+        match self {
+            Command::Settings(args) => args.data_dir(),
+            Command::Diagnostics(args) => args.data_dir(),
+            Command::Eval(_) | Command::Traces(_) | Command::Models { .. } => None,
+        }
+    }
+}
+
 fn main() -> ExitCode {
     // 엔진 워커로 다시 띄운 호출이면 CLI 를 해석하지 않고 워커로 돈다(workspace.md 「실행 파일」).
     if talkloft_engine::is_worker_invocation() {
         std::process::exit(talkloft_engine::run_worker());
     }
     let cli = Cli::parse();
-    let _logging = logging::init(cli.verbose);
+    let _logging = logging::init(cli.verbose, cli.command.data_dir());
     match cli.command {
         Command::Eval(args) => eval::run(*args),
         Command::Traces(args) => traces::run(args),

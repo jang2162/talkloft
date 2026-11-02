@@ -888,3 +888,236 @@ fn duplicate_profile_ids_do_not_collide_with_themselves() {
     find(&errors, "profiles.yaml", "profiles[1].id", Severity::Error);
     assert_eq!(errors.len(), 1, "{errors:#?}");
 }
+
+// --- config.yaml: 원격 STT와 STT 방식 (D-55) ------------------------------------
+
+/// 기본 제공자 둘(`local`·`local-whisper`)에 원격 제공자 `remote`를 더한 `stt` 절.
+fn stt_with_remote(extra_stt: &str, remote_fields: &str) -> String {
+    format!(
+        "version: 1\nstt:\n{extra_stt}  providers:\n    local: {{ type: transcribe_cpp, model: qwen3-asr-1.7b }}\n    local-whisper: {{ type: transcribe_cpp, model: whisper-large-v3-turbo }}\n    remote:\n      type: openai_compatible\n{remote_fields}"
+    )
+}
+
+const REMOTE_FIELDS: &str =
+    "      base_url: http://127.0.0.1:18178/v1\n      model: whisper-large-v3-turbo\n";
+
+#[test]
+fn remote_stt_provider_and_modes_load() {
+    let config = stt_with_remote(
+        "  mode: remote_first\n  remote: remote\n",
+        "      base_url: http://100.64.0.10:8080/v1\n      model: whisper-large-v3-turbo\n      api_key: keychain:remote-stt\n      timeout_ms: 8000\n      vocabulary: false\n",
+    );
+    let profiles = profiles(
+        "  - id: a\n    stt: { mode: remote_only }\n  - id: b\n    stt: { mode: local, provider: local-whisper }\n",
+    );
+    let loaded = load(&sources(&config, &profiles)).expect("읽힌다");
+    let set = loaded.value;
+    use talkloft_config::config_file::{SttMode, SttProviderType};
+    assert_eq!(set.config.stt.mode, SttMode::RemoteFirst);
+    assert_eq!(set.config.stt.remote.as_deref(), Some("remote"));
+    let remote = &set.config.stt.providers["remote"];
+    assert_eq!(remote.kind, SttProviderType::OpenaiCompatible);
+    assert_eq!(remote.timeout_ms, Some(8000));
+    assert!(!remote.sends_vocabulary());
+    assert_eq!(set.profiles.profiles[0].stt.mode, Some(SttMode::RemoteOnly));
+    assert_eq!(set.profiles.profiles[1].stt.mode, Some(SttMode::Local));
+    assert!(set.stt_remote_in_use());
+}
+
+/// 원격 STT 는 `vocabulary` 를 생략하면 용어를 싣지 않는다(D-55). 켜려면 `vocabulary: true`.
+#[test]
+fn remote_stt_vocabulary_is_off_unless_turned_on() {
+    let omitted = load(&sources(&stt_with_remote("", REMOTE_FIELDS), MINIMAL))
+        .expect("읽힌다")
+        .value;
+    assert!(!omitted.config.stt.providers["remote"].sends_vocabulary());
+    let on = stt_with_remote("", &format!("{REMOTE_FIELDS}      vocabulary: true\n"));
+    let on = load(&sources(&on, MINIMAL)).expect("읽힌다").value;
+    assert!(on.config.stt.providers["remote"].sends_vocabulary());
+}
+
+#[test]
+fn stt_mode_defaults_to_local_and_remote_is_unused() {
+    let set = load(&sources(MINIMAL, MINIMAL)).expect("읽힌다").value;
+    assert_eq!(
+        set.config.stt.mode,
+        talkloft_config::config_file::SttMode::Local
+    );
+    assert_eq!(set.config.stt.remote, None);
+    assert!(!set.stt_remote_in_use());
+}
+
+#[test]
+fn transcribe_cpp_providers_refuse_remote_fields() {
+    let text = "version: 1\nstt:\n  providers:\n    local:\n      type: transcribe_cpp\n      model: qwen3-asr-1.7b\n      base_url: http://x/v1\n      api_key: keychain:x\n      vocabulary: true\n";
+    let errors = errors(&sources(text, MINIMAL));
+    for key in ["base_url", "api_key", "vocabulary"] {
+        find(
+            &errors,
+            "config.yaml",
+            &format!("stt.providers.local.{key}"),
+            Severity::Error,
+        );
+    }
+}
+
+#[test]
+fn openai_compatible_stt_needs_base_url_and_model_and_refuses_local_fields() {
+    let text = stt_with_remote(
+        "",
+        "      quant: q8_0\n      device: auto\n      model_path: /m.gguf\n",
+    );
+    let errors = errors(&sources(&text, MINIMAL));
+    let at_provider: Vec<_> = errors
+        .iter()
+        .filter(|d| d.path == KeyPath::parse("stt.providers.remote"))
+        .map(|d| d.message.clone())
+        .collect();
+    assert!(
+        at_provider.iter().any(|m| m.contains("base_url")),
+        "{at_provider:?}"
+    );
+    assert!(
+        at_provider.iter().any(|m| m.contains("model")),
+        "{at_provider:?}"
+    );
+    for key in ["quant", "device", "model_path"] {
+        find(
+            &errors,
+            "config.yaml",
+            &format!("stt.providers.remote.{key}"),
+            Severity::Error,
+        );
+    }
+}
+
+#[test]
+fn remote_stt_api_key_must_be_a_reference() {
+    let text = stt_with_remote("", &format!("{REMOTE_FIELDS}      api_key: sk-CANARY\n"));
+    let errors = errors(&sources(&text, MINIMAL));
+    let error = find(
+        &errors,
+        "config.yaml",
+        "stt.providers.remote.api_key",
+        Severity::Error,
+    );
+    assert!(!error.to_string().contains("sk-CANARY"), "{error}");
+}
+
+#[test]
+fn stt_default_must_be_a_local_model() {
+    let text = stt_with_remote("  default: remote\n", REMOTE_FIELDS);
+    let errors = errors(&sources(&text, MINIMAL));
+    let error = find(&errors, "config.yaml", "stt.default", Severity::Error);
+    assert!(
+        error.message.contains("transcribe_cpp"),
+        "{}",
+        error.message
+    );
+}
+
+#[test]
+fn profile_stt_provider_must_be_a_local_model() {
+    let text = stt_with_remote("", REMOTE_FIELDS);
+    let errors = errors(&sources(
+        &text,
+        &profiles("  - id: a\n    stt: { provider: remote }\n"),
+    ));
+    find(
+        &errors,
+        "profiles.yaml",
+        "profiles[0].stt.provider",
+        Severity::Error,
+    );
+}
+
+#[test]
+fn stt_remote_must_be_a_defined_remote_provider() {
+    let errors = errors(&sources("version: 1\nstt:\n  remote: local\n", MINIMAL));
+    let error = find(&errors, "config.yaml", "stt.remote", Severity::Error);
+    assert!(
+        error.message.contains("openai_compatible"),
+        "{}",
+        error.message
+    );
+
+    let errors = self::errors(&sources("version: 1\nstt:\n  remote: nope\n", MINIMAL));
+    find(&errors, "config.yaml", "stt.remote", Severity::Error);
+}
+
+#[test]
+fn remote_mode_needs_stt_remote() {
+    for mode in ["remote_first", "remote_only"] {
+        let errors = errors(&sources(
+            &format!("version: 1\nstt:\n  mode: {mode}\n"),
+            MINIMAL,
+        ));
+        let error = find(&errors, "config.yaml", "stt.mode", Severity::Error);
+        assert!(error.message.contains("stt.remote"), "{}", error.message);
+    }
+}
+
+#[test]
+fn a_disabled_profile_in_a_remote_mode_still_needs_stt_remote() {
+    let errors = errors(&sources(
+        MINIMAL,
+        &profiles("  - id: a\n    enabled: false\n    stt: { mode: remote_only }\n"),
+    ));
+    find(
+        &errors,
+        "profiles.yaml",
+        "profiles[0].stt.mode",
+        Severity::Error,
+    );
+    assert!(
+        !errors.iter().any(|d| d.path == KeyPath::parse("stt.mode")),
+        "기기 설정은 local 이다: {errors:#?}"
+    );
+}
+
+#[test]
+fn an_unused_stt_remote_is_allowed_and_a_local_profile_needs_nothing() {
+    let text = stt_with_remote("  remote: remote\n", REMOTE_FIELDS);
+    let set = load(&sources(
+        &text,
+        &profiles("  - id: a\n    stt: { mode: local }\n"),
+    ))
+    .expect("원격을 쓰는 방식이 없어도 stt.remote 는 남아 있어도 된다")
+    .value;
+    assert!(!set.stt_remote_in_use());
+}
+
+#[test]
+fn a_remote_route_name_that_equals_a_provider_id_is_refused() {
+    // `remote>local` 이라는 이름의 이 기기 제공자가 있으면 `remote_first` 의 경로 이름이 그 제공자 하나로 풀린다.
+    let text = format!(
+        "{}    remote>local: {{ type: transcribe_cpp, model: qwen3-asr-1.7b }}\n",
+        stt_with_remote("  mode: remote_first\n  remote: remote\n", REMOTE_FIELDS)
+    );
+    let errors = errors(&sources(&text, MINIMAL));
+    let error = find(&errors, "config.yaml", "stt.mode", Severity::Error);
+    assert!(error.message.contains("remote>local"), "{}", error.message);
+
+    // 프로필의 경로도 본다.
+    let text = format!(
+        "{}    remote>local-whisper: {{ type: transcribe_cpp, model: qwen3-asr-1.7b }}\n",
+        stt_with_remote("  remote: remote\n", REMOTE_FIELDS)
+    );
+    let errors = self::errors(&sources(
+        &text,
+        &profiles("  - id: a\n    stt: { mode: remote_first, provider: local-whisper }\n"),
+    ));
+    find(
+        &errors,
+        "profiles.yaml",
+        "profiles[0].stt.mode",
+        Severity::Error,
+    );
+
+    // `local` 경로는 이름의 제공자를 먼저 찾으므로 `>` 가 든 ID 도 그대로 쓴다.
+    let text = format!(
+        "{}    remote>local: {{ type: transcribe_cpp, model: qwen3-asr-1.7b }}\n",
+        stt_with_remote("  default: remote>local\n", REMOTE_FIELDS)
+    );
+    load(&sources(&text, MINIMAL)).expect("local 경로는 겹침을 보지 않는다");
+}

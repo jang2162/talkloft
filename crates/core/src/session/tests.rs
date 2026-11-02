@@ -164,27 +164,29 @@ async fn cancel_during_recording_stops_and_outputs_nothing() {
 }
 
 /// 기록하는 용어 목록은 모델·출처와 같이 마지막으로 성공한 조각의 제공자에게 실제로 실은 것이다. 용어를 받지
-/// 않는 제공자(Whisper, D-39)가 실패해 다음 제공자로 넘어간 조각이 있어도 마지막 조각을 따른다.
+/// 않는 제공자(Whisper, D-39)와 받는 제공자가 한 발화에 섞여도 마지막 조각을 따른다. 한 조각에서 실패한 칸은 그
+/// 발화의 남은 조각에서 건너뛴다(D-55).
 #[tokio::test(start_paused = true)]
 async fn recorded_vocabulary_is_what_the_last_successful_chunk_was_sent() {
-    async fn run(chunks: &[(u64, u64, u64)]) -> Transcript {
-        let audio = FakeAudio::new(chunks);
-        let plain = FakeStt::with_caps(
+    fn plain(steps: Vec<Step>) -> Arc<FakeStt> {
+        FakeStt::with_caps(
             "plain",
-            vec![
-                Step::ok("가", 1),
-                Step::err(ProviderError::unavailable("worker exited"), 1),
-                Step::ok("다", 1),
-            ],
+            steps,
             SttCapabilities {
                 vocabulary: false,
                 context_prompt: true,
                 audio_leaves_device: false,
             },
-        );
-        let full = FakeStt::new("full", vec![Step::ok("나", 1)]);
+        )
+    }
+    async fn run(
+        chunks: &[(u64, u64, u64)],
+        first: &Arc<FakeStt>,
+        second: &Arc<FakeStt>,
+    ) -> Transcript {
+        let audio = FakeAudio::new(chunks);
         let chain = Arc::new(SttChain::new(
-            [&plain, &full]
+            [first, second]
                 .into_iter()
                 .map(|p| ChainEntry::new(p.clone() as Arc<dyn SttProvider>, None))
                 .collect(),
@@ -194,19 +196,147 @@ async fn recorded_vocabulary_is_what_the_last_successful_chunk_was_sent() {
         session.finish().await.transcript
     }
 
-    // 둘째 조각은 plain 이 실패해 full 이 받았다.
-    let t = run(&[(10, 0, 10), (10, 10, 20)]).await;
-    assert_eq!(t.text.expose(), "가 나");
+    // 둘째 조각은 plain 이 실패해 full 이 받았고, 셋째 조각도 plain 을 건너뛰고 full 이 받는다.
+    let p = plain(vec![
+        Step::ok("가", 1),
+        Step::err(ProviderError::unavailable("worker exited"), 1),
+        Step::ok("부르지 않음", 1),
+    ]);
+    let full = FakeStt::new("full", vec![Step::ok("나", 1), Step::ok("다", 1)]);
+    let t = run(&[(10, 0, 10), (10, 10, 20), (10, 20, 30)], &p, &full).await;
+    assert_eq!(t.text.expose(), "가 나 다");
+    let providers: Vec<_> = t.chunks.iter().map(|c| c.provider.as_str()).collect();
+    assert_eq!(providers, ["plain", "full", "full"]);
+    assert_eq!(p.calls(), 2, "실패한 칸은 남은 조각에서 부르지 않는다");
     assert_eq!(t.model.as_deref(), Some("full-model"));
     assert_eq!(t.vocabulary, ["React", "useEffect"]);
 
-    // 셋째 조각은 다시 plain 이 받았다.
-    let t = run(&[(10, 0, 10), (10, 10, 20), (10, 20, 30)]).await;
-    assert_eq!(t.text.expose(), "가 나 다");
-    let providers: Vec<_> = t.chunks.iter().map(|c| c.provider.as_str()).collect();
-    assert_eq!(providers, ["plain", "full", "plain"]);
+    // 반대로 용어를 받는 칸이 실패해 plain 으로 넘어가면 마지막 조각의 plain 을 따라 비어 있다.
+    let full = FakeStt::new(
+        "full",
+        vec![
+            Step::ok("가", 1),
+            Step::err(ProviderError::unavailable("worker exited"), 1),
+        ],
+    );
+    let p = plain(vec![Step::ok("나", 1)]);
+    let t = run(&[(10, 0, 10), (10, 10, 20)], &full, &p).await;
+    assert_eq!(t.text.expose(), "가 나");
     assert_eq!(t.model.as_deref(), Some("plain-model"));
     assert!(t.vocabulary.is_empty());
+}
+
+/// D-55: 한 조각에서 실패한 칸(원격)은 그 조각을 다음 칸(이 기기)으로 보내고, 그 발화의 남은 조각에서는 부르지
+/// 않는다. 다음 발화는 다시 맨 앞부터다. 실패한 시도에는 조각 번호가 붙는다.
+#[tokio::test(start_paused = true)]
+async fn a_failed_slot_is_skipped_for_the_rest_of_the_utterance_only() {
+    let remote = FakeStt::new(
+        "remote",
+        vec![
+            Step::err(ProviderError::unavailable("http 503"), 1),
+            Step::ok("원격", 1),
+        ],
+    );
+    let local = FakeStt::new(
+        "local",
+        vec![Step::ok("가", 1), Step::ok("나", 1), Step::ok("다", 1)],
+    );
+    let chain = Arc::new(SttChain::new(vec![
+        ChainEntry::new(remote.clone() as Arc<dyn SttProvider>, None),
+        ChainEntry::new(local.clone() as Arc<dyn SttProvider>, None),
+    ]));
+
+    let audio = FakeAudio::new(&[(10, 0, 10), (10, 10, 20), (10, 20, 30)]);
+    let session = RecordingSession::start(audio, chain.clone(), settings());
+    tokio::time::sleep(ms(100)).await;
+    let t = session.finish().await.transcript;
+    assert_eq!(t.status, TranscriptStatus::Complete);
+    assert_eq!(t.text.expose(), "가 나 다");
+    let providers: Vec<_> = t.chunks.iter().map(|c| c.provider.as_str()).collect();
+    assert_eq!(providers, ["local", "local", "local"]);
+    assert_eq!(remote.calls(), 1, "다음 조각은 원격을 부르지 않는다");
+    assert_eq!(t.failed_attempts.len(), 1);
+    assert_eq!(t.failed_attempts[0].chunk, 0);
+    assert_eq!(t.failed_attempts[0].attempt.provider, "remote");
+
+    // 같은 체인으로 다음 발화: 다시 원격부터.
+    let audio = FakeAudio::new(&[(10, 0, 10)]);
+    let session = RecordingSession::start(audio, chain, settings());
+    tokio::time::sleep(ms(100)).await;
+    let t = session.finish().await.transcript;
+    assert_eq!(t.text.expose(), "원격");
+    assert_eq!(t.chunks[0].provider, "remote");
+    assert_eq!(remote.calls(), 2);
+    assert!(t.failed_attempts.is_empty());
+}
+
+/// D-55: 원격 칸이 시간 제한으로 실패한 조각은 이 기기 칸이 받고, 남은 조각은 원격을 기다리지 않는다. 실패가
+/// 뒤 조각에서 나면 그 조각 번호가 남는다.
+#[tokio::test(start_paused = true)]
+async fn a_timed_out_slot_falls_back_and_is_not_waited_for_again() {
+    let remote = FakeStt::new(
+        "remote",
+        vec![Step::ok("원격", 1), Step::ok("늦음", 60_000)],
+    );
+    let local = FakeStt::new("local", vec![Step::ok("나", 1), Step::ok("다", 1)]);
+    let chain = Arc::new(SttChain::new(vec![
+        ChainEntry::new(remote.clone() as Arc<dyn SttProvider>, Some(ms(10_000))),
+        ChainEntry::new(local.clone() as Arc<dyn SttProvider>, None),
+    ]));
+    let audio = FakeAudio::new(&[(10, 0, 10), (10, 10, 20), (10, 20, 30)]);
+    let session = RecordingSession::start(audio, chain, settings());
+    tokio::time::sleep(ms(30_000)).await;
+    let t = session.finish().await.transcript;
+    assert_eq!(t.text.expose(), "원격 나 다");
+    let providers: Vec<_> = t.chunks.iter().map(|c| c.provider.as_str()).collect();
+    assert_eq!(providers, ["remote", "local", "local"]);
+    assert_eq!(remote.calls(), 2);
+    assert_eq!(t.failed_attempts.len(), 1);
+    assert_eq!(t.failed_attempts[0].chunk, 1);
+    assert_eq!(t.failed_attempts[0].attempt.outcome.as_str(), "timeout");
+}
+
+/// 모든 칸이 실패한 조각이 있으면 지금처럼 발화를 입력하지 않는다(전사 실패).
+#[tokio::test(start_paused = true)]
+async fn all_slots_failing_a_chunk_fails_the_transcript() {
+    let remote = FakeStt::new(
+        "remote",
+        vec![Step::err(ProviderError::unavailable("http 503"), 1)],
+    );
+    let local = FakeStt::new(
+        "local",
+        vec![Step::err(ProviderError::unavailable("worker exited"), 1)],
+    );
+    let chain = Arc::new(SttChain::new(vec![
+        ChainEntry::new(remote.clone() as Arc<dyn SttProvider>, None),
+        ChainEntry::new(local.clone() as Arc<dyn SttProvider>, None),
+    ]));
+    let audio = FakeAudio::new(&[(10, 0, 10), (10, 10, 20)]);
+    let session = RecordingSession::start(audio, chain, settings());
+    tokio::time::sleep(ms(100)).await;
+    let t = session.finish().await.transcript;
+    assert_eq!(
+        t.status,
+        TranscriptStatus::Failed(FallbackReason::Failed(ErrorKind::Unavailable))
+    );
+    assert_eq!(t.failed_attempts.len(), 2);
+    assert!(t.failed_attempts.iter().all(|a| a.chunk == 0));
+}
+
+/// 제공자가 용어를 앞에서 일부만 싣는다고 알리면(원격 `prompt` 100자, D-55) 기록하는 용어도 그만큼이다.
+#[tokio::test(start_paused = true)]
+async fn recorded_vocabulary_is_cut_to_what_the_provider_sent() {
+    let remote = FakeStt::sending_vocabulary("remote", vec![Step::ok("가", 1)], 1);
+    let audio = FakeAudio::new(&[(10, 0, 10)]);
+    let session = RecordingSession::start(audio, chain(&remote), settings());
+    tokio::time::sleep(ms(100)).await;
+    let t = session.finish().await.transcript;
+    assert_eq!(t.vocabulary, ["React"]);
+    // 요청 자체에는 목록 전체가 간다(자르는 것은 제공자다).
+    assert_eq!(
+        remote.requests.lock().unwrap()[0].vocabulary,
+        ["React", "useEffect"]
+    );
 }
 
 #[tokio::test(start_paused = true)]

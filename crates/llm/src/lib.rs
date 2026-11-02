@@ -1,4 +1,5 @@
-//! OpenAI 호환·Anthropic 클라이언트. core의 `LlmProvider` 구현.
+//! OpenAI 호환·Anthropic 클라이언트. core의 `LlmProvider` 구현과 원격 STT(`OpenAiCompatibleStt`, D-55)의
+//! `SttProvider` 구현.
 //!
 //! 제공자는 요청 한 건을 보내고 응답 한 건을 받는 운반만 한다. 프롬프트 조립·출력 검사는 core 의
 //! `Cleaner`, 순서·타임아웃·폴백은 `LlmChain`, 설정 전체를 읽어 체인을 만드는 일과 API 키 해석
@@ -16,6 +17,7 @@ mod http;
 mod models;
 mod openai;
 mod sampling;
+mod stt;
 
 use std::sync::Arc;
 
@@ -25,8 +27,24 @@ use talkloft_core::LlmProvider;
 pub use anthropic::AnthropicLlm;
 pub use models::{ListModelsError, check_base_url, list_models};
 pub use openai::OpenAiCompatibleLlm;
+pub use stt::{
+    CHECK_TIMEOUT, CONNECT_TIMEOUT, CONTEXT_PROMPT_CHARS, OpenAiCompatibleStt, Prompt, SttCheck,
+    VOCAB_PROMPT_CHARS, build_prompt, check_connection, encode_wav, strip_vocabulary_echo,
+};
 // 키를 넘기는 쪽(runtime)이 같은 판의 비밀 값 타입을 쓰도록 다시 내보낸다.
 pub use secrecy::SecretString;
+
+/// 주소가 `localhost`·루프백 IP 를 가리키는가(설정 화면의 전송 표시, 진단 정보). 읽을 수 없는 주소는 `false` 다.
+pub fn is_loopback_url(text: &str) -> bool {
+    http::base_url(text).is_ok_and(|url| http::is_loopback(&url))
+}
+
+/// 주소의 호스트 부분(설정 화면의 「<호스트>로 전송된다」). 읽을 수 없는 주소는 `None` 이다.
+pub fn url_host(text: &str) -> Option<String> {
+    http::base_url(text)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+}
 
 /// 제공자를 만들 수 없다. 설정 값은 문구에 넣지 않는다 — 주소에 `user:pass@` 나 키가 있을 수 있다.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

@@ -71,6 +71,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             settings_screen::commands::set_api_key,
             settings_screen::commands::delete_api_key,
             settings_screen::commands::save_profile,
+            settings_screen::commands::save_speech_setting,
+            settings_screen::commands::check_remote_stt,
             settings_screen::commands::installed_apps,
             settings_screen::commands::start_profile_model_download,
             settings_screen::commands::find_local_llm_servers,

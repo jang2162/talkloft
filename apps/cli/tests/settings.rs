@@ -98,6 +98,35 @@ fn dictionary(dir: &Path, vocabulary: &str) -> PathBuf {
 
 // --- 설정 DB가 없거나 읽지 못할 때 -----------------------------------------------------
 
+/// `--data-dir` 을 받으면 CLI 로그도 그 폴더의 `logs/` 에 쓴다. 기본 데이터 폴더가 있어도 거기에는 쓰지 않는다 —
+/// 임시 폴더로 돌린 명령이 실제 데이터 폴더에 로그를 남기지 않게.
+#[test]
+fn logs_go_to_the_given_data_dir_not_the_default_one() {
+    let home = Home::new().with_db();
+    let default = home.sandbox.data_dir();
+    fs::create_dir_all(&default).unwrap();
+    ok(&home.talkloft(&["export", "--output", "out"]));
+    let logs = |dir: &Path| -> Vec<String> {
+        fs::read_dir(dir.join("logs"))
+            .map(|entries| {
+                entries
+                    .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let given = logs(&home.data_dir());
+    assert!(
+        given.iter().any(|name| name.starts_with("cli-")),
+        "받은 데이터 폴더에 CLI 로그가 없다: {given:?}"
+    );
+    assert_eq!(
+        logs(&default),
+        Vec::<String>::new(),
+        "기본 데이터 폴더에 썼다"
+    );
+}
+
 #[test]
 fn every_subcommand_refuses_a_missing_db_without_creating_it() {
     let home = Home::new();

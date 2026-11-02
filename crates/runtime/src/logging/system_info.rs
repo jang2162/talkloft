@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use talkloft_config::config_file::{Config, SttDevice};
+use talkloft_config::config_file::{Config, SttDevice, SttProviderType};
 use talkloft_engine::catalog::Catalog;
 use talkloft_engine::models::{LocalState, ModelStore};
 use talkloft_engine::supervisor::EngineSupervisor;
@@ -48,7 +48,35 @@ impl SystemInfo<'_> {
             ("gpu_backend".to_owned(), BUILT_GPU_BACKEND.to_owned()),
         ];
         if let Some(config) = self.config {
+            out.push(("stt.mode".to_owned(), config.stt.mode.as_str().to_owned()));
+            out.push((
+                "stt.remote".to_owned(),
+                config
+                    .stt
+                    .remote
+                    .clone()
+                    .unwrap_or_else(|| "없음".to_owned()),
+            ));
             for (name, provider) in &config.stt.providers {
+                if provider.kind == SttProviderType::OpenaiCompatible {
+                    // 주소는 싣지 않는다(userinfo·키가 든 쿼리가 있을 수 있다). 기기 밖으로 나가는지만 적는다.
+                    let model = provider.model.clone().unwrap_or_else(|| "없음".to_owned());
+                    out.push((format!("stt.{name}.model"), format!("{model} (원격 서버)")));
+                    let leaves = provider
+                        .base_url
+                        .as_deref()
+                        .is_some_and(|url| !talkloft_llm::is_loopback_url(url));
+                    out.push((
+                        format!("stt.{name}.address"),
+                        if leaves {
+                            "이 기기 밖"
+                        } else {
+                            "루프백"
+                        }
+                        .to_owned(),
+                    ));
+                    continue;
+                }
                 let model = match (&provider.model, &provider.model_path) {
                     (Some(model), _) => match &provider.quant {
                         Some(quant) => format!("{model} {quant}"),
@@ -60,7 +88,7 @@ impl SystemInfo<'_> {
                 out.push((format!("stt.{name}.model"), model));
                 out.push((
                     format!("stt.{name}.device"),
-                    device_name(provider.device).to_owned(),
+                    device_name(provider.device()).to_owned(),
                 ));
             }
         }
@@ -210,7 +238,11 @@ mod tests {
                 "providers": {
                     "local": { "type": "transcribe_cpp", "model": "whisper-small", "quant": "Q8_0", "device": "gpu" },
                     "mine": { "type": "transcribe_cpp", "model_path": data_dir.join("custom.gguf") },
+                    "remote": { "type": "openai_compatible", "base_url": "http://user:pw-3f9a@gpu-box.local:8080/v1", "model": "whisper-large-v3-turbo" },
+                    "here": { "type": "openai_compatible", "base_url": "http://127.0.0.1:18178/v1", "model": "m" },
                 },
+                "mode": "remote_first",
+                "remote": "remote",
             },
         }))
         .unwrap();
@@ -235,6 +267,19 @@ mod tests {
         );
         assert_eq!(value(&entries, "stt.local.device"), Some("gpu"));
         assert_eq!(value(&entries, "stt.mine.device"), Some("auto"));
+        // 원격 STT(D-55): 방식과 제공자 ID, 모델, 기기 밖으로 나가는지만. 주소는 싣지 않는다.
+        assert_eq!(value(&entries, "stt.mode"), Some("remote_first"));
+        assert_eq!(value(&entries, "stt.remote"), Some("remote"));
+        assert_eq!(
+            value(&entries, "stt.remote.model"),
+            Some("whisper-large-v3-turbo (원격 서버)")
+        );
+        assert_eq!(value(&entries, "stt.remote.address"), Some("이 기기 밖"));
+        assert_eq!(value(&entries, "stt.here.address"), Some("루프백"));
+        assert_eq!(value(&entries, "stt.remote.device"), None);
+        for (key, value) in &entries {
+            assert!(!value.contains("gpu-box"), "{key}: {value}");
+        }
         let model_key = format!("model.{}.{}", verified.id, verified_file.quant);
         assert!(
             value(&entries, &model_key).is_some_and(|v| v.contains(&format!(

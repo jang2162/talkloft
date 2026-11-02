@@ -188,6 +188,8 @@ pub struct FakeStt {
     pub token: SeenToken,
     /// 받은 요청들(문맥·용어 확인용).
     pub requests: Mutex<Vec<SttRequest>>,
+    /// [`SttProvider::vocabulary_sent`] 가 알릴 수(앞의 일부만 싣는 원격 제공자 흉내, D-55).
+    vocabulary_sent: Option<usize>,
 }
 
 impl FakeStt {
@@ -211,7 +213,15 @@ impl FakeStt {
             calls: AtomicUsize::new(0),
             token: SeenToken::default(),
             requests: Mutex::new(Vec::new()),
+            vocabulary_sent: None,
         })
+    }
+
+    /// 용어를 앞에서 `sent` 개만 싣는다고 알리는 제공자.
+    pub fn sending_vocabulary(id: &str, steps: Vec<Step>, sent: usize) -> Arc<Self> {
+        let mut fake = Arc::into_inner(Self::new(id, steps)).expect("방금 만든 Arc");
+        fake.vocabulary_sent = Some(sent);
+        Arc::new(fake)
     }
 
     pub fn calls(&self) -> usize {
@@ -236,6 +246,10 @@ impl SttProvider for FakeStt {
 
     fn capabilities(&self) -> SttCapabilities {
         self.caps
+    }
+
+    fn vocabulary_sent(&self, _req: &SttRequest) -> Option<usize> {
+        self.vocabulary_sent
     }
 
     async fn transcribe(

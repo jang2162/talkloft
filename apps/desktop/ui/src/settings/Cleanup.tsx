@@ -24,6 +24,8 @@ import {
   llmMethodLabel,
   LOCAL_SERVER_INSTALL,
   localModelChoices,
+  localOnThisDevice,
+  localTransmissionText,
   LOW_MEMORY_TEXT,
   lowMemoryWarning,
   profileLlmText,
@@ -54,6 +56,7 @@ export function CleanupSection({
     void commands.llmMemoryBelowRecommended().then((r) => r.status === "ok" && setBelow(r.data));
   }, []);
   const method = llm.method;
+  const localTransmission = localTransmissionText(method, llm);
   return (
     <>
       <div className="form">
@@ -84,8 +87,9 @@ export function CleanupSection({
                 </li>
               )}
             </ul>
-            {lowMemoryWarning(method, below) && <p className="callout tone-warn">{LOW_MEMORY_TEXT}</p>}
+            {lowMemoryWarning(method, below, localOnThisDevice(llm)) && <p className="callout tone-warn">{LOW_MEMORY_TEXT}</p>}
             {apiTransmissionNotice(method) && <p className="hint">{API_TRANSMISSION_TEXT}</p>}
+            {localTransmission && <p className="hint">{localTransmission}</p>}
             <SaveNote result={resultOf("llm_method")} />
           </div>
         </div>
@@ -98,7 +102,7 @@ export function CleanupSection({
       </div>
 
       <div className={llmFieldDimmed(method, "local") ? "form dimmed" : "form"}>
-        <h3>로컬 서버</h3>
+        <h3>자체 서버 (이 기기나 내 서버)</h3>
         <LocalRows llm={llm} method={method} save={save} resultOf={resultOf} />
       </div>
 
@@ -248,7 +252,7 @@ function LocalRows({
   return (
     <>
       <div className="form-row">
-        <span className="form-label">서버 주소</span>
+        <span className="form-label">자체 서버 주소</span>
         <div className="form-control">
           <form
             className="inline-form"
@@ -258,7 +262,7 @@ function LocalRows({
             }}
           >
             <input
-              aria-label="로컬 서버 주소"
+              aria-label="자체 서버 주소"
               spellCheck={false}
               placeholder="http://localhost:11434/v1"
               value={draft}
@@ -294,6 +298,9 @@ function LocalRows({
             </ul>
           )}
           {found?.none && <NotFound />}
+          <p className="hint">
+            「찾기」는 이 기기의 Ollama·LM Studio 만 찾아요. 내 서버(같은 망·Tailscale 의 GPU 서버)는 주소를 직접 적어요.
+          </p>
           <SaveNote result={resultOf("local_base_url")} />
         </div>
       </div>

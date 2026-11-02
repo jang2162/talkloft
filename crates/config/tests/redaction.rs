@@ -137,12 +137,79 @@ fn stt_provider_debug_hides_the_model_path() {
         model: None,
         model_path: Some("/Users/CANARY/models/m.gguf".into()),
         quant: Some("q5_0".into()),
-        device: SttDevice::Auto,
+        device: Some(SttDevice::Auto),
         timeout_ms: Some(9000),
+        base_url: None,
+        api_key: None,
+        vocabulary: None,
     };
     for debug in [format!("{provider:?}"), format!("{provider:#?}")] {
         assert!(!debug.contains(CANARY), "{debug}");
         assert!(debug.contains("model_path"), "{debug}");
         assert!(debug.contains("q5_0"), "다른 필드는 그대로 보인다: {debug}");
     }
+}
+
+/// 원격 STT 제공자의 `base_url` 은 userinfo·쿼리에 키를 넣는 서버가 있어 `Debug` 에 싣지 않는다(D-55).
+#[test]
+fn stt_provider_debug_hides_the_base_url() {
+    use talkloft_config::config_file::SttProviderConfig;
+    let provider = SttProviderConfig::openai_compatible(
+        "http://user:CANARY@gpu-box.local:8080/v1?key=CANARY",
+        "whisper-large-v3-turbo",
+    );
+    for debug in [format!("{provider:?}"), format!("{provider:#?}")] {
+        assert!(!debug.contains(CANARY), "{debug}");
+        assert!(!debug.contains("gpu-box"), "주소 전체를 가린다: {debug}");
+        assert!(debug.contains("whisper-large-v3-turbo"), "{debug}");
+    }
+}
+
+/// 진단 사본(내보내기의 가림)과 평가 스냅숏(`config.snapshot.yaml`)은 원격 STT 주소의 userinfo·쿼리도 가린다(D-55).
+#[test]
+fn stt_provider_base_url_secrets_are_masked_in_diagnostics_and_snapshots() {
+    use talkloft_config::settings::{
+        ExportOptions, ImportFile, ImportMode, ImportOptions, Part, export, import,
+        initial_settings, snapshot,
+    };
+    let config = "version: 1\nstt:\n  mode: remote_first\n  remote: remote\n  providers:\n    local:\n      type: transcribe_cpp\n      model: qwen3-asr-1.7b\n    remote:\n      type: openai_compatible\n      base_url: http://user:CANARY@gpu-box.local:8080/v1?key=CANARY\n      model: whisper-large-v3-turbo\nllm:\n  providers:\n    local:\n      type: openai_compatible\n      base_url: http://localhost:11434/v1\n      model: m\n";
+    let imported = import(
+        &[ImportFile {
+            part: Part::Config,
+            path: "config.yaml".into(),
+            text: config.into(),
+        }],
+        &initial_settings(Platform::MacOs),
+        &ImportOptions {
+            mode: ImportMode::Replace,
+            platform: Platform::MacOs,
+            home: None,
+        },
+    )
+    .expect("가져온다");
+    let diagnostic: String = export(
+        &imported.settings,
+        &[Part::Config],
+        &ExportOptions {
+            platform: Platform::MacOs,
+            redact: true,
+        },
+    )
+    .into_iter()
+    .map(|f| f.text)
+    .collect();
+    assert!(!diagnostic.contains(CANARY), "{diagnostic}");
+    assert!(diagnostic.contains("gpu-box.local:8080/v1"), "{diagnostic}");
+
+    let set = imported
+        .settings
+        .to_config_set(Platform::MacOs)
+        .expect("검증을 지난다")
+        .value;
+    let snapshot_text: String = snapshot(&set).into_iter().map(|f| f.text).collect();
+    assert!(!snapshot_text.contains(CANARY), "{snapshot_text}");
+    assert!(
+        snapshot_text.contains("gpu-box.local:8080/v1"),
+        "{snapshot_text}"
+    );
 }

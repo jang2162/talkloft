@@ -144,6 +144,57 @@ struct Env {
     /// 가짜 STT 는 늘 `cpu` 로 처리한다.
     devices: Vec<String>,
     plans: Mutex<Vec<String>>,
+    /// 원격 경로(D-55). 있으면 계획의 경로 이름이 `remote>local` 이고 칸이 `[remote, local]` 이다.
+    remote: Option<Arc<ScriptedRemote>>,
+    /// `load_stt` 로 만든 제공자 이름(차례대로).
+    loaded: Mutex<Vec<String>>,
+    /// `stt_model_key` 를 물은 제공자 이름.
+    keyed: Mutex<Vec<String>>,
+}
+
+/// 조각마다 정한 대로 성공하거나 실패하는 원격 칸.
+struct ScriptedRemote {
+    calls: AtomicUsize,
+    /// 부른 차례(0부터)에 실패할 것인가. 모자라면 성공이다.
+    fail_on: Vec<bool>,
+}
+
+#[async_trait]
+impl SttProvider for ScriptedRemote {
+    fn id(&self) -> &str {
+        "remote"
+    }
+
+    fn capabilities(&self) -> SttCapabilities {
+        SttCapabilities {
+            vocabulary: true,
+            context_prompt: true,
+            audio_leaves_device: true,
+        }
+    }
+
+    async fn transcribe(
+        &self,
+        _req: SttRequest,
+        _cancel: CancelToken,
+    ) -> Result<SttResult, ProviderError> {
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        if self.fail_on.get(call).copied().unwrap_or(false) {
+            return Err(ProviderError::unavailable("http 503"));
+        }
+        Ok(SttResult {
+            text: STT_TEXT.into(),
+            language: Some("ko".into()),
+            elapsed: Duration::from_millis(5),
+            model: "whisper-large-v3-turbo".into(),
+            revision: None,
+            quant: None,
+            sha256_prefix: None,
+            device: None,
+            vocabulary_echo_removed: false,
+        })
+    }
 }
 
 impl Env {
@@ -174,7 +225,26 @@ impl Env {
             engine: "fake-engine 1".to_owned(),
             devices: vec!["cpu".to_owned()],
             plans: Mutex::new(Vec::new()),
+            remote: None,
+            loaded: Mutex::new(Vec::new()),
+            keyed: Mutex::new(Vec::new()),
         })
+    }
+
+    /// 원격 먼저 경로(`[remote, local]`)의 환경. `fail_on` 은 원격을 부른 차례마다 실패할지다.
+    fn remote_first(fail_on: Vec<bool>) -> Arc<Self> {
+        let mut env = Self::new(10, None);
+        Arc::get_mut(&mut env).unwrap().remote = Some(Arc::new(ScriptedRemote {
+            calls: AtomicUsize::new(0),
+            fail_on,
+        }));
+        env
+    }
+
+    fn remote_calls(&self) -> usize {
+        self.remote
+            .as_ref()
+            .map_or(0, |r| r.calls.load(Ordering::SeqCst))
     }
 
     fn stt_calls(&self) -> usize {
@@ -213,7 +283,11 @@ impl PipelineEnv for Env {
             ),
         });
         Ok(ProfilePlan {
-            stt_provider: "local".to_owned(),
+            stt_provider: if self.remote.is_some() {
+                "remote>local".to_owned()
+            } else {
+                "local".to_owned()
+            },
             stt_settings: SttSettings {
                 language: self.language.clone(),
                 vocabulary: Sensitive::new(
@@ -226,7 +300,23 @@ impl PipelineEnv for Env {
         })
     }
 
-    fn stt_model_key(&self, _provider: &str) -> Result<SttModelKey, EvalError> {
+    fn stt_slots(&self, name: &str) -> Result<Vec<String>, EvalError> {
+        Ok(match name {
+            "remote>local" => vec!["remote".to_owned(), "local".to_owned()],
+            other => vec![other.to_owned()],
+        })
+    }
+
+    fn stt_model_key(&self, provider: &str) -> Result<SttModelKey, EvalError> {
+        self.keyed.lock().unwrap().push(provider.to_owned());
+        if provider == "remote" {
+            return Ok(SttModelKey {
+                model: "whisper-large-v3-turbo".to_owned(),
+                quant: None,
+                fingerprint: Some("openai_compatible:http://127.0.0.1:18178/v1".to_owned()),
+                engine: Some("openai_compatible prompt-v1".to_owned()),
+            });
+        }
         Ok(SttModelKey {
             model: self.model.clone(),
             quant: Some("Q8_0".to_owned()),
@@ -235,11 +325,20 @@ impl PipelineEnv for Env {
         })
     }
 
-    fn stt_devices(&self, _provider: &str) -> Vec<String> {
+    fn stt_devices(&self, provider: &str) -> Vec<String> {
+        if provider == "remote" {
+            return Vec::new();
+        }
         self.devices.clone()
     }
 
-    fn load_stt(&self, _provider: &str) -> Result<Arc<dyn SttProvider>, EvalError> {
+    fn load_stt(&self, provider: &str) -> Result<Arc<dyn SttProvider>, EvalError> {
+        self.loaded.lock().unwrap().push(provider.to_owned());
+        if provider == "remote"
+            && let Some(remote) = &self.remote
+        {
+            return Ok(Arc::clone(remote) as Arc<dyn SttProvider>);
+        }
         self.loads.fetch_add(1, Ordering::SeqCst);
         Ok(Arc::clone(&self.stt) as Arc<dyn SttProvider>)
     }
@@ -355,7 +454,7 @@ async fn fast_run_fills_every_stage_through_the_llm() {
     assert_eq!(llm.guard_flagged(), Some(false));
     assert_same_json(
         out.outputs[0].run.as_ref().unwrap(),
-        &current_range(OLD_RUN_PROVIDER),
+        &with_chunk_provider(&current_range(OLD_RUN_PROVIDER), "local"),
     );
     assert_eq!(out.cache_hits, 0);
     assert!(out.stt_failures.is_empty());
@@ -637,9 +736,12 @@ async fn rejected_llm_output_is_recorded_and_falls_back() {
     // 옛 기록에 시도의 `detail` 이 더해졌다. 출력 검사에 걸린 것은 그 사유다.
     assert_same_json(
         out.outputs[0].run.as_ref().unwrap(),
-        &with_attempt_detail(
-            &current_range(OLD_RUN_REJECTED),
-            "output check: length_ratio 2.91 outside 0.50..2.00",
+        &with_chunk_provider(
+            &with_attempt_detail(
+                &current_range(OLD_RUN_REJECTED),
+                "output check: length_ratio 2.91 outside 0.50..2.00",
+            ),
+            "local",
         ),
     );
 }
@@ -937,6 +1039,23 @@ fn current_range(old: &str) -> String {
     )
 }
 
+/// 옛 기록의 조각마다 처리한 제공자(`provider`, D-55)를 더한다(이 칸을 더하기 전의 기록이다).
+fn with_chunk_provider(old: &str, provider: &str) -> String {
+    let mut out = String::new();
+    let mut rest = old;
+    let mut count = 0;
+    while let Some(at) = rest.find(r#""stt_ms":"#) {
+        let end = at + rest[at..].find('}').expect("조각 객체의 끝");
+        out.push_str(&rest[..end]);
+        out.push_str(&format!(r#","provider":"{provider}""#));
+        rest = &rest[end..];
+        count += 1;
+    }
+    out.push_str(rest);
+    assert_eq!(count, 3, "{old}");
+    out
+}
+
 /// 옛 기록의 실패한 시도 하나에 `detail` 을 더한다(이 칸을 더하기 전의 기록이다).
 fn with_attempt_detail(old: &str, detail: &str) -> String {
     const OLD: &str = r#""outcome":"invalid_output","elapsed_ms":50}"#;
@@ -958,4 +1077,183 @@ fn old_run_records_read_back_unchanged() {
         let run: ItemRun = serde_json::from_str(old).unwrap();
         assert_same_json(&run, old);
     }
+}
+
+// --- 원격 경로 (D-55) -----------------------------------------------------------------------------
+
+/// 원격 먼저 경로: 원격이 처리하면 이 기기 모델은 올리지 않는다. 캐시 키의 모델 칸은 첫 칸(원격)의 것이고, 첫 칸만으로
+/// 끝난 전사는 캐시에 넣어 다음 실행에 적중한다.
+#[tokio::test(start_paused = true)]
+async fn a_remote_first_route_loads_the_local_model_only_when_needed_and_caches_first_slot_runs() {
+    let cache = tempfile::tempdir().unwrap();
+    let env = Env::remote_first(Vec::new());
+    let out = run(
+        &env,
+        vec![input("code-001", "ai_coding")],
+        PlaybackMode::Fast,
+        Some(cache.path()),
+    )
+    .await;
+    assert_eq!(env.remote_calls(), 3);
+    assert_eq!(env.stt_calls(), 0);
+    assert_eq!(
+        *env.loaded.lock().unwrap(),
+        ["remote"],
+        "이 기기 칸은 올리지 않았다"
+    );
+    assert_eq!(
+        *env.keyed.lock().unwrap(),
+        ["remote"],
+        "캐시 키는 첫 칸의 것이다"
+    );
+    let stt = &out.outputs[0].run.as_ref().unwrap().stt;
+    assert_eq!(stt.provider, "remote>local");
+    let providers: Vec<_> = stt.chunks.iter().map(|c| c.provider.as_deref()).collect();
+    assert_eq!(providers, [Some("remote"); 3]);
+    assert!(stt.failed_attempts.is_empty());
+    assert_eq!(
+        cache_entries(cache.path()),
+        1,
+        "대조: 첫 칸만 쓴 전사는 항목이 생긴다"
+    );
+
+    let again = Env::remote_first(Vec::new());
+    let second = run(
+        &again,
+        vec![input("code-001", "ai_coding")],
+        PlaybackMode::Fast,
+        Some(cache.path()),
+    )
+    .await;
+    assert_eq!(second.cache_hits, 1, "첫 칸만 쓴 전사는 다시 적중한다");
+    assert_eq!(again.remote_calls(), 0);
+}
+
+/// 원격이 한 조각에서 실패하면 그 조각은 이 기기 칸이 받고(그때 모델을 올린다), 남은 조각은 원격을 부르지 않는다.
+/// 폴백이 섞인 전사는 캐시에 넣지 않는다 — 다음 실행은 다시 전사한다.
+#[tokio::test(start_paused = true)]
+async fn a_remote_failure_falls_back_per_chunk_and_the_mixed_transcript_is_not_cached() {
+    let cache = tempfile::tempdir().unwrap();
+    let env = Env::remote_first(vec![false, true]);
+    let out = run(
+        &env,
+        vec![input("code-001", "ai_coding")],
+        PlaybackMode::Fast,
+        Some(cache.path()),
+    )
+    .await;
+    assert_eq!(
+        env.remote_calls(),
+        2,
+        "둘째 조각에서 실패한 뒤 원격을 부르지 않는다"
+    );
+    assert_eq!(env.stt_calls(), 2);
+    assert_eq!(*env.loaded.lock().unwrap(), ["remote", "local"]);
+    let stt = &out.outputs[0].run.as_ref().unwrap().stt;
+    assert_eq!(stt.status, SttStatus::Complete);
+    let providers: Vec<_> = stt.chunks.iter().map(|c| c.provider.as_deref()).collect();
+    assert_eq!(providers, [Some("remote"), Some("local"), Some("local")]);
+    assert_eq!(stt.failed_attempts.len(), 1);
+    assert_eq!(stt.failed_attempts[0].chunk, 1);
+    assert_eq!(stt.failed_attempts[0].provider, "remote");
+    assert_eq!(stt.failed_attempts[0].outcome, "unavailable");
+    assert_eq!(stt.failed_attempts[0].detail.as_deref(), Some("http 503"));
+    // 캐시 항목 자체가 없다(장치 칸이 달라 조회만 빗나가는 것이 아니다).
+    assert_eq!(cache_entries(cache.path()), 0);
+
+    // 다음 발화는 다시 원격부터다(체인을 같이 써도 건너뛰기가 새지 않는다).
+    let out = run(
+        &env,
+        vec![input("code-002", "ai_coding")],
+        PlaybackMode::Fast,
+        None,
+    )
+    .await;
+    let providers: Vec<_> = out.outputs[0]
+        .run
+        .as_ref()
+        .unwrap()
+        .stt
+        .chunks
+        .iter()
+        .map(|c| c.provider.clone())
+        .collect();
+    assert_eq!(providers[0].as_deref(), Some("remote"));
+
+    let again = Env::remote_first(Vec::new());
+    let second = run(
+        &again,
+        vec![input("code-001", "ai_coding")],
+        PlaybackMode::Fast,
+        Some(cache.path()),
+    )
+    .await;
+    assert_eq!(second.cache_hits, 0, "폴백이 섞인 전사는 캐시에 없다");
+    assert_eq!(again.remote_calls(), 3);
+}
+
+/// 캐시 폴더 아래 항목 파일(`*.json`) 수.
+fn cache_entries(root: &std::path::Path) -> usize {
+    fn walk(dir: &std::path::Path, n: &mut usize) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, n);
+            } else if path.extension().is_some_and(|e| e == "json") {
+                *n += 1;
+            }
+        }
+    }
+    let mut n = 0;
+    walk(root, &mut n);
+    n
+}
+
+#[test]
+fn only_transcripts_finished_by_the_first_slot_alone_are_cacheable() {
+    use talkloft_core::{
+        Attempt, ChunkAttempt, ChunkTrace, SttProvenance, Transcript, TranscriptStatus,
+    };
+    let chunk = |provider: &str| ChunkTrace {
+        start_ms: 0,
+        end_ms: 1,
+        context_prompt: None,
+        text: Sensitive::default(),
+        stt_ms: 1,
+        provider: provider.to_owned(),
+        model: "m".to_owned(),
+    };
+    let base = || Transcript {
+        text: Sensitive::default(),
+        chunks: vec![chunk("remote"), chunk("remote")],
+        status: TranscriptStatus::Complete,
+        provider: Some("remote".to_owned()),
+        model: Some("m".to_owned()),
+        language: None,
+        provenance: SttProvenance::default(),
+        vocabulary: Vec::new(),
+        failed_attempts: Vec::new(),
+        vocabulary_echo_chunks: 0,
+    };
+    let t: Transcript = base();
+    assert!(first_slot_only(&t, "remote"));
+    let mut mixed = base();
+    mixed.chunks[1] = chunk("local");
+    assert!(!first_slot_only(&mixed, "remote"));
+    let mut retried = base();
+    retried.failed_attempts.push(ChunkAttempt {
+        chunk: 0,
+        attempt: Attempt {
+            provider: "remote".to_owned(),
+            outcome: talkloft_core::AttemptOutcome::Failed(ProviderError::Timeout),
+            elapsed: Duration::ZERO,
+        },
+    });
+    assert!(
+        !first_slot_only(&retried, "remote"),
+        "실패한 시도가 있으면 넣지 않는다"
+    );
 }

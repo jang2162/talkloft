@@ -24,7 +24,10 @@ pub mod stt;
 #[cfg(test)]
 mod tests;
 
-pub use assembly::{Assembly, AssemblyError, DEFAULT_STT_TIMEOUT, KeyProblem, WARM_UP_LIMIT};
+pub use assembly::{
+    Assembly, AssemblyError, DEFAULT_REMOTE_STT_TIMEOUT, DEFAULT_STT_TIMEOUT, KeyProblem, SttRoute,
+    WARM_UP_LIMIT,
+};
 pub use paths::{Paths, PathsError};
 pub use runtime::{
     ReloadOutcome, Runtime, RuntimeError, RuntimeOptions, SettingsReadError, SettingsSource,

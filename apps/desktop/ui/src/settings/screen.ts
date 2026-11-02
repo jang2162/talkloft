@@ -20,8 +20,12 @@ import type {
   ProfileLanguage,
   ProfileLlmMethod,
   ProfileLlmView,
+  ProfileSpeechView,
   ProfileView,
+  RemoteCheck,
+  RemoteSttView,
   Saved,
+  SpeechMode,
 } from "../bindings.ts";
 import { commandErrorText, keyLabel, type Tone } from "../format.ts";
 
@@ -236,11 +240,30 @@ export function llmFieldDimmed(method: LlmMethod | null, field: "api" | "local")
 export const LOW_MEMORY_TEXT = "메모리가 권장 사양(24GB)보다 작아 다른 앱이 느려질 수 있어요.";
 
 /**
- * D-46 메모리 경고: 방식이 로컬을 쓰고(「API 먼저」·「로컬만」) macOS 기기 메모리가 24GB 미만일 때만. 판정하지 못했으면
- * (`null`) 보이지 않는다. 고르는 것은 막지 않는다.
+ * D-46 메모리 경고: 방식이 로컬을 쓰고(「API 먼저」·「로컬만」) 자체 서버 주소가 없거나 루프백이고(D-55 — 내 서버로 보내면
+ * 이 기기 메모리를 쓰지 않는다) macOS 기기 메모리가 24GB 미만일 때만. 판정하지 못했으면(`null`) 보이지 않는다. 고르는
+ * 것은 막지 않는다.
  */
-export function lowMemoryWarning(method: LlmMethod | null, belowRecommended: boolean | null): boolean {
-  return usesLocal(method) && belowRecommended === true;
+export function lowMemoryWarning(
+  method: LlmMethod | null,
+  belowRecommended: boolean | null,
+  localOnThisDevice = true,
+): boolean {
+  return usesLocal(method) && localOnThisDevice && belowRecommended === true;
+}
+
+/** 자체 서버가 이 기기에 있는가: 주소가 없거나 루프백이다(`OpenAiCompatibleLlm` 의 `text_leaves_device` 와 같은 판정). */
+export function localOnThisDevice(llm: { local_base_url: string | null; local_loopback: boolean }): boolean {
+  return llm.local_base_url == null || llm.local_loopback;
+}
+
+/** 방식이 로컬을 쓰고 자체 서버 주소가 루프백이 아니면 「받아쓴 텍스트가 <호스트>로 전송돼요」(D-55). */
+export function localTransmissionText(
+  method: LlmMethod | null,
+  llm: { local_base_url: string | null; local_loopback: boolean; local_host: string | null },
+): string | null {
+  if (!usesLocal(method) || localOnThisDevice(llm)) return null;
+  return `받아쓴 텍스트가 ${llm.local_host ?? "자체 서버"}로 전송돼요. 목소리는 가지 않아요.`;
 }
 
 export const API_TRANSMISSION_TEXT = "받아쓴 텍스트가 Anthropic으로 전송돼요. 목소리는 가지 않아요.";
@@ -463,4 +486,110 @@ export const LOADS_ANOTHER_MODEL_TEXT = "녹음을 시작할 때 모델을 바�
 /** 받기 단추를 보일까: 카탈로그 모델이고 아직 받지 않았을 때만. */
 export function profileModelNeedsDownload(stt: ProfileView["stt"]): boolean {
   return stt.model_ready === false;
+}
+
+// --- 음성 인식(STT) 방식 (D-55) ------------------------------------------------------------------
+
+/** 화면의 방식 셋(config.md 「설정 화면: 음성 인식(STT) 방식」). */
+export const SPEECH_MODES: { value: SpeechMode; label: string }[] = [
+  { value: "local", label: "이 기기만" },
+  { value: "remote_first", label: "원격 먼저, 실패하면 이 기기" },
+  { value: "remote_only", label: "원격만" },
+];
+
+/** 프로필 편집의 방식 칸: 「기본 방식 따름」(`null`, 키를 지운다)과 셋. */
+export const PROFILE_SPEECH_MODES: { value: SpeechMode | null; label: string }[] = [
+  { value: null, label: "기본 방식 따름" },
+  ...SPEECH_MODES,
+];
+
+export function speechModeLabel(mode: SpeechMode): string {
+  return SPEECH_MODES.find((m) => m.value === mode)?.label ?? mode;
+}
+
+export const usesRemote = (mode: SpeechMode) => mode !== "local";
+
+/** 방식이 원격을 쓰지 않으면 원격 칸은 흐리게 두고 값은 남긴다(D-48 과 같다). */
+export function remoteFieldsDimmed(mode: SpeechMode): boolean {
+  return !usesRemote(mode);
+}
+
+/**
+ * 전송 표시: 방식이 원격을 쓰고 원격 서버가 있으면, 루프백이 아닐 때 「말한 오디오와 사전 용어·앞 문장이 <호스트>로
+ * 전송돼요」(용어를 싣지 않는 제공자면 사전 용어를 뺀다. `vocabulary` 생략·`false`), 루프백이면 「이 기기의 서버로 보내요」.
+ */
+export function speechTransmissionText(
+  mode: SpeechMode,
+  remote: Pick<RemoteSttView, "loopback" | "host" | "vocabulary"> | null,
+): string | null {
+  if (!usesRemote(mode) || !remote) return null;
+  if (remote.loopback) return "이 기기의 서버로 보내요. 오디오가 기기 밖으로 나가지 않아요.";
+  const what = remote.vocabulary ? "말한 오디오와 사전 용어·앞 문장" : "말한 오디오와 앞 문장";
+  return `${what}이 ${remote.host ?? "원격 서버"}로 전송돼요.`;
+}
+
+export const REMOTE_FIRST_NO_MODEL_TEXT = "이 기기 모델을 받지 않아 원격이 실패하면 받아쓰지 못해요.";
+export const REMOTE_ONLY_MODEL_TEXT = "원격만 쓰는 동안은 이 모델을 쓰지 않아요.";
+
+/** 「원격 먼저」인데 이 기기 모델(`stt.default`)을 받지 않았다: 안내와 받기 단추. 판정하지 못했으면(`null`) 보이지 않는다. */
+export function remoteFirstWithoutModel(mode: SpeechMode, defaultModelReady: boolean | null): boolean {
+  return mode === "remote_first" && defaultModelReady === false;
+}
+
+/** 기본 방식 칸 아래 자기 방식 프로필 한 줄. */
+export function profileSpeechText(profile: ProfileSpeechView): string {
+  return `${profile.name}: ${speechModeLabel(profile.mode)}`;
+}
+
+/** 연결 확인 결과 문구(config.md 「설정 화면: 음성 인식(STT) 방식」의 분류). */
+export function remoteCheckText(check: RemoteCheck): { tone: Tone; text: string } {
+  switch (check.kind) {
+    case "connected":
+      return { tone: "ok", text: `연결됐어요 (${(check.elapsed_ms / 1000).toFixed(1)}초)` };
+    case "auth_failed":
+      return { tone: "error", text: `인증에 실패했어요 (${check.status}). 키 사용과 API 키를 확인해 주세요.` };
+    case "not_found":
+      return { tone: "error", text: "경로가 없어요 (404). 주소에 /v1 까지 적었는지 확인해 주세요." };
+    case "server_error":
+      return { tone: "error", text: `서버 오류예요 (${check.status}).` };
+    case "connect_failed":
+      return { tone: "error", text: "연결하지 못했어요. 주소와 서버가 켜져 있는지 확인해 주세요." };
+    case "timed_out":
+      return { tone: "error", text: "시간 안에 답이 없어요 (20초)." };
+    case "malformed_response":
+      return { tone: "error", text: "응답 모양이 달라요. OpenAI 전사 API 형식의 서버인지 확인해 주세요." };
+    case "missing_key":
+      return { tone: "error", text: "키가 없어요. 「API 키」에서 remote-stt 키를 넣어 주세요." };
+    case "invalid_address":
+      return { tone: "error", text: "주소가 http:// 나 https:// 로 시작하는 주소가 아니에요." };
+    case "not_configured":
+      return { tone: "warn", text: "원격 서버 주소와 모델을 먼저 저장해 주세요." };
+  }
+}
+
+export const REMOTE_FALLBACK_MODEL_TEXT = "원격이 실패하면 이 모델로 받아써요.";
+
+/**
+ * 프로필 STT 모델 칸 아래 안내(D-55): 원격 먼저면 폴백 모델이라는 것, 원격만이면 쓰지 않는다는 것, 이 기기만이고 녹음할 때
+ * 모델을 올리면 첫 조각이 늦다는 것.
+ */
+export function profileModelNote(stt: ProfileView["stt"]): string | null {
+  switch (stt.effective_mode) {
+    case "remote_first":
+      return REMOTE_FALLBACK_MODEL_TEXT;
+    case "remote_only":
+      return REMOTE_ONLY_MODEL_TEXT;
+    case "local":
+      return stt.loads_another_model ? LOADS_ANOTHER_MODEL_TEXT : null;
+  }
+}
+
+/** 원격만이면 프로필 STT 모델 칸을 흐리게 둔다(값은 남는다). */
+export function profileModelDimmed(stt: ProfileView["stt"]): boolean {
+  return stt.effective_mode === "remote_only";
+}
+
+/** 프로필 방식 칸의 고르기 값(`""` 은 「기본 방식 따름」). */
+export function profileSpeechValue(stt: ProfileView["stt"]): string {
+  return stt.mode ?? "";
 }

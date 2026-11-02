@@ -49,6 +49,11 @@ impl IdleRevert {
         }
     }
 
+    /// 녹음이 STT 를 쓰는 중인가(임대가 하나라도 있다). 기본 방식을 원격으로 바꿨을 때 바로 내려도 되는지 본다(D-55).
+    pub fn in_use(&self) -> bool {
+        self.inner.lock().leases > 0
+    }
+
     pub fn lease(&self) -> Lease {
         let mut state = self.inner.lock();
         state.leases += 1;

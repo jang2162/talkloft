@@ -266,6 +266,71 @@ async fn chunks_whose_vocabulary_echo_was_removed_are_counted() {
     assert_eq!(prompts[1].as_deref(), Some("스크립트"));
 }
 
+/// D-55: 조각마다 처리한 제공자가 `chunks_json` 에, 실패한 시도와 그 조각 번호가 `failed_attempts` 에 남는다.
+/// 실은 용어는 마지막으로 성공한 조각의 제공자가 실었다고 알린 만큼이다.
+#[tokio::test(start_paused = true)]
+async fn per_chunk_providers_and_failed_chunk_numbers_are_recorded() {
+    let audio = FakeAudio::new(&[(500, 0, 500), (500, 500, 1000), (500, 1000, 1500)]);
+    let remote = FakeStt::sending_vocabulary(
+        "remote",
+        vec![
+            Step::ok("가", 100),
+            Step::err(ProviderError::unavailable("http 503"), 100),
+        ],
+        1,
+    );
+    let local = FakeStt::new("local", vec![Step::ok("나", 100), Step::ok("다", 100)]);
+    let chain = Arc::new(SttChain::new(vec![
+        ChainEntry::new(Arc::clone(&remote) as Arc<dyn SttProvider>, None),
+        ChainEntry::new(Arc::clone(&local) as Arc<dyn SttProvider>, None),
+    ]));
+    let settings = SttSettings {
+        language: Some("ko".to_owned()),
+        vocabulary: Sensitive::new(vec!["React".to_owned(), "Tauri".to_owned()]),
+    };
+    let session = RecordingSession::start(audio, chain, settings);
+    tokio::time::sleep(ms(3000)).await;
+    let session = session.finish().await;
+    assert_eq!(
+        session.transcript.vocabulary,
+        ["React", "Tauri"],
+        "마지막 조각은 local 이 전부 실었다"
+    );
+    let trace = Trace::from_session(session, &replacer(), context());
+    let chunks: serde_json::Value = serde_json::from_str(chunks_json(&trace).expose()).unwrap();
+    let providers: Vec<&str> = chunks
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["provider"].as_str().unwrap())
+        .collect();
+    assert_eq!(providers, ["remote", "local", "local"]);
+    let params = stt_params_json(&trace);
+    let failed = params["failed_attempts"].as_array().unwrap();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0]["provider"], "remote");
+    assert_eq!(failed[0]["chunk"], 1);
+    assert_eq!(failed[0]["outcome"], "unavailable");
+    assert_eq!(params["vocabulary_len"], 2);
+    assert_eq!(remote.calls(), 2);
+
+    // 원격이 끝까지 처리하면 원격이 실었다고 알린 1개만 남는다.
+    let audio = FakeAudio::new(&[(500, 0, 500)]);
+    let remote = FakeStt::sending_vocabulary("remote", vec![Step::ok("가", 100)], 1);
+    let chain = Arc::new(SttChain::new(vec![ChainEntry::new(
+        Arc::clone(&remote) as Arc<dyn SttProvider>,
+        None,
+    )]));
+    let settings = SttSettings {
+        language: Some("ko".to_owned()),
+        vocabulary: Sensitive::new(vec!["React".to_owned(), "Tauri".to_owned()]),
+    };
+    let session = RecordingSession::start(audio, chain, settings);
+    tokio::time::sleep(ms(3000)).await;
+    let trace = Trace::from_session(session.finish().await, &replacer(), context());
+    assert_eq!(stt_params_json(&trace)["vocabulary_len"], 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn llm_cleanup_records_attempts_and_tone_shift() {
     let session = record_session(vec![Step::ok("리액트 고쳤거든요", 100)], &[(500, 0, 500)]).await;

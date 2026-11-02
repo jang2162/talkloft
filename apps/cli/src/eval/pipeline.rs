@@ -11,7 +11,9 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use talkloft_audio::{ChunkSegmenter, SpeechChunk, VadResources};
-use talkloft_config::config_file::{SttDevice, VadBackend, VadConfig};
+use talkloft_config::config_file::{
+    SttDevice, SttProviderConfig, SttProviderType, VadBackend, VadConfig,
+};
 use talkloft_config::settings::{
     ExportFile, ImportFile, ImportMode, ImportOptions, Part, Settings, import, initial_settings,
     read_import_files, snapshot,
@@ -24,7 +26,7 @@ use talkloft_eval::{
     PipelineRun, ProfilePlan, Segmenter, SplitFilter, SttCache, SttModelKey, VadKey, read_wav,
 };
 use talkloft_runtime::settings::{CliSettings, read_for_cli};
-use talkloft_runtime::{Assembly, Runtime, RuntimeOptions, SettingsSource};
+use talkloft_runtime::{Assembly, Runtime, RuntimeOptions, SettingsSource, SttRoute};
 use talkloft_store::PromptVersionSource;
 
 use super::guard::GuardArgs;
@@ -229,7 +231,7 @@ impl CliEnv {
         })
     }
 
-    /// 실행 결과 머리에 남길 프로필별 STT 제공자와 LLM 체인.
+    /// 실행 결과 머리에 남길 프로필별 STT 체인(칸을 `→` 로 이은 것, D-55)과 LLM 체인.
     pub fn describe(
         &self,
         profiles: &[String],
@@ -240,12 +242,17 @@ impl CliEnv {
             let Ok(profile) = self.profile(id) else {
                 continue;
             };
-            stt.insert(id.clone(), self.stt_name(profile));
+            let name = self.stt_name(profile);
+            let chain = self
+                .stt_slots(&name)
+                .map_or(name, |slots| slots.join(" → "));
+            stt.insert(id.clone(), chain);
             llm.insert(id.clone(), self.llm_names(profile));
         }
         (stt, llm)
     }
 
+    /// `--stt` 로 고른 제공자, 없으면 앱과 같은 STT 경로 이름(D-55, `Assembly::stt_provider_name`).
     fn stt_name(&self, profile: &Profile) -> String {
         self.overrides
             .stt
@@ -289,6 +296,53 @@ impl CliEnv {
     }
 }
 
+impl CliEnv {
+    fn stt_config(&self, provider: &str) -> Option<&SttProviderConfig> {
+        self.assembly.config().config.stt.providers.get(provider)
+    }
+}
+
+/// 원격 STT `prompt` 조립의 판(providers.md 「`prompt` 조립」). 구분자·길이·순서를 바꾸면 올린다 — 캐시 키의 엔진 칸이다.
+pub const REMOTE_PROMPT_ENGINE: &str = "openai_compatible prompt-v1";
+
+/// 원격 STT 의 캐시 키(D-55): 모델은 서버의 모델 이름, 지문은 주소(userinfo·쿼리 제거), 엔진은 `prompt` 조립 판과
+/// 용어를 싣지 않으면 ` no-vocab`. 키의 용어 목록은 설정의 것이라 제공자의 `vocabulary` 를 모른다 — 엔진 칸이
+/// 가르지 않으면 용어 실음·뺌 두 조건이 서로의 전사를 읽는다. 서버 쪽에서 같은 이름으로 모델을 바꾸면 키가
+/// 모른다(`--no-cache`).
+fn remote_model_key(config: &SttProviderConfig) -> SttModelKey {
+    let base_url = config
+        .base_url
+        .as_deref()
+        .map(strip_url_secrets)
+        .unwrap_or_default();
+    SttModelKey {
+        model: config.model.clone().unwrap_or_default(),
+        quant: None,
+        fingerprint: Some(format!("openai_compatible:{base_url}")),
+        engine: Some(if config.sends_vocabulary() {
+            REMOTE_PROMPT_ENGINE.to_owned()
+        } else {
+            format!("{REMOTE_PROMPT_ENGINE} no-vocab")
+        }),
+    }
+}
+
+/// 주소에서 userinfo(`user:pass@`)와 쿼리·조각(`?…`, `#…`)을 뺀다. 키를 넣는 서버가 있어 캐시 파일에 남기지 않는다.
+fn strip_url_secrets(url: &str) -> String {
+    let url = url.trim();
+    let url = url.split(['?', '#']).next().unwrap_or(url);
+    match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+            let host = authority
+                .rsplit_once('@')
+                .map_or(authority, |(_, host)| host);
+            format!("{scheme}://{host}{path}")
+        }
+        None => url.to_owned(),
+    }
+}
+
 fn pipeline_error(error: impl std::fmt::Display) -> EvalError {
     EvalError::Pipeline(error.to_string())
 }
@@ -297,14 +351,7 @@ impl PipelineEnv for CliEnv {
     fn plan(&self, profile_id: &str) -> Result<ProfilePlan, EvalError> {
         let profile = self.profile(profile_id)?;
         let stt_provider = self.stt_name(profile);
-        if !self
-            .assembly
-            .config()
-            .config
-            .stt
-            .providers
-            .contains_key(&stt_provider)
-        {
+        if self.assembly.stt_route(&stt_provider).is_none() {
             return Err(EvalError::Pipeline(format!(
                 "STT 제공자 `{stt_provider}`가 config.yaml 의 `stt.providers` 에 없다"
             )));
@@ -331,35 +378,59 @@ impl PipelineEnv for CliEnv {
         })
     }
 
+    /// 앱과 같은 체인(D-55): 이 기기만 `[이 기기]`, 원격 먼저 `[원격, 이 기기]`(이 기기 모델을 쓸 수 없으면 원격만 —
+    /// 앱의 녹음 시작과 같다), 원격만 `[원격]`. `--stt <원격 ID>` 면 그 원격 한 칸이다.
+    fn stt_slots(&self, name: &str) -> Result<Vec<String>, EvalError> {
+        let route = self.assembly.stt_route(name).ok_or_else(|| {
+            EvalError::Pipeline(format!("STT 경로 `{name}`를 `stt.providers` 로 풀 수 없다"))
+        })?;
+        Ok(match route {
+            SttRoute::Local(local) => vec![local],
+            SttRoute::RemoteOnly(remote) => vec![remote],
+            SttRoute::RemoteFirst { remote, local } => {
+                let usable = self.stt_config(&local).is_some_and(|config| {
+                    talkloft_runtime::stt::model_spec(self.runtime.models(), &local, config).is_ok()
+                });
+                if usable {
+                    vec![remote, local]
+                } else {
+                    eprintln!(
+                        "talkloft eval: 이 기기 모델 `{local}` 을 쓸 수 없어 원격만으로 돈다"
+                    );
+                    vec![remote]
+                }
+            }
+        })
+    }
+
     fn stt_model_key(&self, provider: &str) -> Result<SttModelKey, EvalError> {
-        let config = self
-            .assembly
-            .config()
-            .config
-            .stt
-            .providers
-            .get(provider)
-            .ok_or_else(|| {
-                EvalError::Pipeline(format!("`stt.providers` 에 `{provider}`가 없다"))
-            })?;
+        let config = self.stt_config(provider).ok_or_else(|| {
+            EvalError::Pipeline(format!("`stt.providers` 에 `{provider}`가 없다"))
+        })?;
+        if config.kind == SttProviderType::OpenaiCompatible {
+            return Ok(remote_model_key(config));
+        }
         let spec = talkloft_runtime::stt::model_spec(self.runtime.models(), provider, config)
             .map_err(pipeline_error)?;
         Ok(model_key_of(&spec, engine_version()))
     }
 
     fn stt_devices(&self, provider: &str) -> Vec<String> {
-        let device = self
-            .assembly
-            .config()
-            .config
-            .stt
-            .providers
-            .get(provider)
-            .map(|p| p.device);
-        devices_for(device.unwrap_or(SttDevice::Auto))
+        match self.stt_config(provider) {
+            // 원격 서버는 장치를 알리지 않는다(장치 없는 키로 찾는다).
+            Some(config) if config.kind == SttProviderType::OpenaiCompatible => Vec::new(),
+            config => devices_for(config.map_or(SttDevice::Auto, SttProviderConfig::device)),
+        }
     }
 
     fn load_stt(&self, provider: &str) -> Result<Arc<dyn SttProvider>, EvalError> {
+        if self
+            .stt_config(provider)
+            .is_some_and(|c| c.kind == SttProviderType::OpenaiCompatible)
+        {
+            eprintln!("talkloft eval: 원격 STT 제공자 `{provider}` 를 쓴다");
+            return self.assembly.remote_stt(provider).map_err(pipeline_error);
+        }
         eprintln!("talkloft eval: STT 제공자 `{provider}` 를 올린다");
         let stt = self.runtime.load_stt(provider).map_err(pipeline_error)?;
         Ok(Arc::new(stt))
@@ -674,6 +745,55 @@ fn redact_url_secrets(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 원격 STT 의 캐시 키(D-55): 서버 모델 이름, 주소(userinfo·쿼리 제거), `prompt` 조립 판.
+    #[test]
+    fn the_remote_cache_key_names_the_server_model_and_address_without_secrets() {
+        let config = SttProviderConfig::openai_compatible(
+            "http://user:sk-CANARY@gpu-box.local:8080/v1?key=CANARY#x",
+            "whisper-large-v3-turbo",
+        );
+        let key = remote_model_key(&SttProviderConfig {
+            vocabulary: Some(true),
+            ..config
+        });
+        assert_eq!(key.model, "whisper-large-v3-turbo");
+        assert_eq!(key.quant, None);
+        assert_eq!(
+            key.fingerprint.as_deref(),
+            Some("openai_compatible:http://gpu-box.local:8080/v1")
+        );
+        assert_eq!(key.engine.as_deref(), Some("openai_compatible prompt-v1"));
+        assert_eq!(
+            strip_url_secrets("https://stt.example.com/v1"),
+            "https://stt.example.com/v1"
+        );
+        assert_eq!(
+            strip_url_secrets("http://127.0.0.1:18178/v1/"),
+            "http://127.0.0.1:18178/v1/"
+        );
+    }
+
+    /// 용어 싣기만 다른 두 원격 설정은 키가 다르다. 같으면 캐시를 켠 채 잰 실음·뺌 비교가 한쪽 전사로 섞인다.
+    #[test]
+    fn the_remote_cache_key_tells_vocabulary_on_from_off() {
+        let base = SttProviderConfig::openai_compatible("http://127.0.0.1:18178/v1", "m");
+        let on = remote_model_key(&SttProviderConfig {
+            vocabulary: Some(true),
+            ..base.clone()
+        });
+        let off = remote_model_key(&SttProviderConfig {
+            vocabulary: Some(false),
+            ..base.clone()
+        });
+        assert_ne!(on, off);
+        assert_eq!(
+            off.engine.as_deref(),
+            Some("openai_compatible prompt-v1 no-vocab")
+        );
+        // 생략은 뺌(D-55)과 같은 키다.
+        assert_eq!(remote_model_key(&base), off);
+    }
 
     /// 스냅숏 모양만 보는 시험이라 검증 없이 원문만 읽는다.
     fn captured_dir(dir: &Path) -> CapturedConfig {

@@ -28,7 +28,7 @@ export function ApiKeys() {
   const setKeys = (data: ApiKeyView[]) => setLoad({ state: "ready", data });
   return (
     <section>
-      <Header title="API 키">LLM 정리에 쓰는 키예요. OS 보안 저장소에만 넣고, 화면·로그·설정 파일에는 남기지 않아요.</Header>
+      <Header title="API 키">LLM 정리와 원격 STT 서버에 쓰는 키예요. OS 보안 저장소에만 넣고, 화면·로그·설정 파일에는 남기지 않아요.</Header>
       {keys.length === 0 ? (
         <Empty title="키를 쓰는 LLM 제공자가 없어요">
           <p className="hint">제공자 설정에 <code>api_key: keychain:이름</code> 을 적으면 여기에 나와요.</p>

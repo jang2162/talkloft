@@ -132,6 +132,11 @@ pub struct LlmView {
     pub local_defined: bool,
     /// 사용자 앞에 보이는 값이라 그대로 싣는다. `Debug` 는 가린다(`user:pass@` 가 있을 수 있다).
     pub local_base_url: Option<String>,
+    /// 자체 서버 주소의 호스트(「받아쓴 텍스트가 <호스트>로 전송된다」, D-55). 주소가 없거나 읽을 수 없으면 `None`.
+    pub local_host: Option<String>,
+    /// 자체 서버 주소가 루프백(이 기기)인가. 메모리 경고(D-46)는 주소가 없거나 루프백일 때만 보인다(D-55). 판정은
+    /// `OpenAiCompatibleLlm` 의 `text_leaves_device` 와 같다.
+    pub local_loopback: bool,
     pub local_model: Option<String>,
     pub profiles: Vec<ProfileLlmView>,
 }
@@ -150,6 +155,11 @@ impl fmt::Debug for LlmView {
                 "local_base_url",
                 &self.local_base_url.as_ref().map(|_| "<redacted>"),
             )
+            .field(
+                "local_host",
+                &self.local_host.as_ref().map(|_| "<redacted>"),
+            )
+            .field("local_loopback", &self.local_loopback)
             .field("local_model", &self.local_model)
             .field("profiles", &self.profiles)
             .finish()
@@ -177,6 +187,12 @@ pub fn llm_view(set: &ConfigSet) -> LlmView {
         api_key_env,
         local_defined: local.is_some(),
         local_base_url: local.and_then(|p| p.base_url.clone()),
+        local_host: local
+            .and_then(|p| p.base_url.as_deref())
+            .and_then(talkloft_llm::url_host),
+        local_loopback: local
+            .and_then(|p| p.base_url.as_deref())
+            .is_some_and(talkloft_llm::is_loopback_url),
         local_model: local.map(|p| p.model.clone()),
         profiles: set
             .profiles

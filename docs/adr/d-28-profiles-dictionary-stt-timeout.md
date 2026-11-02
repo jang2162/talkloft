@@ -1,6 +1,6 @@
 # D-28 기본 프로필이 없을 때, 사전 치환 접미사, STT 시간 제한
 
-- 상태: 확정 (2026-10-15). [D-09](d-09-config-schema.md), [D-16](d-16-hotkeys-profiles.md), [D-08](d-08-provider-interface.md)을 보완한다.
+- 상태: 확정 (2026-10-15). [D-09](d-09-config-schema.md), [D-16](d-16-hotkeys-profiles.md), [D-08](d-08-provider-interface.md)을 보완한다. [D-55](d-55-remote-stt-and-stt-chain.md)에서 보완(STT 시간 제한의 기본값이 종류별: 원격 `openai_compatible` 10초)
 - 설계: [docs/guides/design/config.md](../guides/design/config.md), [docs/guides/design/hotkeys-profiles.md](../guides/design/hotkeys-profiles.md) 「어떤 프로필을 쓰나」, [docs/guides/design/providers.md](../guides/design/providers.md) 「체인과 폴백」
 
 ## 결정

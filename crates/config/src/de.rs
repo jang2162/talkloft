@@ -539,7 +539,7 @@ mod tests {
     #[test]
     fn references_and_ordinary_unknown_keys_stay_warnings() {
         for extra in [
-            "api_key: keychain:x",
+            "auth_key: keychain:x",
             "token: null",
             "hotkeys: f1",
             "keys: f1",

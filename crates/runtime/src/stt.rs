@@ -113,7 +113,7 @@ pub fn load_stt(
         .get(provider_name)
         .ok_or_else(|| SttError::UnknownProvider(provider_name.to_owned()))?;
     let spec = model_spec(models, provider_name, provider)?;
-    TranscribeCppStt::load_with(engine.clone(), spec, backend(provider.device))
+    TranscribeCppStt::load_with(engine.clone(), spec, backend(provider.device()))
         .map(|stt| stt.with_id(provider_name))
         .map_err(|source| SttError::Engine {
             provider: provider_name.to_owned(),
@@ -144,19 +144,16 @@ fn find_model<'a>(catalog: &'a Catalog, id: &str) -> Option<&'a CatalogModel> {
 mod tests {
     use std::fs;
 
-    use talkloft_config::config_file::SttProviderType;
     use talkloft_engine::catalog::Recommended;
 
     use super::*;
 
     fn provider(model: Option<&str>, quant: Option<&str>) -> SttProviderConfig {
         SttProviderConfig {
-            kind: SttProviderType::TranscribeCpp,
             model: model.map(str::to_owned),
-            model_path: None,
             quant: quant.map(str::to_owned),
-            device: SttDevice::Auto,
-            timeout_ms: None,
+            device: Some(SttDevice::Auto),
+            ..SttProviderConfig::transcribe_cpp()
         }
     }
 

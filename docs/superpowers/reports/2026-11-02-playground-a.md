@@ -101,3 +101,10 @@ core의 `replay_does_not_touch_the_history_db`는 되돌려 볼 자리가 없다
 - 무엇이 빠졌나: 기록 DB·설정 DB가 「그대로인지」 파일 바이트로 비교하는 시험은 빈 `-wal`을 빼야 한다. 읽기 전용 연결로 WAL DB를 열어도 SQLite가 빈 `-wal`·`-shm`을 만들어, 쓴 것이 없어도 파일 목록이 달라 실패한다(이번에 한 번 걸렸다).
 - 어느 문서 어느 절: `docs/guides/implementation-guide.md` 「구현 중 확인할 것」 표.
 - 넣을 문장(새 줄): 「| 다시 돌리기·읽기 명령이 기록 DB·설정 DB에 쓰지 않는지 | 파일 바이트로 비교하되 빈 `-wal`·`-shm`은 뺀다. 읽기 전용 연결로 WAL DB를 열어도 SQLite가 빈 `-wal`·`-shm`을 만든다. 쓴 것이 있으면 `-wal`이 비지 않는다(`apps/cli/tests/playground.rs`의 `db_bytes`) | [storage](design/storage.md) |」
+
+## 병합 판정 (코디네이터)
+
+- 리뷰어(Claude Opus) 판정 「고친 뒤 병합」, 막힘 없음, 중요 1(꺼진 기본 프로필을 `prompt show`가 앱이 쓰는 프로필로 보임)·사소 6. 리뷰어가 다시 돌린 검증: fmt·clippy·`build --locked` 깨끗, 전체 시험 통과 1418·실패 0·무시 55, 독립 되돌림 9건 모두 시험이 실패했다. 리뷰 중 Orca 앱이 업데이트로 다시 시작됐지만 리뷰어 터미널과 dispatch는 그대로 이어졌다.
+- 중요 1과 사소 2·3·6·7은 반영했고(위 「리뷰 반영」), 사소 4·5는 「남은 것」으로 이월했다. 사소 4(긴 실행의 결과 유실)는 B 브리프에 넣는다. 반영 뒤 통과 1419.
+- 병합 전 음성 트랙 몫 파일 변경 0개를 확인했다. core에 더한 의존은 `ulid`뿐이다(규칙 1).
+- 음성 트랙에 넘기는 것은 위 「남은 것」 셋째 줄(최근 오디오 보관·`replay --from stt`, 명령 방식 트레이스의 `command_chain`, `dictation/`의 프로필 기본값 중복)이다.

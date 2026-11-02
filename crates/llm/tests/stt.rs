@@ -354,25 +354,30 @@ async fn http_errors_are_classified_without_reading_the_body() {
     }
 }
 
+/// 302·303 은 따라가면 GET 으로 바꿔 다른 주소로 간다. 307·308 은 multipart 본문을 다시 보낼 수 없어 reqwest 가
+/// 기본 정책에서도 따라가지 않으므로 302 가 이 시험의 구분력이다.
 #[tokio::test]
 async fn does_not_follow_redirects() {
-    let server = MockServer::start().await;
-    Mock::given(path("/v1/audio/transcriptions"))
-        .respond_with(
-            ResponseTemplate::new(307).insert_header("location", "/elsewhere/audio/transcriptions"),
-        )
-        .mount(&server)
-        .await;
-    Mock::given(path("/elsewhere/audio/transcriptions"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "text": "followed" })))
-        .mount(&server)
-        .await;
-    let error = provider(&server, key())
-        .transcribe(request(&[], None, None), CancelToken::new())
-        .await
-        .unwrap_err();
-    assert_eq!(error, ProviderError::unavailable("http 307"));
-    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    for status in [302, 303, 307] {
+        let server = MockServer::start().await;
+        Mock::given(path("/v1/audio/transcriptions"))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .insert_header("location", "/elsewhere/audio/transcriptions"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path("/elsewhere/audio/transcriptions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "text": "followed" })))
+            .mount(&server)
+            .await;
+        let error = provider(&server, key())
+            .transcribe(request(&[], None, None), CancelToken::new())
+            .await
+            .unwrap_err();
+        assert_eq!(error, ProviderError::unavailable(format!("http {status}")));
+        assert_eq!(server.received_requests().await.unwrap().len(), 1, "{status}");
+    }
 }
 
 #[tokio::test]

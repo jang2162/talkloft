@@ -660,7 +660,8 @@ mod warm_up {
 
     use super::*;
 
-    /// `self-hosted`(키 없는 자체 서버, `server` 를 가리킴), `keyed`(같은 형식에 키), `anthropic-fast` 를 두고
+    /// `self-hosted`(키 없는 자체 서버, `server` 를 가리킴), `keyed`(같은 형식에 키), `anthropic-keyless`(키 없는
+    /// `anthropic`), `anthropic-fast` 를 두고
     /// 기본 체인을 `chain` 으로 한 구성. 프로필은 `on`(체인 없음)·`off`(정리 꺼짐)·`api-first`(API 가 맨 앞).
     fn assembly(server: &MockServer, chain: &[&str]) -> Assembly {
         let mut set = talkloft_config::settings::initial_settings(Platform::MacOs)
@@ -681,6 +682,14 @@ mod warm_up {
             serde_json::from_value(json!({
                 "type": "openai_compatible", "base_url": base_url, "model": "gpt-x",
                 "api_key": "env:TALKLOFT_TEST_OPENAI"
+            }))
+            .unwrap(),
+        );
+        // 키 없는 `anthropic`: 키가 없다고 자체 서버가 아니다(형식도 본다).
+        llm.providers.insert(
+            "anthropic-keyless".into(),
+            serde_json::from_value(json!({
+                "type": "anthropic", "base_url": base_url, "model": "claude-x"
             }))
             .unwrap(),
         );
@@ -748,6 +757,7 @@ mod warm_up {
         for chain in [
             &["anthropic-fast", "self-hosted"][..],
             &["keyed", "self-hosted"],
+            &["anthropic-keyless", "self-hosted"],
             &[],
         ] {
             assert_eq!(

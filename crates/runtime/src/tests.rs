@@ -847,3 +847,200 @@ mod warm_up {
         assert_eq!(WARM_UP_LIMIT, Duration::from_secs(30));
     }
 }
+
+// --- STT 방식과 경로 이름 (D-55) --------------------------------------------------------------------------
+
+mod stt_routes {
+    use talkloft_config::config_file::SttMode;
+    use talkloft_config::{ConfigSet, FileKind, Sources};
+
+    use super::*;
+
+    /// 읽은 이름을 남기는 저장소.
+    #[derive(Default)]
+    struct Recording(Mutex<Vec<String>>);
+    impl SecretStore for Recording {
+        fn get(&self, name: &str) -> Result<Option<SecretString>, secrets::StoreError> {
+            self.0.lock().unwrap().push(name.to_owned());
+            Ok(None)
+        }
+        fn set(&self, _: &str, _: &SecretString) -> Result<(), secrets::StoreError> {
+            Ok(())
+        }
+        fn delete(&self, _: &str) -> Result<bool, secrets::StoreError> {
+            Ok(false)
+        }
+    }
+
+    const PROVIDERS: &str = "  providers:\n    local: { type: transcribe_cpp, model: qwen3-asr-1.7b }\n    local-whisper: { type: transcribe_cpp, model: whisper-large-v3-turbo }\n    remote: { type: openai_compatible, base_url: 'http://127.0.0.1:18178/v1', model: whisper-large-v3-turbo, api_key: 'keychain:remote-stt' }\n";
+
+    /// 기기 설정 `stt` 절의 앞부분(`mode`·`remote` 등)과 프로필 목록 본문으로 구성을 만든다. LLM 체인은 비운다(키를
+    /// 읽지 않게).
+    fn build(stt_head: &str, profiles: &str) -> (Assembly, Vec<String>) {
+        let config = format!("version: 1\nstt:\n{stt_head}{PROVIDERS}llm:\n  chain: []\n");
+        let profiles = format!("version: 1\nprofiles:\n{profiles}");
+        let set = ConfigSet::from_sources(
+            &Sources::new("/cfg")
+                .with(FileKind::Config, config)
+                .with(FileKind::Profiles, profiles)
+                .with(FileKind::Dictionary, "version: 1\n"),
+            Platform::MacOs,
+        )
+        .expect("시험 설정이 검증을 지난다")
+        .value;
+        let recording = Arc::new(Recording::default());
+        let secrets = Secrets::new(Arc::clone(&recording) as Arc<dyn SecretStore>, |_| None);
+        let assembly = Assembly::build(Arc::new(set), &secrets).unwrap();
+        let read = recording.0.lock().unwrap().clone();
+        (assembly, read)
+    }
+
+    fn profile<'a>(assembly: &'a Assembly, id: &str) -> &'a talkloft_config::Profile {
+        assembly.config().profiles.get(id).unwrap()
+    }
+
+    const PROFILES: &str = "  - id: plain\n  - id: first\n    stt: { mode: remote_first }\n  - id: only\n    stt: { mode: remote_only }\n  - id: whisper-first\n    stt: { mode: remote_first, provider: local-whisper }\n  - id: forced-local\n    stt: { mode: local, provider: local-whisper }\n  - id: model-only\n    stt: { provider: local-whisper }\n";
+
+    #[test]
+    fn route_names_follow_the_profile_mode_then_the_device_mode() {
+        let (a, _) = build("  remote: remote\n", PROFILES);
+        // 기본 방식 local: 경로 이름은 이 기기 모델 ID 그대로(1단계와 같다).
+        assert_eq!(a.stt_provider_name(None), "local");
+        assert_eq!(a.default_stt_mode(), SttMode::Local);
+        let name = |id| a.stt_provider_name(Some(profile(&a, id)));
+        assert_eq!(name("plain"), "local");
+        assert_eq!(name("first"), "remote>local");
+        assert_eq!(name("only"), "remote");
+        assert_eq!(name("whisper-first"), "remote>local-whisper");
+        assert_eq!(name("forced-local"), "local-whisper");
+        assert_eq!(name("model-only"), "local-whisper");
+
+        // 기본 방식이 원격 먼저면 방식을 적지 않은 프로필도 따른다. `local` 을 적은 프로필은 덮어쓴다.
+        let (a, _) = build("  mode: remote_first\n  remote: remote\n", PROFILES);
+        assert_eq!(a.stt_provider_name(None), "remote>local");
+        assert_eq!(a.default_stt_mode(), SttMode::RemoteFirst);
+        let name = |id| a.stt_provider_name(Some(profile(&a, id)));
+        assert_eq!(name("plain"), "remote>local");
+        assert_eq!(name("model-only"), "remote>local-whisper");
+        assert_eq!(name("forced-local"), "local-whisper");
+        assert_eq!(name("only"), "remote");
+
+        let (a, _) = build("  mode: remote_only\n  remote: remote\n", "  - id: plain\n");
+        assert_eq!(a.stt_provider_name(None), "remote");
+        assert_eq!(a.default_stt_mode(), SttMode::RemoteOnly);
+    }
+
+    /// 다른 구성에서 고른(같은 `id` 지만 STT 설정이 다른) 프로필은 이 기기 모델 이름으로 물러선다.
+    #[test]
+    fn a_profile_from_another_configuration_falls_back_to_its_local_model() {
+        let (a, _) = build("  remote: remote\n", PROFILES);
+        let mut stale = profile(&a, "first").clone();
+        stale.stt.provider = Some("local-whisper".into());
+        assert_eq!(a.stt_provider_name(Some(&stale)), "local-whisper");
+    }
+
+    #[test]
+    fn route_names_resolve_to_slots() {
+        let (a, _) = build("  remote: remote\n", "  - id: plain\n");
+        assert_eq!(a.stt_route("local"), Some(SttRoute::Local("local".into())));
+        assert_eq!(
+            a.stt_route("remote"),
+            Some(SttRoute::RemoteOnly("remote".into()))
+        );
+        assert_eq!(
+            a.stt_route("remote>local-whisper"),
+            Some(SttRoute::RemoteFirst {
+                remote: "remote".into(),
+                local: "local-whisper".into()
+            })
+        );
+        assert_eq!(a.stt_route("nope"), None);
+        assert_eq!(a.stt_route("remote>nope"), None);
+        assert_eq!(
+            a.stt_route("local>remote"),
+            None,
+            "앞이 원격, 뒤가 이 기기여야 한다"
+        );
+    }
+
+    /// `>` 가 든 제공자 ID 는 이름 그대로 먼저 찾는다. 그래서 그런 ID 를 쓰는 `local` 경로는 그대로 돈다.
+    #[test]
+    fn a_provider_id_with_the_separator_is_found_by_its_exact_name_first() {
+        let config = format!(
+            "version: 1\nstt:\n  default: 'remote>local'\n{PROVIDERS}    'remote>local': {{ type: transcribe_cpp, model: qwen3-asr-1.7b }}\nllm:\n  chain: []\n"
+        );
+        let set = ConfigSet::from_sources(
+            &Sources::new("/cfg")
+                .with(FileKind::Config, config)
+                .with(FileKind::Profiles, "version: 1\n")
+                .with(FileKind::Dictionary, "version: 1\n"),
+            Platform::MacOs,
+        )
+        .expect("local 경로는 겹침 검증에 걸리지 않는다")
+        .value;
+        let secrets = Secrets::new(Arc::new(MemorySecretStore::new()), |_| None);
+        let a = Assembly::build(Arc::new(set), &secrets).unwrap();
+        assert_eq!(a.stt_provider_name(None), "remote>local");
+        assert_eq!(
+            a.stt_route("remote>local"),
+            Some(SttRoute::Local("remote>local".into()))
+        );
+    }
+
+    /// 원격 키는 기기나 어느 프로필(꺼진 프로필 포함)이 원격 방식일 때만 읽는다.
+    #[test]
+    fn the_remote_key_is_read_only_when_some_route_uses_remote() {
+        let (a, read) = build("  remote: remote\n", "  - id: plain\n");
+        assert!(read.is_empty(), "{read:?}");
+        assert!(a.key_problems().is_empty());
+
+        let (a, read) = build(
+            "  remote: remote\n",
+            "  - id: off\n    enabled: false\n    stt: { mode: remote_only }\n",
+        );
+        assert_eq!(read, ["remote-stt"]);
+        assert_eq!(
+            a.key_problems(),
+            [KeyProblem {
+                provider: "remote".into(),
+                error: SecretError::MissingKeychain {
+                    name: "remote-stt".into()
+                },
+            }]
+        );
+
+        let (_, read) = build(
+            "  mode: remote_first\n  remote: remote\n",
+            "  - id: plain\n",
+        );
+        assert_eq!(read, ["remote-stt"]);
+    }
+
+    #[test]
+    fn the_remote_provider_is_prebuilt_or_built_on_demand() {
+        let (a, _) = build(
+            "  mode: remote_first\n  remote: remote\n",
+            "  - id: plain\n",
+        );
+        let remote = a.remote_stt("remote").unwrap();
+        assert_eq!(remote.id(), "remote");
+        assert!(!remote.capabilities().audio_leaves_device, "루프백");
+
+        let (a, read) = build("  remote: remote\n", "  - id: plain\n");
+        assert!(read.is_empty());
+        assert_eq!(a.remote_stt("remote").unwrap().id(), "remote");
+        assert!(matches!(
+            a.remote_stt("local"),
+            Err(AssemblyError::UnknownRemoteStt(name)) if name == "local"
+        ));
+    }
+
+    #[test]
+    fn stt_timeouts_default_by_provider_kind() {
+        let (a, _) = build("  remote: remote\n", "  - id: plain\n");
+        assert_eq!(a.stt_timeout("local"), DEFAULT_STT_TIMEOUT);
+        assert_eq!(a.stt_timeout("remote"), DEFAULT_REMOTE_STT_TIMEOUT);
+        assert_eq!(DEFAULT_REMOTE_STT_TIMEOUT, Duration::from_secs(10));
+        assert_eq!(a.stt_timeout("nope"), DEFAULT_STT_TIMEOUT);
+    }
+}

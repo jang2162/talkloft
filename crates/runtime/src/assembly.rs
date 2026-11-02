@@ -8,7 +8,9 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use talkloft_config::config_file::LlmProviderType;
+use talkloft_config::config_file::{
+    LlmProviderType, STT_ROUTE_SEPARATOR, SttMode, SttProviderType,
+};
 use talkloft_config::{ConfigSet, Profile};
 use talkloft_core::{
     CancelToken, ChainEntry, LlmChain, LlmProvider, Replacer, Sensitive, SttChain, SttProvider,
@@ -26,6 +28,11 @@ use crate::secrets::{SecretError, Secrets};
 /// 느리기까지 기다려도 60초다. 그보다 느린 엔진은 쓸 수 없는 것으로 보고 멈춘 것으로 친다.
 pub const DEFAULT_STT_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// 원격 STT(`openai_compatible`) 제공자의 `timeout_ms` 가 없을 때 조각 하나의 시간 제한(D-55, 판단값). 조각은 12초를
+/// 넘지 않고 GPU 서버는 실시간보다 훨씬 빠르다. 60초면 서버가 멈췄을 때 첫 폴백까지 1분을 기다린다. 실제 사용
+/// 트레이스로 다시 잰다.
+pub const DEFAULT_REMOTE_STT_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// LLM 준비 운전 한 번의 시간 제한(D-54). 정리 요청의 제공자별 시간 제한·발화 예산과 따로다. 모델을 내려 둔
 /// LM Studio 가 첫 요청에서 모델을 올리는 데 8.4초 걸렸다(2026-11-02 실제 앱 확인). 넘기면 요청을 끊는다.
 pub const WARM_UP_LIMIT: Duration = Duration::from_secs(30);
@@ -39,6 +46,59 @@ pub enum AssemblyError {
         provider: String,
         source: BuildError,
     },
+    #[error("`{0}` 는 `stt.providers` 에 없는 원격 STT 제공자다")]
+    UnknownRemoteStt(String),
+    #[error("원격 STT 제공자 `{provider}` 를 만들지 못했다: {source}")]
+    RemoteStt {
+        provider: String,
+        source: BuildError,
+    },
+}
+
+/// STT 경로 이름을 푼 칸(D-55, providers.md 「STT 방식과 체인」). 이름만으로 풀리므로 받아쓰기 흐름이 쥔 구성과
+/// 푸는 구성이 달라도 같은 칸이 나온다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SttRoute {
+    /// `[이 기기 모델]`.
+    Local(String),
+    /// `[원격, 이 기기 모델]`.
+    RemoteFirst { remote: String, local: String },
+    /// `[원격]`.
+    RemoteOnly(String),
+}
+
+impl SttRoute {
+    /// 원격 칸. 없으면 `None`.
+    pub fn remote(&self) -> Option<&str> {
+        match self {
+            Self::Local(_) => None,
+            Self::RemoteFirst { remote, .. } | Self::RemoteOnly(remote) => Some(remote),
+        }
+    }
+
+    /// 이 기기 칸. 없으면 `None`.
+    pub fn local(&self) -> Option<&str> {
+        match self {
+            Self::Local(local) | Self::RemoteFirst { local, .. } => Some(local),
+            Self::RemoteOnly(_) => None,
+        }
+    }
+
+    pub fn mode(&self) -> SttMode {
+        match self {
+            Self::Local(_) => SttMode::Local,
+            Self::RemoteFirst { .. } => SttMode::RemoteFirst,
+            Self::RemoteOnly(_) => SttMode::RemoteOnly,
+        }
+    }
+}
+
+/// 구성을 만들 때 미리 만들어 둔 경로 이름(D-55). [`Assembly::stt_provider_name`] 이 빌려 준다.
+struct SttRouteNames {
+    /// 프로필 없음.
+    default: String,
+    /// 프로필 `id` → (그 프로필의 방식·이 기기 모델 설정, 경로 이름). 받은 프로필이 같은 설정인지 대 본다.
+    profiles: BTreeMap<String, (Option<SttMode>, Option<String>, String)>,
 }
 
 /// 키를 얻지 못한 제공자. 제공자는 키 없이 만들어져 호출 때 `Auth` 로 실패하고, 체인은 다음 제공자로
@@ -54,6 +114,9 @@ pub struct Assembly {
     secrets: Secrets,
     replacer: Arc<Replacer>,
     llm: BTreeMap<String, Arc<dyn LlmProvider>>,
+    /// 기기나 어느 프로필이 원격 방식일 때 미리 만든 `stt.remote` 제공자(D-55).
+    remote_stt: BTreeMap<String, Arc<dyn SttProvider>>,
+    stt_routes: SttRouteNames,
     key_problems: Vec<KeyProblem>,
     /// 준비 운전이 진행 중인 제공자 ID. 같은 제공자에 겹쳐 보내지 않는다(D-54).
     warming: Arc<Mutex<BTreeSet<String>>>,
@@ -64,15 +127,18 @@ impl fmt::Debug for Assembly {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Assembly")
             .field("llm", &self.llm.keys().collect::<Vec<_>>())
+            .field("remote_stt", &self.remote_stt.keys().collect::<Vec<_>>())
             .field("key_problems", &self.key_problems.len())
             .finish_non_exhaustive()
     }
 }
 
 impl Assembly {
-    /// 체인(`llm.chain`, 프로필의 `chain`·`command_chain`)에 들어 있는 제공자를 미리 만든다. 정의만 하고
-    /// 쓰지 않는 제공자는 키를 읽지 않는다 — macOS 는 다른 앱이 만든 키체인 항목을 읽을 때 허락을 묻는데,
-    /// 쓰지도 않을 키 때문에 물으면 안 된다.
+    /// 체인(`llm.chain`, 프로필의 `chain`·`command_chain`)에 들어 있는 제공자와, 기기나 어느 프로필의 STT 방식이
+    /// 원격을 쓸 때의 `stt.remote` 제공자를 미리 만든다(D-55). 정의만 하고 쓰지 않는 제공자는 키를 읽지 않는다 —
+    /// macOS 는 다른 앱이 만든 키체인 항목을 읽을 때 허락을 묻는데, 쓰지도 않을 키 때문에 물으면 안 된다.
+    ///
+    /// 기본(프로필 없음)과 프로필마다 STT 경로 이름도 이때 만든다([`Assembly::stt_provider_name`]).
     pub fn build(config: Arc<ConfigSet>, secrets: &Secrets) -> Result<Self, AssemblyError> {
         let mut llm = BTreeMap::new();
         let mut key_problems = Vec::new();
@@ -81,11 +147,21 @@ impl Assembly {
             key_problems.extend(problem);
             llm.insert(name, provider);
         }
+        let mut remote_stt = BTreeMap::new();
+        if config.stt_remote_in_use()
+            && let Some(remote) = &config.config.stt.remote
+        {
+            let (provider, problem) = build_remote_stt(&config, secrets, remote)?;
+            key_problems.extend(problem);
+            remote_stt.insert(remote.clone(), provider);
+        }
         Ok(Self {
             replacer: Arc::new(Replacer::new(&config.dictionary)),
+            stt_routes: route_names(&config),
             config,
             secrets: secrets.clone(),
             llm,
+            remote_stt,
             key_problems,
             warming: Arc::default(),
         })
@@ -204,25 +280,81 @@ impl Assembly {
         }))
     }
 
-    /// 프로필의 `stt.provider`, 없으면 `stt.default`.
+    /// 이 발화의 STT 경로 이름(D-55, providers.md 「STT 방식과 체인」). 방식은 프로필 `stt.mode`, 없으면 `stt.mode`이고
+    /// 이 기기 모델은 프로필 `stt.provider`, 없으면 `stt.default` 다: `local` 이면 이 기기 모델 ID 그대로(1단계와
+    /// 같다), `remote_first` 면 `<원격 ID>><이 기기 모델 ID>`, `remote_only` 면 원격 ID 다. 받아쓰기 흐름은 이 문자열을
+    /// `SttSource::chain` 에 넘기고, 푸는 것은 [`Assembly::stt_route`] 다.
+    ///
+    /// 구성을 만들 때 만들어 둔 이름을 빌려 준다. 받은 프로필이 이 구성의 같은 `id` 프로필과 STT 설정이 다르면(다른
+    /// 구성에서 고른 프로필) 이 기기 모델 이름으로 물러선다 — 1단계의 동작이다.
     pub fn stt_provider_name<'a>(&'a self, profile: Option<&'a Profile>) -> &'a str {
-        profile
-            .and_then(|p| p.stt.provider.as_deref())
-            .unwrap_or(&self.config.config.stt.default)
+        let Some(profile) = profile else {
+            return &self.stt_routes.default;
+        };
+        match self.stt_routes.profiles.get(&profile.id) {
+            Some((mode, provider, route))
+                if *mode == profile.stt.mode && *provider == profile.stt.provider =>
+            {
+                route
+            }
+            _ => profile
+                .stt
+                .provider
+                .as_deref()
+                .unwrap_or(&self.config.config.stt.default),
+        }
     }
 
-    /// STT 제공자 하나의 조각 시간 제한. 그 제공자의 `timeout_ms`, 없으면 [`DEFAULT_STT_TIMEOUT`].
-    /// 설정에 없는 이름도 기본값이다.
-    pub fn stt_timeout(&self, provider: &str) -> Duration {
-        self.config
-            .config
-            .stt
-            .providers
-            .get(provider)
-            .and_then(|p| p.timeout_ms)
-            .map_or(DEFAULT_STT_TIMEOUT, |ms| {
-                Duration::from_millis(u64::from(ms))
+    /// 기본 경로(프로필 없음)의 방식. 앱 시작 때 올리기·되돌리기·트레이 준비 상태가 이것을 따른다(D-55).
+    pub fn default_stt_mode(&self) -> SttMode {
+        self.stt_route(&self.stt_routes.default)
+            .map_or(SttMode::Local, |route| route.mode())
+    }
+
+    /// STT 경로 이름을 칸으로 푼다(D-55). 그 이름의 STT 제공자가 있으면 그 하나(`openai_compatible` 이면 원격만,
+    /// 아니면 이 기기만), 없으면 `>` 자리마다 나눠 앞이 `openai_compatible`, 뒤가 `transcribe_cpp` 제공자인 첫 자리를
+    /// 찾는다(`>` 가 든 ID 도 이름 그대로 먼저 찾으므로 그대로 돈다). 풀리지 않으면(제공자가 사라짐) `None`.
+    pub fn stt_route(&self, name: &str) -> Option<SttRoute> {
+        let providers = &self.config.config.stt.providers;
+        if let Some(provider) = providers.get(name) {
+            return Some(match provider.kind {
+                SttProviderType::OpenaiCompatible => SttRoute::RemoteOnly(name.to_owned()),
+                SttProviderType::TranscribeCpp => SttRoute::Local(name.to_owned()),
+            });
+        }
+        name.match_indices(STT_ROUTE_SEPARATOR)
+            .find_map(|(i, sep)| {
+                let (remote, local) = (&name[..i], &name[i + sep.len()..]);
+                let is = |id: &str, kind| providers.get(id).is_some_and(|p| p.kind == kind);
+                (is(remote, SttProviderType::OpenaiCompatible)
+                    && is(local, SttProviderType::TranscribeCpp))
+                .then(|| SttRoute::RemoteFirst {
+                    remote: remote.to_owned(),
+                    local: local.to_owned(),
+                })
             })
+    }
+
+    /// 원격 STT 제공자. 미리 만든 것(`stt.remote`)이 없으면 그때 만들고 키도 이때 읽는다(평가 도구가 `--stt` 로
+    /// 고른 것 등). 그 키를 얻지 못하면 키 없이 만든다(그 제공자는 `Auth` 로 실패한다).
+    pub fn remote_stt(&self, name: &str) -> Result<Arc<dyn SttProvider>, AssemblyError> {
+        match self.remote_stt.get(name) {
+            Some(provider) => Ok(Arc::clone(provider)),
+            None => Ok(build_remote_stt(&self.config, &self.secrets, name)?.0),
+        }
+    }
+
+    /// STT 제공자 하나의 조각 시간 제한. 그 제공자의 `timeout_ms`, 없으면 종류별 기본값이다: 이 기기 모델은
+    /// [`DEFAULT_STT_TIMEOUT`], 원격은 [`DEFAULT_REMOTE_STT_TIMEOUT`](D-55). 설정에 없는 이름은 이 기기 모델 기본값이다.
+    pub fn stt_timeout(&self, provider: &str) -> Duration {
+        let Some(config) = self.config.config.stt.providers.get(provider) else {
+            return DEFAULT_STT_TIMEOUT;
+        };
+        match (config.timeout_ms, config.kind) {
+            (Some(ms), _) => Duration::from_millis(u64::from(ms)),
+            (None, SttProviderType::OpenaiCompatible) => DEFAULT_REMOTE_STT_TIMEOUT,
+            (None, SttProviderType::TranscribeCpp) => DEFAULT_STT_TIMEOUT,
+        }
     }
 
     /// 올린 STT 제공자들로 순서대로 체인을 만든다. 칸마다 그 제공자 `id` 의 [`Assembly::stt_timeout`] 을 둔다 —
@@ -286,6 +418,66 @@ impl Drop for WarmClaim {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.id);
     }
+}
+
+fn route_names(config: &ConfigSet) -> SttRouteNames {
+    let stt = &config.config.stt;
+    let profiles = config
+        .profiles
+        .profiles
+        .iter()
+        .map(|p| {
+            let mode = p.stt.mode.unwrap_or(stt.mode);
+            let local = p.stt.provider.as_deref().unwrap_or(&stt.default);
+            (
+                p.id.clone(),
+                (
+                    p.stt.mode,
+                    p.stt.provider.clone(),
+                    stt.route_name(mode, local),
+                ),
+            )
+        })
+        .collect();
+    SttRouteNames {
+        default: stt.route_name(stt.mode, &stt.default),
+        profiles,
+    }
+}
+
+/// 원격 STT 제공자 하나를 만든다. 키 참조를 해석하지 못하면 키 없이 만들고 그 사유를 돌려준다.
+fn build_remote_stt(
+    config: &ConfigSet,
+    secrets: &Secrets,
+    name: &str,
+) -> Result<(Arc<dyn SttProvider>, Option<KeyProblem>), AssemblyError> {
+    let provider = config
+        .config
+        .stt
+        .providers
+        .get(name)
+        .filter(|p| p.kind == SttProviderType::OpenaiCompatible)
+        .ok_or_else(|| AssemblyError::UnknownRemoteStt(name.to_owned()))?;
+    let (key, problem) = match provider.api_key.as_ref().map(|r| secrets.resolve(r)) {
+        None => (None, None),
+        Some(Ok(key)) => (Some(key), None),
+        Some(Err(error)) => {
+            tracing::warn!(provider = name, %error, "remote STT provider has no API key");
+            let problem = KeyProblem {
+                provider: name.to_owned(),
+                error,
+            };
+            (None, Some(problem))
+        }
+    };
+    let stt =
+        talkloft_llm::OpenAiCompatibleStt::from_config(name, provider, key).map_err(|source| {
+            AssemblyError::RemoteStt {
+                provider: name.to_owned(),
+                source,
+            }
+        })?;
+    Ok((Arc::new(stt), problem))
 }
 
 fn referenced_llm_providers(config: &ConfigSet) -> BTreeSet<String> {

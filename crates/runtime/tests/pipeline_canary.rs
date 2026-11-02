@@ -7,7 +7,8 @@
 //! 없어서 이 시험이 core 의 같은 단계를 같은 순서로 부른다. 앱 쪽 연결은 앱의 `content_log` 시험이 본다.
 //!
 //! LLM 은 `config.yaml` 의 `openai_compatible` 제공자를 로컬 가짜 서버로 돌려, 조립(`Assembly::llm_chain`)과 llm
-//! 크레이트의 요청 로그까지 지난다.
+//! 크레이트의 요청 로그까지 지난다. STT 는 원격 먼저 방식(D-55)으로 원격 칸을 같은 가짜 서버로 돌린다 — 둘째 조각의
+//! `prompt` 에 앞 조각의 카나리아 문장이 실려 나간다.
 //!
 //! 전역 구독자(`logging::init`)를 걸므로 이 파일은 시험이 하나뿐이다(이유는 `canary.rs` 머리말).
 
@@ -19,9 +20,9 @@ use std::sync::{Arc, Mutex};
 use talkloft_config::settings::Change;
 use talkloft_config::{KeyPath, Platform};
 use talkloft_core::{
-    AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, Cleaner, Outcome, ProviderError,
-    RecordingSession, Sensitive, SttCapabilities, SttChain, SttProvider, SttRequest, SttResult,
-    Trace, TraceContext, async_trait,
+    AudioChunk, AudioError, AudioSource, CancelToken, Cleaner, Outcome, ProviderError,
+    RecordingSession, Sensitive, SttCapabilities, SttProvider, SttRequest, SttResult, Trace,
+    TraceContext, async_trait,
 };
 use talkloft_engine::supervisor::SupervisorOptions;
 use talkloft_runtime::logging::{self, LogKind, LogOptions};
@@ -158,6 +159,24 @@ async fn canary_utterance_reaches_only_the_content_log() {
         })))
         .mount(&server)
         .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/audio/transcriptions"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({ "text": HEARD })),
+        )
+        .mount(&server)
+        .await;
+    set(
+        &runtime,
+        "stt.providers.remote",
+        serde_json::json!({
+            "type": "openai_compatible",
+            "base_url": format!("{}/v1", server.uri()),
+            "model": "whisper-large-v3-turbo",
+        }),
+    );
+    set(&runtime, "stt.remote", serde_json::json!("remote"));
+    set(&runtime, "stt.mode", serde_json::json!("remote_first"));
     let until = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1);
     set(&runtime, "llm.chain", serde_json::json!(["local"]));
     set(
@@ -183,21 +202,39 @@ async fn canary_utterance_reaches_only_the_content_log() {
     let content = logging.content();
     assert!(content.is_active());
 
-    // 녹음 세션 → STT(가짜) → 사전 치환 → LLM 정리(가짜 서버) → 트레이스 기록.
-    let profile = &assembly.config().profiles.profiles[0];
+    // 녹음 세션 → STT(원격 가짜 서버, 이 기기 칸은 가짜) → 사전 치환 → LLM 정리(가짜 서버) → 트레이스 기록.
+    // 기본 방식이 원격 먼저라 방식을 적지 않은 프로필의 경로는 원격 → 이 기기다.
+    let profile = assembly
+        .config()
+        .profiles
+        .profiles
+        .iter()
+        .find(|p| p.stt.mode.is_none() && p.stt.provider.is_none())
+        .expect("기본 방식을 따르는 프로필");
+    let route = assembly
+        .stt_route(assembly.stt_provider_name(Some(profile)))
+        .expect("경로가 풀린다");
+    assert_eq!(route.remote(), Some("remote"));
     let mic = Arc::new(OneChunk {
-        chunks: Mutex::new(VecDeque::from([AudioChunk {
-            pcm: Arc::from(vec![0.0_f32; 16_000]),
-            start_ms: 0,
-            end_ms: 1_000,
-        }])),
+        chunks: Mutex::new(VecDeque::from([
+            AudioChunk {
+                pcm: Arc::from(vec![0.0_f32; 16_000]),
+                start_ms: 0,
+                end_ms: 1_000,
+            },
+            AudioChunk {
+                pcm: Arc::from(vec![0.0_f32; 16_000]),
+                start_ms: 1_000,
+                end_ms: 2_000,
+            },
+        ])),
         stopped: AtomicBool::new(false),
         wake: tokio::sync::Notify::new(),
     });
-    let stt = Arc::new(SttChain::new(vec![ChainEntry::new(
+    let stt = Arc::new(assembly.stt_chain([
+        assembly.remote_stt("remote").unwrap(),
         Arc::new(CanaryStt) as Arc<dyn SttProvider>,
-        None,
-    )]));
+    ]));
     let session = RecordingSession::start(
         mic as Arc<dyn AudioSource>,
         stt,
@@ -205,6 +242,13 @@ async fn canary_utterance_reaches_only_the_content_log() {
     );
     let cancel = session.cancel_token();
     let output = session.finish().await;
+    let chunk_providers: Vec<&str> = output
+        .transcript
+        .chunks
+        .iter()
+        .map(|c| c.provider.as_str())
+        .collect();
+    assert_eq!(chunk_providers, ["remote", "remote"]);
     let mut trace = Trace::from_session(
         output,
         assembly.replacer(),
@@ -265,6 +309,13 @@ async fn canary_utterance_reaches_only_the_content_log() {
 
     // 받아쓴 내용이 실제로 파이프라인을 지났다: LLM 서버가 받았고, DB 에 남았다. 아니면 아래 「없다」는 아무것도 보지 않은 것이다.
     let requests = server.received_requests().await.unwrap();
+    let (stt_requests, requests): (Vec<_>, Vec<_>) = requests
+        .into_iter()
+        .partition(|r| r.url.path().ends_with("/audio/transcriptions"));
+    assert_eq!(stt_requests.len(), 2);
+    // 둘째 조각의 `prompt` 에 앞 조각의 카나리아 문장이 실렸다.
+    assert!(!String::from_utf8_lossy(&stt_requests[0].body).contains(MARK));
+    assert!(String::from_utf8_lossy(&stt_requests[1].body).contains(MARK));
     assert_eq!(requests.len(), 1);
     assert!(String::from_utf8_lossy(&requests[0].body).contains(MARK));
     // 결정 3: 트레이스 `llm_params_json` 은 제공자가 실제로 보낸 매개변수(본문에서 내용과 `model` 을 뺀 것)다.

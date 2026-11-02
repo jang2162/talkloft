@@ -305,8 +305,10 @@ impl CliEnv {
 /// 원격 STT `prompt` 조립의 판(providers.md 「`prompt` 조립」). 구분자·길이·순서를 바꾸면 올린다 — 캐시 키의 엔진 칸이다.
 pub const REMOTE_PROMPT_ENGINE: &str = "openai_compatible prompt-v1";
 
-/// 원격 STT 의 캐시 키(D-55): 모델은 서버의 모델 이름, 지문은 주소(userinfo·쿼리 제거), 엔진은 `prompt` 조립 판.
-/// 서버 쪽에서 같은 이름으로 모델을 바꾸면 키가 모른다(`--no-cache`).
+/// 원격 STT 의 캐시 키(D-55): 모델은 서버의 모델 이름, 지문은 주소(userinfo·쿼리 제거), 엔진은 `prompt` 조립 판과
+/// 용어를 싣지 않으면 ` no-vocab`. 키의 용어 목록은 설정의 것이라 제공자의 `vocabulary` 를 모른다 — 엔진 칸이
+/// 가르지 않으면 용어 실음·뺌 두 조건이 서로의 전사를 읽는다. 서버 쪽에서 같은 이름으로 모델을 바꾸면 키가
+/// 모른다(`--no-cache`).
 fn remote_model_key(config: &SttProviderConfig) -> SttModelKey {
     let base_url = config
         .base_url
@@ -317,7 +319,11 @@ fn remote_model_key(config: &SttProviderConfig) -> SttModelKey {
         model: config.model.clone().unwrap_or_default(),
         quant: None,
         fingerprint: Some(format!("openai_compatible:{base_url}")),
-        engine: Some(REMOTE_PROMPT_ENGINE.to_owned()),
+        engine: Some(if config.sends_vocabulary() {
+            REMOTE_PROMPT_ENGINE.to_owned()
+        } else {
+            format!("{REMOTE_PROMPT_ENGINE} no-vocab")
+        }),
     }
 }
 
@@ -747,7 +753,10 @@ mod tests {
             "http://user:sk-CANARY@gpu-box.local:8080/v1?key=CANARY#x",
             "whisper-large-v3-turbo",
         );
-        let key = remote_model_key(&config);
+        let key = remote_model_key(&SttProviderConfig {
+            vocabulary: Some(true),
+            ..config
+        });
         assert_eq!(key.model, "whisper-large-v3-turbo");
         assert_eq!(key.quant, None);
         assert_eq!(
@@ -763,6 +772,27 @@ mod tests {
             strip_url_secrets("http://127.0.0.1:18178/v1/"),
             "http://127.0.0.1:18178/v1/"
         );
+    }
+
+    /// 용어 싣기만 다른 두 원격 설정은 키가 다르다. 같으면 캐시를 켠 채 잰 실음·뺌 비교가 한쪽 전사로 섞인다.
+    #[test]
+    fn the_remote_cache_key_tells_vocabulary_on_from_off() {
+        let base = SttProviderConfig::openai_compatible("http://127.0.0.1:18178/v1", "m");
+        let on = remote_model_key(&SttProviderConfig {
+            vocabulary: Some(true),
+            ..base.clone()
+        });
+        let off = remote_model_key(&SttProviderConfig {
+            vocabulary: Some(false),
+            ..base.clone()
+        });
+        assert_ne!(on, off);
+        assert_eq!(
+            off.engine.as_deref(),
+            Some("openai_compatible prompt-v1 no-vocab")
+        );
+        // 생략은 뺌(D-55)과 같은 키다.
+        assert_eq!(remote_model_key(&base), off);
     }
 
     /// 스냅숏 모양만 보는 시험이라 검증 없이 원문만 읽는다.

@@ -74,6 +74,13 @@ impl Store {
     pub fn open_for_playground(path: impl AsRef<Path>) -> Result<PlaygroundStore> {
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let store = Self::open_existing(path.as_ref(), flags)?;
+        // 파일이 쓰기 금지면 SQLite 는 오류 없이 읽기 전용으로 연다. 쓸 때(LLM 호출을 마친 뒤)가 아니라 여기서 알린다.
+        if store.conn.is_readonly(rusqlite::MAIN_DB)? {
+            return Err(Error::Sqlite(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_READONLY),
+                Some("the history database is read-only".to_owned()),
+            )));
+        }
         // SQLite 는 연결마다 외래 키 검사가 꺼진 채로 시작한다(`device_id` 가 `device` 를 가리킨다).
         store.conn.pragma_update(None, "foreign_keys", true)?;
         Ok(PlaygroundStore(ReadOnlyStore(store)))
@@ -552,6 +559,8 @@ impl PlaygroundStore {
         &self.0
     }
 
+    /// 아무 상태·미리보기의 행도 넣는다. 플레이그라운드는 이것을 직접 부르지 않고 runtime
+    /// `playground::record_proposal`(회귀 확인 결과만 받아 열린 제안으로 넣는다)을 지난다.
     pub fn insert_prompt_proposal(&self, new: &NewPromptProposal) -> Result<PromptProposal> {
         self.0.0.insert_prompt_proposal(new)
     }

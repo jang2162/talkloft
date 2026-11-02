@@ -352,6 +352,33 @@ async fn bad_patches_fail_before_any_call_and_leave_no_proposal() {
     assert!(home.history_rows("prompt_proposal").is_empty());
 }
 
+/// 리뷰 사소 2: 제안 행을 쓸 재료(기기 ID, 기록 DB 쓰기 연결)가 없으면 회귀 확인(LLM 호출) 전에 실패한다 — 호출
+/// 비용만 쓰고 제안 없이 끝나지 않는다.
+#[tokio::test]
+async fn propose_checks_the_device_id_and_a_writable_history_before_any_call() {
+    let home = Home::new(1).await;
+    let device_file = home.data().join("device_id");
+    let saved = std::fs::read(&device_file).expect("common::settings_db 가 기기 ID 를 만든다");
+    std::fs::remove_file(&device_file).unwrap();
+    let err = failed(&home.propose("rules:\n  add: [x]\n", &[]));
+    assert!(err.contains("기기 ID"), "{err}");
+    assert_eq!(home.requests().await, 0);
+    std::fs::write(&device_file, saved).unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let db = home.data().join("talkloft.db");
+        let mode = std::fs::metadata(&db).unwrap().permissions();
+        std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let err = failed(&home.propose("rules:\n  add: [x]\n", &[]));
+        std::fs::set_permissions(&db, mode).unwrap();
+        assert!(err.contains("read-only"), "{err}");
+        assert_eq!(home.requests().await, 0);
+    }
+    assert!(home.history_rows("prompt_proposal").is_empty());
+}
+
 #[tokio::test]
 async fn more_than_100_calls_need_yes() {
     let home = Home::new(51).await;

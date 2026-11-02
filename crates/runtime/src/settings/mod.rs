@@ -18,6 +18,7 @@ use talkloft_config::settings::{
     Settings, import, initial_settings, preview,
 };
 use talkloft_config::{ConfigSet, Diagnostic, Diagnostics, Platform};
+use talkloft_core::playground::USER_LAYER_PARTS;
 use talkloft_store::{
     DeviceId, SettingsChange, SettingsChangeId, SettingsChangeSource, SettingsOpenError,
     SettingsStore,
@@ -175,6 +176,9 @@ impl Edit {
 /// 쓰기 결과.
 #[derive(Debug, Clone)]
 pub struct Written {
+    /// 쓰기 잠금 안에서 다시 읽은, 바꾸기 전 저장된 값. 커밋과 같은 트랜잭션이라 그사이 다른 쓰기가 끼지 않는다
+    /// (프롬프트 버전 비교의 「전」).
+    pub before: Settings,
     /// 커밋한 설정. 실행 중 설정을 이것으로 바꾼다.
     pub loaded: LoadedSettings,
     /// 남긴 변경 기록(가져오기·에이전트 적용·되돌리기).
@@ -243,6 +247,9 @@ pub fn write(
 /// 변경 기록 출처는 `agent_apply` 다. 다른 점 하나: 바꿀 것을 쓰기 잠금을 잡고 다시 읽은 저장된 값으로 `make` 가
 /// 만든다 — 제안의 바탕(바꾸는 몫의 값)이 그사이 바뀌었는지 그 자리에서 보고, 바뀌었으면 `make` 가 거부한다
 /// ([`WriteError::Rejected`], 아무것도 쓰지 않음). 돌려준 몫들이 변경 기록의 `kinds`·`before` 다.
+///
+/// 에이전트 제안은 사용자 층만 바꾼다(규칙 9). 변경안 문법이 이미 막지만, 이 함수도 돌려준 몫과 바꿀 것이 건드리는
+/// 몫이 모두 사용자 층([`USER_LAYER_PARTS`])인지 보고 아니면 거부한다(겹 방어).
 pub fn write_agent_apply(
     store: &mut SettingsStore,
     device_id: DeviceId,
@@ -254,7 +261,22 @@ pub fn write_agent_apply(
         device_id,
         platform,
         Some(SettingsChangeSource::AgentApply),
-        |_, before| make(before).map_err(WriteError::Rejected),
+        |_, before| {
+            let (change, parts) = make(before).map_err(WriteError::Rejected)?;
+            let outside: Vec<&str> = parts
+                .iter()
+                .chain(parts_of(&change).iter())
+                .filter(|part| !USER_LAYER_PARTS.contains(part))
+                .map(|part| part.name())
+                .collect();
+            if !outside.is_empty() {
+                return Err(WriteError::Rejected(format!(
+                    "에이전트 제안은 사용자 층만 바꾼다. 사용자 층 밖 몫({})은 쓰지 않는다",
+                    outside.join(", ")
+                )));
+            }
+            Ok((change, parts))
+        },
     )
 }
 
@@ -286,7 +308,11 @@ fn write_inner(
             None => None,
         };
         write_rows(w, &rows, &loaded.settings)?;
-        Ok(Written { loaded, change })
+        Ok(Written {
+            before,
+            loaded,
+            change,
+        })
     })
 }
 

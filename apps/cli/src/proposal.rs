@@ -22,13 +22,11 @@ use talkloft_core::playground::{
     ReplacementsAdd, ScopePatch, Scorer, TraceQuery, VariantMetrics,
 };
 use talkloft_runtime::playground::{
-    AssemblyChains, RunFiles, apply_proposal, prompt_history, rollback, rollback_preview,
+    AssemblyChains, RunFiles, apply_proposal, prompt_history, record_proposal, rollback,
+    rollback_preview,
 };
 use talkloft_runtime::settings::{LoadedSettings, read_checked};
-use talkloft_store::{
-    NewPromptProposal, PlaygroundStore, ProposalId, ProposalStatus, SensitiveText,
-    SettingsChangeId, SettingsStore, Store,
-};
+use talkloft_store::{PlaygroundStore, ProposalId, SettingsChangeId, SettingsStore, Store};
 
 use crate::output;
 
@@ -308,6 +306,10 @@ fn propose(
     let (probes, eval_set) = load_probes(options.eval_manifest.as_deref())?;
     let settings_path = SettingsStore::path_in(&data_dir);
     let loaded = read_settings(&settings_path, platform)?;
+    // 제안 행을 쓸 재료(기기 ID, 기록 DB 쓰기 연결)는 회귀 확인(LLM 호출) 전에 확인한다 — 없으면 호출 비용만 쓰고
+    // 제안 없이 실패한다. 쓰기 연결은 트랜잭션 없이 열어 둘 뿐이라 회귀 확인 중에 잠금을 잡지 않는다.
+    let device_id = crate::settings::device_id(&data_dir)?;
+    let store = open_playground(&data_dir)?;
     let history = open_history(&data_dir)?;
     let resolved = patch
         .resolve(&history)
@@ -355,15 +357,8 @@ fn propose(
     }
 
     // 제안 행 하나만 쓴다. 기록 DB 의 다른 테이블과 설정 DB 에는 쓰지 않는다.
-    let store = open_playground(&data_dir)?;
-    let proposal = store
-        .insert_prompt_proposal(&NewPromptProposal {
-            device_id: crate::settings::device_id(&data_dir)?,
-            patch_json: SensitiveText::new(outcome.patch_json.to_string()),
-            preview_json: Some(SensitiveText::new(outcome.preview_json().to_string())),
-            status: ProposalStatus::Open,
-        })
-        .context("제안을 기록 DB 에 남기지 못했다")?;
+    let proposal =
+        record_proposal(&store, device_id, &outcome).context("제안을 기록 DB 에 남기지 못했다")?;
     tracing::info!(
         proposal = %proposal.id,
         run = %outcome.report.id,

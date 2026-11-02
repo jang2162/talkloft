@@ -13,16 +13,17 @@ use std::sync::Arc;
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
-use talkloft_config::settings::{Change, Settings};
+use talkloft_config::settings::{Change, Part};
 use talkloft_config::{ConfigSet, Platform};
 use talkloft_core::LlmChain;
 use talkloft_core::playground::{
-    ExperimentKind, LlmChains, PatchRecord, RunSink, RunWriter, USER_LAYER_PARTS, VariantChains,
-    base_digest, changed_prompt_versions, preview_warnings,
+    ExperimentKind, LlmChains, PatchRecord, ProposalOutcome, RunSink, RunWriter, USER_LAYER_PARTS,
+    VariantChains, base_digest, changed_prompt_versions, preview_warnings,
 };
 use talkloft_store::{
-    DeviceId, PlaygroundStore, PromptVersionSource, ProposalId, ProposalStatus, ReadOnlyStore,
-    SensitiveText, SettingsChange, SettingsChangeId, SettingsChangeSource, SettingsStore,
+    DeviceId, NewPromptProposal, PlaygroundStore, PromptProposal, PromptVersionSource, ProposalId,
+    ProposalStatus, ReadOnlyStore, SensitiveText, SettingsChange, SettingsChangeId,
+    SettingsChangeSource, SettingsStore,
 };
 
 use crate::assembly::Assembly;
@@ -143,7 +144,23 @@ fn create_private(dir: &Path, path: &Path) -> std::io::Result<fs::File> {
     options.open(path)
 }
 
-// --- 제안 적용·되돌리기·이력 (playground.md 「CLI」 `prompt apply`·`rollback`·`history`) ---
+// --- 제안 기록·적용·되돌리기·이력 (playground.md 「CLI」 `prompt propose`·`apply`·`rollback`·`history`) ---
+
+/// 회귀 확인을 마친 제안을 기록 DB 에 열린(`open`) 제안으로 남긴다. 제안 행을 넣는 길은 이것 하나다(CLI·MCP) — 행의
+/// 변경안·미리보기(경고 포함)가 늘 회귀 확인 결과에서 오므로, 확인을 거치지 않은 「경고 없는 열린 제안」이 생기지
+/// 않는다.
+pub fn record_proposal(
+    history: &PlaygroundStore,
+    device_id: DeviceId,
+    outcome: &ProposalOutcome,
+) -> Result<PromptProposal, talkloft_store::Error> {
+    history.insert_prompt_proposal(&NewPromptProposal {
+        device_id,
+        patch_json: SensitiveText::new(outcome.patch_json.to_string()),
+        preview_json: Some(SensitiveText::new(outcome.preview_json().to_string())),
+        status: ProposalStatus::Open,
+    })
+}
 
 /// 적용 결과.
 #[derive(Debug)]
@@ -218,24 +235,33 @@ pub fn apply_proposal(
         return Err(ApplyError::Warned { id, warnings });
     }
 
-    let mut before_settings: Option<Settings> = None;
+    let names = |parts: &[Part]| {
+        parts
+            .iter()
+            .map(|p| p.name())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let written = write_agent_apply(settings, device_id, platform, |before| {
         if base_digest(before, &record.parts) != record.base_digest {
             return Err(format!(
                 "제안 뒤에 바꾸는 몫({})의 설정이 바뀌었다. 지금 설정으로 다시 `propose` 한다",
-                record
-                    .parts
-                    .iter()
-                    .map(|p| p.name())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                names(&record.parts)
             ));
         }
         let applied = record
             .patch
             .apply(before, record.missing_profiles)
             .map_err(|problems| problems.join("\n"))?;
-        before_settings = Some(before.clone());
+        // 해시는 제안 때 바뀌던 몫만 본다. 그때 건너뛴 항목의 몫(이미 있던 줄)이나 팩의 없던 프로필이 그사이 달라져
+        // 이번에 바뀌게 됐다면, 미리보기·회귀 확인이 본 적 없는 몫을 쓰게 된다 — 거부한다.
+        if applied.parts != record.parts {
+            return Err(format!(
+                "적용하면 바뀌는 몫({})이 제안 때({})와 다르다(그사이 설정이 바뀌었다). 지금 설정으로 다시 `propose` 한다",
+                names(&applied.parts),
+                names(&record.parts)
+            ));
+        }
         let values = applied
             .parts
             .iter()
@@ -250,9 +276,10 @@ pub fn apply_proposal(
     tracing::info!(proposal = %id, change = %change.id, "prompt proposal applied");
 
     let record_history = || -> Result<Vec<String>, talkloft_store::Error> {
-        let versions = before_settings
-            .as_ref()
-            .and_then(|b| b.to_config_set(platform).ok())
+        let versions = written
+            .before
+            .to_config_set(platform)
+            .ok()
             .map(|before| {
                 changed_prompt_versions(
                     &before.value,
@@ -355,7 +382,8 @@ pub fn rollback_preview(
 
 /// 에이전트 적용 기록 하나를 되돌린다(`talkloft settings undo` 와 같은 되돌리기, 변경 기록 출처 `undo`). 대상이
 /// `agent_apply` 기록이 아니면 거부한다([`rollback_preview`]). 되돌린 뒤 바뀐 프롬프트 버전을 출처 `rollback` 으로
-/// 기록 DB 에 남긴다.
+/// 기록 DB 에 남긴다. 버전 비교의 「전」은 쓰기 잠금 안에서 다시 읽은 값([`Written::before`])이다 — 미리보기 뒤에
+/// 다른 쓰기가 끼어도 실제로 되돌린 전·후를 견준다.
 pub fn rollback(
     settings: &mut SettingsStore,
     history: &PlaygroundStore,
@@ -363,19 +391,25 @@ pub fn rollback(
     platform: Platform,
     id: SettingsChangeId,
 ) -> Result<RolledBack, RollbackError> {
-    let (preview, current) = rollback_preview(settings, platform, id)?;
+    let (preview, _) = rollback_preview(settings, platform, id)?;
     let written = crate::settings::write(settings, device_id, platform, Edit::Undo(id))?;
     let change = written
         .change
         .clone()
         .expect("되돌리기는 변경 기록을 남긴다");
     tracing::info!(rolled_back = %id, change = %change.id, "prompt change rolled back");
-    let versions = changed_prompt_versions(
-        &current.set,
-        &written.loaded.set,
-        PromptVersionSource::Rollback,
-        device_id,
-    );
+    let versions = written
+        .before
+        .to_config_set(platform)
+        .map(|before| {
+            changed_prompt_versions(
+                &before.value,
+                &written.loaded.set,
+                PromptVersionSource::Rollback,
+                device_id,
+            )
+        })
+        .unwrap_or_default();
     let mut prompt_versions = Vec::with_capacity(versions.len());
     for version in &versions {
         let saved =
@@ -511,8 +545,13 @@ mod tests {
 
     use serde_json::json;
     use talkloft_config::KeyPath;
-    use talkloft_core::playground::{MissingProfile, Patch};
+    use talkloft_core::playground::{
+        CallEstimate, EvalSet, MissingProfile, Patch, ProposalWarning, ReplayFrom, RunReport,
+        VariantMetrics,
+    };
     use talkloft_store::{NewPromptProposal, Store};
+
+    use talkloft_config::settings::Settings;
 
     use crate::settings::{SettingsDb, read_stored, write};
 
@@ -547,22 +586,25 @@ mod tests {
         read_stored(&store).unwrap().0
     }
 
-    /// 지금 설정에 대한 제안 행. 회귀 확인은 core 시험이 본다 — 여기서는 미리보기의 경고만 싣는다.
-    fn propose(d: &Dirs, patch: serde_json::Value, warnings: &[&str]) -> ProposalId {
-        let history = Store::open_for_playground(&d.history).unwrap();
-        let patch = Patch::from_value(patch)
-            .unwrap()
-            .resolve(history.read())
-            .unwrap();
+    /// 지금 설정에 대한 제안의 변경안 기록(`propose` 가 제안 행에 넣는 `patch_json`).
+    fn record_for(d: &Dirs, patch: serde_json::Value) -> PatchRecord {
+        let history = Store::open_read_only(&d.history).unwrap();
+        let patch = Patch::from_value(patch).unwrap().resolve(&history).unwrap();
         let before = stored(&d.settings);
         let applied = patch.apply(&before, MissingProfile::Error).unwrap();
-        let record = PatchRecord {
+        PatchRecord {
             version: 1,
             base_digest: base_digest(&before, &applied.parts),
             parts: applied.parts,
             patch,
             missing_profiles: MissingProfile::Error,
-        };
+        }
+    }
+
+    /// 지금 설정에 대한 제안 행. 회귀 확인은 core 시험이 본다 — 여기서는 미리보기의 경고만 싣는다.
+    fn propose(d: &Dirs, patch: serde_json::Value, warnings: &[&str]) -> ProposalId {
+        let record = record_for(d, patch);
+        let history = Store::open_for_playground(&d.history).unwrap();
         let warnings: Vec<_> = warnings
             .iter()
             .map(|m| json!({ "code": "answers_increased", "message": m }))
@@ -763,6 +805,166 @@ mod tests {
             versions
                 .iter()
                 .any(|v| v.change == Some(change.id.to_string()))
+        );
+    }
+
+    /// 리뷰 중요 1: 해시는 제안 때 바뀌던 몫만 본다. 그때 건너뛴 항목의 몫이 그사이 달라져 적용 때 새로 바뀌게
+    /// 되면, 미리보기가 본 적 없는 몫을 쓰는 대신 거부한다(사람이 일부러 지운 줄을 되살리지 않는다).
+    #[test]
+    fn apply_refuses_when_its_parts_differ_from_the_proposal() {
+        let d = dirs();
+        // ① 공통 지침 한 줄을 적용한다.
+        let first = propose(&d, json!({ "rules": { "add": ["X"] } }), &[]);
+        let change = apply(&d, first, false).unwrap().written.change.unwrap();
+        // ② 같은 줄과 사전 용어를 함께 제안한다 — 줄은 이미 있어 건너뛰고, 바뀌는 몫은 사전뿐이다.
+        let second = propose(
+            &d,
+            json!({ "rules": { "add": ["X"] }, "dictionary": { "vocabulary": { "add": ["Foo"] } } }),
+            &[],
+        );
+        let history = Store::open_for_playground(&d.history).unwrap();
+        let row = history
+            .read()
+            .get_prompt_proposal(&second)
+            .unwrap()
+            .unwrap();
+        let record = PatchRecord::parse(row.patch_json.expose()).unwrap();
+        assert_eq!(record.parts, vec![Part::Dictionary]);
+        // ③ 사람이 ①을 되돌린다 — 지침 줄이 없다.
+        let mut settings = SettingsStore::open_existing(&d.settings).unwrap();
+        rollback(&mut settings, &history, d.device, PLATFORM, change.id).unwrap();
+        drop(settings);
+        assert_eq!(stored(&d.settings).prompt_rules, None);
+        let before = stored(&d.settings);
+        let count = changes(&d).len();
+        // ④ ②를 적용하면 사전 해시는 같지만 지침 몫도 바뀌게 된다 — 거부하고 아무것도 쓰지 않는다.
+        match apply(&d, second, false) {
+            Err(ApplyError::Write(WriteError::Rejected(message))) => {
+                assert!(message.contains("prompt_rules"), "{message}");
+                assert!(message.contains("propose"), "{message}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(changes(&d).len(), count);
+        assert!(stored(&d.settings) == before, "설정 그대로");
+        assert_eq!(
+            history
+                .read()
+                .get_prompt_proposal(&second)
+                .unwrap()
+                .unwrap()
+                .status,
+            ProposalStatus::Open
+        );
+    }
+
+    /// 리뷰 사소 3: `write_agent_apply` 는 사용자 층 밖 몫(`config`)을 쓰지 않는다 — 돌려준 몫이 사용자 층이어도
+    /// 바꿀 것이 기기 설정을 건드리면 거부한다.
+    #[test]
+    fn agent_apply_writes_only_the_user_layer() {
+        let d = dirs();
+        let before = stored(&d.settings);
+        let pause = || Change::SetKey {
+            path: KeyPath::parse("vad.pause_ms"),
+            value: json!(320),
+        };
+        let mut settings = SettingsStore::open_existing(&d.settings).unwrap();
+        for declared in [vec![Part::Config], vec![Part::PromptRules]] {
+            match write_agent_apply(&mut settings, d.device, PLATFORM, |_| {
+                Ok((pause(), declared.clone()))
+            }) {
+                Err(WriteError::Rejected(message)) => {
+                    assert!(message.contains("config"), "{message}");
+                }
+                other => panic!("{declared:?}: {other:?}"),
+            }
+        }
+        assert!(changes(&d).is_empty());
+        assert!(stored(&d.settings) == before, "설정 그대로");
+        // 사용자 층 몫만이면 쓴다.
+        let written = write_agent_apply(&mut settings, d.device, PLATFORM, |before| {
+            let mut after = before.clone();
+            after.prompt_rules = Some("- Keep endings.".to_owned());
+            Ok((
+                Change::ReplaceParts(vec![after.part(Part::PromptRules)]),
+                vec![Part::PromptRules],
+            ))
+        })
+        .unwrap();
+        assert_eq!(
+            written.change.unwrap().source,
+            SettingsChangeSource::AgentApply
+        );
+    }
+
+    fn outcome(record: &PatchRecord, warnings: Vec<ProposalWarning>) -> ProposalOutcome {
+        ProposalOutcome {
+            patch_json: record.to_json(),
+            parts: record.parts.clone(),
+            notes: Vec::new(),
+            config_warnings: Vec::new(),
+            eval_set: EvalSet::Skipped("시험".to_owned()),
+            before: VariantMetrics::default(),
+            after: VariantMetrics::default(),
+            warnings,
+            report: RunReport {
+                id: "01JRUN".to_owned(),
+                kind: ExperimentKind::Propose,
+                from: ReplayFrom::Replace,
+                created_at: talkloft_store::UnixMillis(0),
+                variants: Vec::new(),
+                trace_ids: Vec::new(),
+                eval_items: Vec::new(),
+                estimate: CallEstimate::default(),
+                warnings: Vec::new(),
+                results: Vec::new(),
+                saved_to: None,
+            },
+        }
+    }
+
+    /// 리뷰 사소 3: 제안 행은 회귀 확인 결과로만 넣는다. 결과의 경고가 행에 그대로 실려 `--force` 없이 적용되지
+    /// 않고, 행은 열린 제안이다.
+    #[test]
+    fn a_recorded_proposal_carries_the_outcome_and_its_warnings() {
+        let d = dirs();
+        let history = Store::open_for_playground(&d.history).unwrap();
+        let record = record_for(&d, json!({ "rules": { "add": ["Answer questions."] } }));
+        let warned = outcome(
+            &record,
+            vec![ProposalWarning {
+                code: "answers_increased",
+                message: "답변·요약으로 보이는 결과가 늘었다(0 → 1)".to_owned(),
+            }],
+        );
+        let row = record_proposal(&history, d.device, &warned).unwrap();
+        assert_eq!(row.status, ProposalStatus::Open);
+        assert_eq!(row.device_id, d.device);
+        assert_eq!(
+            serde_json::from_str::<Value>(row.patch_json.expose()).unwrap(),
+            record.to_json()
+        );
+        let preview: Value = serde_json::from_str(row.preview_json.unwrap().expose()).unwrap();
+        assert_eq!(preview, warned.preview_json());
+        drop(history);
+        match apply(&d, row.id, false) {
+            Err(ApplyError::Warned { warnings, .. }) => assert_eq!(warnings.len(), 1),
+            other => panic!("{other:?}"),
+        }
+        assert!(changes(&d).is_empty());
+
+        // 경고 없는 결과면 그대로 적용된다.
+        let history = Store::open_for_playground(&d.history).unwrap();
+        let clean = record_proposal(&history, d.device, &outcome(&record, Vec::new())).unwrap();
+        drop(history);
+        assert_eq!(
+            apply(&d, clean.id, false)
+                .unwrap()
+                .written
+                .change
+                .unwrap()
+                .kinds,
+            vec!["prompt_rules".to_owned()]
         );
     }
 }

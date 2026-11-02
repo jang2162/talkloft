@@ -51,6 +51,8 @@ pub trait SttProvider: Send + Sync {
     fn id(&self) -> &str;
     fn capabilities(&self) -> SttCapabilities;
     async fn transcribe(&self, req: SttRequest, cancel: CancelToken) -> Result<SttResult, ProviderError>;
+    /// 이 요청을 보내면 그 용어 중 앞에서부터 실제로 실을 수. None 이면 전부(D-55). 기본 구현은 None
+    fn vocabulary_sent(&self, req: &SttRequest) -> Option<usize> { None }
 }
 
 pub struct SttRequest {
@@ -70,7 +72,6 @@ pub struct SttResult {
     pub sha256_prefix: Option<String>, // 검증한 모델 파일 sha256 앞 12자(소문자)
     pub device: Option<String>,     // 실제로 처리한 장치 "gpu" | "cpu"
     pub vocabulary_echo_removed: bool, // 받아쓴 용어 목록 덤프를 text 에서 지웠는가(D-43)
-    pub vocabulary_sent: Option<usize>, // 요청의 용어 중 앞에서부터 실제로 실은 수. None 이면 전부(D-55)
 }
 
 pub struct SttCapabilities {
@@ -83,7 +84,7 @@ pub struct SttCapabilities {
 - 구현은 둘이다. 이 기기 모델은 `TranscribeCppStt`, 원격 서버는 `OpenAiCompatibleStt`(아래 「원격 STT 제공자」)다. `TranscribeCppStt`는 Handy에서 가져온 `engine_supervisor`의 `transcribe(pcm, RunOptions)`를 블로킹 스레드에서 호출하고, `SttRequest`를 `RunOptions`의 `language`, `vocabulary`, `prompt`로 옮긴다.
 - 언어는 모델이 알린 표기로 옮긴다. transcribe.cpp는 요청의 언어를 모델이 알린 언어 목록과 글자 그대로 맞춰 보고, 없으면 전사를 거부한다(`unsupported language`). nemotron-3.5-asr-streaming처럼 `ko-KR`로 알리는 모델에 `ko`를 그대로 보내면 모든 조각이 실패한다. 그래서 목록에 그대로 없으면 주 언어(`-`·`_` 앞)가 같은 첫 항목으로 바꿔 넘긴다. 그런 항목도 없으면 받은 값을 그대로 넘겨 엔진이 거부하게 한다 — 그 언어를 받지 않는 모델을 자동 감지로 돌리지 않는다. 트레이스·결과의 언어는 요청의 값(`ko`)이다.
 - 받아쓴 내용·프롬프트·응답 필드는 `Sensitive<String>`이다(D-24). 제공자 구현만 `expose()`로 꺼낸다.
-- 기능이 없는 모델이면 해당 필드를 버린다(예: 문맥 프롬프트를 받지 않는 모델). 버리는 것은 `SttChain`이 제공자마다 하고(조각마다 `debug` 한 줄), 제공자 구현은 받은 필드를 그대로 쓴다. 모델이 영구히 받지 않는 필드는 `TranscribeCppStt`가 모델을 올릴 때 `info`로 한 번 남긴다(D-42). 체인이 걸렀어야 할 필드가 엔진까지 오면 `warn`이다. 체인 결과(`SttOutput::Provider`)에는 그 제공자에게 실제로 실은 용어 목록이 함께 온다(트레이스용). 제공자가 길이 때문에 앞의 일부만 실었으면 `SttResult::vocabulary_sent`로 그 수를 알리고, 체인은 그만큼만 남긴다(D-55).
+- 기능이 없는 모델이면 해당 필드를 버린다(예: 문맥 프롬프트를 받지 않는 모델). 버리는 것은 `SttChain`이 제공자마다 하고(조각마다 `debug` 한 줄), 제공자 구현은 받은 필드를 그대로 쓴다. 모델이 영구히 받지 않는 필드는 `TranscribeCppStt`가 모델을 올릴 때 `info`로 한 번 남긴다(D-42). 체인이 걸렀어야 할 필드가 엔진까지 오면 `warn`이다. 체인 결과(`SttOutput::Provider`)에는 그 제공자에게 실제로 실은 용어 목록이 함께 온다(트레이스용). 제공자가 길이 때문에 앞의 일부만 싣는다면 `SttProvider::vocabulary_sent`로 그 수를 알리고, 체인은 요청을 보내기 전에 물어 그만큼만 남긴다(D-55). 실을 수는 요청만으로 정해지므로 결과가 아니라 요청에 묻는다(받아쓰기 시험의 가짜 STT가 `SttResult`를 구조체 리터럴로 만들어, 결과에 칸을 더하면 음성 트랙 몫의 시험을 고쳐야 한다).
 - Whisper 계열(transcribe.cpp 계열 이름 `whisper`)은 엔진이 용어를 받는다고 해도 `TranscribeCppStt`가 `vocabulary`를 거짓으로 알린다. transcribe.cpp가 용어를 ` Glossary: …`로 앞 문맥 자리에 넣어 Whisper가 그 낱말을 받아쓰거나 한국어 발화를 다른 언어로 내기 때문이다(D-39). 문맥 프롬프트는 넘긴다. 다른 계열은 엔진이 알린 그대로다.
 - Qwen3-ASR 계열(`qwen3_asr`)에는 용어 목록을 넘긴다. 평가에서 용어 정확도 이득이 있었다(D-43). transcribe.cpp는 용어를 공백 하나로 이어 시스템 메시지에 넣는데, 모델이 그 문자열을 받아쓴 텍스트 맨 앞에 그대로 내는 일이 있다. `TranscribeCppStt`는 그 요청에 실은 용어가 3개 이상(빈 용어는 세지 않는다)이고 조각 텍스트가 그 용어 목록을 그 꼴 그대로(앞 공백과 낱말 사이 공백의 개수·종류만 달라도 되고, 바로 뒤는 끝·공백·문장 부호) 맨 앞에 담으면 그 부분과 뒤따르는 공백·문장 부호를 지우고 `SttResult::vocabulary_echo_removed`를 참으로 알린다. 지운 뒤 비면 빈 조각이다. 일부 용어만 나온 것과 용어가 2개 이하인 사전의 덤프는 지우지 않는다. 지운 조각마다 `debug` 한 줄을 남기고(D-42), 지운 조각 수는 트레이스 `stt_params_json`의 `vocabulary_echo_chunks`에 남는다. 다음 조각의 문맥 프롬프트는 지운 뒤의 텍스트다.
 - `SttResult`의 `revision`·`quant`·`sha256_prefix`는 카탈로그 모델일 때만 있다(`model_path` 모델은 `None`). `device`는 `device: auto`에서 GPU 실패 → CPU 재시도를 거쳤으면 `cpu`다. 이 값들은 트레이스의 `stt_params_json`에 남는다([모델](models.md) 「기록과 재현」).
@@ -123,7 +124,7 @@ prompt = 용어 부분 + (둘 다 있으면 ". ") + 문맥 부분
 - 글자 수는 `chars().count()`다. 둘을 더해도 223자를 넘지 않는다.
 - Whisper 계열 서버와 OpenAI는 `prompt`의 뒤쪽 224토큰 남짓만 쓰고 앞을 버린다(faster-whisper는 `max_length // 2 - 1` 토큰). 토크나이저를 모르므로 글자 수로 미리 잘라 서버의 자르기가 걸리지 않게 하고, 그래도 걸리면 용어가 먼저 빠지도록 문맥을 뒤에 둔다. 문맥을 뒤에 두면 소리 바로 앞에 앞 조각의 끝이 온다(Whisper의 `prompt`는 「앞 텍스트」 자리다).
 - 머리말(`Glossary:` 등)을 붙이지 않는다. transcribe.cpp가 붙인 머리말을 Whisper가 그대로 받아썼다(D-39).
-- 실은 용어 수를 `SttResult::vocabulary_sent`로 알린다(용어 부분에 다 들어갔으면 `None`).
+- 실은 용어 수를 `SttProvider::vocabulary_sent`로 알린다(용어 부분에 다 들어갔으면 `None`). 같은 조립 함수로 세므로 실제로 보낸 `prompt`와 갈리지 않는다.
 - 결과 텍스트가 이번 요청의 용어 부분(실은 용어 3개 이상)을 그 꼴 그대로 맨 앞에 담으면 그 부분과 뒤따르는 공백·문장 부호를 지우고 `vocabulary_echo_removed`를 참으로 알린다. 같다고 보는 범위와 지우지 않는 것은 D-43과 같고 구분자만 `", "`다.
 - 조립 판이 바뀌면(구분자·길이·순서) 평가 캐시 키의 엔진 칸(`openai_compatible prompt-v1`)의 판을 올린다([평가](evaluation.md) 「채점 도구」).
 

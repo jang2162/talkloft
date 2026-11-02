@@ -285,7 +285,7 @@ fn export_writes_the_listed_entries() {
 fn verbose_logs_go_to_stderr_and_file_never_stdout() {
     let home = Home::new();
     let data = fixture(&home);
-    // 기본 데이터 폴더가 있어야 CLI 가 로그를 건다.
+    // 기본 데이터 폴더도 있지만 CLI 는 받은 데이터 폴더(`--data-dir`)에 로그를 건다.
     fs::create_dir_all(home.data_dir()).unwrap();
     let out = home.talkloft(&[
         "-v",
@@ -303,9 +303,19 @@ fn verbose_logs_go_to_stderr_and_file_never_stdout() {
     let stderr = text(&out.stderr);
     assert!(stderr.contains("diagnostics exported"), "{stderr}");
 
-    let logs: Vec<_> = fs::read_dir(home.data_dir().join("logs"))
+    assert!(
+        !home.data_dir().join("logs").exists(),
+        "기본 데이터 폴더에 썼다"
+    );
+    let logs: Vec<_> = fs::read_dir(data.join("logs"))
         .unwrap()
         .map(|e| e.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("cli-")
+        })
         .collect();
     assert_eq!(logs.len(), 1, "{logs:?}");
     let name = logs[0].file_name().unwrap().to_string_lossy().into_owned();

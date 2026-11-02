@@ -106,6 +106,12 @@ struct UndoArgs {
     json: bool,
 }
 
+impl SettingsArgs {
+    pub fn data_dir(&self) -> Option<&Path> {
+        self.data_dir.as_deref()
+    }
+}
+
 pub fn run(args: SettingsArgs) -> ExitCode {
     let data_dir = args.data_dir;
     let result = match args.command {

@@ -59,7 +59,7 @@
 | 실행 파일 | 위치 | 기본 출력 |
 | --- | --- | --- |
 | `talkloft-app` | 데이터 폴더의 `logs/app-YYYYMMDD.log` | 파일 |
-| `talkloft` CLI | `logs/cli-YYYYMMDD.log` | 파일(데이터 폴더가 이미 있을 때만. 폴더를 만드는 것은 앱 첫 실행이다). `--verbose`면 표준 오류에도 |
+| `talkloft` CLI | `logs/cli-YYYYMMDD.log` | 파일(데이터 폴더가 이미 있을 때만. 폴더를 만드는 것은 앱 첫 실행이다). 명령이 `--data-dir`을 받았으면 그 폴더의 `logs/`다 — 임시 폴더로 돌린 명령이 실제 데이터 폴더에 로그를 남기거나 그 폴더의 오래된 로그를 지우지 않는다. `--verbose`면 표준 오류에도 |
 | `talkloft mcp` | `logs/mcp-YYYYMMDD.log` | 파일만. 표준 출력은 MCP 메시지 전용이라 로그를 절대 쓰지 않는다 |
 
 - 날짜별로 새 파일을 만들고, 7일 지난 파일과 전체 50 MB를 넘는 오래된 파일을 지운다.

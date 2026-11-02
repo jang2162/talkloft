@@ -19,7 +19,8 @@ pub struct ItemRun {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SttRun {
-    /// 설정의 STT 제공자 이름.
+    /// STT 경로 이름(D-55: `local`, `remote>local`, `remote`) 또는 `--stt` 로 고른 제공자 이름. 조각마다 처리한 제공자는
+    /// `chunks` 의 `provider` 다.
     pub provider: String,
     pub model: Option<String>,
     /// 전사를 실제로 처리한 장치(`gpu`·`cpu`). 캐시에서 꺼냈으면 처음 전사한 장치다.
@@ -33,13 +34,33 @@ pub struct SttRun {
     /// 오디오 끝(키를 뗀 순간)부터 남은 조각 전사가 끝나기까지.
     pub stt_tail_ms: Option<u64>,
     pub chunks: Vec<ChunkRun>,
+    /// 실패한 STT 시도와 그 조각 번호(D-55: 원격이 실패해 이 기기 칸으로 넘어간 조각). 이 칸을 더하기 전의 기록에는 없다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_attempts: Vec<SttAttemptRun>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChunkRun {
     pub start_ms: u64,
     pub end_ms: u64,
     pub stt_ms: u64,
+    /// 이 조각을 처리한 STT 제공자(체인의 칸, D-55). 이 칸을 더하기 전의 기록에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+}
+
+/// 실패한 STT 시도 하나(트레이스 `stt_params_json.failed_attempts` 와 같은 칸).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SttAttemptRun {
+    /// 발화 안의 조각 번호(0부터).
+    pub chunk: usize,
+    pub provider: String,
+    /// 오류 분류 이름(`timeout`·`unavailable` …).
+    pub outcome: String,
+    pub elapsed_ms: u64,
+    /// 실패의 설명(HTTP 상태 등 메타데이터뿐).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

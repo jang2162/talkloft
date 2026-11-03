@@ -23,7 +23,7 @@
 - **입력 성공** = `inserted`·`insert_unconfirmed`·`clipboard_only`. 사용량·절약·패턴·품질·속도·사전은 이 집합, 안정성·비용은 모든 발화.
 - **사용자 수정 비율**은 `history_edit`·`fix_last` 만 센다. `preview_edit` 수정은 「미리보기에서 고친 비율」(`preview_edit_count`)이 센다 — 두 비율이 같은 수정을 두 번 세지 않게. `traces list --corrected`(아무 출처)와 기준이 다르다.
 - **폴백**은 설계 열(`llm_skipped_reason` 의 `fallback_*`)로 비율을 내고, `traces list --fallback` 과 같은 판정을 `provider_failures` 로 따로 싣는다.
-- **기간**: CLI `--since 7d` 는 지금부터 168시간(`traces` 와 같은 뜻), 화면의 「7일」은 오늘을 포함한 달력 7일(첫날 0시부터). 둘이 다르다는 것을 설계 문서에 적었다. `--until YYYY-MM-DD` 는 그날을 포함한다.
+- **기간**: CLI `--since 7d` 는 지금부터 168시간(`traces` 와 같은 뜻), 화면의 「7일」은 오늘을 포함한 달력 7일(첫날 0시부터). 둘이 다르다는 것을 설계 문서에 적었다. `--until YYYY-MM-DD` 는 그날을 포함한다. 지난 기간의 뜻은 리뷰 반영에서 바뀌었다(아래 「리뷰 반영」 중요 3).
 - **시간대**는 core 에 `jiff::tz::TimeZone` 값으로 넘긴다(core 가 OS 를 읽지 않게). core 에 `jiff` 의존을 더했다 — config·store 가 이미 쓰는 워크스페이스 판이다.
 - **집계 위치**: SQL 은 거르기·행별 값, 합계·백분위·날짜 칸은 core. D-18 「SQL로 바로 계산」을 「집계 테이블 없이 기록에서 바로」로 읽었다(아래 「설계와 다르게 한 것」).
 - **결과 전달**: 앱 명령은 JSON 문자열을 돌려주고 화면이 `statsLogic.ts` 의 타입으로 읽는다. specta 에 `serde_json::Value` 기능을 켜지 않으려고 — 그 대가로 TS 타입은 손으로 맞춘다(「남은 것」).
@@ -97,10 +97,63 @@ STT·사전·LLM 정리 경로와 그 설정(내장 기본값·기본 YAML)을 �
 
 - **비용은 실제보다 적게 나올 수 있다**: 기록은 성공한 제공자의 토큰만 남긴다(`trace.rs`). 체인에서 실패한 시도의 토큰도 세려면 `llm_attempts_json` 에 시도별 토큰을 남기는 변경이 필요하다(음성 트랙과 겹치지 않는 core `trace.rs` 몫이지만 설계 변경이라 이번에 하지 않았다). 화면·설계에 그렇게 적었다.
 - **미리보기 지표**는 main 기록에 값이 없다(D-19 미리보기는 `jang2162/feat-preview`). 병합되면 따로 손댈 것은 없다 — `output_mode`·`preview_edit_count`·`preview_ms` 를 이미 센다.
-- **TS 타입은 손으로 맞춘다**: `statsLogic.ts` 의 `StatsReport` 가 core `StatsReport` 와 같아야 한다. 어긋나면 시험이 잡지 않는다. specta 에 `serde_json` 기능을 켜거나 core 타입 모양을 시험으로 고정하는 것은 다음에 볼 일이다.
+- **TS 타입은 손으로 맞춘다**: `statsLogic.ts` 의 `StatsReport` 가 core `StatsReport` 와 같아야 한다. 리뷰 반영에서 core 시험 `json_keys_match_the_screen_types` 가 JSON 키 경로 143개를 고정했다(바뀌면 「statsLogic.ts 의 타입도 고친다」로 실패한다). 남은 틈: 값의 타입(수·문자열·`null` 가능)과 TS 쪽 오타는 잡지 않는다. specta 에 `serde_json` 기능을 켜 바인딩에 싣는 것은 core 타입에 specta 파생을 더하는 일이라 하지 않았다.
 - **playground.md 334줄**(로드맵 표의 C 칸)은 「도구 10개」라고 적혀 있다. C 가 만든 것의 기록이라 고치지 않았다 — 지금은 11개다.
 - **차트 축**은 첫날·끝날 날짜와 목표선만 적는다(세로 축 눈금 없음). 값은 막대·칸에 마우스를 올리면 `<title>` 로 보인다.
 - **AGENTS.md(생성물)의 로드맵 문장**(「무음 트랙 … → 통계」)은 병합 뒤 코디네이터가 `.ruler` 원본에서 고칠 몫이다.
+
+## 리뷰 반영
+
+리뷰 보고(판정 「고친 뒤 병합」)의 발견을 코디네이터 판정대로 처리했다. 커밋 `2f955e5`(core·CLI·앱 기간), `421d97d`(타이핑 속도·화면), 문서 커밋.
+
+| 발견 | 처리 |
+| --- | --- |
+| 중요 1 타이핑 속도 칸이 바꾸지 않아도 블러에서 기본값을 저장 | 고침. 저장 판단을 `statsLogic.ts` `typingSubmit(draft, current)` 로 뺐다 — 손대지 않음·지금 값과 같음은 건너뛰고, 정수 1 이상이 아니면 보내지 않고 칸 옆에 알린다. 쓰기 경로 `SetTypingCpm` 은 내장 기본값(`StatsConfig::default().typing_cpm`)과 같은 값이면 키를 지운다(config.md 「기본 설정」). config.md 「설정 화면: 통계의 타이핑 속도」를 고쳤다 |
+| 중요 2 점 하나뿐인 선이 안 그려짐 | 고침. `linePoints` 로 값마다 원(`<title>` 에 값)을 그린다. `linePath` 는 `linePoints` 위에 다시 만들었다(같은 좌표). 시험 기대값을 「보이는 표식이 있다」로 바꿨다 |
+| 중요 3 지난 기간의 뜻 | **코디네이터 결정**: 한 기간 앞의 같은 시점까지. core `Range::previous` — 오늘 → 어제 0시~어제의 같은 시각, `n` 일 → 시작·끝을 달력 `n` 일 앞으로, 직접 지정 → 바로 앞 같은 일수, 전체 → 없음. 로컬 달력으로 밀어 서머타임에도 벽시계 시각이 같다. `StatsRequest` 에 `previous` 를 더해 앱은 `Range::previous`, CLI·MCP 기간 문법은 지금처럼 `Period::previous`(같은 길이)를 넣는다 — CLI 의 `7d` 는 168시간이라 같은 길이가 곧 「같은 시점까지」다. stats-dashboard.md 「기간과 시간대」·「화면」 요약 숫자 줄에 적었고, 화면은 카드 아래에 비교 구간을 한 줄로 보인다 |
+| 사소 4 0·숫자 아님을 말없이 무시 | 고침(중요 1 과 같은 함수). 화면에서 「타이핑 속도는 1 이상의 정수로 적어요(분당 글자 수).」를 칸 옆에 `role="alert"` 로 |
+| 사소 5 백분위 시험이 `ceil`/`round` 를 못 가름 | 고침. n=7, q=0.9(올림 7번째, 반올림 6번째) 사례를 더했다 |
+| 사소 6 낡은 파일 이름 | 고침(`apps/desktop/src-tauri/src/stats.rs` 주석 `statsLogic.ts`) |
+| 사소 7 손으로 맞춘 TS 타입 | 키 경로 고정 시험으로 처리(「남은 것」). specta 로 싣기는 하지 않았다 |
+| 사소 8 `--by provider` 의 `null` 칸 | stats-dashboard.md 「CLI와 MCP」에 한 문단 |
+| 사소 9 화면 세부 | 넷 다 고침: 비용 증감은 늘면 경고 색(`deltaText` 의 `better: "down"`), 응답 순서는 요청 번호(`latestOnly`)로 최근 것만 반영, 선 차트에 `<desc>`(`lineDescription`, 날짜별 값)와 뜻 있는 `aria-label`, 기록 경로는 빈 문자열 `_`·값 안의 `-`·`_` 를 `%2D`·`%5F` 로 이스케이프 |
+| 사소 10 D-18 「SQL로 바로 계산」 해석 | 코드 변경 없음. 보완 결정을 남길지는 코디네이터 몫(위 「설계와 다르게 한 것」) |
+
+검증(리뷰 반영 뒤):
+
+| 명령 | 결과 |
+| --- | --- |
+| `cargo fmt --all --check` | 0 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | 0 |
+| `cargo test --workspace --no-fail-fast -- --skip paste::macos` | 0. 결과 줄 69개, **통과 1514, 실패 0, 무시 55**(리뷰 때 1510 + 새 시험 4) |
+| `apps/desktop/ui`: `pnpm test` | 0. **108 통과**(103 + 5) |
+| `pnpm typecheck`·`pnpm lint` | 둘 다 0 |
+| 바인딩 재생성 | 변경 없음(명령 타입을 바꾸지 않았다) |
+
+구분력(프로덕션 코드 한 곳을 `perl` 로 바꾸고 `--no-fail-fast` 로 돌린 뒤 `git checkout` 으로 복구, 매번 `git status` 깨끗):
+
+| # | 되돌림 | 결과 |
+| --- | --- | --- |
+| R1 | core: 「오늘」의 지난 기간을 같은 길이로 | 실패 — `screen_previous_is_the_same_moment_one_period_back`, `…_across_daylight_saving` |
+| R2 | core: `n` 일의 지난 기간을 같은 길이로 | 실패 — `screen_previous_is_the_same_moment_one_period_back` |
+| R3 | core: 달력 하루 대신 24시간을 뺌 | 실패 — `screen_previous_keeps_the_wall_clock_across_daylight_saving` |
+| R4 | core: 직접 지정의 지난 기간을 같은 시간 길이로 | 실패 — 같은 시험(서머타임 날. 서울에서는 두 방법이 같아 이 시험만 가른다) |
+| R5 | core: 백분위 `ceil` → `round` | 실패 — `percentile_is_nearest_rank` |
+| R6 | core: `Spread.n` 을 JSON 에서 뺌 | 실패 — `json_keys_match_the_screen_types` |
+| R7 | 앱: 지난 기간을 `period.previous()`(같은 길이)로 | 실패 — `previous_of_today_is_yesterday_up_to_the_same_moment` |
+| R8 | 앱: 기본값과 같은 값도 키로 저장 | 실패 — `typing_speed_is_one_key_and_resets_to_the_default` |
+| U1 | UI: 「지금 값과 같으면 건너뜀」 뺌 | 실패 — `typing speed saves only what the user changed` |
+| U2 | UI: 「손대지 않음(`null`)이면 건너뜀」만 뺌 | **실패하지 않음** — 손대지 않은 칸은 지금 값이라 U1 의 검사가 같은 결과를 낸다(겹친 방어) |
+| U2b | UI: 두 검사를 다 뺌(리뷰가 본 원래 버그) | 실패 — 같은 시험 |
+| U3 | UI: 잘못된 값을 말없이 건너뜀 | 실패 — 같은 시험 |
+| U4 | UI: 외딴 점의 표식을 뺌 | 실패 — `every value gets a visible mark…`, `lines break at missing days…` |
+| U5 | UI: 비용도 늘면 초록 | 실패 — `change against the previous period` |
+| U6 | UI: 기록 경로 이스케이프 뺌 | 실패 — `table rows lead to the history of that app and profile` |
+| U7 | UI: 옛 응답도 반영 | 실패 — `only the latest stats request is applied` |
+| U8 | UI: 값 없는 날도 `<desc>` 에 | 실패 — `line charts describe their values in text` |
+| U9 | UI: 전체에도 비교 구간 문구 | 실패 — `the previous period is named under the summary` |
+
+남은 틈: 화면 컴포넌트(`Stats.tsx`)가 이 순수 함수들을 실제로 부르는지는 UI 시험이 보지 않는다(컴포넌트 시험 틀이 없다) — 「앱 화면 확인」 3·6·8번으로 사람이 본다.
 
 ## 앱 화면 확인 (소리 없이 화면만)
 
@@ -108,12 +161,12 @@ STT·사전·LLM 정리 경로와 그 설정(내장 기본값·기본 YAML)을 �
 
 1. 설정 창 탐색 막대에 「통계」가 「기록」 다음에 있고, 누르면 `#/stats` 로 간다.
 2. 기록이 있는 데이터 폴더에서: 기간 다섯 버튼(오늘·7일·30일·전체·직접 지정)을 바꿀 때마다 수치가 바뀌고, 「직접 지정」에서 끝일을 시작일보다 앞으로 고르면 보내지 않고 안내가 뜬다.
-3. 요약 카드 넷과 「지난 기간보다 …」(전체에서는 없음), 절약 시간 식 줄.
+3. 요약 카드 넷과 「지난 기간보다 …」(전체에서는 없음), 카드 아래 비교 구간 줄(오늘이면 「어제 0시부터 어제의 지금 시각까지」), 절약 시간 식 줄. 비용이 늘면 경고 색.
 4. 일별 막대가 프로필 색으로 쌓이고 범례가 맞다. 밝은·어두운 모양 둘 다에서 막대·선·히트맵이 보인다(`--chart-1…6`).
 5. 히트맵의 요일 줄이 월~일, 시간 눈금 0·6·12·18·23.
-6. 속도 선에 점선 목표선 「목표 2.00초」.
+6. 속도 선에 점선 목표선 「목표 2.00초」. 「오늘」을 고르면 속도·품질 선이 점 하나(원)로 보이고, 원에 마우스를 올리면 값이 뜬다. 띄엄띄엄 쓴 날도 원으로 보인다.
 7. 「앱·프로필별」 표의 앱 이름을 누르면 기록 화면이 「앱 … · 프로필 … 의 기록만」 안내와 함께 그 발화만 보이고, 「모든 기록 보기」로 돌아간다.
-8. 「내 타이핑 속도」: 처음에는 「기본값」 배지와 안내, 값을 바꾸고 칸을 벗어나면 저장되고 절약 시간이 바뀐다. 0 을 넣으면 저장하지 않는다. 「기본값으로」.
+8. 「내 타이핑 속도」: 처음에는 「기본값」 배지와 안내. 칸을 눌렀다 바꾸지 않고 벗어나면 배지·안내가 그대로다(저장하지 않음). 값을 바꾸고 칸을 벗어나면 저장되고 절약 시간이 바뀐다. 300 으로 되돌리면 다시 「기본값」 배지. 0·빈칸·소수를 넣으면 저장하지 않고 칸 옆에 안내가 뜬다. 「기본값으로」.
 9. 비용 표: 단가 없는 제공자는 「단가 없음」 배지. `stats.prices` 를 YAML 로 가져온 뒤 비용이 보인다.
 10. 받아쓰기를 한 번 하면(소리 필요 — 아래 묶음) 통계가 다시 읽힌다.
 
@@ -123,5 +176,5 @@ STT·사전·LLM 정리 경로와 그 설정(내장 기본값·기본 YAML)을 �
 
 ## 지침 보고
 
-1. **무엇**: zsh 에서는 따옴표 없는 변수도 단어로 나뉘지 않는다. 인자 묶음을 `C="-p crate --lib x"; cargo test $C` 처럼 넘기면 한 인자로 가서 `cargo` 가 명령줄 오류로 끝나고, 출력을 `grep "test result"` 로 거르는 스크립트는 「실패 없음」처럼 보인다(구분력 실증 첫 시도가 이렇게 빈 결과를 냈다). **어디**: `docs/guideline/base/` 의 「수를 셀 때는 두 번 세고 표본을 열어 본다」 절(사본이라 `guideline propose` 로). **넣을 문장**: 「zsh 는 따옴표 없는 `$VAR` 도 나누지 않는다. 여러 인자를 변수로 넘기지 말고 그대로 적거나 배열(`args=(-p x); cmd "${args[@]}"`)을 쓴다. 거른 출력이 비었으면 명령 자체가 돌았는지(종료 코드·요약 줄)부터 본다.」
+1. **무엇**: zsh 에서는 따옴표 없는 변수도 단어로 나뉘지 않는다. 인자 묶음을 `C="-p crate --lib x"; cargo test $C` 처럼 넘기면 한 인자로 가서 `cargo` 가 명령줄 오류로 끝나고, 출력을 `grep "test result"` 로 거르는 스크립트는 「실패 없음」처럼 보인다(구분력 실증 첫 시도가 이렇게 빈 결과를 냈다. 리뷰 반영 회차의 다른 워커도 같은 자리에서 다시 넘어졌다 — `CT="cargo test …"; $M … $CT` 가 종료 코드 127 로 끝났다). **어디**: `docs/guideline/base/` 의 「수를 셀 때는 두 번 세고 표본을 열어 본다」 절(사본이라 `guideline propose` 로). **넣을 문장**: 「zsh 는 따옴표 없는 `$VAR` 도 나누지 않는다. 여러 인자를 변수로 넘기지 말고 그대로 적거나 배열(`args=(-p x); cmd "${args[@]}"`)을 쓴다. 거른 출력이 비었으면 명령 자체가 돌았는지(종료 코드·요약 줄)부터 본다.」
 2. **무엇**: macOS 기본 파일 시스템은 대소문자를 가리지 않아 `Foo.tsx` 와 `foo.ts` 를 한 폴더에 두면 `tsc` 가 TS1149 로 실패한다. **어디**: 이 저장소의 `.ruler` UI 관례 자리(있으면 `docs/guides/design/workspace.md` 「데스크톱 UI」). **넣을 문장**: 「`ui/src` 의 한 폴더에 대소문자만 다른 파일 이름을 두지 않는다(화면 컴포넌트 `Foo.tsx` 의 순수 함수는 `fooLogic.ts` 처럼).」

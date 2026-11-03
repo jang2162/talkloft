@@ -126,6 +126,22 @@ export function rangeOf(choice: RangeChoice, from: string, to: string): StatsRan
   }
 }
 
+/** 요약 카드 아래에 적는 비교 구간(core `Range::previous` 와 같은 뜻). 전체는 비교하지 않는다. */
+export function previousLabel(choice: RangeChoice): string | null {
+  switch (choice) {
+    case "today":
+      return "지난 기간은 어제 0시부터 어제의 지금 시각까지예요.";
+    case "7d":
+      return "지난 기간은 그 앞 7일, 7일 전의 지금 시각까지예요.";
+    case "30d":
+      return "지난 기간은 그 앞 30일, 30일 전의 지금 시각까지예요.";
+    case "custom":
+      return "지난 기간은 바로 앞의 같은 일수예요.";
+    case "all":
+      return null;
+  }
+}
+
 /** `1시간 5분`, `3분 20초`, `12초`. 음수면 앞에 `-`. */
 export function durationText(ms: number): string {
   const sign = ms < 0 ? "-" : "";
@@ -152,8 +168,16 @@ export function moneyText(money: Money[]): string {
   return money.map((m) => `${m.amount.toFixed(m.amount < 1 ? 4 : 2)} ${m.currency ?? ""}`.trim()).join(" + ");
 }
 
-/** 지난 기간 대비 증감 문구. 지난 기간이 없으면(전체) `null`, 지난 기간이 0 이면 퍼센트 없이 수만. */
-export function deltaText(current: number, previous: number | null | undefined, format: (n: number) => string = String): {
+/**
+ * 지난 기간 대비 증감 문구. 지난 기간이 없으면(전체) `null`, 지난 기간이 0 이면 퍼센트 없이 수만.
+ * 지난 기간은 한 기간 앞의 같은 시점까지다(core `Range::previous`). `better` 는 어느 쪽이 좋은 변화인지(비용은 `"down"`).
+ */
+export function deltaText(
+  current: number,
+  previous: number | null | undefined,
+  format: (n: number) => string = String,
+  better: "up" | "down" = "up",
+): {
   text: string;
   tone: Tone;
 } | null {
@@ -163,7 +187,8 @@ export function deltaText(current: number, previous: number | null | undefined, 
   const sign = diff > 0 ? "+" : "-";
   const amount = format(Math.abs(diff));
   const pct = previous !== 0 ? ` (${sign}${Math.round((Math.abs(diff) / Math.abs(previous)) * 100)}%)` : "";
-  return { text: `지난 기간보다 ${sign}${amount}${pct}`, tone: diff > 0 ? "ok" : "warn" };
+  const good = better === "up" ? diff > 0 : diff < 0;
+  return { text: `지난 기간보다 ${sign}${amount}${pct}`, tone: good ? "ok" : "warn" };
 }
 
 /** 같은 통화끼리 더한 지난 기간 비용(통화가 하나일 때만 비교한다). */
@@ -192,22 +217,43 @@ export function stackedBars(days: Day[], width: number, height: number): Bar[] {
   });
 }
 
-/** 선 하나의 점(`null` 은 끊는다). `max` 가 세로 끝값. */
-export function linePath(values: (number | null)[], width: number, height: number, max: number): string {
+export type LinePoint = { index: number; x: number; y: number; value: number };
+
+/**
+ * 선의 점마다 표식(원)을 그릴 자리. 점 하나뿐인 선이나 앞뒤가 빈 외딴 점은 `linePath` 가 이동(`M`)만 남겨 SVG 에
+ * 보이지 않으므로, 값이 있는 칸마다 표식을 그린다(값은 표식의 `<title>`).
+ */
+export function linePoints(values: (number | null)[], width: number, height: number, max: number): LinePoint[] {
   const step = values.length > 1 ? width / (values.length - 1) : 0;
-  let path = "";
-  let open = false;
-  values.forEach((v, i) => {
-    if (v == null) {
-      open = false;
-      return;
-    }
+  return values.flatMap((v, i) => {
+    if (v == null) return [];
     const x = values.length > 1 ? i * step : width / 2;
     const y = height - (Math.min(v, max) / (max || 1)) * height;
-    path += `${open ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)} `;
-    open = true;
+    return [{ index: i, x, y, value: v }];
   });
-  return path.trim();
+}
+
+/** 선 하나의 경로(`null` 은 끊는다). `max` 가 세로 끝값. 외딴 점은 이동만 남아 보이지 않는다 — 표식은 `linePoints`. */
+export function linePath(values: (number | null)[], width: number, height: number, max: number): string {
+  return linePoints(values, width, height, max)
+    .map((p, i, all) => `${i > 0 && all[i - 1].index === p.index - 1 ? "L" : "M"}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+    .join(" ");
+}
+
+/** 선 차트의 값을 글로(스크린 리더용 `<desc>`): 날짜마다 계열 값. 값이 없는 날은 뺀다. */
+export function lineDescription(
+  dates: string[],
+  series: { label: string; values: (number | null)[] }[],
+  format: (v: number) => string,
+): string {
+  const lines = dates.flatMap((date, i) => {
+    const parts = series.flatMap((s) => {
+      const v = s.values[i];
+      return v == null ? [] : [`${s.label} ${format(v)}`];
+    });
+    return parts.length === 0 ? [] : [`${date}: ${parts.join(", ")}`];
+  });
+  return lines.length === 0 ? "값이 없어요" : lines.join("; ");
 }
 
 /** 요일(1=월 … 7=일) × 시간(0–23) 7×24 칸의 횟수. */
@@ -264,6 +310,33 @@ function shellQuote(text: string): string {
   return /^[A-Za-z0-9_.-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
 }
 
+/** 「내 타이핑 속도」 칸에서 Enter·포커스 이동 때 할 일. */
+export type TypingSubmit = { kind: "skip" } | { kind: "save"; cpm: number } | { kind: "invalid"; message: string };
+
+export const TYPING_INVALID = "타이핑 속도는 1 이상의 정수로 적어요(분당 글자 수).";
+
+/**
+ * 칸을 손대지 않았거나(`draft == null`) 지금 값과 같으면 저장하지 않는다 — 기본값을 사용자 값으로 굳히지 않는다(규칙 6,
+ * config.md 「기본 설정」). 1 이상의 정수가 아니면 보내지 않고 칸 옆에 알린다(config.md 「설정 화면: 통계의 타이핑 속도」).
+ */
+export function typingSubmit(draft: string | null, current: number): TypingSubmit {
+  if (draft == null) return { kind: "skip" };
+  const text = draft.trim();
+  const cpm = Number(text);
+  if (text === "" || !Number.isInteger(cpm) || cpm < 1) return { kind: "invalid", message: TYPING_INVALID };
+  if (cpm === current) return { kind: "skip" };
+  return { kind: "save", cpm };
+}
+
+/** 범위를 빠르게 바꿀 때 늦게 온 옛 응답이 새 결과를 덮지 않게: 요청마다 번호를 받고, 가장 최근 번호만 반영한다. */
+export function latestOnly() {
+  let latest = 0;
+  return {
+    next: () => ++latest,
+    isLatest: (ticket: number) => ticket === latest,
+  };
+}
+
 /** 타이핑 속도를 아직 정하지 않았다(기본값). */
 export function typingHint(origin: "default" | "stored"): boolean {
   return origin === "default";
@@ -273,17 +346,23 @@ export function typingHint(origin: "default" | "stored"): boolean {
 
 /** 빈 칸(`null`)을 경로에 적는 표시. */
 const NONE = "-";
+/** 빈 문자열을 경로에 적는 표시(빈 경로 칸은 `parseRoute` 가 버린다). */
+const EMPTY = "_";
 
-/** 「앱·프로필별」 표 한 줄 → 그 앱·프로필의 기록. */
+/**
+ * 「앱·프로필별」 표 한 줄 → 그 앱·프로필의 기록. 값 안의 `-`·`_` 는 이스케이프해 두 표시와 겹치지 않게 한다
+ * (`encodeURIComponent` 는 둘을 그대로 둔다).
+ */
 export function historyFilterRoute(app: string | null, profile: string | null): string {
-  const seg = (v: string | null) => (v == null ? NONE : encodeURIComponent(v));
+  const seg = (v: string | null) =>
+    v == null ? NONE : v === "" ? EMPTY : encodeURIComponent(v).replace(/-/g, "%2D").replace(/_/g, "%5F");
   return `${ROUTES.history}/filter/${seg(app)}/${seg(profile)}`;
 }
 
 /** `historyFilterRoute` 의 꼬리(`filter/<app>/<profile>`)를 푼다. 아니면 `null`. */
 export function parseHistoryFilter(rest: string[]): { app: string | null; profile: string | null } | null {
   if (rest[0] !== "filter" || rest.length < 3) return null;
-  const val = (v: string) => (v === NONE ? null : decodeURIComponent(v));
+  const val = (v: string) => (v === NONE ? null : v === EMPTY ? "" : decodeURIComponent(v));
   try {
     return { app: val(rest[1]), profile: val(rest[2]) };
   } catch {

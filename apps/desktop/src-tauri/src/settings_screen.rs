@@ -652,7 +652,12 @@ pub fn change_for(
             if *cpm == 0 {
                 return refuse(TYPING_CPM_KEY, "타이핑 속도는 1 이상이어야 한다".into());
             }
-            set(TYPING_CPM_KEY, json!(cpm))
+            // 내장 기본값과 같은 값은 사용자 값으로 굳히지 않고 키를 지운다(config.md 「기본 설정」).
+            if *cpm == talkloft_config::config_file::StatsConfig::default().typing_cpm {
+                remove(TYPING_CPM_KEY)
+            } else {
+                set(TYPING_CPM_KEY, json!(cpm))
+            }
         }
     })
 }

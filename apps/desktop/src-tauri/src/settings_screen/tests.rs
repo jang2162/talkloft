@@ -1292,4 +1292,15 @@ fn typing_speed_is_one_key_and_resets_to_the_default() {
     ));
     assert_eq!(stored(&runtime), before, "기본값으로: 키를 지운다");
     assert_eq!(view.typing_cpm.origin, Origin::Default);
+
+    // 내장 기본값과 같은 값으로 바꾸면 굳히지 않고 키를 지운다.
+    saved(edit(&runtime, ScreenEdit::SetTypingCpm { cpm: 420 }));
+    let (view, _) = saved(edit(&runtime, ScreenEdit::SetTypingCpm { cpm: 300 }));
+    assert_eq!(
+        stored(&runtime),
+        before,
+        "기본값과 같은 값은 저장하지 않는다"
+    );
+    assert_eq!(view.typing_cpm.origin, Origin::Default);
+    assert_eq!(view.typing_cpm.value, 300);
 }

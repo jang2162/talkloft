@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, events, ROUTES, type StatsRange } from "../bindings";
 import { commandErrorText } from "../format";
 import { hrefOf } from "./logic";
@@ -9,10 +9,14 @@ import {
   heatGrid,
   historyFilterRoute,
   keyText,
+  latestOnly,
+  lineDescription,
   linePath,
+  linePoints,
   moneyText,
   msText,
   percentText,
+  previousLabel,
   profileColor,
   RANGE_CHOICES,
   type RangeChoice,
@@ -23,6 +27,7 @@ import {
   toneCommand,
   toneHints,
   typingHint,
+  typingSubmit,
   WEEKDAYS,
 } from "./statsLogic";
 import { Badge, Empty, ErrorState, Header, Loading } from "./shared";
@@ -49,11 +54,15 @@ export function Stats() {
   const range = rangeOf(choice, from, to);
   // 범위는 매번 새 객체라 값으로 비교한다.
   const rangeKey = range ? JSON.stringify(range) : null;
+  const requests = useRef(latestOnly());
 
   const read = useCallback(() => {
     if (!rangeKey) return;
+    const ticket = requests.current.next();
     setLoad({ state: "loading" });
     void commands.statsReport(JSON.parse(rangeKey) as StatsRange, profile || null, app || null).then((r) => {
+      // 범위를 빠르게 바꾸면 옛 응답이 늦게 올 수 있다. 가장 최근 요청의 응답만 반영한다.
+      if (!requests.current.isLatest(ticket)) return;
       if (r.status === "error") {
         setLoad({ state: "error", message: commandErrorText(r.error) });
         return;
@@ -127,7 +136,7 @@ export function Stats() {
       {!range && <p className="callout tone-info">시작일과 끝일을 고르세요(끝일은 시작일과 같거나 뒤).</p>}
       {range && load.state === "loading" && <Loading label="통계를 계산하는 중이에요" />}
       {range && load.state === "error" && <ErrorState message={load.message} onRetry={read} />}
-      {range && load.state === "ready" && <Report report={load.report} />}
+      {range && load.state === "ready" && <Report report={load.report} choice={choice} />}
     </section>
   );
 }
@@ -137,13 +146,22 @@ function TypingSpeed() {
   const { load, save } = useScreen();
   const results = useFieldResults();
   const [draft, setDraft] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState<string | null>(null);
   if (load.state !== "ready") return null;
   const setting = load.data.typing_cpm;
   const value = draft ?? String(setting.value);
   const submit = () => {
-    const cpm = Number(value);
-    if (!Number.isInteger(cpm) || cpm < 1) return;
-    void save({ kind: "set_typing_cpm", cpm }).then((r) => {
+    const next = typingSubmit(draft, setting.value);
+    if (next.kind === "invalid") {
+      setInvalid(next.message);
+      return;
+    }
+    setInvalid(null);
+    if (next.kind === "skip") {
+      setDraft(null);
+      return;
+    }
+    void save({ kind: "set_typing_cpm", cpm: next.cpm }).then((r) => {
       results.set("typing_cpm", r);
       setDraft(null);
     });
@@ -178,21 +196,29 @@ function TypingSpeed() {
             <button
               type="button"
               className="secondary"
-              onClick={() =>
-                void save({ kind: "reset", field: "typing_cpm" }).then((r) => results.set("typing_cpm", r))
-              }
+              onClick={() => {
+                setInvalid(null);
+                setDraft(null);
+                void save({ kind: "reset", field: "typing_cpm" }).then((r) => results.set("typing_cpm", r));
+              }}
             >
               기본값으로
             </button>
           )}
-          <SaveNote result={results.of("typing_cpm")} />
+          {invalid ? (
+            <div className="save-note tone-text tone-error" role="alert">
+              <span>{invalid}</span>
+            </div>
+          ) : (
+            <SaveNote result={results.of("typing_cpm")} />
+          )}
         </div>
       </div>
     </div>
   );
 }
 
-function Report({ report }: { report: StatsReport }) {
+function Report({ report, choice }: { report: StatsReport; choice: RangeChoice }) {
   const s = report.summary;
   const p = report.previous?.summary;
   if (report.stability.utterances === 0) {
@@ -216,10 +242,12 @@ function Report({ report }: { report: StatsReport }) {
           delta={(() => {
             const now = singleCurrency(s.cost);
             const before = p ? singleCurrency(p.cost) : null;
-            return now != null && before != null ? deltaText(now, before, (n) => n.toFixed(4)) : null;
+            // 비용은 줄어드는 쪽이 좋은 변화다.
+            return now != null && before != null ? deltaText(now, before, (n) => n.toFixed(4), "down") : null;
           })()}
         />
       </div>
+      {p && previousLabel(choice) && <p className="hint">{previousLabel(choice)}</p>}
       <p className="formula">
         절약한 시간 = {report.saved.formula}. 타이핑 {durationText(report.saved.typing_ms)} − (말한 시간{" "}
         {durationText(report.saved.spoken_ms)} + 처리 대기 {durationText(report.saved.wait_ms)} + 미리보기{" "}
@@ -239,6 +267,7 @@ function Report({ report }: { report: StatsReport }) {
         {msText(report.speed.llm_ms.p50)}.
       </p>
       <Lines
+        title="날짜별 지연 p50·p90"
         days={report.daily}
         series={[
           { label: "p50", values: report.daily.map((d) => d.latency_p50_ms), color: "var(--chart-1)" },
@@ -257,6 +286,7 @@ function Report({ report }: { report: StatsReport }) {
         {report.stability.insert_unconfirmed}건
       </p>
       <Lines
+        title="날짜별 수정·말투 변화·폴백 비율"
         days={report.daily}
         series={[
           { label: "수정", values: report.daily.map((d) => d.correction_rate), color: "var(--chart-1)" },
@@ -463,12 +493,14 @@ function Heatmap({ cells }: { cells: { weekday: number; hour: number; dictations
 }
 
 function Lines({
+  title,
   days,
   series,
   target,
   max,
   format,
 }: {
+  title: string;
   days: Day[];
   series: { label: string; values: (number | null)[]; color: string }[];
   target?: number;
@@ -480,7 +512,14 @@ function Lines({
   const targetY = target != null ? CHART_H - (target / (top || 1)) * CHART_H : null;
   return (
     <figure className="chart">
-      <svg viewBox={`0 0 ${CHART_W} ${CHART_H + 18}`} role="img" aria-label={series.map((s) => s.label).join(", ")}>
+      <svg viewBox={`0 0 ${CHART_W} ${CHART_H + 18}`} role="img" aria-label={title}>
+        <desc>
+          {lineDescription(
+            days.map((d) => d.date),
+            series,
+            format,
+          )}
+        </desc>
         {targetY != null && (
           <>
             <line x1={0} x2={CHART_W} y1={targetY} y2={targetY} className="target" />
@@ -490,7 +529,15 @@ function Lines({
           </>
         )}
         {series.map((s) => (
-          <path key={s.label} d={linePath(s.values, CHART_W, CHART_H, top)} stroke={s.color} fill="none" strokeWidth={2} />
+          <g key={s.label}>
+            <path d={linePath(s.values, CHART_W, CHART_H, top)} stroke={s.color} fill="none" strokeWidth={2} />
+            {/* 점마다 표식: 점 하나뿐인 선(「오늘」)이나 외딴 날도 보이게 한다. */}
+            {linePoints(s.values, CHART_W, CHART_H, top).map((pt) => (
+              <circle key={pt.index} cx={pt.x} cy={pt.y} r={3} fill={s.color}>
+                <title>{`${days[pt.index]?.date ?? ""} ${s.label}: ${format(pt.value)}`}</title>
+              </circle>
+            ))}
+          </g>
         ))}
         {days.length > 0 && (
           <>

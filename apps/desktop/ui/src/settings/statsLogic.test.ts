@@ -10,17 +10,23 @@ import {
   durationText,
   heatGrid,
   historyFilterRoute,
+  latestOnly,
+  lineDescription,
   linePath,
+  linePoints,
   moneyText,
   msText,
   parseHistoryFilter,
   percentText,
+  previousLabel,
   rangeOf,
   singleCurrency,
   stackedBars,
   toneCommand,
   toneHints,
+  TYPING_INVALID,
   typingHint,
+  typingSubmit,
 } from "./statsLogic.ts";
 
 const day = (date: string, chars: number, by: [string | null, number][] = []): Day => ({
@@ -66,6 +72,15 @@ test("change against the previous period", () => {
   assert.deepEqual(deltaText(5, 10, (n) => `${n}회`), { text: "지난 기간보다 -5회 (-50%)", tone: "warn" });
   assert.deepEqual(deltaText(3, 0), { text: "지난 기간보다 +3", tone: "ok" }, "지난 기간이 0 이면 퍼센트 없이");
   assert.deepEqual(deltaText(7, 7), { text: "지난 기간과 같아요", tone: "info" });
+  assert.equal(deltaText(2, 1, String, "down")?.tone, "warn", "비용은 늘면 경고 색");
+  assert.equal(deltaText(1, 2, String, "down")?.tone, "ok", "비용은 줄면 좋은 색");
+});
+
+test("the previous period is named under the summary", () => {
+  assert.match(previousLabel("today") ?? "", /어제 0시부터 어제의 지금 시각까지/);
+  assert.match(previousLabel("7d") ?? "", /7일 전의 지금 시각까지/);
+  assert.match(previousLabel("custom") ?? "", /바로 앞의 같은 일수/);
+  assert.equal(previousLabel("all"), null, "전체는 비교하지 않는다");
 });
 
 test("stacked bars scale to the busiest day and stack profiles bottom up", () => {
@@ -83,6 +98,34 @@ test("lines break at missing days and clamp to the top", () => {
   assert.equal(linePath([0, 50, 100], 100, 100, 100), "M0.0,100.0 L50.0,50.0 L100.0,0.0");
   assert.equal(linePath([10, null, 10], 100, 100, 10), "M0.0,0.0 M100.0,0.0");
   assert.equal(linePath([500], 100, 100, 100), "M50.0,0.0");
+});
+
+test("every value gets a visible mark, so a lone point still shows", () => {
+  // 점 하나(「오늘」)와 앞뒤가 빈 외딴 점은 경로가 이동(M)만이라 보이지 않는다 — 표식이 있어야 한다.
+  assert.deepEqual(linePoints([500], 100, 100, 100), [{ index: 0, x: 50, y: 0, value: 500 }]);
+  assert.deepEqual(
+    linePoints([10, null, 5], 100, 100, 10).map((p) => [p.index, p.x, p.y]),
+    [
+      [0, 0, 0],
+      [2, 100, 50],
+    ],
+  );
+  assert.deepEqual(linePoints([null, null], 100, 100, 10), []);
+});
+
+test("line charts describe their values in text", () => {
+  assert.equal(
+    lineDescription(
+      ["2026-11-01", "2026-11-02"],
+      [
+        { label: "p50", values: [1200, null] },
+        { label: "p90", values: [2000, 900] },
+      ],
+      (v) => `${v}ms`,
+    ),
+    "2026-11-01: p50 1200ms, p90 2000ms; 2026-11-02: p90 900ms",
+  );
+  assert.equal(lineDescription(["2026-11-01"], [{ label: "p50", values: [null] }], String), "값이 없어요");
 });
 
 test("heatmap grid is weekday by hour", () => {
@@ -118,6 +161,25 @@ test("typing speed hint shows until the user sets it", () => {
   assert.equal(typingHint("stored"), false);
 });
 
+test("typing speed saves only what the user changed", () => {
+  // 손대지 않고 포커스를 옮기면 기본값을 굳히지 않는다(규칙 6).
+  assert.deepEqual(typingSubmit(null, 300), { kind: "skip" });
+  assert.deepEqual(typingSubmit("300", 300), { kind: "skip" }, "지금 값과 같으면 쓰지 않는다");
+  assert.deepEqual(typingSubmit(" 420 ", 300), { kind: "save", cpm: 420 });
+  assert.deepEqual(typingSubmit("300", 420), { kind: "save", cpm: 300 }, "저장된 값에서 기본값으로 바꾸는 것은 보낸다");
+  for (const bad of ["0", "", "-5", "12.5", "abc"]) {
+    assert.deepEqual(typingSubmit(bad, 300), { kind: "invalid", message: TYPING_INVALID }, bad);
+  }
+});
+
+test("only the latest stats request is applied", () => {
+  const requests = latestOnly();
+  const first = requests.next();
+  const second = requests.next();
+  assert.equal(requests.isLatest(first), false, "늦게 온 옛 응답은 버린다");
+  assert.equal(requests.isLatest(second), true);
+});
+
 test("table rows lead to the history of that app and profile", () => {
   const route = historyFilterRoute("com.tinyspeck.slackmacgap", "내 채팅/업무");
   assert.ok(route.startsWith(`${ROUTES.history}/filter/`));
@@ -132,6 +194,17 @@ test("table rows lead to the history of that app and profile", () => {
   assert.deepEqual(parseRoute(hrefOf(ROUTES.history)), { section: "history" });
   assert.deepEqual(parseRoute(hrefOf(ROUTES.stats)), { section: "stats" });
   assert.equal(parseHistoryFilter(["filter", "%E0%A4%A"]), null);
+  // 빈 문자열과 글자 그대로의 `-`·`_` 도 빈 칸(null)과 갈린다.
+  for (const [app, profile] of [
+    ["", "chat"],
+    ["-", "_"],
+    ["com.foo-bar_baz", null],
+  ] as [string, string | null][]) {
+    assert.deepEqual(parseRoute(hrefOf(historyFilterRoute(app, profile))), {
+      section: "history",
+      filter: { app, profile },
+    });
+  }
 });
 
 test("a bad custom period has its own message", () => {

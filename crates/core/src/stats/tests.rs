@@ -64,11 +64,13 @@ fn settings() -> StatsSettings {
 }
 
 fn request(since: Option<i64>, until: i64) -> StatsRequest {
+    let period = Period {
+        since: since.map(UnixMillis),
+        until: UnixMillis(until),
+    };
     StatsRequest {
-        period: Period {
-            since: since.map(UnixMillis),
-            until: UnixMillis(until),
-        },
+        period,
+        previous: period.previous(),
         profile: None,
         app: None,
         group_by: None,
@@ -87,6 +89,12 @@ fn percentile_is_nearest_rank() {
     assert_eq!(percentile(&[10, 20, 30, 40], 0.5), Some(20));
     assert_eq!(percentile(&[10, 20, 30, 40], 0.9), Some(40));
     assert_eq!(percentile(&[7], 0.9), Some(7));
+    // n=7, q=0.9: 최근접 순위는 ⌈6.3⌉ = 7번째다(반올림이면 6번째로 갈린다).
+    assert_eq!(
+        percentile(&[10, 20, 30, 40, 50, 60, 70], 0.9),
+        Some(70),
+        "최근접 순위는 올림이다"
+    );
     assert_eq!(percentile(&[], 0.5), None);
 }
 
@@ -234,6 +242,93 @@ fn period_syntax_uses_local_midnight() {
     .unwrap();
     assert_eq!(custom.until.0 - custom.since.unwrap().0, 2 * DAY);
     assert_eq!(Range::All.resolve(now, &tz).unwrap().since, None);
+}
+
+#[test]
+fn screen_previous_is_the_same_moment_one_period_back() {
+    let tz = seoul();
+    let now = UnixMillis(MON_UTC + HOUR); // 서울 월요일 10시
+    let midnight = MON_UTC - 9 * HOUR; // 서울 월요일 0시
+    let prev = |range: Range| range.previous(now, &tz).unwrap().unwrap();
+
+    // 오늘 0시~10시 → 어제 0시~어제 10시(어제 14시~24시가 아니다).
+    assert_eq!(
+        prev(Range::Today),
+        Period {
+            since: Some(UnixMillis(midnight - DAY)),
+            until: UnixMillis(now.0 - DAY),
+        }
+    );
+    // 7일(6일 전 0시~지금) → 7일 앞으로 민 같은 구간.
+    assert_eq!(
+        prev(Range::Days(7)),
+        Period {
+            since: Some(UnixMillis(midnight - 6 * DAY - 7 * DAY)),
+            until: UnixMillis(now.0 - 7 * DAY),
+        }
+    );
+    // 직접 지정 이틀 → 바로 앞 이틀.
+    let custom = Range::Custom {
+        from: date(2026, 11, 1),
+        to: date(2026, 11, 2),
+    };
+    assert_eq!(
+        prev(custom),
+        Period {
+            since: Some(UnixMillis(midnight - 3 * DAY)),
+            until: UnixMillis(midnight - DAY),
+        }
+    );
+    assert_eq!(Range::All.previous(now, &tz).unwrap(), None);
+
+    // 보고서에서: 어제 9시 발화는 지난 기간에 들고 어제 11시 발화는 들지 않는다.
+    let rows = [typed(now.0 - DAY - HOUR, 7), typed(now.0 - DAY + HOUR, 100)];
+    let period = Range::Today.resolve(now, &tz).unwrap();
+    let report = report_with(
+        |q: &StatsQuery| -> Result<Vec<StatsRow>, ()> {
+            let since = q.since.map_or(i64::MIN, |t| t.0);
+            let until = q.until.map_or(i64::MAX, |t| t.0);
+            Ok(rows
+                .iter()
+                .filter(|r| r.created_at.0 >= since && r.created_at.0 < until)
+                .cloned()
+                .collect())
+        },
+        &StatsRequest {
+            period,
+            previous: Range::Today.previous(now, &tz).unwrap(),
+            profile: None,
+            app: None,
+            group_by: None,
+        },
+        &settings(),
+        &tz,
+    )
+    .unwrap();
+    assert_eq!(report.previous.unwrap().summary.chars, 7);
+}
+
+#[test]
+fn screen_previous_keeps_the_wall_clock_across_daylight_saving() {
+    // 미국 동부: 2026-11-01 02:00 에 서머타임이 끝난다(그날은 25시간).
+    let tz = TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").unwrap();
+    let oct31 = start_of(date(2026, 10, 31), &tz).unwrap();
+    let nov1 = start_of(date(2026, 11, 1), &tz).unwrap();
+    // 11-01 10:00(EST) 의 「어제 같은 시각」은 10-31 10:00(EDT) 로, 24시간이 아니라 25시간 앞이다.
+    let now = UnixMillis(nov1.0 + 11 * HOUR);
+    let today = Range::Today.previous(now, &tz).unwrap().unwrap();
+    assert_eq!(today.since, Some(oct31));
+    assert_eq!(today.until, UnixMillis(oct31.0 + 10 * HOUR));
+    // 직접 지정 11-01 하루(25시간) → 10-31 하루(24시간), 같은 시간 길이가 아니다.
+    let custom = Range::Custom {
+        from: date(2026, 11, 1),
+        to: date(2026, 11, 1),
+    }
+    .previous(now, &tz)
+    .unwrap()
+    .unwrap();
+    assert_eq!(custom.since, Some(oct31));
+    assert_eq!(custom.until, nov1);
 }
 
 #[test]
@@ -524,3 +619,220 @@ fn json_has_no_text_and_names_the_sections() {
     }
     assert_eq!(value["saved"]["formula"], SAVED_FORMULA);
 }
+
+/// JSON 의 키 경로(배열은 `[]`, 원소들의 키를 합친다).
+fn key_paths(value: &Value, prefix: &str, out: &mut std::collections::BTreeSet<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map {
+                let path = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                out.insert(path.clone());
+                key_paths(child, &path, out);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                key_paths(item, &format!("{prefix}[]"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn json_keys_match_the_screen_types() {
+    // 앱 화면은 이 JSON 을 손으로 맞춘 타입(`apps/desktop/ui/src/settings/statsLogic.ts` 의 `StatsReport`)으로 읽는다.
+    // 이 시험이 실패하면 그 타입도 함께 고친다.
+    let mut prices = BTreeMap::new();
+    prices.insert(
+        "openai".to_owned(),
+        Price {
+            input_per_mtok: 1.0,
+            output_per_mtok: 2.0,
+            currency: Some("USD".into()),
+        },
+    );
+    let mut hit = priced_row(MON_UTC, "openai", 10, 5);
+    hit.dictionary_hits_json = Some(SensitiveText::new(r#"[{"match":"깃허브","to":"GitHub"}]"#));
+    hit.llm_skipped_reason = None;
+    let mut fell = typed(MON_UTC + 1, 1);
+    fell.llm_skipped_reason = Some("fallback_timeout".into());
+    let s = StatsSettings {
+        typing_cpm: 300,
+        prices,
+        replacements: vec!["깃허브".into(), "도커".into()],
+    };
+    let report = compute(
+        &[hit, fell],
+        Some((
+            Period {
+                since: Some(UnixMillis(MON_UTC - DAY)),
+                until: UnixMillis(MON_UTC),
+            },
+            &[],
+        )),
+        &request(Some(MON_UTC), MON_UTC + DAY),
+        &s,
+        &seoul(),
+    );
+    let mut paths = std::collections::BTreeSet::new();
+    key_paths(&report.to_json(), "", &mut paths);
+    let expected: std::collections::BTreeSet<String> =
+        EXPECTED_KEYS.iter().map(|k| (*k).to_owned()).collect();
+    let missing: Vec<_> = expected.difference(&paths).collect();
+    let extra: Vec<_> = paths.difference(&expected).collect();
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "보고서 JSON 키가 바뀌었다 — statsLogic.ts 의 타입도 고친다. 빠짐 {missing:?}, 더해짐 {extra:?}"
+    );
+}
+
+const EXPECTED_KEYS: &[&str] = &[
+    "by_app_profile",
+    "by_app_profile[].app_id",
+    "by_app_profile[].chars",
+    "by_app_profile[].corrected",
+    "by_app_profile[].correction_rate",
+    "by_app_profile[].dictations",
+    "by_app_profile[].latency_avg_ms",
+    "by_app_profile[].profile_id",
+    "cost",
+    "cost.providers",
+    "cost.providers[].cost",
+    "cost.providers[].currency",
+    "cost.providers[].input_tokens",
+    "cost.providers[].missing_tokens",
+    "cost.providers[].model",
+    "cost.providers[].output_tokens",
+    "cost.providers[].price",
+    "cost.providers[].price.currency",
+    "cost.providers[].price.input_per_mtok",
+    "cost.providers[].price.output_per_mtok",
+    "cost.providers[].provider",
+    "cost.providers[].utterances",
+    "cost.total",
+    "cost.total[].amount",
+    "cost.total[].currency",
+    "daily",
+    "daily[].by_profile",
+    "daily[].by_profile[].chars",
+    "daily[].by_profile[].profile_id",
+    "daily[].chars",
+    "daily[].correction_rate",
+    "daily[].date",
+    "daily[].dictations",
+    "daily[].fallback_rate",
+    "daily[].latency_p50_ms",
+    "daily[].latency_p90_ms",
+    "daily[].tone_change_rate",
+    "dictionary",
+    "dictionary.rules",
+    "dictionary.top",
+    "dictionary.top[].hits",
+    "dictionary.top[].match",
+    "dictionary.unused",
+    "filters",
+    "filters.app",
+    "filters.profile",
+    "pattern",
+    "pattern.apps",
+    "pattern.apps[].chars",
+    "pattern.apps[].dictations",
+    "pattern.apps[].key",
+    "pattern.apps[].share",
+    "pattern.heatmap",
+    "pattern.heatmap[].dictations",
+    "pattern.heatmap[].hour",
+    "pattern.heatmap[].weekday",
+    "pattern.profiles",
+    "pattern.profiles[].chars",
+    "pattern.profiles[].dictations",
+    "pattern.profiles[].key",
+    "pattern.profiles[].share",
+    "period",
+    "period.since",
+    "period.since_ms",
+    "period.timezone",
+    "period.until",
+    "period.until_ms",
+    "previous",
+    "previous.since_ms",
+    "previous.summary",
+    "previous.summary.chars",
+    "previous.summary.cost",
+    "previous.summary.dictations",
+    "previous.summary.saved_ms",
+    "previous.summary.spoken_ms",
+    "previous.summary.words",
+    "previous.until_ms",
+    "quality",
+    "quality.corrected",
+    "quality.correction_rate",
+    "quality.dictations",
+    "quality.guard_checked",
+    "quality.guard_fail_rate",
+    "quality.guard_failed",
+    "quality.preview",
+    "quality.preview_edit_rate",
+    "quality.preview_edited",
+    "quality.profiles",
+    "quality.profiles[].dictations",
+    "quality.profiles[].profile_id",
+    "quality.profiles[].tone_change_rate",
+    "quality.profiles[].tone_changed",
+    "quality.profiles[].tone_checked",
+    "quality.tone_change_rate",
+    "quality.tone_changed",
+    "quality.tone_checked",
+    "saved",
+    "saved.formula",
+    "saved.preview_ms",
+    "saved.saved_ms",
+    "saved.spoken_ms",
+    "saved.typing_cpm",
+    "saved.typing_ms",
+    "saved.wait_ms",
+    "settings",
+    "settings.priced_providers",
+    "settings.typing_cpm",
+    "speed",
+    "speed.latency_ms",
+    "speed.latency_ms.n",
+    "speed.latency_ms.p50",
+    "speed.latency_ms.p90",
+    "speed.llm_ms",
+    "speed.llm_ms.n",
+    "speed.llm_ms.p50",
+    "speed.llm_ms.p90",
+    "speed.stt_tail_ms",
+    "speed.stt_tail_ms.n",
+    "speed.stt_tail_ms.p50",
+    "speed.stt_tail_ms.p90",
+    "speed.target_ms",
+    "stability",
+    "stability.fallback",
+    "stability.fallback_rate",
+    "stability.insert_unconfirmed",
+    "stability.llm_called",
+    "stability.provider_failures",
+    "stability.reasons",
+    "stability.reasons[].count",
+    "stability.reasons[].key",
+    "stability.statuses",
+    "stability.statuses[].count",
+    "stability.statuses[].key",
+    "stability.utterances",
+    "summary",
+    "summary.chars",
+    "summary.cost",
+    "summary.cost[].amount",
+    "summary.cost[].currency",
+    "summary.dictations",
+    "summary.saved_ms",
+    "summary.spoken_ms",
+    "summary.words",
+];

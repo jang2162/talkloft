@@ -73,6 +73,9 @@ impl GroupBy {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatsRequest {
     pub period: Period,
+    /// 「지난 기간 대비」를 셀 앞 구간. 없으면 증감을 내지 않는다. 화면 범위는 [`Range::previous`], CLI·MCP 의 기간
+    /// 문법은 [`Period::previous`](같은 길이)로 정한다.
+    pub previous: Option<Period>,
     pub profile: Option<String>,
     pub app: Option<String>,
     pub group_by: Option<GroupBy>,
@@ -125,7 +128,7 @@ pub fn report_with<E>(
         app: request.app.clone(),
     };
     let rows = load(&query(request.period))?;
-    let previous = match request.period.previous() {
+    let previous = match request.previous {
         Some(period) => Some((period, load(&query(period))?)),
         None => None,
     };

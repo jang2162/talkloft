@@ -102,6 +102,8 @@ pub(crate) fn stats_report(
     let settings = crate::playground::read_settings(&data_dir)?;
     let request = StatsRequest {
         period,
+        // 지속 시간·날짜 문법의 앞 구간은 같은 길이다(화면 범위만 달력으로 민다, stats-dashboard.md 「기간과 시간대」).
+        previous: period.previous(),
         profile: options.profile.map(str::to_owned),
         app: options.app.map(str::to_owned),
         group_by,

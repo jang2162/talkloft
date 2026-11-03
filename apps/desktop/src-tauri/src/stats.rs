@@ -2,7 +2,7 @@
 //! --json`·MCP `get_stats` 와 같은 값이다.
 //!
 //! 화면은 범위 종류(오늘·7일·30일·전체·직접 지정)만 보내고, 경계는 여기서 이 기기의 시간대로 정한다. 결과는 JSON 문자열로
-//! 돌려준다(화면이 `stats.ts` 의 타입으로 읽는다). 결과에는 받아쓴 텍스트가 없다(수·앱 ID·프로필 ID·제공자·치환 규칙).
+//! 돌려준다(화면이 `statsLogic.ts` 의 타입으로 읽는다). 결과에는 받아쓴 텍스트가 없다(수·앱 ID·프로필 ID·제공자·치환 규칙).
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -67,12 +67,12 @@ pub fn report_json(
     tz: &TimeZone,
     now: UnixMillis,
 ) -> Result<String, StatsError> {
-    let period = range
-        .to_core()?
-        .resolve(now, tz)
-        .map_err(StatsError::BadPeriod)?;
+    let range = range.to_core()?;
+    let period = range.resolve(now, tz).map_err(StatsError::BadPeriod)?;
+    let previous = range.previous(now, tz).map_err(StatsError::BadPeriod)?;
     let request = StatsRequest {
         period,
+        previous,
         profile: profile.filter(|p| !p.is_empty()),
         app: app.filter(|a| !a.is_empty()),
         group_by: None,
@@ -152,6 +152,27 @@ mod tests {
             ),
             Err(StatsError::BadPeriod(_))
         ));
+    }
+
+    #[test]
+    fn previous_of_today_is_yesterday_up_to_the_same_moment() {
+        const HOUR: i64 = 3_600_000;
+        // 2026-11-02 10:00 UTC. 화면의 「오늘」은 0시~10시, 지난 기간은 어제 0시~어제 10시다.
+        let midnight = 1_793_577_600_000;
+        let now = UnixMillis(midnight + 10 * HOUR);
+        let json = report_json(
+            |_| Ok(Vec::new()),
+            &set(),
+            &StatsRange::Today,
+            None,
+            None,
+            &TimeZone::UTC,
+            now,
+        )
+        .unwrap();
+        let value: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["previous"]["since_ms"], midnight - 24 * HOUR);
+        assert_eq!(value["previous"]["until_ms"], now.0 - 24 * HOUR);
     }
 
     #[test]

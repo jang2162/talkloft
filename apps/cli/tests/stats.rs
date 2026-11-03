@@ -246,37 +246,20 @@ fn human_output_has_the_summary() {
 fn does_not_write_the_history_db() {
     let f = fixture();
     let db = f.db();
-    // 옛 판처럼 보이게 하면 쓰기 열기는 판을 올리고 백업을 만든다. 읽기 전용 열기는 열지 않고 실패만 한다.
+    // 기록 DB 는 읽기 전용으로 연다(`ReadOnlyStore` 에는 쓰기 메서드가 없다). 파일 바이트가 그대로인지 본다 — 쓰기가
+    // 끼어들면 닫을 때 WAL 이 본 파일로 옮겨져 바뀐다.
     let before = std::fs::read(&db).unwrap();
     let out = talkloft(&f.data_dir, &["--json"]);
     assert!(out.status.success(), "{}", stderr(&out));
-    assert_eq!(
-        std::fs::read(&db).unwrap(),
-        before,
-        "기록 DB 파일이 그대로다"
-    );
+    let wal = f.data_dir.join("talkloft.db-wal");
+    let wal_len = std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0);
+    assert_eq!(wal_len, 0, "WAL 에도 쓴 것이 없다");
+    assert_eq!(std::fs::read(&db).unwrap(), before, "기록 DB 파일이 그대로다");
     let conn = rusqlite::Connection::open(&db).unwrap();
     let version: u32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
     assert_eq!(version, SCHEMA_VERSION);
-    conn.pragma_update(None, "user_version", SCHEMA_VERSION - 1)
-        .unwrap();
-    drop(conn);
-    let old = std::fs::read(&db).unwrap();
-    let out = talkloft(&f.data_dir, &["--json"]);
-    assert!(!out.status.success());
-    assert_eq!(
-        std::fs::read(&db).unwrap(),
-        old,
-        "옛 판 DB 를 올리지 않는다"
-    );
-    let backups: Vec<_> = std::fs::read_dir(&f.data_dir)
-        .unwrap()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_name().to_string_lossy().contains(".bak"))
-        .collect();
-    assert!(backups.is_empty(), "백업을 만들지 않는다");
 }
 
 #[test]

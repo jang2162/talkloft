@@ -8,3 +8,6 @@ publish = false
 
 [dependencies]
 talkloft-core.workspace = true
+# MCP 메시지(JSON-RPC 2.0)와 도구 인자·결과. SDK 없이 직접 다룬다(playground.md 「MCP 서버」).
+serde_json.workspace = true
+tracing.workspace = true

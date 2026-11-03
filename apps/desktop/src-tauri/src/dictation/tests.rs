@@ -407,6 +407,8 @@ struct FakeLlmSource {
     real: AtomicBool,
     /// 체인을 만들 때마다 받은 프로필 ID.
     asked: Mutex<Vec<Option<String>>>,
+    /// 준비 운전(D-54)을 부를 때마다 받은 프로필 ID. 실제 준비 운전은 하지 않는다.
+    warmed: Mutex<Vec<Option<String>>>,
 }
 
 impl FakeLlmSource {
@@ -416,6 +418,13 @@ impl FakeLlmSource {
 }
 
 impl LlmSource for FakeLlmSource {
+    fn warm(&self, _assembly: &Assembly, profile: Option<&talkloft_config::Profile>) {
+        self.warmed
+            .lock()
+            .unwrap()
+            .push(profile.map(|p| p.id.clone()));
+    }
+
     fn chain(
         &self,
         assembly: &Assembly,
@@ -1052,6 +1061,70 @@ async fn microphone_failure_does_not_leave_the_shortcut_stuck() {
             earlier: false,
         })
     );
+}
+
+fn warmed(rig: &Rig) -> Vec<Option<String>> {
+    rig.llm.warmed.lock().unwrap().clone()
+}
+
+/// 녹음이 시작되면 이번 프로필로 LLM 준비 운전을 한 번 부른다(D-54). 키를 뗄 때는 다시 부르지 않는다.
+#[tokio::test]
+async fn the_llm_is_warmed_once_with_the_profile_when_recording_starts() {
+    let rig = rig(
+        FakeSttSource::new(&["보낼게"]),
+        FakeOutput::new(vec![slack(), slack()]),
+    );
+    rig.dictation.handle(&record(CommandKind::Start));
+    assert!(rig.dictation.is_recording());
+    assert_eq!(warmed(&rig), vec![Some("messenger".to_owned())]);
+    let done = rig
+        .dictation
+        .handle(&record(CommandKind::Stop))
+        .expect("stop starts processing")
+        .await
+        .unwrap();
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert_eq!(warmed(&rig), vec![Some("messenger".to_owned())]);
+}
+
+/// 녹음을 시작하지 못하면(마이크 실패·STT 모델 없음) 준비 운전을 부르지 않는다.
+#[tokio::test]
+async fn the_llm_is_not_warmed_when_recording_does_not_start() {
+    let rig = rig(FakeSttSource::new(&["x"]), FakeOutput::new(vec![slack()]));
+    rig.recorder.fail.store(true, Ordering::SeqCst);
+    rig.dictation.handle(&record(CommandKind::Start));
+    assert!(!rig.dictation.is_recording());
+    assert!(warmed(&rig).is_empty());
+
+    let stt = FakeSttSource::new(&[]);
+    stt.ready.store(false, Ordering::SeqCst);
+    let rig = self::rig(stt, FakeOutput::new(vec![slack()]));
+    rig.dictation.handle(&record(CommandKind::Start));
+    assert!(!rig.dictation.is_recording());
+    assert!(warmed(&rig).is_empty());
+}
+
+/// 전용 단축키로 고른 프로필이면 앱이 고르는 프로필이 아니라 그 프로필로 준비 운전한다.
+#[tokio::test]
+async fn a_dedicated_profile_hotkey_warms_the_llm_with_that_profile() {
+    let rig = rig(
+        FakeSttSource::new(&["커밋해"]),
+        FakeOutput::new(vec![slack(), slack()]),
+    );
+    rig.dictation.handle(&command(
+        HotkeyAction::Profile("ai_coding".into()),
+        CommandKind::Start,
+    ));
+    assert!(rig.dictation.is_recording());
+    assert_eq!(warmed(&rig), vec![Some("ai_coding".to_owned())]);
+    rig.dictation
+        .handle(&command(
+            HotkeyAction::Profile("ai_coding".into()),
+            CommandKind::Stop,
+        ))
+        .unwrap()
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -2985,6 +3058,20 @@ async fn recording_does_not_start_while_a_preview_is_open() {
         rig.ui.pills.lock().unwrap().last(),
         Some(&preview_open_notice())
     );
+    rig.dictation.preview_cancel().unwrap();
+    processing.await.unwrap();
+}
+
+/// 패널이 열린 동안 거절한 녹음 단축키는 녹음을 시작하지 않으므로 준비 운전도 부르지 않는다(D-54).
+#[tokio::test]
+async fn a_recording_refused_while_a_preview_is_open_does_not_warm_the_llm() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    assert_eq!(warmed(&rig), vec![Some("messenger".to_owned())]);
+    assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+    assert!(!rig.dictation.is_recording());
+    assert_eq!(warmed(&rig), vec![Some("messenger".to_owned())]);
     rig.dictation.preview_cancel().unwrap();
     processing.await.unwrap();
 }

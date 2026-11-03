@@ -88,6 +88,10 @@ pub trait LlmSource: Send + Sync {
         assembly: &Assembly,
         profile: Option<&Profile>,
     ) -> Result<LlmChain, AssemblyError>;
+
+    /// 녹음이 시작된 때 이번 발화의 정리 체인 맨 앞 제공자를 준비 운전한다(D-54, [`Assembly::warm_llm`]). 결과를
+    /// 기다리지 않는다. 기본은 아무것도 하지 않는다.
+    fn warm(&self, _assembly: &Assembly, _profile: Option<&Profile>) {}
 }
 
 /// 설정의 체인(프로필 `llm.chain`, 없으면 `llm.chain`)과 제공자를 그대로 쓴다([`Assembly::profile_llm_chain`]).
@@ -100,6 +104,11 @@ impl LlmSource for ConfiguredLlm {
         profile: Option<&Profile>,
     ) -> Result<LlmChain, AssemblyError> {
         assembly.profile_llm_chain(profile)
+    }
+
+    fn warm(&self, assembly: &Assembly, profile: Option<&Profile>) {
+        // 작업 핸들은 버린다 — 준비 운전은 녹음·처리와 상관없이 제 시간 제한까지 돈다.
+        drop(assembly.warm_llm(profile));
     }
 }
 
@@ -572,6 +581,8 @@ impl Dictation {
             provider,
             "dictation started"
         );
+        // 녹음이 실제로 시작된 뒤에만 부른다 — 시작하지 못했거나 패널 중이라 거절한 녹음은 모델을 올리지 않는다.
+        self.ports.llm.warm(&assembly, profile);
         let pill = profile
             .zip(choice.as_ref())
             .map(|(p, c)| pill_profile(p, c.source));

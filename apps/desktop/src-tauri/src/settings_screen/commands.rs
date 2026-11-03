@@ -13,6 +13,7 @@ use tauri::State;
 
 use super::llm::{self, KeyCheck, LocalServerProbe, ModelList};
 use super::profiles::{self, InstalledAppView, ProfileEdit};
+use super::stt::{self, RemoteCheck, SpeechEdit};
 use super::{
     ApiKeyView, ChangeView, ExportPlan, ImportPrepared, ImportPreview, Pending, Saved, ScreenEdit,
     ScreenView, UndoPreview,
@@ -32,6 +33,9 @@ fn view(services: &Services) -> Result<ScreenView> {
     let mut view = super::screen_view(&loaded);
     let models = services.runtime.models();
     profiles::mark_model_ready(&mut view.profiles, &loaded.set, |model, file| {
+        crate::model_setup::file_ready(models, model, file)
+    });
+    stt::mark_default_model_ready(&mut view.speech, &loaded.set, |model, file| {
         crate::model_setup::file_ready(models, model, file)
     });
     Ok(view)
@@ -84,6 +88,39 @@ pub async fn save_profile(shell: State<'_, Shell>, edit: ProfileEdit) -> Result<
         }
     })
     .await?
+}
+
+/// 「음성 인식(STT) 방식」 칸 하나를 쓰기 경로로 저장한다(config.md 「설정 화면: 음성 인식(STT) 방식」, D-55). 원격
+/// 서버 없이 원격 방식을 고르는 것 같은 화면 단계 오류와 검증 실패는 쓰지 않고 `rejected` 다.
+#[tauri::command]
+#[specta::specta]
+pub async fn save_speech_setting(shell: State<'_, Shell>, edit: SpeechEdit) -> Result<Saved> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let loaded = stored(&services)?;
+        match stt::speech_change(&edit, &loaded) {
+            Ok(change) => write(&services, Edit::Screen(change)),
+            Err(errors) => Ok(Saved::Rejected { errors }),
+        }
+    })
+    .await?
+}
+
+/// 「연결 확인」: 저장된 원격 STT 설정으로 1초짜리 무음을 전사 요청 하나로 보낸다. 누를 때만 부른다(규칙 11). 키는
+/// 이때 보안 저장소에서 읽는다(참조가 있을 때만).
+#[tauri::command]
+#[specta::specta]
+pub async fn check_remote_stt(shell: State<'_, Shell>) -> Result<RemoteCheck> {
+    let services = Arc::clone(services(&shell)?);
+    let (set, key) = blocking(move || {
+        let loaded = stored(&services)?;
+        let key = stt::remote_provider(&loaded.set)
+            .and_then(|(_, p)| p.api_key.as_ref())
+            .and_then(|reference| services.runtime.secrets().resolve(reference).ok());
+        Ok::<_, CommandError>((loaded.set, key))
+    })
+    .await??;
+    Ok(stt::check_remote(&set, key).await)
 }
 
 /// 설치된 앱 목록(macOS 표준 폴더의 `.app`). 프로필 화면·7단계를 열 때 한 번 부른다. 로그에는 남기지 않는다.

@@ -14,9 +14,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use talkloft_core::{
-    CancelToken, ChainEntry, Cleaner, LlmChain, LlmOutput, Outcome, RecordingSession, Replacer,
-    SessionOutput, SttChain, SttProvider, SttSettings, Trace, TraceContext, UtteranceId,
+    AttemptOutcome, CancelToken, ChainEntry, Cleaner, LlmChain, LlmOutput, Outcome, ProviderError,
+    RecordingSession, Replacer, SessionOutput, SttCapabilities, SttChain, SttProvider, SttRequest,
+    SttResult, SttSettings, Trace, TraceContext, Transcript, UtteranceId, async_trait,
 };
+use tokio::sync::OnceCell;
 use tokio::time::Instant;
 
 use crate::audio::EvalAudio;
@@ -25,7 +27,7 @@ use crate::error::EvalError;
 use crate::outputs::{StageOutputs, StageTexts};
 use crate::playback::{PlaybackMode, PlaybackSource, Segmenter};
 use crate::record::{
-    AttemptRun, ChunkRun, GuardRun, ItemRun, LlmOutcome, LlmRun, SttRun, SttStatus,
+    AttemptRun, ChunkRun, GuardRun, ItemRun, LlmOutcome, LlmRun, SttAttemptRun, SttRun, SttStatus,
 };
 use crate::score::ItemKey;
 
@@ -37,7 +39,8 @@ pub struct LlmStage {
 
 /// 프로필 하나로 정해지는 것.
 pub struct ProfilePlan {
-    /// 설정의 STT 제공자 이름(`stt.providers` 의 키).
+    /// STT 경로 이름(D-55, 앱의 `Assembly::stt_provider_name` 과 같은 값) 또는 `--stt` 로 고른 제공자 이름. 칸은
+    /// [`PipelineEnv::stt_slots`] 가 푼다.
     pub stt_provider: String,
     pub stt_settings: SttSettings,
     /// 설정에 LLM 체인이 없으면 `None` 이다. 그때 최종 출력은 사전 치환 결과다.
@@ -48,12 +51,19 @@ pub struct ProfilePlan {
 pub trait PipelineEnv: Send + Sync + 'static {
     /// 매니페스트의 `profile` 로 계획을 만든다. 설정에 그 프로필이 없으면 오류다.
     fn plan(&self, profile: &str) -> Result<ProfilePlan, EvalError>;
-    /// 모델을 올리지 않고 캐시 키의 모델 부분(모델 파일·엔진 판)만 낸다.
+    /// STT 경로 이름을 체인 칸(STT 제공자 이름)으로 순서대로 푼다(D-55: `[이 기기]`, `[원격, 이 기기]`, `[원격]`). 기본
+    /// 구현은 그 이름의 제공자 한 칸이다.
+    fn stt_slots(&self, name: &str) -> Result<Vec<String>, EvalError> {
+        Ok(vec![name.to_owned()])
+    }
+    /// 모델을 올리지 않고 캐시 키의 모델 부분(모델 파일·엔진 판, 원격이면 서버 모델·주소·`prompt` 조립 판)만 낸다.
+    /// 체인의 첫 칸에 묻는다.
     fn stt_model_key(&self, provider: &str) -> Result<SttModelKey, EvalError>;
     /// 이 제공자 설정으로 전사를 실제로 처리할 수 있는 장치(`gpu`·`cpu`)를 바라는 순서대로 낸다. 캐시는 이 순서로
     /// 찾는다. 빈 목록이면 장치를 모르는 제공자다(장치 없는 키로 찾는다).
     fn stt_devices(&self, provider: &str) -> Vec<String>;
-    /// 모델을 올린다. 수 초가 걸린다. 캐시로 모두 채워지면 부르지 않는다.
+    /// 제공자 하나를 만든다(이 기기 모델은 올린다, 수 초). 캐시로 모두 채워지면 부르지 않는다. 체인의 둘째 칸부터는
+    /// 그 칸에 처음 올 때 부른다(앱의 「필요할 때 올림」과 같다, D-55).
     fn load_stt(&self, provider: &str) -> Result<Arc<dyn SttProvider>, EvalError>;
     /// 녹음 하나에 쓸 조각 나누기. 앱과 같은 설정(`vad`)으로 만든다.
     fn segmenter(&self) -> Result<Box<dyn Segmenter>, EvalError>;
@@ -109,23 +119,30 @@ pub async fn run_pipeline(
 ) -> Result<PipelineRun, EvalError> {
     // 설정 문제는 첫 발화를 돌리기 전에 모두 드러낸다. 실시간 모드는 수 분이 걸린다.
     let mut plans: HashMap<String, Arc<ProfilePlan>> = HashMap::new();
+    let mut slots: HashMap<String, Vec<String>> = HashMap::new();
     let mut model_keys: HashMap<String, SttModelKey> = HashMap::new();
     let mut devices: HashMap<String, Vec<Option<String>>> = HashMap::new();
     for input in &inputs {
         if !plans.contains_key(&input.profile) {
             let plan = env.plan(&input.profile)?;
             if !model_keys.contains_key(&plan.stt_provider) {
-                let key = env.stt_model_key(&plan.stt_provider)?;
+                let route = env.stt_slots(&plan.stt_provider)?;
+                let Some(first) = route.first() else {
+                    return Err(EvalError::Pipeline(format!(
+                        "STT 경로 `{}` 에 칸이 없다",
+                        plan.stt_provider
+                    )));
+                };
+                // 캐시 키의 모델 칸은 체인 첫 칸의 것이다(D-55). 첫 칸만으로 끝난 전사만 넣으므로 키와 내용이 맞는다.
+                let key = env.stt_model_key(first)?;
                 model_keys.insert(plan.stt_provider.clone(), key);
-                let mut candidates: Vec<Option<String>> = env
-                    .stt_devices(&plan.stt_provider)
-                    .into_iter()
-                    .map(Some)
-                    .collect();
+                let mut candidates: Vec<Option<String>> =
+                    env.stt_devices(first).into_iter().map(Some).collect();
                 if candidates.is_empty() {
                     candidates.push(None);
                 }
                 devices.insert(plan.stt_provider.clone(), candidates);
+                slots.insert(plan.stt_provider.clone(), route);
             }
             plans.insert(input.profile.clone(), Arc::new(plan));
         }
@@ -176,10 +193,11 @@ pub async fn run_pipeline(
                 (session, None)
             }
             None => {
+                let route = &slots[&plan.stt_provider];
                 let chain = match loaded.get(&plan.stt_provider) {
                     Some(chain) => Arc::clone(chain),
                     None => {
-                        let chain = load_chain(&env, &plan.stt_provider).await?;
+                        let chain = load_chain(&env, route).await?;
                         loaded.insert(plan.stt_provider.clone(), Arc::clone(&chain));
                         chain
                     }
@@ -191,7 +209,9 @@ pub async fn run_pipeline(
                     // 뗀 시각부터 재면 STT 가 예산을 다 써 버리므로, 전사가 끝난 때부터 잰다.
                     session.released_at = Instant::now();
                 }
-                if let Some(cache) = &options.cache {
+                if let Some(cache) = &options.cache
+                    && first_slot_only(&session.transcript, &route[0])
+                {
                     cache.put(&cache_key, &session.transcript, session.audio_ms)?;
                 }
                 (session, Some(played_at))
@@ -229,20 +249,99 @@ pub async fn run_pipeline(
     Ok(run)
 }
 
+/// 캐시에 넣어도 되는 전사인가(D-55): 모든 조각을 체인 첫 칸이 처리했고 실패한 시도가 없다. 원격 실패는 망 상태라
+/// 재현되지 않는다 — 폴백이 섞인 전사를 넣으면 한 번의 끊김이 그 뒤 실행에 계속 적중한다.
+pub(crate) fn first_slot_only(transcript: &Transcript, first: &str) -> bool {
+    transcript.failed_attempts.is_empty() && transcript.chunks.iter().all(|c| c.provider == first)
+}
+
+/// 경로의 칸으로 체인을 만든다. 첫 칸은 지금 만들고(이 기기 모델이면 올린다), 둘째 칸부터는 그 칸에 처음 올 때
+/// 만든다([`LazySlot`], 앱의 「필요할 때 올림」, D-55). 실패한 칸을 그 발화의 남은 조각에서 건너뛰는 것은 core 의
+/// `StreamingTranscriber` 가 발화마다 한다 — 체인 하나를 여러 발화가 써도 새지 않는다.
+///
+/// 앱과 달리 조각 시간 제한(`stt.providers.<id>.timeout_ms`)을 두지 않는다 — 평가는 느린 조각의 STT 시간을 재야지 실패로
+/// 바꾸면 안 된다.
 async fn load_chain(
     env: &Arc<dyn PipelineEnv>,
-    provider: &str,
+    route: &[String],
 ) -> Result<Arc<SttChain>, EvalError> {
+    let mut entries = Vec::with_capacity(route.len());
+    for (i, name) in route.iter().enumerate() {
+        let stt: Arc<dyn SttProvider> = if i == 0 {
+            load_slot(env, name).await?
+        } else {
+            Arc::new(LazySlot {
+                name: name.clone(),
+                env: Arc::clone(env),
+                cell: OnceCell::new(),
+            })
+        };
+        entries.push(ChainEntry::new(stt, None));
+    }
+    Ok(Arc::new(SttChain::new(entries)))
+}
+
+async fn load_slot(
+    env: &Arc<dyn PipelineEnv>,
+    provider: &str,
+) -> Result<Arc<dyn SttProvider>, EvalError> {
     let env = Arc::clone(env);
     let name = provider.to_owned();
-    let stt = tokio::task::spawn_blocking(move || env.load_stt(&name))
+    tokio::task::spawn_blocking(move || env.load_stt(&name))
         .await
         .map_err(|e| {
             EvalError::Pipeline(format!("STT 제공자 `{provider}` 를 올리다 멈췄다: {e}"))
-        })??;
-    // 앱처럼 제공자 하나짜리 체인이다(providers.md: MVP 는 프로필마다 STT 제공자 하나). 앱과 달리 조각 시간
-    // 제한(`stt.providers.<id>.timeout_ms`)을 두지 않는다 — 평가는 느린 조각의 STT 시간을 재야지 실패로 바꾸면 안 된다.
-    Ok(Arc::new(SttChain::new(vec![ChainEntry::new(stt, None)])))
+        })?
+}
+
+/// 체인의 둘째 칸부터: 처음 부를 때 [`PipelineEnv::load_stt`] 로 만든다. 만들지 못하면 그 칸은 `Unavailable` 이다.
+struct LazySlot {
+    name: String,
+    env: Arc<dyn PipelineEnv>,
+    cell: OnceCell<Result<Arc<dyn SttProvider>, String>>,
+}
+
+#[async_trait]
+impl SttProvider for LazySlot {
+    fn id(&self) -> &str {
+        &self.name
+    }
+
+    fn capabilities(&self) -> SttCapabilities {
+        match self.cell.get() {
+            Some(Ok(stt)) => stt.capabilities(),
+            // 만들기 전에는 모른다. 모르는 기능은 보내지 않는다(앱의 첫 전사 때 올리는 칸과 같다).
+            _ => SttCapabilities::default(),
+        }
+    }
+
+    fn vocabulary_sent(&self, req: &SttRequest) -> Option<usize> {
+        match self.cell.get() {
+            Some(Ok(stt)) => stt.vocabulary_sent(req),
+            _ => None,
+        }
+    }
+
+    async fn transcribe(
+        &self,
+        req: SttRequest,
+        cancel: CancelToken,
+    ) -> Result<SttResult, ProviderError> {
+        let loaded = self
+            .cell
+            .get_or_init(|| async {
+                load_slot(&self.env, &self.name)
+                    .await
+                    .map_err(|e| e.to_string())
+            })
+            .await;
+        match loaded {
+            Ok(stt) => stt.transcribe(req, cancel).await,
+            Err(detail) => Err(ProviderError::Unavailable {
+                detail: detail.clone(),
+            }),
+        }
+    }
 }
 
 /// 재생하며 녹음 세션을 돌린다. 오디오가 끝난 순간 키를 뗀다.
@@ -318,6 +417,21 @@ async fn finish_item(
                 start_ms: c.start_ms,
                 end_ms: c.end_ms,
                 stt_ms: c.stt_ms,
+                provider: Some(c.provider.clone()),
+            })
+            .collect(),
+        failed_attempts: transcript
+            .failed_attempts
+            .iter()
+            .map(|a| SttAttemptRun {
+                chunk: a.chunk,
+                provider: a.attempt.provider.clone(),
+                outcome: a.attempt.outcome.as_str().to_owned(),
+                elapsed_ms: millis(a.attempt.elapsed),
+                detail: match &a.attempt.outcome {
+                    AttemptOutcome::Failed(error) => error.detail().map(str::to_owned),
+                    AttemptOutcome::Succeeded | AttemptOutcome::SkippedBudget => None,
+                },
             })
             .collect(),
     };
@@ -354,6 +468,10 @@ fn llm_run(trace: &Trace, chain: &LlmChain) -> LlmRun {
                 provider: a.provider.clone(),
                 outcome: a.outcome.as_str().to_owned(),
                 elapsed_ms: millis(a.elapsed),
+                detail: match &a.outcome {
+                    AttemptOutcome::Failed(error) => error.detail().map(str::to_owned),
+                    AttemptOutcome::Succeeded | AttemptOutcome::SkippedBudget => None,
+                },
             })
             .collect(),
         guard: llm

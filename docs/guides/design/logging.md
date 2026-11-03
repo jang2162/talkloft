@@ -1,7 +1,7 @@
 # 로그와 진단 정보 (D-24)
 
 - 상태: 확정 (2026-10-10)
-- 관련 결정: [D-24](../../adr/d-24-logging.md), [D-27 설정 저장](../../adr/d-27-settings-store.md), [D-33](../../adr/d-33-diagnostics-overwrite.md), [D-10 저장소](storage.md), [D-17 플레이그라운드](playground.md), [D-21 크레이트 구조](workspace.md)
+- 관련 결정: [D-24](../../adr/d-24-logging.md), [D-27 설정 저장](../../adr/d-27-settings-store.md), [D-33](../../adr/d-33-diagnostics-overwrite.md), [D-10 저장소](storage.md), [D-17 플레이그라운드](playground.md), [D-21 크레이트 구조](workspace.md), [D-55 원격 STT](../../adr/d-55-remote-stt-and-stt-chain.md)
 
 로그에는 받아쓴 내용을 남기지 않는다. 로그는 발화 ID, 단계, 시간, 제공자, 오류 종류 같은 메타데이터만 남기고, 내용이 필요하면 그 ID로 기록 DB의 트레이스를 본다(`talkloft traces show <id>`, D-17). 내용은 이미 DB에 보존 정책(D-10)과 함께 있으므로, 로그 파일에 두 번째 사본을 만들 이유가 없다.
 
@@ -16,7 +16,7 @@
 | 남기지 않음 | 받아쓴 원문·치환 결과·최종 결과, 선택 텍스트(D-20), LLM 요청·응답 본문, 미리보기 편집 내용 | X | 별도 파일에만 (아래) |
 | 남기지 않음 | 창 제목, 클립보드 내용 | X | X |
 | 남기지 않음 | API 키, 인증 헤더, 키가 들어간 URL 쿼리 | X | X |
-| 남기지 않음 | 오디오 | X | X |
+| 남기지 않음 | 오디오(원격 STT로 보낸 WAV 포함), 원격 STT에 보낸 `prompt` | X | X |
 
 ## 내용 디버그 모드
 
@@ -59,7 +59,7 @@
 | 실행 파일 | 위치 | 기본 출력 |
 | --- | --- | --- |
 | `talkloft-app` | 데이터 폴더의 `logs/app-YYYYMMDD.log` | 파일 |
-| `talkloft` CLI | `logs/cli-YYYYMMDD.log` | 파일(데이터 폴더가 이미 있을 때만. 폴더를 만드는 것은 앱 첫 실행이다). `--verbose`면 표준 오류에도 |
+| `talkloft` CLI | `logs/cli-YYYYMMDD.log` | 파일(데이터 폴더가 이미 있을 때만. 폴더를 만드는 것은 앱 첫 실행이다). 명령이 `--data-dir`을 받았으면 그 폴더의 `logs/`다 — 임시 폴더로 돌린 명령이 실제 데이터 폴더에 로그를 남기거나 그 폴더의 오래된 로그를 지우지 않는다. `--verbose`면 표준 오류에도 |
 | `talkloft mcp` | `logs/mcp-YYYYMMDD.log` | 파일만. 표준 출력은 MCP 메시지 전용이라 로그를 절대 쓰지 않는다 |
 
 - 날짜별로 새 파일을 만들고, 7일 지난 파일과 전체 50 MB를 넘는 오래된 파일을 지운다.
@@ -83,7 +83,7 @@
     | OS 버전, 앱 버전, 하드웨어, GPU 백엔드, 받은 모델과 해시 | 키체인 내용 |
     | 권한 상태, 단축키 등록 결과 | 설정의 변경 기록(이전 설정 값) |
 
-- `system.txt` 는 `이름: 값` 줄이다. `talkloft-runtime` 의 `SystemInfo` 가 실행 파일·버전, OS·OS 버전·아키텍처, CPU 스레드 수, 빌드된 GPU 백엔드(macOS `metal`, Windows x86_64 `vulkan`), STT 제공자별 모델·`device`, 받은 카탈로그 모델과 검증된 sha256, 불러온 모델(엔진이 있을 때)을 채운다. RAM·GPU 장치·권한 상태·단축키 등록 결과는 앱이 그 뒤에 더한다. CLI 는 엔진을 띄우지 않고 앱의 상태도 모르므로 CLI 의 `system.txt` 에는 불러온 모델·RAM·GPU 장치·권한·단축키 줄이 없다. 경로(데이터 폴더·모델 파일·`model_path`)는 사용자 이름이 들어 있어 넣지 않는다. 설정 DB가 없거나 읽을 수 없으면 STT 줄 대신 `settings: 없음`·`settings: 읽을 수 없음(<사유의 종류>)` 한 줄을 쓴다(사유의 종류는 [설정](config.md) 「시작할 때 설정 DB를 읽지 못하면」의 것, 오류 내용은 싣지 않는다). 앱이 설정을 읽지 못한 채 떠 있을 때도 같다. 앱이 더하는 줄은 `ram`, `gpu_device`, `permission.accessibility`·`permission.microphone`, `hotkeys`, 실패한 단축키마다 `hotkey.<동작>` 이다. `permission.microphone` 은 이 실행에서 마이크 요청의 답을 받았고 AVFoundation 읽기가 「아직 묻지 않음」이면 받은 답이다.
+- `system.txt` 는 `이름: 값` 줄이다. `talkloft-runtime` 의 `SystemInfo` 가 실행 파일·버전, OS·OS 버전·아키텍처, CPU 스레드 수, 빌드된 GPU 백엔드(macOS `metal`, Windows x86_64 `vulkan`), STT 제공자별 모델·`device`(원격 STT 제공자는 종류 `openai_compatible`·모델 이름·루프백 여부만. 주소는 싣지 않는다), STT 방식(`stt.mode`), 받은 카탈로그 모델과 검증된 sha256, 불러온 모델(엔진이 있을 때)을 채운다. RAM·GPU 장치·권한 상태·단축키 등록 결과는 앱이 그 뒤에 더한다. CLI 는 엔진을 띄우지 않고 앱의 상태도 모르므로 CLI 의 `system.txt` 에는 불러온 모델·RAM·GPU 장치·권한·단축키 줄이 없다. 경로(데이터 폴더·모델 파일·`model_path`)는 사용자 이름이 들어 있어 넣지 않는다. 설정 DB가 없거나 읽을 수 없으면 STT 줄 대신 `settings: 없음`·`settings: 읽을 수 없음(<사유의 종류>)` 한 줄을 쓴다(사유의 종류는 [설정](config.md) 「시작할 때 설정 DB를 읽지 못하면」의 것, 오류 내용은 싣지 않는다). 앱이 설정을 읽지 못한 채 떠 있을 때도 같다. 앱이 더하는 줄은 `ram`, `gpu_device`, `permission.accessibility`·`permission.microphone`, `hotkeys`, 실패한 단축키마다 `hotkey.<동작>` 이다. `permission.microphone` 은 이 실행에서 마이크 요청의 답을 받았고 AVFoundation 읽기가 「아직 묻지 않음」이면 받은 답이다.
 - zip 안 배치는 `logs/…`, `config/{config,profiles,dictionary}.yaml`, `config/prompts/…`, `system.txt`(시스템 정보)다. 설정 사본은 설정 DB를 내보내기와 같은 방식으로 YAML로 만든 것이다. 넣지 않은 사본은 `<그 경로>.withheld.txt`에 이유만 적어 넣고, 설정 DB가 없거나 읽지 못했으면 `config/settings.withheld.txt`에 그 사유(없음, 또는 읽지 못한 사유의 종류)만 적는다. 사본은 내보낸 뒤 진단 사본 규칙(아래 평문 키 가림)으로 한 번 더 거르므로 주석 줄(머리 주석·기본값 주석)은 빈 줄이 된다. 고르는 방식은 허용 목록이라 기록 DB·설정 DB 파일·오디오·키체인은 목록에 오를 길이 없다. 심볼릭 링크는 따라가지 않는다.
 - 평문 키 가림은 키 이름 규칙(`token`·`secret`·`password`·`_key` 등, [설정](config.md)의 평문 키 규칙과 같은 이름)을 모든 키에 적용한다. 그래서 그런 이름의 일반 설정 값도 진단 사본에서는 가려진다.
 - 같은 이름의 파일이 이미 있으면, 앱은 저장 대화 상자에서 사용자가 바꾸기를 승인한 경우에만 덮어쓴다(D-33). 승인으로 보는 것은 대화 상자가 돌려준 경로를 앱이 바꾸지 않고 쓸 때뿐이다. 이름에 `.zip`이 없어 앱이 붙였으면 대화 상자는 그 이름을 물은 적이 없으므로, 같은 이름이 있으면 덮어쓰지 않고 「이미 같은 이름의 파일이 있어 덮어쓰지 않았어요. 다른 이름을 고르세요.」를 알린다. 같은 폴더의 임시 파일에 다 쓴 뒤 바꿔치기로 덮어쓰므로, 쓰다 실패하면 원래 파일이 남는다.

@@ -44,7 +44,7 @@ pub struct RunInfo {
 /// 오디오부터 돌린 실행의 조건. 비교할 때 무엇이 달랐는지 보는 데 쓴다. 키·내용은 없다.
 #[derive(Debug, Clone, Serialize)]
 pub struct PipelineInfo {
-    /// 프로필별 STT 제공자 이름.
+    /// 프로필별 STT 체인(D-55: 칸을 `→` 로 이은 것, `--stt` 면 그 제공자).
     pub stt: std::collections::BTreeMap<String, String>,
     /// 프로필별 LLM 체인(제공자 이름 순서, 끝의 `raw` 는 빼고). 비었으면 LLM 단계가 없다.
     pub llm: std::collections::BTreeMap<String, Vec<String>>,
@@ -146,7 +146,7 @@ fn render_pipeline(md: &mut String, p: &PipelineInfo, home: Option<&Path>) {
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let _ = writeln!(md, "- STT 제공자(프로필별): {}", names(&p.stt));
+    let _ = writeln!(md, "- STT 체인(프로필별): {}", names(&p.stt));
     let chains = p
         .llm
         .iter()

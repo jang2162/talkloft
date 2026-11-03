@@ -40,3 +40,5 @@ yaml-rust2.workspace = true
 hound.workspace = true
 wiremock.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+# 제안 시험이 기록 DB 의 다른 테이블 행이 그대로인지 SQL 로 본다(store 에 없는 「전체 행」 읽기).
+rusqlite.workspace = true

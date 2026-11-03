@@ -451,11 +451,13 @@ impl Services {
         if applied {
             let after = self.runtime.assembly();
             self.hotkeys.set_bindings(after.config().hotkeys());
+            // 기본 경로의 방식(D-55)도 본다: 원격으로 바꾸면 내리고, 이 기기로 바꾸면 올린다.
             let stt = |a: &Assembly| {
                 let stt = &a.config().config.stt;
                 (
                     stt.default.clone(),
                     stt.providers.get(&stt.default).cloned(),
+                    a.default_stt_mode(),
                 )
             };
             if stt(before) != stt(&after) {

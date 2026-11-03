@@ -81,6 +81,8 @@ pub enum CommandError {
     PreviewClosed,
     /// 미리보기에 그 조각이 없다.
     PreviewSegment,
+    /// 통계 기간을 직접 지정한 날짜가 올바르지 않다(끝일이 시작일보다 앞 등).
+    StatsPeriod,
     /// 앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등).
     Internal,
 }
@@ -117,6 +119,13 @@ impl CommandError {
         }
     }
 
+    pub fn of_stats(error: crate::stats::StatsError) -> Self {
+        match error {
+            crate::stats::StatsError::BadPeriod(reason) => Self::StatsPeriod.logged(reason),
+            crate::stats::StatsError::Store(error) => Self::HistoryStore.logged(error),
+        }
+    }
+
     pub fn of_settings_read(error: SettingsReadError) -> Self {
         match error {
             SettingsReadError::Stored(diagnostics) => Self::SettingsUnreadable {
@@ -146,7 +155,10 @@ impl CommandError {
             WriteError::UnknownChange(_) => Self::ChangeNotFound,
             WriteError::BadChange(_) => Self::ChangeUnreadable,
             WriteError::Store(error) => Self::SettingsWrite.logged(error),
-            error @ (WriteError::Edit(_) | WriteError::Invalid(_)) => Self::Internal.logged(error),
+            // 앱은 에이전트 제안을 적용하지 않는다(`Rejected` 는 CLI 의 `prompt apply` 만 낸다).
+            error @ (WriteError::Edit(_) | WriteError::Invalid(_) | WriteError::Rejected(_)) => {
+                Self::Internal.logged(error)
+            }
         }
     }
 }

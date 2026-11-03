@@ -15,6 +15,7 @@ profiles:
       window_title: ['(?i)claude code']           # 정규식, 선택
     stt:
       provider: local      # 생략하면 stt.default
+      # mode: local        # 선택. local | remote_first | remote_only. 생략하면 stt.mode (D-55)
       language: ko         # 생략하면 stt.language
     llm:
       enabled: true

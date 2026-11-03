@@ -130,6 +130,8 @@ export function commandErrorText(error: CommandError): string {
       return "기록을 읽거나 저장하지 못했어요";
     case "history_not_found":
       return "그 기록을 찾지 못했어요";
+    case "stats_period":
+      return "기간이 올바르지 않아요. 끝일이 시작일보다 앞이 아닌지 보세요";
     case "empty_text":
       return "고친 텍스트가 비었어요";
     case "onboarding_file":

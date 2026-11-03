@@ -69,6 +69,20 @@ impl Order {
     }
 }
 
+/// 맵이 되는 값 하나를 블록 YAML 로 쓴다. 키 순서는 직렬화 순서다(맵 키는 저장 순서). 프롬프트 팩
+/// (`talkloft prompt export`, playground.md 「프롬프트 구조: 사용자별 층」)이 쓴다. 이 크레이트의 YAML 읽기로 다시
+/// 읽으면 같은 값이다.
+pub fn to_yaml<T: Serialize>(value: &T) -> String {
+    let order = Order::of(value);
+    let Value::Object(object) = serde_json::to_value(value).expect("값은 JSON 으로 바뀐다")
+    else {
+        panic!("to_yaml 은 맵이 되는 값만 받는다");
+    };
+    let mut out = String::new();
+    map(&mut out, &object, Some(&order), None, 0);
+    out
+}
+
 /// 맵 하나를 `indent` 칸 들여 쓴다. `defaults`의 키 중 `map`에 없는 것은 주석 줄(`# key: value  # 기본값`)로 쓴다.
 pub(crate) fn map(
     out: &mut String,

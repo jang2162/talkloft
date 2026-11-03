@@ -174,6 +174,17 @@ impl ConfigSet {
 }
 
 impl ConfigSet {
+    /// 기기 설정이나 어느 프로필(꺼진 프로필 포함)의 STT 방식이 원격을 쓰는가(D-55). 쓰지 않으면 `stt.remote`는
+    /// 남아 있어도 쓰지 않는다(키를 읽지 않는다).
+    pub fn stt_remote_in_use(&self) -> bool {
+        self.config.stt.mode.uses_remote()
+            || self
+                .profiles
+                .profiles
+                .iter()
+                .any(|p| p.stt.mode.is_some_and(|m| m.uses_remote()))
+    }
+
     /// 실제로 등록할 단축키 전부: 전역 단축키, 그다음 켜진 프로필의 전용 단축키(목록 순서).
     ///
     /// 프로필 전용 단축키는 config.yaml의 `hotkeys.profiles.<id>`가 있으면 그것을 쓴다

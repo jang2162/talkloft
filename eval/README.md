@@ -69,4 +69,22 @@ cargo run -p talkloft -- eval durations --write        # 매니페스트에 쓴�
 - 출력 검사 기준값(D-12)은 설정에 없고 명령줄로만 바꾼다: `--guard-minimal`·`--guard-casual`·`--guard-polished`(스타일별 길이 비율 범위 `MIN..MAX`, 양 끝 포함), `--guard-max-term-loss`(사전 용어 손실 비율이 이 값을 넘으면 실패, 0~1). `--guard-min-term-chars`는 D-45로 없앴다. 주지 않은 값은 앱 내장값이다. STT 캐시 키에 들지 않아 기준값만 바꾼 실행은 STT를 다시 돌리지 않는다. 쓴 값은 `summary.md` 머리(「출력 검사 기준」 줄)와 `config.snapshot.yaml`의 `guard:`에 남는다.
 - STT 캐시는 `eval/cache/stt/`이고 `fast`만 읽는다. `--no-cache`는 캐시를 읽지도 쓰지도 않는다. Silero 모델 파일은 내용의 sha256으로, 카탈로그 밖 STT 모델(`model_path`)은 크기·수정 시각과 파일의 변경 시각(ctime)·inode로 키에 들어가 내용을 바꾸면 다시 전사한다. Windows에서 `model_path` 파일의 크기·수정 시각을 그대로 둔 채 내용만 바꿨으면 `--no-cache`로 돌린다. 키 구성은 [평가 설계](../docs/guides/design/evaluation.md) 「채점 도구」에 있다.
 - 처음 돌리면 이 OS의 데이터 폴더에 기록 DB와 `device_id`가 생긴다(앱과 같은 조립 코드를 쓴다). 평가는 트레이스를 기록하지 않는다.
+- 실제 데이터 폴더에 쓰지 않고 돌리기([D-53](../docs/adr/d-53-two-track-roadmap.md) 무음 트랙): CLI 로그는 명령이 받은 데이터 폴더(`--data-dir`, 없으면 이 OS의 기본 위치)의 `logs/`에 쓰이고, 로그를 걸 때 그 폴더의 오래된 로그를 지운다(폴더가 없으면 로그를 걸지 않는다).
+    - `settings export`는 `--db <실제 설정 DB>`(읽기 전용)와 `--data-dir <임시 폴더>`를 함께 주면 실제 데이터 폴더에 아무것도 쓰지 않는다.
+    - `talkloft eval`에는 `--data-dir`이 없다. 늘 기본 데이터 폴더의 기록 DB를 열고(없으면 `device_id`와 함께 만든다) 그 `logs/`에 쓰고 모델도 거기서 읽는다. 실제 데이터 폴더를 건드리지 않으려면 `HOME`(Windows는 `LOCALAPPDATA`)을 임시 폴더로 바꿔 돌리고, 쓸 모델은 그 아래 데이터 폴더의 `models/<모델>/`에 링크하고 `.verified` 기록을 복사한다.
+
+    ```bash
+    cargo run -p talkloft -- settings export --output eval-config \
+      --db ~/Library/Application\ Support/talkloft/data/settings.db --data-dir "$TMPDIR/talkloft-data"
+    HOME="$TMPDIR/talkloft-home" cargo run -p talkloft -- eval --split dev --config-dir eval-config
+    ```
+- 원격 STT(D-55)로 돌리기: 설정 폴더의 `config.yaml`에 `stt.providers.<id>`(`type: openai_compatible`, `base_url`, `model`)를 더하고 `--stt <id>`로 그 제공자 하나를 고르거나, `stt.mode`(`remote_first`·`remote_only`)와 `stt.remote`를 적어 앱과 같은 체인으로 돌린다. 사전 용어는 그 제공자에 `vocabulary: true`를 적어야 `prompt`에 싣는다(생략하면 싣지 않는다). 원격 먼저면 이 기기 모델은 원격이 실패해 처음 필요할 때 올린다. 평가는 STT 시간 제한을 두지 않는다. 캐시 키의 모델 칸은 체인 첫 칸의 것이고(원격이면 서버 모델 이름·주소(userinfo·쿼리 제거)·`openai_compatible prompt-v1`, 용어를 싣지 않는 제공자면 뒤에 ` no-vocab`), 첫 칸만으로 끝난 전사만 캐시에 넣는다. 서버가 같은 이름으로 모델을 바꾸면 키가 모르므로 `--no-cache`로 돌린다. `items.jsonl`의 `run.stt.chunks[].provider`가 조각마다 처리한 제공자, `run.stt.failed_attempts`가 실패한 시도와 그 조각 번호다.
+
+    ```bash
+    # 이 맥의 whisper.cpp 서버(모델은 저장소 밖). 요청의 `language` 칸을 따르지 않으므로 `-l ko`로 띄운다(whisper.cpp 1.9.5 에서 확인)
+    whisper-server -m ~/talkloft-remote-stt/ggml-large-v3-turbo-q8_0.bin \
+      --host 127.0.0.1 --port 18178 --inference-path /v1/audio/transcriptions -l ko
+    cargo run -p talkloft -- eval --split dev --stt remote --config-dir eval-config --no-cache
+    ```
+
 - `--json`이면 표준 출력에 JSON 값 하나만 쓴다. 진행 안내(발화 ID·상태·지연)는 표준 오류에 나온다.

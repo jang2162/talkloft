@@ -32,6 +32,10 @@ export const commands = {
 	/**  `Esc`. 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52). */
 	previewCancel: () => typedError<null, CommandError>(__TAURI_INVOKE("preview_cancel")),
 	recentHistory: (limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("recent_history", { limit })),
+	/**  한 앱·프로필의 최근 발화(통계 「앱·프로필별」 표의 한 줄에서 간다). `None` 은 그 열이 비어 있는 발화다. */
+	filteredHistory: (appId: string | null, profileId: string | null, limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("filtered_history", { appId, profileId, limit })),
+	/**  「통계」 탭의 보고서(`talkloft stats --json` 과 같은 JSON 문자열). 빈 문자열 필터는 거르지 않는다. */
+	statsReport: (range: StatsRange, profile: string | null, app: string | null) => typedError<string, CommandError>(__TAURI_INVOKE("stats_report", { range, profile, app })),
 	historyDetail: (id: string) => typedError<{
 	item: HistoryItem,
 	raw_text: string | null,
@@ -137,6 +141,16 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	deleteApiKey: (name: string) => typedError<ApiKeyView[], CommandError>(__TAURI_INVOKE("delete_api_key", { name })),
 	/**  프로필 칸 하나를 쓰기 경로로 저장한다(config.md 「설정 화면: 프로필」). 검증에 실패하면 쓰지 않고 `rejected`. */
 	saveProfile: (edit: ProfileEdit) => typedError<Saved, CommandError>(__TAURI_INVOKE("save_profile", { edit })),
+	/**
+	 *  「음성 인식(STT) 방식」 칸 하나를 쓰기 경로로 저장한다(config.md 「설정 화면: 음성 인식(STT) 방식」, D-55). 원격
+	 *  서버 없이 원격 방식을 고르는 것 같은 화면 단계 오류와 검증 실패는 쓰지 않고 `rejected` 다.
+	 */
+	saveSpeechSetting: (edit: SpeechEdit) => typedError<Saved, CommandError>(__TAURI_INVOKE("save_speech_setting", { edit })),
+	/**
+	 *  「연결 확인」: 저장된 원격 STT 설정으로 1초짜리 무음을 전사 요청 하나로 보낸다. 누를 때만 부른다(규칙 11). 키는
+	 *  이때 보안 저장소에서 읽는다(참조가 있을 때만).
+	 */
+	checkRemoteStt: () => typedError<RemoteCheck, CommandError>(__TAURI_INVOKE("check_remote_stt")),
 	/**  설치된 앱 목록(macOS 표준 폴더의 `.app`). 프로필 화면·7단계를 열 때 한 번 부른다. 로그에는 남기지 않는다. */
 	installedApps: () => typedError<InstalledAppView[], CommandError>(__TAURI_INVOKE("installed_apps")),
 	/**  프로필이 고른 카탈로그 모델을 받는다. 진행은 `model-download` 이벤트로 온다. 다른 받기가 도는 중이면 오류다. */
@@ -200,7 +214,7 @@ export const events = {
 };
 
 /* Constants */
-export const ROUTES = {"api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","profiles":"/profiles","settings":"/settings","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
+export const ROUTES = {"api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","profiles":"/profiles","settings":"/settings","stats":"/stats","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
 
 /* Types */
 /**  키 확인 결과와, 넣은 뒤 다시 읽은 키 상태. */
@@ -209,11 +223,11 @@ export type ApiKeyChecked = {
 	keys: ApiKeyView[],
 };
 
-/**  LLM 제공자가 참조하는 API 키 하나. 값은 싣지 않는다. */
+/**  LLM 제공자와 원격 STT 제공자(`stt.remote`, D-55)가 참조하는 API 키 하나. 값은 싣지 않는다. */
 export type ApiKeyView = {
 	name: string,
 	source: KeySource,
-	/**  이 키를 쓰는 LLM 제공자 ID. */
+	/**  이 키를 쓰는 제공자 ID(LLM 제공자와 `stt.remote`). */
 	providers: string[],
 	state: KeyState,
 };
@@ -318,6 +332,8 @@ export type CommandError =
 { kind: "preview_closed" } | 
 /**  미리보기에 그 조각이 없다. */
 { kind: "preview_segment" } | 
+/**  통계 기간을 직접 지정한 날짜가 올바르지 않다(끝일이 시작일보다 앞 등). */
+{ kind: "stats_period" } | 
 /**  앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등). */
 { kind: "internal" };
 
@@ -589,6 +605,13 @@ export type LlmView = {
 	local_defined: boolean,
 	/**  사용자 앞에 보이는 값이라 그대로 싣는다. `Debug` 는 가린다(`user:pass@` 가 있을 수 있다). */
 	local_base_url: string | null,
+	/**  자체 서버 주소의 호스트(「받아쓴 텍스트가 <호스트>로 전송된다」, D-55). 주소가 없거나 읽을 수 없으면 `None`. */
+	local_host: string | null,
+	/**
+	 *  자체 서버 주소가 루프백(이 기기)인가. 메모리 경고(D-46)는 주소가 없거나 루프백일 때만 보인다(D-55). 판정은
+	 *  `OpenAiCompatibleLlm` 의 `text_leaves_device` 와 같다.
+	 */
+	local_loopback: boolean,
 	local_model: string | null,
 	profiles: ProfileLlmView[],
 };
@@ -716,6 +739,12 @@ export type Notice =
 /**  1단계에 없는 단축키 동작(`edit_selection`). */
 { kind: "unsupported"; action: string };
 
+/**  숫자 칸(`stats.typing_cpm`). */
+export type NumberSetting = {
+	value: number,
+	origin: Origin,
+};
+
 export type OnboardingMode = 
 /**  모든 단계를 차례로 보인다. */
 "full" | 
@@ -740,8 +769,8 @@ export type OnboardingPick =
 /**  6단계 로컬 서버: 그 서버의 모델 목록에서 고른 모델(`llm.providers.local.model`). */
 { kind: "local_llm_model"; model: string } | 
 /**
- *  7단계: 프로필 하나 켜기·끄기(`profiles` 몫의 그 프로필 `enabled`, onboarding.md 「프로필」). 설정 화면 「프로필」의
- *  켜기 칸과 같은 바꿀 것이다.
+ *  7단계: 프로필 하나 켜기·끄기(`profiles` 몫의 그 프로필 `enabled`, onboarding.md 「프로필」). 끄기는 `false` 를
+ *  쓰고 켜기는 키를 지운다(앱 기본값이 켜짐). 설정 화면 「프로필」의 켜기 칸과 같은 바꿀 것이다.
  */
 { kind: "profile_enabled"; id: string; enabled: boolean };
 
@@ -924,7 +953,12 @@ export type ProfileEdit =
 /**  같은 정규식을 뺀다(화면이 낡아도 엉뚱한 줄을 지우지 않도록 자리가 아니라 값으로). */
 { kind: "remove_window_title"; id: string; pattern: string } | 
 /**  카탈로그 모델 ID. `None` 이면 「기본 모델 따름」(`stt.provider` 를 지운다). */
-{ kind: "set_stt_model"; id: string; model: string | null } | { kind: "set_language"; id: string; language: ProfileLanguage } | { kind: "set_llm_method"; id: string; method: ProfileLlmMethod } | 
+{ kind: "set_stt_model"; id: string; model: string | null } | { kind: "set_language"; id: string; language: ProfileLanguage } | 
+/**
+ *  STT 방식(D-55). `None` 이면 「기본 방식 따름」(`stt.mode` 를 지운다). 「이 기기만」도 값으로 쓴다 — 기본 방식이
+ *  원격이어도 이 프로필은 이 기기로 받아쓰게 하는 덮어쓰기다.
+ */
+{ kind: "set_stt_mode"; id: string; mode: SpeechMode | null } | { kind: "set_llm_method"; id: string; method: ProfileLlmMethod } | 
 /**  `None` 이면 지운다(`minimal`). */
 { kind: "set_style"; id: string; style: string | null } | 
 /**  비우면 키를 지운다. */
@@ -975,6 +1009,14 @@ export type ProfileLlmView = {
 
 export type ProfilePick = "hotkey" | "app_match" | "default";
 
+/**  자기 방식을 가진 프로필(`profiles.*.stt.mode`). 기본 방식 칸을 따르지 않는다. */
+export type ProfileSpeechView = {
+	id: string,
+	/**  보일 이름(`name`, 없으면 `id`). */
+	name: string,
+	mode: SpeechMode,
+};
+
 export type ProfileSttView = {
 	/**  `stt.provider`. 없으면 「기본 모델 따름」. */
 	provider: string | null,
@@ -982,8 +1024,15 @@ export type ProfileSttView = {
 	model: string | null,
 	/**  제공자가 카탈로그 모델이 아니다(파일, 카탈로그 밖 ID, 없는 제공자). 고르기 전까지 그대로 둔다. */
 	custom: boolean,
-	/**  녹음을 시작할 때 `stt.default` 와 다른 모델을 바꿔 올린다(첫 조각이 늦어진다). */
+	/**
+	 *  이 프로필의 방식이 이 기기만이고, 녹음을 시작할 때 모델을 올린다(첫 조각이 늦어진다): 고른 모델이 `stt.default`
+	 *  와 다르거나 기본 방식이 원격이라 앱이 그 모델을 올려 두지 않는다(D-55).
+	 */
 	loads_another_model: boolean,
+	/**  저장된 STT 방식(`stt.mode`, D-55). `None` 이면 「기본 방식 따름」. */
+	mode: SpeechMode | null,
+	/**  이 프로필이 실제로 쓰는 방식(자기 방식, 없으면 기본 방식). 원격 먼저면 모델 칸은 폴백 모델, 원격만이면 흐리다. */
+	effective_mode: SpeechMode,
 	/**  그 모델 파일을 받아 검증까지 했는가. 카탈로그 모델이 아니거나 읽지 않았으면 `None`. */
 	model_ready: boolean | null,
 };
@@ -1058,6 +1107,47 @@ export type RecordedHotkey =
 /**  Escape 를 눌렀거나 화면이 취소했다. */
 { kind: "cancelled" } | { kind: "timed_out" };
 
+/**  연결 확인 결과(config.md 「설정 화면: 음성 인식(STT) 방식」). 화면이 문구를 고른다. */
+export type RemoteCheck = 
+/**  「연결됨(걸린 시간)」. */
+{ kind: "connected"; elapsed_ms: number } | 
+/**  「인증 실패」(401·403). */
+{ kind: "auth_failed"; status: number } | 
+/**  「경로가 없음」(404): 주소에 `/v1` 까지 적었는지. */
+{ kind: "not_found" } | 
+/**  「서버 오류(상태 코드)」. */
+{ kind: "server_error"; status: number } | 
+/**  「연결 실패」. */
+{ kind: "connect_failed" } | 
+/**  「시간 초과」. */
+{ kind: "timed_out" } | 
+/**  「응답 모양이 다름」. */
+{ kind: "malformed_response" } | 
+/**  「키가 없음」: 키 사용을 켰는데 키를 넣지 않았다(읽지 못한 것 포함). */
+{ kind: "missing_key" } | 
+/**  주소가 `http(s)` 주소가 아니다. */
+{ kind: "invalid_address" } | 
+/**  원격 서버를 저장하지 않았다. */
+{ kind: "not_configured" };
+
+/**  `stt.remote` 가 가리키는 원격 제공자. */
+export type RemoteSttView = {
+	id: string,
+	/**  사용자 앞에 보이는 값이라 그대로 싣는다. `Debug` 는 가린다(`user:pass@` 가 있을 수 있다). */
+	base_url: string | null,
+	model: string | null,
+	/**  `api_key` 참조 이름(`keychain:<이름>`·`env:<변수>`). 없으면 키를 쓰지 않는다. */
+	key: string | null,
+	/**  키가 환경 변수(`env:`)면 화면에서 넣지 않는다. */
+	key_env: boolean,
+	/**  사전 용어를 `prompt` 에 싣는가(`vocabulary`, 생략하면 거짓, D-55). 전송 표시가 「사전 용어」를 넣을지 정한다. */
+	vocabulary: boolean,
+	/**  주소의 호스트(전송 표시의 「<호스트>로 전송된다」). 읽을 수 없는 주소면 `None`. */
+	host: string | null,
+	/**  주소가 루프백(이 기기의 서버)인가. */
+	loopback: boolean,
+};
+
 export type ReplacementHit = {
 	from: string,
 	to: string,
@@ -1098,12 +1188,16 @@ export type ScreenEdit =
 /**  `llm.providers.local.base_url`. 「찾기」에서 고른 서버도 이것으로 저장한다. */
 { kind: "set_local_base_url"; base_url: string } | 
 /**  `llm.providers.local.model`. */
-{ kind: "set_local_model"; model: string };
+{ kind: "set_local_model"; model: string } | 
+/**  `stats.typing_cpm`(분당 글자 수, 1 이상). */
+{ kind: "set_typing_cpm"; cpm: number };
 
 /**  「기본값으로」를 누를 수 있는 칸. */
 export type ScreenField = { hotkey: HotkeyName } | "record_mode" | "input_device" | "language" | 
 /**  「정리 방식」의 API 모델(`llm.providers.anthropic-fast.model`). */
-"api_model";
+"api_model" | 
+/**  「통계」의 타이핑 속도(`stats.typing_cpm`). */
+"typing_cpm";
 
 export type ScreenView = {
 	hotkeys: HotkeyField[],
@@ -1119,6 +1213,10 @@ export type ScreenView = {
 	llm: LlmView,
 	/**  「프로필」(config.md 「설정 화면: 프로필」, D-49). */
 	profiles: ProfilesView,
+	/**  「음성 인식(STT) 방식」(config.md 「설정 화면: 음성 인식(STT) 방식」, D-55). */
+	speech: SpeechView,
+	/**  `stats.typing_cpm`(분당 글자 수). 「통계」 탭이 보이고 고친다(stats-dashboard.md 「지표」). */
+	typing_cpm: NumberSetting,
 	/**  저장된 설정의 경고(몫·키 경로). */
 	warnings: string[],
 };
@@ -1132,6 +1230,51 @@ export type SettingsUnreadable = {
 	/**  내용 오류면 몫과 키 경로가 든 진단 줄. 값은 싣지 않는다(config.md 「검증과 오류 위치」). */
 	messages: string[],
 };
+
+/**  「음성 인식(STT) 방식」 칸 하나에서 바꾼 것. */
+export type SpeechEdit = 
+/**  기본 방식. 「이 기기만」은 `stt.mode` 를 지운다. 원격 서버가 없으면 원격 방식은 저장하지 않는다. */
+{ kind: "set_mode"; mode: SpeechMode } | 
+/**  원격 서버 주소와 모델을 함께 저장한다. 원격 제공자가 없으면 만들고 `stt.remote` 를 같은 쓰기에서 쓴다. */
+{ kind: "set_server"; base_url: string; model: string } | 
+/**  원격 제공자의 주소 하나. */
+{ kind: "set_base_url"; base_url: string } | 
+/**  원격 제공자의 모델 이름 하나. */
+{ kind: "set_model"; model: string } | 
+/**  「키 사용」. 켜면 `api_key: keychain:remote-stt`, 끄면 참조만 지운다(보안 저장소의 키는 API 키 절에서 지운다). */
+{ kind: "set_use_key"; on: boolean };
+
+/**  화면의 STT 방식 셋(D-55). 값은 기기 설정·프로필의 `stt.mode` 다. */
+export type SpeechMode = 
+/**  「이 기기만」(`local`, 내장 기본값). */
+"local" | 
+/**  「원격 먼저, 실패하면 이 기기」. */
+"remote_first" | 
+/**  「원격만」. */
+"remote_only";
+
+/**  「음성 인식(STT) 방식」 칸들의 지금 값. 보안 저장소는 읽지 않는다. */
+export type SpeechView = {
+	/**  기본 방식(`stt.mode`, 없으면 「이 기기만」). */
+	mode: SpeechMode,
+	/**  `stt.mode` 를 저장했는가(「이 기기만」은 키를 지운다). */
+	mode_stored: boolean,
+	/**  `stt.remote` 가 가리키는 원격 제공자. 없거나 원격 꼴이 아니면 `None`. */
+	remote: RemoteSttView | null,
+	/**
+	 *  `stt.default` 모델 파일을 받아 검증까지 했는가(「원격 먼저」의 「원격이 실패하면 받아쓰지 못한다」). 카탈로그
+	 *  모델이 아니거나 읽지 않았으면 `None` — 명령이 [`mark_default_model_ready`] 로 채운다.
+	 */
+	default_model_ready: boolean | null,
+	profiles: ProfileSpeechView[],
+};
+
+/**  화면의 기간 선택. */
+export type StatsRange = { kind: "today" } | 
+/**  오늘을 포함한 달력 `days` 일. */
+{ kind: "days"; days: number } | { kind: "all" } | 
+/**  시작일·끝일(`YYYY-MM-DD`, 둘 다 포함). */
+{ kind: "custom"; from: string; to: string };
 
 export type StepStatus = "done" | "skipped";
 

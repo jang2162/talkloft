@@ -27,6 +27,7 @@ use crate::redact::{RedactedMap, RedactedOption};
 use crate::version::FileKind;
 
 pub use edit::{Change, EditError, SttModel};
+pub use emit::to_yaml;
 pub use export::{ExportFile, ExportOptions, export, snapshot};
 pub use import::{ImportFile, ImportMode, ImportOptions, Imported, import, read_import_files};
 pub use initial::initial_settings;

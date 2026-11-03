@@ -48,6 +48,9 @@ impl OnboardingStep {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelState {
     Ready,
+    /// 기본 방식이 원격을 써서(D-55) 이 기기 모델을 올려 두지 않는다. 원격이 실패해 이 기기 칸에 처음 오거나 이 기기
+    /// 방식 프로필로 녹음할 때 올린다. 할 일이 아니다.
+    OnDemand,
     /// 엔진 워커에 올리는 중(준비 운전 포함, 수 초).
     Loading,
     Missing {
@@ -203,7 +206,7 @@ pub fn compute(input: &ReadinessInput) -> Readiness {
         push(TodoItem::VadModelMissing, OnboardingStep::Microphone);
     }
     match &input.model {
-        ModelState::Ready => {}
+        ModelState::Ready | ModelState::OnDemand => {}
         ModelState::Loading => push(TodoItem::ModelLoading, OnboardingStep::Model),
         ModelState::Missing { model } => push(
             TodoItem::ModelMissing {
@@ -291,6 +294,32 @@ mod tests {
             .into_iter()
             .map(|t| (t.item, t.step))
             .collect()
+    }
+
+    /// D-55: 기본 방식이 원격을 써서 이 기기 모델을 올려 두지 않은 것은 할 일이 아니다. 원격 먼저에서 기본 모델을
+    /// 받지 않았으면 셸이 `Missing` 을 넘겨 할 일로 센다.
+    #[test]
+    fn a_model_loaded_on_demand_is_not_a_todo() {
+        let input = ReadinessInput {
+            model: ModelState::OnDemand,
+            ..all_good()
+        };
+        assert!(compute(&input).ready);
+        let missing = ReadinessInput {
+            model: ModelState::Missing {
+                model: "qwen3-asr-1.7b".into(),
+            },
+            ..all_good()
+        };
+        assert_eq!(
+            items(&missing),
+            [(
+                TodoItem::ModelMissing {
+                    model: "qwen3-asr-1.7b".into()
+                },
+                OnboardingStep::Model
+            )]
+        );
     }
 
     #[test]

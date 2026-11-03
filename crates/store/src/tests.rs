@@ -1380,3 +1380,102 @@ fn restore_device_returns_a_live_row_unchanged() {
 
     assert_eq!(restored, device);
 }
+
+// --- 플레이그라운드의 제안·적용 (playground.md 「저장소 변경」, B) ---
+
+#[test]
+fn playground_open_needs_an_existing_db_of_this_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("talkloft.db");
+    assert!(Store::open_for_playground(&path).is_err());
+    assert!(!path.exists(), "created the file");
+
+    let (path, _) = closed_file_store(dir.path());
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+    }
+    assert!(matches!(
+        Store::open_for_playground(&path),
+        Err(Error::SchemaTooNew { .. })
+    ));
+}
+
+#[test]
+fn playground_store_writes_proposals_and_versions_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, utterance) = closed_file_store(dir.path());
+    let device = utterance.device_id;
+    let store = Store::open_for_playground(&path).unwrap();
+    assert_eq!(
+        store.read().get_utterance(&utterance.id).unwrap(),
+        Some(utterance.clone())
+    );
+
+    let open = store
+        .insert_prompt_proposal(&NewPromptProposal {
+            device_id: device,
+            patch_json: text("patch"),
+            preview_json: Some(text("preview")),
+            status: ProposalStatus::Open,
+        })
+        .unwrap();
+    assert!(
+        store
+            .read()
+            .applied_prompt_proposals(10)
+            .unwrap()
+            .is_empty()
+    );
+
+    assert!(
+        store
+            .mark_prompt_proposal_applied(&open.id, &text("applied"))
+            .unwrap()
+    );
+    // 열린 제안만 바꾼다 — 두 번 적용으로 표시하지 않는다.
+    assert!(
+        !store
+            .mark_prompt_proposal_applied(&open.id, &text("again"))
+            .unwrap()
+    );
+    let applied = store.read().get_prompt_proposal(&open.id).unwrap().unwrap();
+    assert_eq!(applied.status, ProposalStatus::Applied);
+    assert_eq!(applied.preview_json, Some(text("applied")));
+    assert!(applied.updated_at >= open.updated_at);
+    assert_eq!(
+        store.read().applied_prompt_proposals(10).unwrap(),
+        vec![applied]
+    );
+
+    let first = store
+        .save_prompt_version(&NewPromptVersion {
+            id: PromptVersionId::new("sha256:aa"),
+            device_id: device,
+            base_version: "cleanup-v1".into(),
+            system_text: text("system a"),
+            layers_json: text("layers"),
+            source: PromptVersionSource::AgentApply,
+        })
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    let second = store
+        .save_prompt_version(&NewPromptVersion {
+            id: PromptVersionId::new("sha256:bb"),
+            device_id: device,
+            base_version: "cleanup-v1".into(),
+            system_text: text("system b"),
+            layers_json: text("layers"),
+            source: PromptVersionSource::Rollback,
+        })
+        .unwrap();
+    let versions = store.read().recent_prompt_versions(10).unwrap();
+    // 이미 있던 버전(closed_file_store 가 남긴 것)까지 새것부터.
+    assert_eq!(versions[0], second);
+    assert_eq!(versions[1], first);
+    assert_eq!(
+        store.read().recent_prompt_versions(1).unwrap(),
+        vec![second]
+    );
+}

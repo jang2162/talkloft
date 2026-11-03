@@ -20,8 +20,12 @@ use talkloft_runtime::settings::LoadedSettings;
 
 use super::FieldError;
 use super::llm::LlmMethod;
+use super::stt::SpeechMode;
 
 const PART: &str = "profiles";
+
+/// 원격 서버 없이 프로필에 원격 방식을 고르면 칸 옆에 보이는 말(화면 단계 오류, D-55).
+pub const NO_REMOTE_SERVER: &str = "설정 화면의 음성 인식(STT) 방식에서 원격 서버를 먼저 저장한다";
 
 // --- 화면 값 ------------------------------------------------------------------------------------
 
@@ -79,8 +83,13 @@ pub struct ProfileSttView {
     pub model: Option<String>,
     /// 제공자가 카탈로그 모델이 아니다(파일, 카탈로그 밖 ID, 없는 제공자). 고르기 전까지 그대로 둔다.
     pub custom: bool,
-    /// 녹음을 시작할 때 `stt.default` 와 다른 모델을 바꿔 올린다(첫 조각이 늦어진다).
+    /// 이 프로필의 방식이 이 기기만이고, 녹음을 시작할 때 모델을 올린다(첫 조각이 늦어진다): 고른 모델이 `stt.default`
+    /// 와 다르거나 기본 방식이 원격이라 앱이 그 모델을 올려 두지 않는다(D-55).
     pub loads_another_model: bool,
+    /// 저장된 STT 방식(`stt.mode`, D-55). `None` 이면 「기본 방식 따름」.
+    pub mode: Option<SpeechMode>,
+    /// 이 프로필이 실제로 쓰는 방식(자기 방식, 없으면 기본 방식). 원격 먼저면 모델 칸은 폴백 모델, 원격만이면 흐리다.
+    pub effective_mode: SpeechMode,
     /// 그 모델 파일을 받아 검증까지 했는가. 카탈로그 모델이 아니거나 읽지 않았으면 `None`.
     pub model_ready: Option<bool>,
 }
@@ -195,13 +204,18 @@ pub fn profiles_view(loaded: &LoadedSettings) -> ProfilesView {
                 .map(|(model, _)| model.id.clone())
             };
             let model = provider.and_then(|(_, d)| d.and_then(catalog_model));
-            let loads_another_model = match provider {
+            let effective_mode = p.stt.mode.unwrap_or(config.stt.mode);
+            let another_model = match provider {
                 None => false,
                 Some((id, _)) if *id == config.stt.default => false,
                 Some((_, definition)) => {
                     definition.is_some_and(|d| !same_model(d, default_provider))
                 }
             };
+            // 기본 방식이 원격이면 앱이 이 기기 모델을 올려 두지 않는다 — 이 기기 방식 프로필은 녹음할 때 올린다(D-55).
+            let loads_another_model = effective_mode
+                == talkloft_config::config_file::SttMode::Local
+                && (another_model || config.stt.mode.uses_remote());
             ProfileView {
                 id: p.id.clone(),
                 name: p.name.clone(),
@@ -223,6 +237,8 @@ pub fn profiles_view(loaded: &LoadedSettings) -> ProfilesView {
                     model,
                     loads_another_model,
                     model_ready: None,
+                    mode: p.stt.mode.map(SpeechMode::from),
+                    effective_mode: effective_mode.into(),
                 },
                 language: ProfileLanguageView {
                     follows: p.stt.language.is_none(),
@@ -437,6 +453,12 @@ pub enum ProfileEdit {
         id: String,
         language: ProfileLanguage,
     },
+    /// STT 방식(D-55). `None` 이면 「기본 방식 따름」(`stt.mode` 를 지운다). 「이 기기만」도 값으로 쓴다 — 기본 방식이
+    /// 원격이어도 이 프로필은 이 기기로 받아쓰게 하는 덮어쓰기다.
+    SetSttMode {
+        id: String,
+        mode: Option<SpeechMode>,
+    },
     SetLlmMethod {
         id: String,
         method: ProfileLlmMethod,
@@ -511,6 +533,7 @@ impl ProfileEdit {
             Self::RemoveWindowTitle { id, .. } => ("remove_window_title", Some(id)),
             Self::SetSttModel { id, .. } => ("set_stt_model", Some(id)),
             Self::SetLanguage { id, .. } => ("set_language", Some(id)),
+            Self::SetSttMode { id, .. } => ("set_stt_mode", Some(id)),
             Self::SetLlmMethod { id, .. } => ("set_llm_method", Some(id)),
             Self::SetStyle { id, .. } => ("set_style", Some(id)),
             Self::SetInstructions { id, .. } => ("set_instructions", Some(id)),
@@ -624,7 +647,10 @@ pub fn profile_change(
             "" => remove(id, "name"),
             name => set_key(id, "name", json!(name)),
         },
-        ProfileEdit::SetEnabled { id, enabled } => set_key(id, "enabled", json!(enabled)),
+        // 켜기는 키를 지운다(앱 기본값이 켜짐). 앱 기본값과 같은 값을 굳히지 않는다 — 첫 실행 안내 7단계와 같은
+        // 바꿀 것이다(onboarding.md 「프로필」).
+        ProfileEdit::SetEnabled { id, enabled: true } => remove(id, "enabled"),
+        ProfileEdit::SetEnabled { id, enabled: false } => set_key(id, "enabled", json!(false)),
         ProfileEdit::MakeDefault { id } => Change::SetDefaultProfile(Some(id.clone())),
         ProfileEdit::ClearDefault => Change::SetDefaultProfile(None),
         ProfileEdit::SetHotkey { id, keys } => {
@@ -681,6 +707,10 @@ pub fn profile_change(
             if pattern.trim().is_empty() {
                 return refuse("match.window_title", "정규식이 비었다".into());
             }
+            // 정규식은 대소문자가 뜻을 바꾸므로 같은 문자열만 같은 것으로 본다(앱과 달리).
+            if list(id, "match.window_title").iter().any(|p| p == pattern) {
+                return refuse("match.window_title", "이미 있는 정규식이다".into());
+            }
             add_item(id, "match.window_title", pattern)
         }
         ProfileEdit::RemoveWindowTitle { id, pattern } => {
@@ -701,6 +731,19 @@ pub fn profile_change(
                     Err(problem) => return refuse("stt.provider", problem.to_string()),
                 }
             }
+        },
+        ProfileEdit::SetSttMode { id, mode } => match mode {
+            None => remove(id, "stt.mode"),
+            Some(mode)
+                if mode.uses_remote() && super::stt::remote_provider(&loaded.set).is_none() =>
+            {
+                return refuse("stt.mode", NO_REMOTE_SERVER.into());
+            }
+            Some(mode) => set_key(
+                id,
+                "stt.mode",
+                json!(talkloft_config::config_file::SttMode::from(*mode).as_str()),
+            ),
         },
         ProfileEdit::SetLanguage { id, language } => match language {
             ProfileLanguage::Follow => remove(id, "stt.language"),

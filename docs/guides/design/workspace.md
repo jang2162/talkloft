@@ -19,7 +19,7 @@ talkloft/
 │   ├── core/                  # talkloft-core    파이프라인·trait·체인·프롬프트·출력 검사·플레이그라운드·통계
 │   ├── audio/                 # talkloft-audio   녹음·리샘플링·VAD·조각 나누기 (Handy audio_toolkit 복사)
 │   ├── engine/                # talkloft-engine  transcribe.cpp 격리 실행·STT 제공자·모델 관리 (Handy engine_supervisor 복사)
-│   ├── llm/                   # talkloft-llm     OpenAI 호환·Anthropic 클라이언트
+│   ├── llm/                   # talkloft-llm     OpenAI 호환·Anthropic 클라이언트, 원격 STT
 │   ├── platform/              # talkloft-platform 데스크톱 OS 연동: 단축키·포커스 앱·선택 텍스트·붙여넣기·권한 (Handy paste_tx 복사)
 │   ├── eval/                  # talkloft-eval    평가 지표와 실행기
 │   ├── mcp/                   # talkloft-mcp     MCP 서버 (플레이그라운드 서비스 노출)
@@ -31,7 +31,7 @@ talkloft/
 │   └── cli/                   # 실행 파일 talkloft (clap)
 ├── scripts/                   # 개발 보조 스크립트 (macOS 개발 빌드 서명, Silero VAD 모델 받기 등)
 ├── skills/
-│   └── talkloft-tuning/       # 에이전트 스킬 (SKILL.md, D-17)
+│   └── talkloft-tuning/       # 에이전트 스킬 원본 (SKILL.md + examples/, `talkloft skill install` 이 실행 파일에 넣어 설치, D-17)
 ├── eval/                      # 평가 세트 매니페스트·카드 (오디오 제외)
 ├── docs/
 ├── LICENSE                    # MIT
@@ -96,7 +96,8 @@ flowchart TB
 실행 파일은 runtime을 거치지 않고 아래층 크레이트를 직접 써도 된다. 지켜야 하는 것은 라이브러리 크레이트끼리의 화살표다. 지금 실행 파일이 아래층을 직접 쓰는 자리는 다음과 같다. eval은 core의 공개 API에 나오는 store 타입(`UtteranceId`·`PromptVersionSource`)을 core가 다시 내보낸 것으로 쓰고 store를 직접 의존하지 않는다.
 
 - `app --> engine`, `cli --> engine`: 두 실행 파일 모두 첫 줄에서 엔진 워커 진입(`talkloft_engine::run_worker`)을 부른다. CLI는 `talkloft models` 하위 명령도 engine의 카탈로그·받기를 직접 쓴다.
-- `cli --> store`: 플레이그라운드 서비스(core)가 생기기 전까지 `talkloft traces`가 `talkloft-store`를 읽기 전용(`Store::open_read_only`)으로 직접 읽는다. MCP의 `get_trace` 등이 생기면 조회·필터·차이 계산을 core 플레이그라운드 서비스로 옮기고 CLI는 그것을 부른다.
+- `cli --> store`: CLI가 기록 DB를 읽기 전용(`Store::open_read_only`)으로 열어 core 플레이그라운드 서비스에 넘긴다(`traces`·`replay`·`compare`·`stats`, `talkloft mcp`의 같은 도구). 트레이스의 거르기와 `traces list·show·diff`의 JSON 조립은 서비스(`playground::trace_view`)가, 통계 계산은 core `stats`(store `stats_rows` 의 행으로)가 한다. 설정 DB 경로(`SettingsStore::path_in`)도 store 것을 쓴다.
+- `cli --> mcp`: `talkloft mcp`가 MCP 서버를 띄우고 그 도구 실행(`talkloft_mcp::Backend`)을 CLI 명령과 같은 함수로 구현한다. 설정 DB 쓰기(runtime)·평가 채점(eval)·실행 재료는 CLI가 만들어 넣으므로 `mcp --> runtime`·`mcp --> eval` 간선은 없다.
 - `cli --> config`: CLI 로그를 걸 때 설정의 `logging` 절을 읽는다. `talkloft eval`은 실행에 쓴 설정을 `config.snapshot.yaml`에 싣고, `--config-dir`의 YAML을 가져오기와 같은 읽기·검증으로 읽는다. `talkloft settings`가 YAML 가져오기·내보내기를 쓴다.
 - `cli --> audio`, `cli --> core`: `talkloft eval`이 앱과 같은 조각 나누기(`ChunkSegmenter`)와 core 녹음 세션 경로로 평가를 돈다. 오디오 재생 실행기(`talkloft-eval`)는 audio(cpal)를 모르므로 조각 나누기를 trait으로 받고, CLI가 audio의 것을 넣어 준다.
 - `app --> audio`: 녹음기(`RecordingSource`), 음량 콜백, 입력 장치 목록.
@@ -113,10 +114,10 @@ flowchart TB
 | `talkloft-core` | `RecordingSession`, `StreamingTranscriber`, `SttProvider`·`LlmProvider`·`AudioSource` trait, `SttChain`·`LlmChain`, 사전 치환, 프롬프트 층 조립·출력 검사(D-12), 프로필 결정, 말투 변화 분석, 트레이스 기록, 플레이그라운드 서비스(D-17), 통계 계산(D-18) | Tauri, OS API, reqwest, transcribe-cpp, cpal |
 | `talkloft-audio` | `AudioSource` 구현(cpal 녹음), 리샘플링(rubato), VAD(Silero·Earshot), VAD 조각 나누기(`ChunkSegmenter`: 쉼·최대 길이, D-30) | Tauri, UI |
 | `talkloft-engine` | `SttProvider` 구현(`TranscribeCppStt`), 엔진 워커 프로세스 격리와 CPU 재시도, 모델 카탈로그·다운로드·검증 | Tauri, UI |
-| `talkloft-llm` | `LlmProvider` 구현(`OpenAiCompatibleLlm`, `AnthropicLlm`), HTTP 오류 분류 | Tauri, UI |
+| `talkloft-llm` | `LlmProvider` 구현(`OpenAiCompatibleLlm`, `AnthropicLlm`), 원격 `SttProvider` 구현(`OpenAiCompatibleStt`, D-55), HTTP 오류 분류 | Tauri, UI |
 | `talkloft-platform` | handy-keys 단축키, 포커스 앱·창 제목, 선택 텍스트 읽기와 편집 가능 판단, 캐럿 위치, 붙여넣기와 읽기 영수증 복원, 클립보드 기록 제외 표시, 권한 확인. 단축키 목록과 출력 설정은 config 타입으로 받는다 | Tauri(메인 스레드 실행은 trait으로 주입받음), core |
 | `talkloft-eval` | CER·용어 정확도·말투 유지율 등 지표, 매니페스트 읽기, 실시간 재생 실행기, 결과 비교 | Tauri, platform |
-| `talkloft-mcp` | MCP 서버(stdio), 도구·리소스를 플레이그라운드 서비스에 연결 | Tauri, platform |
+| `talkloft-mcp` | MCP 서버(stdio, 줄 단위 JSON-RPC를 SDK 없이 직접), 도구·리소스 정의와 인자 해석(core 타입으로), 쓰기 도구의 `confirm` 확인, `--redact` 가리기, 프라이버시 안내. 도구 실행은 trait `Backend`로 받는다(CLI가 구현). 바깥 의존은 `serde_json`·`tracing`뿐 | Tauri, platform, runtime, eval |
 | `talkloft-runtime` | 설정을 읽어 제공자·저장소·오디오를 만들고 core에 넣는 조립 코드, 설정의 쓰기 경로와 실행 중 설정 교체(D-27), 데이터 폴더 위치 결정, 이 기기 ID(`device_id` 파일), API 키 읽기·쓰기(keyring: macOS 키체인, Windows 자격 증명 관리자), 로그 초기화와 진단 정보 내보내기(D-24). 앱과 CLI가 같은 방식으로 core를 띄우게 함 | Tauri, platform |
 
 `talkloft-platform`은 core에 의존하지 않는다. 포커스 앱, 선택 텍스트, 붙여넣기 결과 같은 값을 평범한 구조체로 돌려주고, 이를 core의 녹음 세션에 넘기는 일은 데스크톱 앱이 한다. 그래서 platform은 CLI·평가·모바일 어디에도 끌려 들어가지 않는다.

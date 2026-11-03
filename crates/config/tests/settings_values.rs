@@ -785,6 +785,14 @@ fn the_quant_for_a_new_profile_provider_ignores_a_file_providers_quant() {
         .unwrap()
         .remove("quant");
     assert_eq!(bare.profile_model_quant(), None);
+
+    // `model_path: null` 은 파싱된 설정에서 없음이라 카탈로그 제공자다. 그 `quant` 를 그대로 쓴다.
+    let mut null_path = settings.clone();
+    null_path.config["stt"]["providers"]["local"]
+        .as_object_mut()
+        .unwrap()
+        .insert("model_path".into(), Value::Null);
+    assert_eq!(null_path.profile_model_quant().as_deref(), Some("q8_0"));
 }
 
 /// 양자화는 `Option` 끼리 비교한다: 한쪽만 적었으면 같은 제공자로 치지 않는다(카탈로그 기본으로 풀지 않는다).
@@ -816,6 +824,51 @@ fn a_provider_is_reused_only_when_both_quants_are_absent_or_equal() {
         profile(&reused, "messenger")["stt"]["provider"],
         json!("mine")
     );
+}
+
+/// `model_path: null` 은 파싱된 설정에서 없음이라 카탈로그 제공자다. 같은 모델·양자화면 다시 쓴다(새 제공자를
+/// 만들지 않는다).
+#[test]
+fn a_provider_with_a_null_model_path_is_reused() {
+    let mut settings = initial_settings(Platform::MacOs);
+    settings.config["stt"]["providers"]["mine"] = json!({
+        "type": "transcribe_cpp", "model": "whisper-small", "model_path": null
+    });
+    let picked = pick_model_with(&settings, "messenger", "whisper-small", None);
+    assert_eq!(
+        profile(&picked, "messenger")["stt"]["provider"],
+        json!("mine")
+    );
+    assert!(!stt_providers(&picked).contains_key("local-whisper-small"));
+}
+
+/// 더하기의 「이미 있음」: 번들 ID 는 대소문자를 가리지 않고(설정 화면의 거부와 같다), 창 제목 정규식은 같은 문자열만
+/// 같은 값이다(대소문자가 정규식의 뜻을 바꾼다).
+#[test]
+fn bundle_ids_are_the_same_ignoring_case_and_window_titles_are_not() {
+    let settings = initial_settings(Platform::MacOs);
+    let add = |s: &Settings, dotted: &str, value: &str| {
+        apply(
+            s,
+            Change::AddProfileListItem {
+                id: "document".into(),
+                path: KeyPath::parse(dotted),
+                value: value.into(),
+            },
+        )
+    };
+    // document 에는 `com.apple.mail` 이 있다.
+    assert!(
+        add(&settings, "match.macos_bundle", "COM.Apple.Mail") == settings,
+        "대소문자만 다른 번들 ID 는 이미 있는 것"
+    );
+    let titled = add(&settings, "match.window_title", "draft");
+    let both = add(&titled, "match.window_title", "DRAFT");
+    assert_eq!(
+        profile(&both, "document")["match"]["window_title"],
+        json!(["draft", "DRAFT"])
+    );
+    assert!(add(&both, "match.window_title", "draft") == both);
 }
 
 /// 프로필 목록 키에 값 하나를 더하고 뺀다: 이미 있으면·없으면 그대로, 다른 항목은 지키고, 비면 키와 빈 `match` 를

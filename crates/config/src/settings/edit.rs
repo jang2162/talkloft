@@ -101,7 +101,8 @@ pub enum Change {
         quant: Option<String>,
     },
     /// 프로필 본문의 문자열 목록(`match.macos_bundle`·`match.window_title`)에 값 하나를 끝에 더한다. 같은 값이
-    /// 이미 있으면 그대로다. 목록이 없으면 만든다. 쓰기 경로가 잠금 안에서 다시 읽은 목록에 얹으므로 그 사이 다른
+    /// 이미 있으면 그대로다(`match.macos_bundle` 은 대소문자를 가리지 않고, 다른 목록은 같은 문자열만). 목록이 없으면
+    /// 만든다. 쓰기 경로가 잠금 안에서 다시 읽은 목록에 얹으므로 그 사이 다른
     /// 프로세스가 더한 항목을 덮지 않는다.
     AddProfileListItem {
         id: String,
@@ -337,7 +338,19 @@ impl Settings {
             Change::AddProfileListItem { id, path, value } => {
                 let body = self.profile_body(id)?;
                 let current = list_at(body, path)?;
-                if !current.iter().any(|item| item.as_str() == Some(value)) {
+                // 번들 ID 는 대소문자를 가리지 않는다(config.md 「profiles.yaml」, 설정 화면의 중복 거부와 같다). 창 제목
+                // 정규식 등 다른 목록은 대소문자가 뜻을 바꾸므로 같은 문자열만 같은 값이다.
+                let ignore_case = *path == KeyPath::parse("match.macos_bundle");
+                let same = |item: &Value| {
+                    item.as_str().is_some_and(|item| {
+                        if ignore_case {
+                            item.eq_ignore_ascii_case(value)
+                        } else {
+                            item == value
+                        }
+                    })
+                };
+                if !current.iter().any(same) {
                     let mut items = current.to_vec();
                     items.push(Value::String(value.clone()));
                     let mut next = body.clone();
@@ -393,7 +406,8 @@ impl Settings {
             .and_then(|stt| stt.get("providers"))
             .and_then(|p| p.get(&default))
             .and_then(Value::as_object)?;
-        if base.contains_key("model_path") {
+        // `model_path: null` 은 파싱된 설정에서 없음이다(카탈로그 제공자). 값이 있을 때만 파일 제공자로 본다.
+        if base.get("model_path").is_some_and(|path| !path.is_null()) {
             return None;
         }
         base.get("quant").and_then(Value::as_str).map(str::to_owned)
@@ -423,7 +437,8 @@ impl Settings {
         let serves = |definition: &Value| {
             let field = |name: &str| definition.get(name).and_then(Value::as_str);
             field("type") == Some("transcribe_cpp")
-                && definition.get("model_path").is_none()
+                // `model_path: null` 은 없음이다(파싱된 설정과 같다, `profile_model_quant`).
+                && definition.get("model_path").is_none_or(Value::is_null)
                 && field("model").is_some_and(|m| m.eq_ignore_ascii_case(model))
                 && same_quant(field("quant"))
         };

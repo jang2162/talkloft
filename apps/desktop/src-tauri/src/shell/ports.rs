@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use talkloft_audio::{AudioError, ChunkSegmenter, LevelCallback, RecordingSource, ReplaySource};
-use talkloft_config::config_file::VadConfig;
+use talkloft_config::config_file::{SttMode, VadConfig};
 use talkloft_core::{
     AudioSource, CancelToken, ChainEntry, ProviderError, SttCapabilities, SttChain, SttProvider,
     SttRequest, SttResult, async_trait,
@@ -15,7 +15,7 @@ use talkloft_platform::{
     FocusError, FocusProbe, FocusedApp, InsertOptions, InsertOutcome, MainThread, MainThreadError,
     PasteInFlight, ReceiptStatus, SystemFocus, TextInserter,
 };
-use talkloft_runtime::Runtime;
+use talkloft_runtime::{Runtime, SttRoute};
 use talkloft_store::UtteranceId;
 use tauri::AppHandle;
 use tauri_specta::Event;
@@ -95,7 +95,7 @@ pub(crate) fn model_not_started(state: ModelState) -> NotStarted {
             NotReadyReason::ModelDownloading,
             format!("model downloading ({percent}%)"),
         ),
-        ModelState::Loading | ModelState::Ready => {
+        ModelState::Loading | ModelState::Ready | ModelState::OnDemand => {
             (NotReadyReason::ModelLoading, "model loading".to_owned())
         }
         ModelState::Failed { detail, .. } => (NotReadyReason::ModelFailed, detail),
@@ -129,6 +129,9 @@ impl Recording for RecordingSource {
 ///
 /// 다른 모델을 쓴 녹음이 모두 끝나고 `stt.idle_unload_s` 동안 다시 쓰지 않으면 기본 모델로 되돌린다([`IdleRevert`]).
 /// 그래야 다음 기본 프로필 녹음의 첫 조각이 모델 올리기를 기다리지 않는다.
+///
+/// 기본 경로(프로필 없음)의 방식이 원격을 쓰면(D-55, models.md 「올리기와 준비 운전」) 시작 때 아무것도 올리지 않고,
+/// 되돌리기는 내리기다. 원격 경로의 이 기기 칸은 원격이 실패해 처음 올 때 올린다([`LazyStt`]).
 pub struct EngineStt {
     runtime: Arc<Runtime>,
     inner: Mutex<SttState>,
@@ -180,27 +183,45 @@ impl EngineStt {
     }
 
     /// 다른 모델이 올라가 있으면 지금 설정의 `stt.default` 로 바꿔 올린다(스레드에서). 올린 것이 없거나(올리기 실패)
-    /// 이미 기본 모델이면 아무것도 하지 않는다.
+    /// 이미 기본 모델이면 아무것도 하지 않는다. 기본 방식이 원격을 쓰면 올라간 모델을 내린다(D-55).
     fn revert_to_default(self: &Arc<Self>) {
-        let default = self.runtime.assembly().config().config.stt.default.clone();
+        let assembly = self.runtime.assembly();
+        let default = assembly.config().config.stt.default.clone();
         let loaded = self.lock().loaded.as_ref().map(|(name, _)| name.clone());
-        if let Some(loaded) = loaded.filter(|name| *name != default) {
-            tracing::info!(
-                from = loaded,
-                to = default,
-                "stt idle; reverting to the default model"
-            );
-            self.load_default();
+        match revert_action(assembly.default_stt_mode(), &default, loaded.as_deref()) {
+            RevertAction::Keep => {}
+            RevertAction::LoadDefault => {
+                tracing::info!(
+                    from = loaded,
+                    to = default,
+                    "stt idle; reverting to the default model"
+                );
+                self.load_default();
+            }
+            RevertAction::Unload => {
+                tracing::info!(from = loaded, "stt idle; default uses remote, unloading");
+                self.unload();
+                self.set_status(self.on_demand_status(&assembly));
+            }
         }
     }
 
-    /// 지금 설정의 `stt.default` 를 스레드에서 올린다. 모델이 없으면 [`ModelState::Missing`] 로 남는다.
+    /// 지금 설정의 기본 경로를 따른다(스레드에서). 기본 방식이 `local` 이면 `stt.default` 를 올린다 — 모델이 없으면
+    /// [`ModelState::Missing`] 로 남는다. 원격을 쓰면 올리지 않고, 쓰는 녹음이 없으면 올라간 모델을 바로 내린다(D-55).
     pub fn load_default(self: &Arc<Self>) {
         let this = Arc::clone(self);
         std::thread::Builder::new()
             .name("talkloft-stt-load".into())
             .spawn(move || {
-                let name = this.runtime.assembly().config().config.stt.default.clone();
+                let assembly = this.runtime.assembly();
+                if assembly.default_stt_mode() != SttMode::Local {
+                    if !this.idle.in_use() {
+                        this.unload();
+                    }
+                    this.set_status(this.on_demand_status(&assembly));
+                    return;
+                }
+                let name = assembly.config().config.stt.default.clone();
                 if let Err(missing) = this.check(&name) {
                     this.set_status(missing);
                     return;
@@ -209,6 +230,35 @@ impl EngineStt {
             })
             .map(drop)
             .unwrap_or_else(|error| tracing::warn!(%error, "stt loader thread not started"));
+    }
+
+    /// 기본 방식이 원격을 쓸 때의 상태(D-55, 트레이 준비 상태는 기본 경로로 센다): 원격 먼저면 `stt.default` 모델이
+    /// 쓸 수 없을 때(받지 않음·검증 안 됨 등) 그 상태가 할 일이고, 아니면 [`ModelState::OnDemand`]. 원격만이면 이 기기
+    /// 모델을 세지 않는다. 이미 올라가 있으면(이 기기 방식 프로필) 준비됨이다.
+    fn on_demand_status(&self, assembly: &talkloft_runtime::Assembly) -> ModelState {
+        if self.lock().loaded.is_some() {
+            return ModelState::Ready;
+        }
+        match assembly.default_stt_mode() {
+            SttMode::RemoteFirst => self
+                .check(&assembly.config().config.stt.default)
+                .err()
+                .unwrap_or(ModelState::OnDemand),
+            _ => ModelState::OnDemand,
+        }
+    }
+
+    /// 올라간 모델을 내린다. 올리는 중이면 끝난 뒤에 내린다.
+    fn unload(&self) {
+        let _loading = self
+            .load_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if self.lock().loaded.take().is_some() {
+            self.runtime.engine().unload();
+            tracing::info!("stt model unloaded");
+            (self.on_change)();
+        }
     }
 
     /// `provider` 가 올라가 있으면 그것을, 아니면 올려서 돌려준다. 블로킹이다(수 초).
@@ -290,12 +340,14 @@ impl EngineStt {
     }
 }
 
-impl SttSource for Arc<EngineStt> {
-    fn chain(&self, provider: &str) -> Result<Arc<SttChain>, NotStarted> {
+impl EngineStt {
+    /// 이 기기 칸: 올라가 있으면 그것을, 아니면 올릴 수 있는지만 보고 첫 전사 때 올리는 [`LazyStt`]. 녹음 하나가 끝까지
+    /// 쥔다 — 그동안은 쓰는 중이라 기본 모델로 되돌리지 않는다.
+    fn local_slot(self: &Arc<Self>, provider: &str) -> Result<Arc<dyn SttProvider>, ModelState> {
         let stt: Arc<dyn SttProvider> = match self.loaded(provider) {
             Some(stt) => stt,
             None => {
-                self.check(provider).map_err(model_not_started)?;
+                self.check(provider)?;
                 Arc::new(LazyStt {
                     name: provider.to_owned(),
                     owner: Arc::clone(self),
@@ -303,14 +355,76 @@ impl SttSource for Arc<EngineStt> {
                 })
             }
         };
-        // 체인은 녹음 하나가 끝까지 쥔다. 그동안은 쓰는 중이라 기본 모델로 되돌리지 않는다.
-        let stt = Arc::new(Leased {
+        Ok(Arc::new(Leased {
             inner: stt,
             _lease: self.idle.lease(),
-        });
-        // STT 제공자는 하나뿐이라 체인 길이 1이다. 시간 제한은 여기서 두지 않는다 — 받아쓰기 흐름이 녹음을 시작할 때의
-        // 구성으로 칸마다 다시 감싸 `stt.providers.<id>.timeout_ms` 를 건다(`dictation` 의 `Assembly::stt_chain`, 결정 7).
-        Ok(Arc::new(SttChain::new(vec![ChainEntry::new(stt, None)])))
+        }))
+    }
+}
+
+impl SttSource for Arc<EngineStt> {
+    /// `provider` 는 STT 경로 이름이다(D-55, `Assembly::stt_provider_name`). 지금 구성의 `Assembly::stt_route` 로 칸을
+    /// 푼다: 이 기기만이면 지금처럼(모델이 없으면 시작하지 않는다), 원격 먼저면 원격 + 이 기기(이 기기 모델을 쓸 수
+    /// 없으면 원격만 — 녹음은 시작한다), 원격만이면 원격 하나다. 풀리지 않으면(제공자가 사라짐) 「없는 제공자」다.
+    fn chain(&self, provider: &str) -> Result<Arc<SttChain>, NotStarted> {
+        let assembly = self.runtime.assembly();
+        let unknown = |detail: String| {
+            model_not_started(ModelState::Failed {
+                problem: ModelProblem::UnknownProvider {
+                    provider: provider.to_owned(),
+                },
+                detail,
+            })
+        };
+        let route = assembly
+            .stt_route(provider)
+            .ok_or_else(|| unknown(format!("`stt.providers` 에 `{provider}` 가 없다")))?;
+        let mut slots: Vec<Arc<dyn SttProvider>> = Vec::with_capacity(2);
+        if let Some(remote) = route.remote() {
+            let remote = assembly
+                .remote_stt(remote)
+                .map_err(|error| unknown(error.to_string()))?;
+            slots.push(remote);
+        }
+        if let Some(local) = route.local() {
+            match self.local_slot(local) {
+                Ok(stt) => slots.push(stt),
+                // 원격 먼저인데 이 기기 모델을 쓸 수 없다: 원격만으로 받아쓴다(D-55 「녹음 시작」).
+                Err(state) if matches!(route, SttRoute::RemoteFirst { .. }) => {
+                    tracing::info!(
+                        provider = local,
+                        reason = model_not_started(state).detail,
+                        "local stt unavailable; remote only"
+                    );
+                }
+                Err(state) => return Err(model_not_started(state)),
+            }
+        }
+        // 시간 제한은 여기서 두지 않는다 — 받아쓰기 흐름이 녹음을 시작할 때의 구성으로 칸마다 다시 감싸
+        // `stt.providers.<id>.timeout_ms`(없으면 종류별 기본값)를 건다(`dictation` 의 `Assembly::stt_chain`, 결정 7).
+        Ok(Arc::new(SttChain::new(
+            slots
+                .into_iter()
+                .map(|stt| ChainEntry::new(stt, None))
+                .collect(),
+        )))
+    }
+}
+
+/// 되돌리기 타이머가 할 일(D-55: 기본 방식이 원격을 쓰면 되돌리기는 내리기다).
+#[derive(Debug, PartialEq, Eq)]
+enum RevertAction {
+    Keep,
+    LoadDefault,
+    Unload,
+}
+
+fn revert_action(mode: SttMode, default: &str, loaded: Option<&str>) -> RevertAction {
+    match (mode, loaded) {
+        (_, None) => RevertAction::Keep,
+        (SttMode::Local, Some(name)) if name == default => RevertAction::Keep,
+        (SttMode::Local, Some(_)) => RevertAction::LoadDefault,
+        (SttMode::RemoteFirst | SttMode::RemoteOnly, Some(_)) => RevertAction::Unload,
     }
 }
 
@@ -328,6 +442,10 @@ impl SttProvider for Leased {
 
     fn capabilities(&self) -> SttCapabilities {
         self.inner.capabilities()
+    }
+
+    fn vocabulary_sent(&self, req: &SttRequest) -> Option<usize> {
+        self.inner.vocabulary_sent(req)
     }
 
     async fn transcribe(
@@ -554,5 +672,259 @@ mod tests {
             model_not_started(ModelState::Loading).reason,
             NotReadyReason::ModelLoading
         );
+    }
+
+    // --- STT 경로 (D-55) ------------------------------------------------------------------------
+
+    mod stt_route {
+        use std::ffi::OsString;
+        use std::path::Path;
+
+        use serde_json::{Value, json};
+        use talkloft_config::settings::Change;
+        use talkloft_config::{KeyPath, Platform};
+        use talkloft_engine::supervisor::SupervisorOptions;
+        use talkloft_runtime::secrets::MemorySecretStore;
+        use talkloft_runtime::settings::Edit;
+        use talkloft_runtime::{Paths, RuntimeOptions, Secrets, SettingsSource};
+
+        use super::super::*;
+
+        fn start(root: &Path) -> Arc<Runtime> {
+            let options = RuntimeOptions {
+                paths: Paths::new(root.join("data")),
+                platform: Platform::MacOs,
+                secrets: Secrets::new(Arc::new(MemorySecretStore::new()), |_| None::<OsString>),
+                resource_dir: None,
+                engine: SupervisorOptions::default(),
+                settings: SettingsSource::Database,
+            };
+            Arc::new(Runtime::start(options).unwrap().0)
+        }
+
+        fn set(runtime: &Runtime, path: &str, value: Value) {
+            runtime
+                .write_settings(Edit::Import(Change::SetKey {
+                    path: KeyPath::parse(path),
+                    value,
+                }))
+                .unwrap();
+        }
+
+        /// 원격 제공자 `remote`(닫힌 루프백 주소, 부르지 않는다)를 더하고 `stt.remote` 로 둔다. `model_file` 이면
+        /// `stt.default`(`local`)를 그 파일로 바꿔 「이 기기 모델을 쓸 수 있다」로 만든다(올리지는 않는다).
+        fn configure(runtime: &Runtime, root: &Path, mode: &str, model_file: bool) {
+            set(
+                runtime,
+                "stt.providers.remote",
+                json!({ "type": "openai_compatible", "base_url": "http://127.0.0.1:9/v1", "model": "m" }),
+            );
+            set(runtime, "stt.remote", json!("remote"));
+            if model_file {
+                let file = root.join("local.gguf");
+                std::fs::write(&file, b"not a model").unwrap();
+                set(
+                    runtime,
+                    "stt.providers.local",
+                    json!({ "type": "transcribe_cpp", "model_path": file.to_str().unwrap() }),
+                );
+            }
+            set(runtime, "stt.mode", json!(mode));
+        }
+
+        fn engine_stt(runtime: &Arc<Runtime>) -> Arc<EngineStt> {
+            EngineStt::new(
+                Arc::clone(runtime),
+                tokio::runtime::Handle::current(),
+                || {},
+            )
+        }
+
+        fn slots(chain: &SttChain) -> Vec<String> {
+            chain
+                .entries()
+                .iter()
+                .map(|e| e.provider.id().to_owned())
+                .collect()
+        }
+
+        /// `load_default` 는 스레드에서 돈다. 상태가 처음 값(`Loading`)에서 바뀔 때까지 기다린다.
+        fn settled(stt: &EngineStt) -> ModelState {
+            for _ in 0..200 {
+                let status = stt.status();
+                if status != ModelState::Loading {
+                    return status;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            stt.status()
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn local_route_is_as_before_and_needs_the_model() {
+            let dir = tempfile::tempdir().unwrap();
+            let runtime = start(dir.path());
+            let stt = engine_stt(&runtime);
+            let name = runtime.assembly().stt_provider_name(None).to_owned();
+            assert_eq!(name, "local");
+            let error = stt.chain(&name).err().expect("모델을 받지 않았다");
+            assert!(
+                matches!(error.reason, NotReadyReason::ModelMissing { .. }),
+                "{error:?}"
+            );
+        }
+
+        /// 원격 먼저인데 이 기기 모델이 없으면 원격 한 칸으로 녹음을 시작한다(`NotStarted` 가 아니다).
+        #[tokio::test(flavor = "multi_thread")]
+        async fn remote_first_without_the_model_is_remote_only() {
+            let dir = tempfile::tempdir().unwrap();
+            let runtime = start(dir.path());
+            configure(&runtime, dir.path(), "remote_first", false);
+            let stt = engine_stt(&runtime);
+            let name = runtime.assembly().stt_provider_name(None).to_owned();
+            assert_eq!(name, "remote>local");
+            let chain = stt.chain(&name).expect("녹음을 시작한다");
+            assert_eq!(slots(&chain), ["remote"]);
+        }
+
+        /// 원격 먼저이고 이 기기 모델을 쓸 수 있으면 두 칸이고, 이 기기 칸은 부르기 전에 올리지 않는다.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn remote_first_with_the_model_has_a_lazy_local_slot() {
+            let dir = tempfile::tempdir().unwrap();
+            let runtime = start(dir.path());
+            configure(&runtime, dir.path(), "remote_first", true);
+            let stt = engine_stt(&runtime);
+            let chain = stt.chain("remote>local").unwrap();
+            assert_eq!(slots(&chain), ["remote", "local"]);
+            assert!(stt.lock().loaded.is_none(), "부르기 전에는 올리지 않는다");
+            assert!(runtime.engine().loaded().is_none());
+            // 올리기 전에는 능력을 모른다(체인이 용어·문맥을 비운다). 원격 칸은 문맥을 받는다.
+            assert!(!chain.entries()[1].provider.capabilities().context_prompt);
+            assert!(chain.entries()[0].provider.capabilities().context_prompt);
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn remote_only_is_one_remote_slot_even_without_the_model() {
+            let dir = tempfile::tempdir().unwrap();
+            let runtime = start(dir.path());
+            configure(&runtime, dir.path(), "remote_only", false);
+            let stt = engine_stt(&runtime);
+            let chain = stt.chain("remote").unwrap();
+            assert_eq!(slots(&chain), ["remote"]);
+        }
+
+        /// 기본이 이기기만이고 한 프로필만 원격 먼저면, 그 프로필 녹음은 두 칸이고 칸을 만드는 것이 모델을 내리거나
+        /// 바꾸지 않는다. 기본이 원격이고 한 프로필만 이 기기면 그 프로필 녹음은 첫 전사에서 올리는 칸이다.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn profile_routes_differ_from_the_default() {
+            let dir = tempfile::tempdir().unwrap();
+            let runtime = start(dir.path());
+            configure(&runtime, dir.path(), "remote_first", true);
+            set(&runtime, "stt.mode", json!("local"));
+            runtime
+                .write_settings(Edit::Import(Change::SetProfileKey {
+                    id: "messenger".into(),
+                    path: KeyPath::parse("stt.mode"),
+                    value: json!("remote_first"),
+                }))
+                .unwrap();
+            let assembly = runtime.assembly();
+            let messenger = assembly.config().profiles.get("messenger").unwrap();
+            let name = assembly.stt_provider_name(Some(messenger)).to_owned();
+            assert_eq!(name, "remote>local");
+            assert_eq!(assembly.stt_provider_name(None), "local");
+            let stt = engine_stt(&runtime);
+            assert_eq!(slots(&stt.chain(&name).unwrap()), ["remote", "local"]);
+            assert_eq!(slots(&stt.chain("local").unwrap()), ["local"]);
+            assert!(stt.lock().loaded.is_none());
+
+            set(&runtime, "stt.mode", json!("remote_only"));
+            runtime
+                .write_settings(Edit::Import(Change::SetProfileKey {
+                    id: "messenger".into(),
+                    path: KeyPath::parse("stt.mode"),
+                    value: json!("local"),
+                }))
+                .unwrap();
+            let assembly = runtime.assembly();
+            let messenger = assembly.config().profiles.get("messenger").unwrap();
+            let name = assembly.stt_provider_name(Some(messenger)).to_owned();
+            assert_eq!(name, "local");
+            let chain = stt.chain(&name).unwrap();
+            assert_eq!(slots(&chain), ["local"]);
+            assert!(stt.lock().loaded.is_none(), "첫 전사 때 올린다");
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn an_unresolvable_route_does_not_start() {
+            let dir = tempfile::tempdir().unwrap();
+            let runtime = start(dir.path());
+            let stt = engine_stt(&runtime);
+            let error = stt.chain("gone>local").err().unwrap();
+            assert_eq!(error.reason, NotReadyReason::ModelFailed);
+        }
+
+        /// 기본 방식이 원격을 쓰면 시작 때 아무것도 올리지 않는다. 이 기기만이면 지금처럼 올린다(가짜 파일이라 실패).
+        #[tokio::test(flavor = "multi_thread")]
+        async fn load_default_loads_nothing_when_the_default_uses_remote() {
+            for (mode, model_file, expected) in [
+                ("remote_first", true, Some(ModelState::OnDemand)),
+                ("remote_only", true, Some(ModelState::OnDemand)),
+                ("remote_only", false, Some(ModelState::OnDemand)),
+                ("remote_first", false, None), // 받지 않은 기본 모델은 할 일이다
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                let runtime = start(dir.path());
+                configure(&runtime, dir.path(), mode, model_file);
+                let stt = engine_stt(&runtime);
+                stt.load_default();
+                let status = settled(&stt);
+                match expected {
+                    Some(state) => assert_eq!(status, state, "{mode} {model_file}"),
+                    None => assert!(
+                        matches!(status, ModelState::Missing { .. }),
+                        "{mode}: {status:?}"
+                    ),
+                }
+                assert!(runtime.engine().loaded().is_none());
+            }
+
+            // 대조: 이 기기만이면 올리려 한다(가짜 파일이라 실패로 끝난다).
+            let dir = tempfile::tempdir().unwrap();
+            let runtime = start(dir.path());
+            configure(&runtime, dir.path(), "local", true);
+            let stt = engine_stt(&runtime);
+            stt.load_default();
+            let status = settled(&stt);
+            assert!(matches!(status, ModelState::Failed { .. }), "{status:?}");
+        }
+
+        #[test]
+        fn revert_is_unload_when_the_default_uses_remote() {
+            use super::super::{RevertAction, revert_action};
+            assert_eq!(
+                revert_action(SttMode::Local, "local", None),
+                RevertAction::Keep
+            );
+            assert_eq!(
+                revert_action(SttMode::Local, "local", Some("local")),
+                RevertAction::Keep
+            );
+            assert_eq!(
+                revert_action(SttMode::Local, "local", Some("local-whisper")),
+                RevertAction::LoadDefault
+            );
+            for mode in [SttMode::RemoteFirst, SttMode::RemoteOnly] {
+                assert_eq!(revert_action(mode, "local", None), RevertAction::Keep);
+                assert_eq!(
+                    revert_action(mode, "local", Some("local")),
+                    RevertAction::Unload
+                );
+                assert_eq!(
+                    revert_action(mode, "local", Some("local-whisper")),
+                    RevertAction::Unload
+                );
+            }
+        }
     }
 }

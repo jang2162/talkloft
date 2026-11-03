@@ -12,7 +12,8 @@ use crate::records::{
 };
 use crate::schema::{MIGRATIONS, SCHEMA_VERSION};
 use crate::types::{
-    CorrectionId, DeviceId, PromptVersionId, ProposalId, UnixMillis, UtteranceId, next_ulid,
+    CorrectionId, DeviceId, PromptVersionId, ProposalId, ProposalStatus, SensitiveText, UnixMillis,
+    UtteranceId, next_ulid,
 };
 use crate::upgrade::{backup_before_upgrade, user_version};
 
@@ -63,6 +64,29 @@ impl Store {
     /// 돌려준 [`ReadOnlyStore`] 에는 쓰기 메서드가 없다.
     pub fn open_read_only(path: impl AsRef<Path>) -> Result<ReadOnlyStore> {
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        Self::open_existing(path.as_ref(), flags).map(ReadOnlyStore)
+    }
+
+    /// 플레이그라운드의 제안·적용(`talkloft prompt propose`·`apply`·`rollback`)이 여는 기록 DB. 읽기 전용 열기와 같이
+    /// 파일을 만들지 않고 WAL 전환·마이그레이션도 하지 않으며 판이 다르면 열지 않는다(CLI 는 판을 올리지 않는다).
+    /// 돌려준 [`PlaygroundStore`] 의 쓰기 메서드는 제안(`prompt_proposal`)과 프롬프트 버전뿐이다 — 발화·수정 기록에
+    /// 쓸 길이 타입에 없다.
+    pub fn open_for_playground(path: impl AsRef<Path>) -> Result<PlaygroundStore> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let store = Self::open_existing(path.as_ref(), flags)?;
+        // 파일이 쓰기 금지면 SQLite 는 오류 없이 읽기 전용으로 연다. 쓸 때(LLM 호출을 마친 뒤)가 아니라 여기서 알린다.
+        if store.conn.is_readonly(rusqlite::MAIN_DB)? {
+            return Err(Error::Sqlite(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_READONLY),
+                Some("the history database is read-only".to_owned()),
+            )));
+        }
+        // SQLite 는 연결마다 외래 키 검사가 꺼진 채로 시작한다(`device_id` 가 `device` 를 가리킨다).
+        store.conn.pragma_update(None, "foreign_keys", true)?;
+        Ok(PlaygroundStore(ReadOnlyStore(store)))
+    }
+
+    fn open_existing(path: &Path, flags: OpenFlags) -> Result<Self> {
         let conn = Connection::open_with_flags(path, flags)?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
         let store = Self { conn };
@@ -79,7 +103,7 @@ impl Store {
                 supported: SCHEMA_VERSION,
             });
         }
-        Ok(ReadOnlyStore(store))
+        Ok(store)
     }
 
     /// 시험용 메모리 DB. 메모리 DB는 WAL 을 쓸 수 없어 `journal_mode` 가 `memory` 다.
@@ -263,6 +287,22 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// 한 앱·프로필의 최근 발화(새것부터, 톰스톤 제외). `None` 은 그 열이 비어 있는 발화다(거르지 않음이 아니다) —
+    /// 통계의 「앱·프로필별」 표 한 줄에서 기록 화면으로 갈 때 쓴다(stats-dashboard.md 「화면」).
+    pub fn recent_utterances_of(
+        &self,
+        app_id: Option<&str>,
+        profile_id: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<Utterance>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT * FROM utterance WHERE deleted_at IS NULL AND app_id IS ?1 AND profile_id IS ?2 \
+             ORDER BY created_at DESC, id DESC LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![app_id, profile_id, limit], utterance_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// 톰스톤으로 지운다. 지운 행이 있으면 `true`, 없거나 이미 지웠으면 `false`.
     pub fn delete_utterance(&self, id: &UtteranceId) -> Result<bool> {
         self.tombstone("utterance", id)
@@ -398,20 +438,51 @@ impl Store {
             .query_row(
                 "SELECT * FROM prompt_proposal WHERE id = ?1 AND deleted_at IS NULL",
                 [id],
-                |row| {
-                    Ok(PromptProposal {
-                        id: row.get("id")?,
-                        device_id: row.get("device_id")?,
-                        created_at: row.get("created_at")?,
-                        updated_at: row.get("updated_at")?,
-                        deleted_at: row.get("deleted_at")?,
-                        patch_json: row.get("patch_json")?,
-                        preview_json: row.get("preview_json")?,
-                        status: row.get("status")?,
-                    })
-                },
+                proposal_from_row,
             )
             .optional()?)
+    }
+
+    /// 제안을 적용했다고 표시한다: 상태를 `applied` 로, `preview_json` 을 적용 기록을 더한 값으로. 열린(`open`) 제안만
+    /// 바꾼다. 바꿨으면 `true`.
+    pub fn mark_prompt_proposal_applied(
+        &self,
+        id: &ProposalId,
+        preview_json: &SensitiveText,
+    ) -> Result<bool> {
+        let now = UnixMillis::now();
+        let changed = self.conn.execute(
+            "UPDATE prompt_proposal SET status = ?1, preview_json = ?2, updated_at = ?3 \
+             WHERE id = ?4 AND status = ?5 AND deleted_at IS NULL",
+            params![
+                ProposalStatus::Applied,
+                preview_json,
+                now,
+                id,
+                ProposalStatus::Open
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// 적용한(`applied`) 제안, 만든 순서로 새것부터.
+    pub fn applied_prompt_proposals(&self, limit: u32) -> Result<Vec<PromptProposal>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT * FROM prompt_proposal WHERE status = ?1 AND deleted_at IS NULL \
+             ORDER BY created_at DESC, id DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![ProposalStatus::Applied, limit], proposal_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// 프롬프트 버전, 처음 저장한 순서로 새것부터.
+    pub fn recent_prompt_versions(&self, limit: u32) -> Result<Vec<PromptVersion>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT * FROM prompt_version WHERE deleted_at IS NULL \
+             ORDER BY created_at DESC, id DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit], prompt_version_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     // `table` 은 이 파일 안의 상수만 넘긴다. 바깥 입력을 SQL 에 이어 붙이지 않는다.
@@ -476,6 +547,50 @@ impl ReadOnlyStore {
 
     pub fn get_prompt_proposal(&self, id: &ProposalId) -> Result<Option<PromptProposal>> {
         self.0.get_prompt_proposal(id)
+    }
+
+    pub fn applied_prompt_proposals(&self, limit: u32) -> Result<Vec<PromptProposal>> {
+        self.0.applied_prompt_proposals(limit)
+    }
+
+    pub fn recent_prompt_versions(&self, limit: u32) -> Result<Vec<PromptVersion>> {
+        self.0.recent_prompt_versions(limit)
+    }
+}
+
+/// [`Store::open_for_playground`] 로 연 기록 DB. 읽기는 [`ReadOnlyStore`] 와 같고, 쓰기는 플레이그라운드의 제안과
+/// 프롬프트 버전뿐이다(playground.md 「저장소 변경」). 발화·수정 기록·기기 행에 쓰는 메서드는 없다.
+///
+/// ```compile_fail
+/// # fn f(path: &std::path::Path) {
+/// let store = talkloft_store::Store::open_for_playground(path).unwrap();
+/// let _ = store.register_device("x");
+/// # }
+/// ```
+pub struct PlaygroundStore(ReadOnlyStore);
+
+impl PlaygroundStore {
+    /// 읽기 메서드.
+    pub fn read(&self) -> &ReadOnlyStore {
+        &self.0
+    }
+
+    /// 아무 상태·미리보기의 행도 넣는다. 플레이그라운드는 이것을 직접 부르지 않고 runtime
+    /// `playground::record_proposal`(회귀 확인 결과만 받아 열린 제안으로 넣는다)을 지난다.
+    pub fn insert_prompt_proposal(&self, new: &NewPromptProposal) -> Result<PromptProposal> {
+        self.0.0.insert_prompt_proposal(new)
+    }
+
+    pub fn mark_prompt_proposal_applied(
+        &self,
+        id: &ProposalId,
+        preview_json: &SensitiveText,
+    ) -> Result<bool> {
+        self.0.0.mark_prompt_proposal_applied(id, preview_json)
+    }
+
+    pub fn save_prompt_version(&self, new: &NewPromptVersion) -> Result<PromptVersion> {
+        self.0.0.save_prompt_version(new)
     }
 }
 
@@ -544,6 +659,19 @@ fn correction_from_row(row: &Row<'_>) -> rusqlite::Result<Correction> {
         source: row.get("source")?,
         edit_ops_json: row.get("edit_ops_json")?,
         use_as_example: row.get("use_as_example")?,
+    })
+}
+
+fn proposal_from_row(row: &Row<'_>) -> rusqlite::Result<PromptProposal> {
+    Ok(PromptProposal {
+        id: row.get("id")?,
+        device_id: row.get("device_id")?,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+        deleted_at: row.get("deleted_at")?,
+        patch_json: row.get("patch_json")?,
+        preview_json: row.get("preview_json")?,
+        status: row.get("status")?,
     })
 }
 

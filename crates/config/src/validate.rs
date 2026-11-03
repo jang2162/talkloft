@@ -5,7 +5,9 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
-use crate::config_file::{Config, LlmProviderType, RAW_PROVIDER};
+use crate::config_file::{
+    Config, LlmProviderType, RAW_PROVIDER, SttConfig, SttMode, SttProviderType,
+};
 use crate::de::FileContext;
 use crate::diagnostic::{Diagnostic, KeyPath, Severity};
 use crate::dictionary::{Dictionary, Replacement};
@@ -56,37 +58,101 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
     let mut sink = Sink { context, out };
 
     let stt = root().key("stt");
-    if !config.stt.providers.contains_key(&config.stt.default) {
-        sink.error(
+    match config.stt.providers.get(&config.stt.default) {
+        None => sink.error(
             stt.key("default"),
             format!(
                 "STT 제공자 `{}`가 `stt.providers`에 없다",
                 config.stt.default
             ),
-        );
+        ),
+        Some(provider) if provider.kind != SttProviderType::TranscribeCpp => sink.error(
+            stt.key("default"),
+            "`stt.default`는 이 기기 모델(`transcribe_cpp`) 제공자여야 한다. 원격 서버는 `stt.remote`와 `stt.mode`로 쓴다",
+        ),
+        Some(_) => {}
     }
     for (id, provider) in &config.stt.providers {
-        if provider.model.is_some() == provider.model_path.is_some() {
-            sink.error(
-                stt.key("providers").key(id.clone()),
-                "`model`(카탈로그 ID)과 `model_path` 중 하나만 쓴다",
-            );
+        let path = stt.key("providers").key(id.clone());
+        match provider.kind {
+            SttProviderType::TranscribeCpp => {
+                if provider.model.is_some() == provider.model_path.is_some() {
+                    sink.error(
+                        path.clone(),
+                        "`model`(카탈로그 ID)과 `model_path` 중 하나만 쓴다",
+                    );
+                }
+                for (key, present) in [
+                    ("base_url", provider.base_url.is_some()),
+                    ("api_key", provider.api_key.is_some()),
+                    ("vocabulary", provider.vocabulary.is_some()),
+                ] {
+                    if present {
+                        sink.error(
+                            path.key(key),
+                            format!("`{key}`는 원격(`openai_compatible`) STT 제공자에만 쓴다"),
+                        );
+                    }
+                }
+            }
+            SttProviderType::OpenaiCompatible => {
+                if provider.base_url.is_none() {
+                    sink.error(
+                        path.clone(),
+                        "`openai_compatible` STT 제공자에는 `base_url`이 필요하다",
+                    );
+                }
+                if provider.model.is_none() {
+                    sink.error(
+                        path.clone(),
+                        "`openai_compatible` STT 제공자에는 `model`(서버의 모델 이름)이 필요하다",
+                    );
+                }
+                for (key, present) in [
+                    ("model_path", provider.model_path.is_some()),
+                    ("quant", provider.quant.is_some()),
+                    ("device", provider.device.is_some()),
+                ] {
+                    if present {
+                        sink.error(
+                            path.key(key),
+                            format!("`{key}`는 이 기기 모델(`transcribe_cpp`) STT 제공자에만 쓴다"),
+                        );
+                    }
+                }
+            }
         }
         // 상대 경로는 어디를 기준으로 읽느냐(앱·CLI의 작업 폴더, 가져온 파일의 자리)에 따라 다른 파일을 가리킨다(D-27).
-        if let Some(path) = &provider.model_path
-            && !Path::new(path).is_absolute()
+        if let Some(model_path) = &provider.model_path
+            && !Path::new(model_path).is_absolute()
         {
             sink.error(
-                stt.key("providers").key(id.clone()).key("model_path"),
+                path.key("model_path"),
                 "`model_path`는 절대 경로여야 한다. 가져오는 YAML에서는 맨 앞의 `~`를 홈 폴더로 펼친다",
             );
         }
         if provider.timeout_ms == Some(0) {
             sink.error(
-                stt.key("providers").key(id.clone()).key("timeout_ms"),
+                path.key("timeout_ms"),
                 "`timeout_ms`는 1 이상이어야 한다(생략하면 기본값)",
             );
         }
+    }
+    if let Some(remote) = &config.stt.remote {
+        match config.stt.providers.get(remote) {
+            None => sink.error(
+                stt.key("remote"),
+                format!("STT 제공자 `{remote}`가 `stt.providers`에 없다"),
+            ),
+            Some(provider) if provider.kind != SttProviderType::OpenaiCompatible => sink.error(
+                stt.key("remote"),
+                "`stt.remote`는 원격(`openai_compatible`) STT 제공자여야 한다",
+            ),
+            Some(_) => {}
+        }
+    }
+    if let Some(problem) = stt_mode_problem(&config.stt, config.stt.mode, &config.stt.default) {
+        sink.error(stt.key("mode"), problem);
     }
 
     let llm = root().key("llm");
@@ -126,6 +192,26 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
         &config.llm.providers.keys().collect(),
     );
 
+    // 절약 시간 식이 타이핑 속도로 나눈다(stats-dashboard.md 「지표」).
+    if config.stats.typing_cpm == 0 {
+        sink.error_at_key(
+            root().key("stats").key("typing_cpm"),
+            "`typing_cpm`(분당 글자 수)은 1 이상이어야 한다",
+        );
+    }
+    for (id, price) in &config.stats.prices {
+        for (field, value) in [
+            ("input_per_mtok", price.input_per_mtok),
+            ("output_per_mtok", price.output_per_mtok),
+        ] {
+            if !value.is_finite() || value < 0.0 {
+                sink.error_at_key(
+                    root().key("stats").key("prices").key(id.clone()).key(field),
+                    format!("`{field}` 는 0 이상의 수여야 한다"),
+                );
+            }
+        }
+    }
     for id in config.stats.prices.keys() {
         if !config.llm.providers.contains_key(id) {
             sink.warn_at_key(
@@ -186,6 +272,26 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
             "RFC 3339 시각(예: 2026-10-14T15:00:00+09:00)으로 읽을 수 없어 내용 디버그 모드는 꺼진 것으로 본다",
         );
     }
+}
+
+/// 방식 `mode`와 이 기기 모델 `local`로 고른 경로가 풀리지 않으면 그 이유(D-55). 원격 방식인데 `stt.remote`가 없거나,
+/// 원격 경로 이름이 어떤 STT 제공자 ID와 글자까지 같으면(경로 이름으로 체인을 고르므로 그 제공자 하나로 풀린다) 오류다.
+fn stt_mode_problem(stt: &SttConfig, mode: SttMode, local: &str) -> Option<String> {
+    if !mode.uses_remote() {
+        return None;
+    }
+    if stt.remote.is_none() {
+        return Some(format!(
+            "`{}` 방식은 원격 STT 제공자를 쓴다. `stt.remote`에 `openai_compatible` 제공자를 적는다",
+            mode.as_str()
+        ));
+    }
+    let route = stt.route_name(mode, local);
+    (mode == SttMode::RemoteFirst && stt.providers.contains_key(&route)).then(|| {
+        format!(
+            "원격 경로 이름 `{route}`가 같은 이름의 STT 제공자와 겹친다. 그 제공자의 ID를 바꾼다"
+        )
+    })
 }
 
 /// 프로필 단축키. 늘 등록되므로 입력 키 규칙(D-36)도 건다. 꺼진 프로필도 본다 — 켜는 순간 등록되기 때문이다.
@@ -470,7 +576,6 @@ pub(crate) fn examples(file: &ExamplesFile, context: &FileContext, out: &mut Vec
 // --- 파일 간 -------------------------------------------------------------------
 
 pub(crate) fn cross(set: &ConfigSet, contexts: &Contexts, out: &mut Vec<Diagnostic>) {
-    let stt_ids: BTreeSet<&String> = set.config.stt.providers.keys().collect();
     let llm_ids: BTreeSet<&String> = set.config.llm.providers.keys().collect();
 
     let mut sink = Sink {
@@ -479,13 +584,37 @@ pub(crate) fn cross(set: &ConfigSet, contexts: &Contexts, out: &mut Vec<Diagnost
     };
     for (i, profile) in set.profiles.profiles.iter().enumerate() {
         let path = root().key("profiles").index(i);
-        if let Some(provider) = &profile.stt.provider
-            && !stt_ids.contains(provider)
+        let stt = &set.config.stt;
+        if let Some(provider) = &profile.stt.provider {
+            match stt.providers.get(provider) {
+                None => sink.error(
+                    path.key("stt").key("provider"),
+                    format!("STT 제공자 `{provider}`가 config.yaml의 `stt.providers`에 없다"),
+                ),
+                Some(definition) if definition.kind != SttProviderType::TranscribeCpp => sink
+                    .error(
+                        path.key("stt").key("provider"),
+                        "프로필 `stt.provider`는 이 기기 모델(`transcribe_cpp`) 제공자여야 한다. 원격 서버는 `stt.mode`로 쓴다",
+                    ),
+                Some(_) => {}
+            }
+        }
+        // 기기 설정의 방식을 따르면서 `stt.remote`가 없는 것은 config.yaml 쪽(`stt.mode`)이 이미 보고했다.
+        // 꺼진 프로필도 본다 — 켜는 순간 쓰인다.
+        let inherits_missing_remote = profile.stt.mode.is_none() && stt.remote.is_none();
+        if (profile.stt.mode.is_some() || profile.stt.provider.is_some())
+            && !inherits_missing_remote
         {
-            sink.error(
-                path.key("stt").key("provider"),
-                format!("STT 제공자 `{provider}`가 config.yaml의 `stt.providers`에 없다"),
-            );
+            let mode = profile.stt.mode.unwrap_or(stt.mode);
+            let local = profile.stt.provider.as_deref().unwrap_or(&stt.default);
+            if let Some(problem) = stt_mode_problem(stt, mode, local) {
+                let key = if profile.stt.mode.is_some() {
+                    "mode"
+                } else {
+                    "provider"
+                };
+                sink.error(path.key("stt").key(key), problem);
+            }
         }
         let llm = path.key("llm");
         if let Some(chain) = &profile.llm.chain {

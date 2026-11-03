@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { commands, type HotkeyField, type InputDevices, type ScreenView } from "../bindings";
+import { commands, type HotkeyField, type InputDevices, type ScreenView, type SpeechEdit } from "../bindings";
 import { bytes, modeLabel } from "../format";
 import { CleanupSection } from "./Cleanup";
+import { SpeechInputSection } from "./SpeechInput";
 import { HotkeyRecorder } from "./HotkeyRecorder";
 import { fromResult, type Load } from "./logic";
 import {
@@ -10,6 +11,7 @@ import {
   hotkeyText,
   LANGUAGES,
   MODES,
+  REMOTE_ONLY_MODEL_TEXT,
 } from "./screen";
 import { ErrorState, Header, isMac, Loading } from "./shared";
 import { DefaultBadge, SaveNote, useFieldResults, useScreen } from "./useScreen";
@@ -26,6 +28,14 @@ export function Preferences() {
   const view = load.data;
   const store = (field: string, edit: Parameters<typeof save>[0]) => save(edit).then((r) => results.set(field, r));
   const run = (field: string, edit: Parameters<typeof save>[0]) => void store(field, edit);
+  const saveSpeech = (field: string, edit: SpeechEdit) =>
+    commands
+      .saveSpeechSetting(edit)
+      .then((r) => apply(r.status === "ok" ? r.data : r))
+      .then((r) => {
+        results.set(field, r);
+        return r;
+      });
 
   return (
     <section>
@@ -116,6 +126,9 @@ export function Preferences() {
           <SaveNote result={results.of("language")} />
         </div>
       </div>
+
+      <h2>음성 인식(STT) 방식</h2>
+      <SpeechInputSection speech={view.speech} save={saveSpeech} resultOf={results.of} />
 
       <h2>정리 방식</h2>
       <CleanupSection
@@ -271,6 +284,7 @@ function SttRow({
       <p className="hint">
         제공자 <code>{stt.provider}</code> 의 모델을 바꿔요. 새 모델은 받아 둔 것이 없으면 「설정 도우미」의 STT 모델 단계에서 받아요.
       </p>
+      {view.speech.mode === "remote_only" && <p className="hint">{REMOTE_ONLY_MODEL_TEXT}</p>}
       <SaveNote result={result} />
     </div>
   );

@@ -602,6 +602,23 @@ mod tests {
     use super::*;
     use crate::paste::{ClipboardOutcome, PasteSettlement, TxGate, GATE_WAIT_LIMIT};
 
+    /// 실제 AppKit 페이스트보드를 만지는 시험끼리 차례로 돌린다. 시험은 이름 붙인 개인 페이스트보드
+    /// (`pasteboardWithUniqueName`)만 써서 사용자의 클립보드와는 엇갈리지 않지만, libtest 가 병렬로 돌리면 두 스레드가
+    /// 동시에 `NSPasteboard`(스레드 안전이 문서화되지 않았다)와 소유자 콜백을 쓴다. 개인 페이스트보드도 모든 호출이
+    /// 시스템 페이스트보드 서버(pboard)를 거치므로 동시 호출이 서로의 시간을 먹는다.
+    static PASTEBOARD: Mutex<()> = Mutex::new(());
+
+    /// 정산 스레드를 기다리는 한도. 이 시험이 잡는 회귀는 영영 멈춤(2026-10-18 자기 대기)이라 한도가 길어도 잡힌다.
+    /// 짧으면 바쁜 기계에서 pboard 왕복 몇 번이 늦어진 것을 멈춤으로 잘못 본다.
+    const SETTLE_WAIT: Duration = Duration::from_secs(30);
+
+    fn pasteboard_turn() -> std::sync::MutexGuard<'static, ()> {
+        // 앞 시험이 실패(패닉)해 독이 든 잠금도 차례를 넘겨준다.
+        PASTEBOARD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Publishes a promise owned by a real provider on a private pasteboard (never the user's
     /// clipboard), with `saved` as the clipboard to restore.
     fn pending_on(
@@ -645,6 +662,7 @@ mod tests {
     /// transaction state lock across that, or the (main) thread waits on itself forever.
     #[test]
     fn restoring_does_not_wait_on_the_ownership_callback() {
+        let _turn = pasteboard_turn();
         let (done_tx, done_rx) = mpsc::channel();
         thread::spawn(move || {
             let pasteboard = NSPasteboard::pasteboardWithUniqueName();
@@ -659,7 +677,7 @@ mod tests {
             let _ = done_tx.send((settled.try_recv().ok(), restored));
         });
         let (settlement, restored) = done_rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(SETTLE_WAIT)
             .expect("정산이 소유권 콜백을 기다리며 멈췄다");
         assert_eq!(
             settlement.map(|s| s.clipboard),
@@ -672,6 +690,7 @@ mod tests {
     /// 로는 모른다.
     #[test]
     fn a_copy_made_while_sending_enter_is_not_overwritten() {
+        let _turn = pasteboard_turn();
         let (done_tx, done_rx) = mpsc::channel();
         thread::spawn(move || {
             let pasteboard = NSPasteboard::pasteboardWithUniqueName();
@@ -692,7 +711,7 @@ mod tests {
             let _ = done_tx.send((enter_presses, settled.try_recv().ok(), left));
         });
         let (enter_presses, settlement, left) = done_rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(SETTLE_WAIT)
             .expect("정산이 끝나지 않았다");
         assert_eq!(enter_presses, 1);
         assert_eq!(

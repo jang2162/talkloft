@@ -40,11 +40,28 @@ const REQUEST_FAILED: &str = "request failed";
 /// 클라이언트 타임아웃은 두지 않는다. 제공자별 타임아웃과 발화 예산은 `LlmChain` 이 이 future 를
 /// 버리는 것으로 지킨다(providers.md 「체인과 폴백」). 여기서 따로 두면 두 값이 갈린다.
 pub(crate) fn client(loopback: bool) -> Result<Client, BuildError> {
-    let mut builder = Client::builder().redirect(reqwest::redirect::Policy::none());
+    builder(loopback).build().map_err(|_| BuildError::Client)
+}
+
+/// 원격 STT 의 클라이언트. [`client`] 와 같고 연결 시간 제한만 더한다(D-55). 꺼진 사설망 상대(Tailscale)에게 연결이
+/// 응답 없이 걸려도 칸의 시간 제한 전체를 기다리지 않고 `Unavailable`(`connect failed`)로 다음 칸에 넘긴다.
+pub(crate) fn client_with_connect_timeout(
+    loopback: bool,
+    connect_timeout: std::time::Duration,
+) -> Result<Client, BuildError> {
+    builder(loopback)
+        .connect_timeout(connect_timeout)
+        .build()
+        .map_err(|_| BuildError::Client)
+}
+
+fn builder(loopback: bool) -> reqwest::ClientBuilder {
+    let builder = Client::builder().redirect(reqwest::redirect::Policy::none());
     if loopback {
-        builder = builder.no_proxy();
+        builder.no_proxy()
+    } else {
+        builder
     }
-    builder.build().map_err(|_| BuildError::Client)
 }
 
 /// `http(s)` 주소만 받고, 뒤에 붙일 경로가 마지막 조각을 갈아 끼우지 않도록 `/` 로 끝나게 한다.
@@ -87,38 +104,75 @@ pub(crate) fn secret_header(
     Ok(value)
 }
 
+/// 요청 한 건이 실패한 까닭. 상태 코드를 그대로 들고 있어 연결 확인(D-55)이 결과를 나눌 수 있다. 체인에 넘길 때는
+/// [`CallError::into_provider_error`] 로 오류 분류 표대로 바꾼다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CallError {
+    Status(StatusCode),
+    Connect,
+    Request,
+    Timeout,
+    TooLarge,
+    Malformed,
+    Cancelled,
+}
+
+impl CallError {
+    pub(crate) fn into_provider_error(self) -> ProviderError {
+        match self {
+            Self::Status(status) => classify_status(status),
+            Self::Connect => ProviderError::unavailable(CONNECT_FAILED),
+            Self::Request => ProviderError::unavailable(REQUEST_FAILED),
+            Self::Timeout => ProviderError::Timeout,
+            Self::TooLarge => ProviderError::invalid_output(RESPONSE_TOO_LARGE),
+            Self::Malformed => ProviderError::invalid_output(MALFORMED_RESPONSE),
+            Self::Cancelled => ProviderError::Cancelled,
+        }
+    }
+}
+
 /// 요청을 보내고 성공 응답 본문을 `T` 로 읽는다. `cancel` 이 오면 요청 future 를 버려 연결을 끊고
 /// 곧바로 `Cancelled` 를 낸다.
 pub(crate) async fn send_json<T: DeserializeOwned>(
     request: RequestBuilder,
     cancel: &CancelToken,
 ) -> Result<T, ProviderError> {
+    send_json_detailed(request, cancel)
+        .await
+        .map_err(CallError::into_provider_error)
+}
+
+/// [`send_json`] 과 같고 실패를 [`CallError`] 로 낸다.
+pub(crate) async fn send_json_detailed<T: DeserializeOwned>(
+    request: RequestBuilder,
+    cancel: &CancelToken,
+) -> Result<T, CallError> {
     if cancel.is_cancelled() {
-        return Err(ProviderError::Cancelled);
+        return Err(CallError::Cancelled);
     }
     let call = async {
         let response = request.send().await.map_err(classify_transport)?;
         let status = response.status();
         if !status.is_success() {
             // 오류 본문은 읽지 않는다. 요청 내용이나 키를 되돌려 주는 서버가 있다.
-            return Err(classify_status(status));
+            return Err(CallError::Status(status));
         }
         let body = read_capped(response, MAX_RESPONSE_BYTES).await?;
-        serde_json::from_slice(&body).map_err(|_| ProviderError::invalid_output(MALFORMED_RESPONSE))
+        serde_json::from_slice(&body).map_err(|_| CallError::Malformed)
     };
     tokio::select! {
         biased;
-        () = cancel.cancelled() => Err(ProviderError::Cancelled),
+        () = cancel.cancelled() => Err(CallError::Cancelled),
         result = call => result,
     }
 }
 
 /// 본문을 조각으로 읽다가 `limit` 을 넘으면 그 자리에서 멈춘다(`Content-Length` 를 믿지 않는다).
-async fn read_capped(mut response: Response, limit: usize) -> Result<Vec<u8>, ProviderError> {
+async fn read_capped(mut response: Response, limit: usize) -> Result<Vec<u8>, CallError> {
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(classify_transport)? {
         if body.len() + chunk.len() > limit {
-            return Err(ProviderError::invalid_output(RESPONSE_TOO_LARGE));
+            return Err(CallError::TooLarge);
         }
         body.extend_from_slice(&chunk);
     }
@@ -136,13 +190,16 @@ fn classify_status(status: StatusCode) -> ProviderError {
     }
 }
 
-fn classify_transport(error: reqwest::Error) -> ProviderError {
-    if error.is_timeout() {
-        ProviderError::Timeout
-    } else if error.is_connect() {
-        ProviderError::unavailable(CONNECT_FAILED)
+/// 연결 단계의 실패(거부, 연결 시간 제한)를 시간 초과보다 먼저 본다. 연결 시간 제한은 reqwest 가 `is_timeout` 과
+/// `is_connect` 를 함께 켜는데, 설계는 그것을 `Unavailable`(`connect failed`)로 둔다(D-55) — 서버에 닿지 못한
+/// 것이지 처리가 늦은 것이 아니다. 클라이언트 타임아웃을 두지 않는 LLM 쪽은 이 순서와 상관없다.
+fn classify_transport(error: reqwest::Error) -> CallError {
+    if error.is_connect() {
+        CallError::Connect
+    } else if error.is_timeout() {
+        CallError::Timeout
     } else {
-        ProviderError::unavailable(REQUEST_FAILED)
+        CallError::Request
     }
 }
 

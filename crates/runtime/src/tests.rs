@@ -651,3 +651,396 @@ async fn stuck_stt_times_out_after_the_configured_time_and_the_chain_moves_on() 
     assert_eq!(out.attempts[0].outcome.as_str(), "timeout");
     assert!(started.elapsed() >= Duration::from_millis(50));
 }
+
+// --- LLM 준비 운전 (D-54) ---------------------------------------------------------------------------------
+
+mod warm_up {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+
+    /// `self-hosted`(키 없는 자체 서버, `server` 를 가리킴), `keyed`(같은 형식에 키), `anthropic-keyless`(키 없는
+    /// `anthropic`), `anthropic-fast` 를 두고
+    /// 기본 체인을 `chain` 으로 한 구성. 프로필은 `on`(체인 없음)·`off`(정리 꺼짐)·`api-first`(API 가 맨 앞).
+    fn assembly(server: &MockServer, chain: &[&str]) -> Assembly {
+        assembly_at(&format!("{}/v1", server.uri()), chain)
+    }
+
+    fn assembly_at(base_url: &str, chain: &[&str]) -> Assembly {
+        let mut set = talkloft_config::settings::initial_settings(Platform::MacOs)
+            .to_config_set(Platform::MacOs)
+            .unwrap()
+            .value;
+        let llm = &mut set.config.llm;
+        llm.providers.insert(
+            "self-hosted".into(),
+            serde_json::from_value(json!({
+                "type": "openai_compatible", "base_url": base_url, "model": "gemma4:e4b"
+            }))
+            .unwrap(),
+        );
+        llm.providers.insert(
+            "keyed".into(),
+            serde_json::from_value(json!({
+                "type": "openai_compatible", "base_url": base_url, "model": "gpt-x",
+                "api_key": "env:TALKLOFT_TEST_OPENAI"
+            }))
+            .unwrap(),
+        );
+        // 키 없는 `anthropic`: 키가 없다고 자체 서버가 아니다(형식도 본다).
+        llm.providers.insert(
+            "anthropic-keyless".into(),
+            serde_json::from_value(json!({
+                "type": "anthropic", "base_url": base_url, "model": "claude-x"
+            }))
+            .unwrap(),
+        );
+        llm.chain = chain.iter().map(|&c| c.to_owned()).collect();
+        set.profiles.profiles = vec![
+            serde_json::from_value(json!({ "id": "on" })).unwrap(),
+            serde_json::from_value(json!({ "id": "off", "llm": { "enabled": false } })).unwrap(),
+            serde_json::from_value(
+                json!({ "id": "api-first", "llm": { "chain": ["anthropic-fast", "self-hosted"] } }),
+            )
+            .unwrap(),
+        ];
+        let secrets = Secrets::new(Arc::new(MemorySecretStore::new()), |name| {
+            (name == "TALKLOFT_TEST_OPENAI").then(|| OsString::from(CANARY))
+        });
+        Assembly::build(Arc::new(set), &secrets).unwrap()
+    }
+
+    fn profile<'a>(assembly: &'a Assembly, id: &str) -> Option<&'a talkloft_config::Profile> {
+        assembly
+            .config()
+            .profiles
+            .profiles
+            .iter()
+            .find(|p| p.id == id)
+    }
+
+    async fn mount(server: &MockServer, delay: Duration) {
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "choices": [] }))
+                    .set_delay(delay),
+            )
+            .mount(server)
+            .await;
+    }
+
+    async fn requests(server: &MockServer) -> usize {
+        server.received_requests().await.unwrap().len()
+    }
+
+    /// 대상은 이번 발화의 체인 맨 앞 칸이 키 없는 `openai_compatible` 일 때뿐이다.
+    #[tokio::test]
+    async fn only_a_keyless_openai_compatible_provider_at_the_front_is_warmed() {
+        let server = MockServer::start().await;
+        let local_first = assembly(&server, &["self-hosted", "anthropic-fast"]);
+        assert_eq!(local_first.warm_up_target(None), Some("self-hosted"));
+        assert_eq!(
+            local_first.warm_up_target(profile(&local_first, "on")),
+            Some("self-hosted"),
+            "체인이 없는 프로필은 기본 체인"
+        );
+        assert_eq!(
+            local_first.warm_up_target(profile(&local_first, "api-first")),
+            None,
+            "프로필 체인의 맨 앞이 API"
+        );
+        assert_eq!(
+            local_first.warm_up_target(profile(&local_first, "off")),
+            None,
+            "정리가 꺼진 프로필"
+        );
+        for chain in [
+            &["anthropic-fast", "self-hosted"][..],
+            &["keyed", "self-hosted"],
+            &["anthropic-keyless", "self-hosted"],
+            &[],
+        ] {
+            assert_eq!(
+                assembly(&server, chain).warm_up_target(None),
+                None,
+                "{chain:?}"
+            );
+        }
+    }
+
+    /// 대상이 아니면 아무것도 보내지 않는다(API 맨 앞, 정리 꺼짐, 키 있는 자체 형식).
+    #[tokio::test]
+    async fn nothing_is_sent_when_there_is_no_target() {
+        let server = MockServer::start().await;
+        mount(&server, Duration::ZERO).await;
+        let local_first = assembly(&server, &["self-hosted"]);
+        assert!(local_first.warm_llm(profile(&local_first, "off")).is_none());
+        assert!(
+            local_first
+                .warm_llm(profile(&local_first, "api-first"))
+                .is_none()
+        );
+        assert!(assembly(&server, &["keyed"]).warm_llm(None).is_none());
+        assert!(
+            assembly(&server, &["anthropic-fast", "self-hosted"])
+                .warm_llm(None)
+                .is_none()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(requests(&server).await, 0);
+    }
+
+    /// tokio 런타임 밖에서 부르면 대상이어도 띄우지 않고(`None`) 패닉하지 않는다.
+    #[test]
+    fn outside_an_async_runtime_nothing_is_spawned() {
+        let assembly = assembly_at("http://127.0.0.1:9/v1", &["self-hosted"]);
+        assert_eq!(assembly.warm_up_target(None), Some("self-hosted"));
+        assert!(assembly.warm_llm(None).is_none());
+    }
+
+    /// 같은 제공자의 준비 운전이 도는 동안 다시 불러도 겹쳐 보내지 않고, 끝나면 다시 보낸다.
+    #[tokio::test]
+    async fn a_running_warm_up_is_not_sent_twice() {
+        let server = MockServer::start().await;
+        mount(&server, Duration::from_millis(300)).await;
+        let assembly = assembly(&server, &["self-hosted", "anthropic-fast"]);
+
+        let first = assembly.warm_llm(None).expect("대상이다");
+        assert!(assembly.warm_llm(None).is_none(), "진행 중");
+        assert!(
+            assembly.warm_llm(profile(&assembly, "on")).is_none(),
+            "같은 제공자를 고르는 다른 프로필도"
+        );
+        first.await.unwrap();
+        assert_eq!(requests(&server).await, 1);
+
+        assembly
+            .warm_llm(None)
+            .expect("끝났으니 다시")
+            .await
+            .unwrap();
+        assert_eq!(requests(&server).await, 2);
+    }
+
+    /// 시간 제한을 넘기면 요청을 버리고 끝나며, 진행 중 표시도 풀린다.
+    #[tokio::test]
+    async fn a_warm_up_past_its_limit_ends_and_frees_the_provider() {
+        let server = MockServer::start().await;
+        mount(&server, Duration::from_secs(20)).await;
+        let assembly = assembly(&server, &["self-hosted"]);
+
+        let started = std::time::Instant::now();
+        assembly
+            .warm_llm_within(None, Duration::from_millis(100))
+            .unwrap()
+            .await
+            .unwrap();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(
+            assembly
+                .warm_llm_within(None, Duration::from_millis(100))
+                .is_some()
+        );
+        assert_eq!(WARM_UP_LIMIT, Duration::from_secs(30));
+    }
+}
+
+// --- STT 방식과 경로 이름 (D-55) --------------------------------------------------------------------------
+
+mod stt_routes {
+    use talkloft_config::config_file::SttMode;
+    use talkloft_config::{ConfigSet, FileKind, Sources};
+
+    use super::*;
+
+    /// 읽은 이름을 남기는 저장소.
+    #[derive(Default)]
+    struct Recording(Mutex<Vec<String>>);
+    impl SecretStore for Recording {
+        fn get(&self, name: &str) -> Result<Option<SecretString>, secrets::StoreError> {
+            self.0.lock().unwrap().push(name.to_owned());
+            Ok(None)
+        }
+        fn set(&self, _: &str, _: &SecretString) -> Result<(), secrets::StoreError> {
+            Ok(())
+        }
+        fn delete(&self, _: &str) -> Result<bool, secrets::StoreError> {
+            Ok(false)
+        }
+    }
+
+    const PROVIDERS: &str = "  providers:\n    local: { type: transcribe_cpp, model: qwen3-asr-1.7b }\n    local-whisper: { type: transcribe_cpp, model: whisper-large-v3-turbo }\n    remote: { type: openai_compatible, base_url: 'http://127.0.0.1:18178/v1', model: whisper-large-v3-turbo, api_key: 'keychain:remote-stt' }\n";
+
+    /// 기기 설정 `stt` 절의 앞부분(`mode`·`remote` 등)과 프로필 목록 본문으로 구성을 만든다. LLM 체인은 비운다(키를
+    /// 읽지 않게).
+    fn build(stt_head: &str, profiles: &str) -> (Assembly, Vec<String>) {
+        let config = format!("version: 1\nstt:\n{stt_head}{PROVIDERS}llm:\n  chain: []\n");
+        let profiles = format!("version: 1\nprofiles:\n{profiles}");
+        let set = ConfigSet::from_sources(
+            &Sources::new("/cfg")
+                .with(FileKind::Config, config)
+                .with(FileKind::Profiles, profiles)
+                .with(FileKind::Dictionary, "version: 1\n"),
+            Platform::MacOs,
+        )
+        .expect("시험 설정이 검증을 지난다")
+        .value;
+        let recording = Arc::new(Recording::default());
+        let secrets = Secrets::new(Arc::clone(&recording) as Arc<dyn SecretStore>, |_| None);
+        let assembly = Assembly::build(Arc::new(set), &secrets).unwrap();
+        let read = recording.0.lock().unwrap().clone();
+        (assembly, read)
+    }
+
+    fn profile<'a>(assembly: &'a Assembly, id: &str) -> &'a talkloft_config::Profile {
+        assembly.config().profiles.get(id).unwrap()
+    }
+
+    const PROFILES: &str = "  - id: plain\n  - id: first\n    stt: { mode: remote_first }\n  - id: only\n    stt: { mode: remote_only }\n  - id: whisper-first\n    stt: { mode: remote_first, provider: local-whisper }\n  - id: forced-local\n    stt: { mode: local, provider: local-whisper }\n  - id: model-only\n    stt: { provider: local-whisper }\n";
+
+    #[test]
+    fn route_names_follow_the_profile_mode_then_the_device_mode() {
+        let (a, _) = build("  remote: remote\n", PROFILES);
+        // 기본 방식 local: 경로 이름은 이 기기 모델 ID 그대로(1단계와 같다).
+        assert_eq!(a.stt_provider_name(None), "local");
+        assert_eq!(a.default_stt_mode(), SttMode::Local);
+        let name = |id| a.stt_provider_name(Some(profile(&a, id)));
+        assert_eq!(name("plain"), "local");
+        assert_eq!(name("first"), "remote>local");
+        assert_eq!(name("only"), "remote");
+        assert_eq!(name("whisper-first"), "remote>local-whisper");
+        assert_eq!(name("forced-local"), "local-whisper");
+        assert_eq!(name("model-only"), "local-whisper");
+
+        // 기본 방식이 원격 먼저면 방식을 적지 않은 프로필도 따른다. `local` 을 적은 프로필은 덮어쓴다.
+        let (a, _) = build("  mode: remote_first\n  remote: remote\n", PROFILES);
+        assert_eq!(a.stt_provider_name(None), "remote>local");
+        assert_eq!(a.default_stt_mode(), SttMode::RemoteFirst);
+        let name = |id| a.stt_provider_name(Some(profile(&a, id)));
+        assert_eq!(name("plain"), "remote>local");
+        assert_eq!(name("model-only"), "remote>local-whisper");
+        assert_eq!(name("forced-local"), "local-whisper");
+        assert_eq!(name("only"), "remote");
+
+        let (a, _) = build("  mode: remote_only\n  remote: remote\n", "  - id: plain\n");
+        assert_eq!(a.stt_provider_name(None), "remote");
+        assert_eq!(a.default_stt_mode(), SttMode::RemoteOnly);
+    }
+
+    /// 다른 구성에서 고른(같은 `id` 지만 STT 설정이 다른) 프로필은 이 기기 모델 이름으로 물러선다.
+    #[test]
+    fn a_profile_from_another_configuration_falls_back_to_its_local_model() {
+        let (a, _) = build("  remote: remote\n", PROFILES);
+        let mut stale = profile(&a, "first").clone();
+        stale.stt.provider = Some("local-whisper".into());
+        assert_eq!(a.stt_provider_name(Some(&stale)), "local-whisper");
+    }
+
+    #[test]
+    fn route_names_resolve_to_slots() {
+        let (a, _) = build("  remote: remote\n", "  - id: plain\n");
+        assert_eq!(a.stt_route("local"), Some(SttRoute::Local("local".into())));
+        assert_eq!(
+            a.stt_route("remote"),
+            Some(SttRoute::RemoteOnly("remote".into()))
+        );
+        assert_eq!(
+            a.stt_route("remote>local-whisper"),
+            Some(SttRoute::RemoteFirst {
+                remote: "remote".into(),
+                local: "local-whisper".into()
+            })
+        );
+        assert_eq!(a.stt_route("nope"), None);
+        assert_eq!(a.stt_route("remote>nope"), None);
+        assert_eq!(
+            a.stt_route("local>remote"),
+            None,
+            "앞이 원격, 뒤가 이 기기여야 한다"
+        );
+    }
+
+    /// `>` 가 든 제공자 ID 는 이름 그대로 먼저 찾는다. 그래서 그런 ID 를 쓰는 `local` 경로는 그대로 돈다.
+    #[test]
+    fn a_provider_id_with_the_separator_is_found_by_its_exact_name_first() {
+        let config = format!(
+            "version: 1\nstt:\n  default: 'remote>local'\n{PROVIDERS}    'remote>local': {{ type: transcribe_cpp, model: qwen3-asr-1.7b }}\nllm:\n  chain: []\n"
+        );
+        let set = ConfigSet::from_sources(
+            &Sources::new("/cfg")
+                .with(FileKind::Config, config)
+                .with(FileKind::Profiles, "version: 1\n")
+                .with(FileKind::Dictionary, "version: 1\n"),
+            Platform::MacOs,
+        )
+        .expect("local 경로는 겹침 검증에 걸리지 않는다")
+        .value;
+        let secrets = Secrets::new(Arc::new(MemorySecretStore::new()), |_| None);
+        let a = Assembly::build(Arc::new(set), &secrets).unwrap();
+        assert_eq!(a.stt_provider_name(None), "remote>local");
+        assert_eq!(
+            a.stt_route("remote>local"),
+            Some(SttRoute::Local("remote>local".into()))
+        );
+    }
+
+    /// 원격 키는 기기나 어느 프로필(꺼진 프로필 포함)이 원격 방식일 때만 읽는다.
+    #[test]
+    fn the_remote_key_is_read_only_when_some_route_uses_remote() {
+        let (a, read) = build("  remote: remote\n", "  - id: plain\n");
+        assert!(read.is_empty(), "{read:?}");
+        assert!(a.key_problems().is_empty());
+
+        let (a, read) = build(
+            "  remote: remote\n",
+            "  - id: off\n    enabled: false\n    stt: { mode: remote_only }\n",
+        );
+        assert_eq!(read, ["remote-stt"]);
+        assert_eq!(
+            a.key_problems(),
+            [KeyProblem {
+                provider: "remote".into(),
+                error: SecretError::MissingKeychain {
+                    name: "remote-stt".into()
+                },
+            }]
+        );
+
+        let (_, read) = build(
+            "  mode: remote_first\n  remote: remote\n",
+            "  - id: plain\n",
+        );
+        assert_eq!(read, ["remote-stt"]);
+    }
+
+    #[test]
+    fn the_remote_provider_is_prebuilt_or_built_on_demand() {
+        let (a, _) = build(
+            "  mode: remote_first\n  remote: remote\n",
+            "  - id: plain\n",
+        );
+        let remote = a.remote_stt("remote").unwrap();
+        assert_eq!(remote.id(), "remote");
+        assert!(!remote.capabilities().audio_leaves_device, "루프백");
+
+        let (a, read) = build("  remote: remote\n", "  - id: plain\n");
+        assert!(read.is_empty());
+        assert_eq!(a.remote_stt("remote").unwrap().id(), "remote");
+        assert!(matches!(
+            a.remote_stt("local"),
+            Err(AssemblyError::UnknownRemoteStt(name)) if name == "local"
+        ));
+    }
+
+    #[test]
+    fn stt_timeouts_default_by_provider_kind() {
+        let (a, _) = build("  remote: remote\n", "  - id: plain\n");
+        assert_eq!(a.stt_timeout("local"), DEFAULT_STT_TIMEOUT);
+        assert_eq!(a.stt_timeout("remote"), DEFAULT_REMOTE_STT_TIMEOUT);
+        assert_eq!(DEFAULT_REMOTE_STT_TIMEOUT, Duration::from_secs(10));
+        assert_eq!(a.stt_timeout("nope"), DEFAULT_STT_TIMEOUT);
+    }
+}

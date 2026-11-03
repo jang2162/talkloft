@@ -114,12 +114,38 @@ fn tricky() -> Settings {
     settings
 }
 
+/// 원격 STT 제공자와 STT 방식(D-55)을 담은 설정.
+fn remote_stt() -> Settings {
+    let mut settings = initial_settings(Platform::MacOs);
+    let stt = settings
+        .config
+        .get_mut("stt")
+        .and_then(Value::as_object_mut)
+        .expect("처음 설정에 stt 제공자가 있다");
+    stt.insert("mode".into(), json!("remote_first"));
+    stt.insert("remote".into(), json!("remote"));
+    stt.get_mut("providers")
+        .and_then(Value::as_object_mut)
+        .expect("제공자 맵")
+        .insert(
+            "remote".into(),
+            json!({ "type": "openai_compatible", "base_url": "http://100.64.0.10:8080/v1", "model": "whisper-large-v3-turbo", "api_key": "keychain:remote-stt", "timeout_ms": 8000, "vocabulary": false }),
+        );
+    settings.profiles.items[1]
+        .body
+        .insert("stt".into(), json!({ "mode": "local" }));
+    settings
+}
+
 // --- 왕복 ---------------------------------------------------------------------
 
 /// 내보낸 것을 그대로 가져오면 같은 값이 된다.
 #[test]
 fn export_then_import_gives_the_same_values() {
-    for settings in [initial_settings(Platform::MacOs), tricky()] {
+    for settings in [initial_settings(Platform::MacOs), tricky(), remote_stt()] {
+        settings
+            .to_config_set(Platform::MacOs)
+            .expect("시험 설정이 검증을 지난다");
         let files = export(&settings, &Part::ALL, &plain());
         let back = reimport(&files, &Settings::default());
         assert_eq!(back, settings);

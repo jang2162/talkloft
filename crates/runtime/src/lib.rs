@@ -10,12 +10,14 @@
 //! - [`Assembly`]: 설정 하나로 만든 LLM 체인·사전 치환·STT 요청 설정.
 //! - [`stt`]: STT 제공자(`TranscribeCppStt`) 올리기. [`audio`]: VAD 자원과 마이크 열기.
 //! - [`logging`]: 실행 파일별 로그 설정과 진단 정보(logging.md).
+//! - [`playground`]: 플레이그라운드 서비스(core)에 넣을 LLM 체인과 실행 결과 파일(D-17).
 
 mod assembly;
 pub mod audio;
 pub mod device;
 pub mod logging;
 pub mod paths;
+pub mod playground;
 mod runtime;
 pub mod secrets;
 pub mod settings;
@@ -24,7 +26,10 @@ pub mod stt;
 #[cfg(test)]
 mod tests;
 
-pub use assembly::{Assembly, AssemblyError, DEFAULT_STT_TIMEOUT, KeyProblem};
+pub use assembly::{
+    Assembly, AssemblyError, DEFAULT_REMOTE_STT_TIMEOUT, DEFAULT_STT_TIMEOUT, KeyProblem, SttRoute,
+    WARM_UP_LIMIT,
+};
 pub use paths::{Paths, PathsError};
 pub use runtime::{
     ReloadOutcome, Runtime, RuntimeError, RuntimeOptions, SettingsReadError, SettingsSource,

@@ -1,9 +1,9 @@
 # 제공자 인터페이스 (D-08)
 
 - 상태: 확정 (2026-10-09)
-- 관련 결정: [D-08](../../adr/d-08-provider-interface.md), [D-30](../../adr/d-30-recording-pipeline.md), [D-28](../../adr/d-28-profiles-dictionary-stt-timeout.md), [D-29](../../adr/d-29-llm-params-guard.md), [D-04](../../adr/d-04-handy-reuse.md)
+- 관련 결정: [D-08](../../adr/d-08-provider-interface.md), [D-30](../../adr/d-30-recording-pipeline.md), [D-28](../../adr/d-28-profiles-dictionary-stt-timeout.md), [D-29](../../adr/d-29-llm-params-guard.md), [D-04](../../adr/d-04-handy-reuse.md), [D-54](../../adr/d-54-llm-warm-up-at-recording-start.md), [D-55](../../adr/d-55-remote-stt-and-stt-chain.md)
 
-STT와 LLM은 각각 하나의 trait 뒤에 두고, 제공자는 "요청 한 건을 보내고 결과 한 건을 받는" 운반만 맡는다. VAD 조각 나누기(쉼·최대 길이)는 `talkloft-audio`가 하고, `AudioSource`가 녹음 하나를 순서 있는 조각 스트림으로 낸다(D-30). 앞 조각 문맥 넘기기, 프롬프트 조립, 폴백 순서는 제공자 밖의 core 오케스트레이터가 맡는다. 그래야 로컬 엔진과 원격 API(2단계)가 같은 파이프라인을 그대로 쓴다.
+STT와 LLM은 각각 하나의 trait 뒤에 두고, 제공자는 "요청 한 건을 보내고 결과 한 건을 받는" 운반만 맡는다. VAD 조각 나누기(쉼·최대 길이)는 `talkloft-audio`가 하고, `AudioSource`가 녹음 하나를 순서 있는 조각 스트림으로 낸다(D-30). 앞 조각 문맥 넘기기, 프롬프트 조립, 폴백 순서는 제공자 밖의 core 오케스트레이터가 맡는다. 그래야 로컬 엔진과 원격 서버가 같은 파이프라인을 그대로 쓴다.
 
 ## 구성 요소
 
@@ -23,10 +23,12 @@ flowchart LR
     end
     subgraph prov[제공자 구현]
         tcpp["TranscribeCppStt<br/>engine_supervisor 경유"]
+        ostt["OpenAiCompatibleStt<br/>OpenAI 전사 API 형식 서버"]
         oai["OpenAiCompatibleLlm<br/>OpenAI·Gemini·Ollama·llama.cpp"]
         ant["AnthropicLlm"]
     end
     src --> session --> st --> sttc --> tcpp
+    sttc --> ostt
     st --> dict --> clean --> llmc
     llmc --> oai
     llmc --> ant
@@ -38,7 +40,7 @@ flowchart LR
 | `SttProvider` | PCM 조각 하나를 텍스트로 | 조각 나누기, 문맥 관리, 재시도 |
 | `LlmProvider` | 메시지 목록을 보내고 응답 텍스트 하나를 받음 | 프롬프트 조립, 출력 검사, 재시도 |
 | `StreamingTranscriber` | VAD 조각을 순서대로 STT에 넣고, 앞 조각 텍스트를 다음 요청의 `prompt`로 넘김. 조각 텍스트는 앞뒤 공백을 떼고 빈 것은 빼고 공백 하나로 잇는다. `context_prompt`는 지금까지 이은 전체다(길이 제한 없음, 첫 조각은 없음) | 제공자 선택 |
-| `SttChain`, `LlmChain` | 설정의 제공자 순서대로 시도, 타임아웃과 오류 분류, 폴백 | 요청 내용 변경 |
+| `SttChain`, `LlmChain` | 설정의 제공자 순서대로 시도, 타임아웃과 오류 분류, 폴백. STT는 발화 안에서 실패한 칸을 건너뛴다(아래 「체인과 폴백」) | 요청 내용 변경 |
 | `Cleaner` | 프로필·사전·few-shot으로 LLM 요청 조립, 출력 검사(D-12) | 네트워크 호출 |
 
 ## STT 제공자
@@ -49,6 +51,8 @@ pub trait SttProvider: Send + Sync {
     fn id(&self) -> &str;
     fn capabilities(&self) -> SttCapabilities;
     async fn transcribe(&self, req: SttRequest, cancel: CancelToken) -> Result<SttResult, ProviderError>;
+    /// 이 요청을 보내면 그 용어 중 앞에서부터 실제로 실을 수. None 이면 전부(D-55). 기본 구현은 None
+    fn vocabulary_sent(&self, req: &SttRequest) -> Option<usize> { None }
 }
 
 pub struct SttRequest {
@@ -71,21 +75,59 @@ pub struct SttResult {
 }
 
 pub struct SttCapabilities {
-    pub vocabulary: bool,           // transcribe-cpp VOCABULARY. Whisper는 거짓(D-39)
-    pub context_prompt: bool,       // transcribe-cpp CONTEXT_PROMPT
-    pub audio_leaves_device: bool,  // 설정 화면의 전송 표시용
+    pub vocabulary: bool,           // transcribe-cpp VOCABULARY(Whisper는 거짓, D-39). 원격은 설정의 vocabulary
+    pub context_prompt: bool,       // transcribe-cpp CONTEXT_PROMPT. 원격은 참
+    pub audio_leaves_device: bool,  // 설정 화면의 전송 표시용. 원격은 base_url 이 루프백이 아니면 참
 }
 ```
 
-- MVP 구현은 `TranscribeCppStt` 하나다. Handy에서 가져온 `engine_supervisor`의 `transcribe(pcm, RunOptions)`를 블로킹 스레드에서 호출하고, `SttRequest`를 `RunOptions`의 `language`, `vocabulary`, `prompt`로 옮긴다.
+- 구현은 둘이다. 이 기기 모델은 `TranscribeCppStt`, 원격 서버는 `OpenAiCompatibleStt`(아래 「원격 STT 제공자」)다. `TranscribeCppStt`는 Handy에서 가져온 `engine_supervisor`의 `transcribe(pcm, RunOptions)`를 블로킹 스레드에서 호출하고, `SttRequest`를 `RunOptions`의 `language`, `vocabulary`, `prompt`로 옮긴다.
 - 언어는 모델이 알린 표기로 옮긴다. transcribe.cpp는 요청의 언어를 모델이 알린 언어 목록과 글자 그대로 맞춰 보고, 없으면 전사를 거부한다(`unsupported language`). nemotron-3.5-asr-streaming처럼 `ko-KR`로 알리는 모델에 `ko`를 그대로 보내면 모든 조각이 실패한다. 그래서 목록에 그대로 없으면 주 언어(`-`·`_` 앞)가 같은 첫 항목으로 바꿔 넘긴다. 그런 항목도 없으면 받은 값을 그대로 넘겨 엔진이 거부하게 한다 — 그 언어를 받지 않는 모델을 자동 감지로 돌리지 않는다. 트레이스·결과의 언어는 요청의 값(`ko`)이다.
 - 받아쓴 내용·프롬프트·응답 필드는 `Sensitive<String>`이다(D-24). 제공자 구현만 `expose()`로 꺼낸다.
-- 기능이 없는 모델이면 해당 필드를 버린다(예: 문맥 프롬프트를 받지 않는 모델). 버리는 것은 `SttChain`이 제공자마다 하고(조각마다 `debug` 한 줄), 제공자 구현은 받은 필드를 그대로 쓴다. 모델이 영구히 받지 않는 필드는 `TranscribeCppStt`가 모델을 올릴 때 `info`로 한 번 남긴다(D-42). 체인이 걸렀어야 할 필드가 엔진까지 오면 `warn`이다. 체인 결과(`SttOutput::Provider`)에는 그 제공자에게 실제로 실은 용어 목록이 함께 온다(트레이스용).
+- 기능이 없는 모델이면 해당 필드를 버린다(예: 문맥 프롬프트를 받지 않는 모델). 버리는 것은 `SttChain`이 제공자마다 하고(조각마다 `debug` 한 줄), 제공자 구현은 받은 필드를 그대로 쓴다. 모델이 영구히 받지 않는 필드는 `TranscribeCppStt`가 모델을 올릴 때 `info`로 한 번 남긴다(D-42). 체인이 걸렀어야 할 필드가 엔진까지 오면 `warn`이다. 체인 결과(`SttOutput::Provider`)에는 그 제공자에게 실제로 실은 용어 목록이 함께 온다(트레이스용). 제공자가 길이 때문에 앞의 일부만 싣는다면 `SttProvider::vocabulary_sent`로 그 수를 알리고, 체인은 요청을 보내기 전에 물어 그만큼만 남긴다(D-55). 실을 수는 요청만으로 정해지므로 결과가 아니라 요청에 묻는다(받아쓰기 시험의 가짜 STT가 `SttResult`를 구조체 리터럴로 만들어, 결과에 칸을 더하면 음성 트랙 몫의 시험을 고쳐야 한다).
 - Whisper 계열(transcribe.cpp 계열 이름 `whisper`)은 엔진이 용어를 받는다고 해도 `TranscribeCppStt`가 `vocabulary`를 거짓으로 알린다. transcribe.cpp가 용어를 ` Glossary: …`로 앞 문맥 자리에 넣어 Whisper가 그 낱말을 받아쓰거나 한국어 발화를 다른 언어로 내기 때문이다(D-39). 문맥 프롬프트는 넘긴다. 다른 계열은 엔진이 알린 그대로다.
 - Qwen3-ASR 계열(`qwen3_asr`)에는 용어 목록을 넘긴다. 평가에서 용어 정확도 이득이 있었다(D-43). transcribe.cpp는 용어를 공백 하나로 이어 시스템 메시지에 넣는데, 모델이 그 문자열을 받아쓴 텍스트 맨 앞에 그대로 내는 일이 있다. `TranscribeCppStt`는 그 요청에 실은 용어가 3개 이상(빈 용어는 세지 않는다)이고 조각 텍스트가 그 용어 목록을 그 꼴 그대로(앞 공백과 낱말 사이 공백의 개수·종류만 달라도 되고, 바로 뒤는 끝·공백·문장 부호) 맨 앞에 담으면 그 부분과 뒤따르는 공백·문장 부호를 지우고 `SttResult::vocabulary_echo_removed`를 참으로 알린다. 지운 뒤 비면 빈 조각이다. 일부 용어만 나온 것과 용어가 2개 이하인 사전의 덤프는 지우지 않는다. 지운 조각마다 `debug` 한 줄을 남기고(D-42), 지운 조각 수는 트레이스 `stt_params_json`의 `vocabulary_echo_chunks`에 남는다. 다음 조각의 문맥 프롬프트는 지운 뒤의 텍스트다.
 - `SttResult`의 `revision`·`quant`·`sha256_prefix`는 카탈로그 모델일 때만 있다(`model_path` 모델은 `None`). `device`는 `device: auto`에서 GPU 실패 → CPU 재시도를 거쳤으면 `cpu`다. 이 값들은 트레이스의 `stt_params_json`에 남는다([모델](models.md) 「기록과 재현」).
-- 2단계의 `OpenAiCompatibleStt`는 `/v1/audio/transcriptions`에 `language`, `prompt`를 그대로 보낸다. 같은 trait이라 오케스트레이터는 바뀌지 않는다.
 - transcribe-cpp의 네이티브 스트리밍(`Stream::feed`)은 스트리밍 전용 모델용이라 쓰지 않는다. Whisper·Qwen3-ASR은 조각 단위 `run`으로 처리한다.
+
+## 원격 STT 제공자 (D-55)
+
+`OpenAiCompatibleStt`는 OpenAI 전사 API 형식을 쓰는 서버(OpenAI, whisper.cpp `whisper-server`, faster-whisper 기반 서버 등)에 조각마다 요청 하나를 보낸다. 같은 trait이라 오케스트레이터는 그대로다. HTTP 클라이언트·오류 분류를 `OpenAiCompatibleLlm`과 같이 쓰므로 `talkloft-llm` 크레이트에 둔다. 설정은 [설정](config.md) 「config.yaml」의 `stt.providers.<id>`(`type: openai_compatible`)다.
+
+| 항목 | 내용 |
+| --- | --- |
+| 요청 | `POST {base_url}/audio/transcriptions`, `multipart/form-data` |
+| `file` | 조각 PCM(16 kHz 모노 f32)을 메모리에서 16비트 PCM WAV(헤더 44바이트 + 샘플, `[-1, 1]`로 자른 뒤 변환)로 만든 것. 파일 이름 `audio.wav`, `audio/wav`. 디스크에 쓰지 않는다(규칙 4) |
+| `model` | 설정의 `model` 그대로 |
+| `language` | 요청의 언어가 있을 때만(자동 감지면 싣지 않는다) |
+| `prompt` | 아래 조립 결과가 비지 않았을 때만 |
+| `response_format` | `json` |
+| 응답 | `text` 문자열이 있는 JSON 객체. 다른 모양은 `InvalidOutput`(`malformed response`). 빈 `text`는 무음 조각(LLM과 달리 오류가 아니다) |
+| 키 | `api_key` 참조가 없으면 `Authorization`을 싣지 않는다. 있으면 `Bearer <키>`. 참조가 있는데 키를 얻지 못했으면 보내지 않고 `Auth`(`missing api key`) |
+| 결과 | `model`은 설정의 `model`. `revision`·`quant`·`sha256_prefix`·`device`는 `None` |
+
+- 리다이렉트를 따라가지 않고, 오류 응답 본문을 읽지 않고, 성공 본문은 1 MiB까지 읽고, 루프백 주소는 환경 변수 프록시를 거치지 않는다. 오류 분류는 아래 「체인과 폴백」 표 그대로다(413 등 표에 없는 4xx는 `Unavailable`).
+- 연결 시간 제한 3초를 둔다(넘으면 `Unavailable`, `connect failed`). 꺼진 사설망 상대에게 연결이 응답 없이 걸려도 칸의 시간 제한 전체를 기다리지 않게 한다. 요청 전체의 시간 제한은 두지 않는다(체인이 `timeout_ms`로 버린다).
+- 능력: `vocabulary`는 설정의 `vocabulary`(생략하면 거짓, D-55: Whisper 계열 서버에서 용어가 짧은 한국어 발화를 영어로 깨뜨렸다), `context_prompt`는 참, `audio_leaves_device`는 `base_url`이 루프백이 아니면 참(LLM의 `text_leaves_device`와 같은 판정).
+- 제공자는 로그를 남기지 않는다. 체인이 칸마다 제공자 ID·오류 분류(HTTP 상태 포함)·걸린 시간을 남긴다. 주소·`prompt`·응답 텍스트는 남기지 않는다.
+
+### `prompt` 조립
+
+OpenAI 전사 API의 `prompt`는 문자열 하나다. 용어 목록과 앞 조각 문맥을 한 문자열로 싣는다.
+
+```text
+prompt = 용어 부분 + (둘 다 있으면 ". ") + 문맥 부분
+용어 부분 = 요청의 용어(빈 것 제외)를 순서대로 ", "로 이은 것. 100자(VOCAB_PROMPT_CHARS)를 넘기지 않는 데까지 앞에서부터 통째로
+문맥 부분 = context_prompt 의 끝 120자(CONTEXT_PROMPT_CHARS). 자른 자리가 낱말 가운데면 그 낱말을 뺀다. 공백이 없으면 글자 경계에서 자른다
+```
+
+- 용어 부분은 제공자가 용어를 받을 때(`vocabulary: true`)만 있다. 생략하거나 `false`면 체인이 요청의 용어를 비워(능력이 거짓) 문맥 부분만 싣는다.
+- 글자 수는 `chars().count()`다. 둘을 더해도 223자를 넘지 않는다.
+- Whisper 계열 서버와 OpenAI는 `prompt`의 뒤쪽 224토큰 남짓만 쓰고 앞을 버린다(faster-whisper는 `max_length // 2 - 1` 토큰). 토크나이저를 모르므로 글자 수로 미리 잘라 서버의 자르기가 걸리지 않게 하고, 그래도 걸리면 용어가 먼저 빠지도록 문맥을 뒤에 둔다. 문맥을 뒤에 두면 소리 바로 앞에 앞 조각의 끝이 온다(Whisper의 `prompt`는 「앞 텍스트」 자리다).
+- 머리말(`Glossary:` 등)을 붙이지 않는다. transcribe.cpp가 붙인 머리말을 Whisper가 그대로 받아썼다(D-39).
+- 실은 용어 수를 `SttProvider::vocabulary_sent`로 알린다(용어 부분에 다 들어갔으면 `None`). 같은 조립 함수로 세므로 실제로 보낸 `prompt`와 갈리지 않는다.
+- 결과 텍스트가 이번 요청의 용어 부분(실은 용어 3개 이상)을 그 꼴 그대로 맨 앞에 담으면 그 부분과 뒤따르는 공백·문장 부호를 지우고 `vocabulary_echo_removed`를 참으로 알린다. 같다고 보는 범위와 지우지 않는 것은 D-43과 같고 구분자만 `", "`다.
+- 조립 판이 바뀌면(구분자·길이·순서) 평가 캐시 키의 엔진 칸(`openai_compatible prompt-v1`)의 판을 올린다([평가](evaluation.md) 「채점 도구」).
 
 ## 오디오 입력
 
@@ -122,6 +164,8 @@ pub trait LlmProvider: Send + Sync {
     /// `complete`가 요청 본문에 실을 매개변수(내용·`model` 제외). 요청을 보내지 않을 것이면(키 없음 등) None
     fn request_params(&self, req: &LlmRequest) -> Option<serde_json::Value>;
     async fn complete(&self, req: LlmRequest, cancel: CancelToken) -> Result<LlmResult, ProviderError>;
+    /// 준비 운전(D-54). 기본 구현은 아무것도 보내지 않는다
+    async fn warm_up(&self, cancel: CancelToken) -> Result<(), ProviderError> { Ok(()) }
 }
 
 pub struct LlmRequest {
@@ -165,9 +209,19 @@ pub struct LlmCapabilities {
 - `temperature`는 받는 모델에만 보낸다. 표본 추출 매개변수를 거부하는 모델(Claude 4.7 이후, OpenAI 추론 모델 o·gpt-5 계열)에는 싣지 않는다. 판정은 `crates/llm/src/sampling.rs`가 모델 이름으로 한다. Anthropic은 `temperature`를 받는 모델의 목록, OpenAI 호환은 거부하는 모델의 규칙이고, 목록은 그 한 곳에서 고친다. 목록이 낡으면 Anthropic 쪽은 결정성만 잃고, OpenAI 쪽은 400으로 그 칸이 `Unavailable`이 되며 트레이스에 보낸 값이 남는다.
 - 제공자는 `request_params`로 요청 본문에 실을 매개변수를 내고, 트레이스의 `llm_params_json`이 그것을 칸마다 남긴다([플레이그라운드](playground.md) 「저장소 변경 (D-10 확장)」). `complete`는 이 값과 같은 매개변수를 보내야 하므로 구현은 본문과 이 값을 한 함수에서 만든다.
 
+## 준비 운전 (D-54)
+
+LM Studio·Ollama 같은 자체 서버는 쓰지 않는 모델을 내린다(TTL). 내려 간 뒤 첫 정리 요청은 모델을 올리느라 수 초(관찰 8.4초) 걸려 제공자별 시간 제한(2초)에 끊기고 원문이 입력된다. 그래서 녹음을 시작할 때 그 발화가 부를 자체 서버에 짧은 요청을 먼저 보내, 말하는 동안 모델을 올린다([D-54](../../adr/d-54-llm-warm-up-at-recording-start.md)).
+
+- 대상: 이번 발화의 정리 체인(아래 「체인과 폴백」과 같은 체인: 프로필의 `llm.chain`, 없으면 `llm.chain`) 맨 앞 칸이 `openai_compatible`이고 `api_key`가 없을 때 그 제공자 하나. 맨 앞이 API(`anthropic`, 키 있는 `openai_compatible`)거나 프로필 정리가 꺼졌거나(`llm.enabled: false`) 체인이 비었으면 보내지 않는다. 판정은 runtime `Assembly::warm_up_target`이다.
+- 요청: `OpenAiCompatibleLlm::warm_up`이 `POST {base_url}/chat/completions`에 정리 요청과 같은 `model`, 고정 내용(`Hi`)의 user 메시지 하나, `max_tokens: 1`, `stream: false`를 보낸다. `temperature`·`reasoning_effort`는 싣지 않는다. 받아쓴 내용·사전·프롬프트가 없다. 응답은 성공 상태이고 JSON인지만 보고 버린다. 키가 있으면 `Authorization`을 싣지만 runtime은 키 없는 제공자에만 부른다. `AnthropicLlm`은 trait 기본 구현이라 보내지 않는다.
+- runtime `Assembly::warm_llm(profile)`이 따로 띄우고 결과를 기다리지 않는다. 시간 제한은 30초(`WARM_UP_LIMIT`)이고 정리 요청의 `timeout_ms`·`budget_ms`·체인과 섞지 않는다. 녹음을 취소해도 끝까지 둔다. 같은 제공자의 준비 운전이 돌고 있으면 겹쳐 보내지 않는다(구성 하나 안에서).
+- 트레이스·발화 기록에 남기지 않는다. 로그는 `debug` 한 줄(제공자 ID, 끝남·실패·시간 초과, 실패면 오류 분류, 걸린 시간)이다.
+- 녹음을 시작하지 못했으면(`NotStarted`) 보내지 않는다. 녹음 시작에서 부르는 자리는 데스크톱 앱의 받아쓰기 시작이다. 아직 붙지 않았다 — 지금은 어디서도 `warm_llm`을 부르지 않고, 음성 트랙에서 붙인다([D-54](../../adr/d-54-llm-warm-up-at-recording-start.md) 「확인할 것」).
+
 ## 체인과 폴백
 
-LLM은 설정에 적힌 제공자 순서(`chain`)대로 시도한다. STT는 MVP에서 프로필마다 제공자 하나(`stt.provider`, 기본값 `stt.default`)만 쓰고, 체인은 2단계에서 원격 STT가 생길 때 같은 방식으로 둔다. LLM 체인 끝에는 항상 `raw`(사전 치환까지만 한 원문)가 붙어 있어, 어떤 경우에도 무언가는 입력된다.
+LLM은 설정에 적힌 제공자 순서(`chain`)대로 시도한다. STT는 발화의 방식(프로필 `stt.mode`, 없으면 기기 `stt.mode`)이 정하는 체인을 쓴다(아래 「STT 방식과 체인」). LLM 체인 끝에는 항상 `raw`(사전 치환까지만 한 원문)가 붙어 있어, 어떤 경우에도 무언가는 입력된다.
 
 ```mermaid
 sequenceDiagram
@@ -197,11 +251,53 @@ sequenceDiagram
 - `retry_last`(다시 처리)의 예산은 다시 전사가 끝난 때부터 잰다. 누른 시각부터 재면 긴 녹음은 다시 전사만으로 예산을 다 써 정리를 받지 못한다. 다시 처리는 대개 정리를 다시 받으려고 누른다. 지연 기록(`latency_ms`)의 기준은 누른 시각 그대로다.
 - 폴백 사유(`llm_skipped_reason`)는 예산이 끝나 부르지 못한 칸이 남았으면 `fallback_budget`, 체인이 비었으면 `fallback_no_provider`, 아니면 마지막으로 시도한 제공자의 오류 분류(`fallback_<분류>`)다.
 - 성공 기준(키를 뗀 뒤 1~2초)은 폴백 없이 첫 제공자가 처리한 경우에 적용한다(평가 지표는 p90). 폴백이 일어난 발화는 `budget_ms`를 넘지 않는 것만 보장하고, 폴백 비율을 따로 측정한다.
-- STT 체인 실패는 MVP에서 로컬 엔진 하나뿐이라, `engine_supervisor`의 GPU → CPU 재시도가 사실상 폴백이다. 그래도 실패하면 오류 알림만 하고 입력하지 않는다.
-- STT 칸의 시간 제한은 제공자별 `stt.providers.<id>.timeout_ms`이고, 없으면 runtime 기본값 60초다([설정](config.md) 「config.yaml」, D-28). 시간 제한은 앱의 받아쓰기 흐름이 녹음을 시작할 때의 설정으로 붙인다. STT에는 발화 예산이 없다. 넘기면 그 칸은 `Timeout`이다. 로컬 엔진이면 워커를 끝낸다(아래 「동시성과 취소」).
+- 이 기기 모델 칸 안에서는 `engine_supervisor`의 GPU → CPU 재시도가 먼저 돈다. 체인의 모든 칸이 실패한 조각이 있으면 오류 알림만 하고 입력하지 않는다(STT 체인 끝에는 `raw`가 없다).
+- STT 칸의 시간 제한은 제공자별 `stt.providers.<id>.timeout_ms`이고, 없으면 종류별 runtime 기본값이다: `transcribe_cpp` 60초(D-28), `openai_compatible` 10초(D-55)([설정](config.md) 「config.yaml」). 시간 제한은 앱의 받아쓰기 흐름이 녹음을 시작할 때의 설정으로 붙인다. STT에는 발화 예산이 없다. 넘기면 그 칸은 `Timeout`이다. 로컬 엔진이면 워커를 끝낸다(아래 「동시성과 취소」).
 - 한 조각이라도 STT가 실패하면 발화 전체를 입력하지 않는다. 녹음 중 오디오 입력이 끊기면(`AudioError`), 그때까지 전사에 성공한 조각이 하나 이상이면 그 텍스트로 처리(사전 치환, LLM 정리, 입력)를 이어 간다. 조각이 하나도 나오기 전에 끊기면 실패다. 성공한 조각의 텍스트가 모두 비면 이어 간 결과가 무음이라 `empty`다(D-30). 끊긴 것은 트레이스 `stt_params_json.audio_error`에만 남고, 사용자에게 따로 알리지 않는다(D-35). 입력 상태(`status`)는 입력 결과를 따른다.
 - 전사 결과가 비면(무음) 입력하지 않고 기록의 `status`를 `empty`로 남긴다.
-- 어떤 제공자가 처리했는지와 폴백 사유는 기록(D-10)에 남긴다.
+- 어떤 제공자가 처리했는지와 폴백 사유는 기록(D-10)에 남긴다. LLM은 `llm_attempts_json`·`llm_skipped_reason`, STT는 조각마다 처리한 제공자·모델(`chunks_json`)과 실패한 시도와 그 조각 번호(`stt_params_json.failed_attempts`의 `chunk`)다. `utterance.stt_provider`·`stt_model`과 모델 출처·실은 용어(`stt_params_json`)는 마지막으로 성공한 조각의 것이다.
+
+### STT 방식과 체인 (D-55)
+
+발화의 STT 체인은 그 발화의 방식(프로필 `stt.mode`, 없으면 기기 설정 `stt.mode`), 기기 설정 `stt.remote`(원격 서버는 기기에 하나), 그 발화의 「이 기기 모델」(프로필 `stt.provider`, 없으면 `stt.default`)로 정한다.
+
+| `stt.mode` | 체인 |
+| --- | --- |
+| `local` (내장 기본값) | `[이 기기 모델]` |
+| `remote_first` | `[stt.remote, 이 기기 모델]`. 이 기기 모델을 쓸 수 없으면(받지 않음·검증 안 됨·카탈로그에 없음·파일 없음) `[stt.remote]` |
+| `remote_only` | `[stt.remote]` |
+
+```mermaid
+sequenceDiagram
+    participant T as StreamingTranscriber
+    participant R as remote (원격)
+    participant L as local (이 기기)
+    T->>R: 조각 1 (시간 제한 10초)
+    R--xT: Unavailable / Timeout
+    T->>L: 조각 1 (처음이면 모델을 올린 뒤)
+    L-->>T: 텍스트
+    Note over T: 이 발화의 남은 조각은 remote 를 건너뛴다
+    T->>L: 조각 2
+    L-->>T: 텍스트
+```
+
+- 폴백은 조각 단위다. 한 조각에서 칸이 실패하면(`Cancelled` 제외) 그 조각을 다음 칸으로 보낸다. 실패한 칸은 그 발화(녹음 세션 하나)의 남은 조각에서 건너뛴다. 건너뛴 칸은 시도 목록에 넣지 않는다. 다음 발화는 다시 맨 앞부터다. 건너뛰는 기억은 `StreamingTranscriber`가 세션마다 가진다(체인 객체에 두지 않는다 — 평가처럼 체인 하나를 여러 발화가 쓰는 곳에서 새지 않게).
+- 다음 조각의 문맥 프롬프트는 어느 칸이 받아썼든 지금까지 이은 텍스트다.
+- 경로 이름: 받아쓰기 흐름은 `Assembly::stt_provider_name(profile)`이 낸 문자열 하나를 `SttSource::chain`에 넘기고 프로필은 넘기지 않는다. 그래서 그 문자열이 그 발화의 경로를 담는다(D-55).
+
+    | 방식 | 경로 이름 | 예 |
+    | --- | --- | --- |
+    | `local` | 이 기기 모델 ID | `local` |
+    | `remote_first` | `<원격 ID>><이 기기 모델 ID>` | `remote>local-whisper-large-v3-turbo` |
+    | `remote_only` | 원격 ID | `remote` |
+
+    - `Assembly`가 구성을 만들 때 기본(프로필 없음)과 프로필마다 경로 이름을 만들어 두고, `stt_provider_name`은 그것을 빌려 준다(반환 타입 `&str`).
+    - 경로 해석(`Assembly::stt_route`)은 그 이름의 STT 제공자가 있으면 그 하나, 없으면 `>`로 나눠 앞이 `openai_compatible`이고 뒤가 `transcribe_cpp` STT 제공자인 자리를 찾는다. 이름만으로 풀리므로 받아쓰기 흐름이 쥔 구성과 해석하는 구성이 달라도 같은 칸이 나온다. 풀리지 않으면(제공자가 사라짐) 「없는 제공자」로 녹음을 시작하지 않는다.
+    - 원격 경로 이름이 어떤 STT 제공자 ID와 글자까지 같으면 설정 검증이 오류로 거부한다([설정](config.md) 「config.yaml」 규칙).
+    - 경로 이름은 받아쓰기 흐름의 로그 줄(`provider`)에만 나타난다. 트레이스·발화 기록은 칸의 제공자 ID다.
+- 체인을 만드는 것은 runtime(경로 해석이 원격 제공자와 이 기기 모델 이름을 내고, 시간 제한은 `Assembly::stt_chain`)과 데스크톱 앱의 `SttSource` 구현(`EngineStt`, 이 기기 칸을 올라가 있는 모델이나 첫 전사 때 올리는 것으로 채운다)이다. 받아쓰기 흐름이 칸마다 시간 제한을 다시 건다(`timed_chain`).
+- 그 발화의 경로가 원격을 쓰면 이 기기 모델이 없어도 녹음을 시작한다. 이 기기 칸은 처음 부를 때 모델을 올린다([모델 관리](models.md) 「올리기와 준비 운전」).
+- `retry_last`(다시 처리)도 지금 설정의 방식으로 체인을 만든다. 원격을 쓰면 오디오를 다시 보낸다.
 
 ## 동시성과 취소
 
@@ -211,11 +307,12 @@ sequenceDiagram
 - 붙여넣기 약속을 게시하기 직전부터 붙여넣기 키를 보낼 때까지(수 ms) 온 취소는 무시하고 붙여넣기를 마친다(D-31). 게시 뒤에도 취소를 보고 바로 복원하려면 Windows 클립보드 펌프 스레드에 「바로 복원」 경로가 새로 필요하다.
 - 체인은 칸마다 세션 토큰의 자식 토큰을 제공자에게 넘기고, 그 칸이 끝나면(성공·실패·타임아웃·예산 초과·취소 모두) 자식 토큰을 켠다. 그래서 블로킹 제공자는 그 토큰을 보면 타임아웃·예산 초과도 받는다. 자식만 켜지므로 세션과 다음 칸에는 영향이 없다. 체인은 제공자가 취소를 무시해도 기다리지 않고 끊는다.
 - 제공자 객체는 설정을 다시 읽을 때 새로 만들고 `Arc`로 교체한다. 진행 중인 발화는 시작할 때의 제공자를 끝까지 쓴다.
-- API 키는 체인(`llm.chain`, 프로필 `llm.chain`·`llm.command_chain`)에 든 제공자의 것만 시작·다시 읽기 때 읽는다(macOS는 쓰지 않을 항목 때문에 키체인 허락을 묻지 않게). 키를 못 얻은 제공자도 키 없이 만들어 두고 호출 때 `Auth`로 넘어가며, 앱은 시작·다시 읽기 결과의 키 문제 목록으로 한 번 알린다. 빈 키는 없는 것으로 본다. 체인에 없는 제공자는 이름으로 부를 때(평가 도구 등) 그때 만든다.
-- 프로필마다 STT 제공자가 다를 수 있다. 로컬 엔진은 모델 하나만 올려 두므로, 모델 교체 정책은 [단축키와 프로필](hotkeys-profiles.md#프로필마다-다른-stt-모델을-쓸-때)을 따른다.
+- API 키는 체인(`llm.chain`, 프로필 `llm.chain`·`llm.command_chain`, 기기나 어느 프로필의 `stt.mode`가 원격을 쓸 때의 `stt.remote`)에 든 제공자의 것만 시작·다시 읽기 때 읽는다(macOS는 쓰지 않을 항목 때문에 키체인 허락을 묻지 않게). 키를 못 얻은 제공자도 키 없이 만들어 두고 호출 때 `Auth`로 넘어가며, 앱은 시작·다시 읽기 결과의 키 문제 목록으로 한 번 알린다. 빈 키는 없는 것으로 본다. 체인에 없는 제공자는 이름으로 부를 때(평가 도구 등) 그때 만든다.
+- 프로필마다 이 기기 모델이 다를 수 있다. 로컬 엔진은 모델 하나만 올려 두므로, 모델 교체 정책은 [단축키와 프로필](hotkeys-profiles.md#프로필마다-다른-stt-모델을-쓸-때)을 따른다. 원격 칸은 조각 요청이 서로 기다리지 않지만, 조각은 큐 하나에서 순서대로 보낸다(문맥 프롬프트가 앞 조각 결과를 쓴다).
 
 ## 2단계에서 바뀌는 것
 
-- `OpenAiCompatibleStt`, 클라우드 STT, 모델 릴레이 제공자를 추가한다. trait은 그대로 둔다.
+- 클라우드 STT(OpenAI 전사 API 형식이 아닌 API), 모델 릴레이 제공자를 추가한다. trait은 그대로 둔다.
+- 여러 원격 서버의 라우팅·상태 확인(프로필마다 다른 원격 서버 포함), 오디오 압축 업로드(Opus).
 - 통합 처리 모드(릴레이가 STT·LLM을 모두 처리)는 STT·LLM 체인 대신 `PipelineProvider` 하나로 대체하는 별도 경로로 둔다.
 - UniFFI로는 trait이 아니라 세션 단위 API(녹음 시작, 오디오 공급, 종료, 결과 이벤트)만 노출한다.

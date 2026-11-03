@@ -1,6 +1,6 @@
 # D-08 STT·LLM 제공자 인터페이스
 
-- 상태: 확정 (2026-10-09). [D-28](d-28-profiles-dictionary-stt-timeout.md)(STT 시간 제한)·[D-30](d-30-recording-pipeline.md)에서 보완. 「결정」 둘째 항목 가운데 VAD 조각 나누기를 core 오케스트레이터가 맡는다는 부분은 D-30으로 대체됨(조각 나누기는 `talkloft-audio`)
+- 상태: 확정 (2026-10-09). [D-28](d-28-profiles-dictionary-stt-timeout.md)(STT 시간 제한)·[D-30](d-30-recording-pipeline.md)·[D-54](d-54-llm-warm-up-at-recording-start.md)(LLM 준비 운전)·[D-55](d-55-remote-stt-and-stt-chain.md)(원격 STT 제공자와 STT 방식·체인, 「STT는 프로필마다 제공자 하나」를 대체)에서 보완. 「결정」 둘째 항목 가운데 VAD 조각 나누기를 core 오케스트레이터가 맡는다는 부분은 D-30으로 대체됨(조각 나누기는 `talkloft-audio`)
 - 설계: [docs/guides/design/providers.md](../guides/design/providers.md)
 
 ## 결정

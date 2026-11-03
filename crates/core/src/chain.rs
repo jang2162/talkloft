@@ -1,5 +1,6 @@
 //! 제공자 순서대로 시도하는 체인 (providers.md 「체인과 폴백」).
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -390,8 +391,8 @@ impl LlmChain {
 
 // --- STT ---
 
-/// STT 제공자 체인. MVP는 프로필마다 제공자 하나지만(providers.md), 2단계 원격 STT 를 위해
-/// LLM 과 같은 방식으로 둔다. `raw` 같은 마지막 칸은 없다 — 모두 실패하면 입력하지 않는다.
+/// STT 제공자 체인. 칸은 발화의 STT 방식이 정한다(D-55, providers.md 「STT 방식과 체인」: `[이 기기 모델]`,
+/// `[원격, 이 기기 모델]`, `[원격]`). `raw` 같은 마지막 칸은 없다 — 모두 실패하면 입력하지 않는다.
 #[derive(Clone)]
 pub struct SttChain {
     entries: Vec<ChainEntry<dyn SttProvider>>,
@@ -435,18 +436,43 @@ impl SttChain {
         deadline: Option<Instant>,
         cancel: &CancelToken,
     ) -> SttChainOutcome {
+        self.transcribe_skipping(req, deadline, cancel, &HashSet::new())
+            .await
+    }
+
+    /// [`Self::transcribe`] 와 같고, `skip` 에 든 제공자 ID 의 칸은 부르지 않는다(D-55: 한 발화 안에서 실패한 칸을
+    /// 남은 조각에서 건너뛴다). 건너뛴 칸은 시도 목록에 넣지 않는다. 건너뛰는 기억은 부르는 쪽
+    /// ([`crate::StreamingTranscriber`])이 녹음 세션마다 가진다 — 체인 하나를 여러 발화가 쓰는 곳(평가)에서 새지 않게.
+    pub async fn transcribe_skipping(
+        &self,
+        req: &SttRequest,
+        deadline: Option<Instant>,
+        cancel: &CancelToken,
+        skip: &HashSet<String>,
+    ) -> SttChainOutcome {
+        let entries: Vec<ChainEntry<dyn SttProvider>> = self
+            .entries
+            .iter()
+            .filter(|e| !skip.contains(e.provider.id()))
+            .cloned()
+            .collect();
         // 칸은 차례로 부르고 성공하면 멈추므로, 마지막으로 부른 칸이 성공한 칸이다. 그 칸에 실은 용어를 남긴다.
         // 능력은 부를 때마다 다시 묻는다(첫 전사 때 모델을 올리는 제공자는 올리기 전에 용어를 받지 않는다).
+        // 제공자가 길이 때문에 앞의 일부만 싣는다고 알리면(`vocabulary_sent`, D-55) 그만큼만 남긴다.
         let sent_vocabulary = Mutex::new(Vec::new());
         let (run, attempts) = run_entries(
-            &self.entries,
+            &entries,
             deadline,
             cancel,
             |p: &(dyn SttProvider + 'static), c| {
                 let req = fit_request(p, req);
+                let mut sent = req.vocabulary.clone();
+                if let Some(n) = p.vocabulary_sent(&req) {
+                    sent.truncate(n);
+                }
                 *sent_vocabulary
                     .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = req.vocabulary.clone();
+                    .unwrap_or_else(PoisonError::into_inner) = sent;
                 p.transcribe(req, c)
             },
             |_, _| Ok(()),
@@ -454,7 +480,7 @@ impl SttChain {
         .await;
         let output = match run {
             Run::Done(i, result) => SttOutput::Provider {
-                provider: self.entries[i].provider.id().to_owned(),
+                provider: entries[i].provider.id().to_owned(),
                 result: Box::new(result),
                 vocabulary: sent_vocabulary
                     .into_inner()

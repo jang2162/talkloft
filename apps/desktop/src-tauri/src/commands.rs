@@ -216,6 +216,49 @@ pub async fn recent_history(shell: State<'_, Shell>, limit: u32) -> Result<Vec<H
         .map_err(CommandError::of_history)
 }
 
+/// 한 앱·프로필의 최근 발화(통계 「앱·프로필별」 표의 한 줄에서 간다). `None` 은 그 열이 비어 있는 발화다.
+#[tauri::command]
+#[specta::specta]
+pub async fn filtered_history(
+    shell: State<'_, Shell>,
+    app_id: Option<String>,
+    profile_id: Option<String>,
+    limit: u32,
+) -> Result<Vec<HistoryItem>> {
+    let store = Arc::clone(services(&shell)?.runtime.store());
+    blocking(move || {
+        history::with_store(&store, |s| {
+            history::recent_of(s, app_id.as_deref(), profile_id.as_deref(), limit.min(500))
+        })
+    })
+    .await?
+    .map_err(CommandError::of_history)
+}
+
+/// 「통계」 탭의 보고서(`talkloft stats --json` 과 같은 JSON 문자열). 빈 문자열 필터는 거르지 않는다.
+#[tauri::command]
+#[specta::specta]
+pub async fn stats_report(
+    shell: State<'_, Shell>,
+    range: crate::stats::StatsRange,
+    profile: Option<String>,
+    app: Option<String>,
+) -> Result<String> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let loaded = services
+            .runtime
+            .stored_settings()
+            .map_err(CommandError::of_settings_read)?;
+        let store = Arc::clone(services.runtime.store());
+        history::with_store(&store, |s| {
+            crate::stats::report_from_store(s, &loaded.set, &range, profile, app)
+        })
+        .map_err(CommandError::of_stats)
+    })
+    .await?
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn history_detail(shell: State<'_, Shell>, id: String) -> Result<Option<HistoryDetail>> {

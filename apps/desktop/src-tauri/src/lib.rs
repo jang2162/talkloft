@@ -19,6 +19,7 @@ pub mod reload;
 pub mod settings_db;
 pub mod settings_screen;
 pub mod shell;
+pub mod stats;
 
 use tauri::{Manager, RunEvent};
 use tauri_specta::{Builder, collect_commands, collect_events};
@@ -40,6 +41,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::preview_submit,
             commands::preview_cancel,
             commands::recent_history,
+            commands::filtered_history,
+            commands::stats_report,
             commands::history_detail,
             commands::save_correction,
             commands::fix_last,
@@ -76,6 +79,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             settings_screen::commands::set_api_key,
             settings_screen::commands::delete_api_key,
             settings_screen::commands::save_profile,
+            settings_screen::commands::save_speech_setting,
+            settings_screen::commands::check_remote_stt,
             settings_screen::commands::installed_apps,
             settings_screen::commands::start_profile_model_download,
             settings_screen::commands::find_local_llm_servers,

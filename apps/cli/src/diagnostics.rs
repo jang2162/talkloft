@@ -50,6 +50,13 @@ struct ExportArgs {
     data_dir: Option<PathBuf>,
 }
 
+impl DiagnosticsArgs {
+    pub fn data_dir(&self) -> Option<&Path> {
+        let DiagnosticsCommand::Export(export) = &self.command;
+        export.data_dir.as_deref()
+    }
+}
+
 pub fn run(args: DiagnosticsArgs) -> ExitCode {
     let DiagnosticsCommand::Export(export) = args.command;
     match run_export(export) {

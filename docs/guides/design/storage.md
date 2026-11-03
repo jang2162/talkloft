@@ -74,7 +74,7 @@ erDiagram
 | `replaced_text` | TEXT | 사전 치환 후 텍스트 |
 | `final_text` | TEXT | 실제로 입력한 텍스트. 취소·실패면 NULL. 미리보기 방식이면 패널에 띄운 정리 결과이고(고친 것은 `correction`의 `preview_edit`), 미리보기에서 `Esc`로 취소한 발화도 그 결과를 남긴다([D-52](../../adr/d-52-preview-cancel-keeps-result.md)) |
 | `status` | TEXT | `inserted`, `insert_unconfirmed`(붙여넣기 영수증 없음), `clipboard_only`(포커스 변경 등으로 클립보드에만 남김), `empty`(전사 결과가 비어 입력하지 않음, `final_text` NULL, D-30), `cancelled`, `failed`. `restore: fixed_delay`는 영수증을 보지 않으므로 붙여넣기 키를 보냈으면 `inserted`다. 붙여넣기와 클립보드 쓰기가 모두 실패하면 `failed`이고(`final_text` NULL) 텍스트는 `raw_text`·`replaced_text`에 남는다 |
-| `stt_provider`, `stt_model` | TEXT | 처리한 제공자와 모델 |
+| `stt_provider`, `stt_model` | TEXT | 처리한 제공자와 모델. STT 체인(D-55)에서 조각마다 제공자가 다르면 마지막으로 성공한 조각의 것이다(조각별은 트레이스 `chunks_json`) |
 | `llm_provider`, `llm_model` | TEXT | `raw`로 끝났거나 LLM을 건너뛰면 NULL |
 | `llm_skipped_reason` | TEXT | `short_utterance`(짧은 발화라 LLM을 건너뜀), `fallback_<분류>`(마지막으로 시도한 제공자의 오류 분류: `fallback_timeout`·`fallback_unavailable`·`fallback_auth`·`fallback_invalid_output`), `fallback_budget`(발화 예산이 끝나 남은 제공자를 건너뜀), `fallback_no_provider`(체인이 비었음), `disabled`(프로필이 `llm.enabled: false`라 LLM을 부르지 않음, D-29) |
 | `input_device` | TEXT | 녹음에 실제로 쓴 입력 장치 이름. 설정의 장치가 없어 기본 장치로 녹음했으면 그 장치 이름. 마이크별 품질 비교용 |
@@ -185,7 +185,8 @@ erDiagram
 - 마이그레이션은 Handy와 같은 `rusqlite_migration`으로 하고 `user_version`으로 버전을 관리한다. 판을 올리기 전에 백업한다(설정 DB와 같은 규칙, 이름은 [배포](distribution.md) 「버전과 호환」).
 - WAL 모드로 연다. 기록은 발화 처리 경로를 막지 않도록 백그라운드 작업으로 쓴다. 앱과 CLI가 같은 파일을 쓰므로 열자마자(WAL 전환 전에) `busy_timeout` 5초를 건다.
 - 외래 키를 켠다(`foreign_keys=ON`): `utterance`·`correction`·`prompt_*`의 `device_id`, `utterance.prompt_version_id`, `correction.utterance_id`. 그래서 `device`·`prompt_version` 행을 먼저 넣어야 한다. 테이블은 `STRICT`로 만든다(SQLite는 번들판이라 3.37 이상).
-- 읽기만 하는 쪽(`talkloft traces`)은 파일을 만들지 않고 마이그레이션도 하지 않는 읽기 전용 연결로 연다. 스키마 판(`user_version`)이 그 실행 파일과 다르면 열지 않는다. 더 새 판이면 실행 파일을, 옛 판이면 앱을 한 번 실행해 올리라고 알린다. WAL 파일이 없으면 SQLite가 빈 `-wal`·`-shm`을 만드는데, 이것은 동시 읽기를 위한 조정 파일이고 DB 내용은 바뀌지 않는다. 그래서 그 폴더에 쓰기 권한이 있어야 한다.
+- 읽기만 하는 쪽(`talkloft traces`·`stats`)은 파일을 만들지 않고 마이그레이션도 하지 않는 읽기 전용 연결로 연다. 스키마 판(`user_version`)이 그 실행 파일과 다르면 열지 않는다. 더 새 판이면 실행 파일을, 옛 판이면 앱을 한 번 실행해 올리라고 알린다. WAL 파일이 없으면 SQLite가 빈 `-wal`·`-shm`을 만드는데, 이것은 동시 읽기를 위한 조정 파일이고 DB 내용은 바뀌지 않는다. 그래서 그 폴더에 쓰기 권한이 있어야 한다.
+- 플레이그라운드의 제안·적용(`talkloft prompt propose`·`apply`·`rollback`)은 기록 DB를 `Store::open_for_playground`로 연다. 읽기 전용 열기처럼 파일을 만들지 않고 마이그레이션도 하지 않으며 판이 다르면 열지 않는다. 쓰기 메서드는 `prompt_proposal` 넣기·적용 표시와 `prompt_version` 저장뿐이다(`PlaygroundStore`) — 발화·수정 기록에 쓸 길이 타입에 없다.
 - `retention_days`가 정해져 있으면 하루 한 번 기간이 지난 행을 실제로 지운다. 수정 로그가 달린 발화는 지우지 않는다.
 - 로컬 DB는 암호화하지 않는다. OS 디스크 암호화(FileVault, BitLocker)에 맡긴다. 2단계 동기화의 종단간 암호화는 동기화 계층에서 한다.
 - 기록 검색이 필요해지면 `final_text`에 FTS5 인덱스를 추가한다. MVP에는 넣지 않는다.

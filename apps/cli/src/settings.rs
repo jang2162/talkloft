@@ -106,6 +106,12 @@ struct UndoArgs {
     json: bool,
 }
 
+impl SettingsArgs {
+    pub fn data_dir(&self) -> Option<&Path> {
+        self.data_dir.as_deref()
+    }
+}
+
 pub fn run(args: SettingsArgs) -> ExitCode {
     let data_dir = args.data_dir;
     let result = match args.command {
@@ -135,7 +141,7 @@ pub fn data_dir(given: Option<PathBuf>) -> Result<PathBuf> {
 
 /// 열기 오류를 사람이 할 일과 함께 알린다. 더 새 판이면 실행 파일을, 옛 판이면 앱을 한 번 실행해 올리라고 한다
 /// (store 의 오류 문구가 그 안내를 갖는다).
-fn open_error(path: &Path, error: SettingsOpenError) -> anyhow::Error {
+pub(crate) fn open_error(path: &Path, error: SettingsOpenError) -> anyhow::Error {
     match error {
         SettingsOpenError::Missing => anyhow!(
             "{}: 설정 DB가 없다. 설정 DB는 앱이 처음 뜰 때 만든다",
@@ -191,14 +197,14 @@ fn readable(store: &SettingsStore, path: &Path, platform: Platform) -> Result<Lo
     read_checked(store, platform).map_err(|unreadable| refused(path, &unreadable))
 }
 
-fn refused(path: &Path, unreadable: &Unreadable) -> anyhow::Error {
+pub(crate) fn refused(path: &Path, unreadable: &Unreadable) -> anyhow::Error {
     anyhow!(
         "{}: {unreadable}\n설정 DB를 읽지 못해 거부했다. 앱의 「설정을 읽지 못함」 화면에서 초기화하거나 YAML 을 가져온다(저장된 값은 `talkloft settings export` 로 꺼낼 수 있다)",
         path.display()
     )
 }
 
-fn device_id(data_dir: &Path) -> Result<talkloft_store::DeviceId> {
+pub(crate) fn device_id(data_dir: &Path) -> Result<talkloft_store::DeviceId> {
     talkloft_runtime::device::read_device_id(data_dir)?.with_context(|| {
         format!(
             "{}: 이 기기 ID 파일이 없다. 앱을 한 번 실행한다",
@@ -410,7 +416,7 @@ fn run_history(data_dir_arg: Option<PathBuf>, args: HistoryArgs) -> Result<()> {
     Ok(output::print(&text)?)
 }
 
-fn local_time(change: &SettingsChange) -> String {
+pub(crate) fn local_time(change: &SettingsChange) -> String {
     jiff::Timestamp::from_millisecond(change.created_at.0)
         .map(|t| {
             t.to_zoned(jiff::tz::TimeZone::system())
@@ -420,7 +426,7 @@ fn local_time(change: &SettingsChange) -> String {
         .unwrap_or_default()
 }
 
-fn change_json(change: &SettingsChange) -> Value {
+pub(crate) fn change_json(change: &SettingsChange) -> Value {
     json!({
         "id": change.id.to_string(),
         "created_at_ms": change.created_at.0,
@@ -475,7 +481,7 @@ fn diagnostics_error(diagnostics: Diagnostics) -> anyhow::Error {
     anyhow!("{diagnostics}")
 }
 
-fn diagnostics_json(diagnostics: &[Diagnostic]) -> Vec<Value> {
+pub(crate) fn diagnostics_json(diagnostics: &[Diagnostic]) -> Vec<Value> {
     diagnostics
         .iter()
         .map(|d| {
@@ -579,7 +585,7 @@ fn reordered(part: &PartPreview) -> bool {
     part.profiles.reordered || part.vocabulary.reordered || part.replacements.reordered
 }
 
-fn preview_json(preview: &Preview) -> Value {
+pub(crate) fn preview_json(preview: &Preview) -> Value {
     let changes = |c: &Changes<String>| json!({ "added": c.added, "changed": c.changed, "removed": c.removed, "reordered": c.reordered });
     Value::Array(
         preview

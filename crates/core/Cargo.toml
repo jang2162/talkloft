@@ -18,6 +18,8 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 tokio-util.workspace = true
 tracing.workspace = true
+# 통계의 로컬 날짜·요일×시간 칸(D-18). 시간대는 부르는 쪽이 값으로 넘긴다 — core 는 OS 시간대를 읽지 않는다.
+jiff.workspace = true
 # 플레이그라운드 실행 ID(`playground/runs/` 파일 이름). store 의 ID 와 같은 판이다.
 ulid.workspace = true
 

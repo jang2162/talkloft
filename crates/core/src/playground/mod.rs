@@ -43,6 +43,7 @@ pub use query::{
     DEFAULT_TRACE_LIMIT, TraceFilter, TraceQuery, TraceRow, fell_back, parse_since, select_traces,
     tone_changed,
 };
+pub(crate) use query::{fell_back_parts, json_column, tone_changed_parts};
 pub use trace_view::{
     civil_from_days, format_utc, load_trace, trace_detail, trace_diff, trace_list_json,
 };

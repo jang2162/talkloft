@@ -99,6 +99,7 @@
 | OS 가드 블록 안에서만 쓰이는 변수·가져오기가 다른 OS에서 경고가 되지 않는지 | `#[cfg(unix)]`·`#[cfg(target_os = "macos")]` 블록 안에서만 바뀌는 변수(`let mut`)나 쓰이는 가져오기는 다른 OS에서 `unused` 경고가 되고, Windows CI(`rust (windows-latest, check only)`)는 `-D warnings`라 실패한다. 맥에서는 이 경로가 컴파일되지 않아 로컬 clippy·리뷰가 잡지 못한다. 그 자리에 `#[cfg_attr(not(unix), allow(unused_mut))]`처럼 다른 OS에서만 허용을 단다(`apps/desktop/src-tauri/src/lib.rs` `run`, `apps/cli/src/eval/pipeline.rs` `file_fingerprint`). 맥에서 `--target x86_64-pc-windows-msvc`·`x86_64-unknown-linux-gnu`로 clippy를 돌리면 C 의존(`aws-lc-sys`·`libsqlite3-sys`·`transcribe-cpp-sys`)의 빌드 스크립트가 교차 C 툴체인을 찾지 못해 멈춘다. 로컬에서는 diff에 새 `#[cfg(...)]` 블록이 있는지 보고, 있으면 그 블록 밖에서 쓰이지 않게 된 변수·가져오기를 손으로 확인한 뒤 Windows·Linux 판정은 CI(`rust (windows-latest, check only)`·Linux 잡)에 맡긴다 | [D-40](../adr/d-40-defer-windows-support.md) |
 | 실모델로 runtime 조립 끝까지 | `TALKLOFT_E2E_DATA_DIR=<데이터 폴더> cargo test -p talkloft-runtime --test real_model -- --nocapture`(데이터 폴더는 읽기만 한다) | [workspace](design/workspace.md) |
 | 실모델로 `talkloft eval` fast·realtime | `TALKLOFT_REAL_MODEL_DIR=<whisper-small 을 받은 데이터 폴더의 models> TALKLOFT_REAL_AUDIO=<16 kHz 모노 WAV> cargo test -p talkloft --test eval_pipeline -- --ignored --nocapture`(임시 데이터 폴더에 모델을 링크해 돈다). 평가 세트로 돌리는 방법은 [eval/README.md](../../eval/README.md) 「실행」 | [evaluation](design/evaluation.md) |
+| 쓰기 경로를 정하는 코드를 되돌려 구분력을 볼 때 | 경로를 샌드박스 밖으로 보내는 변형(`..`, 절대 경로)은 실행 파일이 실제로 그 자리에 쓴다. 가짜 `HOME`·`--data-dir`는 환경과 인자만 막고 경로 계산의 실수는 막지 못한다. 실증 뒤 그 자리(가짜 `HOME`의 부모 = 시스템 임시 폴더 등)에 생긴 파일을 확인해 지우고 보고에 적는다 | [workspace](design/workspace.md) |
 
 ### 수동 확인 목록 (작업 8)
 

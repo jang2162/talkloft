@@ -135,3 +135,11 @@
 - `cargo test --workspace --no-fail-fast -- --skip paste::macos`: 종료 0. `test result` 줄 68개 합계 통과 1477, 실패 0, 무시 55(리뷰 때 1473 + 새 시험 4).
 - 새 시험 4개: mcp 단위 `json_rpc_edges_follow_the_spec`·`the_notice_rides_on_the_first_result_even_when_it_is_a_resource`, CLI `redact_covers_the_write_and_history_tools`·`a_missing_trace_or_profile_resource_is_not_found`. 고친 시험 3개: mcp `redact_hides_every_body_but_keeps_metadata`(쓰기·이력 도구, 치환 적중)·`the_notice_rides_on_the_first_tool_result_only`(가짜 이력 모양), CLI `a_symlink_inside_the_target_is_refused_and_nothing_outside_is_written`(세 경우).
 - 띄운 것: 없음(시험이 띄운 `talkloft mcp` 자식 프로세스와 wiremock 은 시험 안에서 끝났다) / 끈 것: 없음.
+
+## 병합 판정 (코디네이터)
+
+- 리뷰어(Claude Opus) 판정 「고친 뒤 병합」, 막힘 없음, 중요 1(`--redact` 가 쓰기·이력 도구 결과를 통째로 통과시켜 사전 용어·치환 문자열이 나감)·사소 6. 리뷰어가 다시 돌린 검증: fmt·clippy·build 깨끗, 전체 시험 통과 1473·실패 0·무시 55, 되돌림 9건 중 8건이 시험을 떨어뜨렸다(남은 1건은 사소 5로 고침).
+- 발견 7건을 모두 반영했다(위 「리뷰 반영」). 반영은 앞 구현자를 놓아준 뒤 새 워커가 했다. 반영 뒤 통과 1477. 진행 알림(사소 6)은 코드 대신 「사람 확인」 5단계와 「남은 것」으로 남겼다.
+- 실제 `~/.claude/skills/` 와 에이전트 설정은 건드리지 않았다(병합 전 확인). 구현 중 맥이 잠자기에 들어가 워커가 한 번 끊겼고 같은 dispatch 로 이어서 끝냈다.
+- 「지침 보고」(쓰기 경로를 되돌리는 구분력 실증이 샌드박스 밖에 씀)는 구현 안내 「구현 중 확인할 것」 표에 한 줄로 넣었다.
+- 「사람 확인」 1~6은 실제 Claude Code 에 MCP 서버를 등록하고 스킬을 설치해야 해 사람이 한다.

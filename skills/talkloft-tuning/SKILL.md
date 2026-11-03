@@ -36,7 +36,7 @@ CLI 와 MCP 서버 둘 중 하나로 한다. 결과는 같은 값이다.
 1. **불만인 결과를 찾는다.** `traces list --tone-changed`(말투 등급이나 종결 어미가 바뀐 발화) 또는 사용자가 지목한 발화.
 2. **어느 단계에서 바뀌었는지 확인한다.** `traces show`·`traces diff` 로 STT 원문 → 치환 후 → 최종을 본다. STT 오류인지, 사전 치환인지, LLM 보정인지 구분해 사용자에게 설명한다.
 3. **LLM 단계라면 원인 층을 짚는다.** `prompt show --layers` 로 기본 스타일 규칙, 사용자 공통 지침, 예시, 프로필 지시문, 모델 중 무엇이 그렇게 만들었는지 본다.
-4. **가장 작은 변경안을 만들어 다시 돌려 본다.** `replay` 로 문제 트레이스와 최근 정상 트레이스 몇 개에 돌린다(`examples/variant-keep-endings.yaml`).
+4. **가장 작은 변경안을 만들어 다시 돌려 본다.** `replay`·`compare` 로 문제 트레이스와 최근 정상 트레이스 몇 개에 돌린다(변형 파일은 `compare --variant` 의 입력이다: `examples/variant-keep-endings.yaml`).
 5. **차이를 보여 준다.** 원래 결과와 새 결과의 차이, 그리고 `prompt propose` 의 회귀 확인 결과(답변·요약 의심, 말투 등급 유지율, 영어 용어 정확도, 경고)를 사용자에게 보인다(`examples/patch-keep-endings.yaml`).
 6. **사용자가 확인하면 `prompt apply`.** 확인 없이 적용하지 않는다. 회귀 확인 경고가 있으면 `--force`(MCP `force: true`)가 필요하다 — 사용자가 경고를 보고 결정했을 때만 준다.
 7. **효과를 확인하자고 안내한다.** 다음 며칠간 `traces list --since 3d --tone-changed` 로 다시 보자고 한다. 문제가 생기면 `prompt history` 에서 변경 기록 ID 를 찾아 `prompt rollback` 한다(이것도 사용자 확인 뒤).

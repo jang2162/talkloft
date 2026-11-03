@@ -192,6 +192,26 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
         &config.llm.providers.keys().collect(),
     );
 
+    // 절약 시간 식이 타이핑 속도로 나눈다(stats-dashboard.md 「지표」).
+    if config.stats.typing_cpm == 0 {
+        sink.error_at_key(
+            root().key("stats").key("typing_cpm"),
+            "`typing_cpm`(분당 글자 수)은 1 이상이어야 한다",
+        );
+    }
+    for (id, price) in &config.stats.prices {
+        for (field, value) in [
+            ("input_per_mtok", price.input_per_mtok),
+            ("output_per_mtok", price.output_per_mtok),
+        ] {
+            if !value.is_finite() || value < 0.0 {
+                sink.error_at_key(
+                    root().key("stats").key("prices").key(id.clone()).key(field),
+                    format!("`{field}` 는 0 이상의 수여야 한다"),
+                );
+            }
+        }
+    }
     for id in config.stats.prices.keys() {
         if !config.llm.providers.contains_key(id) {
             sink.warn_at_key(

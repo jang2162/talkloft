@@ -274,6 +274,17 @@ pub struct Quality {
     pub guard_checked: u64,
     pub guard_failed: u64,
     pub guard_fail_rate: Option<f64>,
+    /// 프로필별 말투 변화(화면이 플레이그라운드 안내를 고른다). 받아쓰기가 많은 순.
+    pub profiles: Vec<ProfileTone>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProfileTone {
+    pub profile_id: Option<String>,
+    pub dictations: u64,
+    pub tone_checked: u64,
+    pub tone_changed: u64,
+    pub tone_change_rate: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -692,8 +703,16 @@ pub fn compute(
         guard_checked: 0,
         guard_failed: 0,
         guard_fail_rate: None,
+        profiles: Vec::new(),
     };
+    let mut profile_tone: BTreeMap<Option<String>, (u64, u64, u64)> = BTreeMap::new();
     for r in &delivered_rows {
+        let entry = profile_tone.entry(r.profile_id.clone()).or_default();
+        entry.0 += 1;
+        if tone_checked(r) {
+            entry.1 += 1;
+            entry.2 += u64::from(tone_changed(r));
+        }
         if r.output_mode == Some(OutputMode::Preview) {
             quality.preview += 1;
             quality.preview_edited += u64::from(r.preview_edit_count.is_some_and(|n| n > 0));
@@ -709,6 +728,21 @@ pub fn compute(
     quality.preview_edit_rate = rate(quality.preview_edited, quality.preview);
     quality.tone_change_rate = rate(quality.tone_changed, quality.tone_checked);
     quality.guard_fail_rate = rate(quality.guard_failed, quality.guard_checked);
+    quality.profiles = profile_tone
+        .into_iter()
+        .map(|(profile_id, (dictations, checked, changed))| ProfileTone {
+            profile_id,
+            dictations,
+            tone_checked: checked,
+            tone_changed: changed,
+            tone_change_rate: rate(changed, checked),
+        })
+        .collect();
+    quality.profiles.sort_by(|a, b| {
+        b.dictations
+            .cmp(&a.dictations)
+            .then_with(|| a.profile_id.cmp(&b.profile_id))
+    });
 
     // 속도.
     let spread = |values: Vec<i64>| {

@@ -368,6 +368,16 @@ fn quality_rates() {
     assert_eq!((q.preview, q.preview_edited), (2, 1));
     assert_eq!((q.tone_checked, q.tone_changed), (2, 1));
     assert_eq!((q.guard_checked, q.guard_failed), (2, 1));
+    assert_eq!(q.profiles.len(), 1);
+    assert_eq!(q.profiles[0].profile_id.as_deref(), Some("chat"));
+    assert_eq!(
+        (
+            q.profiles[0].dictations,
+            q.profiles[0].tone_checked,
+            q.profiles[0].tone_changed
+        ),
+        (5, 2, 1)
+    );
 }
 
 #[test]

@@ -265,6 +265,35 @@ mod tests {
     }
 
     #[test]
+    fn recent_of_matches_app_and_profile_including_empty() {
+        let (store, device) = setup();
+        let mut slack = inserted("a");
+        slack.app_id = Some("com.slack".into());
+        slack.profile_id = Some("chat".into());
+        let a = put(&store, &device, 1, slack.clone());
+        let b = put(&store, &device, 2, slack.clone());
+        let gone = put(&store, &device, 3, slack);
+        assert!(store.delete_utterance(&gone).unwrap());
+        let mut other = inserted("b");
+        other.app_id = Some("com.slack".into());
+        let none = put(&store, &device, 4, other);
+        let ids: Vec<UtteranceId> = store
+            .recent_utterances_of(Some("com.slack"), Some("chat"), 10)
+            .unwrap()
+            .iter()
+            .map(|u| u.id)
+            .collect();
+        assert_eq!(ids, vec![b, a]);
+        let ids: Vec<UtteranceId> = store
+            .recent_utterances_of(Some("com.slack"), None, 10)
+            .unwrap()
+            .iter()
+            .map(|u| u.id)
+            .collect();
+        assert_eq!(ids, vec![none], "프로필이 빈 발화만");
+    }
+
+    #[test]
     fn debug_never_shows_text() {
         let (store, device) = setup();
         put(&store, &device, 1, inserted("비밀 문장"));

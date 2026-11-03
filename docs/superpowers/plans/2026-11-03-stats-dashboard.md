@@ -60,7 +60,7 @@
 3. **config**: `validate.rs` 에 `typing_cpm`·단가 검증. 시험 `crates/config/tests/validation.rs`.
 4. **CLI** `apps/cli/src/stats.rs`(새), `main.rs` 에 `Stats`(로그는 `--data-dir`). 시험 `apps/cli/tests/stats.rs`.
 5. **MCP**: `Backend::stats`, 도구 `get_stats`(인자 `since`·`until`·`group_by`·`profile`·`app`), `redact::GET_STATS`. CLI `mcp.rs` 백엔드. 시험 `crates/mcp/src/tests.rs`, `apps/cli/tests/mcp.rs`.
-6. **앱**: `apps/desktop/src-tauri/src/stats.rs`(새, 범위 → 기간, 보고서 JSON), 명령 `stats_report`·`filtered_history`, `ScreenView.typing_cpm`·`ScreenEdit::SetTypingCpm`·`ScreenField::TypingCpm`, 경로 `ROUTES.stats`. 바인딩 재생성. UI `apps/desktop/ui/src/settings/Stats.tsx`·`stats.ts`(순수 함수)·`stats.test.ts`, `Settings.tsx`(탐색), `History.tsx`(거르기), `logic.ts`(경로).
+6. **앱**: `apps/desktop/src-tauri/src/stats.rs`(새, 범위 → 기간, 보고서 JSON), 명령 `stats_report`·`filtered_history`, `ScreenView.typing_cpm`·`ScreenEdit::SetTypingCpm`·`ScreenField::TypingCpm`, 경로 `ROUTES.stats`. 바인딩 재생성. UI `apps/desktop/ui/src/settings/Stats.tsx`·`statsLogic.ts`(순수 함수 — macOS 의 대소문자 무시 파일 시스템에서 `Stats.tsx` 와 `stats.ts` 가 겹쳐 이름을 바꿨다)·`statsLogic.test.ts`, `Settings.tsx`(탐색), `History.tsx`(거르기), `logic.ts`(경로).
 7. **문서**: stats-dashboard.md(지금을 말하게, 빈 곳), config.md(검증·화면), playground.md(MCP 표·CLI 표), implementation-guide.md(CLI 표가 있으면), 판단 기록.
 
 ## 시험 계획과 구분력 실증 대상
@@ -79,7 +79,7 @@
 | 실패 시 표준 출력 비움 | CLI: 없는 DB·잘못된 `--since` 에서 종료 코드 1, 표준 출력 빈 문자열 | 오류 경로에서 출력 |
 | `--redact` 허용 목록 | MCP: 앱·프로필·제공자는 남고 치환 규칙 `match` 는 가려진다 | `GET_STATS` 목록 |
 | `typing_cpm` 0 거부 | config | 검증 줄 |
-| UI 문구·수치 | `stats.test.ts`: 증감 문구, 절약 시간 표시, 차트 칸 계산, 말투 안내 문턱, 경로 | 각 함수 |
+| UI 문구·수치 | `statsLogic.test.ts`: 증감 문구, 절약 시간 표시, 차트 칸 계산, 말투 안내 문턱, 경로 | 각 함수 |
 
 ## dev 평가
 

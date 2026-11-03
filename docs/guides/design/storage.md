@@ -185,7 +185,7 @@ erDiagram
 - 마이그레이션은 Handy와 같은 `rusqlite_migration`으로 하고 `user_version`으로 버전을 관리한다. 판을 올리기 전에 백업한다(설정 DB와 같은 규칙, 이름은 [배포](distribution.md) 「버전과 호환」).
 - WAL 모드로 연다. 기록은 발화 처리 경로를 막지 않도록 백그라운드 작업으로 쓴다. 앱과 CLI가 같은 파일을 쓰므로 열자마자(WAL 전환 전에) `busy_timeout` 5초를 건다.
 - 외래 키를 켠다(`foreign_keys=ON`): `utterance`·`correction`·`prompt_*`의 `device_id`, `utterance.prompt_version_id`, `correction.utterance_id`. 그래서 `device`·`prompt_version` 행을 먼저 넣어야 한다. 테이블은 `STRICT`로 만든다(SQLite는 번들판이라 3.37 이상).
-- 읽기만 하는 쪽(`talkloft traces`)은 파일을 만들지 않고 마이그레이션도 하지 않는 읽기 전용 연결로 연다. 스키마 판(`user_version`)이 그 실행 파일과 다르면 열지 않는다. 더 새 판이면 실행 파일을, 옛 판이면 앱을 한 번 실행해 올리라고 알린다. WAL 파일이 없으면 SQLite가 빈 `-wal`·`-shm`을 만드는데, 이것은 동시 읽기를 위한 조정 파일이고 DB 내용은 바뀌지 않는다. 그래서 그 폴더에 쓰기 권한이 있어야 한다.
+- 읽기만 하는 쪽(`talkloft traces`·`stats`)은 파일을 만들지 않고 마이그레이션도 하지 않는 읽기 전용 연결로 연다. 스키마 판(`user_version`)이 그 실행 파일과 다르면 열지 않는다. 더 새 판이면 실행 파일을, 옛 판이면 앱을 한 번 실행해 올리라고 알린다. WAL 파일이 없으면 SQLite가 빈 `-wal`·`-shm`을 만드는데, 이것은 동시 읽기를 위한 조정 파일이고 DB 내용은 바뀌지 않는다. 그래서 그 폴더에 쓰기 권한이 있어야 한다.
 - 플레이그라운드의 제안·적용(`talkloft prompt propose`·`apply`·`rollback`)은 기록 DB를 `Store::open_for_playground`로 연다. 읽기 전용 열기처럼 파일을 만들지 않고 마이그레이션도 하지 않으며 판이 다르면 열지 않는다. 쓰기 메서드는 `prompt_proposal` 넣기·적용 표시와 `prompt_version` 저장뿐이다(`PlaygroundStore`) — 발화·수정 기록에 쓸 길이 타입에 없다.
 - `retention_days`가 정해져 있으면 하루 한 번 기간이 지난 행을 실제로 지운다. 수정 로그가 달린 발화는 지우지 않는다.
 - 로컬 DB는 암호화하지 않는다. OS 디스크 암호화(FileVault, BitLocker)에 맡긴다. 2단계 동기화의 종단간 암호화는 동기화 계층에서 한다.

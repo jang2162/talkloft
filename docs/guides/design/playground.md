@@ -157,6 +157,7 @@ examples:
 | `talkloft dict add --match ... --to ... [--regex] [--no-particles]` | 사전 치환 규칙 추가 제안 (같은 `match`면 바꿈) | `propose`와 같다 |
 | `talkloft prompt export --output <파일>` / `import <file>` | 프롬프트 팩 내보내기·가져오기 (가져오기는 propose 거침) | 내보내기는 새 파일만, 가져오기는 `propose`와 같다 |
 | `talkloft eval ...` | 평가 세트 실행 (D-14의 채점 도구) | 없음 |
+| `talkloft stats [--since 30d\|YYYY-MM-DD] [--until …] [--by day\|profile\|app\|provider] [--profile id] [--app id] [--data-dir <폴더>]` | 사용 통계([통계](stats-dashboard.md) 「CLI와 MCP」) | 없음 |
 | `talkloft mcp [--redact] [--data-dir <폴더>]` | stdio MCP 서버(아래 「MCP 서버」) | 도구에 따라 위 명령과 같다 |
 | `talkloft skill install [--target <dir>] [--force]` | 에이전트 스킬 패키지 설치(아래 「에이전트 스킬」) | 대상 폴더에 패키지 파일만 |
 
@@ -253,6 +254,7 @@ dictionary:
 | `apply_prompt_change` | `prompt apply` | 쓰기, `confirm: true` 필요 | **`proposal_id`**, **`confirm`**, `force` |
 | `rollback_prompt` | `prompt rollback --yes` | 쓰기, `confirm: true` 필요 | **`change_id`**, **`confirm`** |
 | `list_prompt_history` | `prompt history` | 읽기 | `limit` |
+| `get_stats` | `stats`([통계](stats-dashboard.md) 「CLI와 MCP」) | 읽기 | `since`, `until`, `group_by`(`day`·`profile`·`app`·`provider`), `profile`, `app` |
 
 - 쓰기 도구는 `confirm`이 JSON `true`일 때만 실행한다(`"true"`·`1`·없음은 거부하고 아무것도 바꾸지 않는다). 백엔드의 쓰기 메서드는 `talkloft-mcp`만 만들 수 있는 확인 값(`Confirmed`)을 받으므로 확인 없이 쓰기를 부를 길이 타입에 없다. `rollback_prompt`는 미리보기를 하지 않는다 — 거부 문구가 `list_prompt_history`로 보고 사용자 확인을 받으라고 알린다.
 - `confirm_calls: true`가 CLI `--yes`다(아래 「안전장치」의 100회 확인). 이름을 `confirm`과 나눠 쓰기 확인과 섞이지 않게 한다. 없으면 core 실행이 거부하고, 도구 오류가 「아무것도 부르지 않았다 — 사용자에게 비용을 확인받은 뒤 `confirm_calls: true`」를 알린다.
@@ -291,7 +293,7 @@ STT 단계 문제(용어 오인식)는 프롬프트가 아니라 사전 규칙�
 - 프라이버시: 트레이스에는 받아쓴 모든 내용이 들어 있다. 에이전트에 연결하면 에이전트가 쓰는 모델 제공자에게 그 내용이 전달된다. 연결 안내(스킬 `SKILL.md` 「먼저 알릴 것」)와 `talkloft mcp` 첫 실행 때 이 점을 알린다. `--redact`를 주면 트레이스 본문 대신 길이·차이 위치만 보낸다.
     - `talkloft mcp`의 표준 출력은 프로토콜 전용이라 안내는 세 곳에 싣는다: `initialize` 결과의 `instructions`(에이전트가 연결 때 읽는다), 시작 때 표준 오류 한 줄(클라이언트의 MCP 로그), 그 세션의 첫 결과에 덧붙인 텍스트 항목(도구 결과면 `content` 에, 리소스 읽기면 `contents` 에 같은 URI 의 `text/plain` 항목으로 — 에이전트가 첫 상호작용으로 리소스를 문맥에 붙여도 안내가 간다). 사람에게 닿는 길은 에이전트뿐이라 안내는 「트레이스를 처음 읽기 전에 사용자에게 알린다」를 담는다.
     - 「첫 실행」은 세션(프로세스)마다다. 기기마다 한 번이면 표시 파일을 데이터 폴더에 써야 하고, 에이전트를 바꾸면(다른 모델 제공자) 다시 알려야 하는데 서버는 그것을 가를 수 없다.
-    - `--redact`는 모든 도구·리소스 결과에 걸린다. 허용 목록 방식이다: 결과마다 메타데이터 경로(ID·시각·제공자·모델·상태·사유·말투 변화·시도·매개변수·출력 검사)의 문자열만 그대로 두고, 그 밖의 문자열은 모두 `{"redacted": true, "chars": N, "words": W}`로 바꾼다. 수·불리언·`null`과 객체의 키는 그대로다. `diff_trace`의 단어 차이는 연산 종류와 단어·글자 수가 순서대로 남아 차이 위치가 된다. 프롬프트 본문(`get_prompt`, `get_trace`의 `prompt`)과 변형의 지침·지시문, 제안의 `notes`·설정 경고도 사용자 예시·규칙 줄을 담을 수 있어 가린다. 사전의 용어와 치환 규칙 문자열(`match`·`to`)은 받아쓴 말을 드러내므로 어느 도구에서나 가린다: `get_prompt`의 층 내용, `get_trace`의 치환 적중(`replace.hits[]`는 위치 `start`·`end`만 남는다), 설정 미리보기(`propose_prompt_change`의 `settings_preview`, `rollback_prompt`의 `preview`)의 `vocabulary`·`replacements` 목록(몫 이름·파일·개수·문서 키 경로·프로필 ID는 남는다). 쓰기·이력 도구(`apply_prompt_change`·`rollback_prompt`·`list_prompt_history`)도 경로를 하나씩 적은 허용 목록이다: 변경 기록(ID·시각·출처·바뀐 몫)·제안 ID·버전 ID·미리보기의 위 메타데이터·설정 진단의 심각도·파일·위치·키 경로만 남고, 진단 문구(`message`)는 값을 인용할 수 있어 가린다. 결과 전체를 통과시키는 경로는 없다. 막을 것만 고르는 목록이면 결과에 새 필드가 생길 때 본문이 새어 나간다 — 허용 목록이면 새 필드는 가려지는 쪽으로 틀린다.
+    - `--redact`는 모든 도구·리소스 결과에 걸린다. 허용 목록 방식이다: 결과마다 메타데이터 경로(ID·시각·제공자·모델·상태·사유·말투 변화·시도·매개변수·출력 검사)의 문자열만 그대로 두고, 그 밖의 문자열은 모두 `{"redacted": true, "chars": N, "words": W}`로 바꾼다. 수·불리언·`null`과 객체의 키는 그대로다. `diff_trace`의 단어 차이는 연산 종류와 단어·글자 수가 순서대로 남아 차이 위치가 된다. 프롬프트 본문(`get_prompt`, `get_trace`의 `prompt`)과 변형의 지침·지시문, 제안의 `notes`·설정 경고도 사용자 예시·규칙 줄을 담을 수 있어 가린다. 사전의 용어와 치환 규칙 문자열(`match`·`to`)은 받아쓴 말을 드러내므로 어느 도구에서나 가린다: `get_prompt`의 층 내용, `get_trace`의 치환 적중(`replace.hits[]`는 위치 `start`·`end`만 남는다), 설정 미리보기(`propose_prompt_change`의 `settings_preview`, `rollback_prompt`의 `preview`)의 `vocabulary`·`replacements` 목록(몫 이름·파일·개수·문서 키 경로·프로필 ID는 남는다). `get_stats`는 수치를 모두 남기고 문자열은 기간·시간대·필터·앱 ID·프로필 ID·제공자·모델·상태·사유·통화·날짜·식만 남긴다(`list_traces`가 앱·프로필·제공자를 남기는 것과 같은 쪽). 많이 쓰인·안 쓰인 치환 규칙의 `match`는 가린다. 쓰기·이력 도구(`apply_prompt_change`·`rollback_prompt`·`list_prompt_history`)도 경로를 하나씩 적은 허용 목록이다: 변경 기록(ID·시각·출처·바뀐 몫)·제안 ID·버전 ID·미리보기의 위 메타데이터·설정 진단의 심각도·파일·위치·키 경로만 남고, 진단 문구(`message`)는 값을 인용할 수 있어 가린다. 결과 전체를 통과시키는 경로는 없다. 막을 것만 고르는 목록이면 결과에 새 필드가 생길 때 본문이 새어 나간다 — 허용 목록이면 새 필드는 가려지는 쪽으로 틀린다.
 - 다시 돌리기의 API 비용: `replay`·`compare`·`propose`는 실행 전 예상 호출 수를 보여 주고, 한 번에 100회를 넘으면 `--yes`(MCP `confirm_calls: true`)를 요구한다(100회 정확히는 돈다).
     - 예상 호출 수는 (트레이스 × 변형) 중 LLM 단계까지 가는 실행 수다: 시작 텍스트가 있고, 건너뛰기(`disabled`·`short_utterance`)에 걸리지 않고, 체인이 비지 않은 것. 체인 폴백이 끝까지 가면 실행마다 체인 칸 수만큼 부르므로 그 합(`max_calls`)도 함께 보인다. 100회 기준은 정상 경로의 수(`estimated_calls`)다. 로컬 LLM도 센다.
     - 이 확인은 서비스의 실행 안에 있어 CLI·MCP 어느 껍데기도 건너뛸 수 없다. 거부하면 제공자를 하나도 부르지 않고 키도 읽지 않으며 결과 파일도 남기지 않는다.

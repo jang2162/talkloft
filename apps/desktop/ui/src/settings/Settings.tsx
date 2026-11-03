@@ -9,6 +9,7 @@ import { hrefOf, onboardingRoute, parseRoute, readinessSummary, type Route, type
 import { Onboarding } from "./Onboarding";
 import { Preferences } from "./Preferences";
 import { Profiles } from "./Profiles";
+import { Stats } from "./Stats";
 import { Badge, go, Header, ReadinessList, useReadiness } from "./shared";
 import { Transfer } from "./Transfer";
 import { Diagnostics, Troubleshoot } from "./Troubleshoot";
@@ -40,6 +41,7 @@ const NAV: { section: Section; href: string; label: string }[] = [
   { section: "api_keys", href: hrefOf(ROUTES.api_keys), label: "API 키" },
   { section: "transfer", href: hrefOf(ROUTES.transfer), label: "가져오기·내보내기" },
   { section: "history", href: hrefOf(ROUTES.history), label: "기록" },
+  { section: "stats", href: hrefOf(ROUTES.stats), label: "통계" },
   { section: "troubleshoot", href: hrefOf(ROUTES.troubleshoot), label: "문제 해결" },
   { section: "onboarding", href: hrefOf(ROUTES.onboarding), label: "설정 도우미" },
 ];
@@ -96,7 +98,9 @@ export function Settings() {
         {route.section === "onboarding" ? (
           <Onboarding step={route.step} readiness={readiness} />
         ) : route.section === "history" ? (
-          <History />
+          <History filter={route.filter} />
+        ) : route.section === "stats" ? (
+          <Stats />
         ) : route.section === "edit" ? (
           <Editor id={route.id} source={route.source} />
         ) : route.section === "troubleshoot" ? (

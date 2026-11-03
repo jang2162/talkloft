@@ -19,6 +19,10 @@ export const commands = {
 	 */
 	pillTranscript: () => typedError<string | null, CommandError>(__TAURI_INVOKE("pill_transcript")),
 	recentHistory: (limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("recent_history", { limit })),
+	/**  한 앱·프로필의 최근 발화(통계 「앱·프로필별」 표의 한 줄에서 간다). `None` 은 그 열이 비어 있는 발화다. */
+	filteredHistory: (appId: string | null, profileId: string | null, limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("filtered_history", { appId, profileId, limit })),
+	/**  「통계」 탭의 보고서(`talkloft stats --json` 과 같은 JSON 문자열). 빈 문자열 필터는 거르지 않는다. */
+	statsReport: (range: StatsRange, profile: string | null, app: string | null) => typedError<string, CommandError>(__TAURI_INVOKE("stats_report", { range, profile, app })),
 	historyDetail: (id: string) => typedError<{
 	item: HistoryItem,
 	raw_text: string | null,
@@ -196,7 +200,7 @@ export const events = {
 };
 
 /* Constants */
-export const ROUTES = {"api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","profiles":"/profiles","settings":"/settings","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
+export const ROUTES = {"api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","profiles":"/profiles","settings":"/settings","stats":"/stats","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
 
 /* Types */
 /**  키 확인 결과와, 넣은 뒤 다시 읽은 키 상태. */
@@ -310,6 +314,8 @@ export type CommandError =
 { kind: "diagnostics_unreadable"; detail: string } | 
 /**  파일을 쓰지 못했다(내보내기·진단 zip). `detail` 은 파일과 OS 오류 문장이다. */
 { kind: "file_write"; detail: string } | 
+/**  통계 기간을 직접 지정한 날짜가 올바르지 않다(끝일이 시작일보다 앞 등). */
+{ kind: "stats_period" } | 
 /**  앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등). */
 { kind: "internal" };
 
@@ -713,6 +719,12 @@ export type Notice =
 /**  1단계에 없는 단축키 동작(`edit_selection`). */
 { kind: "unsupported"; action: string };
 
+/**  숫자 칸(`stats.typing_cpm`). */
+export type NumberSetting = {
+	value: number,
+	origin: Origin,
+};
+
 export type OnboardingMode = 
 /**  모든 단계를 차례로 보인다. */
 "full" | 
@@ -1091,12 +1103,16 @@ export type ScreenEdit =
 /**  `llm.providers.local.base_url`. 「찾기」에서 고른 서버도 이것으로 저장한다. */
 { kind: "set_local_base_url"; base_url: string } | 
 /**  `llm.providers.local.model`. */
-{ kind: "set_local_model"; model: string };
+{ kind: "set_local_model"; model: string } | 
+/**  `stats.typing_cpm`(분당 글자 수, 1 이상). */
+{ kind: "set_typing_cpm"; cpm: number };
 
 /**  「기본값으로」를 누를 수 있는 칸. */
 export type ScreenField = { hotkey: HotkeyName } | "record_mode" | "input_device" | "language" | 
 /**  「정리 방식」의 API 모델(`llm.providers.anthropic-fast.model`). */
-"api_model";
+"api_model" | 
+/**  「통계」의 타이핑 속도(`stats.typing_cpm`). */
+"typing_cpm";
 
 export type ScreenView = {
 	hotkeys: HotkeyField[],
@@ -1114,6 +1130,8 @@ export type ScreenView = {
 	profiles: ProfilesView,
 	/**  「음성 인식(STT) 방식」(config.md 「설정 화면: 음성 인식(STT) 방식」, D-55). */
 	speech: SpeechView,
+	/**  `stats.typing_cpm`(분당 글자 수). 「통계」 탭이 보이고 고친다(stats-dashboard.md 「지표」). */
+	typing_cpm: NumberSetting,
 	/**  저장된 설정의 경고(몫·키 경로). */
 	warnings: string[],
 };
@@ -1165,6 +1183,13 @@ export type SpeechView = {
 	default_model_ready: boolean | null,
 	profiles: ProfileSpeechView[],
 };
+
+/**  화면의 기간 선택. */
+export type StatsRange = { kind: "today" } | 
+/**  오늘을 포함한 달력 `days` 일. */
+{ kind: "days"; days: number } | { kind: "all" } | 
+/**  시작일·끝일(`YYYY-MM-DD`, 둘 다 포함). */
+{ kind: "custom"; from: string; to: string };
 
 export type StepStatus = "done" | "skipped";
 

@@ -175,6 +175,8 @@ pub mod route {
     pub const API_KEYS: &str = "/keys";
     /// 「가져오기·내보내기」: 가져오기, 내보내기, 변경 기록과 되돌리기.
     pub const TRANSFER: &str = "/transfer";
+    /// 「통계」(stats-dashboard.md 「화면」, D-18).
+    pub const STATS: &str = "/stats";
     const EDIT: &str = "/edit";
     const ONBOARDING: &str = "/onboarding";
 
@@ -189,6 +191,7 @@ pub mod route {
         pub profiles: &'static str,
         pub api_keys: &'static str,
         pub transfer: &'static str,
+        pub stats: &'static str,
         pub edit: &'static str,
         pub onboarding: &'static str,
     }
@@ -202,6 +205,7 @@ pub mod route {
         profiles: PROFILES,
         api_keys: API_KEYS,
         transfer: TRANSFER,
+        stats: STATS,
         edit: EDIT,
         onboarding: ONBOARDING,
     };

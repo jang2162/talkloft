@@ -525,6 +525,104 @@ async fn redact_sends_lengths_instead_of_bodies() {
     assert!(plain.contains(CANARY));
 }
 
+/// 리뷰 중요 1의 재현: 용어·치환 규칙을 더하는 제안 → 적용 → 되돌리기를 `--redact` 로 부르면, 제안의
+/// `settings_preview` 와 되돌리기의 `preview` 에 그 문자열이 나가지 않는다(`get_prompt` 가 용어를 가리는 것과 같다).
+#[tokio::test]
+async fn redact_covers_the_write_and_history_tools() {
+    const TERM: &str = "Kanariya9e4Term";
+    const MATCH: &str = "카나리아매치9e4";
+    let home = Home::new(1).await;
+    let id = home.id(0);
+    let redacted = |requests: &[Value]| {
+        let session = home.session(&["--redact"], requests);
+        let replies = session.replies();
+        let stdout = session.stdout();
+        assert!(!stdout.contains(TERM), "{stdout}");
+        assert!(!stdout.contains(MATCH), "{stdout}");
+        replies
+    };
+    let patch = json!({ "dictionary": {
+        "vocabulary": { "add": [TERM] },
+        "replacements": { "add": [{ "match": MATCH, "to": "Kanariya" }] },
+    } });
+    let proposed = redacted(&[
+        init(),
+        call(
+            1,
+            "propose_prompt_change",
+            json!({ "patch": patch, "traces": id }),
+        ),
+    ]);
+    let proposed = ok(&proposed[1]);
+    let preview = &proposed["settings_preview"][0];
+    assert_eq!(preview["part"], "dictionary");
+    assert_eq!(preview["vocabulary"]["added"][0]["redacted"], true);
+    assert_eq!(preview["replacements"]["added"][0]["redacted"], true);
+    let proposal = proposed["proposal"]["id"].as_str().unwrap().to_owned();
+
+    let applied = redacted(&[
+        init(),
+        call(
+            2,
+            "apply_prompt_change",
+            json!({ "proposal_id": proposal, "confirm": true }),
+        ),
+    ]);
+    let applied = ok(&applied[1]);
+    assert_eq!(applied["proposal"], proposal.as_str());
+    assert_eq!(applied["change"]["source"], "agent_apply");
+    let change = applied["change"]["id"].as_str().unwrap().to_owned();
+
+    let rolled = redacted(&[
+        init(),
+        call(
+            3,
+            "rollback_prompt",
+            json!({ "change_id": change, "confirm": true }),
+        ),
+        call(4, "list_prompt_history", json!({})),
+    ]);
+    let rollback = ok(&rolled[1]);
+    assert_eq!(rollback["rolled_back"], change.as_str());
+    assert_eq!(rollback["written"], true);
+    let preview = &rollback["preview"][0];
+    assert_eq!(preview["file"], "dictionary.yaml");
+    assert_eq!(preview["counts"]["removed"], 2);
+    assert_eq!(preview["vocabulary"]["removed"][0]["redacted"], true);
+    assert_eq!(preview["replacements"]["removed"][0]["redacted"], true);
+    let history = ok(&rolled[2]);
+    assert_eq!(history["changes"][1]["id"], change.as_str());
+    assert_eq!(history["changes"][1]["proposal"], proposal.as_str());
+}
+
+/// 없는 발화·프로필 리소스는 MCP 의 「리소스 없음」(`-32002`)이다.
+#[tokio::test]
+async fn a_missing_trace_or_profile_resource_is_not_found() {
+    let home = Home::new(0).await;
+    let missing = UtteranceId::new().to_string();
+    let read = |id: i64, uri: String| json!({ "jsonrpc": "2.0", "id": id, "method": "resources/read", "params": { "uri": uri } });
+    let replies = home
+        .session(
+            &[],
+            &[
+                init(),
+                read(1, format!("talkloft://trace/{missing}")),
+                read(2, "talkloft://prompt/effective/no-such-profile".to_owned()),
+                read(3, "talkloft://prompt/effective".to_owned()),
+            ],
+        )
+        .replies();
+    assert_eq!(replies[1]["error"]["code"], -32002, "{}", replies[1]);
+    assert!(
+        replies[1]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(&missing)
+    );
+    assert_eq!(replies[2]["error"]["code"], -32002, "{}", replies[2]);
+    assert!(replies[3].get("result").is_some(), "{}", replies[3]);
+}
+
 #[tokio::test]
 async fn logs_go_to_the_mcp_file_without_content() {
     let home = Home::new(2).await;

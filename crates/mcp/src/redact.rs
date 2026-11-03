@@ -5,10 +5,38 @@
 //! 고르면(거부 목록) 결과에 새 필드가 생길 때 본문이 새어 나간다 — 허용 목록이면 새 필드는 가려지는 쪽으로 틀린다.
 //! 수·불리언·`null` 과 객체의 키는 그대로 둔다(키는 결과 모양이 정한 이름이다).
 //!
-//! 경로는 `traces[].id` 처럼 쓴다: 객체 키는 `.`, 배열 원소는 `[]`. `x.**` 는 `x` 와 그 아래 전부, `**` 는 결과
-//! 전체다.
+//! 경로는 `traces[].id` 처럼 쓴다: 객체 키는 `.`, 배열 원소는 `[]`. `x.**` 는 `x` 와 그 아래 전부다. 결과 전체를
+//! 통과시키는 패턴은 없다 — 쓰기·이력 도구도 경로를 하나씩 적는다.
 
 use serde_json::{Map, Value, json};
+
+/// 설정 미리보기(`settings::preview_json`) 몫마다: 몫 이름·파일·개수·문서 키 경로(예시·스타일·프로필 ID)·프로필 ID.
+/// 용어(`vocabulary`)·치환 규칙의 `match`(`replacements`) 목록은 받아쓴 말을 드러내 가리고 개수(`counts`)만 남긴다
+/// (`get_prompt` 가 용어를 가리는 것과 같다).
+macro_rules! settings_preview {
+    ($at:literal) => {
+        [
+            concat!($at, "[].part"),
+            concat!($at, "[].file"),
+            concat!($at, "[].counts.**"),
+            concat!($at, "[].keys.**"),
+            concat!($at, "[].profiles.**"),
+        ]
+    };
+}
+
+/// 변경 기록(`settings::change_json`) 하나.
+macro_rules! change {
+    ($at:literal) => {
+        [
+            concat!($at, ".id"),
+            concat!($at, ".created_at_ms"),
+            concat!($at, ".created_at"),
+            concat!($at, ".source"),
+            concat!($at, ".kinds.**"),
+        ]
+    };
+}
 
 /// 문자열을 가린 값. 단어 차이(`diff_trace` 의 `ops`)는 연산 종류와 이 수가 순서대로 남아 차이 위치가 된다.
 pub fn redacted(text: &str) -> Value {
@@ -59,11 +87,9 @@ fn walk(value: &Value, path: String, allowed: &[&str]) -> Value {
 }
 
 fn is_allowed(path: &str, allowed: &[&str]) -> bool {
-    allowed.iter().any(|pattern| {
-        if *pattern == "**" {
-            return true;
-        }
-        match pattern.strip_suffix(".**") {
+    allowed
+        .iter()
+        .any(|pattern| match pattern.strip_suffix(".**") {
             Some(prefix) => {
                 path == prefix
                     || path
@@ -71,8 +97,7 @@ fn is_allowed(path: &str, allowed: &[&str]) -> bool {
                         .is_some_and(|rest| rest.starts_with('.') || rest.starts_with("[]"))
             }
             None => path == *pattern,
-        }
-    })
+        })
 }
 
 /// `list_traces`(`traces list --json`).
@@ -92,8 +117,9 @@ pub const LIST_TRACES: &[&str] = &[
 ];
 
 /// `get_trace`(`traces show --json`)와 리소스 `talkloft://trace/{id}`. 선택 텍스트·STT 조각 텍스트와 문맥
-/// 프롬프트·치환으로 바뀐 원문 구간(`hits[].from`)·LLM 원본 응답·프롬프트 본문(사용자 예시가 들어 있다)·수정
-/// 텍스트와 편집 연산은 가린다.
+/// 프롬프트·치환 적중(`hits[]` 의 `from`·`match`·`to` — 위치 `start`·`end` 와 함께면 「이 발화의 n번째 글자에 무엇이라고
+/// 말했다」가 된다)·LLM 원본 응답·프롬프트 본문(사용자 예시가 들어 있다)·수정 텍스트와 편집 연산은 가린다.
+/// 치환 규칙 문자열은 `get_prompt` 가 용어를 가리는 것과 같은 쪽이다.
 pub const GET_TRACE: &[&str] = &[
     "id",
     "device_id",
@@ -109,8 +135,6 @@ pub const GET_TRACE: &[&str] = &[
     "stt.params.**",
     "stt.chunks[].provider",
     "stt.chunks[].model",
-    "replace.hits[].match",
-    "replace.hits[].to",
     "llm.provider",
     "llm.model",
     "llm.skipped_reason",
@@ -208,14 +232,54 @@ pub fn proposal() -> Vec<&'static str> {
         "warnings[].message",
         "run_warnings.**",
         "proposal.**",
-        "settings_preview.**",
     ];
+    paths.extend(settings_preview!("settings_preview"));
     paths.extend(RESULTS);
     paths
 }
 
-/// `apply_prompt_change`·`rollback_prompt`·`list_prompt_history`: 변경 기록·버전 ID·몫 이름·키 경로뿐이라 그대로 둔다.
-pub const ALL: &[&str] = &["**"];
+/// 설정 진단(`settings::diagnostics_json`): 심각도·파일·위치·키 경로. `message` 는 값을 인용할 수 있어 가린다.
+const DIAGNOSTICS: [&str; 5] = [
+    "warnings[].severity",
+    "warnings[].file",
+    "warnings[].line",
+    "warnings[].column",
+    "warnings[].path",
+];
+
+/// `apply_prompt_change`(`prompt apply --json`).
+pub fn apply() -> Vec<&'static str> {
+    let mut paths = vec!["proposal", "status", "prompt_versions.**"];
+    paths.extend(change!("change"));
+    paths.extend(DIAGNOSTICS);
+    paths
+}
+
+/// `rollback_prompt`(`prompt rollback --json`). 되돌릴 변경은 이전 세션·다른 에이전트가 적용했을 수 있어, 미리보기의
+/// 용어·치환 규칙을 `propose_prompt_change` 와 같이 가린다.
+pub fn rollback() -> Vec<&'static str> {
+    let mut paths = vec!["rolled_back", "written", "prompt_versions.**"];
+    paths.extend(change!("change"));
+    paths.extend(settings_preview!("preview"));
+    paths.extend(DIAGNOSTICS);
+    paths
+}
+
+/// `list_prompt_history`(`prompt history --json`): 변경 기록·버전의 ID·시각·출처·몫 이름.
+pub fn history() -> Vec<&'static str> {
+    let mut paths = vec![
+        "changes[].proposal",
+        "changes[].prompt_versions.**",
+        "changes[].rollback",
+        "versions[].id",
+        "versions[].created_at_ms",
+        "versions[].source",
+        "versions[].base_version",
+        "versions[].change_id",
+    ];
+    paths.extend(change!("changes[]"));
+    paths
+}
 
 #[cfg(test)]
 mod tests {
@@ -254,7 +318,8 @@ mod tests {
         assert!(is_allowed("llm.params.temperature", &["llm.params.**"]));
         assert!(!is_allowed("llm.params_text", &["llm.params.**"]));
         assert!(!is_allowed("llm.provider2", &["llm.provider"]));
-        assert!(is_allowed("anything[].at.all", ALL));
+        // 전체를 통과시키는 패턴은 없다.
+        assert!(!is_allowed("anything", &["**"]));
     }
 
     #[test]

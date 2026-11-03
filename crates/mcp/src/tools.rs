@@ -17,7 +17,7 @@ use crate::redact;
 /// 도구 결과. 실패는 `isError` 결과로 돌려 에이전트가 문구를 읽고 고치게 한다.
 pub(crate) struct Called {
     pub result: Result<Value, String>,
-    /// `--redact` 일 때 남길 문자열 경로.
+    /// `--redact` 일 때 남길 문자열 경로. 실패(`Err`)에는 쓰지 않는다 — 실패 문구는 가리지 않는다.
     pub allowed: Vec<&'static str>,
     /// 로그에 남길 결과 종류(본문 없음): `ok`, `error`, `refused_confirm`, `bad_arguments`.
     pub outcome: &'static str,
@@ -228,10 +228,7 @@ pub(crate) fn call<B: Backend>(backend: &B, name: &str, arguments: &Value) -> Op
                 Err(message) => bad(message),
                 Ok((id, force)) => match confirmed(&args) {
                     Err(refusal) => refusal,
-                    Ok(confirmed) => run(
-                        redact::ALL.to_vec(),
-                        Ok(backend.apply(confirmed, id, force)),
-                    ),
+                    Ok(confirmed) => run(redact::apply(), Ok(backend.apply(confirmed, id, force))),
                 },
             }
         }
@@ -243,12 +240,12 @@ pub(crate) fn call<B: Backend>(backend: &B, name: &str, arguments: &Value) -> Op
                 Err(message) => bad(message),
                 Ok(id) => match confirmed(&args) {
                     Err(refusal) => refusal,
-                    Ok(confirmed) => run(redact::ALL.to_vec(), Ok(backend.rollback(confirmed, id))),
+                    Ok(confirmed) => run(redact::rollback(), Ok(backend.rollback(confirmed, id))),
                 },
             }
         }
         "list_prompt_history" => run(
-            redact::ALL.to_vec(),
+            redact::history(),
             args.only(&["limit"]).and_then(|()| {
                 let limit = args.u64("limit")?.unwrap_or(50);
                 let limit = u32::try_from(limit).map_err(|_| "`limit` 이 너무 크다".to_owned())?;
@@ -270,7 +267,7 @@ fn confirmed(args: &Args) -> Result<Confirmed, Called> {
             "쓰기 도구는 `confirm: true` 없이는 거부한다(아무것도 바꾸지 않았다). 사용자에게 바뀌는 것(제안의 차이와 회귀 확인 결과, 되돌릴 변경 기록)을 보이고 확인을 받은 뒤 `confirm: true` 로 다시 부른다"
                 .to_owned(),
         ),
-        allowed: redact::ALL.to_vec(),
+        allowed: Vec::new(),
         outcome: "refused_confirm",
     })
 }
@@ -284,7 +281,7 @@ fn run(allowed: Vec<&'static str>, parsed: Result<BackendResult, String>) -> Cal
         },
         Ok(result) => Called {
             outcome: if result.is_ok() { "ok" } else { "error" },
-            result,
+            result: result.map_err(|error| error.message),
             allowed,
         },
     }
@@ -293,7 +290,7 @@ fn run(allowed: Vec<&'static str>, parsed: Result<BackendResult, String>) -> Cal
 fn bad(message: String) -> Called {
     Called {
         result: Err(message),
-        allowed: redact::ALL.to_vec(),
+        allowed: Vec::new(),
         outcome: "bad_arguments",
     }
 }

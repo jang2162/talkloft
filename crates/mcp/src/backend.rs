@@ -8,8 +8,35 @@ use std::path::PathBuf;
 use serde_json::Value;
 use talkloft_core::playground::{ExperimentRequest, Patch, TraceFilter};
 
-/// 도구 하나의 결과: CLI `--json` 과 같은 값, 또는 실패 문구(CLI 가 표준 오류에 쓰는 것과 같다).
-pub type BackendResult = Result<Value, String>;
+/// 도구 하나의 결과: CLI `--json` 과 같은 값, 또는 실패.
+pub type BackendResult = Result<Value, BackendError>;
+
+/// 실패 문구(CLI 가 표준 오류에 쓰는 것과 같다)와, 찾는 것(발화·프로필)이 없어서인지. 리소스 읽기는 없음을 MCP 의
+/// 「리소스 없음」(`-32002`)으로, 그 밖의 실패를 내부 오류(`-32603`)로 돌린다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackendError {
+    pub message: String,
+    pub not_found: bool,
+}
+
+impl BackendError {
+    /// 찾는 것이 없다.
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            not_found: true,
+        }
+    }
+}
+
+impl From<String> for BackendError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            not_found: false,
+        }
+    }
+}
 
 /// 쓰기 도구의 사용자 확인을 받았다는 표시. 이 크레이트 밖에서는 만들 수 없다 — 쓰기 메서드는 이 값을 받으므로
 /// `confirm: true` 를 확인하지 않고 쓰기를 부를 길이 타입에 없다(playground.md 「안전장치」).

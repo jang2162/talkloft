@@ -126,27 +126,47 @@ fn installs_exactly_the_repository_package_and_keeps_edits_without_force() {
 #[cfg(unix)]
 #[test]
 fn a_symlink_inside_the_target_is_refused_and_nothing_outside_is_written() {
-    let sandbox = Sandbox::new();
-    let target = sandbox.path().join("skills/talkloft-tuning");
-    let outside = sandbox.path().join("outside");
-    std::fs::create_dir_all(&target).unwrap();
-    std::fs::create_dir_all(&outside).unwrap();
-    std::fs::write(outside.join("victim.md"), "건드리면 안 됨").unwrap();
-    std::os::unix::fs::symlink(outside.join("victim.md"), target.join("SKILL.md")).unwrap();
-    std::os::unix::fs::symlink(&outside, target.join("examples")).unwrap();
-
-    for force in [false, true] {
-        let mut args = vec!["--target", target.to_str().unwrap()];
-        if force {
-            args.push("--force");
+    // 링크마다 따로 본다: 하나만 링크인 경우에 그 검사가 빠지면 다른 검사가 대신 거부해 주지 않는다.
+    let cases: [(&str, bool, bool); 3] = [
+        ("both", true, true),
+        ("skill-md-only", true, false),
+        ("examples-only", false, true),
+    ];
+    for (name, link_skill_md, link_examples) in cases {
+        let sandbox = Sandbox::new();
+        let target = sandbox.path().join("skills/talkloft-tuning");
+        let outside = sandbox.path().join("outside");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("victim.md"), "건드리면 안 됨").unwrap();
+        if link_skill_md {
+            std::os::unix::fs::symlink(outside.join("victim.md"), target.join("SKILL.md")).unwrap();
         }
-        let out = install(&sandbox, &args);
-        assert!(!out.status.success());
-        assert!(String::from_utf8_lossy(&out.stderr).contains("심볼릭 링크"));
-        assert_eq!(
-            tree(&outside),
-            BTreeMap::from([("victim.md".to_owned(), "건드리면 안 됨".as_bytes().to_vec())])
-        );
+        if link_examples {
+            std::os::unix::fs::symlink(&outside, target.join("examples")).unwrap();
+        }
+
+        for force in [false, true] {
+            let mut args = vec!["--target", target.to_str().unwrap()];
+            if force {
+                args.push("--force");
+            }
+            let out = install(&sandbox, &args);
+            assert!(!out.status.success(), "{name} force={force}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("심볼릭 링크"),
+                "{name} force={force}"
+            );
+            assert_eq!(
+                tree(&outside),
+                BTreeMap::from([("victim.md".to_owned(), "건드리면 안 됨".as_bytes().to_vec())]),
+                "{name} force={force}"
+            );
+            // 거부는 아무것도 쓰지 않는다(링크가 아닌 자리에도).
+            let mut inside = tree(&target);
+            inside.retain(|path, _| !path.starts_with("examples") && path != "SKILL.md");
+            assert!(inside.is_empty(), "{name}: {:?}", inside.keys());
+        }
     }
 }
 

@@ -11,8 +11,10 @@ use std::process::ExitCode;
 use anyhow::anyhow;
 use clap::Args;
 use serde_json::Value;
-use talkloft_core::playground::{self, ExperimentRequest, MissingProfile, TraceFilter};
-use talkloft_mcp::{Backend, BackendResult, Confirmed, Options, ProposeRequest};
+use talkloft_core::playground::{
+    self, ExperimentRequest, MissingProfile, PlaygroundError, TraceFilter,
+};
+use talkloft_mcp::{Backend, BackendError, BackendResult, Confirmed, Options, ProposeRequest};
 
 use crate::proposal::ProposeOptions;
 
@@ -43,7 +45,7 @@ pub fn run(args: McpArgs) -> ExitCode {
     let options = Options {
         redact: args.redact,
     };
-    // 클라이언트의 MCP 로그에 남는 안내. 에이전트에게는 `initialize` 의 `instructions` 와 첫 도구 결과로 간다.
+    // 클라이언트의 MCP 로그에 남는 안내. 에이전트에게는 `initialize` 의 `instructions` 와 첫 결과(도구·리소스)로 간다.
     eprintln!(
         "talkloft mcp: stdio MCP 서버(데이터 폴더 {}). {}",
         data_dir.display(),
@@ -84,8 +86,17 @@ impl CliBackend {
     }
 }
 
+/// 실패 문구는 CLI 와 같다. 없는 발화·프로필은 「없음」으로 표시한다(리소스 읽기가 `-32002` 로 돌린다).
 fn done(result: anyhow::Result<Value>) -> BackendResult {
-    result.map_err(|error| format!("{error:#}"))
+    result.map_err(|error| {
+        let message = format!("{error:#}");
+        match error.downcast_ref::<PlaygroundError>() {
+            Some(PlaygroundError::UnknownTrace(_) | PlaygroundError::UnknownProfile(_)) => {
+                BackendError::not_found(message)
+            }
+            _ => BackendError::from(message),
+        }
+    })
 }
 
 /// 예상 호출 수가 한도를 넘었다. core 가 제공자를 하나도 부르지 않고 거부했다.

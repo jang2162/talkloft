@@ -18,5 +18,5 @@ mod tools;
 #[cfg(test)]
 mod tests;
 
-pub use backend::{Backend, BackendResult, Confirmed, ProposeRequest};
+pub use backend::{Backend, BackendError, BackendResult, Confirmed, ProposeRequest};
 pub use server::{Options, PRIVACY_NOTICE, PROTOCOL_VERSIONS, REDACTED_NOTICE, serve};

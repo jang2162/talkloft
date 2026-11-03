@@ -1,7 +1,8 @@
 //! stdio 위의 JSON-RPC 2.0(MCP stdio 전송): 한 줄에 메시지 하나. 표준 출력에는 응답만 쓴다(규칙 13) — 안내는
-//! `initialize` 의 `instructions`·첫 도구 결과·표준 오류로, 로그는 `tracing`(부르는 쪽이 파일로 건다)으로 낸다.
+//! `initialize` 의 `instructions`·첫 결과(도구·리소스)·표준 오류로, 로그는 `tracing`(부르는 쪽이 파일로 건다)으로 낸다.
 //!
 //! 요청은 받은 차례대로 하나씩 처리한다. 도구 실행이 동기라 요청 취소(`notifications/cancelled`)는 받기만 한다.
+//! 묶음(배열)은 받지 않는다 — MCP `2025-06-18` 부터 빠졌고, 받으면 JSON-RPC 대로 `-32600` 하나로 답한다.
 
 use std::io::{self, BufRead, Write};
 use std::time::Instant;
@@ -36,7 +37,7 @@ struct Session<'a, B> {
     options: Options,
     /// 협상한 프로토콜 판.
     version: &'static str,
-    /// 이 세션에서 아직 도구 결과에 안내를 싣지 않았다.
+    /// 이 세션에서 아직 결과(도구든 리소스든)에 안내를 싣지 않았다.
     notice_pending: bool,
 }
 
@@ -70,12 +71,13 @@ pub fn serve<B: Backend>(
                 tracing::warn!("mcp: unparsable message");
                 Some(error(Value::Null, -32700, "JSON 으로 읽을 수 없다"))
             }
-            Ok(Value::Array(batch)) => {
-                let replies: Vec<Value> = batch
-                    .iter()
-                    .filter_map(|message| session.handle(message))
-                    .collect();
-                (!replies.is_empty()).then_some(Value::Array(replies))
+            Ok(Value::Array(_)) => {
+                tracing::warn!("mcp: batch refused");
+                Some(error(
+                    Value::Null,
+                    -32600,
+                    "묶음(배열)은 받지 않는다(MCP 2025-06-18). 메시지를 한 줄에 하나씩 보낸다",
+                ))
             }
             Ok(message) => session.handle(&message),
         };
@@ -91,13 +93,18 @@ pub fn serve<B: Backend>(
 }
 
 impl<B: Backend> Session<'_, B> {
-    /// 메시지 하나. 알림(`id` 없음)에는 답하지 않는다.
+    /// 메시지 하나. 알림(`id` 없음)과 응답(`result`·`error` 가 있고 `method` 가 없음)에는 답하지 않는다.
     fn handle(&mut self, message: &Value) -> Option<Value> {
-        let Some(method) = message.get("method").and_then(Value::as_str) else {
-            // 응답(우리는 요청을 보내지 않는다)이나 모양이 틀린 메시지.
-            return message
-                .get("id")
-                .map(|id| error(id.clone(), -32600, "요청이 아니다"));
+        let Some(object) = message.as_object() else {
+            return Some(error(Value::Null, -32600, "요청이 아니다"));
+        };
+        let Some(method) = object.get("method").and_then(Value::as_str) else {
+            if object.contains_key("result") || object.contains_key("error") {
+                // 클라이언트의 응답. 우리는 요청을 보내지 않지만, JSON-RPC 는 응답에 답하지 않는다.
+                return None;
+            }
+            let id = object.get("id").cloned().unwrap_or(Value::Null);
+            return Some(error(id, -32600, "요청이 아니다"));
         };
         let id = message.get("id")?.clone();
         let params = message.get("params").cloned().unwrap_or(Value::Null);
@@ -194,13 +201,17 @@ impl<B: Backend> Session<'_, B> {
                 "isError": true,
             }),
         };
-        if self.notice_pending {
-            self.notice_pending = false;
-            if let Some(content) = result["content"].as_array_mut() {
-                content.push(json!({ "type": "text", "text": self.notice() }));
-            }
+        if self.take_notice()
+            && let Some(content) = result["content"].as_array_mut()
+        {
+            content.push(json!({ "type": "text", "text": self.notice() }));
         }
         Ok(result)
+    }
+
+    /// 이 세션의 첫 결과면 참이고, 그 뒤로는 거짓이다. 에이전트가 첫 상호작용으로 리소스를 문맥에 붙여도 안내가 간다.
+    fn take_notice(&mut self) -> bool {
+        std::mem::replace(&mut self.notice_pending, false)
     }
 
     fn read_resource(&mut self, params: &Value) -> Result<Value, (i64, String)> {
@@ -224,15 +235,19 @@ impl<B: Backend> Session<'_, B> {
             ok = value.is_ok(),
             "mcp resource read"
         );
-        let value = value.map_err(|text| (-32603, text))?;
+        // 없는 발화·프로필은 MCP 의 「리소스 없음」, 그 밖의 실패(DB 를 열 수 없음 등)는 내부 오류다.
+        let value = value.map_err(|e| (if e.not_found { -32002 } else { -32603 }, e.message))?;
         let value = if self.options.redact {
             redact::redact(&value, allowed)
         } else {
             value
         };
-        Ok(json!({
-            "contents": [{ "uri": uri, "mimeType": "application/json", "text": value.to_string() }],
-        }))
+        let mut contents =
+            vec![json!({ "uri": uri, "mimeType": "application/json", "text": value.to_string() })];
+        if self.take_notice() {
+            contents.push(json!({ "uri": uri, "mimeType": "text/plain", "text": self.notice() }));
+        }
+        Ok(json!({ "contents": contents }))
     }
 }
 

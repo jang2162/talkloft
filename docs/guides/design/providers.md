@@ -217,7 +217,7 @@ LM Studio·Ollama 같은 자체 서버는 쓰지 않는 모델을 내린다(TTL)
 - 요청: `OpenAiCompatibleLlm::warm_up`이 `POST {base_url}/chat/completions`에 정리 요청과 같은 `model`, 고정 내용(`Hi`)의 user 메시지 하나, `max_tokens: 1`, `stream: false`를 보낸다. `temperature`·`reasoning_effort`는 싣지 않는다. 받아쓴 내용·사전·프롬프트가 없다. 응답은 성공 상태이고 JSON인지만 보고 버린다. 키가 있으면 `Authorization`을 싣지만 runtime은 키 없는 제공자에만 부른다. `AnthropicLlm`은 trait 기본 구현이라 보내지 않는다.
 - runtime `Assembly::warm_llm(profile)`이 따로 띄우고 결과를 기다리지 않는다. 시간 제한은 30초(`WARM_UP_LIMIT`)이고 정리 요청의 `timeout_ms`·`budget_ms`·체인과 섞지 않는다. 녹음을 취소해도 끝까지 둔다. 같은 제공자의 준비 운전이 돌고 있으면 겹쳐 보내지 않는다(구성 하나 안에서).
 - 트레이스·발화 기록에 남기지 않는다. 로그는 `debug` 한 줄(제공자 ID, 끝남·실패·시간 초과, 실패면 오류 분류, 걸린 시간)이다.
-- 녹음을 시작하지 못했으면(`NotStarted`) 보내지 않는다. 녹음 시작에서 부르는 자리는 데스크톱 앱의 받아쓰기 시작이다. 아직 붙지 않았다 — 지금은 어디서도 `warm_llm`을 부르지 않고, 음성 트랙에서 붙인다([D-54](../../adr/d-54-llm-warm-up-at-recording-start.md) 「확인할 것」).
+- 데스크톱 앱 `Dictation::start`가 녹음이 실제로 시작된 뒤(「dictation started」 로그 다음) `LlmSource::warm`으로 이번 프로필을 넘겨 부른다(`ConfiguredLlm` → `Assembly::warm_llm`, 작업 핸들은 버림). 녹음을 시작하지 못했거나(`NotStarted`) 미리보기 패널이 열려 녹음을 거절했으면 부르지 않는다. `retry_last`는 부르지 않는다.
 
 ## 체인과 폴백
 

@@ -28,12 +28,7 @@ impl Fixture {
     }
 }
 
-fn put(
-    store: &Store,
-    device: talkloft_store::DeviceId,
-    at: i64,
-    fields: UtteranceFields,
-) -> UtteranceId {
+fn put(store: &Store, device: talkloft_store::DeviceId, fields: UtteranceFields) -> UtteranceId {
     let id = UtteranceId::new();
     store
         .insert_utterance(&NewUtterance {
@@ -90,7 +85,7 @@ fn fixture() -> Fixture {
     a.llm_model = Some("claude-haiku".into());
     a.llm_input_tokens = Some(1_000_000);
     a.llm_output_tokens = Some(200_000);
-    let a = put(&store, device, 0, a);
+    let a = put(&store, device, a);
     store
         .add_correction(&NewCorrection {
             utterance_id: a,
@@ -107,15 +102,15 @@ fn fixture() -> Fixture {
     b.llm_model = Some("gemma".into());
     b.llm_input_tokens = Some(300);
     b.llm_output_tokens = Some(20);
-    let b = put(&store, device, 0, b);
+    let b = put(&store, device, b);
     // 취소한 발화와 지운 발화는 사용량에 없다.
     let mut c = UtteranceFields::new(UtteranceStatus::Cancelled);
     c.audio_ms = Some(9_000);
-    let c = put(&store, device, 0, c);
-    let d = put(&store, device, 0, inserted("지운 것", "chat"));
+    let c = put(&store, device, c);
+    let d = put(&store, device, inserted("지운 것", "chat"));
     assert!(store.delete_utterance(&d).unwrap());
     // 기간 밖(10-30).
-    let e = put(&store, device, 0, inserted("기간 밖", "chat"));
+    let e = put(&store, device, inserted("기간 밖", "chat"));
     drop(store);
     set_times(
         &db,

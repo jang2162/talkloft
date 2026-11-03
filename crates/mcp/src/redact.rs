@@ -281,6 +281,31 @@ pub fn history() -> Vec<&'static str> {
     paths
 }
 
+/// `get_stats`(`stats --json`). 수치는 그대로 남고, 문자열은 기간·시간대·필터·앱 ID·프로필 ID·제공자·모델·상태·사유·통화·
+/// 날짜·식만 남는다(`list_traces` 가 앱·프로필·제공자를 남기는 것과 같은 쪽). 치환 규칙의 `match`(많이 쓰인 규칙·안 쓰인
+/// 규칙)는 받아쓴 말을 드러내 가린다(`get_trace` 의 치환 적중, `get_prompt` 의 용어와 같다).
+pub const GET_STATS: &[&str] = &[
+    "period.**",
+    "filters.**",
+    "settings.**",
+    "summary.**",
+    "previous.**",
+    "saved.**",
+    "pattern.profiles[].key",
+    "pattern.apps[].key",
+    "quality.**",
+    "speed.**",
+    "stability.**",
+    "cost.**",
+    "daily[].date",
+    "daily[].by_profile[].profile_id",
+    "by_app_profile[].app_id",
+    "by_app_profile[].profile_id",
+    "groups.by",
+    "groups.rows[].key",
+    "groups.rows[].cost[].currency",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;

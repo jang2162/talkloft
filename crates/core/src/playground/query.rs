@@ -201,23 +201,39 @@ pub(crate) fn resolve(
 
 /// 말투 등급이 바뀌었거나, 등급은 같아도 종결 어미가 바뀐 문장이 있다(playground.md 「말투 변화 감지」).
 pub fn tone_changed(f: &UtteranceFields) -> bool {
-    f.tone_shift.is_some() || f.ending_changes.is_some_and(|n| n > 0)
+    tone_changed_parts(f.tone_shift.as_deref(), f.ending_changes)
+}
+
+/// [`tone_changed`] 를 열 값으로. 통계(`stats`)가 같은 판정을 쓴다.
+pub(crate) fn tone_changed_parts(tone_shift: Option<&str>, ending_changes: Option<i64>) -> bool {
+    tone_shift.is_some() || ending_changes.is_some_and(|n| n > 0)
 }
 
 /// LLM 이 폴백으로 끝났거나(`fallback_*`), 체인에서 실패한 시도가 있었거나, STT 시도가 실패했다.
 /// 사용자가 취소한 시도(`cancelled`)는 제공자 실패가 아니라 세지 않는다.
 pub fn fell_back(f: &UtteranceFields) -> bool {
+    fell_back_parts(
+        f.llm_skipped_reason.as_deref(),
+        f.llm_attempts_json.as_ref().map(|t| t.expose()),
+        f.stt_params_json.as_deref(),
+    )
+}
+
+/// [`fell_back`] 를 열 값으로. 통계(`stats`)가 같은 판정을 쓴다.
+pub(crate) fn fell_back_parts(
+    llm_skipped_reason: Option<&str>,
+    llm_attempts_json: Option<&str>,
+    stt_params_json: Option<&str>,
+) -> bool {
     let failed = |attempts: Option<&Value>| {
         attempts.and_then(Value::as_array).is_some_and(|a| {
             a.iter()
                 .any(|t| t["outcome"] != "ok" && t["outcome"] != "cancelled")
         })
     };
-    let llm_attempts = json_column(f.llm_attempts_json.as_ref().map(|t| t.expose()));
-    let stt_params = json_column(f.stt_params_json.as_deref());
-    f.llm_skipped_reason
-        .as_deref()
-        .is_some_and(|r| r.starts_with("fallback_"))
+    let llm_attempts = json_column(llm_attempts_json);
+    let stt_params = json_column(stt_params_json);
+    llm_skipped_reason.is_some_and(|r| r.starts_with("fallback_"))
         || failed(Some(&llm_attempts))
         || failed(stt_params.get("failed_attempts"))
 }

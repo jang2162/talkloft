@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 use talkloft_core::playground::{ExperimentRequest, Patch, TraceFilter};
+use talkloft_core::stats::GroupBy;
 
 /// 도구 하나의 결과: CLI `--json` 과 같은 값, 또는 실패.
 pub type BackendResult = Result<Value, BackendError>;
@@ -62,6 +63,16 @@ pub struct ProposeRequest {
     pub confirm_calls: bool,
 }
 
+/// 통계(`stats --json`)의 인자. 기간 문법(`7d`·`YYYY-MM-DD`)은 실행하는 기기의 시간대로 풀어야 해서 CLI 가 해석한다.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StatsRequest {
+    pub since: Option<String>,
+    pub until: Option<String>,
+    pub group_by: Option<GroupBy>,
+    pub profile: Option<String>,
+    pub app: Option<String>,
+}
+
 pub trait Backend {
     /// `traces list --json`.
     fn list_traces(&self, filter: TraceFilter) -> BackendResult;
@@ -81,4 +92,6 @@ pub trait Backend {
     fn rollback(&self, confirmed: Confirmed, change_id: &str) -> BackendResult;
     /// `prompt history --limit <n> --json`.
     fn history(&self, limit: u32) -> BackendResult;
+    /// `stats [--since] [--until] [--by] [--profile] [--app] --json`. 읽기 전용.
+    fn stats(&self, request: StatsRequest) -> BackendResult;
 }

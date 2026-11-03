@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use talkloft_core::playground::{ExperimentRequest, TraceFilter};
 
 use crate::{
-    Backend, BackendError, BackendResult, Confirmed, Options, PRIVACY_NOTICE, ProposeRequest, serve,
+    Backend, BackendError, BackendResult, Confirmed, Options, PRIVACY_NOTICE, ProposeRequest,
+    StatsRequest, serve,
 };
 
 const CANARY: &str = "카나리아7f3a 받아쓴 말";
@@ -116,6 +117,34 @@ impl Backend for Fake {
         self.record(format!("history {limit}"));
         Ok(history())
     }
+    fn stats(&self, request: StatsRequest) -> BackendResult {
+        self.record(format!(
+            "stats since={:?} until={:?} by={:?} profile={:?} app={:?}",
+            request.since,
+            request.until,
+            request.group_by.map(|b| b.as_str()),
+            request.profile,
+            request.app
+        ));
+        Ok(stats())
+    }
+}
+
+/// `stats --json` 의 모양. 치환 규칙 `match` 에 카나리아가 있다.
+fn stats() -> Value {
+    json!({
+        "period": { "since": "2026-11-01T00:00:00+09:00", "until": "2026-11-03T00:00:00+09:00", "timezone": "Asia/Seoul", "until_ms": 1 },
+        "filters": { "profile": "chat", "app": null },
+        "summary": { "dictations": 3, "chars": 40, "cost": [{ "currency": "USD", "amount": 0.5 }] },
+        "saved": { "saved_ms": 1000, "formula": "식" },
+        "pattern": { "profiles": [{ "key": "chat", "dictations": 3 }], "apps": [{ "key": "com.slack", "dictations": 3 }], "heatmap": [{ "weekday": 1, "hour": 9, "dictations": 3 }] },
+        "stability": { "statuses": [{ "key": "inserted", "count": 3 }], "reasons": [{ "key": "fallback_timeout", "count": 1 }] },
+        "cost": { "providers": [{ "provider": "anthropic-fast", "model": "claude-haiku", "currency": "USD", "cost": 0.5 }] },
+        "dictionary": { "rules": 2, "top": [{ "match": format!("{CANARY} 규칙"), "hits": 4 }], "unused": [format!("{CANARY} 안씀")] },
+        "daily": [{ "date": "2026-11-01", "by_profile": [{ "profile_id": "chat", "chars": 40 }] }],
+        "by_app_profile": [{ "app_id": "com.slack", "profile_id": "chat", "dictations": 3 }],
+        "groups": { "by": "app", "rows": [{ "key": "com.slack", "cost": [{ "currency": "USD", "amount": 0.5 }], "new_field": CANARY }] },
+    })
 }
 
 /// `settings::preview_json` 의 모양. 용어·치환 규칙 `match` 에 카나리아가 있다.
@@ -213,7 +242,7 @@ fn initialize_negotiates_the_version_and_carries_the_privacy_notice() {
 }
 
 #[test]
-fn lists_ten_tools_and_two_resource_templates() {
+fn lists_eleven_tools_and_two_resource_templates() {
     let replies = exchange(
         &Fake::default(),
         Options::default(),
@@ -241,6 +270,7 @@ fn lists_ten_tools_and_two_resource_templates() {
             "propose_prompt_change",
             "apply_prompt_change",
             "rollback_prompt",
+            "get_stats",
             "list_prompt_history"
         ]
     );
@@ -405,6 +435,11 @@ fn arguments_reach_the_backend_as_core_types() {
                 "get_prompt",
                 json!({ "profile": "code", "layers": true }),
             ),
+            call(
+                7,
+                "get_stats",
+                json!({ "since": "30d", "group_by": "provider", "app": "com.slack" }),
+            ),
         ],
     );
     assert_eq!(
@@ -416,6 +451,7 @@ fn arguments_reach_the_backend_as_core_types() {
             "propose yes=false",
             "history 50",
             "get_prompt Some(\"code\") true",
+            "stats since=Some(\"30d\") until=None by=Some(\"provider\") profile=None app=Some(\"com.slack\")",
         ]
     );
 }
@@ -628,4 +664,64 @@ fn json_rpc_edges_follow_the_spec() {
         fake.calls(),
         ["get_trace missing false", "get_trace broken false"]
     );
+}
+
+#[test]
+fn get_stats_redacts_rule_strings_but_keeps_apps_profiles_and_providers() {
+    let requests = [init("2025-06-18"), call(1, "get_stats", json!({}))];
+    let redacted = exchange(&Fake::default(), Options { redact: true }, &requests);
+    let v = &redacted[1]["result"]["structuredContent"];
+    let all = v.to_string();
+    assert!(!all.contains("카나리아"), "{all}");
+    assert_eq!(v["dictionary"]["top"][0]["match"]["redacted"], true);
+    assert_eq!(v["dictionary"]["top"][0]["hits"], 4);
+    assert_eq!(v["dictionary"]["unused"][0]["redacted"], true);
+    assert_eq!(
+        v["groups"]["rows"][0]["new_field"]["redacted"], true,
+        "새 필드는 가려진다"
+    );
+    for (path, expected) in [
+        ("/period/timezone", "Asia/Seoul"),
+        ("/period/since", "2026-11-01T00:00:00+09:00"),
+        ("/filters/profile", "chat"),
+        ("/summary/cost/0/currency", "USD"),
+        ("/saved/formula", "식"),
+        ("/pattern/profiles/0/key", "chat"),
+        ("/pattern/apps/0/key", "com.slack"),
+        ("/stability/statuses/0/key", "inserted"),
+        ("/stability/reasons/0/key", "fallback_timeout"),
+        ("/cost/providers/0/provider", "anthropic-fast"),
+        ("/cost/providers/0/model", "claude-haiku"),
+        ("/daily/0/date", "2026-11-01"),
+        ("/daily/0/by_profile/0/profile_id", "chat"),
+        ("/by_app_profile/0/app_id", "com.slack"),
+        ("/groups/by", "app"),
+        ("/groups/rows/0/key", "com.slack"),
+        ("/groups/rows/0/cost/0/currency", "USD"),
+    ] {
+        assert_eq!(v.pointer(path), Some(&json!(expected)), "{path}");
+    }
+    let plain = exchange(&Fake::default(), Options::default(), &requests);
+    assert!(
+        plain[1]["result"]["structuredContent"]
+            .to_string()
+            .contains("카나리아")
+    );
+}
+
+#[test]
+fn get_stats_rejects_unknown_grouping_and_arguments() {
+    let fake = Fake::default();
+    let replies = exchange(
+        &fake,
+        Options::default(),
+        &[
+            call(1, "get_stats", json!({ "group_by": "week" })),
+            call(2, "get_stats", json!({ "by": "day" })),
+        ],
+    );
+    for reply in &replies {
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+    }
+    assert!(fake.calls().is_empty());
 }

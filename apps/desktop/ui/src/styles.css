@@ -24,6 +24,13 @@
   --pill-bg: #f4f4f7;
   --pill-fg: #1d1d22;
   --pill-muted: #565a66;
+  /* 통계 차트 계열색(프로필·선). 바탕 위 막대·선으로 3:1 이상 */
+  --chart-1: #5a3fd6;
+  --chart-2: #c2410c;
+  --chart-3: #0f766e;
+  --chart-4: #b0261d;
+  --chart-5: #1d4ed8;
+  --chart-6: #7f5200;
   --radius: 8px;
   font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Segoe UI", "Malgun Gothic", sans-serif;
   font-size: 14px;
@@ -55,6 +62,12 @@
     --pill-bg: #1f1f24;
     --pill-fg: #f3f3f6;
     --pill-muted: #a9acb8;
+    --chart-1: #a898ff;
+    --chart-2: #fb923c;
+    --chart-3: #5eead4;
+    --chart-4: #ff958a;
+    --chart-5: #93c5fd;
+    --chart-6: #f0bf63;
   }
 }
 
@@ -1293,4 +1306,120 @@ button.profile-pick {
   gap: 2px;
   padding: 10px 0;
   border-bottom: 1px solid var(--line);
+}
+
+/* --- 통계 (stats-dashboard.md 「화면」) --- */
+
+.stats-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 12px 0 4px;
+}
+
+.segmented {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.segmented button.selected {
+  border-color: var(--accent);
+}
+
+.date-range {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.unit {
+  color: var(--muted);
+}
+
+.stat-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.stat-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.stat-value {
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-delta {
+  font-size: 12px;
+}
+
+.formula {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.chart {
+  margin: 8px 0 16px;
+}
+
+.chart svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.chart .axis {
+  font-size: 10px;
+  fill: var(--muted);
+}
+
+.chart .target {
+  stroke: var(--muted);
+  stroke-dasharray: 4 4;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 4px;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+
+.stats-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.stats-columns .chip {
+  margin: 0 4px 4px 0;
 }

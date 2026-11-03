@@ -244,6 +244,34 @@ fn prices_for_unknown_providers_warn() {
     );
 }
 
+#[test]
+fn typing_speed_must_be_positive() {
+    let errors = errors(&sources("version: 1\nstats:\n  typing_cpm: 0\n", MINIMAL));
+    find(&errors, "config.yaml", "stats.typing_cpm", Severity::Error);
+    assert_eq!(
+        warnings(&sources("version: 1\nstats:\n  typing_cpm: 1\n", MINIMAL)),
+        []
+    );
+}
+
+#[test]
+fn prices_must_be_non_negative_numbers() {
+    let text = "version: 1\nllm:\n  providers:\n    local: { type: openai_compatible, base_url: 'http://x/v1', model: m }\nstats:\n  prices:\n    local: { input_per_mtok: -1, output_per_mtok: -0.5 }\n";
+    let errors = errors(&sources(text, MINIMAL));
+    find(
+        &errors,
+        "config.yaml",
+        "stats.prices.local.input_per_mtok",
+        Severity::Error,
+    );
+    find(
+        &errors,
+        "config.yaml",
+        "stats.prices.local.output_per_mtok",
+        Severity::Error,
+    );
+}
+
 // --- profiles.yaml -------------------------------------------------------------
 
 #[test]

@@ -77,6 +77,8 @@ pub enum CommandError {
     DiagnosticsUnreadable { detail: String },
     /// 파일을 쓰지 못했다(내보내기·진단 zip). `detail` 은 파일과 OS 오류 문장이다.
     FileWrite { detail: String },
+    /// 통계 기간을 직접 지정한 날짜가 올바르지 않다(끝일이 시작일보다 앞 등).
+    StatsPeriod,
     /// 앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등).
     Internal,
 }
@@ -103,6 +105,13 @@ impl CommandError {
             HistoryError::Store(error) => Self::HistoryStore.logged(error),
             HistoryError::BadId | HistoryError::NotFound => Self::HistoryNotFound,
             HistoryError::EmptyText => Self::EmptyText,
+        }
+    }
+
+    pub fn of_stats(error: crate::stats::StatsError) -> Self {
+        match error {
+            crate::stats::StatsError::BadPeriod(reason) => Self::StatsPeriod.logged(reason),
+            crate::stats::StatsError::Store(error) => Self::HistoryStore.logged(error),
         }
     }
 

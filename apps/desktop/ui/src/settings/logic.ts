@@ -17,6 +17,7 @@ import {
 } from "../bindings.ts";
 import { commandErrorText, downloadFailureText, modelProblemText, type Tone } from "../format.ts";
 import { fieldErrorText } from "./screen.ts";
+import { parseHistoryFilter } from "./statsLogic.ts";
 
 // 설정 창의 경로·안내 단계·상태 문구를 정하는 순수 함수. `logic.test.ts` 가 시험한다.
 
@@ -36,6 +37,7 @@ export type Section =
   | "api_keys"
   | "transfer"
   | "history"
+  | "stats"
   | "troubleshoot"
   | "onboarding";
 
@@ -46,7 +48,8 @@ export type Route =
   | { section: "profiles" }
   | { section: "api_keys" }
   | { section: "transfer" }
-  | { section: "history" }
+  | { section: "history"; filter?: { app: string | null; profile: string | null } }
+  | { section: "stats" }
   | { section: "edit"; id: string; source: "history_edit" | "fix_last" }
   | { section: "troubleshoot" }
   | { section: "onboarding"; step: string | null };
@@ -65,7 +68,11 @@ export const onboardingRoute = (step: OnboardingStep) => `${ROUTES.onboarding}/$
 /** `#/…` 경로를 화면으로. 모르는 경로는 「일반」. */
 export function parseRoute(hash: string): Route {
   const [section = "", ...rest] = hash.replace(/^#/, "").split("/").filter(Boolean);
-  if (section === first(ROUTES.history)) return { section: "history" };
+  if (section === first(ROUTES.history)) {
+    const filter = parseHistoryFilter(rest);
+    return filter ? { section: "history", filter } : { section: "history" };
+  }
+  if (section === first(ROUTES.stats)) return { section: "stats" };
   if (section === first(ROUTES.settings)) return { section: "settings" };
   if (section === first(ROUTES.dictionary)) return { section: "dictionary" };
   if (section === first(ROUTES.profiles)) return { section: "profiles" };

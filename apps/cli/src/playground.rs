@@ -446,7 +446,7 @@ pub(crate) fn run_experiment(
 
 /// 설정 DB 를 읽기 전용으로 읽는다. 없거나 읽지 못하면 오류다 — 다른 설정(그 OS 기본값)으로 돌면 앱과 다른 결과를
 /// 앱의 결과처럼 보이게 된다.
-fn read_settings(data_dir: &Path) -> Result<Arc<ConfigSet>> {
+pub(crate) fn read_settings(data_dir: &Path) -> Result<Arc<ConfigSet>> {
     let path = SettingsStore::path_in(data_dir);
     match read_for_cli(&path, Platform::current()) {
         CliSettings::Loaded(loaded) => Ok(loaded.set),
@@ -461,7 +461,7 @@ fn read_settings(data_dir: &Path) -> Result<Arc<ConfigSet>> {
     }
 }
 
-fn open_history(data_dir: &Path) -> Result<ReadOnlyStore> {
+pub(crate) fn open_history(data_dir: &Path) -> Result<ReadOnlyStore> {
     crate::traces::open(
         &data_dir.join(talkloft_runtime::paths::DB_FILE),
         crate::traces::DbHint::DataDir,

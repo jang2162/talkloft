@@ -4945,6 +4945,7 @@ name = "talkloft-core"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "jiff",
  "regex",
  "serde",
  "serde_json",

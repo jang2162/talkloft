@@ -99,6 +99,20 @@ pub fn recent(store: &Store, limit: u32) -> Result<Vec<HistoryItem>, HistoryErro
         .collect()
 }
 
+/// 한 앱·프로필의 최근 발화. `None` 은 그 열이 비어 있는 발화다.
+pub fn recent_of(
+    store: &Store,
+    app_id: Option<&str>,
+    profile_id: Option<&str>,
+    limit: u32,
+) -> Result<Vec<HistoryItem>, HistoryError> {
+    store
+        .recent_utterances_of(app_id, profile_id, limit)?
+        .iter()
+        .map(|u| item(store, u).map(|(item, _)| item))
+        .collect()
+}
+
 pub fn detail(store: &Store, id: &str) -> Result<Option<HistoryDetail>, HistoryError> {
     let id: UtteranceId = id.parse().map_err(|_| HistoryError::BadId)?;
     let Some(utterance) = store.get_utterance(&id)? else {

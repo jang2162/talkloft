@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { commands, events, type HistoryItem } from "../bindings";
+import { commands, events, type HistoryItem, ROUTES } from "../bindings";
 import { formatWhen, historyStatus } from "../format";
 import { editRoute, fromResult, hrefOf, type Load } from "./logic";
 import { Badge, Empty, ErrorState, Header, Loading } from "./shared";
@@ -10,12 +10,16 @@ import { Badge, Empty, ErrorState, Header, Loading } from "./shared";
  * 클립보드에만 남았거나 입력하지 못한 발화는 눈에 띄게 표시한다. 알약 알림은 한 번에 하나라, 다음 발화의 알림에 밀린
  * 알림도 여기서는 사라지지 않는다(text-insertion.md 「붙여넣을 수 없는 경우」).
  */
-export function History() {
+export function History({ filter }: { filter?: { app: string | null; profile: string | null } }) {
   const [items, setItems] = useState<Load<HistoryItem[]>>({ state: "loading" });
+  const app = filter?.app ?? null;
+  const profile = filter?.profile ?? null;
+  const filtered = filter != null;
 
   const load = useCallback(() => {
-    void commands.recentHistory(100).then((r) => setItems(fromResult(r)));
-  }, []);
+    const read = filtered ? commands.filteredHistory(app, profile, 100) : commands.recentHistory(100);
+    void read.then((r) => setItems(fromResult(r)));
+  }, [filtered, app, profile]);
 
   useEffect(() => {
     load();
@@ -26,6 +30,12 @@ export function History() {
   return (
     <section>
       <Header title="기록">최근 받아쓴 것이에요. 누르면 결과를 고쳐 수정 기록에 남길 수 있어요.</Header>
+      {filtered && (
+        <p className="callout tone-info">
+          앱 <code>{app ?? "(없음)"}</code> · 프로필 <code>{profile ?? "(없음)"}</code> 의 기록만 보여요.{" "}
+          <a href={hrefOf(ROUTES.history)}>모든 기록 보기</a> · <a href={hrefOf(ROUTES.stats)}>통계로 돌아가기</a>
+        </p>
+      )}
       {items.state === "loading" && <Loading label="기록을 읽는 중이에요" />}
       {items.state === "error" && <ErrorState message={items.message} onRetry={load} />}
       {items.state === "ready" && items.data.length === 0 && (

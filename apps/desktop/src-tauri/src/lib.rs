@@ -19,6 +19,7 @@ pub mod reload;
 pub mod settings_db;
 pub mod settings_screen;
 pub mod shell;
+pub mod stats;
 
 use tauri::{Manager, RunEvent};
 use tauri_specta::{Builder, collect_commands, collect_events};
@@ -35,6 +36,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::pill_state,
             commands::pill_transcript,
             commands::recent_history,
+            commands::filtered_history,
+            commands::stats_report,
             commands::history_detail,
             commands::save_correction,
             commands::fix_last,

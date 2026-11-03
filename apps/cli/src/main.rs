@@ -14,6 +14,7 @@ mod playground;
 mod proposal;
 mod settings;
 mod skill;
+mod stats;
 mod traces;
 
 /// 한국어·영어 개발 용어가 섞인 발화를 받아쓰는 talkloft의 CLI.
@@ -33,6 +34,8 @@ enum Command {
     Eval(Box<eval::EvalArgs>),
     /// 받아쓰기 트레이스 보기 (읽기 전용, D-17)
     Traces(traces::TracesArgs),
+    /// 사용 통계: 사용량·절약한 시간·품질·속도·안정성·비용·사전 (읽기 전용, D-18)
+    Stats(stats::StatsArgs),
     /// STT 모델 목록·받기·검증 (D-22)
     Models {
         #[command(subcommand)]
@@ -73,6 +76,7 @@ impl Command {
             Command::Examples(args) => args.data_dir(),
             Command::Dict(args) => args.data_dir(),
             Command::Mcp(args) => args.data_dir(),
+            Command::Stats(args) => args.data_dir(),
             Command::Eval(_)
             | Command::Traces(_)
             | Command::Models { .. }
@@ -99,6 +103,7 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Eval(args) => eval::run(*args),
         Command::Traces(args) => traces::run(args),
+        Command::Stats(args) => stats::run(args),
         Command::Models { command } => match models::run(command) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

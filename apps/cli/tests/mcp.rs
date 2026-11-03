@@ -655,3 +655,44 @@ async fn logs_go_to_the_mcp_file_without_content() {
     // `mcp` 는 `--verbose` 여도 표준 오류에 로그를 내지 않는다(안내 한 줄과 실험 안내만).
     assert!(!session.stderr().contains("mcp tool call"));
 }
+
+#[tokio::test]
+async fn get_stats_equals_stats_json_and_redacts_rules() {
+    let home = Home::new(2).await;
+    let data = home.data();
+    let data = data.to_str().unwrap();
+    // 기간을 날짜로 고정해 두 실행의 「지금」이 달라도 같은 값이 나오게 한다(자식 프로세스는 같은 시간대를 쓴다).
+    let today = jiff::Zoned::now().date();
+    let since = today.yesterday().unwrap().to_string();
+    let until = today.tomorrow().unwrap().to_string();
+    let args = json!({ "since": since, "until": until, "group_by": "provider" });
+    let replies = home
+        .session(&[], &[init(), call(1, "get_stats", args.clone())])
+        .replies();
+    let cli = home.cli(&[
+        "stats",
+        "--since",
+        &since,
+        "--until",
+        &until,
+        "--by",
+        "provider",
+        "--json",
+        "--data-dir",
+        data,
+    ]);
+    assert_eq!(ok(&replies[1]), &cli);
+    assert_eq!(cli["summary"]["dictations"], 2);
+    assert_eq!(cli["groups"]["rows"][0]["key"], "local");
+    let redacted = home
+        .session(&["--redact"], &[init(), call(1, "get_stats", args)])
+        .replies();
+    let v = ok(&redacted[1]);
+    assert_eq!(v["pattern"]["profiles"].as_array().unwrap().len(), 1);
+    assert_eq!(v["groups"]["rows"][0]["key"], "local");
+    assert!(!v.to_string().contains(CANARY));
+    // 기본 사전의 치환 규칙(`리액트` 등)은 이번 기록에 맞지 않아 안 쓰인 규칙으로 나온다 — 규칙 문자열은 가린다.
+    let unused = v["dictionary"]["unused"].as_array().unwrap();
+    assert!(!unused.is_empty());
+    assert!(unused.iter().all(|u| u["redacted"] == true), "{unused:?}");
+}

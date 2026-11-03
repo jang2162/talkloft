@@ -85,6 +85,13 @@ pub struct TextSetting {
     pub origin: Origin,
 }
 
+/// 숫자 칸(`stats.typing_cpm`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct NumberSetting {
+    pub value: u32,
+    pub origin: Origin,
+}
+
 /// `stt.language`. `None` 이면 자동 감지.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct LanguageSetting {
@@ -174,6 +181,8 @@ pub struct ScreenView {
     pub profiles: profiles::ProfilesView,
     /// 「음성 인식(STT) 방식」(config.md 「설정 화면: 음성 인식(STT) 방식」, D-55).
     pub speech: stt::SpeechView,
+    /// `stats.typing_cpm`(분당 글자 수). 「통계」 탭이 보이고 고친다(stats-dashboard.md 「지표」).
+    pub typing_cpm: NumberSetting,
     /// 저장된 설정의 경고(몫·키 경로).
     pub warnings: Vec<String>,
 }
@@ -285,6 +294,10 @@ pub fn screen_view(loaded: &LoadedSettings) -> ScreenView {
         llm: llm::llm_view(&loaded.set),
         profiles: profiles::profiles_view(loaded),
         speech: stt::speech_view(loaded),
+        typing_cpm: NumberSetting {
+            value: config.stats.typing_cpm,
+            origin: origin(has("stats.typing_cpm")),
+        },
         warnings: lines(&loaded.warnings),
     }
 }
@@ -368,6 +381,8 @@ pub enum ScreenField {
     Language,
     /// 「정리 방식」의 API 모델(`llm.providers.anthropic-fast.model`).
     ApiModel,
+    /// 「통계」의 타이핑 속도(`stats.typing_cpm`).
+    TypingCpm,
 }
 
 /// 화면의 칸 하나에서 바꾼 것.
@@ -430,6 +445,10 @@ pub enum ScreenEdit {
     /// `llm.providers.local.model`.
     SetLocalModel {
         model: String,
+    },
+    /// `stats.typing_cpm`(분당 글자 수, 1 이상).
+    SetTypingCpm {
+        cpm: u32,
     },
 }
 
@@ -579,6 +598,7 @@ pub fn change_for(
             ScreenField::InputDevice => remove("audio.input_device"),
             ScreenField::Language => remove("stt.language"),
             ScreenField::ApiModel => set(llm::API_MODEL_KEY, json!(llm::DEFAULT_API_MODEL)),
+            ScreenField::TypingCpm => remove(TYPING_CPM_KEY),
         },
         ScreenEdit::AddTerm { term } => {
             let term = term.trim();
@@ -628,8 +648,22 @@ pub fn change_for(
             Ok(model) => set(llm::LOCAL_MODEL_KEY, json!(model)),
             Err(message) => return refuse(llm::LOCAL_MODEL_KEY, message),
         },
+        ScreenEdit::SetTypingCpm { cpm } => {
+            if *cpm == 0 {
+                return refuse(TYPING_CPM_KEY, "타이핑 속도는 1 이상이어야 한다".into());
+            }
+            // 내장 기본값과 같은 값은 사용자 값으로 굳히지 않고 키를 지운다(config.md 「기본 설정」).
+            if *cpm == talkloft_config::config_file::StatsConfig::default().typing_cpm {
+                remove(TYPING_CPM_KEY)
+            } else {
+                set(TYPING_CPM_KEY, json!(cpm))
+            }
+        }
     })
 }
+
+/// 「통계」 탭의 타이핑 속도 칸.
+const TYPING_CPM_KEY: &str = "stats.typing_cpm";
 
 fn hotkey_path(action: HotkeyName) -> String {
     match action {

@@ -1259,3 +1259,48 @@ fn edits_from_the_ui_deserialize_from_their_json_shape() {
         }
     );
 }
+
+// --- 「통계」의 타이핑 속도 (stats-dashboard.md 「지표」) -----------------------------------------------
+
+#[test]
+fn typing_speed_is_one_key_and_resets_to_the_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = stored(&runtime);
+    let first = view(&runtime);
+    assert_eq!(first.typing_cpm.value, 300);
+    assert_eq!(first.typing_cpm.origin, Origin::Default);
+
+    let (view, _) = saved(edit(&runtime, ScreenEdit::SetTypingCpm { cpm: 420 }));
+    assert_eq!(
+        stored(&runtime),
+        with_key(&before, "stats.typing_cpm", Some(json!(420)))
+    );
+    assert_eq!(view.typing_cpm.value, 420);
+    assert_eq!(view.typing_cpm.origin, Origin::Stored);
+
+    assert_eq!(
+        rejected(edit(&runtime, ScreenEdit::SetTypingCpm { cpm: 0 })),
+        ["config: stats.typing_cpm: 타이핑 속도는 1 이상이어야 한다"]
+    );
+
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::Reset {
+            field: ScreenField::TypingCpm,
+        },
+    ));
+    assert_eq!(stored(&runtime), before, "기본값으로: 키를 지운다");
+    assert_eq!(view.typing_cpm.origin, Origin::Default);
+
+    // 내장 기본값과 같은 값으로 바꾸면 굳히지 않고 키를 지운다.
+    saved(edit(&runtime, ScreenEdit::SetTypingCpm { cpm: 420 }));
+    let (view, _) = saved(edit(&runtime, ScreenEdit::SetTypingCpm { cpm: 300 }));
+    assert_eq!(
+        stored(&runtime),
+        before,
+        "기본값과 같은 값은 저장하지 않는다"
+    );
+    assert_eq!(view.typing_cpm.origin, Origin::Default);
+    assert_eq!(view.typing_cpm.value, 300);
+}

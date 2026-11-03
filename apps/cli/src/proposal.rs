@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
 use serde_json::{Value, json};
-use talkloft_config::settings::{preview, to_yaml};
+use talkloft_config::settings::{Preview, preview, to_yaml};
 use talkloft_config::{Platform, read_yaml_typed};
 use talkloft_core::playground::{
     self, AFTER, BEFORE, EvalSet, ExampleAdd, ExamplesPatch, MissingProfile, PACK_HEADER, Patch,
@@ -22,10 +22,11 @@ use talkloft_core::playground::{
     ReplacementsAdd, ScopePatch, Scorer, TraceQuery, VariantMetrics,
 };
 use talkloft_runtime::playground::{
-    AssemblyChains, RunFiles, apply_proposal, prompt_history, record_proposal, rollback,
-    rollback_preview,
+    AppliedProposal, AssemblyChains, HistoryChange, HistoryVersion, RunFiles, apply_proposal,
+    prompt_history, record_proposal, rollback, rollback_preview,
 };
 use talkloft_runtime::settings::{LoadedSettings, read_checked};
+use talkloft_runtime::settings::{UndoPreview, Written};
 use talkloft_store::{PlaygroundStore, ProposalId, SettingsChangeId, SettingsStore, Store};
 
 use crate::output;
@@ -56,6 +57,17 @@ pub struct ProposeOptions {
     /// 예상 호출 수가 한 번에 100회를 넘어도 돌린다
     #[arg(long)]
     yes: bool,
+}
+
+impl ProposeOptions {
+    /// MCP `propose_prompt_change` 의 인자. `yes` 는 `confirm_calls` 다.
+    pub(crate) fn new(traces: String, eval_manifest: Option<PathBuf>, yes: bool) -> Self {
+        Self {
+            traces,
+            eval_manifest,
+            yes,
+        }
+    }
 }
 
 /// `talkloft examples add`.
@@ -297,6 +309,56 @@ fn propose(
     missing: MissingProfile,
     options: ProposeOptions,
 ) -> Result<()> {
+    let proposed = make_proposal(data_dir, patch, missing, options, |estimated, limit| {
+        anyhow!(
+            "예상 호출 수 {estimated}회가 한 번에 허용하는 {limit}회를 넘는다. `--traces` 로 줄이거나, 비용을 확인했으면 `--yes` 를 붙여 다시 실행한다"
+        )
+    })?;
+    if json {
+        return print_json(&proposal_json(&proposed));
+    }
+    let Proposed {
+        outcome,
+        proposal,
+        settings_preview,
+    } = &proposed;
+    let mut text = String::new();
+    w!(text, "제안 {} (열림)", proposal);
+    text.push_str(&crate::settings::render_preview(settings_preview));
+    render_outcome(&mut text, outcome);
+    if outcome.warnings.is_empty() {
+        w!(
+            text,
+            "적용하려면 사용자 확인 뒤 `talkloft prompt apply {}`",
+            proposal
+        );
+    } else {
+        w!(
+            text,
+            "경고가 있어 `talkloft prompt apply {}` 는 `--force` 없이 거부한다. 결과를 확인한 뒤 결정한다",
+            proposal
+        );
+    }
+    output::print(&text)?;
+    Ok(())
+}
+
+/// 만든 제안: 회귀 확인 결과, 기록 DB 에 넣은 열린 제안의 ID, 몫별 미리보기.
+pub(crate) struct Proposed {
+    pub outcome: ProposalOutcome,
+    pub proposal: ProposalId,
+    pub settings_preview: Preview,
+}
+
+/// 제안 만들기(`prompt propose·import`, `examples add`, `dict add`, MCP `propose_prompt_change`). 회귀 확인을 돌리고
+/// 그 결과로만 제안 행을 넣는다(runtime `record_proposal`) — 회귀 확인 없이 제안을 만드는 길은 없다.
+pub(crate) fn make_proposal(
+    data_dir: Option<PathBuf>,
+    patch: Patch,
+    missing: MissingProfile,
+    options: ProposeOptions,
+    too_many: crate::playground::TooManyCalls,
+) -> Result<Proposed> {
     if patch.is_empty() {
         bail!("변경안에 바꿀 것이 없다");
     }
@@ -343,13 +405,11 @@ fn propose(
         .enable_all()
         .build()
         .context("비동기 런타임을 만들 수 없다")?;
-    // 확인(`--yes`) 검사는 core 의 실행 안에 있다.
+    // 확인 검사는 core 의 실행 안에 있다.
     let outcome = runtime
         .block_on(plan.run(options.yes, &chains, &sink, &EvalScorer))
         .map_err(|error| match error {
-            PlaygroundError::TooManyCalls { estimated, limit } => anyhow!(
-                "예상 호출 수 {estimated}회가 한 번에 허용하는 {limit}회를 넘는다. `--traces` 로 줄이거나, 비용을 확인했으면 `--yes` 를 붙여 다시 실행한다"
-            ),
+            PlaygroundError::TooManyCalls { estimated, limit } => too_many(estimated, limit),
             other => other.into(),
         })?;
     for warning in &outcome.report.warnings {
@@ -366,32 +426,19 @@ fn propose(
         warnings = outcome.warnings.len(),
         "prompt proposal created"
     );
+    Ok(Proposed {
+        outcome,
+        proposal: proposal.id,
+        settings_preview,
+    })
+}
 
-    if json {
-        let mut value = outcome.to_json();
-        value["proposal"] = json!({ "id": proposal.id.to_string(), "status": "open" });
-        value["settings_preview"] = crate::settings::preview_json(&settings_preview);
-        return print_json(&value);
-    }
-    let mut text = String::new();
-    w!(text, "제안 {} (열림)", proposal.id);
-    text.push_str(&crate::settings::render_preview(&settings_preview));
-    render_outcome(&mut text, &outcome);
-    if outcome.warnings.is_empty() {
-        w!(
-            text,
-            "적용하려면 사용자 확인 뒤 `talkloft prompt apply {}`",
-            proposal.id
-        );
-    } else {
-        w!(
-            text,
-            "경고가 있어 `talkloft prompt apply {}` 는 `--force` 없이 거부한다. 결과를 확인한 뒤 결정한다",
-            proposal.id
-        );
-    }
-    output::print(&text)?;
-    Ok(())
+/// `prompt propose --json`(MCP `propose_prompt_change` 도 같다).
+pub(crate) fn proposal_json(proposed: &Proposed) -> Value {
+    let mut value = proposed.outcome.to_json();
+    value["proposal"] = json!({ "id": proposed.proposal.to_string(), "status": "open" });
+    value["settings_preview"] = crate::settings::preview_json(&proposed.settings_preview);
+    value
 }
 
 fn proposal_error(error: ProposalError) -> anyhow::Error {
@@ -517,34 +564,15 @@ impl Scorer for EvalScorer {
 // --- apply ---
 
 fn apply(data_dir: Option<PathBuf>, json: bool, id: &str, force: bool) -> Result<()> {
-    let platform = Platform::current();
-    let data_dir = crate::settings::data_dir(data_dir)?;
-    let id: ProposalId = id
-        .parse()
-        .map_err(|_| anyhow!("`{id}` 는 제안 ID 가 아니다"))?;
-    let path = SettingsStore::path_in(&data_dir);
-    let mut settings =
-        SettingsStore::open_existing(&path).map_err(|e| crate::settings::open_error(&path, e))?;
-    // 읽지 못하는 설정 DB 에는 쓰지 않는다(쓰기 경로가 다시 읽을 때도 거부하지만, 사유를 먼저 알린다).
-    read_checked(&settings, platform)
-        .map_err(|unreadable| crate::settings::refused(&path, &unreadable))?;
-    let history = open_playground(&data_dir)?;
-    let device = crate::settings::device_id(&data_dir)?;
-    let applied = apply_proposal(&mut settings, &history, device, platform, id, force)?;
+    let applied = apply_at(data_dir, id, force)?;
+    if json {
+        return print_json(&apply_json(&applied));
+    }
     let change = applied
         .written
         .change
         .as_ref()
         .expect("에이전트 적용은 변경 기록을 남긴다");
-    if json {
-        return print_json(&json!({
-            "proposal": applied.proposal.to_string(),
-            "status": "applied",
-            "change": crate::settings::change_json(change),
-            "prompt_versions": applied.prompt_versions,
-            "warnings": crate::settings::diagnostics_json(&applied.written.loaded.warnings),
-        }));
-    }
     let mut text = String::new();
     w!(
         text,
@@ -568,32 +596,52 @@ fn apply(data_dir: Option<PathBuf>, json: bool, id: &str, force: bool) -> Result
     Ok(())
 }
 
+/// 제안 적용(`prompt apply`, MCP `apply_prompt_change`). 설정 DB 에 쓴다 — MCP 는 `confirm: true` 일 때만 부른다.
+pub(crate) fn apply_at(
+    data_dir: Option<PathBuf>,
+    id: &str,
+    force: bool,
+) -> Result<AppliedProposal> {
+    let platform = Platform::current();
+    let data_dir = crate::settings::data_dir(data_dir)?;
+    let id: ProposalId = id
+        .parse()
+        .map_err(|_| anyhow!("`{id}` 는 제안 ID 가 아니다"))?;
+    let path = SettingsStore::path_in(&data_dir);
+    let mut settings =
+        SettingsStore::open_existing(&path).map_err(|e| crate::settings::open_error(&path, e))?;
+    // 읽지 못하는 설정 DB 에는 쓰지 않는다(쓰기 경로가 다시 읽을 때도 거부하지만, 사유를 먼저 알린다).
+    read_checked(&settings, platform)
+        .map_err(|unreadable| crate::settings::refused(&path, &unreadable))?;
+    let history = open_playground(&data_dir)?;
+    let device = crate::settings::device_id(&data_dir)?;
+    Ok(apply_proposal(
+        &mut settings,
+        &history,
+        device,
+        platform,
+        id,
+        force,
+    )?)
+}
+
+/// `prompt apply --json`.
+pub(crate) fn apply_json(applied: &AppliedProposal) -> Value {
+    json!({
+        "proposal": applied.proposal.to_string(),
+        "status": "applied",
+        "change": applied.written.change.as_ref().map(crate::settings::change_json),
+        "prompt_versions": applied.prompt_versions,
+        "warnings": crate::settings::diagnostics_json(&applied.written.loaded.warnings),
+    })
+}
+
 // --- history ---
 
 fn history(data_dir: Option<PathBuf>, json: bool, limit: u32) -> Result<()> {
-    let data_dir = crate::settings::data_dir(data_dir)?;
-    let path = SettingsStore::path_in(&data_dir);
-    let settings =
-        SettingsStore::open_read_only(&path).map_err(|e| crate::settings::open_error(&path, e))?;
-    let store = open_history(&data_dir)?;
-    let (changes, versions) = prompt_history(&settings, &store, limit)?;
+    let (changes, versions) = history_at(data_dir, limit)?;
     if json {
-        return print_json(&json!({
-            "changes": changes.iter().map(|c| {
-                let mut value = crate::settings::change_json(&c.change);
-                value["proposal"] = json!(c.proposal);
-                value["prompt_versions"] = json!(c.prompt_versions);
-                value["rollback"] = json!(c.change.source == talkloft_store::SettingsChangeSource::AgentApply);
-                value
-            }).collect::<Vec<_>>(),
-            "versions": versions.iter().map(|v| json!({
-                "id": v.id,
-                "created_at_ms": v.created_at.0,
-                "source": v.source.to_string(),
-                "base_version": v.base_version,
-                "change_id": v.change,
-            })).collect::<Vec<_>>(),
-        }));
+        return print_json(&history_json(&changes, &versions));
     }
     let mut text = String::new();
     w!(text, "## 사용자 층 변경 기록 (새것부터)");
@@ -641,51 +689,61 @@ fn history(data_dir: Option<PathBuf>, json: bool, limit: u32) -> Result<()> {
     Ok(())
 }
 
+/// 사용자 층 변경 기록과 프롬프트 버전(`prompt history`, MCP `list_prompt_history`). 읽기 전용이다.
+pub(crate) fn history_at(
+    data_dir: Option<PathBuf>,
+    limit: u32,
+) -> Result<(Vec<HistoryChange>, Vec<HistoryVersion>)> {
+    let data_dir = crate::settings::data_dir(data_dir)?;
+    let path = SettingsStore::path_in(&data_dir);
+    let settings =
+        SettingsStore::open_read_only(&path).map_err(|e| crate::settings::open_error(&path, e))?;
+    let store = open_history(&data_dir)?;
+    Ok(prompt_history(&settings, &store, limit)?)
+}
+
+/// `prompt history --json`.
+pub(crate) fn history_json(changes: &[HistoryChange], versions: &[HistoryVersion]) -> Value {
+    json!({
+        "changes": changes.iter().map(|c| {
+            let mut value = crate::settings::change_json(&c.change);
+            value["proposal"] = json!(c.proposal);
+            value["prompt_versions"] = json!(c.prompt_versions);
+            value["rollback"] = json!(c.change.source == talkloft_store::SettingsChangeSource::AgentApply);
+            value
+        }).collect::<Vec<_>>(),
+        "versions": versions.iter().map(|v| json!({
+            "id": v.id,
+            "created_at_ms": v.created_at.0,
+            "source": v.source.to_string(),
+            "base_version": v.base_version,
+            "change_id": v.change,
+        })).collect::<Vec<_>>(),
+    })
+}
+
 // --- rollback ---
 
 fn run_rollback(data_dir: Option<PathBuf>, json: bool, id: &str, yes: bool) -> Result<()> {
-    let platform = Platform::current();
-    let data_dir = crate::settings::data_dir(data_dir)?;
-    let id: SettingsChangeId = id
-        .parse()
-        .map_err(|_| anyhow!("`{id}` 는 변경 기록 ID 가 아니다"))?;
-    let path = SettingsStore::path_in(&data_dir);
-    let (preview, written, versions) = if yes {
-        let mut settings = SettingsStore::open_existing(&path)
-            .map_err(|e| crate::settings::open_error(&path, e))?;
-        let history = open_playground(&data_dir)?;
-        let device = crate::settings::device_id(&data_dir)?;
-        let rolled = rollback(&mut settings, &history, device, platform, id)?;
-        (rolled.preview, Some(rolled.written), rolled.prompt_versions)
-    } else {
-        // 미리보기는 읽기 전용 연결로 본다(`settings undo` 와 같다).
-        let settings = SettingsStore::open_read_only(&path)
-            .map_err(|e| crate::settings::open_error(&path, e))?;
-        let (preview, _) = rollback_preview(&settings, platform, id)?;
-        (preview, None, Vec::new())
-    };
-    let change = written.as_ref().and_then(|w| w.change.as_ref());
-    let warnings = match &preview.check {
-        Ok(loaded) => loaded.warnings.clone(),
-        Err(_) => Vec::new(),
-    };
+    let rolled = rollback_at(data_dir, id, yes)?;
     if json {
-        return print_json(&json!({
-            "rolled_back": id.to_string(),
-            "preview": crate::settings::preview_json(&preview.preview),
-            "warnings": crate::settings::diagnostics_json(&warnings),
-            "written": written.is_some(),
-            "change": change.map(crate::settings::change_json),
-            "prompt_versions": versions,
-        }));
+        return print_json(&rollback_json(&rolled));
     }
+    let Rollback {
+        preview,
+        written,
+        prompt_versions: versions,
+        ..
+    } = &rolled;
+    let change = written.as_ref().and_then(|w| w.change.as_ref());
+    let warnings = rollback_warnings(preview);
     let mut text = crate::settings::render_preview(&preview.preview);
-    for warning in &warnings {
+    for warning in warnings {
         w!(text, "경고: {warning}");
     }
     match change {
         Some(change) => {
-            for version in &versions {
+            for version in versions {
                 w!(text, "새 프롬프트 버전: {version}");
             }
             w!(
@@ -698,6 +756,68 @@ fn run_rollback(data_dir: Option<PathBuf>, json: bool, id: &str, yes: bool) -> R
     }
     output::print(&text)?;
     Ok(())
+}
+
+/// 되돌리기의 미리보기와(`yes` 면) 쓴 결과.
+pub(crate) struct Rollback {
+    pub id: SettingsChangeId,
+    pub preview: UndoPreview,
+    pub written: Option<Written>,
+    pub prompt_versions: Vec<String>,
+}
+
+/// 에이전트 적용 기록 되돌리기(`prompt rollback`, MCP `rollback_prompt` 는 `yes` 로만 — `confirm: true` 일 때).
+/// `yes` 가 아니면 읽기 전용 연결로 미리보기만 한다(`settings undo` 와 같다).
+pub(crate) fn rollback_at(data_dir: Option<PathBuf>, id: &str, yes: bool) -> Result<Rollback> {
+    let platform = Platform::current();
+    let data_dir = crate::settings::data_dir(data_dir)?;
+    let id: SettingsChangeId = id
+        .parse()
+        .map_err(|_| anyhow!("`{id}` 는 변경 기록 ID 가 아니다"))?;
+    let path = SettingsStore::path_in(&data_dir);
+    if yes {
+        let mut settings = SettingsStore::open_existing(&path)
+            .map_err(|e| crate::settings::open_error(&path, e))?;
+        let history = open_playground(&data_dir)?;
+        let device = crate::settings::device_id(&data_dir)?;
+        let rolled = rollback(&mut settings, &history, device, platform, id)?;
+        Ok(Rollback {
+            id,
+            preview: rolled.preview,
+            written: Some(rolled.written),
+            prompt_versions: rolled.prompt_versions,
+        })
+    } else {
+        let settings = SettingsStore::open_read_only(&path)
+            .map_err(|e| crate::settings::open_error(&path, e))?;
+        let (preview, _) = rollback_preview(&settings, platform, id)?;
+        Ok(Rollback {
+            id,
+            preview,
+            written: None,
+            prompt_versions: Vec::new(),
+        })
+    }
+}
+
+fn rollback_warnings(preview: &UndoPreview) -> &[talkloft_config::Diagnostic] {
+    match &preview.check {
+        Ok(loaded) => &loaded.warnings,
+        Err(_) => &[],
+    }
+}
+
+/// `prompt rollback --json`.
+pub(crate) fn rollback_json(rolled: &Rollback) -> Value {
+    let change = rolled.written.as_ref().and_then(|w| w.change.as_ref());
+    json!({
+        "rolled_back": rolled.id.to_string(),
+        "preview": crate::settings::preview_json(&rolled.preview.preview),
+        "warnings": crate::settings::diagnostics_json(rollback_warnings(&rolled.preview)),
+        "written": rolled.written.is_some(),
+        "change": change.map(crate::settings::change_json),
+        "prompt_versions": rolled.prompt_versions,
+    })
 }
 
 // --- export ---

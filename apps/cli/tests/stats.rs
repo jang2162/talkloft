@@ -254,7 +254,11 @@ fn does_not_write_the_history_db() {
     let wal = f.data_dir.join("talkloft.db-wal");
     let wal_len = std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0);
     assert_eq!(wal_len, 0, "WAL 에도 쓴 것이 없다");
-    assert_eq!(std::fs::read(&db).unwrap(), before, "기록 DB 파일이 그대로다");
+    assert_eq!(
+        std::fs::read(&db).unwrap(),
+        before,
+        "기록 DB 파일이 그대로다"
+    );
     let conn = rusqlite::Connection::open(&db).unwrap();
     let version: u32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))

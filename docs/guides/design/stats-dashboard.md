@@ -1,7 +1,7 @@
 # 사용 통계 대시보드 (D-18)
 
 - 상태: 확정 (2026-10-10). 후속 9단계. 구현 (2026-11-03, 무음 트랙 순서 5, [판단 기록](../../superpowers/reports/2026-11-03-stats-dashboard.md)). 통계 재료는 MVP 1단계 기록(D-10)에 이미 있다.
-- 관련 결정: [D-18](../../adr/d-18-stats-dashboard.md), [D-10 저장소](storage.md), [D-17 플레이그라운드](playground.md)
+- 관련 결정: [D-18](../../adr/d-18-stats-dashboard.md), [D-57](../../adr/d-57-stats-computation.md)(계산 자리와 지난 기간), [D-10 저장소](storage.md), [D-17 플레이그라운드](playground.md)
 
 얼마나 썼는지, 얼마나 시간을 아꼈는지, 품질과 비용이 어떤지를 한 화면에서 본다. 모든 수치는 로컬 SQLite 기록(`utterance`, `correction`)에서 계산하고 밖으로 보내지 않는다. 같은 수치를 앱 화면, CLI, MCP로 제공해 에이전트에게 "이번 달 사용량 정리해 줘"처럼 물을 수도 있게 한다. 셋은 core `stats`가 만든 같은 보고서(JSON)를 받는다.
 

@@ -14,7 +14,9 @@ use serde_json::Value;
 use talkloft_core::playground::{
     self, ExperimentRequest, MissingProfile, PlaygroundError, TraceFilter,
 };
-use talkloft_mcp::{Backend, BackendError, BackendResult, Confirmed, Options, ProposeRequest};
+use talkloft_mcp::{
+    Backend, BackendError, BackendResult, Confirmed, Options, ProposeRequest, StatsRequest,
+};
 
 use crate::proposal::ProposeOptions;
 
@@ -170,5 +172,16 @@ impl Backend for CliBackend {
             crate::proposal::history_at(self.dir(), limit)
                 .map(|(changes, versions)| crate::proposal::history_json(&changes, &versions)),
         )
+    }
+
+    fn stats(&self, request: StatsRequest) -> BackendResult {
+        let options = crate::stats::StatsOptions {
+            since: request.since.as_deref(),
+            until: request.until.as_deref(),
+            group_by: request.group_by.map(|by| by.as_str()),
+            profile: request.profile.as_deref(),
+            app: request.app.as_deref(),
+        };
+        done(crate::stats::stats_report(self.dir(), &options).map(|report| report.to_json()))
     }
 }

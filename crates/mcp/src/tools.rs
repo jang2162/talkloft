@@ -1,4 +1,4 @@
-//! 도구 10개(playground.md 「MCP 서버」 표): 이름·설명·인자 스키마, 인자 해석, 확인 검사, 가리기 목록.
+//! 도구 11개(playground.md 「MCP 서버」 표): 이름·설명·인자 스키마, 인자 해석, 확인 검사, 가리기 목록.
 //!
 //! 인자는 엄격히 읽는다: 모르는 인자·타입이 틀린 인자는 도구 오류다. `confirm` 을 `confirmed` 로 잘못 쓴 호출이
 //! 조용히 「확인 없음」이 되는 것보다, 무엇이 틀렸는지 알려 에이전트가 고쳐 다시 부르게 한다.
@@ -11,7 +11,9 @@ use talkloft_core::playground::{
     TraceQuery, Variant, parse_since,
 };
 
-use crate::backend::{Backend, BackendResult, Confirmed, ProposeRequest};
+use talkloft_core::stats::GroupBy;
+
+use crate::backend::{Backend, BackendResult, Confirmed, ProposeRequest, StatsRequest};
 use crate::redact;
 
 /// 도구 결과. 실패는 `isError` 결과로 돌려 에이전트가 문구를 읽고 고치게 한다.
@@ -148,6 +150,18 @@ pub(crate) fn list() -> Value {
             &["change_id", "confirm"]
         ),
         tool(
+            "get_stats",
+            "사용 통계: 사용량·절약한 시간(추정)·사용 패턴·품질·속도·안정성·비용(토큰 × 설정의 단가)·사전 규칙. `talkloft stats` 와 같은 결과. 날짜는 사용자 기기의 로컬 시간대로 나눈다. 읽기 전용",
+            json!({
+                "since": { "type": "string", "description": "시작: 기간(30m, 12h, 7d, 2w — 지금부터 거슬러) 또는 날짜 YYYY-MM-DD(그날 0시). 없으면 처음부터" },
+                "until": { "type": "string", "description": "끝: 기간(지금부터 거슬러) 또는 날짜 YYYY-MM-DD(그날을 포함). 없으면 지금" },
+                "group_by": { "type": "string", "enum": ["day", "profile", "app", "provider"], "description": "이렇게 묶은 표(`groups`)를 더한다" },
+                "profile": { "type": "string", "description": "이 프로필의 발화만" },
+                "app": { "type": "string", "description": "이 앱(macOS 번들 ID, Windows 실행 파일 이름)의 발화만" }
+            }),
+            &[]
+        ),
+        tool(
             "list_prompt_history",
             "사용자 층 변경 기록(제안·프롬프트 버전과 함께)과 프롬프트 버전 이력. `talkloft prompt history` 와 같다. 읽기 전용",
             json!({
@@ -244,6 +258,10 @@ pub(crate) fn call<B: Backend>(backend: &B, name: &str, arguments: &Value) -> Op
                 },
             }
         }
+        "get_stats" => run(
+            redact::GET_STATS.to_vec(),
+            stats(&args).map(|request| backend.stats(request)),
+        ),
         "list_prompt_history" => run(
             redact::history(),
             args.only(&["limit"]).and_then(|()| {
@@ -318,6 +336,22 @@ fn list_traces(args: &Args) -> Result<TraceFilter, String> {
             Some(n) => usize::try_from(n).map_err(|_| "`limit` 이 너무 크다".to_owned())?,
             None => DEFAULT_TRACE_LIMIT,
         },
+    })
+}
+
+fn stats(args: &Args) -> Result<StatsRequest, String> {
+    args.only(&["since", "until", "group_by", "profile", "app"])?;
+    let owned = |key: &str| args.str(key).map(|v| v.map(str::to_owned));
+    Ok(StatsRequest {
+        since: owned("since")?,
+        until: owned("until")?,
+        group_by: args
+            .str("group_by")?
+            .map(GroupBy::parse)
+            .transpose()
+            .map_err(|e| format!("`group_by`: {e}"))?,
+        profile: owned("profile")?,
+        app: owned("app")?,
     })
 }
 

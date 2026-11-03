@@ -1,0 +1,6 @@
+# 실험 변형 예시: 지금 설정에 공통 지침 한 줄만 더해 다시 돌린다(설정은 바꾸지 않는다).
+# `talkloft compare --traces <발화 ID>,<발화 ID> --variant examples/variant-keep-endings.yaml --variant now.yaml --json`
+# now.yaml 을 빈 파일로 두면 「지금 설정 그대로」와 나란히 본다. MCP: compare_variants 의 variants 원소.
+name: keep-endings
+rules_add:
+  - "Never change sentence-final endings (종결 어미); keep the speaker's politeness level and nuance."

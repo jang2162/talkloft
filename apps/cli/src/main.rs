@@ -2,15 +2,18 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use talkloft_runtime::logging::LogKind;
 
 mod diagnostics;
 mod eval;
 mod logging;
+mod mcp;
 mod models;
 mod output;
 mod playground;
 mod proposal;
 mod settings;
+mod skill;
 mod traces;
 
 /// 한국어·영어 개발 용어가 섞인 발화를 받아쓰는 talkloft의 CLI.
@@ -49,6 +52,13 @@ enum Command {
     Replay(playground::ReplayArgs),
     /// 여러 트레이스 × 여러 변형 비교표 (기록 DB 에 쓰지 않는다, D-17)
     Compare(playground::CompareArgs),
+    /// stdio MCP 서버: 에이전트가 트레이스·프롬프트를 도구로 다룬다 (네트워크 포트를 열지 않는다, D-17)
+    Mcp(mcp::McpArgs),
+    /// 에이전트용 스킬 패키지 설치 (D-17)
+    Skill {
+        #[command(subcommand)]
+        command: skill::SkillCommand,
+    },
 }
 
 impl Command {
@@ -62,7 +72,19 @@ impl Command {
             Command::Compare(args) => args.data_dir(),
             Command::Examples(args) => args.data_dir(),
             Command::Dict(args) => args.data_dir(),
-            Command::Eval(_) | Command::Traces(_) | Command::Models { .. } => None,
+            Command::Mcp(args) => args.data_dir(),
+            Command::Eval(_)
+            | Command::Traces(_)
+            | Command::Models { .. }
+            | Command::Skill { .. } => None,
+        }
+    }
+
+    /// 로그 파일 종류. `talkloft mcp` 는 `mcp-*.log` 에 쓰고 표준 오류로 내지 않는다(logging.md 「파일과 보존」).
+    fn log_kind(&self) -> LogKind {
+        match self {
+            Command::Mcp(_) => LogKind::Mcp,
+            _ => LogKind::Cli,
         }
     }
 }
@@ -73,7 +95,7 @@ fn main() -> ExitCode {
         std::process::exit(talkloft_engine::run_worker());
     }
     let cli = Cli::parse();
-    let _logging = logging::init(cli.verbose, cli.command.data_dir());
+    let _logging = logging::init(cli.verbose, cli.command.log_kind(), cli.command.data_dir());
     match cli.command {
         Command::Eval(args) => eval::run(*args),
         Command::Traces(args) => traces::run(args),
@@ -91,6 +113,8 @@ fn main() -> ExitCode {
         Command::Compare(args) => playground::run_compare(args),
         Command::Examples(args) => proposal::run_examples(args),
         Command::Dict(args) => proposal::run_dict(args),
+        Command::Mcp(args) => mcp::run(args),
+        Command::Skill { command } => skill::run(command),
     }
 }
 
@@ -245,6 +269,10 @@ mod tests {
                 "--scope",
                 "profile=messenger",
                 "--json",
+            ],
+            &["talkloft", "mcp", "--redact", "--data-dir", "d"],
+            &[
+                "talkloft", "skill", "install", "--target", "t", "--force", "--json",
             ],
             &[
                 "talkloft",

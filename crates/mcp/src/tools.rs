@@ -23,7 +23,6 @@ pub(crate) struct Called {
     pub outcome: &'static str,
 }
 
-
 /// `tools/list` 의 `tools`.
 pub(crate) fn list() -> Value {
     let confirm_calls = json!({

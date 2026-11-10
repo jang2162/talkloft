@@ -8,7 +8,17 @@
 //! # 다른 앱(예: 빈 TextEdit 문서)을 맨 앞에 두고 3초 안에 돌아간다. unfixed 는 그 ↓ 가 맨 앞 앱으로 갈 수 있다.
 //! cargo run -p talkloft-app --example preview_panel_probe -- keys-fixed
 //! cargo run -p talkloft-app --example preview_panel_probe -- keys-unfixed
+//! # 처음부터 NonactivatingPanel 로 만든 NSPanel(AppKit 이 뜻한 그대로의 기준). 이것도 못 받으면 원인은 창 변환이 아니다.
+//! cargo run -p talkloft-app --example preview_panel_probe -- keys-reference
 //! ```
+//!
+//! `keys-*` 의 통과(`verdict=pass`): 패널이 keyDown 을 받고(`key_down_received_by_panel>=1`) 이 프로세스가 활성 앱이
+//! 아니다(`app_active=false`, 메뉴 막대 앱도 이 프로세스가 아니다). 프로브 앱이 스스로 활성 앱이 되어 받은 것
+//! (`app_active=true`)은 실제 앱의 길(대상 앱이 활성 그대로)이 아니라 `verdict=fail_activated` 다(2회차, 2026-11-11).
+//!
+//! 한계: 프로브 창에는 웹뷰가 없다. 창까지 오는지만 보고, 웹뷰·JS 가 받는지는 실제 앱의 진단 로그
+//! (`preview panel key event` 의 `first_responder`)로 본다. 또 프로브는 터미널에서 막 실행된 앱이라 실제 앱(전역 단축키
+//! 로 패널을 띄운다)과 활성화 허용 조건이 다를 수 있다.
 //!
 //! `flags` 가 비교하는 창(고친 방식만 `true` 가 기준과 같다):
 //! - `init-nonactivating`: `NonactivatingPanel` 을 처음부터 주고 만든 `NSPanel`(기준).
@@ -35,7 +45,7 @@ mod probe {
     use objc2::{ClassType, MainThreadMarker, MainThreadOnly, class, msg_send};
     use objc2_app_kit::{
         NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventType,
-        NSPanel, NSWindow, NSWindowStyleMask,
+        NSPanel, NSWindow, NSWindowStyleMask, NSWorkspace,
     };
     use talkloft_app::shell::preview_panel::{convert_to_key_panel, prevents_activation};
 
@@ -50,10 +60,13 @@ mod probe {
         app.finishLaunching();
         match mode.as_str() {
             "flags" => flags(mtm),
-            "keys-fixed" => keys(mtm, &app, true),
-            "keys-unfixed" => keys(mtm, &app, false),
+            "keys-fixed" => keys(mtm, &app, Kind::Fixed),
+            "keys-unfixed" => keys(mtm, &app, Kind::Unfixed),
+            "keys-reference" => keys(mtm, &app, Kind::Reference),
             other => {
-                eprintln!("unknown mode {other}: flags | keys-fixed | keys-unfixed");
+                eprintln!(
+                    "unknown mode {other}: flags | keys-fixed | keys-unfixed | keys-reference"
+                );
                 std::process::exit(2);
             }
         }
@@ -83,34 +96,78 @@ mod probe {
         );
     }
 
-    fn keys(mtm: MainThreadMarker, app: &NSApplication, fixed: bool) {
-        let window: Retained<NSWindow> = if fixed {
-            let window = tao_like(mtm);
-            // SAFETY: 위 `flags` 와 같다.
-            let converted = unsafe { convert_to_key_panel(&window) };
-            println!("converted: {converted:?}");
-            window
-        } else {
-            let panel = panel(mtm, NSWindowStyleMask::Borderless);
-            panel.setStyleMask(panel.styleMask() | NSWindowStyleMask::NonactivatingPanel);
-            panel.setFloatingPanel(true);
-            panel.setBecomesKeyOnlyIfNeeded(false);
-            Retained::into_super(panel)
+    #[derive(Clone, Copy)]
+    enum Kind {
+        /// tao 모양 창을 앱 코드 `convert_to_key_panel` 로 바꾼 것(실제 앱과 같은 길).
+        Fixed,
+        /// 보통 `NSPanel` 에 `NonactivatingPanel` 을 나중에 더한 것(1회차 이전 방식).
+        Unfixed,
+        /// 처음부터 `NonactivatingPanel` 로 만든 `NSPanel`.
+        Reference,
+    }
+
+    fn keys(mtm: MainThreadMarker, app: &NSApplication, kind: Kind) {
+        let window: Retained<NSWindow> = match kind {
+            Kind::Fixed => {
+                let window = tao_like(mtm);
+                // SAFETY: 위 `flags` 와 같다.
+                let converted = unsafe { convert_to_key_panel(&window) };
+                println!("converted: {converted:?}");
+                window
+            }
+            Kind::Unfixed => {
+                let panel = panel(mtm, NSWindowStyleMask::Borderless);
+                panel.setStyleMask(panel.styleMask() | NSWindowStyleMask::NonactivatingPanel);
+                key_panel(panel)
+            }
+            Kind::Reference => key_panel(panel(mtm, NSWindowStyleMask::NonactivatingPanel)),
         };
+        report("panel", &window);
         println!("bring another app to the front; showing the panel in 3s");
         pump(app, Duration::from_secs(3), &window);
+        state("before", app, &window);
         window.orderFrontRegardless();
         window.makeKeyWindow();
         pump(app, Duration::from_millis(500), &window);
-        println!(
-            "is_key={} app_active={}",
-            window.isKeyWindow(),
-            app.isActive()
-        );
+        let app_active = state("shown", app, &window);
         post_hid_key(DOWN_ARROW);
         let received = pump(app, Duration::from_secs(1), &window);
         window.orderOut(None);
         println!("key_down_received_by_panel={received}");
+        let verdict = match (received > 0, app_active) {
+            (true, false) => "pass",
+            (true, true) => "fail_activated",
+            (false, _) => "fail_no_key",
+        };
+        println!("verdict={verdict}");
+    }
+
+    fn key_panel(panel: Retained<NSPanel>) -> Retained<NSWindow> {
+        panel.setFloatingPanel(true);
+        panel.setBecomesKeyOnlyIfNeeded(false);
+        Retained::into_super(panel)
+    }
+
+    /// 키 윈도·활성 앱·맨 앞 앱·메뉴 막대 앱을 적고, 이 프로세스가 활성 앱인지(메뉴 막대 앱이 이 프로세스인 것도
+    /// 활성으로 본다) 돌려준다.
+    fn state(moment: &str, app: &NSApplication, window: &NSWindow) -> bool {
+        let own = i32::try_from(std::process::id()).unwrap_or(-1);
+        let workspace = NSWorkspace::sharedWorkspace();
+        let front = workspace
+            .frontmostApplication()
+            .map(|app| app.processIdentifier());
+        let menu_bar = workspace
+            .menuBarOwningApplication()
+            .map(|app| app.processIdentifier());
+        let active = app.isActive();
+        println!(
+            "{moment}: is_key={} app_active={active} key_window_is_panel={} own_pid={own} \
+             frontmost_pid={front:?} menu_bar_pid={menu_bar:?}",
+            window.isKeyWindow(),
+            app.keyWindow()
+                .is_some_and(|key| std::ptr::eq(&*key, window)),
+        );
+        active || menu_bar == Some(own)
     }
 
     /// 이벤트를 꺼내 보내며 `window` 로 온 keyDown 수를 센다.
@@ -136,7 +193,12 @@ mod probe {
                 let to_panel = event
                     .window(MainThreadMarker::from(app))
                     .is_some_and(|target| std::ptr::eq(&*target, window));
-                println!("keyDown keycode={} to_panel={to_panel}", event.keyCode());
+                println!(
+                    "keyDown keycode={} to_panel={to_panel} event_window={} panel_window={}",
+                    event.keyCode(),
+                    event.windowNumber(),
+                    window.windowNumber()
+                );
                 received += usize::from(to_panel);
             }
             app.sendEvent(&event);

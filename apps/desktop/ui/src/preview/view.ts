@@ -27,7 +27,20 @@ export type PanelAction =
   | { kind: "info" }
   | { kind: "commit_edit" }
   | { kind: "cancel_edit" }
-  | { kind: "back" };
+  | { kind: "back" }
+  | { kind: "ask_move"; by: -1 | 1 }
+  | { kind: "ask_confirm" };
+
+/** 어디에 넣을지 묻는 안내의 단추 순서. 안내가 뜨면 첫 단추(원래 앱)를 고른다. */
+export const ASK_CHOICES = ["original", "current"] as const;
+export type AskChoice = (typeof ASK_CHOICES)[number];
+
+/** 안내 단추 사이를 옮긴다. 단추가 둘이라 끝에서 넘기면 반대쪽으로 돈다(`Tab` 이 단추 밖으로 나가지 않게). */
+export function askChoiceAfter(choice: AskChoice, by: -1 | 1): AskChoice {
+  const n = ASK_CHOICES.length;
+  const i = ASK_CHOICES.indexOf(choice);
+  return ASK_CHOICES[(i + by + n) % n];
+}
 
 /**
  * 키 하나를 조작으로. `null` 이면 패널이 가로채지 않는다(편집 칸이 그대로 받는다). `⌘` 와 `Ctrl` 은 같게 본다
@@ -47,7 +60,14 @@ export function panelKey(input: KeyInput, mode: PanelMode): PanelAction | null {
       if (input.key === "Enter" && command) return { kind: "commit_edit" };
       return null;
     case "ask_target":
+      // 단추의 기본 동작(포커스된 단추가 Enter·Space 를 받음)에 기대지 않는다 — 패널 루트가 포커스를 가져가면
+      // Enter 가 아무 데도 닿지 않았다(실제 앱 확인 2회차, 2026-11-11). 고른 단추는 상태로 들고 키로 누른다.
       if (input.key === "Escape") return { kind: "back" };
+      if (command) return null;
+      if (input.key === "Enter" || input.key === " ") return { kind: "ask_confirm" };
+      if (input.key === "Tab") return { kind: "ask_move", by: input.shift ? -1 : 1 };
+      if (input.key === "ArrowLeft" || input.key === "ArrowUp") return { kind: "ask_move", by: -1 };
+      if (input.key === "ArrowRight" || input.key === "ArrowDown") return { kind: "ask_move", by: 1 };
       return null;
     case "browse":
       break;
@@ -73,7 +93,7 @@ export function keyHints(mode: PanelMode, mac: boolean): string[] {
     case "edit_all":
       return [`${cmd}Enter 전체 편집 끝`, "Esc 전체 편집 취소"];
     case "ask_target":
-      return ["Esc 돌아가기"];
+      return ["←→ 또는 Tab 고르기 · Enter 넣기 · Esc 돌아가기"];
     case "browse":
       return [
         `Enter 입력 · ${cmd}Enter 입력+전송 · ↑↓ 문장 이동 · E 고치기`,
@@ -142,10 +162,14 @@ export function summaryLines(summary: TraceSummary): string[] {
   return [`STT: ${stt || "알 수 없음"}`, `사전 치환: ${replaced}`, `프롬프트: ${prompt}`];
 }
 
-/** 다른 앱으로 갔을 때 묻는 문구. */
-export function askTargetText(original: string | null, current: string | null): string {
-  const from = original ?? "녹음을 시작한 앱";
-  const now = current ?? "지금 앱";
+/** 다른 앱으로 갔을 때 묻는 문구. 앱은 위쪽 줄과 같게 설치된 앱 이름으로 보이고, 목록에 없으면 번들 ID 그대로다. */
+export function askTargetText(
+  original: string | null,
+  current: string | null,
+  names: ReadonlyMap<string, string>,
+): string {
+  const from = appName(original, names) ?? "녹음을 시작한 앱";
+  const now = appName(current, names) ?? "지금 앱";
   return `${from}이(가) 더 이상 앞에 없어요. ${from}으로 돌아가 넣을까요, ${now}에 넣을까요?`;
 }
 

@@ -1,7 +1,7 @@
 // `pnpm test`(node --test)가 타입을 지우고 돌린다. tsc 대상이 아니다(tsconfig 의 exclude).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { appName, changeMark, clampIndex, headerParts, keyHints, opLabel, panelKey, summaryLines, waitingText } from "./view.ts";
+import { appName, askChoiceAfter, askTargetText, changeMark, clampIndex, headerParts, keyHints, opLabel, panelKey, summaryLines, waitingText } from "./view.ts";
 
 const key = (over = {}) => ({ key: "", code: "", meta: false, ctrl: false, shift: false, composing: false, ...over });
 
@@ -62,9 +62,33 @@ test("편집 칸의 글자 키는 수정 키가 있어도 패널이 가로채지
   }
 });
 
-test("어디에 넣을지 묻는 동안: Esc 로 돌아가고 Enter 는 단추가 받는다", () => {
+test("어디에 넣을지 묻는 동안: 키보드만으로 단추를 고르고 누른다(포커스가 루트에 있어도, 앱 확인 2회차)", () => {
   assert.deepEqual(panelKey(key({ key: "Escape" }), "ask_target"), { kind: "back" });
-  assert.equal(panelKey(key({ key: "Enter" }), "ask_target"), null);
+  assert.deepEqual(panelKey(key({ key: "Enter" }), "ask_target"), { kind: "ask_confirm" });
+  assert.deepEqual(panelKey(key({ key: " ", code: "Space" }), "ask_target"), { kind: "ask_confirm" });
+  assert.deepEqual(panelKey(key({ key: "Tab" }), "ask_target"), { kind: "ask_move", by: 1 });
+  assert.deepEqual(panelKey(key({ key: "Tab", shift: true }), "ask_target"), { kind: "ask_move", by: -1 });
+  assert.deepEqual(panelKey(key({ key: "ArrowRight" }), "ask_target"), { kind: "ask_move", by: 1 });
+  assert.deepEqual(panelKey(key({ key: "ArrowLeft" }), "ask_target"), { kind: "ask_move", by: -1 });
+  assert.equal(panelKey(key({ key: "Enter", meta: true }), "ask_target"), null);
+  assert.equal(panelKey(key({ key: "e", code: "KeyE" }), "ask_target"), null);
+  assert.equal(panelKey(key({ key: "Enter", composing: true }), "ask_target"), null);
+});
+
+test("안내 단추는 둘 사이를 돈다", () => {
+  assert.equal(askChoiceAfter("original", 1), "current");
+  assert.equal(askChoiceAfter("current", 1), "original");
+  assert.equal(askChoiceAfter("original", -1), "current");
+  assert.equal(askChoiceAfter("current", -1), "original");
+});
+
+test("안내 문구는 번들 ID 대신 설치된 앱 이름을 쓰고, 모르면 번들 ID 로 둔다(앱 확인 2회차)", () => {
+  const names = new Map([["com.apple.TextEdit", "TextEdit"]]);
+  assert.equal(
+    askTargetText("com.apple.TextEdit", "com.apple.UserNotificationCenter", names),
+    "TextEdit이(가) 더 이상 앞에 없어요. TextEdit으로 돌아가 넣을까요, com.apple.UserNotificationCenter에 넣을까요?",
+  );
+  assert.match(askTargetText(null, null, names), /^녹음을 시작한 앱이\(가\).*지금 앱에 넣을까요\?$/);
 });
 
 test("키 안내에 B 의 키(1~9, Space)는 없다", () => {

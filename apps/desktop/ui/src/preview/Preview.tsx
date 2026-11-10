@@ -10,6 +10,8 @@ import {
 import { commandErrorText } from "../format";
 import { countKey, markHandled, reportDiag, resetDiag, watchInput } from "./diag";
 import {
+  type AskChoice,
+  askChoiceAfter,
   askTargetText,
   changeMark,
   clampIndex,
@@ -42,10 +44,12 @@ export function Preview() {
   const [draft, setDraft] = useState("");
   const [info, setInfo] = useState(false);
   const [ask, setAsk] = useState<Ask | null>(null);
+  const [askChoice, setAskChoice] = useState<AskChoice>("original");
   const [error, setError] = useState<string | null>(null);
   const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
   const root = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
+  const askButtons = useRef<Partial<Record<AskChoice, HTMLButtonElement | null>>>({});
 
   const reset = useCallback(() => {
     setSelected(0);
@@ -93,8 +97,11 @@ export function Preview() {
       return () => clearTimeout(timer);
     }
     window.focus();
-    root.current?.focus();
-  }, [open, mode]);
+    // 안내가 뜨면 고른 단추에 포커스를 준다. 루트에 주면 단추의 `autoFocus` 를 덮어 화면에 고른 단추가 안 보였다
+    // (실제 앱 확인 2회차). 키 처리는 포커스에 기대지 않는다(`panelKey` 의 `ask_target`).
+    if (mode === "ask_target") askButtons.current[askChoice]?.focus();
+    else root.current?.focus();
+  }, [open, mode, askChoice]);
 
   useEffect(() => {
     if (!open) return;
@@ -121,6 +128,7 @@ export function Preview() {
       if (r.status !== "ok") return fail(r.error);
       if (r.data.kind === "ask_target") {
         setAsk({ originalApp: r.data.original_app, currentApp: r.data.current_app, enter });
+        setAskChoice("original");
         setMode("ask_target");
       }
     });
@@ -160,6 +168,12 @@ export function Preview() {
       case "commit_edit":
         if (mode === "edit_all") apply({ op: "edit_all", text: draft }, () => setMode("browse"));
         else apply({ op: "edit", index: selected, text: draft }, () => setMode("browse"));
+        break;
+      case "ask_move":
+        setAskChoice((choice) => askChoiceAfter(choice, action.by));
+        break;
+      case "ask_confirm":
+        if (ask) submit(ask.enter, askChoice);
         break;
       case "cancel_edit":
       case "back":
@@ -291,14 +305,27 @@ export function Preview() {
       </ol>
       {mode === "ask_target" && ask && (
         <div className="preview-ask" role="alertdialog">
-          <p>{askTargetText(ask.originalApp, ask.currentApp)}</p>
+          <p>{askTargetText(ask.originalApp, ask.currentApp, names)}</p>
           <div className="preview-ask-buttons">
-            <button type="button" autoFocus onClick={() => submit(ask.enter, "original")}>
-              원래 앱에 넣기
-            </button>
-            <button type="button" onClick={() => submit(ask.enter, "current")}>
-              지금 앱에 넣기
-            </button>
+            {(["original", "current"] as const).map((choice) => (
+              <button
+                key={choice}
+                type="button"
+                ref={(el) => {
+                  askButtons.current[choice] = el;
+                }}
+                tabIndex={-1}
+                aria-pressed={askChoice === choice}
+                // 포커스 고리가 안 보일 때도(WebKit 은 프로그램 포커스에 `:focus-visible` 을 안 줄 수 있다) 고른 단추를 보인다.
+                style={askChoice === choice ? { outline: "2px solid var(--focus)", outlineOffset: 2 } : undefined}
+                onClick={() => {
+                  setAskChoice(choice);
+                  submit(ask.enter, choice);
+                }}
+              >
+                {choice === "original" ? "원래 앱에 넣기" : "지금 앱에 넣기"}
+              </button>
+            ))}
           </div>
         </div>
       )}

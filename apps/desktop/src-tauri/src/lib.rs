@@ -40,7 +40,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::preview_apply,
             commands::preview_submit,
             commands::preview_cancel,
-            commands::preview_diag,
+            commands::preview_editor_focused,
             commands::recent_history,
             commands::filtered_history,
             commands::stats_report,

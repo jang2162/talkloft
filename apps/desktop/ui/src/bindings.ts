@@ -32,14 +32,11 @@ export const commands = {
 	/**  `Esc`. 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52). */
 	previewCancel: () => typedError<null, CommandError>(__TAURI_INVOKE("preview_cancel")),
 	/**
-	 *  패널 화면의 포커스·키 진단을 앱 로그에 한 줄로 남긴다(`preview page diag`).
-	 * 
-	 *  편집 칸이 열렸다고(`editor_focused`) 알리면 웹뷰의 입력 문맥을 활성화하고(4회차 고침,
-	 *  `preview_panel::input_context`), 편집 칸에서 온 키면 입력기 상태만 적는다(`preview input context`). 진단을 걷어 낼
-	 *  때 활성화 호출은 남긴다 — 키마다 부르는 쪽(패널 `sendEvent:`)이 본 고침이고 이것은 편집 칸을 열자마자 한 번 더
-	 *  부르는 것이다.
+	 *  패널의 편집 칸(조각 고치기·전체 편집)에 포커스를 준 뒤 화면이 부른다. 웹뷰의 입력 문맥을 활성화해 첫 글자부터
+	 *  입력기가 조합하게 한다(실제 앱 확인 4회차, `preview_panel::input_context`). 키마다 켜는 패널 `sendEvent:` 와 함께
+	 *  확인된 동작이라 둘 다 둔다(판단 기록 6회차). 로그는 남기지 않는다.
 	 */
-	previewDiag: (diag: PreviewDiag) => __TAURI_INVOKE<void>("preview_diag", { diag }),
+	previewEditorFocused: () => __TAURI_INVOKE<void>("preview_editor_focused"),
 	recentHistory: (limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("recent_history", { limit })),
 	/**  한 앱·프로필의 최근 발화(통계 「앱·프로필별」 표의 한 줄에서 간다). `None` 은 그 열이 비어 있는 발화다. */
 	filteredHistory: (appId: string | null, profileId: string | null, limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("filtered_history", { appId, profileId, limit })),
@@ -882,58 +879,6 @@ export type PracticeInfo = {
 	/**  `hybrid`, `push_to_talk`, `toggle`, `double_tap`. */
 	record_mode: string,
 };
-
-/**
- *  패널 화면(JS)이 본 포커스·키 상태(실제 앱 확인 3회차 진단, `ui/src/preview/diag.ts`). 받아쓴 내용·키 글자는 없다 —
- *  키는 물리 키 이름(`event.code`)만, 그것도 편집 칸 밖에서만 싣는다(규칙 3). 원인이 정해지면 이 명령과 함께 걷어 낸다.
- */
-export type PreviewDiag = {
-	/**  `opened`(조각을 받아 그린 뒤)·`focused`(루트에 포커스를 준 뒤)·`key`(키를 받은 직후). */
-	moment: PreviewDiagMoment,
-	has_focus: boolean,
-	/**  `document.activeElement` 의 태그 이름(소문자). 없으면 `none`. */
-	active_tag: string,
-	/**  그 요소의 `role` 또는 클래스 첫 낱말(예: `preview`). 없으면 `None`. */
-	active_role: string | null,
-	/**  포커스가 패널 루트 안에 있는가. */
-	active_in_root: boolean,
-	/**  `document.visibilityState`. */
-	visibility: string,
-	/**  이번에 연 뒤 `window` 에 온 `keydown` 수. */
-	window_keydowns: number,
-	/**  그 가운데 대상이 패널 루트 안인 것의 수(루트에 단 리스너라면 받았을 수). */
-	root_keydowns: number,
-	/**  그 가운데 패널 조작으로 처리한 수. */
-	handled_keydowns: number,
-	/**  마지막 `keydown` 의 `event.code`(편집 칸 안이면 `None`). */
-	last_code: string | null,
-	/**
-	 *  아래는 4회차(편집 칸 입력기). 모두 이번에 연 뒤의 수이고 글자는 없다.
-	 *  대상이 편집 칸(`textarea`·`input`)인 `keydown` 수.
-	 */
-	editor_keydowns: number,
-	/**  그 가운데 ⌘ 또는 Ctrl 이 눌린 것(눌린 채 남은 수정 키면 글자가 들어가지 않는다). */
-	editor_modifier_keydowns: number,
-	/**  그 가운데 처리가 끝난 뒤 `defaultPrevented` 인 것(우리 처리기가 막았으면 글자가 들어가지 않는다). */
-	editor_prevented_keydowns: number,
-	/**  `isComposing` 인 `keydown` 수. */
-	composing_keydowns: number,
-	/**  `keyCode === 229`(입력기가 받은 키)인 `keydown` 수. */
-	ime_keydowns: number,
-	composition_starts: number,
-	composition_updates: number,
-	composition_ends: number,
-	/**  `beforeinput` 의 `inputType` 별 수: `insertText`, `insertCompositionText`, 그 밖. */
-	insert_text_inputs: number,
-	composition_text_inputs: number,
-	other_inputs: number,
-	/**  `input` 이벤트 수(편집 칸 값이 실제로 바뀐 수). */
-	input_events: number,
-};
-
-export type PreviewDiagMoment = "opened" | "focused" | "key" | 
-/**  편집 칸(조각 고치기·전체 편집)을 열고 포커스를 준 뒤. 네이티브가 웹뷰 입력 문맥을 활성화하고 상태를 적는다. */
-"editor_focused";
 
 export type PreviewEntry = {
 	/**  zip 안 경로(`logs/app-20261014.log`, `config/config.yaml`, `system.txt`). */

@@ -205,110 +205,13 @@ pub fn preview_cancel(shell: State<'_, Shell>) -> Result<()> {
         .map_err(CommandError::of_preview)
 }
 
-/// 패널 화면(JS)이 본 포커스·키 상태(실제 앱 확인 3회차 진단, `ui/src/preview/diag.ts`). 받아쓴 내용·키 글자는 없다 —
-/// 키는 물리 키 이름(`event.code`)만, 그것도 편집 칸 밖에서만 싣는다(규칙 3). 원인이 정해지면 이 명령과 함께 걷어 낸다.
-#[derive(Clone, Debug, serde::Deserialize, Type)]
-pub struct PreviewDiag {
-    /// `opened`(조각을 받아 그린 뒤)·`focused`(루트에 포커스를 준 뒤)·`key`(키를 받은 직후).
-    pub moment: PreviewDiagMoment,
-    pub has_focus: bool,
-    /// `document.activeElement` 의 태그 이름(소문자). 없으면 `none`.
-    pub active_tag: String,
-    /// 그 요소의 `role` 또는 클래스 첫 낱말(예: `preview`). 없으면 `None`.
-    pub active_role: Option<String>,
-    /// 포커스가 패널 루트 안에 있는가.
-    pub active_in_root: bool,
-    /// `document.visibilityState`.
-    pub visibility: String,
-    /// 이번에 연 뒤 `window` 에 온 `keydown` 수.
-    pub window_keydowns: u32,
-    /// 그 가운데 대상이 패널 루트 안인 것의 수(루트에 단 리스너라면 받았을 수).
-    pub root_keydowns: u32,
-    /// 그 가운데 패널 조작으로 처리한 수.
-    pub handled_keydowns: u32,
-    /// 마지막 `keydown` 의 `event.code`(편집 칸 안이면 `None`).
-    pub last_code: Option<String>,
-    /// 아래는 4회차(편집 칸 입력기). 모두 이번에 연 뒤의 수이고 글자는 없다.
-    /// 대상이 편집 칸(`textarea`·`input`)인 `keydown` 수.
-    pub editor_keydowns: u32,
-    /// 그 가운데 ⌘ 또는 Ctrl 이 눌린 것(눌린 채 남은 수정 키면 글자가 들어가지 않는다).
-    pub editor_modifier_keydowns: u32,
-    /// 그 가운데 처리가 끝난 뒤 `defaultPrevented` 인 것(우리 처리기가 막았으면 글자가 들어가지 않는다).
-    pub editor_prevented_keydowns: u32,
-    /// `isComposing` 인 `keydown` 수.
-    pub composing_keydowns: u32,
-    /// `keyCode === 229`(입력기가 받은 키)인 `keydown` 수.
-    pub ime_keydowns: u32,
-    pub composition_starts: u32,
-    pub composition_updates: u32,
-    pub composition_ends: u32,
-    /// `beforeinput` 의 `inputType` 별 수: `insertText`, `insertCompositionText`, 그 밖.
-    pub insert_text_inputs: u32,
-    pub composition_text_inputs: u32,
-    pub other_inputs: u32,
-    /// `input` 이벤트 수(편집 칸 값이 실제로 바뀐 수).
-    pub input_events: u32,
-}
-
-#[derive(Clone, Copy, Debug, serde::Deserialize, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum PreviewDiagMoment {
-    Opened,
-    Focused,
-    Key,
-    /// 편집 칸(조각 고치기·전체 편집)을 열고 포커스를 준 뒤. 네이티브가 웹뷰 입력 문맥을 활성화하고 상태를 적는다.
-    EditorFocused,
-}
-
-/// 진단 줄 하나에 실을 짧은 이름. 화면이 보낸 문자열이 길게 로그에 남지 않게 자른다.
-fn short(text: &str) -> &str {
-    text.get(..text.len().min(32)).unwrap_or("?")
-}
-
-/// 패널 화면의 포커스·키 진단을 앱 로그에 한 줄로 남긴다(`preview page diag`).
-///
-/// 편집 칸이 열렸다고(`editor_focused`) 알리면 웹뷰의 입력 문맥을 활성화하고(4회차 고침,
-/// `preview_panel::input_context`), 편집 칸에서 온 키면 입력기 상태만 적는다(`preview input context`). 진단을 걷어 낼
-/// 때 활성화 호출은 남긴다 — 키마다 부르는 쪽(패널 `sendEvent:`)이 본 고침이고 이것은 편집 칸을 열자마자 한 번 더
-/// 부르는 것이다.
+/// 패널의 편집 칸(조각 고치기·전체 편집)에 포커스를 준 뒤 화면이 부른다. 웹뷰의 입력 문맥을 활성화해 첫 글자부터
+/// 입력기가 조합하게 한다(실제 앱 확인 4회차, `preview_panel::input_context`). 키마다 켜는 패널 `sendEvent:` 와 함께
+/// 확인된 동작이라 둘 다 둔다(판단 기록 6회차). 로그는 남기지 않는다.
 #[tauri::command]
 #[specta::specta]
-pub fn preview_diag(app: tauri::AppHandle, diag: PreviewDiag) {
-    let in_editor = matches!(diag.active_tag.as_str(), "textarea" | "input");
-    match diag.moment {
-        PreviewDiagMoment::EditorFocused => {
-            crate::shell::preview_panel::check_input_context(&app, "editor_focused", true);
-        }
-        PreviewDiagMoment::Key if in_editor => {
-            crate::shell::preview_panel::check_input_context(&app, "editor_key", false);
-        }
-        _ => {}
-    }
-    tracing::info!(
-        moment = ?diag.moment,
-        has_focus = diag.has_focus,
-        active_tag = short(&diag.active_tag),
-        active_role = ?diag.active_role.as_deref().map(short),
-        active_in_root = diag.active_in_root,
-        visibility = short(&diag.visibility),
-        window_keydowns = diag.window_keydowns,
-        root_keydowns = diag.root_keydowns,
-        handled_keydowns = diag.handled_keydowns,
-        last_code = ?diag.last_code.as_deref().map(short),
-        editor_keydowns = diag.editor_keydowns,
-        editor_modifier_keydowns = diag.editor_modifier_keydowns,
-        editor_prevented_keydowns = diag.editor_prevented_keydowns,
-        composing_keydowns = diag.composing_keydowns,
-        ime_keydowns = diag.ime_keydowns,
-        composition_starts = diag.composition_starts,
-        composition_updates = diag.composition_updates,
-        composition_ends = diag.composition_ends,
-        insert_text_inputs = diag.insert_text_inputs,
-        composition_text_inputs = diag.composition_text_inputs,
-        other_inputs = diag.other_inputs,
-        input_events = diag.input_events,
-        "preview page diag"
-    );
+pub fn preview_editor_focused(app: tauri::AppHandle) {
+    crate::shell::preview_panel::activate_input_context(&app);
 }
 
 // --- 기록 ---------------------------------------------------------------------------------

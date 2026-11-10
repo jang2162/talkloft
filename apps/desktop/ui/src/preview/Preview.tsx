@@ -8,7 +8,6 @@ import {
   type PreviewView,
 } from "../bindings";
 import { commandErrorText } from "../format";
-import { countKey, markHandled, reportDiag, resetDiag, watchInput } from "./diag";
 import {
   type AskChoice,
   askChoiceAfter,
@@ -62,7 +61,6 @@ export function Preview() {
   const load = useCallback(() => {
     void commands.previewView().then((r) => {
       if (r.status === "ok") {
-        resetDiag();
         setView(r.data);
         reset();
       } else {
@@ -93,7 +91,7 @@ export function Preview() {
     if (mode === "edit_segment" || mode === "edit_all") {
       editor.current?.focus();
       // 편집 칸에 포커스가 간 뒤 네이티브가 웹뷰의 입력 문맥을 활성화한다(입력기 조합, 실제 앱 확인 4회차).
-      const timer = setTimeout(() => reportDiag("editor_focused", root.current), 0);
+      const timer = setTimeout(() => void commands.previewEditorFocused(), 0);
       return () => clearTimeout(timer);
     }
     window.focus();
@@ -102,13 +100,6 @@ export function Preview() {
     if (mode === "ask_target") askButtons.current[askChoice]?.focus();
     else root.current?.focus();
   }, [open, mode, askChoice]);
-
-  useEffect(() => {
-    if (!open) return;
-    reportDiag("opened", root.current);
-    const timer = setTimeout(() => reportDiag("focused", root.current), 0);
-    return () => clearTimeout(timer);
-  }, [open]);
 
   const fail = (e: CommandError) => setError(commandErrorText(e));
 
@@ -198,7 +189,6 @@ export function Preview() {
     if (!action) return;
     e.preventDefault();
     e.stopPropagation();
-    markHandled();
     act(action);
   };
   // `window` 리스너는 한 번만 달고, 그때그때의 상태를 보는 최신 처리기를 ref 로 부른다.
@@ -206,16 +196,9 @@ export function Preview() {
   keyHandler.current = onKeyDown;
   useEffect(() => {
     if (!open) return;
-    const count = (e: KeyboardEvent) => countKey(e, root.current);
     const handle = (e: KeyboardEvent) => keyHandler.current(e);
-    window.addEventListener("keydown", count, true);
     window.addEventListener("keydown", handle);
-    const unwatch = watchInput();
-    return () => {
-      window.removeEventListener("keydown", count, true);
-      window.removeEventListener("keydown", handle);
-      unwatch();
-    };
+    return () => window.removeEventListener("keydown", handle);
   }, [open]);
 
   if (!view) return null;

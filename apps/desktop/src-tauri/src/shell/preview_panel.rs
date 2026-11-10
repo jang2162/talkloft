@@ -346,7 +346,113 @@ fn hide(window: &WebviewWindow) {
     // SAFETY: tao 가 만든 창이다. 메인 스레드에서 부른다.
     let ns_window = unsafe { &*(ptr as *const NSWindow) };
     diag::set_shown(None);
+    input_context::release();
     ns_window.orderOut(None);
+}
+
+/// 패널 편집 칸에 포커스가 간 뒤(화면이 `preview_diag` `editor_focused` 로 알린다) 또는 편집 칸에 키가 온 뒤 부른다.
+/// `activate` 면 웹뷰의 입력 문맥을 현재 문맥으로 만든다([`input_context::ensure`]). 그리고 입력기 상태를 한 줄 적는다
+/// (`preview input context`, 진단).
+#[cfg(target_os = "macos")]
+pub fn check_input_context(app: &AppHandle, moment: &'static str, activate: bool) {
+    use objc2_app_kit::NSWindow;
+    let Some(window) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    let target = window.clone();
+    let result = window.run_on_main_thread(move || {
+        let Ok(ptr) = target.ns_window() else {
+            return;
+        };
+        // SAFETY: tao 가 만든 창이다. 메인 스레드에서 부른다(`run_on_main_thread` 안).
+        let ns_window = unsafe { &*(ptr as *const NSWindow) };
+        let outcome = activate.then(|| input_context::ensure(ns_window));
+        diag::log_input_context(ns_window, moment, outcome);
+    });
+    if let Err(error) = result {
+        tracing::warn!(%error, "preview input context not checked");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn check_input_context(_app: &AppHandle, _moment: &'static str, _activate: bool) {}
+
+/// 활성화하지 않는 패널의 편집 칸에서 입력기(한글 2벌식 등)가 조합하게 한다(실제 앱 확인 4회차).
+///
+/// AppKit 은 앱이 활성화될 때와 키 윈도·첫 응답자가 바뀔 때 키 윈도 첫 응답자의 입력 문맥을 「현재 문맥」으로
+/// 활성화한다(`+[NSTextInputContext currentInputContext]` 문서: 「the current, activated, text input context」). 패널은
+/// 앱을 활성화하지 않으므로 그 활성화가 일어나지 않을 수 있고, 그러면 웹뷰가 키를 입력 문맥에 넘겨도 입력기가 조합하지
+/// 않아 자판 글자(`ghksls`)가 그대로 들어간다. 그래서 웹뷰의 문맥이 현재 문맥이 아니면 직접 `activate` 한다 — Apple
+/// 문서는 직접 부르지 말라고 하지만 Qt(`qcocoainputcontext.mm`)·Mozilla(bug 875674)가 같은 까닭으로 부른다. 패널을
+/// 닫을 때 우리가 활성화한 것을 `deactivate` 한다([`release`]). WKWebView 는 편집할 수 있는 요소에 포커스가 있을 때만
+/// 입력 문맥을 돌려주므로(`WebViewImpl::inputContext`) 편집 칸이 열린 뒤에 부른다.
+#[cfg(target_os = "macos")]
+pub(crate) mod input_context {
+    use std::cell::RefCell;
+
+    use objc2::MainThreadMarker;
+    use objc2::rc::Retained;
+    use objc2_app_kit::{NSTextInputContext, NSView, NSWindow};
+
+    thread_local! {
+        /// 패널을 띄운 뒤 우리가 직접 활성화한 웹뷰의 입력 문맥. 메인 스레드에서만 쓴다. 닫을 때 끈다 — 그때는 편집
+        /// 칸이 이미 사라져 웹뷰가 문맥을 돌려주지 않을 수 있어 여기 들고 있는다.
+        static ACTIVATED: RefCell<Option<Retained<NSTextInputContext>>> = const { RefCell::new(None) };
+    }
+
+    /// [`ensure`] 가 본 것과 한 것.
+    #[derive(Clone, Copy, Debug)]
+    pub struct Outcome {
+        /// 웹뷰가 입력 문맥을 돌려줬는가(편집 칸에 포커스가 없으면 `false`).
+        pub webview_context: bool,
+        /// 부르기 전에 그 문맥이 이미 현재 문맥이었는가.
+        pub was_current: bool,
+        /// 이번에 `activate` 를 불렀는가.
+        pub activated: bool,
+    }
+
+    /// wry 의 웹뷰(콘텐츠 뷰의 첫 하위 뷰, [`super::show_as_key`] 와 같다).
+    pub fn webview(window: &NSWindow) -> Option<Retained<NSView>> {
+        window
+            .contentView()
+            .and_then(|content| content.subviews().firstObject())
+    }
+
+    pub fn same(a: &NSTextInputContext, b: &NSTextInputContext) -> bool {
+        std::ptr::eq(a, b)
+    }
+
+    /// 웹뷰의 입력 문맥이 현재 문맥이 아니면 활성화한다. 편집 칸이 없으면(문맥이 없으면) 아무것도 하지 않는다. 메인
+    /// 스레드에서 부른다 — 패널 창의 `sendEvent:` 가 키를 웹뷰에 보내기 전마다, 그리고 편집 칸이 열린 뒤 한 번.
+    pub fn ensure(window: &NSWindow) -> Outcome {
+        let context = webview(window).and_then(|view| view.inputContext());
+        let Some(context) = context else {
+            return Outcome {
+                webview_context: false,
+                was_current: false,
+                activated: false,
+            };
+        };
+        let current = MainThreadMarker::new().and_then(NSTextInputContext::currentInputContext);
+        let was_current = current.is_some_and(|current| same(&current, &context));
+        if !was_current {
+            context.activate();
+            ACTIVATED.with(|slot| *slot.borrow_mut() = Some(context));
+        }
+        Outcome {
+            webview_context: true,
+            was_current,
+            activated: !was_current,
+        }
+    }
+
+    /// 패널을 닫을 때. 우리가 활성화한 문맥의 남은 조합을 버리고 끈다.
+    pub fn release() {
+        if let Some(context) = ACTIVATED.with(|slot| slot.borrow_mut().take()) {
+            context.discardMarkedText();
+            context.deactivate();
+        }
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -509,8 +615,104 @@ pub(crate) mod diag {
         );
     }
 
-    /// `TalkloftPreviewPanel` 의 `sendEvent:`. 패널 창까지 온 키 이벤트를 적고 `NSPanel` 의 것을 부른다.
+    /// 입력기 상태 한 줄(`preview input context`, 4회차). 편집 칸이 열린 뒤·편집 칸에 키가 온 뒤 화면이 알리면 적는다.
+    /// `ensured` 는 그 직전에 [`super::input_context::ensure`] 를 불렀으면 그 결과다. 입력 소스는 ID 만 적는다(예:
+    /// `com.apple.inputmethod.Korean.2SetKorean`) — 내용이 아니다.
+    pub fn log_input_context(
+        window: &NSWindow,
+        moment: &'static str,
+        ensured: Option<super::input_context::Outcome>,
+    ) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let app = NSApplication::sharedApplication(mtm);
+        let webview = super::input_context::webview(window);
+        let webview_context = webview.as_ref().and_then(|view| view.inputContext());
+        let content_context = window.contentView().and_then(|view| view.inputContext());
+        let current = NSTextInputContext::currentInputContext(mtm);
+        let current_client = current.as_ref().map(|context| {
+            // SAFETY: `-[NSTextInputContext client]`, 인자 없음, 객체 반환.
+            let client: objc2::rc::Retained<AnyObject> = unsafe { msg_send![context, client] };
+            class_name(&client)
+        });
+        let current_is_webview = match (&current, &webview_context) {
+            (Some(current), Some(context)) => super::input_context::same(current, context),
+            _ => false,
+        };
+        let context_source = webview_context
+            .as_ref()
+            .and_then(|context| context.selectedKeyboardInputSource())
+            .map(|id| ns_string(&id));
+        tracing::info!(
+            moment,
+            app_active = app.isActive(),
+            is_key = window.isKeyWindow(),
+            first_responder = %first_responder(window),
+            webview_context = webview_context.is_some(),
+            content_view_context = content_context.is_some(),
+            current_context = current.is_some(),
+            current_client = ?current_client,
+            current_is_webview,
+            ensured_was_current = ?ensured.map(|o| o.was_current),
+            ensured_activated = ?ensured.map(|o| o.activated),
+            context_source = ?context_source,
+            tis_source = ?current_input_source_id(),
+            "preview input context"
+        );
+    }
+
+    /// `NSString`(또는 무료 다리로 같은 `CFString`)을 Rust 문자열로.
+    fn ns_string(string: &AnyObject) -> String {
+        // SAFETY: `-[NSString UTF8String]`, 인자 없음, NUL 로 끝나는 C 문자열(객체가 살아 있는 동안 유효) 반환.
+        let pointer: *const std::ffi::c_char = unsafe { msg_send![string, UTF8String] };
+        if pointer.is_null() {
+            return "?".into();
+        }
+        // SAFETY: 위에서 받은 NUL 로 끝나는 문자열이고 `string` 이 아직 살아 있다.
+        unsafe { std::ffi::CStr::from_ptr(pointer) }
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {
+        fn TISCopyCurrentKeyboardInputSource() -> *mut std::ffi::c_void;
+        fn TISGetInputSourceProperty(
+            source: *mut std::ffi::c_void,
+            key: *const std::ffi::c_void,
+        ) -> *const std::ffi::c_void;
+        static kTISPropertyInputSourceID: *const std::ffi::c_void;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(object: *const std::ffi::c_void);
+    }
+
+    /// 지금 키보드 입력 소스 ID(`TISCopyCurrentKeyboardInputSource`). 못 읽으면 `None`.
+    fn current_input_source_id() -> Option<String> {
+        // SAFETY: HIToolbox 함수. 반환은 Copy 규칙이라 아래에서 놓는다. 메인 스레드다.
+        let source = unsafe { TISCopyCurrentKeyboardInputSource() };
+        if source.is_null() {
+            return None;
+        }
+        // SAFETY: `source` 는 살아 있는 입력 소스다. 속성은 Get 규칙(놓지 않는다)이고 `CFStringRef` 다.
+        let id = unsafe { TISGetInputSourceProperty(source, kTISPropertyInputSourceID) };
+        let out = (!id.is_null()).then(|| {
+            // SAFETY: `CFStringRef` 는 `NSString` 과 무료 다리로 같은 객체다. `source` 가 놓이기 전에 읽는다.
+            ns_string(unsafe { &*id.cast::<AnyObject>() })
+        });
+        // SAFETY: Copy 규칙으로 받은 것을 한 번 놓는다.
+        unsafe { CFRelease(source.cast_const()) };
+        out
+    }
+
+    /// `TalkloftPreviewPanel` 의 `sendEvent:`. 키 누름이면 먼저 편집 칸의 입력 문맥을 현재 문맥으로 만들고
+    /// ([`super::input_context::ensure`], 4회차 고침), 패널 창까지 온 키 이벤트를 적은 뒤 `NSPanel` 의 것을 부른다.
     pub extern "C-unwind" fn panel_send_event(this: &NSWindow, _: Sel, event: &NSEvent) {
+        let ensured = (event.r#type() == NSEventType::KeyDown && is_shown(this))
+            .then(|| super::input_context::ensure(this));
         if let Some(kind) = key_kind(event)
             && is_shown(this)
             && may_log(kind)
@@ -520,9 +722,14 @@ pub(crate) mod diag {
             tracing::info!(
                 event = kind,
                 key_code = ?key_code(event),
+                // 수정 키 묶음(장치 독립 비트만). ⌘ 가 눌린 채 남았는지 가른다(⌘E 뒤 글자가 사라지는 갈래).
+                modifier_flags = %format_args!("{:#x}", event.modifierFlags().0 & 0xffff_0000),
                 is_key = this.isKeyWindow(),
                 app_active = active,
                 first_responder = %first_responder(this),
+                webview_context = ?ensured.map(|o| o.webview_context),
+                was_current = ?ensured.map(|o| o.was_current),
+                activated = ?ensured.map(|o| o.activated),
                 "preview panel key event"
             );
         }

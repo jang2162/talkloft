@@ -48,6 +48,20 @@ test("전체 편집: Enter 는 줄바꿈, ⌘Enter 로 끝낸다", () => {
   assert.deepEqual(panelKey(key({ key: "Escape" }), "edit_all"), { kind: "cancel_edit" });
 });
 
+test("편집 칸의 글자 키는 수정 키가 있어도 패널이 가로채지 않는다(전체 편집에서 글자가 사라진 갈래, 4회차)", () => {
+  for (const mode of ["edit_segment", "edit_all"]) {
+    for (const code of ["KeyG", "KeyH", "KeyK", "KeyE", "KeyR", "KeyI", "KeyD"]) {
+      const letter = code.slice(3).toLowerCase();
+      assert.equal(panelKey(key({ key: letter, code }), mode), null);
+      assert.equal(panelKey(key({ key: letter, code, meta: true }), mode), null);
+      assert.equal(panelKey(key({ key: letter, code, ctrl: true }), mode), null);
+      assert.equal(panelKey(key({ key: letter, code, shift: true }), mode), null);
+    }
+    assert.equal(panelKey(key({ key: "Backspace" }), mode), null);
+    assert.equal(panelKey(key({ key: "Process", code: "KeyG" }), mode), null);
+  }
+});
+
 test("어디에 넣을지 묻는 동안: Esc 로 돌아가고 Enter 는 단추가 받는다", () => {
   assert.deepEqual(panelKey(key({ key: "Escape" }), "ask_target"), { kind: "back" });
   assert.equal(panelKey(key({ key: "Enter" }), "ask_target"), null);

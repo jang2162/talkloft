@@ -8,7 +8,7 @@ import {
   type PreviewView,
 } from "../bindings";
 import { commandErrorText } from "../format";
-import { countKey, markHandled, reportDiag, resetDiag } from "./diag";
+import { countKey, markHandled, reportDiag, resetDiag, watchInput } from "./diag";
 import {
   askTargetText,
   changeMark,
@@ -86,11 +86,14 @@ export function Preview() {
   const open = view !== null;
   useEffect(() => {
     if (!open) return;
-    if (mode === "edit_segment" || mode === "edit_all") editor.current?.focus();
-    else {
-      window.focus();
-      root.current?.focus();
+    if (mode === "edit_segment" || mode === "edit_all") {
+      editor.current?.focus();
+      // 편집 칸에 포커스가 간 뒤 네이티브가 웹뷰의 입력 문맥을 활성화한다(입력기 조합, 실제 앱 확인 4회차).
+      const timer = setTimeout(() => reportDiag("editor_focused", root.current), 0);
+      return () => clearTimeout(timer);
     }
+    window.focus();
+    root.current?.focus();
   }, [open, mode]);
 
   useEffect(() => {
@@ -193,9 +196,11 @@ export function Preview() {
     const handle = (e: KeyboardEvent) => keyHandler.current(e);
     window.addEventListener("keydown", count, true);
     window.addEventListener("keydown", handle);
+    const unwatch = watchInput();
     return () => {
       window.removeEventListener("keydown", count, true);
       window.removeEventListener("keydown", handle);
+      unwatch();
     };
   }, [open]);
 

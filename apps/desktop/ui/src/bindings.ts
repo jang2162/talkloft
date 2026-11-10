@@ -31,7 +31,14 @@ export const commands = {
 	previewSubmit: (enter: boolean, target: "original" | "current" | null) => typedError<PreviewSubmit, CommandError>(__TAURI_INVOKE("preview_submit", { enter, target })),
 	/**  `Esc`. 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52). */
 	previewCancel: () => typedError<null, CommandError>(__TAURI_INVOKE("preview_cancel")),
-	/**  패널 화면의 포커스·키 진단을 앱 로그에 한 줄로 남긴다(`preview page diag`). */
+	/**
+	 *  패널 화면의 포커스·키 진단을 앱 로그에 한 줄로 남긴다(`preview page diag`).
+	 * 
+	 *  편집 칸이 열렸다고(`editor_focused`) 알리면 웹뷰의 입력 문맥을 활성화하고(4회차 고침,
+	 *  `preview_panel::input_context`), 편집 칸에서 온 키면 입력기 상태만 적는다(`preview input context`). 진단을 걷어 낼
+	 *  때 활성화 호출은 남긴다 — 키마다 부르는 쪽(패널 `sendEvent:`)이 본 고침이고 이것은 편집 칸을 열자마자 한 번 더
+	 *  부르는 것이다.
+	 */
 	previewDiag: (diag: PreviewDiag) => __TAURI_INVOKE<void>("preview_diag", { diag }),
 	recentHistory: (limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("recent_history", { limit })),
 	/**  한 앱·프로필의 최근 발화(통계 「앱·프로필별」 표의 한 줄에서 간다). `None` 은 그 열이 비어 있는 발화다. */
@@ -900,9 +907,33 @@ export type PreviewDiag = {
 	handled_keydowns: number,
 	/**  마지막 `keydown` 의 `event.code`(편집 칸 안이면 `None`). */
 	last_code: string | null,
+	/**
+	 *  아래는 4회차(편집 칸 입력기). 모두 이번에 연 뒤의 수이고 글자는 없다.
+	 *  대상이 편집 칸(`textarea`·`input`)인 `keydown` 수.
+	 */
+	editor_keydowns: number,
+	/**  그 가운데 ⌘ 또는 Ctrl 이 눌린 것(눌린 채 남은 수정 키면 글자가 들어가지 않는다). */
+	editor_modifier_keydowns: number,
+	/**  그 가운데 처리가 끝난 뒤 `defaultPrevented` 인 것(우리 처리기가 막았으면 글자가 들어가지 않는다). */
+	editor_prevented_keydowns: number,
+	/**  `isComposing` 인 `keydown` 수. */
+	composing_keydowns: number,
+	/**  `keyCode === 229`(입력기가 받은 키)인 `keydown` 수. */
+	ime_keydowns: number,
+	composition_starts: number,
+	composition_updates: number,
+	composition_ends: number,
+	/**  `beforeinput` 의 `inputType` 별 수: `insertText`, `insertCompositionText`, 그 밖. */
+	insert_text_inputs: number,
+	composition_text_inputs: number,
+	other_inputs: number,
+	/**  `input` 이벤트 수(편집 칸 값이 실제로 바뀐 수). */
+	input_events: number,
 };
 
-export type PreviewDiagMoment = "opened" | "focused" | "key";
+export type PreviewDiagMoment = "opened" | "focused" | "key" | 
+/**  편집 칸(조각 고치기·전체 편집)을 열고 포커스를 준 뒤. 네이티브가 웹뷰 입력 문맥을 활성화하고 상태를 적는다. */
+"editor_focused";
 
 export type PreviewEntry = {
 	/**  zip 안 경로(`logs/app-20261014.log`, `config/config.yaml`, `system.txt`). */

@@ -77,7 +77,7 @@ export function Profiles() {
   return (
     <section>
       <Header title="프로필">
-        앱마다 다르게 받아쓰고 정리해요. 바꾸면 바로 저장돼요. 화면에 없는 필드(입력 방식, 선택 텍스트, Windows 실행 파일)는
+        앱마다 다르게 받아쓰고 정리해요. 바꾸면 바로 저장돼요. 화면에 없는 필드(선택 텍스트, Windows 실행 파일)는
         「가져오기·내보내기」로 고쳐요.
       </Header>
       <div className="profiles">

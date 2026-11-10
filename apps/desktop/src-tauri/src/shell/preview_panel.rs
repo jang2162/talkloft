@@ -552,7 +552,7 @@ pub(crate) mod diag {
             return;
         }
         let app = NSApplication::sharedApplication(mtm);
-        let class: &AnyClass = app.class();
+        let class = original_class(app.class());
         let selector = sel!(sendEvent:);
         // 그 클래스가 직접 가진 구현만 바꾼다. 물려받은 것이면 `NSApplication` 의 것을 바꾸게 되므로 건너뛴다.
         let own = class
@@ -571,6 +571,16 @@ pub(crate) mod diag {
         // SAFETY: 같은 형식의 구현으로 바꾼다. 원래 구현은 위에 담았고 `app_send_event` 가 그것을 부른다.
         unsafe { method.set_implementation(hook) };
         tracing::info!(app_class = %class.name().to_string_lossy(), "preview app key log installed");
+    }
+
+    /// KVO 가 객체를 관찰하면 런타임이 객체의 클래스를 `NSKVONotifying_<원래>` 하위 클래스로 바꾼다(3회차 로그의
+    /// `NSKVONotifying_TaoApp`). 그 하위 클래스는 `sendEvent:` 를 갖지 않으므로 원래 클래스(`TaoApp`)를 고른다.
+    pub(super) fn original_class(class: &AnyClass) -> &AnyClass {
+        let kvo = class.name().to_bytes().starts_with(b"NSKVONotifying_");
+        match class.superclass() {
+            Some(superclass) if kvo => superclass,
+            _ => class,
+        }
     }
 
     extern "C-unwind" fn app_send_event(this: &NSApplication, sel: Sel, event: &NSEvent) {
@@ -629,6 +639,24 @@ mod tests {
         assert!(own(sel!(sendEvent:)));
         assert!(own(sel!(becomeKeyWindow)));
         assert!(own(sel!(resignKeyWindow)));
+    }
+
+    /// 앱 단계 진단은 KVO 하위 클래스(`NSKVONotifying_TaoApp`, 3회차 로그)가 아니라 원래 클래스에 끼운다.
+    #[test]
+    fn app_key_log_targets_the_class_under_a_kvo_subclass() {
+        use objc2::runtime::{AnyClass, ClassBuilder};
+        let base = AnyClass::get(c"NSObject").expect("Foundation is linked");
+        let kvo = ClassBuilder::new(c"NSKVONotifying_TalkloftDiagTest", base)
+            .expect("declared once")
+            .register();
+        let plain = ClassBuilder::new(c"TalkloftDiagTestPlain", base)
+            .expect("declared once")
+            .register();
+        assert_eq!(super::diag::original_class(kvo).name(), c"NSObject");
+        assert_eq!(
+            super::diag::original_class(plain).name(),
+            c"TalkloftDiagTestPlain"
+        );
     }
 
     /// 만든 뒤 붙인 `NonactivatingPanel` 을 실제로 켜는 비공개 메서드가 이 macOS 에 있다. 없어지면

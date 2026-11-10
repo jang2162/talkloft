@@ -1,4 +1,4 @@
-import { type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type CommandError,
   commands,
@@ -8,6 +8,7 @@ import {
   type PreviewView,
 } from "../bindings";
 import { commandErrorText } from "../format";
+import { countKey, markHandled, reportDiag, resetDiag } from "./diag";
 import {
   askTargetText,
   changeMark,
@@ -30,6 +31,9 @@ type Ask = { originalApp: string | null; currentApp: string | null; enter: boole
  * 미리보기 패널(floating-ui.md 「미리보기 패널」). 열림·닫힘은 `preview-panel-state` 이벤트로 오고, 조각은 이벤트에
  * 싣지 않으므로 `preview_view` 명령으로 읽는다. 조작은 명령으로 보내고 돌아온 상태를 그린다 — 조각 나누기·되돌리기는
  * src-tauri(core)가 한다. 패널은 앱을 활성화하지 않는 키 패널이라 키 입력은 받지만 대상 앱은 앞에 그대로 있다.
+ *
+ * 키는 `window` 에서 듣는다. 루트 요소에 달면 포커스가 루트 안에 있을 때만 받는데, 패널을 다시 열면 루트가 새로
+ * 그려지므로 그 전의 포커스는 남지 않고 키는 `body` 로 간다(실제 앱 확인 3회차).
  */
 export function Preview() {
   const [view, setView] = useState<PreviewView | null>(null);
@@ -54,9 +58,9 @@ export function Preview() {
   const load = useCallback(() => {
     void commands.previewView().then((r) => {
       if (r.status === "ok") {
+        resetDiag();
         setView(r.data);
         reset();
-        root.current?.focus();
       } else {
         setView(null);
       }
@@ -77,10 +81,24 @@ export function Preview() {
     return () => void off.then((unlisten) => unlisten());
   }, [load]);
 
+  // 루트는 `view` 가 있을 때만 그려진다. 그래서 포커스는 연 뒤 그려진 다음(이 effect)에 준다 — `load` 안에서
+  // `root.current` 는 아직 `null` 이다.
+  const open = view !== null;
   useEffect(() => {
+    if (!open) return;
     if (mode === "edit_segment" || mode === "edit_all") editor.current?.focus();
-    else root.current?.focus();
-  }, [mode]);
+    else {
+      window.focus();
+      root.current?.focus();
+    }
+  }, [open, mode]);
+
+  useEffect(() => {
+    if (!open) return;
+    reportDiag("opened", root.current);
+    const timer = setTimeout(() => reportDiag("focused", root.current), 0);
+    return () => clearTimeout(timer);
+  }, [open]);
 
   const fail = (e: CommandError) => setError(commandErrorText(e));
 
@@ -148,7 +166,7 @@ export function Preview() {
     }
   };
 
-  const onKeyDown = (e: ReactKeyboardEvent) => {
+  const onKeyDown = (e: KeyboardEvent) => {
     const action = panelKey(
       {
         key: e.key,
@@ -156,19 +174,34 @@ export function Preview() {
         meta: e.metaKey,
         ctrl: e.ctrlKey,
         shift: e.shiftKey,
-        composing: e.nativeEvent.isComposing || e.keyCode === 229,
+        composing: e.isComposing || e.keyCode === 229,
       },
       mode,
     );
     if (!action) return;
     e.preventDefault();
     e.stopPropagation();
+    markHandled();
     act(action);
   };
+  // `window` 리스너는 한 번만 달고, 그때그때의 상태를 보는 최신 처리기를 ref 로 부른다.
+  const keyHandler = useRef(onKeyDown);
+  keyHandler.current = onKeyDown;
+  useEffect(() => {
+    if (!open) return;
+    const count = (e: KeyboardEvent) => countKey(e, root.current);
+    const handle = (e: KeyboardEvent) => keyHandler.current(e);
+    window.addEventListener("keydown", count, true);
+    window.addEventListener("keydown", handle);
+    return () => {
+      window.removeEventListener("keydown", count, true);
+      window.removeEventListener("keydown", handle);
+    };
+  }, [open]);
 
   if (!view) return null;
   return (
-    <div className="preview" ref={root} tabIndex={-1} onKeyDown={onKeyDown}>
+    <div className="preview" ref={root} tabIndex={-1}>
       <header className="preview-head">
         <span
           className="preview-dot"

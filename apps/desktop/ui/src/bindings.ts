@@ -31,6 +31,8 @@ export const commands = {
 	previewSubmit: (enter: boolean, target: "original" | "current" | null) => typedError<PreviewSubmit, CommandError>(__TAURI_INVOKE("preview_submit", { enter, target })),
 	/**  `Esc`. 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52). */
 	previewCancel: () => typedError<null, CommandError>(__TAURI_INVOKE("preview_cancel")),
+	/**  패널 화면의 포커스·키 진단을 앱 로그에 한 줄로 남긴다(`preview page diag`). */
+	previewDiag: (diag: PreviewDiag) => __TAURI_INVOKE<void>("preview_diag", { diag }),
 	recentHistory: (limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("recent_history", { limit })),
 	/**  한 앱·프로필의 최근 발화(통계 「앱·프로필별」 표의 한 줄에서 간다). `None` 은 그 열이 비어 있는 발화다. */
 	filteredHistory: (appId: string | null, profileId: string | null, limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("filtered_history", { appId, profileId, limit })),
@@ -873,6 +875,34 @@ export type PracticeInfo = {
 	/**  `hybrid`, `push_to_talk`, `toggle`, `double_tap`. */
 	record_mode: string,
 };
+
+/**
+ *  패널 화면(JS)이 본 포커스·키 상태(실제 앱 확인 3회차 진단, `ui/src/preview/diag.ts`). 받아쓴 내용·키 글자는 없다 —
+ *  키는 물리 키 이름(`event.code`)만, 그것도 편집 칸 밖에서만 싣는다(규칙 3). 원인이 정해지면 이 명령과 함께 걷어 낸다.
+ */
+export type PreviewDiag = {
+	/**  `opened`(조각을 받아 그린 뒤)·`focused`(루트에 포커스를 준 뒤)·`key`(키를 받은 직후). */
+	moment: PreviewDiagMoment,
+	has_focus: boolean,
+	/**  `document.activeElement` 의 태그 이름(소문자). 없으면 `none`. */
+	active_tag: string,
+	/**  그 요소의 `role` 또는 클래스 첫 낱말(예: `preview`). 없으면 `None`. */
+	active_role: string | null,
+	/**  포커스가 패널 루트 안에 있는가. */
+	active_in_root: boolean,
+	/**  `document.visibilityState`. */
+	visibility: string,
+	/**  이번에 연 뒤 `window` 에 온 `keydown` 수. */
+	window_keydowns: number,
+	/**  그 가운데 대상이 패널 루트 안인 것의 수(루트에 단 리스너라면 받았을 수). */
+	root_keydowns: number,
+	/**  그 가운데 패널 조작으로 처리한 수. */
+	handled_keydowns: number,
+	/**  마지막 `keydown` 의 `event.code`(편집 칸 안이면 `None`). */
+	last_code: string | null,
+};
+
+export type PreviewDiagMoment = "opened" | "focused" | "key";
 
 export type PreviewEntry = {
 	/**  zip 안 경로(`logs/app-20261014.log`, `config/config.yaml`, `system.txt`). */

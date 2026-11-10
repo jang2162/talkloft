@@ -205,6 +205,63 @@ pub fn preview_cancel(shell: State<'_, Shell>) -> Result<()> {
         .map_err(CommandError::of_preview)
 }
 
+/// 패널 화면(JS)이 본 포커스·키 상태(실제 앱 확인 3회차 진단, `ui/src/preview/diag.ts`). 받아쓴 내용·키 글자는 없다 —
+/// 키는 물리 키 이름(`event.code`)만, 그것도 편집 칸 밖에서만 싣는다(규칙 3). 원인이 정해지면 이 명령과 함께 걷어 낸다.
+#[derive(Clone, Debug, serde::Deserialize, Type)]
+pub struct PreviewDiag {
+    /// `opened`(조각을 받아 그린 뒤)·`focused`(루트에 포커스를 준 뒤)·`key`(키를 받은 직후).
+    pub moment: PreviewDiagMoment,
+    pub has_focus: bool,
+    /// `document.activeElement` 의 태그 이름(소문자). 없으면 `none`.
+    pub active_tag: String,
+    /// 그 요소의 `role` 또는 클래스 첫 낱말(예: `preview`). 없으면 `None`.
+    pub active_role: Option<String>,
+    /// 포커스가 패널 루트 안에 있는가.
+    pub active_in_root: bool,
+    /// `document.visibilityState`.
+    pub visibility: String,
+    /// 이번에 연 뒤 `window` 에 온 `keydown` 수.
+    pub window_keydowns: u32,
+    /// 그 가운데 대상이 패널 루트 안인 것의 수(루트에 단 리스너라면 받았을 수).
+    pub root_keydowns: u32,
+    /// 그 가운데 패널 조작으로 처리한 수.
+    pub handled_keydowns: u32,
+    /// 마지막 `keydown` 의 `event.code`(편집 칸 안이면 `None`).
+    pub last_code: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, serde::Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewDiagMoment {
+    Opened,
+    Focused,
+    Key,
+}
+
+/// 진단 줄 하나에 실을 짧은 이름. 화면이 보낸 문자열이 길게 로그에 남지 않게 자른다.
+fn short(text: &str) -> &str {
+    text.get(..text.len().min(32)).unwrap_or("?")
+}
+
+/// 패널 화면의 포커스·키 진단을 앱 로그에 한 줄로 남긴다(`preview page diag`).
+#[tauri::command]
+#[specta::specta]
+pub fn preview_diag(diag: PreviewDiag) {
+    tracing::info!(
+        moment = ?diag.moment,
+        has_focus = diag.has_focus,
+        active_tag = short(&diag.active_tag),
+        active_role = ?diag.active_role.as_deref().map(short),
+        active_in_root = diag.active_in_root,
+        visibility = short(&diag.visibility),
+        window_keydowns = diag.window_keydowns,
+        root_keydowns = diag.root_keydowns,
+        handled_keydowns = diag.handled_keydowns,
+        last_code = ?diag.last_code.as_deref().map(short),
+        "preview page diag"
+    );
+}
+
 // --- 기록 ---------------------------------------------------------------------------------
 
 #[tauri::command]

@@ -35,6 +35,12 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::readiness,
             commands::pill_state,
             commands::pill_transcript,
+            commands::preview_panel_state,
+            commands::preview_view,
+            commands::preview_apply,
+            commands::preview_submit,
+            commands::preview_cancel,
+            commands::preview_editor_focused,
             commands::recent_history,
             commands::filtered_history,
             commands::stats_report,
@@ -94,6 +100,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         .events(collect_events![
             events::PillState,
             events::PillTranscriptChanged,
+            events::PreviewPanelState,
             events::AudioLevels,
             events::DictationFinished,
             events::Navigate,
@@ -148,6 +155,14 @@ pub fn run() {
         // 트레이 「종료」·`restart` 모두 여기를 지난다. 로그 가드를 버려 남은 줄을 쓰고 닫는다 — 프로세스가
         // 끝나며 버려지지 않은 가드는 마지막 줄을 잃는다.
         RunEvent::Exit => {
+            // 열린 미리보기 패널의 발화를 `Esc` 처럼 남긴다(D-52). 기록을 잠깐만 기다린다.
+            if let Ok(services) = app.state::<shell::Shell>().services() {
+                tauri::async_runtime::block_on(
+                    services
+                        .dictation
+                        .close_preview_on_exit(std::time::Duration::from_secs(1)),
+                );
+            }
             if let Some(logging) = shell::lock(&app.state::<shell::Shell>().logging).take() {
                 tracing::info!("app exiting");
                 drop(logging);

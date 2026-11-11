@@ -145,6 +145,7 @@ fn view_shows_the_default_profiles_as_stored() {
     assert!(!messenger.skip_llm_max_words_stored);
     assert_eq!(messenger.skip_llm_max_words, 4);
     assert_eq!(messenger.on_focus_change, "clipboard");
+    assert_eq!(messenger.output_mode, "auto");
     assert_eq!(messenger.restore, "receipt");
     assert_eq!(messenger.paste_keys, None);
 }
@@ -448,6 +449,14 @@ fn each_field_writes_one_key_of_one_profile() {
             None,
         ),
         (
+            ProfileEdit::SetOutputMode {
+                id: id(),
+                value: "preview_on_change".into(),
+            },
+            "output.mode",
+            Some(json!("preview_on_change")),
+        ),
+        (
             ProfileEdit::SetPressEnter { id: id(), on: true },
             "output.press_enter",
             Some(json!(true)),
@@ -528,6 +537,7 @@ fn each_field_writes_one_key_of_one_profile() {
         (v.on_focus_change.as_str(), v.restore.as_str()),
         ("paste", "fixed_delay")
     );
+    assert_eq!(v.output_mode, "preview_on_change");
     assert_eq!(v.icon.as_deref(), Some("💬"));
 }
 
@@ -611,6 +621,13 @@ fn write_path_validation_rejects_bad_values_without_writing() {
                 value: "x".into(),
             },
             "output.on_focus_change",
+        ),
+        (
+            ProfileEdit::SetOutputMode {
+                id: id(),
+                value: "x".into(),
+            },
+            "output.mode",
         ),
         (
             ProfileEdit::SetRestore {

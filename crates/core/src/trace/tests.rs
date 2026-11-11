@@ -438,6 +438,131 @@ async fn cancelled_llm_outputs_nothing_and_records_cancelled() {
     assert_eq!(row.fields.replaced_text.unwrap().expose(), "React");
 }
 
+/// D-60: 준비 운전을 기다리는 동안 정리 요청을 보내지 않고, 기다린 시간은 칸 시간 제한·발화 예산에 들어가지 않는다.
+/// 키를 뗀 뒤 10초를 기다렸어도 예산(3.5초)이 남아 1.5초 걸리는 칸이 정리한다.
+#[tokio::test(start_paused = true)]
+async fn waiting_for_warm_up_is_outside_the_timeout_and_budget() {
+    let session = record_session(vec![Step::ok("리액트 고쳤거든요", 100)], &[(500, 0, 500)]).await;
+    let mut trace = Trace::from_session(session, &replacer(), context());
+    let local = FakeLlm::new("local", vec![Step::ok("React 고쳤습니다.", 1500)]);
+    let chain = LlmChain::new(
+        vec![ChainEntry::new(
+            local.clone() as Arc<dyn LlmProvider>,
+            Some(ms(2000)),
+        )],
+        ms(3500),
+    );
+    let ready = async {
+        tokio::time::sleep(ms(10_000)).await;
+        true
+    };
+    let watch = async {
+        tokio::time::sleep(ms(9_000)).await;
+        local.calls()
+    };
+    let (cleaner, cancel) = (cleaner_skipping(0), CancelToken::new());
+    let ((), calls_while_waiting) = tokio::join!(
+        trace.run_llm_when_ready(&chain, &cleaner, &cancel, ready),
+        watch
+    );
+    assert_eq!(calls_while_waiting, 0, "기다리는 동안 보내지 않는다");
+    assert_eq!(
+        trace.outcome(),
+        Outcome::Insert(&"React 고쳤습니다.".into())
+    );
+    let row = trace.to_new_utterance(other_device(), UtteranceStatus::Inserted);
+    assert_eq!(row.fields.llm_provider.as_deref(), Some("local"));
+    assert_eq!(row.fields.llm_skipped_reason, None);
+}
+
+/// D-60: 기다리는 동안 취소하면 정리하지 않고 돌아온다.
+#[tokio::test(start_paused = true)]
+async fn cancelling_while_waiting_for_warm_up_skips_the_cleanup() {
+    let session = record_session(vec![Step::ok("리액트", 100)], &[(500, 0, 500)]).await;
+    let mut trace = Trace::from_session(session, &replacer(), context());
+    let a = FakeLlm::new("a", vec![Step::ok("x", 10)]);
+    let chain = LlmChain::new(
+        vec![ChainEntry::new(
+            a.clone() as Arc<dyn LlmProvider>,
+            Some(ms(2000)),
+        )],
+        ms(3500),
+    );
+    let cancel = trace.session.cancel.clone();
+    let c = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(ms(100)).await;
+        c.cancel();
+    });
+    tokio::time::timeout(
+        ms(60_000),
+        trace.run_llm_when_ready(
+            &chain,
+            &cleaner_skipping(0),
+            &cancel,
+            std::future::pending::<bool>(),
+        ),
+    )
+    .await
+    .expect("취소하면 기다림을 멈춘다");
+    assert_eq!(a.calls(), 0);
+    assert_eq!(trace.outcome(), Outcome::Cancelled);
+}
+
+/// D-60: 정리를 부르지 않는 짧은 발화는 준비 운전을 기다리지 않는다.
+#[tokio::test(start_paused = true)]
+async fn a_skipped_cleanup_does_not_wait_for_warm_up() {
+    let session = record_session(vec![Step::ok("리액트", 100)], &[(500, 0, 500)]).await;
+    let mut trace = Trace::from_session(session, &replacer(), context());
+    let a = FakeLlm::new("a", vec![Step::ok("x", 10)]);
+    let chain = LlmChain::new(
+        vec![ChainEntry::new(a.clone() as Arc<dyn LlmProvider>, None)],
+        ms(3500),
+    );
+    tokio::time::timeout(
+        ms(1),
+        trace.run_llm_when_ready(
+            &chain,
+            &cleaner(),
+            &CancelToken::new(),
+            std::future::pending::<bool>(),
+        ),
+    )
+    .await
+    .expect("기다리지 않는다");
+    assert_eq!(a.calls(), 0);
+}
+
+/// D-60: `ready` 가 실제로 기다렸다고 할 때(`true`)만 그 시간을 예산 기준에 더한다(같은 값으로 `llm waited for
+/// warm-up` 도 그때만 남긴다 — manual-check 「LLM 준비 운전」이 그 줄을 기다린 증거로 쓴다). `false` 면 그동안 흐른
+/// 3초가 예산(3.5초)에서 빠져 1.5초 걸리는 칸이 끝나지 못한다.
+#[tokio::test(start_paused = true)]
+async fn only_an_actual_wait_moves_the_budget() {
+    async fn cleaned_after(waited: bool) -> Option<String> {
+        let session =
+            record_session(vec![Step::ok("리액트 고쳤거든요", 100)], &[(500, 0, 500)]).await;
+        let mut trace = Trace::from_session(session, &replacer(), context());
+        let local = FakeLlm::new("local", vec![Step::ok("React 고쳤습니다.", 1500)]);
+        let chain = LlmChain::new(
+            vec![ChainEntry::new(local as Arc<dyn LlmProvider>, None)],
+            ms(3500),
+        );
+        let ready = async move {
+            tokio::time::sleep(ms(3000)).await;
+            waited
+        };
+        trace
+            .run_llm_when_ready(&chain, &cleaner_skipping(0), &CancelToken::new(), ready)
+            .await;
+        trace
+            .to_new_utterance(other_device(), UtteranceStatus::Inserted)
+            .fields
+            .llm_provider
+    }
+    assert_eq!(cleaned_after(true).await.as_deref(), Some("local"));
+    assert_eq!(cleaned_after(false).await, None);
+}
+
 #[tokio::test(start_paused = true)]
 async fn stt_failure_is_failed_and_skips_llm() {
     let session = record_session(
@@ -1030,4 +1155,114 @@ async fn uncut_recording_has_no_audio_error() {
     let trace = Trace::from_session(session, &replacer(), context());
     let row = trace.to_new_utterance(other_device(), UtteranceStatus::Inserted);
     assert_eq!(stt_params(&row)["audio_error"], Value::Null);
+}
+
+// --- 입력 방식과 미리보기 기록 (floating-ui.md 「입력 방식」, D-51·D-52) ---
+
+use crate::preview::output_mode;
+use talkloft_config::profiles::OutputMode as Mode;
+
+async fn cleaned_with(stt: &str, steps: Vec<Vec<Step>>) -> Trace {
+    let session = record_session(vec![Step::ok(stt, 100)], &[(500, 0, 500)]).await;
+    let mut trace = Trace::from_session(session, &replacer(), context());
+    let providers: Vec<Arc<FakeLlm>> = steps
+        .into_iter()
+        .enumerate()
+        .map(|(i, steps)| FakeLlm::new(&format!("p{i}"), steps))
+        .collect();
+    let refs: Vec<&Arc<FakeLlm>> = providers.iter().collect();
+    trace
+        .run_llm(&llm_chain(&refs), &cleaner_skipping(0), &CancelToken::new())
+        .await;
+    trace
+}
+
+#[tokio::test(start_paused = true)]
+async fn auto_and_preview_profiles_follow_the_setting_and_tab() {
+    let trace = cleaned_with("리액트 고쳤어", vec![vec![Step::ok("React 고쳤어.", 100)]]).await;
+    assert_eq!(output_mode(Mode::Auto, false, &trace), OutputMode::Auto);
+    assert_eq!(output_mode(Mode::Auto, true, &trace), OutputMode::Preview);
+    assert_eq!(
+        output_mode(Mode::Preview, false, &trace),
+        OutputMode::Preview
+    );
+    // 말투도 그대로고 폴백도 없으면 바로 입력한다.
+    assert_eq!(
+        output_mode(Mode::PreviewOnChange, false, &trace),
+        OutputMode::Auto
+    );
+    assert_eq!(
+        output_mode(Mode::PreviewOnChange, true, &trace),
+        OutputMode::Preview
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn preview_on_change_previews_a_tone_shift() {
+    let trace = cleaned_with(
+        "리액트 고쳤거든요",
+        vec![vec![Step::ok("React 고쳤습니다.", 100)]],
+    )
+    .await;
+    assert_eq!(
+        output_mode(Mode::PreviewOnChange, false, &trace),
+        OutputMode::Preview
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn preview_on_change_previews_a_fallback() {
+    // 체인이 모두 실패해 원문으로 끝났다.
+    let failed = cleaned_with(
+        "리액트 고쳤어",
+        vec![vec![Step::err(ProviderError::auth("http 401"), 50)]],
+    )
+    .await;
+    assert_eq!(
+        output_mode(Mode::PreviewOnChange, false, &failed),
+        OutputMode::Preview
+    );
+    // 앞 칸이 실패하고 뒤 칸이 받았다(출력 검사에 걸린 것도 실패 시도다).
+    let second = cleaned_with(
+        "리액트 고쳤어",
+        vec![
+            vec![Step::err(ProviderError::unavailable("down"), 50)],
+            vec![Step::ok("React 고쳤어.", 100)],
+        ],
+    )
+    .await;
+    assert_eq!(
+        output_mode(Mode::PreviewOnChange, false, &second),
+        OutputMode::Preview
+    );
+    // 체인이 빈 것은 LLM 을 쓰지 않는 설정이라 폴백이 아니다.
+    let empty = cleaned_with("리액트 고쳤어", vec![]).await;
+    assert_eq!(
+        output_mode(Mode::PreviewOnChange, false, &empty),
+        OutputMode::Auto
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn preview_cancel_keeps_the_shown_result_and_the_preview_columns() {
+    let mut trace = cleaned_with("리액트 고쳤어", vec![vec![Step::ok("React 고쳤어.", 100)]]).await;
+    trace.output_mode = Some(OutputMode::Preview);
+    trace.preview = Some(PreviewRecord {
+        preview_ms: 4200,
+        edit_count: 1,
+        cancelled: true,
+    });
+    trace.session.cancel.cancel();
+    let row = trace.to_new_utterance(other_device(), UtteranceStatus::Cancelled);
+    let f = &row.fields;
+    assert_eq!(f.output_mode, Some(OutputMode::Preview));
+    assert_eq!(f.preview_ms, Some(4200));
+    assert_eq!(f.preview_edit_count, Some(1));
+    assert_eq!(f.final_text.as_ref().unwrap().expose(), "React 고쳤어.");
+
+    // 패널을 열기 전에 취소된 발화는 지금처럼 결과를 남기지 않는다.
+    trace.preview = None;
+    let row = trace.to_new_utterance(other_device(), UtteranceStatus::Cancelled);
+    assert_eq!(row.fields.final_text, None);
+    assert_eq!(row.fields.preview_ms, None);
 }

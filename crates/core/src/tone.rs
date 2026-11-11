@@ -58,6 +58,17 @@ pub fn analyze(text: &str) -> Vec<SentenceTone> {
 pub fn split_sentences(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0;
+    for end in sentence_cuts(text) {
+        push_sentence(&mut out, &text[start..end]);
+        start = end;
+    }
+    push_sentence(&mut out, &text[start..]);
+    out
+}
+
+/// [`split_sentences`] 가 끊는 바이트 위치(조각의 끝). 미리보기 조각 나누기([`crate::preview`])가 같은 경계를 쓴다.
+pub(crate) fn sentence_cuts(text: &str) -> Vec<usize> {
+    let mut out = Vec::new();
     let mut chars = text.char_indices().peekable();
     while let Some((i, c)) = chars.next() {
         let cut = if c == '\n' {
@@ -78,11 +89,9 @@ pub fn split_sentences(text: &str) -> Vec<&str> {
             None
         };
         if let Some(end) = cut {
-            push_sentence(&mut out, &text[start..end]);
-            start = end;
+            out.push(end);
         }
     }
-    push_sentence(&mut out, &text[start..]);
     out
 }
 

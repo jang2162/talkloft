@@ -72,7 +72,7 @@ erDiagram
 | `language` | TEXT | 요청한 STT 언어(`stt.language`, 예: `ko`). 엔진에는 모델이 알린 표기(`ko-KR` 등)로 옮겨 넘기지만 여기에는 요청 값을 남긴다([제공자](providers.md) 「STT 제공자」). 자동 감지면 모델이 감지한 언어 |
 | `raw_text` | TEXT | 조각별 STT 결과를 이어 붙인 원문 |
 | `replaced_text` | TEXT | 사전 치환 후 텍스트 |
-| `final_text` | TEXT | 실제로 입력한 텍스트. 취소·실패면 NULL |
+| `final_text` | TEXT | 실제로 입력한 텍스트. 취소·실패면 NULL. 미리보기 방식이면 패널에 띄운 정리 결과이고(고친 것은 `correction`의 `preview_edit`), 미리보기에서 `Esc`로 취소한 발화도 그 결과를 남긴다([D-52](../../adr/d-52-preview-cancel-keeps-result.md)) |
 | `status` | TEXT | `inserted`, `insert_unconfirmed`(붙여넣기 영수증 없음), `clipboard_only`(포커스 변경 등으로 클립보드에만 남김), `empty`(전사 결과가 비어 입력하지 않음, `final_text` NULL, D-30), `cancelled`, `failed`. `restore: fixed_delay`는 영수증을 보지 않으므로 붙여넣기 키를 보냈으면 `inserted`다. 붙여넣기와 클립보드 쓰기가 모두 실패하면 `failed`이고(`final_text` NULL) 텍스트는 `raw_text`·`replaced_text`에 남는다 |
 | `stt_provider`, `stt_model` | TEXT | 처리한 제공자와 모델. STT 체인(D-55)에서 조각마다 제공자가 다르면 마지막으로 성공한 조각의 것이다(조각별은 트레이스 `chunks_json`) |
 | `llm_provider`, `llm_model` | TEXT | `raw`로 끝났거나 LLM을 건너뛰면 NULL |
@@ -84,7 +84,7 @@ erDiagram
 | `preview_ms` | INTEGER | 미리보기를 연 뒤 입력·취소까지 걸린 시간 (D-19, D-18) |
 | `preview_edit_count` | INTEGER | 미리보기에서 바꾼 조각 수 (D-19) |
 | `audio_ms` | INTEGER | 녹음 길이 |
-| `latency_ms` | INTEGER | 키를 뗀 뒤 입력까지. 미리보기 방식이면 미리보기가 뜰 때까지 (D-19). 앞 붙여넣기가 끝나기를 기다린 시간(최대 10초)도 들어간다. 입력하지 못했거나 취소된 발화는 비운다. |
+| `latency_ms` | INTEGER | 키를 뗀 뒤 입력까지. 미리보기 방식이면 미리보기가 뜰 때까지 (D-19). 앞 붙여넣기가 끝나기를 기다린 시간(최대 10초)도 들어간다. 열린 미리보기 패널이 닫히기를 기다린 시간(다른 발화의 편집 시간)은 넣지 않는다. 입력하지 못했거나 취소된 발화는 비운다. 미리보기면 패널이 떴을 때 남긴다(D-51). |
 | `stt_tail_ms`, `llm_ms` | INTEGER | 키를 뗀 뒤 마지막 조각 전사 시간, LLM 시간 |
 | `chunk_count` | INTEGER | VAD 조각 수 |
 | `llm_input_tokens`, `llm_output_tokens` | INTEGER | API 사용량 확인용 |

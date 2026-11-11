@@ -176,6 +176,10 @@ export function commandErrorText(error: CommandError): string {
       return `진단 정보에 넣을 것을 모으지 못했어요: ${error.detail}`;
     case "file_write":
       return `파일을 쓰지 못했어요: ${error.detail}`;
+    case "preview_closed":
+      return "미리보기가 이미 닫혔어요";
+    case "preview_segment":
+      return "그 문장이 없어요";
     case "internal":
       return "앱 안에서 오류가 났어요. 문제 해결의 진단 정보로 알려 주세요";
   }
@@ -210,6 +214,8 @@ export function noticeText(notice: Notice): string {
       return "아직 기록이 없어요";
     case "no_retry_audio":
       return "다시 처리할 녹음이 없어요";
+    case "preview_open":
+      return "미리보기를 먼저 끝내 주세요";
     case "unsupported":
       return `${notice.action} 은 아직 지원하지 않아요`;
   }
@@ -232,6 +238,7 @@ export function noticeTone(notice: Notice): Tone {
     case "nothing_heard":
     case "no_history":
     case "no_retry_audio":
+    case "preview_open":
     case "unsupported":
       return "info";
   }
@@ -260,8 +267,13 @@ export function todoText(item: TodoItem): string {
     case "hotkeys_not_started":
       return hotkeyStartFailures[item.reason];
     case "hotkey_failed":
-      return `단축키 ${item.keys} (${item.action})를 등록하지 못했어요. ${hotkeyFailureReasons[item.reason]}`;
+      return `단축키 ${item.keys} (${hotkeyActionText(item.action)})를 등록하지 못했어요. ${hotkeyFailureReasons[item.reason]}`;
   }
+}
+
+/** 등록 실패에 보일 단축키 이름. 미리보기 `Tab` 은 설정 칸이 없는 고정 키라(D-51) 동작 이름 대신 이것으로 보인다. */
+function hotkeyActionText(action: string): string {
+  return action === "preview" ? "미리보기 Tab" : action;
 }
 
 /** 기록 한 줄의 상태 표시. `hint` 는 사용자가 할 수 있는 일이 있을 때만 있다. */

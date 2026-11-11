@@ -47,7 +47,7 @@ const CARET_GAP: f64 = 8.0;
 /// 캐럿 읽기 전체 상한. 그 안에 못 읽으면 대체 위치로 띄운다. 알약이 뜨는 것이 이만큼까지 늦을 수 있다 — 길게
 /// 잡으면 녹음이 시작된 줄 모르고, 짧게 잡으면 느린 앱에서 늘 대체 위치가 된다. macOS 는 요청마다 0.1초 상한이 따로
 /// 있다(`talkloft_platform::caret` macOS 구현).
-const CARET_BUDGET: Duration = Duration::from_millis(150);
+pub(super) const CARET_BUDGET: Duration = Duration::from_millis(150);
 /// 캐럿 좌표의 단위. macOS 접근성 좌표는 전역 포인트, Windows 는 물리 픽셀이다(`talkloft_platform::ScreenRect`).
 const CARET_IN_POINTS: bool = cfg!(target_os = "macos");
 /// 알림을 보인 뒤 닫기까지.
@@ -244,7 +244,7 @@ impl Pill {
         let caret = caret_within(Arc::clone(&self.caret), CARET_BUDGET).await;
         // 모니터 조회는 메인 스레드를 기다리므로 마무리 밖에서 한다.
         let position = caret
-            .and_then(|caret| near_caret(&self.app, &caret))
+            .and_then(|caret| near_caret(&self.app, &caret, WIDTH, HEIGHT))
             .or_else(|| fallback(&self.app));
         let this = Arc::clone(&self);
         let target = window.clone();
@@ -273,19 +273,28 @@ impl Pill {
 }
 
 /// `budget` 안에 읽은 캐럿. 넘으면 기다리지 않고 `None` — 읽는 스레드는 OS 요청 상한까지 혼자 돌다 끝난다.
-async fn caret_within(probe: Arc<dyn CaretProbe + Send + Sync>, budget: Duration) -> Option<Caret> {
+pub(super) async fn caret_within(
+    probe: Arc<dyn CaretProbe + Send + Sync>,
+    budget: Duration,
+) -> Option<Caret> {
     let read = tokio::task::spawn_blocking(move || probe.caret());
     tokio::time::timeout(budget, read).await.ok()?.ok()?
 }
 
-fn near_caret(app: &AppHandle, caret: &Caret) -> Option<Position> {
+/// 캐럿 아래(넘치면 위)에 `width`×`height`(논리 픽셀) 창을 놓을 자리. 미리보기 패널도 쓴다.
+pub(super) fn near_caret(
+    app: &AppHandle,
+    caret: &Caret,
+    width: f64,
+    height: f64,
+) -> Option<Position> {
     let screens: Vec<Screen> = app
         .available_monitors()
         .ok()?
         .iter()
         .map(|m| monitor_screen(m, CARET_IN_POINTS))
         .collect();
-    let (x, y) = place_near_caret(caret, &screens, WIDTH, HEIGHT, CARET_GAP)?;
+    let (x, y) = place_near_caret(caret, &screens, width, height, CARET_GAP)?;
     Some(if CARET_IN_POINTS {
         LogicalPosition::new(x, y).into()
     } else {
@@ -333,13 +342,16 @@ fn to_screen(bounds: Rect, work_area: Rect, scale: f64, in_points: bool) -> Scre
     }
 }
 
-fn fallback(app: &AppHandle) -> Option<Position> {
-    let monitor = app
-        .cursor_position()
+/// 마우스 커서가 있는 화면(없으면 주 화면).
+pub(super) fn active_monitor(app: &AppHandle) -> Option<Monitor> {
+    app.cursor_position()
         .ok()
         .and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten())
-        .or_else(|| app.primary_monitor().ok().flatten());
-    let monitor = monitor?;
+        .or_else(|| app.primary_monitor().ok().flatten())
+}
+
+fn fallback(app: &AppHandle) -> Option<Position> {
+    let monitor = active_monitor(app)?;
     let area = monitor.work_area();
     let (x, y) = bottom_center(
         Rect {
@@ -360,7 +372,7 @@ fn fallback(app: &AppHandle) -> Option<Position> {
 /// 먼저 돌아 알약이 지난 자리에서 앞으로 나온 뒤 옮겨진다. 그래서 같은 좌표 변환(창의 지금 배율로 논리 좌표, 주
 /// 화면 높이로 뒤집기 — tao `set_outer_position`·`util::window_position`)을 여기서 하고 바로 옮긴다.
 #[cfg(target_os = "macos")]
-fn move_now(window: &WebviewWindow, position: Position) {
+pub(super) fn move_now(window: &WebviewWindow, position: Position) {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSScreen, NSWindow};
     let (Some(mtm), Ok(scale), Ok(ptr)) = (
@@ -386,7 +398,7 @@ fn move_now(window: &WebviewWindow, position: Position) {
 
 /// Windows 의 `SetWindowPos` 는 같은 스레드에서 동기라 Tauri `set_position` 으로 충분하다.
 #[cfg(not(target_os = "macos"))]
-fn move_now(window: &WebviewWindow, position: Position) {
+pub(super) fn move_now(window: &WebviewWindow, position: Position) {
     if let Err(error) = window.set_position(position) {
         tracing::warn!(%error, "pill not positioned");
     }
@@ -415,7 +427,7 @@ fn show_without_focus(window: &WebviewWindow) {
 ///
 /// ⚠ `FullScreenPrimary`·`FullScreenAuxiliary`·`FullScreenNone` 은 하나만 줄 수 있어(AppKit 문서) 나머지 둘은 뺀다.
 #[cfg(target_os = "macos")]
-fn pill_collection_behavior(
+pub(super) fn pill_collection_behavior(
     current: objc2_app_kit::NSWindowCollectionBehavior,
 ) -> objc2_app_kit::NSWindowCollectionBehavior {
     use objc2_app_kit::NSWindowCollectionBehavior as B;
@@ -433,7 +445,7 @@ fn pill_collection_behavior(
 /// ⚠ 대가: 메뉴 막대·Dock·시스템 대화 상자·알림 배너보다 위에 그려져 그 위를 가린다. 알약은 커서 이벤트를 무시해 아래
 /// 창의 클릭을 막지는 않고, 녹음·알림 동안만 보인다.
 #[cfg(target_os = "macos")]
-fn pill_window_level() -> objc2_app_kit::NSWindowLevel {
+pub(super) fn pill_window_level() -> objc2_app_kit::NSWindowLevel {
     objc2_app_kit::NSScreenSaverWindowLevel
 }
 

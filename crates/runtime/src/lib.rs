@@ -28,7 +28,7 @@ mod tests;
 
 pub use assembly::{
     Assembly, AssemblyError, DEFAULT_REMOTE_STT_TIMEOUT, DEFAULT_STT_TIMEOUT, KeyProblem, SttRoute,
-    WARM_UP_LIMIT,
+    WarmUpRunning,
 };
 pub use paths::{Paths, PathsError};
 pub use runtime::{

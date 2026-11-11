@@ -24,6 +24,9 @@ pub enum PillState {
         /// 지금 정리를 맡은 LLM 제공자(설정의 제공자 이름). 키를 뗀 뒤 STT 꼬리를 처리하는 동안과 LLM 을 부르지 않는
         /// 발화(짧은 발화, 정리 끔)는 `None` 이다. 체인이 다음 제공자로 넘어가면 그 이름으로 다시 온다.
         llm_provider: Option<String>,
+        /// `llm_provider` 의 준비 운전(모델 올리기)이 끝나기를 기다리는 중이다(D-60). 알약은 「정리 중」 대신 「모델을
+        /// 올리는 중」을 보인다.
+        loading_model: bool,
     },
     Notice {
         notice: Notice,
@@ -60,6 +63,14 @@ pub enum ProfilePick {
     Default,
 }
 
+/// 미리보기 패널(floating-ui.md 「미리보기 패널」). 조각 텍스트는 싣지 않는다 — 패널이 `preview_view` 명령으로 읽는다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, Event)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PreviewPanelState {
+    Hidden,
+    Open { utterance_id: String },
+}
+
 /// 마이크 음량(16 대역, 0~1). 녹음 중과 첫 실행 안내의 음량 확인에 쓴다.
 #[derive(Clone, Debug, PartialEq, Serialize, Type, Event)]
 pub struct AudioLevels(pub Vec<f32>);
@@ -83,6 +94,8 @@ pub enum Notice {
     NoHistory,
     /// `retry_last` 로 다시 처리할 오디오가 없다(앱을 다시 켰거나 녹음 중에 취소했다). 녹음 중에 누르면 알리지 않는다.
     NoRetryAudio,
+    /// 미리보기 패널이 열려 있어 녹음·`retry_last`·`paste_last` 를 하지 않았다(floating-ui.md 「포커스 처리」).
+    PreviewOpen,
     /// 1단계에 없는 단축키 동작(`edit_selection`).
     Unsupported { action: String },
 }

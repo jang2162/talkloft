@@ -33,10 +33,6 @@ pub const DEFAULT_STT_TIMEOUT: Duration = Duration::from_secs(60);
 /// 트레이스로 다시 잰다.
 pub const DEFAULT_REMOTE_STT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// LLM 준비 운전 한 번의 시간 제한(D-54). 정리 요청의 제공자별 시간 제한·발화 예산과 따로다. 모델을 내려 둔
-/// LM Studio 가 첫 요청에서 모델을 올리는 데 8.4초 걸렸다(2026-11-02 실제 앱 확인). 넘기면 요청을 끊는다.
-pub const WARM_UP_LIMIT: Duration = Duration::from_secs(30);
-
 #[derive(Debug, thiserror::Error)]
 pub enum AssemblyError {
     #[error("`{0}` 는 `llm.providers` 에 없는 제공자다")]
@@ -118,8 +114,9 @@ pub struct Assembly {
     remote_stt: BTreeMap<String, Arc<dyn SttProvider>>,
     stt_routes: SttRouteNames,
     key_problems: Vec<KeyProblem>,
-    /// 준비 운전이 진행 중인 제공자 ID. 같은 제공자에 겹쳐 보내지 않는다(D-54).
-    warming: Arc<Mutex<BTreeSet<String>>>,
+    /// 준비 운전이 진행 중인 제공자 ID 와 그 준비 운전. 같은 제공자에 겹쳐 보내지 않고(D-54), 정리 요청이 끝나기를
+    /// 기다린다(D-60).
+    warming: Arc<Mutex<BTreeMap<String, WarmUpRunning>>>,
 }
 
 // 제공자 이름만 찍는다. 설정과 키는 찍지 않는다.
@@ -241,20 +238,13 @@ impl Assembly {
     }
 
     /// 녹음을 시작할 때 부른다: [`Assembly::warm_up_target`] 이 있으면 그 제공자에 준비 운전을 따로 띄우고(결과를
-    /// 기다리지 않는다) 그 작업을 돌려준다. 같은 제공자의 준비 운전이 진행 중이면 띄우지 않는다. 녹음 취소와
-    /// 상관없이 [`WARM_UP_LIMIT`] 까지 둔다 — 올라간 모델은 다음 발화에도 쓰인다.
+    /// 기다리지 않는다) 그 작업을 돌려준다. 같은 제공자의 준비 운전이 진행 중이면 띄우지 않는다. 시간 제한이 없고(D-60)
+    /// 녹음 취소와 상관없이 끝까지 둔다 — 올라간 모델은 다음 발화에도 쓰인다. 끊는 길은 그 준비 운전을 기다리던 발화를
+    /// 취소하는 것뿐이다([`WarmUpRunning::abort`]).
     ///
     /// 받아쓰기 기록·트레이스에 남지 않는다. 로그는 `debug` 한 줄(제공자 ID 와 결과·오류 분류)뿐이다. tokio
     /// 런타임 밖에서 부르면 띄우지 않는다.
     pub fn warm_llm(&self, profile: Option<&Profile>) -> Option<tokio::task::JoinHandle<()>> {
-        self.warm_llm_within(profile, WARM_UP_LIMIT)
-    }
-
-    pub(crate) fn warm_llm_within(
-        &self,
-        profile: Option<&Profile>,
-        limit: Duration,
-    ) -> Option<tokio::task::JoinHandle<()>> {
         let id = self.warm_up_target(profile)?;
         let provider = Arc::clone(self.llm.get(id)?);
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
@@ -267,17 +257,30 @@ impl Assembly {
         };
         Some(runtime.spawn(async move {
             let started = Instant::now();
-            let result = tokio::time::timeout(limit, provider.warm_up(CancelToken::new())).await;
+            let abort = claim.running.abort.clone();
+            let result = tokio::select! {
+                result = provider.warm_up(abort.clone()) => Some(result),
+                () = abort.cancelled() => None,
+            };
             let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             let id = claim.id.as_str();
             match result {
-                Ok(Ok(())) => tracing::debug!(provider = id, elapsed_ms, "llm warm-up finished"),
-                Ok(Err(error)) => {
+                Some(Ok(())) => tracing::debug!(provider = id, elapsed_ms, "llm warm-up finished"),
+                Some(Err(error)) => {
                     tracing::debug!(provider = id, error = %error.kind(), elapsed_ms, "llm warm-up failed")
                 }
-                Err(_) => tracing::debug!(provider = id, elapsed_ms, "llm warm-up timed out"),
+                None => tracing::debug!(provider = id, elapsed_ms, "llm warm-up aborted"),
             }
         }))
+    }
+
+    /// `provider` 의 준비 운전이 지금 돌고 있으면 그것(D-60). 정리 요청은 이것이 끝나기를 기다린 뒤 보낸다.
+    pub fn warm_up_running(&self, provider: &str) -> Option<WarmUpRunning> {
+        self.warming
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(provider)
+            .cloned()
     }
 
     /// 이 발화의 STT 경로 이름(D-55, providers.md 「STT 방식과 체인」). 방식은 프로필 `stt.mode`, 없으면 `stt.mode`이고
@@ -392,21 +395,56 @@ impl Assembly {
     }
 }
 
-/// 진행 중인 준비 운전 표시. 작업이 끝나면(성공·실패·시간 초과·버려짐 모두) 놓는다.
+/// 돌고 있는 준비 운전 하나(D-60). 복제본은 같은 준비 운전을 본다.
+#[derive(Clone, Debug, Default)]
+pub struct WarmUpRunning {
+    /// 준비 운전이 끝나면(성공·실패·끊김·버려짐 모두) 켜진다. 취소 신호를 「끝남」 표시로 빌려 쓴다.
+    done: CancelToken,
+    /// 켜면 준비 운전 요청을 끊는다.
+    abort: CancelToken,
+}
+
+impl WarmUpRunning {
+    /// 시험·가짜 제공자용: `done` 을 켜면 끝나고, `abort` 가 켜지면 끊으라는 뜻이다.
+    pub fn new(done: CancelToken, abort: CancelToken) -> Self {
+        Self { done, abort }
+    }
+
+    /// 준비 운전이 끝나면 끝난다. 이미 끝났으면 바로 끝난다.
+    pub async fn finished(&self) {
+        self.done.cancelled().await;
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.done.is_cancelled()
+    }
+
+    /// 준비 운전 요청을 끊는다. 그 준비 운전을 기다리던 발화를 사용자가 취소했을 때 부른다 — 끝없이 걸린 서버를
+    /// 놓아 다음 발화가 다시 기다리지 않게(D-60).
+    pub fn abort(&self) {
+        self.abort.cancel();
+    }
+}
+
+/// 진행 중인 준비 운전 표시. 작업이 끝나면(성공·실패·끊김·버려짐 모두) 놓고 기다리던 쪽에 알린다.
 struct WarmClaim {
-    warming: Arc<Mutex<BTreeSet<String>>>,
+    warming: Arc<Mutex<BTreeMap<String, WarmUpRunning>>>,
     id: String,
+    running: WarmUpRunning,
 }
 
 impl WarmClaim {
-    fn take(warming: &Arc<Mutex<BTreeSet<String>>>, id: &str) -> Option<Self> {
-        let fresh = warming
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id.to_owned());
-        fresh.then(|| Self {
+    fn take(warming: &Arc<Mutex<BTreeMap<String, WarmUpRunning>>>, id: &str) -> Option<Self> {
+        let mut map = warming.lock().unwrap_or_else(PoisonError::into_inner);
+        if map.contains_key(id) {
+            return None;
+        }
+        let running = WarmUpRunning::default();
+        map.insert(id.to_owned(), running.clone());
+        Some(Self {
             warming: Arc::clone(warming),
             id: id.to_owned(),
+            running,
         })
     }
 }
@@ -417,6 +455,7 @@ impl Drop for WarmClaim {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.id);
+        self.running.done.cancel();
     }
 }
 

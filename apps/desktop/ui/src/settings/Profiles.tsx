@@ -77,7 +77,7 @@ export function Profiles() {
   return (
     <section>
       <Header title="프로필">
-        앱마다 다르게 받아쓰고 정리해요. 바꾸면 바로 저장돼요. 화면에 없는 필드(입력 방식, 선택 텍스트, Windows 실행 파일)는
+        앱마다 다르게 받아쓰고 정리해요. 바꾸면 바로 저장돼요. 화면에 없는 필드(선택 텍스트, Windows 실행 파일)는
         「가져오기·내보내기」로 고쳐요.
       </Header>
       <div className="profiles">
@@ -377,6 +377,18 @@ function ProfileEditor({
 
       <h3>출력</h3>
       <div className="form">
+        <Row label="입력 방식">
+          <select
+            aria-label="입력 방식"
+            value={profile.output_mode}
+            onChange={(e) => run("output_mode", { kind: "set_output_mode", id, value: e.target.value })}
+          >
+            <option value="auto">바로 입력</option>
+            <option value="preview">항상 미리보기</option>
+            <option value="preview_on_change">바뀌었을 때만 미리보기</option>
+          </select>
+          <SaveNote result={resultOf("output_mode")} />
+        </Row>
         <Row label="붙여넣은 뒤 Enter">
           <label className="check">
             <input

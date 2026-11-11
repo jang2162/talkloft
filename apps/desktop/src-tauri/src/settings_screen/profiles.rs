@@ -3,8 +3,8 @@
 //!
 //! 칸마다 쓰기 경로(`Edit::Screen`)로 `profiles` 몫을 저장한다. STT 모델 고르기만 `config` 몫의 제공자를 함께 만들 수
 //! 있고, 그것은 한 바꿀 것(`Change::SetProfileSttModel`)이라 한 트랜잭션이다. 「기본 따름」은 키를 지우고 「자동 감지」는
-//! `null` 을 쓴다(config.md 「기본 설정」). 화면에 없는 필드(`output.mode`, `context`, `llm.command_chain`,
-//! `match.windows_exe`)는 건드리지 않는다.
+//! `null` 을 쓴다(config.md 「기본 설정」). 화면에 없는 필드(`context`, `llm.command_chain`, `match.windows_exe`)는
+//! 건드리지 않는다.
 //!
 //! 추가 지시문과 창 제목 정규식은 사용자 앞에 보이는 화면이라 값을 싣지만 로그(`Debug`)에는 싣지 않는다(규칙 3).
 
@@ -127,6 +127,8 @@ pub struct ProfileView {
     pub instructions: Option<String>,
     pub skip_llm_max_words: u32,
     pub skip_llm_max_words_stored: bool,
+    /// 입력 방식 `output.mode`: `auto`·`preview`·`preview_on_change`(floating-ui.md 「입력 방식」, D-51).
+    pub output_mode: String,
     pub press_enter: bool,
     /// `clipboard`·`paste`.
     pub on_focus_change: String,
@@ -249,6 +251,7 @@ pub fn profiles_view(loaded: &LoadedSettings) -> ProfilesView {
                 skip_llm_max_words: p.skip_llm_max_words,
                 skip_llm_max_words_stored: body(loaded, &p.id)
                     .is_some_and(|body| body.contains_key("skip_llm_max_words")),
+                output_mode: enum_text(&p.output.mode),
                 press_enter: p.output.press_enter,
                 on_focus_change: enum_text(&p.output.on_focus_change),
                 paste_keys: p.output.paste_keys.clone(),
@@ -475,6 +478,11 @@ pub enum ProfileEdit {
         id: String,
         words: Option<u32>,
     },
+    /// `auto`·`preview`·`preview_on_change`.
+    SetOutputMode {
+        id: String,
+        value: String,
+    },
     SetPressEnter {
         id: String,
         on: bool,
@@ -530,6 +538,7 @@ impl ProfileEdit {
             Self::SetStyle { id, .. } => ("set_style", Some(id)),
             Self::SetInstructions { id, .. } => ("set_instructions", Some(id)),
             Self::SetSkipLlmMaxWords { id, .. } => ("set_skip_llm_max_words", Some(id)),
+            Self::SetOutputMode { id, .. } => ("set_output_mode", Some(id)),
             Self::SetPressEnter { id, .. } => ("set_press_enter", Some(id)),
             Self::SetOnFocusChange { id, .. } => ("set_on_focus_change", Some(id)),
             Self::SetPasteKeys { id, .. } => ("set_paste_keys", Some(id)),
@@ -770,6 +779,14 @@ pub fn profile_change(
             None => remove(id, "skip_llm_max_words"),
             Some(words) => set_key(id, "skip_llm_max_words", json!(words)),
         },
+        ProfileEdit::SetOutputMode { id, value } => {
+            if serde_json::from_value::<talkloft_config::profiles::OutputMode>(json!(value))
+                .is_err()
+            {
+                return refuse("output.mode", format!("모르는 값 `{value}`"));
+            }
+            set_key(id, "output.mode", json!(value))
+        }
         ProfileEdit::SetPressEnter { id, on } => set_key(id, "output.press_enter", json!(on)),
         ProfileEdit::SetOnFocusChange { id, value } => {
             if serde_json::from_value::<talkloft_config::profiles::FocusChange>(json!(value))

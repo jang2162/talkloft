@@ -56,6 +56,19 @@ pub enum HotkeyAction {
     EditSelection,
     /// 그 프로필을 강제로 써서 녹음한다. 값은 프로필 `id`.
     Profile(String),
+    /// 이번 발화만 미리보기로 바꾼다(floating-ui.md 「입력 방식」의 녹음 중 `Tab`). 설정 칸이 없고 앱이 고정 키
+    /// [`PREVIEW_KEYS`] 로 등록한다(D-51).
+    Preview,
+}
+
+/// [`HotkeyAction::Preview`] 의 고정 키.
+pub const PREVIEW_KEYS: &str = "tab";
+
+impl HotkeyAction {
+    /// 녹음·처리 중에만 등록하는 동작(`cancel`, 미리보기 `Tab`). 늘 등록하면 모든 앱에서 그 키가 막힌다.
+    pub fn only_while_busy(&self) -> bool {
+        matches!(self, Self::Cancel | Self::Preview)
+    }
 }
 
 /// 단축키가 적힌 자리. 설정 창·알림에서 「config.yaml의 hotkeys.record」처럼 보일 때 쓴다.

@@ -1,6 +1,6 @@
 # D-54 녹음을 시작할 때 자체 서버 LLM을 준비 운전한다
 
-- 상태: 확정 (2026-11-02). 사용자 결정(녹음 시작 때 준비 운전)이고, 대상·요청·시간 제한 등 세부는 코디네이터 판단이다. [D-08](d-08-provider-interface.md)을 보완한다(`LlmProvider`에 메서드를 더한다).
+- 상태: 확정 (2026-11-02), [D-60](d-60-cleanup-waits-for-the-warm-up.md)에서 보완. 사용자 결정(녹음 시작 때 준비 운전)이고, 대상·요청·시간 제한 등 세부는 코디네이터 판단이다. [D-08](d-08-provider-interface.md)을 보완한다(`LlmProvider`에 메서드를 더한다).
 - 설계: [docs/guides/design/providers.md](../guides/design/providers.md) 「LLM 제공자」·「준비 운전 (D-54)」
 
 ## 결정

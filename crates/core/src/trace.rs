@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use talkloft_store::{
-    DeviceId, NewPromptVersion, NewUtterance, SensitiveText, Store, UtteranceFields, UtteranceId,
-    UtteranceMode, UtteranceStatus,
+    DeviceId, NewPromptVersion, NewUtterance, OutputMode, SensitiveText, Store, UtteranceFields,
+    UtteranceId, UtteranceMode, UtteranceStatus,
 };
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -44,8 +44,23 @@ pub struct Trace {
     pub tone: Option<ToneComparison>,
     /// LLM 을 정책으로 건너뛴 이유(`short_utterance` 등). 체인이 `raw` 로 끝난 이유는 `llm` 에 있다.
     pub llm_skipped_reason: Option<String>,
-    /// 키를 뗀 뒤 입력까지. 붙여넣기를 마친 쪽이 채운다.
+    /// 키를 뗀 뒤 입력까지(미리보기면 패널이 뜰 때까지). 붙여넣기를 마친 쪽이 채운다.
     pub latency_ms: Option<u64>,
+    /// 이번 발화가 간 입력 방식(`utterance.output_mode`, [`crate::preview::output_mode`]). 입력할 것이 있을 때만 정한다.
+    pub output_mode: Option<OutputMode>,
+    /// 미리보기를 띄웠으면 그 결과.
+    pub preview: Option<PreviewRecord>,
+}
+
+/// 미리보기 패널을 닫은 결과(storage.md `preview_ms`·`preview_edit_count`). 내용은 없다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreviewRecord {
+    /// 패널을 연 뒤 입력·취소까지(편집 시간). 지연(`latency_ms`)에는 넣지 않는다.
+    pub preview_ms: u64,
+    /// 바꾼 조각 수.
+    pub edit_count: u32,
+    /// `Esc` 로 취소했다. 결과는 `final_text` 에 남는다(D-52).
+    pub cancelled: bool,
 }
 
 #[derive(Debug)]
@@ -113,6 +128,8 @@ impl Trace {
             tone: None,
             llm_skipped_reason: None,
             latency_ms: None,
+            output_mode: None,
+            preview: None,
         }
     }
 
@@ -128,6 +145,22 @@ impl Trace {
     /// 경로는 없다(규칙 9). 체인이 모두 실패하면 치환 후 텍스트(`raw`)가 그대로 남는다. 입력할 것이
     /// 없으면(실패·취소·무음) 부르지 않고, 짧은 발화면 건너뛴 이유만 남긴다. 발화 예산은 키를 뗀 시각부터 잰다.
     pub async fn run_llm(&mut self, chain: &LlmChain, cleaner: &Cleaner, cancel: &CancelToken) {
+        self.run_llm_when_ready(chain, cleaner, cancel, std::future::ready(false))
+            .await;
+    }
+
+    /// [`Trace::run_llm`] 과 같되, 정리 요청을 보내기 전에 `ready` 가 끝나기를 시간 제한 없이 기다린다(D-60: 체인 맨 앞
+    /// 제공자의 준비 운전). 기다린 시간은 칸의 시간 제한·발화 예산에 넣지 않는다 — 예산은 키를 뗀 시각에 기다린 시간을
+    /// 더한 때부터 잰다. 정리를 부르지 않는 발화(입력할 것이 없음, 짧은 발화)는 기다리지 않는다. 기다리는 동안 취소되면
+    /// 정리하지 않고 돌아온다. `ready` 는 실제로 기다렸으면 `true` 를 낸다 — `false` 면 기다린 시간을 더하지 않고 로그도
+    /// 남기지 않는다(곧바로 끝나도 실제 시계로는 0이 아닌 시간이 흘러, 재기만 하면 기다리지 않은 발화에도 찍힌다).
+    pub async fn run_llm_when_ready(
+        &mut self,
+        chain: &LlmChain,
+        cleaner: &Cleaner,
+        cancel: &CancelToken,
+        ready: impl std::future::Future<Output = bool>,
+    ) {
         let Some(input) = self
             .replaced
             .as_ref()
@@ -141,11 +174,30 @@ impl Trace {
             self.llm_skipped_reason = Some(reason.as_str().to_owned());
             return;
         }
+        let waiting = Instant::now();
+        let waited = tokio::select! {
+            // `ready` 를 먼저 본다 — 기다릴 것이 없으면 취소 여부와 상관없이 지금까지와 같이 체인을 부른다.
+            biased;
+            waited = ready => waited,
+            () = cancel.cancelled() => return,
+        };
+        let waited = if waited {
+            waiting.elapsed()
+        } else {
+            std::time::Duration::ZERO
+        };
+        if !waited.is_zero() {
+            tracing::info!(
+                utterance = %self.id(),
+                waited_ms = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),
+                "llm waited for warm-up"
+            );
+        }
         let cleaned = clean_text(
             chain,
             cleaner,
             &input,
-            self.session.released_at,
+            self.session.released_at + waited,
             cancel,
             &self.session.id.to_string(),
         )
@@ -256,12 +308,22 @@ impl Trace {
             f.ending_changes = Some(i64::from(tone.ending_changes));
         }
 
-        let keeps_text = matches!(
-            status,
-            UtteranceStatus::Inserted
-                | UtteranceStatus::InsertUnconfirmed
-                | UtteranceStatus::ClipboardOnly
-        );
+        f.output_mode = self.output_mode;
+        if let Some(preview) = &self.preview {
+            f.preview_ms = Some(to_i64(preview.preview_ms));
+            f.preview_edit_count = Some(i64::from(preview.edit_count));
+        }
+
+        // 미리보기에서 `Esc` 로 취소한 발화는 패널에 띄운 결과를 남긴다(D-52). `paste_last` 가 그것을 붙인다.
+        let kept_by_preview =
+            status == UtteranceStatus::Cancelled && self.preview.is_some_and(|p| p.cancelled);
+        let keeps_text = kept_by_preview
+            || matches!(
+                status,
+                UtteranceStatus::Inserted
+                    | UtteranceStatus::InsertUnconfirmed
+                    | UtteranceStatus::ClipboardOnly
+            );
         if keeps_text && let Outcome::Insert(text) = self.outcome_ignoring_cancel() {
             f.final_text = Some(sensitive(text));
         }

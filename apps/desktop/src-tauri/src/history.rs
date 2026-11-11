@@ -76,7 +76,8 @@ impl fmt::Debug for HistoryDetail {
 }
 
 /// 마지막 결과: 입력했거나 클립보드에 남긴 발화(`final_text` 가 있는 것) 중 가장 최근 것과 그 결과 텍스트
-/// (가장 최근 수정, 없으면 `final_text`). 취소·실패한 발화는 건너뛴다.
+/// (가장 최근 수정, 없으면 `final_text`). 취소·실패한 발화는 건너뛴다 — 미리보기에서 `Esc` 로 취소한 발화는
+/// `final_text` 에 패널의 결과가 있어 고른다(D-52).
 pub fn last_result(store: &Store) -> Result<Option<(UtteranceId, SensitiveText)>, HistoryError> {
     for utterance in store.recent_utterances(LAST_LOOKBACK)? {
         let Some(final_text) = utterance.fields.final_text.clone() else {
@@ -167,6 +168,30 @@ pub fn save_correction(
     })?;
     tracing::info!(utterance = %utterance_id, correction = %correction.id, source = correction.source.as_str(), chars = text.chars().count(), "correction saved");
     Ok(Some(correction.id.to_string()))
+}
+
+/// 미리보기에서 고친 결과(storage.md `correction`, `source = preview_edit`). `edit_ops_json` 은 조각별 조작
+/// (`talkloft_core::preview::PreviewDraft::ops_json`)이다. 발화 행이 먼저 있어야 한다(외래 키).
+pub fn save_preview_correction(
+    store: &Store,
+    device_id: DeviceId,
+    utterance_id: UtteranceId,
+    text: &talkloft_core::Sensitive<String>,
+    ops_json: &str,
+) -> Result<(), HistoryError> {
+    if text.expose().trim().is_empty() {
+        return Err(HistoryError::EmptyText);
+    }
+    let correction = store.add_correction(&NewCorrection {
+        utterance_id,
+        device_id,
+        corrected_text: SensitiveText::new(text.expose()),
+        source: CorrectionSource::PreviewEdit,
+        edit_ops_json: Some(SensitiveText::new(ops_json)),
+        use_as_example: false,
+    })?;
+    tracing::info!(utterance = %utterance_id, correction = %correction.id, source = correction.source.as_str(), chars = text.expose().chars().count(), "correction saved");
+    Ok(())
 }
 
 fn item(store: &Store, u: &Utterance) -> Result<(HistoryItem, Option<String>), HistoryError> {

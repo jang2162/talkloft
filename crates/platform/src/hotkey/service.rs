@@ -16,7 +16,7 @@ use talkloft_config::{Platform, RegisteredHotkey};
 
 use talkloft_config::HotkeyAction;
 
-use super::router::{HotkeyCommand, HotkeyRouter, KeyRegistrar, RegistrationReport};
+use super::router::{HotkeyBusy, HotkeyCommand, HotkeyRouter, KeyRegistrar, RegistrationReport};
 use super::trigger::KeyEdge;
 
 /// 이벤트·요청을 확인하는 간격. 단축키 반응 지연의 상한이다.
@@ -51,7 +51,7 @@ impl KeyRegistrar for HandyKeysRegistrar {
 
 enum Request {
     SetBindings(Vec<RegisteredHotkey>, Sender<Vec<RegistrationReport>>),
-    SetBusy(bool, Sender<Vec<RegistrationReport>>),
+    SetBusy(HotkeyBusy, Sender<Vec<RegistrationReport>>),
     RecordingEnded,
     Inject(HotkeyAction, KeyEdge, Instant),
     Shutdown,
@@ -98,8 +98,8 @@ impl HotkeyService {
         rx.recv().map_err(|_| HotkeyError::Stopped)
     }
 
-    /// 녹음·처리 중인지 알린다. 바쁜 동안만 `cancel`을 가로챈다.
-    pub fn set_busy(&self, busy: bool) -> Result<Vec<RegistrationReport>, HotkeyError> {
+    /// 녹음·처리 중인지(어느 단계인지) 알린다. 바쁜 동안만 `cancel`(과 미리보기 `Tab`)을 가로챈다([`HotkeyBusy`]).
+    pub fn set_busy(&self, busy: HotkeyBusy) -> Result<Vec<RegistrationReport>, HotkeyError> {
         let (tx, rx) = mpsc::channel();
         self.send(Request::SetBusy(busy, tx))?;
         rx.recv().map_err(|_| HotkeyError::Stopped)

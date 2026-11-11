@@ -109,11 +109,11 @@ impl SecureInput {
         let _ = bindings;
     }
 
-    /// 녹음·처리 중에만 `cancel` 을 대체 등록한다(handy-keys 쪽 `cancel` 과 같은 때).
-    pub fn set_busy(&self, busy: bool) {
+    /// 녹음·처리 중에만 `cancel`(과 미리보기 `Tab`)을 대체 등록한다(handy-keys 쪽과 같은 때, 같은 단계 — D-59).
+    pub fn set_busy(&self, busy: talkloft_platform::HotkeyBusy) {
         #[cfg(target_os = "macos")]
         self.driver
-            .update(move |fallback, _| fallback.set_cancel_requested(busy));
+            .update(move |fallback, _| fallback.set_busy(busy));
         #[cfg(not(target_os = "macos"))]
         let _ = busy;
     }

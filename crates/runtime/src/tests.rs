@@ -825,26 +825,67 @@ mod warm_up {
         assert_eq!(requests(&server).await, 2);
     }
 
-    /// 시간 제한을 넘기면 요청을 버리고 끝나며, 진행 중 표시도 풀린다.
+    /// 돌고 있는 준비 운전을 기다릴 수 있고(D-60), 요청이 끝나면 기다림도 끝나고 진행 중 표시가 풀린다.
     #[tokio::test]
-    async fn a_warm_up_past_its_limit_ends_and_frees_the_provider() {
+    async fn a_running_warm_up_can_be_awaited_until_its_request_ends() {
+        let server = MockServer::start().await;
+        mount(&server, Duration::from_millis(300)).await;
+        let assembly = assembly(&server, &["self-hosted"]);
+        assert!(
+            assembly.warm_up_running("self-hosted").is_none(),
+            "띄우기 전"
+        );
+
+        let task = assembly.warm_llm(None).expect("대상이다");
+        let running = assembly.warm_up_running("self-hosted").expect("도는 중");
+        assert!(!running.is_finished());
+        assert!(assembly.warm_up_running("anthropic-fast").is_none());
+        tokio::time::timeout(Duration::from_secs(5), running.finished())
+            .await
+            .expect("요청이 끝나면 끝난다");
+        assert!(running.is_finished());
+        task.await.unwrap();
+        assert!(assembly.warm_up_running("self-hosted").is_none());
+    }
+
+    /// 준비 운전이 실패해도(서버 오류) 기다림은 끝난다 — 정리는 평소대로 간다(D-60).
+    #[tokio::test]
+    async fn a_failed_warm_up_also_ends_the_wait() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500).set_delay(Duration::from_millis(100)))
+            .mount(&server)
+            .await;
+        let assembly = assembly(&server, &["self-hosted"]);
+        let task = assembly.warm_llm(None).expect("대상이다");
+        let running = assembly.warm_up_running("self-hosted").expect("도는 중");
+        tokio::time::timeout(Duration::from_secs(5), running.finished())
+            .await
+            .expect("실패해도 끝난다");
+        task.await.unwrap();
+        assert!(assembly.warm_up_running("self-hosted").is_none());
+    }
+
+    /// 시간 제한은 없지만(D-60) 끊으면 요청을 버리고 끝나며, 진행 중 표시도 풀려 다음 녹음이 다시 보낸다.
+    #[tokio::test]
+    async fn an_aborted_warm_up_ends_and_frees_the_provider() {
         let server = MockServer::start().await;
         mount(&server, Duration::from_secs(20)).await;
         let assembly = assembly(&server, &["self-hosted"]);
 
         let started = std::time::Instant::now();
-        assembly
-            .warm_llm_within(None, Duration::from_millis(100))
-            .unwrap()
+        let task = assembly.warm_llm(None).unwrap();
+        let running = assembly.warm_up_running("self-hosted").unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!running.is_finished(), "시간 제한 없이 아직 돈다");
+        running.abort();
+        tokio::time::timeout(Duration::from_secs(5), task)
             .await
+            .expect("끊으면 끝난다")
             .unwrap();
+        assert!(running.is_finished());
         assert!(started.elapsed() < Duration::from_secs(5));
-        assert!(
-            assembly
-                .warm_llm_within(None, Duration::from_millis(100))
-                .is_some()
-        );
-        assert_eq!(WARM_UP_LIMIT, Duration::from_secs(30));
+        assert!(assembly.warm_llm(None).is_some(), "풀렸으니 다시");
     }
 }
 

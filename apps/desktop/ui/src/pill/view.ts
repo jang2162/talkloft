@@ -30,7 +30,8 @@ export type PillView =
   | { kind: "hidden" }
   | { kind: "recording"; head: PillHead; startedAt: number | null }
   // `llmProvider` 는 지금 정리를 맡은 LLM 제공자 이름이다. STT 꼬리를 처리하는 동안과 LLM 을 부르지 않는 발화는 `null`.
-  | { kind: "processing"; head: PillHead; llmProvider: string | null }
+  // `working` 은 「정리 중」, 그 제공자의 준비 운전(모델 올리기)이 끝나기를 기다리면 「모델을 올리는 중」이다(D-60).
+  | { kind: "processing"; head: PillHead; llmProvider: string | null; working: string }
   | { kind: "notice"; text: string; tone: Tone; earlier: boolean };
 
 export function pillView(state: PillState, theme: Theme): PillView {
@@ -44,6 +45,7 @@ export function pillView(state: PillState, theme: Theme): PillView {
         kind: "processing",
         head: pillHead(state.profile, theme),
         llmProvider: state.llm_provider?.trim() || null,
+        working: state.loading_model ? "모델을 올리는 중" : "정리 중",
       };
     case "notice":
       return {

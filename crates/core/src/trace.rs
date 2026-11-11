@@ -145,20 +145,21 @@ impl Trace {
     /// 경로는 없다(규칙 9). 체인이 모두 실패하면 치환 후 텍스트(`raw`)가 그대로 남는다. 입력할 것이
     /// 없으면(실패·취소·무음) 부르지 않고, 짧은 발화면 건너뛴 이유만 남긴다. 발화 예산은 키를 뗀 시각부터 잰다.
     pub async fn run_llm(&mut self, chain: &LlmChain, cleaner: &Cleaner, cancel: &CancelToken) {
-        self.run_llm_when_ready(chain, cleaner, cancel, std::future::ready(()))
+        self.run_llm_when_ready(chain, cleaner, cancel, std::future::ready(false))
             .await;
     }
 
     /// [`Trace::run_llm`] 과 같되, 정리 요청을 보내기 전에 `ready` 가 끝나기를 시간 제한 없이 기다린다(D-60: 체인 맨 앞
     /// 제공자의 준비 운전). 기다린 시간은 칸의 시간 제한·발화 예산에 넣지 않는다 — 예산은 키를 뗀 시각에 기다린 시간을
     /// 더한 때부터 잰다. 정리를 부르지 않는 발화(입력할 것이 없음, 짧은 발화)는 기다리지 않는다. 기다리는 동안 취소되면
-    /// 정리하지 않고 돌아온다.
+    /// 정리하지 않고 돌아온다. `ready` 는 실제로 기다렸으면 `true` 를 낸다 — `false` 면 기다린 시간을 더하지 않고 로그도
+    /// 남기지 않는다(곧바로 끝나도 실제 시계로는 0이 아닌 시간이 흘러, 재기만 하면 기다리지 않은 발화에도 찍힌다).
     pub async fn run_llm_when_ready(
         &mut self,
         chain: &LlmChain,
         cleaner: &Cleaner,
         cancel: &CancelToken,
-        ready: impl std::future::Future<Output = ()>,
+        ready: impl std::future::Future<Output = bool>,
     ) {
         let Some(input) = self
             .replaced
@@ -174,13 +175,17 @@ impl Trace {
             return;
         }
         let waiting = Instant::now();
-        tokio::select! {
+        let waited = tokio::select! {
             // `ready` 를 먼저 본다 — 기다릴 것이 없으면 취소 여부와 상관없이 지금까지와 같이 체인을 부른다.
             biased;
-            () = ready => {}
+            waited = ready => waited,
             () = cancel.cancelled() => return,
-        }
-        let waited = waiting.elapsed();
+        };
+        let waited = if waited {
+            waiting.elapsed()
+        } else {
+            std::time::Duration::ZERO
+        };
         if !waited.is_zero() {
             tracing::info!(
                 utterance = %self.id(),

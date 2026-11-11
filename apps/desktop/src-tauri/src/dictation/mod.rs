@@ -217,6 +217,8 @@ pub struct Dictation {
     panel_gate: Arc<tokio::sync::RwLock<()>>,
     /// 패널을 띄웠던 발화의 기록을 마쳤다(앱 종료가 기다린다, [`Dictation::close_preview_on_exit`]).
     preview_recorded: tokio::sync::Notify,
+    /// 단축키 서비스에 마지막으로 넘긴 단계. 잠금이 넘기기를 한 번에 하나로 묶는다([`Dictation::sync_busy`]).
+    busy: Mutex<Option<HotkeyBusy>>,
 }
 
 #[derive(Default)]
@@ -231,7 +233,7 @@ struct State {
     /// 녹음 중에 끝난 앞 발화의 알림(오래된 것부터). 그 녹음의 처리가 끝나면 보인다([`Dictation::settle`]).
     carried: Vec<Notice>,
     /// 열려 있는 미리보기 패널. 그 발화는 `processing` 에 남지만 바쁨(`cancel`·`Tab` 등록)에 넣지 않는다 — 패널만 열려
-    /// 있으면 `cancel` 만 등록하고(D-59) 전역 `cancel` 은 패널을 `Esc` 와 같게 닫는다.
+    /// 있고 패널이 키를 잃었으면 `cancel` 만 등록하고(D-59) 전역 `cancel` 은 패널을 `Esc` 와 같게 닫는다.
     preview: Option<OpenPreview>,
 }
 
@@ -242,11 +244,12 @@ impl State {
     }
 
     /// 단축키를 어디까지 등록할지(D-59): 녹음이나 패널 말고 처리 중인 발화가 있으면 `cancel`·`Tab` 둘 다, 패널만 열려
-    /// 있으면 `cancel` 만, 아무것도 없으면 내린다.
+    /// 있고 키를 잃었으면 `cancel` 만, 아니면 내린다. 패널이 키를 가진 동안은 등록하지 않는다 — 막기 모드라 등록하면
+    /// 패널의 `Esc`(고치기 취소·전체 편집 취소·돌아가기, 한글 조합 끝내기)까지 전역 `cancel` 이 삼킨다.
     fn busy_level(&self) -> HotkeyBusy {
         if self.recording.is_some() || self.processing_besides_panel() {
             HotkeyBusy::All
-        } else if self.preview.is_some() {
+        } else if self.preview.as_ref().is_some_and(|open| !open.has_key) {
             HotkeyBusy::CancelOnly
         } else {
             HotkeyBusy::Idle
@@ -500,6 +503,7 @@ impl Dictation {
             state: Mutex::new(State::default()),
             panel_gate: Arc::new(tokio::sync::RwLock::new(())),
             preview_recorded: tokio::sync::Notify::new(),
+            busy: Mutex::new(None),
         })
     }
 
@@ -631,7 +635,7 @@ impl Dictation {
             // 다음 녹음이 시작되면 앞 발화의 오디오는 버린다.
             state.last_audio = None;
         }
-        self.ports.hotkeys.set_busy(HotkeyBusy::All);
+        self.sync_busy();
         self.ports.ui.pill(PillState::Recording {
             profile: pill,
             started_at_ms: UnixMillis::now().0 as f64,
@@ -804,16 +808,16 @@ impl Dictation {
             state.processing.insert(job.id, job.cancel.clone());
             state.retry_in_flight = Some(job.id);
         }
-        self.ports.hotkeys.set_busy(HotkeyBusy::All);
+        self.sync_busy();
         Some(self.spawn_processing(session, job, pressed_at))
     }
 
     /// 취소 단축키: 녹음 중이면 녹음을 버리고, 처리 중인 발화는 입력하지 않는다. 기록에는 `cancelled` 로 남는다.
     ///
     /// 미리보기 패널이 열려 있으면 패널만 취소하고(패널의 `Esc` 와 같다, D-52 로 결과가 남는다) 다른 녹음·처리는 끊지
-    /// 않는다. 패널이 열린 동안은 이 단축키가 늘 등록돼 있어(D-59) 같은 키의 패널 `Esc` 를 이것이 먼저 받는다 — 그때 뒤
-    /// 발화를 끊으면 `auto` 발화는 결과가 남지 않아 되찾을 수 없다. 패널의 결정은 한 번만 보낸다(두 번째 누름은 패널이
-    /// 닫히기 전이면 아무것도 하지 않는다).
+    /// 않는다. 패널이 키를 잃은 동안은 패널만 열려 있어도 이 단축키가 등록돼 있고(D-59), 다른 발화가 처리 중이면 패널이
+    /// 키를 가져도 등록돼 있어 같은 키의 패널 `Esc` 를 이것이 먼저 받는다 — 그때 뒤 발화를 끊으면 `auto` 발화는 결과가
+    /// 남지 않아 되찾을 수 없다. 패널의 결정은 한 번만 보낸다(두 번째 누름은 패널이 닫히기 전이면 아무것도 하지 않는다).
     fn cancel(self: &Arc<Self>) {
         let (active, processing) = {
             let mut state = self.lock();
@@ -959,9 +963,10 @@ impl Dictation {
     /// 패널이 뜰 때까지(앞 패널이 닫히기를 기다린 시간은 뺀다), 편집 시간은 `preview_ms` 로 따로 남긴다(「지연 기준」).
     /// 패널이 떴으면 취소·입력 실패여도 `latency_ms` 를 남긴다(storage.md).
     ///
-    /// 패널이 떠 있는 동안은 녹음·처리 중이 아니므로 `Tab` 단축키를 내리고 `cancel` 만 둔다(D-59, 다른 처리가 남았으면
-    /// 둘 다 그대로 둔다) — 다른 앱의 `Tab` 은 막지 않고, 패널이 키를 잃어도 전역 `cancel` 로 닫을 수 있게. 전역 `cancel`
-    /// 이 등록된 동안은 같은 키의 패널 `Esc` 보다 그것이 먼저 받는다.
+    /// 패널이 떠 있는 동안은 녹음·처리 중이 아니므로 `Tab` 단축키를 내린다. `cancel` 은 패널이 키를 잃은 동안에만 둔다
+    /// (D-59, 다른 처리가 남았으면 둘 다 그대로 둔다) — 다른 앱의 `Tab` 은 막지 않고, 패널이 키를 잃어도 전역 `cancel` 로
+    /// 닫을 수 있게, 패널이 키를 가진 동안은 패널의 `Esc` 가 모드대로 동작하게. 띄운 직후는 키를 얻었다는 알림
+    /// ([`Dictation::preview_key_changed`])이 오기 전이라 키가 없는 것으로 보고 `cancel` 을 둔다.
     ///
     /// 입력으로 끝나면 패널의 차례(`turn`)를 쥔 채 돌려준다 — 그 입력을 마칠 때까지 다른 패널·입력이 끼어들지 않게.
     async fn run_preview(
@@ -988,7 +993,7 @@ impl Dictation {
         let (header, summary) =
             preview::header_and_summary(trace, job.pill.clone(), job.focus.app_id.clone());
         let (decide, decision) = tokio::sync::oneshot::channel();
-        let (release, recording) = {
+        let recording = {
             let mut state = self.lock();
             state.preview = Some(OpenPreview {
                 id: job.id,
@@ -998,16 +1003,12 @@ impl Dictation {
                 focus: job.focus.clone(),
                 follow_focus: on_focus_change == talkloft_config::profiles::FocusChange::Paste,
                 decision: Some(decide),
+                has_key: false,
             });
-            let recording = state.recording.is_some();
-            let level = state.busy_level();
-            ((level != HotkeyBusy::All).then_some(level), recording)
+            state.recording.is_some()
         };
-        // 패널만 남으면 `Tab` 을 내리고 `cancel` 만 둔다(D-59) — 다른 앱의 `Tab` 은 막지 않고, 패널이 키를 잃어도 전역
-        // `cancel` 로 닫을 수 있게.
-        if let Some(level) = release {
-            self.ports.hotkeys.set_busy(level);
-        }
+        // 패널만 남으면 `Tab` 을 내리고, 키를 얻기 전까지 `cancel` 만 둔다(D-59).
+        self.sync_busy();
         if !recording {
             self.ports.ui.pill(PillState::Hidden);
         }
@@ -1240,6 +1241,7 @@ impl Dictation {
                 .warming(assembly, provider)
                 .map(|running| (provider.to_owned(), running))
         });
+        // 실제로 기다렸으면 `true` — core 가 그때만 기다린 시간을 예산 기준에 더하고 `llm waited for warm-up` 을 남긴다.
         let ready = async {
             if let Some((provider, running)) = &warming
                 && !running.is_finished()
@@ -1247,6 +1249,9 @@ impl Dictation {
                 tracing::info!(utterance = %job.id, provider, "llm waits for warm-up");
                 self.show_llm(job.pill.clone(), &job.cancel, provider, true);
                 running.finished().await;
+                true
+            } else {
+                false
             }
         };
         trace
@@ -1347,12 +1352,45 @@ impl Dictation {
     /// 처리 하나가 끝났다. 녹음도 다른 처리도 없으면 `cancel` 을 내리고(미리보기 패널만 남았으면 `cancel` 만 둔다, D-59)
     /// 알약을 닫거나 알림을 띄운다.
     ///
+    /// 미리보기 패널이 키를 얻었다(`true`)·잃었다(`false`)(패널 창의 `becomeKeyWindow`·`resignKeyWindow`, D-59). 열린
+    /// 패널이 없으면(닫히며 키를 잃음) 아무것도 하지 않는다. 단축키 단계를 바로 고친다 — 키를 가지면 `cancel` 을 내려
+    /// 패널의 `Esc` 가 모드대로 동작하게, 잃으면 `cancel` 을 등록해 다른 앱에서도 패널을 닫을 수 있게.
+    pub fn preview_key_changed(&self, has_key: bool) {
+        if self.note_preview_key(has_key) {
+            self.sync_busy();
+        }
+    }
+
+    /// [`Self::preview_key_changed`] 의 상태 쪽. 바뀌었으면 `true`. 메인 스레드에서 차례대로 부르고 단계는 따로
+    /// [`Self::sync_busy`] 로 넘긴다(단축키 서비스는 응답을 기다리므로 메인 스레드에서 넘기지 않는다).
+    pub fn note_preview_key(&self, has_key: bool) -> bool {
+        let mut state = self.lock();
+        match state.preview.as_mut() {
+            Some(open) if open.has_key != has_key => {
+                open.has_key = has_key;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// 지금 상태의 단계([`State::busy_level`])를 단축키 서비스에 넘긴다. 같은 단계는 다시 넘기지 않는다. 넘기기를 잠금
+    /// 하나로 묶고 그 안에서 상태를 읽으므로, 패널 키 알림과 처리 흐름이 엇갈려도 마지막에 넘긴 것이 지금 상태다.
+    pub fn sync_busy(&self) {
+        let mut applied = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        let level = self.lock().busy_level();
+        if *applied != Some(level) {
+            self.ports.hotkeys.set_busy(level);
+            *applied = Some(level);
+        }
+    }
+
     /// 녹음 중에 끝난 발화의 알림은 버리지 않고 맡아 두었다가(`carried`), 녹음이 끝나고 처리까지 마쳐 한가해지면 보인다
     /// (text-insertion.md 「붙여넣을 수 없는 경우」의 알림). 이 발화에도 알림이 있으면 그것을 먼저 보이고 맡은 것을
     /// 차례로 이어 보인다. 다만 뒤 발화가 클립보드에 남았으면 앞 발화의 「클립보드에만」 알림은 버린다 — 앞 발화 텍스트는
     /// 이미 클립보드에 없어 틀린 말이 된다([`carry`]). 버린 알림의 발화는 기록 화면이 「클립보드에만」으로 따로 표시한다.
     fn settle(&self, id: UtteranceId, notice: Option<Notice>) {
-        let (level, mut show) = {
+        let mut show = {
             let mut state = self.lock();
             state.processing.remove(&id);
             if state.retry_in_flight == Some(id) {
@@ -1362,11 +1400,10 @@ impl Dictation {
                 if let Some(notice) = notice {
                     carry(&mut state.carried, notice);
                 }
-                (None, Vec::new())
+                Vec::new()
             } else {
-                // 열린 미리보기 패널의 발화는 바쁨에 넣지 않는다 — 패널만 남으면 `cancel` 만 둔다(D-59).
+                // 열린 미리보기 패널의 발화는 바쁨에 넣지 않는다 — 패널만 남으면 키를 잃었을 때만 `cancel` 을 둔다(D-59).
                 let idle = !state.processing_besides_panel();
-                let level = idle.then(|| state.busy_level());
                 let own = notice.map(|notice| {
                     if is_clipboard(&notice) {
                         state.carried.retain(|n| !is_clipboard(n));
@@ -1393,12 +1430,10 @@ impl Dictation {
                 if show.is_empty() && idle {
                     show.push(PillState::Hidden);
                 }
-                (level, show)
+                show
             }
         };
-        if let Some(level) = level {
-            self.ports.hotkeys.set_busy(level);
-        }
+        self.sync_busy();
         match show.len() {
             0 => {}
             1 => self.ports.ui.pill(show.remove(0)),

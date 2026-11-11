@@ -14,6 +14,9 @@
 //! 입력기: 패널은 앱을 활성화하지 않아 편집 칸의 입력 문맥이 저절로 켜지지 않는다. 편집 칸이 열릴 때와 패널 창에
 //! 키가 올 때(`sendEvent:`) 켜고, 패널이 키를 잃을 때(`resignKeyWindow`)와 닫을 때 끈다([`input_context`]).
 //!
+//! 키 알림: 패널이 키를 얻고 잃을 때(`becomeKeyWindow`·`resignKeyWindow`) [`on_key_change`] 로 건 함수를 부른다 —
+//! 받아쓰기가 전역 `cancel` 을 키를 잃은 동안에만 등록한다(D-59).
+//!
 //! 위치: 띄울 때 캐럿을 한 번 읽어 그 아래(넘치면 위)에 놓는다. 못 읽으면 마우스 커서가 있는 화면 가운데. 사용자가
 //! 옮긴 위치를 앱별로 기억하지 않는다(D-51).
 //!
@@ -240,6 +243,27 @@ pub fn prevents_activation(ns_window: &objc2_app_kit::NSWindow) -> Option<bool> 
     Some(unsafe { msg_send![ns_window, _preventsActivation] })
 }
 
+/// 패널이 키를 얻고(`true`) 잃을 때(`false`) 부를 함수(D-59). 메인 스레드에서 부르므로 오래 걸리는 일은 넘겨서 한다.
+type KeyHook = Box<dyn Fn(bool) + Send + Sync>;
+
+static KEY_HOOK: std::sync::RwLock<Option<KeyHook>> = std::sync::RwLock::new(None);
+
+/// 패널이 키를 얻고 잃을 때 부를 함수를 건다(받아쓰기가 만들어진 뒤). 다시 걸면 바꾼다.
+pub fn on_key_change(hook: impl Fn(bool) + Send + Sync + 'static) {
+    *KEY_HOOK.write().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn key_changed(has_key: bool) {
+    if let Some(hook) = KEY_HOOK
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+    {
+        hook(has_key);
+    }
+}
+
 /// 키 윈도가 될 수 있고 메인 윈도는 될 수 없는 `NSPanel` 하위 클래스. tao 가 읽는 ivar `focusable` 을 둔다.
 #[cfg(target_os = "macos")]
 fn panel_class() -> &'static objc2::runtime::AnyClass {
@@ -270,12 +294,16 @@ fn panel_class() -> &'static objc2::runtime::AnyClass {
                 no as extern "C-unwind" fn(_, _) -> _,
             );
         }
-        // SAFETY: 두 함수 모두 선택자의 인자·반환 형식(`void sendEvent:(NSEvent *)`, `void resignKeyWindow`)과 맞고,
-        // 안에서 `NSPanel` 의 원래 구현을 부른다.
+        // SAFETY: 세 함수 모두 선택자의 인자·반환 형식(`void sendEvent:(NSEvent *)`, `void becomeKeyWindow`,
+        // `void resignKeyWindow`)과 맞고, 안에서 `NSPanel` 의 원래 구현을 부른다.
         unsafe {
             builder.add_method(
                 sel!(sendEvent:),
                 panel_send_event as extern "C-unwind" fn(_, _, _),
+            );
+            builder.add_method(
+                sel!(becomeKeyWindow),
+                panel_become_key as extern "C-unwind" fn(_, _),
             );
             builder.add_method(
                 sel!(resignKeyWindow),
@@ -305,8 +333,19 @@ extern "C-unwind" fn panel_send_event(
     let () = unsafe { msg_send![super(this, NSPanel::class()), sendEvent: event] };
 }
 
-/// `TalkloftPreviewPanel` 의 `resignKeyWindow`. 패널이 키를 잃으면(다른 앱으로 가면) 우리가 켠 입력 문맥을 끈다
-/// ([`input_context::release`]). 다시 키를 얻으면 다음 키에서 `sendEvent:` 가 다시 켠다.
+/// `TalkloftPreviewPanel` 의 `becomeKeyWindow`. `NSPanel` 의 것을 부른 뒤 키를 얻었다고 알린다([`on_key_change`], D-59).
+#[cfg(target_os = "macos")]
+extern "C-unwind" fn panel_become_key(this: &objc2_app_kit::NSWindow, _: objc2::runtime::Sel) {
+    use objc2::{ClassType, msg_send};
+    use objc2_app_kit::NSPanel;
+    // SAFETY: 위와 같다.
+    let () = unsafe { msg_send![super(this, NSPanel::class()), becomeKeyWindow] };
+    key_changed(true);
+}
+
+/// `TalkloftPreviewPanel` 의 `resignKeyWindow`. 패널이 키를 잃으면(다른 앱으로 가면) 우리가 켠 입력 문맥을 끄고
+/// ([`input_context::release`]) 키를 잃었다고 알린다([`on_key_change`], D-59). 다시 키를 얻으면 다음 키에서
+/// `sendEvent:` 가 입력 문맥을 다시 켠다.
 #[cfg(target_os = "macos")]
 extern "C-unwind" fn panel_resign_key(this: &objc2_app_kit::NSWindow, _: objc2::runtime::Sel) {
     use objc2::{ClassType, msg_send};
@@ -314,6 +353,7 @@ extern "C-unwind" fn panel_resign_key(this: &objc2_app_kit::NSWindow, _: objc2::
     input_context::release();
     // SAFETY: 위와 같다.
     let () = unsafe { msg_send![super(this, NSPanel::class()), resignKeyWindow] };
+    key_changed(false);
 }
 
 #[cfg(target_os = "macos")]
@@ -463,10 +503,10 @@ mod tests {
         let _ = Bool::YES;
     }
 
-    /// 입력 문맥을 켜고 끄는 `sendEvent:`·`resignKeyWindow` 를 이 클래스가 직접 가진다. 진단에만 쓰던
-    /// `becomeKeyWindow` 덮어쓰기는 걷었다(6회차).
+    /// 입력 문맥을 켜고 끄는 `sendEvent:`·`resignKeyWindow` 와 키를 얻었다고 알리는 `becomeKeyWindow`(D-59)를 이
+    /// 클래스가 직접 가진다.
     #[test]
-    fn panel_class_overrides_send_event_and_resign_key() {
+    fn panel_class_overrides_send_event_and_key_changes() {
         use objc2::runtime::Sel;
         use objc2::sel;
         let class = super::panel_class();
@@ -474,7 +514,7 @@ mod tests {
         let own = |selector: Sel| methods.iter().any(|method| method.name() == selector);
         assert!(own(sel!(sendEvent:)));
         assert!(own(sel!(resignKeyWindow)));
-        assert!(!own(sel!(becomeKeyWindow)));
+        assert!(own(sel!(becomeKeyWindow)));
     }
 
     /// 만든 뒤 붙인 `NonactivatingPanel` 을 실제로 켜는 비공개 메서드가 이 macOS 에 있다. 없어지면

@@ -27,6 +27,8 @@ pub(super) struct OpenPreview {
     /// 프로필이 `on_focus_change: paste` 다 — 다른 앱으로 갔어도 묻지 않고 지금 앱에 넣는다.
     pub follow_focus: bool,
     pub decision: Option<oneshot::Sender<Decision>>,
+    /// 패널 창이 키 윈도다(D-59). 띄운 직후는 `false` 이고 패널 창이 키를 얻었다고 알리면 `true` 가 된다.
+    pub has_key: bool,
 }
 
 /// 사용자가 패널에서 고른 것.

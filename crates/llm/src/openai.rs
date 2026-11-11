@@ -30,6 +30,11 @@ pub struct OpenAiCompatibleLlm {
     sends_temperature: bool,
     text_leaves_device: bool,
     client: Client,
+    /// 준비 운전(`warm_up`)만 쓰는 클라이언트. `client` 와 같고(프록시·리다이렉트 규칙) 연결 시간 제한
+    /// [`crate::stt::CONNECT_TIMEOUT`] 만 더한다(D-60) — 꺼진 원격 자체 서버에 연결이 응답 없이 걸리면 OS 의 TCP 연결
+    /// 제한까지 「모델을 올리는 중」으로 기다리지 않고 곧 실패해 정리가 평소대로 간다. 연결된 뒤의 응답(모델 올리기)에는
+    /// 제한을 두지 않는다. 정리 요청은 체인의 `timeout_ms` 가 자르므로 `client` 를 그대로 쓴다.
+    warm_up_client: Client,
 }
 
 impl OpenAiCompatibleLlm {
@@ -52,6 +57,10 @@ impl OpenAiCompatibleLlm {
             reasoning_effort: None,
             text_leaves_device: !http::is_loopback(&base),
             client: http::client(http::is_loopback(&base))?,
+            warm_up_client: http::client_with_connect_timeout(
+                http::is_loopback(&base),
+                crate::stt::CONNECT_TIMEOUT,
+            )?,
         })
     }
 
@@ -261,7 +270,7 @@ impl LlmProvider for OpenAiCompatibleLlm {
     }
 
     /// 고정 내용에 `max_tokens: 1` 로 한 번 보낸다. 응답은 성공 상태이고 JSON 이면 되고, 내용·종료 사유(1토큰이라
-    /// 대개 `length`)는 보지 않는다.
+    /// 대개 `length`)는 보지 않는다. 연결 시간 제한이 있는 `warm_up_client` 로 보낸다(D-60).
     async fn warm_up(&self, cancel: CancelToken) -> Result<(), ProviderError> {
         let body = WarmUpRequest {
             model: &self.model,
@@ -272,7 +281,7 @@ impl LlmProvider for OpenAiCompatibleLlm {
             max_tokens: 1,
             stream: false,
         };
-        let mut request = self.client.post(self.endpoint.clone()).json(&body);
+        let mut request = self.warm_up_client.post(self.endpoint.clone()).json(&body);
         if let Some(key) = &self.api_key {
             request = request.header(AUTHORIZATION, http::secret_header("Bearer ", key)?);
         }

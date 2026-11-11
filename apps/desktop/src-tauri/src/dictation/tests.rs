@@ -1739,10 +1739,10 @@ async fn clipboard_notice_of_the_previous_utterance_shows_after_the_next_recordi
             earlier: true,
         })
     );
-    // 녹음마다 켜고, 둘 다 끝난 뒤 한 번 내린다.
+    // 첫 녹음에 켜고(같은 단계는 다시 넘기지 않는다), 둘 다 끝난 뒤 한 번 내린다.
     assert_eq!(
         *rig.hotkeys.busy.lock().unwrap(),
-        vec![HotkeyBusy::All, HotkeyBusy::All, HotkeyBusy::Idle]
+        vec![HotkeyBusy::All, HotkeyBusy::Idle]
     );
 }
 
@@ -3322,6 +3322,41 @@ async fn the_global_cancel_closes_a_lone_panel_and_keeps_its_result() {
         .unwrap();
     assert_eq!(pasted.id, done.id);
     assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+}
+
+/// D-59: 패널이 키를 가진 동안은 전역 `cancel` 을 내려(`Idle`) 패널의 `Esc` 가 모드대로 동작하게 하고, 키를 잃으면
+/// 다시 등록하고(`CancelOnly`), 다시 얻으면 내린다. 닫힌 뒤 늦게 온 키 알림은 아무것도 바꾸지 않는다.
+#[tokio::test]
+async fn the_global_cancel_is_registered_only_while_the_panel_lacks_key() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    let busy = || rig.hotkeys.busy.lock().unwrap().clone();
+    assert_eq!(busy(), vec![HotkeyBusy::All, HotkeyBusy::CancelOnly]);
+
+    rig.dictation.preview_key_changed(true);
+    assert_eq!(busy().last(), Some(&HotkeyBusy::Idle));
+    rig.dictation.preview_key_changed(false);
+    assert_eq!(busy().last(), Some(&HotkeyBusy::CancelOnly));
+    rig.dictation.preview_key_changed(true);
+    assert_eq!(
+        busy(),
+        vec![
+            HotkeyBusy::All,
+            HotkeyBusy::CancelOnly,
+            HotkeyBusy::Idle,
+            HotkeyBusy::CancelOnly,
+            HotkeyBusy::Idle,
+        ]
+    );
+
+    rig.dictation.preview_cancel().unwrap();
+    let done = finished(processing).await;
+    assert_eq!(done.status, UtteranceStatus::Cancelled);
+    let before = busy();
+    assert_eq!(before.last(), Some(&HotkeyBusy::Idle));
+    rig.dictation.preview_key_changed(false);
+    assert_eq!(busy(), before);
 }
 
 /// D-59: 같은 키가 전역 `cancel` 과 패널 `Esc` 로 함께 오거나 빠르게 두 번 눌려도 패널은 한 번만 닫히고, 패널 뒤에서

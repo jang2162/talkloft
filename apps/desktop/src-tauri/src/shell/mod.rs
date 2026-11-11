@@ -226,6 +226,19 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
             ui,
         },
     );
+    // 패널 창이 키를 얻고 잃으면 전역 `cancel` 등록을 고친다(D-59). 메인 스레드에서 상태를 차례대로 적고, 단축키
+    // 서비스는 응답을 기다리므로 넘기기는 메인 스레드 밖에서 한다(넘길 때 상태를 다시 읽어 순서가 바뀌어도 맞다).
+    preview_panel::on_key_change({
+        let dictation = Arc::downgrade(&dictation);
+        move |has_key| {
+            let Some(dictation) = dictation.upgrade() else {
+                return;
+            };
+            if dictation.note_preview_key(has_key) {
+                tauri::async_runtime::spawn_blocking(move || dictation.sync_busy());
+            }
+        }
+    });
     // 단축키 스레드가 보낸 명령을 받은 순서대로 넘긴다(`Dictation::handle` 의 순서 계약). 녹음 시작은 포커스 앱
     // 읽기·마이크 열기를 기다리는 블로킹 일이라 블로킹 스레드 하나에서 돈다. 처리 작업은 그 안에서 tokio 로 띄운다.
     let flow = Arc::clone(&dictation);

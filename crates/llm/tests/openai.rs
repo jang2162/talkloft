@@ -494,3 +494,55 @@ async fn warm_up_reports_a_server_error_by_kind() {
     assert_eq!(error.kind(), ErrorKind::Unavailable);
     assert_no_canary(&format!("{error:?} {error}"));
 }
+
+/// 연결 단계가 끝나지 않는 주소: TCP 연결은 받고 TLS 핸드셰이크에 답하지 않는 로컬 서버에 `https` 로 간다. reqwest 의
+/// 연결 시간 제한은 TCP 연결과 TLS 핸드셰이크를 함께 잰다. 꺼진 사설망 상대처럼 SYN 에 답이 없는 경우는 바깥 네트워크
+/// 없이 흉내 내기 어렵다 — macOS 루프백은 받지 않는 소켓의 대기열이 차면 걸리지 않고 곧바로 재설정으로 답한다. 돌려준
+/// 작업이 살아 있는 동안 받은 연결을 쥐고 아무것도 보내지 않는다.
+async fn stalled_base_url() -> (String, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            held.push(stream);
+        }
+    });
+    (format!("https://{addr}/v1"), task)
+}
+
+/// D-60: 준비 운전은 연결 시간 제한([`talkloft_llm::CONNECT_TIMEOUT`], 3초) 안에 연결하지 못하면 `connect failed` 로
+/// 끝난다 — 정리가 그 실패 뒤 평소대로 간다. 제한이 없으면 연결 단계에서 끝없이(SYN 무응답이면 OS 의 TCP 연결 제한까지)
+/// 기다린다. 느린 CI 에서 흔들리지 않게 판정은 제한의 세 배 안에 끝나는지만 본다.
+#[tokio::test]
+async fn warm_up_gives_up_when_the_connection_does_not_complete() {
+    let (base, server) = stalled_base_url().await;
+    let llm = OpenAiCompatibleLlm::new("local", &base, "m", None).unwrap();
+    let started = Instant::now();
+    let limit = talkloft_llm::CONNECT_TIMEOUT * 3;
+    let error = tokio::time::timeout(limit, llm.warm_up(CancelToken::new()))
+        .await
+        .expect("연결 시간 제한 안에 끝난다")
+        .unwrap_err();
+    assert_eq!(error, ProviderError::unavailable("connect failed"));
+    assert!(started.elapsed() < limit);
+    server.abort();
+}
+
+/// D-60: 연결된 뒤의 응답(모델 올리기)에는 제한이 없다 — 연결 시간 제한보다 오래 걸리는 응답도 기다린다.
+#[tokio::test]
+async fn warm_up_waits_for_a_slow_response_past_the_connect_timeout() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(ok_body(json!("H"), "length"))
+                .set_delay(talkloft_llm::CONNECT_TIMEOUT + Duration::from_millis(500)),
+        )
+        .mount(&server)
+        .await;
+    let llm =
+        OpenAiCompatibleLlm::new("local", &format!("{}/v1", server.uri()), "m", None).unwrap();
+    llm.warm_up(CancelToken::new()).await.unwrap();
+}

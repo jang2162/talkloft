@@ -43,7 +43,7 @@ VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 �
 | 동작 | 기본값 | 설명 |
 | --- | --- | --- |
 | `record` | macOS `right_option` / Windows `ctrl+alt+space`, `hybrid` | 포커스 앱으로 프로필을 자동 선택해 녹음 |
-| `cancel` | `escape` | 녹음·처리 중이거나 미리보기 패널이 열려 있을 때만 가로챔. 대기 중인 작업을 버리고 아무것도 입력하지 않음(패널은 `Esc`와 같게 닫음) |
+| `cancel` | `escape` | 녹음·처리 중이거나 미리보기 패널이 열려 있고 키를 잃었을 때만 가로챔. 대기 중인 작업을 버리고 아무것도 입력하지 않음(패널은 보기 모드의 `Esc`와 같게 닫음) |
 | `paste_last` | 없음 | 마지막 결과를 다시 붙여넣기 |
 | `retry_last` | 없음 | 마지막 발화를 현재 설정으로 다시 처리 (오디오는 메모리에 있는 동안만) |
 | `fix_last` | 없음 | 마지막 발화의 결과 편집 창 열기. 저장하면 수정 로그(D-10)에 남음 |
@@ -55,9 +55,10 @@ VoiceInk 방식을 따른다. 녹음 단축키는 네 가지 동작 방식 중 �
 녹음 중에 취소한 녹음은 남기지 않는다(취소는 녹음을 버리는 것이다). 처리 중에 취소한 발화의 오디오는 남아 다시 처리할 수 있다. 다시 처리할 오디오가 없으면(앱을 다시 켰거나 녹음 중에 취소했으면) 알약에 알린다. 녹음 중에 누르면 알리지 않고 무시한다. `retry_last`로 다시 처리하는 중에 또 누르면 무시한다(오디오 복사본도 만들지 않는다, D-31). 보통 받아쓰기를 처리하는 중에 누른 `retry_last`는 막지 않는다. 연달아 누르면 같은 텍스트가 여러 번 붙기 때문이다.
 
 - 단축키 값은 `escape`처럼 키 표기만 쓰거나 `{ keys, mode }`로 쓴다. `null`이나 `keys: null`은 단축키 없음이다.
-- `cancel`은 녹음·처리 중이거나 미리보기 패널이 열려 있을 때만 등록한다([D-59](../../adr/d-59-global-cancel-closes-the-preview-panel.md)). 늘 등록하면 모든 앱에서 Esc가 막힌다. 녹음 중 `Tab`(이번만 미리보기)은 녹음·처리 중에만 등록하고 패널만 열렸을 때는 등록하지 않는다(platform `HotkeyBusy`).
+- `cancel`은 녹음·처리 중이거나 미리보기 패널이 열려 있고 패널이 키를 잃었을 때만 등록한다([D-59](../../adr/d-59-global-cancel-closes-the-preview-panel.md)). 늘 등록하면 모든 앱에서 Esc가 막힌다. 패널이 키를 가진 동안 등록하면 패널의 모드별 `Esc`와 한글 조합 `Esc`를 삼킨다. 녹음 중 `Tab`(이번만 미리보기)은 녹음·처리 중에만 등록하고 패널만 열렸을 때는 등록하지 않는다(platform `HotkeyBusy`).
+- handy-keys는 막기 모드라 등록된 단축키는 다른 창·패널에 가지 않는다. 등록 범위를 넓힐 때는 그 키를 앱의 창이 다른 뜻으로 쓰는지 본다.
 - 녹음이 아닌 동작(`paste_last`, `retry_last`, `fix_last`)은 누를 때 한 번 실행한다.
-- 미리보기 패널이 열린 동안 `paste_last`·`retry_last`와 녹음 단축키는 거절하고 알약에 알리며, `cancel`은 패널을 취소하고 다른 녹음·처리는 끊지 않는다([플로팅 UI](floating-ui.md) 「포커스 처리」, [D-52](../../adr/d-52-preview-cancel-keeps-result.md)). 패널이 키를 잃어도 `cancel`로 닫을 수 있다([D-59](../../adr/d-59-global-cancel-closes-the-preview-panel.md)).
+- 미리보기 패널이 열린 동안 `paste_last`·`retry_last`와 녹음 단축키는 거절하고 알약에 알리며, `cancel`은 패널을 취소하고 다른 녹음·처리는 끊지 않는다([플로팅 UI](floating-ui.md) 「포커스 처리」, [D-52](../../adr/d-52-preview-cancel-keeps-result.md)). 패널이 키를 잃어도 `cancel`로 닫을 수 있고, 패널이 키를 가진 동안은 패널의 `Esc`가 모드대로 동작한다([D-59](../../adr/d-59-global-cancel-closes-the-preview-panel.md)).
 - `paste_last`·`fix_last`의 「마지막 결과」는 최근 발화 50개 중 `final_text`가 있는(입력했거나 클립보드에 남긴) 가장 최근 발화다. 취소·실패 발화는 고칠 결과가 없어 건너뛴다. 미리보기에서 `Esc`로 취소한 발화는 `final_text`에 패널의 결과가 있어 고른다([D-52](../../adr/d-52-preview-cancel-keeps-result.md)). 텍스트는 그 발화의 가장 최근 수정(`correction`), 없으면 `final_text`다.
 - `paste_last`는 지금 앞에 있는 앱에 프로필 없는 기본 출력 설정(Cmd+V·Ctrl+V, Enter 안 누름)으로 붙여넣는다.
 - `retry_last`는 오디오를 지금 설정(VAD·STT·사전·프로필 설정)으로 다시 처리해 **새 발화**로 기록하고 입력한다. 프로필은 원래 발화의 프로필 ID 를 지금 `profiles.yaml` 에서 다시 찾고, 없거나 꺼졌으면 누른 순간 앞에 있는 앱으로 다시 고른다. 붙여넣기는 보통 받아쓰기와 같은 규칙(규칙 7, 붙여넣기 직렬화, 취소)을 따르고, 규칙 7 의 「녹음을 시작한 앱」은 `retry_last` 를 누른 순간 앞에 있던 앱이다.

@@ -452,7 +452,10 @@ async fn waiting_for_warm_up_is_outside_the_timeout_and_budget() {
         )],
         ms(3500),
     );
-    let ready = tokio::time::sleep(ms(10_000));
+    let ready = async {
+        tokio::time::sleep(ms(10_000)).await;
+        true
+    };
     let watch = async {
         tokio::time::sleep(ms(9_000)).await;
         local.calls()
@@ -497,7 +500,7 @@ async fn cancelling_while_waiting_for_warm_up_skips_the_cleanup() {
             &chain,
             &cleaner_skipping(0),
             &cancel,
-            std::future::pending(),
+            std::future::pending::<bool>(),
         ),
     )
     .await
@@ -522,12 +525,42 @@ async fn a_skipped_cleanup_does_not_wait_for_warm_up() {
             &chain,
             &cleaner(),
             &CancelToken::new(),
-            std::future::pending(),
+            std::future::pending::<bool>(),
         ),
     )
     .await
     .expect("기다리지 않는다");
     assert_eq!(a.calls(), 0);
+}
+
+/// D-60: `ready` 가 실제로 기다렸다고 할 때(`true`)만 그 시간을 예산 기준에 더한다(같은 값으로 `llm waited for
+/// warm-up` 도 그때만 남긴다 — manual-check 「LLM 준비 운전」이 그 줄을 기다린 증거로 쓴다). `false` 면 그동안 흐른
+/// 3초가 예산(3.5초)에서 빠져 1.5초 걸리는 칸이 끝나지 못한다.
+#[tokio::test(start_paused = true)]
+async fn only_an_actual_wait_moves_the_budget() {
+    async fn cleaned_after(waited: bool) -> Option<String> {
+        let session =
+            record_session(vec![Step::ok("리액트 고쳤거든요", 100)], &[(500, 0, 500)]).await;
+        let mut trace = Trace::from_session(session, &replacer(), context());
+        let local = FakeLlm::new("local", vec![Step::ok("React 고쳤습니다.", 1500)]);
+        let chain = LlmChain::new(
+            vec![ChainEntry::new(local as Arc<dyn LlmProvider>, None)],
+            ms(3500),
+        );
+        let ready = async move {
+            tokio::time::sleep(ms(3000)).await;
+            waited
+        };
+        trace
+            .run_llm_when_ready(&chain, &cleaner_skipping(0), &CancelToken::new(), ready)
+            .await;
+        trace
+            .to_new_utterance(other_device(), UtteranceStatus::Inserted)
+            .fields
+            .llm_provider
+    }
+    assert_eq!(cleaned_after(true).await.as_deref(), Some("local"));
+    assert_eq!(cleaned_after(false).await, None);
 }
 
 #[tokio::test(start_paused = true)]

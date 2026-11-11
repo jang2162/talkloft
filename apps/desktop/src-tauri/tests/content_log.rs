@@ -207,7 +207,7 @@ impl Output for SameApp {
 struct Quiet;
 
 impl HotkeyControl for Quiet {
-    fn set_busy(&self, _: bool) {}
+    fn set_busy(&self, _: talkloft_platform::HotkeyBusy) {}
     fn recording_ended(&self) {}
 }
 

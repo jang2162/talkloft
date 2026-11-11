@@ -69,18 +69,27 @@ test("대비 계산은 WCAG 값과 맞는다", () => {
 
 test("처리 중: 이름과 지금 정리를 맡은 LLM 제공자", () => {
   const view = pillView(
-    { state: "processing", profile: profile({ name: "메신저" }), llm_provider: "anthropic-fast" },
+    { state: "processing", profile: profile({ name: "메신저" }), llm_provider: "anthropic-fast", loading_model: false },
     "light",
   );
   assert.equal(view.kind, "processing");
   if (view.kind !== "processing") return;
   assert.equal(view.head.name, "메신저");
   assert.equal(view.llmProvider, "anthropic-fast");
+  assert.equal(view.working, "정리 중");
+});
+
+test("처리 중: 준비 운전을 기다리면 「모델을 올리는 중」과 그 제공자(D-60)", () => {
+  const view = pillView({ state: "processing", profile: null, llm_provider: "local", loading_model: true }, "light");
+  assert.equal(view.kind, "processing");
+  if (view.kind !== "processing") return;
+  assert.equal(view.working, "모델을 올리는 중");
+  assert.equal(view.llmProvider, "local");
 });
 
 test("처리 중: LLM 을 부르기 전과 부르지 않는 발화는 제공자가 없다", () => {
   for (const llm_provider of [null, "", "  "]) {
-    const view = pillView({ state: "processing", profile: null, llm_provider }, "dark");
+    const view = pillView({ state: "processing", profile: null, llm_provider, loading_model: false }, "dark");
     assert.equal(view.kind, "processing");
     if (view.kind !== "processing") return;
     assert.equal(view.head.name, "받아쓰기");

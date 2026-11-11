@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use handy_keys::Hotkey;
 use talkloft_config::{HotkeyAction, HotkeyMode, Platform, RegisteredHotkey};
 
-use crate::hotkey::{parse_keys, KeyEdge};
+use crate::hotkey::{parse_keys, HotkeyBusy, KeyEdge};
 
 /// How often the monitor thread polls.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -173,7 +173,8 @@ pub struct SecureInputFallback<R: FallbackRegistrar> {
     platform: Platform,
     bindings: Vec<RegisteredHotkey>,
     sustained: bool,
-    cancel_requested: bool,
+    /// talkloft: which busy-only bindings (cancel, preview `Tab`) the app wants now (D-59).
+    busy: HotkeyBusy,
     /// Bindings shadow-registered through the Carbon path (possibly
     /// with widened modifiers), kept so deactivation unregisters the
     /// exact strings we registered.
@@ -196,7 +197,7 @@ impl<R: FallbackRegistrar> SecureInputFallback<R> {
             platform,
             bindings: Vec::new(),
             sustained: false,
-            cancel_requested: false,
+            busy: HotkeyBusy::Idle,
             registered: Vec::new(),
             held: Vec::new(),
             report: FallbackReport::default(),
@@ -229,9 +230,10 @@ impl<R: FallbackRegistrar> SecureInputFallback<R> {
 
     /// Shadow the Cancel binding only while a recording and sustained Secure Input overlap,
     /// mirroring when the cancel hotkey itself is registered. talkloft: the preview `Tab`
-    /// ([`HotkeyAction::only_while_busy`]) follows the same rule.
-    pub fn set_cancel_requested(&mut self, requested: bool) {
-        self.cancel_requested = requested;
+    /// ([`HotkeyAction::only_while_busy`]) follows the same rule, and while only the preview panel is
+    /// open ([`HotkeyBusy::CancelOnly`], D-59) only Cancel is shadowed.
+    pub fn set_busy(&mut self, busy: HotkeyBusy) {
+        self.busy = busy;
         if self.sustained {
             self.reconcile();
         }
@@ -275,7 +277,7 @@ impl<R: FallbackRegistrar> SecureInputFallback<R> {
         let mut wanted: Vec<(ShadowBinding, bool)> = Vec::new();
         if self.sustained {
             for binding in &self.bindings {
-                if binding.action.only_while_busy() && !self.cancel_requested {
+                if binding.action.only_while_busy() && !self.busy.allows(&binding.action) {
                     continue;
                 }
                 match plan_fallback_binding(binding, self.platform) {
@@ -995,9 +997,9 @@ mod tests {
         let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
         fallback.set_bindings(bindings());
         fallback.set_sustained(true);
-        fallback.set_cancel_requested(true);
+        fallback.set_busy(HotkeyBusy::All);
         assert!(actions(&fallback.registrar().live).contains(&HotkeyAction::Cancel));
-        fallback.set_cancel_requested(false);
+        fallback.set_busy(HotkeyBusy::Idle);
         assert!(!actions(&fallback.registrar().live).contains(&HotkeyAction::Cancel));
     }
 
@@ -1009,8 +1011,22 @@ mod tests {
         fallback.set_bindings(list);
         fallback.set_sustained(true);
         assert!(!actions(&fallback.registrar().live).contains(&HotkeyAction::Preview));
-        fallback.set_cancel_requested(true);
+        fallback.set_busy(HotkeyBusy::All);
         assert!(actions(&fallback.registrar().live).contains(&HotkeyAction::Preview));
+    }
+
+    /// talkloft D-59: while only the preview panel is open, Cancel is shadowed but `Tab` is not.
+    #[test]
+    fn only_cancel_is_shadowed_while_only_the_panel_is_open() {
+        let mut fallback = SecureInputFallback::new(FakeCarbon::default(), Platform::MacOs);
+        let mut list = bindings();
+        list.push(binding(HotkeyAction::Preview, "tab"));
+        fallback.set_bindings(list);
+        fallback.set_sustained(true);
+        fallback.set_busy(HotkeyBusy::CancelOnly);
+        let live = actions(&fallback.registrar().live);
+        assert!(live.contains(&HotkeyAction::Cancel));
+        assert!(!live.contains(&HotkeyAction::Preview));
     }
 
     #[test]
@@ -1020,7 +1036,7 @@ mod tests {
         fallback.set_bindings(bindings());
         fallback.set_sustained(true);
         let before = fallback.registrar().registrations;
-        fallback.set_cancel_requested(true);
+        fallback.set_busy(HotkeyBusy::All);
         assert_eq!(
             fallback.registrar().registrations,
             before + 1,

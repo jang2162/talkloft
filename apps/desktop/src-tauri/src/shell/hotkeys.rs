@@ -14,7 +14,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use talkloft_config::{HotkeyAction, Platform, RegisteredHotkey};
-use talkloft_platform::{HotkeyCommand, HotkeyService, KeyEdge, RegisterError, RegistrationReport};
+use talkloft_platform::{
+    HotkeyBusy, HotkeyCommand, HotkeyService, KeyEdge, RegisterError, RegistrationReport,
+};
 
 use super::secure_input::SecureInput;
 use crate::dictation::HotkeyControl;
@@ -252,7 +254,7 @@ impl Inner {
 }
 
 impl HotkeyControl for Hotkeys {
-    fn set_busy(&self, busy: bool) {
+    fn set_busy(&self, busy: HotkeyBusy) {
         let mut inner = self.lock();
         if let Some(service) = &inner.service
             && let Ok(reports) = service.set_busy(busy)
@@ -261,7 +263,8 @@ impl HotkeyControl for Hotkeys {
             drop(reports);
         }
         inner.secure_input.set_busy(busy);
-        if let Some(pending) = inner.sync.set_busy(busy) {
+        // 미리보기 패널만 열린 동안(`CancelOnly`)도 바쁨으로 본다 — 단축키 목록 바꾸기·단축키 칸 기록은 패널이 닫힌 뒤로 미룬다.
+        if let Some(pending) = inner.sync.set_busy(busy != HotkeyBusy::Idle) {
             tracing::info!("applying hotkey bindings deferred while recording");
             inner.apply(pending);
         }
@@ -288,7 +291,8 @@ pub fn action_name(action: &HotkeyAction) -> String {
 }
 
 /// 설정의 단축키 목록에 녹음 중 `Tab`(이번 발화만 미리보기, D-51)을 더한다. 설정 칸이 없는 고정 키이고 `cancel` 처럼
-/// 녹음·처리 중에만 등록된다(platform `HotkeyAction::only_while_busy`). 사용자가 `cancel` 을 `tab` 으로 두었으면 둘이
+/// 녹음·처리 중에만 등록된다(platform `HotkeyAction::only_while_busy`). 미리보기 패널만 열린 동안은 `cancel` 과 달리 등록하지
+/// 않는다(D-59, platform `HotkeyBusy::CancelOnly`). 사용자가 `cancel` 을 `tab` 으로 두었으면 둘이
 /// 겹쳐 뒤의 것(이것)의 등록이 거절된다 — 그때 `Tab` 은 취소다.
 pub fn with_preview(mut bindings: Vec<RegisteredHotkey>) -> Vec<RegisteredHotkey> {
     bindings.push(RegisteredHotkey {

@@ -96,7 +96,8 @@ export function Pill() {
         ) : (
           <>
             <span className="pill-working">
-              정리 중<span className="pill-dots" aria-hidden />
+              {view.kind === "processing" ? view.working : "정리 중"}
+              <span className="pill-dots" aria-hidden />
             </span>
             {view.kind === "processing" && view.llmProvider && (
               <span className="pill-provider" aria-label="정리하는 LLM 제공자">

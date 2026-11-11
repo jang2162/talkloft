@@ -24,6 +24,9 @@ pub enum PillState {
         /// 지금 정리를 맡은 LLM 제공자(설정의 제공자 이름). 키를 뗀 뒤 STT 꼬리를 처리하는 동안과 LLM 을 부르지 않는
         /// 발화(짧은 발화, 정리 끔)는 `None` 이다. 체인이 다음 제공자로 넘어가면 그 이름으로 다시 온다.
         llm_provider: Option<String>,
+        /// `llm_provider` 의 준비 운전(모델 올리기)이 끝나기를 기다리는 중이다(D-60). 알약은 「정리 중」 대신 「모델을
+        /// 올리는 중」을 보인다.
+        loading_model: bool,
     },
     Notice {
         notice: Notice,

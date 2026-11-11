@@ -25,11 +25,11 @@ use talkloft_core::{
     SttChain, SttProvider, SttRequest, SttResult, Trace, TraceContext, TraceRecorder, async_trait,
 };
 use talkloft_platform::{
-    ClipboardOnlyReason, CommandKind, FocusError, FocusedApp, HotkeyCommand, InsertOptions,
-    PasteOptions, ReceiptStatus,
+    ClipboardOnlyReason, CommandKind, FocusError, FocusedApp, HotkeyBusy, HotkeyCommand,
+    InsertOptions, PasteOptions, ReceiptStatus,
 };
 use talkloft_runtime::logging::ContentLog;
-use talkloft_runtime::{Assembly, AssemblyError};
+use talkloft_runtime::{Assembly, AssemblyError, WarmUpRunning};
 use talkloft_store::{
     PromptVersionSource, Store, UnixMillis, UtteranceId, UtteranceMode, UtteranceStatus,
 };
@@ -92,6 +92,12 @@ pub trait LlmSource: Send + Sync {
     /// 녹음이 시작된 때 이번 발화의 정리 체인 맨 앞 제공자를 준비 운전한다(D-54, [`Assembly::warm_llm`]). 결과를
     /// 기다리지 않는다. 기본은 아무것도 하지 않는다.
     fn warm(&self, _assembly: &Assembly, _profile: Option<&Profile>) {}
+
+    /// `provider` 의 준비 운전이 지금 돌고 있으면 그것(D-60, [`Assembly::warm_up_running`]). 정리는 이것이 끝나기를
+    /// 기다린 뒤 보낸다. 기본은 없음이다.
+    fn warming(&self, _assembly: &Assembly, _provider: &str) -> Option<WarmUpRunning> {
+        None
+    }
 }
 
 /// 설정의 체인(프로필 `llm.chain`, 없으면 `llm.chain`)과 제공자를 그대로 쓴다([`Assembly::profile_llm_chain`]).
@@ -109,6 +115,10 @@ impl LlmSource for ConfiguredLlm {
     fn warm(&self, assembly: &Assembly, profile: Option<&Profile>) {
         // 작업 핸들은 버린다 — 준비 운전은 녹음·처리와 상관없이 제 시간 제한까지 돈다.
         drop(assembly.warm_llm(profile));
+    }
+
+    fn warming(&self, assembly: &Assembly, provider: &str) -> Option<WarmUpRunning> {
+        assembly.warm_up_running(provider)
     }
 }
 
@@ -145,9 +155,10 @@ pub trait PendingReceipt: Send {
     fn wait(self: Box<Self>) -> ReceiptStatus;
 }
 
-/// 단축키 서비스에 녹음·처리 중인지 알린다(`cancel` 은 그동안만 가로챈다).
+/// 단축키 서비스에 녹음·처리 중인지 알린다(`cancel` 은 그동안만 가로챈다). 미리보기 패널만 열려 있으면
+/// [`HotkeyBusy::CancelOnly`] 다(D-59, [`State::busy_level`]).
 pub trait HotkeyControl: Send + Sync {
-    fn set_busy(&self, busy: bool);
+    fn set_busy(&self, busy: HotkeyBusy);
     /// 녹음이 단축키 밖에서 끝났다(취소, 시작 실패). 녹음 단축키 상태를 처음으로 되돌린다.
     fn recording_ended(&self);
 }
@@ -219,8 +230,8 @@ struct State {
     retry_in_flight: Option<UtteranceId>,
     /// 녹음 중에 끝난 앞 발화의 알림(오래된 것부터). 그 녹음의 처리가 끝나면 보인다([`Dictation::settle`]).
     carried: Vec<Notice>,
-    /// 열려 있는 미리보기 패널. 그 발화는 `processing` 에 남지만 바쁨(`cancel`·`Tab` 등록)에 넣지 않고 전역 `cancel`
-    /// 도 끊지 않는다 — 패널의 `Esc` 가 그 발화의 취소다.
+    /// 열려 있는 미리보기 패널. 그 발화는 `processing` 에 남지만 바쁨(`cancel`·`Tab` 등록)에 넣지 않는다 — 패널만 열려
+    /// 있으면 `cancel` 만 등록하고(D-59) 전역 `cancel` 은 패널을 `Esc` 와 같게 닫는다.
     preview: Option<OpenPreview>,
 }
 
@@ -228,6 +239,18 @@ impl State {
     /// 열린 미리보기 패널의 발화 말고 처리 중인 발화가 있다(바쁨, `cancel`·`Tab` 등록).
     fn processing_besides_panel(&self) -> bool {
         self.processing_count_besides_panel() > 0
+    }
+
+    /// 단축키를 어디까지 등록할지(D-59): 녹음이나 패널 말고 처리 중인 발화가 있으면 `cancel`·`Tab` 둘 다, 패널만 열려
+    /// 있으면 `cancel` 만, 아무것도 없으면 내린다.
+    fn busy_level(&self) -> HotkeyBusy {
+        if self.recording.is_some() || self.processing_besides_panel() {
+            HotkeyBusy::All
+        } else if self.preview.is_some() {
+            HotkeyBusy::CancelOnly
+        } else {
+            HotkeyBusy::Idle
+        }
     }
 
     fn processing_count_besides_panel(&self) -> usize {
@@ -406,7 +429,7 @@ impl LlmProvider for ShownLlm {
         cancel: CancelToken,
     ) -> Result<LlmResult, ProviderError> {
         self.dictation
-            .show_llm_provider(self.pill.clone(), &self.cancel, self.inner.id());
+            .show_llm(self.pill.clone(), &self.cancel, self.inner.id(), false);
         self.inner.complete(req, cancel).await
     }
 }
@@ -608,7 +631,7 @@ impl Dictation {
             // 다음 녹음이 시작되면 앞 발화의 오디오는 버린다.
             state.last_audio = None;
         }
-        self.ports.hotkeys.set_busy(true);
+        self.ports.hotkeys.set_busy(HotkeyBusy::All);
         self.ports.ui.pill(PillState::Recording {
             profile: pill,
             started_at_ms: UnixMillis::now().0 as f64,
@@ -663,6 +686,7 @@ impl Dictation {
             self.ports.ui.pill(PillState::Processing {
                 profile: job.pill.clone(),
                 llm_provider: None,
+                loading_model: false,
             });
         }
         let this = Arc::clone(self);
@@ -780,15 +804,16 @@ impl Dictation {
             state.processing.insert(job.id, job.cancel.clone());
             state.retry_in_flight = Some(job.id);
         }
-        self.ports.hotkeys.set_busy(true);
+        self.ports.hotkeys.set_busy(HotkeyBusy::All);
         Some(self.spawn_processing(session, job, pressed_at))
     }
 
     /// 취소 단축키: 녹음 중이면 녹음을 버리고, 처리 중인 발화는 입력하지 않는다. 기록에는 `cancelled` 로 남는다.
     ///
     /// 미리보기 패널이 열려 있으면 패널만 취소하고(패널의 `Esc` 와 같다, D-52 로 결과가 남는다) 다른 녹음·처리는 끊지
-    /// 않는다. 다른 처리가 남아 바쁨이 켜진 동안은 패널의 `Esc` 를 이 단축키가 먼저 받는다 — 그때 뒤 발화를 끊으면
-    /// `auto` 발화는 결과가 남지 않아 되찾을 수 없다.
+    /// 않는다. 패널이 열린 동안은 이 단축키가 늘 등록돼 있어(D-59) 같은 키의 패널 `Esc` 를 이것이 먼저 받는다 — 그때 뒤
+    /// 발화를 끊으면 `auto` 발화는 결과가 남지 않아 되찾을 수 없다. 패널의 결정은 한 번만 보낸다(두 번째 누름은 패널이
+    /// 닫히기 전이면 아무것도 하지 않는다).
     fn cancel(self: &Arc<Self>) {
         let (active, processing) = {
             let mut state = self.lock();
@@ -934,8 +959,9 @@ impl Dictation {
     /// 패널이 뜰 때까지(앞 패널이 닫히기를 기다린 시간은 뺀다), 편집 시간은 `preview_ms` 로 따로 남긴다(「지연 기준」).
     /// 패널이 떴으면 취소·입력 실패여도 `latency_ms` 를 남긴다(storage.md).
     ///
-    /// 패널이 떠 있는 동안은 녹음·처리 중이 아니므로 `cancel`·`Tab` 단축키를 내린다(다른 처리가 남았으면 그대로 둔다) —
-    /// 사용자가 다른 앱으로 가도 그 앱에서 Esc·Tab 이 막히지 않게. `Esc` 는 패널이 받는다.
+    /// 패널이 떠 있는 동안은 녹음·처리 중이 아니므로 `Tab` 단축키를 내리고 `cancel` 만 둔다(D-59, 다른 처리가 남았으면
+    /// 둘 다 그대로 둔다) — 다른 앱의 `Tab` 은 막지 않고, 패널이 키를 잃어도 전역 `cancel` 로 닫을 수 있게. 전역 `cancel`
+    /// 이 등록된 동안은 같은 키의 패널 `Esc` 보다 그것이 먼저 받는다.
     ///
     /// 입력으로 끝나면 패널의 차례(`turn`)를 쥔 채 돌려준다 — 그 입력을 마칠 때까지 다른 패널·입력이 끼어들지 않게.
     async fn run_preview(
@@ -974,10 +1000,13 @@ impl Dictation {
                 decision: Some(decide),
             });
             let recording = state.recording.is_some();
-            (!recording && !state.processing_besides_panel(), recording)
+            let level = state.busy_level();
+            ((level != HotkeyBusy::All).then_some(level), recording)
         };
-        if release {
-            self.ports.hotkeys.set_busy(false);
+        // 패널만 남으면 `Tab` 을 내리고 `cancel` 만 둔다(D-59) — 다른 앱의 `Tab` 은 막지 않고, 패널이 키를 잃어도 전역
+        // `cancel` 로 닫을 수 있게.
+        if let Some(level) = release {
+            self.ports.hotkeys.set_busy(level);
         }
         if !recording {
             self.ports.ui.pill(PillState::Hidden);
@@ -1202,7 +1231,35 @@ impl Dictation {
             &assembly.config().dictionary,
             prompt_source(profile, prompts),
         );
-        trace.run_llm(&chain, &cleaner, &job.cancel).await;
+        // D-60: 체인 맨 앞 제공자의 준비 운전이 돌고 있으면 끝나기를 기다린 뒤 보낸다. 기다리는 동안 알약은 「모델을
+        // 올리는 중」이다. 기다림은 정리를 실제로 부를 때만 시작한다(core 가 짧은 발화 등을 거른 뒤 `ready` 를 기다린다).
+        let warming = chain.entries().first().and_then(|entry| {
+            let provider = entry.provider.id();
+            self.ports
+                .llm
+                .warming(assembly, provider)
+                .map(|running| (provider.to_owned(), running))
+        });
+        let ready = async {
+            if let Some((provider, running)) = &warming
+                && !running.is_finished()
+            {
+                tracing::info!(utterance = %job.id, provider, "llm waits for warm-up");
+                self.show_llm(job.pill.clone(), &job.cancel, provider, true);
+                running.finished().await;
+            }
+        };
+        trace
+            .run_llm_when_ready(&chain, &cleaner, &job.cancel, ready)
+            .await;
+        // 기다리던 발화를 취소했으면 준비 운전도 끊는다 — 끝없이 걸린 서버를 놓아 다음 발화가 다시 기다리지 않게.
+        if let Some((provider, running)) = warming
+            && job.cancel.is_cancelled()
+            && !running.is_finished()
+        {
+            tracing::info!(utterance = %job.id, provider, "llm warm-up aborted by cancel");
+            running.abort();
+        }
     }
 
     /// 칸마다 [`ShownLlm`] 을 씌운다. 시간 제한과 예산은 그대로다.
@@ -1226,7 +1283,15 @@ impl Dictation {
     /// 처리 중 알약에 지금 부르는 LLM 제공자를 보인다(floating-ui.md 「상태와 화면」의 처리). 다음 녹음이 시작됐으면
     /// 알약은 그 녹음을 보이고 있으므로, 취소됐으면 알약이 곧 닫히므로 건드리지 않는다. 녹음 시작과 엇갈리지 않게
     /// 상태를 잠근 채 보낸다 — 녹음이 먼저 잡았으면 여기서 보지 않고, 여기가 먼저면 녹음 알약이 뒤에 덮는다.
-    fn show_llm_provider(&self, pill: Option<PillProfile>, cancel: &CancelToken, provider: &str) {
+    ///
+    /// `loading_model` 이면 그 제공자의 준비 운전(모델 올리기)이 끝나기를 기다리는 중이다(D-60).
+    fn show_llm(
+        &self,
+        pill: Option<PillProfile>,
+        cancel: &CancelToken,
+        provider: &str,
+        loading_model: bool,
+    ) {
         let state = self.lock();
         if state.recording.is_some() || cancel.is_cancelled() {
             return;
@@ -1234,6 +1299,7 @@ impl Dictation {
         self.ports.ui.pill(PillState::Processing {
             profile: pill,
             llm_provider: Some(provider.to_owned()),
+            loading_model,
         });
         drop(state);
     }
@@ -1278,14 +1344,15 @@ impl Dictation {
         (delivery, waited)
     }
 
-    /// 처리 하나가 끝났다. 녹음도 다른 처리도 없으면 `cancel` 을 내리고 알약을 닫거나 알림을 띄운다.
+    /// 처리 하나가 끝났다. 녹음도 다른 처리도 없으면 `cancel` 을 내리고(미리보기 패널만 남았으면 `cancel` 만 둔다, D-59)
+    /// 알약을 닫거나 알림을 띄운다.
     ///
     /// 녹음 중에 끝난 발화의 알림은 버리지 않고 맡아 두었다가(`carried`), 녹음이 끝나고 처리까지 마쳐 한가해지면 보인다
     /// (text-insertion.md 「붙여넣을 수 없는 경우」의 알림). 이 발화에도 알림이 있으면 그것을 먼저 보이고 맡은 것을
     /// 차례로 이어 보인다. 다만 뒤 발화가 클립보드에 남았으면 앞 발화의 「클립보드에만」 알림은 버린다 — 앞 발화 텍스트는
     /// 이미 클립보드에 없어 틀린 말이 된다([`carry`]). 버린 알림의 발화는 기록 화면이 「클립보드에만」으로 따로 표시한다.
     fn settle(&self, id: UtteranceId, notice: Option<Notice>) {
-        let (idle, mut show) = {
+        let (level, mut show) = {
             let mut state = self.lock();
             state.processing.remove(&id);
             if state.retry_in_flight == Some(id) {
@@ -1295,10 +1362,11 @@ impl Dictation {
                 if let Some(notice) = notice {
                     carry(&mut state.carried, notice);
                 }
-                (false, Vec::new())
+                (None, Vec::new())
             } else {
-                // 열린 미리보기 패널의 발화는 바쁨에 넣지 않는다 — 패널이 떠 있는 동안 `cancel`·`Tab` 을 내린다.
+                // 열린 미리보기 패널의 발화는 바쁨에 넣지 않는다 — 패널만 남으면 `cancel` 만 둔다(D-59).
                 let idle = !state.processing_besides_panel();
+                let level = idle.then(|| state.busy_level());
                 let own = notice.map(|notice| {
                     if is_clipboard(&notice) {
                         state.carried.retain(|n| !is_clipboard(n));
@@ -1325,11 +1393,11 @@ impl Dictation {
                 if show.is_empty() && idle {
                     show.push(PillState::Hidden);
                 }
-                (idle, show)
+                (level, show)
             }
         };
-        if idle {
-            self.ports.hotkeys.set_busy(false);
+        if let Some(level) = level {
+            self.ports.hotkeys.set_busy(level);
         }
         match show.len() {
             0 => {}

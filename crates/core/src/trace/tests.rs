@@ -438,6 +438,98 @@ async fn cancelled_llm_outputs_nothing_and_records_cancelled() {
     assert_eq!(row.fields.replaced_text.unwrap().expose(), "React");
 }
 
+/// D-60: 준비 운전을 기다리는 동안 정리 요청을 보내지 않고, 기다린 시간은 칸 시간 제한·발화 예산에 들어가지 않는다.
+/// 키를 뗀 뒤 10초를 기다렸어도 예산(3.5초)이 남아 1.5초 걸리는 칸이 정리한다.
+#[tokio::test(start_paused = true)]
+async fn waiting_for_warm_up_is_outside_the_timeout_and_budget() {
+    let session = record_session(vec![Step::ok("리액트 고쳤거든요", 100)], &[(500, 0, 500)]).await;
+    let mut trace = Trace::from_session(session, &replacer(), context());
+    let local = FakeLlm::new("local", vec![Step::ok("React 고쳤습니다.", 1500)]);
+    let chain = LlmChain::new(
+        vec![ChainEntry::new(
+            local.clone() as Arc<dyn LlmProvider>,
+            Some(ms(2000)),
+        )],
+        ms(3500),
+    );
+    let ready = tokio::time::sleep(ms(10_000));
+    let watch = async {
+        tokio::time::sleep(ms(9_000)).await;
+        local.calls()
+    };
+    let (cleaner, cancel) = (cleaner_skipping(0), CancelToken::new());
+    let ((), calls_while_waiting) = tokio::join!(
+        trace.run_llm_when_ready(&chain, &cleaner, &cancel, ready),
+        watch
+    );
+    assert_eq!(calls_while_waiting, 0, "기다리는 동안 보내지 않는다");
+    assert_eq!(
+        trace.outcome(),
+        Outcome::Insert(&"React 고쳤습니다.".into())
+    );
+    let row = trace.to_new_utterance(other_device(), UtteranceStatus::Inserted);
+    assert_eq!(row.fields.llm_provider.as_deref(), Some("local"));
+    assert_eq!(row.fields.llm_skipped_reason, None);
+}
+
+/// D-60: 기다리는 동안 취소하면 정리하지 않고 돌아온다.
+#[tokio::test(start_paused = true)]
+async fn cancelling_while_waiting_for_warm_up_skips_the_cleanup() {
+    let session = record_session(vec![Step::ok("리액트", 100)], &[(500, 0, 500)]).await;
+    let mut trace = Trace::from_session(session, &replacer(), context());
+    let a = FakeLlm::new("a", vec![Step::ok("x", 10)]);
+    let chain = LlmChain::new(
+        vec![ChainEntry::new(
+            a.clone() as Arc<dyn LlmProvider>,
+            Some(ms(2000)),
+        )],
+        ms(3500),
+    );
+    let cancel = trace.session.cancel.clone();
+    let c = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(ms(100)).await;
+        c.cancel();
+    });
+    tokio::time::timeout(
+        ms(60_000),
+        trace.run_llm_when_ready(
+            &chain,
+            &cleaner_skipping(0),
+            &cancel,
+            std::future::pending(),
+        ),
+    )
+    .await
+    .expect("취소하면 기다림을 멈춘다");
+    assert_eq!(a.calls(), 0);
+    assert_eq!(trace.outcome(), Outcome::Cancelled);
+}
+
+/// D-60: 정리를 부르지 않는 짧은 발화는 준비 운전을 기다리지 않는다.
+#[tokio::test(start_paused = true)]
+async fn a_skipped_cleanup_does_not_wait_for_warm_up() {
+    let session = record_session(vec![Step::ok("리액트", 100)], &[(500, 0, 500)]).await;
+    let mut trace = Trace::from_session(session, &replacer(), context());
+    let a = FakeLlm::new("a", vec![Step::ok("x", 10)]);
+    let chain = LlmChain::new(
+        vec![ChainEntry::new(a.clone() as Arc<dyn LlmProvider>, None)],
+        ms(3500),
+    );
+    tokio::time::timeout(
+        ms(1),
+        trace.run_llm_when_ready(
+            &chain,
+            &cleaner(),
+            &CancelToken::new(),
+            std::future::pending(),
+        ),
+    )
+    .await
+    .expect("기다리지 않는다");
+    assert_eq!(a.calls(), 0);
+}
+
 #[tokio::test(start_paused = true)]
 async fn stt_failure_is_failed_and_skips_llm() {
     let session = record_session(

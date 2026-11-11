@@ -263,7 +263,7 @@ impl HotkeyControl for Hotkeys {
             drop(reports);
         }
         inner.secure_input.set_busy(busy);
-        // 미리보기 패널만 열린 동안(`CancelOnly`)도 바쁨으로 본다 — 단축키 목록 바꾸기·단축키 칸 기록은 패널이 닫힌 뒤로 미룬다.
+        // 미리보기 패널이 키를 잃은 동안(`CancelOnly`)도 바쁨으로 본다 — 단축키 목록 바꾸기·단축키 칸 기록은 패널이 닫히거나 키를 다시 얻을 때까지 미룬다.
         if let Some(pending) = inner.sync.set_busy(busy != HotkeyBusy::Idle) {
             tracing::info!("applying hotkey bindings deferred while recording");
             inner.apply(pending);

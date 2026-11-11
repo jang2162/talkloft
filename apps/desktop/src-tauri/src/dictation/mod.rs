@@ -155,8 +155,8 @@ pub trait PendingReceipt: Send {
     fn wait(self: Box<Self>) -> ReceiptStatus;
 }
 
-/// 단축키 서비스에 녹음·처리 중인지 알린다(`cancel` 은 그동안만 가로챈다). 미리보기 패널만 열려 있으면
-/// [`HotkeyBusy::CancelOnly`] 다(D-59, [`State::busy_level`]).
+/// 단축키 서비스에 녹음·처리 중인지 알린다(`cancel` 은 그동안만 가로챈다). 미리보기 패널만 열려 있고
+/// 키를 잃었으면 [`HotkeyBusy::CancelOnly`] 다(D-59, [`State::busy_level`]).
 pub trait HotkeyControl: Send + Sync {
     fn set_busy(&self, busy: HotkeyBusy);
     /// 녹음이 단축키 밖에서 끝났다(취소, 시작 실패). 녹음 단축키 상태를 처음으로 되돌린다.

@@ -10,6 +10,7 @@ import {
   CompositionTracker,
   editTarget,
   ESCAPE_SETTLE_MS,
+  IME_COMMIT_WINDOW_MS,
   isCompositionInput,
   keyTrace,
   changeMark,
@@ -481,4 +482,156 @@ test("진단 한 줄은 글자 키를 가린다", () => {
   const input = keyTrace({ type: "beforeinput", inputType: "insertCompositionText" }, 0, "edit_segment");
   assert.equal(input.input_type, "insertCompositionText");
   assert.equal(input.key, "");
+});
+
+
+// 앱 확인 결함 2(2f18880): 이 웹뷰는 조합 이벤트(compositionstart/update/end, insertCompositionText)를 한 번도 보내지
+// 않는다. 조합은 `insertText`(첫 자모) → `insertReplacementText`(바뀐 글자)와 keyCode 229 keydown 으로만 보이고, 조합을
+// 끝낸 키는 확정용 `insertReplacementText` 1~2ms 뒤 `isComposing=false` 로 온다. 아래 열은 실제 로그(`preview key trace`) 그대로다.
+
+type Ev = { type: string; key?: string; keyCode?: number; inputType?: string; t: number };
+
+const HA_THEN_ESC: Ev[] = [
+  { type: "beforeinput", inputType: "insertText", t: 227415 },
+  { type: "input", inputType: "insertText", t: 227416 },
+  { type: "keydown", key: "Process", keyCode: 229, t: 227417 },
+  { type: "keyup", key: "g", keyCode: 71, t: 227500 },
+  { type: "beforeinput", inputType: "insertReplacementText", t: 228135 },
+  { type: "input", inputType: "insertReplacementText", t: 228136 },
+  { type: "keydown", key: "Process", keyCode: 229, t: 228137 },
+  { type: "keyup", key: "k", keyCode: 75, t: 228200 },
+  // Esc 가 조합을 확정한다.
+  { type: "beforeinput", inputType: "insertReplacementText", t: 229716 },
+  { type: "input", inputType: "insertReplacementText", t: 229717 },
+];
+
+/** `Preview.tsx` 의 리스너처럼 이벤트를 먹이고, keydown·keyup 마다 판정(조작 이름, 조합이면 `composing`)을 돌려준다. */
+function replay(tracker: CompositionTracker, events: Ev[], mode: "edit_segment" | "edit_all" | "browse"): (string | null)[] {
+  const decisions: (string | null)[] = [];
+  for (const e of events) {
+    if (e.type === "beforeinput") tracker.input(e.inputType ?? "", e.t);
+    if (e.type !== "keydown" && e.type !== "keyup") continue;
+    const down = e.type === "keydown";
+    const composing = tracker.composing({ isComposing: false, keyCode: e.keyCode ?? 0 }, e.t, down);
+    const input = key({ key: e.key ?? "", composing });
+    const action = down ? panelKey(input, mode) : panelKeyUp(input, mode);
+    decisions.push(composing && down ? "composing" : (action?.kind ?? null));
+  }
+  return decisions;
+}
+
+test("결함 2: 조합 이벤트 없이 insertReplacementText 직후에 온 Escape 는 조합을 끝낸 키라 편집 칸을 닫지 않는다", () => {
+  for (const mode of ["edit_segment", "edit_all"] as const) {
+    const tracker = new CompositionTracker();
+    const target = editTarget(mode, 0);
+    tracker.editing(target);
+    const esc = { type: "keydown", key: "Escape", keyCode: 27, t: 229718 };
+    const decisions = replay(tracker, [...HA_THEN_ESC, esc, { type: "keyup", key: "Escape", keyCode: 27, t: 229800 }], mode);
+    assert.deepEqual(decisions, ["composing", null, "composing", null, "composing", null], mode);
+    // 두 번째 Escape(조합 없음)는 편집 칸을 닫는다 — 미룬 판정도 닫는다.
+    const second = replay(tracker, [{ type: "keydown", key: "Escape", keyCode: 27, t: 231000 }], mode);
+    assert.deepEqual(second, ["cancel_edit"], mode);
+    assert.equal(tracker.escapeSettled(231000, target), true, mode);
+  }
+});
+
+test("결함 2: 같은 순서에서 조합을 끝낸 Enter·화살표도 편집을 끝내지 않고, 그 다음 Enter 는 고치기 끝이다", () => {
+  for (const [k, keyCode] of [["Enter", 13], ["ArrowDown", 40], ["ArrowUp", 38]] as const) {
+    const tracker = new CompositionTracker();
+    tracker.editing(editTarget("edit_segment", 0));
+    const decisions = replay(tracker, [...HA_THEN_ESC, { type: "keydown", key: k, keyCode, t: 229718 }], "edit_segment");
+    assert.equal(decisions.at(-1), "composing", k);
+    assert.deepEqual(replay(tracker, [{ type: "keydown", key: "Enter", keyCode: 13, t: 231000 }], "edit_segment"), [
+      "commit_edit",
+    ]);
+  }
+});
+
+test("결함 2: 229 keydown 이 없던 글자 입력(영문) 직후의 Escape 는 편집 취소다", () => {
+  const tracker = new CompositionTracker();
+  tracker.editing(editTarget("edit_segment", 0));
+  const decisions = replay(
+    tracker,
+    [
+      { type: "keydown", key: "a", keyCode: 65, t: 100 },
+      { type: "beforeinput", inputType: "insertText", t: 101 },
+      { type: "keydown", key: "Escape", keyCode: 27, t: 110 },
+    ],
+    "edit_segment",
+  );
+  assert.deepEqual(decisions, [null, "cancel_edit"]);
+});
+
+test("결함 2: 조합을 확정하는 입력 없이 한참 뒤에 온 Escape 는 편집 취소다", () => {
+  const tracker = new CompositionTracker();
+  tracker.editing(editTarget("edit_segment", 0));
+  const late = HA_THEN_ESC.slice(0, 8);
+  const decisions = replay(tracker, [...late, { type: "keydown", key: "Escape", keyCode: 27, t: 228137 + IME_COMMIT_WINDOW_MS + 500 }], "edit_segment");
+  assert.equal(decisions.at(-1), "cancel_edit");
+});
+
+test("결함 2: 수정 키 keydown 은 조합을 풀지 않고, 조합과 무관한 keydown·blur·편집 칸 바뀜은 푼다", () => {
+  const shift = { type: "keydown", key: "Shift", keyCode: 16, t: 229000 };
+  const esc = { type: "keydown", key: "Escape", keyCode: 27, t: 229718 };
+  // Shift(쌍자음)가 끼어도 확정 Escape 는 조합 키다.
+  const t1 = new CompositionTracker();
+  t1.editing(editTarget("edit_segment", 0));
+  assert.equal(replay(t1, [...HA_THEN_ESC.slice(0, 8), shift, ...HA_THEN_ESC.slice(8), esc], "edit_segment").at(-1), "composing");
+  // 조합과 무관한 keydown(예: Tab) 뒤에는 풀린다.
+  const t2 = new CompositionTracker();
+  t2.editing(editTarget("edit_segment", 0));
+  const tab = { type: "keydown", key: "Tab", keyCode: 9, t: 229000 };
+  assert.equal(replay(t2, [...HA_THEN_ESC.slice(0, 8), tab, ...HA_THEN_ESC.slice(8), esc], "edit_segment").at(-1), "cancel_edit");
+  // blur 뒤에도.
+  const t3 = new CompositionTracker();
+  t3.editing(editTarget("edit_segment", 0));
+  replay(t3, HA_THEN_ESC, "edit_segment");
+  t3.blur();
+  assert.equal(replay(t3, [esc], "edit_segment").at(-1), "cancel_edit");
+  // 편집 칸이 바뀐 뒤에도.
+  const t4 = new CompositionTracker();
+  t4.editing(editTarget("edit_segment", 0));
+  replay(t4, HA_THEN_ESC, "edit_segment");
+  t4.editing(editTarget("edit_segment", 1));
+  assert.equal(replay(t4, [esc], "edit_segment").at(-1), "cancel_edit");
+  // 편집 칸이 없으면(보기) 이 판정은 쓰지 않는다.
+  const t5 = new CompositionTracker();
+  replay(t5, HA_THEN_ESC, "browse");
+  assert.deepEqual(replay(t5, [esc], "browse"), ["cancel"]);
+});
+
+// 앱 확인 결함 3(2f18880): `Space` 길게가 다시 말하기를 시작하지 않았다. WebKit 은 `Window` 가 아닌 수신자로 부른
+// `setTimeout`·`clearTimeout` 을 `TypeError` 로 거절한다(「Can only call Window.setTimeout on instances of Window」).
+// 기본 타이머를 `this.schedule(...)` 로 부르면 수신자가 `SpaceHold` 라 keydown 처리가 거기서 던지고 타이머는 걸리지 않는다.
+// 노드의 `setTimeout` 은 수신자를 보지 않아 여기서는 흉내 낸다.
+test("결함 3: SpaceHold 의 기본 타이머는 수신자 없이 부른다(WebKit 의 Window.setTimeout)", () => {
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const fired: (() => void)[] = [];
+  const cleared: unknown[] = [];
+  function webkitSet(this: unknown, f: () => void) {
+    if (this !== undefined && this !== globalThis) throw new TypeError("Can only call Window.setTimeout on instances of Window");
+    fired.push(f);
+    return fired.length;
+  }
+  function webkitClear(this: unknown, t: unknown) {
+    if (this !== undefined && this !== globalThis) throw new TypeError("Can only call Window.clearTimeout on instances of Window");
+    cleared.push(t);
+  }
+  globalThis.setTimeout = webkitSet as unknown as typeof setTimeout;
+  globalThis.clearTimeout = webkitClear as unknown as typeof clearTimeout;
+  try {
+    const calls: string[] = [];
+    const hold = new SpaceHold(() => calls.push("start"), () => calls.push("stop"));
+    hold.press();
+    hold.release();
+    assert.deepEqual(cleared, [1]);
+    hold.press();
+    fired[1]();
+    hold.release();
+    assert.deepEqual(calls, ["start", "stop"]);
+  } finally {
+    globalThis.setTimeout = realSet;
+    globalThis.clearTimeout = realClear;
+  }
 });

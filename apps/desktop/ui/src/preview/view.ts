@@ -133,11 +133,13 @@ export class SpaceHold {
   private readonly unschedule: (t: Timer) => void;
 
   // 노드 시험(타입 지우기만 함)이 매개변수 속성을 읽지 못해 필드를 따로 둔다.
+  // 기본 타이머는 화살표로 감싼다 — `this.schedule(...)` 로 부르면 수신자가 이 객체라 WebKit 이 `setTimeout` 을
+  // `TypeError` 로 거절하고 다시 말하기가 소리 없이 시작되지 않았다(앱 확인 결함 3).
   constructor(
     onHold: () => void,
     onRelease: () => void,
-    schedule: (f: () => void, ms: number) => Timer = setTimeout,
-    unschedule: (t: Timer) => void = clearTimeout,
+    schedule: (f: () => void, ms: number) => Timer = (f, ms) => setTimeout(f, ms),
+    unschedule: (t: Timer) => void = (t) => clearTimeout(t),
   ) {
     this.onHold = onHold;
     this.onRelease = onRelease;
@@ -179,6 +181,12 @@ export class SpaceHold {
  * - `Esc` 가 먼저: 편집 칸의 `Esc` 는 [`ESCAPE_SETTLE_MS`] 미뤘다가 [`escapeSettled`] 로 그사이 조합 이벤트
  *   (`compositionstart`·`compositionupdate`·`compositionend`, 조합 `beforeinput`)가 없었을 때만 편집을 끝낸다.
  *
+ * - 조합 이벤트가 없는 웹뷰(앱 확인 결함 2): 실제 패널은 compositionstart/update/end 와 `insertCompositionText` 를 한 번도
+ *   보내지 않았다. 조합은 `insertText`(첫 자모) → `insertReplacementText`(바뀐 글자)와 keyCode 229 keydown 으로만 보이고,
+ *   조합을 끝낸 키는 확정용 `insertReplacementText` 1~2ms 뒤 `isComposing=false` 로 온다. 그래서 편집 칸에서 229 keydown 을
+ *   보면 「입력기가 글자를 쥐고 있음」으로 두고, 그 상태에서 글자 입력 [`IME_COMMIT_WINDOW_MS`] 안에 온 첫 조합 밖
+ *   keydown 을 조합을 끝낸 키로 본다. 수정 키 keydown 은 상태를 건드리지 않고, 그 밖의 keydown·blur·편집 칸 바뀜은 푼다.
+ *
  * 조합 중에 편집 칸이 사라지면(작업이 편집을 접음, 다른 줄을 눌러 편집 칸이 새로 그려짐, 패널이 닫힘)
  * `compositionend` 가 오지 않을 수 있다. 그래서 조합 상태는 편집 칸 하나([`editTarget`])에만 묶고, 편집 칸이 바뀌거나
  * 패널을 다시 열면([`reset`]) 버린다 — 안 그러면 갇힌 조합이 보기 모드의 `Enter`·`Esc` 까지 삼킨다(리뷰 반영 1회차).
@@ -187,6 +195,20 @@ export const COMPOSITION_END_GRACE_MS = 300;
 
 /** 편집 칸의 `Esc` 를 이만큼 미뤄 그 뒤에 오는 조합 이벤트를 기다린다. 사람이 느끼지 못할 만큼 짧다. */
 export const ESCAPE_SETTLE_MS = 100;
+
+/**
+ * 입력기가 글자를 쥐고 있을 때(229 keydown 뒤) 글자 입력에서 이 안에 온 keydown 은 그 입력을 확정한 키다. 실제 앱에서
+ * 1~2ms 였다. 사람이 글자를 넣고 이 안에 다음 키를 누르기는 어렵고, 그렇게 돼도 `Esc` 한 번이 조합 키로 먹힐 뿐이다.
+ */
+export const IME_COMMIT_WINDOW_MS = 100;
+
+/** 입력기가 글자를 넣거나 바꾸는 `beforeinput` 의 `inputType`(조합 이벤트가 없는 웹뷰, 결함 2). */
+function isImeTextInput(inputType: string): boolean {
+  return inputType === "insertText" || inputType === "insertReplacementText";
+}
+
+/** 조합 상태를 건드리지 않는 수정 키(Shift·Control·Alt·CapsLock·Meta). 쌍자음의 Shift 가 조합을 풀지 않게. */
+const MODIFIER_KEY_CODES = new Set([16, 17, 18, 20, 91, 92, 93]);
 
 /** 조합으로 보는 `beforeinput`·`input` 의 `inputType`. */
 export function isCompositionInput(inputType: string): boolean {
@@ -200,6 +222,9 @@ export class CompositionTracker {
   private endUnclaimed = false;
   private activityAt = Number.NEGATIVE_INFINITY;
   private target: string | null = null;
+  /** 편집 칸에서 229 keydown 을 봤고 아직 조합 밖 keydown 이 오지 않았다(결함 2). */
+  private imeHolding = false;
+  private imeInputAt = Number.NEGATIVE_INFINITY;
 
   start(now = Number.NEGATIVE_INFINITY) {
     this.active = true;
@@ -216,6 +241,17 @@ export class CompositionTracker {
   /** 조합이 아직 도는 것을 알리는 이벤트(`compositionupdate`, 조합 `beforeinput`). */
   activity(now: number) {
     this.touch(now);
+  }
+
+  /** `beforeinput`. 조합 입력은 조합이 도는 것을, 글자 입력은 입력기가 글자를 넣은 시각을 적는다. */
+  input(inputType: string, now: number) {
+    if (isCompositionInput(inputType)) this.activity(now);
+    if (isImeTextInput(inputType)) this.imeInputAt = now;
+  }
+
+  /** 패널이 키를 잃었다. 입력기가 쥔 글자는 그때 확정되거나 버려진다. */
+  blur() {
+    this.imeHolding = false;
   }
 
   /** 지금 열린 편집 칸([`editTarget`]). 바뀌면 그 전 편집 칸의 조합은 버린다. */
@@ -238,9 +274,15 @@ export class CompositionTracker {
   composing(event: { isComposing: boolean; keyCode: number }, now: number, claim = true): boolean {
     const unclaimed = this.endUnclaimed && now - this.endedAt < COMPOSITION_END_GRACE_MS;
     if (claim) this.endUnclaimed = false;
-    if (event.isComposing || event.keyCode === 229) return true;
+    if (event.isComposing || event.keyCode === 229) {
+      if (claim && this.target !== null) this.imeHolding = true;
+      return true;
+    }
     if (this.target === null) return false;
-    return this.active || unclaimed;
+    // 조합 이벤트가 없는 웹뷰: 입력기가 쥔 글자를 방금 확정한 keydown 이면 조합 키다(결함 2).
+    const committed = this.imeHolding && now - this.imeInputAt < IME_COMMIT_WINDOW_MS;
+    if (claim && !MODIFIER_KEY_CODES.has(event.keyCode)) this.imeHolding = false;
+    return this.active || unclaimed || committed;
   }
 
   /**
@@ -260,6 +302,8 @@ export class CompositionTracker {
     this.endedAt = Number.NEGATIVE_INFINITY;
     this.endUnclaimed = false;
     this.activityAt = Number.NEGATIVE_INFINITY;
+    this.imeHolding = false;
+    this.imeInputAt = Number.NEGATIVE_INFINITY;
   }
 }
 

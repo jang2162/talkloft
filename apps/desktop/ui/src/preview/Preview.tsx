@@ -19,7 +19,6 @@ import {
   ESCAPE_SETTLE_MS,
   editTarget,
   headerParts,
-  isCompositionInput,
   keyTrace,
   keyHints,
   noteText,
@@ -142,11 +141,24 @@ export function Preview() {
 
   const fail = (e: CommandError) => setError(commandErrorText(e));
 
-  // `Space` 길게(0.3초) → 다시 말하기 시작, 떼면 끝(D-61).
+  // 진단 한 줄을 보내는 최신 함수(아래 `trace`). 렌더 앞쪽에서 만든 콜백도 부를 수 있게 ref 로 둔다.
+  const traceRef = useRef<(e: Event, decision?: string | null) => void>(() => {});
+
+  // `Space` 길게(0.3초) → 다시 말하기 시작, 떼면 끝(D-61). 타이머가 돈 것(`hold_fired`)과 시작 명령의 결과
+  // (`respeak_start`: `ok`·오류 종류·`ipc_error`)를 진단으로 남긴다(앱 확인 결함 3).
   const spaceHold = useRef<SpaceHold | null>(null);
   if (spaceHold.current === null) {
     spaceHold.current = new SpaceHold(
-      () => void commands.previewRespeakStart().then((r) => r.status !== "ok" && fail(r.error)),
+      () => {
+        traceRef.current(new Event("hold_fired"));
+        commands.previewRespeakStart().then(
+          (r) => {
+            traceRef.current(new Event("respeak_start"), r.status === "ok" ? "ok" : r.error.kind);
+            if (r.status !== "ok") fail(r.error);
+          },
+          () => traceRef.current(new Event("respeak_start"), "ipc_error"),
+        );
+      },
       () => void commands.previewRespeakStop(),
     );
   }
@@ -195,7 +207,13 @@ export function Preview() {
         });
         break;
       case "hold_space":
-        if (!view.busy) spaceHold.current?.press();
+        if (view.busy) break;
+        try {
+          spaceHold.current?.press();
+        } catch {
+          // 타이머를 걸지 못했다(결함 3 의 꼴). 조용히 넘어가지 않게 진단에 남긴다.
+          traceRef.current(new Event("hold_failed"));
+        }
         break;
       case "release_space":
         spaceHold.current?.release();
@@ -260,8 +278,11 @@ export function Preview() {
   });
   const onKeyDown = (e: KeyboardEvent) => {
     const input = keyInput(e, true);
-    const action = panelKey(input, mode, view?.busy != null);
-    trace(e, input.composing ? "composing" : (action?.kind ?? null));
+    const busyNow = view?.busy != null;
+    const action = panelKey(input, mode, busyNow);
+    // 작업 중의 `Space` 도 `hold_space` 라 진단에서 갈라 둔다(작업 중이면 길게 누르기를 재지 않는다, 결함 3).
+    const decision = action?.kind === "hold_space" && busyNow ? "hold_space_busy" : (action?.kind ?? null);
+    trace(e, input.composing ? "composing" : decision);
     if (!action) return;
     if (action.kind === "cancel_edit" && e.key === "Escape") {
       // 편집 칸의 Esc 는 미룬다 — 조합을 끝낸 Esc 면 그 뒤에 조합 이벤트가 온다(결함 1). 기본 동작은 막지 않는다
@@ -291,7 +312,6 @@ export function Preview() {
   keyHandler.current = onKeyDown;
   const keyUpHandler = useRef(onKeyUp);
   keyUpHandler.current = onKeyUp;
-  const traceRef = useRef(trace);
   traceRef.current = trace;
   useEffect(() => {
     if (!open) return;
@@ -311,12 +331,16 @@ export function Preview() {
       traceRef.current(e);
     };
     const beforeInput = (e: Event) => {
-      if (isCompositionInput((e as InputEvent).inputType)) composition.current.activity(performance.now());
+      composition.current.input((e as InputEvent).inputType, performance.now());
       traceRef.current(e);
     };
     const input = (e: Event) => traceRef.current(e);
     // 패널이 키를 잃으면 keyup 이 오지 않는다 — 누르고 있던 `Space` 를 뗀 것으로 본다.
-    const blur = () => spaceHold.current?.release();
+    // 입력기가 쥔 글자도 그때 확정되거나 버려진다(결함 2).
+    const blur = () => {
+      spaceHold.current?.release();
+      composition.current.blur();
+    };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     window.addEventListener("compositionstart", start, true);

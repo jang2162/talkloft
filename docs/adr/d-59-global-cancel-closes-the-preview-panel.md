@@ -1,6 +1,6 @@
 # D-59 미리보기 패널이 키를 잃은 동안 전역 `cancel`을 등록해 패널을 닫는다
 
-- 상태: 확정 (2026-11-11). 사용자 결정(권장안 ①: 키를 잃어 닫을 길이 없을 때 전역 `cancel`로 닫는다). 「패널이 키를 가진 동안에는 등록하지 않는다」는 병합 전 리뷰(6·7회차)를 받은 코디네이터 판정으로 고쳐 썼다. [D-16](d-16-hotkeys-profiles.md) 「`cancel`은 녹음·처리 중에만 등록」과 [D-51](d-51-preview-editing-scope.md)의 패널 단축키 규칙을 보완한다. 결과의 처리는 [D-52](d-52-preview-cancel-keeps-result.md) 그대로다.
+- 상태: 확정 (2026-11-11). 사용자 결정(권장안 ①: 키를 잃어 닫을 길이 없을 때 전역 `cancel`로 닫는다). 「패널이 키를 가진 동안에는 등록하지 않는다」는 병합 전 리뷰(6·7회차)를 받은 코디네이터 판정으로 고쳐 썼다. [D-16](d-16-hotkeys-profiles.md) 「`cancel`은 녹음·처리 중에만 등록」과 [D-51](d-51-preview-editing-scope.md)의 패널 단축키 규칙을 보완한다. 결과의 처리는 [D-52](d-52-preview-cancel-keeps-result.md) 그대로다. [D-61](d-61-preview-reclean-and-respeak.md)에서 보완(패널 안의 다시 말하기·다시 정리 중에는 그 작업만 멈춘다).
 - 설계: [docs/guides/design/floating-ui.md](../guides/design/floating-ui.md) ## 결정
 
 - 미리보기 패널이 열려 있고 **패널이 키를 잃은 동안**(다른 앱을 클릭함)에는 다른 녹음·처리가 없어도 전역 `cancel` 단축키(기본 `escape`)를 등록한다. 미리보기 `Tab`(녹음 중 이번만 미리보기)은 등록하지 않는다.

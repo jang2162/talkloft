@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 
@@ -205,6 +205,35 @@ pub fn preview_cancel(shell: State<'_, Shell>) -> Result<()> {
         .map_err(CommandError::of_preview)
 }
 
+/// `1`~`9`: 그 번호의 프로필로 전체를 다시 정리한다(D-61). 정리는 따로 돌고 「정리 중」 상태를 바로 돌려준다. 끝나면
+/// `preview-panel-changed` 이벤트가 온다.
+#[tauri::command]
+#[specta::specta]
+pub fn preview_reclean(shell: State<'_, Shell>, number: u32) -> Result<PreviewView> {
+    services(&shell)?
+        .dictation
+        .preview_reclean(number)
+        .map_err(CommandError::of_preview)
+}
+
+/// 보기 모드의 `Space` 를 0.3초 넘게 누르고 있다: 고른 조각의 다시 말하기 녹음을 시작한다(D-61).
+#[tauri::command]
+#[specta::specta]
+pub fn preview_respeak_start(shell: State<'_, Shell>) -> Result<()> {
+    services(&shell)?
+        .dictation
+        .preview_respeak_start()
+        .map_err(CommandError::of_preview)
+}
+
+/// `Space` 를 뗐다: 다시 말하기 녹음을 끝낸다.
+#[tauri::command]
+#[specta::specta]
+pub fn preview_respeak_stop(shell: State<'_, Shell>) -> Result<()> {
+    services(&shell)?.dictation.preview_respeak_stop();
+    Ok(())
+}
+
 /// 패널의 편집 칸(조각 고치기·전체 편집)에 포커스를 준 뒤 화면이 부른다. 웹뷰의 입력 문맥을 활성화해 첫 글자부터
 /// 입력기가 조합하게 한다(실제 앱 확인 4회차, `preview_panel::input_context`). 키마다 켜는 패널 `sendEvent:` 와 함께
 /// 확인된 동작이라 둘 다 둔다(판단 기록 6회차). 로그는 남기지 않는다.
@@ -212,6 +241,87 @@ pub fn preview_cancel(shell: State<'_, Shell>) -> Result<()> {
 #[specta::specta]
 pub fn preview_editor_focused(app: tauri::AppHandle) {
     crate::shell::preview_panel::activate_input_context(&app);
+}
+
+/// 패널의 키·조합 이벤트 한 줄(판단 기록 「결함 1 다시 재현」의 진단). 화면이 글자 키의
+/// `key`·`code`·`key_code` 를 가려 보내고(`keyTrace`), 여기서도 한 번 더 가린다 — 받아쓴 글·편집한 글은 오지 않는다.
+#[derive(Debug, Deserialize, Type)]
+pub struct PreviewKeyTrace {
+    event: String,
+    key: String,
+    code: String,
+    is_composing: bool,
+    key_code: u32,
+    input_type: Option<String>,
+    t_ms: f64,
+    mode: String,
+    decision: Option<String>,
+}
+
+/// 이름 있는 키(`Escape`·`Process`)만 남긴다. 글자 키의 `key` 는 글자 자체다.
+fn named_key(key: &str) -> &str {
+    let named = key.len() > 1
+        && key.starts_with(|c: char| c.is_ascii_uppercase())
+        && key.chars().all(|c| c.is_ascii_alphanumeric());
+    if key.is_empty() || named {
+        key
+    } else {
+        "<char>"
+    }
+}
+
+/// 글자를 드러내지 않는 물리 키만 남긴다.
+fn control_code(code: &str) -> &str {
+    let control = code.is_empty()
+        || code.starts_with("Arrow")
+        || code.starts_with("Lang")
+        || matches!(
+            code,
+            "Escape"
+                | "Enter"
+                | "NumpadEnter"
+                | "Tab"
+                | "Backspace"
+                | "Delete"
+                | "CapsLock"
+                | "ShiftLeft"
+                | "ShiftRight"
+                | "MetaLeft"
+                | "MetaRight"
+                | "ControlLeft"
+                | "ControlRight"
+                | "AltLeft"
+                | "AltRight"
+        );
+    if control { code } else { "<char>" }
+}
+
+/// 이름 있는 키의 keyCode 만 남기고 나머지는 0 으로 가린다. 글자 키의 keyCode 는 글자를 되살린다(영문 g 는 71).
+/// 남기는 것은 `control_code` 가 남기는 물리 키(Backspace 8, Tab 9, Enter 13, Shift·Control·Alt 16~18, CapsLock 20,
+/// 한/영·한자 21·25, Escape 27, 화살표 37~40, Delete 46, Meta 91~93)와 조합 중 229 다. 화면의 `keyTrace` 와 같은 목록이다.
+fn control_key_code(key_code: u32) -> u32 {
+    match key_code {
+        8 | 9 | 13 | 16..=18 | 20 | 21 | 25 | 27 | 37..=40 | 46 | 91..=93 | 229 => key_code,
+        _ => 0,
+    }
+}
+
+/// 진단 한 줄을 남긴다. 로그 수준이 debug 이상일 때(`TALKLOFT_LOG` 또는 설정의 로그 수준)만 로그에 나온다.
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_key_trace(trace: PreviewKeyTrace) {
+    tracing::debug!(
+        event = %trace.event,
+        key = named_key(&trace.key),
+        code = control_code(&trace.code),
+        is_composing = trace.is_composing,
+        key_code = control_key_code(trace.key_code),
+        input_type = trace.input_type.as_deref().unwrap_or("-"),
+        t_ms = trace.t_ms,
+        mode = %trace.mode,
+        decision = trace.decision.as_deref().unwrap_or("-"),
+        "preview key trace"
+    );
 }
 
 // --- 기록 ---------------------------------------------------------------------------------
@@ -709,4 +819,33 @@ pub(crate) async fn blocking<T: Send + 'static>(
     tauri::async_runtime::spawn_blocking(f)
         .await
         .map_err(|e| CommandError::Internal.logged(e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{control_code, control_key_code, named_key};
+
+    /// 진단 로그는 글자 키를 남기지 않는다(규칙 3). 화면이 가리지 못해도 여기서 가린다.
+    #[test]
+    fn key_trace_masks_character_keys() {
+        for key in ["Escape", "Process", "Enter", "ArrowUp", "Unidentified", ""] {
+            assert_eq!(named_key(key), key);
+        }
+        for key in ["g", "ㅎ", "하", " ", "G", "😀", "<char>"] {
+            assert_eq!(named_key(key), "<char>", "{key}");
+        }
+        for code in ["Escape", "Enter", "ArrowDown", "ShiftLeft", "Lang1", ""] {
+            assert_eq!(control_code(code), code);
+        }
+        for code in ["KeyG", "KeyK", "Digit1", "Space", "Comma", "Numpad1"] {
+            assert_eq!(control_code(code), "<char>", "{code}");
+        }
+        // keyCode 도 글자를 되살린다(영문 g·a 는 71·65). 이름 있는 키의 keyCode 만 남긴다.
+        for key_code in [229, 27, 13, 9, 8, 46, 16, 17, 18, 20, 91, 93, 37, 40, 0] {
+            assert_eq!(control_key_code(key_code), key_code);
+        }
+        for key_code in [71, 65, 32, 49, 188] {
+            assert_eq!(control_key_code(key_code), 0, "{key_code}");
+        }
+    }
 }

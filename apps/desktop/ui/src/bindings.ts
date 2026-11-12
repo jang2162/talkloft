@@ -32,11 +32,22 @@ export const commands = {
 	/**  `Esc`. 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52). */
 	previewCancel: () => typedError<null, CommandError>(__TAURI_INVOKE("preview_cancel")),
 	/**
+	 *  `1`~`9`: 그 번호의 프로필로 전체를 다시 정리한다(D-61). 정리는 따로 돌고 「정리 중」 상태를 바로 돌려준다. 끝나면
+	 *  `preview-panel-changed` 이벤트가 온다.
+	 */
+	previewReclean: (number: number) => typedError<PreviewView, CommandError>(__TAURI_INVOKE("preview_reclean", { number })),
+	/**  보기 모드의 `Space` 를 0.3초 넘게 누르고 있다: 고른 조각의 다시 말하기 녹음을 시작한다(D-61). */
+	previewRespeakStart: () => typedError<null, CommandError>(__TAURI_INVOKE("preview_respeak_start")),
+	/**  `Space` 를 뗐다: 다시 말하기 녹음을 끝낸다. */
+	previewRespeakStop: () => typedError<null, CommandError>(__TAURI_INVOKE("preview_respeak_stop")),
+	/**
 	 *  패널의 편집 칸(조각 고치기·전체 편집)에 포커스를 준 뒤 화면이 부른다. 웹뷰의 입력 문맥을 활성화해 첫 글자부터
 	 *  입력기가 조합하게 한다(실제 앱 확인 4회차, `preview_panel::input_context`). 키마다 켜는 패널 `sendEvent:` 와 함께
 	 *  확인된 동작이라 둘 다 둔다(판단 기록 6회차). 로그는 남기지 않는다.
 	 */
 	previewEditorFocused: () => __TAURI_INVOKE<void>("preview_editor_focused"),
+	/**  진단 한 줄을 남긴다. `TALKLOFT_LOG` 에 `talkloft_app=debug` 일 때만 로그에 나온다. */
+	previewKeyTrace: (trace: PreviewKeyTrace) => __TAURI_INVOKE<void>("preview_key_trace", { trace }),
 	recentHistory: (limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("recent_history", { limit })),
 	/**  한 앱·프로필의 최근 발화(통계 「앱·프로필별」 표의 한 줄에서 간다). `None` 은 그 열이 비어 있는 발화다. */
 	filteredHistory: (appId: string | null, profileId: string | null, limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("filtered_history", { appId, profileId, limit })),
@@ -215,6 +226,7 @@ export const events = {
 	navigate: makeEvent<Navigate>("navigate"),
 	pillState: makeEvent<PillState>("pill-state"),
 	pillTranscriptChanged: makeEvent<PillTranscriptChanged>("pill-transcript-changed"),
+	previewPanelChanged: makeEvent<PreviewPanelChanged>("preview-panel-changed"),
 	previewPanelState: makeEvent<PreviewPanelState>("preview-panel-state"),
 	readinessChanged: makeEvent<ReadinessChanged>("readiness-changed"),
 };
@@ -338,6 +350,10 @@ export type CommandError =
 { kind: "preview_closed" } | 
 /**  미리보기에 그 조각이 없다. */
 { kind: "preview_segment" } | 
+/**  미리보기 패널이 다시 정리·다시 말하기 중이다(D-61). */
+{ kind: "preview_busy" } | 
+/**  그 번호(`1`~`9`)의 프로필이 없다(D-61). */
+{ kind: "preview_profile" } | 
 /**  통계 기간을 직접 지정한 날짜가 올바르지 않다(끝일이 시작일보다 앞 등). */
 { kind: "stats_period" } | 
 /**  앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등). */
@@ -885,6 +901,13 @@ export type PracticeInfo = {
 	record_mode: string,
 };
 
+/**  패널이 지금 하고 있는 일(D-61). 화면은 이것이 있는 동안 다른 조작을 보내지 않는다. */
+export type PreviewBusy = 
+/**  다른 프로필로 다시 정리 중(`profile` 은 보일 이름). */
+{ kind: "recleaning"; profile: string; loading_model: boolean } | 
+/**  조각 `index` 를 다시 말하는 중. `recording` 이 아니면 받아쓰기·정리 중. */
+{ kind: "respeaking"; index: number; recording: boolean };
+
 export type PreviewEntry = {
 	/**  zip 안 경로(`logs/app-20261014.log`, `config/config.yaml`, `system.txt`). */
 	path: string,
@@ -904,11 +927,61 @@ export type PreviewHeader = {
 	llm_note: string | null,
 };
 
+/**
+ *  패널의 키·조합 이벤트 한 줄(판단 기록 「결함 1 다시 재현」의 진단). 화면이 글자 키의
+ *  `key`·`code` 를 가려 보내고(`keyTrace`), 여기서도 한 번 더 가린다 — 받아쓴 글·편집한 글은 오지 않는다.
+ */
+export type PreviewKeyTrace = {
+	event: string,
+	key: string,
+	code: string,
+	is_composing: boolean,
+	key_code: number,
+	input_type: string | null,
+	t_ms: number | null,
+	mode: string,
+	decision: string | null,
+};
+
+/**  패널에 한 번 보일 알림(D-61). */
+export type PreviewNote = 
+/**  다시 정리하며 고친 것 `count` 개를 버렸다. */
+{ kind: "discarded_edits"; count: number } | 
+/**  다시 정리의 체인이 모두 실패했다. 앞 결과를 그대로 둔다. */
+{ kind: "reclean_failed" } | 
+/**  다시 말한 것에서 받아쓴 것이 없다. 조각은 그대로다. */
+{ kind: "nothing_heard" } | 
+/**  다시 말한 것을 받아쓰지 못했다(STT 실패). 조각은 그대로다. */
+{ kind: "respeak_failed" } | 
+/**  다시 말한 것으로 바꿀 조각이 없다(고른 조각이 패널에 없음). 패널은 그대로다. */
+{ kind: "segment_gone" };
+
 /**  패널 조작 하나. */
-export type PreviewOp = { op: "edit"; index: number; text: string } | { op: "revert"; index: number } | { op: "delete"; index: number } | { op: "edit_all"; text: string };
+export type PreviewOp = { op: "edit"; index: number; text: string } | { op: "revert"; index: number } | { op: "delete"; index: number } | { op: "edit_all"; text: string } | 
+/**  화면이 조각을 골랐다(`↑` `↓`·클릭). 녹음 단축키의 다시 말하기가 이 조각을 바꾼다(D-61). 결과는 바꾸지 않는다. */
+{ op: "select"; index: number };
+
+/**
+ *  열린 미리보기 패널의 내용이 바뀌었다(다시 정리·다시 말하기, D-61). 패널 창에만 보낸다. 받아쓴 글·조각은 싣지 않는다 —
+ *  패널이 선택·모드를 둔 채 `preview_view` 명령으로 다시 읽는다.
+ */
+export type PreviewPanelChanged = {
+	utterance_id: string,
+};
 
 /**  미리보기 패널(floating-ui.md 「미리보기 패널」). 조각 텍스트는 싣지 않는다 — 패널이 `preview_view` 명령으로 읽는다. */
 export type PreviewPanelState = { state: "hidden" } | { state: "open"; utterance_id: string };
+
+/**  `1`~`9` 의 번호 하나(D-61): 지금 설정의 켜진 프로필 앞 9개. */
+export type PreviewProfile = {
+	/**  1부터. */
+	number: number,
+	id: string,
+	name: string,
+	color: string | null,
+	/**  지금 결과를 낸 프로필이다. */
+	current: boolean,
+};
 
 export type PreviewSegment = {
 	text: string,
@@ -917,7 +990,7 @@ export type PreviewSegment = {
 	tone_changed: boolean,
 	ending_changed: boolean,
 	words_changed: boolean,
-	/**  처음과 달라졌으면 마지막 조작: `edit`, `revert`, `delete`. */
+	/**  처음과 달라졌으면 마지막 조작: `edit`, `revert`, `delete`, `respeak`. */
 	op: string | null,
 };
 
@@ -947,6 +1020,11 @@ export type PreviewView = {
 	 *  때까지 입력하지 않으므로 보인다. 패널이 상태를 읽을 때 센다.
 	 */
 	waiting: number,
+	/**  `1`~`9` 의 프로필(D-61). */
+	profiles: PreviewProfile[],
+	/**  패널 안에서 도는 작업. 있으면 화면은 다른 조작을 보내지 않는다. */
+	busy: PreviewBusy | null,
+	note: PreviewNote | null,
 };
 
 /**  프로필 화면의 칸 하나에서 바꾼 것. `Debug` 는 칸 이름과 프로필 `id` 만 낸다(지시문·정규식 값은 싣지 않는다). */

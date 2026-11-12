@@ -12,14 +12,25 @@ import {
   type AskChoice,
   askChoiceAfter,
   askTargetText,
+  busyText,
+  CompositionTracker,
   changeMark,
   clampIndex,
+  ESCAPE_SETTLE_MS,
+  editTarget,
   headerParts,
+  keyTrace,
   keyHints,
+  noteText,
   opLabel,
   type PanelAction,
   type PanelMode,
   panelKey,
+  panelKeyUp,
+  profileChips,
+  SpaceHold,
+  segmentBusyText,
+  selectedAfterChange,
   summaryLines,
   waitingText,
 } from "./view";
@@ -49,13 +60,26 @@ export function Preview() {
   const root = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const askButtons = useRef<Partial<Record<AskChoice, HTMLButtonElement | null>>>({});
+  const composition = useRef(new CompositionTracker());
 
   const reset = useCallback(() => {
+    // 앞 패널에서 끝나지 않은 조합(예: 조합 중 전역 `cancel` 로 닫힘)이 이 패널의 키를 삼키지 않게.
+    composition.current.reset();
     setSelected(0);
     setMode("browse");
     setInfo(false);
     setAsk(null);
     setError(null);
+  }, []);
+
+  // 다시 정리·다시 말하기가 패널을 바꿨다(`preview-panel-changed`). 선택·모드는 둔 채 다시 읽고, 조각이 줄었으면
+  // 선택을 마지막 조각으로 줄인다(D-61).
+  const reload = useCallback(() => {
+    void commands.previewView().then((r) => {
+      if (r.status !== "ok") return;
+      setView(r.data);
+      setSelected((i) => selectedAfterChange(i, r.data.segments.length));
+    });
   }, []);
 
   const load = useCallback(() => {
@@ -74,14 +98,28 @@ export function Preview() {
       if (e.payload.state === "open") load();
       else setView(null);
     });
+    const offChanged = events.previewPanelChanged.listen(() => reload());
     void commands.previewPanelState().then((r) => {
       if (r.status === "ok" && r.data.state === "open") load();
     });
     void commands.installedApps().then((r) => {
       if (r.status === "ok") setNames(new Map(r.data.map((app) => [app.bundle_id, app.name])));
     });
-    return () => void off.then((unlisten) => unlisten());
-  }, [load]);
+    return () => {
+      void off.then((unlisten) => unlisten());
+      void offChanged.then((unlisten) => unlisten());
+    };
+  }, [load, reload]);
+
+  // 패널 안의 작업이 시작되면(녹음 단축키의 다시 말하기는 편집 중에도 시작된다) 편집·묻기를 접는다 — 그 작업이 조각을
+  // 바꾸므로 열린 편집 칸의 글은 낡는다.
+  const busy = view?.busy ?? null;
+  useEffect(() => {
+    if (busy) {
+      setMode("browse");
+      setAsk(null);
+    }
+  }, [busy]);
 
   // 루트는 `view` 가 있을 때만 그려진다. 그래서 포커스는 연 뒤 그려진 다음(이 effect)에 준다 — `load` 안에서
   // `root.current` 는 아직 `null` 이다.
@@ -102,6 +140,32 @@ export function Preview() {
   }, [open, mode, askChoice]);
 
   const fail = (e: CommandError) => setError(commandErrorText(e));
+
+  // 진단 한 줄을 보내는 최신 함수(아래 `trace`). 렌더 앞쪽에서 만든 콜백도 부를 수 있게 ref 로 둔다.
+  const traceRef = useRef<(e: Event, decision?: string | null) => void>(() => {});
+
+  // `Space` 길게(0.3초) → 다시 말하기 시작, 떼면 끝(D-61). 타이머가 돈 것(`hold_fired`)과 시작 명령의 결과
+  // (`respeak_start`: `ok`·오류 종류·`ipc_error`)를 진단으로 남긴다(앱 확인 결함 3).
+  const spaceHold = useRef<SpaceHold | null>(null);
+  if (spaceHold.current === null) {
+    spaceHold.current = new SpaceHold(
+      () => {
+        traceRef.current(new Event("hold_fired"));
+        commands.previewRespeakStart().then(
+          (r) => {
+            traceRef.current(new Event("respeak_start"), r.status === "ok" ? "ok" : r.error.kind);
+            if (r.status !== "ok") fail(r.error);
+          },
+          () => traceRef.current(new Event("respeak_start"), "ipc_error"),
+        );
+      },
+      () => void commands.previewRespeakStop(),
+    );
+  }
+  // 편집 칸이 바뀌면(접힘·다른 줄·전체 편집) 그 전 편집 칸의 조합을 버린다. 조합 중 편집 칸이 사라지면
+  // `compositionend` 가 오지 않을 수 있다.
+  const editing = editTarget(mode, selected);
+  useEffect(() => composition.current.editing(editing), [editing]);
 
   const apply = (op: PreviewOp, after?: () => void) => {
     void commands.previewApply(op).then((r) => {
@@ -129,8 +193,30 @@ export function Preview() {
     if (!view) return;
     const segment = view.segments[selected];
     switch (action.kind) {
-      case "move":
-        setSelected((i) => clampIndex(i + action.by, view.segments.length));
+      case "move": {
+        const next = clampIndex(selected + action.by, view.segments.length);
+        setSelected(next);
+        // 녹음 단축키의 다시 말하기가 이 조각을 바꾸므로 고른 것을 알린다.
+        void commands.previewApply({ op: "select", index: next });
+        break;
+      }
+      case "reclean":
+        void commands.previewReclean(action.number).then((r) => {
+          if (r.status === "ok") setView(r.data);
+          else fail(r.error);
+        });
+        break;
+      case "hold_space":
+        if (view.busy) break;
+        try {
+          spaceHold.current?.press();
+        } catch {
+          // 타이머를 걸지 못했다(결함 3 의 꼴). 조용히 넘어가지 않게 진단에 남긴다.
+          traceRef.current(new Event("hold_failed"));
+        }
+        break;
+      case "release_space":
+        spaceHold.current?.release();
         break;
       case "edit":
         if (!segment) return;
@@ -174,31 +260,105 @@ export function Preview() {
     }
   };
 
+  // 진단(판단 기록 「결함 1 다시 재현」): 키·조합 이벤트마다 종류·키 이름·조합 여부·시각을 debug 로그로 보낸다. 글자는 가린다.
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const trace = (e: Event, decision: string | null = null) =>
+    void commands.previewKeyTrace(keyTrace(e as Event & Partial<KeyboardEvent & InputEvent>, performance.now(), modeRef.current, decision));
+  const actRef = useRef(act);
+  actRef.current = act;
+
+  const keyInput = (e: KeyboardEvent, claim: boolean) => ({
+    key: e.key,
+    code: e.code,
+    meta: e.metaKey,
+    ctrl: e.ctrlKey,
+    shift: e.shiftKey,
+    composing: composition.current.composing(e, performance.now(), claim),
+  });
   const onKeyDown = (e: KeyboardEvent) => {
-    const action = panelKey(
-      {
-        key: e.key,
-        code: e.code,
-        meta: e.metaKey,
-        ctrl: e.ctrlKey,
-        shift: e.shiftKey,
-        composing: e.isComposing || e.keyCode === 229,
-      },
-      mode,
-    );
+    const input = keyInput(e, true);
+    const busyNow = view?.busy != null;
+    const action = panelKey(input, mode, busyNow);
+    // 작업 중의 `Space` 도 `hold_space` 라 진단에서 갈라 둔다(작업 중이면 길게 누르기를 재지 않는다, 결함 3).
+    const decision = action?.kind === "hold_space" && busyNow ? "hold_space_busy" : (action?.kind ?? null);
+    trace(e, input.composing ? "composing" : decision);
     if (!action) return;
+    if (action.kind === "cancel_edit" && e.key === "Escape") {
+      // 편집 칸의 Esc 는 미룬다 — 조합을 끝낸 Esc 면 그 뒤에 조합 이벤트가 온다(결함 1). 기본 동작은 막지 않는다
+      // (입력기가 조합을 끝내게 둔다).
+      const pressedAt = performance.now();
+      const target = editing;
+      setTimeout(() => {
+        const settled = composition.current.escapeSettled(pressedAt, target);
+        trace(new Event("escape_settle"), settled ? "cancel_edit" : "kept");
+        if (settled) actRef.current({ kind: "cancel_edit" });
+      }, ESCAPE_SETTLE_MS);
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
+    act(action);
+  };
+  const onKeyUp = (e: KeyboardEvent) => {
+    const action = panelKeyUp(keyInput(e, false), mode);
+    trace(e, action?.kind ?? null);
+    if (!action) return;
+    e.preventDefault();
     act(action);
   };
   // `window` 리스너는 한 번만 달고, 그때그때의 상태를 보는 최신 처리기를 ref 로 부른다.
   const keyHandler = useRef(onKeyDown);
   keyHandler.current = onKeyDown;
+  const keyUpHandler = useRef(onKeyUp);
+  keyUpHandler.current = onKeyUp;
+  traceRef.current = trace;
   useEffect(() => {
     if (!open) return;
-    const handle = (e: KeyboardEvent) => keyHandler.current(e);
-    window.addEventListener("keydown", handle);
-    return () => window.removeEventListener("keydown", handle);
+    const down = (e: KeyboardEvent) => keyHandler.current(e);
+    const up = (e: KeyboardEvent) => keyUpHandler.current(e);
+    // 조합 끝은 keydown 보다 먼저 온다 — 캡처 단계에서 받아 편집 칸의 처리보다 앞서 적는다(결함 1).
+    const start = (e: Event) => {
+      composition.current.start(performance.now());
+      traceRef.current(e);
+    };
+    const update = (e: Event) => {
+      composition.current.activity(performance.now());
+      traceRef.current(e);
+    };
+    const end = (e: Event) => {
+      composition.current.end(performance.now());
+      traceRef.current(e);
+    };
+    const beforeInput = (e: Event) => {
+      composition.current.input((e as InputEvent).inputType, performance.now());
+      traceRef.current(e);
+    };
+    const input = (e: Event) => traceRef.current(e);
+    // 패널이 키를 잃으면 keyup 이 오지 않는다 — 누르고 있던 `Space` 를 뗀 것으로 본다.
+    // 입력기가 쥔 글자도 그때 확정되거나 버려진다(결함 2).
+    const blur = () => {
+      spaceHold.current?.release();
+      composition.current.blur();
+    };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("compositionstart", start, true);
+    window.addEventListener("compositionupdate", update, true);
+    window.addEventListener("compositionend", end, true);
+    window.addEventListener("beforeinput", beforeInput, true);
+    window.addEventListener("input", input, true);
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("compositionstart", start, true);
+      window.removeEventListener("compositionupdate", update, true);
+      window.removeEventListener("compositionend", end, true);
+      window.removeEventListener("beforeinput", beforeInput, true);
+      window.removeEventListener("input", input, true);
+      window.removeEventListener("blur", blur);
+    };
   }, [open]);
 
   if (!view) return null;
@@ -211,6 +371,21 @@ export function Preview() {
           aria-hidden
         />
         <span className="preview-head-text">{headerParts(view.header, names).join("  ·  ")}</span>
+        <span className="preview-profiles" aria-label="다른 프로필로 다시 정리">
+          {profileChips(view.profiles).map((chip) => (
+            <button
+              key={chip.number}
+              type="button"
+              tabIndex={-1}
+              className={`preview-profile${chip.current ? " current" : ""}`}
+              aria-pressed={chip.current}
+              disabled={view.busy !== null}
+              onClick={() => act({ kind: "reclean", number: chip.number })}
+            >
+              [{chip.label}]
+            </button>
+          ))}
+        </span>
         <button
           type="button"
           className="preview-info"
@@ -250,7 +425,9 @@ export function Preview() {
                 key={i}
                 className={`preview-segment${isSelected ? " selected" : ""}${deleted ? " deleted" : ""}`}
                 onClick={() => {
+                  if (view.busy) return;
                   setSelected(i);
+                  void commands.previewApply({ op: "select", index: i });
                   if (mode === "browse") {
                     setDraft(segment.text || segment.original);
                     setMode(view.whole ? "edit_all" : "edit_segment");
@@ -275,6 +452,9 @@ export function Preview() {
                     <span className="preview-original">원문: {segment.original}</span>
                   )}
                 </div>
+                {segmentBusyText(view.busy, i) && (
+                  <span className="preview-busy">{segmentBusyText(view.busy, i)}</span>
+                )}
                 {(mark || op) && (
                   <span className="preview-marks">
                     {op && <span className="preview-op">{op}</span>}
@@ -312,6 +492,8 @@ export function Preview() {
           </div>
         </div>
       )}
+      {view.busy?.kind === "recleaning" && <p className="preview-busy">{busyText(view.busy)}</p>}
+      {noteText(view.note) && <p className="preview-note">{noteText(view.note)}</p>}
       {waitingText(view.waiting) && <p className="preview-waiting">{waitingText(view.waiting)}</p>}
       {error && (
         <p className="preview-error" role="alert">
@@ -319,7 +501,7 @@ export function Preview() {
         </p>
       )}
       <footer className="preview-keys">
-        {keyHints(mode, MAC).map((line) => (
+        {keyHints(mode, MAC, view.busy !== null).map((line) => (
           <span key={line}>{line}</span>
         ))}
       </footer>

@@ -8,9 +8,12 @@ use std::fmt;
 
 use serde::Serialize;
 use specta::Type;
-use talkloft_core::preview::{EditOp, PreviewDraft};
-use talkloft_core::{LlmOutput, Trace};
+use std::sync::Arc;
+
+use talkloft_core::preview::{CleanedInput, EditOp, PreviewDraft};
+use talkloft_core::{CancelToken, LlmOutput, LlmTrace, ProfileChoice, Trace};
 use talkloft_platform::FocusedApp;
+use talkloft_runtime::Assembly;
 use talkloft_store::UtteranceId;
 use tokio::sync::oneshot;
 
@@ -29,6 +32,118 @@ pub(super) struct OpenPreview {
     pub decision: Option<oneshot::Sender<Decision>>,
     /// 패널 창이 키 윈도다(D-59). 띄운 직후는 `false` 이고 패널 창이 키를 얻었다고 알리면 `true` 가 된다.
     pub has_key: bool,
+    /// 화면이 고른 조각(`PreviewOp::Select`). 녹음 단축키의 다시 말하기가 이 조각을 바꾼다(D-61).
+    pub selected: usize,
+    /// 원래 발화의 구성·프로필. 다시 말하기가 이것으로 받아쓰고 정리한다(D-61).
+    pub origin: Origin,
+    /// 지금 결과를 낸 프로필(위쪽 줄 `[번호 이름]` 의 표시). 처음은 녹음한 프로필, 다시 정리하면 고른 프로필.
+    pub current_profile: Option<String>,
+    /// 패널 안에서 도는 다시 정리·다시 말하기. 도는 동안 다른 조작을 받지 않는다.
+    pub task: Option<PanelTask>,
+    /// 패널에 한 번 보일 알림. 다음 조작에서 지운다.
+    pub note: Option<PreviewNote>,
+    /// 다시 정리한 결과. 있으면 패널을 닫을 때 발화의 LLM 기록을 이것으로 바꾼다(D-61 「기록」).
+    pub recleaned: Option<CleanedInput>,
+    /// 패널 작업마다 하나씩 늘린다. 끝난 작업이 그 사이 시작된 다른 작업의 자리를 덮지 않게 한다.
+    pub generation: u64,
+}
+
+/// 원래 발화의 구성과 프로필(녹음을 시작할 때 받은 것).
+#[derive(Clone)]
+pub(super) struct Origin {
+    pub assembly: Arc<Assembly>,
+    pub choice: Option<ProfileChoice>,
+    pub pill: Option<crate::events::PillProfile>,
+}
+
+/// 패널 안에서 도는 작업 하나.
+pub(super) struct PanelTask {
+    pub kind: PanelTaskKind,
+    pub cancel: CancelToken,
+    pub generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum PanelTaskKind {
+    /// 다른 프로필로 다시 정리 중. `loading_model` 이면 준비 운전을 기다린다(D-60).
+    Reclean {
+        profile: String,
+        loading_model: bool,
+    },
+    /// 조각 `index` 를 다시 말하는 중. `recording` 이 아니면 받아쓰기·정리 중이다.
+    Respeak { index: usize, recording: bool },
+}
+
+impl PanelTask {
+    fn view(&self) -> PreviewBusy {
+        match &self.kind {
+            PanelTaskKind::Reclean {
+                profile,
+                loading_model,
+            } => PreviewBusy::Recleaning {
+                profile: profile.clone(),
+                loading_model: *loading_model,
+            },
+            PanelTaskKind::Respeak { index, recording } => PreviewBusy::Respeaking {
+                index: u32::try_from(*index).unwrap_or(u32::MAX),
+                recording: *recording,
+            },
+        }
+    }
+}
+
+/// 패널이 지금 하고 있는 일(D-61). 화면은 이것이 있는 동안 다른 조작을 보내지 않는다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PreviewBusy {
+    /// 다른 프로필로 다시 정리 중(`profile` 은 보일 이름).
+    Recleaning {
+        profile: String,
+        loading_model: bool,
+    },
+    /// 조각 `index` 를 다시 말하는 중. `recording` 이 아니면 받아쓰기·정리 중.
+    Respeaking { index: u32, recording: bool },
+}
+
+/// 패널에 한 번 보일 알림(D-61).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PreviewNote {
+    /// 다시 정리하며 고친 것 `count` 개를 버렸다.
+    DiscardedEdits { count: u32 },
+    /// 다시 정리의 체인이 모두 실패했다. 앞 결과를 그대로 둔다.
+    RecleanFailed,
+    /// 다시 말한 것에서 받아쓴 것이 없다. 조각은 그대로다.
+    NothingHeard,
+    /// 다시 말한 것을 받아쓰지 못했다(STT 실패). 조각은 그대로다.
+    RespeakFailed,
+    /// 다시 말한 것으로 바꿀 조각이 없다(고른 조각이 패널에 없음). 패널은 그대로다.
+    SegmentGone,
+}
+
+/// `1`~`9` 의 번호 하나(D-61): 지금 설정의 켜진 프로필 앞 9개.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct PreviewProfile {
+    /// 1부터.
+    pub number: u32,
+    pub id: String,
+    pub name: String,
+    pub color: Option<String>,
+    /// 지금 결과를 낸 프로필이다.
+    pub current: bool,
+}
+
+/// `1`~`9` 에 놓을 프로필: 지금 설정(`profiles.yaml` 순서)의 켜진 프로필 앞 9개. 정리가 꺼진 프로필도 든다.
+pub(super) fn reclean_profiles(assembly: &Assembly) -> Vec<(usize, &talkloft_config::Profile)> {
+    assembly
+        .config()
+        .profiles
+        .profiles
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.enabled)
+        .take(9)
+        .collect()
 }
 
 /// 사용자가 패널에서 고른 것.
@@ -106,6 +221,11 @@ pub struct PreviewView {
     /// 이 패널 뒤에 기다리는 받아쓰기 수(패널이 뜨기 전에 녹음해 정리 중이거나 입력 차례를 기다리는 발화). 패널이 닫힐
     /// 때까지 입력하지 않으므로 보인다. 패널이 상태를 읽을 때 센다.
     pub waiting: u32,
+    /// `1`~`9` 의 프로필(D-61).
+    pub profiles: Vec<PreviewProfile>,
+    /// 패널 안에서 도는 작업. 있으면 화면은 다른 조작을 보내지 않는다.
+    pub busy: Option<PreviewBusy>,
+    pub note: Option<PreviewNote>,
 }
 
 impl fmt::Debug for PreviewView {
@@ -126,7 +246,7 @@ pub struct PreviewSegment {
     pub tone_changed: bool,
     pub ending_changed: bool,
     pub words_changed: bool,
-    /// 처음과 달라졌으면 마지막 조작: `edit`, `revert`, `delete`.
+    /// 처음과 달라졌으면 마지막 조작: `edit`, `revert`, `delete`, `respeak`.
     pub op: Option<String>,
 }
 
@@ -155,10 +275,23 @@ pub enum PreviewTarget {
 #[derive(Clone, PartialEq, Eq, serde::Deserialize, Type)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum PreviewOp {
-    Edit { index: u32, text: String },
-    Revert { index: u32 },
-    Delete { index: u32 },
-    EditAll { text: String },
+    Edit {
+        index: u32,
+        text: String,
+    },
+    Revert {
+        index: u32,
+    },
+    Delete {
+        index: u32,
+    },
+    EditAll {
+        text: String,
+    },
+    /// 화면이 조각을 골랐다(`↑` `↓`·클릭). 녹음 단축키의 다시 말하기가 이 조각을 바꾼다(D-61). 결과는 바꾸지 않는다.
+    Select {
+        index: u32,
+    },
 }
 
 impl fmt::Debug for PreviewOp {
@@ -168,6 +301,7 @@ impl fmt::Debug for PreviewOp {
             Self::Revert { index } => write!(f, "Revert({index})"),
             Self::Delete { index } => write!(f, "Delete({index})"),
             Self::EditAll { .. } => f.write_str("EditAll"),
+            Self::Select { index } => write!(f, "Select({index})"),
         }
     }
 }
@@ -178,11 +312,28 @@ pub enum PreviewError {
     NotOpen,
     #[error("그 조각이 없다")]
     NoSegment,
+    #[error("패널이 다시 정리·다시 말하기 중이다")]
+    Busy,
+    #[error("그 번호의 프로필이 없다")]
+    NoProfile,
 }
 
 impl PreviewOp {
-    pub(super) fn apply(&self, draft: &mut PreviewDraft) -> Result<(), PreviewError> {
+    pub(super) fn apply(&self, open: &mut OpenPreview) -> Result<(), PreviewError> {
         let index = |i: &u32| usize::try_from(*i).unwrap_or(usize::MAX);
+        if let Self::Select { index: i } = self {
+            let i = index(i);
+            if i >= open.draft.segments().len() {
+                return Err(PreviewError::NoSegment);
+            }
+            open.selected = i;
+            return Ok(());
+        }
+        if open.task.is_some() {
+            return Err(PreviewError::Busy);
+        }
+        open.note = None;
+        let draft = &mut open.draft;
         let applied = match self {
             Self::Edit { index: i, text } => draft.edit(index(i), text),
             Self::Revert { index: i } => draft.revert(index(i)),
@@ -191,13 +342,24 @@ impl PreviewOp {
                 draft.edit_all(text);
                 true
             }
+            Self::Select { .. } => unreachable!("handled above"),
         };
+        // 전체 편집은 조각을 하나로 만든다. 화면은 선택을 줄여 그리지만 `Select` 를 보내지 않으므로 여기서 줄인다 —
+        // 안 그러면 녹음 단축키의 다시 말하기가 없는 조각을 고른다(D-61 「전체 편집 뒤라 조각이 하나면 그 전체」).
+        open.clamp_selected();
         applied.then_some(()).ok_or(PreviewError::NoSegment)
     }
 }
 
 impl OpenPreview {
-    pub(super) fn view(&self, waiting: u32) -> PreviewView {
+    /// 고른 조각을 조각 수 안으로 줄인다.
+    pub(super) fn clamp_selected(&mut self) {
+        self.selected = self
+            .selected
+            .min(self.draft.segments().len().saturating_sub(1));
+    }
+
+    pub(super) fn view(&self, waiting: u32, profiles: Vec<PreviewProfile>) -> PreviewView {
         let segments = self
             .draft
             .segments()
@@ -220,7 +382,47 @@ impl OpenPreview {
             edit_count: self.draft.edit_count(),
             summary: self.summary.clone(),
             waiting,
+            profiles,
+            busy: self.task.as_ref().map(PanelTask::view),
+            note: self.note,
         }
+    }
+
+    /// 다시 정리한 결과로 패널을 다시 채운다(D-61). 앞의 편집은 버리고, 고친 것이 있었으면 알림을 남긴다.
+    pub(super) fn reclean(
+        &mut self,
+        cleaned: CleanedInput,
+        text: &str,
+        profile: &talkloft_config::Profile,
+        skipped: Option<String>,
+    ) {
+        let discarded = self.draft.edit_count();
+        self.draft = PreviewDraft::new(text, self.draft.input().expose());
+        self.clamp_selected();
+        let (llm_provider, llm_note) = llm_header(cleaned.llm.as_ref(), skipped);
+        self.header.profile = Some(crate::dictation::pill_profile(
+            profile,
+            talkloft_core::ProfileSource::Hotkey,
+        ));
+        self.header.llm_provider = llm_provider;
+        self.header.llm_note = llm_note;
+        let prompt = cleaned.llm.as_ref().map(|l| &l.prompt);
+        self.summary.prompt_version = prompt.map(|p| p.version_id().to_string());
+        self.summary.base_prompt_version =
+            prompt.map(|_| talkloft_core::BASE_PROMPT_VERSION.to_owned());
+        self.current_profile = Some(profile.id.clone());
+        self.note = (discarded > 0).then_some(PreviewNote::DiscardedEdits { count: discarded });
+        self.recleaned = Some(cleaned);
+    }
+}
+
+/// 위쪽 줄의 LLM 칸: 결과를 낸 제공자, 아니면 까닭(`utterance.llm_skipped_reason` 값).
+fn llm_header(llm: Option<&LlmTrace>, skipped: Option<String>) -> (Option<String>, Option<String>) {
+    match llm.map(|l| &l.output) {
+        Some(LlmOutput::Provider { provider, .. }) => (Some(provider.clone()), None),
+        Some(LlmOutput::Raw { reason, .. }) => (None, Some(reason.as_skipped_reason().to_owned())),
+        Some(LlmOutput::Cancelled) => (None, None),
+        None => (None, skipped),
     }
 }
 
@@ -230,12 +432,7 @@ pub(super) fn header_and_summary(
     profile: Option<PillProfile>,
     app_id: Option<String>,
 ) -> (PreviewHeader, TraceSummary) {
-    let (llm_provider, llm_note) = match trace.llm.as_ref().map(|l| &l.output) {
-        Some(LlmOutput::Provider { provider, .. }) => (Some(provider.clone()), None),
-        Some(LlmOutput::Raw { reason, .. }) => (None, Some(reason.as_skipped_reason().to_owned())),
-        Some(LlmOutput::Cancelled) => (None, None),
-        None => (None, trace.llm_skipped_reason.clone()),
-    };
+    let (llm_provider, llm_note) = llm_header(trace.llm.as_ref(), trace.llm_skipped_reason.clone());
     let transcript = &trace.session.transcript;
     let replacements = trace
         .replaced

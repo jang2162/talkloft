@@ -1,4 +1,11 @@
-import type { PreviewHeader, PreviewSegment, TraceSummary } from "../bindings";
+import type {
+  PreviewBusy,
+  PreviewHeader,
+  PreviewNote,
+  PreviewProfile,
+  PreviewSegment,
+  TraceSummary,
+} from "../bindings";
 
 // 미리보기 패널(floating-ui.md 「미리보기 패널」)의 키 → 조작, 표시 문구. 순수 함수라 `view.test.ts` 가 시험한다.
 
@@ -29,7 +36,10 @@ export type PanelAction =
   | { kind: "cancel_edit" }
   | { kind: "back" }
   | { kind: "ask_move"; by: -1 | 1 }
-  | { kind: "ask_confirm" };
+  | { kind: "ask_confirm" }
+  | { kind: "reclean"; number: number }
+  | { kind: "hold_space" }
+  | { kind: "release_space" };
 
 /** 어디에 넣을지 묻는 안내의 단추 순서. 안내가 뜨면 첫 단추(원래 앱)를 고른다. */
 export const ASK_CHOICES = ["original", "current"] as const;
@@ -42,13 +52,27 @@ export function askChoiceAfter(choice: AskChoice, by: -1 | 1): AskChoice {
   return ASK_CHOICES[(i + by + n) % n];
 }
 
+/** `Space` 를 이만큼 누르고 있어야 다시 말하기를 시작한다(D-61). 짧게 누른 `Space` 는 아무것도 하지 않는다. */
+export const RESPEAK_HOLD_MS = 300;
+
 /**
  * 키 하나를 조작으로. `null` 이면 패널이 가로채지 않는다(편집 칸이 그대로 받는다). `⌘` 와 `Ctrl` 은 같게 본다
  * (floating-ui.md 의 `⌘Enter` / `Ctrl+Enter`).
+ *
+ * `busy` 면 패널 안에서 다시 정리·다시 말하기가 돈다(D-61). 그동안은 줄 이동과 `Esc`(그 작업만 멈춤) 말고는 받지 않는다.
+ * 편집 칸은 작업 중에 열리지 않는다.
  */
-export function panelKey(input: KeyInput, mode: PanelMode): PanelAction | null {
+export function panelKey(input: KeyInput, mode: PanelMode, busy = false): PanelAction | null {
   if (input.composing) return null;
   const command = input.meta || input.ctrl;
+  if (busy) {
+    if (input.key === "Escape") return { kind: "cancel" };
+    if (input.key === "ArrowUp") return { kind: "move", by: -1 };
+    if (input.key === "ArrowDown") return { kind: "move", by: 1 };
+    // 다시 말하는 중 `Space` 를 누르고 있는 동안의 되풀이 keydown 이 페이지를 굴리지 않게 삼킨다.
+    if (input.key === " ") return { kind: "hold_space" };
+    return null;
+  }
   switch (mode) {
     case "edit_segment":
       if (input.key === "Escape") return { kind: "cancel_edit" };
@@ -81,12 +105,273 @@ export function panelKey(input: KeyInput, mode: PanelMode): PanelAction | null {
   if (command) return null;
   if (input.code === "KeyR") return { kind: "revert" };
   if (input.code === "KeyI") return { kind: "info" };
+  // 보기 모드에서만 잰다 — 편집 칸이 열려 있으면 `Space` 는 글자다(위 `edit_*` 에서 `null`).
+  if (input.key === " ") return { kind: "hold_space" };
+  const digit = /^Digit([1-9])$/.exec(input.code);
+  if (digit && !input.shift) return { kind: "reclean", number: Number(digit[1]) };
   return null;
 }
 
-/** 키 안내 줄. 다른 프로필로 다시 정리(`1`~`9`)와 다시 말하기(`Space`)는 아직 없어 넣지 않는다(D-51 의 B). */
-export function keyHints(mode: PanelMode, mac: boolean): string[] {
+/** 키를 뗐을 때. 보기 모드의 `Space` 만 본다(다시 말하기 끝, D-61). */
+export function panelKeyUp(input: KeyInput, mode: PanelMode): PanelAction | null {
+  if (mode !== "browse") return null;
+  return input.key === " " ? { kind: "release_space" } : null;
+}
+
+/**
+ * `Space` 를 길게 누르는 것을 잰다(D-61). 누르면 `press`, 0.3초가 지나면 `onHold`(다시 말하기 시작), 그 뒤 떼면
+ * `onRelease`(끝). 그 전에 떼면 아무것도 하지 않는다. 시계와 타이머를 받아 시험에서 흉내 낸다.
+ */
+type Timer = ReturnType<typeof setTimeout>;
+
+export class SpaceHold {
+  private timer: Timer | null = null;
+  private holding = false;
+  private readonly onHold: () => void;
+  private readonly onRelease: () => void;
+  private readonly schedule: (f: () => void, ms: number) => Timer;
+  private readonly unschedule: (t: Timer) => void;
+
+  // 노드 시험(타입 지우기만 함)이 매개변수 속성을 읽지 못해 필드를 따로 둔다.
+  // 기본 타이머는 화살표로 감싼다 — `this.schedule(...)` 로 부르면 수신자가 이 객체라 WebKit 이 `setTimeout` 을
+  // `TypeError` 로 거절하고 다시 말하기가 소리 없이 시작되지 않았다(앱 확인 결함 3).
+  constructor(
+    onHold: () => void,
+    onRelease: () => void,
+    schedule: (f: () => void, ms: number) => Timer = (f, ms) => setTimeout(f, ms),
+    unschedule: (t: Timer) => void = (t) => clearTimeout(t),
+  ) {
+    this.onHold = onHold;
+    this.onRelease = onRelease;
+    this.schedule = schedule;
+    this.unschedule = unschedule;
+  }
+
+  /** keydown. 되풀이 keydown 은 무시한다. */
+  press() {
+    if (this.timer !== null || this.holding) return;
+    this.timer = this.schedule(() => {
+      this.timer = null;
+      this.holding = true;
+      this.onHold();
+    }, RESPEAK_HOLD_MS);
+  }
+
+  /** keyup(또는 패널이 키를 잃음). */
+  release() {
+    if (this.timer !== null) {
+      this.unschedule(this.timer);
+      this.timer = null;
+    }
+    if (this.holding) {
+      this.holding = false;
+      this.onRelease();
+    }
+  }
+}
+
+/**
+ * 입력기 조합을 따라간다(D-61, 결함 1). 조합 중 `Esc` 가 오는 순서를 WebKit 이 문서로 밝히지 않는다 — Enter 는
+ * 「`compositionend` → `isComposing=false` keydown」 순으로 온다는 것이 알려져 있고(WebKit 165004), 50ms 창으로 그
+ * 순서만 막은 고침은 실제 앱에서 실패했다(판단 기록 「결함 1 다시 재현」). 그래서 두 순서를 다 본다.
+ *
+ * - 조합 끝이 먼저: 끝난 뒤 아직 어느 keydown 도 가져가지 않은 조합 끝은 [`COMPOSITION_END_GRACE_MS`] 안의 첫 keydown
+ *   하나가 가져가 조합 키가 된다(그 키가 조합을 끝낸 키다). 두 이벤트 사이가 IPC 로 벌어져도 견디게 창을 넉넉히 두고,
+ *   한 번만 쓰게 해 조합을 끝낸 뒤 사람이 누르는 다음 키는 막지 않는다.
+ * - `Esc` 가 먼저: 편집 칸의 `Esc` 는 [`ESCAPE_SETTLE_MS`] 미뤘다가 [`escapeSettled`] 로 그사이 조합 이벤트
+ *   (`compositionstart`·`compositionupdate`·`compositionend`, 조합 `beforeinput`)가 없었을 때만 편집을 끝낸다.
+ *
+ * - 조합 이벤트가 없는 웹뷰(앱 확인 결함 2): 실제 패널은 compositionstart/update/end 와 `insertCompositionText` 를 한 번도
+ *   보내지 않았다. 조합은 `insertText`(첫 자모) → `insertReplacementText`(바뀐 글자)와 keyCode 229 keydown 으로만 보이고,
+ *   조합을 끝낸 키는 확정용 `insertReplacementText` 1~2ms 뒤 `isComposing=false` 로 온다. 그래서 편집 칸에서 229 keydown 을
+ *   보면 「입력기가 글자를 쥐고 있음」으로 두고, 그 상태에서 글자 입력 [`IME_COMMIT_WINDOW_MS`] 안에 온 첫 조합 밖
+ *   keydown 을 조합을 끝낸 키로 본다. 수정 키 keydown 은 상태를 건드리지 않고, 그 밖의 keydown·blur·편집 칸 바뀜은 푼다.
+ *
+ * 조합 중에 편집 칸이 사라지면(작업이 편집을 접음, 다른 줄을 눌러 편집 칸이 새로 그려짐, 패널이 닫힘)
+ * `compositionend` 가 오지 않을 수 있다. 그래서 조합 상태는 편집 칸 하나([`editTarget`])에만 묶고, 편집 칸이 바뀌거나
+ * 패널을 다시 열면([`reset`]) 버린다 — 안 그러면 갇힌 조합이 보기 모드의 `Enter`·`Esc` 까지 삼킨다(리뷰 반영 1회차).
+ */
+export const COMPOSITION_END_GRACE_MS = 300;
+
+/** 편집 칸의 `Esc` 를 이만큼 미뤄 그 뒤에 오는 조합 이벤트를 기다린다. 사람이 느끼지 못할 만큼 짧다. */
+export const ESCAPE_SETTLE_MS = 100;
+
+/**
+ * 입력기가 글자를 쥐고 있을 때(229 keydown 뒤) 글자 입력에서 이 안에 온 keydown 은 그 입력을 확정한 키다. 실제 앱에서
+ * 1~2ms 였다. 사람이 글자를 넣고 이 안에 다음 키를 누르기는 어렵고, 그렇게 돼도 `Esc` 한 번이 조합 키로 먹힐 뿐이다.
+ */
+export const IME_COMMIT_WINDOW_MS = 100;
+
+/** 입력기가 글자를 넣거나 바꾸는 `beforeinput` 의 `inputType`(조합 이벤트가 없는 웹뷰, 결함 2). */
+function isImeTextInput(inputType: string): boolean {
+  return inputType === "insertText" || inputType === "insertReplacementText";
+}
+
+/** 조합 상태를 건드리지 않는 수정 키(Shift·Control·Alt·CapsLock·Meta). 쌍자음의 Shift 가 조합을 풀지 않게. */
+const MODIFIER_KEY_CODES = new Set([16, 17, 18, 20, 91, 92, 93]);
+
+/** 조합으로 보는 `beforeinput`·`input` 의 `inputType`. */
+export function isCompositionInput(inputType: string): boolean {
+  return inputType === "insertCompositionText" || inputType === "deleteCompositionText" || inputType === "insertFromComposition";
+}
+
+export class CompositionTracker {
+  private active = false;
+  private endedAt = Number.NEGATIVE_INFINITY;
+  /** 조합 끝을 아직 어느 keydown 도 가져가지 않았다. */
+  private endUnclaimed = false;
+  private activityAt = Number.NEGATIVE_INFINITY;
+  private target: string | null = null;
+  /** 편집 칸에서 229 keydown 을 봤고 아직 조합 밖 keydown 이 오지 않았다(결함 2). */
+  private imeHolding = false;
+  private imeInputAt = Number.NEGATIVE_INFINITY;
+
+  start(now = Number.NEGATIVE_INFINITY) {
+    this.active = true;
+    this.touch(now);
+  }
+
+  end(now: number) {
+    this.active = false;
+    this.endedAt = now;
+    this.endUnclaimed = true;
+    this.touch(now);
+  }
+
+  /** 조합이 아직 도는 것을 알리는 이벤트(`compositionupdate`, 조합 `beforeinput`). */
+  activity(now: number) {
+    this.touch(now);
+  }
+
+  /** `beforeinput`. 조합 입력은 조합이 도는 것을, 글자 입력은 입력기가 글자를 넣은 시각을 적는다. */
+  input(inputType: string, now: number) {
+    if (isCompositionInput(inputType)) this.activity(now);
+    if (isImeTextInput(inputType)) this.imeInputAt = now;
+  }
+
+  /** 패널이 키를 잃었다. 입력기가 쥔 글자는 그때 확정되거나 버려진다. */
+  blur() {
+    this.imeHolding = false;
+  }
+
+  /** 지금 열린 편집 칸([`editTarget`]). 바뀌면 그 전 편집 칸의 조합은 버린다. */
+  editing(target: string | null) {
+    if (target === this.target) return;
+    this.target = target;
+    this.forget();
+  }
+
+  /** 패널을 새로 열었다. 앞 패널에서 끝나지 않은 조합을 버린다. */
+  reset() {
+    this.target = null;
+    this.forget();
+  }
+
+  /**
+   * 이 키를 조합 키로 볼지. 조합 이벤트로 아는 것은 편집 칸이 열려 있을 때만 본다. keydown 은 `claim` 으로 조합 끝을
+   * 가져간다. keyup 은 가져가지 않는다(`claim = false`).
+   */
+  composing(event: { isComposing: boolean; keyCode: number }, now: number, claim = true): boolean {
+    const unclaimed = this.endUnclaimed && now - this.endedAt < COMPOSITION_END_GRACE_MS;
+    if (claim) this.endUnclaimed = false;
+    if (event.isComposing || event.keyCode === 229) {
+      if (claim && this.target !== null) this.imeHolding = true;
+      return true;
+    }
+    if (this.target === null) return false;
+    // 조합 이벤트가 없는 웹뷰: 입력기가 쥔 글자를 방금 확정한 keydown 이면 조합 키다(결함 2).
+    const committed = this.imeHolding && now - this.imeInputAt < IME_COMMIT_WINDOW_MS;
+    if (claim && !MODIFIER_KEY_CODES.has(event.keyCode)) this.imeHolding = false;
+    return this.active || unclaimed || committed;
+  }
+
+  /**
+   * `pressedAt` 에 누른 `Esc` 로 편집 칸 `target` 을 닫아도 되는가. 그 뒤 조합 이벤트가 왔거나, 조합이 도는 중이거나,
+   * 편집 칸이 바뀌었으면 아니다.
+   */
+  escapeSettled(pressedAt: number, target: string | null): boolean {
+    return target !== null && target === this.target && !this.active && this.activityAt < pressedAt;
+  }
+
+  private touch(now: number) {
+    if (now > this.activityAt) this.activityAt = now;
+  }
+
+  private forget() {
+    this.active = false;
+    this.endedAt = Number.NEGATIVE_INFINITY;
+    this.endUnclaimed = false;
+    this.activityAt = Number.NEGATIVE_INFINITY;
+    this.imeHolding = false;
+    this.imeInputAt = Number.NEGATIVE_INFINITY;
+  }
+}
+
+/** 진단 로그 한 줄(판단 기록 「결함 1 다시 재현」). 글자를 남기지 않는다 — 글자 키의 `key`·`code`·`key_code` 는 가린다(규칙 3). */
+export type KeyTrace = {
+  event: string;
+  key: string;
+  code: string;
+  is_composing: boolean;
+  key_code: number;
+  input_type: string | null;
+  t_ms: number;
+  mode: string;
+  decision: string | null;
+};
+
+const MASK = "<char>";
+/** 이름 있는 키(`Escape`·`Process`·`Enter`·`ArrowUp`·`Unidentified` 등). 글자 키의 `key` 는 글자 자체다. */
+const NAMED_KEY = /^[A-Z][A-Za-z0-9]+$/;
+/** 글자를 드러내지 않는 물리 키. 나머지(글자·숫자·기호·`Space`)는 가린다. */
+const CONTROL_CODE =
+  /^(Escape|Enter|NumpadEnter|Tab|Backspace|Delete|Arrow(Up|Down|Left|Right)|(Shift|Meta|Control|Alt)(Left|Right)|CapsLock|Lang\d)$/;
+
+/**
+ * 이름 있는 키의 keyCode. 글자 키의 keyCode 는 글자를 되살리므로(영문 g 는 71) 이 밖의 것은 0 으로 가린다.
+ * `CONTROL_CODE` 의 물리 키(Backspace 8, Tab 9, Enter 13, Shift·Control·Alt 16~18, CapsLock 20, 한/영·한자 21·25,
+ * Escape 27, 화살표 37~40, Delete 46, Meta 91~93)와 조합 중 229 다. Rust 의 `control_key_code` 와 같은 목록이다.
+ */
+const CONTROL_KEY_CODES = new Set([8, 9, 13, 16, 17, 18, 20, 21, 25, 27, 37, 38, 39, 40, 46, 91, 92, 93, 229]);
+
+/** 이벤트에서 진단 한 줄을 만든다. `key`·`code` 는 위 두 목록에 든 것만 남기고 가린다. */
+export function keyTrace(
+  event: { type: string; key?: string; code?: string; isComposing?: boolean; keyCode?: number; inputType?: string },
+  now: number,
+  mode: string,
+  decision: string | null = null,
+): KeyTrace {
+  const key = event.key ?? "";
+  const code = event.code ?? "";
+  return {
+    event: event.type,
+    key: key === "" || NAMED_KEY.test(key) ? key : MASK,
+    code: code === "" || CONTROL_CODE.test(code) ? code : MASK,
+    is_composing: event.isComposing ?? false,
+    key_code: CONTROL_KEY_CODES.has(event.keyCode ?? 0) ? (event.keyCode ?? 0) : 0,
+    input_type: event.inputType ?? null,
+    t_ms: Math.round(now * 10) / 10,
+    mode,
+    decision,
+  };
+}
+
+/** 열린 편집 칸을 가리키는 이름. 편집 칸이 없으면(보기·묻기) `null`. 조각 편집은 조각마다 다른 편집 칸이다. */
+export function editTarget(mode: PanelMode, selected: number): string | null {
+  switch (mode) {
+    case "edit_segment":
+      return `segment:${selected}`;
+    case "edit_all":
+      return "all";
+    default:
+      return null;
+  }
+}
+
+/** 키 안내 줄. `busy` 면 패널 안의 작업 중이라 멈추기만 보인다. */
+export function keyHints(mode: PanelMode, mac: boolean, busy = false): string[] {
   const cmd = mac ? "⌘" : "Ctrl+";
+  if (busy) return ["Esc 멈추기 · ↑↓ 문장 이동"];
   switch (mode) {
     case "edit_segment":
       return ["Enter 고치기 끝", "Esc 고치기 취소"];
@@ -96,8 +381,8 @@ export function keyHints(mode: PanelMode, mac: boolean): string[] {
       return ["←→ 또는 Tab 고르기 · Enter 넣기 · Esc 돌아가기"];
     case "browse":
       return [
-        `Enter 입력 · ${cmd}Enter 입력+전송 · ↑↓ 문장 이동 · E 고치기`,
-        `R 원문으로 · Delete 지우기 · ${cmd}E 전체 편집 · I 정보 · Esc 취소`,
+        `Enter 입력 · ${cmd}Enter 입력+전송 · ↑↓ 문장 이동 · E 고치기 · R 원문으로`,
+        `Space 길게 다시 말하기 · 1~9 다른 프로필 · Delete 지우기 · ${cmd}E 전체 편집 · I 정보 · Esc 취소`,
       ];
   }
 }
@@ -120,6 +405,8 @@ export function opLabel(op: string | null): string | null {
       return "원문";
     case "delete":
       return "지움";
+    case "respeak":
+      return "다시 말함";
     default:
       return null;
   }
@@ -185,4 +472,50 @@ export function waitingText(waiting: number): string | null {
 export function clampIndex(index: number, count: number): number {
   if (count <= 0) return 0;
   return Math.min(Math.max(index, 0), count - 1);
+}
+
+/** 위쪽 줄의 `[번호 이름]` 칸들(D-61). */
+export function profileChips(profiles: PreviewProfile[]): { label: string; current: boolean; number: number }[] {
+  return profiles.map((p) => ({ label: `${p.number} ${p.name}`, current: p.current, number: p.number }));
+}
+
+/** 패널 안의 작업 표시. 다시 말하기는 그 조각에, 다시 정리는 패널 전체에 보인다. */
+export function busyText(busy: PreviewBusy | null): string | null {
+  if (!busy) return null;
+  switch (busy.kind) {
+    case "recleaning":
+      return busy.loading_model ? `모델을 올리는 중 · ${busy.profile}` : `정리 중 · ${busy.profile}`;
+    case "respeaking":
+      return busy.recording ? "다시 말하는 중" : "정리 중";
+  }
+}
+
+/** 조각 `index` 에 붙일 다시 말하기 표시. 고른 줄이 아니라 다시 말하는 조각에 붙인다. */
+export function segmentBusyText(busy: PreviewBusy | null, index: number): string | null {
+  return busy?.kind === "respeaking" && busy.index === index ? busyText(busy) : null;
+}
+
+/** 한 번 보일 알림 문구. */
+export function noteText(note: PreviewNote | null): string | null {
+  if (!note) return null;
+  switch (note.kind) {
+    case "discarded_edits":
+      return `고친 것 ${note.count}개를 버리고 다시 정리했어요`;
+    case "reclean_failed":
+      return "다시 정리하지 못했어요";
+    case "nothing_heard":
+      return "들리지 않았어요";
+    case "respeak_failed":
+      return "다시 말한 것을 받아쓰지 못했어요";
+    case "segment_gone":
+      return "다시 말한 문장을 찾지 못했어요";
+  }
+}
+
+/**
+ * 패널 내용이 바뀌었다는 알림(`preview-panel-changed`) 뒤 고른 조각. 선택·모드는 그대로 두고, 조각이 줄었으면(다시 정리)
+ * 마지막 조각으로 줄인다.
+ */
+export function selectedAfterChange(selected: number, segments: number): number {
+  return clampIndex(selected, segments);
 }

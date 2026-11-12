@@ -266,6 +266,33 @@ async fn chunks_whose_vocabulary_echo_was_removed_are_counted() {
     assert_eq!(prompts[1].as_deref(), Some("스크립트"));
 }
 
+/// D-61: 앞 문맥을 되풀이해 비운 조각 수가 `stt_params_json` 에 남는다(내용은 남지 않는다).
+#[tokio::test(start_paused = true)]
+async fn context_echo_chunks_are_counted_in_stt_params() {
+    let audio = FakeAudio::new(&[(1000, 0, 4000), (500, 4000, 4500)]);
+    let stt = FakeStt::new(
+        "local",
+        vec![
+            Step::ok("테스트 코드를 추가해 줘", 50),
+            Step::ok("테스트 코드를 추가해 줘", 50),
+        ],
+    );
+    let chain = Arc::new(SttChain::new(vec![ChainEntry::new(
+        stt.clone() as Arc<dyn SttProvider>,
+        None,
+    )]));
+    let session = RecordingSession::start(audio, chain, SttSettings::default());
+    tokio::time::sleep(ms(3000)).await;
+    let trace = Trace::from_session(session.finish().await, &replacer(), context());
+    let params = stt_params_json(&trace);
+    assert_eq!(params["context_echo_chunks"], 1);
+    assert_eq!(
+        trace.session.transcript.text.expose(),
+        "테스트 코드를 추가해 줘"
+    );
+    assert!(!params.to_string().contains("테스트"));
+}
+
 /// D-55: 조각마다 처리한 제공자가 `chunks_json` 에, 실패한 시도와 그 조각 번호가 `failed_attempts` 에 남는다.
 /// 실은 용어는 마지막으로 성공한 조각의 제공자가 실었다고 알린 만큼이다.
 #[tokio::test(start_paused = true)]

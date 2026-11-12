@@ -105,6 +105,9 @@ struct Entry {
     vocabulary: Vec<String>,
     /// 제공자가 용어 목록 덤프를 지운 조각 수(`Transcript::vocabulary_echo_chunks`, D-43).
     vocabulary_echo_chunks: u32,
+    /// 앞 문맥을 되풀이해 비운 조각 수(`Transcript::context_echo_chunks`, D-61). 이 칸이 없던 항목은 0으로 읽는다.
+    #[serde(default)]
+    context_echo_chunks: u32,
     audio_ms: u64,
     chunks: Vec<EntryChunk>,
 }
@@ -204,6 +207,7 @@ impl Entry {
             device: t.provenance.device.clone(),
             vocabulary: t.vocabulary.clone(),
             vocabulary_echo_chunks: t.vocabulary_echo_chunks,
+            context_echo_chunks: t.context_echo_chunks,
             audio_ms,
             chunks: t
                 .chunks
@@ -250,6 +254,7 @@ impl Entry {
             vocabulary: self.vocabulary,
             failed_attempts: Vec::new(),
             vocabulary_echo_chunks: self.vocabulary_echo_chunks,
+            context_echo_chunks: self.context_echo_chunks,
         };
         CachedTranscript {
             transcript,
@@ -309,6 +314,7 @@ mod tests {
             vocabulary: vec!["React".into()],
             failed_attempts: Vec::new(),
             vocabulary_echo_chunks: 0,
+            context_echo_chunks: 0,
         }
     }
 
@@ -474,5 +480,28 @@ mod tests {
         let entry = Entry::new(other, &transcript(TranscriptStatus::Complete), 900);
         std::fs::write(&path, serde_json::to_vec(&entry).unwrap()).unwrap();
         assert!(cache.get(&key()).is_none());
+    }
+
+    /// D-61 전에 쓴 항목(`context_echo_chunks` 칸 없음)도 읽고 0으로 본다.
+    #[test]
+    fn entries_without_context_echo_chunks_still_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = SttCache::new(dir.path());
+        cache
+            .put(&key(), &transcript(TranscriptStatus::Complete), 900)
+            .unwrap();
+        let path = cache.path(&key());
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(
+            value
+                .as_object_mut()
+                .unwrap()
+                .remove("context_echo_chunks")
+                .is_some()
+        );
+        std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let cached = cache.get(&key()).expect("an older entry is still a hit");
+        assert_eq!(cached.transcript.context_echo_chunks, 0);
     }
 }

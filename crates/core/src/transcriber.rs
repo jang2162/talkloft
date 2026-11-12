@@ -27,6 +27,9 @@ pub struct SttSettings {
 
 /// VAD 조각을 받은 순서대로 STT 에 넣고, 앞 조각까지의 텍스트를 다음 요청의 `context_prompt` 로 넘긴다.
 ///
+/// 받아쓴 조각이 그 문맥의 끝을 그대로 되풀이하고 소리 길이로는 말할 수 없는 빠르기면 빈 조각으로 둔다
+/// ([`is_context_echo`], D-61). 거의 무음인 짧은 조각에 앞 텍스트를 주면 모델이 그 텍스트를 다시 낸다.
+///
 /// 한 조각에서 실패한 칸(취소 제외)은 이 녹음의 남은 조각에서 건너뛴다(D-55, providers.md 「STT 방식과 체인」).
 /// 원격이 시간 제한으로 실패하면 조각마다 시간 제한만큼 늦어지기 때문이다. 다음 녹음은 새 전사기라 다시 맨 앞부터다.
 ///
@@ -58,6 +61,8 @@ pub struct Transcript {
     pub failed_attempts: Vec<ChunkAttempt>,
     /// 제공자가 용어 목록 덤프를 지운 조각 수([`crate::SttResult::vocabulary_echo_removed`], D-43).
     pub vocabulary_echo_chunks: u32,
+    /// 앞 문맥을 되풀이해 비운 조각 수([`is_context_echo`], D-61).
+    pub context_echo_chunks: u32,
 }
 
 // derive 하면 용어 목록이 평문으로 찍힌다. 필드를 더하면 아래 분해가 컴파일 오류로 알려 준다.
@@ -74,6 +79,7 @@ impl fmt::Debug for Transcript {
             vocabulary,
             failed_attempts,
             vocabulary_echo_chunks,
+            context_echo_chunks,
         } = self;
         f.debug_struct("Transcript")
             .field("text", text)
@@ -86,6 +92,7 @@ impl fmt::Debug for Transcript {
             .field("vocabulary_len", &vocabulary.len())
             .field("failed_attempts", failed_attempts)
             .field("vocabulary_echo_chunks", vocabulary_echo_chunks)
+            .field("context_echo_chunks", context_echo_chunks)
             .finish()
     }
 }
@@ -168,6 +175,7 @@ impl Transcript {
             vocabulary: Vec::new(),
             failed_attempts: Vec::new(),
             vocabulary_echo_chunks: 0,
+            context_echo_chunks: 0,
         }
     }
 }
@@ -190,6 +198,7 @@ async fn run(
             break;
         }
         let context_prompt = (!joined.is_empty()).then(|| Sensitive::new(joined.clone()));
+        let audio_ms = samples_ms(chunk.pcm.len());
         let req = SttRequest {
             pcm: chunk.pcm,
             language: settings.language.clone(),
@@ -218,7 +227,17 @@ async fn run(
                 result,
                 vocabulary,
             } => {
-                let text = result.text.expose().trim();
+                let mut text = result.text.expose().trim();
+                if is_context_echo(text, &joined, audio_ms) {
+                    // 내용은 남기지 않는다(규칙 3). 횟수는 `stt_params_json` 의 `context_echo_chunks`.
+                    tracing::debug!(
+                        chunk = chunk_index,
+                        audio_ms,
+                        "stt chunk repeated its context; dropped it"
+                    );
+                    out.context_echo_chunks += 1;
+                    text = "";
+                }
                 if !text.is_empty() {
                     if !joined.is_empty() {
                         joined.push(' ');
@@ -270,6 +289,51 @@ async fn run(
     out
 }
 
+/// 이보다 빠르게(말 단위/초) 받아쓴 조각은 그 소리로 말할 수 없다. 한국어 대화 발화는 초당 5~7음절, 빠른 낭독도
+/// 10음절 안팎이다(판단 기록 2026-11-12-preview-b 「결함 2」). 두 배 가까운 여유를 둔다.
+pub const ECHO_MIN_UNITS_PER_SEC: f64 = 15.0;
+
+/// 받아쓴 조각 `text` 가 앞 문맥 `context` 의 끝을 그대로 되풀이하고(글자·숫자만 소문자로 비교), `audio_ms` 의 소리로는
+/// 말할 수 없는 빠르기([`ECHO_MIN_UNITS_PER_SEC`] 넘게)다. 둘 다일 때만 참이다 — 같은 말을 실제로 두 번 하면 소리
+/// 길이가 맞아 지우지 않고, 빠르기만으로는 지우지 않는다(D-61).
+pub fn is_context_echo(text: &str, context: &str, audio_ms: u64) -> bool {
+    let text = normalized(text);
+    if text.is_empty() || !normalized(context).ends_with(&text) {
+        return false;
+    }
+    let seconds = audio_ms as f64 / 1000.0;
+    speech_units(&text) > ECHO_MIN_UNITS_PER_SEC * seconds
+}
+
+fn normalized(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// 말하는 데 드는 단위 수. 한글 음절·숫자·그 밖의 글자는 하나씩, 로마자는 세 글자에 하나(영어 음절 길이의 어림)로 센다.
+fn speech_units(normalized: &str) -> f64 {
+    normalized
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphabetic() {
+                1.0 / 3.0
+            } else {
+                1.0
+            }
+        })
+        .sum()
+}
+
+fn samples_ms(samples: usize) -> u64 {
+    // 16 kHz mono(`SttRequest::pcm`).
+    (samples as u64).saturating_mul(1000) / 16_000
+}
+
 fn millis(d: Duration) -> u64 {
     u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
+
+#[cfg(test)]
+mod tests;

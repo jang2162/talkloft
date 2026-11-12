@@ -46,6 +46,8 @@ export const commands = {
 	 *  확인된 동작이라 둘 다 둔다(판단 기록 6회차). 로그는 남기지 않는다.
 	 */
 	previewEditorFocused: () => __TAURI_INVOKE<void>("preview_editor_focused"),
+	/**  진단 한 줄을 남긴다. `TALKLOFT_LOG` 에 `talkloft_app=debug` 일 때만 로그에 나온다. */
+	previewKeyTrace: (trace: PreviewKeyTrace) => __TAURI_INVOKE<void>("preview_key_trace", { trace }),
 	recentHistory: (limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("recent_history", { limit })),
 	/**  한 앱·프로필의 최근 발화(통계 「앱·프로필별」 표의 한 줄에서 간다). `None` 은 그 열이 비어 있는 발화다. */
 	filteredHistory: (appId: string | null, profileId: string | null, limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("filtered_history", { appId, profileId, limit })),
@@ -923,6 +925,22 @@ export type PreviewHeader = {
 	llm_provider: string | null,
 	/**  `utterance.llm_skipped_reason` 값(`fallback_auth`, `short_utterance` 등). */
 	llm_note: string | null,
+};
+
+/**
+ *  패널의 키·조합 이벤트 한 줄(판단 기록 「결함 1 다시 재현」의 진단). 화면이 글자 키의
+ *  `key`·`code` 를 가려 보내고(`keyTrace`), 여기서도 한 번 더 가린다 — 받아쓴 글·편집한 글은 오지 않는다.
+ */
+export type PreviewKeyTrace = {
+	event: string,
+	key: string,
+	code: string,
+	is_composing: boolean,
+	key_code: number,
+	input_type: string | null,
+	t_ms: number | null,
+	mode: string,
+	decision: string | null,
 };
 
 /**  패널에 한 번 보일 알림(D-61). */

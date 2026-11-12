@@ -44,6 +44,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::preview_respeak_start,
             commands::preview_respeak_stop,
             commands::preview_editor_focused,
+            commands::preview_key_trace,
             commands::recent_history,
             commands::filtered_history,
             commands::stats_report,

@@ -169,28 +169,53 @@ export class SpaceHold {
 }
 
 /**
- * 입력기 조합을 따라간다(D-61, 결함 1). WebKit 은 한글 조합 중의 `Esc` 를 「조합 끝(`compositionend`) → 조합이 아닌
- * `Escape` keydown」 순으로 보내는 것으로 본다 — 그 keydown 은 `isComposing` 도 `keyCode 229` 도 아니다. 그래서 편집
- * 칸에서 조합 중이거나 조합이 끝난 직후([`COMPOSITION_END_GRACE_MS`] 안)의 키도 조합 키로 본다.
+ * 입력기 조합을 따라간다(D-61, 결함 1). 조합 중 `Esc` 가 오는 순서를 WebKit 이 문서로 밝히지 않는다 — Enter 는
+ * 「`compositionend` → `isComposing=false` keydown」 순으로 온다는 것이 알려져 있고(WebKit 165004), 50ms 창으로 그
+ * 순서만 막은 고침은 실제 앱에서 실패했다(판단 기록 「결함 1 다시 재현」). 그래서 두 순서를 다 본다.
+ *
+ * - 조합 끝이 먼저: 끝난 뒤 아직 어느 keydown 도 가져가지 않은 조합 끝은 [`COMPOSITION_END_GRACE_MS`] 안의 첫 keydown
+ *   하나가 가져가 조합 키가 된다(그 키가 조합을 끝낸 키다). 두 이벤트 사이가 IPC 로 벌어져도 견디게 창을 넉넉히 두고,
+ *   한 번만 쓰게 해 조합을 끝낸 뒤 사람이 누르는 다음 키는 막지 않는다.
+ * - `Esc` 가 먼저: 편집 칸의 `Esc` 는 [`ESCAPE_SETTLE_MS`] 미뤘다가 [`escapeSettled`] 로 그사이 조합 이벤트
+ *   (`compositionstart`·`compositionupdate`·`compositionend`, 조합 `beforeinput`)가 없었을 때만 편집을 끝낸다.
  *
  * 조합 중에 편집 칸이 사라지면(작업이 편집을 접음, 다른 줄을 눌러 편집 칸이 새로 그려짐, 패널이 닫힘)
  * `compositionend` 가 오지 않을 수 있다. 그래서 조합 상태는 편집 칸 하나([`editTarget`])에만 묶고, 편집 칸이 바뀌거나
  * 패널을 다시 열면([`reset`]) 버린다 — 안 그러면 갇힌 조합이 보기 모드의 `Enter`·`Esc` 까지 삼킨다(리뷰 반영 1회차).
  */
-export const COMPOSITION_END_GRACE_MS = 50;
+export const COMPOSITION_END_GRACE_MS = 300;
+
+/** 편집 칸의 `Esc` 를 이만큼 미뤄 그 뒤에 오는 조합 이벤트를 기다린다. 사람이 느끼지 못할 만큼 짧다. */
+export const ESCAPE_SETTLE_MS = 100;
+
+/** 조합으로 보는 `beforeinput`·`input` 의 `inputType`. */
+export function isCompositionInput(inputType: string): boolean {
+  return inputType === "insertCompositionText" || inputType === "deleteCompositionText" || inputType === "insertFromComposition";
+}
 
 export class CompositionTracker {
   private active = false;
   private endedAt = Number.NEGATIVE_INFINITY;
+  /** 조합 끝을 아직 어느 keydown 도 가져가지 않았다. */
+  private endUnclaimed = false;
+  private activityAt = Number.NEGATIVE_INFINITY;
   private target: string | null = null;
 
-  start() {
+  start(now = Number.NEGATIVE_INFINITY) {
     this.active = true;
+    this.touch(now);
   }
 
   end(now: number) {
     this.active = false;
     this.endedAt = now;
+    this.endUnclaimed = true;
+    this.touch(now);
+  }
+
+  /** 조합이 아직 도는 것을 알리는 이벤트(`compositionupdate`, 조합 `beforeinput`). */
+  activity(now: number) {
+    this.touch(now);
   }
 
   /** 지금 열린 편집 칸([`editTarget`]). 바뀌면 그 전 편집 칸의 조합은 버린다. */
@@ -206,17 +231,78 @@ export class CompositionTracker {
     this.forget();
   }
 
-  /** 이 keydown 을 조합 키로 볼지. 조합 이벤트로 아는 것은 편집 칸이 열려 있을 때만 본다. */
-  composing(event: { isComposing: boolean; keyCode: number }, now: number): boolean {
+  /**
+   * 이 키를 조합 키로 볼지. 조합 이벤트로 아는 것은 편집 칸이 열려 있을 때만 본다. keydown 은 `claim` 으로 조합 끝을
+   * 가져간다. keyup 은 가져가지 않는다(`claim = false`).
+   */
+  composing(event: { isComposing: boolean; keyCode: number }, now: number, claim = true): boolean {
+    const unclaimed = this.endUnclaimed && now - this.endedAt < COMPOSITION_END_GRACE_MS;
+    if (claim) this.endUnclaimed = false;
     if (event.isComposing || event.keyCode === 229) return true;
     if (this.target === null) return false;
-    return this.active || now - this.endedAt < COMPOSITION_END_GRACE_MS;
+    return this.active || unclaimed;
+  }
+
+  /**
+   * `pressedAt` 에 누른 `Esc` 로 편집 칸 `target` 을 닫아도 되는가. 그 뒤 조합 이벤트가 왔거나, 조합이 도는 중이거나,
+   * 편집 칸이 바뀌었으면 아니다.
+   */
+  escapeSettled(pressedAt: number, target: string | null): boolean {
+    return target !== null && target === this.target && !this.active && this.activityAt < pressedAt;
+  }
+
+  private touch(now: number) {
+    if (now > this.activityAt) this.activityAt = now;
   }
 
   private forget() {
     this.active = false;
     this.endedAt = Number.NEGATIVE_INFINITY;
+    this.endUnclaimed = false;
+    this.activityAt = Number.NEGATIVE_INFINITY;
   }
+}
+
+/** 진단 로그 한 줄(판단 기록 「결함 1 다시 재현」). 글자를 남기지 않는다 — 글자 키의 `key`·`code` 는 가린다(규칙 3). */
+export type KeyTrace = {
+  event: string;
+  key: string;
+  code: string;
+  is_composing: boolean;
+  key_code: number;
+  input_type: string | null;
+  t_ms: number;
+  mode: string;
+  decision: string | null;
+};
+
+const MASK = "<char>";
+/** 이름 있는 키(`Escape`·`Process`·`Enter`·`ArrowUp`·`Unidentified` 등). 글자 키의 `key` 는 글자 자체다. */
+const NAMED_KEY = /^[A-Z][A-Za-z0-9]+$/;
+/** 글자를 드러내지 않는 물리 키. 나머지(글자·숫자·기호·`Space`)는 가린다. */
+const CONTROL_CODE =
+  /^(Escape|Enter|NumpadEnter|Tab|Backspace|Delete|Arrow(Up|Down|Left|Right)|(Shift|Meta|Control|Alt)(Left|Right)|CapsLock|Lang\d)$/;
+
+/** 이벤트에서 진단 한 줄을 만든다. `key`·`code` 는 위 두 목록에 든 것만 남기고 가린다. */
+export function keyTrace(
+  event: { type: string; key?: string; code?: string; isComposing?: boolean; keyCode?: number; inputType?: string },
+  now: number,
+  mode: string,
+  decision: string | null = null,
+): KeyTrace {
+  const key = event.key ?? "";
+  const code = event.code ?? "";
+  return {
+    event: event.type,
+    key: key === "" || NAMED_KEY.test(key) ? key : MASK,
+    code: code === "" || CONTROL_CODE.test(code) ? code : MASK,
+    is_composing: event.isComposing ?? false,
+    key_code: event.keyCode ?? 0,
+    input_type: event.inputType ?? null,
+    t_ms: Math.round(now * 10) / 10,
+    mode,
+    decision,
+  };
 }
 
 /** 열린 편집 칸을 가리키는 이름. 편집 칸이 없으면(보기·묻기) `null`. 조각 편집은 조각마다 다른 편집 칸이다. */

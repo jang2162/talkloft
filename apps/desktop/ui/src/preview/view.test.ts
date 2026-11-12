@@ -9,6 +9,9 @@ import {
   COMPOSITION_END_GRACE_MS,
   CompositionTracker,
   editTarget,
+  ESCAPE_SETTLE_MS,
+  isCompositionInput,
+  keyTrace,
   changeMark,
   clampIndex,
   headerParts,
@@ -377,4 +380,105 @@ test("선택 칸은 조각 수 안에 있다", () => {
 test("뒤에 기다리는 받아쓰기가 있을 때만 그 수를 한 줄로 보인다", () => {
   assert.equal(waitingText(0), null);
   assert.match(waitingText(2) ?? "", /뒤에 기다리는 받아쓰기 2개/);
+});
+
+// 결함 1 다시 재현(d388097): 50ms 창으로는 실제 앱의 조합 중 Esc 가 편집 칸을 닫았다. 두 순서를 다 본다.
+
+test("조합 끝 뒤 IPC 로 늦게 온 Escape 도 조합을 끝낸 키로 보고, 그 다음 Escape 는 편집 취소다", () => {
+  const tracker = new CompositionTracker();
+  tracker.editing(editTarget("edit_segment", 0));
+  const esc = { isComposing: false, keyCode: 27 };
+  tracker.start(1000);
+  tracker.end(1100);
+  // 50ms 를 훌쩍 넘겨 와도 조합 끝을 가져가는 첫 keydown 이다.
+  const first = tracker.composing(esc, 1100 + 200);
+  assert.equal(first, true);
+  assert.equal(panelKey(key({ key: "Escape", composing: first }), "edit_segment"), null);
+  // 조합 끝은 한 번만 쓴다 — 바로 이어 누른 Escape 는 편집을 끝낸다.
+  const second = tracker.composing(esc, 1100 + 210);
+  assert.equal(second, false);
+  assert.deepEqual(panelKey(key({ key: "Escape", composing: second }), "edit_segment"), { kind: "cancel_edit" });
+  // 창이 지난 뒤의 조합 끝은 가져가지 않는다.
+  tracker.start(2000);
+  tracker.end(2010);
+  assert.equal(tracker.composing(esc, 2010 + COMPOSITION_END_GRACE_MS + 1), false);
+});
+
+test("keyup 은 조합 끝을 가져가지 않는다", () => {
+  const tracker = new CompositionTracker();
+  tracker.editing(editTarget("edit_all", 0));
+  tracker.end(100);
+  assert.equal(tracker.composing({ isComposing: false, keyCode: 27 }, 110, false), true);
+  assert.equal(tracker.composing({ isComposing: false, keyCode: 27 }, 120), true, "keydown still claims it");
+  assert.equal(tracker.composing({ isComposing: false, keyCode: 27 }, 130), false);
+});
+
+test("Escape 가 조합 이벤트보다 먼저 오면 미룬 편집 취소를 버린다", () => {
+  const tracker = new CompositionTracker();
+  const target = editTarget("edit_segment", 0);
+  tracker.editing(target);
+  // 조합 시작을 못 본 채(또는 조합이 아닌 것으로 온) Escape keydown → 편집 취소를 미룬다.
+  const pressedAt = 1000;
+  assert.equal(tracker.composing({ isComposing: false, keyCode: 27 }, pressedAt), false);
+  // 미루는 동안 조합 끝이 온다 → 닫지 않는다.
+  tracker.end(pressedAt + 5);
+  assert.equal(tracker.escapeSettled(pressedAt, target), false);
+  // 조합 beforeinput·compositionupdate 도 같다.
+  const t2 = new CompositionTracker();
+  t2.editing(target);
+  t2.activity(pressedAt + 1);
+  assert.equal(t2.escapeSettled(pressedAt, target), false);
+  // 조합 중이면 닫지 않는다.
+  const t3 = new CompositionTracker();
+  t3.editing(target);
+  t3.start(pressedAt - 50);
+  assert.equal(t3.escapeSettled(pressedAt, target), false);
+});
+
+test("미룬 편집 취소는 그사이 조합이 없고 같은 편집 칸일 때만 닫는다", () => {
+  const tracker = new CompositionTracker();
+  const target = editTarget("edit_segment", 0);
+  tracker.editing(target);
+  // 앞 조합은 Escape 를 누르기 전에 끝났다.
+  tracker.start(100);
+  tracker.end(200);
+  assert.equal(tracker.escapeSettled(1000, target), true);
+  // 편집 칸이 바뀌었거나 닫혔으면 닫지 않는다.
+  tracker.editing(editTarget("edit_segment", 1));
+  assert.equal(tracker.escapeSettled(1000, target), false);
+  assert.equal(tracker.escapeSettled(1000, null), false);
+  assert.ok(ESCAPE_SETTLE_MS < COMPOSITION_END_GRACE_MS);
+});
+
+test("조합 입력 종류", () => {
+  assert.equal(isCompositionInput("insertCompositionText"), true);
+  assert.equal(isCompositionInput("deleteCompositionText"), true);
+  assert.equal(isCompositionInput("insertFromComposition"), true);
+  assert.equal(isCompositionInput("insertText"), false);
+  assert.equal(isCompositionInput("deleteContentBackward"), false);
+});
+
+test("진단 한 줄은 글자 키를 가린다", () => {
+  const esc = keyTrace({ type: "keydown", key: "Escape", code: "Escape", isComposing: false, keyCode: 27 }, 12.34, "edit_segment", "cancel_edit");
+  assert.deepEqual(esc, {
+    event: "keydown",
+    key: "Escape",
+    code: "Escape",
+    is_composing: false,
+    key_code: 27,
+    input_type: null,
+    t_ms: 12.3,
+    mode: "edit_segment",
+    decision: "cancel_edit",
+  });
+  for (const [k, c] of [["g", "KeyG"], ["ㅎ", "KeyG"], ["하", "KeyK"], [" ", "Space"], ["😀", ""], ["1", "Digit1"]]) {
+    const t = keyTrace({ type: "keydown", key: k, code: c }, 0, "edit_segment");
+    assert.equal(t.key, "<char>", k);
+    if (c !== "") assert.equal(t.code, "<char>", c);
+  }
+  assert.equal(keyTrace({ type: "keydown", key: "Process", code: "KeyG", keyCode: 229 }, 0, "edit_segment").key, "Process");
+  // 입력 이벤트는 종류만 남는다(data 는 넣지 않는다).
+  const input = keyTrace({ type: "beforeinput", inputType: "insertCompositionText" }, 0, "edit_segment");
+  assert.equal(input.input_type, "insertCompositionText");
+  assert.equal(input.key, "");
 });

@@ -16,8 +16,11 @@ import {
   CompositionTracker,
   changeMark,
   clampIndex,
+  ESCAPE_SETTLE_MS,
   editTarget,
   headerParts,
+  isCompositionInput,
+  keyTrace,
   keyHints,
   noteText,
   opLabel,
@@ -239,23 +242,46 @@ export function Preview() {
     }
   };
 
-  const keyInput = (e: KeyboardEvent) => ({
+  // 진단(판단 기록 「결함 1 다시 재현」): 키·조합 이벤트마다 종류·키 이름·조합 여부·시각을 debug 로그로 보낸다. 글자는 가린다.
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const trace = (e: Event, decision: string | null = null) =>
+    void commands.previewKeyTrace(keyTrace(e as Event & Partial<KeyboardEvent & InputEvent>, performance.now(), modeRef.current, decision));
+  const actRef = useRef(act);
+  actRef.current = act;
+
+  const keyInput = (e: KeyboardEvent, claim: boolean) => ({
     key: e.key,
     code: e.code,
     meta: e.metaKey,
     ctrl: e.ctrlKey,
     shift: e.shiftKey,
-    composing: composition.current.composing(e, performance.now()),
+    composing: composition.current.composing(e, performance.now(), claim),
   });
   const onKeyDown = (e: KeyboardEvent) => {
-    const action = panelKey(keyInput(e), mode, view?.busy != null);
+    const input = keyInput(e, true);
+    const action = panelKey(input, mode, view?.busy != null);
+    trace(e, input.composing ? "composing" : (action?.kind ?? null));
     if (!action) return;
+    if (action.kind === "cancel_edit" && e.key === "Escape") {
+      // 편집 칸의 Esc 는 미룬다 — 조합을 끝낸 Esc 면 그 뒤에 조합 이벤트가 온다(결함 1). 기본 동작은 막지 않는다
+      // (입력기가 조합을 끝내게 둔다).
+      const pressedAt = performance.now();
+      const target = editing;
+      setTimeout(() => {
+        const settled = composition.current.escapeSettled(pressedAt, target);
+        trace(new Event("escape_settle"), settled ? "cancel_edit" : "kept");
+        if (settled) actRef.current({ kind: "cancel_edit" });
+      }, ESCAPE_SETTLE_MS);
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     act(action);
   };
   const onKeyUp = (e: KeyboardEvent) => {
-    const action = panelKeyUp(keyInput(e), mode);
+    const action = panelKeyUp(keyInput(e, false), mode);
+    trace(e, action?.kind ?? null);
     if (!action) return;
     e.preventDefault();
     act(action);
@@ -265,25 +291,48 @@ export function Preview() {
   keyHandler.current = onKeyDown;
   const keyUpHandler = useRef(onKeyUp);
   keyUpHandler.current = onKeyUp;
+  const traceRef = useRef(trace);
+  traceRef.current = trace;
   useEffect(() => {
     if (!open) return;
     const down = (e: KeyboardEvent) => keyHandler.current(e);
     const up = (e: KeyboardEvent) => keyUpHandler.current(e);
     // 조합 끝은 keydown 보다 먼저 온다 — 캡처 단계에서 받아 편집 칸의 처리보다 앞서 적는다(결함 1).
-    const start = () => composition.current.start();
-    const end = () => composition.current.end(performance.now());
+    const start = (e: Event) => {
+      composition.current.start(performance.now());
+      traceRef.current(e);
+    };
+    const update = (e: Event) => {
+      composition.current.activity(performance.now());
+      traceRef.current(e);
+    };
+    const end = (e: Event) => {
+      composition.current.end(performance.now());
+      traceRef.current(e);
+    };
+    const beforeInput = (e: Event) => {
+      if (isCompositionInput((e as InputEvent).inputType)) composition.current.activity(performance.now());
+      traceRef.current(e);
+    };
+    const input = (e: Event) => traceRef.current(e);
     // 패널이 키를 잃으면 keyup 이 오지 않는다 — 누르고 있던 `Space` 를 뗀 것으로 본다.
     const blur = () => spaceHold.current?.release();
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     window.addEventListener("compositionstart", start, true);
+    window.addEventListener("compositionupdate", update, true);
     window.addEventListener("compositionend", end, true);
+    window.addEventListener("beforeinput", beforeInput, true);
+    window.addEventListener("input", input, true);
     window.addEventListener("blur", blur);
     return () => {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
       window.removeEventListener("compositionstart", start, true);
+      window.removeEventListener("compositionupdate", update, true);
       window.removeEventListener("compositionend", end, true);
+      window.removeEventListener("beforeinput", beforeInput, true);
+      window.removeEventListener("input", input, true);
       window.removeEventListener("blur", blur);
     };
   }, [open]);

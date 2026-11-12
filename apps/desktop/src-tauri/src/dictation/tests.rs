@@ -4170,3 +4170,74 @@ async fn quitting_with_the_panel_open_keeps_the_result() {
         .close_preview_on_exit(Duration::from_secs(5))
         .await;
 }
+
+// --- 런타임 밖 스레드의 진입점 (판단 기록 「앱 확인 결함 1」) ---------------------------------
+
+/// 동기 Tauri 명령은 메인 스레드에서 돈다 — Tokio 런타임 문맥이 없다. 시험 몸은 `#[tokio::test]` 가 아닌 평범한 스레드라
+/// 같은 처지에서 진입점을 부른다. 런타임은 따로 만들어 리그를 세우고 기다리는 데만 쓴다.
+fn outside_runtime() -> (tokio::runtime::Runtime, Rig, JoinHandle<Processed>) {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (rig, processing) = {
+        let _entered = runtime.enter();
+        let rig = preview_rig("preview", vec![slack()]);
+        let processing = rig.speak();
+        (rig, processing)
+    };
+    runtime.block_on(rig.wait_preview());
+    assert!(
+        tokio::runtime::Handle::try_current().is_err(),
+        "the test thread must stay outside the runtime"
+    );
+    (runtime, rig, processing)
+}
+
+/// 다시 정리(`1`~`9`)를 런타임 밖에서 불러도 패닉하지 않고 정리가 끝난다.
+#[test]
+fn reclean_from_a_thread_outside_the_runtime() {
+    let (runtime, rig, processing) = outside_runtime();
+    // 처음 정리는 이미 끝났다. 다시 정리가 받을 응답만 둔다.
+    rig.llm
+        .set(FakeLlm::new("anthropic-fast", vec![llm_ok(POLISHED)]));
+    rig.dictation.preview_reclean(3).unwrap();
+    let view = runtime.block_on(rig.wait_idle());
+    assert_eq!(
+        texts(&view),
+        vec!["GitHub에 코드를 올렸습니다.", "확인해 주시겠어요?"]
+    );
+    rig.dictation.preview_cancel().unwrap();
+    runtime.block_on(processing).unwrap();
+}
+
+/// 다시 말하기 시작·끝(`Space` 길게·뗌)을 런타임 밖에서 불러도 패닉하지 않고 조각이 바뀐다.
+#[test]
+fn respeak_from_a_thread_outside_the_runtime() {
+    let (runtime, rig, processing) = outside_runtime();
+    *rig.stt.words.lock().unwrap() = vec!["확인 부탁해"];
+    rig.dictation
+        .preview_apply(&PreviewOp::Select { index: 1 })
+        .unwrap();
+    rig.dictation.preview_respeak_start().unwrap();
+    assert!(rig.dictation.is_recording());
+    rig.dictation.preview_respeak_stop();
+    let view = runtime.block_on(rig.wait_idle());
+    assert_eq!(view.segments[1].text, "확인 부탁해");
+    rig.dictation.preview_cancel().unwrap();
+    runtime.block_on(processing).unwrap();
+}
+
+/// 다시 말하는 중의 패널 `Esc` 를 런타임 밖에서 불러도 패닉하지 않고 그 작업만 멈춘다.
+#[test]
+fn cancel_during_respeak_from_a_thread_outside_the_runtime() {
+    let (runtime, rig, processing) = outside_runtime();
+    rig.dictation.preview_respeak_start().unwrap();
+    rig.dictation.preview_cancel().unwrap();
+    assert!(!rig.dictation.is_recording());
+    runtime.block_on(rig.wait_idle());
+    rig.dictation.preview_cancel().unwrap();
+    let done = runtime.block_on(processing).unwrap();
+    assert_eq!(done.status, UtteranceStatus::Cancelled);
+}

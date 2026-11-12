@@ -222,6 +222,9 @@ pub struct Dictation {
     preview_recorded: tokio::sync::Notify,
     /// 단축키 서비스에 마지막으로 넘긴 단계. 잠금이 넘기기를 한 번에 하나로 묶는다([`Dictation::sync_busy`]).
     busy: Mutex<Option<HotkeyBusy>>,
+    /// 처리 작업을 띄우는 런타임. 공개 진입점은 이것에 들어간 뒤 일한다([`Dictation::entered`]) — 동기 Tauri 명령은
+    /// 메인 스레드에서 돌아 Tokio 문맥이 없다(판단 기록 「앱 확인 결함 1」).
+    runtime: tokio::runtime::Handle,
 }
 
 #[derive(Default)]
@@ -549,7 +552,10 @@ impl Job {
 }
 
 impl Dictation {
+    /// 런타임은 만드는 스레드의 것이고, 문맥이 없으면 앱의 런타임(`tauri::async_runtime`, async 명령이 도는 곳)이다.
     pub fn new(ctx: Context, ports: Ports) -> Arc<Self> {
+        let runtime = tokio::runtime::Handle::try_current()
+            .unwrap_or_else(|_| tauri::async_runtime::handle().inner().clone());
         Arc::new(Self {
             ctx,
             ports,
@@ -557,6 +563,7 @@ impl Dictation {
             panel_gate: Arc::new(tokio::sync::RwLock::new(())),
             preview_recorded: tokio::sync::Notify::new(),
             busy: Mutex::new(None),
+            runtime,
         })
     }
 
@@ -564,6 +571,7 @@ impl Dictation {
     ///
     /// 명령은 받은 순서대로 하나씩 부른다 — 시작이 끝나기 전에 종료가 오면 종료가 녹음을 찾지 못한다.
     pub fn handle(self: &Arc<Self>, command: &HotkeyCommand) -> Option<JoinHandle<Processed>> {
+        let _entered = self.entered();
         match (&command.action, command.kind) {
             (HotkeyAction::Record, CommandKind::Start) => self.start(None),
             (HotkeyAction::Profile(id), CommandKind::Start) => self.start(Some(id)),
@@ -1305,6 +1313,7 @@ impl Dictation {
     /// `Esc`. 결과는 기록에 남고 `paste_last` 로 붙일 수 있다(D-52). 다시 정리·다시 말하기 중이면 그 작업만 멈추고
     /// 패널은 남긴다(D-61) — 전역 `cancel` 과 같다.
     pub fn preview_cancel(self: &Arc<Self>) -> Result<(), PreviewError> {
+        let _entered = self.entered();
         let busy = {
             let state = self.lock();
             let open = state.preview.as_ref().ok_or(PreviewError::NotOpen)?;
@@ -1320,6 +1329,7 @@ impl Dictation {
     /// `1`~`9`: 전체를 그 번호의 프로필로 다시 정리한다(D-61). 번호는 지금 구성의 켜진 프로필 앞 9개다. 정리는 따로
     /// 돌고, 끝나면 패널을 다시 채우고 [`UiEvents::preview_changed`] 로 알린다. 돌려주는 것은 「정리 중」 상태다.
     pub fn preview_reclean(self: &Arc<Self>, number: u32) -> Result<PreviewView, PreviewError> {
+        let _entered = self.entered();
         let assembly = (self.ctx.assembly)();
         let index = preview::reclean_profiles(&assembly)
             .into_iter()
@@ -1501,6 +1511,7 @@ impl Dictation {
 
     /// 보기 모드의 `Space` 를 0.3초 넘게 누르고 있다(화면이 잰다): 고른 조각의 다시 말하기를 시작한다(D-61).
     pub fn preview_respeak_start(self: &Arc<Self>) -> Result<(), PreviewError> {
+        let _entered = self.entered();
         {
             let state = self.lock();
             let open = state.preview.as_ref().ok_or(PreviewError::NotOpen)?;
@@ -1514,6 +1525,7 @@ impl Dictation {
 
     /// `Space` 를 뗐다: 다시 말하기 녹음을 끝낸다. 다시 말하기 녹음이 아니면 아무것도 하지 않는다.
     pub fn preview_respeak_stop(self: &Arc<Self>) {
+        let _entered = self.entered();
         let active = self
             .lock()
             .recording
@@ -2111,6 +2123,13 @@ impl Dictation {
                 earlier: false,
             });
         }
+    }
+
+    /// 공개 진입점이 먼저 부른다. 녹음 시작(core 의 `RecordingSession::start`)·처리 작업(`tokio::spawn`)·준비
+    /// 운전(`Handle::try_current`)이 부른 스레드의 Tokio 문맥을 쓰기 때문이다. 문맥이 이미 있으면(단축키의 블로킹 스레드,
+    /// async 명령) 같은 런타임에 한 번 더 들어갈 뿐이다.
+    fn entered(&self) -> tokio::runtime::EnterGuard<'_> {
+        self.runtime.enter()
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {

@@ -71,7 +71,7 @@ cargo run -p talkloft -- eval durations --write        # 매니페스트에 쓴�
 - 처음 돌리면 이 OS의 데이터 폴더에 기록 DB와 `device_id`가 생긴다(앱과 같은 조립 코드를 쓴다). 평가는 트레이스를 기록하지 않는다.
 - 실제 데이터 폴더에 쓰지 않고 돌리기([D-53](../docs/adr/d-53-two-track-roadmap.md) 무음 트랙): CLI 로그는 명령이 받은 데이터 폴더(`--data-dir`, 없으면 이 OS의 기본 위치)의 `logs/`에 쓰이고, 로그를 걸 때 그 폴더의 오래된 로그를 지운다(폴더가 없으면 로그를 걸지 않는다).
     - `settings export`는 `--db <실제 설정 DB>`(읽기 전용)와 `--data-dir <임시 폴더>`를 함께 주면 실제 데이터 폴더에 아무것도 쓰지 않는다.
-    - `talkloft eval`에는 `--data-dir`이 없다. 늘 기본 데이터 폴더의 기록 DB를 열고(없으면 `device_id`와 함께 만든다) 그 `logs/`에 쓰고 모델도 거기서 읽는다. 실제 데이터 폴더를 건드리지 않으려면 `HOME`(Windows는 `LOCALAPPDATA`)을 임시 폴더로 바꿔 돌리고, 쓸 모델은 그 아래 데이터 폴더의 `models/<모델>/`에 링크하고 `.verified` 기록을 복사한다.
+    - `talkloft eval`에는 `--data-dir`이 없다. 늘 기본 데이터 폴더의 기록 DB를 열고(없으면 `device_id`와 함께 만든다) 그 `logs/`에 쓰고 모델도 거기서 읽는다. 실제 데이터 폴더를 건드리지 않으려면 `HOME`(Windows는 `LOCALAPPDATA`)을 임시 폴더로 바꿔 돌리고, 쓸 모델은 그 아래 데이터 폴더의 `models/<모델>/`에 링크하고 `.verified` 기록을 복사한다. macOS 에서 `HOME`을 바꾸면 보안 저장소가 기본 키체인을 찾지 못해 `keychain:` 키를 쓰는 LLM 제공자가 실패하고 체인이 조용히 다음 칸(로컬)으로 넘어간다. 임시 `HOME`의 `Library/Keychains`를 실제 `~/Library/Keychains`에 링크한다(읽기만 한다).
 
     ```bash
     cargo run -p talkloft -- settings export --output eval-config \

@@ -1476,6 +1476,61 @@ button.profile-pick {
   font-size: 12px;
 }
 
+/* 위쪽 줄 [번호 이름](D-61). 프로필이 9개여도 패널 폭에서 넘치지 않게 칸마다 이름을 줄임표로 줄이고, 가장 좁을 때는
+   번호(「[1…」)만 남는다. */
+.preview-profiles {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 4px;
+  min-width: 0;
+  max-width: 62%;
+  overflow: hidden;
+}
+
+.preview-profile {
+  flex: 0 1 auto;
+  min-width: 2.2em;
+  max-width: 7em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--pill-muted);
+  cursor: pointer;
+}
+
+.preview-profile.current {
+  color: var(--accent);
+}
+
+.preview-profile:disabled {
+  cursor: default;
+}
+
+.preview-busy {
+  margin: 0;
+  padding: 4px 12px;
+  color: var(--info);
+  font-size: 12px;
+}
+
+.preview-segment .preview-busy {
+  flex: none;
+  padding: 0;
+  font-size: 11px;
+}
+
+.preview-note {
+  margin: 0;
+  padding: 4px 12px;
+  color: var(--warn);
+  font-size: 12px;
+}
+
 .preview-error {
   margin: 0;
   padding: 4px 12px;

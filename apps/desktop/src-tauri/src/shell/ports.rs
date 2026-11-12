@@ -26,7 +26,7 @@ use crate::dictation::{
 };
 use crate::events::{
     AudioLevels, DictationFinished, EditSource, NotReadyReason, PillState, PillTranscriptChanged,
-    route,
+    PreviewPanelChanged, route,
 };
 use crate::model_setup::ModelProblem;
 use crate::readiness::ModelState;
@@ -620,6 +620,16 @@ impl UiEvents for TauriUi {
 
     fn preview(&self, open: Option<UtteranceId>) {
         self.preview.set(open);
+    }
+
+    fn preview_changed(&self, id: UtteranceId) {
+        // 패널 창에만 보낸다. 내용은 싣지 않는다(패널이 `preview_view` 로 읽는다).
+        let changed = PreviewPanelChanged {
+            utterance_id: id.to_string(),
+        };
+        if let Err(error) = changed.emit_to(&self.app, crate::shell::preview_panel::LABEL) {
+            tracing::warn!(%error, "preview change not delivered");
+        }
     }
 }
 

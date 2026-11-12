@@ -14,7 +14,13 @@ use super::*;
 use crate::manifest::Mic;
 use crate::playback::FixedSegmenter;
 
-const STT_TEXT: &str = "리액트 훅에서 의존성 배열을 빼먹으면";
+/// 가짜 STT 가 부른 차례대로 돌려주는 조각 텍스트. 조각마다 다르다 — 같은 문장을 1초 조각마다 되풀이하면 core 의 앞 문맥
+/// 되풀이 판정(D-61)에 걸려 비워진다. 셋 다 글자 수와 용어(리액트)가 같아 아래 옛 JSONL 의 출력 검사 수치가 그대로다.
+const STT_TEXTS: [&str; 3] = [
+    "리액트 훅에서 의존성 배열을 빼먹으면",
+    "리액트 훅에서 의존성 배열을 지우다가",
+    "리액트 훅에서 의존성 목록을 빼먹으면",
+];
 
 /// 타입 있는 기록으로 바꾸기 전(문자열·JSON 값) 코드가 아래 두 시험에서 쓴 `run` 칸 그대로다. JSONL 형식이
 /// 바뀌지 않았음을 고정한다 — 옛 `items.jsonl` 을 `compare`·`score` 가 그대로 읽어야 한다. 키 순서는 형식이 아니다.
@@ -46,13 +52,13 @@ impl SttProvider for FakeStt {
         _req: SttRequest,
         _cancel: CancelToken,
     ) -> Result<SttResult, ProviderError> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
         tokio::time::sleep(self.delay).await;
         if self.fail {
             return Err(ProviderError::unavailable("engine stopped"));
         }
         Ok(SttResult {
-            text: STT_TEXT.into(),
+            text: STT_TEXTS[call % STT_TEXTS.len()].into(),
             language: Some("ko".into()),
             elapsed: self.delay,
             model: "fake-whisper".into(),
@@ -184,7 +190,7 @@ impl SttProvider for ScriptedRemote {
             return Err(ProviderError::unavailable("http 503"));
         }
         Ok(SttResult {
-            text: STT_TEXT.into(),
+            text: STT_TEXTS[call % STT_TEXTS.len()].into(),
             language: Some("ko".into()),
             elapsed: Duration::from_millis(5),
             model: "whisper-large-v3-turbo".into(),
@@ -416,7 +422,7 @@ async fn fast_run_fills_every_stage_through_the_llm() {
 
     assert_eq!(env.stt_calls(), 3, "1초 조각 셋(1.0 + 1.0 + 0.5초)");
     let item = &out.outputs[0];
-    let joined = [STT_TEXT; 3].join(" ");
+    let joined = STT_TEXTS.join(" ");
     assert_eq!(text(&item.texts.stt), Some(joined.as_str()));
     assert_eq!(
         text(&item.texts.replaced),

@@ -149,3 +149,31 @@ fn full_edit_replaces_the_segments() {
     draft.edit_all("하나야. 둘이야.");
     assert_eq!(draft.edit_count(), 0);
 }
+
+#[test]
+fn respeaking_replaces_one_segment_and_keeps_its_original() {
+    let mut draft = PreviewDraft::new("하나야. 둘이야. 셋이야.", "하나야 둘이야 셋이야");
+    assert!(draft.respeak(1, " 둘이에요. "));
+    assert_eq!(draft.text().expose(), "하나야. 둘이에요. 셋이야.");
+    assert_eq!(draft.segments()[1].op, Some(EditOp::Respeak));
+    assert_eq!(draft.edit_count(), 1);
+    let ops: serde_json::Value = serde_json::from_str(&draft.ops_json()).unwrap();
+    assert_eq!(ops, json!([{ "segment": 1, "op": "respeak" }]));
+    // `R` 은 처음 LLM 입력의 그 부분으로 돌아간다(다시 말한 것이 아니다).
+    assert!(draft.revert(1));
+    assert_eq!(draft.segments()[1].text.expose(), "둘이야");
+    // 받아쓴 것이 없으면 바꾸지 않는다.
+    assert!(!draft.respeak(0, "  "));
+    assert_eq!(draft.segments()[0].text.expose(), "하나야.");
+    assert!(!draft.respeak(9, "없음"));
+}
+
+#[test]
+fn respeaking_after_a_full_edit_replaces_the_whole() {
+    let mut draft = PreviewDraft::new("하나야. 둘이야.", "하나야 둘이야");
+    draft.edit_all("고친 전체.");
+    assert!(draft.respeak(0, "다시 말한 전체."));
+    assert_eq!(draft.text().expose(), "다시 말한 전체.");
+    assert!(!draft.respeak(1, "없음"));
+    assert_eq!(draft.input().expose(), "하나야 둘이야");
+}

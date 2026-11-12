@@ -15,6 +15,9 @@ use crate::sensitive::Sensitive;
 use crate::tone::{self, ToneLevel};
 use crate::trace::Trace;
 
+// 다시 정리·다시 말하기(D-61)가 발화 트레이스 밖에서 한 번 정리한다. 받아쓰기와 같은 길이다.
+pub use crate::trace::{CleanedInput, clean_when_ready};
+
 /// 이번 발화를 미리보기로 보낼지(floating-ui.md 「입력 방식」). `this_time` 은 녹음 중 `Tab`(이번 발화만 미리보기)이다.
 ///
 /// `preview_on_change` 는 LLM 이 말투 등급을 바꿨거나(트레이스 `tone_shift` 가 있음) 정리가 폴백했을 때만 미리보기다.
@@ -286,7 +289,7 @@ fn words_changed(original: &str, text: &str) -> bool {
     1.0 - matched as f64 / longest as f64 >= WORD_CHANGE_RATIO
 }
 
-/// 조각에 한 조작(`correction.edit_ops_json`, storage.md). 다시 말하기(B)는 아직 없다.
+/// 조각에 한 조작(`correction.edit_ops_json`, storage.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditOp {
     /// 직접 고쳤다.
@@ -295,6 +298,8 @@ pub enum EditOp {
     Revert,
     /// 지웠다.
     Delete,
+    /// 다시 말한 것으로 바꿨다(D-61).
+    Respeak,
 }
 
 impl EditOp {
@@ -303,6 +308,7 @@ impl EditOp {
             Self::Edit => "edit",
             Self::Revert => "revert",
             Self::Delete => "delete",
+            Self::Respeak => "respeak",
         }
     }
 }
@@ -406,6 +412,29 @@ impl PreviewDraft {
             return self.delete(index);
         }
         self.set(index, &original, EditOp::Revert)
+    }
+
+    /// 조각 `index` 를 다시 말한 결과 `text` 로 바꾼다(D-61). 전체 편집 뒤면 그 전체를 바꾼다. 비었으면 바꾸지 않는다
+    /// (받아쓴 것이 없으면 조각은 그대로). 원문(`R` 의 대상)은 처음 LLM 입력의 그 부분 그대로다. 조각이 없거나
+    /// 비었으면 `false`.
+    pub fn respeak(&mut self, index: usize, text: &str) -> bool {
+        let text = text.trim();
+        if text.is_empty() {
+            return false;
+        }
+        if self.whole.is_some() {
+            if index != 0 {
+                return false;
+            }
+            self.whole = Some(Sensitive::new(text.to_owned()));
+            return true;
+        }
+        self.set(index, text, EditOp::Respeak)
+    }
+
+    /// LLM 입력(사전 치환 후 텍스트). 다시 정리의 입력이다.
+    pub fn input(&self) -> &Sensitive<String> {
+        &self.input
     }
 
     pub fn delete(&mut self, index: usize) -> bool {

@@ -205,6 +205,35 @@ pub fn preview_cancel(shell: State<'_, Shell>) -> Result<()> {
         .map_err(CommandError::of_preview)
 }
 
+/// `1`~`9`: 그 번호의 프로필로 전체를 다시 정리한다(D-61). 정리는 따로 돌고 「정리 중」 상태를 바로 돌려준다. 끝나면
+/// `preview-panel-changed` 이벤트가 온다.
+#[tauri::command]
+#[specta::specta]
+pub fn preview_reclean(shell: State<'_, Shell>, number: u32) -> Result<PreviewView> {
+    services(&shell)?
+        .dictation
+        .preview_reclean(number)
+        .map_err(CommandError::of_preview)
+}
+
+/// 보기 모드의 `Space` 를 0.3초 넘게 누르고 있다: 고른 조각의 다시 말하기 녹음을 시작한다(D-61).
+#[tauri::command]
+#[specta::specta]
+pub fn preview_respeak_start(shell: State<'_, Shell>) -> Result<()> {
+    services(&shell)?
+        .dictation
+        .preview_respeak_start()
+        .map_err(CommandError::of_preview)
+}
+
+/// `Space` 를 뗐다: 다시 말하기 녹음을 끝낸다.
+#[tauri::command]
+#[specta::specta]
+pub fn preview_respeak_stop(shell: State<'_, Shell>) -> Result<()> {
+    services(&shell)?.dictation.preview_respeak_stop();
+    Ok(())
+}
+
 /// 패널의 편집 칸(조각 고치기·전체 편집)에 포커스를 준 뒤 화면이 부른다. 웹뷰의 입력 문맥을 활성화해 첫 글자부터
 /// 입력기가 조합하게 한다(실제 앱 확인 4회차, `preview_panel::input_context`). 키마다 켜는 패널 `sendEvent:` 와 함께
 /// 확인된 동작이라 둘 다 둔다(판단 기록 6회차). 로그는 남기지 않는다.

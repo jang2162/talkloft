@@ -71,6 +71,13 @@ pub enum PreviewPanelState {
     Open { utterance_id: String },
 }
 
+/// 열린 미리보기 패널의 내용이 바뀌었다(다시 정리·다시 말하기, D-61). 패널 창에만 보낸다. 받아쓴 글·조각은 싣지 않는다 —
+/// 패널이 선택·모드를 둔 채 `preview_view` 명령으로 다시 읽는다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, Event)]
+pub struct PreviewPanelChanged {
+    pub utterance_id: String,
+}
+
 /// 마이크 음량(16 대역, 0~1). 녹음 중과 첫 실행 안내의 음량 확인에 쓴다.
 #[derive(Clone, Debug, PartialEq, Serialize, Type, Event)]
 pub struct AudioLevels(pub Vec<f32>);
@@ -257,4 +264,19 @@ pub struct ConfigReloaded {
 pub enum EditSource {
     HistoryEdit,
     FixLast,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// D-61: 패널 내용이 바뀌었다는 알림은 발화 ID 하나뿐이다 — 받아쓴 글·조각은 싣지 않는다(규칙 3).
+    #[test]
+    fn preview_panel_changed_carries_only_the_utterance_id() {
+        let value = serde_json::to_value(PreviewPanelChanged {
+            utterance_id: "01JTEST".into(),
+        })
+        .unwrap();
+        assert_eq!(value, serde_json::json!({ "utterance_id": "01JTEST" }));
+    }
 }

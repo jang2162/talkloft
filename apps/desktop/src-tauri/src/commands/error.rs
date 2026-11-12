@@ -81,6 +81,10 @@ pub enum CommandError {
     PreviewClosed,
     /// 미리보기에 그 조각이 없다.
     PreviewSegment,
+    /// 미리보기 패널이 다시 정리·다시 말하기 중이다(D-61).
+    PreviewBusy,
+    /// 그 번호(`1`~`9`)의 프로필이 없다(D-61).
+    PreviewProfile,
     /// 통계 기간을 직접 지정한 날짜가 올바르지 않다(끝일이 시작일보다 앞 등).
     StatsPeriod,
     /// 앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등).
@@ -116,6 +120,8 @@ impl CommandError {
         match error {
             crate::dictation::PreviewError::NotOpen => Self::PreviewClosed,
             crate::dictation::PreviewError::NoSegment => Self::PreviewSegment,
+            crate::dictation::PreviewError::Busy => Self::PreviewBusy,
+            crate::dictation::PreviewError::NoProfile => Self::PreviewProfile,
         }
     }
 

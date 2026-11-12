@@ -161,55 +161,26 @@ impl Trace {
         cancel: &CancelToken,
         ready: impl std::future::Future<Output = bool>,
     ) {
-        let Some(input) = self
-            .replaced
-            .as_ref()
-            .filter(|r| !r.text.expose().trim().is_empty())
-            .map(|r| r.text.clone())
-        else {
+        let Some(input) = self.replaced.as_ref().map(|r| r.text.clone()) else {
             return;
         };
-        if let Some(reason) = cleaner.skip_reason(&input) {
-            tracing::info!(utterance = %self.id(), reason = reason.as_str(), "llm skipped");
-            self.llm_skipped_reason = Some(reason.as_str().to_owned());
-            return;
-        }
-        let waiting = Instant::now();
-        let waited = tokio::select! {
-            // `ready` 를 먼저 본다 — 기다릴 것이 없으면 취소 여부와 상관없이 지금까지와 같이 체인을 부른다.
-            biased;
-            waited = ready => waited,
-            () = cancel.cancelled() => return,
-        };
-        let waited = if waited {
-            waiting.elapsed()
-        } else {
-            std::time::Duration::ZERO
-        };
-        if !waited.is_zero() {
-            tracing::info!(
-                utterance = %self.id(),
-                waited_ms = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),
-                "llm waited for warm-up"
-            );
-        }
-        let cleaned = clean_text(
+        let cleaned = clean_when_ready(
             chain,
             cleaner,
             &input,
-            self.session.released_at + waited,
+            self.session.released_at,
             cancel,
             &self.session.id.to_string(),
+            ready,
         )
         .await;
-        tracing::info!(
-            utterance = %self.id(),
-            attempts = cleaned.llm.attempts.len(),
-            elapsed_ms = cleaned.llm.elapsed_ms,
-            "llm chain finished"
-        );
-        self.tone = cleaned.tone;
-        self.llm = Some(cleaned.llm);
+        if let Some(reason) = cleaned.skipped_reason {
+            self.llm_skipped_reason = Some(reason);
+        }
+        if let Some(llm) = cleaned.llm {
+            self.tone = cleaned.tone;
+            self.llm = Some(llm);
+        }
     }
 
     /// 지금 이 발화로 무엇을 할지. `finish` 뒤에 온 취소도 본다 — 입력 직전에 부른다.
@@ -332,6 +303,84 @@ impl Trace {
             device_id,
             fields: f,
         }
+    }
+}
+
+/// [`clean_when_ready`] 의 결과. 셋 다 없으면 정리하지 않았다(입력이 비었거나 기다리는 동안 취소됨).
+#[derive(Debug, Default)]
+pub struct CleanedInput {
+    /// 체인을 불렀으면 그 기록.
+    pub llm: Option<LlmTrace>,
+    /// 제공자가 결과를 냈으면 입력과 결과의 말투 비교.
+    pub tone: Option<ToneComparison>,
+    /// 정책으로 건너뛰었으면 그 이유(`short_utterance`, `disabled`).
+    pub skipped_reason: Option<String>,
+}
+
+impl CleanedInput {
+    /// 입력할 텍스트: 제공자의 결과, `raw` 로 끝났으면 입력, 건너뛰었으면 입력. 취소됐거나 정리하지 않았으면 `None`.
+    pub fn text<'a>(&'a self, input: &'a Sensitive<String>) -> Option<&'a Sensitive<String>> {
+        match &self.llm {
+            Some(llm) => llm.output.text(),
+            None => self.skipped_reason.is_some().then_some(input),
+        }
+    }
+}
+
+/// 치환 후 텍스트 `input` 하나를 정리한다(D-61: 미리보기의 다시 정리·다시 말하기도 이 길로 정리한다). [`Trace::run_llm`]
+/// 이 이것을 쓴다 — 짧은 발화·정리 꺼짐은 건너뛰고, 정리 요청을 보내기 전에 `ready` 가 끝나기를 시간 제한 없이
+/// 기다린다(D-60). 기다린 시간은 칸의 시간 제한·발화 예산에 넣지 않는다 — 예산은 `budget_from` 에 기다린 시간을 더한
+/// 때부터 잰다. 기다리는 동안 취소되면 정리하지 않고 돌아온다. `ready` 는 실제로 기다렸으면 `true` 를 낸다 — `false`
+/// 면 기다린 시간을 더하지 않고 로그도 남기지 않는다. `log_id` 는 로그에 남길 ID(발화 ID 등)뿐이다.
+pub async fn clean_when_ready(
+    chain: &LlmChain,
+    cleaner: &Cleaner,
+    input: &Sensitive<String>,
+    budget_from: Instant,
+    cancel: &CancelToken,
+    log_id: &str,
+    ready: impl std::future::Future<Output = bool>,
+) -> CleanedInput {
+    if input.expose().trim().is_empty() {
+        return CleanedInput::default();
+    }
+    if let Some(reason) = cleaner.skip_reason(input) {
+        tracing::info!(utterance = %log_id, reason = reason.as_str(), "llm skipped");
+        return CleanedInput {
+            skipped_reason: Some(reason.as_str().to_owned()),
+            ..CleanedInput::default()
+        };
+    }
+    let waiting = Instant::now();
+    let waited = tokio::select! {
+        // `ready` 를 먼저 본다 — 기다릴 것이 없으면 취소 여부와 상관없이 지금까지와 같이 체인을 부른다.
+        biased;
+        waited = ready => waited,
+        () = cancel.cancelled() => return CleanedInput::default(),
+    };
+    let waited = if waited {
+        waiting.elapsed()
+    } else {
+        std::time::Duration::ZERO
+    };
+    if !waited.is_zero() {
+        tracing::info!(
+            utterance = %log_id,
+            waited_ms = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),
+            "llm waited for warm-up"
+        );
+    }
+    let cleaned = clean_text(chain, cleaner, input, budget_from + waited, cancel, log_id).await;
+    tracing::info!(
+        utterance = %log_id,
+        attempts = cleaned.llm.attempts.len(),
+        elapsed_ms = cleaned.llm.elapsed_ms,
+        "llm chain finished"
+    );
+    CleanedInput {
+        llm: Some(cleaned.llm),
+        tone: cleaned.tone,
+        skipped_reason: None,
     }
 }
 

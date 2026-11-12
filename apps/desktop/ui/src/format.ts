@@ -180,6 +180,10 @@ export function commandErrorText(error: CommandError): string {
       return "미리보기가 이미 닫혔어요";
     case "preview_segment":
       return "그 문장이 없어요";
+    case "preview_busy":
+      return "다시 정리하거나 다시 말하는 중이에요. 끝난 뒤 다시 해 주세요";
+    case "preview_profile":
+      return "그 번호의 프로필이 없어요";
     case "internal":
       return "앱 안에서 오류가 났어요. 문제 해결의 진단 정보로 알려 주세요";
   }

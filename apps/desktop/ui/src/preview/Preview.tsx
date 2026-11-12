@@ -12,14 +12,21 @@ import {
   type AskChoice,
   askChoiceAfter,
   askTargetText,
+  busyText,
+  CompositionTracker,
   changeMark,
   clampIndex,
   headerParts,
   keyHints,
+  noteText,
   opLabel,
   type PanelAction,
   type PanelMode,
   panelKey,
+  panelKeyUp,
+  profileChips,
+  SpaceHold,
+  selectedAfterChange,
   summaryLines,
   waitingText,
 } from "./view";
@@ -58,6 +65,16 @@ export function Preview() {
     setError(null);
   }, []);
 
+  // 다시 정리·다시 말하기가 패널을 바꿨다(`preview-panel-changed`). 선택·모드는 둔 채 다시 읽고, 조각이 줄었으면
+  // 선택을 마지막 조각으로 줄인다(D-61).
+  const reload = useCallback(() => {
+    void commands.previewView().then((r) => {
+      if (r.status !== "ok") return;
+      setView(r.data);
+      setSelected((i) => selectedAfterChange(i, r.data.segments.length));
+    });
+  }, []);
+
   const load = useCallback(() => {
     void commands.previewView().then((r) => {
       if (r.status === "ok") {
@@ -74,14 +91,28 @@ export function Preview() {
       if (e.payload.state === "open") load();
       else setView(null);
     });
+    const offChanged = events.previewPanelChanged.listen(() => reload());
     void commands.previewPanelState().then((r) => {
       if (r.status === "ok" && r.data.state === "open") load();
     });
     void commands.installedApps().then((r) => {
       if (r.status === "ok") setNames(new Map(r.data.map((app) => [app.bundle_id, app.name])));
     });
-    return () => void off.then((unlisten) => unlisten());
-  }, [load]);
+    return () => {
+      void off.then((unlisten) => unlisten());
+      void offChanged.then((unlisten) => unlisten());
+    };
+  }, [load, reload]);
+
+  // 패널 안의 작업이 시작되면(녹음 단축키의 다시 말하기는 편집 중에도 시작된다) 편집·묻기를 접는다 — 그 작업이 조각을
+  // 바꾸므로 열린 편집 칸의 글은 낡는다.
+  const busy = view?.busy ?? null;
+  useEffect(() => {
+    if (busy) {
+      setMode("browse");
+      setAsk(null);
+    }
+  }, [busy]);
 
   // 루트는 `view` 가 있을 때만 그려진다. 그래서 포커스는 연 뒤 그려진 다음(이 effect)에 준다 — `load` 안에서
   // `root.current` 는 아직 `null` 이다.
@@ -102,6 +133,16 @@ export function Preview() {
   }, [open, mode, askChoice]);
 
   const fail = (e: CommandError) => setError(commandErrorText(e));
+
+  // `Space` 길게(0.3초) → 다시 말하기 시작, 떼면 끝(D-61).
+  const spaceHold = useRef<SpaceHold | null>(null);
+  if (spaceHold.current === null) {
+    spaceHold.current = new SpaceHold(
+      () => void commands.previewRespeakStart().then((r) => r.status !== "ok" && fail(r.error)),
+      () => void commands.previewRespeakStop(),
+    );
+  }
+  const composition = useRef(new CompositionTracker());
 
   const apply = (op: PreviewOp, after?: () => void) => {
     void commands.previewApply(op).then((r) => {
@@ -129,8 +170,24 @@ export function Preview() {
     if (!view) return;
     const segment = view.segments[selected];
     switch (action.kind) {
-      case "move":
-        setSelected((i) => clampIndex(i + action.by, view.segments.length));
+      case "move": {
+        const next = clampIndex(selected + action.by, view.segments.length);
+        setSelected(next);
+        // 녹음 단축키의 다시 말하기가 이 조각을 바꾸므로 고른 것을 알린다.
+        void commands.previewApply({ op: "select", index: next });
+        break;
+      }
+      case "reclean":
+        void commands.previewReclean(action.number).then((r) => {
+          if (r.status === "ok") setView(r.data);
+          else fail(r.error);
+        });
+        break;
+      case "hold_space":
+        if (!view.busy) spaceHold.current?.press();
+        break;
+      case "release_space":
+        spaceHold.current?.release();
         break;
       case "edit":
         if (!segment) return;
@@ -174,31 +231,53 @@ export function Preview() {
     }
   };
 
+  const keyInput = (e: KeyboardEvent) => ({
+    key: e.key,
+    code: e.code,
+    meta: e.metaKey,
+    ctrl: e.ctrlKey,
+    shift: e.shiftKey,
+    composing: composition.current.composing(e, performance.now()),
+  });
   const onKeyDown = (e: KeyboardEvent) => {
-    const action = panelKey(
-      {
-        key: e.key,
-        code: e.code,
-        meta: e.metaKey,
-        ctrl: e.ctrlKey,
-        shift: e.shiftKey,
-        composing: e.isComposing || e.keyCode === 229,
-      },
-      mode,
-    );
+    const action = panelKey(keyInput(e), mode, view?.busy != null);
     if (!action) return;
     e.preventDefault();
     e.stopPropagation();
     act(action);
   };
+  const onKeyUp = (e: KeyboardEvent) => {
+    const action = panelKeyUp(keyInput(e), mode);
+    if (!action) return;
+    e.preventDefault();
+    act(action);
+  };
   // `window` 리스너는 한 번만 달고, 그때그때의 상태를 보는 최신 처리기를 ref 로 부른다.
   const keyHandler = useRef(onKeyDown);
   keyHandler.current = onKeyDown;
+  const keyUpHandler = useRef(onKeyUp);
+  keyUpHandler.current = onKeyUp;
   useEffect(() => {
     if (!open) return;
-    const handle = (e: KeyboardEvent) => keyHandler.current(e);
-    window.addEventListener("keydown", handle);
-    return () => window.removeEventListener("keydown", handle);
+    const down = (e: KeyboardEvent) => keyHandler.current(e);
+    const up = (e: KeyboardEvent) => keyUpHandler.current(e);
+    // 조합 끝은 keydown 보다 먼저 온다 — 캡처 단계에서 받아 편집 칸의 처리보다 앞서 적는다(결함 1).
+    const start = () => composition.current.start();
+    const end = () => composition.current.end(performance.now());
+    // 패널이 키를 잃으면 keyup 이 오지 않는다 — 누르고 있던 `Space` 를 뗀 것으로 본다.
+    const blur = () => spaceHold.current?.release();
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("compositionstart", start, true);
+    window.addEventListener("compositionend", end, true);
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("compositionstart", start, true);
+      window.removeEventListener("compositionend", end, true);
+      window.removeEventListener("blur", blur);
+    };
   }, [open]);
 
   if (!view) return null;
@@ -211,6 +290,21 @@ export function Preview() {
           aria-hidden
         />
         <span className="preview-head-text">{headerParts(view.header, names).join("  ·  ")}</span>
+        <span className="preview-profiles" aria-label="다른 프로필로 다시 정리">
+          {profileChips(view.profiles).map((chip) => (
+            <button
+              key={chip.number}
+              type="button"
+              tabIndex={-1}
+              className={`preview-profile${chip.current ? " current" : ""}`}
+              aria-pressed={chip.current}
+              disabled={view.busy !== null}
+              onClick={() => act({ kind: "reclean", number: chip.number })}
+            >
+              [{chip.label}]
+            </button>
+          ))}
+        </span>
         <button
           type="button"
           className="preview-info"
@@ -250,7 +344,9 @@ export function Preview() {
                 key={i}
                 className={`preview-segment${isSelected ? " selected" : ""}${deleted ? " deleted" : ""}`}
                 onClick={() => {
+                  if (view.busy) return;
                   setSelected(i);
+                  void commands.previewApply({ op: "select", index: i });
                   if (mode === "browse") {
                     setDraft(segment.text || segment.original);
                     setMode(view.whole ? "edit_all" : "edit_segment");
@@ -275,6 +371,9 @@ export function Preview() {
                     <span className="preview-original">원문: {segment.original}</span>
                   )}
                 </div>
+                {isSelected && view.busy?.kind === "respeaking" && (
+                  <span className="preview-busy">{busyText(view.busy)}</span>
+                )}
                 {(mark || op) && (
                   <span className="preview-marks">
                     {op && <span className="preview-op">{op}</span>}
@@ -312,6 +411,8 @@ export function Preview() {
           </div>
         </div>
       )}
+      {view.busy?.kind === "recleaning" && <p className="preview-busy">{busyText(view.busy)}</p>}
+      {noteText(view.note) && <p className="preview-note">{noteText(view.note)}</p>}
       {waitingText(view.waiting) && <p className="preview-waiting">{waitingText(view.waiting)}</p>}
       {error && (
         <p className="preview-error" role="alert">
@@ -319,7 +420,7 @@ export function Preview() {
         </p>
       )}
       <footer className="preview-keys">
-        {keyHints(mode, MAC).map((line) => (
+        {keyHints(mode, MAC, view.busy !== null).map((line) => (
           <span key={line}>{line}</span>
         ))}
       </footer>

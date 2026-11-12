@@ -934,7 +934,9 @@ export type PreviewNote =
 /**  다시 말한 것에서 받아쓴 것이 없다. 조각은 그대로다. */
 { kind: "nothing_heard" } | 
 /**  다시 말한 것을 받아쓰지 못했다(STT 실패). 조각은 그대로다. */
-{ kind: "respeak_failed" };
+{ kind: "respeak_failed" } | 
+/**  다시 말한 것으로 바꿀 조각이 없다(고른 조각이 패널에 없음). 패널은 그대로다. */
+{ kind: "segment_gone" };
 
 /**  패널 조작 하나. */
 export type PreviewOp = { op: "edit"; index: number; text: string } | { op: "revert"; index: number } | { op: "delete"; index: number } | { op: "edit_all"; text: string } | 

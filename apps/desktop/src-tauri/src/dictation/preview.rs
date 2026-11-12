@@ -117,6 +117,8 @@ pub enum PreviewNote {
     NothingHeard,
     /// 다시 말한 것을 받아쓰지 못했다(STT 실패). 조각은 그대로다.
     RespeakFailed,
+    /// 다시 말한 것으로 바꿀 조각이 없다(고른 조각이 패널에 없음). 패널은 그대로다.
+    SegmentGone,
 }
 
 /// `1`~`9` 의 번호 하나(D-61): 지금 설정의 켜진 프로필 앞 9개.
@@ -342,11 +344,21 @@ impl PreviewOp {
             }
             Self::Select { .. } => unreachable!("handled above"),
         };
+        // 전체 편집은 조각을 하나로 만든다. 화면은 선택을 줄여 그리지만 `Select` 를 보내지 않으므로 여기서 줄인다 —
+        // 안 그러면 녹음 단축키의 다시 말하기가 없는 조각을 고른다(D-61 「전체 편집 뒤라 조각이 하나면 그 전체」).
+        open.clamp_selected();
         applied.then_some(()).ok_or(PreviewError::NoSegment)
     }
 }
 
 impl OpenPreview {
+    /// 고른 조각을 조각 수 안으로 줄인다.
+    pub(super) fn clamp_selected(&mut self) {
+        self.selected = self
+            .selected
+            .min(self.draft.segments().len().saturating_sub(1));
+    }
+
     pub(super) fn view(&self, waiting: u32, profiles: Vec<PreviewProfile>) -> PreviewView {
         let segments = self
             .draft
@@ -386,9 +398,7 @@ impl OpenPreview {
     ) {
         let discarded = self.draft.edit_count();
         self.draft = PreviewDraft::new(text, self.draft.input().expose());
-        self.selected = self
-            .selected
-            .min(self.draft.segments().len().saturating_sub(1));
+        self.clamp_selected();
         let (llm_provider, llm_note) = llm_header(cleaned.llm.as_ref(), skipped);
         self.header.profile = Some(crate::dictation::pill_profile(
             profile,

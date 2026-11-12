@@ -8,11 +8,13 @@ import {
   busyText,
   COMPOSITION_END_GRACE_MS,
   CompositionTracker,
+  editTarget,
   changeMark,
   clampIndex,
   headerParts,
   keyHints,
   noteText,
+  segmentBusyText,
   opLabel,
   panelKey,
   panelKeyUp,
@@ -188,6 +190,7 @@ test("Space 를 0.3초 넘게 누르면 다시 말하기를 시작하고 떼면 
 
 test("조합이 끝난 직후의 Escape 는 조합 키로 본다(결함 1: 편집 칸이 닫히지 않는다)", () => {
   const tracker = new CompositionTracker();
+  tracker.editing(editTarget("edit_segment", 0));
   const esc = { isComposing: false, keyCode: 27 };
   // 조합 없이 누른 Escape 는 편집을 끝낸다.
   assert.equal(tracker.composing(esc, 1000), false);
@@ -207,6 +210,80 @@ test("조합이 끝난 직후의 Escape 는 조합 키로 본다(결함 1: 편�
   assert.deepEqual(panelKey(key({ key: "Escape", composing: later }), "edit_segment"), { kind: "cancel_edit" });
 });
 
+// 리뷰 반영 1회차: 조합 중 편집 칸이 사라져 `compositionend` 가 오지 않으면 조합 상태가 갇혀 보기 모드의 키까지 삼켰다.
+const plainKey = (k: string, keyCode: number) => ({ event: { isComposing: false, keyCode }, key: k });
+
+function browseKeysWork(tracker: CompositionTracker, now: number) {
+  const enter = plainKey("Enter", 13);
+  const esc = plainKey("Escape", 27);
+  assert.deepEqual(panelKey(key({ key: enter.key, composing: tracker.composing(enter.event, now) }), "browse"), {
+    kind: "insert",
+    enter: false,
+  });
+  assert.deepEqual(panelKey(key({ key: esc.key, composing: tracker.composing(esc.event, now) }), "browse"), {
+    kind: "cancel",
+  });
+}
+
+test("조합 중 녹음 단축키의 다시 말하기가 편집 칸을 접어도 보기 모드의 Enter·Esc 는 동작한다", () => {
+  const tracker = new CompositionTracker();
+  tracker.editing(editTarget("edit_segment", 0));
+  tracker.start();
+  // 작업이 시작돼 편집을 접는다(compositionend 없음). 작업 중의 Esc 는 멈추기다.
+  tracker.editing(editTarget("browse", 0));
+  const esc = { isComposing: false, keyCode: 27 };
+  assert.deepEqual(panelKey(key({ key: "Escape", composing: tracker.composing(esc, 5000) }), "browse", true), {
+    kind: "cancel",
+  });
+  browseKeysWork(tracker, 5000);
+});
+
+test("조합 중 다른 줄을 눌러 편집 칸이 바뀌면 새 편집 칸의 Esc 는 편집 취소다", () => {
+  const tracker = new CompositionTracker();
+  tracker.editing(editTarget("edit_segment", 0));
+  tracker.start();
+  tracker.editing(editTarget("edit_segment", 1));
+  const esc = { isComposing: false, keyCode: 27 };
+  assert.deepEqual(panelKey(key({ key: "Escape", composing: tracker.composing(esc, 5000) }), "edit_segment"), {
+    kind: "cancel_edit",
+  });
+  // 같은 편집 칸에 다시 그려지는 것은 조합을 버리지 않는다.
+  tracker.start();
+  tracker.editing(editTarget("edit_segment", 1));
+  assert.equal(tracker.composing(esc, 5001), true);
+});
+
+test("조합 중 전역 cancel 로 패널이 닫히면 다음 패널의 Enter·Esc 는 동작한다", () => {
+  const tracker = new CompositionTracker();
+  tracker.editing(editTarget("edit_all", 0));
+  tracker.start();
+  // 패널이 닫힌다(모드는 그대로, compositionend 없음). 다음 패널을 열면(`load`) 버린다.
+  tracker.reset();
+  browseKeysWork(tracker, 9000);
+  // 다음 패널에서 편집 칸을 열어도 앞 조합은 남지 않는다.
+  tracker.editing(editTarget("edit_segment", 0));
+  assert.equal(tracker.composing({ isComposing: false, keyCode: 27 }, 9001), false);
+});
+
+test("조합 이벤트는 편집 칸이 열려 있을 때만 본다", () => {
+  const tracker = new CompositionTracker();
+  tracker.start();
+  assert.equal(tracker.composing({ isComposing: false, keyCode: 13 }, 100), false);
+  tracker.end(100);
+  assert.equal(tracker.composing({ isComposing: false, keyCode: 27 }, 101), false);
+  // 입력기가 알려 준 조합 키는 어느 모드에서나 조합이다.
+  assert.equal(tracker.composing({ isComposing: true, keyCode: 229 }, 102), true);
+  assert.equal(editTarget("ask_target", 0), null);
+});
+
+test("다시 말하는 중 표시는 고른 줄이 아니라 다시 말하는 조각에 붙는다", () => {
+  const busy = { kind: "respeaking", index: 2, recording: true } as const;
+  assert.equal(segmentBusyText(busy, 0), null);
+  assert.equal(segmentBusyText(busy, 2), "다시 말하는 중");
+  assert.equal(segmentBusyText({ kind: "recleaning", profile: "문서", loading_model: false }, 0), null);
+  assert.equal(segmentBusyText(null, 0), null);
+});
+
 test("위쪽 줄 [번호 이름], 작업 표시, 알림 문구", () => {
   const profiles = [
     { number: 1, id: "ai_coding", name: "AI 코딩 도구", color: null, current: false },
@@ -224,6 +301,7 @@ test("위쪽 줄 [번호 이름], 작업 표시, 알림 문구", () => {
   assert.equal(noteText({ kind: "discarded_edits", count: 2 }), "고친 것 2개를 버리고 다시 정리했어요");
   assert.equal(noteText({ kind: "reclean_failed" }), "다시 정리하지 못했어요");
   assert.equal(noteText({ kind: "nothing_heard" }), "들리지 않았어요");
+  assert.equal(noteText({ kind: "segment_gone" }), "다시 말한 문장을 찾지 못했어요");
   assert.equal(noteText(null), null);
   assert.equal(opLabel("respeak"), "다시 말함");
 });

@@ -1,6 +1,6 @@
 # D-52 미리보기에서 취소한 발화의 결과
 
-- 상태: 확정 (2026-11-02). 코디네이터 판단. [D-10](d-10-storage-schema.md)·[D-16](d-16-hotkeys-profiles.md) 보완, [D-19](d-19-floating-ui.md) 「`Esc` 취소. 결과는 기록에 남고, `paste_last`로 나중에 붙여넣을 수 있음」과 [storage](../guides/design/storage.md)(취소면 `final_text` NULL)가 갈린 것을 맞춘다. [D-51](d-51-preview-editing-scope.md)의 A 작업에서 나왔다.
+- 상태: 확정 (2026-11-02). 코디네이터 판단. [D-10](d-10-storage-schema.md)·[D-16](d-16-hotkeys-profiles.md) 보완, [D-19](d-19-floating-ui.md) 「`Esc` 취소. 결과는 기록에 남고, `paste_last`로 나중에 붙여넣을 수 있음」과 [storage](../guides/design/storage.md)(취소면 `final_text` NULL)가 갈린 것을 맞춘다. [D-51](d-51-preview-editing-scope.md)의 A 작업에서 나왔다. [D-61](d-61-preview-reclean-and-respeak.md)에서 보완(다시 정리한 발화의 `final_text`·LLM 기록은 마지막 정리의 것).
 - 설계: [docs/guides/design/storage.md](../guides/design/storage.md) 「`utterance`」, [docs/guides/design/hotkeys-profiles.md](../guides/design/hotkeys-profiles.md) 「전역 단축키 목록」, [docs/guides/design/floating-ui.md](../guides/design/floating-ui.md) 「미리보기 패널」
 
 ## 결정

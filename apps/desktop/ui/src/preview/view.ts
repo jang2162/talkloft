@@ -170,14 +170,19 @@ export class SpaceHold {
 
 /**
  * 입력기 조합을 따라간다(D-61, 결함 1). WebKit 은 한글 조합 중의 `Esc` 를 「조합 끝(`compositionend`) → 조합이 아닌
- * `Escape` keydown」 순으로 보내는 것으로 본다 — 그 keydown 은 `isComposing` 도 `keyCode 229` 도 아니다. 그래서 조합
- * 중이거나 조합이 끝난 직후([`COMPOSITION_END_GRACE_MS`] 안)의 키도 조합 키로 본다.
+ * `Escape` keydown」 순으로 보내는 것으로 본다 — 그 keydown 은 `isComposing` 도 `keyCode 229` 도 아니다. 그래서 편집
+ * 칸에서 조합 중이거나 조합이 끝난 직후([`COMPOSITION_END_GRACE_MS`] 안)의 키도 조합 키로 본다.
+ *
+ * 조합 중에 편집 칸이 사라지면(작업이 편집을 접음, 다른 줄을 눌러 편집 칸이 새로 그려짐, 패널이 닫힘)
+ * `compositionend` 가 오지 않을 수 있다. 그래서 조합 상태는 편집 칸 하나([`editTarget`])에만 묶고, 편집 칸이 바뀌거나
+ * 패널을 다시 열면([`reset`]) 버린다 — 안 그러면 갇힌 조합이 보기 모드의 `Enter`·`Esc` 까지 삼킨다(리뷰 반영 1회차).
  */
 export const COMPOSITION_END_GRACE_MS = 50;
 
 export class CompositionTracker {
   private active = false;
   private endedAt = Number.NEGATIVE_INFINITY;
+  private target: string | null = null;
 
   start() {
     this.active = true;
@@ -188,11 +193,41 @@ export class CompositionTracker {
     this.endedAt = now;
   }
 
-  /** 이 keydown 을 조합 키로 볼지. */
+  /** 지금 열린 편집 칸([`editTarget`]). 바뀌면 그 전 편집 칸의 조합은 버린다. */
+  editing(target: string | null) {
+    if (target === this.target) return;
+    this.target = target;
+    this.forget();
+  }
+
+  /** 패널을 새로 열었다. 앞 패널에서 끝나지 않은 조합을 버린다. */
+  reset() {
+    this.target = null;
+    this.forget();
+  }
+
+  /** 이 keydown 을 조합 키로 볼지. 조합 이벤트로 아는 것은 편집 칸이 열려 있을 때만 본다. */
   composing(event: { isComposing: boolean; keyCode: number }, now: number): boolean {
-    return (
-      event.isComposing || event.keyCode === 229 || this.active || now - this.endedAt < COMPOSITION_END_GRACE_MS
-    );
+    if (event.isComposing || event.keyCode === 229) return true;
+    if (this.target === null) return false;
+    return this.active || now - this.endedAt < COMPOSITION_END_GRACE_MS;
+  }
+
+  private forget() {
+    this.active = false;
+    this.endedAt = Number.NEGATIVE_INFINITY;
+  }
+}
+
+/** 열린 편집 칸을 가리키는 이름. 편집 칸이 없으면(보기·묻기) `null`. 조각 편집은 조각마다 다른 편집 칸이다. */
+export function editTarget(mode: PanelMode, selected: number): string | null {
+  switch (mode) {
+    case "edit_segment":
+      return `segment:${selected}`;
+    case "edit_all":
+      return "all";
+    default:
+      return null;
   }
 }
 
@@ -318,6 +353,11 @@ export function busyText(busy: PreviewBusy | null): string | null {
   }
 }
 
+/** 조각 `index` 에 붙일 다시 말하기 표시. 고른 줄이 아니라 다시 말하는 조각에 붙인다. */
+export function segmentBusyText(busy: PreviewBusy | null, index: number): string | null {
+  return busy?.kind === "respeaking" && busy.index === index ? busyText(busy) : null;
+}
+
 /** 한 번 보일 알림 문구. */
 export function noteText(note: PreviewNote | null): string | null {
   if (!note) return null;
@@ -330,6 +370,8 @@ export function noteText(note: PreviewNote | null): string | null {
       return "들리지 않았어요";
     case "respeak_failed":
       return "다시 말한 것을 받아쓰지 못했어요";
+    case "segment_gone":
+      return "다시 말한 문장을 찾지 못했어요";
   }
 }
 

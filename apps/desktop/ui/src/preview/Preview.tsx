@@ -16,6 +16,7 @@ import {
   CompositionTracker,
   changeMark,
   clampIndex,
+  editTarget,
   headerParts,
   keyHints,
   noteText,
@@ -26,6 +27,7 @@ import {
   panelKeyUp,
   profileChips,
   SpaceHold,
+  segmentBusyText,
   selectedAfterChange,
   summaryLines,
   waitingText,
@@ -56,8 +58,11 @@ export function Preview() {
   const root = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const askButtons = useRef<Partial<Record<AskChoice, HTMLButtonElement | null>>>({});
+  const composition = useRef(new CompositionTracker());
 
   const reset = useCallback(() => {
+    // 앞 패널에서 끝나지 않은 조합(예: 조합 중 전역 `cancel` 로 닫힘)이 이 패널의 키를 삼키지 않게.
+    composition.current.reset();
     setSelected(0);
     setMode("browse");
     setInfo(false);
@@ -142,7 +147,10 @@ export function Preview() {
       () => void commands.previewRespeakStop(),
     );
   }
-  const composition = useRef(new CompositionTracker());
+  // 편집 칸이 바뀌면(접힘·다른 줄·전체 편집) 그 전 편집 칸의 조합을 버린다. 조합 중 편집 칸이 사라지면
+  // `compositionend` 가 오지 않을 수 있다.
+  const editing = editTarget(mode, selected);
+  useEffect(() => composition.current.editing(editing), [editing]);
 
   const apply = (op: PreviewOp, after?: () => void) => {
     void commands.previewApply(op).then((r) => {
@@ -371,8 +379,8 @@ export function Preview() {
                     <span className="preview-original">원문: {segment.original}</span>
                   )}
                 </div>
-                {isSelected && view.busy?.kind === "respeaking" && (
-                  <span className="preview-busy">{busyText(view.busy)}</span>
+                {segmentBusyText(view.busy, i) && (
+                  <span className="preview-busy">{segmentBusyText(view.busy, i)}</span>
                 )}
                 {(mark || op) && (
                   <span className="preview-marks">

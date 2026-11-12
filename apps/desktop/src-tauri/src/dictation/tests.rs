@@ -3450,6 +3450,85 @@ async fn a_respeak_chunk_repeating_its_context_is_dropped() {
     processing.await.unwrap();
 }
 
+/// 전체 편집 뒤에는 조각이 하나라 다시 말하기가 그 전체를 바꾼다(D-61). 전체 편집 전에 고른 조각(1)이 남아 있으면
+/// 없는 조각을 다시 말해 아무것도 바뀌지 않았다(리뷰 반영 1회차).
+#[tokio::test]
+async fn a_respeak_after_editing_all_replaces_the_whole_text() {
+    let rig = preview_rig("preview", vec![slack()]);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.dictation
+        .preview_apply(&PreviewOp::Select { index: 1 })
+        .unwrap();
+    let view = rig
+        .dictation
+        .preview_apply(&PreviewOp::EditAll {
+            text: "전부 고친 글".into(),
+        })
+        .unwrap();
+    assert!(view.whole);
+
+    *rig.stt.words.lock().unwrap() = vec!["확인 부탁해"];
+    rig.dictation.preview_respeak_start().unwrap();
+    assert_eq!(
+        rig.dictation.preview_view().unwrap().busy,
+        Some(PreviewBusy::Respeaking {
+            index: 0,
+            recording: true
+        })
+    );
+    rig.dictation.preview_respeak_stop();
+    let view = rig.wait_idle().await;
+    assert_eq!(view.note, None);
+    assert_eq!(view.text, "확인 부탁해");
+    rig.dictation.preview_submit(false, None).unwrap();
+    processing.await.unwrap();
+    assert_eq!(rig.output.pasted_texts(), vec!["확인 부탁해"]);
+}
+
+/// 뒤 발화가 처리 중(패널 차례를 기다림)일 때 다시 말하기 녹음이 끝나면 알약은 그 처리 상태로 돌아간다. 닫으면 뒤
+/// 발화의 「정리 중」 표시까지 사라졌다(리뷰 반영 1회차).
+#[tokio::test]
+async fn a_respeak_hands_the_pill_back_to_a_later_utterance() {
+    let rig = preview_rig("preview", vec![slack()]);
+    rig.llm.set(FakeLlm::new(
+        "anthropic-fast",
+        vec![LlmStep {
+            delay: Duration::from_millis(100),
+            result: Ok(CLEANED),
+        }],
+    ));
+    let first = rig.speak();
+    let second = rig.speak();
+    rig.wait_preview().await;
+    // 뒤 발화도 정리를 마치고 패널 차례를 기다린다.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    *rig.stt.words.lock().unwrap() = vec!["확인 부탁해"];
+    rig.dictation.preview_respeak_start().unwrap();
+    assert!(matches!(
+        rig.ui.pills.lock().unwrap().last(),
+        Some(PillState::Recording { .. })
+    ));
+    rig.dictation.preview_respeak_stop();
+    rig.wait_idle().await;
+    let pills = rig.ui.pills.lock().unwrap().clone();
+    assert!(
+        matches!(
+            pills.last(),
+            Some(PillState::Processing { profile: Some(p), llm_provider: Some(llm), .. })
+                if p.id == "messenger" && llm == "anthropic-fast"
+        ),
+        "{pills:?}"
+    );
+
+    rig.dictation.preview_cancel().unwrap();
+    finished(first).await;
+    rig.wait_preview().await;
+    rig.dictation.preview_cancel().unwrap();
+    finished(second).await;
+}
+
 /// `1`~`9` 는 지금 설정의 켜진 프로필 앞 9개이고 지금 결과를 낸 프로필을 표시한다.
 #[tokio::test]
 async fn reclean_numbers_are_the_enabled_profiles_in_order() {

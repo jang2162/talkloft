@@ -229,6 +229,9 @@ struct State {
     recording: Option<Active>,
     /// 처리 중인 발화의 취소 신호. 취소 단축키가 모두 켠다.
     processing: HashMap<UtteranceId, CancelToken>,
+    /// 처리 중인 발화가 마지막으로 알약에 보인(녹음 중이라 못 보였으면 보일) 처리 상태. 다시 말하기 녹음(D-61)이
+    /// 알약을 가져갔다가 끝나면 이것으로 되돌린다. [`Dictation::settle`] 이 지운다.
+    processing_pills: HashMap<UtteranceId, PillState>,
     /// `retry_last` 가 다시 처리할 마지막 녹음 하나.
     last_audio: Option<LastAudio>,
     /// 처리 중인 `retry_last` 의 발화. 이 동안 다시 누른 `retry_last` 는 무시한다(결정 25).
@@ -257,6 +260,27 @@ impl State {
         } else {
             HotkeyBusy::Idle
         }
+    }
+
+    /// 다시 말하기 녹음이 끝난 뒤의 알약. 녹음 중이면 그대로 두고(`None`), 패널 말고 처리 중인 발화가 있으면 그 처리
+    /// 상태로 되돌리고, 없으면 닫는다 — 다시 말하기의 받아쓰기·정리는 패널에 보인다.
+    fn pill_after_respeak(&self) -> Option<PillState> {
+        if self.recording.is_some() {
+            return None;
+        }
+        let panel = self.preview.as_ref().map(|p| p.id);
+        let mut others = self.processing.keys().filter(|id| Some(**id) != panel);
+        let Some(first) = others.next() else {
+            return Some(PillState::Hidden);
+        };
+        let shown = std::iter::once(first)
+            .chain(others)
+            .find_map(|id| self.processing_pills.get(id));
+        Some(shown.cloned().unwrap_or(PillState::Processing {
+            profile: None,
+            llm_provider: None,
+            loading_model: false,
+        }))
     }
 
     fn processing_count_besides_panel(&self) -> usize {
@@ -429,6 +453,7 @@ fn timed_chain(
 struct ShownLlm {
     inner: Arc<dyn LlmProvider>,
     dictation: Arc<Dictation>,
+    id: UtteranceId,
     pill: Option<PillProfile>,
     cancel: CancelToken,
 }
@@ -452,8 +477,13 @@ impl LlmProvider for ShownLlm {
         req: LlmRequest,
         cancel: CancelToken,
     ) -> Result<LlmResult, ProviderError> {
-        self.dictation
-            .show_llm(self.pill.clone(), &self.cancel, self.inner.id(), false);
+        self.dictation.show_llm(
+            self.id,
+            self.pill.clone(),
+            &self.cancel,
+            self.inner.id(),
+            false,
+        );
         self.inner.complete(req, cancel).await
     }
 }
@@ -715,11 +745,13 @@ impl Dictation {
         // 키를 뗀 시각은 LLM 발화 예산과 `latency_ms` 의 기준이다. 처리 작업이 언제 돌든 받은 순간의 시각을 쓴다.
         let finishing = session.finish_at(released_at);
         if !job.cancel.is_cancelled() {
-            self.ports.ui.pill(PillState::Processing {
+            let pill = PillState::Processing {
                 profile: job.pill.clone(),
                 llm_provider: None,
                 loading_model: false,
-            });
+            };
+            self.lock().processing_pills.insert(job.id, pill.clone());
+            self.ports.ui.pill(pill);
         }
         let this = Arc::clone(self);
         let unsettled = SettleIfUnfinished {
@@ -1621,8 +1653,9 @@ impl Dictation {
             });
             found.map_or((None, None), |(id, generation)| (Some(id), generation))
         };
-        if !self.is_recording() {
-            self.ports.ui.pill(PillState::Hidden);
+        let pill = self.lock().pill_after_respeak();
+        if let Some(pill) = pill {
+            self.ports.ui.pill(pill);
         }
         self.sync_busy();
         if let Some(panel) = panel {
@@ -1667,7 +1700,7 @@ impl Dictation {
                 mode: Some(UtteranceMode::Dictate),
             },
         );
-        let (text, llm_provider, outcome) = match trace.outcome() {
+        let (text, llm_provider, mut outcome) = match trace.outcome() {
             Outcome::Cancelled => (None, None, "cancelled"),
             Outcome::Failed => (None, None, "stt_failed"),
             Outcome::Empty => (None, None, "empty"),
@@ -1707,11 +1740,19 @@ impl Dictation {
             };
             open.task = None;
             match outcome {
-                "replaced" => {
-                    if let Some(text) = &text {
-                        open.draft.respeak(index, text);
+                "replaced" => match text.as_deref().map(str::trim) {
+                    Some(text) if !text.is_empty() => {
+                        // 고른 조각이 패널에 없으면 바꾸지 못한다. 바꾼 것처럼 넘어가지 않고 알린다.
+                        if !open.draft.respeak(index, text) {
+                            outcome = "segment_gone";
+                            open.note = Some(PreviewNote::SegmentGone);
+                        }
                     }
-                }
+                    _ => {
+                        outcome = "empty";
+                        open.note = Some(PreviewNote::NothingHeard);
+                    }
+                },
                 "empty" => open.note = Some(PreviewNote::NothingHeard),
                 "stt_failed" => open.note = Some(PreviewNote::RespeakFailed),
                 _ => {}
@@ -1786,7 +1827,7 @@ impl Dictation {
                 && !running.is_finished()
             {
                 tracing::info!(utterance = %job.id, provider, "llm waits for warm-up");
-                self.show_llm(job.pill.clone(), &job.cancel, provider, true);
+                self.show_llm(job.id, job.pill.clone(), &job.cancel, provider, true);
                 running.finished().await;
                 true
             } else {
@@ -1815,6 +1856,7 @@ impl Dictation {
                 let shown = ShownLlm {
                     inner: Arc::clone(&entry.provider),
                     dictation: Arc::clone(self),
+                    id: job.id,
                     pill: job.pill.clone(),
                     cancel: job.cancel.clone(),
                 };
@@ -1831,20 +1873,26 @@ impl Dictation {
     /// `loading_model` 이면 그 제공자의 준비 운전(모델 올리기)이 끝나기를 기다리는 중이다(D-60).
     fn show_llm(
         &self,
+        id: UtteranceId,
         pill: Option<PillProfile>,
         cancel: &CancelToken,
         provider: &str,
         loading_model: bool,
     ) {
-        let state = self.lock();
-        if state.recording.is_some() || cancel.is_cancelled() {
+        let mut state = self.lock();
+        if cancel.is_cancelled() {
             return;
         }
-        self.ports.ui.pill(PillState::Processing {
+        let pill = PillState::Processing {
             profile: pill,
             llm_provider: Some(provider.to_owned()),
             loading_model,
-        });
+        };
+        state.processing_pills.insert(id, pill.clone());
+        if state.recording.is_some() {
+            return;
+        }
+        self.ports.ui.pill(pill);
         drop(state);
     }
 
@@ -1932,6 +1980,7 @@ impl Dictation {
         let mut show = {
             let mut state = self.lock();
             state.processing.remove(&id);
+            state.processing_pills.remove(&id);
             if state.retry_in_flight == Some(id) {
                 state.retry_in_flight = None;
             }

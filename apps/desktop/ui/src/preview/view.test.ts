@@ -478,6 +478,13 @@ test("진단 한 줄은 글자 키를 가린다", () => {
     if (c !== "") assert.equal(t.code, "<char>", c);
   }
   assert.equal(keyTrace({ type: "keydown", key: "Process", code: "KeyG", keyCode: 229 }, 0, "edit_segment").key, "Process");
+  // keyCode 도 글자를 되살린다(영문 g·a 는 71·65). 이름 있는 키의 keyCode 만 남긴다.
+  for (const code of [71, 65, 32, 49, 188]) {
+    assert.equal(keyTrace({ type: "keydown", key: "a", code: "KeyA", keyCode: code }, 0, "edit_segment").key_code, 0, String(code));
+  }
+  for (const code of [229, 27, 13, 9, 8, 46, 16, 17, 18, 20, 91, 93, 37, 40, 0]) {
+    assert.equal(keyTrace({ type: "keydown", key: "Process", keyCode: code }, 0, "edit_segment").key_code, code, String(code));
+  }
   // 입력 이벤트는 종류만 남는다(data 는 넣지 않는다).
   const input = keyTrace({ type: "beforeinput", inputType: "insertCompositionText" }, 0, "edit_segment");
   assert.equal(input.input_type, "insertCompositionText");

@@ -1,6 +1,6 @@
 # D-61 미리보기의 다시 정리·다시 말하기 세부와 넘어온 결함 둘
 
-- 상태: 확정 (2026-11-12). 사용자가 미리보기 B 진행을 맡겼고 세부는 코디네이터 판단이다(권하는 안 그대로, 결함 둘의 고칠 자리 승인). [D-51](d-51-preview-editing-scope.md)의 B 작업에서 나왔다. [D-19](d-19-floating-ui.md)·[D-52](d-52-preview-cancel-keeps-result.md)·[D-59](d-59-global-cancel-closes-the-preview-panel.md)를 보완한다.
+- 상태: 확정 (2026-11-12). 사용자가 미리보기 B 진행을 맡겼고 세부는 코디네이터 판단이다(권하는 안 그대로, 결함 둘의 고칠 자리 승인). [D-51](d-51-preview-editing-scope.md)의 B 작업에서 나왔다. [D-19](d-19-floating-ui.md)·[D-51](d-51-preview-editing-scope.md)·[D-52](d-52-preview-cancel-keeps-result.md)·[D-59](d-59-global-cancel-closes-the-preview-panel.md)를 보완한다(D-51 은 B 작업의 다시 정리·다시 말하기 세부).
 - 설계: [docs/guides/design/floating-ui.md](../guides/design/floating-ui.md) 「미리보기 패널」·「포커스 처리」·「기록과 학습」, [docs/guides/design/storage.md](../guides/design/storage.md) 「`correction` (수정 로그)」
 
 설계는 `1`~`9`(다른 프로필로 다시 정리)와 다시 말하기(`Space` 길게·녹음 단축키)의 동작을 한 줄씩만 정한다. 아래 항목마다 안을 적었고, 고른 안을 ★로 표시한다.

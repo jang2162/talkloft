@@ -4241,3 +4241,49 @@ fn cancel_during_respeak_from_a_thread_outside_the_runtime() {
     let done = runtime.block_on(processing).unwrap();
     assert_eq!(done.status, UtteranceStatus::Cancelled);
 }
+
+/// 다시 말하기 끝(`Space` 뗌)만 런타임 밖에서 부른다. 시작은 런타임 안에서 해서 `preview_respeak_stop` 의 `entered()`
+/// 하나만 잡는다(위 시험은 시작의 `entered()` 가 먼저 패닉해 끝의 것을 따로 보지 못한다).
+#[test]
+fn respeak_stop_alone_from_a_thread_outside_the_runtime() {
+    let (runtime, rig, processing) = outside_runtime();
+    *rig.stt.words.lock().unwrap() = vec!["확인 부탁해"];
+    {
+        let _entered = runtime.enter();
+        rig.dictation
+            .preview_apply(&PreviewOp::Select { index: 1 })
+            .unwrap();
+        rig.dictation.preview_respeak_start().unwrap();
+    }
+    assert!(rig.dictation.is_recording());
+    assert!(tokio::runtime::Handle::try_current().is_err());
+    rig.dictation.preview_respeak_stop();
+    let view = runtime.block_on(rig.wait_idle());
+    assert_eq!(view.segments[1].text, "확인 부탁해");
+    {
+        let _entered = runtime.enter();
+        rig.dictation.preview_cancel().unwrap();
+    }
+    runtime.block_on(processing).unwrap();
+}
+
+/// 다시 말하는 중의 패널 `Esc` 만 런타임 밖에서 부른다. 시작과 패널 닫기는 런타임 안에서 해서 `preview_cancel` 의
+/// `entered()` 하나만 잡는다.
+#[test]
+fn cancel_alone_during_respeak_from_a_thread_outside_the_runtime() {
+    let (runtime, rig, processing) = outside_runtime();
+    {
+        let _entered = runtime.enter();
+        rig.dictation.preview_respeak_start().unwrap();
+    }
+    assert!(tokio::runtime::Handle::try_current().is_err());
+    rig.dictation.preview_cancel().unwrap();
+    assert!(!rig.dictation.is_recording());
+    runtime.block_on(rig.wait_idle());
+    {
+        let _entered = runtime.enter();
+        rig.dictation.preview_cancel().unwrap();
+    }
+    let done = runtime.block_on(processing).unwrap();
+    assert_eq!(done.status, UtteranceStatus::Cancelled);
+}

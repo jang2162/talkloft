@@ -244,7 +244,7 @@ pub fn preview_editor_focused(app: tauri::AppHandle) {
 }
 
 /// 패널의 키·조합 이벤트 한 줄(판단 기록 「결함 1 다시 재현」의 진단). 화면이 글자 키의
-/// `key`·`code` 를 가려 보내고(`keyTrace`), 여기서도 한 번 더 가린다 — 받아쓴 글·편집한 글은 오지 않는다.
+/// `key`·`code`·`key_code` 를 가려 보내고(`keyTrace`), 여기서도 한 번 더 가린다 — 받아쓴 글·편집한 글은 오지 않는다.
 #[derive(Debug, Deserialize, Type)]
 pub struct PreviewKeyTrace {
     event: String,
@@ -296,7 +296,17 @@ fn control_code(code: &str) -> &str {
     if control { code } else { "<char>" }
 }
 
-/// 진단 한 줄을 남긴다. `TALKLOFT_LOG` 에 `talkloft_app=debug` 일 때만 로그에 나온다.
+/// 이름 있는 키의 keyCode 만 남기고 나머지는 0 으로 가린다. 글자 키의 keyCode 는 글자를 되살린다(영문 g 는 71).
+/// 남기는 것은 `control_code` 가 남기는 물리 키(Backspace 8, Tab 9, Enter 13, Shift·Control·Alt 16~18, CapsLock 20,
+/// 한/영·한자 21·25, Escape 27, 화살표 37~40, Delete 46, Meta 91~93)와 조합 중 229 다. 화면의 `keyTrace` 와 같은 목록이다.
+fn control_key_code(key_code: u32) -> u32 {
+    match key_code {
+        8 | 9 | 13 | 16..=18 | 20 | 21 | 25 | 27 | 37..=40 | 46 | 91..=93 | 229 => key_code,
+        _ => 0,
+    }
+}
+
+/// 진단 한 줄을 남긴다. 로그 수준이 debug 이상일 때(`TALKLOFT_LOG` 또는 설정의 로그 수준)만 로그에 나온다.
 #[tauri::command]
 #[specta::specta]
 pub async fn preview_key_trace(trace: PreviewKeyTrace) {
@@ -305,7 +315,7 @@ pub async fn preview_key_trace(trace: PreviewKeyTrace) {
         key = named_key(&trace.key),
         code = control_code(&trace.code),
         is_composing = trace.is_composing,
-        key_code = trace.key_code,
+        key_code = control_key_code(trace.key_code),
         input_type = trace.input_type.as_deref().unwrap_or("-"),
         t_ms = trace.t_ms,
         mode = %trace.mode,
@@ -813,7 +823,7 @@ pub(crate) async fn blocking<T: Send + 'static>(
 
 #[cfg(test)]
 mod tests {
-    use super::{control_code, named_key};
+    use super::{control_code, control_key_code, named_key};
 
     /// 진단 로그는 글자 키를 남기지 않는다(규칙 3). 화면이 가리지 못해도 여기서 가린다.
     #[test]
@@ -829,6 +839,13 @@ mod tests {
         }
         for code in ["KeyG", "KeyK", "Digit1", "Space", "Comma", "Numpad1"] {
             assert_eq!(control_code(code), "<char>", "{code}");
+        }
+        // keyCode 도 글자를 되살린다(영문 g·a 는 71·65). 이름 있는 키의 keyCode 만 남긴다.
+        for key_code in [229, 27, 13, 9, 8, 46, 16, 17, 18, 20, 91, 93, 37, 40, 0] {
+            assert_eq!(control_key_code(key_code), key_code);
+        }
+        for key_code in [71, 65, 32, 49, 188] {
+            assert_eq!(control_key_code(key_code), 0, "{key_code}");
         }
     }
 }

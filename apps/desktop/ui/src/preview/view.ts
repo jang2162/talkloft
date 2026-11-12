@@ -307,7 +307,7 @@ export class CompositionTracker {
   }
 }
 
-/** 진단 로그 한 줄(판단 기록 「결함 1 다시 재현」). 글자를 남기지 않는다 — 글자 키의 `key`·`code` 는 가린다(규칙 3). */
+/** 진단 로그 한 줄(판단 기록 「결함 1 다시 재현」). 글자를 남기지 않는다 — 글자 키의 `key`·`code`·`key_code` 는 가린다(규칙 3). */
 export type KeyTrace = {
   event: string;
   key: string;
@@ -327,6 +327,13 @@ const NAMED_KEY = /^[A-Z][A-Za-z0-9]+$/;
 const CONTROL_CODE =
   /^(Escape|Enter|NumpadEnter|Tab|Backspace|Delete|Arrow(Up|Down|Left|Right)|(Shift|Meta|Control|Alt)(Left|Right)|CapsLock|Lang\d)$/;
 
+/**
+ * 이름 있는 키의 keyCode. 글자 키의 keyCode 는 글자를 되살리므로(영문 g 는 71) 이 밖의 것은 0 으로 가린다.
+ * `CONTROL_CODE` 의 물리 키(Backspace 8, Tab 9, Enter 13, Shift·Control·Alt 16~18, CapsLock 20, 한/영·한자 21·25,
+ * Escape 27, 화살표 37~40, Delete 46, Meta 91~93)와 조합 중 229 다. Rust 의 `control_key_code` 와 같은 목록이다.
+ */
+const CONTROL_KEY_CODES = new Set([8, 9, 13, 16, 17, 18, 20, 21, 25, 27, 37, 38, 39, 40, 46, 91, 92, 93, 229]);
+
 /** 이벤트에서 진단 한 줄을 만든다. `key`·`code` 는 위 두 목록에 든 것만 남기고 가린다. */
 export function keyTrace(
   event: { type: string; key?: string; code?: string; isComposing?: boolean; keyCode?: number; inputType?: string },
@@ -341,7 +348,7 @@ export function keyTrace(
     key: key === "" || NAMED_KEY.test(key) ? key : MASK,
     code: code === "" || CONTROL_CODE.test(code) ? code : MASK,
     is_composing: event.isComposing ?? false,
-    key_code: event.keyCode ?? 0,
+    key_code: CONTROL_KEY_CODES.has(event.keyCode ?? 0) ? (event.keyCode ?? 0) : 0,
     input_type: event.inputType ?? null,
     t_ms: Math.round(now * 10) / 10,
     mode,

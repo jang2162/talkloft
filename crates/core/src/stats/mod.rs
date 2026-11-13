@@ -295,6 +295,7 @@ pub struct Speed {
     pub target_ms: i64,
     pub latency_ms: Spread,
     pub stt_tail_ms: Spread,
+    /// LLM 요청을 실제로 보낸 입력 성공 발화의 `llm_ms`(체인이 비었거나 한 칸도 부르지 못한 발화는 뺀다).
     pub llm_ms: Spread,
 }
 
@@ -462,6 +463,16 @@ fn rate(part: u64, whole: u64) -> Option<f64> {
 
 fn llm_called(r: &StatsRow) -> bool {
     r.llm_provider.is_some() || is_fallback(r)
+}
+
+/// LLM 요청을 실제로 보낸 발화: 결과를 낸 제공자가 있거나, `llm_attempts_json` 에 예산이 끝나 건너뛴 칸
+/// (`skipped_budget`)이 아닌 시도가 있다. 체인이 비었거나(`fallback_no_provider`) 예산이 끝나 한 칸도 부르지 못한
+/// 발화도 `llm_ms` 를 0 근처로 남기므로, LLM 시간 백분위에는 이것만 넣는다. [`llm_called`] 보다 좁다.
+fn llm_sent(r: &StatsRow) -> bool {
+    r.llm_provider.is_some()
+        || json_column(r.llm_attempts_json.as_ref().map(|t| t.expose()))
+            .as_array()
+            .is_some_and(|a| a.iter().any(|t| t["outcome"] != "skipped_budget"))
 }
 
 fn is_fallback(r: &StatsRow) -> bool {
@@ -766,7 +777,13 @@ pub fn compute(
                 .filter_map(|r| r.stt_tail_ms)
                 .collect(),
         ),
-        llm_ms: spread(delivered_rows.iter().filter_map(|r| r.llm_ms).collect()),
+        llm_ms: spread(
+            delivered_rows
+                .iter()
+                .filter(|r| llm_sent(r))
+                .filter_map(|r| r.llm_ms)
+                .collect(),
+        ),
     };
 
     // 안정성(모든 발화).

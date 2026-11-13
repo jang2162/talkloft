@@ -233,6 +233,25 @@ export function linePoints(values: (number | null)[], width: number, height: num
   });
 }
 
+/** 선 차트 점 표식(원)의 반지름. */
+export const MARK_R = 3;
+/** 목표선 라벨(「목표 2.00초」, 글자 10px) 자리의 너비. */
+export const TARGET_LABEL_W = 64;
+
+/** 선 차트에서 선과 표식을 그리는 칸(SVG 좌표). `labelX` 는 목표선 라벨이 시작하는 x 다. */
+export type LineFrame = { x: number; y: number; width: number; height: number; labelX: number };
+
+/**
+ * 선 차트의 그림 칸. 양 끝·위아래 끝 점의 표식이 SVG 밖으로 반쯤 잘리지 않게 사방에 표식만큼 띄운다. 목표선이 있으면
+ * 라벨을 그림 칸 오른쪽 바깥에 둔다 — 칸 안 오른쪽 끝에 두면 마지막 날의 점과 겹친다.
+ */
+export function lineFrame(width: number, height: number, hasTarget: boolean): LineFrame {
+  const pad = MARK_R + 1;
+  const right = hasTarget ? TARGET_LABEL_W : pad;
+  const plotWidth = width - pad - right;
+  return { x: pad, y: pad, width: plotWidth, height: height - 2 * pad, labelX: pad + plotWidth + pad };
+}
+
 /** 선 하나의 경로(`null` 은 끊는다). `max` 가 세로 끝값. 외딴 점은 이동만 남아 보이지 않는다 — 표식은 `linePoints`. */
 export function linePath(values: (number | null)[], width: number, height: number, max: number): string {
   return linePoints(values, width, height, max)
@@ -335,6 +354,32 @@ export function latestOnly() {
     next: () => ++latest,
     isLatest: (ticket: number) => ticket === latest,
   };
+}
+
+/** 앱 이벤트 하나(`bindings.ts` 의 `events.*`). */
+export type Listenable = { listen: (callback: () => void) => Promise<() => void> };
+
+/**
+ * 보고서를 다시 읽을 때: 받아쓰기가 끝났을 때와 설정이 바뀌었을 때(`config-reloaded`). 설정 알림은 쓰기 경로(이 화면·
+ * YAML 가져오기)와 다른 프로세스(CLI)의 변경 모두에서 오므로, 화면 밖에서 바꾼 `stats.typing_cpm`·`stats.prices` 도
+ * 절약 시간·비용에 바로 반영된다. 돌려주는 함수로 모두 끊는다.
+ */
+export function listenForStatsRefresh(
+  sources: { dictationFinished: Listenable; configReloaded: Listenable },
+  read: () => void,
+): () => void {
+  const offs = [sources.dictationFinished.listen(() => read()), sources.configReloaded.listen(() => read())];
+  return () => {
+    for (const off of offs) void off.then((f) => f());
+  };
+}
+
+/**
+ * 「내 타이핑 속도」 저장·「기본값으로」 결과를 받은 뒤: 저장했으면 보고서를 다시 읽어 절약 시간을 새 속도로 바꾼다.
+ * 거절·오류면 값이 그대로라 읽지 않는다. 저장은 `config-reloaded` 도 내지만, 그 알림에 기대지 않고 결과로 직접 읽는다.
+ */
+export function afterTypingSave(result: { status: string }, read: () => void): void {
+  if (result.status === "saved") read();
 }
 
 /** 타이핑 속도를 아직 정하지 않았다(기본값). */

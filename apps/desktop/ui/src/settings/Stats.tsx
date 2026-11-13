@@ -3,6 +3,7 @@ import { commands, events, ROUTES, type StatsRange } from "../bindings";
 import { commandErrorText } from "../format";
 import { hrefOf } from "./logic";
 import {
+  afterTypingSave,
   type Day,
   deltaText,
   durationText,
@@ -10,9 +11,12 @@ import {
   historyFilterRoute,
   keyText,
   latestOnly,
+  listenForStatsRefresh,
   lineDescription,
+  lineFrame,
   linePath,
   linePoints,
+  MARK_R,
   moneyText,
   msText,
   percentText,
@@ -77,17 +81,21 @@ export function Stats() {
       }
     });
   }, [rangeKey, profile, app]);
+  // 저장 결과를 받을 때는 지금 범위·필터의 `read` 를 부른다. 저장 중에 기간을 바꾸면 저장을 시작한 렌더의 `read`(옛
+  // 범위)가 가장 최근 요청이 되어 옛 기간 보고서가 새 기간 위에 뜬다.
+  const readRef = useRef(read);
+  readRef.current = read;
 
   useEffect(() => {
     read();
-    const off = events.dictationFinished.listen(read);
-    return () => void off.then((f) => f());
+    // 받아쓰기가 끝났을 때와 설정이 바뀌었을 때(가져오기·CLI 로 바꾼 `stats.*` 포함) 다시 읽는다.
+    return listenForStatsRefresh(events, read);
   }, [read]);
 
   return (
     <section className="stats">
       <Header title="통계">이 기기의 받아쓰기 기록에서 계산해요. 밖으로 보내지 않아요.</Header>
-      <TypingSpeed />
+      <TypingSpeed onSaved={() => readRef.current()} />
 
       <div className="stats-filters" role="group" aria-label="기간과 필터">
         <div className="segmented" role="radiogroup" aria-label="기간">
@@ -141,8 +149,11 @@ export function Stats() {
   );
 }
 
-/** 「내 타이핑 속도」 칸(`stats.typing_cpm`). 기본값이면 재 보라는 안내를 띄운다(onboarding.md 「선택 단계」). */
-function TypingSpeed() {
+/**
+ * 「내 타이핑 속도」 칸(`stats.typing_cpm`). 기본값이면 재 보라는 안내를 띄운다(onboarding.md 「선택 단계」).
+ * 저장하면 `onSaved` 로 보고서를 다시 읽어 절약 시간을 새 속도로 바꾼다.
+ */
+function TypingSpeed({ onSaved }: { onSaved: () => void }) {
   const { load, save } = useScreen();
   const results = useFieldResults();
   const [draft, setDraft] = useState<string | null>(null);
@@ -164,6 +175,7 @@ function TypingSpeed() {
     void save({ kind: "set_typing_cpm", cpm: next.cpm }).then((r) => {
       results.set("typing_cpm", r);
       setDraft(null);
+      afterTypingSave(r, onSaved);
     });
   };
   return (
@@ -199,7 +211,10 @@ function TypingSpeed() {
               onClick={() => {
                 setInvalid(null);
                 setDraft(null);
-                void save({ kind: "reset", field: "typing_cpm" }).then((r) => results.set("typing_cpm", r));
+                void save({ kind: "reset", field: "typing_cpm" }).then((r) => {
+                  results.set("typing_cpm", r);
+                  afterTypingSave(r, onSaved);
+                });
               }}
             >
               기본값으로
@@ -509,7 +524,9 @@ function Lines({
 }) {
   const top =
     max ?? Math.max(target ?? 0, ...series.flatMap((s) => s.values.filter((v): v is number => v != null))) * 1.1;
-  const targetY = target != null ? CHART_H - (target / (top || 1)) * CHART_H : null;
+  // 끝 점 표식이 잘리지 않고 목표선 라벨이 점과 겹치지 않게, 선과 표식은 안쪽 칸에 그린다(`lineFrame`).
+  const frame = lineFrame(CHART_W, CHART_H, target != null);
+  const targetY = target != null ? frame.y + frame.height - (target / (top || 1)) * frame.height : null;
   return (
     <figure className="chart">
       <svg viewBox={`0 0 ${CHART_W} ${CHART_H + 18}`} role="img" aria-label={title}>
@@ -522,18 +539,18 @@ function Lines({
         </desc>
         {targetY != null && (
           <>
-            <line x1={0} x2={CHART_W} y1={targetY} y2={targetY} className="target" />
-            <text x={CHART_W} y={targetY - 4} textAnchor="end" className="axis">
+            <line x1={frame.x} x2={frame.x + frame.width} y1={targetY} y2={targetY} className="target" />
+            <text x={frame.labelX} y={targetY} dominantBaseline="middle" className="axis">
               목표 {format(target!)}
             </text>
           </>
         )}
         {series.map((s) => (
-          <g key={s.label}>
-            <path d={linePath(s.values, CHART_W, CHART_H, top)} stroke={s.color} fill="none" strokeWidth={2} />
+          <g key={s.label} transform={`translate(${frame.x} ${frame.y})`}>
+            <path d={linePath(s.values, frame.width, frame.height, top)} stroke={s.color} fill="none" strokeWidth={2} />
             {/* 점마다 표식: 점 하나뿐인 선(「오늘」)이나 외딴 날도 보이게 한다. */}
-            {linePoints(s.values, CHART_W, CHART_H, top).map((pt) => (
-              <circle key={pt.index} cx={pt.x} cy={pt.y} r={3} fill={s.color}>
+            {linePoints(s.values, frame.width, frame.height, top).map((pt) => (
+              <circle key={pt.index} cx={pt.x} cy={pt.y} r={MARK_R} fill={s.color}>
                 <title>{`${days[pt.index]?.date ?? ""} ${s.label}: ${format(pt.value)}`}</title>
               </circle>
             ))}
@@ -541,10 +558,10 @@ function Lines({
         ))}
         {days.length > 0 && (
           <>
-            <text x={0} y={CHART_H + 14} className="axis">
+            <text x={frame.x} y={CHART_H + 14} className="axis">
               {days[0].date.slice(5)}
             </text>
-            <text x={CHART_W} y={CHART_H + 14} textAnchor="end" className="axis">
+            <text x={frame.x + frame.width} y={CHART_H + 14} textAnchor="end" className="axis">
               {days[days.length - 1].date.slice(5)}
             </text>
           </>

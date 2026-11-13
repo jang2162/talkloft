@@ -42,6 +42,7 @@ fn row(at: i64, status: UtteranceStatus) -> StatsRow {
         ending_changes: None,
         guard_json: None,
         llm_attempts_json: None,
+        llm_params_json: None,
         stt_params_json: None,
         dictionary_hits_json: None,
         user_corrected: false,
@@ -536,6 +537,62 @@ fn dictionary_top_and_unused() {
         vec!["쿠버".to_owned(), "도커".to_owned()]
     );
     assert_eq!(report.dictionary.rules, 3);
+}
+
+#[test]
+fn llm_time_counts_only_utterances_that_sent_a_request() {
+    let attempts = |outcomes: &[&str]| {
+        let list: Vec<String> = outcomes
+            .iter()
+            .map(|o| format!(r#"{{"provider":"p","outcome":"{o}","elapsed_ms":0}}"#))
+            .collect();
+        Some(SensitiveText::new(format!("[{}]", list.join(","))))
+    };
+    // 요청을 만든 칸만 `llm_params_json` 에 남는다(trace.rs `sent_params`). 하나도 없으면 NULL.
+    let sent = Some(r#"[{"provider":"p","params":{"temperature":0}}]"#.to_owned());
+    let llm = |i: i64,
+               ms: i64,
+               provider: Option<&str>,
+               reason: Option<&str>,
+               outcomes: &[&str],
+               params: Option<String>| {
+        let mut r = typed(MON_UTC + i, 1);
+        r.llm_ms = Some(ms);
+        r.llm_provider = provider.map(Into::into);
+        r.llm_skipped_reason = reason.map(Into::into);
+        r.llm_attempts_json = attempts(outcomes);
+        r.llm_params_json = params;
+        r
+    };
+    let rows = [
+        llm(0, 900, Some("anthropic"), None, &["ok"], sent.clone()),
+        // 보냈지만 실패해 원문으로 입력했다 — 기다린 시간이므로 센다.
+        llm(1, 3_000, None, Some("fallback_timeout"), &["timeout"], sent),
+        // 체인이 비었다: 요청 없이 0ms.
+        llm(2, 0, None, Some("fallback_no_provider"), &[], None),
+        // 예산이 끝나 한 칸도 부르지 못했다.
+        llm(
+            3,
+            0,
+            None,
+            Some("fallback_budget"),
+            &["skipped_budget"],
+            None,
+        ),
+        // 키가 없어 요청을 만들지 않았다: 시도는 `auth` 로 남지만 보낸 것은 없다.
+        llm(4, 0, None, Some("fallback_auth"), &["auth"], None),
+    ];
+    let report = run(&rows, &request(None, MON_UTC + DAY), &settings());
+    assert_eq!(
+        report.speed.llm_ms,
+        Spread {
+            n: 2,
+            p50: Some(900),
+            p90: Some(3_000),
+        }
+    );
+    // 안정성의 「LLM 을 부른 발화」는 폴백 사유가 있는 발화를 모두 센다(폴백 비율의 분모) — 백분위보다 넓다.
+    assert_eq!(report.stability.llm_called, 5);
 }
 
 #[test]

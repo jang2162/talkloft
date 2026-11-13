@@ -202,6 +202,44 @@ fn json_report_for_local_dates() {
     assert!(v.get("groups").is_none());
 }
 
+/// LLM 시간 백분위에는 LLM 요청을 실제로 보낸 발화만 든다. 체인이 비어(`fallback_no_provider`) 요청 없이 입력한 발화는
+/// `llm_ms` 0 으로 기록되지만 「LLM p50 0ms」로 끌어내리지 않는다(stats-dashboard.md 「지표」 속도).
+#[test]
+fn llm_time_leaves_out_utterances_without_a_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    common::settings_db(&data_dir, &[]);
+    let store = Store::open(data_dir.join("talkloft.db")).unwrap();
+    let device = store.register_device("host").unwrap().id;
+    let mut sent = inserted("정리함", "chat");
+    sent.llm_provider = Some("anthropic-fast".into());
+    sent.llm_ms = Some(900);
+    sent.llm_attempts_json = Some(SensitiveText::new(
+        r#"[{"provider":"anthropic-fast","outcome":"ok","elapsed_ms":900}]"#,
+    ));
+    sent.llm_params_json =
+        Some(r#"[{"provider":"anthropic-fast","params":{"max_tokens":1024}}]"#.into());
+    put(&store, device, sent);
+    for _ in 0..2 {
+        let mut none = inserted("원문", "chat");
+        none.llm_skipped_reason = Some("fallback_no_provider".into());
+        none.llm_ms = Some(0);
+        none.llm_attempts_json = Some(SensitiveText::new("[]"));
+        put(&store, device, none);
+    }
+    drop(store);
+
+    let v = json_out(&talkloft(&data_dir, &["--json"]));
+    assert_eq!(
+        v["speed"]["llm_ms"],
+        json!({ "n": 1, "p50": 900, "p90": 900 })
+    );
+    assert_eq!(v["stability"]["llm_called"], 3, "폴백 비율의 분모는 그대로");
+    let out = talkloft(&data_dir, &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).contains("LLM p50 900ms"), "{}", stdout(&out));
+}
+
 #[test]
 fn by_profile_and_filters() {
     let f = fixture();

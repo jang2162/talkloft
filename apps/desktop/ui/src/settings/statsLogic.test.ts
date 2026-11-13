@@ -5,6 +5,7 @@ import { ROUTES } from "../bindings.ts";
 import { commandErrorText } from "../format.ts";
 import { hrefOf, parseRoute } from "./logic.ts";
 import {
+  afterTypingSave,
   type Day,
   deltaText,
   durationText,
@@ -12,8 +13,12 @@ import {
   historyFilterRoute,
   latestOnly,
   lineDescription,
+  lineFrame,
   linePath,
   linePoints,
+  listenForStatsRefresh,
+  type Listenable,
+  MARK_R,
   moneyText,
   msText,
   parseHistoryFilter,
@@ -24,6 +29,7 @@ import {
   stackedBars,
   toneCommand,
   toneHints,
+  TARGET_LABEL_W,
   TYPING_INVALID,
   typingHint,
   typingSubmit,
@@ -209,4 +215,65 @@ test("table rows lead to the history of that app and profile", () => {
 
 test("a bad custom period has its own message", () => {
   assert.match(commandErrorText({ kind: "stats_period" }), /기간/);
+});
+
+/** 손으로 울리는 앱 이벤트. */
+function fakeEvent() {
+  const callbacks = new Set<() => void>();
+  const event: Listenable & { fire: () => void; listeners: () => number } = {
+    listen: (callback) => {
+      callbacks.add(callback);
+      return Promise.resolve(() => void callbacks.delete(callback));
+    },
+    fire: () => callbacks.forEach((c) => c()),
+    listeners: () => callbacks.size,
+  };
+  return event;
+}
+
+test("the report is read again when dictation finishes and when settings change elsewhere", async () => {
+  const dictationFinished = fakeEvent();
+  const configReloaded = fakeEvent();
+  let reads = 0;
+  const off = listenForStatsRefresh({ dictationFinished, configReloaded }, () => reads++);
+  dictationFinished.fire();
+  assert.equal(reads, 1);
+  // YAML 가져오기·CLI 로 `stats.prices`·`stats.typing_cpm` 을 바꿔도 `config-reloaded` 가 온다.
+  configReloaded.fire();
+  assert.equal(reads, 2);
+  off();
+  await Promise.resolve();
+  assert.equal(dictationFinished.listeners() + configReloaded.listeners(), 0, "화면을 떠나면 모두 끊는다");
+});
+
+test("saving the typing speed reads the report again only when it was saved", () => {
+  let reads = 0;
+  const read = () => reads++;
+  afterTypingSave({ status: "saved" }, read);
+  assert.equal(reads, 1);
+  afterTypingSave({ status: "rejected" }, read);
+  afterTypingSave({ status: "error" }, read);
+  assert.equal(reads, 1, "거절·오류면 값이 그대로다");
+});
+
+test("line chart marks stay inside the chart and clear of the target label", () => {
+  const W = 640;
+  const H = 140;
+  for (const hasTarget of [true, false]) {
+    const frame = lineFrame(W, H, hasTarget);
+    // 첫날·마지막 날, 0 과 최댓값 — 네 귀퉁이의 점.
+    const points = linePoints([1, null, 0, 1], frame.width, frame.height, 1).map((p) => ({
+      x: frame.x + p.x,
+      y: frame.y + p.y,
+    }));
+    for (const p of points) {
+      assert.ok(p.x - MARK_R >= 0 && p.x + MARK_R <= W, `x ${p.x} (target ${hasTarget})`);
+      assert.ok(p.y - MARK_R >= 0 && p.y + MARK_R <= H, `y ${p.y} (target ${hasTarget})`);
+    }
+    if (hasTarget) {
+      const right = Math.max(...points.map((p) => p.x + MARK_R));
+      assert.ok(frame.labelX > right, "라벨은 마지막 점 오른쪽에서 시작한다");
+      assert.ok(frame.labelX + TARGET_LABEL_W - MARK_R - 1 <= W, "라벨 자리가 그림 안에 있다");
+    }
+  }
 });

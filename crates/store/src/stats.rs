@@ -48,6 +48,9 @@ pub struct StatsRow {
     pub ending_changes: Option<i64>,
     pub guard_json: Option<SensitiveText>,
     pub llm_attempts_json: Option<SensitiveText>,
+    /// 요청을 만든 제공자마다 실은 매개변수(playground.md). 예산으로 건너뛰었거나 요청을 만들지 않은 칸(키 없음)은
+    /// 빠지고, 하나도 없으면 NULL 이다. 통계는 이것으로 LLM 요청을 실제로 보냈는지 가른다.
+    pub llm_params_json: Option<String>,
     pub stt_params_json: Option<String>,
     pub dictionary_hits_json: Option<SensitiveText>,
     /// 살아 있는 사용자 수정(`history_edit`·`fix_last`)이 하나라도 있다. 미리보기 수정(`preview_edit`)은 세지 않는다
@@ -59,7 +62,8 @@ const STATS_SQL: &str = "\
 SELECT u.created_at, u.app_id, u.profile_id, u.status, u.final_text, u.audio_ms, u.latency_ms, \
        u.stt_tail_ms, u.llm_ms, u.preview_ms, u.preview_edit_count, u.output_mode, u.llm_provider, \
        u.llm_model, u.llm_skipped_reason, u.llm_input_tokens, u.llm_output_tokens, u.tone_shift, \
-       u.ending_changes, u.guard_json, u.llm_attempts_json, u.stt_params_json, u.dictionary_hits_json, \
+       u.ending_changes, u.guard_json, u.llm_attempts_json, u.llm_params_json, u.stt_params_json, \
+       u.dictionary_hits_json, \
        EXISTS (SELECT 1 FROM correction c WHERE c.utterance_id = u.id AND c.deleted_at IS NULL \
                AND c.source IN ('history_edit', 'fix_last')) AS user_corrected \
 FROM utterance u \
@@ -119,6 +123,7 @@ fn stats_row(row: &Row<'_>) -> rusqlite::Result<StatsRow> {
         ending_changes: row.get("ending_changes")?,
         guard_json: row.get("guard_json")?,
         llm_attempts_json: row.get("llm_attempts_json")?,
+        llm_params_json: row.get("llm_params_json")?,
         stt_params_json: row.get("stt_params_json")?,
         dictionary_hits_json: row.get("dictionary_hits_json")?,
         user_corrected: row.get("user_corrected")?,
@@ -188,6 +193,21 @@ mod tests {
         let times: Vec<i64> = rows.iter().map(|r| r.created_at.0).collect();
         assert_eq!(times, vec![1_000, 2_000]);
         let _ = (late, early);
+    }
+
+    #[test]
+    fn rows_carry_the_sent_llm_params() {
+        let (store, device) = setup();
+        let mut sent = inserted("보냄");
+        sent.llm_params_json = Some(r#"[{"provider":"p","params":{}}]"#.into());
+        put(&store, &device, 1_000, sent);
+        put(&store, &device, 2_000, inserted("안 보냄"));
+        let rows = store.stats_rows(&StatsQuery::default()).unwrap();
+        let params: Vec<Option<&str>> = rows.iter().map(|r| r.llm_params_json.as_deref()).collect();
+        assert_eq!(
+            params,
+            vec![Some(r#"[{"provider":"p","params":{}}]"#), None]
+        );
     }
 
     #[test]

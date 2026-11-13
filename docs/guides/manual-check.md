@@ -52,6 +52,14 @@ open target/debug/bundle/macos/Talkloft.app
 target/debug/bundle/macos/Talkloft.app/Contents/MacOS/talkloft-app
 ```
 
+사람 대신 에이전트가 확인할 때:
+
+- 말소리는 `say -v Yuna "<문장>"` 을 스피커로 틀어 내장 마이크로 받는다. 틀기 전에 출력 음소거를 풀고, 끝나면 음량·음소거를 되돌린다.
+- 키를 보내기 직전마다 맨 앞 앱을 `lsappinfo front` 로 확인한다. 설정 창이 키 창을 가져가도 System Events 는 맨 앞 앱을 이전 앱으로 답할 수 있다.
+- 트레이 아이콘이 메뉴 막대에서 가려져 누를 수 없으면 `hotkeys.fix_last` 를 가져오기로 잠시 넣고 그 키로 설정 창을 연다. 끝나면 되돌린다.
+- 셸에 화면 기록 권한이 없으면 `screencapture` 가 검게 나오고 알약 창은 접근성 트리에 없다. 알약 문구는 사람이 보거나 앱 로그(`recording not started` 등)로만 판정한다.
+- 시작 전에 `settings export` 로 설정을 내보내 두고, 끝나면 가져와 다시 내보낸 것과 `diff -r` 가 비는지 본다.
+
 ### 5. STT 모델
 
 첫 실행 안내 4단계의 「받기」로 받는다(기본 설정은 whisper-large-v3-turbo `Q8_0`, 약 886 MB). CLI로 받아도 같은 자리에 들어간다.

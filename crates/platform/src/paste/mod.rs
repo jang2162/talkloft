@@ -682,21 +682,22 @@ impl Paster {
     /// 「선택 텍스트 읽기」 fallback, D-20): waits for the previous paste to settle (the same gate,
     /// so a paste never interleaves), saves the clipboard in all formats, sends the copy chord and
     /// watches the clipboard for up to [`COPY_WAIT`]. If it changed, reads the text and restores
-    /// the saved clipboard unless something newer arrived meanwhile (D-11's guarded restore). If it
-    /// did not change there was nothing to copy: `Ok(None)` and the clipboard is untouched.
+    /// the saved clipboard unless something newer arrived after the copy (D-11's guarded restore).
+    /// If it did not change in time: `Ok(None)`, and a watcher keeps the gate a little longer to
+    /// put the clipboard back if the app's copy lands late (the same on a stuck main thread).
     ///
     /// Blocks for up to a few hundred milliseconds; call it off the main thread, next to (not
     /// before) the recording start. Windows does not copy (Ctrl+C interrupts a terminal) and
     /// returns `Ok(None)`. The text is never logged.
     pub fn copy_selection(&self) -> Result<Option<String>, PasteError> {
-        transact(&self.gate, &NoGuard, |_permit| {
+        transact(&self.gate, &NoGuard, |permit| {
             #[cfg(target_os = "macos")]
             {
-                platform::copy_selection(&self.main_thread, &self.enigo)
+                platform::copy_selection(&self.main_thread, &self.enigo, permit)
             }
             #[cfg(not(target_os = "macos"))]
             {
-                let _ = (&self.main_thread, &self.enigo);
+                let _ = (&self.main_thread, &self.enigo, permit);
                 Ok(None)
             }
         })

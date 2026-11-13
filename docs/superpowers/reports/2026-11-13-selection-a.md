@@ -7,13 +7,13 @@
 | 설계 절 | 한 일 | 자리 |
 | --- | --- | --- |
 | 선택 텍스트 읽기 | 녹음 단축키를 누르면 마이크를 연 **뒤** 접근성 API 로 한 번 읽는다(포커스 요소의 역할·하위 역할 → `AXSelectedText`, 편집 가능 = `AXSelectedTextRange`·`AXValue` 둘 다 설정 가능, 요청마다 0.1초 상한). 비밀번호 칸(`AXSecureTextField`)·Secure Event Input 은 `Refused`, 접근성 권한이 없으면 `Nothing`. 접근성으로 판단할 수 없으면(`Unsupported`) 프로필 `context.selection_fallback_copy` 가 켜져 있을 때 복사 키 대체를 녹음과 따로 돌린다 | platform `selection`(`read_selection`, 순수 판정 `classify`), 앱 `Dictation::read_selection` |
-| 복사 키 대체 | 붙여넣기 거래와 같은 문(gate)을 쥔 채 메인 스레드에서 클립보드를 모든 형식으로 저장하고 Cmd+C(지금 자판 배열로 찾은 키), 바뀐 횟수(changeCount)를 15ms 마다 최대 300ms 본다. 바뀌었으면 글자를 읽고, 그동안 다른 것이 들어오지 않았을 때만 원래 클립보드로 되돌린다(D-11 의 지킨 복원과 같은 조건). 안 바뀌면 선택 없음 | platform `Paster::copy_selection`, `paste::macos::copy_selection`, `chord::send_copy` |
+| 복사 키 대체 | 붙여넣기 거래와 같은 문(gate)을 쥔 채 메인 스레드에서 클립보드를 모든 형식으로 저장하고 Cmd+C(지금 자판 배열로 찾은 키), 바뀐 횟수(changeCount)를 15ms 마다 최대 300ms 본다. 바뀌었으면 글자를 읽고, 바뀐 것을 본 뒤 다른 것이 들어오지 않았을 때만 원래 클립보드로 되돌린다(D-11 의 지킨 복원과 같은 조건). 시간 안에 안 바뀌면 선택 없음으로 가고, 문을 1초 더 쥔 채 늦게 온 복사(복사 키 뒤 꼭 한 번 쓴 것)를 보면 되돌린다(리뷰 반영 1회차) | platform `Paster::copy_selection`, `paste::macos::copy_selection`, `chord::send_copy` |
 | 제외·길이 | 전역 `context.exclude_apps` + 프로필 `context.exclude_apps`(macOS 번들 ID 그대로, Windows 실행 파일 이름 대소문자 없이). `context.max_chars` 를 넘으면 앞뒤를 남기고 가운데를 `\n…\n` 으로 줄인다(표시 포함 한도 이하). 명령 방식용 `exceeds` 도 둔다 | core `selection::{excluded, truncate_middle, exceeds, SelectionContext}` |
 | 맥락 방식: 프롬프트 | user 메시지의 `<TRANSCRIPT>` 앞에 `<SELECTED_TEXT>`·`<CONTEXT_RULES>`(설계 문구 그대로). `</SELECTED_TEXT` 는 이스케이프 | core `Cleaner::with_selected_text`, `prompt::wrap_selected_text` |
 | 맥락 방식: 출력 검사 | 5번째 항목 `copied_selection`: 공백 묶음을 한 칸으로 맞춘 뒤 결과의 20자 창마다 「선택 텍스트에 있고 입력에 없는가」를 보고, 그런 창이 이어진 길이가 20자 이상이면 `InvalidOutput`. `guard_json` 에 `copied_chars`(걸렸을 때만) | core `cleaner::guard::copied_phrase` |
 | 맥락 방식: 짧은 발화 | `Cleaner::skip_reason` 이 먼저라 LLM·선택 텍스트를 쓰지 않는다. 기록 `mode` 는 `dictate_with_context` 그대로이고 입력 위치 규칙도 그대로다(선택을 덮어쓰지 않는다) | — |
 | 맥락 방식: STT 용어 | 선택 텍스트의 라틴 문자 낱말(영어 단어·영문 이름·`React.memo` 같은 식별자, 2자 이상, 흔한 기능어 제외, 최대 20개)을 조각마다 그때의 값으로 사전 용어 **앞**에 붙인다. 용어를 받지 않는 제공자(Whisper)에는 체인이 버린다(D-39, 기존 동작). 녹음 중에 복사 결과가 오거나 `Backspace` 로 빼면 다음 조각부터 바뀐다. `stt_params_json.context_terms`(개수) | core `ContextTerms`(`SttSettings::context_terms`), `selection::context_terms` |
-| 맥락 방식의 입력 위치 | 편집 가능(`editable = Some(true)`)이면 `PasteOptions::keep_selection` — 붙여넣기 거래 안에서 같은 앱 확인 뒤·붙여넣기 키 바로 앞에 `AXSelectedTextRange` 를 (끝, 0)으로, 범위를 못 읽거나 못 바꾸면 오른쪽 화살표, 그 뒤 30ms 쉰다. 편집할 수 없거나 판단할 수 없으면(복사 키로 읽음 포함) `output.mode` 와 상관없이 미리보기. 미리보기에서 넣을 때는 선택을 읽은 칸과 같은 대상(pid·창)이면 `keep_selection`, 다른 앱·창이면 끄지 않음 | platform `paste::keep_selection`, `selection::collapse_selection`, 앱 `Dictation::process` |
+| 맥락 방식의 입력 위치 | 편집 가능(`editable = Some(true)`)이면 `PasteOptions::keep_selection` — 붙여넣기 거래 안에서 같은 앱 확인 뒤·붙여넣기 키 바로 앞에 `AXSelectedTextRange` 를 (끝, 0)으로, 범위를 못 읽거나 못 바꾸면 오른쪽 화살표, 그 뒤 30ms 쉰다. 편집할 수 없거나 판단할 수 없으면(복사 키로 읽음 포함) `output.mode` 와 상관없이 미리보기. 미리보기에서 넣을 때는 접근성으로 편집 가능하다고 읽었고 선택을 읽은 칸과 같은 대상(pid·창)일 때만 `keep_selection`. 편집할 수 없거나 복사 키로 읽었거나 다른 앱·창이면 접지 않는다. platform 도 `on_focus_change: paste` 로 다른 앱에 붙일 때는 접지 않는다(리뷰 반영 1회차) | platform `paste::keep_selection`, `selection::collapse_selection`, 앱 `Dictation::process` |
 | 표시와 제어 | 녹음 알약에 「선택 N자」 표시(설명 「선택 텍스트 N자 포함 — Backspace 로 이번 발화에서 빼요」). 복사 키로 읽으면 같은 녹음 상태가 다시 와 붙는다. 녹음 중 `Backspace`(고정 키 `backspace`, `HotkeyAction::DropSelection`) → 맥락·STT 용어를 빼고 알약 표시를 지운다. API 제공자 첫 사용 알림은 녹음 줄의 자리표시(「듣고 있어요」 대신 「선택 텍스트를 정리할 때 {제공자}에 보내요 · Backspace 로 빼기」). `context.selected_text: false` 면 읽지 않는다 | 앱 `selection::SelectionSlot`, `Dictation::{drop_selection, first_share, refresh_recording_pill}`, `events::PillSelection`, UI `pill/view.ts`·`Pill.tsx` |
 | 단축키 단계 | `HotkeyBusy::Selection`(= `All` + `Backspace`)을 더했다. 앱 `State::busy_level` 은 녹음 중이고 선택이 들어 있을 때만 `Selection`, 키를 떼거나 빼면 `All`. `All` 은 이제 `cancel`·`Tab` 만 등록한다 | platform `hotkey/router.rs`, config `DROP_SELECTION_KEYS`, 앱 `shell/hotkeys.rs` `with_preview` |
 | 기록 | `mode`(`dictate`/`dictate_with_context`), `selected_text`(`history.store_context: false` 면 비움), `selected_text_len`·`selected_text_hash`(`sha256:…`, 맥락으로 쓴 텍스트의 것), `selection_source`, `selection_editable`. `talkloft traces show` 는 이미 있던 줄로 보이고, MCP `get_trace` 허용 목록에 `selection.len`·`selection.editable` 을 더했다 | core `Trace::selection`·`SelectionContext::record`, `mcp/redact.rs` |
@@ -83,6 +83,8 @@
 - **녹음 키를 누른 채 보내는 Cmd+C.** 수정 키(`right_option` 등)를 누른 동안 보낸 합성 Cmd+C 에 그 수정 키가 섞이는지 실제 앱에서 본다.
 - **한글 고유명사**는 STT 용어로 뽑지 않는다(형태소 분석 없이 가를 수 없다).
 - **Windows** 읽기 전부(위 절).
+- **`stt.use_vocabulary: false` 여도 맥락 용어는 STT 로 간다**(리뷰 지적 10). `use_vocabulary` 는 사전 용어를 넘길지만 정한다(config.md). STT 되풀이(D-43) 때문에 끈 사용자에게는 같은 위험이 돌아온다. 맥락 용어도 따를지 정해야 한다(설계 결정).
+- **`llm_raw_output` 에 선택 텍스트가 남을 수 있다**(리뷰 지적 12). `CopiedSelection` 으로 걸린 응답은 선택 텍스트 20자 이상을 담은 채 `llm_raw_output` 에 남는다. `history.store_context: false` 여도 그렇다 — 「길이·해시만 남는다」의 예외다. 응답 원문 저장 규칙(storage.md `llm_raw_output`)의 몫이다.
 - **알약 폭.** 「선택 N자」 표시가 녹음 줄(이름·음량·시간)에 더해져 좁은 알약에서 이름이 줄어드는지 앱에서 본다.
 
 ## B 에 넘길 것
@@ -98,6 +100,29 @@
 - 「선택 텍스트 (맥락: `Backspace` 와 알림)」: 녹음 중에만 가로채는지(대상 앱 글자가 지워지면 실패), 미리보기 패널의 `Backspace` 는 줄 지우기 그대로인지(D-59 단계와 부딪히지 않음), 첫 API 알림이 한 번만.
 - 「선택 텍스트 (맥락: 기록)」: `traces show`·`--json`·`replay` 의 표시, `store_context: false`, 로그에 선택한 문장이 없음.
 - 판단 5(`Backspace` 로 뺀 뒤 선택이 남아 있으면 붙여넣기가 바꾼다)를 사용자가 어떻게 느끼는지도 적는다.
+
+## 리뷰 반영 1회차
+
+리뷰(코디네이터 판정)에서 고칠 것 넷, 기록할 것 둘(위 「남은 것」의 지적 10·12)을 받았다. 3·7·8·9 는 앱 확인·평가 몫으로 그대로 두었고, 2(빈 선택 Cmd+C 의 지금 줄)는 코디네이터가 사용자와 정한 뒤 따로 온다.
+
+| 지적 | 고친 것 | 시험 |
+| --- | --- | --- |
+| 1(중요) 키를 뗀 뒤 처리 내내 `Backspace` 가 잡힘 | `Dictation::finish` 가 녹음을 처리로 옮긴 직후 `sync_busy` 를 부른다 — 키를 뗌·취소 모두 이 길이다. 단계는 `Selection → All → Idle` | `a_selection_in_an_editable_field_is_context_and_is_not_overwritten`·`backspace_while_recording_drops_the_selection`·`no_selection_keeps_plain_dictation` 이 단계 열 전체를 단언하고, `cancelling_a_recording_with_a_selection_drops_backspace_at_once` 를 더했다 |
+| 4 강제 미리보기에서 화살표 키 | 미리보기 입력의 `keep_selection` 을 접근성으로 편집 가능하다고 읽은 경우로 좁혔다 | `a_selection_where_nothing_can_be_typed_forces_the_preview`(이제 접지 않음), `the_copy_fallback_reads_after_the_recording_starts_and_previews`(접지 않음), 새 `preview_into_the_editable_field_collapses_the_selection`, `preview_into_another_app_does_not_collapse_its_selection`(편집 가능 + 다른 앱으로 바꿈) |
+| 11 다른 앱에 붙일 때 접음 | platform `TextInserter::insert` 가 지금 앞 앱이 녹음을 시작한 앱(같은 pid·창)이 아니거나 못 읽으면 `keep_selection` 을 끈다 | platform `the_selection_is_kept_only_in_the_starting_app` |
+| 5 지킨 복원이 늘 참 | 비교 값(`copied`)을 앞 메인 스레드 차례에서 본 값으로 바꿔, 그 뒤 누가 썼으면 되돌리지 않는다(`may_restore_after_copy`) | `the_copy_fallback_restores_only_over_the_app_copy`(판정만) |
+| 6 시간 초과·`Abandoned` 에서 복원 빠짐 | 시간 초과, 복사 키 실패, 메인 스레드가 멈춤의 모든 경로에서 `watch_late_copy` 가 문(gate)을 1초(`LATE_COPY_WAIT`) 더 쥐고 복사 키 뒤 **꼭 한 번** 쓴 것을 보면 원래 클립보드로 되돌린다(`is_late_copy`). 두 번 이상이면 다른 복사가 섞였으므로 두는 쪽을 골랐다. 대가: 시간 초과 뒤 1초 안에 시작한 붙여넣기는 그만큼 기다린다(짧은 발화에서만, 녹음이 보통 더 길다) | 같은 시험(판정만). 본체(`copy_selection`·`watch_late_copy`)는 일반 클립보드(`generalPasteboard`)를 직접 써 시험이 사용자의 클립보드를 건드리므로 단위 시험을 두지 않았다 — 앱 확인 「선택 텍스트 (맥락: 복사 키 대체)」에서 본다 |
+
+구분력(프로덕션 코드만 되돌려 `--no-fail-fast`, 사본으로 되돌린 뒤 `cmp`):
+
+| 되돌린 것 | 실패한 시험 |
+| --- | --- |
+| `finish` 의 `sync_busy` | `a_selection_in_an_editable_field_is_context_and_is_not_overwritten`, `cancelling_a_recording_with_a_selection_drops_backspace_at_once`(`backspace_while…`·`no_selection…` 은 다른 길로 같은 단계 열이 되어 실패하지 않는다 — `Backspace` 를 누르면 그 자리에서 `All` 로 내리고, 선택이 없으면 처음부터 `All`) |
+| 미리보기 입력의 편집 가능 조건 | `a_selection_where_nothing_can_be_typed_forces_the_preview`, `the_copy_fallback_reads_after_the_recording_starts_and_previews` |
+| platform 의 다른 앱 판정 | `the_selection_is_kept_only_in_the_starting_app` |
+| `may_restore_after_copy`·`is_late_copy` | `the_copy_fallback_restores_only_over_the_app_copy` |
+
+검증(반영 뒤): `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 경고 없음(처음 돌렸을 때 새 타입이 `type_complexity` 로 걸려 `CopySnapshot` 별칭을 두었다), `cargo test --workspace --no-fail-fast` 통과 1662·실패 0·무시 56(`paste::macos` 5개 실행 — 새 판정 시험 포함), UI `pnpm test` 통과 150·`pnpm typecheck`·`pnpm lint` 통과, `export_bindings` 로 다시 만든 `bindings.ts` 는 바뀌지 않았다.
 
 ## 바뀐 파일
 

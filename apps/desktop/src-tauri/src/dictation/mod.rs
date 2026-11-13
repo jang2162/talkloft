@@ -934,6 +934,9 @@ impl Dictation {
             });
         }
         self.lock().processing.insert(job.id, job.cancel.clone());
+        // 녹음이 끝났으니 단계를 바로 고친다 — 녹음 중에만 둘 `Backspace`(선택 텍스트 빼기, D-20)를 처리 내내 쥐고
+        // 있지 않게(키를 뗀 뒤·취소 뒤 모두). 처리가 남아 있으므로 `All` 이다.
+        self.sync_busy();
         self.spawn_processing(session, job, released_at)
     }
 
@@ -1200,10 +1203,13 @@ impl Dictation {
                             turn,
                         } => {
                             options.paste.press_enter |= enter;
-                            // 선택을 읽은 칸(같은 창)에 넣으면 선택을 접고 붙인다. 다른 앱·창에 넣으면 그곳의 선택은
-                            // 맥락이 아니다.
+                            // 접근성으로 편집 가능한 칸이라고 읽었고 그 칸(같은 창)에 넣을 때만 선택을 접는다. 편집할 수
+                            // 없거나 판단할 수 없는(복사 키로 읽은) 곳은 접지 않는다 — 접근성으로 범위를 못 읽으면 오른쪽
+                            // 화살표를 보내 사용자가 클릭한 칸의 커서를 밀거나 대화 기록으로 키가 간다. 다른 앱·창에 넣으면
+                            // 그곳의 선택은 맥락이 아니다.
                             options.paste.keep_selection =
-                                context.is_some() && started_in.is_same_target(&job.focus);
+                                context.as_ref().is_some_and(|c| c.editable == Some(true))
+                                    && started_in.is_same_target(&job.focus);
                             let inserted = draft.text().expose().clone();
                             edited = Some(draft);
                             Some((inserted, started_in, Some(turn)))

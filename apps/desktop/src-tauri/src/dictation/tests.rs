@@ -4419,10 +4419,11 @@ async fn a_selection_in_an_editable_field_is_context_and_is_not_overwritten() {
             shared_with: None
         })]
     );
-    // 녹음 중에만 `Backspace` 를 등록하고, 키를 떼면 내린다.
-    let busy = rig.hotkeys.busy.lock().unwrap().clone();
-    assert_eq!(busy.first(), Some(&HotkeyBusy::Selection), "{busy:?}");
-    assert_eq!(busy.last(), Some(&HotkeyBusy::Idle), "{busy:?}");
+    // 녹음 중에만 `Backspace` 를 등록하고, 키를 떼면 처리가 끝나기 전에 바로 내린다(`All`).
+    assert_eq!(
+        *rig.hotkeys.busy.lock().unwrap(),
+        vec![HotkeyBusy::Selection, HotkeyBusy::All, HotkeyBusy::Idle]
+    );
 
     let row = rig.row(&done.id);
     assert_eq!(row.fields.mode, Some(UtteranceMode::DictateWithContext));
@@ -4457,18 +4458,32 @@ async fn a_selection_where_nothing_can_be_typed_forces_the_preview() {
     let done = within(processing).await.unwrap();
 
     assert_eq!(done.status, UtteranceStatus::Inserted);
-    // 사용자가 입력 칸을 고르지 않고 같은 창에 넣으면 그 선택도 접는다.
-    assert!(rig.output.pasted_options()[0].paste.keep_selection);
+    // 편집할 수 없는 곳이라고 읽었으면 같은 창에 넣어도 접지 않는다(화살표 키가 사용자가 고른 칸의 커서를 밀지 않게).
+    assert!(!rig.output.pasted_options()[0].paste.keep_selection);
     let row = rig.row(&done.id);
     assert_eq!(row.fields.output_mode, Some(OutputMode::Preview));
     assert_eq!(row.fields.selection_editable, Some(false));
 }
 
+/// 프로필이 늘 미리보기이고 선택이 편집 가능한 칸에 있었으면, 그 칸에 넣을 때 선택을 접는다.
+#[tokio::test]
+async fn preview_into_the_editable_field_collapses_the_selection() {
+    let rig = selection_rig(
+        "preview",
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, true),
+    );
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.dictation.preview_submit(false, None).unwrap();
+    within(processing).await.unwrap();
+    assert!(rig.output.pasted_options()[0].paste.keep_selection);
+}
+
 #[tokio::test]
 async fn preview_into_another_app_does_not_collapse_its_selection() {
     let rig = selection_rig(
-        "auto",
-        FakeOutput::new(vec![slack()]).selecting(SELECTED, false),
+        "preview",
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, true),
     );
     let processing = rig.speak();
     rig.wait_preview().await;
@@ -4490,12 +4505,9 @@ async fn no_selection_keeps_plain_dictation() {
     assert!(rig.ui.previews.lock().unwrap().is_empty());
     assert!(!last_user(&rig).contains("SELECTED_TEXT"));
     assert_eq!(recording_selections(&rig), vec![None]);
-    assert!(
-        !rig.hotkeys
-            .busy
-            .lock()
-            .unwrap()
-            .contains(&HotkeyBusy::Selection)
+    assert_eq!(
+        *rig.hotkeys.busy.lock().unwrap(),
+        vec![HotkeyBusy::All, HotkeyBusy::Idle]
     );
     let row = rig.row(&done.id);
     assert_eq!(row.fields.mode, Some(UtteranceMode::Dictate));
@@ -4601,9 +4613,10 @@ async fn the_copy_fallback_reads_after_the_recording_starts_and_previews() {
         row.fields.selection_source,
         Some(SelectionSource::CopyFallback)
     );
-    // 복사 키로 읽었으면 편집 가능 여부는 「판단할 수 없음」이라 미리보기로 간다.
+    // 복사 키로 읽었으면 편집 가능 여부는 「판단할 수 없음」이라 미리보기로 가고, 넣을 때 선택을 접지 않는다.
     assert_eq!(row.fields.selection_editable, None);
     assert_eq!(row.fields.output_mode, Some(OutputMode::Preview));
+    assert!(!rig.output.pasted_options()[0].paste.keep_selection);
 }
 
 #[tokio::test]
@@ -4666,11 +4679,9 @@ async fn backspace_while_recording_drops_the_selection() {
             None
         ]
     );
-    let busy = rig.hotkeys.busy.lock().unwrap().clone();
     assert_eq!(
-        &busy[..2],
-        &[HotkeyBusy::Selection, HotkeyBusy::All],
-        "{busy:?}"
+        *rig.hotkeys.busy.lock().unwrap(),
+        vec![HotkeyBusy::Selection, HotkeyBusy::All, HotkeyBusy::Idle]
     );
     // 맥락 없이 처리한다: 프롬프트·STT 용어·기록·입력 위치 모두.
     assert!(!last_user(&rig).contains("SELECTED_TEXT"));
@@ -4792,4 +4803,32 @@ async fn reclean_from_the_preview_keeps_the_selection_context() {
     assert!(last_user(&rig).contains(SELECTED), "{}", last_user(&rig));
     rig.dictation.preview_cancel().unwrap();
     within(processing).await.unwrap();
+}
+
+/// 선택을 넣은 녹음을 취소해도 `Backspace` 는 녹음과 함께 바로 내린다.
+#[tokio::test]
+async fn cancelling_a_recording_with_a_selection_drops_backspace_at_once() {
+    let rig = selection_rig(
+        "auto",
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, true),
+    );
+    assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+    rig.dictation
+        .handle(&command(HotkeyAction::Cancel, CommandKind::Trigger));
+    assert!(!rig.dictation.is_recording());
+    assert_eq!(
+        rig.hotkeys.busy.lock().unwrap()[..2],
+        [HotkeyBusy::Selection, HotkeyBusy::All]
+    );
+    for _ in 0..200 {
+        if rig.hotkeys.busy.lock().unwrap().last() == Some(&HotkeyBusy::Idle) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(
+        *rig.hotkeys.busy.lock().unwrap(),
+        vec![HotkeyBusy::Selection, HotkeyBusy::All, HotkeyBusy::Idle]
+    );
+    assert!(rig.output.pasted_texts().is_empty());
 }

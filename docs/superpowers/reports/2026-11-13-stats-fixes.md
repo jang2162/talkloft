@@ -49,9 +49,48 @@
 
 1. 「통계」를 연 채 「내 타이핑 속도」를 바꾸고 칸을 벗어나면, 기간을 바꾸지 않아도 「절약한 시간(추정)」 카드와 식 줄(「타이핑 속도 분당 …자」)이 새 값으로 바뀐다. 「기본값으로」도 같다. 0·빈칸을 넣으면 저장하지 않고 수치도 그대로다.
 2. 통계 탭을 연 채 터미널에서 `talkloft settings import` 로 `stats.prices`(또는 `stats.typing_cpm`)를 바꾼 YAML 을 가져오면, 기간을 바꾸지 않아도 2초쯤 뒤 비용(또는 절약 시간)이 바뀐다. 「가져오기·내보내기」 탭에서 가져온 뒤 통계 탭으로 돌아와도 비용이 보인다(탭을 옮기면 새로 읽으므로 이것은 이번 수정 없이도 맞았다).
-3. 「오늘」에 LLM 을 쓰지 않은 발화(체인 없음)만 있으면 속도 줄의 「LLM p50」이 「–」다. LLM 으로 정리한 발화가 있으면 그것들의 값이다. `talkloft stats` 의 「LLM p50」도 같은 값이다.
+3. 「오늘」에 LLM 요청을 보내지 않은 발화(체인 없음, 또는 Anthropic 을 체인에 두고 키를 넣지 않음)만 있으면 속도 줄의 「LLM p50」이 「–」다. LLM 으로 정리한 발화가 있으면 그것들의 값이다. `talkloft stats` 의 「LLM p50」도 같은 값이다.
 4. 속도 추이 그래프에서 오른쪽 끝(마지막 날)과 왼쪽 끝 점의 원이 온전히 보이고, 「목표 2.00초」 라벨이 목표선 오른쪽 끝에 선과 같은 높이로, 점과 겹치지 않게 있다. 품질 추이 그래프에서 비율 100% 인 점도 위가 잘리지 않는다. 밝은 모양과 어두운 모양 둘 다에서 본다.
 5. 타이핑 속도를 저장할 때 「통계를 계산하는 중이에요」가 잠깐 깜박이는지 본다(위 「두 번 읽는다」). 거슬리면 알림 쪽만 남기는 것을 따로 정한다.
+
+## 리뷰 반영 1회차
+
+리뷰(f463695)의 지적 셋에 대한 코디네이터 판정대로 고쳤다. 위 절들의 `llm_attempts_json` 기준은 이 절로 대체된다.
+
+- **[중요] LLM 시간을 가르는 열을 `llm_params_json` 으로 바꿨다.** 키가 없는 Anthropic 칸은 요청 없이 `Auth` 로 끝나 `llm_attempts_json` 에 `{"outcome":"auth","elapsed_ms":0}` 으로 남는다(`crates/llm/src/anthropic.rs` `request_params` 가 `None`). 앞 기준(`skipped_budget` 이 아닌 시도가 있음)은 이 발화를 넣어, 키를 안 넣은 사용자에게 「LLM p50 0ms」가 그대로 남았다. 이제 `llm_sent` 는 `llm_provider` 가 있거나 `llm_params_json` 이 빈 배열이 아닌 발화다. 이 열은 요청을 만든 제공자만 싣고 예산으로 건너뛴 칸·키 없는 칸은 빠지며, 하나도 없으면 NULL 이다(playground.md 「`llm_params_json`」, `trace.rs` `sent_params`). `0001_init.sql` 부터 있는 열이라 옛 행도 같은 판정을 받는다. store `StatsRow`·`STATS_SQL` 에 열을 더했고, `stats-dashboard.md` 「속도」 행의 괄호 설명을 이 열로 고쳤다. 실패·시간 제한으로 끝난 시도(`fallback_timeout` 등)는 요청을 만들었으므로 계속 센다. 안정성의 「LLM 을 부른 발화」는 그대로다.
+- **[사소] `onSaved` 는 늘 지금의 `read` 를 부른다.** `Stats` 가 `read` 를 `readRef` 에 담고 `onSaved={() => readRef.current()}` 로 넘긴다. 칸에 값을 넣은 채 기간 버튼을 누르면(blur 에서 저장 시작, click 에서 새 기간 읽기) 저장을 시작한 렌더의 옛 `read` 가 가장 최근 요청이 되어 옛 기간 보고서가 새 기간 위에 뜰 수 있었다. 저장 결과 쪽 읽기는 `emit` 실패에 대비해 남겼다.
+- **[사소] `Stats.tsx` 연결을 시험이 보지 않는 것**은 그대로 둔다. 병합 뒤 앱 화면 확인 몫이다. 이번 `readRef` 도 같다.
+
+### 시험
+
+| 시험 | 보는 것 |
+| --- | --- |
+| core `llm_time_counts_only_utterances_that_sent_a_request`(고침) | 행 하나를 더함: `auth` 시도 하나, `llm_params_json` 없음, `llm_ms` 0, `fallback_auth` → 빠짐. 보낸 두 행에 `llm_params_json` 을 채움. 안정성 `llm_called` 는 5 |
+| store `stats::tests::rows_carry_the_sent_llm_params`(새) | `stats_rows` 가 `llm_params_json` 을 그대로 싣고, 없으면 `None` |
+| CLI `llm_time_leaves_out_utterances_without_a_request`(고침) | 보낸 행에 `llm_params_json` 을 채움(실제 기록과 같은 모양). 단언은 그대로 |
+
+### 검증
+
+| 무엇 | 결과 |
+| --- | --- |
+| `cargo fmt --all --check` | 종료 코드 0 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | 종료 코드 0 |
+| `cargo test --workspace --no-fail-fast` | 종료 코드 0. 시험 바이너리 69개, **통과 1610, 실패 0**, 무시 55(새 store 시험 1개만큼 늘었다). `... ok` 줄 1609 + 출력에 밀린 `ok` 1줄로 한 번 더 셌다 |
+| `apps/desktop/ui`: `pnpm test` | **151 통과**, 실패 0 |
+| `pnpm typecheck`·`pnpm lint` | 종료 코드 0 둘 다 |
+| 바인딩 | 명령·이벤트 타입은 바꾸지 않았다(`StatsRow` 는 바인딩에 없다) |
+
+### 구분력
+
+작업본을 스크래치에 복사해 두고 되돌린 뒤 복사본으로 복원했다. 복원 뒤 같은 시험이 통과하고 `git status` 에 이 작업의 파일만 남은 것을 봤다.
+
+| 되돌림 | 실패한 시험 |
+| --- | --- |
+| core `llm_sent` 를 앞 판(`llm_attempts_json` 에 `skipped_budget` 이 아닌 시도) 기준으로 | core `llm_time_counts_only_utterances_that_sent_a_request` |
+| core `stats/mod.rs` 를 main(`d2aa798`)으로 | 같은 시험 |
+| store `stats_row` 가 `llm_params_json` 을 읽지 않게(`None`) | store `rows_carry_the_sent_llm_params` |
+
+`readRef` 는 되돌려도 실패하는 시험이 없다(위 지적 3).
 
 ## 남은 것
 

@@ -465,14 +465,15 @@ fn llm_called(r: &StatsRow) -> bool {
     r.llm_provider.is_some() || is_fallback(r)
 }
 
-/// LLM 요청을 실제로 보낸 발화: 결과를 낸 제공자가 있거나, `llm_attempts_json` 에 예산이 끝나 건너뛴 칸
-/// (`skipped_budget`)이 아닌 시도가 있다. 체인이 비었거나(`fallback_no_provider`) 예산이 끝나 한 칸도 부르지 못한
-/// 발화도 `llm_ms` 를 0 근처로 남기므로, LLM 시간 백분위에는 이것만 넣는다. [`llm_called`] 보다 좁다.
+/// LLM 요청을 실제로 보낸 발화: 결과를 낸 제공자가 있거나, `llm_params_json`(요청을 만든 제공자마다 실은 매개변수)이
+/// 빈 배열이 아니다. 체인이 비었거나(`fallback_no_provider`), 예산이 끝나 건너뛰었거나, 키가 없어 요청을 만들지 않은
+/// 칸(`auth` 시도, `elapsed_ms` 0)뿐인 발화도 `llm_ms` 를 0 근처로 남기므로, LLM 시간 백분위에는 이것만 넣는다.
+/// [`llm_called`] 보다 좁다.
 fn llm_sent(r: &StatsRow) -> bool {
     r.llm_provider.is_some()
-        || json_column(r.llm_attempts_json.as_ref().map(|t| t.expose()))
+        || json_column(r.llm_params_json.as_deref())
             .as_array()
-            .is_some_and(|a| a.iter().any(|t| t["outcome"] != "skipped_budget"))
+            .is_some_and(|a| !a.is_empty())
 }
 
 fn is_fallback(r: &StatsRow) -> bool {

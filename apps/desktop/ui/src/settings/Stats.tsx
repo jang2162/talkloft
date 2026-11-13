@@ -81,6 +81,10 @@ export function Stats() {
       }
     });
   }, [rangeKey, profile, app]);
+  // 저장 결과를 받을 때는 지금 범위·필터의 `read` 를 부른다. 저장 중에 기간을 바꾸면 저장을 시작한 렌더의 `read`(옛
+  // 범위)가 가장 최근 요청이 되어 옛 기간 보고서가 새 기간 위에 뜬다.
+  const readRef = useRef(read);
+  readRef.current = read;
 
   useEffect(() => {
     read();
@@ -91,7 +95,7 @@ export function Stats() {
   return (
     <section className="stats">
       <Header title="통계">이 기기의 받아쓰기 기록에서 계산해요. 밖으로 보내지 않아요.</Header>
-      <TypingSpeed onSaved={read} />
+      <TypingSpeed onSaved={() => readRef.current()} />
 
       <div className="stats-filters" role="group" aria-label="기간과 필터">
         <div className="segmented" role="radiogroup" aria-label="기간">

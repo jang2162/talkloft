@@ -217,6 +217,8 @@ fn llm_time_leaves_out_utterances_without_a_request() {
     sent.llm_attempts_json = Some(SensitiveText::new(
         r#"[{"provider":"anthropic-fast","outcome":"ok","elapsed_ms":900}]"#,
     ));
+    sent.llm_params_json =
+        Some(r#"[{"provider":"anthropic-fast","params":{"max_tokens":1024}}]"#.into());
     put(&store, device, sent);
     for _ in 0..2 {
         let mut none = inserted("원문", "chat");

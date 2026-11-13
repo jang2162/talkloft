@@ -262,3 +262,13 @@ main `9adebeb`(통계 수정과 이 작업을 합친 것)을 확인용 워크트
 - `M` `docs/superpowers/reports/2026-11-13-selection-a.md`
 
 띄운 것: 없음(실제 앱·개발 서버를 띄우지 않았다) / 끈 것: 없음
+
+## D-62 병합 뒤 실제 앱 확인 (2026-11-14)
+
+main `e6b4f7d` 빌드로 봤다. `cargo test -p talkloft-platform -p talkloft-core` 통과 438·실패 0(`paste::macos` 5개 실행).
+
+- **VS Code 빈 선택: 통과.** `empty_selection=true`, `applied=false`, 기록 `mode dictate`·선택 없음, 미리보기 없음, 클립보드 복원. VS Code 는 빈 선택이든 실제 선택이든 같은 형식(`public.utf8-plain-text`, `org.chromium.web-custom-data` 등)을 싣고, 표시 `isFromEmptySelection` 은 `web-custom-data` 묶음 안의 `vscode-editor-data` 에만 있다(따로 된 형식은 없었다).
+- **VS Code 실제 선택, 미리보기에서 바로 `Enter`: 네 번 중 세 번 통과, 첫 번째 한 번 실패.** 통과하면 `collapse=ArrowKey` 로 선택이 남고 결과가 공백 없이 바로 뒤에 붙는다(D-62 대가). 실패한 한 번은 로그가 같은데(`status="inserted"`) VS Code 에 화살표도 붙여넣기도 들어가지 않았다. 패널을 닫은 뒤 화살표까지 3ms(통과는 8~45ms)였다. 추정 원인: `shell/preview_panel.rs` `PreviewPanel::set(None)` 이 `orderOut` 을 메인 스레드에 넘기고 기다리지 않아 패널이 아직 키 창일 때 키가 나갔을 수 있다. 확정하지 못했다.
+- **TextEdit 띄어쓰기: 통과.** 마침표로 끝난 선택 뒤에 공백 하나, 줄바꿈까지 선택하면 공백 없음.
+- **Safari 본문·IntelliJ: 통과**(앞 확인과 같다).
+- **보지 못함:** 같은 앱의 다른 창으로 옮겨 넣는 대가(VS Code 로그인 창 때문에 중단).

@@ -18,6 +18,7 @@ use crate::cancel::CancelToken;
 use crate::chain::{Attempt, AttemptOutcome, LlmChain, LlmOutput};
 use crate::cleaner::{AssembledPrompt, Checked, Cleaner, GuardReport};
 use crate::replace::{Replaced, Replacer};
+use crate::selection::SelectionRecord;
 use crate::sensitive::Sensitive;
 use crate::session::SessionOutput;
 use crate::tone::{self, ToneComparison};
@@ -50,6 +51,8 @@ pub struct Trace {
     pub output_mode: Option<OutputMode>,
     /// 미리보기를 띄웠으면 그 결과.
     pub preview: Option<PreviewRecord>,
+    /// 맥락 방식으로 쓴 선택 텍스트의 기록 열(D-20). 맥락이 없으면 `None`.
+    pub selection: Option<SelectionRecord>,
 }
 
 /// 미리보기 패널을 닫은 결과(storage.md `preview_ms`·`preview_edit_count`). 내용은 없다.
@@ -130,6 +133,7 @@ impl Trace {
             latency_ms: None,
             output_mode: None,
             preview: None,
+            selection: None,
         }
     }
 
@@ -277,6 +281,14 @@ impl Trace {
         if let Some(tone) = &self.tone {
             f.tone_shift = tone.shift.map(|s| s.to_string());
             f.ending_changes = Some(i64::from(tone.ending_changes));
+        }
+
+        if let Some(sel) = &self.selection {
+            f.selected_text = sel.text.as_ref().map(sensitive);
+            f.selected_text_len = Some(sel.len);
+            f.selected_text_hash = Some(sel.hash.clone());
+            f.selection_source = Some(sel.source);
+            f.selection_editable = sel.editable;
         }
 
         f.output_mode = self.output_mode;
@@ -520,6 +532,8 @@ fn stt_params_json(trace: &Trace) -> Value {
         "language": settings.language,
         "vocabulary_len": vocabulary.len(),
         "vocabulary_hash": vocabulary_hash(vocabulary),
+        // 선택 텍스트에서 더한 STT 용어 수(D-20). 녹음 중에 `Backspace` 로 뺐으면 0 이다.
+        "context_terms": settings.context_terms.snapshot().len(),
         "failed_attempts": chunk_attempts_value(&trace.session.transcript.failed_attempts),
         "vocabulary_echo_chunks": transcript.vocabulary_echo_chunks,
         "context_echo_chunks": transcript.context_echo_chunks,

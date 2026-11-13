@@ -23,6 +23,54 @@ pub struct SttSettings {
     /// `stt.use_vocabulary` 가 꺼져 있으면 비운다. 사용자가 쓴 용어(프로젝트·사람 이름 등)라 `Cleaner` 의 용어처럼
     /// 가린다 — `{:?}` 로 찍혀도 개수만 나온다.
     pub vocabulary: Sensitive<Vec<String>>,
+    /// 이번 발화의 선택 텍스트에서 뽑은 용어(D-20 맥락 방식). 조각마다 그때의 값을 `vocabulary` 앞에 붙인다 — 녹음이
+    /// 시작된 뒤 복사 키로 읽은 선택이 오거나 `Backspace` 로 뺄 수 있어 녹음 중에 바뀐다.
+    pub context_terms: ContextTerms,
+}
+
+/// 녹음 중에 바뀌는 맥락 용어. 복제본은 같은 목록을 본다. 사용자가 고른 텍스트에서 나온 말이라 `Debug` 는 개수만
+/// 낸다.
+#[derive(Clone, Default)]
+pub struct ContextTerms(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl ContextTerms {
+    pub fn set(&self, terms: Vec<String>) {
+        *self.lock() = terms;
+    }
+
+    pub fn clear(&self) {
+        self.lock().clear();
+    }
+
+    pub fn snapshot(&self) -> Vec<String> {
+        self.lock().clone()
+    }
+
+    /// 맥락 용어를 앞에 두고 `vocabulary` 를 잇는다. 대소문자 없이 겹치는 용어는 앞의 것만 남긴다.
+    pub fn ahead_of(&self, vocabulary: &[String]) -> Vec<String> {
+        let terms = self.snapshot();
+        if terms.is_empty() {
+            return vocabulary.to_vec();
+        }
+        let mut seen = HashSet::new();
+        terms
+            .into_iter()
+            .chain(vocabulary.iter().cloned())
+            .filter(|t| seen.insert(t.to_lowercase()))
+            .collect()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl fmt::Debug for ContextTerms {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "<{} context terms>", self.lock().len())
+    }
 }
 
 /// VAD 조각을 받은 순서대로 STT 에 넣고, 앞 조각까지의 텍스트를 다음 요청의 `context_prompt` 로 넘긴다.
@@ -202,7 +250,9 @@ async fn run(
         let req = SttRequest {
             pcm: chunk.pcm,
             language: settings.language.clone(),
-            vocabulary: settings.vocabulary.expose().clone(),
+            vocabulary: settings
+                .context_terms
+                .ahead_of(settings.vocabulary.expose()),
             context_prompt: context_prompt.clone(),
         };
         let outcome = chain.transcribe_skipping(&req, None, &cancel, &skip).await;

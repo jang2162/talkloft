@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use talkloft_config::{ConfigSet, FileKind, Platform, Sources};
 use talkloft_store::{
-    NewUtterance, ReadOnlyStore, SensitiveText, Store, UtteranceFields, UtteranceId,
+    NewUtterance, ReadOnlyStore, SensitiveText, Store, UtteranceFields, UtteranceId, UtteranceMode,
     UtteranceStatus,
 };
 
@@ -1636,4 +1636,60 @@ fn the_patch_examples_in_the_design_doc_parse() {
         assert!(!patch.is_empty());
     }
     assert_eq!(found, 2);
+}
+
+/// D-20 「기록」: 맥락 방식 발화는 저장된 선택 텍스트로 같은 조건을 재현하고, 저장하지 않았으면 맥락 없이 돌고 그
+/// 사실을 결과에 남긴다. 맥락 없는 발화는 표시가 없다.
+#[tokio::test]
+async fn replay_reproduces_the_stored_selection_or_says_it_was_not_stored() {
+    let mut stored = fields(None, Some(LONG), Some(LONG_REPLACED));
+    stored.mode = Some(UtteranceMode::DictateWithContext);
+    stored.selected_text = Some(SensitiveText::new("Kim님 PR 리뷰 부탁해요"));
+    let mut not_stored = fields(None, Some(LONG), Some(LONG_REPLACED));
+    not_stored.mode = Some(UtteranceMode::DictateWithContext);
+    not_stored.selected_text_len = Some(14);
+    let plain = fields(None, Some(LONG), Some(LONG_REPLACED));
+    let history = History::new(vec![stored, not_stored, plain]);
+    let set = settings();
+
+    for (i, (context, with_selection)) in [
+        (Some(ReplayContext::SelectedText), true),
+        (Some(ReplayContext::NotStored), false),
+        (None, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let chains = FakeChains::ok(CLEANED);
+        let report = plan(
+            &history,
+            &set,
+            request(
+                &history.ids[i..=i],
+                vec![Variant::default()],
+                ReplayFrom::Llm,
+            ),
+        )
+        .run(false, &chains, &MemorySink::default())
+        .await
+        .unwrap();
+        let user = chains
+            .provider("fast")
+            .last_user
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap();
+        assert_eq!(
+            user.contains("<SELECTED_TEXT>\nKim님 PR 리뷰 부탁해요\n</SELECTED_TEXT>"),
+            with_selection,
+            "{i}"
+        );
+        assert!(user.ends_with(&format!("<TRANSCRIPT>{LONG_REPLACED}</TRANSCRIPT>")));
+        assert_eq!(report.results[0].context, context, "{i}");
+        assert_eq!(
+            report.results[0].to_json()["context"],
+            serde_json::json!(context.map(|c| c.as_str()))
+        );
+    }
 }

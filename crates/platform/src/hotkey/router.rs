@@ -71,18 +71,21 @@ enum Behavior {
     Instant,
 }
 
-/// 녹음·처리 중에만 등록하는 단축키(`cancel`, 미리보기 `Tab`, [`HotkeyAction::only_while_busy`])를 지금 어디까지
-/// 등록할지(D-59).
+/// 녹음·처리 중에만 등록하는 단축키(`cancel`, 미리보기 `Tab`, 선택 텍스트 빼기 `Backspace`,
+/// [`HotkeyAction::only_while_busy`])를 지금 어디까지 등록할지(D-59, D-20).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HotkeyBusy {
-    /// 녹음·처리 중이 아니다. 둘 다 내린다.
+    /// 녹음·처리 중이 아니다. 모두 내린다.
     #[default]
     Idle,
     /// 앱이 그렇게 정할 때다(talkloft 는 미리보기 패널만 열려 있고 키를 잃었을 때). `cancel` 만 등록한다 — 패널이
     /// 키를 잃어도 패널을 닫을 수 있게. `Tab` 은 패널과 다른 앱이 쓰므로 등록하지 않는다.
     CancelOnly,
-    /// 녹음·처리 중이다. 둘 다 등록한다.
+    /// 녹음·처리 중이다. `cancel` 과 미리보기 `Tab` 을 등록한다. `Backspace` 는 내린다.
     All,
+    /// 선택 텍스트를 맥락으로 넣은 녹음 중이다(D-20). [`HotkeyBusy::All`] 에 `Backspace`(선택 텍스트 빼기)를 더한다 —
+    /// 녹음이 끝나면(처리 중) 다시 [`HotkeyBusy::All`] 이라 다른 앱의 `Backspace` 를 오래 막지 않는다.
+    Selection,
 }
 
 impl HotkeyBusy {
@@ -91,7 +94,8 @@ impl HotkeyBusy {
         match self {
             Self::Idle => false,
             Self::CancelOnly => *action == HotkeyAction::Cancel,
-            Self::All => action.only_while_busy(),
+            Self::All => matches!(action, HotkeyAction::Cancel | HotkeyAction::Preview),
+            Self::Selection => action.only_while_busy(),
         }
     }
 }
@@ -606,6 +610,55 @@ mod tests {
         assert_eq!(r.registrar().id_of(escape), id);
         r.set_busy(HotkeyBusy::Idle);
         assert!(!live(&r, escape));
+    }
+
+    /// D-20: 선택 텍스트 빼기 `Backspace` 는 선택을 맥락으로 넣은 녹음 중(`Selection`)에만 등록한다. 처리 중(`All`)·
+    /// 패널만 열림(`CancelOnly`)에는 내린다 — 패널이 키를 가진 동안 패널의 `Backspace`(조각 지우기)를 삼키지 않게.
+    #[test]
+    fn drop_selection_is_registered_only_while_recording_with_a_selection() {
+        let mut r = router();
+        let mut bindings = defaults();
+        bindings.push(binding(HotkeyAction::Preview, "tab", HotkeyMode::Hybrid));
+        bindings.push(binding(
+            HotkeyAction::DropSelection,
+            talkloft_config::DROP_SELECTION_KEYS,
+            HotkeyMode::Hybrid,
+        ));
+        let reports = r.set_bindings(bindings);
+        assert!(reports.iter().all(|rep| rep.result.is_ok()), "{reports:?}");
+        let backspace = parse_keys(talkloft_config::DROP_SELECTION_KEYS, Platform::MacOs).unwrap();
+        let (escape, tab) = (
+            hk(Modifiers::empty(), Key::Escape),
+            hk(Modifiers::empty(), Key::Tab),
+        );
+        let live =
+            |r: &HotkeyRouter<FakeRegistrar>, h| r.registrar().live.values().any(|v| *v == h);
+        let now = Instant::now();
+
+        for level in [HotkeyBusy::Idle, HotkeyBusy::CancelOnly, HotkeyBusy::All] {
+            r.set_busy(level);
+            assert!(!live(&r, backspace), "{level:?}");
+            assert_eq!(
+                r.on_action(&HotkeyAction::DropSelection, Pressed, now)
+                    .strip(),
+                None,
+                "{level:?}"
+            );
+        }
+
+        r.set_busy(HotkeyBusy::Selection);
+        assert!(live(&r, backspace) && live(&r, escape) && live(&r, tab));
+        let id = r.registrar().id_of(backspace);
+        assert_eq!(
+            r.on_key(id, Pressed, now).strip(),
+            cmd(HotkeyAction::DropSelection, CommandKind::Trigger)
+        );
+        let escape_id = r.registrar().id_of(escape);
+        // 빼고 나면(`All`) `Backspace` 만 내리고 `cancel` 은 그대로 둔다.
+        r.set_busy(HotkeyBusy::All);
+        assert!(!live(&r, backspace));
+        assert_eq!(r.registrar().id_of(escape), escape_id);
+        assert!(live(&r, tab));
     }
 
     #[test]

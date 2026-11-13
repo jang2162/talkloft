@@ -15,6 +15,7 @@ pub mod preview;
 mod profile;
 mod provider;
 mod replace;
+pub mod selection;
 mod sensitive;
 mod session;
 pub mod stats;
@@ -48,8 +49,8 @@ pub use trace::{
     TraceContext, TraceRecorder,
 };
 pub use transcriber::{
-    ChunkAttempt, ChunkTrace, StreamingTranscriber, SttProvenance, SttSettings, Transcript,
-    TranscriptStatus,
+    ChunkAttempt, ChunkTrace, ContextTerms, StreamingTranscriber, SttProvenance, SttSettings,
+    Transcript, TranscriptStatus,
 };
 
 // 다른 크레이트가 core 의 trait 을 구현하거나 부를 때 같은 버전을 쓰도록 다시 내보낸다.

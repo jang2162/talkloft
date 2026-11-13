@@ -89,6 +89,11 @@ export function Pill() {
                 <i key={i} style={{ height: `${h}%` }} />
               ))}
             </span>
+            {view.selection && (
+              <span className="pill-selection" title={view.selection.label} aria-label={view.selection.label}>
+                {view.selection.mark}
+              </span>
+            )}
             <span className="pill-time" aria-label="녹음한 시간">
               {elapsed(now - (view.startedAt ?? now))}
             </span>
@@ -113,7 +118,9 @@ export function Pill() {
           className={overflowing ? "pill-partial overflowing" : "pill-partial"}
           aria-label="지금까지 받아쓴 것"
         >
-          <span ref={partialLine}>{tailText(partial) || "듣고 있어요"}</span>
+          <span ref={partialLine}>
+            {tailText(partial) || (view.kind === "recording" && view.selection?.notice) || "듣고 있어요"}
+          </span>
         </div>
       )}
     </div>

@@ -287,6 +287,7 @@ pub fn action_name(action: &HotkeyAction) -> String {
         HotkeyAction::EditSelection => "edit_selection".into(),
         HotkeyAction::Profile(id) => format!("profile:{id}"),
         HotkeyAction::Preview => "preview".into(),
+        HotkeyAction::DropSelection => "drop_selection".into(),
     }
 }
 
@@ -294,18 +295,32 @@ pub fn action_name(action: &HotkeyAction) -> String {
 /// 녹음·처리 중에만 등록된다(platform `HotkeyAction::only_while_busy`). 미리보기 패널만 열린 동안은 `cancel` 과 달리 등록하지
 /// 않는다(D-59, platform `HotkeyBusy::CancelOnly`). 사용자가 `cancel` 을 `tab` 으로 두었으면 둘이
 /// 겹쳐 뒤의 것(이것)의 등록이 거절된다 — 그때 `Tab` 은 취소다.
+///
+/// 선택 텍스트 빼기 `Backspace`(D-20)도 같은 방식으로 더한다. 선택 텍스트를 맥락으로 넣은 녹음 중에만 등록된다(platform
+/// `HotkeyBusy::Selection`). `cancel` 을 `backspace` 로 두었으면 이것의 등록이 거절되고 `Backspace` 는 취소다.
 pub fn with_preview(mut bindings: Vec<RegisteredHotkey>) -> Vec<RegisteredHotkey> {
-    bindings.push(RegisteredHotkey {
-        action: HotkeyAction::Preview,
-        keys: talkloft_config::PREVIEW_KEYS.to_owned(),
-        mode: talkloft_config::HotkeyMode::Hybrid,
-        origin: talkloft_config::HotkeyOrigin {
-            file: talkloft_config::FileKind::Config,
-            path: talkloft_config::KeyPath::root()
-                .key("hotkeys")
-                .key("preview"),
-        },
-    });
+    for (action, keys, name) in [
+        (
+            HotkeyAction::Preview,
+            talkloft_config::PREVIEW_KEYS,
+            "preview",
+        ),
+        (
+            HotkeyAction::DropSelection,
+            talkloft_config::DROP_SELECTION_KEYS,
+            "drop_selection",
+        ),
+    ] {
+        bindings.push(RegisteredHotkey {
+            action,
+            keys: keys.to_owned(),
+            mode: talkloft_config::HotkeyMode::Hybrid,
+            origin: talkloft_config::HotkeyOrigin {
+                file: talkloft_config::FileKind::Config,
+                path: talkloft_config::KeyPath::root().key("hotkeys").key(name),
+            },
+        });
+    }
     bindings
 }
 

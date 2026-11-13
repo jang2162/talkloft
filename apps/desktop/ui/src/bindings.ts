@@ -861,6 +861,17 @@ export type PillProfile = {
 	source: ProfilePick,
 };
 
+/**  녹음 알약의 「선택 텍스트 N자 포함」(D-20). 내용은 싣지 않는다. */
+export type PillSelection = {
+	/**  맥락으로 쓰는 글자 수(길이 제한을 넘어 가운데를 줄였으면 줄인 뒤의 수). */
+	chars: number,
+	/**
+	 *  이 프로필에서 처음으로 선택 텍스트를 기기 밖 LLM 제공자에게 보낸다 — 그 제공자 이름. 알약이 한 번 알린다
+	 *  (「표시와 제어」: API 제공자를 쓰는 프로필에서 처음 쓸 때). 아니면 `None`.
+	 */
+	shared_with: string | null,
+};
+
 /**
  *  녹음 알약 상태(floating-ui.md 「상태와 화면」의 1단계 범위: 숨김·녹음·처리). 알림은 처리 뒤 잠깐 보인다.
  * 
@@ -868,7 +879,12 @@ export type PillProfile = {
  */
 export type PillState = { state: "hidden" } | { state: "recording"; profile: PillProfile | null; 
 /**  녹음을 시작한 UTC 밀리초. 경과 시간은 화면이 센다. */
-started_at_ms: number | null } | { state: "processing"; profile: PillProfile | null; 
+started_at_ms: number | null; 
+/**
+ *  이번 발화에 맥락으로 넣은 선택 텍스트(D-20 「표시와 제어」). 없거나 `Backspace` 로 뺐으면 `None`. 복사 키로
+ *  읽으면 녹음이 시작된 뒤에 같은 녹음 상태가 이것을 채워 다시 온다.
+ */
+selection: PillSelection | null } | { state: "processing"; profile: PillProfile | null; 
 /**
  *  지금 정리를 맡은 LLM 제공자(설정의 제공자 이름). 키를 뗀 뒤 STT 꼬리를 처리하는 동안과 LLM 을 부르지 않는
  *  발화(짧은 발화, 정리 끔)는 `None` 이다. 체인이 다음 제공자로 넘어가면 그 이름으로 다시 온다.

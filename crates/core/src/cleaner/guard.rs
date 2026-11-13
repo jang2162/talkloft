@@ -63,7 +63,12 @@ pub enum GuardFailure {
     LengthRatio,
     /// 입력에 나온 사전 용어를 너무 많이 잃었다.
     TermLoss,
+    /// 결과에 선택 텍스트의 긴 구절([`COPIED_PHRASE_CHARS`]자 이상)이 그대로 있고 받아쓴 입력에는 없다(D-20).
+    CopiedSelection,
 }
+
+/// 베낀 구절로 보는 길이(selection-context.md 「맥락 방식」: 20자 이상). 공백 묶음은 한 칸으로 센다.
+pub const COPIED_PHRASE_CHARS: usize = 20;
 
 impl GuardFailure {
     pub fn as_str(&self) -> &'static str {
@@ -71,6 +76,7 @@ impl GuardFailure {
             Self::Empty => "empty",
             Self::LengthRatio => "length_ratio",
             Self::TermLoss => "term_loss",
+            Self::CopiedSelection => "copied_selection",
         }
     }
 }
@@ -105,6 +111,11 @@ pub struct GuardReport {
     /// 잃은 용어 비율. 용어가 없으면 `None`.
     pub term_loss: Option<f64>,
     pub max_term_loss: f64,
+    /// 맥락 방식에서 결과가 선택 텍스트에서 그대로 가져온(입력에는 없는) 가장 긴 구절의 글자 수. 맥락이 없거나
+    /// [`COPIED_PHRASE_CHARS`] 보다 짧으면 `None`. `None` 이면 싣지 않는다 — 맥락 없는 응답의 `guard_json`·평가의
+    /// `items.jsonl` 이 이 칸을 더하기 전과 같은 모양으로 남는다(옛 결과를 그대로 다시 읽는 시험).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_chars: Option<usize>,
 }
 
 /// 검사 결과와, 통과했을 때 입력할 정리된 텍스트.
@@ -131,6 +142,10 @@ impl Checked {
                 "output check: term_loss {}/{} over {:.2}",
                 r.terms_missing, r.terms_total, r.max_term_loss
             ),
+            Some(GuardFailure::CopiedSelection) => format!(
+                "output check: copied_selection {} chars",
+                r.copied_chars.unwrap_or(0)
+            ),
         }
     }
 }
@@ -140,6 +155,7 @@ pub(crate) fn check(
     output: &str,
     style: BaseStyle,
     vocabulary: &[String],
+    selected_text: Option<&str>,
     settings: &GuardSettings,
 ) -> Checked {
     let mut removed = Removed::default();
@@ -158,6 +174,7 @@ pub(crate) fn check(
         .filter(|t| !lowered.contains(t.as_str()))
         .count();
     let term_loss = (!terms.is_empty()).then(|| terms_missing as f64 / terms.len() as f64);
+    let copied_chars = selected_text.and_then(|selected| copied_phrase(input, &cleaned, selected));
 
     let failure = if output_chars == 0 {
         Some(GuardFailure::Empty)
@@ -165,6 +182,8 @@ pub(crate) fn check(
         Some(GuardFailure::LengthRatio)
     } else if term_loss.is_some_and(|l| l > settings.max_term_loss) {
         Some(GuardFailure::TermLoss)
+    } else if copied_chars.is_some() {
+        Some(GuardFailure::CopiedSelection)
     } else {
         None
     };
@@ -183,8 +202,46 @@ pub(crate) fn check(
             terms_missing,
             term_loss: term_loss.map(round4),
             max_term_loss: settings.max_term_loss,
+            copied_chars,
         },
     }
+}
+
+/// 결과에서 선택 텍스트에 그대로 있고 입력에는 없는 구절 중 가장 긴 것의 글자 수. [`COPIED_PHRASE_CHARS`] 보다
+/// 짧으면 `None`. 공백 묶음은 한 칸으로 맞춰 비교한다(LLM 이 줄바꿈·띄어쓰기만 바꿔도 같은 구절이다).
+///
+/// 결과의 [`COPIED_PHRASE_CHARS`] 글자 창마다 선택 텍스트에 있고 입력에 없는지 보고, 그런 창이 이어진 길이를 잰다.
+fn copied_phrase(input: &str, output: &str, selected: &str) -> Option<usize> {
+    let n = COPIED_PHRASE_CHARS;
+    let output: Vec<char> = squash_spaces(output).chars().collect();
+    if output.len() < n {
+        return None;
+    }
+    let windows = |text: &str| -> std::collections::HashSet<String> {
+        let chars: Vec<char> = squash_spaces(text).chars().collect();
+        chars.windows(n).map(|w| w.iter().collect()).collect()
+    };
+    let in_selection = windows(selected);
+    if in_selection.is_empty() {
+        return None;
+    }
+    let in_input = windows(input);
+    let mut longest = 0;
+    let mut run_start: Option<usize> = None;
+    for (i, w) in output.windows(n).enumerate() {
+        let window: String = w.iter().collect();
+        if in_selection.contains(&window) && !in_input.contains(&window) {
+            let start = *run_start.get_or_insert(i);
+            longest = longest.max(i - start + n);
+        } else {
+            run_start = None;
+        }
+    }
+    (longest >= n).then_some(longest)
+}
+
+fn squash_spaces(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 // --- 정리 ---

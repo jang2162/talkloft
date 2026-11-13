@@ -26,7 +26,7 @@ use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardTypeString, NSPa
 use objc2_foundation::{NSArray, NSData, NSInteger, NSObject, NSString, NSThread};
 use tracing::{debug, error, info, warn};
 
-use super::chord::{send_chord, send_enter};
+use super::chord::{send_chord, send_copy, send_enter};
 use super::{
     drive, evaluate, plan_settle, with_enigo, EnigoSlot, PasteError, PasteGuard, PasteInFlight,
     PasteOptions, PasteTx, Reporter, TxPermit, TxState, WaitDecision,
@@ -472,6 +472,175 @@ pub(super) fn copy_concealed(
     }
 }
 
+/// talkloft: the copy fallback ([`super::Paster::copy_selection`]). Snapshot and chord run on the
+/// main thread; the wait polls the changeCount from here, so the main thread (the pill) is not
+/// held for the whole wait. `permit` is the paste gate: no paste may snapshot the clipboard while
+/// the selection is on it.
+///
+/// The saved clipboard comes back on every path where the chord may have gone out:
+/// - the copy arrived in time: restored if nothing newer arrived after we saw it
+///   ([`may_restore_after_copy`]);
+/// - it did not arrive in time, or the main thread got stuck: a watcher keeps the gate for
+///   [`LATE_COPY_WAIT`] more and restores when exactly one write lands after the chord
+///   ([`is_late_copy`]) — that write is the target app's copy. Two or more writes mean someone
+///   else copied too; then nothing is restored rather than overwriting their copy.
+pub(super) fn copy_selection(
+    main_thread: &Arc<dyn MainThread>,
+    enigo_slot: &EnigoSlot,
+    permit: TxPermit,
+) -> Result<Option<String>, PasteError> {
+    let snap: CopySnapshot = Arc::default();
+    let slot = enigo_slot.clone();
+    let task_snap = Arc::clone(&snap);
+    let started = on_main(main_thread, MAIN_THREAD_LIMIT, move || {
+        with_enigo(&slot, |enigo| {
+            flush_pending(enigo);
+            let pasteboard = NSPasteboard::generalPasteboard();
+            let saved = Arc::new(snapshot(&pasteboard));
+            *task_snap
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some((saved, pasteboard.changeCount()));
+            send_copy(enigo).map_err(PasteError::Input)
+        })
+    });
+    match started {
+        OnMain::Finished(Ok(())) => {}
+        // A failed chord may still have pressed C; a stuck main thread may still send it.
+        OnMain::Finished(Err(e)) => {
+            watch_late_copy(main_thread, snap, permit);
+            return Err(e);
+        }
+        OnMain::StillRunning => {
+            watch_late_copy(main_thread, snap, permit);
+            return Err(PasteError::Abandoned);
+        }
+    }
+    let (saved, before) = snap
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+        .expect("the finished task saved the clipboard");
+    let deadline = Instant::now() + super::COPY_WAIT;
+    let copied = loop {
+        thread::sleep(COPY_POLL);
+        match on_main(main_thread, MAIN_THREAD_LIMIT, move || {
+            Ok(NSPasteboard::generalPasteboard().changeCount())
+        }) {
+            OnMain::Finished(Ok(count)) if count != before => break count,
+            OnMain::Finished(Ok(_)) => {}
+            OnMain::Finished(Err(e)) => {
+                watch_late_copy(main_thread, snap, permit);
+                return Err(e);
+            }
+            OnMain::StillRunning => {
+                watch_late_copy(main_thread, snap, permit);
+                return Err(PasteError::Abandoned);
+            }
+        }
+        if Instant::now() >= deadline {
+            info!("[reliable-paste] copy fallback: clipboard unchanged in time; watching for a late copy");
+            watch_late_copy(main_thread, snap, permit);
+            return Ok(None);
+        }
+    };
+    // The app may still be writing more representations; give it a moment before reading.
+    thread::sleep(COPY_POLL);
+    let read = on_main(main_thread, MAIN_THREAD_LIMIT, move || {
+        let pasteboard = NSPasteboard::generalPasteboard();
+        // SAFETY: NSPasteboardTypeString is a read-only framework static.
+        let text = pasteboard
+            .stringForType(unsafe { NSPasteboardTypeString })
+            .map(|s| s.to_string());
+        // Guarded restore: `copied` is the count we saw in an earlier main-thread turn. If it moved
+        // since, someone wrote after the app's copy; keep theirs.
+        let restored = may_restore_after_copy(copied, pasteboard.changeCount())
+            && restore(&pasteboard, &saved);
+        Ok((text, restored))
+    });
+    drop(permit);
+    match read {
+        OnMain::Finished(Ok((text, restored))) => {
+            info!(
+                restored,
+                chars = text.as_ref().map(|t| t.chars().count()),
+                "[reliable-paste] copy fallback read the selection"
+            );
+            Ok(text)
+        }
+        OnMain::Finished(Err(e)) => Err(e),
+        // The read (and its guarded restore) may still run when the main thread wakes up.
+        OnMain::StillRunning => Err(PasteError::Abandoned),
+    }
+}
+
+/// talkloft: the clipboard saved before the copy chord and its changeCount then. The chord task
+/// fills it on the main thread; it stays empty if that task never ran.
+type CopySnapshot = Arc<Mutex<Option<(Arc<Vec<SavedItem>>, NSInteger)>>>;
+
+/// talkloft: the clipboard may go back after the copy we saw (`copied`) only if nothing newer
+/// arrived since (`now`).
+fn may_restore_after_copy(copied: NSInteger, now: NSInteger) -> bool {
+    now == copied
+}
+
+/// talkloft: after the wait ran out, the first and only write after the chord (`before`) is the
+/// target app's late copy. More than one write means someone else copied as well.
+fn is_late_copy(before: NSInteger, now: NSInteger) -> bool {
+    now == before + 1
+}
+
+/// talkloft: how much longer the copy fallback watches for a late copy, holding the paste gate. A
+/// paste that starts meanwhile waits for it, so this stays short.
+const LATE_COPY_WAIT: Duration = Duration::from_secs(1);
+
+/// talkloft: watches for a copy that lands after [`copy_selection`] stopped waiting, and puts the
+/// saved clipboard back ([`is_late_copy`]). Keeps the paste gate until it is done. Nothing is
+/// read: the dictation already went on without the selection.
+fn watch_late_copy(main_thread: &Arc<dyn MainThread>, snap: CopySnapshot, permit: TxPermit) {
+    let main_thread = Arc::clone(main_thread);
+    thread::spawn(move || {
+        let _permit = permit;
+        let deadline = Instant::now() + LATE_COPY_WAIT;
+        while Instant::now() < deadline {
+            thread::sleep(COPY_POLL);
+            let Some((saved, before)) = snap
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+            else {
+                continue;
+            };
+            let outcome = on_main(&main_thread, MAIN_THREAD_LIMIT, move || {
+                let pasteboard = NSPasteboard::generalPasteboard();
+                let now = pasteboard.changeCount();
+                Ok(if now == before {
+                    None
+                } else if is_late_copy(before, now) {
+                    Some(restore(&pasteboard, &saved))
+                } else {
+                    Some(false)
+                })
+            });
+            match outcome {
+                OnMain::Finished(Ok(Some(restored))) => {
+                    info!(
+                        restored,
+                        "[reliable-paste] copy fallback: a late copy landed"
+                    );
+                    return;
+                }
+                OnMain::Finished(Ok(None)) => {}
+                OnMain::Finished(Err(_)) | OnMain::StillRunning => {}
+            }
+        }
+        info!("[reliable-paste] copy fallback: no late copy");
+    });
+}
+
+/// talkloft: how often the copy fallback looks at the changeCount.
+const COPY_POLL: Duration = Duration::from_millis(15);
+
 fn run(
     text: &str,
     options: &PasteOptions,
@@ -558,6 +727,8 @@ impl PasteTx for MacTx<'_> {
     fn send_chord(&mut self) -> Result<(), String> {
         // Mark injection *before* sending: enigo holds the chord for ~100ms and a
         // fast target may legitimately read while the chord is still held.
+        // talkloft: before marking injection — the collapse is not the paste.
+        super::keep_selection(self.enigo, self.options);
         if let Ok(mut st) = self.state.lock() {
             st.injected_at = Some(Instant::now());
         }
@@ -611,6 +782,19 @@ mod tests {
     /// 정산 스레드를 기다리는 한도. 이 시험이 잡는 회귀는 영영 멈춤(2026-10-18 자기 대기)이라 한도가 길어도 잡힌다.
     /// 짧으면 바쁜 기계에서 pboard 왕복 몇 번이 늦어진 것을 멈춤으로 잘못 본다.
     const SETTLE_WAIT: Duration = Duration::from_secs(30);
+
+    /// 복사 키 대체의 지킨 복원(D-20). 일반 클립보드를 쓰는 본체(`copy_selection`·`watch_late_copy`)는 사용자의
+    /// 클립보드를 건드리므로 시험하지 않고, 판정만 본다.
+    #[test]
+    fn the_copy_fallback_restores_only_over_the_app_copy() {
+        // 복사를 본 뒤 그대로면 되돌리고, 그 뒤 누가 또 썼으면 그것을 둔다.
+        assert!(may_restore_after_copy(7, 7));
+        assert!(!may_restore_after_copy(7, 8));
+        // 기다림이 끝난 뒤에는 복사 키 뒤 꼭 한 번 쓴 것만 앱의 늦은 복사로 본다.
+        assert!(is_late_copy(7, 8));
+        assert!(!is_late_copy(7, 7));
+        assert!(!is_late_copy(7, 9));
+    }
 
     fn pasteboard_turn() -> std::sync::MutexGuard<'static, ()> {
         // 앞 시험이 실패(패닉)해 독이 든 잠금도 차례를 넘겨준다.

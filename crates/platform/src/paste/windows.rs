@@ -647,6 +647,11 @@ impl PasteTx for WinTx<'_> {
     fn send_chord(&mut self) -> Result<(), String> {
         // Mark injection *before* sending: enigo holds the chord for ~100ms and a
         // fast target may legitimately read while the chord is still held.
+        // talkloft: collapse the selection first (D-20), outside the injection window.
+        let _ = with_enigo(self.enigo_slot, |enigo| {
+            super::keep_selection(enigo, self.options);
+            Ok(())
+        });
         self.shared.state.lock().unwrap().injected_at = Some(Instant::now());
         // A chord blocked by UIPI fails here (enigo: "may have been blocked by UIPI").
         with_enigo(self.enigo_slot, |enigo| {

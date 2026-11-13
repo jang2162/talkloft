@@ -1,4 +1,4 @@
-import type { PillProfile, PillState, ProfilePick } from "../bindings";
+import type { PillProfile, PillSelection, PillState, ProfilePick } from "../bindings";
 import { noticeTone, pillNoticeText, type Tone } from "../format.ts";
 
 // 알약 상태 → 화면에 보일 것(floating-ui.md 「상태와 화면」의 1단계 범위). 순수 함수라 `view.test.ts` 가 시험한다.
@@ -28,18 +28,44 @@ export type PillHead = {
 
 export type PillView =
   | { kind: "hidden" }
-  | { kind: "recording"; head: PillHead; startedAt: number | null }
+  | { kind: "recording"; head: PillHead; startedAt: number | null; selection: PillSelectionView | null }
   // `llmProvider` 는 지금 정리를 맡은 LLM 제공자 이름이다. STT 꼬리를 처리하는 동안과 LLM 을 부르지 않는 발화는 `null`.
   // `working` 은 「정리 중」, 그 제공자의 준비 운전(모델 올리기)이 끝나기를 기다리면 「모델을 올리는 중」이다(D-60).
   | { kind: "processing"; head: PillHead; llmProvider: string | null; working: string }
   | { kind: "notice"; text: string; tone: Tone; earlier: boolean };
+
+/** 녹음 줄의 「선택 텍스트 N자 포함」(D-20 「표시와 제어」). */
+export type PillSelectionView = {
+  /** 알약 줄의 짧은 표시. */
+  mark: string;
+  /** 마우스를 올렸을 때·화면 읽기 프로그램의 설명. */
+  label: string;
+  /** 이 프로필에서 처음으로 기기 밖 LLM 제공자에게 보낼 때 한 번 보이는 알림. 아니면 `null`. */
+  notice: string | null;
+};
+
+export function selectionView(selection: PillSelection | null | undefined): PillSelectionView | null {
+  if (!selection) return null;
+  const chars = selection.chars.toLocaleString("ko-KR");
+  const provider = selection.shared_with?.trim();
+  return {
+    mark: `선택 ${chars}자`,
+    label: `선택 텍스트 ${chars}자 포함 — Backspace 로 이번 발화에서 빼요`,
+    notice: provider ? `선택 텍스트를 정리할 때 ${provider}에 보내요 · Backspace 로 빼기` : null,
+  };
+}
 
 export function pillView(state: PillState, theme: Theme): PillView {
   switch (state.state) {
     case "hidden":
       return { kind: "hidden" };
     case "recording":
-      return { kind: "recording", head: pillHead(state.profile, theme), startedAt: state.started_at_ms };
+      return {
+        kind: "recording",
+        head: pillHead(state.profile, theme),
+        startedAt: state.started_at_ms,
+        selection: selectionView(state.selection),
+      };
     case "processing":
       return {
         kind: "processing",

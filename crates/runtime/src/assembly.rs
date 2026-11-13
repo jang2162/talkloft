@@ -391,6 +391,7 @@ impl Assembly {
         SttSettings {
             language,
             vocabulary: Sensitive::new(vocabulary),
+            ..SttSettings::default()
         }
     }
 }

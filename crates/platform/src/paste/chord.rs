@@ -164,6 +164,31 @@ fn send_custom(enigo: &mut Enigo, hotkey: Hotkey, hold_ms: u64) -> Result<(), St
     clicked
 }
 
+/// talkloft: sends the OS copy chord (Cmd+C) to read a selection through the clipboard
+/// (selection-context.md 「선택 텍스트 읽기」 fallback). macOS only; Windows does not use it.
+#[cfg(target_os = "macos")]
+pub(crate) fn send_copy(enigo: &mut Enigo) -> Result<(), String> {
+    let c = macos::command_c_key();
+    enigo
+        .key(Key::Meta, Direction::Press)
+        .map_err(|e| format!("Failed to press modifier key: {}", e))?;
+    let clicked = enigo
+        .key(c, Direction::Click)
+        .map_err(|e| format!("Failed to click C key: {}", e));
+    enigo
+        .key(Key::Meta, Direction::Release)
+        .map_err(|e| format!("Failed to release modifier key: {}", e))?;
+    clicked
+}
+
+/// talkloft: one Right Arrow, which collapses a text selection to its end (selection-context.md
+/// 「맥락 방식의 입력 위치」 fallback).
+pub(crate) fn send_right_arrow(enigo: &mut Enigo) -> Result<(), String> {
+    enigo
+        .key(Key::RightArrow, Direction::Click)
+        .map_err(|e| format!("Failed to click Right Arrow: {}", e))
+}
+
 /// Presses Enter once (Handy `send_return_key` with `AutoSubmitKey::Enter`).
 pub(crate) fn send_enter(enigo: &mut Enigo) -> Result<(), String> {
     enigo
@@ -185,6 +210,8 @@ mod macos {
     type CfDataRef = *const c_void;
     type CfStringRef = *const c_void;
 
+    /// talkloft: kVK_ANSI_C, the fallback for Cmd+C (selection-context.md copy fallback).
+    const ANSI_C_KEYCODE: u16 = 8;
     // kVK_ANSI_V. This is the behavior Handy used before layout-aware
     // resolution and remains the safest fallback if macOS cannot expose the
     // active layout.
@@ -247,7 +274,7 @@ mod macos {
     ///
     /// TIS APIs must run on the main thread. `Paster::paste` enters through
     /// `MainThread::run` before reaching this function.
-    fn resolve_command_v_keycode() -> Result<u16, String> {
+    fn resolve_command_keycode(letter: u8) -> Result<u16, String> {
         // SAFETY: This function is called on the macOS main thread. The returned
         // source follows the Create Rule and is released by InputSource::drop.
         let source = InputSource(unsafe { TISCopyCurrentKeyboardLayoutInputSource() });
@@ -296,15 +323,20 @@ mod macos {
                 )
             };
 
-            status == 0 && length == 1 && chars[0] == u16::from(b'v')
+            status == 0 && length == 1 && chars[0] == u16::from(letter)
         })
-        .ok_or_else(|| "could not map Cmd+V in the current macOS keyboard layout".to_string())?;
+        .ok_or_else(|| {
+            format!(
+                "could not map Cmd+{} in the current macOS keyboard layout",
+                char::from(letter).to_ascii_uppercase()
+            )
+        })?;
 
         Ok(keycode)
     }
 
     pub(super) fn command_v_key() -> Key {
-        match resolve_command_v_keycode() {
+        match resolve_command_keycode(b'v') {
             Ok(keycode) => {
                 debug!("Resolved Cmd+V for the active macOS layout to keycode {keycode}");
                 Key::Other(u32::from(keycode))
@@ -314,6 +346,17 @@ mod macos {
                     "Could not resolve Cmd+V for the active macOS layout ({error}); using ANSI V keycode {ANSI_V_KEYCODE}"
                 );
                 Key::Other(u32::from(ANSI_V_KEYCODE))
+            }
+        }
+    }
+
+    /// talkloft: Cmd+C for the active layout, resolved like [`command_v_key`].
+    pub(super) fn command_c_key() -> Key {
+        match resolve_command_keycode(b'c') {
+            Ok(keycode) => Key::Other(u32::from(keycode)),
+            Err(error) => {
+                warn!("Could not resolve Cmd+C ({error}); using ANSI C keycode {ANSI_C_KEYCODE}");
+                Key::Other(u32::from(ANSI_C_KEYCODE))
             }
         }
     }

@@ -14,7 +14,7 @@ LLM은 받아쓴 문장을 "정리"만 해야 하고, 그 안의 질문에 답�
 | --- | --- | --- |
 | system | 공통 규칙 + 한국어 규칙 + 스타일 규칙 + 사용자 공통 지침 + 용어 목록 + 프로필 지시문 + 예시 + 출력 요구(아래 템플릿 순서) | 코드에 내장한 기본 층, 설정 DB의 사용자 층·프로필·사전 |
 | few-shot 메시지 | 수정 로그에서 고른 "원문 → 원한 결과" 쌍, 최대 3개 (로드맵 7단계부터) | `correction` 테이블(D-10) |
-| user | `<TRANSCRIPT>…</TRANSCRIPT>`로 감싼 사전 치환 후 텍스트 | 파이프라인 |
+| user | `<TRANSCRIPT>…</TRANSCRIPT>`로 감싼 사전 치환 후 텍스트. 맥락 방식(D-20)이면 그 앞에 `<SELECTED_TEXT>`·`<CONTEXT_RULES>` | 파이프라인 |
 
 - 프롬프트는 앱 내장 기본 층과 사용자가 고치는 사용자 층으로 나뉜다. 사용자 층은 기본 규칙 뒤에 추가만 되고, 답변 금지 규칙을 끌 수 없다. 층 구조와 에이전트를 통한 수정은 [플레이그라운드](playground.md#프롬프트-구조-사용자별-층)에 있다.
 - 조립된 system 프롬프트는 해시로 버전을 매겨 저장하고, 발화 기록은 그 버전을 가리킨다(D-17).
@@ -123,10 +123,11 @@ LLM 응답은 아래 순서로 처리한다. 정리 단계에서 고칠 수 있�
     - 입력에 나온 용어만 센다(사전 전체를 세면 늘 실패한다). 입력에 사전 용어가 없으면 이 검사는 통과다.
     - 입력의 영어 단어(ASCII 영숫자 연속)는 세지 않는다. 이 앱의 입력에서 그것은 대개 STT가 깨뜨린 영어이고, LLM이 그것을 바로잡는 것이 정리의 일이다(D-45).
     - 대소문자를 무시하고, 출력에 부분 문자열로 있으면 보존한 것으로 본다. 대소문자 고침은 잃은 것이 아니다.
+5. 선택 텍스트 베끼기(맥락 방식, [D-20](selection-context.md#맥락-방식)): 결과에 선택 텍스트의 20자 이상 구절이 그대로 있고 그 구절이 입력(사전 치환 후 텍스트)에는 없으면 `InvalidOutput`. 공백 묶음은 한 칸으로 맞춰 비교한다(줄바꿈·띄어쓰기만 바꿔도 같은 구절이다). 선택 텍스트가 없으면 이 검사는 없다.
 
 기준값(스타일별 길이 비율 범위, 30%)은 core `GuardSettings`의 기본값이고 앱 내장값만 둔다(D-29). 설정 키는 없다. 평가는 `talkloft eval`의 `--guard-*` 인자([평가](evaluation.md) 「채점 도구」)로 기준값을 바꿔 돌리고, 고른 값은 D-45로 내장값에 고정했다. 기준을 바꿀 수는 있어도 검사를 끌 수는 없다.
 
-검사 결과는 응답마다 `guard_json`에 항목·수치로 남긴다: `{provider, passed, failure, removed{think_blocks, transcript_tags, code_fences, quotes, labels}, input_chars, output_chars, length_ratio, length_range, terms_total, terms_missing, term_loss, max_term_loss}`. 빠진 용어의 이름은 내용이라 넣지 않는다. 검사에 걸린 사유(항목·수치)는 디버그 로그에, 응답 원문은 `llm_raw_output`과 내용 디버그 모드 로그에만 남긴다([로그](logging.md) 「남기는 것과 남기지 않는 것」). 모든 제공자가 걸려 `raw`로 끝나면 기록의 `llm_skipped_reason`은 `fallback_invalid_output`이고, `llm_raw_output`에는 마지막으로 걸린 응답이 남는다.
+검사 결과는 응답마다 `guard_json`에 항목·수치로 남긴다: `{provider, passed, failure, removed{think_blocks, transcript_tags, code_fences, quotes, labels}, input_chars, output_chars, length_ratio, length_range, terms_total, terms_missing, term_loss, max_term_loss, copied_chars}`(`copied_chars` 는 베낀 가장 긴 구절의 글자 수, 없으면 싣지 않는다). 빠진 용어의 이름은 내용이라 넣지 않는다. 검사에 걸린 사유(항목·수치)는 디버그 로그에, 응답 원문은 `llm_raw_output`과 내용 디버그 모드 로그에만 남긴다([로그](logging.md) 「남기는 것과 남기지 않는 것」). 모든 제공자가 걸려 `raw`로 끝나면 기록의 `llm_skipped_reason`은 `fallback_invalid_output`이고, `llm_raw_output`에는 마지막으로 걸린 응답이 남는다.
 
 ## 짧은 발화 건너뛰기
 

@@ -54,6 +54,8 @@ pub(super) struct Origin {
     pub assembly: Arc<Assembly>,
     pub choice: Option<ProfileChoice>,
     pub pill: Option<crate::events::PillProfile>,
+    /// 원래 발화가 맥락으로 쓴 선택 텍스트(D-20). 다시 정리·다시 말하기가 같은 맥락으로 정리한다.
+    pub selection: Option<talkloft_core::Sensitive<String>>,
 }
 
 /// 패널 안에서 도는 작업 하나.

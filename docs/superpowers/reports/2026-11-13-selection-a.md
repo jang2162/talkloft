@@ -176,3 +176,13 @@ A 는 새 파일, M 은 고친 파일. 무음 트랙 몫(`crates/core/src/stats/
 - `M` `docs/guides/manual-check.md`
 - `A` `docs/superpowers/plans/2026-11-13-selection-a.md`
 - `A` `docs/superpowers/reports/2026-11-13-selection-a.md`
+
+## 병합 뒤 실제 앱 확인 (2026-11-14)
+
+main `9adebeb`(통계 수정과 이 작업을 합친 것)을 확인용 워크트리에서 빌드해 봤다. 합친 상태의 시험은 `cargo test` 통과 1665·실패 0·무시 56(`paste::macos` 5개 실행), UI 153 통과, 바인딩 변화 없음. 받아쓰기는 `say -v Yuna` 를 스피커로 틀어 내장 마이크로 받았다.
+
+- **통과:** TextEdit 선택 뒤 받아쓰기(접근성, 선택 뒤에 붙고 선택은 그대로), 녹음 중 `Backspace` 로 빼기, 키를 뗀 뒤와 선택 없을 때 `Backspace` 를 가로채지 않음, 복사 키 대체 뒤 클립보드 복원, 편집할 수 없는 곳(Safari 본문은 `Unsupported` → 복사 키 대체 → 미리보기 강제), Finder 에서 복사 키를 보내지 않음, IntelliJ(빈 선택 `Nothing`, 실제 선택 접근성·편집 가능), `history.store_context: false`, `replay`, 로그에 내용 없음.
+- **VS Code 빈 선택: 위험이 재현됐다.** 접근성이 꺼진 채 새로 띄운 VS Code 에서 선택 없이 받아쓰면 복사 키 대체가 지금 줄(20자)을 맥락으로 읽고 미리보기가 강제됐다. JetBrains 는 해당하지 않는다.
+- **VS Code 실제 선택: 미리보기에서 바로 `Enter` 를 누르면 선택한 줄이 결과로 바뀌었다.** 복사 키로 읽은 선택은 편집 가능 여부를 몰라 접지 않기 때문이다(리뷰 반영 1회차 4번).
+- **보지 못함:** 알약 「선택 N자」·첫 API 알림(알약 창이 접근성 트리에 없음), 수정 키 섞임(합성 수정 키를 녹음 키로 받지 않음).
+- **덤:** 선택 뒤에 붙을 때 띄어쓰기가 없다(「설명합니다.이 문장을」). 클립보드를 되돌릴 때마다 Maccy 기록에 원래 클립보드 값이 새 복사로 다시 올라온다.

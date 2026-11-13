@@ -301,6 +301,7 @@ impl PipelineEnv for Env {
                         .clone()
                         .unwrap_or_else(|| self.config.dictionary.vocabulary.clone()),
                 ),
+                ..SttSettings::default()
             },
             llm,
         })

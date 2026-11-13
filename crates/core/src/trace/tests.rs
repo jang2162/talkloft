@@ -50,6 +50,7 @@ async fn record_session(steps: Vec<Step>, chunks: &[(u64, u64, u64)]) -> Session
     let settings = SttSettings {
         language: Some("ko".to_owned()),
         vocabulary: Sensitive::new(vec!["React".to_owned()]),
+        ..SttSettings::default()
     };
     let session = RecordingSession::start(audio, chain, settings);
     tokio::time::sleep(ms(2000)).await;
@@ -210,6 +211,7 @@ async fn vocabulary_the_stt_did_not_take_is_recorded_as_none_sent() {
         let settings = SttSettings {
             language: Some("ko".to_owned()),
             vocabulary: Sensitive::new(vocabulary.iter().map(|&v| v.to_owned()).collect()),
+            ..SttSettings::default()
         };
         let session = RecordingSession::start(audio, chain, settings);
         tokio::time::sleep(ms(2000)).await;
@@ -251,6 +253,7 @@ async fn chunks_whose_vocabulary_echo_was_removed_are_counted() {
         let settings = SttSettings {
             language: Some("ko".to_owned()),
             vocabulary: Sensitive::new(vec!["React".to_owned()]),
+            ..SttSettings::default()
         };
         let session = RecordingSession::start(audio, chain, settings);
         tokio::time::sleep(ms(3000)).await;
@@ -314,6 +317,7 @@ async fn per_chunk_providers_and_failed_chunk_numbers_are_recorded() {
     let settings = SttSettings {
         language: Some("ko".to_owned()),
         vocabulary: Sensitive::new(vec!["React".to_owned(), "Tauri".to_owned()]),
+        ..SttSettings::default()
     };
     let session = RecordingSession::start(audio, chain, settings);
     tokio::time::sleep(ms(3000)).await;
@@ -351,6 +355,7 @@ async fn per_chunk_providers_and_failed_chunk_numbers_are_recorded() {
     let settings = SttSettings {
         language: Some("ko".to_owned()),
         vocabulary: Sensitive::new(vec!["React".to_owned(), "Tauri".to_owned()]),
+        ..SttSettings::default()
     };
     let session = RecordingSession::start(audio, chain, settings);
     tokio::time::sleep(ms(3000)).await;
@@ -1292,4 +1297,71 @@ async fn preview_cancel_keeps_the_shown_result_and_the_preview_columns() {
     let row = trace.to_new_utterance(other_device(), UtteranceStatus::Cancelled);
     assert_eq!(row.fields.final_text, None);
     assert_eq!(row.fields.preview_ms, None);
+}
+
+/// D-20: 맥락 방식 발화의 선택 텍스트 열. `store_context: false` 면 본문 없이 길이·해시만.
+#[tokio::test(start_paused = true)]
+async fn selection_columns_follow_store_context() {
+    use crate::selection::SelectionContext;
+    use talkloft_store::SelectionSource;
+
+    for store_context in [true, false] {
+        let session = record_session(vec![Step::ok("네 좋아요", 10)], &[(10, 0, 500)]).await;
+        let mut trace = Trace::from_session(session, &replacer(), context());
+        trace.context.mode = Some(UtteranceMode::DictateWithContext);
+        let ctx = SelectionContext::new(
+            "Kim님 확인 부탁",
+            SelectionSource::Accessibility,
+            Some(true),
+            4000,
+        )
+        .unwrap();
+        trace.selection = Some(ctx.record(store_context));
+        let (store, device) = store_with_device();
+        let f = trace
+            .to_new_utterance(device, UtteranceStatus::Inserted)
+            .fields;
+        assert_eq!(f.mode, Some(UtteranceMode::DictateWithContext));
+        assert_eq!(f.selected_text_len, Some(10));
+        assert_eq!(
+            f.selected_text_hash.as_deref(),
+            Some(crate::selection::text_hash("Kim님 확인 부탁").as_str())
+        );
+        assert_eq!(f.selection_source, Some(SelectionSource::Accessibility));
+        assert_eq!(f.selection_editable, Some(true));
+        assert_eq!(
+            f.selected_text.as_ref().map(|t| t.expose().to_owned()),
+            store_context.then(|| "Kim님 확인 부탁".to_owned())
+        );
+        // 저장소까지 그대로 간다.
+        let recorder = TraceRecorder::new(store.clone(), device);
+        recorder
+            .record(&trace, UtteranceStatus::Inserted)
+            .wait()
+            .await
+            .unwrap();
+        let row = store
+            .lock()
+            .unwrap()
+            .get_utterance(&trace.id())
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.fields.selected_text_len, Some(10));
+        assert_eq!(row.fields.selected_text.is_some(), store_context);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn plain_dictation_leaves_selection_columns_empty() {
+    let session = record_session(vec![Step::ok("네 좋아요", 10)], &[(10, 0, 500)]).await;
+    let trace = Trace::from_session(session, &replacer(), context());
+    let (_, device) = store_with_device();
+    let f = trace
+        .to_new_utterance(device, UtteranceStatus::Inserted)
+        .fields;
+    assert!(f.selected_text.is_none() && f.selected_text_len.is_none());
+    assert!(f.selection_source.is_none() && f.selection_editable.is_none());
+    let params: serde_json::Value =
+        serde_json::from_str(f.stt_params_json.as_ref().unwrap()).unwrap();
+    assert_eq!(params["context_terms"], 0);
 }

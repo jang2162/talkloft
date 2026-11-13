@@ -25,7 +25,8 @@ use tokio::sync::Notify;
 
 use super::*;
 use crate::events::{
-    EditSource, NotReadyReason, Notice, PillState, PillTranscriptChanged, ProfilePick, RecordStyle,
+    EditSource, NotReadyReason, Notice, PillSelection, PillState, PillTranscriptChanged,
+    ProfilePick, RecordStyle,
 };
 use crate::history;
 
@@ -318,6 +319,8 @@ struct FakeLlm {
     last_user: Mutex<Option<String>>,
     /// 받은 마지막 취소 토큰. 체인이 칸을 끝내면 이 토큰을 켠다.
     token: Mutex<Option<CancelToken>>,
+    /// 요청 내용이 기기 밖으로 나가는 제공자(API)인 척한다.
+    leaves_device: AtomicBool,
 }
 
 impl FakeLlm {
@@ -346,6 +349,7 @@ impl FakeLlm {
             calls: AtomicUsize::new(0),
             last_user: Mutex::new(None),
             token: Mutex::new(None),
+            leaves_device: AtomicBool::new(false),
         })
     }
 
@@ -361,7 +365,9 @@ impl LlmProvider for FakeLlm {
     }
 
     fn capabilities(&self) -> LlmCapabilities {
-        LlmCapabilities::default()
+        LlmCapabilities {
+            text_leaves_device: self.leaves_device.load(Ordering::SeqCst),
+        }
     }
 
     fn request_params(&self, req: &LlmRequest) -> Option<serde_json::Value> {
@@ -476,6 +482,14 @@ struct FakeOutput {
     next_receipt: Mutex<Option<Box<dyn PendingReceipt>>>,
     /// `activate` 로 앞으로 가져온 앱. 가져오면 그 앱이 앞에 있는 것으로 바꾼다.
     activated: Mutex<Vec<FocusedApp>>,
+    /// 녹음을 시작할 때 접근성 API 로 읽힐 선택 텍스트(D-20).
+    selection: Mutex<SelectionRead>,
+    /// `read_selection` 을 부른 수.
+    selection_reads: AtomicUsize,
+    /// 복사 키 대체가 돌려줄 텍스트와 걸릴 시간.
+    copied: Mutex<Option<&'static str>>,
+    copy_delay: Mutex<Duration>,
+    copies: AtomicUsize,
 }
 
 impl FakeOutput {
@@ -488,7 +502,38 @@ impl FakeOutput {
             while_waiting: Mutex::new(None),
             next_receipt: Mutex::new(None),
             activated: Mutex::new(Vec::new()),
+            selection: Mutex::new(SelectionRead::Nothing),
+            selection_reads: AtomicUsize::new(0),
+            copied: Mutex::new(None),
+            copy_delay: Mutex::new(Duration::ZERO),
+            copies: AtomicUsize::new(0),
         }
+    }
+
+    /// 접근성 API 로 `text` 가 읽힌다. `editable` 은 선택이 있던 칸이 편집 가능한지.
+    fn selecting(self, text: &str, editable: bool) -> Self {
+        *self.selection.lock().unwrap() = SelectionRead::Read {
+            text: text.to_owned(),
+            editable: Some(editable),
+        };
+        self
+    }
+
+    /// 접근성으로는 못 읽고 복사 키로 `text` 가 `delay` 뒤에 읽힌다.
+    fn copying(self, text: &'static str, delay: Duration) -> Self {
+        *self.selection.lock().unwrap() = SelectionRead::Unsupported;
+        *self.copied.lock().unwrap() = Some(text);
+        *self.copy_delay.lock().unwrap() = delay;
+        self
+    }
+
+    fn pasted_options(&self) -> Vec<InsertOptions> {
+        self.pasted
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, o)| *o)
+            .collect()
     }
 
     fn pasted_texts(&self) -> Vec<String> {
@@ -559,6 +604,17 @@ impl Output for FakeOutput {
         self.activated.lock().unwrap().push(target.clone());
         *self.focus.lock().unwrap() = VecDeque::from([Ok(target.clone())]);
         true
+    }
+
+    fn read_selection(&self) -> SelectionRead {
+        self.selection_reads.fetch_add(1, Ordering::SeqCst);
+        self.selection.lock().unwrap().clone()
+    }
+
+    fn copy_selection(&self) -> Option<Sensitive<String>> {
+        self.copies.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(*self.copy_delay.lock().unwrap());
+        self.copied.lock().unwrap().map(Sensitive::from)
     }
 }
 
@@ -4286,4 +4342,454 @@ fn cancel_alone_during_respeak_from_a_thread_outside_the_runtime() {
     }
     let done = runtime.block_on(processing).unwrap();
     assert_eq!(done.status, UtteranceStatus::Cancelled);
+}
+
+// --- 선택 텍스트 맥락 (D-20) ----------------------------------------------------------------
+
+const SELECTED: &str = "Kim님 PR 리뷰 부탁드려요";
+
+/// 처리가 미리보기에 멈춰 시험이 끝나지 않는 대신 실패하게 한다(구분력을 볼 때 프로덕션 코드를 되돌리면 생긴다).
+async fn within<F: std::future::Future>(fut: F) -> F::Output {
+    tokio::time::timeout(Duration::from_secs(5), fut)
+        .await
+        .expect("processing did not finish (stuck in a preview?)")
+}
+
+/// 메신저 프로필(`output.mode` 는 `mode`)과 정리 제공자 하나, 선택 텍스트를 주는 가짜 출력.
+fn selection_rig(mode: &str, output: FakeOutput) -> Rig {
+    selection_rig_with(mode, output, |_| {})
+}
+
+fn selection_rig_with(mode: &str, output: FakeOutput, edit: impl FnOnce(&std::path::Path)) -> Rig {
+    let set_mode = messenger_mode(mode);
+    let rig = rig_with(FakeSttSource::new(&LONG_WORDS), output, |dir| {
+        set_mode(dir);
+        edit(dir);
+    });
+    rig.llm
+        .set(FakeLlm::new("anthropic-fast", vec![llm_ok(CLEANED)]));
+    rig
+}
+
+fn recording_selections(rig: &Rig) -> Vec<Option<PillSelection>> {
+    rig.ui
+        .pills
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|p| match p {
+            PillState::Recording { selection, .. } => Some(selection.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn last_user(rig: &Rig) -> String {
+    let providers = rig.llm.providers.lock().unwrap();
+    providers["anthropic-fast"]
+        .last_user
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_selection_in_an_editable_field_is_context_and_is_not_overwritten() {
+    let rig = selection_rig(
+        "auto",
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, true),
+    );
+    let done = within(rig.dictate()).await;
+
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+    // 편집 가능한 칸: 미리보기 없이, 붙여넣기 직전에 선택을 끝으로 접는다(규칙 8).
+    assert!(rig.output.pasted_options()[0].paste.keep_selection);
+    assert!(rig.ui.previews.lock().unwrap().is_empty());
+    assert!(
+        last_user(&rig).starts_with(&format!("<SELECTED_TEXT>\n{SELECTED}\n</SELECTED_TEXT>")),
+        "{}",
+        last_user(&rig)
+    );
+    assert_eq!(
+        recording_selections(&rig),
+        vec![Some(PillSelection {
+            chars: 16,
+            shared_with: None
+        })]
+    );
+    // 녹음 중에만 `Backspace` 를 등록하고, 키를 떼면 내린다.
+    let busy = rig.hotkeys.busy.lock().unwrap().clone();
+    assert_eq!(busy.first(), Some(&HotkeyBusy::Selection), "{busy:?}");
+    assert_eq!(busy.last(), Some(&HotkeyBusy::Idle), "{busy:?}");
+
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.mode, Some(UtteranceMode::DictateWithContext));
+    assert_eq!(
+        row.fields.selected_text.as_ref().map(|t| t.expose()),
+        Some(SELECTED)
+    );
+    assert_eq!(row.fields.selected_text_len, Some(16));
+    assert_eq!(
+        row.fields.selected_text_hash.as_deref(),
+        Some(talkloft_core::selection::text_hash(SELECTED).as_str())
+    );
+    assert_eq!(
+        row.fields.selection_source,
+        Some(SelectionSource::Accessibility)
+    );
+    assert_eq!(row.fields.selection_editable, Some(true));
+    assert_eq!(row.fields.output_mode, Some(OutputMode::Auto));
+    // STT 용어 앞에 「Kim」「PR」.
+    assert_eq!(stt_params(&row)["context_terms"], 2);
+}
+
+#[tokio::test]
+async fn a_selection_where_nothing_can_be_typed_forces_the_preview() {
+    let rig = selection_rig(
+        "auto",
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, false),
+    );
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.dictation.preview_submit(false, None).unwrap();
+    let done = within(processing).await.unwrap();
+
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    // 사용자가 입력 칸을 고르지 않고 같은 창에 넣으면 그 선택도 접는다.
+    assert!(rig.output.pasted_options()[0].paste.keep_selection);
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.output_mode, Some(OutputMode::Preview));
+    assert_eq!(row.fields.selection_editable, Some(false));
+}
+
+#[tokio::test]
+async fn preview_into_another_app_does_not_collapse_its_selection() {
+    let rig = selection_rig(
+        "auto",
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, false),
+    );
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    *rig.output.focus.lock().unwrap() = VecDeque::from([Ok(mail())]);
+    rig.dictation
+        .preview_submit(false, Some(PreviewTarget::Current))
+        .unwrap();
+    within(processing).await.unwrap();
+    assert!(!rig.output.pasted_options()[0].paste.keep_selection);
+}
+
+#[tokio::test]
+async fn no_selection_keeps_plain_dictation() {
+    let rig = selection_rig("auto", FakeOutput::new(vec![slack()]));
+    let done = within(rig.dictate()).await;
+
+    assert_eq!(rig.output.selection_reads.load(Ordering::SeqCst), 1);
+    assert!(!rig.output.pasted_options()[0].paste.keep_selection);
+    assert!(rig.ui.previews.lock().unwrap().is_empty());
+    assert!(!last_user(&rig).contains("SELECTED_TEXT"));
+    assert_eq!(recording_selections(&rig), vec![None]);
+    assert!(
+        !rig.hotkeys
+            .busy
+            .lock()
+            .unwrap()
+            .contains(&HotkeyBusy::Selection)
+    );
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.mode, Some(UtteranceMode::Dictate));
+    assert!(row.fields.selected_text_len.is_none() && row.fields.selection_source.is_none());
+}
+
+#[tokio::test]
+async fn an_excluded_app_or_a_profile_that_turned_it_off_is_not_read() {
+    // 전역 제외 목록에 Slack.
+    let rig = selection_rig_with(
+        "auto",
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, true),
+        |dir| {
+            let path = dir.join("config.yaml");
+            let text = fs::read_to_string(&path).unwrap().replace(
+                "    macos_bundle: [com.1password.1password, com.apple.keychainaccess]",
+                "    macos_bundle: [com.1password.1password, com.tinyspeck.slackmacgap]",
+            );
+            fs::write(&path, text).unwrap();
+        },
+    );
+    let done = within(rig.dictate()).await;
+    assert_eq!(rig.output.selection_reads.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.row(&done.id).fields.mode, Some(UtteranceMode::Dictate));
+
+    // 프로필이 `context.selected_text: false`.
+    let rig = selection_rig_with(
+        "auto",
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, true),
+        |dir| {
+            let path = dir.join("profiles.yaml");
+            let text = fs::read_to_string(&path).unwrap().replace(
+                "    llm: { style: casual }",
+                "    llm: { style: casual }\n    context: { selected_text: false }",
+            );
+            fs::write(&path, text).unwrap();
+        },
+    );
+    let done = within(rig.dictate()).await;
+    assert_eq!(rig.output.selection_reads.load(Ordering::SeqCst), 0);
+    assert!(!rig.output.pasted_options()[0].paste.keep_selection);
+    assert_eq!(rig.row(&done.id).fields.mode, Some(UtteranceMode::Dictate));
+}
+
+#[tokio::test]
+async fn a_long_selection_is_cut_in_the_middle_to_max_chars() {
+    let long: &'static str =
+        Box::leak(format!("{}{}", "가".repeat(30), "나".repeat(30)).into_boxed_str());
+    let rig = selection_rig_with(
+        "auto",
+        FakeOutput::new(vec![slack()]).selecting(long, true),
+        |dir| {
+            let path = dir.join("profiles.yaml");
+            let text = fs::read_to_string(&path).unwrap().replace(
+                "    llm: { style: casual }",
+                "    llm: { style: casual }\n    context: { max_chars: 13 }",
+            );
+            fs::write(&path, text).unwrap();
+        },
+    );
+    let done = within(rig.dictate()).await;
+    let row = rig.row(&done.id);
+    assert_eq!(
+        row.fields.selected_text.as_ref().map(|t| t.expose()),
+        Some("가가가가가\n…\n나나나나나")
+    );
+    assert_eq!(row.fields.selected_text_len, Some(13));
+}
+
+#[tokio::test]
+async fn the_copy_fallback_reads_after_the_recording_starts_and_previews() {
+    let rig = selection_rig(
+        "auto",
+        FakeOutput::new(vec![slack()]).copying(SELECTED, Duration::from_millis(30)),
+    );
+    assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+    // 녹음은 복사를 기다리지 않고 바로 시작한다. 처음 알약에는 아직 선택이 없다.
+    assert!(rig.dictation.is_recording());
+    assert_eq!(recording_selections(&rig), vec![None]);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // 복사 결과가 오면 같은 녹음 알약에 「선택 텍스트 N자 포함」이 붙고 `Backspace` 가 등록된다.
+    assert_eq!(
+        recording_selections(&rig)
+            .last()
+            .unwrap()
+            .as_ref()
+            .map(|s| s.chars),
+        Some(16)
+    );
+    assert_eq!(
+        rig.hotkeys.busy.lock().unwrap().last(),
+        Some(&HotkeyBusy::Selection)
+    );
+    let processing = rig.dictation.handle(&record(CommandKind::Stop)).unwrap();
+    rig.wait_preview().await;
+    rig.dictation.preview_submit(false, None).unwrap();
+    let done = within(processing).await.unwrap();
+
+    assert_eq!(rig.output.copies.load(Ordering::SeqCst), 1);
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.mode, Some(UtteranceMode::DictateWithContext));
+    assert_eq!(
+        row.fields.selection_source,
+        Some(SelectionSource::CopyFallback)
+    );
+    // 복사 키로 읽었으면 편집 가능 여부는 「판단할 수 없음」이라 미리보기로 간다.
+    assert_eq!(row.fields.selection_editable, None);
+    assert_eq!(row.fields.output_mode, Some(OutputMode::Preview));
+}
+
+#[tokio::test]
+async fn a_copy_fallback_that_lands_after_release_is_still_used() {
+    let rig = selection_rig(
+        "preview",
+        FakeOutput::new(vec![slack()]).copying(SELECTED, Duration::from_millis(150)),
+    );
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.dictation.preview_submit(false, None).unwrap();
+    let done = within(processing).await.unwrap();
+    assert!(last_user(&rig).contains(SELECTED));
+    assert_eq!(
+        rig.row(&done.id).fields.mode,
+        Some(UtteranceMode::DictateWithContext)
+    );
+}
+
+#[tokio::test]
+async fn the_copy_fallback_is_off_when_the_profile_turns_it_off() {
+    let rig = selection_rig_with(
+        "auto",
+        FakeOutput::new(vec![slack()]).copying(SELECTED, Duration::ZERO),
+        |dir| {
+            let path = dir.join("profiles.yaml");
+            let text = fs::read_to_string(&path).unwrap().replace(
+                "    llm: { style: casual }",
+                "    llm: { style: casual }\n    context: { selection_fallback_copy: false }",
+            );
+            fs::write(&path, text).unwrap();
+        },
+    );
+    let done = within(rig.dictate()).await;
+    assert_eq!(rig.output.copies.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.row(&done.id).fields.mode, Some(UtteranceMode::Dictate));
+}
+
+#[tokio::test]
+async fn backspace_while_recording_drops_the_selection() {
+    let rig = selection_rig(
+        "auto",
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, true),
+    );
+    assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+    rig.dictation
+        .handle(&command(HotkeyAction::DropSelection, CommandKind::Trigger));
+    let done = within(rig.dictation.handle(&record(CommandKind::Stop)).unwrap())
+        .await
+        .unwrap();
+
+    // 알약은 「포함」을 지우고, `Backspace` 는 녹음이 끝나기 전에 내린다.
+    assert_eq!(
+        recording_selections(&rig),
+        vec![
+            Some(PillSelection {
+                chars: 16,
+                shared_with: None
+            }),
+            None
+        ]
+    );
+    let busy = rig.hotkeys.busy.lock().unwrap().clone();
+    assert_eq!(
+        &busy[..2],
+        &[HotkeyBusy::Selection, HotkeyBusy::All],
+        "{busy:?}"
+    );
+    // 맥락 없이 처리한다: 프롬프트·STT 용어·기록·입력 위치 모두.
+    assert!(!last_user(&rig).contains("SELECTED_TEXT"));
+    assert!(!rig.output.pasted_options()[0].paste.keep_selection);
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.mode, Some(UtteranceMode::Dictate));
+    assert!(row.fields.selected_text.is_none() && row.fields.selected_text_len.is_none());
+    assert_eq!(stt_params(&row)["context_terms"], 0);
+}
+
+#[tokio::test]
+async fn backspace_before_the_copy_lands_drops_the_late_selection() {
+    let rig = selection_rig(
+        "auto",
+        FakeOutput::new(vec![slack()]).copying(SELECTED, Duration::from_millis(100)),
+    );
+    assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+    rig.dictation
+        .handle(&command(HotkeyAction::DropSelection, CommandKind::Trigger));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let done = within(rig.dictation.handle(&record(CommandKind::Stop)).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(rig.output.copies.load(Ordering::SeqCst), 1);
+    // 늦게 온 복사 결과는 알약에도 붙지 않는다.
+    assert!(recording_selections(&rig).iter().all(Option::is_none));
+    assert_eq!(rig.row(&done.id).fields.mode, Some(UtteranceMode::Dictate));
+    assert!(rig.ui.previews.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn store_context_false_keeps_only_length_and_hash() {
+    let rig = selection_rig_with(
+        "auto",
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, true),
+        |dir| {
+            let path = dir.join("config.yaml");
+            let text = fs::read_to_string(&path)
+                .unwrap()
+                .replace("  store_context: true ", "  store_context: false ");
+            fs::write(&path, text).unwrap();
+        },
+    );
+    let done = within(rig.dictate()).await;
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.mode, Some(UtteranceMode::DictateWithContext));
+    assert!(row.fields.selected_text.is_none());
+    assert_eq!(row.fields.selected_text_len, Some(16));
+    assert!(row.fields.selected_text_hash.is_some());
+    // 기록에 남기지 않아도 정리에는 쓴다.
+    assert!(last_user(&rig).contains(SELECTED));
+}
+
+#[tokio::test]
+async fn a_short_utterance_skips_the_llm_without_the_selection_but_keeps_it() {
+    let rig = rig_with(
+        FakeSttSource::new(&["좋아요"]),
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, true),
+        messenger_mode("auto"),
+    );
+    let llm = FakeLlm::new("anthropic-fast", vec![llm_ok(CLEANED)]);
+    rig.llm.set(Arc::clone(&llm));
+    let done = within(rig.dictate()).await;
+    assert_eq!(llm.calls(), 0);
+    assert_eq!(rig.output.pasted_texts(), vec!["좋아요"]);
+    // LLM 을 건너뛰어도 선택은 맥락이었고 덮어쓰지 않는다.
+    assert!(rig.output.pasted_options()[0].paste.keep_selection);
+    let row = rig.row(&done.id);
+    assert_eq!(
+        row.fields.llm_skipped_reason.as_deref(),
+        Some("short_utterance")
+    );
+    assert_eq!(row.fields.mode, Some(UtteranceMode::DictateWithContext));
+}
+
+#[tokio::test]
+async fn the_first_selection_sent_to_an_api_provider_is_announced_once() {
+    let rig = selection_rig(
+        "auto",
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, true),
+    );
+    rig.llm.providers.lock().unwrap()["anthropic-fast"]
+        .leaves_device
+        .store(true, Ordering::SeqCst);
+    within(rig.dictate()).await;
+    within(rig.dictate()).await;
+    assert_eq!(
+        recording_selections(&rig),
+        vec![
+            Some(PillSelection {
+                chars: 16,
+                shared_with: Some("anthropic-fast".into())
+            }),
+            Some(PillSelection {
+                chars: 16,
+                shared_with: None
+            })
+        ]
+    );
+}
+
+#[tokio::test]
+async fn reclean_from_the_preview_keeps_the_selection_context() {
+    let rig = selection_rig(
+        "preview",
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, true),
+    );
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.llm.providers.lock().unwrap().clear();
+    rig.llm.set(FakeLlm::new(
+        "anthropic-fast",
+        vec![llm_ok("다시 정리했어요 확인해 주세요")],
+    ));
+    // 2 = 메신저(켜진 프로필 차례: ai_coding, messenger, document).
+    rig.dictation.preview_reclean(2).unwrap();
+    // 다시 정리가 끝나야 `Esc` 가 패널을 닫는다(돌고 있으면 그 작업만 멈춘다, D-61).
+    rig.wait_idle().await;
+    assert!(last_user(&rig).contains(SELECTED), "{}", last_user(&rig));
+    rig.dictation.preview_cancel().unwrap();
+    within(processing).await.unwrap();
 }

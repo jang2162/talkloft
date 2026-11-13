@@ -1479,3 +1479,39 @@ fn playground_store_writes_proposals_and_versions_only() {
         vec![second]
     );
 }
+
+/// D-20: API 제공자에 처음 보낼 때 알리려고 「이 프로필로 맥락을 LLM 에 보낸 발화가 있었나」를 본다. 프로필 없음은
+/// `NULL` 끼리 맞고, LLM 을 건너뛴(짧은 발화) 맥락 발화·지운 발화는 세지 않는다.
+#[test]
+fn context_utterances_are_found_per_profile() {
+    let (store, device) = store_with_device();
+    let insert = |profile: Option<&str>, mode: UtteranceMode, llm: Option<&str>| {
+        let mut f = UtteranceFields::new(UtteranceStatus::Inserted);
+        f.profile_id = profile.map(str::to_owned);
+        f.mode = Some(mode);
+        f.llm_provider = llm.map(str::to_owned);
+        store
+            .insert_utterance(&NewUtterance {
+                id: UtteranceId::new(),
+                device_id: device.id,
+                fields: f,
+            })
+            .unwrap()
+    };
+    assert!(!store.has_context_utterance(Some("messenger")).unwrap());
+    insert(Some("messenger"), UtteranceMode::Dictate, Some("anthropic"));
+    insert(Some("messenger"), UtteranceMode::DictateWithContext, None);
+    assert!(!store.has_context_utterance(Some("messenger")).unwrap());
+    let sent = insert(
+        Some("messenger"),
+        UtteranceMode::DictateWithContext,
+        Some("anthropic"),
+    );
+    assert!(store.has_context_utterance(Some("messenger")).unwrap());
+    assert!(!store.has_context_utterance(Some("docs")).unwrap());
+    assert!(!store.has_context_utterance(None).unwrap());
+    insert(None, UtteranceMode::DictateWithContext, Some("anthropic"));
+    assert!(store.has_context_utterance(None).unwrap());
+    store.delete_utterance(&sent.id).unwrap();
+    assert!(!store.has_context_utterance(Some("messenger")).unwrap());
+}

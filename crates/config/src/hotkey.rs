@@ -59,15 +59,22 @@ pub enum HotkeyAction {
     /// 이번 발화만 미리보기로 바꾼다(floating-ui.md 「입력 방식」의 녹음 중 `Tab`). 설정 칸이 없고 앱이 고정 키
     /// [`PREVIEW_KEYS`] 로 등록한다(D-51).
     Preview,
+    /// 녹음 중인 발화에서 선택 텍스트를 뺀다(selection-context.md 「표시와 제어」의 녹음 중 `Backspace`). 설정 칸이 없고
+    /// 앱이 고정 키 [`DROP_SELECTION_KEYS`] 로, 선택 텍스트를 맥락으로 넣은 녹음 중에만 등록한다(D-20).
+    DropSelection,
 }
 
 /// [`HotkeyAction::Preview`] 의 고정 키.
 pub const PREVIEW_KEYS: &str = "tab";
 
+/// [`HotkeyAction::DropSelection`] 의 고정 키.
+pub const DROP_SELECTION_KEYS: &str = "backspace";
+
 impl HotkeyAction {
-    /// 녹음·처리 중에만 등록하는 동작(`cancel`, 미리보기 `Tab`). 늘 등록하면 모든 앱에서 그 키가 막힌다.
+    /// 녹음·처리 중에만 등록하는 동작(`cancel`, 미리보기 `Tab`, 선택 텍스트 빼기 `Backspace`). 늘 등록하면 모든 앱에서
+    /// 그 키가 막힌다. 어느 것을 언제 등록할지는 platform `HotkeyBusy` 가 정한다.
     pub fn only_while_busy(&self) -> bool {
-        matches!(self, Self::Cancel | Self::Preview)
+        matches!(self, Self::Cancel | Self::Preview | Self::DropSelection)
     }
 }
 

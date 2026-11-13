@@ -1,7 +1,18 @@
 // `pnpm test`(node --test)가 타입을 지우고 돌린다. tsc 대상이 아니다(tsconfig 의 exclude).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contrast, DEFAULT_COLOR, levelBars, normalizeColor, PILL_BG, PILL_FG, pillHead, pillView, tailText } from "./view.ts";
+import {
+  contrast,
+  DEFAULT_COLOR,
+  levelBars,
+  normalizeColor,
+  PILL_BG,
+  PILL_FG,
+  pillHead,
+  pillView,
+  selectionView,
+  tailText,
+} from "./view.ts";
 
 const profile = (over = {}) => ({
   id: "ai_coding",
@@ -122,4 +133,28 @@ test("조각 텍스트는 한 줄로, 넘치면 앞을 자른다", () => {
 
 test("음량 막대는 개수만큼, 바닥과 천장 안에서", () => {
   assert.deepEqual(levelBars([0, 1, 0.25, 4, -1], 6), [12, 100, 50, 100, 12, 12]);
+});
+
+test("녹음: 선택 텍스트를 넣었으면 글자 수를, 뺐거나 없으면 아무것도", () => {
+  const view = pillView(
+    { state: "recording", profile: null, started_at_ms: 1, selection: { chars: 1200, shared_with: null } },
+    "dark",
+  );
+  assert.equal(view.kind, "recording");
+  assert.deepEqual(view.selection, {
+    mark: "선택 1,200자",
+    label: "선택 텍스트 1,200자 포함 — Backspace 로 이번 발화에서 빼요",
+    notice: null,
+  });
+  const none = pillView({ state: "recording", profile: null, started_at_ms: 1, selection: null }, "dark");
+  assert.equal(none.kind === "recording" && none.selection, null);
+});
+
+test("처음 API 제공자에게 보낼 때만 알림을 붙인다", () => {
+  assert.equal(
+    selectionView({ chars: 12, shared_with: "anthropic-fast" })?.notice,
+    "선택 텍스트를 정리할 때 anthropic-fast에 보내요 · Backspace 로 빼기",
+  );
+  assert.equal(selectionView({ chars: 12, shared_with: " " })?.notice, null);
+  assert.equal(selectionView(undefined), null);
 });

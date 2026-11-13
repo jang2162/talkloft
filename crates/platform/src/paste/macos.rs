@@ -26,7 +26,7 @@ use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardTypeString, NSPa
 use objc2_foundation::{NSArray, NSData, NSInteger, NSObject, NSString, NSThread};
 use tracing::{debug, error, info, warn};
 
-use super::chord::{send_chord, send_enter};
+use super::chord::{send_chord, send_copy, send_enter};
 use super::{
     drive, evaluate, plan_settle, with_enigo, EnigoSlot, PasteError, PasteGuard, PasteInFlight,
     PasteOptions, PasteTx, Reporter, TxPermit, TxState, WaitDecision,
@@ -472,6 +472,77 @@ pub(super) fn copy_concealed(
     }
 }
 
+/// talkloft: the copy fallback ([`super::Paster::copy_selection`]). Snapshot and chord run on the
+/// main thread; the wait polls the changeCount from here, so the main thread (the pill) is not
+/// held for the whole wait.
+pub(super) fn copy_selection(
+    main_thread: &Arc<dyn MainThread>,
+    enigo_slot: &EnigoSlot,
+) -> Result<Option<String>, PasteError> {
+    let slot = enigo_slot.clone();
+    let started = on_main(main_thread, MAIN_THREAD_LIMIT, move || {
+        with_enigo(&slot, |enigo| {
+            flush_pending(enigo);
+            let pasteboard = NSPasteboard::generalPasteboard();
+            let saved = snapshot(&pasteboard);
+            let before = pasteboard.changeCount();
+            send_copy(enigo).map_err(PasteError::Input)?;
+            Ok((saved, before))
+        })
+    });
+    let (saved, before) = match started {
+        OnMain::Finished(result) => result?,
+        OnMain::StillRunning => return Err(PasteError::Abandoned),
+    };
+    let saved = Arc::new(saved);
+    let deadline = Instant::now() + super::COPY_WAIT;
+    loop {
+        thread::sleep(COPY_POLL);
+        let changed = match on_main(main_thread, MAIN_THREAD_LIMIT, move || {
+            Ok(NSPasteboard::generalPasteboard().changeCount())
+        }) {
+            OnMain::Finished(Ok(count)) => count != before,
+            OnMain::Finished(Err(e)) => return Err(e),
+            OnMain::StillRunning => return Err(PasteError::Abandoned),
+        };
+        if changed {
+            break;
+        }
+        if Instant::now() >= deadline {
+            info!("[reliable-paste] copy fallback: clipboard unchanged; nothing selected");
+            return Ok(None);
+        }
+    }
+    // The app may still be writing more representations; give it a moment before reading.
+    thread::sleep(COPY_POLL);
+    let read = on_main(main_thread, MAIN_THREAD_LIMIT, move || {
+        let pasteboard = NSPasteboard::generalPasteboard();
+        let copied = pasteboard.changeCount();
+        // SAFETY: NSPasteboardTypeString is a read-only framework static.
+        let text = pasteboard
+            .stringForType(unsafe { NSPasteboardTypeString })
+            .map(|s| s.to_string());
+        // Guarded restore: only while the clipboard still holds what the copy chord put there.
+        let restored = pasteboard.changeCount() == copied && restore(&pasteboard, &saved);
+        Ok((text, restored))
+    });
+    match read {
+        OnMain::Finished(Ok((text, restored))) => {
+            info!(
+                restored,
+                chars = text.as_ref().map(|t| t.chars().count()),
+                "[reliable-paste] copy fallback read the selection"
+            );
+            Ok(text)
+        }
+        OnMain::Finished(Err(e)) => Err(e),
+        OnMain::StillRunning => Err(PasteError::Abandoned),
+    }
+}
+
+/// talkloft: how often the copy fallback looks at the changeCount.
+const COPY_POLL: Duration = Duration::from_millis(15);
+
 fn run(
     text: &str,
     options: &PasteOptions,
@@ -558,6 +629,8 @@ impl PasteTx for MacTx<'_> {
     fn send_chord(&mut self) -> Result<(), String> {
         // Mark injection *before* sending: enigo holds the chord for ~100ms and a
         // fast target may legitimately read while the chord is still held.
+        // talkloft: before marking injection — the collapse is not the paste.
+        super::keep_selection(self.enigo, self.options);
         if let Ok(mut st) = self.state.lock() {
             st.injected_at = Some(Instant::now());
         }

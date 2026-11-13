@@ -14,8 +14,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Subcommand};
 use talkloft_config::{ConfigSet, Platform};
 use talkloft_core::playground::{
-    self, ExperimentKind, ExperimentRequest, PlaygroundError, PromptView, ReplayFrom,
-    ReplayOutcome, RunReport, RunResult, TraceQuery, Variant,
+    self, ExperimentKind, ExperimentRequest, PlaygroundError, PromptView, ReplayContext,
+    ReplayFrom, ReplayOutcome, RunReport, RunResult, TraceQuery, Variant,
 };
 use talkloft_runtime::playground::{AssemblyChains, RunFiles};
 use talkloft_runtime::settings::{CliSettings, read_for_cli};
@@ -563,8 +563,14 @@ fn render_result(r: &RunResult) -> String {
         Some(false) => " — 원래와 다름",
         None => "",
     };
+    // 맥락 방식 발화(D-20): 저장된 선택 텍스트로 재현했는지, 저장하지 않아 맥락 없이 돌았는지.
+    let context = match r.context {
+        Some(ReplayContext::SelectedText) => ", 선택 텍스트 맥락 포함",
+        Some(ReplayContext::NotStored) => ", 선택 텍스트를 저장하지 않아 맥락 없이",
+        None => "",
+    };
     format!(
-        "{}: {} [{by}, 말투 {}]{same}",
+        "{}: {} [{by}, 말투 {}{context}]{same}",
         r.variant,
         text_or_dash(p.text.as_ref().map(|t| t.expose().as_str())),
         tone(p.tone_shift.as_deref(), p.ending_changes.map(i64::from))

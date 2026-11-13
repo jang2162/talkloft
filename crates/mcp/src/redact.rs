@@ -127,8 +127,10 @@ pub const GET_TRACE: &[&str] = &[
     "status",
     "mode",
     "input.**",
+    "selection.len",
     "selection.hash",
     "selection.source",
+    "selection.editable",
     "stt.provider",
     "stt.model",
     "stt.language",
@@ -181,8 +183,10 @@ pub const GET_PROMPT: &[&str] = &[
 ];
 
 /// 다시 돌린 결과 한 줄(`results[]`)의 메타데이터. 입력·원래 최종·다시 돌린 텍스트·원본 응답은 가린다.
-const RESULTS: [&str; 18] = [
+const RESULTS: [&str; 19] = [
     "results[].trace_id",
+    // 맥락 방식 발화를 어떻게 재현했나(`selected_text`·`not_stored`). 선택 텍스트 본문은 싣지 않는다.
+    "results[].context",
     "results[].eval_item",
     "results[].variant",
     "results[].profile_id",

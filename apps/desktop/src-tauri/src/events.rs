@@ -18,6 +18,9 @@ pub enum PillState {
         profile: Option<PillProfile>,
         /// 녹음을 시작한 UTC 밀리초. 경과 시간은 화면이 센다.
         started_at_ms: f64,
+        /// 이번 발화에 맥락으로 넣은 선택 텍스트(D-20 「표시와 제어」). 없거나 `Backspace` 로 뺐으면 `None`. 복사 키로
+        /// 읽으면 녹음이 시작된 뒤에 같은 녹음 상태가 이것을 채워 다시 온다.
+        selection: Option<PillSelection>,
     },
     Processing {
         profile: Option<PillProfile>,
@@ -34,6 +37,16 @@ pub enum PillState {
         /// (text-insertion.md 「붙여넣을 수 없는 경우」의 알림).
         earlier: bool,
     },
+}
+
+/// 녹음 알약의 「선택 텍스트 N자 포함」(D-20). 내용은 싣지 않는다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct PillSelection {
+    /// 맥락으로 쓰는 글자 수(길이 제한을 넘어 가운데를 줄였으면 줄인 뒤의 수).
+    pub chars: u32,
+    /// 이 프로필에서 처음으로 선택 텍스트를 기기 밖 LLM 제공자에게 보낸다 — 그 제공자 이름. 알약이 한 번 알린다
+    /// (「표시와 제어」: API 제공자를 쓰는 프로필에서 처음 쓸 때). 아니면 `None`.
+    pub shared_with: Option<String>,
 }
 
 /// 녹음 중인 발화에 조각 전사가 하나 더 붙었다. 텍스트는 싣지 않는다 — 알약이 `pill_transcript` 명령으로 읽는다

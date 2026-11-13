@@ -565,6 +565,20 @@ impl Output for PlatformOutput {
             .map_err(|error| tracing::warn!(%error, "target app not activated"))
             .is_ok()
     }
+
+    fn read_selection(&self) -> talkloft_platform::SelectionRead {
+        talkloft_platform::read_selection()
+    }
+
+    fn copy_selection(&self) -> Option<talkloft_core::Sensitive<String>> {
+        match self.inserter.backend().copy_selection() {
+            Ok(text) => text.map(talkloft_core::Sensitive::new),
+            Err(error) => {
+                tracing::warn!(%error, "selection not copied");
+                None
+            }
+        }
+    }
 }
 
 // --- 화면 -----------------------------------------------------------------------------------

@@ -25,8 +25,8 @@ mod tests;
 
 pub use experiment::{
     CALL_LIMIT, CallEstimate, Experiment, ExperimentKind, ExperimentRequest, LlmChains, Original,
-    Probe, ReplayFrom, ReplayOutcome, Replayed, RunReport, RunResult, RunSink, RunWriter,
-    VariantChains, plan_experiment,
+    Probe, ReplayContext, ReplayFrom, ReplayOutcome, Replayed, RunReport, RunResult, RunSink,
+    RunWriter, VariantChains, plan_experiment,
 };
 pub use patch::{
     Applied, DictionaryPatch, ExampleAdd, ExamplesPatch, MissingProfile, PACK_HEADER, Patch,

@@ -303,6 +303,16 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// 이 프로필(`None` 이면 프로필 없음)로 선택 텍스트를 LLM 에 보낸 맥락 방식 발화(`mode = dictate_with_context`,
+    /// LLM 제공자가 결과를 냄)가 있는가. API 제공자에 처음 보낼 때 한 번 알리는 데 쓴다(D-20 「표시와 제어」).
+    pub fn has_context_utterance(&self, profile_id: Option<&str>) -> Result<bool> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM utterance WHERE deleted_at IS NULL AND profile_id IS ?1 \
+             AND mode = 'dictate_with_context' AND llm_provider IS NOT NULL)",
+        )?;
+        Ok(stmt.query_row(params![profile_id], |row| row.get(0))?)
+    }
+
     /// 톰스톤으로 지운다. 지운 행이 있으면 `true`, 없거나 이미 지웠으면 `false`.
     pub fn delete_utterance(&self, id: &UtteranceId) -> Result<bool> {
         self.tombstone("utterance", id)

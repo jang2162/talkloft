@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use talkloft_config::{ConfigSet, Profile};
-use talkloft_store::{PromptVersionSource, ReadOnlyStore, UnixMillis, Utterance};
+use talkloft_store::{PromptVersionSource, ReadOnlyStore, UnixMillis, Utterance, UtteranceMode};
 use tokio::time::Instant;
 
 use super::query::{TraceQuery, resolve};
@@ -201,6 +201,37 @@ struct Job {
     cleaner: Cleaner,
     chain: Vec<String>,
     plan: Plan,
+    context: Option<ReplayContext>,
+}
+
+/// 맥락 방식(D-20)으로 기록된 발화를 어떻게 다시 돌렸나(selection-context.md 「기록」 끝 문단).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplayContext {
+    /// 저장된 선택 텍스트를 같은 자리(`<SELECTED_TEXT>`)에 실어 같은 조건으로.
+    SelectedText,
+    /// 선택 텍스트를 저장하지 않아(`history.store_context: false`) 맥락 없이.
+    NotStored,
+}
+
+impl ReplayContext {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::SelectedText => "selected_text",
+            Self::NotStored => "not_stored",
+        }
+    }
+
+    /// 트레이스가 맥락 방식이면 다시 돌릴 맥락과 그 선택 텍스트. 아니면 `None`.
+    fn of(utterance: &Utterance) -> Option<(Self, Option<Sensitive<String>>)> {
+        let f = &utterance.fields;
+        if f.mode != Some(UtteranceMode::DictateWithContext) {
+            return None;
+        }
+        Some(match &f.selected_text {
+            Some(text) => (Self::SelectedText, Some(Sensitive::from(text.clone()))),
+            None => (Self::NotStored, None),
+        })
+    }
 }
 
 /// 계획을 마친 실험. 예상 호출 수를 보이고 [`Experiment::run`] 으로 돌린다.
@@ -312,6 +343,14 @@ fn plan(
                     )
                 })
                 .clone();
+            // 맥락 방식 발화는 저장된 선택 텍스트로 재현한다. 짧은 발화 건너뛰기는 앱과 같이 맥락보다 먼저다.
+            let (cleaner, context) = match subject {
+                Subject::Trace(utterance) => match ReplayContext::of(utterance) {
+                    Some((context, text)) => (cleaner.with_selected_text(text), Some(context)),
+                    None => (cleaner, None),
+                },
+                Subject::Probe(_) => (cleaner, None),
+            };
             // 앱은 전사가 이어지지 않으면(STT 실패·취소) 치환하지 않는다 — `replaced_text` 가 없다. `--from replace`
             // 도 그런 발화는 다시 돌리지 않는다.
             let (input, dictionary_hits) = match (subject, from) {
@@ -357,6 +396,7 @@ fn plan(
                 cleaner,
                 chain,
                 plan,
+                context,
             });
         }
     }
@@ -544,6 +584,7 @@ impl Experiment {
                 dictionary_hits: job.dictionary_hits,
                 original,
                 replay,
+                context: job.context,
             };
             // 결과마다 바로 남긴다. 못 남기면 다음 호출 전에 멈춘다 — 기록 없이 호출 비용을 쓰지 않는다.
             writer
@@ -783,6 +824,8 @@ pub struct RunResult {
     pub dictionary_hits: Option<usize>,
     pub original: Original,
     pub replay: Replayed,
+    /// 맥락 방식 발화면 그 맥락을 어떻게 재현했나. 맥락 없는 발화·평가 항목은 `None`.
+    pub context: Option<ReplayContext>,
 }
 
 impl RunResult {
@@ -813,6 +856,7 @@ impl RunResult {
             "same_as_original": self.same_as_original(),
             "original": self.original.to_json(),
             "replay": self.replay.to_json(),
+            "context": self.context.map(|c| c.as_str()),
         });
         if let Some(item) = &self.eval_item {
             value["eval_item"] = Value::from(item.as_str());

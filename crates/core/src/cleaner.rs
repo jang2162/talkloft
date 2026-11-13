@@ -47,6 +47,10 @@ pub struct Cleaner {
     llm_enabled: bool,
     skip_llm_max_words: u32,
     guard: GuardSettings,
+    /// 맥락 방식의 선택 텍스트(D-20). 있으면 요청의 user 메시지 앞에 `<SELECTED_TEXT>` 로 싣고, 출력 검사가 베낀
+    /// 구절을 본다. system 에는 넣지 않는다 — 프롬프트 버전(해시)과 `prompt_version` 행이 발화마다 바뀌고 선택
+    /// 텍스트가 프롬프트 표에 남는다.
+    selected_text: Option<Sensitive<String>>,
 }
 
 impl Cleaner {
@@ -65,7 +69,19 @@ impl Cleaner {
             llm_enabled: profile.llm.enabled,
             skip_llm_max_words: profile.skip_llm_max_words,
             guard: GuardSettings::default(),
+            selected_text: None,
         }
+    }
+
+    /// 맥락 방식의 선택 텍스트를 싣는다(`None` 이면 맥락 없음). 짧은 발화는 [`Cleaner::skip_reason`] 이 먼저 걸러
+    /// LLM 을 부르지 않으므로 선택 텍스트도 쓰이지 않는다(selection-context.md 「맥락 방식」).
+    pub fn with_selected_text(mut self, text: Option<Sensitive<String>>) -> Self {
+        self.selected_text = text.filter(|t| !t.expose().trim().is_empty());
+        self
+    }
+
+    pub fn selected_text(&self) -> Option<&Sensitive<String>> {
+        self.selected_text.as_ref()
     }
 
     /// 출력 검사 기준을 바꾼다. 검사 자체를 끄는 방법은 없다.
@@ -107,11 +123,19 @@ impl Cleaner {
     /// 크레이트 밖에 보이지 않는다. 요청만 만들어 제공자에 직접 보내면 출력 검사를 건너뛰게 된다(규칙 9).
     pub(crate) fn request(&self, replaced: &Sensitive<String>) -> LlmRequest {
         let tokens = estimate_tokens(replaced.expose());
+        let transcript = prompt::wrap_transcript(replaced.expose());
+        let content = match &self.selected_text {
+            Some(selected) => format!(
+                "{}\n\n{transcript}",
+                prompt::wrap_selected_text(selected.expose())
+            ),
+            None => transcript,
+        };
         LlmRequest {
             system: self.prompt.system().clone(),
             messages: vec![ChatMessage {
                 role: ChatRole::User,
-                content: Sensitive::new(prompt::wrap_transcript(replaced.expose())),
+                content: Sensitive::new(content),
             }],
             temperature: 0.0,
             max_output_tokens: tokens.saturating_mul(2).saturating_add(64),
@@ -125,6 +149,7 @@ impl Cleaner {
             output.expose(),
             self.style().base(),
             self.vocabulary.expose(),
+            self.selected_text.as_ref().map(|t| t.expose().as_str()),
             &self.guard,
         )
     }

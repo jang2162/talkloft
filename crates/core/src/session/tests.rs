@@ -25,6 +25,7 @@ fn settings() -> SttSettings {
     SttSettings {
         language: Some("ko".to_owned()),
         vocabulary: Sensitive::new(vec!["React".to_owned(), "useEffect".to_owned()]),
+        ..SttSettings::default()
     }
 }
 
@@ -445,6 +446,7 @@ fn stt_settings_debug_hides_the_vocabulary() {
     let settings = SttSettings {
         language: Some("ko".to_owned()),
         vocabulary: Sensitive::new(vec!["사내프로젝트-카나리아".to_owned(), "React".to_owned()]),
+        ..SttSettings::default()
     };
     let text = format!("{settings:?}");
     assert!(
@@ -562,4 +564,25 @@ fn transcript_debug_hides_the_vocabulary() {
         "{text}"
     );
     assert!(text.contains("vocabulary_len: 2"), "{text}");
+}
+
+/// D-20 맥락 방식: 선택 텍스트의 용어는 조각마다 그때의 값으로 사전 용어 앞에 붙는다(대소문자 없이 겹치면 앞의 것만).
+/// 녹음 중에 비우면(`Backspace`) 다음 조각부터 빠진다.
+#[tokio::test(start_paused = true)]
+async fn context_terms_go_ahead_of_the_vocabulary_and_follow_changes() {
+    let audio = FakeAudio::new(&[(10, 0, 10), (50, 10, 20)]);
+    let stt = FakeStt::new("local", vec![Step::ok("가", 1), Step::ok("나", 1)]);
+    let s = settings();
+    s.context_terms
+        .set(vec!["Kim".to_owned(), "react".to_owned()]);
+    let terms = s.context_terms.clone();
+    let session = RecordingSession::start(audio, chain(&stt), s);
+    tokio::time::sleep(ms(30)).await;
+    terms.clear();
+    tokio::time::sleep(ms(100)).await;
+    session.finish().await;
+    let reqs = stt.requests.lock().unwrap();
+    assert_eq!(reqs[0].vocabulary, ["Kim", "react", "useEffect"]);
+    assert_eq!(reqs[1].vocabulary, ["React", "useEffect"]);
+    assert_eq!(format!("{terms:?}"), "<0 context terms>");
 }

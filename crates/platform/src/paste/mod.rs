@@ -443,6 +443,10 @@ pub struct PasteOptions {
     /// Press Enter once the target read the text. Off unless the profile turns it on.
     pub press_enter: bool,
     pub restore: Restore,
+    /// talkloft: collapse the target's selection to its end right before the chord, so the paste
+    /// lands after the selected text instead of replacing it (D-20 「맥락 방식의 입력 위치」, rule
+    /// 8). Off unless the app turns it on for a context dictation.
+    pub keep_selection: bool,
 }
 
 impl PasteOptions {
@@ -451,9 +455,34 @@ impl PasteOptions {
             chord: PasteChord::from_keys(output.paste_keys.as_deref(), platform)?,
             press_enter: output.press_enter,
             restore: output.restore,
+            keep_selection: false,
         })
     }
 }
+
+/// talkloft: the collapse that runs inside the transaction, after the focus check and right
+/// before the chord ([`PasteOptions::keep_selection`]). A short pause lets the target apply the
+/// new caret before the paste arrives.
+pub(crate) fn keep_selection(enigo: &mut Enigo, options: &PasteOptions) {
+    if !options.keep_selection {
+        return;
+    }
+    let collapse = crate::selection::collapse_selection(enigo);
+    tracing::info!(
+        ?collapse,
+        "[reliable-paste] selection kept before the chord"
+    );
+    if collapse != crate::selection::Collapse::NoSelection {
+        std::thread::sleep(KEEP_SELECTION_SETTLE);
+    }
+}
+
+/// talkloft: how long [`Paster::copy_selection`] watches the clipboard after the copy chord. The
+/// design expects 50–150 ms; slow apps get some slack.
+pub const COPY_WAIT: Duration = Duration::from_millis(300);
+
+/// talkloft: pause after collapsing the selection, before the paste chord.
+const KEEP_SELECTION_SETTLE: Duration = Duration::from_millis(30);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PasteError {
@@ -645,6 +674,30 @@ impl Paster {
             {
                 let _ = (text, options, &self.main_thread, &self.enigo, permit);
                 Err(PasteError::Unsupported)
+            }
+        })
+    }
+
+    /// talkloft: reads the target's selection through the clipboard (selection-context.md
+    /// 「선택 텍스트 읽기」 fallback, D-20): waits for the previous paste to settle (the same gate,
+    /// so a paste never interleaves), saves the clipboard in all formats, sends the copy chord and
+    /// watches the clipboard for up to [`COPY_WAIT`]. If it changed, reads the text and restores
+    /// the saved clipboard unless something newer arrived meanwhile (D-11's guarded restore). If it
+    /// did not change there was nothing to copy: `Ok(None)` and the clipboard is untouched.
+    ///
+    /// Blocks for up to a few hundred milliseconds; call it off the main thread, next to (not
+    /// before) the recording start. Windows does not copy (Ctrl+C interrupts a terminal) and
+    /// returns `Ok(None)`. The text is never logged.
+    pub fn copy_selection(&self) -> Result<Option<String>, PasteError> {
+        transact(&self.gate, &NoGuard, |_permit| {
+            #[cfg(target_os = "macos")]
+            {
+                platform::copy_selection(&self.main_thread, &self.enigo)
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = (&self.main_thread, &self.enigo);
+                Ok(None)
             }
         })
     }

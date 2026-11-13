@@ -67,6 +67,14 @@ pub fn truncate_middle(text: &str, max_chars: usize) -> (String, bool) {
     (out, true)
 }
 
+/// 선택 뒤에 붙일 결과 앞에 공백 하나를 넣을지(D-62). 선택이 공백·줄바꿈이 아닌 글자로 끝나고 결과가 공백 없이
+/// 시작하면 넣는다 — 「설명합니다.」 뒤에 「이 문장을」이 붙어 「설명합니다.이 문장을」이 되지 않게. 빈 결과는 넣지 않는다.
+/// 선택을 접어 그 뒤에 붙일 때만 쓴다(platform `PasteOptions::space_before`).
+pub fn space_after_selection(selected: &str, text: &str) -> bool {
+    selected.chars().last().is_some_and(|c| !c.is_whitespace())
+        && text.chars().next().is_some_and(|c| !c.is_whitespace())
+}
+
 /// 이번 발화에 쓸 선택 텍스트. 내용은 [`Sensitive`] 라 `Debug` 에 나가지 않는다.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SelectionContext {

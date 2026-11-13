@@ -445,8 +445,33 @@ pub struct PasteOptions {
     pub restore: Restore,
     /// talkloft: collapse the target's selection to its end right before the chord, so the paste
     /// lands after the selected text instead of replacing it (D-20 「맥락 방식의 입력 위치」, rule
-    /// 8). Off unless the app turns it on for a context dictation.
-    pub keep_selection: bool,
+    /// 8, D-62). Off unless the app turns it on for a context dictation.
+    pub keep_selection: KeepSelection,
+    /// talkloft: paste one space before the text when the selection is kept, so it does not stick
+    /// to the selected text (D-62). The app decides from the selection and the text, and only for
+    /// [`KeepSelection::Collapse`]; it only applies while [`Self::keep_selection`] is on (the
+    /// inserter turns both off in another app).
+    pub space_before: bool,
+}
+
+/// talkloft: how to collapse the selection before the chord ([`PasteOptions::keep_selection`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeepSelection {
+    /// Leave the selection alone.
+    #[default]
+    Off,
+    /// The selection was read through accessibility in an editable field: move the caret with
+    /// accessibility, or press Right Arrow if that fails.
+    Collapse,
+    /// The selection was read by the copy fallback, so accessibility knows nothing about it: one
+    /// Right Arrow (D-62).
+    ArrowKey,
+}
+
+impl KeepSelection {
+    pub fn is_on(self) -> bool {
+        self != Self::Off
+    }
 }
 
 impl PasteOptions {
@@ -455,7 +480,8 @@ impl PasteOptions {
             chord: PasteChord::from_keys(output.paste_keys.as_deref(), platform)?,
             press_enter: output.press_enter,
             restore: output.restore,
-            keep_selection: false,
+            keep_selection: KeepSelection::Off,
+            space_before: false,
         })
     }
 }
@@ -464,10 +490,11 @@ impl PasteOptions {
 /// before the chord ([`PasteOptions::keep_selection`]). A short pause lets the target apply the
 /// new caret before the paste arrives.
 pub(crate) fn keep_selection(enigo: &mut Enigo, options: &PasteOptions) {
-    if !options.keep_selection {
-        return;
-    }
-    let collapse = crate::selection::collapse_selection(enigo);
+    let collapse = match options.keep_selection {
+        KeepSelection::Off => return,
+        KeepSelection::Collapse => crate::selection::collapse_selection(enigo),
+        KeepSelection::ArrowKey => crate::selection::collapse_by_arrow(enigo),
+    };
     tracing::info!(
         ?collapse,
         "[reliable-paste] selection kept before the chord"
@@ -683,6 +710,8 @@ impl Paster {
     /// so a paste never interleaves), saves the clipboard in all formats, sends the copy chord and
     /// watches the clipboard for up to [`COPY_WAIT`]. If it changed, reads the text and restores
     /// the saved clipboard unless something newer arrived after the copy (D-11's guarded restore).
+    /// A copy a VS Code-family editor made without a selection (its current line) is `Ok(None)`
+    /// ([`crate::selection::copied_without_selection`], D-62).
     /// If it did not change in time: `Ok(None)`, and a watcher keeps the gate a little longer to
     /// put the clipboard back if the app's copy lands late (the same on a stuck main thread).
     ///

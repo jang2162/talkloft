@@ -15,7 +15,7 @@ use talkloft_core::{
 use talkloft_platform::insert::{InsertPlan, plan_insert};
 use talkloft_platform::{
     ClipboardOnlyReason, CommandKind, FocusError, FocusedApp, HotkeyCommand, InsertOptions,
-    ReceiptStatus, WindowTitle,
+    KeepSelection, ReceiptStatus, WindowTitle,
 };
 use talkloft_runtime::Assembly;
 use talkloft_runtime::Secrets;
@@ -4404,8 +4404,13 @@ async fn a_selection_in_an_editable_field_is_context_and_is_not_overwritten() {
 
     assert_eq!(done.status, UtteranceStatus::Inserted);
     assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
-    // 편집 가능한 칸: 미리보기 없이, 붙여넣기 직전에 선택을 끝으로 접는다(규칙 8).
-    assert!(rig.output.pasted_options()[0].paste.keep_selection);
+    // 편집 가능한 칸: 미리보기 없이, 붙여넣기 직전에 선택을 끝으로 접는다(규칙 8). 선택(「…부탁드려요」)과 결과
+    // (「GitHub…」)가 붙지 않게 공백 하나를 둔다(D-62, 넣는 것은 platform).
+    assert_eq!(
+        rig.output.pasted_options()[0].paste.keep_selection,
+        KeepSelection::Collapse
+    );
+    assert!(rig.output.pasted_options()[0].paste.space_before);
     assert!(rig.ui.previews.lock().unwrap().is_empty());
     assert!(
         last_user(&rig).starts_with(&format!("<SELECTED_TEXT>\n{SELECTED}\n</SELECTED_TEXT>")),
@@ -4459,7 +4464,11 @@ async fn a_selection_where_nothing_can_be_typed_forces_the_preview() {
 
     assert_eq!(done.status, UtteranceStatus::Inserted);
     // 편집할 수 없는 곳이라고 읽었으면 같은 창에 넣어도 접지 않는다(화살표 키가 사용자가 고른 칸의 커서를 밀지 않게).
-    assert!(!rig.output.pasted_options()[0].paste.keep_selection);
+    assert_eq!(
+        rig.output.pasted_options()[0].paste.keep_selection,
+        KeepSelection::Off
+    );
+    assert!(!rig.output.pasted_options()[0].paste.space_before);
     let row = rig.row(&done.id);
     assert_eq!(row.fields.output_mode, Some(OutputMode::Preview));
     assert_eq!(row.fields.selection_editable, Some(false));
@@ -4476,7 +4485,10 @@ async fn preview_into_the_editable_field_collapses_the_selection() {
     rig.wait_preview().await;
     rig.dictation.preview_submit(false, None).unwrap();
     within(processing).await.unwrap();
-    assert!(rig.output.pasted_options()[0].paste.keep_selection);
+    assert_eq!(
+        rig.output.pasted_options()[0].paste.keep_selection,
+        KeepSelection::Collapse
+    );
 }
 
 #[tokio::test]
@@ -4492,7 +4504,10 @@ async fn preview_into_another_app_does_not_collapse_its_selection() {
         .preview_submit(false, Some(PreviewTarget::Current))
         .unwrap();
     within(processing).await.unwrap();
-    assert!(!rig.output.pasted_options()[0].paste.keep_selection);
+    assert_eq!(
+        rig.output.pasted_options()[0].paste.keep_selection,
+        KeepSelection::Off
+    );
 }
 
 #[tokio::test]
@@ -4501,7 +4516,10 @@ async fn no_selection_keeps_plain_dictation() {
     let done = within(rig.dictate()).await;
 
     assert_eq!(rig.output.selection_reads.load(Ordering::SeqCst), 1);
-    assert!(!rig.output.pasted_options()[0].paste.keep_selection);
+    assert_eq!(
+        rig.output.pasted_options()[0].paste.keep_selection,
+        KeepSelection::Off
+    );
     assert!(rig.ui.previews.lock().unwrap().is_empty());
     assert!(!last_user(&rig).contains("SELECTED_TEXT"));
     assert_eq!(recording_selections(&rig), vec![None]);
@@ -4548,7 +4566,10 @@ async fn an_excluded_app_or_a_profile_that_turned_it_off_is_not_read() {
     );
     let done = within(rig.dictate()).await;
     assert_eq!(rig.output.selection_reads.load(Ordering::SeqCst), 0);
-    assert!(!rig.output.pasted_options()[0].paste.keep_selection);
+    assert_eq!(
+        rig.output.pasted_options()[0].paste.keep_selection,
+        KeepSelection::Off
+    );
     assert_eq!(rig.row(&done.id).fields.mode, Some(UtteranceMode::Dictate));
 }
 
@@ -4613,10 +4634,52 @@ async fn the_copy_fallback_reads_after_the_recording_starts_and_previews() {
         row.fields.selection_source,
         Some(SelectionSource::CopyFallback)
     );
-    // 복사 키로 읽었으면 편집 가능 여부는 「판단할 수 없음」이라 미리보기로 가고, 넣을 때 선택을 접지 않는다.
+    // 복사 키로 읽었으면 편집 가능 여부는 「판단할 수 없음」이라 미리보기로 간다. 녹음을 시작한 창에 넣으면 붙여넣기
+    // 직전에 오른쪽 화살표 하나로 선택을 접는다(D-62, 미리보기에서 바로 `Enter` 를 눌러도 선택을 바꾸지 않게). 같은 창의
+    // 다른 입력 칸일 수도 있어 공백은 두지 않는다.
     assert_eq!(row.fields.selection_editable, None);
     assert_eq!(row.fields.output_mode, Some(OutputMode::Preview));
-    assert!(!rig.output.pasted_options()[0].paste.keep_selection);
+    assert_eq!(
+        rig.output.pasted_options()[0].paste.keep_selection,
+        KeepSelection::ArrowKey
+    );
+    assert!(!rig.output.pasted_options()[0].paste.space_before);
+}
+
+/// D-62: 복사 키로 읽은 선택도 다른 앱·창에 넣을 때는 접지 않는다.
+#[tokio::test]
+async fn the_copy_fallback_selection_is_not_collapsed_in_another_app() {
+    let rig = selection_rig(
+        "auto",
+        FakeOutput::new(vec![slack()]).copying(SELECTED, Duration::ZERO),
+    );
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    *rig.output.focus.lock().unwrap() = VecDeque::from([Ok(mail())]);
+    rig.dictation
+        .preview_submit(false, Some(PreviewTarget::Current))
+        .unwrap();
+    within(processing).await.unwrap();
+    assert_eq!(
+        rig.output.pasted_options()[0].paste.keep_selection,
+        KeepSelection::Off
+    );
+    assert!(!rig.output.pasted_options()[0].paste.space_before);
+}
+
+/// D-62: 편집 가능한 칸이어도 선택이 줄바꿈으로 끝나면(줄 단위 선택 등) 공백을 넣지 않는다.
+#[tokio::test]
+async fn no_space_after_a_selection_that_ends_with_a_newline() {
+    let rig = selection_rig(
+        "auto",
+        FakeOutput::new(vec![slack()]).selecting("Kim님 PR 리뷰 부탁드려요\n", true),
+    );
+    within(rig.dictate()).await;
+    assert_eq!(
+        rig.output.pasted_options()[0].paste.keep_selection,
+        KeepSelection::Collapse
+    );
+    assert!(!rig.output.pasted_options()[0].paste.space_before);
 }
 
 #[tokio::test]
@@ -4685,7 +4748,10 @@ async fn backspace_while_recording_drops_the_selection() {
     );
     // 맥락 없이 처리한다: 프롬프트·STT 용어·기록·입력 위치 모두.
     assert!(!last_user(&rig).contains("SELECTED_TEXT"));
-    assert!(!rig.output.pasted_options()[0].paste.keep_selection);
+    assert_eq!(
+        rig.output.pasted_options()[0].paste.keep_selection,
+        KeepSelection::Off
+    );
     let row = rig.row(&done.id);
     assert_eq!(row.fields.mode, Some(UtteranceMode::Dictate));
     assert!(row.fields.selected_text.is_none() && row.fields.selected_text_len.is_none());
@@ -4748,7 +4814,10 @@ async fn a_short_utterance_skips_the_llm_without_the_selection_but_keeps_it() {
     assert_eq!(llm.calls(), 0);
     assert_eq!(rig.output.pasted_texts(), vec!["좋아요"]);
     // LLM 을 건너뛰어도 선택은 맥락이었고 덮어쓰지 않는다.
-    assert!(rig.output.pasted_options()[0].paste.keep_selection);
+    assert_eq!(
+        rig.output.pasted_options()[0].paste.keep_selection,
+        KeepSelection::Collapse
+    );
     let row = rig.row(&done.id);
     assert_eq!(
         row.fields.llm_skipped_reason.as_deref(),

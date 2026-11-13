@@ -13,7 +13,7 @@ use std::sync::Arc;
 use talkloft_config::profiles::FocusChange;
 
 use crate::focus::{FocusError, FocusProbe, FocusedApp};
-use crate::paste::{PasteError, PasteGuard, PasteInFlight, PasteOptions, Paster};
+use crate::paste::{KeepSelection, PasteError, PasteGuard, PasteInFlight, PasteOptions, Paster};
 
 /// 발화가 취소됐는지. 앱이 녹음 세션의 취소 신호를 넘긴다(platform 은 core 를 모른다).
 pub type CancelCheck = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -200,13 +200,23 @@ impl<F: FocusProbe + Send + Sync + 'static, B: InsertBackend> TextInserter<F, B>
             cancelled,
         });
         // talkloft: 선택을 접는 것(D-20 맥락 방식)은 녹음을 시작한 앱에 붙일 때뿐이다. `on_focus_change: paste` 로
-        // 지금 앞에 있는 다른 앱에 붙이면 그 앱의 선택은 맥락이 아니다.
+        // 지금 앞에 있는 다른 앱에 붙이면 그 앱의 선택은 맥락이 아니다. 선택 뒤 띄어쓰기(D-62)도 접을 때만 붙인다.
         let mut paste = options.paste;
-        if paste.keep_selection && !matches!(&now, Ok(now) if started_in.is_same_target(now)) {
-            paste.keep_selection = false;
+        if paste.keep_selection.is_on()
+            && !matches!(&now, Ok(now) if started_in.is_same_target(now))
+        {
+            paste.keep_selection = KeepSelection::Off;
         }
+        let spaced;
+        let pasted_text = if paste.keep_selection.is_on() && paste.space_before {
+            spaced = format!(" {text}");
+            spaced.as_str()
+        } else {
+            text
+        };
+        paste.space_before = false;
         let reason = match plan {
-            InsertPlan::Paste => match self.backend.paste(text, &paste, guard.clone()) {
+            InsertPlan::Paste => match self.backend.paste(pasted_text, &paste, guard.clone()) {
                 Ok(in_flight) => return Ok(InsertOutcome::Pasted(in_flight)),
                 Err(PasteError::Cancelled) => return Ok(InsertOutcome::Cancelled),
                 Err(PasteError::Withdrawn(reason)) => {
@@ -276,7 +286,7 @@ mod tests {
         pasted: RefCell<Vec<String>>,
         copied: RefCell<Vec<String>>,
         /// 붙여넣기마다 받은 `keep_selection`.
-        kept: RefCell<Vec<bool>>,
+        kept: RefCell<Vec<KeepSelection>>,
     }
 
     impl InsertBackend for FakeBackend {
@@ -385,25 +395,59 @@ mod tests {
     /// 앱의 선택은 접지 않는다(맥락이 아니다).
     #[test]
     fn the_selection_is_kept_only_in_the_starting_app() {
-        let keep = InsertOptions {
+        for how in [KeepSelection::Collapse, KeepSelection::ArrowKey] {
+            let keep = InsertOptions {
+                paste: PasteOptions {
+                    keep_selection: how,
+                    ..PasteOptions::default()
+                },
+                on_focus_change: FocusChange::Paste,
+            };
+            let same = inserter(Ok(app(1)), FakeBackend::default());
+            same.insert(TEXT, &app(1), &keep, never()).unwrap();
+            assert_eq!(*same.backend().kept.borrow(), [how]);
+
+            let other = inserter(Ok(app(2)), FakeBackend::default());
+            let out = other.insert(TEXT, &app(1), &keep, never()).unwrap();
+            assert!(matches!(out, InsertOutcome::Pasted(_)));
+            assert_eq!(*other.backend().kept.borrow(), [KeepSelection::Off]);
+
+            let unknown = inserter(Err(FocusError::NoForegroundApp), FakeBackend::default());
+            unknown.insert(TEXT, &app(1), &keep, never()).unwrap();
+            assert_eq!(*unknown.backend().kept.borrow(), [KeepSelection::Off]);
+        }
+    }
+
+    /// D-62: 선택 뒤 띄어쓰기는 선택을 접어 그 뒤에 붙일 때만 붙인다. 다른 앱에 붙이거나 선택을 접지 않으면 붙이지
+    /// 않는다.
+    #[test]
+    fn the_space_before_goes_only_after_a_kept_selection() {
+        let spaced = InsertOptions {
             paste: PasteOptions {
-                keep_selection: true,
+                keep_selection: KeepSelection::Collapse,
+                space_before: true,
                 ..PasteOptions::default()
             },
             on_focus_change: FocusChange::Paste,
         };
         let same = inserter(Ok(app(1)), FakeBackend::default());
-        same.insert(TEXT, &app(1), &keep, never()).unwrap();
-        assert_eq!(*same.backend().kept.borrow(), [true]);
+        same.insert(TEXT, &app(1), &spaced, never()).unwrap();
+        assert_eq!(*same.backend().pasted.borrow(), [format!(" {TEXT}")]);
 
         let other = inserter(Ok(app(2)), FakeBackend::default());
-        let out = other.insert(TEXT, &app(1), &keep, never()).unwrap();
-        assert!(matches!(out, InsertOutcome::Pasted(_)));
-        assert_eq!(*other.backend().kept.borrow(), [false]);
+        other.insert(TEXT, &app(1), &spaced, never()).unwrap();
+        assert_eq!(*other.backend().pasted.borrow(), [TEXT]);
 
-        let unknown = inserter(Err(FocusError::NoForegroundApp), FakeBackend::default());
-        unknown.insert(TEXT, &app(1), &keep, never()).unwrap();
-        assert_eq!(*unknown.backend().kept.borrow(), [false]);
+        let not_kept = InsertOptions {
+            paste: PasteOptions {
+                space_before: true,
+                ..PasteOptions::default()
+            },
+            on_focus_change: FocusChange::Paste,
+        };
+        let plain = inserter(Ok(app(1)), FakeBackend::default());
+        plain.insert(TEXT, &app(1), &not_kept, never()).unwrap();
+        assert_eq!(*plain.backend().pasted.borrow(), [TEXT]);
     }
 
     #[test]

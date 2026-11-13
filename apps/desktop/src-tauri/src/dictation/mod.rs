@@ -28,7 +28,7 @@ use talkloft_core::{
 };
 use talkloft_platform::{
     ClipboardOnlyReason, CommandKind, FocusError, FocusedApp, HotkeyBusy, HotkeyCommand,
-    InsertOptions, PasteOptions, ReceiptStatus, SelectionRead,
+    InsertOptions, KeepSelection, PasteOptions, ReceiptStatus, SelectionRead,
 };
 use talkloft_runtime::logging::ContentLog;
 use talkloft_runtime::{Assembly, AssemblyError, WarmUpRunning};
@@ -1178,7 +1178,7 @@ impl Dictation {
                 // 직전에 선택을 끝으로 접고, 편집할 수 없거나 판단할 수 없으면 `output.mode` 와 상관없이 미리보기.
                 if let Some(context) = &context {
                     if context.editable == Some(true) {
-                        options.paste.keep_selection = true;
+                        options.paste.keep_selection = KeepSelection::Collapse;
                     } else if mode != OutputMode::Preview {
                         tracing::info!(utterance = %job.id, "preview forced: the selection is not in an editable field");
                         mode = OutputMode::Preview;
@@ -1203,13 +1203,10 @@ impl Dictation {
                             turn,
                         } => {
                             options.paste.press_enter |= enter;
-                            // 접근성으로 편집 가능한 칸이라고 읽었고 그 칸(같은 창)에 넣을 때만 선택을 접는다. 편집할 수
-                            // 없거나 판단할 수 없는(복사 키로 읽은) 곳은 접지 않는다 — 접근성으로 범위를 못 읽으면 오른쪽
-                            // 화살표를 보내 사용자가 클릭한 칸의 커서를 밀거나 대화 기록으로 키가 간다. 다른 앱·창에 넣으면
-                            // 그곳의 선택은 맥락이 아니다.
-                            options.paste.keep_selection =
-                                context.as_ref().is_some_and(|c| c.editable == Some(true))
-                                    && started_in.is_same_target(&job.focus);
+                            options.paste.keep_selection = keep_in_preview(
+                                context.as_ref(),
+                                started_in.is_same_target(&job.focus),
+                            );
                             let inserted = draft.text().expose().clone();
                             edited = Some(draft);
                             Some((inserted, started_in, Some(turn)))
@@ -1225,6 +1222,17 @@ impl Dictation {
                 match target {
                     None => (UtteranceStatus::Cancelled, None),
                     Some((text, started_in, turn)) => {
+                        // 선택 뒤에 붙일 때 서로 붙지 않게 공백 하나(D-62). 접근성으로 편집 가능하다고 읽은 칸을 접을
+                        // 때만이다 — 복사 키로 읽은 선택은 같은 창의 다른 입력 칸에 넣을 수도 있어 붙일 곳이 선택 바로
+                        // 뒤인지 모른다. 실제로 접을 때만 platform 이 넣는다.
+                        options.paste.space_before = options.paste.keep_selection
+                            == KeepSelection::Collapse
+                            && context.as_ref().is_some_and(|c| {
+                                talkloft_core::selection::space_after_selection(
+                                    c.text.expose(),
+                                    &text,
+                                )
+                            });
                         let (delivery, waited) = self
                             .deliver(text, started_in, options, job.cancel.clone(), turn)
                             .await;
@@ -2498,6 +2506,24 @@ async fn delivered_status(delivery: Delivery) -> (UtteranceStatus, Option<Notice
 }
 
 /// 프로필 `output` 의 붙여넣기 설정. 프로필이 없으면 기본값(바로 입력, Enter 안 누름, 포커스가 바뀌면 클립보드).
+/// 미리보기에서 넣을 때 선택을 어떻게 접나(「맥락 방식의 입력 위치」, D-62). `same_target` 은 넣을 곳이 녹음을 시작한
+/// 창과 같은가. 다른 앱·창에 넣으면 그곳의 선택은 맥락이 아니라 접지 않는다.
+///
+/// - 접근성으로 편집 가능한 칸이라고 읽었으면 접근성으로(실패하면 화살표) 접는다.
+/// - 복사 키로 읽었으면 접근성은 그 선택을 모르므로 오른쪽 화살표 하나로 접는다. 접지 않으면 미리보기에서 바로 `Enter`
+///   를 눌렀을 때 붙여넣기가 선택을 바꾼다(규칙 8). 대가: 편집할 수 없는 곳에 포커스가 남아 있으면 화살표는 그리로 간다.
+/// - 접근성으로 편집할 수 없는 곳이라고 읽었으면 접지 않는다 — 화살표가 사용자가 클릭한 칸의 커서를 밀거나 대화 기록으로
+///   간다.
+fn keep_in_preview(context: Option<&SelectionContext>, same_target: bool) -> KeepSelection {
+    match context {
+        Some(c) if same_target && c.editable == Some(true) => KeepSelection::Collapse,
+        Some(c) if same_target && c.source == SelectionSource::CopyFallback => {
+            KeepSelection::ArrowKey
+        }
+        _ => KeepSelection::Off,
+    }
+}
+
 fn insert_options(output: Option<&ProfileOutput>, platform: Platform) -> InsertOptions {
     let default = ProfileOutput::default();
     let output = output.unwrap_or(&default);

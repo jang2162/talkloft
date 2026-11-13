@@ -201,3 +201,26 @@ fn terms_are_capped() {
 fn hangul_only_text_has_no_terms() {
     assert!(context_terms("내일 회의는 세 시에 하자").is_empty());
 }
+
+// --- 선택 뒤 띄어쓰기 (D-62) ---
+
+#[test]
+fn a_space_goes_between_a_selection_and_a_result_that_would_touch() {
+    assert!(space_after_selection("설명합니다.", "이 문장을 고쳐 줘"));
+    assert!(space_after_selection("Kim님", "PR 봤어요"));
+}
+
+#[test]
+fn no_space_when_either_side_already_has_one() {
+    assert!(!space_after_selection("설명합니다. ", "이 문장을"));
+    assert!(!space_after_selection("한 줄\n", "다음 줄"));
+    assert!(!space_after_selection("설명합니다.\t", "이 문장을"));
+    assert!(!space_after_selection("설명합니다.", " 이 문장을"));
+    assert!(!space_after_selection("설명합니다.", "\n이 문장을"));
+}
+
+#[test]
+fn no_space_for_an_empty_side() {
+    assert!(!space_after_selection("", "이 문장을"));
+    assert!(!space_after_selection("설명합니다.", ""));
+}

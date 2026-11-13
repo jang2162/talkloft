@@ -552,21 +552,34 @@ pub(super) fn copy_selection(
         let text = pasteboard
             .stringForType(unsafe { NSPasteboardTypeString })
             .map(|s| s.to_string());
+        // D-62: a VS Code-family editor copies the current line when nothing is selected and marks
+        // it in its editor data; that copy is no selection.
+        let data_for = |name: &str| {
+            pasteboard
+                .dataForType(&NSString::from_str(name))
+                .map(|data| data.to_vec())
+        };
+        let empty_selection = crate::selection::copied_without_selection(
+            data_for(crate::selection::VSCODE_EDITOR_DATA).as_deref(),
+            data_for(crate::selection::WEB_CUSTOM_DATA).as_deref(),
+        );
         // Guarded restore: `copied` is the count we saw in an earlier main-thread turn. If it moved
         // since, someone wrote after the app's copy; keep theirs.
         let restored = may_restore_after_copy(copied, pasteboard.changeCount())
             && restore(&pasteboard, &saved);
-        Ok((text, restored))
+        Ok((text, empty_selection, restored))
     });
     drop(permit);
     match read {
-        OnMain::Finished(Ok((text, restored))) => {
+        OnMain::Finished(Ok((text, empty_selection, restored))) => {
+            // Only the verdict and the length; never the text or the editor data (rule 3).
             info!(
                 restored,
+                empty_selection,
                 chars = text.as_ref().map(|t| t.chars().count()),
                 "[reliable-paste] copy fallback read the selection"
             );
-            Ok(text)
+            Ok(text.filter(|_| !empty_selection))
         }
         OnMain::Finished(Err(e)) => Err(e),
         // The read (and its guarded restore) may still run when the main thread wakes up.

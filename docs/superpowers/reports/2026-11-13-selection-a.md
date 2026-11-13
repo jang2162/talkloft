@@ -186,3 +186,79 @@ main `9adebeb`(통계 수정과 이 작업을 합친 것)을 확인용 워크트
 - **VS Code 실제 선택: 미리보기에서 바로 `Enter` 를 누르면 선택한 줄이 결과로 바뀌었다.** 복사 키로 읽은 선택은 편집 가능 여부를 몰라 접지 않기 때문이다(리뷰 반영 1회차 4번).
 - **보지 못함:** 알약 「선택 N자」·첫 API 알림(알약 창이 접근성 트리에 없음), 수정 키 섞임(합성 수정 키를 녹음 키로 받지 않음).
 - **덤:** 선택 뒤에 붙을 때 띄어쓰기가 없다(「설명합니다.이 문장을」). 클립보드를 되돌릴 때마다 Maccy 기록에 원래 클립보드 값이 새 복사로 다시 올라온다.
+
+## D-62 보완 (2026-11-14)
+
+[D-62](../../adr/d-62-selection-copy-fallback-fixes.md)는 위 「병합 뒤 실제 앱 확인」에서 나온 셋을 다룬 사용자 결정이다(「추천대로」). 띄어쓰기를 접근성 경로에만 두는 것은 작업 중에 물어 코디네이터가 판단했다. 브랜치 `feat/selection-a-fix`, 기준 main `e2a29cf`.
+
+### 만든 것
+
+| 결정 | 한 일 | 자리 |
+| --- | --- | --- |
+| VS Code 빈 선택 → 선택 없음 | 복사 키 대체가 클립보드를 되돌리기 전에 `vscode-editor-data` 형식과 `org.chromium.web-custom-data` 묶음을 읽는다. 묶음은 Chromium `Pickle` 로, 4바이트 경계에서 (이름 길이, UTF-16 이름)을 찾아 바로 뒤의 값을 읽는다. 그 JSON 의 `isFromEmptySelection` 이 참이면 `Ok(None)`. 로그에는 `empty_selection` 판정만 남긴다 | platform `selection::copied_without_selection`(순수), `paste::macos::copy_selection` |
+| 복사 키로 읽은 선택 → 같은 창이면 화살표 | `PasteOptions::keep_selection` 이 `bool` 에서 `KeepSelection { Off, Collapse, ArrowKey }` 로 바뀌었다. 미리보기 입력에서 앱 `keep_in_preview` 가 고른다. 같은 창이면서 접근성으로 편집 가능 → `Collapse`, 같은 창이면서 복사 키 → `ArrowKey`, 그 밖 → `Off`. `ArrowKey` 는 `selection::collapse_by_arrow`(오른쪽 화살표 하나). 다른 앱이면 platform `TextInserter::insert` 가 지금처럼 끈다 | platform `paste::KeepSelection`·`keep_selection`, `selection::collapse_by_arrow`, 앱 `keep_in_preview` |
+| 선택 뒤 띄어쓰기 | 앱은 `keep_selection == Collapse` 이고 `space_after_selection(맥락 텍스트, 결과)` 이 참일 때 `PasteOptions::space_before` 를 켠다. platform `insert` 는 실제로 접을 때만(같은 앱) 붙여넣는 텍스트 앞에 공백 하나를 둔다. 클립보드에만 남길 때와 기록의 `final_text` 에는 공백이 없다 | core `selection::space_after_selection`(순수), platform `insert`, 앱 `Dictation::process` |
+
+### 판단
+
+1. **VS Code 표시의 자리.** 브리프는 페이스트보드에 `vscode-editor-data` 형식이 있다고 적었다. 그런데 설치된 VS Code(`workbench.desktop.main.js`)를 보면 복사 이벤트에서 `clipboardData.setData("vscode-editor-data", JSON)` 으로 싣는다. Chromium 은 macOS 에서 이것을 `org.chromium.web-custom-data` 묶음에 넣는다. 그래서 둘 다 본다. 결정을 바꾼 것은 아니고, 표시를 찾는 자리를 정한 것이다. 묶음의 항목 수 폭에 기대지 않으려고 이름으로 찾는다.
+2. **띄어쓰기는 접근성 경로에만**(코디네이터 판단, 물음 `msg_cdbdc76fb2ea`). 「같은 창」은 pid·창 단위다. 그래서 복사 키 경로에서 같은 창의 다른 입력 칸(Slack 지난 메시지 → 입력 칸 클릭)에 넣으면 공백이 그 칸 맨 앞에 들어간다. 대가로 VS Code 에서 바로 `Enter` 하면 결과가 선택에 붙을 수 있다. D-62 「대가」에 적었다.
+3. **화살표의 같은 창 대가를 더 적었다.** 결정이 적은 대가는 「편집할 수 없는 곳에 포커스가 남으면 화살표가 그리로 간다」였다. 여기에 「같은 창의 다른 칸을 클릭했으면 그 칸 커서가 한 글자 밀린다(끝이거나 비었으면 영향 없음)」를 더했다. 결정의 「같은 창이면」에서 그대로 나오는 결과다. manual-check 의 옛 문장(「커서 가운데 → 한 글자 밀리지 않는다(복사 키로 읽은 선택은 접지 않는다)」)은 이 규칙과 맞지 않아 「미리보기에서 바로 `Enter`」 확인으로 바꿨다.
+4. **공백은 붙여넣는 글자에만 넣고 `final_text` 에는 넣지 않는다.** 기록의 결과는 정리 결과 그대로다. `paste_last` 는 커서 자리에 넣으므로 이 공백이 필요 없다.
+5. **붙여넣기 띄어쓰기 규칙은 설계에 없었다.** text-insertion.md 에도 없어 새로 정했다(D-62 결정 3, selection-context.md 「맥락 방식의 입력 위치」).
+
+### 검증
+
+- `cargo fmt --all --check`: 통과
+- `cargo clippy --workspace --all-targets -- -D warnings`: 경고 없음
+- `cargo test --workspace --no-fail-fast`: 통과 1675, 실패 0, 무시 56(`paste::macos` 5개 실행). 기준 main 1665 에 새 시험 10개가 더해졌다.
+- UI(`apps/desktop/ui`): `pnpm test` 통과 153, `pnpm typecheck`·`pnpm lint` 통과
+- 바인딩: `export_bindings` 로 다시 만들었고 `bindings.ts` 는 바뀌지 않았다(platform 옵션은 UI 에 나가지 않는다).
+
+새 시험: platform `selection::tests::{a_vscode_copy_without_a_selection_is_no_selection, a_vscode_copy_of_a_real_selection_is_used, a_copy_without_the_editor_data_is_used, broken_editor_data_is_used_as_copied}`(형식 없음·참·거짓·깨진 JSON·잘린 묶음), `insert::tests::the_space_before_goes_only_after_a_kept_selection`, core `selection::tests` 3개(`a_space_goes_between…`, `no_space_when_either_side_already_has_one`, `no_space_for_an_empty_side`), 앱 `dictation::tests::{the_copy_fallback_selection_is_not_collapsed_in_another_app, no_space_after_a_selection_that_ends_with_a_newline}`. 고친 시험: `the_copy_fallback_reads_after_the_recording_starts_and_previews`(이제 `ArrowKey`·공백 없음), `a_selection_in_an_editable_field_is_context_and_is_not_overwritten`(공백), `the_selection_is_kept_only_in_the_starting_app`(두 방식), `keep_selection` 단언 9곳(`bool` → `KeepSelection`).
+
+### 구분력
+
+프로덕션 코드만 되돌리고 `--no-fail-fast` 로 돌렸다. 파일은 스크래치에 둔 사본으로 직접 되돌려 `cmp` 로 같음을 확인했다(`git status` 는 이 작업의 변경만).
+
+| 되돌린 것 | 실패한 시험 |
+| --- | --- |
+| `copied_without_selection` 이 늘 거짓 | `a_vscode_copy_without_a_selection_is_no_selection` |
+| `keep_in_preview` 의 복사 키 갈래를 뺌 | `the_copy_fallback_reads_after_the_recording_starts_and_previews` |
+| 복사 키 갈래의 같은 창 조건을 뺌 | `the_copy_fallback_selection_is_not_collapsed_in_another_app` |
+| 앱이 `space_before` 를 켜지 않음 | `a_selection_in_an_editable_field_is_context_and_is_not_overwritten` |
+| 앱이 `ArrowKey` 에도 `space_before` 를 켬 | `the_copy_fallback_reads_after_the_recording_starts_and_previews` |
+| 앱이 판정 없이 늘 공백 | `no_space_after_a_selection_that_ends_with_a_newline` |
+| platform 이 공백을 넣지 않음 / 접지 않아도 넣음 | `the_space_before_goes_only_after_a_kept_selection`(둘 다) |
+| `space_after_selection` 이 늘 참 | `no_space_when_either_side_already_has_one`, `no_space_for_an_empty_side` |
+
+**단위 시험이 없는 곳:** 두 군데다. ① `paste::macos::copy_selection` 이 두 형식을 읽어 판정에 넘기고 `Ok(None)` 으로 거르는 연결부. 일반 클립보드를 써서 시험이 사용자의 클립보드를 건드리기 때문이다(앞 절의 `copy_selection` 과 같은 이유). ② `keep_selection` 이 `ArrowKey` 일 때 실제 화살표 키를 보내는 분기(실제 키 입력). 둘 다 앱 확인에서 본다.
+
+### 앱 확인에서 볼 것 (manual-check.md 의 행 이름)
+
+- 「선택 텍스트 (맥락: 복사 키 대체)」 ②: 선택 없이 VS Code(있으면 Cursor 도)에서 받아쓰면 「선택」 표시가 없고 미리보기가 강제되지 않는지. 로그 `empty_selection=true` 와 클립보드 복원도 본다. **표시를 못 찾으면**(`empty_selection=false` 인데 지금 줄이 맥락으로 들어감), 그 VS Code 판에서 클립보드 형식 목록이 무엇인지 적는다.
+- 같은 행 「미리보기에서 바로 `Enter`」: VS Code 에서 고른 낱말이 그대로 남고 결과가 뒤에 붙는지(`collapse` 가 `ArrowKey`). 다른 앱에 넣으면 화살표를 보내지 않는지.
+- 「선택 텍스트 (맥락: 읽기와 입력 위치)」: TextEdit 에서 마침표로 끝나는 문장을 선택하면 「설명합니다. 이 문장을」처럼 공백 하나 뒤에 붙는지. 줄바꿈까지 선택했으면 공백이 없는지.
+- 대가 확인(선택): Slack 처럼 복사 키로 읽는 앱에서 지난 메시지를 선택해 받아쓰고, 같은 창의 입력 칸에 글을 써 둔 채 커서를 가운데 두고 `Enter` → 커서가 한 글자 밀린 자리에 붙는다(D-62 「대가」). 공백은 생기지 않아야 한다.
+
+### 바뀐 파일
+
+- `M` `Cargo.lock`
+- `M` `apps/desktop/src-tauri/src/dictation/mod.rs`
+- `M` `apps/desktop/src-tauri/src/dictation/tests.rs`
+- `M` `crates/core/src/selection.rs`
+- `M` `crates/core/src/selection/tests.rs`
+- `M` `crates/platform/Cargo.toml`
+- `M` `crates/platform/src/insert.rs`
+- `M` `crates/platform/src/lib.rs`
+- `M` `crates/platform/src/paste/macos.rs`
+- `M` `crates/platform/src/paste/mod.rs`
+- `M` `crates/platform/src/selection/mod.rs`
+- `A` `docs/adr/d-62-selection-copy-fallback-fixes.md`
+- `M` `docs/adr/d-20-selection-context.md`
+- `M` `docs/adr/readme.md`
+- `M` `docs/guides/design/selection-context.md`
+- `M` `docs/guides/manual-check.md`
+- `M` `docs/superpowers/reports/2026-11-13-selection-a.md`
+
+띄운 것: 없음(실제 앱·개발 서버를 띄우지 않았다) / 끈 것: 없음

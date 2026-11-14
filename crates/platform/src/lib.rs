@@ -18,6 +18,7 @@ pub mod paste;
 pub mod permissions;
 pub mod secure_input;
 pub mod selection;
+pub mod window;
 
 pub use apps::{installed_apps, InstalledApp};
 pub use caret::{place_near_caret, Caret, CaretProbe, Screen, ScreenRect, SystemCaret};

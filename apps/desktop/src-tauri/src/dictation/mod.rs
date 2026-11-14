@@ -193,6 +193,11 @@ pub trait UiEvents: Send + Sync {
     /// 열린 패널의 내용이 바뀌었다(다시 정리·다시 말하기, D-61). 화면은 선택·모드를 둔 채 다시 읽는다. 내용은 싣지
     /// 않는다. 기본은 아무것도 하지 않는다(패널이 없는 시험용 구현).
     fn preview_changed(&self, _id: UtteranceId) {}
+    /// 닫은 미리보기 패널이 윈도 서버의 화면에서 내려갔는지 한 번 본다(D-63). 내려가기 전에 보낸 키는 패널(우리
+    /// 프로세스)로 갈 수 있다. 블로킹이지만 짧다. 기본은 내려갔다(패널이 없는 시험용 구현).
+    fn preview_off_screen(&self) -> bool {
+        true
+    }
 }
 
 pub struct Ports {
@@ -1200,8 +1205,10 @@ impl Dictation {
                             draft,
                             enter,
                             started_in,
+                            hold_keys,
                             turn,
                         } => {
+                            options.hold_keys = hold_keys;
                             options.paste.press_enter |= enter;
                             options.paste.keep_selection = keep_in_preview(
                                 context.as_ref(),
@@ -1395,9 +1402,12 @@ impl Dictation {
         );
         match decision {
             Decision::Insert { enter, target } if !empty => {
+                // 패널이 화면에서 내려가기 전에 키를 보내면 키가 패널(우리 프로세스)로 갈 수 있다(D-63). 원래 앱을
+                // 앞으로 가져오는 것도 그 뒤에 한다. 내려가지 않으면 키를 붙잡는다.
+                let hold_keys = !self.panel_off_screen(job.id).await;
                 let started_in = match target {
                     Target::Original { reactivate } => {
-                        if reactivate {
+                        if reactivate && !hold_keys {
                             self.reactivate(&job.focus).await;
                         }
                         job.focus.clone()
@@ -1408,11 +1418,48 @@ impl Dictation {
                     draft,
                     enter,
                     started_in,
+                    hold_keys,
                     turn,
                 }
             }
             _ => Previewed::Cancelled { draft: Some(draft) },
         }
+    }
+
+    /// 닫은 미리보기 패널이 윈도 서버의 화면에서 내려갈 때까지 [`PANEL_OFF_SCREEN_POLL`] 마다 본다(D-63). 내려갔으면
+    /// `true`. [`PANEL_OFF_SCREEN_LIMIT`] 을 넘기면 `false` — 키를 보내지 않는다.
+    ///
+    /// `orderOut` 과 붙여넣기 거래는 같은 메인 스레드 작업 줄로 차례대로 돌지만, tao 는 그 줄을 한 번에 비워 둘 사이에
+    /// 런 루프가 돌지 않을 수 있다. 그동안 윈도 서버는 패널을 화면에 둔 채 키 포커스를 넘기지 않는다. 그래서 같은
+    /// 프로세스의 창 상태가 아니라 윈도 서버의 화면 목록을 본다. 보는 동안 메인 스레드를 쥐지 않는다.
+    async fn panel_off_screen(&self, id: UtteranceId) -> bool {
+        let ui = Arc::clone(&self.ports.ui);
+        let started = Instant::now();
+        let off = tokio::task::spawn_blocking(move || {
+            loop {
+                if ui.preview_off_screen() {
+                    return true;
+                }
+                if started.elapsed() >= PANEL_OFF_SCREEN_LIMIT {
+                    return false;
+                }
+                std::thread::sleep(PANEL_OFF_SCREEN_POLL);
+            }
+        })
+        .await
+        .unwrap_or(false);
+        let waited_ms = millis(started.elapsed());
+        if off {
+            tracing::info!(utterance = %id, waited_ms, "preview panel off screen before the keys");
+        } else {
+            tracing::warn!(
+                utterance = %id,
+                waited_ms,
+                reason = "panel_still_on_screen",
+                "keys held: the preview panel did not leave the screen in time"
+            );
+        }
+        off
     }
 
     /// 녹음을 시작한 앱을 앞으로 가져오고, 앞에 올 때까지 잠깐 기다린다. 오지 않으면 그대로 간다 — 붙여넣기 직전의 같은
@@ -2399,6 +2446,8 @@ enum Previewed {
         /// `⌘Enter`.
         enter: bool,
         started_in: FocusedApp,
+        /// 패널이 상한 안에 화면에서 내려가지 않았다(D-63). 키를 보내지 않고 클립보드에만 남긴다.
+        hold_keys: bool,
         /// 패널의 차례. 입력을 마칠 때까지 쥔다.
         turn: tokio::sync::OwnedRwLockWriteGuard<()>,
     },
@@ -2412,6 +2461,10 @@ fn millis(duration: Duration) -> u64 {
 
 /// 원래 앱을 앞으로 가져온 뒤 앞에 왔는지 볼 횟수와 간격(최대 0.5초).
 const REACTIVATE_POLLS: u32 = 10;
+/// 미리보기 패널을 닫은 뒤 패널이 화면에서 내려가기를 기다리는 상한과 다시 보는 간격(D-63). 넘기면 키를 보내지 않고
+/// 클립보드에만 남긴다.
+const PANEL_OFF_SCREEN_LIMIT: Duration = Duration::from_millis(500);
+const PANEL_OFF_SCREEN_POLL: Duration = Duration::from_millis(5);
 const REACTIVATE_POLL: Duration = Duration::from_millis(50);
 
 /// 처리 작업이 `settle` 에 닿지 못하고 끝나면(패닉) 그 발화를 정리한다. 안 그러면 처리 중으로 남아 `retry_last` 가
@@ -2539,6 +2592,7 @@ fn insert_options(output: Option<&ProfileOutput>, platform: Platform) -> InsertO
     InsertOptions {
         paste,
         on_focus_change: output.on_focus_change,
+        hold_keys: false,
     }
 }
 
@@ -2570,7 +2624,10 @@ fn clipboard_reason(reason: &ClipboardOnlyReason) -> ClipboardReason {
         ClipboardOnlyReason::FocusUnknown(_) => ClipboardReason::FocusUnknown,
         ClipboardOnlyReason::AccessibilityDenied => ClipboardReason::AccessibilityDenied,
         ClipboardOnlyReason::InputBlocked => ClipboardReason::InputBlocked,
-        ClipboardOnlyReason::PasteFailed(_) => ClipboardReason::PasteFailed,
+        // D-63: 키를 붙잡은 것도 사용자에게는 붙여넣지 못한 것이다. 로그는 따로 남긴다(`panel_off_screen`).
+        ClipboardOnlyReason::PasteFailed(_) | ClipboardOnlyReason::KeysHeld => {
+            ClipboardReason::PasteFailed
+        }
     }
 }
 

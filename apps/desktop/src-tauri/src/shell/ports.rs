@@ -636,6 +636,10 @@ impl UiEvents for TauriUi {
         self.preview.set(open);
     }
 
+    fn preview_off_screen(&self) -> bool {
+        self.preview.off_screen()
+    }
+
     fn preview_changed(&self, id: UtteranceId) {
         // 패널 창에만 보낸다. 내용은 싣지 않는다(패널이 `preview_view` 로 읽는다).
         let changed = PreviewPanelChanged {

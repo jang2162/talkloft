@@ -12,7 +12,7 @@ use talkloft_core::{
     AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, ProviderError, Sensitive,
     SttCapabilities, SttChain, SttProvider, SttRequest, SttResult, TraceRecorder, async_trait,
 };
-use talkloft_platform::insert::{InsertPlan, plan_insert};
+use talkloft_platform::insert::{InsertPlan, plan_with_options};
 use talkloft_platform::{
     ClipboardOnlyReason, CommandKind, FocusError, FocusedApp, HotkeyCommand, InsertOptions,
     KeepSelection, ReceiptStatus, WindowTitle,
@@ -469,7 +469,7 @@ impl LlmSource for FakeLlmSource {
 
 // --- 가짜 포커스·붙여넣기 ------------------------------------------------------------------
 
-/// 붙여넣을지는 platform 의 판단(`plan_insert`)을 그대로 쓴다. 실제 클립보드·키 입력만 기록으로 바꾼다.
+/// 붙여넣을지는 platform 의 판단(`plan_with_options`)을 그대로 쓴다. 실제 클립보드·키 입력만 기록으로 바꾼다.
 struct FakeOutput {
     /// `focused_app` 이 차례로 돌려줄 값. 마지막 값은 계속 쓴다.
     focus: Mutex<VecDeque<Result<FocusedApp, FocusError>>>,
@@ -490,6 +490,9 @@ struct FakeOutput {
     copied: Mutex<Option<&'static str>>,
     copy_delay: Mutex<Duration>,
     copies: AtomicUsize,
+    /// 입력 흐름의 차례(D-63). 패널 쪽(`FakeUi`)과 나눠 쓴다: `hide`·`on_screen`·`off_screen`(패널), `activate`·`insert`
+    /// (여기).
+    order: Arc<Mutex<Vec<&'static str>>>,
 }
 
 impl FakeOutput {
@@ -507,6 +510,7 @@ impl FakeOutput {
             copied: Mutex::new(None),
             copy_delay: Mutex::new(Duration::ZERO),
             copies: AtomicUsize::new(0),
+            order: Arc::default(),
         }
     }
 
@@ -581,8 +585,9 @@ impl Output for FakeOutput {
         if cancel.is_cancelled() {
             return Delivery::Cancelled;
         }
+        self.order.lock().unwrap().push("insert");
         let now = self.focused_app();
-        match plan_insert(started_in, now.as_ref(), options.on_focus_change, true) {
+        match plan_with_options(options, started_in, now.as_ref(), true) {
             InsertPlan::Paste => {
                 self.pasted
                     .lock()
@@ -601,6 +606,7 @@ impl Output for FakeOutput {
     }
 
     fn activate(&self, target: &FocusedApp) -> bool {
+        self.order.lock().unwrap().push("activate");
         self.activated.lock().unwrap().push(target.clone());
         *self.focus.lock().unwrap() = VecDeque::from([Ok(target.clone())]);
         true
@@ -647,6 +653,10 @@ struct FakeUi {
     previews: Mutex<Vec<Option<UtteranceId>>>,
     /// 패널 내용이 바뀌었다고 알린 발화(D-61).
     changed: Mutex<Vec<UtteranceId>>,
+    /// 패널이 화면에서 내려갔는지 물을 때 「아직 있다」로 답할 남은 횟수(D-63). `usize::MAX` 면 끝까지 내려가지 않는다.
+    on_screen_for: AtomicUsize,
+    /// [`FakeOutput`] 의 `order` 와 같은 것(`rig_with` 가 잇는다).
+    order: Arc<Mutex<Vec<&'static str>>>,
 }
 
 impl UiEvents for FakeUi {
@@ -678,7 +688,23 @@ impl UiEvents for FakeUi {
     }
 
     fn preview(&self, open: Option<UtteranceId>) {
+        if open.is_none() {
+            self.order.lock().unwrap().push("hide");
+        }
         self.previews.lock().unwrap().push(open);
+    }
+
+    fn preview_off_screen(&self) -> bool {
+        let left = self.on_screen_for.load(Ordering::SeqCst);
+        if left == 0 {
+            self.order.lock().unwrap().push("off_screen");
+            return true;
+        }
+        if left != usize::MAX {
+            self.on_screen_for.store(left - 1, Ordering::SeqCst);
+        }
+        self.order.lock().unwrap().push("on_screen");
+        false
     }
 
     fn preview_changed(&self, id: UtteranceId) {
@@ -745,7 +771,10 @@ fn rig_with(stt: FakeSttSource, output: FakeOutput, edit: impl FnOnce(&std::path
     let llm = Arc::new(FakeLlmSource::default());
     let output = Arc::new(output);
     let hotkeys = Arc::new(FakeHotkeys::default());
-    let ui = Arc::new(FakeUi::default());
+    let ui = Arc::new(FakeUi {
+        order: Arc::clone(&output.order),
+        ..FakeUi::default()
+    });
     let dictation = Dictation::new(
         Context {
             platform: Platform::MacOs,
@@ -1982,6 +2011,11 @@ fn clipboard_reasons_map_one_to_one() {
     assert_eq!(
         clipboard_reason(&ClipboardOnlyReason::FocusUnknown(FocusError::Unsupported)),
         ClipboardReason::FocusUnknown
+    );
+    // D-63: 키를 붙잡은 것은 붙여넣지 못한 것과 같은 문구다.
+    assert_eq!(
+        clipboard_reason(&ClipboardOnlyReason::KeysHeld),
+        ClipboardReason::PasteFailed
     );
 }
 
@@ -3274,6 +3308,94 @@ async fn choosing_the_current_app_inserts_there() {
     assert_eq!(done.status, UtteranceStatus::Inserted);
     assert!(rig.output.activated.lock().unwrap().is_empty());
     assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+}
+
+// --- 패널이 화면에서 내려간 뒤에 키 (D-63) -----------------------------------------------
+
+/// 입력하면 패널을 닫고, 패널이 윈도 서버의 화면에서 내려간 것을 본 뒤에야 키를 보낸다. 닫기(`orderOut`)를 부른 것만으로는
+/// 키 포커스가 대상 앱에 돌아갔다고 볼 수 없다.
+#[tokio::test]
+async fn the_keys_wait_until_the_panel_is_off_screen() {
+    let rig = preview_rig("preview", vec![slack()]);
+    rig.ui.on_screen_for.store(3, Ordering::SeqCst);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    rig.dictation.preview_submit(false, None).unwrap();
+    let done = within(processing).await.unwrap();
+
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert_eq!(
+        *rig.output.order.lock().unwrap(),
+        vec![
+            "hide",
+            "on_screen",
+            "on_screen",
+            "on_screen",
+            "off_screen",
+            "insert"
+        ]
+    );
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+    assert!(!rig.output.pasted_options()[0].hold_keys);
+}
+
+/// 「원래 앱에 넣기」도 패널이 내려간 뒤에 원래 앱을 앞으로 가져오고 그다음 키를 보낸다.
+#[tokio::test]
+async fn the_original_app_comes_back_after_the_panel_is_off_screen() {
+    let rig = preview_rig("preview", vec![slack()]);
+    rig.ui.on_screen_for.store(1, Ordering::SeqCst);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    *rig.output.focus.lock().unwrap() = VecDeque::from([Ok(mail())]);
+    rig.dictation
+        .preview_submit(false, Some(PreviewTarget::Original))
+        .unwrap();
+    let done = within(processing).await.unwrap();
+
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert_eq!(
+        *rig.output.order.lock().unwrap(),
+        vec!["hide", "on_screen", "off_screen", "activate", "insert"]
+    );
+}
+
+/// 패널이 상한 안에 내려가지 않으면 키를 보내지 않고(원래 앱도 가져오지 않고) 클립보드에만 남기며, 「붙여넣지 못함」으로
+/// 알린다. 「입력함」으로 기록하지 않는다.
+#[tokio::test]
+async fn a_panel_that_stays_on_screen_holds_the_keys() {
+    let rig = preview_rig("preview", vec![slack()]);
+    rig.ui.on_screen_for.store(usize::MAX, Ordering::SeqCst);
+    let processing = rig.speak();
+    rig.wait_preview().await;
+    *rig.output.focus.lock().unwrap() = VecDeque::from([Ok(mail())]);
+    let submitted = std::time::Instant::now();
+    rig.dictation
+        .preview_submit(false, Some(PreviewTarget::Original))
+        .unwrap();
+    let done = within(processing).await.unwrap();
+
+    assert!(submitted.elapsed() >= PANEL_OFF_SCREEN_LIMIT);
+    assert_eq!(done.status, UtteranceStatus::ClipboardOnly);
+    assert!(rig.output.pasted_texts().is_empty());
+    assert!(rig.output.activated.lock().unwrap().is_empty());
+    assert_eq!(*rig.output.clipboard.lock().unwrap(), vec![CLEANED]);
+    let order = rig.output.order.lock().unwrap().clone();
+    assert_eq!(order.first(), Some(&"hide"));
+    assert_eq!(order.last(), Some(&"insert"));
+    assert!(!order.contains(&"off_screen"));
+    assert_eq!(
+        rig.row(&done.id).fields.status,
+        UtteranceStatus::ClipboardOnly
+    );
+    assert_eq!(
+        rig.ui.pills.lock().unwrap().last(),
+        Some(&PillState::Notice {
+            notice: Notice::ClipboardOnly {
+                reason: ClipboardReason::PasteFailed
+            },
+            earlier: false,
+        })
+    );
 }
 
 // --- 다시 말하기·다시 정리 (D-61) ----------------------------------------------------------

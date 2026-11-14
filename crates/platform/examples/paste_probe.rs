@@ -66,6 +66,7 @@ fn main() {
             ..PasteOptions::default()
         },
         on_focus_change: FocusChange::Clipboard,
+        hold_keys: false,
     };
 
     let (tx, rx) = mpsc::channel::<Task>();

@@ -1,7 +1,7 @@
 # 플로팅 UI와 미리보기 편집 (D-19)
 
 - 상태: 확정 (2026-10-10). 녹음 표시(프로필 표시 포함)는 MVP 1단계, 미리보기 편집은 후속 5단계.
-- 관련 결정: [D-19](../../adr/d-19-floating-ui.md), [D-38 녹음 알약과 전체 화면](../../adr/d-38-macos-accessory-pill-full-screen.md), [D-11 텍스트 입력](text-insertion.md), [D-16 단축키와 프로필](hotkeys-profiles.md), [D-20 선택 텍스트 맥락](selection-context.md)
+- 관련 결정: [D-19](../../adr/d-19-floating-ui.md), [D-38 녹음 알약과 전체 화면](../../adr/d-38-macos-accessory-pill-full-screen.md), [D-63 패널이 내려간 뒤에 키](../../adr/d-63-keys-after-the-preview-panel-leaves-the-screen.md), [D-11 텍스트 입력](text-insertion.md), [D-16 단축키와 프로필](hotkeys-profiles.md), [D-20 선택 텍스트 맥락](selection-context.md)
 
 녹음하는 동안 화면에 떠 있는 작은 창(플로팅 UI)에 지금 쓰는 프로필과 녹음 상태를 보여 준다. 프로필에서 미리보기를 켜면, 정리된 텍스트를 바로 붙여넣지 않고 이 창에 문장 단위로 보여 주고, 사용자가 부분부분 고친 뒤 입력한다.
 
@@ -115,7 +115,7 @@ stateDiagram-v2
 
 | OS | 방식 |
 | --- | --- |
-| macOS | 활성화되지 않는 패널(`NSPanel`, nonactivating)을 키 윈도로 만든다. Spotlight처럼 앱을 앞으로 가져오지 않고 키 입력만 받으므로, 대상 앱은 계속 활성 앱이다. 입력하면 패널을 닫고 바로 붙여넣는다 |
+| macOS | 활성화되지 않는 패널(`NSPanel`, nonactivating)을 키 윈도로 만든다. Spotlight처럼 앱을 앞으로 가져오지 않고 키 입력만 받으므로, 대상 앱은 계속 활성 앱이다. 입력하면 패널을 닫고, 패널이 윈도 서버의 화면 목록에서 빠진 것을 본 뒤에 붙여넣는다([D-63](../../adr/d-63-keys-after-the-preview-panel-leaves-the-screen.md)). 5ms 마다 보고 0.5초 안에 빠지지 않으면 키를 보내지 않고 클립보드에만 남긴다. 「원래 앱에 넣기」의 원래 앱 되살리기도 빠진 것을 본 뒤에 한다 |
 | Windows | 패널이 포커스를 가져가고, 입력할 때 녹음 시작 때 기록한 대상 창 핸들로 `SetForegroundWindow`를 호출해 되돌린 뒤 붙여넣는다. 포그라운드 권한은 직전까지 우리 프로세스가 앞에 있었으므로 허용된다 |
 
 붙여넣기 전 "같은 앱인지" 확인(D-11)은 미리보기 뒤에도 그대로 한다. 미리보기 중 사용자가 다른 앱으로 가면 패널은 열린 채로 두고, 입력할 때 원래 대상으로 돌아갈지 지금 앱에 넣을지 묻는다.

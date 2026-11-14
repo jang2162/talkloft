@@ -58,6 +58,9 @@ pub struct InsertOptions {
     pub paste: PasteOptions,
     /// 녹음을 시작한 앱이 더는 앞에 없을 때. 기본은 클립보드에만 남긴다.
     pub on_focus_change: FocusChange,
+    /// 키를 보내면 안 된다고 앱이 알았다(D-63: 미리보기 패널이 상한 안에 화면에서 내려가지 않음). 키를 보내지 않고
+    /// 클립보드에만 남긴다.
+    pub hold_keys: bool,
 }
 
 /// 붙여넣지 않고 클립보드에만 남긴 이유. 데스크톱 앱이 알림 문구를 고른다.
@@ -74,6 +77,8 @@ pub enum ClipboardOnlyReason {
     /// 붙여넣지 못했다. 클립보드에 올리지 못했거나(그 뒤 다시 남김), 붙여넣기 키를 보내지
     /// 못했다(`PasteError::ChordFailed` — 그때는 `Paster`가 이미 텍스트를 남겼다).
     PasteFailed(PasteError),
+    /// 앱이 키를 붙잡았다([`InsertOptions::hold_keys`]). 키가 대상 앱이 아닌 곳으로 갈 수 있었다.
+    KeysHeld,
 }
 
 #[derive(Debug)]
@@ -128,6 +133,20 @@ pub fn plan_insert(
         Err(_) if follow_focus => InsertPlan::Paste,
         Err(e) => InsertPlan::ClipboardOnly(ClipboardOnlyReason::FocusUnknown(e.clone())),
     }
+}
+
+/// [`plan_insert`] 에 앱이 붙잡은 키([`InsertOptions::hold_keys`])를 더한 판단. 붙잡았으면 다른 무엇보다 먼저
+/// 클립보드에만 남긴다.
+pub fn plan_with_options(
+    options: &InsertOptions,
+    started_in: &FocusedApp,
+    now: Result<&FocusedApp, &FocusError>,
+    can_send_keys: bool,
+) -> InsertPlan {
+    if options.hold_keys {
+        return InsertPlan::ClipboardOnly(ClipboardOnlyReason::KeysHeld);
+    }
+    plan_insert(started_in, now, options.on_focus_change, can_send_keys)
 }
 
 pub struct TextInserter<F, B> {
@@ -187,10 +206,10 @@ impl<F: FocusProbe + Send + Sync + 'static, B: InsertBackend> TextInserter<F, B>
             return Ok(InsertOutcome::Cancelled);
         }
         let now = self.focus.focused_app();
-        let plan = plan_insert(
+        let plan = plan_with_options(
+            options,
             started_in,
             now.as_ref(),
-            options.on_focus_change,
             self.backend.can_send_keys(),
         );
         let guard = Arc::new(InsertGuard {
@@ -402,6 +421,7 @@ mod tests {
                     ..PasteOptions::default()
                 },
                 on_focus_change: FocusChange::Paste,
+                hold_keys: false,
             };
             let same = inserter(Ok(app(1)), FakeBackend::default());
             same.insert(TEXT, &app(1), &keep, never()).unwrap();
@@ -429,6 +449,7 @@ mod tests {
                 ..PasteOptions::default()
             },
             on_focus_change: FocusChange::Paste,
+            hold_keys: false,
         };
         let same = inserter(Ok(app(1)), FakeBackend::default());
         same.insert(TEXT, &app(1), &spaced, never()).unwrap();
@@ -444,6 +465,7 @@ mod tests {
                 ..PasteOptions::default()
             },
             on_focus_change: FocusChange::Paste,
+            hold_keys: false,
         };
         let plain = inserter(Ok(app(1)), FakeBackend::default());
         plain.insert(TEXT, &app(1), &not_kept, never()).unwrap();
@@ -494,6 +516,28 @@ mod tests {
             out,
             InsertOutcome::ClipboardOnly(ClipboardOnlyReason::InputBlocked)
         ));
+    }
+
+    /// D-63: 앱이 키를 붙잡으라고 하면(미리보기 패널이 아직 화면에 있음) 같은 앱이 앞에 있어도 키를 보내지 않고
+    /// 클립보드에만 남긴다.
+    #[test]
+    fn held_keys_leave_the_text_on_the_clipboard() {
+        let ins = inserter(Ok(app(1)), FakeBackend::default());
+        let options = InsertOptions {
+            hold_keys: true,
+            ..InsertOptions::default()
+        };
+        let out = ins.insert(TEXT, &app(1), &options, never()).unwrap();
+        assert!(matches!(
+            out,
+            InsertOutcome::ClipboardOnly(ClipboardOnlyReason::KeysHeld)
+        ));
+        assert!(ins.backend().pasted.borrow().is_empty());
+        assert_eq!(*ins.backend().copied.borrow(), [TEXT]);
+        assert_eq!(
+            plan_with_options(&options, &app(1), Ok(&app(1)), true),
+            InsertPlan::ClipboardOnly(ClipboardOnlyReason::KeysHeld)
+        );
     }
 
     #[test]

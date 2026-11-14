@@ -23,7 +23,7 @@
 //! Windows 는 Windows 지원 단계(D-40)에서 만든다. 지금은 컴파일만 되고 Tauri `show`/`hide` 로 띄운다(포커스를 가져간다 —
 //! floating-ui.md 의 Windows 방식인 대상 창 되돌리기는 아직 없다).
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use talkloft_platform::SystemCaret;
@@ -46,6 +46,9 @@ pub struct PreviewPanel {
     last: Mutex<PreviewPanelState>,
     /// 띄우기·닫기가 엇갈려 늦게 끝난 띄우기가 닫힌 패널을 다시 띄우지 않게 센다.
     generation: AtomicU64,
+    /// 띄운 패널의 창 번호(`NSWindow.windowNumber`). 띄운 적이 없으면 0. 닫은 뒤 윈도 서버의 화면에서 내려갔는지 볼 때
+    /// 쓴다([`Self::off_screen`], D-63).
+    window_number: AtomicIsize,
 }
 
 impl PreviewPanel {
@@ -67,6 +70,7 @@ impl PreviewPanel {
             app: app.clone(),
             last: Mutex::new(PreviewPanelState::Hidden),
             generation: AtomicU64::new(0),
+            window_number: AtomicIsize::new(0),
         }))
     }
 
@@ -115,10 +119,25 @@ impl PreviewPanel {
             if let Some(position) = position {
                 pill::move_now(&target, position);
             }
-            show_as_key(&target);
+            let number = show_as_key(&target);
+            self.window_number.store(number, Ordering::SeqCst);
         });
         if let Err(error) = result {
             tracing::warn!(%error, "preview not shown");
+        }
+    }
+
+    /// 닫은 패널이 윈도 서버의 화면에서 내려갔는지 한 번 본다(D-63). 메인 스레드가 아니어도 되고 메인 스레드를 기다리지
+    /// 않는다. 띄운 적이 없으면 내려간 것이다. 화면 목록을 받지 못하면 내려갔다고 보지 않는다 — 받아쓰기가 상한 뒤 키를
+    /// 붙잡고 클립보드에만 남긴다.
+    ///
+    /// `orderOut` 을 불러도 AppKit 의 창 상태만 바로 바뀌고, 윈도 서버가 패널을 내리고 키 포커스를 대상 앱에 돌려주는
+    /// 것은 메인 런 루프가 돈 뒤일 수 있다. 그래서 윈도 서버에 묻는다.
+    pub fn off_screen(&self) -> bool {
+        let number = self.window_number.load(Ordering::SeqCst);
+        match u32::try_from(number) {
+            Ok(0) | Err(_) => true,
+            Ok(number) => window_off_screen(number),
         }
     }
 
@@ -356,11 +375,12 @@ extern "C-unwind" fn panel_resign_key(this: &objc2_app_kit::NSWindow, _: objc2::
     key_changed(false);
 }
 
+/// 띄운 창의 번호(`windowNumber`)를 돌려준다. 창을 얻지 못하면 0.
 #[cfg(target_os = "macos")]
-fn show_as_key(window: &WebviewWindow) {
+fn show_as_key(window: &WebviewWindow) -> isize {
     use objc2_app_kit::NSWindow;
     let Ok(ptr) = window.ns_window() else {
-        return;
+        return 0;
     };
     // SAFETY: tao 가 만든 창이다. 메인 스레드에서 부른다(`run_on_main_thread` 안).
     let ns_window = unsafe { &*(ptr as *const NSWindow) };
@@ -374,6 +394,17 @@ fn show_as_key(window: &WebviewWindow) {
     }
     ns_window.orderFrontRegardless();
     ns_window.makeKeyWindow();
+    ns_window.windowNumber()
+}
+
+#[cfg(target_os = "macos")]
+fn window_off_screen(number: u32) -> bool {
+    talkloft_platform::window::on_screen(number) == Some(false)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn window_off_screen(_number: u32) -> bool {
+    true
 }
 
 #[cfg(target_os = "macos")]
@@ -473,11 +504,13 @@ pub(crate) mod input_context {
 #[cfg(not(target_os = "macos"))]
 fn make_key_panel(_window: &WebviewWindow) {}
 
+/// 창 번호를 쓰지 않는다(0, 윈도 서버 확인은 macOS 만).
 #[cfg(not(target_os = "macos"))]
-fn show_as_key(window: &WebviewWindow) {
+fn show_as_key(window: &WebviewWindow) -> isize {
     if let Err(error) = window.show() {
         tracing::warn!(%error, "preview not shown");
     }
+    0
 }
 
 #[cfg(not(target_os = "macos"))]

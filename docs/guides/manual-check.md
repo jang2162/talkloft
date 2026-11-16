@@ -70,6 +70,9 @@ target/debug/bundle/macos/Talkloft.app/Contents/MacOS/talkloft-app
 - Safari 를 `open` 으로 띄우면 포커스가 주소창에 있어 `Cmd+A` 가 URL 을 고른다. 본문을 클릭한 뒤 고른다.
 - VS Code 를 새 `--user-data-dir` 로 띄우면 Copilot 로그인 창이 뜨고, 창을 클릭하다 기본 브라우저에 GitHub 인증 페이지가 열릴 수 있다. 창 전환은 클릭 대신 키로 하고, 인증 탭이 열렸으면 진행하지 말고 닫는다.
 - 입력 소스가 한글이면 합성 키로 하는 TextEdit 선택이 어긋난다(`Cmd+Shift+→` 가 한 글자만 고름). TextEdit 같은 접근성 앱에서는 `AXSelectedTextRange` 를 직접 설정해 고른다.
+- 입력 소스가 한글이면 System Events `keystroke "<글자>" using {…}` 로 보낸 글자 단축키가 먹지 않을 수 있다(VS Code `Ctrl+G` 는 숫자만 들어가고 TextEdit `Cmd+S` 는 저장되지 않았다). 글자 단축키는 `key code` 로 보낸다(g=5, s=1).
+- 기본 출력이 스피커가 아니면 시스템 기본값을 바꾸지 말고 `say -a <번호>`(목록은 `say -a '?'`)로 스피커에 튼다. 녹음이 `audio_ms=0`·`empty` 로 끝나면 그 스피커의 음량을 본다. 기본 출력이 아닌 장치의 음량은 메뉴 막대 음량과 따로라 CoreAudio 로 읽어 올리고, 끝나면 되돌린다.
+- Talkloft 설정 창에서 `Cmd+Tab` 을 누르면 직전 앱이 아닌 다른 앱으로 갈 수 있다. 대상 앱은 `open -b <번들 ID>` 로 앞으로 가져오고 `lsappinfo front` 로 확인한다. 맨 앞 앱이 Talkloft 가 아니어서 `Cmd+W` 로 설정 창을 닫을 수 없으면 System Events 로 Talkloft 창의 `AXCloseButton` 을 누른다.
 
 ### 5. STT 모델
 

@@ -115,7 +115,7 @@
 볼 것:
 
 - 매번 선택한 글자가 남고 결과가 그 바로 뒤에 붙는다.
-- 로그 차례가 `preview closed` → `preview panel off screen before the keys waited_ms=…` → `published transcript` → `selection kept before the chord collapse=ArrowKey` → `paste chord sent` → `clipboard read 101ms after chord`(VS Code 는 늘 약 101ms) 다. `waited_ms` 값을 적어 둔다(0 이 많으면 이미 내려가 있던 것이고, 몇 ms 면 기다린 것이다).
+- 로그 차례가 `preview closed` → `preview panel off screen before the keys waited_ms=…` → `published transcript` → `selection kept before the chord collapse=ArrowKey` → `paste chord sent` → `clipboard read 101ms after chord`(VS Code 는 늘 약 101ms) 다. `waited_ms` 값을 적어 둔다. 패널 닫힘 애니메이션을 끈 뒤([D-64](../../adr/d-64-preview-panel-closes-without-animation.md)) 기대값은 `waited_ms` 가 수 ms~수십 ms 다. 200ms 를 넘기면 닫힘 페이드가 돈 것이다(앱을 띄울 때의 `preview panel converted` 가 `animation_behavior=2` 인지 본다).
 - `keys held: the preview panel did not leave the screen in time` 가 나오면 그 회차는 VS Code 에 아무것도 들어가지 않는다. 「붙여넣지 못해 클립보드에만 남겼어요」 알림이 뜨고, 기록은 `clipboard_only` 이며, `pbpaste` 가 결과여야 한다.
 - 여전히 키가 들어가지 않은 회차가 있으면, 그 회차의 `waited_ms` 와 「읽음」 ms 를 적는다. 화면 목록에서 빠진 것과 키 포커스가 넘어간 것이 같은 순간이 아니라는 뜻이고, D-63 「대가」의 셋째 줄이 걸린 것이다.
 - 다른 앱으로 간 뒤 「원래 앱에 넣기」(TextEdit 등)도 한 번 본다. `preview panel off screen` 줄이 되살리기보다 먼저 나온다.
@@ -129,3 +129,51 @@ main `4cb9720` 빌드로 봤다. 받아쓰기는 `say -v Yuna` 를 스피커로 
 - **TextEdit 회귀: 3회 중 3회 통과**(접근성 경로 2회는 선택 뒤 공백 하나, 선택 없는 미리보기 1회).
 - **패널이 화면 목록에서 빠지는 데 매번 264~278ms 가 걸렸다.** 패널 창의 알파를 5ms 마다 재 보니 닫은 직후부터 약 170ms 동안 1.00 → 0.00 으로 떨어지고(닫힘 페이드), 그 약 90ms 뒤 화면 목록에서 빠졌다. 「보통 수 ms」라는 D-63 의 짐작과 다르다. 이 시간만큼 미리보기 입력이 늦고, 0.5초 상한의 여유는 약 230ms 다. 패널의 닫힘 애니메이션은 `shell/preview_panel.rs` 의 패널 설정이 따로 정하지 않는다.
 - **덤:** VS Code 14회 중 5회, 로컬 정리 모델(gemma-4-e4b, minimal)이 결과 앞에 사전 낱말을 늘어놓았다(「알파, 베타, React, useEffect, …」). 선택 텍스트 맥락과 사전 용어가 함께 들어갈 때의 정리 품질 문제로 보이며 확인하지 않았다.
+
+## D-64 패널 닫힘 애니메이션 끄기
+
+- 브랜치: `fix/preview-no-close-fade` (기준 main `5d859d4`). 음성 트랙. 실제 앱은 띄우지 않았다. 앱 확인은 병합 뒤 코디네이터가 한다.
+- 결정: [D-64](../../adr/d-64-preview-panel-closes-without-animation.md)(사용자 결정, 「(가) 패널 닫힘 애니메이션 끄기」). D-63 을 보완한다.
+
+### 고친 것
+
+- **앱 `convert_to_key_panel`** — 패널을 키 패널로 바꿀 때 `setAnimationBehavior(NSWindowAnimationBehaviorNone)` 을 한 번 둔다(`PANEL_ANIMATION`). `hide` 는 그대로 `orderOut` 만 부른다. 로그 `preview panel converted` 에 `animation_behavior` 를 더했다(`2` 가 None).
+- **녹음 알약 창**은 건드리지 않았다. D-63 의 5ms 확인·0.5초 상한도 그대로다.
+- **프로브 `preview_panel_probe -- fade`(새 모드)** — `convert_to_key_panel` 로 바꾼 빈 창(`converted`)과, 바꾼 뒤 `animationBehavior` 만 기본값으로 되돌린 창(`default`)을 번갈아 다섯 번씩 띄우고 내린다. 런 루프를 1ms 씩 돌리며 윈도 서버가 보는 알파(`CGWindowListCopyWindowInfo` 의 `kCGWindowAlpha`)와 화면 목록(`window::on_screen`)을 본다. 키 윈도로 만들지 않는다. `flags` 모드도 `converted: animation_behavior=` 를 적는다.
+
+### 프로브로 잰 것
+
+`cargo run -p talkloft-app --example preview_panel_probe -- fade` 를 고치기 전·뒤, 설정 줄을 뺀 채로 돌렸다.
+
+| 창 | 닫을 때 알파가 1 밑으로 | 알파 0 | 화면 목록에서 빠짐 | 띄울 때 가장 낮은 알파 |
+| --- | --- | --- | --- | --- |
+| 기본값(`default`, 고치기 전 `converted` 포함) | 6~15ms | 216~229ms | 260~273ms | 1.00 |
+| None(고친 `converted`) | 내려가지 않음 | - | 7~14ms | 1.00 |
+
+- 앱 확인의 264~278ms 와 프로브 기본값의 260~273ms 가 맞는다. 페이드 길이는 앱(5ms 마다) 약 170ms, 프로브(1ms 마다) 약 210ms 로 다르다. 재는 간격과 창(웹뷰 유무·키 윈도 여부)의 차이로 본다.
+- **여는 쪽은 바뀌지 않는다.** 두 창 모두 화면 목록에 오른 순간 알파가 이미 1 이고, 오르는 데 8~20ms 로 같다. 기본값에서도 띄울 때 페이드가 없었다.
+
+### 시험
+
+- **단위 시험은 더하지 못했다.** `animationBehavior` 를 보려면 실제 `NSWindow` 가 있어야 하고, 창은 메인 스레드에서만 만들 수 있다. `cargo test` 는 시험을 메인 스레드가 아닌 스레드에서 돌린다. 상수 하나를 비교하는 시험은 구분력이 없어 두지 않았다.
+- 대신 프로브가 잡는다. `convert_to_key_panel` 의 설정 줄을 빼고 돌리면 `converted: animation_behavior=0` 이고 `converted` 의 빠짐이 260~268ms 로 돌아간다. 원본을 스크래치 복사본으로 되돌리고 `cmp` 로 같은지 확인했다.
+
+### 검증
+
+- `cargo fmt --all --check`: 통과
+- `cargo clippy --workspace --all-targets -- -D warnings`: 통과(`--all-features` 없이)
+- `cargo test --workspace --no-fail-fast`: 1680 통과, 0 실패, 56 무시. `paste::macos` 5개 실행
+- UI `pnpm test`: 153 통과, 0 실패. `pnpm typecheck`·`pnpm lint`: 통과
+
+### 바뀐 파일
+
+- `apps/desktop/src-tauri/src/shell/preview_panel.rs`, `apps/desktop/src-tauri/examples/preview_panel_probe.rs`
+- `docs/adr/d-64-preview-panel-closes-without-animation.md`(새), `docs/adr/d-63-keys-after-the-preview-panel-leaves-the-screen.md`(상태 줄), `docs/adr/readme.md`(머리 문단·D-63 행·D-64 행), `docs/guides/design/floating-ui.md`(관련 결정·「미리보기 패널」), `docs/guides/manual-check.md`(「선택 텍스트 (맥락: 복사 키 대체)」), 이 문서(「앱 확인에서 볼 것」의 `waited_ms` 기대값, 이 절)
+
+### 앱 확인에서 볼 것
+
+- 앱을 띄울 때 로그 `preview panel converted` 가 `animation_behavior=2` 다.
+- 미리보기에서 `Enter` 하면 패널이 페이드 없이 바로 사라진다. 로그 `preview panel off screen before the keys` 의 `waited_ms` 가 수 ms~수십 ms 다(200ms 를 넘기면 페이드가 돈 것이다).
+- 패널이 뜰 때의 모습은 고치기 전과 같다.
+- 녹음 알약의 뜨고 지는 모습은 고치기 전과 같다.
+- D-63 확인(VS Code 선택 → 미리보기 `Enter` 열 번 이상, 매번 선택 뒤에 결과)도 다시 본다. 패널이 빨리 빠지는 만큼 키가 일찍 나가므로, 화면 목록에서 빠진 것과 키 포커스가 넘어간 것이 같은 순간인지(D-63 「대가」 셋째 줄)가 다시 걸릴 수 있다.

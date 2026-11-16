@@ -1,7 +1,7 @@
 # 플로팅 UI와 미리보기 편집 (D-19)
 
 - 상태: 확정 (2026-10-10). 녹음 표시(프로필 표시 포함)는 MVP 1단계, 미리보기 편집은 후속 5단계.
-- 관련 결정: [D-19](../../adr/d-19-floating-ui.md), [D-38 녹음 알약과 전체 화면](../../adr/d-38-macos-accessory-pill-full-screen.md), [D-63 패널이 내려간 뒤에 키](../../adr/d-63-keys-after-the-preview-panel-leaves-the-screen.md), [D-11 텍스트 입력](text-insertion.md), [D-16 단축키와 프로필](hotkeys-profiles.md), [D-20 선택 텍스트 맥락](selection-context.md)
+- 관련 결정: [D-19](../../adr/d-19-floating-ui.md), [D-38 녹음 알약과 전체 화면](../../adr/d-38-macos-accessory-pill-full-screen.md), [D-63 패널이 내려간 뒤에 키](../../adr/d-63-keys-after-the-preview-panel-leaves-the-screen.md), [D-64 패널 닫힘 애니메이션](../../adr/d-64-preview-panel-closes-without-animation.md), [D-11 텍스트 입력](text-insertion.md), [D-16 단축키와 프로필](hotkeys-profiles.md), [D-20 선택 텍스트 맥락](selection-context.md)
 
 녹음하는 동안 화면에 떠 있는 작은 창(플로팅 UI)에 지금 쓰는 프로필과 녹음 상태를 보여 준다. 프로필에서 미리보기를 켜면, 정리된 텍스트를 바로 붙여넣지 않고 이 창에 문장 단위로 보여 주고, 사용자가 부분부분 고친 뒤 입력한다.
 
@@ -80,6 +80,8 @@ stateDiagram-v2
 | `Esc` | 취소. 결과는 기록에 남고, `paste_last`로 나중에 붙여넣을 수 있음 |
 
 전체를 한 번에 고치고 싶으면 `⌘E`로 전체 편집 모드에 들어간다.
+
+패널은 닫을 때 애니메이션 없이 바로 내린다(macOS 는 패널 창의 `animationBehavior` 를 None 으로 둔다, [D-64](../../adr/d-64-preview-panel-closes-without-animation.md)). 입력은 패널이 윈도 서버의 화면 목록에서 빠진 뒤에 나가므로(「포커스 처리」) 닫힘 페이드를 돌리면 그 길이만큼 매번 입력이 늦다. 띄울 때도 애니메이션이 없다. 녹음 알약 창은 이 설정을 따로 두지 않는다.
 
 편집 칸(조각 고치기·전체 편집)에서 한글을 조합하는 중의 키는 조합을 끝내는 데만 쓴다. 조합이 끝난 바로 그 차례에 오는 `Esc`(WebKit 은 조합 끝을 먼저 알리고 조합이 아닌 `Escape` 를 보낸다)도 편집 칸을 닫지 않는다([D-61](../../adr/d-61-preview-reclean-and-respeak.md)).
 

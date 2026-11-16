@@ -1,6 +1,6 @@
 # D-63 미리보기 패널이 화면에서 내려간 뒤에 키를 보낸다
 
-- 상태: 확정 (2026-11-14). 코디네이터 판정(사용자가 추천안을 맡김). [D-19](d-19-floating-ui.md)를 보완한다(「미리보기는 키보드 포커스를 받되 대상 앱을 유지한다」의 macOS 입력 순서).
+- 상태: 확정 (2026-11-14). 코디네이터 판정(사용자가 추천안을 맡김). [D-19](d-19-floating-ui.md)를 보완한다(「미리보기는 키보드 포커스를 받되 대상 앱을 유지한다」의 macOS 입력 순서). [D-64](d-64-preview-panel-closes-without-animation.md)에서 보완(패널 닫힘 애니메이션을 꺼 바로 내림).
 - 설계: [docs/guides/design/floating-ui.md](../guides/design/floating-ui.md) 「포커스 처리」, [docs/guides/design/text-insertion.md](../guides/design/text-insertion.md) 「붙여넣을 수 없는 경우」
 
 D-62 병합 뒤 실제 앱 확인에서, VS Code 에서 선택하고 받아쓴 뒤 미리보기에서 바로 `Enter` 를 누르자 네 번 중 한 번은 오른쪽 화살표도 Cmd+V 도 VS Code 에 들어가지 않았다. 그런데 기록은 `inserted` 였다([판단 기록](../superpowers/reports/2026-11-14-preview-hide-race.md)).

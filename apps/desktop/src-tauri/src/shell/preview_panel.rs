@@ -180,6 +180,7 @@ fn make_key_panel(window: &WebviewWindow) {
             style_mask = %format_args!("{:#x}", ns_window.styleMask().0),
             collection_behavior = %format_args!("{:#x}", ns_window.collectionBehavior().0),
             window_level = ns_window.level(),
+            animation_behavior = ns_window.animationBehavior().0,
             prevents_activation_set = converted.prevents_activation_set,
             prevents_activation = ?converted.prevents_activation,
             "preview panel converted"
@@ -189,6 +190,13 @@ fn make_key_panel(window: &WebviewWindow) {
         tracing::warn!(%error, "preview panel not converted");
     }
 }
+
+/// 패널을 띄우고 내릴 때의 AppKit 자동 애니메이션. 끈다(D-64). 기본값이면 `orderOut` 이 약 170ms 페이드를 돌려
+/// 패널이 화면 목록에서 빠지기까지 260~280ms 가 걸리고, 그만큼 미리보기 입력이 늦는다(D-63 은 빠질 때까지 키를 붙잡는다).
+/// 띄울 때는 기본값에서도 페이드가 없다(알파가 처음부터 1). 녹음 알약 창은 바꾸지 않는다. 프로브 `fade` 로 다시 잰다.
+#[cfg(target_os = "macos")]
+const PANEL_ANIMATION: objc2_app_kit::NSWindowAnimationBehavior =
+    objc2_app_kit::NSWindowAnimationBehavior::None;
 
 /// [`convert_to_key_panel`] 이 한 일. 실제 앱 로그와 프로브(`examples/preview_panel_probe.rs`)가 같은 값을 적는다.
 #[cfg(target_os = "macos")]
@@ -242,6 +250,7 @@ pub unsafe fn convert_to_key_panel(ns_window: &objc2_app_kit::NSWindow) -> Conve
         ns_window.collectionBehavior(),
     ));
     ns_window.setLevel(pill::pill_window_level());
+    ns_window.setAnimationBehavior(PANEL_ANIMATION);
     Converted {
         prevents_activation_set,
         prevents_activation: prevents_activation(ns_window),

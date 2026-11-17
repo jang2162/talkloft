@@ -1,6 +1,7 @@
 import type {
   ClipboardReason,
   CommandError,
+  CommandReason,
   DownloadFailure,
   HotkeyFailureReason,
   HotkeyStartFailure,
@@ -40,6 +41,7 @@ const clipboardReasons: Record<ClipboardReason, string> = {
   accessibility_denied: "접근성 권한이 없어 클립보드에만 남겼어요",
   input_blocked: "관리자 권한 앱이라 클립보드에만 남겼어요",
   paste_failed: "붙여넣지 못해 클립보드에만 남겼어요",
+  selection_changed: "선택이 바뀌어 바꾸지 않고 클립보드에만 남겼어요",
 };
 
 /** 녹음을 시작하지 못한 까닭. src-tauri 는 오류 문장 대신 이 코드를 보낸다(문장은 로그에만). */
@@ -184,6 +186,8 @@ export function commandErrorText(error: CommandError): string {
       return "다시 정리하거나 다시 말하는 중이에요. 끝난 뒤 다시 해 주세요";
     case "preview_profile":
       return "그 번호의 프로필이 없어요";
+    case "preview_command":
+      return "선택 텍스트를 고치는 미리보기에서는 할 수 없어요";
     case "internal":
       return "앱 안에서 오류가 났어요. 문제 해결의 진단 정보로 알려 주세요";
   }
@@ -220,8 +224,26 @@ export function noticeText(notice: Notice): string {
       return "다시 처리할 녹음이 없어요";
     case "preview_open":
       return "미리보기를 먼저 끝내 주세요";
-    case "unsupported":
-      return `${notice.action} 은 아직 지원하지 않아요`;
+    case "command":
+      return commandReasonText(notice.reason);
+  }
+}
+
+/** 선택 텍스트 명령 방식(D-20)을 하지 않은 까닭. 시작하지 않았으면 녹음은 남지 않는다(D-66). */
+export function commandReasonText(reason: CommandReason): string {
+  switch (reason.kind) {
+    case "no_selection":
+      return "고칠 텍스트를 먼저 선택해 주세요";
+    case "excluded":
+      return "이 앱에서는 선택 텍스트를 읽지 않아요";
+    case "refused":
+      return "비밀번호 칸에서는 선택 텍스트를 읽지 않아요";
+    case "too_long":
+      return `선택 텍스트가 너무 길어요(${reason.chars.toLocaleString("ko-KR")}자, 최대 ${reason.max.toLocaleString("ko-KR")}자)`;
+    case "llm_disabled":
+      return "이 프로필은 LLM 이 꺼져 있어 선택 텍스트를 고칠 수 없어요";
+    case "rewrite_failed":
+      return "선택 텍스트를 다시 쓰지 못했어요. 선택은 그대로예요";
   }
 }
 
@@ -243,8 +265,9 @@ export function noticeTone(notice: Notice): Tone {
     case "no_history":
     case "no_retry_audio":
     case "preview_open":
-    case "unsupported":
       return "info";
+    case "command":
+      return notice.reason.kind === "rewrite_failed" ? "error" : "info";
   }
 }
 

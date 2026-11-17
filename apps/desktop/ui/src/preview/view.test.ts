@@ -642,3 +642,28 @@ test("결함 3: SpaceHold 의 기본 타이머는 수신자 없이 부른다(Web
     globalThis.clearTimeout = realClear;
   }
 });
+
+test("명령 방식 패널: R·Space·1~9 는 가로채지 않고 나머지 조작은 그대로다", () => {
+  const command = (over = {}) => panelKey(key(over), "browse", false, true);
+  assert.equal(command({ code: "KeyR" }), null);
+  assert.equal(command({ key: " " }), null);
+  assert.equal(command({ code: "Digit1" }), null);
+  assert.deepEqual(command({ key: "Enter" }), { kind: "insert", enter: false });
+  assert.deepEqual(command({ key: "Enter", meta: true }), { kind: "insert", enter: true });
+  assert.deepEqual(command({ code: "KeyE" }), { kind: "edit" });
+  assert.deepEqual(command({ code: "KeyE", meta: true }), { kind: "edit_all" });
+  assert.deepEqual(command({ key: "Delete" }), { kind: "delete" });
+  assert.deepEqual(command({ code: "KeyI" }), { kind: "info" });
+  assert.deepEqual(command({ key: "Escape" }), { kind: "cancel" });
+  // 정리 패널은 그대로다.
+  assert.deepEqual(panelKey(key({ code: "KeyR" }), "browse"), { kind: "revert" });
+  assert.deepEqual(panelKey(key({ code: "Digit1" }), "browse"), { kind: "reclean", number: 1 });
+});
+
+test("명령 방식 패널의 키 안내는 대체를 말하고 다시 말하기·다른 프로필을 뺀다", () => {
+  const hints = keyHints("browse", true, false, true).join(" ");
+  assert.match(hints, /Enter 선택을 바꾸기/);
+  assert.match(hints, /⌘Enter 바꾸고 Enter/);
+  assert.doesNotMatch(hints, /다시 말하기|다른 프로필|원문으로/);
+  assert.deepEqual(keyHints("edit_segment", true, false, true), keyHints("edit_segment", true));
+});

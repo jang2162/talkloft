@@ -61,8 +61,11 @@ export const RESPEAK_HOLD_MS = 300;
  *
  * `busy` 면 패널 안에서 다시 정리·다시 말하기가 돈다(D-61). 그동안은 줄 이동과 `Esc`(그 작업만 멈춤) 말고는 받지 않는다.
  * 편집 칸은 작업 중에 열리지 않는다.
+ *
+ * `command` 면 선택 텍스트 명령 방식(D-20)의 패널이다. 조각은 다시 쓴 글이라 `R`(원문으로)·`Space`(다시 말하기)·`1`~`9`
+ * (다시 정리)는 가로채지 않는다(src-tauri 도 거절한다).
  */
-export function panelKey(input: KeyInput, mode: PanelMode, busy = false): PanelAction | null {
+export function panelKey(input: KeyInput, mode: PanelMode, busy = false, commandPanel = false): PanelAction | null {
   if (input.composing) return null;
   const command = input.meta || input.ctrl;
   if (busy) {
@@ -103,8 +106,9 @@ export function panelKey(input: KeyInput, mode: PanelMode, busy = false): PanelA
   if (input.key === "Delete" || input.key === "Backspace") return command ? null : { kind: "delete" };
   if (input.code === "KeyE") return command ? { kind: "edit_all" } : { kind: "edit" };
   if (command) return null;
-  if (input.code === "KeyR") return { kind: "revert" };
   if (input.code === "KeyI") return { kind: "info" };
+  if (commandPanel) return null;
+  if (input.code === "KeyR") return { kind: "revert" };
   // 보기 모드에서만 잰다 — 편집 칸이 열려 있으면 `Space` 는 글자다(위 `edit_*` 에서 `null`).
   if (input.key === " ") return { kind: "hold_space" };
   const digit = /^Digit([1-9])$/.exec(input.code);
@@ -368,8 +372,8 @@ export function editTarget(mode: PanelMode, selected: number): string | null {
   }
 }
 
-/** 키 안내 줄. `busy` 면 패널 안의 작업 중이라 멈추기만 보인다. */
-export function keyHints(mode: PanelMode, mac: boolean, busy = false): string[] {
+/** 키 안내 줄. `busy` 면 패널 안의 작업 중이라 멈추기만 보인다. `command` 면 명령 방식 패널이다(선택을 바꾼다). */
+export function keyHints(mode: PanelMode, mac: boolean, busy = false, command = false): string[] {
   const cmd = mac ? "⌘" : "Ctrl+";
   if (busy) return ["Esc 멈추기 · ↑↓ 문장 이동"];
   switch (mode) {
@@ -380,6 +384,12 @@ export function keyHints(mode: PanelMode, mac: boolean, busy = false): string[] 
     case "ask_target":
       return ["←→ 또는 Tab 고르기 · Enter 넣기 · Esc 돌아가기"];
     case "browse":
+      if (command) {
+        return [
+          `Enter 선택을 바꾸기 · ${cmd}Enter 바꾸고 Enter · ↑↓ 문장 이동 · E 고치기`,
+          `Delete 지우기 · ${cmd}E 전체 편집 · I 정보 · Esc 취소`,
+        ];
+      }
       return [
         `Enter 입력 · ${cmd}Enter 입력+전송 · ↑↓ 문장 이동 · E 고치기 · R 원문으로`,
         `Space 길게 다시 말하기 · 1~9 다른 프로필 · Delete 지우기 · ${cmd}E 전체 편집 · I 정보 · Esc 취소`,
@@ -417,6 +427,9 @@ export function appName(bundleId: string | null, names: ReadonlyMap<string, stri
   if (!bundleId) return null;
   return names.get(bundleId) ?? bundleId;
 }
+
+/** 명령 방식 패널(D-20)의 두 칸 제목: 원래 선택 · 새 텍스트. */
+export const COMMAND_COLUMNS = { original: "원래 선택", rewritten: "새 텍스트" } as const;
 
 /** 위쪽 줄: 프로필 · 붙여넣을 앱 · LLM 제공자. 정리하지 않았으면 까닭. */
 export function headerParts(header: PreviewHeader, names: ReadonlyMap<string, string>): string[] {

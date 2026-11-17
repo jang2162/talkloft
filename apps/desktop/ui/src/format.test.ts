@@ -235,3 +235,21 @@ test("명령 오류는 까닭 코드로 「~어요」체 문구를 고르고, �
     "저장된 설정을 읽지 못했어요:\nconfig: error: stt.default: 없는 제공자다",
   );
 });
+
+test("명령 방식(D-20)을 하지 않은 까닭과 선택이 바뀐 대체를 알린다", () => {
+  assert.equal(noticeText({ kind: "command", reason: { kind: "no_selection" } }), "고칠 텍스트를 먼저 선택해 주세요");
+  assert.equal(
+    noticeText({ kind: "command", reason: { kind: "too_long", chars: 4321, max: 4000 } }),
+    "선택 텍스트가 너무 길어요(4,321자, 최대 4,000자)",
+  );
+  assert.equal(
+    noticeText({ kind: "command", reason: { kind: "rewrite_failed" } }),
+    "선택 텍스트를 다시 쓰지 못했어요. 선택은 그대로예요",
+  );
+  assert.equal(noticeTone({ kind: "command", reason: { kind: "rewrite_failed" } }), "error");
+  assert.equal(noticeTone({ kind: "command", reason: { kind: "excluded" } }), "info");
+  assert.equal(
+    noticeText({ kind: "clipboard_only", reason: "selection_changed" }),
+    "선택이 바뀌어 바꾸지 않고 클립보드에만 남겼어요",
+  );
+});

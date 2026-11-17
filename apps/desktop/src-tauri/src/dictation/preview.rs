@@ -46,6 +46,9 @@ pub(super) struct OpenPreview {
     pub recleaned: Option<CleanedInput>,
     /// 패널 작업마다 하나씩 늘린다. 끝난 작업이 그 사이 시작된 다른 작업의 자리를 덮지 않게 한다.
     pub generation: u64,
+    /// 선택 텍스트 명령 방식(D-20)의 패널이면 다시 쓸 원래 선택 텍스트. 패널이 새 텍스트와 나란히 보인다. 명령 패널은
+    /// `R`·다시 정리·다시 말하기를 받지 않는다.
+    pub command: Option<talkloft_core::Sensitive<String>>,
 }
 
 /// 원래 발화의 구성과 프로필(녹음을 시작할 때 받은 것).
@@ -228,6 +231,14 @@ pub struct PreviewView {
     /// 패널 안에서 도는 작업. 있으면 화면은 다른 조작을 보내지 않는다.
     pub busy: Option<PreviewBusy>,
     pub note: Option<PreviewNote>,
+    /// 선택 텍스트 명령 방식(D-20)의 패널이면 그 원래 선택. 화면은 새 텍스트와 나란히 보이고 `R`·`Space`·`1`~`9` 를 막는다.
+    pub command: Option<PreviewCommand>,
+}
+
+/// 명령 방식 패널의 원래 선택 텍스트. 내용이라 명령 응답으로만 보낸다.
+#[derive(Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PreviewCommand {
+    pub selected_text: String,
 }
 
 impl fmt::Debug for PreviewView {
@@ -318,6 +329,9 @@ pub enum PreviewError {
     Busy,
     #[error("그 번호의 프로필이 없다")]
     NoProfile,
+    /// 명령 방식의 패널이라 `R`(원문으로)·다시 정리·다시 말하기를 받지 않는다.
+    #[error("명령 방식의 미리보기는 그 조작을 받지 않는다")]
+    NotInCommand,
 }
 
 impl PreviewOp {
@@ -333,6 +347,10 @@ impl PreviewOp {
         }
         if open.task.is_some() {
             return Err(PreviewError::Busy);
+        }
+        // 명령 방식의 조각은 다시 쓴 글이다. 되돌릴 「원문」(LLM 입력)은 지시라 의미가 없다.
+        if open.command.is_some() && matches!(self, Self::Revert { .. }) {
+            return Err(PreviewError::NotInCommand);
         }
         open.note = None;
         let draft = &mut open.draft;
@@ -387,6 +405,9 @@ impl OpenPreview {
             profiles,
             busy: self.task.as_ref().map(PanelTask::view),
             note: self.note,
+            command: self.command.as_ref().map(|t| PreviewCommand {
+                selected_text: t.expose().clone(),
+            }),
         }
     }
 
@@ -410,8 +431,7 @@ impl OpenPreview {
         self.header.llm_note = llm_note;
         let prompt = cleaned.llm.as_ref().map(|l| &l.prompt);
         self.summary.prompt_version = prompt.map(|p| p.version_id().to_string());
-        self.summary.base_prompt_version =
-            prompt.map(|_| talkloft_core::BASE_PROMPT_VERSION.to_owned());
+        self.summary.base_prompt_version = prompt.map(|p| p.base_version().to_owned());
         self.current_profile = Some(profile.id.clone());
         self.note = (discarded > 0).then_some(PreviewNote::DiscardedEdits { count: discarded });
         self.recleaned = Some(cleaned);
@@ -462,7 +482,7 @@ pub(super) fn header_and_summary(
             stt_model: transcript.model.clone(),
             replacements,
             prompt_version: prompt.map(|p| p.version_id().to_string()),
-            base_prompt_version: prompt.map(|_| talkloft_core::BASE_PROMPT_VERSION.to_owned()),
+            base_prompt_version: prompt.map(|p| p.base_version().to_owned()),
         },
     )
 }

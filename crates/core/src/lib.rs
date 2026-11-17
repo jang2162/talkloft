@@ -34,8 +34,8 @@ pub use chain::{
     SttChain, SttChainOutcome, SttOutput,
 };
 pub use cleaner::{
-    AssembledPrompt, BASE_PROMPT_VERSION, BaseStyle, COMMAND_PROMPT_VERSION, Checked, Cleaner, GuardFailure, GuardReport,
-    GuardSettings, RatioRange, Removed, ResolvedStyle, SkipReason,
+    AssembledPrompt, BASE_PROMPT_VERSION, BaseStyle, COMMAND_PROMPT_VERSION, Checked, Cleaner,
+    GuardFailure, GuardReport, GuardSettings, RatioRange, Removed, ResolvedStyle, SkipReason,
 };
 pub use llm::{ChatMessage, ChatRole, LlmCapabilities, LlmProvider, LlmRequest, LlmResult};
 pub use profile::{ProfileChoice, ProfileMatcher, ProfileSource};

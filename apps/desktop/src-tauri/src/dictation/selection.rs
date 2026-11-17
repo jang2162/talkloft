@@ -14,6 +14,8 @@ use talkloft_core::selection::{self, SelectionContext};
 use talkloft_platform::FocusedApp;
 use talkloft_runtime::Assembly;
 
+use crate::events::CommandReason;
+
 /// 처리가 복사 키 결과를 기다리는 최대 시간. 복사 키 대체는 보통 50~150ms 이고 platform 이 300ms 까지 본다 — 녹음이
 /// 그보다 짧게 끝났을 때만 기다린다.
 pub(super) const SELECTION_WAIT: Duration = Duration::from_secs(1);
@@ -71,6 +73,8 @@ struct Inner {
     shared_with: Option<String>,
     /// `Backspace` 로 뺐다. 늦게 온 복사 결과도 버린다.
     dropped: bool,
+    /// 명령 방식(D-20): 복사 키로 읽은 것으로는 명령을 시작하지 않는다 — 그 까닭. 처리가 알린다.
+    refused: Option<CommandReason>,
 }
 
 impl SelectionSlot {
@@ -104,6 +108,22 @@ impl SelectionSlot {
         };
         self.ready.notify_waiters();
         applied
+    }
+
+    /// 명령 방식: 복사 키로 읽은 것으로는 시작하지 않는다(선택 없음·길이 초과). 기다리던 처리를 깨운다.
+    pub fn refuse(&self, reason: CommandReason) {
+        {
+            let mut inner = self.lock();
+            inner.pending = false;
+            inner.context = None;
+            inner.refused = Some(reason);
+        }
+        self.ready.notify_waiters();
+    }
+
+    /// [`SelectionSlot::refuse`] 로 남긴 까닭.
+    pub fn refusal(&self) -> Option<CommandReason> {
+        self.lock().refused.clone()
     }
 
     /// `Backspace`: 이번 발화에서 선택 텍스트를 뺀다(STT 용어도). 뺄 것이 있었거나 복사 키를 기다리던 중이면 `true`.

@@ -6,6 +6,7 @@
 //!
 //! OS·Tauri 를 만지는 일은 [`Ports`] 의 trait 뒤에 있다. 시험은 가짜 단축키 이벤트·STT·LLM·붙여넣기로 돈다.
 
+mod command;
 mod preview;
 mod selection;
 
@@ -40,14 +41,15 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::events::{
-    ClipboardReason, DictationFinished, EditSource, NotReadyReason, Notice, PillProfile,
-    PillSelection, PillState, PillTranscriptChanged, ProfilePick, RecordStyle,
+    ClipboardReason, CommandReason, DictationFinished, EditSource, NotReadyReason, Notice,
+    PillProfile, PillSelection, PillState, PillTranscriptChanged, ProfilePick, RecordStyle,
 };
 use crate::history;
 use preview::{Decision, OpenPreview, Origin, PanelTask, PanelTaskKind, Target};
 pub use preview::{
-    PreviewBusy, PreviewError, PreviewHeader, PreviewNote, PreviewOp, PreviewProfile,
-    PreviewSegment, PreviewSubmit, PreviewTarget, PreviewView, ReplacementHit, TraceSummary,
+    PreviewBusy, PreviewCommand, PreviewError, PreviewHeader, PreviewNote, PreviewOp,
+    PreviewProfile, PreviewSegment, PreviewSubmit, PreviewTarget, PreviewView, ReplacementHit,
+    TraceSummary,
 };
 use selection::{ReadPolicy, SELECTION_WAIT, SelectionSlot};
 
@@ -102,6 +104,20 @@ pub trait LlmSource: Send + Sync {
     fn warming(&self, _assembly: &Assembly, _provider: &str) -> Option<WarmUpRunning> {
         None
     }
+
+    /// 선택 텍스트 명령 방식(D-20)의 체인: 프로필 `llm.command_chain` → 프로필 `llm.chain` → `llm.chain`
+    /// ([`Assembly::profile_command_chain`]).
+    fn command_chain(
+        &self,
+        assembly: &Assembly,
+        profile: Option<&Profile>,
+    ) -> Result<LlmChain, AssemblyError> {
+        assembly.profile_command_chain(profile)
+    }
+
+    /// 명령 방식의 녹음이 시작된 때 그 체인 맨 앞 제공자를 준비 운전한다([`Assembly::warm_command_llm`]). 기본은 아무것도
+    /// 하지 않는다.
+    fn warm_command(&self, _assembly: &Assembly, _profile: Option<&Profile>) {}
 }
 
 /// 설정의 체인(프로필 `llm.chain`, 없으면 `llm.chain`)과 제공자를 그대로 쓴다([`Assembly::profile_llm_chain`]).
@@ -119,6 +135,10 @@ impl LlmSource for ConfiguredLlm {
     fn warm(&self, assembly: &Assembly, profile: Option<&Profile>) {
         // 작업 핸들은 버린다 — 준비 운전은 녹음·처리와 상관없이 제 시간 제한까지 돈다.
         drop(assembly.warm_llm(profile));
+    }
+
+    fn warm_command(&self, assembly: &Assembly, profile: Option<&Profile>) {
+        drop(assembly.warm_command_llm(profile));
     }
 
     fn warming(&self, assembly: &Assembly, provider: &str) -> Option<WarmUpRunning> {
@@ -278,9 +298,10 @@ impl State {
         if self
             .recording
             .as_ref()
-            .is_some_and(|a| a.job.selection.included())
+            .is_some_and(|a| a.job.selection.included() && !a.job.command)
         {
-            // 선택 텍스트를 맥락으로 넣은 녹음 중에만 `Backspace`(빼기)를 등록한다(D-20).
+            // 선택 텍스트를 맥락으로 넣은 녹음 중에만 `Backspace`(빼기)를 등록한다(D-20). 명령 방식은 선택 텍스트가 고칠
+            // 대상이라 뺄 뜻이 없어 등록하지 않는다 — 대상 앱의 `Backspace` 를 가로채지 않는다.
             HotkeyBusy::Selection
         } else if self.recording.is_some() || self.processing_besides_panel() {
             HotkeyBusy::All
@@ -336,7 +357,10 @@ impl State {
     fn preview_view(&self, assembly: &Assembly) -> Option<PreviewView> {
         let waiting = self.waiting_behind_panel();
         self.preview.as_ref().map(|open| {
+            // 명령 방식의 패널은 `1`~`9` 를 받지 않는다.
             let profiles = preview::reclean_profiles(assembly)
+                .into_iter()
+                .filter(|_| open.command.is_none())
                 .into_iter()
                 .zip(1u32..)
                 .map(|((_, p), number)| PreviewProfile {
@@ -571,6 +595,8 @@ struct Job {
     respeak: Option<usize>,
     /// 이번 발화의 선택 텍스트(D-20 맥락 방식). `retry_last`·다시 말하기는 비어 있다.
     selection: Arc<SelectionSlot>,
+    /// 선택 텍스트 명령 방식(`edit_selection`, D-20)의 녹음이다. 말은 지시이고 `selection` 을 다시 써서 대체한다.
+    command: bool,
 }
 
 impl Job {
@@ -603,16 +629,9 @@ impl Dictation {
     pub fn handle(self: &Arc<Self>, command: &HotkeyCommand) -> Option<JoinHandle<Processed>> {
         let _entered = self.entered();
         match (&command.action, command.kind) {
-            (HotkeyAction::Record, CommandKind::Start) => self.start(None),
-            (HotkeyAction::Profile(id), CommandKind::Start) => self.start(Some(id)),
-            (HotkeyAction::EditSelection, CommandKind::Start) => {
-                // 선택 텍스트 명령 편집은 6단계다. 라우터는 녹음이 시작된 줄 아니 되돌린다.
-                self.ports.hotkeys.recording_ended();
-                self.notice(Notice::Unsupported {
-                    action: "edit_selection".into(),
-                });
-                None
-            }
+            (HotkeyAction::Record, CommandKind::Start) => self.start(None, false),
+            (HotkeyAction::Profile(id), CommandKind::Start) => self.start(Some(id), false),
+            (HotkeyAction::EditSelection, CommandKind::Start) => self.start(None, true),
             (_, CommandKind::Stop) => self.stop(
                 Instant::from_std(command.at),
                 RecordStyle::of_stop(command.held),
@@ -648,14 +667,31 @@ impl Dictation {
         self.lock().recording.as_ref().and_then(|a| a.partial.get())
     }
 
-    fn start(self: &Arc<Self>, forced: Option<&str>) -> Option<JoinHandle<Processed>> {
+    /// 녹음을 시작한다. `command` 면 선택 텍스트 명령 방식(`edit_selection`, D-20)이다 — 선택 텍스트를 읽지 못하거나
+    /// 시작할 수 없는 선택이면(선택 없음·제외 앱·비밀번호 칸·길이 초과) 녹음을 기록 없이 버리고 알린다(D-66).
+    fn start(
+        self: &Arc<Self>,
+        forced: Option<&str>,
+        command: bool,
+    ) -> Option<JoinHandle<Processed>> {
         if self.is_recording() {
             return None;
         }
         // 미리보기 패널이 열려 있으면 녹음 단축키(전용 단축키도)는 고른 조각의 다시 말하기다(D-61). 패널이 키를 잃었어도
-        // 같다. 프로필은 원래 발화의 것이다.
-        if self.lock().preview.is_some() {
-            self.start_respeak();
+        // 같다. 프로필은 원래 발화의 것이다. 명령 방식의 패널은 다시 말할 조각이 없고(다시 쓴 글이다), 명령 단축키는 새
+        // 명령이라 패널이 열린 동안 받지 않는다 — `retry_last` 처럼 거절하고 알린다.
+        let panel = self
+            .lock()
+            .preview
+            .as_ref()
+            .map(|open| open.command.is_some());
+        if let Some(command_panel) = panel {
+            if command || command_panel {
+                self.ports.hotkeys.recording_ended();
+                self.refused_while_preview(if command { "edit_selection" } else { "record" });
+            } else {
+                self.start_respeak();
+            }
             return None;
         }
         let assembly = (self.ctx.assembly)();
@@ -708,19 +744,45 @@ impl Dictation {
         );
         // 선택 텍스트는 마이크가 열린 뒤 읽는다 — 접근성 요청이 늦어도 말의 앞부분을 잃지 않는다. 용어는 세션과 같은
         // 목록이라 첫 조각 전에 들어가면 첫 조각부터 쓰인다.
-        let policy = selection::read_policy(&assembly, profile, &focus, self.ctx.platform);
-        let copy = policy.and_then(|policy| {
-            self.read_selection(
+        let copy = if command {
+            match self.read_command_selection(
                 session.id(),
                 &assembly,
                 profile,
+                &focus,
                 choice.as_ref(),
-                policy,
                 &slot,
-            )
-        });
+            ) {
+                Ok(copy) => copy,
+                Err(reason) => {
+                    // 시작하지 않는다: 녹음을 버리고 기록하지 않는다(D-66). 알약은 녹음을 띄우기 전이다.
+                    tracing::info!(utterance = %session.id(), reason = ?reason, "command not started");
+                    session.cancel();
+                    drop(session);
+                    self.ports.hotkeys.recording_ended();
+                    self.notice(Notice::Command { reason });
+                    return None;
+                }
+            }
+        } else {
+            let policy = selection::read_policy(&assembly, profile, &focus, self.ctx.platform);
+            policy.and_then(|policy| {
+                self.read_selection(
+                    session.id(),
+                    &assembly,
+                    profile,
+                    choice.as_ref(),
+                    policy,
+                    &slot,
+                )
+            })
+        };
         // 녹음이 실제로 시작된 뒤에만 부른다 — 시작하지 못했거나 패널 중이라 거절한 녹음은 모델을 올리지 않는다.
-        self.ports.llm.warm(&assembly, profile);
+        if command {
+            self.ports.llm.warm_command(&assembly, profile);
+        } else {
+            self.ports.llm.warm(&assembly, profile);
+        }
         let pill = profile
             .zip(choice.as_ref())
             .map(|(p, c)| pill_profile(p, c.source));
@@ -736,6 +798,7 @@ impl Dictation {
             this_time: Arc::default(),
             respeak: None,
             selection: Arc::clone(&slot),
+            command,
         };
         let id = job.id;
         let started_at_ms = UnixMillis::now().0 as f64;
@@ -755,12 +818,44 @@ impl Dictation {
         self.ports.ui.pill(PillState::Recording {
             profile: pill,
             started_at_ms,
-            selection: pill_selection(&slot),
+            selection: pill_selection(&slot, command),
         });
         if let Some((max_chars, profile_index)) = copy {
-            self.spawn_copy_selection(id, slot, max_chars, profile_index);
+            self.spawn_copy_selection(id, slot, max_chars, profile_index, command);
         }
         None
+    }
+
+    /// 명령 방식의 녹음을 시작할 때 선택 텍스트를 읽어 `slot` 에 넣는다. 접근성으로 판단할 수 없고 프로필이 복사 키
+    /// 대체를 켰으면 `Ok(Some((한도, 프로필 번호)))` — 녹음이 시작된 뒤 [`Self::spawn_copy_selection`] 이 읽는다. 시작할 수
+    /// 없으면 그 까닭.
+    fn read_command_selection(
+        &self,
+        id: UtteranceId,
+        assembly: &Assembly,
+        profile: Option<&Profile>,
+        focus: &FocusedApp,
+        choice: Option<&ProfileChoice>,
+        slot: &SelectionSlot,
+    ) -> Result<Option<(usize, Option<usize>)>, CommandReason> {
+        if !command::llm_allowed(profile) {
+            return Err(CommandReason::LlmDisabled);
+        }
+        let policy = command::policy(assembly, profile, focus, self.ctx.platform)?;
+        let read = self.ports.output.read_selection();
+        // 내용은 남기지 않는다(규칙 3). 결과 종류와 글자 수만.
+        tracing::info!(utterance = %id, read = ?read, "selection read for a command");
+        match command::judge_read(read, policy)? {
+            Some(context) => {
+                let shared = self.first_share(assembly, profile, true);
+                slot.set(Some(context), shared);
+                Ok(None)
+            }
+            None => {
+                slot.start_pending();
+                Ok(Some((policy.max_chars, choice.map(|c| c.index))))
+            }
+        }
     }
 
     /// 녹음을 시작할 때 접근성 API 로 선택 텍스트를 읽어 `slot` 에 넣는다. 접근성으로 판단할 수 없고 프로필이 복사 키
@@ -787,7 +882,7 @@ impl Dictation {
                 );
                 let shared = context
                     .as_ref()
-                    .and_then(|_| self.first_share(assembly, profile));
+                    .and_then(|_| self.first_share(assembly, profile, false));
                 slot.set(context, shared);
                 None
             }
@@ -801,12 +896,16 @@ impl Dictation {
 
     /// 복사 키 대체(「선택 텍스트 읽기」). 녹음과 함께 따로 돌고, 끝나면 그 녹음이 아직 진행 중일 때 알약과 단축키
     /// 단계를 고친다. 처리는 [`SelectionSlot::settled`] 로 이것을 기다린다.
+    ///
+    /// 명령 방식(`command`)이면 복사한 것으로 시작할지도 여기서 정한다. 시작할 수 없으면 그 녹음이 아직 진행 중일 때 기록
+    /// 없이 버리고 알린다([`Self::abort_command`]). 녹음이 이미 끝났으면 처리가 까닭을 보고 알린다.
     fn spawn_copy_selection(
         self: &Arc<Self>,
         id: UtteranceId,
         slot: Arc<SelectionSlot>,
         max_chars: usize,
         profile_index: Option<usize>,
+        command: bool,
     ) {
         let this = Arc::clone(self);
         let output = Arc::clone(&self.ports.output);
@@ -815,14 +914,34 @@ impl Dictation {
                 .await
                 .ok()
                 .flatten();
-            let context = copied.and_then(|text| {
-                SelectionContext::new(
-                    text.expose(),
-                    SelectionSource::CopyFallback,
-                    None,
-                    max_chars,
-                )
-            });
+            let context = if command {
+                let judged = copied.ok_or(CommandReason::NoSelection).and_then(|text| {
+                    command::judge(
+                        text.expose(),
+                        SelectionSource::CopyFallback,
+                        None,
+                        max_chars,
+                    )
+                });
+                match judged {
+                    Ok(context) => Some(context),
+                    Err(reason) => {
+                        tracing::info!(utterance = %id, reason = ?reason, "selection read by the copy fallback cannot start the command");
+                        slot.refuse(reason.clone());
+                        this.abort_command(id, reason);
+                        return;
+                    }
+                }
+            } else {
+                copied.and_then(|text| {
+                    SelectionContext::new(
+                        text.expose(),
+                        SelectionSource::CopyFallback,
+                        None,
+                        max_chars,
+                    )
+                })
+            };
             let assembly = this
                 .lock()
                 .recording
@@ -832,7 +951,7 @@ impl Dictation {
             let shared = match (&context, &assembly) {
                 (Some(_), Some(assembly)) => {
                     let profile = profile_index.map(|i| &assembly.config().profiles.profiles[i]);
-                    this.first_share(assembly, profile)
+                    this.first_share(assembly, profile, command)
                 }
                 _ => None,
             };
@@ -846,14 +965,41 @@ impl Dictation {
         });
     }
 
+    /// 명령 방식의 녹음 `id` 가 아직 진행 중이면 기록 없이 버리고 `reason` 을 알린다(D-66). 이미 끝났으면(키를 뗀 뒤 복사
+    /// 결과가 옴) 건드리지 않는다 — 처리가 [`SelectionSlot::refusal`] 을 보고 알린다.
+    fn abort_command(&self, id: UtteranceId, reason: CommandReason) {
+        let active = self
+            .lock()
+            .recording
+            .take_if(|a| a.job.id == id && a.job.command);
+        let Some(active) = active else {
+            return;
+        };
+        tracing::info!(utterance = %id, reason = ?reason, "command not started");
+        active.session.cancel();
+        drop(active);
+        self.ports.hotkeys.recording_ended();
+        self.sync_busy();
+        self.notice(Notice::Command { reason });
+    }
+
     /// 이번 발화의 선택 텍스트를 처음으로 기기 밖 LLM 제공자에게 보내게 되면 그 제공자(알약이 한 번 알린다, D-20
-    /// 「표시와 제어」). 「처음」은 기록에 이 프로필로 선택 텍스트를 LLM 에 보낸 발화가 없다는 뜻이다. 정리가 꺼진 프로필,
-    /// 이 기기 안의 제공자만 쓰는 체인, 기록을 읽지 못함은 `None`.
-    fn first_share(&self, assembly: &Assembly, profile: Option<&Profile>) -> Option<String> {
-        if profile.is_some_and(|p| !p.llm.enabled) {
+    /// 「표시와 제어」). 「처음」은 기록에 이 프로필로 선택 텍스트를 LLM 에 보낸 발화(맥락·명령 방식)가 없다는 뜻이다. 정리가
+    /// 꺼진 프로필(맥락 방식), 이 기기 안의 제공자만 쓰는 체인, 기록을 읽지 못함은 `None`. 명령 방식은 명령 체인을 본다.
+    fn first_share(
+        &self,
+        assembly: &Assembly,
+        profile: Option<&Profile>,
+        command: bool,
+    ) -> Option<String> {
+        if !command && profile.is_some_and(|p| !p.llm.enabled) {
             return None;
         }
-        let chain = self.ports.llm.chain(assembly, profile).ok()?;
+        let chain = if command {
+            self.ports.llm.command_chain(assembly, profile).ok()?
+        } else {
+            self.ports.llm.chain(assembly, profile).ok()?
+        };
         let provider = chain
             .entries()
             .iter()
@@ -876,7 +1022,10 @@ impl Dictation {
             state
                 .recording
                 .as_ref()
-                .filter(|a| a.job.respeak.is_none() && a.job.selection.drop_selection())
+                .filter(|a| {
+                    // 명령 방식은 선택 텍스트가 고칠 대상이라 뺄 수 없다(`Backspace` 를 등록하지도 않는다).
+                    a.job.respeak.is_none() && !a.job.command && a.job.selection.drop_selection()
+                })
                 .map(|a| a.job.id)
         };
         match dropped {
@@ -899,7 +1048,7 @@ impl Dictation {
         self.ports.ui.pill(PillState::Recording {
             profile: active.job.pill.clone(),
             started_at_ms: active.started_at_ms,
-            selection: pill_selection(&active.job.selection),
+            selection: pill_selection(&active.job.selection, active.job.command),
         });
         drop(state);
     }
@@ -928,8 +1077,9 @@ impl Dictation {
         if let Some(index) = job.respeak {
             return self.finish_respeak(session, source, job, index, released_at);
         }
-        // `AudioSource::stop` 은 여러 번 불러도 된다. `finish_at` 이 한 번 더 부른다.
-        if job.cancel.is_cancelled() {
+        // `AudioSource::stop` 은 여러 번 불러도 된다. `finish_at` 이 한 번 더 부른다. 명령 방식의 녹음(지시)은
+        // `retry_last` 로 남기지 않는다 — 다시 처리는 받아쓰기라 지시를 글로 넣게 된다.
+        if job.cancel.is_cancelled() || job.command {
             source.stop();
         } else if let Some(pcm) = source.stop_and_take() {
             self.lock().last_audio = Some(LastAudio {
@@ -1074,6 +1224,7 @@ impl Dictation {
             respeak: None,
             // `retry_last` 는 맥락 없이 다시 처리한다(storage.md: `mode=dictate`).
             selection: Arc::default(),
+            command: false,
         };
         // 명령은 차례로 오므로 위에서 본 뒤 녹음이 시작됐을 수 없다(`handle` 의 순서 계약).
         {
@@ -1143,17 +1294,35 @@ impl Dictation {
         // 녹음이 복사 키 결과보다 먼저 끝났으면 잠깐 기다린다. 이 뒤로 맥락은 바뀌지 않는다.
         job.selection.settled(SELECTION_WAIT).await;
         let context = job.selection.context();
+        // 명령 방식인데 다시 쓸 선택이 없다(복사 키 결과가 키를 뗀 뒤에 와 시작할 수 없었거나, 오지 않았다): 시작하지 않은
+        // 것과 같이 기록 없이 버리고 알린다(D-66). 취소한 녹음은 알리지 않는다.
+        if job.command && context.is_none() {
+            let reason = job
+                .selection
+                .refusal()
+                .unwrap_or(CommandReason::NoSelection);
+            tracing::info!(utterance = %job.id, reason = ?reason, "command not started");
+            let notice = (!job.cancel.is_cancelled()).then_some(Notice::Command { reason });
+            self.settle(job.id, notice);
+            return Processed {
+                id: job.id,
+                status: UtteranceStatus::Cancelled,
+            };
+        }
+        let mode = if job.command {
+            UtteranceMode::Command
+        } else if context.is_some() {
+            UtteranceMode::DictateWithContext
+        } else {
+            UtteranceMode::Dictate
+        };
         let mut trace = Trace::from_session(
             output,
             job.assembly.replacer(),
             TraceContext {
                 app_id: job.focus.app_id.clone(),
                 profile_id: job.choice.as_ref().map(|c| c.id.clone()),
-                mode: Some(if context.is_some() {
-                    UtteranceMode::DictateWithContext
-                } else {
-                    UtteranceMode::Dictate
-                }),
+                mode: Some(mode),
             },
         );
         trace.selection = context
@@ -1166,7 +1335,28 @@ impl Dictation {
         // `outcome` 은 녹음이 끝난 뒤 온 취소도 본다. 입력 중(앞 붙여넣기를 기다리는 동안)에 온 취소는 `deliver`
         // 가 넘긴 세션 취소 신호를 platform 이 다시 본다.
         let mut edited: Option<PreviewDraft> = None;
+        // 명령 방식에서 체인이 모두 실패하면 `raw` 는 받아쓴 지시라 넣지 않는다(D-66).
+        let rewrite_failed = (job.command && matches!(trace.outcome(), Outcome::Insert(_)))
+            .then(|| command::on_chain_failure(&trace))
+            .flatten();
         let (status, notice) = match trace.outcome() {
+            _ if rewrite_failed.is_some() => {
+                tracing::info!(utterance = %job.id, "command rewrite failed; the selection is left as it was");
+                rewrite_failed.expect("checked above")
+            }
+            Outcome::Insert(text) if job.command => {
+                let text = text.expose().clone();
+                let context = context
+                    .as_ref()
+                    .expect("a command always has its selection");
+                let (status, notice, draft) = self
+                    .deliver_command(&job, &mut trace, &text, latency_from, context, profile)
+                    .await;
+                // 명령 방식의 편집은 수정 로그에 남기지 않는다 — 수정 로그의 쌍(LLM 입력 → 원한 결과)이 정리 예시가 되는데,
+                // 명령 방식의 LLM 입력은 지시다.
+                drop(draft);
+                (status, notice)
+            }
             Outcome::Cancelled => (UtteranceStatus::Cancelled, None),
             Outcome::Failed => (UtteranceStatus::Failed, Some(Notice::TranscriptionFailed)),
             Outcome::Empty => (UtteranceStatus::Empty, Some(Notice::NothingHeard)),
@@ -1198,6 +1388,7 @@ impl Dictation {
                             &text,
                             latency_from,
                             options.on_focus_change,
+                            None,
                         )
                         .await
                     {
@@ -1302,6 +1493,7 @@ impl Dictation {
         text: &str,
         latency_from: Instant,
         on_focus_change: talkloft_config::profiles::FocusChange,
+        command: Option<&SelectionContext>,
     ) -> Previewed {
         let waiting = Instant::now();
         let turn = tokio::select! {
@@ -1318,16 +1510,22 @@ impl Dictation {
             .map_or_else(|| text.to_owned(), |r| r.text.expose().clone());
         let (header, summary) =
             preview::header_and_summary(trace, job.pill.clone(), job.focus.app_id.clone());
+        // 명령 방식의 조각은 다시 쓴 글이고 그 LLM 입력(지시)과 맞출 것이 없다. 조각의 「원문」은 조각 자신이다 — `R`
+        // 은 막고, 말투 표시도 생기지 않는다.
+        let aligned_to = if command.is_some() { text } else { &input };
         let (decide, decision) = tokio::sync::oneshot::channel();
         let recording = {
             let mut state = self.lock();
             state.preview = Some(OpenPreview {
                 id: job.id,
-                draft: PreviewDraft::new(text, &input),
+                draft: PreviewDraft::new(text, aligned_to),
                 header,
                 summary,
                 focus: job.focus.clone(),
-                follow_focus: on_focus_change == talkloft_config::profiles::FocusChange::Paste,
+                // 명령 방식은 다른 앱에 넣지 않는다 — 대체할 선택은 녹음을 시작한 앱에 있다.
+                follow_focus: command.is_none()
+                    && on_focus_change == talkloft_config::profiles::FocusChange::Paste,
+                command: command.map(|c| c.text.clone()),
                 decision: Some(decide),
                 has_key: false,
                 selected: 0,
@@ -1335,7 +1533,12 @@ impl Dictation {
                     assembly: Arc::clone(&job.assembly),
                     choice: job.choice.clone(),
                     pill: job.pill.clone(),
-                    selection: job.selection.context().map(|c| c.text),
+                    // 명령 방식은 다시 정리·다시 말하기를 받지 않아 맥락으로 쓸 일이 없다.
+                    selection: job
+                        .selection
+                        .context()
+                        .filter(|_| command.is_none())
+                        .map(|c| c.text),
                 },
                 current_profile: job.choice.as_ref().map(|c| c.id.clone()),
                 task: None,
@@ -1424,6 +1627,113 @@ impl Dictation {
             }
             _ => Previewed::Cancelled { draft: Some(draft) },
         }
+    }
+
+    /// 명령 방식(selection-context.md 「명령 방식」)의 결과를 넣는다: 늘 미리보기로 원래 선택과 새 텍스트를 나란히
+    /// 보이고, 넣으면 선택 영역이 아직 같은지(같은 앱, 같은 글자) 확인한 뒤 붙여넣어 대체한다. 바뀌었으면 클립보드에만
+    /// 남기고 알린다. 대체라 선택을 접지 않고 띄어쓰기도 두지 않는다. 프로필 `press_enter`·`on_focus_change: paste` 는
+    /// 쓰지 않는다 — Enter 는 `⌘Enter` 로 이번만 누른다. 기록 상태·알림과 패널의 편집 결과를 돌려준다.
+    async fn deliver_command(
+        self: &Arc<Self>,
+        job: &Job,
+        trace: &mut Trace,
+        text: &str,
+        latency_from: Instant,
+        context: &SelectionContext,
+        profile: Option<&Profile>,
+    ) -> (UtteranceStatus, Option<Notice>, Option<PreviewDraft>) {
+        let mut options = insert_options(profile.map(|p| &p.output), self.ctx.platform);
+        options.paste.press_enter = false;
+        options.paste.keep_selection = KeepSelection::Off;
+        options.paste.space_before = false;
+        options.on_focus_change = talkloft_config::profiles::FocusChange::Clipboard;
+        trace.output_mode = Some(OutputMode::Preview);
+        let previewed = self
+            .run_preview(
+                job,
+                trace,
+                text,
+                latency_from,
+                options.on_focus_change,
+                Some(context),
+            )
+            .await;
+        let (draft, enter, hold_keys, turn) = match previewed {
+            Previewed::Insert {
+                draft,
+                enter,
+                hold_keys,
+                turn,
+                ..
+            } => (draft, enter, hold_keys, turn),
+            Previewed::Cancelled { draft } => return (UtteranceStatus::Cancelled, None, draft),
+        };
+        options.paste.press_enter = enter;
+        options.hold_keys = hold_keys;
+        // 패널이 화면에서 내려가지 않았으면(D-63) 어차피 키를 보내지 않으므로 다시 읽지 않는다 — 복사 키를 보내면
+        // 그 키가 패널로 간다.
+        let changed = !hold_keys && !self.still_selected(job, context).await;
+        if changed {
+            options.hold_keys = true;
+        }
+        let inserted = draft.text().expose().clone();
+        let (delivery, _) = self
+            .deliver(
+                inserted,
+                job.focus.clone(),
+                options,
+                job.cancel.clone(),
+                Some(turn),
+            )
+            .await;
+        let (status, mut notice) = delivered_status(delivery).await;
+        if changed && let Some(Notice::ClipboardOnly { reason }) = notice.as_mut() {
+            *reason = ClipboardReason::SelectionChanged;
+        }
+        (status, notice, Some(draft))
+    }
+
+    /// 넣기 직전에 녹음을 시작한 앱에 같은 선택이 아직 있는지 본다(「명령 방식」). 접근성으로 읽었으면 접근성으로, 복사
+    /// 키로 읽었으면 복사 키로 다시 읽는다(클립보드는 복사 키 대체가 되돌린다, D-11). 앞 앱이 다르면 다시 읽지 않는다 —
+    /// 다른 앱에 복사 키를 보내지 않는다. 블로킹 스레드에서 읽는다.
+    async fn still_selected(&self, job: &Job, original: &SelectionContext) -> bool {
+        let output = Arc::clone(&self.ports.output);
+        let started_in = job.focus.clone();
+        let source = original.source;
+        let read = tokio::task::spawn_blocking(move || {
+            let now = output.focused_app().ok();
+            if !now
+                .as_ref()
+                .is_some_and(|now| started_in.is_same_target(now))
+            {
+                return (now, None);
+            }
+            let reread = match source {
+                SelectionSource::Accessibility => match output.read_selection() {
+                    SelectionRead::Read { text, .. } => Some(Sensitive::new(text)),
+                    _ => None,
+                },
+                SelectionSource::CopyFallback => output.copy_selection(),
+            };
+            (now, reread)
+        })
+        .await;
+        let (now, reread) = read.unwrap_or((None, None));
+        let same = command::still_selected(
+            original,
+            &job.focus,
+            now.as_ref(),
+            reread.as_ref().map(|t| t.expose().as_str()),
+        );
+        // 내용은 남기지 않는다(규칙 3). 판정과 경로만.
+        tracing::info!(
+            utterance = %job.id,
+            source = source.as_str(),
+            same_app = now.as_ref().is_some_and(|now| job.focus.is_same_target(now)),
+            same,
+            "selection checked before replacing"
+        );
+        same
     }
 
     /// 닫은 미리보기 패널이 윈도 서버의 화면에서 내려갈 때까지 [`PANEL_OFF_SCREEN_POLL`] 마다 본다(D-63). 내려갔으면
@@ -1567,16 +1877,27 @@ impl Dictation {
         enter: bool,
         target: Option<PreviewTarget>,
     ) -> Result<PreviewSubmit, PreviewError> {
-        let (focus, follow) = {
+        let (focus, follow, command) = {
             let state = self.lock();
             let open = state.preview.as_ref().ok_or(PreviewError::NotOpen)?;
             if open.task.is_some() {
                 return Err(PreviewError::Busy);
             }
-            (open.focus.clone(), open.follow_focus)
+            (
+                open.focus.clone(),
+                open.follow_focus,
+                open.command.is_some(),
+            )
         };
         let now = self.ports.output.focused_app();
         let moved = matches!(&now, Ok(now) if focus.pid.is_some() && !focus.is_same_target(now));
+        // 명령 방식은 녹음을 시작한 앱의 선택을 대체한다. 다른 앱으로 갔어도 묻지 않고 그 앱으로 돌아가 넣는다 — 지금
+        // 앱에 넣는 것은 대체가 아니다. 넣기 직전에 선택이 그대로인지 다시 본다.
+        let target = if command {
+            Some(PreviewTarget::Original)
+        } else {
+            target
+        };
         let target = match (target, now) {
             (Some(PreviewTarget::Current), Ok(now)) => Target::Current(now),
             (Some(PreviewTarget::Original), _) => Target::Original { reactivate: moved },
@@ -1613,6 +1934,7 @@ impl Dictation {
     /// 돌고, 끝나면 패널을 다시 채우고 [`UiEvents::preview_changed`] 로 알린다. 돌려주는 것은 「정리 중」 상태다.
     pub fn preview_reclean(self: &Arc<Self>, number: u32) -> Result<PreviewView, PreviewError> {
         let _entered = self.entered();
+        self.refuse_in_command_panel()?;
         let assembly = (self.ctx.assembly)();
         let index = preview::reclean_profiles(&assembly)
             .into_iter()
@@ -1803,6 +2125,7 @@ impl Dictation {
     /// 보기 모드의 `Space` 를 0.3초 넘게 누르고 있다(화면이 잰다): 고른 조각의 다시 말하기를 시작한다(D-61).
     pub fn preview_respeak_start(self: &Arc<Self>) -> Result<(), PreviewError> {
         let _entered = self.entered();
+        self.refuse_in_command_panel()?;
         {
             let state = self.lock();
             let open = state.preview.as_ref().ok_or(PreviewError::NotOpen)?;
@@ -1884,6 +2207,7 @@ impl Dictation {
             this_time: Arc::default(),
             respeak: Some(index),
             selection: Arc::default(),
+            command: false,
         };
         let started_at_ms = UnixMillis::now().0 as f64;
         {
@@ -2077,6 +2401,17 @@ impl Dictation {
         self.ports.ui.preview_changed(panel);
     }
 
+    /// 명령 방식의 패널이면 다시 정리·다시 말하기를 받지 않는다(조각이 다시 쓴 글이라 다시 정리할 받아쓰기도, 다시 말할
+    /// 문장도 아니다).
+    fn refuse_in_command_panel(&self) -> Result<(), PreviewError> {
+        let state = self.lock();
+        let open = state.preview.as_ref().ok_or(PreviewError::NotOpen)?;
+        if open.command.is_some() {
+            return Err(PreviewError::NotInCommand);
+        }
+        Ok(())
+    }
+
     fn decide_preview(&self, decision: Decision) -> Result<(), PreviewError> {
         let mut state = self.lock();
         let open = state.preview.as_mut().ok_or(PreviewError::NotOpen)?;
@@ -2098,17 +2433,19 @@ impl Dictation {
         context: Option<&SelectionContext>,
     ) {
         let assembly = &job.assembly;
-        let chain = self
-            .ports
-            .llm
-            .chain(assembly, profile)
-            .unwrap_or_else(|error| {
-                tracing::warn!(utterance = %job.id, %error, "llm chain not built");
-                LlmChain::new(
-                    Vec::new(),
-                    Duration::from_millis(u64::from(assembly.config().config.llm.budget_ms)),
-                )
-            });
+        // 명령 방식(D-20)은 명령 체인(프로필 `command_chain` → `chain` → `llm.chain`)을 쓴다.
+        let chain = if job.command {
+            self.ports.llm.command_chain(assembly, profile)
+        } else {
+            self.ports.llm.chain(assembly, profile)
+        };
+        let chain = chain.unwrap_or_else(|error| {
+            tracing::warn!(utterance = %job.id, %error, "llm chain not built");
+            LlmChain::new(
+                Vec::new(),
+                Duration::from_millis(u64::from(assembly.config().config.llm.budget_ms)),
+            )
+        });
         let chain = self.shown_chain(&chain, job);
         let no_profile;
         let profile = match profile {
@@ -2119,13 +2456,17 @@ impl Dictation {
             }
         };
         let prompts = &assembly.config().prompts;
-        let cleaner = Cleaner::new(
-            profile,
-            prompts,
-            &assembly.config().dictionary,
-            prompt_source(profile, prompts),
-        )
-        .with_selected_text(context.map(|c| c.text.clone()));
+        let cleaner = match context {
+            // 명령 방식: 받아쓴 지시대로 선택 텍스트를 다시 쓴다. 지시가 짧아도 건너뛰지 않는다.
+            Some(context) if job.command => Cleaner::command(context.text.clone()),
+            _ => Cleaner::new(
+                profile,
+                prompts,
+                &assembly.config().dictionary,
+                prompt_source(profile, prompts),
+            )
+            .with_selected_text(context.map(|c| c.text.clone())),
+        };
         // D-60: 체인 맨 앞 제공자의 준비 운전이 돌고 있으면 끝나기를 기다린 뒤 보낸다. 기다리는 동안 알약은 「모델을
         // 올리는 중」이다. 기다림은 정리를 실제로 부를 때만 시작한다(core 가 짧은 발화 등을 거른 뒤 `ready` 를 기다린다).
         let warming = chain.entries().first().and_then(|entry| {
@@ -2596,11 +2937,12 @@ fn insert_options(output: Option<&ProfileOutput>, platform: Platform) -> InsertO
     }
 }
 
-/// 녹음 알약의 「선택 텍스트 N자 포함」. 맥락이 없으면 `None`.
-fn pill_selection(slot: &SelectionSlot) -> Option<PillSelection> {
+/// 녹음 알약의 「선택 텍스트 N자 포함」(명령 방식이면 「다시 쓸 선택 N자」). 선택이 없으면 `None`.
+fn pill_selection(slot: &SelectionSlot, command: bool) -> Option<PillSelection> {
     slot.context().map(|c| PillSelection {
         chars: u32::try_from(c.chars()).unwrap_or(u32::MAX),
         shared_with: slot.shared_with(),
+        command,
     })
 }
 

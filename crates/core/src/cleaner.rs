@@ -102,7 +102,10 @@ impl Cleaner {
     /// 맥락 방식의 선택 텍스트를 싣는다(`None` 이면 맥락 없음). 짧은 발화는 [`Cleaner::skip_reason`] 이 먼저 걸러
     /// LLM 을 부르지 않으므로 선택 텍스트도 쓰이지 않는다(selection-context.md 「맥락 방식」).
     pub fn with_selected_text(mut self, text: Option<Sensitive<String>>) -> Self {
-        debug_assert!(!self.command, "a command cleaner keeps the text it rewrites");
+        debug_assert!(
+            !self.command,
+            "a command cleaner keeps the text it rewrites"
+        );
         self.selected_text = text.filter(|t| !t.expose().trim().is_empty());
         self
     }
@@ -154,9 +157,13 @@ impl Cleaner {
     /// 크레이트 밖에 보이지 않는다. 요청만 만들어 제공자에 직접 보내면 출력 검사를 건너뛰게 된다(규칙 9).
     pub(crate) fn request(&self, replaced: &Sensitive<String>) -> LlmRequest {
         if self.command {
-            let selected = self.selected_text.as_ref().map_or("", |t| t.expose().as_str());
+            let selected = self
+                .selected_text
+                .as_ref()
+                .map_or("", |t| t.expose().as_str());
             // 다시 쓴 글은 선택 텍스트만큼(번역·목록이면 더) 길다. 지시만 세면 결과가 잘린다.
-            let tokens = estimate_tokens(replaced.expose()).saturating_add(estimate_tokens(selected));
+            let tokens =
+                estimate_tokens(replaced.expose()).saturating_add(estimate_tokens(selected));
             return LlmRequest {
                 system: self.prompt.system().clone(),
                 messages: vec![ChatMessage {
@@ -190,7 +197,10 @@ impl Cleaner {
     /// 응답을 정리하고 검사한다(cleanup-prompt.md 「출력 검사」). `input` 은 LLM 에 넘긴 치환 후 텍스트다.
     pub fn check(&self, input: &Sensitive<String>, output: &Sensitive<String>) -> Checked {
         if self.command {
-            let selected = self.selected_text.as_ref().map_or("", |t| t.expose().as_str());
+            let selected = self
+                .selected_text
+                .as_ref()
+                .map_or("", |t| t.expose().as_str());
             return guard::check_command(output.expose(), selected, &self.guard);
         }
         guard::check(

@@ -977,7 +977,11 @@ fn command_check_rejects_empty_and_explanations() {
     ] {
         let out = check(&c, "더 정중하게", raw);
         assert!(!out.report.passed, "{raw:?}");
-        assert_eq!(out.report.failure, Some(GuardFailure::Explanation), "{raw:?}");
+        assert_eq!(
+            out.report.failure,
+            Some(GuardFailure::Explanation),
+            "{raw:?}"
+        );
         assert!(out.detail().contains("explanation"));
     }
 }

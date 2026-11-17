@@ -417,6 +417,10 @@ struct FakeLlmSource {
     warmed: Mutex<Vec<Option<String>>>,
     /// 제공자 ID → 돌고 있는 것으로 보일 준비 운전(D-60). 시험이 끝남(`done`)과 끊김(`abort`)을 쥔다.
     warm_ups: Mutex<HashMap<String, WarmUpRunning>>,
+    /// 명령 방식(D-20)의 체인을 만들 때마다 받은 프로필 ID.
+    asked_command: Mutex<Vec<Option<String>>>,
+    /// 명령 방식의 준비 운전을 부를 때마다 받은 프로필 ID.
+    warmed_command: Mutex<Vec<Option<String>>>,
 }
 
 impl FakeLlmSource {
@@ -446,7 +450,32 @@ impl LlmSource for FakeLlmSource {
             .lock()
             .unwrap()
             .push(profile.map(|p| p.id.clone()));
-        let chain = assembly.profile_llm_chain(profile)?;
+        self.faked(assembly.profile_llm_chain(profile)?)
+    }
+
+    fn command_chain(
+        &self,
+        assembly: &Assembly,
+        profile: Option<&talkloft_config::Profile>,
+    ) -> Result<LlmChain, AssemblyError> {
+        self.asked_command
+            .lock()
+            .unwrap()
+            .push(profile.map(|p| p.id.clone()));
+        self.faked(assembly.profile_command_chain(profile)?)
+    }
+
+    fn warm_command(&self, _assembly: &Assembly, profile: Option<&talkloft_config::Profile>) {
+        self.warmed_command
+            .lock()
+            .unwrap()
+            .push(profile.map(|p| p.id.clone()));
+    }
+}
+
+impl FakeLlmSource {
+    /// 설정이 만든 체인의 칸·시간 제한·예산을 그대로 두고 제공자만 가짜로 바꾼다.
+    fn faked(&self, chain: LlmChain) -> Result<LlmChain, AssemblyError> {
         if self.real.load(Ordering::SeqCst) {
             return Ok(chain);
         }
@@ -4543,7 +4572,8 @@ async fn a_selection_in_an_editable_field_is_context_and_is_not_overwritten() {
         recording_selections(&rig),
         vec![Some(PillSelection {
             chars: 16,
-            shared_with: None
+            shared_with: None,
+            command: false
         })]
     );
     // 녹음 중에만 `Backspace` 를 등록하고, 키를 떼면 처리가 끝나기 전에 바로 내린다(`All`).
@@ -4859,7 +4889,8 @@ async fn backspace_while_recording_drops_the_selection() {
         vec![
             Some(PillSelection {
                 chars: 16,
-                shared_with: None
+                shared_with: None,
+                command: false
             }),
             None
         ]
@@ -4964,11 +4995,13 @@ async fn the_first_selection_sent_to_an_api_provider_is_announced_once() {
         vec![
             Some(PillSelection {
                 chars: 16,
-                shared_with: Some("anthropic-fast".into())
+                shared_with: Some("anthropic-fast".into()),
+                command: false
             }),
             Some(PillSelection {
                 chars: 16,
-                shared_with: None
+                shared_with: None,
+                command: false
             })
         ]
     );
@@ -5022,4 +5055,521 @@ async fn cancelling_a_recording_with_a_selection_drops_backspace_at_once() {
         vec![HotkeyBusy::Selection, HotkeyBusy::All, HotkeyBusy::Idle]
     );
     assert!(rig.output.pasted_texts().is_empty());
+}
+
+// --- 선택 텍스트 명령 방식 (D-20 「명령 방식」, D-66) ---------------------------------------------
+
+const REWRITTEN: &str = "Could you review Kim's PR, please?";
+
+fn edit_selection(kind: CommandKind) -> HotkeyCommand {
+    command(HotkeyAction::EditSelection, kind)
+}
+
+/// 메신저 프로필(바로 입력)에 정리 제공자 하나. 명령 방식은 입력 방식과 상관없이 늘 미리보기다.
+fn command_rig(output: FakeOutput) -> Rig {
+    command_rig_with(output, &LONG_WORDS, |_| {})
+}
+
+fn command_rig_with(
+    output: FakeOutput,
+    words: &[&'static str],
+    edit: impl FnOnce(&std::path::Path),
+) -> Rig {
+    let rig = rig_with(FakeSttSource::new(words), output, edit);
+    rig.llm
+        .set(FakeLlm::new("anthropic-fast", vec![llm_ok(REWRITTEN)]));
+    rig
+}
+
+impl Rig {
+    /// `edit_selection` 을 누르고 뗀다. 처리가 시작되면 그 작업.
+    fn speak_command(&self) -> Option<JoinHandle<Processed>> {
+        assert!(
+            self.dictation
+                .handle(&edit_selection(CommandKind::Start))
+                .is_none()
+        );
+        self.dictation.handle(&edit_selection(CommandKind::Stop))
+    }
+
+    fn last_pill(&self) -> Option<PillState> {
+        self.ui.pills.lock().unwrap().last().cloned()
+    }
+}
+
+fn command_notice(reason: CommandReason) -> PillState {
+    PillState::Notice {
+        notice: Notice::Command { reason },
+        earlier: false,
+    }
+}
+
+#[tokio::test]
+async fn a_command_rewrites_the_selection_and_replaces_it_after_the_preview() {
+    let rig = command_rig(FakeOutput::new(vec![slack()]).selecting(SELECTED, true));
+    let processing = rig.speak_command().expect("processing starts");
+    let view = rig.wait_preview().await;
+
+    // 늘 미리보기다(메신저는 `auto`). 원래 선택과 새 텍스트를 나란히 보이고 `1`~`9` 는 없다.
+    assert_eq!(
+        view.command.as_ref().map(|c| c.selected_text.as_str()),
+        Some(SELECTED)
+    );
+    assert_eq!(view.text, REWRITTEN);
+    assert!(view.profiles.is_empty());
+    assert!(view.segments.iter().all(|s| s.original == s.text));
+    assert!(rig.output.pasted_texts().is_empty());
+    // 명령 프롬프트: 지시(사전 치환 뒤)와 다시 쓸 선택 텍스트.
+    assert_eq!(
+        last_user(&rig),
+        format!(
+            "<INSTRUCTION>{LONG_REPLACED}</INSTRUCTION>\n<SELECTED_TEXT>\n{SELECTED}\n</SELECTED_TEXT>"
+        )
+    );
+    assert_eq!(
+        recording_selections(&rig),
+        vec![Some(PillSelection {
+            chars: 16,
+            shared_with: None,
+            command: true
+        })]
+    );
+
+    rig.dictation.preview_submit(false, None).unwrap();
+    let done = within(processing).await.unwrap();
+
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert_eq!(rig.output.pasted_texts(), vec![REWRITTEN]);
+    // 대체다: 선택을 접지 않고 띄어쓰기도 없다. 프로필의 Enter·「다른 앱에 붙임」은 쓰지 않는다.
+    let options = rig.output.pasted_options()[0];
+    assert_eq!(options.paste.keep_selection, KeepSelection::Off);
+    assert!(!options.paste.space_before);
+    assert!(!options.paste.press_enter);
+    assert_eq!(options.on_focus_change, FocusChange::Clipboard);
+    // 시작할 때 한 번, 넣기 직전에 한 번 읽었다.
+    assert_eq!(rig.output.selection_reads.load(Ordering::SeqCst), 2);
+    // 명령 녹음에는 `Backspace`(맥락 빼기)를 등록하지 않는다.
+    assert!(
+        !rig.hotkeys
+            .busy
+            .lock()
+            .unwrap()
+            .contains(&HotkeyBusy::Selection)
+    );
+
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.mode, Some(UtteranceMode::Command));
+    assert_eq!(
+        row.fields.selected_text.as_ref().map(|t| t.expose()),
+        Some(SELECTED)
+    );
+    assert_eq!(
+        row.fields.selection_source,
+        Some(SelectionSource::Accessibility)
+    );
+    assert_eq!(row.fields.output_mode, Some(OutputMode::Preview));
+    assert_eq!(row.fields.llm_provider.as_deref(), Some("anthropic-fast"));
+    assert_eq!(final_text(&row).as_deref(), Some(REWRITTEN));
+    assert_eq!(row.fields.tone_shift, None);
+    let version = rig
+        .store
+        .lock()
+        .unwrap()
+        .get_prompt_version(row.fields.prompt_version_id.as_ref().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(version.base_version, talkloft_core::COMMAND_PROMPT_VERSION);
+    assert!(!version.system_text.expose().contains(SELECTED));
+}
+
+#[tokio::test]
+async fn a_short_instruction_still_calls_the_llm() {
+    let rig = command_rig_with(
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, true),
+        &["영어로"],
+        |_| {},
+    );
+    let processing = rig.speak_command().unwrap();
+    rig.wait_preview().await;
+    rig.dictation.preview_submit(false, None).unwrap();
+    let done = within(processing).await.unwrap();
+    assert_eq!(rig.output.pasted_texts(), vec![REWRITTEN]);
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.llm_skipped_reason, None);
+    assert_eq!(row.fields.llm_provider.as_deref(), Some("anthropic-fast"));
+}
+
+/// 명령 체인: 프로필 `command_chain` → 프로필 `chain` → `llm.chain`.
+#[tokio::test]
+async fn a_command_uses_the_profile_command_chain() {
+    let rig = command_rig_with(
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, true),
+        &LONG_WORDS,
+        |dir| {
+            let path = dir.join("profiles.yaml");
+            let text = fs::read_to_string(&path).unwrap().replace(
+                "    llm: { style: casual }",
+                "    llm: { style: casual, command_chain: [local] }",
+            );
+            fs::write(&path, text).unwrap();
+        },
+    );
+    rig.llm
+        .set(FakeLlm::new("local", vec![llm_ok("로컬이 다시 씀")]));
+    let processing = rig.speak_command().unwrap();
+    rig.wait_preview().await;
+    rig.dictation.preview_submit(false, None).unwrap();
+    let done = within(processing).await.unwrap();
+    assert_eq!(rig.output.pasted_texts(), vec!["로컬이 다시 씀"]);
+    assert_eq!(
+        rig.row(&done.id).fields.llm_provider.as_deref(),
+        Some("local")
+    );
+    // 첫 공유 알림(D-20 「표시와 제어」)과 정리가 명령 체인을 묻는다. 정리 체인은 묻지 않는다.
+    let asked = rig.llm.asked_command.lock().unwrap().clone();
+    assert!(!asked.is_empty());
+    assert!(asked.iter().all(|p| p.as_deref() == Some("messenger")));
+    assert!(rig.llm.asked.lock().unwrap().is_empty());
+    assert_eq!(
+        *rig.llm.warmed_command.lock().unwrap(),
+        vec![Some("messenger".to_owned())]
+    );
+    assert!(rig.llm.warmed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_changed_selection_is_not_replaced() {
+    let rig = command_rig(FakeOutput::new(vec![slack()]).selecting(SELECTED, true));
+    let processing = rig.speak_command().unwrap();
+    rig.wait_preview().await;
+    // 미리보기 중에 사용자가 다른 글자를 골랐다.
+    *rig.output.selection.lock().unwrap() = SelectionRead::Read {
+        text: "다른 문장".into(),
+        editable: Some(true),
+    };
+    rig.dictation.preview_submit(false, None).unwrap();
+    let done = within(processing).await.unwrap();
+
+    assert_eq!(done.status, UtteranceStatus::ClipboardOnly);
+    assert!(rig.output.pasted_texts().is_empty());
+    assert_eq!(*rig.output.clipboard.lock().unwrap(), vec![REWRITTEN]);
+    assert_eq!(
+        rig.last_pill(),
+        Some(PillState::Notice {
+            notice: Notice::ClipboardOnly {
+                reason: ClipboardReason::SelectionChanged
+            },
+            earlier: false
+        })
+    );
+    assert_eq!(final_text(&rig.row(&done.id)).as_deref(), Some(REWRITTEN));
+}
+
+#[tokio::test]
+async fn a_selection_that_went_away_is_not_replaced() {
+    let rig = command_rig(FakeOutput::new(vec![slack()]).selecting(SELECTED, true));
+    let processing = rig.speak_command().unwrap();
+    rig.wait_preview().await;
+    *rig.output.selection.lock().unwrap() = SelectionRead::Nothing;
+    rig.dictation.preview_submit(false, None).unwrap();
+    let done = within(processing).await.unwrap();
+    assert_eq!(done.status, UtteranceStatus::ClipboardOnly);
+    assert!(rig.output.pasted_texts().is_empty());
+}
+
+#[tokio::test]
+async fn a_copied_selection_is_checked_by_copying_again() {
+    let rig =
+        command_rig(FakeOutput::new(vec![slack()]).copying(SELECTED, Duration::from_millis(10)));
+    let processing = rig.speak_command().unwrap();
+    rig.wait_preview().await;
+    rig.dictation.preview_submit(false, None).unwrap();
+    let done = within(processing).await.unwrap();
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert_eq!(rig.output.pasted_texts(), vec![REWRITTEN]);
+    assert_eq!(
+        rig.output.pasted_options()[0].paste.keep_selection,
+        KeepSelection::Off
+    );
+    assert_eq!(rig.output.copies.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        rig.row(&done.id).fields.selection_source,
+        Some(SelectionSource::CopyFallback)
+    );
+
+    // 다시 복사한 것이 다르면 대체하지 않는다.
+    let rig =
+        command_rig(FakeOutput::new(vec![slack()]).copying(SELECTED, Duration::from_millis(10)));
+    let processing = rig.speak_command().unwrap();
+    rig.wait_preview().await;
+    *rig.output.copied.lock().unwrap() = Some("지금 줄 전체");
+    rig.dictation.preview_submit(false, None).unwrap();
+    let done = within(processing).await.unwrap();
+    assert_eq!(done.status, UtteranceStatus::ClipboardOnly);
+    assert!(rig.output.pasted_texts().is_empty());
+}
+
+/// 다른 앱으로 갔어도 묻지 않고 녹음을 시작한 앱으로 돌아가 그 선택을 확인한 뒤 넣는다. 다른 앱에는 복사 키를 보내지
+/// 않는다.
+#[tokio::test]
+async fn a_command_goes_back_to_the_starting_app_without_asking() {
+    let rig = command_rig(FakeOutput::new(vec![slack(), mail()]).selecting(SELECTED, true));
+    let processing = rig.speak_command().unwrap();
+    rig.wait_preview().await;
+    assert_eq!(
+        rig.dictation.preview_submit(false, None),
+        Ok(PreviewSubmit::Inserting)
+    );
+    let done = within(processing).await.unwrap();
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert_eq!(*rig.output.activated.lock().unwrap(), vec![slack()]);
+    assert_eq!(rig.output.pasted_texts(), vec![REWRITTEN]);
+}
+
+#[tokio::test]
+async fn a_selection_that_cannot_start_a_command_is_dropped_without_a_record() {
+    for (output, reason) in [
+        (FakeOutput::new(vec![slack()]), CommandReason::NoSelection),
+        (
+            FakeOutput::new(vec![slack()]).selecting(&"가".repeat(4001), true),
+            CommandReason::TooLong {
+                chars: 4001,
+                max: 4000,
+            },
+        ),
+        (
+            {
+                let output = FakeOutput::new(vec![slack()]);
+                *output.selection.lock().unwrap() =
+                    SelectionRead::Refused(talkloft_platform::RefusedReason::SecureField);
+                output
+            },
+            CommandReason::Refused,
+        ),
+        (
+            FakeOutput::new(vec![app("com.1password.1password", 7)]).selecting(SELECTED, true),
+            CommandReason::Excluded,
+        ),
+    ] {
+        let rig = command_rig(output);
+        assert!(
+            rig.dictation
+                .handle(&edit_selection(CommandKind::Start))
+                .is_none()
+        );
+        assert!(!rig.dictation.is_recording(), "{reason:?}");
+        assert!(
+            rig.dictation
+                .handle(&edit_selection(CommandKind::Stop))
+                .is_none()
+        );
+        assert_eq!(rig.last_pill(), Some(command_notice(reason.clone())));
+        assert_eq!(rig.hotkeys.ended.load(Ordering::SeqCst), 1, "{reason:?}");
+        assert!(rig.llm.warmed_command.lock().unwrap().is_empty());
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(rig.utterance_count(), 0, "{reason:?}");
+        assert!(rig.ui.finished.lock().unwrap().is_empty());
+    }
+}
+
+/// 맥락 방식을 끈 프로필(`context.selected_text: false`)도 명령 방식은 선택 텍스트를 읽는다.
+#[tokio::test]
+async fn context_off_does_not_turn_off_the_command() {
+    let rig = command_rig_with(
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, true),
+        &LONG_WORDS,
+        |dir| {
+            let path = dir.join("profiles.yaml");
+            let text = fs::read_to_string(&path).unwrap().replace(
+                "    llm: { style: casual }",
+                "    llm: { style: casual }\n    context: { selected_text: false }",
+            );
+            fs::write(&path, text).unwrap();
+        },
+    );
+    let processing = rig.speak_command().unwrap();
+    rig.wait_preview().await;
+    rig.dictation.preview_submit(false, None).unwrap();
+    assert_eq!(
+        within(processing).await.unwrap().status,
+        UtteranceStatus::Inserted
+    );
+}
+
+#[tokio::test]
+async fn nothing_copied_drops_the_command_while_recording() {
+    let output = FakeOutput::new(vec![slack()]);
+    *output.selection.lock().unwrap() = SelectionRead::Unsupported;
+    let rig = command_rig(output);
+    assert!(
+        rig.dictation
+            .handle(&edit_selection(CommandKind::Start))
+            .is_none()
+    );
+    until("the command is dropped", || !rig.dictation.is_recording()).await;
+    assert_eq!(
+        rig.last_pill(),
+        Some(command_notice(CommandReason::NoSelection))
+    );
+    assert!(
+        rig.dictation
+            .handle(&edit_selection(CommandKind::Stop))
+            .is_none()
+    );
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(rig.utterance_count(), 0);
+}
+
+#[tokio::test]
+async fn a_late_copy_that_cannot_start_the_command_is_dropped_after_release() {
+    let output = FakeOutput::new(vec![slack()]);
+    *output.selection.lock().unwrap() = SelectionRead::Unsupported;
+    *output.copy_delay.lock().unwrap() = Duration::from_millis(200);
+    let rig = command_rig(output);
+    let processing = rig
+        .speak_command()
+        .expect("released before the copy finished");
+    let done = within(processing).await.unwrap();
+    assert_eq!(done.status, UtteranceStatus::Cancelled);
+    assert_eq!(
+        rig.last_pill(),
+        Some(command_notice(CommandReason::NoSelection))
+    );
+    assert_eq!(rig.utterance_count(), 0);
+    assert!(rig.output.pasted_texts().is_empty());
+    assert!(rig.ui.previews.lock().unwrap().is_empty());
+}
+
+/// D-66: 체인이 모두 실패하면 받아쓴 지시를 넣지 않는다. 패널도 띄우지 않고 선택·클립보드는 그대로다.
+#[tokio::test]
+async fn a_failed_rewrite_leaves_the_selection_alone() {
+    let rig = command_rig(FakeOutput::new(vec![slack()]).selecting(SELECTED, true));
+    rig.llm.set(FakeLlm::new(
+        "anthropic-fast",
+        vec![llm_err(ProviderError::unavailable("http 503"))],
+    ));
+    let done = within(rig.speak_command().unwrap()).await.unwrap();
+    assert_eq!(done.status, UtteranceStatus::Failed);
+    assert!(rig.ui.previews.lock().unwrap().is_empty());
+    assert!(rig.output.pasted_texts().is_empty());
+    assert!(rig.output.clipboard.lock().unwrap().is_empty());
+    assert_eq!(
+        rig.last_pill(),
+        Some(command_notice(CommandReason::RewriteFailed))
+    );
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.mode, Some(UtteranceMode::Command));
+    assert!(
+        row.fields
+            .llm_skipped_reason
+            .as_deref()
+            .unwrap()
+            .starts_with("fallback_")
+    );
+    assert_eq!(final_text(&row), None);
+}
+
+/// 설명문을 앞에 붙인 응답은 다음 제공자로 넘어간다(명령 방식 출력 검사).
+#[tokio::test]
+async fn an_explanation_falls_back_to_the_next_provider() {
+    let rig = command_rig(FakeOutput::new(vec![slack()]).selecting(SELECTED, true));
+    rig.llm.set(FakeLlm::new(
+        "anthropic-fast",
+        vec![llm_ok("다음은 수정된 텍스트입니다:\nCould you review it?")],
+    ));
+    rig.llm.set(FakeLlm::new("local", vec![llm_ok(REWRITTEN)]));
+    let processing = rig.speak_command().unwrap();
+    let view = rig.wait_preview().await;
+    assert_eq!(view.text, REWRITTEN);
+    assert_eq!(view.header.llm_provider.as_deref(), Some("local"));
+    rig.dictation.preview_cancel().unwrap();
+    within(processing).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_command_panel_refuses_revert_reclean_and_respeak() {
+    let rig = command_rig(FakeOutput::new(vec![slack()]).selecting(SELECTED, true));
+    let processing = rig.speak_command().unwrap();
+    rig.wait_preview().await;
+
+    assert_eq!(
+        rig.dictation.preview_apply(&PreviewOp::Revert { index: 0 }),
+        Err(PreviewError::NotInCommand)
+    );
+    assert_eq!(
+        rig.dictation.preview_reclean(1).map(|_| ()),
+        Err(PreviewError::NotInCommand)
+    );
+    assert_eq!(
+        rig.dictation.preview_respeak_start(),
+        Err(PreviewError::NotInCommand)
+    );
+    // 녹음 단축키도 다시 말하기가 되지 않고, 새 명령도 받지 않는다.
+    for key in [
+        record(CommandKind::Start),
+        edit_selection(CommandKind::Start),
+    ] {
+        assert!(rig.dictation.handle(&key).is_none());
+        assert!(!rig.dictation.is_recording());
+        assert_eq!(
+            rig.last_pill(),
+            Some(PillState::Notice {
+                notice: Notice::PreviewOpen,
+                earlier: false
+            })
+        );
+    }
+    // 고치기는 된다. 고친 것은 수정 로그에 남기지 않는다(LLM 입력이 지시다).
+    let view = rig
+        .dictation
+        .preview_apply(&PreviewOp::EditAll {
+            text: "고친 글".into(),
+        })
+        .unwrap();
+    assert_eq!(view.text, "고친 글");
+    rig.dictation.preview_submit(false, None).unwrap();
+    let done = within(processing).await.unwrap();
+    assert_eq!(rig.output.pasted_texts(), vec!["고친 글"]);
+    assert!(rig.corrections(&done.id).is_empty());
+    assert_eq!(rig.row(&done.id).fields.preview_edit_count, Some(1));
+}
+
+#[tokio::test]
+async fn backspace_does_not_drop_the_command_selection() {
+    let rig = command_rig(FakeOutput::new(vec![slack()]).selecting(SELECTED, true));
+    assert!(
+        rig.dictation
+            .handle(&edit_selection(CommandKind::Start))
+            .is_none()
+    );
+    rig.dictation
+        .handle(&command(HotkeyAction::DropSelection, CommandKind::Trigger));
+    let processing = rig
+        .dictation
+        .handle(&edit_selection(CommandKind::Stop))
+        .unwrap();
+    let view = rig.wait_preview().await;
+    assert_eq!(
+        view.command.as_ref().map(|c| c.selected_text.as_str()),
+        Some(SELECTED)
+    );
+    rig.dictation.preview_cancel().unwrap();
+    let done = within(processing).await.unwrap();
+    assert_eq!(rig.row(&done.id).fields.mode, Some(UtteranceMode::Command));
+    assert_eq!(
+        rig.hotkeys.busy.lock().unwrap().first(),
+        Some(&HotkeyBusy::All)
+    );
+}
+
+/// 명령 녹음은 `retry_last` 로 다시 처리하지 않는다(다시 처리는 받아쓰기라 지시를 글로 넣게 된다).
+#[tokio::test]
+async fn a_command_recording_is_not_kept_for_retry() {
+    let rig = command_rig(FakeOutput::new(vec![slack()]).selecting(SELECTED, true));
+    let processing = rig.speak_command().unwrap();
+    rig.wait_preview().await;
+    rig.dictation.preview_cancel().unwrap();
+    within(processing).await.unwrap();
+    assert!(rig.retry().is_none());
+    assert_eq!(rig.last_pill(), Some(no_retry_audio_notice()));
 }

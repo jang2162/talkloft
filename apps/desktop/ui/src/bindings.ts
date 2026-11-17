@@ -373,7 +373,7 @@ export type CommandReason =
 { kind: "refused" } | 
 /**  선택 텍스트가 `context.max_chars` 를 넘는다. `chars` 는 읽은 글자 수. */
 { kind: "too_long"; chars: number; max: number } | 
-/**  프로필의 LLM 이 꺼져 있다(`llm.enabled: false`). 지금은 쓰지 않는다(코디네이터 질문 Q2 의 다른 갈래). */
+/**  프로필의 LLM 이 꺼져 있다(`llm.enabled: false`, D-66). 선택 텍스트를 LLM 에 보내지 않는다. */
 { kind: "llm_disabled" } | 
 /**  체인이 모두 실패해 다시 쓴 글이 없다(D-66). 선택은 그대로다. */
 { kind: "rewrite_failed" };

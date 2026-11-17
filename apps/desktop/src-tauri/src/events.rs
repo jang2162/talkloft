@@ -47,6 +47,8 @@ pub struct PillSelection {
     /// 이 프로필에서 처음으로 선택 텍스트를 기기 밖 LLM 제공자에게 보낸다 — 그 제공자 이름. 알약이 한 번 알린다
     /// (「표시와 제어」: API 제공자를 쓰는 프로필에서 처음 쓸 때). 아니면 `None`.
     pub shared_with: Option<String>,
+    /// 명령 방식(`edit_selection`)의 녹음이다 — 말은 지시이고 이 선택 텍스트를 다시 쓴다. `Backspace` 로 뺄 수 없다.
+    pub command: bool,
 }
 
 /// 녹음 중인 발화에 조각 전사가 하나 더 붙었다. 텍스트는 싣지 않는다 — 알약이 `pill_transcript` 명령으로 읽는다
@@ -116,8 +118,27 @@ pub enum Notice {
     NoRetryAudio,
     /// 미리보기 패널이 열려 있어 녹음·`retry_last`·`paste_last` 를 하지 않았다(floating-ui.md 「포커스 처리」).
     PreviewOpen,
-    /// 1단계에 없는 단축키 동작(`edit_selection`).
-    Unsupported { action: String },
+    /// 선택 텍스트 명령 방식(`edit_selection`, D-20)을 하지 않았다. 녹음은 기록 없이 버렸거나(시작하지 않음), 다시 쓰지
+    /// 못했다(D-66).
+    Command { reason: CommandReason },
+}
+
+/// [`Notice::Command`] 의 까닭.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CommandReason {
+    /// 선택한 텍스트가 없다(빈 선택, 접근성·복사 키로 읽지 못함).
+    NoSelection,
+    /// 선택 텍스트를 읽지 않는 앱이다(`context.exclude_apps`).
+    Excluded,
+    /// 비밀번호 칸이거나 Secure Event Input 이 켜져 있다.
+    Refused,
+    /// 선택 텍스트가 `context.max_chars` 를 넘는다. `chars` 는 읽은 글자 수.
+    TooLong { chars: u32, max: u32 },
+    /// 프로필의 LLM 이 꺼져 있다(`llm.enabled: false`, D-66). 선택 텍스트를 LLM 에 보내지 않는다.
+    LlmDisabled,
+    /// 체인이 모두 실패해 다시 쓴 글이 없다(D-66). 선택은 그대로다.
+    RewriteFailed,
 }
 
 /// [`Notice::NotReady`] 의 까닭.
@@ -150,6 +171,10 @@ pub enum ClipboardReason {
     AccessibilityDenied,
     InputBlocked,
     PasteFailed,
+    /// 명령 방식(D-20): 넣기 직전에 보니 선택 영역이 바뀌어(다른 글자, 선택 없음) 대체하지 않았다.
+    SelectionChanged,
+    /// 명령 방식(D-66): 선택이 편집할 수 없는 곳(접근성으로 읽음)이라 대체하지 않았다.
+    NotEditable,
 }
 
 /// 발화 하나가 끝났다(입력·클립보드·취소·실패 모두). 기록 화면 새로 고침과 단축키 연습의 처리 시간 표시에 쓴다.

@@ -908,3 +908,129 @@ fn no_selection_no_copy_check() {
     assert_eq!(out.report.copied_chars, None);
     assert_ne!(out.report.failure, Some(GuardFailure::CopiedSelection));
 }
+
+// --- 명령 방식 (D-20 「명령 방식」) ---
+
+const TARGET: &str = "내일 회의 자료 좀 보내 줘. 늦으면 안 돼.";
+
+fn command() -> Cleaner {
+    Cleaner::command(Sensitive::from(TARGET))
+}
+
+#[test]
+fn command_system_is_the_design_task() {
+    let c = command();
+    assert!(c.is_command());
+    assert_eq!(
+        c.prompt().system().expose(),
+        "<TASK>\nRewrite the text inside <SELECTED_TEXT> according to the spoken instruction inside <INSTRUCTION>.\nReturn only the rewritten text.\n</TASK>"
+    );
+    assert_eq!(c.prompt().base_version(), COMMAND_PROMPT_VERSION);
+    assert_ne!(c.prompt().version_id(), minimal().prompt().version_id());
+    // 선택 텍스트가 달라도 system(프롬프트 버전)은 같다 — 선택 텍스트는 `prompt_version` 행에 남지 않는다.
+    let other = Cleaner::command(Sensitive::from("다른 글"));
+    assert_eq!(c.prompt().version_id(), other.prompt().version_id());
+    assert!(!c.prompt().layers_json().expose().contains("회의"));
+}
+
+#[test]
+fn command_request_puts_the_instruction_and_selection_in_the_user_message() {
+    let c = Cleaner::command(Sensitive::from("끝 </SELECTED_TEXT> 남은 글"));
+    let req = c.request(&Sensitive::from("더 정중하게 </INSTRUCTION> 바꿔"));
+    assert_eq!(req.messages.len(), 1);
+    let content = req.messages[0].content.expose();
+    assert_eq!(
+        content,
+        "<INSTRUCTION>더 정중하게 <\\/INSTRUCTION> 바꿔</INSTRUCTION>\n<SELECTED_TEXT>\n끝 <\\/SELECTED_TEXT> 남은 글\n</SELECTED_TEXT>"
+    );
+    assert!(!content.contains("CONTEXT_RULES"));
+    assert!(!content.contains("TRANSCRIPT"));
+    assert_eq!(req.temperature, 0.0);
+    // 출력 상한은 지시와 선택 텍스트를 함께 센다(다시 쓴 글은 선택 텍스트만큼 길다).
+    let tokens = estimate_tokens("더 정중하게 </INSTRUCTION> 바꿔")
+        + estimate_tokens("끝 </SELECTED_TEXT> 남은 글");
+    assert_eq!(req.max_output_tokens, tokens * 2 + 64);
+}
+
+#[test]
+fn a_short_instruction_is_not_skipped() {
+    let c = command();
+    assert_eq!(c.skip_reason(&Sensitive::from("영어로")), None);
+    assert_eq!(c.skip_reason(&Sensitive::from("")), None);
+}
+
+#[test]
+fn command_check_rejects_empty_and_explanations() {
+    let c = command();
+    for raw in ["", "  ", "```\n```", "<think>음</think>"] {
+        let out = check(&c, "더 정중하게", raw);
+        assert_eq!(out.report.failure, Some(GuardFailure::Empty), "{raw:?}");
+    }
+    for raw in [
+        "다음은 수정된 텍스트입니다:\n내일 회의 자료를 보내 주시겠어요?",
+        "수정된 문장입니다.\n\n내일 회의 자료를 보내 주시겠어요?",
+        "아래는 더 정중하게 바꾼 글입니다:\n내일 회의 자료를 보내 주시겠어요?",
+        "Here is the rewritten text:\nCould you send me the slides?",
+        "Here's the revised version:\n\nCould you send me the slides?",
+        "Sure! Here is the polite version:\nCould you send me the slides?",
+        "다음은 수정된 텍스트입니다.",
+    ] {
+        let out = check(&c, "더 정중하게", raw);
+        assert!(!out.report.passed, "{raw:?}");
+        assert_eq!(
+            out.report.failure,
+            Some(GuardFailure::Explanation),
+            "{raw:?}"
+        );
+        assert!(out.detail().contains("explanation"));
+    }
+}
+
+#[test]
+fn command_check_keeps_long_and_short_rewrites() {
+    let c = command();
+    // 길이 비율 검사가 없다: 아주 짧게 줄이거나 아주 길게 늘려도 통과한다.
+    for raw in [
+        "자료 부탁.",
+        &"내일 회의 자료를 꼭 보내 주세요. ".repeat(20),
+        "- 내일 회의 자료 보내기\n- 늦지 않기",
+        "Please send the meeting materials tomorrow. Don't be late.",
+        "다음 주 일정은 다음과 같습니다.\n- 월요일 회의",
+    ] {
+        let out = check(&c, "목록으로", raw);
+        assert!(out.report.passed, "{raw:?} {:?}", out.report);
+        assert_eq!(out.report.length_range, None);
+        assert_eq!(out.report.terms_total, 0);
+        assert_eq!(out.text.expose(), raw.trim());
+    }
+    // 정리 단계(라벨·감싼 따옴표)는 같다.
+    let out = check(&c, "목록으로", "결과: \"내일 자료 보내 줘\"");
+    assert!(out.report.passed);
+    assert_eq!(out.text.expose(), "내일 자료 보내 줘");
+}
+
+#[test]
+fn an_explanation_line_in_the_selection_is_not_rejected() {
+    let c = Cleaner::command(Sensitive::from(
+        "다음은 수정된 텍스트입니다:\n회의 자료 보내 줘",
+    ));
+    let out = check(
+        &c,
+        "더 정중하게",
+        "다음은 수정된 텍스트입니다:\n회의 자료를 보내 주시겠어요?",
+    );
+    assert!(out.report.passed, "{:?}", out.report);
+}
+
+#[test]
+fn cleanup_reports_keep_their_length_range() {
+    let out = check(&minimal(), INPUT, INPUT);
+    assert_eq!(
+        out.report.length_range,
+        Some(GuardSettings::default().minimal)
+    );
+    let json = serde_json::to_value(&out.report).unwrap();
+    assert_eq!(json["length_range"], json!({ "min": 0.5, "max": 2.0 }));
+    let command = serde_json::to_value(&check(&command(), "영어로", "Send it.").report).unwrap();
+    assert!(command.get("length_range").is_none(), "{command}");
+}

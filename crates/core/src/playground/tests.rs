@@ -1693,3 +1693,90 @@ async fn replay_reproduces_the_stored_selection_or_says_it_was_not_stored() {
         );
     }
 }
+
+const COMMAND_PROFILES: &str = "version: 1
+profiles:
+  - id: cmd
+    llm: { chain: [fast], command_chain: [slow] }
+  - id: plain
+    llm: { chain: [fast] }
+";
+
+fn command_fields(profile: &str, selection: Option<&str>) -> UtteranceFields {
+    let mut f = fields(Some(profile), Some("영어로"), Some("영어로"));
+    f.mode = Some(UtteranceMode::Command);
+    f.selected_text = selection.map(SensitiveText::new);
+    f.selected_text_len = Some(12);
+    f
+}
+
+/// 명령 방식(D-20) 트레이스는 명령 프롬프트와 프로필 `command_chain`(없으면 `chain`)으로 다시 돌린다. 지시가 짧아도
+/// 건너뛰지 않는다(음성 트랙에 넘긴 것, playground-a 판단 기록).
+#[tokio::test]
+async fn replay_runs_a_command_trace_with_the_command_chain_and_prompt() {
+    let history = History::new(vec![
+        command_fields("cmd", Some("회의 자료 보내 줘")),
+        command_fields("plain", Some("회의 자료 보내 줘")),
+    ]);
+    let set = settings_with(COMMAND_PROFILES, None);
+    for (i, provider) in [(0, "slow"), (1, "fast")] {
+        let chains = FakeChains::ok("Please send the slides.");
+        let report = plan(
+            &history,
+            &set,
+            request(
+                &history.ids[i..=i],
+                vec![Variant::default()],
+                ReplayFrom::Llm,
+            ),
+        )
+        .run(false, &chains, &MemorySink::default())
+        .await
+        .unwrap();
+        let replay = &report.results[0].replay;
+        assert_eq!(replay.outcome, ReplayOutcome::Llm, "{i}");
+        assert_eq!(replay.provider.as_deref(), Some(provider), "{i}");
+        assert_eq!(chains.calls(), 1, "{i}");
+        let called = chains.provider(provider);
+        let user = called.last_user.lock().unwrap().clone().unwrap();
+        assert_eq!(
+            user,
+            "<INSTRUCTION>영어로</INSTRUCTION>\n<SELECTED_TEXT>\n회의 자료 보내 줘\n</SELECTED_TEXT>"
+        );
+        let system = called.last_system.lock().unwrap().clone().unwrap();
+        assert!(system.starts_with("<TASK>\nRewrite the text"), "{system}");
+        assert_eq!(report.results[0].context, Some(ReplayContext::SelectedText));
+        assert_eq!(replay.tone_shift, None);
+    }
+}
+
+#[tokio::test]
+async fn replay_skips_a_command_trace_without_the_stored_selection() {
+    let history = History::new(vec![command_fields("cmd", None)]);
+    let set = settings_with(COMMAND_PROFILES, None);
+    let chains = FakeChains::ok("Please send the slides.");
+    let report = plan(
+        &history,
+        &set,
+        request(&history.ids, vec![Variant::default()], ReplayFrom::Llm),
+    )
+    .run(false, &chains, &MemorySink::default())
+    .await
+    .unwrap();
+    let replay = &report.results[0].replay;
+    assert_eq!(replay.outcome, ReplayOutcome::Skipped);
+    assert_eq!(replay.reason.as_deref(), Some("no_selection"));
+    assert_eq!(report.results[0].context, Some(ReplayContext::NotStored));
+    assert_eq!(chains.calls(), 0);
+}
+
+#[test]
+fn a_chain_variant_also_replaces_the_command_chain() {
+    let variant = Variant {
+        llm: Some(vec!["fast".into()]),
+        ..Variant::default()
+    };
+    let set = settings_with(COMMAND_PROFILES, None);
+    let profile = variant.profile(set.profiles.get("cmd").unwrap().clone());
+    assert_eq!(profile.llm.command_chain, Some(vec!["fast".to_owned()]));
+}

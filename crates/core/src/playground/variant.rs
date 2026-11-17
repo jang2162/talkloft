@@ -131,7 +131,7 @@ impl Variant {
         Ok(Arc::new(set))
     }
 
-    /// 프로필에 이 변형의 프로필 몫(스타일·지시문·체인)을 얹는다.
+    /// 프로필에 이 변형의 프로필 몫(스타일·지시문·체인)을 얹는다. 체인은 정리 체인과 명령 체인 둘 다다.
     pub(crate) fn profile(&self, mut profile: Profile) -> Profile {
         if let Some(style) = &self.style {
             profile.llm.style = Some(style.clone());
@@ -139,8 +139,10 @@ impl Variant {
         if let Some(instructions) = &self.instructions {
             profile.llm.instructions = Some(instructions.clone());
         }
+        // 체인 변형은 명령 방식 트레이스(D-20)의 체인도 바꾼다 — 「이 체인으로 돌려 보기」다.
         if let Some(chain) = &self.llm {
             profile.llm.chain = Some(chain.clone());
+            profile.llm.command_chain = Some(chain.clone());
         }
         profile
     }

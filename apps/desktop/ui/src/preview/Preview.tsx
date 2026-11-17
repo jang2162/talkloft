@@ -15,6 +15,8 @@ import {
   busyText,
   CompositionTracker,
   changeMark,
+  COMMAND_COLUMNS,
+  commandNote,
   clampIndex,
   ESCAPE_SETTLE_MS,
   editTarget,
@@ -279,7 +281,7 @@ export function Preview() {
   const onKeyDown = (e: KeyboardEvent) => {
     const input = keyInput(e, true);
     const busyNow = view?.busy != null;
-    const action = panelKey(input, mode, busyNow);
+    const action = panelKey(input, mode, busyNow, view?.command != null);
     // 작업 중의 `Space` 도 `hold_space` 라 진단에서 갈라 둔다(작업 중이면 길게 누르기를 재지 않는다, 결함 3).
     const decision = action?.kind === "hold_space" && busyNow ? "hold_space_busy" : (action?.kind ?? null);
     trace(e, input.composing ? "composing" : decision);
@@ -362,6 +364,71 @@ export function Preview() {
   }, [open]);
 
   if (!view) return null;
+  const segmentList = (
+    <ol className="preview-segments">
+      {mode === "edit_all" ? (
+        <li className="preview-segment selected">
+          <textarea
+            ref={editor}
+            className="preview-editor preview-editor-all"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            aria-label="전체 편집"
+          />
+        </li>
+      ) : (
+        view.segments.map((segment, i) => {
+          const isSelected = i === selected;
+          const mark = changeMark(segment);
+          const op = opLabel(segment.op);
+          const deleted = segment.op === "delete";
+          return (
+            <li
+              key={i}
+              className={`preview-segment${isSelected ? " selected" : ""}${deleted ? " deleted" : ""}`}
+              onClick={() => {
+                if (view.busy) return;
+                setSelected(i);
+                void commands.previewApply({ op: "select", index: i });
+                if (mode === "browse") {
+                  setDraft(segment.text || segment.original);
+                  setMode(view.whole ? "edit_all" : "edit_segment");
+                }
+              }}
+            >
+              <span className="preview-index">{i + 1}</span>
+              <div className="preview-body">
+                {isSelected && mode === "edit_segment" ? (
+                  <textarea
+                    ref={editor}
+                    className="preview-editor"
+                    rows={1}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    aria-label={`${i + 1}번 문장 고치기`}
+                  />
+                ) : (
+                  <span className="preview-text">{deleted ? segment.original : segment.text}</span>
+                )}
+                {!view.command && isSelected && segment.original && segment.original !== segment.text && (
+                  <span className="preview-original">원문: {segment.original}</span>
+                )}
+              </div>
+              {segmentBusyText(view.busy, i) && (
+                <span className="preview-busy">{segmentBusyText(view.busy, i)}</span>
+              )}
+              {(mark || op) && (
+                <span className="preview-marks">
+                  {op && <span className="preview-op">{op}</span>}
+                  {mark && <span className="preview-mark">⚠ {mark}</span>}
+                </span>
+              )}
+            </li>
+          );
+        })
+      )}
+    </ol>
+  );
   return (
     <div className="preview" ref={root} tabIndex={-1}>
       <header className="preview-head">
@@ -403,69 +470,20 @@ export function Preview() {
           ))}
         </ul>
       )}
-      <ol className="preview-segments">
-        {mode === "edit_all" ? (
-          <li className="preview-segment selected">
-            <textarea
-              ref={editor}
-              className="preview-editor preview-editor-all"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              aria-label="전체 편집"
-            />
-          </li>
-        ) : (
-          view.segments.map((segment, i) => {
-            const isSelected = i === selected;
-            const mark = changeMark(segment);
-            const op = opLabel(segment.op);
-            const deleted = segment.op === "delete";
-            return (
-              <li
-                key={i}
-                className={`preview-segment${isSelected ? " selected" : ""}${deleted ? " deleted" : ""}`}
-                onClick={() => {
-                  if (view.busy) return;
-                  setSelected(i);
-                  void commands.previewApply({ op: "select", index: i });
-                  if (mode === "browse") {
-                    setDraft(segment.text || segment.original);
-                    setMode(view.whole ? "edit_all" : "edit_segment");
-                  }
-                }}
-              >
-                <span className="preview-index">{i + 1}</span>
-                <div className="preview-body">
-                  {isSelected && mode === "edit_segment" ? (
-                    <textarea
-                      ref={editor}
-                      className="preview-editor"
-                      rows={1}
-                      value={draft}
-                      onChange={(e) => setDraft(e.target.value)}
-                      aria-label={`${i + 1}번 문장 고치기`}
-                    />
-                  ) : (
-                    <span className="preview-text">{deleted ? segment.original : segment.text}</span>
-                  )}
-                  {isSelected && segment.original && segment.original !== segment.text && (
-                    <span className="preview-original">원문: {segment.original}</span>
-                  )}
-                </div>
-                {segmentBusyText(view.busy, i) && (
-                  <span className="preview-busy">{segmentBusyText(view.busy, i)}</span>
-                )}
-                {(mark || op) && (
-                  <span className="preview-marks">
-                    {op && <span className="preview-op">{op}</span>}
-                    {mark && <span className="preview-mark">⚠ {mark}</span>}
-                  </span>
-                )}
-              </li>
-            );
-          })
-        )}
-      </ol>
+      {view.command ? (
+        <div className="preview-compare">
+          <section className="preview-compare-original" aria-label={COMMAND_COLUMNS.original}>
+            <h2>{COMMAND_COLUMNS.original}</h2>
+            <p>{view.command.selected_text}</p>
+          </section>
+          <section className="preview-compare-rewritten" aria-label={COMMAND_COLUMNS.rewritten}>
+            <h2>{COMMAND_COLUMNS.rewritten}</h2>
+            {segmentList}
+          </section>
+        </div>
+      ) : (
+        segmentList
+      )}
       {mode === "ask_target" && ask && (
         <div className="preview-ask" role="alertdialog">
           <p>{askTargetText(ask.originalApp, ask.currentApp, names)}</p>
@@ -493,6 +511,7 @@ export function Preview() {
         </div>
       )}
       {view.busy?.kind === "recleaning" && <p className="preview-busy">{busyText(view.busy)}</p>}
+      {commandNote(view.command) && <p className="preview-note">{commandNote(view.command)}</p>}
       {noteText(view.note) && <p className="preview-note">{noteText(view.note)}</p>}
       {waitingText(view.waiting) && <p className="preview-waiting">{waitingText(view.waiting)}</p>}
       {error && (
@@ -501,7 +520,13 @@ export function Preview() {
         </p>
       )}
       <footer className="preview-keys">
-        {keyHints(mode, MAC, view.busy !== null).map((line) => (
+        {keyHints(
+          mode,
+          MAC,
+          view.busy !== null,
+          view.command !== null,
+          view.command?.replaceable ?? true,
+        ).map((line) => (
           <span key={line}>{line}</span>
         ))}
       </footer>

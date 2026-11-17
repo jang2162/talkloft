@@ -282,7 +282,11 @@ export type ChangesView = {
 	reordered: boolean,
 };
 
-export type ClipboardReason = "focus_changed" | "focus_unknown" | "accessibility_denied" | "input_blocked" | "paste_failed";
+export type ClipboardReason = "focus_changed" | "focus_unknown" | "accessibility_denied" | "input_blocked" | "paste_failed" | 
+/**  명령 방식(D-20): 넣기 직전에 보니 선택 영역이 바뀌어(다른 글자, 선택 없음) 대체하지 않았다. */
+"selection_changed" | 
+/**  명령 방식(D-66): 선택이 편집할 수 없는 곳(접근성으로 읽음)이라 대체하지 않았다. */
+"not_editable";
 
 export type CommandError = 
 /**  앱이 아직 시작 중이다. */
@@ -354,10 +358,27 @@ export type CommandError =
 { kind: "preview_busy" } | 
 /**  그 번호(`1`~`9`)의 프로필이 없다(D-61). */
 { kind: "preview_profile" } | 
+/**  명령 방식(D-20)의 미리보기라 그 조작(원문으로·다시 정리·다시 말하기)을 받지 않는다. */
+{ kind: "preview_command" } | 
 /**  통계 기간을 직접 지정한 날짜가 올바르지 않다(끝일이 시작일보다 앞 등). */
 { kind: "stats_period" } | 
 /**  앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등). */
 { kind: "internal" };
+
+/**  [`Notice::Command`] 의 까닭. */
+export type CommandReason = 
+/**  선택한 텍스트가 없다(빈 선택, 접근성·복사 키로 읽지 못함). */
+{ kind: "no_selection" } | 
+/**  선택 텍스트를 읽지 않는 앱이다(`context.exclude_apps`). */
+{ kind: "excluded" } | 
+/**  비밀번호 칸이거나 Secure Event Input 이 켜져 있다. */
+{ kind: "refused" } | 
+/**  선택 텍스트가 `context.max_chars` 를 넘는다. `chars` 는 읽은 글자 수. */
+{ kind: "too_long"; chars: number; max: number } | 
+/**  프로필의 LLM 이 꺼져 있다(`llm.enabled: false`, D-66). 선택 텍스트를 LLM 에 보내지 않는다. */
+{ kind: "llm_disabled" } | 
+/**  체인이 모두 실패해 다시 쓴 글이 없다(D-66). 선택은 그대로다. */
+{ kind: "rewrite_failed" };
 
 /**  설정을 다시 읽었다. `messages` 는 오류·경고 위치(파일·줄·키 경로)와 사유다 — 설정 값이지 받아쓴 내용이 아니다. */
 export type ConfigReloaded = {
@@ -758,8 +779,11 @@ export type Notice =
 { kind: "no_retry_audio" } | 
 /**  미리보기 패널이 열려 있어 녹음·`retry_last`·`paste_last` 를 하지 않았다(floating-ui.md 「포커스 처리」). */
 { kind: "preview_open" } | 
-/**  1단계에 없는 단축키 동작(`edit_selection`). */
-{ kind: "unsupported"; action: string };
+/**
+ *  선택 텍스트 명령 방식(`edit_selection`, D-20)을 하지 않았다. 녹음은 기록 없이 버렸거나(시작하지 않음), 다시 쓰지
+ *  못했다(D-66).
+ */
+{ kind: "command"; reason: CommandReason };
 
 /**  숫자 칸(`stats.typing_cpm`). */
 export type NumberSetting = {
@@ -870,6 +894,8 @@ export type PillSelection = {
 	 *  (「표시와 제어」: API 제공자를 쓰는 프로필에서 처음 쓸 때). 아니면 `None`.
 	 */
 	shared_with: string | null,
+	/**  명령 방식(`edit_selection`)의 녹음이다 — 말은 지시이고 이 선택 텍스트를 다시 쓴다. `Backspace` 로 뺄 수 없다. */
+	command: boolean,
 };
 
 /**
@@ -923,6 +949,16 @@ export type PreviewBusy =
 { kind: "recleaning"; profile: string; loading_model: boolean } | 
 /**  조각 `index` 를 다시 말하는 중. `recording` 이 아니면 받아쓰기·정리 중. */
 { kind: "respeaking"; index: number; recording: boolean };
+
+/**  명령 방식 패널의 원래 선택 텍스트. 내용이라 명령 응답으로만 보낸다. */
+export type PreviewCommand = {
+	selected_text: string,
+	/**
+	 *  선택 영역을 바꿀 수 있다. 접근성이 편집할 수 없는 곳이라고 읽었으면 `false` — `Enter` 는 결과를 클립보드에만
+	 *  남긴다(D-66). 화면은 이것을 미리 보인다.
+	 */
+	replaceable: boolean,
+};
 
 export type PreviewEntry = {
 	/**  zip 안 경로(`logs/app-20261014.log`, `config/config.yaml`, `system.txt`). */
@@ -1041,6 +1077,8 @@ export type PreviewView = {
 	/**  패널 안에서 도는 작업. 있으면 화면은 다른 조작을 보내지 않는다. */
 	busy: PreviewBusy | null,
 	note: PreviewNote | null,
+	/**  선택 텍스트 명령 방식(D-20)의 패널이면 그 원래 선택. 화면은 새 텍스트와 나란히 보이고 `R`·`Space`·`1`~`9` 를 막는다. */
+	command: PreviewCommand | null,
 };
 
 /**  프로필 화면의 칸 하나에서 바꾼 것. `Debug` 는 칸 이름과 프로필 `id` 만 낸다(지시문·정규식 값은 싣지 않는다). */

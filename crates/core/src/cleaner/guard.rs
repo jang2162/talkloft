@@ -65,6 +65,8 @@ pub enum GuardFailure {
     TermLoss,
     /// 결과에 선택 텍스트의 긴 구절([`COPIED_PHRASE_CHARS`]자 이상)이 그대로 있고 받아쓴 입력에는 없다(D-20).
     CopiedSelection,
+    /// 명령 방식(D-20): 결과가 다시 쓴 글 대신 설명문(「다음은 수정된 텍스트입니다:」)으로 시작한다.
+    Explanation,
 }
 
 /// 베낀 구절로 보는 길이(selection-context.md 「맥락 방식」: 20자 이상). 공백 묶음은 한 칸으로 센다.
@@ -77,6 +79,7 @@ impl GuardFailure {
             Self::LengthRatio => "length_ratio",
             Self::TermLoss => "term_loss",
             Self::CopiedSelection => "copied_selection",
+            Self::Explanation => "explanation",
         }
     }
 }
@@ -105,7 +108,9 @@ pub struct GuardReport {
     pub output_chars: usize,
     /// 출력 ÷ 입력. 출력이 비었으면 `None`.
     pub length_ratio: Option<f64>,
-    pub length_range: RatioRange,
+    /// 길이 비율의 허용 범위. 명령 방식은 길이 비율을 보지 않아 `None` 이고 싣지 않는다(정리 방식은 늘 있어 옛 모양 그대로다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_range: Option<RatioRange>,
     pub terms_total: usize,
     pub terms_missing: usize,
     /// 잃은 용어 비율. 용어가 없으면 `None`.
@@ -132,12 +137,15 @@ impl Checked {
         match r.failure {
             None => "output check passed".to_owned(),
             Some(GuardFailure::Empty) => "output check: empty".to_owned(),
-            Some(GuardFailure::LengthRatio) => format!(
-                "output check: length_ratio {:.2} outside {:.2}..{:.2}",
-                r.length_ratio.unwrap_or(0.0),
-                r.length_range.min,
-                r.length_range.max
-            ),
+            Some(GuardFailure::LengthRatio) => {
+                let range = r.length_range.unwrap_or(RatioRange { min: 0.0, max: 0.0 });
+                format!(
+                    "output check: length_ratio {:.2} outside {:.2}..{:.2}",
+                    r.length_ratio.unwrap_or(0.0),
+                    range.min,
+                    range.max
+                )
+            }
             Some(GuardFailure::TermLoss) => format!(
                 "output check: term_loss {}/{} over {:.2}",
                 r.terms_missing, r.terms_total, r.max_term_loss
@@ -146,6 +154,7 @@ impl Checked {
                 "output check: copied_selection {} chars",
                 r.copied_chars.unwrap_or(0)
             ),
+            Some(GuardFailure::Explanation) => "output check: explanation".to_owned(),
         }
     }
 }
@@ -197,7 +206,7 @@ pub(crate) fn check(
             input_chars,
             output_chars,
             length_ratio: length_ratio.map(round4),
-            length_range: range,
+            length_range: Some(range),
             terms_total: terms.len(),
             terms_missing,
             term_loss: term_loss.map(round4),
@@ -205,6 +214,67 @@ pub(crate) fn check(
             copied_chars,
         },
     }
+}
+
+/// 명령 방식(selection-context.md 「명령 방식」)의 출력 검사. 정리 단계는 정리 방식과 같고, 빈 결과와 설명문만 거른다 —
+/// 길이는 지시에 따라 크게 바뀔 수 있어 비율을 보지 않고, 사전 용어·베낀 구절도 보지 않는다. `selected` 는 다시 쓸
+/// 선택 텍스트다: 라벨을 지울지(선택 텍스트도 그 라벨로 시작하면 지우지 않는다)와 설명문 판정(선택 텍스트 첫 줄도 그
+/// 꼴이면 거르지 않는다)에 쓴다. `input_chars` 는 선택 텍스트의 글자 수, `length_ratio` 는 참고로만 남긴다.
+pub(crate) fn check_command(output: &str, selected: &str, settings: &GuardSettings) -> Checked {
+    let mut removed = Removed::default();
+    let cleaned = clean(selected, output, &mut removed);
+    let input_chars = count_non_space(selected);
+    let output_chars = count_non_space(&cleaned);
+    let length_ratio =
+        (output_chars > 0 && input_chars > 0).then(|| output_chars as f64 / input_chars as f64);
+    let failure = if output_chars == 0 {
+        Some(GuardFailure::Empty)
+    } else if starts_with_explanation(&cleaned) && !starts_with_explanation(selected) {
+        Some(GuardFailure::Explanation)
+    } else {
+        None
+    };
+    Checked {
+        text: Sensitive::new(cleaned),
+        report: GuardReport {
+            passed: failure.is_none(),
+            failure,
+            removed,
+            input_chars,
+            output_chars,
+            length_ratio: length_ratio.map(round4),
+            length_range: None,
+            terms_total: 0,
+            terms_missing: 0,
+            term_loss: None,
+            max_term_loss: settings.max_term_loss,
+            copied_chars: None,
+        },
+    }
+}
+
+/// 한국어 설명문 첫 줄: 「(다음은·아래는) … 수정된·바꾼·번역한 … 텍스트·문장·글 … 입니다(:)」 꼴. 끝이 「입니다」류이거나
+/// 콜론이어야 한다 — 「회의록 정리 결과」 같은 제목 한 줄은 다시 쓴 글일 수 있다.
+static EXPLANATION_KO: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:(?:다음은|아래는|여기)\s*)?.{0,30}?(?:수정|고친|고쳐|다시\s*쓴|다시\s*작성|바꾼|바꿔|번역|정리|변경|개선|다듬|요청하신)\S*\s*(?:텍스트|문장|글|내용|버전|결과|문단)(?:(?:입니다|이에요|예요)\s*[.:：!]?|\s*[:：])$",
+    )
+    .expect("valid regex")
+});
+/// 영어 설명문 첫 줄: 「(Sure!) Here is the rewritten text:」 꼴.
+static EXPLANATION_EN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^(?:(?:sure|certainly|of course|okay|ok|absolutely)[!,.]?\s*)?(?:here(?:'s|’s| is| are)|below is)\b.{0,60}?\b(?:rewritten|revised|edited|translated|updated|corrected|polished|improved|version|text)\b[^\n]{0,40}[:.!]?$",
+    )
+    .expect("valid regex")
+});
+
+/// 첫 줄(앞 빈 줄은 건너뛴다)이 설명문인가.
+fn starts_with_explanation(text: &str) -> bool {
+    let Some(first) = text.lines().map(str::trim).find(|l| !l.is_empty()) else {
+        return false;
+    };
+    EXPLANATION_KO.is_match(first) || EXPLANATION_EN.is_match(first)
 }
 
 /// 결과에서 선택 텍스트에 그대로 있고 입력에는 없는 구절 중 가장 긴 것의 글자 수. [`COPIED_PHRASE_CHARS`] 보다

@@ -221,10 +221,13 @@ impl ReplayContext {
         }
     }
 
-    /// 트레이스가 맥락 방식이면 다시 돌릴 맥락과 그 선택 텍스트. 아니면 `None`.
+    /// 트레이스가 맥락 방식이나 명령 방식이면 다시 돌릴 맥락과 그 선택 텍스트. 아니면 `None`.
     fn of(utterance: &Utterance) -> Option<(Self, Option<Sensitive<String>>)> {
         let f = &utterance.fields;
-        if f.mode != Some(UtteranceMode::DictateWithContext) {
+        if !matches!(
+            f.mode,
+            Some(UtteranceMode::DictateWithContext | UtteranceMode::Command)
+        ) {
             return None;
         }
         Some(match &f.selected_text {
@@ -344,13 +347,23 @@ fn plan(
                 })
                 .clone();
             // 맥락 방식 발화는 저장된 선택 텍스트로 재현한다. 짧은 발화 건너뛰기는 앱과 같이 맥락보다 먼저다.
+            // 명령 방식(D-20) 발화는 명령 정리기로 다시 쓴다. 선택 텍스트를 저장하지 않았으면 다시 쓸 글이 없어 부르지
+            // 않는다(맥락 없이 돌리면 정리 결과가 되어 비교할 수 없다).
+            let command = matches!(
+                subject,
+                Subject::Trace(u) if u.fields.mode == Some(UtteranceMode::Command)
+            );
             let (cleaner, context) = match subject {
                 Subject::Trace(utterance) => match ReplayContext::of(utterance) {
+                    Some((context, Some(text))) if command => {
+                        (Cleaner::command(text), Some(context))
+                    }
                     Some((context, text)) => (cleaner.with_selected_text(text), Some(context)),
                     None => (cleaner, None),
                 },
                 Subject::Probe(_) => (cleaner, None),
             };
+            let no_selection = command && context == Some(ReplayContext::NotStored);
             // 앱은 전사가 이어지지 않으면(STT 실패·취소) 치환하지 않는다 — `replaced_text` 가 없다. `--from replace`
             // 도 그런 발화는 다시 돌리지 않는다.
             let (input, dictionary_hits) = match (subject, from) {
@@ -376,16 +389,22 @@ fn plan(
             let input = input.filter(|t| !t.expose().trim().is_empty());
             let plan = match &input {
                 None => Plan::Skip("no_input"),
+                Some(_) if no_selection => Plan::Skip("no_selection"),
                 Some(text) => match cleaner.skip_reason(text) {
                     Some(reason) => Plan::Skip(reason.as_str()),
                     None => Plan::Call,
                 },
             };
-            let chain = profile
-                .llm
-                .chain
-                .clone()
-                .unwrap_or_else(|| set.config.llm.chain.clone());
+            // 명령 방식은 앱과 같이 프로필 `command_chain` → `chain` → `llm.chain`(D-20 「설정」).
+            let chain = if command {
+                talkloft_config::command_chain(Some(&profile), &set.config.llm.chain).to_vec()
+            } else {
+                profile
+                    .llm
+                    .chain
+                    .clone()
+                    .unwrap_or_else(|| set.config.llm.chain.clone())
+            };
             jobs.push(Job {
                 subject: t,
                 variant: v,

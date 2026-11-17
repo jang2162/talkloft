@@ -1386,6 +1386,43 @@ button.profile-pick {
   font-size: 12px;
 }
 
+/* 선택 텍스트 명령 방식(D-20): 원래 선택과 새 텍스트를 나란히 둔다. */
+.preview-compare {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-height: 0;
+}
+
+.preview-compare > section {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.preview-compare h2 {
+  margin: 0;
+  padding: 6px 12px 0;
+  color: var(--pill-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.preview-compare-original {
+  border-right: 1px solid var(--line);
+}
+
+.preview-compare-original p {
+  flex: 1;
+  margin: 0;
+  padding: 6px 12px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--pill-muted);
+}
+
 .preview-segments {
   flex: 1;
   margin: 0;

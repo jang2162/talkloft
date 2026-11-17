@@ -158,3 +158,13 @@ test("처음 API 제공자에게 보낼 때만 알림을 붙인다", () => {
   assert.equal(selectionView({ chars: 12, shared_with: " " })?.notice, null);
   assert.equal(selectionView(undefined), null);
 });
+
+test("명령 방식 녹음의 선택 표시는 고칠 대상이고 Backspace 를 말하지 않는다", () => {
+  const view = selectionView({ chars: 1200, shared_with: null, command: true });
+  assert.equal(view?.mark, "고칠 선택 1,200자");
+  assert.doesNotMatch(view?.label ?? "", /Backspace/);
+  assert.equal(
+    selectionView({ chars: 12, shared_with: "anthropic-fast", command: true })?.notice,
+    "선택 텍스트를 고칠 때 anthropic-fast에 보내요",
+  );
+});

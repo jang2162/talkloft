@@ -1514,4 +1514,9 @@ fn context_utterances_are_found_per_profile() {
     assert!(store.has_context_utterance(None).unwrap());
     store.delete_utterance(&sent.id).unwrap();
     assert!(!store.has_context_utterance(Some("messenger")).unwrap());
+    // 명령 방식(D-20)도 선택 텍스트를 LLM 에 보낸 것이다.
+    insert(Some("messenger"), UtteranceMode::Command, None);
+    assert!(!store.has_context_utterance(Some("messenger")).unwrap());
+    insert(Some("messenger"), UtteranceMode::Command, Some("anthropic"));
+    assert!(store.has_context_utterance(Some("messenger")).unwrap());
 }

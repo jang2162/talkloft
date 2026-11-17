@@ -48,6 +48,14 @@ export function selectionView(selection: PillSelection | null | undefined): Pill
   if (!selection) return null;
   const chars = selection.chars.toLocaleString("ko-KR");
   const provider = selection.shared_with?.trim();
+  if (selection.command) {
+    // 명령 방식(D-20): 말은 지시이고 이 선택을 다시 쓴다. `Backspace` 로 뺄 수 없다.
+    return {
+      mark: `고칠 선택 ${chars}자`,
+      label: `선택 텍스트 ${chars}자를 말한 대로 고쳐요`,
+      notice: provider ? `선택 텍스트를 고칠 때 ${provider}에 보내요` : null,
+    };
+  }
   return {
     mark: `선택 ${chars}자`,
     label: `선택 텍스트 ${chars}자 포함 — Backspace 로 이번 발화에서 빼요`,

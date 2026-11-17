@@ -47,6 +47,8 @@ use tray::Tray;
 
 /// 권한·단축키를 다시 확인하는 간격(onboarding.md 「권한 (macOS)」: 1초마다).
 const TICK: Duration = Duration::from_secs(1);
+/// 최근 오디오 보관의 정리 간격. `hours` 는 시간 단위라 1분이면 넉넉하다(보관 폴더는 많아야 `count` 개다).
+const RECENT_AUDIO_PRUNE: Duration = Duration::from_secs(60);
 
 /// Tauri 관리 상태. 시작에 실패해도 창은 떠서 이유를 보인다(`startup_error`). 설정 DB를 읽지 못했으면 받아쓰기 없이
 /// `recovery` 로 선택지를 보인다.
@@ -214,6 +216,9 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
             device_id: runtime.device_id(),
             traces: runtime.trace_recorder().clone(),
             content: content.clone(),
+            recent_audio: talkloft_runtime::recent_audio::RecentAudio::in_data_dir(
+                &runtime.paths().data_dir,
+            ),
         },
         Ports {
             recorder: Arc::new(SystemRecorder {
@@ -312,6 +317,16 @@ impl Services {
             loop {
                 this.tick();
                 tokio::time::sleep(TICK).await;
+            }
+        });
+
+        // 최근 오디오 보관(D-17): 시작할 때와 1분마다 정리한다 — `hours` 가 지난 것, 기록을 지운 발화의 것, 끈 뒤 남은 것.
+        let dictation = Arc::clone(&self.dictation);
+        tauri::async_runtime::spawn(async move {
+            loop {
+                let d = Arc::clone(&dictation);
+                drop(tokio::task::spawn_blocking(move || d.prune_recent_audio()).await);
+                tokio::time::sleep(RECENT_AUDIO_PRUNE).await;
             }
         });
 

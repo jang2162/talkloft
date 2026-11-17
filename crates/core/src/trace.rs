@@ -53,6 +53,8 @@ pub struct Trace {
     pub preview: Option<PreviewRecord>,
     /// 맥락 방식으로 쓴 선택 텍스트의 기록 열(D-20). 맥락이 없으면 `None`.
     pub selection: Option<SelectionRecord>,
+    /// 최근 오디오 보관(D-17)이 이 녹음을 남긴 자리(데이터 폴더 기준 상대 경로). 보관하지 않았으면 `None`.
+    pub audio_path: Option<String>,
 }
 
 /// 미리보기 패널을 닫은 결과(storage.md `preview_ms`·`preview_edit_count`). 내용은 없다.
@@ -134,6 +136,7 @@ impl Trace {
             output_mode: None,
             preview: None,
             selection: None,
+            audio_path: None,
         }
     }
 
@@ -245,6 +248,7 @@ impl Trace {
         f.raw_text = Some(sensitive(&transcript.text));
         f.chunks_json = Some(chunks_json(self));
         f.stt_params_json = Some(stt_params_json(self).to_string());
+        f.audio_path = self.audio_path.clone();
 
         if let Some(r) = &self.replaced {
             f.replaced_text = Some(sensitive(&r.text));

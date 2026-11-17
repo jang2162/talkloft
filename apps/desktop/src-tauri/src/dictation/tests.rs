@@ -815,6 +815,7 @@ fn rig_with(stt: FakeSttSource, output: FakeOutput, edit: impl FnOnce(&std::path
             device_id: device.id,
             traces: TraceRecorder::new(Arc::clone(&store), device.id),
             content: None,
+            recent_audio: RecentAudio::in_data_dir(&dir.path().join("data")),
         },
         Ports {
             recorder: recorder.clone(),
@@ -5674,4 +5675,127 @@ async fn a_panel_that_stays_on_screen_is_not_reread_for_a_command() {
             "{editable}"
         );
     }
+}
+
+// --- 최근 오디오 보관 (D-17, playground.md 「최근 오디오 보관 (선택)」) ---------------------------------
+
+/// `config.yaml` 의 `history.keep_recent_audio.enabled` 를 바꾼다.
+fn keep_recent_audio(dir: &std::path::Path, enabled: bool) {
+    let path = dir.join("config.yaml");
+    let text = fs::read_to_string(&path).unwrap();
+    let (from, to) = if enabled {
+        (
+            "    enabled: false\n    count: 20",
+            "    enabled: true\n    count: 20",
+        )
+    } else {
+        (
+            "    enabled: true\n    count: 20",
+            "    enabled: false\n    count: 20",
+        )
+    };
+    assert!(
+        text.contains(from),
+        "기본 config.yaml 의 keep_recent_audio 자리"
+    );
+    fs::write(&path, text.replace(from, to)).unwrap();
+}
+
+impl Rig {
+    fn data_dir(&self) -> std::path::PathBuf {
+        self.dir.path().join("data")
+    }
+
+    fn kept_audio(&self, row: &talkloft_store::Utterance) -> Option<Vec<f32>> {
+        let path = row.fields.audio_path.as_deref()?;
+        RecentAudio::in_data_dir(&self.data_dir())
+            .read(path)
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn recent_audio_is_not_written_when_off() {
+    let rig = rig(
+        FakeSttSource::new(&["깃헙에", "올렸어"]),
+        FakeOutput::new(vec![slack(), slack()]),
+    );
+    let done = rig.dictate().await;
+    let retried = rig.retry().unwrap().await.unwrap();
+    rig.dictation.prune_recent_audio();
+
+    for id in [done.id, retried.id] {
+        assert_eq!(rig.row(&id).fields.audio_path, None);
+    }
+    // 오디오는 어디에도 쓰지 않는다(구현 안내 규칙 4): 데이터 폴더조차 생기지 않는다.
+    assert!(!rig.data_dir().exists());
+}
+
+#[tokio::test]
+async fn recent_audio_is_kept_with_its_trace_when_on() {
+    let rig = rig_with(
+        FakeSttSource::new(&["깃헙에", "올렸어"]),
+        FakeOutput::new(vec![slack(), slack()]),
+        |dir| keep_recent_audio(dir, true),
+    );
+    let done = rig.dictate().await;
+    let row = rig.row(&done.id);
+    assert_eq!(
+        row.fields.audio_path,
+        Some(format!("audio/recent/{}.wav", done.id))
+    );
+    // VAD 를 거치지 않은 녹음 전체가 그대로 남는다.
+    assert_eq!(rig.kept_audio(&row), Some(recorded_pcm(0.25).to_vec()));
+
+    // `retry_last` 의 새 행은 같은 녹음을 제 ID 로 남긴다.
+    let retried = rig.retry().unwrap().await.unwrap();
+    let retried_row = rig.row(&retried.id);
+    assert_eq!(
+        retried_row.fields.audio_path,
+        Some(format!("audio/recent/{}.wav", retried.id))
+    );
+    assert_eq!(
+        rig.kept_audio(&retried_row),
+        Some(recorded_pcm(0.25).to_vec())
+    );
+
+    // 끄면 남은 것을 모두 지운다.
+    rig.reload(|dir| keep_recent_audio(dir, false));
+    assert_eq!(rig.dictation.prune_recent_audio(), 2);
+    assert_eq!(rig.kept_audio(&row), None);
+}
+
+#[tokio::test]
+async fn a_command_recording_is_kept_but_not_for_retry() {
+    let rig = command_rig_with(
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, true),
+        &LONG_WORDS,
+        |dir| keep_recent_audio(dir, true),
+    );
+    let processing = rig.speak_command().unwrap();
+    rig.wait_preview().await;
+    rig.dictation.preview_submit(false, None).unwrap();
+    let done = within(processing).await.unwrap();
+
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.mode, Some(UtteranceMode::Command));
+    assert_eq!(rig.kept_audio(&row), Some(recorded_pcm(0.25).to_vec()));
+    assert!(rig.retry().is_none());
+}
+
+#[tokio::test]
+async fn a_recording_cancelled_while_recording_is_not_kept() {
+    let rig = rig_with(
+        FakeSttSource::new(&["안녕"]),
+        FakeOutput::new(vec![slack()]),
+        |dir| keep_recent_audio(dir, true),
+    );
+    rig.dictation.handle(&record(CommandKind::Start));
+    rig.dictation
+        .handle(&command(HotkeyAction::Cancel, CommandKind::Trigger));
+    let finished = wait_finished(&rig, 1).await;
+    let id = finished[0].utterance_id.parse().unwrap();
+
+    assert_eq!(rig.row(&id).fields.audio_path, None);
+    assert!(!rig.data_dir().exists());
 }

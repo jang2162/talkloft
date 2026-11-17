@@ -191,7 +191,7 @@ flowchart LR
 | 수 전달: 용어를 비울 때 수를 남김 | `stt_drops_fields_the_provider_cannot_take` |
 | 수 전달: 엔진이 요청의 수를 버림 | `the_context_term_count_follows_the_sent_vocabulary` |
 
-- 검증: `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 통과, `cargo test --workspace --no-fail-fast` 1684 통과·0 실패·56 ignored(`paste::macos` 5개 포함), UI `pnpm test` 153 통과, `typecheck`·`lint` 통과. 바인딩은 바뀌지 않았다(`SttRequest` 는 UI 타입이 아니다).
+- 검증: `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 통과, `cargo test --workspace --no-fail-fast` 1684 통과(`paste::macos` 5개 실행)·0 실패·56 ignored, UI `pnpm test` 153 통과, `typecheck`·`lint` 통과. 바인딩은 바뀌지 않았다(`SttRequest` 는 UI 타입이 아니다).
 
 ### D-47 `dev` 평가
 
@@ -203,3 +203,15 @@ flowchart LR
 
 - 실제 앱 확인은 하지 않았다(브리프 범위 밖). 선택 텍스트 맥락 받아쓰기에서 덤프가 지워지는지는 다음 음성 확인 때 `stt_params_json` 의 `vocabulary_echo_chunks` 로 본다.
 - 안 3(말소리 앞 첫 조각의 원인)은 최근 오디오 보관 뒤로 미뤘다.
+
+### 리뷰 반영
+
+리뷰(독립 리뷰어, 같은 브랜치)는 D-65 의 「사전 용어 2개 이하면 지우지 않는다(D-43과 같다)」가 틀렸다고 지적했다. D-43 은 선택 용어까지 3개 기준에 셌는데 D-65 첫 구현은 사전 용어만 세어, 사전 용어가 2개 이하이거나 사전 용어를 끈 경우(`stt.use_vocabulary: false`, 선택 용어는 그래도 STT 에 간다) 선택 용어를 철자 그대로 쏟은 덤프를 D-43 은 지우고 D-65 는 못 지웠다. 리뷰어는 문서만 고치자고 했지만 코디네이터 판정으로 코드로 막았다.
+
+- `strip_vocabulary_echo` 가 두 규칙 중 하나가 맞으면 지운다. `strip_whole_list_echo` 는 D-43 규칙 그대로다(`ed8f752` 의 함수 본문과 같고, 덤프 뒤 처리만 `after_echo` 로 뺐다). `strip_echo_after_selection_slots` 는 D-65 규칙이다.
+- 새 시험 `a_verbatim_echo_counting_selection_terms_is_still_removed`: 리뷰어가 옛·새 함수로 실증한 두 경우(사전 0개 + 선택 3개 `alpha beta gamma 배포`, 사전 2개 + 선택 2개 `alpha beta React Tauri 배포`)를 지우고, 같은 목록의 쉼표·음차·일부만·순서 바뀐 꼴과 실은 용어가 모두 2개인 목록은 지우지 않는다.
+- 구분력: D-43 갈래를 빼면 새 시험 `a_verbatim_echo_counting_selection_terms_is_still_removed` 가 실패했다. 반대로 D-65 갈래를 빼면 `an_echo_with_selection_terms_in_front_is_removed`, `a_qwen_vocabulary_echo_is_removed_only_as_the_whole_list_in_front`, `the_engine_output_loses_the_echo_of_the_vocabulary_it_was_sent` 가 실패했다. 둘 다 고친 파일을 해시로 원래와 같은지 확인하며 되돌렸다.
+- 400조각 대 보기를 다시 돌렸다: 잡힌 수 5/5, 오탐 0/395. 갈래별로는 D-43 갈래 0조각, D-65 갈래 5조각이다(기록의 조각 텍스트는 D-43 이 이미 지운 뒤라 D-43 갈래가 잡을 것이 남아 있지 않다).
+- 세는 범위(리뷰 지적 3): 이 DB 에서는 400조각 모두 `vocabulary_hash` 가 있었고 399조각이 다시 만든 목록과 맞았다. 리뷰어는 해시 없는 옛 트레이스 53조각을 보고했는데, 같은 DB 를 다시 세어도 해시가 빠진 조각은 0이었다. 맞지 않은 1조각(`…1DZ6YD` 첫 조각)은 사전 용어가 하나도 없어 결과와 상관없고, 이 조각을 어디에 세느냐로 「선택 용어가 실린 조각」이 59(리뷰어) 또는 60(이 기록)이 된다.
+- 문서: D-65 결정을 「두 꼴 중 하나」로, 대가의 사전 용어 2개 이하 항목을 실제 동작(꼴 2로는 못 지우고, 철자 그대로 공백 덤프는 꼴 1로 지운다)으로 고쳤다. readme D-65 행, providers.md 「STT 제공자」, selection-context.md STT 단계도 같게 고쳤다. 리뷰 지적 4(`sent_context_terms` 의 빈 목록 분기가 `min` 과 겹친다)는 리뷰어 판단대로 두었다.
+- 검증: `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 통과, `cargo test --workspace --no-fail-fast` 1685 통과(`paste::macos` 5개 실행)·0 실패·56 ignored, UI `pnpm test` 153 통과·0 실패, `typecheck`·`lint` 통과.

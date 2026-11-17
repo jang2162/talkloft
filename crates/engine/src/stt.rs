@@ -602,9 +602,10 @@ fn is_echo_separator(c: char) -> bool {
     c.is_whitespace() || c == ','
 }
 
-/// 덤프를 지우는 최소 사전 용어 수(빈 용어는 세지 않는다). 측정값이 아니라 판단값이다(D-43): 용어가 한두 개인 사전에서는
-/// 사용자가 그 용어로 말을 시작하는 정상 발화와 덤프를 가를 수 없다. 측정된 덤프는 5개였다. 선택 용어(D-65)는 세지
-/// 않는다 — 아무 낱말이나 받는 자리라 덤프를 가르는 데 보태지 않는다.
+/// 덤프를 지우는 최소 용어 수(빈 용어는 세지 않는다). 측정값이 아니라 판단값이다(D-43): 용어가 한두 개인 목록에서는
+/// 사용자가 그 용어로 말을 시작하는 정상 발화와 덤프를 가를 수 없다. 측정된 덤프는 5개였다. 철자 그대로를 요구하는
+/// D-43 규칙은 선택 용어도 세고, 선택 용어 자리를 아무 낱말로 받는 D-65 규칙은 사전 용어만 센다 — 아무 낱말이나 받는
+/// 자리는 덤프를 가르는 데 보태지 않는다.
 const MIN_ECHO_TERMS: usize = 3;
 
 /// D-43·D-65: Qwen3-ASR 이 받은 용어 목록을 통째로 받아쓴 것을 텍스트 앞에서 지우고 남은 텍스트를 돌려준다(빈 문자열일
@@ -614,16 +615,10 @@ const MIN_ECHO_TERMS: usize = 3;
 /// `src/arch/qwen3_asr/model.cpp` 의 `encode_system_context`, 빈 용어는 뺀다). 모델이 그 목록을 받아쓴 발화 앞에 내는
 /// 일이 있다. `vocabulary` 의 앞 `context_terms` 개는 선택 텍스트에서 뽑은 용어(D-20)이고 나머지는 사전 용어다.
 ///
-/// - 사전 용어(빈 것은 빼고)가 [`MIN_ECHO_TERMS`] 개보다 적으면 지우지 않는다.
-/// - 맨 앞의 선택 용어 자리는 그 개수만큼 아무 낱말이어도 된다. 모델이 영어 일반 낱말을 음차하기 때문이다(`alpha` →
-///   「알파」). 낱말 하나는 공백·쉼표가 아닌 글자가 이어진 것이다.
-/// - 그 뒤의 사전 용어는 실은 순서·철자·대소문자 그대로 다 나와야 한다.
-/// - 낱말 사이는 공백·쉼표가 하나 이상 이어진 것이면 된다([`is_echo_separator`]).
-/// - 덤프 바로 뒤는 끝·공백·[`ECHO_TRAILING_PUNCTUATION`] 이어야 하고(`Tauri앱` 처럼 붙어 있으면 지우지 않는다), 뒤따르는
-///   공백·문장 부호도 함께 지운다.
-///
-/// 사전 용어 일부만 나온 것, 순서·대소문자가 다른 것, 선택 용어 자리 수가 다른 것, 텍스트 가운데에 나온 것은 지우지
-/// 않는다. 다른 계열은 용어를 다른 꼴로 실으므로 보지 않는다.
+/// 두 규칙 중 하나가 맞으면 지운다. D-43 의 규칙([`strip_whole_list_echo`])은 선택 용어까지 세고 철자 그대로를 요구하고,
+/// D-65 의 규칙([`strip_echo_after_selection_slots`])은 선택 용어 자리를 아무 낱말로 받는 대신 사전 용어만 센다. 둘 중
+/// 하나만 두면 다른 쪽이 지우던 덤프가 남는다(예: 사전 용어 2개 + 선택 용어를 철자 그대로 쏟은 덤프는 D-43 규칙만 맞는다).
+/// 다른 계열은 용어를 다른 꼴로 실으므로 보지 않는다.
 fn strip_vocabulary_echo<'a>(
     arch: &str,
     text: &'a str,
@@ -633,6 +628,47 @@ fn strip_vocabulary_echo<'a>(
     if !arch.eq_ignore_ascii_case(QWEN3_ASR) {
         return None;
     }
+    strip_whole_list_echo(text, vocabulary)
+        .or_else(|| strip_echo_after_selection_slots(text, vocabulary, context_terms))
+}
+
+/// D-43: 실은 용어 전부(선택 용어 포함, 빈 것은 빼고)가 [`MIN_ECHO_TERMS`] 개 이상이고, 텍스트가 그 목록을 엔진이 실은 꼴
+/// 그대로 맨 앞에 담으면 지운다. 용어의 순서·철자·대소문자가 같아야 하고, 허용하는 변형은 앞 공백과 낱말 사이 공백의
+/// 개수·종류뿐이다. 덤프 바로 뒤는 끝·공백·[`ECHO_TRAILING_PUNCTUATION`] 이어야 하고(`Tauri앱` 처럼 붙어 있으면 지우지
+/// 않는다), 뒤따르는 공백·문장 부호도 함께 지운다.
+fn strip_whole_list_echo<'a>(text: &'a str, vocabulary: &[String]) -> Option<&'a str> {
+    let loaded_terms = vocabulary
+        .iter()
+        .filter(|term| !term.trim().is_empty())
+        .count();
+    if loaded_terms < MIN_ECHO_TERMS {
+        return None;
+    }
+    let mut words = vocabulary.iter().flat_map(|term| term.split_whitespace());
+    let mut rest = text.trim_start().strip_prefix(words.next()?)?;
+    for word in words {
+        let spaced = rest.trim_start();
+        if spaced.len() == rest.len() {
+            return None;
+        }
+        rest = spaced.strip_prefix(word)?;
+    }
+    after_echo(rest)
+}
+
+/// D-65: 맨 앞의 선택 용어 자리(`context_terms` 중 빈 것을 뺀 수만큼) 뒤에 사전 용어가 다 나오면 지운다.
+///
+/// - 사전 용어(빈 것은 빼고)가 [`MIN_ECHO_TERMS`] 개보다 적으면 지우지 않는다. 선택 용어는 세지 않는다.
+/// - 선택 용어 자리는 아무 낱말이어도 된다. 모델이 영어 일반 낱말을 음차하기 때문이다(`alpha` → 「알파」). 낱말 하나는
+///   공백·쉼표가 아닌 글자가 이어진 것이다.
+/// - 그 뒤의 사전 용어는 실은 순서·철자·대소문자 그대로 다 나와야 한다.
+/// - 낱말 사이는 공백·쉼표가 하나 이상 이어진 것이면 된다([`is_echo_separator`]).
+/// - 덤프 뒤는 [`strip_whole_list_echo`] 와 같다.
+fn strip_echo_after_selection_slots<'a>(
+    text: &'a str,
+    vocabulary: &[String],
+    context_terms: usize,
+) -> Option<&'a str> {
     let loaded = |term: &&String| !term.trim().is_empty();
     let (context, dictionary) = vocabulary.split_at(context_terms.min(vocabulary.len()));
     if dictionary.iter().filter(loaded).count() < MIN_ECHO_TERMS {
@@ -660,6 +696,11 @@ fn strip_vocabulary_echo<'a>(
     for word in dictionary.iter().flat_map(|term| term.split_whitespace()) {
         rest = next_word(rest)?.strip_prefix(word)?;
     }
+    after_echo(rest)
+}
+
+/// 덤프 바로 뒤가 끝·공백·[`ECHO_TRAILING_PUNCTUATION`] 이면 그것들을 뗀 나머지, 아니면 `None`.
+fn after_echo(rest: &str) -> Option<&str> {
     let boundary = |c: char| c.is_whitespace() || ECHO_TRAILING_PUNCTUATION.contains(&c);
     match rest.chars().next() {
         Some(c) if !boundary(c) => None,
@@ -1272,12 +1313,51 @@ mod tests {
             assert_eq!(strip(text), None, "{text}");
         }
 
-        // 사전 용어가 2개 이하이면 선택 용어가 몇 개든 지우지 않는다.
+        // 사전 용어가 2개 이하이면 음차한 선택 용어 자리는 받지 않는다(철자 그대로의 덤프는 아래 시험).
         let two = ["alpha", "beta", "gamma", "React", "Tauri"].map(String::from);
         let echo = "알파, 베타, 감마, React, Tauri 배포";
         assert_eq!(strip_vocabulary_echo("qwen3_asr", echo, &two, 3), None);
         // 같은 목록에서 선택 용어 수를 모르면(0) 앞 낱말이 사전 용어와 맞지 않아 지우지 않는다.
         assert_eq!(strip_vocabulary_echo("qwen3_asr", echo, &two, 0), None);
+    }
+
+    /// D-65 리뷰: 선택 용어까지 세어 3개가 넘으면 철자 그대로 공백으로 쏟은 덤프는 D-43 처럼 지운다. 사전 용어가 2개
+    /// 이하이거나 사전 용어를 껐을 때(`stt.use_vocabulary: false`, 선택 용어는 그래도 STT 에 간다)도 그렇다. 이 갈래는
+    /// D-43 과 같아 쉼표·일부만 쏟은 꼴은 지우지 않는다.
+    #[test]
+    fn a_verbatim_echo_counting_selection_terms_is_still_removed() {
+        let strip = |text, terms: &[&str], context| {
+            let terms: Vec<String> = terms.iter().map(|t| (*t).to_owned()).collect();
+            strip_vocabulary_echo("qwen3_asr", text, &terms, context).map(str::to_owned)
+        };
+
+        // 사전 용어 0개 + 선택 용어 3개.
+        let selection_only = ["alpha", "beta", "gamma"];
+        assert_eq!(
+            strip("alpha beta gamma 배포", &selection_only, 3),
+            Some("배포".to_owned())
+        );
+        // 사전 용어 2개 + 선택 용어 2개.
+        let small = ["alpha", "beta", "React", "Tauri"];
+        assert_eq!(
+            strip("alpha beta React Tauri 배포", &small, 2),
+            Some("배포".to_owned())
+        );
+        assert_eq!(
+            strip("  alpha  beta React Tauri.", &small, 2),
+            Some(String::new())
+        );
+
+        for text in [
+            "alpha, beta, React, Tauri 배포", // 쉼표: D-43 규칙은 공백만 받는다
+            "알파 베타 React Tauri 배포",     // 음차: 사전 용어가 2개라 자리 규칙도 안 맞는다
+            "alpha beta React 배포",          // 일부만
+            "beta alpha React Tauri 배포",    // 순서
+        ] {
+            assert_eq!(strip(text, &small, 2), None, "{text}");
+        }
+        // 실은 용어가 모두 2개 이하면 어느 규칙도 지우지 않는다.
+        assert_eq!(strip("alpha React 배포", &["alpha", "React"], 1), None);
     }
 
     /// D-43: 실은 용어가 2개 이하면 덤프처럼 보여도 지우지 않는다 — 그 용어로 말을 시작하는 정상 발화와 가를 수

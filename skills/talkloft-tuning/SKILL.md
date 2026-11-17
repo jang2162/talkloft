@@ -46,6 +46,7 @@ CLI 와 MCP 서버 둘 중 하나로 한다. 결과는 같은 값이다.
 ## 단계별로 고치는 곳
 
 - **STT 단계 문제(용어 오인식, 예: 「쿠버네티스」가 그대로 남음)는 프롬프트가 아니라 사전으로 고친다.** 치환 규칙(`talkloft dict add --match 쿠버네티스 --to Kubernetes`, 또는 변경안의 `dictionary.replacements`)이나 STT 용어 목록(`dictionary.vocabulary`). Whisper 모델은 STT 용어 목록을 받지 않는다(트레이스 `stt.params.vocabulary_len` 이 0) — Whisper 면 사전 치환 규칙으로 고친다.
+    - STT 부터 다시 받아써 보려면 `talkloft replay <id> --from stt`(MCP `replay` 의 `from: "stt"`). 사용자가 `history.keep_recent_audio` 를 켠 뒤의 최근 발화만 오디오가 있고, 없으면 `skipped`(`no_audio`)다. 이 기능을 켜라고 권하지 않는다 — 오디오를 디스크에 남기는 것은 사용자가 정한다.
 - **사전 치환 문제(잘못 바꿈)**: 그 치환 규칙을 고치는 변경안(같은 `match` 면 바뀐다).
 - **LLM 단계 문제(말투·어미가 바뀜, 답변처럼 바뀜)**: 사용자 공통 지침(`rules.add`), 스타일 추가 규칙(`styles`), 프로필 지시문(`profiles.<id>.instructions`), 예시(`examples.add`, 트레이스에서 `talkloft examples add --from-trace <id> --output "..."`).
 - 바꿀 수 있는 것은 사용자 층(공통 지침·스타일·예시·프로필 지시문·사전)뿐이다. 기본 템플릿·답변 금지 규칙·출력 검사·체인·모델 설정은 변경안으로 바꿀 수 없다(모르는 키는 오류).

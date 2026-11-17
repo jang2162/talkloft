@@ -26,7 +26,7 @@ mod tests;
 pub use experiment::{
     CALL_LIMIT, CallEstimate, Experiment, ExperimentKind, ExperimentRequest, LlmChains, Original,
     Probe, ReplayContext, ReplayFrom, ReplayOutcome, Replayed, RunReport, RunResult, RunSink,
-    RunWriter, VariantChains, plan_experiment,
+    RunWriter, SttReplay, SttRerun, VariantChains, VariantStt, plan_experiment,
 };
 pub use patch::{
     Applied, DictionaryPatch, ExampleAdd, ExamplesPatch, MissingProfile, PACK_HEADER, Patch,
@@ -107,11 +107,14 @@ pub enum PlaygroundError {
     Variant { name: String, message: String },
     #[error("변형 이름 `{0}` 이 두 번 나온다")]
     DuplicateVariant(String),
-    /// `--from stt`. 최근 오디오 보관이 들어오기 전까지(D-56) 오디오가 있는 트레이스가 없다.
+    /// `compare --from stt`. 설계의 `compare` 는 `replace`·`llm` 만 받는다(playground.md 「CLI」).
     #[error(
-        "보관된 오디오가 없다. STT 부터 다시 돌리려면 최근 오디오 보관이 있어야 한다(D-56). `--from replace` 나 `--from llm` 을 쓴다"
+        "`compare` 는 `--from stt` 를 받지 않는다(`replace`·`llm`). 보관 오디오로 STT 부터 다시 돌리려면 `replay --from stt` 를 쓴다"
     )]
-    NoAudio,
+    SttCompare,
+    /// `--from stt` 의 STT 를 만들지 못했다(모델 없음 등).
+    #[error("STT 를 만들지 못했다: {0}")]
+    Stt(String),
     /// 예상 호출 수가 [`CALL_LIMIT`] 를 넘는데 확인을 받지 않았다(playground.md 「안전장치」).
     #[error("예상 호출 수 {estimated}회가 한 번에 허용하는 {limit}회를 넘는다. 확인을 받아야 돈다")]
     TooManyCalls { estimated: u64, limit: u64 },

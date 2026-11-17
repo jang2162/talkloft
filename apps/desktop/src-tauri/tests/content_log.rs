@@ -249,6 +249,8 @@ async fn content_debug_mode_writes_text_only_to_the_content_log() {
             device_id: device.id,
             traces: TraceRecorder::new(Arc::clone(&store), device.id),
             content: Some(logging.content()),
+            // 보관은 꺼져 있다(처음 값) — 이 폴더에는 아무것도 쓰이지 않는다.
+            recent_audio: talkloft_runtime::recent_audio::RecentAudio::in_data_dir(logs.path()),
         },
         Ports {
             recorder: Arc::new(Mic),

@@ -34,7 +34,7 @@ pub(crate) fn list() -> Value {
     let from = json!({
         "type": "string",
         "enum": ["llm", "replace", "stt"],
-        "description": "어느 단계부터 다시 돌리나. llm(기본): 치환 후 텍스트로 LLM 만. replace: STT 원문에 지금 사전 치환부터. stt: 보관된 오디오가 아직 없어 오류"
+        "description": "어느 단계부터 다시 돌리나. llm(기본): 치환 후 텍스트로 LLM 만. replace: STT 원문에 지금 사전 치환부터. stt: 보관된 오디오(history.keep_recent_audio)로 STT 부터 — replay 만, 오디오가 없는 트레이스는 no_audio 로 건너뛴다"
     });
     let traces_query = json!({
         "type": "string",

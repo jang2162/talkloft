@@ -28,7 +28,7 @@ pub use settings::{
     positions_between,
 };
 pub use stats::{StatsQuery, StatsRow};
-pub use store::{PlaygroundStore, ReadOnlyStore, Store};
+pub use store::{GoneUtterances, PlaygroundStore, ReadOnlyStore, Store};
 pub use types::{
     CorrectionId, CorrectionSource, DeviceId, OutputMode, PromptVersionId, PromptVersionSource,
     ProposalId, ProposalStatus, SelectionSource, SensitiveText, SettingsChangeId,

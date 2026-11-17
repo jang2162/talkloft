@@ -18,12 +18,16 @@ use tokio::time::Instant;
 use super::query::{TraceQuery, resolve};
 use super::variant::Variant;
 use super::{PlaygroundError, no_profile};
+use crate::audio::AudioChunk;
 use crate::cancel::CancelToken;
-use crate::chain::{LlmChain, LlmOutput};
+use crate::chain::{LlmChain, LlmOutput, SttChain};
 use crate::cleaner::Cleaner;
 use crate::replace::Replacer;
 use crate::sensitive::Sensitive;
-use crate::trace::{attempts_value, clean_text, guard_value, params_json};
+use crate::trace::{attempts_value, chunk_attempts_value, clean_text, guard_value, params_json};
+use crate::transcriber::{
+    ContextTerms, StreamingTranscriber, SttSettings, Transcript, TranscriptStatus,
+};
 
 /// 한 번에 확인 없이 돌리는 예상 호출 수의 상한(playground.md 「안전장치」). 넘으면 [`Experiment::run`] 이
 /// `confirmed` 없이는 거부한다.
@@ -32,7 +36,8 @@ pub const CALL_LIMIT: u64 = 100;
 /// 어느 단계부터 다시 돌리나.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReplayFrom {
-    /// 보관된 오디오로 STT 부터. 최근 오디오 보관이 들어오기 전까지 늘 오류다(D-56).
+    /// 보관된 오디오(최근 오디오 보관, D-17)로 STT 부터: 지금 VAD 설정으로 다시 자르고 변형을 얹은 설정의 STT 로
+    /// 받아쓴 뒤 사전 치환·LLM. 오디오가 없는 트레이스는 `skipped`(`no_audio`)다.
     Stt,
     /// 트레이스의 STT 원문(`raw_text`)에 지금(변형을 얹은) 사전 치환을 적용한 뒤 LLM.
     Replace,
@@ -159,6 +164,21 @@ pub trait VariantChains: Send + Sync {
     }
 }
 
+/// `--from stt` 의 재료: 보관된 오디오와 설정으로 만든 STT. 파일과 STT 엔진을 아는 쪽(runtime)이 만든다(규칙 1).
+pub trait SttReplay: Send + Sync {
+    /// 변형 하나의 설정으로 STT 만들 준비. 변형마다 한 번, 그 변형에 STT 부터 돌 실행이 있을 때만 부른다.
+    fn prepare(&self, settings: Arc<ConfigSet>) -> Result<Arc<dyn VariantStt>, String>;
+}
+
+/// 변형 하나의 STT. 두 메서드 모두 블로킹일 수 있다(모델 올리기, 녹음 전체에 VAD) — core 가 블로킹 스레드에서 부른다.
+pub trait VariantStt: Send + Sync {
+    /// 이 프로필(`None` 이면 프로필 없음)로 앱이 쓰는 STT 체인과 요청 설정(언어·용어). 맥락 용어는 core 가 채운다.
+    fn stt(&self, profile: Option<&Profile>) -> Result<(Arc<SttChain>, SttSettings), String>;
+    /// 기록의 `audio_path` 의 오디오를 지금 VAD 설정으로 자른 조각. 보관 오디오가 없으면(지워짐·다른 꼴의 경로)
+    /// `None`.
+    fn chunks(&self, audio_path: &str) -> Result<Option<Vec<AudioChunk>>, String>;
+}
+
 /// 실행 결과를 남길 자리(`playground/runs/`). 받아쓴 내용이 들어 있다.
 ///
 /// 줄 단위로 남긴다: 첫 호출 전에 [`RunSink::open`] 으로 열어 머리 줄을 쓰고, 결과가 나올 때마다 한 줄을 덧붙이고,
@@ -202,6 +222,12 @@ struct Job {
     chain: Vec<String>,
     plan: Plan,
     context: Option<ReplayContext>,
+    /// `--from stt`: 보관 오디오의 `audio_path`. 있으면 실행 때 STT 부터 돌아 `input` 을 채운다.
+    audio: Option<String>,
+    /// `--from stt`: STT 를 고를 프로필(앱의 녹음 시작과 같다). 프로필 없음이면 `None`.
+    stt_profile: Option<Profile>,
+    /// `--from stt`: 저장된 선택 텍스트에서 다시 뽑은 STT 맥락 용어(D-20 「STT 단계」, D-65).
+    context_terms: Vec<String>,
 }
 
 /// 맥락 방식(D-20)으로 기록된 발화를 어떻게 다시 돌렸나(selection-context.md 「기록」 끝 문단).
@@ -249,14 +275,17 @@ pub struct Experiment {
     estimate: CallEstimate,
 }
 
-/// 트레이스를 읽고 실행을 계획한다. 네트워크를 쓰지 않는다. 없는 발화·변형 오류·`--from stt` 는 여기서 실패한다.
+/// 트레이스를 읽고 실행을 계획한다. 네트워크를 쓰지 않는다. 없는 발화·변형 오류·`compare --from stt` 는 여기서
+/// 실패한다.
 pub fn plan_experiment(
     store: &ReadOnlyStore,
     settings: &ConfigSet,
     request: ExperimentRequest,
 ) -> Result<Experiment, PlaygroundError> {
-    if request.from == ReplayFrom::Stt {
-        return Err(PlaygroundError::NoAudio);
+    // `compare` 는 설계대로 `replace`·`llm` 만이다(playground.md 「CLI」). 변형은 STT 를 바꾸지 않아 변형마다 같은
+    // 받아쓰기를 되풀이하게 된다.
+    if request.from == ReplayFrom::Stt && request.kind != ExperimentKind::Replay {
+        return Err(PlaygroundError::SttCompare);
     }
     let mut variants = Vec::with_capacity(request.variants.len());
     for (i, variant) in request.variants.into_iter().enumerate() {
@@ -384,16 +413,33 @@ fn plan(
                         _ => (None, None),
                     }
                 }
-                (Subject::Trace(_), ReplayFrom::Stt) => unreachable!("rejected when planning"),
+                // 받아쓰기는 실행 때 한다(`Experiment::run_with_stt`).
+                (Subject::Trace(_), ReplayFrom::Stt) => (None, None),
             };
             let input = input.filter(|t| !t.expose().trim().is_empty());
-            let plan = match &input {
-                None => Plan::Skip("no_input"),
-                Some(_) if no_selection => Plan::Skip("no_selection"),
-                Some(text) => match cleaner.skip_reason(text) {
+            let audio = match subject {
+                Subject::Trace(utterance) if from == ReplayFrom::Stt => {
+                    Some(utterance.fields.audio_path.clone())
+                }
+                _ => None,
+            };
+            let plan = match (&audio, &input) {
+                (Some(None), _) => Plan::Skip("no_audio"),
+                (Some(Some(_)), _) if no_selection => Plan::Skip("no_selection"),
+                (Some(Some(_)), _) => Plan::Call,
+                (None, None) => Plan::Skip("no_input"),
+                (None, Some(_)) if no_selection => Plan::Skip("no_selection"),
+                (None, Some(text)) => match cleaner.skip_reason(text) {
                     Some(reason) => Plan::Skip(reason.as_str()),
                     None => Plan::Call,
                 },
+            };
+            let context_terms = match subject {
+                Subject::Trace(utterance) if audio.is_some() => ReplayContext::of(utterance)
+                    .and_then(|(_, text)| text)
+                    .map(|text| crate::selection::context_terms(text.expose()))
+                    .unwrap_or_default(),
+                _ => Vec::new(),
             };
             // 명령 방식은 앱과 같이 프로필 `command_chain` → `chain` → `llm.chain`(D-20 「설정」).
             let chain = if command {
@@ -416,6 +462,9 @@ fn plan(
                 chain,
                 plan,
                 context,
+                stt_profile: (audio.is_some() && !profile.id.is_empty()).then(|| profile.clone()),
+                audio: audio.flatten(),
+                context_terms,
             });
         }
     }
@@ -478,6 +527,18 @@ impl Experiment {
         chains: &dyn LlmChains,
         sink: &dyn RunSink,
     ) -> Result<RunReport, PlaygroundError> {
+        self.run_with_stt(confirmed, chains, None, sink).await
+    }
+
+    /// [`Experiment::run`] 과 같되 `--from stt` 의 STT 를 받는다. STT 부터 돌 실행이 있는데 `stt` 가 없으면 아무것도
+    /// 부르지 않고 실패한다. STT 체인도 LLM 체인처럼 첫 호출 전에 모두 만든다(못 만들면 아무것도 부르지 않는다).
+    pub async fn run_with_stt(
+        self,
+        confirmed: bool,
+        chains: &dyn LlmChains,
+        stt: Option<&dyn SttReplay>,
+        sink: &dyn RunSink,
+    ) -> Result<RunReport, PlaygroundError> {
         if self.estimate.needs_confirmation() && !confirmed {
             return Err(PlaygroundError::TooManyCalls {
                 estimated: self.estimate.estimated_calls,
@@ -508,6 +569,51 @@ impl Experiment {
                 .chain(&job.chain)
                 .map_err(|e| PlaygroundError::Chain(format!("변형 `{}`: {e}", variant.name)))?;
             built.insert(key, chain);
+        }
+        let mut stt_variants: Vec<Option<Arc<dyn VariantStt>>> =
+            self.variants.iter().map(|_| None).collect();
+        let mut stt_built: HashMap<(usize, String), (Arc<SttChain>, SttSettings)> = HashMap::new();
+        for job in self
+            .jobs
+            .iter()
+            .filter(|j| j.plan == Plan::Call && j.audio.is_some())
+        {
+            let variant = &self.variants[job.variant];
+            let slot = &mut stt_variants[job.variant];
+            if slot.is_none() {
+                let replay =
+                    stt.ok_or_else(|| PlaygroundError::Stt("이 실행에는 STT 가 없다".to_owned()))?;
+                *slot =
+                    Some(replay.prepare(Arc::clone(&variant.settings)).map_err(|e| {
+                        PlaygroundError::Stt(format!("변형 `{}`: {e}", variant.name))
+                    })?);
+            }
+            let profile_id = job
+                .stt_profile
+                .as_ref()
+                .map(|p| p.id.clone())
+                .unwrap_or_default();
+            let key = (job.variant, profile_id);
+            if stt_built.contains_key(&key) {
+                continue;
+            }
+            let prepared = Arc::clone(slot.as_ref().expect("prepared above"));
+            let profile = job.stt_profile.clone();
+            let built = tokio::task::spawn_blocking(move || prepared.stt(profile.as_ref()))
+                .await
+                .map_err(|e| PlaygroundError::Stt(e.to_string()))?
+                .map_err(|e| PlaygroundError::Stt(format!("변형 `{}`: {e}", variant.name)))?;
+            stt_built.insert(key, built);
+        }
+        let no_audio = self
+            .jobs
+            .iter()
+            .filter(|j| j.plan == Plan::Skip("no_audio"))
+            .count();
+        if no_audio > 0 {
+            warnings.push(format!(
+                "보관된 오디오가 없는 트레이스 {no_audio}개는 건너뛴다(`history.keep_recent_audio` 를 켠 뒤의 최근 발화만 보관된다)"
+            ));
         }
         warnings.dedup();
 
@@ -563,7 +669,51 @@ impl Experiment {
         for job in &self.jobs {
             let subject = &self.subjects[job.subject];
             let trace_id = subject.label();
-            let replay = match (job.plan, &job.input) {
+            let (mut plan, mut input, mut dictionary_hits) =
+                (job.plan, job.input.clone(), job.dictionary_hits);
+            let mut stt_rerun = None;
+            if let (Plan::Call, Some(audio_path)) = (job.plan, &job.audio) {
+                let prepared =
+                    Arc::clone(stt_variants[job.variant].as_ref().expect("prepared above"));
+                let path = audio_path.clone();
+                let chunks = tokio::task::spawn_blocking(move || prepared.chunks(&path))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()));
+                match chunks {
+                    Ok(Some(chunks)) => {
+                        let profile_id = job
+                            .stt_profile
+                            .as_ref()
+                            .map(|p| p.id.clone())
+                            .unwrap_or_default();
+                        let (chain, base) = &stt_built[&(job.variant, profile_id)];
+                        let rerun =
+                            transcribe(chain, base, &job.context_terms, chunks, &cancel).await;
+                        if rerun.transcript.status == TranscriptStatus::Complete {
+                            let replaced =
+                                Replacer::new(&self.variants[job.variant].settings.dictionary)
+                                    .apply(&rerun.transcript.text);
+                            dictionary_hits = Some(replaced.hits.len());
+                            input = Some(replaced.text).filter(|t| !t.expose().trim().is_empty());
+                        }
+                        plan = match &input {
+                            None => Plan::Skip("no_input"),
+                            Some(text) => match job.cleaner.skip_reason(text) {
+                                Some(reason) => Plan::Skip(reason.as_str()),
+                                None => Plan::Call,
+                            },
+                        };
+                        stt_rerun = Some(rerun);
+                    }
+                    Ok(None) => plan = Plan::Skip("no_audio"),
+                    Err(error) => {
+                        // 경로와 오류만 남는다(오디오 내용은 없다).
+                        tracing::warn!(run = %report.id, utterance = %trace_id, %error, "kept audio not readable");
+                        plan = Plan::Skip("audio_unreadable");
+                    }
+                }
+            }
+            let replay = match (plan, &input) {
                 (Plan::Call, Some(input)) => {
                     let chain = &built[&(job.variant, job.chain.clone())];
                     // 발화 예산은 실행마다 이 순간부터 잰다(앱은 키를 뗀 순간부터).
@@ -599,11 +749,12 @@ impl Experiment {
                 variant: self.variants[job.variant].name.clone(),
                 profile_id: job.profile_id.clone(),
                 profile_missing: job.profile_missing,
-                input: job.input.clone(),
-                dictionary_hits: job.dictionary_hits,
+                input,
+                dictionary_hits,
                 original,
                 replay,
                 context: job.context,
+                stt: stt_rerun,
             };
             // 결과마다 바로 남긴다. 못 남기면 다음 호출 전에 멈춘다 — 기록 없이 호출 비용을 쓰지 않는다.
             writer
@@ -626,6 +777,8 @@ impl Experiment {
 #[derive(Clone, Debug)]
 pub struct Original {
     pub final_text: Option<Sensitive<String>>,
+    /// STT 원문(`raw_text`). `--from stt` 결과와 견준다.
+    pub raw_text: Option<Sensitive<String>>,
     pub replaced_text: Option<Sensitive<String>>,
     pub llm_provider: Option<String>,
     pub llm_model: Option<String>,
@@ -640,6 +793,7 @@ impl Original {
         let f = &u.fields;
         Self {
             final_text: f.final_text.clone().map(Sensitive::from),
+            raw_text: f.raw_text.clone().map(Sensitive::from),
             replaced_text: f.replaced_text.clone().map(Sensitive::from),
             llm_provider: f.llm_provider.clone(),
             llm_model: f.llm_model.clone(),
@@ -654,6 +808,7 @@ impl Original {
     fn of_probe(p: &Probe) -> Self {
         Self {
             final_text: p.expected.clone(),
+            raw_text: Some(p.raw.clone()),
             replaced_text: None,
             llm_provider: None,
             llm_model: None,
@@ -667,6 +822,7 @@ impl Original {
     fn to_json(&self) -> Value {
         json!({
             "final_text": self.final_text.as_ref().map(|t| t.expose()),
+            "raw_text": self.raw_text.as_ref().map(|t| t.expose()),
             "replaced_text": self.replaced_text.as_ref().map(|t| t.expose()),
             "llm_provider": self.llm_provider,
             "llm_model": self.llm_model,
@@ -845,6 +1001,78 @@ pub struct RunResult {
     pub replay: Replayed,
     /// 맥락 방식 발화면 그 맥락을 어떻게 재현했나. 맥락 없는 발화·평가 항목은 `None`.
     pub context: Option<ReplayContext>,
+    /// `--from stt` 로 다시 받아쓴 결과. 받아쓰지 않았으면 `None`.
+    pub stt: Option<SttRerun>,
+}
+
+/// `--from stt` 로 다시 받아쓴 것. 트레이스의 `stt` 와 같은 정의의 값이다.
+#[derive(Clone, Debug)]
+pub struct SttRerun {
+    pub transcript: Transcript,
+    pub language: Option<String>,
+    /// 용어 목록 앞에 둔 선택 텍스트 용어 수(D-20).
+    pub context_terms: usize,
+}
+
+impl SttRerun {
+    pub fn status(&self) -> &'static str {
+        match self.transcript.status {
+            TranscriptStatus::Complete => "complete",
+            TranscriptStatus::Cancelled => "cancelled",
+            TranscriptStatus::Failed(reason) => reason.as_skipped_reason(),
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        let t = &self.transcript;
+        json!({
+            "text": t.text.expose(),
+            "status": self.status(),
+            "provider": t.provider,
+            "model": t.model,
+            "language": self.language,
+            "chunks": t.chunks.iter().map(|c| json!({
+                "start_ms": c.start_ms,
+                "end_ms": c.end_ms,
+                "text": c.text.expose(),
+                "stt_ms": c.stt_ms,
+                "provider": c.provider,
+                "model": c.model,
+            })).collect::<Vec<_>>(),
+            "vocabulary_len": t.vocabulary.len(),
+            "context_terms": self.context_terms,
+            "vocabulary_echo_chunks": t.vocabulary_echo_chunks,
+            "context_echo_chunks": t.context_echo_chunks,
+            "failed_attempts": chunk_attempts_value(&t.failed_attempts),
+        })
+    }
+}
+
+/// 보관 오디오의 조각을 앱과 같은 조각 전사기로 받아쓴다. 맥락 용어는 실행마다 새 목록에 넣는다 — 설정의
+/// [`ContextTerms`] 는 복제본이 같은 목록을 보기 때문이다.
+async fn transcribe(
+    chain: &Arc<SttChain>,
+    base: &SttSettings,
+    context_terms: &[String],
+    chunks: Vec<AudioChunk>,
+    cancel: &CancelToken,
+) -> SttRerun {
+    let settings = SttSettings {
+        language: base.language.clone(),
+        vocabulary: base.vocabulary.clone(),
+        context_terms: ContextTerms::default(),
+    };
+    settings.context_terms.set(context_terms.to_vec());
+    let transcriber =
+        StreamingTranscriber::start(Arc::clone(chain), settings.clone(), cancel.clone());
+    for chunk in chunks {
+        transcriber.push(chunk);
+    }
+    SttRerun {
+        transcript: transcriber.finish().await,
+        language: settings.language,
+        context_terms: context_terms.len(),
+    }
 }
 
 impl RunResult {
@@ -877,6 +1105,9 @@ impl RunResult {
             "replay": self.replay.to_json(),
             "context": self.context.map(|c| c.as_str()),
         });
+        if let Some(stt) = &self.stt {
+            value["stt"] = stt.to_json();
+        }
         if let Some(item) = &self.eval_item {
             value["eval_item"] = Value::from(item.as_str());
         }

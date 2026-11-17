@@ -23,6 +23,15 @@ use crate::upgrade::{backup_before_upgrade, user_version};
 // 이 값이 유지되도록 직접 건다(`busy_timeout_is_set_on_every_open`).
 pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// [`Store::gone_utterances`] 의 결과.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GoneUtterances {
+    /// 톰스톤인 발화.
+    pub deleted: std::collections::HashSet<UtteranceId>,
+    /// 행이 없는 발화(아직 기록하지 않았거나, 보존 기간 정리로 실제로 지웠다).
+    pub missing: std::collections::HashSet<UtteranceId>,
+}
+
 /// 기록 DB(`data/talkloft.db`) 연결 하나.
 ///
 /// 읽기·쓰기는 모두 블로킹이다. core 는 이 값을 한 작업 스레드에 두거나 `Mutex` 로 감싸
@@ -311,6 +320,30 @@ impl Store {
              AND mode IN ('dictate_with_context', 'command') AND llm_provider IS NOT NULL)",
         )?;
         Ok(stmt.query_row(params![profile_id], |row| row.get(0))?)
+    }
+
+    /// `ids` 중 기록을 지운(톰스톤) 발화와 행이 없는 발화. 최근 오디오 보관(D-17)이 기록을 지운 발화의 오디오를
+    /// 찾는 데 쓴다.
+    pub fn gone_utterances(&self, ids: &[UtteranceId]) -> Result<GoneUtterances> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT deleted_at IS NOT NULL FROM utterance WHERE id = ?1")?;
+        let mut gone = GoneUtterances::default();
+        for id in ids {
+            match stmt
+                .query_row([id], |row| row.get::<_, bool>(0))
+                .optional()?
+            {
+                Some(true) => {
+                    gone.deleted.insert(*id);
+                }
+                Some(false) => {}
+                None => {
+                    gone.missing.insert(*id);
+                }
+            }
+        }
+        Ok(gone)
     }
 
     /// 톰스톤으로 지운다. 지운 행이 있으면 `true`, 없거나 이미 지웠으면 `false`.

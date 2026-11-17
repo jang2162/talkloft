@@ -82,6 +82,12 @@ STT 단계까지 다시 돌려 보려면 오디오가 필요하다. D-10은 오�
 - `history.keep_recent_audio`를 켰을 때만, 최근 N개(기본 20)를 최대 M시간(기본 24) 동안 로컬 데이터 폴더에 보관한다. 기본값은 꺼짐.
 - 오래된 것부터 지우고, `talkloft traces purge-audio`로 즉시 모두 지울 수 있다.
 - 오디오가 없는 트레이스도 LLM 단계 다시 돌리기는 된다(사전 치환 후 텍스트에서 시작).
+- 무엇을: VAD 를 거치지 않은 녹음 전체(16 kHz 모노). 다시 돌릴 때 지금 VAD 설정으로 다시 자른다(`retry_last`와 같다). VAD 가 자른 조각만 두면 VAD 앞에서 생긴 문제(말소리 앞의 짧은 소리 조각 등)를 다시 볼 수 없다.
+- 자리와 형식: 데이터 폴더의 `audio/recent/<발화 ULID>.wav`, 32비트 float WAV(엔진에 넣는 값 그대로). `utterance.audio_path`는 데이터 폴더 기준 상대 경로(`audio/recent/<ULID>.wav`)다. 이 꼴이 아닌 `audio_path`는 읽지 않는다. 디버그용 `keep_audio`(`audio/`)와 폴더를 나눠, 정리·`purge-audio`가 그쪽을 건드리지 않는다. 암호화하지 않는다(로컬 DB처럼 OS 디스크 암호화에 맡긴다, D-10). unix 에서 폴더 0700, 파일 0600이다. 오디오를 디스크에 쓰는 코드는 runtime `recent_audio` 하나다.
+- 무엇을 남기나: 녹음 중에 취소하지 않은 발화(받아쓰기·맥락·명령 방식, STT 실패·무음 포함). 녹음을 시작할 때의 설정과 기록 직전의 지금 설정이 둘 다 켜져 있을 때만 쓴다(녹음 중이나 미리보기 패널이 열린 동안 끄면 쓰지 않는다). 기록 직전에 쓰고, 쓰기에 성공해야 `audio_path`를 채운다(실패는 로그에 발화 ID와 오류만). `retry_last`의 새 행은 같은 녹음을 제 ID로 한 번 더 남긴다. 다시 말하기(D-61)는 새 행이 아니라 남기지 않는다.
+- 지우는 규칙: 꺼져 있으면 남은 것을 모두 지운다. 켜져 있으면 ① 기록을 지운(톰스톤) 발화의 것 ② 녹음을 시작한 때(파일 이름의 ULID)부터 M시간이 지난 것 ③ 새것부터 N개 밖의 것을 지운다. 행이 없는 파일(보존 기간 정리로 행을 실제로 지움)은 쓴 지 5분이 지났을 때 지운다(파일을 쓴 뒤 행을 기록하기 전에 끼어든 정리가 방금 쓴 파일을 지우지 않게. 쓴 시각이 지금보다 뒤면 방금 쓴 것으로 본다). 지우려던 파일이 이미 없으면(두 정리가 겹침) 지운 것으로 센다. 앱이 시작할 때·1분마다·보관한 뒤 정리한다. 앱이 꺼져 있는 동안은 지우지 않는다(다음 시작이나 `purge-audio`).
+- `purge-audio`는 기록 DB를 열지 않고 파일만 지운다. 기록의 `audio_path`는 남고, 다시 돌리기는 파일이 없는 트레이스를 `no_audio`로 건너뛴다.
+- 설정 화면에는 칸이 없다(「기록」 묶음은 화면 없는 설정, [설정](config.md) 「1단계 설정 화면」). 내보내 고친 뒤 가져온다.
 
 ## 프롬프트 구조: 사용자별 층
 
@@ -147,6 +153,7 @@ examples:
 | `talkloft traces list [--since 1d] [--profile messenger] [--tone-changed] [--fallback] [--corrected] [--limit 20]` | 트레이스 목록 | 없음 |
 | `talkloft traces show <id> [--prompt]` | 단계별 상세. `--prompt`면 LLM에 보낸 요청을 프롬프트 버전(system 텍스트·층), LLM 입력, 요청 매개변수, few-shot ID로 재구성해 포함(요청 원본은 저장하지 않는다. few-shot 본문은 ID만 있어 7단계에서 다시 본다, D-29) | 없음 |
 | `talkloft traces diff <id>` | 원문 → 치환 → 최종 → (있으면) 수정, 단어 단위 차이와 말투 변화. 없는 단계는 빠진다. 말투를 재지 않은 발화(LLM 단계를 지나지 않음)는 바뀐 종결 어미를 「재지 않음」으로 보인다 | 없음 |
+| `talkloft traces purge-audio [--db <파일>]` | 보관된 최근 오디오를 지금 모두 지운다(기록 DB가 있는 폴더의 `audio/recent/`, 위 「최근 오디오 보관」) | 보관 오디오 파일 삭제 |
 | `talkloft prompt show [--profile id] [--layers]` | 지금 적용되는 프롬프트, 층별 출처 | 없음 |
 | `talkloft replay <id...> [--llm provider] [--model m] [--style s] [--rules-file f] [--instructions "..."] [--from stt\|replace\|llm] [--yes]` | 바꾼 설정으로 다시 돌려 원래 결과와 비교 | 없음 (API 호출 비용만) |
 | `talkloft compare --traces <query> --variant a.yaml --variant b.yaml [--from replace\|llm] [--yes]` | 여러 변형 × 여러 트레이스 비교표 | 없음 |
@@ -174,7 +181,7 @@ examples:
 - `--data-dir`로 데이터 폴더를 받는다(없으면 이 OS 기본 위치). 설정 DB와 기록 DB를 읽기 전용으로 열고, 둘 중 하나가 없거나 읽지 못하면 실패한다 — 다른 설정(OS 기본값)으로 돌면 앱과 다른 결과를 앱의 결과처럼 보이게 된다.
 - `prompt show`는 `--profile`이 없으면 맞는 앱이 없을 때 앱이 쓰는 프로필의 프롬프트다: `profiles.yaml`의 `default`가 켜진 프로필을 가리키면 그 프로필, 없거나 꺼졌으면 프로필 없음. 앱의 녹음 시작과 같은 판정(core `ProfileMatcher`)을 부른다. `--profile`로 고르면 켜지 않은 프로필도 보인다(켜기 전에 확인하는 데 쓴다). `--layers`는 조립 순서대로 층(`base_template`·`base_style`·`user_style`·`user_rules`·`vocabulary`·`profile_instructions`·`builtin_examples`·`user_examples`)과 출처(앱 내장 `builtin` 또는 설정 DB의 몫 이름 — `settings export --only`와 같은 이름)를 보인다.
 - 다시 돌리기는 기록 당시 설정을 되살리지 않는다. 지금 설정에 변형을 얹은 설정으로 돈다(기록에는 프롬프트 버전 ID와 매개변수만 있고 그때의 설정 전체는 없다). 같은 프롬프트였는지는 결과의 `prompt_version_id`로 본다. 조립·출력 검사·건너뛰기·체인 폴백은 앱의 받아쓰기와 같은 core 함수다. 발화 예산은 실행마다 그 실행을 시작한 순간부터 잰다.
-- `--from`은 기본 `llm`이다. `llm`은 트레이스의 치환 후 텍스트(그때의 LLM 입력)로 LLM 단계만, `replace`는 STT 원문에 지금(변형을 얹은) 사전 치환을 적용한 뒤 LLM, `stt`는 보관된 오디오가 없다는 오류다(최근 오디오 보관은 음성 트랙 몫, D-56). 전사가 이어지지 않은 트레이스(치환 후 텍스트 없음)는 어느 쪽이든 다시 돌리지 않고 `skipped`(`no_input`)로 남는다.
+- `--from`은 기본 `llm`이다. `llm`은 트레이스의 치환 후 텍스트(그때의 LLM 입력)로 LLM 단계만, `replace`는 STT 원문에 지금(변형을 얹은) 사전 치환을 적용한 뒤 LLM, `stt`는 보관된 오디오(위 「최근 오디오 보관」)를 지금 VAD 설정으로 다시 잘라 변형을 얹은 설정의 STT(프로필의 STT 경로·언어·용어, 앱의 녹음 시작과 같다)로 받아쓴 뒤 지금 사전 치환과 LLM 이다. 변형에는 STT 키가 없어 STT 는 지금 설정의 것이다. 맥락·명령 방식 트레이스는 저장된 선택 텍스트에서 STT 용어를 다시 뽑아 용어 목록 앞에 둔다(그 수도 요청에 싣는다, D-65). 오디오가 없는 트레이스(`audio_path` 없음, 지워짐)는 `skipped`(`no_audio`)이고 표준 오류·결과의 경고에 그 수를 알린다. 파일을 읽지 못하면 `skipped`(`audio_unreadable`)다. 다시 받아쓴 것은 결과의 `stt`(텍스트·상태·조각·용어 수·덤프를 지운 조각 수·실패한 시도)에, 기록의 STT 원문은 `original.raw_text`에 실린다. `stt`는 `replay`만 받는다 — `compare`는 거부한다(변형이 STT 를 바꾸지 않아 변형마다 같은 받아쓰기를 되풀이한다). 예상 호출 수는 받아쓰기 전이라 오디오가 있는 실행을 모두 LLM 까지 가는 것으로 센다. 전사가 이어지지 않은 트레이스(치환 후 텍스트 없음, `--from stt`면 다시 받아쓴 것이 실패·빈 것)는 어느 쪽이든 다시 돌리지 않고 `skipped`(`no_input`)로 남는다.
 - 프로필은 트레이스의 `profile_id`를 지금 설정에서 찾는다. 기록이 프로필 없음이면 앱처럼 프로필 없음, 그 프로필을 지웠으면 프로필 없음으로 돌고 결과에 `profile_missing: true`를 단다. 없는 발화 ID·톰스톤은 명령 실패다.
 - 변형: `replay`의 `--llm`(체인을 그 제공자 하나로)·`--model`(`--llm`과 함께, 그 제공자의 모델)·`--style`·`--rules-file`(사용자 공통 지침 전체를 파일 내용으로)·`--instructions`(프로필 지시문)는 변형 하나다. `compare --variant`는 같은 것을 YAML 맵으로 쓴다: `name`(없으면 파일 이름에서 확장자 뺀 것), `llm`(문자열 하나나 목록), `model`(`llm`이 한 칸일 때만), `style`, `rules`(공통 지침 전체를 바꿈), `rules_add`(공통 지침 끝에 `- …` 줄을 더함), `instructions`. 모르는 키·없는 제공자·없는 스타일은 오류다. 모르는 키·타입 오류·문법 오류에는 설정 YAML과 같이 파일·줄·열·키 경로가 붙는다. 빈 파일은 지금 설정 그대로다. 변형은 사용자 층과 체인·모델만 바꾸고 조립은 앱과 같으므로 사용자 층은 기본 규칙 뒤에만 붙는다(규칙 9).
 - `compare --traces <query>`: 쉼표로 나눈 항목이다. 항목은 발화 ID(ULID)이거나 `traces list`와 같은 거르기(`since=1d`, `profile=<id>`, `limit=N`, `tone-changed`, `fallback`, `corrected`)다. ID와 거르기를 섞지 않는다. 빈 문자열은 최근 20개다.
@@ -314,7 +321,7 @@ MVP 1단계부터 기록해야 나중에 플레이그라운드에서 볼 수 있
 | `utterance` | `llm_raw_output` | TEXT | 출력 검사 전 원본 응답. `raw`로 끝났으면 마지막으로 검사에 걸린 응답 |
 | `utterance` | `guard_json` | TEXT | 출력 검사까지 간 응답마다 항목별 값과 결과([정리 프롬프트](cleanup-prompt.md) 「출력 검사」) |
 | `utterance` | `tone_shift`, `ending_changes` | TEXT, INTEGER | 말투 변화 표시 |
-| `utterance` | `audio_path` | TEXT | 최근 오디오 보관이 켜진 경우만 |
+| `utterance` | `audio_path` | TEXT | 최근 오디오 보관이 켜진 경우만. 데이터 폴더 기준 상대 경로 `audio/recent/<ULID>.wav` |
 | 새 테이블 `prompt_version` | `id`(해시), `created_at`, `base_version`, `system_text`, `layers_json`, `source`(`app_update`, `user_edit`, `agent_apply`, `rollback`) + `device_id`, `updated_at`, `deleted_at` | TEXT(시각은 INTEGER) | 프롬프트 버전 |
 | 새 테이블 `prompt_proposal` | `id`, `created_at`, `patch_json`, `preview_json`, `status`(`open`, `applied`, `discarded`) + `device_id`, `updated_at`, `deleted_at` | TEXT(시각은 INTEGER) | 제안과 미리보기 결과. `patch_json`은 `{version, patch(from_trace 를 푼 변경안), parts, base_digest, missing_profiles}`, `preview_json`은 회귀 확인 요약 `{run{id, file, …}, parts, notes, config_warnings, eval_set, metrics{before, after}, warnings[{code, message}]}`(결과 본문은 runs 파일에)이고, 적용하면 `applied{change_id, prompt_version_ids, applied_at_ms}`를 더한다. `discarded`는 아직 쓰지 않는다(묵은 제안은 `apply`가 해시로 거부한다) |
 
@@ -334,4 +341,4 @@ MVP 1단계부터 기록해야 나중에 플레이그라운드에서 볼 수 있
 | MVP 1단계 | 트레이스 열과 `prompt_version` 기록, 말투 변화 표시. `talkloft` CLI에 `eval`, `traces list/show/diff` (읽기 전용) |
 | MVP 3단계 (LLM 정리) | 프롬프트 층 구조(설정 DB의 사용자 층, 가져오기·내보내기는 `prompts/`) |
 | 후속 8단계 (플레이그라운드, [D-56](../../adr/d-56-playground-scope.md)) | 셋으로 나눠 차례로 병합한다. A(읽기·실험, 병합): core `playground` 서비스, `prompt show`, `replay`(`--from replace`·`llm`), `compare`, `playground/runs/`, 예상 호출 수 확인. B(쓰기·안전장치, 병합): `prompt propose`(회귀 확인)·`apply`·`history`·`rollback`, `examples add`, `dict add`, 프롬프트 팩(`prompt export`·`import`), 줄 단위 runs 파일. C(MCP·스킬, 만듦): `talkloft mcp`(도구 10개·리소스, 쓰기 도구의 `confirm: true`, 첫 실행 안내, `--redact`), `talkloft skill install`. 남은 것은 아래 음성 트랙 줄뿐이다 |
-| 음성 트랙 | 최근 오디오 보관과 `replay --from stt`(D-56). 그때까지 `--from stt`는 오류다 |
+| 음성 트랙 | 최근 오디오 보관과 `replay --from stt`(D-56, 만듦, [판단 기록](../../superpowers/reports/2026-11-17-recent-audio.md)). 설정 화면 칸은 없다 |

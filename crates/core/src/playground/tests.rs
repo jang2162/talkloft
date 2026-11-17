@@ -9,10 +9,14 @@ use talkloft_store::{
 };
 
 use super::*;
+use crate::audio::AudioChunk;
+use crate::chain::SttChain;
 use crate::chain::{ChainEntry, LlmChain};
-use crate::fakes::{FakeLlm, Step};
+use crate::fakes::{FakeLlm, FakeStt, Step};
 use crate::llm::LlmProvider;
 use crate::provider::ProviderError;
+use crate::stt::SttProvider;
+use crate::transcriber::SttSettings;
 
 // --- 준비 ---
 
@@ -590,17 +594,15 @@ async fn variant_user_layers_only_append_after_the_base_rules() {
 // --- 계획과 예상 호출 수 ---
 
 #[test]
-fn from_stt_is_refused_without_stored_audio() {
+fn compare_refuses_from_stt() {
     let history = History::new(vec![fields(None, Some(LONG), Some(LONG_REPLACED))]);
-    let err = plan_experiment(
-        &history.read_only(),
-        &settings(),
-        request(&history.ids, vec![Variant::default()], ReplayFrom::Stt),
-    )
-    .err()
-    .unwrap();
-    assert!(matches!(err, PlaygroundError::NoAudio));
-    assert!(err.to_string().contains("보관된 오디오가 없다"));
+    let mut req = request(&history.ids, vec![Variant::default()], ReplayFrom::Stt);
+    req.kind = ExperimentKind::Compare;
+    let err = plan_experiment(&history.read_only(), &settings(), req)
+        .err()
+        .unwrap();
+    assert!(matches!(err, PlaygroundError::SttCompare));
+    assert!(err.to_string().contains("replay --from stt"));
 }
 
 #[test]
@@ -1779,4 +1781,233 @@ fn a_chain_variant_also_replaces_the_command_chain() {
     let set = settings_with(COMMAND_PROFILES, None);
     let profile = variant.profile(set.profiles.get("cmd").unwrap().clone());
     assert_eq!(profile.llm.command_chain, Some(vec!["fast".to_owned()]));
+}
+
+// --- `--from stt` (최근 오디오 보관, D-17) ---
+
+/// 보관 오디오 자리 하나의 조각(1초 톤, 값이 자리마다 다르다).
+fn kept_chunks(seed: f32) -> Vec<AudioChunk> {
+    vec![AudioChunk {
+        pcm: (0..16_000)
+            .map(|i| seed + i as f32 * 1e-6)
+            .collect::<Vec<f32>>()
+            .into(),
+        start_ms: 300,
+        end_ms: 1_300,
+    }]
+}
+
+/// 경로마다 조각을 내는 가짜 보관 오디오와 가짜 STT. 받은 프로필과 설정을 남긴다.
+struct FakeKept {
+    stt: Arc<FakeStt>,
+    audio: Vec<(String, Vec<AudioChunk>)>,
+    profiles: Arc<Mutex<Vec<Option<String>>>>,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl FakeKept {
+    fn new(text: &str, audio: Vec<(&str, Vec<AudioChunk>)>) -> Self {
+        Self {
+            stt: FakeStt::new("local", vec![Step::ok(text, 0); 8]),
+            audio: audio.into_iter().map(|(p, c)| (p.to_owned(), c)).collect(),
+            profiles: Arc::default(),
+            asked: Arc::default(),
+        }
+    }
+}
+
+struct FakeKeptVariant {
+    stt: Arc<FakeStt>,
+    audio: Vec<(String, Vec<AudioChunk>)>,
+    vocabulary: Vec<String>,
+    profiles: Arc<Mutex<Vec<Option<String>>>>,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl SttReplay for FakeKept {
+    fn prepare(&self, settings: Arc<ConfigSet>) -> Result<Arc<dyn VariantStt>, String> {
+        Ok(Arc::new(FakeKeptVariant {
+            stt: Arc::clone(&self.stt),
+            audio: self.audio.clone(),
+            vocabulary: settings.dictionary.vocabulary.clone(),
+            profiles: Arc::clone(&self.profiles),
+            asked: Arc::clone(&self.asked),
+        }))
+    }
+}
+
+impl VariantStt for FakeKeptVariant {
+    fn stt(
+        &self,
+        profile: Option<&talkloft_config::Profile>,
+    ) -> Result<(Arc<SttChain>, SttSettings), String> {
+        self.profiles
+            .lock()
+            .unwrap()
+            .push(profile.map(|p| p.id.clone()));
+        let chain = SttChain::new(vec![ChainEntry::new(
+            Arc::clone(&self.stt) as Arc<dyn SttProvider>,
+            Some(Duration::from_secs(5)),
+        )]);
+        let settings = SttSettings {
+            language: Some("ko".into()),
+            vocabulary: crate::Sensitive::new(self.vocabulary.clone()),
+            ..SttSettings::default()
+        };
+        Ok((Arc::new(chain), settings))
+    }
+
+    fn chunks(&self, audio_path: &str) -> Result<Option<Vec<AudioChunk>>, String> {
+        self.asked.lock().unwrap().push(audio_path.to_owned());
+        Ok(self
+            .audio
+            .iter()
+            .find(|(p, _)| p == audio_path)
+            .map(|(_, c)| c.clone()))
+    }
+}
+
+fn kept(profile: Option<&str>, audio_path: Option<&str>) -> UtteranceFields {
+    // 기록의 원문은 다시 받아쓴 것과 다르다 — 결과가 기록이 아니라 STT 에서 왔는지 가른다.
+    let mut f = fields(profile, Some("옛 원문"), Some("옛 원문"));
+    f.audio_path = audio_path.map(str::to_owned);
+    f
+}
+
+#[tokio::test]
+async fn replay_from_stt_transcribes_the_kept_audio() {
+    let history = History::new(vec![kept(Some("messenger"), Some("audio/recent/a.wav"))]);
+    let chunks = kept_chunks(0.25);
+    let stt = FakeKept::new(LONG, vec![("audio/recent/a.wav", chunks.clone())]);
+    let chains = FakeChains::ok(CLEANED);
+
+    let report = plan(
+        &history,
+        &settings(),
+        request(&history.ids, vec![Variant::default()], ReplayFrom::Stt),
+    )
+    .run_with_stt(false, &chains, Some(&stt), &MemorySink::default())
+    .await
+    .unwrap();
+
+    // STT 는 보관 오디오의 조각을 그대로 받았다.
+    let requests = stt.stt.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(&*requests[0].pcm, &*chunks[0].pcm);
+    assert_eq!(requests[0].vocabulary, ["React"]);
+    assert_eq!(requests[0].context_terms, 0);
+    drop(requests);
+    assert_eq!(
+        *stt.profiles.lock().unwrap(),
+        [Some("messenger".to_owned())]
+    );
+    let r = &report.results[0];
+    let stt_json = r.to_json()["stt"].clone();
+    assert_eq!(stt_json["text"], LONG);
+    assert_eq!(stt_json["status"], "complete");
+    assert_eq!(stt_json["chunks"][0]["start_ms"], 300);
+    assert_eq!(r.input.as_ref().unwrap().expose(), LONG_REPLACED);
+    assert_eq!(r.dictionary_hits, Some(1));
+    assert_eq!(r.replay.outcome, ReplayOutcome::Llm);
+    assert_eq!(r.replay.text.as_ref().unwrap().expose(), CLEANED);
+    assert_eq!(r.to_json()["original"]["raw_text"], "옛 원문");
+    assert_eq!(report.to_json()["run"]["from"], "stt");
+    assert_eq!(chains.calls(), 1);
+}
+
+#[tokio::test]
+async fn replay_from_stt_skips_traces_without_audio() {
+    let history = History::new(vec![
+        kept(None, None),
+        kept(None, Some("audio/recent/gone.wav")),
+    ]);
+    let stt = FakeKept::new(LONG, Vec::new());
+    let chains = FakeChains::ok(CLEANED);
+
+    let report = plan(
+        &history,
+        &settings(),
+        request(&history.ids, vec![Variant::default()], ReplayFrom::Stt),
+    )
+    .run_with_stt(false, &chains, Some(&stt), &MemorySink::default())
+    .await
+    .unwrap();
+
+    for r in &report.results {
+        assert_eq!(r.replay.outcome, ReplayOutcome::Skipped);
+        assert_eq!(r.replay.reason.as_deref(), Some("no_audio"));
+        assert!(r.stt.is_none());
+    }
+    assert_eq!(*stt.asked.lock().unwrap(), ["audio/recent/gone.wav"]);
+    assert_eq!(stt.stt.calls(), 0);
+    assert_eq!(chains.calls(), 0);
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("보관된 오디오가 없는 트레이스 1개")),
+        "{:?}",
+        report.warnings
+    );
+}
+
+/// 맥락 트레이스(D-20)는 저장된 선택 텍스트의 용어를 앱처럼 STT 용어 앞에 두고 그 수를 싣는다(D-65). 저장하지 않았으면
+/// 용어 없이 돌고 `not_stored` 다.
+#[tokio::test]
+async fn replay_from_stt_puts_the_stored_selection_terms_first() {
+    let mut stored = kept(None, Some("audio/recent/a.wav"));
+    stored.mode = Some(UtteranceMode::DictateWithContext);
+    stored.selected_text = Some(SensitiveText::new("Kim님 PR 리뷰 부탁해요"));
+    let mut not_stored = kept(None, Some("audio/recent/b.wav"));
+    not_stored.mode = Some(UtteranceMode::DictateWithContext);
+    not_stored.selected_text_len = Some(14);
+    let history = History::new(vec![stored, not_stored]);
+    let stt = FakeKept::new(
+        LONG,
+        vec![
+            ("audio/recent/a.wav", kept_chunks(0.1)),
+            ("audio/recent/b.wav", kept_chunks(0.2)),
+        ],
+    );
+    let chains = FakeChains::ok(CLEANED);
+
+    let report = plan(
+        &history,
+        &settings(),
+        request(&history.ids, vec![Variant::default()], ReplayFrom::Stt),
+    )
+    .run_with_stt(false, &chains, Some(&stt), &MemorySink::default())
+    .await
+    .unwrap();
+
+    let requests = stt.stt.requests.lock().unwrap();
+    assert_eq!(requests[0].vocabulary, ["Kim", "PR", "React"]);
+    assert_eq!(requests[0].context_terms, 2);
+    assert_eq!(requests[1].vocabulary, ["React"]);
+    assert_eq!(requests[1].context_terms, 0);
+    drop(requests);
+    assert_eq!(report.results[0].context, Some(ReplayContext::SelectedText));
+    assert_eq!(report.results[0].to_json()["stt"]["context_terms"], 2);
+    assert_eq!(report.results[1].context, Some(ReplayContext::NotStored));
+}
+
+#[tokio::test]
+async fn replay_from_stt_without_an_stt_calls_nothing() {
+    let history = History::new(vec![kept(None, Some("audio/recent/a.wav"))]);
+    let chains = FakeChains::ok(CLEANED);
+    let sink = MemorySink::default();
+
+    let err = plan(
+        &history,
+        &settings(),
+        request(&history.ids, vec![Variant::default()], ReplayFrom::Stt),
+    )
+    .run(false, &chains, &sink)
+    .await
+    .err()
+    .unwrap();
+
+    assert!(matches!(err, PlaygroundError::Stt(_)), "{err}");
+    assert_eq!(chains.calls(), 0);
+    assert!(sink.saved.lock().unwrap().is_empty(), "기록도 열지 않는다");
 }

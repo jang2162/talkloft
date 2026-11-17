@@ -117,7 +117,7 @@ history:
   retention_days: null     # null이면 지우지 않음
   keep_audio: false        # 디버그용. 켜면 data/audio/에 WAV 저장
   store_context: true      # 선택 텍스트를 기록에 저장 (D-20). false면 길이·해시만
-  keep_recent_audio:       # 플레이그라운드에서 STT부터 다시 돌리기용 (D-17). 기본 꺼짐
+  keep_recent_audio:       # 플레이그라운드에서 STT부터 다시 돌리기용 (D-17). 기본 꺼짐. data/audio/recent/ 에 녹음 전체를 WAV 로
     enabled: false
     count: 20
     hours: 24

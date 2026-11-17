@@ -32,6 +32,7 @@ use talkloft_platform::{
     InsertOptions, KeepSelection, PasteOptions, ReceiptStatus, SelectionRead,
 };
 use talkloft_runtime::logging::ContentLog;
+use talkloft_runtime::recent_audio::RecentAudio;
 use talkloft_runtime::{Assembly, AssemblyError, WarmUpRunning};
 use talkloft_store::{
     PromptVersionSource, SelectionSource, Store, UnixMillis, UtteranceId, UtteranceMode,
@@ -239,6 +240,8 @@ pub struct Context {
     pub traces: TraceRecorder,
     /// 내용 디버그 모드(logging.md). 켜져 있을 때만 받아쓴 내용을 `content-*.log` 에 따로 쓴다. 일반 로그에는 쓰지 않는다.
     pub content: Option<ContentLog>,
+    /// 최근 오디오 보관(D-17). `history.keep_recent_audio` 가 켜져 있을 때만 녹음을 쓴다(구현 안내 규칙 4).
+    pub recent_audio: RecentAudio,
 }
 
 /// 발화 하나를 끝낸 결과(시험과 로그용).
@@ -596,6 +599,9 @@ struct Job {
     selection: Arc<SelectionSlot>,
     /// 선택 텍스트 명령 방식(`edit_selection`, D-20)의 녹음이다. 말은 지시이고 `selection` 을 다시 써서 대체한다.
     command: bool,
+    /// 녹음 전체(VAD 를 거치지 않은 16 kHz 모노). 최근 오디오 보관(D-17)을 켰으면 기록과 함께 남긴다. 녹음 중에 취소했으면
+    /// 없다 — 취소는 녹음을 버리는 것이다.
+    audio: Option<Arc<[f32]>>,
 }
 
 impl Job {
@@ -794,6 +800,7 @@ impl Dictation {
             pill: pill.clone(),
             record_style: None,
             retry: false,
+            audio: None,
             this_time: Arc::default(),
             respeak: None,
             selection: Arc::clone(&slot),
@@ -1068,7 +1075,7 @@ impl Dictation {
         let Active {
             session,
             source,
-            job,
+            mut job,
             partial,
             ..
         } = active;
@@ -1077,15 +1084,19 @@ impl Dictation {
             return self.finish_respeak(session, source, job, index, released_at);
         }
         // `AudioSource::stop` 은 여러 번 불러도 된다. `finish_at` 이 한 번 더 부른다. 명령 방식의 녹음(지시)은
-        // `retry_last` 로 남기지 않는다 — 다시 처리는 받아쓰기라 지시를 글로 넣게 된다.
-        if job.cancel.is_cancelled() || job.command {
+        // `retry_last` 로 남기지 않는다 — 다시 처리는 받아쓰기라 지시를 글로 넣게 된다. 최근 오디오 보관(D-17)에는
+        // 남긴다(`replay --from stt` 가 명령 트레이스도 다시 돈다).
+        if job.cancel.is_cancelled() {
             source.stop();
         } else if let Some(pcm) = source.stop_and_take() {
-            self.lock().last_audio = Some(LastAudio {
-                pcm,
-                input_device: source.input_device(),
-                profile: job.choice.as_ref().map(|c| (c.id.clone(), c.source)),
-            });
+            if !job.command {
+                self.lock().last_audio = Some(LastAudio {
+                    pcm: Arc::clone(&pcm),
+                    input_device: source.input_device(),
+                    profile: job.choice.as_ref().map(|c| (c.id.clone(), c.source)),
+                });
+            }
+            job.audio = Some(pcm);
         }
         self.lock().processing.insert(job.id, job.cancel.clone());
         // 녹음이 끝났으니 단계를 바로 고친다 — 녹음 중에만 둘 `Backspace`(선택 텍스트 빼기, D-20)를 처리 내내 쥐고
@@ -1219,6 +1230,8 @@ impl Dictation {
             pill,
             record_style: None,
             retry: true,
+            // 다시 처리한 새 행도 같은 녹음을 제 ID 로 남긴다(보관을 켰으면).
+            audio: Some(Arc::clone(&audio.pcm)),
             this_time: Arc::default(),
             respeak: None,
             // `retry_last` 는 맥락 없이 다시 처리한다(storage.md: `mode=dictate`).
@@ -1279,6 +1292,64 @@ impl Dictation {
             self.ports.hotkeys.recording_ended();
             drop(self.finish(active, Instant::now()));
         }
+    }
+
+    /// 최근 오디오 보관(D-17): 녹음을 시작할 때의 구성과 지금 구성이 둘 다 켰으면 이 발화의 녹음을 남기고 `audio_path`
+    /// 를 돌려준다. 어느 한쪽이라도 꺼져 있으면 아무것도 쓰지 않는다 — 녹음 중이나 미리보기 패널이 열린 동안 끈 발화를
+    /// 썼다가 정리가 지우면, 끈 뒤에 오디오가 디스크에 닿는다(규칙 4). 쓰지 못하면 로그에 발화 ID 와 오류만 남기고
+    /// `None` 이다(기록은 그대로 한다).
+    async fn keep_recent_audio(&self, job: &Job, pcm: Arc<[f32]>) -> Option<String> {
+        let settings = job
+            .assembly
+            .config()
+            .config
+            .history
+            .keep_recent_audio
+            .clone();
+        let still_on = (self.ctx.assembly)()
+            .config()
+            .config
+            .history
+            .keep_recent_audio
+            .enabled;
+        if !settings.enabled || !still_on {
+            return None;
+        }
+        let recent = self.ctx.recent_audio.clone();
+        let id = job.id;
+        match tokio::task::spawn_blocking(move || recent.keep(&settings, id, &pcm)).await {
+            Ok(Ok(path)) => path,
+            Ok(Err(error)) => {
+                tracing::warn!(utterance = %id, %error, "recent audio not kept");
+                None
+            }
+            Err(error) => {
+                tracing::warn!(utterance = %id, %error, "recent audio task failed");
+                None
+            }
+        }
+    }
+
+    /// 지금 구성의 `history.keep_recent_audio` 로 보관 오디오를 정리한다(꺼져 있으면 모두 지운다). 블로킹이다. 앱이
+    /// 시작할 때와 1분마다, 보관한 뒤에 부른다. 기록을 지운 발화는 기록 DB 로 가린다 — 읽지 못하면 그 갈래만 건너뛴다.
+    pub fn prune_recent_audio(&self) -> usize {
+        let settings = (self.ctx.assembly)()
+            .config()
+            .config
+            .history
+            .keep_recent_audio
+            .clone();
+        self.ctx.recent_audio.prune(
+            &settings,
+            UnixMillis::now(),
+            |ids| match history::with_store(&self.ctx.store, |store| store.gone_utterances(ids)) {
+                Ok(gone) => gone,
+                Err(error) => {
+                    tracing::warn!(%error, "recent audio: history not readable");
+                    talkloft_store::GoneUtterances::default()
+                }
+            },
+        )
     }
 
     async fn process(self: Arc<Self>, job: Job, mut output: SessionOutput) -> Processed {
@@ -1451,6 +1522,9 @@ impl Dictation {
         if let Some(content) = &self.ctx.content {
             record_content(content, &trace, status);
         }
+        if let Some(pcm) = &job.audio {
+            trace.audio_path = self.keep_recent_audio(&job, Arc::clone(pcm)).await;
+        }
         match self.ctx.traces.record(&trace, status).wait().await {
             Ok(()) => {
                 if let Some(draft) = edited {
@@ -1458,6 +1532,12 @@ impl Dictation {
                 }
             }
             Err(error) => tracing::warn!(utterance = %id, %error, "trace not recorded"),
+        }
+        if trace.audio_path.is_some() {
+            let this = Arc::clone(&self);
+            drop(tokio::task::spawn_blocking(move || {
+                this.prune_recent_audio()
+            }));
         }
         if trace.preview.is_some() {
             self.preview_recorded.notify_waiters();
@@ -2210,6 +2290,7 @@ impl Dictation {
             pill: origin.pill.clone(),
             record_style: None,
             retry: false,
+            audio: None,
             this_time: Arc::default(),
             respeak: Some(index),
             selection: Arc::default(),

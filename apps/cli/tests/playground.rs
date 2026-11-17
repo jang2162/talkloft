@@ -254,8 +254,17 @@ async fn failures_leave_stdout_empty() {
     let home = Home::new(1).await;
     let id = home.ids[0].to_string();
 
-    let err = failed(&home.run(&["replay", &id, "--from", "stt", "--json"]));
-    assert!(err.contains("보관된 오디오가 없다"), "{err}");
+    let err = failed(&home.run(&[
+        "compare",
+        "--traces",
+        &id,
+        "--from",
+        "stt",
+        "--variant",
+        home.variant("ok.yaml", "").to_str().unwrap(),
+        "--json",
+    ]));
+    assert!(err.contains("replay --from stt"), "{err}");
 
     let ghost = UtteranceId::new().to_string();
     let err = failed(&home.run(&["replay", &ghost, "--json"]));
@@ -457,4 +466,135 @@ fn log_text(dir: &Path) -> String {
         all.push_str(&std::fs::read_to_string(entry.unwrap().path()).unwrap_or_default());
     }
     all
+}
+
+// --- replay --from stt (최근 오디오 보관, D-17) ---
+
+/// 원격 STT 가 받아쓴 것(가짜 서버의 응답).
+/// 사전 용어가 없는 문장이라 정리 결과(`CLEANED`)가 출력 검사를 지난다.
+const HEARD: &str = "음 그 배포 스크립트에서 의존성 배열을 빼먹으면 어떻게 되나요 카나리아7f3a";
+
+/// 데이터 폴더: 원격 STT 만(`remote_only`, 가짜 서버)·Earshot VAD 설정, 발화 둘(하나만 보관 오디오가 있다).
+async fn kept_audio_home() -> (Home, Vec<f32>) {
+    let home = Home::new(2).await;
+    Mock::given(method("POST"))
+        .and(path("/v1/audio/transcriptions"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({ "text": HEARD })),
+        )
+        .mount(&home.server)
+        .await;
+    common::settings_db(
+        &home.data(),
+        &[
+            ("vad.backend", Value::from("earshot")),
+            (
+                "stt.providers.rstt",
+                serde_json::json!({
+                    "type": "openai_compatible",
+                    "base_url": format!("{}/v1", home.server.uri()),
+                    "model": "fake-stt",
+                }),
+            ),
+            ("stt.remote", Value::from("rstt")),
+            ("stt.mode", Value::from("remote_only")),
+        ],
+    );
+    // Earshot 은 순수 톤을 말소리로 본다(audio `backend_tests`). 앞뒤 무음 0.5초, 톤 1.5초.
+    let mut pcm = vec![0.0f32; 8_000];
+    pcm.extend((0..24_000).map(|i| 0.5 * (i as f32 * 0.17).sin()));
+    pcm.extend(vec![0.0f32; 8_000]);
+    let kept = talkloft_runtime::recent_audio::RecentAudio::in_data_dir(&home.data());
+    let on = talkloft_config::config_file::KeepRecentAudio {
+        enabled: true,
+        count: 20,
+        hours: 24,
+    };
+    let audio_path = kept.keep(&on, home.ids[0], &pcm).unwrap().unwrap();
+    let conn = rusqlite::Connection::open(home.data().join("talkloft.db")).unwrap();
+    conn.execute(
+        "UPDATE utterance SET audio_path = ?1 WHERE id = ?2",
+        rusqlite::params![audio_path, home.ids[0].to_string()],
+    )
+    .unwrap();
+    drop(conn);
+    (home, pcm)
+}
+
+async fn requests_to(home: &Home, endpoint: &str) -> usize {
+    home.server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| r.url.path() == endpoint)
+        .count()
+}
+
+#[tokio::test]
+async fn replay_from_stt_sends_the_kept_audio_to_stt() {
+    let (home, _) = kept_audio_home().await;
+    let before = home.db_bytes();
+    let (a, b) = (home.ids[0].to_string(), home.ids[1].to_string());
+
+    let out = home.run(&["replay", &a, &b, "--from", "stt", "--json"]);
+    let json = json_of(&out);
+
+    assert_eq!(requests_to(&home, "/v1/audio/transcriptions").await, 1);
+    assert_eq!(requests_to(&home, "/v1/chat/completions").await, 1);
+    assert_eq!(json["run"]["from"], "stt");
+    let kept = &json["results"][0];
+    assert_eq!(kept["trace_id"], a.as_str());
+    assert_eq!(kept["stt"]["text"], HEARD);
+    assert_eq!(kept["stt"]["status"], "complete");
+    assert_eq!(kept["stt"]["chunks"].as_array().unwrap().len(), 1);
+    assert_eq!(kept["stt"]["provider"], "rstt");
+    assert_eq!(kept["original"]["raw_text"], INPUT);
+    assert_eq!(kept["input"], HEARD);
+    assert_eq!(kept["replay"]["outcome"], "llm", "{}", kept["replay"]);
+    assert_eq!(kept["replay"]["text"], CLEANED);
+    // 보관 오디오가 없는 발화는 건너뛰고 알린다.
+    let missing = &json["results"][1];
+    assert_eq!(missing["trace_id"], b.as_str());
+    assert_eq!(missing["replay"]["outcome"], "skipped");
+    assert_eq!(missing["replay"]["reason"], "no_audio");
+    assert!(
+        stderr(&out).contains("보관된 오디오가 없는 트레이스 1개"),
+        "{}",
+        stderr(&out)
+    );
+    // 부작용 없음: 기록 DB·설정 DB 가 그대로다.
+    assert_eq!(home.db_bytes(), before);
+
+    // 사람용 출력.
+    let human = stdout(&home.run(&["replay", &a, "--from", "stt"]));
+    assert!(human.contains(&format!("원래 STT: {INPUT}")), "{human}");
+    assert!(
+        human.contains(&format!("replay STT: {HEARD} [fake-stt, complete, 조각 1]")),
+        "{human}"
+    );
+}
+
+#[tokio::test]
+async fn purge_audio_removes_the_kept_audio() {
+    let (home, _) = kept_audio_home().await;
+    let db = home.data().join("talkloft.db");
+    let recent = home.data().join("audio/recent");
+    assert_eq!(std::fs::read_dir(&recent).unwrap().count(), 1);
+
+    let json = json_of(&home.talkloft(&[
+        "traces",
+        "purge-audio",
+        "--db",
+        db.to_str().unwrap(),
+        "--json",
+    ]));
+
+    assert_eq!(json["removed"], 1);
+    assert_eq!(std::fs::read_dir(&recent).unwrap().count(), 0);
+    // 지운 뒤에는 STT 를 부르지 않고 건너뛴다.
+    let a = home.ids[0].to_string();
+    let json = json_of(&home.run(&["replay", &a, "--from", "stt", "--json"]));
+    assert_eq!(json["results"][0]["replay"]["reason"], "no_audio");
+    assert_eq!(requests_to(&home, "/v1/audio/transcriptions").await, 0);
 }

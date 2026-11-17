@@ -16,6 +16,7 @@ import {
   CompositionTracker,
   changeMark,
   COMMAND_COLUMNS,
+  commandNote,
   clampIndex,
   ESCAPE_SETTLE_MS,
   editTarget,
@@ -510,6 +511,7 @@ export function Preview() {
         </div>
       )}
       {view.busy?.kind === "recleaning" && <p className="preview-busy">{busyText(view.busy)}</p>}
+      {commandNote(view.command) && <p className="preview-note">{commandNote(view.command)}</p>}
       {noteText(view.note) && <p className="preview-note">{noteText(view.note)}</p>}
       {waitingText(view.waiting) && <p className="preview-waiting">{waitingText(view.waiting)}</p>}
       {error && (
@@ -518,7 +520,13 @@ export function Preview() {
         </p>
       )}
       <footer className="preview-keys">
-        {keyHints(mode, MAC, view.busy !== null, view.command !== null).map((line) => (
+        {keyHints(
+          mode,
+          MAC,
+          view.busy !== null,
+          view.command !== null,
+          view.command?.replaceable ?? true,
+        ).map((line) => (
           <span key={line}>{line}</span>
         ))}
       </footer>

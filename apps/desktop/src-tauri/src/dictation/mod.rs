@@ -1336,7 +1336,7 @@ impl Dictation {
         let mut edited: Option<PreviewDraft> = None;
         // 명령 방식에서 체인이 모두 실패하면 `raw` 는 받아쓴 지시라 넣지 않는다(D-66).
         let rewrite_failed = (job.command && matches!(trace.outcome(), Outcome::Insert(_)))
-            .then(|| command::on_chain_failure(&trace))
+            .then(|| command::on_chain_failure(trace.llm.as_ref().map(|l| &l.output)))
             .flatten();
         let (status, notice) = match trace.outcome() {
             _ if rewrite_failed.is_some() => {
@@ -1525,6 +1525,7 @@ impl Dictation {
                 follow_focus: command.is_none()
                     && on_focus_change == talkloft_config::profiles::FocusChange::Paste,
                 command: command.map(|c| c.text.clone()),
+                replaceable: command.is_none_or(command::replaceable),
                 decision: Some(decide),
                 has_key: false,
                 selected: 0,
@@ -1669,10 +1670,12 @@ impl Dictation {
         };
         options.paste.press_enter = enter;
         options.hold_keys = hold_keys;
-        // 패널이 화면에서 내려가지 않았으면(D-63) 어차피 키를 보내지 않으므로 다시 읽지 않는다 — 복사 키를 보내면
-        // 그 키가 패널로 간다.
-        let changed = !hold_keys && !self.still_selected(job, context).await;
-        if changed {
+        // 접근성이 편집할 수 없는 곳이라고 읽은 선택은 바꿀 수 없다(D-66): 붙여넣기 키가 그 요소로 가도 아무 일이 없고
+        // 결과를 잃는다. 다시 읽지 않고 클립보드에만 남긴다. 패널이 화면에서 내려가지 않았으면(D-63) 어차피 키를 보내지
+        // 않으므로 다시 읽지 않는다 — 복사 키를 보내면 그 키가 패널로 간다.
+        let not_editable = !hold_keys && !command::replaceable(context);
+        let changed = !hold_keys && !not_editable && !self.still_selected(job, context).await;
+        if not_editable || changed {
             options.hold_keys = true;
         }
         let inserted = draft.text().expose().clone();
@@ -1686,8 +1689,12 @@ impl Dictation {
             )
             .await;
         let (status, mut notice) = delivered_status(delivery).await;
-        if changed && let Some(Notice::ClipboardOnly { reason }) = notice.as_mut() {
-            *reason = ClipboardReason::SelectionChanged;
+        if let Some(Notice::ClipboardOnly { reason }) = notice.as_mut() {
+            if not_editable {
+                *reason = ClipboardReason::NotEditable;
+            } else if changed {
+                *reason = ClipboardReason::SelectionChanged;
+            }
         }
         (status, notice, Some(draft))
     }

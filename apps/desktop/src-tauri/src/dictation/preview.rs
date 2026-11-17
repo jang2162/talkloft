@@ -49,6 +49,8 @@ pub(super) struct OpenPreview {
     /// 선택 텍스트 명령 방식(D-20)의 패널이면 다시 쓸 원래 선택 텍스트. 패널이 새 텍스트와 나란히 보인다. 명령 패널은
     /// `R`·다시 정리·다시 말하기를 받지 않는다.
     pub command: Option<talkloft_core::Sensitive<String>>,
+    /// 명령 방식 패널의 선택을 바꿀 수 있다(`PreviewCommand::replaceable`). 정리 패널은 쓰지 않는다.
+    pub replaceable: bool,
 }
 
 /// 원래 발화의 구성과 프로필(녹음을 시작할 때 받은 것).
@@ -239,6 +241,9 @@ pub struct PreviewView {
 #[derive(Clone, PartialEq, Eq, Serialize, Type)]
 pub struct PreviewCommand {
     pub selected_text: String,
+    /// 선택 영역을 바꿀 수 있다. 접근성이 편집할 수 없는 곳이라고 읽었으면 `false` — `Enter` 는 결과를 클립보드에만
+    /// 남긴다(D-66). 화면은 이것을 미리 보인다.
+    pub replaceable: bool,
 }
 
 impl fmt::Debug for PreviewView {
@@ -407,6 +412,7 @@ impl OpenPreview {
             note: self.note,
             command: self.command.as_ref().map(|t| PreviewCommand {
                 selected_text: t.expose().clone(),
+                replaceable: self.replaceable,
             }),
         }
     }

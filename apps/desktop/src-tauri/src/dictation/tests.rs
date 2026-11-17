@@ -5604,3 +5604,74 @@ async fn a_profile_with_llm_off_does_not_start_a_command() {
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(rig.utterance_count(), 0);
 }
+
+/// D-66: 접근성이 편집할 수 없는 곳(웹 본문·대화 기록)이라고 읽은 선택도 명령은 시작하고 미리보기를 띄운다. 그 사실을
+/// 미리 보이고, `Enter` 는 바꾸지 않고 결과를 클립보드에만 남긴다. 다시 읽지 않는다.
+#[tokio::test]
+async fn a_selection_that_cannot_be_edited_is_rewritten_to_the_clipboard() {
+    let rig = command_rig(FakeOutput::new(vec![slack()]).selecting(SELECTED, false));
+    let processing = rig.speak_command().unwrap();
+    let view = rig.wait_preview().await;
+    assert_eq!(view.command.as_ref().map(|c| c.replaceable), Some(false));
+    rig.dictation.preview_submit(true, None).unwrap();
+    let done = within(processing).await.unwrap();
+
+    assert_eq!(done.status, UtteranceStatus::ClipboardOnly);
+    assert!(rig.output.pasted_texts().is_empty());
+    assert_eq!(*rig.output.clipboard.lock().unwrap(), vec![REWRITTEN]);
+    assert_eq!(rig.output.selection_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        rig.last_pill(),
+        Some(PillState::Notice {
+            notice: Notice::ClipboardOnly {
+                reason: ClipboardReason::NotEditable
+            },
+            earlier: false
+        })
+    );
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.mode, Some(UtteranceMode::Command));
+    assert_eq!(row.fields.selection_editable, Some(false));
+    assert_eq!(final_text(&row).as_deref(), Some(REWRITTEN));
+
+    // 편집 가능 여부를 모르는 복사 키 경로와 편집 가능한 칸은 바꿀 수 있다고 본다.
+    let rig =
+        command_rig(FakeOutput::new(vec![slack()]).copying(SELECTED, Duration::from_millis(10)));
+    let processing = rig.speak_command().unwrap();
+    assert_eq!(
+        rig.wait_preview().await.command.map(|c| c.replaceable),
+        Some(true)
+    );
+    rig.dictation.preview_cancel().unwrap();
+    within(processing).await.unwrap();
+}
+
+/// 패널이 화면에서 내려가지 않으면(D-63) 키를 붙잡으므로 선택을 다시 읽지 않는다 — 복사 키라면 그 키가 패널로 간다. 알림은
+/// 「붙여넣지 못함」 그대로다(선택이 바뀐 것도, 편집할 수 없는 것도 아니다).
+#[tokio::test]
+async fn a_panel_that_stays_on_screen_is_not_reread_for_a_command() {
+    for editable in [true, false] {
+        let rig = command_rig(FakeOutput::new(vec![slack()]).selecting(SELECTED, editable));
+        rig.ui.on_screen_for.store(usize::MAX, Ordering::SeqCst);
+        let processing = rig.speak_command().unwrap();
+        rig.wait_preview().await;
+        rig.dictation.preview_submit(false, None).unwrap();
+        let done = within(processing).await.unwrap();
+        assert_eq!(done.status, UtteranceStatus::ClipboardOnly, "{editable}");
+        assert_eq!(
+            rig.output.selection_reads.load(Ordering::SeqCst),
+            1,
+            "{editable}"
+        );
+        assert_eq!(
+            rig.last_pill(),
+            Some(PillState::Notice {
+                notice: Notice::ClipboardOnly {
+                    reason: ClipboardReason::PasteFailed
+                },
+                earlier: false
+            }),
+            "{editable}"
+        );
+    }
+}

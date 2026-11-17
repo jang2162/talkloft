@@ -34,11 +34,11 @@
 11. **replay 의 저장 안 한 명령 트레이스는 건너뛴다**(승인). 맥락 없이 돌리면 정리 결과라 원래와 비교할 수 없다.
 12. **CLI replay 사람용 줄의 「선택 텍스트 맥락 포함」을 「선택 텍스트 포함」으로 바꿨다.** 명령 트레이스에도 같은 줄이 나오기 때문이다. manual-check 「선택 텍스트 (맥락: 기록)」 문구도 고쳤다. JSON(`context`)은 그대로다.
 13. **`GuardReport.length_range` 를 `Option` 으로.** `Some` 은 같은 JSON 이라 평가 `items.jsonl` 옛 결과를 그대로 읽는다(`old_run_records_read_back_unchanged` 등 통과).
-14. **명령 방식도 선택 텍스트의 용어를 STT 용어 앞에 더한다.** A 의 `SelectionSlot` 을 그대로 써서 생긴 동작이고 그대로 두었다. 지시에 선택 텍스트의 이름·용어를 말할 수 있어(「Kim 을 김 팀장님으로」) 맞히는 데 도움이 되고, 덤프는 D-65 지우기가 맥락 방식과 같이 지운다. 설계에는 명령 방식 STT 단계가 없다.
 
 ## 원본과 다르게 한 것
 
-- 없음. 규칙 10과 닿는 두 경우와 `llm.enabled: false` 는 설계가 정하지 않아 물었고 D-66(사용자 결정)으로 정했다. 구현 안내 규칙 10 줄에 명령 방식 예외를 적었다.
+- **명령 방식도 선택 텍스트의 용어를 STT 용어 앞에 더한다**(리뷰 L5, 코디네이터 승인). 원래 설계의 STT 단계는 맥락 방식에만 있었다. A 의 `SelectionSlot` 을 그대로 써서 생긴 동작이고 그대로 두었다. 지시에 선택 텍스트의 이름·용어를 말할 수 있어(「Kim 을 김 팀장님으로」) 맞히는 데 도움이 되고, 덤프는 D-65 지우기가 맥락 방식과 같이 지운다. selection-context.md 「명령 방식」에 「STT 단계는 맥락 방식과 같다」를 더했다.
+- 그 밖에는 없다. 규칙 10과 닿는 두 경우, `llm.enabled: false`, 편집할 수 없는 곳의 선택(리뷰 M1)은 설계가 정하지 않아 물었고 D-66(사용자 결정)으로 정했다. 구현 안내 규칙 10 줄에 명령 방식 예외를 적었다.
 
 ## Windows (D-40, 실제 기기 확인 못 함)
 
@@ -84,18 +84,55 @@
 - **끝에 붙은 설명**(「변경 사항: …」)과 「Sure!」 한 줄 뒤 바로 본문은 거르지 못한다. 실제 응답으로 꼴을 넓힐지 본다.
 - **첫 공유 알림의 명령 체인 갈래**는 단위 시험으로 따로 보지 않았다(맥락 방식 시험이 같은 함수를 지킨다).
 - **Windows** 명령 방식 전부(위 절).
-- A 에서 넘어온 「`stt.use_vocabulary: false` 의 맥락 용어」·「`llm_raw_output` 의 선택 텍스트」는 명령 방식에도 같다(판단 14, 아래 「앱 확인에서 볼 것」 ⑤).
+- A 에서 넘어온 「`stt.use_vocabulary: false` 의 맥락 용어」·「`llm_raw_output` 의 선택 텍스트」는 명령 방식에도 같다(「원본과 다르게 한 것」의 STT 용어, 아래 「앱 확인에서 볼 것」 ⑤).
 - **D-56 「최근 오디오 보관과 `replay --from stt`」**는 B 다음 작업이다(브리프).
+
+- **재확인은 글자만 비교하고 자리는 보지 않는다**(리뷰 L1). 같은 앱에서 같은 글자를 다른 곳에서 다시 선택하면 그 자리가 바뀐다. 접근성 경로는 `AXSelectedTextRange` 를 함께 저장·비교하면 막을 수 있다(platform 이 지금 범위를 들고 있지 않다, A 「B 에 넘길 것」). 설계 문구(「선택 텍스트가 변하지 않음」)는 지킨다. 앱 확인에서 본다.
+- **설명문 검사의 빈틈과 오탐**(리뷰 L6). 끝에 붙은 설명과 「Sure!」 한 줄 뒤 본문은 거르지 못한다(미리보기가 강제이고 `Delete` 로 그 조각을 지울 수 있다). 오탐은 안전한 쪽이다: 「다음은 수정된 일정입니다:」를 「영어로」 하면 첫 줄 「Here is the updated schedule:」이 걸려 다시 쓰지 못함이 된다 — 선택 첫 줄 보호는 같은 언어에서만 먹는다. 앱 확인에서 실제 응답의 꼴을 본다.
+- **복사 키로 읽은 편집할 수 없는 곳**(Slack 지난 메시지 등)은 가리지 못해 대체를 시도한다(D-66 「대가」).
 
 ## 앱 확인에서 볼 것 (manual-check.md 의 행 이름)
 
 - 「선택 텍스트 (명령: 다시 써서 대체)」: TextEdit 접근성 경로에서 선택한 문장이 **바뀌는지**(뒤에 붙으면 실패), 공백이 더해지지 않는지, 패널의 두 칸·키 안내·번호 칸 없음. VS Code 복사 키 경로에서 낱말만 바뀌고 클립보드가 돌아오는지. 다른 앱을 거쳐도 묻지 않고 돌아가는지. `command_chain`.
-- 「선택 텍스트 (명령: 선택이 바뀜)」: 선택을 바꾸거나 풀면 대체하지 않고 클립보드에만, 알림 문구. VS Code 에 Cmd+C 가 한 번 더 가는 것.
+- 「선택 텍스트 (명령: 선택이 바뀜)」: 선택을 바꾸거나 풀면 대체하지 않고 클립보드에만, 알림 문구. VS Code 에 Cmd+C 가 한 번 더 가는 것. TextEdit 에서 같은 낱말이 두 번 나올 때 다른 쪽을 선택하고 `Enter` 하면 어느 쪽이 바뀌는지(리뷰 L1).
+- 「선택 텍스트 (명령: 편집할 수 없는 곳)」: 패널의 미리 알림과 키 안내, `Enter`·`⌘Enter` 가 클립보드에만 남기는지, 로그에 다시 읽은 줄이 없는지. Safari 본문이 복사 키 경로로 가면 Slack·Mail 로 다시 본다.
 - 「선택 텍스트 (명령: 패널 조작)」: `R`·`Space`·`1`·녹음 키·`edit_selection` 이 막히는지, 고친 뒤 대체, `⌘Enter`, `Esc`.
 - 「선택 텍스트 (명령: 시작하지 않음)」: 다섯 까닭과 `llm.enabled: false` 의 알림, 기록 행이 없는지, 단축키 상태가 돌아오는지.
 - 「선택 텍스트 (명령: 다시 쓰지 못함과 기록)」: 실패 알림·`failed`, `traces show --json` 의 `mode=command`·`length_range` 없음, `replay`, `retry_last` 거절, 로그에 내용 없음.
 - ⑤ 명령 방식의 STT 용어: 녹음 중 접근성으로 읽은 선택은 A 와 같이 STT 용어 앞에 붙는다(`stt_params_json.context_terms`). 지시 받아쓰기에 선택 텍스트의 영어 단어가 끼어드는지 본다.
 - 알약 「고칠 선택 N자」가 좁은 알약에서 이름을 밀어내지 않는지(A 「알약 폭」과 같다).
+
+## 리뷰 반영 1회차 (2026-11-17)
+
+리뷰(코디네이터 판정, 「병합」)의 M1 은 사용자 결정 (나)로 D-66 4절에 더했고, L2·L3·L4·L5 를 고쳤다. L1·L6 은 위 「남은 것」에 적고 앱 확인으로 본다.
+
+| 지적 | 고친 것 | 시험 |
+| --- | --- | --- |
+| M1 편집할 수 없는 곳의 선택에도 붙여넣음 | 접근성이 `editable == Some(false)` 로 읽었으면 명령·미리보기는 하되 패널이 「편집할 수 없는 곳이라 바꾸지 않고 클립보드에만 남겨요」를 미리 보이고(`PreviewCommand::replaceable`, 키 안내 「Enter 클립보드에 남기기 …」), `Enter`·`⌘Enter` 는 다시 읽지 않고 `hold_keys` 로 클립보드에만 남긴 뒤 「편집할 수 없는 곳이라 바꾸지 않고 클립보드에만 남겼어요」(`ClipboardReason::NotEditable`). 기록 `clipboard_only`. 복사 키로 읽어 편집 가능 여부를 모르면(`None`) 지금처럼 재확인 뒤 대체 — Electron 편집기(VS Code)가 이 길이라 막으면 명령 방식을 못 쓴다. 패널이 안 내려가 키를 붙잡을 때는 「붙여넣지 못함」이 앞선다 | 앱 `a_selection_that_cannot_be_edited_is_rewritten_to_the_clipboard`, `command::tests::only_a_selection_read_as_not_editable_is_not_replaceable`, UI `view.test.ts`(미리 알림·키 안내), `format.test.ts`(알림 문구) |
+| L2 `trace.llm == None` 을 실패로 보지 않음 | `on_chain_failure` 가 LLM 결과(`Option<&LlmOutput>`)를 받아 `None` 도 「다시 쓰지 못함」으로 본다 | `command::tests::no_rewrite_is_a_failure_even_without_an_llm_record` |
+| L3 키를 붙잡을 때 다시 읽지 않는 분기의 시험 없음 | 코드는 그대로(편집할 수 없는 곳 판정에도 같은 조건) | 앱 `a_panel_that_stays_on_screen_is_not_reread_for_a_command`(편집 가능·불가 두 경우, 다시 읽은 수 1, 알림 `PasteFailed`) |
+| L4 D-66 의 과정 흔적 | 상태 줄을 「확정 (2026-11-17). 사용자 결정. D-20 보완.」으로, 「검토한 대안」의 (나)·「코디네이터 추천안」 표기를 뺐다 | — |
+| L5 명령 방식 STT 용어가 설계에 새로 들어감 | 판단 14를 「원본과 다르게 한 것」으로 옮겼다(코디네이터 승인) | — |
+
+알림 문구는 기존 `ClipboardReason` 꼴(「…라 클립보드에만 남겼어요」)에 맞춰 「편집할 수 없는 곳이라 바꾸지 않고 클립보드에만 남겼어요」로 정했다(코디네이터 예시 「여기는 바꿀 수 없어 클립보드에 남겼어요」를 같은 체계로 옮김). 「바꾸지 않고」는 옆 사유 「선택이 바뀌어 바꾸지 않고 …」와 맞췄다.
+
+구분력(프로덕션 코드만 되돌려 `--no-fail-fast`, 스크래치 사본으로 되돌린 뒤 `cmp`, 끝난 뒤 `git status` 는 이 작업의 변경만):
+
+| 되돌린 것 | 실패한 시험 |
+| --- | --- |
+| `replaceable` 이 늘 참 | `only_a_selection_read_as_not_editable_is_not_replaceable`, `a_selection_that_cannot_be_edited_is_rewritten_to_the_clipboard` |
+| 편집할 수 없는 곳의 알림 사유를 바꾸지 않음 | `a_selection_that_cannot_be_edited_is_rewritten_to_the_clipboard` |
+| `on_chain_failure` 가 `None` 을 실패로 보지 않음 | `no_rewrite_is_a_failure_even_without_an_llm_record` |
+| 키를 붙잡아도 다시 읽음(`!hold_keys &&` 지움) | `a_panel_that_stays_on_screen_is_not_reread_for_a_command` |
+| 키를 붙잡아도 편집할 수 없는 곳 판정이 앞섬 | `a_panel_that_stays_on_screen_is_not_reread_for_a_command` |
+
+검증(반영 뒤):
+
+- `cargo fmt --all --check`: 통과
+- `cargo clippy --workspace --all-targets -- -D warnings`(`--all-features` 없이): 경고 0
+- `cargo test --workspace --no-fail-fast`: 통과 1720(`test result` 줄 합산. 1716 에 새 시험 4개), 실패 0, 무시 56. `... ok` 줄로 다시 세면 1719 — 한 줄이 다른 출력과 섞인다(리뷰어의 셈과 같은 현상), 실패 줄은 0. `paste::macos` 5개 실행(D-58)
+- UI: `pnpm test` 통과 158(실패 0, 새 시험 1개 + 기존 시험에 단언 더함), `pnpm typecheck`·`pnpm lint` 통과
+- 바인딩: `export_bindings` 로 다시 만들었다(`ClipboardReason.not_editable`, `PreviewCommand.replaceable`)
 
 ## 바뀐 파일
 

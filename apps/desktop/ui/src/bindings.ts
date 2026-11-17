@@ -284,7 +284,9 @@ export type ChangesView = {
 
 export type ClipboardReason = "focus_changed" | "focus_unknown" | "accessibility_denied" | "input_blocked" | "paste_failed" | 
 /**  명령 방식(D-20): 넣기 직전에 보니 선택 영역이 바뀌어(다른 글자, 선택 없음) 대체하지 않았다. */
-"selection_changed";
+"selection_changed" | 
+/**  명령 방식(D-66): 선택이 편집할 수 없는 곳(접근성으로 읽음)이라 대체하지 않았다. */
+"not_editable";
 
 export type CommandError = 
 /**  앱이 아직 시작 중이다. */
@@ -951,6 +953,11 @@ export type PreviewBusy =
 /**  명령 방식 패널의 원래 선택 텍스트. 내용이라 명령 응답으로만 보낸다. */
 export type PreviewCommand = {
 	selected_text: string,
+	/**
+	 *  선택 영역을 바꿀 수 있다. 접근성이 편집할 수 없는 곳이라고 읽었으면 `false` — `Enter` 는 결과를 클립보드에만
+	 *  남긴다(D-66). 화면은 이것을 미리 보인다.
+	 */
+	replaceable: boolean,
 };
 
 export type PreviewEntry = {

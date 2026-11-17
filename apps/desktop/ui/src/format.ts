@@ -42,6 +42,7 @@ const clipboardReasons: Record<ClipboardReason, string> = {
   input_blocked: "관리자 권한 앱이라 클립보드에만 남겼어요",
   paste_failed: "붙여넣지 못해 클립보드에만 남겼어요",
   selection_changed: "선택이 바뀌어 바꾸지 않고 클립보드에만 남겼어요",
+  not_editable: "편집할 수 없는 곳이라 바꾸지 않고 클립보드에만 남겼어요",
 };
 
 /** 녹음을 시작하지 못한 까닭. src-tauri 는 오류 문장 대신 이 코드를 보낸다(문장은 로그에만). */

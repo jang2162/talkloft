@@ -8,8 +8,8 @@
 
 use talkloft_config::profiles::ProfileContext;
 use talkloft_config::{Platform, Profile};
+use talkloft_core::LlmOutput;
 use talkloft_core::selection::{self, SelectionContext};
-use talkloft_core::{LlmOutput, Trace};
 use talkloft_platform::{FocusedApp, SelectionRead};
 use talkloft_runtime::Assembly;
 use talkloft_store::{SelectionSource, UtteranceStatus};
@@ -92,6 +92,13 @@ pub(super) fn judge(
     SelectionContext::new(text, source, editable, max_chars).ok_or(CommandReason::NoSelection)
 }
 
+/// 이 선택을 다시 쓴 글로 바꿀 수 있는가(D-66). 접근성이 편집할 수 없는 곳(웹 본문·메신저 대화 기록 등)이라고 읽었으면
+/// 아니다 — 결과는 클립보드에만 남긴다. 복사 키로 읽어 편집 가능 여부를 모르면(`None`) 바꿀 수 있다고 보고, 넣기 직전에
+/// 선택이 그대로인지 다시 본다(VS Code 같은 Electron 편집기가 이 길이라 막으면 명령 방식을 못 쓴다).
+pub(super) fn replaceable(context: &SelectionContext) -> bool {
+    context.editable != Some(false)
+}
+
 /// 넣기 직전에 다시 읽은 선택이 녹음을 시작할 때 읽은 것과 같은가(「명령 방식」: 같은 앱, 선택 텍스트가 변하지 않음).
 /// `now` 는 지금 앞 앱, `reread` 는 같은 경로(접근성·복사 키)로 다시 읽은 선택 텍스트다. 글자는 그대로 비교한다 —
 /// 공백 하나라도 달라졌으면 사용자가 선택을 바꾼 것이다.
@@ -105,17 +112,21 @@ pub(super) fn still_selected(
         && reread.is_some_and(|text| text == original.text.expose())
 }
 
-/// 체인이 모두 실패해 다시 쓴 글이 없을 때(출력 검사 탈락·시간 초과·키 없음)의 기록 상태와 알림(코디네이터 질문 Q1,
-/// D-66). `raw` 는 받아쓴 지시라 미리보기에 띄워 선택을 그것으로 바꾸면 안 된다. 그런 발화가 아니면 `None`.
-pub(super) fn on_chain_failure(trace: &Trace) -> Option<(UtteranceStatus, Option<Notice>)> {
-    match trace.llm.as_ref().map(|l| &l.output) {
-        Some(LlmOutput::Raw { .. }) => Some((
+/// 다시 쓴 글이 없을 때(체인이 모두 실패: 출력 검사 탈락·시간 초과·키 없음)의 기록 상태와 알림(D-66). `output` 은
+/// 입력할 것이 있는 명령 발화의 LLM 결과(`trace.llm` 의 `output`)다. `raw` 는 받아쓴 지시라 미리보기에 띄워 선택을
+/// 그것으로 바꾸면 안 된다. LLM 기록이 아예 없는 것(`None`)도 다시 쓴 글이 없는 것이다 — 지금은 닿는 길이 없지만, 정리를
+/// 건너뛰는 길이 생기면 지시가 「새 텍스트」로 뜨게 된다. 제공자가 결과를 냈거나 취소됐으면 `None`.
+pub(super) fn on_chain_failure(
+    output: Option<&LlmOutput>,
+) -> Option<(UtteranceStatus, Option<Notice>)> {
+    match output {
+        Some(LlmOutput::Raw { .. }) | None => Some((
             UtteranceStatus::Failed,
             Some(Notice::Command {
                 reason: CommandReason::RewriteFailed,
             }),
         )),
-        _ => None,
+        Some(LlmOutput::Provider { .. } | LlmOutput::Cancelled) => None,
     }
 }
 
@@ -128,6 +139,33 @@ mod tests {
             max_chars,
             fallback_copy,
         }
+    }
+
+    #[test]
+    fn only_a_selection_read_as_not_editable_is_not_replaceable() {
+        let read = |source, editable| judge("글", source, editable, 10).unwrap();
+        assert!(!replaceable(&read(
+            SelectionSource::Accessibility,
+            Some(false)
+        )));
+        assert!(replaceable(&read(
+            SelectionSource::Accessibility,
+            Some(true)
+        )));
+        assert!(replaceable(&read(SelectionSource::Accessibility, None)));
+        assert!(replaceable(&read(SelectionSource::CopyFallback, None)));
+    }
+
+    #[test]
+    fn no_rewrite_is_a_failure_even_without_an_llm_record() {
+        let failed = Some((
+            UtteranceStatus::Failed,
+            Some(Notice::Command {
+                reason: CommandReason::RewriteFailed,
+            }),
+        ));
+        assert_eq!(on_chain_failure(None), failed);
+        assert_eq!(on_chain_failure(Some(&LlmOutput::Cancelled)), None);
     }
 
     #[test]

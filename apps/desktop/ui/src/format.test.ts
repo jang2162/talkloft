@@ -252,4 +252,8 @@ test("명령 방식(D-20)을 하지 않은 까닭과 선택이 바뀐 대체를 
     noticeText({ kind: "clipboard_only", reason: "selection_changed" }),
     "선택이 바뀌어 바꾸지 않고 클립보드에만 남겼어요",
   );
+  assert.equal(
+    noticeText({ kind: "clipboard_only", reason: "not_editable" }),
+    "편집할 수 없는 곳이라 바꾸지 않고 클립보드에만 남겼어요",
+  );
 });

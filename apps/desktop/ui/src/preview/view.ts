@@ -372,8 +372,11 @@ export function editTarget(mode: PanelMode, selected: number): string | null {
   }
 }
 
-/** 키 안내 줄. `busy` 면 패널 안의 작업 중이라 멈추기만 보인다. `command` 면 명령 방식 패널이다(선택을 바꾼다). */
-export function keyHints(mode: PanelMode, mac: boolean, busy = false, command = false): string[] {
+/**
+ * 키 안내 줄. `busy` 면 패널 안의 작업 중이라 멈추기만 보인다. `command` 면 명령 방식 패널이다(선택을 바꾼다). 그 선택이
+ * 편집할 수 없는 곳이면(`replaceable` 이 아님, D-66) `Enter` 는 클립보드에만 남긴다.
+ */
+export function keyHints(mode: PanelMode, mac: boolean, busy = false, command = false, replaceable = true): string[] {
   const cmd = mac ? "⌘" : "Ctrl+";
   if (busy) return ["Esc 멈추기 · ↑↓ 문장 이동"];
   switch (mode) {
@@ -384,6 +387,12 @@ export function keyHints(mode: PanelMode, mac: boolean, busy = false, command = 
     case "ask_target":
       return ["←→ 또는 Tab 고르기 · Enter 넣기 · Esc 돌아가기"];
     case "browse":
+      if (command && !replaceable) {
+        return [
+          "Enter 클립보드에 남기기 · ↑↓ 문장 이동 · E 고치기",
+          `Delete 지우기 · ${cmd}E 전체 편집 · I 정보 · Esc 취소`,
+        ];
+      }
       if (command) {
         return [
           `Enter 선택을 바꾸기 · ${cmd}Enter 바꾸고 Enter · ↑↓ 문장 이동 · E 고치기`,
@@ -430,6 +439,11 @@ export function appName(bundleId: string | null, names: ReadonlyMap<string, stri
 
 /** 명령 방식 패널(D-20)의 두 칸 제목: 원래 선택 · 새 텍스트. */
 export const COMMAND_COLUMNS = { original: "원래 선택", rewritten: "새 텍스트" } as const;
+
+/** 명령 방식 패널에서 선택을 바꿀 수 없을 때(편집할 수 없는 곳, D-66) 미리 보일 한 줄. 바꿀 수 있으면 `null`. */
+export function commandNote(command: { replaceable: boolean } | null): string | null {
+  return command && !command.replaceable ? "편집할 수 없는 곳이라 바꾸지 않고 클립보드에만 남겨요" : null;
+}
 
 /** 위쪽 줄: 프로필 · 붙여넣을 앱 · LLM 제공자. 정리하지 않았으면 까닭. */
 export function headerParts(header: PreviewHeader, names: ReadonlyMap<string, string>): string[] {

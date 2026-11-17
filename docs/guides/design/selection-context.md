@@ -101,6 +101,7 @@ Return only the rewritten text.
     - 확인과 붙여넣기 사이에 사용자가 선택을 바꾸면 막지 못한다(수 ms~수백 ms, 복사 키 경로가 더 길다).
 - 프로필은 대상 앱으로 고르고, 프로필의 LLM 체인을 쓴다. 명령 방식용 모델을 따로 두려면 프로필에 `llm.command_chain`을 적는다. 폴백 순서는 프로필 `command_chain` → 프로필 `chain` → `llm.chain` 이다(`talkloft_config::command_chain`, runtime `Assembly::profile_command_chain`). 녹음을 시작할 때의 준비 운전(D-54)도 이 체인의 맨 앞 제공자로 한다.
 - 다시 쓴 글이 없으면(체인이 모두 실패) 넣지도 클립보드에 남기지도 않고 알린다. 다시 쓸 선택이 없거나(선택 없음·제외 앱·비밀번호 칸·`max_chars` 초과) 프로필이 LLM 을 껐으면 녹음을 기록 없이 버리고 알린다([D-66](../../adr/d-66-command-mode-without-a-rewrite.md)). `context.selected_text: false` 는 맥락 방식의 설정이라 명령 방식을 막지 않는다.
+- STT 단계는 맥락 방식과 같다: 선택 텍스트의 영어 단어·고유명사를 이번 발화의 STT 용어 앞에 더한다. 지시에 선택 텍스트의 이름·용어를 말할 수 있기 때문이다.
 - 명령 방식의 녹음은 `retry_last` 로 남기지 않는다(다시 처리는 받아쓰기라 지시를 글로 넣게 된다). 미리보기에서 고친 것은 수정 로그에 남기지 않는다(수정 로그의 쌍은 「LLM 입력 → 원한 결과」인데 명령 방식의 LLM 입력은 지시다). 고친 수는 `preview_edit_count` 에 남는다.
 
 ## 표시와 제어

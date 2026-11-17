@@ -5053,6 +5053,7 @@ name = "talkloft-runtime"
 version = "0.1.0"
 dependencies = [
  "gethostname",
+ "hound",
  "jiff",
  "keyring",
  "libtest-mimic",
@@ -5073,6 +5074,7 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "transcribe-cpp",
+ "ulid",
  "wiremock",
  "yaml-rust2",
  "zip",

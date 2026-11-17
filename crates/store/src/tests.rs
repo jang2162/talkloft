@@ -1520,3 +1520,19 @@ fn context_utterances_are_found_per_profile() {
     insert(Some("messenger"), UtteranceMode::Command, Some("anthropic"));
     assert!(store.has_context_utterance(Some("messenger")).unwrap());
 }
+
+#[test]
+fn gone_utterances_reports_tombstoned_and_missing() {
+    let (store, device) = store_with_device();
+    let live = insert(&store, &device, UtteranceFields::new(UtteranceStatus::Inserted));
+    let deleted = insert(&store, &device, UtteranceFields::new(UtteranceStatus::Inserted));
+    store.delete_utterance(&deleted.id).unwrap();
+    let missing = UtteranceId::new();
+
+    let gone = store
+        .gone_utterances(&[live.id, deleted.id, missing])
+        .unwrap();
+
+    assert_eq!(gone.deleted, [deleted.id].into_iter().collect());
+    assert_eq!(gone.missing, [missing].into_iter().collect());
+}

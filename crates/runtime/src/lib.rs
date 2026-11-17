@@ -11,6 +11,7 @@
 //! - [`stt`]: STT 제공자(`TranscribeCppStt`) 올리기. [`audio`]: VAD 자원과 마이크 열기.
 //! - [`logging`]: 실행 파일별 로그 설정과 진단 정보(logging.md).
 //! - [`playground`]: 플레이그라운드 서비스(core)에 넣을 LLM 체인과 실행 결과 파일(D-17).
+//! - [`recent_audio`]: 최근 오디오 보관(D-17). 오디오를 디스크에 쓰는 유일한 곳.
 
 mod assembly;
 pub mod audio;
@@ -18,6 +19,7 @@ pub mod device;
 pub mod logging;
 pub mod paths;
 pub mod playground;
+pub mod recent_audio;
 mod runtime;
 pub mod secrets;
 pub mod settings;

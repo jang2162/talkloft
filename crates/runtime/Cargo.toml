@@ -17,6 +17,8 @@ talkloft-core.workspace = true
 transcribe-cpp.workspace = true
 keyring.workspace = true
 gethostname.workspace = true
+# 최근 오디오 보관(D-17)의 WAV 쓰기·읽기.
+hound.workspace = true
 jiff.workspace = true
 regex.workspace = true
 secrecy.workspace = true
@@ -43,6 +45,7 @@ keyring = { workspace = true, features = ["windows-native"] }
 [dev-dependencies]
 libtest-mimic.workspace = true
 rusqlite.workspace = true
+ulid.workspace = true
 # pipeline_canary: 받아쓰기 흐름을 돌리는 런타임과, config.yaml 의 LLM 제공자가 부를 로컬 가짜 서버.
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 wiremock.workspace = true

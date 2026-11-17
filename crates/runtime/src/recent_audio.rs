@@ -181,19 +181,24 @@ fn parse_name(name: &str) -> Option<UtteranceId> {
     name.strip_suffix(".wav")?.parse().ok()
 }
 
+/// 파일을 쓴 지 `age` 넘게 지났는가. 쓴 시각을 읽지 못하면 지났다고 본다(지워도 되는 쪽). 쓴 시각이 지금보다 뒤면
+/// (시계를 뒤로 돌림) 방금 쓴 것으로 본다 — 행을 아직 기록하지 않은 파일을 지우지 않게.
 fn older_than(path: &Path, age: Duration) -> bool {
-    fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-        .is_none_or(|elapsed| elapsed >= age)
+    let Ok(modified) = fs::metadata(path).and_then(|m| m.modified()) else {
+        return true;
+    };
+    SystemTime::now()
+        .duration_since(modified)
+        .is_ok_and(|elapsed| elapsed >= age)
 }
 
+/// 지운 수. 이미 없는 파일(다른 정리가 먼저 지움 — 앱의 1분 정리와 `purge-audio` 가 겹칠 때)도 지운 것으로 센다.
 fn remove_all(paths: &[PathBuf]) -> usize {
     paths
         .iter()
         .filter(|path| match fs::remove_file(path) {
             Ok(()) => true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "recent audio not removed");
                 false
@@ -406,6 +411,40 @@ mod tests {
             left,
             "방금 쓴 파일은 행이 아직 없어도 남는다"
         );
+    }
+
+    #[test]
+    fn a_fresh_orphan_written_in_the_future_is_spared() {
+        let dir = tempfile::tempdir().unwrap();
+        let audio = RecentAudio::in_data_dir(dir.path());
+        let orphan = id_at(NOW - 10_000);
+        audio.keep(&on(20, 24), orphan, &[0.0; 160]).unwrap();
+        // 시계를 뒤로 돌린 뒤처럼 쓴 시각이 지금보다 뒤다.
+        fs::File::options()
+            .write(true)
+            .open(audio.dir().join(file_name(orphan)))
+            .unwrap()
+            .set_modified(SystemTime::now() + Duration::from_secs(3_600))
+            .unwrap();
+        let gone = |_: &[UtteranceId]| GoneUtterances {
+            missing: [orphan].into_iter().collect(),
+            ..GoneUtterances::default()
+        };
+
+        assert_eq!(audio.prune(&on(20, 24), UnixMillis(NOW as i64), gone), 0);
+        assert_eq!(stored(&audio), [orphan]);
+    }
+
+    #[test]
+    fn files_already_removed_count_as_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let audio = RecentAudio::in_data_dir(dir.path());
+        audio.keep(&on(20, 24), id_at(NOW), &[0.0; 160]).unwrap();
+        let listed: Vec<PathBuf> = audio.list().into_iter().map(|(_, p)| p).collect();
+        // 목록을 읽은 뒤 다른 정리(앱의 1분 정리)가 먼저 지웠다.
+        fs::remove_file(&listed[0]).unwrap();
+
+        assert_eq!(remove_all(&listed), 1);
     }
 
     #[test]

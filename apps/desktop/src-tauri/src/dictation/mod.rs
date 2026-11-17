@@ -1294,8 +1294,10 @@ impl Dictation {
         }
     }
 
-    /// 최근 오디오 보관(D-17): 녹음을 시작할 때의 구성이 켰으면 이 발화의 녹음을 남기고 `audio_path` 를 돌려준다. 꺼져
-    /// 있으면 아무것도 쓰지 않는다. 쓰지 못하면 로그에 발화 ID 와 오류만 남기고 `None` 이다(기록은 그대로 한다).
+    /// 최근 오디오 보관(D-17): 녹음을 시작할 때의 구성과 지금 구성이 둘 다 켰으면 이 발화의 녹음을 남기고 `audio_path`
+    /// 를 돌려준다. 어느 한쪽이라도 꺼져 있으면 아무것도 쓰지 않는다 — 녹음 중이나 미리보기 패널이 열린 동안 끈 발화를
+    /// 썼다가 정리가 지우면, 끈 뒤에 오디오가 디스크에 닿는다(규칙 4). 쓰지 못하면 로그에 발화 ID 와 오류만 남기고
+    /// `None` 이다(기록은 그대로 한다).
     async fn keep_recent_audio(&self, job: &Job, pcm: Arc<[f32]>) -> Option<String> {
         let settings = job
             .assembly
@@ -1304,7 +1306,13 @@ impl Dictation {
             .history
             .keep_recent_audio
             .clone();
-        if !settings.enabled {
+        let still_on = (self.ctx.assembly)()
+            .config()
+            .config
+            .history
+            .keep_recent_audio
+            .enabled;
+        if !settings.enabled || !still_on {
             return None;
         }
         let recent = self.ctx.recent_audio.clone();

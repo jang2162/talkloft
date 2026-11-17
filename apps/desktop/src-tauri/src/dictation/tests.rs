@@ -5799,3 +5799,25 @@ async fn a_recording_cancelled_while_recording_is_not_kept() {
     assert_eq!(rig.row(&id).fields.audio_path, None);
     assert!(!rig.data_dir().exists());
 }
+
+/// 녹음 중에 보관을 끄면 녹음을 시작할 때 켜져 있었어도 쓰지 않는다(규칙 4). 미리보기 패널이 열린 동안 끈 것도 같다.
+#[tokio::test]
+async fn turning_recent_audio_off_while_recording_writes_nothing() {
+    let rig = rig_with(
+        FakeSttSource::new(&["깃헙에", "올렸어"]),
+        FakeOutput::new(vec![slack()]),
+        |dir| keep_recent_audio(dir, true),
+    );
+    assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+    rig.reload(|dir| keep_recent_audio(dir, false));
+    let done = rig
+        .dictation
+        .handle(&record(CommandKind::Stop))
+        .unwrap()
+        .await
+        .unwrap();
+
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert_eq!(rig.row(&done.id).fields.audio_path, None);
+    assert!(!rig.data_dir().exists());
+}

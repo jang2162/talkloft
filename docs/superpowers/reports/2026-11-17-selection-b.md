@@ -182,3 +182,23 @@ A 는 새 파일, M 은 고친 파일. 무음 트랙 몫(통계)은 건드리지
 - `A` `docs/superpowers/reports/2026-11-17-selection-b.md`
 
 띄운 것: 없음(실제 앱·개발 서버를 띄우지 않았다) / 끈 것: 없음
+
+## 병합 뒤 실제 앱 확인 (2026-11-17)
+
+main `ef15212` 빌드로 봤다. 받아쓰기는 `say -v Yuna` 를 스피커로 틀어 내장 마이크로 받았다. 「다시 쓰지 못함」은 닫힌 localhost 포트를 가리키는 시험 제공자로 만들었다.
+
+- **통과:**
+  - TextEdit 대체(접근성, `same=true`), 다른 앱을 거쳐 `Enter`(묻지 않고 원래 앱으로), `command_chain` 사용.
+  - VS Code 대체(복사 키 재확인: `preview panel off screen` → 복사 → `same=true`, 클립보드 복원), VS Code `⌘Enter`.
+  - 선택이 바뀜: TextEdit·VS Code 모두 `clipboard_only`.
+  - 편집할 수 없는 곳: Terminal 출력(`editable: Some(false)`)에서 미리 알림, `Enter`·`⌘Enter` 모두 `clipboard_only`.
+  - 패널 조작: R·1·Space 길게 막힘, 녹음 키·`edit_selection` 거절 알림.
+  - 시작하지 않음: 선택 없음, VS Code 빈 선택, 4,500자, `llm.enabled: false`.
+  - 다시 쓰지 못함: 알약 알림, 선택·클립보드 그대로, `failed`·`fallback_unavailable`.
+  - 기록·`replay`·로그에 내용 없음, 회귀(일반·맥락 방식).
+- **알려진 한계 재현:** L1. 같은 낱말 둘 중 다른 쪽을 고르고 `Enter` 하면 고른 쪽이 바뀐다. L6. 「바꾼 점도 알려 줘」처럼 설명을 청하면 끝에 설명문이 붙고 검사에 걸리지 않는다.
+- **보지 못함:** hold 모드의 `abort_command`, 제외 앱·비밀번호 칸으로 시작하지 않음.
+- **덤:**
+  - 처음 TextEdit 3회는 붙여넣기 키가 어디에도 닿지 않아 `insert_unconfirmed` 였다. 다른 앱을 거쳐 TextEdit 을 다시 앞으로 가져온 뒤로는 끝까지 정상이었다. 앞 확인(멈춘 회차)에서 남은 키 포커스 상태로 추정하며 원인은 밝히지 못했다.
+  - 알약의 「고칠 선택 N자」 옆 프로필 이름이 잘린다. `max_chars` 초과 알림도 화면 오른쪽에서 잘렸다.
+- **D-65:** 맥락 방식 5회 모두 말소리 앞 가짜 첫 조각이 생기지 않아(`vocabulary_echo_chunks=0`) 지우기 동작은 실제 앱에서 보지 못했다.

@@ -1,6 +1,6 @@
 # D-43 Qwen3-ASR에는 STT 용어 목록을 넘기고 통째로 받아쓴 목록을 지운다
 
-- 상태: 확정 (2026-10-31). [D-39](d-39-whisper-no-stt-vocabulary.md) 「확인할 것」의 Qwen3-ASR 항목을 사람 목소리(D-14 평가 세트)로 확인한 결정이다. D-39 「결정」의 「Whisper가 아닌 STT(Qwen3-ASR…)에는 지금처럼 넘긴다」를 보완하고, 평가 STT 캐시 형식을 5로 올린다.
+- 상태: 확정 (2026-10-31). [D-39](d-39-whisper-no-stt-vocabulary.md) 「확인할 것」의 Qwen3-ASR 항목을 사람 목소리(D-14 평가 세트)로 확인한 결정이다. D-39 「결정」의 「Whisper가 아닌 STT(Qwen3-ASR…)에는 지금처럼 넘긴다」를 보완하고, 평가 STT 캐시 형식을 5로 올린다. [D-65](d-65-vocabulary-echo-with-selection-terms.md)에서 보완(맨 앞의 선택 용어 자리와 쉼표 구분자도 덤프로 봄).
 - 설계: [docs/guides/design/providers.md](../guides/design/providers.md) 「STT 제공자」, [docs/guides/design/playground.md](../guides/design/playground.md) 「저장소 변경 (D-10 확장)」, [docs/guides/design/evaluation.md](../guides/design/evaluation.md) 「채점 도구」
 
 ## 결정

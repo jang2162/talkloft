@@ -182,6 +182,7 @@ fn korean_request(pcm: &[f32]) -> SttRequest {
         pcm: Arc::from(pcm),
         language: Some("ko".into()),
         vocabulary: Vec::new(),
+        context_terms: 0,
         context_prompt: None,
     }
 }
@@ -432,6 +433,7 @@ fn logs_carry_no_content() -> Result<(), Failed> {
     let before = captured_logs().len();
     let result = stt.transcribe_blocking(&SttRequest {
         vocabulary: vec![VOCAB_CANARY.into()],
+        context_terms: 0,
         context_prompt: Some(Sensitive::from(PROMPT_CANARY)),
         ..korean_request(&pcm)
     })?;

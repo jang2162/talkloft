@@ -567,7 +567,7 @@ fn transcript_debug_hides_the_vocabulary() {
 }
 
 /// D-20 맥락 방식: 선택 텍스트의 용어는 조각마다 그때의 값으로 사전 용어 앞에 붙는다(대소문자 없이 겹치면 앞의 것만).
-/// 녹음 중에 비우면(`Backspace`) 다음 조각부터 빠진다.
+/// 녹음 중에 비우면(`Backspace`) 다음 조각부터 빠진다. 요청은 앞 몇 개가 선택 용어인지도 함께 싣는다(D-65).
 #[tokio::test(start_paused = true)]
 async fn context_terms_go_ahead_of_the_vocabulary_and_follow_changes() {
     let audio = FakeAudio::new(&[(10, 0, 10), (50, 10, 20)]);
@@ -583,6 +583,8 @@ async fn context_terms_go_ahead_of_the_vocabulary_and_follow_changes() {
     session.finish().await;
     let reqs = stt.requests.lock().unwrap();
     assert_eq!(reqs[0].vocabulary, ["Kim", "react", "useEffect"]);
+    assert_eq!(reqs[0].context_terms, 2);
     assert_eq!(reqs[1].vocabulary, ["React", "useEffect"]);
+    assert_eq!(reqs[1].context_terms, 0);
     assert_eq!(format!("{terms:?}"), "<0 context terms>");
 }

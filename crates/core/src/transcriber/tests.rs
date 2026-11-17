@@ -79,3 +79,17 @@ fn latin_letters_count_as_a_third_of_a_unit() {
     assert!(!is_context_echo("useEffect", "그리고 useEffect", 250));
     assert!(is_context_echo("useEffect", "그리고 useEffect", 150));
 }
+
+/// D-65: 맥락 용어의 수는 이은 목록에 남은 맥락 용어 수다. 맥락 용어끼리 겹친 것은 세지 않고, 맥락 용어와 겹친 사전
+/// 용어는 사전 쪽에서 빠진다.
+#[test]
+fn the_context_term_count_is_what_leads_the_joined_list() {
+    let terms = ContextTerms::default();
+    let dictionary = ["React".to_owned(), "Tauri".to_owned()];
+    assert_eq!(terms.ahead_of(&dictionary), (dictionary.to_vec(), 0));
+
+    terms.set(["Kim", "kim", "react", "PR"].map(String::from).to_vec());
+    let (joined, count) = terms.ahead_of(&dictionary);
+    assert_eq!(joined, ["Kim", "react", "PR", "Tauri"]);
+    assert_eq!(count, 3);
+}

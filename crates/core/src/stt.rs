@@ -43,6 +43,9 @@ pub struct SttRequest {
     /// 우선순위 순 용어 목록(`dictionary.yaml` 의 `vocabulary`). 제공자가 엔진에 넘기므로 평문이지만, 사용자가 쓴
     /// 말이라 로그에는 남기지 않는다 — 이 타입의 `Debug` 는 개수만 낸다(`SttSettings` 는 `Sensitive` 로 가린다).
     pub vocabulary: Vec<String>,
+    /// `vocabulary` 의 앞 몇 개가 이번 발화의 선택 텍스트에서 뽑은 용어인가(D-20 맥락 방식). 나머지는 사전 용어다.
+    /// 제공자가 받아쓴 용어 목록을 지울 때 선택 용어 자리를 가르는 데 쓴다(D-65). `vocabulary` 를 비우면 0이다.
+    pub context_terms: usize,
     /// 앞 조각까지의 전사 텍스트. 받아쓴 내용이라 보호한다(규칙 3).
     pub context_prompt: Option<Sensitive<String>>,
 }
@@ -54,6 +57,7 @@ impl fmt::Debug for SttRequest {
             .field("pcm_samples", &self.pcm.len())
             .field("language", &self.language)
             .field("vocabulary_len", &self.vocabulary.len())
+            .field("context_terms", &self.context_terms)
             .field("context_prompt", &self.context_prompt)
             .finish()
     }

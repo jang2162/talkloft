@@ -631,6 +631,7 @@ async fn stuck_stt_times_out_after_the_configured_time_and_the_chain_moves_on() 
         pcm: Arc::from(vec![0.0_f32; 160]),
         language: None,
         vocabulary: Vec::new(),
+        context_terms: 0,
         context_prompt: None,
     };
     let started = std::time::Instant::now();

@@ -477,6 +477,7 @@ fn stt_req() -> SttRequest {
         pcm: vec![0.0_f32; 160].into(),
         language: Some("ko".to_owned()),
         vocabulary: vec!["React".to_owned()],
+        context_terms: 0,
         context_prompt: Some("앞 조각".into()),
     }
 }
@@ -577,12 +578,14 @@ async fn stt_cancel() {
 async fn stt_drops_fields_the_provider_cannot_take() {
     let plain = FakeStt::with_caps("plain", vec![Step::ok("x", 1)], Default::default());
     let full = FakeStt::new("full", vec![Step::ok("x", 1)]);
+    let req = SttRequest {
+        context_terms: 1,
+        ..stt_req()
+    };
     let mut sent = Vec::new();
     for p in [&plain, &full] {
         let chain = SttChain::new(vec![stt_entry(p, None)]);
-        let out = chain
-            .transcribe(&stt_req(), None, &CancelToken::new())
-            .await;
+        let out = chain.transcribe(&req, None, &CancelToken::new()).await;
         match out.output {
             SttOutput::Provider { vocabulary, .. } => sent.push(vocabulary),
             other => panic!("{other:?}"),
@@ -592,9 +595,12 @@ async fn stt_drops_fields_the_provider_cannot_take() {
     assert_eq!(sent, vec![Vec::new(), vec!["React".to_owned()]]);
     let plain_req = plain.requests.lock().unwrap()[0].clone();
     assert!(plain_req.vocabulary.is_empty());
+    // 용어를 비우면 선택 용어 자리도 없다(D-65).
+    assert_eq!(plain_req.context_terms, 0);
     assert!(plain_req.context_prompt.is_none());
     let full_req = full.requests.lock().unwrap()[0].clone();
     assert_eq!(full_req.vocabulary, vec!["React".to_owned()]);
+    assert_eq!(full_req.context_terms, 1);
     assert_eq!(full_req.context_prompt.unwrap().expose(), "앞 조각");
 }
 

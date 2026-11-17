@@ -15,7 +15,7 @@ use crate::error::EvalError;
 use crate::ignore::create_ignored_dir;
 
 /// 키나 값의 모양을 바꾸면 올린다. 옛 항목은 다른 키가 돼 저절로 무시된다.
-const CACHE_FORMAT: u32 = 5;
+const CACHE_FORMAT: u32 = 6;
 
 /// 모델 파일 하나를 가리키는 값. 같은 모델이면 같은 전사가 나온다고 보는 범위다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

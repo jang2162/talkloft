@@ -42,6 +42,7 @@ fn request(vocabulary: &[&str], context: Option<&str>, language: Option<&str>) -
         pcm: Arc::from(vec![0.25f32; 1600]),
         language: language.map(str::to_owned),
         vocabulary: vocabulary.iter().map(|t| (*t).to_owned()).collect(),
+        context_terms: 0,
         context_prompt: context.map(|c| Sensitive::new(c.to_owned())),
     }
 }

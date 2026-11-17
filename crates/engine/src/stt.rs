@@ -277,6 +277,7 @@ impl TranscribeCppStt {
         let mut run = run_options(request, self.engine_capabilities(), &self.spec.id);
         run.language = model_language(run.language.as_deref(), &self.loaded.capabilities.languages);
         let sent_vocabulary = run.vocabulary.clone();
+        let context_terms = sent_context_terms(request, &run);
         let (transcript, elapsed) = warm_up_then(
             &self.reload_pending,
             &self.spec.id,
@@ -305,6 +306,7 @@ impl TranscribeCppStt {
             &transcript.text,
             segments,
             &sent_vocabulary,
+            context_terms,
         );
         if output.vocabulary_echo_removed {
             // 조각마다 생길 수 있는 줄이라 `debug` 다(D-42). 횟수는 트레이스 `vocabulary_echo_chunks` 가 남긴다.
@@ -562,18 +564,21 @@ struct CleanOutput {
     vocabulary_echo_removed: bool,
 }
 
-/// 엔진 출력을 다듬는다: 앞뒤 공백을 빼고, 이 요청에 실은 용어 목록(`sent_vocabulary`)을 모델이 통째로 받아쓴 것을
-/// 지운다([`strip_vocabulary_echo`], D-43). 조각 시각의 첫 조각도 텍스트와 같게 지운다(덤프는 맨 앞에 붙는다).
+/// 엔진 출력을 다듬는다: 앞뒤 공백을 빼고, 이 요청에 실은 용어 목록(`sent_vocabulary`, 앞 `context_terms` 개는 선택
+/// 용어)을 모델이 통째로 받아쓴 것을 지운다([`strip_vocabulary_echo`], D-43·D-65). 조각 시각의 첫 조각도 텍스트와
+/// 같게 지운다(덤프는 맨 앞에 붙는다).
 fn clean_output(
     arch: &str,
     text: &str,
     mut segments: Vec<TimedSegment>,
     sent_vocabulary: &[String],
+    context_terms: usize,
 ) -> CleanOutput {
     let raw = text.trim();
-    let echo = strip_vocabulary_echo(arch, raw, sent_vocabulary);
+    let echo = strip_vocabulary_echo(arch, raw, sent_vocabulary, context_terms);
     if let (Some(_), Some(first)) = (echo, segments.first_mut()) {
-        if let Some(rest) = strip_vocabulary_echo(arch, first.text.expose().trim(), sent_vocabulary)
+        let first_text = first.text.expose().trim();
+        if let Some(rest) = strip_vocabulary_echo(arch, first_text, sent_vocabulary, context_terms)
         {
             first.text = Sensitive::new(rest.to_owned());
         }
@@ -591,43 +596,83 @@ const QWEN3_ASR: &str = "qwen3_asr";
 /// 덤프 바로 뒤에 와도 덤프로 보는 문장 부호. 덤프와 함께 지운다.
 const ECHO_TRAILING_PUNCTUATION: [char; 6] = ['.', ',', '!', '?', '。', '、'];
 
-/// 덤프를 지우는 최소 용어 수(빈 용어는 세지 않는다). 측정값이 아니라 판단값이다(D-43): 용어가 한두 개인 사전에서는
-/// 사용자가 그 용어로 말을 시작하는 정상 발화와 덤프를 가를 수 없다. 측정된 덤프는 5개였다.
+/// 덤프 안에서 낱말 사이 구분자로 보는 글자: 공백(종류 무관)과 쉼표(D-65). 엔진은 공백 하나로 잇지만 모델은 쉼표로
+/// 이어 받아쓰기도 한다.
+fn is_echo_separator(c: char) -> bool {
+    c.is_whitespace() || c == ','
+}
+
+/// 덤프를 지우는 최소 사전 용어 수(빈 용어는 세지 않는다). 측정값이 아니라 판단값이다(D-43): 용어가 한두 개인 사전에서는
+/// 사용자가 그 용어로 말을 시작하는 정상 발화와 덤프를 가를 수 없다. 측정된 덤프는 5개였다. 선택 용어(D-65)는 세지
+/// 않는다 — 아무 낱말이나 받는 자리라 덤프를 가르는 데 보태지 않는다.
 const MIN_ECHO_TERMS: usize = 3;
 
-/// D-43: Qwen3-ASR 이 받은 용어 목록을 통째로 받아쓴 것을 텍스트 앞에서 지우고 남은 텍스트를 돌려준다(빈 문자열일 수
-/// 있다). 지울 것이 없으면 `None`. 실은 용어가 [`MIN_ECHO_TERMS`] 보다 적으면 지우지 않는다.
+/// D-43·D-65: Qwen3-ASR 이 받은 용어 목록을 통째로 받아쓴 것을 텍스트 앞에서 지우고 남은 텍스트를 돌려준다(빈 문자열일
+/// 수 있다). 지울 것이 없으면 `None`.
 ///
 /// transcribe.cpp 는 Qwen3-ASR 에 용어를 공백 하나로 이어 시스템 메시지에 넣는다(`transcribe-cpp-sys` 0.3.1
-/// `src/arch/qwen3_asr/model.cpp` 의 `encode_system_context`, 빈 용어는 뺀다). 모델이 그 문자열을 받아쓴 발화 앞에
-/// 그대로 내는 일이 있다. 그 문자열과 같은 접두일 때만 지운다: 용어의 순서·철자·대소문자가 같아야 하고, 허용하는
-/// 변형은 앞 공백과 낱말 사이 공백의 개수·종류뿐이다. 덤프 바로 뒤는 끝·공백·[`ECHO_TRAILING_PUNCTUATION`] 이어야
-/// 하고(`Tauri앱` 처럼 붙어 있으면 지우지 않는다), 뒤따르는 공백·문장 부호도 함께 지운다. 일부 용어만 나온 것,
-/// 쉼표로 이은 것, 텍스트 가운데에 나온 것은 지우지 않는다. 다른 계열은 용어를 다른 꼴로 실으므로 보지 않는다.
-fn strip_vocabulary_echo<'a>(arch: &str, text: &'a str, vocabulary: &[String]) -> Option<&'a str> {
+/// `src/arch/qwen3_asr/model.cpp` 의 `encode_system_context`, 빈 용어는 뺀다). 모델이 그 목록을 받아쓴 발화 앞에 내는
+/// 일이 있다. `vocabulary` 의 앞 `context_terms` 개는 선택 텍스트에서 뽑은 용어(D-20)이고 나머지는 사전 용어다.
+///
+/// - 사전 용어(빈 것은 빼고)가 [`MIN_ECHO_TERMS`] 개보다 적으면 지우지 않는다.
+/// - 맨 앞의 선택 용어 자리는 그 개수만큼 아무 낱말이어도 된다. 모델이 영어 일반 낱말을 음차하기 때문이다(`alpha` →
+///   「알파」). 낱말 하나는 공백·쉼표가 아닌 글자가 이어진 것이다.
+/// - 그 뒤의 사전 용어는 실은 순서·철자·대소문자 그대로 다 나와야 한다.
+/// - 낱말 사이는 공백·쉼표가 하나 이상 이어진 것이면 된다([`is_echo_separator`]).
+/// - 덤프 바로 뒤는 끝·공백·[`ECHO_TRAILING_PUNCTUATION`] 이어야 하고(`Tauri앱` 처럼 붙어 있으면 지우지 않는다), 뒤따르는
+///   공백·문장 부호도 함께 지운다.
+///
+/// 사전 용어 일부만 나온 것, 순서·대소문자가 다른 것, 선택 용어 자리 수가 다른 것, 텍스트 가운데에 나온 것은 지우지
+/// 않는다. 다른 계열은 용어를 다른 꼴로 실으므로 보지 않는다.
+fn strip_vocabulary_echo<'a>(
+    arch: &str,
+    text: &'a str,
+    vocabulary: &[String],
+    context_terms: usize,
+) -> Option<&'a str> {
     if !arch.eq_ignore_ascii_case(QWEN3_ASR) {
         return None;
     }
-    let loaded_terms = vocabulary
-        .iter()
-        .filter(|term| !term.trim().is_empty())
-        .count();
-    if loaded_terms < MIN_ECHO_TERMS {
+    let loaded = |term: &&String| !term.trim().is_empty();
+    let (context, dictionary) = vocabulary.split_at(context_terms.min(vocabulary.len()));
+    if dictionary.iter().filter(loaded).count() < MIN_ECHO_TERMS {
         return None;
     }
-    let mut words = vocabulary.iter().flat_map(|term| term.split_whitespace());
-    let mut rest = text.trim_start().strip_prefix(words.next()?)?;
-    for word in words {
-        let spaced = rest.trim_start();
-        if spaced.len() == rest.len() {
+    let slots = context.iter().filter(loaded).count();
+    let mut rest = text.trim_start();
+    let mut first = true;
+    // 첫 낱말 앞에는 구분자가 없고, 그 뒤 낱말마다 앞에 구분자가 하나 이상 있어야 한다.
+    let mut next_word = |rest: &'a str| -> Option<&'a str> {
+        if std::mem::take(&mut first) {
+            return Some(rest);
+        }
+        let skipped = rest.trim_start_matches(is_echo_separator);
+        (skipped.len() < rest.len()).then_some(skipped)
+    };
+    for _ in 0..slots {
+        rest = next_word(rest)?;
+        let end = rest.find(is_echo_separator).unwrap_or(rest.len());
+        if end == 0 {
             return None;
         }
-        rest = spaced.strip_prefix(word)?;
+        rest = &rest[end..];
+    }
+    for word in dictionary.iter().flat_map(|term| term.split_whitespace()) {
+        rest = next_word(rest)?.strip_prefix(word)?;
     }
     let boundary = |c: char| c.is_whitespace() || ECHO_TRAILING_PUNCTUATION.contains(&c);
     match rest.chars().next() {
         Some(c) if !boundary(c) => None,
         _ => Some(rest.trim_start_matches(boundary)),
+    }
+}
+
+/// 실은 용어 목록의 앞 몇 개가 선택 용어인가(D-65). 용어를 싣지 않았으면 선택 용어 자리도 없다.
+fn sent_context_terms(request: &SttRequest, run: &RunOptions) -> usize {
+    if run.vocabulary.is_empty() {
+        0
+    } else {
+        request.context_terms.min(run.vocabulary.len())
     }
 }
 
@@ -670,6 +715,7 @@ mod tests {
             pcm: Arc::from(vec![0.0f32; 160]),
             language: Some("ko".into()),
             vocabulary: vec!["쿠버네티스".into(), "kubectl".into()],
+            context_terms: 0,
             context_prompt: Some(Sensitive::from("앞 조각에서 말한 내용")),
         }
     }
@@ -901,6 +947,7 @@ mod tests {
             pcm: Arc::from(pcm),
             language: Some("ko".into()),
             vocabulary: Vec::new(),
+            context_terms: 0,
             context_prompt: None,
         };
         let stt = TranscribeCppStt::load(
@@ -956,6 +1003,7 @@ mod tests {
             pcm: Arc::from(vec![0.0f32; WARM_UP_SAMPLES]),
             language: Some("ko".into()),
             vocabulary: Vec::new(),
+            context_terms: 0,
             context_prompt: None,
         };
         // 앞 핸들이 쥔 녹음의 다음 조각: 지금 올라간 다른 모델이 아니라 제 모델로 전사한다.
@@ -983,6 +1031,7 @@ mod tests {
             pcm: Arc::from(vec![0.0f32; WARM_UP_SAMPLES * 5]),
             language: Some("ko".into()),
             vocabulary: Vec::new(),
+            context_terms: 0,
             context_prompt: None,
         };
         let ticket = stt.ticket();
@@ -1023,6 +1072,7 @@ mod tests {
                     pcm: Arc::from(vec![0.0f32; WARM_UP_SAMPLES]),
                     language: Some("ko".into()),
                     vocabulary: Vec::new(),
+                    context_terms: 0,
                     context_prompt: None,
                 };
                 tokio::spawn(async move { stt.transcribe(silence, cancel).await })
@@ -1078,12 +1128,12 @@ mod tests {
             .to_vec()
     }
 
-    /// D-43: Qwen3-ASR 이 용어 목록을 엔진이 실은 꼴 그대로(공백으로 이어) 맨 앞에 받아쓴 것만 지운다. 허용하는 변형은
-    /// 앞 공백, 낱말 사이 공백의 개수·종류, 덤프 뒤의 공백·문장 부호뿐이다.
+    /// D-43·D-65: Qwen3-ASR 이 실은 용어 목록을 통째로 맨 앞에 받아쓴 것만 지운다. 허용하는 변형은 앞 공백, 낱말 사이
+    /// 구분자(공백·쉼표)의 개수·종류, 덤프 뒤의 공백·문장 부호뿐이다.
     #[test]
     fn a_qwen_vocabulary_echo_is_removed_only_as_the_whole_list_in_front() {
         let terms = dictionary();
-        let strip = |text| strip_vocabulary_echo("qwen3_asr", text, &terms);
+        let strip = |text| strip_vocabulary_echo("qwen3_asr", text, &terms, 0);
 
         assert_eq!(
             strip("React useEffect Kubernetes talkloft Tauri 배포 스크립트 고쳐 줘"),
@@ -1102,10 +1152,19 @@ mod tests {
             strip("React useEffect Kubernetes talkloft Tauri?"),
             Some("")
         );
+        // 쉼표로 이은 것(D-65). 쉼표 뒤 공백은 없어도 된다.
+        assert_eq!(
+            strip("React, useEffect, Kubernetes, talkloft, Tauri. 배포"),
+            Some("배포")
+        );
+        assert_eq!(
+            strip("React,useEffect , Kubernetes talkloft,Tauri"),
+            Some("")
+        );
 
         for text in [
             "React useEffect Kubernetes talkloft 배포", // 일부만
-            "React, useEffect, Kubernetes, talkloft, Tauri 배포", // 쉼표로 이음
+            "React; useEffect; Kubernetes; talkloft; Tauri 배포", // 다른 구분자
             "react useeffect kubernetes talkloft tauri 배포", // 대소문자
             "useEffect React Kubernetes talkloft Tauri 배포", // 순서
             "ReactuseEffect Kubernetes talkloft Tauri 배포", // 낱말 사이 공백 없음
@@ -1118,8 +1177,8 @@ mod tests {
 
         // 다른 계열은 용어를 다른 꼴로 싣는다. 실은 용어가 없으면 지울 것도 없다.
         let echo = "React useEffect Kubernetes talkloft Tauri 배포";
-        assert_eq!(strip_vocabulary_echo("whisper", echo, &terms), None);
-        assert_eq!(strip_vocabulary_echo("qwen3_asr", echo, &[]), None);
+        assert_eq!(strip_vocabulary_echo("whisper", echo, &terms, 0), None);
+        assert_eq!(strip_vocabulary_echo("qwen3_asr", echo, &[], 0), None);
 
         // 엔진처럼 빈 용어는 빼고, 여러 낱말 용어는 낱말마다 본다.
         let multi = vec![
@@ -1132,10 +1191,93 @@ mod tests {
             strip_vocabulary_echo(
                 "qwen3_asr",
                 "React Testing Library Vitest Playwright 시험",
-                &multi
+                &multi,
+                0
             ),
             Some("시험")
         );
+    }
+
+    /// 선택 텍스트 ` alpha beta` 의 용어 둘을 사전 용어 앞에 실은 목록(D-20 맥락 방식).
+    fn with_selection() -> Vec<String> {
+        ["alpha", "beta"]
+            .into_iter()
+            .map(String::from)
+            .chain(dictionary())
+            .collect()
+    }
+
+    /// D-65: 맥락 방식의 덤프(2026-11-17 진단 기록 「증상」). 맨 앞의 선택 용어 자리는 그 개수만큼 아무 낱말이어도 되고
+    /// (모델이 음차한다), 쉼표로 이어도 지운다. 기록된 다섯 발화의 꼴(쉼표 넷, 공백 하나)에 말소리를 이어 붙인 것이다.
+    #[test]
+    fn an_echo_with_selection_terms_in_front_is_removed() {
+        let terms = with_selection();
+        let strip = |text| strip_vocabulary_echo("qwen3_asr", text, &terms, 2);
+
+        for (text, rest) in [
+            (
+                "알파, 베타, React, useEffect, Kubernetes, talkloft, Tauri 오늘 배포 끝났어.",
+                "오늘 배포 끝났어.",
+            ),
+            (
+                "알파 베타 React useEffect Kubernetes talkloft Tauri 회의 자료 보내 줘.",
+                "회의 자료 보내 줘.",
+            ),
+            (
+                "알파, 베타, React, useEffect, Kubernetes, talkloft, Tauri. 테스트 다시 돌려 볼게.",
+                "테스트 다시 돌려 볼게.",
+            ),
+            (
+                "알파, 베타, React, useEffect, Kubernetes, talkloft, Tauri, 점심 먹고 이어서 하자.",
+                "점심 먹고 이어서 하자.",
+            ),
+            (
+                "알파, 베타, React, useEffect, Kubernetes, talkloft, Tauri",
+                "",
+            ),
+            // 원래 철자, 섞인 구분자도 같다.
+            (
+                "alpha, beta React,useEffect Kubernetes, talkloft, Tauri 확인했어",
+                "확인했어",
+            ),
+        ] {
+            assert_eq!(strip(text), Some(rest), "{text}");
+        }
+    }
+
+    /// D-65: 넓힌 지우기가 정상 발화를 지우지 않는다. 선택 용어 자리 뒤에 사전 용어가 순서대로 다 나와야 하고, 사전 용어가
+    /// 2개 이하이면 지우지 않는다.
+    #[test]
+    fn selection_slots_do_not_strip_normal_speech() {
+        let terms = with_selection();
+        let strip = |text| strip_vocabulary_echo("qwen3_asr", text, &terms, 2);
+
+        for text in [
+            // 정상 발화가 용어로 시작한다.
+            "알파 베타 React 쪽 고쳐 줘",
+            "React 컴포넌트에서 useEffect 쓸 때 알려 줘",
+            "alpha 브랜치에 Kubernetes 설정 올렸어",
+            // 일부만 쏟았다.
+            "알파, 베타, React, useEffect, Kubernetes 배포",
+            "알파, 베타, React, useEffect, Kubernetes, talkloft, Tauri앱 배포",
+            // 선택 용어를 빼고 사전 용어만 쏟았다(자리 수가 다르다).
+            "React, useEffect, Kubernetes, talkloft, Tauri 배포",
+            "알파, React, useEffect, Kubernetes, talkloft, Tauri 배포",
+            // 순서가 바뀌었다.
+            "알파, 베타, useEffect, React, Kubernetes, talkloft, Tauri 배포",
+            "React, useEffect, Kubernetes, talkloft, Tauri, 알파, 베타 배포",
+            // 맨 앞이 아니다.
+            "그래서 알파, 베타, React, useEffect, Kubernetes, talkloft, Tauri",
+        ] {
+            assert_eq!(strip(text), None, "{text}");
+        }
+
+        // 사전 용어가 2개 이하이면 선택 용어가 몇 개든 지우지 않는다.
+        let two = ["alpha", "beta", "gamma", "React", "Tauri"].map(String::from);
+        let echo = "알파, 베타, 감마, React, Tauri 배포";
+        assert_eq!(strip_vocabulary_echo("qwen3_asr", echo, &two, 3), None);
+        // 같은 목록에서 선택 용어 수를 모르면(0) 앞 낱말이 사전 용어와 맞지 않아 지우지 않는다.
+        assert_eq!(strip_vocabulary_echo("qwen3_asr", echo, &two, 0), None);
     }
 
     /// D-43: 실은 용어가 2개 이하면 덤프처럼 보여도 지우지 않는다 — 그 용어로 말을 시작하는 정상 발화와 가를 수
@@ -1144,7 +1286,7 @@ mod tests {
     fn a_vocabulary_of_two_or_fewer_terms_is_never_stripped() {
         let qwen = |text, terms: &[&str]| {
             let terms: Vec<String> = terms.iter().map(|t| (*t).to_owned()).collect();
-            strip_vocabulary_echo("qwen3_asr", text, &terms).map(str::to_owned)
+            strip_vocabulary_echo("qwen3_asr", text, &terms, 0).map(str::to_owned)
         };
 
         for text in ["React 컴포넌트 고쳐 줘", "React.", "React, Vue 비교"] {
@@ -1193,13 +1335,13 @@ mod tests {
         };
         let text = " React useEffect Kubernetes talkloft Tauri 배포 다음 ";
 
-        let sent = clean_output("qwen3_asr", text, segments(), &terms);
+        let sent = clean_output("qwen3_asr", text, segments(), &terms, 0);
         assert!(sent.vocabulary_echo_removed);
         assert_eq!(sent.text.expose(), "배포 다음");
         assert_eq!(sent.segments[0].text.expose(), "배포");
         assert_eq!(sent.segments[1].text.expose(), "다음");
 
-        let not_sent = clean_output("qwen3_asr", text, segments(), &[]);
+        let not_sent = clean_output("qwen3_asr", text, segments(), &[], 0);
         assert!(!not_sent.vocabulary_echo_removed);
         assert_eq!(
             not_sent.text.expose(),
@@ -1211,9 +1353,50 @@ mod tests {
             "React useEffect Kubernetes talkloft Tauri.",
             Vec::new(),
             &terms,
+            0,
         );
         assert!(only_echo.vocabulary_echo_removed);
         assert_eq!(only_echo.text.expose(), "");
+
+        // 선택 용어 수를 받아 첫 조각에서도 그만큼 자리를 둔다(D-65).
+        let selection = with_selection();
+        let echoed = || {
+            vec![TimedSegment {
+                t0_ms: 0,
+                t1_ms: 0,
+                text: Sensitive::from("알파, 베타, React, useEffect, Kubernetes, talkloft, Tauri"),
+            }]
+        };
+        let with_count = clean_output(
+            "qwen3_asr",
+            "알파, 베타, React, useEffect, Kubernetes, talkloft, Tauri",
+            echoed(),
+            &selection,
+            2,
+        );
+        assert!(with_count.vocabulary_echo_removed);
+        assert_eq!(with_count.text.expose(), "");
+        assert_eq!(with_count.segments[0].text.expose(), "");
+        let without_count = clean_output(
+            "qwen3_asr",
+            "알파, 베타, React, useEffect, Kubernetes, talkloft, Tauri",
+            echoed(),
+            &selection,
+            0,
+        );
+        assert!(!without_count.vocabulary_echo_removed);
+    }
+
+    /// D-65: 요청이 알린 선택 용어 수가 지우기까지 간다. 용어를 버린 요청에서는 0이다.
+    #[test]
+    fn the_context_term_count_follows_the_sent_vocabulary() {
+        let req = SttRequest {
+            context_terms: 1,
+            ..request()
+        };
+        assert_eq!(sent_context_terms(&req, &run_options(&req, ALL, "m")), 1);
+        let dropped = run_options(&req, SttCapabilities::default(), "m");
+        assert_eq!(sent_context_terms(&req, &dropped), 0);
     }
 
     #[test]

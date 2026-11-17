@@ -58,6 +58,7 @@ async fn loopback_endpoints_bypass_env_proxy_but_remote_ones_use_it() {
         pcm: Arc::from(vec![0.0f32; 160]),
         language: None,
         vocabulary: Vec::new(),
+        context_terms: 0,
         context_prompt: None,
     };
     for base in [&closed, &localhost] {

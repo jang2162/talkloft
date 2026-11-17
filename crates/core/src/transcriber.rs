@@ -46,18 +46,29 @@ impl ContextTerms {
         self.lock().clone()
     }
 
-    /// 맥락 용어를 앞에 두고 `vocabulary` 를 잇는다. 대소문자 없이 겹치는 용어는 앞의 것만 남긴다.
-    pub fn ahead_of(&self, vocabulary: &[String]) -> Vec<String> {
+    /// 맥락 용어를 앞에 두고 `vocabulary` 를 잇는다. 대소문자 없이 겹치는 용어는 앞의 것만 남긴다. 둘째 값은 이은
+    /// 목록의 앞 몇 개가 맥락 용어인가다([`SttRequest::context_terms`], D-65).
+    pub fn ahead_of(&self, vocabulary: &[String]) -> (Vec<String>, usize) {
         let terms = self.snapshot();
         if terms.is_empty() {
-            return vocabulary.to_vec();
+            return (vocabulary.to_vec(), 0);
         }
         let mut seen = HashSet::new();
-        terms
+        let leading: Vec<String> = terms
             .into_iter()
-            .chain(vocabulary.iter().cloned())
             .filter(|t| seen.insert(t.to_lowercase()))
-            .collect()
+            .collect();
+        let count = leading.len();
+        let joined = leading
+            .into_iter()
+            .chain(
+                vocabulary
+                    .iter()
+                    .filter(|t| seen.insert(t.to_lowercase()))
+                    .cloned(),
+            )
+            .collect();
+        (joined, count)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
@@ -247,12 +258,14 @@ async fn run(
         }
         let context_prompt = (!joined.is_empty()).then(|| Sensitive::new(joined.clone()));
         let audio_ms = samples_ms(chunk.pcm.len());
+        let (vocabulary, context_terms) = settings
+            .context_terms
+            .ahead_of(settings.vocabulary.expose());
         let req = SttRequest {
             pcm: chunk.pcm,
             language: settings.language.clone(),
-            vocabulary: settings
-                .context_terms
-                .ahead_of(settings.vocabulary.expose()),
+            vocabulary,
+            context_terms,
             context_prompt: context_prompt.clone(),
         };
         let outcome = chain.transcribe_skipping(&req, None, &cancel, &skip).await;

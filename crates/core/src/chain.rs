@@ -505,6 +505,7 @@ fn fit_request(provider: &dyn SttProvider, req: &SttRequest) -> SttRequest {
             "provider ignores vocabulary; dropped"
         );
         req.vocabulary.clear();
+        req.context_terms = 0;
     }
     if !caps.context_prompt && req.context_prompt.is_some() {
         tracing::debug!(

@@ -603,7 +603,7 @@ fn hits_json(replaced: &Replaced) -> SensitiveText {
 }
 
 /// STT 실패 시도: [`attempts_value`] 의 칸에 조각 번호(`chunk`, 0부터)를 더한다(D-55).
-fn chunk_attempts_value(attempts: &[crate::transcriber::ChunkAttempt]) -> Value {
+pub(crate) fn chunk_attempts_value(attempts: &[crate::transcriber::ChunkAttempt]) -> Value {
     Value::Array(
         attempts
             .iter()

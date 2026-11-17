@@ -330,7 +330,10 @@ impl Store {
             .prepare_cached("SELECT deleted_at IS NOT NULL FROM utterance WHERE id = ?1")?;
         let mut gone = GoneUtterances::default();
         for id in ids {
-            match stmt.query_row([id], |row| row.get::<_, bool>(0)).optional()? {
+            match stmt
+                .query_row([id], |row| row.get::<_, bool>(0))
+                .optional()?
+            {
                 Some(true) => {
                     gone.deleted.insert(*id);
                 }

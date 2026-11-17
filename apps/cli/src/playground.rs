@@ -13,11 +13,14 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Subcommand};
 use talkloft_config::{ConfigSet, Platform};
+use talkloft_core::playground::SttReplay;
 use talkloft_core::playground::{
     self, ExperimentKind, ExperimentRequest, PlaygroundError, PromptView, ReplayContext,
     ReplayFrom, ReplayOutcome, RunReport, RunResult, TraceQuery, Variant,
 };
+use talkloft_engine::supervisor::{EngineSupervisor, SupervisorOptions};
 use talkloft_runtime::playground::{AssemblyChains, RunFiles};
+use talkloft_runtime::replay_stt::AssemblySttReplay;
 use talkloft_runtime::settings::{CliSettings, read_for_cli};
 use talkloft_store::{ReadOnlyStore, SettingsStore, UtteranceId};
 
@@ -106,8 +109,8 @@ struct ShowArgs {
 /// `replay`·`compare` 공통.
 #[derive(Args)]
 struct RunOptions {
-    /// 어느 단계부터 다시 돌리나: llm(치환 후 텍스트로 LLM 만), replace(STT 원문에 사전 치환부터), stt(보관된 오디오가
-    /// 있어야 한다 — 아직 없다)
+    /// 어느 단계부터 다시 돌리나: llm(치환 후 텍스트로 LLM 만), replace(STT 원문에 사전 치환부터), stt(보관된 오디오로
+    /// STT 부터 — `history.keep_recent_audio` 를 켠 뒤의 최근 발화만. `replay` 만)
     #[arg(long, default_value = "llm", value_parser = parse_from)]
     from: ReplayFrom,
     /// 예상 호출 수가 한 번에 100회를 넘어도 돌린다
@@ -404,11 +407,8 @@ pub(crate) fn run_experiment(
     confirmed: bool,
     too_many: TooManyCalls,
 ) -> Result<RunReport> {
-    // `--from stt` 는 DB 를 열기 전에 끝낸다 — 데이터 폴더가 없어도 같은 안내가 나간다.
-    if request.from == ReplayFrom::Stt {
-        return Err(PlaygroundError::NoAudio.into());
-    }
     let kind = request.kind;
+    let from = request.from;
     let data_dir = crate::settings::data_dir(data_dir)?;
     let settings = read_settings(&data_dir)?;
     let history = open_history(&data_dir)?;
@@ -424,6 +424,19 @@ pub(crate) fn run_experiment(
         estimate.max_calls
     );
     let chains = AssemblyChains::new(talkloft_runtime::Secrets::system());
+    // `--from stt` 만 STT 를 만든다. 엔진 워커는 이 실행 파일 자신이다(`talkloft eval` 과 같다). 이 기기 모델은
+    // 데이터 폴더의 `models/` 에서 찾는다.
+    let stt = (from == ReplayFrom::Stt).then(|| {
+        AssemblySttReplay::new(
+            &data_dir,
+            talkloft_runtime::Secrets::system(),
+            EngineSupervisor::with_options(SupervisorOptions {
+                gpu_allowed: true,
+                ..SupervisorOptions::default()
+            }),
+            talkloft_runtime::audio::vad_resources(None),
+        )
+    });
     let sink = RunFiles::in_data_dir(&data_dir);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -431,7 +444,12 @@ pub(crate) fn run_experiment(
         .context("비동기 런타임을 만들 수 없다")?;
     // 확인 검사는 core 의 실행 안에 있다 — 껍데기마다 따로 두면 빠뜨린 껍데기가 확인 없이 돈다.
     let report = runtime
-        .block_on(experiment.run(confirmed, &chains, &sink))
+        .block_on(experiment.run_with_stt(
+            confirmed,
+            &chains,
+            stt.as_ref().map(|s| s as &dyn SttReplay),
+            &sink,
+        ))
         .map_err(|error| match error {
             PlaygroundError::TooManyCalls { estimated, limit } => too_many(estimated, limit),
             other => other.into(),
@@ -543,6 +561,24 @@ fn render_report(report: &RunReport) -> String {
                 "원래: {} [{original_by}, 말투 {}]",
                 text_or_dash(o.final_text.as_ref().map(|t| t.expose().as_str())),
                 tone(o.tone_shift.as_deref(), o.ending_changes)
+            );
+            if report.from == ReplayFrom::Stt {
+                w!(
+                    out,
+                    "원래 STT: {}",
+                    text_or_dash(o.raw_text.as_ref().map(|t| t.expose().as_str()))
+                );
+            }
+        }
+        if let Some(stt) = &r.stt {
+            w!(
+                out,
+                "{} STT: {} [{}, {}, 조각 {}]",
+                r.variant,
+                text_or_dash(Some(stt.transcript.text.expose())),
+                stt.transcript.model.as_deref().unwrap_or("-"),
+                stt.status(),
+                stt.transcript.chunks.len()
             );
         }
         w!(out, "{}", render_result(r));

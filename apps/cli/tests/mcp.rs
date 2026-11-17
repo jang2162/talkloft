@@ -279,7 +279,11 @@ async fn stdout_carries_only_protocol_messages() {
         );
     }
     assert_eq!(ok(&replies[4])["results"][0]["replay"]["outcome"], "llm");
-    assert!(tool_error(&replies[5]).contains("보관된 오디오가 없다"));
+    // 보관 오디오가 없는 트레이스는 STT 를 만들지 않고 건너뛴다.
+    assert_eq!(
+        ok(&replies[5])["results"][0]["replay"]["reason"],
+        "no_audio"
+    );
     assert_eq!(replies[7]["error"]["code"], -32601);
     // 안내는 표준 오류로 나갔다.
     let stderr = session.stderr();

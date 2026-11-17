@@ -92,7 +92,7 @@ impl RecentAudio {
             let gone = gone(&ids);
             let oldest_allowed = now.0 - i64::from(settings.hours) * 3_600_000;
             // 새것부터.
-            kept.sort_by(|a, b| b.0.cmp(&a.0));
+            kept.sort_by_key(|(id, _)| std::cmp::Reverse(*id));
             let mut survivors = 0u32;
             for (id, path) in kept {
                 let recorded = i64::try_from(id.as_ulid().timestamp_ms()).unwrap_or(i64::MAX);
@@ -303,7 +303,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let audio = RecentAudio::in_data_dir(dir.path());
 
-        let kept = audio.keep(&off(), UtteranceId::new(), &[0.1; 1600]).unwrap();
+        let kept = audio
+            .keep(&off(), UtteranceId::new(), &[0.1; 1600])
+            .unwrap();
 
         assert_eq!(kept, None);
         assert!(!dir.path().join("audio").exists(), "폴더도 만들지 않는다");
@@ -315,7 +317,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let audio = RecentAudio::in_data_dir(dir.path());
         let id = UtteranceId::new();
-        let pcm: Vec<f32> = (0..16_000).map(|i| (i as f32 * 0.013).sin() * 0.7).collect();
+        let pcm: Vec<f32> = (0..16_000)
+            .map(|i| (i as f32 * 0.013).sin() * 0.7)
+            .collect();
 
         let path = audio.keep(&on(20, 24), id, &pcm).unwrap().unwrap();
 
@@ -360,7 +364,10 @@ mod tests {
             audio.keep(&on(20, 24), id, &[0.0; 160]).unwrap();
         }
 
-        assert_eq!(audio.prune(&on(20, 2), UnixMillis(NOW as i64), nothing_gone), 1);
+        assert_eq!(
+            audio.prune(&on(20, 2), UnixMillis(NOW as i64), nothing_gone),
+            1
+        );
         assert_eq!(stored(&audio), [fresh]);
     }
 
@@ -394,7 +401,11 @@ mod tests {
         assert_eq!(audio.prune(&on(20, 24), UnixMillis(NOW as i64), gone), 2);
         let mut left = vec![fresh_orphan, live];
         left.sort();
-        assert_eq!(stored(&audio), left, "방금 쓴 파일은 행이 아직 없어도 남는다");
+        assert_eq!(
+            stored(&audio),
+            left,
+            "방금 쓴 파일은 행이 아직 없어도 남는다"
+        );
     }
 
     #[test]
@@ -402,7 +413,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let audio = RecentAudio::in_data_dir(dir.path());
         for i in 0..3 {
-            audio.keep(&on(20, 24), id_at(NOW - i), &[0.0; 160]).unwrap();
+            audio
+                .keep(&on(20, 24), id_at(NOW - i), &[0.0; 160])
+                .unwrap();
         }
 
         assert_eq!(audio.prune(&off(), UnixMillis(NOW as i64), nothing_gone), 3);
@@ -414,7 +427,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let audio = RecentAudio::in_data_dir(dir.path());
         for i in 0..2 {
-            audio.keep(&on(20, 24), id_at(NOW - i), &[0.0; 160]).unwrap();
+            audio
+                .keep(&on(20, 24), id_at(NOW - i), &[0.0; 160])
+                .unwrap();
         }
         let foreign = audio.dir().join("notes.txt");
         fs::write(&foreign, "사람이 둔 파일").unwrap();

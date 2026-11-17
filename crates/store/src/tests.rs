@@ -1524,8 +1524,16 @@ fn context_utterances_are_found_per_profile() {
 #[test]
 fn gone_utterances_reports_tombstoned_and_missing() {
     let (store, device) = store_with_device();
-    let live = insert(&store, &device, UtteranceFields::new(UtteranceStatus::Inserted));
-    let deleted = insert(&store, &device, UtteranceFields::new(UtteranceStatus::Inserted));
+    let live = insert(
+        &store,
+        &device,
+        UtteranceFields::new(UtteranceStatus::Inserted),
+    );
+    let deleted = insert(
+        &store,
+        &device,
+        UtteranceFields::new(UtteranceStatus::Inserted),
+    );
     store.delete_utterance(&deleted.id).unwrap();
     let missing = UtteranceId::new();
 

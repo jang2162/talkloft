@@ -1,4 +1,5 @@
-//! `talkloft traces list|show|diff` (playground.md 「CLI」, D-17). 읽기 전용이다.
+//! `talkloft traces list|show|diff` (playground.md 「CLI」, D-17). 읽기 전용이다. `traces purge-audio` 만 기록 DB 를 열지
+//! 않고 데이터 폴더의 보관 오디오(최근 오디오 보관, D-17)를 지운다.
 //!
 //! 기록 DB 를 [`Store::open_read_only`] 로 연다. 앱이 쓰는 중이어도 읽고, 파일을 만들거나 마이그레이션하지 않는다.
 //! 거르기와 JSON 조립은 core 플레이그라운드 서비스([`talkloft_core::playground::select_traces`]·
@@ -48,6 +49,8 @@ enum TracesCommand {
     Show(ShowArgs),
     /// 단계별 텍스트 변화: STT 원문 → 사전 치환 → 최종 → 수정
     Diff(DiffArgs),
+    /// 보관된 최근 오디오(`history.keep_recent_audio`)를 지금 모두 지운다. 기록 DB 가 있는 폴더의 audio/recent/ 를 비운다
+    PurgeAudio,
 }
 
 #[derive(Args)]
@@ -102,8 +105,12 @@ fn dispatch(args: TracesArgs) -> Result<()> {
         Some(db) => db,
         None => default_db_path()?,
     };
+    if let TracesCommand::PurgeAudio = args.command {
+        return purge_audio(&db, args.json);
+    }
     let store = open(&db, DbHint::DbFile)?;
     let value = match args.command {
+        TracesCommand::PurgeAudio => unreachable!("handled above"),
         TracesCommand::List(list) => {
             let rows = list_rows(&store, &list)?;
             if !args.json {
@@ -130,6 +137,27 @@ fn dispatch(args: TracesArgs) -> Result<()> {
         }
     };
     output::print(&format!("{}\n", serde_json::to_string_pretty(&value)?))?;
+    Ok(())
+}
+
+/// 기록 DB 가 있는 데이터 폴더의 보관 오디오를 모두 지운다. 기록 DB 는 열지 않는다 — 기록의 `audio_path` 는 그대로
+/// 남고, 다시 돌리기는 파일이 없는 트레이스를 `no_audio` 로 건너뛴다.
+fn purge_audio(db: &Path, json: bool) -> Result<()> {
+    let data_dir = db.parent().unwrap_or_else(|| Path::new("."));
+    let audio = talkloft_runtime::recent_audio::RecentAudio::in_data_dir(data_dir);
+    let dir = audio.dir();
+    let removed = audio
+        .purge()
+        .map_err(|e| anyhow!("{}: 보관 오디오를 지우지 못했다: {e}", dir.display()))?;
+    if json {
+        let value = serde_json::json!({ "removed": removed, "dir": dir.display().to_string() });
+        output::print(&format!("{}\n", serde_json::to_string_pretty(&value)?))?;
+    } else {
+        output::print(&format!(
+            "보관 오디오 {removed}개를 지웠다({})\n",
+            dir.display()
+        ))?;
+    }
     Ok(())
 }
 

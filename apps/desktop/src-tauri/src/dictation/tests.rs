@@ -5573,3 +5573,34 @@ async fn a_command_recording_is_not_kept_for_retry() {
     assert!(rig.retry().is_none());
     assert_eq!(rig.last_pill(), Some(no_retry_audio_notice()));
 }
+
+/// D-66: LLM 을 끈 프로필(`llm.enabled: false`)에서는 선택 텍스트를 LLM 에 보내지 않는다 — 명령을 시작하지 않는다.
+#[tokio::test]
+async fn a_profile_with_llm_off_does_not_start_a_command() {
+    let rig = command_rig_with(
+        FakeOutput::new(vec![slack()]).selecting(SELECTED, true),
+        &LONG_WORDS,
+        |dir| {
+            let path = dir.join("profiles.yaml");
+            let text = fs::read_to_string(&path).unwrap().replace(
+                "    llm: { style: casual }",
+                "    llm: { style: casual, enabled: false }",
+            );
+            fs::write(&path, text).unwrap();
+        },
+    );
+    assert!(
+        rig.dictation
+            .handle(&edit_selection(CommandKind::Start))
+            .is_none()
+    );
+    assert!(!rig.dictation.is_recording());
+    assert_eq!(
+        rig.last_pill(),
+        Some(command_notice(CommandReason::LlmDisabled))
+    );
+    // 선택 텍스트를 읽지도 않는다.
+    assert_eq!(rig.output.selection_reads.load(Ordering::SeqCst), 0);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(rig.utterance_count(), 0);
+}

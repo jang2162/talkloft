@@ -29,10 +29,10 @@
 - `context.selected_text: false` 는 명령 방식을 막지 않는다.
 - replay: 선택을 저장하지 않은 `command` 트레이스는 부르지 않고 건너뛴다.
 
-## 열린 것(코디네이터가 사용자에게 물음)
+## 사용자 결정(2026-11-17, D-66)
 
-- Q1 체인이 모두 실패했을 때: 실패 경로를 `command::on_chain_failure` 한 함수에 모은다. 지금은 추천 (가)(패널 없음, 알림, `failed`)로 두고 답에 따라 갈래를 바꾼다.
-- Q2 `llm.enabled: false`: 판정 자리 `command::llm_allowed(profile)` 하나. 지금은 추천 (가)(늘 허용).
+- Q1 (가): 체인이 모두 실패하면 패널 없이 알림, `failed`, 선택·클립보드 그대로(`command::on_chain_failure`).
+- Q2 (나): `llm.enabled: false` 프로필은 명령을 시작하지 않고 알림(`command::llm_allowed`).
 
 ## 검토 초점
 

@@ -48,10 +48,11 @@ pub(super) fn policy(
     })
 }
 
-/// 프로필의 LLM 설정으로 명령 방식을 시작해도 되는가(코디네이터 질문 Q2). 지금은 늘 된다 — `llm.enabled` 는 정리
-/// (D-29 `disabled`)의 스위치이고, 명령 방식은 지시가 짧아도 LLM 을 건너뛰지 않는다.
-pub(super) fn llm_allowed(_profile: Option<&Profile>) -> bool {
-    true
+/// 프로필의 LLM 설정으로 명령 방식을 시작해도 되는가(D-66, 사용자 결정). 프로필이 `llm.enabled: false` 면 아니다 —
+/// 사용자가 그 프로필에서 글을 LLM 에 보내지 않으려고 껐을 수 있고, 명령 방식은 선택 텍스트까지 보낸다. 프로필 없음은
+/// 정리가 켜진 기본값이다.
+pub(super) fn llm_allowed(profile: Option<&Profile>) -> bool {
+    profile.is_none_or(|p| p.llm.enabled)
 }
 
 /// 접근성으로 읽은 결과로 명령을 시작할지. `Ok(None)` 이면 복사 키로 읽어야 한다(접근성으로 판단할 수 없고 프로필이

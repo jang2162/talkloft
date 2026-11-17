@@ -247,9 +247,11 @@ impl Assembly {
     }
 
     /// 명령 방식(D-20)의 체인([`Assembly::profile_command_chain`])으로 준비 운전할 제공자. 규칙은
-    /// [`Assembly::warm_up_target`] 과 같되 프로필 `llm.enabled` 는 보지 않는다 — 명령 방식은 정리 스위치와 상관없이
-    /// LLM 을 부른다.
+    /// [`Assembly::warm_up_target`] 과 같다(정리가 꺼진 프로필은 명령 방식도 시작하지 않는다, D-66).
     pub fn command_warm_up_target<'a>(&'a self, profile: Option<&'a Profile>) -> Option<&'a str> {
+        if profile.is_some_and(|p| !p.llm.enabled) {
+            return None;
+        }
         self.self_hosted_first(talkloft_config::command_chain(
             profile,
             &self.config.config.llm.chain,

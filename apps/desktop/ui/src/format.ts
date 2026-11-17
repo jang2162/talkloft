@@ -241,7 +241,7 @@ export function commandReasonText(reason: CommandReason): string {
     case "too_long":
       return `선택 텍스트가 너무 길어요(${reason.chars.toLocaleString("ko-KR")}자, 최대 ${reason.max.toLocaleString("ko-KR")}자)`;
     case "llm_disabled":
-      return "이 프로필은 LLM 이 꺼져 있어 선택 텍스트를 고칠 수 없어요";
+      return "이 프로필은 LLM 이 꺼져 있어요";
     case "rewrite_failed":
       return "선택 텍스트를 다시 쓰지 못했어요. 선택은 그대로예요";
   }

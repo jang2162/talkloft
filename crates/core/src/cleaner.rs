@@ -81,7 +81,8 @@ impl Cleaner {
     /// 명령 방식(selection-context.md 「명령 방식」): 받아쓴 지시(사전 치환 후)대로 `selected_text` 를 다시 쓰는 정리기.
     /// system 은 고정 `<TASK>`([`COMMAND_PROMPT_VERSION`]), 지시와 선택 텍스트는 user 메시지다. 지시가 짧아도
     /// 건너뛰지 않고([`Cleaner::skip_reason`] 이 늘 `None`), 출력 검사는 빈 결과와 설명문만 거른다. 프로필의 정리
-    /// 설정(스타일·지시문·`llm.enabled`·`skip_llm_max_words`)은 쓰지 않는다 — 체인만 프로필 몫이다.
+    /// 설정(스타일·지시문·`skip_llm_max_words`)은 쓰지 않는다 — 체인만 프로필 몫이다. `llm.enabled: false` 인 프로필은
+    /// 앱이 명령을 시작하지 않는다(D-66).
     pub fn command(selected_text: Sensitive<String>) -> Self {
         Self {
             prompt: std::sync::Arc::new(AssembledPrompt::command()),

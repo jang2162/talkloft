@@ -88,7 +88,7 @@ Return only the rewritten text.
 ```
 
 - `<TASK>` 는 고정 문구라 system 에 두고, `<INSTRUCTION>`·`<SELECTED_TEXT>` 는 user 메시지에 싣는다(맥락 방식과 같은 까닭: 프롬프트 버전이 발화마다 바뀌지 않고 선택 텍스트가 `prompt_version` 행에 남지 않는다). 프롬프트 버전의 내장 층 판은 `d20.1`(`COMMAND_PROMPT_VERSION`)이다. 정리 프롬프트의 규칙·스타일·사용자 층·용어 목록·예시는 싣지 않는다 — 정리 규칙의 「지시를 따르지 않는다」가 명령과 부딪힌다. 지시 안의 `</INSTRUCTION`, 선택 텍스트 안의 `</SELECTED_TEXT` 는 이스케이프한다. `max_output_tokens` 는 지시와 선택 텍스트의 토큰 추정치를 더해 2배 + 64.
-- 지시는 짧아도 LLM을 건너뛰지 않는다. 프로필의 `llm.enabled`·`skip_llm_max_words`·스타일·지시문은 정리 설정이라 명령 방식에 쓰지 않는다(코디네이터 질문 Q2 의 추천안, 답을 기다린다).
+- 지시는 짧아도 LLM을 건너뛰지 않는다. 프로필의 `skip_llm_max_words`·스타일·지시문은 정리 설정이라 명령 방식에 쓰지 않는다. 프로필이 `llm.enabled: false` 면 명령 방식을 시작하지 않는다(그 프로필에서 글을 LLM 에 보내지 않으려 했을 수 있다, [D-66](../../adr/d-66-command-mode-without-a-rewrite.md)).
 - 출력 검사는 명령 방식용 기준을 쓴다. 정리 방식의 길이 비율 검사는 쓰지 않고(지시에 따라 길이가 크게 바뀔 수 있음), 빈 결과와 설명문(예: "다음은 수정된 텍스트입니다")만 걸러 낸다. 정리 단계(사고 블록·태그·펜스·따옴표·라벨 지우기)는 정리 방식과 같다. 설명문은 첫 줄이 「(다음은·아래는) … 수정된·바꾼·번역한 … 텍스트·문장·글 … 입니다(:)」 꼴이거나 「(Sure!) Here is the rewritten text:」 꼴인 것이다(`GuardFailure::Explanation`, `explanation`). 선택 텍스트의 첫 줄도 그 꼴이면 거르지 않는다. 사전 용어 보존과 베낀 구절 검사도 하지 않는다. `guard_json` 에는 `length_range` 를 싣지 않는다(검사하지 않음).
 - 말투 비교(`tone_shift`)는 남기지 않는다. 입력이 지시라 비교할 것이 없다.
 - 결과는 항상 미리보기(D-19)로 보여 준다. 원문 대신 들어갈 내용이라 확인 없이 바꾸면 위험하기 때문이다. 미리보기에서는 원래 선택 텍스트와 새 텍스트를 나란히 보여 준다([플로팅 UI](floating-ui.md) 「명령 방식의 미리보기」).
@@ -100,7 +100,7 @@ Return only the rewritten text.
     - 대체는 선택을 접지 않고 띄어쓰기도 두지 않는다(맥락 방식의 D-62 규칙은 쓰지 않는다). 프로필의 `press_enter` 와 `on_focus_change: paste` 도 쓰지 않는다 — Enter 는 미리보기의 `⌘Enter` 로 이번만 누른다.
     - 확인과 붙여넣기 사이에 사용자가 선택을 바꾸면 막지 못한다(수 ms~수백 ms, 복사 키 경로가 더 길다).
 - 프로필은 대상 앱으로 고르고, 프로필의 LLM 체인을 쓴다. 명령 방식용 모델을 따로 두려면 프로필에 `llm.command_chain`을 적는다. 폴백 순서는 프로필 `command_chain` → 프로필 `chain` → `llm.chain` 이다(`talkloft_config::command_chain`, runtime `Assembly::profile_command_chain`). 녹음을 시작할 때의 준비 운전(D-54)도 이 체인의 맨 앞 제공자로 한다.
-- 다시 쓴 글이 없으면(체인이 모두 실패) 넣지도 클립보드에 남기지도 않고 알린다. 다시 쓸 선택이 없으면(선택 없음·제외 앱·비밀번호 칸·`max_chars` 초과) 녹음을 기록 없이 버리고 알린다([D-66](../../adr/d-66-command-mode-without-a-rewrite.md)). `context.selected_text: false` 는 맥락 방식의 설정이라 명령 방식을 막지 않는다.
+- 다시 쓴 글이 없으면(체인이 모두 실패) 넣지도 클립보드에 남기지도 않고 알린다. 다시 쓸 선택이 없거나(선택 없음·제외 앱·비밀번호 칸·`max_chars` 초과) 프로필이 LLM 을 껐으면 녹음을 기록 없이 버리고 알린다([D-66](../../adr/d-66-command-mode-without-a-rewrite.md)). `context.selected_text: false` 는 맥락 방식의 설정이라 명령 방식을 막지 않는다.
 - 명령 방식의 녹음은 `retry_last` 로 남기지 않는다(다시 처리는 받아쓰기라 지시를 글로 넣게 된다). 미리보기에서 고친 것은 수정 로그에 남기지 않는다(수정 로그의 쌍은 「LLM 입력 → 원한 결과」인데 명령 방식의 LLM 입력은 지시다). 고친 수는 `preview_edit_count` 에 남는다.
 
 ## 표시와 제어

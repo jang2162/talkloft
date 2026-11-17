@@ -148,6 +148,6 @@ context:
 | `selected_text_len`, `selected_text_hash` | 길이와 해시 |
 | `selection_source` | `accessibility`, `copy_fallback` |
 
-플레이그라운드(D-17)의 `replay`는 저장된 선택 텍스트로 같은 조건을 재현한다. 저장하지 않은 경우에는 맥락 없이 재현하고 그 사실을 표시한다.
+플레이그라운드(D-17)의 `replay`는 저장된 선택 텍스트로 같은 조건을 재현한다. 저장하지 않은 경우에는 맥락 없이 재현하고 그 사실을 표시한다. `--from stt`(보관된 오디오로 STT 부터)도 저장된 선택 텍스트에서 STT 용어를 다시 뽑아 앞에 둔다(위 「STT 단계」).
 
 - 명령 방식(`mode = command`) 트레이스는 명령 프롬프트와 명령 체인(프로필 `command_chain` → `chain` → `llm.chain`)으로 다시 쓴다. 변형의 `llm`(체인)은 명령 체인도 바꾼다. 선택 텍스트를 저장하지 않았으면 다시 쓸 글이 없어 부르지 않고 건너뛴다(`skipped`, 사유 `no_selection`, `context = not_stored`). 사람용 줄은 「선택 텍스트를 저장하지 않아 다시 쓰지 않음」이다.

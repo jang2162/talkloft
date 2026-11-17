@@ -153,3 +153,53 @@ flowchart LR
 
 - 표 3 E(영어 250자 선택)에서 깨끗한 입력 하나의 종결 어미가 「봅니다」→「봐」로 바뀌었다(1/15). 다른 변형에서는 없었다. `<CONTEXT_RULES>` 의 「말투는 화자 것을 지킨다」가 긴 영어 선택에서 흔들릴 수 있다는 신호다. 표본 하나다.
 - 2026-11-14 판단 기록의 「덤」은 결과 텍스트만 보고 정리 모델 탓으로 적었다. 결과에 말하지 않은 낱말이 붙으면 `traces show` 의 STT 조각(`stt.chunks`)부터 봐야 단계를 가를 수 있다.
+
+## D-65 (2026-11-17)
+
+사용자 결정(「추천대로」)으로 「고칠 안」의 안 1을 했다. 결정은 [D-65](../../adr/d-65-vocabulary-echo-with-selection-terms.md)다. 브랜치 `fix/echo-strip-selection-terms`, 기준 main `ed8f752`.
+
+### 바꾼 것
+
+- `SttRequest::context_terms`: 용어 목록 앞 몇 개가 선택 용어인가. `ContextTerms::ahead_of` 가 이은 목록과 함께 그 수를 돌려주고 `StreamingTranscriber` 가 조각마다 싣는다. 체인이 용어를 비우면(`fit_request`) 0이다.
+- 엔진 `strip_vocabulary_echo`(crates/engine/src/stt.rs): 맨 앞 선택 용어 자리는 그 수만큼 아무 낱말, 그 뒤 사전 용어는 순서·철자 그대로 전부, 구분자는 공백·쉼표. 사전 용어 3개 이상일 때만. 선택 용어가 없는 요청에도 쉼표 구분자를 받는다.
+- 원격 STT(D-55)의 지우기는 그대로다. `OpenAiCompatibleStt` 는 새 칸을 쓰지 않고 `talkloft-llm` 시험은 고치지 않고 통과했다(요청 리터럴에 칸만 더함). Whisper(D-39)는 용어를 받지 않아 지울 것이 없다.
+- 평가 STT 캐시 형식 5 → 6. 쉼표 덤프를 지우지 않던 빌드의 전사가 같은 키로 적중하지 않게 했다(D-43과 같은 이유).
+
+### 기록된 조각 400개에 대 보기
+
+새 구현(엔진 함수 그대로, 잠시 둔 ignored 시험으로 불러 돌린 뒤 지웠다)을 기록 DB(`talkloft.db`, 읽기 전용으로 열었다)의 조각 400개(발화 345건)에 돌렸다. 조각마다 실은 용어 목록은 선택 텍스트에서 다시 뽑은 용어와 사전으로 만들고 트레이스의 `vocabulary_hash` 와 맞췄다(399/400 일치, 맞지 않은 1조각은 사전 용어가 하나도 없어 결과와 상관없다). 받아쓴 내용은 저장소 밖 임시 폴더에만 두었다.
+
+| 조각 | 수 | 지운 것 |
+| --- | --- | --- |
+| 선택 용어가 실린 조각 | 60 | 5 (덤프 5조각 전부: `…6EYNDM`, `…SXVGPG`, `…07XQAA`, `…K5WVHZ`, `…E83XPV` 의 첫 조각, 지운 뒤 빈 조각) |
+| 선택 용어가 없는 조각(Whisper 포함) | 340 | 0 |
+
+- 잡힌 수 5/5, 오탐 0/395. 진단 때 정규식으로 흉내 낸 값과 같다.
+- 사전 용어만 실은 덤프 17조각은 D-43이 이미 지운 뒤라 기록에 없어 이 표본으로는 다시 잴 수 없다.
+
+### 시험과 구분력
+
+- 새 시험: `talkloft-engine` `an_echo_with_selection_terms_in_front_is_removed`(증상 꼴 5가지 + 원래 철자·섞인 구분자), `selection_slots_do_not_strip_normal_speech`(용어로 시작하는 정상 발화, 일부만, 자리 수가 다름, 순서 바뀜, 맨 앞 아님, 사전 용어 2개), `the_context_term_count_follows_the_sent_vocabulary`. 기존 시험에 쉼표 덤프·첫 조각 수 전달을 더했다. `talkloft-core` `the_context_term_count_is_what_leads_the_joined_list`, 기존 `context_terms_go_ahead_of_the_vocabulary_and_follow_changes`·`stt_drops_fields_the_provider_cannot_take` 에 수를 더했다.
+- 되돌려 본 것(커밋 뒤 하나씩 바꿔 돌리고 직접 되돌림, `git status` 깨끗함 확인):
+
+| 되돌린 부분 | 실패한 시험 |
+| --- | --- |
+| 음차 자리(선택 용어를 철자 그대로 요구) | `an_echo_with_selection_terms_in_front_is_removed`, `the_engine_output_loses_the_echo_of_the_vocabulary_it_was_sent` |
+| 쉼표 구분자(공백만) | 위 둘 + `a_qwen_vocabulary_echo_is_removed_only_as_the_whole_list_in_front` |
+| 수 전달: 조각 요청에 0 | `context_terms_go_ahead_of_the_vocabulary_and_follow_changes` |
+| 수 전달: `ahead_of` 가 0 | 위 + `the_context_term_count_is_what_leads_the_joined_list` |
+| 수 전달: 용어를 비울 때 수를 남김 | `stt_drops_fields_the_provider_cannot_take` |
+| 수 전달: 엔진이 요청의 수를 버림 | `the_context_term_count_follows_the_sent_vocabulary` |
+
+- 검증: `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 통과, `cargo test --workspace --no-fail-fast` 1684 통과·0 실패·56 ignored(`paste::macos` 5개 포함), UI `pnpm test` 153 통과, `typecheck`·`lint` 통과. 바인딩은 바뀌지 않았다(`SttRequest` 는 UI 타입이 아니다).
+
+### D-47 `dev` 평가
+
+- 걸리지 않는다고 판단했다. D-47의 규칙은 정리 결과를 바꾸는 기능 작업(순서 1·2)에 걸고, D-53은 기본 설정을 바꾸지 않는 작업이면 근거를 적고 건너뛸 수 있게 했다. 이 작업은 기본 설정을 바꾸지 않는다.
+- `dev` 평가에는 선택 텍스트가 없어(`context_terms` 0) 바뀌는 것은 사전 용어만 실은 덤프의 쉼표 구분자뿐이다. D-43 빌드의 `dev` 3회(120항목)에서 STT 원문에 사전 용어가 `verbatim` 보다 많이 든 항목이 0이었으므로, 사전 용어 5개를 쉼표로 이은 덤프가 든 원문도 없다. 실행마다 바뀐 항목도 0/40이었다. 그래서 `dev` 수치는 바뀌지 않는다고 본다.
+- 그래도 잰다면: D-43 「다시 재는 법」의 조건 「넘김」 폴더로 `talkloft eval --split dev --stt local-qwen --config-dir <폴더> --no-cache` 를 `fast` 로 돌린다(D-43은 3회). 걸린 시간 기록은 찾지 못했다. 평가 오디오 폴더 전체(dev·holdout 67개)가 약 10분 분량이라 dev 40발화 STT만 도는 1회는 몇 분으로 추정한다(잰 값 아님). 캐시 형식을 올렸으므로 다음 `fast` 평가는 어차피 STT를 다시 돈다.
+
+### 남은 것
+
+- 실제 앱 확인은 하지 않았다(브리프 범위 밖). 선택 텍스트 맥락 받아쓰기에서 덤프가 지워지는지는 다음 음성 확인 때 `stt_params_json` 의 `vocabulary_echo_chunks` 로 본다.
+- 안 3(말소리 앞 첫 조각의 원인)은 최근 오디오 보관 뒤로 미뤘다.

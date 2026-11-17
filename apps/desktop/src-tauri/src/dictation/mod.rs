@@ -361,7 +361,6 @@ impl State {
             let profiles = preview::reclean_profiles(assembly)
                 .into_iter()
                 .filter(|_| open.command.is_none())
-                .into_iter()
                 .zip(1u32..)
                 .map(|((_, p), number)| PreviewProfile {
                     number,

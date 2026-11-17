@@ -1,6 +1,6 @@
 # D-20 선택 텍스트 맥락과 명령 편집
 
-- 상태: 확정 (2026-10-10). 후속 6단계. 기존 로드맵의 "음성 명령 편집"을 대체. [D-39](d-39-whisper-no-stt-vocabulary.md)에서 보완(STT 용어 목록에 더한 용어는 Whisper에 넘기지 않는다). [D-62](d-62-selection-copy-fallback-fixes.md)에서 보완(VS Code 계열 빈 선택 복사는 선택 없음, 복사 키로 읽은 선택은 같은 창이면 화살표로 접음, 접근성으로 읽은 편집 칸 뒤 띄어쓰기)
+- 상태: 확정 (2026-10-10). 후속 6단계. 기존 로드맵의 "음성 명령 편집"을 대체. [D-39](d-39-whisper-no-stt-vocabulary.md)에서 보완(STT 용어 목록에 더한 용어는 Whisper에 넘기지 않는다). [D-62](d-62-selection-copy-fallback-fixes.md)에서 보완(VS Code 계열 빈 선택 복사는 선택 없음, 복사 키로 읽은 선택은 같은 창이면 화살표로 접음, 접근성으로 읽은 편집 칸 뒤 띄어쓰기). [D-66](d-66-command-mode-without-a-rewrite.md)에서 보완(명령 방식에서 다시 쓴 글이 없거나 다시 쓸 선택이 없으면 아무것도 넣지 않음)
 - 설계: [docs/guides/design/selection-context.md](../guides/design/selection-context.md)
 
 ## 결정

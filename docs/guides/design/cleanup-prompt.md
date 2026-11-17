@@ -125,6 +125,8 @@ LLM 응답은 아래 순서로 처리한다. 정리 단계에서 고칠 수 있�
     - 대소문자를 무시하고, 출력에 부분 문자열로 있으면 보존한 것으로 본다. 대소문자 고침은 잃은 것이 아니다.
 5. 선택 텍스트 베끼기(맥락 방식, [D-20](selection-context.md#맥락-방식)): 결과에 선택 텍스트의 20자 이상 구절이 그대로 있고 그 구절이 입력(사전 치환 후 텍스트)에는 없으면 `InvalidOutput`. 공백 묶음은 한 칸으로 맞춰 비교한다(줄바꿈·띄어쓰기만 바꿔도 같은 구절이다). 선택 텍스트가 없으면 이 검사는 없다.
 
+명령 방식([D-20](selection-context.md#명령-방식))은 같은 정리 단계 뒤에 2(빈 결과)와 설명문만 본다. 설명문은 첫 줄이 「다음은 수정된 텍스트입니다:」·「Here is the rewritten text:」 꼴인 것이다(`failure: explanation`, 다시 쓸 선택 텍스트의 첫 줄도 그 꼴이면 거르지 않는다). 3~5는 하지 않는다 — 지시에 따라 길이가 크게 바뀔 수 있고, 입력이 지시라 용어·베낀 구절을 볼 것이 없다. 그 응답의 `guard_json` 에는 `length_range` 가 없다(`input_chars` 는 선택 텍스트의 글자 수, `length_ratio` 는 참고 값).
+
 기준값(스타일별 길이 비율 범위, 30%)은 core `GuardSettings`의 기본값이고 앱 내장값만 둔다(D-29). 설정 키는 없다. 평가는 `talkloft eval`의 `--guard-*` 인자([평가](evaluation.md) 「채점 도구」)로 기준값을 바꿔 돌리고, 고른 값은 D-45로 내장값에 고정했다. 기준을 바꿀 수는 있어도 검사를 끌 수는 없다.
 
 검사 결과는 응답마다 `guard_json`에 항목·수치로 남긴다: `{provider, passed, failure, removed{think_blocks, transcript_tags, code_fences, quotes, labels}, input_chars, output_chars, length_ratio, length_range, terms_total, terms_missing, term_loss, max_term_loss, copied_chars}`(`copied_chars` 는 베낀 가장 긴 구절의 글자 수, 없으면 싣지 않는다). 빠진 용어의 이름은 내용이라 넣지 않는다. 검사에 걸린 사유(항목·수치)는 디버그 로그에, 응답 원문은 `llm_raw_output`과 내용 디버그 모드 로그에만 남긴다([로그](logging.md) 「남기는 것과 남기지 않는 것」). 모든 제공자가 걸려 `raw`로 끝나면 기록의 `llm_skipped_reason`은 `fallback_invalid_output`이고, `llm_raw_output`에는 마지막으로 걸린 응답이 남는다.

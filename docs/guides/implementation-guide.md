@@ -33,7 +33,7 @@
 | 7 | 받아쓴 텍스트는 녹음을 시작한 앱이 아직 앞에 있을 때만 붙여넣는다. 클립보드는 읽기 영수증을 받은 뒤, 아직 우리가 갖고 있을 때만 복원한다 | [D-11](../adr/d-11-text-insertion.md) |
 | 8 | 맥락으로 쓴 선택 텍스트는 덮어쓰지 않는다 | [D-20](../adr/d-20-selection-context.md) |
 | 9 | 사용자 프롬프트 층은 기본 규칙 뒤에 추가만 된다. 답변 금지 규칙과 출력 검사는 끌 수 없다 | [D-12](../adr/d-12-cleanup-prompt.md), [D-17](../adr/d-17-playground.md) |
-| 10 | LLM 체인 끝에는 항상 `raw`가 있다. 어떤 실패에도 무언가는 입력되거나 클립보드에 남는다(취소 제외) | [D-08](../adr/d-08-provider-interface.md) |
+| 10 | LLM 체인 끝에는 항상 `raw`가 있다. 어떤 실패에도 무언가는 입력되거나 클립보드에 남는다(취소 제외). 선택 텍스트 명령 방식은 예외다: `raw` 는 지시라 넣지 않고, 다시 쓸 선택이 없으면 녹음을 버린다 | [D-08](../adr/d-08-provider-interface.md), [D-66](../adr/d-66-command-mode-without-a-rewrite.md) |
 | 11 | 앱은 사용자가 시킨 일에만 네트워크를 쓴다: 모델 받기, 설정한 LLM 호출(녹음을 시작할 때 그 발화가 부를 자체 서버의 준비 운전 포함), 설정한 원격 STT 호출, API 키 확인, 원격 STT 연결 확인(누를 때만). 카탈로그를 받아 오거나 사용 기록을 보내지 않고, 원격 서버가 살아 있는지 주기적으로 묻지 않는다 | [D-22](../adr/d-22-models.md), [D-24](../adr/d-24-logging.md), [D-54](../adr/d-54-llm-warm-up-at-recording-start.md), [D-55](../adr/d-55-remote-stt-and-stt-chain.md) |
 | 12 | 모델은 카탈로그의 고정 리비전에서 받고 sha256이 맞아야 쓴다 | [D-22](../adr/d-22-models.md) |
 | 13 | `talkloft` CLI의 `--json` 출력과 `talkloft mcp`의 표준 출력은 기계용이다. 로그나 안내 문구를 섞지 않는다 | [D-17](../adr/d-17-playground.md), [D-24](../adr/d-24-logging.md) |

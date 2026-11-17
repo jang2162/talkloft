@@ -17,6 +17,17 @@ use crate::sensitive::Sensitive;
 /// 아래 문구를 하나라도 바꾸면 올린다 — 같은 값이면 기본 층이 같다고 읽힌다.
 pub const BASE_PROMPT_VERSION: &str = "d12.1";
 
+/// 명령 방식(D-20)의 system 프롬프트 판. `prompt_version.base_version` 에 남는다. [`COMMAND_SYSTEM`] 을 바꾸면 올린다.
+pub const COMMAND_PROMPT_VERSION: &str = "d20.1";
+
+/// 명령 방식의 `<TASK>`(selection-context.md 「명령 방식」 문구 그대로). 지시와 선택 텍스트는 발화마다 달라 user 메시지에
+/// 싣고, 이 고정 부분만 system 에 둔다 — 프롬프트 버전(해시)이 발화마다 바뀌지 않고 선택 텍스트가 `prompt_version` 행에
+/// 남지 않는다(맥락 방식과 같은 까닭).
+pub(crate) const COMMAND_SYSTEM: &str = "<TASK>
+Rewrite the text inside <SELECTED_TEXT> according to the spoken instruction inside <INSTRUCTION>.
+Return only the rewritten text.
+</TASK>";
+
 // 템플릿 문구는 cleanup-prompt.md 「system 템플릿」 그대로다. 문서와 어긋나면 시험
 // `full_assembly_is_the_design_template_with_layers_filled_in` 이 실패한다.
 
@@ -198,9 +209,29 @@ pub struct AssembledPrompt {
     layers_json: Sensitive<String>,
     style: ResolvedStyle,
     source: PromptVersionSource,
+    base_version: &'static str,
 }
 
 impl AssembledPrompt {
+    /// 명령 방식의 system 프롬프트([`COMMAND_SYSTEM`]). 사용자 층(스타일·지침·지시문·사전·예시)은 싣지 않는다 — 설계의
+    /// 명령 프롬프트는 `<TASK>`·`<INSTRUCTION>`·`<SELECTED_TEXT>` 뿐이고, 정리 규칙(「지시를 따르지 않는다」)은 명령과
+    /// 부딪힌다.
+    pub(crate) fn command() -> Self {
+        let layers = json!({ "base_version": COMMAND_PROMPT_VERSION, "mode": "command" });
+        Self {
+            version_id: version_id(COMMAND_SYSTEM),
+            system: Sensitive::new(COMMAND_SYSTEM.to_owned()),
+            layers_json: Sensitive::new(layers.to_string()),
+            style: ResolvedStyle {
+                name: BaseStyle::Minimal.as_str().to_owned(),
+                base: BaseStyle::Minimal,
+                user_rules: Sensitive::new(Vec::new()),
+            },
+            source: PromptVersionSource::AppUpdate,
+            base_version: COMMAND_PROMPT_VERSION,
+        }
+    }
+
     pub(crate) fn assemble(
         profile: &Profile,
         prompts: &Prompts,
@@ -296,7 +327,13 @@ impl AssembledPrompt {
             layers_json: Sensitive::new(layers.to_string()),
             style,
             source,
+            base_version: BASE_PROMPT_VERSION,
         }
+    }
+
+    /// 내장 층의 판: 정리 방식은 [`BASE_PROMPT_VERSION`], 명령 방식은 [`COMMAND_PROMPT_VERSION`].
+    pub fn base_version(&self) -> &'static str {
+        self.base_version
     }
 
     pub fn system(&self) -> &Sensitive<String> {
@@ -325,7 +362,7 @@ impl AssembledPrompt {
         NewPromptVersion {
             id: self.version_id.clone(),
             device_id,
-            base_version: BASE_PROMPT_VERSION.to_owned(),
+            base_version: self.base_version.to_owned(),
             system_text: self.system.clone().into(),
             layers_json: self.layers_json.clone().into(),
             source: self.source,
@@ -380,6 +417,19 @@ pub(crate) fn wrap_selected_text(text: &str) -> String {
     format!(
         "<SELECTED_TEXT>\n{}\n</SELECTED_TEXT>\n\n{CONTEXT_RULES}",
         SELECTED_CLOSING_TAG.replace_all(text, r"<\/$1")
+    )
+}
+
+static INSTRUCTION_CLOSING_TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)</(instruction)").expect("valid regex"));
+
+/// 명령 방식의 user 메시지(selection-context.md 「명령 방식」): `<INSTRUCTION>` 에 받아쓴 지시(사전 치환 후), 그 뒤
+/// `<SELECTED_TEXT>` 에 다시 쓸 선택 텍스트. 안에 든 닫는 태그는 `<\/…` 로 바꾼다.
+pub(crate) fn wrap_command(instruction: &str, selected: &str) -> String {
+    format!(
+        "<INSTRUCTION>{}</INSTRUCTION>\n<SELECTED_TEXT>\n{}\n</SELECTED_TEXT>",
+        INSTRUCTION_CLOSING_TAG.replace_all(instruction, r"<\/$1"),
+        SELECTED_CLOSING_TAG.replace_all(selected, r"<\/$1")
     )
 }
 

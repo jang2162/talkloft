@@ -41,7 +41,7 @@ pub use load::{
     parse_profiles, parse_styles,
 };
 pub use platform::Platform;
-pub use profiles::{Profile, ProfilesFile};
+pub use profiles::{Profile, ProfilesFile, command_chain};
 pub use prompts::{ExamplesFile, Prompts, StylesFile};
 pub use secret::SecretRef;
 pub use version::{CURRENT_VERSION, FileKind};

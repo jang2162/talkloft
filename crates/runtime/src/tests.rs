@@ -270,6 +270,21 @@ fn command_chain_providers_are_prebuilt_and_their_key_problems_reported() {
         Runtime::start(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
 
     assert!(runtime.assembly().llm_provider("openai-fast").is_some());
+    // 명령 방식 체인: 프로필 `command_chain` → 프로필 `chain` → `llm.chain`.
+    let assembly = runtime.assembly();
+    let config = assembly.config();
+    let chain_names = |profile: Option<&talkloft_config::Profile>| {
+        names(&assembly.profile_command_chain(profile).unwrap())
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        chain_names(config.profiles.get("messenger")),
+        vec!["openai-fast"]
+    );
+    assert_eq!(chain_names(config.profiles.get("ai_coding")), vec!["local"]);
+    assert_eq!(chain_names(None), vec!["anthropic-fast", "local"]);
     assert!(
         report.key_problems.contains(&KeyProblem {
             provider: "openai-fast".into(),

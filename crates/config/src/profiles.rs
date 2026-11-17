@@ -74,6 +74,40 @@ impl Profile {
     }
 }
 
+/// 선택 텍스트 명령 방식(D-20)의 체인 이름: 프로필 `llm.command_chain`, 없으면 프로필 `llm.chain`, 없으면 `default`
+/// (`llm.chain`). 앱·runtime·플레이그라운드 다시 돌리기가 같은 폴백을 쓴다.
+pub fn command_chain<'a>(profile: Option<&'a Profile>, default: &'a [String]) -> &'a [String] {
+    let llm = profile.map(|p| &p.llm);
+    llm.and_then(|l| l.command_chain.as_deref())
+        .or_else(|| llm.and_then(|l| l.chain.as_deref()))
+        .unwrap_or(default)
+}
+
+#[cfg(test)]
+mod command_chain_tests {
+    use super::*;
+
+    fn profile(chain: Option<&[&str]>, command: Option<&[&str]>) -> Profile {
+        let names = |n: &[&str]| n.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let mut p: Profile = serde_json::from_value(serde_json::json!({ "id": "p" })).unwrap();
+        p.llm.chain = chain.map(names);
+        p.llm.command_chain = command.map(names);
+        p
+    }
+
+    #[test]
+    fn command_chain_falls_back_to_the_chain_then_llm_chain() {
+        let default = vec!["global".to_owned()];
+        let both = profile(Some(&["clean"]), Some(&["cmd"]));
+        assert_eq!(command_chain(Some(&both), &default), ["cmd"]);
+        let chain_only = profile(Some(&["clean"]), None);
+        assert_eq!(command_chain(Some(&chain_only), &default), ["clean"]);
+        let neither = profile(None, None);
+        assert_eq!(command_chain(Some(&neither), &default), ["global"]);
+        assert_eq!(command_chain(None, &default), ["global"]);
+    }
+}
+
 fn yes() -> bool {
     true
 }

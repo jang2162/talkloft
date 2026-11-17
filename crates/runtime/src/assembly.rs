@@ -221,6 +221,18 @@ impl Assembly {
         self.llm_chain(chain)
     }
 
+    /// 선택 텍스트 명령 방식(D-20)의 체인: 프로필의 `llm.command_chain`, 없으면 프로필 `llm.chain`, 없으면 `llm.chain`
+    /// ([`talkloft_config::command_chain`]).
+    pub fn profile_command_chain(
+        &self,
+        profile: Option<&Profile>,
+    ) -> Result<LlmChain, AssemblyError> {
+        self.llm_chain(talkloft_config::command_chain(
+            profile,
+            &self.config.config.llm.chain,
+        ))
+    }
+
     /// 이번 발화의 정리 체인([`Assembly::profile_llm_chain`]과 같은 체인)으로 준비 운전할 제공자(D-54). 맨 앞 칸이
     /// `openai_compatible` 이고 API 키를 쓰지 않을 때(자체 서버: 로컬이든 원격이든)만 그 ID 다. 정리가 꺼진
     /// 프로필, 빈 체인, API 가 맨 앞인 체인은 `None` 이다 — 쓰지 않을 수도 있는 모델로 서버 메모리를 쓰지 않는다.

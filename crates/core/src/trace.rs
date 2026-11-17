@@ -452,7 +452,10 @@ pub(crate) async fn clean_text(
                 .expect("a provider result always passed the output check");
             debug_assert_eq!(&checked_provider, provider);
             result.text = checked.text;
-            tone_comparison = Some(tone::compare(input.expose(), result.text.expose()));
+            // 말투 비교는 받아쓴 말과 그 정리 결과 사이의 것이다. 명령 방식(D-20)의 입력은 지시라 비교하지 않는다.
+            if !cleaner.is_command() {
+                tone_comparison = Some(tone::compare(input.expose(), result.text.expose()));
+            }
             Some(raw)
         }
         LlmOutput::Raw { .. } | LlmOutput::Cancelled => {

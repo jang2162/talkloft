@@ -15,7 +15,9 @@ use crate::llm::{ChatMessage, ChatRole, LlmRequest};
 use crate::sensitive::Sensitive;
 
 pub use guard::{Checked, GuardFailure, GuardReport, GuardSettings, RatioRange, Removed};
-pub use prompt::{AssembledPrompt, BASE_PROMPT_VERSION, BaseStyle, ResolvedStyle};
+pub use prompt::{
+    AssembledPrompt, BASE_PROMPT_VERSION, BaseStyle, COMMAND_PROMPT_VERSION, ResolvedStyle,
+};
 
 /// LLM 을 부르지 않은 이유. `utterance.llm_skipped_reason` 에 남는다(storage.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +53,8 @@ pub struct Cleaner {
     /// 구절을 본다. system 에는 넣지 않는다 — 프롬프트 버전(해시)과 `prompt_version` 행이 발화마다 바뀌고 선택
     /// 텍스트가 프롬프트 표에 남는다.
     selected_text: Option<Sensitive<String>>,
+    /// 명령 방식(D-20)의 정리기다([`Cleaner::command`]). 입력은 지시이고 `selected_text` 를 다시 쓴다.
+    command: bool,
 }
 
 impl Cleaner {
@@ -70,12 +74,35 @@ impl Cleaner {
             skip_llm_max_words: profile.skip_llm_max_words,
             guard: GuardSettings::default(),
             selected_text: None,
+            command: false,
         }
+    }
+
+    /// 명령 방식(selection-context.md 「명령 방식」): 받아쓴 지시(사전 치환 후)대로 `selected_text` 를 다시 쓰는 정리기.
+    /// system 은 고정 `<TASK>`([`COMMAND_PROMPT_VERSION`]), 지시와 선택 텍스트는 user 메시지다. 지시가 짧아도
+    /// 건너뛰지 않고([`Cleaner::skip_reason`] 이 늘 `None`), 출력 검사는 빈 결과와 설명문만 거른다. 프로필의 정리
+    /// 설정(스타일·지시문·`llm.enabled`·`skip_llm_max_words`)은 쓰지 않는다 — 체인만 프로필 몫이다.
+    pub fn command(selected_text: Sensitive<String>) -> Self {
+        Self {
+            prompt: std::sync::Arc::new(AssembledPrompt::command()),
+            vocabulary: Sensitive::new(Vec::new()),
+            llm_enabled: true,
+            skip_llm_max_words: 0,
+            guard: GuardSettings::default(),
+            selected_text: Some(selected_text),
+            command: true,
+        }
+    }
+
+    /// 명령 방식의 정리기인가.
+    pub fn is_command(&self) -> bool {
+        self.command
     }
 
     /// 맥락 방식의 선택 텍스트를 싣는다(`None` 이면 맥락 없음). 짧은 발화는 [`Cleaner::skip_reason`] 이 먼저 걸러
     /// LLM 을 부르지 않으므로 선택 텍스트도 쓰이지 않는다(selection-context.md 「맥락 방식」).
     pub fn with_selected_text(mut self, text: Option<Sensitive<String>>) -> Self {
+        debug_assert!(!self.command, "a command cleaner keeps the text it rewrites");
         self.selected_text = text.filter(|t| !t.expose().trim().is_empty());
         self
     }
@@ -110,6 +137,10 @@ impl Cleaner {
     /// 꺼진 프로필을 길이보다 먼저 본다 — 통계가 「꺼짐」과 「짧아서 건너뜀」을 가르려면 꺼진 프로필의 짧은
     /// 발화도 `disabled` 여야 한다.
     pub fn skip_reason(&self, replaced: &Sensitive<String>) -> Option<SkipReason> {
+        // 명령 방식은 지시가 짧아도 LLM 을 부른다(「영어로」 한 낱말이 흔한 지시다).
+        if self.command {
+            return None;
+        }
         if !self.llm_enabled {
             return Some(SkipReason::Disabled);
         }
@@ -122,6 +153,20 @@ impl Cleaner {
     ///
     /// 크레이트 밖에 보이지 않는다. 요청만 만들어 제공자에 직접 보내면 출력 검사를 건너뛰게 된다(규칙 9).
     pub(crate) fn request(&self, replaced: &Sensitive<String>) -> LlmRequest {
+        if self.command {
+            let selected = self.selected_text.as_ref().map_or("", |t| t.expose().as_str());
+            // 다시 쓴 글은 선택 텍스트만큼(번역·목록이면 더) 길다. 지시만 세면 결과가 잘린다.
+            let tokens = estimate_tokens(replaced.expose()).saturating_add(estimate_tokens(selected));
+            return LlmRequest {
+                system: self.prompt.system().clone(),
+                messages: vec![ChatMessage {
+                    role: ChatRole::User,
+                    content: Sensitive::new(prompt::wrap_command(replaced.expose(), selected)),
+                }],
+                temperature: 0.0,
+                max_output_tokens: tokens.saturating_mul(2).saturating_add(64),
+            };
+        }
         let tokens = estimate_tokens(replaced.expose());
         let transcript = prompt::wrap_transcript(replaced.expose());
         let content = match &self.selected_text {
@@ -144,6 +189,10 @@ impl Cleaner {
 
     /// 응답을 정리하고 검사한다(cleanup-prompt.md 「출력 검사」). `input` 은 LLM 에 넘긴 치환 후 텍스트다.
     pub fn check(&self, input: &Sensitive<String>, output: &Sensitive<String>) -> Checked {
+        if self.command {
+            let selected = self.selected_text.as_ref().map_or("", |t| t.expose().as_str());
+            return guard::check_command(output.expose(), selected, &self.guard);
+        }
         guard::check(
             input.expose(),
             output.expose(),

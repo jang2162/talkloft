@@ -563,11 +563,14 @@ fn render_result(r: &RunResult) -> String {
         Some(false) => " — 원래와 다름",
         None => "",
     };
-    // 맥락 방식 발화(D-20): 저장된 선택 텍스트로 재현했는지, 저장하지 않아 맥락 없이 돌았는지.
-    let context = match r.context {
-        Some(ReplayContext::SelectedText) => ", 선택 텍스트 맥락 포함",
-        Some(ReplayContext::NotStored) => ", 선택 텍스트를 저장하지 않아 맥락 없이",
-        None => "",
+    // 맥락 방식 발화(D-20): 저장된 선택 텍스트로 재현했는지, 저장하지 않아 맥락 없이 돌았는지. 명령 방식 발화는 저장된
+    // 선택 텍스트를 다시 썼는지, 저장하지 않아 건너뛰었는지(사유 `no_selection`).
+    let command = p.reason.as_deref() == Some("no_selection");
+    let context = match (r.context, command) {
+        (Some(ReplayContext::SelectedText), _) => ", 선택 텍스트 포함",
+        (Some(ReplayContext::NotStored), true) => ", 선택 텍스트를 저장하지 않아 다시 쓰지 않음",
+        (Some(ReplayContext::NotStored), false) => ", 선택 텍스트를 저장하지 않아 맥락 없이",
+        (None, _) => "",
     };
     format!(
         "{}: {} [{by}, 말투 {}{context}]{same}",

@@ -221,11 +221,13 @@ async fn canary_utterance_reaches_only_the_content_log() {
                 pcm: Arc::from(vec![0.0_f32; 16_000]),
                 start_ms: 0,
                 end_ms: 1_000,
+                weak: None,
             },
             AudioChunk {
                 pcm: Arc::from(vec![0.0_f32; 16_000]),
                 start_ms: 1_000,
                 end_ms: 2_000,
+                weak: None,
             },
         ])),
         stopped: AtomicBool::new(false),

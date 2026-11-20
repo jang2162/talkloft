@@ -51,6 +51,7 @@ impl FakeSource {
                 pcm: Arc::from(vec![0.0_f32; 1600]),
                 start_ms: i * 100,
                 end_ms: i * 100 + 100,
+                weak: None,
             })
             .collect();
         Arc::new(Self {

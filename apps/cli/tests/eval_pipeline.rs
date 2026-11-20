@@ -194,6 +194,7 @@ impl Fixture {
             failed_attempts: Vec::new(),
             vocabulary_echo_chunks: 0,
             context_echo_chunks: 0,
+            weak_chunks: Vec::new(),
         };
         let cache = SttCache::new(&self.root().join("cache"));
         assert!(cache.put(&self.cache_key(), &transcript, 2_000).unwrap());

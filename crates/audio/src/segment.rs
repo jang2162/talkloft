@@ -6,6 +6,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use talkloft_config::config_file::VadConfig;
+use talkloft_core::WeakChunk;
 
 use crate::error::AudioError;
 use crate::handy::constants::WHISPER_SAMPLE_RATE;
@@ -34,6 +35,9 @@ pub struct SpeechChunk {
     /// 녹음 시작부터 이 조각 첫 샘플까지의 시간.
     pub start_ms: u64,
     pub boundary: ChunkBoundary,
+    /// 말소리가 아닌 약한 조각이면 그 판정([`judge_chunk`], D-67). 조각은 그대로 내고, STT 에 보내지 않는 것은
+    /// core 의 전사기 몫이다.
+    pub weak: Option<WeakChunk>,
 }
 
 impl SpeechChunk {
@@ -50,11 +54,52 @@ impl fmt::Debug for SpeechChunk {
             .field("samples", &self.pcm.len())
             .field("start_ms", &self.start_ms)
             .field("boundary", &self.boundary)
+            .field("weak", &self.weak)
             .finish()
     }
 }
 
-/// 강제 분할 지점을 찾을 때 음량을 재는 창. Silero 프레임(30 ms)과 같은 길이다.
+impl From<SpeechChunk> for talkloft_core::AudioChunk {
+    fn from(chunk: SpeechChunk) -> Self {
+        let end_ms = chunk.start_ms + chunk.duration_ms();
+        Self {
+            pcm: chunk.pcm,
+            start_ms: chunk.start_ms,
+            end_ms,
+            weak: chunk.weak,
+        }
+    }
+}
+
+/// 조각의 가장 큰 30 ms RMS 가 이 값 미만이면 약한 조각이다(D-67). 마이크 스트림을 열 때의 과도음(-75~-118 dBFS)과
+/// 말소리(-29~-30 dBFS, 작게 말한 필러 -41 dBFS) 사이에 둔다. 앱 내장값이다 — 설정에 두지 않는다(D-29 의 기준값 선례).
+pub const WEAK_CHUNK_MIN_PEAK_DBFS: f32 = -60.0;
+
+/// RMS 가 0 일 때의 dBFS. 로그(-∞)를 JSON 에 쓸 수 없어 바닥을 둔다.
+const SILENT_DBFS: f32 = -200.0;
+
+/// 조각을 STT 에 보낼지 가른다(D-67). `peak_rms_dbfs` 는 조각의 가장 큰 30 ms RMS([`peak_rms_dbfs`])다. 말소리면
+/// `None`, [`WEAK_CHUNK_MIN_PEAK_DBFS`] 미만이면 그 수치를 담은 판정이다. VAD 확률은 보지 않는다 — 작게 말한 필러도
+/// 확률이 0.5 아래일 수 있다(D-67 「검토한 대안」).
+pub fn judge_chunk(peak_rms_dbfs: f32) -> Option<WeakChunk> {
+    (peak_rms_dbfs < WEAK_CHUNK_MIN_PEAK_DBFS).then_some(WeakChunk { peak_rms_dbfs })
+}
+
+/// 조각 앞에서부터 30 ms(480 샘플) 창으로 나눈 RMS 중 가장 큰 값(dBFS, 1.0 이 0 dBFS). 끝의 모자란 창은 있는
+/// 샘플로 잰다. 빈 조각이나 디지털 무음이면 -200 이다.
+pub fn peak_rms_dbfs(pcm: &[f32]) -> f32 {
+    let peak = pcm
+        .chunks(QUIET_WINDOW_SAMPLES)
+        .map(|w| (w.iter().map(|s| s * s).sum::<f32>() / w.len() as f32).sqrt())
+        .fold(0.0_f32, f32::max);
+    if peak > 0.0 {
+        (20.0 * peak.log10()).max(SILENT_DBFS)
+    } else {
+        SILENT_DBFS
+    }
+}
+
+/// 강제 분할 지점을 찾을 때와 약한 조각을 가를 때(D-67) 음량을 재는 창. Silero 프레임(30 ms)과 같은 길이다.
 const QUIET_WINDOW_SAMPLES: usize = 480;
 
 /// 녹음 하나의 PCM 을 받아 조각을 내보낸다.
@@ -189,17 +234,21 @@ impl ChunkSegmenter {
     }
 
     fn emit_current(&mut self, boundary: ChunkBoundary, emit: &mut impl FnMut(SpeechChunk)) {
+        let weak = judge_chunk(peak_rms_dbfs(&self.current));
         let chunk = SpeechChunk {
             index: self.next_index,
             pcm: std::mem::take(&mut self.current).into(),
             start_ms: samples_to_ms(self.current_start),
             boundary,
+            weak,
         };
         self.next_index += 1;
+        // 수치와 분류만 남긴다(오디오는 남기지 않는다).
         tracing::debug!(
             index = chunk.index,
             duration_ms = chunk.duration_ms(),
             boundary = ?chunk.boundary,
+            weak = weak.is_some(),
             "vad chunk"
         );
         emit(chunk);
@@ -580,6 +629,7 @@ mod tests {
             pcm: vec![0.123_456_f32; 4].into(),
             start_ms: 10,
             boundary: ChunkBoundary::Pause,
+            weak: None,
         };
         let text = format!("{chunk:?}");
         assert!(!text.contains("0.123"), "{text}");
@@ -592,5 +642,144 @@ mod tests {
             ChunkSegmenter::new(smooth(Box::new(EnergyVad), 400).unwrap(), 0),
             Err(AudioError::InvalidVadSetting(_))
         ));
+    }
+}
+
+/// 약한 조각 판정(D-67). 실제 Silero 가 과도음을 말소리로 잡는 꼴은 합성 신호로 만들기 어려우므로, 프레임마다 정해 둔
+/// 판정을 내는 VAD 로 조각을 만든다.
+#[cfg(test)]
+mod weak_tests {
+    use super::*;
+    use crate::vad::smooth;
+
+    const FRAME: usize = 480;
+
+    /// 프레임마다 정해 둔 대로 말소리·무음을 내는 VAD(음량을 보지 않는 Silero 흉내).
+    struct Scripted {
+        voiced: Vec<bool>,
+        next: usize,
+    }
+
+    impl VoiceActivityDetector for Scripted {
+        fn push_frame<'a>(
+            &'a mut self,
+            frame: &'a [f32],
+        ) -> crate::handy::vad::Result<VadFrame<'a>> {
+            let voiced = self.voiced.get(self.next).copied().unwrap_or(false);
+            self.next += 1;
+            Ok(if voiced {
+                VadFrame::Speech(frame)
+            } else {
+                VadFrame::Noise
+            })
+        }
+
+        fn frame_samples(&self) -> usize {
+            FRAME
+        }
+    }
+
+    /// 프레임 단위 신호: (프레임 수, RMS dBFS, VAD 가 말소리로 보는가). dBFS 가 `None` 이면 디지털 0 이다.
+    fn chunks(parts: &[(usize, Option<f32>, bool)], max_chunk_ms: u32) -> Vec<SpeechChunk> {
+        let mut pcm = Vec::new();
+        let mut voiced = Vec::new();
+        for &(frames, dbfs, v) in parts {
+            // 크기가 일정한 신호의 RMS 는 그 크기다.
+            let level = dbfs.map_or(0.0, |db| 10f32.powf(db / 20.0));
+            pcm.extend(std::iter::repeat_n(level, frames * FRAME));
+            voiced.extend(std::iter::repeat_n(v, frames));
+        }
+        let vad = Scripted { voiced, next: 0 };
+        let mut seg =
+            ChunkSegmenter::new(smooth(Box::new(vad), 400).unwrap(), max_chunk_ms).unwrap();
+        let mut out = Vec::new();
+        for piece in pcm.chunks(160) {
+            seg.push(piece, &mut |c| out.push(c));
+        }
+        seg.finish(&mut |c| out.push(c));
+        out
+    }
+
+    /// 진단 기록의 가짜 첫 조각 꼴: 디지털 0 약 210 ms, 30 ms 과도음, 다시 디지털 0. VAD 가 과도음 직후 두 프레임을
+    /// 말소리로 본다.
+    #[test]
+    fn a_stream_start_transient_is_weak() {
+        let out = chunks(
+            &[
+                (7, None, false),
+                (1, Some(-90.5), true),
+                (1, None, true),
+                (60, None, false),
+            ],
+            12_000,
+        );
+        assert_eq!(out.len(), 1, "{out:?}");
+        let weak = out[0].weak.expect("weak");
+        assert!((weak.peak_rms_dbfs + 90.5).abs() < 0.01, "{weak:?}");
+    }
+
+    /// 작게 말한 1초 발화(-45 dBFS)와 보통 말소리(-30 dBFS)는 버리지 않는다. -61 dBFS 는 버린다.
+    #[test]
+    fn soft_speech_is_kept_and_below_minus_60_dbfs_is_dropped() {
+        for (dbfs, weak) in [(-30.0, false), (-45.0, false), (-61.0, true)] {
+            let out = chunks(
+                &[(5, None, false), (34, Some(dbfs), true), (60, None, false)],
+                12_000,
+            );
+            assert_eq!(out.len(), 1, "{dbfs}: {out:?}");
+            assert_eq!(out[0].weak.is_some(), weak, "{dbfs}: {out:?}");
+        }
+    }
+
+    /// 쉼 없이 최대 길이를 넘어 잘린 조각도 말소리가 든 것은 모두 말소리다. 잘린 뒤 말끝 유지의 무음만 남은 조각은
+    /// 약하다.
+    #[test]
+    fn chunks_cut_at_the_max_length_are_judged_one_by_one() {
+        // 말소리는 150..2850 ms 다.
+        let out = chunks(
+            &[(5, None, false), (90, Some(-30.0), true), (60, None, false)],
+            1_000,
+        );
+        assert!(out.len() >= 3, "{out:?}");
+        for c in &out {
+            assert_eq!(c.weak.is_none(), c.start_ms < 2850, "{c:?}");
+        }
+    }
+
+    #[test]
+    fn the_boundary_is_minus_60_dbfs() {
+        assert_eq!(judge_chunk(-60.0), None);
+        assert_eq!(
+            judge_chunk(-60.01),
+            Some(WeakChunk {
+                peak_rms_dbfs: -60.01
+            })
+        );
+    }
+
+    #[test]
+    fn measured_fake_and_speech_chunks_are_told_apart() {
+        // 진단 기록(2026-11-21)의 가짜 조각 두 개는 버린다.
+        assert!(judge_chunk(-90.5).is_some());
+        assert!(judge_chunk(-98.7).is_some());
+        // 말소리 조각, dev 평가의 필러 조각(long-002, -40.8)과 정답에 말이 없던 첫 조각(term-004, -41.8)은 남긴다.
+        assert!(judge_chunk(-29.5).is_none());
+        assert!(judge_chunk(-40.8).is_none());
+        assert!(judge_chunk(-41.8).is_none());
+    }
+
+    #[test]
+    fn peak_rms_is_the_loudest_30ms_window() {
+        assert_eq!(peak_rms_dbfs(&[]), -200.0);
+        assert_eq!(peak_rms_dbfs(&[0.0; 960]), -200.0);
+        let level = |db: f32| 10f32.powf(db / 20.0);
+        let mut pcm = vec![level(-80.0); 3 * FRAME];
+        pcm.extend(vec![level(-45.0); FRAME]);
+        pcm.extend(vec![0.0; 2 * FRAME]);
+        assert!((peak_rms_dbfs(&pcm) + 45.0).abs() < 0.01);
+        // 끝의 모자란 창도 잰다.
+        let mut tail = vec![0.0; 960];
+        tail.extend([0.1_f32; 100]);
+        assert!((peak_rms_dbfs(&tail) + 20.0).abs() < 0.01);
     }
 }

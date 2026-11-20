@@ -524,7 +524,7 @@ fn chunks_json(trace: &Trace) -> SensitiveText {
 /// (모델·출처와 같이 마지막으로 성공한 조각의 제공자 기준). STT 실패 시도와 녹음 중 끊긴 오디오(`audio_error`)도
 /// 여기 둔다 — 담을 열이 따로 없다. 끊긴 발화도 남은 조각으로 입력되면 `status` 는 `inserted` 라, 끊겼다는 것은
 /// 이 칸에만 남는다. 제공자가 용어 목록 덤프를 지운 조각 수(`vocabulary_echo_chunks`, D-43)와 앞 문맥을 되풀이해 비운 조각 수
-/// (`context_echo_chunks`, D-61)도 여기 둔다.
+/// (`context_echo_chunks`, D-61)도 여기 둔다. STT 에 보내지 않은 약한 조각(`weak_chunks`, D-67)은 시각·사유·수치만 둔다.
 fn stt_params_json(trace: &Trace) -> Value {
     let settings = &trace.session.stt_settings;
     let transcript = &trace.session.transcript;
@@ -544,8 +544,29 @@ fn stt_params_json(trace: &Trace) -> Value {
         "failed_attempts": chunk_attempts_value(&trace.session.transcript.failed_attempts),
         "vocabulary_echo_chunks": transcript.vocabulary_echo_chunks,
         "context_echo_chunks": transcript.context_echo_chunks,
+        "weak_chunks": weak_chunks_value(&transcript.weak_chunks),
         "audio_error": trace.session.audio_error.as_ref().map(audio_error_value),
     })
+}
+
+/// 약한 조각마다 시각과 판정 수치(D-67). 수치는 소수 셋째 자리까지 반올림한다 — f32 를 그대로 쓰면 JSON 에
+/// `-90.49999237060547` 같은 꼬리가 붙는다.
+pub(crate) fn weak_chunks_value(chunks: &[crate::transcriber::WeakChunkTrace]) -> Value {
+    use crate::audio::WeakChunk;
+    let round = |v: f32| (f64::from(v) * 1000.0).round() / 1000.0;
+    Value::Array(
+        chunks
+            .iter()
+            .map(|c| {
+                json!({
+                    "start_ms": c.start_ms,
+                    "end_ms": c.end_ms,
+                    "reason": WeakChunk::REASON,
+                    "peak_rms_dbfs": round(c.weak.peak_rms_dbfs),
+                })
+            })
+            .collect(),
+    )
 }
 
 /// 체인의 칸과 시도는 같은 순서다(체인은 칸마다 시도를 하나씩 남기고 멈춘다). 예산이 끝나 부르지 않은 칸과

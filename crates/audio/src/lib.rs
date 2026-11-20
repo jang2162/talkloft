@@ -26,6 +26,9 @@ mod test_support;
 pub use capture::{ActiveRecording, AudioCapture, ChunkStream, FinishedRecording, LevelCallback};
 pub use device::{list_input_devices, InputDeviceInfo, DEFAULT_INPUT_DEVICE};
 pub use error::AudioError;
-pub use segment::{ChunkBoundary, ChunkSegmenter, SpeechChunk, STT_SAMPLE_RATE};
+pub use segment::{
+    judge_chunk, peak_rms_dbfs, ChunkBoundary, ChunkSegmenter, SpeechChunk, STT_SAMPLE_RATE,
+    WEAK_CHUNK_MIN_PEAK_DBFS,
+};
 pub use source::{RecordingSource, ReplaySource};
 pub use vad::VadResources;

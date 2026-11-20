@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
-use talkloft_audio::{ChunkSegmenter, SpeechChunk, VadResources};
+use talkloft_audio::{ChunkSegmenter, VadResources};
 use talkloft_config::config_file::{
     SttDevice, SttProviderConfig, SttProviderType, VadBackend, VadConfig,
 };
@@ -540,22 +540,13 @@ fn content_fingerprint(path: &Path) -> Option<String> {
 /// 앱의 녹음과 같은 `ChunkSegmenter`. 조각 모양만 core 의 것으로 옮긴다(audio 의 `RecordingSource` 와 같은 변환).
 struct VadSegmenter(ChunkSegmenter);
 
-fn to_core_chunk(chunk: SpeechChunk) -> AudioChunk {
-    let end_ms = chunk.start_ms + chunk.duration_ms();
-    AudioChunk {
-        pcm: chunk.pcm,
-        start_ms: chunk.start_ms,
-        end_ms,
-    }
-}
-
 impl Segmenter for VadSegmenter {
     fn push(&mut self, pcm: &[f32], emit: &mut dyn FnMut(AudioChunk)) {
-        self.0.push(pcm, &mut |c| emit(to_core_chunk(c)));
+        self.0.push(pcm, &mut |c| emit(AudioChunk::from(c)));
     }
 
     fn finish(&mut self, emit: &mut dyn FnMut(AudioChunk)) {
-        self.0.finish(&mut |c| emit(to_core_chunk(c)));
+        self.0.finish(&mut |c| emit(AudioChunk::from(c)));
     }
 }
 

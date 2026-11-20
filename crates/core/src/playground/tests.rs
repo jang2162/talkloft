@@ -1794,6 +1794,7 @@ fn kept_chunks(seed: f32) -> Vec<AudioChunk> {
             .into(),
         start_ms: 300,
         end_ms: 1_300,
+        weak: None,
     }]
 }
 

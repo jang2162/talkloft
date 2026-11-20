@@ -185,6 +185,7 @@ impl FixedSegmenter {
             pcm,
             start_ms,
             end_ms: crate::audio::samples_to_ms(self.start),
+            weak: None,
         });
     }
 }

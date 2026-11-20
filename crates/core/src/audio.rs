@@ -30,6 +30,22 @@ pub struct AudioChunk {
     pub pcm: Arc<[f32]>,
     pub start_ms: u64,
     pub end_ms: u64,
+    /// 조각 나누기가 말소리가 아니라고 본 약한 조각이면 그 판정(D-67). 전사기는 이런 조각을 STT 에 보내지 않고
+    /// 트레이스에 수치만 남긴다.
+    pub weak: Option<WeakChunk>,
+}
+
+/// 약한 조각 판정(D-67): 조각의 가장 큰 30 ms RMS 가 -60 dBFS 미만이라 말소리로 보지 않는다. 판정과 기준값은 조각을
+/// 내는 쪽(`talkloft-audio` 의 `ChunkSegmenter`)에 있다. 오디오 내용은 없고 수치만 있다.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WeakChunk {
+    /// 조각을 30 ms 창으로 나눈 RMS 중 가장 큰 값(dBFS, 전부 0 이면 -200).
+    pub peak_rms_dbfs: f32,
+}
+
+impl WeakChunk {
+    /// 트레이스·평가 기록의 까닭 이름. 기준은 음량 하나다(D-67).
+    pub const REASON: &'static str = "quiet";
 }
 
 // 오디오는 어떤 로그에도 남기지 않는다(규칙 3).
@@ -39,6 +55,7 @@ impl fmt::Debug for AudioChunk {
             .field("pcm_samples", &self.pcm.len())
             .field("start_ms", &self.start_ms)
             .field("end_ms", &self.end_ms)
+            .field("weak", &self.weak)
             .finish()
     }
 }

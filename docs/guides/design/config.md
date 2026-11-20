@@ -151,7 +151,7 @@ stats:                     # 통계 대시보드 (D-18)
 - `cancel` 밖의 늘 등록되는 단축키와 프로필 단축키(꺼진 프로필 포함)에 수정 키 없는 입력 키·Shift만 붙인 입력 키를 쓰면 오류다(D-36, [단축키와 프로필](hotkeys-profiles.md) 「녹음 단축키 동작 방식」).
 - `stats.prices`에 정의되지 않은 LLM 제공자가 있으면 경고한다.
 - `stats.typing_cpm`은 1 이상이어야 한다(절약 시간 식이 이 값으로 나눈다). `stats.prices`의 `input_per_mtok`·`output_per_mtok`는 0 이상의 수여야 한다. 어기면 오류다([통계](stats-dashboard.md) 「설정」).
-- `vad.pause_ms`와 `vad.max_chunk_ms`는 1 이상이어야 한다. 0이면 설정 검증이 오류로 거부한다(녹음을 열 때 `talkloft-audio`도 거부한다). 쉼은 VAD 프레임(Silero 30 ms, Earshot 16 ms) 단위로 재므로 실제로 자르는 쉼은 `pause_ms`보다 한 프레임까지 길 수 있다. `max_chunk_ms`에 닿으면 조각 뒤쪽 절반에서 가장 조용한 30 ms 지점을 자른다.
+- `vad.pause_ms`와 `vad.max_chunk_ms`는 1 이상이어야 한다. 0이면 설정 검증이 오류로 거부한다(녹음을 열 때 `talkloft-audio`도 거부한다). 쉼은 VAD 프레임(Silero 30 ms, Earshot 16 ms) 단위로 재므로 실제로 자르는 쉼은 `pause_ms`보다 한 프레임까지 길 수 있다. `max_chunk_ms`에 닿으면 조각 뒤쪽 절반에서 가장 조용한 30 ms 지점을 자른다. 자른 조각 중 가장 큰 30 ms RMS가 -60 dBFS 미만인 약한 조각은 STT에 보내지 않는다([D-67](../../adr/d-67-drop-weak-chunks.md)). 이 기준값은 설정 키가 아니라 앱 내장값이다(D-29처럼 기준값은 내장값만 둔다).
 - `logging.content_debug_until`은 RFC 3339 시각이다(`talkloft-runtime`과 같은 해석, `jiff::Timestamp`). 읽을 수 없으면 설정 검증이 경고한다. 오류로 거부하지 않는 것은 앱이 그 값을 꺼진 것으로 보고 계속 돌 수 있기 때문이다([로그](logging.md) 「내용 디버그 모드」).
 
 ## profiles.yaml

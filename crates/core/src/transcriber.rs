@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::audio::AudioChunk;
+use crate::audio::{AudioChunk, WeakChunk};
 use crate::cancel::CancelToken;
 use crate::chain::{Attempt, AttemptOutcome, FallbackReason, SttChain, SttOutput};
 use crate::provider::ErrorKind;
@@ -122,6 +122,16 @@ pub struct Transcript {
     pub vocabulary_echo_chunks: u32,
     /// 앞 문맥을 되풀이해 비운 조각 수([`is_context_echo`], D-61).
     pub context_echo_chunks: u32,
+    /// STT 에 보내지 않은 약한 조각(D-67), 녹음 순서. `chunks`·`failed_attempts` 의 조각 번호는 이것을 세지 않는다.
+    pub weak_chunks: Vec<WeakChunkTrace>,
+}
+
+/// STT 에 보내지 않은 약한 조각 하나(트레이스 `stt_params_json.weak_chunks`, D-67). 받아쓰지 않았으므로 텍스트가 없다.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeakChunkTrace {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub weak: WeakChunk,
 }
 
 // derive 하면 용어 목록이 평문으로 찍힌다. 필드를 더하면 아래 분해가 컴파일 오류로 알려 준다.
@@ -139,6 +149,7 @@ impl fmt::Debug for Transcript {
             failed_attempts,
             vocabulary_echo_chunks,
             context_echo_chunks,
+            weak_chunks,
         } = self;
         f.debug_struct("Transcript")
             .field("text", text)
@@ -152,6 +163,7 @@ impl fmt::Debug for Transcript {
             .field("failed_attempts", failed_attempts)
             .field("vocabulary_echo_chunks", vocabulary_echo_chunks)
             .field("context_echo_chunks", context_echo_chunks)
+            .field("weak_chunks", weak_chunks)
             .finish()
     }
 }
@@ -235,6 +247,7 @@ impl Transcript {
             failed_attempts: Vec::new(),
             vocabulary_echo_chunks: 0,
             context_echo_chunks: 0,
+            weak_chunks: Vec::new(),
         }
     }
 }
@@ -250,6 +263,21 @@ async fn run(
     let mut skip = HashSet::new();
     let mut index = 0;
     while let Some(chunk) = rx.recv().await {
+        if let Some(weak) = chunk.weak {
+            // 말소리가 아닌 조각은 STT 에 보내지 않는다(D-67). 쏟기·환각의 씨앗이 되기 때문이다. 수치만 남긴다.
+            tracing::debug!(
+                start_ms = chunk.start_ms,
+                end_ms = chunk.end_ms,
+                peak_rms_dbfs = weak.peak_rms_dbfs,
+                "weak chunk not sent to stt"
+            );
+            out.weak_chunks.push(WeakChunkTrace {
+                start_ms: chunk.start_ms,
+                end_ms: chunk.end_ms,
+                weak,
+            });
+            continue;
+        }
         let chunk_index = index;
         index += 1;
         if cancel.is_cancelled() {

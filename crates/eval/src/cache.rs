@@ -8,14 +8,19 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use talkloft_core::{ChunkTrace, Sensitive, SttProvenance, Transcript, TranscriptStatus};
+use talkloft_core::{
+    ChunkTrace, Sensitive, SttProvenance, Transcript, TranscriptStatus, WeakChunk, WeakChunkTrace,
+};
 
 use crate::audio::hex;
 use crate::error::EvalError;
 use crate::ignore::create_ignored_dir;
 
 /// 키나 값의 모양을 바꾸면 올린다. 옛 항목은 다른 키가 돼 저절로 무시된다.
-const CACHE_FORMAT: u32 = 6;
+///
+/// 7: 조각 나누기가 약한 조각을 STT 에 보내지 않는다(D-67). VAD 설정(`VadKey`)이 같아도 옛 빌드의 전사에는 그 조각의
+/// 받아쓰기가 들어 있다.
+const CACHE_FORMAT: u32 = 7;
 
 /// 모델 파일 하나를 가리키는 값. 같은 모델이면 같은 전사가 나온다고 보는 범위다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +115,16 @@ struct Entry {
     context_echo_chunks: u32,
     audio_ms: u64,
     chunks: Vec<EntryChunk>,
+    /// STT 에 보내지 않은 약한 조각(`Transcript::weak_chunks`, D-67).
+    #[serde(default)]
+    weak_chunks: Vec<EntryWeakChunk>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct EntryWeakChunk {
+    start_ms: u64,
+    end_ms: u64,
+    peak_rms_dbfs: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -222,6 +237,15 @@ impl Entry {
                     model: c.model.clone(),
                 })
                 .collect(),
+            weak_chunks: t
+                .weak_chunks
+                .iter()
+                .map(|c| EntryWeakChunk {
+                    start_ms: c.start_ms,
+                    end_ms: c.end_ms,
+                    peak_rms_dbfs: c.weak.peak_rms_dbfs,
+                })
+                .collect(),
         }
     }
 
@@ -255,6 +279,17 @@ impl Entry {
             failed_attempts: Vec::new(),
             vocabulary_echo_chunks: self.vocabulary_echo_chunks,
             context_echo_chunks: self.context_echo_chunks,
+            weak_chunks: self
+                .weak_chunks
+                .into_iter()
+                .map(|c| WeakChunkTrace {
+                    start_ms: c.start_ms,
+                    end_ms: c.end_ms,
+                    weak: WeakChunk {
+                        peak_rms_dbfs: c.peak_rms_dbfs,
+                    },
+                })
+                .collect(),
         };
         CachedTranscript {
             transcript,
@@ -315,6 +350,13 @@ mod tests {
             failed_attempts: Vec::new(),
             vocabulary_echo_chunks: 0,
             context_echo_chunks: 0,
+            weak_chunks: vec![WeakChunkTrace {
+                start_ms: 0,
+                end_ms: 810,
+                weak: WeakChunk {
+                    peak_rms_dbfs: -90.5,
+                },
+            }],
         }
     }
 
@@ -341,6 +383,10 @@ mod tests {
         assert_eq!(t.model.as_deref(), Some("whisper-small"));
         // 키의 용어(설정)가 아니라 STT 에 실제로 실은 용어가 돌아온다.
         assert_eq!(t.vocabulary, ["React"]);
+        // 약한 조각의 시각·수치가 돌아온다(D-67).
+        assert_eq!(t.weak_chunks.len(), 1);
+        assert_eq!(t.weak_chunks[0].end_ms, 810);
+        assert_eq!(t.weak_chunks[0].weak.peak_rms_dbfs, -90.5);
     }
 
     #[test]

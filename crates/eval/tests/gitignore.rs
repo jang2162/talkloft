@@ -86,6 +86,7 @@ fn transcript() -> Transcript {
         failed_attempts: Vec::new(),
         vocabulary_echo_chunks: 0,
         context_echo_chunks: 0,
+        weak_chunks: Vec::new(),
     }
 }
 

@@ -24,7 +24,9 @@ use crate::chain::{LlmChain, LlmOutput, SttChain};
 use crate::cleaner::Cleaner;
 use crate::replace::Replacer;
 use crate::sensitive::Sensitive;
-use crate::trace::{attempts_value, chunk_attempts_value, clean_text, guard_value, params_json};
+use crate::trace::{
+    attempts_value, chunk_attempts_value, clean_text, guard_value, params_json, weak_chunks_value,
+};
 use crate::transcriber::{
     ContextTerms, StreamingTranscriber, SttSettings, Transcript, TranscriptStatus,
 };
@@ -1044,6 +1046,7 @@ impl SttRerun {
             "vocabulary_echo_chunks": t.vocabulary_echo_chunks,
             "context_echo_chunks": t.context_echo_chunks,
             "failed_attempts": chunk_attempts_value(&t.failed_attempts),
+            "weak_chunks": weak_chunks_value(&t.weak_chunks),
         })
     }
 }

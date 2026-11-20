@@ -294,9 +294,15 @@ pub struct FakeAudio {
 impl FakeAudio {
     /// `(조각이 나오기까지 기다릴 시간, 시작 ms, 끝 ms)` 목록.
     pub fn new(chunks: &[(u64, u64, u64)]) -> Arc<Self> {
+        let chunks: Vec<_> = chunks.iter().map(|&(w, s, e)| (w, s, e, None)).collect();
+        Self::with_weak(&chunks)
+    }
+
+    /// [`FakeAudio::new`] 에 조각마다 약한 조각 판정(D-67)을 더한 것.
+    pub fn with_weak(chunks: &[(u64, u64, u64, Option<crate::audio::WeakChunk>)]) -> Arc<Self> {
         let chunks = chunks
             .iter()
-            .map(|&(wait_ms, start_ms, end_ms)| {
+            .map(|&(wait_ms, start_ms, end_ms, weak)| {
                 let samples = ((end_ms - start_ms) * 16) as usize;
                 (
                     Duration::from_millis(wait_ms),
@@ -304,6 +310,7 @@ impl FakeAudio {
                         pcm: vec![0.0_f32; samples].into(),
                         start_ms,
                         end_ms,
+                        weak,
                     },
                 )
             })

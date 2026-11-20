@@ -37,6 +37,18 @@ pub struct SttRun {
     /// 실패한 STT 시도와 그 조각 번호(D-55: 원격이 실패해 이 기기 칸으로 넘어간 조각). 이 칸을 더하기 전의 기록에는 없다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed_attempts: Vec<SttAttemptRun>,
+    /// STT 에 보내지 않은 약한 조각(D-67). 이 칸을 더하기 전의 기록에는 없다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weak_chunks: Vec<WeakChunkRun>,
+}
+
+/// STT 에 보내지 않은 약한 조각 하나(D-67, 트레이스 `stt_params_json.weak_chunks` 와 같은 칸).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct WeakChunkRun {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    /// 가장 큰 30 ms RMS(dBFS). -60 미만이라 버렸다.
+    pub peak_rms_dbfs: f32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

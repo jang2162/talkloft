@@ -133,19 +133,9 @@ impl VariantStt for AssemblyStt {
             ChunkSegmenter::from_config(&self.assembly.config().config.vad, &self.vad)
                 .map_err(|e| e.to_string())?;
         let mut chunks = Vec::new();
-        let mut emit = |chunk: SpeechChunk| chunks.push(to_core_chunk(chunk));
+        let mut emit = |chunk: SpeechChunk| chunks.push(AudioChunk::from(chunk));
         segmenter.push(&pcm, &mut emit);
         segmenter.finish(&mut emit);
         Ok(Some(chunks))
-    }
-}
-
-/// audio 의 조각을 core 의 것으로 옮긴다(audio `ReplaySource` 와 같은 변환).
-fn to_core_chunk(chunk: SpeechChunk) -> AudioChunk {
-    let end_ms = chunk.start_ms + chunk.duration_ms();
-    AudioChunk {
-        pcm: chunk.pcm,
-        start_ms: chunk.start_ms,
-        end_ms,
     }
 }

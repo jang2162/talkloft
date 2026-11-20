@@ -4,6 +4,7 @@ use std::time::Duration;
 use super::*;
 use crate::chain::ChainEntry;
 use crate::fakes::{FakeAudio, FakeStt, Step};
+use crate::provider::ProviderError;
 use crate::session::RecordingSession;
 use crate::stt::SttProvider;
 
@@ -92,4 +93,95 @@ fn the_context_term_count_is_what_leads_the_joined_list() {
     let (joined, count) = terms.ahead_of(&dictionary);
     assert_eq!(joined, ["Kim", "react", "PR", "Tauri"]);
     assert_eq!(count, 3);
+}
+
+fn chunk(start_ms: u64, end_ms: u64, weak: Option<WeakChunk>) -> AudioChunk {
+    AudioChunk {
+        pcm: vec![0.0_f32; ((end_ms - start_ms) * 16) as usize].into(),
+        start_ms,
+        end_ms,
+        weak,
+    }
+}
+
+/// 진단 기록의 가짜 첫 조각(0–810 ms, 가장 큰 RMS -90.5 dB, 최대 확률 0.42).
+fn stream_start_transient() -> WeakChunk {
+    WeakChunk {
+        peak_rms_dbfs: -90.5,
+    }
+}
+
+async fn transcribe(stt: &Arc<FakeStt>, chunks: Vec<AudioChunk>) -> Transcript {
+    let transcriber =
+        StreamingTranscriber::start(chain(stt), SttSettings::default(), CancelToken::new());
+    for c in chunks {
+        transcriber.push(c);
+    }
+    transcriber.finish().await
+}
+
+#[tokio::test]
+async fn a_weak_chunk_is_not_sent_to_stt_and_is_counted() {
+    let stt = FakeStt::new("local", vec![Step::ok(SENTENCE, 0)]);
+    let transcript = transcribe(
+        &stt,
+        vec![
+            chunk(0, 810, Some(stream_start_transient())),
+            chunk(1200, 4000, None),
+        ],
+    )
+    .await;
+
+    assert_eq!(stt.calls(), 1, "only the speech chunk reaches stt");
+    assert_eq!(transcript.text.expose(), SENTENCE);
+    // 받아쓴 조각만 `chunks` 에 있고, 첫 조각의 문맥은 비어 있다(약한 조각은 문맥을 만들지 않는다).
+    assert_eq!(transcript.chunks.len(), 1);
+    assert_eq!(transcript.chunks[0].start_ms, 1200);
+    assert!(transcript.chunks[0].context_prompt.is_none());
+    assert_eq!(
+        transcript.weak_chunks,
+        vec![WeakChunkTrace {
+            start_ms: 0,
+            end_ms: 810,
+            weak: stream_start_transient(),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn a_recording_of_only_weak_chunks_ends_empty_like_silence() {
+    let stt = FakeStt::new("local", vec![Step::ok(SENTENCE, 0)]);
+    let transcript = transcribe(&stt, vec![chunk(0, 810, Some(stream_start_transient()))]).await;
+
+    assert_eq!(stt.calls(), 0);
+    assert_eq!(transcript.status, TranscriptStatus::Complete);
+    assert_eq!(transcript.text.expose(), "");
+    assert!(transcript.chunks.is_empty());
+    assert_eq!(transcript.weak_chunks.len(), 1);
+}
+
+#[tokio::test]
+async fn failed_attempt_chunk_numbers_skip_weak_chunks() {
+    let stt = FakeStt::new(
+        "local",
+        vec![
+            Step::ok("앞", 0),
+            Step::err(ProviderError::unavailable("down"), 0),
+        ],
+    );
+    let transcript = transcribe(
+        &stt,
+        vec![
+            chunk(0, 810, Some(stream_start_transient())),
+            chunk(1000, 2000, None),
+            chunk(2000, 2600, Some(stream_start_transient())),
+            chunk(3000, 4000, None),
+        ],
+    )
+    .await;
+
+    // 번호는 `chunks_json` 의 순서(받아쓴 조각)다: 둘째로 STT 에 간 조각이 1번이다.
+    assert_eq!(transcript.failed_attempts.len(), 1);
+    assert_eq!(transcript.failed_attempts[0].chunk, 1);
+    assert_eq!(transcript.weak_chunks.len(), 2);
 }

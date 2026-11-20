@@ -39,7 +39,7 @@ flowchart LR
 | --- | --- | --- |
 | `SttProvider` | PCM 조각 하나를 텍스트로 | 조각 나누기, 문맥 관리, 재시도 |
 | `LlmProvider` | 메시지 목록을 보내고 응답 텍스트 하나를 받음 | 프롬프트 조립, 출력 검사, 재시도 |
-| `StreamingTranscriber` | VAD 조각을 순서대로 STT에 넣고, 앞 조각 텍스트를 다음 요청의 `prompt`로 넘김. 조각 텍스트는 앞뒤 공백을 떼고 빈 것은 빼고 공백 하나로 잇는다. `context_prompt`는 지금까지 이은 전체다(길이 제한 없음, 첫 조각은 없음). 받아쓴 조각이 그 문맥의 끝을 그대로 되풀이하고(글자·숫자만 소문자로 비교) 그 조각 소리 길이로는 말할 수 없는 빠르기(초당 15단위 넘게: 한글 음절·숫자는 1, 로마자는 세 글자에 1)면 빈 조각으로 둔다 — 두 조건을 모두 만족할 때만이다. 거의 무음인 짧은 조각(키 소리 등)에 앞 텍스트를 주면 모델이 그 텍스트를 다시 내기 때문이다. 비운 조각 수는 트레이스 `stt_params_json`의 `context_echo_chunks`, 로그는 `debug` 한 줄(내용 없음)이다([D-61](../../adr/d-61-preview-reclean-and-respeak.md)) | 제공자 선택 |
+| `StreamingTranscriber` | VAD 조각을 순서대로 STT에 넣고, 앞 조각 텍스트를 다음 요청의 `prompt`로 넘김. 조각 텍스트는 앞뒤 공백을 떼고 빈 것은 빼고 공백 하나로 잇는다. `context_prompt`는 지금까지 이은 전체다(길이 제한 없음, 첫 조각은 없음). 받아쓴 조각이 그 문맥의 끝을 그대로 되풀이하고(글자·숫자만 소문자로 비교) 그 조각 소리 길이로는 말할 수 없는 빠르기(초당 15단위 넘게: 한글 음절·숫자는 1, 로마자는 세 글자에 1)면 빈 조각으로 둔다 — 두 조건을 모두 만족할 때만이다. 거의 무음인 짧은 조각(키 소리 등)에 앞 텍스트를 주면 모델이 그 텍스트를 다시 내기 때문이다. 비운 조각 수는 트레이스 `stt_params_json`의 `context_echo_chunks`, 로그는 `debug` 한 줄(내용 없음)이다([D-61](../../adr/d-61-preview-reclean-and-respeak.md)). 조각 나누기가 약한 조각으로 판정한 조각(`AudioChunk::weak`)은 STT에 보내지 않고 문맥도 만들지 않으며, 시각·까닭(`quiet`)·가장 큰 RMS만 트레이스 `stt_params_json`의 `weak_chunks`에 남긴다. 조각 번호(`chunks_json`, `failed_attempts`의 `chunk`)는 STT에 보낸 조각만 센다([D-67](../../adr/d-67-drop-weak-chunks.md)) | 제공자 선택 |
 | `SttChain`, `LlmChain` | 설정의 제공자 순서대로 시도, 타임아웃과 오류 분류, 폴백. STT는 발화 안에서 실패한 칸을 건너뛴다(아래 「체인과 폴백」) | 요청 내용 변경 |
 | `Cleaner` | 프로필·사전·few-shot으로 LLM 요청 조립, 출력 검사(D-12) | 네트워크 호출 |
 
@@ -155,7 +155,7 @@ pub struct AudioChunk {
 - 메서드가 `&self`인 것은 세션이 `next_chunk`를 기다리는 동안 다른 작업에서 `stop`을 부를 수 있어야 해서다.
 - `stop` 뒤에는 아직 자르지 않은 꼬리를 마지막 조각으로 내고, 그다음부터 `Ok(None)`을 낸다. 녹음기를 멈추다 실패하거나 녹음 중에 입력 스트림이 끊겼으면(장치를 뽑음) 꼬리 조각 다음에 `AudioError::Stream`을 한 번 내고 `Ok(None)`으로 끝난다. 끊긴 녹음은 D-30대로 다룬다.
 - `AudioError`는 `Device`(장치가 없거나 열 수 없음, 권한 거부 포함)와 `Stream`(녹음 중 스트림이 끊김)이다. 설명에는 장치 이름·OS 오류 코드 같은 메타데이터만 넣는다.
-- 구현은 `talkloft-audio`의 `RecordingSource`(cpal 녹음)다. VAD로 쉼을 찾아 조각을 자르는 것(`ChunkSegmenter`)도 이 안에서 한다. 정지(`stop`)는 녹음기가 남은 소리를 비우는 동안 부른 스레드를 막을 수 있어(정상 수 ms. 장치가 빠져 오디오 백엔드가 스트림 오류를 알리면 기다리지 않고, 알리지 않은 채 콜백만 멈추면 최대 2초) async 작업 안에서는 `spawn_blocking`으로 부른다. `stop` 없이 버리면 녹음을 취소한다.
+- 구현은 `talkloft-audio`의 `RecordingSource`(cpal 녹음)다. VAD로 쉼을 찾아 조각을 자르는 것(`ChunkSegmenter`)도 이 안에서 한다. `ChunkSegmenter`는 조각을 낼 때 그 조각의 가장 큰 30 ms RMS(조각 첫 샘플부터 480샘플 창, 끝의 모자란 창도 잼, 1.0이 0 dBFS)를 재고, -60 dBFS 미만이면 약한 조각으로 표시한다(`weak`: 가장 큰 RMS). VAD 확률은 보지 않는다. 녹음·`retry_last`·`replay --from stt`·평가가 모두 이 판정을 거친다([D-67](../../adr/d-67-drop-weak-chunks.md)). 정지(`stop`)는 녹음기가 남은 소리를 비우는 동안 부른 스레드를 막을 수 있어(정상 수 ms. 장치가 빠져 오디오 백엔드가 스트림 오류를 알리면 기다리지 않고, 알리지 않은 채 콜백만 멈추면 최대 2초) async 작업 안에서는 `spawn_blocking`으로 부른다. `stop` 없이 버리면 녹음을 취소한다.
 
 녹음 세션은 끝내지 않고 버리면 취소한다. 키를 뗀 시각은 부르는 쪽이 `finish_at` 으로 넘긴다. 세션 취소 신호는 `SessionOutput.cancel` 로 트레이스까지 가서, 녹음이 끝난 뒤 온 취소도 입력하지 않게 한다. 이미 입력한 뒤 온 취소는 기록의 `final_text` 를 지우지 않는다.
 

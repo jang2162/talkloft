@@ -1245,6 +1245,7 @@ fn only_transcripts_finished_by_the_first_slot_alone_are_cacheable() {
         failed_attempts: Vec::new(),
         vocabulary_echo_chunks: 0,
         context_echo_chunks: 0,
+        weak_chunks: Vec::new(),
     };
     let t: Transcript = base();
     assert!(first_slot_only(&t, "remote"));

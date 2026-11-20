@@ -112,7 +112,7 @@ flowchart TB
 | `talkloft-config` | 설정 몫(`config.yaml`·`profiles.yaml`·`dictionary.yaml`·`prompts/`) 타입(serde), 검증, 버전 변환, 오류 위치 보고, YAML 가져오기·내보내기와 설정 DB 값(JSON) 사이 변환, JSON Schema 출력(내보낸 YAML을 고칠 때 에디터 자동 완성용) | 다른 talkloft 크레이트 전부 |
 | `talkloft-store` | SQLite 스키마와 마이그레이션(D-10, D-17~D-20 열 포함), 기록·수정 로그·프롬프트 버전 읽기 쓰기, 통계용 집계 쿼리. 설정 DB(`settings.db`, D-27)의 스키마·마이그레이션과 행 읽기 쓰기 | core, 네트워크, OS |
 | `talkloft-core` | `RecordingSession`, `StreamingTranscriber`, `SttProvider`·`LlmProvider`·`AudioSource` trait, `SttChain`·`LlmChain`, 사전 치환, 프롬프트 층 조립·출력 검사(D-12), 프로필 결정, 말투 변화 분석, 트레이스 기록, 플레이그라운드 서비스(D-17), 통계 계산(D-18) | Tauri, OS API, reqwest, transcribe-cpp, cpal |
-| `talkloft-audio` | `AudioSource` 구현(cpal 녹음), 리샘플링(rubato), VAD(Silero·Earshot), VAD 조각 나누기(`ChunkSegmenter`: 쉼·최대 길이, D-30) | Tauri, UI |
+| `talkloft-audio` | `AudioSource` 구현(cpal 녹음), 리샘플링(rubato), VAD(Silero·Earshot), VAD 조각 나누기(`ChunkSegmenter`: 쉼·최대 길이, D-30. 약한 조각 판정, D-67) | Tauri, UI |
 | `talkloft-engine` | `SttProvider` 구현(`TranscribeCppStt`), 엔진 워커 프로세스 격리와 CPU 재시도, 모델 카탈로그·다운로드·검증 | Tauri, UI |
 | `talkloft-llm` | `LlmProvider` 구현(`OpenAiCompatibleLlm`, `AnthropicLlm`), 원격 `SttProvider` 구현(`OpenAiCompatibleStt`, D-55), HTTP 오류 분류 | Tauri, UI |
 | `talkloft-platform` | handy-keys 단축키, 포커스 앱·창 제목, 선택 텍스트 읽기와 편집 가능 판단, 캐럿 위치, 붙여넣기와 읽기 영수증 복원, 클립보드 기록 제외 표시, 권한 확인. 단축키 목록과 출력 설정은 config 타입으로 받는다 | Tauri(메인 스레드 실행은 trait으로 주입받음), core |

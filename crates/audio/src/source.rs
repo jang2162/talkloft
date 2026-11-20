@@ -82,15 +82,6 @@ fn lock(capture: &Mutex<AudioCapture>) -> std::sync::MutexGuard<'_, AudioCapture
     capture.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn to_core_chunk(chunk: SpeechChunk) -> AudioChunk {
-    let end_ms = chunk.start_ms + chunk.duration_ms();
-    AudioChunk {
-        pcm: chunk.pcm,
-        start_ms: chunk.start_ms,
-        end_ms,
-    }
-}
-
 #[async_trait]
 impl AudioSource for RecordingSource {
     fn input_device(&self) -> Option<String> {
@@ -99,7 +90,7 @@ impl AudioSource for RecordingSource {
 
     async fn next_chunk(&self) -> Result<Option<AudioChunk>, talkloft_core::AudioError> {
         match self.chunks.lock().await.next().await {
-            Some(Ok(chunk)) => Ok(Some(to_core_chunk(chunk))),
+            Some(Ok(chunk)) => Ok(Some(AudioChunk::from(chunk))),
             Some(Err(error)) => Err(talkloft_core::AudioError::Stream(error.to_string())),
             None => Ok(None),
         }
@@ -130,7 +121,7 @@ impl ReplaySource {
     pub fn new(pcm: &[f32], mut segmenter: ChunkSegmenter, input_device: Option<String>) -> Self {
         segmenter.reset();
         let mut chunks = VecDeque::new();
-        let mut emit = |chunk: SpeechChunk| chunks.push_back(to_core_chunk(chunk));
+        let mut emit = |chunk: SpeechChunk| chunks.push_back(AudioChunk::from(chunk));
         segmenter.push(pcm, &mut emit);
         segmenter.finish(&mut emit);
         Self {

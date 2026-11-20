@@ -27,7 +27,7 @@ mod transcriber;
 #[cfg(test)]
 mod fakes;
 
-pub use audio::{AudioChunk, AudioError, AudioSource};
+pub use audio::{AudioChunk, AudioError, AudioSource, WeakChunk};
 pub use cancel::CancelToken;
 pub use chain::{
     Attempt, AttemptOutcome, ChainEntry, FallbackReason, LlmChain, LlmChainOutcome, LlmOutput,
@@ -50,7 +50,7 @@ pub use trace::{
 };
 pub use transcriber::{
     ChunkAttempt, ChunkTrace, ContextTerms, StreamingTranscriber, SttProvenance, SttSettings,
-    Transcript, TranscriptStatus,
+    Transcript, TranscriptStatus, WeakChunkTrace,
 };
 
 // 다른 크레이트가 core 의 trait 을 구현하거나 부를 때 같은 버전을 쓰도록 다시 내보낸다.

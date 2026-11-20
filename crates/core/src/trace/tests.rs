@@ -11,7 +11,7 @@ use crate::cleaner::Cleaner;
 use crate::fakes::{FakeAudio, FakeLlm, FakeStt, Step};
 use crate::llm::LlmProvider;
 use crate::provider::ProviderError;
-use crate::session::RecordingSession;
+use crate::session::{RecordingSession, SessionOutput};
 use crate::stt::{SttCapabilities, SttProvider};
 use crate::transcriber::SttSettings;
 
@@ -1068,6 +1068,7 @@ impl CutAudio {
                 pcm: vec![0.0_f32; 1600].into(),
                 start_ms: i * 100,
                 end_ms: i * 100 + 100,
+                weak: None,
             })
             .collect();
         Arc::new(Self {
@@ -1364,4 +1365,60 @@ async fn plain_dictation_leaves_selection_columns_empty() {
     let params: serde_json::Value =
         serde_json::from_str(f.stt_params_json.as_ref().unwrap()).unwrap();
     assert_eq!(params["context_terms"], 0);
+}
+
+/// D-67: 마이크 스트림을 열 때의 과도음으로 생긴 가짜 첫 조각.
+fn stream_start_transient() -> crate::audio::WeakChunk {
+    crate::audio::WeakChunk {
+        peak_rms_dbfs: -90.5,
+    }
+}
+
+async fn weak_first_session(speech: bool) -> SessionOutput {
+    let mut chunks = vec![(500, 0, 810, Some(stream_start_transient()))];
+    if speech {
+        chunks.push((500, 1200, 3000, None));
+    }
+    let audio = FakeAudio::with_weak(&chunks);
+    let stt = FakeStt::new("local", vec![Step::ok("배포", 100)]);
+    let chain = Arc::new(SttChain::new(vec![ChainEntry::new(
+        Arc::clone(&stt) as Arc<dyn SttProvider>,
+        None,
+    )]));
+    let session = RecordingSession::start(audio, chain, SttSettings::default());
+    tokio::time::sleep(ms(3000)).await;
+    session.finish().await
+}
+
+/// D-67: STT 에 보내지 않은 약한 조각은 `stt_params_json` 에 시각·까닭·수치만 남고 `chunks_json` 에는 없다.
+#[tokio::test(start_paused = true)]
+async fn weak_chunks_are_recorded_in_stt_params_without_content() {
+    let trace = Trace::from_session(weak_first_session(true).await, &replacer(), context());
+    let params = stt_params_json(&trace);
+    assert_eq!(
+        params["weak_chunks"],
+        serde_json::json!([{
+            "start_ms": 0,
+            "end_ms": 810,
+            "reason": "quiet",
+            "peak_rms_dbfs": -90.5,
+        }])
+    );
+    assert_eq!(trace.session.transcript.chunks.len(), 1);
+    assert_eq!(trace.session.transcript.chunks[0].start_ms, 1200);
+    assert_eq!(trace.outcome(), Outcome::Insert(&"배포".into()));
+}
+
+/// D-67: 약한 조각뿐인 녹음은 무음 녹음처럼 빈 발화로 끝난다.
+#[tokio::test(start_paused = true)]
+async fn a_recording_of_only_weak_chunks_is_empty() {
+    let trace = Trace::from_session(weak_first_session(false).await, &replacer(), context());
+    assert_eq!(trace.outcome(), Outcome::Empty);
+    assert_eq!(
+        stt_params_json(&trace)["weak_chunks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }

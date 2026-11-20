@@ -89,6 +89,7 @@ impl Recorder for Mic {
             pcm: Arc::from(vec![0.0_f32; 1600]),
             start_ms: 0,
             end_ms: 100,
+            weak: None,
         };
         Ok(Arc::new(OneChunk(
             Mutex::new(VecDeque::from([chunk])),

@@ -28,6 +28,7 @@ use crate::outputs::{StageOutputs, StageTexts};
 use crate::playback::{PlaybackMode, PlaybackSource, Segmenter};
 use crate::record::{
     AttemptRun, ChunkRun, GuardRun, ItemRun, LlmOutcome, LlmRun, SttAttemptRun, SttRun, SttStatus,
+    WeakChunkRun,
 };
 use crate::score::ItemKey;
 
@@ -432,6 +433,15 @@ async fn finish_item(
                     AttemptOutcome::Failed(error) => error.detail().map(str::to_owned),
                     AttemptOutcome::Succeeded | AttemptOutcome::SkippedBudget => None,
                 },
+            })
+            .collect(),
+        weak_chunks: transcript
+            .weak_chunks
+            .iter()
+            .map(|c| WeakChunkRun {
+                start_ms: c.start_ms,
+                end_ms: c.end_ms,
+                peak_rms_dbfs: c.weak.peak_rms_dbfs,
             })
             .collect(),
     };

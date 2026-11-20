@@ -1,6 +1,6 @@
 # D-13 조각 나누기 기준
 
-- 상태: 확정 (2026-10-31). [D-14](d-14-evaluation.md)의 평가 세트로 정했다. 최대 조각 길이와 일괄 처리 전환 조건은 이 평가로 가를 수 없어 「확인할 것」에 남긴다. [D-30](d-30-recording-pipeline.md) 「확인할 것」의 시간 제한 빈도 항목에 답한다.
+- 상태: 확정 (2026-10-31). [D-14](d-14-evaluation.md)의 평가 세트로 정했다. 최대 조각 길이와 일괄 처리 전환 조건은 이 평가로 가를 수 없어 「확인할 것」에 남긴다. [D-30](d-30-recording-pipeline.md) 「확인할 것」의 시간 제한 빈도 항목에 답한다. [D-67](d-67-drop-weak-chunks.md)에서 보완(가장 큰 30 ms RMS 가 -60 dBFS 미만인 조각은 STT 에 보내지 않음).
 - 설계: [docs/guides/design/config.md](../guides/design/config.md) `vad`, [docs/guides/design/evaluation.md](../guides/design/evaluation.md) 「채점 도구」
 
 ## 결정

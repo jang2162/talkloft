@@ -66,6 +66,8 @@ target/debug/bundle/macos/Talkloft.app/Contents/MacOS/talkloft-app
 - `open -g` 로 띄워도 설정 창이 함께 뜬다. 맨 앞 앱이 Talkloft 인지 확인하고 `Cmd+W` 로 닫는다. 설정 창이 다시 필요하면 `hotkeys.fix_last` 키를 쓴다.
 - 다른 에이전트의 브라우저 등 다른 앱이 확인 중에 앞으로 올 수 있다. 키마다 맨 앞 앱을 확인하고, 다르면 그 회차를 멈춘다.
 - TextEdit 시험은 새 문서 대신 디스크의 `.txt` 를 열어 쓰면 iCloud 자동 저장이 생기지 않는다.
+- 합성 키로 누른 토글 단축키는 앞 받아쓰기가 끝난 지 몇 초 안이면 첫 누름이 무시될 수 있다. 누를 때마다 앱 로그의 `recording started` 를 확인하고, 없으면 한 번 더 누른다. 무시된 채 진행하면 「멈춤」 키가 녹음을 시작해 말소리 없는 녹음이 된다.
+- 입력 유휴 시간(`ioreg -c IOHIDSystem` 의 `HIDIdleTime`)이 계속 0 에 가까우면 사람이 쓰는 중이니 회차를 멈춘다.
 - 명령 패널은 앱을 활성화하지 않고 키를 가져간다. 패널 중에 대상 앱의 선택을 바꾸려면 대상 앱 편집 영역을 두 번 클릭하고(첫 클릭은 창에 키만 준다), 패널 머리줄을 클릭해 돌아온다.
 - 처음 가 보는 앱(Terminal 등)에 AppleScript 를 보내면 자동화 권한 대화상자가 뜬다. 그런 앱은 `open -b`·키·클릭만 쓴다. `open -b com.apple.finder` 는 Finder 창을 새로 여니 끝나면 닫는다.
 - 시험용 VS Code 프로필의 `settings.json` 에 `"chat.disableAIFeatures": true` 를 넣고 띄우면 Copilot 로그인 창이 뜨지 않는다.

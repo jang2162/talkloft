@@ -52,3 +52,7 @@ dev 40발화, `talkloft eval --split dev --stt local --no-cache`, fast, Qwen3-AS
 - 녹음을 여러 번 시작해 말소리 앞 가짜 첫 조각이 났을 때, 그 발화 트레이스의 `stt_params_json.weak_chunks` 에 0 ms 부근 조각이 `peak_rms_dbfs` -75~-118 로 남고 `chunks_json` 첫 조각이 말소리인지(`talkloft traces show <id> --json`).
 - 작게 말한 짧은 발화(「네」, 필러)가 사라지지 않는지. `weak_chunks` 의 `peak_rms_dbfs` 가 -60 에 가까운 값이면 보관 녹음으로 다시 듣는다.
 - 아무 말 없이 녹음했다 멈추면 빈 발화(입력 없음)로 끝나는지.
+
+## 병합 판정 (코디네이터)
+
+리뷰 판정 「병합」. 리뷰어가 남긴 사소한 셋은 이월한다: 평가 `run.stt.weak_chunks`·`replay` 의 `stt.weak_chunks` 를 직접 보는 시험이 없다, `items.jsonl` 수치의 반올림이 보고서와 한 자리 다르다, 조사 도구(`vadprobe`)가 저장소 밖에 있다. 앱 확인은 다음 음성 트랙 확인 때 묶어서 한다.

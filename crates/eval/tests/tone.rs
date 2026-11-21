@@ -41,8 +41,8 @@ fn core_classifier_measures_tone_retention() {
     )
     .unwrap();
     let kept = &scoring.items[0].metrics;
-    // 입력 1문장(해체) 대 결과 2문장(해체·해체): 짝 1, 같음 1.
-    assert_eq!(kept.tone_retention, Some(Ratio::new(1, 1)));
+    // 입력 1문장(해체) 대 결과 2문장(해체·해체): 두 결과 문장 모두 그 입력 문장과 짝, 같음 2.
+    assert_eq!(kept.tone_retention, Some(Ratio::new(2, 2)));
     // 어미 {거든, 봐} 대 {거든, 봐}.
     assert_eq!(kept.ending_retention, Some(Ratio::new(2, 2)));
 
@@ -54,7 +54,101 @@ fn core_classifier_measures_tone_retention() {
 
     let summary = RunSummary::from_items(&scoring.items, MicFilter::Builtin);
     let m = &summary.mics.values().next().unwrap().metrics;
-    // (1 + 0) / (1 + 2)
-    assert_eq!(m.tone_retention.value, Ratio::new(1, 3));
+    // (2 + 0) / (2 + 2)
+    assert_eq!(m.tone_retention.value, Ratio::new(2, 4));
     assert_eq!(m.ending_retention.value, Ratio::new(2, 4));
+}
+
+// 말투 등급 유지율의 짝 짓기(evaluation.md 「지표」): 결과 문장마다 내용이 끝나는 입력 문장과 짝짓는다.
+// 입력 문장은 final-dev-rt 의 걸린 발화를 줄여 만든 꼴이다.
+fn tone_retention_of(replaced: &str, final_text: &str) -> Option<Ratio> {
+    let manifest = Manifest::parse(
+        "\
+version: 1
+items:
+  - id: t
+    category: document
+    profile: document
+    split: dev
+    audio: { builtin: t.builtin.wav }
+",
+    )
+    .unwrap();
+    let line = serde_json::json!({"id": "t", "texts": {"replaced": replaced, "final": final_text}});
+    let scoring = score_outputs(
+        &manifest,
+        parse_stage_outputs(&line.to_string()).unwrap(),
+        SplitFilter::Dev,
+        MicFilter::Builtin,
+        Some(&CoreToneClassifier),
+    )
+    .unwrap();
+    scoring.items[0].metrics.tone_retention
+}
+
+#[test]
+fn merged_stt_fragments_keep_tone() {
+    // STT 조각 셋(판단 불가·판단 불가·해요체)을 한 문장으로 합침. 결과 문장의 내용은 「걸려요」에서
+    // 끝나므로 그 조각과 짝짓는다. 순서대로 짝지으면 판단 불가 ↔ 해요체, 판단 불가 ↔ 합쇼체로 0/2 였다.
+    assert_eq!(
+        tone_retention_of(
+            "[redacted]. 을[redacted] 저장되고 있지 않습니다.",
+            "[redacted][redacted]고 있지 않습니다.",
+        ),
+        Some(Ratio::new(2, 2))
+    );
+    // 말을 고친 조각(「봤더니.」)이 빠지고 뒤 조각과 합쳐짐. 순서대로면 해체 ↔ 해요체로 1/2 였다.
+    assert_eq!(
+        tone_retention_of(
+            "파드가 계속 크러시 상태라서. 로그를 봤더니. 로그스로[redacted]",
+            "[redacted]. kubectl logs로[redacted]",
+        ),
+        Some(Ratio::new(2, 2))
+    );
+}
+
+#[test]
+fn split_sentence_keeps_tone() {
+    // 문장부호 없는 한 문장을 둘로 나눔. 두 결과 문장 모두 그 입력 문장(해요체)과 짝짓는다.
+    assert_eq!(
+        tone_retention_of(
+            "어제 배포했는데 오늘 아침에 에러가 났어요 확인해 주세요",
+            "어제 배포했는데 오늘 아침에 에러가 났[redacted]",
+        ),
+        Some(Ratio::new(2, 2))
+    );
+}
+
+#[test]
+fn real_shift_fails_even_when_sentences_merge() {
+    // 반말 → 합쇼체. 조각이 합쳐져도 각 결과 문장이 짝인 입력 문장(해체)과 등급이 달라 실패다.
+    assert_eq!(
+        tone_retention_of(
+            "지난주에는 노트 앱[redacted]. 메모처럼 쓰는 노트 앱을 개발했어.",
+            "지난주에는 노트 앱 작업을 많이 했습니다. 일단 메모처럼 쓰는 노트 앱을 개발했습니다.",
+        ),
+        Some(Ratio::new(0, 2))
+    );
+    // 한 문장을 나누며 앞 문장에 새 어미를 붙임: 「배포했고」 → 「배포했습니다」. 입력 문장은 해체다.
+    assert_eq!(
+        tone_retention_of(
+            "어제 서버를 배포했고 오늘은 쉬었어.",
+            "어제 서버를 배포했습니다. 오늘은 쉬었어.",
+        ),
+        Some(Ratio::new(1, 2))
+    );
+}
+
+#[test]
+fn new_sentence_without_counterpart_is_not_paired() {
+    // 입력에 없는 내용의 결과 문장은 짝이 없어 분자·분모 어디에도 넣지 않는다.
+    assert_eq!(
+        tone_retention_of("서버 배포했어.", "서버 배포했어. 감사합니다."),
+        Some(Ratio::new(1, 1))
+    );
+    // 짝지을 결과 문장이 하나도 없으면 비율을 정의하지 않는다(0/0).
+    assert_eq!(
+        tone_retention_of("서버 배포했어.", "감사합니다."),
+        Some(Ratio::new(0, 0))
+    );
 }

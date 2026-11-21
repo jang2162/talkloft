@@ -13,7 +13,7 @@ use crate::metrics::{
 };
 use crate::outputs::{StageOutputs, StageTexts};
 use crate::record::ItemRun;
-use crate::tone::ToneClassifier;
+use crate::tone::{ToneClassifier, pair_sentences};
 
 /// 최종 CER 이 이것을 넘으면 답변·요약 실패인지 사람이 확인할 후보로 올린다
 /// (evaluation.md 「지표」 답변·요약 실패).
@@ -115,7 +115,7 @@ pub fn score_item(
         over_restoration: final_text.map(|t| over_restoration(t, &item.keep_korean)),
         tone_retention: classifier
             .zip(replaced.zip(final_text))
-            .map(|(c, (i, o))| tone_retention(&c.compare(i, o))),
+            .map(|(c, (i, o))| tone_retention(&c.compare(i, o), &pair_sentences(i, o))),
         ending_retention: classifier
             .zip(expected.zip(final_text))
             .map(|(c, (e, o))| ending_retention(&c.compare(e, o))),

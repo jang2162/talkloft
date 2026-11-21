@@ -68,4 +68,7 @@ pub use summary::{
     Aggregate, Latency, Measured, MetricRow, RunSummary, StageMeasured, Summary, Unit, WORST_ITEMS,
     WorstItem,
 };
-pub use tone::{CoreToneClassifier, SentenceTone, ToneClassifier, ToneComparison, ToneLevel};
+pub use tone::{
+    CoreToneClassifier, LevelRetention, SentencePair, SentencePairing, SentenceTone,
+    ToneClassifier, ToneComparison, ToneLevel, align_sentences, pair_sentences,
+};

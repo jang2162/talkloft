@@ -5,9 +5,16 @@
 //! 분류기 없이(또는 가짜 분류기로) 돌릴 수 있게 하는 자리다.
 
 use talkloft_core::tone;
-pub use talkloft_core::tone::{SentenceTone, ToneComparison, ToneLevel};
+pub use talkloft_core::tone::{
+    LevelRetention, SentencePair, SentencePairing, SentenceTone, ToneComparison, ToneLevel,
+    align_sentences, pair_sentences,
+};
 
 /// 두 텍스트를 문장으로 나누고 문장마다 말투 등급·종결 어미를 매겨 비교한다.
+///
+/// 문장은 core [`tone::split_sentences`] 와 같은 순서·개수로 나눠야 한다. 말투 등급 유지율의 짝
+/// ([`pair_sentences`])이 그 문장 번호를 쓴다. 짝 짓기와 채점은 core 가 갖는다
+/// ([`ToneComparison::level_retention`]) — 플레이그라운드 제안 비교와 같은 함수다.
 pub trait ToneClassifier {
     fn compare(&self, input: &str, output: &str) -> ToneComparison;
 }

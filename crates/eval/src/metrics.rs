@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::tone::{SentenceTone, ToneComparison};
+use crate::tone::{SentencePairing, SentenceTone, ToneComparison};
 
 /// 글자 오류 수와 정규화한 정답의 글자 수.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,14 +206,16 @@ pub fn over_restoration(final_text: &str, keep_korean: &[String]) -> Ratio {
     Ratio::new(restored, keep_korean.len())
 }
 
-/// LLM 입력과 최종 결과의 말투 등급 유지: 순서대로 짝지은 문장 중 등급이 같은 수 / 짝지은 수.
+/// LLM 입력과 최종 결과의 말투 등급 유지: 등급이 같은 결과 문장 / 채점한 결과 문장, 그리고 그중 짝이
+/// 없어 입력의 대표 등급과 비교한 결과 문장 / 채점한 결과 문장.
 ///
-/// 정의는 core 의 [`ToneComparison::level_matches`] 그대로다. 짝은 짧은 쪽 문장 수까지라 LLM 이 문장을
-/// 나누기만 하면(문장부호 없는 원문 → 문장 둘) 유지로 센다. 분포 겹침 ÷ 큰 쪽 문장 수로 세면 이 경우가
-/// 50%가 되어, playground.md 의 「변화 아님」 예시와 어긋난다.
-pub fn tone_retention(comparison: &ToneComparison) -> Ratio {
-    let (same, pairs) = comparison.level_matches();
-    Ratio::new(same, pairs)
+/// 채점 규칙은 core [`ToneComparison::level_retention`] 그대로다(evaluation.md 「지표」).
+pub fn tone_retention(comparison: &ToneComparison, pairing: &SentencePairing) -> (Ratio, Ratio) {
+    let r = comparison.level_retention(pairing);
+    (
+        Ratio::new(r.same, r.scored),
+        Ratio::new(r.unpaired, r.scored),
+    )
 }
 
 /// `expected` 와 최종 결과의 종결 어미 유지: 어미 분포의 겹침 / 어미가 많은 쪽의 수.

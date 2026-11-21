@@ -2,8 +2,9 @@
 
 use talkloft_core::Sensitive;
 use talkloft_eval::{
-    CharErrors, Ratio, SentenceTone, ToneComparison, ToneLevel, char_errors, ending_retention,
-    normalize_for_cer, over_restoration, percentile, term_accuracy, tone_retention,
+    CharErrors, Ratio, SentencePair, SentencePairing, SentenceTone, ToneComparison, ToneLevel,
+    char_errors, ending_retention, normalize_for_cer, over_restoration, percentile, term_accuracy,
+    tone_retention,
 };
 
 #[test]
@@ -151,27 +152,28 @@ fn levels(input: &[ToneLevel], output: &[ToneLevel]) -> ToneComparison {
 }
 
 #[test]
-fn tone_retention_pairs_sentences_in_order() {
+fn tone_retention_scores_paired_and_unpaired_output_sentences() {
+    use SentencePair::*;
     use ToneLevel::*;
-    // core ToneComparison::level_matches: 순서대로 짝지은 문장 중 같은 등급 / 짝 수(짧은 쪽).
+    let pairing = |output: Vec<SentencePair>, inputs: usize| SentencePairing {
+        output,
+        ending_inputs: vec![true; inputs],
+    };
+    // 짝: 결과 문장마다 짝인 입력 문장과 비교. 짝 없음: 입력의 대표 등급(해요체)과 비교하고 따로 센다.
+    // 조각: 세지 않는다.
     assert_eq!(
-        tone_retention(&levels(&[Haeyo, Haeyo], &[Haeyo, Hapsyo])),
-        Ratio::new(1, 2)
-    );
-    // 문장을 나누기만 한 것은 유지다(playground.md 「변화 아님」 예시).
-    assert_eq!(
-        tone_retention(&levels(&[Hae], &[Hae, Hae])),
-        Ratio::new(1, 1)
+        tone_retention(
+            &levels(&[Haeyo, Haeyo], &[Haeyo, Hapsyo, Hapsyo, Hae]),
+            &pairing(vec![Input(0), Input(1), Unpaired, Fragment], 2)
+        ),
+        (Ratio::new(1, 3), Ratio::new(1, 3))
     );
     assert_eq!(
-        tone_retention(&levels(&[Unknown], &[Hapsyo])),
-        Ratio::new(0, 1)
+        tone_retention(&levels(&[Unknown], &[Unknown]), &pairing(vec![Input(0)], 1)),
+        (Ratio::new(1, 1), Ratio::new(0, 1))
     );
-    assert_eq!(
-        tone_retention(&levels(&[Hae], &[Unknown])),
-        Ratio::new(0, 1)
-    );
-    assert_eq!(tone_retention(&levels(&[], &[])).rate(), None);
+    let (kept, unpaired) = tone_retention(&levels(&[], &[]), &pairing(vec![], 0));
+    assert_eq!((kept.rate(), unpaired.rate()), (None, None));
 }
 
 fn endings(input: &[Option<&str>], output: &[Option<&str>]) -> ToneComparison {

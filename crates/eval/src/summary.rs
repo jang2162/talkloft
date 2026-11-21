@@ -83,6 +83,8 @@ pub struct Aggregate {
     pub term_accuracy: StageMeasured,
     pub over_restoration: Measured<Ratio>,
     pub tone_retention: Measured<Ratio>,
+    /// 말투 등급 유지율에서 짝 없이 입력의 대표 등급과 비교한 결과 문장 / 채점한 결과 문장.
+    pub tone_unpaired: Measured<Ratio>,
     pub ending_retention: Measured<Ratio>,
     /// 폴백으로 처리된 발화 / 폴백 여부를 아는 발화.
     pub fallback: Measured<Ratio>,
@@ -116,6 +118,7 @@ impl Aggregate {
             agg.term_accuracy.final_text.add(m.term_accuracy.final_text);
             agg.over_restoration.add(m.over_restoration);
             agg.tone_retention.add(m.tone_retention);
+            agg.tone_unpaired.add(m.tone_unpaired);
             agg.ending_retention.add(m.ending_retention);
             agg.fallback
                 .add(item.fallback.map(|f| Ratio::new(usize::from(f), 1)));
@@ -192,6 +195,12 @@ impl Aggregate {
                 "말투 등급 유지율",
                 self.tone_retention,
                 "98% 이상",
+            ),
+            rate(
+                "tone_unpaired",
+                "말투 짝 없는 결과 문장",
+                self.tone_unpaired,
+                "기록",
             ),
             rate(
                 "ending_retention",

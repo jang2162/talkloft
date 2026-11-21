@@ -5,6 +5,8 @@
 
 use std::fmt;
 
+use unicode_normalization::UnicodeNormalization;
+
 use crate::sensitive::Sensitive;
 
 /// 문장 하나의 말투 등급.
@@ -263,17 +265,207 @@ impl fmt::Display for ToneShift {
 }
 
 impl ToneComparison {
-    /// 순서대로 짝지은 문장 중 등급이 같은 수와 짝지은 수 `(같음, 짝)`. 짝은 짧은 쪽 문장 수까지다.
-    pub fn level_matches(&self) -> (usize, usize) {
-        let pairs = self.input.len().min(self.output.len());
-        let same = self
-            .input
-            .iter()
-            .zip(&self.output)
-            .filter(|(a, b)| a.level == b.level)
-            .count();
-        (same, pairs)
+    /// 말투 등급 유지 채점([`pair_sentences`] 의 짝으로). 평가(D-14)의 말투 등급 유지율과 플레이그라운드
+    /// 제안의 비교가 같은 이 함수를 쓴다.
+    ///
+    /// - 짝이 있는 결과 문장: 짝인 입력 문장과 등급이 같으면 유지.
+    /// - 짝이 없는 결과 문장(입력에 없던 새 문장, 통째로 다시 쓴 문장): 입력의 대표 등급
+    ///   ([`representative_level`])과 같으면 유지. 분모에 넣고 [`LevelRetention::unpaired`] 로도 센다.
+    /// - 연결 말로 끝난 결과 문장(다음 문장의 일부, [`is_continuing`])은 등급이 없어 세지 않는다.
+    ///
+    /// 판단 불가끼리는 유지다. `pairing` 이 이 비교와 다른 문장 수로 만들어졌으면 범위 밖 짝은 짝 없음으로 본다.
+    pub fn level_retention(&self, pairing: &SentencePairing) -> LevelRetention {
+        let representative = representative_level(&self.input, &pairing.ending_inputs);
+        let mut r = LevelRetention::default();
+        for (out, pair) in self.output.iter().zip(&pairing.output) {
+            let reference = match *pair {
+                SentencePair::Fragment => continue,
+                SentencePair::Input(i) => match self.input.get(i) {
+                    Some(t) => t.level,
+                    None => {
+                        r.unpaired += 1;
+                        representative
+                    }
+                },
+                SentencePair::Unpaired => {
+                    r.unpaired += 1;
+                    representative
+                }
+            };
+            r.scored += 1;
+            r.same += usize::from(out.level == reference);
+        }
+        r
     }
+}
+
+/// 말투 등급 유지 채점 결과. 유지율은 `same / scored`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LevelRetention {
+    /// 등급이 같은 결과 문장 수.
+    pub same: usize,
+    /// 채점한 결과 문장 수(짝 있음 + 짝 없음).
+    pub scored: usize,
+    /// 그중 짝이 없어 입력의 대표 등급과 비교한 결과 문장 수.
+    pub unpaired: usize,
+}
+
+/// 두 텍스트의 말투 등급 유지 채점. [`compare`] + [`pair_sentences`] + [`ToneComparison::level_retention`].
+pub fn level_retention(input: &str, output: &str) -> LevelRetention {
+    compare(input, output).level_retention(&pair_sentences(input, output))
+}
+
+/// 결과 문장 하나의 짝.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SentencePair {
+    /// 이 입력 문장과 짝이다.
+    Input(usize),
+    /// 입력에 짝이 없다(새 문장, 통째로 다시 쓴 문장). 입력의 대표 등급과 비교한다.
+    Unpaired,
+    /// 연결 말로 끝나 다음 문장의 일부다. 채점하지 않는다.
+    Fragment,
+}
+
+/// [`pair_sentences`] 의 결과.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentencePairing {
+    /// 결과 문장마다의 짝.
+    pub output: Vec<SentencePair>,
+    /// 입력 문장마다, 문장을 끝맺는가(연결 말로 끝나지 않음). 끝맺지 않는 입력 조각은 짝과 대표 등급에서 뺀다.
+    pub ending_inputs: Vec<bool>,
+}
+
+/// 결과 문장 하나가 짝을 얻는 최소 몫: 결과 문장의 내용 글자 중 입력과 겹친 글자가 1/3 이상이어야 한다.
+/// LLM 이 STT 오류를 고쳐 글자가 많이 바뀐 문장도 짝을 찾고, 입력에 없던 새 문장이 흔한 음절 몇 개(「다」
+/// 등)로 짝을 얻지 않게 하는 값이다.
+const MIN_SHARED_NUM: usize = 1;
+const MIN_SHARED_DEN: usize = 3;
+
+/// 결과 문장마다 짝지을 입력 문장(evaluation.md 「지표」 말투 등급 유지율).
+///
+/// 양쪽을 [`split_sentences`] 로 나누고, 문장 경계를 버린 내용 글자(문자·숫자, NFC, 소문자)를 최장 공통
+/// 부분열로 맞춘다. 결과 문장은 마지막으로 겹친 글자가 든 입력 문장과 짝이다 — LLM 이 STT 조각을 합치면
+/// 결과 문장의 끝은 마지막 조각의 끝(종결 어미가 있는 곳)과 맞고, 한 문장을 나누면 나뉜 문장들이 모두 그
+/// 입력 문장과 짝이 된다. 그 입력 문장이 연결 말로 끝난 조각이면(화자의 문장이 다음 조각으로 이어짐) 뒤로
+/// 가며 처음 문장을 끝맺는 입력 문장과 짝짓고, 없으면 짝이 없다. 겹친 글자가 결과 문장 내용의
+/// 1/3 에 못 미쳐도 짝이 없다.
+pub fn pair_sentences(input: &str, output: &str) -> SentencePairing {
+    let input = split_sentences(input);
+    let output = split_sentences(output);
+    let ending_inputs: Vec<bool> = input.iter().map(|s| !is_continuing(s)).collect();
+    let pairs = align_sentences(&input, &output)
+        .into_iter()
+        .zip(&output)
+        .map(|(pair, sentence)| {
+            if is_continuing(sentence) {
+                return SentencePair::Fragment;
+            }
+            pair.and_then(|start| (start..input.len()).find(|&i| ending_inputs[i]))
+                .map_or(SentencePair::Unpaired, SentencePair::Input)
+        })
+        .collect();
+    SentencePairing {
+        output: pairs,
+        ending_inputs,
+    }
+}
+
+/// 결과 문장마다, 그 내용이 끝나는 입력 문장의 번호. 겹친 글자가 모자라면 `None`.
+pub fn align_sentences(input: &[&str], output: &[&str]) -> Vec<Option<usize>> {
+    let (a, a_owner) = content_chars(input);
+    let (b, b_owner) = content_chars(output);
+    let (n, m) = (a.len(), b.len());
+    let width = m + 1;
+    // lcs[i * width + j] = a[i..] 와 b[j..] 의 최장 공통 부분열 길이.
+    let mut lcs = vec![0u32; (n + 1) * width];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            lcs[i * width + j] = if a[i] == b[j] {
+                lcs[(i + 1) * width + j + 1] + 1
+            } else {
+                lcs[(i + 1) * width + j].max(lcs[i * width + j + 1])
+            };
+        }
+    }
+
+    let mut shared = vec![0usize; output.len()];
+    let mut last = vec![None; output.len()];
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        if a[i] == b[j] {
+            shared[b_owner[j]] += 1;
+            last[b_owner[j]] = Some(a_owner[i]);
+            i += 1;
+            j += 1;
+        } else if lcs[(i + 1) * width + j] >= lcs[i * width + j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+
+    let mut total = vec![0usize; output.len()];
+    for &owner in &b_owner {
+        total[owner] += 1;
+    }
+    (0..output.len())
+        .map(|k| {
+            let enough = shared[k] * MIN_SHARED_DEN >= total[k] * MIN_SHARED_NUM;
+            last[k].filter(|_| shared[k] > 0 && enough)
+        })
+        .collect()
+}
+
+/// 문장들의 내용 글자와 각 글자가 든 문장 번호.
+fn content_chars(sentences: &[&str]) -> (Vec<char>, Vec<usize>) {
+    let mut chars = Vec::new();
+    let mut owners = Vec::new();
+    for (index, sentence) in sentences.iter().enumerate() {
+        for c in sentence
+            .nfc()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+        {
+            chars.push(c);
+            owners.push(index);
+        }
+    }
+    (chars, owners)
+}
+
+/// 문장이 연결 말로 끝나 다음 말로 이어지는가: 마지막 음절이 「고」(「했고」·「그리고」·「가지고」),
+/// 「서」(「라서」·「해서」), 「며」, 「면」. STT 가 쉼마다 찍은 문장부호로 생긴 조각이라 그 자체로는 말투
+/// 등급이 없다. 분류([`classify_sentence`])는 그대로 두고 말투 등급 유지 채점의 짝에서만 쓴다 — 앱의 말투
+/// 변화 표시(`tone_shift`)는 바꾸지 않는다.
+pub fn is_continuing(sentence: &str) -> bool {
+    last_word(sentence)
+        .and_then(|w| w.chars().last())
+        .is_some_and(|c| matches!(c, '고' | '서' | '며' | '면'))
+}
+
+/// 입력의 대표 등급: 문장을 끝맺는 입력 문장 등급의 최빈값(판단 불가 포함). 같으면 마지막에 나온 쪽,
+/// 끝맺는 입력 문장이 없으면 판단 불가.
+pub fn representative_level(input: &[SentenceTone], ending: &[bool]) -> ToneLevel {
+    let levels = [
+        ToneLevel::Hapsyo,
+        ToneLevel::Haeyo,
+        ToneLevel::Hae,
+        ToneLevel::Unknown,
+    ];
+    let counted = input
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| ending.get(*i).copied().unwrap_or(true));
+    let mut stats = [(0usize, 0usize); 4];
+    for (i, t) in counted {
+        let k = levels.iter().position(|l| *l == t.level).unwrap_or(3);
+        stats[k].0 += 1;
+        stats[k].1 = i + 1;
+    }
+    (0..4)
+        .filter(|&k| stats[k].0 > 0)
+        .max_by_key(|&k| stats[k])
+        .map_or(ToneLevel::Unknown, |k| levels[k])
 }
 
 pub fn compare(input: &str, output: &str) -> ToneComparison {

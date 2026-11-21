@@ -62,6 +62,14 @@ fn core_classifier_measures_tone_retention() {
 // 말투 등급 유지율의 짝 짓기(evaluation.md 「지표」): 결과 문장마다 내용이 끝나는 입력 문장과 짝짓는다.
 // 입력 문장은 final-dev-rt 의 걸린 발화를 줄여 만든 꼴이다.
 fn tone_retention_of(replaced: &str, final_text: &str) -> Option<Ratio> {
+    tone_metrics(replaced, final_text).tone_retention
+}
+
+fn tone_unpaired_of(replaced: &str, final_text: &str) -> Option<Ratio> {
+    tone_metrics(replaced, final_text).tone_unpaired
+}
+
+fn tone_metrics(replaced: &str, final_text: &str) -> talkloft_eval::ItemMetrics {
     let manifest = Manifest::parse(
         "\
 version: 1
@@ -75,7 +83,7 @@ items:
     )
     .unwrap();
     let line = serde_json::json!({"id": "t", "texts": {"replaced": replaced, "final": final_text}});
-    let scoring = score_outputs(
+    let mut scoring = score_outputs(
         &manifest,
         parse_stage_outputs(&line.to_string()).unwrap(),
         SplitFilter::Dev,
@@ -83,7 +91,7 @@ items:
         Some(&CoreToneClassifier),
     )
     .unwrap();
-    scoring.items[0].metrics.tone_retention
+    scoring.items.remove(0).metrics
 }
 
 #[test]
@@ -98,12 +106,22 @@ fn merged_stt_fragments_keep_tone() {
         Some(Ratio::new(2, 2))
     );
     // 말을 고친 조각(「봤더니.」)이 빠지고 뒤 조각과 합쳐짐. 순서대로면 해체 ↔ 해요체로 1/2 였다.
+    // 「…상태라서.」 는 연결 말로 끝난 결과 문장이라 세지 않는다.
     assert_eq!(
         tone_retention_of(
             "파드가 계속 크러시 상태라서. 로그를 봤더니. 로그스로[redacted]",
             "[redacted]. kubectl logs로[redacted]",
         ),
-        Some(Ratio::new(2, 2))
+        Some(Ratio::new(1, 1))
+    );
+    // 연결 말로 끝난 STT 조각(「…추가 그리고.」)에서 끝나는 결과 문장은 다음 끝맺는 조각(합쇼체)과 짝이다.
+    // final-dev-rt doc-002 의 꼴이다. 순서대로면 2/4 였다.
+    assert_eq!(
+        tone_retention_of(
+            "[redacted] 하나는. 로그인 에러 문구를[redacted]설정 링크 추가 그리고. 세 번째는[redacted]했습니다.",
+            "[redacted]\n- 로그인 에러 문구를 수정했습니다.\n[redacted]를 추가했습니다.\n[redacted]을 수정했습니다.",
+        ),
+        Some(Ratio::new(4, 4))
     );
 }
 
@@ -140,15 +158,23 @@ fn real_shift_fails_even_when_sentences_merge() {
 }
 
 #[test]
-fn new_sentence_without_counterpart_is_not_paired() {
-    // 입력에 없는 내용의 결과 문장은 짝이 없어 분자·분모 어디에도 넣지 않는다.
+fn rewritten_sentence_is_scored_against_representative_level() {
+    // 통째로 다시 쓰며 반말 → 합쇼체: 짝이 없어도 분모에 들고, 입력의 대표 등급(해체)과 달라 실패다.
     assert_eq!(
-        tone_retention_of("서버 배포했어.", "서버 배포했어. 감사합니다."),
+        tone_retention_of("응 됐어.", "네, 완료되었습니다."),
+        Some(Ratio::new(0, 1))
+    );
+    assert_eq!(
+        tone_unpaired_of("응 됐어.", "네, 완료되었습니다."),
         Some(Ratio::new(1, 1))
     );
-    // 짝지을 결과 문장이 하나도 없으면 비율을 정의하지 않는다(0/0).
+    // 입력에 없던 새 문장도 대표 등급과 비교한다.
     assert_eq!(
-        tone_retention_of("서버 배포했어.", "감사합니다."),
-        Some(Ratio::new(0, 0))
+        tone_retention_of("서버 배포했어.", "서버 배포했어. 감사합니다."),
+        Some(Ratio::new(1, 2))
+    );
+    assert_eq!(
+        tone_unpaired_of("서버 배포했어.", "서버 배포했어. 감사합니다."),
+        Some(Ratio::new(1, 2))
     );
 }

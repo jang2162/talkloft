@@ -276,9 +276,9 @@ impl VariantMetrics {
                 .is_some_and(|cer| cer > ANSWER_CER);
             m.answer_suspects += usize::from(guard_answer || far);
 
-            let (same, pairs) = tone::compare(input.expose(), text.expose()).level_matches();
-            m.tone_matches += same;
-            m.tone_pairs += pairs;
+            let tone = tone::level_retention(input.expose(), text.expose());
+            m.tone_matches += tone.same;
+            m.tone_pairs += tone.scored;
 
             let terms: Vec<String> = match &r.eval_item {
                 Some(item) => probe_terms.get(item).cloned().unwrap_or_default(),

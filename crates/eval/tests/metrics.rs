@@ -2,8 +2,8 @@
 
 use talkloft_core::Sensitive;
 use talkloft_eval::{
-    CharErrors, Ratio, SentenceTone, ToneComparison, ToneLevel, align_sentences, char_errors,
-    ending_retention, normalize_for_cer, over_restoration, percentile, term_accuracy,
+    CharErrors, Ratio, SentencePair, SentencePairing, SentenceTone, ToneComparison, ToneLevel,
+    char_errors, ending_retention, normalize_for_cer, over_restoration, percentile, term_accuracy,
     tone_retention,
 };
 
@@ -152,88 +152,28 @@ fn levels(input: &[ToneLevel], output: &[ToneLevel]) -> ToneComparison {
 }
 
 #[test]
-fn tone_retention_compares_each_paired_output_sentence() {
+fn tone_retention_scores_paired_and_unpaired_output_sentences() {
+    use SentencePair::*;
     use ToneLevel::*;
-    // 결과 문장마다 짝인 입력 문장과 등급이 같은 수 / 짝지은 결과 문장 수.
+    let pairing = |output: Vec<SentencePair>, inputs: usize| SentencePairing {
+        output,
+        ending_inputs: vec![true; inputs],
+    };
+    // 짝: 결과 문장마다 짝인 입력 문장과 비교. 짝 없음: 입력의 대표 등급(해요체)과 비교하고 따로 센다.
+    // 조각: 세지 않는다.
     assert_eq!(
         tone_retention(
-            &levels(&[Haeyo, Haeyo], &[Haeyo, Hapsyo]),
-            &[Some(0), Some(1)]
+            &levels(&[Haeyo, Haeyo], &[Haeyo, Hapsyo, Hapsyo, Hae]),
+            &pairing(vec![Input(0), Input(1), Unpaired, Fragment], 2)
         ),
-        Ratio::new(1, 2)
-    );
-    // 한 입력 문장을 둘로 나눔: 두 결과 문장 모두 입력 0 과 짝.
-    assert_eq!(
-        tone_retention(&levels(&[Hae], &[Hae, Hae]), &[Some(0), Some(0)]),
-        Ratio::new(2, 2)
-    );
-    // 조각 셋을 하나로 합침: 결과 문장은 내용이 끝나는 입력 2 와 짝. 앞 조각은 세지 않는다.
-    assert_eq!(
-        tone_retention(&levels(&[Unknown, Unknown, Haeyo], &[Haeyo]), &[Some(2)]),
-        Ratio::new(1, 1)
-    );
-    // 짝이 없는 결과 문장(새 문장)은 분자·분모에 넣지 않는다.
-    assert_eq!(
-        tone_retention(&levels(&[Hae], &[Hae, Hapsyo]), &[Some(0), None]),
-        Ratio::new(1, 1)
+        (Ratio::new(1, 3), Ratio::new(1, 3))
     );
     assert_eq!(
-        tone_retention(&levels(&[Unknown], &[Hapsyo]), &[Some(0)]),
-        Ratio::new(0, 1)
+        tone_retention(&levels(&[Unknown], &[Unknown]), &pairing(vec![Input(0)], 1)),
+        (Ratio::new(1, 1), Ratio::new(0, 1))
     );
-    assert_eq!(
-        tone_retention(&levels(&[Unknown], &[Unknown]), &[Some(0)]),
-        Ratio::new(1, 1)
-    );
-    assert_eq!(tone_retention(&levels(&[], &[]), &[]).rate(), None);
-}
-
-#[test]
-fn align_sentences_pairs_by_content() {
-    // 합치기: 결과 문장의 내용이 끝나는 입력 조각과 짝.
-    assert_eq!(
-        align_sentences(
-            &["동기화 쪽.", "을 수정하면.", "로딩이 걸려요."],
-            &["동기화 쪽을 수정하면 로딩이 걸려요."]
-        ),
-        [Some(2)]
-    );
-    // 나누기: 나뉜 결과 문장 둘 다 같은 입력 문장과 짝.
-    assert_eq!(
-        align_sentences(
-            &["에러가 났어요 확인해 주세요"],
-            &["에러가 났어요.", "확인해 주세요."]
-        ),
-        [Some(0), Some(0)]
-    );
-    // 경계가 어긋남: 입력 「A B. C」 → 결과 「A. B C」.
-    assert_eq!(
-        align_sentences(
-            &["화면을 고쳤고 서버도 바꿨어.", "배포는 내일."],
-            &["화면을 고쳤어.", "서버도 바꿨고 배포는 내일."]
-        ),
-        [Some(0), Some(1)]
-    );
-    // 새 문장과 빠진 입력 문장: 「음.」 은 짝이 없고, 「감사합니다.」 는 겹치는 글자가 없다.
-    assert_eq!(
-        align_sentences(
-            &["음.", "서버 배포했어."],
-            &["서버 배포했어.", "감사합니다."]
-        ),
-        [Some(1), None]
-    );
-    // 겹친 글자가 결과 문장 내용의 1/3 에 못 미치면 짝짓지 않는다: 「배포」 2자 / 「배포일정을다시알려드리겠습니다」 15자.
-    assert_eq!(
-        align_sentences(&["서버 배포."], &["배포 일정을 다시 알려 드리겠습니다."]),
-        [None]
-    );
-    // 대소문자·띄어쓰기·문장부호는 보지 않는다.
-    assert_eq!(align_sentences(&["React 써"], &["react, 써."]), [Some(0)]);
-    assert_eq!(align_sentences(&[], &["새 문장."]), [None]);
-    assert_eq!(
-        align_sentences(&["입력만."], &[]),
-        Vec::<Option<usize>>::new()
-    );
+    let (kept, unpaired) = tone_retention(&levels(&[], &[]), &pairing(vec![], 0));
+    assert_eq!((kept.rate(), unpaired.rate()), (None, None));
 }
 
 fn endings(input: &[Option<&str>], output: &[Option<&str>]) -> ToneComparison {

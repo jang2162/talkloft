@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::tone::{SentenceTone, ToneComparison};
+use crate::tone::{SentencePairing, SentenceTone, ToneComparison};
 
 /// 글자 오류 수와 정규화한 정답의 글자 수.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,24 +206,16 @@ pub fn over_restoration(final_text: &str, keep_korean: &[String]) -> Ratio {
     Ratio::new(restored, keep_korean.len())
 }
 
-/// LLM 입력과 최종 결과의 말투 등급 유지: 짝지은 결과 문장 중 짝인 입력 문장과 등급이 같은 수 / 짝지은
-/// 결과 문장 수.
+/// LLM 입력과 최종 결과의 말투 등급 유지: 등급이 같은 결과 문장 / 채점한 결과 문장, 그리고 그중 짝이
+/// 없어 입력의 대표 등급과 비교한 결과 문장 / 채점한 결과 문장.
 ///
-/// `pairs` 는 결과 문장마다 짝인 입력 문장 번호다([`crate::tone::pair_sentences`]). 문장 순서가 아니라
-/// 내용으로 짝짓기 때문에 LLM 이 STT 조각을 합치거나 한 문장을 나눠도 말투가 그대로면 유지로 센다. 짝이
-/// 없는 결과 문장(입력에 없던 새 문장)은 분자·분모에 넣지 않는다. 판단 불가끼리 짝지으면 유지다.
-pub fn tone_retention(comparison: &ToneComparison, pairs: &[Option<usize>]) -> Ratio {
-    let (mut same, mut total) = (0, 0);
-    for (out, pair) in comparison.output.iter().zip(pairs) {
-        let Some(input) = pair.and_then(|i| comparison.input.get(i)) else {
-            continue;
-        };
-        total += 1;
-        if input.level == out.level {
-            same += 1;
-        }
-    }
-    Ratio::new(same, total)
+/// 채점 규칙은 core [`ToneComparison::level_retention`] 그대로다(evaluation.md 「지표」).
+pub fn tone_retention(comparison: &ToneComparison, pairing: &SentencePairing) -> (Ratio, Ratio) {
+    let r = comparison.level_retention(pairing);
+    (
+        Ratio::new(r.same, r.scored),
+        Ratio::new(r.unpaired, r.scored),
+    )
 }
 
 /// `expected` 와 최종 결과의 종결 어미 유지: 어미 분포의 겹침 / 어미가 많은 쪽의 수.

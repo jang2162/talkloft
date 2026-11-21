@@ -69,6 +69,6 @@ pub use summary::{
     WorstItem,
 };
 pub use tone::{
-    CoreToneClassifier, SentenceTone, ToneClassifier, ToneComparison, ToneLevel, align_sentences,
-    pair_sentences,
+    CoreToneClassifier, LevelRetention, SentencePair, SentencePairing, SentenceTone,
+    ToneClassifier, ToneComparison, ToneLevel, align_sentences, pair_sentences,
 };

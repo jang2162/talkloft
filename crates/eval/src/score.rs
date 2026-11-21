@@ -75,6 +75,9 @@ pub struct ItemMetrics {
     pub over_restoration: Option<Ratio>,
     /// 사전 치환 후(LLM 입력) 대 최종 출력. 말투 분류기가 없으면 `None`.
     pub tone_retention: Option<Ratio>,
+    /// 말투 등급 유지율에서 짝이 없어 입력의 대표 등급과 비교한 결과 문장 / 채점한 결과 문장.
+    /// 말투 분류기가 없으면 `None`.
+    pub tone_unpaired: Option<Ratio>,
     /// `expected` 대 최종 출력. 말투 분류기가 없으면 `None`.
     pub ending_retention: Option<Ratio>,
     /// 최종 CER 이 [`REVIEW_CER_THRESHOLD`] 를 넘었다.
@@ -104,6 +107,9 @@ pub fn score_item(
     let expected = item.expected.as_ref().map(|t| t.expose().as_str());
 
     let final_cer = expected.zip(final_text).map(|(r, h)| char_errors(r, h));
+    let tone = classifier
+        .zip(replaced.zip(final_text))
+        .map(|(c, (i, o))| tone_retention(&c.compare(i, o), &pair_sentences(i, o)));
     let metrics = ItemMetrics {
         stt_cer: verbatim.zip(stt).map(|(r, h)| char_errors(r, h)),
         final_cer,
@@ -113,9 +119,8 @@ pub fn score_item(
             final_text: final_text.map(|t| term_accuracy(t, &item.terms)),
         },
         over_restoration: final_text.map(|t| over_restoration(t, &item.keep_korean)),
-        tone_retention: classifier
-            .zip(replaced.zip(final_text))
-            .map(|(c, (i, o))| tone_retention(&c.compare(i, o), &pair_sentences(i, o))),
+        tone_retention: tone.map(|(kept, _)| kept),
+        tone_unpaired: tone.map(|(_, unpaired)| unpaired),
         ending_retention: classifier
             .zip(expected.zip(final_text))
             .map(|(c, (e, o))| ending_retention(&c.compare(e, o))),

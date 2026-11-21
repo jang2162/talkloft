@@ -110,7 +110,14 @@ fn identical_text_has_no_change() {
     let c = compare(text, text);
     assert_eq!(c.shift, None);
     assert_eq!(c.ending_changes, 0);
-    assert_eq!(c.level_matches(), (3, 3));
+    assert_eq!(
+        level_retention(text, text),
+        LevelRetention {
+            same: 3,
+            scored: 3,
+            unpaired: 0
+        }
+    );
 }
 
 #[test]
@@ -122,10 +129,182 @@ fn unknown_only_input_reports_unknown_side() {
     );
 }
 
+fn kept(input: &str, output: &str) -> (usize, usize, usize) {
+    let r = level_retention(input, output);
+    (r.same, r.scored, r.unpaired)
+}
+
 #[test]
-fn level_matches_pairs_sentences_in_order() {
-    let c = compare("고쳤어요. 봐 줘.", "고쳤습니다. 봐 줘.");
-    assert_eq!(c.level_matches(), (1, 2));
+fn level_retention_pairs_by_content() {
+    // 같은 내용끼리 짝: 해요체 → 합쇼체 한 문장, 해체 그대로 한 문장.
+    assert_eq!(kept("고쳤어요. 봐 줘.", "고쳤습니다. 봐 줘."), (1, 2, 0));
+    // STT 조각 셋(판단 불가·판단 불가·해요체)을 한 문장으로 합침: 결과 문장은 마지막 조각과 짝이다.
+    assert_eq!(
+        kept(
+            "동기화 쪽. 을 수정하면. 로딩이 걸려요.",
+            "동기화 쪽을 수정하면 로딩이 걸려요."
+        ),
+        (1, 1, 0)
+    );
+    // 한 문장을 둘로 나눔: 둘 다 그 입력 문장(해요체)과 짝이다.
+    assert_eq!(
+        kept(
+            "에러가 났어요 확인해 주세요",
+            "에러가 났[redacted]"
+        ),
+        (2, 2, 0)
+    );
+    // 나누며 앞 문장에 새 어미를 붙여 말투를 바꿈: 입력 문장(해체)과 짝이라 실패다.
+    assert_eq!(
+        kept(
+            "어제 서버를 배포했고 오늘은 쉬었어.",
+            "어제 서버를 배포했습니다. 오늘은 쉬었어."
+        ),
+        (1, 2, 0)
+    );
+}
+
+#[test]
+fn unpaired_output_is_scored_against_representative_level() {
+    // 통째로 다시 쓰며 말투를 바꿈: 겹친 글자가 모자라 짝이 없고, 입력의 대표 등급(해체)과 비교해 실패다.
+    assert_eq!(kept("응 됐어.", "네, 완료되었습니다."), (0, 1, 1));
+    assert_eq!(
+        kept(
+            "그거 내가 어제 고쳤어. 확인해 봐.",
+            "해당 문제는 전일 수정을 완료하였습니다. 검토 부탁드립니다."
+        ),
+        (0, 2, 2)
+    );
+    // 입력에 없던 새 문장도 분모에 든다. 말투가 같으면 유지다.
+    assert_eq!(
+        kept("서버 배포했어.", "서버 배포했어. 감사합니다."),
+        (1, 2, 1)
+    );
+    assert_eq!(kept("서버 배포했어.", "서버 배포했어. 고마워."), (2, 2, 1));
+}
+
+#[test]
+fn continuing_fragments_are_skipped() {
+    // 「…추가 그리고.」 조각은 연결 말로 끝나 말투 등급이 없다. 그 조각에서 끝나는 결과 문장은 뒤로 가며
+    // 처음 문장을 끝맺는 입력 문장(합쇼체)과 짝이다.
+    assert_eq!(
+        kept(
+            "로그인 문구를[redacted]링크 추가 그리고. 세 번째는 세션 설정 수정했습니다.",
+            "로그인 문구를 수정했습니다. 링크를 추가했습니다. 세션 설정을 수정했습니다."
+        ),
+        (3, 3, 0)
+    );
+    // 연결 말로 끝난 결과 문장(다음 문장의 일부)은 세지 않는다.
+    assert_eq!(
+        kept(
+            "파드가 계속 크러시 상태라서. 로그를 봤더니[redacted]",
+            "파드가 계속 크래시 상태라서. 로그를 봤더니[redacted]"
+        ),
+        (1, 1, 0)
+    );
+    // 끝맺는 입력 문장이 없으면 짝이 없고, 대표 등급도 판단 불가다.
+    assert_eq!(kept("배포했고.", "배포했습니다."), (0, 1, 1));
+}
+
+#[test]
+fn is_continuing_reads_connective_endings() {
+    for s in [
+        "배포했고.",
+        "링크 추가 그리고.",
+        "있어가지고",
+        "상태라서.",
+        "저장하며",
+        "저장하면",
+    ] {
+        assert!(is_continuing(s), "{s}");
+    }
+    for s in [
+        "배포했어.",
+        "할게.",
+        "비슷하게.",
+        "했습니다.",
+        "목록.",
+        "React",
+    ] {
+        assert!(!is_continuing(s), "{s}");
+    }
+}
+
+#[test]
+fn representative_level_is_the_mode_of_ending_inputs() {
+    use ToneLevel::*;
+    let tones = |levels: &[ToneLevel]| -> Vec<SentenceTone> {
+        levels
+            .iter()
+            .map(|&level| SentenceTone {
+                level,
+                ending: None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        representative_level(&tones(&[Hae, Unknown, Hae, Hapsyo]), &[true; 4]),
+        Hae
+    );
+    // 같은 수면 마지막에 나온 쪽.
+    assert_eq!(
+        representative_level(&tones(&[Hapsyo, Hae]), &[true, true]),
+        Hae
+    );
+    // 연결 말로 끝난 조각은 세지 않는다.
+    assert_eq!(
+        representative_level(&tones(&[Hae, Hae, Haeyo]), &[false, false, true]),
+        Haeyo
+    );
+    assert_eq!(representative_level(&[], &[]), Unknown);
+}
+
+#[test]
+fn align_sentences_pairs_by_content() {
+    // 합치기: 결과 문장의 내용이 끝나는 입력 조각과 짝.
+    assert_eq!(
+        align_sentences(
+            &["동기화 쪽.", "을 수정하면.", "로딩이 걸려요."],
+            &["동기화 쪽을 수정하면 로딩이 걸려요."]
+        ),
+        [Some(2)]
+    );
+    // 나누기: 나뉜 결과 문장 둘 다 같은 입력 문장과 짝.
+    assert_eq!(
+        align_sentences(
+            &["에러가 났어요 확인해 주세요"],
+            &["에러가 났어요.", "확인해 주세요."]
+        ),
+        [Some(0), Some(0)]
+    );
+    // 경계가 어긋남: 입력 「A B. C」 → 결과 「A. B C」.
+    assert_eq!(
+        align_sentences(
+            &["화면을 고쳤고 서버도 바꿨어.", "배포는 내일."],
+            &["화면을 고쳤어.", "서버도 바꿨고 배포는 내일."]
+        ),
+        [Some(0), Some(1)]
+    );
+    // 새 문장과 빠진 입력 문장: 「음.」 은 짝이 없고, 「감사합니다.」 는 겹치는 글자가 없다.
+    assert_eq!(
+        align_sentences(
+            &["음.", "서버 배포했어."],
+            &["서버 배포했어.", "감사합니다."]
+        ),
+        [Some(1), None]
+    );
+    // 겹친 글자가 결과 문장 내용의 1/3 에 못 미치면 짝짓지 않는다: 「배포」 2자 / 15자.
+    assert_eq!(
+        align_sentences(&["서버 배포."], &["배포 일정을 다시 알려 드리겠습니다."]),
+        [None]
+    );
+    // 대소문자·띄어쓰기·문장부호는 보지 않는다.
+    assert_eq!(align_sentences(&["React 써"], &["react, 써."]), [Some(0)]);
+    assert_eq!(align_sentences(&[], &["새 문장."]), [None]);
+    assert_eq!(
+        align_sentences(&["입력만."], &[]),
+        Vec::<Option<usize>>::new()
+    );
 }
 
 /// 문장 끝 음절도 받아쓴 내용이다(규칙 3). `Debug` 로 나가면 안 된다.

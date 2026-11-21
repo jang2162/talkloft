@@ -46,7 +46,8 @@ LLM 을 다시 부르지 않고 저장된 `items.jsonl` 을 `talkloft eval score
 
 ## 구분력
 
-- `align_sentences` 를 순서대로 짝짓기(결과 k ↔ 입력 k)로 되돌리면 새 시험이 실패한다(아래 「검증」의 실행 기록).
+- `align_sentences` 를 순서대로 짝짓기(결과 k ↔ 입력 k, 짧은 쪽까지)로 되돌리고 `cargo test -p talkloft-eval --no-fail-fast` 를 돌리면 6개가 실패한다: `align_sentences_pairs_by_content`, `merged_stt_fragments_keep_tone`, `split_sentence_keeps_tone`, `real_shift_fails_even_when_sentences_merge`, `new_sentence_without_counterpart_is_not_paired`, `core_classifier_measures_tone_retention`. 파일을 손으로 되돌린 뒤 `git status` 는 깨끗했다.
+- 검증: `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 통과, `cargo test --workspace --no-fail-fast` 1758 통과·0 실패·56 무시.
 - 실제 반말 → 합쇼체(`real_shift_fails_even_when_sentences_merge`)는 고친 뒤에도 0/2, 1/2 로 실패한다.
 
 ## 남은 것

@@ -82,7 +82,13 @@ const SILENT_DBFS: f32 = -200.0;
 /// `None`, [`WEAK_CHUNK_MIN_PEAK_DBFS`] 미만이면 그 수치를 담은 판정이다. VAD 확률은 보지 않는다 — 작게 말한 필러도
 /// 확률이 0.5 아래일 수 있다(D-67 「검토한 대안」).
 pub fn judge_chunk(peak_rms_dbfs: f32) -> Option<WeakChunk> {
-    (peak_rms_dbfs < WEAK_CHUNK_MIN_PEAK_DBFS).then_some(WeakChunk { peak_rms_dbfs })
+    judge_chunk_below(peak_rms_dbfs, WEAK_CHUNK_MIN_PEAK_DBFS)
+}
+
+/// [`judge_chunk`] 와 같되 문턱을 받는다. 플레이그라운드의 약한 조각 문턱 실험(D-69)만 내장값이 아닌 값을 준다 — 설정
+/// 키가 아니고 저장하지도 않는다(D-67 「설정 키 없음」).
+pub fn judge_chunk_below(peak_rms_dbfs: f32, min_peak_dbfs: f32) -> Option<WeakChunk> {
+    (peak_rms_dbfs < min_peak_dbfs).then_some(WeakChunk { peak_rms_dbfs })
 }
 
 /// 조각 앞에서부터 30 ms(480 샘플) 창으로 나눈 RMS 중 가장 큰 값(dBFS, 1.0 이 0 dBFS). 끝의 모자란 창은 있는
@@ -117,6 +123,8 @@ pub struct ChunkSegmenter {
     next_index: u32,
     /// 이 녹음에서 VAD 가 판정하지 못한 프레임 수. 첫 오류 때 한 번, 녹음 끝에 합계를 한 번 기록한다.
     vad_errors: u32,
+    /// 약한 조각 문턱(dBFS). 플레이그라운드 실험만 바꾼다([`ChunkSegmenter::with_weak_threshold`]).
+    weak_min_dbfs: f32,
 }
 
 impl ChunkSegmenter {
@@ -141,7 +149,15 @@ impl ChunkSegmenter {
             fed: 0,
             next_index: 0,
             vad_errors: 0,
+            weak_min_dbfs: WEAK_CHUNK_MIN_PEAK_DBFS,
         })
+    }
+
+    /// 약한 조각 문턱을 바꾼다(D-69 플레이그라운드의 기기 칸). 받아쓰기·`retry_last`·평가는 부르지 않아 내장값
+    /// [`WEAK_CHUNK_MIN_PEAK_DBFS`] 그대로다.
+    pub fn with_weak_threshold(mut self, min_peak_dbfs: f32) -> Self {
+        self.weak_min_dbfs = min_peak_dbfs;
+        self
     }
 
     pub fn from_config(config: &VadConfig, resources: &VadResources) -> Result<Self, AudioError> {
@@ -234,7 +250,7 @@ impl ChunkSegmenter {
     }
 
     fn emit_current(&mut self, boundary: ChunkBoundary, emit: &mut impl FnMut(SpeechChunk)) {
-        let weak = judge_chunk(peak_rms_dbfs(&self.current));
+        let weak = judge_chunk_below(peak_rms_dbfs(&self.current), self.weak_min_dbfs);
         let chunk = SpeechChunk {
             index: self.next_index,
             pcm: std::mem::take(&mut self.current).into(),
@@ -681,6 +697,15 @@ mod weak_tests {
 
     /// 프레임 단위 신호: (프레임 수, RMS dBFS, VAD 가 말소리로 보는가). dBFS 가 `None` 이면 디지털 0 이다.
     fn chunks(parts: &[(usize, Option<f32>, bool)], max_chunk_ms: u32) -> Vec<SpeechChunk> {
+        chunks_at(parts, max_chunk_ms, None)
+    }
+
+    /// [`chunks`] 와 같되 약한 조각 문턱을 준다(`None` 이면 내장값).
+    fn chunks_at(
+        parts: &[(usize, Option<f32>, bool)],
+        max_chunk_ms: u32,
+        threshold: Option<f32>,
+    ) -> Vec<SpeechChunk> {
         let mut pcm = Vec::new();
         let mut voiced = Vec::new();
         for &(frames, dbfs, v) in parts {
@@ -692,6 +717,9 @@ mod weak_tests {
         let vad = Scripted { voiced, next: 0 };
         let mut seg =
             ChunkSegmenter::new(smooth(Box::new(vad), 400).unwrap(), max_chunk_ms).unwrap();
+        if let Some(dbfs) = threshold {
+            seg = seg.with_weak_threshold(dbfs);
+        }
         let mut out = Vec::new();
         for piece in pcm.chunks(160) {
             seg.push(piece, &mut |c| out.push(c));
@@ -744,6 +772,27 @@ mod weak_tests {
         for c in &out {
             assert_eq!(c.weak.is_none(), c.start_ms < 2850, "{c:?}");
         }
+    }
+
+    /// 플레이그라운드의 약한 조각 문턱 실험(D-69): 문턱을 주면 그것으로 가른다. 주지 않으면 내장값(-60 dBFS)이다.
+    #[test]
+    fn a_given_threshold_changes_which_chunks_are_weak() {
+        let soft = [(5, None, false), (34, Some(-45.0), true), (60, None, false)];
+        assert!(chunks_at(&soft, 12_000, None)[0].weak.is_none());
+        assert!(chunks_at(&soft, 12_000, Some(-60.0))[0].weak.is_none());
+        let weak = chunks_at(&soft, 12_000, Some(-40.0))[0]
+            .weak
+            .expect("weak at -40");
+        assert!((weak.peak_rms_dbfs + 45.0).abs() < 0.01, "{weak:?}");
+        let quiet = [(5, None, false), (34, Some(-61.0), true), (60, None, false)];
+        assert!(chunks_at(&quiet, 12_000, Some(-70.0))[0].weak.is_none());
+        assert_eq!(
+            judge_chunk_below(-45.0, -40.0),
+            Some(WeakChunk {
+                peak_rms_dbfs: -45.0
+            })
+        );
+        assert_eq!(judge_chunk_below(-45.0, -60.0), None);
     }
 
     #[test]

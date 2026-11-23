@@ -45,6 +45,8 @@ export const ICONS = {
   x: [{ path: "M6 6l12 12M18 6 6 18" }],
   clip: [{ rect: [6, 4, 12, 17, 2] }, { path: "M9 4V3h6v1" }],
   app: [{ rect: [4, 4, 16, 16, 4] }],
+  /* 플레이그라운드(D-69): 실험 플라스크. */
+  flask: [{ path: "M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3M7 15h10" }],
 } satisfies Record<string, IconShape[]>;
 
 export type IconName = keyof typeof ICONS;

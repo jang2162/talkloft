@@ -258,6 +258,8 @@ pub mod route {
     /// 1단계 설정 화면(config.md 「1단계 설정 화면」)의 묶음들.
     pub const SETTINGS: &str = "/settings";
     pub const DICTIONARY: &str = "/dictionary";
+    /// 「플레이그라운드」(playground.md 「데스크톱 화면」, D-69).
+    pub const PLAYGROUND: &str = "/playground";
     /// 「프로필」(config.md 「설정 화면: 프로필」, D-49).
     pub const PROFILES: &str = "/profiles";
     pub const API_KEYS: &str = "/keys";
@@ -276,6 +278,7 @@ pub mod route {
         pub troubleshoot: &'static str,
         pub settings: &'static str,
         pub dictionary: &'static str,
+        pub playground: &'static str,
         pub profiles: &'static str,
         pub api_keys: &'static str,
         pub transfer: &'static str,
@@ -290,6 +293,7 @@ pub mod route {
         troubleshoot: TROUBLESHOOT,
         settings: SETTINGS,
         dictionary: DICTIONARY,
+        playground: PLAYGROUND,
         profiles: PROFILES,
         api_keys: API_KEYS,
         transfer: TRANSFER,

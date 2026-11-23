@@ -91,6 +91,14 @@ pub enum CommandError {
     PreviewCommand,
     /// 통계 기간을 직접 지정한 날짜가 올바르지 않다(끝일이 시작일보다 앞 등).
     StatsPeriod,
+    /// 플레이그라운드(D-69): 예상 호출 수가 한 번에 허용하는 수를 넘는데 확인을 받지 않았다.
+    PlaygroundTooManyCalls { estimated: u32, limit: u32 },
+    /// 플레이그라운드: 실험 값이 지금 설정과 맞지 않는다(없는 프로필·제공자·스타일 등).
+    PlaygroundValues,
+    /// 플레이그라운드: 정리 체인이나 STT 를 만들지 못했다(키·모델 없음 등). 아무것도 부르지 않았다.
+    PlaygroundEngine,
+    /// 플레이그라운드: 결과 파일(`playground/runs/`)을 쓰지 못했다.
+    PlaygroundSave,
     /// 앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등).
     Internal,
 }

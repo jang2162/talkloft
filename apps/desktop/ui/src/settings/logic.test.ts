@@ -57,6 +57,7 @@ test("src-tauri 가 여는 경로(바인딩 ROUTES)마다 그 화면이 열린�
   // 1단계 설정 화면의 묶음(config.md 「1단계 설정 화면」).
   assert.deepEqual(parseRoute(hrefOf(ROUTES.settings)), { section: "settings" });
   assert.deepEqual(parseRoute(hrefOf(ROUTES.dictionary)), { section: "dictionary" });
+  assert.deepEqual(parseRoute(hrefOf(ROUTES.playground)), { section: "playground" });
   assert.deepEqual(parseRoute(hrefOf(ROUTES.api_keys)), { section: "api_keys" });
   assert.deepEqual(parseRoute(hrefOf(ROUTES.transfer)), { section: "transfer" });
   assert.deepEqual(parseRoute(hrefOf(ROUTES.onboarding)), { section: "onboarding", step: null });

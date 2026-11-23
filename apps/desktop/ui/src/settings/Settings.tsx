@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, events, ROUTES } from "../bindings";
 import { commandErrorText, keyLabel } from "../format";
 import { ApiKeys } from "./ApiKeys";
@@ -6,9 +6,11 @@ import { Dictionary } from "./Dictionary";
 import { Editor } from "./Editor";
 import { contentWidth, frameOf, NAV_GROUPS, RELOAD_TOAST_MS, recordHotkey, type ReloadToast, reloadToast } from "./frame";
 import { History } from "./History";
+import { holdLeave, setLeaveGuard, undoStep } from "./leave";
 import { Home } from "./Home";
 import { hrefOf, parseRoute, readinessSummary, type Route, sectionOf } from "./logic";
 import { Onboarding } from "./Onboarding";
+import { Playground } from "./Playground";
 import { Preferences } from "./Preferences";
 import { Profiles } from "./Profiles";
 import { Stats } from "./Stats";
@@ -19,11 +21,41 @@ import { Icon, NavCount, StatusDot, Toast } from "./ui";
 
 type Unreadable = NonNullable<Awaited<ReturnType<typeof commands.settingsUnreadable>>>;
 
-/** 설정 창 경로. src-tauri `events::route` 와 같은 모양이다. */
+/**
+ * 설정 창 경로. src-tauri `events::route` 와 같은 모양이다. 떠나기 전에 물을 화면(`leave.ts`)이 이동을 멈추면 주소를 되돌리고
+ * 그 화면이 묻는다 — 버리기로 하면 그 화면이 이동을 잇는다.
+ */
 function useRoute(): Route {
   const [route, setRoute] = useState(() => parseRoute(window.location.hash));
+  const current = useRef(window.location.hash);
+  // 지금 기록 항목의 순번(`undoStep`). 처음 항목에 0 을 찍는다.
+  const index = useRef(0);
   useEffect(() => {
-    const onHash = () => setRoute(parseRoute(window.location.hash));
+    const idxOf = (state: unknown): number | null => {
+      const idx = (state as { idx?: unknown } | null)?.idx;
+      return typeof idx === "number" ? idx : null;
+    };
+    const first = idxOf(window.history.state);
+    if (first == null) window.history.replaceState({ idx: 0 }, "");
+    index.current = first ?? 0;
+    const onHash = () => {
+      const target = window.location.hash;
+      const targetIdx = idxOf(window.history.state);
+      const go = () => {
+        setLeaveGuard(null);
+        window.location.hash = target;
+      };
+      if (target !== current.current && holdLeave(target, go)) {
+        // 주소를 덮어쓰지 않고 기록에서 한 칸 되돌린다 — 같은 주소가 기록에 두 번 남지 않는다(S5). 되돌아온 항목의
+        // `hashchange` 는 지금 주소와 같아 그대로 지난다.
+        window.history.go(undoStep(index.current, targetIdx));
+        return;
+      }
+      if (targetIdx == null) window.history.replaceState({ idx: index.current + 1 }, "");
+      index.current = targetIdx ?? index.current + 1;
+      current.current = target;
+      setRoute(parseRoute(target));
+    };
     window.addEventListener("hashchange", onHash);
     const off = events.navigate.listen((e) => {
       window.location.hash = e.payload.route;
@@ -173,6 +205,8 @@ export function Settings() {
           <Preferences />
         ) : route.section === "dictionary" ? (
           <Dictionary />
+        ) : route.section === "playground" ? (
+          <Playground />
         ) : route.section === "profiles" ? (
           <Profiles />
         ) : route.section === "api_keys" ? (

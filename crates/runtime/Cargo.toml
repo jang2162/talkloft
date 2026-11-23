@@ -43,6 +43,8 @@ keyring = { workspace = true, features = ["apple-native"] }
 keyring = { workspace = true, features = ["windows-native"] }
 
 [dev-dependencies]
+# 시험의 가짜 STT 제공자(`replay_stt` 시험). core 의 `SttProvider` 가 이 매크로로 선언돼 있다.
+async-trait.workspace = true
 libtest-mimic.workspace = true
 rusqlite.workspace = true
 ulid.workspace = true

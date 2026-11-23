@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "settings-window",
+  "description": "설정 창이 닫기 요청을 막고 물은 뒤 스스로 닫는다(D-69 플레이그라운드: 실험 값이 있으면 버릴지 묻는다).",
+  "windows": ["main"],
+  "permissions": ["core:window:allow-destroy"]
+}

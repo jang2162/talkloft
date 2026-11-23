@@ -32,6 +32,7 @@ use crate::model_setup::ModelProblem;
 use crate::readiness::ModelState;
 use crate::shell::idle::{IdleRevert, Lease};
 use crate::shell::pill::{self, Pill};
+use crate::shell::playground_slot::{DictationHold, PlaygroundSlot, PlaygroundTurn};
 use crate::shell::preview_panel::PreviewPanel;
 use crate::shell::windows;
 
@@ -142,6 +143,8 @@ pub struct EngineStt {
     load_lock: Mutex<()>,
     on_change: Box<dyn Fn() + Send + Sync>,
     idle: IdleRevert,
+    /// 도는 플레이그라운드 STT(D-69). 녹음 시작이 멈춘다 — 받아쓰기가 이긴다.
+    playground: PlaygroundSlot,
 }
 
 struct SttState {
@@ -182,6 +185,7 @@ impl EngineStt {
                 load_lock: Mutex::new(()),
                 on_change: Box::new(on_change),
                 idle,
+                playground: PlaygroundSlot::default(),
             }
         })
     }
@@ -271,6 +275,28 @@ impl EngineStt {
             .load_lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        self.load_locked(provider)
+    }
+
+    /// [`Self::ensure_loaded`] 이되, 올리기 차례가 왔을 때 `cancel` 이 울렸으면 올리지 않는다. 진행 중인 올리기는 멈추지
+    /// 못한다(엔진이 한 번에 하나를 올린다).
+    fn ensure_loaded_unless(
+        &self,
+        provider: &str,
+        cancel: &CancelToken,
+    ) -> Result<Result<Arc<TranscribeCppStt>, String>, Cancelled> {
+        let _loading = self
+            .load_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if cancel.is_cancelled() {
+            return Err(Cancelled);
+        }
+        Ok(self.load_locked(provider))
+    }
+
+    /// `load_lock` 을 쥔 채로 부른다.
+    fn load_locked(&self, provider: &str) -> Result<Arc<TranscribeCppStt>, String> {
         if let Some(stt) = self.loaded(provider) {
             return Ok(stt);
         }
@@ -346,8 +372,13 @@ impl EngineStt {
 
 impl EngineStt {
     /// 이 기기 칸: 올라가 있으면 그것을, 아니면 올릴 수 있는지만 보고 첫 전사 때 올리는 [`LazyStt`]. 녹음 하나가 끝까지
-    /// 쥔다 — 그동안은 쓰는 중이라 기본 모델로 되돌리지 않는다.
-    fn local_slot(self: &Arc<Self>, provider: &str) -> Result<Arc<dyn SttProvider>, ModelState> {
+    /// 쥔다 — 그동안은 쓰는 중이라 기본 모델로 되돌리지 않는다. 녹음의 칸이면 `hold`(받아쓰기 보유, D-69)도 함께 쥔다 —
+    /// 그동안 플레이그라운드 STT 가 등록하지 못한다.
+    fn local_slot(
+        self: &Arc<Self>,
+        provider: &str,
+        hold: Option<DictationHold>,
+    ) -> Result<Arc<dyn SttProvider>, ModelState> {
         let stt: Arc<dyn SttProvider> = match self.loaded(provider) {
             Some(stt) => stt,
             None => {
@@ -362,7 +393,30 @@ impl EngineStt {
         Ok(Arc::new(Leased {
             inner: stt,
             _lease: self.idle.lease(),
+            _hold: hold,
         }))
+    }
+}
+
+impl EngineStt {
+    /// 플레이그라운드 실행 하나를 시작한다. `engine`(STT 부터)이면 녹음이 이 기기 STT 를 쥐고 있을 때 `None` 이고, 등록한
+    /// 뒤에 시작한 녹음이 그 토큰을 울린다(`PlaygroundSlot`).
+    pub fn begin_playground(&self, engine: bool) -> Option<PlaygroundTurn> {
+        self.playground.begin(engine)
+    }
+
+    pub fn finish_playground(&self, turn: &PlaygroundTurn) {
+        self.playground.finish(turn);
+    }
+
+    /// 플레이그라운드의 이 기기 칸. 녹음과 같은 길(올라간 모델이 아니면 첫 전사 때 이 관리자가 바꿔 올린다)이라 받아쓰기가
+    /// 아는 「올라간 모델」과 엔진이 어긋나지 않는다. 쓰는 동안 기본 모델로 되돌리지 않는다(임대).
+    pub fn playground_local(
+        self: &Arc<Self>,
+        provider: &str,
+    ) -> Result<Arc<dyn SttProvider>, String> {
+        self.local_slot(provider, None)
+            .map_err(|state| model_not_started(state).detail)
     }
 }
 
@@ -371,6 +425,14 @@ impl SttSource for Arc<EngineStt> {
     /// 푼다: 이 기기만이면 지금처럼(모델이 없으면 시작하지 않는다), 원격 먼저면 원격 + 이 기기(이 기기 모델을 쓸 수
     /// 없으면 원격만 — 녹음은 시작한다), 원격만이면 원격 하나다. 풀리지 않으면(제공자가 사라짐) 「없는 제공자」다.
     fn chain(&self, provider: &str) -> Result<Arc<SttChain>, NotStarted> {
+        // 녹음이 시작된다: 도는 플레이그라운드 STT 를 멈추고, 이 기기 칸이 살아 있는 동안 새 실행이 등록하지 못하게
+        // 보유를 잡는다(D-69, 받아쓰기가 이긴다). 이 기기 칸이 없으면(원격만) 보유는 이 함수 끝에서 놓인다 — 엔진을 쓰지
+        // 않으니 부딪히지 않는다.
+        let (hold, cancelled) = self.playground.dictation_started();
+        if cancelled {
+            tracing::info!("dictation started; playground stt cancelled");
+        }
+        let mut hold = Some(hold);
         let assembly = self.runtime.assembly();
         let unknown = |detail: String| {
             model_not_started(ModelState::Failed {
@@ -391,7 +453,7 @@ impl SttSource for Arc<EngineStt> {
             slots.push(remote);
         }
         if let Some(local) = route.local() {
-            match self.local_slot(local) {
+            match self.local_slot(local, hold.take()) {
                 Ok(stt) => slots.push(stt),
                 // 원격 먼저인데 이 기기 모델을 쓸 수 없다: 원격만으로 받아쓴다(D-55 「녹음 시작」).
                 Err(state) if matches!(route, SttRoute::RemoteFirst { .. }) => {
@@ -436,6 +498,7 @@ fn revert_action(mode: SttMode, default: &str, loaded: Option<&str>) -> RevertAc
 struct Leased {
     inner: Arc<dyn SttProvider>,
     _lease: Lease,
+    _hold: Option<DictationHold>,
 }
 
 #[async_trait]
@@ -460,6 +523,9 @@ impl SttProvider for Leased {
         self.inner.transcribe(req, cancel).await
     }
 }
+
+/// 울린 요청이라 올리지 않았다([`EngineStt::ensure_loaded_unless`]).
+struct Cancelled;
 
 /// 첫 전사 때 모델을 올리는 제공자. 올리는 시간은 첫 조각의 STT 시간 제한(`timeout_ms`, 결정 7) 안에 든다.
 struct LazyStt {
@@ -487,16 +553,26 @@ impl SttProvider for LazyStt {
         req: SttRequest,
         cancel: CancelToken,
     ) -> Result<SttResult, ProviderError> {
+        // 이미 울린 요청은 모델을 올리지 않는다 — 받아쓰기가 멈춘 플레이그라운드가 다른 모델을 올려 받아쓰기의 첫 조각을
+        // 기다리게 하지 않게(D-69). 올리기 차례를 기다린 뒤에도 한 번 더 본다. 취소는 칸에 남기지 않는다(다음 요청은 올린다).
+        if cancel.is_cancelled() {
+            return Err(ProviderError::Cancelled);
+        }
         let loaded = self
             .cell
-            .get_or_init(|| async {
+            .get_or_try_init(|| async {
                 let owner = Arc::clone(&self.owner);
                 let name = self.name.clone();
-                tokio::task::spawn_blocking(move || owner.ensure_loaded(&name))
+                let cancel = cancel.clone();
+                tokio::task::spawn_blocking(move || owner.ensure_loaded_unless(&name, &cancel))
                     .await
-                    .unwrap_or_else(|_| Err("stt load task failed".to_owned()))
+                    .unwrap_or_else(|_| Ok(Err("stt load task failed".to_owned())))
             })
             .await;
+        let loaded = match loaded {
+            Ok(loaded) => loaded,
+            Err(Cancelled) => return Err(ProviderError::Cancelled),
+        };
         match loaded {
             Ok(stt) => stt.transcribe(req, cancel).await,
             Err(detail) => Err(ProviderError::Unavailable {
@@ -936,6 +1012,78 @@ mod tests {
             stt.load_default();
             let status = settled(&stt);
             assert!(matches!(status, ModelState::Failed { .. }), "{status:?}");
+        }
+
+        /// 녹음 시작(`chain`)이 도는 플레이그라운드 STT 의 토큰을 울린다(F2, 「등록이 먼저」 순서).
+        #[tokio::test(flavor = "multi_thread")]
+        async fn starting_dictation_cancels_the_playground_run() {
+            let dir = tempfile::tempdir().unwrap();
+            let runtime = start(dir.path());
+            configure(&runtime, dir.path(), "local", true);
+            let stt = engine_stt(&runtime);
+            let turn = stt.begin_playground(true).expect("받아쓰기 없음");
+            let _chain = stt.chain("local").unwrap();
+            assert!(turn.token().is_cancelled());
+        }
+
+        /// 녹음이 이 기기 칸을 쥔 동안에는 플레이그라운드 STT 가 등록하지 못한다(F1, 「녹음 시작이 먼저」 순서 — 확인 뒤
+        /// 등록 전이나 `chain` 이 보유를 잡은 뒤에 끼어든 실행). 엔진을 쓰지 않는 실행과 원격만인 녹음은 부딪히지 않는다.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_dictation_holding_the_local_slot_refuses_playground_stt() {
+            let dir = tempfile::tempdir().unwrap();
+            let runtime = start(dir.path());
+            configure(&runtime, dir.path(), "local", true);
+            let stt = engine_stt(&runtime);
+            let chain = stt.chain("local").unwrap();
+            assert!(stt.begin_playground(true).is_none());
+            assert!(stt.begin_playground(false).is_some(), "텍스트 실행은 돈다");
+            drop(chain);
+            let turn = stt.begin_playground(true).expect("녹음이 끝나면 돈다");
+            stt.finish_playground(&turn);
+
+            let remote = stt.chain("remote").unwrap();
+            assert!(
+                stt.begin_playground(true).is_some(),
+                "원격만은 엔진을 쥐지 않는다"
+            );
+            drop(remote);
+        }
+
+        /// 이미 울린 요청은 이 기기 모델을 올리지 않는다(F3 ①). 울리지 않은 요청은 올리려 한다(가짜 파일이라 실패).
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_cancelled_request_does_not_load_the_model() {
+            let dir = tempfile::tempdir().unwrap();
+            let runtime = start(dir.path());
+            configure(&runtime, dir.path(), "local", true);
+            let stt = engine_stt(&runtime);
+            let slot = stt.playground_local("local").unwrap();
+            let req = || SttRequest {
+                pcm: Arc::from(vec![0.0f32; 160]),
+                language: None,
+                vocabulary: Vec::new(),
+                context_terms: 0,
+                context_prompt: None,
+            };
+            let cancel = CancelToken::new();
+            cancel.cancel();
+            let error = slot.transcribe(req(), cancel).await.err().unwrap();
+            assert!(matches!(error, ProviderError::Cancelled), "{error:?}");
+            assert_eq!(
+                stt.status(),
+                ModelState::Loading,
+                "올리기를 시작하지 않았다"
+            );
+
+            let error = slot
+                .transcribe(req(), CancelToken::new())
+                .await
+                .err()
+                .unwrap();
+            assert!(
+                matches!(error, ProviderError::Unavailable { .. }),
+                "{error:?}"
+            );
+            assert!(matches!(stt.status(), ModelState::Failed { .. }));
         }
 
         #[test]

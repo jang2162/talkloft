@@ -17,7 +17,13 @@ export const NAV_GROUPS: { title: string | null; items: NavItem[] }[] = [
   { title: null, items: [item("home", "홈", "home")] },
   {
     title: "받아쓰기",
-    items: [item("settings", "기본 설정", "sliders"), item("profiles", "프로필", "users"), item("dictionary", "사전", "book")],
+    // 플레이그라운드는 받아쓰기 묶음 끝이다(D-69 「자리와 구성」).
+    items: [
+      item("settings", "기본 설정", "sliders"),
+      item("profiles", "프로필", "users"),
+      item("dictionary", "사전", "book"),
+      item("playground", "플레이그라운드", "flask"),
+    ],
   },
   { title: "활동", items: [item("history", "기록", "clock"), item("stats", "통계", "chart")] },
   {
@@ -41,11 +47,11 @@ export function navCountText(count: number | null | undefined): string | null {
 }
 
 /**
- * 본문 폭. 대시보드(기록·통계)는 창 폭, 나머지 화면(기록 안의 편집 포함)은 640px 폼 폭이다. 프로필은 왼쪽 목록 곁에 편집
+ * 본문 폭. 대시보드(기록·통계)와 플레이그라운드(노드 다섯 개, D-69)는 창 폭, 나머지 화면(기록 안의 편집 포함)은 640px 폼 폭이다. 프로필은 왼쪽 목록 곁에 편집
  * 폼이 서므로 목록 + 640px 편집이다(`split`, 작성자 판단 — 편집 칸 자체는 다른 폼과 같은 폭이다).
  */
 export function contentWidth(route: Route): "form" | "split" | "wide" {
-  if (route.section === "history" || route.section === "stats") return "wide";
+  if (route.section === "history" || route.section === "stats" || route.section === "playground") return "wide";
   if (route.section === "profiles") return "split";
   return "form";
 }

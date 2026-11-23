@@ -5,6 +5,8 @@
 //! - [`trace_list_json`]·[`trace_detail`]·[`trace_diff`]: 트레이스 보기의 JSON(`traces list·show·diff`).
 //! - [`plan_experiment`] → [`Experiment::run`]: 다시 돌리기·비교(`replay`·`compare`). 예상 호출 수와 확인
 //!   ([`CALL_LIMIT`]), 결과 기록([`RunSink`])이 실행 안에 있어 건너뛰는 길이 없다.
+//! - [`plan_playground`]: 데스크톱 플레이그라운드 화면의 실험(D-69). 실험 값 [`PlaygroundValues`] 를 저장된 설정에
+//!   얹고([`apply_values`]) 같은 실행 경로로 돈다.
 //! - [`Patch`] → [`ResolvedPatch`] → [`plan_proposal`] → [`ProposalPlan::run`]: 변경안 검증과 회귀 확인(`prompt
 //!   propose`). 적용(`apply`)·되돌리기는 설정 DB 의 쓰기 경로를 지나므로 runtime 몫이다. [`export_pack`]: 프롬프트 팩.
 //!
@@ -12,6 +14,7 @@
 //! 기록 DB 는 [`ReadOnlyStore`](talkloft_store::ReadOnlyStore) 로만 받는다 — 다시 돌리기가 기록 DB 에 쓸 길이 타입에
 //! 없다. 설정은 값([`ConfigSet`](talkloft_config::ConfigSet))으로 받고 쓰지 않는다.
 
+mod bench;
 mod experiment;
 mod patch;
 mod prompt_view;
@@ -23,10 +26,14 @@ mod variant;
 #[cfg(test)]
 mod tests;
 
+pub use bench::{
+    PlaygroundRequest, PlaygroundSource, PlaygroundValues, ProfileFields, apply_values,
+    plan_playground,
+};
 pub use experiment::{
     CALL_LIMIT, CallEstimate, Experiment, ExperimentKind, ExperimentRequest, LlmChains, Original,
-    Probe, ReplayContext, ReplayFrom, ReplayOutcome, Replayed, RunReport, RunResult, RunSink,
-    RunWriter, SttReplay, SttRerun, VariantChains, VariantStt, plan_experiment,
+    Probe, ReplaceHit, ReplaceStep, ReplayContext, ReplayFrom, ReplayOutcome, Replayed, RunReport,
+    RunResult, RunSink, RunWriter, SttReplay, SttRerun, VariantChains, VariantStt, plan_experiment,
 };
 pub use patch::{
     Applied, DictionaryPatch, ExampleAdd, ExamplesPatch, MissingProfile, PACK_HEADER, Patch,
@@ -105,6 +112,9 @@ pub enum PlaygroundError {
     UnknownProfile(String),
     #[error("변형 `{name}`: {message}")]
     Variant { name: String, message: String },
+    /// 데스크톱 플레이그라운드의 실험 값·입력이 맞지 않는다(D-69).
+    #[error("실험 값: {0}")]
+    Values(String),
     #[error("변형 이름 `{0}` 이 두 번 나온다")]
     DuplicateVariant(String),
     /// `compare --from stt`. 설계의 `compare` 는 `replace`·`llm` 만 받는다(playground.md 「CLI」).

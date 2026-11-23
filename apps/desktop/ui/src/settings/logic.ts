@@ -34,6 +34,7 @@ export type Section =
   | "home"
   | "settings"
   | "dictionary"
+  | "playground"
   | "profiles"
   | "api_keys"
   | "transfer"
@@ -46,6 +47,7 @@ export type Route =
   | { section: "home" }
   | { section: "settings" }
   | { section: "dictionary" }
+  | { section: "playground" }
   | { section: "profiles" }
   | { section: "api_keys" }
   | { section: "transfer" }
@@ -76,6 +78,7 @@ export function parseRoute(hash: string): Route {
   if (section === first(ROUTES.stats)) return { section: "stats" };
   if (section === first(ROUTES.settings)) return { section: "settings" };
   if (section === first(ROUTES.dictionary)) return { section: "dictionary" };
+  if (section === first(ROUTES.playground)) return { section: "playground" };
   if (section === first(ROUTES.profiles)) return { section: "profiles" };
   if (section === first(ROUTES.api_keys)) return { section: "api_keys" };
   if (section === first(ROUTES.transfer)) return { section: "transfer" };

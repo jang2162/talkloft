@@ -3796,3 +3796,387 @@ dialog.small-dialog summary {
   justify-content: flex-end;
   margin-top: 16px;
 }
+
+/* --- 플레이그라운드 (settings/Playground.tsx, D-69) --------------------------------------------- */
+
+/* 실험 값(시작 프로필과 다른 칸)은 강조색 테두리다. D-68 의 「바뀜」 점(설정 DB 에 값이 있음)과 저장 체크 표시는 쓰지 않는다 —
+ * 같은 모양이 「저장됨」과 「저장 안 됨」을 함께 뜻하면 실험 값이 저장된 줄 안다(D-69 「실험 값은 저장하지 않는다」). */
+.playground {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pg-head {
+  align-items: flex-end;
+  margin-bottom: 0;
+}
+
+.pg-head .lede {
+  margin: 2px 0 0;
+}
+
+.pg-start {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.pg-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.pg-bar .hint {
+  margin: 0;
+}
+
+.pg-spacer {
+  flex: 1 1 0;
+}
+
+/* 노드 줄: 창이 좁으면 가로로 넘긴다(D-69 「자리와 구성」). */
+.pg-canvas {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background-color: var(--bg);
+  background-image: radial-gradient(var(--line) 1px, transparent 1px);
+  background-size: 16px 16px;
+  padding: 18px 16px;
+  overflow-x: auto;
+}
+
+.pg-flow {
+  display: flex;
+  align-items: flex-start;
+  min-width: 1180px;
+}
+
+.pg-node {
+  flex: 1 1 0;
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.pg-node.wide {
+  flex-grow: 1.35;
+}
+
+.pg-node.on {
+  border: 2px solid var(--accent);
+}
+
+.pg-node header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.pg-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.pg-node.on .pg-num {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+.pg-time {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.pg-rows {
+  padding: 4px 12px;
+}
+
+.pg-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 3px 0;
+}
+
+.pg-row + .pg-row,
+.pg-row + .pg-col,
+.pg-col + .pg-row,
+.pg-col + .pg-col {
+  border-top: 1px solid var(--line);
+}
+
+.pg-label {
+  flex: 1 1 0;
+  min-width: max-content;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.pg-row select,
+.pg-row input {
+  max-width: 160px;
+  font-size: 12px;
+}
+
+.pg-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  font-size: 12.5px;
+}
+
+.pg-col textarea {
+  font-size: 12px;
+  resize: vertical;
+}
+
+.pg-inline {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 실험 값: 칸(입력·고르기)에 강조색 테두리. */
+.pg-changed select,
+.pg-changed input,
+.pg-changed textarea {
+  border: 2px solid var(--accent);
+}
+
+.pg-scope {
+  white-space: nowrap;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 0 6px;
+  border-radius: 999px;
+}
+
+.pg-scope.common {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.pg-scope.device {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.pg-number {
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.pg-number input {
+  width: 64px;
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--fg);
+}
+
+.pg-rule {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pg-rule input {
+  min-width: 0;
+  flex: 1 1 0;
+  font-size: 12px;
+}
+
+.pg-hits {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.pg-note {
+  margin: 0;
+  padding: 0 12px 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.pg-prompt {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0 0 8px;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.pg-chips {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+/* 그 단계를 지난 글. 다시 돌리기 전이면 흐리게 한다. */
+.pg-out {
+  padding: 10px 12px;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.pg-out.stale > :not(.pg-out-label) {
+  opacity: 0.45;
+}
+
+.pg-out-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.pg-out small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.pg-final {
+  font-size: 14px;
+}
+
+.pg-arrow {
+  flex: 0 0 22px;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+
+.pg-two {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 14px;
+}
+
+.pg-gh {
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.pg-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 14px;
+}
+
+.pg-item + .pg-item {
+  border-top: 1px solid var(--line);
+}
+
+.pg-tag {
+  flex: 0 0 40px;
+  color: var(--muted);
+}
+
+.pg-tag.now {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.pg-same {
+  margin: 0;
+  padding: 0 14px 10px;
+}
+
+.pg-entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pg-entries li + li {
+  border-top: 1px solid var(--line);
+}
+
+.pg-entries button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
+  font-weight: 400;
+  white-space: normal;
+  text-align: left;
+}
+
+.pg-entries button:hover {
+  background: var(--bg);
+}
+
+.pg-n {
+  flex: 0 0 24px;
+  color: var(--muted);
+}
+
+.pg-sum {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.pg-entries small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* 검사 결과 칩의 통과 색. 공통 칩에는 ok 가 없어 이 화면에만 둔다. */
+.pg-chips .chip.tone-ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}

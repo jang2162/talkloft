@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, events, ROUTES } from "../bindings";
 import { commandErrorText, keyLabel } from "../format";
 import { ApiKeys } from "./ApiKeys";
@@ -6,9 +6,11 @@ import { Dictionary } from "./Dictionary";
 import { Editor } from "./Editor";
 import { contentWidth, frameOf, NAV_GROUPS, RELOAD_TOAST_MS, recordHotkey, type ReloadToast, reloadToast } from "./frame";
 import { History } from "./History";
+import { holdLeave, setLeaveGuard } from "./leave";
 import { Home } from "./Home";
 import { hrefOf, parseRoute, readinessSummary, type Route, sectionOf } from "./logic";
 import { Onboarding } from "./Onboarding";
+import { Playground } from "./Playground";
 import { Preferences } from "./Preferences";
 import { Profiles } from "./Profiles";
 import { Stats } from "./Stats";
@@ -19,11 +21,27 @@ import { Icon, NavCount, StatusDot, Toast } from "./ui";
 
 type Unreadable = NonNullable<Awaited<ReturnType<typeof commands.settingsUnreadable>>>;
 
-/** 설정 창 경로. src-tauri `events::route` 와 같은 모양이다. */
+/**
+ * 설정 창 경로. src-tauri `events::route` 와 같은 모양이다. 떠나기 전에 물을 화면(`leave.ts`)이 이동을 멈추면 주소를 되돌리고
+ * 그 화면이 묻는다 — 버리기로 하면 그 화면이 이동을 잇는다.
+ */
 function useRoute(): Route {
   const [route, setRoute] = useState(() => parseRoute(window.location.hash));
+  const current = useRef(window.location.hash);
   useEffect(() => {
-    const onHash = () => setRoute(parseRoute(window.location.hash));
+    const onHash = () => {
+      const target = window.location.hash;
+      const go = () => {
+        setLeaveGuard(null);
+        window.location.hash = target;
+      };
+      if (target !== current.current && holdLeave(target, go)) {
+        window.history.replaceState(null, "", current.current || "#/");
+        return;
+      }
+      current.current = target;
+      setRoute(parseRoute(target));
+    };
     window.addEventListener("hashchange", onHash);
     const off = events.navigate.listen((e) => {
       window.location.hash = e.payload.route;
@@ -173,6 +191,8 @@ export function Settings() {
           <Preferences />
         ) : route.section === "dictionary" ? (
           <Dictionary />
+        ) : route.section === "playground" ? (
+          <Playground />
         ) : route.section === "profiles" ? (
           <Profiles />
         ) : route.section === "api_keys" ? (

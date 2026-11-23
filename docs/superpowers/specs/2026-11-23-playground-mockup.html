@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>플레이그라운드 시안</title>
+<!-- D-69 시안. 숫자·발화·기록 문장은 지어낸 예시다. 색은 D-68 시안(2026-11-23-ui-redesign-mockup.html)의 시안 토큰을 따른다. -->
+<style>
+:root{--bg:#f7f7fa;--side:#efeef4;--panel:#fff;--fg:#18171f;--muted:#5c5a6a;--faint:#77748a;--line:#e6e4ee;--accent:#5b45d9;--accent-fg:#fff;--accent-soft:#edeafd;--ok:#17804a;--ok-soft:#e2f4ea;--warn:#8a5a00;--warn-soft:#fbf1dc;--rec:#e0302b;--ins:#dff3e7;--del:#fde4e1;--dot:#dcdae6;--info:#3d4a63;--info-soft:#e9edf4;--page:#eceaf2}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141318;--side:#1a1920;--panel:#211f28;--fg:#eeedf3;--muted:#a6a3b4;--faint:#8f8ca0;--line:#302e39;--accent:#a998ff;--accent-fg:#141318;--accent-soft:#2b2645;--ok:#6fd49b;--ok-soft:#183324;--warn:#f0bf63;--warn-soft:#3a2f17;--rec:#ff6b63;--ins:#173a27;--del:#45201d;--dot:#2a2832;--info:#b7c2d8;--info-soft:#262b36;--page:#0f0e13}}
+:root[data-theme="dark"]{--bg:#141318;--side:#1a1920;--panel:#211f28;--fg:#eeedf3;--muted:#a6a3b4;--faint:#8f8ca0;--line:#302e39;--accent:#a998ff;--accent-fg:#141318;--accent-soft:#2b2645;--ok:#6fd49b;--ok-soft:#183324;--warn:#f0bf63;--warn-soft:#3a2f17;--rec:#ff6b63;--ins:#173a27;--del:#45201d;--dot:#2a2832;--info:#b7c2d8;--info-soft:#262b36;--page:#0f0e13}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Segoe UI","Malgun Gothic",sans-serif;font-size:13px;line-height:1.5;word-break:keep-all;padding:24px 16px 64px}
+a{color:var(--accent)}
+button,select,input,textarea{font:inherit;color:inherit}
+h2.cap{max-width:1440px;margin:0 auto 8px;font-size:15px}
+p.cap{max-width:1440px;margin:0 auto 12px;color:var(--muted)}
+.win{max-width:1440px;margin:0 auto 40px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg)}
+.shell{display:flex;flex-wrap:wrap;min-height:900px}
+nav{flex:0 0 168px;background:var(--side);border-right:1px solid var(--line);padding:14px 8px;display:flex;flex-direction:column;gap:1px}
+.brand{font-weight:700;font-size:14px;margin:0 8px 12px}
+.grp{font-size:10.5px;font-weight:600;color:var(--faint);margin:12px 8px 3px}
+nav a{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:6px;color:var(--fg);text-decoration:none;font-size:12.5px}
+nav a.cur{background:var(--panel);box-shadow:0 0 0 1px var(--line);font-weight:600}
+.count{margin-left:auto;font-size:10.5px;font-weight:700;color:var(--warn);background:var(--warn-soft);border-radius:999px;padding:0 6px}
+.foot{margin-top:auto;padding:10px 8px 2px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
+.ready{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600}
+.ready i{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+kbd{font-family:inherit;font-size:11px;font-weight:600;padding:1px 6px;border-radius:5px;border:1px solid var(--line);border-bottom-width:2px;background:var(--bg)}
+main{flex:999 1 560px;min-width:0;padding:22px 26px 40px;display:flex;flex-direction:column;gap:14px}
+.head{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px}
+.head h1{margin:0;font-size:20px;letter-spacing:-.02em}
+.head p{margin:2px 0 0;color:var(--muted);font-size:12.5px}
+.btn{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:600;padding:4px 12px;min-height:32px;border-radius:7px;border:1px solid var(--line);background:var(--panel);color:var(--fg);text-decoration:none;cursor:pointer}
+.btn.p{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.btn.g{border-color:transparent;background:transparent;color:var(--accent)}
+.sel{font-size:12px;padding:3px 6px;border:1px solid var(--line);border-radius:7px;background:var(--panel);max-width:150px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px 8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.chip{display:inline-flex;align-items:center;padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.chip.ac{background:var(--accent-soft);color:var(--accent)}.chip.ok{background:var(--ok-soft);color:var(--ok)}.chip.warn{background:var(--warn-soft);color:var(--warn)}
+.scope{font-size:10.5px;font-weight:700;padding:0 6px;border-radius:999px}
+.scope.c{background:var(--warn-soft);color:var(--warn)}.scope.d{background:var(--info-soft);color:var(--info)}
+.muted{color:var(--muted)}
+.canvas{border:1px solid var(--line);border-radius:12px;background-color:var(--bg);background-image:radial-gradient(var(--dot) 1px,transparent 1px);background-size:16px 16px;padding:18px 16px;overflow-x:auto}
+.flow{display:flex;align-items:flex-start;min-width:1180px}
+.node{flex:1 1 0;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.node.on{flex-grow:1.35;border:2px solid var(--accent)}
+.node header{display:flex;align-items:center;gap:7px;padding:9px 12px;border-bottom:1px solid var(--line)}
+.node header .n{width:20px;height:20px;border-radius:50%;background:var(--bg);border:1px solid var(--line);display:grid;place-items:center;font-size:11px;font-weight:700;color:var(--muted)}
+.node.on header .n{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.node header .t{margin-left:auto;font-size:11px;color:var(--muted)}
+.rows{padding:4px 12px}
+.row{display:flex;align-items:center;gap:8px;min-height:36px}
+.row+.row,.row+.col,.col+.row,.col+.col{border-top:1px solid var(--line)}
+.row>span:first-child{flex:1 1 0}
+.col{display:flex;flex-direction:column;gap:4px;padding:8px 0}
+.col textarea{font-size:12px;padding:5px 8px;border:2px solid var(--accent);border-radius:7px;background:var(--panel);resize:vertical}
+.seg{display:flex;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:2px;gap:2px}
+.seg.x{border:2px solid var(--accent)}
+.seg button{font-size:12px;padding:3px 8px;min-height:26px;border:0;border-radius:6px;background:transparent;color:var(--muted);white-space:nowrap;flex:1 1 auto}
+.seg button[aria-checked="true"]{background:var(--panel);color:var(--fg);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.14)}
+.undo{width:24px;height:24px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:var(--muted)}
+.out{padding:10px 12px;background:var(--bg);border-top:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
+.out .l{font-size:11px;font-weight:600;color:var(--muted)}
+.out small{font-size:11px;color:var(--muted)}
+ins{background:var(--ins);text-decoration:none;border-radius:3px;padding:0 2px}
+del{background:var(--del);border-radius:3px;padding:0 2px}
+.arrow{flex:0 0 22px;align-self:stretch;display:flex;align-items:center;justify-content:center}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:14px}
+.group{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.group .gh{padding:9px 14px;border-bottom:1px solid var(--line);font-size:11.5px;font-weight:600;color:var(--muted)}
+.item{display:flex;align-items:center;gap:10px;padding:8px 14px}
+.item+.item{border-top:1px solid var(--line)}
+.sec{font-size:11.5px;font-weight:600;color:var(--muted);margin:14px 4px 4px}
+.modal{background:rgba(24,23,31,.42);display:flex;align-items:center;justify-content:center;padding:28px;min-height:820px}
+.dialog{width:600px;max-width:100%;background:var(--bg);border-radius:14px;border:1px solid var(--line);box-shadow:0 1px 2px rgba(24,23,31,.06),0 12px 32px rgba(24,23,31,.18);padding:20px 22px;display:flex;flex-direction:column;gap:6px}
+.choice{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.choice button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:10px 12px;border-radius:10px;background:var(--panel);text-align:left;border:1px solid var(--line);margin:1px}
+.choice button[aria-checked="true"]{border:2px solid var(--accent);box-shadow:0 0 0 3px var(--accent-soft);margin:0}
+.choice small{font-size:11.5px;color:var(--muted)}
+</style>
+</head>
+<body>
+
+<h2 class="cap">1. 플레이그라운드: 노드 안에서 설정을 바꾸며 돌리기</h2>
+<p class="cap">설정 창 내비 「받아쓰기」 끝. 창 폭을 쓴다. ④ 의 스타일·지시문·공통 지침이 시작 프로필과 다른 실험 값이다(강조색 테두리). 실험 값은 「프로필로 저장」 전에는 설정 DB 에 쓰지 않는다.</p>
+<div class="win">
+<div class="shell">
+  <nav aria-label="설정 메뉴">
+    <div class="brand">talkloft</div>
+    <a href="#">홈</a>
+    <span class="grp">받아쓰기</span>
+    <a href="#">기본 설정</a><a href="#">프로필</a><a href="#">사전</a>
+    <a href="#" class="cur" aria-current="page">플레이그라운드</a>
+    <span class="grp">활동</span>
+    <a href="#">기록<span class="count">3</span></a><a href="#">통계</a>
+    <span class="grp">관리</span>
+    <a href="#">API 키</a><a href="#">가져오기·내보내기</a><a href="#">문제 해결</a>
+    <div class="foot"><span class="ready"><i></i>준비됨</span><span class="muted" style="font-size:11px">녹음 <kbd>⌥ Space</kbd></span></div>
+  </nav>
+  <main>
+    <div class="head">
+      <div style="flex:1 1 320px;min-width:0">
+        <h1>플레이그라운드</h1>
+        <p>녹음 하나로 단계마다 설정을 바꿔 보며 결과를 봐요. 「프로필로 저장」 전에는 앱 설정이 바뀌지 않아요.</p>
+      </div>
+      <label class="muted" style="display:flex;align-items:center;gap:8px;font-size:12.5px">시작 프로필 <select class="sel"><option>메신저</option><option>AI 코딩 도구</option><option>프로필 없음 (기본값)</option></select></label>
+      <a class="btn" href="#save">프로필로 저장…</a>
+    </div>
+
+    <div class="bar">
+      <span class="chip ac">실험 값 3개 · 프로필 2 · 공통 1</span>
+      <span class="muted" style="font-size:12px">강조색 테두리 칸이 시작 프로필과 달라요</span>
+      <button type="button" class="btn g">모두 시작값으로</button>
+      <span style="flex:1 1 0"></span>
+      <span class="muted" style="font-size:12px">LLM 1회 · STT 0회</span>
+      <button type="button" class="btn">바뀐 단계부터 다시</button>
+      <button type="button" class="btn p"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg>녹음해서 돌리기</button>
+    </div>
+
+    <section class="canvas" aria-label="처리 단계">
+      <div class="flow">
+        <article class="node" aria-label="입력">
+          <header><span class="n">1</span><strong>입력</strong></header>
+          <div class="rows">
+            <div class="col" style="padding-top:8px"><div class="seg" role="radiogroup" aria-label="입력 소스"><button role="radio" aria-checked="true">녹음</button><button role="radio" aria-checked="false">지난 발화</button><button role="radio" aria-checked="false">텍스트</button></div></div>
+            <div class="row"><span>선택 텍스트 맥락</span><button type="button" class="btn g" style="padding:0;min-height:28px">넣기</button></div>
+          </div>
+          <div class="out"><span class="l">받은 것</span><span>오디오 4.2초 · 조각 3개 (약한 조각 1개 버림)</span><small>메모리에만 둬요 · 화면을 떠나면 버림</small></div>
+        </article>
+        <div class="arrow" aria-hidden="true"><svg width="22" height="12" viewBox="0 0 22 12"><path d="M0 6h18M14 1l5 5-5 5" fill="none" stroke="var(--faint)" stroke-width="1.5"/></svg></div>
+        <article class="node" aria-label="음성 인식">
+          <header><span class="n">2</span><strong>음성 인식</strong><span class="t">620 ms</span></header>
+          <div class="rows">
+            <label class="row"><span>방식</span><select class="sel"><option>이 기기만</option><option>원격 먼저, 실패하면 이 기기</option><option>원격만</option></select></label>
+            <label class="row"><span>모델</span><select class="sel"><option>Qwen3-ASR</option></select></label>
+            <label class="row"><span>언어</span><select class="sel"><option>한국어</option><option>영어</option><option>자동 감지</option></select></label>
+            <label class="row"><span>약한 조각</span><span class="scope d">기기</span><input type="text" value="-60 dBFS" class="sel" style="width:72px"></label>
+          </div>
+          <div class="out"><span class="l">받아쓴 글</span><span>어 그 리액트 쿼리 캐시 인밸리데이트 하는 거 내일까지 할게요</span></div>
+        </article>
+        <div class="arrow" aria-hidden="true"><svg width="22" height="12" viewBox="0 0 22 12"><path d="M0 6h18M14 1l5 5-5 5" fill="none" stroke="var(--faint)" stroke-width="1.5"/></svg></div>
+        <article class="node" aria-label="사전 치환">
+          <header><span class="n">3</span><strong>사전 치환</strong><span class="scope c">공통</span><span class="t">1 ms</span></header>
+          <div class="rows">
+            <div class="row"><span>사전 규칙</span><span class="muted">128개 · 걸린 것 2</span></div>
+            <div class="col" style="font-size:12px"><span>리액트 쿼리 → React Query</span><span>인밸리데이트 → invalidate</span></div>
+            <div class="row"><button type="button" class="btn g" style="padding:0;min-height:28px">+ 실험용 치환</button></div>
+          </div>
+          <div class="out"><span class="l">바꾼 글</span><span>어 그 <ins>React Query</ins> 캐시 <ins>invalidate</ins> 하는 거 내일까지 할게요</span></div>
+        </article>
+        <div class="arrow" aria-hidden="true"><svg width="22" height="12" viewBox="0 0 22 12"><path d="M0 6h18M14 1l5 5-5 5" fill="none" stroke="var(--faint)" stroke-width="1.5"/></svg></div>
+        <article class="node on" aria-label="LLM 정리">
+          <header><span class="n">4</span><strong>LLM 정리</strong><span class="chip ac" style="font-size:10.5px">실험 3</span><span class="t">1,040 ms</span></header>
+          <div class="rows">
+            <label class="row"><span>정리 방식</span><select class="sel"><option>API 먼저, 실패하면 로컬</option><option>로컬만</option><option>API만</option><option>정리 안 함</option></select></label>
+            <div class="row"><span>스타일</span><div class="seg x" role="radiogroup" aria-label="스타일"><button role="radio" aria-checked="false">minimal</button><button role="radio" aria-checked="true">casual</button><button role="radio" aria-checked="false">polished</button></div><button type="button" class="undo" aria-label="스타일을 시작값 polished로"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg></button></div>
+            <label class="col"><span>프로필 지시문</span><textarea rows="2">메신저 대화체. 종결 어미는 말한 그대로 둔다.</textarea></label>
+            <label class="col"><span>공통 지침 <span class="scope c">공통</span></span><textarea rows="2">「어」「그」 같은 말 앞 군소리는 지운다.</textarea></label>
+            <div class="row"><span>예시 3개</span><a href="#" style="font-size:12px">조립된 프롬프트</a></div>
+          </div>
+          <div class="out"><span class="l">정리한 글</span><span><del>어 그</del> React Query 캐시 invalidate 하는 거 내일까지 할게요<ins>.</ins></span></div>
+        </article>
+        <div class="arrow" aria-hidden="true"><svg width="22" height="12" viewBox="0 0 22 12"><path d="M0 6h18M14 1l5 5-5 5" fill="none" stroke="var(--faint)" stroke-width="1.5"/></svg></div>
+        <article class="node" aria-label="검사와 결과">
+          <header><span class="n">5</span><strong>검사·결과</strong></header>
+          <div class="rows">
+            <div class="col" style="flex-direction:row;flex-wrap:wrap"><span class="chip ok">답변 아님</span><span class="chip ok">길이 0.93</span><span class="chip ok">말투 그대로</span></div>
+            <label class="row"><span>입력 방식</span><select class="sel"><option>미리보기</option><option>바로 입력</option></select></label>
+          </div>
+          <div class="out"><span class="l">최종 결과 · 합계 1,661 ms</span><span style="font-size:14px">React Query 캐시 invalidate 하는 거 내일까지 할게요.</span><small>다른 앱에 입력하지 않고 기록에도 남기지 않아요</small></div>
+        </article>
+      </div>
+    </section>
+
+    <div class="two">
+      <section class="group" aria-label="원래 결과와 비교">
+        <div class="gh">시작 프로필 그대로 돌린 결과와 비교</div>
+        <div class="item"><span class="muted" style="flex:0 0 40px">원래</span><span>그 React Query 캐시 invalidate하는 거, 내일까지 <del>하겠습니다</del>.</span></div>
+        <div class="item"><span style="flex:0 0 40px;color:var(--accent);font-weight:600">지금</span><span>React Query 캐시 invalidate 하는 거 내일까지 <ins>할게요</ins>.</span></div>
+      </section>
+      <section class="group" aria-label="이번 실험 기록">
+        <div class="gh">이번 실험 · 누르면 그때 설정으로 돌아가요</div>
+        <div class="item"><span class="muted" style="flex:0 0 24px">#3</span><span style="flex:1 1 0">casual · 지시문 · 공통 지침 → 할게요.</span><span class="chip ac">지금</span></div>
+        <div class="item"><span class="muted" style="flex:0 0 24px">#2</span><span style="flex:1 1 0">casual → 하겠습니다.</span><span class="muted" style="font-size:11.5px">2분 전</span></div>
+        <div class="item"><span class="muted" style="flex:0 0 24px">#1</span><span style="flex:1 1 0">시작값 (polished) → 하겠습니다.</span><span class="muted" style="font-size:11.5px">3분 전</span></div>
+      </section>
+    </div>
+  </main>
+</div>
+</div>
+
+<h2 class="cap" id="save">2. 프로필로 저장</h2>
+<p class="cap">「새 프로필로 만들기」가 고른 상태. 「메신저에 덮어쓰기」를 고르면 이름 묶음이 빠지고 단추가 「메신저에 덮어쓰기」가 된다.</p>
+<div class="win">
+<div class="modal">
+  <div class="dialog" role="dialog" aria-labelledby="save-title">
+    <h2 id="save-title" style="margin:0;font-size:17px">지금 실험 값을 프로필로 저장</h2>
+    <p class="muted" style="margin:0 0 6px;font-size:12.5px">시작 프로필 메신저 · 실험 #3</p>
+    <div class="choice" role="radiogroup" aria-label="저장 방식">
+      <button type="button" role="radio" aria-checked="true"><strong>새 프로필로 만들기</strong><small>메신저는 그대로 두고 복사본을 만들어요</small></button>
+      <button type="button" role="radio" aria-checked="false"><strong>메신저에 덮어쓰기</strong><small>다음 받아쓰기부터 메신저가 바뀌어요</small></button>
+    </div>
+    <div class="group" style="margin-top:10px">
+      <label class="item"><span style="flex:1 1 0">이름</span><input type="text" value="메신저 (대화체)" class="sel" style="width:200px;max-width:none"></label>
+      <div class="item"><span style="flex:1 1 0">대상 앱 · 전용 단축키</span><span class="muted">없음 · 프로필 화면에서 정해요</span></div>
+    </div>
+    <span class="sec">프로필에 들어가는 것</span>
+    <div class="group">
+      <div class="item"><span class="muted" style="flex:0 0 90px">스타일</span><span><del>polished</del> → <ins>casual</ins></span></div>
+      <div class="item"><span class="muted" style="flex:0 0 90px">프로필 지시문</span><span>메신저 대화체.<ins> 종결 어미는 말한 그대로 둔다.</ins></span></div>
+    </div>
+    <span class="sec">모든 프로필에 적용되는 것</span>
+    <div class="group">
+      <label class="item" style="align-items:flex-start"><span style="flex:1 1 0"><b style="font-weight:500;display:block">공통 지침도 저장 <span class="scope c">공통</span></b><small class="muted" style="font-size:11.5px">「어」「그」 같은 말 앞 군소리는 지운다. · 메신저 밖 프로필도 바뀌어요</small></span><input type="checkbox" style="width:16px;height:16px;margin-top:3px"></label>
+      <div class="item muted" style="font-size:12px">기기 칸(약한 조각 문턱)은 실험에만 쓰고 저장하지 않아요.</div>
+    </div>
+    <span class="sec">저장 전 확인</span>
+    <div class="group">
+      <label class="item"><span style="flex:1 1 0"><b style="font-weight:500;display:block">최근 발화 20개로 다시 돌려 보기</b><small class="muted" style="font-size:11.5px">LLM 40회 · 바꾸기 전과 뒤를 비교해요</small></span><input type="checkbox" checked style="width:16px;height:16px"></label>
+      <div class="item" style="flex-wrap:wrap;gap:6px"><span class="chip ok">말투 바뀜 0</span><span class="chip ok">답변·요약 0</span><span class="chip warn">길이 경고 1</span><a href="#" style="margin-left:auto;font-size:12px">달라진 발화 보기</a></div>
+    </div>
+    <p class="muted" style="margin:10px 4px 0;font-size:11.5px">저장하면 변경 기록에 「플레이그라운드」로 남고, 가져오기·내보내기 화면의 기록에서 되돌릴 수 있어요.</p>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px"><button type="button" class="btn">취소</button><button type="button" class="btn p">새 프로필 만들기</button></div>
+  </div>
+</div>
+</div>
+
+</body>
+</html>

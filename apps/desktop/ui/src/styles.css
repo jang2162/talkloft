@@ -798,8 +798,7 @@ button.chip-remove {
   line-height: 1.4;
 }
 
-.inline-form,
-.rule-form {
+.inline-form {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -809,14 +808,6 @@ button.chip-remove {
 
 .inline-form input {
   flex: 1 1 200px;
-}
-
-.rule-form input[type="text"] {
-  flex: 1 1 150px;
-}
-
-.rule-form .check {
-  margin: 0;
 }
 
 .rules {
@@ -1837,16 +1828,6 @@ button.profile-pick {
   font-variant-numeric: tabular-nums;
 }
 
-.stats-columns {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 16px;
-}
-
-.stats-columns .chip {
-  margin: 0 4px 4px 0;
-}
-
 /* 설정 창의 입력 칸 테두리. 알약·미리보기 창은 그대로 --line 이다. */
 body.settings-window input[type="text"],
 body.settings-window input[type="password"],
@@ -2514,4 +2495,279 @@ button.keycap.recording {
   .level-bars i {
     transition: none;
   }
+}
+
+/* --- 공통 부품: 묶음 제목의 개수·스위치 (settings/ui.tsx) --------------------------------------------- */
+
+.group-title h2 .chip {
+  margin-left: 6px;
+  border: 1px solid var(--line);
+  line-height: 17px;
+  vertical-align: 1px;
+}
+
+.group-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+button.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.switch-track {
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  position: relative;
+  flex: none;
+  transition: background 120ms ease;
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--panel);
+  transition: transform 120ms ease;
+}
+
+button.switch[aria-checked="true"] .switch-track {
+  background: var(--accent);
+}
+
+button.switch[aria-checked="true"] .switch-thumb {
+  transform: translateX(12px);
+}
+
+/* 행에 마우스를 올리거나 행 안에 포커스가 있을 때만 보이는 동작(지우기). 자리는 늘 잡아 두어 행이 밀리지 않는다. */
+.hover-action {
+  opacity: 0;
+}
+
+:is(li, .row):hover > .hover-action,
+:is(li, .row):focus-within > .hover-action {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch-track,
+  .switch-thumb {
+    transition: none;
+  }
+}
+
+/* --- 사전 (settings/Dictionary.tsx, D-68 「사전」) ------------------------------------------- */
+
+.term-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 9px 10px;
+}
+
+.term-chips {
+  display: contents;
+  list-style: none;
+}
+
+.term-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px 2px 1px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  font-size: 12.5px;
+}
+
+.term-chip button.icon-button {
+  width: 18px;
+  height: 18px;
+}
+
+.rule-row button.icon-button {
+  width: 24px;
+  height: 24px;
+}
+
+.term-chip .icon {
+  width: 12px;
+  height: 12px;
+}
+
+body.settings-window .term-box input.term-input {
+  flex: 1 1 160px;
+  border-color: transparent;
+  background: transparent;
+  padding: 3px 4px;
+}
+
+body.settings-window .term-box input.term-input:focus {
+  border-color: var(--line-strong);
+}
+
+.rule-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.rule-search input {
+  font: inherit;
+  font-size: 12.5px;
+  width: 9em;
+  border: 0;
+  padding: 2px 0;
+  background: transparent;
+  color: var(--fg);
+  outline: none;
+}
+
+.rule-search:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.rule-add {
+  padding: 8px 10px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+.rule-add-main,
+.rule-edit-fields {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rule-add-main input,
+.rule-edit-fields input {
+  flex: 1 1 0;
+}
+
+.rule-add-main button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rule-add-note {
+  margin: 6px 2px 0;
+}
+
+.rule-arrow {
+  color: var(--muted);
+  flex: none;
+}
+
+.rule-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rule-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 0;
+  min-height: 40px;
+}
+
+.rule-row + .rule-row {
+  border-top: 1px solid var(--line);
+}
+
+.rule-row:hover:not(.editing) {
+  background: var(--accent-soft);
+}
+
+button.rule-open {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 4px 9px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+}
+
+.rule-open code {
+  overflow-wrap: anywhere;
+}
+
+.rule-to {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.rule-hits {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 30일간 0회인 규칙. 글자(「30일간 0회」)가 뜻을 전하고 흐림은 눈에 덜 띄게만 한다. */
+.rule-row.unused > :not(.hover-action) {
+  opacity: 0.6;
+}
+
+.rule-row.editing {
+  background: var(--bg);
+  padding: 0;
+}
+
+.rule-edit {
+  flex: 1;
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px 10px 14px;
+}
+
+.rule-edit-switches {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+button.rule-close {
+  margin-left: auto;
+  padding: 3px 10px;
+}
+
+.dictionary .group > .empty {
+  margin: 0;
+  border: 0;
+}
+
+.dictionary-foot {
+  margin: 8px 4px;
+  font-size: 12px;
 }

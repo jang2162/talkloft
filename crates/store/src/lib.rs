@@ -27,7 +27,7 @@ pub use settings::{
     SettingsSnapshot, SettingsStore, SettingsVocabularyTerm, SettingsWrite, position_between,
     positions_between,
 };
-pub use stats::{StatsQuery, StatsRow};
+pub use stats::{DictionaryHitRow, StatsQuery, StatsRow};
 pub use store::{GoneUtterances, PlaygroundStore, ReadOnlyStore, Store};
 pub use types::{
     CorrectionId, CorrectionSource, DeviceId, OutputMode, PromptVersionId, PromptVersionSource,

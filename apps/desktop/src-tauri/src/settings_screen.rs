@@ -481,6 +481,11 @@ pub enum ScreenEdit {
     PutReplacement {
         replacement: ReplacementView,
     },
+    /// 사전 화면의 행 안 고치기: `from` 규칙을 그 자리에서 바꾼다. 찾을 말(`match`)을 바꿔도 순서는 그대로다(D-68).
+    EditReplacement {
+        from: String,
+        replacement: ReplacementView,
+    },
     RemoveReplacement {
         pattern: String,
     },
@@ -547,6 +552,30 @@ impl FieldError {
     pub fn from_edit(error: &talkloft_config::settings::EditError) -> Self {
         Self::config("", error.to_string())
     }
+}
+
+/// 화면의 치환 규칙을 사전 몫의 항목으로. 빈 `match` 는 거른다. 기본값(regex: false, particles: true)은 적지 않는다 —
+/// 사용자가 정한 것만 저장한다.
+fn replacement_entry(replacement: &ReplacementView) -> Result<Entry, Vec<FieldError>> {
+    if replacement.pattern.trim().is_empty() {
+        return Err(vec![FieldError::new(
+            "dictionary",
+            "replacements",
+            "`match` 가 비었다",
+        )]);
+    }
+    let mut body = Map::new();
+    body.insert("to".into(), json!(replacement.to));
+    if replacement.regex {
+        body.insert("regex".into(), json!(true));
+    }
+    if !replacement.particles {
+        body.insert("particles".into(), json!(false));
+    }
+    Ok(Entry {
+        key: replacement.pattern.clone(),
+        body,
+    })
 }
 
 /// 칸에서 바꾼 것을 쓰기 경로의 바꿀 것으로. 화면에서 바로 알 수 있는 오류(읽지 못하는 단축키 표기, 그 모델에 없는
@@ -676,27 +705,12 @@ pub fn change_for(
         }
         ScreenEdit::RemoveTerm { term } => Change::RemoveTerm(term.clone()),
         ScreenEdit::PutReplacement { replacement } => {
-            if replacement.pattern.trim().is_empty() {
-                return Err(vec![FieldError::new(
-                    "dictionary",
-                    "replacements",
-                    "`match` 가 비었다",
-                )]);
-            }
-            // 기본값(regex: false, particles: true)은 적지 않는다 — 사용자가 정한 것만 저장한다.
-            let mut body = Map::new();
-            body.insert("to".into(), json!(replacement.to));
-            if replacement.regex {
-                body.insert("regex".into(), json!(true));
-            }
-            if !replacement.particles {
-                body.insert("particles".into(), json!(false));
-            }
-            Change::PutReplacement(Entry {
-                key: replacement.pattern.clone(),
-                body,
-            })
+            Change::PutReplacement(replacement_entry(replacement)?)
         }
+        ScreenEdit::EditReplacement { from, replacement } => Change::EditReplacement {
+            from: from.clone(),
+            entry: replacement_entry(replacement)?,
+        },
         ScreenEdit::RemoveReplacement { pattern } => Change::RemoveReplacement(pattern.clone()),
         ScreenEdit::SetLlmMethod { method } => set("llm.chain", json!(method.chain())),
         ScreenEdit::SetApiModel { model } => match llm::model_name(model) {

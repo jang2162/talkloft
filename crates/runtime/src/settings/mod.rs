@@ -343,6 +343,7 @@ pub fn parts_of(change: &Change) -> Vec<Part> {
         Change::AddTerm(_)
         | Change::RemoveTerm(_)
         | Change::PutReplacement(_)
+        | Change::EditReplacement { .. }
         | Change::RemoveReplacement(_) => vec![Part::Dictionary],
         Change::ReplaceParts(values) => {
             let mut parts: Vec<Part> = values.iter().map(PartValue::part).collect();

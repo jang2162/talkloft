@@ -507,6 +507,72 @@ fn appending_an_item_leaves_the_other_rows_untouched() {
     assert_eq!(after.documents, before.documents, "다른 몫의 행도 그대로다");
 }
 
+/// 사전 화면의 행 안 고치기(D-68 「사전」): 찾을 말을 바꿔도 규칙의 순서가 그대로고 이웃 행은 고치지 않는다. 지우고
+/// 다시 더하면 맨 끝으로 간다(D-68 「확인할 것」).
+#[test]
+fn editing_a_replacement_keeps_its_order_and_readding_one_moves_it_last() {
+    let (_dir, path) = temp();
+    let mut db = open(&path).db;
+    let rule = |key: &str, to: &str| talkloft_config::settings::Entry {
+        key: key.into(),
+        body: json!({ "to": to }).as_object().unwrap().clone(),
+    };
+    for (key, to) in [("가", "A"), ("나", "B"), ("다", "C")] {
+        db.write(Edit::Screen(Change::PutReplacement(rule(key, to))))
+            .unwrap();
+    }
+    let rows = || {
+        let mut rows = SettingsStore::open_read_only(&path)
+            .unwrap()
+            .read_all()
+            .unwrap()
+            .replacements;
+        rows.sort_by(|a, b| a.position.cmp(&b.position));
+        rows
+    };
+    let order = |rows: &[talkloft_store::SettingsReplacement]| -> Vec<String> {
+        rows.iter()
+            .map(|r| r.match_text.clone())
+            .filter(|m| ["가", "나", "나나", "다"].contains(&m.as_str()))
+            .collect()
+    };
+    let before = rows();
+
+    db.write(Edit::Screen(Change::EditReplacement {
+        from: "나".into(),
+        entry: rule("나나", "BB"),
+    }))
+    .unwrap();
+    let after = rows();
+    assert_eq!(order(&after), ["가", "나나", "다"]);
+    for key in ["가", "다"] {
+        let find = |rows: &[talkloft_store::SettingsReplacement]| {
+            let row = rows.iter().find(|r| r.match_text == key).unwrap();
+            (row.position.clone(), row.updated_at)
+        };
+        assert_eq!(find(&after), find(&before), "{key} 행은 그대로다");
+    }
+    assert_eq!(
+        stored(&path)
+            .dictionary
+            .replacements
+            .iter()
+            .filter(|e| e.key == "나")
+            .count(),
+        0
+    );
+
+    db.write(Edit::Screen(Change::RemoveReplacement("가".into())))
+        .unwrap();
+    db.write(Edit::Screen(Change::PutReplacement(rule("가", "A"))))
+        .unwrap();
+    assert_eq!(
+        order(&rows()),
+        ["나나", "다", "가"],
+        "다시 더한 규칙은 끝에 붙는다"
+    );
+}
+
 // --- 다른 프로세스가 쓴 변경 ------------------------------------------------------------
 
 #[test]

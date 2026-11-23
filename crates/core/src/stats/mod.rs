@@ -21,7 +21,8 @@ use serde_json::Value;
 use talkloft_config::ConfigSet;
 pub use talkloft_config::config_file::Price;
 use talkloft_store::{
-    OutputMode, ReadOnlyStore, StatsQuery, StatsRow, UnixMillis, UtteranceStatus,
+    DictionaryHitRow, OutputMode, ReadOnlyStore, SensitiveText, StatsQuery, StatsRow, UnixMillis,
+    UtteranceStatus,
 };
 
 use crate::playground::{fell_back_parts, json_column, tone_changed_parts};
@@ -509,8 +510,9 @@ fn provider_failure(r: &StatsRow) -> bool {
     )
 }
 
-fn hits(r: &StatsRow) -> Vec<String> {
-    let value = json_column(r.dictionary_hits_json.as_ref().map(|t| t.expose()));
+/// 한 발화의 `dictionary_hits_json` 에서 맞은 규칙의 `match`. 같은 규칙이 두 번 맞았으면 두 번 나온다.
+fn hits(json: Option<&SensitiveText>) -> Vec<String> {
+    let value = json_column(json.map(|t| t.expose()));
     value
         .as_array()
         .map(|hits| {
@@ -519,6 +521,34 @@ fn hits(r: &StatsRow) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// 규칙(`match`)마다 맞은 횟수. 통계의 사전 지표와 사전 화면의 규칙별 횟수가 같은 셈을 쓴다.
+fn tally_hits<'a>(jsons: impl Iterator<Item = Option<&'a SensitiveText>>) -> HashMap<String, u64> {
+    let mut tally: HashMap<String, u64> = HashMap::new();
+    for json in jsons {
+        for pattern in hits(json) {
+            *tally.entry(pattern).or_default() += 1;
+        }
+    }
+    tally
+}
+
+/// 사전 화면의 규칙별 적용 횟수(config.md 「1단계 설정 화면」의 사전 화면). `replacements` 순서 그대로 규칙마다 하나씩,
+/// 맞은 적이 없으면 0 이다. 입력 성공 발화만 센다 — 통계 보고서의 사전 지표(`dictionary`)와 같은 판정이다.
+pub fn rule_hits(rows: &[DictionaryHitRow], replacements: &[String]) -> Vec<RuleHits> {
+    let tally = tally_hits(
+        rows.iter()
+            .filter(|r| delivered(r.status))
+            .map(|r| Some(&r.dictionary_hits_json)),
+    );
+    replacements
+        .iter()
+        .map(|pattern| RuleHits {
+            pattern: pattern.clone(),
+            hits: tally.get(pattern).copied().unwrap_or(0),
+        })
+        .collect()
 }
 
 /// 입력 성공 발화의 합계.
@@ -850,12 +880,11 @@ pub fn compute(
     };
 
     // 사전.
-    let mut rule_hits: HashMap<String, u64> = HashMap::new();
-    for r in &delivered_rows {
-        for pattern in hits(r) {
-            *rule_hits.entry(pattern).or_default() += 1;
-        }
-    }
+    let rule_hits = tally_hits(
+        delivered_rows
+            .iter()
+            .map(|r| r.dictionary_hits_json.as_ref()),
+    );
     let mut top: Vec<RuleHits> = rule_hits
         .iter()
         .map(|(pattern, hits)| RuleHits {

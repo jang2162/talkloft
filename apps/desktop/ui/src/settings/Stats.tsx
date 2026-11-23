@@ -378,40 +378,6 @@ function Report({ report, choice }: { report: StatsReport; choice: RangeChoice }
         단가가 없으면 토큰만 보여요. 실패한 시도의 토큰은 기록되지 않아 실제보다 적게 나올 수 있어요.
       </p>
 
-      <h2>사전</h2>
-      <div className="stats-columns">
-        <div>
-          <h3>많이 쓰인 치환 규칙</h3>
-          {report.dictionary.top.length === 0 ? (
-            <p className="hint">이 기간에 맞은 규칙이 없어요.</p>
-          ) : (
-            <ol>
-              {report.dictionary.top.map((r) => (
-                <li key={r.match}>
-                  <code>{r.match}</code> {r.hits}회
-                </li>
-              ))}
-            </ol>
-          )}
-        </div>
-        <div>
-          <h3>안 쓰인 규칙</h3>
-          {report.dictionary.unused.length === 0 ? (
-            <p className="hint">모든 규칙이 한 번 이상 맞았어요.</p>
-          ) : (
-            <p>
-              {report.dictionary.unused.map((u) => (
-                <code key={u} className="chip">
-                  {u}
-                </code>
-              ))}
-            </p>
-          )}
-          <p className="hint">
-            <a href={hrefOf(ROUTES.dictionary)}>사전</a>에서 정리할 수 있어요.
-          </p>
-        </div>
-      </div>
       <p className="hint">시간대 {report.period.timezone} 기준.</p>
     </>
   );

@@ -93,7 +93,6 @@ export type StatsReport = {
     }[];
     total: Money[];
   };
-  dictionary: { rules: number; top: { match: string; hits: number }[]; unused: string[] };
   daily: Day[];
   by_app_profile: AppProfileRow[];
 };

@@ -44,16 +44,20 @@ export function NavCount({ count, label }: { count: number | null | undefined; l
 }
 
 /**
- * 묶음 카드. 제목은 카드 위에 작게, 오른쪽에 「모두 보기」 같은 곁 동작을 둘 수 있다. `bare` 면 같은 머리 아래 자식을 카드로
- * 감싸지 않는다(단추 줄처럼 카드가 어울리지 않는 묶음).
+ * 묶음 카드. 제목은 카드 위에 작게, 오른쪽에 「모두 보기」 같은 곁 동작을 둘 수 있다. `count` 는 제목 옆 개수 칩(「용어 7」),
+ * `hint` 는 제목 줄의 짧은 설명이다. `bare` 면 같은 머리 아래 자식을 카드로 감싸지 않는다(단추 줄처럼 카드가 어울리지 않는 묶음).
  */
 export function Group({
   title,
+  count,
+  hint,
   action,
   bare,
   children,
 }: {
   title?: string;
+  count?: number;
+  hint?: ReactNode;
   action?: ReactNode;
   bare?: boolean;
   children: ReactNode;
@@ -62,7 +66,13 @@ export function Group({
     <section className="group-block">
       {(title || action) && (
         <div className="group-title">
-          {title && <h2>{title}</h2>}
+          {title && (
+            <h2>
+              {title}
+              {count != null && <span className="chip tone-muted">{count}</span>}
+            </h2>
+          )}
+          {hint && <small className="group-hint">{hint}</small>}
           {action && <span className="group-action">{action}</span>}
         </div>
       )}
@@ -191,10 +201,41 @@ export function ChangedMark({ origin, onReset, field }: { origin: Origin; onRese
   );
 }
 
-export function IconButton({ icon, label, onClick }: { icon: IconName; label: string; onClick: () => void }) {
+export function IconButton({
+  icon,
+  label,
+  onClick,
+  className,
+}: {
+  icon: IconName;
+  label: string;
+  onClick: () => void;
+  className?: string;
+}) {
   return (
-    <button type="button" className="icon-button" aria-label={label} title={label} onClick={onClick}>
+    <button
+      type="button"
+      className={className ? `icon-button ${className}` : "icon-button"}
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+    >
       <Icon name={icon} />
+    </button>
+  );
+}
+
+/**
+ * 켜고 끄는 스위치. 누르면 바로 `onChange`(저장)다 — 「고르면 즉시」(config.md 「설정 창의 틀」). 글자 라벨을 함께 둬 켜짐을
+ * 색만으로 전하지 않는다(보조기술은 `role="switch"` 의 `aria-checked` 로 읽는다).
+ */
+export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (next: boolean) => void; label: string }) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} className="switch" onClick={() => onChange(!checked)}>
+      <span className="switch-track" aria-hidden="true">
+        <span className="switch-thumb" />
+      </span>
+      {label}
     </button>
   );
 }

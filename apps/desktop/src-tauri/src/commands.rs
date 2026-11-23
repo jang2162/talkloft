@@ -354,6 +354,27 @@ pub async fn filtered_history(
     .map_err(CommandError::of_history)
 }
 
+/// 「사전」 화면의 규칙별 최근 30일 적용 횟수(지금 설정의 규칙 순서, 0회 포함). 수와 규칙 `match` 만 싣는다.
+#[tauri::command]
+#[specta::specta]
+pub async fn dictionary_rule_hits(
+    shell: State<'_, Shell>,
+) -> Result<Vec<crate::stats::RuleHitsView>> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let loaded = services
+            .runtime
+            .stored_settings()
+            .map_err(CommandError::of_settings_read)?;
+        let store = Arc::clone(services.runtime.store());
+        history::with_store(&store, |s| {
+            crate::stats::rule_hits_from_store(s, &loaded.set)
+        })
+        .map_err(CommandError::of_stats)
+    })
+    .await?
+}
+
 /// 「통계」 탭의 보고서(`talkloft stats --json` 과 같은 JSON 문자열). 빈 문자열 필터는 거르지 않는다.
 #[tauri::command]
 #[specta::specta]

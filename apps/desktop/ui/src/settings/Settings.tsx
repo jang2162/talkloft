@@ -1,18 +1,20 @@
-import { useEffect, useState } from "react";
-import { commands, events, type ConfigReloaded, type Readiness, ROUTES } from "../bindings";
-import { commandErrorText } from "../format";
+import { useCallback, useEffect, useState } from "react";
+import { commands, events, type Readiness, ROUTES } from "../bindings";
+import { commandErrorText, keyLabel } from "../format";
 import { ApiKeys } from "./ApiKeys";
 import { Dictionary } from "./Dictionary";
 import { Editor } from "./Editor";
+import { isWideRoute, NAV_GROUPS, RELOAD_TOAST_MS, recordHotkey, type ReloadToast, reloadToast } from "./frame";
 import { History } from "./History";
-import { hrefOf, onboardingRoute, parseRoute, readinessSummary, type Route, type Section, sectionOf } from "./logic";
+import { hrefOf, onboardingRoute, parseRoute, readinessSummary, type Route, sectionOf } from "./logic";
 import { Onboarding } from "./Onboarding";
 import { Preferences } from "./Preferences";
 import { Profiles } from "./Profiles";
 import { Stats } from "./Stats";
-import { Badge, go, Header, ReadinessList, useReadiness } from "./shared";
+import { go, Header, isMac, ReadinessList, useReadiness } from "./shared";
 import { Transfer } from "./Transfer";
 import { Diagnostics, Troubleshoot } from "./Troubleshoot";
+import { Icon, NavCount, StatusDot, Toast } from "./ui";
 
 type Unreadable = NonNullable<Awaited<ReturnType<typeof commands.settingsUnreadable>>>;
 
@@ -33,22 +35,49 @@ function useRoute(): Route {
   return route;
 }
 
-const NAV: { section: Section; href: string; label: string }[] = [
-  { section: "home", href: hrefOf(ROUTES.home), label: "일반" },
-  { section: "settings", href: hrefOf(ROUTES.settings), label: "기본 설정" },
-  { section: "dictionary", href: hrefOf(ROUTES.dictionary), label: "사전" },
-  { section: "profiles", href: hrefOf(ROUTES.profiles), label: "프로필" },
-  { section: "api_keys", href: hrefOf(ROUTES.api_keys), label: "API 키" },
-  { section: "transfer", href: hrefOf(ROUTES.transfer), label: "가져오기·내보내기" },
-  { section: "history", href: hrefOf(ROUTES.history), label: "기록" },
-  { section: "stats", href: hrefOf(ROUTES.stats), label: "통계" },
-  { section: "troubleshoot", href: hrefOf(ROUTES.troubleshoot), label: "문제 해결" },
-  { section: "onboarding", href: hrefOf(ROUTES.onboarding), label: "설정 도우미" },
-];
+/**
+ * 내비 아래에 늘 보일 녹음 단축키. 화면 값(`settings_screen`)에서 읽고, 설정이 바뀔 때마다(`config-reloaded` 는 창 안의
+ * 쓰기에도 온다) 절을 옮길 때 다시 읽는다.
+ */
+function useRecordHotkey(route: Route): string | null {
+  const [keys, setKeys] = useState<string | null>(null);
+  const read = useCallback(() => {
+    void commands.settingsScreen().then((r) => {
+      if (r.status === "ok") setKeys(recordHotkey(r.data.hotkeys));
+    });
+  }, []);
+  useEffect(() => {
+    const off = events.configReloaded.listen(read);
+    return () => void off.then((f) => f());
+  }, [read]);
+  useEffect(read, [read, route.section]);
+  return keys;
+}
+
+/** 창 밖에서 온 `config-reloaded` 를 창 아래 토스트로(`reloadToast`). 진단 줄이 없는 것만 `RELOAD_TOAST_MS` 뒤 닫힌다. */
+function useReloadToast(): [ReloadToast | null, () => void] {
+  const [toast, setToast] = useState<ReloadToast | null>(null);
+  useEffect(() => {
+    // 창 안의 쓰기는 지금 떠 있는 토스트를 건드리지 않는다(`null` 로 덮어 닫지 않게).
+    const off = events.configReloaded.listen((e) => {
+      const next = reloadToast(e.payload);
+      if (next) setToast(next);
+    });
+    return () => void off.then((f) => f());
+  }, []);
+  useEffect(() => {
+    if (!toast || toast.sticky) return;
+    const timer = window.setTimeout(() => setToast(null), RELOAD_TOAST_MS);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+  return [toast, () => setToast(null)];
+}
 
 export function Settings() {
   const route = useRoute();
   const readiness = useReadiness();
+  const recordKeys = useRecordHotkey(route);
+  const [toast, closeToast] = useReloadToast();
   const [startupError, setStartupError] = useState<string | null>(null);
   const [unreadable, setUnreadable] = useState<Unreadable | null>(null);
 
@@ -80,21 +109,46 @@ export function Settings() {
   return (
     <div className="shell">
       <nav className="sidebar" aria-label="설정">
-        <p className="brand">talkloft</p>
-        <ul>
-          {NAV.map((item) => (
-            <li key={item.section}>
-              <a href={item.href} aria-current={item.section === section ? "page" : undefined}>
-                {item.label}
-              </a>
-            </li>
-          ))}
-        </ul>
-        <a className="sidebar-status" href={hrefOf(ROUTES.home)}>
-          <Badge tone={summary.tone}>{summary.text}</Badge>
+        <p className="brand">
+          <span className="brand-mark">
+            <Icon name="mic" />
+          </span>
+          talkloft
+        </p>
+        {NAV_GROUPS.map((group, i) => (
+          <div className="nav-group" key={group.title ?? i}>
+            {group.title && (
+              <p className="nav-group-title" id={`nav-group-${i}`}>
+                {group.title}
+              </p>
+            )}
+            <ul aria-labelledby={group.title ? `nav-group-${i}` : undefined}>
+              {group.items.map((item) => (
+                <li key={item.section}>
+                  <a href={item.href} aria-current={item.section === section ? "page" : undefined}>
+                    <Icon name={item.icon} />
+                    <span className="nav-label">{item.label}</span>
+                    {/* 「주의 필요」 수를 세는 명령은 기록 묶음 몫이다(D-68 「백엔드 변경이 필요한 자리」). 그때까지 값이 없어 숨는다. */}
+                    {item.section === "history" && <NavCount count={null} label="주의 필요" />}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        <a className="sidebar-foot" href={hrefOf(ROUTES.home)}>
+          <span className="sidebar-status">
+            <StatusDot tone={summary.tone} />
+            {summary.text}
+          </span>
+          {recordKeys && (
+            <small>
+              녹음 <kbd>{keyLabel(recordKeys, isMac)}</kbd>
+            </small>
+          )}
         </a>
       </nav>
-      <main className="content">
+      <main className={isWideRoute(route) ? "content wide" : "content"}>
         {route.section === "onboarding" ? (
           <Onboarding step={route.step} readiness={readiness} />
         ) : route.section === "history" ? (
@@ -119,6 +173,7 @@ export function Settings() {
           <Home readiness={readiness} />
         )}
       </main>
+      <Toast toast={toast} onClose={closeToast} />
     </div>
   );
 }
@@ -185,14 +240,9 @@ function SettingsUnreadable({ info }: { info: Unreadable }) {
 }
 
 function Home({ readiness }: { readiness: Readiness | null }) {
-  const [changed, setChanged] = useState<ConfigReloaded | null>(null);
-  useEffect(() => {
-    const off = events.configReloaded.listen((e) => setChanged(e.payload));
-    return () => void off.then((f) => f());
-  }, []);
   return (
     <section>
-      <Header title="일반" />
+      <Header title="홈" />
       <h2>준비 상태</h2>
       <ReadinessList readiness={readiness} />
 
@@ -203,12 +253,6 @@ function Home({ readiness }: { readiness: Readiness | null }) {
         <a href={hrefOf(ROUTES.transfer)}>가져오기·내보내기</a>에서 내보내 고친 뒤 가져와요. <code>talkloft settings</code> 로 바꿔도
         앱이 2초 안에 반영해요.
       </p>
-      {changed && (
-        <div className={`callout tone-${changed.applied ? (changed.messages.length ? "warn" : "ok") : "error"}`} role="status">
-          <p>{changed.applied ? "바뀐 설정을 적용했어요." : "바뀐 설정에 오류가 있어 적용하지 않았어요. 마지막으로 정상이던 설정을 계속 써요."}</p>
-          {changed.messages.length > 0 && <pre>{changed.messages.join("\n")}</pre>}
-        </div>
-      )}
 
       <h2>설정 도우미</h2>
       <p>권한·마이크·모델·단축키를 처음 켰을 때처럼 차례로 확인해요. 설정은 바꾸지 않아요.</p>

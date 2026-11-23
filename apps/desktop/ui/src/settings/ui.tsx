@@ -1,0 +1,278 @@
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import type { Origin } from "../bindings";
+import type { Tone } from "../format";
+import { isChanged, navCountText, type ReloadToast, SAVED_CHECK_MS, tabKeyTarget } from "./frame";
+import { ICONS, type IconName } from "./iconPaths";
+
+// 설정 창의 공통 부품(config.md 「설정 창의 틀」, D-68 「공통 원칙」). 모양은 styles.css 「공통 부품」.
+
+/** SVG 아이콘. 뜻은 곁의 글자나 단추의 `aria-label` 이 전하므로 그림 자체는 읽지 않게 숨긴다. */
+export function Icon({ name, className }: { name: IconName; className?: string }) {
+  return (
+    <svg className={className ? `icon ${className}` : "icon"} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      {ICONS[name].map((shape, i) =>
+        "path" in shape ? (
+          <path key={i} d={shape.path} />
+        ) : "circle" in shape ? (
+          <circle key={i} cx={shape.circle[0]} cy={shape.circle[1]} r={shape.circle[2]} />
+        ) : (
+          <rect key={i} x={shape.rect[0]} y={shape.rect[1]} width={shape.rect[2]} height={shape.rect[3]} rx={shape.rect[4]} />
+        ),
+      )}
+    </svg>
+  );
+}
+
+/** 상태 점. 색만으로 뜻을 전하지 않도록 늘 글자와 함께 쓴다. */
+export function StatusDot({ tone }: { tone: Tone }) {
+  return <span className={`status-dot tone-${tone}`} aria-hidden="true" />;
+}
+
+/** 내비 항목 옆 숫자 배지(기록의 「주의 필요」 수). 값이 없으면 아무것도 그리지 않는다. */
+export function NavCount({ count, label }: { count: number | null | undefined; label: string }) {
+  const text = navCountText(count);
+  if (text == null) return null;
+  return (
+    <span className="nav-count">
+      <span aria-hidden="true">{text}</span>
+      <span className="visually-hidden">
+        {label} {count}개
+      </span>
+    </span>
+  );
+}
+
+/** 묶음 카드. 제목은 카드 위에 작게, 오른쪽에 「모두 보기」 같은 곁 동작을 둘 수 있다. */
+export function Group({ title, action, children }: { title?: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="group-block">
+      {(title || action) && (
+        <div className="group-title">
+          {title && <h2>{title}</h2>}
+          {action && <span className="group-action">{action}</span>}
+        </div>
+      )}
+      <div className="group">{children}</div>
+    </section>
+  );
+}
+
+/**
+ * 묶음 카드 안의 한 줄: 라벨 왼쪽, 값 오른쪽. 값 앞에 저장 체크 표시·바뀜 표시가 붙고, 오류는 줄 아래에 고정한다.
+ * `saved` 는 `useSavedCheck` 의 값, `changed` 는 칸의 `origin` 과 되돌리기(키 지우기) 동작이다.
+ */
+export function Row({
+  label,
+  hint,
+  error,
+  saved,
+  changed,
+  children,
+}: {
+  label: ReactNode;
+  hint?: ReactNode;
+  error?: ReactNode;
+  saved?: number | null;
+  changed?: { origin: Origin; onReset: () => void; field: string };
+  children?: ReactNode;
+}) {
+  return (
+    <div className="row">
+      <div className="row-main">
+        <div className="row-label">
+          <span className="row-name">{label}</span>
+          {hint && <small>{hint}</small>}
+        </div>
+        <div className="row-value">
+          {saved !== undefined && <SavedCheck at={saved} />}
+          {changed && <ChangedMark origin={changed.origin} onReset={changed.onReset} field={changed.field} />}
+          {children}
+        </div>
+      </div>
+      {error && (
+        <div className="row-error tone-text tone-error" role="alert">
+          {error}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 바뀐 칸 표시: 점과 되돌리기 아이콘. 설정 DB에 사용자 값이 있을 때(`origin` 이 `stored`)만 그린다. 되돌리기는 「기본값으로」와
+ * 같은 쓰기(키 지우기)다. 내장 기본값이 없는 칸에는 이 부품을 붙이지 않는다(config.md 「설정 창의 틀」).
+ */
+export function ChangedMark({ origin, onReset, field }: { origin: Origin; onReset: () => void; field: string }) {
+  if (!isChanged(origin)) return null;
+  return (
+    <>
+      <span className="changed-dot" title="기본값에서 바뀜">
+        <span className="visually-hidden">바뀜</span>
+      </span>
+      <IconButton icon="reset" label={`${field} 기본값으로 되돌리기`} onClick={onReset} />
+    </>
+  );
+}
+
+export function IconButton({ icon, label, onClick }: { icon: IconName; label: string; onClick: () => void }) {
+  return (
+    <button type="button" className="icon-button" aria-label={label} title={label} onClick={onClick}>
+      <Icon name={icon} />
+    </button>
+  );
+}
+
+/**
+ * 저장 체크 표시를 띄우는 값. `mark()` 를 부를 때마다 새 값이 되고 `SavedCheck` 가 1.5초 보인다. 저장하지 않았으면(값이
+ * 같거나 오류) 부르지 않는다.
+ */
+export function useSavedCheck(): [number | null, () => void] {
+  const [at, setAt] = useState<number | null>(null);
+  return [at, () => setAt((n) => (n ?? 0) + 1)];
+}
+
+/** 「저장됨」 체크. 자리는 늘 잡아 두어 나타나고 사라질 때 줄이 밀리지 않는다. */
+export function SavedCheck({ at }: { at: number | null }) {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (at == null) return;
+    setVisible(true);
+    const timer = window.setTimeout(() => setVisible(false), SAVED_CHECK_MS);
+    return () => window.clearTimeout(timer);
+  }, [at]);
+  return (
+    <span className={visible ? "saved-check visible" : "saved-check"} role="status">
+      {visible && (
+        <>
+          <Icon name="check" />
+          저장됨
+        </>
+      )}
+    </span>
+  );
+}
+
+export type TabItem<T extends string> = { id: T; label: string };
+
+/** 긴 화면을 나누는 탭 줄. 패널은 `TabPanel` 로 짝을 맞춘다. 좌우·Home·End 로 옮기고 고른 탭만 Tab 순서에 든다. */
+export function Tabs<T extends string>({
+  tabs,
+  current,
+  onChange,
+  label,
+  idPrefix,
+}: {
+  tabs: TabItem<T>[];
+  current: T;
+  onChange: (id: T) => void;
+  label: string;
+  idPrefix: string;
+}) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const onKeyDown = (e: KeyboardEvent, index: number) => {
+    const next = tabKeyTarget(e.key, index, tabs.length);
+    if (next == null) return;
+    e.preventDefault();
+    onChange(tabs[next].id);
+    refs.current[next]?.focus();
+  };
+  return (
+    <div className="tabbar" role="tablist" aria-label={label}>
+      {tabs.map((tab, i) => (
+        <button
+          key={tab.id}
+          ref={(el) => {
+            refs.current[i] = el;
+          }}
+          type="button"
+          role="tab"
+          id={`${idPrefix}-tab-${tab.id}`}
+          // 쓰는 쪽은 고른 탭의 패널만 그리므로, 없는 패널을 가리키지 않게 고른 탭에만 붙인다.
+          aria-controls={tab.id === current ? `${idPrefix}-panel-${tab.id}` : undefined}
+          aria-selected={tab.id === current}
+          tabIndex={tab.id === current ? 0 : -1}
+          onClick={() => onChange(tab.id)}
+          onKeyDown={(e) => onKeyDown(e, i)}
+        >
+          {tab.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function TabPanel({ idPrefix, id, children }: { idPrefix: string; id: string; children: ReactNode }) {
+  return (
+    <div role="tabpanel" id={`${idPrefix}-panel-${id}`} aria-labelledby={`${idPrefix}-tab-${id}`}>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * 2~4개 중 하나를 고르는 분할 버튼. 고르면 바로 `onChange`(저장)다. 화살표는 포커스만 옮기고 Space·Enter 로 고른다 — 고르기가
+ * 곧 저장이라, 라디오처럼 화살표마다 고르면 지나가는 값이 차례로 설정 DB에 쓰인다.
+ */
+export function Split<T extends string>({
+  options,
+  value,
+  onChange,
+  label,
+}: {
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+  label: string;
+}) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const onKeyDown = (e: KeyboardEvent, index: number) => {
+    const key = e.key === "ArrowDown" ? "ArrowRight" : e.key === "ArrowUp" ? "ArrowLeft" : e.key;
+    const next = tabKeyTarget(key, index, options.length);
+    if (next == null) return;
+    e.preventDefault();
+    refs.current[next]?.focus();
+  };
+  // 고른 것이 목록에 없으면(모르는 값) 첫 칸이 Tab 순서를 받는다.
+  const focusable = options.some((o) => o.value === value) ? value : options[0]?.value;
+  return (
+    <div className="split" role="radiogroup" aria-label={label}>
+      {options.map((option, i) => (
+        <button
+          key={option.value}
+          ref={(el) => {
+            refs.current[i] = el;
+          }}
+          type="button"
+          role="radio"
+          aria-checked={option.value === value}
+          tabIndex={option.value === focusable ? 0 : -1}
+          onClick={() => option.value !== value && onChange(option.value)}
+          onKeyDown={(e) => onKeyDown(e, i)}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * 창 아래 토스트 자리. 자리(live region)는 늘 그려 두고 안의 내용만 바꾼다 — 새로 붙은 live region 은 읽지 않는 보조기술이
+ * 있다. 고정이 아닌 것은 부르는 쪽이 `RELOAD_TOAST_MS` 뒤 지운다. 진단 줄은 CLI 와 같은 모양 그대로 붙인다.
+ */
+export function Toast({ toast, onClose }: { toast: ReloadToast | null; onClose: () => void }) {
+  return (
+    <div className="toast-region" role="status">
+      {toast && (
+        <div className={`toast tone-${toast.tone}`} role={toast.tone === "error" ? "alert" : undefined}>
+          <div className="toast-head">
+            <Icon name={toast.tone === "ok" ? "check" : "alert"} className="toast-icon" />
+            <span>{toast.text}</span>
+            <IconButton icon="x" label="알림 닫기" onClick={onClose} />
+          </div>
+          {toast.details.length > 0 && <pre>{toast.details.join("\n")}</pre>}
+        </div>
+      )}
+    </div>
+  );
+}

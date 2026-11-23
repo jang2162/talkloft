@@ -1,0 +1,98 @@
+import { type ConfigReloaded, type HotkeyField, type Origin, ROUTES } from "../bindings.ts";
+import type { Tone } from "../format.ts";
+import type { IconName } from "./iconPaths.ts";
+import { hrefOf, type Route, type Section } from "./logic.ts";
+
+// 설정 창의 틀(config.md 「설정 창의 틀」, D-68)을 정하는 순수 함수와 값. `frame.test.ts` 가 시험한다.
+
+type NavSection = Exclude<Section, "onboarding">;
+
+export type NavItem = { section: NavSection; href: string; label: string; icon: IconName };
+
+/**
+ * 내비 네 묶음. 홈 묶음은 항목이 하나라 제목을 두지 않는다(시안). 설정 도우미는 내비에 없다 — 홈의 「설정 도우미 다시
+ * 실행」과 준비 상태 할 일이 연다.
+ */
+export const NAV_GROUPS: { title: string | null; items: NavItem[] }[] = [
+  { title: null, items: [item("home", "홈", "home")] },
+  {
+    title: "받아쓰기",
+    items: [item("settings", "기본 설정", "sliders"), item("profiles", "프로필", "users"), item("dictionary", "사전", "book")],
+  },
+  { title: "활동", items: [item("history", "기록", "clock"), item("stats", "통계", "chart")] },
+  {
+    title: "관리",
+    items: [
+      item("api_keys", "API 키", "key"),
+      item("transfer", "가져오기·내보내기", "swap"),
+      item("troubleshoot", "문제 해결", "wrench"),
+    ],
+  },
+];
+
+function item(section: NavSection, label: string, icon: IconName): NavItem {
+  return { section, href: hrefOf(ROUTES[section]), label, icon };
+}
+
+/** 내비 「기록」 옆 주의 수. 값이 없거나 0 이면 배지를 숨긴다(`null`). 세 자리는 폭을 밀어 `99+` 로 줄인다(작성자 판단). */
+export function navCountText(count: number | null | undefined): string | null {
+  if (count == null || count <= 0) return null;
+  return count > 99 ? "99+" : String(count);
+}
+
+/** 대시보드(기록·통계)만 창 폭을 쓰고, 나머지 화면(기록 안의 편집 포함)은 640px 폼 폭이다. */
+export function isWideRoute(route: Route): boolean {
+  return route.section === "history" || route.section === "stats";
+}
+
+/** 「바뀜」 점과 되돌리기 아이콘을 보일 칸. 설정 DB에 사용자 값이 있는 것이다. */
+export const isChanged = (origin: Origin) => origin === "stored";
+
+/** 저장 체크 표시를 보이는 시간(D-68 「저장 방식은 하나다」). */
+export const SAVED_CHECK_MS = 1500;
+
+/** 깨끗한 설정 반영 토스트가 사라지기까지. 원본에 값이 없어 작성자 판단이다. */
+export const RELOAD_TOAST_MS = 4000;
+
+export type ReloadToast = { tone: Tone; text: string; details: string[]; sticky: boolean };
+
+/**
+ * `config-reloaded` 를 창 아래 토스트로. 창 밖(CLI 등)에서 온 변경만 알린다 — 창 안에서 쓴 것은 그 결과를 쓴 화면이 칸
+ * 옆에 보이므로 `null`(D-68 「저장 방식은 하나다」). 진단 줄이 있는 알림(적용하지 못함·경고)은 사람이 읽어야 하므로 닫을
+ * 때까지 남고, 깨끗한 성공만 저절로 사라진다(config.md 「설정 창의 틀」).
+ */
+export function reloadToast(reloaded: ConfigReloaded): ReloadToast | null {
+  if (reloaded.source !== "outside") return null;
+  const details = reloaded.messages;
+  if (!reloaded.applied) {
+    return {
+      tone: "error",
+      text: "바뀐 설정에 오류가 있어 적용하지 않았어요. 마지막으로 정상이던 설정을 계속 써요.",
+      details,
+      sticky: true,
+    };
+  }
+  return { tone: details.length ? "warn" : "ok", text: "바뀐 설정을 적용했어요.", details, sticky: details.length > 0 };
+}
+
+/** 탭 줄의 키보드 이동(WAI-ARIA 탭 꼴). 옮길 탭의 번호, 이 키가 탭 이동이 아니면 `null`. */
+export function tabKeyTarget(key: string, current: number, count: number): number | null {
+  if (count <= 0) return null;
+  switch (key) {
+    case "ArrowRight":
+      return (current + 1) % count;
+    case "ArrowLeft":
+      return (current - 1 + count) % count;
+    case "Home":
+      return 0;
+    case "End":
+      return count - 1;
+    default:
+      return null;
+  }
+}
+
+/** 내비 아래에 보일 녹음 단축키(설정 표기). 없으면 `null`. */
+export function recordHotkey(hotkeys: HotkeyField[]): string | null {
+  return hotkeys.find((h) => h.action === "record")?.keys ?? null;
+}

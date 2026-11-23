@@ -65,7 +65,7 @@ export const editRoute = (id: string, source: "history_edit" | "fix_last") => `$
 
 export const onboardingRoute = (step: OnboardingStep) => `${ROUTES.onboarding}/${step}`;
 
-/** `#/…` 경로를 화면으로. 모르는 경로는 「일반」. */
+/** `#/…` 경로를 화면으로. 모르는 경로는 「홈」. */
 export function parseRoute(hash: string): Route {
   const [section = "", ...rest] = hash.replace(/^#/, "").split("/").filter(Boolean);
   if (section === first(ROUTES.history)) {

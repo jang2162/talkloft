@@ -75,8 +75,10 @@ body {
   margin: 0;
 }
 
+/* 글자색은 :root 에서 한 번 계산돼 내려오므로, 아래에서 덮어 쓴 --fg 를 쓰려면 여기서 다시 정한다. */
 body.settings-window {
   background: var(--bg);
+  color: var(--fg);
 }
 
 body.pill-window,
@@ -104,25 +106,89 @@ body.preview-window {
 
 /* --- 설정 창 틀 ------------------------------------------------------------------------- */
 
+/*
+ * 설정 창의 중립색은 보라 쪽으로 살짝 기울인다(D-68 「유지」, 값은 시안의 `.A`). 알약·미리보기 창도 --line·--panel 등을
+ * 쓰므로 :root 를 고치지 않고 설정 창 body 에서만 덮어 쓴다 — 그 창들의 모양은 묶음 H 가 정한다.
+ * 글자에 쓰는 --muted 는 --bg·--panel·--side 위에서 4.5:1 이상이다. --line 은 카드·줄 구분선이라 옅고, 조작하는 칸의 테두리
+ * (입력 칸·분할 버튼)는 비텍스트 기준 3:1 을 넘는 --line-strong 을 쓴다(밝음 3.15~3.63, 다크 3.51~3.99:1). 시안의 흐린 글자색(#8b889a)은 바탕 위에서 3.2:1 이라 쓰지 않는다.
+ */
+body.settings-window {
+  --bg: #f7f7fa;
+  --side: #efeef4;
+  --panel: #ffffff;
+  --fg: #18171f;
+  --muted: #5c5a6a;
+  --line: #e6e4ee;
+  --line-strong: #878497;
+  --shadow: 0 1px 2px rgba(24, 23, 31, 0.06), 0 6px 20px rgba(24, 23, 31, 0.08);
+  --sidebar-w: 184px;
+}
+
+@media (prefers-color-scheme: dark) {
+  body.settings-window {
+    --bg: #141318;
+    --side: #1a1920;
+    --panel: #211f28;
+    --fg: #eeedf3;
+    --muted: #a6a3b4;
+    --line: #302e39;
+    --line-strong: #75728a;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.45);
+  }
+}
+
 .shell {
   display: grid;
-  grid-template-columns: 184px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   min-height: 100vh;
 }
 
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 20px 12px;
+  gap: 1px;
+  padding: 16px 10px 12px;
+  background: var(--side);
   border-right: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  box-sizing: border-box;
+  height: 100vh;
+  overflow-y: auto;
 }
 
 .brand {
-  margin: 0 10px 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 8px 10px;
   font-weight: 700;
   font-size: 15px;
   letter-spacing: -0.01em;
+}
+
+.brand-mark {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  display: grid;
+  place-items: center;
+}
+
+.brand-mark .icon {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.2;
+}
+
+.nav-group-title {
+  margin: 14px 10px 3px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.04em;
 }
 
 .sidebar ul {
@@ -130,41 +196,100 @@ body.preview-window {
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 2px;
+  gap: 1px;
 }
 
 .sidebar li a {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 9px;
   padding: 6px 10px;
   border-radius: 6px;
   color: var(--fg);
   text-decoration: none;
+  font-size: 13.5px;
+}
+
+.sidebar li a .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
 }
 
 .sidebar li a:hover {
-  background: var(--info-soft);
+  background: var(--panel);
 }
 
+/* 지금 절: 바탕 + 테두리 + 굵기 + 아이콘 색. 색만으로 가르지 않는다. */
 .sidebar li a[aria-current="page"] {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line);
   font-weight: 600;
 }
 
-.sidebar-status {
+.sidebar li a[aria-current="page"] .icon {
+  color: var(--accent);
+}
+
+.nav-label {
+  min-width: 0;
+}
+
+.nav-count {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 17px;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.sidebar-foot {
   margin-top: auto;
-  padding: 6px 10px;
+  padding: 10px 10px 2px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 6px;
+  color: var(--fg);
   text-decoration: none;
 }
 
+.sidebar-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sidebar-foot small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sidebar-foot kbd {
+  font-size: 11.5px;
+}
+
+/* 폼 화면은 640px, 대시보드(기록·통계)는 창 폭(D-68 「폭」). */
 .content {
-  padding: 28px 36px 48px;
-  max-width: 680px;
+  padding: 28px 36px 72px;
+  max-width: 640px;
+  min-width: 0;
+}
+
+.content.wide {
+  max-width: none;
 }
 
 .startup-error {
   padding: 28px 36px;
-  max-width: 680px;
+  max-width: 640px;
 }
 
 @media (max-width: 560px) {
@@ -172,6 +297,8 @@ body.preview-window {
     grid-template-columns: 1fr;
   }
   .sidebar {
+    position: static;
+    height: auto;
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
@@ -179,17 +306,25 @@ body.preview-window {
     border-bottom: 1px solid var(--line);
     padding: 10px 16px;
   }
+  .nav-group {
+    display: contents;
+  }
+  .nav-group-title {
+    display: none;
+  }
   .sidebar ul {
     grid-auto-flow: column;
   }
   .brand {
     margin: 0 8px 0 0;
   }
-  .sidebar-status {
+  .sidebar-foot {
     margin: 0 0 0 auto;
+    border-top: 0;
+    padding: 0;
   }
   .content {
-    padding: 20px 16px 40px;
+    padding: 20px 16px 72px;
   }
 }
 
@@ -1710,4 +1845,296 @@ button.profile-pick {
 
 .stats-columns .chip {
   margin: 0 4px 4px 0;
+}
+
+/* 설정 창의 입력 칸 테두리. 알약·미리보기 창은 그대로 --line 이다. */
+body.settings-window input[type="text"],
+body.settings-window input[type="password"],
+body.settings-window select,
+body.settings-window textarea {
+  border-color: var(--line-strong);
+}
+
+/* --- 공통 부품 (settings/ui.tsx, config.md 「설정 창의 틀」) ------------------------------------- */
+
+.icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--info);
+  box-shadow: 0 0 0 3px var(--info-soft);
+}
+
+.status-dot.tone-ok {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-soft);
+}
+
+.status-dot.tone-warn {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px var(--warn-soft);
+}
+
+.status-dot.tone-error {
+  background: var(--error);
+  box-shadow: 0 0 0 3px var(--error-soft);
+}
+
+.group-block {
+  margin: 18px 0 0;
+}
+
+.group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 4px 6px;
+}
+
+.group-title h2 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.group-action {
+  margin-left: auto;
+  font-size: 12.5px;
+}
+
+.group {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.row {
+  padding: 9px 14px;
+  min-height: 44px;
+  display: grid;
+  align-content: center;
+  gap: 4px;
+}
+
+.row + .row {
+  border-top: 1px solid var(--line);
+}
+
+.row-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.row-label {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.row-name {
+  display: block;
+  font-weight: 500;
+}
+
+.row-label small {
+  display: block;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.row-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.row-error {
+  font-size: 13px;
+}
+
+.row-error pre {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+
+.changed-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+button.icon-button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+button.icon-button:hover {
+  background: var(--bg);
+  color: var(--fg);
+}
+
+/* 체크 표시 자리는 비어 있을 때도 잡아 둔다(나타날 때 줄이 밀리지 않게). */
+.saved-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  min-width: 4.5em;
+  font-size: 12.5px;
+  color: var(--ok);
+}
+
+.saved-check .icon {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.4;
+}
+
+.tabbar {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+  margin: 0 0 4px;
+  overflow-x: auto;
+}
+
+.tabbar button {
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  margin-bottom: -1px;
+  padding: 8px 12px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.tabbar button[aria-selected="true"] {
+  color: var(--fg);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+
+.split {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.split button {
+  background: transparent;
+  border: 0;
+  padding: 4px 11px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+/* 고른 칸: 바탕 + 그림자 + 굵기. */
+.split button[aria-checked="true"] {
+  background: var(--panel);
+  color: var(--fg);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+/* 토스트 자리는 늘 그려 두므로(ui.tsx 「Toast」) 셸 그리드에 칸을 만들지 않게 띄워 둔다. */
+.toast-region {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 0;
+  height: 0;
+}
+
+.toast {
+  position: fixed;
+  left: calc(50% + var(--sidebar-w) / 2);
+  bottom: 20px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(560px, calc(100vw - var(--sidebar-w) - 32px));
+  padding: 8px 8px 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  z-index: 20;
+}
+
+.toast-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.toast-head > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.toast.tone-ok .toast-icon {
+  color: var(--ok);
+}
+
+.toast.tone-warn {
+  border-color: var(--warn);
+}
+
+.toast.tone-warn .toast-icon {
+  color: var(--warn);
+}
+
+.toast.tone-error {
+  border-color: var(--error);
+}
+
+.toast.tone-error .toast-icon {
+  color: var(--error);
+}
+
+.toast pre {
+  margin: 6px 6px 4px 0;
+  font-size: 12px;
+  max-height: 30vh;
+  overflow: auto;
+}
+
+@media (max-width: 560px) {
+  .toast {
+    left: 50%;
+    max-width: calc(100vw - 32px);
+  }
 }

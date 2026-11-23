@@ -4887,6 +4887,7 @@ dependencies = [
  "talkloft-config",
  "talkloft-core",
  "talkloft-engine",
+ "talkloft-eval",
  "talkloft-llm",
  "talkloft-platform",
  "talkloft-runtime",

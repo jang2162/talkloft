@@ -255,6 +255,15 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	 *  [`crate::shell::playground_slot::PlaygroundSlot`] 의 한 잠금 아래에서 맞춘다 — 그 사이에 시작한 녹음이 빠지지 않는다.
 	 */
 	playgroundRun: (input: PlaygroundRunInput, confirmed: boolean) => typedError<PlaygroundRunView, CommandError>(__TAURI_INVOKE("playground_run", { input, confirmed })),
+	/**  저장 전 확인에 쓸 발화 수와 예상 호출 수. 부르지 않는다. */
+	playgroundSaveCheckPlan: (input: PlaygroundSaveCheckInput) => typedError<PlaygroundSaveCheckPlan, CommandError>(__TAURI_INVOKE("playground_save_check_plan", { input })),
+	/**
+	 *  저장 전 확인을 돌린다(설정 DB·기록 DB 에 쓰지 않는다, 결과는 `playground/runs/`). 100회를 넘으면 `confirmed` 가
+	 *  있어야 한다.
+	 */
+	playgroundSaveCheck: (input: PlaygroundSaveCheckInput, confirmed: boolean) => typedError<PlaygroundSaveCheckView, CommandError>(__TAURI_INVOKE("playground_save_check", { input, confirmed })),
+	/**  저장 창의 저장 단추. 플레이그라운드에서 설정 DB 에 쓰는 것은 이 명령뿐이다(D-69 「실험 값은 저장하지 않는다」). */
+	playgroundSave: (input: PlaygroundSaveInput) => typedError<PlaygroundSaved, CommandError>(__TAURI_INVOKE("playground_save", { input })),
 };
 
 /** Events */
@@ -1061,6 +1070,12 @@ export type PillTranscriptChanged = {
 	chunks: number,
 };
 
+/**  회귀 확인의 경고(`answers_increased`·`term_accuracy_dropped`·`not_checked`). 경고가 있어도 저장할 수 있다. */
+export type PlaygroundCheckWarning = {
+	code: string,
+	message: string,
+};
+
 /**  공통 칸(실험 값). `rules` 는 공통 지침 전체다. */
 export type PlaygroundCommon = {
 	rules: string,
@@ -1141,6 +1156,23 @@ export type PlaygroundLlmView = {
 	prompt_version_id: string,
 };
 
+/**  변형 하나의 회귀 지표(`prompt propose` 의 회귀 확인과 같은 항목, playground.md 「안전장치」). */
+export type PlaygroundMetrics = {
+	runs: number,
+	llm: number,
+	raw: number,
+	/**  출력 검사까지 간 응답 수. 0이면 견줄 것이 없다. */
+	responses: number,
+	guard_rejections: number,
+	answer_suspects: number,
+	/**  말투 등급 유지: 같은 등급으로 짝지은 문장 수 / 짝지은 문장 수. */
+	tone_same: number,
+	tone_pairs: number,
+	/**  영어 용어: 나온 수 / 셀 용어 수. */
+	term_hits: number,
+	term_total: number,
+};
+
 /**  고를 수 있는 프로필 하나. */
 export type PlaygroundProfileOption = {
 	id: string,
@@ -1175,6 +1207,81 @@ export type PlaygroundRunView = {
 	warnings: number,
 };
 
+/**  저장 전 확인 요청. */
+export type PlaygroundSaveCheckInput = {
+	profile_id: string | null,
+	fields: PlaygroundFields,
+	common: PlaygroundCommon,
+	include_common: boolean,
+};
+
+/**  저장 전 확인을 돌리기 전에 보이는 것: 고른 발화 수와 예상 호출 수. */
+export type PlaygroundSaveCheckPlan = {
+	traces: number,
+	estimate: PlaygroundEstimate,
+};
+
+/**  저장 전 확인 결과. */
+export type PlaygroundSaveCheckView = {
+	traces: number,
+	before: PlaygroundMetrics,
+	after: PlaygroundMetrics,
+	warnings: PlaygroundCheckWarning[],
+	run_id: string,
+	file: string | null,
+};
+
+/**
+ *  저장 창이 넘기는 값. 시작값(`start`, `start_rules`)과 해시는 실험을 시작할 때 화면이 받은 것([`super::PlaygroundStart`])
+ *  이다. 기기 칸·맥락 칸은 저장하지 않으므로 없다.
+ */
+export type PlaygroundSaveInput = {
+	/**  시작 프로필. `None` 은 프로필 없음(덮어쓸 프로필이 없다). */
+	profile_id: string | null,
+	profile_digest: string,
+	rules_digest: string,
+	start: PlaygroundFields,
+	fields: PlaygroundFields,
+	/**  시작 때의 공통 지침. */
+	start_rules: string,
+	common: PlaygroundCommon,
+	/**  「모든 프로필에 적용되는 것」을 함께 쓴다(기본 꺼짐). */
+	include_common: boolean,
+	target: PlaygroundSaveTarget,
+};
+
+/**  저장하지 않은 까닭. 화면이 문구를 고른다. */
+export type PlaygroundSaveRefusal = 
+/**  「프로필 없음」으로 시작해 덮어쓸 프로필이 없다. */
+"no_profile" | 
+/**  실험을 시작한 뒤 시작 프로필이 바뀌었거나 지워졌다(설정 화면·에이전트). 지금 값으로 다시 시작해야 한다. */
+"profile_changed" | 
+/**  공통 지침을 함께 쓰려는데 실험을 시작한 뒤 공통 지침이 바뀌었다. */
+"rules_changed" | 
+/**  새 프로필의 이름이 비었다. */
+"name_empty" | 
+/**  새 프로필의 `id` 가 그사이 생겼다(목록이나 남은 이 기기 단축키 덮어쓰기, 대소문자 무시). */
+"id_taken" | 
+/**  덮어쓸 것이 없다(프로필 칸이 시작값과 같고 공통 칸도 쓰지 않는다). */
+"nothing" | 
+/**  칸 값이 프로필 화면의 규칙에 맞지 않거나 설정 검증에 실패했다(`errors`). */
+"invalid";
+
+/**  저장 방식(D-69 「프로필로 저장」). */
+export type PlaygroundSaveTarget = 
+/**
+ *  새 프로필로 만들기. `id` 는 저장 창이 보인 것(이름에서 만든 것, `profile_id_for_name`)이다 — 그사이 같은 `id` 가
+ *  생겼으면 쓰지 않고 거부한다.
+ */
+{ kind: "new"; name: string; id: string } | 
+/**  시작 프로필에 덮어쓰기. */
+{ kind: "overwrite" };
+
+/**  저장 결과. */
+export type PlaygroundSaved = 
+/**  썼다. `profile_id` 는 저장한 프로필(새 시작 프로필), `change_id` 는 변경 기록(가져오기·내보내기 화면에서 되돌린다). */
+{ status: "saved"; profile_id: string; change_id: string | null; warnings: string[] } | { status: "refused"; reason: PlaygroundSaveRefusal; errors: FieldError[] };
+
 /**  입력 소스. 지난 발화는 `stt`(보관 오디오)·`replace`, 텍스트는 `replace`·`llm`(앞 단계의 지금 글)이다. */
 export type PlaygroundSourceInput = { kind: "trace"; id: string; from: PlaygroundFrom; 
 /**  기록된 맥락(선택 텍스트·명령 방식)을 싣는가(① 「선택 텍스트 맥락」, 시작값은 켬). */
@@ -1202,6 +1309,9 @@ export type PlaygroundStart = {
 	/**  사전 치환 규칙 수와, 이 프로필·스타일에 쓰일 사용자 예시 수. */
 	dictionary_rules: number,
 	examples: number,
+	/**  시작 프로필 항목과 공통 지침의 해시(「프로필로 저장」의 덮어쓰기·공통 지침이 묶는다). 저장할 때 그대로 돌려준다. */
+	profile_digest: string,
+	rules_digest: string,
 };
 
 /**  고를 수 있는 이 기기 모델 제공자 하나. `label` 은 모델 이름이다. */

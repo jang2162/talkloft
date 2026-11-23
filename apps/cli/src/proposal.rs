@@ -19,7 +19,7 @@ use talkloft_config::{Platform, read_yaml_typed};
 use talkloft_core::playground::{
     self, AFTER, BEFORE, EvalSet, ExampleAdd, ExamplesPatch, MissingProfile, PACK_HEADER, Patch,
     PlaygroundError, Probe, ProposalError, ProposalOutcome, ProposalRequest, ReplacementAdd,
-    ReplacementsAdd, ScopePatch, Scorer, TraceQuery, VariantMetrics,
+    ReplacementsAdd, ScopePatch, TraceQuery, VariantMetrics,
 };
 use talkloft_runtime::playground::{
     AppliedProposal, AssemblyChains, HistoryChange, HistoryVersion, RunFiles, apply_proposal,
@@ -407,7 +407,7 @@ pub(crate) fn make_proposal(
         .context("비동기 런타임을 만들 수 없다")?;
     // 확인 검사는 core 의 실행 안에 있다.
     let outcome = runtime
-        .block_on(plan.run(options.yes, &chains, &sink, &EvalScorer))
+        .block_on(plan.run(options.yes, &chains, &sink, &talkloft_eval::EvalScorer))
         .map_err(|error| match error {
             PlaygroundError::TooManyCalls { estimated, limit } => too_many(estimated, limit),
             other => other.into(),
@@ -546,19 +546,6 @@ fn load_probes(given: Option<&Path>) -> Result<(Vec<Probe>, EvalSet)> {
         items: probes.len(),
     };
     Ok((probes, eval_set))
-}
-
-/// `talkloft eval` 의 CER·용어 판정.
-struct EvalScorer;
-
-impl Scorer for EvalScorer {
-    fn cer(&self, reference: &str, hypothesis: &str) -> Option<f64> {
-        talkloft_eval::char_errors(reference, hypothesis).rate()
-    }
-
-    fn term_hits(&self, text: &str, terms: &[String]) -> usize {
-        talkloft_eval::term_accuracy(text, terms).hits
-    }
 }
 
 // --- apply ---

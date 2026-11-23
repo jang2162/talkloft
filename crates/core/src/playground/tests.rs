@@ -2525,3 +2525,134 @@ async fn a_cancelled_text_run_does_not_call_the_llm() {
             .all(|r| r.replay.outcome == ReplayOutcome::Cancelled)
     );
 }
+
+// --- 프로필로 저장 (D-69 B) ---
+
+/// 덮어쓰기의 해시는 그 프로필 항목만 본다. 다른 프로필·공통 지침이 바뀌어도 그대로이고, 공통 지침 해시는 공통 지침만 본다.
+#[test]
+fn the_save_digests_follow_only_their_own_value() {
+    let base = stored();
+    let messenger = profile_digest(&base, Some("messenger"));
+    let quiet = profile_digest(&base, Some("quiet"));
+    assert_ne!(messenger, quiet);
+    assert_eq!(
+        profile_digest(&base, None),
+        profile_digest(&Settings::default(), None)
+    );
+    assert_ne!(profile_digest(&base, Some("gone")), messenger);
+
+    let mut other = base.clone();
+    other.profiles.items[1]
+        .body
+        .insert("name".into(), json!("조용히"));
+    other.prompt_rules = Some("- 군소리는 지운다.".into());
+    assert_eq!(profile_digest(&other, Some("messenger")), messenger);
+    assert_ne!(profile_digest(&other, Some("quiet")), quiet);
+    assert_ne!(rules_digest(&other), rules_digest(&base));
+
+    let mut changed = base.clone();
+    changed.profiles.items[0]
+        .body
+        .insert("name".into(), json!("메신저"));
+    assert_ne!(profile_digest(&changed, Some("messenger")), messenger);
+    assert_eq!(rules_digest(&changed), rules_digest(&base));
+}
+
+/// 저장 전 확인의 발화: 시작 프로필로 받아쓴 것(프로필 없음이면 프로필 없는 것) 중 STT 원문이 있는 것, 새것부터.
+#[test]
+fn the_save_check_takes_recent_utterances_of_the_start_profile() {
+    let history = History::new(vec![
+        fields(Some("messenger"), Some("하나"), Some("하나")),
+        fields(None, Some("둘"), Some("둘")),
+        fields(Some("messenger"), None, None),
+        fields(Some("quiet"), Some("셋"), Some("셋")),
+        fields(Some("messenger"), Some("넷"), Some("넷")),
+        fields(Some("messenger"), Some("다섯"), Some("다섯")),
+    ]);
+    let store = history.read_only();
+    let ids = |rows: Vec<talkloft_store::Utterance>| rows.iter().map(|u| u.id).collect::<Vec<_>>();
+    let picked = ids(save_check_traces(&store, Some("messenger"), 20).unwrap());
+    assert_eq!(picked, vec![history.ids[5], history.ids[4], history.ids[0]]);
+    assert_eq!(
+        ids(save_check_traces(&store, Some("messenger"), 2).unwrap()),
+        vec![history.ids[5], history.ids[4]]
+    );
+    assert_eq!(
+        ids(save_check_traces(&store, None, 20).unwrap()),
+        vec![history.ids[1]]
+    );
+    assert!(
+        save_check_traces(&store, Some("solo"), 20)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// 변경 전은 시작 프로필의 저장값, 변경 후는 저장할 값이고 둘 다 프로필을 고정해 돈다(발화를 받아쓴 프로필이 아니다).
+/// 지표·경고는 `prompt propose` 의 회귀 확인과 같다.
+#[tokio::test]
+async fn the_save_check_compares_the_start_profile_with_the_saved_values() {
+    let history = History::new(vec![
+        fields(Some("messenger"), Some(LONG), Some(LONG_REPLACED)),
+        fields(Some("quiet"), Some(LONG), Some(LONG_REPLACED)),
+    ]);
+    let base = settings();
+    let store = history.read_only();
+    let traces = save_check_traces(&store, Some("messenger"), SAVE_CHECK_TRACES).unwrap();
+    assert_eq!(traces.len(), 1);
+    let before = values(Some("messenger"));
+    let mut after = values(Some("messenger"));
+    let mut fields_after = ProfileFields::of(base.profiles.get("messenger").unwrap());
+    fields_after.instructions = Some("Answer questions helpfully.".into());
+    after.profile = Some(fields_after);
+    // 정리 안 함(quiet)으로 받아쓴 발화도 고정한 messenger 로 돌아 LLM 을 부른다.
+    let quiet = save_check_traces(&store, Some("quiet"), SAVE_CHECK_TRACES).unwrap();
+    assert_eq!(
+        plan_save_check(&base, &before, &after, quiet)
+            .unwrap()
+            .estimate()
+            .estimated_calls,
+        2
+    );
+    let plan = plan_save_check(&base, &before, &after, traces).unwrap();
+    assert_eq!(plan.traces(), 1);
+    assert_eq!(plan.estimate().estimated_calls, 2);
+    let answer = "아주 긴 답변입니다. ".repeat(40);
+    let chains = FakeChains::new(&[
+        ("fast", vec![Step::ok(CLEANED, 0), Step::ok(&answer, 0)]),
+        ("slow", vec![Step::ok(CLEANED, 0)]),
+    ]);
+    let sink = MemorySink::default();
+    let check = plan.run(false, &chains, &sink, &TestScorer).await.unwrap();
+    assert_eq!(check.traces, 1);
+    assert_eq!(check.report.kind, ExperimentKind::Propose);
+    assert_eq!(check.before.answer_suspects, 0);
+    assert_eq!(check.after.answer_suspects, 1);
+    let codes: Vec<&str> = check.warnings.iter().map(|w| w.code).collect();
+    assert_eq!(codes, vec!["answers_increased"]);
+    // 고정한 프로필: 두 변형 모두 messenger 로 돌았다(스타일 casual).
+    assert!(
+        check
+            .report
+            .results
+            .iter()
+            .all(|r| r.profile_id.as_deref() == Some("messenger"))
+    );
+}
+
+/// 쓸 발화가 없으면 아무것도 부르지 않고 「확인하지 못함」이다.
+#[tokio::test]
+async fn a_save_check_without_utterances_calls_nothing() {
+    let base = settings();
+    let plan = plan_save_check(&base, &values(None), &values(None), Vec::new()).unwrap();
+    assert_eq!(plan.traces(), 0);
+    assert_eq!(plan.estimate().estimated_calls, 0);
+    let chains = FakeChains::ok(CLEANED);
+    let check = plan
+        .run(false, &chains, &MemorySink::default(), &TestScorer)
+        .await
+        .unwrap();
+    assert_eq!(chains.calls(), 0);
+    let codes: Vec<&str> = check.warnings.iter().map(|w| w.code).collect();
+    assert_eq!(codes, vec!["not_checked"]);
+}

@@ -1123,3 +1123,101 @@ fn profiles_can_be_removed_recreated_and_reordered() {
         .unwrap();
     assert!(!stored(&path).profiles.document.contains_key("default"));
 }
+
+// --- 플레이그라운드 「프로필로 저장」 (D-69) ----------------------------------------------------------
+
+fn new_profile(id: &str) -> Change {
+    let mut body = Map::new();
+    body.insert("name".into(), json!("메신저 대화체"));
+    Change::AddProfile(talkloft_config::settings::Entry {
+        key: id.to_owned(),
+        body,
+    })
+}
+
+/// 저장 단추 한 번이 변경 기록 한 줄이다(출처 `playground`). 공통 지침을 함께 쓰면 두 몫이 한 기록에 들고, 되돌리기
+/// 한 번이 둘을 함께 되돌린다.
+#[test]
+fn a_playground_save_is_one_playground_record_that_undoes_at_once() {
+    let (_dir, path) = temp();
+    let mut opened = open(&path);
+    let db = &mut opened.db;
+    let original = stored(&path);
+    let written = db
+        .write_playground(|before| {
+            let mut rules = before.clone();
+            rules.prompt_rules = Some("- 군소리는 지운다.".to_owned());
+            Ok(Change::Batch(vec![
+                new_profile("messenger_casual"),
+                Change::ReplaceParts(vec![rules.part(Part::PromptRules)]),
+            ]))
+        })
+        .unwrap();
+    let record = written.change.expect("플레이그라운드 저장은 기록을 남긴다");
+    assert_eq!(record.source, SettingsChangeSource::Playground);
+    assert_eq!(record.kinds, ["profiles", "prompt_rules"]);
+    assert_eq!(db.store().recent_changes(10).unwrap().len(), 1);
+    let saved = stored(&path);
+    assert!(
+        saved
+            .profiles
+            .items
+            .iter()
+            .any(|e| e.key == "messenger_casual")
+    );
+    assert_eq!(saved.prompt_rules.as_deref(), Some("- 군소리는 지운다."));
+
+    db.write(Edit::Undo(record.id)).unwrap();
+    assert!(
+        stored(&path) == original,
+        "프로필과 공통 지침이 함께 돌아간다"
+    );
+}
+
+/// 플레이그라운드 저장이 쓰는 몫은 프로필·공통 지침·사전뿐이다. 기기 설정(약한 조각 문턱 같은 기기 칸이 갈 자리)을
+/// 건드리는 바꿀 것과, `make` 가 거부한 것은 아무것도 쓰지 않는다.
+#[test]
+fn a_playground_save_writes_only_profiles_rules_and_the_dictionary() {
+    let (_dir, path) = temp();
+    let mut opened = open(&path);
+    let db = &mut opened.db;
+    let original = stored(&path);
+    match db.write_playground(|_| {
+        Ok(Change::Batch(vec![
+            new_profile("p"),
+            set_key("vad.pause_ms", json!(320)),
+        ]))
+    }) {
+        Err(WriteError::Rejected(message)) => assert!(message.contains("config"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+    match db.write_playground(|_| Err("프로필이 그사이 바뀌었다".to_owned())) {
+        Err(WriteError::Rejected(message)) => assert!(message.contains("바뀌었다")),
+        other => panic!("{other:?}"),
+    }
+    assert!(stored(&path) == original);
+    assert!(db.store().recent_changes(10).unwrap().is_empty());
+    let written = db
+        .write_playground(|_| Ok(Change::AddTerm("Tauri".into())))
+        .unwrap();
+    assert_eq!(written.change.unwrap().kinds, ["dictionary"]);
+}
+
+/// `make` 는 쓰기 잠금 안에서 다시 읽은 저장된 값을 받는다(덮어쓰기의 해시를 그 자리에서 본다).
+#[test]
+fn a_playground_save_sees_the_values_read_under_the_lock() {
+    let (_dir, path) = temp();
+    let mut opened = open(&path);
+    // 다른 연결(CLI 흉내)이 사이에 쓴 값.
+    let mut other = SettingsDb::open(&path, PLATFORM, device()).unwrap().db;
+    other.write(Edit::Screen(new_profile("late"))).unwrap();
+    let mut seen = false;
+    opened
+        .db
+        .write_playground(|before| {
+            seen = before.profiles.items.iter().any(|e| e.key == "late");
+            Ok(Change::AddTerm("Tauri".into()))
+        })
+        .unwrap();
+    assert!(seen);
+}

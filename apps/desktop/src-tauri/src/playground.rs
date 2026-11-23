@@ -20,8 +20,11 @@ use talkloft_config::{ConfigSet, Profile, Replacement};
 use talkloft_core::Sensitive;
 use talkloft_core::playground::{
     CALL_LIMIT, PlaygroundError, PlaygroundRequest, PlaygroundSource, PlaygroundValues,
-    ProfileFields, ReplayFrom, ReplayOutcome, RunReport, RunResult, apply_values,
+    ProfileFields, ProposalWarning, ReplayFrom, ReplayOutcome, RunReport, RunResult,
+    SAVE_CHECK_TRACES, SaveCheck, VariantMetrics, apply_values, plan_save_check, profile_digest,
+    rules_digest, save_check_traces,
 };
+use talkloft_runtime::settings::LoadedSettings;
 use talkloft_store::UtteranceId;
 
 use crate::commands::{CommandError, blocking, services};
@@ -29,8 +32,14 @@ use crate::settings_screen::llm::LlmMethod;
 use crate::settings_screen::profiles::ProfileLlmMethod;
 use crate::settings_screen::stt::SpeechMode;
 
+mod save;
 #[cfg(test)]
 mod tests;
+
+pub use save::{
+    PlaygroundSaveCheckInput, PlaygroundSaveInput, PlaygroundSaveRefusal, PlaygroundSaveTarget,
+    PlaygroundSaved, ProfileField, changed_profile_fields, check_values, save_change,
+};
 
 type Result<T> = std::result::Result<T, CommandError>;
 
@@ -143,6 +152,9 @@ pub struct PlaygroundStart {
     /// 사전 치환 규칙 수와, 이 프로필·스타일에 쓰일 사용자 예시 수.
     pub dictionary_rules: u32,
     pub examples: u32,
+    /// 시작 프로필 항목과 공통 지침의 해시(「프로필로 저장」의 덮어쓰기·공통 지침이 묶는다). 저장할 때 그대로 돌려준다.
+    pub profile_digest: String,
+    pub rules_digest: String,
 }
 
 /// 지난 발화 하나(① 입력 소스 고르기).
@@ -414,7 +426,17 @@ pub fn start_view(set: &ConfigSet, profile_id: Option<&str>) -> Option<Playgroun
         stt_default_language: config.stt.language.clone(),
         dictionary_rules: u32::try_from(set.dictionary.replacements.len()).unwrap_or(u32::MAX),
         examples: u32::try_from(examples).unwrap_or(u32::MAX),
+        profile_digest: String::new(),
+        rules_digest: String::new(),
     })
+}
+
+/// 저장된 값에서 시작값과, 「프로필로 저장」이 묶을 해시.
+pub fn start_of(loaded: &LoadedSettings, profile_id: Option<&str>) -> Option<PlaygroundStart> {
+    let mut view = start_view(&loaded.set, profile_id)?;
+    view.profile_digest = profile_digest(&loaded.settings, view.profile_id.as_deref());
+    view.rules_digest = rules_digest(&loaded.settings);
+    Some(view)
 }
 
 fn no_profile() -> Profile {
@@ -719,8 +741,11 @@ pub async fn playground_start(
 ) -> Result<PlaygroundStart> {
     let services = Arc::clone(services(&shell)?);
     blocking(move || {
-        let set = stored(&services)?;
-        start_view(&set, profile_id.as_deref()).ok_or(CommandError::PlaygroundValues)
+        let loaded = services
+            .runtime
+            .stored_settings()
+            .map_err(CommandError::of_settings_read)?;
+        start_of(&loaded, profile_id.as_deref()).ok_or(CommandError::PlaygroundValues)
     })
     .await?
 }
@@ -831,4 +856,169 @@ pub async fn playground_run(
         .await;
     services.stt.finish_playground(&turn);
     report.map(|r| run_view(&r)).map_err(error_of)
+}
+
+// --- 프로필로 저장 (D-69 B) -------------------------------------------------------------------------
+
+/// 변형 하나의 회귀 지표(`prompt propose` 의 회귀 확인과 같은 항목, playground.md 「안전장치」).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct PlaygroundMetrics {
+    pub runs: u32,
+    pub llm: u32,
+    pub raw: u32,
+    /// 출력 검사까지 간 응답 수. 0이면 견줄 것이 없다.
+    pub responses: u32,
+    pub guard_rejections: u32,
+    pub answer_suspects: u32,
+    /// 말투 등급 유지: 같은 등급으로 짝지은 문장 수 / 짝지은 문장 수.
+    pub tone_same: u32,
+    pub tone_pairs: u32,
+    /// 영어 용어: 나온 수 / 셀 용어 수.
+    pub term_hits: u32,
+    pub term_total: u32,
+}
+
+impl From<&VariantMetrics> for PlaygroundMetrics {
+    fn from(m: &VariantMetrics) -> Self {
+        let n = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
+        Self {
+            runs: n(m.runs),
+            llm: n(m.llm),
+            raw: n(m.raw),
+            responses: n(m.responses),
+            guard_rejections: n(m.guard_rejections),
+            answer_suspects: n(m.answer_suspects),
+            tone_same: n(m.tone_matches),
+            tone_pairs: n(m.tone_pairs),
+            term_hits: n(m.term_hits),
+            term_total: n(m.term_total),
+        }
+    }
+}
+
+/// 회귀 확인의 경고(`answers_increased`·`term_accuracy_dropped`·`not_checked`). 경고가 있어도 저장할 수 있다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct PlaygroundCheckWarning {
+    pub code: String,
+    pub message: String,
+}
+
+impl From<&ProposalWarning> for PlaygroundCheckWarning {
+    fn from(w: &ProposalWarning) -> Self {
+        Self {
+            code: w.code.to_owned(),
+            message: w.message.clone(),
+        }
+    }
+}
+
+/// 저장 전 확인을 돌리기 전에 보이는 것: 고른 발화 수와 예상 호출 수.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct PlaygroundSaveCheckPlan {
+    pub traces: u32,
+    pub estimate: PlaygroundEstimate,
+}
+
+/// 저장 전 확인 결과.
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct PlaygroundSaveCheckView {
+    pub traces: u32,
+    pub before: PlaygroundMetrics,
+    pub after: PlaygroundMetrics,
+    pub warnings: Vec<PlaygroundCheckWarning>,
+    pub run_id: String,
+    pub file: Option<String>,
+}
+
+pub fn check_view(check: &SaveCheck) -> PlaygroundSaveCheckView {
+    let run = run_view(&check.report);
+    PlaygroundSaveCheckView {
+        traces: u32::try_from(check.traces).unwrap_or(u32::MAX),
+        before: (&check.before).into(),
+        after: (&check.after).into(),
+        warnings: check.warnings.iter().map(Into::into).collect(),
+        run_id: run.run_id,
+        file: run.file,
+    }
+}
+
+/// 저장 전 확인의 계획: 시작 프로필로 받아쓴 최근 발화(최대 [`SAVE_CHECK_TRACES`] 개)를 변경 전·후로. 기록 DB 는 읽기
+/// 전용, 설정은 값으로만 읽는다.
+fn plan_check(
+    services: &crate::shell::Services,
+    input: &PlaygroundSaveCheckInput,
+) -> Result<talkloft_core::playground::SaveCheckPlan> {
+    let set = stored(services)?;
+    let store = open_history(&services.runtime.paths().db_path())?;
+    let traces = save_check_traces(&store, input.profile_id.as_deref(), SAVE_CHECK_TRACES)
+        .map_err(|e| CommandError::HistoryStore.logged(e))?;
+    let (before, after) = check_values(input);
+    plan_save_check(&set, &before, &after, traces).map_err(error_of)
+}
+
+/// 저장 전 확인에 쓸 발화 수와 예상 호출 수. 부르지 않는다.
+#[tauri::command]
+#[specta::specta]
+pub async fn playground_save_check_plan(
+    shell: tauri::State<'_, crate::shell::Shell>,
+    input: PlaygroundSaveCheckInput,
+) -> Result<PlaygroundSaveCheckPlan> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let plan = plan_check(&services, &input)?;
+        Ok(PlaygroundSaveCheckPlan {
+            traces: u32::try_from(plan.traces()).unwrap_or(u32::MAX),
+            estimate: estimate_view(plan.estimate(), 0),
+        })
+    })
+    .await?
+}
+
+/// 저장 전 확인을 돌린다(설정 DB·기록 DB 에 쓰지 않는다, 결과는 `playground/runs/`). 100회를 넘으면 `confirmed` 가
+/// 있어야 한다.
+#[tauri::command]
+#[specta::specta]
+pub async fn playground_save_check(
+    shell: tauri::State<'_, crate::shell::Shell>,
+    input: PlaygroundSaveCheckInput,
+    confirmed: bool,
+) -> Result<PlaygroundSaveCheckView> {
+    let services = Arc::clone(services(&shell)?);
+    let plan = {
+        let services = Arc::clone(&services);
+        blocking(move || plan_check(&services, &input)).await??
+    };
+    let runtime = &services.runtime;
+    let chains = talkloft_runtime::playground::AssemblyChains::new(runtime.secrets().clone());
+    let sink = talkloft_runtime::playground::RunFiles::in_data_dir(&runtime.paths().data_dir);
+    plan.run(confirmed, &chains, &sink, &talkloft_eval::EvalScorer)
+        .await
+        .map(|check| check_view(&check))
+        .map_err(error_of)
+}
+
+/// 저장 창의 저장 단추. 플레이그라운드에서 설정 DB 에 쓰는 것은 이 명령뿐이다(D-69 「실험 값은 저장하지 않는다」).
+#[tauri::command]
+#[specta::specta]
+pub async fn playground_save(
+    shell: tauri::State<'_, crate::shell::Shell>,
+    input: PlaygroundSaveInput,
+) -> Result<PlaygroundSaved> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let platform = services.platform;
+        let saved = save::save_with(
+            |make| services.write_settings_playground(make),
+            &input,
+            platform,
+        );
+        tracing::info!(
+            target_kind = ?input.target,
+            include_common = input.include_common,
+            saved = matches!(saved, Ok(PlaygroundSaved::Saved { .. })),
+            "playground saved to a profile"
+        );
+        saved
+    })
+    .await?
 }

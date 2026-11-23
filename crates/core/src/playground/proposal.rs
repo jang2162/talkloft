@@ -234,7 +234,7 @@ pub struct VariantMetrics {
 }
 
 impl VariantMetrics {
-    fn of(
+    pub(crate) fn of(
         report: &RunReport,
         variant: &str,
         probe_terms: &HashMap<String, Vec<String>>,

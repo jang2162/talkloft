@@ -25,6 +25,8 @@ talkloft-platform.workspace = true
 talkloft-engine.workspace = true
 # 녹음 세션·사전 치환·트레이스·프로필 결정. platform 이 돌려준 값을 core 에 넘기는 것은 앱 몫이다(workspace.md).
 talkloft-core.workspace = true
+# 「저장 전 확인」의 채점(`EvalScorer`, `prompt propose` 와 같은 CER·용어 판정).
+talkloft-eval.workspace = true
 talkloft-audio.workspace = true
 talkloft-store.workspace = true
 talkloft-config.workspace = true

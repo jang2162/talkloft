@@ -7,10 +7,11 @@
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde::Deserialize;
+use serde::Serialize;
 use specta::Type;
 use talkloft_config::ConfigSet;
 use talkloft_core::stats::{self, Range, StatsRequest, StatsSettings};
-use talkloft_store::{StatsQuery, StatsRow, Store, UnixMillis};
+use talkloft_store::{DictionaryHitRow, StatsQuery, StatsRow, Store, UnixMillis};
 
 /// 화면의 기간 선택.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Type)]
@@ -100,12 +101,65 @@ pub fn report_from_store(
     )
 }
 
+/// 사전 화면이 규칙 행 끝에 보이는 적용 횟수의 기간(D-68 「사전」). 통계 화면 「30일」과 같은 범위라 두 화면의 수가 같다.
+pub const RULE_HITS_DAYS: u32 = 30;
+
+/// 치환 규칙 하나의 최근 30일 적용 횟수. 지금 설정의 규칙 순서대로, 0회도 싣는다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct RuleHitsView {
+    #[serde(rename = "match")]
+    pub pattern: String,
+    pub hits: u32,
+}
+
+/// 규칙별 횟수. 셈은 core [`stats::rule_hits`](통계 보고서의 사전 지표와 같은 판정)다. `load` 는 기록 DB 에서 맞은 규칙이
+/// 있는 행을 읽는다(앱은 [`Store::dictionary_hit_rows`]). 찾을 말을 바꾼 규칙은 새 `match` 로 맞은 것부터 센다 — 기록은
+/// 맞은 때의 `match` 문자열만 갖는다.
+pub fn rule_hits(
+    load: impl FnOnce(&StatsQuery) -> Result<Vec<DictionaryHitRow>, talkloft_store::Error>,
+    set: &ConfigSet,
+    tz: &TimeZone,
+    now: UnixMillis,
+) -> Result<Vec<RuleHitsView>, StatsError> {
+    let period = Range::Days(RULE_HITS_DAYS)
+        .resolve(now, tz)
+        .map_err(StatsError::BadPeriod)?;
+    let rows = load(&StatsQuery {
+        since: period.since,
+        until: Some(period.until),
+        profile: None,
+        app: None,
+    })?;
+    let replacements = StatsSettings::from_config(set).replacements;
+    Ok(stats::rule_hits(&rows, &replacements)
+        .into_iter()
+        .map(|r| RuleHitsView {
+            pattern: r.pattern,
+            hits: u32::try_from(r.hits).unwrap_or(u32::MAX),
+        })
+        .collect())
+}
+
+/// 앱의 기록 DB 로 [`rule_hits`].
+pub fn rule_hits_from_store(
+    store: &Store,
+    set: &ConfigSet,
+) -> Result<Vec<RuleHitsView>, StatsError> {
+    rule_hits(
+        |query| store.dictionary_hit_rows(query),
+        set,
+        &TimeZone::system(),
+        UnixMillis::now(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::Value;
     use talkloft_store::{
-        NewUtterance, SensitiveText, UtteranceFields, UtteranceId, UtteranceStatus,
+        DictionaryHitRow, NewUtterance, SensitiveText, UtteranceFields, UtteranceId,
+        UtteranceStatus,
     };
 
     /// 그 OS 기본 설정(파일이 없으면 기본 파일 내용을 쓴다).
@@ -210,5 +264,57 @@ mod tests {
         .unwrap();
         let value: Value = serde_json::from_str(&other).unwrap();
         assert_eq!(value["summary"]["dictations"], 0);
+    }
+
+    #[test]
+    fn rule_hits_cover_the_last_30_calendar_days_for_every_current_rule() {
+        const DAY: i64 = 86_400_000;
+        // 2026-11-02 10:00 UTC. 「최근 30일」은 통계 「30일」과 같이 오늘을 포함한 달력 30일(10-04 0시부터)이다.
+        let now = UnixMillis(1_793_577_600_000 + 10 * 3_600_000);
+        let first_day = 1_793_577_600_000 - 29 * DAY;
+        let mut set = set();
+        set.dictionary.replacements = ["깃허브", "도커"]
+            .iter()
+            .map(|p| talkloft_config::Replacement {
+                pattern: (*p).into(),
+                to: "x".into(),
+                regex: false,
+                particles: true,
+            })
+            .collect();
+        let hit = |at: i64| DictionaryHitRow {
+            status: UtteranceStatus::Inserted,
+            dictionary_hits_json: SensitiveText::new(format!(
+                r#"[{{"match":"깃허브","to":"GitHub","at":{at}}}]"#
+            )),
+        };
+        let mut asked = None;
+        let got = rule_hits(
+            |query| {
+                asked = Some(query.clone());
+                Ok(vec![hit(first_day), hit(now.0 - 1)])
+            },
+            &set,
+            &TimeZone::UTC,
+            now,
+        )
+        .unwrap();
+        let asked = asked.unwrap();
+        assert_eq!(asked.since, Some(UnixMillis(first_day)));
+        assert_eq!(asked.until, Some(now));
+        assert_eq!((asked.profile, asked.app), (None, None), "모든 프로필·앱");
+        assert_eq!(
+            got,
+            vec![
+                RuleHitsView {
+                    pattern: "깃허브".into(),
+                    hits: 2
+                },
+                RuleHitsView {
+                    pattern: "도커".into(),
+                    hits: 0
+                },
+            ]
+        );
     }
 }

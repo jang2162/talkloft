@@ -73,6 +73,25 @@ WHERE u.deleted_at IS NULL \
   AND (?4 IS NULL OR u.app_id = ?4) \
 ORDER BY u.created_at, u.id";
 
+/// 사전 화면의 규칙별 적용 횟수(config.md 「1단계 설정 화면」의 사전 화면)가 읽는 행. 맞은 규칙이 있는 발화만이다.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DictionaryHitRow {
+    /// 입력 성공인지는 core 가 통계와 같은 판정으로 가른다(`stats::delivered`).
+    pub status: UtteranceStatus,
+    /// 맞은 규칙의 `match`·`to` 목록. 열의 타입을 따라 [`SensitiveText`] 다.
+    pub dictionary_hits_json: SensitiveText,
+}
+
+const DICTIONARY_HITS_SQL: &str = "\
+SELECT u.status, u.dictionary_hits_json \
+FROM utterance u \
+WHERE u.deleted_at IS NULL \
+  AND u.created_at >= ?1 AND u.created_at < ?2 \
+  AND (?3 IS NULL OR u.profile_id = ?3) \
+  AND (?4 IS NULL OR u.app_id = ?4) \
+  AND u.dictionary_hits_json IS NOT NULL \
+ORDER BY u.created_at, u.id";
+
 impl Store {
     /// 조건에 맞는 톰스톤이 아닌 발화를 오래된 것부터.
     pub fn stats_rows(&self, query: &StatsQuery) -> Result<Vec<StatsRow>> {
@@ -83,11 +102,30 @@ impl Store {
         let rows = stmt.query_map(params![since, until, query.profile, query.app], stats_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+
+    /// 조건에 맞는 톰스톤이 아닌 발화 중 맞은 치환 규칙이 있는 것을 오래된 것부터. 사전 화면의 횟수만 셀 때 쓴다 — 통계
+    /// 보고서 전체를 만들지 않고, 받아쓴 텍스트와 다른 열을 읽지 않는다.
+    pub fn dictionary_hit_rows(&self, query: &StatsQuery) -> Result<Vec<DictionaryHitRow>> {
+        let mut stmt = self.conn.prepare_cached(DICTIONARY_HITS_SQL)?;
+        let since = query.since.map_or(i64::MIN, |t| t.0);
+        let until = query.until.map_or(i64::MAX, |t| t.0);
+        let rows = stmt.query_map(params![since, until, query.profile, query.app], |row| {
+            Ok(DictionaryHitRow {
+                status: row.get("status")?,
+                dictionary_hits_json: row.get("dictionary_hits_json")?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
 }
 
 impl ReadOnlyStore {
     pub fn stats_rows(&self, query: &StatsQuery) -> Result<Vec<StatsRow>> {
         self.0.stats_rows(query)
+    }
+
+    pub fn dictionary_hit_rows(&self, query: &StatsQuery) -> Result<Vec<DictionaryHitRow>> {
+        self.0.dictionary_hit_rows(query)
     }
 }
 
@@ -311,6 +349,66 @@ mod tests {
             .map(|u| u.id)
             .collect();
         assert_eq!(ids, vec![none], "프로필이 빈 발화만");
+    }
+
+    #[test]
+    fn hit_rows_are_live_rows_in_the_period_that_have_hits() {
+        let (store, device) = setup();
+        let with_hits = |status: UtteranceStatus, hits: &str| {
+            let mut f = UtteranceFields::new(status);
+            f.dictionary_hits_json = Some(SensitiveText::new(hits));
+            f
+        };
+        put(
+            &store,
+            &device,
+            900,
+            with_hits(UtteranceStatus::Inserted, "[1]"),
+        );
+        put(
+            &store,
+            &device,
+            1_000,
+            with_hits(UtteranceStatus::Inserted, "[2]"),
+        );
+        put(&store, &device, 1_100, inserted("맞은 규칙 없음"));
+        put(
+            &store,
+            &device,
+            1_200,
+            with_hits(UtteranceStatus::Cancelled, "[3]"),
+        );
+        let gone = put(
+            &store,
+            &device,
+            1_300,
+            with_hits(UtteranceStatus::Inserted, "[4]"),
+        );
+        assert!(store.delete_utterance(&gone).unwrap());
+        put(
+            &store,
+            &device,
+            2_000,
+            with_hits(UtteranceStatus::Inserted, "[5]"),
+        );
+        let query = StatsQuery {
+            since: Some(UnixMillis(1_000)),
+            until: Some(UnixMillis(2_000)),
+            ..StatsQuery::default()
+        };
+        let rows = store.dictionary_hit_rows(&query).unwrap();
+        let got: Vec<(UtteranceStatus, &str)> = rows
+            .iter()
+            .map(|r| (r.status, r.dictionary_hits_json.expose()))
+            .collect();
+        // 입력 성공 판정은 core 가 한다(통계와 같은 함수) — 여기는 취소된 발화도 넘긴다.
+        assert_eq!(
+            got,
+            vec![
+                (UtteranceStatus::Inserted, "[2]"),
+                (UtteranceStatus::Cancelled, "[3]")
+            ]
+        );
     }
 
     #[test]

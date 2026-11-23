@@ -378,6 +378,72 @@ fn dictionary_items_are_added_and_removed_by_natural_key() {
     assert_eq!(dropped.dictionary.replacements.len(), 2);
 }
 
+#[test]
+fn editing_a_replacement_keeps_its_place_even_when_the_match_changes() {
+    let base = Settings {
+        dictionary: DictionaryValue {
+            vocabulary: Vec::new(),
+            replacements: vec![
+                entry("리액트", json!({ "to": "React" })),
+                entry("뷰", json!({ "to": "Vue" })),
+                entry("스벨트", json!({ "to": "Svelte" })),
+            ],
+        },
+        ..initial_settings(Platform::MacOs)
+    };
+    let keys = |s: &Settings| -> Vec<String> {
+        s.dictionary
+            .replacements
+            .iter()
+            .map(|e| e.key.clone())
+            .collect()
+    };
+
+    let renamed = apply(
+        &base,
+        Change::EditReplacement {
+            from: "뷰".into(),
+            entry: entry("뷰제이에스", json!({ "to": "Vue.js", "regex": true })),
+        },
+    );
+    assert_eq!(keys(&renamed), ["리액트", "뷰제이에스", "스벨트"]);
+    assert_eq!(
+        renamed.dictionary.replacements[1].body,
+        doc(json!({ "to": "Vue.js", "regex": true })),
+        "본문은 통째로 바뀐다(꺼 둔 방식은 적지 않은 채로 온다)"
+    );
+    let same_key = apply(
+        &renamed,
+        Change::EditReplacement {
+            from: "리액트".into(),
+            entry: entry("리액트", json!({ "to": "React.js" })),
+        },
+    );
+    assert_eq!(keys(&same_key), ["리액트", "뷰제이에스", "스벨트"]);
+    assert_eq!(
+        same_key.dictionary.replacements[0].body,
+        doc(json!({ "to": "React.js" }))
+    );
+
+    // 고치던 규칙이 그 사이 지워졌으면 다시 더하지 않는다. 다른 규칙의 `match` 로 바꾸면 둘을 합치지 않는다.
+    let mut gone = base.clone();
+    assert_eq!(
+        gone.apply(&Change::EditReplacement {
+            from: "없는 규칙".into(),
+            entry: entry("새 규칙", json!({ "to": "x" })),
+        }),
+        Err(EditError::NoReplacement)
+    );
+    assert_eq!(
+        gone.apply(&Change::EditReplacement {
+            from: "뷰".into(),
+            entry: entry("스벨트", json!({ "to": "x" })),
+        }),
+        Err(EditError::ReplacementExists)
+    );
+    assert_eq!(gone, base, "실패하면 값은 그대로다");
+}
+
 // --- 몫 값 ----------------------------------------------------------------------
 
 /// 변경 기록(`settings_change.before`)이 몫 값을 JSON으로 담는다.

@@ -53,6 +53,8 @@ export const commands = {
 	filteredHistory: (appId: string | null, profileId: string | null, limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("filtered_history", { appId, profileId, limit })),
 	/**  「통계」 탭의 보고서(`talkloft stats --json` 과 같은 JSON 문자열). 빈 문자열 필터는 거르지 않는다. */
 	statsReport: (range: StatsRange, profile: string | null, app: string | null) => typedError<string, CommandError>(__TAURI_INVOKE("stats_report", { range, profile, app })),
+	/**  「사전」 화면의 규칙별 최근 30일 적용 횟수(지금 설정의 규칙 순서, 0회 포함). 수와 규칙 `match` 만 싣는다. */
+	dictionaryRuleHits: () => typedError<RuleHitsView[], CommandError>(__TAURI_INVOKE("dictionary_rule_hits")),
 	historyDetail: (id: string) => typedError<{
 	item: HistoryItem,
 	raw_text: string | null,
@@ -1351,6 +1353,12 @@ export type ReplacementView = {
 	particles: boolean,
 };
 
+/**  치환 규칙 하나의 최근 30일 적용 횟수. 지금 설정의 규칙 순서대로, 0회도 싣는다. */
+export type RuleHitsView = {
+	match: string,
+	hits: number,
+};
+
 /**  쓰기 결과. `Rejected` 는 검증에 실패해 아무것도 쓰지 않은 것이다(칸 옆에 보인다). */
 export type Saved = { status: "saved"; view: ScreenView; 
 /**  저장한 뒤의 경고(사전 중복, 정규식 컴파일 실패 등)와, 저장은 했지만 실행 중 설정에 반영하지 못한 이유. */
@@ -1371,7 +1379,9 @@ export type ScreenEdit =
 /**  「기본값으로」: 그 키를 지운다. */
 { kind: "reset"; field: ScreenField } | { kind: "add_term"; term: string } | { kind: "remove_term"; term: string } | 
 /**  같은 `match` 가 있으면 그 자리에서 바꾸고 없으면 끝에 더한다. */
-{ kind: "put_replacement"; replacement: ReplacementView } | { kind: "remove_replacement"; pattern: string } | 
+{ kind: "put_replacement"; replacement: ReplacementView } | 
+/**  사전 화면의 행 안 고치기: `from` 규칙을 그 자리에서 바꾼다. 찾을 말(`match`)을 바꿔도 순서는 그대로다(D-68). */
+{ kind: "edit_replacement"; from: string; replacement: ReplacementView } | { kind: "remove_replacement"; pattern: string } | 
 /**  「정리 방식」: 방식 넷 중 하나를 `llm.chain` 으로 쓴다. */
 { kind: "set_llm_method"; method: LlmMethod } | 
 /**  `llm.providers.anthropic-fast.model`. 비우면 저장하지 않는다. */

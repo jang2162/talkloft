@@ -883,6 +883,80 @@ fn dictionary_items_are_added_and_removed_one_at_a_time() {
 }
 
 #[test]
+fn a_replacement_is_edited_in_place_even_when_its_match_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let rule = |pattern: &str, to: &str| ReplacementView {
+        pattern: pattern.into(),
+        to: to.into(),
+        regex: false,
+        particles: true,
+    };
+    for (pattern, to) in [("타우리", "Tauri"), ("러스트", "Rust")] {
+        saved(edit(
+            &runtime,
+            ScreenEdit::PutReplacement {
+                replacement: rule(pattern, to),
+            },
+        ));
+    }
+    let patterns = |view: &ScreenView| -> Vec<String> {
+        view.replacements
+            .iter()
+            .map(|r| r.pattern.clone())
+            .collect()
+    };
+    let before = patterns(&view(&runtime));
+    let at = before.iter().position(|p| p == "타우리").unwrap();
+
+    let (after, _) = saved(edit(
+        &runtime,
+        ScreenEdit::EditReplacement {
+            from: "타우리".into(),
+            replacement: ReplacementView {
+                regex: true,
+                ..rule("타우리앱", "Tauri app")
+            },
+        },
+    ));
+    let mut expected = before.clone();
+    expected[at] = "타우리앱".into();
+    assert_eq!(patterns(&after), expected, "자리는 그대로다");
+    let entry = stored(&runtime)
+        .dictionary
+        .replacements
+        .into_iter()
+        .find(|e| e.key == "타우리앱")
+        .unwrap();
+    assert_eq!(
+        entry.body,
+        json!({ "to": "Tauri app", "regex": true })
+            .as_object()
+            .unwrap()
+            .clone(),
+        "기본값(particles: true)은 적지 않는다"
+    );
+
+    // 그 사이 지워진 규칙, 다른 규칙과 겹치는 찾을 말, 빈 찾을 말은 쓰지 않고 칸 옆에 알린다.
+    let unchanged = stored(&runtime);
+    for (from, pattern) in [
+        ("타우리", "새 말"),
+        ("타우리앱", "러스트"),
+        ("타우리앱", " "),
+    ] {
+        let messages = rejected(edit(
+            &runtime,
+            ScreenEdit::EditReplacement {
+                from: from.into(),
+                replacement: rule(pattern, "x"),
+            },
+        ));
+        assert!(!messages.is_empty(), "{from} → {pattern}");
+    }
+    assert_eq!(stored(&runtime), unchanged);
+}
+
+#[test]
 fn a_regex_that_does_not_compile_is_saved_with_a_warning() {
     let dir = tempfile::tempdir().unwrap();
     let runtime = start(dir.path());

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use jiff::civil::date;
 use jiff::tz::{TimeZone, offset};
 use talkloft_store::{
-    OutputMode, SensitiveText, StatsQuery, StatsRow, UnixMillis, UtteranceStatus,
+    DictionaryHitRow, OutputMode, SensitiveText, StatsQuery, StatsRow, UnixMillis, UtteranceStatus,
 };
 
 use super::*;
@@ -537,6 +537,47 @@ fn dictionary_top_and_unused() {
         vec!["쿠버".to_owned(), "도커".to_owned()]
     );
     assert_eq!(report.dictionary.rules, 3);
+}
+
+#[test]
+fn rule_hits_count_every_current_rule_in_order_like_the_report() {
+    let hit = |status: UtteranceStatus, json: &str| DictionaryHitRow {
+        status,
+        dictionary_hits_json: SensitiveText::new(json),
+    };
+    let rows = [
+        hit(
+            UtteranceStatus::Inserted,
+            r#"[{"match":"깃허브","to":"GitHub"},{"match":"깃허브","to":"GitHub"}]"#,
+        ),
+        hit(
+            UtteranceStatus::ClipboardOnly,
+            r#"[{"match":"리액트","to":"React"}]"#,
+        ),
+        hit(
+            UtteranceStatus::Cancelled,
+            r#"[{"match":"쿠버","to":"k8s"}]"#,
+        ),
+        hit(
+            UtteranceStatus::Inserted,
+            r#"[{"match":"지운 규칙","to":"x"}]"#,
+        ),
+        hit(UtteranceStatus::Inserted, "읽지 못하는 JSON"),
+    ];
+    let rules = ["쿠버".to_owned(), "리액트".to_owned(), "깃허브".to_owned()];
+    let got: Vec<(String, u64)> = rule_hits(&rows, &rules)
+        .into_iter()
+        .map(|r| (r.pattern, r.hits))
+        .collect();
+    // 설정 순서 그대로, 0회도 싣는다. 취소된 발화(입력 성공 아님)와 지금 없는 규칙은 세지 않는다.
+    assert_eq!(
+        got,
+        vec![
+            ("쿠버".to_owned(), 0),
+            ("리액트".to_owned(), 1),
+            ("깃허브".to_owned(), 2)
+        ]
+    );
 }
 
 #[test]

@@ -50,6 +50,14 @@ pub enum Change {
     RemoveTerm(String),
     /// 같은 `match`의 치환 규칙이 있으면 그 자리에서 바꾸고, 없으면 끝에 더한다.
     PutReplacement(Entry),
+    /// `from` 규칙을 그 자리에서 `entry` 로 바꾼다. `match` 가 달라져도 목록 안 자리(순서)는 그대로다 — 쓰기 경로는
+    /// 순서를 보고 `position` 을 정하므로 새 `match` 의 행이 이웃 사이 자리를 받는다(사전 화면의 행 안 고치기, D-68).
+    /// `from` 이 없으면(다른 곳에서 지웠으면) 다시 더하지 않고 오류다. 다른 규칙이 이미 새 `match` 를 쓰면 둘을 합치지
+    /// 않고 오류다.
+    EditReplacement {
+        from: String,
+        entry: Entry,
+    },
     RemoveReplacement(String),
     /// 몫들을 통째로 바꾼다(가져오기의 바꾸기, 되돌리기).
     ReplaceParts(Vec<PartValue>),
@@ -149,6 +157,11 @@ impl fmt::Debug for Change {
             Self::AddTerm(term) => f.debug_tuple("AddTerm").field(term).finish(),
             Self::RemoveTerm(term) => f.debug_tuple("RemoveTerm").field(term).finish(),
             Self::PutReplacement(entry) => f.debug_tuple("PutReplacement").field(entry).finish(),
+            Self::EditReplacement { from, entry } => f
+                .debug_struct("EditReplacement")
+                .field("from", from)
+                .field("entry", entry)
+                .finish(),
             Self::RemoveReplacement(key) => f.debug_tuple("RemoveReplacement").field(key).finish(),
             Self::ReplaceParts(parts) => f.debug_tuple("ReplaceParts").field(parts).finish(),
             Self::MergeItems {
@@ -219,6 +232,11 @@ pub enum EditError {
     NoProfile,
     #[error("같은 `id`의 프로필이 이미 있다")]
     ProfileExists,
+    /// 고치려는 치환 규칙이 없다(다른 곳에서 지웠을 수 있다). `match` 는 싣지 않는다(프로필 `id` 와 같은 까닭).
+    #[error("고치려는 치환 규칙이 없다(다른 곳에서 지웠을 수 있다)")]
+    NoReplacement,
+    #[error("같은 `match`의 치환 규칙이 이미 있다")]
+    ReplacementExists,
     #[error("`{path}`: 목록이 아닌 값에는 항목을 더하거나 뺄 수 없다")]
     NotAList { path: KeyPath },
 }
@@ -240,6 +258,17 @@ impl Settings {
             }
             Change::RemoveTerm(term) => self.dictionary.vocabulary.retain(|t| t != term),
             Change::PutReplacement(entry) => put_entry(&mut self.dictionary.replacements, entry),
+            Change::EditReplacement { from, entry } => {
+                let items = &mut self.dictionary.replacements;
+                let index = items
+                    .iter()
+                    .position(|e| e.key == *from)
+                    .ok_or(EditError::NoReplacement)?;
+                if entry.key != *from && items.iter().any(|e| e.key == entry.key) {
+                    return Err(EditError::ReplacementExists);
+                }
+                items[index] = entry.clone();
+            }
             Change::RemoveReplacement(key) => {
                 self.dictionary.replacements.retain(|e| e.key != *key)
             }

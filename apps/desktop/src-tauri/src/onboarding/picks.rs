@@ -16,8 +16,8 @@ use talkloft_runtime::{SettingsWriteError, SettingsWritten};
 
 use crate::commands::CommandError;
 use crate::model_setup;
-use crate::settings_screen::FieldError;
 use crate::settings_screen::llm::{self, LlmMethod};
+use crate::settings_screen::{self, FieldError};
 
 /// 안내에서 고른 값.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Type)]
@@ -45,13 +45,12 @@ pub enum OnboardingPick {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PickOutcome {
-    Saved,
+    /// 저장했다. `warnings` 는 저장한 뒤의 경고(설정 화면 `Saved::Saved` 와 같은 줄)로, 고른 자리 옆에 보인다.
+    Saved { warnings: Vec<String> },
     /// 지금 값과 같아 쓰지 않았다.
     Unchanged,
     /// 검증에 실패해 아무것도 쓰지 않았다(단축키 겹침 등). 설정 화면과 같은 칸 옆 오류다.
-    Rejected {
-        errors: Vec<FieldError>,
-    },
+    Rejected { errors: Vec<FieldError> },
 }
 
 /// 고른 값으로 무엇을 할지.
@@ -217,7 +216,9 @@ pub fn save(
             Decision::Write(change) => change,
         };
     match write(Edit::Onboarding(change)) {
-        Ok(_) => Ok(PickOutcome::Saved),
+        Ok(written) => Ok(PickOutcome::Saved {
+            warnings: settings_screen::written_warnings(&written),
+        }),
         Err(SettingsWriteError::Write(WriteError::Invalid(diagnostics))) => {
             Ok(PickOutcome::Rejected {
                 errors: FieldError::from_diagnostics(&diagnostics),
@@ -241,6 +242,11 @@ mod tests {
     use talkloft_runtime::{Paths, Runtime, RuntimeOptions, Secrets, SettingsSource};
 
     use super::*;
+
+    /// 경고 없이 저장했다.
+    const SAVED: PickOutcome = PickOutcome::Saved {
+        warnings: Vec::new(),
+    };
 
     fn start(data_dir: &Path) -> Runtime {
         Runtime::start(RuntimeOptions {
@@ -301,7 +307,7 @@ mod tests {
                 name: "USB Mic".into(),
             },
         );
-        assert_eq!(outcome, PickOutcome::Saved);
+        assert_eq!(outcome, SAVED);
         let after = stored(&runtime);
         assert_eq!(
             only_changed(&before, &after, &["audio.input_device"]),
@@ -314,10 +320,7 @@ mod tests {
 
         // 4단계: 저사양 모델은 `stt.default`(`local`) 제공자의 `model` 만.
         let before = after;
-        assert_eq!(
-            pick(&runtime, OnboardingPick::LowSpecModel),
-            PickOutcome::Saved
-        );
+        assert_eq!(pick(&runtime, OnboardingPick::LowSpecModel), SAVED);
         let after = stored(&runtime);
         assert_eq!(
             only_changed(&before, &after, &["stt.providers.local.model"]),
@@ -337,7 +340,7 @@ mod tests {
                 keys: "ctrl+shift+space".into(),
             },
         );
-        assert_eq!(outcome, PickOutcome::Saved);
+        assert_eq!(outcome, SAVED);
         let after = stored(&runtime);
         assert_eq!(
             only_changed(&before, &after, &["hotkeys.record.keys"]),
@@ -383,10 +386,7 @@ mod tests {
         assert!(stored(&runtime) == before);
 
         // 이미 저사양 모델이면 다시 쓰지 않는다.
-        assert_eq!(
-            pick(&runtime, OnboardingPick::LowSpecModel),
-            PickOutcome::Saved
-        );
+        assert_eq!(pick(&runtime, OnboardingPick::LowSpecModel), SAVED);
         let saved = stored(&runtime);
         assert_eq!(
             pick(&runtime, OnboardingPick::LowSpecModel),
@@ -409,7 +409,7 @@ mod tests {
                 keys: "ctrl+shift+space".into(),
             },
         ] {
-            assert_eq!(pick(&runtime, p), PickOutcome::Saved);
+            assert_eq!(pick(&runtime, p), SAVED);
         }
         runtime
             .write_settings(Edit::Screen(Change::SetKey {
@@ -437,11 +437,7 @@ mod tests {
         .collect();
         assert_eq!(
             outcomes,
-            [
-                PickOutcome::Saved,
-                PickOutcome::Unchanged,
-                PickOutcome::Unchanged
-            ]
+            [SAVED, PickOutcome::Unchanged, PickOutcome::Unchanged]
         );
         let after = stored(&runtime);
         assert_eq!(
@@ -534,20 +530,14 @@ mod tests {
         };
 
         screen(&runtime, "hotkeys.record", json!("f13"));
-        assert_eq!(
-            pick(&runtime, record_keys("ctrl+shift+space")),
-            PickOutcome::Saved
-        );
+        assert_eq!(pick(&runtime, record_keys("ctrl+shift+space")), SAVED);
         assert_eq!(
             stored_record(&runtime),
             Some(json!({ "keys": "ctrl+shift+space" }))
         );
 
         screen(&runtime, "hotkeys.record", Value::Null);
-        assert_eq!(
-            pick(&runtime, record_keys("ctrl+shift+space")),
-            PickOutcome::Saved
-        );
+        assert_eq!(pick(&runtime, record_keys("ctrl+shift+space")), SAVED);
         assert_eq!(
             stored_record(&runtime),
             Some(json!({ "keys": "ctrl+shift+space" }))
@@ -558,10 +548,7 @@ mod tests {
             "hotkeys.record",
             json!({ "keys": "right_option", "mode": "toggle" }),
         );
-        assert_eq!(
-            pick(&runtime, record_keys("cmd+shift+k")),
-            PickOutcome::Saved
-        );
+        assert_eq!(pick(&runtime, record_keys("cmd+shift+k")), SAVED);
         assert_eq!(
             stored_record(&runtime),
             Some(json!({ "keys": "cmd+shift+k", "mode": "toggle" }))
@@ -596,7 +583,7 @@ mod tests {
             assert!(!errors[0].message.is_empty());
         }
         assert!(stored(&runtime) == before);
-        assert_eq!(pick(&runtime, record_keys("f13")), PickOutcome::Saved);
+        assert_eq!(pick(&runtime, record_keys("f13")), SAVED);
     }
 
     /// 별칭·순서만 다른 같은 단축키는 쓰지 않는다(hotkeys-profiles.md 「단축키 종류」의 정규화).
@@ -632,10 +619,7 @@ mod tests {
         screen(&runtime, "stt.default", json!("mine"));
         let before = stored(&runtime);
 
-        assert_eq!(
-            pick(&runtime, OnboardingPick::LowSpecModel),
-            PickOutcome::Saved
-        );
+        assert_eq!(pick(&runtime, OnboardingPick::LowSpecModel), SAVED);
         let after = stored(&runtime);
         assert_eq!(
             only_changed(
@@ -686,7 +670,7 @@ mod tests {
                 base_url: "http://localhost:1234/v1".into(),
             },
         );
-        assert_eq!(outcome, PickOutcome::Saved);
+        assert_eq!(outcome, SAVED);
         let after = stored(&runtime);
         assert_eq!(
             only_changed(&before, &after, &["llm.providers.local.base_url"]),
@@ -700,7 +684,7 @@ mod tests {
                 model: "qwen3:8b".into(),
             },
         );
-        assert_eq!(outcome, PickOutcome::Saved);
+        assert_eq!(outcome, SAVED);
         let after = stored(&runtime);
         assert_eq!(
             only_changed(&before, &after, &["llm.providers.local.model"]),
@@ -713,7 +697,7 @@ mod tests {
             (LlmMethod::NoLlm, json!([])),
         ] {
             let before = stored(&runtime);
-            assert_eq!(pick(&runtime, method(m)), PickOutcome::Saved, "{m:?}");
+            assert_eq!(pick(&runtime, method(m)), SAVED, "{m:?}");
             let after = stored(&runtime);
             assert_eq!(only_changed(&before, &after, &["llm.chain"]), [Some(chain)]);
             assert_eq!(runtime.assembly().config().config.llm.chain, m.chain());
@@ -742,10 +726,7 @@ mod tests {
         }
         assert!(stored(&runtime) == before);
 
-        assert_eq!(
-            pick(&runtime, method(LlmMethod::LocalOnly)),
-            PickOutcome::Saved
-        );
+        assert_eq!(pick(&runtime, method(LlmMethod::LocalOnly)), SAVED);
         assert_eq!(
             pick(&runtime, method(LlmMethod::LocalOnly)),
             PickOutcome::Unchanged
@@ -812,7 +793,7 @@ mod tests {
         );
         assert!(stored(&runtime) == before);
 
-        assert_eq!(pick(&runtime, on("messenger", false)), PickOutcome::Saved);
+        assert_eq!(pick(&runtime, on("messenger", false)), SAVED);
         let after = stored(&runtime);
         assert!(after.config == before.config && after.dictionary == before.dictionary);
         assert_eq!(profile_body(&runtime, "messenger")["enabled"], json!(false));
@@ -836,7 +817,7 @@ mod tests {
         );
 
         // 다시 켜면 `enabled: true` 를 쓰지 않고 키를 지운다 — 처음 값(키 없음)으로 돌아간다.
-        assert_eq!(pick(&runtime, on("messenger", true)), PickOutcome::Saved);
+        assert_eq!(pick(&runtime, on("messenger", true)), SAVED);
         assert!(!profile_body(&runtime, "messenger").contains_key("enabled"));
         assert!(stored(&runtime) == before, "껐다 켜면 처음 값 그대로");
         assert!(
@@ -849,8 +830,8 @@ mod tests {
                 .enabled
         );
         // `enabled: true` 를 적어 둔 프로필도 껐다 켜면 키가 없어진다(읽는 값은 같은 켜짐).
-        assert_eq!(pick(&runtime, on("ai_coding", false)), PickOutcome::Saved);
-        assert_eq!(pick(&runtime, on("ai_coding", true)), PickOutcome::Saved);
+        assert_eq!(pick(&runtime, on("ai_coding", false)), SAVED);
+        assert_eq!(pick(&runtime, on("ai_coding", true)), SAVED);
         assert!(!profile_body(&runtime, "ai_coding").contains_key("enabled"));
         assert!(runtime.settings_changes(10).unwrap().is_empty());
     }
@@ -886,5 +867,43 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error, CommandError::Internal);
+    }
+
+    /// 저장한 뒤의 경고(반영 진단)는 결과에 실려 고른 자리 옆에 보인다(onboarding.md 「단계」의 화면 목록(반영 경고)).
+    #[test]
+    fn a_saved_pick_carries_the_warnings_of_the_reload() {
+        use crate::settings_screen::{ReplacementView, ScreenEdit, change_for};
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = start(dir.path());
+        // 컴파일되지 않는 정규식 규칙은 저장되지만 경고가 붙는다(설정 화면과 같은 쓰기).
+        let loaded = runtime.stored_settings().unwrap();
+        let change = change_for(
+            &ScreenEdit::PutReplacement {
+                replacement: ReplacementView {
+                    pattern: "(열린".into(),
+                    to: "x".into(),
+                    regex: true,
+                    particles: true,
+                },
+            },
+            &loaded,
+            Platform::MacOs,
+        )
+        .unwrap();
+        runtime.write_settings(Edit::Screen(change)).unwrap();
+
+        let outcome = pick(
+            &runtime,
+            OnboardingPick::InputDevice {
+                name: "USB Mic".into(),
+            },
+        );
+        let PickOutcome::Saved { warnings } = &outcome else {
+            panic!("{outcome:?}");
+        };
+        assert!(
+            warnings.iter().any(|w| w.contains("replacements")),
+            "{warnings:?}"
+        );
     }
 }

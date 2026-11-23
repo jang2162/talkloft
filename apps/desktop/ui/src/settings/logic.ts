@@ -106,10 +106,10 @@ export const STEP_ORDER: OnboardingStep[] = [
 ];
 
 export const STEP_TITLES: Record<OnboardingStep, string> = {
-  intro: "무엇이 어디로 가나요",
+  intro: "데이터가 가는 곳",
   permissions: "권한",
   microphone: "마이크",
-  model: "STT 모델",
+  model: "음성 인식 모델",
   practice: "단축키 연습",
   llm: "정리 방식",
   profiles: "프로필",
@@ -138,6 +138,23 @@ export async function recordThenAdvance<S>(
   if (current() !== from) return false;
   advance();
   return true;
+}
+
+/** 왼쪽 단계 목록의 표시. 지금 단계는 기록이 있어도 「지금」으로 보인다(다시 실행으로 돌아온 단계). */
+export function stepMark(
+  step: OnboardingStep,
+  current: OnboardingStep,
+  status: "done" | "skipped" | null,
+): "current" | "done" | "skipped" | "todo" {
+  if (step === current) return "current";
+  return status ?? "todo";
+}
+
+/** 아래 동작 줄의 진행 막대(「2 / 8」). 보이는 단계로 센다 — 빠진 것만 묻는 안내는 그 단계 수가 분모다. */
+export function stepProgress(index: number, count: number): { text: string; percent: number } {
+  if (count <= 0) return { text: "0 / 0", percent: 0 };
+  const at = Math.min(index + 1, count);
+  return { text: `${at} / ${count}`, percent: Math.round((at / count) * 100) };
 }
 
 /** 지금 단계와 앞뒤. 경로의 단계가 없거나 보이지 않는 단계면 첫 단계. */
@@ -224,6 +241,22 @@ export function microphoneAction(
   if (microphone === "not_determined") return { kind: "request", busy: false };
   if (microphone === "denied" || microphone === "restricted") return { kind: "settings" };
   return null;
+}
+
+/**
+ * 권한 행 카드의 버튼 하나(D-68 「설정 도우미」). 허용되면 버튼 자리에 체크(`granted`). 마이크는 아직 묻지 않았으면 요청,
+ * 거부·제한이면 설정 열기(`microphoneAction`). 접근성은 묻는 창이 없어 켜지지 않았으면 늘 설정 열기다(onboarding.md
+ * 「권한 (macOS)」). 아직 읽지 못했거나 알 수 없으면 버튼을 두지 않는다.
+ */
+export function permissionCard(
+  kind: "microphone" | "accessibility",
+  permission: Permission | undefined,
+  request: MicRequest,
+): { kind: "granted" } | { kind: "request"; busy: boolean } | { kind: "settings" } | { kind: "none" } {
+  if (permission === "granted" || permission === "not_required") return { kind: "granted" };
+  if (kind === "microphone") return microphoneAction(permission, request) ?? { kind: "none" };
+  if (permission === undefined || permission === "unknown") return { kind: "none" };
+  return { kind: "settings" };
 }
 
 /**
@@ -487,7 +520,10 @@ export function pickResultView(
     return { text: `저장하지 못했어요: ${commandErrorText(result.error)}`, tone: "error", messages: [] };
   switch (result.data.kind) {
     case "saved":
-      return { text: "저장했어요", tone: "ok", messages: [] };
+      // 반영 경고는 여기서만 보인다 — onboarding.md 「단계」의 화면 목록(반영 경고).
+      return result.data.warnings.length
+        ? { text: "저장했어요. 확인할 것이 있어요", tone: "warn", messages: result.data.warnings }
+        : { text: "저장했어요", tone: "ok", messages: [] };
     case "unchanged":
       return { text: "지금 쓰는 값이라 그대로 뒀어요", tone: "info", messages: [] };
     case "rejected":
@@ -496,12 +532,30 @@ export function pickResultView(
 }
 
 /**
- * 6단계에서 한 선택을 저장한 여러 결과(주소·모델·방식)를 한 줄로. 하나라도 거부됐으면 그 이유, 하나라도 썼으면 「저장」,
- * 모두 지금 값과 같았으면 「그대로」. 거부된 뒤의 고르기는 보내지 않는다(`savePicksInOrder`).
+ * 저장 결과에 그 종류(`kind`)를 붙인 것. 「썼는가」는 문구 톤이 아니라 종류로 가린다(`pickWrote`) — 경고가 붙은 저장은
+ * `warn` 톤이지만 쓴 것이다. 명령이 실패했으면 `failed`.
+ */
+export function pickSaveResult(
+  result: { status: "ok"; data: PickOutcome } | { status: "error"; error: CommandError },
+): ReturnType<typeof pickResultView> & { kind: PickOutcome["kind"] | "failed" } {
+  return { ...pickResultView(result), kind: result.status === "ok" ? result.data.kind : "failed" };
+}
+
+/** 이번 고르기가 설정을 썼는가(3단계: 썼으면 음량 확인을 새 장치로 다시 연다). */
+export function pickWrote(result: { kind: PickOutcome["kind"] | "failed" }): boolean {
+  return result.kind === "saved";
+}
+
+/**
+ * 6단계에서 한 선택을 저장한 여러 결과(주소·모델·방식)를 한 줄로. 하나라도 거부됐으면 그 이유, 경고가 붙은 것이 있으면
+ * 그 경고를 모두, 하나라도 썼으면 「저장」, 모두 지금 값과 같았으면 「그대로」. 거부된 뒤의 고르기는 보내지 않는다
+ * (`savePicksInOrder`).
  */
 export function combinePickResults(results: ReturnType<typeof pickResultView>[]): ReturnType<typeof pickResultView> {
   const failed = results.find((r) => r.tone === "error");
   if (failed) return failed;
+  const warned = results.filter((r) => r.tone === "warn");
+  if (warned.length) return { ...warned[0], messages: warned.flatMap((r) => r.messages) };
   if (results.some((r) => r.tone === "ok")) return { text: "저장했어요", tone: "ok", messages: [] };
   return { text: "지금 쓰는 값이라 그대로 뒀어요", tone: "info", messages: [] };
 }

@@ -42,6 +42,11 @@ import {
   STEP_ORDER,
   stepNav,
   stepsToShow,
+  stepMark,
+  stepProgress,
+  permissionCard,
+  pickSaveResult,
+  pickWrote,
 } from "./logic.ts";
 
 test("src-tauri 가 여는 경로(바인딩 ROUTES)마다 그 화면이 열린다", () => {
@@ -405,7 +410,11 @@ test("자기 명령이 도는 동안 온 설정 바뀜 알림은 다시 읽지 �
 });
 
 test("고른 값 저장 결과 문구", () => {
-  assert.deepEqual(pickResultView({ status: "ok", data: { kind: "saved" } }), { text: "저장했어요", tone: "ok", messages: [] });
+  assert.deepEqual(pickResultView({ status: "ok", data: { kind: "saved", warnings: [] } }), {
+    text: "저장했어요",
+    tone: "ok",
+    messages: [],
+  });
   assert.equal(pickResultView({ status: "ok", data: { kind: "unchanged" } }).tone, "info");
   // 거부 이유는 설정 화면과 같은 칸 옆 오류(몫·키 경로·이유)로 오고, 같은 문구로 보인다.
   const errors = [{ part: "config", path: "hotkeys.record", message: "cancel 과 같은 단축키다" }];
@@ -593,4 +602,70 @@ test("6단계 고르기는 차례로 저장하고, 거부되면 뒤의 것(방�
     same,
   );
   assert.deepEqual(all, ["server", "model", "method"]);
+});
+
+test("단계 이름은 D-68 의 여덟", () => {
+  assert.deepEqual(
+    STEP_ORDER.map((s) => STEP_TITLES[s]),
+    ["데이터가 가는 곳", "권한", "마이크", "음성 인식 모델", "단축키 연습", "정리 방식", "프로필", "다른 앱에서 해 보기"],
+  );
+});
+
+test("단계 목록 표시: 지금 단계가 기록보다 앞서고, 기록 없는 단계는 할 일", () => {
+  assert.equal(stepMark("model", "model", "done"), "current");
+  assert.equal(stepMark("intro", "model", "done"), "done");
+  assert.equal(stepMark("permissions", "model", "skipped"), "skipped");
+  assert.equal(stepMark("practice", "model", null), "todo");
+});
+
+test("진행 막대: 보이는 단계 수 안의 자리", () => {
+  assert.deepEqual(stepProgress(1, 8), { text: "2 / 8", percent: 25 });
+  assert.deepEqual(stepProgress(7, 8), { text: "8 / 8", percent: 100 });
+  // 빠진 것만 묻는 안내는 보이는 단계로 센다.
+  assert.deepEqual(stepProgress(0, 3), { text: "1 / 3", percent: 33 });
+  assert.deepEqual(stepProgress(0, 0), { text: "0 / 0", percent: 0 });
+});
+
+test("권한 행 카드의 버튼 하나: 허용되면 체크, 아니면 그 권한의 길", () => {
+  const idle = { state: "idle" };
+  assert.deepEqual(permissionCard("microphone", "granted", idle), { kind: "granted" });
+  assert.deepEqual(permissionCard("accessibility", "granted", idle), { kind: "granted" });
+  assert.deepEqual(permissionCard("microphone", "not_determined", idle), { kind: "request", busy: false });
+  assert.deepEqual(permissionCard("microphone", "not_determined", { state: "requesting" }), { kind: "request", busy: true });
+  assert.deepEqual(permissionCard("microphone", "denied", idle), { kind: "settings" });
+  // 접근성은 시스템 설정에서 켠다. 묻는 창이 없다(onboarding.md 「권한 (macOS)」).
+  assert.deepEqual(permissionCard("accessibility", "denied", idle), { kind: "settings" });
+  assert.deepEqual(permissionCard("accessibility", "not_determined", idle), { kind: "settings" });
+  // 아직 읽지 못했거나 알 수 없으면 버튼을 두지 않는다.
+  assert.deepEqual(permissionCard("accessibility", undefined, idle), { kind: "none" });
+  assert.deepEqual(permissionCard("microphone", "unknown", idle), { kind: "none" });
+});
+
+test("저장한 뒤의 경고는 고른 자리 옆에 진단 줄로 보인다", () => {
+  const warnings = ["dictionary.replacements[0]: 정규식을 컴파일하지 못했다"];
+  assert.deepEqual(pickResultView({ status: "ok", data: { kind: "saved", warnings } }), {
+    text: "저장했어요. 확인할 것이 있어요",
+    tone: "warn",
+    messages: warnings,
+  });
+  // 여러 고르기를 묶어도 경고를 잃지 않는다. 거부는 여전히 이긴다.
+  const warned = { text: "저장했어요. 확인할 것이 있어요", tone: "warn", messages: warnings };
+  assert.deepEqual(combinePickResults([ok, warned, same]), warned);
+  assert.deepEqual(combinePickResults([warned, refused]), refused);
+  const other = { ...warned, messages: ["llm: 다른 경고"] };
+  assert.deepEqual(combinePickResults([warned, other]).messages, [...warnings, "llm: 다른 경고"]);
+});
+
+test("고른 값을 썼는지는 저장 결과의 종류로 본다 — 경고가 붙어도 썼다", () => {
+  const warnings = ["dictionary.replacements[0]: 정규식을 컴파일하지 못했다"];
+  const warned = pickSaveResult({ status: "ok", data: { kind: "saved", warnings } });
+  assert.equal(warned.tone, "warn");
+  assert.equal(warned.kind, "saved");
+  assert.equal(pickWrote(warned), true);
+  assert.equal(pickWrote(pickSaveResult({ status: "ok", data: { kind: "saved", warnings: [] } })), true);
+  assert.equal(pickWrote(pickSaveResult({ status: "ok", data: { kind: "unchanged" } })), false);
+  assert.equal(pickWrote(pickSaveResult({ status: "ok", data: { kind: "rejected", errors: [] } })), false);
+  const failed = pickSaveResult({ status: "error", error: { kind: "settings_write" } });
+  assert.equal(failed.kind, "failed");
+  assert.equal(pickWrote(failed), false);
 });

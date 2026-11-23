@@ -1057,164 +1057,209 @@ button.chip-remove {
 
 /* --- 첫 실행 안내 --------------------------------------------------------------------------- */
 
-.stepper {
-  list-style: none;
-  padding: 0;
-  margin: 0 0 24px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 2px;
-  counter-reset: none;
+/* 내비를 숨긴 전용 화면(D-68 「설정 도우미」): 왼쪽 단계 목록, 오른쪽 내용, 아래 고정 동작 줄. 창 높이를 채우고 내용만
+ * 스크롤한다 — 동작 줄이 내용이 길어도 늘 보이게. */
+.wizard {
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100vh;
 }
 
-.stepper a {
+.wizard-side {
+  grid-row: 1 / 3;
+  background: var(--side);
+  border-right: 1px solid var(--line);
+  padding: 16px 10px 12px;
+  overflow-y: auto;
+}
+
+.wizard-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.wizard-steps a {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px 4px 4px;
-  border-radius: 999px;
+  gap: 9px;
+  padding: 6px 8px;
+  border-radius: 6px;
   color: var(--muted);
   text-decoration: none;
-  font-size: 13px;
+  font-size: 13.5px;
+}
+
+.wizard-steps a:hover {
+  background: var(--panel);
 }
 
 .step-no {
-  display: inline-grid;
+  flex: none;
+  display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
-  border: 1px solid var(--line);
-  font-size: 12px;
+  border: 1.5px solid var(--line-strong);
+  box-sizing: border-box;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
-.stepper li.done .step-no {
-  background: var(--ok-soft);
-  border-color: transparent;
-  color: var(--ok);
+.step-no .icon {
+  width: 12px;
+  height: 12px;
+  stroke-width: 3;
 }
 
-.stepper li.current a {
-  background: var(--accent-soft);
-  color: var(--accent);
+/* 지금 단계: 바탕 + 테두리 + 굵기 + 채운 번호. 색만으로 가르지 않는다(내비의 지금 절과 같은 꼴). */
+.step-current a {
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line);
+  color: var(--fg);
   font-weight: 600;
 }
 
-.stepper li.current .step-no {
+.step-current .step-no {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-fg);
 }
 
+.step-done .step-no {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: var(--panel);
+}
+
+.step-title {
+  min-width: 0;
+}
+
 .step-note {
+  margin-left: auto;
   font-size: 11px;
+  font-weight: 600;
   color: var(--warn);
 }
 
-.step-panel {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 20px 24px;
+.wizard-main {
+  grid-column: 2;
+  overflow-y: auto;
+  padding: 14px 36px 32px;
 }
 
-.step-count {
-  margin: 0;
-  font-size: 12px;
+.wizard-top {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.wizard-body {
+  max-width: 640px;
+}
+
+/* 아래 동작 줄: 이전 · 진행 막대 · 건너뛰기 · 다음. 단추는 모두 같은 높이다. */
+.wizard-actions {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.wizard-actions button {
+  min-height: 32px;
+}
+
+.wizard-progress {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wizard-progress-track {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.wizard-progress-track i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.wizard-progress small {
   color: var(--muted);
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
-.step-actions {
-  display: flex;
-  justify-content: space-between;
+/* 글자만 있는 단추(「나중에 하기」, 「건너뛰기」). 바탕 없이도 같은 높이를 잡는다. */
+button.ghost {
+  background: none;
+  border-color: transparent;
+  color: var(--fg);
+}
+
+button.ghost:hover {
+  background: var(--bg);
+}
+
+.permission-name {
+  display: inline-flex;
   align-items: center;
-  margin-top: 4px;
-}
-
-.flow {
-  display: grid;
-  gap: 12px;
-  margin: 0;
-}
-
-.flow > div {
-  display: grid;
-  grid-template-columns: 11em minmax(0, 1fr);
-  gap: 12px;
-  padding: 12px 0;
-  border-top: 1px solid var(--line);
-}
-
-.flow dt {
-  font-weight: 600;
-}
-
-.flow dd {
-  margin: 0;
-}
-
-.permissions {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.permissions th,
-.permissions td {
-  text-align: left;
-  white-space: nowrap;
-  padding: 10px 8px;
-  border-top: 1px solid var(--line);
-  vertical-align: middle;
-}
-
-.permissions td:nth-child(2) {
-  white-space: normal;
-}
-
-.permissions thead th {
-  border-top: 0;
-  font-size: 12px;
-  color: var(--muted);
-  font-weight: 600;
-}
-
-.devices {
-  list-style: none;
-  padding: 0;
-  margin: 8px 0;
-}
-
-.devices li {
-  display: flex;
   gap: 8px;
-  align-items: center;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--line);
 }
 
-.devices li.used {
-  font-weight: 600;
+.permission-name .icon {
+  width: 18px;
+  height: 18px;
 }
 
-.model-card {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 14px 16px;
+.permission-name.tone-ok .icon {
+  color: var(--ok);
 }
 
-.model-name {
-  margin: 0 0 8px;
-  font-size: 16px;
-  font-weight: 600;
+.permission-name.tone-warn .icon,
+.permission-name.tone-error .icon {
+  color: var(--warn);
+}
+
+/* 허용된 권한·마친 과제: 단추 자리의 체크. 곁의 칩·숨긴 글자가 뜻을 전한다. */
+.permission-check {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.permission-check .icon {
+  stroke-width: 2.6;
+}
+
+.pick-result {
+  margin: 8px 4px 0;
 }
 
 .facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(8em, 1fr));
   gap: 8px;
-  margin: 0;
+  margin: 8px 0 0;
 }
 
 .facts dt {
@@ -1227,34 +1272,64 @@ button.chip-remove {
   font-variant-numeric: tabular-nums;
 }
 
-.keycap-line {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-}
-
-.tasks {
-  padding-left: 1.4em;
-}
-
-.tasks li {
-  margin: 6px 0;
-}
-
-.tasks li.done {
-  color: var(--ok);
-}
-
-.tasks li.done::after {
-  content: " ✓";
-}
-
 .results {
   padding-left: 1.2em;
   font-size: 13px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+textarea.practice {
+  margin-top: 14px;
+}
+
+/* 좁은 창: 단계 목록이 위 가로 줄로 접히고, 진행 막대가 아래 줄로 내려간다(작성자 판단). */
+@media (max-width: 560px) {
+  .wizard {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  .wizard-side {
+    grid-row: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 8px 12px;
+  }
+  .wizard-side .brand {
+    display: none;
+  }
+  .wizard-steps {
+    display: flex;
+    overflow-x: auto;
+    gap: 2px;
+  }
+  .wizard-steps .step-title {
+    white-space: nowrap;
+  }
+  .wizard-steps li:not(.step-current) .step-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .wizard-main,
+  .wizard-actions {
+    grid-column: 1;
+  }
+  .wizard-main {
+    padding: 10px 16px 24px;
+  }
+  .wizard-actions {
+    flex-wrap: wrap;
+  }
+  .wizard-progress {
+    order: -1;
+    flex-basis: 100%;
+  }
+  .wizard-actions > button:first-of-type {
+    margin-right: auto;
+  }
 }
 
 /* --- 녹음 알약 ------------------------------------------------------------------------------
@@ -1500,19 +1575,6 @@ button.chip-remove {
   background: var(--panel);
   color: var(--fg);
   box-sizing: border-box;
-}
-
-.onboarding-profiles {
-  list-style: none;
-  padding: 0;
-  margin: 8px 0;
-}
-
-.onboarding-profiles li {
-  display: grid;
-  gap: 2px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--line);
 }
 
 /* --- 미리보기 패널 ---------------------------------------------------------------------------

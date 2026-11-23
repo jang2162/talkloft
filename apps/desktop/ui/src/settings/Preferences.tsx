@@ -278,8 +278,8 @@ function useLevelMeter() {
   };
 }
 
-/** 대역 16개의 막대. 소리가 없으면 낮은 막대만 남는다. */
-function LevelBars({ levels }: { levels: number[] }) {
+/** 대역 16개의 막대. 소리가 없으면 낮은 막대만 남는다. 첫 실행 안내 3단계도 같은 막대다. */
+export function LevelBars({ levels }: { levels: number[] }) {
   const peak = levels.length ? Math.max(...levels) : 0;
   return (
     <div

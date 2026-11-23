@@ -87,7 +87,8 @@ pub struct Services {
     pub preview_panel: Arc<PreviewPanel>,
     pub onboarding: OnboardingStore,
     pub key_capture: key_capture::KeyCapture,
-    pub preview: Mutex<Option<LevelPreview>>,
+    /// 음량 확인(첫 실행 안내 3단계, 기본 설정 「입력」 탭). 받아쓰기 녹음이 시작되면 닫는다(`SystemRecorder`).
+    pub preview: Arc<Mutex<Option<LevelPreview>>>,
     pub download: Mutex<Option<DownloadJob>>,
     download_percent: Mutex<Option<u8>>,
     /// 기기 사양은 실행 중에 바뀌지 않아 한 번만 잰다.
@@ -205,6 +206,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
         preview: Arc::clone(&preview_panel),
         last_levels: Mutex::new(None),
     });
+    let level_preview = Arc::new(Mutex::new(None));
     let dictation = Dictation::new(
         Context {
             platform,
@@ -223,6 +225,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
         Ports {
             recorder: Arc::new(SystemRecorder {
                 runtime: Arc::clone(&runtime),
+                level_preview: Arc::clone(&level_preview),
             }),
             stt: Arc::new(Arc::clone(&stt)),
             llm: Arc::new(ConfiguredLlm),
@@ -267,7 +270,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
         preview_panel,
         onboarding,
         key_capture: key_capture::KeyCapture::default(),
-        preview: Mutex::new(None),
+        preview: level_preview,
         download: Mutex::new(None),
         download_percent: Mutex::new(None),
         content,
@@ -456,11 +459,11 @@ impl Services {
 
     /// 설정 창에서 API 키를 넣거나 지운 뒤: 설정 DB와 키를 다시 읽어 구성을 바꾼다(`Runtime::reload`). 설정 값은 그대로라
     /// 쓰기 경로를 지나지 않는다.
-    pub fn reload_keys(&self) {
+    pub fn reload_keys(&self) -> ConfigReloaded {
         let _reloading = lock(&self.reload_lock);
         let before = self.runtime.assembly();
         let outcome = self.runtime.reload();
-        self.after_settings_change(&before, &outcome, ReloadSource::Window);
+        self.after_settings_change(&before, &outcome, ReloadSource::Window)
     }
 
     /// 실행 중 설정이 바뀐 뒤(또는 바꾸지 못한 뒤)의 후처리. 바꿨으면 단축키 목록을 넘기고(녹음·처리 중이면 끝난 뒤
@@ -509,8 +512,9 @@ impl Services {
         event
     }
 
-    /// `stt.default` 모델 받기. 이미 받는 중이면 그대로 둔다. 끝나면 모델을 올린다.
-    pub fn start_download(self: &Arc<Self>) -> Result<(), CommandError> {
+    /// `stt.default` 모델 받기. 같은 파일을 받는 중이면 그대로 두고, 다른 파일을 받는 중이면 `busy_is_error` 에 따라
+    /// 오류이거나 그대로 둔다([`model_setup::when_downloading`]). 끝나면 모델을 올린다.
+    pub fn start_download(self: &Arc<Self>, busy_is_error: bool) -> Result<(), CommandError> {
         let assembly = self.runtime.assembly();
         let stt = &assembly.config().config.stt;
         let provider = stt
@@ -527,7 +531,7 @@ impl Services {
         let (model, file) =
             model_setup::catalog_target(provider.model.as_deref(), provider.quant.as_deref())
                 .map_err(|problem| CommandError::Model { problem })?;
-        self.start_download_of(model, file, false)
+        self.start_download_of(model, file, busy_is_error)
     }
 
     /// 카탈로그 모델 파일 하나 받기(설정 화면 「프로필」의 받기 단추, D-49). 같은 파일을 이미 받고 있으면 오류 없이

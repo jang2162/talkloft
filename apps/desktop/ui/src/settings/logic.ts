@@ -406,16 +406,19 @@ export function deviceChoices(devices: InputDevices): { choices: DeviceChoice[];
 }
 
 /**
- * 단축키 기록 결과. 누른 키가 있으면 `keys`(부른 화면이 저장한다)이고, 그 밖에는 보일 문구다. 기록 중 문구는
+ * 단축키 기록 결과. 누른 키가 있으면 `keys`, 기록 중 Delete 면 `none`(「없음」, D-68. 「없음」이 있는 칸에서만 온다) — 둘 다
+ * 부른 화면이 저장한다. 그 밖에는 보일 문구다. 기록 중 문구는
  * {@link HOTKEY_RECORDING_TEXT}.
  */
 export function capturedHotkey(
   result: { status: "ok"; data: RecordedHotkey } | { status: "error"; error: CommandError },
-): { keys: string } | { text: string; tone: Tone } {
+): { keys: string } | { none: true } | { text: string; tone: Tone } {
   if (result.status === "error") return { text: commandErrorText(result.error), tone: "error" };
   switch (result.data.kind) {
     case "keys":
       return { keys: result.data.keys };
+    case "none":
+      return { none: true };
     case "cancelled":
       return { text: "바꾸지 않았어요", tone: "info" };
     case "timed_out":
@@ -469,6 +472,11 @@ export function commandGate() {
 
 export const HOTKEY_RECORDING_TEXT =
   "새 단축키를 누르세요. 수정 키만 쓰려면 눌렀다 떼면 돼요. Esc 를 누르면 그만둬요.";
+
+/** 기록 중 문구. 「없음」이 있는 칸이면 Delete 가 「없음」이라는 것을 덧붙인다(녹음 단축키 칸에서는 Delete 가 아무것도 하지 않는다). */
+export function hotkeyRecordingText(allowNone: boolean): string {
+  return allowNone ? `${HOTKEY_RECORDING_TEXT} Delete 를 누르면 「없음」이에요.` : HOTKEY_RECORDING_TEXT;
+}
 
 /** 안내에서 고른 값을 저장한 결과. 검증에 실패하면 저장하지 않고 이유(키 경로)를 보인다(onboarding.md 「단축키 연습」). */
 export function pickResultView(

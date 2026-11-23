@@ -1,8 +1,9 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type InputHTMLAttributes, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import type { Origin } from "../bindings";
 import type { Tone } from "../format";
 import { isChanged, navCountText, type ReloadToast, SAVED_CHECK_MS, tabKeyTarget } from "./frame";
 import { ICONS, type IconName } from "./iconPaths";
+import type { RowNote } from "./prefsLogic";
 
 // 설정 창의 공통 부품(config.md 「설정 창의 틀」, D-68 「공통 원칙」). 모양은 styles.css 「공통 부품」.
 
@@ -72,25 +73,32 @@ export function Group({
 
 /**
  * 묶음 카드 안의 한 줄: 라벨 왼쪽, 값 오른쪽. 값 앞에 저장 체크 표시·바뀜 표시가 붙고, 오류는 줄 아래에 고정한다.
- * `saved` 는 `useSavedCheck` 의 값, `changed` 는 칸의 `origin` 과 되돌리기(키 지우기) 동작이다.
+ * `saved` 는 `useSavedCheck` 의 값, `changed` 는 칸의 `origin` 과 되돌리기(키 지우기) 동작이다. `note` 는 줄 아래에 고정하는
+ * 오류·경고·안내(진단 줄을 붙일 수 있다), `below` 는 줄 아래에 붙는 그 밖의 것(진행 막대 등)이다.
  */
 export function Row({
   label,
   hint,
   error,
+  note,
   saved,
   changed,
+  below,
+  dimmed,
   children,
 }: {
   label: ReactNode;
   hint?: ReactNode;
   error?: ReactNode;
+  note?: RowNote | null;
   saved?: number | null;
   changed?: { origin: Origin; onReset: () => void; field: string };
+  below?: ReactNode;
+  dimmed?: boolean;
   children?: ReactNode;
 }) {
   return (
-    <div className="row">
+    <div className={dimmed ? "row dimmed" : "row"}>
       <div className="row-main">
         <div className="row-label">
           <span className="row-name">{label}</span>
@@ -107,7 +115,63 @@ export function Row({
           {error}
         </div>
       )}
+      {note && <RowNoteView note={note} />}
+      {below}
     </div>
+  );
+}
+
+/** 줄 아래에 고정하는 한 줄과 진단 줄. 오류만 바로 읽히게 `alert` 다. */
+export function RowNoteView({ note }: { note: RowNote }) {
+  return (
+    <div className={`row-error tone-text tone-${note.tone}`} role={note.tone === "error" ? "alert" : "status"}>
+      <span>{note.text}</span>
+      {note.details.length > 0 && <pre>{note.details.join("\n")}</pre>}
+    </div>
+  );
+}
+
+/**
+ * 글칸. `Enter`·칸을 떠날 때 `onCommit` 을 부른다(config.md 「설정 창의 틀」 「저장은 한 가지다」). 값을 바꿨는지는 부르는 쪽이
+ * 가린다(`commitText`). 저장된 값이 바뀌면(저장·다른 곳에서 바뀜) 칸도 따라간다. `Esc` 는 고치던 것을 버린다.
+ */
+export function CommitInput({
+  value,
+  onCommit,
+  ...rest
+}: { value: string | null; onCommit: (draft: string) => void } & Omit<
+  InputHTMLAttributes<HTMLInputElement>,
+  "value" | "onChange" | "onBlur" | "onKeyDown"
+>) {
+  const [draft, setDraft] = useState(value ?? "");
+  // `Enter` 로 넘긴 값을 칸을 떠날 때 다시 넘기지 않는다 — 저장된 값이 돌아오기 전이라 부르는 쪽이 같은 값을 또 쓴다.
+  const committed = useRef<string | null>(null);
+  useEffect(() => {
+    setDraft(value ?? "");
+    committed.current = null;
+  }, [value]);
+  const commit = () => {
+    if (committed.current === draft) return;
+    committed.current = draft;
+    onCommit(draft);
+  };
+  return (
+    <input
+      type="text"
+      spellCheck={false}
+      {...rest}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          commit();
+        } else if (e.key === "Escape") {
+          setDraft(value ?? "");
+        }
+      }}
+    />
   );
 }
 

@@ -517,7 +517,7 @@ function ModelStep() {
     setPicked(result);
     if (result.tone !== "error") {
       setProgress(null);
-      await commands.startModelDownload();
+      await commands.startModelDownload(false);
     }
     read();
     setSwitching(false);
@@ -592,7 +592,7 @@ function ModelStep() {
       {s.file.state !== "ready" && model && (
         <div className="download">
           <div className="actions">
-            <button type="button" disabled={downloading} onClick={() => void commands.startModelDownload()}>
+            <button type="button" disabled={downloading} onClick={() => void commands.startModelDownload(false)}>
               {s.file.state === "partial" ? "이어 받기" : "받기"}
             </button>
             {downloading && (

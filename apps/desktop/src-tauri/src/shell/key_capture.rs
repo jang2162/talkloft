@@ -31,6 +31,8 @@ pub enum RecordedHotkey {
     Keys {
         keys: String,
     },
+    /// 「없음」: 기록 중에 수정 키 없이 Delete 를 눌렀다(D-68). 「없음」을 받는 칸에서만 온다.
+    None,
     /// Escape 를 눌렀거나 화면이 취소했다.
     Cancelled,
     TimedOut,
@@ -40,6 +42,7 @@ impl From<Captured> for RecordedHotkey {
     fn from(captured: Captured) -> Self {
         match captured {
             Captured::Keys(keys) => Self::Keys { keys },
+            Captured::None => Self::None,
             Captured::Cancelled => Self::Cancelled,
             Captured::TimedOut => Self::TimedOut,
         }
@@ -139,8 +142,9 @@ impl<R: Registrations, F: FnOnce() -> Vec<RegisteredHotkey>> Drop for EndCapture
 }
 
 impl Services {
-    /// 누른 키를 하나 기록한다(최대 [`CAPTURE_TIMEOUT`]). 받아쓰기 녹음·처리 중에는 하지 않는다.
-    pub fn record_hotkey(&self) -> Result<RecordedHotkey, CommandError> {
+    /// 누른 키를 하나 기록한다(최대 [`CAPTURE_TIMEOUT`]). 받아쓰기 녹음·처리 중에는 하지 않는다. `none` 이면 수정 키
+    /// 없는 Delete 가 「없음」이고, 아니면(녹음 단축키 칸) Delete 는 아무것도 하지 않는다.
+    pub fn record_hotkey(&self, none: bool) -> Result<RecordedHotkey, CommandError> {
         if self.dictation.is_recording() {
             return Err(CommandError::DictationBusy);
         }
@@ -148,7 +152,7 @@ impl Services {
             record_released(
                 self.hotkeys.as_ref(),
                 || self.runtime.assembly().config().hotkeys(),
-                || capture_keys(self.platform, stop, CAPTURE_TIMEOUT),
+                || capture_keys(self.platform, none, stop, CAPTURE_TIMEOUT),
             )
         })?
     }
@@ -396,6 +400,11 @@ mod tests {
         assert_eq!(
             serde_json::to_value(RecordedHotkey::TimedOut).unwrap(),
             serde_json::json!({ "kind": "timed_out" })
+        );
+        // 「없음」(기록 중 Delete, D-68). 화면이 `no_hotkey` 로 저장한다.
+        assert_eq!(
+            serde_json::to_value(RecordedHotkey::from(Captured::None)).unwrap(),
+            serde_json::json!({ "kind": "none" })
         );
     }
 }

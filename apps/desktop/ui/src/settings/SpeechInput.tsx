@@ -1,19 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   type ApiKeyView,
+  type CatalogChoice,
   commands,
   events,
+  type ModelDownload,
   type RemoteCheck,
   ROUTES,
+  type Saved,
+  type ScreenEdit,
+  type ScreenView,
   type SpeechEdit,
   type SpeechView,
 } from "../bindings";
-import { commandErrorText } from "../format";
+import { commandErrorText, type Tone } from "../format";
 import { KeyRow } from "./ApiKeys";
-import { commandGate, hrefOf } from "./logic";
+import { commandGate, downloadView, hrefOf } from "./logic";
+import type { Store } from "./Preferences";
+import { commitText, modelCard, modelCardLine, SPEECH_MODE_SPLIT } from "./prefsLogic";
 import {
   profileSpeechText,
   REMOTE_FIRST_NO_MODEL_TEXT,
+  REMOTE_ONLY_MODEL_TEXT,
   remoteCheckText,
   remoteFieldsDimmed,
   remoteFirstWithoutModel,
@@ -21,61 +29,65 @@ import {
   speechTransmissionText,
 } from "./screen";
 import { Loading } from "./shared";
-import { type SaveResult, SaveNote } from "./useScreen";
+import { CommitInput, Group, Icon, Row, Split } from "./ui";
+import type { RowResults } from "./useScreen";
 
 /**
- * 「음성 인식(STT) 방식」(config.md 「설정 화면: 음성 인식(STT) 방식」, D-55). 기본 방식 셋 중 하나를 `stt.mode` 로 고르고,
- * 원격 서버 주소·모델·키 사용을 고치고, 연결을 확인한다. 체인 편집기가 아니다. 방식이 원격을 쓰지 않으면 원격 칸은
- * 흐리게 두고 값은 남긴다.
+ * 「음성 인식」 탭(config.md 「설정 화면: 음성 인식(STT) 방식」·「1단계 설정 화면」의 STT 모델, D-55·D-68). 기본 방식 셋 중
+ * 하나를 `stt.mode` 로 고르고, 이 기기 모델을 카드에서 고르고 받고, 원격 서버 주소·모델·키 사용을 고치고, 연결을 확인한다.
+ * 체인 편집기가 아니다. 방식이 원격을 쓰지 않으면 원격 칸은 흐리게 두고 값은 남긴다.
  *
- * 네트워크는 「연결 확인」을 누를 때만 쓴다(규칙 11).
+ * 네트워크는 「연결 확인」과 모델 「받기」를 누를 때만 쓴다(규칙 11).
  */
-export function SpeechInputSection({
-  speech,
-  save,
-  resultOf,
+export function SpeechTab({
+  view,
+  store,
+  saveSpeech,
+  results,
+  reread,
+  applyPicked,
 }: {
-  speech: SpeechView;
-  save: (field: string, edit: SpeechEdit) => Promise<SaveResult>;
-  resultOf: (field: string) => SaveResult | null;
+  view: ScreenView;
+  store: Store<ScreenEdit>;
+  saveSpeech: Store<SpeechEdit>;
+  results: RowResults;
+  reread: () => void;
+  applyPicked: (saved: Saved) => void;
 }) {
+  const speech = view.speech;
   const mode = speech.mode;
   const transmission = speechTransmissionText(mode, speech.remote);
   return (
     <>
-      <div className="form">
-        <div className="form-row">
-          <span className="form-label">기본 방식</span>
-          <div className="form-control">
-            <ul className="choices" aria-label="음성 인식 방식">
-              {SPEECH_MODES.map((m) => (
-                <li key={m.value}>
-                  <label className="check">
-                    <input
-                      type="radio"
-                      name="speech-mode"
-                      checked={mode === m.value}
-                      onChange={() => void save("speech_mode", { kind: "set_mode", mode: m.value })}
-                    />
-                    <span>{m.label}</span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-            {transmission && <p className="hint">{transmission}</p>}
-            {remoteFirstWithoutModel(mode, speech.default_model_ready) && <DefaultModelMissing />}
-            <SaveNote result={resultOf("speech_mode")} />
-          </div>
-        </div>
-      </div>
-
-      <div className={remoteFieldsDimmed(mode) ? "form dimmed" : "form"}>
-        <h3>원격 서버</h3>
-        <ServerRows speech={speech} save={save} resultOf={resultOf} />
-      </div>
-
+      <Group title="방식">
+        <Row
+          label="기본 방식"
+          hint={SPEECH_MODES.find((m) => m.value === mode)?.label}
+          saved={results.saved("speech_mode")}
+          note={results.note("speech_mode")}
+          changed={{
+            origin: speech.mode_stored ? "stored" : "default",
+            // 「이 기기만」을 고르는 것이 키 지우기다(config.md 「설정 화면: 음성 인식(STT) 방식」).
+            onReset: () => void saveSpeech("speech_mode", { kind: "set_mode", mode: "local" }),
+            field: "기본 방식",
+          }}
+          below={
+            <>
+              {transmission && <p className="hint">{transmission}</p>}
+              {remoteFirstWithoutModel(mode, speech.default_model_ready) && <DefaultModelMissing />}
+            </>
+          }
+        >
+          <Split
+            label="음성 인식 방식"
+            options={SPEECH_MODE_SPLIT}
+            value={mode}
+            onChange={(value) => void saveSpeech("speech_mode", { kind: "set_mode", mode: value })}
+          />
+        </Row>
+      </Group>
       {speech.profiles.length > 0 && (
-        <>
+        <div className="group-note">
           <p className="hint">
             이 프로필은 위 방식을 따르지 않아요. 프로필의 방식은 <a href={hrefOf(ROUTES.profiles)}>프로필</a>에서 고쳐요.
           </p>
@@ -84,135 +96,271 @@ export function SpeechInputSection({
               <li key={p.id}>{profileSpeechText(p)}</li>
             ))}
           </ul>
-        </>
+        </div>
       )}
+
+      <ModelCards view={view} store={store} results={results} reread={reread} applyPicked={applyPicked} />
+
+      <div className={remoteFieldsDimmed(mode) ? "dimmed" : undefined}>
+        <Group title="원격 서버">
+          <ServerRows speech={speech} save={saveSpeech} results={results} />
+        </Group>
+      </div>
       <p className="hint">시간 제한·사전 용어 싣기·다른 원격 서버는 「가져오기·내보내기」에서 내보내 고친 뒤 가져와요.</p>
     </>
   );
 }
 
-/** 글칸 하나. 저장된 값이 바뀌면(저장·다른 곳에서 바뀜) 칸도 따라간다. */
-function useDraft(value: string | null) {
-  const [draft, setDraft] = useState(value ?? "");
-  useEffect(() => setDraft(value ?? ""), [value]);
-  return [draft, setDraft] as const;
+/**
+ * 이 기기 모델 카드 행(D-68): 이름, 크기·한 줄 설명, 언어 칩, 「쓰는 중」 또는 「쓰기」·「받기」. 받기는 그 모델을 `stt.default`
+ * 제공자의 모델로 고른 뒤(쓰기 경로) 받는다(`start_model_download` 는 `stt.default` 모델을 받는다). 진행은 `model-download` 로
+ * 오고 그 카드 아래에 보인다 — 이벤트에 모델 이름이 없어, 이 화면에서 받기를 누른 카드에만 보인다.
+ */
+function ModelCards({
+  view,
+  store,
+  results,
+  reread,
+  applyPicked,
+}: {
+  view: ScreenView;
+  store: Store<ScreenEdit>;
+  results: RowResults;
+  reread: () => void;
+  applyPicked: (saved: Saved) => void;
+}) {
+  const stt = view.stt;
+  const fileChosen = stt.model_path != null;
+  const [download, setDownload] = useState<{ id: string; event: ModelDownload | null; error: string | null } | null>(null);
+  const active = useRef<string | null>(null);
+  useEffect(() => {
+    const off = events.modelDownload.listen((e) => {
+      const id = active.current;
+      if (id == null) return;
+      setDownload((d) => (d?.id === id ? { ...d, event: e.payload } : d));
+      if (["finished", "cancelled", "failed"].includes(e.payload.phase)) {
+        active.current = null;
+        reread();
+      }
+    });
+    return () => void off.then((f) => f());
+  }, [reread]);
+  const use = (choice: CatalogChoice) => store("stt", { kind: "set_catalog_model", id: choice.id });
+  const get = async (choice: CatalogChoice) => {
+    if (!choice.current || fileChosen) {
+      const r = await use(choice);
+      if (r.status !== "saved") return;
+    }
+    active.current = choice.id;
+    setDownload({ id: choice.id, event: null, error: null });
+    const r = await commands.startModelDownload(true);
+    if (r.status === "error") {
+      active.current = null;
+      setDownload({ id: choice.id, event: null, error: commandErrorText(r.error) });
+    }
+  };
+  const pickFile = () =>
+    void commands.pickSttModelFile().then((r) => {
+      if (r.status === "error") results.set("stt", r);
+      else if (r.data) applyPicked(r.data);
+    });
+  const busy = download?.event != null && ["progress", "retrying", "verifying"].includes(download.event.phase);
+  return (
+    <Group title="이 기기 모델">
+      {stt.catalog.map((choice) => {
+        const card = modelCard(choice, fileChosen);
+        const mine = download?.id === choice.id ? download : null;
+        return (
+          <Row
+            key={choice.id}
+            label={choice.name}
+            hint={modelCardLine(choice)}
+            below={mine && <DownloadProgress event={mine.event} error={mine.error} />}
+          >
+            <span className={`chip tone-${card.language.tone}`}>{card.language.label}</span>
+            {card.inUse && (
+              <span className="chip tone-accent">
+                <Icon name="check" />
+                쓰는 중
+              </span>
+            )}
+            {card.action === "use" && (
+              <>
+                <span className="chip tone-muted">받음</span>
+                <button type="button" className="secondary" onClick={() => void use(choice)}>
+                  쓰기
+                </button>
+              </>
+            )}
+            {card.action === "download" &&
+              (mine && busy ? (
+                <button type="button" className="secondary" onClick={() => void commands.cancelModelDownload()}>
+                  멈추기
+                </button>
+              ) : (
+                <button type="button" onClick={() => void get(choice)} disabled={busy}>
+                  받기
+                </button>
+              ))}
+          </Row>
+        );
+      })}
+      <Row
+        label="파일 직접 고르기"
+        hint={
+          stt.model_path ? (
+            <code title={stt.model_path}>{stt.model_path}</code>
+          ) : (
+            <span title="GGUF 모델 파일">카탈로그에 없는 모델 파일을 써요. 검증하지 않아요.</span>
+          )
+        }
+      >
+        {fileChosen && (
+          <span className="chip tone-accent">
+            <Icon name="check" />
+            쓰는 중
+          </span>
+        )}
+        <button type="button" className="secondary" onClick={pickFile}>
+          {fileChosen ? "다른 파일 고르기" : "파일 고르기"}
+        </button>
+      </Row>
+      <ModelGroupNote view={view} results={results} />
+    </Group>
+  );
 }
 
-function ServerRows({
-  speech,
-  save,
-  resultOf,
-}: {
-  speech: SpeechView;
-  save: (field: string, edit: SpeechEdit) => Promise<SaveResult>;
-  resultOf: (field: string) => SaveResult | null;
-}) {
-  const remote = speech.remote;
-  const [url, setUrl] = useDraft(remote?.base_url ?? null);
-  const [model, setModel] = useDraft(remote?.model ?? null);
-  if (!remote) {
-    // 처음엔 주소와 모델을 함께 저장한다(원격 제공자를 만들고 `stt.remote` 를 쓴다).
-    return (
-      <div className="form-row">
-        <span className="form-label">주소·모델</span>
-        <div className="form-control">
-          <form
-            className="inline-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void save("remote_server", { kind: "set_server", base_url: url, model });
-            }}
-          >
-            <input
-              aria-label="원격 서버 주소"
-              spellCheck={false}
-              placeholder="http://100.64.0.10:8080/v1"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-            />
-            <input
-              aria-label="원격 모델"
-              spellCheck={false}
-              placeholder="whisper-large-v3-turbo"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-            />
-            <button type="submit" disabled={!url.trim() || !model.trim()}>
-              저장
-            </button>
-          </form>
-          <p className="hint">OpenAI 전사 API 형식의 서버예요(whisper.cpp 서버 등). 주소는 버전 경로(/v1)까지 적어요.</p>
-          <SaveNote result={resultOf("remote_server")} />
+/** 모델 칸의 결과(고르기·파일 고르기)와 안내. 카드마다가 아니라 묶음 끝에 하나 둔다(고르는 칸이 하나라서). */
+function ModelGroupNote({ view, results }: { view: ScreenView; results: RowResults }) {
+  const note = results.note("stt");
+  const saved = results.saved("stt");
+  const remoteOnly = view.speech.mode === "remote_only";
+  if (!note && saved == null && !remoteOnly) return null;
+  return (
+    <Row
+      label={<span className="visually-hidden">모델 고르기 결과</span>}
+      saved={saved}
+      note={note}
+      hint={remoteOnly ? REMOTE_ONLY_MODEL_TEXT : undefined}
+    />
+  );
+}
+
+function DownloadProgress({ event, error }: { event: ModelDownload | null; error: string | null }) {
+  if (error) return <p className="row-error tone-text tone-error" role="alert">{error}</p>;
+  const shown = event ? downloadView(event) : { text: "받기를 시작하는 중이에요", percent: null, tone: "info" as Tone };
+  return (
+    <div className="model-progress">
+      {shown.percent != null && (
+        <div className="meter" role="progressbar" aria-label="받기 진행" aria-valuemin={0} aria-valuemax={100} aria-valuenow={shown.percent}>
+          <i style={{ width: `${shown.percent}%` }} />
         </div>
-      </div>
-    );
-  }
+      )}
+      <p className={`tone-text tone-${shown.tone}`} role="status">
+        {shown.text}
+      </p>
+    </div>
+  );
+}
+
+function ServerRows({ speech, save, results }: { speech: SpeechView; save: Store<SpeechEdit>; results: RowResults }) {
+  const remote = speech.remote;
+  if (!remote) return <NewServerRow save={save} results={results} />;
   return (
     <>
-      <div className="form-row">
-        <span className="form-label">서버 주소</span>
-        <div className="form-control">
-          <form
-            className="inline-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void save("remote_url", { kind: "set_base_url", base_url: url });
-            }}
-          >
-            <input aria-label="원격 서버 주소" spellCheck={false} value={url} onChange={(e) => setUrl(e.target.value)} />
-            <button type="submit" disabled={!url.trim() || url.trim() === remote.base_url}>
-              저장
-            </button>
-          </form>
-          <SaveNote result={resultOf("remote_url")} />
-        </div>
-      </div>
-      <div className="form-row">
-        <span className="form-label">모델</span>
-        <div className="form-control">
-          <form
-            className="inline-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void save("remote_model", { kind: "set_model", model });
-            }}
-          >
-            <input aria-label="원격 모델" spellCheck={false} value={model} onChange={(e) => setModel(e.target.value)} />
-            <button type="submit" disabled={!model.trim() || model.trim() === remote.model}>
-              저장
-            </button>
-          </form>
-          <p className="hint">서버의 모델 이름이에요. whisper.cpp 서버는 무시하지만 비울 수 없어요.</p>
-          <SaveNote result={resultOf("remote_model")} />
-        </div>
-      </div>
-      <div className="form-row">
-        <span className="form-label">인증 키</span>
-        <div className="form-control">
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={remote.key != null}
-              disabled={remote.key_env}
-              onChange={(e) => void save("remote_key", { kind: "set_use_key", on: e.target.checked })}
-            />
-            <span>키 사용</span>
-          </label>
-          {remote.key != null && <RemoteKeyRow name={remote.key} env={remote.key_env} />}
-          <SaveNote result={resultOf("remote_key")} />
-        </div>
-      </div>
-      <div className="form-row">
-        <span className="form-label">연결 확인</span>
-        <div className="form-control">
-          <ConnectionCheck />
-        </div>
-      </div>
+      <Row label="서버 주소" saved={results.saved("remote_url")} note={results.note("remote_url")}>
+        <CommitInput
+          aria-label="원격 서버 주소"
+          value={remote.base_url}
+          onCommit={(draft) => {
+            const base_url = commitText(draft, remote.base_url);
+            if (base_url) void save("remote_url", { kind: "set_base_url", base_url });
+          }}
+        />
+      </Row>
+      <Row
+        label="모델"
+        hint="서버의 모델 이름이에요. whisper.cpp 서버는 무시하지만 비울 수 없어요."
+        saved={results.saved("remote_model")}
+        note={results.note("remote_model")}
+      >
+        <CommitInput
+          aria-label="원격 모델"
+          value={remote.model}
+          onCommit={(draft) => {
+            const model = commitText(draft, remote.model);
+            if (model) void save("remote_model", { kind: "set_model", model });
+          }}
+        />
+      </Row>
+      <Row
+        label="인증 키"
+        saved={results.saved("remote_key")}
+        note={results.note("remote_key")}
+        below={remote.key != null && <RemoteKeyRow name={remote.key} env={remote.key_env} />}
+      >
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={remote.key != null}
+            disabled={remote.key_env}
+            onChange={(e) => void save("remote_key", { kind: "set_use_key", on: e.target.checked })}
+          />
+          <span>키 사용</span>
+        </label>
+      </Row>
+      <ConnectionCheck />
     </>
   );
 }
 
-/** 「키 사용」을 켰을 때의 키 줄: 「API 키」 절과 같은 줄(`KeyRow`). 키 상태는 이 칸을 열 때와 설정이 바뀐 뒤 읽는다. */
+/**
+ * 원격 제공자가 없을 때: 주소와 모델을 함께 저장한다(원격 제공자를 만들고 `stt.remote` 를 쓴다). 둘 다 적힌 뒤 어느 칸에서든
+ * `Enter`·칸을 떠나면 저장한다. 한 칸만 적고 떠나면 쓰지 않는다(혼자서는 저장할 수 없다).
+ */
+function NewServerRow({ save, results }: { save: Store<SpeechEdit>; results: RowResults }) {
+  const [url, setUrl] = useState("");
+  const [model, setModel] = useState("");
+  const sent = useRef<string | null>(null);
+  const commit = () => {
+    const pair = `${url.trim()}\n${model.trim()}`;
+    if (!url.trim() || !model.trim() || sent.current === pair) return;
+    sent.current = pair;
+    void save("remote_server", { kind: "set_server", base_url: url.trim(), model: model.trim() });
+  };
+  const onKeyDown = (e: KeyboardEvent) => e.key === "Enter" && commit();
+  return (
+    <Row
+      label="주소·모델"
+      hint="OpenAI 전사 API 형식의 서버예요(whisper.cpp 서버 등). 주소는 버전 경로(/v1)까지 적어요."
+      saved={results.saved("remote_server")}
+      note={results.note("remote_server")}
+    >
+      <input
+        type="text"
+        aria-label="원격 서버 주소"
+        spellCheck={false}
+        placeholder="http://100.64.0.10:8080/v1"
+        value={url}
+        onChange={(e) => setUrl(e.target.value)}
+        onBlur={commit}
+        onKeyDown={onKeyDown}
+      />
+      <input
+        type="text"
+        aria-label="원격 모델"
+        spellCheck={false}
+        placeholder="whisper-large-v3-turbo"
+        value={model}
+        onChange={(e) => setModel(e.target.value)}
+        onBlur={commit}
+        onKeyDown={onKeyDown}
+      />
+    </Row>
+  );
+}
+
+/** 「키 사용」을 켰을 때의 키 줄: 「API 키」 화면과 같은 줄(`KeyRow`). 키 상태는 이 칸을 열 때와 설정이 바뀐 뒤 읽는다. */
 function RemoteKeyRow({ name, env }: { name: string; env: boolean }) {
   const [keys, setKeys] = useState<ApiKeyView[] | null>(null);
   const gate = useRef(commandGate()).current;
@@ -231,7 +379,7 @@ function RemoteKeyRow({ name, env }: { name: string; env: boolean }) {
       <KeyRow apiKey={key} gate={gate} onChanged={setKeys} />
     </ul>
   ) : (
-    <p className="hint">키 상태를 찾지 못했어요. 「API 키」 절에서 확인해 주세요.</p>
+    <p className="hint">키 상태를 찾지 못했어요. 「API 키」 화면에서 확인해 주세요.</p>
   );
 }
 
@@ -250,18 +398,15 @@ function ConnectionCheck() {
   };
   const shown = result ? remoteCheckText(result) : null;
   return (
-    <>
+    <Row
+      label="연결 확인"
+      hint="저장된 주소·모델·키로 1초짜리 무음을 한 번 보내요. 받아쓴 내용과 사전은 싣지 않아요."
+      note={error ? { text: error, tone: "error", details: [] } : shown ? { ...shown, details: [] } : null}
+    >
       <button type="button" className="secondary" disabled={running} onClick={() => void run()}>
         {running ? "확인하는 중" : "연결 확인"}
       </button>
-      {shown && (
-        <p className={`tone-text tone-${shown.tone}`} role="status">
-          {shown.text}
-        </p>
-      )}
-      {error && <p className="tone-text tone-error">{error}</p>}
-      <p className="hint">저장된 주소·모델·키로 1초짜리 무음을 한 번 보내요. 받아쓴 내용과 사전은 싣지 않아요.</p>
-    </>
+    </Row>
   );
 }
 
@@ -276,7 +421,7 @@ function DefaultModelMissing() {
           type="button"
           className="secondary"
           onClick={() =>
-            void commands.startModelDownload().then((r) => setError(r.status === "error" ? commandErrorText(r.error) : null))
+            void commands.startModelDownload(false).then((r) => setError(r.status === "error" ? commandErrorText(r.error) : null))
           }
         >
           받기

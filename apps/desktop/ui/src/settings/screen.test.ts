@@ -36,7 +36,8 @@ test("단축키 칸 문구: 없으면 「없음」, 이름은 사람이 읽는 �
   assert.equal(hotkeyText({ action: "paste_last", keys: null, origin: "default" }, true), "없음");
   assert.equal(hotkeyText({ action: "record", keys: "right_option", origin: "default" }, true), "오른쪽 ⌥ Option");
   assert.equal(HOTKEY_TITLES.record, "녹음");
-  assert.equal(Object.keys(HOTKEY_TITLES).length, 5);
+  assert.equal(HOTKEY_TITLES.edit_selection, "선택 텍스트 고치기");
+  assert.equal(Object.keys(HOTKEY_TITLES).length, 6);
 });
 
 test("언어: 한국어, 영어, 자동 감지(null)", () => {

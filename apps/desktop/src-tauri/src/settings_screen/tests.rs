@@ -404,6 +404,151 @@ fn always_registered_hotkeys_refuse_typing_keys_but_cancel_does_not() {
     );
 }
 
+/// D-68 「기본 설정」: 「선택 텍스트 고치기」(`edit_selection`) 칸. 키만 고르고 방식은 저장된 값을 둔다. 「없음」·되돌리기도
+/// 녹음 칸처럼 키 자리만 바꾼다 — 방식을 정해 둔 사용자가 「없음」을 눌러도 방식이 지워지지 않는다.
+#[test]
+fn the_edit_selection_field_sets_clears_and_resets_only_its_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = stored(&runtime);
+    let edit_selection = |view: &ScreenView| field(view, HotkeyName::EditSelection).clone();
+
+    let shown = edit_selection(&view(&runtime));
+    assert_eq!((shown.keys, shown.origin), (None, Origin::Default));
+
+    // 늘 등록되는 단축키라 입력 키는 받지 않는다(D-36).
+    let messages = rejected(edit(
+        &runtime,
+        ScreenEdit::SetHotkey {
+            action: HotkeyName::EditSelection,
+            keys: "a".into(),
+        },
+    ));
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("hotkeys.edit_selection")),
+        "{messages:?}"
+    );
+    assert_eq!(stored(&runtime), before);
+
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::SetHotkey {
+            action: HotkeyName::EditSelection,
+            keys: "ctrl+alt+e".into(),
+        },
+    ));
+    assert_eq!(
+        config_at(&stored(&runtime), "hotkeys.edit_selection"),
+        Some(&json!({ "keys": "ctrl+alt+e" }))
+    );
+    let shown = edit_selection(&view);
+    assert_eq!(
+        (shown.keys.as_deref(), shown.origin),
+        (Some("ctrl+alt+e"), Origin::Stored)
+    );
+
+    // 가져오기로 방식을 정해 둔 것은 키를 바꾸고 「없음」으로 해도 남는다.
+    import_hotkeys(
+        &runtime,
+        json!({ "edit_selection": { "keys": "ctrl+alt+e", "mode": "toggle" } }),
+    );
+    saved(edit(
+        &runtime,
+        ScreenEdit::SetHotkey {
+            action: HotkeyName::EditSelection,
+            keys: "ctrl+alt+r".into(),
+        },
+    ));
+    assert_eq!(
+        config_at(&stored(&runtime), "hotkeys.edit_selection"),
+        Some(&json!({ "keys": "ctrl+alt+r", "mode": "toggle" }))
+    );
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::NoHotkey {
+            action: HotkeyName::EditSelection,
+        },
+    ));
+    assert_eq!(
+        config_at(&stored(&runtime), "hotkeys.edit_selection"),
+        Some(&json!({ "keys": null, "mode": "toggle" }))
+    );
+    let shown = edit_selection(&view);
+    assert_eq!((shown.keys, shown.origin), (None, Origin::Stored));
+
+    // 되돌리기는 키 자리만 지운다(방식만 남은 맵은 「바뀜」이 아니다).
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::Reset {
+            field: ScreenField::Hotkey(HotkeyName::EditSelection),
+        },
+    ));
+    assert_eq!(
+        config_at(&stored(&runtime), "hotkeys.edit_selection"),
+        Some(&json!({ "mode": "toggle" }))
+    );
+    let shown = edit_selection(&view);
+    assert_eq!((shown.keys, shown.origin), (None, Origin::Default));
+
+    // 줄임 꼴(문자열)이면 되돌리기가 그 자리를 지운다.
+    import_hotkeys(&runtime, json!({ "edit_selection": "ctrl+alt+e" }));
+    saved(edit(
+        &runtime,
+        ScreenEdit::Reset {
+            field: ScreenField::Hotkey(HotkeyName::EditSelection),
+        },
+    ));
+    assert_eq!(config_at(&stored(&runtime), "hotkeys.edit_selection"), None);
+}
+
+/// D-68 「기본 설정」: 모델 카드의 한 줄 설명은 카탈로그 `recommended` 에서, 받음·받기는 모델 저장소에서 온다.
+/// 화면 값은 모델 저장소를 읽지 않고(`None`), 명령이 `mark_catalog_downloaded` 로 채운다.
+#[test]
+fn catalog_cards_carry_the_recommendation_and_whether_each_file_is_downloaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let mut view = view(&runtime);
+    let recommended = |view: &ScreenView, id: &str| {
+        view.stt
+            .catalog
+            .iter()
+            .find(|m| m.id.eq_ignore_ascii_case(id))
+            .unwrap()
+            .recommended
+    };
+    assert_eq!(
+        recommended(&view, "qwen3-asr-1.7b"),
+        Some(CatalogRecommendation::Default)
+    );
+    assert_eq!(
+        recommended(&view, "whisper-small"),
+        Some(CatalogRecommendation::LowSpec)
+    );
+    assert_eq!(recommended(&view, "whisper-large-v3-turbo"), None);
+    assert!(view.stt.catalog.iter().all(|m| m.downloaded.is_none()));
+
+    let stored = runtime.stored_settings().unwrap();
+    mark_catalog_downloaded(&mut view.stt, &stored.set, |model, file| {
+        // 지금 양자화의 파일을 본다(크기와 같은 파일).
+        assert_eq!(file.quant, model.default_quant);
+        model.id == "whisper-small"
+    });
+    let downloaded: Vec<_> = view
+        .stt
+        .catalog
+        .iter()
+        .map(|m| (m.id.as_str(), m.downloaded))
+        .collect();
+    assert!(
+        downloaded
+            .iter()
+            .all(|(id, d)| *d == Some(*id == "whisper-small")),
+        "{downloaded:?}"
+    );
+}
+
 #[test]
 fn recording_a_hotkey_keeps_the_mode_and_reads_every_binding_form() {
     let dir = tempfile::tempdir().unwrap();

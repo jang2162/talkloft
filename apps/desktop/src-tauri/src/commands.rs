@@ -666,12 +666,14 @@ pub async fn model_status(shell: State<'_, Shell>) -> Result<ModelStatus> {
     .await
 }
 
-/// 받기 시작. 진행은 `model-download` 이벤트로 오고, 끝나면 모델을 올린다. 받는 동안 다른 단계를 진행해도 된다.
+/// `stt.default` 모델 받기 시작. 진행은 `model-download` 이벤트로 오고, 끝나면 모델을 올린다. 받는 동안 다른 단계를
+/// 진행해도 된다. `busy_is_error` 면 다른 파일을 받는 중일 때 `model_download_busy` 다 — 기본 설정의 모델 카드는 그
+/// 카드 아래에 진행을 보이므로, 다른 파일의 진행을 그 카드의 것으로 보이면 안 된다(이벤트에 파일 이름이 없다).
 #[tauri::command]
 #[specta::specta]
-pub async fn start_model_download(shell: State<'_, Shell>) -> Result<()> {
+pub async fn start_model_download(shell: State<'_, Shell>, busy_is_error: bool) -> Result<()> {
     let services = Arc::clone(services(&shell)?);
-    blocking(move || services.start_download()).await?
+    blocking(move || services.start_download(busy_is_error)).await?
 }
 
 #[tauri::command]
@@ -707,12 +709,13 @@ pub fn practice_info(shell: State<'_, Shell>) -> Result<PracticeInfo> {
 }
 
 /// 누른 키를 하나 기록해 설정 표기로 돌려준다(onboarding.md 「단축키 연습」: 누른 키를 그대로 기록). 저장하지 않는다 —
-/// 부른 화면이 자기 쓰기 경로 길로 저장한다. 기록하는 동안 전역 단축키는 풀려 있다.
+/// 부른 화면이 자기 쓰기 경로 길로 저장한다. 기록하는 동안 전역 단축키는 풀려 있다. `none` 은 그 칸에 「없음」이 있는가다
+/// (있으면 수정 키 없는 Delete 가 `none`, 없으면 Delete 는 아무것도 하지 않는다, D-68).
 #[tauri::command]
 #[specta::specta]
-pub async fn record_hotkey(shell: State<'_, Shell>) -> Result<RecordedHotkey> {
+pub async fn record_hotkey(shell: State<'_, Shell>, none: bool) -> Result<RecordedHotkey> {
     let services = Arc::clone(services(&shell)?);
-    blocking(move || services.record_hotkey()).await?
+    blocking(move || services.record_hotkey(none)).await?
 }
 
 /// 기록 중인 [`record_hotkey`] 를 멈춘다(결과는 `cancelled`).

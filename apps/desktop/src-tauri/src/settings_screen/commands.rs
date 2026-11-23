@@ -38,6 +38,9 @@ fn view(services: &Services) -> Result<ScreenView> {
     stt::mark_default_model_ready(&mut view.speech, &loaded.set, |model, file| {
         crate::model_setup::file_ready(models, model, file)
     });
+    super::mark_catalog_downloaded(&mut view.stt, &loaded.set, |model, file| {
+        crate::model_setup::file_ready(models, model, file)
+    });
     Ok(view)
 }
 
@@ -206,14 +209,34 @@ pub async fn api_keys(shell: State<'_, Shell>) -> Result<Vec<ApiKeyView>> {
     blocking(move || keys(&services)).await?
 }
 
-/// API 키를 보안 저장소의 `keychain:<name>` 에 넣고 키 상태를 다시 읽는다.
+/// 키를 넣거나 지운 결과: 다시 읽은 키 상태와, 키를 다시 읽어 구성을 다시 만든 결과(`Runtime::reload`). 창 안에서 한
+/// 일이라 토스트로 알리지 않으므로(config.md 「설정 창의 틀」) 화면이 키 줄 옆에 보인다.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct KeysChanged {
+    pub keys: Vec<ApiKeyView>,
+    /// 새 구성을 적용했는가. `false` 면 이전 구성을 계속 쓴다.
+    pub applied: bool,
+    /// 적용하지 못한 이유와 경고(몫·키 경로와 사유). 키 값은 싣지 않는다.
+    pub messages: Vec<String>,
+}
+
+fn keys_changed(services: &Services) -> Result<KeysChanged> {
+    let reloaded = services.reload_keys();
+    Ok(KeysChanged {
+        keys: keys(services)?,
+        applied: reloaded.applied,
+        messages: reloaded.messages,
+    })
+}
+
+/// API 키를 보안 저장소의 `keychain:<name>` 에 넣고 키를 다시 읽는다.
 #[tauri::command]
 #[specta::specta]
 pub async fn set_api_key(
     shell: State<'_, Shell>,
     name: String,
     key: String,
-) -> Result<Vec<ApiKeyView>> {
+) -> Result<KeysChanged> {
     let key = SecretString::from(key);
     let services = Arc::clone(services(&shell)?);
     blocking(move || {
@@ -223,15 +246,14 @@ pub async fn set_api_key(
             .set_api_key(&name, key)
             .map_err(|e| CommandError::Keychain.logged(e))?;
         tracing::info!("api key stored");
-        services.reload_keys();
-        keys(&services)
+        keys_changed(&services)
     })
     .await?
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn delete_api_key(shell: State<'_, Shell>, name: String) -> Result<Vec<ApiKeyView>> {
+pub async fn delete_api_key(shell: State<'_, Shell>, name: String) -> Result<KeysChanged> {
     let services = Arc::clone(services(&shell)?);
     blocking(move || {
         services
@@ -240,8 +262,7 @@ pub async fn delete_api_key(shell: State<'_, Shell>, name: String) -> Result<Vec
             .delete_api_key(&name)
             .map_err(|e| CommandError::Keychain.logged(e))?;
         tracing::info!("api key deleted");
-        services.reload_keys();
-        keys(&services)
+        keys_changed(&services)
     })
     .await?
 }

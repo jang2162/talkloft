@@ -56,6 +56,7 @@ flowchart LR
 ### 기본 설정
 
 - 탭 3개: **입력 · 음성 인식 · 정리**. 입력 = 단축키·녹음 방식·마이크·언어, 음성 인식 = STT 방식·모델·원격 서버(D-55 칸), 정리 = LLM 방식·키·서버(D-48 칸).
+- 입력 탭의 단축키 묶음에 「선택 텍스트 고치기」(`edit_selection`, 기본값 없음, D-20) 칸을 둔다. 시안이 그린 칸이라 사용자 결정(시안 승인)이다. 키만 고르고 동작 방식은 저장된 값(없으면 기본 hybrid)을 그대로 둔다. 거름 판정(수정 키 없는 입력 키·Shift만 붙인 입력 키 거부, D-36)과 기록 중 `Delete` = 「없음」은 다른 늘 등록되는 단축키 칸과 같다.
 - 단축키는 키캡을 누르면 기록을 시작한다. 「없음」은 기록 중에 `Delete` 다. 그래서 `Delete` 단독은 단축키로 기록되지 않는다. 녹음 단축키에는 「없음」이 없다(기록 중 `Delete` 는 아무것도 하지 않는다). 바뀐 행에만 되돌리기 아이콘과 점.
 - 2~3개 선택은 분할 버튼으로 한눈에 보인다.
 - **녹음 방식은 네 가지(hybrid 기본, `push_to_talk`, `toggle`, `double_tap`, D-16) 모두 화면에서 고른다.** 시안의 두 칸(「누르고 있기 / 켜고 끄기」)으로 줄이지 않는다. 꼴은 4칸 분할 버튼이나 2칸 + 「자세히」 중 구현에서 고른다. 프로필 전용 단축키의 녹음 방식도 같다.
@@ -132,6 +133,7 @@ flowchart LR
 | workspace.md 「데스크톱 UI」 | 설정 창의 내비 4묶음, 「홈」, 설정 도우미를 내비에서 뺌 | 설계 갱신 |
 | config.md 「1단계 설정 화면」, D-27 「1단계 설정 화면 범위」 | 기본 설정 3탭, 사전 화면 재구성, 바뀐 칸에만 되돌리기, 저장 방식 하나 | D-27 보완(범위·저장 규칙은 그대로) |
 | config.md·onboarding.md 「단축키 연습」의 키 기록 | 기록 중 `Delete` = 「없음」 | 보완 |
+| config.md 「1단계 설정 화면」 단축키 칸, D-20 | `edit_selection` 칸을 화면에 둠(지금은 가져오기로만 정함) | 보완 |
 | config.md 「설정 화면: 정리 방식(LLM)」, D-48 | 「정리」 탭 안으로 | D-48 보완 |
 | config.md 「설정 화면: 음성 인식(STT) 방식」, D-55 | 「음성 인식」 탭 안으로 | D-55 보완 |
 | config.md 「설정 화면: 통계의 타이핑 속도」, stats-dashboard.md 「화면」 | 칸 자리를 카드 정보 단추로 | 보완(쓰기 규칙 그대로) |
@@ -158,6 +160,7 @@ flowchart LR
 | 사전 | 규칙마다 최근 30일 적용 횟수 | 통계 보고서는 많이 쓰인 규칙 10개와 안 쓰인 규칙만 | 규칙마다의 횟수(D-57 대로 행 고르기는 store SQL, 합계는 core) |
 | 사전 | 행 안에서 규칙 고치기(자리 유지) | `ScreenEdit::PutReplacement`(같은 `match` 면 그 자리)·`RemoveReplacement` | `match` 를 바꿔도 `position` 을 지키는 쓰기 |
 | 프로필 | 이름에서 `id` 만들기 | `id` 는 사용자 입력 | 만드는 규칙(한글 이름, 겹치면 뒤에 번호) |
+| 기본 설정 | 「선택 텍스트 고치기」 칸 | 화면 값 `HotkeyField.action` 의 `HotkeyName` 은 `Record`·`Cancel`·`PasteLast`·`RetryLast`·`FixLast` 뿐이라 `edit_selection` 이 오지 않는다 | `HotkeyName` 에 `edit_selection` 을 더해 화면 값·키 저장(`set_hotkey`)·「없음」(`no_hotkey`)·되돌리기가 그 칸을 받게 하고 `bindings.ts` 를 다시 만든다 |
 | 기본 설정 | 기록 중 `Delete` = 「없음」 | 기록기는 `Delete` 를 키로 기록 | 기록기 결과에 「없음」(`record_hotkey`·platform 기록기) |
 | 기본 설정 | 마이크 음량 막대 | `start_level_preview`·`stop_level_preview` | 없음 |
 | 기본 설정 | 모델 카드의 언어 칩 | 카탈로그 보기의 `korean_and_english` | 없음 |

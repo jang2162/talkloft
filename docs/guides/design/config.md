@@ -420,7 +420,7 @@ flowchart LR
 
 | 화면·탭 | 항목 | 쓰는 키 |
 | --- | --- | --- |
-| 기본 설정 · 입력 | 녹음 단축키(누른 키를 기록, 동작 방식), 전역 단축키(`cancel`, `paste_last`, `retry_last`, `fix_last`) | `hotkeys.*` |
+| 기본 설정 · 입력 | 녹음 단축키(누른 키를 기록, 동작 방식), 전역 단축키(`cancel`, `paste_last`, `retry_last`, `fix_last`), 「선택 텍스트 고치기」(`edit_selection`, 기본값 없음, D-68) | `hotkeys.*` |
 | 기본 설정 · 입력 | 입력 장치(목록에서 고르기, 기본 장치)와 음량 막대 | `audio.input_device` |
 | 기본 설정 · 입력 | 언어(한국어, 영어, 자동 감지) | `stt.language` |
 | 기본 설정 · 음성 인식 | STT 모델: 카탈로그 모델 고르기, 또는 GGUF 파일 고르기(절대 경로) | `stt.providers.<stt.default>.model`·`model_path`(하나를 쓰면 다른 하나는 지운다) |
@@ -430,7 +430,7 @@ flowchart LR
 
 - 칸을 바꾸면 그 값 하나를 쓰기 경로로 저장한다. 검증 오류면 칸 옆에 보이고 저장하지 않는다.
 - 칸 옆 오류는 몫·키 경로·이유로 나뉜 한 타입(`FieldError`)이고 첫 실행 안내도 같이 쓴다. 저장하지 않은 까닭인 오류만 싣고 경고는 싣지 않는다. 화면은 「키 경로: 이유」 한 줄로 보이고, 기기 설정이 아닌 몫(가져오기·되돌리기 확인에서 온 오류)이면 앞에 몫 이름을 붙인다.
-- 단축키 칸의 누른 키 기록은 첫 실행 안내와 같은 기록기다([첫 실행 안내](onboarding.md) 「단축키 연습」). 화면에 칸이 있는 늘 등록되는 단축키(녹음, `paste_last`·`retry_last`·`fix_last`)는 수정 키 없는 입력 키와 Shift만 붙인 입력 키를 저장하기 전에 거른다(판정은 `talkloft_config::hotkey::typing_key_refusal`이고 화면은 `talkloft_platform::hotkey::record_key_refusal`로 부른다, [단축키와 프로필](hotkeys-profiles.md) 「녹음 단축키 동작 방식」, D-36). 칸이 없는 `edit_selection`·프로필 단축키는 쓰기 경로의 설정 검증이 같은 판정으로 거부한다. 단축키 칸은 키캡을 누르면 기록을 시작하고, 기록 중에 `Delete` 를 누르면 「없음」(`null`)이다(D-68). 그래서 `Delete` 단독은 단축키로 기록되지 않는다. 녹음 단축키에는 「없음」을 두지 않는다(받아쓰기를 못 하게 된다. 필요하면 가져오기로 넣는다). 녹음 단축키를 기록하는 중의 `Delete` 는 아무것도 하지 않는다.
+- 단축키 칸의 누른 키 기록은 첫 실행 안내와 같은 기록기다([첫 실행 안내](onboarding.md) 「단축키 연습」). 화면에 칸이 있는 늘 등록되는 단축키(녹음, `paste_last`·`retry_last`·`fix_last`·`edit_selection`)는 수정 키 없는 입력 키와 Shift만 붙인 입력 키를 저장하기 전에 거른다(판정은 `talkloft_config::hotkey::typing_key_refusal`이고 화면은 `talkloft_platform::hotkey::record_key_refusal`로 부른다, [단축키와 프로필](hotkeys-profiles.md) 「녹음 단축키 동작 방식」, D-36). 프로필 단축키는 프로필 화면 「대상」 탭의 칸이 같은 판정으로 거르고, 가져오기 등 화면 밖에서 온 값은 쓰기 경로의 설정 검증이 같은 판정으로 거부한다. `edit_selection` 칸은 키만 고르고 동작 방식은 저장된 값(없으면 hybrid)을 그대로 둔다(아래 「쓰기 경로」의 `Change::SetHotkeyBinding`). 단축키 칸은 키캡을 누르면 기록을 시작하고, 기록 중에 `Delete` 를 누르면 「없음」(`null`)이다(D-68). 그래서 `Delete` 단독은 단축키로 기록되지 않는다. 녹음 단축키에는 「없음」을 두지 않는다(받아쓰기를 못 하게 된다. 필요하면 가져오기로 넣는다). 녹음 단축키를 기록하는 중의 `Delete` 는 아무것도 하지 않는다.
 - 녹음 방식은 네 가지(`hybrid`·`push_to_talk`·`toggle`·`double_tap`, [단축키와 프로필](hotkeys-profiles.md) 「녹음 단축키 동작 방식」) 모두 고른다. 꼴은 4칸 분할 버튼이나 2칸 + 「자세히」다(D-68).
 - 입력 장치의 「시스템 기본 장치」는 `audio.input_device: default`를 쓴다(첫 실행 안내 3단계도 같다). 「기본값으로」는 키를 지운다.
 - 음량 막대는 고른 장치가 실제로 들리는지 보인다. 마이크는 입력 탭이 보이고 설정 창에 포커스가 있는 동안만 열고, 녹음을 시작하면 닫는다. 첫 실행 안내 3단계의 음량 확인과 같은 명령(`start_level_preview`·`stop_level_preview`)이다(D-68).

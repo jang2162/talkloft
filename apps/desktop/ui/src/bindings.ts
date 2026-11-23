@@ -954,6 +954,14 @@ export type PickOutcome =
 /**  검증에 실패해 아무것도 쓰지 않았다(단축키 겹침 등). 설정 화면과 같은 칸 옆 오류다. */
 { kind: "rejected"; errors: FieldError[] };
 
+/**  정리를 맡은 LLM 체인 칸. 표시 이름은 화면이 `model` 로 만든다(pill/view.ts `modelLabel`). */
+export type PillLlm = {
+	/**  설정의 제공자 이름(`llm.providers` 의 키). */
+	provider: string,
+	/**  그 제공자 설정의 `model`. 설정에서 제공자를 찾지 못하면 `None`(화면은 제공자 이름을 보인다). */
+	model: string | null,
+};
+
 /**  알약에 보일 프로필(이름은 프로필 `name`, 없으면 `id`). */
 export type PillProfile = {
 	id: string,
@@ -977,6 +985,23 @@ export type PillSelection = {
 	command: boolean,
 };
 
+/**  처리 중 알약의 단계(floating-ui.md 「상태와 화면」의 처리). */
+export type PillStage = 
+/**  키를 뗀(`retry_last` 는 누른) 뒤 STT 꼬리를 받아쓰는 중. 1단계. */
+{ kind: "transcribing" } | 
+/**  받아쓴 것을 정리하는 중. 2단계. */
+{ kind: "cleaning"; 
+/**
+ *  지금 부르는 LLM 체인 칸. 체인이 다음 칸으로 넘어가면 그 칸으로 다시 온다. LLM 을 부르기 전과 부르지 않는
+ *  발화(짧은 발화, 정리 끔)는 `None` 이다.
+ */
+llm: PillLlm | null; 
+/**
+ *  `llm` 의 준비 운전(모델 올리기)이 끝나기를 기다리는 중이다(D-60). 알약은 「정리 중」 대신 「모델을 올리는
+ *  중」을 보인다.
+ */
+loading_model: boolean };
+
 /**
  *  녹음 알약 상태(floating-ui.md 「상태와 화면」의 1단계 범위: 숨김·녹음·처리). 알림은 처리 뒤 잠깐 보인다.
  * 
@@ -990,16 +1015,15 @@ started_at_ms: number | null;
  *  읽으면 녹음이 시작된 뒤에 같은 녹음 상태가 이것을 채워 다시 온다.
  */
 selection: PillSelection | null } | { state: "processing"; profile: PillProfile | null; 
+/**  지금 처리 단계. 단계가 바뀔 때마다(받아쓰기 꼬리 → 정리, 정리 중 체인이 다음 칸으로 넘어감) 다시 온다. */
+stage: PillStage; 
 /**
- *  지금 정리를 맡은 LLM 제공자(설정의 제공자 이름). 키를 뗀 뒤 STT 꼬리를 처리하는 동안과 LLM 을 부르지 않는
- *  발화(짧은 발화, 정리 끔)는 `None` 이다. 체인이 다음 제공자로 넘어가면 그 이름으로 다시 온다.
+ *  이 발화의 처리 단계 수. 알약의 진행선이 이 수로 나눠 채운다(floating-ui.md 「상태와 화면」).
+ * 
+ *  지금은 늘 [`PROCESSING_STAGES`] 다. LLM 을 부르지 않는 발화(짧은 발화, 정리 끔)도 정리 단계(사전 치환·입력)를
+ *  지나며 「정리 중」으로 보인다 — 짧은 발화인지는 STT 꼬리가 끝나야 알므로 키를 뗀 때 1단계로 셀 수 없다.
  */
-llm_provider: string | null; 
-/**
- *  `llm_provider` 의 준비 운전(모델 올리기)이 끝나기를 기다리는 중이다(D-60). 알약은 「정리 중」 대신 「모델을
- *  올리는 중」을 보인다.
- */
-loading_model: boolean } | { state: "notice"; notice: Notice; 
+stages: number } | { state: "notice"; notice: Notice; 
 /**
  *  다음 녹음 중에 끝난 앞 발화의 알림이다. 녹음 중에는 알약이 녹음을 보이므로 그 녹음의 처리가 끝난 뒤 보인다
  *  (text-insertion.md 「붙여넣을 수 없는 경우」의 알림).

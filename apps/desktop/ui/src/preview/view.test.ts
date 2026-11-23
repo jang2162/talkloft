@@ -16,19 +16,21 @@ import {
   changeMark,
   clampIndex,
   commandNote,
-  headerParts,
-  keyHints,
+  allKeys,
+  chipRow,
+  headLine,
+  keyCaps,
   noteText,
   segmentBusyText,
   opLabel,
   panelKey,
   panelKeyUp,
-  profileChips,
   RESPEAK_HOLD_MS,
   SpaceHold,
   selectedAfterChange,
   summaryLines,
   waitingText,
+  wordDiff,
 } from "./view.ts";
 
 const key = (over = {}) => ({ key: "", code: "", meta: false, ctrl: false, shift: false, composing: false, ...over });
@@ -119,13 +121,44 @@ test("안내 문구는 번들 ID 대신 설치된 앱 이름을 쓰고, 모르�
   assert.match(askTargetText(null, null, names), /^녹음을 시작한 앱이\(가\).*지금 앱에 넣을까요\?$/);
 });
 
-test("키 안내에 다시 말하기(Space)와 1~9 가 있고, 작업 중에는 멈추기만 보인다", () => {
-  const hints = keyHints("browse", true).join(" ");
-  assert.match(hints, /⌘Enter 입력\+전송/);
-  assert.match(hints, /Space 길게 다시 말하기/);
-  assert.match(hints, /1~9 다른 프로필/);
-  assert.match(keyHints("browse", false).join(" "), /Ctrl\+Enter/);
-  assert.deepEqual(keyHints("browse", true, true), ["Esc 멈추기 · ↑↓ 문장 이동"]);
+const caps = (list) => list.map((c) => `${c.keys} ${c.label}`);
+
+test("아래 키캡은 넷(↵ 입력, ⌘↵ 입력+전송, E 고치기, Esc 취소)이고, 작업 중에는 멈추기만(D-68)", () => {
+  assert.deepEqual(caps(keyCaps("browse", true)), ["↵ 입력", "⌘↵ 입력+전송", "E 고치기", "Esc 취소"]);
+  assert.deepEqual(caps(keyCaps("browse", false)), ["↵ 입력", "Ctrl+↵ 입력+전송", "E 고치기", "Esc 취소"]);
+  assert.deepEqual(caps(keyCaps("browse", true, true)), ["Esc 멈추기", "↑↓ 문장 이동"]);
+  assert.deepEqual(caps(keyCaps("edit_segment", true)), ["↵ 고치기 끝", "Esc 고치기 취소"]);
+  assert.deepEqual(caps(keyCaps("edit_all", true)), ["⌘↵ 전체 편집 끝", "Esc 전체 편집 취소"]);
+  assert.deepEqual(caps(keyCaps("ask_target", true)), ["←→ 고르기", "↵ 넣기", "Esc 돌아가기"]);
+});
+
+test("? 겹침: 보기 모드는 안내에 없는 키(R·Space 길게·1~9·Delete·⌘E·I)까지 모두", () => {
+  const all = caps(allKeys("browse", true)).join(" / ");
+  for (const k of ["↵ 입력", "⌘↵ 입력+전송", "↑↓ 문장 이동", "E 고치기", "R 원문으로", "Space 길게 다시 말하기", "1~9 다른 프로필로 다시 정리", "Delete 지우기", "⌘E 전체 편집", "I 정보", "Esc 취소"]) {
+    assert.match(all, new RegExp(k.replace(/[+?]/g, "\\$&")), k);
+  }
+  assert.match(caps(allKeys("browse", false)).join(" "), /Ctrl\+E 전체 편집/);
+});
+
+test("? 겹침은 지금 상태에 맞춘다: 고치기·전체 편집·대상 묻기·작업 중", () => {
+  assert.deepEqual(caps(allKeys("edit_segment", true)), ["↵ 고치기 끝", "⇧↵ 줄바꿈", "Esc 고치기 취소"]);
+  assert.deepEqual(caps(allKeys("edit_all", true)), ["⌘↵ 전체 편집 끝", "↵ 줄바꿈", "Esc 전체 편집 취소"]);
+  assert.deepEqual(caps(allKeys("ask_target", true)), ["←→ · Tab 고르기", "↵ · Space 넣기", "Esc 돌아가기"]);
+  assert.deepEqual(caps(allKeys("browse", true, true)), ["Esc 멈추기", "↑↓ 문장 이동"]);
+});
+
+test("? 키는 보기·대상 묻기·작업 중에 겹침을 열고 닫는다. 편집 칸에서는 글자다", () => {
+  const help = { kind: "help" };
+  assert.deepEqual(panelKey(key({ key: "?", code: "Slash", shift: true }), "browse"), help);
+  assert.deepEqual(panelKey(key({ key: "?", code: "Slash", shift: true }), "ask_target"), help);
+  assert.deepEqual(panelKey(key({ key: "?", code: "Slash", shift: true }), "browse", true), help);
+  assert.deepEqual(panelKey(key({ key: "?", code: "Slash", shift: true }), "browse", false, true), help);
+  assert.equal(panelKey(key({ key: "?", code: "Slash", shift: true }), "edit_segment"), null);
+  assert.equal(panelKey(key({ key: "?", code: "Slash", shift: true }), "edit_all"), null);
+  // 조합 중이면 조합 키다.
+  assert.equal(panelKey(key({ key: "?", code: "Slash", shift: true, composing: true }), "browse"), null);
+  // `/`(Shift 없음)는 아무것도 아니다 — 지금 키 동작에 없던 키라 새로 가로채지 않는다.
+  assert.equal(panelKey(key({ key: "/", code: "Slash" }), "browse"), null);
 });
 
 test("보기 모드의 1~9 는 다시 정리, Space 는 길게 누르기를 잰다", () => {
@@ -289,15 +322,33 @@ test("다시 말하는 중 표시는 고른 줄이 아니라 다시 말하는 �
   assert.equal(segmentBusyText(null, 0), null);
 });
 
-test("위쪽 줄 [번호 이름], 작업 표시, 알림 문구", () => {
-  const profiles = [
-    { number: 1, id: "ai_coding", name: "AI 코딩 도구", color: null, current: false },
-    { number: 2, id: "messenger", name: "메신저", color: null, current: true },
-  ];
-  assert.deepEqual(profileChips(profiles), [
-    { label: "1 AI 코딩 도구", current: false, number: 1 },
-    { label: "2 메신저", current: true, number: 2 },
-  ]);
+const chip = (number, name, current = false) => ({ number, id: `p${number}`, name, color: null, current });
+
+test("위쪽 줄 프로필 칩: 앞 셋과 「+N」, 지금 프로필은 넘쳐도 보인다", () => {
+  const two = [chip(1, "AI 코딩 도구"), chip(2, "메신저", true)];
+  assert.deepEqual(chipRow(two), {
+    chips: [
+      { number: 1, name: "AI 코딩 도구", current: false },
+      { number: 2, name: "메신저", current: true },
+    ],
+    more: 0,
+  });
+  const five = [chip(1, "기본"), chip(2, "Slack", true), chip(3, "메일"), chip(4, "코딩"), chip(5, "회의")];
+  assert.deepEqual(
+    chipRow(five).chips.map((c) => c.number),
+    [1, 2, 3],
+  );
+  assert.equal(chipRow(five).more, 2);
+  const late = [chip(1, "기본"), chip(2, "Slack"), chip(3, "메일"), chip(4, "코딩"), chip(5, "회의", true)];
+  assert.deepEqual(
+    chipRow(late).chips.map((c) => c.number),
+    [1, 2, 5],
+  );
+  assert.equal(chipRow(late).more, 2);
+  assert.deepEqual(chipRow([]), { chips: [], more: 0 });
+});
+
+test("작업 표시, 알림 문구", () => {
   assert.equal(busyText(null), null);
   assert.equal(busyText({ kind: "recleaning", profile: "문서", loading_model: false }), "정리 중 · 문서");
   assert.equal(busyText({ kind: "recleaning", profile: "문서", loading_model: true }), "모델을 올리는 중 · 문서");
@@ -336,41 +387,130 @@ test("크게 바뀐 조각 표시", () => {
   assert.equal(opLabel(null), null);
 });
 
-test("위쪽 줄: 프로필 · 앱 이름 · 제공자, 정리하지 않았으면 까닭", () => {
-  const names = new Map([["com.tinyspeck.slackmacgap", "Slack"]]);
-  const header = {
-    profile: { id: "messenger", name: "메신저", color: null, icon: null, source: "app_match" },
-    app_id: "com.tinyspeck.slackmacgap",
-    llm_provider: "anthropic-fast",
-    llm_note: null,
-  };
-  assert.deepEqual(headerParts(header, names), ["메신저", "Slack", "anthropic-fast"]);
-  assert.deepEqual(headerParts({ ...header, profile: null, llm_provider: null, llm_note: "fallback_auth" }, names), [
-    "기본",
-    "Slack",
-    "정리 실패 — 원문",
-  ]);
+const names = new Map([["com.tinyspeck.slackmacgap", "Slack"]]);
+const header = {
+  profile: { id: "messenger", name: "메신저", color: null, icon: null, source: "app_match" },
+  app_id: "com.tinyspeck.slackmacgap",
+  llm_provider: "anthropic-fast",
+  llm_note: null,
+};
+
+test("머리: 「→ <앱> 에 넣어요 · N곳 바뀜」, LLM 제공자는 머리에 없다(D-68)", () => {
+  // 지운 조각은 글이 원문과 같아도 바뀐 곳이다.
+  const segments = [
+    segment(),
+    segment({ text: "그대로.", original: "그대로." }),
+    segment({ text: "지울 말", original: "지울 말", op: "delete" }),
+  ];
+  assert.deepEqual(headLine(header, segments, names, null), {
+    target: "Slack",
+    rest: "에 넣어요 · 2곳 바뀜",
+    warning: null,
+  });
+  const same = [segment({ text: "그대로.", original: "그대로." })];
+  assert.equal(headLine(header, same, names, null).rest, "에 넣어요 · 바뀐 곳 없음");
+  assert.equal(headLine({ ...header, app_id: null }, same, names, null).target, "녹음을 시작한 앱");
+  assert.equal(headLine({ ...header, app_id: "com.example.x" }, same, names, null).target, "com.example.x");
+  assert.doesNotMatch(JSON.stringify(headLine(header, segments, names, null)), /anthropic/);
+});
+
+test("머리: 체인이 모두 실패해 원문을 보이면 그렇다고 알린다", () => {
+  const view = headLine({ ...header, llm_provider: null, llm_note: "fallback_auth" }, [segment()], names, null);
+  assert.equal(view.warning, "정리 실패 · 원문");
+  assert.equal(headLine({ ...header, llm_provider: null, llm_note: "short_utterance" }, [], names, null).warning, null);
+});
+
+test("머리: 명령 방식은 선택을 바꾸거나 클립보드에 남긴다고 말한다", () => {
+  const rewritten = [segment({ text: "새 글", original: "새 글" })];
+  assert.deepEqual(headLine(header, rewritten, names, { selected_text: "옛 글", replaceable: true }), {
+    target: "Slack",
+    rest: "의 선택을 바꿔요",
+    warning: null,
+  });
+  assert.deepEqual(headLine(header, rewritten, names, { selected_text: "옛 글", replaceable: false }), {
+    target: null,
+    rest: "클립보드에 남겨요",
+    warning: null,
+  });
   assert.equal(appName("com.example.unknown", names), "com.example.unknown");
   assert.equal(appName(null, names), null);
 });
 
-test("트레이스 요약", () => {
-  const lines = summaryLines({
-    stt_provider: "local",
-    stt_model: "qwen3-asr-1.7b",
-    replacements: [{ from: "깃헙", to: "GitHub" }],
-    prompt_version: "0123456789abcdef",
-    base_prompt_version: "3",
-  });
-  assert.deepEqual(lines, ["STT: local · qwen3-asr-1.7b", "사전 치환: 깃헙 → GitHub", "프롬프트: 0123456789ab (기본 3)"]);
-  const none = summaryLines({
-    stt_provider: null,
-    stt_model: null,
-    replacements: [],
-    prompt_version: null,
-    base_prompt_version: null,
-  });
-  assert.deepEqual(none, ["STT: 알 수 없음", "사전 치환: 없음", "프롬프트: LLM 을 부르지 않음"]);
+test("트레이스 요약: LLM 제공자(머리에서 옮겨 옴)·STT·사전 치환·프롬프트", () => {
+  const lines = summaryLines(
+    {
+      stt_provider: "local",
+      stt_model: "qwen3-asr-1.7b",
+      replacements: [{ from: "깃헙", to: "GitHub" }],
+      prompt_version: "0123456789abcdef",
+      base_prompt_version: "3",
+    },
+    header,
+  );
+  assert.deepEqual(lines, [
+    "정리: anthropic-fast",
+    "STT: local · qwen3-asr-1.7b",
+    "사전 치환: 깃헙 → GitHub",
+    "프롬프트: 0123456789ab (기본 3)",
+  ]);
+  const none = summaryLines(
+    { stt_provider: null, stt_model: null, replacements: [], prompt_version: null, base_prompt_version: null },
+    { ...header, llm_provider: null, llm_note: "short_utterance" },
+  );
+  assert.deepEqual(none, ["정리: 짧아서 정리 안 함", "STT: 알 수 없음", "사전 치환: 없음", "프롬프트: LLM 을 부르지 않음"]);
+  for (const [note, text] of [
+    ["fallback_timeout", "정리 실패 — 원문"],
+    ["disabled", "정리 끔"],
+    [null, "정리 안 함"],
+  ]) {
+    const empty = { stt_provider: null, stt_model: null, replacements: [], prompt_version: null, base_prompt_version: null };
+    assert.equal(summaryLines(empty, { ...header, llm_provider: null, llm_note: note })[0], `정리: ${text}`);
+  }
+});
+
+const diff = (original, text) => wordDiff(original, text).map((p) => (p.kind === "same" ? p.text : `${p.kind === "del" ? "-" : "+"}[${p.text}]`)).join("");
+
+test("문장 안 차이: 지운 낱말과 넣은 낱말, 공백은 그대로", () => {
+  assert.equal(
+    diff("어 스테이징은 그 오늘 저녁에 좀 확인 부탁드릴게요", "스테이징은 오늘 저녁에 확인 부탁드려요."),
+    "-[어 ]스테이징은 -[그 ]오늘 저녁에 -[좀 ]확인 부탁드-[릴게요]+[려요.]",
+  );
+  assert.equal(diff("확인해 봐요", "확인해 봐."), "확인해 봐-[요]+[.]");
+});
+
+test("문장 안 차이: 한국어·영어 섞인 문장은 영어 낱말을 반으로 가르지 않는다", () => {
+  assert.equal(diff("main 에 rebase 하고 배포", "main에 리베이스하고 deploy"), "main-[ ]에 -[rebase ]+[리베이스]하고 -[배포]+[deploy]");
+  assert.equal(diff("cat 을 봤어", "car 를 봤어"), "-[cat 을]+[car 를] 봤어");
+  assert.equal(diff("React 훅", "리액트 훅"), "-[React]+[리액트] 훅");
+});
+
+test("문장 안 차이: 조사 경계는 낱말 뒤 조사를 공통으로 남긴다", () => {
+  assert.equal(diff("깃헙에 올렸어", "GitHub에 올렸어"), "-[깃헙]+[GitHub]에 올렸어");
+  assert.equal(diff("PR 확인", "PR을 확인"), "PR+[을] 확인");
+});
+
+test("문장 안 차이: 빈 문장과 같은 문장", () => {
+  assert.deepEqual(wordDiff("", ""), []);
+  assert.deepEqual(wordDiff("같아요", "같아요"), [{ kind: "same", text: "같아요" }]);
+  assert.equal(diff("", "새로 넣음"), "+[새로 넣음]");
+  assert.equal(diff("다 지움", ""), "-[다 지움]");
+});
+
+test("문장 안 차이: 앞뒤 공통 부분은 비교 전에 떼어 긴 문장도 끝만 바뀐 것으로 본다", () => {
+  const long = Array.from({ length: 400 }, (_, i) => `w${i}`).join(" ");
+  assert.deepEqual(wordDiff(long, `${long} 끝`), [
+    { kind: "same", text: long },
+    { kind: "ins", text: " 끝" },
+  ]);
+});
+
+test("문장 안 차이: 아주 긴 문장이 통째로 다르면 낱말 비교를 건너뛰고 통째로 바꾼다", () => {
+  const a = Array.from({ length: 400 }, (_, i) => `w${i}`).join(" ");
+  const b = Array.from({ length: 400 }, (_, i) => `v${i}`).join(" ");
+  assert.deepEqual(wordDiff(a, b), [
+    { kind: "del", text: a },
+    { kind: "ins", text: b },
+  ]);
 });
 
 test("선택 칸은 조각 수 안에 있다", () => {
@@ -661,19 +801,20 @@ test("명령 방식 패널: R·Space·1~9 는 가로채지 않고 나머지 조�
   assert.deepEqual(panelKey(key({ code: "Digit1" }), "browse"), { kind: "reclean", number: 1 });
 });
 
-test("명령 방식 패널의 키 안내는 대체를 말하고 다시 말하기·다른 프로필을 뺀다", () => {
-  const hints = keyHints("browse", true, false, true).join(" ");
-  assert.match(hints, /Enter 선택을 바꾸기/);
-  assert.match(hints, /⌘Enter 바꾸고 Enter/);
-  assert.doesNotMatch(hints, /다시 말하기|다른 프로필|원문으로/);
-  assert.deepEqual(keyHints("edit_segment", true, false, true), keyHints("edit_segment", true));
+test("명령 방식 패널의 키캡은 D-66 문구이고, 겹침에서 다시 말하기·다른 프로필·원문으로를 뺀다", () => {
+  assert.deepEqual(caps(keyCaps("browse", true, false, true)), ["↵ 선택을 바꾸기", "⌘↵ 바꾸고 Enter", "E 고치기", "Esc 취소"]);
+  const all = caps(allKeys("browse", true, false, true)).join(" / ");
+  for (const k of ["↑↓ 문장 이동", "Delete 지우기", "⌘E 전체 편집", "I 정보"]) assert.match(all, new RegExp(k), k);
+  assert.doesNotMatch(all, /다시 말하기|다른 프로필|원문으로/);
+  assert.deepEqual(keyCaps("edit_segment", true, false, true), keyCaps("edit_segment", true));
 });
 
 test("편집할 수 없는 곳의 명령 패널은 Enter 가 클립보드에만 남긴다고 미리 보인다", () => {
   assert.equal(commandNote({ replaceable: false }), "편집할 수 없는 곳이라 바꾸지 않고 클립보드에만 남겨요");
   assert.equal(commandNote({ replaceable: true }), null);
   assert.equal(commandNote(null), null);
-  const hints = keyHints("browse", true, false, true, false).join(" ");
-  assert.match(hints, /Enter 클립보드에 남기기/);
-  assert.doesNotMatch(hints, /바꾸기|⌘Enter/);
+  assert.deepEqual(caps(keyCaps("browse", true, false, true, false)), ["↵ 클립보드에 남기기", "E 고치기", "Esc 취소"]);
+  const all = caps(allKeys("browse", true, false, true, false)).join(" ");
+  assert.match(all, /↵ 클립보드에 남기기/);
+  assert.doesNotMatch(all, /바꾸기|⌘↵/);
 });

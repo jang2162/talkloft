@@ -25,8 +25,8 @@ use tokio::sync::Notify;
 
 use super::*;
 use crate::events::{
-    EditSource, NotReadyReason, Notice, PillSelection, PillState, PillTranscriptChanged,
-    ProfilePick, RecordStyle,
+    EditSource, NotReadyReason, Notice, PillLlm, PillSelection, PillStage, PillState,
+    PillTranscriptChanged, ProfilePick, RecordStyle,
 };
 use crate::history;
 
@@ -958,7 +958,7 @@ async fn recording_is_transcribed_replaced_and_pasted_into_the_starting_app() {
     );
     let pills = rig.ui.pills.lock().unwrap().clone();
     assert!(
-        matches!(&pills[..], [PillState::Recording { profile: Some(p), .. }, PillState::Processing { .. }, PillState::Hidden] if p.id == "messenger" && p.source == ProfilePick::AppMatch),
+        matches!(&pills[..], [PillState::Recording { profile: Some(p), .. }, PillState::Processing { stage: PillStage::Transcribing, .. }, PillState::Processing { stage: PillStage::Cleaning { llm: None, .. }, .. }, PillState::Hidden] if p.id == "messenger" && p.source == ProfilePick::AppMatch),
         "{pills:?}"
     );
     let finished = rig.ui.finished.lock().unwrap().clone();
@@ -1514,7 +1514,7 @@ async fn retry_last_reprocesses_the_last_recording_with_current_settings() {
     );
     let pills = rig.ui.pills.lock().unwrap().clone();
     assert!(
-        matches!(&pills[3..], [PillState::Processing { profile: Some(p), .. }, PillState::Hidden] if p.id == "messenger"),
+        matches!(&pills[4..], [PillState::Processing { profile: Some(p), stage: PillStage::Transcribing, .. }, PillState::Processing { stage: PillStage::Cleaning { .. }, .. }, PillState::Hidden] if p.id == "messenger"),
         "{pills:?}"
     );
 
@@ -2235,17 +2235,45 @@ const LONG_WORDS: [&str; 2] = ["깃헙에 코드를", "올렸어 확인해 줄�
 const LONG_REPLACED: &str = "GitHub에 코드를 올렸어 확인해 줄래";
 const CLEANED: &str = "GitHub에 코드를 올렸어. 확인해 줄래?";
 
-fn processing_providers(rig: &Rig) -> Vec<Option<String>> {
+/// 처리 중 알약의 단계를 보낸 차례대로: `transcribing`, `cleaning`(LLM 없음), `cleaning:<제공자>`,
+/// `loading:<제공자>`(준비 운전을 기다림). 단계 수가 늘 [`crate::events::PROCESSING_STAGES`] 인지도 본다.
+fn processing_stages(rig: &Rig) -> Vec<String> {
     rig.ui
         .pills
         .lock()
         .unwrap()
         .iter()
         .filter_map(|p| match p {
-            PillState::Processing { llm_provider, .. } => Some(llm_provider.clone()),
+            PillState::Processing { stage, stages, .. } => {
+                assert_eq!(*stages, crate::events::PROCESSING_STAGES);
+                Some(stage_label(stage))
+            }
             _ => None,
         })
         .collect()
+}
+
+fn stage_label(stage: &PillStage) -> String {
+    match stage {
+        PillStage::Transcribing => "transcribing".into(),
+        PillStage::Cleaning { llm: None, .. } => "cleaning".into(),
+        PillStage::Cleaning {
+            llm: Some(llm),
+            loading_model,
+        } => format!(
+            "{}:{}",
+            if *loading_model {
+                "loading"
+            } else {
+                "cleaning"
+            },
+            llm.provider
+        ),
+    }
+}
+
+fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_owned()).collect()
 }
 
 /// 기록의 `llm_attempts_json` 을 `제공자:결과` 목록으로.
@@ -2334,15 +2362,71 @@ async fn cleaned_text_is_inserted_and_traced() {
             .contains("<SYSTEM_INSTRUCTIONS>")
     );
 
-    // 알약: 키를 떼면 「정리 중」, LLM 을 부르면 그 제공자를 보이고 끝나면 닫는다.
+    // 알약: 키를 떼면 「받아쓰는 중」, 받아쓰기가 끝나면 「정리 중」, LLM 을 부르면 그 제공자를 보이고 끝나면 닫는다.
     assert_eq!(
-        processing_providers(&rig),
-        vec![None, Some("anthropic-fast".to_owned())]
+        processing_stages(&rig),
+        strings(&["transcribing", "cleaning", "cleaning:anthropic-fast"])
     );
     assert_eq!(
         rig.ui.pills.lock().unwrap().last(),
         Some(&PillState::Hidden)
     );
+}
+
+/// 정리 단계의 LLM 칸에는 그 제공자 설정의 `model` 이 실린다(알약의 「정리 중 · <모델 표시 이름>」). 체인이 다음 칸으로
+/// 넘어가면 그 칸의 모델이다.
+#[tokio::test]
+async fn the_cleaning_stage_carries_the_model_of_the_provider_it_calls() {
+    let rig = rig(
+        FakeSttSource::new(&LONG_WORDS),
+        FakeOutput::new(vec![slack(), slack()]),
+    );
+    rig.llm.set(FakeLlm::new(
+        "anthropic-fast",
+        vec![llm_err(ProviderError::unavailable("http 503"))],
+    ));
+    rig.llm.set(FakeLlm::new("local", vec![llm_ok(CLEANED)]));
+
+    rig.dictate().await;
+
+    let shown: Vec<PillLlm> = rig
+        .ui
+        .pills
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|p| match p {
+            PillState::Processing {
+                stage: PillStage::Cleaning { llm: Some(llm), .. },
+                ..
+            } => Some(llm.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            PillLlm {
+                provider: "anthropic-fast".into(),
+                model: Some("claude-haiku-5-5".into()),
+            },
+            PillLlm {
+                provider: "local".into(),
+                model: Some("gemma4:e4b".into()),
+            },
+        ]
+    );
+}
+
+/// 받아쓴 것이 없거나 받아쓰지 못한 발화는 정리 단계로 넘어가지 않고 알림으로 바뀐다.
+#[tokio::test]
+async fn an_utterance_with_nothing_to_insert_never_reaches_the_cleaning_stage() {
+    let rig = rig(
+        FakeSttSource::new(&["", " "]),
+        FakeOutput::new(vec![slack(), slack()]),
+    );
+    rig.dictate().await;
+    assert_eq!(processing_stages(&rig), strings(&["transcribing"]));
 }
 
 #[tokio::test]
@@ -2368,12 +2452,13 @@ async fn a_failed_provider_falls_back_to_the_next_and_the_pill_follows() {
     let tried = attempts(&row);
     assert_eq!(tried, vec!["anthropic-fast:unavailable", "local:ok"]);
     assert_eq!(
-        processing_providers(&rig),
-        vec![
-            None,
-            Some("anthropic-fast".to_owned()),
-            Some("local".to_owned())
-        ]
+        processing_stages(&rig),
+        strings(&[
+            "transcribing",
+            "cleaning",
+            "cleaning:anthropic-fast",
+            "cleaning:local"
+        ])
     );
 }
 
@@ -2435,7 +2520,11 @@ async fn a_short_utterance_skips_the_llm() {
         Some("short_utterance")
     );
     assert_eq!(row.fields.prompt_version_id, None);
-    assert_eq!(processing_providers(&rig), vec![None]);
+    // LLM 을 부르지 않아도 정리 단계(사전 치환·입력)를 지나 진행선을 끝까지 채운다.
+    assert_eq!(
+        processing_stages(&rig),
+        strings(&["transcribing", "cleaning"])
+    );
 }
 
 #[tokio::test]
@@ -2465,6 +2554,10 @@ async fn a_profile_with_llm_disabled_never_calls_the_llm() {
     assert_eq!(
         rig.row(&done.id).fields.llm_skipped_reason.as_deref(),
         Some("disabled")
+    );
+    assert_eq!(
+        processing_stages(&rig),
+        strings(&["transcribing", "cleaning"])
     );
 }
 
@@ -2556,13 +2649,15 @@ async fn retry_last_cleans_the_reprocessed_text() {
     assert_eq!(row.fields.llm_provider.as_deref(), Some("anthropic-fast"));
     assert!(row.fields.prompt_version_id.is_some());
     assert_eq!(
-        processing_providers(&rig),
-        vec![
-            None,
-            Some("anthropic-fast".to_owned()),
-            None,
-            Some("anthropic-fast".to_owned())
-        ]
+        processing_stages(&rig),
+        strings(&[
+            "transcribing",
+            "cleaning",
+            "cleaning:anthropic-fast",
+            "transcribing",
+            "cleaning",
+            "cleaning:anthropic-fast"
+        ])
     );
 }
 
@@ -2591,7 +2686,8 @@ async fn the_provider_is_not_shown_over_the_next_recording() {
         "{:?}",
         rig.ui.pills.lock().unwrap()
     );
-    assert_eq!(processing_providers(&rig), vec![None]);
+    // 앞 발화의 정리 단계는 녹음 표시를 덮지 않는다.
+    assert_eq!(processing_stages(&rig), strings(&["transcribing"]));
 }
 
 /// 프로필 없이 녹음해도(hotkeys-profiles.md 「어떤 프로필을 쓰나」) `llm.chain` 과 기본 스타일로 정리한다.
@@ -2778,23 +2874,6 @@ fn warming_rig() -> (Rig, Arc<FakeLlm>, CancelToken, CancelToken) {
     (rig, llm, done, abort)
 }
 
-fn loading_pills(rig: &Rig) -> Vec<(Option<String>, bool)> {
-    rig.ui
-        .pills
-        .lock()
-        .unwrap()
-        .iter()
-        .filter_map(|p| match p {
-            PillState::Processing {
-                llm_provider,
-                loading_model,
-                ..
-            } => Some((llm_provider.clone(), *loading_model)),
-            _ => None,
-        })
-        .collect()
-}
-
 async fn until(what: &str, check: impl Fn() -> bool) {
     tokio::time::timeout(Duration::from_secs(5), async {
         while !check() {
@@ -2813,7 +2892,7 @@ async fn cleanup_waits_for_the_warm_up_outside_the_budget() {
     rig.dictation.handle(&record(CommandKind::Start));
     let processing = rig.dictation.handle(&record(CommandKind::Stop)).unwrap();
     until("the pill shows the model loading", || {
-        loading_pills(&rig).contains(&(Some("anthropic-fast".into()), true))
+        processing_stages(&rig).contains(&"loading:anthropic-fast".to_owned())
     })
     .await;
     tokio::time::sleep(Duration::from_millis(600)).await;
@@ -2832,12 +2911,13 @@ async fn cleanup_waits_for_the_warm_up_outside_the_budget() {
     assert_eq!(attempts(&row), vec!["anthropic-fast:ok"]);
     assert_eq!(row.fields.llm_provider.as_deref(), Some("anthropic-fast"));
     assert_eq!(
-        loading_pills(&rig),
-        vec![
-            (None, false),
-            (Some("anthropic-fast".into()), true),
-            (Some("anthropic-fast".into()), false),
-        ]
+        processing_stages(&rig),
+        strings(&[
+            "transcribing",
+            "cleaning",
+            "loading:anthropic-fast",
+            "cleaning:anthropic-fast"
+        ])
     );
     assert!(!abort.is_cancelled(), "끝까지 기다렸으면 끊지 않는다");
 }
@@ -2849,7 +2929,9 @@ async fn cancel_while_waiting_for_the_warm_up_cancels_the_utterance() {
     rig.dictation.handle(&record(CommandKind::Start));
     let processing = rig.dictation.handle(&record(CommandKind::Stop)).unwrap();
     until("the pill shows the model loading", || {
-        loading_pills(&rig).iter().any(|(_, loading)| *loading)
+        processing_stages(&rig)
+            .iter()
+            .any(|s| s.starts_with("loading:"))
     })
     .await;
 
@@ -2879,8 +2961,8 @@ async fn a_finished_warm_up_is_not_waited_for() {
     assert_eq!(llm.calls(), 1);
     assert_eq!(finished.status, UtteranceStatus::Inserted);
     assert_eq!(
-        loading_pills(&rig),
-        vec![(None, false), (Some("anthropic-fast".into()), false)]
+        processing_stages(&rig),
+        strings(&["transcribing", "cleaning", "cleaning:anthropic-fast"])
     );
 }
 
@@ -3730,8 +3812,11 @@ async fn a_respeak_hands_the_pill_back_to_a_later_utterance() {
     assert!(
         matches!(
             pills.last(),
-            Some(PillState::Processing { profile: Some(p), llm_provider: Some(llm), .. })
-                if p.id == "messenger" && llm == "anthropic-fast"
+            Some(PillState::Processing {
+                profile: Some(p),
+                stage: PillStage::Cleaning { llm: Some(llm), .. },
+                ..
+            }) if p.id == "messenger" && llm.provider == "anthropic-fast"
         ),
         "{pills:?}"
     );

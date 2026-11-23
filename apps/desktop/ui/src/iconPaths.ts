@@ -1,6 +1,6 @@
-// 설정 창의 SVG 아이콘 한 벌(D-68 「아이콘은 SVG 한 벌로 맞춘다」). 모양은 시안
+// 세 창(설정·녹음 알약·미리보기 패널)의 SVG 아이콘 한 벌(D-68 「아이콘은 SVG 한 벌로 맞춘다」). 모양은 시안
 // (docs/superpowers/specs/2026-11-23-ui-redesign-mockup.html 의 `<symbol>`)의 24×24 선 그림 그대로다.
-// 글자 아이콘(ⓘ ⚠ ↑ ↓ × ✓)과 이모지를 아이콘 자리에 쓰지 않으려고 둔다. 그리는 것은 `ui.tsx` 의 `Icon`.
+// 글자 아이콘(ⓘ ⚠ ↑ ↓ × ✓)과 이모지를 아이콘 자리에 쓰지 않으려고 둔다. 그리는 것은 `Icon.tsx` 의 `Icon`.
 
 export type IconShape =
   | { path: string }

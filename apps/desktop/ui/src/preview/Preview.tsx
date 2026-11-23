@@ -8,33 +8,37 @@ import {
   type PreviewView,
 } from "../bindings";
 import { commandErrorText } from "../format";
+import { Icon } from "../Icon";
 import {
+  allKeys,
   type AskChoice,
   askChoiceAfter,
   askTargetText,
   busyText,
   CompositionTracker,
   changeMark,
+  chipRow,
   COMMAND_COLUMNS,
   commandNote,
   clampIndex,
   ESCAPE_SETTLE_MS,
   editTarget,
-  headerParts,
+  headLine,
+  type KeyCap,
+  keyCaps,
   keyTrace,
-  keyHints,
   noteText,
   opLabel,
   type PanelAction,
   type PanelMode,
   panelKey,
   panelKeyUp,
-  profileChips,
   SpaceHold,
   segmentBusyText,
   selectedAfterChange,
   summaryLines,
   waitingText,
+  wordDiff,
 } from "./view";
 
 const MAC = navigator.platform.toLowerCase().includes("mac");
@@ -55,6 +59,8 @@ export function Preview() {
   const [mode, setMode] = useState<PanelMode>("browse");
   const [draft, setDraft] = useState("");
   const [info, setInfo] = useState(false);
+  // `?` 모든 키 겹침(D-68). 다른 조작을 하면 닫는다 — 그 조작으로 상태가 바뀌면 겹친 목록이 낡는다.
+  const [help, setHelp] = useState(false);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [askChoice, setAskChoice] = useState<AskChoice>("original");
   const [error, setError] = useState<string | null>(null);
@@ -70,6 +76,7 @@ export function Preview() {
     setSelected(0);
     setMode("browse");
     setInfo(false);
+    setHelp(false);
     setAsk(null);
     setError(null);
   }, []);
@@ -194,7 +201,11 @@ export function Preview() {
   const act = (action: PanelAction) => {
     if (!view) return;
     const segment = view.segments[selected];
+    if (action.kind !== "help") setHelp(false);
     switch (action.kind) {
+      case "help":
+        setHelp((on) => !on);
+        break;
       case "move": {
         const next = clampIndex(selected + action.by, view.segments.length);
         setSelected(next);
@@ -382,6 +393,14 @@ export function Preview() {
           const mark = changeMark(segment);
           const op = opLabel(segment.op);
           const deleted = segment.op === "delete";
+          // 차이 표시와 「말한 그대로:」는 고른 조각에만(D-68). 명령 방식은 조각의 원문이 조각 자신이라 없다.
+          const showDiff =
+            !view.command &&
+            isSelected &&
+            mode !== "edit_segment" &&
+            !deleted &&
+            segment.original !== "" &&
+            segment.original !== segment.text;
           return (
             <li
               key={i}
@@ -407,12 +426,23 @@ export function Preview() {
                     onChange={(e) => setDraft(e.target.value)}
                     aria-label={`${i + 1}번 문장 고치기`}
                   />
+                ) : showDiff ? (
+                  <span className="preview-text">
+                    {wordDiff(segment.original, segment.text).map((part, k) =>
+                      part.kind === "same" ? (
+                        part.text
+                      ) : (
+                        <span key={k} className={`preview-${part.kind}`}>
+                          <span className="visually-hidden">{part.kind === "del" ? "지운 말 " : "넣은 말 "}</span>
+                          {part.text}
+                        </span>
+                      ),
+                    )}
+                  </span>
                 ) : (
                   <span className="preview-text">{deleted ? segment.original : segment.text}</span>
                 )}
-                {!view.command && isSelected && segment.original && segment.original !== segment.text && (
-                  <span className="preview-original">원문: {segment.original}</span>
-                )}
+                {showDiff && <span className="preview-original">말한 그대로: {segment.original}</span>}
               </div>
               {segmentBusyText(view.busy, i) && (
                 <span className="preview-busy">{segmentBusyText(view.busy, i)}</span>
@@ -420,7 +450,7 @@ export function Preview() {
               {(mark || op) && (
                 <span className="preview-marks">
                   {op && <span className="preview-op">{op}</span>}
-                  {mark && <span className="preview-mark">⚠ {mark}</span>}
+                  {mark && <span className="preview-mark">{mark}</span>}
                 </span>
               )}
             </li>
@@ -429,43 +459,54 @@ export function Preview() {
       )}
     </ol>
   );
+  const head = headLine(view.header, view.segments, names, view.command);
+  const chips = chipRow(view.profiles);
+  const capArgs = [mode, MAC, view.busy !== null, view.command !== null, view.command?.replaceable ?? true] as const;
   return (
     <div className="preview" ref={root} tabIndex={-1}>
       <header className="preview-head">
-        <span
-          className="preview-dot"
-          style={{ background: view.header.profile?.color ?? undefined }}
-          aria-hidden
-        />
-        <span className="preview-head-text">{headerParts(view.header, names).join("  ·  ")}</span>
-        <span className="preview-profiles" aria-label="다른 프로필로 다시 정리">
-          {profileChips(view.profiles).map((chip) => (
-            <button
-              key={chip.number}
-              type="button"
-              tabIndex={-1}
-              className={`preview-profile${chip.current ? " current" : ""}`}
-              aria-pressed={chip.current}
-              disabled={view.busy !== null}
-              onClick={() => act({ kind: "reclean", number: chip.number })}
-            >
-              [{chip.label}]
-            </button>
-          ))}
+        <Icon name="chev" className="preview-head-mark" />
+        <span className="preview-head-text">
+          {head.target && <b>{head.target}</b>}
+          <span className="preview-head-rest">{head.target ? ` ${head.rest}` : head.rest}</span>
         </span>
+        {head.warning && <span className="preview-head-warning">{head.warning}</span>}
+        {chips.chips.length > 0 && (
+          <span className="preview-profiles" aria-label="번호 키로 다른 프로필로 다시 정리">
+            {chips.chips.map((chip) => (
+              <button
+                key={chip.number}
+                type="button"
+                tabIndex={-1}
+                className={`preview-profile${chip.current ? " current" : ""}`}
+                aria-pressed={chip.current}
+                disabled={view.busy !== null}
+                onClick={() => act({ kind: "reclean", number: chip.number })}
+              >
+                <b>{chip.number}</b> {chip.name}
+              </button>
+            ))}
+            {chips.more > 0 && (
+              <span className="preview-profile more" aria-label={`프로필 ${chips.more}개 더(번호 키로 고름)`}>
+                +{chips.more}
+              </span>
+            )}
+          </span>
+        )}
         <button
           type="button"
+          tabIndex={-1}
           className="preview-info"
           aria-pressed={info}
-          aria-label="이 발화의 트레이스 요약"
-          onClick={() => setInfo((on) => !on)}
+          aria-label="이 발화의 처리 요약"
+          onClick={() => act({ kind: "info" })}
         >
-          ⓘ
+          <Icon name="info" />
         </button>
       </header>
       {info && (
         <ul className="preview-summary">
-          {summaryLines(view.summary).map((line) => (
+          {summaryLines(view.summary, view.header).map((line) => (
             <li key={line}>{line}</li>
           ))}
         </ul>
@@ -520,16 +561,47 @@ export function Preview() {
         </p>
       )}
       <footer className="preview-keys">
-        {keyHints(
-          mode,
-          MAC,
-          view.busy !== null,
-          view.command !== null,
-          view.command?.replaceable ?? true,
-        ).map((line) => (
-          <span key={line}>{line}</span>
+        {keyCaps(...capArgs).map((c) => (
+          <Cap key={c.keys} cap={c} />
         ))}
+        <button
+          type="button"
+          tabIndex={-1}
+          className="preview-help-toggle"
+          aria-pressed={help}
+          // 편집 칸의 포커스를 뺏지 않는다(편집 중에는 `?` 가 글자라 이 단추로 연다).
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setHelp((on) => !on)}
+        >
+          <kbd>?</kbd> 모든 키
+        </button>
       </footer>
+      {help && (
+        <div className="preview-help" role="dialog" aria-label="모든 키">
+          <div className="preview-help-head">
+            <b>모든 키</b>
+            <span>
+              <kbd>?</kbd> 로 닫기
+            </span>
+          </div>
+          <ul>
+            {allKeys(...capArgs).map((c) => (
+              <li key={c.keys}>
+                <kbd>{c.keys}</kbd>
+                <span>{c.label}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
+  );
+}
+
+function Cap({ cap }: { cap: KeyCap }) {
+  return (
+    <span className="preview-cap">
+      <kbd>{cap.keys}</kbd> {cap.label}
+    </span>
   );
 }

@@ -5,6 +5,8 @@ import {
   contrast,
   DEFAULT_COLOR,
   levelBars,
+  modelLabel,
+  noticeView,
   normalizeColor,
   PILL_BG,
   PILL_FG,
@@ -23,12 +25,12 @@ const profile = (over = {}) => ({
   ...over,
 });
 
-test("녹음: 프로필 이름·아이콘·색과 고른 방식", () => {
-  const view = pillView({ state: "recording", profile: profile(), started_at_ms: 1000 }, "dark");
+test("녹음: 프로필 이름·색과 고른 방식. 프로필 아이콘은 쓰지 않는다(D-68)", () => {
+  const view = pillView({ state: "recording", profile: profile(), started_at_ms: 1000 }, "dark", true);
   assert.equal(view.kind, "recording");
   assert.equal(view.startedAt, 1000);
   assert.equal(view.head.name, "AI 코딩");
-  assert.equal(view.head.icon, "⌘");
+  assert.equal("icon" in view.head, false);
   assert.equal(view.head.accent, "#7c5cff");
   assert.deepEqual(view.head.pick, { mark: "앱", label: "지금 앱에 맞춰 고른 프로필" });
 });
@@ -39,13 +41,12 @@ test("전용 단축키와 앱 매칭을 다른 표시로, 기본 프로필은 �
   assert.equal(pillHead(profile({ source: "default" }), "dark").pick, null);
 });
 
-test("프로필이 없거나 색·아이콘이 없으면 기본값", () => {
+test("프로필이 없거나 색이 없으면 기본값", () => {
   const head = pillHead(null, "light");
   assert.equal(head.name, "받아쓰기");
-  assert.equal(head.icon, null);
   assert.equal(head.accent, DEFAULT_COLOR);
   assert.equal(head.pick, null);
-  assert.equal(pillHead(profile({ color: null, icon: " " }), "dark").icon, null);
+  assert.equal(pillHead(profile({ color: null }), "dark").accent, DEFAULT_COLOR);
 });
 
 test("#rgb 는 #rrggbb 로 펼치고, 그 밖의 값은 기본 색", () => {
@@ -56,14 +57,12 @@ test("#rgb 는 #rrggbb 로 펼치고, 그 밖의 값은 기본 색", () => {
 });
 
 test("프로필 색이 바탕과 대비가 모자라면 이름은 기본 글자색", () => {
-  // 짙은 남색은 어두운 알약 위에서 읽히지 않는다. 점·막대 색으로는 그대로 쓴다.
+  // 짙은 남색은 어두운 알약 위에서 읽히지 않는다. 점 색으로는 그대로 쓴다.
   const dark = pillHead(profile({ color: "#1a237e" }), "dark");
   assert.equal(dark.nameColor, PILL_FG.dark);
   assert.equal(dark.accent, "#1a237e");
-  assert.equal(dark.barColor, PILL_FG.dark);
-  // 기본 보라는 어두운 알약에서 막대로는 보이지만(3:1 이상) 글자로는 모자라다(4.5:1 미만).
+  // 기본 보라는 어두운 알약에서 글자로는 모자라다(4.5:1 미만).
   const purple = pillHead(profile(), "dark");
-  assert.equal(purple.barColor, DEFAULT_COLOR);
   assert.equal(purple.nameColor, PILL_FG.dark);
   assert.equal(pillHead(profile({ color: "#1a237e" }), "light").nameColor, "#1a237e");
   // 노랑은 밝은 알약 위에서 읽히지 않는다.
@@ -78,48 +77,106 @@ test("대비 계산은 WCAG 값과 맞는다", () => {
   assert.equal(contrast("#777777", "#777777"), 1);
 });
 
-test("처리 중: 이름과 지금 정리를 맡은 LLM 제공자", () => {
-  const view = pillView(
-    { state: "processing", profile: profile({ name: "메신저" }), llm_provider: "anthropic-fast", loading_model: false },
-    "light",
-  );
+const processing = (stage, over = {}) => ({ state: "processing", profile: null, stage, stages: 2, ...over });
+const cleaning = (llm, loading_model = false) => ({ kind: "cleaning", llm, loading_model });
+
+test("처리 중: 받아쓰기 꼬리는 「받아쓰는 중」, 진행선은 두 단계 중 첫째", () => {
+  const view = pillView(processing({ kind: "transcribing" }, { profile: profile({ name: "메신저" }) }), "light", true);
   assert.equal(view.kind, "processing");
   if (view.kind !== "processing") return;
   assert.equal(view.head.name, "메신저");
-  assert.equal(view.llmProvider, "anthropic-fast");
-  assert.equal(view.working, "정리 중");
+  assert.equal(view.stage, "받아쓰는 중");
+  assert.equal(view.model, null);
+  assert.deepEqual(view.progress, { step: 1, steps: 2 });
 });
 
-test("처리 중: 준비 운전을 기다리면 「모델을 올리는 중」과 그 제공자(D-60)", () => {
-  const view = pillView({ state: "processing", profile: null, llm_provider: "local", loading_model: true }, "light");
+test("처리 중: 정리 단계는 「정리 중 · <모델 표시 이름>」, 진행선은 둘째", () => {
+  const view = pillView(
+    processing(cleaning({ provider: "anthropic-fast", model: "claude-haiku-5-5" })),
+    "light",
+    true,
+  );
   assert.equal(view.kind, "processing");
   if (view.kind !== "processing") return;
-  assert.equal(view.working, "모델을 올리는 중");
-  assert.equal(view.llmProvider, "local");
+  assert.equal(view.stage, "정리 중");
+  assert.equal(view.model, "Claude Haiku");
+  assert.deepEqual(view.progress, { step: 2, steps: 2 });
 });
 
-test("처리 중: LLM 을 부르기 전과 부르지 않는 발화는 제공자가 없다", () => {
-  for (const llm_provider of [null, "", "  "]) {
-    const view = pillView({ state: "processing", profile: null, llm_provider, loading_model: false }, "dark");
-    assert.equal(view.kind, "processing");
-    if (view.kind !== "processing") return;
-    assert.equal(view.head.name, "받아쓰기");
-    assert.equal(view.llmProvider, null, JSON.stringify(llm_provider));
-  }
+test("처리 중: LLM 을 부르지 않는 발화는 모델 없이 「정리 중」", () => {
+  const view = pillView(processing(cleaning(null)), "dark", true);
+  assert.equal(view.kind === "processing" && view.stage, "정리 중");
+  assert.equal(view.kind === "processing" && view.model, null);
+  assert.deepEqual(view.kind === "processing" && view.progress, { step: 2, steps: 2 });
 });
 
-test("알림: 문구·색, 앞 발화 표시", () => {
+test("처리 중: 준비 운전을 기다리면 「모델을 올리는 중」과 그 모델(D-60)", () => {
+  const view = pillView(processing(cleaning({ provider: "local", model: "gemma4:e4b" }, true)), "light", true);
+  assert.equal(view.kind === "processing" && view.stage, "모델을 올리는 중");
+  assert.equal(view.kind === "processing" && view.model, "gemma4:e4b");
+});
+
+test("진행선: 단계 수가 이상하면 지금 단계를 단계 수 안으로", () => {
+  const one = pillView(processing(cleaning(null), { stages: 1 }), "light", true);
+  assert.deepEqual(one.kind === "processing" && one.progress, { step: 1, steps: 1 });
+  const none = pillView(processing({ kind: "transcribing" }, { stages: 0 }), "light", true);
+  assert.deepEqual(none.kind === "processing" && none.progress, { step: 1, steps: 1 });
+});
+
+test("모델 표시 이름: 알려진 계열은 사람이 읽는 이름, 나머지는 모델 이름 그대로", () => {
+  const label = (model, provider = "p") => modelLabel({ provider, model });
+  assert.equal(label("claude-haiku-5-5"), "Claude Haiku");
+  assert.equal(label("claude-sonnet-4-5-20250929"), "Claude Sonnet");
+  assert.equal(label("claude-3-5-haiku-latest"), "Claude Haiku");
+  assert.equal(label("claude-instant"), "Claude");
+  assert.equal(label("gpt-4o-mini"), "GPT-4o mini");
+  assert.equal(label("gpt-4.1-nano-2025-04-14"), "GPT-4.1 nano");
+  assert.equal(label("gemini-2.5-flash-lite"), "Gemini 2.5 Flash Lite");
+  assert.equal(label("gemma4:e4b"), "gemma4:e4b");
+  assert.equal(label("/Users/me/models/qwen2.5-3b-instruct-q4_k_m.gguf"), "qwen2.5-3b-instruct-q4_k_m");
+  // 모델을 모르거나 자리표시자면 제공자 이름.
+  assert.equal(label(null, "anthropic-fast"), "anthropic-fast");
+  assert.equal(label("  ", "local"), "local");
+  assert.equal(label("<빠른 소형 등급 모델>", "openai-fast"), "openai-fast");
+  assert.equal(modelLabel(null), null);
+});
+
+test("알림: 아이콘·문구·색, 앞 발화 표시. 클립보드에 남겼으면 붙여넣기 키 힌트", () => {
   const view = pillView(
     { state: "notice", notice: { kind: "clipboard_only", reason: "focus_changed" }, earlier: true },
     "dark",
+    true,
   );
   assert.deepEqual(view, {
     kind: "notice",
+    icon: "clip",
     text: "앞 받아쓰기: 다른 앱으로 옮겨 가서 클립보드에만 남겼어요",
+    hint: { keys: "⌘V", text: "로 넣기" },
     tone: "warn",
     earlier: true,
   });
-  assert.deepEqual(pillView({ state: "hidden" }, "dark"), { kind: "hidden" });
+  assert.deepEqual(
+    noticeView({ kind: "clipboard_only", reason: "paste_failed" }, false, false).hint,
+    { keys: "Ctrl+V", text: "로 넣기" },
+  );
+  assert.deepEqual(pillView({ state: "hidden" }, "dark", true), { kind: "hidden" });
+});
+
+test("알림: 오류는 경고 아이콘, 녹음할 수 없으면 할 일을 볼 곳, 할 일이 없으면 힌트 없음", () => {
+  const failed = noticeView({ kind: "transcription_failed" }, false, true);
+  assert.equal(failed.icon, "alert");
+  assert.equal(failed.tone, "error");
+  assert.equal(failed.hint, null);
+  const notReady = noticeView({ kind: "not_ready", reason: { kind: "microphone_denied" } }, false, true);
+  assert.equal(notReady.icon, "alert");
+  assert.deepEqual(notReady.hint, { keys: null, text: "메뉴 막대 아이콘의 할 일을 봐 주세요" });
+  assert.deepEqual(noticeView({ kind: "not_ready", reason: { kind: "microphone_denied" } }, false, false).hint, {
+    keys: null,
+    text: "트레이 아이콘의 할 일을 봐 주세요",
+  });
+  const info = noticeView({ kind: "nothing_heard" }, false, true);
+  assert.equal(info.icon, "info");
+  assert.equal(info.hint, null);
 });
 
 test("조각 텍스트는 한 줄로, 넘치면 앞을 자른다", () => {
@@ -139,14 +196,16 @@ test("녹음: 선택 텍스트를 넣었으면 글자 수를, 뺐거나 없으�
   const view = pillView(
     { state: "recording", profile: null, started_at_ms: 1, selection: { chars: 1200, shared_with: null } },
     "dark",
+    true,
   );
   assert.equal(view.kind, "recording");
   assert.deepEqual(view.selection, {
-    mark: "선택 1,200자",
+    icon: "copy",
+    mark: "1,200자",
     label: "선택 텍스트 1,200자 포함 — Backspace 로 이번 발화에서 빼요",
     notice: null,
   });
-  const none = pillView({ state: "recording", profile: null, started_at_ms: 1, selection: null }, "dark");
+  const none = pillView({ state: "recording", profile: null, started_at_ms: 1, selection: null }, "dark", true);
   assert.equal(none.kind === "recording" && none.selection, null);
 });
 
@@ -161,7 +220,9 @@ test("처음 API 제공자에게 보낼 때만 알림을 붙인다", () => {
 
 test("명령 방식 녹음의 선택 표시는 고칠 대상이고 Backspace 를 말하지 않는다", () => {
   const view = selectionView({ chars: 1200, shared_with: null, command: true });
-  assert.equal(view?.mark, "고칠 선택 1,200자");
+  // 아이콘이 다르고(연필), 글자도 고칠 대상임을 밝힌다. 프로필 표시(「앱」「단축키」)와는 칩 모양으로 나뉜다.
+  assert.equal(view?.icon, "pen");
+  assert.equal(view?.mark, "고칠 1,200자");
   assert.doesNotMatch(view?.label ?? "", /Backspace/);
   assert.equal(
     selectionView({ chars: 12, shared_with: "anthropic-fast", command: true })?.notice,

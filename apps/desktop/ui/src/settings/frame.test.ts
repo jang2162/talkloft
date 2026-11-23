@@ -14,7 +14,7 @@ import {
   SAVED_CHECK_MS,
   tabKeyTarget,
 } from "./frame.ts";
-import { ICONS } from "./iconPaths.ts";
+import { ICONS } from "../iconPaths.ts";
 import { hrefOf, parseRoute } from "./logic.ts";
 
 test("내비는 홈 / 받아쓰기 / 활동 / 관리 네 묶음이다", () => {

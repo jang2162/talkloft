@@ -1,10 +1,12 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { commands, events, type PillState } from "../bindings";
 import { elapsed } from "../format";
+import { Icon } from "../Icon";
 import { useTheme } from "../theme";
 import { levelBars, pillView, tailText, type PillHead } from "./view";
 
 const BARS = 14;
+const MAC = navigator.platform.toLowerCase().includes("mac");
 
 /**
  * 녹음 알약. 상태는 `pill-state`, 음량은 `audio-levels` 이벤트로 온다. 조각 텍스트는 이벤트에 싣지 않으므로
@@ -63,82 +65,92 @@ export function Pill() {
     return () => window.clearInterval(timer);
   }, [state.state]);
 
-  const view = pillView(state, theme);
+  const view = pillView(state, theme, MAC);
   if (view.kind === "hidden") return null;
   if (view.kind === "notice") {
     return (
       <div className={`pill pill-notice tone-${view.tone}`} role="status">
-        <span className="pill-notice-mark" aria-hidden />
-        <span className="pill-notice-text">{view.text}</span>
+        <span className="pill-notice-icon" aria-hidden>
+          <Icon name={view.icon} />
+        </span>
+        <span className="pill-notice-body">
+          <span className="pill-notice-text">{view.text}</span>
+          {view.hint && (
+            <small className="pill-notice-hint">
+              {view.hint.keys && <kbd>{view.hint.keys}</kbd>}
+              {view.hint.keys ? ` ${view.hint.text}` : view.hint.text}
+            </small>
+          )}
+        </span>
       </div>
     );
   }
-  const recording = view.kind === "recording";
-  return (
-    <div
-      className={`pill ${recording ? "pill-recording" : "pill-processing"}`}
-      style={{ "--profile": view.head.accent, "--bars": view.head.barColor } as CSSProperties}
-      role="status"
-    >
-      <div className="pill-row">
-        <Head head={view.head} />
-        {recording ? (
-          <>
-            <span className="pill-levels" aria-hidden>
-              {levelBars(levels, BARS).map((h, i) => (
-                <i key={i} style={{ height: `${h}%` }} />
-              ))}
-            </span>
-            {view.selection && (
-              <span className="pill-selection" title={view.selection.label} aria-label={view.selection.label}>
-                {view.selection.mark}
-              </span>
-            )}
-            <span className="pill-time" aria-label="녹음한 시간">
-              {elapsed(now - (view.startedAt ?? now))}
-            </span>
-          </>
-        ) : (
-          <>
-            <span className="pill-working">
-              {view.kind === "processing" ? view.working : "정리 중"}
-              <span className="pill-dots" aria-hidden />
-            </span>
-            {view.kind === "processing" && view.llmProvider && (
-              <span className="pill-provider" aria-label="정리하는 LLM 제공자">
-                {view.llmProvider}
-              </span>
-            )}
-          </>
-        )}
-      </div>
-      {recording && (
-        <div
-          ref={partialBox}
-          className={overflowing ? "pill-partial overflowing" : "pill-partial"}
-          aria-label="지금까지 받아쓴 것"
-        >
-          <span ref={partialLine}>
-            {tailText(partial) || (view.kind === "recording" && view.selection?.notice) || "듣고 있어요"}
-          </span>
+  if (view.kind === "processing") {
+    return (
+      <div
+        className="pill pill-processing"
+        style={{ "--profile": view.head.accent } as CSSProperties}
+        role="status"
+        aria-label={[view.head.name, view.stage, view.model].filter(Boolean).join(" · ")}
+      >
+        <div className="pill-row">
+          <span className="pill-spinner" aria-hidden />
+          <Head head={view.head} />
+          <span className="pill-stage">{view.stage}</span>
+          {view.model && <span className="pill-model">· {view.model}</span>}
         </div>
-      )}
+        <Progress step={view.progress.step} steps={view.progress.steps} />
+      </div>
+    );
+  }
+  return (
+    <div className="pill pill-recording" style={{ "--profile": view.head.accent } as CSSProperties} role="status">
+      <div className="pill-row">
+        <span className="pill-rec" aria-label="녹음 중" />
+        <Head head={view.head} />
+        <span className="pill-levels" aria-hidden>
+          {levelBars(levels, BARS).map((h, i) => (
+            <i key={i} className={h > 40 ? "loud" : undefined} style={{ height: `${h}%` }} />
+          ))}
+        </span>
+        {view.selection && (
+          <span className="pill-selection" title={view.selection.label} aria-label={view.selection.label}>
+            <Icon name={view.selection.icon} />
+            {view.selection.mark}
+          </span>
+        )}
+        <span className="pill-time" aria-label="녹음한 시간">
+          {elapsed(now - (view.startedAt ?? now))}
+        </span>
+      </div>
+      <div ref={partialBox} className={overflowing ? "pill-partial overflowing" : "pill-partial"} aria-label="지금까지 받아쓴 것">
+        <span ref={partialLine}>{tailText(partial) || view.selection?.notice || "듣고 있어요"}</span>
+      </div>
     </div>
+  );
+}
+
+/**
+ * 진행선: 끝난 단계는 채우고, 지금 단계 칸에서는 짧은 빛이 오간다(멈췄는지 도는지 보이게). 움직임 줄이기면 빛을 없애고
+ * 지금 단계 칸을 옅게 채운 채 둔다(styles.css `.pill-progress`).
+ */
+function Progress({ step, steps }: { step: number; steps: number }) {
+  const done = ((step - 1) / steps) * 100;
+  return (
+    <span className="pill-progress" aria-hidden>
+      <span className="pill-progress-done" style={{ width: `${done}%` }} />
+      <span className="pill-progress-current" style={{ left: `${done}%`, width: `${100 / steps}%` }} />
+    </span>
   );
 }
 
 function Head({ head }: { head: PillHead }) {
   return (
     <span className="pill-head">
-      <span className="pill-dot" aria-hidden />
-      {head.icon && (
-        <span className="pill-icon" aria-hidden>
-          {head.icon}
-        </span>
-      )}
       <span className="pill-name" style={{ color: head.nameColor }}>
         {head.name}
       </span>
+      <span className="pill-dot" aria-hidden />
       {head.pick && (
         <span className="pill-pick" title={head.pick.label} aria-label={head.pick.label}>
           {head.pick.mark}

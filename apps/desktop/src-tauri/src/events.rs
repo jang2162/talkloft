@@ -24,12 +24,13 @@ pub enum PillState {
     },
     Processing {
         profile: Option<PillProfile>,
-        /// 지금 정리를 맡은 LLM 제공자(설정의 제공자 이름). 키를 뗀 뒤 STT 꼬리를 처리하는 동안과 LLM 을 부르지 않는
-        /// 발화(짧은 발화, 정리 끔)는 `None` 이다. 체인이 다음 제공자로 넘어가면 그 이름으로 다시 온다.
-        llm_provider: Option<String>,
-        /// `llm_provider` 의 준비 운전(모델 올리기)이 끝나기를 기다리는 중이다(D-60). 알약은 「정리 중」 대신 「모델을
-        /// 올리는 중」을 보인다.
-        loading_model: bool,
+        /// 지금 처리 단계. 단계가 바뀔 때마다(받아쓰기 꼬리 → 정리, 정리 중 체인이 다음 칸으로 넘어감) 다시 온다.
+        stage: PillStage,
+        /// 이 발화의 처리 단계 수. 알약의 진행선이 이 수로 나눠 채운다(floating-ui.md 「상태와 화면」).
+        ///
+        /// 지금은 늘 [`PROCESSING_STAGES`] 다. LLM 을 부르지 않는 발화(짧은 발화, 정리 끔)도 정리 단계(사전 치환·입력)를
+        /// 지나며 「정리 중」으로 보인다 — 짧은 발화인지는 STT 꼬리가 끝나야 알므로 키를 뗀 때 1단계로 셀 수 없다.
+        stages: u32,
     },
     Notice {
         notice: Notice,
@@ -37,6 +38,35 @@ pub enum PillState {
         /// (text-insertion.md 「붙여넣을 수 없는 경우」의 알림).
         earlier: bool,
     },
+}
+
+/// 처리 중 알약의 단계 수(받아쓰기 꼬리 → 정리). [`PillState::Processing::stages`] 의 값.
+pub const PROCESSING_STAGES: u32 = 2;
+
+/// 처리 중 알약의 단계(floating-ui.md 「상태와 화면」의 처리).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PillStage {
+    /// 키를 뗀(`retry_last` 는 누른) 뒤 STT 꼬리를 받아쓰는 중. 1단계.
+    Transcribing,
+    /// 받아쓴 것을 정리하는 중. 2단계.
+    Cleaning {
+        /// 지금 부르는 LLM 체인 칸. 체인이 다음 칸으로 넘어가면 그 칸으로 다시 온다. LLM 을 부르기 전과 부르지 않는
+        /// 발화(짧은 발화, 정리 끔)는 `None` 이다.
+        llm: Option<PillLlm>,
+        /// `llm` 의 준비 운전(모델 올리기)이 끝나기를 기다리는 중이다(D-60). 알약은 「정리 중」 대신 「모델을 올리는
+        /// 중」을 보인다.
+        loading_model: bool,
+    },
+}
+
+/// 정리를 맡은 LLM 체인 칸. 표시 이름은 화면이 `model` 로 만든다(pill/view.ts `modelLabel`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct PillLlm {
+    /// 설정의 제공자 이름(`llm.providers` 의 키).
+    pub provider: String,
+    /// 그 제공자 설정의 `model`. 설정에서 제공자를 찾지 못하면 `None`(화면은 제공자 이름을 보인다).
+    pub model: Option<String>,
 }
 
 /// 녹음 알약의 「선택 텍스트 N자 포함」(D-20). 내용은 싣지 않는다.

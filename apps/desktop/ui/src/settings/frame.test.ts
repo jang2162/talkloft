@@ -1,0 +1,124 @@
+// `pnpm test`(node --test)가 타입을 지우고 돌린다. tsc 대상이 아니다(tsconfig 의 exclude).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ROUTES } from "../bindings.ts";
+import {
+  isChanged,
+  isWideRoute,
+  NAV_GROUPS,
+  navCountText,
+  RELOAD_TOAST_MS,
+  recordHotkey,
+  reloadToast,
+  SAVED_CHECK_MS,
+  tabKeyTarget,
+} from "./frame.ts";
+import { ICONS } from "./iconPaths.ts";
+import { hrefOf, parseRoute } from "./logic.ts";
+
+test("내비는 홈 / 받아쓰기 / 활동 / 관리 네 묶음이다", () => {
+  assert.deepEqual(
+    NAV_GROUPS.map((g) => [g.title, g.items.map((i) => i.label)]),
+    [
+      [null, ["홈"]],
+      ["받아쓰기", ["기본 설정", "프로필", "사전"]],
+      ["활동", ["기록", "통계"]],
+      ["관리", ["API 키", "가져오기·내보내기", "문제 해결"]],
+    ],
+  );
+});
+
+test("내비에 설정 도우미가 없다", () => {
+  const items = NAV_GROUPS.flatMap((g) => g.items);
+  assert.ok(items.every((i) => i.section !== "onboarding"));
+  assert.ok(items.every((i) => i.href !== hrefOf(ROUTES.onboarding)));
+});
+
+test("내비 항목의 주소는 ROUTES 에서 오고, 그 주소를 읽으면 같은 절이다", () => {
+  for (const item of NAV_GROUPS.flatMap((g) => g.items)) {
+    assert.equal(item.href, hrefOf(ROUTES[item.section]));
+    assert.equal(parseRoute(item.href).section, item.section);
+  }
+});
+
+test("항목마다 아이콘이 있고 서로 다르다", () => {
+  const icons = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.icon));
+  assert.equal(new Set(icons).size, icons.length);
+  for (const icon of icons) assert.ok(ICONS[icon]?.length, icon);
+});
+
+test("주의 수 배지: 값이 없거나 0 이면 숨기고, 100 이상은 99+", () => {
+  assert.equal(navCountText(null), null);
+  assert.equal(navCountText(undefined), null);
+  assert.equal(navCountText(0), null);
+  assert.equal(navCountText(2), "2");
+  assert.equal(navCountText(99), "99");
+  assert.equal(navCountText(100), "99+");
+});
+
+test("기록·통계만 창 폭을 쓰고, 편집·폼 화면은 640px", () => {
+  assert.equal(isWideRoute({ section: "history" }), true);
+  assert.equal(isWideRoute({ section: "history", filter: { app: "a", profile: null } }), true);
+  assert.equal(isWideRoute({ section: "stats" }), true);
+  assert.equal(isWideRoute({ section: "edit", id: "x", source: "fix_last" }), false);
+  assert.equal(isWideRoute({ section: "home" }), false);
+  assert.equal(isWideRoute({ section: "settings" }), false);
+  assert.equal(isWideRoute({ section: "onboarding", step: null }), false);
+});
+
+test("바뀜은 설정 DB에 사용자 값이 있을 때만", () => {
+  assert.equal(isChanged("stored"), true);
+  assert.equal(isChanged("default"), false);
+});
+
+test("설정 반영 토스트: 깨끗한 성공만 저절로 사라진다", () => {
+  assert.deepEqual(reloadToast({ applied: true, messages: [] }), {
+    tone: "ok",
+    text: "바뀐 설정을 적용했어요.",
+    details: [],
+    sticky: false,
+  });
+});
+
+test("설정 반영 토스트: 경고가 붙으면 적용했어도 닫을 때까지 남는다", () => {
+  const toast = reloadToast({ applied: true, messages: ["config.yaml:3:1: warning: logging.content_debug_until: x"] });
+  assert.equal(toast.tone, "warn");
+  assert.equal(toast.sticky, true);
+  assert.deepEqual(toast.details, ["config.yaml:3:1: warning: logging.content_debug_until: x"]);
+});
+
+test("설정 반영 토스트: 적용하지 못했으면 오류로 남는다", () => {
+  const toast = reloadToast({ applied: false, messages: ["m"] });
+  assert.equal(toast.tone, "error");
+  assert.equal(toast.sticky, true);
+  assert.match(toast.text, /적용하지 않았어요/);
+  assert.equal(reloadToast({ applied: false, messages: [] }).sticky, true);
+});
+
+test("시간 값: 저장 체크 1.5초, 토스트 4초", () => {
+  assert.equal(SAVED_CHECK_MS, 1500);
+  assert.equal(RELOAD_TOAST_MS, 4000);
+});
+
+test("탭 키보드: 좌우로 옮기고 끝에서 돈다, Home·End 는 처음·끝", () => {
+  assert.equal(tabKeyTarget("ArrowRight", 0, 3), 1);
+  assert.equal(tabKeyTarget("ArrowRight", 2, 3), 0);
+  assert.equal(tabKeyTarget("ArrowLeft", 0, 3), 2);
+  assert.equal(tabKeyTarget("ArrowLeft", 2, 3), 1);
+  assert.equal(tabKeyTarget("Home", 2, 3), 0);
+  assert.equal(tabKeyTarget("End", 0, 3), 2);
+  assert.equal(tabKeyTarget("Enter", 1, 3), null);
+  assert.equal(tabKeyTarget("ArrowRight", 0, 0), null);
+});
+
+test("녹음 단축키: record 칸의 키, 없으면 null", () => {
+  assert.equal(
+    recordHotkey([
+      { action: "cancel", keys: "escape", origin: "default" },
+      { action: "record", keys: "right_option", origin: "stored" },
+    ]),
+    "right_option",
+  );
+  assert.equal(recordHotkey([{ action: "record", keys: null, origin: "stored" }]), null);
+  assert.equal(recordHotkey([]), null);
+});

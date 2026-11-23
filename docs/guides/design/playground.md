@@ -385,5 +385,5 @@ MVP 1단계부터 기록해야 나중에 플레이그라운드에서 볼 수 있
 | MVP 1단계 | 트레이스 열과 `prompt_version` 기록, 말투 변화 표시. `talkloft` CLI에 `eval`, `traces list/show/diff` (읽기 전용) |
 | MVP 3단계 (LLM 정리) | 프롬프트 층 구조(설정 DB의 사용자 층, 가져오기·내보내기는 `prompts/`) |
 | 후속 8단계 (플레이그라운드, [D-56](../../adr/d-56-playground-scope.md)) | 셋으로 나눠 차례로 병합한다. A(읽기·실험, 병합): core `playground` 서비스, `prompt show`, `replay`(`--from replace`·`llm`), `compare`, `playground/runs/`, 예상 호출 수 확인. B(쓰기·안전장치, 병합): `prompt propose`(회귀 확인)·`apply`·`history`·`rollback`, `examples add`, `dict add`, 프롬프트 팩(`prompt export`·`import`), 줄 단위 runs 파일. C(MCP·스킬, 만듦): `talkloft mcp`(도구 10개·리소스, 쓰기 도구의 `confirm: true`, 첫 실행 안내, `--redact`), `talkloft skill install`. 남은 것은 아래 음성 트랙 줄뿐이다 |
-| 데스크톱 화면 ([D-69](../../adr/d-69-desktop-playground.md)) | 셋으로 나눠 차례로 병합한다. A(무음): 내비 항목, 노드와 노드 안 칸, 시작 프로필, 지난 발화·텍스트 입력, 다시 돌리기, 원래/지금 비교, 실험 목록. B(무음): 프로필로 저장, 공통 칸, 저장 전 확인, 출처 `playground`. C(음성): 녹음 입력 |
+| 데스크톱 화면 ([D-69](../../adr/d-69-desktop-playground.md)) | 셋으로 나눠 차례로 병합한다. A(무음, 병합, [판단 기록](../../superpowers/reports/2026-11-24-playground-screen-a.md)): 내비 항목, 노드와 노드 안 칸, 시작 프로필, 지난 발화·텍스트 입력, 다시 돌리기, 원래/지금 비교, 실험 목록. B(무음): 프로필로 저장, 공통 칸, 저장 전 확인, 출처 `playground`. C(음성): 녹음 입력 |
 | 음성 트랙 | 최근 오디오 보관과 `replay --from stt`(D-56, 만듦, [판단 기록](../../superpowers/reports/2026-11-17-recent-audio.md)). 설정 화면 칸은 없다 |

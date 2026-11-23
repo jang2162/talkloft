@@ -568,7 +568,7 @@ export function Preview() {
           type="button"
           tabIndex={-1}
           className="preview-help-toggle"
-          aria-pressed={help}
+          aria-expanded={help}
           // 편집 칸의 포커스를 뺏지 않는다(편집 중에는 `?` 가 글자라 이 단추로 연다).
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => setHelp((on) => !on)}
@@ -576,8 +576,14 @@ export function Preview() {
           <kbd>?</kbd> 모든 키
         </button>
       </footer>
+      {/* 겹침이 열린 것을 화면 읽기 프로그램에 알린다(겹침은 포커스를 받지 않는다). */}
+      <span className="visually-hidden" aria-live="polite">
+        {help ? "모든 키를 펼쳤어요" : ""}
+      </span>
       {help && (
-        <div className="preview-help" role="dialog" aria-label="모든 키">
+        // 포커스를 옮기지 않는 겹침이라(키는 패널 루트·편집 칸이 받는다) dialog 가 아니라 region 이다. 클릭해도 편집 칸
+        // 포커스를 뺏지 않는다.
+        <div className="preview-help" role="region" aria-label="모든 키" onMouseDown={(e) => e.preventDefault()}>
           <div className="preview-help-head">
             <b>모든 키</b>
             <span>

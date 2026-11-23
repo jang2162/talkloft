@@ -678,9 +678,12 @@ function absorbShortSames(blocks: Block[]): Block[] {
   return out;
 }
 
-/** 바뀐 곳 사이에 끼면 합칠 공통 조각: 공백뿐이거나 공백 아닌 단위 하나. */
+/**
+ * 바뀐 곳 사이에 끼면 합칠 공통 조각: 공백뿐이거나 글자 하나. 영문 낱말은 비교 단위로는 하나지만 합치지 않는다 — 합치면
+ * 정리가 손대지 않은 「rebase」가 지우고 다시 넣은 것으로 보인다.
+ */
 function isShort(same: string): boolean {
-  return /^\s+$/u.test(same) || diffUnits(same).length === 1;
+  return /^\s+$/u.test(same) || [...same].length === 1;
 }
 
 function toParts(blocks: Block[]): DiffPart[] {

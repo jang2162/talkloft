@@ -106,7 +106,7 @@ export function Pill() {
   return (
     <div className="pill pill-recording" style={{ "--profile": view.head.accent } as CSSProperties} role="status">
       <div className="pill-row">
-        <span className="pill-rec" aria-label="녹음 중" />
+        <span className="pill-rec" role="img" aria-label="녹음 중" />
         <Head head={view.head} />
         <span className="pill-levels" aria-hidden>
           {levelBars(levels, BARS).map((h, i) => (

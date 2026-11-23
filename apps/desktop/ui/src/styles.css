@@ -90,15 +90,20 @@ body {
   margin: 0;
 }
 
-/* 글자색은 :root 에서 한 번 계산돼 내려오므로, 아래에서 덮어 쓴 --fg 를 쓰려면 여기서 다시 정한다. */
+/* 설정 창은 :root 의 바탕·글자색을 그대로 쓴다. */
 body.settings-window {
   background: var(--bg);
   color: var(--fg);
 }
 
+/*
+ * 알약·패널 창은 투명하지 않아(src-tauri `shell::pill`·`shell::preview_panel` 에 `transparent` 없음) 페이지 바탕이 비면
+ * 웹뷰 기본 바탕(흰색)이 둥근 모서리 바깥 귀퉁이에 보인다. 어두운 모양에서 흰 사각이 되지 않게 알약 바탕으로 칠한다.
+ * 창을 투명하게 바꾸면 이 바탕을 `transparent` 로 되돌려야 둥근 모서리가 산다.
+ */
 body.pill-window,
 body.preview-window {
-  background: transparent;
+  background: var(--pill-bg);
   overflow: hidden;
   user-select: none;
   cursor: default;
@@ -1884,8 +1889,14 @@ textarea.practice {
   text-decoration: line-through;
 }
 
+/* 넣은 말은 바탕색만으로는 고른 줄 바탕(--accent-soft)과 구별되지 않아(1.03~1.11:1) 밑줄을 더한다. 밑줄 --ok 는 고른 줄
+ * 바탕 위에서 밝음 5.17:1, 어두움 7.68:1 이다(비텍스트 3:1 이상). */
 .preview-ins {
   background: var(--ins);
+  text-decoration: underline;
+  text-decoration-color: var(--ok);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
 }
 
 .preview-original {
@@ -2051,7 +2062,7 @@ textarea.practice {
   cursor: pointer;
 }
 
-.preview-help-toggle[aria-pressed="true"] {
+.preview-help-toggle[aria-expanded="true"] {
   color: var(--accent);
 }
 

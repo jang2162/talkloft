@@ -1,6 +1,6 @@
 # D-48 설정 화면의 「정리 방식(LLM)」 항목
 
-- 상태: 확정 (2026-11-01). 사용자 결정(범위: 간단한 방식 고르기). [D-27](d-27-settings-store.md)의 「1단계 설정 화면은 기본 항목·사전·로그·진단, 나머지는 가져오기·내보내기」에 LLM 항목을 더한다. [D-47](d-47-feature-first-roadmap.md) 순서 1(앱에서 LLM 정리)의 화면 부분이다. [D-55](d-55-remote-stt-and-stt-chain.md)에서 보완(로컬 칸의 주소가 원격일 때: 「자체 서버」라 부르고, 메모리 경고는 루프백 주소일 때만, 루프백이 아니면 전송 표시)
+- 상태: 확정 (2026-11-01). 사용자 결정(범위: 간단한 방식 고르기). [D-27](d-27-settings-store.md)의 「1단계 설정 화면은 기본 항목·사전·로그·진단, 나머지는 가져오기·내보내기」에 LLM 항목을 더한다. [D-47](d-47-feature-first-roadmap.md) 순서 1(앱에서 LLM 정리)의 화면 부분이다. [D-55](d-55-remote-stt-and-stt-chain.md)에서 보완(로컬 칸의 주소가 원격일 때: 「자체 서버」라 부르고, 메모리 경고는 루프백 주소일 때만, 루프백이 아니면 전송 표시). [D-68](d-68-desktop-ui-redesign.md)에서 보완(「정리 방식」 칸은 기본 설정의 「정리」 탭).
 - 설계: [docs/guides/design/config.md](../guides/design/config.md) 「설정 화면: 정리 방식(LLM)」, [docs/guides/design/onboarding.md](../guides/design/onboarding.md) 「정리 방식(LLM)」
 
 ## 결정

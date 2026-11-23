@@ -1,6 +1,6 @@
 # D-51 미리보기 편집(5단계)의 이번 범위
 
-- 상태: 확정 (2026-11-02). 사용자 결정(패널 기능, 녹음 중 `Tab`, `preview_on_change` 조건, 패널 위치 기억, 프로필 화면의 입력 방식 칸). 작업 나누기는 코디네이터 판단. [D-19](d-19-floating-ui.md)를 보완한다. [D-47](d-47-feature-first-roadmap.md) 순서 3이다. [D-61](d-61-preview-reclean-and-respeak.md)에서 보완(B 작업의 다시 정리·다시 말하기 세부).
+- 상태: 확정 (2026-11-02). 사용자 결정(패널 기능, 녹음 중 `Tab`, `preview_on_change` 조건, 패널 위치 기억, 프로필 화면의 입력 방식 칸). 작업 나누기는 코디네이터 판단. [D-19](d-19-floating-ui.md)를 보완한다. [D-47](d-47-feature-first-roadmap.md) 순서 3이다. [D-61](d-61-preview-reclean-and-respeak.md)에서 보완(B 작업의 다시 정리·다시 말하기 세부). [D-68](d-68-desktop-ui-redesign.md)에서 보완(패널 키 안내는 키캡 넷과 `?` 겹침, 문장 안 차이 표시).
 - 설계: [docs/guides/design/floating-ui.md](../guides/design/floating-ui.md), [docs/guides/design/config.md](../guides/design/config.md) 「설정 화면: 프로필」
 
 ## 결정

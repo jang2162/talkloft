@@ -134,7 +134,8 @@ type Listenable = { listen: (callback: () => void) => Promise<() => void> };
 /**
  * 「주의 필요」 수를 다시 셀 때: 받아쓰기가 끝났을 때(`dictation-finished` 는 기록을 DB 에 쓴 뒤에 나간다)와 창이 다시
  * 포커스를 받을 때. 7일이 지나 저절로 빠지는 것은 알리는 이벤트가 없어, 열어 둔 창의 배지가 낡지 않게 돌아올 때 다시 센다.
- * 돌려주는 함수로 모두 끊는다.
+ * 기록 목록도 같은 때 다시 읽는다 — 칩 수만 줄고 「주의 필요」 목록의 줄·바탕색이 그대로면 둘이 갈린다. 돌려주는 함수로
+ * 모두 끊는다.
  */
 export function listenForAttentionRefresh(
   sources: { dictationFinished: Listenable },

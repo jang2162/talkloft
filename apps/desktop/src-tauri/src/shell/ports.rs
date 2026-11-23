@@ -574,6 +574,13 @@ impl Output for PlatformOutput {
         talkloft_platform::read_selection()
     }
 
+    fn copy_to_clipboard(&self, text: &str) -> Result<(), String> {
+        self.inserter
+            .backend()
+            .copy_to_clipboard(text, &talkloft_platform::paste::NoGuard)
+            .map_err(|error| error.to_string())
+    }
+
     fn copy_selection(&self) -> Option<talkloft_core::Sensitive<String>> {
         match self.inserter.backend().copy_selection() {
             Ok(text) => text.map(talkloft_core::Sensitive::new),

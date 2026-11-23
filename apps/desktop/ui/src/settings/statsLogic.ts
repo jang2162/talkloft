@@ -233,6 +233,16 @@ export function niceTicks(max: number, integer = true): { top: number; ticks: nu
   return { top: at(n), ticks: Array.from({ length: n + 1 }, (_, i) => at(i)) };
 }
 
+/**
+ * 비율(0~1) 축의 눈금: % 단위 정수 눈금(1% 아래 간격이 없다). 눈금 글자를 정수 %로 찍으므로, 0.5% 간격을 허용하면
+ * 「0% 1% 1% 2%」처럼 글자가 겹치고 눈금 값과 달라진다.
+ */
+export function rateTicks(max: number): { top: number; ticks: number[] } {
+  const percent = niceTicks(max * 100);
+  const at = (v: number) => Number((v / 100).toPrecision(12));
+  return { top: at(percent.top), ticks: percent.ticks.map(at) };
+}
+
 export type LinePoint = { index: number; x: number; y: number; value: number };
 
 /**
@@ -301,6 +311,28 @@ export function heatGrid(cells: { weekday: number; hour: number; dictations: num
 }
 
 export const WEEKDAYS = ["월", "화", "수", "목", "금", "토", "일"];
+
+/**
+ * 막대 차트의 값을 글로(`<desc>`): 날짜마다 글자 수와 프로필별 몫. `role="img"` 안의 `<title>` 은 보조 기술이 읽지 않아
+ * 선 차트(`lineDescription`)처럼 값을 따로 싣는다.
+ */
+export function barsDescription(days: Day[], profileName: (id: string | null) => string): string {
+  if (days.length === 0) return "값이 없어요";
+  return days
+    .map((d) => {
+      const parts = d.by_profile.map((p) => `${profileName(p.profile_id)} ${p.chars.toLocaleString("en-US")}`);
+      return `${d.date}: ${d.chars.toLocaleString("en-US")}자${parts.length ? `(${parts.join(", ")})` : ""}`;
+    })
+    .join("; ");
+}
+
+/** 히트맵의 값을 글로(`<desc>`): 횟수가 있는 칸만 「월 9시 3회」. */
+export function heatDescription(cells: { weekday: number; hour: number; dictations: number }[]): string {
+  const lines = cells
+    .filter((c) => c.dictations > 0 && c.weekday >= 1 && c.weekday <= 7)
+    .map((c) => `${WEEKDAYS[c.weekday - 1]} ${c.hour}시 ${c.dictations}회`);
+  return lines.length === 0 ? "값이 없어요" : lines.join("; ");
+}
 
 /** 프로필마다 같은 색(막대 쌓기·범례). */
 export function profileColor(profile: string | null, profiles: (string | null)[]): string {
@@ -423,9 +455,10 @@ export type QualityTile = { key: string; label: string; value: string; detail: s
 
 /**
  * 품질 묶음의 지표 타일(stats-dashboard.md 「화면」 품질 추이). 보고서에 지난 기간의 품질 수치가 없어 「나빠짐」을 지난 기간과
- * 견줄 수 없다 — 그래서 실패(정리 실패·붙여넣기 미확인·출력 검사 실패)는 한 건이라도 있으면, 말투 변화는 플레이그라운드
- * 안내와 같은 문턱(`TONE_HINT_MIN`·`TONE_HINT_RATE`)을 넘으면 색을 입힌다(작성자 판단). 직접 고침·미리보기 수정은 사용자가
- * 고친 신호라 색을 입히지 않는다.
+ * 견줄 수 없다 — 그래서 실패(정리 실패·붙여넣기 미확인·출력 검사 실패)는 한 건이라도 있으면, 말투 변화는 비율이
+ * 플레이그라운드 안내와 같은 문턱(`TONE_HINT_RATE`)을 넘고 기간 전체에서 말투를 본 건수가 `TONE_HINT_MIN` 이상이면 색을
+ * 입힌다(작성자 판단). 안내(`toneHints`)는 프로필마다 입력한 발화 수로 세므로 건수 쪽은 같은 값이 아니다. 직접 고침·미리보기
+ * 수정은 사용자가 고친 신호라 색을 입히지 않는다.
  */
 export function qualityTiles(report: Pick<StatsReport, "quality" | "stability">): QualityTile[] {
   const q = report.quality;

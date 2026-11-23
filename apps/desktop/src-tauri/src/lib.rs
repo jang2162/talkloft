@@ -51,6 +51,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::history_keys,
             commands::stats_report,
             commands::dictionary_rule_hits,
+            commands::copy_history_result,
             commands::history_detail,
             commands::save_correction,
             commands::fix_last,

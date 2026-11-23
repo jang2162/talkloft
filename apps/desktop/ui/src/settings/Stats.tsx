@@ -6,9 +6,11 @@ import { hrefOf } from "./logic";
 import { Badge, Empty, ErrorState, Loading } from "./shared";
 import {
   afterTypingSave,
+  barsDescription,
   type Day,
   deltaText,
   durationText,
+  heatDescription,
   heatGrid,
   latestOnly,
   listenForStatsRefresh,
@@ -24,6 +26,7 @@ import {
   previousLabel,
   profileColor,
   qualityTiles,
+  rateTicks,
   RANGE_CHOICES,
   type RangeChoice,
   rangeOf,
@@ -245,7 +248,7 @@ function Report({
               { label: "말투 변화", values: report.daily.map((d) => d.tone_change_rate), color: "var(--chart-3)" },
               { label: "정리 실패(폴백)", values: report.daily.map((d) => d.fallback_rate), color: "var(--chart-4)" },
             ]}
-            integer={false}
+            axisOf={rateTicks}
             format={(v) => percentText(v)}
             tick={(v) => `${Math.round(v * 100)}%`}
           />
@@ -555,6 +558,7 @@ function DailyBars({ days, profiles, names }: { days: Day[]; profiles: (string |
   return (
     <figure className="chart" ref={ref as RefObject<HTMLElement>}>
       <svg viewBox={`0 0 ${width} ${CHART_H + X_AXIS_H}`} role="img" aria-label="날짜별 입력한 글자 수, 프로필별로 쌓음">
+        <desc>{barsDescription(days, names.profile)}</desc>
         {axis.ticks.map((t) => (
           <g key={t}>
             <line x1={AXIS_W} x2={width} y1={y(t)} y2={y(t)} className="grid" />
@@ -636,6 +640,7 @@ function Heatmap({ cells }: { cells: { weekday: number; hour: number; dictations
   return (
     <figure className="chart heatmap">
       <svg viewBox={`0 0 ${24 * cw + 24} ${7 * ch + 16}`} role="img" aria-label="요일과 시간대별 받아쓰기 횟수">
+        <desc>{heatDescription(cells)}</desc>
         {grid.map((row, d) => (
           <g key={d}>
             <text x={0} y={d * ch + 12} className="axis">
@@ -672,7 +677,7 @@ function Lines({
   days,
   series,
   target,
-  integer = true,
+  axisOf = niceTicks,
   format,
   tick,
   legendValues,
@@ -681,16 +686,14 @@ function Lines({
   days: Day[];
   series: { label: string; values: (number | null)[]; color: string; title?: string }[];
   target?: number;
-  integer?: boolean;
+  /** 세로축 눈금(최댓값 → 꼭대기·눈금). 비율 차트는 `rateTicks`. */
+  axisOf?: (max: number) => { top: number; ticks: number[] };
   format: (v: number) => string;
   tick: (v: number) => string;
   /** 범례에 붙일 계열별 기간 전체 값. */
   legendValues?: (number | null)[];
 }) {
-  const axis = niceTicks(
-    Math.max(target ?? 0, ...series.flatMap((s) => s.values.filter((v): v is number => v != null))),
-    integer,
-  );
+  const axis = axisOf(Math.max(target ?? 0, ...series.flatMap((s) => s.values.filter((v): v is number => v != null))));
   const top = axis.top;
   const [ref, width] = useWidth(320);
   // 끝 점 표식이 잘리지 않고 목표선 라벨이 점과 겹치지 않게, 선과 표식은 안쪽 칸에 그린다(`lineFrame`).

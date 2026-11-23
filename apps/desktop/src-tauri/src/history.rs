@@ -272,14 +272,28 @@ pub fn save_preview_correction(
     Ok(())
 }
 
+/// 목록이 보이는 결과: 가장 최근 수정, 없으면 `final_text`, 없으면 `replaced_text`. 목록(`item`)과 복사(`shown_text`)가
+/// 같은 순서를 쓴다 — store `history` 의 검색 대상(`SHOWN_TEXT`)도 이 순서다.
+fn shown(corrected: Option<SensitiveText>, u: &Utterance) -> Option<SensitiveText> {
+    corrected
+        .or_else(|| u.fields.final_text.clone())
+        .or_else(|| u.fields.replaced_text.clone())
+}
+
+/// 기록 화면 「복사」가 올릴 결과(`copy_history_result`). 톰스톤이거나 없는 발화, 보일 결과가 없는 발화는
+/// [`HistoryError::NotFound`] 다(화면은 결과가 없는 줄에 복사 단추를 두지 않는다).
+pub fn shown_text(store: &Store, id: &str) -> Result<SensitiveText, HistoryError> {
+    let id: UtteranceId = id.parse().map_err(|_| HistoryError::BadId)?;
+    let utterance = store.get_utterance(&id)?.ok_or(HistoryError::NotFound)?;
+    let corrected = store.latest_correction(&id)?.map(|c| c.corrected_text);
+    shown(corrected, &utterance).ok_or(HistoryError::NotFound)
+}
+
 fn item(store: &Store, u: &Utterance) -> Result<(HistoryItem, Option<String>), HistoryError> {
-    let correction = store.latest_correction(&u.id)?;
-    let corrected_text = correction.map(|c| c.corrected_text.into_inner());
+    let correction = store.latest_correction(&u.id)?.map(|c| c.corrected_text);
+    let corrected_text = text(&correction);
+    let shown = text(&shown(correction, u));
     let f = &u.fields;
-    let shown = corrected_text
-        .clone()
-        .or_else(|| text(&f.final_text))
-        .or_else(|| text(&f.replaced_text));
     Ok((
         HistoryItem {
             id: u.id.to_string(),

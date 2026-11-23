@@ -6,8 +6,10 @@ import {
   afterTypingSave,
   type Day,
   deltaText,
+  barsDescription,
   durationText,
   fallbackReasonText,
+  heatDescription,
   heatGrid,
   latestOnly,
   lineDescription,
@@ -23,6 +25,7 @@ import {
   percentText,
   previousLabel,
   qualityTiles,
+  rateTicks,
   speedLabel,
   rangeOf,
   singleCurrency,
@@ -337,4 +340,38 @@ test("fallback reasons read in words; unknown ones stay as they are", () => {
 test("speed lines are named in plain words with the exact name on hover", () => {
   assert.deepEqual(speedLabel("p50"), { label: "보통", title: "p50(중앙값): 절반이 이보다 빨랐어요" });
   assert.deepEqual(speedLabel("p90"), { label: "느릴 때", title: "p90: 10번 중 9번은 이보다 빨랐어요" });
+});
+
+test("rate axes tick in whole percents so every label is the value it marks", () => {
+  const label = (v: number) => `${Math.round(v * 100)}%`;
+  const small = rateTicks(0.015);
+  assert.deepEqual(small, { top: 0.02, ticks: [0, 0.01, 0.02] });
+  const labels = small.ticks.map(label);
+  assert.equal(new Set(labels).size, labels.length, "눈금 글자가 겹치지 않는다");
+  assert.deepEqual(
+    small.ticks.map((t) => Number(label(t).slice(0, -1)) / 100),
+    small.ticks,
+    "글자가 그 눈금 값이다",
+  );
+  assert.deepEqual(rateTicks(0.003), { top: 0.01, ticks: [0, 0.01] });
+  assert.deepEqual(rateTicks(0.12), { top: 0.15, ticks: [0, 0.05, 0.1, 0.15] });
+  assert.deepEqual(rateTicks(0), { top: 0.01, ticks: [0, 0.01] });
+});
+
+test("bar and heatmap charts describe their values in text for screen readers", () => {
+  const name = (p: string | null) => (p == null ? "(없음)" : p === "chat" ? "메신저" : p);
+  assert.equal(
+    barsDescription([day("2026-11-01", 1200, [["chat", 1000], [null, 200]]), day("2026-11-02", 0)], name),
+    "2026-11-01: 1,200자(메신저 1,000, (없음) 200); 2026-11-02: 0자",
+  );
+  assert.equal(barsDescription([], name), "값이 없어요");
+  assert.equal(
+    heatDescription([
+      { weekday: 1, hour: 9, dictations: 3 },
+      { weekday: 7, hour: 23, dictations: 1 },
+      { weekday: 2, hour: 10, dictations: 0 },
+    ]),
+    "월 9시 3회; 일 23시 1회",
+  );
+  assert.equal(heatDescription([]), "값이 없어요");
 });

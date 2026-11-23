@@ -172,6 +172,13 @@ pub trait Output: Send + Sync {
     fn copy_selection(&self) -> Option<Sensitive<String>> {
         None
     }
+    /// `text` 를 클립보드 기록 제외 표시와 함께 클립보드에 올린다(text-insertion.md 「클립보드 기록 제외」, platform
+    /// `Paster::copy_to_clipboard`). 앞 붙여넣기 거래가 끝나기를 기다린다 — 그 되돌리기가 올린 것을 덮지 않게.
+    /// 블로킹이다. 오류 문장에 내용은 없다. 기본은 지원하지 않음(시험용 구현).
+    fn copy_to_clipboard(&self, text: &str) -> Result<(), String> {
+        let _ = text;
+        Err("clipboard not supported".into())
+    }
 }
 
 /// 입력 결과.
@@ -661,6 +668,11 @@ impl Dictation {
             }
             _ => None,
         }
+    }
+
+    /// 기록 화면 「복사」: 받아쓰기와 같은 붙여넣기 백엔드로 올린다(붙여넣기 거래와 줄 세움). 블로킹이다.
+    pub fn copy_to_clipboard(&self, text: &str) -> Result<(), String> {
+        self.ports.output.copy_to_clipboard(text)
     }
 
     pub fn is_recording(&self) -> bool {

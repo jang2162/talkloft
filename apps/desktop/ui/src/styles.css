@@ -766,7 +766,8 @@ kbd {
   background: var(--panel);
 }
 
-.profile-dot {
+/* 프로필 화면의 `.profile-dot` 과 다른 부품이다(크기·지운 프로필 모양이 다르다). 이름을 나눠 서로 덮지 않게 한다. */
+.history-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -776,7 +777,7 @@ kbd {
   box-sizing: border-box;
 }
 
-.profile-dot[style] {
+.history-dot[style] {
   border: 0;
 }
 

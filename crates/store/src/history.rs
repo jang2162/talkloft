@@ -578,7 +578,7 @@ mod tests {
     /// 수정이 달림)을 넣고 `HISTORY_LIMIT`(화면 200줄)로 네 가지 질의를 5번씩 잰 평균을 찍는다. 다시 재려면:
     /// `cargo test -p talkloft-store --release history::tests::search_timing -- --ignored --nocapture`
     #[test]
-    #[ignore = "측정용: 수십 초 걸린다"]
+    #[ignore = "측정용: release 로 몇 초(빌드 제외)"]
     fn search_timing() {
         const PHRASES: [&str; 12] = [
             "PR 리뷰 끝나면 main 에 rebase 하고 배포할게요.",

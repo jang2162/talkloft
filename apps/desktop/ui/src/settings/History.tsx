@@ -13,6 +13,7 @@ import {
   keyChoiceValue,
   keyOptions,
   limitText,
+  listenForAttentionRefresh,
   profileDot,
   statusChip,
 } from "./historyLogic";
@@ -73,13 +74,13 @@ export function History({
 
   useEffect(() => {
     let cancel = load();
-    const off = events.dictationFinished.listen(() => {
+    const off = listenForAttentionRefresh(events, window, () => {
       cancel();
       cancel = load();
     });
     return () => {
       cancel();
-      void off.then((f) => f());
+      off();
     };
   }, [load]);
 
@@ -225,12 +226,10 @@ function Row({
     const timer = window.setTimeout(() => setCopied(null), COPIED_MS);
     return () => window.clearTimeout(timer);
   }, [copied]);
+  // 받아쓴 내용은 웹뷰 클립보드 API 로 올리지 않는다 — 클립보드 관리자가 기록하지 않게 하는 표시를 달 수 없다. 앱이
+  // 기록 DB 에서 읽어 표시와 함께 올린다(`copy_history_result`, text-insertion.md 「클립보드 기록 제외」).
   const copy = () => {
-    if (!item.text) return;
-    void navigator.clipboard.writeText(item.text).then(
-      () => setCopied("ok"),
-      () => setCopied("failed"),
-    );
+    void commands.copyHistoryResult(item.id).then((r) => setCopied(r.status === "ok" ? "ok" : "failed"));
   };
   const edit = hrefOf(editRoute(item.id, "history_edit"));
   const at = item.created_at_ms;
@@ -250,7 +249,7 @@ function Row({
               </span>
             )}
             {dot && (
-              <span className="profile-dot" style={dot.color ? { background: dot.color } : undefined} title={dot.name}>
+              <span className="history-dot" style={dot.color ? { background: dot.color } : undefined} title={dot.name}>
                 <span className="visually-hidden">프로필 {dot.name}</span>
               </span>
             )}

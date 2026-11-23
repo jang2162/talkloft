@@ -417,6 +417,25 @@ pub async fn stats_report(
     .await?
 }
 
+/// 기록 화면 줄 끝 「복사」. 기록 DB 에서 그 줄의 보이는 결과를 읽어 클립보드 기록 제외 표시와 함께 올린다
+/// (text-insertion.md 「클립보드 기록 제외」). 받아쓴 내용은 화면에서 다시 건너오지 않는다 — 화면은 ID 만 보낸다.
+#[tauri::command]
+#[specta::specta]
+pub async fn copy_history_result(shell: State<'_, Shell>, id: String) -> Result<()> {
+    let services = services(&shell)?;
+    let store = Arc::clone(services.runtime.store());
+    let dictation = Arc::clone(&services.dictation);
+    blocking(move || {
+        // 저장소 잠금은 읽는 동안만 쥔다. 올리기는 앞 붙여넣기 거래를 기다릴 수 있다(수 초).
+        let text = history::with_store(&store, |s| history::shown_text(s, &id))
+            .map_err(CommandError::of_history)?;
+        dictation
+            .copy_to_clipboard(text.expose())
+            .map_err(|error| CommandError::Clipboard.logged(error))
+    })
+    .await?
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn history_detail(shell: State<'_, Shell>, id: String) -> Result<Option<HistoryDetail>> {

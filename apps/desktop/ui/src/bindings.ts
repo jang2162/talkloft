@@ -62,6 +62,11 @@ export const commands = {
 	statsReport: (range: StatsRange, profile: string | null, app: string | null) => typedError<string, CommandError>(__TAURI_INVOKE("stats_report", { range, profile, app })),
 	/**  「사전」 화면의 규칙별 최근 30일 적용 횟수(지금 설정의 규칙 순서, 0회 포함). 수와 규칙 `match` 만 싣는다. */
 	dictionaryRuleHits: () => typedError<RuleHitsView[], CommandError>(__TAURI_INVOKE("dictionary_rule_hits")),
+	/**
+	 *  기록 화면 줄 끝 「복사」. 기록 DB 에서 그 줄의 보이는 결과를 읽어 클립보드 기록 제외 표시와 함께 올린다
+	 *  (text-insertion.md 「클립보드 기록 제외」). 받아쓴 내용은 화면에서 다시 건너오지 않는다 — 화면은 ID 만 보낸다.
+	 */
+	copyHistoryResult: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("copy_history_result", { id })),
 	historyDetail: (id: string) => typedError<{
 	item: HistoryItem,
 	raw_text: string | null,
@@ -337,6 +342,8 @@ export type CommandError =
 { kind: "history_store" } | 
 /**  그 발화가 기록에 없다. */
 { kind: "history_not_found" } | 
+/**  클립보드에 올리지 못했다(기록 화면의 복사). 사유에 내용은 없다. */
+{ kind: "clipboard" } | 
 /**  고친 텍스트가 비었다. */
 { kind: "empty_text" } | 
 /**  첫 실행 안내의 진행 파일을 쓰지 못했다. */

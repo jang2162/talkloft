@@ -269,3 +269,75 @@ fn filter_debug_hides_the_search_text() {
     );
     assert!(!format!("{f:?}").contains("비밀검색어"));
 }
+
+#[test]
+fn copy_reads_the_shown_result_in_the_list_order() {
+    let (store, device) = store();
+    let inserted = insert(&store, device, UtteranceStatus::Inserted, Some("결과"));
+    assert_eq!(
+        shown_text(&store, &inserted.to_string()).unwrap().expose(),
+        "결과"
+    );
+    save_correction(
+        &store,
+        device,
+        &inserted.to_string(),
+        "고침",
+        EditSource::HistoryEdit,
+    )
+    .unwrap();
+    assert_eq!(
+        shown_text(&store, &inserted.to_string()).unwrap().expose(),
+        "고침",
+        "가장 최근 수정이 먼저"
+    );
+    let failed = insert(&store, device, UtteranceStatus::Failed, None);
+    assert_eq!(
+        shown_text(&store, &failed.to_string()).unwrap().expose(),
+        "치환",
+        "입력하지 못한 발화는 치환 후 텍스트"
+    );
+    // 목록이 보이는 글과 복사하는 글이 같다.
+    for item in recent(&store, 10).unwrap() {
+        assert_eq!(
+            item.text.as_deref(),
+            Some(shown_text(&store, &item.id).unwrap().expose())
+        );
+    }
+}
+
+#[test]
+fn copy_refuses_missing_deleted_and_textless_utterances() {
+    let (store, device) = store();
+    assert!(matches!(
+        shown_text(&store, "not-an-id"),
+        Err(HistoryError::BadId)
+    ));
+    assert!(matches!(
+        shown_text(&store, &UtteranceId::new().to_string()),
+        Err(HistoryError::NotFound)
+    ));
+    let gone = insert(&store, device, UtteranceStatus::Inserted, Some("지운 결과"));
+    assert!(store.delete_utterance(&gone).unwrap());
+    assert!(
+        matches!(
+            shown_text(&store, &gone.to_string()),
+            Err(HistoryError::NotFound)
+        ),
+        "톰스톤은 복사하지 않는다"
+    );
+    let mut fields = UtteranceFields::new(UtteranceStatus::Empty);
+    fields.raw_text = None;
+    let empty = UtteranceId::new();
+    store
+        .insert_utterance(&NewUtterance {
+            id: empty,
+            device_id: device,
+            fields,
+        })
+        .unwrap();
+    assert!(matches!(
+        shown_text(&store, &empty.to_string()),
+        Err(HistoryError::NotFound)
+    ));
+}

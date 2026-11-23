@@ -208,3 +208,31 @@ test("음량 미리보기 조정기: 같은 줄을 쓰는 앞 조정기의 닫�
   await second.idle();
   assert.deepEqual(fake.calls, ["open:start", "open:end", "close:start", "close:end", "open:start", "open:end"]);
 });
+
+test("음량 미리보기 조정기: 녹음 중이라 열기가 거절되면(dictation_busy) 닫힌 것으로 두고 녹음이 끝난 뒤 다시 연다", async () => {
+  const calls: string[] = [];
+  let busy = true;
+  let recording = false;
+  const preview = levelPreviewController({
+    open: async () => {
+      calls.push("open");
+      return busy ? "busy" : undefined;
+    },
+    close: async () => void calls.push("close"),
+    // 화면(`useLevelMeter`)처럼: 거절이면 녹음 중으로 두고 원하는 상태를 다시 넘긴다.
+    onBusy: () => {
+      recording = true;
+      preview.update(micPreviewWanted({ visible: true, focused: true, recording }));
+    },
+  });
+  // 받아쓰기 녹음 중에 탭을 열었다(알약 상태는 다음 바뀜부터 온다).
+  preview.update(micPreviewWanted({ visible: true, focused: true, recording }));
+  await preview.idle();
+  assert.equal(recording, true);
+  // 녹음이 끝났다(`pill-state` processing).
+  busy = false;
+  recording = false;
+  preview.update(micPreviewWanted({ visible: true, focused: true, recording }));
+  await preview.idle();
+  assert.deepEqual(calls, ["open", "open"]);
+});

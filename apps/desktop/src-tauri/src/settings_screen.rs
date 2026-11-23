@@ -735,6 +735,36 @@ fn hotkey_path(action: HotkeyName) -> String {
     }
 }
 
+/// 모델 카드 「받기」의 앞 절반: 그 카탈로그 모델을 `stt.default` 제공자의 모델로 쓴다(D-68 「기본 설정」, 받기는
+/// 명령이 이어서 한다). `running` 은 아직 끝나지 않은 받기의 파일이다. 다른 파일을 받는 중이면 받기가 거절되므로 쓰기 전에
+/// [`CommandError::ModelDownloadBusy`] 로 거절한다 — 설정만 바뀌고 받지 못하면 받아쓰기가 받지 않은 모델을 가리킨다.
+pub fn pick_for_download(
+    id: &str,
+    loaded: &LoadedSettings,
+    platform: Platform,
+    running: Option<&talkloft_engine::catalog::ModelFile>,
+    write: impl FnOnce(Edit) -> Result<SettingsWritten, SettingsWriteError>,
+    view: impl FnOnce() -> Result<ScreenView, CommandError>,
+) -> Result<Saved, CommandError> {
+    // 받을 파일은 지금 양자화의 것이다(받기 `Services::start_download` 와 같다). 그 모델에 없는 양자화·모르는 모델은
+    // 아래 쓰기 경로가 거부하므로 여기서는 보지 않는다.
+    let stt = &loaded.set.config.stt;
+    let quant = stt
+        .providers
+        .get(&stt.default)
+        .and_then(|p| p.quant.as_deref());
+    if let Ok((_, file)) = crate::model_setup::catalog_target(Some(id), quant)
+        && let Some(Err(busy)) = crate::model_setup::when_downloading(running, file, true)
+    {
+        return Err(busy);
+    }
+    let edit = ScreenEdit::SetCatalogModel { id: id.to_owned() };
+    match change_for(&edit, loaded, platform) {
+        Ok(change) => save(write, Edit::Screen(change), view),
+        Err(errors) => Ok(Saved::Rejected { errors }),
+    }
+}
+
 /// GGUF 파일 고르기. 대화 상자가 준 경로는 절대 경로다. 아니면 거부한다(config.md 「config.yaml」 `model_path`).
 pub fn model_file_change(path: &Path) -> Result<Change, Vec<FieldError>> {
     if !path.is_absolute() {

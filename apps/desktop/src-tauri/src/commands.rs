@@ -627,6 +627,12 @@ pub async fn start_level_preview(shell: State<'_, Shell>) -> Result<()> {
         if preview.is_some() {
             return Ok(());
         }
+        // 잠금을 잡은 뒤 다시 본다. 위 확인과 잠금 사이에 녹음이 시작됐으면 그 녹음의 닫기(`SystemRecorder::start`)는
+        // 이미 지나갔다. 녹음이 마이크를 연 뒤 `recording` 을 세우기 전의 짧은 틈은 남는다 — 그때 연 것은 화면이
+        // `pill-state` 녹음을 받고 닫는다.
+        if services.dictation.is_recording() {
+            return Err(CommandError::DictationBusy);
+        }
         let app = services.app.clone();
         let levels: talkloft_audio::LevelCallback = Arc::new(move |levels| {
             use tauri_specta::Event;
@@ -645,7 +651,7 @@ pub async fn start_level_preview(shell: State<'_, Shell>) -> Result<()> {
 #[specta::specta]
 pub async fn stop_level_preview(shell: State<'_, Shell>) -> Result<()> {
     let services = Arc::clone(services(&shell)?);
-    blocking(move || drop(lock(&services.preview).take())).await
+    blocking(move || crate::shell::preview::close(&services.preview)).await
 }
 
 // --- STT 모델 ------------------------------------------------------------------------------

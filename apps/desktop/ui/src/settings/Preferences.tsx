@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   commands,
   events,
@@ -20,7 +20,7 @@ import {
   levelPreviewController,
   micPreviewWanted,
   RECORD_MODE_SPLIT,
-  serialQueue,
+  LEVEL_PREVIEW_QUEUE,
 } from "./prefsLogic";
 import { deviceOptions, HOTKEY_TITLES, hotkeyText } from "./screen";
 import { ErrorState, Header, isMac, Loading } from "./shared";
@@ -153,23 +153,33 @@ function HotkeyRow({ field, store, results }: { field: HotkeyField; store: Store
     onNone: hotkeyAllowsNone(action) ? () => store(action, { kind: "no_hotkey", action }).then(() => undefined) : undefined,
   });
   const shown = hotkeyText(field, isMac);
-  const note = recorder.recording
-    ? { text: recorder.recordingText, tone: "info" as const, details: [] }
-    : recorder.note
-      ? { ...recorder.note, details: [] }
-      : results.note(action);
+  // 기록 중 문구는 늘 그려 두는 자리(아래 `live`)가 읽게 하고, 보이는 줄은 live region 으로 두지 않는다 — 새로 붙은 live
+  // region 은 읽지 않는 보조기술이 있어 「Delete 를 누르면 「없음」」을 놓친다(ui.tsx 「Toast」와 같은 까닭).
+  const live = useId();
+  const note = recorder.note ? { ...recorder.note, details: [] } : results.note(action);
   return (
     <Row
       label={title}
       hint={action === "cancel" ? "녹음·처리 중에만 가로채요" : undefined}
       saved={results.saved(action)}
-      note={note}
+      note={recorder.recording ? null : note}
+      below={
+        recorder.recording && (
+          <div className="row-error tone-text tone-info" aria-hidden="true">
+            {recorder.recordingText}
+          </div>
+        )
+      }
       changed={{ origin: field.origin, onReset: () => void store(action, { kind: "reset", field: { hotkey: action } }), field: title }}
     >
+      <span id={live} className="visually-hidden" role="status">
+        {recorder.recording ? recorder.recordingText : ""}
+      </span>
       <button
         type="button"
         className={recorder.recording ? "keycap recording" : field.keys ? "keycap" : "keycap empty"}
         aria-label={recorder.recording ? `${title} 기록 그만두기` : `${title} 단축키 ${shown}, 눌러서 바꾸기`}
+        aria-describedby={live}
         onClick={recorder.recording ? recorder.stop : recorder.start}
       >
         {recorder.recording ? (
@@ -240,8 +250,6 @@ function MicGroup({ view, store, results }: { view: ScreenView; store: Store<Scr
 
 const BAR_COUNT = 16;
 
-/** 음량 확인 여닫기는 화면이 다시 그려져도 한 줄로 부른다(`serialQueue`). */
-const LEVEL_PREVIEW_QUEUE = serialQueue();
 
 /**
  * 「입력」 탭의 음량 확인(D-68). 이 탭이 그려져 있는 동안(보이는 동안), 설정 창에 포커스가 있고 받아쓰기 녹음 중이 아닐 때만
@@ -258,9 +266,12 @@ function useLevelMeter() {
     const current = levelPreviewController({
       open: () =>
         commands.startLevelPreview().then((r) => {
-          // 녹음이 막 시작된 사이에 열려다 막힌 것은 오류가 아니다(녹음이 끝나면 다시 연다).
-          setError(r.status === "error" && r.error.kind !== "dictation_busy" ? commandErrorText(r.error) : null);
+          // 녹음 중이라 막힌 것은 오류가 아니다. 녹음 중으로 두면(`onBusy`) 녹음이 끝난 뒤 다시 연다.
+          const busy = r.status === "error" && r.error.kind === "dictation_busy";
+          setError(r.status === "error" && !busy ? commandErrorText(r.error) : null);
+          return busy ? "busy" : undefined;
         }),
+      onBusy: () => setRecording(true),
       close: () =>
         commands.stopLevelPreview().then(() => {
           setLevels([]);

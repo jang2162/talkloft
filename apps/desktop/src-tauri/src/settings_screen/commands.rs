@@ -153,6 +153,33 @@ pub async fn start_profile_model_download(shell: State<'_, Shell>, id: String) -
     .await?
 }
 
+/// 모델 카드 「받기」(D-68 「기본 설정」): 그 카탈로그 모델을 `stt.default` 제공자의 모델로 쓰고 받는다. 다른 파일을
+/// 받는 중이면 쓰기 전에 `model_download_busy` 로 거절한다(`pick_for_download`). 쓰지 않았으면(검증 거부) 받지 않는다.
+/// 진행은 `model-download` 이벤트로 온다.
+#[tauri::command]
+#[specta::specta]
+pub async fn download_catalog_model(shell: State<'_, Shell>, id: String) -> Result<Saved> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let loaded = stored(&services)?;
+        let saved = super::pick_for_download(
+            &id,
+            &loaded,
+            services.platform,
+            services.running_download(),
+            |e| services.write_settings(e),
+            || view(&services),
+        )?;
+        // 확인과 받기 시작 사이에 다른 곳에서 받기를 시작했으면 여기서 `model_download_busy` 다(설정은 이미 바뀌었다).
+        // 받기 단추가 같은 순간에 두 번 눌린 드문 경합이다.
+        if matches!(saved, Saved::Saved { .. }) {
+            services.start_download(true)?;
+        }
+        Ok(saved)
+    })
+    .await?
+}
+
 /// GGUF 파일을 고르게 하고 그 절대 경로를 `model_path` 로 저장한다(`model` 은 지운다). 고르지 않으면 `None`.
 #[tauri::command]
 #[specta::specta]

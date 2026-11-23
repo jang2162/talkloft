@@ -3,8 +3,9 @@
 //!
 //! 수정 키가 아닌 키를 누르는 순간 그때 누른 수정 키와 함께 끝난다. 수정 키만 누르면 모두 뗀 순간 그동안 함께 누른 것으로
 //! 끝난다. 수정 키 하나만 눌렀으면 좌우를 살린다(`right_option` — 왼쪽 Option 은 글자 입력에 그대로 쓰도록). 둘 이상이면
-//! 좌우를 가리지 않는다. 수정 키 없는 Escape 는 취소이고, 수정 키 없는 Delete 는 「없음」이다(「없음」이 없는 칸이면 무시한다, D-68). 마우스 왼쪽·오른쪽 단추는 무시한다 — 화면의 「그만두기」를
-//! 누르는 클릭이나 메뉴를 여는 클릭이 단축키로 기록되면 안 된다. 가운데·옆 단추는 기록한다(hotkeys-profiles.md
+//! 좌우를 가리지 않는다. 수정 키 없는 Escape 는 취소이고, 수정 키 없는 Delete(그 OS 의 Delete 키,
+//! [`ComboBuilder::is_delete`])는 「없음」이다(「없음」이 없는 칸이면 무시한다, D-68). 마우스 왼쪽·오른쪽 단추는
+//! 무시한다 — 화면의 「그만두기」를 누르는 클릭이나 메뉴를 여는 클릭이 단축키로 기록되면 안 된다. 가운데·옆 단추는 기록한다(hotkeys-profiles.md
 //! 「단축키 종류」의 마우스 버튼).
 //!
 //! 기록기는 어떤 키든 기록한다(`cancel` 의 `escape` 처럼 수정 키 없는 키를 쓰는 동작도 있다). 늘 등록되는 단축키로
@@ -38,6 +39,8 @@ pub(crate) struct ComboBuilder {
     peak: Modifiers,
     /// 수정 키 없는 `Delete` 를 「없음」으로 받는가. 아니면(녹음 단축키) 무시하고 기록을 이어 간다.
     none: bool,
+    /// 어느 키가 그 OS 의 `Delete` 인가([`ComboBuilder::is_delete`]).
+    platform: Platform,
 }
 
 /// [`ComboBuilder::on_event`] 의 결과.
@@ -59,15 +62,26 @@ const GROUPS: [Modifiers; 4] = [
 
 impl Default for ComboBuilder {
     fn default() -> Self {
-        Self::new(false)
+        Self::new(false, Platform::MacOs)
     }
 }
 
 impl ComboBuilder {
-    pub(crate) fn new(none: bool) -> Self {
+    pub(crate) fn new(none: bool, platform: Platform) -> Self {
         Self {
             peak: Modifiers::empty(),
             none,
+            platform,
+        }
+    }
+
+    /// 그 OS 에서 Delete 라고 적힌 키(D-68 「없음」). handy-keys 는 macOS delete 키(백스페이스 자리)와 Windows
+    /// Backspace 를 `Key::Delete`, macOS 앞으로 지우기와 Windows Delete 를 `Key::ForwardDelete` 로 준다. macOS 는 두
+    /// 키 모두 「delete」라고 적혀 있고, Windows Backspace 는 Delete 가 아니다.
+    fn is_delete(&self, key: Key) -> bool {
+        match self.platform {
+            Platform::MacOs => matches!(key, Key::Delete | Key::ForwardDelete),
+            Platform::Windows => matches!(key, Key::ForwardDelete),
         }
     }
 
@@ -77,7 +91,7 @@ impl ComboBuilder {
             Some(_) if !event.is_key_down => ComboStep::Pending,
             Some(Key::Escape) if event.modifiers.is_empty() => ComboStep::Cancelled,
             // `Delete` 단독은 단축키로 기록하지 않는다(D-68). 「없음」이 없는 칸이면 기록을 이어 간다.
-            Some(Key::Delete | Key::ForwardDelete) if event.modifiers.is_empty() => {
+            Some(key) if event.modifiers.is_empty() && self.is_delete(key) => {
                 if self.none {
                     ComboStep::None
                 } else {
@@ -178,8 +192,9 @@ pub fn to_config_notation(hotkey: &Hotkey, platform: Platform) -> String {
     parts.join("+")
 }
 
-/// 키를 하나 기록한다. `none` 이면 수정 키 없는 `Delete` 가 [`Captured::None`] 이고, 아니면 무시한다. `stop` 이 켜지거나 `timeout` 이 지나면 멈춘다. 기록한 조합은 설정 표기로 바꾼 뒤 다시 읽어
-/// 같은 조합인지 확인한다 — 설정에 쓴 표기를 단축키 등록이 다르게 읽으면 「저장은 됐는데 안 눌리는」 단축키가 된다.
+/// 키를 하나 기록한다. `none` 이면 수정 키 없는 `Delete` 가 [`Captured::None`] 이고, 아니면 무시한다. `stop` 이
+/// 켜지거나 `timeout` 이 지나면 멈춘다. 기록한 조합은 설정 표기로 바꾼 뒤 다시 읽어 같은 조합인지 확인한다 —
+/// 설정에 쓴 표기를 단축키 등록이 다르게 읽으면 「저장은 됐는데 안 눌리는」 단축키가 된다.
 ///
 /// macOS 는 접근성 권한이 있어야 한다. 차단하지 않는 감시라 누른 키는 앞에 있는 앱에도 그대로 간다.
 pub fn capture_keys(
@@ -193,7 +208,7 @@ pub fn capture_keys(
         e => HotkeyError::Start(e.to_string()),
     })?;
     let deadline = Instant::now() + timeout;
-    let mut combo = ComboBuilder::new(none);
+    let mut combo = ComboBuilder::new(none, platform);
     loop {
         if stop.load(Ordering::Acquire) {
             return Ok(Captured::Cancelled);
@@ -315,38 +330,53 @@ mod tests {
         assert_eq!(done(step, Platform::MacOs), "cmd+escape");
     }
 
-    /// D-68: 기록 중 수정 키 없는 `Delete` 는 「없음」이다. macOS 의 delete 키는 `Key::Delete`, Windows 의 Delete 키는
-    /// `Key::ForwardDelete` 로 온다.
+    /// D-68: 기록 중 수정 키 없는 `Delete` 는 「없음」이다. 「Delete」는 그 OS 에서 Delete 라고 적힌 키다(handy-keys
+    /// 0.3.4 매핑). macOS 는 delete 키(백스페이스 자리, `Key::Delete`)와 확장 자판의 앞으로 지우기(`Key::ForwardDelete`)
+    /// 둘 다 「delete」라고 적혀 있다. Windows 는 Delete 키가 `Key::ForwardDelete` 이고 Backspace 가 `Key::Delete` 라,
+    /// Backspace 는 「없음」이 아니라 지금처럼 키로 기록된다(늘 등록되는 칸은 입력 키로 거부한다).
     #[test]
     fn delete_alone_means_none_where_none_is_allowed() {
         for delete in [Key::Delete, Key::ForwardDelete] {
-            let mut combo = ComboBuilder::new(true);
+            let mut combo = ComboBuilder::new(true, Platform::MacOs);
             assert_eq!(
                 combo.on_event(&key(Modifiers::empty(), delete, true)),
                 ComboStep::None,
-                "{delete:?}"
+                "macOS {delete:?}"
             );
         }
+        let mut combo = ComboBuilder::new(true, Platform::Windows);
+        assert_eq!(
+            combo.on_event(&key(Modifiers::empty(), Key::ForwardDelete, true)),
+            ComboStep::None
+        );
+        let mut combo = ComboBuilder::new(true, Platform::Windows);
+        let backspace = combo.on_event(&key(Modifiers::empty(), Key::Delete, true));
+        assert_eq!(done(backspace, Platform::Windows), "delete");
         let cmd = Modifiers::CMD_LEFT;
-        let mut combo = ComboBuilder::new(true);
+        let mut combo = ComboBuilder::new(true, Platform::MacOs);
         combo.on_event(&modifier(cmd, cmd, true));
         let step = combo.on_event(&key(cmd, Key::Delete, true));
         assert_eq!(done(step, Platform::MacOs), "cmd+delete");
     }
 
-    /// 「없음」이 없는 칸(녹음 단축키)에서는 `Delete` 가 아무것도 하지 않고 기록을 이어 간다.
+    /// 「없음」이 없는 칸(녹음 단축키)에서는 그 OS 의 `Delete` 가 아무것도 하지 않고 기록을 이어 간다.
     #[test]
     fn delete_alone_is_ignored_where_none_is_not_allowed() {
-        let mut combo = ComboBuilder::new(false);
+        let mut combo = ComboBuilder::new(false, Platform::MacOs);
         for delete in [Key::Delete, Key::ForwardDelete] {
             assert_eq!(
                 combo.on_event(&key(Modifiers::empty(), delete, true)),
                 ComboStep::Pending,
-                "{delete:?}"
+                "macOS {delete:?}"
             );
         }
         let step = combo.on_event(&key(Modifiers::empty(), Key::F13, true));
         assert_eq!(done(step, Platform::MacOs), "f13");
+        let mut combo = ComboBuilder::new(false, Platform::Windows);
+        assert_eq!(
+            combo.on_event(&key(Modifiers::empty(), Key::ForwardDelete, true)),
+            ComboStep::Pending
+        );
     }
 
     #[test]

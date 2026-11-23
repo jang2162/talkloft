@@ -549,6 +549,58 @@ fn catalog_cards_carry_the_recommendation_and_whether_each_file_is_downloaded() 
     );
 }
 
+/// 모델 카드 「받기」(D-68): 그 모델로 바꾼 뒤 받는다. 다른 파일을 받는 중이면 받기가 거절되므로 바꾸기도 하지 않는다 —
+/// 바꿔 두고 받지 못하면 설정은 받지 않은 모델을 가리키고, 사용자가 시킨 일의 절반만 된다.
+#[test]
+fn picking_a_model_to_download_writes_nothing_while_another_file_is_downloading() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = stored(&runtime);
+    let catalog = talkloft_engine::catalog::Catalog::builtin();
+    let file_of = |id: &str| {
+        crate::model_setup::catalog_target(Some(id), None)
+            .unwrap()
+            .1
+    };
+    let pick = |id: &str, running: Option<&talkloft_engine::catalog::ModelFile>| {
+        pick_for_download(
+            id,
+            &runtime.stored_settings().unwrap(),
+            Platform::MacOs,
+            running,
+            |e| runtime.write_settings(e),
+            || Ok(view(&runtime)),
+        )
+    };
+    assert!(catalog.models.iter().any(|m| m.id == "whisper-small"));
+
+    // 다른 파일(turbo)을 받는 중: 거절하고 아무것도 쓰지 않는다.
+    let busy = pick("whisper-small", Some(file_of("whisper-large-v3-turbo")));
+    assert_eq!(busy, Err(CommandError::ModelDownloadBusy));
+    assert_eq!(stored(&runtime), before);
+
+    // 같은 파일을 받는 중이거나 받는 것이 없으면 바꾼다(받기는 명령이 이어서 한다).
+    let (view, _) = saved(pick("whisper-small", Some(file_of("whisper-small"))).unwrap());
+    assert!(
+        view.stt
+            .catalog
+            .iter()
+            .any(|m| m.id == "whisper-small" && m.current)
+    );
+    let (view, _) = saved(pick("whisper-large-v3-turbo", None).unwrap());
+    assert!(
+        view.stt
+            .catalog
+            .iter()
+            .any(|m| m.id == "whisper-large-v3-turbo" && m.current)
+    );
+
+    // 모르는 모델은 쓰기 경로와 같은 까닭으로 거부한다(바쁜지와 상관없이 쓰지 않는다).
+    let after = stored(&runtime);
+    rejected(pick("no-such-model", Some(file_of("whisper-small"))).unwrap());
+    assert_eq!(stored(&runtime), after);
+}
+
 #[test]
 fn recording_a_hotkey_keeps_the_mode_and_reads_every_binding_form() {
     let dir = tempfile::tempdir().unwrap();

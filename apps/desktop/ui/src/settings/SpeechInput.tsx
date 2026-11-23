@@ -146,18 +146,29 @@ function ModelCards({
     return () => void off.then((f) => f());
   }, [reread]);
   const use = (choice: CatalogChoice) => store("stt", { kind: "set_catalog_model", id: choice.id });
+  // 쓰는 모델이면 받기만, 아니면 그 모델로 바꾸고 받기를 백엔드 명령 하나로 한다(`download_catalog_model`) — 다른 파일을
+  // 받는 중이면 바꾸기 전에 거절해, 설정만 바뀌고 받지 못하는 일이 없다. 진행 이벤트는 명령이 돌아오기 전에도 올 수 있어
+  // 이 카드를 먼저 받는 카드로 둔다.
   const get = async (choice: CatalogChoice) => {
-    if (!choice.current || fileChosen) {
-      const r = await use(choice);
-      if (r.status !== "saved") return;
-    }
     active.current = choice.id;
     setDownload({ id: choice.id, event: null, error: null });
-    const r = await commands.startModelDownload(true);
-    if (r.status === "error") {
+    const failed = (text: string | null) => {
       active.current = null;
-      setDownload({ id: choice.id, event: null, error: commandErrorText(r.error) });
+      setDownload(text == null ? null : { id: choice.id, event: null, error: text });
+    };
+    if (choice.current && !fileChosen) {
+      const r = await commands.startModelDownload(true);
+      if (r.status === "error") failed(commandErrorText(r.error));
+      return;
     }
+    const r = await commands.downloadCatalogModel(choice.id);
+    if (r.status === "error") {
+      failed(commandErrorText(r.error));
+      return;
+    }
+    applyPicked(r.data);
+    // 검증이 거부했으면 쓰지도 받지도 않았다. 이유는 묶음 끝 결과 줄에 보인다.
+    if (r.data.status !== "saved") failed(null);
   };
   const pickFile = () =>
     void commands.pickSttModelFile().then((r) => {

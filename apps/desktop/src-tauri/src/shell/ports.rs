@@ -48,12 +48,7 @@ pub struct SystemRecorder {
 
 impl Recorder for SystemRecorder {
     fn start(&self, levels: LevelCallback) -> Result<Arc<dyn Recording>, NotStarted> {
-        drop(
-            self.level_preview
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take(),
-        );
+        super::preview::close(&self.level_preview);
         let capture = self
             .runtime
             .open_capture(Some(levels))

@@ -37,10 +37,8 @@ export function hotkeyAllowsNone(action: HotkeyName): boolean {
 }
 
 /**
- * 녹음 방식 넷(D-16, hotkeys-profiles.md 「녹음 단축키 동작 방식」). 4칸 분할 버튼이다: 2칸 + 「자세히」는 기본값 hybrid 를
- * 「자세히」 뒤에 숨기는데, D-68 이 넷을 남긴 까닭이 「두 칸이면 기본값을 화면에서 고를 수 없다」였다. 칸 이름은 짧게 두고
- * 고른 방식의 설명(`modeLabel`)을 라벨 아래 한 줄에 보인다. hybrid 는 「누르고 있기」와 「켜고 끄기」를 함께 하는 방식이라
- * 「둘 다」다(작성자 판단).
+ * 녹음 방식 넷(D-16, hotkeys-profiles.md 「녹음 단축키 동작 방식」). 꼴은 config.md 「1단계 설정 화면」 녹음 방식 문단을 따른다.
+ * hybrid 는 「누르고 있기」와 「켜고 끄기」를 함께 하는 방식이라 「둘 다」라 부른다(작성자 판단).
  */
 export const RECORD_MODE_SPLIT: { value: string; label: string }[] = [
   { value: "hybrid", label: "둘 다" },
@@ -136,23 +134,32 @@ export function dictationRecording(state: PillState): boolean {
  * 끝나기를 기다린다(시험용).
  */
 export function levelPreviewController(
-  steps: { open: () => Promise<unknown>; close: () => Promise<unknown> },
+  steps: { open: () => Promise<unknown>; close: () => Promise<unknown>; onBusy?: () => void },
   queue: SerialQueue = serialQueue(),
 ) {
   let open = false;
   let disposed = false;
   const enqueue = queue.add;
+  // 열기가 `"busy"`(받아쓰기 녹음 중이라 백엔드가 거절)를 돌려주면 닫힌 것으로 되돌린다. 열어 달라고 한 것만 적어 두면
+  // 녹음이 끝나도 「이미 열었다」로 보고 다시 열지 않는다. 녹음 중이라는 것은 `onBusy` 로 화면에 알린다 — 알약 상태는
+  // 다음 바뀜부터 오므로, 녹음 중에 탭을 열면 화면이 그것을 모른다.
+  const openStep = () =>
+    steps.open().then((result) => {
+      if (result !== "busy" || disposed) return;
+      open = false;
+      steps.onBusy?.();
+    });
   return {
     update(wanted: boolean) {
       if (disposed || wanted === open) return;
       open = wanted;
-      enqueue(wanted ? steps.open : steps.close);
+      enqueue(wanted ? openStep : steps.close);
     },
     /** 고른 장치를 바꿨다. 음량 확인은 연 장치를 계속 쓰므로, 열려 있으면 닫고 새 장치로 다시 연다. */
     restart() {
       if (disposed || !open) return;
       enqueue(steps.close);
-      enqueue(steps.open);
+      enqueue(openStep);
     },
     dispose() {
       if (disposed) return;
@@ -181,3 +188,6 @@ export function serialQueue() {
 }
 
 export type SerialQueue = ReturnType<typeof serialQueue>;
+
+/** 음량 확인(같은 마이크 하나) 여닫기의 줄. 기본 설정 「입력」 탭과 첫 실행 안내 3단계가 함께 쓴다. */
+export const LEVEL_PREVIEW_QUEUE = serialQueue();

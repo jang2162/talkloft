@@ -534,6 +534,14 @@ impl Services {
         self.start_download_of(model, file, busy_is_error)
     }
 
+    /// 아직 끝나지 않은 받기의 파일. 받는 것이 없으면 `None`.
+    pub fn running_download(&self) -> Option<&'static talkloft_engine::catalog::ModelFile> {
+        lock(&self.download)
+            .as_ref()
+            .filter(|job| !job.is_finished())
+            .map(|job| job.file())
+    }
+
     /// 카탈로그 모델 파일 하나 받기(설정 화면 「프로필」의 받기 단추, D-49). 같은 파일을 이미 받고 있으면 오류 없이
     /// 그대로 둔다. `busy_is_error` 면 다른 파일을 받는 중일 때 [`CommandError::ModelDownloadBusy`] 다(받기는 한 번에
     /// 하나다). 판정은 [`model_setup::when_downloading`].

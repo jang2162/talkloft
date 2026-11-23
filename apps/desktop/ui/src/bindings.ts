@@ -178,6 +178,12 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	/**  프로필이 고른 카탈로그 모델을 받는다. 진행은 `model-download` 이벤트로 온다. 다른 받기가 도는 중이면 오류다. */
 	startProfileModelDownload: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("start_profile_model_download", { id })),
 	/**
+	 *  모델 카드 「받기」(D-68 「기본 설정」): 그 카탈로그 모델을 `stt.default` 제공자의 모델로 쓰고 받는다. 다른 파일을
+	 *  받는 중이면 쓰기 전에 `model_download_busy` 로 거절한다(`pick_for_download`). 쓰지 않았으면(검증 거부) 받지 않는다.
+	 *  진행은 `model-download` 이벤트로 온다.
+	 */
+	downloadCatalogModel: (id: string) => typedError<Saved, CommandError>(__TAURI_INVOKE("download_catalog_model", { id })),
+	/**
 	 *  「찾기」: Ollama(`localhost:11434`)와 LM Studio(`localhost:1234`)에 `GET /models` 를 한 번씩 보낸다. 누를 때만
 	 *  부른다(규칙 11). 응답한 서버의 모델 목록과, 응답하지 않은 서버의 이유 분류.
 	 */

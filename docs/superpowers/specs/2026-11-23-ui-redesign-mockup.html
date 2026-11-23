@@ -1,0 +1,1158 @@
+<title>talkloft UI 재설계</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* 레이아웃: 위에 화면 탭, 화면마다 「문제 → 바꾸는 점 → 지금|시안 나란히」. 시안 창은 실제 앱 크기 비율로 그린다. */
+:root {
+  /* 이 문서 */
+  --bg: #f6f5f9; --surface: #ffffff; --fg: #1c1b22; --muted: #5d5b6b; --line: #e3e1ea;
+  --accent: #5b45d9; --accent-soft: #ece9fc;
+  --hi: #b42318; --hi-soft: #fdece9; --mid: #8a5a00; --mid-soft: #fbf1dc; --lo: #3d4a63; --lo-soft: #e9edf4;
+  --font: "IBM Plex Sans KR", -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  --sys: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Segoe UI", "Malgun Gothic", sans-serif;
+
+  /* 지금 앱(styles.css 그대로) */
+  --b-bg: #f3f4f7; --b-panel: #ffffff; --b-fg: #1b1d24; --b-muted: #5a5f6d; --b-line: #dcdfe6;
+  --b-accent: #5a3fd6; --b-accent-fg: #ffffff; --b-accent-soft: #ece8fd;
+  --b-ok: #1d6f3a; --b-ok-soft: #e3f3e8; --b-info: #3d4a63; --b-info-soft: #e8ecf3;
+  --b-warn: #7f5200; --b-warn-soft: #fbf0d9; --b-err: #b0261d; --b-err-soft: #fbe6e3;
+  --b-pill-bg: #f4f4f7; --b-pill-fg: #1d1d22; --b-pill-muted: #565a66;
+
+  /* 시안 */
+  --a-bg: #f7f7fa; --a-side: #efeef4; --a-panel: #ffffff; --a-fg: #18171f; --a-muted: #5c5a6a; --a-faint: #8b889a;
+  --a-line: #e6e4ee; --a-accent: #5b45d9; --a-accent-fg: #ffffff; --a-accent-soft: #edeafd;
+  --a-ok: #17804a; --a-ok-soft: #e2f4ea; --a-warn: #8a5a00; --a-warn-soft: #fbf1dc; --a-err: #b42318; --a-err-soft: #fdece9;
+  --a-rec: #e0302b; --a-pill-bg: #fcfcfe; --a-shadow: 0 1px 2px rgba(24,23,31,.06), 0 6px 20px rgba(24,23,31,.08);
+  --a-ins: #dff3e7; --a-del: #fde4e1;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #121117; --surface: #1b1a21; --fg: #ecebf2; --muted: #a5a2b3; --line: #2e2c37; --accent: #a998ff; --accent-soft: #2a2544;
+    --hi: #ff8f84; --hi-soft: #3b1f1c; --mid: #f0bf63; --mid-soft: #3a2f17; --lo: #b7c2d8; --lo-soft: #262b36;
+    --b-bg: #17181c; --b-panel: #202127; --b-fg: #ececf1; --b-muted: #a3a7b3; --b-line: #34363f; --b-accent: #a898ff; --b-accent-fg: #17181c; --b-accent-soft: #2c2847;
+    --b-ok: #74d39a; --b-ok-soft: #1c3326; --b-info: #b7c2d8; --b-info-soft: #262b36; --b-warn: #f0bf63; --b-warn-soft: #3a2f17; --b-err: #ff958a; --b-err-soft: #3d1f1d;
+    --b-pill-bg: #1f1f24; --b-pill-fg: #f3f3f6; --b-pill-muted: #a9acb8;
+    --a-bg: #141318; --a-side: #1a1920; --a-panel: #211f28; --a-fg: #eeedf3; --a-muted: #a6a3b4; --a-faint: #7b788a; --a-line: #302e39;
+    --a-accent: #a998ff; --a-accent-fg: #141318; --a-accent-soft: #2b2645; --a-ok: #6fd49b; --a-ok-soft: #183324; --a-warn: #f0bf63; --a-warn-soft: #3a2f17;
+    --a-err: #ff8f84; --a-err-soft: #3b1f1c; --a-rec: #ff6b63; --a-pill-bg: #1d1c23; --a-shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.45);
+    --a-ins: #173a27; --a-del: #45201d;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121117; --surface: #1b1a21; --fg: #ecebf2; --muted: #a5a2b3; --line: #2e2c37; --accent: #a998ff; --accent-soft: #2a2544;
+  --hi: #ff8f84; --hi-soft: #3b1f1c; --mid: #f0bf63; --mid-soft: #3a2f17; --lo: #b7c2d8; --lo-soft: #262b36;
+  --b-bg: #17181c; --b-panel: #202127; --b-fg: #ececf1; --b-muted: #a3a7b3; --b-line: #34363f; --b-accent: #a898ff; --b-accent-fg: #17181c; --b-accent-soft: #2c2847;
+  --b-ok: #74d39a; --b-ok-soft: #1c3326; --b-info: #b7c2d8; --b-info-soft: #262b36; --b-warn: #f0bf63; --b-warn-soft: #3a2f17; --b-err: #ff958a; --b-err-soft: #3d1f1d;
+  --b-pill-bg: #1f1f24; --b-pill-fg: #f3f3f6; --b-pill-muted: #a9acb8;
+  --a-bg: #141318; --a-side: #1a1920; --a-panel: #211f28; --a-fg: #eeedf3; --a-muted: #a6a3b4; --a-faint: #7b788a; --a-line: #302e39;
+  --a-accent: #a998ff; --a-accent-fg: #141318; --a-accent-soft: #2b2645; --a-ok: #6fd49b; --a-ok-soft: #183324; --a-warn: #f0bf63; --a-warn-soft: #3a2f17;
+  --a-err: #ff8f84; --a-err-soft: #3b1f1c; --a-rec: #ff6b63; --a-pill-bg: #1d1c23; --a-shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.45);
+  --a-ins: #173a27; --a-del: #45201d;
+}
+
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 15px; line-height: 1.6; word-break: keep-all; overflow-wrap: anywhere; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+.wrap { max-width: 1320px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+code { font-family: var(--mono); font-size: .88em; background: var(--lo-soft); padding: 1px 5px; border-radius: 4px; }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+/* 머리 */
+.top { padding-block: 40px 20px; }
+.eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin: 0; }
+.top h1 { font-size: clamp(26px, 4vw, 36px); line-height: 1.2; margin: 6px 0 10px; letter-spacing: -.02em; text-wrap: balance; }
+.top .lead { max-width: 68ch; color: var(--muted); margin: 0; }
+
+.tabs { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
+.tabs-row { display: flex; gap: 4px; align-items: center; overflow-x: auto; padding-block: 8px; scrollbar-width: thin; }
+.tabs button { font: inherit; font-size: 14px; border: 0; background: transparent; color: var(--muted); padding: 7px 12px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+.tabs button:hover { background: var(--surface); color: var(--fg); }
+.tabs button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.viewtoggle { margin-left: auto; display: inline-flex; border: 1px solid var(--line); border-radius: 8px; padding: 2px; flex: none; background: var(--surface); }
+.viewtoggle button { padding: 4px 10px; font-size: 13px; }
+
+section.page { padding-block: 28px 64px; }
+.page-head h2 { font-size: 24px; margin: 0 0 4px; letter-spacing: -.015em; }
+.page-head p { margin: 0 0 20px; color: var(--muted); max-width: 72ch; }
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; margin-bottom: 28px; }
+.note { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; min-width: 0; }
+.note h3 { margin: 0 0 10px; font-size: 14px; letter-spacing: .02em; color: var(--muted); font-weight: 600; }
+.note ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.note li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.note li p { margin: 0; }
+.note li b { font-weight: 600; }
+.sev { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; white-space: nowrap; line-height: 18px; }
+.sev.hi { background: var(--hi-soft); color: var(--hi); }
+.sev.mid { background: var(--mid-soft); color: var(--mid); }
+.sev.lo { background: var(--lo-soft); color: var(--lo); }
+.sev.go { background: var(--accent-soft); color: var(--accent); }
+
+.compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+body[data-view="before"] .compare, body[data-view="after"] .compare { grid-template-columns: minmax(0, 1fr); }
+body[data-view="before"] .col.after, body[data-view="after"] .col.before { display: none; }
+@media (max-width: 1080px) { .compare { grid-template-columns: minmax(0, 1fr); } }
+.col { min-width: 0; }
+.col-label { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+.col-label .tag { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.col.after .col-label .tag { background: var(--accent); color: var(--surface); border-color: var(--accent); }
+.scroller { overflow-x: auto; border-radius: 12px; }
+.caption { font-size: 13px; color: var(--muted); margin: 8px 2px 0; }
+
+/* 창 틀 */
+.win { min-width: 560px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-family: var(--sys); }
+.win-bar { height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.win-bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+.win-bar span { margin-left: 8px; font-size: 12px; color: var(--muted); }
+.win-body { height: 560px; overflow: auto; }
+
+/* ===== 지금(before) 앱 스타일 ===== */
+.B { background: var(--b-bg); color: var(--b-fg); font-size: 13px; line-height: 1.55; }
+.B .shell { display: grid; grid-template-columns: 150px minmax(0, 1fr); min-height: 100%; }
+.B .side { border-right: 1px solid var(--b-line); padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; }
+.B .brand { font-weight: 700; font-size: 14px; margin: 0 8px 12px; }
+.B .side a { display: block; padding: 5px 8px; border-radius: 6px; color: var(--b-fg); text-decoration: none; font-size: 12.5px; }
+.B .side a.cur { background: var(--b-accent-soft); color: var(--b-accent); font-weight: 600; }
+.B .side .st { margin-top: auto; padding: 6px 8px; }
+.B .content { padding: 22px 26px 40px; max-width: 560px; }
+.B h1 { font-size: 19px; margin: 0 0 4px; letter-spacing: -.015em; }
+.B h2 { font-size: 13.5px; margin: 22px 0 6px; }
+.B h3 { font-size: 13px; margin: 16px 0 4px; }
+.B p { margin: 6px 0; }
+.B .lede { color: var(--b-muted); margin: 2px 0 14px; }
+.B .hint { color: var(--b-muted); font-size: 12px; }
+.B code { background: var(--b-info-soft); font-family: ui-monospace, Menlo, monospace; font-size: .9em; padding: 1px 4px; }
+.B a.l { color: var(--b-accent); }
+.B .btn { font: inherit; font-size: 12px; font-weight: 600; padding: 4px 11px; border-radius: 6px; border: 1px solid var(--b-accent); background: var(--b-accent); color: var(--b-accent-fg); white-space: nowrap; display: inline-block; }
+.B .btn.s { background: var(--b-panel); color: var(--b-fg); border-color: var(--b-line); }
+.B .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; }
+.B .badge { display: inline-block; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 18px; white-space: nowrap; }
+.B .ok { background: var(--b-ok-soft); color: var(--b-ok); } .B .info { background: var(--b-info-soft); color: var(--b-info); }
+.B .warn { background: var(--b-warn-soft); color: var(--b-warn); } .B .err { background: var(--b-err-soft); color: var(--b-err); }
+.B .callout { padding: 8px 12px; border-radius: 8px; margin: 10px 0; }
+.B .row { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 4px 12px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--b-line); }
+.B .row > span:first-child { font-weight: 600; font-size: 12px; }
+.B .ctl { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.B kbd { font-family: inherit; padding: 2px 8px; border: 1px solid var(--b-line); border-bottom-width: 3px; border-radius: 6px; background: var(--b-panel); font-size: 13px; font-weight: 600; }
+.B .sel, .B .inp { font: inherit; font-size: 12.5px; padding: 3px 7px; border: 1px solid var(--b-line); border-radius: 6px; background: var(--b-panel); color: var(--b-fg); display: inline-block; }
+.B .inp { color: var(--b-muted); min-width: 120px; }
+.B .radio { display: flex; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--b-line); }
+.B .radio i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--b-muted); flex: none; }
+.B .radio i.on { border: 4px solid var(--b-accent); }
+.B .chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0; padding: 0; list-style: none; }
+.B .chips li { border: 1px solid var(--b-line); border-radius: 999px; padding: 1px 4px 1px 9px; background: var(--b-panel); font-size: 12.5px; }
+.B .chips li b { color: var(--b-muted); font-weight: 400; padding: 0 5px; }
+.B table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.B th, .B td { text-align: left; padding: 5px 6px 5px 0; border-top: 1px solid var(--b-line); }
+.B thead th { border-top: 0; color: var(--b-muted); font-size: 11px; }
+.B .cb { display: inline-flex; gap: 4px; align-items: center; }
+.B .cb i { width: 12px; height: 12px; border: 1px solid var(--b-muted); border-radius: 3px; }
+.B .cb i.on { background: var(--b-accent); border-color: var(--b-accent); }
+.B .hist { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--b-line); }
+.B .hist li { border-bottom: 1px solid var(--b-line); padding: 9px 8px; display: grid; gap: 3px; }
+.B .hist li.w { box-shadow: inset 3px 0 0 var(--b-warn); }
+.B .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 11px; color: var(--b-muted); }
+.B .cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.B .card { border: 1px solid var(--b-line); border-radius: 8px; background: var(--b-panel); padding: 8px 10px; display: grid; }
+.B .card small { font-size: 11px; color: var(--b-muted); } .B .card b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.B .stepper { list-style: none; padding: 0; margin: 0 0 16px; display: flex; flex-wrap: wrap; gap: 3px 2px; }
+.B .stepper li { display: flex; align-items: center; gap: 5px; padding: 3px 9px 3px 3px; border-radius: 999px; color: var(--b-muted); font-size: 12px; }
+.B .stepper .no { width: 19px; height: 19px; border-radius: 50%; border: 1px solid var(--b-line); display: inline-grid; place-items: center; font-size: 11px; }
+.B .stepper li.done .no { background: var(--b-ok-soft); color: var(--b-ok); border-color: transparent; }
+.B .stepper li.cur { background: var(--b-accent-soft); color: var(--b-accent); font-weight: 600; }
+.B .stepper li.cur .no { background: var(--b-accent); color: var(--b-accent-fg); border-color: var(--b-accent); }
+.B .panel { background: var(--b-panel); border: 1px solid var(--b-line); border-radius: 12px; padding: 16px 18px; }
+.B .plist { list-style: none; padding: 0; margin: 6px 0; }
+.B .plist li { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--b-line); padding: 6px; font-weight: 600; font-size: 12.5px; }
+.B .plist li.cur { background: var(--b-accent-soft); }
+.B .plist .ord { margin-left: auto; display: inline-flex; gap: 2px; }
+.B .plist .ord .btn { padding: 1px 6px; }
+
+/* ===== 시안(after) 앱 스타일 ===== */
+.A { background: var(--a-bg); color: var(--a-fg); font-size: 13px; line-height: 1.5; }
+.A .shell { display: grid; grid-template-columns: 168px minmax(0, 1fr); min-height: 100%; }
+.A .side { background: var(--a-side); border-right: 1px solid var(--a-line); padding: 14px 8px; display: flex; flex-direction: column; gap: 1px; }
+.A .brand { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 14px; margin: 0 8px 12px; letter-spacing: -.01em; }
+.A .brand .logo { width: 20px; height: 20px; border-radius: 6px; background: var(--a-accent); color: var(--a-accent-fg); display: grid; place-items: center; }
+.A .brand .logo .i { width: 12px; height: 12px; stroke-width: 2.2; }
+.A .grp { font-size: 10.5px; font-weight: 600; color: var(--a-faint); letter-spacing: .04em; margin: 12px 8px 3px; }
+.A .side a { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; color: var(--a-fg); text-decoration: none; font-size: 12.5px; }
+.A .side a .i { width: 15px; height: 15px; color: var(--a-muted); }
+.A .side a.cur { background: var(--a-panel); box-shadow: 0 0 0 1px var(--a-line); font-weight: 600; }
+.A .side a.cur .i { color: var(--a-accent); }
+.A .side .count { margin-left: auto; font-size: 10.5px; font-weight: 700; color: var(--a-warn); background: var(--a-warn-soft); border-radius: 999px; padding: 0 6px; line-height: 16px; }
+.A .side-foot { margin-top: auto; padding: 10px 8px 2px; border-top: 1px solid var(--a-line); display: grid; gap: 6px; }
+.A .status { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
+.A .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--a-ok); flex: none; box-shadow: 0 0 0 3px var(--a-ok-soft); }
+.A .dot.warn { background: var(--a-warn); box-shadow: 0 0 0 3px var(--a-warn-soft); }
+.A .side-foot small { color: var(--a-muted); font-size: 11px; display: flex; gap: 4px; align-items: center; }
+.A .content { padding: 22px 26px 40px; max-width: 640px; }
+.A .content.wide { max-width: none; }
+.A .head { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.A .head h1 { font-size: 20px; margin: 0; letter-spacing: -.02em; }
+.A .head p { margin: 2px 0 0; color: var(--a-muted); font-size: 12.5px; flex-basis: 100%; }
+.A .head .right { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+.A .sec { font-size: 11.5px; font-weight: 600; color: var(--a-muted); margin: 18px 4px 6px; display: flex; align-items: center; gap: 8px; }
+.A .sec .more { margin-left: auto; font-weight: 500; color: var(--a-accent); }
+.A .group { background: var(--a-panel); border: 1px solid var(--a-line); border-radius: 10px; overflow: hidden; }
+.A .item { display: flex; align-items: center; gap: 12px; padding: 9px 14px; min-height: 42px; }
+.A .item + .item { border-top: 1px solid var(--a-line); }
+.A .item .lab { flex: 1; min-width: 0; }
+.A .item .lab b { font-weight: 500; display: block; }
+.A .item .lab small { color: var(--a-muted); font-size: 11.5px; display: block; }
+.A .item .val { display: flex; align-items: center; gap: 6px; flex: none; }
+.A .changed { width: 6px; height: 6px; border-radius: 50%; background: var(--a-accent); }
+.A .iconbtn { width: 26px; height: 26px; display: inline-grid; place-items: center; border-radius: 6px; color: var(--a-muted); border: 0; background: transparent; }
+.A .iconbtn:hover { background: var(--a-bg); }
+.A .btn { font: inherit; font-size: 12.5px; font-weight: 600; padding: 5px 12px; min-height: 28px; border-radius: 7px; border: 1px solid var(--a-line); background: var(--a-panel); color: var(--a-fg); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.A .btn.p { background: var(--a-accent); color: var(--a-accent-fg); border-color: var(--a-accent); }
+.A .btn.g { border-color: transparent; background: transparent; color: var(--a-accent); }
+.A .btn .i { width: 14px; height: 14px; }
+.A kbd { font-family: inherit; font-size: 12px; font-weight: 600; padding: 2px 7px; border-radius: 5px; border: 1px solid var(--a-line); border-bottom-width: 2px; background: var(--a-bg); color: var(--a-fg); }
+.A kbd.big { font-size: 15px; padding: 4px 10px; }
+.A .sel { font: inherit; font-size: 12.5px; padding: 4px 26px 4px 9px; border: 1px solid var(--a-line); border-radius: 7px; background: var(--a-panel); color: var(--a-fg); position: relative; display: inline-block; }
+.A .sel::after { content: ""; position: absolute; right: 9px; top: 50%; width: 6px; height: 6px; border-right: 1.5px solid var(--a-muted); border-bottom: 1.5px solid var(--a-muted); transform: translateY(-70%) rotate(45deg); }
+.A .seg { display: inline-flex; background: var(--a-bg); border: 1px solid var(--a-line); border-radius: 8px; padding: 2px; gap: 2px; }
+.A .seg span { padding: 3px 10px; border-radius: 6px; font-size: 12px; color: var(--a-muted); white-space: nowrap; }
+.A .seg span.on { background: var(--a-panel); color: var(--a-fg); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.A .tabbar { display: flex; gap: 2px; border-bottom: 1px solid var(--a-line); margin: 0 0 4px; }
+.A .tabbar span { padding: 7px 10px; font-size: 12.5px; color: var(--a-muted); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+.A .tabbar span.on { color: var(--a-fg); font-weight: 600; border-bottom-color: var(--a-accent); }
+.A .sw { width: 30px; height: 18px; border-radius: 999px; background: var(--a-line); position: relative; flex: none; }
+.A .sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--a-panel); box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+.A .sw.on { background: var(--a-accent); }
+.A .sw.on::after { left: 14px; }
+.A .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.A .chip.ok { background: var(--a-ok-soft); color: var(--a-ok); } .A .chip.warn { background: var(--a-warn-soft); color: var(--a-warn); }
+.A .chip.err { background: var(--a-err-soft); color: var(--a-err); } .A .chip.n { background: var(--a-bg); color: var(--a-muted); border: 1px solid var(--a-line); }
+.A .chip.ac { background: var(--a-accent-soft); color: var(--a-accent); }
+.A .chip .i { width: 12px; height: 12px; }
+.A .saved { color: var(--a-ok); font-size: 11.5px; display: inline-flex; align-items: center; gap: 3px; }
+.A .saved .i { width: 12px; height: 12px; stroke-width: 2.4; }
+.A .muted { color: var(--a-muted); }
+.A .field { display: flex; align-items: center; gap: 6px; border: 1px solid var(--a-line); background: var(--a-panel); border-radius: 7px; padding: 4px 9px; color: var(--a-faint); font-size: 12.5px; }
+.A .field .i { width: 14px; height: 14px; }
+.A .field.focus { border-color: var(--a-accent); box-shadow: 0 0 0 3px var(--a-accent-soft); color: var(--a-fg); }
+.A code { font-family: ui-monospace, Menlo, monospace; font-size: .9em; background: var(--a-bg); border: 1px solid var(--a-line); padding: 0 4px; border-radius: 4px; }
+.A .num { font-variant-numeric: tabular-nums; }
+
+/* 공통 보조 */
+.fadeout { position: relative; }
+.more-note { text-align: center; font-size: 11px; padding: 6px; border-top: 1px dashed currentColor; opacity: .7; margin-top: 10px; }
+</style>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0M16 4.5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 6"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M14.5 8.5l2 2"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24"><path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M5 20V11M11 20V5M17 20v-6M3 20h18"/></symbol>
+    <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.8-.7-.7-2.8z"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 2.5 20h19zM12 10v4M12 17v.5"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3c.6 4.2 2.8 6.4 7 7-4.2.6-6.4 2.8-7 7-.6-4.2-2.8-6.4-7-7 4.2-.6 6.4-2.8 7-7z"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1"/></symbol>
+    <symbol id="i-app" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/></symbol>
+  </defs>
+</svg>
+
+<header class="wrap top">
+  <p class="eyebrow">talkloft · 설정 창·알약·미리보기 패널</p>
+  <h1>UI 재설계 시안</h1>
+  <p class="lead">지금 화면(<code>apps/desktop/ui</code>)을 화면마다 분석하고, 같은 내용을 새 구조로 다시 그렸습니다. 왼쪽이 지금, 오른쪽이 시안입니다. 시안 속 숫자와 기록은 예시입니다.</p>
+</header>
+
+<nav class="tabs" aria-label="화면">
+  <div class="wrap tabs-row" role="tablist">
+    <button role="tab" data-t="overview">전체 진단</button>
+    <button role="tab" data-t="home">홈(일반)</button>
+    <button role="tab" data-t="prefs">기본 설정</button>
+    <button role="tab" data-t="dictionary">사전</button>
+    <button role="tab" data-t="profiles">프로필</button>
+    <button role="tab" data-t="history">기록</button>
+    <button role="tab" data-t="stats">통계</button>
+    <button role="tab" data-t="onboarding">설정 도우미</button>
+    <button role="tab" data-t="pill">녹음 알약</button>
+    <button role="tab" data-t="preview">미리보기 패널</button>
+    <span class="viewtoggle" role="group" aria-label="보기">
+      <button data-v="both" aria-pressed="true">나란히</button>
+      <button data-v="before" aria-pressed="false">지금만</button>
+      <button data-v="after" aria-pressed="false">시안만</button>
+    </span>
+  </div>
+</nav>
+
+<main class="wrap">
+
+<!-- ================= 전체 진단 ================= -->
+<section class="page" id="overview">
+  <div class="page-head">
+    <h2>전체 진단</h2>
+    <p><b>기초(대비·다크 모드·접근성 이름·로딩/빈/오류 상태)는 탄탄합니다.</b> 문제는 구조입니다. 모든 화면이 「제목 → 소제목 → 밑줄 친 줄」 한 가지 틀로 위에서 아래로 늘어서서, 긴 화면에서 길을 잃고 지금 상태가 한눈에 안 보입니다.</p>
+  </div>
+  <div class="notes">
+    <div class="note">
+      <h3>공통 문제</h3>
+      <ul>
+        <li><span class="sev hi">높음</span><p><b>내비 10개가 같은 무게로 나열.</b> 자주 쓰는 「기본 설정·프로필」과 가끔 쓰는 「가져오기·내보내기·문제 해결」, 한 번 쓰는 「설정 도우미」가 구분되지 않습니다. 아이콘도 없어 글자를 다 읽어야 찾습니다.</p></li>
+        <li><span class="sev hi">높음</span><p><b>긴 화면에 위계가 없음.</b> h2(13.5px)와 본문(13px) 차이가 작고, 묶음 없이 밑줄만 반복됩니다. 기본 설정은 6개 절, 프로필 편집은 7개 절이 한 스크롤에 이어집니다.</p></li>
+        <li><span class="sev mid">중간</span><p><b>상태가 문장으로만 전달.</b> 준비 상태, 키 상태, 기록 상태가 배지 글자에 의존합니다. 점·아이콘 같은 모양이 없어 훑어볼 수 없습니다.</p></li>
+        <li><span class="sev mid">중간</span><p><b>줄마다 버튼 2~3개.</b> 「바꾸기·없음·기본값으로」가 행마다 반복되고, 「기본값」 배지는 바꾸지 않은 칸에 붙어 정작 바뀐 칸이 눈에 안 띕니다.</p></li>
+        <li><span class="sev mid">중간</span><p><b>저장 방식이 셋.</b> 고르면 즉시 저장, 글칸은 「저장」 버튼, 타이핑 속도는 칸을 떠날 때 저장. 저장 결과 문구가 칸 아래에 새로 생겨 레이아웃이 밀립니다.</p></li>
+        <li><span class="sev mid">중간</span><p><b>본문 폭 680px 고정.</b> 넓은 창에서는 오른쪽이 비고, 통계·프로필처럼 넓어야 할 화면은 비좁습니다.</p></li>
+        <li><span class="sev lo">낮음</span><p><b>글자 아이콘.</b> <code>ⓘ ⚠ ↑ ↓ × ✓</code>와 프로필 이모지가 아이콘 역할을 합니다. 크기·굵기가 글꼴마다 달라집니다.</p></li>
+        <li><span class="sev lo">낮음</span><p><b>구현 용어 노출.</b> <code>keychain:이름</code>, <code>GGUF</code>, <code>p50</code>, <code>talkloft settings</code> 가 기본 문구에 섞입니다. 개발자 대상이라 지워질 필요는 없지만 「자세히」 아래로 내릴 수 있습니다.</p></li>
+      </ul>
+    </div>
+    <div class="note">
+      <h3>시안의 원칙</h3>
+      <ul>
+        <li><span class="sev go">구조</span><p><b>내비를 4묶음으로.</b> 홈 / 받아쓰기(기본 설정·프로필·사전) / 활동(기록·통계) / 관리(API 키·가져오기·문제 해결). 설정 도우미는 내비에서 빼고 홈과 할 일에서 부릅니다.</p></li>
+        <li><span class="sev go">구조</span><p><b>묶음 카드 + 라벨 왼쪽·값 오른쪽.</b> macOS 시스템 설정과 같은 읽기 방식. 긴 화면은 탭으로 나눕니다(기본 설정 3탭, 프로필 4탭).</p></li>
+        <li><span class="sev go">상태</span><p><b>상태는 모양 + 글자.</b> 준비 점, 주의 개수 배지, 바뀐 값 점. 색만으로 뜻을 전하지 않습니다.</p></li>
+        <li><span class="sev go">조작</span><p><b>바뀐 칸에만 되돌리기 아이콘.</b> 기본값 배지는 없앱니다. 「바뀜」이 예외이므로 예외를 표시합니다.</p></li>
+        <li><span class="sev go">조작</span><p><b>저장은 한 가지.</b> 고르면 즉시, 글칸은 Enter·칸 떠날 때. 결과는 칸 옆 체크 표시 1.5초, 오류만 칸 아래 고정. 레이아웃이 밀리지 않습니다.</p></li>
+        <li><span class="sev go">폭</span><p><b>폼 640px, 대시보드는 창 폭.</b> 통계·기록은 넓게 씁니다.</p></li>
+        <li><span class="sev go">유지</span><p><b>지금 토큰과 보라 강조색, 대비 기준, 다크 모드, 시스템 글꼴은 그대로 둡니다.</b> 중립색만 보라 쪽으로 살짝 기울이고, 아이콘은 SVG 한 벌로 맞춥니다.</p></li>
+      </ul>
+    </div>
+  </div>
+  <div class="compare">
+    <div class="col before">
+      <p class="col-label"><span class="tag">지금</span> 설정 창 틀</p>
+      <div class="scroller"><div class="win"><div class="win-bar"><i></i><i></i><i></i><span>talkloft</span></div>
+        <div class="win-body B" style="height:420px"><div class="shell">
+          <nav class="side"><p class="brand">talkloft</p>
+            <a class="cur">일반</a><a>기본 설정</a><a>사전</a><a>프로필</a><a>API 키</a><a>가져오기·내보내기</a><a>기록</a><a>통계</a><a>문제 해결</a><a>설정 도우미</a>
+            <span class="st"><span class="badge ok">받아쓸 준비가 됐어요</span></span>
+          </nav>
+          <div class="content"><h1>일반</h1><h2>준비 상태</h2><p class="callout ok">받아쓸 준비가 됐어요.</p></div>
+        </div></div></div></div>
+      <p class="caption">10개 항목이 평면으로 나열되고, 쓰는 빈도 순서도 아닙니다(기록·통계가 가져오기 뒤).</p>
+    </div>
+    <div class="col after">
+      <p class="col-label"><span class="tag">시안</span> 설정 창 틀</p>
+      <div class="scroller"><div class="win"><div class="win-bar"><i></i><i></i><i></i><span>talkloft</span></div>
+        <div class="win-body A" style="height:420px"><div class="shell">
+          <nav class="side">
+            <p class="brand"><span class="logo"><svg class="i"><use href="#i-mic"/></svg></span>talkloft</p>
+            <a class="cur"><svg class="i"><use href="#i-home"/></svg>홈</a>
+            <p class="grp">받아쓰기</p>
+            <a><svg class="i"><use href="#i-sliders"/></svg>기본 설정</a>
+            <a><svg class="i"><use href="#i-users"/></svg>프로필</a>
+            <a><svg class="i"><use href="#i-book"/></svg>사전</a>
+            <p class="grp">활동</p>
+            <a><svg class="i"><use href="#i-clock"/></svg>기록<span class="count">2</span></a>
+            <a><svg class="i"><use href="#i-chart"/></svg>통계</a>
+            <p class="grp">관리</p>
+            <a><svg class="i"><use href="#i-key"/></svg>API 키</a>
+            <a><svg class="i"><use href="#i-swap"/></svg>가져오기·내보내기</a>
+            <a><svg class="i"><use href="#i-wrench"/></svg>문제 해결</a>
+            <div class="side-foot"><span class="status"><span class="dot"></span>준비됨</span><small>녹음 <kbd>⌥ Space</kbd></small></div>
+          </nav>
+          <div class="content"><div class="head"><h1>홈</h1></div></div>
+        </div></div></div></div>
+      <p class="caption">묶음 제목과 아이콘으로 훑어 찾습니다. 기록 옆 숫자는 「클립보드에만 남음」 같은 주의가 필요한 발화 수. 아래에 준비 상태와 녹음 단축키를 늘 보여 줍니다.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 홈 ================= -->
+<section class="page" id="home" hidden>
+  <div class="page-head"><h2>홈 (지금 「일반」)</h2><p>앱을 열면 처음 보는 화면인데, 지금은 준비 상태 한 줄과 다른 화면으로 가는 안내 문단뿐입니다.</p></div>
+  <div class="notes">
+    <div class="note"><h3>문제</h3><ul>
+      <li><span class="sev hi">높음</span><p><b>첫 화면이 할 일을 주지 않음.</b> 단축키가 무엇인지, 최근에 무엇을 받아썼는지, 오늘 얼마나 썼는지 아무것도 안 보입니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>「일반」이라는 이름.</b> 일반 설정처럼 읽히지만 실제로는 상태 화면입니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>링크 세 개가 든 긴 문단.</b> 「설정」 절은 다른 화면 위치를 문장으로 설명합니다. 내비가 할 일을 글이 합니다.</p></li>
+      <li><span class="sev lo">낮음</span><p><b>설정이 바뀌었다는 알림</b>이 화면 가운데에 박혀 계속 남습니다.</p></li>
+    </ul></div>
+    <div class="note"><h3>바꾸는 점</h3><ul>
+      <li><span class="sev go">상태</span><p><b>상태 카드를 맨 위에.</b> 준비됨이면 녹음 단축키를 크게, 아니면 남은 할 일을 버튼으로(누르면 설정 도우미 그 단계).</p></li>
+      <li><span class="sev go">내용</span><p><b>오늘 요약 3개 + 최근 기록 3개.</b> 통계·기록의 맛보기이자 바로가기.</p></li>
+      <li><span class="sev go">알림</span><p><b>설정 반영 알림은 창 아래 토스트</b>로, 오류일 때만 고정.</p></li>
+    </ul></div>
+  </div>
+  <div class="compare">
+    <div class="col before"><p class="col-label"><span class="tag">지금</span> 일반</p>
+      <div class="scroller"><div class="win"><div class="win-bar"><i></i><i></i><i></i><span>talkloft</span></div>
+      <div class="win-body B"><div class="shell">
+        <nav class="side"><p class="brand">talkloft</p><a class="cur">일반</a><a>기본 설정</a><a>사전</a><a>프로필</a><a>API 키</a><a>가져오기·내보내기</a><a>기록</a><a>통계</a><a>문제 해결</a><a>설정 도우미</a><span class="st"><span class="badge ok">받아쓸 준비가 됐어요</span></span></nav>
+        <div class="content">
+          <h1>일반</h1>
+          <h2>준비 상태</h2>
+          <p class="callout ok">받아쓸 준비가 됐어요.</p>
+          <h2>설정</h2>
+          <p>설정은 앱 안에 저장돼요. 단축키·장치·모델·언어는 <a class="l">기본 설정</a>, 용어와 치환 규칙은 <a class="l">사전</a>에서 바꿔요. 화면이 없는 설정은 <a class="l">가져오기·내보내기</a>에서 내보내 고친 뒤 가져와요. <code>talkloft settings</code> 로 바꿔도 앱이 2초 안에 반영해요.</p>
+          <div class="callout ok"><p>바뀐 설정을 적용했어요.</p></div>
+          <h2>설정 도우미</h2>
+          <p>권한·마이크·모델·단축키를 처음 켰을 때처럼 차례로 확인해요. 설정은 바꾸지 않아요.</p>
+          <div class="actions"><span class="btn s">설정 도우미 다시 실행</span></div>
+        </div>
+      </div></div></div></div>
+    </div>
+    <div class="col after"><p class="col-label"><span class="tag">시안</span> 홈</p>
+      <div class="scroller"><div class="win"><div class="win-bar"><i></i><i></i><i></i><span>talkloft</span></div>
+      <div class="win-body A"><div class="shell">
+        <nav class="side">
+          <p class="brand"><span class="logo"><svg class="i"><use href="#i-mic"/></svg></span>talkloft</p>
+          <a class="cur"><svg class="i"><use href="#i-home"/></svg>홈</a><p class="grp">받아쓰기</p>
+          <a><svg class="i"><use href="#i-sliders"/></svg>기본 설정</a><a><svg class="i"><use href="#i-users"/></svg>프로필</a><a><svg class="i"><use href="#i-book"/></svg>사전</a>
+          <p class="grp">활동</p><a><svg class="i"><use href="#i-clock"/></svg>기록<span class="count">2</span></a><a><svg class="i"><use href="#i-chart"/></svg>통계</a>
+          <p class="grp">관리</p><a><svg class="i"><use href="#i-key"/></svg>API 키</a><a><svg class="i"><use href="#i-swap"/></svg>가져오기·내보내기</a><a><svg class="i"><use href="#i-wrench"/></svg>문제 해결</a>
+          <div class="side-foot"><span class="status"><span class="dot"></span>준비됨</span><small>녹음 <kbd>⌥ Space</kbd></small></div>
+        </nav>
+        <div class="content">
+          <div class="head"><h1>홈</h1></div>
+          <div class="group" style="padding:16px 18px;display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+            <div style="flex:1;min-width:200px">
+              <span class="chip ok"><span class="dot" style="width:6px;height:6px;box-shadow:none"></span>받아쓸 준비가 됐어요</span>
+              <p style="margin:8px 0 0;font-size:15px;font-weight:600">아무 앱에서나 <kbd class="big">⌥ Space</kbd> 를 누르고 말하세요</p>
+              <p class="muted" style="margin:4px 0 0;font-size:12px">누르고 있는 동안 녹음 · 프로필 Slack 외 2개 켜짐 · 정리 Claude Haiku</p>
+            </div>
+          </div>
+          <p class="sec">오늘<span class="more">통계 보기 ›</span></p>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+            <div class="group" style="padding:10px 12px"><small class="muted">받아쓰기</small><div class="num" style="font-size:19px;font-weight:650">24<span class="muted" style="font-size:12px;font-weight:500">회</span></div></div>
+            <div class="group" style="padding:10px 12px"><small class="muted">입력한 글자</small><div class="num" style="font-size:19px;font-weight:650">1,820<span class="muted" style="font-size:12px;font-weight:500">자</span></div></div>
+            <div class="group" style="padding:10px 12px"><small class="muted">절약한 시간(추정)</small><div class="num" style="font-size:19px;font-weight:650">11<span class="muted" style="font-size:12px;font-weight:500">분</span></div></div>
+          </div>
+          <p class="sec">최근 기록<span class="more">모두 보기 ›</span></p>
+          <div class="group">
+            <div class="item"><span class="muted num" style="width:44px;font-size:11.5px">3분 전</span><div class="lab"><b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">PR 리뷰 끝나면 main 에 rebase 하고 배포할게요.</b><small>Slack · Slack 프로필</small></div><svg class="i muted"><use href="#i-chev"/></svg></div>
+            <div class="item"><span class="muted num" style="width:44px;font-size:11.5px">18분 전</span><div class="lab"><b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">useEffect 의존성 배열에 read 를 넣어 주세요.</b><small>Cursor · 코드 리뷰</small></div><span class="chip warn"><svg class="i"><use href="#i-clip"/></svg>클립보드에만</span></div>
+            <div class="item"><span class="muted num" style="width:44px;font-size:11.5px">1시간 전</span><div class="lab"><b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">내일 오전 회의는 Zoom 으로 바꿀게요.</b><small>Mail · 기본</small></div><svg class="i muted"><use href="#i-chev"/></svg></div>
+          </div>
+          <p class="sec">바로가기</p>
+          <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="btn"><svg class="i"><use href="#i-spark"/></svg>설정 도우미 다시 실행</span><span class="btn"><svg class="i"><use href="#i-swap"/></svg>설정 내보내기</span></div>
+          <div style="margin-top:18px;display:flex;justify-content:center"><span class="chip n" style="box-shadow:var(--a-shadow);background:var(--a-panel);padding:6px 12px"><svg class="i" style="color:var(--a-ok)"><use href="#i-check"/></svg>바뀐 설정을 적용했어요</span></div>
+        </div>
+      </div></div></div></div>
+      <p class="caption">준비가 안 됐으면 상태 카드가 노란 점과 「남은 할 일 2개: 마이크 권한, STT 모델 받기」 버튼으로 바뀝니다.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 기본 설정 ================= -->
+<section class="page" id="prefs" hidden>
+  <div class="page-head"><h2>기본 설정</h2><p>단축키·장치·모델·언어·음성 인식 방식·정리 방식(LLM)이 한 화면에 있습니다. 스크롤이 가장 긴 화면입니다.</p></div>
+  <div class="notes">
+    <div class="note"><h3>문제</h3><ul>
+      <li><span class="sev hi">높음</span><p><b>성격이 다른 6개 절이 한 스크롤.</b> 녹음 단축키를 바꾸러 와도 LLM 서버 주소 칸까지 함께 보입니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>행마다 버튼 셋.</b> 단축키 행에 <code>[바꾸기] [없음] [기본값으로]</code>와 「기본값」 배지까지 4개 요소.</p></li>
+      <li><span class="sev mid">중간</span><p><b>2개 선택지에 드롭다운.</b> 녹음 방식(누르고 있기 / 눌러서 켜고 끄기)은 열어 봐야 압니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>STT 모델 목록이 라디오 + 회색 힌트.</b> 크기·언어 지원·받았는지가 한 줄 회색 글자에 섞입니다.</p></li>
+      <li><span class="sev lo">낮음</span><p><b>맨 아래 안내 문장</b>(프롬프트는 가져오기·내보내기에서)이 스크롤 끝에 숨어 있습니다.</p></li>
+    </ul></div>
+    <div class="note"><h3>바꾸는 점</h3><ul>
+      <li><span class="sev go">구조</span><p><b>탭 3개: 입력 · 음성 인식 · 정리.</b> 입력=단축키·녹음 방식·마이크·언어, 음성 인식=STT 방식·모델·원격 서버, 정리=LLM 방식·키·서버.</p></li>
+      <li><span class="sev go">조작</span><p><b>단축키는 키캡을 누르면 기록.</b> 「없음」은 기록 중에 Delete. 바뀐 행에만 되돌리기 아이콘과 점.</p></li>
+      <li><span class="sev go">조작</span><p><b>2~3개 선택은 분할 버튼</b>으로 한눈에.</p></li>
+      <li><span class="sev go">상태</span><p><b>마이크 칸에 음량 막대</b>를 붙여 고른 장치가 실제로 들리는지 바로 보입니다.</p></li>
+      <li><span class="sev go">모델</span><p><b>모델은 카드 행:</b> 이름, 크기, 언어 칩, 받음/받기 버튼을 같은 자리에.</p></li>
+    </ul></div>
+  </div>
+  <div class="compare">
+    <div class="col before"><p class="col-label"><span class="tag">지금</span> 기본 설정</p>
+      <div class="scroller"><div class="win"><div class="win-bar"><i></i><i></i><i></i><span>talkloft</span></div>
+      <div class="win-body B"><div class="shell">
+        <nav class="side"><p class="brand">talkloft</p><a>일반</a><a class="cur">기본 설정</a><a>사전</a><a>프로필</a><a>API 키</a><a>가져오기·내보내기</a><a>기록</a><a>통계</a><a>문제 해결</a><a>설정 도우미</a><span class="st"><span class="badge ok">받아쓸 준비가 됐어요</span></span></nav>
+        <div class="content">
+          <h1>기본 설정</h1><p class="lede">바꾸면 바로 저장돼요. 녹음하거나 처리하는 중에 바꾼 단축키는 그것이 끝난 뒤 등록돼요.</p>
+          <h2>단축키</h2>
+          <div class="row"><span>녹음</span><div class="ctl"><kbd>⌥ Space</kbd><span class="badge info">기본값</span><span class="btn s">바꾸기</span></div></div>
+          <div class="row"><span>방금 결과 고치기</span><div class="ctl"><kbd>⌘ ⇧ E</kbd><span class="btn s">바꾸기</span><span class="btn s">없음</span><span class="btn s">기본값으로</span><span style="flex-basis:100%;font-size:12px;color:var(--b-ok)">저장했어요.</span></div></div>
+          <div class="row"><span>선택 텍스트 고치기</span><div class="ctl"><span style="color:var(--b-muted)">없음</span><span class="badge info">기본값</span><span class="btn s">바꾸기</span></div></div>
+          <div class="row"><span>녹음 방식</span><div class="ctl"><span class="sel">누르고 있는 동안 ▾</span><span class="badge info">기본값</span></div></div>
+          <h2>입력 장치</h2>
+          <div class="row"><span>녹음 장치</span><div class="ctl"><span class="sel">시스템 기본 (MacBook Pro 마이크) ▾</span><span class="badge info">기본값</span></div></div>
+          <h2>STT 모델</h2>
+          <div class="radio"><i class="on"></i>Whisper large-v3-turbo <span class="hint">1.6 GB</span></div>
+          <div class="radio"><i></i>Whisper small <span class="hint">488 MB</span></div>
+          <div class="radio"><i></i>Distil-Whisper large-v3 <span class="hint">1.5 GB · 한국어·영어를 다 받지 않아요</span></div>
+          <div class="radio"><i></i>GGUF 파일 직접 고르기</div>
+          <p class="hint">제공자 <code>whisper_cpp</code> 의 모델을 바꿔요. 새 모델은 받아 둔 것이 없으면 「설정 도우미」의 STT 모델 단계에서 받아요.</p>
+          <h2>언어</h2>
+          <div class="row"><span>받아쓸 언어</span><div class="ctl"><span class="sel">한국어 ▾</span><span class="btn s">기본값으로</span></div></div>
+          <h2>음성 인식(STT) 방식</h2>
+          <div class="row"><span>방식</span><div class="ctl"><span class="sel">이 기기에서만 ▾</span></div></div>
+          <h2>정리 방식</h2>
+          <div class="row"><span>정리 방식</span><div class="ctl"><span class="sel">API (Anthropic) ▾</span></div></div>
+          <h3>API (Anthropic)</h3>
+          <div class="row"><span>모델</span><div class="ctl"><span class="inp">claude-haiku-5-5</span><span class="btn">저장</span></div></div>
+          <h3>자체 서버 (이 기기나 내 서버)</h3>
+          <div class="row" style="opacity:.55"><span>서버 주소</span><div class="ctl"><span class="inp">http://localhost:11434</span><span class="btn">저장</span><span class="btn s">찾기</span></div></div>
+          <p class="more-note">… 아래로 원격 서버·키·모델 칸이 이어짐</p>
+        </div>
+      </div></div></div></div>
+    </div>
+    <div class="col after"><p class="col-label"><span class="tag">시안</span> 기본 설정 · 입력 탭</p>
+      <div class="scroller"><div class="win"><div class="win-bar"><i></i><i></i><i></i><span>talkloft</span></div>
+      <div class="win-body A"><div class="shell">
+        <nav class="side">
+          <p class="brand"><span class="logo"><svg class="i"><use href="#i-mic"/></svg></span>talkloft</p>
+          <a><svg class="i"><use href="#i-home"/></svg>홈</a><p class="grp">받아쓰기</p>
+          <a class="cur"><svg class="i"><use href="#i-sliders"/></svg>기본 설정</a><a><svg class="i"><use href="#i-users"/></svg>프로필</a><a><svg class="i"><use href="#i-book"/></svg>사전</a>
+          <p class="grp">활동</p><a><svg class="i"><use href="#i-clock"/></svg>기록<span class="count">2</span></a><a><svg class="i"><use href="#i-chart"/></svg>통계</a>
+          <p class="grp">관리</p><a><svg class="i"><use href="#i-key"/></svg>API 키</a><a><svg class="i"><use href="#i-swap"/></svg>가져오기·내보내기</a><a><svg class="i"><use href="#i-wrench"/></svg>문제 해결</a>
+          <div class="side-foot"><span class="status"><span class="dot"></span>준비됨</span><small>녹음 <kbd>⌥ Space</kbd></small></div>
+        </nav>
+        <div class="content">
+          <div class="head"><h1>기본 설정</h1><p>바꾸면 바로 저장돼요. 프로필이 없는 앱에 쓰는 값이에요.</p></div>
+          <div class="tabbar"><span class="on">입력</span><span>음성 인식</span><span>정리</span></div>
+          <p class="sec">단축키</p>
+          <div class="group">
+            <div class="item"><div class="lab"><b>녹음</b></div><div class="val"><kbd>⌥ Space</kbd><button class="iconbtn" aria-label="녹음 단축키 바꾸기"><svg class="i"><use href="#i-pen"/></svg></button></div></div>
+            <div class="item"><div class="lab"><b>방금 결과 고치기</b></div><div class="val"><span class="saved"><svg class="i"><use href="#i-check"/></svg>저장됨</span><span class="changed" title="기본값에서 바뀜"></span><kbd>⌘ ⇧ E</kbd><button class="iconbtn" aria-label="기본값으로 되돌리기"><svg class="i"><use href="#i-reset"/></svg></button><button class="iconbtn" aria-label="바꾸기"><svg class="i"><use href="#i-pen"/></svg></button></div></div>
+            <div class="item"><div class="lab"><b>선택 텍스트 고치기</b></div><div class="val"><span class="btn g"><svg class="i"><use href="#i-plus"/></svg>단축키 정하기</span></div></div>
+            <div class="item"><div class="lab"><b>녹음 방식</b><small>누르고 있기: 손을 떼면 끝 · 켜고 끄기: 한 번 더 누르면 끝</small></div><div class="val"><span class="seg"><span class="on">누르고 있기</span><span>켜고 끄기</span></span></div></div>
+          </div>
+          <p class="sec">마이크</p>
+          <div class="group">
+            <div class="item"><div class="lab"><b>녹음 장치</b></div><div class="val"><span class="sel">시스템 기본 · MacBook Pro 마이크</span></div></div>
+            <div class="item"><div class="lab"><b>지금 들리는 소리</b><small>말해 보면 막대가 움직여요</small></div><div class="val" style="gap:2px;align-items:flex-end;height:16px">
+              <i style="width:3px;height:30%;background:var(--a-accent);border-radius:2px"></i><i style="width:3px;height:55%;background:var(--a-accent);border-radius:2px"></i><i style="width:3px;height:80%;background:var(--a-accent);border-radius:2px"></i><i style="width:3px;height:100%;background:var(--a-accent);border-radius:2px"></i><i style="width:3px;height:65%;background:var(--a-accent);border-radius:2px"></i><i style="width:3px;height:40%;background:var(--a-accent);border-radius:2px"></i><i style="width:3px;height:25%;background:var(--a-line);border-radius:2px"></i><i style="width:3px;height:20%;background:var(--a-line);border-radius:2px"></i>
+            </div></div>
+          </div>
+          <p class="sec">언어</p>
+          <div class="group">
+            <div class="item"><div class="lab"><b>받아쓸 언어</b><small>한국어로 두면 섞인 영어 용어도 받아요</small></div><div class="val"><span class="changed" title="기본값에서 바뀜"></span><span class="sel">한국어</span><button class="iconbtn" aria-label="기본값으로 되돌리기"><svg class="i"><use href="#i-reset"/></svg></button></div></div>
+          </div>
+          <p class="sec">음성 인식 탭 미리보기</p>
+          <div class="group">
+            <div class="item"><div class="lab"><b>Whisper large-v3-turbo</b><small>1.6 GB · 가장 정확해요</small></div><div class="val"><span class="chip n">한·영</span><span class="chip ac"><svg class="i"><use href="#i-check"/></svg>쓰는 중</span></div></div>
+            <div class="item"><div class="lab"><b>Whisper small</b><small>488 MB · 저사양 기기용</small></div><div class="val"><span class="chip n">한·영</span><span class="btn">받기</span></div></div>
+            <div class="item"><div class="lab"><b>Distil-Whisper large-v3</b><small>1.5 GB</small></div><div class="val"><span class="chip warn">영어만</span><span class="btn">받기</span></div></div>
+          </div>
+        </div>
+      </div></div></div></div>
+      <p class="caption">「바뀜」 점과 되돌리기 아이콘은 사용자가 바꾼 칸에만 생깁니다. 「저장됨」은 1.5초 뒤 사라지고 자리를 미리 잡아 두어 레이아웃이 움직이지 않습니다.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 사전 ================= -->
+<section class="page" id="dictionary" hidden>
+  <div class="page-head"><h2>사전</h2><p>용어 칩과 치환 규칙 표. 구조는 단순한데, 추가 폼과 목록이 떨어져 있고 규칙이 많아지면 찾을 방법이 없습니다.</p></div>
+  <div class="notes">
+    <div class="note"><h3>문제</h3><ul>
+      <li><span class="sev mid">중간</span><p><b>규칙 추가 폼이 표 아래.</b> 규칙이 20개를 넘으면 추가하려고 스크롤해야 하고, 입력 칸 둘·체크 둘·버튼이 한 줄에 몰려 줄바꿈됩니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>검색·개수 없음.</b> 이미 있는 규칙인지 확인하려면 눈으로 훑어야 합니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>「방식」 열이 문장.</b> 「글자 그대로 · 조사 살림」이 모든 행에 반복돼 기본값과 예외가 구별되지 않습니다.</p></li>
+      <li><span class="sev lo">낮음</span><p><b>행마다 「지우기」 버튼</b>이 늘 보여 표가 버튼 열이 됩니다. 통계의 「안 쓰인 규칙」과도 연결이 없습니다.</p></li>
+    </ul></div>
+    <div class="note"><h3>바꾸는 점</h3><ul>
+      <li><span class="sev go">조작</span><p><b>추가는 목록 맨 위 첫 행.</b> 찾을 말 → 바꿀 말 → Enter.</p></li>
+      <li><span class="sev go">상태</span><p><b>방식은 예외만 칩으로</b>(정규식, 조사 안 살림). 기본은 비워 둡니다.</p></li>
+      <li><span class="sev go">연결</span><p><b>최근 30일 적용 횟수</b>를 행 끝에, 0회는 흐리게. 통계 화면 「사전」 절을 여기로 모읍니다.</p></li>
+      <li><span class="sev go">조작</span><p><b>지우기는 행에 마우스를 올리거나 포커스할 때</b> 아이콘으로.</p></li>
+    </ul></div>
+  </div>
+  <div class="compare">
+    <div class="col before"><p class="col-label"><span class="tag">지금</span> 사전</p>
+      <div class="scroller"><div class="win"><div class="win-bar"><i></i><i></i><i></i><span>talkloft</span></div>
+      <div class="win-body B"><div class="shell">
+        <nav class="side"><p class="brand">talkloft</p><a>일반</a><a>기본 설정</a><a class="cur">사전</a><a>프로필</a><a>API 키</a><a>가져오기·내보내기</a><a>기록</a><a>통계</a><a>문제 해결</a><a>설정 도우미</a><span class="st"><span class="badge ok">받아쓸 준비가 됐어요</span></span></nav>
+        <div class="content">
+          <h1>사전</h1><p class="lede">받아쓰기에 자주 나오는 낱말을 알려 주고, 잘못 들은 말을 고쳐 넣어요.</p>
+          <h2>용어</h2><p class="hint">STT 와 LLM 정리에 함께 알려 주는 낱말이에요. 앞에 있는 것이 먼저예요.</p>
+          <ul class="chips"><li>Kubernetes<b>×</b></li><li>TypeScript<b>×</b></li><li>Tauri<b>×</b></li><li>rebase<b>×</b></li><li>useEffect<b>×</b></li><li>PR<b>×</b></li><li>Supabase<b>×</b></li></ul>
+          <div class="actions"><span class="inp" style="flex:1">예: Kubernetes</span><span class="btn" style="opacity:.55">더하기</span></div>
+          <h2>치환 규칙</h2><p class="hint">받아쓴 말에서 「찾을 말」을 「바꿀 말」로 바꿔요. 긴 것부터 적용하고, 조사가 붙어도 바꿔요(「리액트를」 → 「React를」).</p>
+          <table><thead><tr><th>찾을 말</th><th>바꿀 말</th><th>방식</th><th></th></tr></thead><tbody>
+            <tr><td><code>리액트</code></td><td>React</td><td class="hint">글자 그대로 · 조사 살림</td><td><span class="btn s">지우기</span></td></tr>
+            <tr><td><code>타입스크립트</code></td><td>TypeScript</td><td class="hint">글자 그대로 · 조사 살림</td><td><span class="btn s">지우기</span></td></tr>
+            <tr><td><code>깃허브</code></td><td>GitHub</td><td class="hint">글자 그대로 · 조사 살림</td><td><span class="btn s">지우기</span></td></tr>
+            <tr><td><code>유즈\s?이펙트</code></td><td>useEffect</td><td class="hint">정규식 · 조사 살림</td><td><span class="btn s">지우기</span></td></tr>
+            <tr><td><code>피알</code></td><td>PR</td><td class="hint">글자 그대로 · 조사 안 살림</td><td><span class="btn s">지우기</span></td></tr>
+          </tbody></table>
+          <div class="actions"><span class="inp">찾을 말 (예: 리액트)</span><span class="inp">바꿀 말 (예: React)</span><span class="cb"><i></i>정규식</span><span class="cb"><i class="on"></i>조사 살리기</span><span class="btn" style="opacity:.55">더하기</span></div>
+          <p class="hint">찾을 말이 이미 있는 규칙이면 그 규칙을 바꿔요.</p>
+        </div>
+      </div></div></div></div>
+    </div>
+    <div class="col after"><p class="col-label"><span class="tag">시안</span> 사전</p>
+      <div class="scroller"><div class="win"><div class="win-bar"><i></i><i></i><i></i><span>talkloft</span></div>
+      <div class="win-body A"><div class="shell">
+        <nav class="side">
+          <p class="brand"><span class="logo"><svg class="i"><use href="#i-mic"/></svg></span>talkloft</p>
+          <a><svg class="i"><use href="#i-home"/></svg>홈</a><p class="grp">받아쓰기</p>
+          <a><svg class="i"><use href="#i-sliders"/></svg>기본 설정</a><a><svg class="i"><use href="#i-users"/></svg>프로필</a><a class="cur"><svg class="i"><use href="#i-book"/></svg>사전</a>
+          <p class="grp">활동</p><a><svg class="i"><use href="#i-clock"/></svg>기록<span class="count">2</span></a><a><svg class="i"><use href="#i-chart"/></svg>통계</a>
+          <p class="grp">관리</p><a><svg class="i"><use href="#i-key"/></svg>API 키</a><a><svg class="i"><use href="#i-swap"/></svg>가져오기·내보내기</a><a><svg class="i"><use href="#i-wrench"/></svg>문제 해결</a>
+          <div class="side-foot"><span class="status"><span class="dot"></span>준비됨</span><small>녹음 <kbd>⌥ Space</kbd></small></div>
+        </nav>
+        <div class="content">
+          <div class="head"><h1>사전</h1><p>자주 쓰는 용어를 알려 주고, 잘못 들은 말을 바로잡아요.</p></div>
+          <p class="sec">용어 <span class="chip n">7</span><span class="more" style="color:var(--a-muted);font-weight:400">음성 인식과 정리에 함께 알려 줘요 · 앞쪽이 우선</span></p>
+          <div class="group" style="padding:10px 12px;display:flex;flex-wrap:wrap;gap:5px;align-items:center">
+            <span class="chip n" style="color:var(--a-fg)">Kubernetes</span><span class="chip n" style="color:var(--a-fg)">TypeScript</span><span class="chip n" style="color:var(--a-fg)">Tauri</span><span class="chip n" style="color:var(--a-fg)">rebase</span><span class="chip n" style="color:var(--a-fg)">useEffect</span><span class="chip n" style="color:var(--a-fg)">PR</span><span class="chip n" style="color:var(--a-fg)">Supabase</span>
+            <span class="muted" style="font-size:12px;padding-left:4px">용어 입력 후 Enter…</span>
+          </div>
+          <p class="sec">치환 규칙 <span class="chip n">5</span><span class="more"><span class="field" style="padding:2px 8px"><svg class="i"><use href="#i-search"/></svg>규칙 찾기</span></span></p>
+          <div class="group">
+            <div class="item" style="background:var(--a-bg)"><span class="field focus" style="flex:1">찾을 말</span><svg class="i muted"><use href="#i-chev"/></svg><span class="field" style="flex:1">바꿀 말</span><span class="btn p"><svg class="i"><use href="#i-plus"/></svg>더하기</span></div>
+            <div class="item"><div class="lab" style="display:flex;gap:8px;align-items:center"><code>리액트</code><svg class="i muted"><use href="#i-chev"/></svg><b style="display:inline">React</b></div><span class="muted num" style="font-size:11.5px">42회</span></div>
+            <div class="item"><div class="lab" style="display:flex;gap:8px;align-items:center"><code>타입스크립트</code><svg class="i muted"><use href="#i-chev"/></svg><b style="display:inline">TypeScript</b></div><span class="muted num" style="font-size:11.5px">17회</span></div>
+            <div class="item" style="background:var(--a-accent-soft)"><div class="lab" style="display:flex;gap:8px;align-items:center"><code>깃허브</code><svg class="i muted"><use href="#i-chev"/></svg><b style="display:inline">GitHub</b></div><span class="muted num" style="font-size:11.5px">9회</span><button class="iconbtn" aria-label="깃허브 규칙 지우기"><svg class="i"><use href="#i-x"/></svg></button></div>
+            <div class="item"><div class="lab" style="display:flex;gap:8px;align-items:center"><code>유즈\s?이펙트</code><svg class="i muted"><use href="#i-chev"/></svg><b style="display:inline">useEffect</b><span class="chip n">정규식</span></div><span class="muted num" style="font-size:11.5px">5회</span></div>
+            <div class="item" style="opacity:.6"><div class="lab" style="display:flex;gap:8px;align-items:center"><code>피알</code><svg class="i muted"><use href="#i-chev"/></svg><b style="display:inline">PR</b><span class="chip n">조사 안 살림</span></div><span class="muted num" style="font-size:11.5px">30일간 0회</span></div>
+          </div>
+          <p class="muted" style="font-size:11.5px;margin:8px 4px">긴 말부터 적용해요. 조사가 붙어도 바꿔요(리액트를 → React를). 행을 누르면 고쳐요.</p>
+        </div>
+      </div></div></div></div>
+      <p class="caption">세 번째 행은 마우스를 올린 상태입니다. 행을 누르면 그 자리에서 고치는 칸과 「정규식」「조사 살리기」 스위치가 열립니다.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 프로필 ================= -->
+<section class="page" id="profiles" hidden>
+  <div class="page-head"><h2>프로필</h2><p>왼쪽 목록, 오른쪽 편집. 틀은 맞는데, 왼쪽에 기능이 너무 많고 오른쪽은 7개 절이 끝없이 이어집니다.</p></div>
+  <div class="notes">
+    <div class="note"><h3>문제</h3><ul>
+      <li><span class="sev hi">높음</span><p><b>편집 칸 7개 절이 한 스크롤.</b> 기본·전용 단축키·대상·받아쓰기·정리·출력·표시. 「이 프로필이 어느 앱에 쓰이나」라는 핵심이 세 번째 절에 묻힙니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>왼쪽 열에 목록·순서 버튼·생성 폼·복제·지우기가 전부.</b> 지우기 버튼이 목록 바로 아래에 늘 보여 실수하기 쉽습니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>목록 행이 이름뿐.</b> 어떤 앱에 붙었는지, 전용 단축키가 있는지, 색이 무엇인지 고르기 전엔 모릅니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>순서 조정이 ↑↓ 버튼.</b> 순서가 매칭 우선순위인데 그 의미가 목록 위 회색 문장에만 있습니다.</p></li>
+      <li><span class="sev lo">낮음</span><p><b>「켜기」가 체크박스 + 「켜짐」 글자.</b> 켜고 끄는 성격은 스위치가 맞습니다.</p></li>
+    </ul></div>
+    <div class="note"><h3>바꾸는 점</h3><ul>
+      <li><span class="sev go">목록</span><p><b>행에 색 점·이름·대상 앱·단축키 요약.</b> 끌어서 순서 바꾸기(키보드는 ⌥↑↓), 위에 「우선순위 순」 라벨.</p></li>
+      <li><span class="sev go">머리</span><p><b>편집 머리에 색·이름·켜기 스위치·⋯ 메뉴</b>(복제, 기본 프로필로, 지우기). 지우기는 메뉴 안에서 확인 단계까지.</p></li>
+      <li><span class="sev go">구조</span><p><b>탭 4개: 대상 · 받아쓰기 · 정리 · 출력.</b> 첫 탭이 「언제 쓰이나」. 전용 단축키는 대상 탭, 표시(색)는 머리로.</p></li>
+      <li><span class="sev go">요약</span><p><b>한 줄 요약 문장:</b> 「Slack·Discord 에서 말하거나 ⌥1 을 누르면 이 프로필로 받아써요」.</p></li>
+    </ul></div>
+  </div>
+  <div class="compare">
+    <div class="col before"><p class="col-label"><span class="tag">지금</span> 프로필</p>
+      <div class="scroller"><div class="win" style="min-width:620px"><div class="win-bar"><i></i><i></i><i></i><span>talkloft</span></div>
+      <div class="win-body B"><div class="shell">
+        <nav class="side"><p class="brand">talkloft</p><a>일반</a><a>기본 설정</a><a>사전</a><a class="cur">프로필</a><a>API 키</a><a>가져오기·내보내기</a><a>기록</a><a>통계</a><a>문제 해결</a><a>설정 도우미</a><span class="st"><span class="badge ok">받아쓸 준비가 됐어요</span></span></nav>
+        <div class="content" style="max-width:none">
+          <h1>프로필</h1><p class="lede">앱마다 다르게 받아쓰고 정리해요. 바꾸면 바로 저장돼요. 화면에 없는 필드(선택 텍스트, Windows 실행 파일)는 「가져오기·내보내기」로 고쳐요.</p>
+          <div style="display:grid;grid-template-columns:170px minmax(0,1fr);gap:16px">
+            <div>
+              <p class="hint">위에 있는 프로필이 먼저 맞아요.</p>
+              <ul class="plist">
+                <li class="cur">💬 Slack<span class="ord"><span class="btn s" style="opacity:.55">↑</span><span class="btn s">↓</span></span></li>
+                <li>🧑‍💻 코드 리뷰<span class="ord"><span class="btn s">↑</span><span class="btn s">↓</span></span></li>
+                <li>✉️ 메일 <span class="badge info">기본</span><span class="ord"><span class="btn s">↑</span><span class="btn s" style="opacity:.55">↓</span></span></li>
+              </ul>
+              <div class="actions"><span class="inp" style="min-width:0;width:100%">새 프로필 id</span><span class="btn">빈 프로필 만들기</span><span class="btn s">「Slack」 복제</span></div>
+              <p class="hint">id 는 기록의 키라 만든 뒤에는 바꾸지 않아요. 복제는 이름과 전용 단축키를 빼고 복사해요.</p>
+              <div class="actions"><span class="btn s">「Slack」 지우기</span></div>
+            </div>
+            <div>
+              <h2 style="margin-top:0">Slack <code>slack</code></h2>
+              <h3>기본</h3>
+              <div class="row"><span>이름</span><div class="ctl"><span class="inp">Slack</span><span class="btn" style="opacity:.55">저장</span><span class="hint" style="flex-basis:100%">비우면 녹음 알약에 id 를 보여요.</span></div></div>
+              <div class="row"><span>켜기</span><div class="ctl"><span class="cb"><i class="on"></i>켜짐</span><span class="hint" style="flex-basis:100%">끄면 앱 매칭·전용 단축키·기본 프로필에서 모두 빠져요.</span></div></div>
+              <div class="row"><span>기본 프로필</span><div class="ctl"><span class="btn s">기본 프로필로</span></div></div>
+              <h3>전용 단축키</h3>
+              <div class="row"><span>단축키</span><div class="ctl"><span>⌥ 1</span><span class="btn s">바꾸기</span><span class="btn s">없음</span></div></div>
+              <div class="row"><span>동작 방식</span><div class="ctl"><span class="sel">누르고 있는 동안 ▾</span></div></div>
+              <h3>대상</h3>
+              <div class="row"><span>앱</span><div class="ctl"><ul class="chips" style="margin:0"><li>Slack<b>×</b></li><li>Discord<b>×</b></li></ul></div></div>
+              <p class="more-note">… 받아쓰기·정리·출력·표시 절이 이어짐</p>
+            </div>
+          </div>
+        </div>
+      </div></div></div></div>
+    </div>
+    <div class="col after"><p class="col-label"><span class="tag">시안</span> 프로필 · 대상 탭</p>
+      <div class="scroller"><div class="win" style="min-width:620px"><div class="win-bar"><i></i><i></i><i></i><span>talkloft</span></div>
+      <div class="win-body A"><div class="shell">
+        <nav class="side">
+          <p class="brand"><span class="logo"><svg class="i"><use href="#i-mic"/></svg></span>talkloft</p>
+          <a><svg class="i"><use href="#i-home"/></svg>홈</a><p class="grp">받아쓰기</p>
+          <a><svg class="i"><use href="#i-sliders"/></svg>기본 설정</a><a class="cur"><svg class="i"><use href="#i-users"/></svg>프로필</a><a><svg class="i"><use href="#i-book"/></svg>사전</a>
+          <p class="grp">활동</p><a><svg class="i"><use href="#i-clock"/></svg>기록<span class="count">2</span></a><a><svg class="i"><use href="#i-chart"/></svg>통계</a>
+          <p class="grp">관리</p><a><svg class="i"><use href="#i-key"/></svg>API 키</a><a><svg class="i"><use href="#i-swap"/></svg>가져오기·내보내기</a><a><svg class="i"><use href="#i-wrench"/></svg>문제 해결</a>
+          <div class="side-foot"><span class="status"><span class="dot"></span>준비됨</span><small>녹음 <kbd>⌥ Space</kbd></small></div>
+        </nav>
+        <div class="content wide" style="padding-right:18px">
+          <div style="display:grid;grid-template-columns:180px minmax(0,1fr);gap:16px;align-items:start">
+            <div>
+              <div style="display:flex;align-items:center;margin-bottom:8px"><h1 style="font-size:18px;margin:0">프로필</h1><span class="btn" style="margin-left:auto;padding:3px 8px"><svg class="i"><use href="#i-plus"/></svg>새로</span></div>
+              <p class="muted" style="font-size:11px;margin:0 2px 4px">우선순위 순 · 끌어서 바꿔요</p>
+              <div class="group">
+                <div class="item" style="padding:8px 8px;gap:7px;background:var(--a-accent-soft)"><svg class="i muted" style="width:13px"><use href="#i-grip"/></svg><span style="width:9px;height:9px;border-radius:50%;background:#7c5cff;flex:none"></span><div class="lab"><b style="font-weight:600">Slack</b><small>Slack, Discord · ⌥1</small></div></div>
+                <div class="item" style="padding:8px 8px;gap:7px"><svg class="i muted" style="width:13px"><use href="#i-grip"/></svg><span style="width:9px;height:9px;border-radius:50%;background:#0f766e;flex:none"></span><div class="lab"><b>코드 리뷰</b><small>Cursor, GitHub 창</small></div></div>
+                <div class="item" style="padding:8px 8px;gap:7px"><svg class="i muted" style="width:13px"><use href="#i-grip"/></svg><span style="width:9px;height:9px;border-radius:50%;background:#c2410c;flex:none"></span><div class="lab"><b>메일</b><small>기본 프로필</small></div></div>
+                <div class="item" style="padding:8px 8px;gap:7px;opacity:.55"><svg class="i muted" style="width:13px"><use href="#i-grip"/></svg><span style="width:9px;height:9px;border-radius:50%;border:1.5px solid var(--a-faint);flex:none"></span><div class="lab"><b>회의록</b><small>꺼짐</small></div></div>
+              </div>
+            </div>
+            <div>
+              <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
+                <span style="width:28px;height:28px;border-radius:8px;background:#7c5cff;flex:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.1)" title="알약 색"></span>
+                <div style="flex:1;min-width:0"><div style="font-size:17px;font-weight:650;letter-spacing:-.01em">Slack <code style="font-size:11px;font-weight:400">slack</code></div></div>
+                <span class="sw on" role="switch" aria-checked="true" aria-label="켜기"></span>
+                <button class="iconbtn" aria-label="더 보기: 복제, 기본 프로필로, 지우기"><svg class="i"><use href="#i-more"/></svg></button>
+              </div>
+              <p class="muted" style="margin:0 0 10px;font-size:12px"><b style="color:var(--a-fg);font-weight:600">Slack·Discord</b> 에서 말하거나 <kbd>⌥ 1</kbd> 을 누르면 이 프로필로 받아써요.</p>
+              <div class="tabbar"><span class="on">대상</span><span>받아쓰기</span><span>정리</span><span>출력</span></div>
+              <p class="sec">이 앱에서 말하면</p>
+              <div class="group">
+                <div class="item"><svg class="i" style="width:20px;height:20px;color:#7c5cff"><use href="#i-app"/></svg><div class="lab"><b>Slack</b><small>com.tinyspeck.slackmacgap</small></div><button class="iconbtn" aria-label="Slack 빼기"><svg class="i"><use href="#i-x"/></svg></button></div>
+                <div class="item"><svg class="i" style="width:20px;height:20px;color:#5865f2"><use href="#i-app"/></svg><div class="lab"><b>Discord</b><small>com.hnc.Discord</small></div><button class="iconbtn" aria-label="Discord 빼기"><svg class="i"><use href="#i-x"/></svg></button></div>
+                <div class="item"><span class="btn g" style="padding-left:0"><svg class="i"><use href="#i-plus"/></svg>앱 더하기</span></div>
+              </div>
+              <p class="sec">창 제목이 맞으면 <span class="muted" style="font-weight:400">정규식 · 선택</span></p>
+              <div class="group"><div class="item"><span class="field" style="flex:1">예: ^#dev-.*</span></div></div>
+              <p class="sec">전용 단축키</p>
+              <div class="group">
+                <div class="item"><div class="lab"><b>단축키</b><small>어느 앱에서든 이 프로필로 녹음</small></div><div class="val"><kbd>⌥ 1</kbd><button class="iconbtn" aria-label="바꾸기"><svg class="i"><use href="#i-pen"/></svg></button></div></div>
+                <div class="item"><div class="lab"><b>녹음 방식</b></div><div class="val"><span class="seg"><span class="on">누르고 있기</span><span>켜고 끄기</span></span></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div></div></div></div>
+      <p class="caption">「새로」는 이름 하나만 묻는 작은 창을 띄우고, id 는 이름에서 만들어 「자세히」에서만 고칩니다. 지우기는 ⋯ 메뉴 → 확인 문구가 든 확인 단계.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 기록 ================= -->
+<section class="page" id="history" hidden>
+  <div class="page-head"><h2>기록</h2><p>최근 100개 발화 목록. 정보는 다 있는데 찾고 거르는 수단이 없습니다.</p></div>
+  <div class="notes">
+    <div class="note"><h3>문제</h3><ul>
+      <li><span class="sev hi">높음</span><p><b>검색·필터 없음.</b> 「어제 Slack 에 뭐라고 넣었더라」를 찾으려면 100개를 훑어야 합니다. 거르기는 통계에서 넘어올 때만 됩니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>정상 발화에도 상태 배지.</b> 대부분이 「입력함」이라 배지 열이 소음이 되고, 정작 「클립보드에만 남음」이 묻힙니다(왼쪽 3px 띠가 유일한 신호).</p></li>
+      <li><span class="sev mid">중간</span><p><b>앱 이름이 번들 id</b>(<code>com.tinyspeck.slackmacgap</code>).</p></li>
+      <li><span class="sev lo">낮음</span><p><b>날짜 묶음 없음.</b> 「3분 전」「2일 전」이 같은 목록에 섞입니다. 복사하려면 편집 화면에 들어가야 합니다.</p></li>
+    </ul></div>
+    <div class="note"><h3>바꾸는 점</h3><ul>
+      <li><span class="sev go">찾기</span><p><b>검색 + 필터 칩</b>(전체 / 주의 필요 2 / 고친 것) + 앱·프로필 드롭다운.</p></li>
+      <li><span class="sev go">상태</span><p><b>정상은 표시 없음, 예외만 아이콘 칩.</b> 주의 필요 개수는 내비 배지와 같은 수.</p></li>
+      <li><span class="sev go">정리</span><p><b>오늘 / 어제 / 날짜 묶음</b>, 앱은 표시 이름 + 프로필 색 점.</p></li>
+      <li><span class="sev go">조작</span><p><b>행 끝에 복사·고치기</b>(마우스 올림·포커스 시).</p></li>
+    </ul></div>
+  </div>
+  <div class="compare">
+    <div class="col before"><p class="col-label"><span class="tag">지금</span> 기록</p>
+      <div class="scroller"><div class="win"><div class="win-bar"><i></i><i></i><i></i><span>talkloft</span></div>
+      <div class="win-body B"><div class="shell">
+        <nav class="side"><p class="brand">talkloft</p><a>일반</a><a>기본 설정</a><a>사전</a><a>프로필</a><a>API 키</a><a>가져오기·내보내기</a><a class="cur">기록</a><a>통계</a><a>문제 해결</a><a>설정 도우미</a><span class="st"><span class="badge ok">받아쓸 준비가 됐어요</span></span></nav>
+        <div class="content">
+          <h1>기록</h1><p class="lede">최근 받아쓴 것이에요. 누르면 결과를 고쳐 수정 기록에 남길 수 있어요.</p>
+          <ul class="hist">
+            <li><span class="meta"><span>3분 전</span><span class="badge ok">입력함</span><span>com.tinyspeck.slackmacgap</span></span><span>PR 리뷰 끝나면 main 에 rebase 하고 배포할게요.</span></li>
+            <li class="w"><span class="meta"><span>18분 전</span><span class="badge warn">클립보드에만</span><span>com.todesktop.230313mzl4w4u92</span></span><span>useEffect 의존성 배열에 read 를 넣어 주세요. 안 그러면 stale closure 가 생겨요.</span><span style="font-size:11px;color:var(--b-warn)">붙여넣을 곳을 찾지 못했어요. ⌘V 로 넣으세요.</span></li>
+            <li><span class="meta"><span>1시간 전</span><span class="badge ok">입력함</span><span class="badge info">고침</span><span>com.apple.mail</span></span><span>내일 오전 회의는 Zoom 으로 바꿀게요.</span></li>
+            <li><span class="meta"><span>2시간 전</span><span class="badge ok">입력함</span><span>com.tinyspeck.slackmacgap</span></span><span>점심 먹고 바로 확인할게요.</span></li>
+            <li><span class="meta"><span>어제</span><span class="badge ok">입력함</span><span>com.todesktop.230313mzl4w4u92</span></span><span>이 함수는 Sensitive 로 감싸서 로그에 안 남게 해 주세요.</span></li>
+            <li class="w"><span class="meta"><span>어제</span><span class="badge err">입력 못 함</span><span>com.apple.Terminal</span></span><span style="color:var(--b-muted)">받아쓴 내용이 없어요</span></li>
+            <li><span class="meta"><span>2일 전</span><span class="badge ok">입력함</span><span>com.apple.mail</span></span><span>첨부한 문서 확인 부탁드립니다.</span></li>
+          </ul>
+        </div>
+      </div></div></div></div>
+    </div>
+    <div class="col after"><p class="col-label"><span class="tag">시안</span> 기록</p>
+      <div class="scroller"><div class="win"><div class="win-bar"><i></i><i></i><i></i><span>talkloft</span></div>
+      <div class="win-body A"><div class="shell">
+        <nav class="side">
+          <p class="brand"><span class="logo"><svg class="i"><use href="#i-mic"/></svg></span>talkloft</p>
+          <a><svg class="i"><use href="#i-home"/></svg>홈</a><p class="grp">받아쓰기</p>
+          <a><svg class="i"><use href="#i-sliders"/></svg>기본 설정</a><a><svg class="i"><use href="#i-users"/></svg>프로필</a><a><svg class="i"><use href="#i-book"/></svg>사전</a>
+          <p class="grp">활동</p><a class="cur"><svg class="i"><use href="#i-clock"/></svg>기록<span class="count">2</span></a><a><svg class="i"><use href="#i-chart"/></svg>통계</a>
+          <p class="grp">관리</p><a><svg class="i"><use href="#i-key"/></svg>API 키</a><a><svg class="i"><use href="#i-swap"/></svg>가져오기·내보내기</a><a><svg class="i"><use href="#i-wrench"/></svg>문제 해결</a>
+          <div class="side-foot"><span class="status"><span class="dot"></span>준비됨</span><small>녹음 <kbd>⌥ Space</kbd></small></div>
+        </nav>
+        <div class="content wide">
+          <div class="head"><h1>기록</h1><div class="right"><span class="field" style="width:180px"><svg class="i"><use href="#i-search"/></svg>받아쓴 내용 찾기</span></div></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px">
+            <span class="seg"><span class="on">전체</span><span>주의 필요 2</span><span>고친 것</span></span>
+            <span class="sel">모든 앱</span><span class="sel">모든 프로필</span>
+          </div>
+          <p class="sec">오늘</p>
+          <div class="group">
+            <div class="item"><span class="muted num" style="width:38px;font-size:11.5px">14:52</span><div class="lab"><b>PR 리뷰 끝나면 main 에 rebase 하고 배포할게요.</b><small><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#7c5cff;margin-right:4px;vertical-align:middle"></span>Slack</small></div></div>
+            <div class="item" style="background:var(--a-warn-soft)"><span class="muted num" style="width:38px;font-size:11.5px">14:37</span><div class="lab"><b>useEffect 의존성 배열에 read 를 넣어 주세요. 안 그러면 stale closure 가 생겨요.</b><small style="color:var(--a-warn)"><svg class="i" style="width:12px;height:12px;vertical-align:-2px"><use href="#i-clip"/></svg> 클립보드에만 남았어요 · ⌘V 로 넣으세요</small></div><div class="val"><button class="iconbtn" aria-label="복사"><svg class="i"><use href="#i-copy"/></svg></button><button class="iconbtn" aria-label="고치기"><svg class="i"><use href="#i-pen"/></svg></button></div></div>
+            <div class="item"><span class="muted num" style="width:38px;font-size:11.5px">13:55</span><div class="lab"><b>내일 오전 회의는 Zoom 으로 바꿀게요.</b><small><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#c2410c;margin-right:4px;vertical-align:middle"></span>Mail · <svg class="i" style="width:11px;height:11px;vertical-align:-1px"><use href="#i-pen"/></svg> 고침</small></div></div>
+            <div class="item"><span class="muted num" style="width:38px;font-size:11.5px">12:40</span><div class="lab"><b>점심 먹고 바로 확인할게요.</b><small><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#7c5cff;margin-right:4px;vertical-align:middle"></span>Slack</small></div></div>
+          </div>
+          <p class="sec">어제 · 11월 22일</p>
+          <div class="group">
+            <div class="item"><span class="muted num" style="width:38px;font-size:11.5px">18:03</span><div class="lab"><b>이 함수는 Sensitive 로 감싸서 로그에 안 남게 해 주세요.</b><small><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#0f766e;margin-right:4px;vertical-align:middle"></span>Cursor</small></div></div>
+            <div class="item" style="background:var(--a-err-soft)"><span class="muted num" style="width:38px;font-size:11.5px">17:21</span><div class="lab"><b class="muted">받아쓴 내용이 없어요</b><small style="color:var(--a-err)"><svg class="i" style="width:12px;height:12px;vertical-align:-2px"><use href="#i-alert"/></svg> 입력하지 못했어요 · Terminal</small></div></div>
+          </div>
+        </div>
+      </div></div></div></div>
+      <p class="caption">상태는 색 바탕 + 아이콘 + 문장 세 겹으로 전해 색을 못 보는 사람도 구별합니다.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 통계 ================= -->
+<section class="page" id="stats" hidden>
+  <div class="page-head"><h2>통계</h2><p>데이터가 가장 많은 화면인데 폭은 680px로 묶여 있고, 9개 절이 세로로 이어집니다.</p></div>
+  <div class="notes">
+    <div class="note"><h3>문제</h3><ul>
+      <li><span class="sev hi">높음</span><p><b>좁은 폭에 차트 3개·표 2개·카드 4개가 세로로.</b> 비교하려는 두 차트(사용량·속도)를 한 화면에 볼 수 없습니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>숫자가 문단에 박힘.</b> 품질 추이는 「수정 3% · 미리보기에서 고침 … · 폴백 …(사유: …) · 붙여넣기 미확인 2건」이 한 문단입니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>설정 칸이 맨 위.</b> 「내 타이핑 속도」 입력과 안내 상자가 요약보다 먼저 나옵니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>계산식 문단이 요약 바로 아래.</b> 대부분은 한 번만 읽으면 되는 내용입니다.</p></li>
+      <li><span class="sev lo">낮음</span><p><b>기간 버튼이 일반 버튼 모양</b>이라 고른 것이 테두리 색으로만 구분됩니다.</p></li>
+    </ul></div>
+    <div class="note"><h3>바꾸는 점</h3><ul>
+      <li><span class="sev go">폭</span><p><b>창 폭 전체를 쓰는 대시보드.</b> 필터는 머리 오른쪽, KPI 4개 한 줄, 차트 2열.</p></li>
+      <li><span class="sev go">숫자</span><p><b>품질 지표는 작은 지표 타일로</b> 나누고, 나빠진 것만 색.</p></li>
+      <li><span class="sev go">설정</span><p><b>타이핑 속도는 「절약한 시간」 카드의 ⓘ</b> 안으로(계산식과 함께). 기본값일 때만 카드에 「속도 재기」 링크.</p></li>
+      <li><span class="sev go">조작</span><p><b>기간은 분할 버튼.</b> 앱·프로필별 표의 행은 그대로 기록으로 연결.</p></li>
+    </ul></div>
+  </div>
+  <div class="compare">
+    <div class="col before"><p class="col-label"><span class="tag">지금</span> 통계</p>
+      <div class="scroller"><div class="win"><div class="win-bar"><i></i><i></i><i></i><span>talkloft</span></div>
+      <div class="win-body B"><div class="shell">
+        <nav class="side"><p class="brand">talkloft</p><a>일반</a><a>기본 설정</a><a>사전</a><a>프로필</a><a>API 키</a><a>가져오기·내보내기</a><a>기록</a><a class="cur">통계</a><a>문제 해결</a><a>설정 도우미</a><span class="st"><span class="badge ok">받아쓸 준비가 됐어요</span></span></nav>
+        <div class="content">
+          <h1>통계</h1><p class="lede">이 기기의 받아쓰기 기록에서 계산해요. 밖으로 보내지 않아요.</p>
+          <p class="callout info">절약한 시간은 타이핑 속도로 추정해요. 지금은 기본값(분당 300자)이에요. 타자 연습 사이트 등에서 재 본 값으로 바꾸면 더 맞아요.</p>
+          <div class="row"><span>내 타이핑 속도</span><div class="ctl"><span class="inp" style="min-width:60px">300</span><span style="color:var(--b-muted)">자/분</span><span class="badge info">기본값</span></div></div>
+          <div class="actions"><span class="btn s">오늘</span><span class="btn s" style="border-color:var(--b-accent)">7일</span><span class="btn s">30일</span><span class="btn s">직접</span><span class="sel">모든 프로필 ▾</span><span class="sel">모든 앱 ▾</span></div>
+          <h2>요약</h2>
+          <div class="cards">
+            <div class="card"><small>받아쓰기</small><b>142회</b><small style="color:var(--b-ok)">+18%</small></div>
+            <div class="card"><small>입력한 글자</small><b>11,204자</b><small style="color:var(--b-ok)">+9%</small></div>
+            <div class="card"><small>절약한 시간(추정)</small><b>1시간 12분</b><small style="color:var(--b-ok)">+11%</small></div>
+            <div class="card"><small>예상 비용</small><b>$0.0412</b><small style="color:var(--b-muted)">−3%</small></div>
+          </div>
+          <p style="font-size:11px;color:var(--b-muted)">절약한 시간 = 타이핑 − (말한 시간 + 처리 대기 + 미리보기). 타이핑 1시간 52분 − (말한 시간 31분 + 처리 대기 6분 + 미리보기 3분), 타이핑 속도 분당 300자.</p>
+          <h2>일별 사용량</h2>
+          <svg viewBox="0 0 300 80" style="width:100%;display:block" aria-hidden="true">
+            <g fill="var(--b-accent)"><rect x="8" y="40" width="30" height="36"/><rect x="50" y="28" width="30" height="48"/><rect x="92" y="50" width="30" height="26"/><rect x="134" y="20" width="30" height="56"/><rect x="176" y="34" width="30" height="42"/><rect x="218" y="60" width="30" height="16"/><rect x="260" y="44" width="30" height="32"/></g>
+          </svg>
+          <h2>사용 시간대</h2><p class="hint">(히트맵)</p>
+          <h2>속도 추이</h2>
+          <p class="lede" style="font-size:12px">키를 뗀 뒤 입력(미리보기면 미리보기가 뜰 때)까지. 전체 p50 820 ms · p90 1.6 s, STT 꼬리 p50 240 ms, LLM p50 510 ms.</p>
+          <h2>품질 추이</h2>
+          <p class="lede" style="font-size:12px">수정 3% · 미리보기에서 고침 6% · 말투 변화 1% · 출력 검사 실패 0% · 폴백 2%(사유: timeout 2, rate_limit 1) · 붙여넣기 미확인 2건</p>
+          <p class="more-note">… 앱·프로필별 표, 비용 표, 사전 절이 이어짐</p>
+        </div>
+      </div></div></div></div>
+    </div>
+    <div class="col after"><p class="col-label"><span class="tag">시안</span> 통계</p>
+      <div class="scroller"><div class="win" style="min-width:640px"><div class="win-bar"><i></i><i></i><i></i><span>talkloft</span></div>
+      <div class="win-body A"><div class="shell">
+        <nav class="side">
+          <p class="brand"><span class="logo"><svg class="i"><use href="#i-mic"/></svg></span>talkloft</p>
+          <a><svg class="i"><use href="#i-home"/></svg>홈</a><p class="grp">받아쓰기</p>
+          <a><svg class="i"><use href="#i-sliders"/></svg>기본 설정</a><a><svg class="i"><use href="#i-users"/></svg>프로필</a><a><svg class="i"><use href="#i-book"/></svg>사전</a>
+          <p class="grp">활동</p><a><svg class="i"><use href="#i-clock"/></svg>기록<span class="count">2</span></a><a class="cur"><svg class="i"><use href="#i-chart"/></svg>통계</a>
+          <p class="grp">관리</p><a><svg class="i"><use href="#i-key"/></svg>API 키</a><a><svg class="i"><use href="#i-swap"/></svg>가져오기·내보내기</a><a><svg class="i"><use href="#i-wrench"/></svg>문제 해결</a>
+          <div class="side-foot"><span class="status"><span class="dot"></span>준비됨</span><small>녹음 <kbd>⌥ Space</kbd></small></div>
+        </nav>
+        <div class="content wide">
+          <div class="head"><h1>통계</h1><div class="right"><span class="seg"><span>오늘</span><span class="on">7일</span><span>30일</span><span>직접</span></span><span class="sel">모든 앱</span></div><p>이 기기의 기록에서 계산해요. 밖으로 보내지 않아요.</p></div>
+          <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px">
+            <div class="group" style="padding:10px 12px"><small class="muted">받아쓰기</small><div class="num" style="font-size:20px;font-weight:650">142<span class="muted" style="font-size:12px;font-weight:500">회</span></div><small style="color:var(--a-ok)" class="num">▲ 18% 지난 7일 대비</small></div>
+            <div class="group" style="padding:10px 12px"><small class="muted">입력한 글자</small><div class="num" style="font-size:20px;font-weight:650">11,204<span class="muted" style="font-size:12px;font-weight:500">자</span></div><small style="color:var(--a-ok)" class="num">▲ 9%</small></div>
+            <div class="group" style="padding:10px 12px"><small class="muted" style="display:flex;align-items:center;gap:3px">절약한 시간 <svg class="i" style="width:12px;height:12px"><use href="#i-info"/></svg></small><div class="num" style="font-size:20px;font-weight:650">1:12<span class="muted" style="font-size:12px;font-weight:500">시간</span></div><small style="color:var(--a-accent)">타이핑 속도 재기 ›</small></div>
+            <div class="group" style="padding:10px 12px"><small class="muted">예상 비용</small><div class="num" style="font-size:20px;font-weight:650">$0.04</div><small class="muted num">▼ 3%</small></div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px">
+            <div class="group" style="padding:12px 14px">
+              <div style="display:flex;align-items:baseline;gap:8px"><b style="font-weight:600">일별 사용량</b><small class="muted">프로필별</small></div>
+              <svg viewBox="0 0 280 120" style="width:100%;display:block;margin-top:6px" role="img" aria-label="7일간 일별 받아쓰기 횟수, 프로필별 누적 막대(예시)">
+                <g stroke="var(--a-line)" stroke-width="1"><line x1="22" y1="10" x2="278" y2="10"/><line x1="22" y1="50" x2="278" y2="50"/><line x1="22" y1="90" x2="278" y2="90"/></g>
+                <g font-size="9" fill="var(--a-faint)" text-anchor="end"><text x="18" y="13">30</text><text x="18" y="53">15</text><text x="18" y="93">0</text></g>
+                <g>
+                  <rect x="30" y="50" width="24" height="24" rx="2" fill="#7c5cff"/><rect x="30" y="74" width="24" height="16" fill="#0f766e"/>
+                  <rect x="66" y="34" width="24" height="30" rx="2" fill="#7c5cff"/><rect x="66" y="64" width="24" height="26" fill="#0f766e"/>
+                  <rect x="102" y="62" width="24" height="16" rx="2" fill="#7c5cff"/><rect x="102" y="78" width="24" height="12" fill="#0f766e"/>
+                  <rect x="138" y="18" width="24" height="40" rx="2" fill="#7c5cff"/><rect x="138" y="58" width="24" height="32" fill="#0f766e"/>
+                  <rect x="174" y="42" width="24" height="28" rx="2" fill="#7c5cff"/><rect x="174" y="70" width="24" height="20" fill="#0f766e"/>
+                  <rect x="210" y="74" width="24" height="8" rx="2" fill="#7c5cff"/><rect x="210" y="82" width="24" height="8" fill="#0f766e"/>
+                  <rect x="246" y="54" width="24" height="20" rx="2" fill="#7c5cff"/><rect x="246" y="74" width="24" height="16" fill="#0f766e"/>
+                </g>
+                <g font-size="9" fill="var(--a-faint)" text-anchor="middle"><text x="42" y="104">17</text><text x="78" y="104">18</text><text x="114" y="104">19</text><text x="150" y="104">20</text><text x="186" y="104">21</text><text x="222" y="104">22</text><text x="258" y="104" fill="var(--a-fg)" font-weight="600">23</text></g>
+              </svg>
+              <small class="muted"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#7c5cff"></span> Slack &nbsp; <span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#0f766e"></span> 코드 리뷰</small>
+            </div>
+            <div class="group" style="padding:12px 14px">
+              <div style="display:flex;align-items:baseline;gap:8px"><b style="font-weight:600">응답 속도</b><small class="muted">키를 뗀 뒤 입력까지</small></div>
+              <svg viewBox="0 0 280 120" style="width:100%;display:block;margin-top:6px" role="img" aria-label="7일간 지연 중앙값과 90번째 백분위 추이, 목표 1초 점선(예시)">
+                <g stroke="var(--a-line)" stroke-width="1"><line x1="28" y1="10" x2="278" y2="10"/><line x1="28" y1="50" x2="278" y2="50"/><line x1="28" y1="90" x2="278" y2="90"/></g>
+                <g font-size="9" fill="var(--a-faint)" text-anchor="end"><text x="24" y="13">2s</text><text x="24" y="53">1s</text><text x="24" y="93">0</text></g>
+                <line x1="28" y1="50" x2="278" y2="50" stroke="var(--a-muted)" stroke-dasharray="3 3"/>
+                <polyline fill="none" stroke="var(--a-err)" stroke-width="1.6" points="42,28 78,34 114,22 150,30 186,36 222,32 258,38"/>
+                <polyline fill="none" stroke="var(--a-accent)" stroke-width="2" points="42,60 78,58 114,56 150,62 186,58 222,60 258,57"/>
+                <circle cx="258" cy="57" r="3" fill="var(--a-accent)"/><circle cx="258" cy="38" r="2.5" fill="var(--a-err)"/>
+                <g font-size="9" fill="var(--a-faint)" text-anchor="middle"><text x="42" y="104">17</text><text x="78" y="104">18</text><text x="114" y="104">19</text><text x="150" y="104">20</text><text x="186" y="104">21</text><text x="222" y="104">22</text><text x="258" y="104" fill="var(--a-fg)" font-weight="600">23</text></g>
+              </svg>
+              <small class="muted num"><b style="color:var(--a-accent)">━</b> 보통 820 ms &nbsp; <b style="color:var(--a-err)">━</b> 느릴 때 1.6 s &nbsp; ┄ 목표 1 s</small>
+            </div>
+          </div>
+          <p class="sec">품질<span class="more">기록에서 보기 ›</span></p>
+          <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px">
+            <div class="group" style="padding:8px 10px"><small class="muted">직접 고침</small><div class="num" style="font-weight:650">3%</div></div>
+            <div class="group" style="padding:8px 10px"><small class="muted">미리보기 수정</small><div class="num" style="font-weight:650">6%</div></div>
+            <div class="group" style="padding:8px 10px"><small class="muted">말투 변화</small><div class="num" style="font-weight:650">1%</div></div>
+            <div class="group" style="padding:8px 10px;border-color:var(--a-warn)"><small style="color:var(--a-warn)">정리 실패</small><div class="num" style="font-weight:650">2%</div><small class="muted">시간 초과 2</small></div>
+            <div class="group" style="padding:8px 10px;border-color:var(--a-warn)"><small style="color:var(--a-warn)">붙여넣기 미확인</small><div class="num" style="font-weight:650">2건</div></div>
+          </div>
+          <p class="sec">앱·프로필별</p>
+          <div class="group">
+            <div class="item" style="font-size:11.5px;color:var(--a-muted);min-height:30px"><span style="flex:1">앱 · 프로필</span><span style="width:50px;text-align:right">횟수</span><span style="width:60px;text-align:right">글자</span><span style="width:60px;text-align:right">고침</span></div>
+            <div class="item num"><span style="flex:1"><b style="font-weight:500">Slack</b> <small class="muted">Slack</small></span><span style="width:50px;text-align:right">84</span><span style="width:60px;text-align:right">6,120</span><span style="width:60px;text-align:right">2%</span></div>
+            <div class="item num"><span style="flex:1"><b style="font-weight:500">Cursor</b> <small class="muted">코드 리뷰</small></span><span style="width:50px;text-align:right">58</span><span style="width:60px;text-align:right">5,084</span><span style="width:60px;text-align:right">5%</span></div>
+          </div>
+        </div>
+      </div></div></div></div>
+      <p class="caption">「p50·p90」은 「보통·느릴 때」로 부르고, 정확한 이름은 마우스를 올리면 보입니다. 비용 표·사전 절은 아래로 이어집니다(사전 절은 사전 화면으로 옮김).</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 설정 도우미 ================= -->
+<section class="page" id="onboarding" hidden>
+  <div class="page-head"><h2>설정 도우미 (첫 실행 안내)</h2><p>8단계. 처음 켠 사람이 가장 먼저 보는 화면인데, 설정 창의 내비 안에 끼워져 있습니다.</p></div>
+  <div class="notes">
+    <div class="note"><h3>문제</h3><ul>
+      <li><span class="sev hi">높음</span><p><b>처음 켠 사람에게 내비 10개가 함께 보임.</b> 아직 준비가 안 됐는데 「통계」「사전」으로 빠질 길이 열려 있습니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>8단계 진행 표시가 두 줄로 접힘.</b> 「무엇이 어디로 가나요」처럼 긴 단계 이름 때문에 창 폭에서 줄바꿈됩니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>이전·다음 버튼 위치가 패널 아래 따로.</b> 「이전」은 링크 모양이라 다른 버튼과 높이가 다르고, 내용이 길면 스크롤해야 보입니다.</p></li>
+      <li><span class="sev lo">낮음</span><p><b>권한 표가 좁은 폭에서 줄바꿈 금지</b>(<code>white-space: nowrap</code>)라 넘칠 수 있습니다.</p></li>
+    </ul></div>
+    <div class="note"><h3>바꾸는 점</h3><ul>
+      <li><span class="sev go">구조</span><p><b>내비를 숨긴 전용 화면.</b> 왼쪽 세로 단계 목록, 오른쪽 단계 내용. 오른쪽 위 「나중에 하기」.</p></li>
+      <li><span class="sev go">조작</span><p><b>아래 고정 동작 줄:</b> 이전 · 진행 막대 · 건너뛰기 · 다음. 같은 높이의 버튼.</p></li>
+      <li><span class="sev go">상태</span><p><b>권한은 행 카드:</b> 이름·이유·상태 칩·버튼 하나. 허용되면 버튼이 체크로 바뀌고 다음 단계로 넘어갑니다.</p></li>
+    </ul></div>
+  </div>
+  <div class="compare">
+    <div class="col before"><p class="col-label"><span class="tag">지금</span> 설정 도우미 · 권한</p>
+      <div class="scroller"><div class="win"><div class="win-bar"><i></i><i></i><i></i><span>talkloft</span></div>
+      <div class="win-body B"><div class="shell">
+        <nav class="side"><p class="brand">talkloft</p><a>일반</a><a>기본 설정</a><a>사전</a><a>프로필</a><a>API 키</a><a>가져오기·내보내기</a><a>기록</a><a>통계</a><a>문제 해결</a><a class="cur">설정 도우미</a><span class="st"><span class="badge warn">할 일 2개</span></span></nav>
+        <div class="content">
+          <ol class="stepper">
+            <li class="done"><span class="no">✓</span>무엇이 어디로 가나요</li><li class="cur"><span class="no">2</span>권한</li><li><span class="no">3</span>마이크</li><li><span class="no">4</span>STT 모델</li><li><span class="no">5</span>단축키 연습</li><li><span class="no">6</span>정리 방식</li><li><span class="no">7</span>프로필</li><li><span class="no">8</span>다른 앱에서 해 보기</li>
+          </ol>
+          <div class="panel">
+            <p style="margin:0;font-size:11px;color:var(--b-muted)">2 / 8</p>
+            <h1>권한</h1>
+            <p>받아쓴 글을 지금 앱에 넣으려면 아래 권한이 필요해요.</p>
+            <table><thead><tr><th>권한</th><th>왜 필요한가</th><th>상태</th><th></th></tr></thead><tbody>
+              <tr><td>마이크</td><td>말소리를 들어요</td><td><span class="badge ok">허용됨</span></td><td></td></tr>
+              <tr><td>손쉬운 사용</td><td>단축키를 받고 글을 붙여넣어요</td><td><span class="badge warn">필요해요</span></td><td><span class="btn">설정 열기</span></td></tr>
+              <tr><td>입력 모니터링</td><td>누르고 있는 키를 알아요</td><td><span class="badge warn">필요해요</span></td><td><span class="btn">설정 열기</span></td></tr>
+            </tbody></table>
+            <div class="callout warn"><p>손쉬운 사용을 허용한 뒤에는 앱을 다시 시작해야 해요.</p><div class="actions"><span class="btn">앱 다시 시작</span></div></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px"><span class="btn s">이전</span><div class="actions"><span class="btn s">건너뛰기</span><span class="btn">다음</span></div></div>
+        </div>
+      </div></div></div></div>
+    </div>
+    <div class="col after"><p class="col-label"><span class="tag">시안</span> 설정 도우미 · 권한</p>
+      <div class="scroller"><div class="win"><div class="win-bar"><i></i><i></i><i></i><span>talkloft 설정 도우미</span></div>
+      <div class="win-body A" style="display:grid;grid-template-rows:minmax(0,1fr) auto">
+        <div style="display:grid;grid-template-columns:170px minmax(0,1fr);min-height:0">
+          <div style="background:var(--a-side);border-right:1px solid var(--a-line);padding:18px 12px">
+            <p class="brand" style="margin:0 4px 16px"><span class="logo"><svg class="i"><use href="#i-mic"/></svg></span>시작하기</p>
+            <ol style="list-style:none;margin:0;padding:0;display:grid;gap:2px;font-size:12.5px">
+              <li style="display:flex;gap:8px;align-items:center;padding:5px 4px;color:var(--a-muted)"><span style="width:18px;height:18px;border-radius:50%;background:var(--a-ok);color:var(--a-panel);display:grid;place-items:center"><svg class="i" style="width:11px;height:11px;stroke-width:3"><use href="#i-check"/></svg></span>데이터가 가는 곳</li>
+              <li style="display:flex;gap:8px;align-items:center;padding:5px 4px;background:var(--a-panel);border-radius:6px;box-shadow:0 0 0 1px var(--a-line);font-weight:600"><span style="width:18px;height:18px;border-radius:50%;background:var(--a-accent);color:var(--a-accent-fg);display:grid;place-items:center;font-size:10px">2</span>권한</li>
+              <li style="display:flex;gap:8px;align-items:center;padding:5px 4px;color:var(--a-muted)"><span style="width:18px;height:18px;border-radius:50%;border:1.5px solid var(--a-line);display:grid;place-items:center;font-size:10px">3</span>마이크</li>
+              <li style="display:flex;gap:8px;align-items:center;padding:5px 4px;color:var(--a-muted)"><span style="width:18px;height:18px;border-radius:50%;border:1.5px solid var(--a-line);display:grid;place-items:center;font-size:10px">4</span>음성 인식 모델</li>
+              <li style="display:flex;gap:8px;align-items:center;padding:5px 4px;color:var(--a-muted)"><span style="width:18px;height:18px;border-radius:50%;border:1.5px solid var(--a-line);display:grid;place-items:center;font-size:10px">5</span>단축키 연습</li>
+              <li style="display:flex;gap:8px;align-items:center;padding:5px 4px;color:var(--a-muted)"><span style="width:18px;height:18px;border-radius:50%;border:1.5px solid var(--a-line);display:grid;place-items:center;font-size:10px">6</span>정리 방식</li>
+              <li style="display:flex;gap:8px;align-items:center;padding:5px 4px;color:var(--a-muted)"><span style="width:18px;height:18px;border-radius:50%;border:1.5px solid var(--a-line);display:grid;place-items:center;font-size:10px">7</span>프로필</li>
+              <li style="display:flex;gap:8px;align-items:center;padding:5px 4px;color:var(--a-muted)"><span style="width:18px;height:18px;border-radius:50%;border:1.5px solid var(--a-line);display:grid;place-items:center;font-size:10px">8</span>다른 앱에서 해 보기</li>
+            </ol>
+          </div>
+          <div style="padding:22px 26px;overflow:auto">
+            <div style="display:flex"><span class="btn g" style="margin-left:auto;padding:0">나중에 하기</span></div>
+            <h1 style="font-size:22px;margin:4px 0 4px;letter-spacing:-.02em">권한 세 가지가 필요해요</h1>
+            <p class="muted" style="margin:0 0 16px">받아쓴 글을 지금 쓰는 앱에 넣으려면 macOS 가 허락해야 해요. 허용하면 자동으로 다음으로 넘어가요.</p>
+            <div class="group">
+              <div class="item"><svg class="i" style="width:18px;height:18px;color:var(--a-ok)"><use href="#i-mic"/></svg><div class="lab"><b>마이크</b><small>말소리를 들어요</small></div><span class="chip ok"><svg class="i"><use href="#i-check"/></svg>허용됨</span></div>
+              <div class="item"><svg class="i" style="width:18px;height:18px;color:var(--a-warn)"><use href="#i-key"/></svg><div class="lab"><b>손쉬운 사용</b><small>단축키를 받고 글을 붙여넣어요 · 허용 후 다시 시작</small></div><span class="btn p">허용하기</span></div>
+              <div class="item"><svg class="i" style="width:18px;height:18px;color:var(--a-warn)"><use href="#i-sliders"/></svg><div class="lab"><b>입력 모니터링</b><small>누르고 있는 키를 알아요</small></div><span class="btn">허용하기</span></div>
+            </div>
+          </div>
+        </div>
+        <div style="border-top:1px solid var(--a-line);background:var(--a-panel);padding:10px 18px;display:flex;align-items:center;gap:10px">
+          <span class="btn">이전</span>
+          <div style="flex:1;display:flex;align-items:center;gap:8px"><div style="flex:1;height:4px;border-radius:2px;background:var(--a-line);overflow:hidden"><i style="display:block;width:25%;height:100%;background:var(--a-accent)"></i></div><small class="muted num">2 / 8</small></div>
+          <span class="btn g">건너뛰기</span><span class="btn p">다음</span>
+        </div>
+      </div></div></div>
+      <p class="caption">「다시 실행」으로 열 때도 같은 화면입니다. 할 일이 있는 단계만 보이는 경우(<code>missing_only</code>)에도 왼쪽 목록이 그 단계만 보여 줍니다.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 녹음 알약 ================= -->
+<section class="page" id="pill" hidden>
+  <div class="page-head"><h2>녹음 알약</h2><p>320×60 떠 있는 창. 이미 잘 다듬어진 부분이라 크기와 정보는 그대로 두고, 상태 구분과 마감만 손봅니다.</p></div>
+  <div class="notes">
+    <div class="note"><h3>문제</h3><ul>
+      <li><span class="sev mid">중간</span><p><b>녹음 중과 처리 중이 비슷해 보임.</b> 차이가 점 깜빡임과 오른쪽 글자뿐입니다. 곁눈으로 「지금 듣는 중인가」를 알기 어렵습니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>처리 중에 진행감이 없음.</b> 「정리 중...」 점 애니메이션만 있어 멈췄는지 도는지 구별이 안 됩니다.</p></li>
+      <li><span class="sev lo">낮음</span><p><b>프로필 이모지 아이콘</b>이 글꼴에 따라 크기가 다르고, 프로필 표시(<code>앱</code>)·선택 표시 칩이 같은 모양이라 헷갈립니다.</p></li>
+      <li><span class="sev lo">낮음</span><p><b>알림 상태의 4px 색 띠</b>는 작아서 경고와 오류 구분이 약합니다.</p></li>
+    </ul></div>
+    <div class="note"><h3>바꾸는 점</h3><ul>
+      <li><span class="sev go">상태</span><p><b>녹음 = 빨간 녹음 점 + 파형, 처리 = 회전 표시 + 아래 진행선.</b> 테두리 대신 그림자로 떠 있는 느낌.</p></li>
+      <li><span class="sev go">정보</span><p><b>처리 단계 이름:</b> 「받아쓰는 중 → 정리 중 · Claude Haiku」.</p></li>
+      <li><span class="sev go">아이콘</span><p><b>프로필은 색 점 + 이름</b>, 선택 텍스트 칩은 아이콘을 붙여 구별.</p></li>
+      <li><span class="sev go">알림</span><p><b>알림은 아이콘 + 글 + 할 일 힌트</b>(⌘V 로 넣기).</p></li>
+    </ul></div>
+  </div>
+  <div class="compare">
+    <div class="col before"><p class="col-label"><span class="tag">지금</span> 녹음 알약 3가지 상태</p>
+      <div style="display:grid;gap:14px;padding:22px;border:1px dashed var(--line);border-radius:12px;background:var(--surface);font-family:var(--sys)">
+        <div style="width:320px;height:60px;border:1.5px solid #7c5cff;border-radius:18px;background:var(--b-pill-bg);color:var(--b-pill-fg);padding:0 16px;display:flex;flex-direction:column;justify-content:center;gap:2px;font-size:13px;white-space:nowrap;overflow:hidden">
+          <div style="display:flex;align-items:center;gap:10px"><span style="display:flex;align-items:center;gap:6px"><i style="width:8px;height:8px;border-radius:50%;background:#7c5cff"></i>💬 <b style="font-weight:650">Slack</b><span style="font-size:10.5px;border:1px solid var(--b-pill-muted);color:var(--b-pill-muted);border-radius:4px;padding:0 5px;line-height:16px">앱</span></span><span style="flex:1;display:flex;justify-content:flex-end;align-items:center;gap:2px;height:18px"><i style="width:3px;height:30%;background:#7c5cff;border-radius:2px"></i><i style="width:3px;height:60%;background:#7c5cff;border-radius:2px"></i><i style="width:3px;height:90%;background:#7c5cff;border-radius:2px"></i><i style="width:3px;height:50%;background:#7c5cff;border-radius:2px"></i><i style="width:3px;height:70%;background:#7c5cff;border-radius:2px"></i><i style="width:3px;height:35%;background:#7c5cff;border-radius:2px"></i></span><span style="font-size:10.5px;border:1px solid var(--b-pill-muted);color:var(--b-pill-muted);border-radius:4px;padding:0 5px;line-height:16px">선택 128자</span><span style="color:var(--b-pill-muted)">0:07</span></div>
+          <div style="color:var(--b-pill-muted);font-size:12px">PR 리뷰 끝나면 main 에 rebase 하고</div>
+        </div>
+        <div style="width:320px;height:60px;border:1.5px solid #7c5cff;border-radius:18px;background:var(--b-pill-bg);color:var(--b-pill-fg);padding:0 16px;display:flex;align-items:center;gap:10px;font-size:13px;white-space:nowrap;overflow:hidden">
+          <span style="display:flex;align-items:center;gap:6px"><i style="width:8px;height:8px;border-radius:50%;background:#7c5cff"></i>💬 <b style="font-weight:650">Slack</b></span><span style="margin-left:auto;color:var(--b-pill-muted)">정리 중...</span><span style="font-size:11px;color:var(--b-pill-muted)">anthropic</span>
+        </div>
+        <div style="width:320px;height:60px;border:1.5px solid var(--b-line);border-radius:18px;background:var(--b-pill-bg);color:var(--b-pill-fg);padding:0 16px;display:flex;align-items:center;gap:10px;font-size:13px;overflow:hidden">
+          <i style="width:4px;align-self:stretch;margin:12px 0;border-radius:2px;background:var(--b-warn)"></i><span>붙여넣을 곳을 찾지 못해 클립보드에 남겼어요.</span>
+        </div>
+      </div>
+    </div>
+    <div class="col after"><p class="col-label"><span class="tag">시안</span> 녹음 알약 3가지 상태</p>
+      <div style="display:grid;gap:14px;padding:22px;border:1px dashed var(--line);border-radius:12px;background:var(--surface);font-family:var(--sys)">
+        <div style="width:320px;height:60px;border-radius:18px;background:var(--a-pill-bg);color:var(--a-fg);box-shadow:var(--a-shadow), inset 0 0 0 1px var(--a-line);padding:0 14px;display:flex;flex-direction:column;justify-content:center;gap:3px;font-size:13px;white-space:nowrap;overflow:hidden">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span style="position:relative;width:10px;height:10px;flex:none"><i style="position:absolute;inset:0;border-radius:50%;background:var(--a-rec)"></i><i style="position:absolute;inset:-4px;border-radius:50%;border:2px solid var(--a-rec);opacity:.3"></i></span>
+            <b style="font-weight:650">Slack</b><i style="width:6px;height:6px;border-radius:50%;background:#7c5cff"></i>
+            <span style="flex:1;display:flex;justify-content:center;align-items:center;gap:2px;height:16px"><i style="width:2.5px;height:20%;background:var(--a-muted);border-radius:2px"></i><i style="width:2.5px;height:45%;background:var(--a-muted);border-radius:2px"></i><i style="width:2.5px;height:80%;background:var(--a-fg);border-radius:2px"></i><i style="width:2.5px;height:100%;background:var(--a-fg);border-radius:2px"></i><i style="width:2.5px;height:60%;background:var(--a-fg);border-radius:2px"></i><i style="width:2.5px;height:85%;background:var(--a-fg);border-radius:2px"></i><i style="width:2.5px;height:40%;background:var(--a-muted);border-radius:2px"></i><i style="width:2.5px;height:25%;background:var(--a-muted);border-radius:2px"></i></span>
+            <span style="display:inline-flex;align-items:center;gap:3px;font-size:10.5px;font-weight:600;background:var(--a-accent-soft);color:var(--a-accent);border-radius:999px;padding:0 7px;line-height:17px"><svg class="i" style="width:10px;height:10px"><use href="#i-copy"/></svg>128자</span>
+            <span class="num" style="color:var(--a-muted);font-variant-numeric:tabular-nums">0:07</span>
+          </div>
+          <div style="color:var(--a-muted);font-size:12px;overflow:hidden;-webkit-mask-image:linear-gradient(to left,#000 85%,transparent);mask-image:linear-gradient(to left,#000 85%,transparent);text-align:right">…PR 리뷰 끝나면 main 에 rebase 하고</div>
+        </div>
+        <div style="position:relative;width:320px;height:60px;border-radius:18px;background:var(--a-pill-bg);color:var(--a-fg);box-shadow:var(--a-shadow), inset 0 0 0 1px var(--a-line);padding:0 14px;display:flex;align-items:center;gap:8px;font-size:13px;white-space:nowrap;overflow:hidden">
+          <span style="width:12px;height:12px;border-radius:50%;border:2px solid var(--a-line);border-top-color:var(--a-accent);flex:none"></span>
+          <b style="font-weight:650">Slack</b><i style="width:6px;height:6px;border-radius:50%;background:#7c5cff"></i>
+          <span style="margin-left:auto;color:var(--a-fg)">정리 중</span><span style="font-size:11.5px;color:var(--a-muted)">· Claude Haiku</span>
+          <i style="position:absolute;left:14px;right:14px;bottom:0;height:2px;background:var(--a-line);border-radius:2px;overflow:hidden"><i style="display:block;width:40%;height:100%;background:var(--a-accent);border-radius:2px"></i></i>
+        </div>
+        <div style="width:320px;height:60px;border-radius:18px;background:var(--a-pill-bg);color:var(--a-fg);box-shadow:var(--a-shadow), inset 0 0 0 1px var(--a-warn);padding:0 14px;display:flex;align-items:center;gap:10px;font-size:13px;overflow:hidden">
+          <span style="width:28px;height:28px;border-radius:8px;background:var(--a-warn-soft);color:var(--a-warn);display:grid;place-items:center;flex:none"><svg class="i"><use href="#i-clip"/></svg></span>
+          <span style="display:grid;line-height:1.3"><b style="font-weight:600">클립보드에 남겼어요</b><small style="color:var(--a-muted)">붙여넣을 곳을 못 찾았어요 · <kbd style="font-size:10px;padding:0 4px;border:1px solid var(--a-line);border-radius:4px">⌘V</kbd> 로 넣기</small></span>
+        </div>
+      </div>
+      <p class="caption">녹음 점은 프로필 색이 아니라 항상 빨강(녹음 중이라는 뜻), 프로필 색은 이름 옆 작은 점으로 옮겨 두 뜻을 나눕니다. 진행선은 단계 수(받아쓰기 꼬리 → 정리)에 맞춰 채우고, 움직임 줄이기 설정이면 멈춘 채 둡니다.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 미리보기 패널 ================= -->
+<section class="page" id="preview" hidden>
+  <div class="page-head"><h2>미리보기 패널</h2><p>560×360 패널. 키보드만으로 다루는 화면이라 단축키 안내가 중요한데, 지금은 긴 문장 두 줄이 그 역할을 합니다.</p></div>
+  <div class="notes">
+    <div class="note"><h3>문제</h3><ul>
+      <li><span class="sev hi">높음</span><p><b>하단 키 안내가 11개 단축키를 문장 두 줄로.</b> 「Enter 입력 · ⌘Enter 입력+전송 · ↑↓ 문장 이동 · E 고치기 · R 원문으로 / Space 길게 …」 가장 자주 쓰는 Enter 가 다른 것과 같은 무게입니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>무엇이 바뀌었는지가 ⚠ 표시뿐.</b> 원문은 고른 문장에서만 따로 한 줄로 보여 비교하려면 눈으로 맞춰야 합니다.</p></li>
+      <li><span class="sev mid">중간</span><p><b>머리가 「·」로 이은 긴 한 줄</b>이고, 프로필 전환이 <code>[1 기본] [2 Slack]</code> 대괄호 글자입니다.</p></li>
+      <li><span class="sev lo">낮음</span><p><b>ⓘ 글자 단추</b>로 트레이스 요약을 엽니다.</p></li>
+    </ul></div>
+    <div class="note"><h3>바꾸는 점</h3><ul>
+      <li><span class="sev go">키</span><p><b>하단은 키캡 4개만</b>(↵ 입력, ⌘↵ 입력+전송, E 고치기, Esc 취소) + 「? 모든 키」. 나머지는 ? 로 겹쳐 보기.</p></li>
+      <li><span class="sev go">비교</span><p><b>바뀐 낱말을 문장 안에서 표시</b>(지운 말 취소선, 넣은 말 초록 바탕). 고른 문장은 원문 줄을 함께.</p></li>
+      <li><span class="sev go">머리</span><p><b>「→ Slack 에 넣어요」 한 줄 + 번호 키 프로필 칩</b>, 바꾸면 다시 정리.</p></li>
+    </ul></div>
+  </div>
+  <div class="compare">
+    <div class="col before"><p class="col-label"><span class="tag">지금</span> 미리보기 패널</p>
+      <div class="scroller"><div style="width:560px;height:360px;border:1px solid var(--b-line);border-radius:14px;background:var(--b-pill-bg);color:var(--b-pill-fg);font-family:var(--sys);font-size:13px;line-height:1.45;display:flex;flex-direction:column;overflow:hidden">
+        <div style="display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--b-line)"><i style="width:9px;height:9px;border-radius:50%;background:#7c5cff"></i><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Slack  ·  Slack  ·  3문장  ·  2곳 바뀜</span><span style="font-size:12px;color:var(--b-pill-muted);white-space:nowrap">[1 기본] <span style="color:var(--b-accent)">[2 Slack]</span> [3 메일] [4 코…</span><span style="color:var(--b-pill-muted);font-size:15px">ⓘ</span></div>
+        <ol style="flex:1;list-style:none;margin:0;padding:4px 0;overflow:auto">
+          <li style="display:flex;gap:8px;padding:5px 12px"><span style="color:var(--b-pill-muted);min-width:1.4em">1</span><span style="flex:1">PR 리뷰 끝나면 main 에 rebase 하고 배포할게요.</span></li>
+          <li style="display:flex;gap:8px;padding:5px 12px;background:var(--b-accent-soft)"><span style="color:var(--b-pill-muted);min-width:1.4em">2</span><span style="flex:1;display:flex;flex-direction:column">스테이징은 오늘 저녁에 확인 부탁드려요.<span style="color:var(--b-pill-muted);font-size:12px">원문: 어 스테이징은 그 오늘 저녁에 좀 확인 부탁드릴게요</span></span><span style="font-size:11px;color:var(--b-warn)">⚠ 많이 바뀜</span></li>
+          <li style="display:flex;gap:8px;padding:5px 12px"><span style="color:var(--b-pill-muted);min-width:1.4em">3</span><span style="flex:1">문제 있으면 스레드에 남겨 주세요.</span><span style="font-size:11px;color:var(--b-info)">합침</span></li>
+        </ol>
+        <div style="display:flex;flex-direction:column;padding:6px 12px;border-top:1px solid var(--b-line);color:var(--b-pill-muted);font-size:11px"><span>Enter 입력 · ⌘Enter 입력+전송 · ↑↓ 문장 이동 · E 고치기 · R 원문으로</span><span>Space 길게 다시 말하기 · 1~9 다른 프로필 · Delete 지우기 · ⌘E 전체 편집 · I 정보 · Esc 취소</span></div>
+      </div></div>
+    </div>
+    <div class="col after"><p class="col-label"><span class="tag">시안</span> 미리보기 패널</p>
+      <div class="scroller"><div style="width:560px;height:360px;border-radius:14px;background:var(--a-pill-bg);color:var(--a-fg);box-shadow:var(--a-shadow), inset 0 0 0 1px var(--a-line);font-family:var(--sys);font-size:13px;line-height:1.5;display:flex;flex-direction:column;overflow:hidden">
+        <div style="display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--a-line)">
+          <svg class="i" style="color:var(--a-muted)"><use href="#i-chev"/></svg><span style="font-weight:600">Slack</span><span style="font-size:11.5px;color:var(--a-muted)">에 넣어요 · 2곳 바뀜</span>
+          <span style="margin-left:auto;display:flex;gap:3px">
+            <span style="font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--a-line);color:var(--a-muted)"><b>1</b> 기본</span>
+            <span style="font-size:11px;padding:1px 7px;border-radius:999px;background:var(--a-accent-soft);color:var(--a-accent);font-weight:600"><b>2</b> Slack</span>
+            <span style="font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--a-line);color:var(--a-muted)"><b>3</b> 메일</span>
+            <span style="font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--a-line);color:var(--a-muted)">+2</span>
+          </span>
+          <button class="iconbtn" style="width:22px;height:22px;display:grid;place-items:center;border:0;background:transparent;color:var(--a-muted)" aria-label="이 발화의 처리 요약"><svg class="i" style="width:14px;height:14px"><use href="#i-info"/></svg></button>
+        </div>
+        <ol style="flex:1;list-style:none;margin:0;padding:6px 0;overflow:auto">
+          <li style="display:flex;gap:10px;padding:6px 14px"><span style="color:var(--a-faint);min-width:1.2em;font-variant-numeric:tabular-nums">1</span><span style="flex:1">PR 리뷰 끝나면 main 에 rebase 하고 배포할게요.</span></li>
+          <li style="display:flex;gap:10px;padding:8px 14px;background:var(--a-accent-soft);box-shadow:inset 2px 0 0 var(--a-accent)"><span style="color:var(--a-accent);min-width:1.2em;font-weight:600">2</span><span style="flex:1;display:grid;gap:3px"><span><span style="background:var(--a-del);text-decoration:line-through;border-radius:3px;padding:0 2px">어</span> 스테이징은 <span style="background:var(--a-del);text-decoration:line-through;border-radius:3px;padding:0 2px">그</span> 오늘 저녁에 <span style="background:var(--a-del);text-decoration:line-through;border-radius:3px;padding:0 2px">좀</span> 확인 <span style="background:var(--a-ins);border-radius:3px;padding:0 2px">부탁드려요.</span></span><span style="font-size:11.5px;color:var(--a-muted)">말한 그대로: 어 스테이징은 그 오늘 저녁에 좀 확인 부탁드릴게요</span></span><span style="font-size:10.5px;font-weight:600;color:var(--a-warn);background:var(--a-warn-soft);border-radius:999px;padding:0 7px;height:17px;line-height:17px;white-space:nowrap">많이 바뀜</span></li>
+          <li style="display:flex;gap:10px;padding:6px 14px"><span style="color:var(--a-faint);min-width:1.2em">3</span><span style="flex:1">문제 있으면 스레드에 남겨 주세요.</span><span style="font-size:10.5px;color:var(--a-muted);border:1px solid var(--a-line);border-radius:999px;padding:0 7px;height:17px;line-height:15px;white-space:nowrap">두 문장 합침</span></li>
+        </ol>
+        <div style="display:flex;align-items:center;gap:12px;padding:8px 12px;border-top:1px solid var(--a-line);font-size:11.5px;color:var(--a-muted);white-space:nowrap">
+          <span><kbd style="font-family:inherit;font-size:10.5px;padding:1px 5px;border:1px solid var(--a-line);border-bottom-width:2px;border-radius:4px;color:var(--a-fg)">↵</kbd> 입력</span>
+          <span><kbd style="font-family:inherit;font-size:10.5px;padding:1px 5px;border:1px solid var(--a-line);border-bottom-width:2px;border-radius:4px;color:var(--a-fg)">⌘↵</kbd> 입력+전송</span>
+          <span><kbd style="font-family:inherit;font-size:10.5px;padding:1px 5px;border:1px solid var(--a-line);border-bottom-width:2px;border-radius:4px;color:var(--a-fg)">E</kbd> 고치기</span>
+          <span><kbd style="font-family:inherit;font-size:10.5px;padding:1px 5px;border:1px solid var(--a-line);border-bottom-width:2px;border-radius:4px;color:var(--a-fg)">Esc</kbd> 취소</span>
+          <span style="margin-left:auto"><kbd style="font-family:inherit;font-size:10.5px;padding:1px 5px;border:1px solid var(--a-line);border-bottom-width:2px;border-radius:4px;color:var(--a-fg)">?</kbd> 모든 키</span>
+        </div>
+      </div></div>
+      <p class="caption">문장 안 차이 표시는 고른 문장에만 켜서 화면을 조용히 둡니다. 「?」를 누르면 지금 상태(고르기·고치기·대상 묻기)에 맞는 모든 키가 패널 위에 겹쳐 뜹니다.</p>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<script>
+(function () {
+  var ids = ["overview","home","prefs","dictionary","profiles","history","stats","onboarding","pill","preview"];
+  var tabs = document.querySelectorAll(".tabs [data-t]");
+  function show(id) {
+    if (ids.indexOf(id) < 0) id = "overview";
+    ids.forEach(function (x) { document.getElementById(x).hidden = x !== id; });
+    tabs.forEach(function (b) { b.setAttribute("aria-selected", b.dataset.t === id ? "true" : "false"); });
+  }
+  tabs.forEach(function (b) {
+    b.addEventListener("click", function () {
+      if (location.hash !== "#" + b.dataset.t) location.hash = b.dataset.t; else show(b.dataset.t);
+      window.scrollTo({ top: 0 });
+    });
+  });
+  window.addEventListener("hashchange", function () { show(location.hash.slice(1)); });
+  show(location.hash.slice(1));
+
+  var vb = document.querySelectorAll(".viewtoggle [data-v]");
+  function setView(v) {
+    document.body.dataset.view = v;
+    vb.forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.v === v ? "true" : "false"); });
+    try { localStorage.setItem("tl-view", v); } catch (e) {}
+  }
+  vb.forEach(function (b) { b.addEventListener("click", function () { setView(b.dataset.v); }); });
+  var saved = null; try { saved = localStorage.getItem("tl-view"); } catch (e) {}
+  setView(saved || "both");
+})();
+</script>

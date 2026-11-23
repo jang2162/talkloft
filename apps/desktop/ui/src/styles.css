@@ -4063,8 +4063,20 @@ dialog.small-dialog summary {
   word-break: break-word;
 }
 
-.pg-out.stale > :not(.pg-out-label) {
-  opacity: 0.45;
+/* 투명도로 흐리면 바탕 위 대비가 2.0~2.9:1 로 떨어진다(S6 실측). 글자색을 --muted(4.5:1 이상)로 바꿔 흐리고, 「다시
+   돌려야 함」 칩이 글로도 알린다. */
+.pg-out.stale > :not(.pg-out-label),
+.pg-out.stale > :not(.pg-out-label) * {
+  color: var(--muted);
+}
+
+/* STT 를 돌지 않는 입력의 ② 칸. 공통 `.dimmed` 의 투명도 대신 글자색으로 흐린다(대비를 지킨다). */
+.pg-rows.dimmed {
+  opacity: 1;
+}
+
+.pg-rows.dimmed :is(.pg-label, select, input, textarea) {
+  color: var(--muted);
 }
 
 .pg-out-label {

@@ -6,7 +6,7 @@ import { Dictionary } from "./Dictionary";
 import { Editor } from "./Editor";
 import { contentWidth, frameOf, NAV_GROUPS, RELOAD_TOAST_MS, recordHotkey, type ReloadToast, reloadToast } from "./frame";
 import { History } from "./History";
-import { holdLeave, setLeaveGuard } from "./leave";
+import { holdLeave, setLeaveGuard, undoStep } from "./leave";
 import { Home } from "./Home";
 import { hrefOf, parseRoute, readinessSummary, type Route, sectionOf } from "./logic";
 import { Onboarding } from "./Onboarding";
@@ -28,17 +28,31 @@ type Unreadable = NonNullable<Awaited<ReturnType<typeof commands.settingsUnreada
 function useRoute(): Route {
   const [route, setRoute] = useState(() => parseRoute(window.location.hash));
   const current = useRef(window.location.hash);
+  // 지금 기록 항목의 순번(`undoStep`). 처음 항목에 0 을 찍는다.
+  const index = useRef(0);
   useEffect(() => {
+    const idxOf = (state: unknown): number | null => {
+      const idx = (state as { idx?: unknown } | null)?.idx;
+      return typeof idx === "number" ? idx : null;
+    };
+    const first = idxOf(window.history.state);
+    if (first == null) window.history.replaceState({ idx: 0 }, "");
+    index.current = first ?? 0;
     const onHash = () => {
       const target = window.location.hash;
+      const targetIdx = idxOf(window.history.state);
       const go = () => {
         setLeaveGuard(null);
         window.location.hash = target;
       };
       if (target !== current.current && holdLeave(target, go)) {
-        window.history.replaceState(null, "", current.current || "#/");
+        // 주소를 덮어쓰지 않고 기록에서 한 칸 되돌린다 — 같은 주소가 기록에 두 번 남지 않는다(S5). 되돌아온 항목의
+        // `hashchange` 는 지금 주소와 같아 그대로 지난다.
+        window.history.go(undoStep(index.current, targetIdx));
         return;
       }
+      if (targetIdx == null) window.history.replaceState({ idx: index.current + 1 }, "");
+      index.current = targetIdx ?? index.current + 1;
       current.current = target;
       setRoute(parseRoute(target));
     };

@@ -14,3 +14,13 @@ export function setLeaveGuard(next: LeaveGuard | null) {
 export function holdLeave(targetHash: string, go: () => void): boolean {
   return guard ? guard(targetHash, go) : false;
 }
+
+/**
+ * 멈춘 이동을 되돌리는 방향. 설정 창 라우터는 기록 항목마다 순번(`history.state.idx`)을 찍는다. 순번이 없는 항목은 방금
+ * 새로 쌓인 것(링크·`location.hash`)이라 뒤로(-1) 한 칸, 뒤로 가기로 온 것(순번이 지금보다 작음)은 앞으로(+1), 앞으로 가기로
+ * 온 것은 뒤로 간다. 주소를 덮어쓰지 않으므로 기록에 같은 주소가 두 번 남지 않는다.
+ */
+export function undoStep(currentIdx: number, targetIdx: number | null): -1 | 1 {
+  if (targetIdx == null) return -1;
+  return targetIdx < currentIdx ? 1 : -1;
+}

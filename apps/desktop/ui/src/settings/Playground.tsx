@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   commands,
   type PlaygroundEstimate,
@@ -6,7 +7,6 @@ import {
   type PlaygroundRunInput,
   type PlaygroundStart,
   type PlaygroundUtterance,
-  type PlaygroundVariantInput,
   type PlaygroundVariantView,
   type ProfileLlmMethod,
   type SpeechMode,
@@ -16,27 +16,36 @@ import type { DiffPart } from "../preview/view";
 import { setLeaveGuard } from "./leave";
 import { parseRoute, sectionOf } from "./logic";
 import {
+  BUILT_IN_WEAK_DBFS,
   callText,
   changedFields,
+  contextStart,
   counterText,
   dirtyStage,
+  entryRestore,
   type Experiment,
   experimentCounts,
   experimentSummary,
   type FieldKey,
   inputText,
   type LastTexts,
+  lateResult,
   leaveAsk,
   mergeResult,
   needsAsk,
+  objectParticle,
+  parseWeak,
+  RECORDED,
   resetAll,
   resetField,
-  runPlan,
+  runInputs,
   type Source,
   type Stage,
   stageDiff,
   stageOf,
-  variantsToRun,
+  sumEstimates,
+  usableResult,
+  variantInput,
 } from "./playgroundLogic";
 import { IconButton, Split } from "./ui";
 
@@ -73,28 +82,35 @@ const LANGUAGES: { value: string; label: string }[] = [
 
 const STAGE_NAMES: Record<Stage, string> = { 1: "입력", 2: "음성 인식", 3: "사전 치환", 4: "LLM 정리", 5: "검사·결과" };
 
-/** 지난 「지금」 실행. 다시 돌리기의 시작점과 노드 글이 이것을 본다. */
-type Ran = { values: Experiment; sourceKey: string; result: PlaygroundVariantView };
+/**
+ * 지난 「지금」 실행. 노드 글이 이것을 보이고, `usable` 이면 다시 돌리기의 시작점이다(멈춘·실패한 결과 뒤에는 ①부터 —
+ * `usableResult`).
+ */
+type Ran = { values: Experiment; sourceKey: string; result: PlaygroundVariantView; usable: boolean };
 
-type HistoryEntry = { n: number; values: Experiment; changed: FieldKey[]; result: PlaygroundVariantView; at: number };
+/** 이번 화면의 실험 한 줄. 그때의 입력 소스를 담는다 — 지금 소스와 다르면 값만 되돌린다. */
+type HistoryEntry = {
+  n: number;
+  values: Experiment;
+  changed: FieldKey[];
+  result: PlaygroundVariantView;
+  usable: boolean;
+  sourceKey: string;
+  sourceKind: "trace" | "text";
+  at: number;
+};
 
 type Ask =
   | { kind: "discard"; title: string; onYes: () => void }
   | { kind: "calls"; estimate: PlaygroundEstimate; onYes: () => void };
 
-const experimentOf = (start: PlaygroundStart): Experiment => ({
+const experimentOf = (start: PlaygroundStart, kind: "trace" | "text"): Experiment => ({
   profileId: start.profile_id,
   fields: start.fields,
   common: start.common,
   // 수는 JSON 에서 `null` 일 수 있다(바인딩의 f64). 내장값(D-67)으로 채운다.
-  weakDbfs: start.weak_dbfs ?? -60,
-});
-
-const variantInput = (name: string, e: Experiment): PlaygroundVariantInput => ({
-  name,
-  profile_id: e.profileId,
-  fields: e.fields,
-  common: e.common,
+  weakDbfs: start.weak_dbfs ?? BUILT_IN_WEAK_DBFS,
+  context: contextStart(kind),
 });
 
 const ms = (value: number | null | undefined) =>
@@ -107,6 +123,8 @@ export function Playground() {
   const [now, setNow] = useState<Experiment | null>(null);
   const [utterances, setUtterances] = useState<PlaygroundUtterance[] | null>(null);
   const [sourceKind, setSourceKind] = useState<"trace" | "text">("trace");
+  const kindRef = useRef(sourceKind);
+  kindRef.current = sourceKind;
   const [traceId, setTraceId] = useState<string | null>(null);
   const [traceRaw, setTraceRaw] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -114,6 +132,8 @@ export function Playground() {
   const [startResult, setStartResult] = useState<{ key: string; result: PlaygroundVariantView } | null>(null);
   const [entries, setEntries] = useState<HistoryEntry[]>([]);
   const [estimate, setEstimate] = useState<PlaygroundEstimate | null>(null);
+  // 약한 조각 칸의 글(쓰는 중의 빈 값·범위 밖 값을 그대로 두고 칸 아래에 알린다).
+  const [weakText, setWeakText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
@@ -130,12 +150,15 @@ export function Playground() {
         loadStart(r.data.default_profile);
         return;
       }
-      const e = experimentOf(r.data);
+      const e = experimentOf(r.data, kindRef.current);
       setStart(r.data);
       setStartExp(e);
       setNow(resetAll(e));
+      setWeakText(null);
       setRan(null);
       setStartResult(null);
+      // 다른 시작 프로필의 실험 줄은 누르면 「지금」과 「시작 프로필 그대로」가 다른 프로필로 돈다 — 비운다.
+      setEntries([]);
       setPrompt(null);
     });
   };
@@ -175,44 +198,48 @@ export function Playground() {
   const entry: "stt" | "replace" = source?.kind === "trace" && source.hasAudio ? "stt" : "replace";
   const changed = startExp && now ? changedFields(startExp, now) : [];
   const hasExperiment = changed.length > 0;
-  const dirty = now ? dirtyStage(ran?.values ?? null, now, ran?.sourceKey !== sourceKey, entry) : null;
+  // 멈춘·실패한 결과는 시작점이 아니다 — 다시 돌리면 ①부터다.
+  const dirty = now ? dirtyStage(ran?.usable ? ran.values : null, now, ran?.sourceKey !== sourceKey, entry) : null;
   const startKey = `${sourceKey}|${startExp?.profileId ?? ""}`;
   const startCached = startResult?.key === startKey;
+  const weak = weakText == null ? null : parseWeak(weakText);
+  const weakError = weak?.kind === "error" ? weak.message : null;
 
-  const lastTexts: LastTexts | null = ran
+  const lastTexts: LastTexts | null = ran?.usable
     ? {
         sttText: ran.result.stt?.text ?? (source?.kind === "trace" ? traceRaw : (source?.text ?? null)),
         replacedText: ran.result.replace?.text ?? ran.result.llm.input,
       }
     : null;
-  const runInput: PlaygroundRunInput | null =
-    source && now && startExp && dirty != null
-      ? {
-          variants: variantsToRun({ startCached, hasExperiment }).map((name) =>
-            variantInput(name, name === "start" ? startExp : now),
-          ),
-          source: runPlan(dirty, source, lastTexts),
-          weak_dbfs: now.weakDbfs,
-        }
+  const inputs: PlaygroundRunInput[] | null =
+    source && now && startExp && dirty != null && !weakError
+      ? runInputs({ start: startExp, now, stage: dirty, source, last: lastTexts, startCached })
       : null;
-  const runKey = JSON.stringify(runInput);
+  const runKey = JSON.stringify(inputs);
 
-  // 호출 수: 입력이 바뀔 때마다 다시 센다(부르지 않는다).
+  // 늦게 온 결과가 지금 입력·시작 프로필의 것인지 응답 때 본다(S1).
+  const currentKeys = useRef({ sourceKey, startKey });
+  currentKeys.current = { sourceKey, startKey };
+
+  // 호출 수: 입력이 바뀔 때마다 다시 센다(부르지 않는다). 나눠 부르면 더한다.
   useEffect(() => {
     setEstimate(null);
-    if (!runInput) return;
+    if (!inputs) return;
     let live = true;
     const timer = window.setTimeout(() => {
-      void commands.playgroundEstimate(runInput).then((r) => live && r.status === "ok" && setEstimate(r.data));
+      void Promise.all(inputs.map((i) => commands.playgroundEstimate(i))).then((rs) => {
+        if (!live) return;
+        setEstimate(sumEstimates(rs.map((r) => (r.status === "ok" ? r.data : null))));
+      });
     }, 250);
     return () => {
       live = false;
       window.clearTimeout(timer);
     };
-    // `runKey` 가 `runInput` 의 값이다(객체는 그릴 때마다 새로 만든다).
+    // `runKey` 가 `inputs` 의 값이다(객체는 그릴 때마다 새로 만든다).
   }, [runKey]);
 
-  // 실험 값이 있으면 화면을 떠날 때 묻는다.
+  // 실험 값이 있으면 화면을 떠날 때 묻는다: 설정 창 안의 이동과 창 닫기(S5).
   useEffect(() => {
     setLeaveGuard((target, go) => {
       if (!leaveAsk(hasExperiment, "playground", sectionOf(parseRoute(target)))) return false;
@@ -221,6 +248,23 @@ export function Playground() {
     });
     return () => setLeaveGuard(null);
   }, [hasExperiment]);
+  useEffect(() => {
+    if (!hasExperiment) return;
+    // 닫기 요청을 듣는 동안만 막는다. 버리기로 하면 창을 없앤다(듣지 않을 때의 닫기와 같다).
+    let off: (() => void) | null = null;
+    let live = true;
+    void closeRequests((event) => {
+      event.preventDefault();
+      setAsk({ kind: "discard", title: "실험 값을 버리고 창을 닫을까요?", onYes: () => void destroyWindow() });
+    }).then((f) => {
+      if (live) off = f;
+      else f();
+    });
+    return () => {
+      live = false;
+      off?.();
+    };
+  }, [hasExperiment]);
 
   const chooseProfile = (id: string | null) => {
     const go = () => loadStart(id);
@@ -228,37 +272,78 @@ export function Playground() {
     else go();
   };
 
+  const chooseKind = (kind: "trace" | "text") => {
+    setSourceKind(kind);
+    // 맥락 칸은 입력 소스마다 시작값이 다르다(지난 발화: 기록된 대로, 텍스트: 없음).
+    if (startExp && now && kind !== sourceKind) {
+      setStartExp({ ...startExp, context: contextStart(kind) });
+      setNow({ ...now, context: contextStart(kind) });
+    }
+  };
+
   const run = (confirmed: boolean) => {
-    if (!runInput || dirty == null || !now || busy) return;
-    if (!confirmed && estimate && needsAsk(estimate)) {
+    // 호출 수가 오기 전에는 100회 확인을 할 수 없어 누르지 않는다(S8).
+    if (!inputs || dirty == null || !now || busy || !estimate) return;
+    if (!confirmed && needsAsk(estimate)) {
       setAsk({ kind: "calls", estimate, onYes: () => run(true) });
       return;
     }
-    const input = runInput;
     const values = structuredClone(now);
-    const key = sourceKey;
+    const clicked = { sourceKey, startKey };
+    const kind = sourceKind;
     const stage = dirty;
+    const prev = ran?.usable && ran.sourceKey === sourceKey ? ran.result : null;
     setBusy(true);
     setRunError(null);
-    void commands.playgroundRun(input, confirmed).then((r) => {
-      setBusy(false);
-      if (r.status === "error") {
-        setRunError(commandErrorText(r.error));
-        return;
+    void (async () => {
+      const views: PlaygroundVariantView[] = [];
+      for (const input of inputs) {
+        const r = await commands.playgroundRun(input, confirmed);
+        if (r.status === "error") {
+          setBusy(false);
+          if (!lateResult(clicked, currentKeys.current)) setRunError(commandErrorText(r.error));
+          return;
+        }
+        views.push(...r.data.variants);
       }
-      const byName = (name: string) => r.data.variants.find((v) => v.name === name) ?? null;
+      setBusy(false);
+      // 누른 뒤 입력이나 시작 프로필을 바꿨으면 그 결과는 지금 화면의 것이 아니다.
+      if (lateResult(clicked, currentKeys.current)) return;
+      const byName = (name: string) => views.find((v) => v.name === name) ?? null;
       const nowView = byName("now");
       if (!nowView) return;
-      const merged = mergeResult(ran?.sourceKey === key ? ran.result : null, nowView, stage);
-      setRan({ values, sourceKey: key, result: merged });
-      const startView = byName("start");
-      if (startView) setStartResult({ key: startKey, result: startView });
-      else if (!startCached) setStartResult({ key: startKey, result: merged });
+      const usable = usableResult(nowView);
+      const merged = mergeResult(prev, nowView, stage);
+      setRan({ values, sourceKey: clicked.sourceKey, result: merged, usable });
+      const startView = byName("start") ?? (startCached ? null : merged);
+      if (startView && usableResult(startView)) setStartResult({ key: clicked.startKey, result: startView });
       setEntries((list) => [
-        { n: (list[0]?.n ?? 0) + 1, values, changed: startExp ? changedFields(startExp, values) : [], result: merged, at: Date.now() },
+        {
+          n: (list[0]?.n ?? 0) + 1,
+          values,
+          changed: startExp ? changedFields(startExp, values) : [],
+          result: merged,
+          usable,
+          sourceKey: clicked.sourceKey,
+          sourceKind: kind,
+          at: Date.now(),
+        },
         ...list,
       ]);
-    });
+    })();
+  };
+
+  const restore = (e: HistoryEntry) => {
+    if (!startExp) return;
+    // 다른 입력 소스의 값이면 맥락 칸은 지금 소스의 시작값으로 둔다(소스마다 뜻이 다르다).
+    const values = e.sourceKind === sourceKind ? structuredClone(e.values) : { ...structuredClone(e.values), context: startExp.context };
+    setNow(values);
+    setWeakText(null);
+    if (entryRestore(e.sourceKey, sourceKey) === "values_and_result") {
+      setRan({ values: e.values, sourceKey: e.sourceKey, result: e.result, usable: e.usable });
+    } else {
+      setRan(null);
+    }
   };
 
   if (loadError) {
@@ -315,9 +400,9 @@ export function Playground() {
         </button>
         <span className="pg-spacer" />
         <span className="hint" aria-live="polite">
-          {runInput ? callText(estimate) : ""}
+          {inputs ? callText(estimate) : ""}
         </span>
-        <button type="button" disabled={!runInput || busy} onClick={() => run(false)}>
+        <button type="button" disabled={!inputs || !estimate || busy} onClick={() => run(false)}>
           {busy ? "돌리는 중…" : !ran ? "돌리기" : dirty == null ? "다시 돌릴 것이 없어요" : "바뀐 단계부터 다시"}
         </button>
       </div>
@@ -339,7 +424,7 @@ export function Playground() {
                     { value: "trace", label: "지난 발화" },
                     { value: "text", label: "텍스트" },
                   ]}
-                  onChange={(v) => setSourceKind(v)}
+                  onChange={(v) => chooseKind(v)}
                 />
               </div>
               {sourceKind === "trace" ? (
@@ -363,8 +448,25 @@ export function Playground() {
                   <textarea rows={3} value={text} placeholder="받아쓴 글처럼 적어 보세요" onChange={(e) => setText(e.target.value)} />
                 </label>
               )}
-              <FieldRow label="선택 텍스트 맥락">
-                <span className="hint">{sourceKind === "trace" ? "기록된 그대로 실어요" : "넣지 않아요"}</span>
+              <FieldRow label="선택 텍스트 맥락" changed={isChanged("context")} onReset={() => reset("context")}>
+                {sourceKind === "trace" ? (
+                  <select
+                    value={now.context === RECORDED ? RECORDED : ""}
+                    onChange={(e) => setNow({ ...now, context: e.target.value === RECORDED ? RECORDED : null })}
+                  >
+                    <option value={RECORDED}>기록된 맥락 싣기</option>
+                    <option value="">빼기</option>
+                  </select>
+                ) : (
+                  <select value={now.context ?? ""} onChange={(e) => setNow({ ...now, context: e.target.value || null })}>
+                    <option value="">없음</option>
+                    {(utterances ?? []).map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {utteranceLabel(u)}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </FieldRow>
             </Rows>
             <Out label="받은 것" stale={false}>
@@ -430,7 +532,15 @@ export function Playground() {
                   )}
                 </select>
               </FieldRow>
-              <FieldRow label="약한 조각" scope="기기" changed={isChanged("weak_dbfs")} onReset={() => reset("weak_dbfs")}>
+              <FieldRow
+                label="약한 조각"
+                scope="기기"
+                changed={isChanged("weak_dbfs")}
+                onReset={() => {
+                  setWeakText(null);
+                  reset("weak_dbfs");
+                }}
+              >
                 <span className="pg-number">
                   <input
                     type="number"
@@ -438,15 +548,24 @@ export function Playground() {
                     max={0}
                     min={-120}
                     aria-label="약한 조각 문턱(dBFS)"
-                    value={now.weakDbfs}
+                    aria-invalid={weakError != null}
+                    aria-describedby={weakError ? "pg-weak-error" : undefined}
+                    value={weakText ?? String(now.weakDbfs)}
                     onChange={(e) => {
-                      const v = Number(e.target.value);
-                      if (Number.isFinite(v)) setNow({ ...now, weakDbfs: v });
+                      // 빈 값은 쓰는 중이라 값을 바꾸지 않는다. 범위 밖 값은 칸 아래 오류로 두고 돌리지 않는다(S3).
+                      setWeakText(e.target.value);
+                      const parsed = parseWeak(e.target.value);
+                      if (parsed.kind === "value") setNow({ ...now, weakDbfs: parsed.value });
                     }}
                   />
                   dBFS
                 </span>
               </FieldRow>
+              {weakError && (
+                <p className="pg-note tone-text tone-error" id="pg-weak-error" role="alert">
+                  {weakError}
+                </p>
+              )}
             </Rows>
             {sttDimmed && <p className="pg-note">보관한 오디오가 있는 지난 발화만 음성 인식부터 다시 돌아요. 이 입력에서는 이 칸이 결과를 바꾸지 않아요.</p>}
             <Out label="받아쓴 글" stale={stale(2)}>
@@ -506,7 +625,7 @@ export function Playground() {
                     + 실험용 치환
                   </button>
                   {isChanged("replacements") && (
-                    <IconButton icon="reset" label="실험용 치환을 시작값으로" onClick={() => reset("replacements")} />
+                    <IconButton icon="reset" label={resetLabel("실험용 치환")} onClick={() => reset("replacements")} />
                   )}
                 </span>
               </div>
@@ -614,20 +733,14 @@ export function Playground() {
           <Compare start={startCached ? (startResult?.result ?? null) : null} now={result} />
         </section>
         <section className="group" aria-label="이번 실험 기록">
-          <div className="pg-gh">이번 실험 · 누르면 그때 실험 값으로 돌아가요</div>
+          <div className="pg-gh">이번 실험 · 누르면 그때 실험 값으로 돌아가요(입력이 다르면 값만)</div>
           {entries.length === 0 ? (
             <p className="group-empty">아직 돌린 실험이 없어요.</p>
           ) : (
             <ul className="pg-entries">
               {entries.map((e, i) => (
                 <li key={e.n}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNow(structuredClone(e.values));
-                      setRan({ values: e.values, sourceKey, result: e.result });
-                    }}
-                  >
+                  <button type="button" onClick={() => restore(e)}>
                     <span className="pg-n">#{e.n}</span>
                     <span className="pg-sum">{experimentSummary(e.changed, e.result)}</span>
                     {i === 0 ? <span className="chip tone-accent">최근</span> : <small>{agoText(e.at)}</small>}
@@ -714,7 +827,7 @@ function FieldRow({
         {scope && <span className="pg-scope device">{scope}</span>}
       </span>
       {children}
-      {changed && onReset && <IconButton icon="reset" label={`${label}을 시작값으로`} onClick={onReset} />}
+      {changed && onReset && <IconButton icon="reset" label={resetLabel(label)} onClick={onReset} />}
     </label>
   );
 }
@@ -741,7 +854,7 @@ function TextField({
           {label}
           {scope && <span className="pg-scope common">{scope}</span>}
         </span>
-        {changed && <IconButton icon="reset" label={`${label}을 시작값으로`} onClick={onReset} />}
+        {changed && <IconButton icon="reset" label={resetLabel(label)} onClick={onReset} />}
       </span>
       <textarea rows={2} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} />
     </div>
@@ -922,6 +1035,29 @@ function AskDialog({ ask, onClose }: { ask: Ask | null; onClose: () => void }) {
       </div>
     </dialog>
   );
+}
+
+/** 되돌리기 단추의 이름. 을/를은 받침으로 고른다(S2). */
+function resetLabel(label: string): string {
+  return `${label}${objectParticle(label)} 시작값으로`;
+}
+
+// 설정 창 닫기 요청(S5). 브라우저 스텁에서는 창이 없어 아무것도 걸지 않는다.
+type CloseEvent = { preventDefault: () => void };
+async function closeRequests(handler: (event: CloseEvent) => void): Promise<() => void> {
+  try {
+    return await getCurrentWindow().onCloseRequested(handler);
+  } catch {
+    return () => {};
+  }
+}
+
+async function destroyWindow() {
+  try {
+    await getCurrentWindow().destroy();
+  } catch {
+    // 창이 이미 없다.
+  }
 }
 
 function updateRule(e: Experiment, i: number, patch: Partial<{ pattern: string; to: string }>): Experiment {

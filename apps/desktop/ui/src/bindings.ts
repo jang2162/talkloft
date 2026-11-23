@@ -251,7 +251,8 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	playgroundPrompt: (variant: PlaygroundVariantInput) => typedError<string, CommandError>(__TAURI_INVOKE("playground_prompt", { variant })),
 	/**
 	 *  돌린다. 호출 수가 100회를 넘으면 `confirmed` 가 있어야 한다(서비스가 거부한다). STT 부터 도는 실행은 받아쓰기 중이면
-	 *  받지 않고(`DictationBusy`), 도는 중에 녹음이 시작되면 멈춘다(결과는 `cancelled`).
+	 *  받지 않고(`DictationBusy`), 도는 중에 녹음이 시작되면 멈춘다(결과는 `cancelled`). 「받아쓰기 중인가」와 「실행 등록」은
+	 *  [`crate::shell::playground_slot::PlaygroundSlot`] 의 한 잠금 아래에서 맞춘다 — 그 사이에 시작한 녹음이 빠지지 않는다.
 	 */
 	playgroundRun: (input: PlaygroundRunInput, confirmed: boolean) => typedError<PlaygroundRunView, CommandError>(__TAURI_INVOKE("playground_run", { input, confirmed })),
 };
@@ -1159,11 +1160,10 @@ export type PlaygroundReplacement = {
 	to: string,
 };
 
-/**  실행 요청. `weak_dbfs` 는 STT 부터 돌 때만 쓴다(기기 칸). */
+/**  실행 요청. */
 export type PlaygroundRunInput = {
 	variants: PlaygroundVariantInput[],
 	source: PlaygroundSourceInput,
-	weak_dbfs: number | null,
 };
 
 export type PlaygroundRunView = {
@@ -1176,7 +1176,9 @@ export type PlaygroundRunView = {
 };
 
 /**  입력 소스. 지난 발화는 `stt`(보관 오디오)·`replace`, 텍스트는 `replace`·`llm`(앞 단계의 지금 글)이다. */
-export type PlaygroundSourceInput = { kind: "trace"; id: string; from: PlaygroundFrom } | { kind: "text"; text: string; from: PlaygroundFrom; 
+export type PlaygroundSourceInput = { kind: "trace"; id: string; from: PlaygroundFrom; 
+/**  기록된 맥락(선택 텍스트·명령 방식)을 싣는가(① 「선택 텍스트 맥락」, 시작값은 켬). */
+context: boolean } | { kind: "text"; text: string; from: PlaygroundFrom; 
 /**  맥락(선택 텍스트)을 가져올 지난 발화. */
 context: string | null };
 
@@ -1236,12 +1238,16 @@ export type PlaygroundUtterance = {
 	has_transcript: boolean,
 };
 
-/**  변형 하나: 「시작 프로필 그대로」(`start`) 또는 「지금」(`now`). */
+/**
+ *  변형 하나: 「시작 프로필 그대로」(`start`) 또는 「지금」(`now`). `weak_dbfs` 는 그 변형의 약한 조각 문턱(기기 칸)이고
+ *  STT 부터 돌 때만 쓴다. `None` 이면 내장값이다 — 화면은 `start` 에 늘 `None` 을 보낸다.
+ */
 export type PlaygroundVariantInput = {
 	name: string,
 	profile_id: string | null,
 	fields: PlaygroundFields,
 	common: PlaygroundCommon,
+	weak_dbfs: number | null,
 };
 
 export type PlaygroundVariantView = {

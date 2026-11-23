@@ -45,6 +45,8 @@ import {
   stepMark,
   stepProgress,
   permissionCard,
+  pickSaveResult,
+  pickWrote,
 } from "./logic.ts";
 
 test("src-tauri 가 여는 경로(바인딩 ROUTES)마다 그 화면이 열린다", () => {
@@ -652,4 +654,18 @@ test("저장한 뒤의 경고는 고른 자리 옆에 진단 줄로 보인다", 
   assert.deepEqual(combinePickResults([warned, refused]), refused);
   const other = { ...warned, messages: ["llm: 다른 경고"] };
   assert.deepEqual(combinePickResults([warned, other]).messages, [...warnings, "llm: 다른 경고"]);
+});
+
+test("고른 값을 썼는지는 저장 결과의 종류로 본다 — 경고가 붙어도 썼다", () => {
+  const warnings = ["dictionary.replacements[0]: 정규식을 컴파일하지 못했다"];
+  const warned = pickSaveResult({ status: "ok", data: { kind: "saved", warnings } });
+  assert.equal(warned.tone, "warn");
+  assert.equal(warned.kind, "saved");
+  assert.equal(pickWrote(warned), true);
+  assert.equal(pickWrote(pickSaveResult({ status: "ok", data: { kind: "saved", warnings: [] } })), true);
+  assert.equal(pickWrote(pickSaveResult({ status: "ok", data: { kind: "unchanged" } })), false);
+  assert.equal(pickWrote(pickSaveResult({ status: "ok", data: { kind: "rejected", errors: [] } })), false);
+  const failed = pickSaveResult({ status: "error", error: { kind: "settings_write" } });
+  assert.equal(failed.kind, "failed");
+  assert.equal(pickWrote(failed), false);
 });

@@ -42,6 +42,8 @@ import {
   permissionCard,
   permissionView,
   pickResultView,
+  pickSaveResult,
+  pickWrote,
   practiceOpen,
   practiceTasks,
   previewAfterAsking,
@@ -346,7 +348,8 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
           />
         )}
       </Group>
-      {ax !== "not_required" && ax !== "granted" && (
+      {/* 상태를 모르면 「설정 열기」가 없으므로 켜라는 안내도 두지 않는다(`permissionCard`). */}
+      {ax !== undefined && ax !== "not_required" && ax !== "granted" && ax !== "unknown" && (
         <p className="hint">시스템 설정의 접근성 목록에서 Talkloft 를 켜면 이 화면이 알아채고 다음 단계로 가요.</p>
       )}
       {restartForAx && (
@@ -491,7 +494,7 @@ function MicrophoneStep() {
     setSaved(result);
     setSaving(false);
     readDevices();
-    if (result.tone === "ok") {
+    if (pickWrote(result)) {
       // 음량 확인은 연 장치를 계속 쓴다. 새로 고른 장치로 다시 연다.
       setHeard(false);
       controller.current?.restart();
@@ -561,12 +564,12 @@ function MicrophoneStep() {
 
 /** 고른 값을 쓰기 경로로 저장한다. 지금 값과 같으면 쓰지 않는다(바꾼 항목만 저장). */
 async function savePick(pick: OnboardingPick) {
-  return pickResultView(await commands.saveOnboardingPick(pick));
+  return pickSaveResult(await commands.saveOnboardingPick(pick));
 }
 
 /**
- * 저장 결과를 고른 칸 옆에. 거부되면 키 경로와 이유, 저장했지만 반영 경고가 있으면 그 진단 줄(창 안 저장이라 토스트가
- * 뜨지 않는다). 칸 아래 고정 줄과 같은 부품이다.
+ * 저장 결과를 고른 칸 옆에. 거부되면 키 경로와 이유, 저장했지만 반영 경고가 있으면 그 진단 줄(onboarding.md 「단계」의 화면 목록(반영 경고)).
+ * 칸 아래 고정 줄과 같은 부품이다.
  */
 function PickResult({ result }: { result: ReturnType<typeof pickResultView> | null }) {
   if (!result) return null;
@@ -596,7 +599,8 @@ function ModelStep() {
     setSwitching(true);
     const result = await savePick({ kind: "low_spec_model" });
     setPicked(result);
-    if (result.tone !== "error") {
+    // 썼거나 이미 저사양 모델이면 받는다. 거부·실패면 받지 않는다(onboarding.md 「STT 모델 추천」).
+    if (result.kind === "saved" || result.kind === "unchanged") {
       setProgress(null);
       await commands.startModelDownload(false);
     }

@@ -807,8 +807,7 @@ pub enum Saved {
 }
 
 /// 저장한 뒤 칸 옆에 보일 경고: 반영 진단(사전 중복, 정규식 컴파일 실패 등)과, 저장은 했지만 실행 중 설정에 반영하지
-/// 못한 이유. 설정 화면과 첫 실행 안내(`onboarding::picks`)가 같이 쓴다 — 창 안 저장은 토스트가 뜨지 않아 여기서
-/// 빠진 경고는 어디에도 보이지 않는다.
+/// 못한 이유. 설정 화면과 첫 실행 안내(`onboarding::picks`)가 같이 쓴다(onboarding.md 「단계」의 화면 목록(반영 경고)).
 pub fn written_warnings(written: &SettingsWritten) -> Vec<String> {
     let mut warnings = lines(&written.outcome.diagnostics.0);
     if let Some(error) = &written.outcome.assembly_error {

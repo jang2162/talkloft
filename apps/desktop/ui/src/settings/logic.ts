@@ -140,7 +140,6 @@ export async function recordThenAdvance<S>(
   return true;
 }
 
-/** 지금 단계와 앞뒤. 경로의 단계가 없거나 보이지 않는 단계면 첫 단계. */
 /** 왼쪽 단계 목록의 표시. 지금 단계는 기록이 있어도 「지금」으로 보인다(다시 실행으로 돌아온 단계). */
 export function stepMark(
   step: OnboardingStep,
@@ -158,6 +157,7 @@ export function stepProgress(index: number, count: number): { text: string; perc
   return { text: `${at} / ${count}`, percent: Math.round((at / count) * 100) };
 }
 
+/** 지금 단계와 앞뒤. 경로의 단계가 없거나 보이지 않는 단계면 첫 단계. */
 export function stepNav(
   steps: OnboardingStep[],
   requested: string | null,
@@ -520,7 +520,7 @@ export function pickResultView(
     return { text: `저장하지 못했어요: ${commandErrorText(result.error)}`, tone: "error", messages: [] };
   switch (result.data.kind) {
     case "saved":
-      // 창 안 저장이라 반영 경고는 토스트로 뜨지 않는다. 여기서 빠지면 어디에도 보이지 않는다(config.md 「설정 창의 틀」).
+      // 반영 경고는 여기서만 보인다 — onboarding.md 「단계」의 화면 목록(반영 경고).
       return result.data.warnings.length
         ? { text: "저장했어요. 확인할 것이 있어요", tone: "warn", messages: result.data.warnings }
         : { text: "저장했어요", tone: "ok", messages: [] };
@@ -529,6 +529,21 @@ export function pickResultView(
     case "rejected":
       return { text: "저장하지 않았어요", tone: "error", messages: result.data.errors.map(fieldErrorText) };
   }
+}
+
+/**
+ * 저장 결과에 그 종류(`kind`)를 붙인 것. 「썼는가」는 문구 톤이 아니라 종류로 가린다(`pickWrote`) — 경고가 붙은 저장은
+ * `warn` 톤이지만 쓴 것이다. 명령이 실패했으면 `failed`.
+ */
+export function pickSaveResult(
+  result: { status: "ok"; data: PickOutcome } | { status: "error"; error: CommandError },
+): ReturnType<typeof pickResultView> & { kind: PickOutcome["kind"] | "failed" } {
+  return { ...pickResultView(result), kind: result.status === "ok" ? result.data.kind : "failed" };
+}
+
+/** 이번 고르기가 설정을 썼는가(3단계: 썼으면 음량 확인을 새 장치로 다시 연다). */
+export function pickWrote(result: { kind: PickOutcome["kind"] | "failed" }): boolean {
+  return result.kind === "saved";
 }
 
 /**

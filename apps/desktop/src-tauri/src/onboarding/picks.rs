@@ -869,8 +869,7 @@ mod tests {
         assert_eq!(error, CommandError::Internal);
     }
 
-    /// 저장한 뒤의 경고(반영 진단)는 고른 자리 옆에 보이도록 결과에 실린다. 창 안 저장이라 토스트가 뜨지 않으므로
-    /// 여기서 빠지면 어디에도 보이지 않는다(config.md 「설정 창의 틀」).
+    /// 저장한 뒤의 경고(반영 진단)는 결과에 실려 고른 자리 옆에 보인다(onboarding.md 「단계」의 화면 목록(반영 경고)).
     #[test]
     fn a_saved_pick_carries_the_warnings_of_the_reload() {
         use crate::settings_screen::{ReplacementView, ScreenEdit, change_for};

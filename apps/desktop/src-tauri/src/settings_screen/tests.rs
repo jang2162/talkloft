@@ -1575,3 +1575,32 @@ fn typing_speed_is_one_key_and_resets_to_the_default() {
     assert_eq!(view.typing_cpm.origin, Origin::Default);
     assert_eq!(view.typing_cpm.value, 300);
 }
+
+/// 저장은 했지만 실행 중 구성을 만들지 못했으면 그 이유가 경고 줄로 실린다(설정 화면과 첫 실행 안내가 같이 쓴다).
+#[test]
+fn an_assembly_error_after_saving_is_a_warning_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let loaded = runtime.stored_settings().unwrap();
+    let written = SettingsWritten {
+        written: talkloft_runtime::settings::Written {
+            before: loaded.settings.clone(),
+            loaded,
+            change: None,
+        },
+        outcome: talkloft_runtime::ReloadOutcome {
+            applied: false,
+            diagnostics: talkloft_config::Diagnostics(Vec::new()),
+            assembly_error: Some(talkloft_runtime::AssemblyError::UnknownLlmProvider(
+                "gone".into(),
+            )),
+            key_problems: Vec::new(),
+        },
+    };
+    let warnings = written_warnings(&written);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("반영하지 못해") && warnings[0].contains("gone"),
+        "{warnings:?}"
+    );
+}

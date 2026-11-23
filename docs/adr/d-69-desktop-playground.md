@@ -1,7 +1,7 @@
 # D-69 설정 창에 플레이그라운드 화면을 둔다
 
-- 상태: 제안 (2026-11-23). 사용자 요청. 시안의 화면 구성(노드 안에서 설정을 바꾸고 옆 패널을 두지 않음)과 「새 프로필로 만들기·덮어쓰기」는 사용자가 정했고, 나머지 세부는 작성자 판단이다. 확정되면 [D-17](d-17-playground.md) 「검토한 대안」의 「앱 안에 플레이그라운드 화면을 따로 만듦」을 채택하지 않은 판단을 대체한다. [D-56](d-56-playground-scope.md)이 만든 CLI·MCP·스킬은 그대로 둔다. [D-68](d-68-desktop-ui-redesign.md)의 설정 창 틀(내비 네 묶음, 묶음 카드, 라벨 왼쪽·값 오른쪽, SVG 아이콘)을 따르고 내비에 항목 하나를 더한다.
-- 설계: [docs/guides/design/playground.md](../guides/design/playground.md)(확정 때 「데스크톱 화면」 절을 새로 둔다), [docs/guides/design/config.md](../guides/design/config.md) 「쓰기 경로」·「설정 창의 틀」·「설정 화면: 프로필」, [docs/guides/design/hotkeys-profiles.md](../guides/design/hotkeys-profiles.md) 「프로필」
+- 상태: 확정 (2026-11-24). 사용자 결정: 시안을 보고 승인한 화면 구성(노드 안에서 설정을 바꾸고 옆 패널을 두지 않음)과 「새 프로필로 만들기·덮어쓰기」. 나머지 세부는 작성자 판단이다. [D-17](d-17-playground.md) 「검토한 대안」의 「앱 안에 플레이그라운드 화면을 따로 만듦」을 채택하지 않은 판단을 대체한다. [D-56](d-56-playground-scope.md)이 만든 CLI·MCP·스킬은 그대로 둔다. [D-68](d-68-desktop-ui-redesign.md)의 설정 창 틀(내비 네 묶음, 묶음 카드, 라벨 왼쪽·값 오른쪽, SVG 아이콘)을 따르고 내비에 항목 하나를 더한다.
+- 설계: [docs/guides/design/playground.md](../guides/design/playground.md)「데스크톱 화면」, [docs/guides/design/config.md](../guides/design/config.md) 「설정 창의 틀」·「쓰기 경로」·「설정 화면: 프로필」, [docs/guides/design/hotkeys-profiles.md](../guides/design/hotkeys-profiles.md) 「프로필」
 - 시안: [2026-11-23-playground-mockup.html](../superpowers/specs/2026-11-23-playground-mockup.html)(숫자·발화·기록 문장은 지어낸 예시)
 
 D-17은 원인 분석과 지침 작성을 에이전트에게 맡기고 앱은 데이터와 안전한 변경 경로만 주기로 했다. 그런데 사용자가 원하는 것은 분석이 아니라 **빠른 손 실험**이다. 녹음 하나를 두고 모델·스타일·지시문을 바꿔 가며 단계별 결과를 바로 보고, 마음에 들면 그 설정을 프로필로 남기는 것이다. CLI로 하려면 변형 YAML을 쓰고 `replay`·`compare`를 돌린 뒤 `propose`·`apply`를 거쳐야 하므로 한 번 바꿔 보는 데 드는 손이 크다.
@@ -72,7 +72,7 @@ D-17은 원인 분석과 지침 작성을 에이전트에게 맡기고 앱은 �
 - 녹음 입력은 앱의 녹음 흐름(`apps/desktop/src-tauri/src/dictation/`)을 건드리므로 음성 트랙 몫이다. 실제 앱 확인에 스피커·마이크가 필요하다(D-53 「두 트랙이 부딪히지 않게」).
 - 노드는 순서가 고정된 다섯 단계다. 노드를 끌어 잇거나 단계를 더하는 자유 편집기는 만들지 않는다 — 받아쓰기 흐름의 단계가 고정이므로 자유 배치는 보이는 것만 다르고 실행은 같다.
 
-## 구현 나누기 (제안)
+## 구현 나누기
 
 D-68의 설정 창 틀과 프로필 화면 위에 얹는다. 작업은 차례로 병합한다(같은 `settings/` 공통 파일을 고친다).
 

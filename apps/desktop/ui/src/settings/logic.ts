@@ -1,6 +1,7 @@
 import {
   type CommandError,
   type InputDevices,
+  type KeyChoice,
   type ModelChoice,
   type ModelDownload,
   type ModelFileState,
@@ -17,7 +18,7 @@ import {
 } from "../bindings.ts";
 import { commandErrorText, downloadFailureText, modelProblemText, type Tone } from "../format.ts";
 import { fieldErrorText } from "./screen.ts";
-import { parseHistoryFilter } from "./statsLogic.ts";
+import { parseHistoryFilter } from "./historyLogic.ts";
 
 // 설정 창의 경로·안내 단계·상태 문구를 정하는 순수 함수. `logic.test.ts` 가 시험한다.
 
@@ -48,7 +49,7 @@ export type Route =
   | { section: "profiles" }
   | { section: "api_keys" }
   | { section: "transfer" }
-  | { section: "history"; filter?: { app: string | null; profile: string | null } }
+  | { section: "history"; filter?: { app: KeyChoice; profile: KeyChoice } }
   | { section: "stats" }
   | { section: "edit"; id: string; source: "history_edit" | "fix_last" }
   | { section: "troubleshoot" }

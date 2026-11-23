@@ -1,11 +1,26 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { commands, events, type Readiness } from "../bindings";
 import { todoText, type Tone } from "../format";
+import { listenForAttentionRefresh } from "./historyLogic";
 import { hrefOf, onboardingRoute } from "./logic";
 
 /** 설정 창 안에서 경로를 옮긴다. 경로 모양은 src-tauri `events::route` 와 같다. */
 export function go(route: string) {
   window.location.hash = route;
+}
+
+/**
+ * 「주의 필요」 수(`attention_count`). 설정 창이 한 번 읽어 내비 배지와 기록 화면 필터 칩에 같은 값을 준다 — 둘이 따로
+ * 세면 읽는 때가 달라 수가 갈린다. `key` 가 바뀌면(절을 옮길 때) 다시 센다. 못 읽으면 `null`(배지를 숨긴다).
+ */
+export function useAttentionCount(key: string): number | null {
+  const [count, setCount] = useState<number | null>(null);
+  const read = useCallback(() => {
+    void commands.attentionCount().then((r) => setCount(r.status === "ok" ? r.data : null));
+  }, []);
+  useEffect(() => listenForAttentionRefresh(events, window, read), [read]);
+  useEffect(read, [read, key]);
+  return count;
 }
 
 export function useReadiness(): Readiness | null {

@@ -1,16 +1,14 @@
 // `pnpm test`(node --test)가 타입을 지우고 돌린다. tsc 대상이 아니다(tsconfig 의 exclude).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ROUTES } from "../bindings.ts";
 import { commandErrorText } from "../format.ts";
-import { hrefOf, parseRoute } from "./logic.ts";
 import {
   afterTypingSave,
   type Day,
   deltaText,
   durationText,
+  fallbackReasonText,
   heatGrid,
-  historyFilterRoute,
   latestOnly,
   lineDescription,
   lineFrame,
@@ -20,10 +18,12 @@ import {
   type Listenable,
   MARK_R,
   moneyText,
+  niceTicks,
   msText,
-  parseHistoryFilter,
   percentText,
   previousLabel,
+  qualityTiles,
+  speedLabel,
   rangeOf,
   singleCurrency,
   stackedBars,
@@ -186,33 +186,6 @@ test("only the latest stats request is applied", () => {
   assert.equal(requests.isLatest(second), true);
 });
 
-test("table rows lead to the history of that app and profile", () => {
-  const route = historyFilterRoute("com.tinyspeck.slackmacgap", "내 채팅/업무");
-  assert.ok(route.startsWith(`${ROUTES.history}/filter/`));
-  assert.deepEqual(parseRoute(hrefOf(route)), {
-    section: "history",
-    filter: { app: "com.tinyspeck.slackmacgap", profile: "내 채팅/업무" },
-  });
-  assert.deepEqual(parseRoute(hrefOf(historyFilterRoute(null, "chat"))), {
-    section: "history",
-    filter: { app: null, profile: "chat" },
-  });
-  assert.deepEqual(parseRoute(hrefOf(ROUTES.history)), { section: "history" });
-  assert.deepEqual(parseRoute(hrefOf(ROUTES.stats)), { section: "stats" });
-  assert.equal(parseHistoryFilter(["filter", "%E0%A4%A"]), null);
-  // 빈 문자열과 글자 그대로의 `-`·`_` 도 빈 칸(null)과 갈린다.
-  for (const [app, profile] of [
-    ["", "chat"],
-    ["-", "_"],
-    ["com.foo-bar_baz", null],
-  ] as [string, string | null][]) {
-    assert.deepEqual(parseRoute(hrefOf(historyFilterRoute(app, profile))), {
-      section: "history",
-      filter: { app, profile },
-    });
-  }
-});
-
 test("a bad custom period has its own message", () => {
   assert.match(commandErrorText({ kind: "stats_period" }), /기간/);
 });
@@ -276,4 +249,92 @@ test("line chart marks stay inside the chart and clear of the target label", () 
       assert.ok(frame.labelX + TARGET_LABEL_W - MARK_R - 1 <= W, "라벨 자리가 그림 안에 있다");
     }
   }
+});
+
+test("axis ticks land on round numbers at or above the largest value", () => {
+  assert.deepEqual(niceTicks(27), { top: 30, ticks: [0, 10, 20, 30] });
+  assert.deepEqual(niceTicks(1600), { top: 2000, ticks: [0, 1000, 2000] });
+  assert.deepEqual(niceTicks(2000), { top: 2000, ticks: [0, 1000, 2000] }, "목표선 2초가 꼭대기에 닿아도 잘리지 않는다");
+  assert.deepEqual(niceTicks(4), { top: 4, ticks: [0, 2, 4] });
+  assert.deepEqual(niceTicks(2), { top: 2, ticks: [0, 1, 2] });
+  assert.deepEqual(niceTicks(1), { top: 1, ticks: [0, 1] }, "글자 수·횟수는 0.5 같은 눈금 없이 정수");
+  assert.deepEqual(niceTicks(0), { top: 1, ticks: [0, 1] }, "값이 없어도 축은 선다");
+  const rate = niceTicks(0.12, false);
+  assert.equal(rate.top, 0.15);
+  assert.deepEqual(
+    rate.ticks.map((t) => Number(t.toFixed(4))),
+    [0, 0.05, 0.1, 0.15],
+  );
+});
+
+test("stacked bars can scale to the axis top instead of the busiest day", () => {
+  const bars = stackedBars([day("2026-11-01", 27, [["chat", 27]])], 100, 90, 30);
+  assert.equal(bars[0].segments[0].height, 81, "27/30 × 90");
+});
+
+test("quality tiles colour only what went wrong", () => {
+  const report = {
+    quality: {
+      dictations: 50,
+      corrected: 3,
+      correction_rate: 0.06,
+      preview: 10,
+      preview_edited: 1,
+      preview_edit_rate: 0.1,
+      tone_checked: 20,
+      tone_changed: 1,
+      tone_change_rate: 0.05,
+      guard_checked: 20,
+      guard_failed: 0,
+      guard_fail_rate: 0,
+      profiles: [],
+    },
+    stability: {
+      utterances: 52,
+      statuses: [],
+      llm_called: 40,
+      fallback: 2,
+      fallback_rate: 0.05,
+      reasons: [
+        { key: "fallback_timeout", count: 2 },
+        { key: "short", count: 7 },
+      ],
+      provider_failures: 2,
+      insert_unconfirmed: 0,
+    },
+  };
+  const tiles = qualityTiles(report);
+  assert.deepEqual(
+    tiles.map((t) => [t.label, t.value, t.warn]),
+    [
+      ["직접 고침", "6.0%", false],
+      ["미리보기 수정", "10.0%", false],
+      ["말투 변화", "5.0%", false],
+      ["정리 실패", "5.0%", true],
+      ["붙여넣기 미확인", "0건", false],
+      ["출력 검사 실패", "0.0%", false],
+    ],
+  );
+  assert.equal(tiles[3].detail, "시간 초과 2", "폴백 사유만, LLM 을 건너뛴 사유는 빼고");
+  const worse = qualityTiles({
+    quality: { ...report.quality, tone_changed: 5, tone_change_rate: 0.25, guard_failed: 1, guard_fail_rate: 0.05 },
+    stability: { ...report.stability, fallback: 0, fallback_rate: 0, reasons: [], insert_unconfirmed: 3 },
+  });
+  assert.deepEqual(
+    worse.map((t) => t.warn),
+    [false, false, true, false, true, true],
+    "말투 변화는 안내 문턱(20%)부터, 실패는 한 건이라도",
+  );
+  assert.equal(worse[4].value, "3건");
+});
+
+test("fallback reasons read in words; unknown ones stay as they are", () => {
+  assert.equal(fallbackReasonText("fallback_timeout"), "시간 초과");
+  assert.equal(fallbackReasonText("fallback_auth"), "인증 실패");
+  assert.equal(fallbackReasonText("fallback_new_kind"), "fallback_new_kind");
+});
+
+test("speed lines are named in plain words with the exact name on hover", () => {
+  assert.deepEqual(speedLabel("p50"), { label: "보통", title: "p50(중앙값): 절반이 이보다 빨랐어요" });
+  assert.deepEqual(speedLabel("p90"), { label: "느릴 때", title: "p90: 10번 중 9번은 이보다 빨랐어요" });
 });

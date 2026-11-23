@@ -182,3 +182,90 @@ fn debug_output_hides_text() {
     let items = recent(&store, 1).unwrap();
     assert!(!format!("{items:?}").contains("비밀문장"));
 }
+
+fn filter(
+    search: &str,
+    show: HistoryShowChoice,
+    app: KeyChoice,
+    profile: KeyChoice,
+) -> HistoryFilter {
+    HistoryFilter {
+        search: search.into(),
+        show,
+        app,
+        profile,
+    }
+}
+
+#[test]
+fn the_screen_filter_becomes_a_store_query() {
+    let q = query_of(
+        filter(
+            "리뷰",
+            HistoryShowChoice::Attention,
+            KeyChoice::Is {
+                value: "com.slack".into(),
+            },
+            KeyChoice::Missing,
+        ),
+        100,
+    );
+    assert_eq!(q.search.as_ref().map(SensitiveText::expose), Some("리뷰"));
+    assert_eq!(q.show, HistoryShow::Attention);
+    assert_eq!(q.app, KeyFilter::Is("com.slack".into()));
+    assert_eq!(q.profile, KeyFilter::Missing);
+    assert_eq!(q.limit, 100);
+    let q = query_of(
+        filter(
+            "",
+            HistoryShowChoice::Corrected,
+            KeyChoice::Any,
+            KeyChoice::Any,
+        ),
+        9_999,
+    );
+    assert_eq!(q.search, None, "빈 검색어는 찾지 않는다");
+    assert_eq!(
+        (q.show, q.app, q.profile),
+        (HistoryShow::Corrected, KeyFilter::Any, KeyFilter::Any)
+    );
+    assert_eq!(q.limit, MAX_LIMIT);
+}
+
+#[test]
+fn search_lists_items_like_the_plain_list() {
+    let (store, device) = store();
+    let hit = insert(
+        &store,
+        device,
+        UtteranceStatus::ClipboardOnly,
+        Some("배포 리뷰"),
+    );
+    insert(&store, device, UtteranceStatus::Inserted, Some("점심"));
+    let items = search(
+        &store,
+        filter(
+            "리뷰",
+            HistoryShowChoice::All,
+            KeyChoice::Any,
+            KeyChoice::Any,
+        ),
+        100,
+        UnixMillis::from_system_time(std::time::SystemTime::now()),
+    )
+    .unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, hit.to_string());
+    assert_eq!(items[0].text.as_deref(), Some("배포 리뷰"));
+}
+
+#[test]
+fn filter_debug_hides_the_search_text() {
+    let f = filter(
+        "비밀검색어",
+        HistoryShowChoice::All,
+        KeyChoice::Any,
+        KeyChoice::Any,
+    );
+    assert!(!format!("{f:?}").contains("비밀검색어"));
+}

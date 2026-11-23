@@ -1,74 +1,329 @@
 import { useCallback, useEffect, useState } from "react";
-import { commands, events, type HistoryItem, ROUTES } from "../bindings";
-import { formatWhen, historyStatus } from "../format";
+import { commands, events, type HistoryItem, type HistoryKeysView, type HistoryShowChoice, type KeyChoice } from "../bindings";
+import { appLabel, appNameMap } from "../format";
+import {
+  attentionChipLabel,
+  clockText,
+  dayGroups,
+  emptyText,
+  HISTORY_LIMIT,
+  highlighted,
+  historyFilter,
+  keyChoiceOf,
+  keyChoiceValue,
+  keyOptions,
+  limitText,
+  profileDot,
+  statusChip,
+} from "./historyLogic";
 import { editRoute, fromResult, hrefOf, type Load } from "./logic";
-import { Badge, Empty, ErrorState, Header, Loading } from "./shared";
+import { Empty, ErrorState, isMac, Loading } from "./shared";
+import { Group, Icon, Split } from "./ui";
+
+type ProfileInfo = { id: string; name: string | null; color: string | null };
+
+/** 검색어를 멈추고 이만큼 지나면 찾는다(글자마다 기록 DB 를 훑지 않게). */
+const SEARCH_DELAY_MS = 200;
+
+const ANY: KeyChoice = { kind: "any" };
 
 /**
- * 기록 화면: 최근 발화 목록. 누르면 편집 창(storage.md 「수정을 어떻게 수집하나」).
+ * 기록 화면(storage.md 「수정을 어떻게 수집하나」, D-68 「기록」): 머리의 검색·필터 칩·앱·프로필 드롭다운으로 거른 발화를
+ * 오늘 / 어제 / 날짜로 묶어 보인다. 줄을 누르면 편집 화면이다.
  *
- * 클립보드에만 남았거나 입력하지 못한 발화는 눈에 띄게 표시한다. 알약 알림은 한 번에 하나라, 다음 발화의 알림에 밀린
- * 알림도 여기서는 사라지지 않는다(text-insertion.md 「붙여넣을 수 없는 경우」).
+ * 「주의 필요」(클립보드에만 남음·붙여넣기 미확인·입력 못 함)는 줄 바탕과 칩으로 눈에 띄게 한다. 알약 알림은 한 번에
+ * 하나라 다음 발화의 알림에 밀린 것도 여기서는 7일 동안 남는다(text-insertion.md 「붙여넣을 수 없는 경우」).
+ * `attention` 은 설정 창이 센 값이라 내비 배지와 칩의 수가 같다.
  */
-export function History({ filter }: { filter?: { app: string | null; profile: string | null } }) {
+export function History({
+  filter,
+  attention,
+}: {
+  filter?: { app: KeyChoice; profile: KeyChoice };
+  attention: number | null;
+}) {
+  const [draft, setDraft] = useState("");
+  const [search, setSearch] = useState("");
+  const [show, setShow] = useState<HistoryShowChoice>("all");
+  const [app, setApp] = useState<KeyChoice>(filter?.app ?? ANY);
+  const [profile, setProfile] = useState<KeyChoice>(filter?.profile ?? ANY);
   const [items, setItems] = useState<Load<HistoryItem[]>>({ state: "loading" });
-  const app = filter?.app ?? null;
-  const profile = filter?.profile ?? null;
-  const filtered = filter != null;
-
-  const load = useCallback(() => {
-    const read = filtered ? commands.filteredHistory(app, profile, 100) : commands.recentHistory(100);
-    void read.then((r) => setItems(fromResult(r)));
-  }, [filtered, app, profile]);
+  const keys = useHistoryKeys();
+  const appNames = useAppNames();
+  const profiles = useProfiles();
 
   useEffect(() => {
-    load();
-    const off = events.dictationFinished.listen(load);
-    return () => void off.then((f) => f());
+    const timer = window.setTimeout(() => setSearch(draft), SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [draft]);
+
+  const query = historyFilter(search, show, app, profile);
+  // 필터는 매번 새 객체라 값으로 비교한다.
+  const queryKey = JSON.stringify(query);
+  const load = useCallback(() => {
+    let stale = false;
+    void commands.searchHistory(JSON.parse(queryKey), HISTORY_LIMIT).then((r) => {
+      // 검색어를 빠르게 바꾸면 옛 응답이 늦게 올 수 있다. 지금 필터의 응답만 반영한다.
+      if (!stale) setItems(fromResult(r));
+    });
+    return () => {
+      stale = true;
+    };
+  }, [queryKey]);
+
+  useEffect(() => {
+    let cancel = load();
+    const off = events.dictationFinished.listen(() => {
+      cancel();
+      cancel = load();
+    });
+    return () => {
+      cancel();
+      void off.then((f) => f());
+    };
   }, [load]);
 
+  const clear = () => {
+    setDraft("");
+    setSearch("");
+    setShow("all");
+    setApp(ANY);
+    setProfile(ANY);
+  };
+
+  // 목록을 읽을 때마다 다시 그리므로 그때의 시각이면 충분하다(묶음 제목·주의 바탕색).
+  const now = Date.now();
+  const appLabelOf = (v: string | null) => (v == null ? "앱 없음" : (appLabel(v, appNames) ?? v));
+  const profileLabelOf = (v: string | null) => {
+    if (v == null) return "프로필 없음";
+    const p = profiles.find((x) => x.id === v);
+    return p?.name ?? v;
+  };
+
   return (
-    <section>
-      <Header title="기록">최근 받아쓴 것이에요. 누르면 결과를 고쳐 수정 기록에 남길 수 있어요.</Header>
-      {filtered && (
-        <p className="callout tone-info">
-          앱 <code>{app ?? "(없음)"}</code> · 프로필 <code>{profile ?? "(없음)"}</code> 의 기록만 보여요.{" "}
-          <a href={hrefOf(ROUTES.history)}>모든 기록 보기</a> · <a href={hrefOf(ROUTES.stats)}>통계로 돌아가기</a>
-        </p>
-      )}
+    <section className="history-screen">
+      <div className="page-head">
+        <h1>기록</h1>
+        <label className="search-field">
+          <Icon name="search" />
+          <input
+            type="search"
+            aria-label="받아쓴 내용 찾기"
+            placeholder="받아쓴 내용 찾기"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") setSearch(draft);
+            }}
+          />
+        </label>
+      </div>
+      <div className="history-filters" role="group" aria-label="거르기">
+        <Split
+          label="보기"
+          value={show}
+          onChange={setShow}
+          options={[
+            { value: "all", label: "전체" },
+            { value: "attention", label: attentionChipLabel(attention) },
+            { value: "corrected", label: "고친 것" },
+          ]}
+        />
+        <KeySelect label="앱" anyLabel="모든 앱" keys={keys.apps} value={app} onChange={setApp} labelOf={appLabelOf} />
+        <KeySelect
+          label="프로필"
+          anyLabel="모든 프로필"
+          keys={keys.profiles}
+          value={profile}
+          onChange={setProfile}
+          labelOf={profileLabelOf}
+        />
+      </div>
+
       {items.state === "loading" && <Loading label="기록을 읽는 중이에요" />}
       {items.state === "error" && <ErrorState message={items.message} onRetry={load} />}
-      {items.state === "ready" && items.data.length === 0 && (
-        <Empty title="아직 기록이 없어요">
-          <p>단축키를 누르고 말하면 여기에 남아요.</p>
-        </Empty>
-      )}
+      {items.state === "ready" && items.data.length === 0 && <EmptyList query={query} onClear={clear} />}
       {items.state === "ready" && items.data.length > 0 && (
-        <ul className="history">
-          {items.data.map((item) => (
-            <Row key={item.id} item={item} />
+        <>
+          {dayGroups(items.data, now).map((group) => (
+            <Group key={group.key} title={group.title}>
+              <ul className="history-list">
+                {group.items.map((item) => (
+                  <Row key={item.id} item={item} appName={appLabel(item.app_id, appNames)} profiles={profiles} now={now} />
+                ))}
+              </ul>
+            </Group>
           ))}
-        </ul>
+          {limitText(items.data.length) && <p className="hint">{limitText(items.data.length)}</p>}
+        </>
       )}
     </section>
   );
 }
 
-function Row({ item }: { item: HistoryItem }) {
-  const status = historyStatus(item.status);
-  const attention = status.tone === "warn" || status.tone === "error" ? `attention-${status.tone}` : undefined;
+function KeySelect({
+  label,
+  anyLabel,
+  keys,
+  value,
+  onChange,
+  labelOf,
+}: {
+  label: string;
+  anyLabel: string;
+  keys: (string | null)[];
+  value: KeyChoice;
+  onChange: (c: KeyChoice) => void;
+  labelOf: (v: string | null) => string;
+}) {
+  const options = keyOptions(keys, value, labelOf, anyLabel);
   return (
-    <li className={attention}>
-      <a href={hrefOf(editRoute(item.id, "history_edit"))}>
-        <span className="history-meta">
-          <time>{formatWhen(item.created_at_ms, Date.now())}</time>
-          <Badge tone={status.tone}>{status.label}</Badge>
-          {item.corrected && <Badge tone="info">고침</Badge>}
-          {item.app_id && <span className="app">{item.app_id}</span>}
+    <select aria-label={label} value={keyChoiceValue(value)} onChange={(e) => onChange(keyChoiceOf(e.target.value))}>
+      {options.map((o) => (
+        <option key={keyChoiceValue(o.choice)} value={keyChoiceValue(o.choice)}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function EmptyList({ query, onClear }: { query: ReturnType<typeof historyFilter>; onClear: () => void }) {
+  const text = emptyText(query);
+  return (
+    <Empty title={text.title}>
+      <p>{text.body}</p>
+      {text.canClear && (
+        <button type="button" className="secondary" onClick={onClear}>
+          필터 지우기
+        </button>
+      )}
+    </Empty>
+  );
+}
+
+/** 복사했다는 표시를 보이는 시간(저장 체크 표시와 같다). */
+const COPIED_MS = 1500;
+
+/** 한 줄. 받아쓴 내용은 글자로만 보이고 다른 속성(`title` 등)에 싣지 않는다. */
+function Row({
+  item,
+  appName,
+  profiles,
+  now,
+}: {
+  item: HistoryItem;
+  appName: string | null;
+  profiles: ProfileInfo[];
+  now: number;
+}) {
+  const chip = statusChip(item.status, isMac);
+  const dot = profileDot(item.profile_id, profiles);
+  const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(null), COPIED_MS);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const copy = () => {
+    if (!item.text) return;
+    void navigator.clipboard.writeText(item.text).then(
+      () => setCopied("ok"),
+      () => setCopied("failed"),
+    );
+  };
+  const edit = hrefOf(editRoute(item.id, "history_edit"));
+  const at = item.created_at_ms;
+  return (
+    <li className={chip && highlighted(item, now) ? `history-row attention tone-${chip.tone}` : "history-row"}>
+      <a className="history-row-main" href={edit}>
+        <time className="history-time" dateTime={at == null ? undefined : new Date(at).toISOString()}>
+          {at == null ? "" : clockText(at)}
+        </time>
+        <span className="history-body">
+          <span className={item.text ? "history-text" : "history-text none"}>{item.text ?? "받아쓴 내용이 없어요"}</span>
+          <span className="history-meta">
+            {chip && (
+              <span className={`chip tone-${chip.tone}`}>
+                <Icon name={chip.icon} />
+                {chip.text}
+              </span>
+            )}
+            {dot && (
+              <span className="profile-dot" style={dot.color ? { background: dot.color } : undefined} title={dot.name}>
+                <span className="visually-hidden">프로필 {dot.name}</span>
+              </span>
+            )}
+            {appName && <span>{appName}</span>}
+            {item.corrected && (
+              <span className="history-corrected">
+                <Icon name="pen" />
+                고침
+              </span>
+            )}
+          </span>
         </span>
-        <span className={item.text ? "history-text" : "history-text none"}>{item.text ?? "받아쓴 내용이 없어요"}</span>
-        {status.hint && <span className="history-hint">{status.hint}</span>}
       </a>
+      <span className="history-actions hover-action">
+        {item.text && (
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={copied === "ok" ? "복사했어요" : copied === "failed" ? "복사하지 못했어요" : "복사"}
+            title={copied === "ok" ? "복사했어요" : copied === "failed" ? "복사하지 못했어요" : "복사"}
+            onClick={copy}
+          >
+            <Icon name={copied === "ok" ? "check" : copied === "failed" ? "alert" : "copy"} />
+          </button>
+        )}
+        <a className="icon-button" href={edit} aria-label="고치기" title="고치기">
+          <Icon name="pen" />
+        </a>
+      </span>
+      <span className="visually-hidden" role="status">
+        {copied === "ok" ? "복사했어요" : copied === "failed" ? "복사하지 못했어요" : ""}
+      </span>
     </li>
   );
+}
+
+/** 드롭다운 목록. 받아쓰기가 끝나면 새 앱·프로필이 생길 수 있어 다시 읽는다. 못 읽으면 빈 목록(「모두」만). */
+function useHistoryKeys(): HistoryKeysView {
+  const [keys, setKeys] = useState<HistoryKeysView>({ apps: [], profiles: [] });
+  useEffect(() => {
+    const read = () =>
+      void commands.historyKeys().then((r) => {
+        if (r.status === "ok") setKeys(r.data);
+      });
+    read();
+    const off = events.dictationFinished.listen(read);
+    return () => void off.then((f) => f());
+  }, []);
+  return keys;
+}
+
+/** 앱 표시 이름(번들 id → 이름). 못 읽으면 빈 목록이라 번들 id 그대로 보인다. */
+function useAppNames(): ReadonlyMap<string, string> {
+  const [names, setNames] = useState<ReadonlyMap<string, string>>(() => new Map());
+  useEffect(() => {
+    void commands.installedApps().then((r) => {
+      if (r.status === "ok") setNames(appNameMap(r.data));
+    });
+  }, []);
+  return names;
+}
+
+/** 프로필 이름·색(색 점, 드롭다운 이름). 설정이 바뀌면 다시 읽는다. */
+function useProfiles(): ProfileInfo[] {
+  const [profiles, setProfiles] = useState<ProfileInfo[]>([]);
+  useEffect(() => {
+    const read = () =>
+      void commands.settingsScreen().then((r) => {
+        if (r.status === "ok") setProfiles(r.data.profiles.profiles);
+      });
+    read();
+    const off = events.configReloaded.listen(read);
+    return () => void off.then((f) => f());
+  }, []);
+  return profiles;
 }

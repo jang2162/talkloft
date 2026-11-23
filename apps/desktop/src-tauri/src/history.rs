@@ -6,10 +6,11 @@
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 use talkloft_store::{
-    CorrectionSource, DeviceId, NewCorrection, SensitiveText, Store, Utterance, UtteranceId,
+    CorrectionSource, DeviceId, HistoryQuery, HistoryShow, KeyFilter, NewCorrection, SensitiveText,
+    Store, UnixMillis, Utterance, UtteranceId,
 };
 
 use crate::events::EditSource;
@@ -100,18 +101,95 @@ pub fn recent(store: &Store, limit: u32) -> Result<Vec<HistoryItem>, HistoryErro
         .collect()
 }
 
-/// 한 앱·프로필의 최근 발화. `None` 은 그 열이 비어 있는 발화다.
-pub fn recent_of(
+/// 한 번에 읽을 최대 줄 수(`recent_history` 와 같다).
+pub const MAX_LIMIT: u32 = 500;
+
+/// 기록 화면 머리의 검색·필터 칩·드롭다운(storage.md 「수정을 어떻게 수집하나」). 검색어는 받아쓴 내용과 같이 다룬다 —
+/// 받자마자 [`SensitiveText`] 로 옮기고, `Debug` 는 길이만 보인다.
+#[derive(Clone, Deserialize, Type)]
+pub struct HistoryFilter {
+    /// 빈 글이면 찾지 않는다.
+    pub search: String,
+    pub show: HistoryShowChoice,
+    pub app: KeyChoice,
+    pub profile: KeyChoice,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryShowChoice {
+    All,
+    Attention,
+    Corrected,
+}
+
+/// 드롭다운 하나: 모두, 빈 칸, 그 값.
+#[derive(Clone, Debug, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum KeyChoice {
+    Any,
+    Missing,
+    Is { value: String },
+}
+
+impl fmt::Debug for HistoryFilter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HistoryFilter")
+            .field("search_len", &self.search.chars().count())
+            .field("show", &self.show)
+            .field("app", &self.app)
+            .field("profile", &self.profile)
+            .finish()
+    }
+}
+
+/// 드롭다운 목록. `None` 은 그 열이 빈 발화가 있다는 뜻이다.
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct HistoryKeysView {
+    pub apps: Vec<Option<String>>,
+    pub profiles: Vec<Option<String>>,
+}
+
+/// 화면 필터 → 저장소 질의. 줄 수는 [`MAX_LIMIT`] 까지.
+pub fn query_of(filter: HistoryFilter, limit: u32) -> HistoryQuery {
+    let key = |choice: KeyChoice| match choice {
+        KeyChoice::Any => KeyFilter::Any,
+        KeyChoice::Missing => KeyFilter::Missing,
+        KeyChoice::Is { value } => KeyFilter::Is(value),
+    };
+    HistoryQuery {
+        search: (!filter.search.is_empty()).then(|| SensitiveText::new(filter.search)),
+        show: match filter.show {
+            HistoryShowChoice::All => HistoryShow::All,
+            HistoryShowChoice::Attention => HistoryShow::Attention,
+            HistoryShowChoice::Corrected => HistoryShow::Corrected,
+        },
+        app: key(filter.app),
+        profile: key(filter.profile),
+        limit: limit.min(MAX_LIMIT),
+    }
+}
+
+/// 검색·거르기한 목록(새것부터).
+pub fn search(
     store: &Store,
-    app_id: Option<&str>,
-    profile_id: Option<&str>,
+    filter: HistoryFilter,
     limit: u32,
+    now: UnixMillis,
 ) -> Result<Vec<HistoryItem>, HistoryError> {
     store
-        .recent_utterances_of(app_id, profile_id, limit)?
+        .history_utterances(&query_of(filter, limit), now)?
         .iter()
         .map(|u| item(store, u).map(|(item, _)| item))
         .collect()
+}
+
+pub fn keys(store: &Store) -> Result<HistoryKeysView, HistoryError> {
+    let keys = store.history_keys()?;
+    Ok(HistoryKeysView {
+        apps: keys.apps,
+        profiles: keys.profiles,
+    })
 }
 
 pub fn detail(store: &Store, id: &str) -> Result<Option<HistoryDetail>, HistoryError> {

@@ -1,7 +1,7 @@
-import { ROUTES, type StatsRange } from "../bindings.ts";
+import type { StatsRange } from "../bindings.ts";
 import type { Tone } from "../format.ts";
 
-// 「통계」 탭의 순수 함수: 보고서 타입, 기간 선택, 증감 문구, 차트 칸 계산, 말투 안내, 기록 화면 경로.
+// 「통계」 탭의 순수 함수: 보고서 타입, 기간 선택, 증감 문구, 차트 칸·눈금 계산, 품질 타일, 말투 안내.
 // `statsLogic.test.ts` 가 시험한다. 보고서는 core `stats::StatsReport` 의 JSON(`talkloft stats --json` 과 같다)이다.
 
 export type Money = { currency: string | null; amount: number };
@@ -200,9 +200,8 @@ export function singleCurrency(money: Money[]): number | null {
 export type StackSegment = { profile: string | null; y: number; height: number };
 export type Bar = { date: string; x: number; width: number; total: number; segments: StackSegment[] };
 
-/** 일별 글자 수 막대(프로필별로 쌓음). 높이는 가장 큰 날을 `height` 에 맞춘다. */
-export function stackedBars(days: Day[], width: number, height: number): Bar[] {
-  const max = Math.max(1, ...days.map((d) => d.chars));
+/** 일별 글자 수 막대(프로필별로 쌓음). 높이는 `max`(없으면 가장 큰 날)를 `height` 에 맞춘다 — 눈금이 있으면 그 꼭대기. */
+export function stackedBars(days: Day[], width: number, height: number, max = Math.max(1, ...days.map((d) => d.chars))): Bar[] {
   const slot = days.length > 0 ? width / days.length : width;
   const barWidth = Math.max(1, slot * 0.7);
   return days.map((day, i) => {
@@ -214,6 +213,24 @@ export function stackedBars(days: Day[], width: number, height: number): Bar[] {
     });
     return { date: day.date, x: i * slot + (slot - barWidth) / 2, width: barWidth, total: day.chars, segments };
   });
+}
+
+/**
+ * 세로축 눈금: 0 부터 1·2·5×10ⁿ 간격으로 `max` 이상까지(칸 2~3개). `integer` 면 간격이 1 보다 작아지지 않는다(글자 수·횟수·ms).
+ * 값이 없으면(0) 꼭대기 1 로 축만 세운다.
+ */
+export function niceTicks(max: number, integer = true): { top: number; ticks: number[] } {
+  if (!(max > 0)) return { top: 1, ticks: [0, 1] };
+  const raw = max / 3;
+  const exp = 10 ** Math.floor(Math.log10(raw));
+  const f = raw / exp;
+  let step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * exp;
+  if (integer) step = Math.max(1, step);
+  // 부동소수 오차(0.15000000000000002)로 칸이 하나 더 생기지 않게 조금 깎아 올린다.
+  const n = Math.max(1, Math.ceil(max / step - 1e-9));
+  // 0.05 × 3 이 0.15000000000000002 가 되지 않게 유효숫자로 끊는다(눈금 글자에 그대로 나온다).
+  const at = (i: number) => Number((i * step).toPrecision(12));
+  return { top: at(n), ticks: Array.from({ length: n + 1 }, (_, i) => at(i)) };
 }
 
 export type LinePoint = { index: number; x: number; y: number; value: number };
@@ -386,34 +403,92 @@ export function typingHint(origin: "default" | "stored"): boolean {
   return origin === "default";
 }
 
-// --- 기록 화면 경로 -----------------------------------------------------------------------
+// --- 품질 타일 ----------------------------------------------------------------------------
 
-/** 빈 칸(`null`)을 경로에 적는 표시. */
-const NONE = "-";
-/** 빈 문자열을 경로에 적는 표시(빈 경로 칸은 `parseRoute` 가 버린다). */
-const EMPTY = "_";
+/** 폴백 사유(`utterance.llm_skipped_reason` 의 `fallback_*`, core `FallbackReason`)를 말로. 모르는 값은 그대로. */
+const FALLBACK_REASONS: Record<string, string> = {
+  fallback_timeout: "시간 초과",
+  fallback_unavailable: "연결 안 됨",
+  fallback_auth: "인증 실패",
+  fallback_invalid_output: "잘못된 출력",
+  fallback_budget: "시간 예산 끝남",
+  fallback_no_provider: "제공자 없음",
+};
+
+export function fallbackReasonText(key: string): string {
+  return FALLBACK_REASONS[key] ?? key;
+}
+
+export type QualityTile = { key: string; label: string; value: string; detail: string | null; warn: boolean; title: string };
 
 /**
- * 「앱·프로필별」 표 한 줄 → 그 앱·프로필의 기록. 값 안의 `-`·`_` 는 이스케이프해 두 표시와 겹치지 않게 한다
- * (`encodeURIComponent` 는 둘을 그대로 둔다).
+ * 품질 묶음의 지표 타일(stats-dashboard.md 「화면」 품질 추이). 보고서에 지난 기간의 품질 수치가 없어 「나빠짐」을 지난 기간과
+ * 견줄 수 없다 — 그래서 실패(정리 실패·붙여넣기 미확인·출력 검사 실패)는 한 건이라도 있으면, 말투 변화는 플레이그라운드
+ * 안내와 같은 문턱(`TONE_HINT_MIN`·`TONE_HINT_RATE`)을 넘으면 색을 입힌다(작성자 판단). 직접 고침·미리보기 수정은 사용자가
+ * 고친 신호라 색을 입히지 않는다.
  */
-export function historyFilterRoute(app: string | null, profile: string | null): string {
-  const seg = (v: string | null) =>
-    v == null ? NONE : v === "" ? EMPTY : encodeURIComponent(v).replace(/-/g, "%2D").replace(/_/g, "%5F");
-  return `${ROUTES.history}/filter/${seg(app)}/${seg(profile)}`;
+export function qualityTiles(report: Pick<StatsReport, "quality" | "stability">): QualityTile[] {
+  const q = report.quality;
+  const st = report.stability;
+  const fallbackReasons = st.reasons
+    .filter((r) => r.key.startsWith("fallback_"))
+    .map((r) => `${fallbackReasonText(r.key)} ${r.count}`)
+    .join(", ");
+  return [
+    {
+      key: "corrected",
+      label: "직접 고침",
+      value: percentText(q.correction_rate),
+      detail: null,
+      warn: false,
+      title: `입력한 발화 ${q.dictations}건 중 기록에서 고친 것 ${q.corrected}건`,
+    },
+    {
+      key: "preview_edited",
+      label: "미리보기 수정",
+      value: percentText(q.preview_edit_rate),
+      detail: null,
+      warn: false,
+      title: `미리보기 ${q.preview}건 중 고쳐서 넣은 것 ${q.preview_edited}건`,
+    },
+    {
+      key: "tone_changed",
+      label: "말투 변화",
+      value: percentText(q.tone_change_rate),
+      detail: null,
+      warn: q.tone_checked >= TONE_HINT_MIN && q.tone_checked > 0 && q.tone_changed / q.tone_checked >= TONE_HINT_RATE,
+      title: `말투를 본 ${q.tone_checked}건 중 바뀐 것 ${q.tone_changed}건`,
+    },
+    {
+      key: "fallback",
+      label: "정리 실패",
+      value: percentText(st.fallback_rate),
+      detail: fallbackReasons || null,
+      warn: st.fallback > 0,
+      title: `LLM 을 부른 ${st.llm_called}건 중 정리하지 못하고 받아쓴 그대로 넣은 것(폴백) ${st.fallback}건`,
+    },
+    {
+      key: "insert_unconfirmed",
+      label: "붙여넣기 미확인",
+      value: `${st.insert_unconfirmed}건`,
+      detail: null,
+      warn: st.insert_unconfirmed > 0,
+      title: "붙여넣었는지 확인하지 못한 발화",
+    },
+    {
+      key: "guard_failed",
+      label: "출력 검사 실패",
+      value: percentText(q.guard_fail_rate),
+      detail: null,
+      warn: q.guard_failed > 0,
+      title: `출력을 검사한 ${q.guard_checked}건 중 검사에 걸린 것 ${q.guard_failed}건`,
+    },
+  ];
 }
 
-/** `historyFilterRoute` 의 꼬리(`filter/<app>/<profile>`)를 푼다. 아니면 `null`. */
-export function parseHistoryFilter(rest: string[]): { app: string | null; profile: string | null } | null {
-  if (rest[0] !== "filter" || rest.length < 3) return null;
-  const val = (v: string) => (v === NONE ? null : v === EMPTY ? "" : decodeURIComponent(v));
-  try {
-    return { app: val(rest[1]), profile: val(rest[2]) };
-  } catch {
-    return null;
-  }
-}
-
-export function keyText(key: string | null): string {
-  return key ?? "(없음)";
+/** 응답 속도 선의 이름. 화면은 쉬운 이름, 정확한 이름은 마우스를 올리면(`title`) 보인다(D-68 「통계」). */
+export function speedLabel(kind: "p50" | "p90"): { label: string; title: string } {
+  return kind === "p50"
+    ? { label: "보통", title: "p50(중앙값): 절반이 이보다 빨랐어요" }
+    : { label: "느릴 때", title: "p90: 10번 중 9번은 이보다 빨랐어요" };
 }

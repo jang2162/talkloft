@@ -49,8 +49,15 @@ export const commands = {
 	/**  진단 한 줄을 남긴다. 로그 수준이 debug 이상일 때(`TALKLOFT_LOG` 또는 설정의 로그 수준)만 로그에 나온다. */
 	previewKeyTrace: (trace: PreviewKeyTrace) => __TAURI_INVOKE<void>("preview_key_trace", { trace }),
 	recentHistory: (limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("recent_history", { limit })),
-	/**  한 앱·프로필의 최근 발화(통계 「앱·프로필별」 표의 한 줄에서 간다). `None` 은 그 열이 비어 있는 발화다. */
-	filteredHistory: (appId: string | null, profileId: string | null, limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("filtered_history", { appId, profileId, limit })),
+	/**
+	 *  기록 화면의 검색·필터 칩·드롭다운(storage.md 「수정을 어떻게 수집하나」). 검색어는 받아쓴 내용과 같이 다루고 로그에
+	 *  남기지 않는다(`HistoryFilter` 의 `Debug` 는 길이만).
+	 */
+	searchHistory: (filter: HistoryFilter, limit: number) => typedError<HistoryItem[], CommandError>(__TAURI_INVOKE("search_history", { filter, limit })),
+	/**  내비 「기록」 배지와 필터 칩의 「주의 필요」 수(최근 168시간). 받아쓰기가 끝나면(`dictation-finished`) 화면이 다시 부른다. */
+	attentionCount: () => typedError<number, CommandError>(__TAURI_INVOKE("attention_count")),
+	/**  기록 화면 앱·프로필 드롭다운에 올릴 값. */
+	historyKeys: () => typedError<HistoryKeysView, CommandError>(__TAURI_INVOKE("history_keys")),
 	/**  「통계」 탭의 보고서(`talkloft stats --json` 과 같은 JSON 문자열). 빈 문자열 필터는 거르지 않는다. */
 	statsReport: (range: StatsRange, profile: string | null, app: string | null) => typedError<string, CommandError>(__TAURI_INVOKE("stats_report", { range, profile, app })),
 	/**  「사전」 화면의 규칙별 최근 30일 적용 횟수(지금 설정의 규칙 순서, 0회 포함). 수와 규칙 `match` 만 싣는다. */
@@ -516,6 +523,18 @@ export type HistoryDetail = {
 	latency_ms: number | null,
 };
 
+/**
+ *  기록 화면 머리의 검색·필터 칩·드롭다운(storage.md 「수정을 어떻게 수집하나」). 검색어는 받아쓴 내용과 같이 다룬다 —
+ *  받자마자 [`SensitiveText`] 로 옮기고, `Debug` 는 길이만 보인다.
+ */
+export type HistoryFilter = {
+	/**  빈 글이면 찾지 않는다. */
+	search: string,
+	show: HistoryShowChoice,
+	app: KeyChoice,
+	profile: KeyChoice,
+};
+
 /**  기록 화면 목록의 한 줄. */
 export type HistoryItem = {
 	id: string,
@@ -529,6 +548,14 @@ export type HistoryItem = {
 	/**  수정 로그가 있다. */
 	corrected: boolean,
 };
+
+/**  드롭다운 목록. `None` 은 그 열이 빈 발화가 있다는 뜻이다. */
+export type HistoryKeysView = {
+	apps: (string | null)[],
+	profiles: (string | null)[],
+};
+
+export type HistoryShowChoice = "all" | "attention" | "corrected";
 
 export type HotkeyFailure = {
 	/**  `record`, `cancel`, `profile:ai_coding` 처럼. */
@@ -627,6 +654,9 @@ export type KeyCheck =
 { kind: "not_configured" } | 
 /**  설정 DB를 읽지 못해 제공자 정의를 몰라 확인하지 못했다(키는 저장한다). */
 { kind: "settings_unreadable" };
+
+/**  드롭다운 하나: 모두, 빈 칸, 그 값. */
+export type KeyChoice = { kind: "any" } | { kind: "missing" } | { kind: "is"; value: string };
 
 export type KeySource = 
 /**  OS 보안 저장소(`keychain:<이름>`). 화면에서 넣고 지운다. */

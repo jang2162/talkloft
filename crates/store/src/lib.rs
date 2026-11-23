@@ -4,6 +4,7 @@
 //! core 가 진다(workspace.md 「공통 규칙」). [`Store`] 는 `Send` 지만 `Sync` 가 아니다.
 
 mod error;
+mod history;
 mod records;
 mod schema;
 mod settings;
@@ -16,6 +17,10 @@ mod upgrade;
 mod tests;
 
 pub use error::{Error, Result};
+pub use history::{
+    ATTENTION_STATUSES, ATTENTION_WINDOW_MS, HistoryKeys, HistoryQuery, HistoryShow, KeyFilter,
+    attention_since,
+};
 pub use records::{
     Correction, Device, NewCorrection, NewPromptProposal, NewPromptVersion, NewUtterance,
     PromptProposal, PromptVersion, Utterance, UtteranceFields,

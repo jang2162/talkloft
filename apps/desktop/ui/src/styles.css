@@ -617,43 +617,136 @@ kbd {
   transition: width 80ms linear;
 }
 
-/* --- 기록 ----------------------------------------------------------------------------------- */
+/* --- 기록 (settings/History.tsx, D-68 「기록」) ------------------------------------------------- */
 
-.history {
+/* 머리: 제목 왼쪽, 검색 오른쪽(통계 머리와 같은 꼴). 좁으면 검색이 아래로 내려간다. */
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+
+.page-head h1 {
+  margin: 0;
+}
+
+.search-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 260px;
+  min-width: 160px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.search-field:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.search-field input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 14px;
+  padding: 5px 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  outline: none;
+}
+
+.history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.history-screen > :is(.empty, .loading, .callout) {
+  margin-top: 16px;
+}
+
+.history-list {
   list-style: none;
   padding: 0;
   margin: 0;
+}
+
+.history-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 8px;
+}
+
+.history-row + .history-row {
   border-top: 1px solid var(--line);
 }
 
-.history li {
-  border-bottom: 1px solid var(--line);
+.history-row:hover {
+  background: var(--bg);
 }
 
-.history li a {
-  display: grid;
-  gap: 4px;
-  padding: 12px 10px;
+/* 「주의 필요」 줄: 바탕색 + 칩의 아이콘 + 문장(세 겹). 색만으로 가르지 않는다. */
+.history-row.attention.tone-warn {
+  background: var(--warn-soft);
+}
+
+.history-row.attention.tone-error {
+  background: var(--error-soft);
+}
+
+.history-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 9px 6px 9px 14px;
   color: inherit;
   text-decoration: none;
 }
 
-.history li a:hover {
-  background: var(--panel);
+.history-time {
+  flex: none;
+  width: 3em;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
-.history li.attention-warn {
-  box-shadow: inset 3px 0 0 var(--warn);
+.history-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
 }
 
-.history li.attention-error {
-  box-shadow: inset 3px 0 0 var(--error);
+.history-text {
+  font-weight: 500;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.history-text.none {
+  color: var(--muted);
+  font-weight: 400;
 }
 
 .history-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
   font-size: 12px;
   color: var(--muted);
@@ -664,27 +757,62 @@ kbd {
   min-width: 3.5em;
 }
 
-.history-text {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+.history-meta .chip.tone-error {
+  background: var(--panel);
+  color: var(--error);
 }
 
-.history-text.none {
+.history-row.attention .chip {
+  background: var(--panel);
+}
+
+.profile-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  /* 지운 프로필(색을 모름)은 테두리만. */
+  border: 1px solid var(--muted);
+  box-sizing: border-box;
+}
+
+.profile-dot[style] {
+  border: 0;
+}
+
+.history-corrected {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.history-corrected .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.history-actions {
+  flex: none;
+  display: inline-flex;
+  gap: 2px;
+}
+
+a.icon-button {
+  width: 28px;
+  height: 28px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 6px;
   color: var(--muted);
 }
 
-.history-hint {
-  font-size: 12px;
+a.icon-button:hover {
+  background: var(--panel);
+  color: var(--fg);
 }
 
-.attention-warn .history-hint {
-  color: var(--warn);
-}
-
-.attention-error .history-hint {
-  color: var(--error);
+.history-row button.icon-button:hover {
+  background: var(--panel);
 }
 
 /* --- 설정 화면 ------------------------------------------------------------------------------ */
@@ -1660,27 +1788,21 @@ button.chip-remove {
   font-size: 11px;
 }
 
-/* --- 통계 (stats-dashboard.md 「화면」) --- */
+/* --- 통계 (settings/Stats.tsx, stats-dashboard.md 「화면」, D-68 「통계」) ------------------------ */
 
-.stats-filters {
+.page-head-tools {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
-  margin: 12px 0 4px;
 }
 
-.segmented {
-  display: inline-flex;
-  gap: 4px;
-}
-
-.segmented button.selected {
-  border-color: var(--accent);
+.stats .lede {
+  margin-top: -6px;
 }
 
 .date-range {
-  display: inline-flex;
+  display: flex;
   gap: 4px;
   align-items: center;
 }
@@ -1689,35 +1811,128 @@ button.chip-remove {
   color: var(--muted);
 }
 
-.stat-cards {
+/* KPI 넷: 넓으면 한 줄, 좁으면 둘씩. */
+.kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
-.stat-card {
+.kpi-wrap {
+  position: relative;
+  display: grid;
+}
+
+.kpi {
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: 10px;
   background: var(--panel);
+  min-width: 0;
 }
 
-.stat-label {
-  font-size: 12px;
+.kpi-label {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 
-.stat-value {
+.kpi-label button.icon-button {
+  width: 20px;
+  height: 20px;
+}
+
+.kpi-label .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.kpi-value {
   font-size: 20px;
-  font-weight: 600;
+  font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
 
-.stat-delta {
+.kpi-unit {
+  margin-left: 1px;
   font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.kpi-delta {
+  font-size: 12px;
+}
+
+button.link-button {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.inline-icon {
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
+}
+
+/* 「절약한 시간」 정보 단추가 여는 칸. 카드 아래에 겹쳐 띄운다. */
+.kpi-pop {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  left: 0;
+  width: min(360px, 80vw);
+  padding: 10px 12px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+
+.kpi-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.saved-items {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 12px;
+  margin: 8px 0 10px;
+  font-size: 13px;
+}
+
+.saved-items dt {
+  color: var(--muted);
+}
+
+.saved-items dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-pop .row {
+  padding: 8px 10px;
+}
+
+body.settings-window input.num-input {
+  width: 5.5em;
+  text-align: right;
 }
 
 .formula {
@@ -1725,8 +1940,52 @@ button.chip-remove {
   color: var(--muted);
 }
 
+/* 차트 두 열(일별 사용량·응답 속도). 좁으면 한 열. */
+.stats-charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.chart-card {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  min-width: 0;
+}
+
+.chart-card h2 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.chart-card h2 small {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.chart-card .hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+
+.group .chart-card,
+.group-block > .chart-card {
+  margin-top: 8px;
+}
+
+.group > .chart-card {
+  border: 0;
+  margin: 0;
+}
+
 .chart {
-  margin: 8px 0 16px;
+  margin: 6px 0 0;
 }
 
 .chart svg {
@@ -1735,9 +1994,19 @@ button.chip-remove {
   display: block;
 }
 
+.heatmap svg {
+  max-width: 640px;
+}
+
+/* 차트는 칸 폭 그대로(1:1) 그려 이 크기가 화면 글자 크기다. 히트맵만 칸에 맞춰 줄고 는다. */
 .chart .axis {
-  font-size: 10px;
+  font-size: 11px;
   fill: var(--muted);
+}
+
+.chart .grid {
+  stroke: var(--line);
+  stroke-width: 1;
 }
 
 .chart .target {
@@ -1748,9 +2017,11 @@ button.chip-remove {
 .legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 4px 12px;
+  margin-top: 4px;
   font-size: 12px;
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .legend i {
@@ -1762,8 +2033,109 @@ button.chip-remove {
   vertical-align: middle;
 }
 
-.stats-table td {
+.legend i.legend-dash {
+  height: 0;
+  border-top: 2px dashed var(--muted);
+  border-radius: 0;
+}
+
+/* 품질 지표 타일. 나빠진 것만 경고색 테두리 + 아이콘(색만으로 뜻을 전하지 않는다). */
+.quality-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 6px;
+}
+
+.quality-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.quality-tile small {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.quality-tile .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.quality-tile.warn {
+  border-color: var(--warn);
+}
+
+.quality-tile.warn > small:first-child {
+  color: var(--warn);
+}
+
+.quality-value {
+  font-weight: 650;
   font-variant-numeric: tabular-nums;
+}
+
+.quality-detail {
+  color: var(--muted);
+}
+
+.stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.stats-table th {
+  text-align: left;
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.stats-table th,
+.stats-table td {
+  padding: 7px 14px;
+}
+
+.stats-table tbody tr {
+  border-top: 1px solid var(--line);
+}
+
+.stats-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 좁은 창에서 표가 카드 밖으로 잘리지 않게 카드 안에서 옆으로 민다. */
+.group:has(> .stats-table) {
+  overflow-x: auto;
+}
+
+.stats-table tr.linked:hover {
+  background: var(--bg);
+}
+
+.group-empty {
+  margin: 0;
+  padding: 12px 14px;
+  color: var(--muted);
+}
+
+@media (max-width: 900px) {
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .stats-charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* 설정 창의 입력 칸 테두리. 알약·미리보기 창은 그대로 --line 이다. */

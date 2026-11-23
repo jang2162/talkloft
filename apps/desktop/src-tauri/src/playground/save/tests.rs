@@ -1,0 +1,537 @@
+//! 「프로필로 저장」 시험(D-69, playground.md 「프로필로 저장」). 임시 폴더의 `Runtime` 으로 저장 단추와 같은 길(잠금 안에서
+//! 바꿀 것 만들기 → 쓰기 경로, 출처 `playground`)을 지난다. 실제 사용자 설정 DB 는 쓰지 않는다.
+
+use std::ffi::OsString;
+use std::path::Path;
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use talkloft_config::settings::{Change, Entry, Settings};
+use talkloft_config::{KeyPath, Platform};
+use talkloft_engine::supervisor::SupervisorOptions;
+use talkloft_runtime::secrets::MemorySecretStore;
+use talkloft_runtime::settings::Edit;
+use talkloft_runtime::{Paths, Runtime, RuntimeOptions, Secrets, SettingsSource};
+use talkloft_store::SettingsChangeSource;
+
+use super::*;
+use crate::playground::{PlaygroundReplacement, start_of};
+
+fn start(root: &Path) -> Runtime {
+    let options = RuntimeOptions {
+        paths: Paths::new(root.join("data")),
+        platform: Platform::MacOs,
+        secrets: Secrets::new(Arc::new(MemorySecretStore::new()), |_| None::<OsString>),
+        resource_dir: None,
+        engine: SupervisorOptions::default(),
+        settings: SettingsSource::Database,
+    };
+    let runtime = Runtime::start(options).unwrap().0;
+    let body = json!({
+        "name": "메신저",
+        "match": { "macos_bundle": ["com.tinyspeck.slackmacgap"] },
+        "hotkey": "ctrl+alt+m",
+        "llm": { "style": "casual", "instructions": "반말 그대로" },
+        "stt": { "language": "ko" },
+        "output": { "press_enter": true }
+    });
+    let Value::Object(body) = body else {
+        unreachable!()
+    };
+    runtime
+        .write_settings(Edit::Screen(Change::AddProfile(Entry {
+            key: "chat".into(),
+            body,
+        })))
+        .unwrap();
+    runtime
+}
+
+fn stored(runtime: &Runtime) -> Settings {
+    runtime.stored_settings().unwrap().settings
+}
+
+fn body(runtime: &Runtime, id: &str) -> Map<String, Value> {
+    stored(runtime)
+        .profiles
+        .items
+        .iter()
+        .find(|e| e.key == id)
+        .map(|e| e.body.clone())
+        .unwrap_or_else(|| panic!("`{id}` 프로필이 없다"))
+}
+
+/// 시작 프로필을 골랐을 때 화면이 받은 값으로 만든 저장 창 입력(아직 아무 칸도 바꾸지 않음).
+fn start_input(
+    runtime: &Runtime,
+    profile: Option<&str>,
+    target: PlaygroundSaveTarget,
+) -> PlaygroundSaveInput {
+    let start = start_of(&runtime.stored_settings().unwrap(), profile).unwrap();
+    PlaygroundSaveInput {
+        profile_id: start.profile_id.clone(),
+        profile_digest: start.profile_digest.clone(),
+        rules_digest: start.rules_digest.clone(),
+        start: start.fields.clone(),
+        fields: start.fields,
+        start_rules: start.common.rules.clone(),
+        common: start.common,
+        include_common: false,
+        target,
+    }
+}
+
+fn new_target(name: &str, id: &str) -> PlaygroundSaveTarget {
+    PlaygroundSaveTarget::New {
+        name: name.into(),
+        id: id.into(),
+    }
+}
+
+fn save(runtime: &Runtime, input: &PlaygroundSaveInput) -> PlaygroundSaved {
+    save_with(
+        |make| runtime.write_settings_playground(make),
+        input,
+        Platform::MacOs,
+    )
+    .unwrap()
+}
+
+fn refusal(saved: PlaygroundSaved) -> PlaygroundSaveRefusal {
+    match saved {
+        PlaygroundSaved::Refused { reason, .. } => reason,
+        other => panic!("거부해야 한다: {other:?}"),
+    }
+}
+
+fn changes(runtime: &Runtime) -> Vec<talkloft_store::SettingsChange> {
+    runtime.settings_changes(50).unwrap()
+}
+
+/// 새로 만들기: 시작 프로필을 복사하고 바꾼 칸을 얹는다. 대상 앱(`match`)·전용 단축키(`hotkey`)는 비운다. 시작 프로필은
+/// 그대로이고 변경 기록 한 줄(출처 `playground`)이 남는다.
+#[test]
+fn a_new_profile_copies_the_start_profile_without_its_apps_or_hotkey() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let messenger = body(&runtime, "chat");
+    let mut input = start_input(
+        &runtime,
+        Some("chat"),
+        new_target("메신저 대화체", "mesinjeo_daehwache"),
+    );
+    input.fields.instructions = "반말 그대로. 종결 어미는 말한 그대로 둔다.".into();
+    let PlaygroundSaved::Saved {
+        profile_id,
+        change_id,
+        ..
+    } = save(&runtime, &input)
+    else {
+        panic!("저장해야 한다");
+    };
+    assert_eq!(profile_id, "mesinjeo_daehwache");
+    let created = body(&runtime, "mesinjeo_daehwache");
+    assert_eq!(created["name"], "메신저 대화체");
+    assert_eq!(
+        created["llm"]["style"], "casual",
+        "시작 프로필의 값을 복사한다"
+    );
+    assert_eq!(
+        created["llm"]["instructions"],
+        "반말 그대로. 종결 어미는 말한 그대로 둔다."
+    );
+    assert_eq!(created["output"]["press_enter"], true);
+    assert!(!created.contains_key("match"), "대상 앱은 비운다");
+    assert!(!created.contains_key("hotkey"), "전용 단축키는 비운다");
+    assert_eq!(body(&runtime, "chat"), messenger, "시작 프로필은 그대로");
+    let records = changes(&runtime);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].source, SettingsChangeSource::Playground);
+    assert_eq!(records[0].kinds, ["profiles"]);
+    assert_eq!(
+        change_id.as_deref(),
+        Some(records[0].id.to_string().as_str())
+    );
+}
+
+/// 덮어쓰기: 바꾼 프로필 칸만 쓴다. 뜻은 프로필 화면과 같다(「기본 따름」은 키를 지운다).
+#[test]
+fn an_overwrite_writes_only_the_changed_profile_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let mut input = start_input(&runtime, Some("chat"), PlaygroundSaveTarget::Overwrite);
+    input.fields.style = Some("polished".into());
+    input.fields.language.follows = true;
+    assert_eq!(
+        changed_profile_fields(&input.start, &input.fields),
+        vec![ProfileField::Language, ProfileField::Style]
+    );
+    assert!(
+        matches!(save(&runtime, &input), PlaygroundSaved::Saved { profile_id, .. } if profile_id == "chat")
+    );
+    let saved = body(&runtime, "chat");
+    assert_eq!(saved["llm"]["style"], "polished");
+    assert!(
+        saved.get("stt").and_then(|s| s.get("language")).is_none(),
+        "기본 따름은 키를 지운다"
+    );
+    assert_eq!(
+        saved["llm"]["instructions"], "반말 그대로",
+        "바꾸지 않은 칸은 그대로"
+    );
+    assert_eq!(saved["hotkey"], "ctrl+alt+m");
+    assert_eq!(
+        saved["match"]["macos_bundle"][0],
+        "com.tinyspeck.slackmacgap"
+    );
+}
+
+/// 덮어쓰기는 실험을 시작할 때 읽은 프로필 해시를 묶는다. 그사이 설정 화면(이나 에이전트)이 바꿨으면 쓰지 않는다.
+#[test]
+fn an_overwrite_is_refused_when_the_profile_changed_since_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let mut input = start_input(&runtime, Some("chat"), PlaygroundSaveTarget::Overwrite);
+    input.fields.style = Some("polished".into());
+    runtime
+        .write_settings(Edit::Screen(Change::SetProfileKey {
+            id: "chat".into(),
+            path: KeyPath::parse("name"),
+            value: json!("메신저 2"),
+        }))
+        .unwrap();
+    let before = stored(&runtime);
+    assert_eq!(
+        refusal(save(&runtime, &input)),
+        PlaygroundSaveRefusal::ProfileChanged
+    );
+    assert!(stored(&runtime) == before, "아무것도 쓰지 않는다");
+    assert!(changes(&runtime).is_empty());
+    // 다른 프로필이 바뀐 것은 상관없다.
+    let fresh = {
+        let mut i = start_input(&runtime, Some("chat"), PlaygroundSaveTarget::Overwrite);
+        i.fields.style = Some("polished".into());
+        i
+    };
+    runtime
+        .write_settings(Edit::Screen(Change::AddProfile(Entry {
+            key: "other".into(),
+            body: Map::new(),
+        })))
+        .unwrap();
+    assert!(matches!(
+        save(&runtime, &fresh),
+        PlaygroundSaved::Saved { .. }
+    ));
+}
+
+/// 공통 칸은 「모든 프로필에 적용되는 것」을 켰을 때만 쓴다. 켜면 프로필과 한 기록에 들고 되돌리기 한 번이 함께 되돌린다.
+#[test]
+fn common_fields_are_written_only_when_turned_on_and_undo_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let original = stored(&runtime);
+    let mut input = start_input(&runtime, Some("chat"), PlaygroundSaveTarget::Overwrite);
+    input.fields.style = Some("polished".into());
+    input.common.rules = "- 「어」「그」 같은 군소리는 지운다.".into();
+    input.common.replacements_add = vec![PlaygroundReplacement {
+        pattern: "타우리".into(),
+        to: "Tauri".into(),
+    }];
+    assert!(matches!(
+        save(&runtime, &input),
+        PlaygroundSaved::Saved { .. }
+    ));
+    let off = stored(&runtime);
+    assert_eq!(
+        off.prompt_rules, original.prompt_rules,
+        "꺼져 있으면 공통 지침을 쓰지 않는다"
+    );
+    assert_eq!(
+        off.dictionary, original.dictionary,
+        "꺼져 있으면 치환을 쓰지 않는다"
+    );
+    assert_eq!(changes(&runtime)[0].kinds, ["profiles"]);
+
+    let mut on = start_input(&runtime, Some("chat"), PlaygroundSaveTarget::Overwrite);
+    on.fields.instructions = "짧게".into();
+    on.common = input.common.clone();
+    on.include_common = true;
+    let before_on = stored(&runtime);
+    assert!(matches!(save(&runtime, &on), PlaygroundSaved::Saved { .. }));
+    let saved = stored(&runtime);
+    assert_eq!(
+        saved.prompt_rules.as_deref(),
+        Some("- 「어」「그」 같은 군소리는 지운다.")
+    );
+    assert!(
+        saved
+            .dictionary
+            .replacements
+            .iter()
+            .any(|e| e.key == "타우리" && e.body["to"] == "Tauri")
+    );
+    let record = changes(&runtime)[0].clone();
+    assert_eq!(record.source, SettingsChangeSource::Playground);
+    assert_eq!(record.kinds, ["profiles", "dictionary", "prompt_rules"]);
+    runtime.write_settings(Edit::Undo(record.id)).unwrap();
+    assert!(
+        stored(&runtime) == before_on,
+        "프로필·공통 지침·사전이 함께 돌아간다"
+    );
+}
+
+/// 공통 지침을 함께 쓸 때는 시작 때 읽은 공통 지침 해시도 묶는다. 거부 까닭은 프로필과 구별된다.
+#[test]
+fn saving_the_rules_is_refused_when_they_changed_since_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let mut input = start_input(&runtime, Some("chat"), PlaygroundSaveTarget::Overwrite);
+    input.include_common = true;
+    input.common.rules = "- 새 지침".into();
+    let mut changed = stored(&runtime);
+    changed.prompt_rules = Some("- 다른 곳에서 고친 지침".into());
+    runtime
+        .write_settings(Edit::Screen(Change::ReplaceParts(vec![
+            changed.part(talkloft_config::settings::Part::PromptRules),
+        ])))
+        .unwrap();
+    assert_eq!(
+        refusal(save(&runtime, &input)),
+        PlaygroundSaveRefusal::RulesChanged
+    );
+    // 공통 지침을 바꾸지 않았으면(치환만) 공통 지침 해시는 보지 않는다.
+    input.common.rules = input.start_rules.clone();
+    input.common.replacements_add = vec![PlaygroundReplacement {
+        pattern: "타우리".into(),
+        to: "Tauri".into(),
+    }];
+    assert!(matches!(
+        save(&runtime, &input),
+        PlaygroundSaved::Saved { .. }
+    ));
+}
+
+/// 「프로필 없음」으로 시작하면 덮어쓸 프로필이 없다. 새로 만들기는 빈 본문에 이름과 바꾼 칸이다.
+#[test]
+fn starting_without_a_profile_can_only_make_a_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let mut over = start_input(&runtime, None, PlaygroundSaveTarget::Overwrite);
+    over.fields.style = Some("casual".into());
+    assert_eq!(
+        refusal(save(&runtime, &over)),
+        PlaygroundSaveRefusal::NoProfile
+    );
+    let mut new = start_input(&runtime, None, new_target("회의록", "hoeuirok"));
+    new.fields.style = Some("casual".into());
+    assert!(matches!(
+        save(&runtime, &new),
+        PlaygroundSaved::Saved { .. }
+    ));
+    assert_eq!(
+        body(&runtime, "hoeuirok"),
+        json!({ "name": "회의록", "llm": { "style": "casual" } })
+            .as_object()
+            .unwrap()
+            .clone()
+    );
+}
+
+/// 새로 만들기는 저장 창이 보인 `id` 가 그사이 생겼으면(대소문자 무시) 쓰지 않는다. 빈 이름도 쓰지 않는다.
+#[test]
+fn a_new_profile_is_refused_when_its_id_was_taken_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let new = start_input(
+        &runtime,
+        Some("chat"),
+        new_target("메신저 대화체", "Messenger"),
+    );
+    let before = stored(&runtime);
+    assert_eq!(
+        refusal(save(&runtime, &new)),
+        PlaygroundSaveRefusal::IdTaken
+    );
+    let blank = start_input(&runtime, Some("chat"), new_target("  ", "x"));
+    assert_eq!(
+        refusal(save(&runtime, &blank)),
+        PlaygroundSaveRefusal::NameEmpty
+    );
+    assert!(stored(&runtime) == before);
+    assert!(changes(&runtime).is_empty());
+}
+
+/// 바꾼 것이 없는 덮어쓰기는 쓰지 않는다(빈 변경 기록을 남기지 않는다).
+#[test]
+fn an_overwrite_without_changes_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let input = start_input(&runtime, Some("chat"), PlaygroundSaveTarget::Overwrite);
+    assert_eq!(
+        refusal(save(&runtime, &input)),
+        PlaygroundSaveRefusal::Nothing
+    );
+    assert!(changes(&runtime).is_empty());
+}
+
+/// 저장 전 확인: 변경 전은 시작 프로필 그대로, 변경 후는 저장할 값. 공통 칸은 켰을 때만 얹고 기기 칸은 늘 내장값이다.
+#[test]
+fn the_save_check_compares_the_stored_start_with_what_would_be_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let start = start_of(&runtime.stored_settings().unwrap(), Some("chat")).unwrap();
+    let mut fields = start.fields.clone();
+    fields.style = Some("polished".into());
+    let mut common = start.common.clone();
+    common.rules = "- 새 지침".into();
+    common.replacements_add = vec![PlaygroundReplacement {
+        pattern: "타우리".into(),
+        to: "Tauri".into(),
+    }];
+    let mut check = PlaygroundSaveCheckInput {
+        profile_id: Some("chat".into()),
+        fields,
+        common,
+        include_common: false,
+    };
+    let (before, after) = check_values(&check);
+    assert_eq!(
+        before,
+        PlaygroundValues {
+            profile_id: Some("chat".into()),
+            ..Default::default()
+        }
+    );
+    assert_eq!(
+        after.profile.as_ref().unwrap().style.as_deref(),
+        Some("polished")
+    );
+    assert_eq!(after.rules, None);
+    assert!(after.replacements_add.is_empty());
+    assert_eq!(after.weak_min_dbfs, None);
+    check.include_common = true;
+    let (_, after) = check_values(&check);
+    assert_eq!(after.rules.as_deref(), Some("- 새 지침"));
+    assert_eq!(after.replacements_add.len(), 1);
+    assert_eq!(
+        after.weak_min_dbfs, None,
+        "기기 칸은 저장 전 확인에도 쓰지 않는다"
+    );
+}
+
+/// 플레이그라운드에서 설정 DB 에 쓰는 길은 저장 창의 저장 단추(`playground_save`) 하나다. 다른 명령(시작값·발화 목록·예상
+/// 호출 수·실행·조립된 프롬프트·저장 전 확인)은 쓰기 경로를 부르지 않는다.
+///
+/// 이 시험은 두 파일의 글자만 본다 — 다른 모듈의 함수를 거친 쓰기, `playground/` 아래 새 파일은 보지 않는다. 그 몫은
+/// 명령 본문을 실제로 돌리는 `the_commands_before_saving_leave_the_settings_db_untouched` 다.
+#[test]
+fn only_the_save_button_writes_the_settings_db() {
+    let source = include_str!("../../playground.rs")
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let writes: Vec<&str> = source.matches("write_settings").collect();
+    assert_eq!(writes.len(), 1, "쓰기 경로를 부르는 곳은 하나다");
+    let at = source.find("write_settings").unwrap();
+    let command = source[..at].rfind("pub async fn ").unwrap();
+    assert!(source[command..].starts_with("pub async fn playground_save("));
+    let edits = [
+        "Edit::Screen",
+        "Edit::Import",
+        "Edit::Onboarding",
+        "Edit::ContentDebug",
+        "Edit::Undo",
+        "Edit::AgentApply",
+    ];
+    assert!(
+        !edits.iter().any(|e| source.contains(e)),
+        "다른 쓰기 경로를 쓰지 않는다"
+    );
+    assert!(
+        !source.contains("Store::open("),
+        "기록 DB 는 읽기 전용으로만 연다"
+    );
+    // 주석(문서)은 이름을 가리킬 뿐이라 뺀다.
+    let code = |text: &str| -> String {
+        text.lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let save = code(include_str!("../save.rs"));
+    assert!(!edits.iter().any(|e| save.contains(e)));
+    assert!(
+        !save.contains("write_settings"),
+        "쓰는 것은 명령이 넘긴 `write` 뿐이다"
+    );
+}
+
+/// 저장 단추 말고 플레이그라운드 명령들이 부르는 본문(시작값·발화 목록·예상 호출 수·조립된 프롬프트·실행·저장 전 확인의
+/// 계획과 실행)을 임시 `Runtime` 위에서 돌린다. 뒤에도 변경 기록이 비어 있고 저장된 설정이 그대로다.
+#[tokio::test]
+async fn the_commands_before_saving_leave_the_settings_db_untouched() {
+    use talkloft_core::CancelToken;
+    use talkloft_runtime::playground::{AssemblyChains, RunFiles};
+
+    use crate::playground::{
+        PlaygroundFrom, PlaygroundRunInput, PlaygroundSourceInput, PlaygroundVariantInput,
+        check_plan_in, estimate_in, plan_check, plan_in, start_in, stored as stored_set,
+        utterances_in,
+    };
+    use crate::settings_screen::profiles::ProfileLlmMethod;
+
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let settings = stored(&runtime);
+    assert!(changes(&runtime).is_empty());
+
+    let start = start_in(&runtime, Some("chat")).unwrap();
+    assert!(start_in(&runtime, None).is_ok());
+    assert!(utterances_in(&runtime, 20).unwrap().is_empty());
+    let mut fields = start.fields.clone();
+    // 정리를 끄면 LLM 을 부르지 않고 실행이 끝난다(네트워크 없음).
+    fields.llm_method = Some(ProfileLlmMethod::Off);
+    fields.instructions = "실험 지시문".into();
+    let variant = PlaygroundVariantInput {
+        name: "now".into(),
+        profile_id: start.profile_id.clone(),
+        fields: fields.clone(),
+        common: start.common.clone(),
+        weak_dbfs: Some(-30.0),
+    };
+    let input = PlaygroundRunInput {
+        variants: vec![variant.clone()],
+        source: PlaygroundSourceInput::Text {
+            text: "리액트 훅 얘기".into(),
+            from: PlaygroundFrom::Replace,
+            context: None,
+        },
+    };
+    estimate_in(&runtime, &input).unwrap();
+    crate::playground::assembled_prompt(&stored_set(&runtime).unwrap(), &variant).unwrap();
+    let chains = AssemblyChains::new(runtime.secrets().clone());
+    let sink = RunFiles::in_data_dir(&runtime.paths().data_dir);
+    plan_in(&runtime, &input)
+        .unwrap()
+        .run_cancellable(false, &chains, None, &sink, CancelToken::new())
+        .await
+        .unwrap();
+
+    let check = PlaygroundSaveCheckInput {
+        profile_id: start.profile_id.clone(),
+        fields,
+        common: start.common.clone(),
+        include_common: true,
+    };
+    check_plan_in(&runtime, &check).unwrap();
+    plan_check(&runtime, &check)
+        .unwrap()
+        .run(false, &chains, &sink, &talkloft_eval::EvalScorer)
+        .await
+        .unwrap();
+
+    assert!(changes(&runtime).is_empty(), "변경 기록이 비어 있다");
+    assert_eq!(stored(&runtime), settings, "저장된 설정이 그대로다");
+}

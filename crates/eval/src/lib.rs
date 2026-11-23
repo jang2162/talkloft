@@ -27,6 +27,7 @@ mod playback;
 mod record;
 mod report;
 mod score;
+mod scorer;
 mod sensitive_serde;
 mod summary;
 mod tone;
@@ -64,6 +65,7 @@ pub use score::{
     ItemKey, ItemMetrics, ItemResult, REVIEW_CER_THRESHOLD, Scoring, StageRatios, score_item,
     score_outputs,
 };
+pub use scorer::EvalScorer;
 pub use summary::{
     Aggregate, Latency, Measured, MetricRow, RunSummary, StageMeasured, Summary, Unit, WORST_ITEMS,
     WorstItem,

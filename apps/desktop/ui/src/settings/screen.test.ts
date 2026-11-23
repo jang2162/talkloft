@@ -131,6 +131,7 @@ test("미리보기: 몫별 더함·바뀜·지움 수와 항목, 순서 바뀜�
 test("변경 기록의 종류와 몫 이름", () => {
   assert.equal(changeSourceLabel("import"), "가져오기");
   assert.equal(changeSourceLabel("agent_apply"), "에이전트 제안 적용");
+  assert.equal(changeSourceLabel("playground"), "플레이그라운드");
   assert.equal(changeSourceLabel("undo"), "되돌리기");
   assert.equal(partLabel("config"), "기기 설정");
   assert.equal(partLabel("prompt_examples"), "프롬프트 예시");

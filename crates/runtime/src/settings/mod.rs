@@ -181,7 +181,7 @@ pub struct Written {
     pub before: Settings,
     /// 커밋한 설정. 실행 중 설정을 이것으로 바꾼다.
     pub loaded: LoadedSettings,
-    /// 남긴 변경 기록(가져오기·에이전트 적용·되돌리기).
+    /// 남긴 변경 기록(가져오기·에이전트 적용·플레이그라운드 저장·되돌리기).
     pub change: Option<SettingsChange>,
 }
 
@@ -272,6 +272,45 @@ pub fn write_agent_apply(
             if !outside.is_empty() {
                 return Err(WriteError::Rejected(format!(
                     "에이전트 제안은 사용자 층만 바꾼다. 사용자 층 밖 몫({})은 쓰지 않는다",
+                    outside.join(", ")
+                )));
+            }
+            Ok((change, parts))
+        },
+    )
+}
+
+/// 플레이그라운드가 쓰는 몫(D-69 「프로필로 저장」): 프로필과 공통 칸(공통 지침·사전). 기기 설정은 쓰지 않는다 — 기기
+/// 칸(약한 조각 문턱)은 실험에서만 쓴다.
+pub const PLAYGROUND_PARTS: [Part; 3] = [Part::Profiles, Part::Dictionary, Part::PromptRules];
+
+/// 설정 창 플레이그라운드의 「프로필로 저장」(D-69, playground.md 「프로필로 저장」). [`write`] 와 같은 쓰기 경로이고
+/// 변경 기록 출처는 `playground` 다(저장 단추 한 번이 기록 한 줄, 되돌리기는 [`Edit::Undo`]). 바꿀 것은 쓰기 잠금을
+/// 잡고 다시 읽은 저장된 값으로 `make` 가 만든다 — 덮어쓰기가 묶은 해시와 새 프로필 `id` 의 겹침을 그 자리에서 보고,
+/// 어긋나면 `make` 가 거부한다([`WriteError::Rejected`], 아무것도 쓰지 않음). 기록의 몫은 바꿀 것이 건드리는 몫이고,
+/// [`PLAYGROUND_PARTS`] 밖이면 거부한다.
+pub fn write_playground(
+    store: &mut SettingsStore,
+    device_id: DeviceId,
+    platform: Platform,
+    make: impl FnOnce(&Settings) -> Result<Change, String>,
+) -> Result<Written, WriteError> {
+    write_inner(
+        store,
+        device_id,
+        platform,
+        Some(SettingsChangeSource::Playground),
+        |_, before| {
+            let change = make(before).map_err(WriteError::Rejected)?;
+            let parts = parts_of(&change);
+            let outside: Vec<&str> = parts
+                .iter()
+                .filter(|part| !PLAYGROUND_PARTS.contains(part))
+                .map(|part| part.name())
+                .collect();
+            if !outside.is_empty() {
+                return Err(WriteError::Rejected(format!(
+                    "플레이그라운드 저장은 프로필·공통 지침·사전만 바꾼다. 그 밖의 몫({})은 쓰지 않는다",
                     outside.join(", ")
                 )));
             }
@@ -523,6 +562,14 @@ impl SettingsDb {
     /// 쓰기 경로([`write`]).
     pub fn write(&mut self, edit: Edit) -> Result<Written, WriteError> {
         write(&mut self.store, self.device_id, self.platform, edit)
+    }
+
+    /// 플레이그라운드 「프로필로 저장」([`write_playground`]).
+    pub fn write_playground(
+        &mut self,
+        make: impl FnOnce(&Settings) -> Result<Change, String>,
+    ) -> Result<Written, WriteError> {
+        write_playground(&mut self.store, self.device_id, self.platform, make)
     }
 
     /// 다른 연결이 커밋했으면(`PRAGMA data_version` 이 바뀌었으면) 다시 읽는다. 바뀌지 않았으면 `None`. 앱은 2초마다

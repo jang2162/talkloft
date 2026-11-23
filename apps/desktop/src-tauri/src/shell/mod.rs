@@ -458,6 +458,21 @@ impl Services {
         Ok(written)
     }
 
+    /// 플레이그라운드 「프로필로 저장」의 쓰기 경로(출처 `playground`, D-69). 저장 창의 저장 단추만 부른다
+    /// (`playground::playground_save`). 뒤처리는 [`Self::write_settings`] 와 같다.
+    pub fn write_settings_playground(
+        &self,
+        make: impl FnOnce(
+            &talkloft_config::settings::Settings,
+        ) -> Result<talkloft_config::settings::Change, String>,
+    ) -> Result<SettingsWritten, SettingsWriteError> {
+        let _reloading = lock(&self.reload_lock);
+        let before = self.runtime.assembly();
+        let written = self.runtime.write_settings_playground(make)?;
+        self.after_settings_change(&before, &written.outcome, ReloadSource::Window);
+        Ok(written)
+    }
+
     /// 설정 창에서 API 키를 넣거나 지운 뒤: 설정 DB와 키를 다시 읽어 구성을 바꾼다(`Runtime::reload`). 설정 값은 그대로라
     /// 쓰기 경로를 지나지 않는다.
     pub fn reload_keys(&self) -> ConfigReloaded {

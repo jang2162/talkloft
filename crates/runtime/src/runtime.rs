@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use talkloft_audio::{AudioCapture, AudioError, LevelCallback, VadResources};
-use talkloft_config::settings::Settings;
+use talkloft_config::settings::{Change, Settings};
 use talkloft_config::{Diagnostic, Diagnostics, Platform};
 use talkloft_core::TraceRecorder;
 use talkloft_engine::TranscribeCppStt;
@@ -281,6 +281,29 @@ impl Runtime {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .write(edit)?;
+        let outcome = self.replace(Ok(written.loaded.clone()));
+        Ok(SettingsWritten { written, outcome })
+    }
+
+    /// 플레이그라운드 「프로필로 저장」을 쓰기 경로로 쓰고 실행 중 설정을 바꾼다([`write_settings`](Self::write_settings)
+    /// 와 같다, 출처 `playground`). `make` 는 쓰기 잠금 안에서 다시 읽은 저장된 값을 받는다
+    /// ([`crate::settings::write_playground`]).
+    pub fn write_settings_playground(
+        &self,
+        make: impl FnOnce(&Settings) -> Result<Change, String>,
+    ) -> Result<SettingsWritten, SettingsWriteError> {
+        let db = self
+            .settings
+            .as_ref()
+            .ok_or(SettingsWriteError::NoDatabase)?;
+        let _reloading = self
+            .reload_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let written = db
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .write_playground(make)?;
         let outcome = self.replace(Ok(written.loaded.clone()));
         Ok(SettingsWritten { written, outcome })
     }

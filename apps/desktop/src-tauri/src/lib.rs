@@ -112,6 +112,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             playground::playground_estimate,
             playground::playground_prompt,
             playground::playground_run,
+            playground::playground_save_check_plan,
+            playground::playground_save_check,
+            playground::playground_save,
         ])
         .events(collect_events![
             events::PillState,

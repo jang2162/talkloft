@@ -44,7 +44,7 @@ enum SettingsCommand {
     Schema(SchemaArgs),
     /// 몫 파일을 가져온다. --yes 없이는 무엇이 바뀌는지만 보인다
     Import(ImportArgs),
-    /// 가져오기·에이전트 적용·되돌리기의 변경 기록(최근 50개)
+    /// 가져오기·에이전트 적용·플레이그라운드 저장·되돌리기의 변경 기록(최근 50개)
     History(HistoryArgs),
     /// 변경 기록 하나를 되돌린다. --yes 없이는 무엇이 바뀌는지만 보인다
     Undo(UndoArgs),

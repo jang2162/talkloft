@@ -351,10 +351,12 @@ ulid_id!(
 );
 
 string_enum!(
-    /// `settings_change.source` (storage.md 「설정 DB」).
+    /// `settings_change.source` (storage.md 「설정 DB」). `playground` 는 설정 창 플레이그라운드의 「프로필로 저장」
+    /// (D-69)이다.
     SettingsChangeSource {
         Import => "import",
         AgentApply => "agent_apply",
         Undo => "undo",
+        Playground => "playground",
     }
 );

@@ -64,6 +64,8 @@ flowchart TB
     app --> core
     app --> store
     app --> config
+    app --> eval
+    app --> llm
     cli --> runtime
     cli --> mcp
     cli --> eval
@@ -103,6 +105,8 @@ flowchart TB
 - `app --> audio`: 녹음기(`RecordingSource`), 음량 콜백, 입력 장치 목록.
 - `app --> core`: 받아쓰기 흐름(녹음 세션, 프로필 결정, 트레이스).
 - `app --> store`: 기록 화면 조회와 수정 로그 저장.
+- `app --> eval`: 플레이그라운드 「프로필로 저장」의 저장 전 확인이 `prompt propose` 의 회귀 확인과 같은 채점기(`talkloft_eval::EvalScorer`, CER·영어 용어 판정)를 쓴다. 채점기는 eval 에 하나만 두고 CLI 와 앱이 함께 쓴다.
+- `app --> llm`: 설정 화면의 연결 확인이 llm 의 함수를 바로 부른다. LLM 화면은 서버 주소 검사·모델 목록 받기(`list_models`)·API 키 확인 요청(`provider_from_config`), 원격 STT 화면은 연결 확인(`check_connection`)이고, 둘 다 주소의 호스트·루프백 판정(`url_host`·`is_loopback_url`)을 쓴다.
 - `app --> config`: 로그를 걸기 전에 설정의 `logging` 절 읽기(CLI와 같은 이유), 프로필 출력 설정 타입, 설정 화면이 바꿀 값의 키 경로, 모델 받기 화면의 설정 조회.
 
 의존 방향은 다시 잴 수 있다: `cargo metadata --format-version 1 --no-deps`의 `packages[].dependencies` 중 talkloft 크레이트끼리의 간선이 위 그림과 같아야 한다.

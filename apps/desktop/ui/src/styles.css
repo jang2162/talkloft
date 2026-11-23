@@ -4187,6 +4187,182 @@ dialog.small-dialog summary {
   font-size: 11.5px;
 }
 
+/* 「프로필로 저장」 창(PlaygroundSave.tsx, 시안 「2. 프로필로 저장」). 묶음 카드 셋: 프로필에 들어가는 것, 모든 프로필에
+ * 적용되는 것, 저장 전 확인. */
+dialog.pg-save {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  padding: 18px 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--fg);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25);
+}
+
+dialog.pg-save::backdrop {
+  background: rgba(0, 0, 0, 0.3);
+}
+
+dialog.pg-save h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.pg-save-sub {
+  margin: 2px 0 10px;
+  font-size: 12.5px;
+}
+
+.pg-save-choice {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.pg-save-choice label {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.pg-save-choice label.checked {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--accent-soft);
+}
+
+.pg-save-choice label.disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+/* 라디오는 숨겼으므로 포커스 표시는 칸이 받는다. */
+.pg-save-choice label:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.pg-save-choice small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.pg-save-sec {
+  display: block;
+  margin: 14px 4px 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.pg-save-group {
+  margin-top: 10px;
+}
+
+.pg-save-sec + .pg-save-group {
+  margin-top: 0;
+}
+
+.pg-save-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 9px 14px;
+  min-height: 40px;
+}
+
+.pg-save-item + .pg-save-item {
+  border-top: 1px solid var(--line);
+}
+
+.pg-save-item > span:first-child {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.pg-save-item input[type="text"] {
+  width: 220px;
+}
+
+.pg-save-item.hint,
+p.pg-save-item {
+  font-size: 12.5px;
+}
+
+.pg-save-key {
+  flex: 0 0 96px !important;
+  color: var(--muted);
+}
+
+.pg-save-diff span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pg-save-check {
+  align-items: flex-start;
+}
+
+.pg-save-check b {
+  display: block;
+  font-weight: 500;
+}
+
+.pg-save-check small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.pg-save-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+}
+
+.pg-save-result {
+  flex-wrap: wrap;
+}
+
+.pg-save-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1 1 0;
+}
+
+.pg-save .chip.tone-ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+/* 확인한 뒤 값이 바뀐 결과. 투명도 대신 글자색을 흐린다(대비, A 판단 기록 「흐린 글의 대비」). */
+.pg-save-chips.stale .chip {
+  background: var(--bg);
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.pg-save-foot {
+  margin: 10px 4px 0;
+  font-size: 12px;
+}
+
+.pg-save .callout {
+  margin-top: 10px;
+}
+
 /* 검사 결과 칩의 통과 색. 공통 칩에는 ok 가 없어 이 화면에만 둔다. */
 .pg-chips .chip.tone-ok {
   background: var(--ok-soft);

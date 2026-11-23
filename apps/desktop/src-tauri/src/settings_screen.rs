@@ -963,7 +963,7 @@ pub struct ChangeView {
     pub id: String,
     /// 사용자 시간대(`2026-10-14 15:00:00`).
     pub at_local: String,
-    /// `import`·`agent_apply`·`undo`.
+    /// `import`·`agent_apply`·`playground`·`undo`.
     pub source: String,
     pub kinds: Vec<String>,
 }

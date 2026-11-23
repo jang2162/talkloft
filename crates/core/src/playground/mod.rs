@@ -20,6 +20,7 @@ mod patch;
 mod prompt_view;
 mod proposal;
 mod query;
+mod save;
 mod trace_view;
 mod variant;
 
@@ -51,6 +52,10 @@ pub use query::{
     tone_changed,
 };
 pub(crate) use query::{fell_back_parts, json_column, tone_changed_parts};
+pub use save::{
+    SAVE_CHECK_TRACES, SaveCheck, SaveCheckPlan, plan_save_check, profile_digest, rules_digest,
+    save_check_traces,
+};
 pub use trace_view::{
     civil_from_days, format_utc, load_trace, trace_detail, trace_diff, trace_list_json,
 };

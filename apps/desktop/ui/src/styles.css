@@ -1,14 +1,22 @@
 /*
- * 설정 창과 녹음 알약이 같이 쓰는 모양. 글꼴은 시스템 글꼴(앱 창이라 웹 글꼴을 받지 않는다).
+ * 세 창(설정·녹음 알약·미리보기 패널)이 같이 쓰는 모양. 글꼴은 시스템 글꼴(앱 창이라 웹 글꼴을 받지 않는다).
  * 글자색은 바탕에 대해 4.5:1 이상이 되게 골랐다(--muted 포함). 강조색은 글자로 쓰이므로 밝은 모양에서 진하게 둔다.
+ *
+ * 중립색은 보라 쪽으로 살짝 기울인다(D-68 「유지」, 값은 시안의 `.A`). 글자에 쓰는 --muted 는 --bg·--panel·--side·
+ * --pill-bg 위에서 4.5:1 이상이다. --line 은 카드·줄 구분선이라 옅고, 조작하는 칸의 테두리(입력 칸·분할 버튼)는 비텍스트
+ * 기준 3:1 을 넘는 --line-strong 을 쓴다(밝음 3.15~3.63, 다크 3.51~3.99:1). 시안의 흐린 글자색(#8b889a)은 바탕 위에서
+ * 3.2:1 이라 쓰지 않는다.
  */
 :root {
   color-scheme: light dark;
-  --bg: #f3f4f7;
+  --bg: #f7f7fa;
+  --side: #efeef4;
   --panel: #ffffff;
-  --fg: #1b1d24;
-  --muted: #5a5f6d;
-  --line: #dcdfe6;
+  --fg: #18171f;
+  --muted: #5c5a6a;
+  --line: #e6e4ee;
+  --line-strong: #878497;
+  --shadow: 0 1px 2px rgba(24, 23, 31, 0.06), 0 6px 20px rgba(24, 23, 31, 0.08);
   --accent: #5a3fd6;
   --accent-fg: #ffffff;
   --accent-soft: #ece8fd;
@@ -21,9 +29,12 @@
   --error: #b0261d;
   --error-soft: #fbe6e3;
   --focus: #5a3fd6;
-  --pill-bg: #f4f4f7;
-  --pill-fg: #1d1d22;
-  --pill-muted: #565a66;
+  /* 알약·미리보기 패널 바탕(pill/view.ts 의 PILL_BG 와 같다). 녹음 점은 프로필 색이 아니라 늘 이 빨강이다. */
+  --pill-bg: #fcfcfe;
+  --rec: #e0302b;
+  /* 미리보기의 문장 안 차이: 넣은 말 바탕, 지운 말 바탕(글자는 --fg 그대로라 대비는 바탕 위 글자와 같다). */
+  --ins: #dff3e7;
+  --del: #fde4e1;
   /* 통계 차트 계열색(프로필·선). 바탕 위 막대·선으로 3:1 이상 */
   --chart-1: #5a3fd6;
   --chart-2: #c2410c;
@@ -42,11 +53,14 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #17181c;
-    --panel: #202127;
-    --fg: #ececf1;
-    --muted: #a3a7b3;
-    --line: #34363f;
+    --bg: #141318;
+    --side: #1a1920;
+    --panel: #211f28;
+    --fg: #eeedf3;
+    --muted: #a6a3b4;
+    --line: #302e39;
+    --line-strong: #75728a;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.45);
     --accent: #a898ff;
     --accent-fg: #17181c;
     --accent-soft: #2c2847;
@@ -59,9 +73,10 @@
     --error: #ff958a;
     --error-soft: #3d1f1d;
     --focus: #a898ff;
-    --pill-bg: #1f1f24;
-    --pill-fg: #f3f3f6;
-    --pill-muted: #a9acb8;
+    --pill-bg: #1d1c23;
+    --rec: #ff6b63;
+    --ins: #173a27;
+    --del: #45201d;
     --chart-1: #a898ff;
     --chart-2: #fb923c;
     --chart-3: #5eead4;
@@ -75,15 +90,20 @@ body {
   margin: 0;
 }
 
-/* 글자색은 :root 에서 한 번 계산돼 내려오므로, 아래에서 덮어 쓴 --fg 를 쓰려면 여기서 다시 정한다. */
+/* 설정 창은 :root 의 바탕·글자색을 그대로 쓴다. */
 body.settings-window {
   background: var(--bg);
   color: var(--fg);
 }
 
+/*
+ * 알약·패널 창은 투명하지 않아(src-tauri `shell::pill`·`shell::preview_panel` 에 `transparent` 없음) 페이지 바탕이 비면
+ * 웹뷰 기본 바탕(흰색)이 둥근 모서리 바깥 귀퉁이에 보인다. 어두운 모양에서 흰 사각이 되지 않게 알약 바탕으로 칠한다.
+ * 창을 투명하게 바꾸면 이 바탕을 `transparent` 로 되돌려야 둥근 모서리가 산다.
+ */
 body.pill-window,
 body.preview-window {
-  background: transparent;
+  background: var(--pill-bg);
   overflow: hidden;
   user-select: none;
   cursor: default;
@@ -106,35 +126,8 @@ body.preview-window {
 
 /* --- 설정 창 틀 ------------------------------------------------------------------------- */
 
-/*
- * 설정 창의 중립색은 보라 쪽으로 살짝 기울인다(D-68 「유지」, 값은 시안의 `.A`). 알약·미리보기 창도 --line·--panel 등을
- * 쓰므로 :root 를 고치지 않고 설정 창 body 에서만 덮어 쓴다 — 그 창들의 모양은 묶음 H 가 정한다.
- * 글자에 쓰는 --muted 는 --bg·--panel·--side 위에서 4.5:1 이상이다. --line 은 카드·줄 구분선이라 옅고, 조작하는 칸의 테두리
- * (입력 칸·분할 버튼)는 비텍스트 기준 3:1 을 넘는 --line-strong 을 쓴다(밝음 3.15~3.63, 다크 3.51~3.99:1). 시안의 흐린 글자색(#8b889a)은 바탕 위에서 3.2:1 이라 쓰지 않는다.
- */
 body.settings-window {
-  --bg: #f7f7fa;
-  --side: #efeef4;
-  --panel: #ffffff;
-  --fg: #18171f;
-  --muted: #5c5a6a;
-  --line: #e6e4ee;
-  --line-strong: #878497;
-  --shadow: 0 1px 2px rgba(24, 23, 31, 0.06), 0 6px 20px rgba(24, 23, 31, 0.08);
   --sidebar-w: 184px;
-}
-
-@media (prefers-color-scheme: dark) {
-  body.settings-window {
-    --bg: #141318;
-    --side: #1a1920;
-    --panel: #211f28;
-    --fg: #eeedf3;
-    --muted: #a6a3b4;
-    --line: #302e39;
-    --line-strong: #75728a;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.45);
-  }
 }
 
 .shell {
@@ -1333,23 +1326,25 @@ textarea.practice {
 }
 
 /* --- 녹음 알약 ------------------------------------------------------------------------------
- * 창(src-tauri `shell::pill` 의 WIDTH×HEIGHT, 320×60)을 가득 채운다. 프로필 색(--profile)은 점·음량 막대·테두리에만
- * 쓰고, 이름 글자는 대비가 모자라면 기본 글자색이다(pill/view.ts 의 `pillHead`).
+ * 창(src-tauri `shell::pill` 의 WIDTH×HEIGHT, 320×60)을 가득 채운다. 테두리 대신 가는 안쪽 선만 두고 떠 보이는 것은 OS 창
+ * 그림자에 맡긴다 — 창이 투명하지 않아(manual-check.md 「녹음 알약 (모양)」) CSS 바깥 그림자는 창 밖에 그려지지 않고, 창을
+ * 키우면 D-38 의 창 위치 계산이 달라진다. 프로필 색(--profile)은 이름 옆 작은 점에만 쓰고, 녹음 점은 늘 --rec 이다(D-68).
  */
 
 .pill {
   box-sizing: border-box;
+  position: relative;
   width: 100vw;
   height: 100vh;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 2px;
-  padding: 0 16px;
-  border: 1.5px solid var(--profile, var(--line));
+  gap: 3px;
+  padding: 0 14px;
   border-radius: 18px;
   background: var(--pill-bg);
-  color: var(--pill-fg);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--fg);
   font-size: 13px;
   line-height: 1.35;
   white-space: nowrap;
@@ -1359,7 +1354,7 @@ textarea.practice {
 .pill-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -1371,27 +1366,39 @@ textarea.practice {
   flex-shrink: 1;
 }
 
-.pill-dot {
+/* 녹음 점: 빨간 점과 옅은 고리. 고리가 숨 쉬듯 옅어진다(움직임 줄이기면 멈춘 고리). */
+.pill-rec {
+  position: relative;
   flex: none;
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  background: var(--profile);
-  box-shadow: 0 0 0 1px var(--pill-muted);
+  background: var(--rec);
 }
 
-.pill-recording .pill-dot {
+.pill-rec::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 2px solid var(--rec);
+  opacity: 0.3;
   animation: breathe 1.6s ease-in-out infinite;
 }
 
 @keyframes breathe {
   50% {
-    opacity: 0.35;
+    opacity: 0.08;
   }
 }
 
-.pill-icon {
+.pill-dot {
   flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--profile);
+  box-shadow: 0 0 0 1px var(--line);
 }
 
 .pill-name {
@@ -1400,90 +1407,153 @@ textarea.practice {
   text-overflow: ellipsis;
 }
 
+/* 프로필을 고른 방식(「단축키」「앱」). 선택 텍스트 칩(채운 둥근 칩 + 아이콘)과 모양을 나눈다. */
 .pill-pick {
   flex: none;
   font-size: 10.5px;
   font-weight: 600;
   padding: 0 5px;
-  line-height: 16px;
+  line-height: 15px;
   border-radius: 4px;
-  border: 1px solid var(--pill-muted);
-  color: var(--pill-muted);
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
 }
 
 .pill-levels {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: center;
   gap: 2px;
-  height: 18px;
+  height: 16px;
   flex: 1;
   min-width: 40px;
 }
 
 .pill-levels i {
-  width: 3px;
+  width: 2.5px;
   border-radius: 2px;
-  background: var(--bars, var(--profile));
+  background: var(--muted);
   transition: height 60ms linear;
 }
 
-/* 녹음 중 「선택 텍스트 N자 포함」(D-20). 프로필 표시(`.pill-pick`)와 같은 꼴. */
+.pill-levels i.loud {
+  background: var(--fg);
+}
+
+/* 녹음 중 「선택 텍스트 N자 포함」(D-20). 아이콘을 붙인 채운 칩. */
 .pill-selection {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   font-size: 10.5px;
   font-weight: 600;
-  padding: 0 5px;
-  line-height: 16px;
-  border-radius: 4px;
-  border: 1px solid var(--pill-muted);
-  color: var(--pill-muted);
+  padding: 0 7px;
+  line-height: 17px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
   white-space: nowrap;
+}
+
+.pill-selection .icon {
+  width: 10px;
+  height: 10px;
+  stroke-width: 2.2;
 }
 
 .pill-time {
   flex: none;
-  color: var(--pill-muted);
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
-.pill-working {
-  margin-left: auto;
-  color: var(--pill-muted);
+/* 처리 중: 회전 표시. 움직임 줄이기면 멈춘 고리로 남는다. */
+.pill-spinner {
+  flex: none;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  animation: spin 0.9s linear infinite;
 }
 
-/* 지금 정리를 맡은 LLM 제공자 이름. 길면 줄여 알약 한 줄을 넘지 않게 한다. */
-.pill-provider {
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.pill-stage {
+  margin-left: auto;
+  flex: none;
+}
+
+/* 정리하는 모델의 표시 이름. 길면 줄여 알약 한 줄을 넘지 않게 한다. */
+.pill-model {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 12em;
+  max-width: 11em;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  color: var(--pill-muted);
+  font-size: 11.5px;
+  color: var(--muted);
 }
 
-.pill-dots::after {
+/* 아래 진행선: 끝난 단계는 채우고 지금 단계 칸에 빛이 오간다(Pill.tsx `Progress`). */
+.pill-progress {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.pill-progress-done {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--accent);
+  transition: width 200ms ease-out;
+}
+
+.pill-progress-current {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  overflow: hidden;
+}
+
+.pill-progress-current::after {
   content: "";
-  display: inline-block;
-  width: 1.2em;
-  text-align: left;
-  animation: dots 1.2s steps(4, end) infinite;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 40%;
+  background: var(--accent);
+  animation: glide 1.2s ease-in-out infinite alternate;
 }
 
-@keyframes dots {
-  0% {
-    content: "";
+@keyframes glide {
+  from {
+    left: 0;
   }
-  25% {
-    content: ".";
+  to {
+    left: 60%;
   }
-  50% {
-    content: "..";
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill-progress-current {
+    background: color-mix(in srgb, var(--accent) 45%, transparent);
   }
-  75% {
-    content: "...";
+
+  .pill-progress-current::after {
+    display: none;
   }
 }
 
@@ -1492,7 +1562,7 @@ textarea.practice {
   display: flex;
   justify-content: flex-start;
   overflow: hidden;
-  color: var(--pill-muted);
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -1505,37 +1575,82 @@ textarea.practice {
   flex: none;
 }
 
+/* 알림: 아이콘 + 글 + 할 일 힌트(D-68). 색 띠 대신 아이콘 칸과 안쪽 선의 색으로 경고·오류를 나눈다. */
 .pill-notice {
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
   gap: 10px;
   white-space: normal;
-  border-color: var(--line);
 }
 
-.pill-notice-mark {
+.pill-notice.tone-warn {
+  box-shadow: inset 0 0 0 1px var(--warn);
+}
+
+.pill-notice.tone-error {
+  box-shadow: inset 0 0 0 1px var(--error);
+}
+
+.pill-notice-icon {
   flex: none;
-  width: 4px;
-  align-self: stretch;
-  margin: 12px 0;
-  border-radius: 2px;
-  background: var(--info);
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--info-soft);
+  color: var(--info);
 }
 
-.pill-notice.tone-warn .pill-notice-mark {
-  background: var(--warn);
+.pill-notice-icon .icon {
+  width: 16px;
+  height: 16px;
 }
 
-.pill-notice.tone-error .pill-notice-mark {
-  background: var(--error);
+.pill-notice.tone-warn .pill-notice-icon {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.pill-notice.tone-error .pill-notice-icon {
+  background: var(--error-soft);
+  color: var(--error);
+}
+
+/* 문구 두 줄 + 힌트 한 줄이 알약 높이 60 안에 든다(줄 높이 1.25). */
+.pill-notice-body {
+  display: grid;
+  min-width: 0;
+  line-height: 1.25;
 }
 
 .pill-notice-text {
+  font-weight: 600;
+  font-size: 12.5px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.pill-notice-hint {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pill-notice-hint kbd,
+.preview kbd {
+  font-family: inherit;
+  font-size: 10.5px;
+  padding: 0 4px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  color: var(--fg);
 }
 
 /* 「정리 방식」에서 지금 방식이 쓰지 않는 칸. 숨기지 않고 흐리게 둔다(값은 남는다, config.md). */
@@ -1578,21 +1693,23 @@ textarea.practice {
 }
 
 /* --- 미리보기 패널 ---------------------------------------------------------------------------
- * 창(src-tauri `shell::preview_panel` 의 WIDTH×HEIGHT, 560×360)을 가득 채운다. 조각이 많으면 목록만 스크롤한다.
+ * 창(src-tauri `shell::preview_panel` 의 WIDTH×HEIGHT, 560×360)을 가득 채운다. 조각이 많으면 목록만 스크롤한다. 테두리 대신
+ * 가는 안쪽 선을 두는 까닭은 「녹음 알약」과 같다.
  */
 
 .preview {
   box-sizing: border-box;
+  position: relative;
   width: 100vw;
   height: 100vh;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--pill-bg);
-  color: var(--pill-fg);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--fg);
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.5;
   overflow: hidden;
   outline: none;
 }
@@ -1601,16 +1718,13 @@ textarea.practice {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 9px 12px;
   border-bottom: 1px solid var(--line);
 }
 
-.preview-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--accent);
+.preview-head-mark {
   flex: none;
+  color: var(--muted);
 }
 
 .preview-head-text {
@@ -1621,23 +1735,54 @@ textarea.practice {
   white-space: nowrap;
 }
 
+.preview-head-text b {
+  font-weight: 600;
+}
+
+.preview-head-rest {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.preview-head-warning {
+  flex: none;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
 .preview-info {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
   border: none;
+  border-radius: 6px;
   background: none;
-  color: var(--pill-muted);
-  font-size: 15px;
+  color: var(--muted);
   cursor: pointer;
+}
+
+.preview-info .icon {
+  width: 15px;
+  height: 15px;
 }
 
 .preview-info[aria-pressed="true"] {
   color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .preview-summary {
   margin: 0;
   padding: 6px 12px 6px 28px;
   border-bottom: 1px solid var(--line);
-  color: var(--pill-muted);
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -1658,8 +1803,8 @@ textarea.practice {
 
 .preview-compare h2 {
   margin: 0;
-  padding: 6px 12px 0;
-  color: var(--pill-muted);
+  padding: 6px 14px 0;
+  color: var(--muted);
   font-size: 11px;
   font-weight: 600;
 }
@@ -1671,50 +1816,59 @@ textarea.practice {
 .preview-compare-original p {
   flex: 1;
   margin: 0;
-  padding: 6px 12px;
+  padding: 6px 14px;
   overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: var(--pill-muted);
+  color: var(--muted);
 }
 
 .preview-segments {
   flex: 1;
   margin: 0;
-  padding: 4px 0;
+  padding: 6px 0;
   list-style: none;
   overflow-y: auto;
 }
 
-.preview-segment {
+/* 설정 창의 가져오기 미리보기(`.preview li`)와 클래스 이름이 겹쳐 그 줄 모양을 여기서 덮는다. */
+.preview .preview-segment {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   align-items: flex-start;
-  padding: 5px 12px;
+  padding: 6px 14px;
+  border-top: 0;
   cursor: text;
 }
 
-.preview-segment.selected {
+.preview .preview-segment.selected {
+  padding: 8px 14px;
   background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .preview-segment.deleted .preview-text {
   text-decoration: line-through;
-  color: var(--pill-muted);
+  color: var(--muted);
 }
 
 .preview-index {
   flex: none;
-  min-width: 1.4em;
-  color: var(--pill-muted);
+  min-width: 1.2em;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+.preview-segment.selected .preview-index {
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .preview-body {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  gap: 3px;
 }
 
 .preview-text {
@@ -1722,9 +1876,32 @@ textarea.practice {
   word-break: break-word;
 }
 
+/* 문장 안 차이(D-68): 지운 말은 취소선 + 옅은 빨강 바탕, 넣은 말은 옅은 초록 바탕. 색만으로 가르지 않게 지운 말에 취소선을
+ * 둔다. 글자는 --fg 라 대비는 바탕 위 보통 글자와 같다. */
+.preview-del,
+.preview-ins {
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+.preview-del {
+  background: var(--del);
+  text-decoration: line-through;
+}
+
+/* 넣은 말은 바탕색만으로는 고른 줄 바탕(--accent-soft)과 구별되지 않아(1.03~1.11:1) 밑줄을 더한다. 밑줄 --ok 는 고른 줄
+ * 바탕 위에서 밝음 5.17:1, 어두움 7.68:1 이다(비텍스트 3:1 이상). */
+.preview-ins {
+  background: var(--ins);
+  text-decoration: underline;
+  text-decoration-color: var(--ok);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
 .preview-original {
-  color: var(--pill-muted);
-  font-size: 12px;
+  color: var(--muted);
+  font-size: 11.5px;
   white-space: pre-wrap;
 }
 
@@ -1732,15 +1909,26 @@ textarea.practice {
   flex: none;
   display: flex;
   gap: 6px;
-  font-size: 11px;
+}
+
+.preview-mark,
+.preview-op {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 17px;
+  padding: 0 7px;
+  border-radius: 999px;
+  white-space: nowrap;
 }
 
 .preview-mark {
   color: var(--warn);
+  background: var(--warn-soft);
 }
 
 .preview-op {
   color: var(--info);
+  background: var(--info-soft);
 }
 
 .preview-editor {
@@ -1777,39 +1965,49 @@ textarea.practice {
 .preview-waiting {
   margin: 0;
   padding: 4px 12px;
-  color: var(--pill-muted);
+  color: var(--muted);
   font-size: 12px;
 }
 
-/* 위쪽 줄 [번호 이름](D-61). 프로필이 9개여도 패널 폭에서 넘치지 않게 칸마다 이름을 줄임표로 줄이고, 가장 좁을 때는
-   번호(「[1…」)만 남는다. */
+/* 위쪽 줄 번호 키 프로필 칩(D-61·D-68). 앞 셋과 「+N」만 보인다(preview/view.ts `chipRow`). 이름이 길면 줄임표. */
 .preview-profiles {
   display: flex;
   flex: 0 1 auto;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
-  max-width: 62%;
+  max-width: 55%;
   overflow: hidden;
 }
 
 .preview-profile {
   flex: 0 1 auto;
-  min-width: 2.2em;
-  max-width: 7em;
+  min-width: 2.4em;
+  max-width: 8em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  border: none;
+  border: 1px solid var(--line);
+  border-radius: 999px;
   background: none;
-  padding: 0;
+  padding: 1px 7px;
   font: inherit;
-  font-size: 12px;
-  color: var(--pill-muted);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--muted);
   cursor: pointer;
 }
 
 .preview-profile.current {
+  border-color: transparent;
+  background: var(--accent-soft);
   color: var(--accent);
+  font-weight: 600;
+}
+
+.preview-profile.more {
+  flex: none;
+  min-width: 0;
+  cursor: default;
 }
 
 .preview-profile:disabled {
@@ -1842,13 +2040,85 @@ textarea.practice {
   color: var(--error);
 }
 
+/* 아래 키캡 줄(D-68): 키캡 넷 + 오른쪽 「? 모든 키」. */
 .preview-keys {
   display: flex;
-  flex-direction: column;
-  padding: 6px 12px;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
   border-top: 1px solid var(--line);
-  color: var(--pill-muted);
-  font-size: 11px;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.preview-help-toggle {
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.preview-help-toggle[aria-expanded="true"] {
+  color: var(--accent);
+}
+
+/* `?` 겹침: 패널 위에 뜨는 모든 키 목록. 아래 키캡 줄은 가리지 않는다. */
+.preview-help {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 44px;
+  max-height: calc(100% - 96px);
+  overflow-y: auto;
+  padding: 10px 14px 12px;
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow), 0 0 0 1px var(--line);
+  font-size: 12px;
+}
+
+.preview-help-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.preview-help-head b {
+  color: var(--fg);
+  font-size: 12.5px;
+}
+
+.preview-help ul {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.preview-help li,
+.preview-summary li {
+  padding: 0;
+  border-top: 0;
+}
+
+.preview-help li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.preview-help li kbd {
+  flex: none;
 }
 
 /* --- 통계 (settings/Stats.tsx, stats-dashboard.md 「화면」, D-68 「통계」) ------------------------ */

@@ -2,27 +2,13 @@ import { type InputHTMLAttributes, type KeyboardEvent, type ReactNode, useEffect
 import type { Origin } from "../bindings";
 import type { Tone } from "../format";
 import { isChanged, navCountText, type ReloadToast, SAVED_CHECK_MS, tabKeyTarget } from "./frame";
-import { ICONS, type IconName } from "./iconPaths";
+import { Icon } from "../Icon";
+import type { IconName } from "../iconPaths";
 import type { RowNote } from "./prefsLogic";
 
 // 설정 창의 공통 부품(config.md 「설정 창의 틀」, D-68 「공통 원칙」). 모양은 styles.css 「공통 부품」.
 
-/** SVG 아이콘. 뜻은 곁의 글자나 단추의 `aria-label` 이 전하므로 그림 자체는 읽지 않게 숨긴다. */
-export function Icon({ name, className }: { name: IconName; className?: string }) {
-  return (
-    <svg className={className ? `icon ${className}` : "icon"} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      {ICONS[name].map((shape, i) =>
-        "path" in shape ? (
-          <path key={i} d={shape.path} />
-        ) : "circle" in shape ? (
-          <circle key={i} cx={shape.circle[0]} cy={shape.circle[1]} r={shape.circle[2]} />
-        ) : (
-          <rect key={i} x={shape.rect[0]} y={shape.rect[1]} width={shape.rect[2]} height={shape.rect[3]} rx={shape.rect[4]} />
-        ),
-      )}
-    </svg>
-  );
-}
+export { Icon };
 
 /** 상태 점. 색만으로 뜻을 전하지 않도록 늘 글자와 함께 쓴다. */
 export function StatusDot({ tone }: { tone: Tone }) {

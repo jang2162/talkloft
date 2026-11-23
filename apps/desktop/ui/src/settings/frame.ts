@@ -1,6 +1,6 @@
 import { type ConfigReloaded, type HotkeyField, type Origin, ROUTES } from "../bindings.ts";
 import type { Tone } from "../format.ts";
-import type { IconName } from "./iconPaths.ts";
+import type { IconName } from "../iconPaths.ts";
 import { hrefOf, type Route, type Section } from "./logic.ts";
 
 // 설정 창의 틀(config.md 「설정 창의 틀」, D-68)을 정하는 순수 함수와 값. `frame.test.ts` 가 시험한다.

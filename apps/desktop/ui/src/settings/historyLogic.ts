@@ -1,6 +1,6 @@
 import { type HistoryFilter, type HistoryShowChoice, type KeyChoice, ROUTES } from "../bindings.ts";
 import type { Tone } from "../format.ts";
-import type { IconName } from "./iconPaths.ts";
+import type { IconName } from "../iconPaths.ts";
 
 // 「기록」 화면의 순수 함수(storage.md 「수정을 어떻게 수집하나」, D-68 「기록」): 경로 필터, 드롭다운 값, 날짜 묶음, 상태
 // 칩, 빈 목록 문구. `historyLogic.test.ts` 가 시험한다.

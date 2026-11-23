@@ -1,25 +1,25 @@
-import type { PillProfile, PillSelection, PillState, ProfilePick } from "../bindings";
+import type { Notice, PillLlm, PillProfile, PillSelection, PillStage, PillState, ProfilePick } from "../bindings";
 import { noticeTone, pillNoticeText, type Tone } from "../format.ts";
+import type { IconName } from "../iconPaths.ts";
 
 // 알약 상태 → 화면에 보일 것(floating-ui.md 「상태와 화면」의 1단계 범위). 순수 함수라 `view.test.ts` 가 시험한다.
 
 /** 프로필에 `display.color` 가 없을 때. 설정 파일 예시(config.md 「profiles.yaml」)의 색과 같다. */
 export const DEFAULT_COLOR = "#7c5cff";
 /** 알약 바탕(styles.css 의 `--pill-bg`). 프로필 색이 글자로 읽히는지 이 바탕에 대고 잰다. */
-export const PILL_BG = { light: "#f4f4f7", dark: "#1f1f24" } as const;
-export const PILL_FG = { light: "#1d1d22", dark: "#f3f3f6" } as const;
+export const PILL_BG = { light: "#fcfcfe", dark: "#1d1c23" } as const;
+/** 알약 글자색(styles.css 의 `--fg`). */
+export const PILL_FG = { light: "#18171f", dark: "#eeedf3" } as const;
 export type Theme = keyof typeof PILL_BG;
 
 /** 녹음 줄에 보일 조각 텍스트의 최대 글자 수. 화면은 넘친 앞쪽을 잘라 보이므로 이만큼이면 한 줄을 넘는다. */
 export const PARTIAL_MAX_CHARS = 120;
 
+// 프로필 아이콘(`display.icon`)은 알약에 쓰지 않는다 — 프로필은 색 점과 이름으로 보인다(D-68).
 export type PillHead = {
   name: string;
-  icon: string | null;
-  /** 점·테두리 색. */
+  /** 이름 옆 작은 점의 색. 녹음 점(늘 빨강)과 뜻을 나눈다. */
   accent: string;
-  /** 음량 막대 색. 프로필 색이 바탕과 비텍스트 대비(3:1)가 모자라면 기본 글자색이다. */
-  barColor: string;
   /** 이름 글자색. 프로필 색이 바탕과 대비가 모자라면 기본 글자색이다. */
   nameColor: string;
   /** 전용 단축키·앱 매칭으로 고른 프로필의 작은 표시. 기본 프로필이면 `null`. */
@@ -29,14 +29,27 @@ export type PillHead = {
 export type PillView =
   | { kind: "hidden" }
   | { kind: "recording"; head: PillHead; startedAt: number | null; selection: PillSelectionView | null }
-  // `llmProvider` 는 지금 정리를 맡은 LLM 제공자 이름이다. STT 꼬리를 처리하는 동안과 LLM 을 부르지 않는 발화는 `null`.
-  // `working` 은 「정리 중」, 그 제공자의 준비 운전(모델 올리기)이 끝나기를 기다리면 「모델을 올리는 중」이다(D-60).
-  | { kind: "processing"; head: PillHead; llmProvider: string | null; working: string }
-  | { kind: "notice"; text: string; tone: Tone; earlier: boolean };
+  // `stage` 는 단계 이름(「받아쓰는 중」·「정리 중」·「모델을 올리는 중」), `model` 은 지금 부르는 LLM 칸의 표시 이름
+  // (부르기 전과 부르지 않는 발화는 `null`). `progress` 는 진행선: 단계 수 중 지금 단계(1부터).
+  | { kind: "processing"; head: PillHead; stage: string; model: string | null; progress: PillProgress }
+  | ({ kind: "notice"; earlier: boolean } & PillNoticeView);
 
-/** 녹음 줄의 「선택 텍스트 N자 포함」(D-20 「표시와 제어」). */
+export type PillProgress = { step: number; steps: number };
+
+/** 알림은 아이콘 + 글 + 할 일 힌트다(색 띠 없음, D-68). */
+export type PillNoticeView = {
+  icon: IconName;
+  text: string;
+  /** 사용자가 할 수 있는 일. `keys` 가 있으면 키캡으로 그리고 `text` 를 잇는다(「⌘V 로 넣기」). 할 일이 없으면 `null`. */
+  hint: { keys: string | null; text: string } | null;
+  tone: Tone;
+};
+
+/** 녹음 줄의 「선택 텍스트 N자 포함」(D-20 「표시와 제어」). 아이콘을 붙인 칩이라 프로필 표시와 구별된다(D-68). */
 export type PillSelectionView = {
-  /** 알약 줄의 짧은 표시. */
+  /** 맥락은 복사 아이콘, 명령 방식(고칠 대상)은 연필. */
+  icon: IconName;
+  /** 알약 줄의 짧은 표시(아이콘 곁). */
   mark: string;
   /** 마우스를 올렸을 때·화면 읽기 프로그램의 설명. */
   label: string;
@@ -51,19 +64,22 @@ export function selectionView(selection: PillSelection | null | undefined): Pill
   if (selection.command) {
     // 명령 방식(D-20): 말은 지시이고 이 선택을 다시 쓴다. `Backspace` 로 뺄 수 없다.
     return {
-      mark: `고칠 선택 ${chars}자`,
+      icon: "pen",
+      mark: `고칠 ${chars}자`,
       label: `선택 텍스트 ${chars}자를 말한 대로 고쳐요`,
       notice: provider ? `선택 텍스트를 고칠 때 ${provider}에 보내요` : null,
     };
   }
   return {
-    mark: `선택 ${chars}자`,
+    icon: "copy",
+    mark: `${chars}자`,
     label: `선택 텍스트 ${chars}자 포함 — Backspace 로 이번 발화에서 빼요`,
     notice: provider ? `선택 텍스트를 정리할 때 ${provider}에 보내요 · Backspace 로 빼기` : null,
   };
 }
 
-export function pillView(state: PillState, theme: Theme): PillView {
+/** `mac` 은 키 힌트(⌘·Ctrl)와 트레이 이름(메뉴 막대·트레이)을 고른다. */
+export function pillView(state: PillState, theme: Theme, mac: boolean): PillView {
   switch (state.state) {
     case "hidden":
       return { kind: "hidden" };
@@ -78,16 +94,77 @@ export function pillView(state: PillState, theme: Theme): PillView {
       return {
         kind: "processing",
         head: pillHead(state.profile, theme),
-        llmProvider: state.llm_provider?.trim() || null,
-        working: state.loading_model ? "모델을 올리는 중" : "정리 중",
+        ...stageView(state.stage),
+        progress: progress(state.stage, state.stages),
       };
     case "notice":
-      return {
-        kind: "notice",
-        text: pillNoticeText(state.notice, state.earlier),
-        tone: noticeTone(state.notice),
-        earlier: state.earlier,
-      };
+      return { kind: "notice", ...noticeView(state.notice, state.earlier, mac), earlier: state.earlier };
+  }
+}
+
+function stageView(stage: PillStage): { stage: string; model: string | null } {
+  switch (stage.kind) {
+    case "transcribing":
+      return { stage: "받아쓰는 중", model: null };
+    case "cleaning":
+      return { stage: stage.loading_model ? "모델을 올리는 중" : "정리 중", model: modelLabel(stage.llm) };
+  }
+}
+
+/** 지금 단계의 차례(받아쓰기 꼬리 1, 정리 2)를 단계 수 안으로 둔다 — src-tauri 가 단계 수를 바꿔도 선이 넘치지 않게. */
+function progress(stage: PillStage, stages: number): PillProgress {
+  const steps = Math.max(1, Math.floor(stages));
+  const step = stage.kind === "transcribing" ? 1 : 2;
+  return { step: Math.min(step, steps), steps };
+}
+
+/**
+ * 정리 중 알약의 모델 표시 이름(「정리 중 · Claude Haiku」). 설정의 모델 이름은 API 의 ID(`claude-haiku-5-5`)라 알려진
+ * 계열만 사람이 읽는 이름으로 바꾸고, 나머지(로컬 서버의 `gemma4:e4b` 등)는 그대로 보인다 — 모르는 이름을 지어 보이면
+ * 설정과 맞춰 볼 수 없다. 모델을 모르거나 자리표시자(`<…>`)면 제공자 이름이다.
+ */
+export function modelLabel(llm: PillLlm | null | undefined): string | null {
+  if (!llm) return null;
+  const raw = llm.model?.trim() ?? "";
+  if (!raw || raw.includes("<")) return llm.provider;
+  // 로컬 모델 파일 경로는 파일 이름만.
+  const model = raw.split(/[\\/]/).pop()?.replace(/\.gguf$/i, "") || raw;
+  const lower = model.toLowerCase();
+  if (lower.startsWith("claude")) {
+    const family = /(haiku|sonnet|opus)/.exec(lower)?.[1];
+    return family ? `Claude ${capitalize(family)}` : "Claude";
+  }
+  // 끝의 날짜 판(`-2025-04-14`, `-20250414`)은 뺀다.
+  const parts = lower.replace(/-(\d{4}-\d{2}-\d{2}|\d{8})$/, "").split("-");
+  if (parts[0] === "gpt" && parts.length > 1) return `GPT-${parts.slice(1).join(" ")}`;
+  if (parts[0] === "gemini") return parts.map(capitalize).join(" ");
+  return model;
+}
+
+function capitalize(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
+/** 알림 한 장: 문구는 `format.ts` 와 같고, 아이콘과 할 일 힌트를 붙인다. */
+export function noticeView(notice: Notice, earlier: boolean, mac: boolean): PillNoticeView {
+  const tone = noticeTone(notice);
+  return {
+    icon: notice.kind === "clipboard_only" ? "clip" : tone === "info" ? "info" : "alert",
+    text: pillNoticeText(notice, earlier),
+    hint: noticeHint(notice, mac),
+    tone,
+  };
+}
+
+function noticeHint(notice: Notice, mac: boolean): PillNoticeView["hint"] {
+  switch (notice.kind) {
+    case "clipboard_only":
+      return { keys: mac ? "⌘V" : "Ctrl+V", text: "로 넣기" };
+    case "not_ready":
+      // 준비 상태의 할 일은 트레이 메뉴 맨 위에 있다(onboarding.md 「준비 상태와 다시 실행」).
+      return { keys: null, text: `${mac ? "메뉴 막대" : "트레이"} 아이콘의 할 일을 봐 주세요` };
+    default:
+      return null;
   }
 }
 
@@ -96,9 +173,7 @@ export function pillHead(profile: PillProfile | null, theme: Theme): PillHead {
   return {
     // 이름은 프로필 `name`, 없으면 `id`(src-tauri 가 채운다). 프로필 없이 녹음하면 「받아쓰기」.
     name: profile?.name || "받아쓰기",
-    icon: profile?.icon?.trim() || null,
     accent,
-    barColor: contrast(accent, PILL_BG[theme]) >= 3 ? accent : PILL_FG[theme],
     nameColor: contrast(accent, PILL_BG[theme]) >= 4.5 ? accent : PILL_FG[theme],
     pick: pickMark(profile?.source),
   };

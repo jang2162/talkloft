@@ -61,7 +61,7 @@ import {
 } from "./logic";
 import { NotFound } from "./Cleanup";
 import { HotkeyRecorder } from "./HotkeyRecorder";
-import type { IconName } from "./iconPaths";
+import type { IconName } from "../iconPaths";
 import { LevelBars } from "./Preferences";
 import { dictationRecording, LEVEL_PREVIEW_QUEUE, levelPreviewController } from "./prefsLogic";
 import {

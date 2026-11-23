@@ -1,6 +1,6 @@
 import type { HistoryItem, OnboardingStep, ProfileView, Readiness, ScreenView, TodoItem } from "../bindings.ts";
 import { appLabel, formatWhen, historyStatus, type Tone } from "../format.ts";
-import type { IconName } from "./iconPaths.ts";
+import type { IconName } from "../iconPaths.ts";
 
 // 「홈」 화면(D-68 「홈」, config.md 「설정 창의 틀」)의 순수 함수. `homeLogic.test.ts` 가 시험한다.
 

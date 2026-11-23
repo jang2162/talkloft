@@ -43,7 +43,8 @@ use tokio::time::Instant;
 
 use crate::events::{
     ClipboardReason, CommandReason, DictationFinished, EditSource, NotReadyReason, Notice,
-    PillProfile, PillSelection, PillState, PillTranscriptChanged, ProfilePick, RecordStyle,
+    PROCESSING_STAGES, PillLlm, PillProfile, PillSelection, PillStage, PillState,
+    PillTranscriptChanged, ProfilePick, RecordStyle,
 };
 use crate::history;
 use preview::{Decision, OpenPreview, Origin, PanelTask, PanelTaskKind, Target};
@@ -338,8 +339,8 @@ impl State {
             .find_map(|id| self.processing_pills.get(id));
         Some(shown.cloned().unwrap_or(PillState::Processing {
             profile: None,
-            llm_provider: None,
-            loading_model: false,
+            stage: PillStage::Transcribing,
+            stages: PROCESSING_STAGES,
         }))
     }
 
@@ -516,6 +517,8 @@ fn timed_chain(
 /// 지금 부르는 제공자를 따라간다. 요청·응답·시간 제한·취소는 그대로다.
 struct ShownLlm {
     inner: Arc<dyn LlmProvider>,
+    /// 알약에 보일 체인 칸(제공자 이름과 설정의 모델).
+    shown: PillLlm,
     dictation: Arc<Dictation>,
     id: UtteranceId,
     pill: Option<PillProfile>,
@@ -541,14 +544,30 @@ impl LlmProvider for ShownLlm {
         req: LlmRequest,
         cancel: CancelToken,
     ) -> Result<LlmResult, ProviderError> {
-        self.dictation.show_llm(
+        self.dictation.show_stage(
             self.id,
             self.pill.clone(),
             &self.cancel,
-            self.inner.id(),
-            false,
+            PillStage::Cleaning {
+                llm: Some(self.shown.clone()),
+                loading_model: false,
+            },
         );
         self.inner.complete(req, cancel).await
+    }
+}
+
+/// 알약에 보일 체인 칸. 모델은 제공자 설정의 `model` 이고 표시 이름은 화면이 만든다(events.rs [`PillLlm`]).
+fn shown_llm(assembly: &Assembly, provider: &str) -> PillLlm {
+    PillLlm {
+        provider: provider.to_owned(),
+        model: assembly
+            .config()
+            .config
+            .llm
+            .providers
+            .get(provider)
+            .map(|p| p.model.clone()),
     }
 }
 
@@ -1057,7 +1076,7 @@ impl Dictation {
     }
 
     /// 녹음 중인 발화 `id` 의 녹음 알약을 지금 선택 텍스트 표시로 다시 보낸다. 그 녹음이 끝났으면 건드리지 않는다 —
-    /// 상태를 잠근 채 보내 키를 뗀 뒤의 처리 알약을 덮지 않는다(`show_llm` 과 같다).
+    /// 상태를 잠근 채 보내 키를 뗀 뒤의 처리 알약을 덮지 않는다(`show_stage` 와 같다).
     fn refresh_recording_pill(&self, id: UtteranceId) {
         let state = self.lock();
         let Some(active) = state.recording.as_ref().filter(|a| a.job.id == id) else {
@@ -1129,8 +1148,8 @@ impl Dictation {
         if !job.cancel.is_cancelled() {
             let pill = PillState::Processing {
                 profile: job.pill.clone(),
-                llm_provider: None,
-                loading_model: false,
+                stage: PillStage::Transcribing,
+                stages: PROCESSING_STAGES,
             };
             self.lock().processing_pills.insert(job.id, pill.clone());
             self.ports.ui.pill(pill);
@@ -1411,6 +1430,17 @@ impl Dictation {
             .as_ref()
             .map(|c| c.record(job.assembly.config().config.history.store_context));
         if matches!(trace.outcome(), Outcome::Insert(_)) {
+            // 받아쓰기 꼬리가 끝났다. LLM 을 부르면 그 칸이 곧 이 표시를 덮고, 부르지 않는 발화(짧은 발화, 정리 끔)는
+            // 모델 이름 없는 「정리 중」으로 입력까지 간다(`PillState::Processing::stages`).
+            self.show_stage(
+                job.id,
+                job.pill.clone(),
+                &job.cancel,
+                PillStage::Cleaning {
+                    llm: None,
+                    loading_model: false,
+                },
+            );
             self.clean(&mut trace, &job, profile, context.as_ref())
                 .await;
         }
@@ -2581,7 +2611,15 @@ impl Dictation {
                 && !running.is_finished()
             {
                 tracing::info!(utterance = %job.id, provider, "llm waits for warm-up");
-                self.show_llm(job.id, job.pill.clone(), &job.cancel, provider, true);
+                self.show_stage(
+                    job.id,
+                    job.pill.clone(),
+                    &job.cancel,
+                    PillStage::Cleaning {
+                        llm: Some(shown_llm(assembly, provider)),
+                        loading_model: true,
+                    },
+                );
                 running.finished().await;
                 true
             } else {
@@ -2608,6 +2646,7 @@ impl Dictation {
             .iter()
             .map(|entry| {
                 let shown = ShownLlm {
+                    shown: shown_llm(&job.assembly, entry.provider.id()),
                     inner: Arc::clone(&entry.provider),
                     dictation: Arc::clone(self),
                     id: job.id,
@@ -2620,18 +2659,17 @@ impl Dictation {
         LlmChain::new(entries, chain.budget())
     }
 
-    /// 처리 중 알약에 지금 부르는 LLM 제공자를 보인다(floating-ui.md 「상태와 화면」의 처리). 다음 녹음이 시작됐으면
-    /// 알약은 그 녹음을 보이고 있으므로, 취소됐으면 알약이 곧 닫히므로 건드리지 않는다. 녹음 시작과 엇갈리지 않게
-    /// 상태를 잠근 채 보낸다 — 녹음이 먼저 잡았으면 여기서 보지 않고, 여기가 먼저면 녹음 알약이 뒤에 덮는다.
-    ///
-    /// `loading_model` 이면 그 제공자의 준비 운전(모델 올리기)이 끝나기를 기다리는 중이다(D-60).
-    fn show_llm(
+    /// 처리 중 알약의 단계를 바꾼다(floating-ui.md 「상태와 화면」의 처리): 받아쓰기가 끝나면 정리, 정리 중에는 지금
+    /// 부르는 LLM 칸. 다음 녹음이 시작됐으면 알약은 그 녹음을 보이고 있으므로, 취소됐으면 알약이 곧 닫히므로 보내지
+    /// 않는다. 녹음 시작과 엇갈리지 않게 상태를 잠근 채 보낸다 — 녹음이 먼저 잡았으면 여기서 보지 않고, 여기가 먼저면
+    /// 녹음 알약이 뒤에 덮는다. 보내지 않아도 이 발화의 마지막 단계로 적어 둔다(다시 말하기 뒤 알약을 돌려줄 때 쓴다,
+    /// [`State::pill_after_respeak`]).
+    fn show_stage(
         &self,
         id: UtteranceId,
         pill: Option<PillProfile>,
         cancel: &CancelToken,
-        provider: &str,
-        loading_model: bool,
+        stage: PillStage,
     ) {
         let mut state = self.lock();
         if cancel.is_cancelled() {
@@ -2639,8 +2677,8 @@ impl Dictation {
         }
         let pill = PillState::Processing {
             profile: pill,
-            llm_provider: Some(provider.to_owned()),
-            loading_model,
+            stage,
+            stages: PROCESSING_STAGES,
         };
         state.processing_pills.insert(id, pill.clone());
         if state.recording.is_some() {

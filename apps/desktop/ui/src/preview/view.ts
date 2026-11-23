@@ -1,5 +1,6 @@
 import type {
   PreviewBusy,
+  PreviewCommand,
   PreviewHeader,
   PreviewNote,
   PreviewProfile,
@@ -39,7 +40,8 @@ export type PanelAction =
   | { kind: "ask_confirm" }
   | { kind: "reclean"; number: number }
   | { kind: "hold_space" }
-  | { kind: "release_space" };
+  | { kind: "release_space" }
+  | { kind: "help" };
 
 /** 어디에 넣을지 묻는 안내의 단추 순서. 안내가 뜨면 첫 단추(원래 앱)를 고른다. */
 export const ASK_CHOICES = ["original", "current"] as const;
@@ -68,6 +70,9 @@ export const RESPEAK_HOLD_MS = 300;
 export function panelKey(input: KeyInput, mode: PanelMode, busy = false, commandPanel = false): PanelAction | null {
   if (input.composing) return null;
   const command = input.meta || input.ctrl;
+  // `?` 는 모든 키 겹침을 열고 닫는다(D-68). 편집 칸이 열려 있으면 글자라 가로채지 않는다(겹침 단추로 연다). 다른 키의
+  // 판정은 이 키와 상관없다 — 겹침이 떠 있어도 아래 그대로 동작한다.
+  if (input.key === "?" && !command && mode !== "edit_segment" && mode !== "edit_all") return { kind: "help" };
   if (busy) {
     if (input.key === "Escape") return { kind: "cancel" };
     if (input.key === "ArrowUp") return { kind: "move", by: -1 };
@@ -372,38 +377,68 @@ export function editTarget(mode: PanelMode, selected: number): string | null {
   }
 }
 
+/** 키캡 하나: 키(「↵」「⌘↵」「E」)와 하는 일. */
+export type KeyCap = { keys: string; label: string };
+
 /**
- * 키 안내 줄. `busy` 면 패널 안의 작업 중이라 멈추기만 보인다. `command` 면 명령 방식 패널이다(선택을 바꾼다). 그 선택이
- * 편집할 수 없는 곳이면(`replaceable` 이 아님, D-66) `Enter` 는 클립보드에만 남긴다.
+ * 아래 키캡 줄(D-68): 보기 모드는 넷(↵ 입력, ⌘↵ 입력+전송, E 고치기, Esc 취소)이고 화면이 「? 모든 키」를 덧붙인다. 그
+ * 밖의 키는 [`allKeys`] 겹침에만 있다. `busy` 면 패널 안의 작업 중이라 멈추기만 보인다. `command` 면 명령 방식 패널이다
+ * (첫 키캡은 D-66 문구). 그 선택이 편집할 수 없는 곳이면(`replaceable` 이 아님) `Enter` 는 클립보드에만 남기고 `⌘↵`
+ * 키캡은 두지 않는다.
  */
-export function keyHints(mode: PanelMode, mac: boolean, busy = false, command = false, replaceable = true): string[] {
+export function keyCaps(mode: PanelMode, mac: boolean, busy = false, command = false, replaceable = true): KeyCap[] {
   const cmd = mac ? "⌘" : "Ctrl+";
-  if (busy) return ["Esc 멈추기 · ↑↓ 문장 이동"];
+  if (busy) return [cap("Esc", "멈추기"), cap("↑↓", "문장 이동")];
   switch (mode) {
     case "edit_segment":
-      return ["Enter 고치기 끝", "Esc 고치기 취소"];
+      return [cap("↵", "고치기 끝"), cap("Esc", "고치기 취소")];
     case "edit_all":
-      return [`${cmd}Enter 전체 편집 끝`, "Esc 전체 편집 취소"];
+      return [cap(`${cmd}↵`, "전체 편집 끝"), cap("Esc", "전체 편집 취소")];
     case "ask_target":
-      return ["←→ 또는 Tab 고르기 · Enter 넣기 · Esc 돌아가기"];
+      return [cap("←→", "고르기"), cap("↵", "넣기"), cap("Esc", "돌아가기")];
     case "browse":
-      if (command && !replaceable) {
-        return [
-          "Enter 클립보드에 남기기 · ↑↓ 문장 이동 · E 고치기",
-          `Delete 지우기 · ${cmd}E 전체 편집 · I 정보 · Esc 취소`,
-        ];
-      }
-      if (command) {
-        return [
-          `Enter 선택을 바꾸기 · ${cmd}Enter 바꾸고 Enter · ↑↓ 문장 이동 · E 고치기`,
-          `Delete 지우기 · ${cmd}E 전체 편집 · I 정보 · Esc 취소`,
-        ];
-      }
+      return [...insertCaps(cmd, command, replaceable), cap("E", "고치기"), cap("Esc", "취소")];
+  }
+}
+
+/**
+ * `?` 겹침(D-68): 지금 상태에 맞는 모든 키. 표의 키(floating-ui.md 「미리보기 패널」)는 키캡 줄에 없어도 모두 동작한다.
+ * 명령 방식은 `R`·`Space` 길게·`1`~`9` 를 받지 않으므로 뺀다(「명령 방식의 미리보기」).
+ */
+export function allKeys(mode: PanelMode, mac: boolean, busy = false, command = false, replaceable = true): KeyCap[] {
+  const cmd = mac ? "⌘" : "Ctrl+";
+  if (busy) return keyCaps(mode, mac, busy);
+  switch (mode) {
+    case "edit_segment":
+      return [cap("↵", "고치기 끝"), cap("⇧↵", "줄바꿈"), cap("Esc", "고치기 취소")];
+    case "edit_all":
+      return [cap(`${cmd}↵`, "전체 편집 끝"), cap("↵", "줄바꿈"), cap("Esc", "전체 편집 취소")];
+    case "ask_target":
+      return [cap("←→ · Tab", "고르기"), cap("↵ · Space", "넣기"), cap("Esc", "돌아가기")];
+    case "browse":
       return [
-        `Enter 입력 · ${cmd}Enter 입력+전송 · ↑↓ 문장 이동 · E 고치기 · R 원문으로`,
-        `Space 길게 다시 말하기 · 1~9 다른 프로필 · Delete 지우기 · ${cmd}E 전체 편집 · I 정보 · Esc 취소`,
+        ...insertCaps(cmd, command, replaceable),
+        cap("↑↓", "문장 이동"),
+        cap("E", "고치기"),
+        ...(command
+          ? []
+          : [cap("R", "원문으로"), cap("Space 길게", "다시 말하기"), cap("1~9", "다른 프로필로 다시 정리")]),
+        cap("Delete", "지우기"),
+        cap(`${cmd}E`, "전체 편집"),
+        cap("I", "정보"),
+        cap("Esc", "취소"),
       ];
   }
+}
+
+function cap(keys: string, label: string): KeyCap {
+  return { keys, label };
+}
+
+function insertCaps(cmd: string, command: boolean, replaceable: boolean): KeyCap[] {
+  if (command && !replaceable) return [cap("↵", "클립보드에 남기기")];
+  if (command) return [cap("↵", "선택을 바꾸기"), cap(`${cmd}↵`, "바꾸고 Enter")];
+  return [cap("↵", "입력"), cap(`${cmd}↵`, "입력+전송")];
 }
 
 /** 크게 바뀐 조각의 표시 문구. 바뀐 것이 없으면 `null`. */
@@ -445,14 +480,32 @@ export function commandNote(command: { replaceable: boolean } | null): string | 
   return command && !command.replaceable ? "편집할 수 없는 곳이라 바꾸지 않고 클립보드에만 남겨요" : null;
 }
 
-/** 위쪽 줄: 프로필 · 붙여넣을 앱 · LLM 제공자. 정리하지 않았으면 까닭. */
-export function headerParts(header: PreviewHeader, names: ReadonlyMap<string, string>): string[] {
-  const parts: string[] = [];
-  parts.push(header.profile?.name ?? "기본");
-  const app = appName(header.app_id, names);
-  if (app) parts.push(app);
-  parts.push(header.llm_provider ?? llmNote(header.llm_note));
-  return parts;
+/**
+ * 위쪽 줄(D-68): 「→ <붙여넣을 앱> 에 넣어요 · N곳 바뀜」. `target` 은 굵게 그리는 앱 이름이다. N 은 정리가 바꾼(또는 지운)
+ * 조각 수. LLM 제공자는 여기 두지 않고 정보 요약([`summaryLines`])에 둔다. 체인이 모두 실패해 원문을 보이면 `warning`
+ * 으로 알린다 — 제공자와 함께 머리에서 빠지면 실패가 보이지 않는다.
+ *
+ * 명령 방식은 「→ <앱> 의 선택을 바꿔요」, 편집할 수 없는 곳이면 「→ 클립보드에 남겨요」(D-66). 조각의 원문이 조각
+ * 자신이라 바뀐 수는 세지 않는다.
+ */
+export function headLine(
+  header: PreviewHeader,
+  segments: PreviewSegment[],
+  names: ReadonlyMap<string, string>,
+  command: PreviewCommand | null,
+): { target: string | null; rest: string; warning: string | null } {
+  const target = appName(header.app_id, names) ?? "녹음을 시작한 앱";
+  if (command) {
+    return command.replaceable
+      ? { target, rest: "의 선택을 바꿔요", warning: null }
+      : { target: null, rest: "클립보드에 남겨요", warning: null };
+  }
+  const changed = segments.filter((s) => s.op === "delete" || s.text !== s.original).length;
+  return {
+    target,
+    rest: `에 넣어요 · ${changed > 0 ? `${changed}곳 바뀜` : "바뀐 곳 없음"}`,
+    warning: header.llm_note?.startsWith("fallback_") ? "정리 실패 · 원문" : null,
+  };
 }
 
 function llmNote(note: string | null): string {
@@ -463,8 +516,8 @@ function llmNote(note: string | null): string {
   return note;
 }
 
-/** `ⓘ` 트레이스 요약 줄들(STT 모델, 사전 치환, 프롬프트 버전). */
-export function summaryLines(summary: TraceSummary): string[] {
+/** 정보 요약 줄들(LLM 제공자, STT 모델, 사전 치환, 프롬프트 버전, D-17·D-68). */
+export function summaryLines(summary: TraceSummary, header: PreviewHeader): string[] {
   const stt = [summary.stt_provider, summary.stt_model].filter(Boolean).join(" · ");
   const replaced =
     summary.replacements.length > 0
@@ -473,7 +526,12 @@ export function summaryLines(summary: TraceSummary): string[] {
   const prompt = summary.prompt_version
     ? `${summary.prompt_version.slice(0, 12)} (기본 ${summary.base_prompt_version ?? "?"})`
     : "LLM 을 부르지 않음";
-  return [`STT: ${stt || "알 수 없음"}`, `사전 치환: ${replaced}`, `프롬프트: ${prompt}`];
+  return [
+    `정리: ${header.llm_provider ?? llmNote(header.llm_note)}`,
+    `STT: ${stt || "알 수 없음"}`,
+    `사전 치환: ${replaced}`,
+    `프롬프트: ${prompt}`,
+  ];
 }
 
 /** 다른 앱으로 갔을 때 묻는 문구. 앱은 위쪽 줄과 같게 설치된 앱 이름으로 보이고, 목록에 없으면 번들 ID 그대로다. */
@@ -501,9 +559,143 @@ export function clampIndex(index: number, count: number): number {
   return Math.min(Math.max(index, 0), count - 1);
 }
 
-/** 위쪽 줄의 `[번호 이름]` 칸들(D-61). */
-export function profileChips(profiles: PreviewProfile[]): { label: string; current: boolean; number: number }[] {
-  return profiles.map((p) => ({ label: `${p.number} ${p.name}`, current: p.current, number: p.number }));
+/** 위쪽 줄에 보일 프로필 칩 수. 넘치면 「+N」이다(D-68). 패널 폭(560)에서 머리 문구와 정보 단추를 밀지 않는 수다. */
+export const VISIBLE_CHIPS = 3;
+
+/**
+ * 위쪽 줄의 번호 키 프로필 칩(「1 기본」 「2 Slack」 「+2」, D-61·D-68). 앞 `max` 개를 보이되 지금 프로필이 그 밖이면
+ * 마지막 칸을 지금 프로필로 바꾼다 — 지금 결과를 낸 프로필이 늘 보이게. 숨은 칩의 번호 키도 그대로 동작한다.
+ */
+export function chipRow(
+  profiles: PreviewProfile[],
+  max = VISIBLE_CHIPS,
+): { chips: { number: number; name: string; current: boolean }[]; more: number } {
+  let shown = profiles.slice(0, max);
+  const current = profiles.find((p) => p.current);
+  if (current && !shown.includes(current) && shown.length > 0) shown = [...shown.slice(0, -1), current];
+  return {
+    chips: shown.map((p) => ({ number: p.number, name: p.name, current: p.current })),
+    more: profiles.length - shown.length,
+  };
+}
+
+/** 문장 안 차이의 한 토막(D-68): 그대로 둔 말, 지운 말(취소선), 넣은 말(초록 바탕). */
+export type DiffPart = { kind: "same" | "del" | "ins"; text: string };
+
+/** 낱말 비교를 이 칸 수(원문 단위 수 × 결과 단위 수)까지만 한다. 넘으면 앞뒤 공통 부분만 남기고 가운데를 통째로 바꾼다. */
+const DIFF_MAX_CELLS = 160_000;
+
+/**
+ * 고른 조각의 문장 안 차이: 원문(`PreviewSegment::original`, LLM 입력)에서 정리 결과(`text`)로. 순수 함수다.
+ *
+ * 비교 단위는 영문·숫자 낱말 하나(「rebase」를 반으로 가르지 않게)와 그 밖의 글자 하나(한글 음절, 공백, 문장부호)다.
+ * 한국어는 띄어쓰기가 낱말 경계가 아니라(「main 에」→「main에」, 「깃헙에」→「GitHub에」) 공백으로 낱말을 나누면 조사까지
+ * 통째로 바뀐 것으로 보인다. 글자 단위로 맞춘 뒤, 바뀐 곳 사이에 낀 짧은 공통 조각(공백뿐이거나 한 글자)은 바뀐 곳에 합친다
+ * — 그대로 두면 「부탁드~~릴게~~려요~~.~~」처럼 흩어져 읽기 어렵다.
+ */
+export function wordDiff(original: string, text: string): DiffPart[] {
+  const a = diffUnits(original);
+  const b = diffUnits(text);
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  const midA = a.slice(start, a.length - end);
+  const midB = b.slice(start, b.length - end);
+  const blocks: Block[] = [];
+  push(blocks, { same: a.slice(0, start).join("") });
+  for (const block of (midA.length + 1) * (midB.length + 1) > DIFF_MAX_CELLS ? replaceAll(midA, midB) : lcsBlocks(midA, midB)) {
+    push(blocks, block);
+  }
+  push(blocks, { same: a.slice(a.length - end).join("") });
+  return toParts(absorbShortSames(blocks));
+}
+
+type Block = { same: string } | { del: string; ins: string };
+
+function diffUnits(text: string): string[] {
+  return text.match(/[A-Za-z0-9]+|[\s\S]/gu) ?? [];
+}
+
+function replaceAll(a: string[], b: string[]): Block[] {
+  return [{ del: a.join(""), ins: b.join("") }];
+}
+
+/** 최장 공통 부분열로 맞춘다. 같은 길이면 앞에서 맞추는 쪽을 고른다(「스테이징은 ~~그 ~~오늘」). */
+function lcsBlocks(a: string[], b: string[]): Block[] {
+  const w = b.length + 1;
+  const table = new Uint32Array((a.length + 1) * w);
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      table[i * w + j] =
+        a[i] === b[j] ? table[(i + 1) * w + j + 1] + 1 : Math.max(table[(i + 1) * w + j], table[i * w + j + 1]);
+    }
+  }
+  const blocks: Block[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) {
+      push(blocks, { same: a[i] });
+      i++;
+      j++;
+    } else if (j >= b.length || (i < a.length && table[(i + 1) * w + j] >= table[i * w + j + 1])) {
+      push(blocks, { del: a[i], ins: "" });
+      i++;
+    } else {
+      push(blocks, { del: "", ins: b[j] });
+      j++;
+    }
+  }
+  return blocks;
+}
+
+/** 같은 종류의 이웃 토막은 합친다. 빈 토막은 버린다. */
+function push(blocks: Block[], block: Block) {
+  if ("same" in block ? block.same === "" : block.del === "" && block.ins === "") return;
+  const last = blocks[blocks.length - 1];
+  if (last && "same" in last && "same" in block) last.same += block.same;
+  else if (last && "del" in last && "del" in block) {
+    last.del += block.del;
+    last.ins += block.ins;
+  } else blocks.push({ ...block });
+}
+
+function absorbShortSames(blocks: Block[]): Block[] {
+  const out: Block[] = [];
+  for (let k = 0; k < blocks.length; k++) {
+    const block = blocks[k];
+    const prev = out[out.length - 1];
+    const next = blocks[k + 1];
+    if ("same" in block && prev && "del" in prev && next && "del" in next && isShort(block.same)) {
+      prev.del += block.same + next.del;
+      prev.ins += block.same + next.ins;
+      k++;
+      continue;
+    }
+    push(out, block);
+  }
+  return out;
+}
+
+/**
+ * 바뀐 곳 사이에 끼면 합칠 공통 조각: 공백뿐이거나 글자 하나. 영문 낱말은 비교 단위로는 하나지만 합치지 않는다 — 합치면
+ * 정리가 손대지 않은 「rebase」가 지우고 다시 넣은 것으로 보인다.
+ */
+function isShort(same: string): boolean {
+  return /^\s+$/u.test(same) || [...same].length === 1;
+}
+
+function toParts(blocks: Block[]): DiffPart[] {
+  const parts: DiffPart[] = [];
+  for (const block of blocks) {
+    if ("same" in block) parts.push({ kind: "same", text: block.same });
+    else {
+      if (block.del) parts.push({ kind: "del", text: block.del });
+      if (block.ins) parts.push({ kind: "ins", text: block.ins });
+    }
+  }
+  return parts;
 }
 
 /** 패널 안의 작업 표시. 다시 말하기는 그 조각에, 다시 정리는 패널 전체에 보인다. */

@@ -165,6 +165,8 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	deleteApiKey: (name: string) => typedError<KeysChanged, CommandError>(__TAURI_INVOKE("delete_api_key", { name })),
 	/**  프로필 칸 하나를 쓰기 경로로 저장한다(config.md 「설정 화면: 프로필」). 검증에 실패하면 쓰지 않고 `rejected`. */
 	saveProfile: (edit: ProfileEdit) => typedError<Saved, CommandError>(__TAURI_INVOKE("save_profile", { edit })),
+	/**  「새로」·복제 작은 창의 「자세히」에 보일 `id`: 이 이름으로 지금 만들면 생길 `id`(config.md 「설정 화면: 프로필」). */
+	profileIdForName: (name: string) => typedError<string, CommandError>(__TAURI_INVOKE("profile_id_for_name", { name })),
 	/**
 	 *  「음성 인식(STT) 방식」 칸 하나를 쓰기 경로로 저장한다(config.md 「설정 화면: 음성 인식(STT) 방식」, D-55). 원격
 	 *  서버 없이 원격 방식을 고르는 것 같은 화면 단계 오류와 검증 실패는 쓰지 않고 `rejected` 다.
@@ -1121,8 +1123,13 @@ export type PreviewView = {
 
 /**  프로필 화면의 칸 하나에서 바꾼 것. `Debug` 는 칸 이름과 프로필 `id` 만 낸다(지시문·정규식 값은 싣지 않는다). */
 export type ProfileEdit = 
-/**  새로 만들기. `copy_from` 이 있으면 그 프로필을 `id`·`name`·`hotkey` 빼고 복제한다. */
-{ kind: "create"; id: string; copy_from: string | null } | { kind: "delete"; id: string } | { kind: "move"; id: string; up: boolean } | 
+/**
+ *  새로 만들기(작은 창의 이름 하나). `id` 가 없으면 이름에서 만든다([`profile_id_from_name`]), 있으면 작은 창의
+ *  「자세히」에서 고친 값이다. `copy_from` 이 있으면 그 프로필을 `id`·`name`·`hotkey` 빼고 복제한다.
+ */
+{ kind: "create"; name: string; id: string | null; copy_from: string | null } | { kind: "delete"; id: string } | { kind: "move"; id: string; up: boolean } | 
+/**  끌어 놓은 자리(0부터, 끝을 넘으면 끝). 놓을 때 한 번만 쓴다(끄는 중간 자리는 쓰지 않는다). */
+{ kind: "move_to"; id: string; to: number } | 
 /**  비우면 `name` 을 지운다(녹음 알약에 `id` 를 보인다). */
 { kind: "set_name"; id: string; name: string } | { kind: "set_enabled"; id: string; enabled: boolean } | { kind: "make_default"; id: string } | { kind: "clear_default" } | 
 /**  누른 키를 기록한 전용 단축키. */

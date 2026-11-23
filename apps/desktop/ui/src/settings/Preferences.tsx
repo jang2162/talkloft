@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   commands,
   events,
@@ -10,7 +10,7 @@ import {
 } from "../bindings";
 import { commandErrorText, modeLabel } from "../format";
 import { CleanupTab } from "./Cleanup";
-import { useHotkeyRecording } from "./HotkeyRecorder";
+import { KeycapRow } from "./HotkeyRecorder";
 import { fromResult, type Load } from "./logic";
 import {
   dictationRecording,
@@ -141,61 +141,34 @@ function InputTab({ view, store, results }: { view: ScreenView; store: Store<Scr
 }
 
 /**
- * 단축키 칸. 키캡을 누르면 첫 실행 안내와 같은 기록기(`useHotkeyRecording`, 기록하는 동안 전역 단축키를 푼다)로 기록을 시작하고,
- * 다시 누르면 그만둔다. 기록 중 Delete 는 「없음」이다(녹음 단축키 칸에서는 아무것도 하지 않는다, D-68). 저장은 쓰기 경로
+ * 단축키 칸(`KeycapRow`). 기록 중 Delete 는 「없음」이다(녹음 단축키 칸에서는 아무것도 하지 않는다, D-68). 저장은 쓰기 경로
  * (`set_hotkey`·`no_hotkey`)라 표기·입력 키 거부·겹침 오류가 칸 아래에 보인다.
  */
 function HotkeyRow({ field, store, results }: { field: HotkeyField; store: Store<ScreenEdit>; results: RowResults }) {
   const action = field.action;
   const title = HOTKEY_TITLES[action];
-  const recorder = useHotkeyRecording({
-    onKeys: (keys) => store(action, { kind: "set_hotkey", action, keys }).then(() => undefined),
-    onNone: hotkeyAllowsNone(action) ? () => store(action, { kind: "no_hotkey", action }).then(() => undefined) : undefined,
-  });
-  const shown = hotkeyText(field, isMac);
-  // 기록 중 문구는 늘 그려 두는 자리(아래 `live`)가 읽게 하고, 보이는 줄은 live region 으로 두지 않는다 — 새로 붙은 live
-  // region 은 읽지 않는 보조기술이 있어 「Delete 를 누르면 「없음」」을 놓친다(ui.tsx 「Toast」와 같은 까닭).
-  const live = useId();
-  const note = recorder.note ? { ...recorder.note, details: [] } : results.note(action);
   return (
-    <Row
+    <KeycapRow
       label={title}
       hint={action === "cancel" ? "녹음·처리 중에만 가로채요" : undefined}
-      saved={results.saved(action)}
-      note={recorder.recording ? null : note}
-      below={
-        recorder.recording && (
-          <div className="row-error tone-text tone-info" aria-hidden="true">
-            {recorder.recordingText}
-          </div>
-        )
-      }
-      changed={{ origin: field.origin, onReset: () => void store(action, { kind: "reset", field: { hotkey: action } }), field: title }}
-    >
-      <span id={live} className="visually-hidden" role="status">
-        {recorder.recording ? recorder.recordingText : ""}
-      </span>
-      <button
-        type="button"
-        className={recorder.recording ? "keycap recording" : field.keys ? "keycap" : "keycap empty"}
-        aria-label={recorder.recording ? `${title} 기록 그만두기` : `${title} 단축키 ${shown}, 눌러서 바꾸기`}
-        aria-describedby={live}
-        onClick={recorder.recording ? recorder.stop : recorder.start}
-      >
-        {recorder.recording ? (
-          "키를 누르세요…"
-        ) : field.keys ? (
-          <kbd>{shown}</kbd>
-        ) : field.origin === "default" ? (
+      shown={field.keys ? hotkeyText(field, isMac) : null}
+      spoken={hotkeyText(field, isMac)}
+      empty={
+        field.origin === "default" ? (
           <>
             <Icon name="plus" />
             단축키 정하기
           </>
         ) : (
           "없음"
-        )}
-      </button>
-    </Row>
+        )
+      }
+      saved={results.saved(action)}
+      note={results.note(action)}
+      changed={{ origin: field.origin, onReset: () => void store(action, { kind: "reset", field: { hotkey: action } }), field: title }}
+      onKeys={(keys) => store(action, { kind: "set_hotkey", action, keys }).then(() => undefined)}
+      onNone={hotkeyAllowsNone(action) ? () => store(action, { kind: "no_hotkey", action }).then(() => undefined) : undefined}
+    />
   );
 }
 

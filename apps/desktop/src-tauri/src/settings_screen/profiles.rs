@@ -335,6 +335,103 @@ fn enum_text(value: &impl Serialize) -> String {
         .unwrap_or_default()
 }
 
+// --- 이름에서 `id` 만들기 ------------------------------------------------------------------------
+
+/// 이름에서 만든 `id` 의 최대 길이(번호를 붙이기 전). 원본에 값이 없어 작성자 판단이다 — 기록·내보낸 파일에서 읽을 만한
+/// 길이다.
+pub const MAX_MADE_ID_LEN: usize = 32;
+
+/// 이름에서 `id` 를 만든다(config.md 「설정 화면: 프로필」: 한글 이름이면 겹치지 않는 영문 꼴, 겹치면 뒤에 번호).
+///
+/// - 한글 음절은 국어의 로마자 표기의 자모 값으로 음절마다 옮긴다. 음절 사이 소리 바뀜(「업무」→ eommu)은 따르지 않는다
+///   — 이름이 같으면 늘 같은 `id` 가 되고, 읽는 사람이 음절로 되짚을 수 있다(작성자 판단).
+/// - ASCII 글자·숫자는 소문자로 남기고, 띄어쓰기와 구분 기호(`-` `_` `.` `/` `·`)는 `_` 하나로, 그 밖(이모지·낱자모·다른
+///   문자)은 뺀다. 남는 것이 없으면 `profile`.
+/// - `taken` 이 참이면 `_2`, `_3`… 를 붙인다. 부르는 쪽이 대소문자를 가리지 않고 본다(`made_profile_id`).
+pub fn profile_id_from_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let mut out = String::new();
+    let mut gap = false;
+    for c in name.chars() {
+        let piece = if c.is_ascii_alphanumeric() {
+            Some(c.to_ascii_lowercase().to_string())
+        } else if let Some(roman) = romanize_syllable(c) {
+            Some(roman)
+        } else {
+            if c.is_whitespace() || matches!(c, '-' | '_' | '.' | '/' | '·') {
+                gap = true;
+            }
+            None
+        };
+        if let Some(piece) = piece {
+            if gap && !out.is_empty() {
+                out.push('_');
+            }
+            gap = false;
+            out.push_str(&piece);
+        }
+    }
+    if out.len() > MAX_MADE_ID_LEN {
+        out.truncate(MAX_MADE_ID_LEN);
+        while out.ends_with('_') {
+            out.pop();
+        }
+    }
+    if out.is_empty() {
+        out.push_str("profile");
+    }
+    if !taken(&out) {
+        return out;
+    }
+    (2..)
+        .map(|n| format!("{out}_{n}"))
+        .find(|id| !taken(id))
+        .expect("번호는 끝이 없다")
+}
+
+/// 이 설정에서 이름이 만들 `id`. 목록의 `id` 와, 목록에 없는 프로필의 이 기기 덮어쓰기(`hotkeys.profiles.<id>`)가 남은
+/// `id` 를 피한다 — 그 `id` 로 만들면 새 프로필이 남은 단축키 덮어쓰기를 모르게 물려받는다. 지운 프로필의 기록은 보지
+/// 않는다(기록 DB 를 읽지 않는다).
+pub fn made_profile_id(loaded: &LoadedSettings, name: &str) -> String {
+    let overrides = loaded
+        .settings
+        .config
+        .get("hotkeys")
+        .and_then(|h| h.get("profiles"))
+        .and_then(Value::as_object);
+    profile_id_from_name(name, |id| {
+        loaded
+            .settings
+            .profiles
+            .items
+            .iter()
+            .any(|e| e.key.eq_ignore_ascii_case(id))
+            || overrides.is_some_and(|o| o.keys().any(|k| k.eq_ignore_ascii_case(id)))
+    })
+}
+
+/// 한글 음절 하나(가~힣)의 로마자. 음절이 아니면 `None`.
+fn romanize_syllable(c: char) -> Option<String> {
+    const INITIAL: [&str; 19] = [
+        "g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t",
+        "p", "h",
+    ];
+    const MEDIAL: [&str; 21] = [
+        "a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe", "yo", "u", "wo",
+        "we", "wi", "yu", "eu", "ui", "i",
+    ];
+    const FINAL: [&str; 28] = [
+        "", "k", "k", "k", "n", "n", "n", "t", "l", "k", "m", "l", "l", "l", "p", "l", "m", "p",
+        "p", "t", "t", "ng", "t", "t", "k", "t", "p", "t",
+    ];
+    let index = (c as u32).checked_sub(0xAC00).filter(|&i| i < 11172)? as usize;
+    Some(format!(
+        "{}{}{}",
+        INITIAL[index / 588],
+        MEDIAL[index % 588 / 28],
+        FINAL[index % 28]
+    ))
+}
+
 fn body<'a>(loaded: &'a LoadedSettings, id: &str) -> Option<&'a Map<String, Value>> {
     loaded
         .settings
@@ -385,9 +482,11 @@ pub enum ProfileLanguage {
 #[derive(Clone, PartialEq, Eq, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProfileEdit {
-    /// 새로 만들기. `copy_from` 이 있으면 그 프로필을 `id`·`name`·`hotkey` 빼고 복제한다.
+    /// 새로 만들기(작은 창의 이름 하나). `id` 가 없으면 이름에서 만든다([`profile_id_from_name`]), 있으면 작은 창의
+    /// 「자세히」에서 고친 값이다. `copy_from` 이 있으면 그 프로필을 `id`·`name`·`hotkey` 빼고 복제한다.
     Create {
-        id: String,
+        name: String,
+        id: Option<String>,
         copy_from: Option<String>,
     },
     Delete {
@@ -396,6 +495,11 @@ pub enum ProfileEdit {
     Move {
         id: String,
         up: bool,
+    },
+    /// 끌어 놓은 자리(0부터, 끝을 넘으면 끝). 놓을 때 한 번만 쓴다(끄는 중간 자리는 쓰지 않는다).
+    MoveTo {
+        id: String,
+        to: u32,
     },
     /// 비우면 `name` 을 지운다(녹음 알약에 `id` 를 보인다).
     SetName {
@@ -516,9 +620,10 @@ pub enum ProfileEdit {
 impl ProfileEdit {
     fn label(&self) -> (&'static str, Option<&str>) {
         match self {
-            Self::Create { id, .. } => ("create", Some(id)),
+            Self::Create { id, .. } => ("create", id.as_deref()),
             Self::Delete { id } => ("delete", Some(id)),
             Self::Move { id, .. } => ("move", Some(id)),
+            Self::MoveTo { id, .. } => ("move_to", Some(id)),
             Self::SetName { id, .. } => ("set_name", Some(id)),
             Self::SetEnabled { id, .. } => ("set_enabled", Some(id)),
             Self::MakeDefault { id } => ("make_default", Some(id)),
@@ -615,8 +720,17 @@ pub fn profile_change(
     };
 
     Ok(match edit {
-        ProfileEdit::Create { id, copy_from } => {
-            let id = id.trim();
+        ProfileEdit::Create {
+            name,
+            id,
+            copy_from,
+        } => {
+            let name = name.trim();
+            let id = match id.as_deref().map(str::trim) {
+                Some(id) => id.to_owned(),
+                None if name.is_empty() => return refuse("name", "이름이 비었다".into()),
+                None => made_profile_id(loaded, name),
+            };
             if id.is_empty() {
                 return refuse("id", "`id` 가 비었다".into());
             }
@@ -630,19 +744,33 @@ pub fn profile_change(
                 },
                 None => Map::new(),
             };
-            // 복제는 `id`·`name`·`hotkey` 를 빼고 복사한다(단축키는 겹친다, D-49).
-            body.remove("name");
+            // 복제는 `id`·`name`·`hotkey` 를 빼고 복사한다(단축키는 겹친다, D-49). 이름은 작은 창에서 받은 것이다.
             body.remove("hotkey");
-            Change::AddProfile(Entry {
-                key: id.to_owned(),
-                body,
-            })
+            match name {
+                "" => body.remove("name"),
+                name => body.insert("name".into(), json!(name)),
+            };
+            Change::AddProfile(Entry { key: id, body })
         }
         ProfileEdit::Delete { id } => Change::RemoveProfile(id.clone()),
         ProfileEdit::Move { id, up } => Change::MoveProfile {
             id: id.clone(),
             up: *up,
         },
+        ProfileEdit::MoveTo { id, to } => {
+            let items = &loaded.settings.profiles.items;
+            let Some(from) = items.iter().position(|e| e.key == *id) else {
+                return refuse("id", format!("`{id}` 프로필이 없다"));
+            };
+            let to = (*to as usize).min(items.len().saturating_sub(1));
+            // 한 칸씩 옮기는 것을 한 바꿀 것(한 쓰기)에 담는다. 쓰기 경로가 잠금 안에서 다시 읽은 목록에 얹는다.
+            let up = to < from;
+            Change::Batch(
+                (0..from.abs_diff(to))
+                    .map(|_| Change::MoveProfile { id: id.clone(), up })
+                    .collect(),
+            )
+        }
         ProfileEdit::SetName { id, name } => match name.trim() {
             "" => remove(id, "name"),
             name => set_key(id, "name", json!(name)),

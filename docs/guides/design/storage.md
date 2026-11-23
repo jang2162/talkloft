@@ -165,7 +165,7 @@ erDiagram
 | `profile` | 프로필 하나 | `id` TEXT PK, `position` TEXT, `body` TEXT(`id` 밖의 프로필 키), 공통 열 |
 | `vocabulary_term` | 용어 하나 | `term` TEXT PK, `position` TEXT, 공통 열 |
 | `replacement` | 치환 규칙 하나 | `match_text` TEXT PK(규칙의 `match`), `position` TEXT, `body` TEXT(`to`, `regex`, `particles`), 공통 열 |
-| `settings_change` | 가져오기·에이전트 적용·되돌리기 한 번 | `id` TEXT PK(ULID), `seq`(넣은 순서, 1부터), `created_at`, `updated_at`(늘 `created_at`과 같다), `device_id`, `source`(`import`, `agent_apply`, `undo`), `kinds`(바뀐 몫 이름 JSON 배열), `before`(그 몫들의 바꾸기 전 저장된 값, 몫 이름 → 값 JSON) |
+| `settings_change` | 가져오기·에이전트 적용·플레이그라운드 저장·되돌리기 한 번 | `id` TEXT PK(ULID), `seq`(넣은 순서, 1부터), `created_at`, `updated_at`(늘 `created_at`과 같다), `device_id`, `source`(`import`, `agent_apply`, `playground`, `undo`), `kinds`(바뀐 몫 이름 JSON 배열), `before`(그 몫들의 바꾸기 전 저장된 값, 몫 이름 → 값 JSON) |
 
 - 공통 열은 `created_at`·`updated_at`(UTC 밀리초), `device_id`, `deleted_at`(NULL 가능)이다. `device_id`는 기록 DB의 `device`와 같은 이 기기 ID(데이터 폴더의 `device_id` 파일)다. 다른 파일이라 외래 키는 걸지 않는다. 항목 행의 `device_id`는 그 행을 처음 만든 기기이고, 고치거나 되살려도 바꾸지 않는다.
 - 처음 값을 넣었는지는 `SettingsStore::is_empty`로 본다. 문서·항목 행이 톰스톤까지 하나도 없고 변경 기록도 없으면 비었다. 톰스톤까지 세므로 사용자가 항목을 다 지운 DB는 비어 있지 않다([설정](config.md) 「시작할 때」).

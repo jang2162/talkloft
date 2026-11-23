@@ -1,6 +1,6 @@
 # D-19 플로팅 UI와 미리보기 편집
 
-- 상태: 확정 (2026-10-10). 녹음 알약(프로필 표시)은 MVP 1단계, 미리보기 편집은 후속 5단계. [D-38](d-38-macos-accessory-pill-full-screen.md)에서 보완(macOS 녹음 알약 창의 종류와 다른 앱의 전체 화면). [D-51](d-51-preview-editing-scope.md)에서 보완(5단계의 이번 범위, 패널 위치 기억은 뒤로). [D-61](d-61-preview-reclean-and-respeak.md)에서 보완(다시 정리·다시 말하기의 세부). [D-63](d-63-keys-after-the-preview-panel-leaves-the-screen.md)에서 보완(macOS 패널이 화면에서 내려간 뒤에 키를 보냄). [D-68](d-68-desktop-ui-redesign.md)로 일부 대체(알약은 프로필 아이콘을 쓰지 않음, 녹음 점은 늘 빨강, 처리 단계 표시, 미리보기 키캡·머리).
+- 상태: 확정 (2026-10-10). 녹음 알약(프로필 표시)은 MVP 1단계, 미리보기 편집은 후속 5단계. [D-38](d-38-macos-accessory-pill-full-screen.md)에서 보완(macOS 녹음 알약 창의 종류와 다른 앱의 전체 화면). [D-51](d-51-preview-editing-scope.md)에서 보완(5단계의 이번 범위, 패널 위치 기억은 뒤로). [D-61](d-61-preview-reclean-and-respeak.md)에서 보완(다시 정리·다시 말하기의 세부). [D-63](d-63-keys-after-the-preview-panel-leaves-the-screen.md)에서 보완(macOS 패널이 화면에서 내려간 뒤에 키를 보냄). [D-68](d-68-desktop-ui-redesign.md)로 일부 대체(알약은 프로필 아이콘을 쓰지 않음, 녹음 점은 늘 빨강, 처리 단계 표시).
 - 설계: [docs/guides/design/floating-ui.md](../guides/design/floating-ui.md)
 
 ## 결정

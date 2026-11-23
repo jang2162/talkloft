@@ -1,7 +1,7 @@
 # D-68 데스크톱 UI 재설계: 설정 창·녹음 알약·미리보기 패널
 
 - 상태: 확정 (2026-11-23). 사용자 결정: 시안을 보고 승인한 화면 구성과 아래 「결정」의 시안 값, 시안과 확정 결정이 갈리던 여덟 자리의 답(녹음 방식 넷, 권한 둘, 프로필 아이콘, `id`, 목표선, 미리보기 머리의 제공자, 「주의 필요」, 음량 막대), 일정(D-47 순서 7 보류). 시안이 그리지 않은 자리를 메운 세부(「작성자 판단」으로 적은 것)와 보완·대체 판정은 작성자 판단이다. [D-19](d-19-floating-ui.md)(알약에 프로필 아이콘을 보이지 않음)와 [D-18](d-18-stats-dashboard.md)(사전 수치의 화면 자리)을 일부 대체하고, [D-20](d-20-selection-context.md)·[D-23](d-23-onboarding.md)·[D-27](d-27-settings-store.md)·[D-47](d-47-feature-first-roadmap.md)·[D-48](d-48-llm-settings-screen.md)·[D-49](d-49-profile-editor.md)·[D-51](d-51-preview-editing-scope.md)·[D-53](d-53-two-track-roadmap.md)·[D-55](d-55-remote-stt-and-stt-chain.md)·[D-61](d-61-preview-reclean-and-respeak.md)·[D-66](d-66-command-mode-without-a-rewrite.md)을 보완한다(아래 「보완·대체하는 자리」).
-- 설계: [docs/guides/design/workspace.md](../guides/design/workspace.md) 「데스크톱 UI」, [docs/guides/design/config.md](../guides/design/config.md) 「1단계 설정 화면」·「설정 화면: 통계의 타이핑 속도」·「설정 화면: 정리 방식(LLM)」·「설정 화면: 음성 인식(STT) 방식」·「설정 화면: 프로필」, [docs/guides/design/onboarding.md](../guides/design/onboarding.md), [docs/guides/design/stats-dashboard.md](../guides/design/stats-dashboard.md) 「화면」, [docs/guides/design/storage.md](../guides/design/storage.md) 「수정을 어떻게 수집하나」·「운영」, [docs/guides/design/floating-ui.md](../guides/design/floating-ui.md) 「상태와 화면」·「미리보기 패널」, [docs/guides/design/logging.md](../guides/design/logging.md) 「내용 디버그 모드」, [docs/guides/design/models.md](../guides/design/models.md) 「저장과 정리」, [docs/guides/plan/mvp.md](../guides/plan/mvp.md) 「단계별 로드맵」. 시안은 [2026-11-23-ui-redesign-mockup.html](../superpowers/specs/2026-11-23-ui-redesign-mockup.html)(그 시점의 시안, 숫자와 기록 문장은 지어낸 예시)
+- 설계: [docs/guides/design/workspace.md](../guides/design/workspace.md) 「데스크톱 UI」, [docs/guides/design/config.md](../guides/design/config.md) 「설정 창의 틀」·「1단계 설정 화면」·「설정 화면: 통계의 타이핑 속도」·「설정 화면: 정리 방식(LLM)」·「설정 화면: 음성 인식(STT) 방식」·「설정 화면: 프로필」, [docs/guides/design/onboarding.md](../guides/design/onboarding.md), [docs/guides/design/stats-dashboard.md](../guides/design/stats-dashboard.md) 「화면」, [docs/guides/design/storage.md](../guides/design/storage.md) 「수정을 어떻게 수집하나」·「운영」, [docs/guides/design/floating-ui.md](../guides/design/floating-ui.md) 「상태와 화면」·「미리보기 패널」, [docs/guides/design/logging.md](../guides/design/logging.md) 「내용 디버그 모드」, [docs/guides/design/models.md](../guides/design/models.md) 「저장과 정리」, [docs/guides/plan/mvp.md](../guides/plan/mvp.md) 「단계별 로드맵」. 시안은 [2026-11-23-ui-redesign-mockup.html](../superpowers/specs/2026-11-23-ui-redesign-mockup.html)(그 시점의 시안, 숫자와 기록 문장은 지어낸 예시)
 
 설정 창의 모든 화면이 「제목 → 소제목 → 밑줄 친 줄」 한 틀로 위에서 아래로 이어지면 긴 화면(기본 설정 6개 절, 프로필 편집 7개 절)에서 길을 잃고, 내비 10개가 같은 무게로 늘어서고, 상태가 배지 글자로만 전해진다. 녹음 알약은 녹음 중과 처리 중이 비슷해 보이고, 미리보기 패널은 단축키 11개를 문장 두 줄로 안내한다. 기초(대비, 다크 모드, 접근성 이름, 로딩·빈·오류 상태)는 그대로 두고 구조를 바꾼다.
 
@@ -57,11 +57,11 @@ flowchart LR
 
 - 탭 3개: **입력 · 음성 인식 · 정리**. 입력 = 단축키·녹음 방식·마이크·언어, 음성 인식 = STT 방식·모델·원격 서버(D-55 칸), 정리 = LLM 방식·키·서버(D-48 칸).
 - 입력 탭의 단축키 묶음에 「선택 텍스트 고치기」(`edit_selection`, 기본값 없음, D-20) 칸을 둔다. 시안이 그린 칸이라 사용자 결정(시안 승인)이다. 키만 고르고 동작 방식은 저장된 값(없으면 기본 hybrid)을 그대로 둔다. 거름 판정(수정 키 없는 입력 키·Shift만 붙인 입력 키 거부, D-36)과 기록 중 `Delete` = 「없음」은 다른 늘 등록되는 단축키 칸과 같다.
-- 단축키는 키캡을 누르면 기록을 시작한다. 「없음」은 기록 중에 `Delete` 다. 그래서 `Delete` 단독은 단축키로 기록되지 않는다. 녹음 단축키에는 「없음」이 없다(기록 중 `Delete` 는 아무것도 하지 않는다). 바뀐 행에만 되돌리기 아이콘과 점.
+- 단축키는 키캡을 누르면 기록을 시작한다. 「없음」은 기록 중에 수정 키 없이 누른 `Delete` 다. 그래서 `Delete` 단독은 단축키로 기록되지 않는다. 녹음 단축키에는 「없음」이 없다(기록 중 `Delete` 는 아무것도 하지 않는다). 바뀐 행에만 되돌리기 아이콘과 점.
 - 2~3개 선택은 분할 버튼으로 한눈에 보인다.
 - **녹음 방식은 네 가지(hybrid 기본, `push_to_talk`, `toggle`, `double_tap`, D-16) 모두 화면에서 고른다.** 시안의 두 칸(「누르고 있기 / 켜고 끄기」)으로 줄이지 않는다. 꼴은 4칸 분할 버튼이나 2칸 + 「자세히」 중 구현에서 고른다. 프로필 전용 단축키의 녹음 방식도 같다.
 - 마이크 칸에 음량 막대를 붙여 고른 장치가 실제로 들리는지 바로 보인다. **마이크는 입력 탭이 보이고 설정 창에 포커스가 있는 동안만 열고, 녹음을 시작하면 닫는다.** 첫 실행 안내 3단계의 음량 확인과 같은 명령(`start_level_preview`·`stop_level_preview`)이다.
-- STT 모델은 카드 행이다: 이름, 크기, 언어 칩(한·영 / 영어만), 받음·받기 버튼을 같은 자리에. 시안의 모델 이름·크기는 예시이고 목록과 추천은 카탈로그(D-44)를 따른다.
+- STT 모델은 카드 행이다: 이름, 크기, 한 줄 설명, 언어 칩(한·영 / 영어만), 「쓰는 중」 표시 또는 받음·받기 버튼을 같은 자리에. 「쓰는 중」·한 줄 설명은 시안이 그린 것이라 사용자 결정(시안 승인)이다. 한 줄 설명은 카탈로그 `recommended` 로 고른다(기본 → 「가장 정확해요」, 저사양 → 「저사양 기기용」, 없으면 두지 않음. 문구를 이렇게 잇는 것은 작성자 판단). 시안의 모델 이름·크기는 예시이고 목록과 추천은 카탈로그(D-44)를 따른다. 받기는 그 모델을 `stt.default` 제공자의 모델로 고른 뒤 받는다(작성자 판단).
 - 화면에 없는 설정을 가리키는 안내(「프롬프트는 가져오기·내보내기에서」)는 그 칸을 쓰는 탭 안에 둔다.
 
 ### 사전
@@ -74,7 +74,7 @@ flowchart LR
 
 ### 프로필
 
-- 왼쪽 목록 행은 색 점·이름·대상 앱·단축키 요약(「Slack, Discord · ⌥1」, 꺼졌으면 「꺼짐」). 위에 「우선순위 순 · 끌어서 바꿔요」 라벨, 끌어서 순서를 바꾸고 키보드는 `⌥↑`·`⌥↓`.
+- 왼쪽 목록 행은 색 점·이름·대상 앱·단축키 요약(「Slack, Discord · ⌥1」, 기본 프로필이면 「기본 프로필」, 꺼졌으면 「꺼짐」. 「기본 프로필」 표시는 시안이 그린 것이라 사용자 결정(시안 승인)이다). 위에 「우선순위 순 · 끌어서 바꿔요」 라벨, 끌어서 순서를 바꾸고 키보드는 `⌥↑`·`⌥↓`.
 - 편집 머리: 색·이름·켜기 스위치·`⋯` 메뉴(복제, 기본 프로필로, 지우기). 지우기는 메뉴 안에서 확인 문구가 든 확인 단계까지 간다(D-49 의 확인 문구 그대로).
 - **프로필 아이콘(`display.icon`)은 머리의 `⋯` 메뉴나 「자세히」의 칸으로 남긴다.** 설정 키는 지우지 않는다. 알약에는 쓰지 않는다(아래 「녹음 알약」).
 - 머리 아래 한 줄 요약: 「Slack·Discord 에서 말하거나 ⌥1 을 누르면 이 프로필로 받아써요」.
@@ -84,7 +84,8 @@ flowchart LR
 ### 기록
 
 - 머리에 검색(「받아쓴 내용 찾기」)과 필터 칩(전체 / 주의 필요 N / 고친 것), 앱·프로필 드롭다운.
-- **「주의 필요」는 최근 7일의 `status` 가 `clipboard_only`·`insert_unconfirmed`·`failed` 인 발화다.** 톰스톤은 세지 않는다. 「확인함」 상태는 두지 않는다(저장소를 바꾸지 않는다). 그래서 7일이 지나면 저절로 빠진다. 내비 배지와 필터 칩의 수가 같다.
+- **「주의 필요」는 최근 7일의 `status` 가 `clipboard_only`·`insert_unconfirmed`·`failed` 인 발화다.** 「확인함」 상태는 두지 않는다(저장소를 바꾸지 않는다). 그래서 7일이 지나면 저절로 빠진다. 내비 배지와 필터 칩의 수가 같다.
+- 7일은 지금부터 168시간이고, 톰스톤은 세지 않는다(작성자 판단).
 - 정상 발화는 상태 표시 없음, 예외만 아이콘 칩. 상태는 색 바탕 + 아이콘 + 문장 세 겹으로 전한다.
 - 오늘 / 어제 / 날짜로 묶고, 시각은 「14:52」 꼴. 앱은 표시 이름 + 프로필 색 점이다(번들 ID 대신. 설치된 앱 목록에 없으면 ID 그대로).
 - 행 끝에 복사·고치기(마우스 올림·포커스 때).
@@ -93,6 +94,7 @@ flowchart LR
 
 - 창 폭 전체를 쓰는 대시보드. 기간·필터는 머리 오른쪽, KPI 4개(받아쓰기, 입력한 글자, 절약한 시간, 예상 비용) 한 줄, 차트 2열(일별 사용량 프로필별, 응답 속도).
 - **응답 속도 차트의 목표선은 2초다**(MVP 지연 목표 「키를 뗀 뒤 1~2초」. 시안의 「1 s」는 그림의 예시다).
+- 품질 묶음 머리에 「기록에서 보기」 링크를 둔다(시안이 그린 것이라 사용자 결정(시안 승인)). 누르면 기록 화면으로 가고, 통계의 앱·프로필 필터가 있으면 그것을 넘긴다(기록 화면에 기간 거르기는 없다, 작성자 판단).
 - 품질 지표는 작은 지표 타일로 나누고 나빠진 것만 색. 타일: 직접 고침, 미리보기 수정, 말투 변화, 정리 실패(시간 초과 건수 함께), 붙여넣기 미확인, 출력 검사 실패(시안에 없지만 D-18 의 품질 지표라 남긴다, 작성자 판단).
 - 「내 타이핑 속도」 칸은 「절약한 시간」 카드의 정보 단추 안에 둔다(계산식·항목별 값과 함께). 기본값일 때만 카드에 「타이핑 속도 재기」 링크.
 - 기간은 분할 버튼. 「앱·프로필별」 표의 행은 기록으로 간다.
@@ -131,15 +133,15 @@ flowchart LR
 | --- | --- | --- |
 | D-47 순서표, D-53 「두 트랙이 부딪히지 않게」 | 순서 7(정확도 작업) 보류, 재설계 먼저. 파일 몫을 재설계 묶음에 그대로 씀(「구현 나누기」) | D-47·D-53 보완 |
 | workspace.md 「데스크톱 UI」 | 설정 창의 내비 4묶음, 「홈」, 설정 도우미를 내비에서 뺌 | 설계 갱신 |
-| config.md 「1단계 설정 화면」, D-27 「1단계 설정 화면 범위」 | 기본 설정 3탭, 사전 화면 재구성, 바뀐 칸에만 되돌리기, 저장 방식 하나 | D-27 보완(범위·저장 규칙은 그대로) |
+| config.md 「1단계 설정 화면」, D-27 「결정」(1단계 설정 화면 범위) | 기본 설정 3탭, 사전 화면 재구성, 바뀐 칸에만 되돌리기, 저장 방식 하나 | D-27 보완(범위·저장 규칙은 그대로) |
 | config.md·onboarding.md 「단축키 연습」의 키 기록 | 기록 중 `Delete` = 「없음」 | 보완 |
 | config.md 「1단계 설정 화면」 단축키 칸, D-20 | `edit_selection` 칸을 화면에 둠(지금은 가져오기로만 정함) | 보완 |
 | config.md 「설정 화면: 정리 방식(LLM)」, D-48 | 「정리」 탭 안으로 | D-48 보완 |
 | config.md 「설정 화면: 음성 인식(STT) 방식」, D-55 | 「음성 인식」 탭 안으로 | D-55 보완 |
 | config.md 「설정 화면: 통계의 타이핑 속도」, stats-dashboard.md 「화면」 | 칸 자리를 카드 정보 단추로 | 보완(쓰기 규칙 그대로) |
 | config.md 「설정 화면: 프로필」, D-49 | 4탭, 머리, 끌어서 순서, 한 줄 요약, 이름에서 `id`(만들 때만 고침), 아이콘 칸 자리 | D-49 보완 |
-| D-19 「프로필 이름·색·아이콘」, floating-ui.md 「상태와 화면」 | 알약은 프로필 아이콘을 쓰지 않음, 녹음 점 빨강, 처리 단계 | D-19 일부 대체 |
-| stats-dashboard.md 「화면」, D-18 「앱 설정 창의 통계 탭」 | 대시보드 배치, 통계 탭에 「사전」 영역 없음(사전 화면으로) | D-18 일부 대체 |
+| D-19 「결정」(알약의 프로필 이름·색·아이콘), floating-ui.md 「상태와 화면」 | 알약은 프로필 아이콘을 쓰지 않음, 녹음 점 빨강, 처리 단계 | D-19 일부 대체 |
+| stats-dashboard.md 「화면」, D-18 「결정」(설정 창의 "통계" 탭) | 대시보드 배치, 통계 탭에 「사전」 영역 없음(사전 화면으로) | D-18 일부 대체 |
 | storage.md 「수정을 어떻게 수집하나」·「운영」 | 기록 검색·필터·「주의 필요」 | 보완 |
 | onboarding.md 「단계」·「준비 상태와 다시 실행」, D-23 | 전용 화면, 단계 이름, 홈 바로가기, 「나중에 하기」 | D-23 보완 |
 | floating-ui.md 「미리보기 패널」, D-51·D-61 | 키캡 4개 + `?`, 문장 안 차이, 머리 | D-51·D-61 보완 |
@@ -153,7 +155,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | 기록 | 받아쓴 내용 검색 | `recent_history(limit ≤ 500)`, `filtered_history(app, profile, limit)` 는 앱·프로필 정확히 같음만 | store SQL 검색과 명령. 검색어는 받아쓴 내용과 같이 `Sensitive` 로 다루고 로그에 남기지 않는다 |
 | 기록 | 필터 칩과 앱·프로필 드롭다운을 함께 거르기 | `HistoryItem` 에 `status`·`corrected` 는 있다 | 상태·수정 여부·앱·프로필을 함께 받는 거르기(store SQL) |
-| 내비·기록 | 「주의 필요」 수 | 없음 | 세는 명령과, 받아쓰기가 끝날 때 다시 읽을 신호 |
+| 내비·기록 | 「주의 필요」 수 | 세는 명령이 없다 | 세는 명령과, 받아쓰기가 끝날 때 다시 읽을 신호 |
 | 기록 | 앱 표시 이름 | `installed_apps` 명령(이름·번들 ID) | 없음 |
 | 홈 | 오늘 요약 3개, 최근 기록 3개 | `stats_report(range, …)`, `recent_history(limit)` | 없음 |
 | 홈 | 상태 카드의 요약 줄 | `settings_screen`·`readiness` | 없음(구현 때 확인) |
@@ -164,6 +166,8 @@ flowchart LR
 | 기본 설정 | 기록 중 `Delete` = 「없음」 | 기록기는 `Delete` 를 키로 기록 | 기록기 결과에 「없음」(`record_hotkey`·platform 기록기) |
 | 기본 설정 | 마이크 음량 막대 | `start_level_preview`·`stop_level_preview` | 없음 |
 | 기본 설정 | 모델 카드의 언어 칩 | 카탈로그 보기의 `korean_and_english` | 없음 |
+| 기본 설정 | 모델 카드마다 받음·받기 | 카탈로그 보기(`CatalogChoice`)는 `current`·`korean_and_english` 뿐이고 받았는지는 없다. `start_model_download` 는 지금 `stt.default` 모델만 받는다 | 카탈로그 보기에 모델별로 받았는지 싣기 |
+| 기본 설정 | 모델 카드의 「쓰는 중」·한 줄 설명 | 「쓰는 중」은 `CatalogChoice.current`. 한 줄 설명의 원본인 카탈로그 `recommended` 는 카탈로그 보기에 없다 | 카탈로그 보기에 `recommended` 싣기 |
 | 녹음 알약 | 「받아쓰는 중」·「정리 중」 구분, 진행선 | `PillState::Processing { llm_provider, loading_model }` 은 STT 꼬리 중과 LLM 을 부르지 않는 발화가 똑같이 `None` | 처리 단계와 단계 수를 싣는다 |
 | 녹음 알약 | 모델 표시 이름(「Claude Haiku」) | 제공자 ID | 모델 이름을 싣거나 화면의 표시 이름 규칙 |
 | 미리보기 | 문장 안 차이 표시 | `PreviewSegment { text, original, … }` | 없음 |
@@ -210,6 +214,7 @@ flowchart TD
 
 ## 확인할 것
 
+- LLM 을 부르지 않는 발화(짧은 발화, 정리 끔)의 처리 단계 수와 알약 표시(진행선을 어떻게 채우는지)는 구현 때 정한다.
 - 기록 검색을 `LIKE` 로 시작할지 FTS5 인덱스(storage.md 「운영」)를 둘지 기록 수와 응답 시간으로 정한다. FTS5 면 기록 DB 스키마 판이 오른다.
 - 알약 처리 단계 이벤트는 `apps/desktop/src-tauri/src/events.rs` `PillState` 를 바꾸므로 `bindings.ts` 를 다시 만든다(workspace.md 「데스크톱 UI」).
 - 알약의 그림자: 알약은 320×60 창이고 그림자는 창 안에 그려야 한다. 크기를 그대로 두면 그림자 자리만큼 알약이 작아지는지, 창을 키우면 D-38 의 창 위치 계산이 달라지는지 본다.

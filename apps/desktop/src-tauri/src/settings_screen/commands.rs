@@ -93,6 +93,14 @@ pub async fn save_profile(shell: State<'_, Shell>, edit: ProfileEdit) -> Result<
     .await?
 }
 
+/// 「새로」·복제 작은 창의 「자세히」에 보일 `id`: 이 이름으로 지금 만들면 생길 `id`(config.md 「설정 화면: 프로필」).
+#[tauri::command]
+#[specta::specta]
+pub async fn profile_id_for_name(shell: State<'_, Shell>, name: String) -> Result<String> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || Ok(profiles::made_profile_id(&stored(&services)?, name.trim()))).await?
+}
+
 /// 「음성 인식(STT) 방식」 칸 하나를 쓰기 경로로 저장한다(config.md 「설정 화면: 음성 인식(STT) 방식」, D-55). 원격
 /// 서버 없이 원격 방식을 고르는 것 같은 화면 단계 오류와 검증 실패는 쓰지 않고 `rejected` 다.
 #[tauri::command]

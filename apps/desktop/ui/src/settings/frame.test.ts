@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { ROUTES } from "../bindings.ts";
 import {
   isChanged,
-  isWideRoute,
+  contentWidth,
   NAV_GROUPS,
   navCountText,
   RELOAD_TOAST_MS,
@@ -56,14 +56,15 @@ test("주의 수 배지: 값이 없거나 0 이면 숨기고, 100 이상은 99+"
   assert.equal(navCountText(100), "99+");
 });
 
-test("기록·통계만 창 폭을 쓰고, 편집·폼 화면은 640px", () => {
-  assert.equal(isWideRoute({ section: "history" }), true);
-  assert.equal(isWideRoute({ section: "history", filter: { app: "a", profile: null } }), true);
-  assert.equal(isWideRoute({ section: "stats" }), true);
-  assert.equal(isWideRoute({ section: "edit", id: "x", source: "fix_last" }), false);
-  assert.equal(isWideRoute({ section: "home" }), false);
-  assert.equal(isWideRoute({ section: "settings" }), false);
-  assert.equal(isWideRoute({ section: "onboarding", step: null }), false);
+test("기록·통계만 창 폭, 프로필은 목록 + 640px 편집, 나머지 편집·폼 화면은 640px", () => {
+  assert.equal(contentWidth({ section: "history" }), "wide");
+  assert.equal(contentWidth({ section: "history", filter: { app: "a", profile: null } }), "wide");
+  assert.equal(contentWidth({ section: "stats" }), "wide");
+  assert.equal(contentWidth({ section: "profiles" }), "split");
+  assert.equal(contentWidth({ section: "edit", id: "x", source: "fix_last" }), "form");
+  assert.equal(contentWidth({ section: "home" }), "form");
+  assert.equal(contentWidth({ section: "settings" }), "form");
+  assert.equal(contentWidth({ section: "onboarding", step: null }), "form");
 });
 
 test("바뀜은 설정 DB에 사용자 값이 있을 때만", () => {

@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { commands } from "../bindings";
 import type { Tone } from "../format";
 import { capturedHotkey, captureSession, hotkeyRecordingText } from "./logic";
+import type { RowNote } from "./prefsLogic";
+import { Row } from "./ui";
 
 /**
  * 「누른 키를 그대로 기록」(onboarding.md 「단축키 연습」). 기록한 표기를 `onKeys` 로, 기록 중 Delete(「없음」, D-68)를
@@ -86,5 +88,75 @@ export function HotkeyRecorder({
         </p>
       )}
     </div>
+  );
+}
+
+/**
+ * 키캡을 누르는 꼴의 단축키 줄(기본 설정의 단축키 칸, 프로필 대상 탭의 전용 단축키, D-68). 키캡을 누르면 `useHotkeyRecording`
+ * 으로 기록을 시작하고 다시 누르면 그만둔다. `onNone` 이 있으면 기록 중 Delete 가 「없음」이다. 저장과 그 결과(`saved`·`note`)는
+ * 부른 화면이 자기 쓰기 경로로 한다. `shown` 은 저장된 키의 표기(없으면 `null`), `spoken` 은 키캡의 접근성 이름에 넣을 지금
+ * 값, `empty` 는 키가 없을 때 키캡 안의 것이다.
+ */
+export function KeycapRow({
+  label,
+  hint,
+  shown,
+  spoken,
+  empty,
+  saved,
+  note,
+  changed,
+  below,
+  onKeys,
+  onNone,
+}: {
+  label: string;
+  hint?: ReactNode;
+  shown: string | null;
+  spoken: string;
+  empty: ReactNode;
+  saved?: number | null;
+  note: RowNote | null;
+  changed?: Parameters<typeof Row>[0]["changed"];
+  below?: ReactNode;
+  onKeys: (keys: string) => Promise<void>;
+  onNone?: () => Promise<void>;
+}) {
+  const recorder = useHotkeyRecording({ onKeys, onNone });
+  // 기록 중 문구는 늘 그려 두는 자리(아래 `live`)가 읽게 하고, 보이는 줄은 live region 으로 두지 않는다 — 새로 붙은 live
+  // region 은 읽지 않는 보조기술이 있어 「Delete 를 누르면 「없음」」을 놓친다(ui.tsx 「Toast」와 같은 까닭).
+  const live = useId();
+  const shownNote = recorder.note ? { ...recorder.note, details: [] } : note;
+  return (
+    <Row
+      label={label}
+      hint={hint}
+      saved={saved}
+      note={recorder.recording ? null : shownNote}
+      below={
+        <>
+          {recorder.recording && (
+            <div className="row-error tone-text tone-info" aria-hidden="true">
+              {recorder.recordingText}
+            </div>
+          )}
+          {below}
+        </>
+      }
+      changed={changed}
+    >
+      <span id={live} className="visually-hidden" role="status">
+        {recorder.recording ? recorder.recordingText : ""}
+      </span>
+      <button
+        type="button"
+        className={recorder.recording ? "keycap recording" : shown ? "keycap" : "keycap empty"}
+        aria-label={recorder.recording ? `${label} 기록 그만두기` : `${label} 단축키 ${spoken}, 눌러서 바꾸기`}
+        aria-describedby={live}
+        onClick={recorder.recording ? recorder.stop : recorder.start}
+      >
+        {recorder.recording ? "키를 누르세요…" : shown ? <kbd>{shown}</kbd> : empty}
+      </button>
+    </Row>
   );
 }

@@ -40,9 +40,14 @@ export function navCountText(count: number | null | undefined): string | null {
   return count > 99 ? "99+" : String(count);
 }
 
-/** 대시보드(기록·통계)만 창 폭을 쓰고, 나머지 화면(기록 안의 편집 포함)은 640px 폼 폭이다. */
-export function isWideRoute(route: Route): boolean {
-  return route.section === "history" || route.section === "stats";
+/**
+ * 본문 폭. 대시보드(기록·통계)는 창 폭, 나머지 화면(기록 안의 편집 포함)은 640px 폼 폭이다. 프로필은 왼쪽 목록 곁에 편집
+ * 폼이 서므로 목록 + 640px 편집이다(`split`, 작성자 판단 — 편집 칸 자체는 다른 폼과 같은 폭이다).
+ */
+export function contentWidth(route: Route): "form" | "split" | "wide" {
+  if (route.section === "history" || route.section === "stats") return "wide";
+  if (route.section === "profiles") return "split";
+  return "form";
 }
 
 /** 「바뀜」 점과 되돌리기 아이콘을 보일 칸. 설정 DB에 사용자 값이 있는 것이다. */

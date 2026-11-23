@@ -4,7 +4,7 @@ import { commandErrorText, keyLabel } from "../format";
 import { ApiKeys } from "./ApiKeys";
 import { Dictionary } from "./Dictionary";
 import { Editor } from "./Editor";
-import { isWideRoute, NAV_GROUPS, RELOAD_TOAST_MS, recordHotkey, type ReloadToast, reloadToast } from "./frame";
+import { contentWidth, NAV_GROUPS, RELOAD_TOAST_MS, recordHotkey, type ReloadToast, reloadToast } from "./frame";
 import { History } from "./History";
 import { Home } from "./Home";
 import { hrefOf, parseRoute, readinessSummary, type Route, sectionOf } from "./logic";
@@ -149,7 +149,7 @@ export function Settings() {
           )}
         </a>
       </nav>
-      <main className={isWideRoute(route) ? "content wide" : "content"}>
+      <main className={`content content-${contentWidth(route)}`}>
         {route.section === "onboarding" ? (
           <Onboarding step={route.step} readiness={readiness} />
         ) : route.section === "history" ? (

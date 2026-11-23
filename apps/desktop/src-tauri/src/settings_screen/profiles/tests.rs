@@ -246,28 +246,97 @@ fn create_refuses_an_empty_or_taken_id_next_to_the_field() {
         let errors = rejected(edit(
             &runtime,
             ProfileEdit::Create {
-                id: id.into(),
+                name: "새 프로필".into(),
+                id: Some(id.into()),
                 copy_from: None,
             },
         ));
         assert_eq!(errors[0].part, "profiles");
         assert_eq!(errors[0].path, "id", "{id:?}");
     }
+    // `id` 를 고치지 않았으면 이름에서 만든다. 이름도 비면 이름 칸 옆 오류다.
+    let errors = rejected(edit(
+        &runtime,
+        ProfileEdit::Create {
+            name: "  ".into(),
+            id: None,
+            copy_from: None,
+        },
+    ));
+    assert_eq!(
+        (errors[0].part.as_str(), errors[0].path.as_str()),
+        ("profiles", "name")
+    );
     assert!(stored(&runtime) == before);
 
     saved(edit(
         &runtime,
         ProfileEdit::Create {
-            id: " slack ".into(),
+            name: " Slack ".into(),
+            id: Some(" slack ".into()),
             copy_from: None,
         },
     ));
     let after = stored(&runtime);
     assert_eq!(ids(&after).last().map(String::as_str), Some("slack"));
-    assert!(body(&after, "slack").is_empty());
+    assert_eq!(
+        body(&after, "slack"),
+        json!({ "name": "Slack" }).as_object().unwrap().clone()
+    );
 }
 
-/// 복제는 `id`·`name`·`hotkey` 를 빼고 복사한다(단축키는 겹친다).
+/// 「자세히」에서 고친 `id` 도 이름에서 만든 `id` 와 같은 겹침 판정을 거친다: 대소문자만 다른 것, 남은 이 기기
+/// 덮어쓰기(`hotkeys.profiles.<id>`)가 있는 것은 칸 옆 오류다.
+#[test]
+fn an_edited_id_is_refused_like_a_made_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    runtime
+        .write_settings(Edit::Import(Change::SetKey {
+            path: KeyPath::parse("hotkeys.profiles.slack"),
+            value: Value::Null,
+        }))
+        .unwrap();
+    let before = stored(&runtime);
+    for id in ["Messenger", "slack", "SLACK"] {
+        let errors = rejected(edit(
+            &runtime,
+            ProfileEdit::Create {
+                name: "새 프로필".into(),
+                id: Some(id.into()),
+                copy_from: None,
+            },
+        ));
+        assert_eq!(
+            (errors[0].part.as_str(), errors[0].path.as_str()),
+            ("profiles", "id"),
+            "{id:?}"
+        );
+    }
+    assert!(stored(&runtime) == before);
+}
+
+/// 「새로」는 이름 하나만 받고 `id` 는 이름에서 만든다(config.md 「설정 화면: 프로필」). 겹치면 뒤에 번호다.
+#[test]
+fn create_makes_the_id_from_the_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    for _ in 0..2 {
+        saved(edit(
+            &runtime,
+            ProfileEdit::Create {
+                name: "회의록".into(),
+                id: None,
+                copy_from: None,
+            },
+        ));
+    }
+    let after = stored(&runtime);
+    assert_eq!(&ids(&after)[3..], ["hoeuirok", "hoeuirok_2"]);
+    assert_eq!(body(&after, "hoeuirok_2")["name"], json!("회의록"));
+}
+
+/// 복제는 `id`·`name`·`hotkey` 를 빼고 복사하고, 작은 창에서 받은 이름을 쓴다(단축키는 겹친다).
 #[test]
 fn duplicate_copies_everything_but_id_name_and_hotkey() {
     let dir = tempfile::tempdir().unwrap();
@@ -276,16 +345,78 @@ fn duplicate_copies_everything_but_id_name_and_hotkey() {
     saved(edit(
         &runtime,
         ProfileEdit::Create {
-            id: "ai_coding_2".into(),
+            name: "AI 코딩 도구 사본".into(),
+            id: None,
             copy_from: Some("ai_coding".into()),
         },
     ));
-    let copy = body(&stored(&runtime), "ai_coding_2");
+    let copy = body(&stored(&runtime), "ai_koding_dogu_sabon");
     let mut expected = source.clone();
-    expected.remove("name");
     expected.remove("hotkey");
+    expected.insert("name".into(), json!("AI 코딩 도구 사본"));
     assert!(copy == expected, "{copy:?}");
     assert!(source.contains_key("hotkey") && source.contains_key("name"));
+}
+
+/// 한글은 음절마다 로마자로, 영문·숫자는 소문자로 남기고, 띄어쓰기와 구분 기호는 `_` 하나, 나머지는 뺀다.
+#[test]
+fn ids_are_made_from_names() {
+    let none = |_: &str| false;
+    for (name, id) in [
+        ("메신저", "mesinjeo"),
+        ("문서", "munseo"),
+        ("회의록", "hoeuirok"),
+        ("꽃밭", "kkotbat"),
+        ("AI 코딩 도구", "ai_koding_dogu"),
+        ("Slack 용", "slack_yong"),
+        ("Code.Review/v2", "code_review_v2"),
+        ("  -- 메일 · 업무 --  ", "meil_eopmu"),
+        ("Slack 😀", "slack"),
+        ("😀", "profile"),
+        ("ㅋㅋ", "profile"),
+        ("", "profile"),
+    ] {
+        assert_eq!(profile_id_from_name(name, none), id, "{name:?}");
+    }
+    assert_eq!(
+        profile_id_from_name(&"가".repeat(40), none).len(),
+        MAX_MADE_ID_LEN
+    );
+}
+
+/// 겹치면(대소문자 무시) 뒤에 `_2`, `_3`… 를 붙인다.
+#[test]
+fn a_made_id_that_is_taken_gets_a_number() {
+    let taken = ["mesinjeo", "MESINJEO_2"];
+    let is_taken = |id: &str| taken.iter().any(|t| t.eq_ignore_ascii_case(id));
+    assert_eq!(profile_id_from_name("메신저", is_taken), "mesinjeo_3");
+}
+
+/// 목록에 없는 프로필의 이 기기 덮어쓰기(`hotkeys.profiles.<id>`)가 남은 `id` 는 만들지 않는다 — 새 프로필이 그 단축키를
+/// 모르게 물려받는다.
+#[test]
+fn a_made_id_skips_ids_with_a_leftover_hotkey_override() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    runtime
+        .write_settings(Edit::Import(Change::SetKey {
+            path: KeyPath::parse("hotkeys.profiles.munseo"),
+            value: Value::Null,
+        }))
+        .unwrap();
+    // 대소문자만 다른 `id` 도 겹친 것으로 본다(가져오기로 넣은 `Mesinjeo`).
+    saved(edit(
+        &runtime,
+        ProfileEdit::Create {
+            name: String::new(),
+            id: Some("Mesinjeo".into()),
+            copy_from: None,
+        },
+    ));
+    let loaded = runtime.stored_settings().unwrap();
+    assert_eq!(made_profile_id(&loaded, "문서"), "munseo_2");
+    assert_eq!(made_profile_id(&loaded, "messenger"), "messenger_2");
+    assert_eq!(made_profile_id(&loaded, "메신저"), "mesinjeo_2");
 }
 
 #[test]
@@ -332,6 +463,43 @@ fn moving_and_defaulting_change_only_the_order_and_default() {
     assert!(get("document", &v).is_default && !get("messenger", &v).is_default);
     let v = saved(edit(&runtime, ProfileEdit::ClearDefault)).profiles;
     assert_eq!(v.default, None);
+}
+
+/// 끌어 놓기는 놓을 때 한 번 쓴다. 놓은 자리가 끝을 넘으면 끝이다.
+#[test]
+fn moving_to_a_place_writes_the_order_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    saved(edit(
+        &runtime,
+        ProfileEdit::MoveTo {
+            id: "document".into(),
+            to: 0,
+        },
+    ));
+    assert_eq!(
+        ids(&stored(&runtime)),
+        ["document", "ai_coding", "messenger"]
+    );
+    saved(edit(
+        &runtime,
+        ProfileEdit::MoveTo {
+            id: "document".into(),
+            to: 9,
+        },
+    ));
+    assert_eq!(
+        ids(&stored(&runtime)),
+        ["ai_coding", "messenger", "document"]
+    );
+    let errors = rejected(edit(
+        &runtime,
+        ProfileEdit::MoveTo {
+            id: "nope".into(),
+            to: 0,
+        },
+    ));
+    assert_eq!(errors[0].path, "id");
 }
 
 // --- 칸 ----------------------------------------------------------------------------------------

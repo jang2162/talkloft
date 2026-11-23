@@ -22,7 +22,7 @@ use talkloft_config::settings::{
     PartPreview, Preview, Settings, SttModel, export, import, read_import_files,
 };
 use talkloft_config::{Diagnostic, KeyPath, Platform, SecretRef};
-use talkloft_engine::catalog::Catalog;
+use talkloft_engine::catalog::{Catalog, Recommended};
 use talkloft_runtime::secrets::SecretError;
 use talkloft_runtime::settings::{Edit, LoadedSettings, WriteError, undo_preview};
 use talkloft_runtime::{Secrets, SettingsWriteError, SettingsWritten};
@@ -40,7 +40,7 @@ pub enum Origin {
     Stored,
 }
 
-/// 화면의 전역 단축키(hotkeys-profiles.md 「전역 단축키 목록」 중 1단계 화면에 두는 다섯).
+/// 화면의 전역 단축키(hotkeys-profiles.md 「전역 단축키 목록」 중 기본 설정 「입력」 탭에 두는 여섯, D-68).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum HotkeyName {
@@ -49,16 +49,24 @@ pub enum HotkeyName {
     PasteLast,
     RetryLast,
     FixLast,
+    /// 「선택 텍스트 고치기」(D-20). 기본값은 없다.
+    EditSelection,
 }
 
 impl HotkeyName {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Record,
         Self::Cancel,
         Self::PasteLast,
         Self::RetryLast,
         Self::FixLast,
+        Self::EditSelection,
     ];
+
+    /// 녹음을 시작하는 단축키라 방식(`mode`)을 함께 가진다. 이 칸의 「없음」·되돌리기는 키 자리만 바꾸고 방식은 둔다.
+    pub const fn records(self) -> bool {
+        matches!(self, Self::Record | Self::EditSelection)
+    }
 
     pub const fn key(self) -> &'static str {
         match self {
@@ -67,6 +75,7 @@ impl HotkeyName {
             Self::PasteLast => "paste_last",
             Self::RetryLast => "retry_last",
             Self::FixLast => "fix_last",
+            Self::EditSelection => "edit_selection",
         }
     }
 }
@@ -109,6 +118,20 @@ pub struct CatalogChoice {
     pub korean_and_english: bool,
     /// 지금 기본 STT 제공자가 쓰는 모델이다(대소문자는 가리지 않는다).
     pub current: bool,
+    /// 카탈로그 `recommended`(models.md 「카탈로그」). 화면의 한 줄 설명을 여기서 고른다(D-68).
+    pub recommended: Option<CatalogRecommendation>,
+    /// 지금 양자화의 그 파일(크기와 같은 파일)을 받아 검증까지 했는가. 화면 값은 모델 저장소를 읽지 않아 `None` 이고,
+    /// 명령이 [`mark_catalog_downloaded`] 로 채운다.
+    pub downloaded: Option<bool>,
+}
+
+/// 카탈로그 `recommended`(기본 / 저사양 / 실험).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogRecommendation {
+    Default,
+    LowSpec,
+    Experimental,
 }
 
 /// `stt.providers.<stt.default>` 의 모델. `model`(카탈로그 ID)과 `model_path` 중 하나만 있다.
@@ -203,15 +226,18 @@ pub fn screen_view(loaded: &LoadedSettings) -> ScreenView {
                 HotkeyName::PasteLast => &config.hotkeys.paste_last,
                 HotkeyName::RetryLast => &config.hotkeys.retry_last,
                 HotkeyName::FixLast => &config.hotkeys.fix_last,
+                HotkeyName::EditSelection => &config.hotkeys.edit_selection,
             };
-            let stored = match action {
-                // 녹음 단축키는 맵(`{ keys, mode }`)이면 `keys` 가 있어야 키를 정한 것이다.
-                HotkeyName::Record => match stored_at(stored, "hotkeys.record") {
+            let dotted = format!("hotkeys.{}", action.key());
+            let stored = if action.records() {
+                // 녹음하는 단축키는 맵(`{ keys, mode }`)이면 `keys` 가 있어야 키를 정한 것이다.
+                match stored_at(stored, &dotted) {
                     Some(Value::Object(map)) => map.contains_key("keys"),
                     Some(_) => true,
                     None => false,
-                },
-                other => has(&format!("hotkeys.{}", other.key())),
+                }
+            } else {
+                has(&dotted)
             };
             HotkeyField {
                 action,
@@ -256,6 +282,12 @@ pub fn screen_view(loaded: &LoadedSettings) -> ScreenView {
                 current: model
                     .as_deref()
                     .is_some_and(|id| id.eq_ignore_ascii_case(&m.id)),
+                recommended: m.recommended.map(|r| match r {
+                    Recommended::Default => CatalogRecommendation::Default,
+                    Recommended::LowSpec => CatalogRecommendation::LowSpec,
+                    Recommended::Experimental => CatalogRecommendation::Experimental,
+                }),
+                downloaded: None,
             }
         })
         .collect();
@@ -299,6 +331,28 @@ pub fn screen_view(loaded: &LoadedSettings) -> ScreenView {
             origin: origin(has("stats.typing_cpm")),
         },
         warnings: lines(&loaded.warnings),
+    }
+}
+
+/// 카탈로그 카드마다 그 파일을 받아 두었는지 채운다. `ready` 는 모델 저장소를 읽는다(명령이 넘긴다).
+pub fn mark_catalog_downloaded(
+    view: &mut SttView,
+    set: &talkloft_config::ConfigSet,
+    ready: impl Fn(
+        &talkloft_engine::catalog::CatalogModel,
+        &talkloft_engine::catalog::ModelFile,
+    ) -> bool,
+) {
+    let stt = &set.config.stt;
+    let quant = stt
+        .providers
+        .get(&stt.default)
+        .and_then(|p| p.quant.as_deref());
+    for choice in &mut view.catalog {
+        // 카드의 크기와 같은 파일(지금 양자화, 없으면 기본 양자화). 그 모델에 없는 양자화면 받을 파일이 없다.
+        choice.downloaded = crate::model_setup::catalog_target(Some(&choice.id), quant)
+            .ok()
+            .map(|(model, file)| ready(model, file));
     }
 }
 
@@ -520,7 +574,6 @@ pub fn change_for(
             keys,
             mode,
         };
-    let record = stored_at(stored, "hotkeys.record");
 
     Ok(match edit {
         ScreenEdit::SetHotkey { action, keys } => {
@@ -543,10 +596,17 @@ pub fn change_for(
                 None,
             )
         }
-        ScreenEdit::NoHotkey { action } => match action {
-            HotkeyName::Record => binding("hotkeys.record", Some(Value::Null), None),
-            other => set(&hotkey_path(*other), Value::Null),
-        },
+        ScreenEdit::NoHotkey { action } => {
+            if action.records() {
+                binding(
+                    &format!("hotkeys.{}", action.key()),
+                    Some(Value::Null),
+                    None,
+                )
+            } else {
+                set(&hotkey_path(*action), Value::Null)
+            }
+        }
         ScreenEdit::SetRecordMode { mode } => {
             if serde_json::from_value::<talkloft_config::HotkeyMode>(json!(mode)).is_err() {
                 return refuse("hotkeys.record.mode", format!("모르는 방식 `{mode}`"));
@@ -589,10 +649,13 @@ pub fn change_for(
             }
         },
         ScreenEdit::Reset { field } => match field {
-            ScreenField::Hotkey(HotkeyName::Record) => match record {
-                Some(Value::Object(_)) => remove("hotkeys.record.keys"),
-                _ => remove("hotkeys.record"),
-            },
+            ScreenField::Hotkey(action) if action.records() => {
+                let dotted = format!("hotkeys.{}", action.key());
+                match stored_at(stored, &dotted) {
+                    Some(Value::Object(_)) => remove(&format!("{dotted}.keys")),
+                    _ => remove(&dotted),
+                }
+            }
             ScreenField::Hotkey(other) => remove(&hotkey_path(*other)),
             ScreenField::RecordMode => remove("hotkeys.record.mode"),
             ScreenField::InputDevice => remove("audio.input_device"),
@@ -669,6 +732,36 @@ fn hotkey_path(action: HotkeyName) -> String {
     match action {
         HotkeyName::Record => "hotkeys.record.keys".to_owned(),
         other => format!("hotkeys.{}", other.key()),
+    }
+}
+
+/// 모델 카드 「받기」의 앞 절반: 그 카탈로그 모델을 `stt.default` 제공자의 모델로 쓴다(D-68 「기본 설정」, 받기는
+/// 명령이 이어서 한다). `running` 은 아직 끝나지 않은 받기의 파일이다. 다른 파일을 받는 중이면 받기가 거절되므로 쓰기 전에
+/// [`CommandError::ModelDownloadBusy`] 로 거절한다 — 설정만 바뀌고 받지 못하면 받아쓰기가 받지 않은 모델을 가리킨다.
+pub fn pick_for_download(
+    id: &str,
+    loaded: &LoadedSettings,
+    platform: Platform,
+    running: Option<&talkloft_engine::catalog::ModelFile>,
+    write: impl FnOnce(Edit) -> Result<SettingsWritten, SettingsWriteError>,
+    view: impl FnOnce() -> Result<ScreenView, CommandError>,
+) -> Result<Saved, CommandError> {
+    // 받을 파일은 지금 양자화의 것이다(받기 `Services::start_download` 와 같다). 그 모델에 없는 양자화·모르는 모델은
+    // 아래 쓰기 경로가 거부하므로 여기서는 보지 않는다.
+    let stt = &loaded.set.config.stt;
+    let quant = stt
+        .providers
+        .get(&stt.default)
+        .and_then(|p| p.quant.as_deref());
+    if let Ok((_, file)) = crate::model_setup::catalog_target(Some(id), quant)
+        && let Some(Err(busy)) = crate::model_setup::when_downloading(running, file, true)
+    {
+        return Err(busy);
+    }
+    let edit = ScreenEdit::SetCatalogModel { id: id.to_owned() };
+    match change_for(&edit, loaded, platform) {
+        Ok(change) => save(write, Edit::Screen(change), view),
+        Err(errors) => Ok(Saved::Rejected { errors }),
     }
 }
 

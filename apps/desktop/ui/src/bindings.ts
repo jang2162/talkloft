@@ -95,16 +95,21 @@ export const commands = {
 	/**  마이크 스트림을 닫는 동안(정상 수 ms, 장치가 빠졌으면 최대 2초) 기다린다. */
 	stopLevelPreview: () => typedError<null, CommandError>(__TAURI_INVOKE("stop_level_preview")),
 	modelStatus: () => typedError<ModelStatus, CommandError>(__TAURI_INVOKE("model_status")),
-	/**  받기 시작. 진행은 `model-download` 이벤트로 오고, 끝나면 모델을 올린다. 받는 동안 다른 단계를 진행해도 된다. */
-	startModelDownload: () => typedError<null, CommandError>(__TAURI_INVOKE("start_model_download")),
+	/**
+	 *  `stt.default` 모델 받기 시작. 진행은 `model-download` 이벤트로 오고, 끝나면 모델을 올린다. 받는 동안 다른 단계를
+	 *  진행해도 된다. `busy_is_error` 면 다른 파일을 받는 중일 때 `model_download_busy` 다 — 기본 설정의 모델 카드는 그
+	 *  카드 아래에 진행을 보이므로, 다른 파일의 진행을 그 카드의 것으로 보이면 안 된다(이벤트에 파일 이름이 없다).
+	 */
+	startModelDownload: (busyIsError: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("start_model_download", { busyIsError })),
 	cancelModelDownload: () => typedError<null, CommandError>(__TAURI_INVOKE("cancel_model_download")),
 	/**  단축키 연습 화면에 보일 녹음 단축키. 결과와 처리 시간은 `dictation-finished` 이벤트로 온다. */
 	practiceInfo: () => typedError<PracticeInfo, CommandError>(__TAURI_INVOKE("practice_info")),
 	/**
 	 *  누른 키를 하나 기록해 설정 표기로 돌려준다(onboarding.md 「단축키 연습」: 누른 키를 그대로 기록). 저장하지 않는다 —
-	 *  부른 화면이 자기 쓰기 경로 길로 저장한다. 기록하는 동안 전역 단축키는 풀려 있다.
+	 *  부른 화면이 자기 쓰기 경로 길로 저장한다. 기록하는 동안 전역 단축키는 풀려 있다. `none` 은 그 칸에 「없음」이 있는가다
+	 *  (있으면 수정 키 없는 Delete 가 `none`, 없으면 Delete 는 아무것도 하지 않는다, D-68).
 	 */
-	recordHotkey: () => typedError<RecordedHotkey, CommandError>(__TAURI_INVOKE("record_hotkey")),
+	recordHotkey: (none: boolean) => typedError<RecordedHotkey, CommandError>(__TAURI_INVOKE("record_hotkey", { none })),
 	/**  기록 중인 [`record_hotkey`] 를 멈춘다(결과는 `cancelled`). */
 	cancelHotkeyRecording: () => typedError<null, CommandError>(__TAURI_INVOKE("cancel_hotkey_recording")),
 	/**  시작할 때 설정 DB를 읽지 못했으면 그 사유. 정상으로 떴으면 `None`. */
@@ -153,9 +158,9 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	setContentDebug: (hours: number | null) => typedError<Saved, CommandError>(__TAURI_INVOKE("set_content_debug", { hours })),
 	/**  LLM 제공자가 참조하는 API 키와 그 상태(있음·없음·읽지 못함). 보안 저장소를 읽으므로 화면 값과 따로 부른다. */
 	apiKeys: () => typedError<ApiKeyView[], CommandError>(__TAURI_INVOKE("api_keys")),
-	/**  API 키를 보안 저장소의 `keychain:<name>` 에 넣고 키 상태를 다시 읽는다. */
-	setApiKey: (name: string, key: string) => typedError<ApiKeyView[], CommandError>(__TAURI_INVOKE("set_api_key", { name, key })),
-	deleteApiKey: (name: string) => typedError<ApiKeyView[], CommandError>(__TAURI_INVOKE("delete_api_key", { name })),
+	/**  API 키를 보안 저장소의 `keychain:<name>` 에 넣고 키를 다시 읽는다. */
+	setApiKey: (name: string, key: string) => typedError<KeysChanged, CommandError>(__TAURI_INVOKE("set_api_key", { name, key })),
+	deleteApiKey: (name: string) => typedError<KeysChanged, CommandError>(__TAURI_INVOKE("delete_api_key", { name })),
 	/**  프로필 칸 하나를 쓰기 경로로 저장한다(config.md 「설정 화면: 프로필」). 검증에 실패하면 쓰지 않고 `rejected`. */
 	saveProfile: (edit: ProfileEdit) => typedError<Saved, CommandError>(__TAURI_INVOKE("save_profile", { edit })),
 	/**
@@ -172,6 +177,12 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	installedApps: () => typedError<InstalledAppView[], CommandError>(__TAURI_INVOKE("installed_apps")),
 	/**  프로필이 고른 카탈로그 모델을 받는다. 진행은 `model-download` 이벤트로 온다. 다른 받기가 도는 중이면 오류다. */
 	startProfileModelDownload: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("start_profile_model_download", { id })),
+	/**
+	 *  모델 카드 「받기」(D-68 「기본 설정」): 그 카탈로그 모델을 `stt.default` 제공자의 모델로 쓰고 받는다. 다른 파일을
+	 *  받는 중이면 쓰기 전에 `model_download_busy` 로 거절한다(`pick_for_download`). 쓰지 않았으면(검증 거부) 받지 않는다.
+	 *  진행은 `model-download` 이벤트로 온다.
+	 */
+	downloadCatalogModel: (id: string) => typedError<Saved, CommandError>(__TAURI_INVOKE("download_catalog_model", { id })),
 	/**
 	 *  「찾기」: Ollama(`localhost:11434`)와 LM Studio(`localhost:1234`)에 `GET /models` 를 한 번씩 보낸다. 누를 때만
 	 *  부른다(규칙 11). 응답한 서버의 모델 목록과, 응답하지 않은 서버의 이유 분류.
@@ -262,7 +273,17 @@ export type CatalogChoice = {
 	korean_and_english: boolean,
 	/**  지금 기본 STT 제공자가 쓰는 모델이다(대소문자는 가리지 않는다). */
 	current: boolean,
+	/**  카탈로그 `recommended`(models.md 「카탈로그」). 화면의 한 줄 설명을 여기서 고른다(D-68). */
+	recommended: CatalogRecommendation | null,
+	/**
+	 *  지금 양자화의 그 파일(크기와 같은 파일)을 받아 검증까지 했는가. 화면 값은 모델 저장소를 읽지 않아 `None` 이고,
+	 *  명령이 [`mark_catalog_downloaded`] 로 채운다.
+	 */
+	downloaded: boolean | null,
 };
+
+/**  카탈로그 `recommended`(기본 / 저사양 / 실험). */
+export type CatalogRecommendation = "default" | "low_spec" | "experimental";
 
 /**  변경 기록 한 줄(config.md 「되돌리기」: 시각, 종류, 바뀐 몫). */
 export type ChangeView = {
@@ -526,8 +547,10 @@ export type HotkeyField = {
 	origin: Origin,
 };
 
-/**  화면의 전역 단축키(hotkeys-profiles.md 「전역 단축키 목록」 중 1단계 화면에 두는 다섯). */
-export type HotkeyName = "record" | "cancel" | "paste_last" | "retry_last" | "fix_last";
+/**  화면의 전역 단축키(hotkeys-profiles.md 「전역 단축키 목록」 중 기본 설정 「입력」 탭에 두는 여섯, D-68). */
+export type HotkeyName = "record" | "cancel" | "paste_last" | "retry_last" | "fix_last" | 
+/**  「선택 텍스트 고치기」(D-20). 기본값은 없다. */
+"edit_selection";
 
 /**  이 기기의 전용 단축키 덮어쓰기(`hotkeys.profiles.<id>`). */
 export type HotkeyOverrideView = {
@@ -616,6 +639,18 @@ export type KeyState = { kind: "present" } |
  *  으로 보이면 사용자가 이미 넣은 키를 다시 넣으려 하므로 따로 둔다.
  */
 { kind: "unreadable"; reason: string };
+
+/**
+ *  키를 넣거나 지운 결과: 다시 읽은 키 상태와, 키를 다시 읽어 구성을 다시 만든 결과(`Runtime::reload`). 창 안에서 한
+ *  일이라 토스트로 알리지 않으므로(config.md 「설정 창의 틀」) 화면이 키 줄 옆에 보인다.
+ */
+export type KeysChanged = {
+	keys: ApiKeyView[],
+	/**  새 구성을 적용했는가. `false` 면 이전 구성을 계속 쓴다. */
+	applied: boolean,
+	/**  적용하지 못한 이유와 경고(몫·키 경로와 사유). 키 값은 싣지 않는다. */
+	messages: string[],
+};
 
 /**  `stt.language`. `None` 이면 자동 감지. */
 export type LanguageSetting = {
@@ -1248,6 +1283,8 @@ export type RecordStyle =
 export type RecordedHotkey = 
 /**  설정 표기(`right_option`, `ctrl+alt+space`). */
 { kind: "keys"; keys: string } | 
+/**  「없음」: 기록 중에 수정 키 없이 Delete 를 눌렀다(D-68). 「없음」을 받는 칸에서만 온다. */
+{ kind: "none" } | 
 /**  Escape 를 눌렀거나 화면이 취소했다. */
 { kind: "cancelled" } | { kind: "timed_out" };
 

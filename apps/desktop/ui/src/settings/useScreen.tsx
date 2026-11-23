@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { commands, events, type CommandError, type Saved, type ScreenEdit, type ScreenView } from "../bindings";
 import { fromResult, type Load } from "./logic";
+import { rowFeedback } from "./prefsLogic";
 import { savedMessage } from "./screen";
 import { Badge } from "./shared";
 
@@ -56,6 +57,28 @@ export function useFieldResults() {
     clear: () => setResults(null),
   };
 }
+
+/**
+ * 새 틀(config.md 「설정 창의 틀」)의 칸별 결과: 저장되면 그 칸의 체크 표시(`saved` 가 새 값이 될 때마다 1.5초), 오류·경고는 그
+ * 칸 아래에 고정(`note`). 결과는 마지막에 저장한 칸 하나만 쥔다 — 다른 칸을 저장하면 앞 칸의 고정 줄은 걷힌다.
+ */
+export function useRowResults() {
+  const [last, setLast] = useState<{ field: string; result: SaveResult; n: number } | null>(null);
+  const of = (field: string) => (last?.field === field ? last : null);
+  return {
+    set: (field: string, result: SaveResult) => setLast((prev) => ({ field, result, n: (prev?.n ?? 0) + 1 })),
+    saved: (field: string) => {
+      const hit = of(field);
+      return hit && rowFeedback(hit.result).saved ? hit.n : null;
+    },
+    note: (field: string) => {
+      const hit = of(field);
+      return hit ? rowFeedback(hit.result).note : null;
+    },
+  };
+}
+
+export type RowResults = ReturnType<typeof useRowResults>;
 
 /** 앱 기본값을 쓰는 칸의 표시. 저장된 값이면 아무것도 없다. */
 export function DefaultBadge({ origin }: { origin: "default" | "stored" }) {

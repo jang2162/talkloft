@@ -41,10 +41,14 @@ use crate::shell::windows;
 /// macOS 메뉴 막대의 마이크 표시가 늘 켜진다.
 pub struct SystemRecorder {
     pub runtime: Arc<Runtime>,
+    /// 열려 있는 음량 확인(`Services::preview`). 녹음을 열기 전에 닫는다 — 같은 마이크를 둘이 열지 않고, 음량 확인의
+    /// `audio-levels` 가 알약 파형에 섞이지 않게(D-68 「녹음을 시작하면 닫는다」). 화면은 녹음이 끝난 뒤 다시 연다.
+    pub level_preview: Arc<Mutex<Option<super::preview::LevelPreview>>>,
 }
 
 impl Recorder for SystemRecorder {
     fn start(&self, levels: LevelCallback) -> Result<Arc<dyn Recording>, NotStarted> {
+        super::preview::close(&self.level_preview);
         let capture = self
             .runtime
             .open_capture(Some(levels))

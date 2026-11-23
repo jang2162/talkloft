@@ -13,6 +13,8 @@ import {
   downloadView,
   fromResult,
   capturedHotkey,
+  HOTKEY_RECORDING_TEXT,
+  hotkeyRecordingText,
   captureSession,
   commandGate,
   deviceChoices,
@@ -355,6 +357,13 @@ test("단축키 기록 결과: 누른 키는 저장으로, 나머지는 문구�
     text: "받아쓰기가 끝난 뒤 다시 해 주세요",
     tone: "error",
   });
+});
+
+test("단축키 기록의 「없음」: 기록 중 Delete 는 「없음」 저장으로, 기록 중 문구는 「없음」이 있는 칸에만 Delete 를 알린다", () => {
+  assert.deepEqual(capturedHotkey({ status: "ok", data: { kind: "none" } }), { none: true });
+  assert.match(hotkeyRecordingText(true), /Delete/);
+  assert.doesNotMatch(hotkeyRecordingText(false), /Delete/);
+  assert.equal(hotkeyRecordingText(false), HOTKEY_RECORDING_TEXT);
 });
 
 test("단축키 기록: 화면을 떠나면 멈추고 늦게 온 결과를 버린다", async () => {

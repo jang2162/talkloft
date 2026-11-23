@@ -40,6 +40,7 @@ export const HOTKEY_TITLES: Record<HotkeyName, string> = {
   paste_last: "마지막 결과 다시 붙여넣기",
   retry_last: "마지막 발화 다시 처리",
   fix_last: "마지막 결과 고치기",
+  edit_selection: "선택 텍스트 고치기",
 };
 
 export function hotkeyText(field: HotkeyField, mac: boolean): string {

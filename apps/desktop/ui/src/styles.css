@@ -2368,3 +2368,150 @@ kbd.big {
   align-items: center;
   gap: 6px;
 }
+
+/* --- 기본 설정(settings/Preferences.tsx, config.md 「1단계 설정 화면」, D-68) ----------------------- */
+
+.prefs .tabbar {
+  margin-top: 12px;
+}
+
+.prefs .row-value input[type="text"] {
+  width: 15em;
+}
+
+.prefs .row-value select {
+  max-width: 18em;
+}
+
+.prefs .row > .hint,
+.prefs .row > .callout,
+.prefs .row > .key-list,
+.prefs .row > .server-list,
+.prefs .row > .model-progress {
+  margin: 2px 0 0;
+}
+
+.prefs .row > .key-list li {
+  border-bottom: 0;
+  padding: 4px 0 0;
+}
+
+.prefs .group-note {
+  margin: 8px 4px 0;
+}
+
+.prefs > .hint,
+.prefs [role="tabpanel"] > .hint,
+.prefs [role="tabpanel"] > details {
+  margin: 16px 4px 0;
+}
+
+/* 단축키 키캡: 누르면 기록한다. 비어 있으면(기본값 없음) 「단축키 정하기」 단추 꼴. */
+button.keycap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  border-radius: 7px;
+}
+
+button.keycap kbd {
+  font-size: 13.5px;
+  padding: 2px 9px;
+  cursor: pointer;
+}
+
+button.keycap:hover kbd {
+  border-color: var(--line-strong);
+}
+
+button.keycap.empty {
+  padding: 4px 10px;
+  border: 1px dashed var(--line-strong);
+  color: var(--muted);
+  font-weight: 500;
+}
+
+button.keycap.recording {
+  padding: 3px 10px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* 칩: 글자 + (있으면) 아이콘. 색만으로 뜻을 전하지 않는다. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.chip .icon {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.4;
+}
+
+.chip.tone-info {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.chip.tone-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.chip.tone-accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.chip.tone-muted {
+  background: var(--bg);
+  color: var(--muted);
+}
+
+/* 음량 막대: 대역 16개. 소리가 들어오는 대역만 강조색. */
+.level-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 18px;
+}
+
+.level-bars i {
+  width: 3px;
+  border-radius: 2px;
+  background: var(--line-strong);
+  transition: height 80ms linear;
+}
+
+.level-bars i.on {
+  background: var(--accent);
+}
+
+.model-progress .meter {
+  margin: 4px 0;
+}
+
+.model-progress p {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .level-bars i {
+    transition: none;
+  }
+}

@@ -88,6 +88,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             settings_screen::commands::check_remote_stt,
             settings_screen::commands::installed_apps,
             settings_screen::commands::start_profile_model_download,
+            settings_screen::commands::download_catalog_model,
             settings_screen::commands::find_local_llm_servers,
             settings_screen::commands::local_llm_models,
             settings_screen::commands::llm_memory_below_recommended,

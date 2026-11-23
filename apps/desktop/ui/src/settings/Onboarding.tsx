@@ -56,6 +56,7 @@ import {
 } from "./logic";
 import { NotFound } from "./Cleanup";
 import { HotkeyRecorder } from "./HotkeyRecorder";
+import { dictationRecording, LEVEL_PREVIEW_QUEUE, levelPreviewController } from "./prefsLogic";
 import {
   API_TRANSMISSION_TEXT,
   apiKeyReady,
@@ -385,18 +386,36 @@ function MicrophoneStep() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<ReturnType<typeof pickResultView> | null>(null);
   const readDevices = () => void commands.inputDevices().then((r) => setDevices(fromResult(r)));
+  // 음량 확인 여닫기는 기본 설정 「입력」 탭과 같은 조정기다(`levelPreviewController`). 받아쓰기 녹음이 시작되면 백엔드가
+  // 먼저 닫으므로(`SystemRecorder`), 알약 상태를 들어 녹음이 끝나면 다시 연다.
+  const [asked, setAsked] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const controller = useRef<ReturnType<typeof levelPreviewController> | null>(null);
   useEffect(() => {
     readDevices();
     let timer: number | undefined;
-    // 4초는 음량 확인을 시작한 뒤부터 센다. 요청 창 앞에서 고르는 동안 「소리가 전혀 안 들어와요」가 뜨지 않게.
-    const preview = previewAfterAsking({
-      ask: () => commands.requestMicrophone(),
-      open: () => commands.startLevelPreview(),
-      close: () => void commands.stopLevelPreview(),
-      opened: (r) => {
-        if (r.status === "error") setError(commandErrorText(r.error));
-        timer = window.setTimeout(() => setQuiet(true), SILENCE_HINT_AFTER_MS);
+    const current = levelPreviewController(
+      {
+        open: () =>
+          commands.startLevelPreview().then((r) => {
+            const busy = r.status === "error" && r.error.kind === "dictation_busy";
+            setError(r.status === "error" && !busy ? commandErrorText(r.error) : null);
+            // 4초는 음량 확인을 처음 연 뒤부터 센다. 요청 창 앞에서 고르는 동안 「소리가 전혀 안 들어와요」가 뜨지 않게.
+            if (!busy && timer === undefined) timer = window.setTimeout(() => setQuiet(true), SILENCE_HINT_AFTER_MS);
+            return busy ? "busy" : undefined;
+          }),
+        close: () => commands.stopLevelPreview(),
+        onBusy: () => setRecording(true),
       },
+      LEVEL_PREVIEW_QUEUE,
+    );
+    controller.current = current;
+    // 권한 요청 창을 먼저 띄우고, 고른 뒤에 연다. 그 사이 단계를 떠나면 열지 않는다(`previewAfterAsking`).
+    const asking = previewAfterAsking({
+      ask: () => commands.requestMicrophone(),
+      open: async () => setAsked(true),
+      close: () => undefined,
+      opened: () => undefined,
     });
     const off = events.audioLevels.listen((e) => {
       const values = e.payload.map((v) => v ?? 0);
@@ -404,12 +423,16 @@ function MicrophoneStep() {
       setLevel(v);
       if (v > 0.02) setHeard(true);
     });
+    const offPill = events.pillState.listen((e) => setRecording(dictationRecording(e.payload)));
     return () => {
       window.clearTimeout(timer);
       void off.then((f) => f());
-      preview.dispose();
+      void offPill.then((f) => f());
+      asking.dispose();
+      current.dispose();
     };
   }, []);
+  useEffect(() => controller.current?.update(asked && !recording), [asked, recording]);
   const choose = async (name: string) => {
     setSaving(true);
     const result = await savePick({ kind: "input_device", name });
@@ -419,9 +442,7 @@ function MicrophoneStep() {
     if (result.tone === "ok") {
       // 음량 확인은 연 장치를 계속 쓴다. 새로 고른 장치로 다시 연다.
       setHeard(false);
-      await commands.stopLevelPreview();
-      const r = await commands.startLevelPreview();
-      setError(r.status === "error" ? commandErrorText(r.error) : null);
+      controller.current?.restart();
     }
   };
   const list = devices.state === "ready" ? deviceChoices(devices.data) : null;
@@ -517,7 +538,7 @@ function ModelStep() {
     setPicked(result);
     if (result.tone !== "error") {
       setProgress(null);
-      await commands.startModelDownload();
+      await commands.startModelDownload(false);
     }
     read();
     setSwitching(false);
@@ -592,7 +613,7 @@ function ModelStep() {
       {s.file.state !== "ready" && model && (
         <div className="download">
           <div className="actions">
-            <button type="button" disabled={downloading} onClick={() => void commands.startModelDownload()}>
+            <button type="button" disabled={downloading} onClick={() => void commands.startModelDownload(false)}>
               {s.file.state === "partial" ? "이어 받기" : "받기"}
             </button>
             {downloading && (

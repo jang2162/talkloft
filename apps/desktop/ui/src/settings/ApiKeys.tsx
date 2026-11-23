@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { type ApiKeyView, commands, events } from "../bindings";
 import { commandErrorText } from "../format";
 import { commandGate, fromResult, type Load } from "./logic";
+import { keysChangedNote, type RowNote } from "./prefsLogic";
 import { apiKeyText } from "./screen";
 import { Badge, Empty, ErrorState, Header, Loading } from "./shared";
+import { RowNoteView, SavedCheck, useSavedCheck } from "./ui";
 
 /**
  * 「API 키」(config.md 「1단계 설정 화면」): LLM 제공자가 참조하는 `keychain:<이름>` 키를 OS 보안 저장소에 넣고 지운다.
@@ -44,7 +46,11 @@ export function ApiKeys() {
   );
 }
 
-/** 키 하나의 줄. 「정리 방식」의 API 키 칸도 이 줄을 그대로 쓴다(config.md 「설정 화면: 정리 방식(LLM)」). */
+/**
+ * 키 하나의 줄. 「정리」 탭의 API 키 칸과 「음성 인식」 탭의 원격 키도 이 줄을 그대로 쓴다(config.md 「설정 화면: 정리 방식(LLM)」).
+ * 넣기·지우기 뒤의 반영 결과(키를 다시 읽어 구성을 다시 만든 것)는 창 안에서 한 일이라 토스트가 아니라 이 줄 옆에 보인다:
+ * 깨끗하면 체크 표시, 경고·적용하지 못함은 줄 아래에 고정한다(`keysChangedNote`).
+ */
 export function KeyRow({
   apiKey,
   gate,
@@ -57,15 +63,21 @@ export function KeyRow({
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saved, markSaved] = useSavedCheck();
+  const [note, setNote] = useState<RowNote | null>(null);
   const status = apiKeyText(apiKey);
   const present = apiKey.state.kind === "present";
   const run = (action: () => ReturnType<typeof commands.deleteApiKey>) => {
     setBusy(true);
     setError(null);
+    setNote(null);
     void gate.run(action).then((r) => {
       setBusy(false);
       if (r.status === "ok") {
-        onChanged(r.data);
+        const shown = keysChangedNote(r.data);
+        if (shown.saved) markSaved();
+        setNote(shown.note);
+        onChanged(r.data.keys);
         setValue("");
       } else setError(commandErrorText(r.error));
     });
@@ -76,7 +88,7 @@ export function KeyRow({
         <code>
           {apiKey.source === "keychain" ? "keychain" : "env"}:{apiKey.name}
         </code>{" "}
-        <Badge tone={status.tone}>{status.label}</Badge>
+        <Badge tone={status.tone}>{status.label}</Badge> <SavedCheck at={saved} />
       </p>
       {status.reason && (
         <p className="tone-text tone-error" role="alert">
@@ -111,6 +123,7 @@ export function KeyRow({
           )}
         </form>
       )}
+      {note && <RowNoteView note={note} />}
       {error && <ErrorState message={error} />}
     </li>
   );

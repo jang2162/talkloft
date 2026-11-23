@@ -241,6 +241,19 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 } | null, CommandError>(__TAURI_INVOKE("prepare_settings_export", { parts })),
 	/**  고른 폴더에 쓴다. 같은 이름 파일은 `overwrite`(화면에서 보고 승인한 이름)만 덮어쓴다. 쓴 파일. */
 	applySettingsExport: (token: number, overwrite: string[]) => typedError<string[], CommandError>(__TAURI_INVOKE("apply_settings_export", { token, overwrite })),
+	/**  시작 프로필(`None` 은 프로필 없음)의 지금 저장된 값으로 모든 칸의 시작값. */
+	playgroundStart: (profileId: string | null) => typedError<PlaygroundStart, CommandError>(__TAURI_INVOKE("playground_start", { profileId })),
+	/**  고를 지난 발화(새것부터). */
+	playgroundUtterances: (limit: number) => typedError<PlaygroundUtterance[], CommandError>(__TAURI_INVOKE("playground_utterances", { limit })),
+	/**  이번 실행의 예상 호출 수. 부르지 않는다. */
+	playgroundEstimate: (input: PlaygroundRunInput) => typedError<PlaygroundEstimate, CommandError>(__TAURI_INVOKE("playground_estimate", { input })),
+	/**  조립된 프롬프트(④). 내용이다 — 화면에만 보이고 로그에 싣지 않는다. */
+	playgroundPrompt: (variant: PlaygroundVariantInput) => typedError<string, CommandError>(__TAURI_INVOKE("playground_prompt", { variant })),
+	/**
+	 *  돌린다. 호출 수가 100회를 넘으면 `confirmed` 가 있어야 한다(서비스가 거부한다). STT 부터 도는 실행은 받아쓰기 중이면
+	 *  받지 않고(`DictationBusy`), 도는 중에 녹음이 시작되면 멈춘다(결과는 `cancelled`).
+	 */
+	playgroundRun: (input: PlaygroundRunInput, confirmed: boolean) => typedError<PlaygroundRunView, CommandError>(__TAURI_INVOKE("playground_run", { input, confirmed })),
 };
 
 /** Events */
@@ -259,7 +272,7 @@ export const events = {
 };
 
 /* Constants */
-export const ROUTES = {"api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","profiles":"/profiles","settings":"/settings","stats":"/stats","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
+export const ROUTES = {"api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","playground":"/playground","profiles":"/profiles","settings":"/settings","stats":"/stats","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
 
 /* Types */
 /**  키 확인 결과와, 넣은 뒤 다시 읽은 키 상태. */
@@ -401,6 +414,14 @@ export type CommandError =
 { kind: "preview_command" } | 
 /**  통계 기간을 직접 지정한 날짜가 올바르지 않다(끝일이 시작일보다 앞 등). */
 { kind: "stats_period" } | 
+/**  플레이그라운드(D-69): 예상 호출 수가 한 번에 허용하는 수를 넘는데 확인을 받지 않았다. */
+{ kind: "playground_too_many_calls"; estimated: number; limit: number } | 
+/**  플레이그라운드: 실험 값이 지금 설정과 맞지 않는다(없는 프로필·제공자·스타일 등). */
+{ kind: "playground_values" } | 
+/**  플레이그라운드: 정리 체인이나 STT 를 만들지 못했다(키·모델 없음 등). 아무것도 부르지 않았다. */
+{ kind: "playground_engine" } | 
+/**  플레이그라운드: 결과 파일(`playground/runs/`)을 쓰지 못했다. */
+{ kind: "playground_save" } | 
 /**  앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등). */
 { kind: "internal" };
 
@@ -1037,6 +1058,199 @@ earlier: boolean };
 export type PillTranscriptChanged = {
 	/**  지금까지 텍스트가 붙은 조각 수. */
 	chunks: number,
+};
+
+/**  공통 칸(실험 값). `rules` 는 공통 지침 전체다. */
+export type PlaygroundCommon = {
+	rules: string,
+	replacements_add: PlaygroundReplacement[],
+};
+
+/**  예상 호출 수(playground.md 「안전장치」). 100회를 넘으면 화면이 한 번 더 묻는다. */
+export type PlaygroundEstimate = {
+	llm_calls: number,
+	max_llm_calls: number,
+	/**  STT 부터 받아쓰는 실행 수(녹음 하나를 변형마다 한 번). */
+	stt_runs: number,
+	limit: number,
+	needs_confirmation: boolean,
+};
+
+/**
+ *  프로필 칸(실험 값). 시작 프로필에서 읽은 값을 화면이 고쳐 돌려준다. 입력 방식(`output_mode`)은 실행에 영향이 없어
+ *  화면이 들고만 있다(프로필로 저장할 때 쓴다).
+ */
+export type PlaygroundFields = {
+	/**  ② STT 방식. `None` 은 기본 방식 따름. */
+	stt_mode: SpeechMode | null,
+	/**  ② 이 기기 모델 제공자(`stt.providers` 의 ID). `None` 은 기본 모델 따름. */
+	stt_provider: string | null,
+	language: PlaygroundLanguage,
+	/**  ④ 정리 방식. `None` 은 「사용자 지정」(가져오기로 넣은 체인, `llm_chain` 그대로). */
+	llm_method: ProfileLlmMethod | null,
+	/**  시작 프로필의 저장된 체인. 「사용자 지정」·「정리 안 함」이 그대로 둔다. */
+	llm_chain: string[] | null,
+	style: string | null,
+	instructions: string,
+	/**  ⑤ 입력 방식(`auto`·`preview`·`preview_on_change`). */
+	output_mode: string,
+};
+
+/**  어디서부터 도나. */
+export type PlaygroundFrom = "stt" | "replace" | "llm";
+
+/**  출력 검사를 받은 응답 하나. */
+export type PlaygroundGuard = {
+	provider: string,
+	passed: boolean,
+	/**  걸린 항목(`length_ratio`·`term_loss`·`empty`·`copied_selection`·`explanation`). */
+	failure: string | null,
+	length_ratio: number | null,
+	terms_total: number,
+	terms_missing: number,
+};
+
+export type PlaygroundHit = {
+	rule: string,
+	to: string,
+};
+
+/**  받아쓸 언어: `follows` 면 키 없음(기본 따름), 아니면 `value`(`None` 은 자동 감지). */
+export type PlaygroundLanguage = {
+	follows: boolean,
+	value: string | null,
+};
+
+/**  ④ LLM 정리와 ⑤ 검사. */
+export type PlaygroundLlmView = {
+	/**  `llm`·`raw`·`skipped`·`cancelled`. */
+	outcome: string,
+	/**  LLM 입력(이번 시작 텍스트). */
+	input: string | null,
+	/**  정리한 글. 건너뛰었거나 취소했으면 없다. */
+	text: string | null,
+	provider: string | null,
+	model: string | null,
+	/**  건너뛴 사유(`no_input`·`disabled`·`short_utterance` 등) 또는 `raw` 로 끝난 사유(`fallback_*`). */
+	reason: string | null,
+	elapsed_ms: number | null,
+	guard: PlaygroundGuard[],
+	tone_shift: string | null,
+	ending_changes: number | null,
+	prompt_version_id: string,
+};
+
+/**  고를 수 있는 프로필 하나. */
+export type PlaygroundProfileOption = {
+	id: string,
+	name: string,
+};
+
+/**  ③ 사전 치환. 이번에 치환했을 때만. */
+export type PlaygroundReplaceView = {
+	text: string,
+	hits: PlaygroundHit[],
+	elapsed_ms: number | null,
+};
+
+/**  실험용 치환 하나(③, 공통 칸). 조사 살리기는 사전 화면의 기본값(켬)이다. */
+export type PlaygroundReplacement = {
+	pattern: string,
+	to: string,
+};
+
+/**  실행 요청. `weak_dbfs` 는 STT 부터 돌 때만 쓴다(기기 칸). */
+export type PlaygroundRunInput = {
+	variants: PlaygroundVariantInput[],
+	source: PlaygroundSourceInput,
+	weak_dbfs: number | null,
+};
+
+export type PlaygroundRunView = {
+	run_id: string,
+	/**  결과 파일 이름(`playground/runs/` 안). */
+	file: string | null,
+	variants: PlaygroundVariantView[],
+	/**  키를 얻지 못한 LLM 제공자 이름 등 알릴 것이 있었다(문장은 로그에만). */
+	warnings: number,
+};
+
+/**  입력 소스. 지난 발화는 `stt`(보관 오디오)·`replace`, 텍스트는 `replace`·`llm`(앞 단계의 지금 글)이다. */
+export type PlaygroundSourceInput = { kind: "trace"; id: string; from: PlaygroundFrom } | { kind: "text"; text: string; from: PlaygroundFrom; 
+/**  맥락(선택 텍스트)을 가져올 지난 발화. */
+context: string | null };
+
+/**  시작 프로필을 골랐을 때 모든 칸의 시작값과 고를 것들. 지금 저장된 값이다. */
+export type PlaygroundStart = {
+	/**  `None` 은 프로필 없음. */
+	profile_id: string | null,
+	fields: PlaygroundFields,
+	common: PlaygroundCommon,
+	/**  약한 조각 문턱(dBFS, 기기 칸). 내장값이다. */
+	weak_dbfs: number | null,
+	profiles: PlaygroundProfileOption[],
+	/**  맞는 앱이 없을 때 쓰는 프로필(`profiles.yaml` 의 `default`, 켜진 것만). */
+	default_profile: string | null,
+	styles: string[],
+	stt_providers: PlaygroundSttOption[],
+	/**  기본 모델(`stt.default`)과 기본 방식·언어 — 「따름」 옵션의 이름에 보인다. */
+	stt_default: string,
+	stt_default_mode: SpeechMode,
+	stt_default_language: string | null,
+	/**  사전 치환 규칙 수와, 이 프로필·스타일에 쓰일 사용자 예시 수. */
+	dictionary_rules: number,
+	examples: number,
+};
+
+/**  고를 수 있는 이 기기 모델 제공자 하나. `label` 은 모델 이름이다. */
+export type PlaygroundSttOption = {
+	id: string,
+	label: string,
+};
+
+/**  ① 받은 것과 ② 다시 받아쓴 것. STT 부터 돌지 않았으면 없다. */
+export type PlaygroundSttView = {
+	/**  `complete`·`cancelled` 또는 실패 사유. */
+	status: string,
+	text: string,
+	provider: string | null,
+	model: string | null,
+	/**  받아쓴 조각과 STT 에 보내지 않은 약한 조각 수. */
+	chunks: number,
+	weak_chunks: number,
+	/**  조각마다 걸린 STT 시간의 합. */
+	elapsed_ms: number | null,
+};
+
+/**  지난 발화 하나(① 입력 소스 고르기). */
+export type PlaygroundUtterance = {
+	id: string,
+	created_at_ms: number | null,
+	profile_id: string | null,
+	/**  보일 글: 입력한 텍스트, 없으면 치환 후 텍스트. */
+	text: string | null,
+	/**  보관한 오디오가 있다(STT 부터 돈다). */
+	has_audio: boolean,
+	audio_ms: number | null,
+	/**  STT 원문이 있다(사전 치환부터 돌 수 있다). */
+	has_transcript: boolean,
+};
+
+/**  변형 하나: 「시작 프로필 그대로」(`start`) 또는 「지금」(`now`). */
+export type PlaygroundVariantInput = {
+	name: string,
+	profile_id: string | null,
+	fields: PlaygroundFields,
+	common: PlaygroundCommon,
+};
+
+export type PlaygroundVariantView = {
+	name: string,
+	stt: PlaygroundSttView | null,
+	replace: PlaygroundReplaceView | null,
+	llm: PlaygroundLlmView,
+	/**  앱이었다면 입력했을 글: 정리한 글, 건너뛰었으면 시작 텍스트 그대로. 부르지 못했으면(취소·입력 없음) 없다. */
+	final_text: string | null,
 };
 
 export type PracticeInfo = {

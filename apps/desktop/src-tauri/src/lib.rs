@@ -14,6 +14,7 @@ pub mod events;
 pub mod history;
 pub mod model_setup;
 pub mod onboarding;
+pub mod playground;
 pub mod readiness;
 pub mod reload;
 pub mod settings_db;
@@ -106,6 +107,11 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             settings_screen::commands::apply_settings_undo,
             settings_screen::commands::prepare_settings_export,
             settings_screen::commands::apply_settings_export,
+            playground::playground_start,
+            playground::playground_utterances,
+            playground::playground_estimate,
+            playground::playground_prompt,
+            playground::playground_run,
         ])
         .events(collect_events![
             events::PillState,

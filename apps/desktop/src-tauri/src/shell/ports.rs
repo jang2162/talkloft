@@ -32,6 +32,7 @@ use crate::model_setup::ModelProblem;
 use crate::readiness::ModelState;
 use crate::shell::idle::{IdleRevert, Lease};
 use crate::shell::pill::{self, Pill};
+use crate::shell::playground_slot::{PlaygroundSlot, PlaygroundTurn};
 use crate::shell::preview_panel::PreviewPanel;
 use crate::shell::windows;
 
@@ -142,6 +143,8 @@ pub struct EngineStt {
     load_lock: Mutex<()>,
     on_change: Box<dyn Fn() + Send + Sync>,
     idle: IdleRevert,
+    /// 도는 플레이그라운드 STT(D-69). 녹음 시작이 멈춘다 — 받아쓰기가 이긴다.
+    playground: PlaygroundSlot,
 }
 
 struct SttState {
@@ -182,6 +185,7 @@ impl EngineStt {
                 load_lock: Mutex::new(()),
                 on_change: Box::new(on_change),
                 idle,
+                playground: PlaygroundSlot::default(),
             }
         })
     }
@@ -366,11 +370,41 @@ impl EngineStt {
     }
 }
 
+impl EngineStt {
+    /// 녹음이 이 기기 STT 를 쓰는 중인가(녹음과 그 처리가 체인을 쥔 동안). 플레이그라운드는 이때 STT 를 돌리지 않는다.
+    pub fn in_use(&self) -> bool {
+        self.idle.in_use()
+    }
+
+    /// 플레이그라운드 STT 실행 하나를 시작한다. 녹음이 시작되면 그 토큰이 울린다.
+    pub fn begin_playground(&self) -> PlaygroundTurn {
+        self.playground.begin()
+    }
+
+    pub fn finish_playground(&self, turn: &PlaygroundTurn) {
+        self.playground.finish(turn);
+    }
+
+    /// 플레이그라운드의 이 기기 칸. 녹음과 같은 길(올라간 모델이 아니면 첫 전사 때 이 관리자가 바꿔 올린다)이라 받아쓰기가
+    /// 아는 「올라간 모델」과 엔진이 어긋나지 않는다. 쓰는 동안 기본 모델로 되돌리지 않는다(임대).
+    pub fn playground_local(
+        self: &Arc<Self>,
+        provider: &str,
+    ) -> Result<Arc<dyn SttProvider>, String> {
+        self.local_slot(provider)
+            .map_err(|state| model_not_started(state).detail)
+    }
+}
+
 impl SttSource for Arc<EngineStt> {
     /// `provider` 는 STT 경로 이름이다(D-55, `Assembly::stt_provider_name`). 지금 구성의 `Assembly::stt_route` 로 칸을
     /// 푼다: 이 기기만이면 지금처럼(모델이 없으면 시작하지 않는다), 원격 먼저면 원격 + 이 기기(이 기기 모델을 쓸 수
     /// 없으면 원격만 — 녹음은 시작한다), 원격만이면 원격 하나다. 풀리지 않으면(제공자가 사라짐) 「없는 제공자」다.
     fn chain(&self, provider: &str) -> Result<Arc<SttChain>, NotStarted> {
+        // 녹음이 시작된다: 도는 플레이그라운드 STT 를 멈춘다(D-69, 받아쓰기가 이긴다).
+        if self.playground.dictation_started() {
+            tracing::info!("dictation started; playground stt cancelled");
+        }
         let assembly = self.runtime.assembly();
         let unknown = |detail: String| {
             model_not_started(ModelState::Failed {

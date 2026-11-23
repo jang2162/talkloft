@@ -191,6 +191,14 @@ export function commandErrorText(error: CommandError): string {
       return "그 번호의 프로필이 없어요";
     case "preview_command":
       return "선택 텍스트를 고치는 미리보기에서는 할 수 없어요";
+    case "playground_too_many_calls":
+      return `이번에 부를 호출이 ${error.estimated}회로 한 번에 허용하는 ${error.limit}회를 넘어요. 확인한 뒤 다시 돌려 주세요`;
+    case "playground_values":
+      return "실험 값이 지금 설정과 맞지 않아요. 시작 프로필을 다시 골라 주세요";
+    case "playground_engine":
+      return "정리나 음성 인식을 준비하지 못해 돌리지 않았어요. API 키와 모델을 확인해 주세요";
+    case "playground_save":
+      return "실험 결과 파일을 쓰지 못해 돌리지 않았어요. 데이터 폴더의 쓰기 권한을 확인해 주세요";
     case "internal":
       return "앱 안에서 오류가 났어요. 문제 해결의 진단 정보로 알려 주세요";
   }

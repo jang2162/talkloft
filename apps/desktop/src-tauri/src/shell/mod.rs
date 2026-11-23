@@ -5,6 +5,7 @@ pub mod hotkeys;
 pub mod idle;
 pub mod key_capture;
 pub mod pill;
+pub mod playground_slot;
 pub mod ports;
 pub mod preview;
 pub mod preview_panel;

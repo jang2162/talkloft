@@ -58,3 +58,33 @@ export function ruleFieldEdit(rule: ReplacementView, change: Partial<Replacement
   const same = next.match === rule.match && next.to === rule.to && next.regex === rule.regex && next.particles === rule.particles;
   return same ? null : { kind: "edit_replacement", from: rule.match, replacement: next };
 }
+
+/**
+ * 행 안 고치기 한 번의 편집 기준. 편집은 규칙 전체(네 칸)를 보내므로 저장된 값(`rule` prop) 위에 얹으면, 앞 저장이 돌아오기
+ * 전에 다른 칸을 바꿨을 때(글칸을 떠나며 스위치를 누름) 둘째 쓰기가 첫째 쓰기를 되돌린다. 그래서 마지막으로 보낸 값 위에
+ * 얹는다(찾을 말을 바꿨으면 `from` 도 새 찾을 말). 저장은 부르는 쪽이 보낸 차례대로 줄 세우고 끝날 때마다 `settle` 을 부른다.
+ * 거절되면 기준을 그 편집 앞의 값(그때 저장돼 있던 값)으로 되돌린다. 기다리는 저장이 없을 때만 저장된 값을 따라간다(`follow`).
+ */
+export function ruleEditSession(initial: ReplacementView) {
+  let base = initial;
+  // 보냈지만 아직 끝나지 않은 편집마다 그 앞의 기준. 저장은 보낸 차례대로 끝난다.
+  const before: ReplacementView[] = [];
+  return {
+    edit(change: Partial<ReplacementView>): ScreenEdit | null {
+      const edit = ruleFieldEdit(base, change);
+      if (edit?.kind === "edit_replacement") {
+        before.push(base);
+        base = edit.replacement;
+      }
+      return edit;
+    },
+    settle(saved: boolean) {
+      const prior = before.shift();
+      if (!saved && prior) base = prior;
+    },
+    follow(stored: ReplacementView) {
+      if (before.length === 0) base = stored;
+    },
+    base: () => base,
+  };
+}

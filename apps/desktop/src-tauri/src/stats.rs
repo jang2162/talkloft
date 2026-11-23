@@ -104,7 +104,7 @@ pub fn report_from_store(
 /// 사전 화면이 규칙 행 끝에 보이는 적용 횟수의 기간(D-68 「사전」). 통계 화면 「30일」과 같은 범위라 두 화면의 수가 같다.
 pub const RULE_HITS_DAYS: u32 = 30;
 
-/// 치환 규칙 하나의 최근 30일([`RULE_HITS_DAYS`]) 적용 횟수. 지금 설정의 규칙 순서대로, 0회도 싣는다.
+/// 치환 규칙 하나의 최근 30일 적용 횟수. 지금 설정의 규칙 순서대로, 0회도 싣는다.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct RuleHitsView {
     #[serde(rename = "match")]

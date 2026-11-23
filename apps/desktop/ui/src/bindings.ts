@@ -1353,7 +1353,7 @@ export type ReplacementView = {
 	particles: boolean,
 };
 
-/**  치환 규칙 하나의 최근 30일([`RULE_HITS_DAYS`]) 적용 횟수. 지금 설정의 규칙 순서대로, 0회도 싣는다. */
+/**  치환 규칙 하나의 최근 30일 적용 횟수. 지금 설정의 규칙 순서대로, 0회도 싣는다. */
 export type RuleHitsView = {
 	match: string,
 	hits: number,

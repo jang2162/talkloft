@@ -2,7 +2,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ReplacementView } from "../bindings.ts";
-import { addRuleEdit, addTermEdit, filterRules, hitsLabel, hitsOf, ruleChips, ruleFieldEdit, sameRule } from "./dictionaryLogic.ts";
+import {
+  addRuleEdit,
+  addTermEdit,
+  filterRules,
+  hitsLabel,
+  hitsOf,
+  ruleChips,
+  ruleEditSession,
+  ruleFieldEdit,
+  sameRule,
+} from "./dictionaryLogic.ts";
 
 const rule = (over: Partial<ReplacementView> = {}): ReplacementView => ({
   match: "리액트",
@@ -85,4 +95,48 @@ test("더할 찾을 말이 이미 있는 규칙인지", () => {
   assert.equal(sameRule(rules, "깃허브")?.match, "깃허브");
   assert.equal(sameRule(rules, "깃허"), undefined);
   assert.equal(sameRule(rules, ""), undefined);
+});
+
+test("행 안 고치기의 다음 편집은 저장을 기다리지 않고 마지막으로 보낸 값 위에 얹는다", () => {
+  const session = ruleEditSession(rule());
+  // 「바꿀 말」을 떠나며 저장이 나가고, 돌아오기 전에 스위치를 누른다.
+  const first = session.edit({ to: "React2" });
+  const second = session.edit({ regex: true });
+  assert.deepEqual(first, {
+    kind: "edit_replacement",
+    from: "리액트",
+    replacement: { match: "리액트", to: "React2", regex: false, particles: true },
+  });
+  assert.deepEqual(second, {
+    kind: "edit_replacement",
+    from: "리액트",
+    replacement: { match: "리액트", to: "React2", regex: true, particles: true },
+  });
+});
+
+test("찾을 말을 바꾼 직후의 편집은 새 찾을 말을 from 으로 쓴다", () => {
+  const session = ruleEditSession(rule());
+  session.edit({ match: "리액트JS" });
+  const next = session.edit({ particles: false });
+  assert.equal(next?.kind === "edit_replacement" && next.from, "리액트JS");
+});
+
+test("거절된 편집은 기준을 그 편집 앞의 값으로 되돌리고, 바뀐 것 없는 칸은 줄에 들지 않는다", () => {
+  const session = ruleEditSession(rule());
+  assert.equal(session.edit({ to: "React" }), null);
+  session.edit({ match: "깃허브" });
+  session.settle(false);
+  assert.deepEqual(session.base(), rule());
+  const next = session.edit({ to: "React!" });
+  assert.equal(next?.kind === "edit_replacement" && next.from, "리액트");
+});
+
+test("저장된 값이 바뀌면(다른 곳에서 고침) 기다리는 저장이 없을 때만 따라간다", () => {
+  const session = ruleEditSession(rule());
+  session.edit({ to: "React2" });
+  session.follow(rule({ to: "다른 곳" }));
+  assert.equal(session.base().to, "React2", "보낸 값이 아직 돌아오지 않았다");
+  session.settle(true);
+  session.follow(rule({ to: "다른 곳" }));
+  assert.equal(session.base().to, "다른 곳");
 });

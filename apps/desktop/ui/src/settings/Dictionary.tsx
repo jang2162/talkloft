@@ -7,9 +7,10 @@ import {
   hitsLabel,
   hitsOf,
   ruleChips,
-  ruleFieldEdit,
+  ruleEditSession,
   sameRule,
 } from "./dictionaryLogic";
+import { type RowNote, serialQueue } from "./prefsLogic";
 import { Empty, ErrorState, Header, Loading } from "./shared";
 import { listenForStatsRefresh } from "./statsLogic";
 import { CommitInput, Group, Icon, IconButton, RowNoteView, SavedCheck, Switch } from "./ui";
@@ -127,8 +128,23 @@ function Rules({
   const [query, setQuery] = useState("");
   // 고치는 중인 규칙의 찾을 말. 찾을 말을 바꿔 저장하면 새 찾을 말로 따라간다. 저장한 값(`rules`)이 먼저 바뀌고 `editing` 이
   // 뒤따르므로 그 사이에도 고치는 칸이 닫히지 않게 새 찾을 말(`renamed`)로도 찾는다 — 닫혔다 열리면 포커스를 잃는다.
+  // `renamed` 는 그 저장이 끝나면(성공·거절) 비운다. 남겨 두면 나중에 고치던 규칙이 다른 곳에서 지워졌을 때 엉뚱한 규칙이 열린다.
   const [editing, setEditing] = useState<string | null>(null);
   const renamed = useRef<string | null>(null);
+  // 열 때마다 바뀌는 고치는 칸의 키. 이름 바꾸기 동안은 같은 칸을 두고, 다른 행을 열면 새 칸을 만들어 첫 칸에 포커스를 준다.
+  const [opened, setOpened] = useState(0);
+  const list = useRef<HTMLUListElement>(null);
+  // 닫은 뒤 포커스를 돌려줄 행의 찾을 말. 고치는 칸이 사라진 다음 그린 뒤에 그 행의 「규칙 고치기」 단추로 옮긴다.
+  const refocus = useRef<string | null>(null);
+  useEffect(() => {
+    const match = refocus.current;
+    if (match == null) return;
+    refocus.current = null;
+    const button = [...(list.current?.querySelectorAll<HTMLButtonElement>("button.rule-open") ?? [])].find(
+      (b) => b.dataset.match === match,
+    );
+    button?.focus();
+  });
   const editingRule =
     editing == null
       ? undefined
@@ -137,6 +153,16 @@ function Rules({
   const matched = filterRules(rules, query);
   const shown = rules.filter((r) => r === editingRule || matched.includes(r));
   const removeNote = results.note("rule-remove");
+  const open = (match: string) => {
+    renamed.current = null;
+    setEditing(match);
+    setOpened((n) => n + 1);
+  };
+  const close = () => {
+    refocus.current = editingRule?.match ?? null;
+    renamed.current = null;
+    setEditing(null);
+  };
 
   return (
     <Group
@@ -165,27 +191,29 @@ function Rules({
       ) : shown.length === 0 ? (
         <Empty title={`「${query.trim()}」에 맞는 규칙이 없어요`} />
       ) : (
-        <ul className="rule-list" aria-label="치환 규칙 목록">
+        <ul className="rule-list" aria-label="치환 규칙 목록" ref={list}>
           {shown.map((r) =>
             editingRule?.match === r.match ? (
               <RuleEditor
-                // 찾을 말이 바뀌어도 같은 칸을 둔다(다시 그리면 포커스가 처음 칸으로 간다).
-                key="editing"
+                key={`editing-${opened}`}
                 rule={r}
                 store={store}
                 results={results}
                 onRenaming={(next) => {
                   renamed.current = next;
                 }}
-                onRenamed={setEditing}
-                onClose={() => setEditing(null)}
+                onRenameSettled={(next, saved) => {
+                  if (saved) setEditing(next);
+                  renamed.current = null;
+                }}
+                onClose={close}
               />
             ) : (
               <RuleRow
                 key={r.match}
                 rule={r}
                 hits={hitsLabel(hits, r.match)}
-                onOpen={() => setEditing(r.match)}
+                onOpen={() => open(r.match)}
                 onRemove={() => void store("rule-remove", { kind: "remove_replacement", pattern: r.match })}
               />
             ),
@@ -269,7 +297,13 @@ function RuleRow({
 }) {
   return (
     <li className={hits?.dim ? "rule-row unused" : "rule-row"}>
-      <button type="button" className="rule-open" aria-label={`${rule.match} 규칙 고치기`} onClick={onOpen}>
+      <button
+        type="button"
+        className="rule-open"
+        data-match={rule.match}
+        aria-label={`${rule.match} 규칙 고치기`}
+        onClick={onOpen}
+      >
         <code>{rule.match}</code>
         <Icon name="chev" className="rule-arrow" />
         <span className="rule-to">{rule.to}</span>
@@ -287,57 +321,86 @@ function RuleRow({
 
 /**
  * 행 안 고치기. 글칸은 `Enter`·칸을 떠날 때, 스위치는 누르면 바로 저장한다. 바꾼 것이 없으면 쓰지 않는다. `Esc` 는 고치던 것을
- * 버리고 닫는다.
+ * 버리고 닫는다. 편집은 마지막으로 보낸 값 위에 얹고 보낸 차례대로 저장한다(`ruleEditSession`) — 앞 저장이 돌아오기 전에 다른
+ * 칸을 바꿔도 앞 값을 되돌리지 않는다.
  */
 function RuleEditor({
   rule,
   store,
   results,
   onRenaming,
-  onRenamed,
+  onRenameSettled,
   onClose,
 }: {
   rule: ReplacementView;
   store: Save;
   results: RowResults;
   onRenaming: (match: string) => void;
-  onRenamed: (match: string) => void;
+  onRenameSettled: (match: string, saved: boolean) => void;
   onClose: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   // `Esc` 로 닫을 때 칸이 사라지며 생기는 blur 가 버린 값을 저장하지 않게 막는다.
   const closing = useRef(false);
+  const session = useRef(ruleEditSession(rule)).current;
+  const queue = useRef(serialQueue()).current;
+  // 찾을 말 칸을 비우고 떠났을 때: 쓰지 않고 칸 아래에 알린 뒤 칸을 저장된 값으로 되돌린다(칸을 새로 그려 되돌린다).
+  const [matchKey, setMatchKey] = useState(0);
+  const [emptyMatch, setEmptyMatch] = useState(false);
   useEffect(() => {
     box.current?.querySelector("input")?.focus();
   }, []);
+  // `Enter` 로 비운 값을 넘겼으면 새로 그린 칸이 포커스를 잃으므로 돌려준다(칸을 떠나 넘겼으면 포커스는 이미 다른 칸에 있다).
+  useEffect(() => {
+    if (matchKey > 0 && document.activeElement === document.body) box.current?.querySelector("input")?.focus();
+  }, [matchKey]);
+  useEffect(() => session.follow(rule), [session, rule]);
   const commit = (change: Partial<ReplacementView>) => {
     if (closing.current) return;
-    const edit = ruleFieldEdit(rule, change);
+    if (change.match !== undefined && !change.match.trim()) {
+      setEmptyMatch(true);
+      setMatchKey((n) => n + 1);
+      return;
+    }
+    setEmptyMatch(false);
+    const from = session.base().match;
+    const edit = session.edit(change);
     if (!edit || edit.kind !== "edit_replacement") return;
     const next = edit.replacement.match;
-    if (next !== rule.match) onRenaming(next);
-    void store("rule-edit", edit).then((r) => {
-      if (r.status === "saved" && next !== rule.match) onRenamed(next);
-    });
+    const renaming = next !== from;
+    if (renaming) onRenaming(next);
+    queue.add(() =>
+      store("rule-edit", edit).then((r) => {
+        const saved = r.status === "saved";
+        session.settle(saved);
+        if (renaming) onRenameSettled(next, saved);
+      }),
+    );
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== "Escape") return;
     closing.current = true;
     onClose();
   };
-  const note = results.note("rule-edit");
+  const note: RowNote | null =
+    emptyMatch ? { tone: "error", text: "찾을 말이 비었어요. 저장하지 않았어요.", details: [] } : results.note("rule-edit");
   return (
     <li className="rule-row editing" onKeyDown={onKeyDown}>
       <div className="rule-edit" ref={box}>
         <div className="rule-edit-fields">
-          <CommitInput value={rule.match} aria-label="찾을 말" onCommit={(match) => commit({ match })} />
+          <CommitInput key={matchKey} value={rule.match} aria-label="찾을 말" onCommit={(match) => commit({ match })} />
           <Icon name="chev" className="rule-arrow" />
           <CommitInput value={rule.to} aria-label="바꿀 말" onCommit={(to) => commit({ to })} />
           <SavedCheck at={results.saved("rule-edit")} />
         </div>
         <div className="rule-edit-switches">
-          <Switch checked={rule.regex} label="정규식" onChange={(regex) => commit({ regex })} />
-          <Switch checked={rule.particles} label="조사 살리기" onChange={(particles) => commit({ particles })} />
+          {/* 화면의 값(`rule`)은 저장이 돌아온 뒤에 바뀌므로, 누를 때마다 보낸 값의 반대로 쓴다. */}
+          <Switch checked={rule.regex} label="정규식" onChange={() => commit({ regex: !session.base().regex })} />
+          <Switch
+            checked={rule.particles}
+            label="조사 살리기"
+            onChange={() => commit({ particles: !session.base().particles })}
+          />
           <button type="button" className="secondary rule-close" onClick={onClose}>
             닫기
           </button>

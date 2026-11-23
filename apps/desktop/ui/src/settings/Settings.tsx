@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import { commands, events, type Readiness, ROUTES } from "../bindings";
+import { commands, events, ROUTES } from "../bindings";
 import { commandErrorText, keyLabel } from "../format";
 import { ApiKeys } from "./ApiKeys";
 import { Dictionary } from "./Dictionary";
 import { Editor } from "./Editor";
 import { isWideRoute, NAV_GROUPS, RELOAD_TOAST_MS, recordHotkey, type ReloadToast, reloadToast } from "./frame";
 import { History } from "./History";
-import { hrefOf, onboardingRoute, parseRoute, readinessSummary, type Route, sectionOf } from "./logic";
+import { Home } from "./Home";
+import { hrefOf, parseRoute, readinessSummary, type Route, sectionOf } from "./logic";
 import { Onboarding } from "./Onboarding";
 import { Preferences } from "./Preferences";
 import { Profiles } from "./Profiles";
 import { Stats } from "./Stats";
-import { go, Header, isMac, ReadinessList, useReadiness } from "./shared";
+import { Header, isMac, useReadiness } from "./shared";
 import { Transfer } from "./Transfer";
 import { Diagnostics, Troubleshoot } from "./Troubleshoot";
 import { Icon, NavCount, StatusDot, Toast } from "./ui";
@@ -170,7 +171,7 @@ export function Settings() {
         ) : route.section === "transfer" ? (
           <Transfer />
         ) : (
-          <Home readiness={readiness} />
+          <Home readiness={readiness} recordKeys={recordKeys} />
         )}
       </main>
       <Toast toast={toast} onClose={closeToast} />
@@ -236,35 +237,5 @@ function SettingsUnreadable({ info }: { info: Unreadable }) {
       )}
       <Diagnostics />
     </main>
-  );
-}
-
-function Home({ readiness }: { readiness: Readiness | null }) {
-  return (
-    <section>
-      <Header title="홈" />
-      <h2>준비 상태</h2>
-      <ReadinessList readiness={readiness} />
-
-      <h2>설정</h2>
-      <p>
-        설정은 앱 안에 저장돼요. 단축키·장치·모델·언어는 <a href={hrefOf(ROUTES.settings)}>기본 설정</a>, 용어와 치환 규칙은{" "}
-        <a href={hrefOf(ROUTES.dictionary)}>사전</a>에서 바꿔요. 화면이 없는 설정은{" "}
-        <a href={hrefOf(ROUTES.transfer)}>가져오기·내보내기</a>에서 내보내 고친 뒤 가져와요. <code>talkloft settings</code> 로 바꿔도
-        앱이 2초 안에 반영해요.
-      </p>
-
-      <h2>설정 도우미</h2>
-      <p>권한·마이크·모델·단축키를 처음 켰을 때처럼 차례로 확인해요. 설정은 바꾸지 않아요.</p>
-      <div className="actions">
-        <button
-          type="button"
-          className="secondary"
-          onClick={() => void commands.restartOnboarding().then(() => go(onboardingRoute("intro")))}
-        >
-          설정 도우미 다시 실행
-        </button>
-      </div>
-    </section>
   );
 }

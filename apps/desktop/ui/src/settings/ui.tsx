@@ -42,8 +42,21 @@ export function NavCount({ count, label }: { count: number | null | undefined; l
   );
 }
 
-/** 묶음 카드. 제목은 카드 위에 작게, 오른쪽에 「모두 보기」 같은 곁 동작을 둘 수 있다. */
-export function Group({ title, action, children }: { title?: string; action?: ReactNode; children: ReactNode }) {
+/**
+ * 묶음 카드. 제목은 카드 위에 작게, 오른쪽에 「모두 보기」 같은 곁 동작을 둘 수 있다. `bare` 면 같은 머리 아래 자식을 카드로
+ * 감싸지 않는다(단추 줄처럼 카드가 어울리지 않는 묶음).
+ */
+export function Group({
+  title,
+  action,
+  bare,
+  children,
+}: {
+  title?: string;
+  action?: ReactNode;
+  bare?: boolean;
+  children: ReactNode;
+}) {
   return (
     <section className="group-block">
       {(title || action) && (
@@ -52,7 +65,7 @@ export function Group({ title, action, children }: { title?: string; action?: Re
           {action && <span className="group-action">{action}</span>}
         </div>
       )}
-      <div className="group">{children}</div>
+      {bare ? children : <div className="group">{children}</div>}
     </section>
   );
 }

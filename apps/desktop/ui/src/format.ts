@@ -334,6 +334,20 @@ export function historyStatus(status: string): HistoryStatus {
   }
 }
 
+/** 설치된 앱 목록(`installed_apps`)을 번들 id → 표시 이름으로. */
+export function appNameMap(apps: { bundle_id: string; name: string }[]): Map<string, string> {
+  return new Map(apps.map((app) => [app.bundle_id, app.name]));
+}
+
+/**
+ * 기록의 앱 이름. 설치된 앱 목록에 있으면 표시 이름, 없으면(지운 앱, 목록을 아직 못 읽음) 번들 id 그대로다(D-68 「기록」).
+ * 홈과 기록 화면이 같이 쓴다.
+ */
+export function appLabel(appId: string | null, names: ReadonlyMap<string, string>): string | null {
+  if (appId == null) return null;
+  return names.get(appId) ?? appId;
+}
+
 /** 기록의 시각. 오늘이면 시각만, 어제면 「어제」, 그보다 전이면 날짜를 붙인다(사용자 시간대). */
 export function formatWhen(ms: number | null, now: number): string {
   if (ms == null) return "";

@@ -1,5 +1,5 @@
 import type { HistoryItem, OnboardingStep, ProfileView, Readiness, ScreenView, TodoItem } from "../bindings.ts";
-import { formatWhen, historyStatus, type Tone } from "../format.ts";
+import { appLabel, formatWhen, historyStatus, type Tone } from "../format.ts";
 import type { IconName } from "./iconPaths.ts";
 
 // 「홈」 화면(D-68 「홈」, config.md 「설정 창의 틀」)의 순수 함수. `homeLogic.test.ts` 가 시험한다.
@@ -150,12 +150,13 @@ export function relativeWhen(ms: number | null, now: number): string {
   return formatWhen(ms, now);
 }
 
-/** 최근 기록 둘째 줄: 앱 · 프로필 이름. 지금 목록에 없는 프로필은 id 그대로다. */
+/** 최근 기록 둘째 줄: 앱 표시 이름 · 프로필 이름. 지금 목록에 없는 프로필은 id 그대로다. */
 export function recentMeta(
   item: Pick<HistoryItem, "app_id" | "profile_id">,
   profiles: Pick<ProfileView, "id" | "name">[],
+  appNames: ReadonlyMap<string, string>,
 ): string {
   const profile = item.profile_id && profiles.find((p) => p.id === item.profile_id);
   const profileText = profile ? profileLabel(profile) : item.profile_id;
-  return [item.app_id, profileText].filter(Boolean).join(" · ");
+  return [appLabel(item.app_id, appNames), profileText].filter(Boolean).join(" · ");
 }

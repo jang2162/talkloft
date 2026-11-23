@@ -171,7 +171,7 @@ export function Settings() {
         ) : route.section === "transfer" ? (
           <Transfer />
         ) : (
-          <Home readiness={readiness} />
+          <Home readiness={readiness} recordKeys={recordKeys} />
         )}
       </main>
       <Toast toast={toast} onClose={closeToast} />

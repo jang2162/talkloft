@@ -151,12 +151,13 @@ test("최근 기록 시각: 방금·N분 전·N시간 전, 하루가 넘으면 �
   assert.equal(relativeWhen(null, now), "");
 });
 
-test("최근 기록 둘째 줄: 앱 · 프로필 이름(없으면 id), 빈 것은 뺀다", () => {
+test("최근 기록 둘째 줄: 앱 표시 이름(목록에 없으면 번들 id) · 프로필 이름(없으면 id), 빈 것은 뺀다", () => {
   const item = (app_id: string | null, profile_id: string | null) => ({ app_id, profile_id }) as HistoryItem;
   const profiles = [profile("slack", { name: "Slack 프로필" }), profile("code")];
-  assert.equal(recentMeta(item("Slack", "slack"), profiles), "Slack · Slack 프로필");
-  assert.equal(recentMeta(item("Cursor", "code"), profiles), "Cursor · code");
-  assert.equal(recentMeta(item(null, "gone"), profiles), "gone");
-  assert.equal(recentMeta(item("Mail", null), []), "Mail");
-  assert.equal(recentMeta(item(null, null), profiles), "");
+  const apps = new Map([["com.tinyspeck.slackmacgap", "Slack"]]);
+  assert.equal(recentMeta(item("com.tinyspeck.slackmacgap", "slack"), profiles, apps), "Slack · Slack 프로필");
+  assert.equal(recentMeta(item("com.todesktop.cursor", "code"), profiles, apps), "com.todesktop.cursor · code");
+  assert.equal(recentMeta(item(null, "gone"), profiles, apps), "gone");
+  assert.equal(recentMeta(item("com.apple.mail", null), [], new Map()), "com.apple.mail");
+  assert.equal(recentMeta(item(null, null), profiles, apps), "");
 });

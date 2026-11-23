@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  appLabel,
+  appNameMap,
   bytes,
   commandErrorText,
   downloadFailureText,
@@ -256,4 +258,15 @@ test("명령 방식(D-20)을 하지 않은 까닭과 선택이 바뀐 대체를 
     noticeText({ kind: "clipboard_only", reason: "not_editable" }),
     "편집할 수 없는 곳이라 바꾸지 않고 클립보드에만 남겼어요",
   );
+});
+
+test("앱 표시 이름: 설치된 앱 목록에 있으면 이름, 없으면 번들 id 그대로(D-68 「기록」)", () => {
+  const names = appNameMap([
+    { bundle_id: "com.tinyspeck.slackmacgap", name: "Slack" },
+    { bundle_id: "com.apple.mail", name: "Mail" },
+  ]);
+  assert.equal(appLabel("com.tinyspeck.slackmacgap", names), "Slack");
+  assert.equal(appLabel("com.todesktop.cursor", names), "com.todesktop.cursor");
+  assert.equal(appLabel(null, names), null);
+  assert.equal(appLabel("com.apple.mail", new Map()), "com.apple.mail", "목록을 아직 못 읽었으면 id");
 });

@@ -17,6 +17,7 @@ import {
   checkState,
   commonLines,
   type Labels,
+  nothingToOverwrite,
   openDialog,
   profileDiff,
   refusalText,
@@ -53,6 +54,8 @@ export function SaveDialogView({
   const ref = useRef<HTMLDialogElement>(null);
   const [d, setD] = useState<SaveDialog>(() => openDialog(start));
   const [plan, setPlan] = useState<PlaygroundSaveCheckPlan | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [planRetry, setPlanRetry] = useState(0);
   const [done, setDone] = useState<Done | null>(null);
   const [running, setRunning] = useState(false);
   const [askCalls, setAskCalls] = useState(false);
@@ -91,22 +94,37 @@ export function SaveDialogView({
 
   const key = checkKey(now, d);
   // 확인할 발화 수와 호출 수: 값이 바뀔 때마다 다시 센다(부르지 않는다).
+  // 읽지 못하면 그 까닭을 쥐고 「다시 시도」를 보인다.
   useEffect(() => {
     setPlan(null);
+    setPlanError(null);
     if (!open || !d.check) return;
     let live = true;
-    void commands.playgroundSaveCheckPlan(checkInput(now, d)).then((r) => live && r.status === "ok" && setPlan(r.data));
+    void commands.playgroundSaveCheckPlan(checkInput(now, d)).then((r) => {
+      if (!live) return;
+      if (r.status === "ok") setPlan(r.data);
+      else setPlanError(commandErrorText(r.error));
+    });
     return () => {
       live = false;
     };
-  }, [open, key, d.check]);
+  }, [open, key, d.check, planRetry]);
 
   const groups = savedGroups(startExp, now);
   const diff = profileDiff(startExp, now, labels);
   const common = commonLines(startExp, now);
   const startName = start.profiles.find((p) => p.id === start.profile_id)?.name ?? "프로필 없음";
-  const state = checkState({ enabled: d.check, traces: plan?.traces ?? null, done, key });
-  const blocked = saveBlocked({ check: state, busy: saving || running, mode: d.mode, profileId: start.profile_id, name: d.name, id: d.id });
+  const state = checkState({ enabled: d.check, traces: plan?.traces ?? null, done, key, planFailed: planError != null });
+  const nothing = nothingToOverwrite(startExp, now, d);
+  const blocked = saveBlocked({
+    check: state,
+    busy: saving || running,
+    mode: d.mode,
+    profileId: start.profile_id,
+    name: d.name,
+    id: d.id,
+    nothing,
+  });
   const shown = done?.view ?? null;
 
   const runCheck = (confirmed: boolean) => {
@@ -154,21 +172,25 @@ export function SaveDialogView({
       <p className="hint pg-save-sub">
         시작 프로필 {startName} · {counterText(experimentCounts(changedFields(startExp, now)))}
       </p>
+      {/* 네이티브 라디오: 화살표로 옮기며 고르고, 고른 것만 Tab 순서에 든다. 고르기는 저장이 아니라 화살표로 골라도 된다. */}
       <div className="pg-save-choice" role="radiogroup" aria-label="저장 방식">
-        <button type="button" role="radio" aria-checked={d.mode === "new"} onClick={() => choose("new")}>
+        <label className={d.mode === "new" ? "checked" : undefined}>
+          <input type="radio" name="pg-save-mode" className="visually-hidden" checked={d.mode === "new"} onChange={() => choose("new")} />
           <strong>새 프로필로 만들기</strong>
           <small>{start.profile_id ? `${startName} 프로필은 그대로 두고 복사본을 만들어요` : "프로필 없는 기본값에서 새로 만들어요"}</small>
-        </button>
-        <button
-          type="button"
-          role="radio"
-          aria-checked={d.mode === "overwrite"}
-          disabled={!canOverwrite(start.profile_id)}
-          onClick={() => choose("overwrite")}
-        >
+        </label>
+        <label className={[d.mode === "overwrite" && "checked", !canOverwrite(start.profile_id) && "disabled"].filter(Boolean).join(" ") || undefined}>
+          <input
+            type="radio"
+            name="pg-save-mode"
+            className="visually-hidden"
+            checked={d.mode === "overwrite"}
+            disabled={!canOverwrite(start.profile_id)}
+            onChange={() => choose("overwrite")}
+          />
           <strong>{canOverwrite(start.profile_id) ? `${startName}에 덮어쓰기` : "덮어쓰기"}</strong>
           <small>{canOverwrite(start.profile_id) ? `다음 받아쓰기부터 ${startName} 프로필이 바뀌어요` : "「프로필 없음」으로 시작해 덮어쓸 프로필이 없어요"}</small>
-        </button>
+        </label>
       </div>
 
       {d.mode === "new" && (
@@ -236,10 +258,18 @@ export function SaveDialogView({
         <label className="pg-save-item pg-save-check">
           <span>
             <b>최근 발화 20개로 다시 돌려 보기</b>
-            <small>{d.check ? checkPlanText(plan) : "확인하지 않고 저장해요"}</small>
+            <small>{d.check ? checkPlanText(plan, planError) : "확인하지 않고 저장해요"}</small>
           </span>
           <input type="checkbox" checked={d.check} onChange={(e) => setD({ ...d, check: e.target.checked })} />
         </label>
+        {d.check && planError && (
+          <div className="pg-save-item pg-save-result" role="alert">
+            <span className="tone-text tone-error">확인할 발화를 읽지 못해 확인을 돌릴 수 없어요.</span>
+            <button type="button" className="secondary" onClick={() => setPlanRetry((n) => n + 1)}>
+              다시 시도
+            </button>
+          </div>
+        )}
         {d.check && plan && plan.traces > 0 && (
           <div className="pg-save-item pg-save-result">
             {shown ? (
@@ -284,6 +314,11 @@ export function SaveDialogView({
           {error.text}
           {error.fields.length > 0 && <pre>{error.fields.map((f) => `${f.part} ${f.path}: ${f.message}`).join("\n")}</pre>}
         </div>
+      )}
+      {nothing && (
+        <p className="hint pg-save-foot" role="status">
+          시작 프로필과 다른 프로필 칸이 없어 덮어쓸 것이 없어요. 프로필 칸을 바꾸거나, 바꾼 공통 칸을 함께 저장해 주세요.
+        </p>
       )}
       <div className="actions dialog-actions">
         <button type="button" className="secondary" onClick={onClose}>

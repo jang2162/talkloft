@@ -137,21 +137,35 @@ export type CheckState =
   /** 지금 값의 결과다. */
   | "fresh"
   /** 돌린 뒤 값이 바뀌었다 — 다시 확인해야 한다. */
-  | "stale";
+  | "stale"
+  /** 확인할 발화 수·호출 수를 읽지 못했다 — 확인을 돌릴 수 없다(끄면 저장할 수 있다). */
+  | "failed";
 
 export function checkState(state: {
   enabled: boolean;
   traces: number | null;
   done: { key: string } | null;
   key: string;
+  planFailed?: boolean;
 }): CheckState {
   if (!state.enabled) return "off";
+  if (state.planFailed) return "failed";
   if (state.traces === 0) return "nothing";
   if (!state.done) return "none";
   return state.done.key === state.key ? "fresh" : "stale";
 }
 
-/** 저장 단추를 막는가. 확인이 켜져 있으면 지금 값으로 확인하기 전에는 막는다. 경고가 있어도 막지 않는다. */
+/** 덮어쓰기에 쓸 것이 없는가: 바꾼 프로필 칸이 없고 공통 칸도 쓰지 않는다(켜지 않았거나 바꾼 공통 칸이 없다). */
+export function nothingToOverwrite(start: Experiment, now: Experiment, d: SaveDialog): boolean {
+  if (d.mode !== "overwrite") return false;
+  if (savedGroups(start, now).profile.length > 0) return false;
+  return !(d.includeCommon && commonLines(start, now).length > 0);
+}
+
+/**
+ * 저장 단추를 막는가. 확인이 켜져 있으면 지금 값으로 확인하기 전에는 막는다(계획을 읽지 못해 돌릴 수 없을 때도). 경고가
+ * 있어도 막지 않는다. 덮어쓸 것이 없으면(`nothing`) 누르기 전에 막는다.
+ */
 export function saveBlocked(state: {
   check: CheckState;
   busy: boolean;
@@ -159,10 +173,11 @@ export function saveBlocked(state: {
   profileId: string | null;
   name: string;
   id: string | null;
+  nothing?: boolean;
 }): boolean {
   if (state.busy) return true;
-  if (state.check === "none" || state.check === "stale") return true;
-  if (state.mode === "overwrite") return !canOverwrite(state.profileId);
+  if (state.check === "none" || state.check === "stale" || state.check === "failed") return true;
+  if (state.mode === "overwrite") return !canOverwrite(state.profileId) || state.nothing === true;
   return state.name.trim() === "" || !state.id;
 }
 
@@ -214,8 +229,9 @@ export function refusalText(reason: PlaygroundSaveRefusal, profileName: string):
   }
 }
 
-/** 저장 전 확인 줄의 설명. 발화가 없으면 확인할 수 없다고 보인다. */
-export function checkPlanText(plan: { traces: number; estimate: { llm_calls: number } } | null): string {
+/** 저장 전 확인 줄의 설명. 발화가 없으면 확인할 수 없다고, 계획을 읽지 못했으면(`error`) 그 까닭과 끄면 저장할 수 있다고 보인다. */
+export function checkPlanText(plan: { traces: number; estimate: { llm_calls: number } } | null, error?: string | null): string {
+  if (error) return `${error.replace(/\.\s*$/, "")}. 확인을 끄면 저장할 수 있어요.`;
   if (!plan) return "호출 수 계산 중";
   if (plan.traces === 0) return "이 프로필로 받아쓴 발화가 없어 확인할 수 없어요. 그래도 저장할 수 있어요.";
   return `최근 발화 ${plan.traces}개 · LLM ${plan.estimate.llm_calls}회 · 바꾸기 전과 뒤를 비교해요`;

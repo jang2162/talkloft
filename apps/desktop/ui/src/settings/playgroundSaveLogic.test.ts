@@ -12,6 +12,7 @@ import {
   checkState,
   commonLines,
   type Labels,
+  nothingToOverwrite,
   openDialog,
   profileDiff,
   refusalText,
@@ -187,4 +188,33 @@ test("거부 문구는 무엇이 바뀌었는지(프로필·공통 지침)를 �
   assert.match(refusalText("rules_changed", "메신저"), /공통 지침이 다른 곳에서 바뀌었어요/);
   assert.notEqual(refusalText("profile_changed", "메신저"), refusalText("rules_changed", "메신저"));
   assert.match(refusalText("no_profile", ""), /프로필 없음/);
+});
+
+test("확인 계획을 읽지 못하면 그 줄에 오류를 보이고, 확인을 켠 채로는 막되 끄면 저장할 수 있다고 알린다", () => {
+  const key = checkKey(now, dialog);
+  assert.equal(checkState({ enabled: true, traces: null, done: null, key, planFailed: true }), "failed");
+  assert.equal(checkState({ enabled: false, traces: null, done: null, key, planFailed: true }), "off", "확인을 끄면 계획 오류는 상관없다");
+  const base = { busy: false, mode: "new" as const, profileId: "messenger", name: "메신저 대화체", id: "x" };
+  assert.equal(saveBlocked({ ...base, check: "failed" }), true);
+  assert.equal(
+    checkPlanText(null, "기록 DB 를 열지 못했어요."),
+    "기록 DB 를 열지 못했어요. 확인을 끄면 저장할 수 있어요.",
+  );
+  assert.equal(checkPlanText(null, "기록을 읽거나 저장하지 못했어요"), "기록을 읽거나 저장하지 못했어요. 확인을 끄면 저장할 수 있어요.");
+  assert.equal(checkPlanText(null), "호출 수 계산 중");
+});
+
+test("덮어쓰기에 쓸 것이 없으면(바꾼 프로필 칸 없음, 공통 칸도 쓰지 않음) 저장 단추를 미리 막는다", () => {
+  const overwrite = { ...dialog, mode: "overwrite" as const };
+  const onlyCommon = { ...startExp, common: now.common };
+  assert.equal(nothingToOverwrite(startExp, startExp, overwrite), true);
+  assert.equal(nothingToOverwrite(startExp, onlyCommon, overwrite), true, "공통 칸을 켜지 않았으면 쓸 것이 없다");
+  assert.equal(nothingToOverwrite(startExp, onlyCommon, { ...overwrite, includeCommon: true }), false);
+  assert.equal(nothingToOverwrite(startExp, startExp, { ...overwrite, includeCommon: true }), true, "켰어도 바꾼 공통 칸이 없으면 쓸 것이 없다");
+  assert.equal(nothingToOverwrite(startExp, now, overwrite), false);
+  assert.equal(nothingToOverwrite(startExp, startExp, dialog), false, "새로 만들기는 그대로 복사해도 쓴다");
+  const base = { busy: false, mode: "overwrite" as const, profileId: "messenger", name: "", id: null, check: "off" as const };
+  assert.equal(saveBlocked(base), false);
+  assert.equal(saveBlocked({ ...base, nothing: true }), true);
+  assert.match(refusalText("nothing", "메신저"), /덮어쓸 것이 없어요/);
 });

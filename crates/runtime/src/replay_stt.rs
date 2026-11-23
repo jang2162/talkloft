@@ -5,6 +5,9 @@
 //!   `stt_timeout`, 언어·용어(`stt_settings`). 원격 먼저인데 이 기기 모델을 쓸 수 없으면 원격만이다(앱의 녹음 시작과
 //!   `talkloft eval` 과 같다). 이 기기 모델은 처음 쓸 때 한 번 올린다.
 //! - 오디오는 지금 VAD 설정으로 다시 자른다(`retry_last` 와 같은 `ChunkSegmenter`).
+//! - 데스크톱 앱(D-69 플레이그라운드)은 이 기기 칸을 [`AssemblySttReplay::with_local`] 로 넣는다 — 앱의 모델 관리
+//!   (올라간 모델 하나)를 거쳐 올려야 받아쓰기와 어긋나지 않는다. 약한 조각 문턱 실험도
+//!   [`AssemblySttReplay::with_weak_threshold`] 로 받는다(CLI 는 둘 다 쓰지 않는다).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -21,6 +24,9 @@ use crate::assembly::{Assembly, SttRoute};
 use crate::recent_audio::RecentAudio;
 use crate::secrets::Secrets;
 
+/// 이 기기 칸을 올리는 길. STT 경로의 이 기기 제공자 이름을 받는다.
+pub type LocalStt = Arc<dyn Fn(&str) -> Result<Arc<dyn SttProvider>, String> + Send + Sync>;
+
 /// 데이터 폴더 하나의 보관 오디오와 그 폴더의 모델로 STT 를 만든다.
 pub struct AssemblySttReplay {
     audio: RecentAudio,
@@ -28,6 +34,8 @@ pub struct AssemblySttReplay {
     engine: EngineSupervisor,
     vad: VadResources,
     secrets: Secrets,
+    local: Option<LocalStt>,
+    weak_min_dbfs: Option<f32>,
 }
 
 impl AssemblySttReplay {
@@ -43,7 +51,21 @@ impl AssemblySttReplay {
             engine,
             vad,
             secrets,
+            local: None,
+            weak_min_dbfs: None,
         }
+    }
+
+    /// 이 기기 칸을 `engine` 으로 직접 올리지 않고 `local` 로 얻는다(앱의 모델 관리).
+    pub fn with_local(mut self, local: LocalStt) -> Self {
+        self.local = Some(local);
+        self
+    }
+
+    /// 약한 조각 문턱(dBFS, D-67·D-69). 주지 않으면 내장값이다.
+    pub fn with_weak_threshold(mut self, min_peak_dbfs: f32) -> Self {
+        self.weak_min_dbfs = Some(min_peak_dbfs);
+        self
     }
 }
 
@@ -56,6 +78,8 @@ impl SttReplay for AssemblySttReplay {
             models: self.models.clone(),
             engine: self.engine.clone(),
             vad: self.vad.clone(),
+            local: self.local.clone(),
+            weak_min_dbfs: self.weak_min_dbfs,
             loaded: Mutex::new(HashMap::new()),
         }))
     }
@@ -67,12 +91,17 @@ struct AssemblyStt {
     models: ModelStore,
     engine: EngineSupervisor,
     vad: VadResources,
+    local: Option<LocalStt>,
+    weak_min_dbfs: Option<f32>,
     /// 올린 이 기기 모델(제공자 이름마다 한 번).
     loaded: Mutex<HashMap<String, Arc<dyn SttProvider>>>,
 }
 
 impl AssemblyStt {
     fn local(&self, name: &str) -> Result<Arc<dyn SttProvider>, String> {
+        if let Some(local) = &self.local {
+            return local(name);
+        }
         let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(stt) = loaded.get(name) {
             return Ok(Arc::clone(stt));
@@ -132,10 +161,83 @@ impl VariantStt for AssemblyStt {
         let mut segmenter =
             ChunkSegmenter::from_config(&self.assembly.config().config.vad, &self.vad)
                 .map_err(|e| e.to_string())?;
+        if let Some(dbfs) = self.weak_min_dbfs {
+            segmenter = segmenter.with_weak_threshold(dbfs);
+        }
         let mut chunks = Vec::new();
         let mut emit = |chunk: SpeechChunk| chunks.push(AudioChunk::from(chunk));
         segmenter.push(&pcm, &mut emit);
         segmenter.finish(&mut emit);
         Ok(Some(chunks))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use async_trait::async_trait;
+    use talkloft_config::{FileKind, Platform, Sources};
+    use talkloft_core::{
+        CancelToken, ProviderError, SttCapabilities, SttProvider, SttRequest, SttResult,
+    };
+
+    use super::*;
+    use crate::secrets::MemorySecretStore;
+
+    struct Named(String);
+
+    #[async_trait]
+    impl SttProvider for Named {
+        fn id(&self) -> &str {
+            &self.0
+        }
+
+        fn capabilities(&self) -> SttCapabilities {
+            SttCapabilities::default()
+        }
+
+        async fn transcribe(
+            &self,
+            _req: SttRequest,
+            _cancel: CancelToken,
+        ) -> Result<SttResult, ProviderError> {
+            Err(ProviderError::Unavailable {
+                detail: "test".into(),
+            })
+        }
+    }
+
+    /// 앱이 넣은 이 기기 칸을 쓴다 — 엔진으로 직접 올리지 않는다(받아쓰기의 모델 관리와 어긋나지 않게, D-69).
+    #[test]
+    fn the_local_slot_comes_from_the_given_loader() {
+        let set = ConfigSet::from_sources(
+            &Sources::new("/cfg")
+                .with(
+                    FileKind::Config,
+                    "version: 1\nstt:\n  providers:\n    local: { type: transcribe_cpp, model: qwen3-asr-1.7b }\nllm:\n  chain: []\n",
+                )
+                .with(FileKind::Profiles, "version: 1\nprofiles: []\n")
+                .with(FileKind::Dictionary, "version: 1\n"),
+            Platform::MacOs,
+        )
+        .unwrap()
+        .value;
+        let dir = tempfile::tempdir().unwrap();
+        let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = Arc::clone(&asked);
+        let replay = AssemblySttReplay::new(
+            dir.path(),
+            Secrets::new(Arc::new(MemorySecretStore::new()), |_| None),
+            EngineSupervisor::new(false),
+            VadResources::default(),
+        )
+        .with_local(Arc::new(move |name: &str| {
+            seen.lock().unwrap().push(name.to_owned());
+            Ok(Arc::new(Named(format!("app-{name}"))) as Arc<dyn SttProvider>)
+        }));
+        let variant = replay.prepare(Arc::new(set)).unwrap();
+        let (chain, _) = variant.stt(None).unwrap();
+        assert_eq!(*asked.lock().unwrap(), ["local"]);
+        let ids: Vec<&str> = chain.entries().iter().map(|e| e.provider.id()).collect();
+        assert_eq!(ids, ["app-local"]);
     }
 }

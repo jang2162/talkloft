@@ -2012,3 +2012,428 @@ async fn replay_from_stt_without_an_stt_calls_nothing() {
     assert_eq!(chains.calls(), 0);
     assert!(sink.saved.lock().unwrap().is_empty(), "기록도 열지 않는다");
 }
+
+// --- 데스크톱 플레이그라운드(D-69) ---
+
+fn values(profile: Option<&str>) -> PlaygroundValues {
+    PlaygroundValues {
+        profile_id: profile.map(str::to_owned),
+        ..PlaygroundValues::default()
+    }
+}
+
+fn text_source(text: &str, from: ReplayFrom) -> PlaygroundSource {
+    PlaygroundSource::Text {
+        text: crate::Sensitive::new(text.to_owned()),
+        from,
+        context: None,
+    }
+}
+
+fn bench(variants: Vec<(&str, PlaygroundValues)>, source: PlaygroundSource) -> PlaygroundRequest {
+    PlaygroundRequest {
+        variants: variants
+            .into_iter()
+            .map(|(n, v)| (n.to_owned(), v))
+            .collect(),
+        source,
+    }
+}
+
+#[test]
+fn values_copy_the_start_profile_and_lay_experiments_on_top() {
+    let base = settings_with(PROFILES, Some("- 원래 지침"));
+    let mut v = values(Some("messenger"));
+    let mut fields = ProfileFields::of(base.profiles.get("messenger").unwrap());
+    assert_eq!(fields.style.as_deref(), Some("casual"));
+    fields.style = Some("polished".into());
+    fields.instructions = Some("어미는 그대로".into());
+    fields.llm_chain = Some(vec!["slow".into()]);
+    fields.stt_provider = Some("local".into());
+    fields.stt_language = Some(None);
+    v.profile = Some(fields);
+    v.rules = Some("- 새 지침".into());
+    v.replacements_add = vec![
+        serde_json::from_value(serde_json::json!({ "match": "쿼리", "to": "Query" })).unwrap(),
+        serde_json::from_value(serde_json::json!({ "match": "리액트", "to": "ReactJS" })).unwrap(),
+    ];
+    let (set, profile) = apply_values(&base, &v).unwrap();
+    assert_eq!(profile.id, "messenger");
+    assert_eq!(profile.llm.style.as_deref(), Some("polished"));
+    assert_eq!(profile.llm.instructions.as_deref(), Some("어미는 그대로"));
+    assert_eq!(profile.llm.chain, Some(vec!["slow".to_owned()]));
+    assert_eq!(profile.stt.provider.as_deref(), Some("local"));
+    assert_eq!(profile.stt.language, Some(None));
+    assert_eq!(set.prompts.rules.as_deref(), Some("- 새 지침"));
+    // 같은 `match` 는 바꾸고 새 것은 끝에 더한다.
+    let rules: Vec<_> = set
+        .dictionary
+        .replacements
+        .iter()
+        .map(|r| (r.pattern.as_str(), r.to.as_str()))
+        .collect();
+    assert_eq!(rules, [("리액트", "ReactJS"), ("쿼리", "Query")]);
+    // 저장된 설정 값은 그대로다.
+    assert_eq!(base.prompts.rules.as_deref(), Some("- 원래 지침"));
+    assert_eq!(base.dictionary.replacements.len(), 1);
+    assert_eq!(
+        base.profiles.get("messenger").unwrap().llm.style.as_deref(),
+        Some("casual")
+    );
+
+    // 칸을 채우지 않거나 시작값 그대로 돌려주면 시작 프로필 그대로, 프로필 없음은 id 가 빈 기본값이다.
+    let messenger = base.profiles.get("messenger").unwrap();
+    let (_, same) = apply_values(&base, &values(Some("messenger"))).unwrap();
+    assert_eq!(&same, messenger);
+    let mut echoed = values(Some("messenger"));
+    echoed.profile = Some(ProfileFields::of(messenger));
+    assert_eq!(&apply_values(&base, &echoed).unwrap().1, messenger);
+    let (_, none) = apply_values(&base, &values(None)).unwrap();
+    assert_eq!(none.id, "");
+}
+
+#[test]
+fn values_reject_unknown_names() {
+    let base = settings();
+    assert!(matches!(
+        apply_values(&base, &values(Some("ghost"))),
+        Err(PlaygroundError::UnknownProfile(_))
+    ));
+    let field = |f: fn(&mut ProfileFields)| {
+        let mut fields = ProfileFields::of(&super::no_profile());
+        f(&mut fields);
+        PlaygroundValues {
+            profile: Some(fields),
+            ..values(None)
+        }
+    };
+    for bad in [
+        field(|f| f.stt_provider = Some("cloud".into())),
+        field(|f| f.llm_chain = Some(vec!["nope".into()])),
+        field(|f| f.style = Some("nope".into())),
+    ] {
+        assert!(
+            matches!(apply_values(&base, &bad), Err(PlaygroundError::Values(_))),
+            "{bad:?}"
+        );
+    }
+    let mut bad = values(None);
+    bad.replacements_add =
+        vec![serde_json::from_value(serde_json::json!({ "match": " ", "to": "x" })).unwrap()];
+    assert!(matches!(
+        apply_values(&base, &bad),
+        Err(PlaygroundError::Values(_))
+    ));
+}
+
+/// 지난 발화의 프로필(messenger)이 아니라 고른 시작 프로필(solo: 체인 `[slow]`)로 돈다.
+#[tokio::test]
+async fn the_start_profile_is_used_whatever_the_trace_was() {
+    let history = History::new(vec![fields(Some("messenger"), Some(LONG), Some(LONG))]);
+    let chains = FakeChains::ok(CLEANED);
+    let exp = plan_playground(
+        &history.read_only(),
+        &settings(),
+        bench(
+            vec![("now", values(Some("solo")))],
+            PlaygroundSource::Trace {
+                id: history.ids[0],
+                from: ReplayFrom::Replace,
+            },
+        ),
+    )
+    .unwrap();
+    let report = exp
+        .run(false, &chains, &MemorySink::default())
+        .await
+        .unwrap();
+    assert_eq!(chains.provider("slow").calls(), 1);
+    assert_eq!(chains.provider("fast").calls(), 0);
+    let r = &report.results[0];
+    assert_eq!(r.profile_id.as_deref(), Some("solo"));
+    assert_eq!(r.input.as_ref().unwrap().expose(), LONG_REPLACED);
+    // ③ 노드가 보일 걸린 규칙.
+    let replace = r.replace.as_ref().unwrap();
+    assert_eq!(
+        replace.hits,
+        [ReplaceHit {
+            rule: "리액트".into(),
+            to: "React".into()
+        }]
+    );
+}
+
+/// 텍스트는 사전 치환부터(실험용 치환 포함) 또는 그대로 LLM 입력으로 돈다. 원래 결과는 없다.
+#[tokio::test]
+async fn text_runs_from_replace_or_straight_into_the_llm() {
+    let history = History::new(vec![]);
+    let mut v = values(None);
+    v.replacements_add = vec![
+        serde_json::from_value(serde_json::json!({ "match": "유즈 이펙트", "to": "useEffect" }))
+            .unwrap(),
+    ];
+    let chains = FakeChains::ok(CLEANED);
+    let report = plan_playground(
+        &history.read_only(),
+        &settings(),
+        bench(
+            vec![("now", v.clone())],
+            text_source(LONG, ReplayFrom::Replace),
+        ),
+    )
+    .unwrap()
+    .run(false, &chains, &MemorySink::default())
+    .await
+    .unwrap();
+    let r = &report.results[0];
+    assert_eq!(
+        r.input.as_ref().unwrap().expose(),
+        "음 그 React에서 useEffect 의존성 배열 빼먹으면 어떻게 돼요"
+    );
+    assert_eq!(r.replace.as_ref().unwrap().hits.len(), 2);
+    assert!(r.trace_id.is_none());
+    assert!(r.original.final_text.is_none());
+    assert_eq!(r.replay.outcome, ReplayOutcome::Llm);
+
+    // `Llm` 부터는 치환하지 않는다 — 앞 단계의 지금 글이 그대로 LLM 입력이다.
+    let report = plan_playground(
+        &history.read_only(),
+        &settings(),
+        bench(vec![("now", v)], text_source(LONG, ReplayFrom::Llm)),
+    )
+    .unwrap()
+    .run(false, &chains, &MemorySink::default())
+    .await
+    .unwrap();
+    let r = &report.results[0];
+    assert_eq!(r.input.as_ref().unwrap().expose(), LONG);
+    assert!(r.replace.is_none());
+}
+
+/// 지난 발화를 앞 단계부터 다시 돌 때(텍스트 + 맥락 트레이스) 그 발화의 선택 텍스트를 그대로 싣는다.
+#[tokio::test]
+async fn text_keeps_the_context_of_the_trace_it_came_from() {
+    let mut stored = fields(None, Some(LONG), Some(LONG));
+    stored.mode = Some(UtteranceMode::DictateWithContext);
+    stored.selected_text = Some(SensitiveText::new("Kim님 PR 리뷰 부탁해요"));
+    let history = History::new(vec![stored]);
+    let chains = FakeChains::ok(CLEANED);
+    let report = plan_playground(
+        &history.read_only(),
+        &settings(),
+        bench(
+            vec![("now", values(None))],
+            PlaygroundSource::Text {
+                text: crate::Sensitive::new(LONG_REPLACED.to_owned()),
+                from: ReplayFrom::Llm,
+                context: Some(history.ids[0]),
+            },
+        ),
+    )
+    .unwrap()
+    .run(false, &chains, &MemorySink::default())
+    .await
+    .unwrap();
+    let user = chains
+        .provider("fast")
+        .last_user
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap();
+    assert!(
+        user.contains("<SELECTED_TEXT>\nKim님 PR 리뷰 부탁해요\n</SELECTED_TEXT>"),
+        "{user}"
+    );
+    assert_eq!(report.results[0].context, Some(ReplayContext::SelectedText));
+    assert_eq!(
+        report.results[0].trace_id.as_deref(),
+        Some(history.ids[0].to_string().as_str())
+    );
+}
+
+#[test]
+fn playground_sources_reject_impossible_starts() {
+    let history = History::new(vec![fields(None, Some(LONG), Some(LONG))]);
+    let err = |source| {
+        plan_playground(
+            &history.read_only(),
+            &settings(),
+            bench(vec![("now", values(None))], source),
+        )
+        .err()
+    };
+    assert!(matches!(
+        err(PlaygroundSource::Trace {
+            id: history.ids[0],
+            from: ReplayFrom::Llm
+        }),
+        Some(PlaygroundError::Values(_))
+    ));
+    assert!(matches!(
+        err(text_source(LONG, ReplayFrom::Stt)),
+        Some(PlaygroundError::Values(_))
+    ));
+    assert!(matches!(
+        err(PlaygroundSource::Trace {
+            id: UtteranceId::new(),
+            from: ReplayFrom::Replace
+        }),
+        Some(PlaygroundError::UnknownTrace(_))
+    ));
+}
+
+/// 「시작 프로필 그대로」와 「지금」 두 변형의 호출 수. 「정리 안 함」(빈 체인)은 부르지 않는다.
+#[test]
+fn playground_estimate_counts_each_variant() {
+    let history = History::new(vec![]);
+    let mut off = values(Some("messenger"));
+    let mut fields = ProfileFields::of(settings().profiles.get("messenger").unwrap());
+    fields.llm_chain = Some(vec![]);
+    off.profile = Some(fields);
+    let exp = plan_playground(
+        &history.read_only(),
+        &settings(),
+        bench(
+            vec![("start", values(Some("messenger"))), ("now", off)],
+            text_source(LONG, ReplayFrom::Replace),
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        exp.estimate(),
+        CallEstimate {
+            runs: 2,
+            estimated_calls: 1,
+            max_calls: 2
+        }
+    );
+}
+
+/// 플레이그라운드 실행은 기록 DB 에 쓰지 않는다(D-69 「돌리기의 부작용」): 실행 전후 기록 DB 파일(`-wal` 포함)과
+/// 발화 수가 같고, 결과는 실행 기록(`RunSink`)에만 남는다.
+#[tokio::test]
+async fn a_playground_run_does_not_write_the_history_db() {
+    let history = History::new(vec![fields(Some("messenger"), Some(LONG), Some(LONG))]);
+    let before = history.bytes();
+    let count = |h: &History| h.read_only().recent_utterances(100).unwrap().len();
+    assert_eq!(count(&history), 1);
+    let sink = MemorySink::default();
+    let chains = FakeChains::ok(CLEANED);
+    plan_playground(
+        &history.read_only(),
+        &settings(),
+        bench(
+            vec![("start", values(Some("messenger"))), ("now", values(None))],
+            PlaygroundSource::Trace {
+                id: history.ids[0],
+                from: ReplayFrom::Replace,
+            },
+        ),
+    )
+    .unwrap()
+    .run(false, &chains, &sink)
+    .await
+    .unwrap();
+    assert_eq!(chains.calls(), 2);
+    assert_eq!(history.bytes(), before);
+    assert_eq!(count(&history), 1);
+    let saved = sink.saved.lock().unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].1, ExperimentKind::Replay);
+    assert_eq!(
+        saved[0]
+            .2
+            .lines()
+            .filter(|l| l.contains("\"type\":\"result\""))
+            .count(),
+        2
+    );
+}
+
+/// 받아쓰기가 시작되면 화면이 토큰을 울린다(D-69 「받아쓰기가 이긴다」). 울린 뒤의 실행은 부르지 않고 `cancelled` 로
+/// 남으며 결과 기록은 끝까지 쓴다.
+#[tokio::test]
+async fn a_cancelled_playground_run_calls_nothing_more() {
+    let history = History::new(vec![kept(None, Some("audio/recent/a.wav"))]);
+    let stt = FakeKept::new(LONG, vec![("audio/recent/a.wav", kept_chunks(0.25))]);
+    let chains = FakeChains::ok(CLEANED);
+    let sink = MemorySink::default();
+    let cancel = crate::CancelToken::new();
+    cancel.cancel();
+    let report = plan_playground(
+        &history.read_only(),
+        &settings(),
+        bench(
+            vec![("now", values(None))],
+            PlaygroundSource::Trace {
+                id: history.ids[0],
+                from: ReplayFrom::Stt,
+            },
+        ),
+    )
+    .unwrap()
+    .run_cancellable(false, &chains, Some(&stt), &sink, cancel)
+    .await
+    .unwrap();
+    assert_eq!(stt.stt.calls(), 0);
+    assert_eq!(chains.calls(), 0);
+    assert_eq!(report.results[0].replay.outcome, ReplayOutcome::Cancelled);
+    assert!(sink.saved.lock().unwrap()[0].2.contains("\"type\":\"end\""));
+}
+
+/// STT 부터 도는 지난 발화는 시작 프로필(실험 값을 얹은 것)로 STT 를 고른다.
+#[tokio::test]
+async fn playground_stt_uses_the_start_profile() {
+    let history = History::new(vec![kept(Some("messenger"), Some("audio/recent/a.wav"))]);
+    let stt = FakeKept::new(LONG, vec![("audio/recent/a.wav", kept_chunks(0.25))]);
+    let chains = FakeChains::ok(CLEANED);
+    let report = plan_playground(
+        &history.read_only(),
+        &settings(),
+        bench(
+            vec![("now", values(Some("solo")))],
+            PlaygroundSource::Trace {
+                id: history.ids[0],
+                from: ReplayFrom::Stt,
+            },
+        ),
+    )
+    .unwrap()
+    .run_with_stt(false, &chains, Some(&stt), &MemorySink::default())
+    .await
+    .unwrap();
+    assert_eq!(*stt.profiles.lock().unwrap(), [Some("solo".to_owned())]);
+    let r = &report.results[0];
+    assert!(r.stt.is_some());
+    assert_eq!(r.replace.as_ref().unwrap().hits.len(), 1);
+    assert_eq!(chains.provider("slow").calls(), 1);
+}
+
+/// 텍스트 실행도 울린 토큰 뒤에는 LLM 을 부르지 않는다.
+#[tokio::test]
+async fn a_cancelled_text_run_does_not_call_the_llm() {
+    let history = History::new(vec![]);
+    let chains = FakeChains::ok(CLEANED);
+    let cancel = crate::CancelToken::new();
+    cancel.cancel();
+    let report = plan_playground(
+        &history.read_only(),
+        &settings(),
+        bench(
+            vec![("start", values(None)), ("now", values(None))],
+            text_source(LONG, ReplayFrom::Replace),
+        ),
+    )
+    .unwrap()
+    .run_cancellable(false, &chains, None, &MemorySink::default(), cancel)
+    .await
+    .unwrap();
+    assert_eq!(chains.calls(), 0);
+    assert!(
+        report
+            .results
+            .iter()
+            .all(|r| r.replay.outcome == ReplayOutcome::Cancelled)
+    );
+}

@@ -5053,6 +5053,7 @@ dependencies = [
 name = "talkloft-runtime"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "gethostname",
  "hound",
  "jiff",

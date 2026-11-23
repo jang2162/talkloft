@@ -101,9 +101,17 @@ pub struct Probe {
 }
 
 /// 다시 돌릴 대상 하나.
-enum Subject {
+pub(crate) enum Subject {
     Trace(Box<Utterance>),
     Probe(Probe),
+    /// 데스크톱 플레이그라운드의 텍스트(D-69): 「텍스트」 입력, 또는 앞 단계의 지금 글로 ③·④부터 다시 돌 때. `from` 은
+    /// `Replace`(사전 치환부터) 또는 `Llm`(그대로 LLM 입력)이다. `context` 는 맥락(선택 텍스트·명령 방식)을 가져올
+    /// 트레이스다 — 지난 발화를 앞 단계부터 다시 돌 때 그 발화의 맥락을 그대로 싣는다.
+    Text {
+        text: Sensitive<String>,
+        from: ReplayFrom,
+        context: Option<Box<Utterance>>,
+    },
 }
 
 impl Subject {
@@ -111,14 +119,25 @@ impl Subject {
         match self {
             Self::Trace(u) => u.fields.profile_id.as_deref(),
             Self::Probe(p) => p.profile_id.as_deref(),
+            Self::Text { .. } => None,
         }
     }
 
-    /// 로그·결과에 싣는 ID.
+    /// 맥락 방식·명령 방식을 볼 발화: 트레이스 자신, 또는 텍스트가 맥락을 가져온 트레이스.
+    fn context_utterance(&self) -> Option<&Utterance> {
+        match self {
+            Self::Trace(u) => Some(u),
+            Self::Text { context, .. } => context.as_deref(),
+            Self::Probe(_) => None,
+        }
+    }
+
+    /// 로그·결과에 싣는 ID. 텍스트는 내용이 아니라 고정된 이름이다.
     fn label(&self) -> String {
         match self {
             Self::Trace(u) => u.id.to_string(),
             Self::Probe(p) => format!("eval:{}", p.id),
+            Self::Text { .. } => "text".to_owned(),
         }
     }
 }
@@ -199,10 +218,13 @@ pub trait RunWriter: Send {
     fn finish(self: Box<Self>) -> Result<String, String>;
 }
 
-struct PreparedVariant {
-    name: String,
-    variant: Variant,
-    settings: Arc<ConfigSet>,
+pub(crate) struct PreparedVariant {
+    pub(crate) name: String,
+    pub(crate) variant: Variant,
+    pub(crate) settings: Arc<ConfigSet>,
+    /// 대상과 상관없이 쓸 프로필(데스크톱 플레이그라운드의 시작 프로필에 실험 값을 얹은 것, D-69). `None` 이면
+    /// 트레이스의 프로필을 지금 설정에서 찾는다(`replay`·`compare`·`propose`).
+    pub(crate) profile: Option<Profile>,
 }
 
 /// 실행 하나를 어떻게 할지.
@@ -220,6 +242,7 @@ struct Job {
     profile_missing: bool,
     input: Option<Sensitive<String>>,
     dictionary_hits: Option<usize>,
+    replace: Option<ReplaceStep>,
     cleaner: Cleaner,
     chain: Vec<String>,
     plan: Plan,
@@ -309,6 +332,7 @@ pub fn plan_experiment(
             name,
             variant,
             settings: applied,
+            profile: None,
         });
     }
     let traces = resolve(store, &request.traces)?;
@@ -338,6 +362,7 @@ pub(crate) fn plan_settings(
             name,
             variant: Variant::default(),
             settings,
+            profile: None,
         })
         .collect();
     let mut subjects: Vec<Subject> = resolve(store, traces)?
@@ -348,7 +373,7 @@ pub(crate) fn plan_settings(
     Ok(plan(kind, ReplayFrom::Replace, variants, subjects))
 }
 
-fn plan(
+pub(crate) fn plan(
     kind: ExperimentKind,
     from: ReplayFrom,
     variants: Vec<PreparedVariant>,
@@ -363,7 +388,10 @@ fn plan(
     for (t, subject) in subjects.iter().enumerate() {
         for (v, prepared) in variants.iter().enumerate() {
             let set = &prepared.settings;
-            let (profile, profile_missing) = trace_profile(set, subject.profile_id());
+            let (profile, profile_missing) = match &prepared.profile {
+                Some(fixed) => (fixed.clone(), false),
+                None => trace_profile(set, subject.profile_id()),
+            };
             let profile = prepared.variant.profile(profile);
             let cleaner = cleaners
                 .entry((v, profile.id.clone()))
@@ -380,28 +408,30 @@ fn plan(
             // 맥락 방식 발화는 저장된 선택 텍스트로 재현한다. 짧은 발화 건너뛰기는 앱과 같이 맥락보다 먼저다.
             // 명령 방식(D-20) 발화는 명령 정리기로 다시 쓴다. 선택 텍스트를 저장하지 않았으면 다시 쓸 글이 없어 부르지
             // 않는다(맥락 없이 돌리면 정리 결과가 되어 비교할 수 없다).
-            let command = matches!(
-                subject,
-                Subject::Trace(u) if u.fields.mode == Some(UtteranceMode::Command)
-            );
-            let (cleaner, context) = match subject {
-                Subject::Trace(utterance) => match ReplayContext::of(utterance) {
-                    Some((context, Some(text))) if command => {
-                        (Cleaner::command(text), Some(context))
-                    }
-                    Some((context, text)) => (cleaner.with_selected_text(text), Some(context)),
-                    None => (cleaner, None),
-                },
-                Subject::Probe(_) => (cleaner, None),
+            let command = subject
+                .context_utterance()
+                .is_some_and(|u| u.fields.mode == Some(UtteranceMode::Command));
+            let (cleaner, context) = match subject.context_utterance().and_then(ReplayContext::of) {
+                Some((context, Some(text))) if command => (Cleaner::command(text), Some(context)),
+                Some((context, text)) => (cleaner.with_selected_text(text), Some(context)),
+                None => (cleaner, None),
             };
             let no_selection = command && context == Some(ReplayContext::NotStored);
             // 앱은 전사가 이어지지 않으면(STT 실패·취소) 치환하지 않는다 — `replaced_text` 가 없다. `--from replace`
             // 도 그런 발화는 다시 돌리지 않는다.
-            let (input, dictionary_hits) = match (subject, from) {
+            let (input, replace) = match (subject, from) {
                 (Subject::Probe(probe), _) => {
-                    let replaced = replacers[v].apply(&probe.raw);
-                    (Some(replaced.text), Some(replaced.hits.len()))
+                    let (text, step) = ReplaceStep::run(&replacers[v], &probe.raw);
+                    (Some(text), Some(step))
                 }
+                (Subject::Text { text, from, .. }, _) => match from {
+                    ReplayFrom::Llm => (Some(text.clone()), None),
+                    // `plan_playground` 이 `Stt` 를 거부한다. 남는 것은 사전 치환부터다.
+                    ReplayFrom::Replace | ReplayFrom::Stt => {
+                        let (text, step) = ReplaceStep::run(&replacers[v], text);
+                        (Some(text), Some(step))
+                    }
+                },
                 (Subject::Trace(utterance), ReplayFrom::Llm) => (
                     utterance.fields.replaced_text.clone().map(Sensitive::from),
                     None,
@@ -409,8 +439,9 @@ fn plan(
                 (Subject::Trace(utterance), ReplayFrom::Replace) => {
                     match (&utterance.fields.raw_text, &utterance.fields.replaced_text) {
                         (Some(raw), Some(_)) => {
-                            let replaced = replacers[v].apply(&Sensitive::from(raw.clone()));
-                            (Some(replaced.text), Some(replaced.hits.len()))
+                            let (text, step) =
+                                ReplaceStep::run(&replacers[v], &Sensitive::from(raw.clone()));
+                            (Some(text), Some(step))
                         }
                         _ => (None, None),
                     }
@@ -418,6 +449,7 @@ fn plan(
                 // 받아쓰기는 실행 때 한다(`Experiment::run_with_stt`).
                 (Subject::Trace(_), ReplayFrom::Stt) => (None, None),
             };
+            let dictionary_hits = replace.as_ref().map(|r| r.hits.len());
             let input = input.filter(|t| !t.expose().trim().is_empty());
             let audio = match subject {
                 Subject::Trace(utterance) if from == ReplayFrom::Stt => {
@@ -460,6 +492,7 @@ fn plan(
                 profile_missing,
                 input,
                 dictionary_hits,
+                replace,
                 cleaner,
                 chain,
                 plan,
@@ -540,6 +573,21 @@ impl Experiment {
         chains: &dyn LlmChains,
         stt: Option<&dyn SttReplay>,
         sink: &dyn RunSink,
+    ) -> Result<RunReport, PlaygroundError> {
+        self.run_cancellable(confirmed, chains, stt, sink, CancelToken::new())
+            .await
+    }
+
+    /// [`Experiment::run_with_stt`] 과 같되 바깥에서 멈출 수 있다. 데스크톱 플레이그라운드는 받아쓰기가 시작되면 이
+    /// 토큰을 울린다 — 받아쓰기가 이긴다(D-69). 울린 뒤의 실행은 STT·LLM 을 부르지 않고 `cancelled` 로 남으며, 결과는
+    /// 그대로 기록한다.
+    pub async fn run_cancellable(
+        self,
+        confirmed: bool,
+        chains: &dyn LlmChains,
+        stt: Option<&dyn SttReplay>,
+        sink: &dyn RunSink,
+        cancel: CancelToken,
     ) -> Result<RunReport, PlaygroundError> {
         if self.estimate.needs_confirmation() && !confirmed {
             return Err(PlaygroundError::TooManyCalls {
@@ -634,7 +682,7 @@ impl Experiment {
                 .iter()
                 .filter_map(|s| match s {
                     Subject::Trace(u) => Some(u.id.to_string()),
-                    Subject::Probe(_) => None,
+                    Subject::Probe(_) | Subject::Text { .. } => None,
                 })
                 .collect(),
             eval_items: self
@@ -642,7 +690,7 @@ impl Experiment {
                 .iter()
                 .filter_map(|s| match s {
                     Subject::Probe(p) => Some(p.id.clone()),
-                    Subject::Trace(_) => None,
+                    Subject::Trace(_) | Subject::Text { .. } => None,
                 })
                 .collect(),
             estimate: self.estimate,
@@ -667,13 +715,17 @@ impl Experiment {
             estimated_calls = report.estimate.estimated_calls,
             "playground run started"
         );
-        let cancel = CancelToken::new();
         for job in &self.jobs {
             let subject = &self.subjects[job.subject];
             let trace_id = subject.label();
-            let (mut plan, mut input, mut dictionary_hits) =
-                (job.plan, job.input.clone(), job.dictionary_hits);
+            let (mut plan, mut input, mut dictionary_hits, mut replace) = (
+                job.plan,
+                job.input.clone(),
+                job.dictionary_hits,
+                job.replace.clone(),
+            );
             let mut stt_rerun = None;
+            // 바깥 취소는 STT·LLM 체인이 토큰으로 본다(울린 뒤에는 부르지 않고 `cancelled`).
             if let (Plan::Call, Some(audio_path)) = (job.plan, &job.audio) {
                 let prepared =
                     Arc::clone(stt_variants[job.variant].as_ref().expect("prepared above"));
@@ -692,13 +744,18 @@ impl Experiment {
                         let rerun =
                             transcribe(chain, base, &job.context_terms, chunks, &cancel).await;
                         if rerun.transcript.status == TranscriptStatus::Complete {
-                            let replaced =
-                                Replacer::new(&self.variants[job.variant].settings.dictionary)
-                                    .apply(&rerun.transcript.text);
-                            dictionary_hits = Some(replaced.hits.len());
-                            input = Some(replaced.text).filter(|t| !t.expose().trim().is_empty());
+                            let (text, step) = ReplaceStep::run(
+                                &Replacer::new(&self.variants[job.variant].settings.dictionary),
+                                &rerun.transcript.text,
+                            );
+                            dictionary_hits = Some(step.hits.len());
+                            replace = Some(step);
+                            input = Some(text).filter(|t| !t.expose().trim().is_empty());
                         }
                         plan = match &input {
+                            _ if rerun.transcript.status == TranscriptStatus::Cancelled => {
+                                Plan::Skip(CANCELLED)
+                            }
                             None => Plan::Skip("no_input"),
                             Some(text) => match job.cleaner.skip_reason(text) {
                                 Some(reason) => Plan::Skip(reason.as_str()),
@@ -730,6 +787,7 @@ impl Experiment {
                     .await;
                     Replayed::from_cleaned(cleaned, input)
                 }
+                (Plan::Skip(CANCELLED), _) => Replayed::cancelled(&job.cleaner),
                 (Plan::Skip(reason), _) => Replayed::skipped(reason, &job.cleaner),
                 (Plan::Call, None) => Replayed::skipped("no_input", &job.cleaner),
             };
@@ -744,6 +802,12 @@ impl Experiment {
             let (trace_id, eval_item, original) = match subject {
                 Subject::Trace(u) => (Some(trace_id), None, Original::of(u)),
                 Subject::Probe(p) => (None, Some(p.id.clone()), Original::of_probe(p)),
+                // 텍스트에는 원래 결과가 없다. 맥락을 가져온 트레이스는 `trace_id` 로 싣는다.
+                Subject::Text { context, .. } => (
+                    context.as_ref().map(|u| u.id.to_string()),
+                    None,
+                    Original::none(),
+                ),
             };
             let result = RunResult {
                 trace_id,
@@ -753,6 +817,7 @@ impl Experiment {
                 profile_missing: job.profile_missing,
                 input,
                 dictionary_hits,
+                replace,
                 original,
                 replay,
                 context: job.context,
@@ -772,6 +837,40 @@ impl Experiment {
         tracing::info!(run = %report.id, results = report.results.len(), "playground run finished");
         report.saved_to = Some(saved);
         Ok(report)
+    }
+}
+
+/// 부르지 않은 실행을 바깥 취소로 표시하는 내부 사유. 결과에는 `cancelled` 종류로만 남는다.
+const CANCELLED: &str = "cancelled";
+
+/// 사전 치환 한 번: 걸린 규칙(`match` → `to`, 걸린 순서)과 걸린 시간.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplaceStep {
+    pub hits: Vec<ReplaceHit>,
+    pub elapsed_us: u64,
+}
+
+/// 걸린 치환 규칙 하나. 규칙 문자열이지 받아쓴 내용(`matched`)은 싣지 않는다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplaceHit {
+    pub rule: String,
+    pub to: String,
+}
+
+impl ReplaceStep {
+    fn run(replacer: &Replacer, text: &Sensitive<String>) -> (Sensitive<String>, Self) {
+        let started = std::time::Instant::now();
+        let replaced = replacer.apply(text);
+        let elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+        let hits = replaced
+            .hits
+            .iter()
+            .map(|h| ReplaceHit {
+                rule: h.rule.clone(),
+                to: h.to.clone(),
+            })
+            .collect();
+        (replaced.text, Self { hits, elapsed_us })
     }
 }
 
@@ -803,6 +902,21 @@ impl Original {
             prompt_version_id: f.prompt_version_id.as_ref().map(|p| p.as_str().to_owned()),
             tone_shift: f.tone_shift.clone(),
             ending_changes: f.ending_changes,
+        }
+    }
+
+    /// 원래 결과가 없는 대상(플레이그라운드의 텍스트).
+    fn none() -> Self {
+        Self {
+            final_text: None,
+            raw_text: None,
+            replaced_text: None,
+            llm_provider: None,
+            llm_model: None,
+            llm_skipped_reason: None,
+            prompt_version_id: None,
+            tone_shift: None,
+            ending_changes: None,
         }
     }
 
@@ -883,6 +997,15 @@ pub struct Replayed {
 }
 
 impl Replayed {
+    /// 바깥 취소(받아쓰기가 시작됨)로 부르지 않았거나 받아쓰기를 멈췄다.
+    fn cancelled(cleaner: &Cleaner) -> Self {
+        Self {
+            outcome: ReplayOutcome::Cancelled,
+            reason: None,
+            ..Self::skipped(CANCELLED, cleaner)
+        }
+    }
+
     fn skipped(reason: &str, cleaner: &Cleaner) -> Self {
         Self {
             outcome: ReplayOutcome::Skipped,
@@ -999,6 +1122,9 @@ pub struct RunResult {
     pub input: Option<Sensitive<String>>,
     /// `--from replace` 에서 적용된 치환 규칙 수.
     pub dictionary_hits: Option<usize>,
+    /// 이번에 사전 치환을 했으면 그 결과(걸린 규칙·걸린 시간). 데스크톱 플레이그라운드의 ③ 노드가 보인다. CLI 의
+    /// `--json` 과 runs 파일에는 싣지 않는다(그 모양은 `dictionary_hits` 수로 정해져 있다).
+    pub replace: Option<ReplaceStep>,
     pub original: Original,
     pub replay: Replayed,
     /// 맥락 방식 발화면 그 맥락을 어떻게 재현했나. 맥락 없는 발화·평가 항목은 `None`.

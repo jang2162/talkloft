@@ -181,7 +181,7 @@ pub struct Written {
     pub before: Settings,
     /// 커밋한 설정. 실행 중 설정을 이것으로 바꾼다.
     pub loaded: LoadedSettings,
-    /// 남긴 변경 기록(가져오기·에이전트 적용·되돌리기).
+    /// 남긴 변경 기록(가져오기·에이전트 적용·플레이그라운드 저장·되돌리기).
     pub change: Option<SettingsChange>,
 }
 

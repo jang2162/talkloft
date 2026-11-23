@@ -426,10 +426,11 @@ pub fn save_with(
             change_id: written.written.change.as_ref().map(|c| c.id.to_string()),
             warnings: written_warnings(&written),
         }),
-        Err(SettingsWriteError::Write(WriteError::Rejected(_))) => match refusal {
+        Err(SettingsWriteError::Write(WriteError::Rejected(message))) => match refusal {
             Some((reason, errors)) => refuse(reason, errors),
-            // 몫 검사(`write_playground`)가 거부했다 — 이 모듈이 만들지 않는 바꿀 것이라 앱 안의 오류다.
-            None => Err(CommandError::Internal),
+            // 몫 검사(`write_playground`)가 거부했다 — 이 모듈이 만들지 않는 바꿀 것이라 앱 안의 오류다. 거부 문장은 몫
+            // 이름뿐이라 로그에 남겨 원인을 찾게 한다.
+            None => Err(CommandError::Internal.logged(message)),
         },
         Err(SettingsWriteError::Write(WriteError::Invalid(diagnostics))) => refuse(
             PlaygroundSaveRefusal::Invalid,

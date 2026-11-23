@@ -422,6 +422,9 @@ fn the_save_check_compares_the_stored_start_with_what_would_be_saved() {
 
 /// 플레이그라운드에서 설정 DB 에 쓰는 길은 저장 창의 저장 단추(`playground_save`) 하나다. 다른 명령(시작값·발화 목록·예상
 /// 호출 수·실행·조립된 프롬프트·저장 전 확인)은 쓰기 경로를 부르지 않는다.
+///
+/// 이 시험은 두 파일의 글자만 본다 — 다른 모듈의 함수를 거친 쓰기, `playground/` 아래 새 파일은 보지 않는다. 그 몫은
+/// 명령 본문을 실제로 돌리는 `the_commands_before_saving_leave_the_settings_db_untouched` 다.
 #[test]
 fn only_the_save_button_writes_the_settings_db() {
     let source = include_str!("../../playground.rs")
@@ -463,4 +466,72 @@ fn only_the_save_button_writes_the_settings_db() {
         !save.contains("write_settings"),
         "쓰는 것은 명령이 넘긴 `write` 뿐이다"
     );
+}
+
+/// 저장 단추 말고 플레이그라운드 명령들이 부르는 본문(시작값·발화 목록·예상 호출 수·조립된 프롬프트·실행·저장 전 확인의
+/// 계획과 실행)을 임시 `Runtime` 위에서 돌린다. 뒤에도 변경 기록이 비어 있고 저장된 설정이 그대로다.
+#[tokio::test]
+async fn the_commands_before_saving_leave_the_settings_db_untouched() {
+    use talkloft_core::CancelToken;
+    use talkloft_runtime::playground::{AssemblyChains, RunFiles};
+
+    use crate::playground::{
+        PlaygroundFrom, PlaygroundRunInput, PlaygroundSourceInput, PlaygroundVariantInput,
+        check_plan_in, estimate_in, plan_check, plan_in, start_in, stored as stored_set,
+        utterances_in,
+    };
+    use crate::settings_screen::profiles::ProfileLlmMethod;
+
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let settings = stored(&runtime);
+    assert!(changes(&runtime).is_empty());
+
+    let start = start_in(&runtime, Some("chat")).unwrap();
+    assert!(start_in(&runtime, None).is_ok());
+    assert!(utterances_in(&runtime, 20).unwrap().is_empty());
+    let mut fields = start.fields.clone();
+    // 정리를 끄면 LLM 을 부르지 않고 실행이 끝난다(네트워크 없음).
+    fields.llm_method = Some(ProfileLlmMethod::Off);
+    fields.instructions = "실험 지시문".into();
+    let variant = PlaygroundVariantInput {
+        name: "now".into(),
+        profile_id: start.profile_id.clone(),
+        fields: fields.clone(),
+        common: start.common.clone(),
+        weak_dbfs: Some(-30.0),
+    };
+    let input = PlaygroundRunInput {
+        variants: vec![variant.clone()],
+        source: PlaygroundSourceInput::Text {
+            text: "리액트 훅 얘기".into(),
+            from: PlaygroundFrom::Replace,
+            context: None,
+        },
+    };
+    estimate_in(&runtime, &input).unwrap();
+    crate::playground::assembled_prompt(&stored_set(&runtime).unwrap(), &variant).unwrap();
+    let chains = AssemblyChains::new(runtime.secrets().clone());
+    let sink = RunFiles::in_data_dir(&runtime.paths().data_dir);
+    plan_in(&runtime, &input)
+        .unwrap()
+        .run_cancellable(false, &chains, None, &sink, CancelToken::new())
+        .await
+        .unwrap();
+
+    let check = PlaygroundSaveCheckInput {
+        profile_id: start.profile_id.clone(),
+        fields,
+        common: start.common.clone(),
+        include_common: true,
+    };
+    check_plan_in(&runtime, &check).unwrap();
+    plan_check(&runtime, &check)
+        .unwrap()
+        .run(false, &chains, &sink, &talkloft_eval::EvalScorer)
+        .await
+        .unwrap();
+
+    assert!(changes(&runtime).is_empty(), "변경 기록이 비어 있다");
+    assert_eq!(stored(&runtime), settings, "저장된 설정이 그대로다");
 }

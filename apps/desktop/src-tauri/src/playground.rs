@@ -24,6 +24,7 @@ use talkloft_core::playground::{
     SAVE_CHECK_TRACES, SaveCheck, VariantMetrics, apply_values, plan_save_check, profile_digest,
     rules_digest, save_check_traces,
 };
+use talkloft_runtime::Runtime;
 use talkloft_runtime::settings::LoadedSettings;
 use talkloft_store::UtteranceId;
 
@@ -723,13 +724,60 @@ pub fn plan(
 
 // --- 명령 ---------------------------------------------------------------------------------------
 
+// 명령 본문은 `Runtime` 만 받는 함수로 둔다 — 시험이 임시 `Runtime` 위에서 명령과 같은 길을 돌린다(`save/tests.rs`
+// `the_commands_before_saving_leave_the_settings_db_untouched`).
+
 /// 저장된 설정. 실험 값은 이 위에 얹는다(설정 DB 에 쓰지 않는다).
-fn stored(services: &crate::shell::Services) -> Result<Arc<ConfigSet>> {
-    services
-        .runtime
+fn stored(runtime: &Runtime) -> Result<Arc<ConfigSet>> {
+    runtime
         .stored_settings()
         .map(|loaded| loaded.set)
         .map_err(CommandError::of_settings_read)
+}
+
+fn start_in(runtime: &Runtime, profile_id: Option<&str>) -> Result<PlaygroundStart> {
+    let loaded = runtime
+        .stored_settings()
+        .map_err(CommandError::of_settings_read)?;
+    start_of(&loaded, profile_id).ok_or(CommandError::PlaygroundValues)
+}
+
+fn utterances_in(runtime: &Runtime, limit: u32) -> Result<Vec<PlaygroundUtterance>> {
+    let store = open_history(&runtime.paths().db_path())?;
+    store
+        .recent_utterances(limit.min(200))
+        .map(utterances)
+        .map_err(|e| CommandError::HistoryStore.logged(e))
+}
+
+fn plan_in(
+    runtime: &Runtime,
+    input: &PlaygroundRunInput,
+) -> Result<talkloft_core::playground::Experiment> {
+    let set = stored(runtime)?;
+    let store = open_history(&runtime.paths().db_path())?;
+    plan(&store, &set, input)
+}
+
+fn estimate_in(runtime: &Runtime, input: &PlaygroundRunInput) -> Result<PlaygroundEstimate> {
+    let experiment = plan_in(runtime, input)?;
+    let stt_runs = if uses_stt(input) {
+        input.variants.len()
+    } else {
+        0
+    };
+    Ok(estimate_view(experiment.estimate(), stt_runs))
+}
+
+fn check_plan_in(
+    runtime: &Runtime,
+    input: &PlaygroundSaveCheckInput,
+) -> Result<PlaygroundSaveCheckPlan> {
+    let plan = plan_check(runtime, input)?;
+    Ok(PlaygroundSaveCheckPlan {
+        traces: u32::try_from(plan.traces()).unwrap_or(u32::MAX),
+        estimate: estimate_view(plan.estimate(), 0),
+    })
 }
 
 /// 시작 프로필(`None` 은 프로필 없음)의 지금 저장된 값으로 모든 칸의 시작값.
@@ -739,15 +787,8 @@ pub async fn playground_start(
     shell: tauri::State<'_, crate::shell::Shell>,
     profile_id: Option<String>,
 ) -> Result<PlaygroundStart> {
-    let services = Arc::clone(services(&shell)?);
-    blocking(move || {
-        let loaded = services
-            .runtime
-            .stored_settings()
-            .map_err(CommandError::of_settings_read)?;
-        start_of(&loaded, profile_id.as_deref()).ok_or(CommandError::PlaygroundValues)
-    })
-    .await?
+    let runtime = Arc::clone(&services(&shell)?.runtime);
+    blocking(move || start_in(&runtime, profile_id.as_deref())).await?
 }
 
 /// 고를 지난 발화(새것부터).
@@ -757,15 +798,8 @@ pub async fn playground_utterances(
     shell: tauri::State<'_, crate::shell::Shell>,
     limit: u32,
 ) -> Result<Vec<PlaygroundUtterance>> {
-    let path = services(&shell)?.runtime.paths().db_path();
-    blocking(move || {
-        let store = open_history(&path)?;
-        store
-            .recent_utterances(limit.min(200))
-            .map(utterances)
-            .map_err(|e| CommandError::HistoryStore.logged(e))
-    })
-    .await?
+    let runtime = Arc::clone(&services(&shell)?.runtime);
+    blocking(move || utterances_in(&runtime, limit)).await?
 }
 
 /// 이번 실행의 예상 호출 수. 부르지 않는다.
@@ -775,19 +809,8 @@ pub async fn playground_estimate(
     shell: tauri::State<'_, crate::shell::Shell>,
     input: PlaygroundRunInput,
 ) -> Result<PlaygroundEstimate> {
-    let services = Arc::clone(services(&shell)?);
-    blocking(move || {
-        let set = stored(&services)?;
-        let store = open_history(&services.runtime.paths().db_path())?;
-        let experiment = plan(&store, &set, &input)?;
-        let stt_runs = if uses_stt(&input) {
-            input.variants.len()
-        } else {
-            0
-        };
-        Ok(estimate_view(experiment.estimate(), stt_runs))
-    })
-    .await?
+    let runtime = Arc::clone(&services(&shell)?.runtime);
+    blocking(move || estimate_in(&runtime, &input)).await?
 }
 
 /// 조립된 프롬프트(④). 내용이다 — 화면에만 보이고 로그에 싣지 않는다.
@@ -797,8 +820,8 @@ pub async fn playground_prompt(
     shell: tauri::State<'_, crate::shell::Shell>,
     variant: PlaygroundVariantInput,
 ) -> Result<String> {
-    let services = Arc::clone(services(&shell)?);
-    blocking(move || assembled_prompt(&*stored(&services)?, &variant)).await?
+    let runtime = Arc::clone(&services(&shell)?.runtime);
+    blocking(move || assembled_prompt(&*stored(&runtime)?, &variant)).await?
 }
 
 /// 돌린다. 호출 수가 100회를 넘으면 `confirmed` 가 있어야 한다(서비스가 거부한다). STT 부터 도는 실행은 받아쓰기 중이면
@@ -818,14 +841,9 @@ pub async fn playground_run(
         return Err(CommandError::DictationBusy);
     }
     let planned = {
-        let services = Arc::clone(&services);
+        let runtime = Arc::clone(&services.runtime);
         let input = input.clone();
-        blocking(move || {
-            let set = stored(&services)?;
-            let store = open_history(&services.runtime.paths().db_path())?;
-            plan(&store, &set, &input)
-        })
-        .await??
+        blocking(move || plan_in(&runtime, &input)).await??
     };
     let runtime = &services.runtime;
     let data_dir = runtime.paths().data_dir.clone();
@@ -945,11 +963,11 @@ pub fn check_view(check: &SaveCheck) -> PlaygroundSaveCheckView {
 /// 저장 전 확인의 계획: 시작 프로필로 받아쓴 최근 발화(최대 [`SAVE_CHECK_TRACES`] 개)를 변경 전·후로. 기록 DB 는 읽기
 /// 전용, 설정은 값으로만 읽는다.
 fn plan_check(
-    services: &crate::shell::Services,
+    runtime: &Runtime,
     input: &PlaygroundSaveCheckInput,
 ) -> Result<talkloft_core::playground::SaveCheckPlan> {
-    let set = stored(services)?;
-    let store = open_history(&services.runtime.paths().db_path())?;
+    let set = stored(runtime)?;
+    let store = open_history(&runtime.paths().db_path())?;
     let traces = save_check_traces(&store, input.profile_id.as_deref(), SAVE_CHECK_TRACES)
         .map_err(|e| CommandError::HistoryStore.logged(e))?;
     let (before, after) = check_values(input);
@@ -963,15 +981,8 @@ pub async fn playground_save_check_plan(
     shell: tauri::State<'_, crate::shell::Shell>,
     input: PlaygroundSaveCheckInput,
 ) -> Result<PlaygroundSaveCheckPlan> {
-    let services = Arc::clone(services(&shell)?);
-    blocking(move || {
-        let plan = plan_check(&services, &input)?;
-        Ok(PlaygroundSaveCheckPlan {
-            traces: u32::try_from(plan.traces()).unwrap_or(u32::MAX),
-            estimate: estimate_view(plan.estimate(), 0),
-        })
-    })
-    .await?
+    let runtime = Arc::clone(&services(&shell)?.runtime);
+    blocking(move || check_plan_in(&runtime, &input)).await?
 }
 
 /// 저장 전 확인을 돌린다(설정 DB·기록 DB 에 쓰지 않는다, 결과는 `playground/runs/`). 100회를 넘으면 `confirmed` 가
@@ -985,8 +996,8 @@ pub async fn playground_save_check(
 ) -> Result<PlaygroundSaveCheckView> {
     let services = Arc::clone(services(&shell)?);
     let plan = {
-        let services = Arc::clone(&services);
-        blocking(move || plan_check(&services, &input)).await??
+        let runtime = Arc::clone(&services.runtime);
+        blocking(move || plan_check(&runtime, &input)).await??
     };
     let runtime = &services.runtime;
     let chains = talkloft_runtime::playground::AssemblyChains::new(runtime.secrets().clone());

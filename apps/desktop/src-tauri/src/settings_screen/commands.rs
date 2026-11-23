@@ -465,7 +465,7 @@ pub async fn apply_settings_import(
     .await?
 }
 
-/// 변경 기록(가져오기·에이전트 적용·되돌리기), 새 것부터.
+/// 변경 기록(가져오기·에이전트 적용·플레이그라운드 저장·되돌리기), 새 것부터.
 #[tauri::command]
 #[specta::specta]
 pub async fn settings_history(shell: State<'_, Shell>) -> Result<Vec<ChangeView>> {

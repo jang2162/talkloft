@@ -124,7 +124,7 @@ pub struct SettingsSnapshot {
     pub replacements: Vec<SettingsReplacement>,
 }
 
-/// 변경 기록 한 행(`settings_change`). 가져오기·에이전트 적용·되돌리기 한 번이다.
+/// 변경 기록 한 행(`settings_change`). 가져오기·에이전트 적용·플레이그라운드 저장·되돌리기 한 번이다.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsChange {
     pub id: SettingsChangeId,

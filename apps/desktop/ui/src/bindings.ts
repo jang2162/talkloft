@@ -226,7 +226,7 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 { status: "rejected"; messages: string[] } | null, CommandError>(__TAURI_INVOKE("prepare_settings_import", { folder, merge })),
 	/**  미리보기를 확인하면 쓴다. 쓰기 경로가 지금 행을 다시 읽어 얹으므로 그사이 CLI 가 쓴 값을 덮어 잃지 않는다. */
 	applySettingsImport: (token: number) => typedError<Saved, CommandError>(__TAURI_INVOKE("apply_settings_import", { token })),
-	/**  변경 기록(가져오기·에이전트 적용·되돌리기), 새 것부터. */
+	/**  변경 기록(가져오기·에이전트 적용·플레이그라운드 저장·되돌리기), 새 것부터. */
 	settingsHistory: () => typedError<ChangeView[], CommandError>(__TAURI_INVOKE("settings_history")),
 	/**  되돌리기 미리보기. 되돌리면 검증에 실패하면 `errors` 가 있고 되돌릴 수 없다. 확인은 돌려준 `token` 으로 한다. */
 	prepareSettingsUndo: (id: string) => typedError<UndoPreview, CommandError>(__TAURI_INVOKE("prepare_settings_undo", { id })),
@@ -329,7 +329,7 @@ export type ChangeView = {
 	id: string,
 	/**  사용자 시간대(`2026-10-14 15:00:00`). */
 	at_local: string,
-	/**  `import`·`agent_apply`·`undo`. */
+	/**  `import`·`agent_apply`·`playground`·`undo`. */
 	source: string,
 	kinds: string[],
 };

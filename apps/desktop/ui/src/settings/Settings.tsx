@@ -12,7 +12,7 @@ import { Onboarding } from "./Onboarding";
 import { Preferences } from "./Preferences";
 import { Profiles } from "./Profiles";
 import { Stats } from "./Stats";
-import { Header, isMac, useReadiness } from "./shared";
+import { Header, isMac, useAttentionCount, useReadiness } from "./shared";
 import { Transfer } from "./Transfer";
 import { Diagnostics, Troubleshoot } from "./Troubleshoot";
 import { Icon, NavCount, StatusDot, Toast } from "./ui";
@@ -79,6 +79,7 @@ export function Settings() {
   const readiness = useReadiness();
   const recordKeys = useRecordHotkey(route);
   const [toast, closeToast] = useReloadToast();
+  const attention = useAttentionCount(route.section);
   const [startupError, setStartupError] = useState<string | null>(null);
   const [unreadable, setUnreadable] = useState<Unreadable | null>(null);
 
@@ -129,8 +130,7 @@ export function Settings() {
                   <a href={item.href} aria-current={item.section === section ? "page" : undefined}>
                     <Icon name={item.icon} />
                     <span className="nav-label">{item.label}</span>
-                    {/* 「주의 필요」 수를 세는 명령은 기록 묶음 몫이다(D-68 「백엔드 변경이 필요한 자리」). 그때까지 값이 없어 숨는다. */}
-                    {item.section === "history" && <NavCount count={null} label="주의 필요" />}
+                    {item.section === "history" && <NavCount count={attention} label="주의 필요" />}
                   </a>
                 </li>
               ))}
@@ -153,7 +153,8 @@ export function Settings() {
         {route.section === "onboarding" ? (
           <Onboarding step={route.step} readiness={readiness} />
         ) : route.section === "history" ? (
-          <History filter={route.filter} />
+          // 통계에서 다른 앱·프로필로 넘어오면 머리의 거르기를 새로 잡는다.
+          <History key={JSON.stringify(route.filter ?? null)} filter={route.filter} attention={attention} />
         ) : route.section === "stats" ? (
           <Stats />
         ) : route.section === "edit" ? (

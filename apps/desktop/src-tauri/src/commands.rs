@@ -335,23 +335,41 @@ pub async fn recent_history(shell: State<'_, Shell>, limit: u32) -> Result<Vec<H
         .map_err(CommandError::of_history)
 }
 
-/// 한 앱·프로필의 최근 발화(통계 「앱·프로필별」 표의 한 줄에서 간다). `None` 은 그 열이 비어 있는 발화다.
+/// 기록 화면의 검색·필터 칩·드롭다운(storage.md 「수정을 어떻게 수집하나」). 검색어는 받아쓴 내용과 같이 다루고 로그에
+/// 남기지 않는다(`HistoryFilter` 의 `Debug` 는 길이만).
 #[tauri::command]
 #[specta::specta]
-pub async fn filtered_history(
+pub async fn search_history(
     shell: State<'_, Shell>,
-    app_id: Option<String>,
-    profile_id: Option<String>,
+    filter: history::HistoryFilter,
     limit: u32,
 ) -> Result<Vec<HistoryItem>> {
     let store = Arc::clone(services(&shell)?.runtime.store());
-    blocking(move || {
-        history::with_store(&store, |s| {
-            history::recent_of(s, app_id.as_deref(), profile_id.as_deref(), limit.min(500))
-        })
-    })
-    .await?
-    .map_err(CommandError::of_history)
+    let now = talkloft_store::UnixMillis::from_system_time(std::time::SystemTime::now());
+    blocking(move || history::with_store(&store, |s| history::search(s, filter, limit, now)))
+        .await?
+        .map_err(CommandError::of_history)
+}
+
+/// 내비 「기록」 배지와 필터 칩의 「주의 필요」 수(최근 168시간). 받아쓰기가 끝나면(`dictation-finished`) 화면이 다시 부른다.
+#[tauri::command]
+#[specta::specta]
+pub async fn attention_count(shell: State<'_, Shell>) -> Result<u32> {
+    let store = Arc::clone(services(&shell)?.runtime.store());
+    let now = talkloft_store::UnixMillis::from_system_time(std::time::SystemTime::now());
+    blocking(move || history::with_store(&store, |s| s.attention_count(now)))
+        .await?
+        .map_err(|e| CommandError::of_history(history::HistoryError::Store(e)))
+}
+
+/// 기록 화면 앱·프로필 드롭다운에 올릴 값.
+#[tauri::command]
+#[specta::specta]
+pub async fn history_keys(shell: State<'_, Shell>) -> Result<history::HistoryKeysView> {
+    let store = Arc::clone(services(&shell)?.runtime.store());
+    blocking(move || history::with_store(&store, history::keys))
+        .await?
+        .map_err(CommandError::of_history)
 }
 
 /// 「사전」 화면의 규칙별 최근 30일 적용 횟수(지금 설정의 규칙 순서, 0회 포함). 수와 규칙 `match` 만 싣는다.
@@ -395,6 +413,25 @@ pub async fn stats_report(
             crate::stats::report_from_store(s, &loaded.set, &range, profile, app)
         })
         .map_err(CommandError::of_stats)
+    })
+    .await?
+}
+
+/// 기록 화면 줄 끝 「복사」. 기록 DB 에서 그 줄의 보이는 결과를 읽어 클립보드 기록 제외 표시와 함께 올린다
+/// (text-insertion.md 「클립보드 기록 제외」). 받아쓴 내용은 화면에서 다시 건너오지 않는다 — 화면은 ID 만 보낸다.
+#[tauri::command]
+#[specta::specta]
+pub async fn copy_history_result(shell: State<'_, Shell>, id: String) -> Result<()> {
+    let services = services(&shell)?;
+    let store = Arc::clone(services.runtime.store());
+    let dictation = Arc::clone(&services.dictation);
+    blocking(move || {
+        // 저장소 잠금은 읽는 동안만 쥔다. 올리기는 앞 붙여넣기 거래를 기다릴 수 있다(수 초).
+        let text = history::with_store(&store, |s| history::shown_text(s, &id))
+            .map_err(CommandError::of_history)?;
+        dictation
+            .copy_to_clipboard(text.expose())
+            .map_err(|error| CommandError::Clipboard.logged(error))
     })
     .await?
 }

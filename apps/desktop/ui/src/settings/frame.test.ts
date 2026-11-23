@@ -58,7 +58,7 @@ test("주의 수 배지: 값이 없거나 0 이면 숨기고, 100 이상은 99+"
 
 test("기록·통계만 창 폭, 프로필은 목록 + 640px 편집, 나머지 편집·폼 화면은 640px", () => {
   assert.equal(contentWidth({ section: "history" }), "wide");
-  assert.equal(contentWidth({ section: "history", filter: { app: "a", profile: null } }), "wide");
+  assert.equal(contentWidth({ section: "history", filter: { app: { kind: "is", value: "a" }, profile: { kind: "missing" } } }), "wide");
   assert.equal(contentWidth({ section: "stats" }), "wide");
   assert.equal(contentWidth({ section: "profiles" }), "split");
   assert.equal(contentWidth({ section: "edit", id: "x", source: "fix_last" }), "form");

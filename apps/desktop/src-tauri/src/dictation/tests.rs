@@ -642,6 +642,11 @@ impl Output for FakeOutput {
         true
     }
 
+    fn copy_to_clipboard(&self, text: &str) -> Result<(), String> {
+        self.clipboard.lock().unwrap().push(text.to_owned());
+        Ok(())
+    }
+
     fn read_selection(&self) -> SelectionRead {
         self.selection_reads.fetch_add(1, Ordering::SeqCst);
         self.selection.lock().unwrap().clone()
@@ -5821,4 +5826,12 @@ async fn turning_recent_audio_off_while_recording_writes_nothing() {
     assert_eq!(done.status, UtteranceStatus::Inserted);
     assert_eq!(rig.row(&done.id).fields.audio_path, None);
     assert!(!rig.data_dir().exists());
+}
+
+#[tokio::test]
+async fn history_copy_goes_to_the_clipboard_without_pasting() {
+    let rig = rig(FakeSttSource::new(&[]), FakeOutput::new(vec![slack()]));
+    rig.dictation.copy_to_clipboard("복사할 결과").unwrap();
+    assert_eq!(*rig.output.clipboard.lock().unwrap(), vec!["복사할 결과"]);
+    assert!(rig.output.pasted_texts().is_empty(), "붙여넣지 않는다");
 }

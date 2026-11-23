@@ -182,3 +182,162 @@ fn debug_output_hides_text() {
     let items = recent(&store, 1).unwrap();
     assert!(!format!("{items:?}").contains("비밀문장"));
 }
+
+fn filter(
+    search: &str,
+    show: HistoryShowChoice,
+    app: KeyChoice,
+    profile: KeyChoice,
+) -> HistoryFilter {
+    HistoryFilter {
+        search: search.into(),
+        show,
+        app,
+        profile,
+    }
+}
+
+#[test]
+fn the_screen_filter_becomes_a_store_query() {
+    let q = query_of(
+        filter(
+            "리뷰",
+            HistoryShowChoice::Attention,
+            KeyChoice::Is {
+                value: "com.slack".into(),
+            },
+            KeyChoice::Missing,
+        ),
+        100,
+    );
+    assert_eq!(q.search.as_ref().map(SensitiveText::expose), Some("리뷰"));
+    assert_eq!(q.show, HistoryShow::Attention);
+    assert_eq!(q.app, KeyFilter::Is("com.slack".into()));
+    assert_eq!(q.profile, KeyFilter::Missing);
+    assert_eq!(q.limit, 100);
+    let q = query_of(
+        filter(
+            "",
+            HistoryShowChoice::Corrected,
+            KeyChoice::Any,
+            KeyChoice::Any,
+        ),
+        9_999,
+    );
+    assert_eq!(q.search, None, "빈 검색어는 찾지 않는다");
+    assert_eq!(
+        (q.show, q.app, q.profile),
+        (HistoryShow::Corrected, KeyFilter::Any, KeyFilter::Any)
+    );
+    assert_eq!(q.limit, MAX_LIMIT);
+}
+
+#[test]
+fn search_lists_items_like_the_plain_list() {
+    let (store, device) = store();
+    let hit = insert(
+        &store,
+        device,
+        UtteranceStatus::ClipboardOnly,
+        Some("배포 리뷰"),
+    );
+    insert(&store, device, UtteranceStatus::Inserted, Some("점심"));
+    let items = search(
+        &store,
+        filter(
+            "리뷰",
+            HistoryShowChoice::All,
+            KeyChoice::Any,
+            KeyChoice::Any,
+        ),
+        100,
+        UnixMillis::from_system_time(std::time::SystemTime::now()),
+    )
+    .unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, hit.to_string());
+    assert_eq!(items[0].text.as_deref(), Some("배포 리뷰"));
+}
+
+#[test]
+fn filter_debug_hides_the_search_text() {
+    let f = filter(
+        "비밀검색어",
+        HistoryShowChoice::All,
+        KeyChoice::Any,
+        KeyChoice::Any,
+    );
+    assert!(!format!("{f:?}").contains("비밀검색어"));
+}
+
+#[test]
+fn copy_reads_the_shown_result_in_the_list_order() {
+    let (store, device) = store();
+    let inserted = insert(&store, device, UtteranceStatus::Inserted, Some("결과"));
+    assert_eq!(
+        shown_text(&store, &inserted.to_string()).unwrap().expose(),
+        "결과"
+    );
+    save_correction(
+        &store,
+        device,
+        &inserted.to_string(),
+        "고침",
+        EditSource::HistoryEdit,
+    )
+    .unwrap();
+    assert_eq!(
+        shown_text(&store, &inserted.to_string()).unwrap().expose(),
+        "고침",
+        "가장 최근 수정이 먼저"
+    );
+    let failed = insert(&store, device, UtteranceStatus::Failed, None);
+    assert_eq!(
+        shown_text(&store, &failed.to_string()).unwrap().expose(),
+        "치환",
+        "입력하지 못한 발화는 치환 후 텍스트"
+    );
+    // 목록이 보이는 글과 복사하는 글이 같다.
+    for item in recent(&store, 10).unwrap() {
+        assert_eq!(
+            item.text.as_deref(),
+            Some(shown_text(&store, &item.id).unwrap().expose())
+        );
+    }
+}
+
+#[test]
+fn copy_refuses_missing_deleted_and_textless_utterances() {
+    let (store, device) = store();
+    assert!(matches!(
+        shown_text(&store, "not-an-id"),
+        Err(HistoryError::BadId)
+    ));
+    assert!(matches!(
+        shown_text(&store, &UtteranceId::new().to_string()),
+        Err(HistoryError::NotFound)
+    ));
+    let gone = insert(&store, device, UtteranceStatus::Inserted, Some("지운 결과"));
+    assert!(store.delete_utterance(&gone).unwrap());
+    assert!(
+        matches!(
+            shown_text(&store, &gone.to_string()),
+            Err(HistoryError::NotFound)
+        ),
+        "톰스톤은 복사하지 않는다"
+    );
+    let mut fields = UtteranceFields::new(UtteranceStatus::Empty);
+    fields.raw_text = None;
+    let empty = UtteranceId::new();
+    store
+        .insert_utterance(&NewUtterance {
+            id: empty,
+            device_id: device,
+            fields,
+        })
+        .unwrap();
+    assert!(matches!(
+        shown_text(&store, &empty.to_string()),
+        Err(HistoryError::NotFound)
+    ));
+}

@@ -34,6 +34,8 @@ pub enum CommandError {
     HistoryStore,
     /// 그 발화가 기록에 없다.
     HistoryNotFound,
+    /// 클립보드에 올리지 못했다(기록 화면의 복사). 사유에 내용은 없다.
+    Clipboard,
     /// 고친 텍스트가 비었다.
     EmptyText,
     /// 첫 실행 안내의 진행 파일을 쓰지 못했다.

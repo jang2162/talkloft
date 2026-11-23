@@ -296,22 +296,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// 한 앱·프로필의 최근 발화(새것부터, 톰스톤 제외). `None` 은 그 열이 비어 있는 발화다(거르지 않음이 아니다) —
-    /// 통계의 「앱·프로필별」 표 한 줄에서 기록 화면으로 갈 때 쓴다(stats-dashboard.md 「화면」).
-    pub fn recent_utterances_of(
-        &self,
-        app_id: Option<&str>,
-        profile_id: Option<&str>,
-        limit: u32,
-    ) -> Result<Vec<Utterance>> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT * FROM utterance WHERE deleted_at IS NULL AND app_id IS ?1 AND profile_id IS ?2 \
-             ORDER BY created_at DESC, id DESC LIMIT ?3",
-        )?;
-        let rows = stmt.query_map(params![app_id, profile_id, limit], utterance_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
     /// 이 프로필(`None` 이면 프로필 없음)로 선택 텍스트를 LLM 에 보낸 발화(맥락 방식 `dictate_with_context` 나 명령 방식
     /// `command`, LLM 제공자가 결과를 냄)가 있는가. API 제공자에 처음 보낼 때 한 번 알리는 데 쓴다(D-20 「표시와 제어」).
     pub fn has_context_utterance(&self, profile_id: Option<&str>) -> Result<bool> {
@@ -637,7 +621,7 @@ impl PlaygroundStore {
     }
 }
 
-fn utterance_from_row(row: &Row<'_>) -> rusqlite::Result<Utterance> {
+pub(crate) fn utterance_from_row(row: &Row<'_>) -> rusqlite::Result<Utterance> {
     Ok(Utterance {
         id: row.get("id")?,
         device_id: row.get("device_id")?,

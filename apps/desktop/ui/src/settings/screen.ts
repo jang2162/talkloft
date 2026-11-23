@@ -116,6 +116,7 @@ const SOURCES: Record<string, string> = {
   import: "가져오기",
   agent_apply: "에이전트 제안 적용",
   undo: "되돌리기",
+  playground: "플레이그라운드",
 };
 
 export function changeSourceLabel(source: string): string {

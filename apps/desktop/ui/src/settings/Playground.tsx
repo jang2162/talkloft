@@ -47,11 +47,14 @@ import {
   usableResult,
   variantInput,
 } from "./playgroundLogic";
+import { SaveDialogView } from "./PlaygroundSave";
+import type { Labels } from "./playgroundSaveLogic";
 import { IconButton, Split } from "./ui";
 
 // 설정 창 「플레이그라운드」(D-69, playground.md 「데스크톱 화면」, 시안 2026-11-23-playground-mockup.html 「1.」). 판단은
 // `playgroundLogic.ts`. 실험 값은 설정 DB 에 쓰지 않는다 — 이 화면에는 저장 체크 표시·「바뀜」 점이 없고, 시작 프로필과 다른
-// 칸은 강조색 테두리다. 녹음 입력(작업 C)과 「프로필로 저장」(작업 B)은 아직 없다.
+// 칸은 강조색 테두리다. 설정 DB 에 쓰는 것은 「프로필로 저장…」 창의 저장 단추뿐이다(`PlaygroundSave.tsx`). 녹음 입력(작업 C)은
+// 아직 없다.
 
 const SPEECH_MODES: { value: SpeechMode; label: string }[] = [
   { value: "local", label: "이 기기만" },
@@ -138,6 +141,8 @@ export function Playground() {
   const [runError, setRunError] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [prompt, setPrompt] = useState<string | null>(null);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [saved, setSaved] = useState<{ name: string; warnings: string[] } | null>(null);
 
   // 시작 프로필 읽기: 처음에는 맞는 앱이 없을 때 쓰는 프로필(`default`), 없으면 프로필 없음.
   const loadStart = (profileId: string | null, first = false) => {
@@ -267,7 +272,10 @@ export function Playground() {
   }, [hasExperiment]);
 
   const chooseProfile = (id: string | null) => {
-    const go = () => loadStart(id);
+    const go = () => {
+      setSaved(null);
+      loadStart(id);
+    };
     if (hasExperiment) setAsk({ kind: "discard", title: "실험 값을 버리고 시작 프로필을 바꿀까요?", onYes: go });
     else go();
   };
@@ -390,7 +398,17 @@ export function Playground() {
             <option value="">프로필 없음 (기본값)</option>
           </select>
         </label>
+        <button type="button" disabled={!hasExperiment || busy} onClick={() => setSaveOpen(true)}>
+          프로필로 저장…
+        </button>
       </PageHead>
+      {saved && (
+        <div className="callout tone-ok" role="status">
+          「{saved.name}」 프로필로 저장했어요. 이 프로필을 새 시작 프로필로 해서 실험 값을 비웠어요. 가져오기·내보내기 화면의 변경
+          기록에서 되돌릴 수 있어요.
+          {saved.warnings.length > 0 && <pre className="tone-text tone-warn">{saved.warnings.join("\n")}</pre>}
+        </div>
+      )}
 
       <div className="pg-bar">
         <span className="chip tone-accent">{counterText(experimentCounts(changed))}</span>
@@ -753,6 +771,20 @@ export function Playground() {
       </div>
 
       <AskDialog ask={ask} onClose={() => setAsk(null)} />
+      <SaveDialogView
+        open={saveOpen}
+        start={start}
+        startExp={startExp}
+        now={now}
+        labels={labelsOf(start)}
+        onClose={() => setSaveOpen(false)}
+        onSaved={(profileId, name, warnings) => {
+          setSaveOpen(false);
+          // 저장한 값이 곧 시작값이다: 저장한 프로필을 새 시작 프로필로 다시 읽고 실험 값을 비운다.
+          loadStart(profileId);
+          setSaved({ name, warnings });
+        }}
+      />
     </div>
   );
 }
@@ -1067,6 +1099,19 @@ function updateRule(e: Experiment, i: number, patch: Partial<{ pattern: string; 
 
 function removeRule(e: Experiment, i: number): Experiment {
   return { ...e, common: { ...e.common, replacements_add: e.common.replacements_add.filter((_, j) => j !== i) } };
+}
+
+/** 저장 창 「프로필에 들어가는 것」의 값 이름. 노드 안 고르기와 같은 이름이다. */
+function labelsOf(start: PlaygroundStart): Labels {
+  const map = (list: { value: string; label: string }[]) => Object.fromEntries(list.map((x) => [x.value, x.label]));
+  return {
+    speechModes: map(SPEECH_MODES),
+    llmMethods: map(LLM_METHODS),
+    outputModes: map(OUTPUT_MODES),
+    languages: map(LANGUAGES),
+    providers: Object.fromEntries(start.stt_providers.map((p) => [p.id, p.label])),
+    sttDefault: providerLabel(start, start.stt_default),
+  };
 }
 
 function languageValue(f: PlaygroundFields): string {

@@ -256,7 +256,7 @@ function HistoryPanel({
   return (
     <>
       <h2>변경 기록</h2>
-      <p className="hint">가져오기·에이전트 제안 적용·되돌리기를 최근 50개까지 남겨요. 화면에서 바꾼 값은 남기지 않아요.</p>
+      <p className="hint">가져오기·에이전트 제안 적용·플레이그라운드 저장·되돌리기를 최근 50개까지 남겨요. 화면에서 바꾼 값은 남기지 않아요.</p>
       {history.state === "loading" && <Loading label="기록을 읽는 중이에요" />}
       {history.state === "error" && <ErrorState message={history.message} onRetry={onRetry} />}
       {history.state === "ready" &&

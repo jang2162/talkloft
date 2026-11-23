@@ -191,6 +191,7 @@ fn values_lay_on_top_of_the_stored_settings() {
         profile_id: start.profile_id.clone(),
         fields: start.fields.clone(),
         common: start.common.clone(),
+        weak_dbfs: None,
     };
     let (applied, profile) = apply_values(&set, &values_of(&variant)).unwrap();
     assert_eq!(profile.llm.style.as_deref(), Some("polished"));
@@ -206,7 +207,7 @@ fn values_lay_on_top_of_the_stored_settings() {
 
 #[test]
 fn requests_parse_ids_and_sources() {
-    let variant = |name: &str| PlaygroundVariantInput {
+    let variant = |name: &str, weak_dbfs| PlaygroundVariantInput {
         name: name.into(),
         profile_id: None,
         fields: fields_of(&no_profile()),
@@ -214,16 +215,17 @@ fn requests_parse_ids_and_sources() {
             rules: String::new(),
             replacements_add: Vec::new(),
         },
+        weak_dbfs,
     };
     let input = |source| PlaygroundRunInput {
-        variants: vec![variant("start"), variant("now")],
+        variants: vec![variant("start", None), variant("now", Some(-40.0))],
         source,
-        weak_dbfs: None,
     };
     assert_eq!(
         request_of(&input(PlaygroundSourceInput::Trace {
             id: "nope".into(),
-            from: PlaygroundFrom::Stt
+            from: PlaygroundFrom::Stt,
+            context: true,
         }))
         .err(),
         Some(CommandError::HistoryNotFound)
@@ -236,6 +238,9 @@ fn requests_parse_ids_and_sources() {
     }))
     .unwrap();
     assert_eq!(request.variants.len(), 2);
+    // 약한 조각 문턱은 변형마다 따로다(「시작 프로필 그대로」는 내장값).
+    assert_eq!(request.variants[0].1.weak_min_dbfs, None);
+    assert_eq!(request.variants[1].1.weak_min_dbfs, Some(-40.0));
     match request.source {
         PlaygroundSource::Text { from, context, .. } => {
             assert_eq!(from, ReplayFrom::Llm);
@@ -246,11 +251,24 @@ fn requests_parse_ids_and_sources() {
     let stt = input(PlaygroundSourceInput::Trace {
         id: id.to_string(),
         from: PlaygroundFrom::Stt,
+        context: true,
     });
     assert!(uses_stt(&stt));
+    // ① 맥락을 끈 지난 발화는 그대로 서비스에 실린다.
+    let off = request_of(&input(PlaygroundSourceInput::Trace {
+        id: id.to_string(),
+        from: PlaygroundFrom::Replace,
+        context: false,
+    }))
+    .unwrap();
+    assert!(matches!(
+        off.source,
+        PlaygroundSource::Trace { context: false, .. }
+    ));
     assert!(!uses_stt(&input(PlaygroundSourceInput::Trace {
         id: id.to_string(),
         from: PlaygroundFrom::Replace,
+        context: true,
     })));
     // 받아쓴 글·지시문은 `Debug` 에 싣지 않는다.
     let text = input(PlaygroundSourceInput::Text {
@@ -453,6 +471,7 @@ fn listing_and_planning_leave_the_history_db_untouched() {
         profile_id: start.profile_id,
         fields: start.fields,
         common: start.common,
+        weak_dbfs: None,
     };
     let experiment = plan(
         &history,
@@ -462,8 +481,8 @@ fn listing_and_planning_leave_the_history_db_untouched() {
             source: PlaygroundSourceInput::Trace {
                 id: id.to_string(),
                 from: PlaygroundFrom::Replace,
+                context: true,
             },
-            weak_dbfs: None,
         },
     )
     .unwrap();

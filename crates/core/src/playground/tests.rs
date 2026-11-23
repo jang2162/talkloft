@@ -1804,6 +1804,8 @@ struct FakeKept {
     audio: Vec<(String, Vec<AudioChunk>)>,
     profiles: Arc<Mutex<Vec<Option<String>>>>,
     asked: Arc<Mutex<Vec<String>>>,
+    /// 변형마다 `prepare` 가 받은 약한 조각 문턱.
+    weak: Arc<Mutex<Vec<Option<f32>>>>,
 }
 
 impl FakeKept {
@@ -1813,6 +1815,7 @@ impl FakeKept {
             audio: audio.into_iter().map(|(p, c)| (p.to_owned(), c)).collect(),
             profiles: Arc::default(),
             asked: Arc::default(),
+            weak: Arc::default(),
         }
     }
 }
@@ -1826,7 +1829,12 @@ struct FakeKeptVariant {
 }
 
 impl SttReplay for FakeKept {
-    fn prepare(&self, settings: Arc<ConfigSet>) -> Result<Arc<dyn VariantStt>, String> {
+    fn prepare(
+        &self,
+        settings: Arc<ConfigSet>,
+        weak_min_dbfs: Option<f32>,
+    ) -> Result<Arc<dyn VariantStt>, String> {
+        self.weak.lock().unwrap().push(weak_min_dbfs);
         Ok(Arc::new(FakeKeptVariant {
             stt: Arc::clone(&self.stt),
             audio: self.audio.clone(),
@@ -2139,6 +2147,7 @@ async fn the_start_profile_is_used_whatever_the_trace_was() {
             PlaygroundSource::Trace {
                 id: history.ids[0],
                 from: ReplayFrom::Replace,
+                context: true,
             },
         ),
     )
@@ -2266,7 +2275,8 @@ fn playground_sources_reject_impossible_starts() {
     assert!(matches!(
         err(PlaygroundSource::Trace {
             id: history.ids[0],
-            from: ReplayFrom::Llm
+            from: ReplayFrom::Llm,
+            context: true,
         }),
         Some(PlaygroundError::Values(_))
     ));
@@ -2277,7 +2287,8 @@ fn playground_sources_reject_impossible_starts() {
     assert!(matches!(
         err(PlaygroundSource::Trace {
             id: UtteranceId::new(),
-            from: ReplayFrom::Replace
+            from: ReplayFrom::Replace,
+            context: true,
         }),
         Some(PlaygroundError::UnknownTrace(_))
     ));
@@ -2328,6 +2339,7 @@ async fn a_playground_run_does_not_write_the_history_db() {
             PlaygroundSource::Trace {
                 id: history.ids[0],
                 from: ReplayFrom::Replace,
+                context: true,
             },
         ),
     )
@@ -2369,6 +2381,7 @@ async fn a_cancelled_playground_run_calls_nothing_more() {
             PlaygroundSource::Trace {
                 id: history.ids[0],
                 from: ReplayFrom::Stt,
+                context: true,
             },
         ),
     )
@@ -2396,6 +2409,7 @@ async fn playground_stt_uses_the_start_profile() {
             PlaygroundSource::Trace {
                 id: history.ids[0],
                 from: ReplayFrom::Stt,
+                context: true,
             },
         ),
     )
@@ -2408,6 +2422,80 @@ async fn playground_stt_uses_the_start_profile() {
     assert!(r.stt.is_some());
     assert_eq!(r.replace.as_ref().unwrap().hits.len(), 1);
     assert_eq!(chains.provider("slow").calls(), 1);
+}
+
+/// 약한 조각 문턱은 변형마다 따로 STT 준비에 실린다 — 「지금」의 실험 값이 「시작 프로필 그대로」에 새지 않는다(F4).
+#[tokio::test]
+async fn each_variant_cuts_with_its_own_weak_threshold() {
+    let history = History::new(vec![kept(None, Some("audio/recent/a.wav"))]);
+    let stt = FakeKept::new(LONG, vec![("audio/recent/a.wav", kept_chunks(0.25))]);
+    let chains = FakeChains::ok(CLEANED);
+    let now = PlaygroundValues {
+        weak_min_dbfs: Some(-40.0),
+        ..values(None)
+    };
+    plan_playground(
+        &history.read_only(),
+        &settings(),
+        bench(
+            vec![("start", values(None)), ("now", now)],
+            PlaygroundSource::Trace {
+                id: history.ids[0],
+                from: ReplayFrom::Stt,
+                context: true,
+            },
+        ),
+    )
+    .unwrap()
+    .run_with_stt(false, &chains, Some(&stt), &MemorySink::default())
+    .await
+    .unwrap();
+    assert_eq!(*stt.weak.lock().unwrap(), [None, Some(-40.0)]);
+}
+
+/// ① 「선택 텍스트 맥락」을 끈 지난 발화는 기록된 선택 텍스트 없이 받아쓰기 방식으로 돈다(F7). 켠 것은 그대로 싣는다.
+#[tokio::test]
+async fn a_trace_with_its_context_off_runs_without_the_selection() {
+    let mut stored = fields(None, Some(LONG), Some(LONG));
+    stored.mode = Some(UtteranceMode::DictateWithContext);
+    stored.selected_text = Some(SensitiveText::new("Kim님 PR 리뷰 부탁해요"));
+    let history = History::new(vec![stored]);
+    for (context, expect) in [(true, true), (false, false)] {
+        let chains = FakeChains::ok(CLEANED);
+        let report = plan_playground(
+            &history.read_only(),
+            &settings(),
+            bench(
+                vec![("now", values(None))],
+                PlaygroundSource::Trace {
+                    id: history.ids[0],
+                    from: ReplayFrom::Replace,
+                    context,
+                },
+            ),
+        )
+        .unwrap()
+        .run(false, &chains, &MemorySink::default())
+        .await
+        .unwrap();
+        let user = chains
+            .provider("fast")
+            .last_user
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap();
+        assert_eq!(
+            user.contains("<SELECTED_TEXT>"),
+            expect,
+            "{context}: {user}"
+        );
+        assert_eq!(
+            report.results[0].context,
+            expect.then_some(ReplayContext::SelectedText),
+            "{context}"
+        );
+    }
 }
 
 /// 텍스트 실행도 울린 토큰 뒤에는 LLM 을 부르지 않는다.

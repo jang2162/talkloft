@@ -6,8 +6,8 @@
 //!   `talkloft eval` 과 같다). 이 기기 모델은 처음 쓸 때 한 번 올린다.
 //! - 오디오는 지금 VAD 설정으로 다시 자른다(`retry_last` 와 같은 `ChunkSegmenter`).
 //! - 데스크톱 앱(D-69 플레이그라운드)은 이 기기 칸을 [`AssemblySttReplay::with_local`] 로 넣는다 — 앱의 모델 관리
-//!   (올라간 모델 하나)를 거쳐 올려야 받아쓰기와 어긋나지 않는다. 약한 조각 문턱 실험도
-//!   [`AssemblySttReplay::with_weak_threshold`] 로 받는다(CLI 는 둘 다 쓰지 않는다).
+//!   (올라간 모델 하나)를 거쳐 올려야 받아쓰기와 어긋나지 않는다(CLI 는 쓰지 않는다). 약한 조각 문턱 실험은 변형마다
+//!   [`SttReplay::prepare`] 로 받는다(CLI 는 늘 `None`, 내장값).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -35,7 +35,6 @@ pub struct AssemblySttReplay {
     vad: VadResources,
     secrets: Secrets,
     local: Option<LocalStt>,
-    weak_min_dbfs: Option<f32>,
 }
 
 impl AssemblySttReplay {
@@ -52,7 +51,6 @@ impl AssemblySttReplay {
             vad,
             secrets,
             local: None,
-            weak_min_dbfs: None,
         }
     }
 
@@ -61,16 +59,14 @@ impl AssemblySttReplay {
         self.local = Some(local);
         self
     }
-
-    /// 약한 조각 문턱(dBFS, D-67·D-69). 주지 않으면 내장값이다.
-    pub fn with_weak_threshold(mut self, min_peak_dbfs: f32) -> Self {
-        self.weak_min_dbfs = Some(min_peak_dbfs);
-        self
-    }
 }
 
 impl SttReplay for AssemblySttReplay {
-    fn prepare(&self, settings: Arc<ConfigSet>) -> Result<Arc<dyn VariantStt>, String> {
+    fn prepare(
+        &self,
+        settings: Arc<ConfigSet>,
+        weak_min_dbfs: Option<f32>,
+    ) -> Result<Arc<dyn VariantStt>, String> {
         let assembly = Assembly::build(settings, &self.secrets).map_err(|e| e.to_string())?;
         Ok(Arc::new(AssemblyStt {
             assembly,
@@ -79,7 +75,7 @@ impl SttReplay for AssemblySttReplay {
             engine: self.engine.clone(),
             vad: self.vad.clone(),
             local: self.local.clone(),
-            weak_min_dbfs: self.weak_min_dbfs,
+            weak_min_dbfs,
             loaded: Mutex::new(HashMap::new()),
         }))
     }
@@ -234,7 +230,7 @@ mod tests {
             seen.lock().unwrap().push(name.to_owned());
             Ok(Arc::new(Named(format!("app-{name}"))) as Arc<dyn SttProvider>)
         }));
-        let variant = replay.prepare(Arc::new(set)).unwrap();
+        let variant = replay.prepare(Arc::new(set), None).unwrap();
         let (chain, _) = variant.stt(None).unwrap();
         assert_eq!(*asked.lock().unwrap(), ["local"]);
         let ids: Vec<&str> = chain.entries().iter().map(|e| e.provider.id()).collect();

@@ -188,7 +188,12 @@ pub trait VariantChains: Send + Sync {
 /// `--from stt` 의 재료: 보관된 오디오와 설정으로 만든 STT. 파일과 STT 엔진을 아는 쪽(runtime)이 만든다(규칙 1).
 pub trait SttReplay: Send + Sync {
     /// 변형 하나의 설정으로 STT 만들 준비. 변형마다 한 번, 그 변형에 STT 부터 돌 실행이 있을 때만 부른다.
-    fn prepare(&self, settings: Arc<ConfigSet>) -> Result<Arc<dyn VariantStt>, String>;
+    /// `weak_min_dbfs` 는 그 변형의 약한 조각 문턱(D-67·D-69 기기 칸)이고 `None` 이면 내장값이다.
+    fn prepare(
+        &self,
+        settings: Arc<ConfigSet>,
+        weak_min_dbfs: Option<f32>,
+    ) -> Result<Arc<dyn VariantStt>, String>;
 }
 
 /// 변형 하나의 STT. 두 메서드 모두 블로킹일 수 있다(모델 올리기, 녹음 전체에 VAD) — core 가 블로킹 스레드에서 부른다.
@@ -225,6 +230,8 @@ pub(crate) struct PreparedVariant {
     /// 대상과 상관없이 쓸 프로필(데스크톱 플레이그라운드의 시작 프로필에 실험 값을 얹은 것, D-69). `None` 이면
     /// 트레이스의 프로필을 지금 설정에서 찾는다(`replay`·`compare`·`propose`).
     pub(crate) profile: Option<Profile>,
+    /// 약한 조각 문턱(데스크톱 플레이그라운드의 기기 칸). `None` 이면 내장값이다.
+    pub(crate) weak_min_dbfs: Option<f32>,
 }
 
 /// 실행 하나를 어떻게 할지.
@@ -333,6 +340,7 @@ pub fn plan_experiment(
             variant,
             settings: applied,
             profile: None,
+            weak_min_dbfs: None,
         });
     }
     let traces = resolve(store, &request.traces)?;
@@ -363,6 +371,7 @@ pub(crate) fn plan_settings(
             variant: Variant::default(),
             settings,
             profile: None,
+            weak_min_dbfs: None,
         })
         .collect();
     let mut subjects: Vec<Subject> = resolve(store, traces)?
@@ -633,10 +642,13 @@ impl Experiment {
             if slot.is_none() {
                 let replay =
                     stt.ok_or_else(|| PlaygroundError::Stt("이 실행에는 STT 가 없다".to_owned()))?;
-                *slot =
-                    Some(replay.prepare(Arc::clone(&variant.settings)).map_err(|e| {
-                        PlaygroundError::Stt(format!("변형 `{}`: {e}", variant.name))
-                    })?);
+                *slot = Some(
+                    replay
+                        .prepare(Arc::clone(&variant.settings), variant.weak_min_dbfs)
+                        .map_err(|e| {
+                            PlaygroundError::Stt(format!("변형 `{}`: {e}", variant.name))
+                        })?,
+                );
             }
             let profile_id = job
                 .stt_profile

@@ -68,7 +68,7 @@ impl fmt::Debug for ProfileFields {
 }
 
 /// 화면의 실험 값. 비운 칸(`None`·빈 목록)은 시작 프로필과 저장된 공통 값 그대로다.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct PlaygroundValues {
     /// 시작 프로필. `None` 이면 프로필 없음(맞는 앱도 `default` 도 없을 때 앱이 쓰는 기본값).
     pub profile_id: Option<String>,
@@ -78,6 +78,8 @@ pub struct PlaygroundValues {
     pub rules: Option<String>,
     /// ③ 실험용 치환. 저장된 사전 끝에 더한다(같은 `match` 가 있으면 바꾼다). 공통 칸이다.
     pub replacements_add: Vec<Replacement>,
+    /// ② 약한 조각 문턱(dBFS, 기기 칸, D-67). 변형마다 따로다 — 「시작 프로필 그대로」는 `None`(내장값)이다.
+    pub weak_min_dbfs: Option<f32>,
 }
 
 /// 공통 지침·치환은 사람이 쓴 내용이라 로그에 싣지 않는다(D-24).
@@ -88,6 +90,7 @@ impl fmt::Debug for PlaygroundValues {
             .field("profile", &self.profile)
             .field("rules", &self.rules.as_ref().map(String::len))
             .field("replacements_add", &self.replacements_add.len())
+            .field("weak_min_dbfs", &self.weak_min_dbfs)
             .finish()
     }
 }
@@ -155,8 +158,13 @@ pub fn apply_values(
 /// 화면이 무엇을 돌리나.
 #[derive(Clone, Debug)]
 pub enum PlaygroundSource {
-    /// 지난 발화. `from` 은 `Stt`(보관 오디오가 있을 때) 또는 `Replace`(STT 원문부터).
-    Trace { id: UtteranceId, from: ReplayFrom },
+    /// 지난 발화. `from` 은 `Stt`(보관 오디오가 있을 때) 또는 `Replace`(STT 원문부터). `context` 가 `false` 면
+    /// 기록된 맥락(선택 텍스트·명령 방식)을 빼고 받아쓰기 방식으로 돈다(① 「선택 텍스트 맥락」 칸을 끈 실험).
+    Trace {
+        id: UtteranceId,
+        from: ReplayFrom,
+        context: bool,
+    },
     /// 텍스트. `from` 은 `Replace`(「텍스트」 입력, 앞 단계 ②의 지금 글) 또는 `Llm`(앞 단계 ③의 지금 글). `context`
     /// 는 맥락을 가져올 지난 발화다.
     Text {
@@ -190,6 +198,7 @@ pub fn plan_playground(
             variant: Variant::default(),
             settings,
             profile: Some(profile),
+            weak_min_dbfs: values.weak_min_dbfs,
         });
     }
     let trace = |id: UtteranceId| -> Result<_, PlaygroundError> {
@@ -199,13 +208,18 @@ pub fn plan_playground(
             .ok_or_else(|| PlaygroundError::UnknownTrace(id.to_string()))
     };
     let (from, subject) = match request.source {
-        PlaygroundSource::Trace { id, from } => {
+        PlaygroundSource::Trace { id, from, context } => {
             if from == ReplayFrom::Llm {
                 return Err(PlaygroundError::Values(
                     "지난 발화는 STT 나 사전 치환부터 돈다. LLM 부터는 텍스트로 넘긴다".to_owned(),
                 ));
             }
-            (from, Subject::Trace(Box::new(trace(id)?)))
+            let mut utterance = trace(id)?;
+            if !context {
+                // 읽어 온 사본만 고친다(기록 DB 는 읽기 전용이다).
+                without_context(&mut utterance);
+            }
+            (from, Subject::Trace(Box::new(utterance)))
         }
         PlaygroundSource::Text {
             text,
@@ -229,4 +243,14 @@ pub fn plan_playground(
         }
     };
     Ok(plan(ExperimentKind::Replay, from, variants, vec![subject]))
+}
+
+/// 맥락을 끈 지난 발화: 받아쓰기 방식으로, 선택 텍스트 없이. STT 맥락 용어(D-65)·LLM 의 선택 텍스트·명령 정리가 모두
+/// 빠진다.
+fn without_context(utterance: &mut talkloft_store::Utterance) {
+    let f = &mut utterance.fields;
+    if f.mode.is_some() {
+        f.mode = Some(talkloft_store::UtteranceMode::Dictate);
+    }
+    f.selected_text = None;
 }

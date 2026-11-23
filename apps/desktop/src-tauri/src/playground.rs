@@ -195,6 +195,8 @@ pub enum PlaygroundSourceInput {
     Trace {
         id: String,
         from: PlaygroundFrom,
+        /// 기록된 맥락(선택 텍스트·명령 방식)을 싣는가(① 「선택 텍스트 맥락」, 시작값은 켬).
+        context: bool,
     },
     Text {
         text: String,
@@ -207,7 +209,9 @@ pub enum PlaygroundSourceInput {
 impl fmt::Debug for PlaygroundSourceInput {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Trace { id, from } => write!(f, "Trace({id}, {from:?})"),
+            Self::Trace { id, from, context } => {
+                write!(f, "Trace({id}, {from:?}, context={context})")
+            }
             Self::Text {
                 text,
                 from,
@@ -221,21 +225,22 @@ impl fmt::Debug for PlaygroundSourceInput {
     }
 }
 
-/// 변형 하나: 「시작 프로필 그대로」(`start`) 또는 「지금」(`now`).
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Type)]
+/// 변형 하나: 「시작 프로필 그대로」(`start`) 또는 「지금」(`now`). `weak_dbfs` 는 그 변형의 약한 조각 문턱(기기 칸)이고
+/// STT 부터 돌 때만 쓴다. `None` 이면 내장값이다 — 화면은 `start` 에 늘 `None` 을 보낸다.
+#[derive(Clone, Debug, PartialEq, Deserialize, Type)]
 pub struct PlaygroundVariantInput {
     pub name: String,
     pub profile_id: Option<String>,
     pub fields: PlaygroundFields,
     pub common: PlaygroundCommon,
+    pub weak_dbfs: Option<f64>,
 }
 
-/// 실행 요청. `weak_dbfs` 는 STT 부터 돌 때만 쓴다(기기 칸).
+/// 실행 요청.
 #[derive(Clone, Debug, PartialEq, Deserialize, Type)]
 pub struct PlaygroundRunInput {
     pub variants: Vec<PlaygroundVariantInput>,
     pub source: PlaygroundSourceInput,
-    pub weak_dbfs: Option<f64>,
 }
 
 /// 예상 호출 수(playground.md 「안전장치」). 100회를 넘으면 화면이 한 번 더 묻는다.
@@ -475,6 +480,7 @@ pub fn values_of(variant: &PlaygroundVariantInput) -> PlaygroundValues {
                 particles: true,
             })
             .collect(),
+        weak_min_dbfs: variant.weak_dbfs.map(|dbfs| dbfs as f32),
     }
 }
 
@@ -485,9 +491,14 @@ pub fn request_of(input: &PlaygroundRunInput) -> Result<PlaygroundRequest> {
             .map_err(|_| CommandError::HistoryNotFound)
     };
     let source = match &input.source {
-        PlaygroundSourceInput::Trace { id: trace, from } => PlaygroundSource::Trace {
+        PlaygroundSourceInput::Trace {
+            id: trace,
+            from,
+            context,
+        } => PlaygroundSource::Trace {
             id: id(trace)?,
             from: (*from).into(),
+            context: *context,
         },
         PlaygroundSourceInput::Text {
             text,
@@ -766,7 +777,8 @@ pub async fn playground_prompt(
 }
 
 /// 돌린다. 호출 수가 100회를 넘으면 `confirmed` 가 있어야 한다(서비스가 거부한다). STT 부터 도는 실행은 받아쓰기 중이면
-/// 받지 않고(`DictationBusy`), 도는 중에 녹음이 시작되면 멈춘다(결과는 `cancelled`).
+/// 받지 않고(`DictationBusy`), 도는 중에 녹음이 시작되면 멈춘다(결과는 `cancelled`). 「받아쓰기 중인가」와 「실행 등록」은
+/// [`crate::shell::playground_slot::PlaygroundSlot`] 의 한 잠금 아래에서 맞춘다 — 그 사이에 시작한 녹음이 빠지지 않는다.
 #[tauri::command]
 #[specta::specta]
 pub async fn playground_run(
@@ -776,7 +788,8 @@ pub async fn playground_run(
 ) -> Result<PlaygroundRunView> {
     let services = Arc::clone(services(&shell)?);
     let stt = uses_stt(&input);
-    if stt && (services.dictation.is_recording() || services.stt.in_use()) {
+    // 먼저 보는 것은 계획(설정·기록 읽기)을 하지 않으려는 것이다. 판정은 아래 `begin_playground` 가 한다.
+    if stt && services.dictation.is_recording() {
         return Err(CommandError::DictationBusy);
     }
     let planned = {
@@ -794,7 +807,7 @@ pub async fn playground_run(
     let chains = talkloft_runtime::playground::AssemblyChains::new(runtime.secrets().clone());
     let sink = talkloft_runtime::playground::RunFiles::in_data_dir(&data_dir);
     let engine_stt = Arc::clone(&services.stt);
-    let mut replay = talkloft_runtime::replay_stt::AssemblySttReplay::new(
+    let replay = talkloft_runtime::replay_stt::AssemblySttReplay::new(
         &data_dir,
         runtime.secrets().clone(),
         runtime.engine().clone(),
@@ -803,10 +816,10 @@ pub async fn playground_run(
     .with_local(Arc::new(move |name: &str| {
         engine_stt.playground_local(name)
     }));
-    if let Some(dbfs) = input.weak_dbfs {
-        replay = replay.with_weak_threshold(dbfs as f32);
-    }
-    let turn = services.stt.begin_playground();
+    // 받아쓰기가 이 기기 STT 를 쥐고 있으면 등록하지 않는다. 등록한 뒤에 시작한 녹음은 토큰을 울린다.
+    let Some(turn) = services.stt.begin_playground(stt) else {
+        return Err(CommandError::DictationBusy);
+    };
     let report = planned
         .run_cancellable(
             confirmed,

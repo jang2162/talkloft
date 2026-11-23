@@ -388,25 +388,28 @@ pub fn profile_id_from_name(name: &str, taken: impl Fn(&str) -> bool) -> String 
         .expect("번호는 끝이 없다")
 }
 
-/// 이 설정에서 이름이 만들 `id`. 목록의 `id` 와, 목록에 없는 프로필의 이 기기 덮어쓰기(`hotkeys.profiles.<id>`)가 남은
-/// `id` 를 피한다 — 그 `id` 로 만들면 새 프로필이 남은 단축키 덮어쓰기를 모르게 물려받는다. 지운 프로필의 기록은 보지
-/// 않는다(기록 DB 를 읽지 않는다).
+/// 이 설정에서 이름이 만들 `id`([`profile_id_taken`] 이 참인 것을 피한다).
 pub fn made_profile_id(loaded: &LoadedSettings, name: &str) -> String {
+    profile_id_from_name(name, |id| profile_id_taken(loaded, id))
+}
+
+/// 새 프로필이 쓸 수 없는 `id`: 목록의 `id` 와, 목록에 없는 프로필의 이 기기 덮어쓰기(`hotkeys.profiles.<id>`)가 남은
+/// `id`(대소문자 무시). 그 `id` 로 만들면 새 프로필이 남은 단축키 덮어쓰기를 모르게 물려받는다. 이름에서 만든 `id` 와
+/// 「자세히」에서 고친 `id` 가 같은 판정을 쓴다. 지운 프로필의 기록은 보지 않는다(기록 DB 를 읽지 않는다).
+pub fn profile_id_taken(loaded: &LoadedSettings, id: &str) -> bool {
     let overrides = loaded
         .settings
         .config
         .get("hotkeys")
         .and_then(|h| h.get("profiles"))
         .and_then(Value::as_object);
-    profile_id_from_name(name, |id| {
-        loaded
-            .settings
-            .profiles
-            .items
-            .iter()
-            .any(|e| e.key.eq_ignore_ascii_case(id))
-            || overrides.is_some_and(|o| o.keys().any(|k| k.eq_ignore_ascii_case(id)))
-    })
+    loaded
+        .settings
+        .profiles
+        .items
+        .iter()
+        .any(|e| e.key.eq_ignore_ascii_case(id))
+        || overrides.is_some_and(|o| o.keys().any(|k| k.eq_ignore_ascii_case(id)))
 }
 
 /// 한글 음절 하나(가~힣)의 로마자. 음절이 아니면 `None`.
@@ -734,8 +737,13 @@ pub fn profile_change(
             if id.is_empty() {
                 return refuse("id", "`id` 가 비었다".into());
             }
-            if loaded.settings.profiles.items.iter().any(|e| e.key == id) {
-                return refuse("id", format!("`{id}` 프로필이 이미 있다"));
+            if profile_id_taken(loaded, &id) {
+                return refuse(
+                    "id",
+                    format!(
+                        "`{id}` 는 이미 있는 프로필이나 남은 이 기기 단축키 덮어쓰기와 겹친다(대소문자 무시)"
+                    ),
+                );
             }
             let mut body = match copy_from {
                 Some(source) => match self::body(loaded, source) {
@@ -763,7 +771,8 @@ pub fn profile_change(
                 return refuse("id", format!("`{id}` 프로필이 없다"));
             };
             let to = (*to as usize).min(items.len().saturating_sub(1));
-            // 한 칸씩 옮기는 것을 한 바꿀 것(한 쓰기)에 담는다. 쓰기 경로가 잠금 안에서 다시 읽은 목록에 얹는다.
+            // 한 칸씩 옮기는 것을 한 바꿀 것(한 쓰기)에 담는다. 상대 이동이라 화면이 본 뒤 그 사이 목록이 바뀌면 자리가 어긋날
+            // 수 있다.
             let up = to < from;
             Change::Batch(
                 (0..from.abs_diff(to))

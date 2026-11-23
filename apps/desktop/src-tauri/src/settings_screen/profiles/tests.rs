@@ -285,6 +285,37 @@ fn create_refuses_an_empty_or_taken_id_next_to_the_field() {
     );
 }
 
+/// 「자세히」에서 고친 `id` 도 이름에서 만든 `id` 와 같은 겹침 판정을 거친다: 대소문자만 다른 것, 남은 이 기기
+/// 덮어쓰기(`hotkeys.profiles.<id>`)가 있는 것은 칸 옆 오류다.
+#[test]
+fn an_edited_id_is_refused_like_a_made_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    runtime
+        .write_settings(Edit::Import(Change::SetKey {
+            path: KeyPath::parse("hotkeys.profiles.slack"),
+            value: Value::Null,
+        }))
+        .unwrap();
+    let before = stored(&runtime);
+    for id in ["Messenger", "slack", "SLACK"] {
+        let errors = rejected(edit(
+            &runtime,
+            ProfileEdit::Create {
+                name: "새 프로필".into(),
+                id: Some(id.into()),
+                copy_from: None,
+            },
+        ));
+        assert_eq!(
+            (errors[0].part.as_str(), errors[0].path.as_str()),
+            ("profiles", "id"),
+            "{id:?}"
+        );
+    }
+    assert!(stored(&runtime) == before);
+}
+
 /// 「새로」는 이름 하나만 받고 `id` 는 이름에서 만든다(config.md 「설정 화면: 프로필」). 겹치면 뒤에 번호다.
 #[test]
 fn create_makes_the_id_from_the_name() {

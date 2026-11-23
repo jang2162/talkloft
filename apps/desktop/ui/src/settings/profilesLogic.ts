@@ -145,6 +145,22 @@ export function moveAnnouncement(name: string, to: number, total: number): strin
   return `「${name}」${objectParticle(name)} ${total}개 중 ${to + 1}번째로 옮겼어요.`;
 }
 
+/**
+ * 프로필을 지운 뒤 고를 프로필(포커스도 그 행으로 간다): 지운 자리의 다음 것, 끝이었으면 앞의 것. 남은 것이 없으면 `null`
+ * (포커스는 「새로」로). `ids` 는 지우기 전 목록이다.
+ */
+export function selectionAfterDelete(ids: string[], deleted: string): string | null {
+  const at = ids.indexOf(deleted);
+  const rest = ids.filter((id) => id !== deleted);
+  if (rest.length === 0) return null;
+  return rest[Math.min(Math.max(at, 0), rest.length - 1)];
+}
+
+/** 프로필을 지운 뒤 화면 읽기 프로그램에 읽힐 문장. */
+export function deleteAnnouncement(name: string): string {
+  return `「${name}」${objectParticle(name)} 지웠어요.`;
+}
+
 /** 복제 작은 창의 처음 이름(작성자 판단). */
 export function copyName(profile: Pick<ProfileView, "id" | "name">): string {
   return `${profileName(profile)} 사본`;

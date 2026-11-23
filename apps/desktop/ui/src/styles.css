@@ -2772,8 +2772,8 @@ ol.profile-rows {
   background: var(--accent-soft);
 }
 
-/* 꺼진 프로필. 「꺼짐」 글자가 뜻을 전하고 흐림은 눈에만. */
-.profile-rows li.off .profile-pick-text {
+/* 꺼진 프로필. 「꺼짐」 글자가 뜻을 전하고 흐림은 눈에만 — 이름만 흐리고 「꺼짐」 줄은 --muted 그대로 둬 대비를 지킨다. */
+.profile-rows li.off .profile-pick-text b {
   opacity: 0.6;
 }
 

@@ -24,6 +24,7 @@ import {
   altArrowMove,
   copyName,
   createdId,
+  deleteAnnouncement,
   dialogErrors,
   dropSlot,
   dropTarget,
@@ -32,6 +33,7 @@ import {
   profileListLine,
   profileSummary,
   profileTextCommit,
+  selectionAfterDelete,
   wordsCommit,
 } from "./profilesLogic";
 import {
@@ -96,6 +98,8 @@ export function Profiles() {
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<ProfileTab>("target");
   const [dialog, setDialog] = useState<DialogState>(null);
+  // 목록에 넘길 포커스·알림(지운 뒤). `n` 이 바뀔 때마다 한 번 적용한다.
+  const [notice, setNotice] = useState<ListNotice | null>(null);
   const [installed, setInstalled] = useState<InstalledAppView[]>([]);
   const [below, setBelow] = useState<boolean | null>(null);
   useEffect(() => {
@@ -116,6 +120,19 @@ export function Profiles() {
       return result;
     });
 
+  // 지우기: 저장되면 같은 자리의 다음(끝이면 앞) 프로필을 고르고 그 행 단추로 포커스를 옮겨 알린다. 머리·메뉴는 다른 프로필로
+  // 다시 그려져 포커스를 돌려받을 단추가 사라지기 때문이다.
+  const remove = (profile: ProfileView) =>
+    void save("delete", { kind: "delete", id: profile.id }).then((result) => {
+      if (result.status !== "saved") return;
+      const next = selectionAfterDelete(
+        profiles.map((p) => p.id),
+        profile.id,
+      );
+      setSelected(next);
+      setNotice((prev) => ({ focus: next, text: deleteAnnouncement(profileName(profile)), n: (prev?.n ?? 0) + 1 }));
+    });
+
   return (
     <section className="profiles-screen">
       <div className="profiles">
@@ -127,6 +144,7 @@ export function Profiles() {
           onNew={() => setDialog({ copyFrom: null })}
           save={save}
           results={results}
+          notice={notice}
         />
         {current ? (
           <ProfileEditor
@@ -138,6 +156,7 @@ export function Profiles() {
             tab={tab}
             onTab={setTab}
             onCopy={() => setDialog({ copyFrom: current })}
+            onDelete={() => remove(current)}
             save={save}
             results={results}
             reread={read}
@@ -189,6 +208,9 @@ export function Profiles() {
 
 // --- 목록 ---------------------------------------------------------------------------------------
 
+/** 목록 밖에서 일어난 일(지우기)의 포커스 자리(`null` 이면 「새로」)와 알림 문장. */
+type ListNotice = { focus: string | null; text: string; n: number };
+
 /** 끄는 중인 행. `slot` 은 놓일 틈, `mids` 는 끌기를 시작할 때 잰 행마다의 세로 가운데다(원래 순서 기준). */
 type Drag = { id: string; from: number; slot: number; mids: number[]; pointer: number };
 
@@ -200,6 +222,7 @@ function ProfileList({
   onNew,
   save,
   results,
+  notice,
 }: {
   profiles: ProfileView[];
   installed: InstalledAppView[];
@@ -208,9 +231,18 @@ function ProfileList({
   onNew: () => void;
   save: Save;
   results: RowResults;
+  notice: ListNotice | null;
 }) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const [announce, setAnnounce] = useState("");
+  const newButton = useRef<HTMLButtonElement>(null);
+  const noticeN = notice?.n;
+  useEffect(() => {
+    if (!notice) return;
+    setAnnounce(notice.text);
+    (notice.focus != null ? picks.current.get(notice.focus) : newButton.current)?.focus();
+    // 알림 하나마다 한 번만 적용한다.
+  }, [noticeN]);
   const rows = useRef(new Map<string, HTMLLIElement | null>());
   const picks = useRef(new Map<string, HTMLButtonElement | null>());
   // 키보드로 옮긴 행에 포커스를 돌려준다(순서가 바뀌면 행이 DOM 에서 옮겨 가며 포커스를 잃을 수 있다).
@@ -279,7 +311,7 @@ function ProfileList({
     <div className="profile-list">
       <div className="profile-list-head">
         <h1>프로필</h1>
-        <button type="button" className="profile-new" onClick={onNew}>
+        <button ref={newButton} type="button" className="profile-new" onClick={onNew}>
           <Icon name="plus" />
           새로
         </button>
@@ -374,6 +406,7 @@ function ProfileEditor({
   tab,
   onTab,
   onCopy,
+  onDelete,
   save,
   results,
   reread,
@@ -385,6 +418,7 @@ function ProfileEditor({
   tab: ProfileTab;
   onTab: (tab: ProfileTab) => void;
   onCopy: () => void;
+  onDelete: () => void;
   save: Save;
   results: RowResults;
   reread: () => void;
@@ -392,7 +426,7 @@ function ProfileEditor({
   const summary = profileSummary(profile, installed, isMac);
   return (
     <div className="profile-editor">
-      <ProfileHead profile={profile} onCopy={onCopy} save={save} results={results} />
+      <ProfileHead profile={profile} onCopy={onCopy} onDelete={onDelete} save={save} results={results} />
       <p className="profile-summary">
         {summary.map((piece, i) =>
           piece.kind === "apps" ? (
@@ -422,11 +456,13 @@ function ProfileEditor({
 function ProfileHead({
   profile,
   onCopy,
+  onDelete,
   save,
   results,
 }: {
   profile: ProfileView;
   onCopy: () => void;
+  onDelete: () => void;
   save: Save;
   results: RowResults;
 }) {
@@ -482,7 +518,7 @@ function ProfileHead({
           label={profile.enabled ? "켜짐" : "꺼짐"}
           onChange={(enabled) => void save("enabled", { kind: "set_enabled", id, enabled })}
         />
-        <ProfileMenu profile={profile} onCopy={onCopy} save={save} />
+        <ProfileMenu profile={profile} onCopy={onCopy} onDelete={onDelete} save={save} />
       </div>
       {notes.map((note, i) => (
         <RowNoteView key={i} note={note} />
@@ -498,9 +534,21 @@ function SavedMark({ results, fields }: { results: RowResults; fields: string[] 
 
 /**
  * `⋯` 메뉴: 복제, 기본 프로필로(또는 해제), 아이콘, 기본 색으로, 지우기. 지우기는 메뉴 안에서 확인 문구(D-49 그대로)가 든 확인
- * 단계까지 간다. `Esc`·바깥을 누르면 닫고, 위아래 화살표로 항목을 옮긴다.
+ * 단계까지 간다(처음 포커스는 「그만두기」 — 습관적인 `Enter` 한 번으로 지워지지 않게). `Esc`·바깥을 누르거나 `Tab` 으로
+ * 포커스가 메뉴 밖으로 나가면 닫고, 위아래 화살표로 항목을 옮긴다. 아이콘 칸은 닫히기 전에 고친 값을 저장한다(칸을 떠날 때
+ * 저장).
  */
-function ProfileMenu({ profile, onCopy, save }: { profile: ProfileView; onCopy: () => void; save: Save }) {
+function ProfileMenu({
+  profile,
+  onCopy,
+  onDelete,
+  save,
+}: {
+  profile: ProfileView;
+  onCopy: () => void;
+  onDelete: () => void;
+  save: Save;
+}) {
   const id = profile.id;
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<"menu" | "icon" | "delete">("menu");
@@ -514,7 +562,13 @@ function ProfileMenu({ profile, onCopy, save }: { profile: ProfileView; onCopy: 
   };
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: PointerEvent) => !box.current?.contains(e.target as Node) && close(false);
+    const onDown = (e: PointerEvent) => {
+      if (box.current?.contains(e.target as Node)) return;
+      // 칸을 떼어 내기 전에 포커스를 풀어 아이콘 칸의 `onBlur`(저장)가 먼저 돌게 한다.
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && box.current?.contains(active)) active.blur();
+      close(false);
+    };
     window.addEventListener("pointerdown", onDown);
     // 열면 첫 항목에 포커스를 둔다.
     box.current?.querySelector<HTMLElement>("[role=menuitem], [data-autofocus]")?.focus();
@@ -538,7 +592,16 @@ function ProfileMenu({ profile, onCopy, save }: { profile: ProfileView; onCopy: 
     void save(field, edit);
   };
   return (
-    <div className="menu-box" ref={box} onKeyDown={onKeyDown}>
+    <div
+      className="menu-box"
+      ref={box}
+      onKeyDown={onKeyDown}
+      onBlur={(e) => {
+        // `Tab` 으로 메뉴 밖의 요소로 나가면 닫는다. 단계가 바뀌며 포커스 요소가 떨어질 때(받는 쪽 없음)는 닫지 않는다.
+        const to = e.relatedTarget;
+        if (open && to instanceof Node && !e.currentTarget.contains(to)) close(false);
+      }}
+    >
       <button
         ref={toggle}
         type="button"
@@ -603,7 +666,11 @@ function ProfileMenu({ profile, onCopy, save }: { profile: ProfileView; onCopy: 
               value={profile.icon}
               onCommit={(draft) => {
                 const icon = profileTextCommit(draft, profile.icon);
-                if (icon != null) run({ kind: "set_icon", id, icon: icon || null }, "icon");
+                if (icon == null) return;
+                // `Enter` 면 `⋯` 로 포커스를 돌려주고, 칸을 떠나 저장할 때는 포커스가 이미 간 곳을 건드리지 않는다.
+                const entered = document.activeElement instanceof HTMLInputElement && box.current?.contains(document.activeElement);
+                close(Boolean(entered));
+                void save("icon", { kind: "set_icon", id, icon: icon || null });
               }}
             />
           </label>
@@ -614,10 +681,17 @@ function ProfileMenu({ profile, onCopy, save }: { profile: ProfileView; onCopy: 
         <div className="menu menu-form" id={menu} role="alertdialog" aria-label="프로필 지우기 확인">
           <p>{deleteConfirmText(profile)}</p>
           <div className="actions">
-            <button type="button" className="danger" data-autofocus onClick={() => run({ kind: "delete", id }, "delete")}>
+            <button
+              type="button"
+              className="danger"
+              onClick={() => {
+                close(false);
+                onDelete();
+              }}
+            >
               지우기
             </button>
-            <button type="button" className="secondary" onClick={() => setStep("menu")}>
+            <button type="button" className="secondary" data-autofocus onClick={() => setStep("menu")}>
               그만두기
             </button>
           </div>
@@ -1137,6 +1211,10 @@ function CreateDialog({
   const [idTouched, setIdTouched] = useState(false);
   const [details, setDetails] = useState(false);
   const [errors, setErrors] = useState<ReturnType<typeof dialogErrors> | null>(null);
+  // 보낸 요청이 돌아오기 전에는 다시 보내지 않는다 — 둘째 요청은 갱신된 목록으로 `id` 를 다시 만들어 프로필이 둘 생긴다.
+  // 상태는 다음 그리기까지 바뀌지 않아 연달아 온 제출을 못 막으므로 막기는 ref 로, 단추 모양은 상태로 한다.
+  const [pending, setPending] = useState(false);
+  const sending = useRef(false);
   const nameError = useId();
   const idError = useId();
   const copyFrom = state?.copyFrom ?? null;
@@ -1149,6 +1227,8 @@ function CreateDialog({
       setIdTouched(false);
       setDetails(false);
       setErrors(null);
+      setPending(false);
+      sending.current = false;
       el.showModal();
     } else if (!state && el.open) {
       el.close();
@@ -1157,6 +1237,11 @@ function CreateDialog({
   // 「자세히」의 `id` 미리보기: 사용자가 고치기 전까지 이름을 따라간다. 늦게 온 답은 버린다.
   useEffect(() => {
     if (!state || idTouched) return;
+    // 이름이 비면 만들 수 없으므로(이름 칸 오류) 미리보기도 비운다.
+    if (!name.trim()) {
+      setId("");
+      return;
+    }
     let live = true;
     void commands.profileIdForName(name).then((r) => live && r.status === "ok" && setId(r.data));
     return () => {
@@ -1169,12 +1254,17 @@ function CreateDialog({
         method="dialog"
         onSubmit={(e) => {
           e.preventDefault();
+          if (sending.current) return;
+          sending.current = true;
+          setPending(true);
           void onCreate({
             kind: "create",
             name,
             id: idTouched ? id : null,
             copy_from: copyFrom?.id ?? null,
           }).then((result) => {
+            sending.current = false;
+            setPending(false);
             const found = dialogErrors(result);
             setErrors(found);
             if (found.id) setDetails(true);
@@ -1229,7 +1319,9 @@ function CreateDialog({
           <button type="button" className="secondary" onClick={onClose}>
             그만두기
           </button>
-          <button type="submit">{copyFrom ? "복제" : "만들기"}</button>
+          <button type="submit" disabled={pending} aria-busy={pending || undefined}>
+            {copyFrom ? "복제" : "만들기"}
+          </button>
         </div>
       </form>
     </dialog>

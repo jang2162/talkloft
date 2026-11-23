@@ -6,6 +6,7 @@ import {
   altArrowMove,
   copyName,
   createdId,
+  deleteAnnouncement,
   dialogErrors,
   dropSlot,
   dropTarget,
@@ -16,6 +17,7 @@ import {
   profileListLine,
   profileSummary,
   profileTextCommit,
+  selectionAfterDelete,
   summaryText,
   wordsCommit,
 } from "./profilesLogic.ts";
@@ -229,4 +231,16 @@ test("작은 창의 오류: 이름·id 칸 옆과 그 밖", () => {
     other: ["프로필 profiles[3].match: ?"],
   });
   assert.deepEqual(dialogErrors({ status: "error", error: { kind: "starting" } }).other.length, 1);
+});
+
+test("지운 뒤 고를 프로필: 같은 자리의 다음 것, 끝이면 앞의 것, 없으면 없음", () => {
+  assert.equal(selectionAfterDelete(["a", "b", "c"], "b"), "c");
+  assert.equal(selectionAfterDelete(["a", "b", "c"], "c"), "b");
+  assert.equal(selectionAfterDelete(["a"], "a"), null);
+  assert.equal(selectionAfterDelete(["a", "b"], "x"), "a");
+});
+
+test("지움 알림: 화면 읽기 프로그램에 읽힐 문장", () => {
+  assert.equal(deleteAnnouncement("Slack"), "「Slack」을 지웠어요.");
+  assert.equal(deleteAnnouncement("메신저"), "「메신저」를 지웠어요.");
 });

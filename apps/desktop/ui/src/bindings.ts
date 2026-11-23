@@ -384,6 +384,7 @@ export type CommandReason =
 export type ConfigReloaded = {
 	applied: boolean,
 	messages: string[],
+	source: ReloadSource,
 };
 
 /**  내용 디버그 모드 상태. 바뀌면 `content-debug-status` 이벤트로도 간다. */
@@ -1249,6 +1250,16 @@ export type RecordedHotkey =
 { kind: "keys"; keys: string } | 
 /**  Escape 를 눌렀거나 화면이 취소했다. */
 { kind: "cancelled" } | { kind: "timed_out" };
+
+/**
+ *  설정이 바뀐 출처. 설정 창은 창 밖에서 온 변경만 토스트로 알린다 — 창 안에서 쓴 것은 그 결과를 쓴 화면이 칸 옆에
+ *  보인다(config.md 「설정 창의 틀」).
+ */
+export type ReloadSource = 
+/**  이 앱의 쓰기 경로(설정 화면·첫 실행 안내·가져오기·되돌리기·내용 디버그 버튼)와 API 키를 바꾼 뒤의 다시 읽기. */
+"window" | 
+/**  다른 프로세스(CLI 등)가 설정 DB에 커밋한 것을 설정 감시가 읽었다. */
+"outside";
 
 /**  연결 확인 결과(config.md 「설정 화면: 음성 인식(STT) 방식」). 화면이 문구를 고른다. */
 export type RemoteCheck = 

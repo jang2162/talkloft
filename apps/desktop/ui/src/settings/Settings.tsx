@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { commands, events, type Readiness, ROUTES, type ScreenView } from "../bindings";
+import { commands, events, type Readiness, ROUTES } from "../bindings";
 import { commandErrorText, keyLabel } from "../format";
 import { ApiKeys } from "./ApiKeys";
 import { Dictionary } from "./Dictionary";
@@ -15,7 +15,6 @@ import { go, Header, isMac, ReadinessList, useReadiness } from "./shared";
 import { Transfer } from "./Transfer";
 import { Diagnostics, Troubleshoot } from "./Troubleshoot";
 import { Icon, NavCount, StatusDot, Toast } from "./ui";
-import { SCREEN_SAVED } from "./useScreen";
 
 type Unreadable = NonNullable<Awaited<ReturnType<typeof commands.settingsUnreadable>>>;
 
@@ -37,8 +36,8 @@ function useRoute(): Route {
 }
 
 /**
- * 내비 아래에 늘 보일 녹음 단축키. 화면 값(`settings_screen`)에서 읽고, 다른 곳에서 바뀌면(`config-reloaded`), 칸을 저장하면
- * (`SCREEN_SAVED`), 준비 상태가 바뀌거나(첫 실행 안내의 연습 단계) 절을 옮기면 다시 읽는다.
+ * 내비 아래에 늘 보일 녹음 단축키. 화면 값(`settings_screen`)에서 읽고, 설정이 바뀔 때마다(`config-reloaded` 는 창 안의
+ * 쓰기에도 온다) 절을 옮길 때 다시 읽는다.
  */
 function useRecordHotkey(route: Route): string | null {
   const [keys, setKeys] = useState<string | null>(null);
@@ -48,23 +47,22 @@ function useRecordHotkey(route: Route): string | null {
     });
   }, []);
   useEffect(() => {
-    const onSaved = (e: Event) => setKeys(recordHotkey((e as CustomEvent<ScreenView>).detail.hotkeys));
-    window.addEventListener(SCREEN_SAVED, onSaved);
-    const offs = [events.configReloaded.listen(read), events.readinessChanged.listen(read)];
-    return () => {
-      window.removeEventListener(SCREEN_SAVED, onSaved);
-      for (const off of offs) void off.then((f) => f());
-    };
+    const off = events.configReloaded.listen(read);
+    return () => void off.then((f) => f());
   }, [read]);
   useEffect(read, [read, route.section]);
   return keys;
 }
 
-/** `config-reloaded` 를 창 아래 토스트로. 진단 줄이 없는 것만 `RELOAD_TOAST_MS` 뒤 저절로 닫힌다. */
+/** 창 밖에서 온 `config-reloaded` 를 창 아래 토스트로(`reloadToast`). 진단 줄이 없는 것만 `RELOAD_TOAST_MS` 뒤 닫힌다. */
 function useReloadToast(): [ReloadToast | null, () => void] {
   const [toast, setToast] = useState<ReloadToast | null>(null);
   useEffect(() => {
-    const off = events.configReloaded.listen((e) => setToast(reloadToast(e.payload)));
+    // 창 안의 쓰기는 지금 떠 있는 토스트를 건드리지 않는다(`null` 로 덮어 닫지 않게).
+    const off = events.configReloaded.listen((e) => {
+      const next = reloadToast(e.payload);
+      if (next) setToast(next);
+    });
     return () => void off.then((f) => f());
   }, []);
   useEffect(() => {
@@ -175,7 +173,7 @@ export function Settings() {
           <Home readiness={readiness} />
         )}
       </main>
-      {toast && <Toast toast={toast} onClose={closeToast} />}
+      <Toast toast={toast} onClose={closeToast} />
     </div>
   );
 }

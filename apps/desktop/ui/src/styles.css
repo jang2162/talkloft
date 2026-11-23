@@ -109,7 +109,8 @@ body.preview-window {
 /*
  * 설정 창의 중립색은 보라 쪽으로 살짝 기울인다(D-68 「유지」, 값은 시안의 `.A`). 알약·미리보기 창도 --line·--panel 등을
  * 쓰므로 :root 를 고치지 않고 설정 창 body 에서만 덮어 쓴다 — 그 창들의 모양은 묶음 H 가 정한다.
- * 글자에 쓰는 --muted 는 --bg·--panel·--side 위에서 4.5:1 이상이다. 시안의 흐린 글자색(#8b889a)은 바탕 위에서 3.2:1 이라 쓰지 않는다.
+ * 글자에 쓰는 --muted 는 --bg·--panel·--side 위에서 4.5:1 이상이다. --line 은 카드·줄 구분선이라 옅고, 조작하는 칸의 테두리
+ * (입력 칸·분할 버튼)는 비텍스트 기준 3:1 을 넘는 --line-strong 을 쓴다(밝음 3.15~3.63, 다크 3.51~3.99:1). 시안의 흐린 글자색(#8b889a)은 바탕 위에서 3.2:1 이라 쓰지 않는다.
  */
 body.settings-window {
   --bg: #f7f7fa;
@@ -118,7 +119,9 @@ body.settings-window {
   --fg: #18171f;
   --muted: #5c5a6a;
   --line: #e6e4ee;
+  --line-strong: #878497;
   --shadow: 0 1px 2px rgba(24, 23, 31, 0.06), 0 6px 20px rgba(24, 23, 31, 0.08);
+  --sidebar-w: 184px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -129,13 +132,14 @@ body.settings-window {
     --fg: #eeedf3;
     --muted: #a6a3b4;
     --line: #302e39;
+    --line-strong: #75728a;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.45);
   }
 }
 
 .shell {
   display: grid;
-  grid-template-columns: 184px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   min-height: 100vh;
 }
 
@@ -1843,6 +1847,14 @@ button.profile-pick {
   margin: 0 4px 4px 0;
 }
 
+/* 설정 창의 입력 칸 테두리. 알약·미리보기 창은 그대로 --line 이다. */
+body.settings-window input[type="text"],
+body.settings-window input[type="password"],
+body.settings-window select,
+body.settings-window textarea {
+  border-color: var(--line-strong);
+}
+
 /* --- 공통 부품 (settings/ui.tsx, config.md 「설정 창의 틀」) ------------------------------------- */
 
 .icon {
@@ -2035,7 +2047,7 @@ button.icon-button:hover {
   flex-wrap: wrap;
   gap: 2px;
   padding: 2px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   background: var(--bg);
 }
@@ -2057,13 +2069,22 @@ button.icon-button:hover {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
 }
 
+/* 토스트 자리는 늘 그려 두므로(ui.tsx 「Toast」) 셸 그리드에 칸을 만들지 않게 띄워 둔다. */
+.toast-region {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 0;
+  height: 0;
+}
+
 .toast {
   position: fixed;
-  left: calc(50% + 92px);
+  left: calc(50% + var(--sidebar-w) / 2);
   bottom: 20px;
   transform: translateX(-50%);
   width: max-content;
-  max-width: min(560px, calc(100vw - 184px - 32px));
+  max-width: min(560px, calc(100vw - var(--sidebar-w) - 32px));
   padding: 8px 8px 8px 14px;
   border-radius: 10px;
   border: 1px solid var(--line);

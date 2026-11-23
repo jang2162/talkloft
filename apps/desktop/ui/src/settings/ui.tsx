@@ -187,7 +187,8 @@ export function Tabs<T extends string>({
           type="button"
           role="tab"
           id={`${idPrefix}-tab-${tab.id}`}
-          aria-controls={`${idPrefix}-panel-${tab.id}`}
+          // 쓰는 쪽은 고른 탭의 패널만 그리므로, 없는 패널을 가리키지 않게 고른 탭에만 붙인다.
+          aria-controls={tab.id === current ? `${idPrefix}-panel-${tab.id}` : undefined}
           aria-selected={tab.id === current}
           tabIndex={tab.id === current ? 0 : -1}
           onClick={() => onChange(tab.id)}
@@ -208,7 +209,10 @@ export function TabPanel({ idPrefix, id, children }: { idPrefix: string; id: str
   );
 }
 
-/** 2~4개 중 하나를 고르는 분할 버튼. 고르면 바로 `onChange`(저장)다. 라디오 묶음처럼 좌우로 옮긴다. */
+/**
+ * 2~4개 중 하나를 고르는 분할 버튼. 고르면 바로 `onChange`(저장)다. 화살표는 포커스만 옮기고 Space·Enter 로 고른다 — 고르기가
+ * 곧 저장이라, 라디오처럼 화살표마다 고르면 지나가는 값이 차례로 설정 DB에 쓰인다.
+ */
 export function Split<T extends string>({
   options,
   value,
@@ -226,7 +230,6 @@ export function Split<T extends string>({
     const next = tabKeyTarget(key, index, options.length);
     if (next == null) return;
     e.preventDefault();
-    onChange(options[next].value);
     refs.current[next]?.focus();
   };
   // 고른 것이 목록에 없으면(모르는 값) 첫 칸이 Tab 순서를 받는다.
@@ -253,17 +256,23 @@ export function Split<T extends string>({
   );
 }
 
-/** 창 아래 토스트. 고정이 아닌 것은 부르는 쪽이 `RELOAD_TOAST_MS` 뒤 지운다. 진단 줄은 CLI 와 같은 모양 그대로 붙인다. */
-export function Toast({ toast, onClose }: { toast: ReloadToast; onClose: () => void }) {
-  const icon: IconName = toast.tone === "ok" ? "check" : "alert";
+/**
+ * 창 아래 토스트 자리. 자리(live region)는 늘 그려 두고 안의 내용만 바꾼다 — 새로 붙은 live region 은 읽지 않는 보조기술이
+ * 있다. 고정이 아닌 것은 부르는 쪽이 `RELOAD_TOAST_MS` 뒤 지운다. 진단 줄은 CLI 와 같은 모양 그대로 붙인다.
+ */
+export function Toast({ toast, onClose }: { toast: ReloadToast | null; onClose: () => void }) {
   return (
-    <div className={`toast tone-${toast.tone}`} role={toast.tone === "error" ? "alert" : "status"}>
-      <div className="toast-head">
-        <Icon name={icon} className="toast-icon" />
-        <span>{toast.text}</span>
-        <IconButton icon="x" label="알림 닫기" onClick={onClose} />
-      </div>
-      {toast.details.length > 0 && <pre>{toast.details.join("\n")}</pre>}
+    <div className="toast-region" role="status">
+      {toast && (
+        <div className={`toast tone-${toast.tone}`} role={toast.tone === "error" ? "alert" : undefined}>
+          <div className="toast-head">
+            <Icon name={toast.tone === "ok" ? "check" : "alert"} className="toast-icon" />
+            <span>{toast.text}</span>
+            <IconButton icon="x" label="알림 닫기" onClick={onClose} />
+          </div>
+          {toast.details.length > 0 && <pre>{toast.details.join("\n")}</pre>}
+        </div>
+      )}
     </div>
   );
 }

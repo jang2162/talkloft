@@ -294,6 +294,18 @@ pub struct ReadinessChanged(pub crate::readiness::Readiness);
 pub struct ConfigReloaded {
     pub applied: bool,
     pub messages: Vec<String>,
+    pub source: ReloadSource,
+}
+
+/// 설정이 바뀐 출처. 설정 창은 창 밖에서 온 변경만 토스트로 알린다 — 창 안에서 쓴 것은 그 결과를 쓴 화면이 칸 옆에
+/// 보인다(config.md 「설정 창의 틀」).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ReloadSource {
+    /// 이 앱의 쓰기 경로(설정 화면·첫 실행 안내·가져오기·되돌리기·내용 디버그 버튼)와 API 키를 바꾼 뒤의 다시 읽기.
+    Window,
+    /// 다른 프로세스(CLI 등)가 설정 DB에 커밋한 것을 설정 감시가 읽었다.
+    Outside,
 }
 
 /// 결과를 고친 곳(`correction.source`).
@@ -316,5 +328,23 @@ mod tests {
         })
         .unwrap();
         assert_eq!(value, serde_json::json!({ "utterance_id": "01JTEST" }));
+    }
+
+    /// 화면은 `source` 로 토스트를 가른다(config.md 「설정 창의 틀」): 창 밖에서 온 변경만 토스트로 보인다.
+    #[test]
+    fn config_reloaded_says_where_the_change_came_from() {
+        let value = |source| {
+            serde_json::to_value(ConfigReloaded {
+                applied: true,
+                messages: vec![],
+                source,
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            value(ReloadSource::Window),
+            serde_json::json!({ "applied": true, "messages": [], "source": "window" })
+        );
+        assert_eq!(value(ReloadSource::Outside)["source"], "outside");
     }
 }

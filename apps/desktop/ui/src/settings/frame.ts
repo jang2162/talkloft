@@ -57,10 +57,12 @@ export const RELOAD_TOAST_MS = 4000;
 export type ReloadToast = { tone: Tone; text: string; details: string[]; sticky: boolean };
 
 /**
- * `config-reloaded` 를 창 아래 토스트로. 진단 줄이 있는 알림(적용하지 못함·경고)은 사람이 읽어야 하므로 닫을 때까지 남고,
- * 깨끗한 성공만 저절로 사라진다(config.md 「설정 창의 틀」).
+ * `config-reloaded` 를 창 아래 토스트로. 창 밖(CLI 등)에서 온 변경만 알린다 — 창 안에서 쓴 것은 그 결과를 쓴 화면이 칸
+ * 옆에 보이므로 `null`(D-68 「저장 방식은 하나다」). 진단 줄이 있는 알림(적용하지 못함·경고)은 사람이 읽어야 하므로 닫을
+ * 때까지 남고, 깨끗한 성공만 저절로 사라진다(config.md 「설정 창의 틀」).
  */
-export function reloadToast(reloaded: ConfigReloaded): ReloadToast {
+export function reloadToast(reloaded: ConfigReloaded): ReloadToast | null {
+  if (reloaded.source !== "outside") return null;
   const details = reloaded.messages;
   if (!reloaded.applied) {
     return {

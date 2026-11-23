@@ -72,7 +72,7 @@ test("바뀜은 설정 DB에 사용자 값이 있을 때만", () => {
 });
 
 test("설정 반영 토스트: 깨끗한 성공만 저절로 사라진다", () => {
-  assert.deepEqual(reloadToast({ applied: true, messages: [] }), {
+  assert.deepEqual(reloadToast({ applied: true, messages: [], source: "outside" }), {
     tone: "ok",
     text: "바뀐 설정을 적용했어요.",
     details: [],
@@ -81,18 +81,30 @@ test("설정 반영 토스트: 깨끗한 성공만 저절로 사라진다", () =
 });
 
 test("설정 반영 토스트: 경고가 붙으면 적용했어도 닫을 때까지 남는다", () => {
-  const toast = reloadToast({ applied: true, messages: ["config.yaml:3:1: warning: logging.content_debug_until: x"] });
+  const toast = reloadToast({
+    applied: true,
+    messages: ["config.yaml:3:1: warning: logging.content_debug_until: x"],
+    source: "outside",
+  });
+  assert.ok(toast);
   assert.equal(toast.tone, "warn");
   assert.equal(toast.sticky, true);
   assert.deepEqual(toast.details, ["config.yaml:3:1: warning: logging.content_debug_until: x"]);
 });
 
 test("설정 반영 토스트: 적용하지 못했으면 오류로 남는다", () => {
-  const toast = reloadToast({ applied: false, messages: ["m"] });
+  const toast = reloadToast({ applied: false, messages: ["m"], source: "outside" });
+  assert.ok(toast);
   assert.equal(toast.tone, "error");
   assert.equal(toast.sticky, true);
   assert.match(toast.text, /적용하지 않았어요/);
-  assert.equal(reloadToast({ applied: false, messages: [] }).sticky, true);
+  assert.equal(reloadToast({ applied: false, messages: [], source: "outside" })?.sticky, true);
+});
+
+test("창 안에서 저장한 것은 토스트를 띄우지 않는다(결과는 칸 옆에), 경고·오류여도", () => {
+  assert.equal(reloadToast({ applied: true, messages: [], source: "window" }), null);
+  assert.equal(reloadToast({ applied: true, messages: ["w"], source: "window" }), null);
+  assert.equal(reloadToast({ applied: false, messages: ["e"], source: "window" }), null);
 });
 
 test("시간 값: 저장 체크 1.5초, 토스트 4초", () => {

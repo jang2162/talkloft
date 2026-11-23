@@ -32,7 +32,7 @@ use crate::commands::CommandError;
 use crate::content_debug::{self, ContentDebugStatus};
 use crate::diagnostics::{self, AppFacts};
 use crate::dictation::{ConfiguredLlm, Context, Dictation, Ports};
-use crate::events::{ConfigReloaded, ReadinessChanged, route};
+use crate::events::{ConfigReloaded, ReadinessChanged, ReloadSource, route};
 use crate::model_setup::{self, DownloadJob, ModelDownload, ModelProblem};
 use crate::onboarding::OnboardingStore;
 use crate::readiness::{self, ModelState, Readiness, ReadinessInput};
@@ -441,7 +441,7 @@ impl Services {
         let _reloading = lock(&self.reload_lock);
         let before = self.runtime.assembly();
         let outcome = self.runtime.poll_settings()?;
-        Some(self.after_settings_change(&before, &outcome))
+        Some(self.after_settings_change(&before, &outcome, ReloadSource::Outside))
     }
 
     /// 쓰기 경로(config.md 「쓰기 경로」). 설정 화면·첫 실행 안내·내용 디버그 버튼·가져오기가 이것을 부른다. 커밋한 뒤
@@ -450,7 +450,7 @@ impl Services {
         let _reloading = lock(&self.reload_lock);
         let before = self.runtime.assembly();
         let written = self.runtime.write_settings(edit)?;
-        self.after_settings_change(&before, &written.outcome);
+        self.after_settings_change(&before, &written.outcome, ReloadSource::Window);
         Ok(written)
     }
 
@@ -460,13 +460,18 @@ impl Services {
         let _reloading = lock(&self.reload_lock);
         let before = self.runtime.assembly();
         let outcome = self.runtime.reload();
-        self.after_settings_change(&before, &outcome);
+        self.after_settings_change(&before, &outcome, ReloadSource::Window);
     }
 
     /// 실행 중 설정이 바뀐 뒤(또는 바꾸지 못한 뒤)의 후처리. 바꿨으면 단축키 목록을 넘기고(녹음·처리 중이면 끝난 뒤
     /// 등록한다, `Hotkeys::set_bindings`), 기본 STT 가 바뀌었으면 다시 올리고, 내용 디버그 끝 시각을 새 값으로 바꾼다
     /// (logging.md 「내용 디버그 모드」). 진행 중인 발화는 시작할 때 받은 구성을 끝까지 쓴다.
-    fn after_settings_change(&self, before: &Assembly, outcome: &ReloadOutcome) -> ConfigReloaded {
+    fn after_settings_change(
+        &self,
+        before: &Assembly,
+        outcome: &ReloadOutcome,
+        source: ReloadSource,
+    ) -> ConfigReloaded {
         let shell = self.app.state::<Shell>();
         let applied = outcome.applied;
         let messages = crate::reload::apply_outcome(&self.runtime, outcome, |config| {
@@ -493,7 +498,11 @@ impl Services {
             }
         }
         tracing::info!(applied, messages = messages.len(), "settings changed");
-        let event = ConfigReloaded { applied, messages };
+        let event = ConfigReloaded {
+            applied,
+            messages,
+            source,
+        };
         let _ = event.clone().emit(&self.app);
         self.refresh_readiness();
         self.refresh_content_debug();

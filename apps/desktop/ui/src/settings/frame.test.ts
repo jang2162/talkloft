@@ -5,6 +5,7 @@ import { ROUTES } from "../bindings.ts";
 import {
   isChanged,
   contentWidth,
+  frameOf,
   NAV_GROUPS,
   navCountText,
   RELOAD_TOAST_MS,
@@ -134,4 +135,12 @@ test("녹음 단축키: record 칸의 키, 없으면 null", () => {
   );
   assert.equal(recordHotkey([{ action: "record", keys: null, origin: "stored" }]), null);
   assert.equal(recordHotkey([]), null);
+});
+
+test("설정 도우미는 내비를 숨긴 전용 틀, 나머지는 내비 틀", () => {
+  assert.equal(frameOf({ section: "onboarding", step: null }), "wizard");
+  assert.equal(frameOf({ section: "onboarding", step: "permissions" }), "wizard");
+  assert.equal(frameOf({ section: "home" }), "nav");
+  assert.equal(frameOf({ section: "settings" }), "nav");
+  assert.equal(frameOf({ section: "edit", id: "x", source: "fix_last" }), "nav");
 });

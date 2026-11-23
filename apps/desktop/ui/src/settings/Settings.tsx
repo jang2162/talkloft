@@ -4,7 +4,7 @@ import { commandErrorText, keyLabel } from "../format";
 import { ApiKeys } from "./ApiKeys";
 import { Dictionary } from "./Dictionary";
 import { Editor } from "./Editor";
-import { contentWidth, NAV_GROUPS, RELOAD_TOAST_MS, recordHotkey, type ReloadToast, reloadToast } from "./frame";
+import { contentWidth, frameOf, NAV_GROUPS, RELOAD_TOAST_MS, recordHotkey, type ReloadToast, reloadToast } from "./frame";
 import { History } from "./History";
 import { Home } from "./Home";
 import { hrefOf, parseRoute, readinessSummary, type Route, sectionOf } from "./logic";
@@ -106,6 +106,16 @@ export function Settings() {
     );
   }
 
+  // 설정 도우미는 내비를 숨긴 전용 틀이다(`frameOf`). 창 밖 변경 토스트는 여기서도 보인다.
+  if (frameOf(route) === "wizard" && route.section === "onboarding") {
+    return (
+      <>
+        <Onboarding step={route.step} readiness={readiness} />
+        <Toast toast={toast} onClose={closeToast} />
+      </>
+    );
+  }
+
   const section = sectionOf(route);
   const summary = readinessSummary(readiness);
   return (
@@ -150,9 +160,7 @@ export function Settings() {
         </a>
       </nav>
       <main className={`content content-${contentWidth(route)}`}>
-        {route.section === "onboarding" ? (
-          <Onboarding step={route.step} readiness={readiness} />
-        ) : route.section === "history" ? (
+        {route.section === "history" ? (
           // 통계에서 다른 앱·프로필로 넘어오면 머리의 거르기를 새로 잡는다.
           <History key={JSON.stringify(route.filter ?? null)} filter={route.filter} attention={attention} />
         ) : route.section === "stats" ? (

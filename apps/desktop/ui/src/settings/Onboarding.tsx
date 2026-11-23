@@ -14,6 +14,7 @@ import {
   type OnboardingPick,
   type OnboardingState,
   type OnboardingStep,
+  type Permission,
   type Permissions,
   type PracticeInfo,
   type Readiness,
@@ -34,11 +35,11 @@ import {
   type Load,
   lowSpecOffer,
   type MicRequest,
-  microphoneAction,
   modelFileText,
   offerRestartForAccessibility,
   onboardingRoute,
   permissionsJustGranted,
+  permissionCard,
   permissionView,
   pickResultView,
   practiceOpen,
@@ -50,12 +51,16 @@ import {
   type SettingsTrip,
   singleFlight,
   STEP_TITLES,
+  stepMark,
   stepNav,
+  stepProgress,
   stepsToShow,
   withMicRequest,
 } from "./logic";
 import { NotFound } from "./Cleanup";
 import { HotkeyRecorder } from "./HotkeyRecorder";
+import type { IconName } from "./iconPaths";
+import { LevelBars } from "./Preferences";
 import { dictationRecording, LEVEL_PREVIEW_QUEUE, levelPreviewController } from "./prefsLogic";
 import {
   API_TRANSMISSION_TEXT,
@@ -70,6 +75,7 @@ import {
   lowMemoryWarning,
 } from "./screen";
 import { Badge, ErrorState, go, isMac, Loading, ReadinessList } from "./shared";
+import { Group, Icon, Row, RowNoteView, Split, Switch } from "./ui";
 
 /**
  * 첫 실행 안내(onboarding.md 「단계」 1~8). 모든 단계는 건너뛸 수 있다.
@@ -89,6 +95,7 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
   const steps = stepsToShow(state, readiness);
   const { current, index, prev, next } = stepNav(steps, step);
   const statusOf = (s: OnboardingStep) => state?.steps.find((v) => v.step === s)?.status ?? null;
+  const progress = stepProgress(index, steps.length);
 
   // 진행 기록이 돌아왔을 때 아직 그 단계인지 본다(`recordThenAdvance`). 다시 그릴 때마다 새로 맞춘다.
   const currentNow = useRef(current);
@@ -112,59 +119,88 @@ export function Onboarding({ step, readiness }: { step: string | null; readiness
     go(ROUTES.home);
   };
 
+  // 단계를 옮기면 내용 칸을 맨 위부터 보인다(동작 줄은 고정이라 스크롤과 따로 논다).
+  const body = useRef<HTMLDivElement>(null);
+  // `scrollTo` 를 그대로 돌려주지 않는다 — 그것이 Promise 를 내는 브라우저에서는 React 가 정리 함수로 부르다 깨진다.
+  useEffect(() => {
+    body.current?.scrollTo({ top: 0 });
+  }, [current]);
+
   return (
-    <section className="onboarding">
-      <ol className="stepper" aria-label="안내 단계">
-        {steps.map((s, i) => {
-          const status = statusOf(s);
-          return (
-            <li key={s} className={s === current ? "current" : status ?? undefined}>
-              <a href={hrefOf(onboardingRoute(s))} aria-current={s === current ? "step" : undefined}>
-                <span className="step-no" aria-hidden>
-                  {status === "done" && s !== current ? "✓" : i + 1}
-                </span>
-                <span className="step-title">{STEP_TITLES[s]}</span>
-                {status === "skipped" && <span className="step-note">건너뜀</span>}
-              </a>
-            </li>
-          );
-        })}
-      </ol>
-
-      <div className="step-panel">
-        <p className="step-count">
-          {index + 1} / {steps.length}
+    <div className="wizard">
+      <aside className="wizard-side">
+        <p className="brand">
+          <span className="brand-mark">
+            <Icon name="mic" />
+          </span>
+          시작하기
         </p>
-        <h1>{STEP_TITLES[current]}</h1>
-        <Step step={current} readiness={readiness} onGranted={() => void finish("done")} />
-      </div>
+        <ol className="wizard-steps" aria-label="안내 단계">
+          {steps.map((s, i) => {
+            const mark = stepMark(s, current, statusOf(s));
+            return (
+              <li key={s} className={`step-${mark}`}>
+                <a href={hrefOf(onboardingRoute(s))} aria-current={mark === "current" ? "step" : undefined}>
+                  <span className="step-no" aria-hidden="true">
+                    {mark === "done" ? <Icon name="check" /> : i + 1}
+                  </span>
+                  <span className="step-title">{STEP_TITLES[s]}</span>
+                  {mark === "done" && <span className="visually-hidden">마침</span>}
+                  {mark === "skipped" && <span className="step-note">건너뜀</span>}
+                </a>
+              </li>
+            );
+          })}
+        </ol>
+      </aside>
 
-      <div className="step-actions">
-        {prev ? (
-          <a className="button-link" href={hrefOf(onboardingRoute(prev))}>
-            이전
-          </a>
-        ) : (
-          <span />
-        )}
-        <div className="actions">
-          {current === "try_elsewhere" ? (
-            <button type="button" onClick={() => void complete()}>
-              안내 마치기
-            </button>
-          ) : (
-            <>
-              <button type="button" className="secondary" onClick={() => void finish("skipped")}>
-                건너뛰기
-              </button>
-              <button type="button" onClick={() => void finish("done")}>
-                다음
-              </button>
-            </>
-          )}
+      <main className="wizard-main" ref={body}>
+        <div className="wizard-top">
+          {/* 닫기만 한다. 설정도 단계 기록도 쓰지 않아 다음 실행은 기록 없는 첫 단계부터 연다(D-68). */}
+          <button type="button" className="ghost" onClick={() => go(ROUTES.home)}>
+            나중에 하기
+          </button>
         </div>
-      </div>
-    </section>
+        <div className="wizard-body">
+          <h1>{STEP_TITLES[current]}</h1>
+          <Step step={current} readiness={readiness} onGranted={() => void finish("done")} />
+        </div>
+      </main>
+
+      <footer className="wizard-actions">
+        <button type="button" className="secondary" disabled={!prev} onClick={() => prev && go(onboardingRoute(prev))}>
+          이전
+        </button>
+        <div className="wizard-progress">
+          <div
+            className="wizard-progress-track"
+            role="progressbar"
+            aria-label="안내 진행"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progress.percent}
+            aria-valuetext={progress.text}
+          >
+            <i style={{ width: `${progress.percent}%` }} />
+          </div>
+          <small aria-hidden="true">{progress.text}</small>
+        </div>
+        {current === "try_elsewhere" ? (
+          <button type="button" onClick={() => void complete()}>
+            안내 마치기
+          </button>
+        ) : (
+          <>
+            <button type="button" className="ghost" onClick={() => void finish("skipped")}>
+              건너뛰기
+            </button>
+            <button type="button" onClick={() => void finish("done")}>
+              다음
+            </button>
+          </>
+        )}
+      </footer>
+    </div>
   );
 }
 
@@ -201,20 +237,14 @@ function IntroStep() {
   return (
     <>
       <p className="lede">받아쓰기에 필요한 것을 차례로 갖춰요. 어느 단계든 건너뛰고 나중에 채울 수 있어요.</p>
-      <dl className="flow">
-        <div>
-          <dt>목소리</dt>
-          <dd>이 컴퓨터에서만 받아써요. 녹음은 메모리에만 두고 디스크에 저장하지 않아요.</dd>
-        </div>
-        <div>
-          <dt>받아쓴 텍스트와 기록</dt>
-          <dd>이 컴퓨터의 데이터 폴더에만 있어요.</dd>
-        </div>
-        <div>
-          <dt>나중에 API 로 정리하기를 고르면</dt>
-          <dd>받아쓴 텍스트만 그 회사로 가요. 목소리는 가지 않아요. 정리 방식은 6단계에서 골라요.</dd>
-        </div>
-      </dl>
+      <Group>
+        <Row label="목소리" hint="이 컴퓨터에서만 받아써요. 녹음은 메모리에만 두고 디스크에 저장하지 않아요." />
+        <Row label="받아쓴 텍스트와 기록" hint="이 컴퓨터의 데이터 폴더에만 있어요." />
+        <Row
+          label="나중에 API 로 정리하기를 고르면"
+          hint="받아쓴 텍스트만 그 회사로 가요. 목소리는 가지 않아요. 정리 방식은 6단계에서 골라요."
+        />
+      </Group>
     </>
   );
 }
@@ -284,66 +314,38 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
     pending !== "wait" &&
     readiness?.todos.some((t) => t.item.kind === "hotkeys_not_started" && t.item.restart_suggested);
   const mic = permissions?.microphone;
-  const micAction = permissions ? microphoneAction(mic, micRequest) : null;
   const ax = permissions?.accessibility;
   const restartForAx = !restart && offerRestartForAccessibility(trip, ax);
   return (
     <>
-      <p className="lede">두 가지만 써요. 화면 기록이나 입력 모니터링은 묻지 않아요.</p>
-      <table className="permissions">
-        <thead>
-          <tr>
-            <th scope="col">권한</th>
-            <th scope="col">쓰는 곳</th>
-            <th scope="col">상태</th>
-            <th scope="col">
-              <span className="visually-hidden">할 일</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <th scope="row">마이크</th>
-            <td>녹음</td>
-            <td>
-              <Badge tone={permissionView(mic).tone}>{permissionView(mic).label}</Badge>
-            </td>
-            <td>
-              {micAction?.kind === "request" ? (
-                <button type="button" disabled={micAction.busy} onClick={() => void requestMicrophone()}>
-                  {micAction.busy ? "요청 창에서 골라 주세요" : "권한 요청"}
-                </button>
-              ) : micAction?.kind === "settings" ? (
-                <button type="button" className="secondary" onClick={() => void commands.openPermissionSettings("microphone")}>
-                  설정 열기
-                </button>
-              ) : null}
-            </td>
-          </tr>
-          {ax !== "not_required" && (
-            <tr>
-              <th scope="row">접근성</th>
-              <td>전역 단축키, 붙여넣기 키 보내기, 창 제목, 텍스트 커서 위치</td>
-              <td>
-                <Badge tone={permissionView(ax).tone}>{permissionView(ax).label}</Badge>
-              </td>
-              <td>
-                {ax !== "granted" && permissions && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTrip((t) => settingsTrip(t, "open"));
-                      void commands.openPermissionSettings("accessibility");
-                    }}
-                  >
-                    설정 열기
-                  </button>
-                )}
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+      <p className="lede">
+        두 가지만 써요. 화면 기록이나 입력 모니터링은 묻지 않아요. 허용하면 저절로 다음 단계로 넘어가요.
+      </p>
+      <Group>
+        <PermissionRow
+          icon="mic"
+          name="마이크"
+          reason="녹음"
+          permission={mic}
+          card={permissionCard("microphone", mic, micRequest)}
+          onRequest={() => void requestMicrophone()}
+          onSettings={() => void commands.openPermissionSettings("microphone")}
+        />
+        {ax !== "not_required" && (
+          <PermissionRow
+            icon="key"
+            name="접근성"
+            reason="전역 단축키, 붙여넣기 키 보내기, 창 제목, 텍스트 커서 위치"
+            permission={ax}
+            card={permissionCard("accessibility", ax, micRequest)}
+            onRequest={() => undefined}
+            onSettings={() => {
+              setTrip((t) => settingsTrip(t, "open"));
+              void commands.openPermissionSettings("accessibility");
+            }}
+          />
+        )}
+      </Group>
       {ax !== "not_required" && ax !== "granted" && (
         <p className="hint">시스템 설정의 접근성 목록에서 Talkloft 를 켜면 이 화면이 알아채고 다음 단계로 가요.</p>
       )}
@@ -374,12 +376,63 @@ function PermissionsStep({ readiness, onGranted }: { readiness: Readiness | null
   );
 }
 
+/**
+ * 권한 행 카드 하나: 이름·이유·상태 칩·버튼 하나(D-68). 허용되면 버튼 자리가 체크로 바뀐다. 넘김은 위 `afterGrant` 가
+ * 정한다(D-37 그대로).
+ */
+function PermissionRow({
+  icon,
+  name,
+  reason,
+  permission,
+  card,
+  onRequest,
+  onSettings,
+}: {
+  icon: IconName;
+  name: string;
+  reason: string;
+  permission: Permission | undefined;
+  card: ReturnType<typeof permissionCard>;
+  onRequest: () => void;
+  onSettings: () => void;
+}) {
+  const view = permission ? permissionView(permission) : null;
+  return (
+    <Row
+      label={
+        <span className={`permission-name tone-${view?.tone ?? "info"}`}>
+          <Icon name={icon} />
+          {name}
+        </span>
+      }
+      hint={reason}
+    >
+      {view && <Badge tone={view.tone}>{view.label}</Badge>}
+      {card.kind === "granted" ? (
+        <span className="permission-check" title="허용됨">
+          <Icon name="check" />
+          <span className="visually-hidden">허용됨</span>
+        </span>
+      ) : card.kind === "request" ? (
+        <button type="button" disabled={card.busy} onClick={onRequest}>
+          {card.busy ? "요청 창에서 골라 주세요" : "권한 요청"}
+        </button>
+      ) : card.kind === "settings" ? (
+        <button type="button" onClick={onSettings}>
+          설정 열기
+        </button>
+      ) : null}
+    </Row>
+  );
+}
+
 /** 소리가 이만큼 들어오지 않으면 개인정보 설정을 의심한다(onboarding.md 「권한 (macOS)」의 Windows 문단). */
 const SILENCE_HINT_AFTER_MS = 4000;
 
 function MicrophoneStep() {
   const [devices, setDevices] = useState<Load<InputDevices>>({ state: "loading" });
-  const [level, setLevel] = useState(0);
+  const [levels, setLevels] = useState<number[]>([]);
   const [heard, setHeard] = useState(false);
   const [quiet, setQuiet] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -419,9 +472,8 @@ function MicrophoneStep() {
     });
     const off = events.audioLevels.listen((e) => {
       const values = e.payload.map((v) => v ?? 0);
-      const v = values.length ? Math.max(...values) : 0;
-      setLevel(v);
-      if (v > 0.02) setHeard(true);
+      setLevels(values);
+      if (values.some((v) => v > 0.02)) setHeard(true);
     });
     const offPill = events.pillState.listen((e) => setRecording(dictationRecording(e.payload)));
     return () => {
@@ -449,10 +501,16 @@ function MicrophoneStep() {
   return (
     <>
       <p className="lede">말해 보세요. 막대가 움직이면 소리가 들어오고 있어요.</p>
-      <div className="meter" role="meter" aria-label="마이크 음량" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(level * 100)}>
-        <i style={{ width: `${Math.min(100, Math.sqrt(level) * 100)}%` }} />
-      </div>
-      {heard && <p className="callout tone-ok">소리가 들어와요.</p>}
+      <Group>
+        <Row
+          label="지금 들리는 소리"
+          hint={heard ? "소리가 들어와요." : "말해 보면 막대가 움직여요"}
+          note={error ? { text: error, tone: "error", details: [] } : null}
+        >
+          {/* 받아쓰기 녹음 중에는 알약이 같은 `audio-levels` 를 받으므로 이 막대는 비운다(기본 설정 「입력」 탭과 같다). */}
+          <LevelBars levels={recording ? [] : levels} />
+        </Row>
+      </Group>
       {!heard && quiet && !error && (
         <div className="callout tone-warn">
           <p>소리가 전혀 들어오지 않아요. 마이크 권한이나 개인정보 설정에서 이 앱의 마이크 접근이 꺼져 있을 수 있어요.</p>
@@ -463,34 +521,40 @@ function MicrophoneStep() {
           </div>
         </div>
       )}
-      {error && <ErrorState message={error} />}
 
-      <h2>녹음 장치</h2>
-      {devices.state === "loading" && <Loading label="장치를 찾는 중이에요" />}
-      {devices.state === "error" && <ErrorState message={devices.message} onRetry={readDevices} />}
-      {list && (
-        <>
-          <ul className="devices">
-            {list.choices.map((d) => (
-              <li key={d.name} className={d.used ? "used" : undefined}>
-                {d.label}
-                {d.systemDefault && <span className="hint"> 시스템 기본</span>}
-                {d.used ? (
-                  <Badge tone="ok">쓰는 중</Badge>
-                ) : (
-                  <button type="button" className="secondary" disabled={saving} onClick={() => void choose(d.name)}>
-                    이 장치 쓰기
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-          {list.missing && (
-            <p className="callout tone-warn">설정한 장치 {list.missing} 이 지금 연결돼 있지 않아요. 다른 장치를 고르세요.</p>
-          )}
-          <PickResult result={saved} />
-        </>
+      <Group title="녹음 장치">
+        {devices.state === "loading" && (
+          <Row label="장치를 찾는 중이에요">
+            <Loading label="장치를 찾는 중이에요" />
+          </Row>
+        )}
+        {devices.state === "error" && (
+          <Row label="장치 목록">
+            <ErrorState message={devices.message} onRetry={readDevices} />
+          </Row>
+        )}
+        {list?.choices.map((d) => (
+          <Row key={d.name} label={d.label} hint={d.systemDefault ? "시스템 기본" : undefined}>
+            {d.used ? (
+              <Badge tone="ok">쓰는 중</Badge>
+            ) : (
+              <button
+                type="button"
+                className="secondary"
+                aria-label={`${d.label} 쓰기`}
+                disabled={saving}
+                onClick={() => void choose(d.name)}
+              >
+                이 장치 쓰기
+              </button>
+            )}
+          </Row>
+        ))}
+      </Group>
+      {list?.missing && (
+        <p className="callout tone-warn">설정한 장치 {list.missing} 이 지금 연결돼 있지 않아요. 다른 장치를 고르세요.</p>
       )}
+      <PickResult result={saved} />
     </>
   );
 }
@@ -500,19 +564,15 @@ async function savePick(pick: OnboardingPick) {
   return pickResultView(await commands.saveOnboardingPick(pick));
 }
 
-/** 저장 결과를 고른 칸 옆에. 검증에 실패하면 키 경로와 이유. */
+/**
+ * 저장 결과를 고른 칸 옆에. 거부되면 키 경로와 이유, 저장했지만 반영 경고가 있으면 그 진단 줄(창 안 저장이라 토스트가
+ * 뜨지 않는다). 칸 아래 고정 줄과 같은 부품이다.
+ */
 function PickResult({ result }: { result: ReturnType<typeof pickResultView> | null }) {
   if (!result) return null;
   return (
-    <div className={`tone-text tone-${result.tone}`} role="status">
-      <p>{result.text}</p>
-      {result.messages.length > 0 && (
-        <ul>
-          {result.messages.map((m) => (
-            <li key={m}>{m}</li>
-          ))}
-        </ul>
-      )}
+    <div className="pick-result">
+      <RowNoteView note={{ text: result.text, tone: result.tone, details: result.messages }} />
     </div>
   );
 }
@@ -555,20 +615,21 @@ function ModelStep() {
   return (
     <>
       <p className="lede">받아쓰기에 쓸 음성 인식 모델이에요. 한 번 받으면 이 컴퓨터에서만 돌아요.</p>
-      {model ? (
-        <div className="model-card">
-          <p className="model-name">
-            {model.name}
-          </p>
+      <Group>
+        {model ? (
+          <Row label={model.name} hint={`${bytes(model.size_bytes)} · 남은 공간 ${bytes(s.disk_free_bytes)}`}>
+            {!downloading && <Badge tone={file.tone}>{file.label}</Badge>}
+          </Row>
+        ) : (
+          <Row label="받을 모델이 아니에요" hint={`설정의 STT 제공자 ${s.provider} 는 이 기기에서 받는 모델이 아니에요.`}>
+            <Badge tone={file.tone}>{file.label}</Badge>
+          </Row>
+        )}
+      </Group>
+      {model && (
+        <details className="hint">
+          <summary>자세히</summary>
           <dl className="facts">
-            <div>
-              <dt>크기</dt>
-              <dd>{bytes(model.size_bytes)}</dd>
-            </div>
-            <div>
-              <dt>남은 공간</dt>
-              <dd>{bytes(s.disk_free_bytes)}</dd>
-            </div>
             <div>
               <dt>양자화</dt>
               <dd>{model.quant}</dd>
@@ -578,16 +639,7 @@ function ModelStep() {
               <dd>{model.license}</dd>
             </div>
           </dl>
-          {!downloading && (
-            <p>
-              <Badge tone={file.tone}>{file.label}</Badge>
-            </p>
-          )}
-        </div>
-      ) : (
-        <p>
-          설정의 STT 제공자 <code>{s.provider}</code> 는 받을 모델이 아니에요. <Badge tone={file.tone}>{file.label}</Badge>
-        </p>
+        </details>
       )}
       {shortfall != null && (
         <p className="callout tone-error">남은 공간이 {bytes(shortfall)} 모자라요. 공간을 비운 뒤 받으세요.</p>
@@ -682,19 +734,24 @@ function PracticeStep({ readiness }: { readiness: Readiness | null }) {
   return (
     <>
       <p className="lede">이 창 안의 입력 칸에 받아써 봐요. 다른 앱으로 옮기지 않아도 처음부터 끝까지 확인할 수 있어요.</p>
-      <p className="keycap-line">
-        {keys ? <kbd>{keyLabel(keys, isMac)}</kbd> : <Badge tone="error">녹음 단축키가 없어요</Badge>}
-        {info && <span className="hint">{modeLabel(info.record_mode)}</span>}
-      </p>
-      {info && (
-        <ol className="tasks">
-          {practiceTasks(info.record_mode, results).map((task) => (
-            <li key={task.style} className={task.done ? "done" : undefined}>
-              {task.text}
-            </li>
+      <Group>
+        <Row label="녹음 단축키" hint={info ? modeLabel(info.record_mode) : undefined}>
+          {keys ? <kbd>{keyLabel(keys, isMac)}</kbd> : <Badge tone="error">녹음 단축키가 없어요</Badge>}
+        </Row>
+        {info &&
+          practiceTasks(info.record_mode, results).map((task) => (
+            <Row key={task.style} label={task.text}>
+              {task.done ? (
+                <span className="permission-check" title="마침">
+                  <Icon name="check" />
+                  <span className="visually-hidden">마침</span>
+                </span>
+              ) : (
+                <Badge tone="info">해 볼 것</Badge>
+              )}
+            </Row>
           ))}
-        </ol>
-      )}
+      </Group>
       <textarea className="practice" placeholder="여기를 누르고 단축키로 말해 보세요" rows={4} />
       {results.length > 0 && (
         <ul className="results">
@@ -756,7 +813,7 @@ function LlmStep() {
   if (view.state === "loading") return <Loading label="지금 설정을 읽는 중이에요" />;
   if (view.state === "error") return <ErrorState message={view.message} onRetry={read} />;
   const llm = view.data.llm;
-  const choices: { value: LlmChoice; label: string; hint: string }[] = [
+  const choices: { value: LlmChoice | ""; label: string; hint: string }[] = [
     { value: "local", label: "로컬 서버", hint: "Ollama·LM Studio 로 이 컴퓨터 안에서 정리해요." },
     { value: "api", label: "API (Anthropic)", hint: "받아쓴 텍스트를 Anthropic 으로 보내 정리해요." },
     { value: "none", label: "LLM 없이", hint: "사전 치환까지만 해요. 나중에 설정 창에서 켤 수 있어요." },
@@ -765,18 +822,14 @@ function LlmStep() {
     <>
       <p className="lede">받아쓴 말을 LLM 으로 다듬을지 골라요. 건너뛰면 지금 설정을 그대로 써요.</p>
       <p className="hint">지금: {llmMethodLabel(llm.method, llm.chain)}</p>
-      <ul className="choices" aria-label="정리 방식">
-        {choices.map((c) => (
-          <li key={c.value}>
-            <label className="check">
-              <input type="radio" name="onboarding-llm" checked={choice === c.value} onChange={() => setChoice(c.value)} />
-              <span>
-                {c.label} <span className="hint">{c.hint}</span>
-              </span>
-            </label>
-          </li>
-        ))}
-      </ul>
+      {/* 여기서 고르는 것은 아래 칸을 여는 것뿐이고 쓰지 않는다. 저장은 각 칸의 단추가 한다(고르는 그 자리에서 저장). */}
+      <Split<LlmChoice | "">
+        label="정리 방식"
+        options={choices}
+        value={choice ?? ""}
+        onChange={(v) => v && setChoice(v)}
+      />
+      {choice && <p className="hint">{choices.find((c) => c.value === choice)?.hint}</p>}
       {choice === "local" && <LocalLlmChoice below={below} onSaved={read} />}
       {choice === "api" && <ApiLlmChoice llm={llm} onSaved={read} />}
       {choice === "none" && <NoLlmChoice onSaved={read} />}
@@ -1007,25 +1060,35 @@ function ProfilesStep() {
       {profiles.length === 0 ? (
         <p className="hint">프로필이 없어요. 모든 앱이 기본 설정으로 받아써요.</p>
       ) : (
-        <ul className="onboarding-profiles" aria-label="프로필">
+        <Group title="프로필" count={profiles.length}>
           {profiles.map((p) => (
-            <li key={p.id}>
-              <label className="check">
-                <input type="checkbox" checked={p.enabled} onChange={(e) => void toggle(p.id, e.target.checked)} />
-                <span>
-                  {p.icon && <span aria-hidden>{p.icon} </span>}
-                  <strong>{profileName(p)}</strong> {p.is_default && <Badge tone="info">기본</Badge>}{" "}
-                  {!p.enabled && <Badge tone="warn">꺼짐</Badge>}
-                </span>
-              </label>
-              <span className="hint">
-                맞는 앱: {installed == null ? "확인하는 중" : matchedAppsText(p.macos_bundle, installed)}
-              </span>
-              {p.hotkey && <span className="hint">전용 단축키: {profileHotkeyText(p, isMac)}</span>}
-              {saved?.id === p.id && <PickResult result={saved.result} />}
-            </li>
+            <Row
+              key={p.id}
+              label={
+                <>
+                  {profileName(p)} {p.is_default && <Badge tone="info">기본</Badge>}
+                </>
+              }
+              hint={
+                <>
+                  맞는 앱: {installed == null ? "확인하는 중" : matchedAppsText(p.macos_bundle, installed)}
+                  {p.hotkey && ` · 전용 단축키: ${profileHotkeyText(p, isMac)}`}
+                </>
+              }
+              note={
+                saved?.id === p.id
+                  ? { text: saved.result.text, tone: saved.result.tone, details: saved.result.messages }
+                  : null
+              }
+            >
+              <Switch
+                checked={p.enabled}
+                onChange={(enabled) => void toggle(p.id, enabled)}
+                label={p.enabled ? "켜짐" : "꺼짐"}
+              />
+            </Row>
           ))}
-        </ul>
+        </Group>
       )}
       <p className="hint">
         대상 앱·모델·정리 방식 같은 다른 칸은 설정 창의 <a href={hrefOf(ROUTES.profiles)}>프로필</a>에서 고쳐요.

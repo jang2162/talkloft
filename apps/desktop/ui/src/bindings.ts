@@ -946,7 +946,9 @@ export type Permissions = {
 };
 
 /**  저장 결과. 화면이 고른 칸 옆에 보인다. */
-export type PickOutcome = { kind: "saved" } | 
+export type PickOutcome = 
+/**  저장했다. `warnings` 는 저장한 뒤의 경고(설정 화면 `Saved::Saved` 와 같은 줄)로, 고른 자리 옆에 보인다. */
+{ kind: "saved"; warnings: string[] } | 
 /**  지금 값과 같아 쓰지 않았다. */
 { kind: "unchanged" } | 
 /**  검증에 실패해 아무것도 쓰지 않았다(단축키 겹침 등). 설정 화면과 같은 칸 옆 오류다. */

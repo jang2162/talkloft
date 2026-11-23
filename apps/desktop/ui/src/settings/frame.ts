@@ -50,6 +50,14 @@ export function contentWidth(route: Route): "form" | "split" | "wide" {
   return "form";
 }
 
+/**
+ * 창의 틀. 설정 도우미는 내비를 숨긴 전용 화면이다(D-68 「설정 도우미 (첫 실행 안내)」) — 처음 켠 사람이 준비가 끝나기
+ * 전에 다른 화면으로 빠지지 않게. 나머지는 내비 틀이다.
+ */
+export function frameOf(route: Route): "wizard" | "nav" {
+  return route.section === "onboarding" ? "wizard" : "nav";
+}
+
 /** 「바뀜」 점과 되돌리기 아이콘을 보일 칸. 설정 DB에 사용자 값이 있는 것이다. */
 export const isChanged = (origin: Origin) => origin === "stored";
 

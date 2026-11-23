@@ -1,6 +1,6 @@
 # D-18 사용 통계 대시보드
 
-- 상태: 확정 (2026-10-10). 후속 9단계. [D-57](d-57-stats-computation.md)에서 보완(계산 자리와 지난 기간).
+- 상태: 확정 (2026-10-10). 후속 9단계. [D-57](d-57-stats-computation.md)에서 보완(계산 자리와 지난 기간). [D-68](d-68-desktop-ui-redesign.md)로 일부 대체(통계 탭의 「사전」 영역은 사전 화면으로, 화면 배치).
 - 설계: [docs/guides/design/stats-dashboard.md](../guides/design/stats-dashboard.md)
 
 ## 결정

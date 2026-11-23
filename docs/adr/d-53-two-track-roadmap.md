@@ -1,6 +1,6 @@
 # D-53 기능 작업을 음성 트랙과 무음 트랙으로 나눈다
 
-- 상태: 확정 (2026-11-02). 사용자 결정. [D-47](d-47-feature-first-roadmap.md)의 진행 순서를 보완한다(순서 표의 작업과 범위, 기능 작업 뒤 `dev` 평가 규칙은 그대로다). 원격 STT 연결을 [2단계 확장 계획](../guides/plan/phase2.md)에서 앞당긴다. 「두 트랙이 부딪히지 않게」 둘째 항목(`paste::macos`를 빼고 돈다)은 [D-58](d-58-paste-macos-tests-run-with-the-rest.md)로 대체됨(전체 시험은 제외 없이 돈다. 그 시험은 개인 페이스트보드를 쓴다).
+- 상태: 확정 (2026-11-02). 사용자 결정. [D-47](d-47-feature-first-roadmap.md)의 진행 순서를 보완한다(순서 표의 작업과 범위, 기능 작업 뒤 `dev` 평가 규칙은 그대로다). 원격 STT 연결을 [2단계 확장 계획](../guides/plan/phase2.md)에서 앞당긴다. 「두 트랙이 부딪히지 않게」 둘째 항목(`paste::macos`를 빼고 돈다)은 [D-58](d-58-paste-macos-tests-run-with-the-rest.md)로 대체됨(전체 시험은 제외 없이 돈다. 그 시험은 개인 페이스트보드를 쓴다). [D-68](d-68-desktop-ui-redesign.md)에서 보완(정확도 작업 앞에 데스크톱 UI 재설계, 「두 트랙이 부딪히지 않게」 파일 몫을 그 묶음에 씀).
 - 설계: [docs/guides/plan/mvp.md](../guides/plan/mvp.md) 「단계별 로드맵」, [docs/guides/plan/phase2.md](../guides/plan/phase2.md) 「서버 역할과 배치」·「2단계 로드맵」
 
 ## 결정

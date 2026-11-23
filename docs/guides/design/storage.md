@@ -1,7 +1,7 @@
 # 로컬 저장소 스키마 (D-10)
 
 - 상태: 확정 (2026-10-09). D-17~D-20의 후속 기능용 열 추가 (2026-10-10). 설정 DB는 D-27 (2026-10-15)
-- 관련 결정: [D-10](../../adr/d-10-storage-schema.md), [D-27 설정 저장](../../adr/d-27-settings-store.md), [D-09](config.md)
+- 관련 결정: [D-10](../../adr/d-10-storage-schema.md), [D-27 설정 저장](../../adr/d-27-settings-store.md), [D-68 데스크톱 UI 재설계](../../adr/d-68-desktop-ui-redesign.md)(기록 화면), [D-09](config.md)
 
 기록과 수정 로그는 SQLite 파일 하나(데이터 폴더의 `talkloft.db`, [config](config.md) 「위치」: macOS `~/Library/Application Support/talkloft/data/talkloft.db`, Windows `%LOCALAPPDATA%\talkloft\talkloft.db`)에 둔다. 설정·사전·프로필은 같은 폴더의 다른 파일인 설정 DB에 둔다(아래 「설정 DB」). 기록 DB는 2단계 동기화를 위해 처음부터 다음 네 가지를 지킨다.
 
@@ -177,7 +177,11 @@ erDiagram
 
 다른 앱에 붙여 넣은 뒤 사용자가 그 앱에서 고친 내용은 읽어 올 수 없다. MVP는 아래 두 경로로만 모은다.
 
-1. 기록 화면: 최근 발화 목록에서 결과를 고쳐 저장한다.
+1. 기록 화면: 발화 목록에서 결과를 고쳐 저장한다.
+    - 목록은 오늘 / 어제 / 날짜로 묶고 시각, 결과 텍스트, 앱 표시 이름(설치된 앱 목록에 없으면 번들 ID 그대로)과 프로필 색 점을 보인다. 행 끝에 복사·고치기를 마우스 올림·포커스 때 보인다(D-68).
+    - 머리에 검색(「받아쓴 내용 찾기」), 필터 칩(전체 / 주의 필요 / 고친 것), 앱·프로필 드롭다운을 두고 함께 거른다. 거르기와 검색은 store SQL 로 한다. 검색 대상은 목록이 보이는 결과 텍스트(가장 최근 수정, 없으면 `final_text`, 없으면 `replaced_text`)다. 검색어는 받아쓴 내용과 같이 `Sensitive` 로 다루고 로그에 남기지 않는다.
+    - 「주의 필요」는 최근 7일(지금부터 168시간)의 톰스톤 아닌 발화 중 `status` 가 `clipboard_only`·`insert_unconfirmed`·`failed` 인 것이다. 「확인함」 상태는 두지 않아 7일이 지나면 저절로 빠진다. 설정 창 내비의 기록 배지와 필터 칩이 같은 수를 보이고, 받아쓰기가 끝날 때 다시 센다.
+    - 정상 발화(`inserted`)는 상태를 표시하지 않고, 그 밖의 상태만 색 바탕 + 아이콘 + 문장으로 보인다.
 2. `fix_last` 단축키: 마지막 발화를 같은 편집 창으로 바로 연다. 기록 화면의 편집 기능을 그대로 쓰므로 MVP 1단계에 함께 넣는다.
 
 ## 운영
@@ -189,4 +193,4 @@ erDiagram
 - 플레이그라운드의 제안·적용(`talkloft prompt propose`·`apply`·`rollback`)은 기록 DB를 `Store::open_for_playground`로 연다. 읽기 전용 열기처럼 파일을 만들지 않고 마이그레이션도 하지 않으며 판이 다르면 열지 않는다. 쓰기 메서드는 `prompt_proposal` 넣기·적용 표시와 `prompt_version` 저장뿐이다(`PlaygroundStore`) — 발화·수정 기록에 쓸 길이 타입에 없다.
 - `retention_days`가 정해져 있으면 하루 한 번 기간이 지난 행을 실제로 지운다. 수정 로그가 달린 발화는 지우지 않는다.
 - 로컬 DB는 암호화하지 않는다. OS 디스크 암호화(FileVault, BitLocker)에 맡긴다. 2단계 동기화의 종단간 암호화는 동기화 계층에서 한다.
-- 기록 검색이 필요해지면 `final_text`에 FTS5 인덱스를 추가한다. MVP에는 넣지 않는다.
+- 기록 화면의 검색(위 「수정을 어떻게 수집하나」)은 `LIKE` 로 할지 `final_text` 등에 FTS5 인덱스를 둘지를 기록 수와 응답 시간으로 정한다. FTS5 면 기록 DB 스키마 판이 오른다.

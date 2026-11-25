@@ -25,6 +25,7 @@ import {
   resetField,
   runInputs,
   runPlan,
+  entryOf,
   recordButtonText,
   recordingEndText,
   stageDiff,
@@ -343,4 +344,13 @@ test("녹음 단추와 녹음이 먼저 끝난 까닭", () => {
   assert.equal(recordButtonText(72), "끝내고 돌리기 · 1:12");
   assert.equal(recordingEndText("taken_over"), "받아쓰기가 시작돼 녹음을 멈췄어요. 녹음한 것은 버렸어요");
   assert.equal(recordingEndText("limit"), "5분에서 멈췄어요");
+});
+
+test("② 칸이 결과를 바꾸는 입력인가: 녹음은 아직 녹음이 없어도 음성 인식부터다", () => {
+  assert.equal(entryOf("recording", null), "stt");
+  assert.equal(entryOf("recording", { kind: "recording", id: "1", audioMs: 1000, capped: false }), "stt");
+  assert.equal(entryOf("trace", { kind: "trace", id: "01J", hasAudio: true }), "stt");
+  assert.equal(entryOf("trace", { kind: "trace", id: "01J", hasAudio: false }), "replace");
+  assert.equal(entryOf("trace", null), "replace");
+  assert.equal(entryOf("text", { kind: "text", text: "글" }), "replace");
 });

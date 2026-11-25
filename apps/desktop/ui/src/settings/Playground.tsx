@@ -27,9 +27,9 @@ import {
   entryRestore,
   type Experiment,
   experimentCounts,
+  entryOf,
   experimentSummary,
   type FieldKey,
-  fromStt,
   inputText,
   type LastTexts,
   lateResult,
@@ -222,7 +222,7 @@ export function Playground() {
         ? `r:${source.id}`
         : `x:${source.text}`
     : "";
-  const entry: "stt" | "replace" = source && fromStt(source) ? "stt" : "replace";
+  const entry = entryOf(sourceKind, source);
   const changed = startExp && now ? changedFields(startExp, now) : [];
   const hasExperiment = changed.length > 0;
   // 멈춘·실패한 결과는 시작점이 아니다 — 다시 돌리면 ①부터다.
@@ -914,7 +914,7 @@ function PageHead({ children }: { children?: ReactNode }) {
     <div className="page-head pg-head">
       <div>
         <h1>플레이그라운드</h1>
-        <p className="lede">지난 발화나 텍스트로 단계마다 설정을 바꿔 보며 결과를 봐요. 앱 설정은 바뀌지 않아요.</p>
+        <p className="lede">녹음·지난 발화·텍스트로 단계마다 설정을 바꿔 보며 결과를 봐요. 앱 설정은 바뀌지 않아요.</p>
       </div>
       {children}
     </div>

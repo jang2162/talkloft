@@ -194,6 +194,14 @@ export type Source =
   | { kind: "text"; text: string }
   | { kind: "recording"; id: string; audioMs: number; capped: boolean };
 
+/**
+ * ② 칸이 결과를 바꾸는 입력인가(`stt`). 녹음 소스는 아직 녹음이 없어도 음성 인식부터 돌 입력이다 — 녹음 전에 ②를 흐리고
+ * 「결과를 바꾸지 않아요」라고 하면 틀린 안내다.
+ */
+export function entryOf(kind: SourceKind, source: Source | null): "stt" | "replace" {
+  return kind === "recording" || (source != null && fromStt(source)) ? "stt" : "replace";
+}
+
 /** 음성 인식부터 도는 입력인가(보관 오디오가 있는 지난 발화, 녹음). */
 export function fromStt(source: Source): boolean {
   return source.kind === "recording" || (source.kind === "trace" && source.hasAudio);

@@ -724,8 +724,14 @@ pub fn uses_stt(input: &PlaygroundRunInput) -> bool {
     )
 }
 
-/// 기록의 발화 목록(새것부터).
-pub fn utterances(rows: Vec<talkloft_store::Utterance>) -> Vec<PlaygroundUtterance> {
+/// 보관 오디오 파일이 지금 있는가(`RecentAudio::exists`). 기록의 `audio_path` 는 파일이 지워져도 남는다.
+pub type KeptAudio<'a> = &'a dyn Fn(&str) -> bool;
+
+/// 기록의 발화 목록(새것부터). 보관 파일이 없으면(`kept`) 보관 오디오가 없는 발화로 보인다 — 사전 치환부터 돈다.
+pub fn utterances(
+    rows: Vec<talkloft_store::Utterance>,
+    kept: KeptAudio,
+) -> Vec<PlaygroundUtterance> {
     rows.into_iter()
         .map(|u| {
             let f = u.fields;
@@ -733,7 +739,7 @@ pub fn utterances(rows: Vec<talkloft_store::Utterance>) -> Vec<PlaygroundUtteran
                 id: u.id.to_string(),
                 created_at_ms: u.created_at.0 as f64,
                 profile_id: f.profile_id,
-                has_audio: f.audio_path.is_some(),
+                has_audio: f.audio_path.as_deref().is_some_and(kept),
                 audio_ms: f.audio_ms.map(|ms| ms as f64),
                 has_transcript: f.raw_text.is_some() && f.replaced_text.is_some(),
                 text: f
@@ -743,6 +749,44 @@ pub fn utterances(rows: Vec<talkloft_store::Utterance>) -> Vec<PlaygroundUtteran
             }
         })
         .collect()
+}
+
+/// 실행 직전의 입력: STT 부터 달라는 지난 발화의 보관 파일이 그사이 없어졌으면(목록을 그린 뒤 지워짐) 사전 치환부터
+/// 돈다. 보관 파일이 있거나 STT 부터가 아니면 그대로다.
+pub fn kept_source(
+    store: &talkloft_store::ReadOnlyStore,
+    input: &PlaygroundRunInput,
+    kept: KeptAudio,
+) -> Result<PlaygroundRunInput> {
+    let PlaygroundSourceInput::Trace {
+        id,
+        from: PlaygroundFrom::Stt,
+        context,
+    } = &input.source
+    else {
+        return Ok(input.clone());
+    };
+    let utterance = id
+        .parse::<UtteranceId>()
+        .map_err(|_| CommandError::HistoryNotFound)
+        .and_then(|id| {
+            store
+                .get_utterance(&id)
+                .map_err(|e| CommandError::HistoryStore.logged(e))
+        })?
+        .ok_or(CommandError::HistoryNotFound)?;
+    if utterance.fields.audio_path.as_deref().is_some_and(kept) {
+        return Ok(input.clone());
+    }
+    tracing::info!(utterance = %id, "kept audio gone; playground runs from replace");
+    Ok(PlaygroundRunInput {
+        variants: input.variants.clone(),
+        source: PlaygroundSourceInput::Trace {
+            id: id.clone(),
+            from: PlaygroundFrom::Replace,
+            context: *context,
+        },
+    })
 }
 
 /// 기록 DB 의 읽기 전용 연결. 플레이그라운드는 이 연결로만 기록을 읽는다(쓸 메서드가 없다).
@@ -781,22 +825,31 @@ fn start_in(runtime: &Runtime, profile_id: Option<&str>) -> Result<PlaygroundSta
     start_of(&loaded, profile_id).ok_or(CommandError::PlaygroundValues)
 }
 
+fn recent_audio(runtime: &Runtime) -> talkloft_runtime::recent_audio::RecentAudio {
+    talkloft_runtime::recent_audio::RecentAudio::in_data_dir(&runtime.paths().data_dir)
+}
+
 fn utterances_in(runtime: &Runtime, limit: u32) -> Result<Vec<PlaygroundUtterance>> {
     let store = open_history(&runtime.paths().db_path())?;
+    let audio = recent_audio(runtime);
     store
         .recent_utterances(limit.min(200))
-        .map(utterances)
+        .map(|rows| utterances(rows, &|path| audio.exists(path)))
         .map_err(|e| CommandError::HistoryStore.logged(e))
 }
 
+/// 계획과, 실제로 돌 입력(보관 파일이 없어졌으면 사전 치환부터, [`kept_source`]).
 fn plan_in(
     runtime: &Runtime,
     input: &PlaygroundRunInput,
     recordings: Recordings,
-) -> Result<talkloft_core::playground::Experiment> {
+) -> Result<(talkloft_core::playground::Experiment, PlaygroundRunInput)> {
     let set = stored(runtime)?;
     let store = open_history(&runtime.paths().db_path())?;
-    plan(&store, &set, input, recordings)
+    let audio = recent_audio(runtime);
+    let input = kept_source(&store, input, &|path| audio.exists(path))?;
+    let planned = plan(&store, &set, &input, recordings)?;
+    Ok((planned, input))
 }
 
 fn estimate_in(
@@ -804,8 +857,8 @@ fn estimate_in(
     input: &PlaygroundRunInput,
     recordings: Recordings,
 ) -> Result<PlaygroundEstimate> {
-    let experiment = plan_in(runtime, input, recordings)?;
-    let stt_runs = if uses_stt(input) {
+    let (experiment, input) = plan_in(runtime, input, recordings)?;
+    let stt_runs = if uses_stt(&input) {
         input.variants.len()
     } else {
         0
@@ -883,12 +936,11 @@ pub async fn playground_run(
     confirmed: bool,
 ) -> Result<PlaygroundRunView> {
     let services = Arc::clone(services(&shell)?);
-    let stt = uses_stt(&input);
     // 먼저 보는 것은 계획(설정·기록 읽기)을 하지 않으려는 것이다. 판정은 아래 `begin_playground` 가 한다.
-    if stt && services.dictation.is_recording() {
+    if uses_stt(&input) && services.dictation.is_recording() {
         return Err(CommandError::DictationBusy);
     }
-    let planned = {
+    let (planned, input) = {
         let services = Arc::clone(&services);
         let input = input.clone();
         blocking(move || {
@@ -897,6 +949,8 @@ pub async fn playground_run(
         })
         .await??
     };
+    // 보관 파일이 없어져 사전 치환부터 도는 실행은 엔진을 쓰지 않는다.
+    let stt = uses_stt(&input);
     let runtime = &services.runtime;
     let data_dir = runtime.paths().data_dir.clone();
     let chains = talkloft_runtime::playground::AssemblyChains::new(runtime.secrets().clone());

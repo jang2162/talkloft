@@ -515,6 +515,7 @@ async fn the_commands_before_saving_leave_the_settings_db_untouched() {
     let sink = RunFiles::in_data_dir(&runtime.paths().data_dir);
     plan_in(&runtime, &input, &crate::playground::no_recordings)
         .unwrap()
+        .0
         .run_cancellable(false, &chains, None, &sink, CancelToken::new())
         .await
         .unwrap();
@@ -655,6 +656,7 @@ async fn a_recording_run_writes_no_audio_and_leaves_no_utterance() {
     let sink = RunFiles::in_data_dir(&data);
     let report = plan_in(&runtime, &input, &|id| mic.audio(id))
         .unwrap()
+        .0
         .run_cancellable(false, &chains, Some(&replay), &sink, CancelToken::new())
         .await
         .unwrap();

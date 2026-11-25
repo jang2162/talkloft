@@ -455,7 +455,7 @@ fn listing_and_planning_leave_the_history_db_untouched() {
     let before = bytes();
 
     let history = open_history(&path).unwrap();
-    let rows = utterances(history.recent_utterances(10).unwrap());
+    let rows = utterances(history.recent_utterances(10).unwrap(), &|_| true);
     assert_eq!(rows.len(), 1);
     assert!(rows[0].has_audio && rows[0].has_transcript);
     assert_eq!(rows[0].audio_ms, Some(4200.0));
@@ -484,9 +484,40 @@ fn listing_and_planning_leave_the_history_db_untouched() {
                 context: true,
             },
         },
+        &crate::playground::no_recordings,
     )
     .unwrap();
     assert_eq!(experiment.estimate().estimated_calls, 1);
+    // 보관 파일이 없으면 목록에서 「보관한 오디오 없음」이고, STT 부터 달라는 실행은 사전 치환부터 돈다(F1).
+    let gone = utterances(history.recent_utterances(10).unwrap(), &|_| false);
+    assert!(!gone[0].has_audio, "기록에 경로만 남은 발화");
+    assert!(gone[0].has_transcript);
+    let stt = PlaygroundRunInput {
+        variants: Vec::new(),
+        source: PlaygroundSourceInput::Trace {
+            id: id.to_string(),
+            from: PlaygroundFrom::Stt,
+            context: true,
+        },
+    };
+    let moved = kept_source(&history, &stt, &|_| false).unwrap();
+    assert!(matches!(
+        moved.source,
+        PlaygroundSourceInput::Trace {
+            from: PlaygroundFrom::Replace,
+            context: true,
+            ..
+        }
+    ));
+    assert!(!uses_stt(&moved));
+    let asked = std::cell::RefCell::new(Vec::new());
+    let kept = kept_source(&history, &stt, &|p| {
+        asked.borrow_mut().push(p.to_owned());
+        true
+    })
+    .unwrap();
+    assert_eq!(kept, stt, "파일이 있으면 그대로");
+    assert_eq!(*asked.borrow(), ["audio/recent/a.wav"]);
     drop(history);
     assert_eq!(bytes(), before);
 }

@@ -199,6 +199,8 @@ export function commandErrorText(error: CommandError): string {
       return "정리나 음성 인식을 준비하지 못해 돌리지 않았어요. API 키와 모델을 확인해 주세요";
     case "playground_save":
       return "실험 결과 파일을 쓰지 못해 돌리지 않았어요. 데이터 폴더의 쓰기 권한을 확인해 주세요";
+    case "playground_recording_gone":
+      return "녹음이 없어요(받아쓰기가 시작됐거나 화면을 떠나 버렸어요). 다시 녹음해 주세요";
     case "internal":
       return "앱 안에서 오류가 났어요. 문제 해결의 진단 정보로 알려 주세요";
   }

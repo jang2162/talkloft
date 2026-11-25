@@ -139,22 +139,28 @@ impl RecentAudio {
     /// 기록의 `audio_path` 로 보관 오디오를 읽는다. 이 모듈이 만든 꼴(`audio/recent/<ULID>.wav`)이 아니거나 파일이
     /// 없으면 `None` 이다 — 기록 DB 의 값으로 데이터 폴더 밖을 읽지 않는다.
     pub fn read(&self, audio_path: &str) -> Result<Option<Vec<f32>>, String> {
-        let Some(name) = audio_path
-            .strip_prefix(RECENT_AUDIO_DIR)
-            .and_then(|rest| rest.strip_prefix('/'))
-        else {
+        let Some(path) = self.locate(audio_path) else {
             return Ok(None);
         };
-        if parse_name(name).is_none() {
-            return Ok(None);
-        }
-        let path = self.dir().join(name);
-        if !path.is_file() {
-            return Ok(None);
-        }
         read_wav(&path)
             .map(Some)
             .map_err(|e| format!("`{audio_path}`: {e}"))
+    }
+
+    /// 기록의 `audio_path` 가 가리키는 보관 파일이 지금 있는가. 기록에는 경로가 남고 파일은 보관 정책(개수·시간)이나
+    /// 사람이 지웠을 수 있다 — 플레이그라운드가 「보관한 오디오로 음성 인식부터」를 고를 때 본다(D-69).
+    pub fn exists(&self, audio_path: &str) -> bool {
+        self.locate(audio_path).is_some()
+    }
+
+    /// 이 모듈이 쓴 꼴(`audio/recent/<ULID>.wav`)의 경로이고 파일이 있으면 그 파일.
+    fn locate(&self, audio_path: &str) -> Option<PathBuf> {
+        let name = audio_path
+            .strip_prefix(RECENT_AUDIO_DIR)
+            .and_then(|rest| rest.strip_prefix('/'))?;
+        parse_name(name)?;
+        let path = self.dir().join(name);
+        path.is_file().then_some(path)
     }
 
     /// 보관 폴더의 (발화 ID, 경로). 이름이 `<ULID>.wav` 가 아닌 파일은 이 모듈 것이 아니라 건드리지 않는다.
@@ -315,6 +321,20 @@ mod tests {
         assert_eq!(kept, None);
         assert!(!dir.path().join("audio").exists(), "폴더도 만들지 않는다");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    /// 보관 파일이 실제로 있을 때만 있다고 본다(D-69 플레이그라운드: 기록에 경로만 남고 파일이 지워진 발화).
+    #[test]
+    fn exists_only_when_the_kept_file_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let audio = RecentAudio::in_data_dir(dir.path());
+        let id = UtteranceId::new();
+        let path = audio.keep(&on(20, 24), id, &[0.1; 160]).unwrap().unwrap();
+        assert!(audio.exists(&path));
+        fs::remove_file(dir.path().join(&path)).unwrap();
+        assert!(!audio.exists(&path), "기록에 경로만 남음");
+        assert!(!audio.exists("elsewhere/a.wav"), "다른 꼴의 경로");
+        assert!(!audio.exists("audio/recent/not-an-id.wav"));
     }
 
     #[test]

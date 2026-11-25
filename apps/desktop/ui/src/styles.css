@@ -2685,6 +2685,12 @@ button.icon-button:hover {
   font-weight: 500;
 }
 
+/* 막힌 칸: 포커스는 받되(까닭을 읽게) 누를 수 없음을 보인다. 까닭은 `title`. */
+.split button[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* 고른 칸: 바탕 + 그림자 + 굵기. */
 .split button[aria-checked="true"] {
   background: var(--panel);
@@ -4367,4 +4373,26 @@ p.pg-save-item {
 .pg-chips .chip.tone-ok {
   background: var(--ok-soft);
   color: var(--ok);
+}
+
+/* 「녹음해서 돌리기」(시안 「1.」의 주 단추와 동그라미). 아이콘 한 벌은 선 그림이라 동그라미만 채운다. */
+.playground button.pg-record {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.playground button.pg-record .icon {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+  stroke: none;
+}
+
+/* 녹음 중: 「끝내고 돌리기」가 녹음 중임을 색으로도 보인다. 이름에도 상태가 있고 걸린 시간은 옆 글자다. */
+.playground button.pg-record.pg-recording {
+  background: var(--error-soft);
+  color: var(--error);
+  border-color: var(--error);
+  font-variant-numeric: tabular-nums;
 }

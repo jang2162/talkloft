@@ -127,6 +127,36 @@ pub struct PreviewPanelChanged {
 #[derive(Clone, Debug, PartialEq, Serialize, Type, Event)]
 pub struct AudioLevels(pub Vec<f32>);
 
+/// 플레이그라운드 녹음이 화면이 멈추기 전에 끝났다. `taken_over` 면 받아쓰기가 시작돼 버렸고, `level_preview` 면 음량
+/// 확인이 마이크를 열어 버렸고, `limit` 이면 상한에서 저절로 멈췄다(녹음은 남아 `playground_record_stop` 이 준다).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, Event)]
+pub struct PlaygroundRecordingEnded {
+    pub id: String,
+    /// `taken_over`·`level_preview`·`limit`.
+    pub reason: String,
+}
+
+impl PlaygroundRecordingEnded {
+    pub fn of(id: u64, end: crate::shell::playground_mic::MicEnd) -> Self {
+        use crate::shell::playground_mic::MicEnd;
+        Self {
+            id: id.to_string(),
+            reason: match end {
+                MicEnd::TakenOver => "taken_over",
+                MicEnd::Limit => "limit",
+                MicEnd::LevelPreview => "level_preview",
+            }
+            .to_owned(),
+        }
+    }
+
+    pub fn send(self, app: &tauri::AppHandle) {
+        if let Err(error) = self.emit(app) {
+            tracing::warn!(%error, "playground recording event not sent");
+        }
+    }
+}
+
 /// 사용자에게 잠깐 알릴 것. 내용(받아쓴 텍스트·창 제목)은 넣지 않는다.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]

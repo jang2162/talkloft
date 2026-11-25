@@ -509,12 +509,13 @@ async fn the_commands_before_saving_leave_the_settings_db_untouched() {
             context: None,
         },
     };
-    estimate_in(&runtime, &input).unwrap();
+    estimate_in(&runtime, &input, &crate::playground::no_recordings).unwrap();
     crate::playground::assembled_prompt(&stored_set(&runtime).unwrap(), &variant).unwrap();
     let chains = AssemblyChains::new(runtime.secrets().clone());
     let sink = RunFiles::in_data_dir(&runtime.paths().data_dir);
-    plan_in(&runtime, &input)
+    plan_in(&runtime, &input, &crate::playground::no_recordings)
         .unwrap()
+        .0
         .run_cancellable(false, &chains, None, &sink, CancelToken::new())
         .await
         .unwrap();
@@ -534,4 +535,216 @@ async fn the_commands_before_saving_leave_the_settings_db_untouched() {
 
     assert!(changes(&runtime).is_empty(), "변경 기록이 비어 있다");
     assert_eq!(stored(&runtime), settings, "저장된 설정이 그대로다");
+}
+
+// --- 녹음 입력 (D-69) ---
+
+/// 받아쓴 글을 바로 주는 가짜 이 기기 STT. 받은 오디오 길이를 센다.
+struct RecordedStt(std::sync::Mutex<Vec<usize>>);
+
+#[talkloft_core::async_trait]
+impl talkloft_core::SttProvider for RecordedStt {
+    fn id(&self) -> &str {
+        "fake"
+    }
+
+    fn capabilities(&self) -> talkloft_core::SttCapabilities {
+        talkloft_core::SttCapabilities::default()
+    }
+
+    async fn transcribe(
+        &self,
+        req: talkloft_core::SttRequest,
+        _cancel: talkloft_core::CancelToken,
+    ) -> Result<talkloft_core::SttResult, talkloft_core::ProviderError> {
+        self.0.lock().unwrap().push(req.pcm.len());
+        Ok(talkloft_core::SttResult {
+            text: talkloft_core::Sensitive::new("리액트 훅 얘기".to_owned()),
+            language: Some("ko".into()),
+            elapsed: std::time::Duration::from_millis(5),
+            model: "fake".into(),
+            revision: None,
+            quant: None,
+            sha256_prefix: None,
+            device: None,
+            vocabulary_echo_removed: false,
+        })
+    }
+}
+
+/// 데이터 폴더의 파일 목록(경로, 크기). 기록 DB 의 WAL 처럼 열기만 해도 바뀌는 파일은 크기를 보지 않는다.
+fn files(root: &Path) -> Vec<String> {
+    fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, root, out);
+            } else {
+                out.push(path.strip_prefix(root).unwrap().display().to_string());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out.sort();
+    out
+}
+
+/// 녹음 입력을 명령과 같은 길(메모리 녹음 → 요청 → 계획 → 이 기기 STT·정리 → 결과 파일)로 돌린다. 오디오 파일이 어디에도
+/// 생기지 않고(최근 오디오 보관 폴더 포함) 기록 DB 에 발화가 남지 않으며, 생기는 것은 `playground/runs/` 의 결과 파일
+/// 하나뿐이다. 버린 녹음으로는 돌지 않는다.
+#[tokio::test]
+async fn a_recording_run_writes_no_audio_and_leaves_no_utterance() {
+    use talkloft_core::CancelToken;
+    use talkloft_runtime::playground::{AssemblyChains, RunFiles};
+    use talkloft_runtime::replay_stt::AssemblySttReplay;
+
+    use crate::playground::{
+        PlaygroundRunInput, PlaygroundSourceInput, PlaygroundVariantInput, plan_in, start_in,
+        utterances_in,
+    };
+    use crate::settings_screen::profiles::ProfileLlmMethod;
+    use crate::shell::playground_mic::{LIMIT, PlaygroundMic};
+
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let data = runtime.paths().data_dir.clone();
+    let before = files(&data);
+    assert!(utterances_in(&runtime, 20).unwrap().is_empty());
+
+    // 마이크 대신 메모리 녹음 하나(2초).
+    let mic = PlaygroundMic::new(LIMIT, |_, _| {});
+    let pcm: Arc<[f32]> = vec![0.1; 32_000].into();
+    let id = mic
+        .start(|| Ok(Arc::new(MemoryRecording(std::sync::Mutex::new(Some(pcm)))) as _))
+        .unwrap();
+    let recorded = mic.stop(id).unwrap();
+    assert_eq!(recorded.audio_ms(), 2000);
+
+    let start = start_in(&runtime, None).unwrap();
+    let mut fields = start.fields.clone();
+    fields.llm_method = Some(ProfileLlmMethod::Off);
+    let input = PlaygroundRunInput {
+        variants: vec![PlaygroundVariantInput {
+            name: "now".into(),
+            profile_id: None,
+            fields,
+            common: start.common.clone(),
+            weak_dbfs: None,
+        }],
+        source: PlaygroundSourceInput::Recording {
+            id: id.to_string(),
+            context: None,
+        },
+    };
+    let stt = Arc::new(RecordedStt(std::sync::Mutex::default()));
+    let local = Arc::clone(&stt);
+    // VAD 는 모델 파일이 없어도 되는 earshot 이 아니라 기본값(silero)이라, 자르기를 지나지 않게 이 기기 칸과 자르기만
+    // 가짜로 바꾼 replay 를 쓴다 — 아래 `MemoryReplay`.
+    let replay = MemoryReplay {
+        inner: AssemblySttReplay::new(
+            &data,
+            runtime.secrets().clone(),
+            runtime.engine().clone(),
+            runtime.vad_resources().clone(),
+        )
+        .with_local(Arc::new(move |_: &str| {
+            Ok(Arc::clone(&local) as Arc<dyn talkloft_core::SttProvider>)
+        })),
+    };
+    let chains = AssemblyChains::new(runtime.secrets().clone());
+    let sink = RunFiles::in_data_dir(&data);
+    let report = plan_in(&runtime, &input, &|id| mic.audio(id))
+        .unwrap()
+        .0
+        .run_cancellable(false, &chains, Some(&replay), &sink, CancelToken::new())
+        .await
+        .unwrap();
+    assert_eq!(*stt.0.lock().unwrap(), [32_000], "메모리 녹음을 받아썼다");
+    assert_eq!(report.results[0].stt.as_ref().unwrap().status(), "complete");
+
+    assert!(
+        utterances_in(&runtime, 20).unwrap().is_empty(),
+        "기록 DB 에 발화가 없다"
+    );
+    let after = files(&data);
+    let added: Vec<&String> = after.iter().filter(|f| !before.contains(f)).collect();
+    assert_eq!(added.len(), 1, "{added:?}");
+    assert!(added[0].starts_with("playground/runs/") && added[0].ends_with("-replay.jsonl"));
+    assert!(
+        !after.iter().any(|f| f.contains("audio")),
+        "오디오 파일이 없다: {after:?}"
+    );
+
+    // 화면을 떠나면 버린다 — 같은 녹음으로 다시 돌 수 없다.
+    mic.discard();
+    assert!(matches!(
+        plan_in(&runtime, &input, &|id| mic.audio(id)),
+        Err(CommandError::PlaygroundRecordingGone)
+    ));
+}
+
+/// 멈추면 미리 넣은 PCM 을 주는 녹음.
+struct MemoryRecording(std::sync::Mutex<Option<Arc<[f32]>>>);
+
+#[talkloft_core::async_trait]
+impl talkloft_core::AudioSource for MemoryRecording {
+    fn input_device(&self) -> Option<String> {
+        None
+    }
+
+    async fn next_chunk(
+        &self,
+    ) -> Result<Option<talkloft_core::AudioChunk>, talkloft_core::AudioError> {
+        Ok(None)
+    }
+
+    fn stop(&self) {}
+}
+
+impl crate::dictation::Recording for MemoryRecording {
+    fn stop_and_take(&self) -> Option<Arc<[f32]>> {
+        self.0.lock().unwrap().take()
+    }
+}
+
+/// 실제 replay 의 STT 체인을 쓰되 자르기만 녹음 전체 한 조각으로 바꾼다(silero 모델 파일 없이 돈다).
+struct MemoryReplay {
+    inner: talkloft_runtime::replay_stt::AssemblySttReplay,
+}
+
+impl talkloft_core::playground::SttReplay for MemoryReplay {
+    fn prepare(
+        &self,
+        settings: Arc<talkloft_config::ConfigSet>,
+        weak_min_dbfs: Option<f32>,
+    ) -> Result<Arc<dyn talkloft_core::playground::VariantStt>, String> {
+        Ok(Arc::new(WholeChunk(
+            self.inner.prepare(settings, weak_min_dbfs)?,
+        )))
+    }
+}
+
+struct WholeChunk(Arc<dyn talkloft_core::playground::VariantStt>);
+
+impl talkloft_core::playground::VariantStt for WholeChunk {
+    fn stt(
+        &self,
+        profile: Option<&talkloft_config::Profile>,
+    ) -> Result<(Arc<talkloft_core::SttChain>, talkloft_core::SttSettings), String> {
+        self.0.stt(profile)
+    }
+
+    fn chunks(&self, audio_path: &str) -> Result<Option<Vec<talkloft_core::AudioChunk>>, String> {
+        self.0.chunks(audio_path)
+    }
+
+    fn segment(&self, pcm: &[f32]) -> Result<Vec<talkloft_core::AudioChunk>, String> {
+        Ok(vec![talkloft_core::AudioChunk {
+            pcm: pcm.into(),
+            start_ms: 0,
+            end_ms: pcm.len() as u64 / 16,
+            weak: None,
+        }])
+    }
 }

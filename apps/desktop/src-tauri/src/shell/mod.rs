@@ -5,6 +5,7 @@ pub mod hotkeys;
 pub mod idle;
 pub mod key_capture;
 pub mod pill;
+pub mod playground_mic;
 pub mod playground_slot;
 pub mod ports;
 pub mod preview;
@@ -90,6 +91,8 @@ pub struct Services {
     pub key_capture: key_capture::KeyCapture,
     /// 음량 확인(첫 실행 안내 3단계, 기본 설정 「입력」 탭). 받아쓰기 녹음이 시작되면 닫는다(`SystemRecorder`).
     pub preview: Arc<Mutex<Option<LevelPreview>>>,
+    /// 플레이그라운드 녹음(D-69). 받아쓰기 녹음이 시작되면 버린다(`SystemRecorder`).
+    pub playground_mic: Arc<playground_mic::PlaygroundMic>,
     pub download: Mutex<Option<DownloadJob>>,
     download_percent: Mutex<Option<u8>>,
     /// 기기 사양은 실행 중에 바뀌지 않아 한 번만 잰다.
@@ -208,6 +211,10 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
         last_levels: Mutex::new(None),
     });
     let level_preview = Arc::new(Mutex::new(None));
+    let playground_mic = playground_mic::PlaygroundMic::new(playground_mic::LIMIT, {
+        let app = app.clone();
+        move |id, end| crate::events::PlaygroundRecordingEnded::of(id, end).send(&app)
+    });
     let dictation = Dictation::new(
         Context {
             platform,
@@ -227,6 +234,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
             recorder: Arc::new(SystemRecorder {
                 runtime: Arc::clone(&runtime),
                 level_preview: Arc::clone(&level_preview),
+                playground_mic: Arc::clone(&playground_mic),
             }),
             stt: Arc::new(Arc::clone(&stt)),
             llm: Arc::new(ConfiguredLlm),
@@ -272,6 +280,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
         onboarding,
         key_capture: key_capture::KeyCapture::default(),
         preview: level_preview,
+        playground_mic,
         download: Mutex::new(None),
         download_percent: Mutex::new(None),
         content,

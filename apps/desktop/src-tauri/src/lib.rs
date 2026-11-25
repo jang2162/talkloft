@@ -112,6 +112,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             playground::playground_estimate,
             playground::playground_prompt,
             playground::playground_run,
+            playground::playground_record_start,
+            playground::playground_record_stop,
+            playground::playground_record_discard,
             playground::playground_save_check_plan,
             playground::playground_save_check,
             playground::playground_save,
@@ -126,11 +129,13 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             events::Navigate,
             events::ReadinessChanged,
             events::ConfigReloaded,
+            events::PlaygroundRecordingEnded,
             model_setup::ModelDownload,
             content_debug::ContentDebugStatus,
         ])
         // 설정 창 경로. 화면 라우터가 이 값을 쓴다(`events::route`).
         .constant("ROUTES", events::route::ROUTES)
+        .constant("PLAYGROUND_RECORD_LIMIT_S", playground::RECORD_LIMIT_S)
 }
 
 /// TypeScript 바인딩 내용. 생성 파일의 머리말은 사람이 고치지 않게 알린다.
@@ -186,6 +191,19 @@ pub fn run() {
             if let Some(logging) = shell::lock(&app.state::<shell::Shell>().logging).take() {
                 tracing::info!("app exiting");
                 drop(logging);
+            }
+        }
+        // 설정 창이 닫히면 플레이그라운드 녹음을 버린다(D-69 「떠나면 버림」). 화면도 떠날 때 버리지만 창이 그냥
+        // 사라지는 길(앱 재시작 등)에서도 메모리에 남지 않게.
+        RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Destroyed,
+            ..
+        } if label == shell::windows::MAIN => {
+            if let Ok(services) = app.state::<shell::Shell>().services() {
+                // 마이크를 닫는 동안(정상 수 ms) 메인 스레드를 막지 않는다.
+                let mic = std::sync::Arc::clone(&services.playground_mic);
+                tauri::async_runtime::spawn_blocking(move || mic.discard());
             }
         }
         _ => {}

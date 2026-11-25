@@ -255,6 +255,15 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	 *  [`crate::shell::playground_slot::PlaygroundSlot`] 의 한 잠금 아래에서 맞춘다 — 그 사이에 시작한 녹음이 빠지지 않는다.
 	 */
 	playgroundRun: (input: PlaygroundRunInput, confirmed: boolean) => typedError<PlaygroundRunView, CommandError>(__TAURI_INVOKE("playground_run", { input, confirmed })),
+	/**
+	 *  「녹음해서 돌리기」: 녹음을 시작한다. 앞 녹음은 버린다. 받아쓰기 녹음 중이면 `DictationBusy`, 마이크를 열지 못하면
+	 *  `Microphone`(권한 없음 등, 받아쓰기 알림과 같은 까닭).
+	 */
+	playgroundRecordStart: () => typedError<string, CommandError>(__TAURI_INVOKE("playground_record_start")),
+	/**  녹음을 끝낸다(또는 상한에서 이미 멈춘 녹음을 받는다). 받아쓰기가 이겨 버렸거나 버린 녹음이면 `PlaygroundRecordingGone`. */
+	playgroundRecordStop: (id: string) => typedError<PlaygroundRecorded, CommandError>(__TAURI_INVOKE("playground_record_stop", { id })),
+	/**  녹음을 버린다(도는 것·끝난 것). 화면을 떠날 때 부른다. 설정 창이 닫혀도 버린다(`lib.rs`). */
+	playgroundRecordDiscard: () => typedError<null, CommandError>(__TAURI_INVOKE("playground_record_discard")),
 	/**  저장 전 확인에 쓸 발화 수와 예상 호출 수. 부르지 않는다. */
 	playgroundSaveCheckPlan: (input: PlaygroundSaveCheckInput) => typedError<PlaygroundSaveCheckPlan, CommandError>(__TAURI_INVOKE("playground_save_check_plan", { input })),
 	/**
@@ -276,12 +285,15 @@ export const events = {
 	navigate: makeEvent<Navigate>("navigate"),
 	pillState: makeEvent<PillState>("pill-state"),
 	pillTranscriptChanged: makeEvent<PillTranscriptChanged>("pill-transcript-changed"),
+	playgroundRecordingEnded: makeEvent<PlaygroundRecordingEnded>("playground-recording-ended"),
 	previewPanelChanged: makeEvent<PreviewPanelChanged>("preview-panel-changed"),
 	previewPanelState: makeEvent<PreviewPanelState>("preview-panel-state"),
 	readinessChanged: makeEvent<ReadinessChanged>("readiness-changed"),
 };
 
 /* Constants */
+export const PLAYGROUND_RECORD_LIMIT_S = 300 as const;
+
 export const ROUTES = {"api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","playground":"/playground","profiles":"/profiles","settings":"/settings","stats":"/stats","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
 
 /* Types */
@@ -432,6 +444,8 @@ export type CommandError =
 { kind: "playground_engine" } | 
 /**  플레이그라운드: 결과 파일(`playground/runs/`)을 쓰지 못했다. */
 { kind: "playground_save" } | 
+/**  플레이그라운드: 그 녹음이 없다(받아쓰기가 시작돼 버렸거나, 화면을 떠나 버렸거나, 새로 녹음했다). */
+{ kind: "playground_recording_gone" } | 
 /**  앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등). */
 { kind: "internal" };
 
@@ -1179,6 +1193,24 @@ export type PlaygroundProfileOption = {
 	name: string,
 };
 
+/**  끝난 녹음(메모리). 돌릴 때 `id` 로 넘긴다. */
+export type PlaygroundRecorded = {
+	id: string,
+	audio_ms: number,
+	/**  길이 상한([`crate::shell::playground_mic::LIMIT`])에서 멈췄다. */
+	capped: boolean,
+};
+
+/**
+ *  플레이그라운드 녹음(D-69 C)이 화면이 멈추기 전에 끝났다. `taken_over` 면 받아쓰기가 시작돼 버렸고, `limit` 이면 상한
+ *  에서 저절로 멈췄다(녹음은 남아 `playground_record_stop` 이 준다).
+ */
+export type PlaygroundRecordingEnded = {
+	id: string,
+	/**  `taken_over`·`limit`. */
+	reason: string,
+};
+
 /**  ③ 사전 치환. 이번에 치환했을 때만. */
 export type PlaygroundReplaceView = {
 	text: string,
@@ -1286,6 +1318,10 @@ export type PlaygroundSaved =
 export type PlaygroundSourceInput = { kind: "trace"; id: string; from: PlaygroundFrom; 
 /**  기록된 맥락(선택 텍스트·명령 방식)을 싣는가(① 「선택 텍스트 맥락」, 시작값은 켬). */
 context: boolean } | { kind: "text"; text: string; from: PlaygroundFrom; 
+/**  맥락(선택 텍스트)을 가져올 지난 발화. */
+context: string | null } | 
+/**  화면에서 녹음한 것(`playground_record_stop` 이 준 ID). 늘 음성 인식부터 돈다. */
+{ kind: "recording"; id: string; 
 /**  맥락(선택 텍스트)을 가져올 지난 발화. */
 context: string | null };
 

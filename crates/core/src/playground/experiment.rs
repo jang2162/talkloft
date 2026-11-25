@@ -112,6 +112,11 @@ pub(crate) enum Subject {
         from: ReplayFrom,
         context: Option<Box<Utterance>>,
     },
+    /// 데스크톱 플레이그라운드의 녹음(D-69 C): 메모리의 오디오를 음성 인식부터. `context` 는 텍스트와 같다.
+    Recording {
+        pcm: Arc<[f32]>,
+        context: Option<Box<Utterance>>,
+    },
 }
 
 impl Subject {
@@ -119,7 +124,7 @@ impl Subject {
         match self {
             Self::Trace(u) => u.fields.profile_id.as_deref(),
             Self::Probe(p) => p.profile_id.as_deref(),
-            Self::Text { .. } => None,
+            Self::Text { .. } | Self::Recording { .. } => None,
         }
     }
 
@@ -127,7 +132,7 @@ impl Subject {
     fn context_utterance(&self) -> Option<&Utterance> {
         match self {
             Self::Trace(u) => Some(u),
-            Self::Text { context, .. } => context.as_deref(),
+            Self::Text { context, .. } | Self::Recording { context, .. } => context.as_deref(),
             Self::Probe(_) => None,
         }
     }
@@ -138,6 +143,7 @@ impl Subject {
             Self::Trace(u) => u.id.to_string(),
             Self::Probe(p) => format!("eval:{}", p.id),
             Self::Text { .. } => "text".to_owned(),
+            Self::Recording { .. } => "recording".to_owned(),
         }
     }
 }
@@ -203,6 +209,8 @@ pub trait VariantStt: Send + Sync {
     /// 기록의 `audio_path` 의 오디오를 지금 VAD 설정으로 자른 조각. 보관 오디오가 없으면(지워짐·다른 꼴의 경로)
     /// `None`.
     fn chunks(&self, audio_path: &str) -> Result<Option<Vec<AudioChunk>>, String>;
+    /// 메모리의 녹음 전체(16 kHz 모노)를 지금 VAD 설정과 이 변형의 약한 조각 문턱으로 자른 조각(D-69 녹음 입력).
+    fn segment(&self, pcm: &[f32]) -> Result<Vec<AudioChunk>, String>;
 }
 
 /// 실행 결과를 남길 자리(`playground/runs/`). 받아쓴 내용이 들어 있다.
@@ -254,12 +262,22 @@ struct Job {
     chain: Vec<String>,
     plan: Plan,
     context: Option<ReplayContext>,
-    /// `--from stt`: 보관 오디오의 `audio_path`. 있으면 실행 때 STT 부터 돌아 `input` 을 채운다.
-    audio: Option<String>,
+    /// `--from stt`: 받아쓸 오디오(보관 오디오의 `audio_path` 나 화면의 녹음). 있으면 실행 때 STT 부터 돌아 `input` 을
+    /// 채운다.
+    audio: Option<JobAudio>,
     /// `--from stt`: STT 를 고를 프로필(앱의 녹음 시작과 같다). 프로필 없음이면 `None`.
     stt_profile: Option<Profile>,
     /// `--from stt`: 저장된 선택 텍스트에서 다시 뽑은 STT 맥락 용어(D-20 「STT 단계」, D-65).
     context_terms: Vec<String>,
+}
+
+/// STT 부터 받아쓸 오디오.
+#[derive(Clone)]
+enum JobAudio {
+    /// 보관 오디오(`utterance.audio_path`).
+    Kept(String),
+    /// 화면의 녹음(메모리).
+    Memory(Arc<[f32]>),
 }
 
 /// 맥락 방식(D-20)으로 기록된 발화를 어떻게 다시 돌렸나(selection-context.md 「기록」 끝 문단).
@@ -456,14 +474,15 @@ pub(crate) fn plan(
                     }
                 }
                 // 받아쓰기는 실행 때 한다(`Experiment::run_with_stt`).
-                (Subject::Trace(_), ReplayFrom::Stt) => (None, None),
+                (Subject::Trace(_) | Subject::Recording { .. }, _) => (None, None),
             };
             let dictionary_hits = replace.as_ref().map(|r| r.hits.len());
             let input = input.filter(|t| !t.expose().trim().is_empty());
             let audio = match subject {
                 Subject::Trace(utterance) if from == ReplayFrom::Stt => {
-                    Some(utterance.fields.audio_path.clone())
+                    Some(utterance.fields.audio_path.clone().map(JobAudio::Kept))
                 }
+                Subject::Recording { pcm, .. } => Some(Some(JobAudio::Memory(Arc::clone(pcm)))),
                 _ => None,
             };
             let plan = match (&audio, &input) {
@@ -477,8 +496,8 @@ pub(crate) fn plan(
                     None => Plan::Call,
                 },
             };
-            let context_terms = match subject {
-                Subject::Trace(utterance) if audio.is_some() => ReplayContext::of(utterance)
+            let context_terms = match subject.context_utterance() {
+                Some(utterance) if audio.is_some() => ReplayContext::of(utterance)
                     .and_then(|(_, text)| text)
                     .map(|text| crate::selection::context_terms(text.expose()))
                     .unwrap_or_default(),
@@ -694,7 +713,7 @@ impl Experiment {
                 .iter()
                 .filter_map(|s| match s {
                     Subject::Trace(u) => Some(u.id.to_string()),
-                    Subject::Probe(_) | Subject::Text { .. } => None,
+                    Subject::Probe(_) | Subject::Text { .. } | Subject::Recording { .. } => None,
                 })
                 .collect(),
             eval_items: self
@@ -702,7 +721,7 @@ impl Experiment {
                 .iter()
                 .filter_map(|s| match s {
                     Subject::Probe(p) => Some(p.id.clone()),
-                    Subject::Trace(_) | Subject::Text { .. } => None,
+                    Subject::Trace(_) | Subject::Text { .. } | Subject::Recording { .. } => None,
                 })
                 .collect(),
             estimate: self.estimate,
@@ -738,13 +757,16 @@ impl Experiment {
             );
             let mut stt_rerun = None;
             // 바깥 취소는 STT·LLM 체인이 토큰으로 본다(울린 뒤에는 부르지 않고 `cancelled`).
-            if let (Plan::Call, Some(audio_path)) = (job.plan, &job.audio) {
+            if let (Plan::Call, Some(audio)) = (job.plan, &job.audio) {
                 let prepared =
                     Arc::clone(stt_variants[job.variant].as_ref().expect("prepared above"));
-                let path = audio_path.clone();
-                let chunks = tokio::task::spawn_blocking(move || prepared.chunks(&path))
-                    .await
-                    .unwrap_or_else(|e| Err(e.to_string()));
+                let audio = audio.clone();
+                let chunks = tokio::task::spawn_blocking(move || match audio {
+                    JobAudio::Kept(path) => prepared.chunks(&path),
+                    JobAudio::Memory(pcm) => prepared.segment(&pcm).map(Some),
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
                 match chunks {
                     Ok(Some(chunks)) => {
                         let profile_id = job
@@ -814,8 +836,8 @@ impl Experiment {
             let (trace_id, eval_item, original) = match subject {
                 Subject::Trace(u) => (Some(trace_id), None, Original::of(u)),
                 Subject::Probe(p) => (None, Some(p.id.clone()), Original::of_probe(p)),
-                // 텍스트에는 원래 결과가 없다. 맥락을 가져온 트레이스는 `trace_id` 로 싣는다.
-                Subject::Text { context, .. } => (
+                // 텍스트·녹음에는 원래 결과가 없다. 맥락을 가져온 트레이스는 `trace_id` 로 싣는다.
+                Subject::Text { context, .. } | Subject::Recording { context, .. } => (
                     context.as_ref().map(|u| u.id.to_string()),
                     None,
                     Original::none(),

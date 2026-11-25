@@ -25,6 +25,8 @@ import {
   resetField,
   runInputs,
   runPlan,
+  recordButtonText,
+  recordingEndText,
   stageDiff,
   sumEstimates,
   usableResult,
@@ -309,4 +311,36 @@ test("되돌리기 이름의 을/를은 받침으로 고른다", () => {
   ] as const) {
     assert.equal(objectParticle(word), particle, word);
   }
+});
+
+test("녹음은 늘 음성 인식부터 돌고, ③·④부터는 앞 단계의 지금 글을 넘긴다", () => {
+  const rec = { kind: "recording" as const, id: "7", audioMs: 2300, capped: false };
+  assert.deepEqual(runPlan(1, rec, null), { kind: "recording", id: "7", context: null });
+  assert.deepEqual(runPlan(2, rec, last), { kind: "recording", id: "7", context: null });
+  assert.deepEqual(runPlan(3, rec, last), { kind: "text", text: last.sttText, from: "replace", context: null });
+  assert.deepEqual(runPlan(4, rec, last), { kind: "text", text: last.replacedText, from: "llm", context: null });
+  assert.deepEqual(runPlan(3, rec, null), { kind: "recording", id: "7", context: null });
+  // 맥락을 가져올 지난 발화를 고르면 그 발화를 싣는다(텍스트와 같다).
+  assert.deepEqual(runPlan(1, rec, null, "01J"), { kind: "recording", id: "7", context: "01J" });
+  assert.deepEqual(runPlan(3, rec, last, "01J"), { kind: "text", text: last.sttText, from: "replace", context: "01J" });
+  assert.equal(contextStart("recording"), null);
+});
+
+test("① 받은 것: 녹음", () => {
+  const stt = { status: "complete", text: "", provider: null, model: null, chunks: 3, weak_chunks: 1, elapsed_ms: 620 };
+  assert.equal(inputText({ kind: "recording", audioMs: null, capped: false, stt: null }), "아직 녹음하지 않았어요");
+  assert.equal(inputText({ kind: "recording", audioMs: 2300, capped: false, stt: null }), "녹음 2.3초");
+  assert.equal(inputText({ kind: "recording", audioMs: 2300, capped: false, stt }), "녹음 2.3초 · 조각 3개 (약한 조각 1개 버림)");
+  assert.equal(
+    inputText({ kind: "recording", audioMs: 300000, capped: true, stt: { ...stt, weak_chunks: 0 } }),
+    "녹음 300.0초 · 조각 3개 · 5분에서 멈췄어요",
+  );
+});
+
+test("녹음 단추와 녹음이 먼저 끝난 까닭", () => {
+  assert.equal(recordButtonText(null), "녹음해서 돌리기");
+  assert.equal(recordButtonText(0), "끝내고 돌리기 · 0:00");
+  assert.equal(recordButtonText(72), "끝내고 돌리기 · 1:12");
+  assert.equal(recordingEndText("taken_over"), "받아쓰기가 시작돼 녹음을 멈췄어요. 녹음한 것은 버렸어요");
+  assert.equal(recordingEndText("limit"), "5분에서 멈췄어요");
 });

@@ -484,6 +484,7 @@ fn listing_and_planning_leave_the_history_db_untouched() {
                 context: true,
             },
         },
+        &crate::playground::no_recordings,
     )
     .unwrap();
     assert_eq!(experiment.estimate().estimated_calls, 1);

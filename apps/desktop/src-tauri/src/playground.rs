@@ -8,6 +8,8 @@
 //!   클립보드를 건드리지 않는다 — 이 모듈에는 그 포트가 없다.
 //! - STT 부터 도는 실행은 앱의 모델 관리(`EngineStt`)로 이 기기 모델을 올리고, 녹음이 시작되면 멈춘다(받아쓰기가 이긴다).
 //!   받아쓰기 중에는 STT 실행을 받지 않는다.
+//! - 녹음 입력(D-69 C)은 [`crate::shell::playground_mic`] 가 메모리에만 둔 녹음을 ID 로 찾아 넘긴다. 받아쓰기 흐름을 타지
+//!   않고 디스크에 쓰지 않는다.
 //! - 받아쓴 글·지시문·공통 지침은 내용이다. `Debug` 는 길이만 내고 로그에 싣지 않는다.
 
 use std::fmt;
@@ -217,6 +219,12 @@ pub enum PlaygroundSourceInput {
         /// 맥락(선택 텍스트)을 가져올 지난 발화.
         context: Option<String>,
     },
+    /// 화면에서 녹음한 것(`playground_record_stop` 이 준 ID). 늘 음성 인식부터 돈다.
+    Recording {
+        id: String,
+        /// 맥락(선택 텍스트)을 가져올 지난 발화.
+        context: Option<String>,
+    },
 }
 
 impl fmt::Debug for PlaygroundSourceInput {
@@ -234,6 +242,7 @@ impl fmt::Debug for PlaygroundSourceInput {
                 "Text(len={}, {from:?}, context={context:?})",
                 text.chars().count()
             ),
+            Self::Recording { id, context } => write!(f, "Recording({id}, context={context:?})"),
         }
     }
 }
@@ -507,8 +516,25 @@ pub fn values_of(variant: &PlaygroundVariantInput) -> PlaygroundValues {
     }
 }
 
+/// 메모리에 남은 플레이그라운드 녹음을 ID 로 찾는다(`PlaygroundMic::audio`).
+pub type Recordings<'a> = &'a dyn Fn(u64) -> Option<Arc<[f32]>>;
+
+/// 녹음이 없는 자리(시험, 녹음을 쓰지 않는 명령).
+pub fn no_recordings(_: u64) -> Option<Arc<[f32]>> {
+    None
+}
+
 /// 화면의 요청을 서비스 요청으로. 발화 ID 를 읽지 못하면 `HistoryNotFound`.
 pub fn request_of(input: &PlaygroundRunInput) -> Result<PlaygroundRequest> {
+    request_with(input, &no_recordings)
+}
+
+/// [`request_of`] 와 같되 녹음 입력을 `recordings` 에서 찾는다. 녹음이 없으면(버렸거나 받아쓰기가 이겨 멈춤)
+/// `PlaygroundRecordingGone`.
+pub fn request_with(
+    input: &PlaygroundRunInput,
+    recordings: Recordings,
+) -> Result<PlaygroundRequest> {
     let id = |text: &str| {
         text.parse::<UtteranceId>()
             .map_err(|_| CommandError::HistoryNotFound)
@@ -530,6 +556,17 @@ pub fn request_of(input: &PlaygroundRunInput) -> Result<PlaygroundRequest> {
         } => PlaygroundSource::Text {
             text: Sensitive::new(text.clone()),
             from: (*from).into(),
+            context: context.as_deref().map(id).transpose()?,
+        },
+        PlaygroundSourceInput::Recording {
+            id: recording,
+            context,
+        } => PlaygroundSource::Recording {
+            pcm: recording
+                .parse::<u64>()
+                .ok()
+                .and_then(recordings)
+                .ok_or(CommandError::PlaygroundRecordingGone)?,
             context: context.as_deref().map(id).transpose()?,
         },
     };
@@ -683,7 +720,7 @@ pub fn uses_stt(input: &PlaygroundRunInput) -> bool {
         PlaygroundSourceInput::Trace {
             from: PlaygroundFrom::Stt,
             ..
-        }
+        } | PlaygroundSourceInput::Recording { .. }
     )
 }
 
@@ -718,8 +755,10 @@ pub fn plan(
     store: &talkloft_store::ReadOnlyStore,
     base: &ConfigSet,
     input: &PlaygroundRunInput,
+    recordings: Recordings,
 ) -> Result<talkloft_core::playground::Experiment> {
-    talkloft_core::playground::plan_playground(store, base, request_of(input)?).map_err(error_of)
+    talkloft_core::playground::plan_playground(store, base, request_with(input, recordings)?)
+        .map_err(error_of)
 }
 
 // --- 명령 ---------------------------------------------------------------------------------------
@@ -753,14 +792,19 @@ fn utterances_in(runtime: &Runtime, limit: u32) -> Result<Vec<PlaygroundUtteranc
 fn plan_in(
     runtime: &Runtime,
     input: &PlaygroundRunInput,
+    recordings: Recordings,
 ) -> Result<talkloft_core::playground::Experiment> {
     let set = stored(runtime)?;
     let store = open_history(&runtime.paths().db_path())?;
-    plan(&store, &set, input)
+    plan(&store, &set, input, recordings)
 }
 
-fn estimate_in(runtime: &Runtime, input: &PlaygroundRunInput) -> Result<PlaygroundEstimate> {
-    let experiment = plan_in(runtime, input)?;
+fn estimate_in(
+    runtime: &Runtime,
+    input: &PlaygroundRunInput,
+    recordings: Recordings,
+) -> Result<PlaygroundEstimate> {
+    let experiment = plan_in(runtime, input, recordings)?;
     let stt_runs = if uses_stt(input) {
         input.variants.len()
     } else {
@@ -809,8 +853,12 @@ pub async fn playground_estimate(
     shell: tauri::State<'_, crate::shell::Shell>,
     input: PlaygroundRunInput,
 ) -> Result<PlaygroundEstimate> {
-    let runtime = Arc::clone(&services(&shell)?.runtime);
-    blocking(move || estimate_in(&runtime, &input)).await?
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let mic = &services.playground_mic;
+        estimate_in(&services.runtime, &input, &|id| mic.audio(id))
+    })
+    .await?
 }
 
 /// 조립된 프롬프트(④). 내용이다 — 화면에만 보이고 로그에 싣지 않는다.
@@ -841,9 +889,13 @@ pub async fn playground_run(
         return Err(CommandError::DictationBusy);
     }
     let planned = {
-        let runtime = Arc::clone(&services.runtime);
+        let services = Arc::clone(&services);
         let input = input.clone();
-        blocking(move || plan_in(&runtime, &input)).await??
+        blocking(move || {
+            let mic = &services.playground_mic;
+            plan_in(&services.runtime, &input, &|id| mic.audio(id))
+        })
+        .await??
     };
     let runtime = &services.runtime;
     let data_dir = runtime.paths().data_dir.clone();
@@ -874,6 +926,102 @@ pub async fn playground_run(
         .await;
     services.stt.finish_playground(&turn);
     report.map(|r| run_view(&r)).map_err(error_of)
+}
+
+// --- 녹음 (D-69 C) ------------------------------------------------------------------------------
+
+/// 끝난 녹음(메모리). 돌릴 때 `id` 로 넘긴다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct PlaygroundRecorded {
+    pub id: String,
+    pub audio_ms: u32,
+    /// 길이 상한([`crate::shell::playground_mic::LIMIT`])에서 멈췄다.
+    pub capped: bool,
+}
+
+/// 녹음 길이 상한(초). 화면이 녹음 중 남은 시간을 보인다.
+pub const RECORD_LIMIT_S: u32 = crate::shell::playground_mic::LIMIT.as_secs() as u32;
+
+/// 마이크를 열어 녹음 하나를 연다. 조각은 꺼내 버린다(꺼내지 않으면 채널에 쌓인다) — 돌릴 때 녹음 전체를 다시 자른다.
+fn open_recording(
+    runtime: &Runtime,
+) -> std::result::Result<Arc<dyn crate::dictation::Recording>, crate::dictation::NotStarted> {
+    use talkloft_core::AudioSource as _;
+    let capture = runtime
+        .open_capture(None)
+        .map_err(crate::shell::ports::audio_not_started)?;
+    let (source, _) = talkloft_audio::RecordingSource::start(&capture)
+        .map_err(crate::shell::ports::audio_not_started)?;
+    let source = Arc::new(source);
+    let drain = Arc::clone(&source);
+    tauri::async_runtime::spawn(async move { while let Ok(Some(_)) = drain.next_chunk().await {} });
+    Ok(source)
+}
+
+/// 「녹음해서 돌리기」: 녹음을 시작한다. 앞 녹음은 버린다. 받아쓰기 녹음 중이면 `DictationBusy`, 마이크를 열지 못하면
+/// `Microphone`(권한 없음 등, 받아쓰기 알림과 같은 까닭).
+#[tauri::command]
+#[specta::specta]
+pub async fn playground_record_start(
+    shell: tauri::State<'_, crate::shell::Shell>,
+) -> Result<String> {
+    use crate::shell::playground_mic::StartRefused;
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        // 같은 마이크를 둘이 열지 않는다(음량 확인은 다른 화면의 것이다).
+        crate::shell::preview::close(&services.preview);
+        let runtime = Arc::clone(&services.runtime);
+        match services.playground_mic.start(|| open_recording(&runtime)) {
+            Ok(id) => {
+                tracing::info!("playground recording started");
+                Ok(id.to_string())
+            }
+            Err(StartRefused::DictationBusy) => Err(CommandError::DictationBusy),
+            Err(StartRefused::NotStarted(not_started)) => Err(CommandError::Microphone {
+                reason: not_started.reason,
+            }
+            .logged(not_started.detail)),
+        }
+    })
+    .await?
+}
+
+/// 녹음을 끝낸다(또는 상한에서 이미 멈춘 녹음을 받는다). 받아쓰기가 이겨 버렸거나 버린 녹음이면 `PlaygroundRecordingGone`.
+#[tauri::command]
+#[specta::specta]
+pub async fn playground_record_stop(
+    shell: tauri::State<'_, crate::shell::Shell>,
+    id: String,
+) -> Result<PlaygroundRecorded> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let id = id
+            .parse::<u64>()
+            .map_err(|_| CommandError::PlaygroundRecordingGone)?;
+        let recorded = services
+            .playground_mic
+            .stop(id)
+            .map_err(|_| CommandError::PlaygroundRecordingGone)?;
+        tracing::info!(
+            audio_ms = recorded.audio_ms(),
+            capped = recorded.capped,
+            "playground recording stopped"
+        );
+        Ok(PlaygroundRecorded {
+            id: recorded.id.to_string(),
+            audio_ms: u32::try_from(recorded.audio_ms()).unwrap_or(u32::MAX),
+            capped: recorded.capped,
+        })
+    })
+    .await?
+}
+
+/// 녹음을 버린다(도는 것·끝난 것). 화면을 떠날 때 부른다. 설정 창이 닫혀도 버린다(`lib.rs`).
+#[tauri::command]
+#[specta::specta]
+pub async fn playground_record_discard(shell: tauri::State<'_, crate::shell::Shell>) -> Result<()> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || services.playground_mic.discard()).await
 }
 
 // --- 프로필로 저장 (D-69 B) -------------------------------------------------------------------------

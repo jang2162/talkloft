@@ -99,6 +99,8 @@ pub enum CommandError {
     PlaygroundEngine,
     /// 플레이그라운드: 결과 파일(`playground/runs/`)을 쓰지 못했다.
     PlaygroundSave,
+    /// 플레이그라운드: 그 녹음이 없다(받아쓰기가 시작돼 버렸거나, 화면을 떠나 버렸거나, 새로 녹음했다).
+    PlaygroundRecordingGone,
     /// 앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등).
     Internal,
 }

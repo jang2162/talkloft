@@ -1806,6 +1806,8 @@ struct FakeKept {
     asked: Arc<Mutex<Vec<String>>>,
     /// 변형마다 `prepare` 가 받은 약한 조각 문턱.
     weak: Arc<Mutex<Vec<Option<f32>>>>,
+    /// `segment` 가 받은 메모리 녹음의 샘플 수.
+    segmented: Arc<Mutex<Vec<usize>>>,
 }
 
 impl FakeKept {
@@ -1816,6 +1818,7 @@ impl FakeKept {
             profiles: Arc::default(),
             asked: Arc::default(),
             weak: Arc::default(),
+            segmented: Arc::default(),
         }
     }
 }
@@ -1826,6 +1829,7 @@ struct FakeKeptVariant {
     vocabulary: Vec<String>,
     profiles: Arc<Mutex<Vec<Option<String>>>>,
     asked: Arc<Mutex<Vec<String>>>,
+    segmented: Arc<Mutex<Vec<usize>>>,
 }
 
 impl SttReplay for FakeKept {
@@ -1841,6 +1845,7 @@ impl SttReplay for FakeKept {
             vocabulary: settings.dictionary.vocabulary.clone(),
             profiles: Arc::clone(&self.profiles),
             asked: Arc::clone(&self.asked),
+            segmented: Arc::clone(&self.segmented),
         }))
     }
 }
@@ -1873,6 +1878,17 @@ impl VariantStt for FakeKeptVariant {
             .iter()
             .find(|(p, _)| p == audio_path)
             .map(|(_, c)| c.clone()))
+    }
+
+    fn segment(&self, pcm: &[f32]) -> Result<Vec<AudioChunk>, String> {
+        self.segmented.lock().unwrap().push(pcm.len());
+        // 녹음 전체를 한 조각으로 낸다(VAD 는 runtime 의 일이다).
+        Ok(vec![AudioChunk {
+            pcm: pcm.into(),
+            start_ms: 0,
+            end_ms: pcm.len() as u64 / 16,
+            weak: None,
+        }])
     }
 }
 
@@ -2655,4 +2671,134 @@ async fn a_save_check_without_utterances_calls_nothing() {
     assert_eq!(chains.calls(), 0);
     let codes: Vec<&str> = check.warnings.iter().map(|w| w.code).collect();
     assert_eq!(codes, vec!["not_checked"]);
+}
+
+// --- 녹음 입력 (D-69 C) ---
+
+/// 화면에서 녹음한 오디오(1초, 16 kHz). 메모리에만 있다.
+fn recording_pcm() -> Arc<[f32]> {
+    (0..16_000)
+        .map(|i| 0.1 + i as f32 * 1e-6)
+        .collect::<Vec<f32>>()
+        .into()
+}
+
+/// 녹음은 메모리의 오디오를 변형마다 지금 VAD 로 잘라 음성 인식부터 돈다. 보관 오디오를 찾지 않고, 원래 기록이 없다.
+#[tokio::test]
+async fn a_recording_runs_from_stt_with_the_memory_audio() {
+    let history = History::new(Vec::new());
+    let stt = FakeKept::new(LONG, Vec::new());
+    let chains = FakeChains::ok(CLEANED);
+    let pcm = recording_pcm();
+    let now = PlaygroundValues {
+        weak_min_dbfs: Some(-40.0),
+        ..values(Some("solo"))
+    };
+    let exp = plan_playground(
+        &history.read_only(),
+        &settings(),
+        bench(
+            vec![("start", values(None)), ("now", now)],
+            PlaygroundSource::Recording {
+                pcm: Arc::clone(&pcm),
+                context: None,
+            },
+        ),
+    )
+    .unwrap();
+    assert_eq!(exp.estimate().runs, 2);
+    let report = exp
+        .run_with_stt(false, &chains, Some(&stt), &MemorySink::default())
+        .await
+        .unwrap();
+    assert_eq!(*stt.segmented.lock().unwrap(), [16_000, 16_000]);
+    assert!(
+        stt.asked.lock().unwrap().is_empty(),
+        "보관 오디오를 찾지 않는다"
+    );
+    assert_eq!(*stt.weak.lock().unwrap(), [None, Some(-40.0)]);
+    assert_eq!(
+        *stt.profiles.lock().unwrap(),
+        [None, Some("solo".to_owned())]
+    );
+    let requests = stt.stt.requests.lock().unwrap();
+    assert_eq!(&*requests[0].pcm, &*pcm);
+    drop(requests);
+    for r in &report.results {
+        assert_eq!(r.stt.as_ref().unwrap().status(), "complete");
+        assert_eq!(r.input.as_ref().unwrap().expose(), LONG_REPLACED);
+        assert_eq!(r.replay.outcome, ReplayOutcome::Llm);
+        assert!(r.trace_id.is_none());
+        assert!(r.original.final_text.is_none());
+    }
+    assert_eq!(report.to_json()["run"]["from"], "stt");
+    assert!(report.trace_ids.is_empty());
+}
+
+/// 녹음도 맥락을 가져올 지난 발화를 고를 수 있다(텍스트 입력과 같다): 그 선택 텍스트로 정리하고 STT 맥락 용어를 싣는다.
+#[tokio::test]
+async fn a_recording_takes_its_context_from_a_chosen_trace() {
+    let mut stored = fields(None, Some(LONG), Some(LONG));
+    stored.mode = Some(UtteranceMode::DictateWithContext);
+    stored.selected_text = Some(SensitiveText::new("Kim님 useEffect PR 리뷰 부탁해요"));
+    let history = History::new(vec![stored]);
+    let stt = FakeKept::new(LONG, Vec::new());
+    let chains = FakeChains::ok(CLEANED);
+    let report = plan_playground(
+        &history.read_only(),
+        &settings(),
+        bench(
+            vec![("now", values(None))],
+            PlaygroundSource::Recording {
+                pcm: recording_pcm(),
+                context: Some(history.ids[0]),
+            },
+        ),
+    )
+    .unwrap()
+    .run_with_stt(false, &chains, Some(&stt), &MemorySink::default())
+    .await
+    .unwrap();
+    let user = chains
+        .provider("fast")
+        .last_user
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap();
+    assert!(user.contains("<SELECTED_TEXT>"), "{user}");
+    assert!(stt.stt.requests.lock().unwrap()[0].context_terms > 0);
+    assert_eq!(report.results[0].context, Some(ReplayContext::SelectedText));
+    assert_eq!(
+        report.results[0].trace_id.as_deref(),
+        Some(history.ids[0].to_string().as_str())
+    );
+}
+
+/// 받아쓰기가 이겨 울린 녹음 실행은 STT 를 부르지 않는다.
+#[tokio::test]
+async fn a_cancelled_recording_run_calls_nothing() {
+    let history = History::new(Vec::new());
+    let stt = FakeKept::new(LONG, Vec::new());
+    let chains = FakeChains::ok(CLEANED);
+    let cancel = crate::CancelToken::new();
+    cancel.cancel();
+    let report = plan_playground(
+        &history.read_only(),
+        &settings(),
+        bench(
+            vec![("now", values(None))],
+            PlaygroundSource::Recording {
+                pcm: recording_pcm(),
+                context: None,
+            },
+        ),
+    )
+    .unwrap()
+    .run_cancellable(false, &chains, Some(&stt), &MemorySink::default(), cancel)
+    .await
+    .unwrap();
+    assert_eq!(stt.stt.calls(), 0);
+    assert_eq!(chains.calls(), 0);
+    assert_eq!(report.results[0].replay.outcome, ReplayOutcome::Cancelled);
 }

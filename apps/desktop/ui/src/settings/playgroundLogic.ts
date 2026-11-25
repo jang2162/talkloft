@@ -37,8 +37,11 @@ export const RECORDED = "recorded";
 /** 약한 조각 문턱의 내장값(D-67). 「시작 프로필 그대로」는 늘 이 값으로 자른다. */
 export const BUILT_IN_WEAK_DBFS = -60;
 
-/** 맥락 칸의 시작값: 지난 발화는 기록된 대로, 텍스트는 없음(D-69 표). */
-export function contextStart(kind: "trace" | "text"): string | null {
+/** 입력 소스 종류(① 분할 단추). */
+export type SourceKind = "trace" | "text" | "recording";
+
+/** 맥락 칸의 시작값: 지난 발화는 기록된 대로, 텍스트·녹음은 없음(D-69 표). */
+export function contextStart(kind: SourceKind): string | null {
   return kind === "trace" ? RECORDED : null;
 }
 
@@ -182,8 +185,19 @@ export function dirtyStage(
   return stages.length ? (Math.min(...stages) as Stage) : null;
 }
 
-/** 지금 입력 소스. 지난 발화는 보관 오디오가 있으면 음성 인식부터 돈다. */
-export type Source = { kind: "trace"; id: string; hasAudio: boolean } | { kind: "text"; text: string };
+/**
+ * 지금 입력 소스. 지난 발화는 보관 오디오가 있으면 음성 인식부터 돈다. 녹음(D-69 C)은 화면에서 녹음해 메모리에 둔 것(`id`)이고
+ * 늘 음성 인식부터 돈다.
+ */
+export type Source =
+  | { kind: "trace"; id: string; hasAudio: boolean }
+  | { kind: "text"; text: string }
+  | { kind: "recording"; id: string; audioMs: number; capped: boolean };
+
+/** 음성 인식부터 도는 입력인가(보관 오디오가 있는 지난 발화, 녹음). */
+export function fromStt(source: Source): boolean {
+  return source.kind === "recording" || (source.kind === "trace" && source.hasAudio);
+}
 
 /** 지난 실행의 단계별 글: ② 받아쓴 글, ③ 바꾼 글. 앞 단계부터 다시 돌 때 넘긴다. */
 export type LastTexts = { sttText: string | null; replacedText: string | null };
@@ -203,12 +217,14 @@ export function runPlan(
   const first: PlaygroundSourceInput =
     source.kind === "trace"
       ? { kind: "trace", id: source.id, from: source.hasAudio ? "stt" : "replace", context: keep }
-      : { kind: "text", text: source.text, from: "replace", context: contextValue };
+      : source.kind === "recording"
+        ? { kind: "recording", id: source.id, context: contextValue }
+        : { kind: "text", text: source.text, from: "replace", context: contextValue };
   const context = source.kind === "trace" ? (keep ? source.id : null) : contextValue;
   if (stage >= 4 && last?.replacedText != null) {
     return { kind: "text", text: last.replacedText, from: "llm", context };
   }
-  if (stage === 3 && source.kind === "trace" && source.hasAudio && last?.sttText != null) {
+  if (stage === 3 && fromStt(source) && last?.sttText != null) {
     return { kind: "text", text: last.sttText, from: "replace", context };
   }
   return first;
@@ -330,9 +346,20 @@ export function stageDiff(before: string | null, after: string): DiffPart[] {
 export function inputText(
   input:
     | { kind: "trace"; hasAudio: boolean; audioMs: number | null; stt: PlaygroundSttView | null }
-    | { kind: "text"; length: number },
+    | { kind: "text"; length: number }
+    | { kind: "recording"; audioMs: number | null; capped: boolean; stt: PlaygroundSttView | null },
 ): string {
   if (input.kind === "text") return `텍스트 ${input.length}자`;
+  if (input.kind === "recording") {
+    if (input.audioMs == null) return "아직 녹음하지 않았어요";
+    const parts = [`녹음 ${(input.audioMs / 1000).toFixed(1)}초`];
+    if (input.stt) {
+      const weak = input.stt.weak_chunks > 0 ? ` (약한 조각 ${input.stt.weak_chunks}개 버림)` : "";
+      parts.push(`조각 ${input.stt.chunks}개${weak}`);
+    }
+    if (input.capped) parts.push(recordingEndText("limit"));
+    return parts.join(" · ");
+  }
   if (!input.hasAudio) return "기록의 받아쓴 글(보관한 오디오 없음)";
   const audio = input.audioMs != null ? `오디오 ${(input.audioMs / 1000).toFixed(1)}초` : "보관한 오디오";
   // 조각 수는 다시 잘라 본 뒤에야 안다.
@@ -368,4 +395,17 @@ export function mergeResult(
     stt: next.stt ?? prev.stt,
     replace: stage >= 4 ? (next.replace ?? prev.replace) : next.replace,
   };
+}
+
+/** 「녹음해서 돌리기」 단추. 녹음 중이면(`elapsedS`) 누르면 끝내고 돈다. */
+export function recordButtonText(elapsedS: number | null): string {
+  if (elapsedS == null) return "녹음해서 돌리기";
+  const m = Math.floor(elapsedS / 60);
+  const sec = String(Math.floor(elapsedS % 60)).padStart(2, "0");
+  return `끝내고 돌리기 · ${m}:${sec}`;
+}
+
+/** 화면이 멈추기 전에 녹음이 끝난 까닭(`playground-recording-ended`). 상한은 코드 상수 5분이다(D-69 C). */
+export function recordingEndText(reason: string): string {
+  return reason === "limit" ? "5분에서 멈췄어요" : "받아쓰기가 시작돼 녹음을 멈췄어요. 녹음한 것은 버렸어요";
 }

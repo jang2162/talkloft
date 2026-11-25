@@ -2,8 +2,10 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   commands,
+  events,
   type PlaygroundEstimate,
   type PlaygroundFields,
+  type PlaygroundRecorded,
   type PlaygroundRunInput,
   type PlaygroundStart,
   type PlaygroundUtterance,
@@ -27,6 +29,7 @@ import {
   experimentCounts,
   experimentSummary,
   type FieldKey,
+  fromStt,
   inputText,
   type LastTexts,
   lateResult,
@@ -36,10 +39,13 @@ import {
   objectParticle,
   parseWeak,
   RECORDED,
+  recordButtonText,
+  recordingEndText,
   resetAll,
   resetField,
   runInputs,
   type Source,
+  type SourceKind,
   type Stage,
   stageDiff,
   stageOf,
@@ -54,7 +60,7 @@ import { IconButton, Split } from "./ui";
 // 설정 창 「플레이그라운드」(D-69, playground.md 「데스크톱 화면」, 시안 2026-11-23-playground-mockup.html 「1.」). 판단은
 // `playgroundLogic.ts`. 실험 값은 설정 DB 에 쓰지 않는다 — 이 화면에는 저장 체크 표시·「바뀜」 점이 없고, 시작 프로필과 다른
 // 칸은 강조색 테두리다. 설정 DB 에 쓰는 것은 「프로필로 저장…」 창의 저장 단추뿐이다(`PlaygroundSave.tsx`). 녹음 입력(작업 C)은
-// 아직 없다.
+// 위 줄의 「녹음해서 돌리기」로만 한다. 녹음은 앱 메모리에만 있고 새로 녹음하거나 화면을 떠나면 버린다(떠날 때 따로 묻지 않는다).
 
 const SPEECH_MODES: { value: SpeechMode; label: string }[] = [
   { value: "local", label: "이 기기만" },
@@ -99,7 +105,7 @@ type HistoryEntry = {
   result: PlaygroundVariantView;
   usable: boolean;
   sourceKey: string;
-  sourceKind: "trace" | "text";
+  sourceKind: SourceKind;
   at: number;
 };
 
@@ -107,7 +113,7 @@ type Ask =
   | { kind: "discard"; title: string; onYes: () => void }
   | { kind: "calls"; estimate: PlaygroundEstimate; onYes: () => void };
 
-const experimentOf = (start: PlaygroundStart, kind: "trace" | "text"): Experiment => ({
+const experimentOf = (start: PlaygroundStart, kind: SourceKind): Experiment => ({
   profileId: start.profile_id,
   fields: start.fields,
   common: start.common,
@@ -125,7 +131,7 @@ export function Playground() {
   const [startExp, setStartExp] = useState<Experiment | null>(null);
   const [now, setNow] = useState<Experiment | null>(null);
   const [utterances, setUtterances] = useState<PlaygroundUtterance[] | null>(null);
-  const [sourceKind, setSourceKind] = useState<"trace" | "text">("trace");
+  const [sourceKind, setSourceKind] = useState<SourceKind>("trace");
   const kindRef = useRef(sourceKind);
   kindRef.current = sourceKind;
   const [traceId, setTraceId] = useState<string | null>(null);
@@ -143,6 +149,14 @@ export function Playground() {
   const [prompt, setPrompt] = useState<string | null>(null);
   const [saveOpen, setSaveOpen] = useState(false);
   const [saved, setSaved] = useState<{ name: string; warnings: string[] } | null>(null);
+  // 녹음(D-69 C): 녹음 중인 것, 끝나 메모리에 있는 것, 녹음하지 못한 까닭(① 노드에 보인다), 끝내자마자 돌릴 것.
+  const [recording, setRecording] = useState<{ id: string; startedAt: number } | null>(null);
+  const recordingRef = useRef(recording);
+  recordingRef.current = recording;
+  const [recorded, setRecorded] = useState<PlaygroundRecorded | null>(null);
+  const [recError, setRecError] = useState<string | null>(null);
+  const [recElapsed, setRecElapsed] = useState(0);
+  const [autoRun, setAutoRun] = useState(false);
 
   // 시작 프로필 읽기: 처음에는 맞는 앱이 없을 때 쓰는 프로필(`default`), 없으면 프로필 없음.
   const loadStart = (profileId: string | null, first = false) => {
@@ -196,11 +210,19 @@ export function Playground() {
   const source: Source | null =
     sourceKind === "trace"
       ? trace && { kind: "trace", id: trace.id, hasAudio: trace.has_audio }
-      : text.trim()
-        ? { kind: "text", text }
-        : null;
-  const sourceKey = source ? (source.kind === "trace" ? `t:${source.id}` : `x:${source.text}`) : "";
-  const entry: "stt" | "replace" = source?.kind === "trace" && source.hasAudio ? "stt" : "replace";
+      : sourceKind === "recording"
+        ? recorded && { kind: "recording", id: recorded.id, audioMs: recorded.audio_ms, capped: recorded.capped }
+        : text.trim()
+          ? { kind: "text", text }
+          : null;
+  const sourceKey = source
+    ? source.kind === "trace"
+      ? `t:${source.id}`
+      : source.kind === "recording"
+        ? `r:${source.id}`
+        : `x:${source.text}`
+    : "";
+  const entry: "stt" | "replace" = source && fromStt(source) ? "stt" : "replace";
   const changed = startExp && now ? changedFields(startExp, now) : [];
   const hasExperiment = changed.length > 0;
   // 멈춘·실패한 결과는 시작점이 아니다 — 다시 돌리면 ①부터다.
@@ -212,7 +234,8 @@ export function Playground() {
 
   const lastTexts: LastTexts | null = ran?.usable
     ? {
-        sttText: ran.result.stt?.text ?? (source?.kind === "trace" ? traceRaw : (source?.text ?? null)),
+        sttText:
+          ran.result.stt?.text ?? (source?.kind === "trace" ? traceRaw : source?.kind === "text" ? source.text : null),
         replacedText: ran.result.replace?.text ?? ran.result.llm.input,
       }
     : null;
@@ -280,7 +303,7 @@ export function Playground() {
     else go();
   };
 
-  const chooseKind = (kind: "trace" | "text") => {
+  const chooseKind = (kind: SourceKind) => {
     setSourceKind(kind);
     // 맥락 칸은 입력 소스마다 시작값이 다르다(지난 발화: 기록된 대로, 텍스트: 없음).
     if (startExp && now && kind !== sourceKind) {
@@ -354,6 +377,64 @@ export function Playground() {
     }
   };
 
+  // 녹음 중 걸린 시간(단추에 보인다).
+  useEffect(() => {
+    if (!recording) return;
+    setRecElapsed(0);
+    const timer = window.setInterval(() => setRecElapsed((Date.now() - recording.startedAt) / 1000), 500);
+    return () => window.clearInterval(timer);
+  }, [recording]);
+
+  const finishRecording = async (id: string) => {
+    setRecording(null);
+    const r = await commands.playgroundRecordStop(id);
+    if (r.status === "error") {
+      setRecError(commandErrorText(r.error));
+      return;
+    }
+    setRecorded(r.data);
+    // 입력이 녹음으로 바뀐 뒤의 호출 수를 받고 돈다(아래 효과).
+    setAutoRun(true);
+  };
+
+  const startRecording = async () => {
+    setRecError(null);
+    chooseKind("recording");
+    const r = await commands.playgroundRecordStart();
+    if (r.status === "error") {
+      // 받아쓰기 중이거나 마이크를 열지 못했다(권한 없음 등). 까닭은 ① 노드에 보인다.
+      setRecError(commandErrorText(r.error));
+      return;
+    }
+    // 새로 녹음하면 앞 녹음은 앱이 버렸다.
+    setRecorded(null);
+    setRecording({ id: r.data, startedAt: Date.now() });
+  };
+
+  // 녹음이 화면이 멈추기 전에 끝났다: 받아쓰기가 이겼으면 버려졌고, 5분 상한이면 그때까지로 돈다.
+  useEffect(() => {
+    const off = events.playgroundRecordingEnded.listen((e) => {
+      if (recordingRef.current?.id !== e.payload.id) return;
+      if (e.payload.reason === "limit") {
+        void finishRecording(e.payload.id);
+        return;
+      }
+      setRecording(null);
+      setRecError(recordingEndText(e.payload.reason));
+    });
+    return () => void off.then((f) => f());
+  }, []);
+
+  // 화면을 떠나면 녹음(도는 것·끝난 것)을 버린다. 창을 닫으면 앱이 버린다.
+  useEffect(() => () => void commands.playgroundRecordDiscard(), []);
+
+  // 「끝내고 돌리기」: 녹음으로 바뀐 입력의 호출 수가 오면 돈다(100회 확인은 평소대로).
+  useEffect(() => {
+    if (!autoRun || busy || !inputs || !estimate) return;
+    setAutoRun(false);
+    run(false);
+  }, [autoRun, busy, runKey, estimate]);
+
   if (loadError) {
     return (
       <>
@@ -420,7 +501,16 @@ export function Playground() {
         <span className="hint" aria-live="polite">
           {inputs ? callText(estimate) : ""}
         </span>
-        <button type="button" disabled={!inputs || !estimate || busy} onClick={() => run(false)}>
+        <button
+          type="button"
+          className={recording ? "pg-recording" : undefined}
+          disabled={busy && !recording}
+          aria-pressed={recording != null}
+          onClick={() => void (recording ? finishRecording(recording.id) : startRecording())}
+        >
+          {recordButtonText(recording ? recElapsed : null)}
+        </button>
+        <button type="button" disabled={!inputs || !estimate || busy || recording != null} onClick={() => run(false)}>
           {busy ? "돌리는 중…" : !ran ? "돌리기" : dirty == null ? "다시 돌릴 것이 없어요" : "바뀐 단계부터 다시"}
         </button>
       </div>
@@ -439,6 +529,7 @@ export function Playground() {
                   label="입력 소스"
                   value={sourceKind}
                   options={[
+                    { value: "recording", label: "녹음" },
                     { value: "trace", label: "지난 발화" },
                     { value: "text", label: "텍스트" },
                   ]}
@@ -460,6 +551,12 @@ export function Playground() {
                     </select>
                   </label>
                 )
+              ) : sourceKind === "recording" ? (
+                <p className="pg-note">
+                  {recording
+                    ? "녹음 중이에요. 위 줄의 「끝내고 돌리기」를 누르면 음성 인식부터 돌아요."
+                    : "위 줄의 「녹음해서 돌리기」로 녹음해요. 녹음은 저장하지 않고, 새로 녹음하거나 화면을 떠나면 버려요."}
+                </p>
               ) : (
                 <label className="pg-col">
                   <span>텍스트</span>
@@ -489,16 +586,34 @@ export function Playground() {
             </Rows>
             <Out label="받은 것" stale={false}>
               <span>
-                {source == null
-                  ? "입력이 없어요"
-                  : source.kind === "text"
-                    ? inputText({ kind: "text", length: [...source.text].length })
-                    : inputText({ kind: "trace", hasAudio: source.hasAudio, audioMs: trace?.audio_ms ?? null, stt: result?.stt ?? null })}
+                {sourceKind === "recording"
+                  ? recording
+                    ? "녹음 중…"
+                    : inputText({
+                        kind: "recording",
+                        audioMs: recorded?.audio_ms ?? null,
+                        capped: recorded?.capped ?? false,
+                        stt: result?.stt ?? null,
+                      })
+                  : source == null
+                    ? "입력이 없어요"
+                    : source.kind === "text"
+                      ? inputText({ kind: "text", length: [...source.text].length })
+                      : source.kind === "trace"
+                        ? inputText({ kind: "trace", hasAudio: source.hasAudio, audioMs: trace?.audio_ms ?? null, stt: result?.stt ?? null })
+                        : null}
               </span>
+              {sourceKind === "recording" && recError && (
+                <small className="tone-text tone-error" role="alert">
+                  {recError}
+                </small>
+              )}
               <small>
-                {source?.kind === "trace" && source.hasAudio
-                  ? "보관한 오디오로 음성 인식부터 돌아요"
-                  : "음성 인식을 건너뛰고 사전 치환부터 돌아요"}
+                {sourceKind === "recording"
+                  ? "녹음한 오디오로 음성 인식부터 돌아요"
+                  : source?.kind === "trace" && source.hasAudio
+                    ? "보관한 오디오로 음성 인식부터 돌아요"
+                    : "음성 인식을 건너뛰고 사전 치환부터 돌아요"}
               </small>
             </Out>
           </Node>
@@ -585,7 +700,11 @@ export function Playground() {
                 </p>
               )}
             </Rows>
-            {sttDimmed && <p className="pg-note">보관한 오디오가 있는 지난 발화만 음성 인식부터 다시 돌아요. 이 입력에서는 이 칸이 결과를 바꾸지 않아요.</p>}
+            {sttDimmed && (
+              <p className="pg-note">
+                녹음과 보관한 오디오가 있는 지난 발화만 음성 인식부터 다시 돌아요. 이 입력에서는 이 칸이 결과를 바꾸지 않아요.
+              </p>
+            )}
             <Out label="받아쓴 글" stale={stale(2)}>
               {sttText != null ? <span>{sttText}</span> : <span className="hint">{source?.kind === "text" ? "건너뜀" : "아직 돌리지 않았어요"}</span>}
               {result?.stt && result.stt.status !== "complete" && (

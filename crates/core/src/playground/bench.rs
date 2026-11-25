@@ -155,8 +155,8 @@ pub fn apply_values(
     Ok((Arc::new(set), profile))
 }
 
-/// 화면이 무엇을 돌리나.
-#[derive(Clone, Debug)]
+/// 화면이 무엇을 돌리나. `Debug` 는 녹음의 샘플을 싣지 않는다(길이만).
+#[derive(Clone)]
 pub enum PlaygroundSource {
     /// 지난 발화. `from` 은 `Stt`(보관 오디오가 있을 때) 또는 `Replace`(STT 원문부터). `context` 가 `false` 면
     /// 기록된 맥락(선택 텍스트·명령 방식)을 빼고 받아쓰기 방식으로 돈다(① 「선택 텍스트 맥락」 칸을 끈 실험).
@@ -172,6 +172,40 @@ pub enum PlaygroundSource {
         from: ReplayFrom,
         context: Option<UtteranceId>,
     },
+    /// 화면에서 녹음한 오디오(16 kHz 모노, VAD 전 전체). 늘 음성 인식부터 돈다 — 변형마다 지금 VAD·약한 조각 문턱으로
+    /// 다시 자른다. 메모리에만 있고 서비스도 디스크에 쓰지 않는다. `context` 는 맥락을 가져올 지난 발화다(텍스트와 같다).
+    Recording {
+        pcm: Arc<[f32]>,
+        context: Option<UtteranceId>,
+    },
+}
+
+impl fmt::Debug for PlaygroundSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Trace { id, from, context } => f
+                .debug_struct("Trace")
+                .field("id", id)
+                .field("from", from)
+                .field("context", context)
+                .finish(),
+            Self::Text {
+                text,
+                from,
+                context,
+            } => f
+                .debug_struct("Text")
+                .field("text", text)
+                .field("from", from)
+                .field("context", context)
+                .finish(),
+            Self::Recording { pcm, context } => f
+                .debug_struct("Recording")
+                .field("samples", &pcm.len())
+                .field("context", context)
+                .finish(),
+        }
+    }
 }
 
 /// 화면의 실행 하나. 변형은 (이름, 실험 값)이고 준 순서대로 돈다(「시작 프로필 그대로」와 「지금」).
@@ -240,6 +274,10 @@ pub fn plan_playground(
                     context,
                 },
             )
+        }
+        PlaygroundSource::Recording { pcm, context } => {
+            let context = context.map(trace).transpose()?.map(Box::new);
+            (ReplayFrom::Stt, Subject::Recording { pcm, context })
         }
     };
     Ok(plan(ExperimentKind::Replay, from, variants, vec![subject]))

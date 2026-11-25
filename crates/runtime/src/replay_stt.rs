@@ -4,7 +4,8 @@
 //! - STT 는 변형을 얹은 설정으로 만든 [`Assembly`] 의 경로다: 프로필의 STT 경로 이름(`stt_provider_name`), 칸마다
 //!   `stt_timeout`, 언어·용어(`stt_settings`). 원격 먼저인데 이 기기 모델을 쓸 수 없으면 원격만이다(앱의 녹음 시작과
 //!   `talkloft eval` 과 같다). 이 기기 모델은 처음 쓸 때 한 번 올린다.
-//! - 오디오는 지금 VAD 설정으로 다시 자른다(`retry_last` 와 같은 `ChunkSegmenter`).
+//! - 오디오는 지금 VAD 설정으로 다시 자른다(`retry_last` 와 같은 `ChunkSegmenter`). 플레이그라운드의 녹음(메모리,
+//!   D-69 C)도 같은 자르기를 지난다([`VariantStt::segment`]).
 //! - 데스크톱 앱(D-69 플레이그라운드)은 이 기기 칸을 [`AssemblySttReplay::with_local`] 로 넣는다 — 앱의 모델 관리
 //!   (올라간 모델 하나)를 거쳐 올려야 받아쓰기와 어긋나지 않는다(CLI 는 쓰지 않는다). 약한 조각 문턱 실험은 변형마다
 //!   [`SttReplay::prepare`] 로 받는다(CLI 는 늘 `None`, 내장값).
@@ -154,6 +155,10 @@ impl VariantStt for AssemblyStt {
         let Some(pcm) = self.audio.read(audio_path)? else {
             return Ok(None);
         };
+        self.segment(&pcm).map(Some)
+    }
+
+    fn segment(&self, pcm: &[f32]) -> Result<Vec<AudioChunk>, String> {
         let mut segmenter =
             ChunkSegmenter::from_config(&self.assembly.config().config.vad, &self.vad)
                 .map_err(|e| e.to_string())?;
@@ -162,9 +167,9 @@ impl VariantStt for AssemblyStt {
         }
         let mut chunks = Vec::new();
         let mut emit = |chunk: SpeechChunk| chunks.push(AudioChunk::from(chunk));
-        segmenter.push(&pcm, &mut emit);
+        segmenter.push(pcm, &mut emit);
         segmenter.finish(&mut emit);
-        Ok(Some(chunks))
+        Ok(chunks)
     }
 }
 
@@ -235,5 +240,56 @@ mod tests {
         assert_eq!(*asked.lock().unwrap(), ["local"]);
         let ids: Vec<&str> = chain.entries().iter().map(|e| e.provider.id()).collect();
         assert_eq!(ids, ["app-local"]);
+    }
+
+    /// 화면의 녹음(메모리)도 보관 오디오와 같이 지금 VAD 로 자르고, 그 변형의 약한 조각 문턱을 쓴다(D-69 C). 파일을 쓰지
+    /// 않는다.
+    #[test]
+    fn a_memory_recording_is_cut_with_the_variant_threshold() {
+        let set = ConfigSet::from_sources(
+            &Sources::new("/cfg")
+                .with(
+                    FileKind::Config,
+                    "version: 1\nvad:\n  backend: earshot\nstt:\n  providers:\n    local: { type: transcribe_cpp, model: qwen3-asr-1.7b }\nllm:\n  chain: []\n",
+                )
+                .with(FileKind::Profiles, "version: 1\nprofiles: []\n")
+                .with(FileKind::Dictionary, "version: 1\n"),
+            Platform::MacOs,
+        )
+        .unwrap()
+        .value;
+        let set = Arc::new(set);
+        let dir = tempfile::tempdir().unwrap();
+        let replay = AssemblySttReplay::new(
+            dir.path(),
+            Secrets::new(Arc::new(MemorySecretStore::new()), |_| None),
+            EngineSupervisor::new(false),
+            VadResources::default(),
+        );
+        // 쉼 0.5초, 440 Hz 톤 1.2초(진폭 0.3, 약 -13.5 dBFS), 쉼 0.8초.
+        let tone =
+            (0..19_200).map(|i| 0.3 * (i as f32 * 440.0 * std::f32::consts::TAU / 16_000.0).sin());
+        let pcm: Vec<f32> = std::iter::repeat_n(0.0, 8_000)
+            .chain(tone)
+            .chain(std::iter::repeat_n(0.0, 12_800))
+            .collect();
+        let builtin = replay
+            .prepare(Arc::clone(&set), None)
+            .unwrap()
+            .segment(&pcm)
+            .unwrap();
+        assert_eq!(builtin.len(), 1, "{builtin:?}");
+        assert!(builtin[0].weak.is_none());
+        let strict = replay
+            .prepare(set, Some(-10.0))
+            .unwrap()
+            .segment(&pcm)
+            .unwrap();
+        assert!(strict[0].weak.is_some());
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            0,
+            "데이터 폴더에 쓰지 않는다"
+        );
     }
 }

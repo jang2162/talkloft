@@ -4368,3 +4368,11 @@ p.pg-save-item {
   background: var(--ok-soft);
   color: var(--ok);
 }
+
+/* 플레이그라운드 녹음 중(D-69 C): 「끝내고 돌리기」가 녹음 중임을 색으로도 보인다. 글자에도 걸린 시간이 있다. */
+.playground button.pg-recording {
+  background: var(--error-soft);
+  color: var(--error);
+  border-color: var(--error);
+  font-variant-numeric: tabular-nums;
+}

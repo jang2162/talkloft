@@ -5,7 +5,7 @@
 //!   `stt_timeout`, 언어·용어(`stt_settings`). 원격 먼저인데 이 기기 모델을 쓸 수 없으면 원격만이다(앱의 녹음 시작과
 //!   `talkloft eval` 과 같다). 이 기기 모델은 처음 쓸 때 한 번 올린다.
 //! - 오디오는 지금 VAD 설정으로 다시 자른다(`retry_last` 와 같은 `ChunkSegmenter`). 플레이그라운드의 녹음(메모리,
-//!   D-69 C)도 같은 자르기를 지난다([`VariantStt::segment`]).
+//!   D-69)도 같은 자르기를 지난다([`VariantStt::segment`]).
 //! - 데스크톱 앱(D-69 플레이그라운드)은 이 기기 칸을 [`AssemblySttReplay::with_local`] 로 넣는다 — 앱의 모델 관리
 //!   (올라간 모델 하나)를 거쳐 올려야 받아쓰기와 어긋나지 않는다(CLI 는 쓰지 않는다). 약한 조각 문턱 실험은 변형마다
 //!   [`SttReplay::prepare`] 로 받는다(CLI 는 늘 `None`, 내장값).
@@ -242,7 +242,7 @@ mod tests {
         assert_eq!(ids, ["app-local"]);
     }
 
-    /// 화면의 녹음(메모리)도 보관 오디오와 같이 지금 VAD 로 자르고, 그 변형의 약한 조각 문턱을 쓴다(D-69 C). 파일을 쓰지
+    /// 화면의 녹음(메모리)도 보관 오디오와 같이 지금 VAD 로 자르고, 그 변형의 약한 조각 문턱을 쓴다(D-69). 파일을 쓰지
     /// 않는다.
     #[test]
     fn a_memory_recording_is_cut_with_the_variant_threshold() {

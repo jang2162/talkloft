@@ -2673,7 +2673,7 @@ async fn a_save_check_without_utterances_calls_nothing() {
     assert_eq!(codes, vec!["not_checked"]);
 }
 
-// --- 녹음 입력 (D-69 C) ---
+// --- 녹음 입력 (D-69) ---
 
 /// 화면에서 녹음한 오디오(1초, 16 kHz). 메모리에만 있다.
 fn recording_pcm() -> Arc<[f32]> {

@@ -104,7 +104,7 @@ export const commands = {
 	retryHotkeys: () => typedError<Readiness, CommandError>(__TAURI_INVOKE("retry_hotkeys")),
 	restartApp: () => __TAURI_INVOKE<void>("restart_app"),
 	inputDevices: () => typedError<InputDevices, CommandError>(__TAURI_INVOKE("input_devices")),
-	/**  음량 확인을 시작한다. 값은 `audio-levels` 이벤트로 온다. 받아쓰기 녹음 중에는 열지 않는다. */
+	/**  음량 확인을 시작한다. 값은 `audio-levels` 이벤트로 온다. 받아쓰기 녹음 중에는 열지 않는다. 플레이그라운드 녹음은 멈춘다. */
 	startLevelPreview: () => typedError<null, CommandError>(__TAURI_INVOKE("start_level_preview")),
 	/**  마이크 스트림을 닫는 동안(정상 수 ms, 장치가 빠졌으면 최대 2초) 기다린다. */
 	stopLevelPreview: () => typedError<null, CommandError>(__TAURI_INVOKE("stop_level_preview")),
@@ -1202,12 +1202,12 @@ export type PlaygroundRecorded = {
 };
 
 /**
- *  플레이그라운드 녹음(D-69 C)이 화면이 멈추기 전에 끝났다. `taken_over` 면 받아쓰기가 시작돼 버렸고, `limit` 이면 상한
- *  에서 저절로 멈췄다(녹음은 남아 `playground_record_stop` 이 준다).
+ *  플레이그라운드 녹음이 화면이 멈추기 전에 끝났다. `taken_over` 면 받아쓰기가 시작돼 버렸고, `level_preview` 면 음량
+ *  확인이 마이크를 열어 버렸고, `limit` 이면 상한에서 저절로 멈췄다(녹음은 남아 `playground_record_stop` 이 준다).
  */
 export type PlaygroundRecordingEnded = {
 	id: string,
-	/**  `taken_over`·`limit`. */
+	/**  `taken_over`·`level_preview`·`limit`. */
 	reason: string,
 };
 

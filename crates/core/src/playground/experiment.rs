@@ -112,7 +112,7 @@ pub(crate) enum Subject {
         from: ReplayFrom,
         context: Option<Box<Utterance>>,
     },
-    /// 데스크톱 플레이그라운드의 녹음(D-69 C): 메모리의 오디오를 음성 인식부터. `context` 는 텍스트와 같다.
+    /// 데스크톱 플레이그라운드의 녹음(D-69): 메모리의 오디오를 음성 인식부터. `context` 는 텍스트와 같다.
     Recording {
         pcm: Arc<[f32]>,
         context: Option<Box<Utterance>>,
@@ -761,6 +761,7 @@ impl Experiment {
                 let prepared =
                     Arc::clone(stt_variants[job.variant].as_ref().expect("prepared above"));
                 let audio = audio.clone();
+                let memory = matches!(audio, JobAudio::Memory(_));
                 let chunks = tokio::task::spawn_blocking(move || match audio {
                     JobAudio::Kept(path) => prepared.chunks(&path),
                     JobAudio::Memory(pcm) => prepared.segment(&pcm).map(Some),
@@ -800,8 +801,12 @@ impl Experiment {
                     }
                     Ok(None) => plan = Plan::Skip("no_audio"),
                     Err(error) => {
-                        // 경로와 오류만 남는다(오디오 내용은 없다).
-                        tracing::warn!(run = %report.id, utterance = %trace_id, %error, "kept audio not readable");
+                        // 경로와 오류만 남는다(오디오 내용은 없다). 녹음(메모리)에는 읽을 파일이 없으므로 자르기 실패로 나눈다.
+                        if memory {
+                            tracing::warn!(run = %report.id, %error, "recorded audio not segmentable");
+                        } else {
+                            tracing::warn!(run = %report.id, utterance = %trace_id, %error, "kept audio not readable");
+                        }
                         plan = Plan::Skip("audio_unreadable");
                     }
                 }

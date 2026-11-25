@@ -537,7 +537,7 @@ async fn the_commands_before_saving_leave_the_settings_db_untouched() {
     assert_eq!(stored(&runtime), settings, "저장된 설정이 그대로다");
 }
 
-// --- 녹음 입력 (D-69 C) ---
+// --- 녹음 입력 (D-69) ---
 
 /// 받아쓴 글을 바로 주는 가짜 이 기기 STT. 받은 오디오 길이를 센다.
 struct RecordedStt(std::sync::Mutex<Vec<usize>>);

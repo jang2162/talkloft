@@ -91,7 +91,7 @@ pub struct Services {
     pub key_capture: key_capture::KeyCapture,
     /// 음량 확인(첫 실행 안내 3단계, 기본 설정 「입력」 탭). 받아쓰기 녹음이 시작되면 닫는다(`SystemRecorder`).
     pub preview: Arc<Mutex<Option<LevelPreview>>>,
-    /// 플레이그라운드 녹음(D-69 C). 받아쓰기 녹음이 시작되면 버린다(`SystemRecorder`).
+    /// 플레이그라운드 녹음(D-69). 받아쓰기 녹음이 시작되면 버린다(`SystemRecorder`).
     pub playground_mic: Arc<playground_mic::PlaygroundMic>,
     pub download: Mutex<Option<DownloadJob>>,
     download_percent: Mutex<Option<u8>>,

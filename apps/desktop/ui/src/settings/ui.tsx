@@ -323,7 +323,9 @@ export function Split<T extends string>({
   onChange,
   label,
 }: {
-  options: { value: T; label: string }[];
+  /** `disabled` 는 막힌 까닭이다(마우스를 올리면 보이고 보조기술은 `aria-disabled` 와 설명으로 읽는다). 막힌 칸도 화살표로
+   * 지나갈 수 있어야 까닭을 읽을 수 있으므로 포커스는 받는다. */
+  options: { value: T; label: string; disabled?: string }[];
   value: T;
   onChange: (value: T) => void;
   label: string;
@@ -349,8 +351,11 @@ export function Split<T extends string>({
           type="button"
           role="radio"
           aria-checked={option.value === value}
+          aria-disabled={option.disabled ? true : undefined}
+          aria-description={option.disabled}
+          title={option.disabled}
           tabIndex={option.value === focusable ? 0 : -1}
-          onClick={() => option.value !== value && onChange(option.value)}
+          onClick={() => !option.disabled && option.value !== value && onChange(option.value)}
           onKeyDown={(e) => onKeyDown(e, i)}
         >
           {option.label}

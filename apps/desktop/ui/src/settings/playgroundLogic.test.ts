@@ -27,7 +27,9 @@ import {
   runPlan,
   entryOf,
   recordButtonText,
+  recordElapsedText,
   recordingEndText,
+  sourceOptions,
   stageDiff,
   sumEstimates,
   usableResult,
@@ -339,11 +341,27 @@ test("① 받은 것: 녹음", () => {
 });
 
 test("녹음 단추와 녹음이 먼저 끝난 까닭", () => {
-  assert.equal(recordButtonText(null), "녹음해서 돌리기");
-  assert.equal(recordButtonText(0), "끝내고 돌리기 · 0:00");
-  assert.equal(recordButtonText(72), "끝내고 돌리기 · 1:12");
+  assert.equal(recordButtonText(false), "녹음해서 돌리기");
+  assert.equal(recordButtonText(true), "끝내고 돌리기");
+  assert.equal(recordElapsedText(0), "0:00");
+  assert.equal(recordElapsedText(72.6), "1:12");
   assert.equal(recordingEndText("taken_over"), "받아쓰기가 시작돼 녹음을 멈췄어요. 녹음한 것은 버렸어요");
+  assert.equal(recordingEndText("level_preview"), "음량 확인이 마이크를 열어 녹음을 멈췄어요. 녹음한 것은 버렸어요");
   assert.equal(recordingEndText("limit"), "5분에서 멈췄어요");
+});
+
+test("녹음 중에는 ① 분할 단추의 다른 칸을 막고, 끝내면 다시 바꿀 수 있다", () => {
+  const during = sourceOptions(true);
+  assert.deepEqual(
+    during.map((o) => [o.value, o.disabled != null]),
+    [
+      ["recording", false],
+      ["trace", true],
+      ["text", true],
+    ],
+  );
+  assert.equal(during[1]?.disabled, "녹음 중에는 바꿀 수 없어요. 녹음을 끝낸 뒤 바꿔요");
+  assert.ok(sourceOptions(false).every((o) => o.disabled == null));
 });
 
 test("② 칸이 결과를 바꾸는 입력인가: 녹음은 아직 녹음이 없어도 음성 인식부터다", () => {

@@ -47,6 +47,8 @@ export const ICONS = {
   app: [{ rect: [4, 4, 16, 16, 4] }],
   /* 플레이그라운드(D-69): 실험 플라스크. */
   flask: [{ path: "M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3M7 15h10" }],
+  /* 플레이그라운드 「녹음해서 돌리기」(시안 2026-11-23-playground-mockup.html 「1.」): 채운 동그라미. 채우기는 부르는 쪽 CSS. */
+  record: [{ circle: [12, 12, 10] }],
 } satisfies Record<string, IconShape[]>;
 
 export type IconName = keyof typeof ICONS;

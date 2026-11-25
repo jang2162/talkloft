@@ -672,7 +672,7 @@ pub async fn input_devices(shell: State<'_, Shell>) -> Result<InputDevices> {
     })
 }
 
-/// 음량 확인을 시작한다. 값은 `audio-levels` 이벤트로 온다. 받아쓰기 녹음 중에는 열지 않는다.
+/// 음량 확인을 시작한다. 값은 `audio-levels` 이벤트로 온다. 받아쓰기 녹음 중에는 열지 않는다. 플레이그라운드 녹음은 멈춘다.
 #[tauri::command]
 #[specta::specta]
 pub async fn start_level_preview(shell: State<'_, Shell>) -> Result<()> {
@@ -691,6 +691,8 @@ pub async fn start_level_preview(shell: State<'_, Shell>) -> Result<()> {
         if services.dictation.is_recording() {
             return Err(CommandError::DictationBusy);
         }
+        // 나중에 연 쪽이 이긴다: 플레이그라운드 녹음이 돌고 있으면 멈춰 버린다(화면에 알린다). 같은 마이크를 둘이 열지 않는다.
+        services.playground_mic.level_preview_started();
         let app = services.app.clone();
         let levels: talkloft_audio::LevelCallback = Arc::new(move |levels| {
             use tauri_specta::Event;

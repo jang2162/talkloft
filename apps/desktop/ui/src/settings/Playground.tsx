@@ -40,10 +40,12 @@ import {
   parseWeak,
   RECORDED,
   recordButtonText,
+  recordElapsedText,
   recordingEndText,
   resetAll,
   resetField,
   runInputs,
+  sourceOptions,
   type Source,
   type SourceKind,
   type Stage,
@@ -55,11 +57,12 @@ import {
 } from "./playgroundLogic";
 import { SaveDialogView } from "./PlaygroundSave";
 import type { Labels } from "./playgroundSaveLogic";
+import { Icon } from "../Icon";
 import { IconButton, Split } from "./ui";
 
 // 설정 창 「플레이그라운드」(D-69, playground.md 「데스크톱 화면」, 시안 2026-11-23-playground-mockup.html 「1.」). 판단은
 // `playgroundLogic.ts`. 실험 값은 설정 DB 에 쓰지 않는다 — 이 화면에는 저장 체크 표시·「바뀜」 점이 없고, 시작 프로필과 다른
-// 칸은 강조색 테두리다. 설정 DB 에 쓰는 것은 「프로필로 저장…」 창의 저장 단추뿐이다(`PlaygroundSave.tsx`). 녹음 입력(작업 C)은
+// 칸은 강조색 테두리다. 설정 DB 에 쓰는 것은 「프로필로 저장…」 창의 저장 단추뿐이다(`PlaygroundSave.tsx`). 녹음 입력은
 // 위 줄의 「녹음해서 돌리기」로만 한다. 녹음은 앱 메모리에만 있고 새로 녹음하거나 화면을 떠나면 버린다(떠날 때 따로 묻지 않는다).
 
 const SPEECH_MODES: { value: SpeechMode; label: string }[] = [
@@ -149,7 +152,7 @@ export function Playground() {
   const [prompt, setPrompt] = useState<string | null>(null);
   const [saveOpen, setSaveOpen] = useState(false);
   const [saved, setSaved] = useState<{ name: string; warnings: string[] } | null>(null);
-  // 녹음(D-69 C): 녹음 중인 것, 끝나 메모리에 있는 것, 녹음하지 못한 까닭(① 노드에 보인다), 끝내자마자 돌릴 것.
+  // 녹음(D-69): 녹음 중인 것, 끝나 메모리에 있는 것, 녹음하지 못한 까닭(① 노드에 보인다), 끝내자마자 돌릴 것.
   const [recording, setRecording] = useState<{ id: string; startedAt: number } | null>(null);
   const recordingRef = useRef(recording);
   recordingRef.current = recording;
@@ -503,15 +506,22 @@ export function Playground() {
         </span>
         <button
           type="button"
-          className={recording ? "pg-recording" : undefined}
+          className="secondary"
+          disabled={!inputs || !estimate || busy || recording != null}
+          onClick={() => run(false)}
+        >
+          {busy ? "돌리는 중…" : !ran ? "돌리기" : dirty == null ? "다시 돌릴 것이 없어요" : "바뀐 단계부터 다시"}
+        </button>
+        {/* 시안 「1.」의 주 단추. 행동 단추라 상태는 이름(「끝내고 돌리기」)이 들고, 걸린 시간은 이름 밖 글자다. */}
+        <button
+          type="button"
+          className={recording ? "pg-record pg-recording" : "pg-record"}
           disabled={busy && !recording}
-          aria-pressed={recording != null}
           onClick={() => void (recording ? finishRecording(recording.id) : startRecording())}
         >
-          {recordButtonText(recording ? recElapsed : null)}
-        </button>
-        <button type="button" disabled={!inputs || !estimate || busy || recording != null} onClick={() => run(false)}>
-          {busy ? "돌리는 중…" : !ran ? "돌리기" : dirty == null ? "다시 돌릴 것이 없어요" : "바뀐 단계부터 다시"}
+          <Icon name="record" />
+          {recordButtonText(recording != null)}
+          {recording && <span aria-hidden="true"> · {recordElapsedText(recElapsed)}</span>}
         </button>
       </div>
       {runError && (
@@ -528,11 +538,7 @@ export function Playground() {
                 <Split
                   label="입력 소스"
                   value={sourceKind}
-                  options={[
-                    { value: "recording", label: "녹음" },
-                    { value: "trace", label: "지난 발화" },
-                    { value: "text", label: "텍스트" },
-                  ]}
+                  options={sourceOptions(recording != null)}
                   onChange={(v) => chooseKind(v)}
                 />
               </div>

@@ -1,4 +1,4 @@
-//! 플레이그라운드의 녹음(D-69 C, playground.md 「입력과 다시 돌리기」). 화면의 「녹음해서 돌리기」로만 녹음한다.
+//! 플레이그라운드의 녹음(D-69, playground.md 「입력과 다시 돌리기」). 화면의 「녹음해서 돌리기」로만 녹음한다.
 //!
 //! 받아쓰기 흐름(`dictation`)은 타지 않는다 — 알약·미리보기 패널·붙여넣기·클립보드·기록 DB·`retry_last`·최근 오디오
 //! 보관에 닿지 않는다. 쓰는 것은 받아쓰기와 같은 마이크 열기(`Runtime::open_capture`, 같은 장치 설정)와
@@ -8,6 +8,9 @@
 //! 멈춰 버리고, 받아쓰기 녹음이 마이크를 쥔 동안 보유([`MicHold`])를 든다. [`PlaygroundMic::start`] 는 같은 잠금 아래에서
 //! 보유가 있으면 시작하지 않는다. 그래서 어느 순서로 겹쳐도 둘 중 하나다: 플레이그라운드 녹음이 먼저면 받아쓰기가 그것을
 //! 버리고, 받아쓰기가 먼저면 플레이그라운드 녹음이 거부된다.
+//!
+//! 음량 확인과는 나중에 연 쪽이 이긴다: 플레이그라운드 녹음 시작은 음량 확인을 닫고(`playground_record_start`), 음량
+//! 확인을 열면 도는 플레이그라운드 녹음을 멈춰 버린다([`PlaygroundMic::level_preview_started`]).
 //!
 //! 녹음은 [`LIMIT`] 에서 저절로 멈춘다(그때까지로 돌린다). 새로 녹음하거나 버리면(화면을 떠남·설정 창을 닫음) 앞 녹음은
 //! 없어진다.
@@ -19,7 +22,8 @@ use talkloft_core::{AudioChunk, AudioError, AudioSource, async_trait};
 
 use crate::dictation::{NotStarted, Recording};
 
-/// 녹음 길이 상한(코디네이터 결정, D-69 C). 플레이그라운드는 짧은 발화로 칸을 바꿔 보는 곳이고 오디오를 메모리에만 둔다
+/// 녹음 길이 상한(playground.md 「입력과 다시 돌리기」, 근거는 판단 기록 `docs/superpowers/reports/2026-11-26-playground-record-c.md`
+/// 「구현 중에 코디네이터가 정한 것」). 플레이그라운드는 짧은 발화로 칸을 바꿔 보는 곳이고 오디오를 메모리에만 둔다
 /// (16 kHz f32 라 5분에 약 19 MB).
 pub const LIMIT: Duration = Duration::from_secs(5 * 60);
 
@@ -32,6 +36,8 @@ pub enum MicEnd {
     TakenOver,
     /// 상한에서 저절로 멈췄다. 녹음은 남는다(`stop` 이 그것을 준다).
     Limit,
+    /// 음량 확인이 마이크를 열어 멈추고 버렸다(나중에 연 쪽이 이긴다).
+    LevelPreview,
 }
 
 /// 끝난 녹음 하나. 메모리에만 있다.
@@ -83,6 +89,8 @@ pub struct PlaygroundMic {
 #[derive(Default)]
 struct State {
     next: u64,
+    /// 녹음을 시작하거나 버릴 때마다 오른다. 멈추는 동안(잠금 밖) 버려졌는지를 이것으로 안다.
+    epoch: u64,
     active: Option<(u64, Arc<dyn Recording>)>,
     last: Option<Recorded>,
     /// 마이크를 쥔 받아쓰기 녹음 수.
@@ -112,6 +120,7 @@ impl PlaygroundMic {
             previous.stop();
         }
         state.last = None;
+        state.epoch += 1;
         let source = open().map_err(StartRefused::NotStarted)?;
         state.next += 1;
         let id = state.next;
@@ -128,19 +137,27 @@ impl PlaygroundMic {
 
     /// 녹음을 멈추고 녹음 전체를 준다. 이미 멈춘 녹음(상한)이면 남은 것을 준다.
     pub fn stop(&self, id: u64) -> Result<Recorded, Gone> {
+        self.stop_inner(id, false).map(|(recorded, _)| recorded)
+    }
+
+    /// `by_limit` 이면 상한에서 멈춘 것이다 — 샘플 수와 상관없이 `capped` 다(스트림 시작이 늦으면 5분에 샘플이 조금
+    /// 모자란다). 둘째 값은 이 부름이 도는 녹음을 멈췄는가다(아니면 이미 멈춘 녹음을 준 것).
+    fn stop_inner(&self, id: u64, by_limit: bool) -> Result<(Recorded, bool), Gone> {
         let mut state = self.lock();
         let source = match state.active.take() {
             Some((active, source)) if active == id => source,
             other => {
                 state.active = other;
-                return state.last.clone().filter(|r| r.id == id).ok_or(Gone);
+                let last = state.last.clone().filter(|r| r.id == id).ok_or(Gone)?;
+                return Ok((last, false));
             }
         };
+        let epoch = state.epoch;
         drop(state);
         // 녹음기가 남은 소리를 비우는 동안(정상 수 ms) 잠금을 쥐지 않는다.
         let pcm = source.stop_and_take().ok_or(Gone)?;
         let max = (self.limit.as_millis() * SAMPLES_PER_SECOND / 1000) as usize;
-        let capped = pcm.len() >= max;
+        let capped = by_limit || pcm.len() >= max;
         let pcm: Arc<[f32]> = if pcm.len() > max {
             pcm[..max].into()
         } else {
@@ -149,11 +166,11 @@ impl PlaygroundMic {
         let recorded = Recorded { id, pcm, capped };
         let mut state = self.lock();
         // 멈추는 사이 새 녹음이 시작됐거나 버렸으면 남기지 않는다.
-        if state.next != id || state.active.is_some() {
+        if state.epoch != epoch {
             return Err(Gone);
         }
         state.last = Some(recorded.clone());
-        Ok(recorded)
+        Ok((recorded, true))
     }
 
     /// 돌릴 녹음. 그 녹음이 끝나 남아 있을 때만.
@@ -170,9 +187,26 @@ impl PlaygroundMic {
         let mut state = self.lock();
         let active = state.active.take();
         state.last = None;
+        state.epoch += 1;
         drop(state);
         if let Some((_, source)) = active {
             source.stop();
+        }
+    }
+
+    /// 음량 확인이 마이크를 연다(`start_level_preview`): 도는 플레이그라운드 녹음을 멈춰 버리고 화면에 알린다. 끝난
+    /// 녹음은 마이크를 쓰지 않으므로 남긴다.
+    pub fn level_preview_started(&self) {
+        let mut state = self.lock();
+        let taken = state.active.take();
+        if taken.is_some() {
+            state.epoch += 1;
+        }
+        drop(state);
+        if let Some((id, source)) = taken {
+            source.stop();
+            tracing::info!("level preview opened; playground recording discarded");
+            (self.notify)(id, MicEnd::LevelPreview);
         }
     }
 
@@ -196,13 +230,12 @@ impl PlaygroundMic {
     }
 }
 
-/// 상한에서 저절로 멈춘다. 그사이 화면이 멈췄거나 버렸으면 아무 일도 하지 않는다.
+/// 상한에서 저절로 멈춘다. 그사이 화면이 멈췄거나 버렸으면 아무 일도 하지 않는다 — 멈춘 것이 이 부름일 때만 알린다.
 fn expire(mic: &Weak<PlaygroundMic>, id: u64) {
     let Some(mic) = mic.upgrade() else {
         return;
     };
-    let running = mic.lock().active.as_ref().is_some_and(|(a, _)| *a == id);
-    if running && mic.stop(id).is_ok() {
+    if let Ok((_, true)) = mic.stop_inner(id, true) {
         tracing::info!("playground recording stopped at the limit");
         (mic.notify)(id, MicEnd::Limit);
     }
@@ -282,19 +315,29 @@ mod tests {
     use super::*;
     use crate::events::NotReadyReason;
 
-    /// 가짜 녹음: 멈추면 `pcm` 을 준다(두 번째부터는 `None`). 멈췄는지 센다.
+    /// 가짜 녹음: 멈추면 `pcm` 을 준다(두 번째부터는 `None`). 멈췄는지 센다. `on_stop` 은 멈추는 도중(잠금 밖)에 한 번
+    /// 부른다 — 겹침을 재현한다.
     struct Fake {
         pcm: Mutex<Option<Arc<[f32]>>>,
         stopped: Arc<AtomicBool>,
+        on_stop: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     }
 
     fn fake(samples: usize) -> (Arc<dyn Recording>, Arc<AtomicBool>) {
+        fake_with(samples, None)
+    }
+
+    fn fake_with(
+        samples: usize,
+        on_stop: Option<Box<dyn FnOnce() + Send>>,
+    ) -> (Arc<dyn Recording>, Arc<AtomicBool>) {
         let stopped = Arc::new(AtomicBool::new(false));
         let pcm: Arc<[f32]> = vec![0.25; samples].into();
         (
             Arc::new(Fake {
                 pcm: Mutex::new(Some(pcm)),
                 stopped: Arc::clone(&stopped),
+                on_stop: Mutex::new(on_stop),
             }),
             stopped,
         )
@@ -318,6 +361,10 @@ mod tests {
     impl Recording for Fake {
         fn stop_and_take(&self) -> Option<Arc<[f32]>> {
             self.stopped.store(true, Ordering::SeqCst);
+            let hook = self.on_stop.lock().unwrap().take();
+            if let Some(hook) = hook {
+                hook();
+            }
             self.pcm.lock().unwrap().take()
         }
     }
@@ -485,7 +532,93 @@ mod tests {
         assert_eq!(mic.audio(id).unwrap().len(), 800);
     }
 
+    /// 상한에서 멈춘 녹음은 샘플이 상한보다 적어도(스트림 시작이 늦음) 상한에서 멈췄다고 남는다. 화면은 이것으로
+    /// 「5분에서 멈췄어요」를 보인다.
+    #[test]
+    fn a_recording_stopped_at_the_limit_is_capped_even_when_short() {
+        let (mic, ends) = mic(Duration::from_millis(50));
+        // 상한(50 ms = 800 샘플)보다 짧은 녹음.
+        let (source, _) = fake(700);
+        let id = mic.start(|| Ok(source)).unwrap();
+        for _ in 0..200 {
+            if !ends.lock().unwrap().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(*ends.lock().unwrap(), [(id, MicEnd::Limit)]);
+        let recorded = mic.stop(id).unwrap();
+        assert!(recorded.capped, "상한에서 멈췄다");
+        assert_eq!(recorded.pcm.len(), 700);
+    }
+
+    /// 화면이 이미 끝낸 녹음은 상한 타이머가 다시 멈췄다고 알리지 않는다(같은 녹음을 두 번 돌리지 않는다).
+    #[test]
+    fn the_limit_does_not_report_a_recording_the_screen_already_stopped() {
+        let (mic, ends) = mic(LONG);
+        let (source, _) = fake(16_000);
+        let id = mic.start(|| Ok(source)).unwrap();
+        let recorded = mic.stop(id).unwrap();
+        assert!(!recorded.capped);
+        expire(&Arc::downgrade(&mic), id);
+        assert!(ends.lock().unwrap().is_empty(), "알리지 않는다");
+        assert!(!mic.stop(id).unwrap().capped, "끝낸 녹음은 그대로다");
+    }
+
+    /// 멈추는 도중(녹음기가 남은 소리를 비우는 사이) 버려진 녹음은 남지 않는다 — 창 닫기와 「끝내고 돌리기」가 겹칠 때.
+    #[test]
+    fn a_recording_discarded_while_stopping_is_not_kept() {
+        let (mic, _) = mic(LONG);
+        let weak = Arc::downgrade(&mic);
+        let (source, _) = fake_with(
+            16_000,
+            Some(Box::new(move || {
+                if let Some(mic) = weak.upgrade() {
+                    mic.discard();
+                }
+            })),
+        );
+        let id = mic.start(|| Ok(source)).unwrap();
+        assert_eq!(mic.stop(id).unwrap_err(), Gone);
+        assert!(mic.audio(id).is_none(), "버린 녹음이 메모리에 남지 않는다");
+    }
+
+    /// 음량 확인과는 나중에 연 쪽이 이긴다: 음량 확인을 열면 도는 플레이그라운드 녹음을 멈춰 버리고 화면에 알린다.
+    /// 끝난 녹음은 마이크를 쓰지 않으므로 남는다.
+    #[test]
+    fn a_level_preview_discards_a_running_playground_recording() {
+        let (mic, ends) = mic(LONG);
+        let (done, _) = fake(8_000);
+        let first = mic.start(|| Ok(done)).unwrap();
+        mic.stop(first).unwrap();
+        mic.level_preview_started();
+        assert!(mic.audio(first).is_some(), "끝난 녹음은 남는다");
+        assert!(ends.lock().unwrap().is_empty());
+
+        let (source, stopped) = fake(16_000);
+        let id = mic.start(|| Ok(source)).unwrap();
+        mic.level_preview_started();
+        assert!(stopped.load(Ordering::SeqCst), "마이크를 닫았다");
+        assert_eq!(mic.stop(id).unwrap_err(), Gone, "녹음한 것은 버렸다");
+        assert_eq!(*ends.lock().unwrap(), [(id, MicEnd::LevelPreview)]);
+    }
+
+    /// 음량 확인을 여는 명령이 마이크를 열기 전에 플레이그라운드 녹음을 멈춘다(나중에 연 쪽이 이긴다의 연결). 이 시험은
+    /// 글자를 찾으므로 연결 모양이 바뀐 것은 보지 않는다 — 행동은 `a_level_preview_discards_a_running_playground_recording`.
+    #[test]
+    fn the_level_preview_command_stops_the_playground_recording_first() {
+        let source = include_str!("../commands.rs");
+        let start = source.find("pub async fn start_level_preview").unwrap();
+        let body = &source[start..start + source[start..].find("\n}\n").unwrap()];
+        let taken = body
+            .find("playground_mic.level_preview_started()")
+            .expect("플레이그라운드 녹음을 멈춘다");
+        let open = body.find("LevelPreview::start").unwrap();
+        assert!(taken < open, "마이크를 열기 전에 멈춘다");
+    }
+
     /// 받아쓰기 녹음의 실제 시작(`SystemRecorder::start`)이 마이크를 열기 전에 이 자리를 지난다(받아쓰기가 이긴다의 연결).
+    /// 이 시험은 연결 순서가 바뀐 것을 보지 않는다 — 행동은 `dictation_discards_a_running_playground_recording`.
     #[test]
     fn the_system_recorder_opens_the_microphone_through_begin_dictation() {
         let source = include_str!("ports.rs");

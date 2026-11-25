@@ -45,7 +45,7 @@ pub struct SystemRecorder {
     /// 열려 있는 음량 확인(`Services::preview`). 녹음을 열기 전에 닫는다 — 같은 마이크를 둘이 열지 않고, 음량 확인의
     /// `audio-levels` 가 알약 파형에 섞이지 않게(D-68 「녹음을 시작하면 닫는다」). 화면은 녹음이 끝난 뒤 다시 연다.
     pub level_preview: Arc<Mutex<Option<super::preview::LevelPreview>>>,
-    /// 플레이그라운드 녹음(D-69 C). 받아쓰기 녹음이 마이크를 열기 전에 버리고, 이 녹음이 마이크를 쥔 동안 새로 시작하지
+    /// 플레이그라운드 녹음(D-69). 받아쓰기 녹음이 마이크를 열기 전에 버리고, 이 녹음이 마이크를 쥔 동안 새로 시작하지
     /// 못하게 한다(받아쓰기가 이긴다).
     pub playground_mic: Arc<super::playground_mic::PlaygroundMic>,
 }

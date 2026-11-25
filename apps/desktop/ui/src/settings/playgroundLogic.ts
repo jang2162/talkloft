@@ -186,7 +186,7 @@ export function dirtyStage(
 }
 
 /**
- * 지금 입력 소스. 지난 발화는 보관 오디오가 있으면 음성 인식부터 돈다. 녹음(D-69 C)은 화면에서 녹음해 메모리에 둔 것(`id`)이고
+ * 지금 입력 소스. 지난 발화는 보관 오디오가 있으면 음성 인식부터 돈다. 녹음(D-69)은 화면에서 녹음해 메모리에 둔 것(`id`)이고
  * 늘 음성 인식부터 돈다.
  */
 export type Source =
@@ -405,15 +405,39 @@ export function mergeResult(
   };
 }
 
-/** 「녹음해서 돌리기」 단추. 녹음 중이면(`elapsedS`) 누르면 끝내고 돈다. */
-export function recordButtonText(elapsedS: number | null): string {
-  if (elapsedS == null) return "녹음해서 돌리기";
-  const m = Math.floor(elapsedS / 60);
-  const sec = String(Math.floor(elapsedS % 60)).padStart(2, "0");
-  return `끝내고 돌리기 · ${m}:${sec}`;
+/**
+ * 「녹음해서 돌리기」 단추의 이름. 녹음 중이면 누르면 끝내고 돈다. 행동 단추라 상태는 이름이 들고 `aria-pressed` 를 쓰지
+ * 않는다. 걸린 시간은 이름에 넣지 않는다(`recordElapsedText`, 0.5초마다 바뀌어 보조기술이 이름을 다시 읽는다).
+ */
+export function recordButtonText(recording: boolean): string {
+  return recording ? "끝내고 돌리기" : "녹음해서 돌리기";
 }
 
-/** 화면이 멈추기 전에 녹음이 끝난 까닭(`playground-recording-ended`). 상한은 코드 상수 5분이다(D-69 C). */
+/** 녹음 중 걸린 시간(m:ss). */
+export function recordElapsedText(elapsedS: number): string {
+  const m = Math.floor(elapsedS / 60);
+  const sec = String(Math.floor(elapsedS % 60)).padStart(2, "0");
+  return `${m}:${sec}`;
+}
+
+/** ① 분할 단추의 칸. 녹음 중에는 다른 칸을 막는다 — 끝내면 지금 소스가 돌므로, 바꾸면 녹음이 아닌 것이 돈다. */
+export function sourceOptions(recording: boolean): { value: SourceKind; label: string; disabled?: string }[] {
+  const busy = recording ? "녹음 중에는 바꿀 수 없어요. 녹음을 끝낸 뒤 바꿔요" : undefined;
+  return [
+    { value: "recording", label: "녹음" },
+    { value: "trace", label: "지난 발화", disabled: busy },
+    { value: "text", label: "텍스트", disabled: busy },
+  ];
+}
+
+/** 화면이 멈추기 전에 녹음이 끝난 까닭(`playground-recording-ended`). 상한은 playground.md 「입력과 다시 돌리기」의 5분이다(`LIMIT`). */
 export function recordingEndText(reason: string): string {
-  return reason === "limit" ? "5분에서 멈췄어요" : "받아쓰기가 시작돼 녹음을 멈췄어요. 녹음한 것은 버렸어요";
+  switch (reason) {
+    case "limit":
+      return "5분에서 멈췄어요";
+    case "level_preview":
+      return "음량 확인이 마이크를 열어 녹음을 멈췄어요. 녹음한 것은 버렸어요";
+    default:
+      return "받아쓰기가 시작돼 녹음을 멈췄어요. 녹음한 것은 버렸어요";
+  }
 }

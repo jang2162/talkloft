@@ -180,17 +180,36 @@ fn missing_format_is_an_error() {
 
 #[test]
 fn unknown_keys_are_errors_not_warnings() {
+    const UNKNOWN: &str = "모르는 키다. 팩은 모르는 키가 있으면 읽지 않는다";
     rejects(
         "status: experimental",
         "status: experimental\nextra: 1",
-        "error",
+        UNKNOWN,
     );
-    rejects("  rules:\n", "  rulez:\n", "error");
-    // `dictionary.yaml` 항목 꼴 안의 모르는 키도.
+    rejects("  rules:\n", "  rulez:\n", UNKNOWN);
+    // `dictionary.yaml` 항목 꼴 안의 모르는 키도. 설정 파일 쪽 문구(「무시한다」)가 새지 않는다.
     rejects(
         "{ match: alfa, to: Alpha }",
         "{ match: alfa, to: Alpha, partcles: false }",
-        "error",
+        UNKNOWN,
+    );
+    let text = MINIMAL_PACK.replacen(
+        "{ match: alfa, to: Alpha }",
+        "{ match: alfa, to: Alpha, partcles: false }",
+        1,
+    );
+    let errors = parse(&text).unwrap_err();
+    assert!(
+        errors.iter().all(|e| !e.contains("무시한다")),
+        "{errors:#?}"
+    );
+    // serde 의 영어 문구 대신 쓸 수 있는 키를 보인다.
+    let errors = parse(&MINIMAL_PACK.replacen("  rules:\n", "  rulez:\n", 1)).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("쓸 수 있는 키: one of `rules`")),
+        "{errors:#?}"
     );
 }
 
@@ -229,8 +248,12 @@ fn metadata_rules() {
         "이하",
     );
     rejects("authors: [someone]", "authors: []", "한 사람");
-    rejects("status: experimental", "status: beta", "error");
-    rejects("suffixes: none", "suffixes: ja_particles", "error");
+    rejects("status: experimental", "status: beta", "unknown variant");
+    rejects(
+        "suffixes: none",
+        "suffixes: ja_particles",
+        "unknown variant",
+    );
     rejects("  en:\n", "  xx:\n", "주 언어와 같다");
 }
 
@@ -308,7 +331,7 @@ fn example_limits() {
         "스타일 예시는",
     );
     // 내장 스타일이 아닌 키는 모르는 키다.
-    rejects("dictionary:", &examples("formal", 1), "error");
+    rejects("dictionary:", &examples("formal", 1), "모르는 키다");
 }
 
 #[test]

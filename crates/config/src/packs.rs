@@ -467,13 +467,24 @@ pub fn parse_pack(path: &Path, text: &str) -> Result<LanguagePack, Vec<Diagnosti
     let raw = document.value;
     check_format(&context, &raw)?;
 
-    // 모르는 키는 설정 파일과 달리 오류다 — 팩은 여러 사람에게 가는 파일이다.
+    // 모르는 키는 설정 파일과 달리 오류다 — 팩은 여러 사람에게 가는 파일이다. `decode` 의 경고는 모르는 키뿐이라
+    // (`dictionary.yaml` 항목 꼴처럼 `deny_unknown_fields` 가 없는 타입 안) 오류로 올리고 문구도 팩에 맞게 바꾼다.
     let mut warnings = Vec::new();
-    let (pack, _) = decode::<LanguagePack>(&context, &raw, &mut warnings)?;
+    let (pack, _) = decode::<LanguagePack>(&context, &raw, &mut warnings).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|d| Diagnostic {
+                severity: Severity::Error,
+                message: pack_message(&d.message),
+                ..d
+            })
+            .collect::<Vec<_>>()
+    })?;
     let mut errors: Vec<Diagnostic> = warnings
         .into_iter()
         .map(|d| Diagnostic {
             severity: Severity::Error,
+            message: UNKNOWN_KEY.to_owned(),
             ..d
         })
         .collect();
@@ -482,6 +493,22 @@ pub fn parse_pack(path: &Path, text: &str) -> Result<LanguagePack, Vec<Diagnosti
         Ok(pack)
     } else {
         Err(errors)
+    }
+}
+
+/// 팩의 모르는 키 문구. 설정 파일의 「모르는 키다. 무시한다」와 달리 팩은 거부된다.
+const UNKNOWN_KEY: &str =
+    "모르는 키다. 팩은 모르는 키가 있으면 읽지 않는다(반쯤 읽은 팩으로 받아쓰지 않는다)";
+
+/// 역직렬화 오류 문구를 팩에 맞게. serde 의 `unknown field `…`, expected one of …`(`deny_unknown_fields`)는
+/// [`UNKNOWN_KEY`] 와 쓸 수 있는 키로 바꾸고, 나머지는 그대로 둔다.
+fn pack_message(message: &str) -> String {
+    if !message.starts_with("unknown field") {
+        return message.to_owned();
+    }
+    match message.split_once("expected ") {
+        Some((_, expected)) => format!("{UNKNOWN_KEY}. 쓸 수 있는 키: {expected}"),
+        None => UNKNOWN_KEY.to_owned(),
     }
 }
 

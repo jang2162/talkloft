@@ -93,8 +93,16 @@ impl SttRoute {
 struct SttRouteNames {
     /// 프로필 없음.
     default: String,
-    /// 프로필 `id` → (그 프로필의 방식·이 기기 모델 설정, 경로 이름). 받은 프로필이 같은 설정인지 대 본다.
-    profiles: BTreeMap<String, (Option<SttMode>, Option<String>, String)>,
+    /// 프로필 `id` → 그 프로필의 STT 설정과 경로 이름. 받은 프로필이 같은 설정인지 대 본다.
+    profiles: BTreeMap<String, ProfileRoute>,
+}
+
+/// 프로필 하나의 경로 이름과 그 이름을 만든 프로필 설정(방식·이 기기 모델·원격, D-55·D-73).
+struct ProfileRoute {
+    mode: Option<SttMode>,
+    provider: Option<String>,
+    remote: Option<String>,
+    route: String,
 }
 
 /// 키를 얻지 못한 제공자. 제공자는 키 없이 만들어져 호출 때 `Auth` 로 실패하고, 체인은 다음 제공자로
@@ -110,7 +118,7 @@ pub struct Assembly {
     secrets: Secrets,
     replacer: Arc<Replacer>,
     llm: BTreeMap<String, Arc<dyn LlmProvider>>,
-    /// 기기나 어느 프로필이 원격 방식일 때 미리 만든 `stt.remote` 제공자(D-55).
+    /// 원격을 쓰는 경로가 가리키는 원격 STT 제공자(기기·프로필 `stt.remote`, D-55·D-73)를 미리 만든 것.
     remote_stt: BTreeMap<String, Arc<dyn SttProvider>>,
     stt_routes: SttRouteNames,
     key_problems: Vec<KeyProblem>,
@@ -131,8 +139,8 @@ impl fmt::Debug for Assembly {
 }
 
 impl Assembly {
-    /// 체인(`llm.chain`, 프로필의 `chain`·`command_chain`)에 들어 있는 제공자와, 기기나 어느 프로필의 STT 방식이
-    /// 원격을 쓸 때의 `stt.remote` 제공자를 미리 만든다(D-55). 정의만 하고 쓰지 않는 제공자는 키를 읽지 않는다 —
+    /// 체인(`llm.chain`, 프로필의 `chain`·`command_chain`)에 들어 있는 제공자와, 원격을 쓰는 STT 경로가 가리키는 원격
+    /// 제공자(기기 `stt.remote`, 프로필 `stt.remote`, [`ConfigSet::stt_remotes_in_use`])를 미리 만든다(D-55·D-73). 정의만 하고 쓰지 않는 제공자는 키를 읽지 않는다 —
     /// macOS 는 다른 앱이 만든 키체인 항목을 읽을 때 허락을 묻는데, 쓰지도 않을 키 때문에 물으면 안 된다.
     ///
     /// 기본(프로필 없음)과 프로필마다 STT 경로 이름도 이때 만든다([`Assembly::stt_provider_name`]).
@@ -145,12 +153,10 @@ impl Assembly {
             llm.insert(name, provider);
         }
         let mut remote_stt = BTreeMap::new();
-        if config.stt_remote_in_use()
-            && let Some(remote) = &config.config.stt.remote
-        {
-            let (provider, problem) = build_remote_stt(&config, secrets, remote)?;
+        for remote in config.stt_remotes_in_use() {
+            let (provider, problem) = build_remote_stt(&config, secrets, &remote)?;
             key_problems.extend(problem);
-            remote_stt.insert(remote.clone(), provider);
+            remote_stt.insert(remote, provider);
         }
         Ok(Self {
             replacer: Arc::new(Replacer::new(&config.dictionary)),
@@ -337,10 +343,12 @@ impl Assembly {
             return &self.stt_routes.default;
         };
         match self.stt_routes.profiles.get(&profile.id) {
-            Some((mode, provider, route))
-                if *mode == profile.stt.mode && *provider == profile.stt.provider =>
+            Some(built)
+                if built.mode == profile.stt.mode
+                    && built.provider == profile.stt.provider
+                    && built.remote == profile.stt.remote =>
             {
-                route
+                &built.route
             }
             _ => profile
                 .stt
@@ -356,8 +364,8 @@ impl Assembly {
             .map_or(SttMode::Local, |route| route.mode())
     }
 
-    /// STT 경로 이름을 칸으로 푼다(D-55). 그 이름의 STT 제공자가 있으면 그 하나(`openai_compatible` 이면 원격만,
-    /// 아니면 이 기기만), 없으면 `>` 자리마다 나눠 앞이 `openai_compatible`, 뒤가 `transcribe_cpp` 제공자인 첫 자리를
+    /// STT 경로 이름을 칸으로 푼다(D-55). 그 이름의 STT 제공자가 있으면 그 하나(원격 종류면 원격만, 아니면 이 기기만),
+    /// 없으면 `>` 자리마다 나눠 앞이 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`, D-73), 뒤가 `transcribe_cpp` 제공자인 첫 자리를
     /// 찾는다(`>` 가 든 ID 도 이름 그대로 먼저 찾으므로 그대로 돈다). 풀리지 않으면(제공자가 사라짐) `None`.
     pub fn stt_route(&self, name: &str) -> Option<SttRoute> {
         let providers = &self.config.config.stt.providers;
@@ -371,13 +379,15 @@ impl Assembly {
         name.match_indices(STT_ROUTE_SEPARATOR)
             .find_map(|(i, sep)| {
                 let (remote, local) = (&name[..i], &name[i + sep.len()..]);
-                let is = |id: &str, kind| providers.get(id).is_some_and(|p| p.kind == kind);
-                (is(remote, SttProviderType::OpenaiCompatible)
-                    && is(local, SttProviderType::TranscribeCpp))
-                .then(|| SttRoute::RemoteFirst {
-                    remote: remote.to_owned(),
-                    local: local.to_owned(),
-                })
+                let is = |id: &str, test: fn(SttProviderType) -> bool| {
+                    providers.get(id).is_some_and(|p| test(p.kind))
+                };
+                (is(remote, SttProviderType::is_remote) && is(local, |k| !k.is_remote())).then(
+                    || SttRoute::RemoteFirst {
+                        remote: remote.to_owned(),
+                        local: local.to_owned(),
+                    },
+                )
             })
     }
 
@@ -512,14 +522,15 @@ fn route_names(config: &ConfigSet) -> SttRouteNames {
         .map(|p| {
             let mode = p.stt.mode.unwrap_or(stt.mode);
             let local = p.stt.provider.as_deref().unwrap_or(&stt.default);
-            (
-                p.id.clone(),
-                (
-                    p.stt.mode,
-                    p.stt.provider.clone(),
-                    stt.route_name(mode, local),
-                ),
-            )
+            // 원격 ID 는 프로필 `stt.remote`, 없으면 기기 `stt.remote`(D-73 사용자 결정 3).
+            let remote = p.stt.remote.as_deref().or(stt.remote.as_deref());
+            let built = ProfileRoute {
+                mode: p.stt.mode,
+                provider: p.stt.provider.clone(),
+                remote: p.stt.remote.clone(),
+                route: stt.route_name_with(mode, remote, local),
+            };
+            (p.id.clone(), built)
         })
         .collect();
     SttRouteNames {
@@ -539,7 +550,7 @@ fn build_remote_stt(
         .stt
         .providers
         .get(name)
-        .filter(|p| p.kind == SttProviderType::OpenaiCompatible)
+        .filter(|p| p.kind.is_remote())
         .ok_or_else(|| AssemblyError::UnknownRemoteStt(name.to_owned()))?;
     let (key, problem) = match provider.api_key.as_ref().map(|r| secrets.resolve(r)) {
         None => (None, None),
@@ -553,14 +564,13 @@ fn build_remote_stt(
             (None, Some(problem))
         }
     };
-    let stt =
-        talkloft_llm::OpenAiCompatibleStt::from_config(name, provider, key).map_err(|source| {
-            AssemblyError::RemoteStt {
-                provider: name.to_owned(),
-                source,
-            }
-        })?;
-    Ok((Arc::new(stt), problem))
+    let stt = talkloft_llm::remote_stt_from_config(name, provider, key).map_err(|source| {
+        AssemblyError::RemoteStt {
+            provider: name.to_owned(),
+            source,
+        }
+    })?;
+    Ok((stt, problem))
 }
 
 fn referenced_llm_providers(config: &ConfigSet) -> BTreeSet<String> {

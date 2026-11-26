@@ -21,8 +21,10 @@ mod stt;
 
 use std::sync::Arc;
 
-use talkloft_config::config_file::{LlmProviderConfig, LlmProviderType};
-use talkloft_core::LlmProvider;
+use talkloft_config::config_file::{
+    LlmProviderConfig, LlmProviderType, SttProviderConfig, SttProviderType,
+};
+use talkloft_core::{LlmProvider, SttProvider};
 
 pub use anthropic::AnthropicLlm;
 pub use models::{ListModelsError, check_base_url, list_models};
@@ -76,5 +78,23 @@ pub fn provider_from_config(
             Arc::new(OpenAiCompatibleLlm::from_config(id, config, api_key)?)
         }
         LlmProviderType::Anthropic => Arc::new(AnthropicLlm::from_config(id, config, api_key)?),
+    })
+}
+
+/// 원격 종류 STT 제공자(`openai_compatible`·`deepgram`·`elevenlabs`, D-55·D-73)를 설정의 `type` 대로 만든다. `api_key` 는
+/// 키 참조를 runtime 이 해석한 값이고, 참조가 없거나 해석하지 못했으면 `None` 이다. 이 기기 모델(`transcribe_cpp`)은
+/// [`BuildError::WrongType`] 이다.
+pub fn remote_stt_from_config(
+    id: &str,
+    config: &SttProviderConfig,
+    api_key: Option<SecretString>,
+) -> Result<Arc<dyn SttProvider>, BuildError> {
+    Ok(match config.kind {
+        SttProviderType::OpenaiCompatible => {
+            Arc::new(OpenAiCompatibleStt::from_config(id, config, api_key)?)
+        }
+        SttProviderType::Deepgram => Arc::new(DeepgramStt::from_config(id, config, api_key)?),
+        SttProviderType::Elevenlabs => Arc::new(ElevenLabsStt::from_config(id, config, api_key)?),
+        SttProviderType::TranscribeCpp => return Err(BuildError::WrongType),
     })
 }

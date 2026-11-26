@@ -4,7 +4,7 @@
 //! `settings::Settings::to_config_set` 이 같은 검증으로 읽는다. 이 길은 원문을 메모리에서 바로 검증하는 시험·도구용이고,
 //! 설정 폴더를 읽지 않는다.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
@@ -183,6 +183,31 @@ impl ConfigSet {
                 .profiles
                 .iter()
                 .any(|p| p.stt.mode.is_some_and(|m| m.uses_remote()))
+    }
+
+    /// 원격을 쓰는 경로(기기 설정과 프로필마다, 꺼진 프로필 포함)가 가리키는 원격 STT 제공자 ID(D-55·D-73). 원격 ID 는
+    /// 프로필 `stt.remote`, 없으면 기기 `stt.remote` 다. 구성을 만들 때 이것들만 미리 만들고 키를 읽는다 — 원격을 쓰지
+    /// 않는 프로필의 `stt.remote` 나 쓰는 경로가 없는 기기 `stt.remote` 는 키를 읽지 않는다.
+    pub fn stt_remotes_in_use(&self) -> BTreeSet<String> {
+        let stt = &self.config.stt;
+        let device = stt
+            .mode
+            .uses_remote()
+            .then_some(stt.remote.as_deref())
+            .flatten();
+        let profiles = self.profiles.profiles.iter().filter_map(|p| {
+            p.stt
+                .mode
+                .unwrap_or(stt.mode)
+                .uses_remote()
+                .then(|| p.stt.remote.as_deref().or(stt.remote.as_deref()))
+                .flatten()
+        });
+        device
+            .into_iter()
+            .chain(profiles)
+            .map(str::to_owned)
+            .collect()
     }
 
     /// 실제로 등록할 단축키 전부: 전역 단축키, 그다음 켜진 프로필의 전용 단축키(목록 순서).

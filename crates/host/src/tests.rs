@@ -1068,7 +1068,10 @@ mod stt_routes {
                     local: "local".into()
                 })
             );
-            assert_eq!(a.stt_route(remote), Some(SttRoute::RemoteOnly(remote.into())));
+            assert_eq!(
+                a.stt_route(remote),
+                Some(SttRoute::RemoteOnly(remote.into()))
+            );
             assert_eq!(a.default_stt_mode(), SttMode::RemoteFirst);
             assert_eq!(a.stt_timeout(remote), DEFAULT_REMOTE_STT_TIMEOUT);
             // 키를 얻지 못했으면 키 없이 만들고 알린다(그 칸은 `Auth` 로 실패한다).
@@ -1093,7 +1096,10 @@ mod stt_routes {
         assert_eq!(name("home"), "home2");
         assert_eq!(name("cloud"), "dg>local");
         assert_eq!(name("off"), "el>local");
-        assert_eq!(a.stt_route("home2"), Some(SttRoute::RemoteOnly("home2".into())));
+        assert_eq!(
+            a.stt_route("home2"),
+            Some(SttRoute::RemoteOnly("home2".into()))
+        );
         // 원격을 쓰는 경로가 가리키는 원격은 모두 미리 만들고 키를 읽는다(꺼진 프로필 포함, 사용자 결정 3).
         read.sort();
         assert_eq!(read, ["dg", "el", "remote-stt"]);
@@ -1111,7 +1117,10 @@ mod stt_routes {
         assert_eq!(a.stt_provider_name(Some(profile(&a, "home"))), "home2");
 
         // 기기 `stt.remote` 가 없어도 프로필의 원격으로 돈다.
-        let (a, _) = build("", "  - id: home\n    stt: { mode: remote_only, remote: home2 }\n");
+        let (a, _) = build(
+            "",
+            "  - id: home\n    stt: { mode: remote_only, remote: home2 }\n",
+        );
         assert_eq!(a.stt_provider_name(Some(profile(&a, "home"))), "home2");
     }
 

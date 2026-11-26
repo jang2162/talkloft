@@ -46,7 +46,7 @@ fn view(services: &Services) -> Result<ScreenView> {
 
 fn keys(services: &Services) -> Result<Vec<ApiKeyView>> {
     Ok(super::api_key_status(
-        &stored(services)?.set.config,
+        &stored(services)?.set,
         services.runtime.secrets(),
     ))
 }
@@ -125,7 +125,7 @@ pub async fn check_remote_stt(shell: State<'_, Shell>) -> Result<RemoteCheck> {
     let services = Arc::clone(services(&shell)?);
     let (set, key) = blocking(move || {
         let loaded = stored(&services)?;
-        let key = stt::remote_provider(&loaded.set)
+        let key = stt::remote_target(&loaded.set)
             .and_then(|(_, p)| p.api_key.as_ref())
             .and_then(|reference| services.runtime.secrets().resolve(reference).ok());
         Ok::<_, CommandError>((loaded.set, key))

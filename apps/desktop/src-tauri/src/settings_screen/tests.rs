@@ -39,10 +39,7 @@ fn view(runtime: &Runtime) -> ScreenView {
 }
 
 fn keys(runtime: &Runtime) -> Vec<ApiKeyView> {
-    api_key_status(
-        &runtime.stored_settings().unwrap().set.config,
-        runtime.secrets(),
-    )
+    api_key_status(&runtime.stored_settings().unwrap().set, runtime.secrets())
 }
 
 /// 화면의 「칸 하나 바꾸기」와 같은 길: 바꿀 것을 만들고 쓰기 경로(`Edit::Screen`)로 쓴다.
@@ -1050,8 +1047,7 @@ fn a_store_that_cannot_be_read_is_not_shown_as_missing() {
     let config = talkloft_config::settings::initial_settings(Platform::MacOs)
         .to_config_set(Platform::MacOs)
         .unwrap()
-        .value
-        .config;
+        .value;
     let secrets = Secrets::new(Arc::new(LockedStore), |_| None::<OsString>);
     let keys = api_key_status(&config, &secrets);
     let KeyState::Unreadable { reason } = &anthropic(&keys).state else {
@@ -1074,9 +1070,8 @@ fn an_env_reference_is_present_missing_or_unreadable() {
     let mut config = talkloft_config::settings::initial_settings(Platform::MacOs)
         .to_config_set(Platform::MacOs)
         .unwrap()
-        .value
-        .config;
-    for provider in config.llm.providers.values_mut() {
+        .value;
+    for provider in config.config.llm.providers.values_mut() {
         provider.api_key = Some(SecretRef::Env("TALKLOFT_SCREEN_KEY".into()));
     }
     let unset = Secrets::new(Arc::new(MemorySecretStore::new()), |_| None::<OsString>);

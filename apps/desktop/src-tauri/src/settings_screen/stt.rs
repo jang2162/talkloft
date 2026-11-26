@@ -184,7 +184,21 @@ pub fn mark_default_model_ready(
         .map(|(model, file)| ready(model, file));
 }
 
-/// `stt.remote` 가 가리키는 원격 제공자. 없거나 원격 꼴이 아니면 `None`.
+/// `stt.remote` 가 가리키는 원격 종류 제공자(`openai_compatible`·`deepgram`·`elevenlabs`, D-73). 없거나 원격 종류가
+/// 아니면 `None`. 원격 방식을 저장할 수 있는가(「원격 서버를 먼저 저장한다」)와 연결 확인이 이것을 본다.
+pub fn remote_target(set: &ConfigSet) -> Option<(&str, &SttProviderConfig)> {
+    let id = set.config.stt.remote.as_deref()?;
+    let provider = set
+        .config
+        .stt
+        .providers
+        .get(id)
+        .filter(|p| p.kind.is_remote())?;
+    Some((id, provider))
+}
+
+/// `stt.remote` 가 가리키는 「내 서버」(`openai_compatible`) 제공자. 화면의 주소·모델·키 사용 칸은 이 꼴만 고친다
+/// (클라우드 칸은 D-73 작업 F). 없거나 그 꼴이 아니면 `None`.
 pub fn remote_provider(set: &ConfigSet) -> Option<(&str, &SttProviderConfig)> {
     let id = set.config.stt.remote.as_deref()?;
     let provider = set
@@ -252,7 +266,7 @@ pub fn speech_change(
     let remote = remote_provider(&loaded.set).map(|(id, _)| id.to_owned());
     let field = |id: &str, key: &str| format!("stt.providers.{id}.{key}");
     Ok(match edit {
-        SpeechEdit::SetMode { mode } => match (mode, &remote) {
+        SpeechEdit::SetMode { mode } => match (mode, remote_target(&loaded.set)) {
             (SpeechMode::Local, _) => Change::RemoveKey {
                 path: KeyPath::parse(MODE_KEY),
             },
@@ -414,7 +428,7 @@ impl From<SttCheck> for RemoteCheck {
 /// 저장된 설정(원격 제공자·`stt.language`·키)으로 연결을 확인한다. 누를 때만 부른다(규칙 11). `key` 는 부르는 쪽이
 /// 키 참조를 해석한 값이다(참조가 없거나 읽지 못했으면 `None`).
 pub async fn check_remote(set: &ConfigSet, key: Option<SecretString>) -> RemoteCheck {
-    let Some((_, provider)) = remote_provider(set) else {
+    let Some((_, provider)) = remote_target(set) else {
         return RemoteCheck::NotConfigured;
     };
     let language = set.config.stt.language.as_deref();

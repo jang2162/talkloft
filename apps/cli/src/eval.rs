@@ -21,9 +21,10 @@ use crate::output;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use talkloft_eval::{
-    CoreToneClassifier, GuardInfo, ITEMS_FILE, MIXED_SPLITS_WARNING, Manifest, Mic, MicFilter,
-    PipelineInfo, PipelineOptions, PlaybackMode, RunInfo, RunSummary, SplitFilter, ToneClassifier,
-    compare, read_items_jsonl, read_stage_outputs, score_outputs, write_run, write_run_with,
+    AudioCodec, CoreToneClassifier, GuardInfo, ITEMS_FILE, MIXED_SPLITS_WARNING, Manifest, Mic,
+    MicFilter, PipelineInfo, PipelineOptions, PlaybackMode, RunInfo, RunSummary, SplitFilter,
+    ToneClassifier, compare, read_items_jsonl, read_stage_outputs, score_outputs, write_run,
+    write_run_with,
 };
 
 #[derive(Args)]
@@ -97,6 +98,10 @@ struct RunArgs {
     /// STT 캐시를 읽지도 쓰지도 않는다
     #[arg(long)]
     no_cache: bool,
+    /// STT 앞에서 오디오를 거치게 할 코덱: `pcm`(그대로) 또는 `opus:<kbps>`(릴레이 업로드와 같은 Opus 틀로 메모리
+    /// 안에서 인코드 → 디코드, D-74). 코덱이 다르면 STT 캐시도 갈린다
+    #[arg(long, value_name = "pcm|opus:KBPS", default_value_t = AudioCodec::Pcm)]
+    audio_codec: AudioCodec,
     #[command(flatten)]
     guard: guard::GuardArgs,
 }
@@ -214,8 +219,11 @@ fn pipeline(args: RunArgs) -> Result<()> {
              단계별 출력이 이미 있으면 `talkloft eval score <파일>` 로 채점한다"
         );
     };
-    let (inputs, absent) =
+    let (mut inputs, absent) =
         pipeline::read_inputs(&manifest, audio_dir, s.split.into(), s.mic.into())?;
+    for input in &mut inputs {
+        input.audio = args.audio_codec.apply(&input.audio)?;
+    }
     if inputs.is_empty() {
         bail!(
             "고른 split·마이크에 돌릴 녹음이 없다(`{}` 에 없는 파일 {absent}개)",
@@ -286,6 +294,7 @@ fn pipeline(args: RunArgs) -> Result<()> {
             stt: stt_names,
             llm: llm_names,
             vad: vad.clone(),
+            audio_codec: args.audio_codec,
             guard: GuardInfo::from(env.guard()),
             cache: (!args.no_cache).then_some(cache_dir),
             cache_hits: run.cache_hits,

@@ -8,6 +8,7 @@ use serde::Serialize;
 use talkloft_core::{GuardSettings, RatioRange};
 
 use crate::cache::VadKey;
+use crate::codec::AudioCodec;
 use crate::error::EvalError;
 use crate::ignore::create_ignored_dir;
 use crate::manifest::{Mic, MicFilter, SplitFilter};
@@ -49,6 +50,8 @@ pub struct PipelineInfo {
     /// 프로필별 LLM 체인(제공자 이름 순서, 끝의 `raw` 는 빼고). 비었으면 LLM 단계가 없다.
     pub llm: std::collections::BTreeMap<String, Vec<String>>,
     pub vad: VadKey,
+    /// STT 앞 오디오 코덱 왕복(`--audio-codec`, D-74). 코덱이 없으면 `pcm`.
+    pub audio_codec: AudioCodec,
     /// LLM 출력 검사 기준. 기준값 평가(D-12)에서 실행마다 바꿔 돌린다.
     pub guard: GuardInfo,
     /// STT 캐시 폴더. 끄면 `None`.
@@ -165,6 +168,7 @@ fn render_pipeline(md: &mut String, p: &PipelineInfo, home: Option<&Path>) {
         "- VAD: {}, pause_ms {}, max_chunk_ms {}",
         p.vad.backend, p.vad.pause_ms, p.vad.max_chunk_ms
     );
+    let _ = writeln!(md, "- 오디오 코덱: {}", p.audio_codec.describe());
     let g = &p.guard;
     let range = |r: &RatioRange| format!("{}..{}", r.min, r.max);
     let defaults = if *g == GuardInfo::from(&GuardSettings::default()) {

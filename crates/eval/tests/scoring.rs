@@ -1,10 +1,10 @@
 //! 채점·요약·결과 파일·비교 시험. 단계별 출력이 이미 있는 텍스트로만 돈다(STT·LLM 없음).
 
 use talkloft_eval::{
-    CharErrors, CoreToneClassifier, EvalError, ItemKey, ItemResult, MIXED_SPLITS_WARNING, Manifest,
-    Mic, MicFilter, Ratio, RunInfo, RunSummary, SplitFilter, Summary, ToneClassifier, compare,
-    parse_stage_outputs, read_items_jsonl, render_summary_md, score_outputs, write_run,
-    write_run_with,
+    AudioCodec, CharErrors, CoreToneClassifier, EvalError, GuardInfo, ItemKey, ItemResult,
+    MIXED_SPLITS_WARNING, Manifest, Mic, MicFilter, PipelineInfo, Ratio, RunInfo, RunSummary,
+    SplitFilter, Summary, ToneClassifier, VadKey, compare, parse_stage_outputs, read_items_jsonl,
+    render_summary_md, score_outputs, write_run, write_run_with,
 };
 
 const MANIFEST: &str = "\
@@ -642,4 +642,42 @@ fn text_only_outputs_leave_llm_stage_rows_unmeasured() {
     // 텍스트 입력 채점의 items.jsonl 에는 `run` 칸이 없다(이전 형식 그대로).
     let line = serde_json::to_string(&scoring.items[0]).unwrap();
     assert!(!line.contains("\"run\""), "{line}");
+}
+
+/// 오디오부터 돌린 실행은 STT 앞 오디오 코덱(`--audio-codec`, D-74)을 머리에 적는다 — 비트율별 실행을 견줄 때
+/// 무엇이 달랐는지 보이게 한다.
+#[test]
+fn summary_md_names_the_audio_codec() {
+    let scoring = score(Some(&TONE));
+    let summary = RunSummary::from_items(&scoring.items, MicFilter::Builtin);
+    for (codec, line) in [
+        ("pcm", "- 오디오 코덱: pcm (코덱 없음)".to_owned()),
+        (
+            "opus:16",
+            format!(
+                "- 오디오 코덱: opus 16 kbps ({}, STT 앞에서 인코드 → 디코드)",
+                talkloft_opus::ENCODER
+            ),
+        ),
+    ] {
+        let mut info = run_info(Vec::new());
+        info.mode = "fast".to_owned();
+        info.pipeline = Some(PipelineInfo {
+            stt: [("code".to_owned(), "local".to_owned())].into(),
+            llm: Default::default(),
+            vad: VadKey {
+                backend: "silero".to_owned(),
+                pause_ms: 500,
+                max_chunk_ms: 12_000,
+                silero_model: None,
+            },
+            audio_codec: codec.parse::<AudioCodec>().unwrap(),
+            guard: GuardInfo::from(&talkloft_core::GuardSettings::default()),
+            cache: None,
+            cache_hits: 0,
+            stt_failures: Vec::new(),
+        });
+        let md = render_summary_md(&info, &summary);
+        assert!(md.contains(&line), "{codec}:\n{md}");
+    }
 }

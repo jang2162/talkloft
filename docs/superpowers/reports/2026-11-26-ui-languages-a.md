@@ -86,3 +86,12 @@ Rust 셸: 트레이(고정 넷·준비 상태 둘·내용 디버그 셋), Secure
 - B: 설정 창 나머지 화면의 사전 옮기기와 영어, 설정 도우미 첫 화면의 언어 고르기, 기본 프로필 이름. `commandErrorText` 등 `format.ts` 의 나머지.
 - C: 알약·미리보기 뿌리에서 `useT()` 를 불러 언어가 바뀔 때 다시 그리기, `format.ts` 의 알림·준비 상태·클립보드 사유, `pill/view.ts` 의 숫자.
 - D: `FieldError.code` 와 `settings_screen` 거절. 이 작업의 `SetUiLanguage` 거절(「모르는 화면 언어」)도 그 대상이다.
+
+## main 위로 다시 얹기
+
+main(`ee22147`, D-71 작업 A 병합까지) 위로 rebase 했다. 텍스트 충돌은 없었다.
+
+- **API 키 줄 「자세히」(`screen.ts` `apiKeyLabels`, `ApiKeys.tsx` `KeyRow`).** `KeyRow` 는 이 작업의 사전 틀을 지나지 않는다(새 문구는 한국어 글자 그대로). 틀과 겹치는 자리가 없어 깨진 곳은 없다. 다만 `KeyRow` 를 「정리」·「음성 인식」 탭(이 작업이 영어로 옮긴 화면)이 그대로 그리므로, 영어 화면에서도 키 줄 안의 「자세히」·「설정의 참조」·「이유」·입력 칸 안내·`aria-label` 의 「키」는 한국어다. API 키 화면은 B 몫이라 B 가 `apiKeyLabels` 와 함께 옮긴다.
+- **설정 DB 2판·동기화(D-71 A).** `ui.language` 는 문서 `config` 의 키다. sync.md 「동기화 범위」대로 `config` 문서는 어느 동기화 몫에도 들지 않아 올리지도 얹지도 않는다 — D-70 「동기화 대상이 아니다」와 맞는다. 2판 설정 DB 위에서 `ui.language` 쓰기·떼기 시험이 통과한다.
+- **검증(다시 얹은 트리).** `cargo fmt --all --check`·`cargo clippy --workspace --all-targets -- -D warnings` 통과. `cargo test --workspace --no-fail-fast` 1924개 통과·실패 0·무시 57(그중 `talkloft-config` 204/0/1, `talkloft-store` 118/0/1, `talkloft-runtime` 157/0/6, `talkloft-sync` 38/0/0, `talkloft-sync-proto` 2/0/0). `mise exec -- pnpm --filter talkloft-ui typecheck`·`lint`·`build` exit 0, `test` 320개 통과·실패 0·건너뜀 0. `bindings.ts` 재생성 diff 없음.
+- **구분력(커밋한 트리에서 되돌리고 `git checkout HEAD -- <파일>` 로 복구).** `LoadedSettings::check` 의 `take` → `clone`: runtime·설정 화면 시험 실패. `en/settings/home.ts` 의 `double_tap` 삭제: `tsc` TS2741. 내비 「녹음」을 글자로 박음: `render.test.ts` 실패. 복구 뒤 작업 트리 깨끗.

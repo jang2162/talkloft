@@ -28,7 +28,7 @@ import type {
   SpeechMode,
 } from "../bindings.ts";
 import { commandErrorText, keyLabel, type Tone } from "../format.ts";
-import { t } from "../i18n/index.ts";
+import { lookup, t } from "../i18n/index.ts";
 
 // 설정 화면(config.md 「1단계 설정 화면」·「설정 화면: 정리 방식(LLM)」)의 상태 → 문구. `screen.test.ts` 가 시험한다.
 
@@ -100,28 +100,12 @@ export function savedMessage(result: Saved | { status: "error"; error: CommandEr
 
 // --- 미리보기·변경 기록 --------------------------------------------------------------------------
 
-const PARTS: Record<string, string> = {
-  config: "기기 설정",
-  profiles: "프로필",
-  dictionary: "사전",
-  prompt_rules: "프롬프트 공통 지침",
-  prompt_styles: "프롬프트 스타일",
-  prompt_examples: "프롬프트 예시",
-};
-
 export function partLabel(name: string): string {
-  return PARTS[name] ?? name;
+  return lookup(t().transfer.parts, name) ?? name;
 }
 
-const SOURCES: Record<string, string> = {
-  import: "가져오기",
-  agent_apply: "에이전트 제안 적용",
-  undo: "되돌리기",
-  playground: "플레이그라운드",
-};
-
 export function changeSourceLabel(source: string): string {
-  return SOURCES[source] ?? source;
+  return lookup(t().transfer.sources, source) ?? source;
 }
 
 /** 몫 하나의 미리보기(config.md 「가져오기」 6, 「되돌리기」). 순서 바뀜은 수와 따로 보인다. */
@@ -131,11 +115,12 @@ export function previewSummary(part: PartView): {
   lines: { label: string; items: string[] }[];
   empty: boolean;
 } {
+  const text = t().transfer.summary;
   const groups = [
-    ["키", part.keys],
-    ["프로필", part.profiles],
-    ["용어", part.vocabulary],
-    ["치환", part.replacements],
+    [text.groups.keys, part.keys],
+    [text.groups.profiles, part.profiles],
+    [text.groups.vocabulary, part.vocabulary],
+    [text.groups.replacements, part.replacements],
   ] as const;
   const lines: { label: string; items: string[] }[] = [];
   let added = 0;
@@ -148,20 +133,26 @@ export function previewSummary(part: PartView): {
     removed += changes.removed.length;
     reordered ||= changes.reordered;
     for (const [verb, items] of [
-      ["더함", changes.added],
-      ["바뀜", changes.changed],
-      ["지움", changes.removed],
+      [text.added, changes.added],
+      [text.changed, changes.changed],
+      [text.removed, changes.removed],
     ] as const) {
-      if (items.length) lines.push({ label: `${label} ${verb}`, items: items.map((i) => i || "(본문 전체)") });
+      if (items.length) lines.push({ label: text.line(label, verb), items: items.map((i) => i || text.wholeBody) });
     }
-    if (changes.reordered) lines.push({ label: `${label} 순서 바뀜`, items: [] });
+    if (changes.reordered) lines.push({ label: text.reordered(label), items: [] });
   }
   const empty = added + changed + removed === 0 && !reordered;
   return {
     title: `${partLabel(part.part)} (${part.file})`,
     counts: empty
-      ? "바뀌는 것 없음"
-      : [`더함 ${added}`, `바뀜 ${changed}`, `지움 ${removed}`, ...(reordered ? ["순서 바뀜"] : [])].join(" · "),
+      ? text.nothing
+      : [
+          text.count(text.added, added),
+          text.count(text.changed, changed),
+          text.count(text.removed, removed),
+          ...(reordered ? [text.orderChanged] : []),
+        ].join(" · "),
+
     lines,
     empty,
   };
@@ -177,13 +168,14 @@ export function exportConflicts(plan: ExportPlan): string[] {
 /** 키 상태 문구. 읽지 못했으면(저장소 잠김·거부) 「없음」과 나눠 보이고 그 이유를 칸 옆에 둔다. */
 export function apiKeyText(key: ApiKeyView): { label: string; tone: Tone; reason: string | null } {
   const env = key.source === "env";
+  const text = t().keys.state;
   switch (key.state.kind) {
     case "present":
-      return { label: env ? `환경 변수 ${key.name} 에서 읽어요` : "넣어 둠", tone: "ok", reason: null };
+      return { label: env ? text.envPresent(key.name) : text.present, tone: "ok", reason: null };
     case "missing":
-      return { label: env ? `환경 변수 ${key.name} 가 없어요` : "아직 없음", tone: "warn", reason: null };
+      return { label: env ? text.envMissing(key.name) : text.missing, tone: "warn", reason: null };
     case "unreadable":
-      return { label: env ? `환경 변수 ${key.name} 를 읽지 못함` : "읽지 못함", tone: "error", reason: key.state.reason };
+      return { label: env ? text.envUnreadable(key.name) : text.unreadable, tone: "error", reason: key.state.reason };
   }
 }
 
@@ -198,7 +190,7 @@ export function apiKeyLabels(key: ApiKeyView): { title: string; reference: strin
     title,
     reference: `${key.source === "keychain" ? "keychain" : "env"}:${key.name}`,
     // 입력 칸의 이름(`aria-label`)은 보이는 주 줄 이름을 따른다. 화면 읽기가 보이지 않는 참조 이름을 읽지 않게 한다.
-    input: `${title} 키`,
+    input: t().keys.input(title),
   };
 }
 
@@ -209,18 +201,19 @@ export function contentDebugView(status: ContentDebugStatus): {
   canTurnOn: boolean;
   canTurnOff: boolean;
 } {
+  const text = t().troubleshoot.contentDebug;
   if (status.unavailable) {
-    return { text: "로그를 걸지 못해 쓸 수 없어요.", tone: "warn", canTurnOn: false, canTurnOff: false };
+    return { text: text.unavailable, tone: "warn", canTurnOn: false, canTurnOff: false };
   }
   if (status.active) {
     return {
-      text: `켜져 있어요. ${status.until_local ?? ""}까지 받아쓴 내용을 별도 로그 파일에 남겨요.`,
+      text: text.on(status.until_local ?? ""),
       tone: "warn",
       canTurnOn: true,
       canTurnOff: true,
     };
   }
-  return { text: "꺼져 있어요. 받아쓴 내용은 로그에 남지 않아요.", tone: "info", canTurnOn: true, canTurnOff: false };
+  return { text: text.off, tone: "info", canTurnOn: true, canTurnOff: false };
 }
 
 // --- 정리 방식(LLM) (config.md 「설정 화면: 정리 방식(LLM)」, D-48) ----------------------------------------

@@ -1,12 +1,14 @@
 import type { ReplacementView, RuleHitsView, ScreenEdit } from "../bindings";
+import { formatNumber, t } from "../i18n/index.ts";
 
 // 「사전」 화면(config.md 「1단계 설정 화면」의 사전 화면, D-68 「사전」)의 판단. 그리는 것은 `Dictionary.tsx`.
 
 /** 방식 칩: 기본값(글자 그대로·조사 살림)과 다른 것만. 기본이면 비운다. */
 export function ruleChips(rule: ReplacementView): string[] {
   const chips: string[] = [];
-  if (rule.regex) chips.push("정규식");
-  if (!rule.particles) chips.push("조사 안 살림");
+  const text = t().dictionary.rules;
+  if (rule.regex) chips.push(text.chipRegex);
+  if (!rule.particles) chips.push(text.chipNoParticles);
   return chips;
 }
 
@@ -29,7 +31,8 @@ export function hitsOf(list: RuleHitsView[] | null): Map<string, number> | null 
 export function hitsLabel(hits: Map<string, number> | null, match: string): { text: string; dim: boolean } | null {
   if (!hits) return null;
   const n = hits.get(match) ?? 0;
-  return n === 0 ? { text: "30일간 0회", dim: true } : { text: `${n}회`, dim: false };
+  const text = t().dictionary.rules;
+  return n === 0 ? { text: text.hitsNone, dim: true } : { text: text.hits(formatNumber(n)), dim: false };
 }
 
 export function addTermEdit(term: string): ScreenEdit | null {

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host·talkloft-ffi·talkloft-opus
+# talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host·talkloft-ffi·talkloft-opus·
+# talkloft-relay-proto
 # 와 기본 기능을 끈 talkloft-audio 가 금지된 크레이트에 의존하지 않는지 본다(구현 안내 규칙 1·2, D-21, D-71, D-72, D-74).
 #
 #   scripts/check-forbidden-deps.sh
@@ -21,6 +22,7 @@ readonly CORE_FORBIDDEN=(
   handy-keys enigo objc2 objc2-app-kit core-foundation windows keyring
   talkloft-audio talkloft-engine talkloft-llm talkloft-platform talkloft-runtime talkloft-eval talkloft-mcp
   talkloft-sync talkloft-sync-proto talkloft-host
+  talkloft-relay-proto
 )
 # platform 은 core 와 Tauri 를 모른다(메인 스레드 실행은 trait 으로 주입받는다).
 readonly PLATFORM_FORBIDDEN=(
@@ -51,6 +53,12 @@ readonly SYNC_SERVER_FORBIDDEN=(
 # `check_only_talkloft` 가 본다(자기 자신만).
 readonly OPUS_FORBIDDEN=(
   cmake cc opus opusic-sys audiopus_sys
+)
+
+# relay-proto 는 릴레이 와이어 타입만 둔다: serde·serde_json 밖을 모른다(D-74 「크레이트 배치」). talkloft 크레이트는
+# `check_only_talkloft` 가 본다(자기 자신만).
+readonly RELAY_PROTO_FORBIDDEN=(
+  reqwest hyper axum tokio
 )
 
 # host 는 호스트 중립 조립이다: 녹음(cpal)·로컬 STT(transcribe-cpp)·OS 보안 저장소(keyring)·Tauri·파일 로그
@@ -129,9 +137,11 @@ check talkloft-host "${HOST_FORBIDDEN[@]}"
 check talkloft-ffi "${FFI_FORBIDDEN[@]}"
 check talkloft-opus "${OPUS_FORBIDDEN[@]}"
 check_only_talkloft talkloft-opus
+check talkloft-relay-proto "${RELAY_PROTO_FORBIDDEN[@]}"
+check_only_talkloft talkloft-relay-proto
 check_args "--no-default-features" talkloft-audio "${AUDIO_NO_DEFAULT_FORBIDDEN[@]}"
 
 if [[ $failed -ne 0 ]]; then
   exit 1
 fi
-echo "ok: talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host·talkloft-ffi·talkloft-opus·talkloft-audio(기본 기능 없음) 에 금지 의존 없음"
+echo "ok: talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host·talkloft-ffi·talkloft-opus·talkloft-relay-proto·talkloft-audio(기본 기능 없음) 에 금지 의존 없음"

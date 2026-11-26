@@ -144,6 +144,14 @@ context:                   # 선택 텍스트를 읽지 않을 앱, 모든 프�
 stats:                     # 통계 대시보드 (D-18)
   typing_cpm: 300          # 내 타이핑 속도 (분당 글자 수)
   prices: {}               # 선택. 제공자별 토큰 단가
+
+# pipeline:                # 통합 처리 (D-74, relay.md). 생략하면 단계별
+#   mode: steps            # steps | integrated. 프로필 pipeline.mode 가 덮어씀
+#   relay: home            # 통합 처리에 쓸 릴레이 ID. mode 가 integrated 면 필수
+#   relays:
+#     home:
+#       base_url: https://relay.home.ts.net   # http 는 루프백·사설망 IP 만
+#       token: keychain:relay-home            # 필수. keychain: 참조만
 ```
 
 규칙:
@@ -154,7 +162,7 @@ stats:                     # 통계 대시보드 (D-18)
 - `deepgram`·`elevenlabs` STT 제공자는 `api_key`(참조)가 필수다. `model`(생략하면 `nova-3`·`scribe_v2`), `base_url`(생략하면 그 회사의 기본 주소, 검증은 `openai_compatible` 과 같다), `language`(문자열, 요청의 언어 대신 그 제공자에 보낼 값), `timeout_ms`, `vocabulary`(불리언, 사전 용어를 용어 힌트로 싣는가, 생략하면 거짓)는 선택이다. `zero_retention`(불리언, 생략하면 거짓)은 `elevenlabs` 에만, `language` 는 `deepgram`·`elevenlabs` 에만 쓸 수 있고 다른 종류에 쓰면 오류다(요청의 언어는 `stt.language`·프로필 `stt.language` 다). `model_path`·`quant`·`device`를 쓰면 오류다. 요청 모양은 [제공자 인터페이스](providers.md) 「클라우드 STT 제공자」([D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)).
 - `stt.default`와 프로필 `stt.provider`는 `transcribe_cpp` 제공자여야 한다. `stt.remote`와 프로필 `stt.remote`는 원격 종류 STT 제공자여야 한다. 기기 `stt.mode`가 원격을 쓰는데 `stt.remote`가 없으면, 어느 프로필(꺼진 프로필 포함)의 방식(프로필 `stt.mode`, 없으면 기기)이 원격을 쓰는데 그 프로필 `stt.remote`도 기기 `stt.remote`도 없으면 오류다(D-73). 원격을 쓰는 방식이 하나도 없으면 `stt.remote`는 남아 있어도 쓰지 않는다. 원격 경로 이름(`<원격 ID>><이 기기 모델 ID>`, 원격 ID 는 프로필 `stt.remote` 또는 `stt.remote`)이 어떤 STT 제공자 ID와 글자까지 같으면 오류다(경로 이름으로 체인을 고르기 때문이다). 방식별 체인과 경로 이름은 [제공자 인터페이스](providers.md) 「STT 방식과 체인」. `model`과 `quant`는 대소문자를 가리지 않고 카탈로그와 맞춘다(`qwen3-asr-1.7b` = `Qwen3-ASR-1.7B`, `q8_0` = `Q8_0`).
 - Android(`Platform::Android`, [D-72](../../adr/d-72-android-ffi-boundary.md))는 이 기기 STT 모델이 없어 `stt.default`·프로필 `stt.provider` 규칙을 보지 않고, 원격 방식에 원격 ID(`stt.remote`·프로필 `stt.remote`)가 없어도 오류로 보지 않는다 — 첫 실행에는 아직 서버가 없고, 그때는 받아쓰기를 시작할 때 「STT 가 없음」으로 막는다([D-75](../../adr/d-75-android-ime-app.md)). 전역 단축키와 프로필 전용 단축키(표기·입력 키·겹침)도 보지 않는다. 원격 ID 가 가리키는 제공자가 있고 원격 종류인지 등 나머지 규칙은 같다.
-- 통합 처리(2단계, [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md), 아직 코드에 없어 위 예시에 넣지 않는다): 기기 설정에 `pipeline.mode`(`steps` 기본·`integrated`), `pipeline.relay`(릴레이 ID, `integrated` 면 필수), `pipeline.relays.<id>`(`base_url` 필수, 검증은 원격 STT 주소와 같고 `http` 는 루프백·사설망 주소만, `token` 필수이고 `keychain:` 참조만 — 화면이 만드는 이름은 `keychain:relay-<id>`, 선택 `timeout_ms`(생략하면 10초)·`finish_timeout_ms`(30초)·`opus_kbps`)를 둔다. 프로필에는 `pipeline.mode` 만 둔다(생략하면 기기 값). 프로필의 `integrated` 는 이 기기에 릴레이가 없어도 오류가 아니다 — 그 기기에서는 단계별로 처리한다(동기화 보류를 일으키지 않는다). 선택 텍스트 명령 방식은 프로필이 `integrated` 여도 단계별이다. 릴레이 게이트웨이는 새 키 없이 `openai_compatible` 제공자(`base_url` = 릴레이 `/v1`, `api_key: keychain:relay-<id>`)로 붙인다.
+- 통합 처리(2단계, [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md), 설계는 [모델 릴레이와 통합 처리](relay.md) 「기기 쪽 설정」, 위 예시에는 기본값과 같게 주석으로 둔다): 기기 설정에 `pipeline.mode`(`steps` 기본·`integrated`), `pipeline.relay`(릴레이 ID, `integrated` 면 필수), `pipeline.relays.<id>`(`base_url` 필수, 검증은 원격 STT 주소와 같고 `http` 는 루프백·사설망 주소만, `token` 필수이고 `keychain:` 참조만 — 화면이 만드는 이름은 `keychain:relay-<id>`, 선택 `timeout_ms`(1~60000, 생략하면 10초)·`finish_timeout_ms`(1~120000, 생략하면 30초)·`opus_kbps`(6~510))를 둔다. 프로필에는 `pipeline.mode` 만 둔다(생략하면 기기 값). 프로필의 `integrated` 는 이 기기에 릴레이가 없어도 오류가 아니다 — 그 기기에서는 단계별로 처리한다(동기화 보류를 일으키지 않는다). 선택 텍스트 명령 방식은 프로필이 `integrated` 여도 단계별이다. 릴레이 게이트웨이는 새 키 없이 `openai_compatible` 제공자(`base_url` = 릴레이 `/v1`, `api_key: keychain:relay-<id>`)로 붙인다.
 - `model_path`는 절대 경로로 저장한다. 가져올 때 맨 앞의 `~`(`~`, `~/…`)는 홈 폴더로 펼쳐 저장하고, 상대 경로는 검증 오류라 가져오기를 거부한다. 설정 화면에서 고른 파일은 늘 절대 경로다.
 - STT 제공자의 `timeout_ms`는 선택이고 1 이상이다. 조각 하나를 전사하는 시간 제한이고, 넘기면 그 칸은 `Timeout`이다([제공자 인터페이스](providers.md) 「체인과 폴백」). 생략하면 종류별 runtime 기본값이다: 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`)는 10초(D-55·D-73, 판단값. 원격이 멈췄을 때 첫 폴백을 오래 기다리지 않게), `transcribe_cpp`는 60초(`talkloft-runtime` `DEFAULT_STT_TIMEOUT`)다. 아래는 `transcribe_cpp`의 60초 근거다. 조각은 `vad.max_chunk_ms`(기본 12초)를 넘지 않고, 첫 조각 호출 안에 모델 올리기와 GPU 실패 뒤 CPU 재시도가 들어갈 수 있어, 12초 조각을 실시간의 5배 느리기까지 기다리는 값이다. 로컬 엔진에서 시간 제한은 워커를 끝내고 다시 올리게 하므로(D-30) 짧게 잡으면 비싸다. 값은 [D-44](../../adr/d-44-stt-default-qwen3-asr.md)(기본 Qwen3-ASR-1.7B)의 지연 측정으로 다시 정한다(D-44 「확인할 것」). STT에는 발화 예산(`budget_ms`)이 없다. 평가 도구(`talkloft eval`)는 STT 시간 제한을 두지 않는다(느린 조각의 시간을 재야 한다).
 - LLM 제공자는 `model`이 필수다. `openai_compatible`은 `base_url`도 필수다.

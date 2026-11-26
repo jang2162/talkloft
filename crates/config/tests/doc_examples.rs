@@ -61,6 +61,10 @@ const EXPECTED: &[(&str, &[Use])] = &[
     ),
     ("design/text-insertion.md", &[ProfileFragment]),
     (
+        "design/relay.md",
+        &[Fragment(FileKind::Config), ProfileFragment],
+    ),
+    (
         "design/selection-context.md",
         &[ProfileFragment, Fragment(FileKind::Config)],
     ),
@@ -286,9 +290,9 @@ fn design_yaml_examples_are_read_as_written() {
             documents += read;
         }
     }
-    // 보고서의 수와 맞춘다: 블록 16개 중 13개를 읽고(YAML 문서 14개, 언어 팩 예시 하나 포함), 3개는 설정이 아니다
-    // (변경안 두 블록은 core 시험 `the_patch_examples_in_the_design_doc_parse` 가 읽는다).
-    assert_eq!((total, read_blocks, documents), (16, 13, 14));
+    // 보고서의 수와 맞춘다: 블록 18개 중 15개를 읽고(YAML 문서 16개, 언어 팩 예시 하나와 relay.md 의 기기·프로필 조각 둘
+    // 포함), 3개는 설정이 아니다(변경안 두 블록은 core 시험 `the_patch_examples_in_the_design_doc_parse` 가 읽는다).
+    assert_eq!((total, read_blocks, documents), (18, 15, 16));
 }
 
 fn config_md(index: usize) -> String {
@@ -484,4 +488,69 @@ fn config_md_commented_remote_stt_examples_load_when_uncommented() {
     assert!(providers["elevenlabs"].zero_retention());
     let ai_coding = set.profiles.get("ai_coding").unwrap();
     assert_eq!(ai_coding.stt.remote.as_deref(), Some("deepgram"));
+}
+
+/// config.md 예시의 주석 처리된 통합 처리 예(D-74)는 기본값(단계별)과 같아야 하는 예시라 주석으로 남는다. 주석을 풀고
+/// `mode` 를 `integrated` 로 바꾸면 경고 없이 읽히고 그 릴레이로 통합 처리한다.
+#[test]
+fn config_md_commented_pipeline_example_loads_when_uncommented() {
+    let config = uncomment(&config_md(0), &["pipeline"])
+        .replace("\n  mode: steps ", "\n  mode: integrated ");
+    for needle in [
+        "\npipeline:",
+        "\n  mode: integrated ",
+        "\n      token: keychain:relay-home ",
+    ] {
+        assert!(
+            config.contains(needle),
+            "{needle:?} 가 풀리지 않았다:\n{config}"
+        );
+    }
+    assert_eq!(
+        schema_errors(FileKind::Config, &config),
+        Vec::<String>::new()
+    );
+    let sources = Sources::new("/cfg")
+        .with(FileKind::Config, config)
+        .with(FileKind::Profiles, config_md(1))
+        .with(FileKind::Dictionary, config_md(2));
+    let loaded =
+        ConfigSet::from_sources(&sources, Platform::MacOs).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(loaded.warnings, []);
+    let pipeline = &loaded.value.config.pipeline;
+    let (id, relay) = pipeline.integrated_relay(None).expect("통합 처리");
+    assert_eq!(id, "home");
+    assert_eq!(relay.base_url, "https://relay.home.ts.net");
+}
+
+/// relay.md 「기기 쪽 설정」의 기기 예시는 통합 처리로, 프로필 예시는 그 기기 값을 단계별로 덮어쓴다.
+#[test]
+fn relay_md_examples_choose_the_relay_and_the_profile_overrides_it() {
+    let blocks = yaml_blocks();
+    let device = format!("version: 1\n{}", block(&blocks, "design/relay.md", 0).text);
+    let profile_body: String = block(&blocks, "design/relay.md", 1)
+        .text
+        .lines()
+        .map(|l| format!("    {l}\n"))
+        .collect();
+    let profiles =
+        format!("version: 1\nprofiles:\n  - id: steps_only\n{profile_body}  - id: inherit\n");
+    let sources = Sources::new("/cfg")
+        .with(FileKind::Config, device)
+        .with(FileKind::Profiles, profiles)
+        .with(FileKind::Dictionary, "version: 1\n");
+    let set = ConfigSet::from_sources(&sources, Platform::MacOs)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .value;
+    let pipeline = &set.config.pipeline;
+    assert_eq!(
+        pipeline
+            .integrated_relay(set.profiles.get("inherit"))
+            .map(|(id, _)| id),
+        Some("home")
+    );
+    assert_eq!(
+        pipeline.integrated_relay(set.profiles.get("steps_only")),
+        None
+    );
 }

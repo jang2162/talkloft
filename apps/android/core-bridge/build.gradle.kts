@@ -1,3 +1,4 @@
+import java.io.ByteArrayOutputStream
 import javax.inject.Inject
 
 plugins {
@@ -66,8 +67,14 @@ abstract class CargoNdkTask @Inject constructor(
 
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
 
+    // AGP 가 아는 NDK 폴더(sdkComponents.ndkDirectory). NDK 가 없으면 비어 있다 — 구성은 실패하지 않고,
+    // 이 작업이 돌 때 까닭을 말하며 실패한다.
+    @get:Internal abstract val ndkPath: Property<String>
+
     @TaskAction
     fun build() {
+        val ndk = locateNdk()
+        requireCargoNdk()
         val out = outputDir.get().asFile
         val args = mutableListOf("cargo", "ndk")
         abis.get().forEach { args += listOf("-t", it) }
@@ -75,8 +82,44 @@ abstract class CargoNdkTask @Inject constructor(
         if (release.get()) args += "--release"
         execOps.exec {
             workingDir = this@CargoNdkTask.workDir.get().asFile
+            environment("ANDROID_NDK_HOME", ndk.path)
             commandLine(args)
         }
+        copyOnnxRuntime(out)
+    }
+
+    private fun locateNdk(): File {
+        val fromAgp = ndkPath.orNull?.let(::File)
+        val fromEnv = System.getenv("ANDROID_NDK_HOME")?.let(::File)
+        return listOfNotNull(fromAgp, fromEnv).firstOrNull { it.isDirectory }
+            ?: throw GradleException(
+                "-Ptalkloft.rust=true needs the Android NDK, but none was found " +
+                    "(AGP sdkComponents.ndkDirectory=${fromAgp ?: "unset"}, ANDROID_NDK_HOME=${fromEnv ?: "unset"}). " +
+                    "Install it with sdkmanager \"ndk;<version>\" (the version is pinned by D-72 work E) " +
+                    "or set ANDROID_NDK_HOME. See docs/guides/design/android.md \"빌드\".",
+            )
+    }
+
+    private fun requireCargoNdk() {
+        val result = runCatching {
+            execOps.exec {
+                commandLine("cargo", "ndk", "--version")
+                isIgnoreExitValue = true
+                standardOutput = ByteArrayOutputStream()
+                errorOutput = ByteArrayOutputStream()
+            }.exitValue
+        }.getOrNull()
+        if (result != 0) {
+            throw GradleException(
+                "-Ptalkloft.rust=true needs cargo-ndk (`cargo ndk --version` " +
+                    (if (result == null) "could not run cargo" else "exited with $result") +
+                    "). Install the version pinned in mise.toml (D-72 work E) or turn the Rust build off " +
+                    "(talkloft.rust=false). See docs/guides/design/android.md \"빌드\".",
+            )
+        }
+    }
+
+    private fun copyOnnxRuntime(out: File) {
         if (onnxRuntimeDir.isPresent) {
             fsOps.copy {
                 from(onnxRuntimeDir)
@@ -104,6 +147,9 @@ androidComponents {
             workDir.set(repoRoot)
             onnxRuntimeDirProp.orNull?.let { onnxRuntimeDir.set(file(it)) }
             outputDir.set(layout.buildDirectory.dir("rustJniLibs/${variant.name}"))
+            // AGP 의 공급자는 NDK 가 없으면 읽을 때 예외를 낸다(구성 캐시가 값을 쓸 때도). 잡아서 「없음」으로 둔다.
+            val agpNdk = androidComponents.sdkComponents.ndkDirectory
+            ndkPath.set(providers.provider { runCatching { agpNdk.get().asFile.path }.getOrNull() })
             // cargo 가 스스로 증분 빌드한다. Rust 소스 전체를 Gradle 입력으로 적지 않는다.
             outputs.upToDateWhen { false }
         }

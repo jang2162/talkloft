@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import java.nio.ByteBuffer
 import java.security.KeyStore
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -28,19 +29,11 @@ class KeystoreSecretCipher(private val alias: String = ALIAS) : SecretCipher {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
         cipher.updateAAD(aad)
-        val body = cipher.doFinal(plain)
-        val iv = cipher.iv
-        return ByteBuffer.allocate(1 + iv.size + body.size)
-            .put(iv.size.toByte())
-            .put(iv)
-            .put(body)
-            .array()
+        return frame(cipher.iv, cipher.doFinal(plain))
     }
 
     override fun open(sealed: ByteArray, aad: ByteArray): ByteArray {
-        require(sealed.isNotEmpty()) { "empty" }
-        val ivLen = sealed[0].toInt() and 0xff
-        require(ivLen in 12..16 && sealed.size > 1 + ivLen) { "malformed" }
+        val ivLen = ivLength(sealed)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, existingKey(), GCMParameterSpec(TAG_BITS, sealed, 1, ivLen))
         cipher.updateAAD(aad)
@@ -61,6 +54,8 @@ class KeystoreSecretCipher(private val alias: String = ALIAS) : SecretCipher {
                 return generate(strongBox = true)
             } catch (_: StrongBoxUnavailableException) {
                 // StrongBox 가 없는 기기. TEE 키로 내려간다.
+            } catch (_: ProviderException) {
+                // StrongBox 가 있다고 하면서 키 만들기에 실패하는 기기가 있다. 같은 까닭으로 TEE 로 내려간다.
             }
         }
         return generate(strongBox = false)
@@ -85,5 +80,21 @@ class KeystoreSecretCipher(private val alias: String = ALIAS) : SecretCipher {
         private const val PROVIDER = "AndroidKeyStore"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val TAG_BITS = 128
+
+        /** `[IV 길이][IV][암호문+태그]`. */
+        internal fun frame(iv: ByteArray, body: ByteArray): ByteArray =
+            ByteBuffer.allocate(1 + iv.size + body.size).put(iv.size.toByte()).put(iv).put(body).array()
+
+        /**
+         * 감싼 꼴의 IV 길이. Keystore GCM 의 IV 는 12바이트지만 12..16 을 받는다. 본문은 적어도 태그(16바이트)다.
+         * 꼴이 틀리면 키를 건드리기 전에 `IllegalArgumentException`([FileSecretStore] 가 `decrypt_failed` 로 바꾼다).
+         */
+        internal fun ivLength(sealed: ByteArray): Int {
+            require(sealed.isNotEmpty()) { "empty" }
+            val ivLen = sealed[0].toInt() and 0xff
+            require(ivLen in 12..16) { "iv_length" }
+            require(sealed.size >= 1 + ivLen + TAG_BITS / 8) { "too_short" }
+            return ivLen
+        }
     }
 }

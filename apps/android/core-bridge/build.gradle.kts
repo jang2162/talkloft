@@ -120,9 +120,10 @@ abstract class CargoNdkTask @Inject constructor(
     @get:Input abstract val apiLevel: Property<Int>
     @get:Internal abstract val workDir: DirectoryProperty
 
-    // ONNX Runtime 의 Android 라이브러리(libonnxruntime.so)를 둔 폴더. 꼴은 <abi>/libonnxruntime.so 다.
-    // 가져오는 단계와 판은 D-72 작업 C 가 정한다. 비어 있으면 아무것도 넣지 않는다.
-    @get:Optional @get:InputDirectory abstract val onnxRuntimeDir: DirectoryProperty
+    // ONNX Runtime 의 Android 라이브러리(libonnxruntime.so)를 둔 폴더. 꼴은 <abi>/libonnxruntime.so 다
+    // (scripts/fetch-onnxruntime-android.sh 가 만든다, D-72 작업 C). ffi 가 Silero VAD(ort)를 들이므로 두 ABI 모두 이
+    // .so 에 동적으로 링크하고(ORT_LIB_LOCATION, ABI 마다 따로 빌드) APK 에 함께 넣는다. 없으면 빌드가 실패한다.
+    @get:InputDirectory abstract val onnxRuntimeDir: DirectoryProperty
 
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
 
@@ -135,14 +136,19 @@ abstract class CargoNdkTask @Inject constructor(
         val ndk = locateNdk()
         requireCargoNdk()
         val out = outputDir.get().asFile
-        val args = mutableListOf("cargo", "ndk")
-        abis.get().forEach { args += listOf("-t", it) }
-        args += listOf("--platform", apiLevel.get().toString(), "-o", out.path, "build", "-p", "talkloft-ffi")
-        if (release.get()) args += "--release"
-        execOps.exec {
-            workingDir = this@CargoNdkTask.workDir.get().asFile
-            environment("ANDROID_NDK_HOME", ndk.path)
-            commandLine(args)
+        val ort = onnxRuntimeDir.get().asFile
+        // ORT_LIB_LOCATION 은 대상 하나에 하나라 ABI 마다 따로 부른다.
+        abis.get().forEach { abi ->
+            val args = mutableListOf("cargo", "ndk", "-t", abi)
+            args += listOf("--platform", apiLevel.get().toString(), "-o", out.path, "build", "-p", "talkloft-ffi")
+            if (release.get()) args += "--release"
+            execOps.exec {
+                workingDir = this@CargoNdkTask.workDir.get().asFile
+                environment("ANDROID_NDK_HOME", ndk.path)
+                environment("ORT_LIB_LOCATION", ort.resolve(abi).path)
+                environment("ORT_PREFER_DYNAMIC_LINK", "1")
+                commandLine(args)
+            }
         }
         copyOnnxRuntime(out)
     }
@@ -179,12 +185,10 @@ abstract class CargoNdkTask @Inject constructor(
     }
 
     private fun copyOnnxRuntime(out: File) {
-        if (onnxRuntimeDir.isPresent) {
-            fsOps.copy {
-                from(onnxRuntimeDir)
-                include(abis.get().map { "$it/libonnxruntime.so" })
-                into(out)
-            }
+        fsOps.copy {
+            from(onnxRuntimeDir)
+            include(abis.get().map { "$it/libonnxruntime.so" })
+            into(out)
         }
     }
 }
@@ -204,7 +208,17 @@ androidComponents {
             abis.set(listOf("arm64-v8a", "x86_64"))
             apiLevel.set(26)
             workDir.set(repoRoot)
-            onnxRuntimeDirProp.orNull?.let { onnxRuntimeDir.set(file(it)) }
+            // 기본은 scripts/fetch-onnxruntime-android.sh 의 기본 자리다. 없으면 그 스크립트를 돌리라고 말하며 실패한다.
+            val ortDir = onnxRuntimeDirProp.orNull?.let { file(it) }
+                ?: repoRoot.resolve("target/onnxruntime-android/1.24.2")
+            if (!ortDir.resolve("arm64-v8a/libonnxruntime.so").isFile) {
+                throw GradleException(
+                    "-Ptalkloft.rust=true needs the ONNX Runtime Android libraries in $ortDir " +
+                        "(<abi>/libonnxruntime.so). Run scripts/fetch-onnxruntime-android.sh or pass " +
+                        "-Ptalkloft.onnxruntimeDir=<folder>. See docs/guides/design/ffi.md \"ONNX Runtime\".",
+                )
+            }
+            onnxRuntimeDir.set(ortDir)
             outputDir.set(layout.buildDirectory.dir("rustJniLibs/${variant.name}"))
             // AGP 의 공급자는 NDK 가 없으면 읽을 때 예외를 낸다(구성 캐시가 값을 쓸 때도). 잡아서 「없음」으로 둔다.
             val agpNdk = androidComponents.sdkComponents.ndkDirectory

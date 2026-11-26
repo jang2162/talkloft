@@ -142,7 +142,7 @@ Silero VAD 는 `ort` 2.0.0-rc.12 를 거쳐 ONNX Runtime 1.24.2 를 쓴다. 작�
 - `ort` 가 미리 빌드해 내려받는 바이너리(pyke)는 `aarch64-linux-android` 만 있다(정적 `libonnxruntime.a`, `c++_shared` 링크). `x86_64-linux-android`(에뮬레이터)는 없어 그 대상의 빌드는 `ort-sys` 빌드 스크립트에서 실패한다.
 - 그래서 두 ABI 모두 ONNX Runtime 공식 배포본(Maven Central `com.microsoft.onnxruntime:onnxruntime-android:1.24.2` AAR)의 `jni/<ABI>/libonnxruntime.so` 에 동적으로 링크한다. `scripts/fetch-onnxruntime-android.sh` 가 판·sha256 을 고정해 받고 ABI 마다 꺼낸다. 빌드는 ABI 마다 `ORT_LIB_LOCATION=<그 ABI 폴더> ORT_PREFER_DYNAMIC_LINK=1 cargo ndk -t <ABI> build -p talkloft-ffi --release` 다(`ORT_LIB_LOCATION` 은 대상 하나에 하나). 앱은 그 `.so` 를 `jniLibs/<ABI>/` 에 `libtalkloft_ffi.so` 와 함께 넣는다.
 - 판은 `ort` 가 기대하는 ONNX Runtime 판(`ort-sys` 의 `dist.txt`)과 같아야 한다. `vad-rs`·`ort` 를 올리면 스크립트의 판·sha256 도 바꾼다.
-- 최종 링크와 기기에서 ONNX Runtime 을 실제로 여는 것은 NDK 가 있는 작업 E(CI 의 `cargo ndk` 잡)·F(기기)가 본다. 열지 못하면 `vad.backend: earshot` 으로 내려간다(D-72 사용자 결정 2) — 그 길은 이미 있다: Earshot 은 모델이 필요 없고 같은 `feed` 경로로 돈다(시험이 Earshot 으로 돈다). 그때도 `vad-rs` 가 `ort` 를 늘 들이므로 빌드에는 ONNX Runtime 이 있어야 한다 — ONNX Runtime 없이 빌드하려면 audio 의 Silero 를 기능 뒤로 옮겨야 한다(지금은 하지 않는다).
+- 연결: `scripts/build-android-ffi.sh`(CI `android` 잡)와 Gradle `-Ptalkloft.rust=true` 작업이 이 스크립트로 받아 ABI 마다 빌드하고 `.so` 를 함께 싣는다(android.md 「빌드」). NDK r28c 로 두 ABI 의 릴리스 링크와 디버그 APK(`lib/<abi>/libonnxruntime.so` 포함)를 확인했다(작업 C 판단 기록 「main(E) 위로 다시 옮김」). 기기에서 ONNX Runtime 을 실제로 여는 것은 작업 F 가 본다. 열지 못하면 `vad.backend: earshot` 으로 내려간다(D-72 사용자 결정 2) — 그 길은 이미 있다: Earshot 은 모델이 필요 없고 같은 `feed` 경로로 돈다(시험이 Earshot 으로 돈다). 그때도 `vad-rs` 가 `ort` 를 늘 들이므로 빌드에는 ONNX Runtime 이 있어야 한다 — ONNX Runtime 없이 빌드하려면 audio 의 Silero 를 기능 뒤로 옮겨야 한다(지금은 하지 않는다).
 
 ### 스레드와 비동기
 
@@ -286,6 +286,6 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 | --- | --- |
 | D | 동기화 겉면, `Sync` 갈래 |
 | D-73 E | 읽기 옆의 `SttDisclosure` 레코드 |
-| C 후속 | `RealFfiTest` 에 세션 겉면, 세션을 더한 뒤 Android 빌드(`scripts/build-android-ffi.sh`)와 ONNX Runtime `.so` 를 크기 표에, APK 에 ONNX Runtime 고지 |
+| C 후속 | `RealFfiTest` 에 세션 겉면(파사드에 세션이 생기고 ffi 로 원격 STT 제공자를 만들 수 있게 된 뒤), APK 에 ONNX Runtime 고지 |
 | D-75 B | 세션 결과에 입력 방식(`output.mode`·`press_enter`)과 미리보기 띠, `match.android_package`·`exclude_apps.android_package`(지금은 칩·`default` 만 맞고 제외하지 않음), 띄어쓰기 판정 함수, Silero 모델을 APK 자산에서 풀어 `set_vad_model` |
 | D-74 | 통합 처리(`pipeline.mode: integrated`)면 세션이 조각을 나누지 않고 릴레이에 흘려 보내는 길. 겉면(`feed`·`finish`)은 그대로다 |

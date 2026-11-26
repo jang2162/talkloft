@@ -191,10 +191,13 @@ export function apiKeyText(key: ApiKeyView): { label: string; tone: Tone; reason
  * (`keychain:<이름>`·`env:<변수>`)는 「자세히」 아래로 내린다(D-68, config.md 「설정 창의 틀」). 참조하는 제공자가
  * 없는 줄은 생기지 않지만, 비면 키 이름으로 둔다.
  */
-export function apiKeyLabels(key: ApiKeyView): { title: string; reference: string } {
+export function apiKeyLabels(key: ApiKeyView): { title: string; reference: string; input: string } {
+  const title = key.providers.length > 0 ? key.providers.join(", ") : key.name;
   return {
-    title: key.providers.length > 0 ? key.providers.join(", ") : key.name,
+    title,
     reference: `${key.source === "keychain" ? "keychain" : "env"}:${key.name}`,
+    // 입력 칸의 이름(`aria-label`)은 보이는 주 줄 이름을 따른다. 화면 읽기가 보이지 않는 참조 이름을 읽지 않게 한다.
+    input: `${title} 키`,
   };
 }
 

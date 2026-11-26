@@ -154,10 +154,14 @@ test("API 키 줄: 주 줄은 쓰는 제공자 이름이고, keychain·env 참�
     state: { kind: "present" },
   });
   const one = apiKeyLabels(key("keychain", ["anthropic-fast"]));
-  assert.deepEqual(one, { title: "anthropic-fast", reference: "keychain:anthropic" });
+  assert.deepEqual(one, { title: "anthropic-fast", reference: "keychain:anthropic", input: "anthropic-fast 키" });
   assert.ok(!one.title.includes("keychain"));
   assert.deepEqual(apiKeyLabels(key("keychain", ["anthropic-fast", "anthropic-slow"])).title, "anthropic-fast, anthropic-slow");
-  assert.deepEqual(apiKeyLabels(key("env", ["remote"], "STT_KEY")), { title: "remote", reference: "env:STT_KEY" });
+  assert.deepEqual(apiKeyLabels(key("env", ["remote"], "STT_KEY")), {
+    title: "remote",
+    reference: "env:STT_KEY",
+    input: "remote 키",
+  });
   assert.equal(apiKeyLabels(key("keychain", [])).title, "anthropic");
 });
 

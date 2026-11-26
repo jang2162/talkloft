@@ -110,7 +110,7 @@ export function KeyRow({
             type="password"
             autoComplete="off"
             spellCheck={false}
-            aria-label={`${apiKey.name} 키`}
+            aria-label={labels.input}
             placeholder={present ? "새 키로 바꾸기" : "키 붙여넣기"}
             value={value}
             onChange={(e) => setValue(e.target.value)}

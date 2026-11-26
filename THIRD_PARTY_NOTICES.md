@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-talkloft는 MIT 라이선스다([LICENSE](LICENSE)). 이 파일은 저장소에 복사해 넣은 다른 프로젝트의 코드와 그 저작권 고지를 모은다. Cargo·npm 의존성의 라이선스 목록은 출시 빌드 때 도구로 따로 만든다.
+talkloft는 MIT 라이선스다([LICENSE](LICENSE)). 이 파일은 저장소에 복사해 넣은 다른 프로젝트의 코드와 그 저작권 고지를 모은다. Cargo·npm 의존성의 라이선스 목록은 출시 빌드 때 도구로 따로 만든다. 그 도구가 생기기 전까지는 바이너리에 링크되어 고지를 요구하는 BSD 류 Cargo 의존도 여기에 둔다(opus-rs).
 
 가져온 디렉터리마다 `UPSTREAM.md`에 원본 경로, 원본 커밋, 가져온 날짜, 바꾼 점을 적고, 여기에는 프로젝트마다 아래 형식으로 한 절을 둔다.
 
@@ -85,7 +85,7 @@ SOFTWARE.
 
 - 원본: <https://github.com/restsend/opus-rs> (crates.io `opus-rs` `=0.1.42`). libopus 1.6 C 코드를 Rust 로 옮긴 것이라 Xiph.Org 등 libopus 저작권 고지를 함께 싣는다.
 - 라이선스: BSD-3-Clause
-- 들어간 곳: 저장소에 복사해 넣지 않은 Cargo 의존이다. `crates/opus`(`talkloft-opus`)가 쓰고, 바이너리 배포(데스크톱 앱·CLI·Android·릴레이 이미지)에 링크된다. BSD-3-Clause 는 바이너리 배포에 고지를 요구하므로 출시 빌드의 의존 라이선스 목록과 별도로 여기에 둔다([D-74](docs/adr/d-74-model-relay-and-integrated-pipeline.md) 「Opus 압축 업로드」). 시험 전용 의존 `opus`(libopus 1.6.1, BSD-3-Clause)는 배포물에 들어가지 않는다.
+- 들어간 곳: 저장소에 복사해 넣지 않은 Cargo 의존이다. `crates/opus`(`talkloft-opus`)가 쓰고, 바이너리 배포(데스크톱 앱·CLI·Android·릴레이 이미지)에 링크된다. BSD-3-Clause 는 바이너리 배포에 고지를 요구하므로 출시 빌드의 의존 라이선스 목록이 생기기 전까지 여기에 둔다(머리말)([D-74](docs/adr/d-74-model-relay-and-integrated-pipeline.md) 「Opus 압축 업로드」). 시험 전용 의존 `opus`(libopus 1.6.1, BSD-3-Clause)는 배포물에 들어가지 않는다.
 
 ```text
 Copyright 2026 restsend.com

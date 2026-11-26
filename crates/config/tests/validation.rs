@@ -1149,3 +1149,277 @@ fn a_remote_route_name_that_equals_a_provider_id_is_refused() {
     );
     load(&sources(&text, MINIMAL)).expect("local 경로는 겹침을 보지 않는다");
 }
+
+// --- config.yaml: 클라우드 STT 와 프로필 원격 (D-73) ---------------------------------
+
+/// 기본 제공자 둘에 원격 제공자 `remote`(내 서버)와 클라우드 `deepgram`·`elevenlabs` 를 더한 `stt` 절.
+fn stt_with_cloud(extra_stt: &str, deepgram: &str, elevenlabs: &str) -> String {
+    format!(
+        "{}    deepgram:\n      type: deepgram\n{deepgram}    elevenlabs:\n      type: elevenlabs\n{elevenlabs}",
+        stt_with_remote(extra_stt, REMOTE_FIELDS)
+    )
+}
+
+const CLOUD_KEY: &str = "      api_key: keychain:cloud\n";
+
+#[test]
+fn cloud_stt_providers_load_with_only_a_key() {
+    use talkloft_config::config_file::SttProviderType;
+    let text = stt_with_cloud(
+        "  mode: remote_only\n  remote: deepgram\n",
+        CLOUD_KEY,
+        CLOUD_KEY,
+    );
+    let set = load(&sources(&text, MINIMAL)).expect("읽힌다").value;
+    let stt = &set.config.stt;
+    let deepgram = &stt.providers["deepgram"];
+    assert_eq!(deepgram.kind, SttProviderType::Deepgram);
+    assert_eq!(
+        (&deepgram.model, &deepgram.base_url, &deepgram.language),
+        (&None, &None, &None),
+        "모델·주소·언어는 생략할 수 있다"
+    );
+    assert!(!deepgram.sends_vocabulary());
+    let elevenlabs = &stt.providers["elevenlabs"];
+    assert_eq!(elevenlabs.kind, SttProviderType::Elevenlabs);
+    assert!(!elevenlabs.zero_retention(), "생략하면 거짓");
+    assert!(set.stt_remote_in_use());
+}
+
+#[test]
+fn cloud_stt_providers_read_every_optional_field() {
+    let deepgram = format!(
+        "{CLOUD_KEY}      model: nova-3-general\n      base_url: https://api.eu.deepgram.com/v1\n      language: multi\n      timeout_ms: 8000\n      vocabulary: true\n"
+    );
+    let elevenlabs = format!("{CLOUD_KEY}      model: scribe_v3\n      zero_retention: true\n");
+    let text = stt_with_cloud("  remote: elevenlabs\n", &deepgram, &elevenlabs);
+    let set = load(&sources(&text, MINIMAL)).expect("읽힌다").value;
+    let deepgram = &set.config.stt.providers["deepgram"];
+    assert_eq!(deepgram.model.as_deref(), Some("nova-3-general"));
+    assert_eq!(deepgram.language.as_deref(), Some("multi"));
+    assert_eq!(deepgram.timeout_ms, Some(8000));
+    assert!(deepgram.sends_vocabulary());
+    assert!(set.config.stt.providers["elevenlabs"].zero_retention());
+}
+
+#[test]
+fn every_kind_but_transcribe_cpp_is_remote() {
+    use talkloft_config::config_file::SttProviderType;
+    let remote: Vec<_> = SttProviderType::ALL
+        .into_iter()
+        .filter(|k| k.is_remote())
+        .map(SttProviderType::as_str)
+        .collect();
+    assert_eq!(remote, ["openai_compatible", "deepgram", "elevenlabs"]);
+    let cloud: Vec<_> = SttProviderType::ALL
+        .into_iter()
+        .filter(|k| k.is_cloud())
+        .map(SttProviderType::as_str)
+        .collect();
+    assert_eq!(cloud, ["deepgram", "elevenlabs"]);
+}
+
+#[test]
+fn cloud_stt_needs_an_api_key_reference() {
+    let text = stt_with_cloud("", "", "      model: scribe_v2\n");
+    let errors = errors(&sources(&text, MINIMAL));
+    for id in ["deepgram", "elevenlabs"] {
+        let error = find(
+            &errors,
+            "config.yaml",
+            &format!("stt.providers.{id}"),
+            Severity::Error,
+        );
+        assert!(error.message.contains("api_key"), "{}", error.message);
+    }
+    // 참조가 아닌 키(값을 그대로 적음)는 다른 원격과 같이 거부하고 값을 싣지 않는다.
+    let text = stt_with_cloud("", "      api_key: sk-CANARY\n", CLOUD_KEY);
+    let errors = self::errors(&sources(&text, MINIMAL));
+    let error = find(
+        &errors,
+        "config.yaml",
+        "stt.providers.deepgram.api_key",
+        Severity::Error,
+    );
+    assert!(!error.to_string().contains("sk-CANARY"), "{error}");
+}
+
+#[test]
+fn cloud_stt_refuses_local_fields() {
+    let local =
+        format!("{CLOUD_KEY}      quant: q8_0\n      device: auto\n      model_path: /m.gguf\n");
+    let text = stt_with_cloud("", &local, &local);
+    let errors = errors(&sources(&text, MINIMAL));
+    for id in ["deepgram", "elevenlabs"] {
+        for key in ["quant", "device", "model_path"] {
+            find(
+                &errors,
+                "config.yaml",
+                &format!("stt.providers.{id}.{key}"),
+                Severity::Error,
+            );
+        }
+    }
+}
+
+/// `zero_retention` 은 ElevenLabs 만, `language`(제공자의 언어)는 클라우드 둘만 받는다. 그 회사에 없는 키를 바로
+/// 거부한다(D-73 「근거」).
+#[test]
+fn zero_retention_is_elevenlabs_only_and_language_is_cloud_only() {
+    let deepgram = format!("{CLOUD_KEY}      zero_retention: true\n");
+    let mut text = stt_with_cloud("", &deepgram, CLOUD_KEY);
+    text = text.replace(
+        REMOTE_FIELDS,
+        &format!("{REMOTE_FIELDS}      zero_retention: false\n      language: ko\n"),
+    );
+    text = text.replace(
+        "local: { type: transcribe_cpp, model: qwen3-asr-1.7b }",
+        "local: { type: transcribe_cpp, model: qwen3-asr-1.7b, language: ko, zero_retention: true }",
+    );
+    let errors = errors(&sources(&text, MINIMAL));
+    for path in [
+        "stt.providers.deepgram.zero_retention",
+        "stt.providers.remote.zero_retention",
+        "stt.providers.local.zero_retention",
+        "stt.providers.remote.language",
+        "stt.providers.local.language",
+    ] {
+        find(&errors, "config.yaml", path, Severity::Error);
+    }
+    assert_eq!(errors.len(), 5, "{errors:#?}");
+}
+
+#[test]
+fn stt_remote_may_be_any_remote_kind() {
+    for remote in ["remote", "deepgram", "elevenlabs"] {
+        let text = stt_with_cloud(
+            &format!("  mode: remote_first\n  remote: {remote}\n"),
+            CLOUD_KEY,
+            CLOUD_KEY,
+        );
+        load(&sources(&text, MINIMAL)).unwrap_or_else(|e| panic!("{remote}: {e}"));
+    }
+}
+
+#[test]
+fn profile_stt_remote_loads_and_overrides_the_device_remote() {
+    let text = stt_with_cloud(
+        "  mode: remote_first\n  remote: remote\n",
+        CLOUD_KEY,
+        CLOUD_KEY,
+    );
+    let set = load(&sources(
+        &text,
+        &profiles("  - id: coding\n    stt: { remote: remote }\n  - id: messenger\n    stt: { remote: deepgram, mode: remote_only }\n"),
+    ))
+    .expect("읽힌다")
+    .value;
+    assert_eq!(
+        set.profiles.profiles[0].stt.remote.as_deref(),
+        Some("remote")
+    );
+    assert_eq!(
+        set.profiles.profiles[1].stt.remote.as_deref(),
+        Some("deepgram")
+    );
+    let stt = &set.config.stt;
+    assert_eq!(
+        stt.route_name_with(
+            talkloft_config::config_file::SttMode::RemoteFirst,
+            Some("deepgram"),
+            "local"
+        ),
+        "deepgram>local"
+    );
+    assert_eq!(
+        stt.route_name(talkloft_config::config_file::SttMode::RemoteFirst, "local"),
+        "remote>local",
+        "생략하면 기기 stt.remote"
+    );
+}
+
+#[test]
+fn profile_stt_remote_must_be_a_defined_remote_provider() {
+    let text = stt_with_cloud("", CLOUD_KEY, CLOUD_KEY);
+    for (remote, needle) in [("local", "원격 종류"), ("nope", "nope")] {
+        let errors = errors(&sources(
+            &text,
+            &profiles(&format!("  - id: a\n    stt: {{ remote: {remote} }}\n")),
+        ));
+        let error = find(
+            &errors,
+            "profiles.yaml",
+            "profiles[0].stt.remote",
+            Severity::Error,
+        );
+        assert!(error.message.contains(needle), "{}", error.message);
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+    }
+}
+
+/// 원격을 쓰는 프로필은 자기 `stt.remote` 가 있으면 기기 `stt.remote` 가 없어도 된다. 둘 다 없으면 오류다(꺼진 프로필도).
+#[test]
+fn a_remote_profile_needs_its_own_or_the_device_remote() {
+    let text = stt_with_cloud("", CLOUD_KEY, CLOUD_KEY);
+    load(&sources(
+        &text,
+        &profiles(
+            "  - id: a\n    enabled: false\n    stt: { mode: remote_only, remote: deepgram }\n",
+        ),
+    ))
+    .expect("프로필의 원격이 있다");
+
+    let errors = errors(&sources(
+        &text,
+        &profiles("  - id: a\n    enabled: false\n    stt: { mode: remote_only }\n"),
+    ));
+    let error = find(
+        &errors,
+        "profiles.yaml",
+        "profiles[0].stt.mode",
+        Severity::Error,
+    );
+    assert!(error.message.contains("stt.remote"), "{}", error.message);
+
+    // 기기 방식이 원격인데 기기 `stt.remote` 가 없으면 config.yaml 이 알린다. 자기 원격을 둔 프로필은 따로 알리지 않는다.
+    let text = stt_with_cloud("  mode: remote_only\n", CLOUD_KEY, CLOUD_KEY);
+    let errors = self::errors(&sources(
+        &text,
+        &profiles("  - id: a\n    stt: { remote: elevenlabs }\n  - id: b\n"),
+    ));
+    find(&errors, "config.yaml", "stt.mode", Severity::Error);
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+}
+
+/// 원격 경로 이름이 다른 제공자 ID 와 같으면 오류인 규칙도 프로필의 원격 ID 로 만든 이름에 건다(D-73).
+#[test]
+fn a_profile_remote_route_name_that_equals_a_provider_id_is_refused() {
+    let text = format!(
+        "{}    deepgram>local: {{ type: transcribe_cpp, model: qwen3-asr-1.7b }}\n",
+        stt_with_cloud(
+            "  mode: remote_first\n  remote: remote\n",
+            CLOUD_KEY,
+            CLOUD_KEY
+        )
+    );
+    let errors = errors(&sources(
+        &text,
+        &profiles("  - id: a\n    stt: { remote: deepgram }\n"),
+    ));
+    let error = find(
+        &errors,
+        "profiles.yaml",
+        "profiles[0].stt.remote",
+        Severity::Error,
+    );
+    assert!(
+        error.message.contains("deepgram>local"),
+        "{}",
+        error.message
+    );
+    assert_eq!(
+        errors.len(),
+        1,
+        "기기 경로(remote>local)는 겹치지 않는다: {errors:#?}"
+    );
+}

@@ -21,7 +21,7 @@ use talkloft_config::settings::{
     Change, Changes, Entry, ExportFile, ExportOptions, ImportMode, ImportOptions, Imported, Part,
     PartPreview, Preview, Settings, SttModel, export, import, read_import_files,
 };
-use talkloft_config::{Diagnostic, KeyPath, Platform, SecretRef};
+use talkloft_config::{ConfigSet, Diagnostic, KeyPath, Platform, SecretRef};
 use talkloft_engine::catalog::{Catalog, Recommended};
 use talkloft_runtime::secrets::SecretError;
 use talkloft_runtime::settings::{Edit, LoadedSettings, WriteError, undo_preview};
@@ -344,7 +344,7 @@ pub fn screen_view(loaded: &LoadedSettings) -> ScreenView {
 /// 카탈로그 카드마다 그 파일을 받아 두었는지 채운다. `ready` 는 모델 저장소를 읽는다(명령이 넘긴다).
 pub fn mark_catalog_downloaded(
     view: &mut SttView,
-    set: &talkloft_config::ConfigSet,
+    set: &ConfigSet,
     ready: impl Fn(
         &talkloft_engine::catalog::CatalogModel,
         &talkloft_engine::catalog::ModelFile,
@@ -381,22 +381,25 @@ fn stored_at<'a>(document: &'a Map<String, Value>, dotted: &str) -> Option<&'a V
     Some(value)
 }
 
-/// LLM 제공자와 `stt.remote` 제공자(D-55)가 참조하는 키를 이름별로 모아 있는지 읽어 본다. 값은 읽어 보기만 하고
-/// 버린다. 다른 원격 STT 제공자의 키는 보이지 않는다(화면이 고치는 원격 제공자는 `stt.remote` 하나다).
-pub fn api_key_status(config: &talkloft_config::Config, secrets: &Secrets) -> Vec<ApiKeyView> {
+/// LLM 제공자와 원격 STT 제공자(D-55·D-73)가 참조하는 키를 이름별로 모아 있는지 읽어 본다. 값은 읽어 보기만 하고
+/// 버린다. 원격 STT 는 기기 `stt.remote` 와, 원격을 쓰는 경로가 가리키는 원격(프로필 `stt.remote` 포함,
+/// [`ConfigSet::stt_remotes_in_use`])이다. 그 밖의 원격 STT 제공자의 키는 보이지 않는다.
+pub fn api_key_status(set: &ConfigSet, secrets: &Secrets) -> Vec<ApiKeyView> {
+    let config = &set.config;
     let llm = config
         .llm
         .providers
         .iter()
         .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r)));
-    let remote = config.stt.remote.as_ref().and_then(|id| {
-        config
-            .stt
-            .providers
-            .get(id)
-            .and_then(|p| p.api_key.as_ref())
-            .map(|r| (id, r))
-    });
+    let mut remotes = set.stt_remotes_in_use();
+    remotes.extend(config.stt.remote.clone());
+    let remote: Vec<(&String, &SecretRef)> = config
+        .stt
+        .providers
+        .iter()
+        .filter(|(id, _)| remotes.contains(*id))
+        .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r)))
+        .collect();
     let mut keys: Vec<(SecretRef, ApiKeyView)> = Vec::new();
     for (id, reference) in llm.chain(remote) {
         if let Some((_, view)) = keys.iter_mut().find(|(r, _)| r == reference) {

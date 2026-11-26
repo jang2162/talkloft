@@ -286,6 +286,8 @@ fn config_order() -> Order {
             base_url: Some("x".into()),
             api_key: Some(SecretRef::Keychain("x".into())),
             vocabulary: Some(true),
+            language: Some("x".into()),
+            zero_retention: Some(true),
         },
     )]);
     sample.logging.content_debug_until = Some("x".into());
@@ -323,6 +325,7 @@ fn order(part: Part) -> Order {
             profile.hotkey = Some(binding());
             profile.stt.provider = Some("x".into());
             profile.stt.mode = Some(Default::default());
+            profile.stt.remote = Some("x".into());
             profile.stt.language = Some(Some("x".into()));
             profile.llm.chain = Some(vec!["x".into()]);
             profile.llm.command_chain = Some(vec!["x".into()]);

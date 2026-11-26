@@ -872,7 +872,7 @@ mod stt_routes {
         }
     }
 
-    const PROVIDERS: &str = "  providers:\n    local: { type: transcribe_cpp, model: qwen3-asr-1.7b }\n    local-whisper: { type: transcribe_cpp, model: whisper-large-v3-turbo }\n    remote: { type: openai_compatible, base_url: 'http://127.0.0.1:18178/v1', model: whisper-large-v3-turbo, api_key: 'keychain:remote-stt' }\n";
+    const PROVIDERS: &str = "  providers:\n    local: { type: transcribe_cpp, model: qwen3-asr-1.7b }\n    local-whisper: { type: transcribe_cpp, model: whisper-large-v3-turbo }\n    remote: { type: openai_compatible, base_url: 'http://127.0.0.1:18178/v1', model: whisper-large-v3-turbo, api_key: 'keychain:remote-stt' }\n    home2: { type: openai_compatible, base_url: 'http://127.0.0.1:18179/v1', model: whisper-large-v3-turbo }\n    dg: { type: deepgram, api_key: 'keychain:dg' }\n    el: { type: elevenlabs, api_key: 'keychain:el', zero_retention: true }\n";
 
     /// 기기 설정 `stt` 절의 앞부분(`mode`·`remote` 등)과 프로필 목록 본문으로 구성을 만든다. LLM 체인은 비운다(키를
     /// 읽지 않게).
@@ -1042,5 +1042,97 @@ mod stt_routes {
         assert_eq!(a.stt_timeout("remote"), DEFAULT_REMOTE_STT_TIMEOUT);
         assert_eq!(DEFAULT_REMOTE_STT_TIMEOUT, Duration::from_secs(10));
         assert_eq!(a.stt_timeout("nope"), DEFAULT_STT_TIMEOUT);
+    }
+
+    // --- 클라우드 STT 와 프로필 원격 (D-73 작업 D·H) -------------------------------------
+
+    /// 기기 `stt.remote` 가 클라우드여도 구성이 만들어진다(D-73 작업 D). 만들지 못하면 다음 실행부터 앱이 시작하지 못한다.
+    #[test]
+    fn a_cloud_device_remote_builds_and_resolves() {
+        for (remote, key) in [("dg", "dg"), ("el", "el")] {
+            let (a, read) = build(
+                &format!("  mode: remote_first\n  remote: {remote}\n"),
+                "  - id: plain\n",
+            );
+            assert_eq!(read, [key], "{remote}");
+            let provider = a.remote_stt(remote).unwrap();
+            assert_eq!(provider.id(), remote);
+            assert!(provider.capabilities().audio_leaves_device, "{remote}");
+            assert!(!provider.capabilities().context_prompt, "{remote}");
+            let route = format!("{remote}>local");
+            assert_eq!(a.stt_provider_name(None), route);
+            assert_eq!(
+                a.stt_route(&route),
+                Some(SttRoute::RemoteFirst {
+                    remote: remote.into(),
+                    local: "local".into()
+                })
+            );
+            assert_eq!(
+                a.stt_route(remote),
+                Some(SttRoute::RemoteOnly(remote.into()))
+            );
+            assert_eq!(a.default_stt_mode(), SttMode::RemoteFirst);
+            assert_eq!(a.stt_timeout(remote), DEFAULT_REMOTE_STT_TIMEOUT);
+            // 키를 얻지 못했으면 키 없이 만들고 알린다(그 칸은 `Auth` 로 실패한다).
+            assert_eq!(a.key_problems().len(), 1, "{remote}");
+        }
+        // 미리 만들지 않은 클라우드도 그때 만든다(평가 도구 `--stt`).
+        let (a, read) = build("  remote: remote\n", "  - id: plain\n");
+        assert!(read.is_empty());
+        assert_eq!(a.remote_stt("dg").unwrap().id(), "dg");
+        assert_eq!(a.remote_stt("el").unwrap().id(), "el");
+    }
+
+    /// 프로필 `stt.remote` 가 경로 이름의 원격 ID 가 된다(D-73 작업 H). 무시하면 프로필이 고른 서버가 아니라 기기
+    /// 원격으로 오디오가 나간다.
+    #[test]
+    fn a_profile_remote_names_the_route_and_its_key_is_read() {
+        let profiles = "  - id: plain\n  - id: home\n    stt: { mode: remote_only, remote: home2 }\n  - id: cloud\n    stt: { remote: dg }\n  - id: off\n    enabled: false\n    stt: { mode: remote_first, remote: el }\n";
+        let (a, mut read) = build("  mode: remote_first\n  remote: remote\n", profiles);
+        let name = |id| a.stt_provider_name(Some(profile(&a, id)));
+        assert_eq!(a.stt_provider_name(None), "remote>local");
+        assert_eq!(name("plain"), "remote>local");
+        assert_eq!(name("home"), "home2");
+        assert_eq!(name("cloud"), "dg>local");
+        assert_eq!(name("off"), "el>local");
+        assert_eq!(
+            a.stt_route("home2"),
+            Some(SttRoute::RemoteOnly("home2".into()))
+        );
+        // 원격을 쓰는 경로가 가리키는 원격은 모두 미리 만들고 키를 읽는다(꺼진 프로필 포함, 사용자 결정 3).
+        read.sort();
+        assert_eq!(read, ["dg", "el", "remote-stt"]);
+        for id in ["remote", "home2", "dg", "el"] {
+            assert_eq!(a.remote_stt(id).unwrap().id(), id);
+        }
+
+        // 원격을 쓰지 않는 프로필의 `stt.remote` 는 쓰지 않는다(키를 읽지 않는다). 기기 원격도 쓰는 경로가 없으면 읽지 않는다.
+        let (a, read) = build(
+            "  remote: remote\n",
+            "  - id: local\n    stt: { remote: dg }\n  - id: home\n    stt: { mode: remote_only, remote: home2 }\n",
+        );
+        assert!(read.is_empty(), "{read:?}");
+        assert_eq!(a.stt_provider_name(Some(profile(&a, "local"))), "local");
+        assert_eq!(a.stt_provider_name(Some(profile(&a, "home"))), "home2");
+
+        // 기기 `stt.remote` 가 없어도 프로필의 원격으로 돈다.
+        let (a, _) = build(
+            "",
+            "  - id: home\n    stt: { mode: remote_only, remote: home2 }\n",
+        );
+        assert_eq!(a.stt_provider_name(Some(profile(&a, "home"))), "home2");
+    }
+
+    /// 다른 구성에서 온 프로필(같은 `id`, 다른 `stt.remote`)은 만들어 둔 경로를 빌리지 않는다.
+    #[test]
+    fn a_profile_with_another_remote_does_not_borrow_the_built_route() {
+        let (a, _) = build(
+            "  remote: remote\n",
+            "  - id: home\n    stt: { mode: remote_only, remote: home2 }\n",
+        );
+        let mut stale = profile(&a, "home").clone();
+        stale.stt.remote = Some("dg".into());
+        assert_eq!(a.stt_provider_name(Some(&stale)), "local");
     }
 }

@@ -878,7 +878,13 @@ pub fn profile_change(
         ProfileEdit::SetSttMode { id, mode } => match mode {
             None => remove(id, "stt.mode"),
             Some(mode)
-                if mode.uses_remote() && super::stt::remote_provider(&loaded.set).is_none() =>
+                if mode.uses_remote()
+                    && super::stt::remote_target(&loaded.set).is_none()
+                    && loaded
+                        .set
+                        .profiles
+                        .get(id)
+                        .is_none_or(|p| p.stt.remote.is_none()) =>
             {
                 return refuse("stt.mode", NO_REMOTE_SERVER.into());
             }

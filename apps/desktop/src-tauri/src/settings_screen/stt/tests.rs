@@ -288,7 +288,7 @@ fn use_key_toggles_only_the_reference_and_adds_an_api_key_field() {
         stt_doc(&stored(&runtime))["providers"]["remote"]["api_key"],
         "keychain:remote-stt"
     );
-    let config = runtime.stored_settings().unwrap().set.config.clone();
+    let config = runtime.stored_settings().unwrap().set.clone();
     let listed = api_key_status(&config, runtime.secrets());
     let remote = listed
         .iter()
@@ -305,7 +305,7 @@ fn use_key_toggles_only_the_reference_and_adds_an_api_key_field() {
             .unwrap()
             .contains_key("api_key")
     );
-    let config = runtime.stored_settings().unwrap().set.config.clone();
+    let config = runtime.stored_settings().unwrap().set.clone();
     assert!(
         api_key_status(&config, runtime.secrets())
             .iter()
@@ -509,4 +509,95 @@ fn the_remote_view_debug_hides_the_address() {
         !debug.contains("CANARY") && !debug.contains("gpu-box"),
         "{debug}"
     );
+}
+
+// --- 클라우드 원격과 프로필 원격 (D-73 작업 D·H) -------------------------------------------------------
+
+/// 가져오기 등으로 기기 `stt.remote` 가 클라우드면 원격 방식을 저장할 수 있고, 그 키가 API 키 절에 나오고, 연결 확인이
+/// 그 회사의 요청 꼴로 간다(가짜 서버). 「내 서버」 칸(주소·모델)은 그 꼴만 보이므로 비어 있다(클라우드 칸은 작업 F).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cloud_stt_remote_can_be_used_listed_and_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Arc::new(MemorySecretStore::new());
+    let runtime = start_with(dir.path(), Arc::clone(&keys));
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/listen"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({ "results": { "channels": [ { "alternatives": [ { "transcript": "" } ] } ] } }),
+        ))
+        .mount(&mock)
+        .await;
+    let set_key = |dotted: &str, value: Value| talkloft_config::settings::Change::SetKey {
+        path: talkloft_config::KeyPath::parse(dotted),
+        value,
+    };
+    runtime
+        .write_settings(Edit::Screen(talkloft_config::settings::Change::Batch(vec![
+            set_key(
+                "stt.providers.dg",
+                json!({ "type": "deepgram", "base_url": format!("{}/v1", mock.uri()), "api_key": "keychain:dg" }),
+            ),
+            set_key("stt.remote", json!("dg")),
+        ])))
+        .unwrap();
+
+    saved(edit(
+        &runtime,
+        SpeechEdit::SetMode {
+            mode: SpeechMode::RemoteFirst,
+        },
+    ));
+    assert_eq!(stt_doc(&stored(&runtime))["mode"], "remote_first");
+    assert!(
+        view(&runtime).speech.remote.is_none(),
+        "내 서버 칸은 비어 있다"
+    );
+
+    let set = runtime.stored_settings().unwrap().set;
+    let listed = api_key_status(&set, runtime.secrets());
+    let dg = listed
+        .iter()
+        .find(|k| k.name == "dg")
+        .expect("API 키 절에 dg 칸");
+    assert_eq!(dg.providers, ["dg"]);
+
+    assert_eq!(check_remote(&set, None).await, RemoteCheck::MissingKey);
+    assert!(mock.received_requests().await.unwrap().is_empty());
+    let key = Some(talkloft_llm::SecretString::from("dg-test-key"));
+    assert!(matches!(
+        check_remote(&set, key).await,
+        RemoteCheck::Connected { .. }
+    ));
+    let requests = mock.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].headers.get("authorization").unwrap(),
+        "Token dg-test-key"
+    );
+}
+
+/// 원격을 쓰는 프로필이 가리키는 원격(프로필 `stt.remote`)의 키도 API 키 절에 나온다. 원격을 쓰지 않는 프로필의 원격은
+/// 나오지 않는다(키를 읽지 않는다).
+#[test]
+fn profile_remote_keys_are_listed_only_when_their_profile_uses_remote() {
+    use talkloft_config::{ConfigSet, FileKind, Sources};
+    let config = "version: 1\nstt:\n  providers:\n    local: { type: transcribe_cpp, model: qwen3-asr-1.7b }\n    dg: { type: deepgram, api_key: 'keychain:dg' }\n    el: { type: elevenlabs, api_key: 'keychain:el' }\nllm:\n  chain: []\n";
+    let profiles = "version: 1\nprofiles:\n  - id: cloud\n    stt: { mode: remote_only, remote: dg }\n  - id: idle\n    stt: { remote: el }\n";
+    let set = ConfigSet::from_sources(
+        &Sources::new("/cfg")
+            .with(FileKind::Config, config)
+            .with(FileKind::Profiles, profiles)
+            .with(FileKind::Dictionary, "version: 1\n"),
+        Platform::MacOs,
+    )
+    .unwrap()
+    .value;
+    let secrets = Secrets::new(Arc::new(MemorySecretStore::new()), |_| None::<OsString>);
+    let names: Vec<String> = api_key_status(&set, &secrets)
+        .into_iter()
+        .map(|k| k.name)
+        .collect();
+    assert!(names.contains(&"dg".to_owned()), "{names:?}");
+    assert!(!names.contains(&"el".to_owned()), "{names:?}");
 }

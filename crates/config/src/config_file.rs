@@ -183,7 +183,8 @@ pub struct SttConfig {
     pub default: String,
     /// 원격 STT를 쓰는 방식(D-55). 프로필 `stt.mode`가 덮어쓴다.
     pub mode: SttMode,
-    /// 원격 STT 제공자(`openai_compatible`) ID. 기기나 어느 프로필의 방식이 원격을 쓰면 필수(D-55).
+    /// 원격 종류 STT 제공자(`openai_compatible`·`deepgram`·`elevenlabs`) ID. 기기 방식이 원격을 쓰거나, 원격을 쓰는
+    /// 프로필이 자기 `stt.remote` 를 두지 않으면 필수(D-55·D-73).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote: Option<String>,
     /// `null`이면 자동 감지.
@@ -235,7 +236,13 @@ impl SttConfig {
     /// `local`이면 이 기기 모델 ID 그대로, `remote_first`면 `<원격 ID>><이 기기 모델 ID>`, `remote_only`면 원격 ID다.
     /// 원격 방식인데 `stt.remote`가 없으면(설정 검증이 거부한다) 이 기기 모델 ID다.
     pub fn route_name(&self, mode: SttMode, local: &str) -> String {
-        match (mode, self.remote.as_deref()) {
+        self.route_name_with(mode, self.remote.as_deref(), local)
+    }
+
+    /// [`Self::route_name`] 과 같고 원격 ID 를 따로 받는다. 프로필 `stt.remote`(D-73)는 그 자리에 들어간다 — 생략이면
+    /// 부르는 쪽이 기기 `stt.remote` 를 넘긴다.
+    pub fn route_name_with(&self, mode: SttMode, remote: Option<&str>, local: &str) -> String {
+        match (mode, remote) {
             (SttMode::RemoteFirst, Some(remote)) => {
                 format!("{remote}{STT_ROUTE_SEPARATOR}{local}")
             }
@@ -283,6 +290,65 @@ pub enum SttProviderType {
     TranscribeCpp,
     /// OpenAI 전사 API 형식의 원격 서버(D-55).
     OpenaiCompatible,
+    /// 클라우드 STT: Deepgram Nova-3(D-73).
+    Deepgram,
+    /// 클라우드 STT: ElevenLabs Scribe(D-73).
+    Elevenlabs,
+}
+
+/// `deepgram` 의 `base_url`·`model` 을 생략하면 쓰는 값(D-73).
+pub const DEEPGRAM_BASE_URL: &str = "https://api.deepgram.com/v1";
+pub const DEEPGRAM_MODEL: &str = "nova-3";
+/// `elevenlabs` 의 `base_url`·`model` 을 생략하면 쓰는 값(D-73).
+pub const ELEVENLABS_BASE_URL: &str = "https://api.elevenlabs.io/v1";
+pub const ELEVENLABS_MODEL: &str = "scribe_v2";
+
+impl SttProviderType {
+    /// `base_url` 을 생략하면 쓰는 주소. 클라우드만 있다.
+    pub fn default_base_url(self) -> Option<&'static str> {
+        match self {
+            Self::Deepgram => Some(DEEPGRAM_BASE_URL),
+            Self::Elevenlabs => Some(ELEVENLABS_BASE_URL),
+            Self::TranscribeCpp | Self::OpenaiCompatible => None,
+        }
+    }
+
+    /// `model` 을 생략하면 쓰는 모델. 클라우드만 있다.
+    pub fn default_model(self) -> Option<&'static str> {
+        match self {
+            Self::Deepgram => Some(DEEPGRAM_MODEL),
+            Self::Elevenlabs => Some(ELEVENLABS_MODEL),
+            Self::TranscribeCpp | Self::OpenaiCompatible => None,
+        }
+    }
+
+    pub const ALL: [Self; 4] = [
+        Self::TranscribeCpp,
+        Self::OpenaiCompatible,
+        Self::Deepgram,
+        Self::Elevenlabs,
+    ];
+
+    /// 이 기기가 아닌 종류(「원격 종류」, D-73): `openai_compatible`·`deepgram`·`elevenlabs`. `stt.remote`·프로필
+    /// `stt.remote`·경로 이름의 `>` 앞은 이 종류여야 한다.
+    pub fn is_remote(self) -> bool {
+        !matches!(self, Self::TranscribeCpp)
+    }
+
+    /// 클라우드 회사의 API(D-73). `api_key` 가 필수이고 `base_url`·`model` 은 생략하면 그 회사의 기본값이다.
+    pub fn is_cloud(self) -> bool {
+        matches!(self, Self::Deepgram | Self::Elevenlabs)
+    }
+
+    /// 설정에 쓰는 값.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TranscribeCpp => "transcribe_cpp",
+            Self::OpenaiCompatible => "openai_compatible",
+            Self::Deepgram => "deepgram",
+            Self::Elevenlabs => "elevenlabs",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -296,7 +362,9 @@ pub enum SttDevice {
 
 /// STT 제공자. 종류마다 쓰는 필드가 다르다(config.md 「config.yaml」 규칙):
 /// `transcribe_cpp`는 `model`(카탈로그 ID)과 `model_path`(카탈로그 밖 모델, D-22) 중 하나와 `quant`·`device`,
-/// `openai_compatible`(D-55)은 `base_url`·`model`(서버의 모델 이름)과 `api_key`·`vocabulary`.
+/// `openai_compatible`(D-55)은 `base_url`·`model`(서버의 모델 이름)과 `api_key`·`vocabulary`,
+/// `deepgram`·`elevenlabs`(D-73)는 `api_key`(필수)와 `model`·`base_url`·`language`·`vocabulary`, `elevenlabs` 만
+/// `zero_retention`.
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 pub struct SttProviderConfig {
     #[serde(rename = "type")]
@@ -313,15 +381,22 @@ pub struct SttProviderConfig {
     /// 조각 하나의 전사 시간 제한. 넘기면 체인의 다음 칸으로 간다. 없으면 runtime 의 종류별 기본값.
     #[serde(default)]
     pub timeout_ms: Option<u32>,
-    /// `openai_compatible` 전용. 버전 경로까지(`http://host:8080/v1`).
+    /// 원격 종류 전용. 버전 경로까지(`http://host:8080/v1`). `openai_compatible` 은 필수, 클라우드는 생략하면 그 회사의
+    /// 기본 주소(D-73).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
-    /// `openai_compatible` 전용. 없으면 `Authorization`을 싣지 않는다.
+    /// 원격 종류 전용. `openai_compatible` 은 선택(없으면 `Authorization`을 싣지 않는다), 클라우드는 필수(D-73).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<SecretRef>,
-    /// `openai_compatible` 전용. 사전 용어를 `prompt`에 싣는가. 생략하면 거짓([`Self::sends_vocabulary`]).
+    /// 원격 종류 전용. 사전 용어를 싣는가(`prompt`, 클라우드는 용어 힌트 목록). 생략하면 거짓([`Self::sends_vocabulary`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vocabulary: Option<bool>,
+    /// 클라우드 전용(D-73). 요청의 언어 대신 이 제공자에 보낼 값(예: Deepgram `multi`). 생략하면 요청의 언어.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// `elevenlabs` 전용(D-73). 무보존 모드(`enable_logging=false`, 기업 요금제만). 생략하면 거짓.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zero_retention: Option<bool>,
 }
 
 impl SttProviderConfig {
@@ -337,6 +412,8 @@ impl SttProviderConfig {
             base_url: None,
             api_key: None,
             vocabulary: None,
+            language: None,
+            zero_retention: None,
         }
     }
 
@@ -348,6 +425,20 @@ impl SttProviderConfig {
             base_url: Some(base_url.into()),
             ..Self::transcribe_cpp()
         }
+    }
+
+    /// 클라우드 제공자(`deepgram`·`elevenlabs`, D-73). 모델·주소는 생략(그 회사의 기본값)이다.
+    pub fn cloud(kind: SttProviderType, api_key: SecretRef) -> Self {
+        Self {
+            kind,
+            api_key: Some(api_key),
+            ..Self::transcribe_cpp()
+        }
+    }
+
+    /// `elevenlabs` 의 무보존 모드. 생략하면 거짓(D-73).
+    pub fn zero_retention(&self) -> bool {
+        self.zero_retention.unwrap_or(false)
     }
 
     /// 엔진에 넘길 장치. 생략하면 `auto`.
@@ -376,6 +467,8 @@ impl fmt::Debug for SttProviderConfig {
             base_url,
             api_key,
             vocabulary,
+            language,
+            zero_retention,
         } = self;
         f.debug_struct("SttProviderConfig")
             .field("kind", kind)
@@ -387,6 +480,8 @@ impl fmt::Debug for SttProviderConfig {
             .field("base_url", &RedactedOption(base_url.as_deref()))
             .field("api_key", api_key)
             .field("vocabulary", vocabulary)
+            .field("language", language)
+            .field("zero_retention", zero_retention)
             .finish()
     }
 }

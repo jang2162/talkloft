@@ -1,5 +1,5 @@
-//! OpenAI 호환·Anthropic 클라이언트. core의 `LlmProvider` 구현과 원격 STT(`OpenAiCompatibleStt`, D-55)의
-//! `SttProvider` 구현.
+//! OpenAI 호환·Anthropic 클라이언트. core의 `LlmProvider` 구현과 원격 STT(`OpenAiCompatibleStt`, D-55)·클라우드
+//! STT(`DeepgramStt`·`ElevenLabsStt`, D-73)의 `SttProvider` 구현.
 //!
 //! 제공자는 요청 한 건을 보내고 응답 한 건을 받는 운반만 한다. 프롬프트 조립·출력 검사는 core 의
 //! `Cleaner`, 순서·타임아웃·폴백은 `LlmChain`, 설정 전체를 읽어 체인을 만드는 일과 API 키 해석
@@ -21,16 +21,23 @@ mod stt;
 
 use std::sync::Arc;
 
-use talkloft_config::config_file::{LlmProviderConfig, LlmProviderType};
-use talkloft_core::LlmProvider;
+use talkloft_config::config_file::{
+    LlmProviderConfig, LlmProviderType, SttProviderConfig, SttProviderType,
+};
+use talkloft_core::{LlmProvider, SttProvider};
 
 pub use anthropic::AnthropicLlm;
 pub use models::{ListModelsError, check_base_url, list_models};
 pub use openai::OpenAiCompatibleLlm;
-pub use stt::{
-    CHECK_TIMEOUT, CONNECT_TIMEOUT, CONTEXT_PROMPT_CHARS, OpenAiCompatibleStt, Prompt, SttCheck,
-    VOCAB_PROMPT_CHARS, build_prompt, check_connection, encode_wav, strip_vocabulary_echo,
+pub use stt::deepgram::{DEEPGRAM_BASE_URL, DEEPGRAM_MODEL, DeepgramStt};
+pub use stt::elevenlabs::{ELEVENLABS_BASE_URL, ELEVENLABS_MODEL, ElevenLabsStt};
+pub use stt::openai::{
+    CONTEXT_PROMPT_CHARS, OpenAiCompatibleStt, Prompt, VOCAB_PROMPT_CHARS, build_prompt,
+    strip_vocabulary_echo,
 };
+pub use stt::terms::{DEEPGRAM_TERMS, ELEVENLABS_TERMS, Keyterms, TermLimits, take_keyterms};
+pub use stt::wav::{encode_pcm16, encode_wav};
+pub use stt::{CHECK_TIMEOUT, CONNECT_TIMEOUT, SttCheck, check_connection};
 // 키를 넘기는 쪽(runtime)이 같은 판의 비밀 값 타입을 쓰도록 다시 내보낸다.
 pub use secrecy::SecretString;
 
@@ -71,5 +78,23 @@ pub fn provider_from_config(
             Arc::new(OpenAiCompatibleLlm::from_config(id, config, api_key)?)
         }
         LlmProviderType::Anthropic => Arc::new(AnthropicLlm::from_config(id, config, api_key)?),
+    })
+}
+
+/// 원격 종류 STT 제공자(`openai_compatible`·`deepgram`·`elevenlabs`, D-55·D-73)를 설정의 `type` 대로 만든다. `api_key` 는
+/// 키 참조를 runtime 이 해석한 값이고, 참조가 없거나 해석하지 못했으면 `None` 이다. 이 기기 모델(`transcribe_cpp`)은
+/// [`BuildError::WrongType`] 이다.
+pub fn remote_stt_from_config(
+    id: &str,
+    config: &SttProviderConfig,
+    api_key: Option<SecretString>,
+) -> Result<Arc<dyn SttProvider>, BuildError> {
+    Ok(match config.kind {
+        SttProviderType::OpenaiCompatible => {
+            Arc::new(OpenAiCompatibleStt::from_config(id, config, api_key)?)
+        }
+        SttProviderType::Deepgram => Arc::new(DeepgramStt::from_config(id, config, api_key)?),
+        SttProviderType::Elevenlabs => Arc::new(ElevenLabsStt::from_config(id, config, api_key)?),
+        SttProviderType::TranscribeCpp => return Err(BuildError::WrongType),
     })
 }

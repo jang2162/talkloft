@@ -58,13 +58,23 @@ impl SystemInfo<'_> {
                     .unwrap_or_else(|| "없음".to_owned()),
             ));
             for (name, provider) in &config.stt.providers {
-                if provider.kind == SttProviderType::OpenaiCompatible {
-                    // 주소는 싣지 않는다(userinfo·키가 든 쿼리가 있을 수 있다). 기기 밖으로 나가는지만 적는다.
-                    let model = provider.model.clone().unwrap_or_else(|| "없음".to_owned());
-                    out.push((format!("stt.{name}.model"), format!("{model} (원격 서버)")));
+                if provider.kind.is_remote() {
+                    // 주소는 싣지 않는다(userinfo·키가 든 쿼리가 있을 수 있다). 기기 밖으로 나가는지만 적는다. 클라우드는
+                    // 모델·주소를 생략하면 그 회사의 기본값이다(D-73).
+                    let model = provider
+                        .model
+                        .as_deref()
+                        .or(provider.kind.default_model())
+                        .unwrap_or("없음");
+                    let label = match provider.kind {
+                        SttProviderType::OpenaiCompatible => "원격 서버".to_owned(),
+                        kind => format!("클라우드 {}", kind.as_str()),
+                    };
+                    out.push((format!("stt.{name}.model"), format!("{model} ({label})")));
                     let leaves = provider
                         .base_url
                         .as_deref()
+                        .or(provider.kind.default_base_url())
                         .is_some_and(|url| !talkloft_llm::is_loopback_url(url));
                     out.push((
                         format!("stt.{name}.address"),
@@ -240,6 +250,8 @@ mod tests {
                     "mine": { "type": "transcribe_cpp", "model_path": data_dir.join("custom.gguf") },
                     "remote": { "type": "openai_compatible", "base_url": "http://user:pw-3f9a@gpu-box.local:8080/v1", "model": "whisper-large-v3-turbo" },
                     "here": { "type": "openai_compatible", "base_url": "http://127.0.0.1:18178/v1", "model": "m" },
+                    "dg": { "type": "deepgram", "api_key": "keychain:dg" },
+                    "el": { "type": "elevenlabs", "api_key": "keychain:el", "model": "scribe_v3", "base_url": "http://localhost:9/v1" },
                 },
                 "mode": "remote_first",
                 "remote": "remote",
@@ -277,6 +289,18 @@ mod tests {
         assert_eq!(value(&entries, "stt.remote.address"), Some("이 기기 밖"));
         assert_eq!(value(&entries, "stt.here.address"), Some("루프백"));
         assert_eq!(value(&entries, "stt.remote.device"), None);
+        // 클라우드(D-73): 생략한 모델·주소는 그 회사의 기본값이다.
+        assert_eq!(
+            value(&entries, "stt.dg.model"),
+            Some("nova-3 (클라우드 deepgram)")
+        );
+        assert_eq!(value(&entries, "stt.dg.address"), Some("이 기기 밖"));
+        assert_eq!(value(&entries, "stt.dg.device"), None);
+        assert_eq!(
+            value(&entries, "stt.el.model"),
+            Some("scribe_v3 (클라우드 elevenlabs)")
+        );
+        assert_eq!(value(&entries, "stt.el.address"), Some("루프백"));
         for (key, value) in &entries {
             assert!(!value.contains("gpu-box"), "{key}: {value}");
         }

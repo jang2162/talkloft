@@ -110,7 +110,7 @@ test("기록 한 줄: 상태 칩·고침·기본 프로필 이름은 화면 언�
   both(
     createElement(HistoryRow, { item, appName: "Slack", profiles, now: Date.now() }),
     ["클립보드에만 남았어요", "고침", "프로필 메신저", "복사"],
-    ["Left on the clipboard", "Edited", "Profile Messenger", "Copy"],
+    ["Left on the clipboard", "Corrected", "Profile Messenger", "Copy"],
     ["안녕하세요"],
   );
   // 사용자가 이름을 고쳤으면 화면 언어와 무관하게 저장된 이름이다.

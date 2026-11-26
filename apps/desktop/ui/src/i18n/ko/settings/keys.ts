@@ -3,7 +3,7 @@
 export const keys = {
   title: "API 키",
   intro: "LLM 정리와 원격 STT 서버에 쓰는 키예요. OS 보안 저장소에만 넣고, 화면·로그·설정 파일에는 남기지 않아요.",
-  emptyTitle: "키를 쓰는 LLM 제공자가 없어요",
+  emptyTitle: "키를 쓰는 제공자가 없어요",
   /** 빈 상태 안내(가운데에 `api_key: keychain:이름` 코드가 낀다). */
   emptyBefore: "제공자 설정에 ",
   emptyCode: "api_key: keychain:이름",

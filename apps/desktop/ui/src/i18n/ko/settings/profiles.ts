@@ -9,7 +9,7 @@ export const profiles = {
   emptyHint: "「새로」로 만들면 여기서 고쳐요. 프로필이 없으면 모든 앱이 기본 설정으로 받아써요.",
   orphan: (ids: string) => `목록에 없는 프로필의 이 기기 단축키 덮어쓰기가 남아 있어요(쓰지 않아요): ${ids}`,
   clearOrphan: (id: string) => `${id} 덮어쓰기 지우기`,
-  tabs: { target: "대상", dictation: "받아쓰기", cleanup: "정리", output: "출력" },
+  tabs: { target: "대상", dictation: "받아쓰기", cleanup: "정리", output: "입력" },
   tabsLabel: (name: string) => `${name} 프로필`,
   list: {
     new: "새로",
@@ -138,7 +138,7 @@ export const profiles = {
     pasteKeysHint: "예: 터미널에서 ctrl+shift+v. 글자·숫자·space 하나와 수정 키만",
     pasteDefault: (keys: string) => `기본 (${keys})`,
     restore: "클립보드 복원",
-    restores: { receipt: "영수증 받은 뒤", fixed_delay: "고정 지연 뒤" },
+    restores: { receipt: "붙여넣은 것을 확인한 뒤", fixed_delay: "고정 지연 뒤" },
   },
   dialog: {
     copyTitle: (name: string) => `「${name}」 복제`,

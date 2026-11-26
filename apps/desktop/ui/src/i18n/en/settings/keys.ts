@@ -2,8 +2,8 @@ import type { Messages } from "../../ko/index.ts";
 
 export const keys = {
   title: "API Keys",
-  intro: "Keys for LLM cleanup and remote STT servers. They go only into the OS secure storage, never into the screen, logs or settings files.",
-  emptyTitle: "No LLM provider uses a key",
+  intro: "Keys for LLM cleanup and remote speech recognition servers. They go only into the OS secure storage, never into the screen, logs or settings files.",
+  emptyTitle: "No provider uses a key",
   emptyBefore: "Add ",
   emptyCode: "api_key: keychain:name",
   emptyAfter: " to a provider's settings and it shows up here.",

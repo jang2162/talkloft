@@ -521,3 +521,15 @@ fn listing_and_planning_leave_the_history_db_untouched() {
     drop(history);
     assert_eq!(bytes(), before);
 }
+
+/// 시작 프로필 목록은 기본 이름 그대로인 프로필을 알린다(D-70 「기본 프로필 이름」). 이름이 없는 프로필은 `id` 를 보이고
+/// 기본 이름이 아니다.
+#[test]
+fn start_view_marks_profiles_that_keep_their_default_name() {
+    let start = start_view(&settings(), Some("messenger")).unwrap();
+    let option = |id: &str| start.profiles.iter().find(|p| p.id == id).unwrap().clone();
+    assert!(option("messenger").name_is_default, "메신저");
+    assert!(!option("quiet").name_is_default);
+    assert_eq!(option("plain").name, "plain");
+    assert!(!option("plain").name_is_default);
+}

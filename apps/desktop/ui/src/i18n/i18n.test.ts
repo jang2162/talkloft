@@ -60,3 +60,11 @@ test("코드 값 표는 lookup 으로 찾고, 표에 없는 값·상속 이름�
   assert.equal(lookup(modes, "ja"), undefined);
   assert.equal(lookup(modes, "toString"), undefined);
 });
+
+test("영어 서수는 Intl 의 서수 규칙으로 고른다(11·12·13 은 th, 21·22·23 은 st·nd·rd)", () => {
+  const result = messagesOf("en").onboarding.practice.result;
+  const nth = (n: number) => result(n, null).split(":")[0];
+  assert.deepEqual([1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101].map(nth), [
+    "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "101st",
+  ]);
+});

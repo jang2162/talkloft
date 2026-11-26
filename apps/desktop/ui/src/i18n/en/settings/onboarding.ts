@@ -1,7 +1,5 @@
 import type { Messages } from "../../ko/index.ts";
-import { count } from "../plural.ts";
-
-const ORDINALS = ["1st", "2nd", "3rd"];
+import { count, ordinal } from "../plural.ts";
 
 export const onboarding = {
   brand: "Get Started",
@@ -95,7 +93,7 @@ export const onboarding = {
     lede: "The speech recognition model used for dictation. Once downloaded, it runs only on this computer.",
     size: (size: string, free: string) => `${size} · ${free} free`,
     notCatalog: "Not a downloadable model",
-    notCatalogHint: (provider: string) => `The STT provider ${provider} in the settings isn't a model downloaded on this device.`,
+    notCatalogHint: (provider: string) => `The speech recognition provider ${provider} in the settings isn't a model downloaded on this device.`,
     quant: "Quantization",
     license: "License",
     shortfall: (size: string) => `${size} short on disk space. Free up space, then download.`,
@@ -109,7 +107,7 @@ export const onboarding = {
     moveOn: "You can move to the next step while it downloads. Shortcut practice opens once the model is ready.",
   },
   practice: {
-    notReady: "You can practice once the STT model is ready.",
+    notReady: "You can practice once the speech recognition model is ready.",
     goModel: "Go to the model step",
     lede: "Dictate into the text box in this window. You can check everything end to end without switching apps.",
     hotkey: "Record shortcut",
@@ -118,7 +116,7 @@ export const onboarding = {
     todo: "To try",
     placeholder: "Click here and speak with the shortcut",
     result: (n: number, latency: number | null) =>
-      `${ORDINALS[n - 1] ?? `${n}th`}: ${latency != null ? `${latency} ms from key release to typed text` : "nothing typed"}`,
+      `${ordinal(n)}: ${latency != null ? `${latency} ms from key release to typed text` : "nothing typed"}`,
     hold: "Hold the shortcut while you speak, and release it when you're done.",
     toggle: "Press the shortcut once to start recording, speak, then press it again to finish.",
     doubleTap: "Double-tap the shortcut to start recording, speak, then double-tap again to finish.",
@@ -138,7 +136,7 @@ export const onboarding = {
     apiHint: "Sends the transcribed text to Anthropic for cleanup.",
     none: "No LLM",
     noneHint: "Only dictionary replacements. You can turn it on later in the settings.",
-    lede: "Choose whether to polish what you said with an LLM. If you skip, the current settings stay.",
+    lede: "Choose whether to clean up what you said with an LLM. If you skip, the current settings stay.",
     now: (method: string) => `Now: ${method}`,
     method: "Cleanup method",
     apiThenLocal: "“API first, local on failure” is chosen under Cleanup method in the settings.",

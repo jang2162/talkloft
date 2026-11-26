@@ -262,7 +262,7 @@ function Report({
             tick={(v) => `${Math.round(v * 100)}%`}
           />
         </div>
-        <ToneHints report={report} />
+        <ToneHints report={report} names={names} />
       </Group>
 
       <Group title={tx().table.title} hint={tx().table.hint}>
@@ -790,7 +790,7 @@ function Lines({
 }
 
 /** 말투 변화가 많은 프로필 → 플레이그라운드(CLI·MCP) 안내. */
-function ToneHints({ report }: { report: StatsReport }) {
+function ToneHints({ report, names }: { report: StatsReport; names: Names }) {
   const hints = toneHints(report.quality.profiles);
   if (hints.length === 0) return null;
   return (
@@ -799,7 +799,7 @@ function ToneHints({ report }: { report: StatsReport }) {
       <ul>
         {hints.map((h) => (
           <li key={h.profile_id}>
-            <strong>{h.profile_id}</strong>: {tx().tone.count(h.tone_changed, h.tone_checked, percentText(h.tone_change_rate))} —{" "}
+            <strong>{names.profile(h.profile_id)}</strong>: {tx().tone.count(h.tone_changed, h.tone_checked, percentText(h.tone_change_rate))} —{" "}
             <code>{toneCommand(h.profile_id)}</code>
           </li>
         ))}

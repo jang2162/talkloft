@@ -362,9 +362,10 @@ impl Assembly {
     pub fn stt_route(&self, name: &str) -> Option<SttRoute> {
         let providers = &self.config.config.stt.providers;
         if let Some(provider) = providers.get(name) {
-            return Some(match provider.kind {
-                SttProviderType::OpenaiCompatible => SttRoute::RemoteOnly(name.to_owned()),
-                SttProviderType::TranscribeCpp => SttRoute::Local(name.to_owned()),
+            return Some(if provider.kind.is_remote() {
+                SttRoute::RemoteOnly(name.to_owned())
+            } else {
+                SttRoute::Local(name.to_owned())
             });
         }
         name.match_indices(STT_ROUTE_SEPARATOR)
@@ -397,8 +398,8 @@ impl Assembly {
         };
         match (config.timeout_ms, config.kind) {
             (Some(ms), _) => Duration::from_millis(u64::from(ms)),
-            (None, SttProviderType::OpenaiCompatible) => DEFAULT_REMOTE_STT_TIMEOUT,
-            (None, SttProviderType::TranscribeCpp) => DEFAULT_STT_TIMEOUT,
+            (None, kind) if kind.is_remote() => DEFAULT_REMOTE_STT_TIMEOUT,
+            (None, _) => DEFAULT_STT_TIMEOUT,
         }
     }
 

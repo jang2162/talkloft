@@ -12,6 +12,7 @@
 //! - [`Assembly`]: 설정 하나로 만든 원격 STT·LLM 체인·사전 치환·STT 요청 설정. 로컬 STT 는 이름(칸)만 고르고
 //!   올리는 것은 부르는 쪽이 한다.
 //!
+//! - [`relay`]: 통합 처리(D-74)의 기기 쪽: 설정 묶음, 통합 처리 고르기, 릴레이 토큰, 전송 표시, 연결 확인.
 //! - [`sync`]: 동기화 구동(D-71 작업 C 의 OS 를 모르는 몫): [`Host::sync_now`], 받은 값의 검증과 보류·변경 기록
 //!   `sync`([`sync::SettingsGate`]), 연결·기기 관리. 언제 돌릴지는 부르는 쪽이 정한다.
 
@@ -19,6 +20,7 @@ mod assembly;
 pub mod device;
 pub mod dictation;
 mod host;
+pub mod relay;
 mod remote_stt;
 pub mod secrets;
 pub mod settings;

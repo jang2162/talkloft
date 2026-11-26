@@ -198,6 +198,19 @@ $TALKLOFT settings undo <기록 ID> --yes                             # 되돌�
 | `replay --from stt` | 위 ②의 상태(보관 켬)에서 받아쓴 발화 하나와 켜기 전 발화 하나로 `talkloft replay <보관한 ID> <켜기 전 ID> --from stt --json`. **통과:** 보관한 발화의 결과에 `stt.text`(다시 받아쓴 원문)·`stt.status: complete`·`stt.chunks` 가 있고 `original.raw_text` 와 거의 같다. 켜기 전 발화는 `replay.outcome: skipped`, `reason: no_audio` 이고 표준 오류에 「보관된 오디오가 없는 트레이스 1개」. 맥락 방식으로 받아쓴 발화(선택 텍스트 영어 낱말 포함)면 `stt.context_terms` 가 그 수다. `compare --from stt` 는 거부된다. 다시 돌린 뒤 기록 DB 에 새 행이 없다(`traces list`). 「말소리 앞 가짜 첫 조각」([진단 기록](../superpowers/reports/2026-11-17-context-term-dump.md) 안 3) 조사는 이 파일(`audio/recent/<ID>.wav`, 32비트 float)을 듣거나 다시 돌려 본다 |
 | LLM 준비 운전 | [D-54](../adr/d-54-llm-warm-up-at-recording-start.md)·[D-60](../adr/d-60-cleanup-waits-for-the-warm-up.md). 체인 맨 앞이 `local`(LM Studio)인 프로필로 확인한다. 앱을 `TALKLOFT_LOG=talkloft_runtime=debug,info` 로 띄우고 `lms unload --all` 로 모델을 내린 뒤 TextEdit 에서 3초쯤 짧게 말하고 뗀다. **통과:** 알약이 「정리 중」 대신 「모델을 올리는 중」과 `local` 을 보이다가, 모델이 올라간 뒤 「정리 중」으로 바뀌고 정리된 텍스트가 입력된다(원문이 아니다). `talkloft traces show <id> --json` 의 정리 칸이 `local`(`llm_attempts_json` 이 `local:ok` 하나)이다. 앱 로그에 `llm warm-up finished`(걸린 시간)와 `llm waited for warm-up`(`waited_ms`)이 있고, 그 두 줄과 `llm waits for warm-up` 에 받아쓴 문장이 없다. 모델이 올라간 채로 한 번 더 받아쓰면 그 발화에는 `llm waits for warm-up`·`llm waited for warm-up` 이 없다(실제로 기다린 발화에만 찍힌다). **취소:** 다시 모델을 내리고 받아쓴 뒤 「모델을 올리는 중」일 때 `Esc` → 아무것도 입력되지 않고 기록에 「취소」, 로그에 `llm warm-up aborted by cancel` 이 있다. 체인 맨 앞이 `anthropic-fast` 인 프로필은 「모델을 올리는 중」이 뜨지 않는다 |
 
+## 출시 빌드 (서명·공증)
+
+서명 비밀값을 넣은 뒤 처음 나온 서명·공증 `.dmg`(Release 초안 또는 로컬 `scripts/macos-release-build.sh`, [배포](design/distribution.md) 「출시 빌드 과정」)로 사람이 한 번 본다. 개발 빌드와 인증서가 달라 권한은 새로 준다.
+
+| 항목 | 해 보는 방법과 기대 |
+| --- | --- |
+| 서명·공증 | 받은 `.dmg` 에 `spctl -a -vv -t open --context context:primary-signature <dmg>` → `accepted`, `source=Notarized Developer ID`. `xcrun stapler validate <dmg>` → `worked`. `.sha256` 과 `shasum -a 256` 이 같다 |
+| 설치 | 브라우저로 받은 `.dmg` 를 열어(격리 표시가 붙은 채) `Talkloft.app` 을 응용 프로그램으로 끈다. 처음 열 때 「확인 없이 열기」 없이 「인터넷에서 받은 앱」 확인 창만 뜨고 열린다. `spctl -a -vv /Applications/Talkloft.app` → `accepted`, `source=Notarized Developer ID`. 네트워크를 끈 채 처음 열어도 같다(앱에 공증 결과가 붙어 있다) |
+| 마이크 권한 | 첫 실행 안내의 마이크 단계에서 시스템 요청 창이 뜨고, 허용한 뒤 받아쓰기가 무음이 아니다(hardened runtime 에서 entitlement 가 빠지면 요청 창 없이 무음이 된다). `codesign -d --entitlements - /Applications/Talkloft.app` 에 `com.apple.security.device.audio-input` |
+| 접근성 권한 | 손쉬운 사용에 Talkloft 를 켠 뒤 단축키·붙여넣기가 된다. 같은 판의 `.dmg` 로 덮어 설치하고 다시 띄워도 권한이 유지된다 |
+| CLI | 터미널에서 `/Applications/Talkloft.app/Contents/MacOS/talkloft --version` 이 앱 버전과 같고 Gatekeeper 가 막지 않는다(설정 창 「CLI 설치」는 아직 없다). 키체인 항목(API 키)을 앱과 CLI 가 함께 읽는지(D-21) |
+| 최소 macOS | 가능하면 13.4~14 대 컴퓨터(또는 가상 머신)에서 열어 받아쓰기 한 번. 13.4 아래에서는 Finder 가 「이 macOS 에서 열 수 없음」으로 막는다 |
+
 ## Windows
 
 Windows 지원 단계([D-40](../adr/d-40-defer-windows-support.md))에서 한다. MVP 로드맵 1~9단계에서는 이 절을 돌리지 않는다. 그때 위 목록을 같은 방식으로 반복한다. 서명 스크립트는 없다.

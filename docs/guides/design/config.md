@@ -555,7 +555,7 @@ flowchart LR
 - 이미 있는 대상을 다시 더하면 저장하지 않고 칸 옆에 알린다. 번들 ID는 대소문자를 가리지 않고 같은 것으로 보고(쓰기 경로의 더하기도 같다. 화면을 연 사이 CLI가 대소문자만 다른 ID를 넣어도 둘이 되지 않는다), 창 제목 정규식은 같은 문자열만 같은 것으로 본다(대소문자가 정규식의 뜻을 바꾼다).
 - 전용 단축키는 위 「1단계 설정 화면」의 단축키 칸과 같은 기록기·거부 규칙이고(기록 중 `Delete` 가 「없음」), 동작 방식도 네 가지 모두 고른다. `hotkeys.profiles.<id>` 덮어쓰기가 있으면 칸 아래에 그 값과 「이 기기 덮어쓰기 지우기」를 둔다.
 - 붙여넣기 키는 「기본(Cmd+V)」과 직접 입력이다. 검증은 `output.paste_keys` 규칙(위 「profiles.yaml」)을 쓰기 경로가 한다.
-- 화면에 없는 필드(`context`, `llm.command_chain`, `match.windows_exe`)는 가져오기로 고친다. 프로필마다 다른 원격 서버는 없다(`stt.remote`는 기기에 하나).
+- 화면에 없는 필드(`context`, `llm.command_chain`, `match.windows_exe`)는 가져오기로 고친다. 프로필마다 다른 원격 서버는 받아쓰기 탭의 「원격 서버」 칸에서 고른다(프로필 `stt.remote`, 생략하면 기기 `stt.remote`, [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)).
 
 ## 기본 설정
 

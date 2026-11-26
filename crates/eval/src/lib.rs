@@ -7,7 +7,7 @@
 //! - [`Summary::from_items`] → [`write_run`]: `items.jsonl`·`summary.md` 쓰기.
 //! - [`read_items_jsonl`] → [`compare`]: 두 실행 비교.
 //! - [`plan_durations`] → [`set_durations`]: 녹음 길이를 매니페스트 `duration_ms` 에 채운다.
-//! - [`read_wav`] → [`run_pipeline`]: 오디오부터 STT·사전 치환·LLM 정리까지 앱과 같은 core 경로로 돌린다.
+//! - [`read_wav`] → ([`AudioCodec::apply`]) → [`run_pipeline`]: 오디오부터 STT·사전 치환·LLM 정리까지 앱과 같은 core 경로로 돌린다.
 //!   제공자는 [`PipelineEnv`] 로, 조각 나누기는 [`Segmenter`] 로 받는다. STT 결과는 [`SttCache`] 에 둔다.
 //!
 //! 지표 함수([`char_errors`] 등)는 텍스트만 받는 순수 함수다. 말투 등급 분류는 core 가 갖고,
@@ -15,6 +15,7 @@
 
 mod audio;
 mod cache;
+mod codec;
 mod compare;
 mod durations;
 mod error;
@@ -35,6 +36,7 @@ mod yaml;
 
 pub use audio::{EvalAudio, SAMPLE_RATE, read_wav};
 pub use cache::{CachedTranscript, SttCache, SttCacheKey, SttModelKey, VadKey};
+pub use codec::AudioCodec;
 pub use compare::{ChangedItem, Comparison, MetricDelta, compare};
 pub use durations::{DurationChange, DurationPlan, plan_durations, set_durations};
 pub use error::EvalError;

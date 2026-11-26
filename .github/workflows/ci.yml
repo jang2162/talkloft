@@ -57,7 +57,7 @@ jobs:
     name: rust (ubuntu-latest, OS 비의존 크레이트)
     runs-on: ubuntu-latest
     env:
-      CRATES: -p talkloft-config -p talkloft-store -p talkloft-core -p talkloft-eval -p talkloft-sync-proto -p talkloft-sync -p talkloft-sync-server
+      CRATES: -p talkloft-config -p talkloft-store -p talkloft-core -p talkloft-eval -p talkloft-sync-proto -p talkloft-sync -p talkloft-sync-server -p talkloft-opus
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install

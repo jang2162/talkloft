@@ -44,7 +44,7 @@ A 의 「키 꼴」 그대로다(코드 값으로 찾는 표는 코드 값을 �
 
 - **셸의 비교.** `default_profile_name::is_default_name(id, name)` 이 기본 YAML(`talkloft_config::defaults::default_text(Profiles)` 를 `parse_profiles` 로 읽은 것)의 그 `id` 이름과 저장된 `name` 을 글자 그대로 견준다. 기본 YAML 은 한 번만 읽는다(`LazyLock`). `crates/config` 의 공개 함수만 써서 `crates/runtime`·`crates/host` 는 건드리지 않았다.
 - **넘기는 자리.** 설정 창이 받는 화면 값 넷에 `name_is_default: bool` 을 더했다: `ProfileView`(프로필·설정 도우미 7단계·기록·통계가 이것으로 이름을 찾는다), `ProfileLlmView`(정리 탭의 프로필 줄), `ProfileSpeechView`(음성 인식 탭의 프로필 줄), `PlaygroundProfileOption`(플레이그라운드 시작 프로필·저장 창). 알약의 `PillProfile`·미리보기의 `PreviewProfile` 은 C 몫이라 더하지 않았다 — C 는 같은 함수(`is_default_name`)로 값을 싣고 UI 는 `i18n/profileName.ts` 를 쓰면 된다.
-- **화면.** `profileName(profile)` 은 `name_is_default` 이고 사전(`profileNames`)에 그 `id` 가 있을 때만 화면 언어 이름, 아니면 저장된 이름, 이름이 없으면 `id` 다. 타입이 `name_is_default` 를 요구하므로 화면 값을 넘기는 자리가 그 칸을 빠뜨리면 `tsc` 가 잡는다.
+- **화면.** `profileName(profile)` 은 `name_is_default` 이고 사전(`profileNames`)에 그 `id` 가 있을 때만 화면 언어 이름, 아니면 저장된 이름, 이름이 없으면 `id` 다. 이름을 보이는 함수·부품은 `i18n/profileName.ts` 의 `NamedProfile`(`id`·`name`·`name_is_default`)을 받는다. `name_is_default` 를 빠뜨린 꼴로 받으면 `tsc` 가 잡지만, `Pick<ProfileView, "id" | "name">` 처럼 좁힌 꼴로 받아 `name` 을 그대로 내면 `tsc` 는 모른다 — 홈이 그랬다(아래 「리뷰 반영」).
 - **이름 칸(작성자 판단).** 프로필 머리의 이름 칸은 보이는 이름(영어 화면이면 「Messenger」)을 보인다. 그런데 칸은 떠날 때마다 값을 넘기므로(`CommitInput`), 저장된 값(「메신저」)과 견주면 칸을 지나기만 해도 「Messenger」가 저장된다 — 앱이 사용자 모르게 값을 바꾸는 것이다(D-27). 그래서 `profileNameCommit` 은 보이는 이름과 같으면 쓰지 않는다. 사용자가 고친 글자만 저장한다.
 - **복제·저장 창의 처음 이름.** 「<이름> 사본」은 보이는 이름으로 만든다(영어 화면이면 「Messenger copy」). 저장되면 사용자 값이라 번역하지 않는다 — D-70 「대가」의 「복제한 사본은 번역하지 않는다」와 같다.
 - **기본 YAML 의 id.** D-70 은 기본 프로필 셋을 `ai_coding`·`messenger`·`docs` 로 적었지만 기본 YAML(`crates/config/defaults/profiles.yaml`)의 셋째 `id` 는 `document` 다. 코드는 YAML 을 정본으로 하므로 `document` 를 쓴다. `i18n/profileName.test.ts` 가 한국어 사전의 이름이 YAML 의 `id`·`name` 과 같은지 본다.
@@ -111,3 +111,50 @@ Rust 셸: 이 작업은 셸에 한글 문자열을 더하지 않았다(`default_
 - C: 알약·미리보기 프로필 칩의 기본 프로필 이름(`PillProfile`·`PreviewProfile` 에 `name_is_default` — 셸 `dictation/mod.rs` 의 `pill_profile`·미리보기 프로필 목록에서 `default_profile_name::is_default_name` 로 싣는다), `format.ts` 의 남은 38줄.
 - D: `FieldError.code` 와 거절 문장. 설정 화면 거절(`settings_screen` 의 `refuse`)·플레이그라운드 경고는 지금도 셸의 한국어 문장이라 영어 화면에서도 한국어다.
 - YAML 가져오기 진단·설정 검증 진단은 D-70 대로 한국어 문장 그대로다(가져오기 화면의 「가져오지 않았어요」 아래 목록).
+
+## 리뷰 반영
+
+리뷰 판정 「고친 뒤 병합」의 지적을 반영했다.
+
+- **홈이 기본 프로필 이름을 번역하지 않았다.** `homeLogic.ts` 의 `profileLabel`(`p.name ?? p.id`, 인자 `Pick<ProfileView, "id" | "name">`)을 준비됨 카드 요약 줄(`homeSummaryLine`)과 최근 기록 둘째 줄(`recentMeta`)이 썼다. 진단: 이 작업은 `profileName` 이 `name_is_default` 를 요구하면 빠뜨린 자리를 `tsc` 가 잡는다고 보았지만, 좁힌 `Pick` 을 받는 함수는 `profileName` 을 부르지 않고 `name` 을 읽어 `tsc` 가 볼 것이 없었다. 홈은 A 의 파일이라 이 작업의 grep(설정 창 B 화면)이 지나쳤다. 고침: `profileLabel` 을 걷고 `profileName` 을 쓴다. 이름을 보이는 자리의 인자 꼴을 `NamedProfile` 하나로 모아(`homeLogic.ts`·`historyLogic.ts`·`profilesLogic.ts`) `name_is_default` 를 빠뜨리면 타입 오류가 나게 했다. 영어 홈 시험(`homeLogic.test.ts`)을 더했고, 옛 꼴로 되돌리면 그 시험이 실패한다.
+- **같은 꼴이 더 있는지.** `rg '\.name \?\?|name \?\? |Pick<ProfileView, "id" \| "name"|\.name\b'`(시험 파일 제외, `settings/`·`pill/`·`preview/`·`format.ts`)를 돌려 앱·모델·서버·장치 이름을 걸러 보면, 프로필 이름을 직접 읽는 자리는 알약(`pill/view.ts` 의 `profile?.name`)과 미리보기 칩(`preview/view.ts`)뿐이다. 둘 다 C 몫이라(셸이 아직 `name_is_default` 를 싣지 않는다) 두었다. 이 grep 은 이름을 변수로 옮겨 읽는 자리(구조 분해 등)를 보지 않는다.
+- **플레이그라운드 시작 프로필 시험.** `start_view_marks_profiles_that_keep_their_default_name`(Rust)을 더했다. `playground.rs` 의 `name_is_default` 를 `false` 로 박으면 실패한다.
+- **영어 화면에서 일부러 기본 이름의 영어를 써 넣은 경우.** 이름 칸에 「Messenger」를 직접 써도 보이는 이름과 같아 저장하지 않는다. 영어 화면에서 보이는 결과는 같지만, 한국어 화면으로 돌아가면 「메신저」다. 드문 경우라 받아들였다. 사람이 확인할 것에 둔다.
+- **통계 말투 안내가 `profile_id` 를 그대로 보였다**(이 작업 전부터). 표와 같은 `names.profile` 로 보인다. 명령 줄(`toneCommand`)은 `id` 그대로다.
+- **영어 서수.** 「21th」가 되던 것을 `Intl.PluralRules("en", { type: "ordinal" })` 의 `ordinal()`(`en/plural.ts`)로 고쳤다. `i18n.test.ts` 가 1·2·3·4·11·12·13·21·22·23·101 을 본다.
+
+바꾼 문구(영어 용어는 보이는 라벨을 「Speech recognition …」로 맞추고, 통계의 지연 설명 「STT tail」만 남겼다. 한국어 「STT 모델」 등은 그대로다):
+
+| 자리 | 전 | 뒤 |
+| --- | --- | --- |
+| 프로필 `cleanup.skip` (en) | Skip LLM up to (words) | Skip cleanup at or below (words) |
+| 프로필 탭 `tabs.output` | 출력 / Output | 입력 / Typing (탭 안 묶음 「입력」·「Typing」과 맞춤) |
+| 프로필 `output.restores.receipt` | 영수증 받은 뒤 / After receipt | 붙여넣은 것을 확인한 뒤 / After the paste is confirmed |
+| 프로필 `head.clearDefault` (en) | Unset as Default | Remove as Default |
+| 프로필 `speech.mode`·`speech.model` (en) | STT mode / STT model | Speech recognition mode / Speech recognition model |
+| 도우미 `llm.lede` (en) | … polish what you said … | … clean up what you said … |
+| 도우미 `model.notCatalogHint`·`practice.notReady` (en) | The STT provider … / … the STT model … | The speech recognition provider … / … the speech recognition model … |
+| 홈 `todoShort.model*` (en) | Download STT model 등 넷 | Download speech recognition model 등 넷 |
+| 할 일 `errors.todo.model_*` (en) | The STT model … 등 넷 | The speech recognition model … 등 넷 |
+| API 키 `intro` (en) | … remote STT servers … | … remote speech recognition servers … |
+| API 키 `emptyTitle` | 키를 쓰는 LLM 제공자가 없어요 / No LLM provider uses a key | 키를 쓰는 제공자가 없어요 / No provider uses a key |
+| 기록 `editor.raw` (en) | STT transcript | Speech recognition transcript |
+| 기록 `corrected`·`correctedBadge`·`edit` (en) | Edited / Edited / Edit | Corrected / Corrected / Correct |
+| 결과 고치기 `editor.title`·`titleLast`·`intro` (en) | Fix the Result / Fix the Last Result / Your fix … | Correct the Result / Correct the Last Result / Your correction … |
+| 통계 품질 `rates`·`rateCorrected`·`corrected`·`correctedTitle`, 표 `corrected` (en) | Edit … / Edited / Edited by you / … were edited … / Edit rate | Correction … / Corrected / Corrected by you / … were corrected … / Correction rate |
+| 플레이그라운드 `fields.stt_mode` (en) | STT mode | Speech recognition mode |
+| 플레이그라운드 `fields.instructions`·`llm.instructions` (en) | Instructions / Profile instructions | Extra instructions / Profile extra instructions (프로필 화면과 맞춤) |
+| 플레이그라운드 `fields.rules`·`save.clearRules`·`save.rules`·`refusals.rules_changed` (en) | Shared rules … | Prompt rules … (가져오기·내보내기의 몫 이름과 맞춤. 범위 칩 「Shared」는 그대로) |
+| 플레이그라운드 `calls` (en) | LLM 2 calls · STT 1 run | LLM 2 calls · speech recognition 1 run |
+
+그 문구에 기대는 문서: `docs/guides/manual-check.md` 「설정 화면 (프로필)」의 「출력 탭」→「입력 탭」, `docs/guides/design/config.md` 「설정 화면: 프로필」 표의 「출력 탭」→「입력 탭」과 클립보드 복원(「영수증」→「붙여넣은 것을 확인한 뒤」, 설정 값 `receipt`·`fixed_delay` 를 함께 적음). [D-68](../../adr/d-68-desktop-ui-redesign.md) 「프로필」의 탭 이름은 확정 문서라 고치지 않았다.
+
+리뷰 반영 뒤 로컬 main(`eea241e`, D-72 A·D-71 B 병합까지) 위로 rebase 했다. 텍스트 충돌은 없었다.
+
+검증(다시 얹은 트리):
+
+- `cargo fmt --all --check`·`cargo clippy --workspace --all-targets -- -D warnings` 통과. `bindings.ts` 재생성 diff 없음.
+- `cargo test --workspace --no-fail-fast` 1957개 통과·실패 0·무시 57(81 묶음. main 에 들어온 D-72 A·D-71 B 시험과 이 반영의 Rust 시험 하나를 더한 수).
+- UI(`mise exec -- pnpm --filter talkloft-ui <명령>`): `typecheck`·`lint`·`build` exit 0, `test` 334개 통과·실패 0·건너뜀 0.
+- 남은 한국어(D-70 「세는 방법」): `settings/` 11 / 0(JSX 주석), `format.ts` 38 / 38(C 몫) — 반영 전과 같다.
+- 구분력: 홈의 두 자리를 옛 `name ?? id` 로 되돌리면 `homeLogic.test.ts` 1개 실패, 플레이그라운드 `name_is_default` 를 `false` 로 박으면 Rust 1개 실패. `git checkout HEAD -- <파일>` 로 복구, 작업 트리 깨끗.

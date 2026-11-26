@@ -1,0 +1,30 @@
+[package]
+name = "talkloft-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# 호스트 중립 조립(D-72). cpal·transcribe-cpp·keyring·Tauri·파일 로그 appender 를 들이지 않는다
+# (scripts/check-forbidden-deps.sh 가 막는다). 데스크톱 것은 talkloft-runtime 이 이 위에 얹는다.
+[dependencies]
+talkloft-config.workspace = true
+talkloft-store.workspace = true
+talkloft-llm.workspace = true
+talkloft-core.workspace = true
+secrecy.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+# `device_id` 를 임시 파일에 쓰고 덮어쓰지 않는 이름 바꾸기로 올린다(device.rs `write_new`).
+tempfile.workspace = true
+# LLM 준비 운전(D-54)을 따로 띄우고 시간 제한을 둔다. core 가 같은 기능으로 이미 쓰는 크레이트다.
+tokio = { workspace = true, features = ["rt", "time"] }
+
+[dev-dependencies]
+rusqlite.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+wiremock.workspace = true
+# 설정 감시 시험이 경고 로그를 붙잡는다(settings/tests.rs). 파일 appender 는 쓰지 않는다.
+tracing-subscriber.workspace = true

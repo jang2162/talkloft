@@ -399,7 +399,7 @@ pub(crate) fn make_proposal(
         estimate.runs, estimate.estimated_calls, estimate.max_calls
     );
 
-    let chains = AssemblyChains::new(talkloft_runtime::Secrets::system());
+    let chains = AssemblyChains::new(talkloft_runtime::secrets::system());
     let sink = RunFiles::in_data_dir(&data_dir);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

@@ -1,14 +1,19 @@
 //! core 의 `AudioSource`(객체 하나 = 녹음 하나) 구현.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, PoisonError};
+#[cfg(feature = "capture")]
+use std::sync::Arc;
+use std::sync::{Mutex, PoisonError};
 
 use talkloft_core::{async_trait, AudioChunk, AudioSource};
 
+#[cfg(feature = "capture")]
 use crate::capture::{AudioCapture, ChunkStream, FinishedRecording};
+#[cfg(feature = "capture")]
 use crate::error::AudioError;
 use crate::segment::{ChunkSegmenter, SpeechChunk};
 
+#[cfg(feature = "capture")]
 /// 녹음 하나. `AudioCapture` 가 연 마이크 스트림에서 조각을 받는다.
 ///
 /// `stop` 은 녹음기를 멈추고 꼬리 조각을 채널에 넣은 뒤 채널을 닫는다. 그래서 `next_chunk` 는
@@ -26,6 +31,7 @@ pub struct RecordingSource {
     capture: Mutex<Option<Arc<Mutex<AudioCapture>>>>,
 }
 
+#[cfg(feature = "capture")]
 impl RecordingSource {
     /// 녹음을 시작한다. 두 번째 값은 첫 소리가 들어오면 한 번 신호가 온다(녹음 알약 표시용,
     /// [`ActiveRecording::first_audio`](crate::capture::ActiveRecording::first_audio)).
@@ -69,6 +75,7 @@ impl RecordingSource {
     }
 }
 
+#[cfg(feature = "capture")]
 impl Drop for RecordingSource {
     fn drop(&mut self) {
         if let Some(capture) = self.take_capture() {
@@ -78,10 +85,12 @@ impl Drop for RecordingSource {
     }
 }
 
+#[cfg(feature = "capture")]
 fn lock(capture: &Mutex<AudioCapture>) -> std::sync::MutexGuard<'_, AudioCapture> {
     capture.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+#[cfg(feature = "capture")]
 #[async_trait]
 impl AudioSource for RecordingSource {
     fn input_device(&self) -> Option<String> {
@@ -149,7 +158,7 @@ impl AudioSource for ReplaySource {
     fn stop(&self) {}
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "capture"))]
 mod tests {
     use std::time::Duration;
 

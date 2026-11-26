@@ -20,6 +20,7 @@ talkloft-llm = { path = "crates/llm" }
 talkloft-platform = { path = "crates/platform" }
 talkloft-eval = { path = "crates/eval" }
 talkloft-mcp = { path = "crates/mcp" }
+talkloft-host = { path = "crates/host" }
 talkloft-runtime = { path = "crates/runtime" }
 talkloft-sync-proto = { path = "crates/sync-proto" }
 talkloft-sync = { path = "crates/sync" }

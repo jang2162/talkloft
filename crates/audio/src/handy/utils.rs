@@ -2,6 +2,8 @@
 // Origin, commit and talkloft changes: UPSTREAM.md in this directory.
 /// Returns the appropriate CPAL host for the current platform.
 /// On Linux, uses ALSA host. On other platforms, uses the default host.
+// talkloft: `capture` 기능 뒤(UPSTREAM.md 「talkloft 변경」).
+#[cfg(feature = "capture")]
 pub fn get_cpal_host() -> cpal::Host {
     #[cfg(target_os = "linux")]
     {

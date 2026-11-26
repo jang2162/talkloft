@@ -29,6 +29,7 @@ use talkloft_runtime::{Secrets, SettingsWriteError, SettingsWritten};
 use talkloft_store::{SettingsChange, SettingsChangeId};
 
 use crate::commands::CommandError;
+pub use field_error::FieldErrorCode;
 
 // --- 화면에 보일 값 --------------------------------------------------------------------------
 
@@ -533,7 +534,11 @@ pub struct FieldError {
     pub part: String,
     /// 그 몫 안의 키 경로(`hotkeys.cancel`, `replacements[0]`). 몫 전체의 오류면 빈 문자열.
     pub path: String,
+    /// 코드를 모르는 화면·로그가 보는 문장(「~다」체). 코드가 있으면 [`FieldErrorCode::message`] 와 같다.
     pub message: String,
+    /// 화면에서 고칠 수 있는 칸의 거절이면 그 까닭(D-70). 화면은 코드로 그 언어의 문장을 고르고, 없으면 `message` 를
+    /// 그대로 보인다(설정 검증 진단·`EditError`).
+    pub code: Option<FieldErrorCode>,
 }
 
 impl FieldError {
@@ -542,12 +547,22 @@ impl FieldError {
             part: part.to_owned(),
             path: path.to_owned(),
             message: message.into(),
+            code: None,
+        }
+    }
+
+    /// 코드를 단 칸 거절. 문장은 코드의 문장이다.
+    pub fn coded(part: &str, path: &str, code: FieldErrorCode) -> Self {
+        Self {
+            message: code.message(),
+            code: Some(code),
+            ..Self::new(part, path, String::new())
         }
     }
 
     /// 기기 설정(`config`)의 키 하나.
-    pub fn config(path: &str, message: impl Into<String>) -> Self {
-        Self::new("config", path, message)
+    pub fn config(path: &str, code: FieldErrorCode) -> Self {
+        Self::coded("config", path, code)
     }
 
     /// 쓰기 경로가 거부한 까닭. 설정 DB의 진단은 파일 자리에 몫 이름이 있다. 경고는 저장하지 않은 까닭이 아니라 뺀다.
@@ -558,13 +573,14 @@ impl FieldError {
                 part: d.file.display().to_string(),
                 path: d.path.to_string(),
                 message: d.message.clone(),
+                code: None,
             })
             .collect()
     }
 
     /// 쓰기 경로가 바꿀 것을 얹지 못했다. 이유가 기기 설정의 키 경로를 이미 말한다(`EditError`).
     pub fn from_edit(error: &talkloft_config::settings::EditError) -> Self {
-        Self::config("", error.to_string())
+        Self::new("config", "", error.to_string())
     }
 }
 
@@ -572,10 +588,10 @@ impl FieldError {
 /// 사용자가 정한 것만 저장한다.
 fn replacement_entry(replacement: &ReplacementView) -> Result<Entry, Vec<FieldError>> {
     if replacement.pattern.trim().is_empty() {
-        return Err(vec![FieldError::new(
+        return Err(vec![FieldError::coded(
             "dictionary",
             "replacements",
-            "`match` 가 비었다",
+            FieldErrorCode::MatchEmpty,
         )]);
     }
     let mut body = Map::new();
@@ -607,7 +623,7 @@ pub fn change_for(
     let remove = |dotted: &str| Change::RemoveKey {
         path: KeyPath::parse(dotted),
     };
-    let refuse = |dotted: &str, message: String| Err(vec![FieldError::config(dotted, message)]);
+    let refuse = |dotted: &str, code: FieldErrorCode| Err(vec![FieldError::config(dotted, code)]);
     // 단축키 자리의 키·방식은 첫 실행 안내와 같은 공유 편집(`Change::SetHotkeyBinding`)으로 쓴다. 줄임 꼴(문자열)·`null`·없음이면
     // 쓰기 경로가 잠금 안에서 다시 읽은 값을 보고 `{ keys, mode }` 맵으로 바꿔 쓰므로, 키를 바꿔도 방식이, 방식을 바꿔도
     // 「없음」이던 키가 기본값으로 돌아가지 않는다.
@@ -624,14 +640,14 @@ pub fn change_for(
             let keys = keys.trim();
             let hotkey = match talkloft_platform::hotkey::parse_keys(keys, platform) {
                 Ok(hotkey) => hotkey,
-                Err(error) => return refuse(&dotted, error.to_string()),
+                Err(error) => return refuse(&dotted, FieldErrorCode::of_keys(&error)),
             };
             // 늘 등록되는 단축키는 입력 키를 받지 않는다(D-36). `cancel` 은 녹음·처리 중에만 등록되어(`escape` 가 기본값)
             // 예외다. 쓰기 경로의 설정 검증도 같은 판정으로 거부하지만, 여기서 거르면 사용자가 고른 키 경로로 바로 보인다.
             if *action != HotkeyName::Cancel
                 && let Some(reason) = talkloft_platform::hotkey::record_key_refusal(&hotkey)
             {
-                return refuse(&dotted, reason.to_owned());
+                return Err(vec![hotkey_refusal("config", &dotted, reason)]);
             }
             binding(
                 &format!("hotkeys.{}", action.key()),
@@ -652,13 +668,18 @@ pub fn change_for(
         }
         ScreenEdit::SetRecordMode { mode } => {
             if serde_json::from_value::<talkloft_config::HotkeyMode>(json!(mode)).is_err() {
-                return refuse("hotkeys.record.mode", format!("모르는 방식 `{mode}`"));
+                return refuse(
+                    "hotkeys.record.mode",
+                    FieldErrorCode::UnknownHotkeyMode {
+                        value: mode.clone(),
+                    },
+                );
             }
             binding("hotkeys.record", None, Some(json!(mode)))
         }
         ScreenEdit::SetInputDevice { name } => {
             if name.trim().is_empty() {
-                return refuse("audio.input_device", "장치 이름이 비었다".into());
+                return refuse("audio.input_device", FieldErrorCode::InputDeviceEmpty);
             }
             set("audio.input_device", json!(name))
         }
@@ -677,7 +698,11 @@ pub fn change_for(
                     } else {
                         "model"
                     };
-                    return refuse(&format!("{provider}.{key}"), error.to_string());
+                    return Err(vec![model_refusal(
+                        "config",
+                        &format!("{provider}.{key}"),
+                        &error,
+                    )]);
                 }
             }
         }
@@ -687,7 +712,9 @@ pub fn change_for(
             Some(other) => {
                 return refuse(
                     "stt.language",
-                    format!("화면에서 고를 수 없는 언어 `{other}`"),
+                    FieldErrorCode::LanguageNotPickable {
+                        value: other.to_owned(),
+                    },
                 );
             }
         },
@@ -709,10 +736,10 @@ pub fn change_for(
         ScreenEdit::AddTerm { term } => {
             let term = term.trim();
             if term.is_empty() {
-                return Err(vec![FieldError::new(
+                return Err(vec![FieldError::coded(
                     "dictionary",
                     "vocabulary",
-                    "빈 용어는 더하지 않는다",
+                    FieldErrorCode::TermEmpty,
                 )]);
             }
             Change::AddTerm(term.to_owned())
@@ -729,19 +756,19 @@ pub fn change_for(
         ScreenEdit::SetLlmMethod { method } => set("llm.chain", json!(method.chain())),
         ScreenEdit::SetApiModel { model } => match llm::model_name(model) {
             Ok(model) => set(llm::API_MODEL_KEY, json!(model)),
-            Err(message) => return refuse(llm::API_MODEL_KEY, message),
+            Err(code) => return refuse(llm::API_MODEL_KEY, code),
         },
         ScreenEdit::SetLocalBaseUrl { base_url } => match llm::base_url(base_url) {
             Ok(url) => set(llm::LOCAL_BASE_URL_KEY, json!(url)),
-            Err(message) => return refuse(llm::LOCAL_BASE_URL_KEY, message),
+            Err(code) => return refuse(llm::LOCAL_BASE_URL_KEY, code),
         },
         ScreenEdit::SetLocalModel { model } => match llm::model_name(model) {
             Ok(model) => set(llm::LOCAL_MODEL_KEY, json!(model)),
-            Err(message) => return refuse(llm::LOCAL_MODEL_KEY, message),
+            Err(code) => return refuse(llm::LOCAL_MODEL_KEY, code),
         },
         ScreenEdit::SetTypingCpm { cpm } => {
             if *cpm == 0 {
-                return refuse(TYPING_CPM_KEY, "타이핑 속도는 1 이상이어야 한다".into());
+                return refuse(TYPING_CPM_KEY, FieldErrorCode::TypingCpmZero);
             }
             // 내장 기본값과 같은 값은 사용자 값으로 굳히지 않고 키를 지운다(config.md 「기본 설정」).
             if *cpm == talkloft_config::config_file::StatsConfig::default().typing_cpm {
@@ -756,11 +783,36 @@ pub fn change_for(
                 Some(UiLanguage::System) => remove(UI_LANGUAGE_KEY),
                 Some(chosen) => set(UI_LANGUAGE_KEY, json!(chosen.as_str())),
                 None => {
-                    return refuse(UI_LANGUAGE_KEY, format!("모르는 화면 언어 `{language}`"));
+                    return refuse(
+                        UI_LANGUAGE_KEY,
+                        FieldErrorCode::UnknownUiLanguage {
+                            value: language.clone(),
+                        },
+                    );
                 }
             }
         }
     })
+}
+
+/// 늘 등록되는 단축키로 받지 않는 거절(`record_key_refusal`). 설정 화면·프로필·설정 도우미가 같이 쓴다.
+pub fn hotkey_refusal(part: &str, path: &str, reason: &str) -> FieldError {
+    match FieldErrorCode::of_record_key_refusal(reason) {
+        Some(code) => FieldError::coded(part, path, code),
+        None => FieldError::new(part, path, reason),
+    }
+}
+
+/// 카탈로그 모델·양자화를 고르지 못한 거절(`catalog_target`).
+pub fn model_refusal(
+    part: &str,
+    path: &str,
+    problem: &crate::model_setup::ModelProblem,
+) -> FieldError {
+    match FieldErrorCode::of_model_problem(problem) {
+        Some(code) => FieldError::coded(part, path, code),
+        None => FieldError::new(part, path, problem.to_string()),
+    }
 }
 
 /// 「통계」 탭의 타이핑 속도 칸.
@@ -811,7 +863,7 @@ pub fn model_file_change(path: &Path) -> Result<Change, Vec<FieldError>> {
     if !path.is_absolute() {
         return Err(vec![FieldError::config(
             "stt.providers.*.model_path",
-            "절대 경로만 쓴다",
+            FieldErrorCode::PathNotAbsolute,
         )]);
     }
     Ok(Change::SetSttModel(SttModel::File(
@@ -1284,6 +1336,7 @@ fn lines(diagnostics: &[Diagnostic]) -> Vec<String> {
 }
 
 pub mod commands;
+mod field_error;
 pub mod llm;
 pub mod profiles;
 pub mod stt;

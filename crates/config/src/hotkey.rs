@@ -421,10 +421,10 @@ fn canonical_key(name: &str) -> &str {
 }
 
 /// 마우스 왼쪽·오른쪽 단추를 수정 키 없이 쓸 때의 거부 이유.
-const MOUSE_BUTTON_REFUSAL: &str = "마우스 왼쪽·오른쪽 단추는 수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 늘 등록되는 단축키로 쓸 수 없다";
+pub const MOUSE_BUTTON_REFUSAL: &str = "마우스 왼쪽·오른쪽 단추는 수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 늘 등록되는 단축키로 쓸 수 없다";
 
 /// 수정 키 없는 입력 키를 쓸 때의 거부 이유.
-const TYPING_KEY_REFUSAL: &str = "수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 누르는 키는 F 키만 늘 등록되는 단축키로 쓸 수 있다. 그 키를 어느 앱에서도 칠 수 없게 되기 때문이다. 수정 키와 함께 쓴다";
+pub const TYPING_KEY_REFUSAL: &str = "수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 누르는 키는 F 키만 늘 등록되는 단축키로 쓸 수 있다. 그 키를 어느 앱에서도 칠 수 없게 되기 때문이다. 수정 키와 함께 쓴다";
 
 /// `cancel`을 뺀 늘 등록되는 단축키(녹음, `paste_last`·`retry_last`·`fix_last`·`edit_selection`, 프로필 단축키)로
 /// 받지 않으면 그 이유(D-36, hotkeys-profiles.md 「녹음 단축키 동작 방식」).

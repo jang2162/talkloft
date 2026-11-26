@@ -600,8 +600,53 @@ export type FieldError = {
 	part: string,
 	/**  그 몫 안의 키 경로(`hotkeys.cancel`, `replacements[0]`). 몫 전체의 오류면 빈 문자열. */
 	path: string,
+	/**  코드를 모르는 화면·로그가 보는 문장(「~다」체). 코드가 있으면 [`FieldErrorCode::message`] 와 같다. */
 	message: string,
+	/**
+	 *  화면에서 고칠 수 있는 칸의 거절이면 그 까닭(D-70). 화면은 코드로 그 언어의 문장을 고르고, 없으면 `message` 를
+	 *  그대로 보인다(설정 검증 진단·`EditError`).
+	 */
+	code: FieldErrorCode | null,
 };
+
+/**  칸 거절 하나의 까닭. 값(모르는 값, `id`, 모델 이름)은 사용자가 적었거나 고른 것이다. */
+export type FieldErrorCode = 
+/**  단축키 표기가 비었다(`KeysError::Empty`). */
+{ kind: "keys_empty" } | 
+/**  `+` 로 나눈 표기에 빈 칸이 있다(`KeysError::EmptyPart`). */
+{ kind: "keys_empty_part" } | 
+/**  `fn` 은 macOS 에서만 쓴다(`KeysError::FnUnsupported`). */
+{ kind: "keys_fn_unsupported" } | 
+/**  handy-keys 가 읽지 못하는 표기(`KeysError::Unknown`). */
+{ kind: "keys_unknown"; notation: string } | 
+/**  늘 등록되는 단축키에 수정 키 없는 입력 키(D-36). */
+{ kind: "typing_key" } | 
+/**  늘 등록되는 단축키에 수정 키 없는 마우스 왼쪽·오른쪽 단추(D-36). */
+{ kind: "mouse_button" } | 
+/**  녹음·프로필 단축키 방식이 `HotkeyMode` 의 값이 아니다. */
+{ kind: "unknown_hotkey_mode"; value: string } | 
+/**  프로필 출력 칸(`output.mode`·`on_focus_change`·`restore`)의 값이 그 열거형의 값이 아니다. */
+{ kind: "unknown_value"; value: string } | { kind: "input_device_empty" } | 
+/**  카탈로그에 없는 모델(`ModelProblem::UnknownModel`). */
+{ kind: "unknown_model"; model: string } | 
+/**  그 모델에 없는 양자화(`ModelProblem::UnknownQuant`). */
+{ kind: "unknown_quant"; model: string; quant: string } | 
+/**  화면의 받아쓰기 언어 칸에 `ko`·`en` 밖의 값. */
+{ kind: "language_not_pickable"; value: string } | { kind: "term_empty" } | 
+/**  치환 규칙의 찾을 말(`match`)이 비었다. */
+{ kind: "match_empty" } | { kind: "model_empty" } | { kind: "url_empty" } | 
+/**  `http(s)` 와 호스트가 있는 주소가 아니다(`talkloft_llm::BuildError::InvalidBaseUrl`). */
+{ kind: "url_invalid" } | { kind: "typing_cpm_zero" } | { kind: "unknown_ui_language"; value: string } | 
+/**  GGUF 파일 고르기가 절대 경로가 아닌 것을 받았다. */
+{ kind: "path_not_absolute" } | 
+/**  원격 STT 칸(주소·모델·키)·「원격」 방식을 원격 서버 없이 저장하려 했다(기본 설정 「음성 인식」). */
+{ kind: "no_remote_server" } | 
+/**  프로필의 「원격」 방식을 원격 서버 없이 저장하려 했다(프로필 화면은 기본 설정을 가리킨다). */
+{ kind: "profile_no_remote_server" } | { kind: "name_empty" } | { kind: "id_empty" } | 
+/**  같은 `id` 의 프로필이나 남은 이 기기 단축키 덮어쓰기와 겹친다(대소문자 무시). */
+{ kind: "id_taken"; id: string } | { kind: "copy_source_missing" } | { kind: "profile_missing"; id: string } | 
+/**  설정 도우미를 연 뒤 다른 곳에서 지운 프로필을 고치려 했다. */
+{ kind: "profile_gone" } | { kind: "bundle_empty" } | { kind: "app_exists" } | { kind: "title_pattern_empty" } | { kind: "title_pattern_exists" } | { kind: "paste_keys_empty" };
 
 export type FirstSyncMode = "merge" | "replace";
 

@@ -8,6 +8,7 @@ import {
   contentDebugView,
   deviceOptions,
   exportConflicts,
+  fieldErrorMessage,
   fieldErrorText,
   hotkeyText,
   hotkeyTitles,
@@ -32,6 +33,8 @@ import {
   modelListFailureText,
   profileLlmText,
 } from "./screen.ts";
+import type { FieldError, FieldErrorCode } from "../bindings.ts";
+import { setLang } from "../i18n/index.ts";
 
 test("단축키 칸 문구: 없으면 「없음」, 이름은 사람이 읽는 키", () => {
   assert.equal(hotkeyText({ action: "paste_last", keys: null, origin: "default" }, true), "없음");
@@ -71,6 +74,52 @@ test("칸 옆 오류 한 줄: 키 경로와 이유, 기기 설정이 아닌 몫�
   assert.equal(fieldErrorText({ part: "dictionary", path: "vocabulary", message: "빈 용어" }), "사전 vocabulary: 빈 용어");
   assert.equal(fieldErrorText({ part: "prompt_rules", path: "", message: "비었다" }), "프롬프트 공통 지침: 비었다");
   assert.equal(fieldErrorText({ part: "config", path: "", message: "키 경로가 아니다" }), "키 경로가 아니다");
+});
+
+test("칸 거절 코드: 한국어 사전은 셸 문장과 같고, 영어 화면은 영어, 코드가 없으면 셸 문장 그대로", () => {
+  // 셸 `field_error.rs` 의 `messages_are_the_sentences_before_codes` 와 같은 표다.
+  const cases: [FieldErrorCode, string, string][] = [
+    [{ kind: "keys_empty" }, "단축키 표기가 비었다", "The shortcut is empty"],
+    [{ kind: "keys_empty_part" }, "`+`로 나눈 단축키 표기에 빈 칸이 있다", "The shortcut has an empty part between `+` signs"],
+    [{ kind: "keys_unknown", notation: "x" }, "handy-keys가 읽지 못하는 단축키 표기다: x", "handy-keys can't read this shortcut: x"],
+    [{ kind: "unknown_hotkey_mode", value: "x" }, "모르는 방식 `x`", "Unknown mode `x`"],
+    [{ kind: "unknown_model", model: "x" }, "모델 `x` 은 카탈로그에 없다", "Model `x` isn't in the catalog"],
+    [{ kind: "unknown_quant", model: "x", quant: "q8" }, "모델 `x` 에 양자화 `q8` 가 없다", "Model `x` has no quantization `q8`"],
+    [{ kind: "url_invalid" }, "base_url 이 올바른 http(s) 주소가 아니다", "base_url isn't a valid http(s) address"],
+    [
+      { kind: "id_taken", id: "x" },
+      "`x` 는 이미 있는 프로필이나 남은 이 기기 단축키 덮어쓰기와 겹친다(대소문자 무시)",
+      "`x` matches an existing profile or a leftover per-device shortcut override (case-insensitive)",
+    ],
+    [{ kind: "no_remote_server" }, "원격 서버 주소와 모델을 먼저 저장한다", "Save the remote server address and model first"],
+    [
+      { kind: "profile_no_remote_server" },
+      "설정 화면의 음성 인식(STT) 방식에서 원격 서버를 먼저 저장한다",
+      "Save a remote server first under Speech recognition (STT) in the settings",
+    ],
+    [
+      { kind: "typing_key" },
+      "수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 누르는 키는 F 키만 늘 등록되는 단축키로 쓸 수 있다. 그 키를 어느 앱에서도 칠 수 없게 되기 때문이다. 수정 키와 함께 쓴다",
+      "Without a modifier key (ctrl, option, cmd, etc.; shift alone doesn't count), only F keys can be always-on shortcuts, because the key could no longer be typed in any app. Use it with a modifier key",
+    ],
+    [
+      { kind: "mouse_button" },
+      "마우스 왼쪽·오른쪽 단추는 수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 늘 등록되는 단축키로 쓸 수 없다",
+      "The left and right mouse buttons can't be always-on shortcuts without a modifier key (ctrl, option, cmd, etc.; shift alone doesn't count)",
+    ],
+  ];
+  const error = (code: FieldErrorCode | null, message = "셸 문장"): FieldError => ({ part: "config", path: "ui.language", message, code });
+  for (const [code, ko] of cases) assert.equal(fieldErrorMessage(error(code)), ko, code.kind);
+  assert.equal(fieldErrorText(error({ kind: "unknown_ui_language", value: "fr" })), "ui.language: 모르는 화면 언어 `fr`");
+  assert.equal(fieldErrorMessage(error(null, "겹친다")), "겹친다");
+  setLang("en");
+  try {
+    for (const [code, , en] of cases) assert.equal(fieldErrorMessage(error(code)), en, code.kind);
+    assert.equal(fieldErrorText(error({ kind: "unknown_ui_language", value: "fr" })), "ui.language: Unknown display language `fr`");
+    assert.equal(fieldErrorMessage(error(null, "겹친다")), "겹친다", "코드 없는 진단은 한국어 그대로(D-70)");
+  } finally {
+    setLang("ko");
+  }
 });
 
 test("저장 결과 문구: 저장함, 경고와 함께 저장함, 저장하지 않음(진단 줄)", () => {

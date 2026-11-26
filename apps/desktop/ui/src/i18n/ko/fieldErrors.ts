@@ -1,0 +1,44 @@
+import type { FieldErrorCode } from "../../bindings.ts";
+
+// 칸 거절의 문장(`FieldError.code`, D-70 「백엔드는 문장 대신 구조를 넘긴다」). 셸의 `FieldErrorCode::message` 와 글자
+// 그대로 같다 — 코드를 달기 전에 한국어 화면이 보던 문장이다. 키는 `kind` 이고, 빠진 `kind` 는 아래 `satisfies` 가 잡는다.
+
+type Kinds = { [K in FieldErrorCode["kind"]]: unknown };
+
+const MODIFIERS = "수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다)";
+
+export const fieldErrors = {
+  keys_empty: "단축키 표기가 비었다",
+  keys_empty_part: "`+`로 나눈 단축키 표기에 빈 칸이 있다",
+  keys_fn_unsupported: "`fn` 키는 macOS에서만 쓸 수 있다",
+  keys_unknown: (notation: string) => `handy-keys가 읽지 못하는 단축키 표기다: ${notation}`,
+  typing_key: `${MODIFIERS} 없이 누르는 키는 F 키만 늘 등록되는 단축키로 쓸 수 있다. 그 키를 어느 앱에서도 칠 수 없게 되기 때문이다. 수정 키와 함께 쓴다`,
+  mouse_button: `마우스 왼쪽·오른쪽 단추는 ${MODIFIERS} 없이 늘 등록되는 단축키로 쓸 수 없다`,
+  unknown_hotkey_mode: (value: string) => `모르는 방식 \`${value}\``,
+  unknown_value: (value: string) => `모르는 값 \`${value}\``,
+  input_device_empty: "장치 이름이 비었다",
+  unknown_model: (model: string) => `모델 \`${model}\` 은 카탈로그에 없다`,
+  unknown_quant: (model: string, quant: string) => `모델 \`${model}\` 에 양자화 \`${quant}\` 가 없다`,
+  language_not_pickable: (value: string) => `화면에서 고를 수 없는 언어 \`${value}\``,
+  term_empty: "빈 용어는 더하지 않는다",
+  match_empty: "`match` 가 비었다",
+  model_empty: "모델 이름이 비었다",
+  url_empty: "주소가 비었다",
+  url_invalid: "base_url 이 올바른 http(s) 주소가 아니다",
+  typing_cpm_zero: "타이핑 속도는 1 이상이어야 한다",
+  unknown_ui_language: (value: string) => `모르는 화면 언어 \`${value}\``,
+  path_not_absolute: "절대 경로만 쓴다",
+  no_remote_server: "원격 서버 주소와 모델을 먼저 저장한다",
+  profile_no_remote_server: "설정 화면의 음성 인식(STT) 방식에서 원격 서버를 먼저 저장한다",
+  name_empty: "이름이 비었다",
+  id_empty: "`id` 가 비었다",
+  id_taken: (id: string) => `\`${id}\` 는 이미 있는 프로필이나 남은 이 기기 단축키 덮어쓰기와 겹친다(대소문자 무시)`,
+  copy_source_missing: "복제할 프로필이 없다",
+  profile_missing: (id: string) => `\`${id}\` 프로필이 없다`,
+  profile_gone: "고치려는 프로필이 없다(다른 곳에서 지웠을 수 있다)",
+  bundle_empty: "번들 ID 가 비었다",
+  app_exists: "이미 있는 앱이다",
+  title_pattern_empty: "정규식이 비었다",
+  title_pattern_exists: "이미 있는 정규식이다",
+  paste_keys_empty: "붙여넣기 키가 비었다",
+} satisfies Kinds;

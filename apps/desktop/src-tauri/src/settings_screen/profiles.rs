@@ -18,9 +18,9 @@ use talkloft_config::{ConfigSet, KeyPath, Platform};
 use talkloft_engine::catalog::{CatalogModel, ModelFile};
 use talkloft_runtime::settings::LoadedSettings;
 
-use super::FieldError;
 use super::llm::LlmMethod;
 use super::stt::SpeechMode;
+use super::{FieldError, FieldErrorCode};
 
 const PART: &str = "profiles";
 
@@ -689,7 +689,7 @@ pub fn profile_change(
         id: id.to_owned(),
         path: KeyPath::parse(dotted),
     };
-    let refuse = |path: &str, message: String| Err(vec![FieldError::new(PART, path, message)]);
+    let refuse = |path: &str, code: FieldErrorCode| Err(vec![FieldError::coded(PART, path, code)]);
     let list = |id: &str, dotted: &str| -> Vec<String> {
         let Some(body) = body(loaded, id) else {
             return Vec::new();
@@ -737,24 +737,19 @@ pub fn profile_change(
             let name = name.trim();
             let id = match id.as_deref().map(str::trim) {
                 Some(id) => id.to_owned(),
-                None if name.is_empty() => return refuse("name", "이름이 비었다".into()),
+                None if name.is_empty() => return refuse("name", FieldErrorCode::NameEmpty),
                 None => made_profile_id(loaded, name),
             };
             if id.is_empty() {
-                return refuse("id", "`id` 가 비었다".into());
+                return refuse("id", FieldErrorCode::IdEmpty);
             }
             if profile_id_taken(loaded, &id) {
-                return refuse(
-                    "id",
-                    format!(
-                        "`{id}` 는 이미 있는 프로필이나 남은 이 기기 단축키 덮어쓰기와 겹친다(대소문자 무시)"
-                    ),
-                );
+                return refuse("id", FieldErrorCode::IdTaken { id });
             }
             let mut body = match copy_from {
                 Some(source) => match self::body(loaded, source) {
                     Some(body) => body.clone(),
-                    None => return refuse("id", "복제할 프로필이 없다".into()),
+                    None => return refuse("id", FieldErrorCode::CopySourceMissing),
                 },
                 None => Map::new(),
             };
@@ -774,7 +769,7 @@ pub fn profile_change(
         ProfileEdit::MoveTo { id, to } => {
             let items = &loaded.settings.profiles.items;
             let Some(from) = items.iter().position(|e| e.key == *id) else {
-                return refuse("id", format!("`{id}` 프로필이 없다"));
+                return refuse("id", FieldErrorCode::ProfileMissing { id: id.clone() });
             };
             let to = (*to as usize).min(items.len().saturating_sub(1));
             // 한 칸씩 옮기는 것을 한 바꿀 것(한 쓰기)에 담는다. 상대 이동이라 화면이 본 뒤 그 사이 목록이 바뀌면 자리가 어긋날
@@ -800,11 +795,11 @@ pub fn profile_change(
             let keys = keys.trim();
             let hotkey = match talkloft_platform::hotkey::parse_keys(keys, platform) {
                 Ok(hotkey) => hotkey,
-                Err(error) => return refuse("hotkey.keys", error.to_string()),
+                Err(error) => return refuse("hotkey.keys", FieldErrorCode::of_keys(&error)),
             };
             // 프로필 단축키는 꺼진 프로필의 것도 늘 등록되는 단축키로 본다(D-36). 쓰기 경로도 같은 판정으로 거부한다.
             if let Some(reason) = talkloft_platform::hotkey::record_key_refusal(&hotkey) {
-                return refuse("hotkey.keys", reason.to_owned());
+                return Err(vec![super::hotkey_refusal(PART, "hotkey.keys", reason)]);
             }
             Change::SetProfileHotkey {
                 id: id.clone(),
@@ -814,7 +809,12 @@ pub fn profile_change(
         }
         ProfileEdit::SetHotkeyMode { id, mode } => {
             if serde_json::from_value::<talkloft_config::HotkeyMode>(json!(mode)).is_err() {
-                return refuse("hotkey.mode", format!("모르는 방식 `{mode}`"));
+                return refuse(
+                    "hotkey.mode",
+                    FieldErrorCode::UnknownHotkeyMode {
+                        value: mode.clone(),
+                    },
+                );
             }
             Change::SetProfileHotkey {
                 id: id.clone(),
@@ -832,14 +832,14 @@ pub fn profile_change(
         ProfileEdit::AddApp { id, bundle_id } => {
             let bundle_id = bundle_id.trim();
             if bundle_id.is_empty() {
-                return refuse("match.macos_bundle", "번들 ID 가 비었다".into());
+                return refuse("match.macos_bundle", FieldErrorCode::BundleEmpty);
             }
             // 번들 ID 는 대소문자를 가리지 않고 비교한다(config.md 「profiles.yaml」).
             if list(id, "match.macos_bundle")
                 .iter()
                 .any(|a| a.eq_ignore_ascii_case(bundle_id))
             {
-                return refuse("match.macos_bundle", "이미 있는 앱이다".into());
+                return refuse("match.macos_bundle", FieldErrorCode::AppExists);
             }
             add_item(id, "match.macos_bundle", bundle_id)
         }
@@ -848,11 +848,11 @@ pub fn profile_change(
         }
         ProfileEdit::AddWindowTitle { id, pattern } => {
             if pattern.trim().is_empty() {
-                return refuse("match.window_title", "정규식이 비었다".into());
+                return refuse("match.window_title", FieldErrorCode::TitlePatternEmpty);
             }
             // 정규식은 대소문자가 뜻을 바꾸므로 같은 문자열만 같은 것으로 본다(앱과 달리).
             if list(id, "match.window_title").iter().any(|p| p == pattern) {
-                return refuse("match.window_title", "이미 있는 정규식이다".into());
+                return refuse("match.window_title", FieldErrorCode::TitlePatternExists);
             }
             add_item(id, "match.window_title", pattern)
         }
@@ -871,7 +871,9 @@ pub fn profile_change(
                         quant,
                     },
                     // 양자화는 앱이 바꾸지 않는다(D-49). 바꾸려면 내보내 고친 뒤 가져온다.
-                    Err(problem) => return refuse("stt.provider", problem.to_string()),
+                    Err(problem) => {
+                        return Err(vec![super::model_refusal(PART, "stt.provider", &problem)]);
+                    }
                 }
             }
         },
@@ -886,7 +888,7 @@ pub fn profile_change(
                         .get(id)
                         .is_none_or(|p| p.stt.remote.is_none()) =>
             {
-                return refuse("stt.mode", NO_REMOTE_SERVER.into());
+                return refuse("stt.mode", FieldErrorCode::ProfileNoRemoteServer);
             }
             Some(mode) => set_key(
                 id,
@@ -932,7 +934,12 @@ pub fn profile_change(
             if serde_json::from_value::<talkloft_config::profiles::OutputMode>(json!(value))
                 .is_err()
             {
-                return refuse("output.mode", format!("모르는 값 `{value}`"));
+                return refuse(
+                    "output.mode",
+                    FieldErrorCode::UnknownValue {
+                        value: value.clone(),
+                    },
+                );
             }
             set_key(id, "output.mode", json!(value))
         }
@@ -941,18 +948,28 @@ pub fn profile_change(
             if serde_json::from_value::<talkloft_config::profiles::FocusChange>(json!(value))
                 .is_err()
             {
-                return refuse("output.on_focus_change", format!("모르는 값 `{value}`"));
+                return refuse(
+                    "output.on_focus_change",
+                    FieldErrorCode::UnknownValue {
+                        value: value.clone(),
+                    },
+                );
             }
             set_key(id, "output.on_focus_change", json!(value))
         }
         ProfileEdit::SetPasteKeys { id, keys } => match keys.as_deref().map(str::trim) {
             None => remove(id, "output.paste_keys"),
-            Some("") => return refuse("output.paste_keys", "붙여넣기 키가 비었다".into()),
+            Some("") => return refuse("output.paste_keys", FieldErrorCode::PasteKeysEmpty),
             Some(keys) => set_key(id, "output.paste_keys", json!(keys)),
         },
         ProfileEdit::SetRestore { id, value } => {
             if serde_json::from_value::<talkloft_config::profiles::Restore>(json!(value)).is_err() {
-                return refuse("output.restore", format!("모르는 값 `{value}`"));
+                return refuse(
+                    "output.restore",
+                    FieldErrorCode::UnknownValue {
+                        value: value.clone(),
+                    },
+                );
             }
             set_key(id, "output.restore", json!(value))
         }

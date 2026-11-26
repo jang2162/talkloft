@@ -41,7 +41,7 @@ export const prefs = {
     push_to_talk: "누르는 동안 녹음",
     toggle: "한 번 눌러 시작, 다시 눌러 끝",
     double_tap: "빠르게 두 번 눌러 시작하고, 다시 두 번 눌러 끝",
-  } as Record<string, string>,
+  },
   modeSplit: { hybrid: "둘 다", push_to_talk: "누르고 있기", toggle: "켜고 끄기", double_tap: "두 번 탭" },
   /** 받아쓰기 언어(`languages`). */
   languages: { ko: "한국어", en: "영어", auto: "자동 감지" },

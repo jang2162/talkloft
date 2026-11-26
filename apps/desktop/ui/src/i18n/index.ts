@@ -52,3 +52,12 @@ export function formatNumber(value: number, options?: Intl.NumberFormatOptions):
 export function formatDateTime(value: number | Date, options?: Intl.DateTimeFormatOptions): string {
   return new Intl.DateTimeFormat(locale(), options).format(value);
 }
+
+/**
+ * 코드 값(설정에 적힌 `hybrid` 등)으로 사전 표를 찾는다. 표는 `ko/` 에서 키를 고정한 객체라 `en/` 에 키가 빠지면 `tsc` 가
+ * 잡는다 — 표에 `as Record<string, string>` 을 붙이면 그 검사가 빠지므로, 모르는 값을 받는 넓히기는 여기서만 한다. 표에
+ * 없는 값(가져온 다른 값)이면 `undefined` 다. `toString` 같은 상속 이름은 표의 키가 아니다.
+ */
+export function lookup<T extends Record<string, string>>(table: T, key: string): string | undefined {
+  return Object.hasOwn(table, key) ? table[key as keyof T] : undefined;
+}

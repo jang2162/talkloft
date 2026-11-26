@@ -37,7 +37,7 @@ export const prefs = {
     push_to_talk: "Records while held",
     toggle: "Press once to start, again to stop",
     double_tap: "Double-tap to start, double-tap again to stop",
-  } as Record<string, string>,
+  },
   modeSplit: { hybrid: "Both", push_to_talk: "Hold", toggle: "Toggle", double_tap: "Double-tap" },
   languages: { ko: "Korean", en: "English", auto: "Auto-detect" },
   systemDevice: "System default",

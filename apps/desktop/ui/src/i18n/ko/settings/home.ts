@@ -41,7 +41,7 @@ export const home = {
     push_to_talk: "누르고 있는 동안 녹음",
     toggle: "눌러서 켜고 끄기",
     double_tap: "두 번 눌러 켜고 끄기",
-  } as Record<string, string>,
+  },
   noProfileOn: "켜진 프로필 없음",
   oneProfileOn: (name: string) => `프로필 ${name} 켜짐`,
   profilesOn: (name: string, others: number) => `프로필 ${name} 외 ${others}개 켜짐`,

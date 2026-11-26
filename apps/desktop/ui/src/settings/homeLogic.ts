@@ -1,6 +1,6 @@
 import type { HistoryItem, OnboardingStep, ProfileView, Readiness, ScreenView, TodoItem } from "../bindings.ts";
 import { appLabel, formatWhen, historyStatus, type Tone } from "../format.ts";
-import { formatNumber, messagesOf, t } from "../i18n/index.ts";
+import { formatNumber, lookup, messagesOf, t } from "../i18n/index.ts";
 import type { IconName } from "../iconPaths.ts";
 
 // 「홈」 화면(D-68 「홈」, config.md 「설정 창의 틀」)의 순수 함수. `homeLogic.test.ts` 가 시험한다.
@@ -70,7 +70,7 @@ const profileLabel = (p: Pick<ProfileView, "id" | "name">) => p.name ?? p.id;
 export function homeSummaryLine(screen: HomeScreen): string {
   const text = t().home;
   // 한 줄에 들어가도록 줄인 녹음 방식. 설정 화면의 긴 설명은 `format.ts` 의 `modeLabel`.
-  const mode = text.shortModes[screen.record_mode.value] ?? screen.record_mode.value;
+  const mode = lookup(text.shortModes, screen.record_mode.value) ?? screen.record_mode.value;
   const on = screen.profiles.profiles.filter((p) => p.enabled && !p.is_default);
   const profiles =
     on.length === 0

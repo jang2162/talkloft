@@ -10,7 +10,7 @@ import type {
   NotReadyReason,
   TodoItem,
 } from "./bindings";
-import { t } from "./i18n/index.ts";
+import { lookup, t } from "./i18n/index.ts";
 
 // 화면 문구와 표시를 정하는 순수 함수. `*.test.ts` 가 `node --test` 로 시험한다(값을 가져오는 import 는 `.ts` 를 붙인다).
 
@@ -420,5 +420,5 @@ export function keyLabel(keys: string, mac: boolean): string {
 
 /** 녹음 단축키 방식(hotkeys-profiles.md 「녹음 방식」). */
 export function modeLabel(mode: string): string {
-  return t().prefs.modes[mode] ?? mode;
+  return lookup(t().prefs.modes, mode) ?? mode;
 }

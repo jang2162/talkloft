@@ -2,7 +2,7 @@
 // 사전에 옮기지 않은 한국어가 남지 않았는지를 본다.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatNumber, lang, messagesOf, setLang, subscribe, t } from "./index.ts";
+import { formatNumber, lang, lookup, messagesOf, setLang, subscribe, t } from "./index.ts";
 
 test("처음에는 원문(한국어)이고, setLang 이 사전을 바꾸고 구독자에게 알린다", () => {
   assert.equal(lang(), "ko");
@@ -50,6 +50,13 @@ test("영어 사전에는 한국어가 남지 않는다", () => {
   const all: [string, string][] = [];
   leaves(messagesOf("en"), "en", all);
   assert.ok(all.length > 200, `${all.length}`);
-  const left = all.filter(([path, text]) => /\p{Script=Hangul}/u.test(text));
+  const left = all.filter(([, text]) => /\p{Script=Hangul}/u.test(text));
   assert.deepEqual(left, []);
+});
+
+test("코드 값 표는 lookup 으로 찾고, 표에 없는 값·상속 이름은 undefined 다", () => {
+  const modes = messagesOf("en").prefs.modes;
+  assert.equal(lookup(modes, "toggle"), "Press once to start, again to stop");
+  assert.equal(lookup(modes, "ja"), undefined);
+  assert.equal(lookup(modes, "toString"), undefined);
 });

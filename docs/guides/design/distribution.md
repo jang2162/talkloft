@@ -30,12 +30,16 @@ Windows는 개발 중 서명이 필요 없다.
 
 ## 공개 배포: macOS
 
-- 대상: Apple Silicon만(D-01). 최소 macOS 버전은 구현 때 Tauri·transcribe.cpp 요구 사항을 보고 정한다.
+- 대상: Apple Silicon만(D-01). 최소 macOS 버전은 **13.4** 다. 가장 높은 요구가 Silero VAD 를 돌리는 ONNX Runtime 정적 라이브러리(`ort` 가 받는 `libonnxruntime.a`, 오브젝트가 모두 `minos 13.4`)이고, Tauri·transcribe.cpp(ggml Metal 은 새 기능을 `@available` 로 가린다)·앱 코드는 그보다 낮다. 근거는 [판단 기록](../../superpowers/reports/2026-11-26-macos-signing.md) 「최소 macOS 버전」. 값의 원본은 출시 전용 설정 `apps/desktop/src-tauri/tauri.release.conf.json` 의 `bundle.macOS.minimumSystemVersion` 하나다. 출시 스크립트가 이 값으로 `LSMinimumSystemVersion` 을 넣고, 같은 값을 `MACOSX_DEPLOYMENT_TARGET` 으로 줘 Rust·C·C++(cmake) 코드를 모두 그 버전 대상으로 컴파일한다. 주지 않으면 transcribe.cpp 는 빌드한 컴퓨터의 macOS(예: 27.0) 대상으로 컴파일되는데 실행 파일에는 rustc 기본값 11.0 이 적혀, 낮은 macOS 에서 열린 뒤 깨질 수 있다. 의존성(ONNX Runtime 등)을 올리면 이 값을 다시 본다.
 - Developer ID Application 인증서로 서명하고, hardened runtime을 켠다.
 - Entitlements: `com.apple.security.device.audio-input`(마이크). hardened runtime에서는 이것이 없으면 녹음이 무음이 된다. 접근성은 entitlement가 아니라 사용자 허락이다.
 - 앱 번들 안의 모든 실행 파일을 서명한다: `talkloft-app`, `talkloft`(CLI), 엔진 워커로 다시 띄우는 실행 파일(같은 파일이라 추가 없음).
 - 공증: `notarytool`에 App Store Connect API 키로 제출하고, 통과하면 `stapler`로 결과를 붙인다.
 - 형식: `.dmg` 안에 `.app`. CLI는 `Talkloft.app/Contents/MacOS/talkloft`에 넣고, 설정 창의 "CLI 설치"가 링크를 건다(D-21).
+- 출시 빌드는 `scripts/macos-release-build.sh` 로 만든다. 순서: CLI 릴리스 빌드 → 번들(`pnpm --dir apps/desktop/ui bundle --bundles app --config …/tauri.release.conf.json`, Tauri 번들러의 서명·공증은 끈다) → CLI 를 번들에 넣기 → CLI(`--identifier dev.talkloft.cli`) 다음 번들 서명(`--options runtime`, `--entitlements apps/desktop/src-tauri/Entitlements.plist`, `--timestamp`) → 검사(`codesign --verify --deep --strict`, 두 실행 파일의 runtime 플래그와 audio-input) → 앱 zip 공증·`stapler` → `hdiutil` 로 `.dmg`(앱과 `/Applications` 링크) → `.dmg` 서명·공증·`stapler` → `spctl` 확인 → `.sha256`. 앱에도 공증 결과를 붙이므로 `.dmg` 에서 꺼낸 앱을 네트워크 없이 처음 열어도 Gatekeeper 가 통과시킨다. Tauri 의 dmg 번들은 Finder 를 AppleScript 로 움직이므로 쓰지 않는다.
+- 스크립트는 `TALKLOFT_RELEASE_STEP` 으로 두 단계로 나눠 돌 수 있다: `build` 는 서명 값을 읽지 않고 번들(CLI 포함)까지, `package` 는 그 번들의 서명부터 `.sha256` 까지. 기본 `all` 은 둘을 이어 돌아 로컬에서 한 번에 끝낸다. 출시 워크플로는 나눠 불러, 비밀값·잠금이 풀린 키체인·API 키 파일이 빌드(의존성의 `build.rs`, `tauri build`) 동안 없게 한다.
+- 번들 식별자(`dev.talkloft.desktop`)와 CLI 서명 식별자(`dev.talkloft.cli`)는 개발 빌드와 같다(D-32). 인증서가 달라 개발 빌드에서 준 접근성·마이크 권한은 출시 빌드로 이어지지 않는다.
+- CLI 에도 audio-input entitlement 를 준다. hardened runtime 에서는 entitlement 가 없는 실행 파일이 마이크를 열면 무음이 되는데, CLI 도 녹음을 열 수 있다.
 
 ## 공개 배포: Windows
 
@@ -75,9 +79,45 @@ flowchart LR
     draft --> human[사람이 확인 후 게시]
 ```
 
+그림의 Windows 갈래와 `latest.json` 은 아직 자리만 있다(아래 「지금 있는 것」).
+
 - 태그를 밀면 빌드하고 Release 초안을 만든다. 게시는 사람이 확인한 뒤 한다.
 - 서명 비밀값이 없으면 서명 단계를 건너뛰고 파일 이름에 `unsigned`를 붙인다. Apple Developer 가입 전에도 같은 과정으로 비공개 테스트용 빌드를 만들 수 있다.
 - 비밀값 목록: macOS 인증서(p12)와 암호, App Store Connect API 키, 업데이터 서명 비밀키와 암호, Windows 서명 자격 증명.
+- 지금 있는 것(2026-11-26): `.github/workflows/release.yml` 이 `v0.*.*` 태그에서 CI(`ci.yml` 을 그대로 부른다) → macOS arm64 빌드·서명·공증(`scripts/macos-release-build.sh`) → Release 초안을 만든다. 태그와 `Cargo.toml` 의 `workspace.package.version` 이 다르면 실패한다. 그림의 Windows x64 갈래와 업데이터 서명·`latest.json` 은 아직 없다. Windows 는 Windows 지원 단계([D-40](../../adr/d-40-defer-windows-support.md))에서, 업데이터는 「자동 업데이트」를 구현할 때 같은 워크플로에 더한다.
+- 파일 이름: 서명·공증하면 `Talkloft_<버전>_aarch64.dmg`, 비밀값이 없으면 `Talkloft_<버전>_aarch64_unsigned.dmg`(임시 서명 `-`, hardened runtime·entitlement 는 같다), 로컬에서 공증만 뺐으면 `…_unnotarized.dmg`. 인증서는 있는데 공증 값이 없으면 실패한다(실수로 공증 안 된 빌드가 나가지 않게).
+
+### 서명·공증 비밀값
+
+사용자가 Apple Developer Program 에서 받아 넣는다. GitHub 저장소 Settings → Secrets and variables → Actions → Repository secrets 에 넣는다.
+
+| 비밀값 | 내용과 형식 |
+| --- | --- |
+| `MACOS_CERTIFICATE_P12` | Developer ID Application 인증서와 개인 키를 키체인 접근에서 「내보내기」한 `.p12` 를 base64 로 바꾼 한 줄(`base64 -i cert.p12 \| pbcopy`). 인증서 이름은 따로 넣지 않는다 — 워크플로가 넣은 인증서에서 읽는다 |
+| `MACOS_CERTIFICATE_PASSWORD` | 그 `.p12` 를 내보낼 때 정한 암호 |
+| `MACOS_NOTARY_KEY_P8` | App Store Connect → 사용자 및 액세스 → 통합 → App Store Connect API 에서 만든 키(역할 Developer 이상)의 `AuthKey_<KEY_ID>.p8` 파일 내용 그대로(`-----BEGIN PRIVATE KEY-----` 부터) |
+| `MACOS_NOTARY_KEY_ID` | 그 키의 Key ID(10자 안팎) |
+| `MACOS_NOTARY_ISSUER_ID` | 같은 화면 위의 Issuer ID(UUID) |
+
+다섯이 모두 비어 있으면 `unsigned` 빌드가 나온다. 하나라도 있으면 다섯 다 있어야 하고, 빠진 것이 있으면 빌드 전에 실패한다(빠진 이름을 출력한다). 비밀값은 그것을 쓰는 두 스텝(유무 확인, 서명·공증)의 env 에만 있다. 서명·공증 스텝이 빌드가 끝난 뒤 인증서를 그 스텝만 쓰는 임시 키체인에, API 키를 임시 파일에 넣고, 스텝이 끝나면(실패해도) 지운다. 같은 태그로 다시 돌리면 Release 가 아직 초안일 때만 파일을 덮어 올리고, 게시된 Release 는 건드리지 않고 실패한다.
+
+로컬 스크립트도 같다: 서명 인증서 없이(비었거나 `-`) 공증 값만 있으면 실패한다.
+
+로컬에서 서명·공증까지 돌릴 때는 인증서를 로그인 키체인에 넣고(`.p12` 를 두 번 눌러 가져오기) 환경 변수로 준다. API 키는 저장소 밖에 둔다.
+
+```bash
+security find-identity -v -p codesigning           # 「Developer ID Application: …」 이름 확인
+# 한 번만: API 키를 키체인 프로필로 넣는다(이후 p8 경로를 주지 않아도 된다)
+xcrun notarytool store-credentials talkloft-notary --key ~/keys/AuthKey_XXXX.p8 --key-id XXXX --issuer <Issuer ID>
+
+TALKLOFT_RELEASE_SIGNING_IDENTITY="Developer ID Application: <이름> (<팀 ID>)" \
+TALKLOFT_NOTARY_PROFILE=talkloft-notary \
+  scripts/macos-release-build.sh
+# 키체인 프로필 대신: TALKLOFT_NOTARY_KEY_PATH=… TALKLOFT_NOTARY_KEY_ID=… TALKLOFT_NOTARY_ISSUER=…
+# 서명 흐름만 볼 때(공증 제외): TALKLOFT_SKIP_NOTARIZATION=1
+```
+
+결과는 `target/release/dist/` 에 있다. 개발용 `TALKLOFT_SIGNING_IDENTITY` 는 출시 스크립트가 읽지 않는다(셸에 넣어 둔 자체 서명 인증서로 출시 빌드가 서명되지 않게).
 
 ## 라이선스 고지
 
@@ -97,6 +137,8 @@ flowchart LR
 - [ ] Apple Developer Program 가입, Developer ID Application 인증서와 App Store Connect API 키 발급
 - [ ] Windows 서명 방식 결정(Azure Trusted Signing 계정 등)
 - [ ] 업데이터 서명 키 생성과 오프라인 백업
-- [ ] 최소 macOS 버전 결정
+- [x] 최소 macOS 버전 결정(13.4, 「공개 배포: macOS」)
+- [x] macOS 서명·공증 스크립트와 출시 워크플로(2026-11-26, 「출시 빌드 과정」. Windows·업데이터 갈래는 아직)
+- [ ] 서명 비밀값을 GitHub 저장소에 넣고 첫 서명·공증 빌드로 설치·권한 확인([수동 확인 절차](../manual-check.md) 「출시 빌드 (서명·공증)」)
 - [ ] 첫 실행 안내에 "업데이트 자동 확인" 단계 추가
 - [ ] 배포 안내 페이지(설치, 권한, 데이터가 어디로 가는지)

@@ -1,6 +1,6 @@
 # Android FFI (`talkloft-ffi`, D-72)
 
-- 상태: 확정 (2026-11-26). 작업 B 구현(`crates/ffi`: `TalkloftCore` 의 설정 읽기·쓰기·API 키, 콜백, `SensitiveText`, `TalkloftError`, 생성 Kotlin, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b.md)). Android 기본 설정 연결(후속 B2, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b2.md))은 됐다. 받아쓰기 세션(작업 C)·동기화 겉면(작업 D)·Android 빌드와 JVM 시험(작업 E)은 아직이다.
+- 상태: 확정 (2026-11-26). 작업 B 구현(`crates/ffi`: `TalkloftCore` 의 설정 읽기·쓰기·API 키, 콜백, `SensitiveText`, `TalkloftError`, 생성 Kotlin, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b.md)). Android 기본 설정 연결(후속 B2, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b2.md))은 됐다. Android 빌드·TLS 검증기 초기화·JVM 시험(작업 E, [판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))도 됐다. 받아쓰기 세션(작업 C)·동기화 겉면(작업 D)은 아직이다.
 - 관련 결정: [D-72](../../adr/d-72-android-ffi-boundary.md)(이 문서의 결정), [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)(`SttDisclosure`), [D-75](../../adr/d-75-android-ime-app.md)(Android 앱, 세션의 `record_history`), [D-70](../../adr/d-70-desktop-ui-languages.md)(문장 대신 `code`), [D-27](../../adr/d-27-settings-store.md)(쓰기 경로), [로그](logging.md), [설정](config.md), [저장소와 크레이트 구조](workspace.md)
 
 Android IME(Kotlin)가 Rust 의 받아쓰기 파이프라인과 설정을 쓰는 유일한 길이다. 이 문서는 겉면(무엇이 FFI 를 건너는가), 그 겉면이 지키는 약속(내용·키가 Kotlin 로그로 새지 않음, 오류는 코드로), 바인딩을 만들고 낡음을 잡는 방법을 정한다. 무엇을 왜 그렇게 나눴는지는 D-72 가 정하고, 이 문서는 그 아래의 모양을 적는다.
@@ -28,7 +28,7 @@ flowchart LR
 
 - 크레이트는 `crates/ffi/`(`talkloft-ffi`), `crate-type = ["cdylib", "staticlib", "lib"]` 다. Android 에는 `libtalkloft_ffi.so` 하나가 나간다.
 - 의존은 host·config·store·core 와 UniFFI·tokio·tracing 이다. runtime·engine·platform·mcp·eval, keyring·cpal·Tauri·`tracing-appender`·gethostname 은 들이지 않는다(`scripts/check-forbidden-deps.sh` 의 `FFI_FORBIDDEN`). audio(`default-features = false`)는 세션을 만드는 작업 C 가 더한다.
-- 공개 겉면에는 JNI·Android 타입이 없다. 이름은 플랫폼 중립이다(같은 크레이트로 Swift 바인딩을 만드는 길을 막지 않는다).
+- 공개 겉면에는 JNI·Android 타입이 없다. 이름은 플랫폼 중립이다(같은 크레이트로 Swift 바인딩을 만드는 길을 막지 않는다). 예외는 Android 로 빌드할 때만 있는 JNI 진입점 하나(아래 「Android TLS 초기화」)이고, UniFFI 겉면이 아니라 생성 바인딩에 나타나지 않는다.
 
 ## 겉면
 
@@ -109,7 +109,7 @@ UniFFI proc-macro 방식이다(`#[uniffi::export]`, `#[derive(uniffi::Record)]`,
 | `Storage { code }` | `settings_corrupt`·`settings_too_new`·`settings_upgrade_failed`·`settings_invalid`·`settings_too_old`(열 때 설정 DB 를 읽지 못함), `settings_unreadable`·`settings_db`(쓰기 때), `data_dir`, `history_db`, `device_id` |
 | `Auth { reference }` | `reference` 는 `keychain:<이름>`·`env:<이름>`. 저장소가 실패했거나 키가 없다 |
 | `Network { kind }`·`NotReady { reason }`·`Sync { code }`·`Cancelled` | 작업 C·D 가 채운다 |
-| `Internal { code }` | `panic`(잡힌 패닉 — 그 `TalkloftCore` 는 다시 연다), `cancelled_task`, `runtime`, `no_settings_db`, `log_sink_installed` |
+| `Internal { code }` | `panic`(잡힌 패닉 — 그 `TalkloftCore` 는 다시 연다), `cancelled_task`, `runtime`, `no_settings_db`, `log_sink_installed`, `tls_not_initialized`(Android 에서 아래 TLS 초기화 없이 `open_core`) |
 
 - 설정 검증 진단의 한국어 문장(config 크레이트)은 넘기지 않는다. 데스크톱 화면처럼 문장을 보일 자리가 생기면 그때 `code` 를 더한다(D-70 의 범위와 같은 생각).
 - 패닉은 UniFFI 가 잡아 Kotlin 예외로 바꾼다. ffi 산출물은 `panic = "unwind"` 를 유지한다(워크스페이스 프로필에 `panic = "abort"` 를 두지 않는다).
@@ -140,6 +140,16 @@ D-72 의 핵심 약속이다: **받아쓴 내용이 Kotlin 쪽에서도 `toStrin
 - 프로필 앱 매칭과 선택 텍스트 제외 앱은 Android 에서 아직 아무것도 맞추지 않는다 — Android 의 키(`match.android_package`·`context.exclude_apps.android_package`)는 D-75 작업 B 가 더한다. 그 전에는 전용 단축키와 `default` 로만 프로필을 고른다.
 - 아직 스키마에 없는 Android 기본값(`pipeline.mode: steps`(D-74), `context.exclude_apps.android_package`(D-75))은 그 키를 더하는 작업이 이 파일에 함께 더한다.
 
+## Android TLS 초기화
+
+reqwest 0.13 의 `rustls` 기능은 서버 인증서 검증에 `rustls-platform-verifier`(워크스페이스 판 0.7.1, reqwest 가 끌어오는 것과 같은 판)를 쓴다. 이 검증기는 Android 에서 JVM 의 `Context`·클래스 로더를 거쳐 Kotlin 구성 요소(`org.rustls.platformverifier.CertificateVerifier`, aar)를 부르므로, 첫 TLS 연결 전에 초기화해야 한다 — 안 하면 검증기 안에서 패닉한다(D-72 「확인할 것」).
+
+- `crates/ffi/src/android.rs`(`#[cfg(target_os = "android")]`)가 JNI 함수 `Java_dev_talkloft_android_bridge_PlatformTls_nativeInit(env, class, context)` 를 내보낸다. 몸은 `rustls_platform_verifier::android::init_with_env` 하나이고, JNI 오류·패닉은 jni 0.22 의 `ThrowRuntimeExAndDefault` 로 Kotlin `RuntimeException` 이 된다(패닉이 JNI 경계를 넘지 않는다). 두 번째 호출부터는 검증기가 처음 값을 그대로 쓴다.
+- UniFFI 는 `jobject` 를 나르지 못하므로 이것만 UniFFI 겉면 밖이다. 짝인 Kotlin 은 `apps/android` 의 `dev.talkloft.android.bridge.PlatformTls`(android.md 「TLS 검증기」) — 그 클래스의 패키지·이름을 바꾸면 Rust 함수 이름도 바꾼다.
+- **`open_core` 는 Android 에서 초기화가 안 됐으면 `Internal { code: "tls_not_initialized" }` 로 거절한다.** 네트워크 요청 가운데 패닉하는 대신 열 때 막는다. 호스트 빌드(macOS·Linux 시험)에는 이 검사가 없다.
+- Android 전용 의존(`jni` 0.22·`rustls-platform-verifier`)은 `[target.'cfg(target_os = "android")'.dependencies]` 에 둔다. 이 코드는 호스트 clippy 가 보지 못하므로 CI `android` 잡이 `cargo ndk -t arm64-v8a clippy -p talkloft-ffi` 를 따로 돈다.
+- 믿는 CA 는 Android 의 기본 `TrustManager` 가 정한다 — 앱의 네트워크 보안 설정을 따르고, 이 앱은 시스템 CA 만 믿는다(사설 CA 안내는 android.md 「TLS 검증기」).
+
 ## 바인딩 생성
 
 - 생성기는 워크스페이스 안 실행 파일 `uniffi-bindgen`(`crates/ffi/src/bin/`)이다. 런타임과 같은 판의 `uniffi` 로 만들어야 체크섬이 맞는다. 판은 워크스페이스 `[workspace.dependencies]` 의 `uniffi = "=0.33.0"` 하나로 고정한다.
@@ -154,6 +164,7 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 
 1. `scripts/gen-ffi-bindings.sh` 뒤 `git diff --exit-code -- crates/ffi/bindings/kotlin` 과 추적하지 않는 파일 없음 — 커밋한 바인딩이 낡았으면 실패한다.
 2. `scripts/check-ffi-sensitive.sh` — 생성 Kotlin 에서 내용이 평범한 `String` 으로 새는 자리를 막는다.
+3. 그 바인딩으로 호스트 라이브러리를 부르는 JVM 시험(아래 「시험」의 `RealFfiTest`).
 
 `check-ffi-sensitive.sh` 가 **막는 것**:
 
@@ -178,13 +189,13 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 ## 시험
 
 - `cargo test -p talkloft-ffi`: ffi 를 Rust 라이브러리로 부른다. 임시 데이터 폴더와 가짜 콜백(`SecretStore`·`HostInfo`·`LogSink`)을 쓰고 키체인·네트워크·실제 데이터 폴더를 건드리지 않는다. 여는 것(폴더·기기 ID·기기 이름), 읽기, 쓰기 경로와 실행 중 구성 교체, 거절 코드, API 키 넣기·지우기·상태(저장소 실패는 「읽지 못함」), 값이 상태·오류에 나가지 않음, `SensitiveText` 의 `Debug`, 로그 출구가 내용을 가림, 처음 값이 Android 기본 설정(원격뿐·단축키 없음·이 기기 모델 칸 없음)임, Android 기본 YAML 이 Android 규칙으로는 통과하고 데스크톱 규칙으로는 세 자리에서만 걸림(`android_defaults_pass_only_under_android_rules`)을 본다.
-- Kotlin/JVM 에서 바인딩이 한국어 UTF-8·빈 글·긴 글·오류 갈래·취소·`SensitiveText` 를 제대로 나르는지는 작업 E 의 JVM 시험이 본다(D-72 사용자 결정 5).
+- Kotlin/JVM(D-72 사용자 결정 5): `apps/android` 의 `:core-bridge` 단위 시험 `RealFfiTest` 가 생성 바인딩과 JNA 로 호스트용 `libtalkloft_ffi.dylib`/`.so` 를 불러 한국어·이모지·결합 문자·긴 글의 왕복, 빈 글, 오류 갈래(`Config`·`Storage`·`Auth`), 코루틴 취소, 콜백(`SecretStore`·`LogSink`)이 던진 Kotlin 예외, 닫은 객체, `SensitiveText`, 파사드 시나리오 표를 본다(목록은 android.md 「시험」). CI 는 `ffi-bindings` 잡이 바인딩을 다시 만든 그 라이브러리로 돈다: `./gradlew :core-bridge:testDebugUnitTest -Ptalkloft.hostFfiDir=target/debug`. 바인딩과 라이브러리의 체크섬이 어긋나도 여기서 실패한다.
+- 세션(작업 C)이 생기면 같은 시험에 세션 겉면(진행 중 HTTP 를 끊는 취소, `SessionListener` 콜백 예외)을 더한다.
 
 ## 다음 작업이 더할 자리
 
 | 작업 | 더하는 것 |
 | --- | --- |
-| C | `DictationSession`(`start` 의 선택 칸 `record_history`, D-75), `SessionListener`, `report_insert`, audio 의존, `NotReady`·`Network`·`Cancelled` 갈래 채우기, 원격·클라우드 STT 가 하나도 없을 때와 그 프로필의 방식이 local 일 때 start 를 NotReady { reason }(no_stt·no_local_stt)로 막기(D-75 「시작할 때 막는 것」, B2 가 설정 검증에서 뺀 자리) |
+| C | audio 를 더한 뒤 Android 빌드가 그대로 도는지(`scripts/build-android-ffi.sh`, ONNX Runtime `.so` 를 크기 표에), `RealFfiTest` 에 세션 겉면, `DictationSession`(`start` 의 선택 칸 `record_history`, D-75), `SessionListener`, `report_insert`, audio 의존, `NotReady`·`Network`·`Cancelled` 갈래 채우기, 원격·클라우드 STT 가 하나도 없을 때와 그 프로필의 방식이 local 일 때 start 를 NotReady { reason }(no_stt·no_local_stt)로 막기(D-75 「시작할 때 막는 것」, B2 가 설정 검증에서 뺀 자리) |
 | D | 동기화 겉면, `Sync` 갈래 |
 | D-73 E | 읽기 옆의 `SttDisclosure` 레코드 |
-| E | Android 빌드(`cargo-ndk`), JVM 시험을 `ffi-bindings` 잡에, `rustls-platform-verifier` 초기화(`#[cfg(target_os = "android")]`) |

@@ -39,6 +39,11 @@ tracing-subscriber.workspace = true
 # TalkloftCore 하나에 런타임 하나(D-72). 설정 DB 읽기·쓰기는 그 안의 spawn_blocking 에서 돈다.
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 
+# Android 에서만: TLS 플랫폼 검증기 초기화(src/android.rs). 공개 겉면(UniFFI)에는 JNI 타입을 싣지 않는다.
+[target.'cfg(target_os = "android")'.dependencies]
+rustls-platform-verifier.workspace = true
+jni.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

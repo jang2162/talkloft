@@ -69,6 +69,11 @@ unicode-general-category = "1.1"
 # 런타임 판이 어긋나면 체크섬 검사로 실행 때 실패한다. 올릴 때는 바인딩을 다시 만들어 함께 커밋한다(ffi.md).
 # 기본 기능(`cargo-metadata`)은 끈다: 생성기만 쓰는 것이라 talkloft-ffi 의 `bindgen` 기능이 켠다.
 uniffi = { version = "=0.33.0", default-features = false }
+# Android 에서만(D-72 작업 E): reqwest 의 rustls 가 쓰는 플랫폼 검증기를 Android 시스템 신뢰 저장소에 잇는 초기화.
+# 판은 reqwest 가 이미 끌어오는 것과 같게 둔다 — 다르면 검증기가 둘이 되고, 초기화한 쪽과 reqwest 가 쓰는 쪽이 갈린다.
+# Kotlin 쪽 짝(`org.rustls:rustls-platform-verifier` aar)의 판은 apps/android 가 Cargo.lock 에서 읽는다.
+rustls-platform-verifier = "0.7.1"
+jni = { version = "0.22.4", default-features = false }
 
 # talkloft (CLI)
 anyhow = "1.0"

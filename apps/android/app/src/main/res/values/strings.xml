@@ -12,5 +12,6 @@
     <string name="core_status_ready">Ready. Device ID %1$s</string>
     <string name="core_status_no_library">This build does not include the talkloft core library.</string>
     <string name="core_status_mismatch">The app and its core library are from different builds.</string>
+    <string name="core_status_platform_tls">Could not set up secure connection (TLS) checks for the talkloft core.</string>
     <string name="core_status_failed">Could not open talkloft data (%1$s: %2$s).</string>
 </resources>

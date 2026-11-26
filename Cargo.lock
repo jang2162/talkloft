@@ -5441,6 +5441,8 @@ dependencies = [
 name = "talkloft-ffi"
 version = "0.1.0"
 dependencies = [
+ "jni 0.22.4",
+ "rustls-platform-verifier",
  "secrecy",
  "serde",
  "serde_json",

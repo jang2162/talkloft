@@ -1,6 +1,6 @@
 # Android 앱 (`apps/android`, D-75)
 
-- 상태: 작업 A 구현 (2026-11-26, [판단 기록](../../superpowers/reports/2026-11-26-android-a.md)): Gradle 프로젝트 골격, `:core-bridge`(파사드·Keystore 비밀 저장·`HostInfo`·`LogSink`), 매니페스트, 문자열 자원 틀, CI 잡. 키보드(작업 B)·미리보기와 선택 텍스트(C)·화면(D)·동기화(E)·기기 확인(F)은 아직이다. 그때까지 키보드·화면의 설계 초안은 D-75 「결정」이다.
+- 상태: 작업 A 구현 (2026-11-26, [판단 기록](../../superpowers/reports/2026-11-26-android-a.md)): Gradle 프로젝트 골격, `:core-bridge`(파사드·Keystore 비밀 저장·`HostInfo`·`LogSink`), 매니페스트, 문자열 자원 틀, CI 잡. D-72 작업 E([판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))가 NDK·`cargo-ndk` 판 고정, `.so` 이어 붙이기의 CI, TLS 검증기 초기화(`PlatformTls`), 실제 ffi JVM 시험(`RealFfiTest`)을 더했다. 키보드(작업 B)·미리보기와 선택 텍스트(C)·화면(D)·동기화(E)·기기 확인(F)은 아직이다. 그때까지 키보드·화면의 설계 초안은 D-75 「결정」이다.
 - 관련 결정: [D-75](../../adr/d-75-android-ime-app.md)(이 앱), [D-72](../../adr/d-72-android-ffi-boundary.md)(ffi 경계·저장소·Keystore·Android 빌드), [FFI](ffi.md)(겉면), [D-70](../../adr/d-70-desktop-ui-languages.md)(화면 언어), [로그](logging.md), [저장소와 크레이트 구조](workspace.md)
 
 Android 앱은 D-72 의 ffi(`libtalkloft_ffi.so`, 생성 Kotlin 바인딩) 위에 올라가는 Kotlin 셸이다. 받아쓰기·프로필 결정·기록은 Rust 가 하고, 이 앱은 OS 만 가진 것(마이크, 입력 칸, Keystore, 카메라, 백그라운드 작업)을 잇는다. 이 문서는 프로젝트의 모양, 빌드, Kotlin 쪽 약속(비밀·로그·매니페스트), 시험과 릴리스 확인을 적는다.
@@ -65,7 +65,12 @@ flowchart TB
 | JDK | `temurin-21.0.12+101.0.LTS` | `mise.toml` (`java`) |
 | Gradle | 9.8.2 | `gradle/wrapper/gradle-wrapper.properties` (SHA-256) |
 | Android SDK | `platforms;android-36.1`, `build-tools` 는 AGP 기본 | `sdkmanager` 판 번호. 개발 기기와 CI 이미지의 SDK 를 쓴다 (`ANDROID_HOME` 또는 `local.properties` 의 `sdk.dir`) |
-| NDK·`cargo-ndk` | 아직 없음 | D-72 작업 E 가 고정한다(NDK 는 `sdkmanager` 판, `cargo-ndk` 는 `mise.toml`) |
+| NDK | `ndk;28.2.13676358` (r28c) | `gradle/libs.versions.toml` 의 `ndk` 하나. AGP 의 `ndkVersion`(`:app`·`:core-bridge`)과 CI 의 `sdkmanager` 줄이 이 값을 읽는다 |
+| `cargo-ndk` | 4.1.2 | `mise.toml` (`cargo:cargo-ndk`) |
+| Rust Android 대상 | `aarch64-linux-android`·`x86_64-linux-android` | `rust-toolchain.toml` 의 `targets` |
+
+- **NDK 를 r28c 로 고른 까닭:** AGP 9.5.1 이 기본으로 쓰는 NDK 와 같아(`SdkConstants.NDK_DEFAULT_VERSION`) AGP 의 strip 과 cargo ndk 의 링커가 한 판이고, 16 KB 메모리 페이지 정렬이 기본인 판(r28 부터)이다 — 2025-11 부터 Play 가 `targetSdk` 35 이상 앱의 네이티브 라이브러리에 요구한다. 2026-11 의 최신 r30 은 나온 지 2주가 지났는지 확인하지 못해 고르지 않았다. 올릴 때는 `ndk` 한 줄을 바꾸고 CI 가 새 판을 받는지 본다.
+- **NDK 를 개발 기기에 까는 법:** Android Studio 의 SDK Manager 나 `sdkmanager "ndk;28.2.13676358"`. SDK 밖에 둔 NDK 는 `ANDROID_NDK_HOME` 으로 가리킨다(아래 `cargoNdk` 작업이 본다). Rust 대상은 `rustup` 이 `rust-toolchain.toml` 을 읽고 깔고, `cargo-ndk` 는 `mise install` 이 깐다.
 
 명령(저장소 루트에서 `cd apps/android`):
 
@@ -76,16 +81,19 @@ flowchart TB
 **Rust ffi 이어 붙이기.** `:core-bridge` 는 Gradle 속성 `talkloft.rust` 가 참일 때만 변형마다 `cargoNdk<Variant>` 작업을 등록하고, 그 출력 폴더(`core-bridge/build/rustJniLibs/<variant>/<abi>/`)를 변형의 `jniLibs` 로 더한다. 작업은 저장소 루트에서 `cargo ndk -t arm64-v8a -t x86_64 --platform 26 -o <출력> build -p talkloft-ffi`(릴리스 변형이면 `--release`)를 부른다. cargo 가 스스로 증분 빌드하므로 Rust 소스를 Gradle 입력으로 적지 않고 늘 돈다.
 
 - **도구가 없으면 작업이 까닭을 말하며 실패한다.** NDK 는 AGP 가 아는 자리(`androidComponents.sdkComponents.ndkDirectory`, 곧 SDK 의 `ndk;<판>` 또는 `ndkVersion`)를 먼저, 없으면 환경 변수 `ANDROID_NDK_HOME` 을 보고, 찾은 자리를 `cargo ndk` 에 `ANDROID_NDK_HOME` 으로 넘긴다. 둘 다 없으면 「NDK 를 찾지 못했다」, `cargo ndk --version` 이 실패하면 「cargo-ndk 가 없다」로 끝난다. 둘 다 이 작업이 실행될 때만 보므로 `talkloft.rust` 가 꺼진 빌드나 NDK 가 없는 기기의 구성은 실패하지 않는다.
-- **기본은 끔이다**(`gradle.properties` 의 `talkloft.rust=false`). 까닭은 둘이다: ffi 가 아직 `Platform::MacOs` 로 열려 Android 에 붙이지 않는다(ffi.md 「플랫폼과 Android 기본 설정」, B2 전), NDK·`cargo-ndk` 판 고정이 D-72 작업 E 몫이다. 켜는 것은 `-Ptalkloft.rust=true` 다. 꺼진 APK 에는 `libtalkloft_ffi.so` 가 없고, 앱은 core 를 열 때 「core 없음」(`no_native_library`)을 보인다.
+- **기본은 끔이다**(`gradle.properties` 의 `talkloft.rust=false`). NDK·`cargo-ndk` 가 없는 기기에서도 화면·시험을 빌드할 수 있게 하려는 것이다. 기기에 올릴 빌드와 CI 는 `-Ptalkloft.rust=true` 로 켠다. 꺼진 APK 에는 `libtalkloft_ffi.so` 가 없고, 앱은 core 를 열 때 「core 없음」(`no_native_library`)을 보인다.
+- **strip:** APK 에 들어가는 `.so` 는 AGP 가 패키징할 때 `ndkVersion` 의 NDK 로 strip 한다(디버그 변형도). 그 NDK 가 SDK 에 없으면 「Unable to strip」 경고를 내고 그대로 넣는다 — 디버그 `.so` 는 디버그 정보 때문에 ABI 마다 170 MB 쯤이다(2026-11-26, 작업 E 측정).
 - **ONNX Runtime 자리:** `-Ptalkloft.onnxruntimeDir=<폴더>` 를 주면 그 폴더의 `<abi>/libonnxruntime.so` 를 같은 출력에 복사한다. 가져오는 단계와 판은 D-72 작업 C 가 정한다(`ort` 가 Android 용 바이너리를 받지 못하는 경우). 주지 않으면 넣지 않는다.
-- CI 가 `.so` 를 넣는 것은 작업 E 가 Android 잡에 NDK 를 깔고 `-Ptalkloft.rust=true` 를 켜는 때다.
+- **릴리스 `.so` 와 크기:** `scripts/build-android-ffi.sh`(`ANDROID_NDK_HOME` 필요)가 `cargo ndk … build -p talkloft-ffi --release` 로 두 ABI 를 빌드해 `target/android-jniLibs/<abi>/` 에 두고, AGP 와 같은 `llvm-strip --strip-unneeded` 로 strip 한 크기를 적는다(`cargo-ndk` 4 는 스스로 strip 하지 않는다). 동적 심볼(uniffi 함수, JNI 진입점)은 남는다. 크기 목표는 두지 않는다(D-72). 첫 값(2026-11-26, ONNX Runtime 없음): arm64-v8a 15.4 MiB → **10.6 MiB**, x86_64 15.8 MiB → **12.2 MiB**. 큰 몫은 aws-lc(reqwest 의 rustls 암호 백엔드)·SQLite·tokio 다 — 줄일 일이 생기면 그때 크레이트별로 잰다.
+
+**CI `android` 잡(Ubuntu).** `rustup toolchain install`(Android 대상 포함) → `mise` 로 JDK·`cargo-ndk` → `sdkmanager` 로 위 NDK → Android 대상 clippy(`cargo ndk -t arm64-v8a clippy -p talkloft-ffi`, `#[cfg(target_os = "android")]` 코드는 호스트 clippy 가 보지 못한다) → `scripts/build-android-ffi.sh`(크기를 잡 요약에) → `talkloft-opus` 의 Android 두 대상 교차 빌드(D-74 작업 B, ffi 가 아직 의존하지 않아 따로) → `./gradlew -Ptalkloft.rust=true assembleDebug testDebugUnitTest lintDebug` → 디버그 APK 와 릴리스 `.so` 를 산출물로 올린다.
 
 **릴리스 서명.** 환경 변수 `TALKLOFT_ANDROID_KEYSTORE`(`.jks` 경로)·`TALKLOFT_ANDROID_KEYSTORE_PASSWORD`·`TALKLOFT_ANDROID_KEY_ALIAS`·`TALKLOFT_ANDROID_KEY_PASSWORD` 가 있으면 `assembleRelease` 가 그 키로 서명한다. 없으면 서명하지 않은 릴리스가 나온다. 키 저장소는 저장소 밖에 두고(`apps/android/.gitignore` 가 `*.jks`·`*.keystore` 를 막는다), **키를 잃으면 같은 패키지로 업데이트할 수 없다** — Android 는 서명 키가 앱의 정체다(D-75 「배포와 서명」). 릴리스 빌드는 R8 줄이기를 끈다: 생성 바인딩이 JNA 로 이름을 찾아 부르므로 켜려면 보존 규칙과 기기 확인이 함께 필요하다.
 
 ## ffi 바인딩
 
 - `:core-bridge` 의 `main` 소스에 `crates/ffi/bindings/kotlin` 을 그대로 더한다(복사하지 않는다). 바인딩을 다시 만드는 것은 `scripts/gen-ffi-bindings.sh` 이고 이 모듈은 고치지 않는다.
-- 바인딩이 부르는 JNA 는 aar(`net.java.dev.jna:jna:<판>@aar`, `libjnidispatch.so` 포함), 비동기는 `kotlinx-coroutines-android` 다. JNA 는 `libtalkloft_ffi.so` 를 이름(`talkloft_ffi`)으로 찾는다.
+- 바인딩이 부르는 JNA 는 aar(`net.java.dev.jna:jna:<판>@aar`, `libjnidispatch.so` 포함), 비동기는 `kotlinx-coroutines-android` 다. JNA 는 `libtalkloft_ffi.so` 를 이름(`talkloft_ffi`)으로 찾는다. 단위 시험에는 같은 판의 jar 도 둔다 — aar 에는 Android 용 `libjnidispatch` 만 있어 macOS·Linux JVM 에서 JNA 가 뜨지 않는다(아래 「시험」의 실제 ffi 시험).
 - **minSdk 26 에서 깨지던 호출(B2 에서 고침):** uniffi 0.33 의 기본 생성물은 객체 핸들을 복제할 때 `java.lang.ref.Reference.reachabilityFence`(API 28)를 불렀고, D8 이 바꾸지 않아 API 26·27 기기에서 `NoSuchMethodError` 가 날 자리였다. D-72 B2 가 `crates/ffi/uniffi.toml` 에 `java_8_compatible = true` 를 두어 생성물이 펜스 대신 `@Volatile` 칸을 뒤집는다. 같은 설정으로 `java.lang.ref.Cleaner`(API 33) 갈래도 빠져 늘 JNA cleaner 를 쓴다. 그래서 이 앱에 lint 예외(`lint.xml`)가 없다 — 바인딩을 다시 만들어 `NewApi` 가 다시 나오면 예외로 덮지 말고 생성 설정을 본다.
 - `android = true`(SystemCleaner)는 생성물에 `android.os.Build`·`androidx.annotation` 을 들여 JVM 호스트 시험(D-72 작업 E)에서 돌지 않으므로 쓰지 않는다.
 
@@ -110,8 +118,18 @@ D-72 「저장소」의 Kotlin 구현이다. 두 조각으로 나눈다 — Keys
 ## core 열기
 
 - `TalkloftApp.onCreate` 가 프로세스에 한 번 `TalkloftLoader.open` 을 백그라운드 코루틴에서 부르고 결과를 `CoreState`(`Opening`·`Ready`·`Unavailable(code)`·`Failed(kind, code)`)로 낸다. IME·화면·WorkManager 가 같은 상태를 본다(D-72 「앱 프로세스에 하나」).
-- `OpenResult.Unavailable` 의 코드: `no_native_library`(`.so` 가 없어 `LinkageError`), `ffi_mismatch`(생성 바인딩과 `.so` 의 계약 판·체크섬 검사 실패). `Failed` 는 `TalkloftException` 의 갈래(`config`·`storage`·`network`·`auth`·`not_ready`·`sync`·`cancelled`·`internal`)와 코드다. `Auth` 의 참조(`keychain:<이름>`)는 코드 자리에 싣지 않는다.
+- 순서: 로그 출구 걸기 → **네이티브 준비 `prepareNative`**(앱은 `PlatformTls.init(context)`, 아래) → 데이터 폴더 → `openCore`.
+- `OpenResult.Unavailable` 의 코드: `no_native_library`(`.so` 가 없어 `LinkageError`), `ffi_mismatch`(생성 바인딩과 `.so` 의 계약 판·체크섬 검사 실패), `platform_tls`(TLS 검증기 초기화가 `RuntimeException` 으로 실패 — `openCore` 를 부르지 않는다). `Failed` 는 `TalkloftException` 의 갈래(`config`·`storage`·`network`·`auth`·`not_ready`·`sync`·`cancelled`·`internal`)와 코드다. `Auth` 의 참조(`keychain:<이름>`)는 코드 자리에 싣지 않는다.
 - 데이터 폴더는 `noBackupFilesDir/talkloft/data/` 이고, 없으면 만든다(만들지 못하면 `storage`/`data_dir`).
+
+### TLS 검증기 (`PlatformTls`)
+
+Rust 의 reqwest 는 rustls 와 `rustls-platform-verifier` 로 서버 인증서를 검증하고, 그 검증기는 Android 에서 JVM 의 `Context`·클래스 로더를 거쳐 Kotlin 구성 요소를 부른다(D-72 「확인할 것」, ffi.md 「Android TLS 초기화」).
+
+- **Kotlin 구성 요소:** `org.rustls:rustls-platform-verifier` aar(`CertificateVerifier` 등). Maven Central 에 없고 rustls 저장소의 `maven-archive` 가지에만 있어 `settings.gradle.kts` 에 그 저장소를 그 모듈 하나로 좁혀(`includeModule`) 더했다. 판은 손으로 고정하지 않고 `:core-bridge` 가 `Cargo.lock` 의 `rustls-platform-verifier-android` 판을 읽어 `strictly` 로 건다 — Rust 쪽과 판이 다르면 Rust 가 JNI 로 찾는 클래스·메서드가 어긋난다(crate README 「Gradle Setup」). 2026-11-26 의 판은 0.2.0 이다.
+- **초기화:** `PlatformTls.init(context)` 가 `System.loadLibrary("talkloft_ffi")` 뒤 JNI 함수 `nativeInit(applicationContext)` 을 한 번 부른다. UniFFI 는 `Context` 를 나르지 못해 이것만 생성 바인딩 밖의 JNI 다. 초기화 없이 `openCore` 를 부르면 Rust 가 `Internal("tls_not_initialized")` 로 거절한다(첫 HTTPS 요청 가운데 검증기 안에서 패닉하는 대신).
+- **R8:** 릴리스는 R8 을 끄지만, 켤 때를 위해 `core-bridge/consumer-rules.pro` 가 `org.rustls.platformverifier.**` 와 `PlatformTls` 의 네이티브 메서드를 남긴다 — Rust 가 JNI 로 이름을 찾으므로 R8 이 보지 못한다.
+- **믿는 CA:** 검증기는 Android 의 기본 `TrustManager` 를 쓰므로 이 앱의 네트워크 보안 설정을 따른다. 이 앱은 설정을 두지 않으므로(`targetSdk` 24 이상의 기본값) **시스템 CA 만** 믿고, 사용자가 깐 CA 는 믿지 않는다(D-75 사용자 결정 8). 그래서 사설 CA 로 연 셀프 호스팅 서버(동기화·릴레이)는 Android 에서 인증서 오류로 연결되지 않는다 — 안내는 「공인 인증서(Let's Encrypt 등)를 쓰는 주소로 열어 주세요」다. 화면 문구와 오류 코드 연결은 연결 화면을 만드는 D-75 작업 D 가 정한다.
 
 ## 매니페스트
 
@@ -125,7 +143,7 @@ D-72 「저장소」의 Kotlin 구현이다. 두 조각으로 나눈다 — Keys
 | 화면 언어 | `androidResources.generateLocaleConfig`, `res/resources.properties` 의 `unqualifiedResLocale=en` | 앱별 언어(Android 13 이상) 목록을 `values-*` 에서 만든다 |
 
 - **합친 매니페스트가 기준이다.** 의존 라이브러리가 권한을 더할 수 있다. AndroidX core 는 앱 자신의 서명 권한 `dev.talkloft.android.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` 을 더한다(다른 앱에 주는 권한이 아니라 동적 리시버 보호용). WorkManager(작업 E)는 `WAKE_LOCK`·`RECEIVE_BOOT_COMPLETED`·`FOREGROUND_SERVICE` 를 더한다 — 그때 `ManifestTest` 가 걸리고, 목록을 고칠지 `tools:node="remove"` 로 뺄지를 그 작업이 D-75 「권한 목록」에 비춰 정한다.
-- **평문 `http`:** 매니페스트의 `usesCleartextTraffic`·네트워크 보안 설정이 정하지 않는다. Rust reqwest 는 Android 의 `cleartextTrafficPermitted` 를 거치지 않으므로, 평문을 허락하는 규칙은 Rust 설정 검증(D-55·D-71·D-74 의 주소 규칙)이다. 사람이 매니페스트를 고쳐도 바뀌지 않는다. 신뢰하는 CA 는 시스템 CA 뿐이다(D-75 사용자 결정 8, rustls 의 플랫폼 검증기 초기화는 D-72 작업 E).
+- **평문 `http`:** 매니페스트의 `usesCleartextTraffic`·네트워크 보안 설정이 정하지 않는다. Rust reqwest 는 Android 의 `cleartextTrafficPermitted` 를 거치지 않으므로, 평문을 허락하는 규칙은 Rust 설정 검증(D-55·D-71·D-74 의 주소 규칙)이다. 사람이 매니페스트를 고쳐도 바뀌지 않는다. 신뢰하는 CA 는 시스템 CA 뿐이다(D-75 사용자 결정 8, 위 「TLS 검증기」).
 
 ## 문자열 자원
 
@@ -143,7 +161,8 @@ CI 는 에뮬레이터를 돌리지 않는다(D-72·D-75). 모두 JVM 이다.
 | --- | --- | --- |
 | `:core-bridge` | `FileSecretStoreTest` (소프트웨어 AES-GCM 으로) | 없음·왕복(한국어·이모지·빈 글)·덮어쓰기·지우기, 파일에 평문이 없음, 이름이 폴더를 벗어나지 않음, 다른 이름 자리로 옮긴 파일이 풀리지 않음, 망가진 파일·모르는 판·암호화 실패의 사유에 값이 없음 |
 | `:core-bridge` | `LogTest` | 고리 버퍼 순서·500줄, 버퍼와 logcat 에 함께 씀, 쓰기 실패가 `LogSinkException.Failed` 만 됨, `AppLog` 단계 거름 |
-| `:core-bridge` | `FakeContractTest` | 파사드 계약의 시나리오 표(위 「자리」의 `FakeTalkloft` 계약, 시나리오마다 Rust 출처). `Talkloft` 만 받으므로 D-72 작업 E 가 같은 표를 실제 파사드에 돌린다 |
+| `:core-bridge` | `FakeContractTest` | 파사드 계약의 시나리오 표(위 「자리」의 `FakeTalkloft` 계약, 시나리오마다 Rust 출처). `Talkloft` 만 받고 처음 데이터(기본 프로필 ID, 기본 사전)에 기대지 않는다 — `RealFfiTest` 가 같은 표를 실제 파사드에 돌린다 |
+| `:core-bridge` | `RealFfiTest` (호스트 ffi 가 있을 때만) | 생성 바인딩 → JNA → 호스트용 `libtalkloft_ffi`: 시나리오 표 전부를 실제 파사드에, 한국어·이모지·결합 문자·긴 글(약 0.5 MB)의 왕복, `SensitiveText`(왕복, 빈 글, `charLen` 은 유니코드 스칼라 값 수, `toString` 에 내용 없음), 오류 갈래(`Config`·`Storage`(`settings_corrupt`)·`Auth`), 저장소 실패가 「읽지 못함」, API 키 값이 로그·읽기에 없음, 로그 출구가 예외를 던져도 호출이 깨지지 않음, 코루틴 취소가 Rust 를 기다리지 않고 돌아옴, 닫은 객체, 라이브러리 판 = 워크스페이스 판 |
 | `:core-bridge` | `KeystoreFrameTest` | 감싼 꼴 `[IV 길이][IV][암호문+태그]` 쓰기·읽기, IV 길이 12..16 만, 태그(16바이트)보다 짧은 본문 거절 — 키를 건드리기 전의 검사 |
 | `:core-bridge` | `BridgeTest` | 데이터 폴더 자리, 기기 이름 고르기, `.so` 없는 열기가 예외 없이 `no_native_library`, 오류 갈래·코드, 가짜 파사드(키 값이 읽기에 없음, `failNext`) |
 | `:app` | `ManifestTest` (Robolectric) | 합친 매니페스트의 권한 목록이 위 표와 같음, 백업 끔, 추출 규칙이 두 절에서 모든 영역을 뺌, 런처 화면 |
@@ -151,9 +170,17 @@ CI 는 에뮬레이터를 돌리지 않는다(D-72·D-75). 모두 JVM 이다.
 
 - `KeystoreSecretCipher` 의 암호화·키 만들기는 JVM 에서 돌지 않는다(Robolectric 에 `AndroidKeyStore` 가 없다). 감싼 꼴 파싱만 `KeystoreFrameTest` 가 보고, 나머지는 기기 확인 몫이다(아래).
 - Robolectric 의 SDK 36 환경은 JDK 내부(`jdk.internal.access`)를 만지므로 단위 시험 JVM 에 `--add-exports=java.base/jdk.internal.access=ALL-UNNAMED` 를 준다(`app/build.gradle.kts`).
-- 파사드 ↔ 실제 ffi(JNA, 호스트 `.dylib`/`.so`) 시험은 D-72 작업 E 의 JVM 바인딩 시험 위에 붙는다(D-75 「시험과 확인」).
+- **실제 ffi 시험(`RealFfiTest`, D-72 사용자 결정 5)은 `-Ptalkloft.hostFfiDir=<폴더>` 를 줄 때만 돈다.** 그 속성이 있으면 단위 시험 JVM 에 `jna.library.path` 와 「반드시 돈다」 표시(`talkloft.hostFfi=required`)가 들어가 라이브러리를 읽지 못하면 실패하고, 없으면 그 시험 12개는 건너뛴다(Ignored). 폴더는 저장소 루트 기준이다:
 
-CI 의 `android` 잡(Ubuntu)이 `./gradlew assembleDebug testDebugUnitTest lintDebug` 를 돌리고 디버그 APK 를 산출물로 올린다. JDK 는 `mise.toml`, Android SDK 는 GitHub 이미지의 것이다.
+  ```sh
+  cargo build -p talkloft-ffi --lib           # target/debug/libtalkloft_ffi.dylib(.so)
+  cd apps/android && ./gradlew :core-bridge:testDebugUnitTest -Ptalkloft.hostFfiDir=target/debug
+  ```
+
+  CI 는 `ffi-bindings` 잡(macOS)이 바인딩을 다시 만든 뒤 같은 명령을 돈다(workspace.md 「테스트와 CI」). 로그 출구는 프로세스에 한 번만 걸리므로 이 모듈에서 `TalkloftLoader.open` 을 부르는 시험은 모두 `RealFfiTest.TestLog` 를 넘긴다. `BridgeTest` 의 「`.so` 없는 열기」는 호스트 ffi 가 있으면 건너뛴다.
+- **처음 맞대 본 결과(2026-11-26):** 가짜와 실제가 두 자리에서 갈렸다. ① 처음 데이터 — 실제 새 core 는 기본 프로필 셋(`ai_coding`·`messenger`(기본)·`document`)과 기본 사전(용어 4·치환 4)으로 시작한다. 가짜는 그대로 두고 시나리오를 처음 상태에 기대지 않게 고쳤다. ② `apiKeys()` — 실제는 **설정이 참조하는 키만** 상태(있음·없음)와 쓰는 제공자 ID(`anthropic-fast`·`openai-fast`)와 함께 돌려주고 참조되지 않은 이름에 넣은 키는 보이지 않는다. 가짜는 넣은 키만 「있음」으로 돌려줬다 — 가짜를 실제에 맞췄다(`FakeTalkloft(referencedKeys = …)`, 기본값은 Android 기본 설정의 LLM 제공자).
+
+CI 의 `android` 잡(Ubuntu)은 위 「빌드」의 순서로 Rust 를 Android 대상으로 빌드한 뒤 `./gradlew -Ptalkloft.rust=true assembleDebug testDebugUnitTest lintDebug` 를 돌린다(여기서 `RealFfiTest` 는 건너뛴다). JDK·`cargo-ndk` 는 `mise.toml`, Android SDK 는 GitHub 이미지의 것, NDK 는 `libs.versions.toml` 의 판을 `sdkmanager` 로 받는다.
 
 ## 릴리스 확인
 
@@ -169,6 +196,7 @@ CI 의 `android` 잡(Ubuntu)이 `./gradlew assembleDebug testDebugUnitTest lintD
 - [ ] D-72 작업 F 의 기기 평가(데스크톱 두 번 실행의 폭 안).
 - [ ] Keystore 비밀: API 키를 넣고 앱을 끈 뒤 다시 열어 「있음」, 앱 데이터를 지운 뒤 「없음」, StrongBox 기기와 아닌 기기 각각 하나(`KeystoreSecretCipher` 는 감싼 꼴 파싱 밖에 JVM 시험이 없다).
 - [ ] API 26·27 기기(또는 에뮬레이터 이미지, 사람이)에서 core 열기와 설정 읽기·쓰기 — 위 「ffi 바인딩」의 `reachabilityFence` 가 고쳐졌는지.
+- [ ] TLS 검증기: 공인 인증서 서버(원격 STT·LLM·동기화)에 HTTPS 로 닿는지, 자체 서명·사설 CA 서버는 인증서 오류로 거절되는지, 사용자 CA 를 깐 기기에서도 거절되는지(위 「TLS 검증기」). core 상태가 `platform_tls` 로 떨어지지 않는지.
 - [ ] 설정의 「백업」·기기 대 기기 전송(새 휴대폰으로 옮기기)에 talkloft 데이터가 따라가지 않는지.
 - [ ] 릴리스 APK 서명·설치·같은 키로 업데이트(데이터가 남는지).
 
@@ -176,8 +204,7 @@ CI 의 `android` 잡(Ubuntu)이 `./gradlew assembleDebug testDebugUnitTest lintD
 
 | 작업 | 더하는 것 |
 | --- | --- |
-| D-72 E | NDK·`cargo-ndk` 판 고정, CI `android` 잡에 NDK 와 `-Ptalkloft.rust=true`, 파사드 ↔ ffi JVM 시험(`FakeContractTest.SCENARIOS` 를 실제 파사드에도 돌려 가짜와 맞댐) |
-| D-72 C | ONNX Runtime `.so` 를 가져오는 단계(`-Ptalkloft.onnxruntimeDir` 자리) |
+| D-72 C | ONNX Runtime `.so` 를 가져오는 단계(`-Ptalkloft.onnxruntimeDir` 자리. CI `android` 잡의 `scripts/build-android-ffi.sh`·Gradle 줄에 그 단계를 잇고, 크기 표에 `libonnxruntime.so` 를 더한다), 세션 겉면을 `RealFfiTest` 에(취소가 진행 중 HTTP 를 끊는지) |
 | D-75 B | IME 서비스·`method.xml`·`android:settingsActivity`, 세션 겉면을 파사드에, Kotlin 로그 lint 사용자 규칙 |
 | D-75 D | 첫 실행·설정 화면, 진단 정보 내보내기(`LogRing`), 앱 아이콘, `FLAG_SECURE` |
 | D-75 E | `SyncWorker`(WorkManager, 합친 매니페스트 권한을 위 「매니페스트」대로 정리) |

@@ -56,6 +56,7 @@ fun statusMessage(state: CoreState): StatusMessage = when (state) {
     is CoreState.Ready -> StatusMessage(R.string.core_status_ready, state.talkloft.deviceId())
     is CoreState.Unavailable -> when (state.code) {
         TalkloftLoader.CODE_MISMATCH -> StatusMessage(R.string.core_status_mismatch)
+        TalkloftLoader.CODE_PLATFORM_TLS -> StatusMessage(R.string.core_status_platform_tls)
         else -> StatusMessage(R.string.core_status_no_library)
     }
     is CoreState.Failed -> StatusMessage(R.string.core_status_failed, state.kind, state.code)

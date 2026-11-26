@@ -23,11 +23,22 @@ import dev.talkloft.ffi.TalkloftException
  * 공백. 각 규칙 옆에 Rust 의 출처를 적는다. 계약은 `FakeContractTest` 의 시나리오 표가 고정한다.
  * 그 밖의 거절을 시험하려면 [failNext] 에 던질 예외를 넣는다.
  * API 키 값은 저장하되 어느 읽기에도 싣지 않는다(실제 겉면과 같다).
+ *
+ * 처음 데이터(프로필 `default` 하나, 빈 사전)는 실제와 다르다 — 실제 새 core 는 기본 프로필 셋(`messenger` 가 기본)과
+ * 기본 사전으로 시작한다. 시나리오 표는 처음 상태에 기대지 않게 짰다(D-72 작업 E 가 실제에 돌려 맞댐).
  */
 class FakeTalkloft(
     private val deviceId: String = "01FAKEDEVICE0000000000000",
     initialProfiles: List<ProfileView> = listOf(
         ProfileView(id = "default", name = "default", enabled = true, style = null, isDefault = true),
+    ),
+    /**
+     * 설정이 참조하는 키 이름 → 그 키를 쓰는 제공자. 기본값은 Android 기본 설정(`config.android.yaml`)의 LLM 제공자다.
+     * ffi views.rs `api_keys`: 참조된 키만 상태(있음·없음)와 함께 돌려주고, 참조되지 않은 이름에 넣은 키는 보이지 않는다.
+     */
+    private val referencedKeys: Map<String, List<String>> = mapOf(
+        "anthropic" to listOf("anthropic-fast"),
+        "openai" to listOf("openai-fast"),
     ),
 ) : Talkloft {
     private val profiles = initialProfiles.toMutableList()
@@ -62,8 +73,9 @@ class FakeTalkloft(
         uiLanguage = "system",
     )
 
-    override suspend fun apiKeys(): List<ApiKeyView> = keys.keys.sorted().map {
-        ApiKeyView(name = it, source = KeySource.KEYCHAIN, providers = emptyList(), state = KeyState.PRESENT)
+    override suspend fun apiKeys(): List<ApiKeyView> = referencedKeys.map { (name, providers) ->
+        val state = if (name in keys) KeyState.PRESENT else KeyState.MISSING
+        ApiKeyView(name = name, source = KeySource.KEYCHAIN, providers = providers, state = state)
     }
 
     // host/secrets.rs `set_api_key`·`checked_name`: 이름과 값의 앞뒤 공백을 떼고, 비면 거절한다.

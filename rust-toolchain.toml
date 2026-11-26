@@ -1,3 +1,6 @@
 [toolchain]
 channel = "1.99.0"
 components = ["rustfmt", "clippy"]
+# Android 대상(D-72 「Android 빌드」): arm64-v8a 가 기본, x86_64 는 에뮬레이터용. 32비트(armeabi-v7a)는 두지 않는다.
+# 빌드는 cargo-ndk(mise.toml)와 NDK(docs/guides/design/android.md 「빌드」의 판)로 한다.
+targets = ["aarch64-linux-android", "x86_64-linux-android"]

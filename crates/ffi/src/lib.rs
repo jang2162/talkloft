@@ -9,6 +9,8 @@
 //!
 //! 받아쓰기 세션(`DictationSession`, 작업 C)과 동기화 겉면(작업 D)은 이 위에 얹는다.
 
+#[cfg(target_os = "android")]
+mod android;
 mod callbacks;
 mod core;
 mod error;

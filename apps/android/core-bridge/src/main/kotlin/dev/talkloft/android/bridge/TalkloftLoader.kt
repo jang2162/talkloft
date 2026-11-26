@@ -28,15 +28,23 @@ sealed interface OpenResult {
 object TalkloftLoader {
     @Volatile private var logSinkInstalled = false
 
+    /**
+     * @param prepareNative `openCore` 앞에 한 번 부르는 네이티브 준비. 앱은 `{ PlatformTls.init(context) }` 를 넘긴다
+     *   (Android 의 Rust 는 TLS 검증기 초기화 없이는 열기를 거절한다). JVM 호스트 시험은 넘기지 않는다 — 호스트 빌드의
+     *   ffi 에는 그 초기화가 없다. 여기서 난 `RuntimeException` 은 [CODE_PLATFORM_TLS] 다.
+     */
     suspend fun open(
         dataDir: File,
         secretStore: SecretStore,
         hostInfo: HostInfo,
         logSink: LogSink,
         maxLevel: LogLevel,
+        prepareNative: () -> Unit = {},
     ): OpenResult = try {
         installSinkOnce(logSink, maxLevel)
-        if (!dataDir.isDirectory && !dataDir.mkdirs()) {
+        if (!prepare(prepareNative)) {
+            OpenResult.Unavailable(CODE_PLATFORM_TLS)
+        } else if (!dataDir.isDirectory && !dataDir.mkdirs()) {
             OpenResult.Failed("storage", "data_dir")
         } else {
             OpenResult.Opened(RealTalkloft(openCore(dataDir.path, secretStore, hostInfo)))
@@ -49,6 +57,14 @@ object TalkloftLoader {
     } catch (_: RuntimeException) {
         // 생성 바인딩의 계약 판·체크섬 검사 실패(「UniFFI contract version mismatch」 등).
         OpenResult.Unavailable(CODE_MISMATCH)
+    }
+
+    /** `LinkageError` 는 그대로 던져 바깥에서 [CODE_NO_LIBRARY] 가 된다. */
+    private fun prepare(prepareNative: () -> Unit): Boolean = try {
+        prepareNative()
+        true
+    } catch (_: RuntimeException) {
+        false
     }
 
     @Synchronized
@@ -64,6 +80,7 @@ object TalkloftLoader {
 
     const val CODE_NO_LIBRARY = "no_native_library"
     const val CODE_MISMATCH = "ffi_mismatch"
+    const val CODE_PLATFORM_TLS = "platform_tls"
 
     internal fun kindOf(e: TalkloftException): String = when (e) {
         is TalkloftException.Config -> "config"

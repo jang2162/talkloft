@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host·talkloft-ffi·talkloft-opus·
-# talkloft-relay-proto
+# talkloft-relay-proto·talkloft-relay
 # 와 기본 기능을 끈 talkloft-audio 가 금지된 크레이트에 의존하지 않는지 본다(구현 안내 규칙 1·2, D-21, D-71, D-72, D-74).
 #
 #   scripts/check-forbidden-deps.sh
@@ -61,6 +61,19 @@ readonly RELAY_PROTO_FORBIDDEN=(
   reqwest hyper axum tokio
 )
 
+# 릴레이(apps/relay)는 평문을 다루지만 상태를 두지 않는다: 동기화(키·봉투)·host·runtime·이 기기 STT 엔진·녹음·OS 연동을
+# 모른다(D-74 「크레이트 배치」). store 는 core 가 기록 타입 때문에 끌어오므로 일반 의존 전체로는 막을 수 없어, 아래
+# `check_direct` 가 릴레이가 직접 의존하지 않는지만 본다(설정·기록 DB 를 열지 않는다는 뜻). 동기화 서버가 릴레이·core 를
+# 모르는 것은 위 `check_only_talkloft talkloft-sync-server` 의 허용 목록(sync-proto 만)이 본다.
+readonly RELAY_FORBIDDEN=(
+  talkloft-sync talkloft-sync-proto talkloft-host talkloft-runtime talkloft-engine talkloft-platform
+  talkloft-audio talkloft-eval talkloft-mcp talkloft-ffi
+  transcribe-cpp transcribe-cpp-sys cpal keyring tauri chacha20poly1305 argon2
+)
+readonly RELAY_DIRECT_FORBIDDEN=(
+  talkloft-store
+)
+
 # host 는 호스트 중립 조립이다: 녹음(cpal)·로컬 STT(transcribe-cpp)·OS 보안 저장소(keyring)·Tauri·파일 로그
 # appender·호스트 이름 읽기(gethostname, 기기 이름은 값으로 받는다)와 그것을 담은 위층 크레이트를 모른다(D-72 「크레이트 배치」). Android(talkloft-ffi)가 이 위에 선다.
 readonly HOST_FORBIDDEN=(
@@ -109,6 +122,21 @@ check_args() {
   done
 }
 
+# check_direct <패키지> <금지 크레이트>... — 직접(첫 단계) 일반·빌드 의존만 본다.
+check_direct() {
+  local package="$1"
+  shift
+  local deps
+  deps="$(cargo tree -p "$package" -e normal,build --target all --depth 1 --prefix none --format '{p}' | awk 'NR > 1 {print $1}' | sort -u)"
+  local name
+  for name in "$@"; do
+    if grep -qx -- "$name" <<<"$deps"; then
+      echo "error: $package 이 금지된 크레이트 $name 에 직접 의존한다" >&2
+      failed=1
+    fi
+  done
+}
+
 # 패키지가 의존하는 talkloft 크레이트가 허용 목록(자기 자신 포함)뿐인지 본다.
 check_only_talkloft() {
   local package="$1"
@@ -139,9 +167,11 @@ check talkloft-opus "${OPUS_FORBIDDEN[@]}"
 check_only_talkloft talkloft-opus
 check talkloft-relay-proto "${RELAY_PROTO_FORBIDDEN[@]}"
 check_only_talkloft talkloft-relay-proto
+check talkloft-relay "${RELAY_FORBIDDEN[@]}"
+check_direct talkloft-relay "${RELAY_DIRECT_FORBIDDEN[@]}"
 check_args "--no-default-features" talkloft-audio "${AUDIO_NO_DEFAULT_FORBIDDEN[@]}"
 
 if [[ $failed -ne 0 ]]; then
   exit 1
 fi
-echo "ok: talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host·talkloft-ffi·talkloft-opus·talkloft-relay-proto·talkloft-audio(기본 기능 없음) 에 금지 의존 없음"
+echo "ok: talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host·talkloft-ffi·talkloft-opus·talkloft-relay-proto·talkloft-relay·talkloft-audio(기본 기능 없음) 에 금지 의존 없음"

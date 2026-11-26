@@ -427,3 +427,111 @@ async fn the_trace_records_a_fallback_and_cleans_on_the_device() {
         serde_json::from_str(row.fields.stt_params_json.as_deref().unwrap()).unwrap();
     assert_eq!(params["pipeline"]["outcome"], "fallback_unavailable");
 }
+
+/// 세션 열기에서 구현이 스스로 낸 `Cancelled` 도 폴백하지 않는다.
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_open_does_not_fall_back() {
+    let stt = local_stt();
+    let relay = FakePipeline {
+        open: Step::err(ProviderError::Cancelled, 10),
+        ..FakePipeline::new()
+    };
+    let (out, relay) = record(relay, &stt).await;
+    assert!(
+        matches!(result(&out), PipelineResult::Cancelled),
+        "{:?}",
+        result(&out)
+    );
+    assert_eq!(out.transcript.status, TranscriptStatus::Cancelled);
+    assert_eq!(stt.calls(), 0);
+    assert_eq!(relay.received(), Vec::<u64>::new());
+}
+
+/// 조각에서 구현이 스스로 낸 `Cancelled` 도 폴백하지 않고 릴레이 세션을 버린다.
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_chunk_does_not_fall_back() {
+    let stt = local_stt();
+    let relay = FakePipeline {
+        chunks: vec![Step::ok("", 5), Step::err(ProviderError::Cancelled, 5)],
+        ..FakePipeline::new()
+    };
+    let (out, relay) = record(relay, &stt).await;
+    assert!(
+        matches!(result(&out), PipelineResult::Cancelled),
+        "{:?}",
+        result(&out)
+    );
+    assert_eq!(out.transcript.status, TranscriptStatus::Cancelled);
+    assert_eq!(stt.calls(), 0);
+    assert_eq!(relay.received(), [0]);
+    assert_eq!(relay.cancelled.load(Ordering::SeqCst), 1);
+    assert_eq!(relay.finished.load(Ordering::SeqCst), 0);
+}
+
+/// 릴레이가 `raw` 로 끝난 까닭을 비워 보내도 기록의 `llm_skipped_reason` 은 상태에서 채운다.
+#[tokio::test(start_paused = true)]
+async fn a_raw_end_without_a_reason_is_recorded_from_the_status() {
+    let stt = local_stt();
+    let mut raw_end = FakePipeline::outcome_for(3);
+    raw_end.final_text = raw_end.replaced_text.clone();
+    raw_end.status = PipelineStatus::Fallback(FallbackReason::Failed(ErrorKind::Timeout));
+    raw_end.trace.llm_provider = None;
+    raw_end.trace.llm_skipped_reason = None;
+    let relay = FakePipeline::new();
+    *relay.outcome.lock().unwrap() = Some(raw_end);
+    let (out, _) = record(relay, &stt).await;
+    let trace = Trace::from_session(out, &Replacer::default(), TraceContext::default());
+    let row = trace.to_new_utterance(device(), talkloft_store::UtteranceStatus::Inserted);
+    assert_eq!(
+        row.fields.llm_skipped_reason.as_deref(),
+        Some("fallback_timeout")
+    );
+}
+
+/// 기기가 다시 한 사전 치환이 릴레이의 치환과 다르면 경고 한 줄(길이만)을 남기고 기기 것을 쓴다. 같으면 남기지 않는다.
+#[tokio::test(start_paused = true)]
+async fn a_replacement_mismatch_with_the_relay_is_warned_without_content() {
+    #[derive(Clone, Default)]
+    struct Buf(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Buf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    const CANARY: &str = "카나리아치환";
+    for (relay_replaced, warned) in [(None, false), (Some(CANARY), true)] {
+        let stt = local_stt();
+        let mut outcome = FakePipeline::outcome_for(3);
+        if let Some(text) = relay_replaced {
+            outcome.replaced_text = Sensitive::from(text);
+        }
+        let relay = FakePipeline::new();
+        *relay.outcome.lock().unwrap() = Some(outcome);
+        let (out, _) = record(relay, &stt).await;
+        let buf = Buf::default();
+        let writer = buf.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let trace = tracing::subscriber::with_default(subscriber, || {
+            Trace::from_session(out, &Replacer::default(), TraceContext::default())
+        });
+        let logs = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(
+            logs.contains("relay replaced text differs"),
+            warned,
+            "{logs}"
+        );
+        assert!(!logs.contains(CANARY), "{logs}");
+        assert_eq!(
+            trace.replaced.as_ref().unwrap().text.expose(),
+            "0번 1번 2번"
+        );
+    }
+}

@@ -84,7 +84,7 @@ sequenceDiagram
 
 - 릴레이가 처리한 발화는 기기에서 다시 정리하지 않는다: `Trace::run_llm`·`run_llm_when_ready` 는 아무것도 하지 않고, `Trace::outcome` 은 릴레이의 `final_text` 를 입력한다(빈 글이면 `Empty`).
 - 사전 치환은 결정적 단계라 기기가 같은 사전으로 다시 한다(`Trace::from_session`). 그 결과가 릴레이의 `replaced_text` 와 다르면 길이 둘만 담은 `warn` 한 줄을 남기고 기기의 치환 기록(`dictionary_hits_json`·`replaced_text`)을 쓴다 — 릴레이와 앱의 core 판이 어긋난 신호다.
-- 기록 열: `llm_provider`·`llm_model`·`llm_ms`·토큰·`llm_skipped_reason`·`llm_attempts_json` 은 릴레이 트레이스에서 온다. `stt_params_json` 에 `pipeline: { relay, outcome: ok | fallback_<분류> | cancelled }` 를 두고, 릴레이가 처리했으면 그 안에 릴레이의 `stt_failed_attempts` 와 `prompt_version_id` 를 함께 둔다(기록 DB 스키마는 그대로, JSON 칸 안). `prompt_version_id` 열은 기기가 같은 묶음으로 조립해 저장한 프롬프트의 ID 를 부르는 쪽(host, 작업 D)이 채우고, 릴레이의 ID 와 다르면 `warn` 한 줄(두 ID, 내용 없이)을 남긴다.
+- 기록 열: `llm_provider`·`llm_model`·`llm_ms`·토큰·`llm_skipped_reason`·`llm_attempts_json` 은 릴레이 트레이스에서 온다. 릴레이가 `raw` 로 끝냈는데(`status: Fallback`) `llm_skipped_reason` 을 비워 보내면 상태의 까닭(`fallback_<분류>`)으로 채운다. `stt_params_json` 에 `pipeline: { relay, outcome: ok | fallback_<분류> | cancelled }` 를 두고, 릴레이가 처리했으면 그 안에 릴레이의 `stt_failed_attempts` 와 `prompt_version_id` 를 함께 둔다(기록 DB 스키마는 그대로, JSON 칸 안). `prompt_version_id` 열은 기기가 같은 묶음으로 조립해 저장한 프롬프트의 ID 를 부르는 쪽(host, 작업 D)이 채우고, 릴레이의 ID 와 다르면 `warn` 한 줄(두 ID, 내용 없이)을 남긴다.
 - 폴백한 발화는 단계별 기록 그대로이고 `stt_params_json.pipeline.outcome` 만 `fallback_<분류>` 다.
 
 ## 와이어 프로토콜
@@ -133,7 +133,7 @@ sequenceDiagram
 | `schema` | 400 | `Unavailable { detail: "schema" }` — 묶음의 스키마 판이 릴레이가 아는 것보다 새롭다 |
 | `unauthorized` | 401 | `Auth`(사용자 알림 한 번) |
 | `not_found` | 404 | `Unavailable { detail: "session" }` — 지났거나 버린 세션 |
-| `bad_request`·`too_large` | 400·413 | `InvalidOutput` |
+| `bad_request`·`too_large` | 400·413 | `Unavailable { detail: "bad_request" \| "too_large" }` — `talkloft-llm` 의 HTTP 분류와 같이 401·403 밖의 4xx 는 `Unavailable` 이다. `InvalidOutput` 은 기기가 읽지 못한 성공 본문(꼴이 틀림, 조각 수가 다름)에만 쓴다 |
 | `no_upstream` | 503 | `Unavailable { detail: "no_upstream" }` |
 | `stt_failed` | 502 | `Unavailable { detail: "stt_failed" }` — 한 조각의 STT 체인이 모두 실패 |
 | `internal` | 500 | `Unavailable { detail: "internal" }` |
@@ -166,7 +166,7 @@ pipeline:
   mode: steps                # 생략하면 기기 pipeline.mode. 이 프로필은 늘 단계별로
 ```
 
-- 검증(`validate.rs`): 기기 `mode: integrated` 인데 `relay` 가 없으면 오류(`pipeline.mode`), `relay` 가 `relays` 에 없으면 오류, `base_url` 은 `http(s)` 로 시작하고 호스트가 있어야 하며 userinfo 는 오류, `http` 는 `localhost`·`127.0.0.0/8`·`10.0.0.0/8`·`172.16.0.0/12`·`192.168.0.0/16`·Tailscale `100.64.0.0/10`·`::1`·`fc00::/7` 만(`relay_url_problem`, 화면도 같은 함수를 쓴다 — 이름 주소는 가리키는 IP 를 알 수 없어 `https` 여야 한다), `token` 은 `keychain:` 참조만(`env:` 는 오류, 평문은 참조 검사가 원래 글자를 싣지 않고 거부한다), `timeout_ms`·`finish_timeout_ms` 는 1 이상, `opus_kbps` 는 6~510.
+- 검증(`validate.rs`): 기기 `mode: integrated` 인데 `relay` 가 없으면 오류(`pipeline.mode`), `relay` 가 `relays` 에 없으면 오류, `base_url` 은 `http(s)` 로 시작하고 호스트가 있어야 하며 userinfo 는 오류, `http` 는 `localhost`·`127.0.0.0/8`·`10.0.0.0/8`·`172.16.0.0/12`·`192.168.0.0/16`·Tailscale `100.64.0.0/10`·`::1`·`fc00::/7` 만(`relay_url_problem`, 화면도 같은 함수를 쓴다 — 이름 주소는 가리키는 IP 를 알 수 없어 `https` 여야 한다), `token` 은 `keychain:` 참조만(`env:` 는 오류, 평문은 참조 검사가 원래 글자를 싣지 않고 거부한다), `timeout_ms` 는 1~60000(이 기기 모델 STT 한 조각의 기본 시간 제한과 같다 — 열기·조각은 전사를 기다리지 않는다), `finish_timeout_ms` 는 1~120000(준비 운전 기다림까지 늘릴 수 있게 하되 멈춘 릴레이 뒤 폴백을 2분 넘게 기다리지 않게, 판단값), `opus_kbps` 는 6~510.
 - 고르기(`PipelineConfig::mode_for`·`integrated_relay`): 방식은 프로필 `pipeline.mode`, 없으면 기기 `pipeline.mode` 다. 방식이 `integrated` 이고 기기 `pipeline.relay` 가 가리키는 릴레이가 있을 때만 통합 처리이고, 아니면 단계별이다. 그래서 기기 방식이 `steps` 여도 `relay` 를 둔 기기는 `integrated` 프로필을 통합 처리로 한다.
 - 동기화로 온 `integrated` 프로필이 릴레이 없는 기기에 와도 오류가 아니고 보류하지 않는다 — 그 기기에서는 단계별이다. 앱은 그 프로필 값을 바꾸지 않는다(「앱이 사용자 모르게 값을 바꾸지 않는다」). 프로필 화면이 「이 기기에 릴레이가 없어 단계별로 처리한다」를 보인다(작업 E).
 - 선택 텍스트 명령 방식(D-66)은 프로필이 `integrated` 여도 단계별이다. 받아쓰기 방식의 선택 텍스트 맥락(D-20)은 묶음에 실려 간다.

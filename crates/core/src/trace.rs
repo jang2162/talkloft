@@ -17,7 +17,7 @@ use crate::audio::AudioError;
 use crate::cancel::CancelToken;
 use crate::chain::{Attempt, AttemptOutcome, LlmChain, LlmOutput};
 use crate::cleaner::{AssembledPrompt, Checked, Cleaner, GuardReport};
-use crate::pipeline::{PipelineAttempt, PipelineOutcome, PipelineRun};
+use crate::pipeline::{PipelineAttempt, PipelineOutcome, PipelineRun, PipelineStatus};
 use crate::replace::{Replaced, Replacer};
 use crate::selection::SelectionRecord;
 use crate::sensitive::Sensitive;
@@ -621,7 +621,15 @@ fn integrated_fields(f: &mut UtteranceFields, outcome: &PipelineOutcome) {
     f.llm_ms = t.llm_ms.map(to_i64);
     f.llm_input_tokens = t.llm_input_tokens.map(i64::from);
     f.llm_output_tokens = t.llm_output_tokens.map(i64::from);
-    f.llm_skipped_reason = t.llm_skipped_reason.clone();
+    // 릴레이가 까닭을 비워 보내도 `raw` 로 끝난 발화의 까닭이 기록에서 빠지지 않게 상태로 채운다(단계별 길의
+    // `LlmOutput::Raw { reason }` 과 같은 값).
+    f.llm_skipped_reason = t
+        .llm_skipped_reason
+        .clone()
+        .or_else(|| match outcome.status {
+            PipelineStatus::Fallback(reason) => Some(reason.as_skipped_reason().to_owned()),
+            PipelineStatus::Ok | PipelineStatus::Empty => None,
+        });
     if !t.llm_attempts.is_empty() {
         f.llm_attempts_json = Some(sensitive_json(pipeline_attempts_value(&t.llm_attempts)));
     }

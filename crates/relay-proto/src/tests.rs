@@ -214,6 +214,18 @@ fn error_codes_map_to_device_classes() {
     );
     assert_eq!(ErrorCode::Unauthorized.device_class(), Auth);
     assert_eq!(
+        ErrorCode::BadRequest.device_class(),
+        Unavailable {
+            detail: "bad_request"
+        }
+    );
+    assert_eq!(
+        ErrorCode::TooLarge.device_class(),
+        Unavailable {
+            detail: "too_large"
+        }
+    );
+    assert_eq!(
         serde_json::to_value(ErrorCode::NoUpstream).unwrap(),
         "no_upstream"
     );

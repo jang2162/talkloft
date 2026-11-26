@@ -1593,6 +1593,31 @@ fn relay_timeouts_and_bitrate_are_range_checked() {
     }
 }
 
+#[test]
+fn relay_timeouts_have_an_upper_bound() {
+    let errs = errors(&sources(
+        &pipeline_config(&format!(
+            "{HOME_RELAY}      timeout_ms: 60001\n      finish_timeout_ms: 120001\n"
+        )),
+        MINIMAL,
+    ));
+    for key in ["timeout_ms", "finish_timeout_ms"] {
+        find(
+            &errs,
+            "config.yaml",
+            &format!("pipeline.relays.home.{key}"),
+            Severity::Error,
+        );
+    }
+    let at_max = load(&sources(
+        &pipeline_config(&format!(
+            "{HOME_RELAY}      timeout_ms: 60000\n      finish_timeout_ms: 120000\n"
+        )),
+        MINIMAL,
+    ));
+    assert!(at_max.is_ok());
+}
+
 /// 동기화로 온 `integrated` 프로필이 릴레이 없는 기기에 와도 오류가 아니다 — 그 기기에서는 단계별로 처리한다(D-74).
 #[test]
 fn integrated_profile_without_a_relay_on_this_device_loads_and_runs_in_steps() {

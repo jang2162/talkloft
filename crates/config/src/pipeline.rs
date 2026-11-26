@@ -18,6 +18,12 @@ use crate::secret::SecretRef;
 pub const DEFAULT_RELAY_TIMEOUT_MS: u32 = 10_000;
 /// `finish` 의 시간 제한 기본값(밀리초). 남은 조각 전사 + 정리(발화 예산) + 준비 운전 기다림을 자르는 값이다.
 pub const DEFAULT_RELAY_FINISH_TIMEOUT_MS: u32 = 30_000;
+/// `timeout_ms` 의 상한(밀리초). 이 기기 모델 STT 한 조각의 기본 시간 제한(60초, config.md 「config.yaml」 규칙)과 같다 —
+/// 세션 열기와 조각 요청은 전사를 기다리지 않으므로 이보다 오래 기다릴 까닭이 없다. 판단값이다.
+pub const MAX_RELAY_TIMEOUT_MS: u32 = 60_000;
+/// `finish_timeout_ms` 의 상한(밀리초). `finish` 는 남은 조각 전사 + 정리 + 준비 운전 기다림(D-60, 모델 올리기)이라
+/// 기본 30초보다 길게 둘 수 있게 하되, 릴레이가 멈추면 그 뒤 단계별 폴백까지 사람이 기다리므로 2분에서 자른다. 판단값이다.
+pub const MAX_RELAY_FINISH_TIMEOUT_MS: u32 = 120_000;
 /// `opus_kbps` 가 받는 범위. Opus 가 받는 비트율이다(`talkloft-opus` 의 `Kbps::MIN`·`Kbps::MAX` 와 같다 — config 는 다른
 /// talkloft 크레이트에 의존하지 않으므로 값을 옮겨 둔다).
 pub const OPUS_KBPS_RANGE: std::ops::RangeInclusive<u32> = 6..=510;

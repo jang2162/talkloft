@@ -353,7 +353,8 @@ pub enum DeviceErrorClass {
     Unavailable { detail: &'static str },
     /// `ProviderError::Auth` (사용자 알림 한 번).
     Auth,
-    /// `ProviderError::InvalidOutput`.
+    /// `ProviderError::InvalidOutput`. 릴레이의 오류 응답에는 쓰지 않는다 — 기기가 읽지 못한 성공 본문(꼴이 틀림, 조각 수가
+    /// 다름)에 쓴다.
     InvalidOutput,
 }
 
@@ -366,7 +367,14 @@ impl ErrorCode {
             Self::Schema => Unavailable { detail: "schema" },
             Self::Unauthorized => Auth,
             Self::NotFound => Unavailable { detail: "session" },
-            Self::BadRequest | Self::TooLarge => InvalidOutput,
+            // `talkloft-llm` 의 HTTP 분류(`classify_status`)와 같다: 401·403 밖의 4xx 는 「이 제공자로는 이번 발화를
+            // 처리할 수 없다」라 `Unavailable` 이다. `InvalidOutput` 은 출력 검사 실패·읽지 못한 응답과 섞인다.
+            Self::BadRequest => Unavailable {
+                detail: "bad_request",
+            },
+            Self::TooLarge => Unavailable {
+                detail: "too_large",
+            },
             Self::NoUpstream => Unavailable {
                 detail: "no_upstream",
             },

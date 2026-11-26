@@ -16,7 +16,8 @@ use crate::hotkey::{
 };
 use crate::load::{ConfigSet, Contexts};
 use crate::pipeline::{
-    OPUS_KBPS_RANGE, PipelineConfig, PipelineMode, RELAY_SECRET_PREFIX, relay_url_problem,
+    MAX_RELAY_FINISH_TIMEOUT_MS, MAX_RELAY_TIMEOUT_MS, OPUS_KBPS_RANGE, PipelineConfig,
+    PipelineMode, RELAY_SECRET_PREFIX, relay_url_problem,
 };
 use crate::platform::Platform;
 use crate::profiles::ProfilesFile;
@@ -360,10 +361,22 @@ fn pipeline(sink: &mut Sink<'_>, pipeline: &PipelineConfig) {
                 ),
             );
         }
-        for (key, value) in [
-            ("timeout_ms", relay.timeout_ms),
-            ("finish_timeout_ms", relay.finish_timeout_ms),
+        for (key, value, max) in [
+            ("timeout_ms", relay.timeout_ms, MAX_RELAY_TIMEOUT_MS),
+            (
+                "finish_timeout_ms",
+                relay.finish_timeout_ms,
+                MAX_RELAY_FINISH_TIMEOUT_MS,
+            ),
         ] {
+            if let Some(value) = value
+                && value > max
+            {
+                sink.error(
+                    at.key(key),
+                    format!("`{key}`는 {max} 이하여야 한다(생략하면 기본값)"),
+                );
+            }
             if value == Some(0) {
                 sink.error(
                     at.key(key),

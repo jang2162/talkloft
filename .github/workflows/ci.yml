@@ -57,7 +57,7 @@ jobs:
     name: rust (ubuntu-latest, OS 비의존 크레이트)
     runs-on: ubuntu-latest
     env:
-      CRATES: -p talkloft-config -p talkloft-store -p talkloft-core -p talkloft-eval
+      CRATES: -p talkloft-config -p talkloft-store -p talkloft-core -p talkloft-eval -p talkloft-sync-proto -p talkloft-sync -p talkloft-sync-server
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install
@@ -69,6 +69,8 @@ jobs:
       - run: cargo check -p talkloft-audio --no-default-features --all-targets
       - run: cargo clippy $CRATES --all-targets -- -D warnings
       - run: cargo test $CRATES
+      # 동기화 서버 이미지가 빌드되는지 본다(D-71 「서버」). 올리지는 않는다.
+      - run: docker build -f apps/sync-server/Dockerfile -t talkloft-sync-server .
 
   ui:
     runs-on: macos-latest

@@ -123,6 +123,8 @@ fn serve(data_dir: &std::path::Path, listen: SocketAddr) -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
         .with_target(true)
+        // 컨테이너 로그(파일·수집기)에 색 코드가 섞이지 않게 터미널일 때만 색을 쓴다.
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
         .init();
     let db = Arc::new(open(data_dir)?);
     let runtime = tokio::runtime::Runtime::new()?;

@@ -456,6 +456,10 @@ async fn log_request(matched: Option<MatchedPath>, req: Request<Body>, next: Nex
     let method = req.method().clone();
     let request_bytes = req.body().size_hint().exact();
     let response = next.run(req).await;
+    // 상태 확인(컨테이너가 30초마다 부른다)은 남기지 않는다. 실패만 남긴다.
+    if kind == path::HEALTH && response.status().is_success() {
+        return response;
+    }
     let who = response.extensions().get::<Authed>();
     let error = response.extensions().get::<ErrorCode>();
     tracing::info!(

@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { commands } from "../bindings";
 import type { Tone } from "../format";
+import { t } from "../i18n/index.ts";
 import { capturedHotkey, captureSession, hotkeyRecordingText } from "./logic";
 import type { RowNote } from "./prefsLogic";
 import { Row } from "./ui";
@@ -57,7 +58,7 @@ export function useHotkeyRecording({
 export function HotkeyRecorder({
   onKeys,
   onNone,
-  label = "단축키 바꾸기",
+  label = t().common.hotkey.change,
 }: {
   onKeys: (keys: string) => Promise<void>;
   onNone?: () => Promise<void>;
@@ -69,7 +70,7 @@ export function HotkeyRecorder({
       <div className="actions">
         {recorder.recording ? (
           <button type="button" className="secondary" onClick={recorder.stop}>
-            그만두기
+            {t().common.hotkey.stop}
           </button>
         ) : (
           <button type="button" className="secondary" onClick={recorder.start}>
@@ -151,11 +152,11 @@ export function KeycapRow({
       <button
         type="button"
         className={recorder.recording ? "keycap recording" : shown ? "keycap" : "keycap empty"}
-        aria-label={recorder.recording ? `${label} 기록 그만두기` : `${label} 단축키 ${spoken}, 눌러서 바꾸기`}
+        aria-label={recorder.recording ? t().common.hotkey.stopLabel(label) : t().common.hotkey.changeLabel(label, spoken)}
         aria-describedby={live}
         onClick={recorder.recording ? recorder.stop : recorder.start}
       >
-        {recorder.recording ? "키를 누르세요…" : shown ? <kbd>{shown}</kbd> : empty}
+        {recorder.recording ? t().common.hotkey.pressKeys : shown ? <kbd>{shown}</kbd> : empty}
       </button>
     </Row>
   );

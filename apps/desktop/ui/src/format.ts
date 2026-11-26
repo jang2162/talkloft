@@ -10,6 +10,7 @@ import type {
   NotReadyReason,
   TodoItem,
 } from "./bindings";
+import { t } from "./i18n/index.ts";
 
 // 화면 문구와 표시를 정하는 순수 함수. `*.test.ts` 가 `node --test` 로 시험한다(값을 가져오는 import 는 `.ts` 를 붙인다).
 
@@ -411,23 +412,13 @@ export function keyLabel(keys: string, mac: boolean): string {
       const known = KEY_NAMES[name.toLowerCase()];
       const label = known ? known[mac ? 0 : 1] : name.length === 1 ? name.toUpperCase() : name;
       if (!side) return label;
-      return `${side[1] === "right" ? "오른쪽" : "왼쪽"} ${label}`;
+      const sides = t().prefs.keySide;
+      return `${side[1] === "right" ? sides.right : sides.left} ${label}`;
     })
     .join(" + ");
 }
 
 /** 녹음 단축키 방식(hotkeys-profiles.md 「녹음 방식」). */
 export function modeLabel(mode: string): string {
-  switch (mode) {
-    case "hybrid":
-      return "누른 채 말하거나(0.5초 이상), 짧게 눌러 켜고 다시 눌러 끄기";
-    case "push_to_talk":
-      return "누르는 동안 녹음";
-    case "toggle":
-      return "한 번 눌러 시작, 다시 눌러 끝";
-    case "double_tap":
-      return "빠르게 두 번 눌러 시작하고, 다시 두 번 눌러 끝";
-    default:
-      return mode;
-  }
+  return t().prefs.modes[mode] ?? mode;
 }

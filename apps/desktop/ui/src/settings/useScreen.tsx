@@ -3,6 +3,7 @@ import { commands, events, type CommandError, type Saved, type ScreenEdit, type 
 import { fromResult, type Load } from "./logic";
 import { rowFeedback } from "./prefsLogic";
 import { savedMessage } from "./screen";
+import { t } from "../i18n/index.ts";
 import { Badge } from "./shared";
 
 export type SaveResult = Saved | { status: "error"; error: CommandError };
@@ -82,5 +83,5 @@ export type RowResults = ReturnType<typeof useRowResults>;
 
 /** 앱 기본값을 쓰는 칸의 표시. 저장된 값이면 아무것도 없다. */
 export function DefaultBadge({ origin }: { origin: "default" | "stored" }) {
-  return origin === "default" ? <Badge tone="info">기본값</Badge> : null;
+  return origin === "default" ? <Badge tone="info">{t().common.defaultBadge}</Badge> : null;
 }

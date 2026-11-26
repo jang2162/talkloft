@@ -1,5 +1,6 @@
 import { type ConfigReloaded, type HotkeyField, type Origin, ROUTES } from "../bindings.ts";
 import type { Tone } from "../format.ts";
+import { t } from "../i18n/index.ts";
 import type { IconName } from "../iconPaths.ts";
 import { hrefOf, type Route, type Section } from "./logic.ts";
 
@@ -11,30 +12,33 @@ export type NavItem = { section: NavSection; href: string; label: string; icon: 
 
 /**
  * 내비 네 묶음. 홈 묶음은 항목이 하나라 제목을 두지 않는다(시안). 설정 도우미는 내비에 없다 — 홈의 「설정 도우미 다시
- * 실행」과 준비 상태 할 일이 연다.
+ * 실행」과 준비 상태 할 일이 연다. 이름은 지금 화면 언어다(그릴 때마다 부른다).
  */
-export const NAV_GROUPS: { title: string | null; items: NavItem[] }[] = [
-  { title: null, items: [item("home", "홈", "home")] },
-  {
-    title: "받아쓰기",
-    // 플레이그라운드는 받아쓰기 묶음 끝이다(D-69 「자리와 구성」).
-    items: [
-      item("settings", "기본 설정", "sliders"),
-      item("profiles", "프로필", "users"),
-      item("dictionary", "사전", "book"),
-      item("playground", "플레이그라운드", "flask"),
-    ],
-  },
-  { title: "활동", items: [item("history", "기록", "clock"), item("stats", "통계", "chart")] },
-  {
-    title: "관리",
-    items: [
-      item("api_keys", "API 키", "key"),
-      item("transfer", "가져오기·내보내기", "swap"),
-      item("troubleshoot", "문제 해결", "wrench"),
-    ],
-  },
-];
+export function navGroups(): { title: string | null; items: NavItem[] }[] {
+  const nav = t().frame.nav;
+  return [
+    { title: null, items: [item("home", nav.home, "home")] },
+    {
+      title: nav.dictation,
+      // 플레이그라운드는 받아쓰기 묶음 끝이다(D-69 「자리와 구성」).
+      items: [
+        item("settings", nav.settings, "sliders"),
+        item("profiles", nav.profiles, "users"),
+        item("dictionary", nav.dictionary, "book"),
+        item("playground", nav.playground, "flask"),
+      ],
+    },
+    { title: nav.activity, items: [item("history", nav.history, "clock"), item("stats", nav.stats, "chart")] },
+    {
+      title: nav.manage,
+      items: [
+        item("api_keys", nav.apiKeys, "key"),
+        item("transfer", nav.transfer, "swap"),
+        item("troubleshoot", nav.troubleshoot, "wrench"),
+      ],
+    },
+  ];
+}
 
 function item(section: NavSection, label: string, icon: IconName): NavItem {
   return { section, href: hrefOf(ROUTES[section]), label, icon };
@@ -83,15 +87,11 @@ export type ReloadToast = { tone: Tone; text: string; details: string[]; sticky:
 export function reloadToast(reloaded: ConfigReloaded): ReloadToast | null {
   if (reloaded.source !== "outside") return null;
   const details = reloaded.messages;
+  const text = t().frame.toast;
   if (!reloaded.applied) {
-    return {
-      tone: "error",
-      text: "바뀐 설정에 오류가 있어 적용하지 않았어요. 마지막으로 정상이던 설정을 계속 써요.",
-      details,
-      sticky: true,
-    };
+    return { tone: "error", text: text.notApplied, details, sticky: true };
   }
-  return { tone: details.length ? "warn" : "ok", text: "바뀐 설정을 적용했어요.", details, sticky: details.length > 0 };
+  return { tone: details.length ? "warn" : "ok", text: text.applied, details, sticky: details.length > 0 };
 }
 
 /** 탭 줄의 키보드 이동(WAI-ARIA 탭 꼴). 옮길 탭의 번호, 이 키가 탭 이동이 아니면 `null`. */

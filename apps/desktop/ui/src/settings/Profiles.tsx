@@ -19,7 +19,7 @@ import {
 import { commandErrorText, keyLabel, modeLabel } from "../format";
 import { KeycapRow } from "./HotkeyRecorder";
 import { downloadView } from "./logic";
-import { RECORD_MODE_SPLIT } from "./prefsLogic";
+import { recordModeSplit } from "./prefsLogic";
 import {
   altArrowMove,
   copyName,
@@ -37,7 +37,7 @@ import {
   wordsCommit,
 } from "./profilesLogic";
 import {
-  API_TRANSMISSION_TEXT,
+  apiTransmissionText,
   apiTransmissionNotice,
   appChoices,
   appLabel,
@@ -45,7 +45,7 @@ import {
   hotkeyOverrideText,
   localOnThisDevice,
   localTransmissionText,
-  LOW_MEMORY_TEXT,
+  lowMemoryText,
   lowMemoryWarning,
   PROFILE_LANGUAGES,
   PROFILE_LLM_METHODS,
@@ -55,7 +55,7 @@ import {
   profileEffectiveMethod,
   profileLanguageChoice,
   profileLlmMethodLabel,
-  PROFILE_SPEECH_MODES,
+  profileSpeechModes,
   profileModelDimmed,
   profileModelNeedsDownload,
   profileModelNote,
@@ -856,7 +856,7 @@ function TargetTab({
           {profile.hotkey && (
             <Split
               label="전용 단축키 녹음 방식"
-              options={RECORD_MODE_SPLIT}
+              options={recordModeSplit()}
               value={profile.hotkey_mode}
               onChange={(mode) => void save("hotkey_mode", { kind: "set_hotkey_mode", id, mode })}
             />
@@ -912,13 +912,13 @@ function DictationTab({
       >
         <Split
           label="STT 방식"
-          options={PROFILE_SPEECH_MODES.map((m) => ({ value: m.value ?? FOLLOW, label: m.label }))}
+          options={profileSpeechModes().map((m) => ({ value: m.value ?? FOLLOW, label: m.label }))}
           value={speech}
           onChange={(next) =>
             void save("stt_mode", {
               kind: "set_stt_mode",
               id,
-              mode: next === FOLLOW ? null : (next as NonNullable<(typeof PROFILE_SPEECH_MODES)[number]["value"]>),
+              mode: next === FOLLOW ? null : (next as NonNullable<ReturnType<typeof profileSpeechModes>[number]["value"]>),
             })
           }
         />
@@ -1018,10 +1018,10 @@ function CleanupTab({
         below={
           <>
             {lowMemoryWarning(effective, below, localOnThisDevice(view.llm)) && (
-              <div className="row-error tone-text tone-warn">{LOW_MEMORY_TEXT}</div>
+              <div className="row-error tone-text tone-warn">{lowMemoryText()}</div>
             )}
             {localText && <div className="row-error hint">{localText}</div>}
-            {apiTransmissionNotice(effective) && <div className="row-error hint">{API_TRANSMISSION_TEXT}</div>}
+            {apiTransmissionNotice(effective) && <div className="row-error hint">{apiTransmissionText()}</div>}
           </>
         }
       >

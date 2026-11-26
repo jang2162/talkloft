@@ -28,47 +28,47 @@ import type {
   SpeechMode,
 } from "../bindings.ts";
 import { commandErrorText, keyLabel, type Tone } from "../format.ts";
+import { t } from "../i18n/index.ts";
 
 // 설정 화면(config.md 「1단계 설정 화면」·「설정 화면: 정리 방식(LLM)」)의 상태 → 문구. `screen.test.ts` 가 시험한다.
 
 // --- 칸 문구 ---------------------------------------------------------------------------------
 
 /** hotkeys-profiles.md 「전역 단축키 목록」의 설명을 줄인 이름. */
-export const HOTKEY_TITLES: Record<HotkeyName, string> = {
-  record: "녹음",
-  cancel: "녹음·처리 취소",
-  paste_last: "마지막 결과 다시 붙여넣기",
-  retry_last: "마지막 발화 다시 처리",
-  fix_last: "마지막 결과 고치기",
-  edit_selection: "선택 텍스트 고치기",
-};
+export function hotkeyTitles(): Record<HotkeyName, string> {
+  return t().prefs.hotkeyTitles;
+}
 
 export function hotkeyText(field: HotkeyField, mac: boolean): string {
-  return field.keys == null ? "없음" : keyLabel(field.keys, mac);
+  return field.keys == null ? t().common.none : keyLabel(field.keys, mac);
 }
 
 export const MODES = ["hybrid", "push_to_talk", "toggle", "double_tap"] as const;
 
-/** 화면에서 고르는 언어(config.md 「1단계 설정 화면」). `null` 은 자동 감지. */
-export const LANGUAGES: { value: string | null; label: string }[] = [
-  { value: "ko", label: "한국어" },
-  { value: "en", label: "영어" },
-  { value: null, label: "자동 감지" },
-];
+/** 화면에서 고르는 받아쓰기 언어(config.md 「1단계 설정 화면」). `null` 은 자동 감지. */
+export function languages(): { value: string | null; label: string }[] {
+  const text = t().prefs.languages;
+  return [
+    { value: "ko", label: text.ko },
+    { value: "en", label: text.en },
+    { value: null, label: text.auto },
+  ];
+}
 
 export function languageLabel(value: string | null): string {
-  return LANGUAGES.find((l) => l.value === value)?.label ?? value ?? "자동 감지";
+  return languages().find((l) => l.value === value)?.label ?? value ?? t().prefs.languages.auto;
 }
 
 /** 입력 장치 고르기. `default` 는 시스템 기본 장치이고, 저장된 장치가 지금 없으면 끝에 「연결 안 됨」으로 둔다. */
 export function deviceOptions(devices: InputDevice[], configured: string): { value: string; label: string }[] {
+  const text = t().prefs;
   const system = devices.find((d) => d.is_default);
   const options = [
-    { value: "default", label: system ? `시스템 기본 장치 (${system.name})` : "시스템 기본 장치" },
+    { value: "default", label: system ? text.systemDeviceNamed(system.name) : text.systemDevice },
     ...devices.map((d) => ({ value: d.name, label: d.name })),
   ];
   if (!options.some((o) => o.value === configured)) {
-    options.push({ value: configured, label: `${configured} (연결 안 됨)` });
+    options.push({ value: configured, label: text.disconnected(configured) });
   }
   return options;
 }
@@ -85,15 +85,16 @@ export function savedMessage(result: Saved | { status: "error"; error: CommandEr
   tone: Tone;
   details: string[];
 } {
+  const text = t().common;
   switch (result.status) {
     case "saved":
       return result.warnings.length
-        ? { text: "저장했어요. 확인할 것이 있어요.", tone: "warn", details: result.warnings }
-        : { text: "저장했어요.", tone: "ok", details: [] };
+        ? { text: text.savedWithWarnings, tone: "warn", details: result.warnings }
+        : { text: text.saved, tone: "ok", details: [] };
     case "rejected":
-      return { text: "저장하지 않았어요.", tone: "error", details: result.errors.map(fieldErrorText) };
+      return { text: text.notSaved, tone: "error", details: result.errors.map(fieldErrorText) };
     case "error":
-      return { text: `저장하지 못했어요: ${commandErrorText(result.error)}`, tone: "error", details: [] };
+      return { text: text.saveFailed(commandErrorText(result.error)), tone: "error", details: [] };
   }
 }
 
@@ -225,17 +226,15 @@ export function contentDebugView(status: ContentDebugStatus): {
 // --- 정리 방식(LLM) (config.md 「설정 화면: 정리 방식(LLM)」, D-48) ----------------------------------------
 
 /** 방식 네 가지. 순서는 설계 표 그대로다. */
-export const LLM_METHODS: { value: LlmMethod; label: string }[] = [
-  { value: "api_then_local", label: "API 먼저, 실패하면 로컬" },
-  { value: "local_only", label: "로컬만" },
-  { value: "api_only", label: "API만" },
-  { value: "no_llm", label: "LLM 없이 (사전 치환까지)" },
-];
+export function llmMethods(): { value: LlmMethod; label: string }[] {
+  const text = t().prefs.cleanup.methods;
+  return (["api_then_local", "local_only", "api_only", "no_llm"] as const).map((value) => ({ value, label: text[value] }));
+}
 
 /** 저장된 체인이 넷과 다르면(`null`) 「사용자 지정」과 그 체인. */
 export function llmMethodLabel(method: LlmMethod | null, chain: string[]): string {
-  if (method == null) return `사용자 지정 (${chainText(chain)})`;
-  return LLM_METHODS.find((m) => m.value === method)?.label ?? method;
+  if (method == null) return t().prefs.cleanup.custom(chainText(chain));
+  return llmMethods().find((m) => m.value === method)?.label ?? method;
 }
 
 export function chainText(chain: string[]): string {
@@ -254,7 +253,9 @@ export function llmFieldDimmed(method: LlmMethod | null, field: "api" | "local")
   return field === "api" ? !usesApi(method) : !usesLocal(method);
 }
 
-export const LOW_MEMORY_TEXT = "메모리가 권장 사양(24GB)보다 작아 다른 앱이 느려질 수 있어요.";
+export function lowMemoryText(): string {
+  return t().prefs.cleanup.lowMemory;
+}
 
 /**
  * D-46 메모리 경고: 방식이 로컬을 쓰고(「API 먼저」·「로컬만」) 자체 서버 주소가 없거나 루프백이고(D-55 — 내 서버로 보내면
@@ -280,10 +281,13 @@ export function localTransmissionText(
   llm: { local_base_url: string | null; local_loopback: boolean; local_host: string | null },
 ): string | null {
   if (!usesLocal(method) || localOnThisDevice(llm)) return null;
-  return `받아쓴 텍스트가 ${llm.local_host ?? "자체 서버"}로 전송돼요. 목소리는 가지 않아요.`;
+  const text = t().prefs.cleanup;
+  return text.localSentTo(llm.local_host ?? text.localFallbackHost);
 }
 
-export const API_TRANSMISSION_TEXT = "받아쓴 텍스트가 Anthropic으로 전송돼요. 목소리는 가지 않아요.";
+export function apiTransmissionText(): string {
+  return t().prefs.cleanup.apiSent;
+}
 
 /** 방식이 API 를 쓰면 전송 안내(첫 실행 안내 1단계와 같은 표현). */
 export function apiTransmissionNotice(method: LlmMethod | null): boolean {
@@ -292,25 +296,12 @@ export function apiTransmissionNotice(method: LlmMethod | null): boolean {
 
 /** 이 칸을 따르지 않는 프로필 한 줄. */
 export function profileLlmText(profile: ProfileLlmView): string {
-  if (!profile.cleanup) return `${profile.name}: 정리 안 함`;
+  if (!profile.cleanup) return t().prefs.cleanup.profileOff(profile.name);
   return `${profile.name}: ${chainText(profile.chain ?? [])}`;
 }
 
 export function modelListFailureText(reason: ModelListFailure): string {
-  switch (reason) {
-    case "invalid_url":
-      return "주소가 http:// 나 https:// 로 시작하는 주소가 아니에요";
-    case "timeout":
-      return "2초 안에 응답하지 않았어요";
-    case "connect":
-      return "서버가 켜져 있지 않아요";
-    case "status":
-      return "서버가 모델 목록을 주지 않았어요";
-    case "not_openai_compatible":
-      return "OpenAI 호환 서버의 응답이 아니에요";
-    case "request":
-      return "요청이 실패했어요";
-  }
+  return t().prefs.cleanup.listFailure[reason];
 }
 
 /** 「찾기」 결과: 응답한 서버와, 하나도 없는지. */
@@ -328,10 +319,13 @@ export function foundServers(probes: LocalServerProbe[]): {
  * 「찾기」로 못 찾았을 때 보일 설치 안내 링크. 누르면 백엔드가 고정 주소를 기본 브라우저로 연다(`openLocalServerInstall`) —
  * 화면은 어느 서버인지만 넘긴다.
  */
-export const LOCAL_SERVER_INSTALL: { server: LocalServerInstall; name: string }[] = [
-  { server: "ollama", name: "Ollama 내려받기" },
-  { server: "lm_studio", name: "LM Studio 내려받기" },
-];
+export function localServerInstall(): { server: LocalServerInstall; name: string }[] {
+  const text = t().prefs.cleanup.install;
+  return [
+    { server: "ollama", name: text.ollama },
+    { server: "lm_studio", name: text.lm_studio },
+  ];
+}
 
 /**
  * 「정리 방식」 묶음을 열 때(또는 다른 곳에서 설정이 바뀌어 다시 읽을 때) 저장된 주소의 모델 목록을 읽을지. 방식이 로컬을
@@ -508,20 +502,18 @@ export function profileModelNeedsDownload(stt: ProfileView["stt"]): boolean {
 // --- 음성 인식(STT) 방식 (D-55) ------------------------------------------------------------------
 
 /** 화면의 방식 셋(config.md 「설정 화면: 음성 인식(STT) 방식」). */
-export const SPEECH_MODES: { value: SpeechMode; label: string }[] = [
-  { value: "local", label: "이 기기만" },
-  { value: "remote_first", label: "원격 먼저, 실패하면 이 기기" },
-  { value: "remote_only", label: "원격만" },
-];
+export function speechModes(): { value: SpeechMode; label: string }[] {
+  const text = t().prefs.speech.modes;
+  return (["local", "remote_first", "remote_only"] as const).map((value) => ({ value, label: text[value] }));
+}
 
 /** 프로필 편집의 방식 칸: 「기본 방식 따름」(`null`, 키를 지운다)과 셋. */
-export const PROFILE_SPEECH_MODES: { value: SpeechMode | null; label: string }[] = [
-  { value: null, label: "기본 방식 따름" },
-  ...SPEECH_MODES,
-];
+export function profileSpeechModes(): { value: SpeechMode | null; label: string }[] {
+  return [{ value: null, label: t().prefs.speech.followDefault }, ...speechModes()];
+}
 
 export function speechModeLabel(mode: SpeechMode): string {
-  return SPEECH_MODES.find((m) => m.value === mode)?.label ?? mode;
+  return speechModes().find((m) => m.value === mode)?.label ?? mode;
 }
 
 export const usesRemote = (mode: SpeechMode) => mode !== "local";
@@ -540,13 +532,19 @@ export function speechTransmissionText(
   remote: Pick<RemoteSttView, "loopback" | "host" | "vocabulary"> | null,
 ): string | null {
   if (!usesRemote(mode) || !remote) return null;
-  if (remote.loopback) return "이 기기의 서버로 보내요. 오디오가 기기 밖으로 나가지 않아요.";
-  const what = remote.vocabulary ? "말한 오디오와 사전 용어·앞 문장" : "말한 오디오와 앞 문장";
-  return `${what}이 ${remote.host ?? "원격 서버"}로 전송돼요.`;
+  const text = t().prefs.speech;
+  if (remote.loopback) return text.loopback;
+  const what = remote.vocabulary ? text.sentWithTerms : text.sent;
+  return text.sentTo(what, remote.host ?? text.remoteFallbackHost);
 }
 
-export const REMOTE_FIRST_NO_MODEL_TEXT = "이 기기 모델을 받지 않아 원격이 실패하면 받아쓰지 못해요.";
-export const REMOTE_ONLY_MODEL_TEXT = "원격만 쓰는 동안은 이 모델을 쓰지 않아요.";
+export function remoteFirstNoModelText(): string {
+  return t().prefs.speech.remoteFirstNoModel;
+}
+
+export function remoteOnlyModelText(): string {
+  return t().prefs.speech.remoteOnlyModel;
+}
 
 /** 「원격 먼저」인데 이 기기 모델(`stt.default`)을 받지 않았다: 안내와 받기 단추. 판정하지 못했으면(`null`) 보이지 않는다. */
 export function remoteFirstWithoutModel(mode: SpeechMode, defaultModelReady: boolean | null): boolean {
@@ -555,32 +553,33 @@ export function remoteFirstWithoutModel(mode: SpeechMode, defaultModelReady: boo
 
 /** 기본 방식 칸 아래 자기 방식 프로필 한 줄. */
 export function profileSpeechText(profile: ProfileSpeechView): string {
-  return `${profile.name}: ${speechModeLabel(profile.mode)}`;
+  return t().prefs.speech.profileLine(profile.name, speechModeLabel(profile.mode));
 }
 
 /** 연결 확인 결과 문구(config.md 「설정 화면: 음성 인식(STT) 방식」의 분류). */
 export function remoteCheckText(check: RemoteCheck): { tone: Tone; text: string } {
+  const text = t().prefs.speech;
   switch (check.kind) {
     case "connected":
-      return { tone: "ok", text: `연결됐어요 (${(check.elapsed_ms / 1000).toFixed(1)}초)` };
+      return { tone: "ok", text: text.connected((check.elapsed_ms / 1000).toFixed(1)) };
     case "auth_failed":
-      return { tone: "error", text: `인증에 실패했어요 (${check.status}). 키 사용과 API 키를 확인해 주세요.` };
+      return { tone: "error", text: text.authFailed(check.status) };
     case "not_found":
-      return { tone: "error", text: "경로가 없어요 (404). 주소에 /v1 까지 적었는지 확인해 주세요." };
+      return { tone: "error", text: text.notFound };
     case "server_error":
-      return { tone: "error", text: `서버 오류예요 (${check.status}).` };
+      return { tone: "error", text: text.serverError(check.status) };
     case "connect_failed":
-      return { tone: "error", text: "연결하지 못했어요. 주소와 서버가 켜져 있는지 확인해 주세요." };
+      return { tone: "error", text: text.connectFailed };
     case "timed_out":
-      return { tone: "error", text: "시간 안에 답이 없어요 (20초)." };
+      return { tone: "error", text: text.timedOut };
     case "malformed_response":
-      return { tone: "error", text: "응답 모양이 달라요. OpenAI 전사 API 형식의 서버인지 확인해 주세요." };
+      return { tone: "error", text: text.malformed };
     case "missing_key":
-      return { tone: "error", text: "키가 없어요. 「API 키」에서 remote-stt 키를 넣어 주세요." };
+      return { tone: "error", text: text.missingKey };
     case "invalid_address":
-      return { tone: "error", text: "주소가 http:// 나 https:// 로 시작하는 주소가 아니에요." };
+      return { tone: "error", text: text.invalidAddress };
     case "not_configured":
-      return { tone: "warn", text: "원격 서버 주소와 모델을 먼저 저장해 주세요." };
+      return { tone: "warn", text: text.notConfigured };
   }
 }
 
@@ -595,7 +594,7 @@ export function profileModelNote(stt: ProfileView["stt"]): string | null {
     case "remote_first":
       return REMOTE_FALLBACK_MODEL_TEXT;
     case "remote_only":
-      return REMOTE_ONLY_MODEL_TEXT;
+      return remoteOnlyModelText();
     case "local":
       return stt.loads_another_model ? LOADS_ANOTHER_MODEL_TEXT : null;
   }

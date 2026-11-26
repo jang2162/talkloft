@@ -1,5 +1,6 @@
 import type { StatsRange } from "../bindings.ts";
 import type { Tone } from "../format.ts";
+import { formatNumber } from "../i18n/index.ts";
 
 // 「통계」 탭의 순수 함수: 보고서 타입, 기간 선택, 증감 문구, 차트 칸·눈금 계산, 품질 타일, 말투 안내.
 // `statsLogic.test.ts` 가 시험한다. 보고서는 core `stats::StatsReport` 의 JSON(`talkloft stats --json` 과 같다)이다.
@@ -320,8 +321,8 @@ export function barsDescription(days: Day[], profileName: (id: string | null) =>
   if (days.length === 0) return "값이 없어요";
   return days
     .map((d) => {
-      const parts = d.by_profile.map((p) => `${profileName(p.profile_id)} ${p.chars.toLocaleString("en-US")}`);
-      return `${d.date}: ${d.chars.toLocaleString("en-US")}자${parts.length ? `(${parts.join(", ")})` : ""}`;
+      const parts = d.by_profile.map((p) => `${profileName(p.profile_id)} ${formatNumber(p.chars)}`);
+      return `${d.date}: ${formatNumber(d.chars)}자${parts.length ? `(${parts.join(", ")})` : ""}`;
     })
     .join("; ");
 }

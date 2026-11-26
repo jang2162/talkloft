@@ -1,6 +1,7 @@
 import { type InputHTMLAttributes, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import type { Origin } from "../bindings";
 import type { Tone } from "../format";
+import { t } from "../i18n/index.ts";
 import { isChanged, navCountText, type ReloadToast, SAVED_CHECK_MS, tabKeyTarget } from "./frame";
 import { Icon } from "../Icon";
 import type { IconName } from "../iconPaths";
@@ -23,7 +24,7 @@ export function NavCount({ count, label }: { count: number | null | undefined; l
     <span className="nav-count">
       <span aria-hidden="true">{text}</span>
       <span className="visually-hidden">
-        {label} {count}개
+        {t().common.navCount(label, count ?? 0)}
       </span>
     </span>
   );
@@ -179,10 +180,10 @@ export function ChangedMark({ origin, onReset, field }: { origin: Origin; onRese
   if (!isChanged(origin)) return null;
   return (
     <>
-      <span className="changed-dot" title="기본값에서 바뀜">
-        <span className="visually-hidden">바뀜</span>
+      <span className="changed-dot" title={t().common.changedTitle}>
+        <span className="visually-hidden">{t().common.changed}</span>
       </span>
-      <IconButton icon="reset" label={`${field} 기본값으로 되돌리기`} onClick={onReset} />
+      <IconButton icon="reset" label={t().common.resetField(field)} onClick={onReset} />
     </>
   );
 }
@@ -249,7 +250,7 @@ export function SavedCheck({ at }: { at: number | null }) {
       {visible && (
         <>
           <Icon name="check" />
-          저장됨
+          {t().common.savedCheck}
         </>
       )}
     </span>
@@ -377,7 +378,7 @@ export function Toast({ toast, onClose }: { toast: ReloadToast | null; onClose: 
           <div className="toast-head">
             <Icon name={toast.tone === "ok" ? "check" : "alert"} className="toast-icon" />
             <span>{toast.text}</span>
-            <IconButton icon="x" label="알림 닫기" onClick={onClose} />
+            <IconButton icon="x" label={t().common.closeNotice} onClick={onClose} />
           </div>
           {toast.details.length > 0 && <pre>{toast.details.join("\n")}</pre>}
         </div>

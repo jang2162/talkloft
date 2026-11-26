@@ -13,7 +13,6 @@ import {
   downloadView,
   fromResult,
   capturedHotkey,
-  HOTKEY_RECORDING_TEXT,
   hotkeyRecordingText,
   captureSession,
   commandGate,
@@ -369,7 +368,10 @@ test("단축키 기록의 「없음」: 기록 중 Delete 는 「없음」 저�
   assert.deepEqual(capturedHotkey({ status: "ok", data: { kind: "none" } }), { none: true });
   assert.match(hotkeyRecordingText(true), /Delete/);
   assert.doesNotMatch(hotkeyRecordingText(false), /Delete/);
-  assert.equal(hotkeyRecordingText(false), HOTKEY_RECORDING_TEXT);
+  assert.equal(
+    hotkeyRecordingText(false),
+    "새 단축키를 누르세요. 수정 키만 쓰려면 눌렀다 떼면 돼요. Esc 를 누르면 그만둬요.",
+  );
 });
 
 test("단축키 기록: 화면을 떠나면 멈추고 늦게 온 결과를 버린다", async () => {

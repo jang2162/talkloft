@@ -9,6 +9,7 @@ import {
   type SpeechEdit,
 } from "../bindings";
 import { commandErrorText, modeLabel } from "../format";
+import { t } from "../i18n/index.ts";
 import { CleanupTab } from "./Cleanup";
 import { KeycapRow } from "./HotkeyRecorder";
 import { fromResult, type Load } from "./logic";
@@ -19,10 +20,10 @@ import {
   languageSplit,
   levelPreviewController,
   micPreviewWanted,
-  RECORD_MODE_SPLIT,
+  recordModeSplit,
   LEVEL_PREVIEW_QUEUE,
 } from "./prefsLogic";
-import { deviceOptions, HOTKEY_TITLES, hotkeyText } from "./screen";
+import { deviceOptions, hotkeyText, hotkeyTitles } from "./screen";
 import { ErrorState, Header, isMac, Loading } from "./shared";
 import { SpeechTab } from "./SpeechInput";
 import { Group, Icon, Row, Split, TabPanel, Tabs } from "./ui";
@@ -30,11 +31,14 @@ import { type RowResults, type SaveResult, useRowResults, useScreen } from "./us
 
 type PrefsTab = "input" | "speech" | "cleanup";
 
-const TABS: { id: PrefsTab; label: string }[] = [
-  { id: "input", label: "입력" },
-  { id: "speech", label: "음성 인식" },
-  { id: "cleanup", label: "정리" },
-];
+function tabs(): { id: PrefsTab; label: string }[] {
+  const text = t().prefs.tabs;
+  return [
+    { id: "input", label: text.input },
+    { id: "speech", label: text.speech },
+    { id: "cleanup", label: text.cleanup },
+  ];
+}
 
 /** 칸 하나를 저장하고 그 결과를 칸에 둔다. */
 export type Store<E> = (field: string, edit: E) => Promise<SaveResult>;
@@ -49,7 +53,8 @@ export function Preferences() {
   const { load, read, save, apply } = useScreen();
   const results = useRowResults();
   const [tab, setTab] = useState<PrefsTab>("input");
-  if (load.state === "loading") return <Loading label="설정을 읽는 중이에요" />;
+  const text = t().prefs;
+  if (load.state === "loading") return <Loading label={text.reading} />;
   if (load.state === "error") return <ErrorState message={load.message} onRetry={read} />;
   const view = load.data;
   const store: Store<ScreenEdit> = (field, edit) =>
@@ -68,8 +73,8 @@ export function Preferences() {
 
   return (
     <section className="prefs">
-      <Header title="기본 설정">바꾸면 바로 저장돼요. 프로필이 없는 앱에 쓰는 값이에요.</Header>
-      <Tabs tabs={TABS} current={tab} onChange={setTab} label="기본 설정" idPrefix="prefs" />
+      <Header title={text.title}>{text.lede}</Header>
+      <Tabs tabs={tabs()} current={tab} onChange={setTab} label={text.title} idPrefix="prefs" />
       <TabPanel idPrefix="prefs" id={tab}>
         {tab === "input" && <InputTab view={view} store={store} results={results} />}
         {tab === "speech" && (
@@ -90,24 +95,25 @@ export function Preferences() {
 
 function InputTab({ view, store, results }: { view: ScreenView; store: Store<ScreenEdit>; results: RowResults }) {
   const run = (field: string, edit: ScreenEdit) => void store(field, edit);
+  const text = t().prefs.input;
   const mode = view.record_mode;
   const language = languageSplit(view.language.value);
   return (
     <>
-      <Group title="단축키">
+      <Group title={text.hotkeys}>
         {view.hotkeys.map((field) => (
           <HotkeyRow key={field.action} field={field} store={store} results={results} />
         ))}
         <Row
-          label="녹음 방식"
+          label={text.recordMode}
           hint={modeLabel(mode.value)}
           saved={results.saved("record_mode")}
           note={results.note("record_mode")}
-          changed={{ origin: mode.origin, onReset: () => run("record_mode", { kind: "reset", field: "record_mode" }), field: "녹음 방식" }}
+          changed={{ origin: mode.origin, onReset: () => run("record_mode", { kind: "reset", field: "record_mode" }), field: text.recordMode }}
         >
           <Split
-            label="녹음 방식"
-            options={RECORD_MODE_SPLIT}
+            label={text.recordMode}
+            options={recordModeSplit()}
             value={mode.value}
             onChange={(value) => run("record_mode", { kind: "set_record_mode", mode: value })}
           />
@@ -116,16 +122,20 @@ function InputTab({ view, store, results }: { view: ScreenView; store: Store<Scr
 
       <MicGroup view={view} store={store} results={results} />
 
-      <Group title="언어">
+      <Group title={text.language}>
         <Row
-          label="받아쓸 언어"
-          hint="한국어로 두면 섞인 영어 용어도 받아요"
+          label={text.dictationLanguage}
+          hint={text.dictationLanguageHint}
           saved={results.saved("language")}
           note={results.note("language")}
-          changed={{ origin: view.language.origin, onReset: () => run("language", { kind: "reset", field: "language" }), field: "받아쓸 언어" }}
+          changed={{
+            origin: view.language.origin,
+            onReset: () => run("language", { kind: "reset", field: "language" }),
+            field: text.dictationLanguage,
+          }}
         >
           <Split
-            label="받아쓸 언어"
+            label={text.dictationLanguage}
             options={language.options}
             value={language.value}
             onChange={(value) => run("language", { kind: "set_language", language: languageFromSplit(value) })}
@@ -133,9 +143,7 @@ function InputTab({ view, store, results }: { view: ScreenView; store: Store<Scr
         </Row>
       </Group>
 
-      <p className="hint">
-        앱별 단축키와 녹음 방식은 「프로필」에서 고쳐요. 그 밖의 단축키 설정은 「가져오기·내보내기」에서 내보내 고친 뒤 가져와요.
-      </p>
+      <p className="hint">{text.footer}</p>
     </>
   );
 }
@@ -146,21 +154,22 @@ function InputTab({ view, store, results }: { view: ScreenView; store: Store<Scr
  */
 function HotkeyRow({ field, store, results }: { field: HotkeyField; store: Store<ScreenEdit>; results: RowResults }) {
   const action = field.action;
-  const title = HOTKEY_TITLES[action];
+  const title = hotkeyTitles()[action];
+  const text = t();
   return (
     <KeycapRow
       label={title}
-      hint={action === "cancel" ? "녹음·처리 중에만 가로채요" : undefined}
+      hint={action === "cancel" ? text.prefs.input.cancelHint : undefined}
       shown={field.keys ? hotkeyText(field, isMac) : null}
       spoken={hotkeyText(field, isMac)}
       empty={
         field.origin === "default" ? (
           <>
             <Icon name="plus" />
-            단축키 정하기
+            {text.prefs.input.setHotkey}
           </>
         ) : (
-          "없음"
+          text.common.none
         )
       }
       saved={results.saved(action)}
@@ -183,10 +192,11 @@ function MicGroup({ view, store, results }: { view: ScreenView; store: Store<Scr
     void store("input_device", { kind: "set_input_device", name }).then((r) => {
       if (r.status === "saved") meter.restart();
     });
+  const text = t().prefs.input;
   return (
-    <Group title="마이크">
+    <Group title={text.mic}>
       <Row
-        label="녹음 장치"
+        label={text.device}
         saved={results.saved("input_device")}
         note={results.note("input_device")}
         changed={{
@@ -195,13 +205,13 @@ function MicGroup({ view, store, results }: { view: ScreenView; store: Store<Scr
             void store("input_device", { kind: "reset", field: "input_device" }).then((r) => {
               if (r.status === "saved") meter.restart();
             }),
-          field: "녹음 장치",
+          field: text.device,
         }}
       >
-        {devices.state === "loading" && <Loading label="장치를 찾는 중이에요" />}
+        {devices.state === "loading" && <Loading label={text.findingDevices} />}
         {devices.state === "error" && <ErrorState message={devices.message} onRetry={readDevices} />}
         {devices.state === "ready" && (
-          <select aria-label="녹음 장치" value={configured} onChange={(e) => pick(e.target.value)}>
+          <select aria-label={text.device} value={configured} onChange={(e) => pick(e.target.value)}>
             {deviceOptions(devices.data.devices, configured).map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
@@ -211,8 +221,8 @@ function MicGroup({ view, store, results }: { view: ScreenView; store: Store<Scr
         )}
       </Row>
       <Row
-        label="지금 들리는 소리"
-        hint={meter.paused ? "창을 다시 누르면 마이크를 열어요" : "말해 보면 막대가 움직여요"}
+        label={text.levelLabel}
+        hint={meter.paused ? text.levelPaused : text.levelHint}
         note={meter.error ? { text: meter.error, tone: "error", details: [] } : null}
       >
         <LevelBars levels={meter.levels} />
@@ -285,7 +295,7 @@ export function LevelBars({ levels }: { levels: number[] }) {
     <div
       className="level-bars"
       role="meter"
-      aria-label="마이크 음량"
+      aria-label={t().prefs.input.levelMeter}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(peak * 100)}

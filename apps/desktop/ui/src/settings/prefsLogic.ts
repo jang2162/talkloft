@@ -1,6 +1,7 @@
 import type { CatalogChoice, CommandError, HotkeyName, KeysChanged, PillState, Saved, SpeechMode } from "../bindings.ts";
 import { bytes, type Tone } from "../format.ts";
-import { LANGUAGES, savedMessage } from "./screen.ts";
+import { t } from "../i18n/index.ts";
+import { languages, savedMessage } from "./screen.ts";
 
 // 「기본 설정」 3탭(config.md 「1단계 설정 화면」, D-68 「기본 설정」)의 상태 → 칸 표시. `prefsLogic.test.ts` 가 시험한다.
 
@@ -40,27 +41,34 @@ export function hotkeyAllowsNone(action: HotkeyName): boolean {
  * 녹음 방식 넷(D-16, hotkeys-profiles.md 「녹음 단축키 동작 방식」). 꼴은 config.md 「1단계 설정 화면」 녹음 방식 문단을 따른다.
  * hybrid 는 「누르고 있기」와 「켜고 끄기」를 함께 하는 방식이라 「둘 다」라 부른다(작성자 판단).
  */
-export const RECORD_MODE_SPLIT: { value: string; label: string }[] = [
-  { value: "hybrid", label: "둘 다" },
-  { value: "push_to_talk", label: "누르고 있기" },
-  { value: "toggle", label: "켜고 끄기" },
-  { value: "double_tap", label: "두 번 탭" },
-];
+export function recordModeSplit(): { value: string; label: string }[] {
+  const text = t().prefs.modeSplit;
+  return [
+    { value: "hybrid", label: text.hybrid },
+    { value: "push_to_talk", label: text.push_to_talk },
+    { value: "toggle", label: text.toggle },
+    { value: "double_tap", label: text.double_tap },
+  ];
+}
 
-/** 음성 인식 기본 방식 셋의 분할 버튼 이름. 긴 이름(`SPEECH_MODES`)은 고른 방식의 설명으로 라벨 아래에 보인다. */
-export const SPEECH_MODE_SPLIT: { value: SpeechMode; label: string }[] = [
-  { value: "local", label: "이 기기만" },
-  { value: "remote_first", label: "원격 먼저" },
-  { value: "remote_only", label: "원격만" },
-];
+/** 음성 인식 기본 방식 셋의 분할 버튼 이름. 긴 이름(`speechModes`)은 고른 방식의 설명으로 라벨 아래에 보인다. */
+export function speechModeSplit(): { value: SpeechMode; label: string }[] {
+  const text = t().prefs.speech.modeSplit;
+  return [
+    { value: "local", label: text.local },
+    { value: "remote_first", label: text.remote_first },
+    { value: "remote_only", label: text.remote_only },
+  ];
+}
 
 /** 분할 버튼은 문자열 값만 다룬다. 「자동 감지」(`null`)를 이 값으로 오간다. */
 export const LANGUAGE_AUTO = "auto";
 
 /** 언어 분할 버튼: 한국어·영어·자동 감지. 가져온 다른 값(`ja` 등)은 그대로 보이고 끝에 남는다(config.md 「1단계 설정 화면」). */
 export function languageSplit(value: string | null): { value: string; options: { value: string; label: string }[] } {
-  const options = LANGUAGES.map((l) => ({ value: l.value ?? LANGUAGE_AUTO, label: l.label }));
-  if (value != null && !LANGUAGES.some((l) => l.value === value)) options.push({ value, label: value });
+  const list = languages();
+  const options = list.map((l) => ({ value: l.value ?? LANGUAGE_AUTO, label: l.label }));
+  if (value != null && !list.some((l) => l.value === value)) options.push({ value, label: value });
   return { value: value ?? LANGUAGE_AUTO, options };
 }
 
@@ -73,7 +81,8 @@ export function languageFromSplit(value: string): string | null {
  * 기기용」, 없으면 두지 않음, D-68). 「실험」은 D-68 이 문구를 정하지 않아 두지 않는다(작성자 판단, 지금 카탈로그에 없다).
  */
 export function modelCardLine(choice: CatalogChoice): string {
-  const line = choice.recommended === "default" ? "가장 정확해요" : choice.recommended === "low_spec" ? "저사양 기기용" : null;
+  const text = t().prefs.model;
+  const line = choice.recommended === "default" ? text.mostAccurate : choice.recommended === "low_spec" ? text.lowSpec : null;
   return [bytes(choice.size_bytes), line].filter(Boolean).join(" · ");
 }
 
@@ -91,7 +100,9 @@ export function modelCard(
   return {
     inUse,
     action,
-    language: choice.korean_and_english ? { label: "한·영", tone: "info" } : { label: "영어만", tone: "warn" },
+    language: choice.korean_and_english
+      ? { label: t().prefs.model.koreanAndEnglish, tone: "info" }
+      : { label: t().prefs.model.englishOnly, tone: "warn" },
   };
 }
 
@@ -104,11 +115,11 @@ export function keysChangedNote(changed: KeysChanged): { saved: boolean; note: R
   if (!changed.applied) {
     return {
       saved: true,
-      note: { text: "키는 바꿨지만 새 설정을 적용하지 못해 이전 설정을 계속 써요.", tone: "error", details: changed.messages },
+      note: { text: t().prefs.keysNotApplied, tone: "error", details: changed.messages },
     };
   }
   if (changed.messages.length) {
-    return { saved: true, note: { text: "키를 바꿨어요. 확인할 것이 있어요.", tone: "warn", details: changed.messages } };
+    return { saved: true, note: { text: t().prefs.keysWithWarnings, tone: "warn", details: changed.messages } };
   }
   return { saved: true, note: null };
 }

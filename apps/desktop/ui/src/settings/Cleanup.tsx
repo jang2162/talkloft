@@ -12,24 +12,25 @@ import {
   type ScreenEdit,
 } from "../bindings";
 import { commandErrorText } from "../format";
+import { t } from "../i18n/index.ts";
 import { KeyRow } from "./ApiKeys";
 import { commandGate, hrefOf } from "./logic";
 import type { Store } from "./Preferences";
 import { commitText } from "./prefsLogic";
 import {
-  API_TRANSMISSION_TEXT,
+  apiTransmissionText,
   apiTransmissionNotice,
   chainText,
   foundServers,
   listModelsOnOpen,
-  LLM_METHODS,
+  llmMethods,
   llmFieldDimmed,
   llmMethodLabel,
-  LOCAL_SERVER_INSTALL,
+  localServerInstall,
   localModelChoices,
   localOnThisDevice,
   localTransmissionText,
-  LOW_MEMORY_TEXT,
+  lowMemoryText,
   lowMemoryWarning,
   profileLlmText,
 } from "./screen";
@@ -56,31 +57,32 @@ export function CleanupTab({ llm, store, results }: { llm: LlmView; store: Store
   }, []);
   const method = llm.method;
   const localTransmission = localTransmissionText(method, llm);
+  const msg = t().prefs.cleanup;
   return (
     <>
-      <Group title="방식">
+      <Group title={msg.method}>
         <Row
-          label="정리 방식"
-          hint={method == null ? "가져오기로 넣은 체인이에요. 고르기 전까지 그대로 둬요." : undefined}
+          label={msg.cleanupMethod}
+          hint={method == null ? msg.customHint : undefined}
           saved={results.saved("llm_method")}
           note={results.note("llm_method")}
           below={
             <>
-              {lowMemoryWarning(method, below, localOnThisDevice(llm)) && <p className="callout tone-warn">{LOW_MEMORY_TEXT}</p>}
-              {apiTransmissionNotice(method) && <p className="hint">{API_TRANSMISSION_TEXT}</p>}
+              {lowMemoryWarning(method, below, localOnThisDevice(llm)) && <p className="callout tone-warn">{lowMemoryText()}</p>}
+              {apiTransmissionNotice(method) && <p className="hint">{apiTransmissionText()}</p>}
               {localTransmission && <p className="hint">{localTransmission}</p>}
             </>
           }
         >
           <select
-            aria-label="정리 방식"
+            aria-label={msg.cleanupMethod}
             value={method ?? CUSTOM}
             onChange={(e) => {
               if (e.target.value === CUSTOM) return;
               void store("llm_method", { kind: "set_llm_method", method: e.target.value as LlmMethod });
             }}
           >
-            {LLM_METHODS.map((m) => (
+            {llmMethods().map((m) => (
               <option key={m.value} value={m.value}>
                 {m.label}
               </option>
@@ -91,14 +93,14 @@ export function CleanupTab({ llm, store, results }: { llm: LlmView; store: Store
       </Group>
 
       <div className={llmFieldDimmed(method, "api") ? "dimmed" : undefined}>
-        <Group title="API (Anthropic)">
+        <Group title={msg.api}>
           <ApiModelRow llm={llm} store={store} results={results} />
           <ApiKeyRow llm={llm} />
         </Group>
       </div>
 
       <div className={llmFieldDimmed(method, "local") ? "dimmed" : undefined}>
-        <Group title="자체 서버 (이 기기나 내 서버)">
+        <Group title={msg.local}>
           <LocalRows llm={llm} method={method} store={store} results={results} />
         </Group>
       </div>
@@ -106,19 +108,22 @@ export function CleanupTab({ llm, store, results }: { llm: LlmView; store: Store
       {llm.profiles.length > 0 && (
         <div className="group-note">
           <p className="hint">
-            이 프로필은 위 방식을 따르지 않아요. 프로필의 정리 방식은 <a href={hrefOf(ROUTES.profiles)}>프로필</a>에서 고쳐요.
+            {msg.profilesBefore}
+            <a href={hrefOf(ROUTES.profiles)}>{msg.profilesLink}</a>
+            {msg.profilesAfter}
           </p>
-          <ul className="choices" aria-label="자기 체인을 가진 프로필">
+          <ul className="choices" aria-label={msg.profilesLabel}>
             {llm.profiles.map((p) => (
               <li key={p.id}>{profileLlmText(p)}</li>
             ))}
           </ul>
         </div>
       )}
-      <p className="hint">프롬프트·시간 제한·추론 정도·다른 제공자는 「가져오기·내보내기」에서 내보내 고친 뒤 가져와요.</p>
+      <p className="hint">{msg.footer}</p>
       <details className="hint">
-        <summary>자세히</summary>
-        지금 체인: <code>{chainText(llm.chain)}</code>
+        <summary>{msg.details}</summary>
+        {msg.currentChain}
+        <code>{chainText(llm.chain)}</code>
       </details>
     </>
   );
@@ -129,10 +134,11 @@ export function CleanupTab({ llm, store, results }: { llm: LlmView; store: Store
  * 틀」).
  */
 function ApiModelRow({ llm, store, results }: { llm: LlmView; store: Store<ScreenEdit>; results: RowResults }) {
+  const msg = t().prefs.cleanup;
   return (
-    <Row label="모델" saved={results.saved("api_model")} note={results.note("api_model")}>
+    <Row label={msg.model} saved={results.saved("api_model")} note={results.note("api_model")}>
       <CommitInput
-        aria-label="API 모델"
+        aria-label={msg.apiModelLabel}
         value={llm.api_model}
         onCommit={(draft) => {
           const model = commitText(draft, llm.api_model);
@@ -141,7 +147,7 @@ function ApiModelRow({ llm, store, results }: { llm: LlmView; store: Store<Scree
       />
       {llm.api_model !== DEFAULT_API_MODEL && (
         <button type="button" className="secondary" onClick={() => void store("api_model", { kind: "reset", field: "api_model" })}>
-          기본 모델로
+          {msg.defaultModel}
         </button>
       )}
     </Row>
@@ -163,7 +169,7 @@ function ApiKeyRow({ llm }: { llm: LlmView }) {
   const key = keys?.find((k) => k.name === llm.api_key && (k.source === "env") === llm.api_key_env);
   return (
     <Row
-      label="API 키"
+      label={t().prefs.cleanup.apiKey}
       below={
         llm.api_key &&
         keys != null &&
@@ -175,11 +181,11 @@ function ApiKeyRow({ llm }: { llm: LlmView }) {
       }
     >
       {!llm.api_key ? (
-        <span className="hint">anthropic-fast 제공자가 키를 참조하지 않아요.</span>
+        <span className="hint">{t().prefs.cleanup.noKeyRef}</span>
       ) : keys == null ? (
-        <Loading label="키를 확인하는 중이에요" />
+        <Loading label={t().common.keysChecking} />
       ) : (
-        !key && <span className="hint">키 상태를 찾지 못했어요. 「API 키」 화면에서 확인해 주세요.</span>
+        !key && <span className="hint">{t().common.keyStateMissing}</span>
       )}
     </Row>
   );
@@ -227,27 +233,28 @@ function LocalRows({
   };
   const found = probes ? foundServers(probes) : null;
   const choices = localModelChoices(models, llm.local_model);
+  const msg = t().prefs.cleanup;
   return (
     <>
       <Row
-        label="서버 주소"
-        hint="「찾기」는 이 기기의 Ollama·LM Studio 만 찾아요. 내 서버(같은 망·Tailscale 의 GPU 서버)는 주소를 직접 적어요."
+        label={msg.serverUrl}
+        hint={msg.serverUrlHint}
         saved={results.saved("local_base_url")}
         note={results.note("local_base_url")}
         below={
           <>
             {found && !found.none && (
-              <ul className="server-list" aria-label="찾은 로컬 서버">
+              <ul className="server-list" aria-label={msg.foundLabel}>
                 {found.found.map((s) => (
                   <li key={s.baseUrl}>
                     <span>
-                      {s.name} <code>{s.baseUrl}</code> <span className="hint">모델 {s.models.length}개</span>
+                      {s.name} <code>{s.baseUrl}</code> <span className="hint">{msg.modelCount(s.models.length)}</span>
                     </span>
                     {s.baseUrl === llm.local_base_url ? (
-                      <span className="hint">쓰는 중</span>
+                      <span className="hint">{t().common.inUse}</span>
                     ) : (
                       <button type="button" className="secondary" onClick={() => saveUrl(s.baseUrl)}>
-                        이 서버 쓰기
+                        {msg.useServer}
                       </button>
                     )}
                   </li>
@@ -259,7 +266,7 @@ function LocalRows({
         }
       >
         <CommitInput
-          aria-label="자체 서버 주소"
+          aria-label={msg.localUrlLabel}
           placeholder="http://localhost:11434/v1"
           value={llm.local_base_url}
           onCommit={(draft) => {
@@ -268,22 +275,22 @@ function LocalRows({
           }}
         />
         <button type="button" className="secondary" disabled={finding} onClick={() => void find()}>
-          {finding ? "찾는 중" : "찾기"}
+          {finding ? msg.finding : msg.find}
         </button>
       </Row>
       <Row
-        label="모델"
-        hint={choices.kind === "list" ? undefined : choices.reason ? `모델 목록을 받지 못해 직접 적어요: ${choices.reason}` : undefined}
+        label={msg.model}
+        hint={choices.kind === "list" ? undefined : choices.reason ? msg.listFailed(choices.reason) : undefined}
         saved={results.saved("local_model")}
         note={results.note("local_model")}
       >
         {choices.kind === "list" ? (
           <select
-            aria-label="로컬 모델"
+            aria-label={msg.localModelLabel}
             value={llm.local_model ?? ""}
             onChange={(e) => void store("local_model", { kind: "set_local_model", model: e.target.value })}
           >
-            {llm.local_model == null && <option value="">고르세요</option>}
+            {llm.local_model == null && <option value="">{msg.choose}</option>}
             {choices.models.map((m) => (
               <option key={m} value={m}>
                 {m}
@@ -292,7 +299,7 @@ function LocalRows({
           </select>
         ) : (
           <CommitInput
-            aria-label="로컬 모델"
+            aria-label={msg.localModelLabel}
             value={llm.local_model}
             onCommit={(draft) => {
               const model = commitText(draft, llm.local_model);
@@ -312,9 +319,9 @@ export function NotFound() {
     void commands.openLocalServerInstall(server).then((r) => setError(r.status === "error" ? commandErrorText(r.error) : null));
   return (
     <div className="callout tone-warn" role="status">
-      <p>로컬 서버를 찾지 못했어요. Ollama 나 LM Studio 를 설치하고 켠 뒤 다시 찾아 보세요.</p>
+      <p>{t().prefs.cleanup.notFound}</p>
       <ul>
-        {LOCAL_SERVER_INSTALL.map((i) => (
+        {localServerInstall().map((i) => (
           <li key={i.server}>
             <a
               href="#"

@@ -14,18 +14,19 @@ import {
   type SpeechView,
 } from "../bindings";
 import { commandErrorText, type Tone } from "../format";
+import { t } from "../i18n/index.ts";
 import { KeyRow } from "./ApiKeys";
 import { commandGate, downloadView, hrefOf } from "./logic";
 import type { Store } from "./Preferences";
-import { commitText, modelCard, modelCardLine, SPEECH_MODE_SPLIT } from "./prefsLogic";
+import { commitText, modelCard, modelCardLine, speechModeSplit } from "./prefsLogic";
 import {
   profileSpeechText,
-  REMOTE_FIRST_NO_MODEL_TEXT,
-  REMOTE_ONLY_MODEL_TEXT,
+  remoteFirstNoModelText,
+  remoteOnlyModelText,
   remoteCheckText,
   remoteFieldsDimmed,
   remoteFirstWithoutModel,
-  SPEECH_MODES,
+  speechModes,
   speechTransmissionText,
 } from "./screen";
 import { Loading } from "./shared";
@@ -57,19 +58,20 @@ export function SpeechTab({
   const speech = view.speech;
   const mode = speech.mode;
   const transmission = speechTransmissionText(mode, speech.remote);
+  const msg = t().prefs.speech;
   return (
     <>
-      <Group title="방식">
+      <Group title={msg.method}>
         <Row
-          label="기본 방식"
-          hint={SPEECH_MODES.find((m) => m.value === mode)?.label}
+          label={msg.defaultMode}
+          hint={speechModes().find((m) => m.value === mode)?.label}
           saved={results.saved("speech_mode")}
           note={results.note("speech_mode")}
           changed={{
             origin: speech.mode_stored ? "stored" : "default",
             // 「이 기기만」을 고르는 것이 키 지우기다(config.md 「설정 화면: 음성 인식(STT) 방식」).
             onReset: () => void saveSpeech("speech_mode", { kind: "set_mode", mode: "local" }),
-            field: "기본 방식",
+            field: msg.defaultMode,
           }}
           below={
             <>
@@ -79,8 +81,8 @@ export function SpeechTab({
           }
         >
           <Split
-            label="음성 인식 방식"
-            options={SPEECH_MODE_SPLIT}
+            label={msg.modeLabel}
+            options={speechModeSplit()}
             value={mode}
             onChange={(value) => void saveSpeech("speech_mode", { kind: "set_mode", mode: value })}
           />
@@ -89,9 +91,11 @@ export function SpeechTab({
       {speech.profiles.length > 0 && (
         <div className="group-note">
           <p className="hint">
-            이 프로필은 위 방식을 따르지 않아요. 프로필의 방식은 <a href={hrefOf(ROUTES.profiles)}>프로필</a>에서 고쳐요.
+            {msg.profilesBefore}
+            <a href={hrefOf(ROUTES.profiles)}>{msg.profilesLink}</a>
+            {msg.profilesAfter}
           </p>
-          <ul className="choices" aria-label="자기 방식을 가진 프로필">
+          <ul className="choices" aria-label={msg.profilesLabel}>
             {speech.profiles.map((p) => (
               <li key={p.id}>{profileSpeechText(p)}</li>
             ))}
@@ -102,11 +106,11 @@ export function SpeechTab({
       <ModelCards view={view} store={store} results={results} reread={reread} applyPicked={applyPicked} />
 
       <div className={remoteFieldsDimmed(mode) ? "dimmed" : undefined}>
-        <Group title="원격 서버">
+        <Group title={msg.remoteServer}>
           <ServerRows speech={speech} save={saveSpeech} results={results} />
         </Group>
       </div>
-      <p className="hint">시간 제한·사전 용어 싣기·다른 원격 서버는 「가져오기·내보내기」에서 내보내 고친 뒤 가져와요.</p>
+      <p className="hint">{msg.footer}</p>
     </>
   );
 }
@@ -176,8 +180,10 @@ function ModelCards({
       else if (r.data) applyPicked(r.data);
     });
   const busy = download?.event != null && ["progress", "retrying", "verifying"].includes(download.event.phase);
+  const msg = t().prefs.speech;
+  const inUse = t().common.inUse;
   return (
-    <Group title="이 기기 모델">
+    <Group title={msg.localModel}>
       {stt.catalog.map((choice) => {
         const card = modelCard(choice, fileChosen);
         const mine = download?.id === choice.id ? download : null;
@@ -192,48 +198,48 @@ function ModelCards({
             {card.inUse && (
               <span className="chip tone-accent">
                 <Icon name="check" />
-                쓰는 중
+                {inUse}
               </span>
             )}
             {card.action === "use" && (
               <>
-                <span className="chip tone-muted">받음</span>
+                <span className="chip tone-muted">{msg.downloaded}</span>
                 <button type="button" className="secondary" onClick={() => void use(choice)}>
-                  쓰기
+                  {msg.use}
                 </button>
               </>
             )}
             {card.action === "download" &&
               (mine && busy ? (
                 <button type="button" className="secondary" onClick={() => void commands.cancelModelDownload()}>
-                  멈추기
+                  {msg.stop}
                 </button>
               ) : (
                 <button type="button" onClick={() => void get(choice)} disabled={busy}>
-                  받기
+                  {msg.download}
                 </button>
               ))}
           </Row>
         );
       })}
       <Row
-        label="파일 직접 고르기"
+        label={msg.pickFileLabel}
         hint={
           stt.model_path ? (
             <code title={stt.model_path}>{stt.model_path}</code>
           ) : (
-            <span title="GGUF 모델 파일">카탈로그에 없는 모델 파일을 써요. 검증하지 않아요.</span>
+            <span title={msg.ggufTitle}>{msg.pickFileHint}</span>
           )
         }
       >
         {fileChosen && (
           <span className="chip tone-accent">
             <Icon name="check" />
-            쓰는 중
+            {inUse}
           </span>
         )}
         <button type="button" className="secondary" onClick={pickFile}>
-          {fileChosen ? "다른 파일 고르기" : "파일 고르기"}
+          {fileChosen ? msg.pickAnother : msg.pickFile}
         </button>
       </Row>
       <ModelGroupNote view={view} results={results} />
@@ -249,21 +255,22 @@ function ModelGroupNote({ view, results }: { view: ScreenView; results: RowResul
   if (!note && saved == null && !remoteOnly) return null;
   return (
     <Row
-      label={<span className="visually-hidden">모델 고르기 결과</span>}
+      label={<span className="visually-hidden">{t().prefs.speech.pickResult}</span>}
       saved={saved}
       note={note}
-      hint={remoteOnly ? REMOTE_ONLY_MODEL_TEXT : undefined}
+      hint={remoteOnly ? remoteOnlyModelText() : undefined}
     />
   );
 }
 
 function DownloadProgress({ event, error }: { event: ModelDownload | null; error: string | null }) {
   if (error) return <p className="row-error tone-text tone-error" role="alert">{error}</p>;
-  const shown = event ? downloadView(event) : { text: "받기를 시작하는 중이에요", percent: null, tone: "info" as Tone };
+  const msg = t().prefs.speech;
+  const shown = event ? downloadView(event) : { text: msg.starting, percent: null, tone: "info" as Tone };
   return (
     <div className="model-progress">
       {shown.percent != null && (
-        <div className="meter" role="progressbar" aria-label="받기 진행" aria-valuemin={0} aria-valuemax={100} aria-valuenow={shown.percent}>
+        <div className="meter" role="progressbar" aria-label={msg.progressLabel} aria-valuemin={0} aria-valuemax={100} aria-valuenow={shown.percent}>
           <i style={{ width: `${shown.percent}%` }} />
         </div>
       )}
@@ -277,11 +284,12 @@ function DownloadProgress({ event, error }: { event: ModelDownload | null; error
 function ServerRows({ speech, save, results }: { speech: SpeechView; save: Store<SpeechEdit>; results: RowResults }) {
   const remote = speech.remote;
   if (!remote) return <NewServerRow save={save} results={results} />;
+  const msg = t().prefs.speech;
   return (
     <>
-      <Row label="서버 주소" saved={results.saved("remote_url")} note={results.note("remote_url")}>
+      <Row label={msg.serverUrl} saved={results.saved("remote_url")} note={results.note("remote_url")}>
         <CommitInput
-          aria-label="원격 서버 주소"
+          aria-label={msg.remoteUrlLabel}
           value={remote.base_url}
           onCommit={(draft) => {
             const base_url = commitText(draft, remote.base_url);
@@ -290,13 +298,13 @@ function ServerRows({ speech, save, results }: { speech: SpeechView; save: Store
         />
       </Row>
       <Row
-        label="모델"
-        hint="서버의 모델 이름이에요. whisper.cpp 서버는 무시하지만 비울 수 없어요."
+        label={msg.model}
+        hint={msg.remoteModelHint}
         saved={results.saved("remote_model")}
         note={results.note("remote_model")}
       >
         <CommitInput
-          aria-label="원격 모델"
+          aria-label={msg.remoteModelLabel}
           value={remote.model}
           onCommit={(draft) => {
             const model = commitText(draft, remote.model);
@@ -305,7 +313,7 @@ function ServerRows({ speech, save, results }: { speech: SpeechView; save: Store
         />
       </Row>
       <Row
-        label="인증 키"
+        label={msg.authKey}
         saved={results.saved("remote_key")}
         note={results.note("remote_key")}
         below={remote.key != null && <RemoteKeyRow name={remote.key} env={remote.key_env} />}
@@ -317,7 +325,7 @@ function ServerRows({ speech, save, results }: { speech: SpeechView; save: Store
             disabled={remote.key_env}
             onChange={(e) => void save("remote_key", { kind: "set_use_key", on: e.target.checked })}
           />
-          <span>키 사용</span>
+          <span>{msg.useKey}</span>
         </label>
       </Row>
       <ConnectionCheck />
@@ -340,16 +348,17 @@ function NewServerRow({ save, results }: { save: Store<SpeechEdit>; results: Row
     void save("remote_server", { kind: "set_server", base_url: url.trim(), model: model.trim() });
   };
   const onKeyDown = (e: KeyboardEvent) => e.key === "Enter" && commit();
+  const msg = t().prefs.speech;
   return (
     <Row
-      label="주소·모델"
-      hint="OpenAI 전사 API 형식의 서버예요(whisper.cpp 서버 등). 주소는 버전 경로(/v1)까지 적어요."
+      label={msg.urlAndModel}
+      hint={msg.urlAndModelHint}
       saved={results.saved("remote_server")}
       note={results.note("remote_server")}
     >
       <input
         type="text"
-        aria-label="원격 서버 주소"
+        aria-label={msg.remoteUrlLabel}
         spellCheck={false}
         placeholder="http://100.64.0.10:8080/v1"
         value={url}
@@ -359,7 +368,7 @@ function NewServerRow({ save, results }: { save: Store<SpeechEdit>; results: Row
       />
       <input
         type="text"
-        aria-label="원격 모델"
+        aria-label={msg.remoteModelLabel}
         spellCheck={false}
         placeholder="whisper-large-v3-turbo"
         value={model}
@@ -384,13 +393,13 @@ function RemoteKeyRow({ name, env }: { name: string; env: boolean }) {
     return () => void off.then((f) => f());
   }, [read, gate]);
   const key = keys?.find((k) => k.name === name && (k.source === "env") === env);
-  if (keys == null) return <Loading label="키를 확인하는 중이에요" />;
+  if (keys == null) return <Loading label={t().common.keysChecking} />;
   return key ? (
     <ul className="key-list">
       <KeyRow apiKey={key} gate={gate} onChanged={setKeys} />
     </ul>
   ) : (
-    <p className="hint">키 상태를 찾지 못했어요. 「API 키」 화면에서 확인해 주세요.</p>
+    <p className="hint">{t().common.keyStateMissing}</p>
   );
 }
 
@@ -408,14 +417,15 @@ function ConnectionCheck() {
     setRunning(false);
   };
   const shown = result ? remoteCheckText(result) : null;
+  const msg = t().prefs.speech;
   return (
     <Row
-      label="연결 확인"
-      hint="저장된 주소·모델·키로 1초짜리 무음을 한 번 보내요. 받아쓴 내용과 사전은 싣지 않아요."
+      label={msg.check}
+      hint={msg.checkHint}
       note={error ? { text: error, tone: "error", details: [] } : shown ? { ...shown, details: [] } : null}
     >
       <button type="button" className="secondary" disabled={running} onClick={() => void run()}>
-        {running ? "확인하는 중" : "연결 확인"}
+        {running ? msg.checking : msg.check}
       </button>
     </Row>
   );
@@ -427,7 +437,7 @@ function DefaultModelMissing() {
   return (
     <div className="callout tone-warn" role="status">
       <p>
-        {REMOTE_FIRST_NO_MODEL_TEXT}{" "}
+        {remoteFirstNoModelText()}{" "}
         <button
           type="button"
           className="secondary"
@@ -435,7 +445,7 @@ function DefaultModelMissing() {
             void commands.startModelDownload(false).then((r) => setError(r.status === "error" ? commandErrorText(r.error) : null))
           }
         >
-          받기
+          {t().prefs.speech.download}
         </button>
       </p>
       {error && <p className="error-text">{error}</p>}

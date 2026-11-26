@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { commands, events, type HistoryItem, type Readiness, ROUTES, type ScreenView } from "../bindings";
+import { t } from "../i18n/index.ts";
 import { appNameMap, commandErrorText, keyLabel } from "../format";
-import { homeSummaryLine, recentChip, recentMeta, relativeWhen, statusCard, todayCards } from "./homeLogic";
+import { homeSummaryLine, recentChip, recentMeta, relativeWhen, statusCard, todayCards, uiLanguageOptions } from "./homeLogic";
 import { editRoute, fromResult, hrefOf, type Load, onboardingRoute } from "./logic";
 import { Empty, ErrorState, go, Header, isMac, Loading, ReadinessList } from "./shared";
 import { listenForStatsRefresh, type Summary } from "./statsLogic";
-import { Group, Icon, StatusDot } from "./ui";
+import { Group, Icon, Row, Split, StatusDot } from "./ui";
+import { type SaveResult, useRowResults } from "./useScreen";
 
 /** 홈에 보이는 최근 기록 수(D-68 「홈」). */
 const RECENT_COUNT = 3;
@@ -21,13 +23,14 @@ export function Home({ readiness, recordKeys }: { readiness: Readiness | null; r
   const today = useToday();
   const recent = useRecent();
   const view = screen.state === "ready" ? screen.data : null;
+  const text = t().home;
   return (
     <section className="home">
-      <Header title="홈" />
+      <Header title={text.title} />
       <StatusCardView readiness={readiness} screen={screen} recordKeys={recordKeys} />
 
-      <Group title="오늘" action={<MoreLink href={hrefOf(ROUTES.stats)}>통계 보기</MoreLink>}>
-        {today.state === "loading" && <Loading label="오늘 기록을 세는 중이에요" />}
+      <Group title={text.today} action={<MoreLink href={hrefOf(ROUTES.stats)}>{text.seeStats}</MoreLink>}>
+        {today.state === "loading" && <Loading label={text.countingToday} />}
         {today.state === "error" && <ErrorState message={today.message} />}
         {today.state === "ready" && (
           <div className="home-today">
@@ -44,12 +47,12 @@ export function Home({ readiness, recordKeys }: { readiness: Readiness | null; r
         )}
       </Group>
 
-      <Group title="최근 기록" action={<MoreLink href={hrefOf(ROUTES.history)}>모두 보기</MoreLink>}>
-        {recent.state === "loading" && <Loading label="기록을 읽는 중이에요" />}
+      <Group title={text.recent} action={<MoreLink href={hrefOf(ROUTES.history)}>{text.seeAll}</MoreLink>}>
+        {recent.state === "loading" && <Loading label={text.readingHistory} />}
         {recent.state === "error" && <ErrorState message={recent.message} />}
         {recent.state === "ready" && recent.data.length === 0 && (
-          <Empty title="아직 기록이 없어요">
-            <p>단축키를 누르고 말하면 여기에 남아요.</p>
+          <Empty title={text.noHistory}>
+            <p>{text.noHistoryHint}</p>
           </Empty>
         )}
         {recent.state === "ready" && recent.data.length > 0 && (
@@ -61,7 +64,7 @@ export function Home({ readiness, recordKeys }: { readiness: Readiness | null; r
         )}
       </Group>
 
-      <Group title="바로가기" bare>
+      <Group title={text.shortcuts} bare>
         <div className="home-shortcuts">
           <button
             type="button"
@@ -69,17 +72,54 @@ export function Home({ readiness, recordKeys }: { readiness: Readiness | null; r
             onClick={() => void commands.restartOnboarding().then(() => go(onboardingRoute("intro")))}
           >
             <Icon name="spark" />
-            설정 도우미 다시 실행
+            {text.rerunWizard}
           </button>
           {/* 내보내기는 몫 고르기와 덮어쓰기 확인이 있는 「가져오기·내보내기」 화면에서 한다(작성자 판단). 줄임표는 다음
               화면이 있다는 표시다. */}
           <a className="button-link" href={hrefOf(ROUTES.transfer)}>
             <Icon name="swap" />
-            설정 내보내기…
+            {text.exportSettings}
           </a>
         </div>
       </Group>
+
+      {view && (
+        <UiLanguageGroup
+          view={view}
+          save={(language) =>
+            commands.saveSetting({ kind: "set_ui_language", language }).then((r) => (r.status === "ok" ? r.data : r))
+          }
+        />
+      )}
     </section>
+  );
+}
+
+/**
+ * 「화면 언어」(D-70 「언어 고르기」). 홈 아래쪽 묶음에 둔다 — 기본 설정 「입력」의 받아쓰기 언어와 붙어 있으면 둘을 헷갈린다.
+ * 고르면 바로 저장하고, 셸이 언어를 다시 정해 열린 창에 알린다(다시 시작하지 않는다).
+ */
+export function UiLanguageGroup({
+  view,
+  save,
+}: {
+  view: Pick<ScreenView, "ui_language">;
+  save: (language: string) => Promise<SaveResult>;
+}) {
+  const results = useRowResults();
+  const text = t().home;
+  const pick = (language: string) => void save(language).then((r) => results.set("ui_language", r));
+  return (
+    <Group title={text.display}>
+      <Row
+        label={text.uiLanguage}
+        hint={text.uiLanguageHint}
+        saved={results.saved("ui_language")}
+        note={results.note("ui_language")}
+      >
+        <Split label={text.uiLanguage} options={uiLanguageOptions()} value={view.ui_language.value as "system"} onChange={pick} />
+      </Row>
+    </Group>
   );
 }
 
@@ -106,7 +146,7 @@ function StatusCardView({
   if (card.kind === "checking") {
     return (
       <div className="group home-status">
-        <Loading label="준비 상태를 확인하는 중이에요" />
+        <Loading label={t().common.readinessChecking} />
       </div>
     );
   }
@@ -115,7 +155,7 @@ function StatusCardView({
       <div className="group home-status">
         <p className="home-status-chip tone-warn">
           <StatusDot tone="warn" />
-          아직 받아쓸 수 없어요
+          {t().home.notReady}
         </p>
         <div className="actions">
           <button type="button" onClick={() => go(onboardingRoute(card.step))}>
@@ -129,21 +169,24 @@ function StatusCardView({
     );
   }
   // 녹음 키는 내비 아래와 같은 값을 `Settings` 에서 받는다(같은 화면 값 읽기를 둘로 두지 않는다).
+  const text = t().home;
   return (
     <div className="group home-status">
       <p className="home-status-chip tone-ok">
         <StatusDot tone="ok" />
-        받아쓸 준비가 됐어요
+        {text.ready}
       </p>
       {recordKeys && (
         <p className="home-status-line">
-          아무 앱에서나 <kbd className="big">{keyLabel(recordKeys, isMac)}</kbd> 를 누르고 말하세요
+          {text.pressBefore}
+          <kbd className="big">{keyLabel(recordKeys, isMac)}</kbd>
+          {text.pressAfter}
         </p>
       )}
       {screen.state === "ready" && <p className="home-status-summary">{homeSummaryLine(screen.data)}</p>}
       {screen.state === "error" && (
         <p className="home-status-summary tone-text tone-error" role="alert">
-          설정을 읽지 못해 요약을 보일 수 없어요: {screen.message}
+          {text.summaryUnreadable(screen.message)}
         </p>
       )}
     </div>
@@ -175,7 +218,7 @@ function RecentRow({
         </time>
         <span className="home-recent-main">
           <span className={item.text ? "home-recent-text" : "home-recent-text none"}>
-            {item.text ?? "받아쓴 내용이 없어요"}
+            {item.text ?? t().home.noText}
           </span>
           {meta && <small>{meta}</small>}
         </span>

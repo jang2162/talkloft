@@ -10,21 +10,21 @@ import {
   exportConflicts,
   fieldErrorText,
   hotkeyText,
-  HOTKEY_TITLES,
-  LANGUAGES,
+  hotkeyTitles,
+  languages,
   languageLabel,
   partLabel,
   previewSummary,
   savedMessage,
-  API_TRANSMISSION_TEXT,
+  apiTransmissionText,
   apiKeyReady,
   apiTransmissionNotice,
   listModelsOnOpen,
-  LOCAL_SERVER_INSTALL,
+  localServerInstall,
   chainText,
   foundServers,
   keyCheckText,
-  LLM_METHODS,
+  llmMethods,
   llmFieldDimmed,
   llmMethodLabel,
   localModelChoices,
@@ -36,14 +36,14 @@ import {
 test("단축키 칸 문구: 없으면 「없음」, 이름은 사람이 읽는 키", () => {
   assert.equal(hotkeyText({ action: "paste_last", keys: null, origin: "default" }, true), "없음");
   assert.equal(hotkeyText({ action: "record", keys: "right_option", origin: "default" }, true), "오른쪽 ⌥ Option");
-  assert.equal(HOTKEY_TITLES.record, "녹음");
-  assert.equal(HOTKEY_TITLES.edit_selection, "선택 텍스트 고치기");
-  assert.equal(Object.keys(HOTKEY_TITLES).length, 6);
+  assert.equal(hotkeyTitles().record, "녹음");
+  assert.equal(hotkeyTitles().edit_selection, "선택 텍스트 고치기");
+  assert.equal(Object.keys(hotkeyTitles()).length, 6);
 });
 
 test("언어: 한국어, 영어, 자동 감지(null)", () => {
   assert.deepEqual(
-    LANGUAGES.map((l) => l.value),
+    languages().map((l) => l.value),
     ["ko", "en", null],
   );
   assert.equal(languageLabel(null), "자동 감지");
@@ -209,7 +209,7 @@ const METHODS = ["api_then_local", "local_only", "api_only", "no_llm"];
 
 test("정리 방식: 네 가지가 설계 표 순서, 저장된 체인이 다르면 「사용자 지정」과 그 체인", () => {
   assert.deepEqual(
-    LLM_METHODS.map((m) => m.value),
+    llmMethods().map((m) => m.value),
     METHODS,
   );
   assert.equal(llmMethodLabel("api_then_local", ["anthropic-fast", "local"]), "API 먼저, 실패하면 로컬");
@@ -236,7 +236,7 @@ test("전송 안내: API 를 쓰는 방식일 때만, 1단계와 같은 표현",
     ["api_then_local", "api_only"],
   );
   assert.equal(apiTransmissionNotice(null), false);
-  assert.match(API_TRANSMISSION_TEXT, /받아쓴 텍스트/);
+  assert.match(apiTransmissionText(), /받아쓴 텍스트/);
 });
 
 test("쓰지 않는 칸은 흐리게(숨기지 않음), 사용자 지정이면 흐리게 하지 않는다", () => {
@@ -313,10 +313,10 @@ test("묶음을 열 때 모델 목록은 방식이 로컬을 쓸 때만, 저장�
 
 test("설치 안내 링크는 서버 이름만 넘긴다(주소는 백엔드 고정)", () => {
   assert.deepEqual(
-    LOCAL_SERVER_INSTALL.map((i) => i.server),
+    localServerInstall().map((i) => i.server),
     ["ollama", "lm_studio"],
   );
-  assert.ok(LOCAL_SERVER_INSTALL.every((i) => !("url" in i)));
+  assert.ok(localServerInstall().every((i) => !("url" in i)));
 });
 
 test("다시 실행: keychain 키가 이미 있으면 다시 넣지 않고 API 를 고를 수 있다", () => {
@@ -461,17 +461,17 @@ test("STT 모델 칸: 따름은 빈 값, 카탈로그 모델은 카탈로그 표
 import {
   localOnThisDevice,
   localTransmissionText,
-  PROFILE_SPEECH_MODES,
+  profileSpeechModes,
   profileModelDimmed,
   profileModelNote,
   profileSpeechText,
   profileSpeechValue,
   REMOTE_FALLBACK_MODEL_TEXT,
-  REMOTE_ONLY_MODEL_TEXT,
+  remoteOnlyModelText,
   remoteCheckText,
   remoteFieldsDimmed,
   remoteFirstWithoutModel,
-  SPEECH_MODES,
+  speechModes,
   speechModeLabel,
   speechTransmissionText,
   LOADS_ANOTHER_MODEL_TEXT as LOADS_TEXT,
@@ -479,12 +479,12 @@ import {
 
 test("STT 방식 셋과 프로필의 「기본 방식 따름」", () => {
   assert.deepEqual(
-    SPEECH_MODES.map((m) => m.value),
+    speechModes().map((m) => m.value),
     ["local", "remote_first", "remote_only"],
   );
   assert.equal(speechModeLabel("remote_first"), "원격 먼저, 실패하면 이 기기");
-  assert.equal(PROFILE_SPEECH_MODES[0].value, null);
-  assert.equal(PROFILE_SPEECH_MODES[0].label, "기본 방식 따름");
+  assert.equal(profileSpeechModes()[0].value, null);
+  assert.equal(profileSpeechModes()[0].label, "기본 방식 따름");
   assert.equal(profileSpeechText({ id: "m", name: "메신저", mode: "remote_only" }), "메신저: 원격만");
 });
 
@@ -548,7 +548,7 @@ test("프로필 STT 모델 칸: 원격 먼저면 폴백, 원격만이면 쓰지 
     effective_mode,
   });
   assert.equal(profileModelNote(stt("remote_first")), REMOTE_FALLBACK_MODEL_TEXT);
-  assert.equal(profileModelNote(stt("remote_only")), REMOTE_ONLY_MODEL_TEXT);
+  assert.equal(profileModelNote(stt("remote_only")), remoteOnlyModelText());
   assert.equal(profileModelNote(stt("local", true)), LOADS_TEXT);
   assert.equal(profileModelNote(stt("local")), null);
   assert.equal(profileModelDimmed(stt("remote_only")), true);

@@ -1,6 +1,7 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { startLanguageSync } from "./i18n/react";
 import { Pill } from "./pill/Pill";
 import { Preview } from "./preview/Preview";
 import { Settings } from "./settings/Settings";
@@ -18,4 +19,5 @@ const kind = label === "pill" ? "pill" : label === "preview" ? "preview" : "sett
 document.body.classList.add(`${kind}-window`);
 
 const screen = kind === "pill" ? <Pill /> : kind === "preview" ? <Preview /> : <Settings />;
-createRoot(root).render(<StrictMode>{screen}</StrictMode>);
+// 셸이 정한 화면 언어를 받은 뒤 처음 그린다(D-70) — 한국어로 그렸다가 영어로 바뀌는 깜박임을 피한다.
+void startLanguageSync().then(() => createRoot(root).render(<StrictMode>{screen}</StrictMode>));

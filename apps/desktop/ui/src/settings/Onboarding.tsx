@@ -65,7 +65,7 @@ import type { IconName } from "../iconPaths";
 import { LevelBars } from "./Preferences";
 import { dictationRecording, LEVEL_PREVIEW_QUEUE, levelPreviewController } from "./prefsLogic";
 import {
-  API_TRANSMISSION_TEXT,
+  apiTransmissionText,
   apiKeyReady,
   matchedAppsText,
   profileHotkeyText,
@@ -73,7 +73,7 @@ import {
   foundServers,
   keyCheckText,
   llmMethodLabel,
-  LOW_MEMORY_TEXT,
+  lowMemoryText,
   lowMemoryWarning,
 } from "./screen";
 import { Badge, ErrorState, go, isMac, Loading, ReadinessList } from "./shared";
@@ -872,7 +872,7 @@ function LocalLlmChoice({ below, onSaved }: { below: boolean | null; onSaved: ()
   };
   return (
     <div className="form">
-      {lowMemoryWarning("local_only", below) && <p className="callout tone-warn">{LOW_MEMORY_TEXT}</p>}
+      {lowMemoryWarning("local_only", below) && <p className="callout tone-warn">{lowMemoryText()}</p>}
       <div className="actions">
         <button type="button" disabled={finding} onClick={() => void find()}>
           {finding ? "찾는 중" : "로컬 서버 찾기"}
@@ -948,7 +948,7 @@ function ApiLlmChoice({ llm, onSaved }: { llm: LlmView; onSaved: () => void }) {
   const checked = check ? keyCheckText(check) : null;
   return (
     <div className="form">
-      <p className="callout tone-info">{API_TRANSMISSION_TEXT}</p>
+      <p className="callout tone-info">{apiTransmissionText()}</p>
       {!llm.api_defined ? (
         <p className="callout tone-warn">
           설정에 <code>anthropic-fast</code> 제공자가 없어 여기서 고를 수 없어요. 「가져오기·내보내기」로 넣어 주세요.

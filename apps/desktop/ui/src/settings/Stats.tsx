@@ -1,6 +1,7 @@
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { commands, events, ROUTES, type StatsRange } from "../bindings";
 import { appLabel, appNameMap, commandErrorText } from "../format";
+import { formatNumber } from "../i18n/index.ts";
 import { historyRowRoute, statsToHistoryRoute } from "./historyLogic";
 import { hrefOf } from "./logic";
 import { Badge, Empty, ErrorState, Loading } from "./shared";
@@ -182,12 +183,12 @@ function Report({
   return (
     <>
       <div className="kpis">
-        <Kpi label="받아쓰기" value={s.dictations.toLocaleString()} unit="회" delta={deltaText(s.dictations, p?.dictations, (n) => `${n}회`)} />
+        <Kpi label="받아쓰기" value={formatNumber(s.dictations)} unit="회" delta={deltaText(s.dictations, p?.dictations, (n) => `${n}회`)} />
         <Kpi
           label="입력한 글자"
-          value={s.chars.toLocaleString()}
+          value={formatNumber(s.chars)}
           unit="자"
-          delta={deltaText(s.chars, p?.chars, (n) => `${n.toLocaleString()}자`)}
+          delta={deltaText(s.chars, p?.chars, (n) => `${formatNumber(n)}자`)}
         />
         <SavedKpi report={report} previous={p?.saved_ms} onSaved={onTypingSaved} />
         <Kpi
@@ -275,8 +276,8 @@ function Report({
                   <a href={hrefOf(historyRowRoute(row.app_id, row.profile_id))}>{names.app(row.app_id)}</a>
                 </td>
                 <td>{names.profile(row.profile_id)}</td>
-                <td className="num">{row.dictations.toLocaleString()}</td>
-                <td className="num">{row.chars.toLocaleString()}</td>
+                <td className="num">{formatNumber(row.dictations)}</td>
+                <td className="num">{formatNumber(row.chars)}</td>
                 <td className="num">{percentText(row.correction_rate)}</td>
                 <td className="num">{msText(row.latency_avg_ms)}</td>
               </tr>
@@ -304,8 +305,8 @@ function Report({
                 <tr key={`${c.provider}/${c.model}`}>
                   <td>{c.provider}</td>
                   <td>{c.model ?? "–"}</td>
-                  <td className="num">{c.input_tokens.toLocaleString()}</td>
-                  <td className="num">{c.output_tokens.toLocaleString()}</td>
+                  <td className="num">{formatNumber(c.input_tokens)}</td>
+                  <td className="num">{formatNumber(c.output_tokens)}</td>
                   <td className="num">
                     {c.cost == null ? <Badge tone="info">단가 없음</Badge> : moneyText([{ currency: c.currency, amount: c.cost }])}
                     {c.missing_tokens > 0 && <span className="hint"> 토큰 기록 없음 {c.missing_tokens}건</span>}
@@ -563,14 +564,14 @@ function DailyBars({ days, profiles, names }: { days: Day[]; profiles: (string |
           <g key={t}>
             <line x1={AXIS_W} x2={width} y1={y(t)} y2={y(t)} className="grid" />
             <text x={AXIS_W - 6} y={y(t)} textAnchor="end" dominantBaseline="middle" className="axis">
-              {t.toLocaleString()}
+              {formatNumber(t)}
             </text>
           </g>
         ))}
         <g transform={`translate(${AXIS_W} ${TOP_PAD})`}>
           {bars.map((bar, i) => (
             <g key={bar.date}>
-              <title>{`${bar.date}: ${bar.total.toLocaleString()}자`}</title>
+              <title>{`${bar.date}: ${formatNumber(bar.total)}자`}</title>
               {bar.segments.map((seg) => (
                 <rect
                   key={String(seg.profile)}

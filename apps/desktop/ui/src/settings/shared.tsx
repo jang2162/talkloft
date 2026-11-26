@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { commands, events, type Readiness } from "../bindings";
 import { todoText, type Tone } from "../format";
+import { t } from "../i18n/index.ts";
 import { listenForAttentionRefresh } from "./historyLogic";
 import { hrefOf, onboardingRoute } from "./logic";
 
@@ -37,8 +38,8 @@ export function useReadiness(): Readiness | null {
 
 /** 준비 상태의 할 일 목록. 누르면 그 안내 단계로 간다. */
 export function ReadinessList({ readiness }: { readiness: Readiness | null }) {
-  if (!readiness) return <Loading label="준비 상태를 확인하는 중이에요" />;
-  if (readiness.ready) return <p className="callout tone-ok">받아쓸 준비가 됐어요.</p>;
+  if (!readiness) return <Loading label={t().common.readinessChecking} />;
+  if (readiness.ready) return <p className="callout tone-ok">{t().common.readyToDictate}</p>;
   return (
     <ul className="todos">
       {readiness.todos.map((todo, i) => (
@@ -50,7 +51,7 @@ export function ReadinessList({ readiness }: { readiness: Readiness | null }) {
   );
 }
 
-export function Loading({ label = "불러오는 중이에요" }: { label?: string }) {
+export function Loading({ label = t().common.loading }: { label?: string }) {
   return (
     <p className="loading" role="status">
       <span className="spinner" aria-hidden />
@@ -66,7 +67,7 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
       <p className="error-text">{message}</p>
       {onRetry && (
         <button type="button" className="secondary" onClick={onRetry}>
-          다시 시도
+          {t().common.retry}
         </button>
       )}
     </div>

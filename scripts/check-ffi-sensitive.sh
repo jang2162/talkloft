@@ -57,7 +57,10 @@ for file in "$@"; do
       if (word != "" && (word in banned)) return word
       return ""
     }
-    /^[ \t]*(\/\*\*|\*|\*\/)/ { next }
+    # KDoc 줄은 건너뛴다. UniFFI 는 주석 끝과 코드를 한 줄에 내기도 하므로(`*/override fun charLen() {`) 주석 끝
+    # 앞만 떼고 나머지는 읽는다 — 버리면 그 줄의 필드와 괄호를 놓친다.
+    { sub(/^[ \t]*\*\//, "") }
+    /^[ \t]*(\/\*\*|\*)/ { next }
     /^[ \t]*data class [A-Za-z0-9_]+ *\(/ || /^[ \t]*class [A-Za-z0-9_]+ *\(/ {
       header = $0
       sub(/^[ \t]*(data )?class /, "", header)

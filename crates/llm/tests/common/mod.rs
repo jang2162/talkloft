@@ -2,6 +2,8 @@
 
 #![allow(dead_code)] // 시험 파일마다 쓰는 도우미가 다르다.
 
+pub mod multipart;
+
 use std::time::Duration;
 
 use secrecy::SecretString;

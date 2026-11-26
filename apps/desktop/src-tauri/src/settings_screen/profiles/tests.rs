@@ -1278,3 +1278,36 @@ fn profile_edits_are_not_recorded() {
     ));
     assert!(runtime.settings_changes(10).unwrap().is_empty());
 }
+
+/// 기본 프로필 이름(D-70): 새 설정 DB 의 셋은 기본 이름 그대로이고, 이름을 고치면 아니며, 같은 글자로 되돌리면 다시 그렇다.
+/// 저장된 값은 화면 언어와 무관하게 그대로다.
+#[test]
+fn name_is_default_follows_the_stored_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    for id in ["ai_coding", "messenger", "document"] {
+        assert!(get(id, &view(&runtime)).name_is_default, "{id}");
+    }
+    let rename = |name: &str| {
+        saved(edit(
+            &runtime,
+            ProfileEdit::SetName {
+                id: "messenger".into(),
+                name: name.into(),
+            },
+        ))
+    };
+    let renamed = rename("Messenger").profiles;
+    assert!(!get("messenger", &renamed).name_is_default);
+    assert_eq!(
+        get("messenger", &renamed).name.as_deref(),
+        Some("Messenger")
+    );
+    assert!(
+        get("document", &renamed).name_is_default,
+        "다른 프로필은 그대로"
+    );
+    assert!(get("messenger", &rename("메신저").profiles).name_is_default);
+    // 이름을 지우면 `id` 를 보인다 — 기본 이름이 아니다.
+    assert!(!get("messenger", &rename(" ").profiles).name_is_default);
+}

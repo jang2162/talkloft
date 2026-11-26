@@ -1197,6 +1197,8 @@ export type PlaygroundMetrics = {
 export type PlaygroundProfileOption = {
 	id: string,
 	name: string,
+	/**  저장된 이름이 그 `id` 의 기본 YAML 이름 그대로다. 설정 창은 그때 화면 언어의 이름을 보인다(D-70 「기본 프로필 이름」). */
+	name_is_default: boolean,
 };
 
 /**  끝난 녹음(메모리). 돌릴 때 `id` 로 넘긴다. */
@@ -1624,6 +1626,8 @@ export type ProfileLlmView = {
 	id: string,
 	/**  보일 이름(`name`, 없으면 `id`). */
 	name: string,
+	/**  저장된 이름이 그 `id` 의 기본 YAML 이름 그대로다. 설정 창은 그때 화면 언어의 이름을 보인다(D-70 「기본 프로필 이름」). */
+	name_is_default: boolean,
 	/**  `llm.enabled: false` 면 정리하지 않는다(체인이 있어도). */
 	cleanup: boolean,
 	/**  `profiles.*.llm.chain`. 없으면 방식 칸을 따르지만 정리를 끈 프로필이라 목록에 있다. */
@@ -1637,6 +1641,8 @@ export type ProfileSpeechView = {
 	id: string,
 	/**  보일 이름(`name`, 없으면 `id`). */
 	name: string,
+	/**  저장된 이름이 그 `id` 의 기본 YAML 이름 그대로다. 설정 창은 그때 화면 언어의 이름을 보인다(D-70 「기본 프로필 이름」). */
+	name_is_default: boolean,
 	mode: SpeechMode,
 };
 
@@ -1664,6 +1670,8 @@ export type ProfileView = {
 	id: string,
 	/**  저장된 `name`. 없으면 녹음 알약에 `id` 를 보인다. */
 	name: string | null,
+	/**  저장된 이름이 그 `id` 의 기본 YAML 이름 그대로다. 설정 창은 그때 화면 언어의 이름을 보인다(D-70 「기본 프로필 이름」). */
+	name_is_default: boolean,
 	enabled: boolean,
 	is_default: boolean,
 	/**  전용 단축키(설정 표기). 없으면 `None`. */

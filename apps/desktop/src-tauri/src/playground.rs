@@ -125,6 +125,8 @@ impl fmt::Debug for PlaygroundCommon {
 pub struct PlaygroundProfileOption {
     pub id: String,
     pub name: String,
+    /// 저장된 이름이 그 `id` 의 기본 YAML 이름 그대로다. 설정 창은 그때 화면 언어의 이름을 보인다(D-70 「기본 프로필 이름」).
+    pub name_is_default: bool,
 }
 
 /// 고를 수 있는 이 기기 모델 제공자 하나. `label` 은 모델 이름이다.
@@ -413,6 +415,10 @@ pub fn start_view(set: &ConfigSet, profile_id: Option<&str>) -> Option<Playgroun
             .map(|p| PlaygroundProfileOption {
                 id: p.id.clone(),
                 name: p.display_name().to_owned(),
+                name_is_default: crate::default_profile_name::is_default_name(
+                    &p.id,
+                    p.name.as_deref(),
+                ),
             })
             .collect(),
         default_profile: set

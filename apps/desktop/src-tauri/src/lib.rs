@@ -8,6 +8,7 @@
 
 pub mod commands;
 pub mod content_debug;
+pub mod default_profile_name;
 pub mod diagnostics;
 pub mod dictation;
 pub mod events;

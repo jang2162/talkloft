@@ -39,7 +39,7 @@ class KeystoreFrameTest {
         rejects(ByteArray(0), "empty")
         rejects(KeystoreSecretCipher.frame(ByteArray(11), ByteArray(16)), "iv_length")
         rejects(KeystoreSecretCipher.frame(ByteArray(17), ByteArray(16)), "iv_length")
-        // 길이 바이트는 부호 없이 읽는다: 0xff 는 255 라 거절된다(음수로 읽어 범위를 빠져나가지 않는다).
+        // 128 이상의 길이 바이트도 거절된다(부호 있게 읽든 없게 읽든 12..16 밖이라 결과가 같다).
         rejects(byteArrayOf(0xff.toByte()) + ByteArray(300), "iv_length")
         rejects(KeystoreSecretCipher.frame(ByteArray(12), ByteArray(15)), "too_short")
         rejects(byteArrayOf(12) + ByteArray(12), "too_short")

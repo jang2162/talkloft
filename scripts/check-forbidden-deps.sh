@@ -41,10 +41,10 @@ readonly SYNC_FORBIDDEN=(
 )
 
 # host 는 호스트 중립 조립이다: 녹음(cpal)·로컬 STT(transcribe-cpp)·OS 보안 저장소(keyring)·Tauri·파일 로그
-# appender 와 그것을 담은 위층 크레이트를 모른다(D-72 「크레이트 배치」). Android(talkloft-ffi)가 이 위에 선다.
+# appender·호스트 이름 읽기(gethostname, 기기 이름은 값으로 받는다)와 그것을 담은 위층 크레이트를 모른다(D-72 「크레이트 배치」). Android(talkloft-ffi)가 이 위에 선다.
 readonly HOST_FORBIDDEN=(
   tauri tao wry
-  cpal transcribe-cpp transcribe-cpp-sys keyring tracing-appender
+  cpal transcribe-cpp transcribe-cpp-sys keyring tracing-appender gethostname
   handy-keys enigo objc2 objc2-app-kit
   talkloft-audio talkloft-engine talkloft-platform talkloft-runtime talkloft-eval talkloft-mcp
 )

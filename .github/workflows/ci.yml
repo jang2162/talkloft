@@ -65,6 +65,8 @@ jobs:
       - run: cargo fmt $CRATES --check
       # core·platform 의 금지 의존(구현 안내 규칙 1·2). `cargo tree --target all` 이라 모든 OS 의 의존을 여기서 함께 본다.
       - run: scripts/check-forbidden-deps.sh
+      # audio 를 `capture`(cpal) 없이 컴파일한다(D-72). 워크스페이스 빌드는 runtime 이 켠 기본 기능과 합쳐져 이것을 보지 못한다.
+      - run: cargo check -p talkloft-audio --no-default-features --all-targets
       - run: cargo clippy $CRATES --all-targets -- -D warnings
       - run: cargo test $CRATES
 

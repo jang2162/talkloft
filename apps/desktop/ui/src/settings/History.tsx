@@ -152,7 +152,7 @@ export function History({
             <Group key={group.key} title={group.title}>
               <ul className="history-list">
                 {group.items.map((item) => (
-                  <Row key={item.id} item={item} appName={appLabel(item.app_id, appNames)} profiles={profiles} now={now} />
+                  <HistoryRow key={item.id} item={item} appName={appLabel(item.app_id, appNames)} profiles={profiles} now={now} />
                 ))}
               </ul>
             </Group>
@@ -209,7 +209,7 @@ function EmptyList({ query, onClear }: { query: ReturnType<typeof historyFilter>
 const COPIED_MS = 1500;
 
 /** 한 줄. 받아쓴 내용은 글자로만 보이고 다른 속성(`title` 등)에 싣지 않는다. */
-function Row({
+export function HistoryRow({
   item,
   appName,
   profiles,

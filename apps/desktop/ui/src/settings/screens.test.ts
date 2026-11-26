@@ -1,0 +1,167 @@
+// D-70 작업 B 의 화면을 두 언어로 그려 본다. 실제 앱 대신 `react-dom/server` 로 HTML 을 만들어 글자를 본다 — 효과
+// (`useEffect`)는 돌지 않으므로 화면 뿌리는 처음 그림(머리·불러오는 중)을, 값이 필요한 부분은 값을 넣은 안쪽 부품을 그린다.
+// 영어 화면에는 사용자가 쓴 값(받아쓴 글·프로필 이름)만 한글로 남는다.
+import assert from "node:assert/strict";
+import { register } from "node:module";
+import { test } from "node:test";
+
+register("../test/tsx-hooks.mjs", import.meta.url);
+
+const { createElement } = await import("react");
+const { renderToStaticMarkup } = await import("react-dom/server");
+const { setLang } = await import("../i18n/index.ts");
+const { ApiKeys, KeyRow } = await import("./ApiKeys.tsx");
+const { Troubleshoot } = await import("./Troubleshoot.tsx");
+const { Transfer, HistoryPanel } = await import("./Transfer.tsx");
+const { Dictionary, Terms, Rules } = await import("./Dictionary.tsx");
+const { History, HistoryRow } = await import("./History.tsx");
+const { Editor } = await import("./Editor.tsx");
+const { Stats } = await import("./Stats.tsx");
+const { Profiles } = await import("./Profiles.tsx");
+const { Playground } = await import("./Playground.tsx");
+const { Onboarding, WizardLanguage } = await import("./Onboarding.tsx");
+const { commandGate } = await import("./logic.ts");
+
+type Lang = "ko" | "en";
+
+/** 언어를 바꿔 그리고 글자만 남긴다. 끝나면 원문(한국어)으로 되돌린다. */
+function text(lang: Lang, element: unknown): string {
+  setLang(lang);
+  try {
+    const html = renderToStaticMarkup(element as Parameters<typeof renderToStaticMarkup>[0]);
+    // 속성 값(aria-label·placeholder·title)도 읽는 글자라 함께 본다.
+    const attrs = [...html.matchAll(/(?:aria-label|placeholder|title)="([^"]*)"/g)].map((m) => m[1]);
+    return [html.replace(/<[^>]+>/g, " "), ...attrs].join(" ").replace(/&amp;/g, "&").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+  } finally {
+    setLang("ko");
+  }
+}
+
+/** 두 언어로 그려 각 언어의 글자가 있는지, 영어에 한글이 남지 않았는지(허용한 사용자 값을 빼고) 본다. */
+function both(element: unknown, ko: string[], en: string[], userValues: string[] = []) {
+  const k = text("ko", element);
+  for (const s of ko) assert.ok(k.includes(s), `ko: ${s}\n${k}`);
+  const e = text("en", element);
+  for (const s of en) assert.ok(e.includes(s), `en: ${s}\n${e}`);
+  const left = userValues.reduce((acc, v) => acc.replaceAll(v, ""), e);
+  assert.doesNotMatch(left, /\p{Script=Hangul}/u, e);
+}
+
+const rowResults = { set: () => undefined, saved: () => null, note: () => null };
+const save = async () => ({ status: "saved" as const, view: {} as never, warnings: [] });
+
+test("화면 뿌리: 처음 그림의 머리·불러오는 중을 두 언어로", () => {
+  both(createElement(ApiKeys), ["키를 확인하는 중이에요"], ["Checking keys"]);
+  both(createElement(Troubleshoot), ["문제 해결", "내용 디버그 모드", "포함할 파일 보기"], ["Troubleshooting", "Content debug mode", "Show Included Files"]);
+  both(createElement(Transfer), ["가져오기·내보내기", "합치기", "폴더 골라 내보내기", "변경 기록"], ["Import & Export", "Merge", "Choose Folder and Export", "Change Log"]);
+  both(createElement(Dictionary), ["사전을 읽는 중이에요"], ["Reading the dictionary"]);
+  both(createElement(History, { attention: 3 }), ["기록", "주의 필요 3", "모든 앱"], ["History", "Needs attention: 3", "All apps"]);
+  both(createElement(Editor, { id: "1", source: "history_edit" }), ["기록을 읽는 중이에요"], ["Reading history"]);
+  both(createElement(Stats), ["통계", "직접 지정", "모든 프로필"], ["Stats", "Custom", "All profiles"]);
+  both(createElement(Profiles), ["프로필을 읽는 중이에요"], ["Reading profiles"]);
+  both(createElement(Playground), ["플레이그라운드", "불러오는 중"], ["Playground", "Loading"]);
+});
+
+test("API 키 줄: 상태·자세히·입력 칸 이름", () => {
+  const apiKey = { name: "anthropic", source: "keychain" as const, providers: ["anthropic-fast"], state: { kind: "missing" as const } };
+  both(
+    createElement(KeyRow, { apiKey, gate: commandGate(), onChanged: () => undefined }),
+    ["아직 없음", "자세히", "설정의 참조:", "anthropic-fast 키", "키 붙여넣기", "저장"],
+    ["Not set", "Details", "Reference in settings:", "anthropic-fast key", "Paste key", "Save"],
+  );
+  const env = { ...apiKey, source: "env" as const, name: "ANTHROPIC_API_KEY", state: { kind: "unreadable" as const, reason: "locked" } };
+  both(
+    createElement(KeyRow, { apiKey: env, gate: commandGate(), onChanged: () => undefined }),
+    ["환경 변수 ANTHROPIC_API_KEY 를 읽지 못함", "이유: locked"],
+    ["Couldn't read environment variable ANTHROPIC_API_KEY", "Reason: locked"],
+  );
+});
+
+test("가져오기·내보내기의 변경 기록: 출처·몫 이름", () => {
+  const history = {
+    state: "ready" as const,
+    data: [{ id: "c1", at_local: "2026-11-26 10:00", source: "playground", kinds: ["profiles", "prompt_rules"] }],
+  };
+  both(
+    createElement(HistoryPanel, { history, onRetry: () => undefined, onWritten: () => undefined }),
+    ["플레이그라운드", "프로필, 프롬프트 공통 지침", "되돌리기"],
+    ["Playground", "Profiles, Prompt rules", "Undo"],
+  );
+});
+
+test("사전: 용어와 치환 규칙", () => {
+  both(
+    createElement(Terms, { terms: ["React"], store: save, results: rowResults }),
+    ["용어", "React 지우기", "용어 입력 후 Enter"],
+    ["Terms", "Remove React", "Type a term and press Enter"],
+  );
+  const rules = [{ match: "리액트", to: "React", regex: true, particles: false }];
+  both(
+    createElement(Rules, { rules, hits: new Map([["리액트", 0]]), store: save, results: rowResults }),
+    ["치환 규칙", "규칙 찾기", "정규식", "조사 안 살림", "30일간 0회", "더하기"],
+    ["Replacement Rules", "Find rules", "Regex", "Particles not kept", "0 times in 30 days", "Add"],
+    ["리액트"],
+  );
+});
+
+test("기록 한 줄: 상태 칩·고침·기본 프로필 이름은 화면 언어로", () => {
+  const item = { id: "u1", created_at_ms: Date.now(), app_id: "com.tinyspeck.slackmacgap", profile_id: "messenger", status: "clipboard_only", text: "안녕하세요", corrected: true };
+  const profiles = [{ id: "messenger", name: "메신저", name_is_default: true, color: null }];
+  both(
+    createElement(HistoryRow, { item, appName: "Slack", profiles, now: Date.now() }),
+    ["클립보드에만 남았어요", "고침", "프로필 메신저", "복사"],
+    ["Left on the clipboard", "Edited", "Profile Messenger", "Copy"],
+    ["안녕하세요"],
+  );
+  // 사용자가 이름을 고쳤으면 화면 언어와 무관하게 저장된 이름이다.
+  const renamed = [{ id: "messenger", name: "팀 메신저", name_is_default: false, color: null }];
+  assert.ok(text("en", createElement(HistoryRow, { item, appName: "Slack", profiles: renamed, now: Date.now() })).includes("Profile 팀 메신저"));
+});
+
+test("설정 도우미: 단계 이름·첫 화면 언어 고르기·권한 단계", () => {
+  both(
+    createElement(Onboarding, { step: "intro", readiness: null }),
+    ["시작하기", "데이터가 가는 곳", "나중에 하기", "화면 언어", "시스템 언어", "목소리", "다음"],
+    ["Get Started", "Where Your Data Goes", "Later", "App language", "System", "Your voice", "Next"],
+    // 언어 이름은 그 언어로 쓴다(홈의 「화면 언어」 칸과 같다).
+    ["한국어"],
+  );
+  both(
+    createElement(Onboarding, { step: "permissions", readiness: null }),
+    ["권한", "접근성", "전역 단축키", "이전"],
+    ["Permissions", "Accessibility", "Global shortcuts", "Back"],
+    ["한국어"],
+  );
+});
+
+test("설정 도우미 언어 고르기는 첫 화면에만 있다", () => {
+  const first = text("ko", createElement(Onboarding, { step: "intro", readiness: null }));
+  assert.ok(first.includes("화면 언어"));
+  const later = text("ko", createElement(Onboarding, { step: "microphone", readiness: null }));
+  assert.ok(!later.includes("화면 언어"), later);
+  // 저장된 값을 고른 채로 그린다.
+  assert.match(renderToStaticMarkup(createElement(WizardLanguage, { initial: "en" })), /<option value="en" selected="">English<\/option>/);
+});
+
+test("통계·정리 탭 문구를 영어로: 길이·증감·품질 타일·폴백 사유, 기본 프로필 이름", async () => {
+  const { deltaText, durationText, fallbackReasonText, msText, previousLabel } = await import("./statsLogic.ts");
+  const { profileLlmText, profileSpeechText } = await import("./screen.ts");
+  setLang("en");
+  try {
+    assert.equal(durationText(3_725_000), "1 h 2 min");
+    assert.equal(durationText(-12_000), "-12 s");
+    assert.equal(msText(2300), "2.30 s");
+    assert.equal(deltaText(12, 10)?.text, "+2 (+20%) vs. previous period");
+    assert.equal(deltaText(10, 10)?.text, "Same as the previous period");
+    assert.equal(fallbackReasonText("fallback_timeout"), "Timed out");
+    assert.equal(fallbackReasonText("fallback_new"), "fallback_new");
+    assert.match(previousLabel("7d") ?? "", /7 days before/);
+    const messenger = { id: "messenger", name: "메신저", name_is_default: true };
+    assert.equal(profileLlmText({ ...messenger, cleanup: false, chain: null }), "Messenger: no cleanup");
+    assert.match(profileSpeechText({ ...messenger, mode: "local" }), /^Messenger/);
+  } finally {
+    setLang("ko");
+  }
+  assert.equal(durationText(3_725_000), "1시간 2분");
+  assert.equal(profileLlmText({ id: "messenger", name: "메신저", name_is_default: true, cleanup: false, chain: null }), "메신저: 정리 안 함");
+});

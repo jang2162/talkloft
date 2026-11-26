@@ -225,7 +225,7 @@ function ExportPanel() {
   );
 }
 
-function HistoryPanel({
+export function HistoryPanel({
   history,
   onRetry,
   onWritten,

@@ -72,7 +72,7 @@ function useRuleHits(): [RuleHitsView[] | null, () => void] {
   return [hits, read];
 }
 
-function Terms({ terms, store, results }: { terms: string[]; store: Save; results: RowResults }) {
+export function Terms({ terms, store, results }: { terms: string[]; store: Save; results: RowResults }) {
   const [draft, setDraft] = useState("");
   const add = () => {
     const edit = addTermEdit(draft);
@@ -117,7 +117,7 @@ function Terms({ terms, store, results }: { terms: string[]; store: Save; result
   );
 }
 
-function Rules({
+export function Rules({
   rules,
   hits,
   store,

@@ -175,7 +175,7 @@ CI 의 `android` 잡(Ubuntu)이 `./gradlew assembleDebug testDebugUnitTest lintD
 | --- | --- |
 | D-72 E | NDK·`cargo-ndk` 판 고정, CI `android` 잡에 NDK 와 `-Ptalkloft.rust=true`, 파사드 ↔ ffi JVM 시험 |
 | D-72 C | ONNX Runtime `.so` 를 가져오는 단계(`-Ptalkloft.onnxruntimeDir` 자리) |
-| ffi(B2 또는 E) | `uniffi.toml` 의 `java_8_compatible = true` 와 바인딩 재생성(위 「ffi 바인딩」) |
+| D-72 B2 | `uniffi.toml` 의 `java_8_compatible = true` 와 바인딩 재생성(위 「ffi 바인딩」). 그 전까지 CI `android` 잡의 `lintDebug` 는 실패한다 |
 | D-75 B | IME 서비스·`method.xml`·`android:settingsActivity`, 세션 겉면을 파사드에, Kotlin 로그 lint 사용자 규칙 |
 | D-75 D | 첫 실행·설정 화면, 진단 정보 내보내기(`LogRing`), 앱 아이콘, `FLAG_SECURE` |
 | D-75 E | `SyncWorker`(WorkManager, 합친 매니페스트 권한을 위 「매니페스트」대로 정리) |

@@ -1194,3 +1194,55 @@ fn ui_language_reads_three_values_and_rejects_others() {
         "{errors:?}"
     );
 }
+
+/// 동기화(D-71)는 프로필 몫을 나르고 제공자 정의(config 문서)는 나르지 않는다. 다른 기기에서 온 프로필이 이 기기에 없는
+/// 원격 STT 제공자를 `stt.remote` 로 가리키면, 그 프로필 몫을 이 기기 config 에 얹은 값이 검증에서 거부된다 — D-71
+/// 「합친 결과가 이 기기에서 틀릴 때」가 그 몫을 보류하는 근거다(D-73 작업 H). 이 기기가 그 제공자를 더하면 같은 몫이
+/// 얹힌다.
+#[test]
+fn a_synced_profile_remote_missing_on_this_device_fails_validation_until_it_is_added() {
+    let this_device = initial_settings(Platform::MacOs);
+    let mut other_device = this_device.clone();
+    other_device
+        .apply(&Change::SetKey {
+            path: KeyPath::parse("stt.providers.dg"),
+            value: json!({ "type": "deepgram", "api_key": "keychain:dg" }),
+        })
+        .unwrap();
+    // 프로필 항목 하나(자연 키 `id` 는 본문 밖이다).
+    other_device.profiles = talkloft_config::settings::ProfilesValue {
+        document: doc(json!({})),
+        items: vec![entry(
+            "messenger",
+            json!({ "stt": { "mode": "remote_only", "remote": "dg" } }),
+        )],
+    };
+    other_device
+        .to_config_set(Platform::MacOs)
+        .expect("그 기기에서는 맞는 설정");
+
+    // 받은 프로필 몫 + 이 기기의 config 문서(제공자 정의는 동기화되지 않는다).
+    let mut merged = this_device.clone();
+    merged.profiles = other_device.profiles.clone();
+    let errors = merged.to_config_set(Platform::MacOs).unwrap_err();
+    let paths: Vec<String> = errors.errors().map(|d| d.path.to_string()).collect();
+    assert_eq!(paths, ["profiles[0].stt.remote"], "{errors}");
+    assert!(!errors.to_string().contains("keychain:dg"), "{errors}");
+
+    // 이 기기에서 제공자를 더하면(사람이 고침) 같은 몫이 얹힌다.
+    merged
+        .apply(&Change::SetKey {
+            path: KeyPath::parse("stt.providers.dg"),
+            value: json!({ "type": "deepgram", "api_key": "keychain:dg" }),
+        })
+        .unwrap();
+    let set = merged.to_config_set(Platform::MacOs).unwrap().value;
+    assert_eq!(
+        set.profiles.get("messenger").unwrap().stt.remote.as_deref(),
+        Some("dg")
+    );
+    assert_eq!(
+        set.stt_remotes_in_use().into_iter().collect::<Vec<_>>(),
+        ["dg"]
+    );
+}

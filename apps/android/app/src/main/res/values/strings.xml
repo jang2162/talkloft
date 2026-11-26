@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  기본 자원은 영어다: 시스템 언어가 한·영 둘 다 아닐 때 보인다(D-75 「언어」, D-70 과 같은 결과).
+  문구는 한국어(values-ko)를 원문으로 쓰고 여기에 번역을 둔다. 빠진 번역은 lint MissingTranslation 이 오류로 막는다.
+  오류 문구는 TalkloftException 의 code 로 고른다(문장을 Rust 에서 받지 않는다).
+-->
+<resources>
+    <string name="app_name" translatable="false">talkloft</string>
+
+    <string name="core_status_title">talkloft core</string>
+    <string name="core_status_opening">Opening…</string>
+    <string name="core_status_ready">Ready. Device ID %1$s</string>
+    <string name="core_status_no_library">This build does not include the talkloft core library.</string>
+    <string name="core_status_mismatch">The app and its core library are from different builds.</string>
+    <string name="core_status_failed">Could not open talkloft data (%1$s: %2$s).</string>
+</resources>

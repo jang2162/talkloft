@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- D-75 「개인정보」 권한 목록. 바꾸면 ManifestTest 의 목록과 android.md 를 함께 고친다. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- WorkManager 의 「네트워크 연결됨」 조건(D-72 사용자 결정 4). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- QR 화면을 열 때만 요청한다(D-75 사용자 결정 7). -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- 카메라가 없는 기기도 URI 붙여넣기로 연결할 수 있다. CAMERA 권한이 카메라를 필수 기능으로 만들지 않게 한다. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+
+    <!-- 프로필 대상 앱 고르기는 런처에 보이는 앱만 읽는다. QUERY_ALL_PACKAGES 를 쓰지 않는다(D-75 「프로필」). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <!--
+      백업 끔(D-75 「백업」): allowBackup=false 는 API 30 까지의 백업과 31 이상의 클라우드 백업을 끄고,
+      dataExtractionRules 는 31 이상의 기기 대 기기 전송까지 모두 뺀다(allowBackup 만으로는 전송이 남는다).
+      평문 http 는 매니페스트가 아니라 Rust 설정 검증이 정한다 — Rust reqwest 는 cleartextTrafficPermitted 를 거치지
+      않는다(android.md 「네트워크」).
+    -->
+    <application
+        android:name=".TalkloftApp"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

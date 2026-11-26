@@ -1,0 +1,10 @@
+# Gradle·Android Studio 산출물
+.gradle/
+build/
+/local.properties
+.idea/
+*.iml
+.kotlin/
+# 릴리스 서명 키 저장소는 저장소 밖에 둔다(D-75 「배포와 서명」). 실수로 넣지 않게 막는다.
+*.jks
+*.keystore

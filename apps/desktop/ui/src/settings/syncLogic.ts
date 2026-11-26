@@ -1,0 +1,79 @@
+import type { FirstSyncScopeView, HeldView, SyncScope, SyncScopeCount, SyncView } from "../bindings.ts";
+import type { Tone } from "../format.ts";
+import { formatDateTime, lookup, t } from "../i18n/index.ts";
+
+// 「동기화」 화면(D-71 「데스크톱에서 보이는 것」)의 순수 함수. `syncLogic.test.ts` 가 시험한다.
+
+/** 복구 암호문구의 가장 짧은 길이(글자 수). `talkloft-sync` 의 `MIN_PASSPHRASE_CHARS` 와 같다(NFC 뒤 유니코드 스칼라). */
+export const MIN_PASSPHRASE_CHARS = 12;
+
+/** 연결 코드의 앞부분. 붙여 넣은 것이 초대 링크인지 연결 코드인지 가린다. */
+export const LINK_CODE_PREFIX = "talkloft-sync:";
+
+export function passphraseLength(text: string): number {
+  return [...text.normalize("NFC")].length;
+}
+
+export function passphraseOk(text: string): boolean {
+  return passphraseLength(text) >= MIN_PASSPHRASE_CHARS;
+}
+
+/** 동기화 오류(`SyncProblem::kind`)의 문구. 모르는 값이면 일반 문구다. */
+export function syncProblemText(problem: string): string {
+  const text = t().sync;
+  return lookup(text.problems, problem) ?? text.problemUnknown;
+}
+
+export function scopeName(scope: SyncScope): string {
+  return t().sync.scopes[scope];
+}
+
+/** 보류 사유 문구와 붙일 진단 줄. */
+export function heldText(held: HeldView): { text: string; details: string[] } {
+  const text = t().sync.held;
+  switch (held.kind) {
+    case "newer_schema":
+      return { text: text.newer_schema(held.found, held.supported), details: [] };
+    case "rejected":
+      return { text: text.rejected, details: held.messages };
+    default:
+      return { text: text[held.kind], details: [] };
+  }
+}
+
+/** 상태 줄: 마지막 동기화, 올리지 못한 변경, 보류 수. `tone` 은 보류·오류가 있으면 경고다. */
+export function statusSummary(view: SyncView): { lastSynced: string; pending: number; held: number; tone: Tone } {
+  const text = t().sync.status;
+  const held = view.scopes.filter((s) => s.held).length;
+  return {
+    lastSynced: view.last_synced_at == null ? text.never : formatDateTime(view.last_synced_at, { dateStyle: "medium", timeStyle: "short" }),
+    pending: view.pending,
+    held,
+    tone: view.needs_attention || view.last_error ? "error" : held > 0 ? "warn" : "ok",
+  };
+}
+
+/** 「다른 기기의 더 나중 값으로 바뀜: 프로필 N개, 사전 M개」. 없으면 `null`. */
+export function overwrittenText(counts: SyncScopeCount[]): string | null {
+  const shown = counts.filter((c) => c.count > 0);
+  if (shown.length === 0) return null;
+  const text = t().sync;
+  return text.overwritten(shown.map((c) => text.overwrittenPart(scopeName(c.scope), c.count)).join(", "));
+}
+
+/** 첫 동기화 미리보기 한 몫의 한 줄(「프로필: 서버 값으로 2개, 이 기기에서 1개 지움」). */
+export function firstSyncLine(scope: FirstSyncScopeView): string {
+  const text = t().sync.firstLine;
+  const parts = [
+    scope.from_server > 0 ? text.fromServer(scope.from_server) : null,
+    scope.kept_local > 0 ? text.keptLocal(scope.kept_local) : null,
+    scope.removed_local > 0 ? text.removedLocal(scope.removed_local) : null,
+  ].filter((p): p is string => p !== null);
+  return `${scopeName(scope.scope)}: ${parts.length > 0 ? parts.join(", ") : text.nothing}`;
+}
+
+/** 붙여 넣은 글자가 연결할 수 있는 모양인가(초대 링크 또는 연결 코드). 서버 주소 검사는 셸이 한다. */
+export function connectInputOk(input: string): boolean {
+  const trimmed = input.trim();
+  return trimmed.startsWith(LINK_CODE_PREFIX) || /^https?:\/\/.+\/invite\/[A-Za-z0-9_-]+$/.test(trimmed);
+}

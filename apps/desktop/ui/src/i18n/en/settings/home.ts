@@ -33,6 +33,7 @@ export const home = {
     vadModel: "Speech detection model",
     hotkeysNotStarted: "Shortcut monitoring",
     hotkeyFailed: "Register shortcut",
+    syncTrouble: "Sync",
   },
   shortModes: {
     hybrid: "Hold, or press to toggle",

@@ -16,6 +16,7 @@ export const transfer = {
     agent_apply: "Agent suggestion applied",
     undo: "Undo",
     playground: "Playground",
+    sync: "Sync (another device)",
   },
   summary: {
     groups: { keys: "Keys", profiles: "Profiles", vocabulary: "Terms", replacements: "Replacements" },

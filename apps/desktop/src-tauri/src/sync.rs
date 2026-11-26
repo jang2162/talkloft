@@ -5,6 +5,7 @@
 //! 화면에 보일 때만 만든다.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
@@ -307,7 +308,8 @@ impl Services {
         .await
         .ok()
         .flatten()?;
-        if !connected || (trigger == SyncTrigger::Changed && !pending) {
+        let first_pending = self.sync_first_pending.load(Ordering::SeqCst);
+        if !connected || first_pending || (trigger == SyncTrigger::Changed && !pending) {
             return None;
         }
         let outcome = driver(self).ok()?.sync_now().await;
@@ -387,6 +389,7 @@ pub async fn sync_connect(shell: State<'_, Shell>, input: String) -> Result<Sync
         driver.connect_invite(trimmed).await
     };
     connected.map_err(problem)?;
+    services.sync_first_pending.store(true, Ordering::SeqCst);
     let _ = SyncChanged.emit(&services.app);
     Ok(view_of(&driver.status().map_err(problem)?))
 }
@@ -410,6 +413,9 @@ pub async fn sync_first(shell: State<'_, Shell>, mode: FirstSyncMode) -> Result<
         FirstSyncMode::Replace => FirstSync::Replace,
     };
     let outcome = driver(&services)?.first_sync(mode).await;
+    if outcome.is_ok() {
+        services.sync_first_pending.store(false, Ordering::SeqCst);
+    }
     services.after_sync(outcome.as_ref().ok()).await;
     let outcome = outcome.map_err(problem)?;
     let status = driver(&services)?.status().map_err(problem)?;
@@ -492,6 +498,7 @@ pub async fn sync_revoke(shell: State<'_, Shell>, device_id: String) -> Result<(
 pub async fn sync_disconnect(shell: State<'_, Shell>) -> Result<bool> {
     let services = Arc::clone(services(&shell)?);
     let revoked = driver(&services)?.disconnect().await.map_err(problem)?;
+    services.sync_first_pending.store(false, Ordering::SeqCst);
     services.after_sync(None).await;
     Ok(revoked)
 }

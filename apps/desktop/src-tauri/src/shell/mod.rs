@@ -108,6 +108,9 @@ pub struct Services {
     sync_schedule: Mutex<talkloft_runtime::sync_schedule::SyncSchedule>,
     /// 홈·트레이에 할 일로 보일 동기화 오류(`SyncProblem::kind`). 오류가 이어질 때만 있다.
     pub(crate) sync_trouble: Mutex<Option<String>>,
+    /// 연결한 뒤 연결 흐름 ④(첫 동기화 고르기)를 기다린다. 그동안 타이머는 돌지 않는다 — 사람이 「서버 값으로 바꾸기」를
+    /// 고르기 전에 합치기가 먼저 돌지 않게. 앱을 다시 켜면 풀리고 기본(합치기)으로 돈다.
+    pub(crate) sync_first_pending: std::sync::atomic::AtomicBool,
     /// 설정 바꾸기의 후처리(단축키 등록·STT 올리기)까지 하나씩 한다. runtime 잠금은 구성을 바꿔 넣는 데까지라,
     /// 설정 감시와 쓰기 경로가 겹치면 앞 것이 나중에 옛 단축키를 등록할 수 있다.
     reload_lock: Mutex<()>,
@@ -305,6 +308,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
             std::time::Instant::now(),
         )),
         sync_trouble: Mutex::new(None),
+        sync_first_pending: std::sync::atomic::AtomicBool::new(false),
         // 시작할 때 이미 한 번 등록을 시도했다(`after_start`). 그때의 권한을 기준으로 바뀜을 본다.
         last_accessibility: Mutex::new(Some(check_permissions().accessibility)),
     }))

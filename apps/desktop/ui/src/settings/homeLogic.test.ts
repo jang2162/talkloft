@@ -15,7 +15,7 @@ import {
   todoShortLabel,
 } from "./homeLogic.ts";
 
-const todo = (item: TodoItem, step: Todo["step"]): Todo => ({ item, step });
+const todo = (item: TodoItem, step: Todo["step"], route: string | null = null): Todo => ({ item, step, route });
 
 test("상태 카드: 읽기 전에는 확인 중, 준비됐으면 녹음 키, 아니면 남은 할 일과 첫 할 일 단계", () => {
   assert.deepEqual(statusCard(null), { kind: "checking" });
@@ -32,13 +32,14 @@ test("상태 카드: 읽기 전에는 확인 중, 준비됐으면 녹음 키, �
     count: 2,
     text: "남은 할 일 2개: 마이크 권한, STT 모델 받기",
     step: "permissions",
+    route: null,
   });
 });
 
 test("상태 카드: 같은 짧은 이름은 한 번만 적고, 개수는 할 일 수 그대로다", () => {
   const failed = (keys: string): TodoItem => ({ kind: "hotkey_failed", action: "record", keys, reason: "refused" });
   const card = statusCard({ ready: false, todos: [todo(failed("f13"), "practice"), todo(failed("f14"), "practice")] });
-  assert.deepEqual(card, { kind: "todos", count: 2, text: "남은 할 일 2개: 단축키 등록", step: "practice" });
+  assert.deepEqual(card, { kind: "todos", count: 2, text: "남은 할 일 2개: 단축키 등록", step: "practice", route: null });
 });
 
 test("상태 카드: 준비 안 됨인데 할 일이 비었으면(있을 수 없는 값) 설정 도우미 첫 단계로 간다", () => {
@@ -47,6 +48,7 @@ test("상태 카드: 준비 안 됨인데 할 일이 비었으면(있을 수 없
     count: 0,
     text: "남은 할 일이 있어요",
     step: "intro",
+    route: null,
   });
 });
 
@@ -177,4 +179,9 @@ test("영어 홈: 요약 줄과 최근 기록의 기본 프로필 이름은 화�
   } finally {
     setLang("ko");
   }
+});
+
+test("상태 카드: 동기화 할 일(D-71)은 안내 단계가 아니라 「동기화」 화면으로 간다", () => {
+  const card = statusCard({ ready: false, todos: [todo({ kind: "sync_trouble", problem: "unauthorized" }, "intro", "/sync")] });
+  assert.deepEqual(card, { kind: "todos", count: 1, text: "남은 할 일 1개: 동기화", step: "intro", route: "/sync" });
 });

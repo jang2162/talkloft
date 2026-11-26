@@ -158,7 +158,7 @@ function StatusCardView({
           {t().home.notReady}
         </p>
         <div className="actions">
-          <button type="button" onClick={() => go(onboardingRoute(card.step))}>
+          <button type="button" onClick={() => go(card.route ?? onboardingRoute(card.step))}>
             {card.text}
             <Icon name="chev" />
           </button>

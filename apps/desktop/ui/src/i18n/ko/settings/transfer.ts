@@ -18,6 +18,7 @@ export const transfer = {
     agent_apply: "에이전트 제안 적용",
     undo: "되돌리기",
     playground: "플레이그라운드",
+    sync: "동기화(다른 기기)",
   },
   /** 미리보기 요약(`previewSummary`). */
   summary: {

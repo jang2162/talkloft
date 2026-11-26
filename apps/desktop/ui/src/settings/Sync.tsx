@@ -1,0 +1,525 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  commands,
+  events,
+  type FirstSyncView,
+  type LinkCodeView,
+  type SyncDeviceView,
+  type SyncScope,
+  type SyncView,
+} from "../bindings";
+import { commandErrorText } from "../format";
+import { formatDateTime, t } from "../i18n/index.ts";
+import { fromResult, type Load } from "./logic";
+import { ErrorState, Header, Loading } from "./shared";
+import {
+  connectInputOk,
+  firstSyncLine,
+  heldText,
+  MIN_PASSPHRASE_CHARS,
+  overwrittenText,
+  passphraseOk,
+  scopeName,
+  statusSummary,
+} from "./syncLogic";
+import { Group, Row, StatusDot, Switch } from "./ui";
+
+/**
+ * 「동기화」(D-71 「데스크톱에서 보이는 것」). 연결 전에는 「서버에 연결」 카드 하나, 붙은 뒤 연결 흐름(② 몫 → ③ 복구
+ * 암호문구 → ④ 첫 동기화), 그 뒤에는 상태·몫·기기·새 기기 연결·연결 끊기다. 상태는 설정 DB 만 읽는다(`sync_status`). 서버에
+ * 묻는 것은 누를 때(지금 동기화, 기기 목록, 연결 코드)와 셸의 타이머뿐이다(규칙 11).
+ */
+export function Sync() {
+  const [load, setLoad] = useState<Load<SyncView>>({ state: "loading" });
+  const [flow, setFlow] = useState<Flow | null>(null);
+  const read = useCallback(() => void commands.syncStatus().then((r) => setLoad(fromResult(r))), []);
+  useEffect(() => {
+    read();
+    const off = events.syncChanged.listen(() => read());
+    return () => void off.then((f) => f());
+  }, [read]);
+  const text = t().sync;
+  if (load.state === "loading") return <Loading />;
+  if (load.state === "error") return <ErrorState message={load.message} onRetry={read} />;
+  const view = load.data;
+  const ready = (data: SyncView) => setLoad({ state: "ready", data });
+  return (
+    <section>
+      <Header title={text.title}>{text.intro}</Header>
+      {!view.connection ? (
+        <ConnectCard
+          onConnected={(data) => {
+            ready(data);
+            setFlow("scopes");
+          }}
+        />
+      ) : flow ? (
+        <ConnectFlow step={flow} view={view} onView={ready} onStep={setFlow} />
+      ) : (
+        <Connected view={view} onView={ready} />
+      )}
+      <p className="hint">{text.notBackup}</p>
+    </section>
+  );
+}
+
+type Flow = "scopes" | "recovery" | "first";
+
+/** 연결 흐름 ①: 초대 링크나 연결 코드를 붙여 넣는다. 서버 주소 검사(https, 사설망의 http)는 셸이 한다. */
+function ConnectCard({ onConnected }: { onConnected: (view: SyncView) => void }) {
+  const text = t().sync.connect;
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = () => {
+    setBusy(true);
+    setError(null);
+    void commands.syncConnect(input).then((r) => {
+      setBusy(false);
+      if (r.status === "ok") onConnected(r.data);
+      else setError(commandErrorText(r.error));
+    });
+  };
+  return (
+    <Group title={text.title} hint={text.hint}>
+      <form
+        className="inline-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <input
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label={text.label}
+          placeholder={text.placeholder}
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+        />
+        <button type="submit" disabled={busy || !connectInputOk(input)}>
+          {busy ? text.connecting : text.submit}
+        </button>
+      </form>
+      {error && <ErrorState message={error} />}
+    </Group>
+  );
+}
+
+/** 연결 흐름 ②~④. 붙은 뒤 이 화면을 떠나면 셸의 타이머가 기본(합치기)으로 첫 동기화를 한다(앱을 다시 켤 때). */
+function ConnectFlow({
+  step,
+  view,
+  onView,
+  onStep,
+}: {
+  step: Flow;
+  view: SyncView;
+  onView: (view: SyncView) => void;
+  onStep: (step: Flow | null) => void;
+}) {
+  const text = t().sync.steps;
+  if (step === "scopes") {
+    return (
+      <>
+        <ScopeList view={view} onView={onView} title={text.scopes} hint={text.scopesHint} />
+        <div className="actions">
+          <button type="button" onClick={() => onStep("recovery")}>
+            {text.next}
+          </button>
+        </div>
+      </>
+    );
+  }
+  if (step === "recovery") {
+    return <RecoveryForm title={text.recovery} hint={text.recoveryHint} onDone={() => onStep("first")} skippable />;
+  }
+  return <FirstSync onDone={(data) => { onView(data); onStep(null); }} />;
+}
+
+/** 연결 흐름 ④: 서버 값과 이 기기 값을 견준 수를 보이고 합치기·바꾸기를 고른다. 기본은 합치기다. */
+function FirstSync({ onDone }: { onDone: (view: SyncView) => void }) {
+  const text = t().sync.steps;
+  const [preview, setPreview] = useState<Load<FirstSyncView>>({ state: "loading" });
+  const [mode, setMode] = useState<"merge" | "replace">("merge");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const readPreview = useCallback(() => void commands.syncPreviewFirst().then((r) => setPreview(fromResult(r))), []);
+  useEffect(() => readPreview(), [readPreview]);
+  const start = () => {
+    setBusy(true);
+    setError(null);
+    void commands.syncFirst(preview.state === "ready" && preview.data.server_rows === 0 ? "merge" : mode).then((r) => {
+      setBusy(false);
+      if (r.status === "ok") onDone(r.data.status);
+      else setError(commandErrorText(r.error));
+    });
+  };
+  if (preview.state === "loading") return <Loading />;
+  if (preview.state === "error") return <ErrorState message={preview.message} onRetry={readPreview} />;
+  const data = preview.data;
+  const empty = data.server_rows === 0;
+  return (
+    <Group title={text.first} hint={empty ? text.firstEmpty : text.firstHint}>
+      {!empty && (
+        <fieldset className="sync-choices">
+          {(["merge", "replace"] as const).map((choice) => (
+            <label key={choice} className="check">
+              <input type="radio" name="first-sync" checked={mode === choice} onChange={() => setMode(choice)} />
+              <span>
+                {choice === "merge" ? text.merge : text.replace}
+                <ul className="hint">
+                  {(choice === "merge" ? data.merge : data.replace).map((scope) => (
+                    <li key={scope.scope}>{firstSyncLine(scope)}</li>
+                  ))}
+                </ul>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      <div className="actions">
+        <button type="button" disabled={busy} onClick={start}>
+          {text.start}
+        </button>
+      </div>
+      {error && <ErrorState message={error} />}
+    </Group>
+  );
+}
+
+/** 몫별 켜짐·꺼짐과 보류 사유. 켜면 다음 동기화가 그 몫의 서버 값을 처음부터 받는다. */
+function ScopeList({
+  view,
+  onView,
+  title,
+  hint,
+}: {
+  view: SyncView;
+  onView: (view: SyncView) => void;
+  title: string;
+  hint?: string;
+}) {
+  const text = t().sync;
+  const [error, setError] = useState<string | null>(null);
+  const toggle = (scope: SyncScope, enabled: boolean) => {
+    setError(null);
+    void commands.syncSetScope(scope, enabled).then((r) => {
+      if (r.status === "ok") onView(r.data);
+      else setError(commandErrorText(r.error));
+    });
+  };
+  return (
+    <Group title={title} hint={hint}>
+      {view.scopes.map((scope) => {
+        const held = scope.held ? heldText(scope.held) : null;
+        return (
+          <Row
+            key={scope.scope}
+            label={scopeName(scope.scope)}
+            hint={text.scopeHints[scope.scope]}
+            note={held ? { tone: "warn", text: held.text, details: held.details } : null}
+          >
+            <Switch checked={scope.enabled} onChange={(next) => toggle(scope.scope, next)} label={scopeName(scope.scope)} />
+          </Row>
+        );
+      })}
+      <p className="hint">{text.notSynced}</p>
+      {error && <ErrorState message={error} />}
+    </Group>
+  );
+}
+
+/** 연결 흐름 ③과 「복구 암호문구 바꾸기」. 암호문구는 이 칸에만 있고 명령으로 바로 넘긴다. */
+function RecoveryForm({
+  title,
+  hint,
+  onDone,
+  skippable,
+}: {
+  title: string;
+  hint: string;
+  onDone: () => void;
+  skippable?: boolean;
+}) {
+  const text = t().sync.steps;
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<"saved" | "skipped" | null>(null);
+  const ok = passphraseOk(value);
+  const save = () => {
+    setBusy(true);
+    setError(null);
+    void commands.syncSetRecovery(value).then((r) => {
+      setBusy(false);
+      if (r.status === "ok") {
+        setValue("");
+        setDone("saved");
+        onDone();
+      } else setError(commandErrorText(r.error));
+    });
+  };
+  return (
+    <Group title={title} hint={hint}>
+      <form
+        className="inline-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <input
+          type="password"
+          autoComplete="new-password"
+          spellCheck={false}
+          aria-label={text.recoveryLabel}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+        <button type="submit" disabled={busy || !ok}>
+          {text.recoverySave}
+        </button>
+        {skippable && (
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() => {
+              setDone("skipped");
+              onDone();
+            }}
+          >
+            {text.recoverySkip}
+          </button>
+        )}
+      </form>
+      {value && !ok && <p className="hint">{text.recoveryTooShort(MIN_PASSPHRASE_CHARS)}</p>}
+      {done === "saved" && (
+        <p className="callout tone-ok" role="status">
+          {text.recoverySaved}
+        </p>
+      )}
+      {done === "skipped" && (
+        <p className="callout tone-warn" role="status">
+          {text.recoverySkipped}
+        </p>
+      )}
+      {error && <ErrorState message={error} />}
+    </Group>
+  );
+}
+
+/** 연결 뒤: 상태 줄과 「지금 동기화」, 몫, 기기, 새 기기 연결, 복구 암호문구, 연결 끊기. */
+function Connected({ view, onView }: { view: SyncView; onView: (view: SyncView) => void }) {
+  const text = t().sync;
+  const summary = statusSummary(view);
+  const overwritten = overwrittenText(view.overwritten);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const syncNow = () => {
+    setBusy(true);
+    setMessage(null);
+    void commands.syncNow().then((r) => {
+      setBusy(false);
+      if (r.status === "ok") {
+        onView(r.data.status);
+        setMessage({ tone: "ok", text: text.status.done });
+      } else setMessage({ tone: "error", text: commandErrorText(r.error) });
+    });
+  };
+  return (
+    <>
+      <Group title={text.status.title}>
+        <Row label={text.status.server}>
+          <code>{view.connection?.server_url}</code>
+        </Row>
+        <Row label={text.status.lastSynced}>
+          <StatusDot tone={summary.tone} /> {summary.lastSynced}
+        </Row>
+        <Row label={text.status.pending}>{summary.pending}</Row>
+        {summary.held > 0 && <Row label={text.status.held}>{summary.held}</Row>}
+        {overwritten && <p className="callout tone-info">{overwritten}</p>}
+        {view.last_error && (
+          <p className="callout tone-error" role="alert">
+            {text.lastError(commandErrorText({ kind: "sync", problem: view.last_error.problem }))}
+          </p>
+        )}
+        <div className="actions">
+          <button type="button" disabled={busy || view.running} onClick={syncNow}>
+            {busy || view.running ? text.status.running : text.status.syncNow}
+          </button>
+        </div>
+        {message && (
+          <p className={`callout tone-${message.tone}`} role="status">
+            {message.text}
+          </p>
+        )}
+      </Group>
+      <ScopeList view={view} onView={onView} title={text.steps.scopes} />
+      <Devices />
+      <LinkDevice />
+      <RecoveryForm title={text.recovery.title} hint={text.recovery.hint} onDone={() => {}} />
+      <Disconnect onDone={(data) => onView(data)} />
+    </>
+  );
+}
+
+/** 기기 목록. 서버에 묻는 일이라 누를 때만 읽는다. */
+function Devices() {
+  const text = t().sync.devices;
+  const [devices, setDevices] = useState<Load<SyncDeviceView[]> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const read = () => {
+    setDevices({ state: "loading" });
+    void commands.syncDevices().then((r) => setDevices(fromResult(r)));
+  };
+  const revoke = (id: string) => {
+    setError(null);
+    void commands.syncRevoke(id).then((r) => {
+      if (r.status === "ok") read();
+      else setError(commandErrorText(r.error));
+    });
+  };
+  return (
+    <Group title={text.title} hint={text.revokeHint}>
+      {devices === null ? (
+        <div className="actions">
+          <button type="button" className="secondary" onClick={read}>
+            {text.load}
+          </button>
+        </div>
+      ) : devices.state === "loading" ? (
+        <Loading />
+      ) : devices.state === "error" ? (
+        <ErrorState message={devices.message} onRetry={read} />
+      ) : devices.data.length === 0 ? (
+        <p className="hint">{text.empty}</p>
+      ) : (
+        devices.data.map((device) => (
+          <Row
+            key={device.device_id}
+            label={device.this_device ? `${device.name} (${text.thisDevice})` : device.name}
+            hint={device.last_seen_at == null ? undefined : text.lastSeen(formatDateTime(device.last_seen_at, { dateStyle: "medium", timeStyle: "short" }))}
+          >
+            {!device.this_device && (
+              <button type="button" className="secondary" onClick={() => revoke(device.device_id)}>
+                {text.revoke}
+              </button>
+            )}
+          </Row>
+        ))
+      )}
+      {error && <ErrorState message={error} />}
+    </Group>
+  );
+}
+
+/** 「새 기기 연결」: 연결 코드(10분, 한 번)와 같은 내용의 QR. 화면을 떠나면 버린다. */
+function LinkDevice() {
+  const text = t().sync.link;
+  const [code, setCode] = useState<LinkCodeView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const create = () => {
+    setBusy(true);
+    setError(null);
+    setCopied(false);
+    void commands.syncLinkCode().then((r) => {
+      setBusy(false);
+      if (r.status === "ok") setCode(r.data);
+      else setError(commandErrorText(r.error));
+    });
+  };
+  return (
+    <Group title={text.title} hint={text.hint}>
+      {code && (
+        <div className="link-code">
+          <svg
+            className="link-qr"
+            role="img"
+            aria-label={text.qrLabel}
+            viewBox={`-4 -4 ${code.size + 8} ${code.size + 8}`}
+            shapeRendering="crispEdges"
+          >
+            <rect x={-4} y={-4} width={code.size + 8} height={code.size + 8} fill="#fff" />
+            <path d={code.path} fill="#000" />
+          </svg>
+          <code className="link-text">{code.text}</code>
+          <p className="hint">
+            {code.expires_at != null && text.expires(formatDateTime(code.expires_at, { timeStyle: "short" }))}
+          </p>
+        </div>
+      )}
+      <div className="actions">
+        <button type="button" disabled={busy} onClick={create}>
+          {text.create}
+        </button>
+        {code && (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => void navigator.clipboard.writeText(code.text).then(() => setCopied(true))}
+          >
+            {copied ? text.copied : text.copy}
+          </button>
+        )}
+      </div>
+      {error && <ErrorState message={error} />}
+    </Group>
+  );
+}
+
+/** 「연결 끊기」. 브라우저 확인 창 대신 화면 안에서 한 번 더 묻는다. */
+function Disconnect({ onDone }: { onDone: (view: SyncView) => void }) {
+  const text = t().sync.disconnect;
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const disconnect = () => {
+    setBusy(true);
+    setError(null);
+    void commands.syncDisconnect().then((r) => {
+      setBusy(false);
+      setConfirming(false);
+      if (r.status !== "ok") {
+        setError(commandErrorText(r.error));
+        return;
+      }
+      setDone(r.data ? text.done : text.doneNotRevoked);
+      void commands.syncStatus().then((s) => {
+        if (s.status === "ok") onDone(s.data);
+      });
+    });
+  };
+  return (
+    <Group title={text.title} hint={text.hint}>
+      <div className="actions">
+        {confirming ? (
+          <>
+            <span>{text.confirm}</span>
+            <button type="button" className="danger" disabled={busy} onClick={disconnect}>
+              {text.yes}
+            </button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => setConfirming(false)}>
+              {text.no}
+            </button>
+          </>
+        ) : (
+          <button type="button" className="secondary" onClick={() => setConfirming(true)}>
+            {text.button}
+          </button>
+        )}
+      </div>
+      {done && (
+        <p className="callout tone-ok" role="status">
+          {done}
+        </p>
+      )}
+      {error && <ErrorState message={error} />}
+    </Group>
+  );
+}

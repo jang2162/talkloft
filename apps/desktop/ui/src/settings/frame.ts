@@ -33,6 +33,8 @@ export function navGroups(): { title: string | null; items: NavItem[] }[] {
       title: nav.manage,
       items: [
         item("api_keys", nav.apiKeys, "key"),
+        // 「동기화」는 API 키 다음이다(D-71 「데스크톱에서 보이는 것」).
+        item("sync", nav.sync, "reset"),
         item("transfer", nav.transfer, "swap"),
         item("troubleshoot", nav.troubleshoot, "wrench"),
       ],

@@ -9,6 +9,7 @@ import type {
   TodoItem,
 } from "./bindings";
 import { lookup, t } from "./i18n/index.ts";
+import { syncProblemText } from "./settings/syncLogic.ts";
 
 // 화면 문구와 표시를 정하는 순수 함수. `*.test.ts` 가 `node --test` 로 시험한다(값을 가져오는 import 는 `.ts` 를 붙인다).
 
@@ -130,6 +131,8 @@ export function commandErrorText(error: CommandError): string {
       return text.file_write(error.detail);
     case "playground_too_many_calls":
       return text.playground_too_many_calls(error.estimated, error.limit);
+    case "sync":
+      return syncProblemText(error.problem);
     default:
       return text[error.kind];
   }
@@ -215,6 +218,8 @@ export function todoText(item: TodoItem): string {
       return text.hotkeyStart[item.reason];
     case "hotkey_failed":
       return text.hotkey_failed(item.keys, hotkeyActionText(item.action), text.hotkeyFailure[item.reason]);
+    case "sync_trouble":
+      return text.sync_trouble(syncProblemText(item.problem));
     default:
       return text[item.kind];
   }

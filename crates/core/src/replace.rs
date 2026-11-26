@@ -2,6 +2,7 @@
 
 use regex::Regex;
 use talkloft_config::Dictionary;
+use talkloft_config::packs::SuffixMethod;
 
 use crate::sensitive::Sensitive;
 
@@ -49,8 +50,16 @@ pub struct DictionaryHit {
 }
 
 impl Replacer {
-    /// 정규식 컴파일에 실패한 규칙과 빈 `match` 는 건너뛰고 경고한다(config 검증도 같은 경고를 낸다).
+    /// 한국어 조사 방식(`ko_particles`)으로 [`Replacer::with_suffixes`] 한다.
     pub fn new(dictionary: &Dictionary) -> Self {
+        Self::with_suffixes(dictionary, SuffixMethod::KoParticles)
+    }
+
+    /// 언어 팩이 고른 붙는 꼴 방식(`text.suffixes`, D-76)으로 컴파일한다. `none` 이면 규칙의 `particles` 를 보지 않고
+    /// 뒤가 늘 단어 경계여야 한다. 정규식 컴파일에 실패한 규칙과 빈 `match` 는 건너뛰고 경고한다(config 검증도 같은
+    /// 경고를 낸다).
+    pub fn with_suffixes(dictionary: &Dictionary, suffixes: SuffixMethod) -> Self {
+        let ko_particles = suffixes == SuffixMethod::KoParticles;
         let mut rules = Vec::with_capacity(dictionary.replacements.len());
         let mut skipped = Vec::new();
         for (index, r) in dictionary.replacements.iter().enumerate() {
@@ -65,7 +74,7 @@ impl Replacer {
                 Some(matcher) => rules.push(Rule {
                     key: r.pattern.clone(),
                     to: r.to.clone(),
-                    particles: r.particles,
+                    particles: ko_particles && r.particles,
                     matcher,
                 }),
                 None => {

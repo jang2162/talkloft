@@ -8,6 +8,7 @@
 mod guard;
 mod prompt;
 
+use talkloft_config::packs::LanguageLayer;
 use talkloft_config::{Dictionary, Profile, Prompts};
 use talkloft_store::PromptVersionSource;
 
@@ -59,15 +60,36 @@ pub struct Cleaner {
 
 impl Cleaner {
     /// `source` 는 이 프롬프트가 처음 생긴 이유(`prompt_version.source`)다. core 는 알 수 없어 부르는 쪽이 준다.
+    ///
+    /// 언어 층은 내장 기본값(`ko` + `[en]`, [`talkloft_config::packs::default_layer`])이다. 사용자가 받아쓰기 언어를
+    /// 고르는 설정이 생기면(D-76 작업 B) 부르는 쪽이 [`Cleaner::with_language`] 로 바꾼다.
     pub fn new(
         profile: &Profile,
         prompts: &Prompts,
         dictionary: &Dictionary,
         source: PromptVersionSource,
     ) -> Self {
+        Self::with_language(
+            profile,
+            prompts,
+            dictionary,
+            talkloft_config::packs::default_layer(),
+            source,
+        )
+    }
+
+    /// 언어 층(주 언어 팩 + 고른 혼용 칸, D-76)을 정해 만든다. 언어 층은 `<RULES>` 의 언어 자리, 내장 스타일 규칙 뒤,
+    /// 고정·스타일 예시 자리에만 들어간다.
+    pub fn with_language(
+        profile: &Profile,
+        prompts: &Prompts,
+        dictionary: &Dictionary,
+        language: &LanguageLayer,
+        source: PromptVersionSource,
+    ) -> Self {
         Self {
             prompt: std::sync::Arc::new(AssembledPrompt::assemble(
-                profile, prompts, dictionary, source,
+                profile, prompts, dictionary, language, source,
             )),
             vocabulary: Sensitive::new(dictionary.vocabulary.clone()),
             llm_enabled: profile.llm.enabled,

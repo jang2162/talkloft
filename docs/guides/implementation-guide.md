@@ -145,6 +145,7 @@ cargo run -p talkloft-platform --example paste_probe -- --switch                
 | STT·LLM 호출과 폴백 | [providers](design/providers.md) |
 | 모델 목록·받기 | [models](design/models.md) |
 | 정리 프롬프트·출력 검사 | [cleanup-prompt](design/cleanup-prompt.md) |
+| 받아쓰기 언어 팩 | [language-packs](design/language-packs.md) |
 | 단축키·프로필 | [hotkeys-profiles](design/hotkeys-profiles.md) |
 | 붙여넣기·포커스 앱 | [text-insertion](design/text-insertion.md) |
 | 녹음 알약·미리보기 (5단계) | [floating-ui](design/floating-ui.md) |

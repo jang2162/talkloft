@@ -1,3 +1,5 @@
 # 생성 Kotlin 의 패키지(D-72 「Android 빌드」). 바인딩은 crates/ffi/bindings/kotlin/ 에 커밋한다.
 [bindings.kotlin]
 package_name = "dev.talkloft.ffi"
+# minSdk 26: reachabilityFence(API 28) 대신 Java 8 호환 꼴로 만든다. `android = true` 는 JVM 호스트 시험을 깨므로 쓰지 않는다.
+java_8_compatible = true

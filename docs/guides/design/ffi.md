@@ -144,7 +144,7 @@ D-72 의 핵심 약속이다: **받아쓴 내용이 Kotlin 쪽에서도 `toStrin
 
 - 생성기는 워크스페이스 안 실행 파일 `uniffi-bindgen`(`crates/ffi/src/bin/`)이다. 런타임과 같은 판의 `uniffi` 로 만들어야 체크섬이 맞는다. 판은 워크스페이스 `[workspace.dependencies]` 의 `uniffi = "=0.33.0"` 하나로 고정한다.
 - 생성기는 `bindgen` 기능 뒤에 있다(`required-features`). uniffi 의 `cli`·`cargo-metadata` 기능(clap·cargo_metadata 등)이 Android 라이브러리 빌드에 끼지 않게 하려는 것이다. 그래서 워크스페이스의 uniffi 는 `default-features = false` 이고 ffi 는 `macro-scaffolding`·`tokio` 만 켠다. `cargo-metadata` 는 라이브러리 방식 생성이 `uniffi.toml`(패키지 이름)을 찾는 데 쓰므로 `bindgen` 이 켠다. 기본 빌드에 남는 `camino` 는 proc-macro(`uniffi_macros`)의 빌드 때 의존이라 `.so` 에 링크되지 않는다. 그래서 D-72 가 적은 `cargo run -p talkloft-ffi --bin uniffi-bindgen` 에 `--features bindgen` 이 붙는다.
-- 다시 만드는 명령은 `scripts/gen-ffi-bindings.sh` 하나다: 호스트용 `cdylib` 를 빌드하고 라이브러리 방식(`generate --library`)으로 `crates/ffi/bindings/kotlin/` 를 지우고 다시 만든다. 패키지는 `crates/ffi/uniffi.toml` 의 `dev.talkloft.ffi` 다. `--no-format` 으로 ktlint 가 깔린 머신과 아닌 머신의 결과를 같게 한다.
+- 다시 만드는 명령은 `scripts/gen-ffi-bindings.sh` 하나다: 호스트용 `cdylib` 를 빌드하고 라이브러리 방식(`generate --library`)으로 `crates/ffi/bindings/kotlin/` 를 지우고 다시 만든다. 패키지는 `crates/ffi/uniffi.toml` 의 `dev.talkloft.ffi` 다. 같은 파일의 `java_8_compatible = true` 는 생성 Kotlin 이 `java.lang.ref.Reference.reachabilityFence`(API 28)를 부르지 않게 한다 — Android minSdk 26 에서 lint `NewApi` 오류이고 API 26·27 기기에서 `NoSuchMethodError` 다. 대신 volatile 필드(`reachabilityFenceWorkaround`)를 바꾸고, Cleaner 는 늘 JNA 쪽이다. `android = true` 는 JVM 호스트 시험을 깨므로 쓰지 않는다. `--no-format` 으로 ktlint 가 깔린 머신과 아닌 머신의 결과를 같게 한다.
 - 생성 Kotlin 은 커밋한다. Rust 의 문서 주석도 생성 파일에 들어가므로 주석만 고쳐도 다시 만들어 함께 커밋한다(`bindings.ts` 와 같은 규칙). Android 앱(D-75)은 이 폴더를 Gradle 소스로 가져다 쓴다.
 - uniffi 판을 올릴 때: 워크스페이스 판을 바꾸고, 바인딩을 다시 만들고, 생성 Kotlin 의 꼴이 바뀌었으면 검사 스크립트가 여전히 필드를 읽는지(아래 구분력 확인) 본다.
 
@@ -184,7 +184,7 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 
 | 작업 | 더하는 것 |
 | --- | --- |
-| C | `DictationSession`(`start` 의 선택 칸 `record_history`, D-75), `SessionListener`, `report_insert`, audio 의존, `NotReady`·`Network`·`Cancelled` 갈래 채우기 |
+| C | `DictationSession`(`start` 의 선택 칸 `record_history`, D-75), `SessionListener`, `report_insert`, audio 의존, `NotReady`·`Network`·`Cancelled` 갈래 채우기, 원격·클라우드 STT 가 하나도 없을 때와 그 프로필의 방식이 local 일 때 start 를 NotReady { reason }(no_stt·no_local_stt)로 막기(D-75 「시작할 때 막는 것」, B2 가 설정 검증에서 뺀 자리) |
 | D | 동기화 겉면, `Sync` 갈래 |
 | D-73 E | 읽기 옆의 `SttDisclosure` 레코드 |
 | E | Android 빌드(`cargo-ndk`), JVM 시험을 `ffi-bindings` 잡에, `rustls-platform-verifier` 초기화(`#[cfg(target_os = "android")]`) |

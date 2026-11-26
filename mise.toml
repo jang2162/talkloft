@@ -2,3 +2,5 @@
 node = "24.21.0"
 pnpm = "10.33.0"
 cmake = "4.1.6"
+# Android 앱(apps/android) 의 Gradle 이 쓰는 JDK(D-75 작업 A). Gradle 은 래퍼가 판을 고정한다.
+java = "temurin-21.0.12+101.0.LTS"

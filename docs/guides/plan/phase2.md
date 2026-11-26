@@ -60,7 +60,7 @@ flowchart LR
 연결 원칙:
 
 - 등록: 추론 서버는 주소, 모델 이름, (있다면) API 키만 등록한다. 주소와 모델 설정은 각 기기의 설정에 두고 동기화하지 않는다([D-71](../../adr/d-71-self-hosted-sync.md), 같은 이름의 제공자를 가리키는 프로필은 동기화된다). 키는 각 기기 보안 저장소나 릴레이에만 둔다.
-- STT 서버 요건: OpenAI 전사 API 형식(`/v1/audio/transcriptions`)과 `language`, `prompt` 파라미터를 지원해야 한다. VAD 조각 스트리밍은 조각마다 이 엔드포인트를 부르므로 별도 스트리밍 서버가 필요 없다.
+- STT 서버 요건: OpenAI 전사 API 형식(`/v1/audio/transcriptions`)과 `language`, `prompt` 파라미터를 지원해야 한다. VAD 조각 스트리밍은 조각마다 이 엔드포인트를 부르므로 별도 스트리밍 서버가 필요 없다. 클라우드 STT 는 그 회사의 API 로 붙인다([D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)).
 - Ollama·LM Studio는 주로 LLM용이므로 STT는 별도 서버를 함께 띄우는 것을 기본으로 한다. 쓰는 버전이 음성 모델을 지원하면 하나로 합칠 수 있다.
 - 접근과 인증: 이런 서버들은 기본적으로 로컬에서만 열리고 인증 장치가 약하므로, 밖에서 쓸 때는 사설망이나 인증을 붙인 리버스 프록시(또는 릴레이)를 거친다.
 - 라우팅·폴백: 릴레이를 쓰면 서버 상태를 확인해 살아 있는 곳으로 보내고, 모두 꺼져 있으면 기기 폴백으로 넘긴다.
@@ -183,7 +183,7 @@ Typeless의 계정·기기 연동은 사용자가 NAS, 개인 VPS, 집 PC에 띄
 MVP부터 핵심 로직을 Tauri와 독립된 코어 크레이트로 만들어 두므로, 2단계는 이 크레이트를 모바일에 연결하는 데서 시작한다. 권장 구조는 Rust 코어(파이프라인, 제공자, 동기화 클라이언트) + 데스크톱은 Tauri, 모바일은 Swift·Kotlin 네이티브 셸에서 UniFFI로 코어를 호출하는 형태다.
 
 1. 코어 확장: MVP의 코어 크레이트에 동기화 클라이언트를 더하고 UniFFI 바인딩을 만들어, MVP 평가 세트로 데스크톱과 모바일 결과가 같은지 확인한다. Android 경계와 공용 FFI 크레이트(`talkloft-ffi`, 호스트 중립 조립 `talkloft-host`), 「같다」의 기준(결정적 단계는 글자 일치, 모델 단계는 데스크톱 두 번 실행의 폭 안)은 [D-72](../../adr/d-72-android-ffi-boundary.md).
-2. 제공자 확장: MVP의 LLM 제공자(로컬·프론티어 API)에 클라우드 STT API와 셀프 호스팅 서버를 더하고, 라우팅·폴백을 플랫폼 공통 코어로 옮긴다. 데스크톱의 원격 STT 제공자(OpenAI 전사 API 형식)·STT 방식(체인)·원격 LLM 주소는 MVP에 있다([D-53](../../adr/d-53-two-track-roadmap.md), [D-55](../../adr/d-55-remote-stt-and-stt-chain.md)). 2단계는 그것을 모바일과 릴레이로 넓힌다.
+2. 제공자 확장: MVP의 LLM 제공자(로컬·프론티어 API)에 클라우드 STT API와 셀프 호스팅 서버를 더하고, 라우팅·폴백을 플랫폼 공통 코어로 옮긴다. 데스크톱의 원격 STT 제공자(OpenAI 전사 API 형식)·STT 방식(체인)·원격 LLM 주소는 MVP에 있다([D-53](../../adr/d-53-two-track-roadmap.md), [D-55](../../adr/d-55-remote-stt-and-stt-chain.md)). 2단계는 그것을 모바일과 릴레이로 넓힌다. 클라우드 STT(Deepgram·ElevenLabs), 프로필별 원격 서버, 라우팅을 `talkloft-host` 로 옮기는 범위와 전송 표시는 [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md), 원격 둘 이상을 잇는 라우팅·상태 확인과 Opus 업로드는 모델 릴레이(D-74).
 3. 데스크톱 배포판: Tauri 앱으로 macOS 설치 파일, 설정 UI, 키 보안 저장소 연동. Windows 설치 파일은 아래 Windows 지원과 함께 낸다.
 4. 동기화 서버와 모델 릴레이: 동기화 서버(Docker 이미지, 계정·초대, QR 기기 연결, 종단간 암호화 동기화)를 먼저 만든다. 추론 서버는 Ollama·LM Studio·whisper 서버 주소를 등록해 연결하고, 모델 릴레이(통합 처리 조율, 인증, 라우팅·폴백)는 그다음 선택 단계로 만든다.
 5. Android IME: 서버·API 제공자 기본, 소형 로컬 STT 선택.

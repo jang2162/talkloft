@@ -1,7 +1,7 @@
 # 설정 스키마와 저장 (D-09, D-27)
 
 - 상태: 확정 (2026-10-09). 저장 방식은 D-27 (2026-10-15)
-- 관련 결정: [D-09](../../adr/d-09-config-schema.md), [D-27 설정 저장](../../adr/d-27-settings-store.md), [D-28](../../adr/d-28-profiles-dictionary-stt-timeout.md), [D-36](../../adr/d-36-settings-recovery-export-typing-keys.md), [D-48](../../adr/d-48-llm-settings-screen.md), [D-49](../../adr/d-49-profile-editor.md), [D-55](../../adr/d-55-remote-stt-and-stt-chain.md), [D-68 데스크톱 UI 재설계](../../adr/d-68-desktop-ui-redesign.md), [D-08](providers.md), [D-16 단축키와 프로필](hotkeys-profiles.md)
+- 관련 결정: [D-09](../../adr/d-09-config-schema.md), [D-27 설정 저장](../../adr/d-27-settings-store.md), [D-28](../../adr/d-28-profiles-dictionary-stt-timeout.md), [D-36](../../adr/d-36-settings-recovery-export-typing-keys.md), [D-48](../../adr/d-48-llm-settings-screen.md), [D-49](../../adr/d-49-profile-editor.md), [D-55](../../adr/d-55-remote-stt-and-stt-chain.md), [D-68 데스크톱 UI 재설계](../../adr/d-68-desktop-ui-redesign.md), [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md), [D-08](providers.md), [D-16 단축키와 프로필](hotkeys-profiles.md)
 
 설정의 원본은 앱의 설정 DB(`settings.db`)다. 사람은 설정 화면으로 고치고, 화면이 아직 없는 설정은 YAML로 내보내 고친 뒤 가져온다. 아래 YAML 세 파일과 프롬프트 사용자 층(`prompts/`, [D-17](playground.md#프롬프트-구조-사용자별-층))은 그 가져오기·내보내기 형식이다. 화면에서 바꾼 값도 가져오기와 같은 검증을 거친다. DB의 테이블은 [저장소](storage.md) 「설정 DB」에 있다.
 
@@ -51,7 +51,7 @@ vad:
 stt:
   default: local           # 이 기기 모델 제공자. 프로필이 지정하지 않을 때 쓴다. mode: local 이면 앱이 켜져 있는 동안 올려 둠
   # mode: local            # local | remote_first | remote_only. 원격 STT를 쓰는 방식, 생략하면 local (D-55)
-  # remote: remote         # 원격 STT 제공자 ID. mode 가 원격을 쓰면 필수
+  # remote: remote         # 원격 STT 제공자 ID(openai_compatible·deepgram·elevenlabs). mode 가 원격을 쓰면 필수
   language: ko             # null이면 자동 감지
   use_vocabulary: true     # dictionary.yaml의 vocabulary를 STT에 전달(Whisper 모델은 받지 않음, D-39)
   idle_unload_s: 120       # 다른 모델을 쓴 뒤 이 시간 동안 안 쓰면 기본 모델로 되돌림(원격을 쓰면 내림)
@@ -76,6 +76,17 @@ stt:
     #   api_key: keychain:remote-stt      # 선택
     #   timeout_ms: 10000                 # 선택. 생략하면 10초
     #   vocabulary: true                  # 선택. 사전 용어를 prompt 에 싣는다. 생략하면 false (D-55)
+    # deepgram:              # 클라우드 STT: Deepgram Nova-3 (D-73)
+    #   type: deepgram
+    #   api_key: keychain:deepgram        # 필수
+    #   model: nova-3                     # 선택. 생략하면 nova-3
+    #   language: multi                   # 선택. 요청의 언어 대신 이 제공자에 보낼 값
+    #   vocabulary: true                  # 선택. 사전 용어를 keyterm 으로 싣는다. 생략하면 false
+    # elevenlabs:            # 클라우드 STT: ElevenLabs Scribe (D-73)
+    #   type: elevenlabs
+    #   api_key: keychain:elevenlabs      # 필수
+    #   model: scribe_v2                  # 선택. 생략하면 scribe_v2
+    #   zero_retention: true              # 선택. 무보존 모드(기업 요금제만). 생략하면 false
 
 logging:                   # 로그 (D-24)
   level: info
@@ -134,12 +145,13 @@ stats:                     # 통계 대시보드 (D-18)
 
 규칙:
 
-- 제공자 `type`: STT는 `transcribe_cpp`(이 기기 모델)와 `openai_compatible`(원격 전사 서버, D-55), LLM은 `openai_compatible`과 `anthropic`이다. Gemini와 OpenRouter는 `openai_compatible`로 쓴다.
+- 제공자 `type`: STT는 `transcribe_cpp`(이 기기 모델), `openai_compatible`(원격 전사 서버, D-55), `deepgram`·`elevenlabs`(클라우드 STT, D-73)이고 `transcribe_cpp` 가 아닌 셋을 「원격 종류」라 부른다. LLM은 `openai_compatible`과 `anthropic`이다. Gemini와 OpenRouter는 `openai_compatible`로 쓴다.
 - `transcribe_cpp` STT 제공자는 `model`(카탈로그 ID)과 `model_path` 중 정확히 하나를 쓴다. `base_url`·`api_key`·`vocabulary`를 쓰면 오류다.
 - `openai_compatible` STT 제공자는 `base_url`(버전 경로까지, `http(s)`)과 `model`(서버의 모델 이름, 카탈로그와 맞추지 않는다)이 필수다. `api_key`(참조), `timeout_ms`, `vocabulary`(불리언, 사전 용어를 `prompt`에 싣는가, 생략하면 거짓, [D-55](../../adr/d-55-remote-stt-and-stt-chain.md))는 선택이다. Whisper 계열 서버는 용어를 실으면 짧은 한국어 발화가 영어로 깨지므로, 용어를 받는 서버에서만 `vocabulary: true`로 켠다. `model_path`·`quant`·`device`를 쓰면 오류다. 요청 모양은 [제공자 인터페이스](providers.md) 「원격 STT 제공자」.
-- `stt.default`와 프로필 `stt.provider`는 `transcribe_cpp` 제공자여야 한다. `stt.remote`는 `openai_compatible` STT 제공자여야 한다. 기기나 어느 프로필(꺼진 프로필 포함)의 `stt.mode`가 `remote_first`·`remote_only`인데 `stt.remote`가 없으면 오류다. 원격을 쓰는 방식이 하나도 없으면 `stt.remote`는 남아 있어도 쓰지 않는다. 원격 경로 이름(`<stt.remote>><이 기기 모델 ID>`)이 어떤 STT 제공자 ID와 글자까지 같으면 오류다(경로 이름으로 체인을 고르기 때문이다). 방식별 체인과 경로 이름은 [제공자 인터페이스](providers.md) 「STT 방식과 체인」. `model`과 `quant`는 대소문자를 가리지 않고 카탈로그와 맞춘다(`qwen3-asr-1.7b` = `Qwen3-ASR-1.7B`, `q8_0` = `Q8_0`).
+- `deepgram`·`elevenlabs` STT 제공자는 `api_key`(참조)가 필수다. `model`(생략하면 `nova-3`·`scribe_v2`), `base_url`(생략하면 그 회사의 기본 주소, 검증은 `openai_compatible` 과 같다), `language`(문자열, 요청의 언어 대신 그 제공자에 보낼 값), `timeout_ms`, `vocabulary`(불리언, 사전 용어를 용어 힌트로 싣는가, 생략하면 거짓)는 선택이다. `zero_retention`(불리언, 생략하면 거짓)은 `elevenlabs` 에만 쓸 수 있고 다른 종류에 쓰면 오류다. `model_path`·`quant`·`device`를 쓰면 오류다. 요청 모양은 [제공자 인터페이스](providers.md) 「클라우드 STT 제공자」([D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)).
+- `stt.default`와 프로필 `stt.provider`는 `transcribe_cpp` 제공자여야 한다. `stt.remote`와 프로필 `stt.remote`는 원격 종류 STT 제공자여야 한다. 기기 `stt.mode`가 원격을 쓰는데 `stt.remote`가 없으면, 어느 프로필(꺼진 프로필 포함)의 방식(프로필 `stt.mode`, 없으면 기기)이 원격을 쓰는데 그 프로필 `stt.remote`도 기기 `stt.remote`도 없으면 오류다(D-73). 원격을 쓰는 방식이 하나도 없으면 `stt.remote`는 남아 있어도 쓰지 않는다. 원격 경로 이름(`<원격 ID>><이 기기 모델 ID>`, 원격 ID 는 프로필 `stt.remote` 또는 `stt.remote`)이 어떤 STT 제공자 ID와 글자까지 같으면 오류다(경로 이름으로 체인을 고르기 때문이다). 방식별 체인과 경로 이름은 [제공자 인터페이스](providers.md) 「STT 방식과 체인」. `model`과 `quant`는 대소문자를 가리지 않고 카탈로그와 맞춘다(`qwen3-asr-1.7b` = `Qwen3-ASR-1.7B`, `q8_0` = `Q8_0`).
 - `model_path`는 절대 경로로 저장한다. 가져올 때 맨 앞의 `~`(`~`, `~/…`)는 홈 폴더로 펼쳐 저장하고, 상대 경로는 검증 오류라 가져오기를 거부한다. 설정 화면에서 고른 파일은 늘 절대 경로다.
-- STT 제공자의 `timeout_ms`는 선택이고 1 이상이다. 조각 하나를 전사하는 시간 제한이고, 넘기면 그 칸은 `Timeout`이다([제공자 인터페이스](providers.md) 「체인과 폴백」). 생략하면 종류별 runtime 기본값이다: `openai_compatible`은 10초(D-55, 판단값. 원격이 멈췄을 때 첫 폴백을 오래 기다리지 않게), `transcribe_cpp`는 60초(`talkloft-runtime` `DEFAULT_STT_TIMEOUT`)다. 아래는 `transcribe_cpp`의 60초 근거다. 조각은 `vad.max_chunk_ms`(기본 12초)를 넘지 않고, 첫 조각 호출 안에 모델 올리기와 GPU 실패 뒤 CPU 재시도가 들어갈 수 있어, 12초 조각을 실시간의 5배 느리기까지 기다리는 값이다. 로컬 엔진에서 시간 제한은 워커를 끝내고 다시 올리게 하므로(D-30) 짧게 잡으면 비싸다. 값은 [D-44](../../adr/d-44-stt-default-qwen3-asr.md)(기본 Qwen3-ASR-1.7B)의 지연 측정으로 다시 정한다(D-44 「확인할 것」). STT에는 발화 예산(`budget_ms`)이 없다. 평가 도구(`talkloft eval`)는 STT 시간 제한을 두지 않는다(느린 조각의 시간을 재야 한다).
+- STT 제공자의 `timeout_ms`는 선택이고 1 이상이다. 조각 하나를 전사하는 시간 제한이고, 넘기면 그 칸은 `Timeout`이다([제공자 인터페이스](providers.md) 「체인과 폴백」). 생략하면 종류별 runtime 기본값이다: 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`)는 10초(D-55·D-73, 판단값. 원격이 멈췄을 때 첫 폴백을 오래 기다리지 않게), `transcribe_cpp`는 60초(`talkloft-runtime` `DEFAULT_STT_TIMEOUT`)다. 아래는 `transcribe_cpp`의 60초 근거다. 조각은 `vad.max_chunk_ms`(기본 12초)를 넘지 않고, 첫 조각 호출 안에 모델 올리기와 GPU 실패 뒤 CPU 재시도가 들어갈 수 있어, 12초 조각을 실시간의 5배 느리기까지 기다리는 값이다. 로컬 엔진에서 시간 제한은 워커를 끝내고 다시 올리게 하므로(D-30) 짧게 잡으면 비싸다. 값은 [D-44](../../adr/d-44-stt-default-qwen3-asr.md)(기본 Qwen3-ASR-1.7B)의 지연 측정으로 다시 정한다(D-44 「확인할 것」). STT에는 발화 예산(`budget_ms`)이 없다. 평가 도구(`talkloft eval`)는 STT 시간 제한을 두지 않는다(느린 조각의 시간을 재야 한다).
 - LLM 제공자는 `model`이 필수다. `openai_compatible`은 `base_url`도 필수다.
 - LLM 제공자의 `base_url`은 버전 경로까지 적는다(`.../v1`). `anthropic`은 생략하면 `https://api.anthropic.com/v1`이다.
 - 추론 정도는 선택 필드다(D-29). `effort`(`low`·`medium`·`high`·`xhigh`·`max`)는 `anthropic`에만, `reasoning_effort`(`none`·`minimal`·`low`·`medium`·`high`·`xhigh`·`max`)는 `openai_compatible`에만 쓴다. 다른 종류의 제공자에 쓰면 오류다(보내지 않는 값이 남으면 사람이 추론을 껐다고 믿게 된다). 생략하면 요청에 싣지 않고 모델 기본값으로 돈다. `reasoning_effort`는 서버·모델마다 이 중 일부만 받는다.
@@ -172,6 +184,7 @@ profiles:
     stt:
       provider: local      # 생략하면 stt.default
       # mode: local        # 선택. local | remote_first | remote_only. 생략하면 stt.mode (D-55)
+      # remote: deepgram   # 선택. 이 프로필의 원격 STT 제공자 ID. 생략하면 stt.remote (D-73)
       language: ko         # 생략하면 stt.language
     llm:
       enabled: true
@@ -484,21 +497,26 @@ flowchart LR
 | 칸 | 하는 일 | 쓰는 키 |
 | --- | --- | --- |
 | 기본 방식 | 「이 기기만」·「원격 먼저, 실패하면 이 기기」·「원격만」. 프로필이 덮어쓰지 않을 때의 방식 | `stt.mode`(「이 기기만」은 키를 지운다, 나머지는 `remote_first`·`remote_only`) |
+| 원격 종류 | 「내 서버(OpenAI 전사 형식)」·「Deepgram」·「ElevenLabs」(D-73). 「원격 음성 인식」 묶음의 맨 위 | `stt.remote`(아래 규칙) |
 | 원격 서버 주소 | 글칸. 버전 경로까지(`http://100.64.0.10:8080/v1`) | `stt.providers.<stt.remote>.base_url` |
 | 원격 모델 | 글칸. 서버의 모델 이름(whisper.cpp 서버는 무시하지만 비울 수 없다) | `stt.providers.<stt.remote>.model` |
 | 인증 키 | 「키 사용」 켜기·끄기. 켜면 API 키 화면에 `remote-stt` 칸이 생긴다 | `stt.providers.<stt.remote>.api_key`(`keychain:remote-stt` 또는 지움) |
+| 클라우드 모델 | (Deepgram·ElevenLabs) 글칸. 비우면 기본 모델 | `stt.providers.<stt.remote>.model`(비우면 지움) |
+| 클라우드 키 | (Deepgram·ElevenLabs) API 키 줄(키 화면과 같은 줄, 이름 `deepgram`·`elevenlabs`) | `stt.providers.<stt.remote>.api_key`(`keychain:deepgram`·`keychain:elevenlabs`) |
+| 무보존 모드 | (ElevenLabs) 켜기·끄기, 「기업 요금제만」 | `stt.providers.<stt.remote>.zero_retention`(끄면 지움) |
 | 연결 확인 | 단추. 저장된 설정으로 한 번 보낸다 | 저장하지 않는다 |
 
 - 원격 제공자가 없으면(`stt.remote`가 없음) 주소와 모델 칸은 함께 저장한다. 한 쓰기에서 `stt.providers.remote`(`type: openai_compatible`, `base_url`, `model`)를 만들고 `stt.remote: remote`를 쓴다. 그 이름의 제공자가 이미 있으면(가져온 것) `remote-2`부터 번호를 붙인다. 원격 제공자가 있으면 각 칸을 따로 저장하고, 가져오기로 넣은 다른 ID의 제공자면 그 ID의 값을 고친다.
+- 칸 이름 「주소」·「모델」·「인증 키」는 종류가 「내 서버」일 때의 칸이다. 종류를 Deepgram·ElevenLabs 로 고르면 그 종류의 제공자가 있으면(ID 순 첫 것) `stt.remote` 를 그것으로 바꾸고, 없으면 한 쓰기에서 `stt.providers.deepgram`(`type: deepgram`, `api_key: keychain:deepgram`) 또는 `stt.providers.elevenlabs`(`type: elevenlabs`, `api_key: keychain:elevenlabs`)를 만들고 `stt.remote` 를 쓴다(그 ID 가 이미 다른 종류로 있으면 `-2` 부터). 「내 서버」로 되돌리면 `openai_compatible` 제공자가 있으면 그것을 가리키고, 없으면 주소·모델 칸을 함께 저장하는 아래 규칙대로다. 앞의 제공자는 지우지 않는다. 가격은 보이지 않고 「요금은 <회사> 계정에 청구된다」를 보인다(D-73).
 - 원격 제공자가 없을 때 「원격 먼저」·「원격만」을 고르면 저장하지 않고 칸 옆에 「원격 서버 주소와 모델을 먼저 저장한다」를 보인다(화면 단계 오류).
 - 주소는 저장하기 전에 LLM 주소와 같은 검사(`http(s)`, 호스트 있음)를 한다.
 - 「키 사용」을 끄면 `api_key` 참조만 지운다. 보안 저장소의 키는 API 키 화면에서 지운다(다른 제공자가 같은 이름을 참조할 수 있다).
-- 연결 확인은 누를 때만 보낸다(규칙 11). 저장된 주소·모델·언어·키로 1초짜리 무음(16 kHz 0 샘플) WAV를 `POST {base_url}/audio/transcriptions`에 한 번 보낸다. `prompt`는 싣지 않는다(받아쓴 내용·사전 용어가 나가지 않는다). 시간 제한은 20초(모델을 늦게 올리는 서버를 기다린다, 판단값)다. 응답 텍스트는 보이지 않고 버린다. 결과는 「연결됨(걸린 시간)」, 「인증 실패(401·403)」, 「경로가 없음(404, 주소에 `/v1`까지 적었는지)」, 「서버 오류(상태 코드)」, 「연결 실패」, 「시간 초과」, 「응답 모양이 다름」, 「키가 없음」으로 나눈다. 로그에는 분류와 상태 코드만 남긴다.
-- 방식이 원격을 쓰면 칸 아래에 전송 표시를 둔다: 주소가 루프백이 아니면 「말한 오디오와 사전 용어·앞 문장이 <호스트>로 전송된다」, 루프백이면 「이 기기의 서버로 보낸다」. 원격 제공자가 용어를 싣지 않으면(`vocabulary` 생략 또는 `false`) 「사전 용어」를 빼고 보인다.
+- 연결 확인은 누를 때만 보낸다(규칙 11). 저장된 주소·모델·언어·키로 1초짜리 무음(16 kHz 0 샘플)을 그 종류의 전사 요청 하나로 보낸다(`openai_compatible` 은 WAV 를 `POST {base_url}/audio/transcriptions`에, 클라우드는 [제공자 인터페이스](providers.md) 「클라우드 STT 제공자」의 요청). `prompt`·용어는 싣지 않는다(받아쓴 내용·사전 용어가 나가지 않는다). 요청을 만드는 것은 `talkloft-host` 다(데스크톱과 Android 가 같이 쓴다, D-73). 클라우드는 그 1초도 요금이 매겨진다. 시간 제한은 20초(모델을 늦게 올리는 서버를 기다린다, 판단값)다. 응답 텍스트는 보이지 않고 버린다. 결과는 「연결됨(걸린 시간)」, 「인증 실패(401·403)」, 「경로가 없음(404, 주소에 `/v1`까지 적었는지)」, 「서버 오류(상태 코드)」, 「연결 실패」, 「시간 초과」, 「응답 모양이 다름」, 「키가 없음」으로 나눈다. 로그에는 분류와 상태 코드만 남긴다.
+- 방식이 원격을 쓰면 칸 아래에 전송 표시를 둔다: 주소가 루프백이 아니면 「말한 오디오와 사전 용어·앞 문장이 <호스트>로 전송된다」, 루프백이면 「이 기기의 서버로 보낸다」. 원격 제공자가 용어를 싣지 않으면(`vocabulary` 생략 또는 `false`) 「사전 용어」를, 앞 문장을 받지 않으면(클라우드 둘) 「앞 문장」을 빼고 보인다. 클라우드면 회사 이름과 「클라우드」를 붙이고(「말한 오디오와 사전 용어가 Deepgram(api.deepgram.com, 클라우드)으로 전송된다」), 보존을 한 문장 더한다: Deepgram 은 「학습에 쓰지 않도록 요청한다」, ElevenLabs 는 무보존이 꺼져 있으면 「ElevenLabs 정책대로 기록이 남는다」. 문구는 `talkloft-host` 의 `SttDisclosure`(보내는 곳 종류·호스트·오디오·사전 용어·선택 텍스트 용어·앞 문장·보존)로 고른다. Android 화면(D-75)도 같은 값을 쓴다(D-73).
 - 방식이 원격을 쓰지 않으면 원격 칸은 흐리게 두고 값은 남는다(D-48과 같다).
 - 「원격 먼저」이고 이 기기 모델(`stt.default`)을 받지 않았으면 「원격이 실패하면 받아쓰지 못한다」와 받기 단추를 보인다. 「원격만」이면 위 「1단계 설정 화면」의 STT 모델 칸 옆에 「원격만 쓰는 동안은 쓰지 않는다」를 보인다.
 - 이 칸은 기본 방식이다. 자기 방식을 가진 프로필(`profiles.*.stt.mode`)은 따르지 않고, 칸 아래에 그 프로필 이름과 방식을 보인다(D-48의 자기 체인 프로필 목록과 같다). 프로필의 방식은 아래 「프로필」의 방식 칸에서 고친다.
-- 화면에 없는 필드(`timeout_ms`, `vocabulary`, 다른 원격 제공자)는 가져오기로 고친다.
+- 화면에 없는 필드(`timeout_ms`, `vocabulary`, 클라우드의 `language`·`base_url`, 다른 원격 제공자)는 가져오기로 고친다.
 - 원격 서버 쪽 설정은 화면이 바꾸지 못한다. whisper.cpp `whisper-server`(1.9.5에서 확인)는 요청에 `language` 칸이 있으면 그것을 따르고, 없으면 서버를 띄울 때의 `-l`(기본 `en`)을 쓴다. 앱은 `stt.language`가 있을 때만 `language`를 싣으므로(D-55), 자동 감지(`null`)로 쓸 때는 서버를 `-l ko`나 `-l auto`로 띄운다. `prompt` 칸은 따른다.
 
 ## 설정 화면: 프로필
@@ -510,7 +528,7 @@ flowchart LR
 | 목록 | 「새로」(빈 프로필), 끌어서 순서 바꾸기(키보드 `⌥↑`·`⌥↓`, 놓을 때 한 번 쓰고 바뀐 순서를 화면 읽기 프로그램에 알린다) | `profiles` 목록 |
 | 머리 | 색, 이름, 켜기 스위치, `⋯` 메뉴(복제, 기본 프로필로, 아이콘, 지우기) | `display.color`, `name`, `enabled`, `default`, `display.icon` |
 | 대상 탭 | 앱(설치된 앱 목록에서 고르기, 번들 ID 직접 입력, 빼기), 창 제목 정규식, 전용 녹음 단축키(누른 키 기록, 「없음」)와 동작 방식 | `match.macos_bundle`, `match.window_title`, `hotkey` |
-| 받아쓰기 탭 | STT 방식(「기본 방식 따름」·이 기기만·원격 먼저·원격만, D-55), STT 모델(「기본 모델 따름」 또는 카탈로그 모델), 언어(「기본 따름」·한국어·영어·자동 감지) | `stt.mode`, `stt.provider`(필요하면 `config` 몫의 `stt.providers`), `stt.language` |
+| 받아쓰기 탭 | STT 방식(「기본 방식 따름」·이 기기만·원격 먼저·원격만, D-55), 원격 서버(「기본 따름」 또는 원격 종류 제공자, D-73), STT 모델(「기본 모델 따름」 또는 카탈로그 모델), 언어(「기본 따름」·한국어·영어·자동 감지) | `stt.mode`, `stt.remote`, `stt.provider`(필요하면 `config` 몫의 `stt.providers`), `stt.language` |
 | 정리 탭 | 정리 방식, 스타일, 추가 지시문, LLM 건너뛸 단어 수 | `llm.enabled`·`chain`·`style`·`instructions`, `skip_llm_max_words` |
 | 출력 탭 | 입력 방식(바로 입력·항상 미리보기·바뀌었을 때만, D-51), 붙여넣은 뒤 Enter, 포커스가 바뀌었을 때(클립보드에만·그대로 붙여넣기), 붙여넣기 키, 클립보드 복원(영수증·고정 지연) | `output.mode`·`press_enter`·`on_focus_change`·`paste_keys`·`restore` |
 
@@ -522,7 +540,8 @@ flowchart LR
 - 지우기는 `⋯` 메뉴 안의 확인 단계(확인 문구)로 받는다. 기본 프로필을 지우면 같은 쓰기에서 `default`도 지운다. 이 기기의 덮어쓰기(`hotkeys.profiles.<id>`)는 지우지 않는다(설정 검증이 경고한다).
 - 언어의 「기본 따름」은 키를 지우고, 「자동 감지」는 `null`을 쓴다(위 「기본 설정」의 키 없음과 `null`).
 - STT 모델: 고른 카탈로그 모델과 양자화를 가진 로컬 제공자(`type: transcribe_cpp`, `model_path` 없음)가 있으면 그 ID를 쓴다(대소문자 무시). 없으면 `config` 몫에 `local-<카탈로그 ID 소문자>`(겹치면 `-2`…)를 `stt.default` 제공자의 `quant`·`device`로 만들고 같은 쓰기에서 가리킨다. `stt.default`가 파일 제공자(`model_path`)면 `quant`는 옮기지 않고 카탈로그 기본을 쓴다(D-50. 검사와 저장이 같은 값을 본다). 그 양자화가 모델에 없으면 저장하지 않고 칸 옆에 알린다. 「기본 모델 따름」은 `stt.provider`를 지운다. 프로필이 더는 쓰지 않는 제공자는 지우지 않는다. 이 프로필의 방식이 `local`이고 고른 모델이 `stt.default`와 다르거나 기본 방식이 원격이면(앱이 그 모델을 올려 두지 않는다) 「녹음을 시작할 때 모델을 올려 첫 조각이 늦어진다」를(이 프로필의 방식이 원격 먼저면 이 안내 대신 「원격이 실패하면 이 모델로 받아쓴다」를), 받지 않았으면 받기 단추를 보인다.
-- STT 방식: 「기본 방식 따름」은 프로필 `stt.mode`를 지우고, 나머지 셋은 `local`·`remote_first`·`remote_only`를 쓴다(「이 기기만」도 값으로 쓴다 — 기본 방식이 원격이어도 이 프로필은 이 기기로 받아쓰게 하는 덮어쓰기다). 원격 서버(`stt.remote`)가 없으면 원격 방식은 저장하지 않고 칸 옆에 「설정 화면의 음성 인식(STT) 방식에서 원격 서버를 먼저 저장한다」를 보인다. 방식이 원격을 쓰면 STT 전송 표시를 「음성 인식(STT) 방식」 절과 같이 보이고, 「원격만」이면 STT 모델 칸을 흐리게 둔다(값은 남는다). 「원격 먼저」면 STT 모델 칸 아래 안내는 「원격이 실패하면 이 모델로 받아쓴다」이고, 그 모델을 받지 않았으면 받기 단추를 보인다.
+- STT 방식: 「기본 방식 따름」은 프로필 `stt.mode`를 지우고, 나머지 셋은 `local`·`remote_first`·`remote_only`를 쓴다(「이 기기만」도 값으로 쓴다 — 기본 방식이 원격이어도 이 프로필은 이 기기로 받아쓰게 하는 덮어쓰기다). 원격 서버(프로필 `stt.remote`·기기 `stt.remote`)가 둘 다 없으면 원격 방식은 저장하지 않고 칸 옆에 「설정 화면의 음성 인식(STT) 방식에서 원격 서버를 먼저 저장한다」를 보인다. 방식이 원격을 쓰면 STT 전송 표시를 「음성 인식(STT) 방식」 절과 같이 보이고, 「원격만」이면 STT 모델 칸을 흐리게 둔다(값은 남는다). 「원격 먼저」면 STT 모델 칸 아래 안내는 「원격이 실패하면 이 모델로 받아쓴다」이고, 그 모델을 받지 않았으면 받기 단추를 보인다.
+- 원격 서버: 「기본 따름」은 프로필 `stt.remote`를 지우고, 나머지는 원격 종류 STT 제공자 목록(제공자 ID 와 종류, 예: 「home(내 서버)」·「deepgram(Deepgram)」)에서 골라 그 ID 를 쓴다. 제공자를 새로 만들지 않는다(만드는 것은 기본 설정의 「음성 인식」 탭). 방식이 원격을 쓰지 않으면 흐리게 두고 값은 남는다. 전송 표시는 이 프로필의 원격으로 보인다(D-73).
 - 정리 방식: 「설정 화면의 방식 따름」(`llm.chain` 지움, `llm.enabled` 켬), 「API 먼저, 실패하면 로컬」·「로컬만」·「API만」(`llm.chain`, 값은 위 「정리 방식」 표와 같다), 「정리 안 함」(`llm.enabled: false`, 체인은 남긴다). 저장된 체인이 넷과 다르면 「사용자 지정」을 보이고 고르기 전까지 바꾸지 않는다. 방식이 API를 쓰면 전송 안내를, 로컬을 쓰고 24GB 미만이면 메모리 경고를 위 절과 같이 보인다.
 - 스타일은 내장 셋과 `prompts/styles.yaml`의 이름에서 고른다. 추가 지시문을 비우면 키를 지운다.
 - 대상 앱 목록은 macOS 표준 폴더(`/Applications`, `/Applications/Utilities`, `/System/Applications`, `/System/Applications/Utilities`, `~/Applications`)의 `.app`에서 이름과 번들 ID를 읽는다. 화면을 열 때 한 번 읽고 로그에 남기지 않는다. 저장된 번들 ID가 목록에 없으면 ID 그대로 보인다. `windows_exe`는 보이기만 한다.

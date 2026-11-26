@@ -1,7 +1,7 @@
 # 제공자 인터페이스 (D-08)
 
 - 상태: 확정 (2026-10-09)
-- 관련 결정: [D-08](../../adr/d-08-provider-interface.md), [D-30](../../adr/d-30-recording-pipeline.md), [D-28](../../adr/d-28-profiles-dictionary-stt-timeout.md), [D-29](../../adr/d-29-llm-params-guard.md), [D-04](../../adr/d-04-handy-reuse.md), [D-54](../../adr/d-54-llm-warm-up-at-recording-start.md), [D-55](../../adr/d-55-remote-stt-and-stt-chain.md)
+- 관련 결정: [D-08](../../adr/d-08-provider-interface.md), [D-30](../../adr/d-30-recording-pipeline.md), [D-28](../../adr/d-28-profiles-dictionary-stt-timeout.md), [D-29](../../adr/d-29-llm-params-guard.md), [D-04](../../adr/d-04-handy-reuse.md), [D-54](../../adr/d-54-llm-warm-up-at-recording-start.md), [D-55](../../adr/d-55-remote-stt-and-stt-chain.md), [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)
 
 STT와 LLM은 각각 하나의 trait 뒤에 두고, 제공자는 "요청 한 건을 보내고 결과 한 건을 받는" 운반만 맡는다. VAD 조각 나누기(쉼·최대 길이)는 `talkloft-audio`가 하고, `AudioSource`가 녹음 하나를 순서 있는 조각 스트림으로 낸다(D-30). 앞 조각 문맥 넘기기, 프롬프트 조립, 폴백 순서는 제공자 밖의 core 오케스트레이터가 맡는다. 그래야 로컬 엔진과 원격 서버가 같은 파이프라인을 그대로 쓴다.
 
@@ -82,7 +82,7 @@ pub struct SttCapabilities {
 }
 ```
 
-- 구현은 둘이다. 이 기기 모델은 `TranscribeCppStt`, 원격 서버는 `OpenAiCompatibleStt`(아래 「원격 STT 제공자」)다. `TranscribeCppStt`는 Handy에서 가져온 `engine_supervisor`의 `transcribe(pcm, RunOptions)`를 블로킹 스레드에서 호출하고, `SttRequest`를 `RunOptions`의 `language`, `vocabulary`, `prompt`로 옮긴다.
+- 구현은 넷이다. 이 기기 모델은 `TranscribeCppStt`, 원격은 `OpenAiCompatibleStt`(OpenAI 전사 API 형식, 아래 「원격 STT 제공자」)·`DeepgramStt`·`ElevenLabsStt`(아래 「클라우드 STT 제공자」)다. `TranscribeCppStt`는 Handy에서 가져온 `engine_supervisor`의 `transcribe(pcm, RunOptions)`를 블로킹 스레드에서 호출하고, `SttRequest`를 `RunOptions`의 `language`, `vocabulary`, `prompt`로 옮긴다.
 - 언어는 모델이 알린 표기로 옮긴다. transcribe.cpp는 요청의 언어를 모델이 알린 언어 목록과 글자 그대로 맞춰 보고, 없으면 전사를 거부한다(`unsupported language`). nemotron-3.5-asr-streaming처럼 `ko-KR`로 알리는 모델에 `ko`를 그대로 보내면 모든 조각이 실패한다. 그래서 목록에 그대로 없으면 주 언어(`-`·`_` 앞)가 같은 첫 항목으로 바꿔 넘긴다. 그런 항목도 없으면 받은 값을 그대로 넘겨 엔진이 거부하게 한다 — 그 언어를 받지 않는 모델을 자동 감지로 돌리지 않는다. 트레이스·결과의 언어는 요청의 값(`ko`)이다.
 - 받아쓴 내용·프롬프트·응답 필드는 `Sensitive<String>`이다(D-24). 제공자 구현만 `expose()`로 꺼낸다.
 - 기능이 없는 모델이면 해당 필드를 버린다(예: 문맥 프롬프트를 받지 않는 모델). 버리는 것은 `SttChain`이 제공자마다 하고(조각마다 `debug` 한 줄), 제공자 구현은 받은 필드를 그대로 쓴다. 모델이 영구히 받지 않는 필드는 `TranscribeCppStt`가 모델을 올릴 때 `info`로 한 번 남긴다(D-42). 체인이 걸렀어야 할 필드가 엔진까지 오면 `warn`이다. 체인 결과(`SttOutput::Provider`)에는 그 제공자에게 실제로 실은 용어 목록이 함께 온다(트레이스용). 제공자가 길이 때문에 앞의 일부만 싣는다면 `SttProvider::vocabulary_sent`로 그 수를 알리고, 체인은 요청을 보내기 전에 물어 그만큼만 남긴다(D-55). 실을 수는 요청만으로 정해지므로 결과가 아니라 요청에 묻는다(받아쓰기 시험의 가짜 STT가 `SttResult`를 구조체 리터럴로 만들어, 결과에 칸을 더하면 음성 트랙 몫의 시험을 고쳐야 한다).
@@ -133,6 +133,28 @@ prompt = 용어 부분 + (둘 다 있으면 ". ") + 문맥 부분
 - 실은 용어 수를 `SttProvider::vocabulary_sent`로 알린다(용어 부분에 다 들어갔으면 `None`). 같은 조립 함수로 세므로 실제로 보낸 `prompt`와 갈리지 않는다.
 - 결과 텍스트가 이번 요청의 용어 부분(실은 용어 3개 이상)을 그 꼴 그대로 맨 앞에 담으면 그 부분과 뒤따르는 공백·문장 부호를 지우고 `vocabulary_echo_removed`를 참으로 알린다. 그 꼴은 실은 용어 전부(선택 텍스트 용어 포함)를 순서·철자·대소문자 그대로 `,`와 공백 하나 이상으로 이은 것이다. 앞 공백, 용어 안 낱말 사이 공백과 쉼표 뒤 공백의 개수·종류만 달라도 되고, 바로 뒤는 끝·공백·문장 부호여야 한다. `context_terms`는 쓰지 않는다(선택 용어 자리를 아무 낱말로 받는 것은 `TranscribeCppStt`만 한다).
 - 조립 판이 바뀌면(구분자·길이·순서) 평가 캐시 키의 엔진 칸(`openai_compatible prompt-v1`)의 판을 올린다([평가](evaluation.md) 「채점 도구」).
+
+## 클라우드 STT 제공자 (D-73)
+
+`DeepgramStt`(`type: deepgram`, Deepgram Nova-3)와 `ElevenLabsStt`(`type: elevenlabs`, ElevenLabs Scribe)는 그 회사의 동기 REST API 에 조각마다 요청 하나를 보낸다. `OpenAiCompatibleStt` 와 같은 `talkloft-llm` 크레이트(`stt` 모듈: `openai`·`deepgram`·`elevenlabs`·`wav`·`terms`)에 두고 `http.rs` 를 같이 쓴다. 설정은 [설정](config.md) 「config.yaml」의 `stt.providers.<id>` 다.
+
+| 항목 | Deepgram | ElevenLabs |
+| --- | --- | --- |
+| 주소 | `POST {base_url}/listen`(생략하면 `https://api.deepgram.com/v1`) | `POST {base_url}/speech-to-text`(생략하면 `https://api.elevenlabs.io/v1`) |
+| 오디오 | 본문 = 16비트 PCM WAV(`OpenAiCompatibleStt` 와 같은 바이트), `Content-Type: audio/wav` | multipart `file` = 머리 없는 16비트 PCM, `file_format=pcm_s16le_16` |
+| 모델 | 쿼리 `model`(생략하면 `nova-3`) | `model_id`(생략하면 `scribe_v2`) |
+| 언어 | 쿼리 `language`. 자동 감지면 `detect_language=true` | `language_code`(있을 때만) |
+| 용어 | `keyterm` 쿼리를 용어마다 반복(퍼센트 인코딩) | `keyterms` 를 용어마다 한 칸씩 |
+| 고정 값 | `smart_format=true`, `punctuate=true`, `mip_opt_out=true`(학습 제외, 늘) | `zero_retention: true` 면 쿼리 `enable_logging=false`(무보존, 기업 요금제만) |
+| 키 | `Authorization: Token <키>` | `xi-api-key: <키>` |
+| 응답 | `results.channels[0].alternatives[0].transcript` 문자열 | 최상위 `text` 문자열 |
+
+- 오디오는 메모리에서만 만든다(규칙 4). Opus 압축 업로드는 하지 않는다(D-74 몫). 응답이 그 꼴이 아니면 `InvalidOutput`(`malformed response`), 빈 글은 무음 조각이다.
+- 언어: 요청의 언어가 있으면 그것을, 제공자의 `language` 가 있으면 그것을 대신 보낸다(예: Deepgram `multi`).
+- 용어: 두 회사 모두 용어가 목록 칸이고 앞 문장(`prompt`) 자리가 없어, 「원격 STT 제공자」의 `prompt` 조립은 쓰지 않는다. 요청의 용어(빈 것 제외, 우선순위 순)를 앞에서부터 싣고 처음으로 한도를 넘는 용어에서 멈춘다(가운데 것을 건너뛰지 않는다). 한도는 Deepgram 50개·합 400자, ElevenLabs 200개·하나에 50자·5낱말(판단값). 실은 수는 `vocabulary_sent` 로 알린다. 용어 목록 덤프 지우기는 하지 않는다(용어가 앞 문장 자리에 들어가지 않는다). 용어 판이 바뀌면 평가 캐시 키의 엔진 칸(`<type> keyterm-v1`)의 판을 올린다.
+- 능력: `vocabulary` = 설정의 `vocabulary`(생략하면 거짓, 평가로 다시 정한다), `context_prompt` = 거짓(앞 조각 문맥을 받지 않는다. 체인이 버린다), `audio_leaves_device` = `base_url` 이 루프백이 아니면 참.
+- 오류 분류·리다이렉트 금지·오류 본문 안 읽음·성공 본문 1 MiB·연결 3초는 `OpenAiCompatibleStt` 와 같다. `api_key` 는 필수라 키 없이 보내는 길이 없고, 키를 얻지 못했으면 보내지 않고 `Auth`(`missing api key`)다. 키 헤더는 `http.rs` 가 이름·꼴(`Bearer`·`Token`·헤더 이름만)을 받아 sensitive 로 만든다.
+- 제공자는 로그를 남기지 않는다(체인이 칸마다 ID·오류 분류·걸린 시간을 남긴다).
 
 ## 오디오 입력
 
@@ -258,14 +280,14 @@ sequenceDiagram
 - 폴백 사유(`llm_skipped_reason`)는 예산이 끝나 부르지 못한 칸이 남았으면 `fallback_budget`, 체인이 비었으면 `fallback_no_provider`, 아니면 마지막으로 시도한 제공자의 오류 분류(`fallback_<분류>`)다.
 - 성공 기준(키를 뗀 뒤 1~2초)은 폴백 없이 첫 제공자가 처리한 경우에 적용한다(평가 지표는 p90). 폴백이 일어난 발화는 `budget_ms`를 넘지 않는 것만 보장하고, 폴백 비율을 따로 측정한다.
 - 이 기기 모델 칸 안에서는 `engine_supervisor`의 GPU → CPU 재시도가 먼저 돈다. 체인의 모든 칸이 실패한 조각이 있으면 오류 알림만 하고 입력하지 않는다(STT 체인 끝에는 `raw`가 없다).
-- STT 칸의 시간 제한은 제공자별 `stt.providers.<id>.timeout_ms`이고, 없으면 종류별 runtime 기본값이다: `transcribe_cpp` 60초(D-28), `openai_compatible` 10초(D-55)([설정](config.md) 「config.yaml」). 시간 제한은 앱의 받아쓰기 흐름이 녹음을 시작할 때의 설정으로 붙인다. STT에는 발화 예산이 없다. 넘기면 그 칸은 `Timeout`이다. 로컬 엔진이면 워커를 끝낸다(아래 「동시성과 취소」).
+- STT 칸의 시간 제한은 제공자별 `stt.providers.<id>.timeout_ms`이고, 없으면 종류별 runtime 기본값이다: `transcribe_cpp` 60초(D-28), 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) 10초(D-55·D-73)([설정](config.md) 「config.yaml」). 시간 제한은 앱의 받아쓰기 흐름이 녹음을 시작할 때의 설정으로 붙인다. STT에는 발화 예산이 없다. 넘기면 그 칸은 `Timeout`이다. 로컬 엔진이면 워커를 끝낸다(아래 「동시성과 취소」).
 - 한 조각이라도 STT가 실패하면 발화 전체를 입력하지 않는다. 녹음 중 오디오 입력이 끊기면(`AudioError`), 그때까지 전사에 성공한 조각이 하나 이상이면 그 텍스트로 처리(사전 치환, LLM 정리, 입력)를 이어 간다. 조각이 하나도 나오기 전에 끊기면 실패다. 성공한 조각의 텍스트가 모두 비면 이어 간 결과가 무음이라 `empty`다(D-30). 끊긴 것은 트레이스 `stt_params_json.audio_error`에만 남고, 사용자에게 따로 알리지 않는다(D-35). 입력 상태(`status`)는 입력 결과를 따른다.
 - 전사 결과가 비면(무음) 입력하지 않고 기록의 `status`를 `empty`로 남긴다.
 - 어떤 제공자가 처리했는지와 폴백 사유는 기록(D-10)에 남긴다. LLM은 `llm_attempts_json`·`llm_skipped_reason`, STT는 조각마다 처리한 제공자·모델(`chunks_json`)과 실패한 시도와 그 조각 번호(`stt_params_json.failed_attempts`의 `chunk`)다. `utterance.stt_provider`·`stt_model`과 모델 출처·실은 용어(`stt_params_json`)는 마지막으로 성공한 조각의 것이다.
 
 ### STT 방식과 체인 (D-55)
 
-발화의 STT 체인은 그 발화의 방식(프로필 `stt.mode`, 없으면 기기 설정 `stt.mode`), 기기 설정 `stt.remote`(원격 서버는 기기에 하나), 그 발화의 「이 기기 모델」(프로필 `stt.provider`, 없으면 `stt.default`)로 정한다.
+발화의 STT 체인은 그 발화의 방식(프로필 `stt.mode`, 없으면 기기 설정 `stt.mode`), 그 발화의 원격(프로필 `stt.remote`, 없으면 기기 설정 `stt.remote`, D-73), 그 발화의 「이 기기 모델」(프로필 `stt.provider`, 없으면 `stt.default`)로 정한다.
 
 | `stt.mode` | 체인 |
 | --- | --- |
@@ -304,6 +326,9 @@ sequenceDiagram
 - 체인을 만드는 것은 runtime(경로 해석이 원격 제공자와 이 기기 모델 이름을 내고, 시간 제한은 `Assembly::stt_chain`)과 데스크톱 앱의 `SttSource` 구현(`EngineStt`, 이 기기 칸을 올라가 있는 모델이나 첫 전사 때 올리는 것으로 채운다)이다. 받아쓰기 흐름이 칸마다 시간 제한을 다시 건다(`timed_chain`).
 - 그 발화의 경로가 원격을 쓰면 이 기기 모델이 없어도 녹음을 시작한다. 이 기기 칸은 처음 부를 때 모델을 올린다([모델 관리](models.md) 「올리기와 준비 운전」).
 - `retry_last`(다시 처리)도 지금 설정의 방식으로 체인을 만든다. 원격을 쓰면 오디오를 다시 보낸다.
+- 원격 칸은 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) 어느 것이든 된다. 경로 해석의 `>` 앞도 원격 종류다(D-73).
+- 공통 코어(D-73): 경로 이름 만들기·경로 해석·칸 풀기(`SttSlots { remote, local }`)·원격 제공자 만들기·키 읽기·시간 제한·원격 연결 확인·전송 표시(`SttDisclosure`)는 `talkloft-host` 에 있다. 데스크톱 `EngineStt` 는 `SttSlots` 의 이 기기 칸만 채운다(올리기·필요할 때 올리기·되돌리기·트레이 준비 상태·플레이그라운드 보유는 셸에 남는다). Android 는 이 기기 칸이 없는 `RemoteSttSource` 를 쓴다: `remote_first` 는 원격만, `local` 은 `NotReady { reason: no_local_stt }` 로 녹음을 시작하지 않는다.
+- 원격 둘 이상을 잇는 체인과 서버 상태 확인은 하지 않는다(규칙 11, 모델 릴레이 D-74 몫).
 
 ## 동시성과 취소
 
@@ -313,12 +338,12 @@ sequenceDiagram
 - 붙여넣기 약속을 게시하기 직전부터 붙여넣기 키를 보낼 때까지(수 ms) 온 취소는 무시하고 붙여넣기를 마친다(D-31). 게시 뒤에도 취소를 보고 바로 복원하려면 Windows 클립보드 펌프 스레드에 「바로 복원」 경로가 새로 필요하다.
 - 체인은 칸마다 세션 토큰의 자식 토큰을 제공자에게 넘기고, 그 칸이 끝나면(성공·실패·타임아웃·예산 초과·취소 모두) 자식 토큰을 켠다. 그래서 블로킹 제공자는 그 토큰을 보면 타임아웃·예산 초과도 받는다. 자식만 켜지므로 세션과 다음 칸에는 영향이 없다. 체인은 제공자가 취소를 무시해도 기다리지 않고 끊는다.
 - 제공자 객체는 설정을 다시 읽을 때 새로 만들고 `Arc`로 교체한다. 진행 중인 발화는 시작할 때의 제공자를 끝까지 쓴다.
-- API 키는 체인(`llm.chain`, 프로필 `llm.chain`·`llm.command_chain`, 기기나 어느 프로필의 `stt.mode`가 원격을 쓸 때의 `stt.remote`)에 든 제공자의 것만 시작·다시 읽기 때 읽는다(macOS는 쓰지 않을 항목 때문에 키체인 허락을 묻지 않게). 키를 못 얻은 제공자도 키 없이 만들어 두고 호출 때 `Auth`로 넘어가며, 앱은 시작·다시 읽기 결과의 키 문제 목록으로 한 번 알린다. 빈 키는 없는 것으로 본다. 체인에 없는 제공자는 이름으로 부를 때(평가 도구 등) 그때 만든다.
+- API 키는 체인(`llm.chain`, 프로필 `llm.chain`·`llm.command_chain`, 기기나 어느 프로필의 `stt.mode`가 원격을 쓸 때의 `stt.remote`, 그 프로필이 덮어쓴 프로필 `stt.remote`(D-73))에 든 제공자의 것만 시작·다시 읽기 때 읽는다(macOS는 쓰지 않을 항목 때문에 키체인 허락을 묻지 않게). 키를 못 얻은 제공자도 키 없이 만들어 두고 호출 때 `Auth`로 넘어가며, 앱은 시작·다시 읽기 결과의 키 문제 목록으로 한 번 알린다. 빈 키는 없는 것으로 본다. 체인에 없는 제공자는 이름으로 부를 때(평가 도구 등) 그때 만든다.
 - 프로필마다 이 기기 모델이 다를 수 있다. 로컬 엔진은 모델 하나만 올려 두므로, 모델 교체 정책은 [단축키와 프로필](hotkeys-profiles.md#프로필마다-다른-stt-모델을-쓸-때)을 따른다. 원격 칸은 조각 요청이 서로 기다리지 않지만, 조각은 큐 하나에서 순서대로 보낸다(문맥 프롬프트가 앞 조각 결과를 쓴다).
 
 ## 2단계에서 바뀌는 것
 
-- 클라우드 STT(OpenAI 전사 API 형식이 아닌 API), 모델 릴레이 제공자를 추가한다. trait은 그대로 둔다.
-- 여러 원격 서버의 라우팅·상태 확인(프로필마다 다른 원격 서버 포함), 오디오 압축 업로드(Opus).
+- 클라우드 STT 는 `deepgram`·`elevenlabs` 를 더했고 프로필마다 원격 서버(`stt.remote`)를 고를 수 있다([D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)). trait은 그대로다.
+- 모델 릴레이 제공자, 원격 둘 이상을 잇는 라우팅·상태 확인, 오디오 압축 업로드(Opus)는 D-74 다.
 - 통합 처리 모드(릴레이가 STT·LLM을 모두 처리)는 STT·LLM 체인 대신 `PipelineProvider` 하나로 대체하는 별도 경로로 둔다.
 - UniFFI로는 trait이 아니라 세션 단위 API(녹음 시작, 오디오 공급, 종료, 결과 이벤트)만 노출한다. 겉면은 `talkloft-ffi` 의 `DictationSession` 이다: 호스트가 PCM 을 밀어 넣고(`feed`), 조각 나누기·STT 체인·정리·출력 검사·기록은 데스크톱과 같은 core 경로를 지나 결과 하나를 낸다. Android 첫 판의 STT 는 원격뿐이고(이 기기 칸 없음), 통합 처리(`PipelineProvider`)도 같은 겉면 뒤에서 조립만 바꾼다([D-72](../../adr/d-72-android-ffi-boundary.md)).

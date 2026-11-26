@@ -1,0 +1,15 @@
+[package]
+name = "talkloft-sync-proto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# 와이어 타입만 둔다(D-71 「크레이트 배치」). serde 밖의 의존과 다른 talkloft 크레이트를 들이지 않는다 —
+# 서버(apps/sync-server)가 이 크레이트만 써서 평문 타입을 모르게 하기 위해서다.
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

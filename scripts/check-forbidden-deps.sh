@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# talkloft-core 와 talkloft-platform 이 금지된 크레이트에 의존하지 않는지 본다(구현 안내 규칙 1·2, D-21).
+# talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync 가 금지된 크레이트에 의존하지 않는지 본다
+# (구현 안내 규칙 1·2, D-21, D-71).
 #
 #   scripts/check-forbidden-deps.sh
 #
@@ -19,11 +20,23 @@ readonly CORE_FORBIDDEN=(
   transcribe-cpp transcribe-cpp-sys
   handy-keys enigo objc2 objc2-app-kit core-foundation windows keyring
   talkloft-audio talkloft-engine talkloft-llm talkloft-platform talkloft-runtime talkloft-eval talkloft-mcp
+  talkloft-sync talkloft-sync-proto
 )
 # platform 은 core 와 Tauri 를 모른다(메인 스레드 실행은 trait 으로 주입받는다).
 readonly PLATFORM_FORBIDDEN=(
   tauri tao wry
   talkloft-core talkloft-audio talkloft-engine talkloft-llm talkloft-runtime talkloft-eval talkloft-mcp
+)
+
+# sync-proto 는 와이어 타입만 둔다: serde 밖의 talkloft 크레이트를 모른다(D-71 「크레이트 배치」).
+readonly SYNC_PROTO_FORBIDDEN=(
+  talkloft-config talkloft-store talkloft-core talkloft-sync talkloft-runtime
+  reqwest hyper chacha20poly1305 argon2
+)
+# sync(클라이언트)는 core 와 그 위를 모른다. 시각·난수·비밀 저장은 trait 으로 받는다.
+readonly SYNC_FORBIDDEN=(
+  tauri tao wry keyring
+  talkloft-core talkloft-audio talkloft-engine talkloft-llm talkloft-platform talkloft-runtime talkloft-eval talkloft-mcp
 )
 
 failed=0
@@ -45,8 +58,10 @@ check() {
 
 check talkloft-core "${CORE_FORBIDDEN[@]}"
 check talkloft-platform "${PLATFORM_FORBIDDEN[@]}"
+check talkloft-sync-proto "${SYNC_PROTO_FORBIDDEN[@]}"
+check talkloft-sync "${SYNC_FORBIDDEN[@]}"
 
 if [[ $failed -ne 0 ]]; then
   exit 1
 fi
-echo "ok: talkloft-core·talkloft-platform 에 금지 의존 없음"
+echo "ok: talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync 에 금지 의존 없음"

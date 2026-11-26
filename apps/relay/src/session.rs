@@ -35,6 +35,22 @@ pub const SESSION_LOG_TARGET: &str = "talkloft_relay::session";
 /// 넘는 조각은 `too_large` 다 — 2 MiB 본문 상한만으로는 낮은 비트율에서 수십 분짜리 PCM 을 풀 수 있다.
 pub const MAX_CHUNK_AUDIO_MS: u64 = 30_000;
 
+/// 동시에 열린 세션 상한(릴레이 전체). 세션 하나는 조각 PCM 이 전사 큐에 쌓이는 동안 메모리를 쥔다 — 발화 상한 10분이면
+/// f32 PCM 약 38 MB 라 32개면 가장 나쁜 경우 약 1.2 GB 다. 사람 몇이 쓰는 자기 서버에는 넉넉하다. 판단값이다.
+pub const MAX_SESSIONS: usize = 32;
+
+/// 토큰 하나(기기 하나)가 동시에 열 수 있는 세션 수. 기기는 발화 하나씩 처리하지만 앞 발화의 `finish` 와 다음 녹음,
+/// 다시 처리·플레이그라운드 녹음이 겹칠 수 있어 4로 둔다. 판단값이다.
+pub const MAX_SESSIONS_PER_TOKEN: usize = 4;
+
+/// 세션 하나의 조각 수 상한. VAD 는 쉼에서 자르므로 조각이 1초 안팎으로 짧을 수 있다 — 아래 오디오 상한(10분)을 1초
+/// 조각으로 채워도 넘지 않는 600개. 판단값이다.
+pub const MAX_CHUNKS_PER_SESSION: u32 = 600;
+
+/// 세션 하나의 오디오 총길이 상한(밀리초). 받아쓰기 한 발화로 10분은 넉넉하다(앱의 조각 PCM 도 세션 동안 메모리에
+/// 있다, 1분에 약 3.8 MB). 판단값이다.
+pub const MAX_SESSION_AUDIO_MS: u64 = 600_000;
+
 #[derive(Clone, Copy, Debug)]
 pub struct SessionSettings {
     /// 마지막 요청 뒤 이만큼 아무 요청이 없으면 버린다.
@@ -43,6 +59,12 @@ pub struct SessionSettings {
     pub sweep_every: Duration,
     /// 조각 하나의 오디오 상한(밀리초).
     pub max_chunk_ms: u64,
+    /// 동시에 열린 세션 상한(전체·토큰마다). 넘으면 429 `too_large`.
+    pub max_sessions: usize,
+    pub max_sessions_per_token: usize,
+    /// 세션 하나의 조각 수·오디오 총길이 상한. 넘으면 413 `too_large`.
+    pub max_chunks: u32,
+    pub max_session_audio_ms: u64,
 }
 
 impl Default for SessionSettings {
@@ -51,6 +73,10 @@ impl Default for SessionSettings {
             idle: Duration::from_secs(talkloft_relay_proto::SESSION_IDLE_SECS),
             sweep_every: Duration::from_secs(5),
             max_chunk_ms: MAX_CHUNK_AUDIO_MS,
+            max_sessions: MAX_SESSIONS,
+            max_sessions_per_token: MAX_SESSIONS_PER_TOKEN,
+            max_chunks: MAX_CHUNKS_PER_SESSION,
+            max_session_audio_ms: MAX_SESSION_AUDIO_MS,
         }
     }
 }
@@ -222,7 +248,10 @@ impl Sessions {
         upstreams: Arc<Upstreams>,
         token: &str,
         request: OpenSession,
+        limits: &SessionSettings,
     ) -> Result<SessionOpened, ApiError> {
+        // 묶음을 풀고 전사를 띄우기 전에 한 번 본다. 넣을 때 잠근 채로 다시 본다(동시에 연 요청이 함께 지나가지 않게).
+        self.check_room(&self.lock(), token, limits)?;
         let bundle = Bundle::from_wire(&request.bundle).map_err(|e| match e {
             BundleError::NewerSchema { .. } => ApiError::new(ErrorCode::Schema, e.to_string()),
             other => ApiError::new(ErrorCode::BadRequest, other.to_string()),
@@ -323,7 +352,14 @@ impl Sessions {
             }),
         });
         let warming = session.warming();
-        self.lock().insert(id.clone(), session);
+        {
+            let mut map = self.lock();
+            if let Err(e) = self.check_room(&map, token, limits) {
+                session.cancel.cancel();
+                return Err(e);
+            }
+            map.insert(id.clone(), session);
+        }
         tracing::info!(
             target: SESSION_LOG_TARGET,
             session = %id,
@@ -338,6 +374,28 @@ impl Sessions {
             session_id: id,
             warming,
         })
+    }
+
+    /// 세션을 하나 더 열 자리가 있는가. 꽉 찼으면 429.
+    fn check_room(
+        &self,
+        map: &HashMap<String, Arc<Session>>,
+        token: &str,
+        limits: &SessionSettings,
+    ) -> Result<(), ApiError> {
+        if map.len() >= limits.max_sessions {
+            return Err(ApiError::too_many(format!(
+                "the relay has {} open sessions, its limit",
+                limits.max_sessions
+            )));
+        }
+        if map.values().filter(|s| s.token == token).count() >= limits.max_sessions_per_token {
+            return Err(ApiError::too_many(format!(
+                "this token has {} open sessions, its limit",
+                limits.max_sessions_per_token
+            )));
+        }
+        Ok(())
     }
 
     /// 준비 운전(D-54): 같은 업스트림의 준비 운전이 돌고 있으면 그것을, 아니면 새로 띄운다. 시간 제한이 없고(D-60) 세션과
@@ -377,8 +435,9 @@ impl Sessions {
         session: &Session,
         n: u32,
         body: &[u8],
-        max_chunk_ms: u64,
+        limits: &SessionSettings,
     ) -> Result<ChunkAck, ApiError> {
+        let max_chunk_ms = limits.max_chunk_ms;
         session.touch();
         let mut inner = session.inner.lock().await;
         if inner.finished {
@@ -394,6 +453,12 @@ impl Sessions {
                 format!("chunk {n} arrived before chunk {received}"),
             ));
         }
+        if received >= limits.max_chunks {
+            return Err(ApiError::new(
+                ErrorCode::TooLarge,
+                format!("a session carries at most {} chunks", limits.max_chunks),
+            ));
+        }
         let max_samples =
             usize::try_from(max_chunk_ms * u64::from(talkloft_opus::SAMPLE_RATE) / 1000)
                 .unwrap_or(usize::MAX)
@@ -406,6 +471,15 @@ impl Sessions {
             _ => ApiError::new(ErrorCode::BadRequest, "the chunk body is not an opus chunk"),
         })?;
         let ms = pcm.len() as u64 * 1000 / u64::from(talkloft_opus::SAMPLE_RATE);
+        if inner.audio_ms + ms > limits.max_session_audio_ms {
+            return Err(ApiError::new(
+                ErrorCode::TooLarge,
+                format!(
+                    "a session carries at most {} ms of audio",
+                    limits.max_session_audio_ms
+                ),
+            ));
+        }
         let start_ms = inner.audio_ms;
         inner.audio_ms += ms;
         let Some(transcriber) = inner.transcriber.as_ref() else {

@@ -155,6 +155,8 @@ pub fn router(state: AppState) -> Router {
 pub struct ApiError {
     code: ErrorCode,
     message: String,
+    /// 분류의 기본 상태 대신 쓸 상태(429). 기기는 상태가 아니라 `error` 로 분류한다.
+    status: Option<StatusCode>,
 }
 
 impl ApiError {
@@ -163,6 +165,16 @@ impl ApiError {
         Self {
             code,
             message: message.into(),
+            status: None,
+        }
+    }
+
+    /// 동시에 열린 세션이 상한에 닿았다: 429 `too_large`. 와이어에 「바쁨」 분류가 없어 `too_large` 를 쓰고(기기는
+    /// `Unavailable { detail: "too_large" }` 로 받아 단계별로 폴백한다), 상태만 429 로 알린다.
+    pub fn too_many(message: impl Into<String>) -> Self {
+        Self {
+            status: Some(StatusCode::TOO_MANY_REQUESTS),
+            ..Self::new(ErrorCode::TooLarge, message)
         }
     }
 
@@ -177,7 +189,7 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let status = match self.code {
+        let status = self.status.unwrap_or(match self.code {
             ErrorCode::Protocol | ErrorCode::Schema | ErrorCode::BadRequest => {
                 StatusCode::BAD_REQUEST
             }
@@ -187,7 +199,7 @@ impl IntoResponse for ApiError {
             ErrorCode::NoUpstream => StatusCode::SERVICE_UNAVAILABLE,
             ErrorCode::SttFailed => StatusCode::BAD_GATEWAY,
             ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
-        };
+        });
         let mut response = (
             status,
             Json(ErrorResponse {
@@ -381,7 +393,7 @@ async fn open_session(
 ) -> Response {
     let result = state
         .sessions()
-        .open(state.upstreams(), &who.0, request)
+        .open(state.upstreams(), &who.0, request, &state.inner.settings)
         .map(|opened: SessionOpened| {
             let note = LogNote {
                 session: Some(opened.session_id.clone()),
@@ -436,7 +448,7 @@ async fn chunk(
         let body = body_bytes(req).await?;
         let ack: ChunkAck = state
             .sessions()
-            .chunk(&session, n, &body, state.inner.settings.max_chunk_ms)
+            .chunk(&session, n, &body, &state.inner.settings)
             .await?;
         Ok(Json(ack).into_response())
     }

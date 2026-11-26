@@ -453,3 +453,71 @@ async fn the_open_body_may_be_gzipped_but_not_a_bomb() {
         .await;
     assert_eq!((reply.status, reply.error()), (413, "too_large"));
 }
+
+#[tokio::test]
+async fn open_sessions_are_capped_per_token_and_overall() {
+    let stt = FakeUpstream::start();
+    let relay = TestRelay::start_with(
+        &yaml(&[("whisper", &stt)], &[]),
+        RelayOptions {
+            settings: SessionSettings {
+                max_sessions: 3,
+                max_sessions_per_token: 2,
+                ..SessionSettings::default()
+            },
+            ..RelayOptions::default()
+        },
+    );
+    let phone = relay.client(&relay.token("phone"));
+    let laptop = relay.client(&relay.token("laptop"));
+    let first = phone.open_ok(&bundle()).await;
+    phone.open_ok(&bundle()).await;
+    // 같은 토큰의 셋째는 429(분류는 too_large — 기기는 단계별로 폴백한다).
+    let third = phone.open(&open_request(&bundle())).await;
+    assert_eq!((third.status, third.error()), (429, "too_large"));
+    // 다른 토큰은 열 수 있지만, 전체 상한(3)에 닿으면 그 토큰도 429 다.
+    laptop.open_ok(&bundle()).await;
+    let over = laptop.open(&open_request(&bundle())).await;
+    assert_eq!((over.status, over.error()), (429, "too_large"));
+    assert_eq!(relay.state.sessions().len(), 3);
+    // 하나가 끝나면 자리가 난다.
+    let reply = phone
+        .post_json(&path::cancel(&first), &Empty::default())
+        .await;
+    assert_eq!(reply.status, 200);
+    phone.open_ok(&bundle()).await;
+}
+
+#[tokio::test]
+async fn a_session_has_chunk_count_and_total_audio_limits() {
+    let stt = FakeUpstream::start();
+    let relay = TestRelay::start_with(
+        &yaml(&[("whisper", &stt)], &[]),
+        RelayOptions {
+            settings: SessionSettings {
+                max_chunks: 2,
+                max_session_audio_ms: 1_500,
+                ..SessionSettings::default()
+            },
+            ..RelayOptions::default()
+        },
+    );
+    let client = relay.client(&relay.token("laptop"));
+
+    // 조각 수: 셋째 조각은 413.
+    let session = client.open_ok(&bundle()).await;
+    assert_eq!(client.chunk(&session, 0, opus_chunk(0.2)).await.status, 200);
+    assert_eq!(client.chunk(&session, 1, opus_chunk(0.2)).await.status, 200);
+    let third = client.chunk(&session, 2, opus_chunk(0.2)).await;
+    assert_eq!((third.status, third.error()), (413, "too_large"));
+    assert_eq!(client.finish(&session, 2).await.status, 200);
+
+    // 오디오 총길이: 1초 + 1초는 1.5초를 넘는다. 거절된 조각은 받지 않은 것이라 세션은 1조각으로 끝난다.
+    let session = client.open_ok(&bundle()).await;
+    assert_eq!(client.chunk(&session, 0, opus_chunk(1.0)).await.status, 200);
+    let long = client.chunk(&session, 1, opus_chunk(1.0)).await;
+    assert_eq!((long.status, long.error()), (413, "too_large"));
+    let outcome = client.finish(&session, 1).await;
+    assert_eq!(outcome.status, 200, "{outcome:?}");
+    assert_eq!(outcome.body["trace"]["chunks"].as_array().unwrap().len(), 1);
+}

@@ -24,6 +24,7 @@ talkloft-host = { path = "crates/host" }
 talkloft-runtime = { path = "crates/runtime" }
 talkloft-sync-proto = { path = "crates/sync-proto" }
 talkloft-sync = { path = "crates/sync" }
+talkloft-opus = { path = "crates/opus" }
 
 clap = { version = "4.6", features = ["derive"] }
 tauri = "2.12"
@@ -129,6 +130,13 @@ zeroize = { version = "1.8", features = ["zeroize_derive"] }
 
 # talkloft-sync-server (D-71 작업 B). HTTP 서버. hyper 1 세대라 wiremock·reqwest 와 같은 hyper 를 쓴다.
 axum = "0.8.9"
+
+# talkloft-opus (D-74 작업 B). 순수 Rust Opus 구현이다(C 빌드 없이 Android 두 대상에 교차 빌드된다). 0.1 판은
+# 판마다 인코더 출력이 바뀌므로 정확히 고정한다 — 올리면 평가 캐시가 저절로 갈리도록 `talkloft_opus::ENCODER` 도
+# 함께 바꾼다(시험이 Cargo.lock 과 견준다). 까닭은 docs/superpowers/reports/2026-11-26-opus-b.md.
+opus-rs = "=0.1.42"
+# 시험 전용: 기준 구현 libopus 1.6.1(opusic-sys 가 cmake 로 묶어 빌드)과 왕복을 맞댄다.
+opus = "=0.4.0"
 
 # talkloft-app (구현 1단계 작업 8). Rust ↔ TypeScript 타입 생성(workspace.md 「데스크톱 UI」). tauri-specta 와
 # specta 는 서로 같은 rc 판을 요구하므로 함께 올린다.

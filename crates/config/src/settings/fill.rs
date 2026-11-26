@@ -80,6 +80,12 @@ pub(crate) fn trees(settings: &Settings, platform: Platform) -> Trees {
         items(&settings.profiles.items, "id").into(),
     );
     let mut dictionary = Map::new();
+    if !settings.dictionary.language.is_empty() {
+        dictionary.insert(
+            "language".into(),
+            Value::Object(settings.dictionary.language.clone()),
+        );
+    }
     dictionary.insert(
         "vocabulary".into(),
         settings

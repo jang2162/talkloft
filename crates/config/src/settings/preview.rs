@@ -117,6 +117,12 @@ pub fn preview(before: &Settings, after: &Settings, parts: &[Part]) -> Preview {
                     preview.profiles = diff_entries(&before.profiles.items, &after.profiles.items);
                 }
                 Part::Dictionary => {
+                    diff_documents(
+                        &before.dictionary.language,
+                        &after.dictionary.language,
+                        &KeyPath::root().key("language"),
+                        &mut preview.keys,
+                    );
                     preview.vocabulary =
                         diff_terms(&before.dictionary.vocabulary, &after.dictionary.vocabulary);
                     preview.replacements = diff_entries(

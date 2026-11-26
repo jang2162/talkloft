@@ -36,7 +36,7 @@ fn set(names: &[&str]) -> BTreeSet<String> {
 }
 
 /// 시험용 다음 판. 지금 판까지는 실제 마이그레이션이고, 그 위에 `next` 하나를 더한다. 백업 이름은
-/// `settings.db.bak-<지금 판>` 이다(지금 판이 바뀌면 아래 시험의 `bak-2` 도 함께 바꾼다).
+/// `settings.db.bak-<지금 판>` 이다(지금 판이 바뀌면 아래 시험의 `bak-3` 도 함께 바꾼다).
 fn next_version(next: &'static str) -> Migrations<'static> {
     let mut all = MIGRATION_SLICE.to_vec();
     all.push(M::up(next));
@@ -106,17 +106,68 @@ fn tables_match_storage_md() {
             "before"
         ])
     );
+    // 3판(D-76): 가져온 언어 팩. 동기화하지 않으므로 updated_by 가 없다.
+    assert_eq!(
+        columns(&store.conn, "language_pack"),
+        set(&[
+            "id",
+            "device_id",
+            "created_at",
+            "updated_at",
+            "deleted_at",
+            "revision",
+            "body"
+        ])
+    );
     let strict: i64 = store
         .conn
         .query_row(
             "SELECT count(*) FROM pragma_table_list WHERE schema = 'main' AND strict = 1 \
              AND name IN ('settings_document', 'profile', 'vocabulary_term', 'replacement', \
-             'settings_change')",
+             'settings_change', 'language_pack')",
             [],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(strict, 5);
+    assert_eq!(strict, 6);
+}
+
+/// 2판(D-71)에서 3판(D-76)으로: 판을 올리기 전에 `settings.db.bak-2` 를 남기고(distribution.md 「버전과 호환」), 행은
+/// 그대로다. 1단계 처음 사전 네 줄처럼 2판에 있던 사용자 행이 3판에서도 사용자 행이다(D-76 「기존 사용자」).
+#[test]
+fn version_two_upgrades_to_three_with_a_backup_and_keeps_the_rows() {
+    let (dir, path) = temp();
+    let v2 = Migrations::new(MIGRATION_SLICE[..2].to_vec());
+    let mut store = open_app(&path, &v2, 2).unwrap();
+    let id = device();
+    put_term(&mut store, id, "React", "V");
+    drop(store);
+
+    let store = SettingsStore::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), 3);
+    assert_eq!(SETTINGS_SCHEMA_VERSION, 3);
+    assert!(!store.created());
+    let terms: Vec<String> = store
+        .read_all()
+        .unwrap()
+        .vocabulary_terms
+        .into_iter()
+        .map(|row| row.term)
+        .collect();
+    assert_eq!(terms, ["React"]);
+    let backup = Connection::open(dir.path().join("settings.db.bak-2")).unwrap();
+    let version: u32 = backup
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 2);
+    let has_packs: i64 = backup
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name = 'language_pack'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(has_packs, 0, "the backup is the version 2 schema");
 }
 
 // --- 열기 ---
@@ -157,7 +208,7 @@ fn upgrade_backs_up_the_previous_version_first() {
     assert_eq!(store.schema_version().unwrap(), NEXT);
     assert!(!store.created());
 
-    let backup = dir.path().join("settings.db.bak-2");
+    let backup = dir.path().join("settings.db.bak-3");
     assert!(backup.exists(), "backup before migration");
     let old = Connection::open(&backup).unwrap();
     let version: u32 = old
@@ -191,7 +242,7 @@ fn backup_includes_commits_still_in_the_wal() {
 
     let v2 = next_version("ALTER TABLE vocabulary_term ADD COLUMN note TEXT;");
     open_app(&path, &v2, NEXT).unwrap();
-    let old = Connection::open(dir.path().join("settings.db.bak-2")).unwrap();
+    let old = Connection::open(dir.path().join("settings.db.bak-3")).unwrap();
     let count: i64 = old
         .query_row("SELECT count(*) FROM vocabulary_term", [], |r| r.get(0))
         .unwrap();
@@ -202,13 +253,13 @@ fn backup_includes_commits_still_in_the_wal() {
 fn backup_does_not_overwrite_an_earlier_one() {
     let (dir, path) = temp();
     drop(SettingsStore::open(&path).unwrap());
-    let earlier = dir.path().join("settings.db.bak-2");
+    let earlier = dir.path().join("settings.db.bak-3");
     std::fs::write(&earlier, b"earlier backup").unwrap();
 
     let v2 = next_version("ALTER TABLE vocabulary_term ADD COLUMN note TEXT;");
     open_app(&path, &v2, NEXT).unwrap();
     assert_eq!(file_bytes(&earlier), b"earlier backup");
-    assert!(dir.path().join("settings.db.bak-2-2").exists());
+    assert!(dir.path().join("settings.db.bak-3-2").exists());
 }
 
 /// 판 올리기가 계속 실패해도 원본이 그대로면 백업이 하나뿐이다(D-41). 원본이 바뀌면 다음 실패 때 새로 만든다.
@@ -230,15 +281,15 @@ fn repeated_failed_upgrades_reuse_the_backup_until_the_db_changes() {
     };
 
     assert!(open_app(&path, &broken, NEXT).is_err());
-    let first = file_bytes(&dir.path().join("settings.db.bak-2"));
+    let first = file_bytes(&dir.path().join("settings.db.bak-3"));
     assert!(open_app(&path, &broken, NEXT).is_err());
     assert!(open_app(&path, &broken, NEXT).is_err());
     assert_eq!(
         backups(),
-        ["settings.db.bak-2"],
+        ["settings.db.bak-3"],
         "same content, no new backup"
     );
-    assert_eq!(file_bytes(&dir.path().join("settings.db.bak-2")), first);
+    assert_eq!(file_bytes(&dir.path().join("settings.db.bak-3")), first);
 
     // 이 판을 아는 실행 파일(이전 버전 앱)이 그사이에 썼다. 커밋이 아직 WAL 에만 있어도 바뀐 것으로 본다.
     let mut v1 = SettingsStore::open(&path).unwrap();
@@ -248,8 +299,8 @@ fn repeated_failed_upgrades_reuse_the_backup_until_the_db_changes() {
         .unwrap();
     drop(v1);
     assert!(open_app(&path, &broken, NEXT).is_err());
-    assert_eq!(backups(), ["settings.db.bak-2", "settings.db.bak-2-2"]);
-    let newer = Connection::open(dir.path().join("settings.db.bak-2-2")).unwrap();
+    assert_eq!(backups(), ["settings.db.bak-3", "settings.db.bak-3-2"]);
+    let newer = Connection::open(dir.path().join("settings.db.bak-3-2")).unwrap();
     let count: i64 = newer
         .query_row("SELECT count(*) FROM vocabulary_term", [], |r| r.get(0))
         .unwrap();
@@ -258,7 +309,7 @@ fn repeated_failed_upgrades_reuse_the_backup_until_the_db_changes() {
 
     // 비교는 백업 옆에 파일을 남기지 않는다.
     assert!(open_app(&path, &broken, NEXT).is_err());
-    assert_eq!(backups(), ["settings.db.bak-2", "settings.db.bak-2-2"]);
+    assert_eq!(backups(), ["settings.db.bak-3", "settings.db.bak-3-2"]);
 }
 
 /// 행 수는 그대로이고 값만 바뀐 원본(UPDATE)도 바뀐 것으로 본다(D-41). 행 수가 달라지는 경우만 보면 값 비교가
@@ -273,7 +324,7 @@ fn failed_upgrade_backs_up_again_when_only_a_value_changed() {
     let broken = next_version("ALTER TABLE no_such_table ADD COLUMN x TEXT;");
 
     assert!(open_app(&path, &broken, NEXT).is_err());
-    assert!(dir.path().join("settings.db.bak-2").exists());
+    assert!(dir.path().join("settings.db.bak-3").exists());
 
     let mut v1 = SettingsStore::open(&path).unwrap();
     put_term(&mut v1, id, "Kubernetes", "W");
@@ -284,7 +335,7 @@ fn failed_upgrade_backs_up_again_when_only_a_value_changed() {
     assert_eq!(count, 1, "same row, new value");
     drop(v1);
     assert!(open_app(&path, &broken, NEXT).is_err());
-    assert!(dir.path().join("settings.db.bak-2-2").exists());
+    assert!(dir.path().join("settings.db.bak-3-2").exists());
 }
 
 #[test]
@@ -327,7 +378,7 @@ fn newer_schema_is_not_opened_or_touched() {
         );
     }
     assert_eq!(file_bytes(&path), before, "newer DB left byte-for-byte");
-    assert!(!dir.path().join("settings.db.bak-2").exists());
+    assert!(!dir.path().join("settings.db.bak-3").exists());
 }
 
 #[test]
@@ -343,7 +394,7 @@ fn failed_upgrade_is_reported_and_rolled_back() {
         matches!(err, SettingsOpenError::UpgradeFailed(_)),
         "{err:?}"
     );
-    assert!(dir.path().join("settings.db.bak-2").exists());
+    assert!(dir.path().join("settings.db.bak-3").exists());
 
     let store = SettingsStore::open(&path).unwrap();
     assert_eq!(

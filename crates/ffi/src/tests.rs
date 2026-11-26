@@ -168,8 +168,9 @@ async fn reads_default_profiles_dictionary_and_device_settings() {
         config.stt.providers
     );
 
+    // 사전 화면은 내 사전(사용자 행)이다. 새 설정 DB 의 처음 사전은 비고 용어는 언어 팩이 채운다(D-76).
     let dictionary = opened.core.dictionary().unwrap();
-    assert!(!dictionary.terms.is_empty());
+    assert!(dictionary.terms.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

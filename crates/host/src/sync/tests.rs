@@ -252,6 +252,94 @@ async fn a_received_profile_with_a_key_this_app_does_not_know_is_held() {
     assert!(!profile_ids(&b).contains(&"future".to_owned()));
 }
 
+fn language_of(d: &Device) -> talkloft_config::settings::Document {
+    d.host
+        .stored_settings()
+        .unwrap()
+        .settings
+        .dictionary
+        .language
+}
+
+/// 받아쓰기 언어 고르기(`language` 문서 행)는 사전 몫으로 오간다(D-76 「동기화」). 받은 기기의 실행 중 설정도 그 고르기를
+/// 쓴다.
+#[tokio::test]
+async fn the_language_row_travels_with_the_dictionary_scope() {
+    let (server, a, b) = two_devices();
+    sync(&b, &server).await;
+    let Value::Object(language) = json!({ "mixed": [], "hide": { "vocabulary": ["talkloft"] } })
+    else {
+        unreachable!()
+    };
+    a.host
+        .write_settings(Edit::Import(Change::MergeItems {
+            profiles: None,
+            dictionary: Some(talkloft_config::settings::DictionaryValue {
+                language: language.clone(),
+                ..Default::default()
+            }),
+        }))
+        .unwrap();
+    let sent = sync(&a, &server).await;
+    assert!(sent.accepted > 0, "{sent:?}");
+
+    let received = sync(&b, &server).await;
+    assert!(received.held.is_empty(), "{received:?}");
+    assert!(received.changed_settings());
+    assert_eq!(language_of(&b), language);
+    let reloaded = b.host.poll_settings().expect("sync commit is seen");
+    assert!(reloaded.applied, "{:?}", reloaded.diagnostics);
+    let stt = b.host.assembly().stt_settings(None);
+    assert_eq!(stt.vocabulary.expose(), &Vec::<String>::new());
+    // 변경 기록에는 사전 몫으로 남는다.
+    let changes = b.host.settings_changes(10).unwrap();
+    assert_eq!(changes[0].kinds, ["dictionary"]);
+}
+
+/// 이 기기에 없는 언어 팩을 고른 받은 값은 사전 몫째 보류한다(D-76 「동기화」, D-71 「합친 결과가 이 기기에서 틀릴 때」).
+#[tokio::test]
+async fn a_received_language_pack_missing_here_holds_the_dictionary_scope() {
+    let (server, a, b) = two_devices();
+    sync(&b, &server).await;
+    // 다른 기기가 가져온 팩(`ja`)을 고른 것을 흉내 낸다. 그 기기에서는 맞는 값이다.
+    let mut store = a.host.sync().unwrap().sync_store().unwrap();
+    store
+        .write(a.host.device_id(), |w| {
+            w.put_document("language", r#"{"primary":"ja","mixed":[]}"#)
+        })
+        .unwrap();
+    sync(&a, &server).await;
+
+    let held = sync(&b, &server).await;
+    let Some(HoldReason::Rejected { message }) = held.held.get("dictionary") else {
+        panic!("dictionary not held: {held:?}");
+    };
+    assert!(message.contains("language.primary"), "{message}");
+    assert!(language_of(&b).is_empty());
+    assert!(b.host.settings_changes(10).unwrap().is_empty());
+}
+
+/// 더 새 판 앱이 `language` 에 더한 키(이 판이 모르는 키)는 프로필의 모르는 키와 같이 보류한다(D-71 C 의 게이트).
+#[tokio::test]
+async fn a_received_language_row_with_a_key_this_app_does_not_know_is_held() {
+    let (server, a, b) = two_devices();
+    sync(&b, &server).await;
+    let mut store = a.host.sync().unwrap().sync_store().unwrap();
+    store
+        .write(a.host.device_id(), |w| {
+            w.put_document("language", r#"{"primary":"ko","auto_switch":true}"#)
+        })
+        .unwrap();
+    sync(&a, &server).await;
+
+    let held = sync(&b, &server).await;
+    let Some(HoldReason::Rejected { message }) = held.held.get("dictionary") else {
+        panic!("dictionary not held: {held:?}");
+    };
+    assert!(message.contains("더 새 판"), "{message}");
+    assert!(language_of(&b).is_empty());
+}
+
 /// 리뷰 재현: 이 기기에 이미 있던 모르는 키(오타)가 받은 프로필이 앞에 끼어 자리가 밀려도 「더 새 판」이 아니다.
 #[tokio::test]
 async fn an_unknown_key_already_here_is_not_mistaken_for_a_newer_one_when_profiles_shift() {

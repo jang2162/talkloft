@@ -16,7 +16,7 @@ use crate::config_file::{
     SttProviderConfig, SttProviderType,
 };
 use crate::de::{is_plaintext, is_secret_name};
-use crate::dictionary::{Dictionary, Replacement};
+use crate::dictionary::{Dictionary, DictionaryLanguage, PackHide, Replacement};
 use crate::hotkey::{HotkeyBinding, HotkeyMode};
 use crate::load::ConfigSet;
 use crate::pipeline::RelayConfig;
@@ -175,6 +175,12 @@ fn stored_tree(settings: &Settings, part: Part) -> Document {
         }
         Part::Dictionary => {
             let mut tree = Map::new();
+            if !settings.dictionary.language.is_empty() {
+                tree.insert(
+                    "language".into(),
+                    Value::Object(settings.dictionary.language.clone()),
+                );
+            }
             tree.insert(
                 "vocabulary".into(),
                 settings
@@ -273,7 +279,7 @@ fn config_order() -> Order {
         *slot = Some(binding());
     }
     hotkeys.profiles = BTreeMap::from([("*".to_owned(), Some(binding()))]);
-    sample.stt.language = Some("x".into());
+    sample.stt.language = Some(Some("x".into()));
     sample.stt.remote = Some("x".into());
     sample.stt.providers = BTreeMap::from([(
         "*".to_owned(),
@@ -338,6 +344,8 @@ fn order(part: Part) -> Order {
             profile.stt.provider = Some("x".into());
             profile.stt.mode = Some(Default::default());
             profile.stt.remote = Some("x".into());
+            profile.language.primary = Some("x".into());
+            profile.language.mixed = Some(vec!["x".into()]);
             profile.stt.language = Some(Some("x".into()));
             profile.pipeline.mode = Some(Default::default());
             profile.llm.chain = Some(vec!["x".into()]);
@@ -356,6 +364,15 @@ fn order(part: Part) -> Order {
         }
         Part::Dictionary => Order::of(&Dictionary {
             version: CURRENT_VERSION,
+            language: DictionaryLanguage {
+                primary: "x".into(),
+                mixed: vec!["x".into()],
+                pack_dictionary: true,
+                hide: PackHide {
+                    vocabulary: vec!["x".into()],
+                    replacements: vec!["x".into()],
+                },
+            },
             vocabulary: vec!["x".into()],
             replacements: vec![Replacement {
                 pattern: "x".into(),

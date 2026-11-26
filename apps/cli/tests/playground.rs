@@ -174,11 +174,30 @@ async fn prompt_show_prints_the_assembled_prompt_and_its_layers() {
             .unwrap()
             .starts_with("<SYSTEM_INSTRUCTIONS>")
     );
-    assert_eq!(json["layers"].as_array().unwrap().len(), 8);
+    assert_eq!(json["layers"].as_array().unwrap().len(), 9);
     assert_eq!(json["layers"][0]["origin"], "builtin");
+    assert_eq!(json["layers"][1]["layer"], "language");
+    assert_eq!(json["layers"][1]["pack"]["source"], "bundled");
+    let base_version = json["version_id"].clone();
+
+    // `--pack`: 내장 팩을 혼용 없이 — 혼용 칸의 줄이 빠져 버전이 달라진다(D-76).
+    let alone = json_of(&home.run(&[
+        "prompt", "show", "--pack", "ko", "--mixed", "", "--layers", "--json",
+    ]));
+    assert_ne!(alone["version_id"], base_version);
+    assert_eq!(alone["layers"][1]["pack"]["mixed"], serde_json::json!([]));
+    assert!(!alone["system"].as_str().unwrap().contains("리액트 → React"));
+    // `--mixed` 를 생략하면 설정의 혼용 언어(그 팩에 있는 것)라 지금 프롬프트와 같다.
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packs/ko");
+    let same = json_of(&home.run(&["prompt", "show", "--pack", dir, "--json"]));
+    assert_eq!(same["version_id"], base_version);
 
     let human = stdout(&home.run(&["prompt", "show", "--layers"]));
     assert!(human.contains("프롬프트 버전: sha256:"), "{human}");
+    assert!(
+        human.contains("| language | 언어 팩(앱 내장) | ko rev 1, 혼용 en, 규칙 줄 6개 |"),
+        "{human}"
+    );
     assert!(
         human.contains("| user_rules | 설정 DB `prompt_rules` | 없음 |"),
         "{human}"

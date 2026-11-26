@@ -124,9 +124,12 @@ pub struct ProfilesValue {
     pub items: Vec<Entry>,
 }
 
-/// 사전 몫: 용어(자연 키뿐이라 본문이 없다)와 치환 규칙.
+/// 사전 몫: 받아쓰기 언어 고르기의 문서(`language`, D-76), 용어(자연 키뿐이라 본문이 없다)와 치환 규칙.
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DictionaryValue {
+    /// 문서 행 `language`(`dictionary.yaml` 의 `language:` 맵). 비면 행이 없고 내장 기본값(`ko` + `[en]`)을 쓴다.
+    #[serde(default, skip_serializing_if = "Document::is_empty")]
+    pub language: Document,
     pub vocabulary: Vec<String>,
     pub replacements: Vec<Entry>,
 }
@@ -218,11 +221,13 @@ impl fmt::Debug for ProfilesValue {
 impl fmt::Debug for DictionaryValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self {
+            language,
             vocabulary,
             replacements,
         } = self;
-        // 용어는 자연 키다(`Dictionary`의 `Debug`도 그대로 보인다).
+        // 용어는 자연 키다(`Dictionary`의 `Debug`도 그대로 보인다). 언어 문서는 키 이름만 보인다(`hide` 에 용어가 있다).
         f.debug_struct("DictionaryValue")
+            .field("language", &RedactedMap(language))
             .field("vocabulary", vocabulary)
             .field("replacements", replacements)
             .finish()

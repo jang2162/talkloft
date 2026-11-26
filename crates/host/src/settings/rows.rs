@@ -9,11 +9,11 @@ use talkloft_config::settings::{Document, Entry, Part, Settings};
 use talkloft_config::{Diagnostic, KeyPath, Severity};
 use talkloft_store::{SettingsSnapshot, SettingsWrite, positions_between};
 
-/// 문서 몫의 행 이름(`settings_document.name`). 사전은 문서 행이 없다.
-fn document_name(part: Part) -> Option<&'static str> {
+/// 몫의 문서 행 이름(`settings_document.name`). 사전 몫의 문서 행은 받아쓰기 언어 고르기 `language` 다(D-76).
+fn document_name(part: Part) -> &'static str {
     match part {
-        Part::Dictionary => None,
-        part => Some(part.name()),
+        Part::Dictionary => "language",
+        part => part.name(),
     }
 }
 
@@ -25,7 +25,7 @@ pub fn settings_from_rows(rows: &SettingsSnapshot) -> (Settings, Vec<Diagnostic>
     for row in &rows.documents {
         let Some(part) = Part::ALL
             .into_iter()
-            .find(|part| document_name(*part) == Some(row.name.as_str()))
+            .find(|part| document_name(*part) == row.name)
         else {
             problems.push(problem(
                 "settings_document",
@@ -50,7 +50,8 @@ pub fn settings_from_rows(rows: &SettingsSnapshot) -> (Settings, Vec<Diagnostic>
                     Part::Profiles => settings.profiles.document = document,
                     Part::PromptStyles => settings.prompt_styles = document,
                     Part::PromptExamples => settings.prompt_examples = document,
-                    Part::Dictionary | Part::PromptRules => unreachable!("위에서 갈랐다"),
+                    Part::Dictionary => settings.dictionary.language = document,
+                    Part::PromptRules => unreachable!("위에서 갈랐다"),
                 },
                 None => problems.push(not_a_map(part.name(), KeyPath::root())),
             },
@@ -123,9 +124,7 @@ pub fn write_rows(
 ) -> talkloft_store::Result<()> {
     let live = |name: &str| rows.documents.iter().any(|row| row.name == name);
     for part in Part::ALL {
-        let Some(name) = document_name(part) else {
-            continue;
-        };
+        let name = document_name(part);
         let body = match part {
             Part::Config => non_empty(&after.config),
             Part::Profiles => non_empty(&after.profiles.document),
@@ -135,7 +134,7 @@ pub fn write_rows(
                 .map(|text| Value::String(text.clone()).to_string()),
             Part::PromptStyles => non_empty(&after.prompt_styles),
             Part::PromptExamples => non_empty(&after.prompt_examples),
-            Part::Dictionary => unreachable!("문서 행이 없다"),
+            Part::Dictionary => non_empty(&after.dictionary.language),
         };
         match body {
             Some(body) => {

@@ -15,6 +15,7 @@ use crate::hotkey::{
     Chord, HotkeyAction, HotkeyBinding, HotkeyOrigin, Overlap, typing_key_refusal,
 };
 use crate::load::{ConfigSet, Contexts};
+use crate::packs::{self, MAX_MIXED};
 use crate::pipeline::{
     MAX_RELAY_FINISH_TIMEOUT_MS, MAX_RELAY_TIMEOUT_MS, OPUS_KBPS_RANGE, PipelineConfig,
     PipelineMode, RELAY_SECRET_PREFIX, relay_url_problem,
@@ -629,6 +630,10 @@ fn regex_problem(pattern: &str) -> Option<String> {
 /// 설정으로 돌아가지 않게 하기 위해서다. 빼는 것은 읽은 값에서뿐이고 설정 DB의 행은 그대로다(규칙 6).
 pub(crate) fn dictionary(dict: &mut Dictionary, context: &FileContext, out: &mut Vec<Diagnostic>) {
     let mut sink = Sink { context, out };
+    let language = root().key("language");
+    for (key, message) in language_problems(Some(&dict.language.primary), &dict.language.mixed) {
+        sink.error(key.under(&language), message);
+    }
     let mut words = HashSet::new();
     for (i, word) in dict.vocabulary.iter().enumerate() {
         if !words.insert(word.as_str()) {
@@ -667,6 +672,81 @@ pub(crate) fn dictionary(dict: &mut Dictionary, context: &FileContext, out: &mut
         index += 1;
         keep
     });
+}
+
+/// 받아쓰기 언어 고르기(D-76)의 문제가 난 칸.
+enum LanguageKey {
+    Primary,
+    Mixed(Option<usize>),
+}
+
+impl LanguageKey {
+    fn under(&self, language: &KeyPath) -> KeyPath {
+        match self {
+            Self::Primary => language.key("primary"),
+            Self::Mixed(None) => language.key("mixed"),
+            Self::Mixed(Some(i)) => language.key("mixed").index(*i),
+        }
+    }
+}
+
+/// 주 언어 팩과 혼용 언어 고르기를 본다. `primary` 가 `None` 이면 주 언어 팩은 보지 않고 혼용 언어만 본다(팩이 없어
+/// 볼 수 없을 때). 팩은 이 기기에 있는 것만 고를 수 있다 — 지금은 앱 내장 팩(가져온 팩은 D-76 작업 C).
+fn language_problems(primary: Option<&str>, mixed: &[String]) -> Vec<(LanguageKey, String)> {
+    let mut problems = Vec::new();
+    if mixed.len() > MAX_MIXED {
+        problems.push((
+            LanguageKey::Mixed(None),
+            format!("혼용 언어는 {MAX_MIXED}개까지다"),
+        ));
+    }
+    let pack = match primary {
+        Some(id) if id.trim().is_empty() => {
+            problems.push((LanguageKey::Primary, "주 언어 팩이 비었다".to_owned()));
+            None
+        }
+        Some(id) => match packs::bundled_pack(id) {
+            Some(pack) => Some(pack),
+            None => {
+                let known: Vec<&str> = packs::bundled().iter().map(|p| p.id.as_str()).collect();
+                problems.push((
+                    LanguageKey::Primary,
+                    format!(
+                        "언어 팩 `{id}` 이 이 기기에 없다. 앱 내장 팩: {}",
+                        known.join(", ")
+                    ),
+                ));
+                None
+            }
+        },
+        None => None,
+    };
+    let mut seen = HashSet::new();
+    for (i, code) in mixed.iter().enumerate() {
+        if !seen.insert(code.as_str()) {
+            problems.push((
+                LanguageKey::Mixed(Some(i)),
+                format!("혼용 언어 `{code}` 를 두 번 골랐다"),
+            ));
+        } else if let Some(pack) = pack
+            && !pack.mixed.contains_key(code)
+        {
+            let codes: Vec<&str> = pack.mixed.keys().map(String::as_str).collect();
+            let available = if codes.is_empty() {
+                "없음".to_owned()
+            } else {
+                codes.join(", ")
+            };
+            problems.push((
+                LanguageKey::Mixed(Some(i)),
+                format!(
+                    "언어 팩 `{}` 에 혼용 언어 칸 `{code}` 가 없다. 고를 수 있는 혼용 언어: {available}",
+                    pack.id
+                ),
+            ));
+        }
+    }
+    problems
 }
 
 /// 경고 없이 `dictionary`와 같은 규칙으로 규칙을 뺀다: 같은 `match`는 앞의 것만, 정규식으로 읽을 수 없는 규칙은 뺀다.
@@ -784,6 +864,36 @@ pub(crate) fn cross(
                     "remote"
                 };
                 sink.error(path.key("stt").key(key), problem);
+            }
+        }
+        if !profile.language.is_empty() {
+            let language = path.key("language");
+            let primary = profile
+                .language
+                .primary
+                .as_deref()
+                .unwrap_or(&set.dictionary.language.primary);
+            let mixed = profile
+                .language
+                .mixed
+                .as_deref()
+                .unwrap_or(&set.dictionary.language.mixed);
+            for (key, message) in language_problems(Some(primary), mixed) {
+                // 사전 몫에서 물려받은 혼용 언어가 이 프로필의 주 언어 팩에 맞지 않으면 프로필의 `primary` 에 알린다 —
+                // 고칠 곳은 이 프로필이다(`mixed` 를 적거나 주 언어를 바꾼다).
+                let key = match key {
+                    LanguageKey::Mixed(_) if profile.language.mixed.is_none() => {
+                        sink.error(
+                            language.key("primary"),
+                            format!(
+                                "{message} — 사전의 `language.mixed` 를 물려받았다. 이 프로필에 `language.mixed` 를 적는다"
+                            ),
+                        );
+                        continue;
+                    }
+                    key => key,
+                };
+                sink.error(key.under(&language), message);
             }
         }
         let llm = path.key("llm");

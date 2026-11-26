@@ -46,7 +46,7 @@ pub use pipeline::{
 };
 pub use profile::{ProfileChoice, ProfileMatcher, ProfileSource};
 pub use provider::{ErrorKind, ProviderError};
-pub use replace::{DictionaryHit, Replaced, Replacer};
+pub use replace::{DictionaryHit, PackTestFailure, Replaced, Replacer, run_pack_tests};
 pub use sensitive::Sensitive;
 pub use session::{RecordingSession, SessionOutput};
 pub use stt::{SttCapabilities, SttProvider, SttRequest, SttResult};
@@ -55,8 +55,8 @@ pub use trace::{
     TraceContext, TraceRecorder,
 };
 pub use transcriber::{
-    ChunkAttempt, ChunkTrace, ContextTerms, StreamingTranscriber, SttProvenance, SttSettings,
-    Transcript, TranscriptStatus, WeakChunkTrace,
+    ChunkAttempt, ChunkTrace, ContextTerms, LanguagePackRef, StreamingTranscriber, SttProvenance,
+    SttSettings, Transcript, TranscriptStatus, WeakChunkTrace,
 };
 
 // 다른 크레이트가 core 의 trait 을 구현하거나 부를 때 같은 버전을 쓰도록 다시 내보낸다.

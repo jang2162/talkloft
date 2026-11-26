@@ -201,7 +201,8 @@ pub(crate) fn device_settings(
     DeviceSettingsView {
         stt_mode: stt_mode_name(stt.mode),
         stt_remote: stt.remote.clone(),
-        stt_language: stt.language.clone(),
+        // 실제 요청 언어: 생략이면 주 언어 팩의 것(D-76). 1판 화면처럼 기본이면 `ko`, 자동 감지면 `None`.
+        stt_language: set.stt_language(None, &set.resolve_language(None).layer),
         llm_chain: set.config.llm.chain.clone(),
         ui_language: snake_name(&ui.language),
     }

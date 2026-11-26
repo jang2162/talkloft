@@ -1,0 +1,22 @@
+# 1단계(D-76 작업 B 전) 기본 사전. 그때 만든 설정 DB 에는 이 네 줄이 사용자 행으로 있다. 「기존 사용자의 정리 결과가
+# 바뀌지 않는다」 시험이 읽는다(config `tests/packs.rs`, host `src/tests.rs`). 고치지 않는다.
+
+version: 1
+
+vocabulary:                # STT 용어 힌트(Whisper 제외, D-39)와 LLM 프롬프트에 함께 쓰는 목록, 앞쪽이 우선
+  - React
+  - useEffect
+  - Kubernetes
+  - talkloft
+
+replacements:              # 사전 치환, STT 출력에 적용
+  - match: 리액트
+    to: React
+  - match: 유즈 이펙트
+    to: useEffect
+  - match: 쿠버(네티스|네티즈)
+    regex: true
+    to: Kubernetes
+  - match: 톡 로프트
+    to: talkloft
+    particles: false       # 기본 true: 뒤에 붙은 조사·「들」·「하다」 활용형(을, 들을, 했어 …)을 살려 둔 채 치환

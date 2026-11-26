@@ -1422,3 +1422,33 @@ async fn a_recording_of_only_weak_chunks_is_empty() {
         1
     );
 }
+
+/// D-76: 이 발화의 언어 팩 판(`id`·`revision`·출처)과 고른 혼용 언어가 `stt_params_json` 에 남는다. 언어 팩을 모르는
+/// 부르는 쪽이면 `null` 이다.
+#[tokio::test(start_paused = true)]
+async fn the_language_pack_is_recorded_in_stt_params() {
+    let run = |language_pack| async move {
+        let audio = FakeAudio::new(&[(500, 0, 500)]);
+        let stt = FakeStt::new("local", vec![Step::ok("가", 100)]);
+        let chain = Arc::new(SttChain::new(vec![ChainEntry::new(
+            stt as Arc<dyn SttProvider>,
+            None,
+        )]));
+        let settings = SttSettings {
+            language: Some("ko".to_owned()),
+            language_pack,
+            ..SttSettings::default()
+        };
+        let session = RecordingSession::start(audio, chain, settings);
+        tokio::time::sleep(ms(3000)).await;
+        let trace = Trace::from_session(session.finish().await, &replacer(), context());
+        stt_params_json(&trace)
+    };
+    let layer = talkloft_config::packs::default_layer();
+    let params = run(Some(crate::LanguagePackRef::of(layer))).await;
+    assert_eq!(
+        params["language_pack"],
+        serde_json::json!({ "id": "ko", "revision": layer.revision, "source": "bundled", "mixed": ["en"] })
+    );
+    assert_eq!(run(None).await["language_pack"], Value::Null);
+}

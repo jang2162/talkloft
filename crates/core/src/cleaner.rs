@@ -61,8 +61,8 @@ pub struct Cleaner {
 impl Cleaner {
     /// `source` 는 이 프롬프트가 처음 생긴 이유(`prompt_version.source`)다. core 는 알 수 없어 부르는 쪽이 준다.
     ///
-    /// 언어 층은 내장 기본값(`ko` + `[en]`, [`talkloft_config::packs::default_layer`])이다. 사용자가 받아쓰기 언어를
-    /// 고르는 설정이 생기면(D-76 작업 B) 부르는 쪽이 [`Cleaner::with_language`] 로 바꾼다.
+    /// 언어 층은 내장 기본값(`ko` + `[en]`, [`talkloft_config::packs::default_layer`])이고 사전은 받은 그대로다(팩 사전을
+    /// 얹지 않는다). 설정에서 만들 때는 [`Cleaner::for_set`] 을 쓴다.
     pub fn new(
         profile: &Profile,
         prompts: &Prompts,
@@ -74,6 +74,23 @@ impl Cleaner {
             prompts,
             dictionary,
             talkloft_config::packs::default_layer(),
+            source,
+        )
+    }
+
+    /// 설정에서 그 프로필의 받아쓰기 언어(언어 층과 합친 사전, D-76)를 골라 만든다. 앱·플레이그라운드·평가가 같은 길로
+    /// 조립하도록 둔다 — `Cleaner::new(…, &set.dictionary, …)` 는 사용자 사전만 실어 팩 용어가 빠진다.
+    pub fn for_set(
+        profile: &Profile,
+        set: &talkloft_config::ConfigSet,
+        source: PromptVersionSource,
+    ) -> Self {
+        let language = set.resolve_language(Some(profile));
+        Self::with_language(
+            profile,
+            &set.prompts,
+            &language.dictionary,
+            &language.layer,
             source,
         )
     }

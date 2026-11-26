@@ -38,6 +38,7 @@ pub const SETTINGS_CHANGE_KEEP: u32 = 50;
 const MIGRATION_SLICE: &[M<'static>] = &[
     M::up(include_str!("migrations/0001_init.sql")),
     M::up(include_str!("migrations/0002_sync.sql")),
+    M::up(include_str!("migrations/0003_language.sql")),
 ];
 
 const MIGRATIONS: Migrations<'static> = Migrations::from_slice(MIGRATION_SLICE);

@@ -3,7 +3,7 @@
 use rusqlite::Connection;
 use rusqlite_migration::Migrations;
 
-use super::super::{MIGRATION_SLICE, SettingsStore, open_app};
+use super::super::{MIGRATION_SLICE, SETTINGS_SCHEMA_VERSION, SettingsStore, open_app};
 use super::*;
 use crate::types::next_ulid;
 
@@ -86,8 +86,9 @@ fn upgrade_from_1_backs_up_first_and_fills_updated_by_with_the_creator() {
     }
     drop(old);
 
+    // 1판에서 지금 판(3판, D-76 이 더한 `language_pack`)까지 한 번에 오른다. 백업은 올리기 전 판 하나다.
     let store = SettingsStore::open(&path).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 2);
+    assert_eq!(store.schema_version().unwrap(), SETTINGS_SCHEMA_VERSION);
     assert!(!store.created());
 
     // 백업은 올리기 전 1판 그대로다.

@@ -178,8 +178,22 @@ fn profile_chain_and_stt_settings_follow_the_profile() {
     assert_eq!(assembly.stt_provider_name(Some(ai_coding)), "local");
     let settings = assembly.stt_settings(None);
     assert_eq!(settings.language.as_deref(), Some("ko"));
-    assert_eq!(settings.vocabulary.expose(), &config.dictionary.vocabulary);
-    assert!(!settings.vocabulary.expose().is_empty());
+    // 용어는 합친 사전(사용자 → 팩)의 것이다(D-76). 새 설정 DB 의 사용자 사전은 비어 있어 한국어 팩의 용어다.
+    assert_eq!(
+        settings.vocabulary.expose(),
+        &config.resolve_language(None).dictionary.vocabulary
+    );
+    assert!(config.dictionary.vocabulary.is_empty());
+    assert_eq!(
+        settings.vocabulary.expose(),
+        &["React", "useEffect", "Kubernetes", "talkloft"]
+    );
+    let pack = settings.language_pack.as_ref().unwrap();
+    assert_eq!(
+        (pack.id.as_str(), pack.revision, pack.source),
+        ("ko", 1, "bundled")
+    );
+    assert_eq!(pack.mixed, ["en"]);
 }
 
 #[test]
@@ -450,7 +464,7 @@ fn a_fixed_settings_runtime_has_no_database_and_no_write_path() {
     let mut options = options(dir.path(), Arc::new(MemorySecretStore::new()));
     let mut fixed = talkloft_config::settings::initial_settings(Platform::MacOs);
     fixed.apply(&set_key("vad.pause_ms", json!(333))).unwrap();
-    options.settings = SettingsSource::Fixed(fixed);
+    options.settings = SettingsSource::Fixed(Box::new(fixed));
 
     let (host, report) = Host::open(options).unwrap();
 
@@ -1135,4 +1149,133 @@ mod stt_routes {
         stale.stt.remote = Some("dg".into());
         assert_eq!(a.stt_provider_name(Some(&stale)), "local");
     }
+}
+
+// --- 받아쓰기 언어 팩(D-76) ----------------------------------------------------------------
+
+/// 1단계(D-76 작업 B 전) 기본 사전. 그때 만든 설정 DB 에는 이 네 줄이 사용자 행으로 있다.
+const PHASE1_DICTIONARY: &str = include_str!("../../config/tests/fixtures/phase1-dictionary.yaml");
+
+/// 1단계부터 쓰던 설정 DB: 처음 값 위에 1단계 처음 사전 네 줄이 사용자 행으로 있다.
+fn phase1_user(root: &Path) {
+    use talkloft_config::settings::{ImportFile, ImportMode, ImportOptions, Part, import};
+    let (host, _) = Host::open(options(root, Arc::new(MemorySecretStore::new()))).unwrap();
+    let current = host.stored_settings().unwrap().settings;
+    let imported = import(
+        &[ImportFile {
+            part: Part::Dictionary,
+            path: "dictionary.yaml".into(),
+            text: PHASE1_DICTIONARY.to_owned(),
+        }],
+        &current,
+        &ImportOptions::new(ImportMode::Replace, Platform::MacOs),
+    )
+    .unwrap();
+    host.write_settings(Edit::Import(imported.change)).unwrap();
+}
+
+/// D-76 「기존 사용자의 정리 결과가 바뀌지 않는다」: 옛 설정 DB(사용자 행 네 줄 + 팩)와 새 설정 DB(빈 사전 + 팩)의 치환
+/// 결과·STT 요청(언어·용어)·정리 프롬프트(버전 ID)가 1단계 조립(사용자 사전만, 내장 언어 층)과 같다. 프로필마다 본다.
+#[test]
+fn old_and_new_settings_dbs_dictate_exactly_like_phase1() {
+    let phase1: talkloft_config::Dictionary =
+        talkloft_config::parse_dictionary(Path::new("dictionary.yaml"), PHASE1_DICTIONARY)
+            .unwrap()
+            .value;
+    let old_dir = tempfile::tempdir().unwrap();
+    phase1_user(old_dir.path());
+    let new_dir = tempfile::tempdir().unwrap();
+    let open = |dir: &Path| {
+        Host::open(options(dir, Arc::new(MemorySecretStore::new())))
+            .unwrap()
+            .0
+    };
+    let (old, new) = (open(old_dir.path()), open(new_dir.path()));
+    let (old, new) = (old.assembly(), new.assembly());
+    assert_eq!(
+        old.config().dictionary.vocabulary.len(),
+        4,
+        "옛 DB 의 사용자 행"
+    );
+    assert!(
+        new.config().dictionary.vocabulary.is_empty(),
+        "새 DB 의 사용자 사전"
+    );
+
+    let input = talkloft_core::Sensitive::new(
+        "리액트에서 유즈 이펙트 쓰고 쿠버네티즈에 올린 톡 로프트를 리액트들에서".to_owned(),
+    );
+    let expected = talkloft_core::Replacer::new(&phase1).apply(&input);
+    let mut profiles: Vec<Option<&talkloft_config::Profile>> = vec![None];
+    profiles.extend(old.config().profiles.profiles.iter().map(Some));
+    for profile in profiles {
+        let label = profile.map_or("(none)", |p| p.id.as_str());
+        for assembly in [&old, &new] {
+            let replaced = assembly.replacer(profile).apply(&input);
+            assert_eq!(replaced.text.expose(), expected.text.expose(), "{label}");
+            let stt = assembly.stt_settings(profile);
+            assert_eq!(stt.language.as_deref(), Some("ko"), "{label}");
+            assert_eq!(stt.vocabulary.expose(), &phase1.vocabulary, "{label}");
+        }
+        if let Some(profile) = profile {
+            let phase1_prompt = talkloft_core::Cleaner::new(
+                profile,
+                &old.config().prompts,
+                &phase1,
+                talkloft_core::PromptVersionSource::AppUpdate,
+            );
+            for assembly in [&old, &new] {
+                let cleaner =
+                    assembly.cleaner(profile, talkloft_core::PromptVersionSource::AppUpdate);
+                assert_eq!(
+                    cleaner.prompt().version_id(),
+                    phase1_prompt.prompt().version_id(),
+                    "{label}"
+                );
+            }
+        }
+    }
+}
+
+/// 프로필이 혼용 언어를 끄면 그 프로필만 혼용 칸의 사전·규칙 줄이 빠지고, 다른 프로필은 그대로다.
+#[test]
+fn a_profile_language_changes_only_that_profiles_dictionary_and_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    write_change(
+        dir.path(),
+        Change::SetProfileKey {
+            id: "messenger".into(),
+            path: KeyPath::parse("language"),
+            value: json!({ "mixed": [] }),
+        },
+    );
+    let (host, _) = Host::open(options(dir.path(), Arc::new(MemorySecretStore::new()))).unwrap();
+    let assembly = host.assembly();
+    let set = assembly.config();
+    let messenger = set.profiles.get("messenger").unwrap();
+    let ai_coding = set.profiles.get("ai_coding").unwrap();
+    let input = talkloft_core::Sensitive::new("리액트 쓰는 톡 로프트".to_owned());
+    assert_eq!(
+        assembly
+            .replacer(Some(messenger))
+            .apply(&input)
+            .text
+            .expose(),
+        "리액트 쓰는 talkloft"
+    );
+    assert_eq!(
+        assembly
+            .replacer(Some(ai_coding))
+            .apply(&input)
+            .text
+            .expose(),
+        "React 쓰는 talkloft"
+    );
+    let stt = assembly.stt_settings(Some(messenger));
+    assert_eq!(stt.vocabulary.expose(), &["talkloft"]);
+    assert_eq!(stt.language_pack.unwrap().mixed, Vec::<String>::new());
+    let prompt = assembly.cleaner(messenger, talkloft_core::PromptVersionSource::AppUpdate);
+    assert!(!prompt.prompt().system().expose().contains("리액트 → React"));
+    let prompt = assembly.cleaner(ai_coding, talkloft_core::PromptVersionSource::AppUpdate);
+    assert!(prompt.prompt().system().expose().contains("리액트 → React"));
 }

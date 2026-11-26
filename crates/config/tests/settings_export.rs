@@ -188,7 +188,8 @@ fn unset_config_keys_are_written_as_commented_defaults() {
         text.contains("\n# audio:  # 기본값\n#   input_device: default\n"),
         "{text}"
     );
-    assert!(text.contains("\n  # language: ko  # 기본값\n"), "{text}");
+    // `stt.language` 는 내장 기본값이 「생략 = 받아쓰기 언어 팩 따름」이라 주석 줄도 없다(D-76).
+    assert!(!text.contains("\n  # language: ko"), "{text}");
     assert!(
         !text.contains("\n  # chain"),
         "chain 은 저장돼 있어 주석이 아니다: {text}"
@@ -200,7 +201,17 @@ fn unset_config_keys_are_written_as_commented_defaults() {
 
 #[test]
 fn exported_files_start_with_the_header_and_follow_schema_order() {
-    let files = export(&initial_settings(Platform::MacOs), &Part::ALL, &plain());
+    let mut settings = initial_settings(Platform::MacOs);
+    settings.dictionary.vocabulary = vec!["React".into()];
+    settings.dictionary.replacements = vec![talkloft_config::settings::Entry {
+        key: "리액트".into(),
+        body: json!({ "to": "React" }).as_object().unwrap().clone(),
+    }];
+    settings.dictionary.language = json!({ "primary": "ko", "mixed": [] })
+        .as_object()
+        .unwrap()
+        .clone();
+    let files = export(&settings, &Part::ALL, &plain());
     for file in &files {
         // 맨 위 줄은 에디터(yaml-language-server)가 몫 파일 옆의 스키마 파일을 찾는 줄이다.
         let name = file.part.file_name();
@@ -256,6 +267,13 @@ fn exported_files_start_with_the_header_and_follow_schema_order() {
         dictionary.contains("  - match: 리액트\n    to: React\n"),
         "{dictionary}"
     );
+    // `language:` 은 맨 위(`version` 바로 아래)다(D-76 「설정」).
+    assert!(
+        dictionary.contains("\nversion: 1\n\nlanguage:\n  primary: ko\n  mixed: []\n"),
+        "{dictionary}"
+    );
+    let back = reimport(&files, &Settings::default());
+    assert_eq!(back.dictionary, settings.dictionary);
 }
 
 #[test]

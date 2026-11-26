@@ -1,6 +1,7 @@
 //! 지금 적용되는 정리 프롬프트와 층별 출처 (`talkloft prompt show`, playground.md 「프롬프트 구조: 사용자별 층」).
 
 use serde_json::{Value, json};
+use talkloft_config::packs::{LanguageLayer, merge_dictionary};
 use talkloft_config::{ConfigSet, Platform, Profile};
 use talkloft_store::PromptVersionSource;
 
@@ -78,6 +79,16 @@ pub fn prompt_view(
     settings: &ConfigSet,
     profile: Option<&str>,
 ) -> Result<PromptView, PlaygroundError> {
+    prompt_view_with_language(settings, profile, None)
+}
+
+/// [`prompt_view`] 와 같되 언어 층을 `language` 로 바꿔 조립한다(`talkloft prompt show --pack`, D-76). 팩 파일을 가져오지
+/// 않고 이 조립에만 주 언어 팩으로 쓴다. 사전은 사용자 사전 위에 그 언어 층의 팩 사전을 얹은 것이다.
+pub fn prompt_view_with_language(
+    settings: &ConfigSet,
+    profile: Option<&str>,
+    language: Option<&LanguageLayer>,
+) -> Result<PromptView, PlaygroundError> {
     let (profile, source): (Profile, ProfileSource) = match profile {
         Some(id) => (
             settings
@@ -98,12 +109,16 @@ pub fn prompt_view(
             None => (no_profile(), ProfileSource::None),
         },
     };
-    let cleaner = Cleaner::new(
-        &profile,
-        &settings.prompts,
-        &settings.dictionary,
-        PromptVersionSource::AppUpdate,
-    );
+    let cleaner = match language {
+        None => Cleaner::for_set(&profile, settings, PromptVersionSource::AppUpdate),
+        Some(layer) => Cleaner::with_language(
+            &profile,
+            &settings.prompts,
+            &merge_dictionary(&settings.dictionary, layer),
+            layer,
+            PromptVersionSource::AppUpdate,
+        ),
+    };
     let prompt = cleaner.prompt();
     let layers: Value = serde_json::from_str(prompt.layers_json().expose()).unwrap_or(Value::Null);
     Ok(PromptView {
@@ -127,6 +142,13 @@ fn layer_list(layers: &Value, profile_id: &str) -> Vec<Value> {
         .partition(|ex| ex["origin"] == "builtin");
     vec![
         json!({ "layer": "base_template", "origin": "builtin", "version": layers["base_version"] }),
+        // 언어 층(D-76): 주 언어 팩 + 혼용 칸. 읽기 전용이라 출처는 팩이다(앱 내장·가져온 팩·파일).
+        json!({
+            "layer": "language", "origin": "language_pack",
+            "pack": layers["language"]["pack"],
+            "rules": layers["language"]["rules"],
+            "style_rules": layers["language"]["style_rules"],
+        }),
         json!({
             "layer": "base_style", "origin": "builtin",
             "name": style["base"], "rules": style["builtin_rules"],

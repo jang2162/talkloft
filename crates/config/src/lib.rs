@@ -34,17 +34,17 @@ pub use apps::AppSet;
 pub use config_file::Config;
 pub use de::read_yaml_typed;
 pub use diagnostic::{Diagnostic, Diagnostics, KeyPath, Location, Segment, Severity};
-pub use dictionary::{Dictionary, Replacement};
+pub use dictionary::{Dictionary, DictionaryLanguage, PackHide, Replacement};
 pub use hotkey::{
     DROP_SELECTION_KEYS, HotkeyAction, HotkeyBinding, HotkeyMode, HotkeyOrigin, PREVIEW_KEYS,
     RegisteredHotkey,
 };
 pub use load::{
-    ConfigSet, Loaded, RULES_FILE, Sources, parse_config, parse_dictionary, parse_examples,
-    parse_profiles, parse_styles,
+    ConfigSet, Loaded, RULES_FILE, ResolvedLanguage, Sources, parse_config, parse_dictionary,
+    parse_examples, parse_profiles, parse_styles,
 };
 pub use platform::Platform;
-pub use profiles::{Profile, ProfilesFile, command_chain};
+pub use profiles::{Profile, ProfileLanguage, ProfilesFile, command_chain};
 pub use prompts::{ExamplesFile, Prompts, StylesFile};
 pub use secret::SecretRef;
 pub use version::{CURRENT_VERSION, FileKind};

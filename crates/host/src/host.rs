@@ -28,7 +28,8 @@ pub enum SettingsSource {
     /// 앱: 데이터 폴더의 설정 DB. 없으면 만들고 처음 값을 넣고, 판이 낮으면 올린다. 쓰기 경로와 2초 감시를 쓴다.
     Database,
     /// CLI(`talkloft eval`): 이미 읽은 값. 설정 DB를 만들거나 쓰지 않는다(config.md 「CLI가 설정을 읽는 자리」).
-    Fixed(Settings),
+    /// 값이 커서(몫 여섯) 상자에 담는다.
+    Fixed(Box<Settings>),
 }
 
 /// [`Host::open`] 에 넘기는 것.
@@ -178,6 +179,7 @@ impl Host {
                 (Some(opened.db), None, opened.loaded, opened.created)
             }
             SettingsSource::Fixed(settings) => {
+                let settings = *settings;
                 let loaded = LoadedSettings::check(settings.clone(), platform).map_err(|d| {
                     HostError::Settings(Unreadable::from_diagnostics(UnreadableKind::Invalid, d))
                 })?;

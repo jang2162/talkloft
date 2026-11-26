@@ -466,18 +466,17 @@ fn bundled_pack_replacement_tests_pass() {
             "{} has no tests",
             pack.id
         );
-        for case in &pack.tests.replacements {
-            let layer = pack.layer(&case.mixed).unwrap();
-            let got = Replacer::with_suffixes(&layer.dictionary, layer.suffixes)
-                .apply(&Sensitive::from(case.input.as_str()))
-                .text
-                .expose()
-                .clone();
-            assert_eq!(
-                got, case.expect,
-                "{} {:?} {:?}",
-                pack.id, case.mixed, case.input
-            );
-        }
+        assert_eq!(super::run_pack_tests(pack), [], "{}", pack.id);
     }
+}
+
+/// `run_pack_tests` 는 기대와 다른 줄만 그 자리와 실제 결과로 돌려준다.
+#[test]
+fn pack_tests_report_the_failing_case_and_what_came_out() {
+    let mut pack = talkloft_config::packs::bundled_pack("ko").unwrap().clone();
+    pack.tests.replacements[0].expect = "nope".into();
+    let failures = super::run_pack_tests(&pack);
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].index, 0);
+    assert_ne!(failures[0].got, "nope");
 }

@@ -310,7 +310,10 @@ pub fn screen_view(loaded: &LoadedSettings) -> ScreenView {
             catalog,
         },
         language: LanguageSetting {
-            value: config.stt.language.clone(),
+            // 실제 요청 언어: 생략이면 주 언어 팩의 것(D-76). 받아쓰기 언어 칸의 새 모양은 D-76 작업 C.
+            value: loaded
+                .set
+                .stt_language(None, &loaded.set.resolve_language(None).layer),
             origin: origin(has("stt.language")),
         },
         vocabulary: loaded.set.dictionary.vocabulary.clone(),

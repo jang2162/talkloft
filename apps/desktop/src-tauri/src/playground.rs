@@ -439,7 +439,7 @@ pub fn start_view(set: &ConfigSet, profile_id: Option<&str>) -> Option<Playgroun
             .collect(),
         stt_default: config.stt.default.clone(),
         stt_default_mode: config.stt.mode.into(),
-        stt_default_language: config.stt.language.clone(),
+        stt_default_language: set.stt_language(None, &set.resolve_language(None).layer),
         dictionary_rules: u32::try_from(set.dictionary.replacements.len()).unwrap_or(u32::MAX),
         examples: u32::try_from(examples).unwrap_or(u32::MAX),
         profile_digest: String::new(),
@@ -710,10 +710,9 @@ fn guard_views(guard: &Value) -> Vec<PlaygroundGuard> {
 /// 조립된 프롬프트(④ 「조립된 프롬프트 보기」). 맥락·명령 방식과 상관없는 정리 프롬프트의 system 이다.
 pub fn assembled_prompt(base: &ConfigSet, variant: &PlaygroundVariantInput) -> Result<String> {
     let (set, profile) = apply_values(base, &values_of(variant)).map_err(error_of)?;
-    let cleaner = talkloft_core::Cleaner::new(
+    let cleaner = talkloft_core::Cleaner::for_set(
         &profile,
-        &set.prompts,
-        &set.dictionary,
+        &set,
         talkloft_store::PromptVersionSource::AppUpdate,
     );
     Ok(cleaner.prompt().system().expose().clone())

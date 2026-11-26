@@ -696,6 +696,45 @@ fn recent_utterances_are_newest_first_and_limited() {
 }
 
 #[test]
+fn utterance_status_changes_only_from_the_expected_status() {
+    let (store, device) = store_with_device();
+    let u = insert(
+        &store,
+        &device,
+        UtteranceFields::new(UtteranceStatus::InsertUnconfirmed),
+    );
+    let (from, to) = (
+        UtteranceStatus::InsertUnconfirmed,
+        UtteranceStatus::Inserted,
+    );
+    assert!(store.update_utterance_status(&u.id, from, to).unwrap());
+    let after = store.get_utterance(&u.id).unwrap().unwrap();
+    assert_eq!(after.fields.status, UtteranceStatus::Inserted);
+    assert!(after.updated_at >= u.updated_at);
+    assert_eq!(after.fields.final_text, u.fields.final_text);
+    // 같은 알림이 다시 와도, 다른 상태에서 오는 것으로 적어도 바꾸지 않는다.
+    assert!(!store.update_utterance_status(&u.id, from, to).unwrap());
+    assert!(
+        !store
+            .update_utterance_status(&u.id, UtteranceStatus::Failed, UtteranceStatus::Cancelled)
+            .unwrap()
+    );
+    assert_eq!(
+        store.get_utterance(&u.id).unwrap().unwrap().fields.status,
+        UtteranceStatus::Inserted
+    );
+    // 없는 행, 지운 행.
+    assert!(
+        !store
+            .update_utterance_status(&UtteranceId::new(), from, to)
+            .unwrap()
+    );
+    let gone = insert(&store, &device, UtteranceFields::new(from));
+    assert!(store.delete_utterance(&gone.id).unwrap());
+    assert!(!store.update_utterance_status(&gone.id, from, to).unwrap());
+}
+
+#[test]
 fn tombstoned_utterance_leaves_list_but_row_stays() {
     let (store, device) = store_with_device();
     let keep = insert(

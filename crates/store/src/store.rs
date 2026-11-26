@@ -13,7 +13,7 @@ use crate::records::{
 use crate::schema::{MIGRATIONS, SCHEMA_VERSION};
 use crate::types::{
     CorrectionId, DeviceId, PromptVersionId, ProposalId, ProposalStatus, SensitiveText, UnixMillis,
-    UtteranceId, next_ulid,
+    UtteranceId, UtteranceStatus, next_ulid,
 };
 use crate::upgrade::{backup_before_upgrade, user_version};
 
@@ -328,6 +328,25 @@ impl Store {
             }
         }
         Ok(gone)
+    }
+
+    /// 기록한 뒤에 알게 된 입력 결과로 `status` 를 바꾼다(D-72 `report_insert`: Android 는 처리가 끝난 때 기록하고, 앱이
+    /// `commitText` 결과를 나중에 알린다). 지금 상태가 `from` 인 지우지 않은 행만 바꾸고 `updated_at` 을 고친다. 바꿨으면
+    /// `true`, 없거나 이미 다른 상태면 `false` — 같은 알림이 두 번 와도 두 번째는 아무것도 하지 않는다.
+    pub fn update_utterance_status(
+        &self,
+        id: &UtteranceId,
+        from: UtteranceStatus,
+        to: UtteranceStatus,
+    ) -> Result<bool> {
+        let changed = self
+            .conn
+            .prepare_cached(
+                "UPDATE utterance SET status = ?1, updated_at = ?2 \
+                 WHERE id = ?3 AND status = ?4 AND deleted_at IS NULL",
+            )?
+            .execute(params![to, UnixMillis::now(), id, from])?;
+        Ok(changed > 0)
     }
 
     /// 톰스톤으로 지운다. 지운 행이 있으면 `true`, 없거나 이미 지웠으면 `false`.

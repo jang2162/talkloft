@@ -18,6 +18,7 @@
 mod assembly;
 pub mod device;
 mod host;
+mod remote_stt;
 pub mod secrets;
 pub mod settings;
 pub mod sync;
@@ -33,4 +34,5 @@ pub use host::{
     DB_FILE, Host, HostError, HostOptions, ReloadOutcome, SettingsReadError, SettingsSource,
     SettingsWriteError, SettingsWritten, StartupReport,
 };
+pub use remote_stt::NoRemoteStt;
 pub use secrets::{SecretError, Secrets};

@@ -190,6 +190,7 @@ pub async fn run_pipeline(
                     stt_settings: plan.stt_settings.clone(),
                     audio_error: None,
                     cancel: CancelToken::new(),
+                    pipeline: None,
                 };
                 (session, None)
             }

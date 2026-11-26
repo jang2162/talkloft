@@ -19,6 +19,7 @@ use crate::de::{is_plaintext, is_secret_name};
 use crate::dictionary::{Dictionary, Replacement};
 use crate::hotkey::{HotkeyBinding, HotkeyMode};
 use crate::load::ConfigSet;
+use crate::pipeline::RelayConfig;
 use crate::platform::Platform;
 use crate::profiles::{Profile, ProfilesFile};
 use crate::prompts::{Example, ExampleScope, ExamplesFile, StyleDef, StylesFile};
@@ -303,6 +304,17 @@ fn config_order() -> Order {
             reasoning_effort: Some(ReasoningEffort::Low),
         },
     )]);
+    sample.pipeline.relay = Some("x".into());
+    sample.pipeline.relays = BTreeMap::from([(
+        "*".to_owned(),
+        RelayConfig {
+            base_url: "x".into(),
+            token: SecretRef::Keychain("x".into()),
+            timeout_ms: Some(1),
+            finish_timeout_ms: Some(1),
+            opus_kbps: Some(1),
+        },
+    )]);
     sample.history.retention_days = Some(1);
     sample.stats.prices = BTreeMap::from([(
         "*".to_owned(),
@@ -327,6 +339,7 @@ fn order(part: Part) -> Order {
             profile.stt.mode = Some(Default::default());
             profile.stt.remote = Some("x".into());
             profile.stt.language = Some(Some("x".into()));
+            profile.pipeline.mode = Some(Default::default());
             profile.llm.chain = Some(vec!["x".into()]);
             profile.llm.command_chain = Some(vec!["x".into()]);
             profile.llm.style = Some("x".into());

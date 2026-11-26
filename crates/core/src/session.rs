@@ -6,10 +6,15 @@ use talkloft_store::UtteranceId;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use crate::audio::{AudioError, AudioSource};
+use crate::audio::{AudioChunk, AudioError, AudioSource};
 use crate::cancel::CancelToken;
 use crate::chain::SttChain;
+use crate::pipeline::{IntegratedPipeline, PipelineRun};
 use crate::transcriber::{StreamingTranscriber, SttSettings, Transcript, TranscriptStatus};
+
+mod integrated;
+
+use integrated::IntegratedRun;
 
 /// 녹음을 시작할 때 만들고 키를 뗄 때 [`RecordingSession::finish_at`] 한다.
 ///
@@ -21,15 +26,44 @@ pub struct RecordingSession {
     source: Arc<dyn AudioSource>,
     settings: SttSettings,
     pump: Option<JoinHandle<Pumped>>,
+    /// 통합 처리면 정리 체인 맨 앞의 준비 운전 표시(D-60). 단계별이면 `None`.
+    warming: Option<tokio::sync::watch::Receiver<bool>>,
     /// `finish_at` 이 결과를 냈다. 그 전에 버려지면 `Drop` 이 취소한다.
     finished: bool,
 }
 
 /// 녹음 작업이 끝났을 때 넘기는 것.
 struct Pumped {
-    transcriber: StreamingTranscriber,
+    processor: Processor,
     last_end_ms: u64,
     error: Option<AudioError>,
+}
+
+/// 조각을 받아 처리하는 쪽.
+enum Processor {
+    /// 단계별: 조각마다 기기의 STT 체인.
+    Steps(StreamingTranscriber),
+    /// 통합 처리: 릴레이 세션, 실패하면 단계별로 처음부터(D-74 「폴백」).
+    Integrated(IntegratedRun),
+}
+
+impl Processor {
+    fn push(&self, chunk: AudioChunk) {
+        match self {
+            Self::Steps(t) => t.push(chunk),
+            Self::Integrated(run) => run.push(chunk),
+        }
+    }
+
+    async fn finish(self, released_at: Instant) -> (Transcript, Option<PipelineRun>) {
+        match self {
+            Self::Steps(t) => (t.finish().await, None),
+            Self::Integrated(run) => {
+                let (transcript, run) = run.finish(released_at).await;
+                (transcript, Some(run))
+            }
+        }
+    }
 }
 
 /// 키를 뗀 뒤 녹음과 전사가 모두 끝난 결과.
@@ -50,6 +84,9 @@ pub struct SessionOutput {
     pub audio_error: Option<AudioError>,
     /// 이 세션의 취소 신호. `finish` 뒤에 온 취소도 여기서 보인다([`crate::Trace::outcome`]).
     pub cancel: CancelToken,
+    /// 통합 처리로 시작한 녹음이면 그 결과(D-74). 단계별 녹음은 `None`. 릴레이가 처리했으면
+    /// ([`PipelineRun::integrated`]) `transcript` 는 릴레이의 조각 글로 채워 있고 치환·정리를 다시 하지 않는다.
+    pub pipeline: Option<PipelineRun>,
 }
 
 impl SessionOutput {
@@ -67,15 +104,64 @@ impl RecordingSession {
         let cancel = CancelToken::new();
         tracing::info!(utterance = %id, "recording started");
         let transcriber = StreamingTranscriber::start(stt, settings.clone(), cancel.clone());
-        let pump = tokio::spawn(pump(Arc::clone(&source), transcriber, cancel.clone()));
+        Self::with_processor(
+            id,
+            source,
+            settings,
+            cancel,
+            Processor::Steps(transcriber),
+            None,
+        )
+    }
+
+    /// 통합 처리로 녹음한다(D-74). 조각은 릴레이 세션으로 보내고, 그 PCM 은 세션이 끝날 때까지 메모리에 둔다(규칙 4).
+    /// 세션 열기·조각·`finish` 가운데 하나라도 취소 밖의 오류면 릴레이 세션을 버리고 그 발화의 모든 조각을 `stt` 체인으로
+    /// 처음부터 전사한다 — 그때 결과는 [`RecordingSession::start`] 와 같은 꼴이고 치환·정리는 부르는 쪽이 한다. `settings`
+    /// 는 그 폴백에 쓴다. 취소는 폴백하지 않는다.
+    pub fn start_integrated(
+        source: Arc<dyn AudioSource>,
+        stt: Arc<SttChain>,
+        settings: SttSettings,
+        pipeline: IntegratedPipeline,
+    ) -> Self {
+        let id = UtteranceId::new();
+        let cancel = CancelToken::new();
+        tracing::info!(utterance = %id, relay = pipeline.provider.id(), "recording started (integrated)");
+        let (run, warming) =
+            IntegratedRun::start(pipeline, stt, settings.clone(), cancel.clone(), id);
+        Self::with_processor(
+            id,
+            source,
+            settings,
+            cancel,
+            Processor::Integrated(run),
+            Some(warming),
+        )
+    }
+
+    fn with_processor(
+        id: UtteranceId,
+        source: Arc<dyn AudioSource>,
+        settings: SttSettings,
+        cancel: CancelToken,
+        processor: Processor,
+        warming: Option<tokio::sync::watch::Receiver<bool>>,
+    ) -> Self {
+        let pump = tokio::spawn(pump(Arc::clone(&source), processor, cancel.clone()));
         Self {
             id,
             cancel,
             source,
             settings,
             pump: Some(pump),
+            warming,
             finished: false,
         }
+    }
+
+    /// 통합 처리면 릴레이 정리 체인 맨 앞이 준비 운전 중인지(D-60, 알약의 「모델을 올리는 중」). 단계별이면 `None`.
+    pub fn warming(&self) -> Option<tokio::sync::watch::Receiver<bool>> {
+        self.warming.clone()
     }
 
     pub fn id(&self) -> UtteranceId {
@@ -118,10 +204,14 @@ impl RecordingSession {
             .pump
             .take()
             .expect("finish_at consumes the session once");
-        let (transcript, last_end_ms, audio_error) = match pump.await {
-            Ok(p) => (p.transcriber.finish().await, p.last_end_ms, p.error),
+        let (transcript, pipeline, last_end_ms, audio_error) = match pump.await {
+            Ok(p) => {
+                let (transcript, pipeline) = p.processor.finish(released_at).await;
+                (transcript, pipeline, p.last_end_ms, p.error)
+            }
             Err(_) => (
                 Transcript::failed_without_output(),
+                None,
                 0,
                 Some(AudioError::Stream("recording task failed".to_owned())),
             ),
@@ -133,6 +223,7 @@ impl RecordingSession {
             audio_ms = last_end_ms,
             stt_tail_ms,
             status = ?transcript.status,
+            pipeline = pipeline.as_ref().map(PipelineRun::outcome_name),
             "recording finished"
         );
         self.finished = true;
@@ -146,6 +237,7 @@ impl RecordingSession {
             stt_settings: std::mem::take(&mut self.settings),
             audio_error,
             cancel: self.cancel.clone(),
+            pipeline,
         }
     }
 }
@@ -159,11 +251,7 @@ impl Drop for RecordingSession {
 }
 
 /// 조각을 받아 전사 큐에 넣는다. `stop` 뒤 남은 조각을 다 받거나, 취소되거나, 입력이 끊기면 끝난다.
-async fn pump(
-    source: Arc<dyn AudioSource>,
-    transcriber: StreamingTranscriber,
-    cancel: CancelToken,
-) -> Pumped {
+async fn pump(source: Arc<dyn AudioSource>, processor: Processor, cancel: CancelToken) -> Pumped {
     let mut last_end_ms = 0;
     let mut error = None;
     loop {
@@ -175,7 +263,7 @@ async fn pump(
         match next {
             Ok(Some(chunk)) => {
                 last_end_ms = last_end_ms.max(chunk.end_ms);
-                transcriber.push(chunk);
+                processor.push(chunk);
             }
             Ok(None) => break,
             Err(e) => {
@@ -186,7 +274,7 @@ async fn pump(
         }
     }
     Pumped {
-        transcriber,
+        processor,
         last_end_ms,
         error,
     }

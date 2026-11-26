@@ -17,6 +17,7 @@ use crate::audio::AudioError;
 use crate::cancel::CancelToken;
 use crate::chain::{Attempt, AttemptOutcome, LlmChain, LlmOutput};
 use crate::cleaner::{AssembledPrompt, Checked, Cleaner, GuardReport};
+use crate::pipeline::{PipelineAttempt, PipelineOutcome, PipelineRun, PipelineStatus};
 use crate::replace::{Replaced, Replacer};
 use crate::selection::SelectionRecord;
 use crate::sensitive::Sensitive;
@@ -125,6 +126,20 @@ impl Trace {
         if let Some(r) = &replaced {
             tracing::debug!(utterance = %session.id, hits = r.hits.len(), "dictionary applied");
         }
+        // 통합 처리(D-74): 치환은 결정적 단계라 기기가 같은 사전으로 다시 해도 릴레이와 같아야 한다. 다르면 릴레이와 앱의
+        // core 판이 어긋난 신호다 — 경고만 남기고(내용 없이) 기기의 치환 기록(`dictionary_hits_json`)을 쓴다.
+        if let (Some(r), Some(outcome)) = (
+            &replaced,
+            session.pipeline.as_ref().and_then(PipelineRun::integrated),
+        ) && r.text != outcome.replaced_text
+        {
+            tracing::warn!(
+                utterance = %session.id,
+                device_len = r.text.char_len(),
+                relay_len = outcome.replaced_text.char_len(),
+                "relay replaced text differs from the device dictionary"
+            );
+        }
         Self {
             context,
             session,
@@ -168,6 +183,10 @@ impl Trace {
         cancel: &CancelToken,
         ready: impl std::future::Future<Output = bool>,
     ) {
+        // 릴레이가 이미 정리했다(D-74). 같은 발화를 기기에서 다시 정리하지 않는다.
+        if self.integrated().is_some() {
+            return;
+        }
         let Some(input) = self.replaced.as_ref().map(|r| r.text.clone()) else {
             return;
         };
@@ -190,6 +209,14 @@ impl Trace {
         }
     }
 
+    /// 릴레이가 처리한 발화면 그 결과(D-74). 단계별이거나 단계별로 폴백했으면 `None`.
+    pub fn integrated(&self) -> Option<&PipelineOutcome> {
+        self.session
+            .pipeline
+            .as_ref()
+            .and_then(PipelineRun::integrated)
+    }
+
     /// 지금 이 발화로 무엇을 할지. `finish` 뒤에 온 취소도 본다 — 입력 직전에 부른다.
     pub fn outcome(&self) -> Outcome<'_> {
         if self.session.cancel.is_cancelled() {
@@ -208,14 +235,17 @@ impl Trace {
             TranscriptStatus::Complete if !session.has_transcript() => return Outcome::Failed,
             TranscriptStatus::Complete => {}
         }
-        let text = match &self.llm {
-            Some(llm) => match llm.output.text() {
-                Some(text) => text,
-                None => return Outcome::Cancelled,
-            },
-            None => match &self.replaced {
-                Some(r) => &r.text,
-                None => return Outcome::Failed,
+        let text = match (self.integrated(), &self.llm) {
+            (Some(outcome), _) => &outcome.final_text,
+            (None, llm) => match llm {
+                Some(llm) => match llm.output.text() {
+                    Some(text) => text,
+                    None => return Outcome::Cancelled,
+                },
+                None => match &self.replaced {
+                    Some(r) => &r.text,
+                    None => return Outcome::Failed,
+                },
             },
         };
         if text.expose().trim().is_empty() {
@@ -278,6 +308,9 @@ impl Trace {
                 }
                 LlmOutput::Cancelled => {}
             }
+        }
+        if let Some(outcome) = self.integrated() {
+            integrated_fields(&mut f, outcome);
         }
         if f.llm_skipped_reason.is_none() {
             f.llm_skipped_reason = self.llm_skipped_reason.clone();
@@ -546,7 +579,60 @@ fn stt_params_json(trace: &Trace) -> Value {
         "context_echo_chunks": transcript.context_echo_chunks,
         "weak_chunks": weak_chunks_value(&transcript.weak_chunks),
         "audio_error": trace.session.audio_error.as_ref().map(audio_error_value),
+        // 통합 처리(D-74): 어느 릴레이로, 어떻게 끝났는가. 릴레이 안의 STT 실패 시도도 여기 둔다.
+        "pipeline": trace.session.pipeline.as_ref().map(pipeline_value),
     })
+}
+
+fn pipeline_value(run: &PipelineRun) -> Value {
+    let mut v = json!({ "relay": run.relay, "outcome": run.outcome_name() });
+    if let Some(outcome) = run.integrated() {
+        v["stt_failed_attempts"] = pipeline_attempts_value(&outcome.trace.stt_failed_attempts);
+        v["prompt_version_id"] = Value::from(outcome.trace.prompt_version_id.clone());
+    }
+    v
+}
+
+fn pipeline_attempts_value(attempts: &[PipelineAttempt]) -> Value {
+    Value::Array(
+        attempts
+            .iter()
+            .map(|a| {
+                let mut v = json!({
+                    "provider": a.provider,
+                    "outcome": a.outcome,
+                    "elapsed_ms": to_i64(a.elapsed_ms),
+                });
+                if let Some(chunk) = a.chunk {
+                    v["chunk"] = Value::from(chunk);
+                }
+                v
+            })
+            .collect(),
+    )
+}
+
+/// 릴레이가 정리한 발화의 LLM 열. 프롬프트 판(`prompt_version_id`)은 기기가 같은 묶음으로 조립해 저장한 것을 부르는 쪽이
+/// 채운다(D-74 「결정적 단계가 같은지」) — 릴레이의 ID 는 `stt_params_json.pipeline` 에만 남긴다.
+fn integrated_fields(f: &mut UtteranceFields, outcome: &PipelineOutcome) {
+    let t = &outcome.trace;
+    f.llm_provider = t.llm_provider.clone();
+    f.llm_model = t.llm_model.clone();
+    f.llm_ms = t.llm_ms.map(to_i64);
+    f.llm_input_tokens = t.llm_input_tokens.map(i64::from);
+    f.llm_output_tokens = t.llm_output_tokens.map(i64::from);
+    // 릴레이가 까닭을 비워 보내도 `raw` 로 끝난 발화의 까닭이 기록에서 빠지지 않게 상태로 채운다(단계별 길의
+    // `LlmOutput::Raw { reason }` 과 같은 값).
+    f.llm_skipped_reason = t
+        .llm_skipped_reason
+        .clone()
+        .or_else(|| match outcome.status {
+            PipelineStatus::Fallback(reason) => Some(reason.as_skipped_reason().to_owned()),
+            PipelineStatus::Ok | PipelineStatus::Empty => None,
+        });
+    if !t.llm_attempts.is_empty() {
+        f.llm_attempts_json = Some(sensitive_json(pipeline_attempts_value(&t.llm_attempts)));
+    }
 }
 
 /// 약한 조각마다 시각과 판정 수치(D-67). 수치는 소수 셋째 자리까지 반올림한다 — f32 를 그대로 쓰면 JSON 에

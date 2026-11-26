@@ -15,9 +15,14 @@ use crate::hotkey::{
     Chord, HotkeyAction, HotkeyBinding, HotkeyOrigin, Overlap, typing_key_refusal,
 };
 use crate::load::{ConfigSet, Contexts};
+use crate::pipeline::{
+    MAX_RELAY_FINISH_TIMEOUT_MS, MAX_RELAY_TIMEOUT_MS, OPUS_KBPS_RANGE, PipelineConfig,
+    PipelineMode, RELAY_SECRET_PREFIX, relay_url_problem,
+};
 use crate::platform::Platform;
 use crate::profiles::ProfilesFile;
 use crate::prompts::{BUILTIN_STYLES, ExamplesFile, StylesFile};
+use crate::secret::SecretRef;
 use crate::version::FileKind;
 
 struct Sink<'a> {
@@ -236,6 +241,8 @@ pub(crate) fn config(
         &config.llm.providers.keys().collect(),
     );
 
+    pipeline(&mut sink, &config.pipeline);
+
     // 절약 시간 식이 타이핑 속도로 나눈다(stats-dashboard.md 「지표」).
     if config.stats.typing_cpm == 0 {
         sink.error_at_key(
@@ -322,6 +329,72 @@ fn global_hotkeys(sink: &mut Sink<'_>, config: &Config) {
                     },
                 )
             }
+        }
+    }
+}
+
+/// 통합 처리(D-74, config.md 「config.yaml」 규칙). 프로필의 `pipeline.mode` 는 여기서 보지 않는다 — 릴레이 없는 기기에 온
+/// `integrated` 프로필은 오류가 아니라 단계별로 처리한다.
+fn pipeline(sink: &mut Sink<'_>, pipeline: &PipelineConfig) {
+    let path = root().key("pipeline");
+    match &pipeline.relay {
+        None if pipeline.mode == PipelineMode::Integrated => sink.error(
+            path.key("mode"),
+            "`integrated` 방식은 `pipeline.relay`(쓸 릴레이 ID)가 필요하다",
+        ),
+        Some(id) if !pipeline.relays.contains_key(id) => sink.error(
+            path.key("relay"),
+            format!("릴레이 `{id}`가 `pipeline.relays`에 없다"),
+        ),
+        _ => {}
+    }
+    for (id, relay) in &pipeline.relays {
+        let at = path.key("relays").key(id.clone());
+        if let Some(problem) = relay_url_problem(&relay.base_url) {
+            sink.error(at.key("base_url"), problem);
+        }
+        if !matches!(relay.token, SecretRef::Keychain(_)) {
+            sink.error(
+                at.key("token"),
+                format!(
+                    "릴레이 토큰은 `keychain:` 참조만 쓴다(화면이 만드는 이름은 `keychain:{RELAY_SECRET_PREFIX}{id}`)"
+                ),
+            );
+        }
+        for (key, value, max) in [
+            ("timeout_ms", relay.timeout_ms, MAX_RELAY_TIMEOUT_MS),
+            (
+                "finish_timeout_ms",
+                relay.finish_timeout_ms,
+                MAX_RELAY_FINISH_TIMEOUT_MS,
+            ),
+        ] {
+            if let Some(value) = value
+                && value > max
+            {
+                sink.error(
+                    at.key(key),
+                    format!("`{key}`는 {max} 이하여야 한다(생략하면 기본값)"),
+                );
+            }
+            if value == Some(0) {
+                sink.error(
+                    at.key(key),
+                    format!("`{key}`는 1 이상이어야 한다(생략하면 기본값)"),
+                );
+            }
+        }
+        if let Some(kbps) = relay.opus_kbps
+            && !OPUS_KBPS_RANGE.contains(&kbps)
+        {
+            sink.error(
+                at.key("opus_kbps"),
+                format!(
+                    "`opus_kbps`는 {}~{} 사이여야 한다(생략하면 기본값)",
+                    OPUS_KBPS_RANGE.start(),
+                    OPUS_KBPS_RANGE.end()
+                ),
+            );
         }
     }
 }

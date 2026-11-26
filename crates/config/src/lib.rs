@@ -17,6 +17,7 @@ pub mod dictionary;
 pub mod hotkey;
 mod load;
 pub mod packs;
+pub mod pipeline;
 pub mod platform;
 pub mod profiles;
 pub mod prompts;

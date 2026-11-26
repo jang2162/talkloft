@@ -1,0 +1,14 @@
+[package]
+name = "talkloft-relay-proto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# 기기(`talkloft-llm` 의 `RelayPipeline`)와 릴레이(`apps/relay`)가 함께 쓰는 와이어 타입(D-74 「크레이트 배치」).
+# serde 밖의 의존과 다른 talkloft 크레이트를 들이지 않는다. 설정 묶음은 JSON 값으로만 싣는다(serde_json) — 그 안의
+# 꼴은 talkloft-config 의 타입이고 이 크레이트는 모른다.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

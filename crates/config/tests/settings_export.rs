@@ -137,12 +137,34 @@ fn remote_stt() -> Settings {
     settings
 }
 
+/// 통합 처리(D-74): 기기 `pipeline.*` 와 프로필 `pipeline.mode`.
+fn integrated_pipeline() -> Settings {
+    let mut settings = initial_settings(Platform::MacOs);
+    settings.config.insert(
+        "pipeline".into(),
+        json!({
+            "mode": "integrated",
+            "relay": "home",
+            "relays": { "home": { "base_url": "https://relay.home.ts.net", "token": "keychain:relay-home", "finish_timeout_ms": 20000, "opus_kbps": 24 } },
+        }),
+    );
+    settings.profiles.items[1]
+        .body
+        .insert("pipeline".into(), json!({ "mode": "steps" }));
+    settings
+}
+
 // --- 왕복 ---------------------------------------------------------------------
 
 /// 내보낸 것을 그대로 가져오면 같은 값이 된다.
 #[test]
 fn export_then_import_gives_the_same_values() {
-    for settings in [initial_settings(Platform::MacOs), tricky(), remote_stt()] {
+    for settings in [
+        initial_settings(Platform::MacOs),
+        tricky(),
+        remote_stt(),
+        integrated_pipeline(),
+    ] {
         settings
             .to_config_set(Platform::MacOs)
             .expect("시험 설정이 검증을 지난다");

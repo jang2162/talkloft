@@ -10,6 +10,7 @@ mod cancel;
 mod chain;
 mod cleaner;
 mod llm;
+mod pipeline;
 pub mod playground;
 pub mod preview;
 mod profile;
@@ -38,6 +39,11 @@ pub use cleaner::{
     GuardFailure, GuardReport, GuardSettings, RatioRange, Removed, ResolvedStyle, SkipReason,
 };
 pub use llm::{ChatMessage, ChatRole, LlmCapabilities, LlmProvider, LlmRequest, LlmResult};
+pub use pipeline::{
+    ChunkAck, IntegratedPipeline, PipelineAttempt, PipelineBundle, PipelineChunk, PipelineOutcome,
+    PipelineProvider, PipelineResult, PipelineRun, PipelineSession, PipelineStart, PipelineStatus,
+    PipelineTimeouts, PipelineTrace,
+};
 pub use profile::{ProfileChoice, ProfileMatcher, ProfileSource};
 pub use provider::{ErrorKind, ProviderError};
 pub use replace::{DictionaryHit, Replaced, Replacer};

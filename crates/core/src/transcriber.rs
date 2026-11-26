@@ -234,7 +234,7 @@ impl Transcript {
         Self::empty(TranscriptStatus::Failed(FallbackReason::NoProviders))
     }
 
-    fn empty(status: TranscriptStatus) -> Self {
+    pub(crate) fn empty(status: TranscriptStatus) -> Self {
         Self {
             text: Sensitive::default(),
             chunks: Vec::new(),

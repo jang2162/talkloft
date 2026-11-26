@@ -1,7 +1,7 @@
 # 제공자 인터페이스 (D-08)
 
 - 상태: 확정 (2026-10-09)
-- 관련 결정: [D-08](../../adr/d-08-provider-interface.md), [D-30](../../adr/d-30-recording-pipeline.md), [D-28](../../adr/d-28-profiles-dictionary-stt-timeout.md), [D-29](../../adr/d-29-llm-params-guard.md), [D-04](../../adr/d-04-handy-reuse.md), [D-54](../../adr/d-54-llm-warm-up-at-recording-start.md), [D-55](../../adr/d-55-remote-stt-and-stt-chain.md), [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)
+- 관련 결정: [D-08](../../adr/d-08-provider-interface.md), [D-30](../../adr/d-30-recording-pipeline.md), [D-28](../../adr/d-28-profiles-dictionary-stt-timeout.md), [D-29](../../adr/d-29-llm-params-guard.md), [D-04](../../adr/d-04-handy-reuse.md), [D-54](../../adr/d-54-llm-warm-up-at-recording-start.md), [D-55](../../adr/d-55-remote-stt-and-stt-chain.md), [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md), [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md)
 
 STT와 LLM은 각각 하나의 trait 뒤에 두고, 제공자는 "요청 한 건을 보내고 결과 한 건을 받는" 운반만 맡는다. VAD 조각 나누기(쉼·최대 길이)는 `talkloft-audio`가 하고, `AudioSource`가 녹음 하나를 순서 있는 조각 스트림으로 낸다(D-30). 앞 조각 문맥 넘기기, 프롬프트 조립, 폴백 순서는 제공자 밖의 core 오케스트레이터가 맡는다. 그래야 로컬 엔진과 원격 서버가 같은 파이프라인을 그대로 쓴다.
 
@@ -42,6 +42,7 @@ flowchart LR
 | `StreamingTranscriber` | VAD 조각을 순서대로 STT에 넣고, 앞 조각 텍스트를 다음 요청의 `prompt`로 넘김. 조각 텍스트는 앞뒤 공백을 떼고 빈 것은 빼고 공백 하나로 잇는다. `context_prompt`는 지금까지 이은 전체다(길이 제한 없음, 첫 조각은 없음). 받아쓴 조각이 그 문맥의 끝을 그대로 되풀이하고(글자·숫자만 소문자로 비교) 그 조각 소리 길이로는 말할 수 없는 빠르기(초당 15단위 넘게: 한글 음절·숫자는 1, 로마자는 세 글자에 1)면 빈 조각으로 둔다 — 두 조건을 모두 만족할 때만이다. 거의 무음인 짧은 조각(키 소리 등)에 앞 텍스트를 주면 모델이 그 텍스트를 다시 내기 때문이다. 비운 조각 수는 트레이스 `stt_params_json`의 `context_echo_chunks`, 로그는 `debug` 한 줄(내용 없음)이다([D-61](../../adr/d-61-preview-reclean-and-respeak.md)). 조각 나누기가 약한 조각으로 판정한 조각(`AudioChunk::weak`)은 STT에 보내지 않고 문맥도 만들지 않으며, 시각·까닭(`quiet`)·가장 큰 RMS만 트레이스 `stt_params_json`의 `weak_chunks`에 남긴다. 조각 번호(`chunks_json`, `failed_attempts`의 `chunk`)는 STT에 보낸 조각만 센다([D-67](../../adr/d-67-drop-weak-chunks.md)) | 제공자 선택 |
 | `SttChain`, `LlmChain` | 설정의 제공자 순서대로 시도, 타임아웃과 오류 분류, 폴백. STT는 발화 안에서 실패한 칸을 건너뛴다(아래 「체인과 폴백」) | 요청 내용 변경 |
 | `Cleaner` | 프로필·사전·few-shot으로 LLM 요청 조립, 출력 검사(D-12) | 네트워크 호출 |
+| `PipelineProvider` (2단계, D-74) | 통합 처리: 세션을 열 때 그 발화의 설정 묶음을 보내고, VAD 조각을 차례로 보내고, 키를 떼면 결과 하나(글 셋·상태·트레이스)를 받음 | 조각 나누기, 폴백(실패하면 core 가 그 발화를 단계별 체인으로 처음부터), 기록 쓰기 |
 
 ## STT 제공자
 
@@ -328,7 +329,7 @@ sequenceDiagram
 - `retry_last`(다시 처리)도 지금 설정의 방식으로 체인을 만든다. 원격을 쓰면 오디오를 다시 보낸다.
 - 원격 칸은 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) 어느 것이든 된다. 경로 해석의 `>` 앞도 원격 종류다(D-73).
 - 공통 코어(D-73): 경로 이름 만들기·경로 해석·칸 풀기(`SttSlots { remote, local }`)·원격 제공자 만들기·키 읽기·시간 제한·원격 연결 확인·전송 표시(`SttDisclosure`)는 `talkloft-host` 에 있다. 데스크톱 `EngineStt` 는 `SttSlots` 의 이 기기 칸만 채운다(올리기·필요할 때 올리기·되돌리기·트레이 준비 상태·플레이그라운드 보유는 셸에 남는다). Android 는 이 기기 칸이 없는 `RemoteSttSource` 를 쓴다: `remote_first` 는 원격만, `local` 은 `NotReady { reason: no_local_stt }` 로 녹음을 시작하지 않는다.
-- 원격 둘 이상을 잇는 체인과 서버 상태 확인은 하지 않는다(규칙 11, 모델 릴레이 D-74 몫).
+- 원격 둘 이상을 잇는 체인과 서버 상태 확인은 기기가 하지 않는다(규칙 11). 릴레이의 업스트림 묶음이 맡는다 — 기기는 릴레이 게이트웨이 주소를 `openai_compatible` 원격 하나로 쓴다([D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md)).
 
 ## 동시성과 취소
 
@@ -344,6 +345,5 @@ sequenceDiagram
 ## 2단계에서 바뀌는 것
 
 - 클라우드 STT 는 `deepgram`·`elevenlabs` 를 더했고 프로필마다 원격 서버(`stt.remote`)를 고를 수 있다([D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)). trait은 그대로다.
-- 모델 릴레이 제공자, 원격 둘 이상을 잇는 라우팅·상태 확인, 오디오 압축 업로드(Opus)는 D-74 다.
-- 통합 처리 모드(릴레이가 STT·LLM을 모두 처리)는 STT·LLM 체인 대신 `PipelineProvider` 하나로 대체하는 별도 경로로 둔다.
+- 모델 릴레이, 원격 둘 이상을 잇는 라우팅·상태 확인(릴레이 업스트림), Opus 업로드(릴레이만)는 [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md) 다. 통합 처리는 core `PipelineProvider` 로 STT·LLM 체인 대신 쓰고(구현 `RelayPipeline` 은 `talkloft-llm`), 실패하면(`Timeout`·`Unavailable`·`Auth`·`InvalidOutput`) 그 발화의 메모리 조각을 기기 단계별 체인으로 처음부터 한다. 릴레이 안에서 LLM 만 실패해 `raw` 로 끝난 것은 정상 결과다. 선택 텍스트 명령 방식은 늘 단계별이다. 릴레이 게이트웨이를 `openai_compatible` 로 쓰면 키가 있는 제공자라 준비 운전(D-54)이 기기에서 나가지 않는다. 설계는 D-74 작업 A 가 `relay.md` 로 쓴다.
 - UniFFI로는 trait이 아니라 세션 단위 API(녹음 시작, 오디오 공급, 종료, 결과 이벤트)만 노출한다. 겉면은 `talkloft-ffi` 의 `DictationSession` 이다: 호스트가 PCM 을 밀어 넣고(`feed`), 조각 나누기·STT 체인·정리·출력 검사·기록은 데스크톱과 같은 core 경로를 지나 결과 하나를 낸다. Android 첫 판의 STT 는 원격뿐이고(이 기기 칸 없음), 통합 처리(`PipelineProvider`)도 같은 겉면 뒤에서 조립만 바꾼다([D-72](../../adr/d-72-android-ffi-boundary.md)).

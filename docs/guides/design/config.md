@@ -9,8 +9,8 @@
 
 | 몫 | 가져오기·내보내기 파일 | 내용 | 2단계 동기화 |
 | --- | --- | --- | --- |
-| 기기 설정 | `config.yaml` | 전역 단축키, 오디오, VAD, STT·LLM 제공자 정의와 기본값, 기록 설정 | 하지 않음. 제공자 정의도 기기에 남고, 받은 프로필이 이 기기에 없는 제공자를 가리키면 그 몫을 보류한다([D-71](../../adr/d-71-self-hosted-sync.md)) |
-| 프로필 | `profiles.yaml` | 프로필별 단축키, 대상 앱, STT·LLM 설정, 출력 방식 | 항목 단위 (전용 단축키는 기기별로 덮어쓰기 가능) |
+| 기기 설정 | `config.yaml` | 전역 단축키, 오디오, VAD, STT·LLM 제공자 정의와 기본값, 기록 설정 | 하지 않음. 제공자 정의와 릴레이 연결(`pipeline.*`, D-74)도 기기에 남고, 받은 프로필이 이 기기에 없는 제공자를 가리키면 그 몫을 보류한다([D-71](../../adr/d-71-self-hosted-sync.md)) |
+| 프로필 | `profiles.yaml` | 프로필별 단축키, 대상 앱, STT·LLM 설정, 출력 방식 | 항목 단위 (전용 단축키는 기기별로 덮어쓰기 가능. 프로필 `pipeline.mode` 도 함께 가고, 릴레이 없는 기기는 단계별로 처리, D-74) |
 | 사전 | `dictionary.yaml` | STT 용어 목록, 치환 규칙, 받아쓰기 언어 선택(`language`, [D-76](../../adr/d-76-language-packs.md)) | 항목 단위(`language` 는 문서 행 하나, 마지막 수정 우선) |
 | 프롬프트 사용자 층 | `prompts/rules.md`, `prompts/styles.yaml`, `prompts/examples.yaml` | LLM 정리 프롬프트의 사용자 층: 공통 지침, 스타일 추가·정의, 예시 | 파일 단위 |
 
@@ -153,6 +153,7 @@ stats:                     # 통계 대시보드 (D-18)
 - `openai_compatible` STT 제공자는 `base_url`(버전 경로까지, `http(s)`)과 `model`(서버의 모델 이름, 카탈로그와 맞추지 않는다)이 필수다. `api_key`(참조), `timeout_ms`, `vocabulary`(불리언, 사전 용어를 `prompt`에 싣는가, 생략하면 거짓, [D-55](../../adr/d-55-remote-stt-and-stt-chain.md))는 선택이다. Whisper 계열 서버는 용어를 실으면 짧은 한국어 발화가 영어로 깨지므로, 용어를 받는 서버에서만 `vocabulary: true`로 켠다. `model_path`·`quant`·`device`를 쓰면 오류다. 요청 모양은 [제공자 인터페이스](providers.md) 「원격 STT 제공자」.
 - `deepgram`·`elevenlabs` STT 제공자는 `api_key`(참조)가 필수다. `model`(생략하면 `nova-3`·`scribe_v2`), `base_url`(생략하면 그 회사의 기본 주소, 검증은 `openai_compatible` 과 같다), `language`(문자열, 요청의 언어 대신 그 제공자에 보낼 값), `timeout_ms`, `vocabulary`(불리언, 사전 용어를 용어 힌트로 싣는가, 생략하면 거짓)는 선택이다. `zero_retention`(불리언, 생략하면 거짓)은 `elevenlabs` 에만 쓸 수 있고 다른 종류에 쓰면 오류다. `model_path`·`quant`·`device`를 쓰면 오류다. 요청 모양은 [제공자 인터페이스](providers.md) 「클라우드 STT 제공자」([D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)).
 - `stt.default`와 프로필 `stt.provider`는 `transcribe_cpp` 제공자여야 한다. `stt.remote`와 프로필 `stt.remote`는 원격 종류 STT 제공자여야 한다. 기기 `stt.mode`가 원격을 쓰는데 `stt.remote`가 없으면, 어느 프로필(꺼진 프로필 포함)의 방식(프로필 `stt.mode`, 없으면 기기)이 원격을 쓰는데 그 프로필 `stt.remote`도 기기 `stt.remote`도 없으면 오류다(D-73). 원격을 쓰는 방식이 하나도 없으면 `stt.remote`는 남아 있어도 쓰지 않는다. 원격 경로 이름(`<원격 ID>><이 기기 모델 ID>`, 원격 ID 는 프로필 `stt.remote` 또는 `stt.remote`)이 어떤 STT 제공자 ID와 글자까지 같으면 오류다(경로 이름으로 체인을 고르기 때문이다). 방식별 체인과 경로 이름은 [제공자 인터페이스](providers.md) 「STT 방식과 체인」. `model`과 `quant`는 대소문자를 가리지 않고 카탈로그와 맞춘다(`qwen3-asr-1.7b` = `Qwen3-ASR-1.7B`, `q8_0` = `Q8_0`).
+- 통합 처리(2단계, [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md), 아직 코드에 없어 위 예시에 넣지 않는다): 기기 설정에 `pipeline.mode`(`steps` 기본·`integrated`), `pipeline.relay`(릴레이 ID, `integrated` 면 필수), `pipeline.relays.<id>`(`base_url` 필수, 검증은 원격 STT 주소와 같고 `http` 는 루프백·사설망 주소만, `token` 필수이고 `keychain:` 참조만 — 화면이 만드는 이름은 `keychain:relay-<id>`, 선택 `timeout_ms`(생략하면 10초)·`finish_timeout_ms`(30초)·`opus_kbps`)를 둔다. 프로필에는 `pipeline.mode` 만 둔다(생략하면 기기 값). 프로필의 `integrated` 는 이 기기에 릴레이가 없어도 오류가 아니다 — 그 기기에서는 단계별로 처리한다(동기화 보류를 일으키지 않는다). 선택 텍스트 명령 방식은 프로필이 `integrated` 여도 단계별이다. 릴레이 게이트웨이는 새 키 없이 `openai_compatible` 제공자(`base_url` = 릴레이 `/v1`, `api_key: keychain:relay-<id>`)로 붙인다.
 - `model_path`는 절대 경로로 저장한다. 가져올 때 맨 앞의 `~`(`~`, `~/…`)는 홈 폴더로 펼쳐 저장하고, 상대 경로는 검증 오류라 가져오기를 거부한다. 설정 화면에서 고른 파일은 늘 절대 경로다.
 - STT 제공자의 `timeout_ms`는 선택이고 1 이상이다. 조각 하나를 전사하는 시간 제한이고, 넘기면 그 칸은 `Timeout`이다([제공자 인터페이스](providers.md) 「체인과 폴백」). 생략하면 종류별 runtime 기본값이다: 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`)는 10초(D-55·D-73, 판단값. 원격이 멈췄을 때 첫 폴백을 오래 기다리지 않게), `transcribe_cpp`는 60초(`talkloft-runtime` `DEFAULT_STT_TIMEOUT`)다. 아래는 `transcribe_cpp`의 60초 근거다. 조각은 `vad.max_chunk_ms`(기본 12초)를 넘지 않고, 첫 조각 호출 안에 모델 올리기와 GPU 실패 뒤 CPU 재시도가 들어갈 수 있어, 12초 조각을 실시간의 5배 느리기까지 기다리는 값이다. 로컬 엔진에서 시간 제한은 워커를 끝내고 다시 올리게 하므로(D-30) 짧게 잡으면 비싸다. 값은 [D-44](../../adr/d-44-stt-default-qwen3-asr.md)(기본 Qwen3-ASR-1.7B)의 지연 측정으로 다시 정한다(D-44 「확인할 것」). STT에는 발화 예산(`budget_ms`)이 없다. 평가 도구(`talkloft eval`)는 STT 시간 제한을 두지 않는다(느린 조각의 시간을 재야 한다).
 - LLM 제공자는 `model`이 필수다. `openai_compatible`은 `base_url`도 필수다.
@@ -554,7 +555,7 @@ flowchart LR
 - 이미 있는 대상을 다시 더하면 저장하지 않고 칸 옆에 알린다. 번들 ID는 대소문자를 가리지 않고 같은 것으로 보고(쓰기 경로의 더하기도 같다. 화면을 연 사이 CLI가 대소문자만 다른 ID를 넣어도 둘이 되지 않는다), 창 제목 정규식은 같은 문자열만 같은 것으로 본다(대소문자가 정규식의 뜻을 바꾼다).
 - 전용 단축키는 위 「1단계 설정 화면」의 단축키 칸과 같은 기록기·거부 규칙이고(기록 중 `Delete` 가 「없음」), 동작 방식도 네 가지 모두 고른다. `hotkeys.profiles.<id>` 덮어쓰기가 있으면 칸 아래에 그 값과 「이 기기 덮어쓰기 지우기」를 둔다.
 - 붙여넣기 키는 「기본(Cmd+V)」과 직접 입력이다. 검증은 `output.paste_keys` 규칙(위 「profiles.yaml」)을 쓰기 경로가 한다.
-- 화면에 없는 필드(`context`, `llm.command_chain`, `match.windows_exe`)는 가져오기로 고친다. 프로필마다 다른 원격 서버는 없다(`stt.remote`는 기기에 하나).
+- 화면에 없는 필드(`context`, `llm.command_chain`, `match.windows_exe`)는 가져오기로 고친다. 프로필마다 다른 원격 서버는 받아쓰기 탭의 「원격 서버」 칸에서 고른다(프로필 `stt.remote`, 생략하면 기기 `stt.remote`, [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)).
 
 ## 기본 설정
 

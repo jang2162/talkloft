@@ -1,0 +1,368 @@
+//! `TalkloftCore`: 앱 프로세스에 하나인 Rust 쪽 상태(D-72 「무엇을 내보내는가」). 데이터 폴더와 호스트 콜백을 받아
+//! host 를 열고, 설정 읽기·쓰기와 API 키 넣기·지우기를 내보낸다. 받아쓰기 세션(작업 C)과 동기화(작업 D)는 이 위에
+//! 얹는다.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use secrecy::SecretString;
+use talkloft_config::settings::{Change, Entry};
+use talkloft_config::{KeyPath, Platform, Segment};
+use talkloft_host::settings::Edit;
+use talkloft_host::{Host, HostOptions, Secrets, SettingsSource};
+
+use crate::callbacks::{ForeignSecretStore, HostInfo, SecretStore};
+use crate::error::TalkloftError;
+use crate::views::{
+    self, ApiKeyView, DeviceSettingsView, DictionaryView, ProfileView, ReplacementInput,
+    SettingValue, SettingsWriteResult, StartupView,
+};
+
+/// host 를 여는 플랫폼. **임시로 macOS 다** — `talkloft-config` 에 `Platform::Android` 와 Android 기본 YAML
+/// (`crates/config/defaults/config.android.yaml`)을 잇는 일은 후속 작업 B2 몫이다(판단 기록
+/// docs/superpowers/reports/2026-11-26-ffi-b.md). 그 전에는 새 설정 DB 의 처음 값이 macOS 기본값(이 기기 STT, 단축키)
+/// 이므로 Android 앱에 붙이지 않는다.
+const HOST_PLATFORM: Platform = Platform::MacOs;
+
+/// 앱 프로세스에 하나. 안에 tokio 런타임 하나를 들고, 설정 DB·보안 저장소처럼 블로킹인 일은 그 런타임의
+/// `spawn_blocking` 에서 돈다 — Kotlin 은 어떤 메서드도 메인 스레드에서 블로킹으로 기다리지 않는다.
+#[derive(uniffi::Object)]
+pub struct TalkloftCore {
+    host: Arc<Host>,
+    startup: StartupView,
+    runtime: Runtime,
+}
+
+impl std::fmt::Debug for TalkloftCore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TalkloftCore")
+            .field("host", &self.host)
+            .finish_non_exhaustive()
+    }
+}
+
+/// 버려질 때 기다리지 않고 끄는 런타임. Kotlin 이 마지막 참조를 어느 스레드(다른 tokio 런타임 안일 수도 있다)에서
+/// 놓든 패닉하지 않게 `shutdown_background` 로 끈다.
+struct Runtime(Option<tokio::runtime::Runtime>);
+
+impl Runtime {
+    fn new() -> Result<Self, TalkloftError> {
+        tokio::runtime::Builder::new_multi_thread()
+            .thread_name("talkloft-ffi")
+            .enable_all()
+            .build()
+            .map(|rt| Self(Some(rt)))
+            .map_err(|error| {
+                tracing::error!(error = %error, "tokio 런타임을 만들지 못했다");
+                TalkloftError::internal("runtime")
+            })
+    }
+
+    fn handle(&self) -> &tokio::runtime::Handle {
+        self.0.as_ref().expect("버리기 전까지 있다").handle()
+    }
+}
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        if let Some(rt) = self.0.take() {
+            rt.shutdown_background();
+        }
+    }
+}
+
+/// 데이터 폴더(`Context.getNoBackupFilesDir()` 아래 `talkloft/data/`, D-72 「저장소」)를 열고 `TalkloftCore` 를 만든다.
+/// 폴더가 없으면 만든다. 설정 DB 를 읽지 못하면 `Storage { code: "settings_<까닭>" }` — 스스로 초기화하지 않는다
+/// (config.md 「시작할 때 설정 DB를 읽지 못하면」).
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn open_core(
+    data_dir: String,
+    secret_store: Box<dyn SecretStore>,
+    host_info: Box<dyn HostInfo>,
+) -> Result<Arc<TalkloftCore>, TalkloftError> {
+    let runtime = Runtime::new()?;
+    let secrets = Secrets::new(
+        Arc::new(ForeignSecretStore(Arc::from(secret_store))),
+        // `env:` 참조는 Android 에서 늘 「없음」이다(D-72).
+        |_| None,
+    );
+    let options = HostOptions {
+        data_dir: PathBuf::from(data_dir),
+        platform: HOST_PLATFORM,
+        secrets,
+        device_name: host_info.device_name(),
+        settings: SettingsSource::Database,
+    };
+    let (host, report) = runtime
+        .handle()
+        .spawn_blocking(move || Host::open(options))
+        .await??;
+    tracing::info!(platform = %host_info.platform_name(), "talkloft 코어를 열었다");
+    Ok(Arc::new(TalkloftCore {
+        host: Arc::new(host),
+        startup: views::startup(&report),
+        runtime,
+    }))
+}
+
+/// 이 라이브러리의 판(`Cargo.toml` 의 `version`).
+#[uniffi::export]
+pub fn ffi_version() -> String {
+    env!("CARGO_PKG_VERSION").to_owned()
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl TalkloftCore {
+    /// 열 때의 알림(첫 실행인가, 경고, 키 문제).
+    pub fn startup(&self) -> StartupView {
+        self.startup.clone()
+    }
+
+    /// 이 기기 ID(ULID 글자).
+    pub fn device_id(&self) -> String {
+        self.host.device_id().to_string()
+    }
+
+    /// 프로필 목록(목록 순서 = 앱 매칭 순서).
+    pub fn profiles(&self) -> Result<Vec<ProfileView>, TalkloftError> {
+        Ok(views::profiles(&self.host.stored_settings()?.set))
+    }
+
+    pub fn dictionary(&self) -> Result<DictionaryView, TalkloftError> {
+        Ok(views::dictionary(&self.host.stored_settings()?.set))
+    }
+
+    pub fn device_settings(&self) -> Result<DeviceSettingsView, TalkloftError> {
+        let loaded = self.host.stored_settings()?;
+        Ok(views::device_settings(&loaded.set, &loaded.ui))
+    }
+
+    /// API 키 상태. 보안 저장소를 읽으므로(Keystore 복호화) 메인 스레드에서 부르지 않는다.
+    pub async fn api_keys(&self) -> Result<Vec<ApiKeyView>, TalkloftError> {
+        self.blocking(|host| {
+            let loaded = host.stored_settings()?;
+            Ok(views::api_keys(&loaded.set, host.secrets()))
+        })
+        .await
+    }
+
+    /// 기기 설정 칸 하나를 정한다(`stt.language` 같은 점 경로). 데스크톱 전용 키는 `Config { code: "desktop_only" }`.
+    pub async fn set_setting(
+        &self,
+        key_path: String,
+        value: SettingValue,
+    ) -> Result<SettingsWriteResult, TalkloftError> {
+        let path = device_key(&key_path)?;
+        self.write(Change::SetKey {
+            path,
+            value: value.into_json(),
+        })
+        .await
+    }
+
+    /// 기기 설정 칸 하나를 지운다(「기본값으로」).
+    pub async fn remove_setting(
+        &self,
+        key_path: String,
+    ) -> Result<SettingsWriteResult, TalkloftError> {
+        let path = device_key(&key_path)?;
+        self.write(Change::RemoveKey { path }).await
+    }
+
+    /// 사전 용어를 끝에 더한다. 이미 있으면 그대로다.
+    pub async fn add_term(&self, term: String) -> Result<SettingsWriteResult, TalkloftError> {
+        self.write(Change::AddTerm(term)).await
+    }
+
+    pub async fn remove_term(&self, term: String) -> Result<SettingsWriteResult, TalkloftError> {
+        self.write(Change::RemoveTerm(term)).await
+    }
+
+    /// 같은 `pattern` 의 규칙이 있으면 그 자리에서 바꾸고, 없으면 끝에 더한다.
+    pub async fn put_replacement(
+        &self,
+        replacement: ReplacementInput,
+    ) -> Result<SettingsWriteResult, TalkloftError> {
+        let ReplacementInput {
+            pattern,
+            to,
+            regex,
+            particles,
+        } = replacement;
+        let mut body = serde_json::Map::new();
+        body.insert("to".into(), to.into());
+        body.insert("regex".into(), regex.into());
+        body.insert("particles".into(), particles.into());
+        self.write(Change::PutReplacement(Entry { key: pattern, body }))
+            .await
+    }
+
+    pub async fn remove_replacement(
+        &self,
+        pattern: String,
+    ) -> Result<SettingsWriteResult, TalkloftError> {
+        self.write(Change::RemoveReplacement(pattern)).await
+    }
+
+    /// 새 프로필을 목록 끝에 더한다. 같은 `id` 가 있으면 `Config { code: "profile_exists" }`.
+    pub async fn add_profile(
+        &self,
+        id: String,
+        name: Option<String>,
+    ) -> Result<SettingsWriteResult, TalkloftError> {
+        let mut body = serde_json::Map::new();
+        if let Some(name) = name {
+            body.insert("name".into(), name.into());
+        }
+        self.write(Change::AddProfile(Entry { key: id, body }))
+            .await
+    }
+
+    /// 프로필을 지운다. `default` 가 이 프로필이면 함께 지운다.
+    pub async fn remove_profile(&self, id: String) -> Result<SettingsWriteResult, TalkloftError> {
+        self.write(Change::RemoveProfile(id)).await
+    }
+
+    /// 프로필 본문 칸 하나를 정한다(본문 기준 점 경로: `llm.style`). 데스크톱 전용 칸(`hotkey`, `output`)과 내용 칸
+    /// (`llm.instructions`)은 거절한다.
+    pub async fn set_profile_key(
+        &self,
+        id: String,
+        key_path: String,
+        value: SettingValue,
+    ) -> Result<SettingsWriteResult, TalkloftError> {
+        let path = profile_key(&key_path)?;
+        self.write(Change::SetProfileKey {
+            id,
+            path,
+            value: value.into_json(),
+        })
+        .await
+    }
+
+    pub async fn remove_profile_key(
+        &self,
+        id: String,
+        key_path: String,
+    ) -> Result<SettingsWriteResult, TalkloftError> {
+        let path = profile_key(&key_path)?;
+        self.write(Change::RemoveProfileKey { id, path }).await
+    }
+
+    /// 프로필 몫의 `default` 를 정한다. `None` 이면 지운다.
+    pub async fn set_default_profile(
+        &self,
+        id: Option<String>,
+    ) -> Result<SettingsWriteResult, TalkloftError> {
+        self.write(Change::SetDefaultProfile(id)).await
+    }
+
+    /// `keychain:<name>` 의 값을 `SecretStore` 에 쓰고 구성을 다시 만든다(새 키로 제공자를 만든다). 앞뒤 공백은 뗀다.
+    /// 값은 받자마자 `SecretString` 으로 감싸고 어디에도 남기지 않는다.
+    pub async fn set_api_key(
+        &self,
+        name: String,
+        value: String,
+    ) -> Result<SettingsWriteResult, TalkloftError> {
+        let key = SecretString::from(value);
+        self.blocking(move |host| {
+            host.secrets().set_api_key(&name, key)?;
+            Ok(views::write_result(&host.reload()))
+        })
+        .await
+    }
+
+    /// `keychain:<name>` 항목을 지우고 구성을 다시 만든다. 지웠으면 `true`, 원래 없었으면 `false`.
+    pub async fn delete_api_key(&self, name: String) -> Result<bool, TalkloftError> {
+        self.blocking(move |host| {
+            let deleted = host.secrets().delete_api_key(&name)?;
+            host.reload();
+            Ok(deleted)
+        })
+        .await
+    }
+}
+
+impl TalkloftCore {
+    async fn write(&self, change: Change) -> Result<SettingsWriteResult, TalkloftError> {
+        self.blocking(move |host| {
+            let written = host.write_settings(Edit::Screen(change))?;
+            Ok(views::write_result(&written.outcome))
+        })
+        .await
+    }
+
+    async fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Host) -> Result<T, TalkloftError> + Send + 'static,
+    ) -> Result<T, TalkloftError> {
+        let host = Arc::clone(&self.host);
+        self.runtime
+            .handle()
+            .spawn_blocking(move || work(&host))
+            .await?
+    }
+
+    #[cfg(test)]
+    pub(crate) fn host(&self) -> &Host {
+        &self.host
+    }
+}
+
+/// 기기 설정 가운데 Android 에서 쓰지 않는 키(D-72 「저장소」): 단축키, 내용 디버그 모드(첫 판에 켜지 않는다),
+/// 보관 오디오와 디버그 WAV(Android 첫 판에 없다, 오디오는 디스크에 쓰지 않는다).
+const DESKTOP_ONLY_DEVICE_KEYS: [&str; 4] = [
+    "hotkeys",
+    "logging.content_debug_until",
+    "history.keep_recent_audio",
+    "history.keep_audio",
+];
+
+/// 프로필 본문 가운데 Android 가 쓰지 않는 칸: 전용 단축키, 출력 방식(D-72).
+const DESKTOP_ONLY_PROFILE_KEYS: [&str; 2] = ["hotkey", "output"];
+
+/// 프로필 본문 가운데 내용(프롬프트 사용자 층)이라 평범한 `String` 으로 받지 않는 칸. 고치는 겉면이 필요하면
+/// `SensitiveText` 로 받는 메서드를 따로 둔다(D-75).
+const CONTENT_PROFILE_KEYS: [&str; 1] = ["llm.instructions"];
+
+fn device_key(dotted: &str) -> Result<KeyPath, TalkloftError> {
+    let path = KeyPath::parse(dotted);
+    if DESKTOP_ONLY_DEVICE_KEYS
+        .iter()
+        .any(|prefix| starts_with(&path, prefix))
+    {
+        return Err(TalkloftError::desktop_only(&path));
+    }
+    Ok(path)
+}
+
+fn profile_key(dotted: &str) -> Result<KeyPath, TalkloftError> {
+    let path = KeyPath::parse(dotted);
+    if DESKTOP_ONLY_PROFILE_KEYS
+        .iter()
+        .any(|prefix| starts_with(&path, prefix))
+    {
+        return Err(TalkloftError::desktop_only(&path));
+    }
+    if CONTENT_PROFILE_KEYS
+        .iter()
+        .any(|prefix| starts_with(&path, prefix))
+    {
+        return Err(TalkloftError::Config {
+            code: "content_field".to_owned(),
+            key_path: path.to_string(),
+        });
+    }
+    Ok(path)
+}
+
+/// `path` 가 `prefix`(점 경로) 자신이거나 그 아래인가.
+fn starts_with(path: &KeyPath, prefix: &str) -> bool {
+    let prefix = KeyPath::parse(prefix);
+    let (path, prefix) = (path.segments(), prefix.segments());
+    path.len() >= prefix.len()
+        && path
+            .iter()
+            .zip(prefix)
+            .all(|(a, b)| matches!((a, b), (Segment::Key(a), Segment::Key(b)) if a == b))
+}

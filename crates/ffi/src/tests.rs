@@ -1,0 +1,526 @@
+//! ffi 겉면을 Rust 라이브러리로 부르는 시험(D-72 「결과가 같은지 보는 방법」의 호스트 CI 층). 임시 데이터 폴더와
+//! 가짜 콜백을 쓴다 — 키체인·네트워크·실제 데이터 폴더를 건드리지 않는다. Kotlin 이 나르는 자리(JVM 시험)는 작업 E 다.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use talkloft_core::Sensitive;
+
+use crate::logging::SinkLayer;
+use crate::*;
+
+const CANARY: &str = "sk-ant-CANARY-ffi-7d21";
+
+#[derive(Default)]
+struct FakeSecrets {
+    entries: Mutex<HashMap<String, String>>,
+    fail: bool,
+}
+
+impl SecretStore for Arc<FakeSecrets> {
+    fn get(&self, name: String) -> Result<Option<String>, SecretStoreError> {
+        if self.fail {
+            return Err(locked());
+        }
+        Ok(self.entries.lock().unwrap().get(&name).cloned())
+    }
+
+    fn set(&self, name: String, value: String) -> Result<(), SecretStoreError> {
+        if self.fail {
+            return Err(locked());
+        }
+        self.entries.lock().unwrap().insert(name, value);
+        Ok(())
+    }
+
+    fn delete(&self, name: String) -> Result<bool, SecretStoreError> {
+        if self.fail {
+            return Err(locked());
+        }
+        Ok(self.entries.lock().unwrap().remove(&name).is_some())
+    }
+}
+
+fn locked() -> SecretStoreError {
+    SecretStoreError::Failed {
+        reason: "keystore locked".into(),
+    }
+}
+
+struct FakeHost;
+
+impl HostInfo for FakeHost {
+    fn device_name(&self) -> String {
+        "Pixel Test".into()
+    }
+
+    fn platform_name(&self) -> String {
+        "android".into()
+    }
+}
+
+struct Opened {
+    _dir: tempfile::TempDir,
+    data_dir: String,
+    secrets: Arc<FakeSecrets>,
+    core: Arc<TalkloftCore>,
+}
+
+async fn open_with(secrets: FakeSecrets) -> Opened {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("talkloft/data").display().to_string();
+    let secrets = Arc::new(secrets);
+    let core = open_core(
+        data_dir.clone(),
+        Box::new(Arc::clone(&secrets)),
+        Box::new(FakeHost),
+    )
+    .await
+    .unwrap();
+    Opened {
+        _dir: dir,
+        data_dir,
+        secrets,
+        core,
+    }
+}
+
+async fn open() -> Opened {
+    open_with(FakeSecrets::default()).await
+}
+
+fn config_error(code: &str, key_path: &str) -> TalkloftError {
+    TalkloftError::Config {
+        code: code.into(),
+        key_path: key_path.into(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn open_creates_the_data_folder_and_keeps_the_device_id() {
+    let opened = open().await;
+    let startup = opened.core.startup();
+    assert!(startup.settings_created);
+    let first_id = opened.core.device_id();
+    assert!(
+        std::path::Path::new(&opened.data_dir)
+            .join("talkloft.db")
+            .exists()
+    );
+    assert!(
+        std::path::Path::new(&opened.data_dir)
+            .join("settings.db")
+            .exists()
+    );
+    assert!(
+        std::path::Path::new(&opened.data_dir)
+            .join("device_id")
+            .exists()
+    );
+
+    // 같은 폴더를 다시 열면 처음 값을 다시 넣지 않고 같은 기기 ID 다.
+    let again = open_core(
+        opened.data_dir.clone(),
+        Box::new(Arc::clone(&opened.secrets)),
+        Box::new(FakeHost),
+    )
+    .await
+    .unwrap();
+    assert!(!again.startup().settings_created);
+    assert_eq!(again.device_id(), first_id);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn open_registers_the_device_under_the_host_info_name() {
+    let opened = open().await;
+    let store = opened.core.host().store().lock().unwrap();
+    let this = store
+        .get_device(&opened.core.host().device_id())
+        .unwrap()
+        .expect("이 기기 행");
+    assert_eq!(this.name, "Pixel Test");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reads_default_profiles_dictionary_and_device_settings() {
+    let opened = open().await;
+    let profiles = opened.core.profiles().unwrap();
+    let ids: Vec<_> = profiles.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["ai_coding", "messenger", "document"]);
+    let defaults: Vec<_> = profiles.iter().filter(|p| p.is_default).collect();
+    assert_eq!(defaults.len(), 1);
+    assert_eq!(defaults[0].id, "messenger");
+
+    let device = opened.core.device_settings().unwrap();
+    assert_eq!(device.stt_language.as_deref(), Some("ko"));
+    assert_eq!(device.stt_mode, "local");
+    assert_eq!(device.llm_chain, ["anthropic-fast", "local"]);
+    assert_eq!(device.ui_language, "system");
+
+    let dictionary = opened.core.dictionary().unwrap();
+    assert!(!dictionary.terms.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn writes_go_through_the_write_path_and_replace_the_running_assembly() {
+    let opened = open().await;
+    let core = &opened.core;
+
+    let written = core.add_term("UniFFI".into()).await.unwrap();
+    assert!(written.applied);
+    assert!(core.dictionary().unwrap().terms.contains(&"UniFFI".into()));
+    // 실행 중 구성도 바뀌었다(다음 발화부터 새 사전을 쓴다).
+    assert!(
+        core.host()
+            .assembly()
+            .config()
+            .dictionary
+            .vocabulary
+            .contains(&"UniFFI".into())
+    );
+    core.remove_term("UniFFI".into()).await.unwrap();
+    assert!(!core.dictionary().unwrap().terms.contains(&"UniFFI".into()));
+
+    core.put_replacement(ReplacementInput {
+        pattern: "유니에프에프아이".into(),
+        to: "UniFFI".into(),
+        regex: false,
+        particles: true,
+    })
+    .await
+    .unwrap();
+    let rule = core
+        .dictionary()
+        .unwrap()
+        .replacements
+        .into_iter()
+        .find(|r| r.pattern == "유니에프에프아이")
+        .expect("더한 규칙");
+    assert_eq!(rule.to, "UniFFI");
+    assert!(rule.particles);
+    core.remove_replacement("유니에프에프아이".into())
+        .await
+        .unwrap();
+
+    core.set_setting(
+        "stt.language".into(),
+        SettingValue::Text { value: "en".into() },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        core.device_settings().unwrap().stt_language.as_deref(),
+        Some("en")
+    );
+    core.set_setting("stt.language".into(), SettingValue::Null)
+        .await
+        .unwrap();
+    assert_eq!(core.device_settings().unwrap().stt_language, None);
+    core.remove_setting("stt.language".into()).await.unwrap();
+    assert_eq!(
+        core.device_settings().unwrap().stt_language.as_deref(),
+        Some("ko")
+    );
+
+    core.add_profile("android_chat".into(), Some("채팅".into()))
+        .await
+        .unwrap();
+    core.set_profile_key(
+        "android_chat".into(),
+        "llm.style".into(),
+        SettingValue::Text {
+            value: "casual".into(),
+        },
+    )
+    .await
+    .unwrap();
+    core.set_default_profile(Some("android_chat".into()))
+        .await
+        .unwrap();
+    let added = core
+        .profiles()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.id == "android_chat")
+        .expect("더한 프로필");
+    assert_eq!(added.name, "채팅");
+    assert_eq!(added.style.as_deref(), Some("casual"));
+    assert!(added.is_default);
+    core.remove_profile_key("android_chat".into(), "llm.style".into())
+        .await
+        .unwrap();
+    core.remove_profile("android_chat".into()).await.unwrap();
+    assert!(
+        core.profiles()
+            .unwrap()
+            .iter()
+            .all(|p| p.id != "android_chat")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn refusals_carry_a_code_and_key_path_and_write_nothing() {
+    let opened = open().await;
+    let core = &opened.core;
+    let before = core.device_settings().unwrap();
+
+    assert_eq!(
+        core.set_setting(
+            "stt.mode".into(),
+            SettingValue::Text {
+                value: "nope".into()
+            }
+        )
+        .await
+        .unwrap_err(),
+        config_error("invalid", "stt.mode")
+    );
+    assert_eq!(
+        core.add_profile("messenger".into(), None)
+            .await
+            .unwrap_err(),
+        config_error("profile_exists", "")
+    );
+    assert_eq!(
+        core.set_profile_key(
+            "없는-프로필".into(),
+            "llm.style".into(),
+            SettingValue::Text {
+                value: "casual".into()
+            }
+        )
+        .await
+        .unwrap_err(),
+        config_error("no_profile", "")
+    );
+    assert_eq!(core.device_settings().unwrap(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn desktop_only_and_content_keys_are_refused() {
+    let opened = open().await;
+    let core = &opened.core;
+    let on = SettingValue::Text {
+        value: "right_option".into(),
+    };
+
+    for (path, shown) in [
+        ("hotkeys.record.keys", "hotkeys.record.keys"),
+        ("hotkeys", "hotkeys"),
+        ("logging.content_debug_until", "logging.content_debug_until"),
+        ("history.keep_recent_audio", "history.keep_recent_audio"),
+        ("history.keep_audio", "history.keep_audio"),
+    ] {
+        assert_eq!(
+            core.set_setting(path.into(), on.clone()).await.unwrap_err(),
+            config_error("desktop_only", shown),
+            "{path}"
+        );
+        assert_eq!(
+            core.remove_setting(path.into()).await.unwrap_err(),
+            config_error("desktop_only", shown),
+            "{path}"
+        );
+    }
+    for path in ["hotkey", "hotkey.keys", "output.mode"] {
+        assert_eq!(
+            core.set_profile_key("messenger".into(), path.into(), on.clone())
+                .await
+                .unwrap_err(),
+            config_error("desktop_only", path),
+        );
+    }
+    assert_eq!(
+        core.set_profile_key(
+            "messenger".into(),
+            "llm.instructions".into(),
+            SettingValue::Text {
+                value: "지시문".into()
+            }
+        )
+        .await
+        .unwrap_err(),
+        config_error("content_field", "llm.instructions"),
+    );
+    // 이름이 겹칠 뿐인 다른 키는 거절하지 않는다.
+    core.set_setting(
+        "history.retention_days".into(),
+        SettingValue::Integer { value: 30 },
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn api_keys_are_put_reported_and_deleted_through_the_secret_store() {
+    let opened = open().await;
+    let core = &opened.core;
+    let state = |keys: &[ApiKeyView], name: &str| {
+        keys.iter()
+            .find(|k| k.name == name)
+            .map(|k| (k.source, k.state))
+    };
+
+    let keys = core.api_keys().await.unwrap();
+    assert_eq!(
+        state(&keys, "anthropic"),
+        Some((KeySource::Keychain, KeyState::Missing))
+    );
+    assert!(
+        core.startup()
+            .key_problem_providers
+            .contains(&"anthropic-fast".into())
+    );
+
+    let written = core
+        .set_api_key(" anthropic ".into(), format!("  {CANARY}\n"))
+        .await
+        .unwrap();
+    assert!(written.applied);
+    assert!(
+        !written
+            .key_problem_providers
+            .contains(&"anthropic-fast".into())
+    );
+    // 공백을 떼고 Kotlin 저장소에 쓴다.
+    assert_eq!(
+        opened
+            .secrets
+            .entries
+            .lock()
+            .unwrap()
+            .get("anthropic")
+            .map(String::as_str),
+        Some(CANARY)
+    );
+    let keys = core.api_keys().await.unwrap();
+    assert_eq!(
+        state(&keys, "anthropic"),
+        Some((KeySource::Keychain, KeyState::Present))
+    );
+    // 상태 어디에도 값이 없다.
+    assert!(!format!("{keys:?} {written:?}").contains("CANARY"));
+
+    assert!(core.delete_api_key("anthropic".into()).await.unwrap());
+    assert!(!core.delete_api_key("anthropic".into()).await.unwrap());
+    let keys = core.api_keys().await.unwrap();
+    assert_eq!(
+        state(&keys, "anthropic").map(|s| s.1),
+        Some(KeyState::Missing)
+    );
+
+    assert_eq!(
+        core.set_api_key("anthropic".into(), " \n".into())
+            .await
+            .unwrap_err(),
+        config_error("empty_key", "")
+    );
+    assert_eq!(
+        core.set_api_key("  ".into(), CANARY.into())
+            .await
+            .unwrap_err(),
+        config_error("empty_key_name", "")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreadable_secret_store_is_not_reported_as_missing() {
+    let opened = open_with(FakeSecrets {
+        fail: true,
+        ..FakeSecrets::default()
+    })
+    .await;
+    let core = &opened.core;
+    let keys = core.api_keys().await.unwrap();
+    let anthropic = keys.iter().find(|k| k.name == "anthropic").unwrap();
+    assert_eq!(anthropic.state, KeyState::Unreadable);
+
+    let error = core
+        .set_api_key("anthropic".into(), CANARY.into())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        TalkloftError::Auth {
+            reference: "keychain:anthropic".into()
+        }
+    );
+    assert!(!format!("{error} {error:?}").contains("CANARY"));
+}
+
+#[test]
+fn sensitive_text_hides_its_content_from_debug() {
+    let text = SensitiveText::new("안녕하세요 UniFFI".into());
+    assert_eq!(text.expose(), "안녕하세요 UniFFI");
+    assert_eq!(text.char_len(), 12);
+    assert!(!text.is_empty());
+    assert_eq!(format!("{text:?}"), "<redacted len=12>");
+
+    let wrapped = SensitiveText::wrap(Sensitive::new(String::new()));
+    assert!(wrapped.is_empty());
+    assert_eq!(wrapped.to_sensitive().expose(), "");
+}
+
+struct Captured(Arc<Mutex<Vec<(LogLevel, String, String)>>>);
+
+impl LogSink for Captured {
+    fn log(&self, level: LogLevel, target: String, message: String) {
+        self.0.lock().unwrap().push((level, target, message));
+    }
+}
+
+#[test]
+fn the_log_sink_gets_redacted_lines() {
+    use tracing_subscriber::layer::SubscriberExt;
+
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let subscriber =
+        tracing_subscriber::registry().with(SinkLayer(Arc::new(Captured(Arc::clone(&lines)))));
+    tracing::subscriber::with_default(subscriber, || {
+        let transcript = Sensitive::new("받아쓴 비밀 문장".to_owned());
+        tracing::warn!(text = ?transcript, chunks = 3, "전사가 끝났다");
+        tracing::info!(target: "talkloft_host::assembly", "준비 운전");
+    });
+
+    let lines = lines.lock().unwrap();
+    assert_eq!(lines.len(), 2);
+    let (level, target, message) = &lines[0];
+    assert_eq!(*level, LogLevel::Warn);
+    assert_eq!(target, "talkloft_ffi::tests");
+    assert_eq!(message, "전사가 끝났다 text=<redacted len=9> chunks=3");
+    assert!(!message.contains("비밀"));
+    assert_eq!(lines[1].1, "talkloft_host::assembly");
+    assert_eq!(lines[1].2, "준비 운전");
+}
+
+#[test]
+fn ffi_version_is_the_crate_version() {
+    assert_eq!(ffi_version(), env!("CARGO_PKG_VERSION"));
+}
+
+/// Android 기본 YAML(`crates/config/defaults/config.android.yaml`)은 아직 아무것도 읽지 않는다(B2 가 잇는다). 지금
+/// 검증 규칙으로 읽으면 B2 가 검증을 바꿔야 하는 세 자리에서만 걸린다 — 다른 자리에서 틀리면(오타, 없는 키) 여기서
+/// 잡힌다. B2 가 검증을 바꾸면 이 시험을 「오류 없음」으로 바꾼다.
+#[test]
+fn android_defaults_fail_only_where_b2_must_change_validation() {
+    use talkloft_config::defaults::default_text;
+    use talkloft_config::{ConfigSet, FileKind, Platform, Sources};
+
+    let android = include_str!("../../config/defaults/config.android.yaml");
+    let shared = |kind| default_text(kind, Platform::MacOs).unwrap().into_owned();
+    let sources = Sources::new("/defaults")
+        .with(FileKind::Config, android.to_owned())
+        .with(FileKind::Profiles, shared(FileKind::Profiles))
+        .with(FileKind::Dictionary, shared(FileKind::Dictionary));
+    let errors = match ConfigSet::from_sources(&sources, Platform::MacOs) {
+        Ok(loaded) => panic!("B2 전에는 걸려야 한다(경고 {:?})", loaded.warnings),
+        Err(diagnostics) => diagnostics,
+    };
+    let paths: Vec<String> = errors.errors().map(|d| d.path.to_string()).collect();
+    assert_eq!(
+        paths,
+        ["stt.default", "stt.mode", "profiles[0].stt.provider"],
+        "{errors}"
+    );
+    assert!(errors.0.iter().all(|d| d.is_error()), "{errors}");
+}

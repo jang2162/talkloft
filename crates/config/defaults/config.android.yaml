@@ -1,0 +1,96 @@
+# talkloft config.yaml (Android) — Android 새 설정 DB의 처음 값이 될 파일이다(D-72 「저장소」의 「Android 기본 설정」).
+#
+# 아직 아무것도 이 파일을 읽지 않는다. `Platform::Android` 와 `defaults::default_text` 에 잇는 일은 후속 작업
+# D-72 B2 몫이다(docs/superpowers/reports/2026-11-26-ffi-b.md 「남은 것」). 그때까지 talkloft-ffi 는 macOS 기본값으로
+# 설정 DB 를 만들므로 Android 앱에 붙이지 않는다. 값의 출처는 칸마다 주석으로 단다.
+#
+# 데스크톱 기본(config.yaml)과 다른 점:
+#   - STT 는 원격뿐이다: 방식 remote_only, 이 기기 모델(transcribe_cpp) 제공자 칸 없음(D-72 「받아쓰기 세션」·사용자 결정 3,
+#     D-73 「Android 는 local·remote_first 를 화면에 두지 않는다」).
+#   - 전역 단축키 없음(D-72 「저장소」). 데스크톱 전용 키(단축키·출력 방식)는 스키마에 남고 Android 는 쓰지 않는다.
+#   - 보관 오디오·디버그 WAV·내용 디버그 모드 꺼짐, 켜는 화면 없음(D-72 「저장소」·「로그」).
+#   - 모델 받기(models)는 이 기기 STT 가 없어 두지 않는다.
+#   - LLM 칸은 데스크톱과 같다(아래 llm 주석).
+#
+# B2 가 함께 풀 것(지금 검증 규칙으로는 이 파일이 통과하지 않는 자리, crates/ffi 시험
+# `android_defaults_fail_only_where_b2_must_change_validation` 이 목록을 고정한다):
+#   - stt.default 는 이 기기 모델 제공자를 가리켜야 한다는 검증(D-73 「확인할 것」: 「Android 기본 설정에 transcribe_cpp
+#     제공자 칸이 없을 때 stt.default 검증과 어떻게 맞출지」).
+#   - stt.mode 가 원격을 쓰면 stt.remote 가 필수라는 검증. Android 첫 실행에는 아직 서버가 없다 — 그때는 「STT 가 없음」
+#     으로 받아쓰기를 막는다(D-75 「시작할 때 막는 것」).
+#   - 기본 프로필(profiles.yaml 의 ai_coding)의 stt.provider: local. 프로필은 동기화되므로 Android 에서 이 칸을 어떻게
+#     읽을지(D-73 「Android 는 프로필의 local 을 no_local_stt 로」)와 함께 본다.
+# 아직 스키마에 없어 적지 않은 것(그 키를 더하는 작업이 이 파일에 함께 더한다):
+#   - pipeline.mode: steps (D-74 「Android 기본 설정」)
+#   - context.exclude_apps.android_package: 비밀번호 관리자 목록 (D-75 「제외 앱」, D-75 작업 B 가 목록을 확인)
+
+version: 1
+
+hotkeys:                   # Android 에는 전역 단축키가 없다(D-72). 녹음은 키보드의 마이크 단추(D-75)
+  record: null
+  cancel: null
+  paste_last: null
+  retry_last: null
+  fix_last: null
+  edit_selection: null
+
+audio:
+  input_device: default    # 기본 장치(D-72). 장치 고르기는 AudioRecord 가 한다
+
+vad:                       # 데스크톱 기본과 같은 Silero(D-72 사용자 결정 2). 같은 조각 경계여야 결과를 비교할 수 있다
+  backend: silero
+  pause_ms: 400
+  max_chunk_ms: 12000
+
+stt:
+  mode: remote_only        # 원격뿐(D-72 사용자 결정 3, D-73). 체인 끝에 이 기기 칸이 없다
+  # remote: remote         # 원격 STT 제공자 ID. 첫 실행 안내의 「음성 인식」 단계에서 사람이 넣는다(D-75)
+  language: ko             # 데스크톱 기본과 같다. null이면 자동 감지
+  use_vocabulary: true
+  providers: {}            # 이 기기 모델(transcribe_cpp) 칸 없음(D-72 「Android 기본 설정」)
+
+logging:
+  level: info              # 릴리스 기본 수준(D-72 「로그」). 출구는 logcat(LogSink). 파일 로그 없음
+  content_debug_until: null  # 내용 디버그 모드는 Android 첫 판에서 켜지 않는다(D-72 「로그」)
+
+updates:
+  auto_check: false
+
+ui:
+  language: system         # 앱별 언어는 Android 설정이 고른다(D-75 「언어」)
+
+llm:                       # 데스크톱 기본과 같다. 기본 프로필(profiles.yaml, 기기 사이에 동기화된다)이 `local` 을 가리키므로 둔다.
+  # Android 에는 localhost:11434 에 LLM 서버가 없어 `local` 은 연결이 거절되고 다음 칸으로 넘어간다 — 끝의 raw(사전
+  # 치환까지 한 원문)가 입력된다(D-72 「받아쓰기 세션」). Android 기본 체인을 따로 고를지는 D-75 정리(LLM) 화면 몫이다.
+  chain: [anthropic-fast, local]      # 끝에 raw가 자동으로 붙음
+  timeout_ms: 2000
+  budget_ms: 3500
+  providers:
+    local:
+      type: openai_compatible
+      base_url: http://localhost:11434/v1
+      model: gemma4:e4b               # D-06
+      reasoning_effort: none          # D-06, D-12
+    anthropic-fast:
+      type: anthropic
+      model: claude-haiku-5-5         # D-07
+      api_key: keychain:anthropic     # Android 에서도 keychain:<이름> → SecretStore(D-72 「저장소」)
+      timeout_ms: 2000
+      effort: low
+    openai-fast:
+      type: openai_compatible
+      base_url: https://api.openai.com/v1
+      model: <빠른 소형 등급 모델>
+      api_key: keychain:openai
+
+history:
+  enabled: true
+  retention_days: null
+  keep_audio: false        # 오디오는 디스크에 쓰지 않는다(규칙 4). Android 에 켜는 화면이 없다
+  store_context: true
+  keep_recent_audio:       # Android 첫 판에 없다(D-72 「저장소」)
+    enabled: false
+
+stats:
+  typing_cpm: 300          # 데스크톱 기본과 같다. 휴대폰 화면 키보드에 맞는 값은 D-75 통계가 본다
+  prices: {}

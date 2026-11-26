@@ -1,0 +1,181 @@
+# Android FFI (`talkloft-ffi`, D-72)
+
+- 상태: 확정 (2026-11-26). 작업 B 구현(`crates/ffi`: `TalkloftCore` 의 설정 읽기·쓰기·API 키, 콜백, `SensitiveText`, `TalkloftError`, 생성 Kotlin, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b.md)). 받아쓰기 세션(작업 C)·동기화 겉면(작업 D)·Android 빌드와 JVM 시험(작업 E)·Android 기본 설정 연결(후속 B2)은 아직이다.
+- 관련 결정: [D-72](../../adr/d-72-android-ffi-boundary.md)(이 문서의 결정), [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)(`SttDisclosure`), [D-75](../../adr/d-75-android-ime-app.md)(Android 앱, 세션의 `record_history`), [D-70](../../adr/d-70-desktop-ui-languages.md)(문장 대신 `code`), [D-27](../../adr/d-27-settings-store.md)(쓰기 경로), [로그](logging.md), [설정](config.md), [저장소와 크레이트 구조](workspace.md)
+
+Android IME(Kotlin)가 Rust 의 받아쓰기 파이프라인과 설정을 쓰는 유일한 길이다. 이 문서는 겉면(무엇이 FFI 를 건너는가), 그 겉면이 지키는 약속(내용·키가 Kotlin 로그로 새지 않음, 오류는 코드로), 바인딩을 만들고 낡음을 잡는 방법을 정한다. 무엇을 왜 그렇게 나눴는지는 D-72 가 정하고, 이 문서는 그 아래의 모양을 적는다.
+
+## 자리
+
+```mermaid
+flowchart LR
+    subgraph kotlin["Kotlin (Android 앱, D-75)"]
+        app["IME · 설정 화면"]
+        impl["SecretStore(Keystore) · HostInfo · LogSink(logcat) 구현"]
+    end
+    subgraph ffi["talkloft-ffi (crates/ffi)"]
+        open["open_core()"]
+        coreobj["TalkloftCore<br/>설정 읽기·쓰기 · API 키"]
+        st["SensitiveText"]
+        err["TalkloftError(code)"]
+        logl["install_log_sink()"]
+    end
+    host["talkloft-host<br/>Host · 쓰기 경로 · Assembly · Secrets"]
+    app --> open --> coreobj --> host
+    impl -. 콜백 .-> coreobj
+    impl -. 콜백 .-> logl
+```
+
+- 크레이트는 `crates/ffi/`(`talkloft-ffi`), `crate-type = ["cdylib", "staticlib", "lib"]` 다. Android 에는 `libtalkloft_ffi.so` 하나가 나간다.
+- 의존은 host·config·store·core 와 UniFFI·tokio·tracing 이다. runtime·engine·platform·mcp·eval, keyring·cpal·Tauri·`tracing-appender`·gethostname 은 들이지 않는다(`scripts/check-forbidden-deps.sh` 의 `FFI_FORBIDDEN`). audio(`default-features = false`)는 세션을 만드는 작업 C 가 더한다.
+- 공개 겉면에는 JNI·Android 타입이 없다. 이름은 플랫폼 중립이다(같은 크레이트로 Swift 바인딩을 만드는 길을 막지 않는다).
+
+## 겉면
+
+UniFFI proc-macro 방식이다(`#[uniffi::export]`, `#[derive(uniffi::Record)]`, `uniffi::setup_scaffolding!()`). UDL 은 없다.
+
+| 겉면 | Kotlin | 하는 일 |
+| --- | --- | --- |
+| `open_core(data_dir, secret_store, host_info)` | `suspend fun openCore(...)` | 데이터 폴더(`noBackupFilesDir/talkloft/data/`, D-72 「저장소」)를 열어 host 를 연다. 기록 DB·이 기기 ID·설정 DB(없으면 만들어 처음 값을 넣음). 설정 DB 를 읽지 못하면 `Storage { code: "settings_<까닭>" }` 이고 스스로 초기화하지 않는다 |
+| `TalkloftCore.startup()` | 동기 | 열 때의 알림: 처음 만들었는가, 경고 키 경로, 키를 얻지 못한 제공자 |
+| `TalkloftCore.device_id()` | 동기 | 이 기기 ID(ULID) |
+| `profiles()`·`dictionary()`·`device_settings()` | 동기 | 설정 DB 에 저장된 값으로 만든 화면용 레코드(아래 「읽기」). 설정 DB 읽기 하나라 짧다 |
+| `api_keys()` | `suspend` | LLM 제공자와 `stt.remote` 가 참조하는 키의 상태(있음·없음·읽지 못함). `SecretStore` 를 읽으므로(Keystore 복호화) 비동기다 |
+| `set_setting(key_path, value)`·`remove_setting(key_path)` | `suspend` | 기기 설정 칸 하나 |
+| `add_term`·`remove_term`·`put_replacement`·`remove_replacement` | `suspend` | 사전 |
+| `add_profile(id, name?)`·`remove_profile`·`set_profile_key`·`remove_profile_key`·`set_default_profile` | `suspend` | 프로필 |
+| `set_api_key(name, value)`·`delete_api_key(name)` | `suspend` | `keychain:<name>` 의 값을 `SecretStore` 에 쓰거나 지우고 구성을 다시 만든다 |
+| `SensitiveText` | 객체 | FFI 너머의 내용(아래) |
+| `install_log_sink(sink, max_level)` | 동기 | 프로세스의 Rust 로그 출구(아래 「로그」) |
+| `ffi_version()` | 동기 | 크레이트 판 |
+
+콜백(Kotlin 이 구현한다):
+
+| 콜백 | 메서드 | 약속 |
+| --- | --- | --- |
+| `SecretStore` | `get(name): String?`, `set(name, value)`, `delete(name): Boolean`. 실패는 `SecretStoreException.Failed(reason)` | runtime 의 `SecretStore` 와 같다. 없으면 `null`. `reason` 은 OS 사유이고 값을 넣지 않는다. Rust 는 받은 값을 바로 `SecretString` 으로 감싼다 |
+| `HostInfo` | `deviceName()`, `platformName()` | 기기 이름은 이 기기를 처음 등록할 때 `device` 행의 이름이다(동기화 기기 목록). 플랫폼 이름은 로그에만 쓴다 |
+| `LogSink` | `log(level, target, message)` | 받는 문장은 이미 가려진 것이다 |
+
+`SessionListener`(세션 진행)는 작업 C 가 더한다.
+
+### 스레드와 비동기
+
+- `TalkloftCore` 하나가 tokio 다중 스레드 런타임 하나를 든다(스레드 이름 `talkloft-ffi`). 설정 DB 쓰기·`SecretStore` 호출처럼 블로킹인 일은 그 런타임의 `spawn_blocking` 에서 돌고, `suspend` 메서드는 그 작업이 끝나기를 기다린다. Kotlin 은 어떤 메서드도 메인 스레드에서 블로킹으로 기다리지 않는다 — 동기 메서드는 설정 DB 읽기 하나짜리만 둔다.
+- 비동기 내보내기는 `#[uniffi::export(async_runtime = "tokio")]` 다. 작업 C·D 의 네트워크(reqwest)도 같은 런타임 위에서 돈다.
+- `TalkloftCore` 가 버려질 때 런타임은 기다리지 않고 끈다(`shutdown_background`). Kotlin 이 마지막 참조를 어느 스레드에서 놓든 패닉하지 않게 하려는 것이다. 진행 중이던 블로킹 작업(설정 쓰기)은 끝까지 돈다 — 쓰기 경로는 트랜잭션이라 중간에 끊겨도 반쯤 쓴 값이 남지 않는다.
+
+### 읽기
+
+레코드는 내용이 아닌 것만 싣는다. 사전 용어·치환은 사용자 파일이라 가리지 않는다(config.md 와 같은 기준).
+
+| 레코드 | 칸 |
+| --- | --- |
+| `ProfileView` | `id`, `name`(없으면 `id`), `enabled`, `style`(말투), `isDefault` |
+| `DictionaryView` | `terms`, `replacements`(`pattern`·`to`·`regex`·`particles`) |
+| `DeviceSettingsView` | `sttMode`(`local`·`remote_first`·`remote_only`), `sttRemote`, `sttLanguage`, `llmChain`, `uiLanguage` |
+| `ApiKeyView` | `name`, `source`(`KEYCHAIN`·`ENV`), `providers`, `state`(`PRESENT`·`MISSING`·`UNREADABLE`) |
+
+- 프로필 지시문(`llm.instructions`, 프롬프트 사용자 층)은 내용이라 읽기에 싣지 않는다. D-75 첫 판의 프로필 화면은 지시문을 고치지 않는다.
+- 키 상태 「읽지 못함」의 OS 사유는 Rust 로그에만 남긴다(`warn`). `env:` 참조는 Android 에서 늘 「없음」이다.
+- 전송 표시 `SttDisclosure`(D-73)는 D-73 작업 E 가 이 읽기 옆에 레코드로 더한다. 이 작업은 자리만 비워 둔다.
+
+### 쓰기
+
+- 모든 쓰기는 host 의 쓰기 경로 하나(`Host::write_settings(Edit::Screen(..))`: 쓰기 잠금 → 다시 읽기 → 얹기 → 전체 검증 → 커밋 → 실행 중 구성 교체)를 지난다. 데스크톱 설정 화면의 한 칸과 같은 길이라 변경 기록을 남기지 않는다(config.md 「쓰기 경로」).
+- 결과 `SettingsWriteResult` 는 `applied`(실행 중 구성을 바꿨는가), `assemblyCode`(못 바꿨으면 그 까닭 코드), 경고 키 경로, 키 문제 제공자다. `applied` 가 거짓이어도 값은 이미 커밋됐다.
+- 칸 값은 `SettingValue`(`Null`·`Bool`·`Integer`·`Number`·`Text`·`TextList`)다. 키 경로는 점 경로(`stt.language`, 프로필은 본문 기준 `llm.style`)다.
+- **ffi 가 거절하는 칸**(아무것도 쓰지 않고 `Config { code, keyPath }`):
+
+    | 칸 | `code` | 까닭 |
+    | --- | --- | --- |
+    | 기기 `hotkeys` 아래 전부 | `desktop_only` | Android 에는 전역 단축키가 없다(D-72 「저장소」) |
+    | 기기 `logging.content_debug_until` | `desktop_only` | 내용 디버그 모드는 Android 첫 판에서 켜지지 않는다(D-72 「로그」) |
+    | 기기 `history.keep_recent_audio`·`history.keep_audio` | `desktop_only` | 보관 오디오·디버그 WAV 는 Android 첫 판에 없다 |
+    | 프로필 `hotkey`·`output` 아래 | `desktop_only` | 전용 단축키·출력 방식은 데스크톱 전용 키다 |
+    | 프로필 `llm.instructions` | `content_field` | 지시문은 내용이다. `SettingValue.Text` 는 `data class` 라 `toString` 이 값을 찍는다. 고치는 겉면이 필요해지면 `SensitiveText` 로 받는 메서드를 따로 둔다 |
+
+  읽기만 하지 않는 키(단축키 등)도 스키마에는 남는다. 동기화로 받은 프로필의 전용 단축키는 Android 가 검증하지 않는다(D-72) — 그것은 B2 의 `Platform::Android` 몫이다.
+
+### 오류
+
+`TalkloftError` 하나다. 갈래와 기계용 `code` 만 싣고 문장은 싣지 않는다 — 화면 문구는 Kotlin 이 코드로 고르고(D-70 「백엔드는 문장 대신 구조를 넘긴다」), Rust 오류 문장은 Rust 로그(`warn`, 대상 `talkloft_ffi::error`)에만 남긴다. 받아쓴 내용·선택 텍스트·API 키는 어느 갈래에도 없다. Kotlin 예외의 `message` 는 UniFFI 가 필드로 만든다(`code=…, keyPath=…`).
+
+| 갈래 | `code` (작업 B 가 내는 것) |
+| --- | --- |
+| `Config { code, keyPath }` | `invalid`(바꾼 뒤 전체 검증 실패, `keyPath` 는 첫 오류 칸), `not_a_key`·`not_a_map`·`not_a_list`, `no_profile`·`profile_exists`, `no_replacement`·`replacement_exists`, `rejected`, `unknown_change`, `desktop_only`, `content_field`, `empty_key`·`empty_key_name`, 구성 오류 `unknown_llm_provider`·`llm_provider`·`unknown_remote_stt`·`remote_stt` |
+| `Storage { code }` | `settings_corrupt`·`settings_too_new`·`settings_upgrade_failed`·`settings_invalid`·`settings_too_old`(열 때 설정 DB 를 읽지 못함), `settings_unreadable`·`settings_db`(쓰기 때), `data_dir`, `history_db`, `device_id` |
+| `Auth { reference }` | `reference` 는 `keychain:<이름>`·`env:<이름>`. 저장소가 실패했거나 키가 없다 |
+| `Network { kind }`·`NotReady { reason }`·`Sync { code }`·`Cancelled` | 작업 C·D 가 채운다 |
+| `Internal { code }` | `panic`(잡힌 패닉 — 그 `TalkloftCore` 는 다시 연다), `cancelled_task`, `runtime`, `no_settings_db`, `log_sink_installed` |
+
+- 설정 검증 진단의 한국어 문장(config 크레이트)은 넘기지 않는다. 데스크톱 화면처럼 문장을 보일 자리가 생기면 그때 `code` 를 더한다(D-70 의 범위와 같은 생각).
+- 패닉은 UniFFI 가 잡아 Kotlin 예외로 바꾼다. ffi 산출물은 `panic = "unwind"` 를 유지한다(워크스페이스 프로필에 `panic = "abort"` 를 두지 않는다).
+
+## `SensitiveText`
+
+D-72 의 핵심 약속이다: **받아쓴 내용이 Kotlin 쪽에서도 `toString`·로그로 새지 않는다.**
+
+- UniFFI 레코드는 Kotlin `data class` 가 되고 그 `toString()` 은 모든 필드를 찍는다. 그래서 내용(받아쓴 글, 선택 텍스트 맥락, 사람이 고친 글, 읽은 QR 글자)은 레코드의 `String` 필드로 건너지 않고 객체 `SensitiveText` 로 건넌다. Kotlin 에서는 핸들이라 `toString()` 이 `dev.talkloft.ffi.SensitiveText@…` 이다.
+- 메서드: `expose(): String`(꺼내는 유일한 길), `charLen(): UInt`(유니코드 스칼라 값 수, 로그에 남겨도 됨), `isEmpty()`. 생성자 `SensitiveText(value)` 는 Kotlin 이 내용을 Rust 로 넘길 때 쓴다. Rust 는 받자마자 core 의 `Sensitive<String>` 으로 옮긴다.
+- Rust 쪽 `Debug` 는 core `Sensitive` 와 같은 `<redacted len=N>` 이다. Rust 의 `Display`·`Debug` 를 UniFFI 로 내보내지 않는다(`#[uniffi::export(Debug)]` 금지) — 내보내면 Kotlin `toString` 이 내용을 찍는다. 검사 스크립트가 막는다.
+- Kotlin 은 입력하는 자리(`commitText`)와 화면에 보이는 자리에서만 `expose()` 를 부른다. 그 값을 로그·예외 메시지·분석 이벤트에 넣지 않는 것은 앱 코드의 몫이다(D-75 리뷰).
+- 내용이 아닌 것(프로필 이름, 사전 용어, 앱 패키지 이름, 상태 코드)은 평범한 `String` 이다.
+- **API 키**는 `SecretStore` 콜백과 `set_api_key` 의 인자로만 `String` 으로 건넌다. 레코드 필드에 싣지 않으므로 `toString` 으로 새지 않는다. Rust 는 받자마자 `SecretString` 으로 감싸고, 키 상태는 값을 싣지 않는다.
+
+## 로그
+
+- `install_log_sink(sink, max_level)` 이 프로세스 전역 `tracing` 구독자를 건다. 한 프로세스에 한 번이다 — 두 번째는 `Internal { code: "log_sink_installed" }`. `max_level` 보다 자세한 줄은 버린다. 릴리스 기본은 `INFO` 다(D-72).
+- 한 줄은 `message` 뒤에 나머지 필드를 `이름=값` 으로 붙인 것이다. 값은 그 타입의 `Debug` 그대로라 `Sensitive` 는 이미 `<redacted len=N>` 이다. 대상(`target`)은 Rust 모듈 경로(`talkloft_host::assembly` 등)다.
+- 데스크톱의 내용 디버그 모드(logging.md)는 이 출구에 없다 — `logging.content_debug_until` 을 읽지 않고, 그 키는 쓰기에서 거절한다. 파일 로그도 없다(파일 appender 는 runtime 몫이다).
+
+## 플랫폼과 Android 기본 설정
+
+- **지금 ffi 는 host 를 `Platform::MacOs` 로 연다(임시).** `talkloft-config` 의 `Platform` 에는 아직 Android 가 없고, 더하면 config·core·platform 크레이트의 `match` 가 함께 바뀐다. 그 일은 D-73 작업 A 병합 뒤 후속 작업 **B2** 가 한다.
+- 그 전에는 새 설정 DB 의 처음 값이 macOS 기본값(이 기기 STT `local`, 단축키)이다. **B2 전에는 Android 앱에 붙이지 않는다 — D-72 작업 C·E 의 선행 조건이다.**
+- Android 기본 YAML 은 `crates/config/defaults/config.android.yaml` 에 있다(아직 아무것도 읽지 않는다). 칸마다 출처를 주석으로 단다. 지금 검증 규칙으로 읽으면 B2 가 검증을 바꿔야 하는 세 자리(`stt.default` 가 이 기기 제공자를 가리켜야 함, 원격 방식이면 `stt.remote` 필수, 기본 프로필 `ai_coding` 의 `stt.provider: local`)에서만 걸린다. ffi 시험 `android_defaults_fail_only_where_b2_must_change_validation` 이 그 목록을 고정한다.
+- 아직 스키마에 없는 Android 기본값(`pipeline.mode: steps`(D-74), `context.exclude_apps.android_package`(D-75))은 그 키를 더하는 작업이 이 파일에 함께 더한다.
+
+## 바인딩 생성
+
+- 생성기는 워크스페이스 안 실행 파일 `uniffi-bindgen`(`crates/ffi/src/bin/`)이다. 런타임과 같은 판의 `uniffi` 로 만들어야 체크섬이 맞는다. 판은 워크스페이스 `[workspace.dependencies]` 의 `uniffi = "=0.33.0"` 하나로 고정한다.
+- 생성기는 `bindgen` 기능 뒤에 있다(`required-features`). uniffi 의 `cli` 기능(clap 등)이 Android 라이브러리 빌드에 끼지 않게 하려는 것이다. 그래서 D-72 가 적은 `cargo run -p talkloft-ffi --bin uniffi-bindgen` 에 `--features bindgen` 이 붙는다.
+- 다시 만드는 명령은 `scripts/gen-ffi-bindings.sh` 하나다: 호스트용 `cdylib` 를 빌드하고 라이브러리 방식(`generate --library`)으로 `crates/ffi/bindings/kotlin/` 를 지우고 다시 만든다. 패키지는 `crates/ffi/uniffi.toml` 의 `dev.talkloft.ffi` 다. `--no-format` 으로 ktlint 가 깔린 머신과 아닌 머신의 결과를 같게 한다.
+- 생성 Kotlin 은 커밋한다. Rust 의 문서 주석도 생성 파일에 들어가므로 주석만 고쳐도 다시 만들어 함께 커밋한다(`bindings.ts` 와 같은 규칙). Android 앱(D-75)은 이 폴더를 Gradle 소스로 가져다 쓴다.
+- uniffi 판을 올릴 때: 워크스페이스 판을 바꾸고, 바인딩을 다시 만들고, 생성 Kotlin 의 꼴이 바뀌었으면 검사 스크립트가 여전히 필드를 읽는지(아래 구분력 확인) 본다.
+
+## 검사
+
+CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
+
+1. `scripts/gen-ffi-bindings.sh` 뒤 `git diff --exit-code -- crates/ffi/bindings/kotlin` 과 추적하지 않는 파일 없음 — 커밋한 바인딩이 낡았으면 실패한다.
+2. `scripts/check-ffi-sensitive.sh` — 생성 Kotlin 에서 내용이 평범한 `String` 으로 새는 자리를 막는다.
+
+`check-ffi-sensitive.sh` 가 **막는 것**:
+
+- 레코드·열거 갈래(Kotlin `data class`)와 오류 갈래(`class X(...) : …Exception()`)의 필드 가운데 타입이 `String`·`String?`·`List<String>`·`List<String>?` 이고 이름의 낱말이 내용을 뜻하는 목록 — `text`·`transcript`·`prompt`·`selection`·`raw`·`final`(D-72), 복수형 포함 — 에 걸리는 것. 둘 다 Kotlin 이 필드를 그대로 찍는 자리다(`toString()`, 예외 `message`). 이름은 camelCase 낱말로 나눠 본다: `finalText` → `final`·`text`, `rawPrompt` → `raw`·`prompt`, `selections` → `selection`. `textLen: UInt` 처럼 `String` 이 아닌 필드는 보지 않는다.
+- `SensitiveText` 클래스가 `toString` 을 덮어쓰는 것(Rust 의 `Display`·`Debug` 를 내보내면 생긴다).
+
+**보지 않는 것** — 이름으로 고른 목록이라 리뷰를 대신하지 않는다(금지 의존 검사와 같은 한계):
+
+- 목록에 없는 이름의 내용 필드(`body`, `content`, `note`, `value` 등). 그래서 내용을 담을 수 있는 `SettingValue.Text` 로 내용 칸(`llm.instructions`)을 받지 않도록 ffi 가 거절한다.
+- 함수 인자·반환값의 `String`(Kotlin 이 그 값을 로그에 넣는지는 앱 코드 몫), `Map` 의 값, 중첩 레코드가 무엇을 뜻하는지.
+- Kotlin 앱 코드가 `expose()` 한 값을 로그·예외에 넣는 것(D-75 리뷰).
+- 일반 `class`(오류 갈래가 아닌 것)의 필드 — UniFFI 가 내는 공개 일반 클래스는 객체 핸들뿐이라 필드가 없다.
+
+목록을 고치려면 스크립트의 `WORDS` 와 이 절을 함께 고친다. 내용 낱말과 겹치는 이름을 내용이 아닌 `String` 필드에 쓰고 싶으면 예외 목록을 두지 않고 이름을 바꾼다.
+
+## 시험
+
+- `cargo test -p talkloft-ffi`: ffi 를 Rust 라이브러리로 부른다. 임시 데이터 폴더와 가짜 콜백(`SecretStore`·`HostInfo`·`LogSink`)을 쓰고 키체인·네트워크·실제 데이터 폴더를 건드리지 않는다. 여는 것(폴더·기기 ID·기기 이름), 읽기, 쓰기 경로와 실행 중 구성 교체, 거절 코드, API 키 넣기·지우기·상태(저장소 실패는 「읽지 못함」), 값이 상태·오류에 나가지 않음, `SensitiveText` 의 `Debug`, 로그 출구가 내용을 가림, Android 기본 YAML 이 B2 의 세 자리에서만 걸림을 본다.
+- Kotlin/JVM 에서 바인딩이 한국어 UTF-8·빈 글·긴 글·오류 갈래·취소·`SensitiveText` 를 제대로 나르는지는 작업 E 의 JVM 시험이 본다(D-72 사용자 결정 5).
+
+## 다음 작업이 더할 자리
+
+| 작업 | 더하는 것 |
+| --- | --- |
+| B2 | `Platform::Android`, `config.android.yaml` 을 기본 YAML 로 잇기, Android 검증(`stt.default`·원격 필수·받은 프로필 단축키), ffi 의 `HOST_PLATFORM` 을 Android 로 |
+| C | `DictationSession`(`start` 의 선택 칸 `record_history`, D-75), `SessionListener`, `report_insert`, audio 의존, `NotReady`·`Network`·`Cancelled` 갈래 채우기 |
+| D | 동기화 겉면, `Sync` 갈래 |
+| D-73 E | 읽기 옆의 `SttDisclosure` 레코드 |
+| E | Android 빌드(`cargo-ndk`), JVM 시험을 `ffi-bindings` 잡에, `rustls-platform-verifier` 초기화(`#[cfg(target_os = "android")]`) |

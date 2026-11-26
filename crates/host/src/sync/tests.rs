@@ -252,6 +252,35 @@ async fn a_received_profile_with_a_key_this_app_does_not_know_is_held() {
     assert!(!profile_ids(&b).contains(&"future".to_owned()));
 }
 
+/// 리뷰 재현: 이 기기에 이미 있던 모르는 키(오타)가 받은 프로필이 앞에 끼어 자리가 밀려도 「더 새 판」이 아니다.
+#[tokio::test]
+async fn an_unknown_key_already_here_is_not_mistaken_for_a_newer_one_when_profiles_shift() {
+    let (server, a, b) = two_devices();
+    sync(&b, &server).await;
+    sync(&a, &server).await;
+    let mut store = b.host.sync().unwrap().sync_store().unwrap();
+    store
+        .write(b.host.device_id(), |w| {
+            w.put_profile("zz-local", "zzzz", r#"{"stt":{"typo_route":"x"}}"#)
+        })
+        .unwrap();
+    // B 는 아직 올리지 않았다. A 가 목록 앞에 들어갈 프로필을 올린다.
+    let mut store = a.host.sync().unwrap().sync_store().unwrap();
+    store
+        .write(a.host.device_id(), |w| w.put_profile("aa-clean", "A", "{}"))
+        .unwrap();
+    sync(&a, &server).await;
+
+    let got = sync(&b, &server).await;
+    assert!(got.held.is_empty(), "{got:?}");
+    assert!(
+        profile_ids(&b).contains(&"aa-clean".to_owned()),
+        "{got:?} {:?}",
+        profile_ids(&b)
+    );
+    assert!(profile_ids(&b).contains(&"zz-local".to_owned()));
+}
+
 #[tokio::test]
 async fn status_reads_only_the_settings_db_and_flags_errors_that_need_attention() {
     let (server, a, _b) = two_devices();

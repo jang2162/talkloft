@@ -92,13 +92,24 @@ impl ApplyGate for SettingsGate {
         }
         let loaded = LoadedSettings::check(after, self.platform).map_err(|d| errors_only(&d))?;
         let (before, _) = settings_from_rows(&revert(&after_rows, &change.rows));
-        let known_before: Vec<Diagnostic> = LoadedSettings::check(before.clone(), self.platform)
-            .map(|l| l.warnings)
+        // 경고의 키 경로는 항목의 자리(`profiles[3]`)라 받은 항목이 앞에 끼면 밀린다. 자리를 그 항목의 자연 키로 바꿔
+        // 견줘야 이 기기에 이미 있던 모르는 키를 「새로 생긴 키」로 잘못 보지 않는다.
+        let known_before: Vec<String> = LoadedSettings::check(before.clone(), self.platform)
+            .map(|l| {
+                l.warnings
+                    .iter()
+                    .map(|w| warning_identity(w, &before))
+                    .collect()
+            })
             .unwrap_or_default();
+        let after_settings = &loaded.settings;
         let newer: Vec<&Diagnostic> = loaded
             .warnings
             .iter()
-            .filter(|w| w.message.starts_with(NEWER_KEY_MESSAGE) && !known_before.contains(w))
+            .filter(|w| {
+                w.message.starts_with(NEWER_KEY_MESSAGE)
+                    && !known_before.contains(&warning_identity(w, after_settings))
+            })
             .collect();
         if !newer.is_empty() {
             let paths: Vec<String> = newer.iter().map(|d| d.path.to_string()).collect();
@@ -131,6 +142,40 @@ fn same_value(before: Option<&SettingsRow>, after: &SettingsRow) -> bool {
         Some(b) if !live(b) && !live(after) => true,
         Some(b) => live(b) == live(after) && b.position == after.position && b.body == after.body,
     }
+}
+
+/// 경고 하나를 항목 순서와 상관없이 가리키는 값: 파일, 키 경로(맨 앞 `profiles[i]`·`replacements[i]` 의 자리를 그
+/// 항목의 자연 키로 바꾼 것), 문구. 자리를 바꿀 항목이 없으면 경로를 그대로 쓴다.
+fn warning_identity(
+    warning: &Diagnostic,
+    settings: &talkloft_config::settings::Settings,
+) -> String {
+    use talkloft_config::Segment;
+    let segments = warning.path.segments();
+    let mut path = String::new();
+    let mut rest = segments;
+    if let [Segment::Key(list), Segment::Index(i), tail @ ..] = segments {
+        let items = match list.as_str() {
+            "profiles" => Some(&settings.profiles.items),
+            "replacements" => Some(&settings.dictionary.replacements),
+            _ => None,
+        };
+        if let Some(entry) = items.and_then(|items| items.get(*i)) {
+            path = format!("{list}#{}", entry.key);
+            rest = tail;
+        }
+    }
+    for segment in rest {
+        match segment {
+            Segment::Key(k) => path.push_str(&format!(".{k}")),
+            Segment::Index(i) => path.push_str(&format!("[{i}]")),
+        }
+    }
+    format!(
+        "{}\u{0}{path}\u{0}{}",
+        warning.file.display(),
+        warning.message
+    )
 }
 
 /// 진단 가운데 오류만 문구로. 경고는 쓰기 경로처럼 쓰고 알릴 뿐 보류 사유가 아니다.

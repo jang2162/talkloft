@@ -232,7 +232,7 @@ pub fn import(
             assembled
                 .apply(&merge_change(std::slice::from_ref(&file.value)))
                 .expect("합치기는 실패하지 않는다");
-            validate_merged_file(file, &assembled, &mut diagnostics);
+            validate_merged_file(file, &assembled, options.platform, &mut diagnostics);
             continue;
         }
         assembled.set_part(file.value.clone());
@@ -309,7 +309,12 @@ fn merge_change(values: &[PartValue]) -> Change {
 }
 
 /// 합치기: 파일만으로 몫별 검증을 하되, 파일의 `default`는 합친 목록에서 찾는다(지금 값의 프로필을 가리켜도 된다).
-fn validate_merged_file(file: &Parsed, merged: &Settings, out: &mut Vec<Diagnostic>) {
+fn validate_merged_file(
+    file: &Parsed,
+    merged: &Settings,
+    platform: Platform,
+    out: &mut Vec<Diagnostic>,
+) {
     match &file.typed {
         Typed::Profiles(profiles) => {
             let mut alone = profiles.clone();
@@ -322,7 +327,7 @@ fn validate_merged_file(file: &Parsed, merged: &Settings, out: &mut Vec<Diagnost
             {
                 alone.default = None;
             }
-            validate::profiles(&alone, &file.context, out);
+            validate::profiles(&alone, platform, &file.context, out);
         }
         Typed::Dictionary(dictionary) => {
             validate::dictionary(&mut dictionary.clone(), &file.context, out);

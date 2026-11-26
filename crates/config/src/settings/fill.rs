@@ -212,10 +212,10 @@ pub(crate) fn check(
     let examples = read::<ExamplesFile>(&trees.examples, &contexts.examples, &mut diagnostics);
 
     if let (Some(config), true) = (&config, plan.config) {
-        validate::config(config, &contexts.config, &mut diagnostics);
+        validate::config(config, platform, &contexts.config, &mut diagnostics);
     }
     if let (Some(profiles), true) = (&profiles, plan.profiles) {
-        validate::profiles(profiles, &contexts.profiles, &mut diagnostics);
+        validate::profiles(profiles, platform, &contexts.profiles, &mut diagnostics);
     }
     if let (Some(dictionary), true) = (&mut dictionary, plan.dictionary) {
         validate::dictionary(dictionary, &contexts.dictionary, &mut diagnostics);
@@ -250,7 +250,7 @@ pub(crate) fn check(
         profiles: contexts.profiles,
         examples: contexts.examples,
     };
-    validate::cross(&set, &cross_contexts, &mut diagnostics);
+    validate::cross(&set, platform, &cross_contexts, &mut diagnostics);
 
     let diagnostics = Diagnostics(diagnostics);
     if diagnostics.has_errors() {

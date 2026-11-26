@@ -153,9 +153,20 @@ async fn reads_default_profiles_dictionary_and_device_settings() {
 
     let device = opened.core.device_settings().unwrap();
     assert_eq!(device.stt_language.as_deref(), Some("ko"));
-    assert_eq!(device.stt_mode, "local");
+    // Android 기본 설정(D-72): STT 는 원격뿐이고 첫 실행에는 원격 서버가 없다.
+    assert_eq!(device.stt_mode, "remote_only");
+    assert_eq!(device.stt_remote, None);
     assert_eq!(device.llm_chain, ["anthropic-fast", "local"]);
     assert_eq!(device.ui_language, "system");
+    // 실행 중 구성에도 전역 단축키와 이 기기 STT 모델 칸이 없다.
+    let assembly = opened.core.host().assembly();
+    let config = &assembly.config().config;
+    assert_eq!(config.hotkeys.registered(), []);
+    assert!(
+        config.stt.providers.is_empty(),
+        "{:?}",
+        config.stt.providers
+    );
 
     let dictionary = opened.core.dictionary().unwrap();
     assert!(!dictionary.terms.is_empty());
@@ -574,22 +585,28 @@ fn ffi_version_is_the_crate_version() {
     assert_eq!(ffi_version(), env!("CARGO_PKG_VERSION"));
 }
 
-/// Android 기본 YAML(`crates/config/defaults/config.android.yaml`)은 아직 아무것도 읽지 않는다(B2 가 잇는다). 지금
-/// 검증 규칙으로 읽으면 B2 가 검증을 바꿔야 하는 세 자리에서만 걸린다 — 다른 자리에서 틀리면(오타, 없는 키) 여기서
-/// 잡힌다. B2 가 검증을 바꾸면 이 시험을 「오류 없음」으로 바꾼다.
+/// Android 기본 YAML(`crates/config/defaults/config.android.yaml`)은 Android 규칙으로 경고 없이 읽힌다. 데스크톱 규칙으로
+/// 읽으면 Android 가 보지 않는 세 자리(이 기기 STT 모델 `stt.default`, 원격 방식의 `stt.remote` 필수, 기본 프로필
+/// `ai_coding` 의 `stt.provider: local`)에서만 걸린다 — 데스크톱 검증은 그대로이고, Android 가 빼는 것이 그 셋뿐임을
+/// 고정한다(오타나 없는 키는 두 쪽 모두에서 잡힌다).
 #[test]
-fn android_defaults_fail_only_where_b2_must_change_validation() {
+fn android_defaults_pass_only_under_android_rules() {
     use talkloft_config::defaults::default_text;
     use talkloft_config::{ConfigSet, FileKind, Platform, Sources};
 
-    let android = include_str!("../../config/defaults/config.android.yaml");
-    let shared = |kind| default_text(kind, Platform::MacOs).unwrap().into_owned();
-    let sources = Sources::new("/defaults")
-        .with(FileKind::Config, android.to_owned())
-        .with(FileKind::Profiles, shared(FileKind::Profiles))
-        .with(FileKind::Dictionary, shared(FileKind::Dictionary));
+    let sources = [FileKind::Config, FileKind::Profiles, FileKind::Dictionary]
+        .into_iter()
+        .fold(Sources::new("/defaults"), |sources, kind| {
+            sources.with(kind, default_text(kind, Platform::Android).unwrap())
+        });
+    let loaded = ConfigSet::from_sources(&sources, Platform::Android).unwrap();
+    assert_eq!(loaded.warnings, []);
+
     let errors = match ConfigSet::from_sources(&sources, Platform::MacOs) {
-        Ok(loaded) => panic!("B2 전에는 걸려야 한다(경고 {:?})", loaded.warnings),
+        Ok(loaded) => panic!(
+            "데스크톱 규칙으로는 걸려야 한다(경고 {:?})",
+            loaded.warnings
+        ),
         Err(diagnostics) => diagnostics,
     };
     let paths: Vec<String> = errors.errors().map(|d| d.path.to_string()).collect();

@@ -329,3 +329,34 @@ fn debug_output_hides_title_patterns() {
     let debug = format!("{matcher:?}");
     assert!(!debug.contains("claude code"), "{debug}");
 }
+
+/// Android 의 앱 조건 `match.android_package` 는 D-75 작업 B 가 더한다. 그 전에는 데스크톱 앱 조건도, 창 제목도
+/// (Android 에는 창 제목이 없다, config.md 「profiles.yaml」) Android 에서 맞지 않는다 — 데스크톱 번들 ID 나 실행 파일
+/// 이름과 같은 글자가 오더라도 `default` 로 간다. 전용 단축키로 고른 프로필은 그대로 쓴다.
+#[test]
+fn android_matches_no_desktop_app_or_window_title_and_uses_the_default() {
+    let file = design_profiles();
+    for (app, title) in [
+        (Some("com.tinyspeck.slackmacgap"), None),
+        (Some("slack.exe"), None),
+        (Some("com.apple.Terminal"), Some("Claude Code")),
+        (None, Some("Claude Code")),
+    ] {
+        assert_eq!(
+            choose(&file, Platform::Android, None, app, title),
+            picked("messenger", ProfileSource::Default),
+            "{app:?} {title:?}"
+        );
+    }
+    let title_only = profiles(
+        "default: b\nprofiles:\n  - id: a\n    match: { window_title: ['(?i)claude'] }\n  - id: b\n",
+    );
+    assert_eq!(
+        choose(&title_only, Platform::Android, None, None, Some("claude")),
+        picked("b", ProfileSource::Default)
+    );
+    assert_eq!(
+        choose(&file, Platform::Android, Some("document"), None, None),
+        picked("document", ProfileSource::Hotkey)
+    );
+}

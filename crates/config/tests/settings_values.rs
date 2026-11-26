@@ -103,10 +103,28 @@ fn initial_values_store_only_what_has_no_built_in_default() {
     }
 }
 
+/// Android 의 처음 값(D-72 「Android 기본 설정」): 방식 `remote_only`·단축키 없음은 Android 내장 기본값과 같아
+/// 저장하지 않고, 이 기기 모델 제공자도 없어 기기 설정에는 LLM 칸만 남는다. 프로필·사전은 데스크톱과 같다.
+#[test]
+fn android_initial_values_store_only_the_llm_part_of_the_device_settings() {
+    let android = initial_settings(Platform::Android);
+    let desktop = initial_settings(Platform::MacOs);
+    let mut desktop_llm_only = desktop.config.clone();
+    desktop_llm_only.retain(|key, _| key == "llm");
+    assert_eq!(android.config, desktop_llm_only);
+    assert_eq!(android.profiles, desktop.profiles);
+    assert_eq!(android.dictionary, desktop.dictionary);
+
+    // 저장하지 않은 방식은 Android 로 읽으면 원격뿐이다. 같은 값을 데스크톱으로 읽으면 이 기기 모델 칸이 없어 걸린다.
+    let read = android.to_config_set(Platform::Android).unwrap().value;
+    assert_eq!(read.config.stt.mode.as_str(), "remote_only");
+    assert!(android.to_config_set(Platform::MacOs).is_err());
+}
+
 /// 처음 값을 읽으면 기본 YAML을 그대로 읽은 것과 같은 설정이다(그 OS의 기본 녹음 키 포함).
 #[test]
 fn initial_values_read_as_the_default_files() {
-    for platform in [Platform::MacOs, Platform::Windows] {
+    for platform in [Platform::MacOs, Platform::Windows, Platform::Android] {
         let loaded = initial_settings(platform).to_config_set(platform).unwrap();
         assert_eq!(loaded.warnings, [], "{platform:?}");
         assert_eq!(loaded.value, default_files_set(platform), "{platform:?}");

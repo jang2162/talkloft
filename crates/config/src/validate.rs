@@ -15,6 +15,7 @@ use crate::hotkey::{
     Chord, HotkeyAction, HotkeyBinding, HotkeyOrigin, Overlap, typing_key_refusal,
 };
 use crate::load::{ConfigSet, Contexts};
+use crate::platform::Platform;
 use crate::profiles::ProfilesFile;
 use crate::prompts::{BUILTIN_STYLES, ExamplesFile, StylesFile};
 use crate::version::FileKind;
@@ -54,11 +55,20 @@ fn root() -> KeyPath {
 
 // --- config.yaml ---------------------------------------------------------------
 
-pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagnostic>) {
+/// `platform` 이 Android 면 이 기기 STT 모델(`stt.default`)과 전역 단축키를 보지 않고, 원격 방식에 `stt.remote` 가
+/// 없어도 오류로 보지 않는다(D-72 「Android 기본 설정」). Android 첫 실행에는 아직 원격 서버가 없고, 그때는 받아쓰기를
+/// 시작할 때 「STT 가 없음」으로 막는다(D-75 「시작할 때 막는 것」).
+pub(crate) fn config(
+    config: &Config,
+    platform: Platform,
+    context: &FileContext,
+    out: &mut Vec<Diagnostic>,
+) {
     let mut sink = Sink { context, out };
 
     let stt = root().key("stt");
     match config.stt.providers.get(&config.stt.default) {
+        _ if !platform.has_local_stt() => {}
         None => sink.error(
             stt.key("default"),
             format!(
@@ -181,6 +191,7 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
     }
     if let Some(problem) = stt_mode_problem(
         &config.stt,
+        platform,
         config.stt.mode,
         config.stt.remote.as_deref(),
         &config.stt.default,
@@ -254,10 +265,38 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
         }
     }
 
+    if platform.has_global_hotkeys() {
+        global_hotkeys(&mut sink, config);
+    }
+
+    let vad = root().key("vad");
+    for (key, value) in [
+        ("pause_ms", config.vad.pause_ms),
+        ("max_chunk_ms", config.vad.max_chunk_ms),
+    ] {
+        if value == 0 {
+            sink.error(vad.key(key), "1 이상이어야 한다");
+        }
+    }
+
+    if let Some(until) = &config.logging.content_debug_until
+        && until.trim().parse::<jiff::Timestamp>().is_err()
+    {
+        // 앱(runtime)은 읽지 못하는 값을 꺼진 것으로 본다. 설정 전체를 거부할 일은 아니라 경고다.
+        sink.warn(
+            root().key("logging").key("content_debug_until"),
+            "RFC 3339 시각(예: 2026-10-14T15:00:00+09:00)으로 읽을 수 없어 내용 디버그 모드는 꺼진 것으로 본다",
+        );
+    }
+}
+
+/// 기기 전역 단축키(`hotkeys.*`)의 표기·입력 키 규칙·서로 겹침. 전역 단축키가 없는 OS(Android)는 부르지 않는다 —
+/// Android 는 그 칸을 읽지 않는다(D-72).
+fn global_hotkeys(sink: &mut Sink<'_>, config: &Config) {
     let hotkeys = root().key("hotkeys");
     for (id, binding) in &config.hotkeys.profiles {
         check_keys(
-            &mut sink,
+            sink,
             hotkeys.key("profiles").key(id.clone()),
             binding.as_ref(),
         );
@@ -285,33 +324,15 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
             }
         }
     }
-
-    let vad = root().key("vad");
-    for (key, value) in [
-        ("pause_ms", config.vad.pause_ms),
-        ("max_chunk_ms", config.vad.max_chunk_ms),
-    ] {
-        if value == 0 {
-            sink.error(vad.key(key), "1 이상이어야 한다");
-        }
-    }
-
-    if let Some(until) = &config.logging.content_debug_until
-        && until.trim().parse::<jiff::Timestamp>().is_err()
-    {
-        // 앱(runtime)은 읽지 못하는 값을 꺼진 것으로 본다. 설정 전체를 거부할 일은 아니라 경고다.
-        sink.warn(
-            root().key("logging").key("content_debug_until"),
-            "RFC 3339 시각(예: 2026-10-14T15:00:00+09:00)으로 읽을 수 없어 내용 디버그 모드는 꺼진 것으로 본다",
-        );
-    }
 }
 
 /// 방식 `mode`·원격 ID `remote`(프로필 `stt.remote`, 없으면 기기 `stt.remote`)·이 기기 모델 `local`로 고른 경로가
 /// 풀리지 않으면 그 이유(D-55·D-73). 원격 방식인데 원격 ID 가 없거나, 원격 경로 이름이 어떤 STT 제공자 ID와 글자까지
-/// 같으면(경로 이름으로 체인을 고르므로 그 제공자 하나로 풀린다) 오류다.
+/// 같으면(경로 이름으로 체인을 고르므로 그 제공자 하나로 풀린다) 오류다. Android 는 원격 ID 가 없어도 오류로 보지
+/// 않는다 — 첫 실행에 서버가 없는 것이 보통이고, 받아쓰기를 시작할 때 막는다(D-75 「시작할 때 막는 것」).
 fn stt_mode_problem(
     stt: &SttConfig,
+    platform: Platform,
     mode: SttMode,
     remote: Option<&str>,
     local: &str,
@@ -320,7 +341,7 @@ fn stt_mode_problem(
         return None;
     }
     if remote.is_none() {
-        return Some(format!(
+        return platform.has_local_stt().then(|| format!(
             "`{}` 방식은 원격 STT 제공자를 쓴다. `stt.remote`(또는 프로필 `stt.remote`)에 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) 제공자를 적는다",
             mode.as_str()
         ));
@@ -435,7 +456,14 @@ fn hotkey_collisions(set: &ConfigSet, contexts: &Contexts, out: &mut Vec<Diagnos
 
 // --- profiles.yaml -------------------------------------------------------------
 
-pub(crate) fn profiles(file: &ProfilesFile, context: &FileContext, out: &mut Vec<Diagnostic>) {
+/// `platform` 이 Android 면 프로필 전용 단축키를 보지 않는다 — 동기화로 받은 프로필의 전용 단축키는 Android 에서 검증
+/// 대상이 아니다(D-72 「Android 기본 설정」).
+pub(crate) fn profiles(
+    file: &ProfilesFile,
+    platform: Platform,
+    context: &FileContext,
+    out: &mut Vec<Diagnostic>,
+) {
     let mut sink = Sink { context, out };
     let mut ids = HashSet::new();
     for (i, profile) in file.profiles.iter().enumerate() {
@@ -451,7 +479,9 @@ pub(crate) fn profiles(file: &ProfilesFile, context: &FileContext, out: &mut Vec
                 ),
             );
         }
-        check_keys(&mut sink, path.key("hotkey"), profile.hotkey.as_ref());
+        if platform.has_global_hotkeys() {
+            check_keys(&mut sink, path.key("hotkey"), profile.hotkey.as_ref());
+        }
         if let Some(keys) = &profile.output.paste_keys
             && let Some(problem) = paste_keys_problem(keys)
         {
@@ -614,7 +644,15 @@ pub(crate) fn examples(file: &ExamplesFile, context: &FileContext, out: &mut Vec
 
 // --- 파일 간 -------------------------------------------------------------------
 
-pub(crate) fn cross(set: &ConfigSet, contexts: &Contexts, out: &mut Vec<Diagnostic>) {
+/// `platform` 이 Android 면 프로필 `stt.provider`(이 기기 모델)와 단축키 겹침을 보지 않고, 원격 방식에 원격 ID 가
+/// 없어도 오류로 보지 않는다(`config` 와 같은 까닭, D-72). Android 에서 프로필의 `stt.mode: local` 은 검증이 아니라
+/// 받아쓰기를 시작할 때 `no_local_stt` 로 막는다(D-73).
+pub(crate) fn cross(
+    set: &ConfigSet,
+    platform: Platform,
+    contexts: &Contexts,
+    out: &mut Vec<Diagnostic>,
+) {
     let llm_ids: BTreeSet<&String> = set.config.llm.providers.keys().collect();
 
     let mut sink = Sink {
@@ -624,7 +662,9 @@ pub(crate) fn cross(set: &ConfigSet, contexts: &Contexts, out: &mut Vec<Diagnost
     for (i, profile) in set.profiles.profiles.iter().enumerate() {
         let path = root().key("profiles").index(i);
         let stt = &set.config.stt;
-        if let Some(provider) = &profile.stt.provider {
+        if let Some(provider) = &profile.stt.provider
+            && platform.has_local_stt()
+        {
             match stt.providers.get(provider) {
                 None => sink.error(
                     path.key("stt").key("provider"),
@@ -662,7 +702,7 @@ pub(crate) fn cross(set: &ConfigSet, contexts: &Contexts, out: &mut Vec<Diagnost
         {
             let mode = profile.stt.mode.unwrap_or(stt.mode);
             let local = profile.stt.provider.as_deref().unwrap_or(&stt.default);
-            if let Some(problem) = stt_mode_problem(stt, mode, remote, local) {
+            if let Some(problem) = stt_mode_problem(stt, platform, mode, remote, local) {
                 let key = if profile.stt.mode.is_some() {
                     "mode"
                 } else if profile.stt.provider.is_some() {
@@ -730,5 +770,7 @@ pub(crate) fn cross(set: &ConfigSet, contexts: &Contexts, out: &mut Vec<Diagnost
         }
     }
 
-    hotkey_collisions(set, contexts, sink.out);
+    if platform.has_global_hotkeys() {
+        hotkey_collisions(set, contexts, sink.out);
+    }
 }

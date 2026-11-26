@@ -1,8 +1,7 @@
-# talkloft config.yaml (Android) — Android 새 설정 DB의 처음 값이 될 파일이다(D-72 「저장소」의 「Android 기본 설정」).
+# talkloft config.yaml — Android 새 설정 DB의 처음 값이다. 앱이 설정 DB를 만들 때 넣는다(D-72 「저장소」의 「Android 기본 설정」).
 #
-# 아직 아무것도 이 파일을 읽지 않는다. `Platform::Android` 와 `defaults::default_text` 에 잇는 일은 후속 작업
-# D-72 B2 몫이다(docs/superpowers/reports/2026-11-26-ffi-b.md 「남은 것」). 그때까지 talkloft-ffi 는 macOS 기본값으로
-# 설정 DB 를 만들므로 Android 앱에 붙이지 않는다. 값의 출처는 칸마다 주석으로 단다.
+# `Platform::Android` 의 기본 파일이다(`talkloft_config::defaults::default_text`). 앱 내장 기본값과 같은 값은 저장하지
+# 않는다(config.md 「기본 설정」). 값의 출처는 칸마다 주석으로 단다.
 #
 # 데스크톱 기본(config.yaml)과 다른 점:
 #   - STT 는 원격뿐이다: 방식 remote_only, 이 기기 모델(transcribe_cpp) 제공자 칸 없음(D-72 「받아쓰기 세션」·사용자 결정 3,
@@ -12,14 +11,11 @@
 #   - 모델 받기(models)는 이 기기 STT 가 없어 두지 않는다.
 #   - LLM 칸은 데스크톱과 같다(아래 llm 주석).
 #
-# B2 가 함께 풀 것(지금 검증 규칙으로는 이 파일이 통과하지 않는 자리, crates/ffi 시험
-# `android_defaults_fail_only_where_b2_must_change_validation` 이 목록을 고정한다):
-#   - stt.default 는 이 기기 모델 제공자를 가리켜야 한다는 검증(D-73 「확인할 것」: 「Android 기본 설정에 transcribe_cpp
-#     제공자 칸이 없을 때 stt.default 검증과 어떻게 맞출지」).
-#   - stt.mode 가 원격을 쓰면 stt.remote 가 필수라는 검증. Android 첫 실행에는 아직 서버가 없다 — 그때는 「STT 가 없음」
-#     으로 받아쓰기를 막는다(D-75 「시작할 때 막는 것」).
-#   - 기본 프로필(profiles.yaml 의 ai_coding)의 stt.provider: local. 프로필은 동기화되므로 Android 에서 이 칸을 어떻게
-#     읽을지(D-73 「Android 는 프로필의 local 을 no_local_stt 로」)와 함께 본다.
+# Android 규칙으로 읽는다(talkloft-config `validate`, D-72): 이 기기 STT 모델(`stt.default`·프로필 `stt.provider`)과
+# 전역·프로필 전용 단축키를 검증하지 않고, 원격 방식에 `stt.remote` 가 없어도 오류가 아니다 — 첫 실행에는 아직 서버가
+# 없고, 그때는 받아쓰기를 시작할 때 「STT 가 없음」으로 막는다(D-75 「시작할 때 막는 것」). 기본 프로필(profiles.yaml 의
+# ai_coding)의 stt.provider: local 은 Android 가 읽지 않는다(D-73: 프로필의 stt.mode: local 은 no_local_stt).
+#
 # 아직 스키마에 없어 적지 않은 것(그 키를 더하는 작업이 이 파일에 함께 더한다):
 #   - pipeline.mode: steps (D-74 「Android 기본 설정」)
 #   - context.exclude_apps.android_package: 비밀번호 관리자 목록 (D-75 「제외 앱」, D-75 작업 B 가 목록을 확인)

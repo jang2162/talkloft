@@ -1423,3 +1423,64 @@ fn a_profile_remote_route_name_that_equals_a_provider_id_is_refused() {
         "기기 경로(remote>local)는 겹치지 않는다: {errors:#?}"
     );
 }
+
+// --- Android (D-72 「Android 기본 설정」) ----------------------------------------
+
+/// 전역 단축키 칸을 모두 비우고 이 기기 모델 칸이 없는 기기 설정(Android 기본과 같은 꼴).
+const ANDROID_LIKE: &str = "version: 1\nhotkeys: { record: null, cancel: null }\nstt:\n  mode: remote_only\n  providers: {}\n";
+
+fn paths(diagnostics: &[Diagnostic]) -> Vec<String> {
+    diagnostics.iter().map(|d| d.path.to_string()).collect()
+}
+
+/// Android 는 이 기기 STT 모델(`stt.default`·프로필 `stt.provider`), 원격 방식의 원격 ID 필수, 전역·프로필 전용 단축키를
+/// 보지 않는다. 같은 파일을 데스크톱 규칙으로 읽으면 그 자리마다 걸린다.
+#[test]
+fn android_does_not_check_local_stt_missing_remotes_or_hotkeys() {
+    // 기기 녹음 단축키 표기가 틀렸고(`ctrl+`), 원격 방식인데 `stt.remote` 가 없고, 이 기기 모델 칸이 없다.
+    let config = "version: 1\nhotkeys: { record: 'ctrl+', cancel: null }\nstt:\n  mode: remote_only\n  providers: {}\n";
+    let source = sources(
+        config,
+        &profiles(
+            "  - id: a\n    hotkey: { keys: q }\n    stt: { provider: nowhere, mode: remote_first }\n  - id: b\n    hotkey: { keys: right_cmd }\n  - id: c\n    hotkey: { keys: right_cmd }\n",
+        ),
+    );
+
+    let desktop = errors(&source);
+    assert_eq!(
+        paths(&desktop),
+        [
+            "stt.default",
+            "stt.mode",
+            "hotkeys.record",
+            "profiles[0].hotkey",
+            "profiles[0].stt.provider",
+            "profiles[0].stt.mode",
+            "profiles[2].hotkey",
+        ],
+        "{desktop:#?}"
+    );
+
+    let android = ConfigSet::from_sources(&source, Platform::Android)
+        .unwrap_or_else(|errors| panic!("Android 규칙으로는 통과해야 한다: {errors}"));
+    assert_eq!(android.warnings, []);
+}
+
+/// Android 도 이 기기 모델·단축키와 상관없는 규칙은 그대로 본다: 원격 ID 가 가리키는 제공자, 원격 종류, VAD 값.
+#[test]
+fn android_keeps_the_rules_that_are_not_about_local_stt_or_hotkeys() {
+    let config = format!("{ANDROID_LIKE}  remote: home\nvad: {{ pause_ms: 0 }}\n");
+    let source = sources(
+        &config,
+        &profiles("  - id: a\n    stt: { remote: nowhere, mode: remote_only }\n"),
+    );
+    let errors = match ConfigSet::from_sources(&source, Platform::Android) {
+        Ok(loaded) => panic!("걸려야 한다(경고 {:?})", loaded.warnings),
+        Err(diagnostics) => diagnostics.errors().cloned().collect::<Vec<_>>(),
+    };
+    assert_eq!(
+        paths(&errors),
+        ["stt.remote", "vad.pause_ms", "profiles[0].stt.remote"],
+        "{errors:#?}"
+    );
+}

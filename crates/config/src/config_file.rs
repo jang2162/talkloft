@@ -48,14 +48,21 @@ impl Default for Config {
 }
 
 impl Config {
-    /// 그 OS의 기본값. 녹음 단축키 기본값만 OS마다 다르다.
+    /// 그 OS의 기본값. 데스크톱은 녹음 단축키 기본값만 OS마다 다르다. Android 는 전역 단축키가 없고 STT 방식이
+    /// 원격뿐이고 이 기기 모델(`transcribe_cpp`) 제공자 칸이 없다(D-72 「Android 기본 설정」). 그래서 Android 에서
+    /// `stt.mode` 를 지워도 `local` 로 돌아가지 않는다.
     pub fn for_platform(platform: Platform) -> Self {
+        let mut stt = SttConfig::default();
+        if !platform.has_local_stt() {
+            stt.mode = SttMode::RemoteOnly;
+            stt.providers.clear();
+        }
         Self {
             version: CURRENT_VERSION,
             hotkeys: HotkeysConfig::for_platform(platform),
             audio: AudioConfig::default(),
             vad: VadConfig::default(),
-            stt: SttConfig::default(),
+            stt,
             logging: LoggingConfig::default(),
             updates: UpdatesConfig::default(),
             ui: UiConfig::default(),
@@ -117,7 +124,19 @@ impl HotkeysConfig {
         .collect()
     }
 
+    /// 그 OS의 전역 단축키 기본값. Android 는 전역 단축키가 없어 모두 비었다(D-72 「저장소」).
     pub fn for_platform(platform: Platform) -> Self {
+        if !platform.has_global_hotkeys() {
+            return Self {
+                record: None,
+                cancel: None,
+                paste_last: None,
+                retry_last: None,
+                fix_last: None,
+                edit_selection: None,
+                profiles: BTreeMap::new(),
+            };
+        }
         Self {
             record: Some(HotkeyBinding::new(
                 platform.default_record_keys(),

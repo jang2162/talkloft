@@ -123,10 +123,10 @@ impl ConfigSet {
             read_kind::<ExamplesFile>(sources, FileKind::Examples, platform, &mut diagnostics);
 
         if let Some(file) = &config {
-            validate::config(&file.value, &file.context, &mut diagnostics);
+            validate::config(&file.value, platform, &file.context, &mut diagnostics);
         }
         if let Some(file) = &profiles {
-            validate::profiles(&file.value, &file.context, &mut diagnostics);
+            validate::profiles(&file.value, platform, &file.context, &mut diagnostics);
         }
         if let Some(file) = &mut dictionary {
             validate::dictionary(&mut file.value, &file.context, &mut diagnostics);
@@ -160,7 +160,7 @@ impl ConfigSet {
                 examples: examples.value,
             },
         };
-        validate::cross(&set, &contexts, &mut diagnostics);
+        validate::cross(&set, platform, &contexts, &mut diagnostics);
 
         let diagnostics = Diagnostics(diagnostics);
         if diagnostics.has_errors() {
@@ -296,7 +296,7 @@ fn read_kind<T: DeserializeOwned + Default>(
 }
 
 macro_rules! parse_one {
-    ($(#[$doc:meta])* $name:ident, $ty:ty, $kind:expr, $validate:path) => {
+    ($(#[$doc:meta])* $name:ident, $ty:ty, $kind:expr, $validate:expr) => {
         $(#[$doc])*
         pub fn $name(path: &Path, text: &str) -> Result<Loaded<$ty>, Diagnostics> {
             let mut file = read_typed::<$ty>($kind, path, text).map_err(Diagnostics)?;
@@ -316,12 +316,15 @@ macro_rules! parse_one {
 }
 
 parse_one!(
-    /// `config.yaml` 하나만 읽고 그 파일 안에서 검증한다.
-    parse_config, Config, FileKind::Config, validate::config
+    /// `config.yaml` 하나만 읽고 그 파일 안에서 검증한다. 규칙은 빌드 대상 OS(`Platform::current`)의 것이다.
+    parse_config, Config, FileKind::Config,
+    |c: &mut Config, context, out| validate::config(c, Platform::current(), context, out)
 );
 parse_one!(
-    /// `profiles.yaml` 하나만 읽고 그 파일 안에서 검증한다(제공자·스타일 참조는 보지 않는다).
-    parse_profiles, ProfilesFile, FileKind::Profiles, validate::profiles
+    /// `profiles.yaml` 하나만 읽고 그 파일 안에서 검증한다(제공자·스타일 참조는 보지 않는다). 규칙은 빌드 대상 OS
+    /// (`Platform::current`)의 것이다.
+    parse_profiles, ProfilesFile, FileKind::Profiles,
+    |p: &mut ProfilesFile, context, out| validate::profiles(p, Platform::current(), context, out)
 );
 parse_one!(
     /// `dictionary.yaml` 하나만 읽고 검증한다.

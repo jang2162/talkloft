@@ -1,6 +1,6 @@
 # D-72 Android 가 쓰는 공용 FFI 크레이트와 그 경계
 
-- 상태: 제안 (2026-11-26). 사용자 결정(2026-11-26): 2단계([phase2](../guides/plan/phase2.md)) 가운데 iOS·Windows 를 뺀 나머지를 진행한다. D-71 이 정한 순서대로 이 결정은 「2단계 로드맵」 1(코어 확장: UniFFI 바인딩, 데스크톱과 모바일 결과가 같은지 평가로 확인)을 Android 에 대해 정한다. 아래 「사용자 결정 필요」의 다섯 자리는 아직 고르지 않았고, 본문은 작성자 추천 쪽으로 쓰였다. 나머지는 작성자 판단이다.
+- 상태: 확정 (2026-11-26). 사용자 결정: 2단계([phase2](../guides/plan/phase2.md)) 가운데 iOS·Windows 를 뺀 나머지를 진행하고, D-71 이 정한 순서대로 「2단계 로드맵」 1(코어 확장: UniFFI 바인딩, 데스크톱과 모바일 결과가 같은지 평가로 확인)을 Android 에 대해 정한다. 제안에서 갈리던 다섯 자리는 모두 작성자 추천대로 정했다 — runtime 의 호스트 중립 부분을 새 크레이트 `talkloft-host` 로 뗌, Android VAD 는 데스크톱과 같은 Silero(ONNX Runtime Android, 올리지 못하면 Earshot), Android 기기 안 로컬 STT 는 이번 범위 밖(조건부 작업 G), 켜져 있으면 WorkManager 15분 주기 동기화(네트워크 조건), JDK·Kotlin 을 개발 도구에 더하고 JVM 바인딩 시험을 CI 에 둠(아래 「사용자 결정」). 나머지는 작성자 판단이다. [D-21](d-21-workspace.md)(크레이트 둘을 더함), [D-08](d-08-provider-interface.md)(UniFFI 세션 겉면), [D-24](d-24-logging.md)(FFI 너머의 내용 보호), [D-71](d-71-self-hosted-sync.md)(공용 FFI 크레이트의 이름·범위, runtime 몫 가운데 OS 를 모르는 부분은 host 에)을 보완한다.
 - 원본: [phase2](../guides/plan/phase2.md) 「2단계 아키텍처」·「서버 역할과 배치」·「모바일」·「보안과 프라이버시」·「2단계 로드맵」, [D-71](d-71-self-hosted-sync.md) 「모바일(Android) 경계」·「다음 결정에 넘김」, [D-21](d-21-workspace.md)·[저장소와 크레이트 구조](../guides/design/workspace.md)(core 는 OS·UI·네트워크를 모른다, 의존은 아래로만), [D-08](d-08-provider-interface.md)·[제공자 인터페이스](../guides/design/providers.md) 「2단계에서 바뀌는 것」(UniFFI 로는 trait 이 아니라 세션 단위 API 만), [D-24](d-24-logging.md)·[로그와 진단 정보](../guides/design/logging.md)(`Sensitive<String>`), [D-14](d-14-evaluation.md)·[평가](../guides/design/evaluation.md), [D-40](d-40-defer-windows-support.md)(Windows 보류).
 - 설계: `docs/guides/design/ffi.md` 는 작업 B 가 새로 쓴다. 그때까지 이 문서의 「결정」이 설계 초안이다.
 
@@ -60,10 +60,10 @@ flowchart TB
 ```
 
 - **`talkloft-ffi`(새, `crates/ffi/`)** 가 Kotlin 에 내보내는 유일한 크레이트다. `crate-type = ["cdylib", "staticlib", "lib"]` 로 Android 에는 `libtalkloft_ffi.so` 하나가 나간다(`staticlib` 은 나중의 iOS 용, `lib` 은 Rust 시험용). 동기화만 따로 내보내는 크레이트를 두지 않는다(D-71).
-- **`talkloft-host`(새, `crates/host/`)** 는 runtime 에서 호스트 중립인 부분을 떼어 담는다: 설정 DB 를 열고 쓰는 경로와 실행 중 설정 교체(D-27), 조립(`Assembly` 가운데 원격 STT·LLM 체인, 사전·프로필·프롬프트), 이 기기 ID, `SecretStore` trait 과 메모리 구현, 동기화를 언제 돌릴지 묻는 쪽이 부르는 진입점(`sync_now`)과 받은 값을 쓰기 경로로 얹기·보류·변경 기록 `sync`(D-71 작업 C 의 runtime 몫 가운데 OS 를 모르는 부분). host 는 데이터 폴더를 **값으로 받는다** — 위치를 OS 로 정하는 일(`paths::data_dir`)은 runtime 에 남는다. host 에는 cpal·transcribe-cpp·keyring·Tauri·파일 로그 appender 가 없다(금지 의존 검사에 더한다). 이렇게 나누는 것은 「사용자 결정 필요」 1 이다.
+- **`talkloft-host`(새, `crates/host/`)** 는 runtime 에서 호스트 중립인 부분을 떼어 담는다: 설정 DB 를 열고 쓰는 경로와 실행 중 설정 교체(D-27), 조립(`Assembly` 가운데 원격 STT·LLM 체인, 사전·프로필·프롬프트), 이 기기 ID, `SecretStore` trait 과 메모리 구현, 동기화를 언제 돌릴지 묻는 쪽이 부르는 진입점(`sync_now`)과 받은 값을 쓰기 경로로 얹기·보류·변경 기록 `sync`(D-71 작업 C 의 runtime 몫 가운데 OS 를 모르는 부분). host 는 데이터 폴더를 **값으로 받는다** — 위치를 OS 로 정하는 일(`paths::data_dir`)은 runtime 에 남는다. host 에는 cpal·transcribe-cpp·keyring·Tauri·파일 로그 appender 가 없다(금지 의존 검사에 더한다). (사용자 결정 1)
 - runtime 은 host 위에 데스크톱 것만 얹는다: keyring `SecretStore`, 데이터 폴더 위치, 파일 로그와 진단 정보 내보내기, 녹음(cpal), 로컬 STT(엔진 워커)와 모델 관리, 보관 오디오. 앱·CLI 는 지금처럼 runtime 을 쓰고 동작은 바뀌지 않는다.
 - **`talkloft-audio` 의 cpal 은 `capture` 기능(기본 켜짐) 뒤로 옮긴다.** ffi 는 `default-features = false` 로 조각 나누기(`ChunkSegmenter`)·리샘플링·VAD 만 쓴다. audio 는 바뀌는 의존이 cpal 하나라 크레이트를 나누지 않고 기능으로 가른다.
-- ffi 가 쓰지 않는 것: `talkloft-platform`(단축키·포커스 앱·선택 텍스트 읽기·붙여넣기·권한, 데스크톱 셸 전용), `talkloft-engine`(로컬 STT, 「사용자 결정 필요」 3), `talkloft-mcp`, `talkloft-eval` 의 실행기(시험에서만 쓴다, 아래 「결과가 같은지」), Tauri.
+- ffi 가 쓰지 않는 것: `talkloft-platform`(단축키·포커스 앱·선택 텍스트 읽기·붙여넣기·권한, 데스크톱 셸 전용), `talkloft-engine`(로컬 STT, 사용자 결정 3: 이번 범위 밖), `talkloft-mcp`, `talkloft-eval` 의 실행기(시험에서만 쓴다, 아래 「결과가 같은지」), Tauri.
 
 ### 무엇을 내보내는가
 
@@ -139,8 +139,8 @@ sequenceDiagram
 ```
 
 - 세션 안의 일은 데스크톱 녹음 세션과 같은 core 경로(`RecordingSession` → `StreamingTranscriber` → `SttChain` → `Replacer` → `Cleaner` → `LlmChain` → 기록)다. 다른 것은 오디오 출처(cpal 대신 `feed`)와 STT 칸(이 기기 칸 없음)뿐이다.
-- 조각 나누기는 기기에서 한다(VAD 조각 스트리밍, D-30). VAD 는 데스크톱 기본과 같은 Silero 다 — 「사용자 결정 필요」 2.
-- **첫 판의 STT 는 원격뿐이다**: 원격 STT 제공자(OpenAI 전사 API 형식, D-55)와 D-73 이 더할 클라우드 STT. 이 기기 칸이 없으므로 체인이 모두 실패하면 그 발화는 실패이고(데스크톱처럼 이 기기로 폴백하지 않는다), 결과 상태로 알린다. Android 의 기기 안 로컬 STT 는 「사용자 결정 필요」 3.
+- 조각 나누기는 기기에서 한다(VAD 조각 스트리밍, D-30). VAD 는 데스크톱 기본과 같은 Silero 다(사용자 결정 2). ONNX Runtime 을 Android 에 올리지 못하면 Earshot 로 내려가고, 그 대가(조각 경계가 데스크톱 기본과 다름)를 평가 보고에 적는다.
+- **첫 판의 STT 는 원격뿐이다**: 원격 STT 제공자(OpenAI 전사 API 형식, D-55)와 D-73 이 더할 클라우드 STT. 이 기기 칸이 없으므로 체인이 모두 실패하면 그 발화는 실패이고(데스크톱처럼 이 기기로 폴백하지 않는다), 결과 상태로 알린다. Android 의 기기 안 로컬 STT 는 이번 범위 밖이다(사용자 결정 3, 조건부 작업 G).
 - LLM 체인의 끝에는 지금처럼 `raw`(사전 치환까지 한 원문)가 붙는다. LLM 서버에 닿지 않아도 사전 치환한 원문은 입력된다.
 - 프로필 결정 재료는 입력 대상 앱의 패키지 이름(`EditorInfo.packageName`)이다. 데스크톱의 번들 ID 와 같은 자리(`app_id`)에 넣는다. 프로필의 대상 앱 규칙이 Android 패키지를 어떻게 적는지는 D-75 몫이다(아래 「다음 결정에 넘김」).
 - 결과의 입력(붙여넣기)은 호스트가 한다. 데스크톱의 출력 방식(`output_mode`, 읽기 영수증, 클립보드 복원)은 ffi 에 없다. 기록의 입력 결과 칸은 Kotlin 이 `commitText` 결과를 `report_insert(utterance_id, result)` 로 알려 채운다.
@@ -161,7 +161,7 @@ sequenceDiagram
 
 ### 동기화를 Android 에서 돌리는 때
 
-D-71 은 「언제 돌릴지는 호스트가 정한다」고 했다. Android 호스트는 다음 때 `sync_now` 를 부른다(「사용자 결정 필요」 4).
+D-71 은 「언제 돌릴지는 호스트가 정한다」고 했다. Android 호스트는 다음 때 `sync_now` 를 부른다(사용자 결정 4).
 
 - IME 가 뜰 때(데스크톱의 「앱 시작」에 해당, 마지막 동기화에서 1분이 지났을 때만), 앱의 설정 화면을 열 때, 「지금 동기화」, 동기화 몫의 설정이 바뀐 5초 뒤(앱 프로세스가 살아 있을 때만).
 - 켜져 있으면 **WorkManager 의 주기 작업 15분**(WorkManager 가 허락하는 가장 짧은 주기다), 조건은 「네트워크 연결됨」. Doze·제조사 백그라운드 제한이 이 주기를 미룰 수 있다 — 다른 기기의 변경이 15분보다 늦게 올 수 있다는 것을 동기화 화면에 적는다(D-75).
@@ -178,7 +178,7 @@ phase2 의 「MVP 평가 세트로 데스크톱과 모바일 결과가 같은지
 
 | 층 | 무엇을 | 같다의 기준 | 어디서 |
 | --- | --- | --- | --- |
-| 결정적 단계 | 매니페스트(`eval/manifest.yaml`, 저장소에 있음)의 `verbatim` 을 STT 결과로 주는 가짜 STT → 사전 치환 → 프롬프트 조립(`prompt_version` 내용 주소) → `expected` 를 주는 가짜 LLM → 출력 검사 판정 → 최종 글 | **글자·해시·판정 모두 같음.** core 를 직접 부른 결과와 ffi 겉면으로 부른 결과를 비교한다 | 호스트 CI(Rust 시험), 그리고 Kotlin/JVM 호스트 시험(「사용자 결정 필요」 5) |
+| 결정적 단계 | 매니페스트(`eval/manifest.yaml`, 저장소에 있음)의 `verbatim` 을 STT 결과로 주는 가짜 STT → 사전 치환 → 프롬프트 조립(`prompt_version` 내용 주소) → `expected` 를 주는 가짜 LLM → 출력 검사 판정 → 최종 글 | **글자·해시·판정 모두 같음.** core 를 직접 부른 결과와 ffi 겉면으로 부른 결과를 비교한다 | 호스트 CI(Rust 시험), 그리고 Kotlin/JVM 호스트 시험(사용자 결정 5) |
 | 조각 나누기 | 같은 PCM(공개 음성 파일: 엔진 연기 시험의 transcribe.cpp 예제 음성)을 `feed` 로 넣은 조각 경계·약한 조각 판정 | **같음**이 목표. Android(arm64·ONNX Runtime Android)와 macOS 의 부동소수 차이로 갈리면 VAD 프레임 하나(30 ms) 안인지 보고 「확인할 것」으로 다시 본다 | 호스트 CI(aarch64 macOS), 기기(작업 F) |
 | 모델 단계 | 개인 평가 세트(오디오는 저장소에 없음)를 같은 원격 STT·LLM 서버로 데스크톱 `talkloft eval` 과 Android 기기 실행기에서 돌린 지표(CER, 용어 정확도, 출력 검사 실패율, 꼬리 지연) | **데스크톱 두 번 실행 사이의 차이 안.** 먼저 데스크톱을 두 번 돌려 실행 사이 폭을 재고, Android 결과가 그 폭 안이면 같다. 꼬리 지연은 망이 달라 따로 적고 판정하지 않는다 | 로컬만(작업 F), 결과 요약을 `eval/reports/` 에 커밋 |
 
@@ -195,17 +195,17 @@ phase2 의 「MVP 평가 세트로 데스크톱과 모바일 결과가 같은지
 - 릴리스 `.so` 는 `strip` 하고 크기를 CI 출력에 적는다. 크기 목표는 두지 않고 작업 E 의 첫 값으로 「확인할 것」을 연다.
 - 생성된 Kotlin 바인딩은 **커밋한다**(`crates/ffi/bindings/kotlin/`, 패키지 `dev.talkloft.ffi`). 데스크톱의 `bindings.ts` 처럼 CI 가 생성 명령 뒤 `git diff --exit-code` 로 커밋본과 같은지 본다. Rust 의 문서 주석도 생성 파일에 들어가므로, 주석만 고쳐도 다시 생성해 함께 커밋한다(workspace.md 「데스크톱 UI」의 2026-11-13 교훈과 같다). Android 앱(D-75)은 이 폴더를 Gradle 소스로 가져다 쓴다.
 
-## 사용자 결정 필요
+## 사용자 결정
 
-다섯 자리를 골라야 한다. 본문은 추천 쪽으로 쓰였다.
+다섯 자리를 사용자가 골랐다(2026-11-26, 모두 작성자 추천). 본문은 고른 쪽으로 쓰였고, 여기에는 고르지 않은 쪽과 고른 까닭만 남긴다.
 
-| # | 자리 | 선택지 | 작성자 추천 | 까닭 |
+| # | 자리 | 고른 것 | 고르지 않은 것 | 까닭 |
 | --- | --- | --- | --- | --- |
-| 1 | runtime 을 Android 에 맞게 어떻게 나누는가 | A. 호스트 중립 부분을 새 크레이트 `talkloft-host` 로 떼고 runtime 은 그 위에 데스크톱 것만 얹음 / B. runtime 하나에 cargo 기능(`desktop`: audio capture·engine·keyring·파일 로그)을 두고 ffi 는 기능을 끄고 씀 / C. ffi 가 조립·설정 쓰기 경로를 따로 씀 | **A** | B 는 크레이트가 그대로라 옮기는 코드가 적지만, `cargo test --workspace` 는 기능을 합쳐 빌드하므로 ffi 가 데스크톱 기능 없이 컴파일되는지를 워크스페이스 시험이 보지 못하고, 금지 의존 검사도 크레이트 단위로 걸 수 없다. C 는 설정 쓰기 경로(D-27)와 동기화 얹기가 두 벌이 되어 「같은 결과」를 깬다. A 의 대가는 runtime 코드를 옮기는 작업 하나(작업 A)다 |
-| 2 | Android 의 조각 나누기(VAD) | A. 데스크톱 기본과 같은 Silero(ONNX Runtime Android 라이브러리를 앱에 넣음) / B. Earshot(순수 Rust, 데스크톱 기본과 다름) / C. 기기에서 조각을 나누지 않고 녹음이 끝난 뒤 한 번에 보냄 | **A** | 같은 VAD 여야 같은 조각, 같은 STT 입력이 되어 「결과가 같은지」를 볼 수 있다. B 는 앱이 작고 빌드가 쉽지만 조각 경계가 데스크톱과 달라 모델 단계 비교가 VAD 차이를 섞는다. C 는 꼬리 지연이 녹음 길이만큼 늘어 1~2초 목표를 깬다. A 가 ONNX Runtime 을 Android 에 올리지 못하면(작업 C 첫 확인) B 로 내려가고 그 대가를 평가 보고에 적는다 |
-| 3 | Android 기기 안 로컬 STT(phase2 「소형 로컬 STT 선택」) | A. 이번 결정 범위 밖. 원격 STT 만으로 시작하고, 로컬 STT 는 조건부 작업 G 로 남김 / B. 첫 판부터 transcribe-cpp 를 Android 로 빌드해 체인 끝에 이 기기 칸을 둠 | **A** | 데스크톱 엔진은 자기 자신을 워커 프로세스로 다시 띄워 격리하는데(D-21), Android 앱은 실행 파일을 다시 띄울 수 없어 격리 방식(같은 프로세스, 별도 `android:process` 서비스)부터 새로 정해야 한다. 모델 받기·저장 공간·발열도 따로 본다. 모바일 기본은 서버·API(phase2)라 첫 판에 없어도 쓸 수 있다. 대가는 서버·망이 모두 없을 때 받아쓰기가 실패한다는 것이다 |
-| 4 | Android 의 15분 백그라운드 동기화 | A. 켜져 있으면 WorkManager 주기 작업 15분, 네트워크 조건 / B. 백그라운드 주기 없음. IME 가 뜰 때·설정 화면·「지금 동기화」·변경 5초 뒤만 | **A** | D-71 이 정한 「켜져 있으면 15분마다」를 Android 에서도 지킨다. 바뀐 것이 없는 풀은 수백 바이트이고 WorkManager 는 Doze 에 맞춰 묶어 돌린다. B 는 배터리·데이터를 조금 아끼지만 오래 키보드를 열지 않은 휴대폰이 옛 사전으로 받아쓰고, 다른 기기와의 차이가 IME 를 연 순간에 몰린다 |
-| 5 | 호스트 CI 의 Kotlin 시험 | A. JDK·Kotlin 을 개발 도구에 더하고(`mise.toml`), 생성된 Kotlin 바인딩을 JVM 에서 호스트 라이브러리로 부르는 시험을 CI 에 둠 / B. Rust 시험만 두고, Kotlin 쪽 시험은 Android 앱(D-75)이 생길 때 | **A** | UniFFI 가 나르는 자리(한국어 UTF-8, 오류 갈래, 비동기 취소, 객체 수명)는 Rust 시험으로는 보이지 않는다. A 는 에뮬레이터 없이 몇 초 안에 돈다. 대가는 개발 도구에 JDK 가 하나 늘고 CI 잡이 하나 생긴다는 것이다. B 면 D-75 가 앱 화면과 바인딩 결함을 한꺼번에 만난다 |
+| 1 | runtime 을 Android 에 맞게 어떻게 나누는가 | 호스트 중립 부분을 새 크레이트 `talkloft-host` 로 떼고 runtime 은 그 위에 데스크톱 것만 얹음 | runtime 하나에 cargo 기능(`desktop`)을 두고 ffi 는 기능을 끄고 씀, ffi 가 조립·설정 쓰기 경로를 따로 씀 | 기능으로 가르면 `cargo test --workspace` 가 기능을 합쳐 빌드해 ffi 가 데스크톱 기능 없이 컴파일되는지를 워크스페이스 시험이 보지 못하고, 금지 의존 검사도 크레이트 단위로 걸 수 없다. 조립을 따로 쓰면 설정 쓰기 경로(D-27)와 동기화 얹기가 두 벌이 되어 「같은 결과」를 깬다. 대가는 runtime 코드를 옮기는 작업 A 다 |
+| 2 | Android 의 조각 나누기(VAD) | 데스크톱 기본과 같은 Silero(ONNX Runtime Android 라이브러리를 앱에 넣음). 올리지 못하면 Earshot | 처음부터 Earshot, 기기에서 조각을 나누지 않고 녹음이 끝난 뒤 한 번에 보냄 | 같은 VAD 여야 같은 조각, 같은 STT 입력이 되어 「결과가 같은지」를 볼 수 있다. Earshot 은 조각 경계가 데스크톱과 달라 모델 단계 비교에 VAD 차이가 섞인다. 조각을 나누지 않으면 꼬리 지연이 녹음 길이만큼 늘어 1~2초 목표를 깬다 |
+| 3 | Android 기기 안 로컬 STT(phase2 「소형 로컬 STT 선택」) | 이번 결정 범위 밖. 원격 STT 만으로 시작하고 로컬 STT 는 조건부 작업 G | 첫 판부터 transcribe-cpp 를 Android 로 빌드해 체인 끝에 이 기기 칸을 둠 | 데스크톱 엔진은 자기 자신을 워커 프로세스로 다시 띄워 격리하는데(D-21), Android 앱은 실행 파일을 다시 띄울 수 없어 격리 방식부터 새로 정해야 한다. 모델 받기·저장 공간·발열도 따로 본다. 모바일 기본은 서버·API(phase2)다 |
+| 4 | Android 의 15분 백그라운드 동기화 | 켜져 있으면 WorkManager 주기 작업 15분, 네트워크 조건 | 백그라운드 주기 없음(IME 가 뜰 때·설정 화면·「지금 동기화」·변경 5초 뒤만) | D-71 의 「켜져 있으면 15분마다」를 Android 에서도 지킨다. 바뀐 것이 없는 풀은 수백 바이트이고 WorkManager 는 Doze 에 맞춰 묶어 돌린다. 주기가 없으면 오래 키보드를 열지 않은 휴대폰이 옛 사전으로 받아쓴다 |
+| 5 | 호스트 CI 의 Kotlin 시험 | JDK·Kotlin 을 개발 도구(`mise.toml`)에 더하고, 생성된 Kotlin 바인딩을 JVM 에서 호스트 라이브러리로 부르는 시험을 CI 에 둠 | Rust 시험만 두고 Kotlin 쪽 시험은 Android 앱(D-75)이 생길 때 | UniFFI 가 나르는 자리(한국어 UTF-8, 오류 갈래, 비동기 취소, 객체 수명)는 Rust 시험으로는 보이지 않는다. 에뮬레이터 없이 몇 초 안에 돈다. 대가는 개발 도구에 JDK 가 늘고 CI 잡이 하나 생긴다는 것이다 |
 
 ## 근거
 
@@ -233,7 +233,7 @@ phase2 의 「MVP 평가 세트로 데스크톱과 모바일 결과가 같은지
 ## 대가
 
 - runtime 을 둘로 나누는 작업(작업 A)이 데스크톱 코드를 옮긴다. 동작은 그대로여야 하므로 runtime·앱·CLI 시험이 모두 그대로 통과해야 하고, 시험이 덮지 않는 곳(키 상태 읽기 때, 설정 다시 읽기의 키 문제 알림)은 옮긴 뒤 데스크톱에서 한 번 본다.
-- 첫 판의 Android 는 서버나 API 가 없으면 받아쓰지 못한다(「사용자 결정 필요」 3 이 A 일 때). 사전 치환한 원문도 STT 가 있어야 생긴다.
+- 첫 판의 Android 는 서버나 API 가 없으면 받아쓰지 못한다(사용자 결정 3). 사전 치환한 원문도 STT 가 있어야 생긴다.
 - Silero 를 쓰면 ONNX Runtime 이 `.so` 크기에 더해지고(수 MB 수준, 작업 E 가 잰다), `ort` 의 Android 빌드가 데스크톱보다 손이 간다.
 - `keychain:` 이라는 이름이 Android 에서 사실과 다르다. 설정 화면은 참조를 「자세히」 아래에만 보이므로(config.md) 사람이 보는 일은 드물다.
 - 호스트의 결정적 단계 시험이 통과해도 Android 고유의 차이(ONNX Runtime 커널, TLS 검증기, 제조사 Keystore 결함)는 기기 실행(작업 F)에서만 보인다. 그것은 로컬 실행이라 CI 가 회귀를 막지 못한다 — 판을 올릴 때 작업 F 를 다시 돌리는 것을 릴리스 확인 목록에 둔다(D-75).
@@ -246,13 +246,13 @@ phase2 의 「MVP 평가 세트로 데스크톱과 모바일 결과가 같은지
 
 | 작업 | 범위 | 앞선 작업 |
 | --- | --- | --- |
-| A | `talkloft-host` 떼기(「사용자 결정 필요」 1): 설정 DB 쓰기 경로·실행 중 교체·조립(원격 체인·사전·프로필·프롬프트)·기기 ID·`SecretStore` trait 과 메모리 구현을 runtime 에서 옮김, 데이터 폴더를 값으로 받음. runtime 은 host 를 다시 내보내 앱·CLI 코드는 그대로. `talkloft-audio` 의 cpal 을 `capture` 기능 뒤로. 금지 의존 검사에 host(cpal·transcribe-cpp·keyring·Tauri 없음)와 `audio --no-default-features`(cpal 없음)를 더함. workspace.md 의 크레이트 표·의존 그림 갱신. D-71 작업 C 가 아직이면 그 runtime 몫을 host 에 놓도록 순서를 맞춤 | — |
+| A | `talkloft-host` 떼기(사용자 결정 1): 설정 DB 쓰기 경로·실행 중 교체·조립(원격 체인·사전·프로필·프롬프트)·기기 ID·`SecretStore` trait 과 메모리 구현을 runtime 에서 옮김, 데이터 폴더를 값으로 받음. runtime 은 host 를 다시 내보내 앱·CLI 코드는 그대로. `talkloft-audio` 의 cpal 을 `capture` 기능 뒤로. 금지 의존 검사에 host(cpal·transcribe-cpp·keyring·Tauri 없음)와 `audio --no-default-features`(cpal 없음)를 더함. workspace.md 의 크레이트 표·의존 그림 갱신. D-71 작업 C 가 아직이면 그 runtime 몫을 host 에 놓도록 순서를 맞춤 | — |
 | B | `crates/ffi`(`talkloft-ffi`): UniFFI 판 고정과 워크스페이스 안 `uniffi-bindgen`, `TalkloftCore`(열기·설정 읽기·쓰기·API 키 넣기·지우기·키 상태), 콜백 `SecretStore`·`HostInfo`·`LogSink`, `SensitiveText`, `TalkloftError`, Android 기본 설정(config). 생성 Kotlin 커밋과 CI diff 확인, `check-ffi-sensitive.sh`. 설계 문서 `docs/guides/design/ffi.md` | A |
-| C | `DictationSession`: `feed`(리샘플링 → `ChunkSegmenter`) → 원격 STT 체인 → 정리 → 출력 검사 → 기록, `cancel`, `SessionListener`, `report_insert`. 결정적 단계 동등 시험(매니페스트 `verbatim`·`expected` 로, core 직접 호출과 ffi 호출 비교)과 조각 경계 동등 시험(공개 음성 파일). ONNX Runtime Android 라이브러리를 가져오는 단계의 첫 확인(「사용자 결정 필요」 2 의 내려가는 길 포함) | B |
+| C | `DictationSession`: `feed`(리샘플링 → `ChunkSegmenter`) → 원격 STT 체인 → 정리 → 출력 검사 → 기록, `cancel`, `SessionListener`, `report_insert`. 결정적 단계 동등 시험(매니페스트 `verbatim`·`expected` 로, core 직접 호출과 ffi 호출 비교)과 조각 경계 동등 시험(공개 음성 파일). ONNX Runtime Android 라이브러리를 가져오는 단계의 첫 확인(Earshot 로 내려가는 길 포함, 사용자 결정 2) | B |
 | D | 동기화 겉면: 연결·URI 해석·만들기·첫 동기화 미리보기·`sync_now`·상태·기기 목록·해제·연결 끊기. 동기화 키·기기 토큰을 `SecretStore` 에. 메모리 서버(D-71 작업 A 의 전송 trait)로 ffi 를 거친 두 기기 수렴 시험 | B, D-71 A·C |
-| E | Android 빌드와 호스트 Kotlin 시험: `rust-toolchain.toml` 대상, `cargo-ndk`·NDK 판 고정, CI(Linux) Android 빌드 잡(`arm64-v8a`·`x86_64`, strip, 크기 출력), 「사용자 결정 필요」 5 가 A 이면 `mise.toml` 에 JDK·Kotlin 과 JVM 바인딩 시험 잡, Android 에서 `rustls-platform-verifier` 초기화 | B |
+| E | Android 빌드와 호스트 Kotlin 시험: `rust-toolchain.toml` 대상, `cargo-ndk`·NDK 판 고정, CI(Linux) Android 빌드 잡(`arm64-v8a`·`x86_64`, strip, 크기 출력), `mise.toml` 에 JDK·Kotlin 과 JVM 바인딩 시험 잡(사용자 결정 5), Android 에서 `rustls-platform-verifier` 초기화 | B |
 | F | 기기 위 평가 실행기: 계측 시험(instrumented test) 하나가 기기에 올린 평가 WAV 를 실시간 속도로 `feed` 해 `talkloft eval` 과 같은 꼴의 요약을 냄. 데스크톱 두 번 실행의 폭을 먼저 재고 Android 결과와 비교해 `eval/reports/` 에 커밋. 실행 뒤 기기의 오디오를 지움 | C, E |
-| G | (조건부: 「사용자 결정 필요」 3 이 B 이거나, 서버·망 없이 쓰려는 요구가 생길 때) Android 로컬 STT: transcribe-cpp Android 빌드, 격리 방식, 모델 받기·저장 자리, 체인 끝의 이 기기 칸 | C |
+| G | (조건부: 서버·망 없이 쓰려는 요구가 생길 때, 사용자 결정 3) Android 로컬 STT: transcribe-cpp Android 빌드, 격리 방식, 모델 받기·저장 자리, 체인 끝의 이 기기 칸 | C |
 
 ## 다음 결정에 넘김
 
@@ -261,25 +261,24 @@ phase2 의 「MVP 평가 세트로 데스크톱과 모바일 결과가 같은지
 - **D-75 Android IME 앱:** 앱 모듈 배치(`apps/android/`), `minSdk`(26 이상), IME 화면·녹음 흐름·키보드 UX, 마이크 권한, `commitText` 와 입력 결과 보고, 선택 텍스트 맥락(`InputConnection.getSelectedText`), 프로필 대상 앱 규칙에 Android 패키지 이름을 적는 꼴(동기화되는 프로필이 macOS 번들 ID 와 Android 패키지를 함께 가질 수 있어야 하는지), Kotlin `SecretStore`(Keystore) 구현, WorkManager 작업, QR 카메라 읽기(카메라 라이브러리와 바코드 인식기, Google Play 서비스에 기대는지)와 QR 그리기, 동기화 화면, 진단 정보 내보내기, 매니페스트의 백업 규칙.
 - **iOS(범위 밖):** 같은 ffi 로 Swift 바인딩을 만들 수 있게 겉면은 플랫폼 중립으로 둔다. iOS 키보드 확장의 메모리 상한(phase2: 약 30~48 MB)에서 `.so` 와 tokio·SQLite 가 함께 뜨는지, App Group 공유 폴더를 데이터 폴더로 쓰는지는 iOS 결정이 본다.
 
-## 다른 문서에 넣을 문장
+## 다른 문서에 반영한 것
 
-이 결정이 확정되면 다음을 고친다(제안 상태에서는 고치지 않는다).
+확정된 결정 문서(D-08·D-21·D-24·D-71)는 고쳐 쓰지 않고 결정 로그 표의 상태 칸에 「D-72에서 보완」을 붙였다. 설계·계획 문서는 다음을 고쳤다. 두 크레이트는 아직 없으므로 지금 있는 크레이트의 표·그림은 그대로 두고 2단계 절로 따로 적었다 — 작업 A·B 가 크레이트를 만들 때 본 표·그림으로 옮긴다(runtime 줄의 「담는 것」을 host 위의 데스크톱 것으로 바꾸고, audio 줄에 `capture` 기능을 적는다).
 
-- [저장소와 크레이트 구조](../guides/design/workspace.md) 「디렉터리」에 `crates/host/`(`talkloft-host` 호스트 중립 조립·설정 쓰기 경로·동기화 구동)와 `crates/ffi/`(`talkloft-ffi` UniFFI 겉면, Android `.so`)를, 「크레이트 의존 관계」 그림에 `runtime --> host`, `ffi --> host`, `ffi --> audio`, `host --> sync·llm·core·store·config` 를, 크레이트 표에 두 줄을 더한다. runtime 줄의 「담는 것」은 「host 위에 데스크톱 것: keyring, 데이터 폴더 위치, 파일 로그와 진단 정보, 녹음, 로컬 STT 와 모델, 보관 오디오」로 바꾼다. audio 줄에 「cpal 은 `capture` 기능(기본 켜짐)」을 더한다.
-- 같은 문서 「테스트와 CI」 표에 「Android 빌드 | Linux | `cargo ndk` 로 `talkloft-ffi` 를 `arm64-v8a`·`x86_64` 로 빌드만, 크기 출력」과 「FFI 바인딩 | macOS | 생성 Kotlin 일치 확인, `check-ffi-sensitive.sh`, (결정 5 가 A 이면) JVM 바인딩 시험」 줄을, 「금지 의존」 줄에 「host 에 cpal·transcribe-cpp·keyring·Tauri 가 없는지, `audio` 를 기능 없이 빌드하면 cpal 이 없는지」를 더한다.
-- [제공자 인터페이스](../guides/design/providers.md) 「2단계에서 바뀌는 것」 끝 항목을 「UniFFI 로는 trait 이 아니라 세션 단위 API(녹음 시작, 오디오 공급, 종료, 결과)만 노출한다. 겉면은 `talkloft-ffi` 의 `DictationSession` 이다([D-72](../../adr/d-72-android-ffi-boundary.md))」로 바꾼다.
-- [로그와 진단 정보](../guides/design/logging.md) 「구현 규칙」에 「FFI 너머(Kotlin)로 내용을 넘길 때는 레코드의 `String` 필드가 아니라 `SensitiveText` 객체로 넘긴다. 생성된 `data class` 의 `toString` 이 모든 필드를 찍기 때문이다([D-72](../../adr/d-72-android-ffi-boundary.md))」를 더한다.
-- [설정](../guides/design/config.md) 「config.yaml」의 `api_key` 규칙에 「Android 에서 `keychain:<이름>` 은 앱의 Keystore 로 감싼 비밀 저장소의 `<이름>` 항목이고, `env:` 는 늘 없음이다」를, 기본값 설명에 Android 기본(원격 STT 방식, 전역 단축키 없음, 로컬 엔진 칸 없음)을 더한다.
-- [phase2](../guides/plan/phase2.md) 「2단계 로드맵」 1 끝에 「Android 경계와 공용 FFI 크레이트는 [D-72](../../adr/d-72-android-ffi-boundary.md)」를 더한다.
-- 구현 안내 「어기면 안 되는 규칙」 규칙 5(API 키는 보안 저장소에만)에 「Android 는 Keystore 키로 감싼 앱 전용 파일(`noBackupFilesDir`)」을 더한다.
+- [저장소와 크레이트 구조](../guides/design/workspace.md): 「디렉터리」에 `crates/host/`·`crates/ffi/`(2단계 표시), 새 절 「2단계에서 더하는 크레이트」(의존 그림, 두 크레이트의 표, runtime·audio 가 바뀌는 점, Android 대상·`cargo-ndk`·NDK API 수준 26, 생성 Kotlin 커밋), 「테스트와 CI」 표의 「금지 의존」 줄에 host·`audio` 기본 기능 없음 검사, 「Android 빌드」·「FFI 바인딩」 줄.
+- [제공자 인터페이스](../guides/design/providers.md) 「2단계에서 바뀌는 것」 끝 항목: 겉면이 `DictationSession` 이고 Android 첫 판의 STT 는 원격뿐, 통합 처리도 같은 겉면 뒤.
+- [로그와 진단 정보](../guides/design/logging.md) 「구현 규칙」: FFI 너머로는 `SensitiveText` 객체로 넘김(`data class` 의 `toString`), API 키가 건너는 자리, `LogSink`, Android 에서 내용 디버그 모드를 켜지 않음.
+- [설정](../guides/design/config.md) 「config.yaml」의 `api_key` 규칙(Android 의 `keychain:`·`env:`)과 「시작할 때」의 기본 설정(Android 기본, 데스크톱 전용 키, 받은 프로필의 단축키는 검증하지 않음).
+- [phase2](../guides/plan/phase2.md) 「2단계 로드맵」 1: D-72 와 「같다」의 기준.
+- [구현 안내](../guides/implementation-guide.md) 「어기면 안 되는 규칙」 규칙 5: Android 의 보안 저장소.
 
 ## 확인할 것
 
 - UniFFI 의 비동기 내보내기(`async_runtime = "tokio"`)와 콜백 인터페이스를 함께 쓸 때, Kotlin 코루틴 취소가 Rust 쪽 퓨처를 실제로 버리는지와 `DictationSession.cancel()` 뒤 진행 중 HTTP 요청이 끊기는지(작업 C 시험).
 - reqwest(`rustls`)가 Android 에서 시스템 신뢰 저장소를 쓰려면 `rustls-platform-verifier` 의 Android 초기화(JVM·`Context` 넘기기)와 그 Kotlin 구성 요소가 앱에 필요하다. 사용자가 추가한 CA(사설 CA 로 연 동기화 서버)는 Android 의 네트워크 보안 설정이 허락할 때만 믿어진다 — 셀프 호스팅 서버를 사설 CA 로 연 사람에게 무엇을 안내할지(작업 E, D-75).
-- `ort` 가 `aarch64-linux-android`·`x86_64-linux-android` 용 ONNX Runtime 바이너리를 내려받는지, 아니면 ONNX Runtime 의 Android 배포본에서 `.so` 를 가져와야 하는지(작업 C 첫 일). 안 되면 「사용자 결정 필요」 2 는 B 로 내려간다.
+- `ort` 가 `aarch64-linux-android`·`x86_64-linux-android` 용 ONNX Runtime 바이너리를 내려받는지, 아니면 ONNX Runtime 의 Android 배포본에서 `.so` 를 가져와야 하는지(작업 C 첫 일). 안 되면 Earshot 로 내려간다(사용자 결정 2).
 - Silero 조각 경계가 Android(arm64)와 macOS(arm64)에서 같은지, 다르면 몇 프레임인지(작업 C·F).
 - Jetpack Security(`androidx.security:security-crypto`)가 더는 관리되지 않는다는 판단을 작업 B 때 다시 본다. 관리되고 있어도 이 결정은 Keystore 를 직접 쓴다(의존이 적다).
 - `libtalkloft_ffi.so`(+ ONNX Runtime) 크기, 앱 시작 때 `TalkloftCore` 를 여는 시간(설정 DB·기록 DB 열기, 마이그레이션), 저사양 Android 에서 IME 가 뜰 때 동기화가 받아쓰기 시작을 늦추지 않는지(작업 E·F).
 - 데스크톱 두 번 실행 사이의 지표 폭(작업 F 의 기준)이 「같다」 판정에 쓸 만큼 좁은지. 넓으면 같은 STT 캐시를 쓰는 LLM 단계만 비교하는 길을 본다.
-- WorkManager 15분 주기가 Doze·제조사 백그라운드 제한에서 실제로 얼마나 밀리는지(D-75 의 앱 확인, 「사용자 결정 필요」 4 가 A 일 때).
+- WorkManager 15분 주기가 Doze·제조사 백그라운드 제한에서 실제로 얼마나 밀리는지(D-75 의 앱 확인).

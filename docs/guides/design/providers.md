@@ -321,4 +321,4 @@ sequenceDiagram
 - 클라우드 STT(OpenAI 전사 API 형식이 아닌 API), 모델 릴레이 제공자를 추가한다. trait은 그대로 둔다.
 - 여러 원격 서버의 라우팅·상태 확인(프로필마다 다른 원격 서버 포함), 오디오 압축 업로드(Opus).
 - 통합 처리 모드(릴레이가 STT·LLM을 모두 처리)는 STT·LLM 체인 대신 `PipelineProvider` 하나로 대체하는 별도 경로로 둔다.
-- UniFFI로는 trait이 아니라 세션 단위 API(녹음 시작, 오디오 공급, 종료, 결과 이벤트)만 노출한다.
+- UniFFI로는 trait이 아니라 세션 단위 API(녹음 시작, 오디오 공급, 종료, 결과 이벤트)만 노출한다. 겉면은 `talkloft-ffi` 의 `DictationSession` 이다: 호스트가 PCM 을 밀어 넣고(`feed`), 조각 나누기·STT 체인·정리·출력 검사·기록은 데스크톱과 같은 core 경로를 지나 결과 하나를 낸다. Android 첫 판의 STT 는 원격뿐이고(이 기기 칸 없음), 통합 처리(`PipelineProvider`)도 같은 겉면 뒤에서 조립만 바꾼다([D-72](../../adr/d-72-android-ffi-boundary.md)).

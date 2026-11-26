@@ -143,7 +143,7 @@ stats:                     # 통계 대시보드 (D-18)
 - LLM 제공자는 `model`이 필수다. `openai_compatible`은 `base_url`도 필수다.
 - LLM 제공자의 `base_url`은 버전 경로까지 적는다(`.../v1`). `anthropic`은 생략하면 `https://api.anthropic.com/v1`이다.
 - 추론 정도는 선택 필드다(D-29). `effort`(`low`·`medium`·`high`·`xhigh`·`max`)는 `anthropic`에만, `reasoning_effort`(`none`·`minimal`·`low`·`medium`·`high`·`xhigh`·`max`)는 `openai_compatible`에만 쓴다. 다른 종류의 제공자에 쓰면 오류다(보내지 않는 값이 남으면 사람이 추론을 껐다고 믿게 된다). 생략하면 요청에 싣지 않고 모델 기본값으로 돈다. `reasoning_effort`는 서버·모델마다 이 중 일부만 받는다.
-- `api_key` 값은 참조만 허용한다. `keychain:<이름>`은 OS 보안 저장소(서비스 `talkloft`, 계정 `<이름>`), `env:<변수>`는 환경 변수다. 평문 키는 읽기를 거부하고 오류를 낸다. 숫자·불리언 값도 평문으로 본다.
+- `api_key` 값은 참조만 허용한다. `keychain:<이름>`은 OS 보안 저장소(서비스 `talkloft`, 계정 `<이름>`), `env:<변수>`는 환경 변수다. 평문 키는 읽기를 거부하고 오류를 낸다. 숫자·불리언 값도 평문으로 본다. Android(2단계)에서 `keychain:<이름>` 은 앱의 비밀 저장소(Keystore AES 키로 감싼 `noBackupFilesDir` 아래 파일)의 `<이름>` 항목이고, `env:` 는 늘 없음이다([D-72](../../adr/d-72-android-ffi-boundary.md)).
 - 모르는 키라도 이름이 API 키 자리로 보이고(`key`, `*_key`, `*-key`, 이름에 `apikey`·`api_key`·`api-key`·`token`·`secret`·`password`가 든 것) 값이 참조가 아니면 오류다.
 - 체인이나 프로필에서 정의되지 않은 제공자 이름을 쓰면 오류다. 정의만 하고 쓰지 않는 제공자는 허용한다.
 - `raw`는 예약된 이름이다. 제공자 ID로 쓰거나 체인에 적으면 오류다. 같은 제공자가 체인에 두 번 나오면 경고하고 두 번째는 시도하지 않는다.
@@ -261,7 +261,7 @@ replacements:              # 사전 치환, STT 출력에 적용
 
 ### 시작할 때
 
-- runtime이 데이터 폴더의 `settings.db`를 연다. 없으면 만들고, 그 OS의 기본 설정(`crates/config/defaults/`의 YAML, 그 OS의 기본 녹음 키)을 가져오기와 같은 길로 넣는다. 앱 내장 기본값과 같은 값은 저장하지 않는다(아래 「기본 설정」). 이번 실행에서 설정 DB를 새로 만들었는지는 첫 실행 안내가 쓴다(`Runtime::settings_created`, [첫 실행 안내](onboarding.md) 「준비 상태와 다시 실행」).
+- runtime이 데이터 폴더의 `settings.db`를 연다. 없으면 만들고, 그 OS의 기본 설정(`crates/config/defaults/`의 YAML, 그 OS의 기본 녹음 키)을 가져오기와 같은 길로 넣는다. Android(2단계)의 기본 설정은 STT 방식 원격, 전역 단축키 없음, 로컬 엔진 칸 없음이다. 데스크톱 전용 키(단축키, 출력 방식)는 스키마에 남고 Android 에서는 읽기만 하며, 동기화로 받은 프로필의 전용 단축키는 Android 에서 검증 대상이 아니다([D-72](../../adr/d-72-android-ffi-boundary.md)). 앱 내장 기본값과 같은 값은 저장하지 않는다(아래 「기본 설정」). 이번 실행에서 설정 DB를 새로 만들었는지는 첫 실행 안내가 쓴다(`Runtime::settings_created`, [첫 실행 안내](onboarding.md) 「준비 상태와 다시 실행」).
     - 처음 값은 행이 톰스톤까지 하나도 없고 변경 기록도 없는 설정 DB에 넣는다(`SettingsStore::is_empty`). 처음 값 넣기도 쓰기 경로와 같은 검증을 지나는 한 트랜잭션이다. 만들기와 처음 값 넣기 사이에 멈추면 다음 실행이 다시 넣고, 그 실행을 설정 DB를 새로 만든 실행으로 센다.
     - 감시(아래 「다른 프로세스가 쓴 변경」)가 비교할 `data_version`은 행을 읽기 전에 잰다. 그 사이에 다른 프로세스가 커밋하면 다음 감시가 한 번 더 읽을 뿐 놓치지 않는다.
 - 스키마 판이 낮으면 판을 올린다. 올리기 전에 기록 DB와 같은 규칙으로 백업한다([배포](distribution.md) 「버전과 호환」). 판 올리기는 저장된 값의 모양만 바꾸고 뜻은 바꾸지 않는다.

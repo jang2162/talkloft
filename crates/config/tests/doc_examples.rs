@@ -29,6 +29,8 @@ enum Use {
     ProfileFragment,
     /// 한 블록에 파일 여럿이 주석 머리(`# profiles.yaml` 등)로 나뉘어 있다.
     Split(&'static [(&'static str, Use)]),
+    /// 언어 팩 파일(`pack.yaml`, D-76). 팩 로더와 팩 스키마로 읽는다.
+    Pack,
     /// 설정 파일이 아니다. 이유.
     NotConfig(&'static str),
 }
@@ -45,6 +47,7 @@ const EXPECTED: &[(&str, &[Use])] = &[
         ],
     ),
     ("design/hotkeys-profiles.md", &[File(FileKind::Profiles)]),
+    ("design/language-packs.md", &[Pack]),
     ("design/logging.md", &[Fragment(FileKind::Config)]),
     ("design/stats-dashboard.md", &[Fragment(FileKind::Config)]),
     (
@@ -223,6 +226,21 @@ fn check(block: &Block, block_use: Use) -> usize {
                 check(&part, part_use)
             })
             .sum(),
+        Pack => {
+            if let Err(errors) = talkloft_config::packs::parse_pack(Path::new(&label), &block.text)
+            {
+                panic!("{label} (pack): {errors:#?}\n---\n{}", block.text);
+            }
+            let schema = talkloft_config::packs::json_schema();
+            let validator = jsonschema::validator_for(&schema).unwrap();
+            let instance = yaml_to_json(&block.text).unwrap();
+            let errors: Vec<String> = validator
+                .iter_errors(&instance)
+                .map(|e| e.to_string())
+                .collect();
+            assert_eq!(errors, Vec::<String>::new(), "{label}");
+            1
+        }
         NotConfig(reason) => {
             assert!(!reason.is_empty());
             0
@@ -268,9 +286,9 @@ fn design_yaml_examples_are_read_as_written() {
             documents += read;
         }
     }
-    // 보고서의 수와 맞춘다: 블록 15개 중 12개를 읽고(YAML 문서 13개), 3개는 설정이 아니다(변경안 두 블록은 core
-    // 시험 `the_patch_examples_in_the_design_doc_parse` 가 읽는다).
-    assert_eq!((total, read_blocks, documents), (15, 12, 13));
+    // 보고서의 수와 맞춘다: 블록 16개 중 13개를 읽고(YAML 문서 14개, 언어 팩 예시 하나 포함), 3개는 설정이 아니다
+    // (변경안 두 블록은 core 시험 `the_patch_examples_in_the_design_doc_parse` 가 읽는다).
+    assert_eq!((total, read_blocks, documents), (16, 13, 14));
 }
 
 fn config_md(index: usize) -> String {

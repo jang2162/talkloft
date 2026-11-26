@@ -229,7 +229,10 @@ mod tests {
     /// (`Unavailable`, `connect failed`)로 둔다(D-55). `classify_transport` 의 두 분기를 뒤집으면 `Timeout` 이 되어 실패한다.
     #[tokio::test]
     async fn connect_timeout_is_classified_as_connect_not_timeout() {
+        // 프록시를 쓰지 않는다. 환경·시스템 프록시가 있으면 reqwest 는 이름 풀이 대신 프록시에 연결해 이 시험이 프록시의
+        // 상태를 재게 된다(`HTTP_PROXY=http://127.0.0.1:9` 면 연결 거부로 `is_timeout` 이 거짓이다).
         let client = builder(false)
+            .no_proxy()
             .connect_timeout(std::time::Duration::from_millis(50))
             .dns_resolver(NeverResolves)
             .build()

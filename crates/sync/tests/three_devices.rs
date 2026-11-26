@@ -368,6 +368,12 @@ fn run_random(seed: u64, steps: usize) {
     let documents = ["profiles", "prompt_rules", "prompt_styles", "config"];
     let positions = ["V", "W", "X", "g", "k"];
     let (mut rejected, mut overwritten) = (0, 0);
+    // 행마다 어느 기기에서든 쓰인 가장 나중 판. 마지막 수정 우선이면 끝에 남는 판이 이것이다 — 수렴만 보면
+    // 「서버 값이 늘 이긴다」처럼 나중 쓰기를 잃는 규칙도 통과한다.
+    let mut latest: std::collections::BTreeMap<
+        (SettingsTable, String),
+        (i64, talkloft_store::DeviceId),
+    > = std::collections::BTreeMap::new();
 
     for step in 0..steps {
         let i = rng.below(3) as usize;
@@ -378,7 +384,7 @@ fn run_random(seed: u64, steps: usize) {
         match n {
             0..=34 => {
                 let delete = rng.below(4) == 0;
-                match rng.below(4) {
+                let (table, k) = match rng.below(4) {
                     0 => {
                         let k = profiles[rng.below(3) as usize];
                         d.edit(|t| {
@@ -388,6 +394,7 @@ fn run_random(seed: u64, steps: usize) {
                                 t.put_profile(k, pos, &value)
                             }
                         });
+                        (SettingsTable::Profile, k)
                     }
                     1 => {
                         let k = terms[rng.below(5) as usize];
@@ -398,6 +405,7 @@ fn run_random(seed: u64, steps: usize) {
                                 t.put_vocabulary_term(k, pos)
                             }
                         });
+                        (SettingsTable::VocabularyTerm, k)
                     }
                     2 => {
                         let k = replacements[rng.below(3) as usize];
@@ -408,6 +416,7 @@ fn run_random(seed: u64, steps: usize) {
                                 t.put_replacement(k, pos, &value)
                             }
                         });
+                        (SettingsTable::Replacement, k)
                     }
                     _ => {
                         let k = documents[rng.below(4) as usize];
@@ -418,7 +427,13 @@ fn run_random(seed: u64, steps: usize) {
                                 t.put_document(k, &value)
                             }
                         });
+                        (SettingsTable::Document, k)
                     }
+                };
+                if let Some(row) = d.row(table, k) {
+                    let stamp = (row.updated_at.0, row.updated_by);
+                    let slot = latest.entry((table, k.to_owned())).or_insert(stamp);
+                    *slot = (*slot).max(stamp);
                 }
             }
             35..=54 => {
@@ -457,6 +472,18 @@ fn run_random(seed: u64, steps: usize) {
     }
     w.sync_all();
     w.assert_converged();
+    let survived: std::collections::BTreeMap<_, _> = server_rows(&w.server, &w.key)
+        .into_iter()
+        .map(|r| ((r.table, r.key), (r.updated_at, r.updated_by)))
+        .collect();
+    let expected: std::collections::BTreeMap<_, _> = latest
+        .into_iter()
+        .filter(|((table, key), _)| Scope::of(*table, key).is_some())
+        .collect();
+    assert_eq!(
+        survived, expected,
+        "seed {seed}: the latest write of some row was lost"
+    );
     // 흉내가 실제로 겨룸을 만들었는지(거절과 진 변경이 있었는지)도 본다. 없으면 이 시험은 수렴을 보이지 못한다.
     assert!(rejected > 0, "seed {seed}: no push was ever rejected");
     assert!(overwritten > 0, "seed {seed}: no local change ever lost");

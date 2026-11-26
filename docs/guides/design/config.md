@@ -52,7 +52,7 @@ stt:
   default: local           # 이 기기 모델 제공자. 프로필이 지정하지 않을 때 쓴다. mode: local 이면 앱이 켜져 있는 동안 올려 둠
   # mode: local            # local | remote_first | remote_only. 원격 STT를 쓰는 방식, 생략하면 local (D-55)
   # remote: remote         # 원격 STT 제공자 ID(openai_compatible·deepgram·elevenlabs). mode 가 원격을 쓰면 필수
-  language: ko             # null이면 자동 감지
+  # language: ko           # 생략하면 받아쓰기 언어 팩(dictionary.yaml 의 language.primary)을 따름, null이면 자동 감지
   use_vocabulary: true     # dictionary.yaml의 vocabulary를 STT에 전달(Whisper 모델은 받지 않음, D-39)
   idle_unload_s: 120       # 다른 모델을 쓴 뒤 이 시간 동안 안 쓰면 기본 모델로 되돌림(원격을 쓰면 내림)
   providers:
@@ -255,13 +255,35 @@ profiles:
 
 ## dictionary.yaml
 
+새 설정 DB 의 처음 사전은 비어 있다. 용어와 치환은 고른 언어 팩([D-76](../../adr/d-76-language-packs.md))이 읽기 전용 층으로 채운다(아래 「언어 팩」).
+
 ```yaml
 version: 1
+
+# language:                # 받아쓰기 언어(D-76). 생략하면 아래 값이다
+#   primary: ko            # 주 언어 팩 id
+#   mixed: [en]            # 혼용 언어 0~2개, 주 언어 팩의 mixed 칸에 있는 것만
+#   pack_dictionary: true  # false 면 팩의 용어·치환을 쓰지 않는다
+
+vocabulary: []             # 내 용어. 고른 언어 팩의 용어(한국어 팩: React, useEffect, Kubernetes, talkloft)는 여기에 없어도 쓰인다
+
+replacements: []           # 내 치환 규칙. 팩의 치환 규칙 위에 얹히고, 같은 match 면 이것이 이긴다
+```
+
+사용자가 고친 사전의 예(1단계가 처음 값으로 넣던 네 줄은 지금 한국어 팩에 있다. 1단계부터 쓰던 설정 DB 에는 이 줄들이 사용자 행으로 남아 있고, 팩의 같은 항목과 키가 같아 사용자 행이 이긴다):
+
+```yaml
+language:
+  primary: ko
+  mixed: [en]
+  pack_dictionary: true
+  hide:                    # 쓰지 않을 팩 항목의 자연 키
+    vocabulary: [Kubernetes]
+    replacements: ["쿠버(네티스|네티즈)"]
 
 vocabulary:                # STT 용어 힌트(Whisper 제외, D-39)와 LLM 프롬프트에 함께 쓰는 목록, 앞쪽이 우선
   - React
   - useEffect
-  - Kubernetes
   - talkloft
 
 replacements:              # 사전 치환, STT 출력에 적용
@@ -269,9 +291,9 @@ replacements:              # 사전 치환, STT 출력에 적용
     to: React
   - match: 유즈 이펙트
     to: useEffect
-  - match: 쿠버(네티스|네티즈)
-    regex: true
-    to: Kubernetes
+  - match: 디비
+    regex: false
+    to: DB
   - match: 톡 로프트
     to: talkloft
     particles: false       # 기본 true: 뒤에 붙은 조사·「들」·「하다」 활용형을 살려 둔 채 치환
@@ -286,11 +308,12 @@ replacements:              # 사전 치환, STT 출력에 적용
 - 치환 규칙의 키는 `match` 문자열이다. 2단계 동기화는 이 자연 키로 항목을 합친다. 빈 `match`는 오류다. 같은 `match` 규칙이 두 번 나오면 앞의 것만 쓰고 경고한다.
 - `vocabulary`에 같은 용어가 두 번 나오면 경고한다.
 
-언어 팩([D-76](../../adr/d-76-language-packs.md), 작업 B 가 구현하면 이 절의 예시에 키를 더한다):
+언어 팩([D-76](../../adr/d-76-language-packs.md), 작업 B 구현. 형식과 합치는 순서는 [언어 팩](language-packs.md) 「설정과 합친 사전」):
 
 - 사전 몫에 문서 행 `language` 를 둔다: `primary`(주 언어 팩 `id`, 내장 기본값 `ko`), `mixed`(혼용 언어 0~2개, 주 언어 팩의 혼용 칸에 있는 것만, 내장 기본값 `[en]`), `pack_dictionary`(거짓이면 팩의 용어·치환을 쓰지 않음, 기본 참), `hide.vocabulary`·`hide.replacements`(쓰지 않을 팩 항목의 자연 키). 가져오기·내보내기 꼴은 `dictionary.yaml` 맨 위의 `language:` 키다. 프로필은 `language.primary`·`mixed` 만 덮어쓴다.
 - 팩의 용어·치환은 설정 DB 에 쓰지 않는다. 실행 중 설정을 만들 때 읽기 전용 층으로 얹고, 같은 자연 키는 사용자 항목 > 혼용 칸(고른 순서) > 팩 바탕 칸 순서로 앞의 것 하나만 쓴다. 용어 순서는 사용자 → 혼용 칸 → 바탕 칸이다.
-- `stt.language`(기기·프로필)를 생략하면 그 발화의 주 언어 팩 `stt.language` 를 따른다(한국어 팩은 `ko` 라 지금과 같다). `null`(자동 감지)과 명시한 코드는 지금 뜻 그대로다.
+- `stt.language`(기기·프로필)를 생략하면 그 발화의 주 언어 팩 `stt.language` 를 따른다(한국어 팩은 `ko` 라 지금과 같다). `null`(자동 감지)과 명시한 코드는 지금 뜻 그대로다. 그래서 기본 YAML 에는 `stt.language` 줄이 주석으로만 있다(새 설정 DB 에 `ko` 를 사용자 값으로 넣으면 주 언어 팩을 바꿔도 STT 언어가 따라오지 않는다).
+- 검증: `primary` 는 이 기기에 있는 팩이어야 하고(지금은 앱 내장 팩, 가져온 팩은 작업 C), `mixed` 는 2개까지·같은 코드 두 번 없이·주 언어 팩의 `mixed` 칸에 있는 것만이다. 어기면 오류다. 프로필이 `primary` 만 바꾸고 물려받은 `mixed` 가 그 팩에 없으면 프로필의 `language.primary` 에 오류를 낸다(프로필에 `mixed` 를 적어 고친다). `hide` 의 키는 팩에 없어도 오류가 아니다(쓰이지 않을 뿐).
 
 ## 불러오기, 검증, 변경 반영
 
@@ -409,7 +432,8 @@ flowchart LR
 | `talkloft diagnostics export` | 설정 DB → `system.txt`의 STT 줄과 zip의 설정 사본 | 설정 사본 대신 「없음」 |
 | `talkloft models download` | `models.mirrors` | 대체 주소 없음 |
 | `talkloft traces` | 읽지 않는다(기록 DB만) | - |
-| `talkloft prompt show [--profile id] [--layers] [--data-dir <폴더>] [--json]` | 설정 DB(읽기 전용) | 오류 |
+| `talkloft prompt show [--profile id] [--layers] [--pack <id·파일> [--mixed <코드,…>]] [--data-dir <폴더>] [--json]` | 설정 DB(읽기 전용). `--pack` 은 그 팩을 가져오지 않고 이 조립에만 주 언어 팩으로 쓴다(D-76) | 오류 |
+| `talkloft packs list`·`show <id·파일>`·`check <파일…> [--license <SPDX>]`·`test <파일…>`·`schema [--output <파일>]` | 읽지 않는다(앱 내장 팩과 준 팩 파일만, [언어 팩](language-packs.md) 「CLI」) | 그대로 돈다 |
 | `talkloft replay`·`compare [--data-dir <폴더>]` | 설정 DB와 기록 DB(둘 다 읽기 전용)에 변형을 얹는다. 둘 다 쓰지 않고 결과는 `playground/runs/`에 남긴다([플레이그라운드](playground.md) 「CLI」) | 오류(다른 설정으로 돌면 앱과 다른 결과가 된다) |
 | `talkloft settings export --output <폴더> [--only <몫,...>] [--db <파일>] [--json]` | 설정 DB(`--db`면 그 파일) | 오류 |
 | `talkloft settings schema --output <폴더> [--json]` | 읽지 않는다(스키마는 설정 타입에서 만든다. `--data-dir`도 보지 않는다). 몫 파일 자리마다 `<몫>.schema.json`을 쓰고, 같은 이름 파일이 하나라도 있으면 `settings export`처럼 아무것도 쓰지 않는다 | 그대로 돈다 |

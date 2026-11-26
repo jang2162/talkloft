@@ -27,11 +27,11 @@
 | 몫 (`sync_scope.scope`) | 컬렉션과 키 | 처음 켰을 때 |
 | --- | --- | --- |
 | `profiles` | `profile` 전부, `settings_document` 의 `profiles` | 켜짐 |
-| `dictionary` | `vocabulary_term`·`replacement` 전부 | 켜짐 |
+| `dictionary` | `vocabulary_term`·`replacement` 전부, `settings_document` 의 `language`(D-76) | 켜짐 |
 | `prompts` | `settings_document` 의 `prompt_rules`·`prompt_styles`·`prompt_examples` | 켜짐 |
 
 - 문서 `config`(기기 설정, 제공자 정의 포함)와 모르는 문서 이름은 어느 몫에도 들지 않아 올리지도 얹지도 않는다.
-- [D-76](../../adr/d-76-language-packs.md)의 문서 행 `language`(받아쓰기 언어 선택과 팩 항목 끄기)는 사전 몫으로 동기화한다고 정했다. 그 행을 더하는 D-76 작업이 `Scope::of` 에서 `language` 를 `dictionary` 에 넣는다. 그 전까지는 모르는 문서 이름이라 동기화하지 않는다. `language_pack` 표는 동기화하지 않는다.
+- [D-76](../../adr/d-76-language-packs.md)의 문서 행 `language`(받아쓰기 언어 선택과 팩 항목 끄기)는 사전 몫으로 동기화한다. D-76 작업 B 가 `Scope::of` 에서 `language` 를 `dictionary` 에 넣었다(설정 DB 3판). 받은 `language` 가 이 기기에 없는 팩을 고르면 검증 오류라 사전 몫째 보류하고, 이 판이 모르는 키가 있으면 프로필의 모르는 키처럼 「더 새 판」으로 보류한다(host 시험 `a_received_language_pack_missing_here_holds_the_dictionary_scope`·`a_received_language_row_with_a_key_this_app_does_not_know_is_held`). 보류 사유의 화면 문구는 D-76 작업 F. `language_pack` 표는 동기화하지 않는다.
 - 받아쓰기 기록 몫(작업 D)은 기록 DB 의 것이라 아직 없다. 컬렉션을 더하는 판은 그 판으로 올릴 때 받은 순번을 0으로 되돌려 서버의 행을 처음부터 받는다(그 전 판은 모르는 컬렉션을 건너뛰고 순번만 올렸다).
 
 ## 설정 DB (2판)

@@ -1,0 +1,98 @@
+# D-76 작업 B 판단 기록: 언어 팩 설정·합친 사전·CLI
+
+- 날짜: 2026-11-26. 브랜치 `feat/language-packs-b`(시작 커밋 `cd740e4`). 무음 트랙.
+- 원본: [D-76](../../adr/d-76-language-packs.md) 「구현 나누기」 B 줄. 설계: [언어 팩](../../guides/design/language-packs.md) 「설정과 합친 사전」·「CLI」·「트레이스」(이 작업이 더함), [설정](../../guides/design/config.md) 「dictionary.yaml」, [저장소](../../guides/design/storage.md) 「설정 DB」, [동기화](../../guides/design/sync.md) 「동기화 몫」.
+
+## 한 것
+
+- **설정(`talkloft-config`):** `Dictionary::language`(`DictionaryLanguage`: `primary`·`mixed`·`pack_dictionary`·`hide`), `Profile::language`(`ProfileLanguage`: `primary`·`mixed`), `SttConfig::language` 를 `Option<Option<String>>`(생략 = 팩 따름, `null` = 자동 감지)로. 설정 DB 값 `DictionaryValue::language`(문서 행) — 가져오기·내보내기(`dictionary.yaml` 맨 위 `language:`)·합치기(키마다)·미리보기·값 채우기. 검증: 주 언어 팩이 이 기기에 있는가(지금은 내장 팩), 혼용 언어 2개 이하·두 번 없음·그 팩의 `mixed` 칸에 있음, 프로필 쪽도 같다.
+- **합친 사전:** `packs::merge_dictionary`(사용자 > 혼용 칸 > 바탕 칸, `hide`·`pack_dictionary`), `ConfigSet::language_choice`·`resolve_language`·`stt_language`, `ResolvedLanguage`, `PackSource`(`bundled`·`imported`·`file`), `packs::schema_text`.
+- **새 설정 DB 의 처음 사전을 비움:** `defaults/dictionary.yaml` 은 `vocabulary: []`·`replacements: []`(`language` 는 주석), `defaults/config.yaml`·`config.android.yaml` 의 `stt.language: ko` 는 주석. 1단계 처음 사전은 시험 고정 파일 `crates/config/tests/fixtures/phase1-dictionary.yaml` 로 옮겼다.
+- **설정 DB 3판(`talkloft-store`):** `0003_language.sql`(`language_pack` 표). 판 올리기 전 `settings.db.bak-2`(이미 있는 `open_app` 의 백업 규칙 그대로).
+- **동기화:** `Scope::of(Document, "language") = Dictionary`, 사전 몫의 테이블에 `Document`. host `rows.rs` 가 `language` 문서 행을 읽고 쓴다.
+- **조립(`talkloft-host`):** `Assembly` 가 기본과 모든 프로필의 고르기마다 `AssembledLanguage`(합친 사전 + 팩의 붙는 꼴 방식 치환기)를 미리 만든다. `language(profile)`·`replacer(profile)`(서명 바뀜)·`cleaner(profile, source)`·`stt_settings(profile)`(합친 사전 용어, 팩을 따른 언어, `language_pack`).
+- **core:** `Cleaner::for_set`, `Replacer::for_language`, `run_pack_tests`·`PackTestFailure`, `SttSettings::language_pack`·`LanguagePackRef`, 트레이스 `stt_params_json.language_pack`, `layers_json.language`, 플레이그라운드(프롬프트 보기·다시 돌리기·변경안 버전)가 프로필마다 언어를 고른다, `prompt_view_with_language`, 층 목록에 `language`.
+- **CLI:** `talkloft packs list·show·check·test·schema`, `prompt show --pack <id·파일> [--mixed …]`.
+- **부르는 쪽:** 데스크톱 받아쓰기(정리기 두 자리·치환기 두 자리)·플레이그라운드 조립·설정 화면의 STT 언어 표시, runtime 시험, CLI 평가.
+- **문서:** `language-packs.md`(상태, 「설정과 합친 사전」·「기존 사용자와 새 사용자」·코드 표·「CLI」·「트레이스」, YAML 예시 둘), `config.md`(사전 예시를 새 처음 값과 「사용자가 고친 사전의 예」로 나눔, `stt.language` 줄, 검증 문단, CLI 표), `storage.md`·`sync.md`·`playground.md` 의 해당 줄.
+
+## 「기존 사용자의 정리 결과가 바뀌지 않는다」의 근거
+
+D-76 「구현 나누기」 끝 문단대로 `dev` 평가 대신 시험이 근거다.
+
+- config `tests/language.rs` `old_and_new_settings_dbs_merge_to_the_phase1_dictionary`: 옛 설정 DB(1단계 네 줄이 사용자 행)와 새 설정 DB(빈 사전)의 합친 사전이 1단계 사전과 항목·순서까지 같고, 언어 층이 내장 기본값, STT 언어가 `ko` 다(프로필마다).
+- host `src/tests.rs` `old_and_new_settings_dbs_dictate_exactly_like_phase1`: 두 DB 에서 치환 결과(조사·「들」 붙은 꼴 포함), STT 요청의 언어·용어, 프로필마다의 정리 프롬프트 버전 ID 가 1단계 조립(`Replacer::new(1단계 사전)`, `Cleaner::new(…, 1단계 사전, …)` = 내장 언어 층. 작업 A 가 바이트 동일을 시험으로 고정)과 같다.
+- store `version_two_upgrades_to_three_with_a_backup_and_keeps_the_rows`: 2판의 사용자 행이 3판에서 그대로이고 `settings.db.bak-2` 가 2판 스키마다.
+- 앱은 사용자 행을 지우거나 고치지 않는다(D-27). `resolving_never_touches_the_user_rows` 가 합친 사전을 만들어도 설정 값이 그대로인지 본다.
+
+## 브리프에 없던 판단
+
+1. **`language_pack` 표를 이 작업의 3판에 함께 만들었다.** 브리프는 판 올리기만 B 로 두고 표는 C 다(D-76). 표를 C 가 만들면 판을 한 번 더(4판) 올려야 해서, storage.md 가 이미 정한 열(`id` PK, `revision`, `body`, 공통 열)로 지금 만들고 쓰는 일만 C 에 남겼다. 동기화하지 않으므로 `updated_by` 는 없다. C 가 열을 바꿔야 하면 4판이 된다.
+2. **판을 올린 까닭을 마이그레이션 머리에 적었다.** `language` 행은 테이블을 바꾸지 않지만, 2판 앱은 모르는 문서 이름을 「읽지 못함」으로 본다(`rows.rs` 「이 판이 모르는 문서 몫이다」). 판을 올리면 2판 앱이 「더 새 판」으로 알아보고, 동기화 봉투의 `schema` 로 2판 기기가 받은 `language` 행을 보류한다.
+3. **`SttConfig::language` 를 프로필과 같은 `Option<Option<String>>` 으로 바꿨다.** 생략과 `null` 을 갈라야 「생략 = 팩 따름」이 된다. 내장 기본값도 생략이다. 그래서 기본 YAML 의 `stt.language: ko` 를 주석으로 바꿨다 — 그대로 두면 처음 값 넣기가 「내장 기본값과 다르다」며 `ko` 를 사용자 값으로 저장하고, 주 언어 팩을 바꿔도 STT 언어가 따라오지 않는다. 1단계 처음 값 넣기는 그 줄을 걸렀으므로 옛 설정 DB 에도 없다.
+4. **프로필이 `primary` 만 바꾸고 물려받은 `mixed` 가 그 팩에 없으면 프로필의 `language.primary` 에 오류를 낸다.** 「생략 = 사전 몫의 값」 규칙을 그대로 두고, 고칠 곳(그 프로필)을 가리키게 했다. 조용히 `[]` 로 바꾸지 않는다. 설정 화면(작업 C)은 프로필 언어를 바꿀 때 `mixed` 를 함께 쓰면 된다.
+5. **`hide` 는 팩 항목에만 걸린다.** 사용자 항목은 사용자가 지운다. `hide` 의 키가 팩에 없어도 오류가 아니다(D-76 「팩 새 판에서 사라진 항목」).
+6. **`language` 문서의 가져오기 합치기는 최상위 키마다다**(`primary`·`mixed`·`pack_dictionary`·`hide`). 프로필 문서의 `default` 와 같은 규칙이다. `hide` 는 통째로 바뀐다.
+7. **사전 화면·통계는 사용자 사전만 본다.** 데스크톱 사전 화면, ffi 의 사전 보기, `stats` 의 「안 쓰인 규칙」, 플레이그라운드 저장의 용어는 `ConfigSet::dictionary`(사용자 행)를 그대로 쓴다. 팩 항목은 지울 수 없고 `hide` 로 끄는 것이라 「내 사전」과 섞지 않았다. 그래서 **새 설치의 사전 화면은 비어 보인다** — 팩 항목은 적용되지만 「팩에서」 묶음(작업 C)이 생기기 전까지 화면에 없다(아래 「사람이 확인할 것」).
+8. **평가(`talkloft eval`) 한 실행의 치환기는 사전 몫의 고르기다.** 평가 환경의 `replacer()` 는 프로필을 받지 않는다. 프로필마다 다른 팩을 고르는 평가는 작업 D 의 `--pack`·`--mixed` 가 잇는다. 정리기는 프로필마다 `Assembly::cleaner` 다.
+9. **말투 방식(`text.formality`)은 앱 흐름에 넘기지 않았다.** 트레이스·미리보기의 말투 비교는 `ko_speech_levels` 그대로다. 한국어 팩만 있는 동안 결과가 같고, `none` 팩이 생기는 작업 D 가 잇는다.
+10. **`PackSource::File` 을 더했다.** `prompt show --pack` 으로 쓴 팩 파일(가져오지 않음)의 출처다. 작업 D 의 `eval --pack` 도 쓸 수 있다.
+11. **`packs check --license <SPDX>`.** D-76 은 `packs check` 가 라이선스를 본다고만 했다. 가져온 팩의 `license` 는 막지 않는 규칙(D-76 「형식」)과 저장소 팩은 MIT 여야 하는 CI 규칙(작업 E)이 갈려, 기본은 보이기만 하고 `--license MIT` 를 주면 다른 값을 실패로 했다.
+12. **`prompt show --pack` 의 `--mixed` 기본값은 설정(그 프로필)의 혼용 언어 중 그 팩에 있는 것**이다. 한국어 팩을 그대로 주면 지금 프롬프트와 버전이 같다(CLI 시험). `--mixed ""` 는 혼용 없음.
+13. **`prompt show --layers`·MCP `get_prompt` 의 층이 8개에서 9개가 됐다**(`base_template` 다음 `language`, 출처 `language_pack`). 층 목록을 자리로 읽는 에이전트·스킬이 있으면 한 칸 밀린다.
+14. **core 플레이그라운드 시험의 사전은 `pack_dictionary: false` 로 팩 사전을 껐다.** 그 시험들은 사전 한 줄의 치환 수와 프롬프트를 센다. 팩 사전이 얹히는 것은 config·host 시험이 본다.
+15. **`SettingsSource::Fixed` 를 `Box<Settings>` 로 바꿨다.** `DictionaryValue` 에 문서가 늘어 clippy `large_enum_variant` 에 걸렸다.
+
+## 경계를 넘은 곳 (코디네이터 판정 필요)
+
+- **`crates/ffi` 두 줄을 고쳤다.** 브리프는 ffi 를 건드리지 않는다고 했지만, `SttConfig::language` 의 타입이 바뀌어 컴파일되지 않았다. `views.rs` 의 `stt_language` 를 실제 요청 언어(`set.stt_language(None, …)`, 기본이면 `ko`, 자동 감지면 `None` — 옛 값과 같은 뜻)로, `tests.rs` 의 「처음 사전이 비지 않음」을 「비었음」(D-76 새 설정 DB)으로 바꿨다. ffi-c 가 같은 자리를 고치면 늦게 병합되는 쪽이 rebase 한다.
+- **`apps/desktop/src-tauri` 를 고쳤다.** 받아쓰기의 정리기·치환기(`Assembly::cleaner`·`replacer(profile)`), 플레이그라운드 조립(`Cleaner::for_set`), 설정 화면의 STT 언어 표시(실제 요청 언어). 화면 문구·바인딩·UI 는 바꾸지 않았다(Tauri 바인딩 재생성 없음).
+
+## 동기화 게이트(D-71 C `SettingsGate`)
+
+새 행과 새 키를 다루는지 host 시험 셋으로 봤다. 게이트 코드는 고치지 않았다.
+
+| 시험 | 본 것 |
+| --- | --- |
+| `the_language_row_travels_with_the_dictionary_scope` | A 의 `language` 가 B 에 얹히고, B 의 실행 중 STT 용어가 그 고르기를 따르고, 변경 기록 몫이 `dictionary` |
+| `a_received_language_pack_missing_here_holds_the_dictionary_scope` | B 에 없는 팩(`ja`)을 고른 받은 값은 사전 몫째 보류, 사유에 `language.primary` |
+| `a_received_language_row_with_a_key_this_app_does_not_know_is_held` | 이 판이 모르는 `language` 키는 「더 새 판」 보류(프로필의 모르는 키와 같은 길) |
+
+## 검증
+
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`: 통과.
+- `cargo test --workspace --no-fail-fast`: 통과 2162 · 실패 0 · 무시 57.
+- CLI 손 확인: `talkloft packs list`·`show ko --mixed en`·`check packs/ko --license MIT`·`test packs/ko`, `packs schema` 가 `packs/pack.schema.json` 과 같음.
+
+## 구분력 실증
+
+코드를 커밋(`1f966f3`)한 뒤 프로덕션 쪽을 하나씩 되돌려 `--no-fail-fast` 로 돌리고 `git checkout HEAD -- <파일>` 로 복구했다. 끝에 코드 쪽 `git status` 는 깨끗했다.
+
+| 되돌린 것 | 실패한 시험 |
+| --- | --- |
+| 합치기가 사용자와 같은 키의 팩 용어를 빼지 않음 | config `user_entries_win_over_pack_entries_with_the_same_key`, `old_and_new_settings_dbs_merge_to_the_phase1_dictionary` |
+| `hide.replacements` 무시 | `hide_and_pack_dictionary_take_pack_entries_out_but_never_user_entries` |
+| `stt.language` 생략이 팩을 따르지 않음(`None`) | config 넷(`stt_language_falls_back…`, `old_and_new…`, `null_is_a_user_value…`, `unset_keys_are_filled…`), host 둘(`profile_chain_and_stt_settings…`, `old_and_new_settings_dbs_dictate_exactly_like_phase1`) |
+| 프로필 `language` 무시 | `mixed_languages_and_profile_overrides_choose_the_layer`, host `a_profile_language_changes_only_that_profiles_dictionary_and_prompt` |
+| `Scope::of` 에서 `language` 를 뺌 | sync `config_document_is_never_synced`, host 동기화 셋 |
+| 주 언어 팩이 이 기기에 있는지 보지 않음 | `language_choices_are_validated_against_the_packs_on_this_device`, host `a_received_language_pack_missing_here_holds_the_dictionary_scope` |
+| `language` 문서 행을 쓰지 않음(`rows.rs`) | host `the_language_row_travels_with_the_dictionary_scope` |
+| STT 용어를 사용자 사전에서 | host 셋(`a_profile_language…`, `profile_chain…`, `old_and_new…`) |
+| 트레이스에 `language_pack` 을 남기지 않음 | core `the_language_pack_is_recorded_in_stt_params` |
+| `run_pack_tests` 가 늘 통과 | core `pack_tests_report_the_failing_case_and_what_came_out`, CLI `check_fails_on_errors_and_on_a_license_mismatch_and_test_names_the_failing_case` |
+| 3판 마이그레이션을 뺌 | store 여덟(`version_two_upgrades_to_three…`, `tables_match_storage_md`, 판 올리기·백업 시험 여섯) |
+
+## 사람이 확인할 것
+
+- **새 설치의 사전 화면이 빈다**(판단 7). 새 데이터 폴더로 앱을 띄우면 설정 창 「사전」에 항목이 없지만, 「리액트」를 말하면 `React` 로 바뀌어야 한다. 「팩에서」 묶음은 작업 C 다. 화면이 빈 것을 C 전까지 받아들일지 코디네이터가 정한다.
+- 기존 데이터 폴더로 앱을 띄우면 설정 DB 가 3판으로 오르고 `settings.db.bak-2` 가 생기며, 사전 화면은 전과 같은 네 줄이다(실제 데이터 폴더라 에이전트가 하지 않았다).
+
+## 남은 것
+
+- 작업 C: 가져온 팩(`language_pack` 쓰기, 검증이 가져온 팩도 「이 기기에 있는 팩」으로 보게 — 지금 `validate.rs` `language_problems` 와 `ConfigSet::resolve_language` 가 내장 팩만 본다), 설정 화면(받아쓰기 언어·섞어 쓰는 언어·자동 감지 칸, 사전 화면의 「팩에서」), 첫 열기 `changelog`. 언어 문서 한 키를 바꾸는 `Change`(설정 화면용)도 C 가 더한다 — 지금은 가져오기 합치기와 프로필 키 바꾸기로만 쓴다.
+- 작업 D: 말투 방식 `none` 을 트레이스·평가 흐름에 넘기기, `eval --pack`·`--mixed`(`PackSource::File`).
+- 작업 F: 보류 사유(`language.primary`)의 「동기화」 화면 문구.
+
+## 지침 보고
+
+- `AGENTS.md`·구현 안내에는 고칠 것이 없었다. 다만 계약의 「`crates/ffi` 는 건드리지 않는다」는 config 타입을 바꾸는 작업과 부딪힌다. 다음 브리프의 경계 줄에 「config·host 의 공개 타입을 바꿔 ffi 가 컴파일되지 않으면 최소한으로 고치고 보고한다」를 넣으면 같은 판단을 되풀이하지 않는다(자리: 코디네이터 브리프의 「경계」 절).

@@ -29,7 +29,11 @@ tokio = { workspace = true, features = ["rt", "time", "sync"] }
 
 [dev-dependencies]
 rusqlite.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
 wiremock.workspace = true
+# 통합 처리 동등 시험(tests/relay_parity.rs, D-74 작업 D): 실제 릴레이를 라이브러리로 루프백에 띄우고, 평가 매니페스트의
+# `verbatim`·`expected` 를 읽는다. 시험 전용이라 금지 의존 검사(일반 의존만 본다)와 부딪히지 않는다.
+talkloft-relay.workspace = true
+talkloft-eval.workspace = true
 # 설정 감시 시험이 경고 로그를 붙잡는다(settings/tests.rs). 파일 appender 는 쓰지 않는다.
 tracing-subscriber.workspace = true

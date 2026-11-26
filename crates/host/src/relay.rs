@@ -68,7 +68,7 @@ pub fn pipeline_bundle(bundle: &Bundle) -> PipelineBundle {
 
 /// 기기가 같은 묶음으로 만든 정리기. 릴레이(`apps/relay` 세션)와 같은 재료·같은 순서로 만든다 — 그래서 프롬프트 판 ID 가
 /// 같아야 한다(D-74 「결정적 단계가 같은지」). 통합 처리 발화의 기록은 이 프롬프트를 쓴다
-/// (`Trace::set_integrated_prompt(cleaner.prompt()…)`). `source` 는 `prompt_version.source` 이고 판 ID 에는 들지 않는다.
+/// (`Trace::set_integrated_prompt(&cleaner)`). `source` 는 `prompt_version.source` 이고 판 ID 에는 들지 않는다.
 pub fn device_cleaner(bundle: &Bundle, source: PromptVersionSource) -> Cleaner {
     Cleaner::new(
         &bundle.profile,

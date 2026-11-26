@@ -570,8 +570,8 @@ async fn the_device_prompt_is_recorded_and_compared_with_the_relay() {
             Ok(())
         }
     }
-    let device_prompt = cleaner().prompt_arc();
-    let device_id = device_prompt.version_id().as_str().to_owned();
+    let device_cleaner = cleaner();
+    let device_id = device_cleaner.prompt().version_id().as_str().to_owned();
     for (relay_id, warned, skipped) in [
         (device_id.clone(), false, None),
         ("pv-relay".to_owned(), true, None),
@@ -593,7 +593,7 @@ async fn the_device_prompt_is_recorded_and_compared_with_the_relay() {
             .with_writer(move || writer.clone())
             .finish();
         tracing::subscriber::with_default(subscriber, || {
-            trace.set_integrated_prompt(Arc::clone(&device_prompt));
+            trace.set_integrated_prompt(&device_cleaner);
         });
         let logs = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
         assert_eq!(
@@ -641,7 +641,7 @@ async fn the_device_prompt_is_ignored_when_the_relay_did_not_process() {
     relay.open = Step::err(ProviderError::unavailable("down"), 10);
     let (out, _) = record(relay, &stt).await;
     let mut trace = Trace::from_session(out, &Replacer::default(), TraceContext::default());
-    trace.set_integrated_prompt(cleaner().prompt_arc());
+    trace.set_integrated_prompt(&cleaner());
     let row = trace.to_new_utterance(device(), talkloft_store::UtteranceStatus::Inserted);
     assert_eq!(row.fields.prompt_version_id, None);
 }

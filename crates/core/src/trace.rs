@@ -159,14 +159,15 @@ impl Trace {
     }
 
     /// 통합 처리 발화의 프롬프트(D-74 「결정적 단계가 같은지」): 기기가 그 발화의 설정 묶음으로 조립한 프롬프트를 넣는다
-    /// (host 의 `talkloft_host::relay::device_cleaner`). 릴레이가 처리한 발화면 릴레이가 돌려준 판 ID 와 견주어 다르면 두
+    /// (host 의 `talkloft_host::relay::device_cleaner` 의 정리기). 릴레이가 처리한 발화면 릴레이가 돌려준 판 ID 와 견주어 다르면 두
     /// ID 만 담은 `warn` 한 줄을 남기고(릴레이와 앱의 core 판이 어긋난 신호), 릴레이가 정리를 불렀으면 기록의
     /// `prompt_version_id` 열과 `prompt_version` 행은 이 기기의 것이다. 릴레이가 처리하지 않은 발화(단계별, 폴백)에서는
     /// 아무것도 하지 않는다 — 그 발화의 프롬프트는 [`Trace::run_llm`] 이 정한다.
-    pub fn set_integrated_prompt(&mut self, prompt: Arc<AssembledPrompt>) {
+    pub fn set_integrated_prompt(&mut self, cleaner: &Cleaner) {
         let Some(outcome) = self.integrated() else {
             return;
         };
+        let prompt = cleaner.prompt_arc();
         if let Some(relay) = &outcome.trace.prompt_version_id
             && relay != prompt.version_id().as_str()
         {

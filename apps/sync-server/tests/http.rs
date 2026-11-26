@@ -518,6 +518,51 @@ async fn raw(server: &TestServer, path: &str, token: Option<&str>, body: &str) -
     (res.status().as_u16(), res.text().await.unwrap())
 }
 
+/// 서버가 본문을 다 읽기 전에 거절할 요청을 보낸다. 서버는 답(`status`·`code`)을 쓰고 남은 본문을 읽지 않은 채
+/// 연결을 닫으므로, 클라이언트가 아직 본문을 보내는 중이면 커널이 RST 를 보내 답보다 연결 끊김(ECONNRESET·EPIPE)을
+/// 먼저 보게 된다. 둘 다 「읽기 전에 거절됨」으로 인정한다. 서버가 본문을 받아들였는지는 부르는 쪽이 서버 상태로 본다.
+async fn rejected_before_reading(
+    server: &TestServer,
+    path: &str,
+    token: Option<&str>,
+    body: &str,
+    status: u16,
+    code: ErrorCode,
+) {
+    let mut req = reqwest::Client::new()
+        .post(format!("{}{path}", server.url))
+        .header("content-type", "application/json")
+        .body(body.to_owned());
+    if let Some(t) = token {
+        req = req.bearer_auth(t);
+    }
+    let answer = match req.send().await {
+        Ok(res) => Ok((res.status().as_u16(), res.text().await)),
+        Err(e) => Err(e),
+    };
+    match answer {
+        Ok((s, Ok(b))) => assert_eq!((s, error_of(&b).error), (status, code), "{path}"),
+        Ok((_, Err(e))) | Err(e) => assert!(connection_dropped(&e), "{path}: {e:?}"),
+    }
+}
+
+/// 오류 사슬 어딘가에 상대가 연결을 끊었다는 입출력 오류가 있는지.
+fn connection_dropped(e: &reqwest::Error) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(e);
+    while let Some(err) = source {
+        if let Some(io) = err.downcast_ref::<std::io::Error>()
+            && matches!(
+                io.kind(),
+                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
+            )
+        {
+            return true;
+        }
+        source = err.source();
+    }
+    false
+}
+
 fn error_of(body: &str) -> ErrorResponse {
     serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {body}"))
 }
@@ -829,12 +874,18 @@ fn only_authenticated_pushes_may_send_large_bodies() {
         format!(r#"{{"protocol":1,"code":"{padding}","device_id":"D2","device_name":"Mac"}}"#);
     rt.block_on(async {
         for p in [path::CONNECT_INVITE, path::CONNECT_LINK] {
-            let (s, b) = raw(&server, p, None, &connect).await;
-            assert_eq!((s, error_of(&b).error), (413, ErrorCode::TooLarge), "{p}");
+            rejected_before_reading(&server, p, None, &connect, 413, ErrorCode::TooLarge).await;
         }
         let pull = format!(r#"{{"protocol":1,"since":0,"limit":10,"pad":"{padding}"}}"#);
-        let (s, b) = raw(&server, path::PULL, Some(&token), &pull).await;
-        assert_eq!((s, error_of(&b).error), (413, ErrorCode::TooLarge));
+        rejected_before_reading(
+            &server,
+            path::PULL,
+            Some(&token),
+            &pull,
+            413,
+            ErrorCode::TooLarge,
+        )
+        .await;
 
         // 인증된 푸시는 작은 상한의 백 배가 넘는 본문도 받는다(500행 × 봉투 4 KiB).
         let big = PushRequest {
@@ -851,8 +902,23 @@ fn only_authenticated_pushes_may_send_large_bodies() {
         };
         let body = serde_json::to_string(&big).unwrap();
         assert!(body.len() > 100 * MAX_SMALL_BODY_BYTES && body.len() < MAX_PUSH_BODY_BYTES);
-        let (s, _) = raw(&server, path::PUSH, Some("not-a-token"), &body).await;
-        assert_eq!(s, 401);
+        // 틀린 토큰의 큰 푸시는 본문을 읽기 전에 401 이다. 2 MB 를 보내는 도중 연결이 끊길 수 있어 그것도 거절로
+        // 인정하고, 아무것도 저장되지 않았다는 것은 서버 상태(빈 풀)로 본다. 뒤의 500행 푸시가 base 없이 모두
+        // 받아들여지는 것도 같은 증거다.
+        rejected_before_reading(
+            &server,
+            path::PUSH,
+            Some("not-a-token"),
+            &body,
+            401,
+            ErrorCode::Unauthorized,
+        )
+        .await;
+        let empty = r#"{"protocol":1,"since":0,"limit":500}"#;
+        let (s, b) = raw(&server, path::PULL, Some(&token), empty).await;
+        assert_eq!(s, 200, "{b}");
+        let pulled: PullResponse = serde_json::from_str(&b).unwrap();
+        assert!(pulled.rows.is_empty(), "{pulled:?}");
         let (s, b) = raw(&server, path::PUSH, Some(&token), &body).await;
         assert_eq!(s, 200, "{b}");
         let accepted: PushResponse = serde_json::from_str(&b).unwrap();

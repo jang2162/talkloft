@@ -5522,6 +5522,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "talkloft-relay-proto"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "talkloft-runtime"
 version = "0.1.0"
 dependencies = [

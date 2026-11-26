@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/cli", "apps/desktop/src-tauri", "apps/sync-server"]
+members = ["crates/*", "apps/cli", "apps/desktop/src-tauri", "apps/sync-server", "apps/relay"]
 
 [workspace.package]
 version = "0.1.0"
@@ -138,6 +138,11 @@ zeroize = { version = "1.8", features = ["zeroize_derive"] }
 
 # talkloft-sync-server (D-71 작업 B). HTTP 서버. hyper 1 세대라 wiremock·reqwest 와 같은 hyper 를 쓴다.
 axum = "0.8.9"
+
+# talkloft-relay (D-74 작업 C). 세션 열기 본문의 gzip 풀기는 zip 이 이미 쓰는 flate2 판(순수 Rust zlib-rs)이고, 연결
+# URI 의 QR 은 터미널 글자(유니코드 반칸 블록)로만 그린다 — 그림 파일 기능은 끈다.
+flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
+qrcode = { version = "0.14.1", default-features = false }
 
 # talkloft-opus (D-74 작업 B). 순수 Rust Opus 구현이다(C 빌드 없이 Android 두 대상에 교차 빌드된다). 0.1 판은
 # 판마다 인코더 출력이 바뀌므로 정확히 고정한다 — 올리면 평가 캐시가 저절로 갈리도록 `talkloft_opus::ENCODER` 도

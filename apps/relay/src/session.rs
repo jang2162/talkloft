@@ -1,0 +1,648 @@
+//! 통합 처리 세션(D-74 「통합 처리의 계약」). 세션은 메모리에만 있고 `finish`·`cancel` 이나 마지막 요청 뒤
+//! [`SessionSettings::idle`](60초)가 지나면 버린다 — 조각 오디오·글·설정 묶음이 함께 사라진다.
+//!
+//! 처리는 core 코드 그대로다: 조각은 [`StreamingTranscriber`](앞 조각 문맥, 실패한 칸 건너뛰기, 앞 문맥 되풀이 지우기)가
+//! 업스트림 STT 묶음([`SttChain`])으로 전사하고, `finish` 에서 [`Replacer`] 로 치환한 뒤 [`clean_when_ready`] 로
+//! 정리한다(짧은 발화 건너뛰기, 준비 운전 기다림 D-60, 칸마다 출력 검사 D-12, 끝에 `raw`). 받아쓴 글·사전·지시문은
+//! `Sensitive` 로만 지나고 로그에는 ID·수·시간만 남는다.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use talkloft_core::preview::clean_when_ready;
+use talkloft_core::{
+    AttemptOutcome, AudioChunk, CancelToken, ChainEntry, Cleaner, ContextTerms, LlmChain,
+    LlmOutput, PromptVersionSource, ProviderError, Replacer, Sensitive, StreamingTranscriber,
+    SttCapabilities, SttChain, SttProvider, SttRequest, SttResult, SttSettings, TranscriptStatus,
+    async_trait,
+};
+use talkloft_relay_proto::{
+    AttemptRecord, ChunkAck, ChunkRecord, ErrorCode, FinishRequest, OpenSession, OutcomeStatus,
+    OutcomeTrace, PROTOCOL_VERSION, PipelineOutcome, SessionOpened,
+};
+use tokio::time::Instant;
+
+use crate::bundle::{Bundle, BundleError};
+use crate::http::ApiError;
+use crate::upstream::{LlmUpstream, Upstreams};
+
+/// 로그 target. 세션마다 열기·끝 두 줄(내용 없음).
+pub const SESSION_LOG_TARGET: &str = "talkloft_relay::session";
+
+/// 조각 하나에 풀어 낼 오디오의 상한(밀리초). 기기의 조각 상한(`vad.max_chunk_ms`, 기본 12초)에 여유를 둔 판단값이다.
+/// 넘는 조각은 `too_large` 다 — 2 MiB 본문 상한만으로는 낮은 비트율에서 수십 분짜리 PCM 을 풀 수 있다.
+pub const MAX_CHUNK_AUDIO_MS: u64 = 30_000;
+
+#[derive(Clone, Copy, Debug)]
+pub struct SessionSettings {
+    /// 마지막 요청 뒤 이만큼 아무 요청이 없으면 버린다.
+    pub idle: Duration,
+    /// 버릴 세션을 찾는 간격.
+    pub sweep_every: Duration,
+    /// 조각 하나의 오디오 상한(밀리초).
+    pub max_chunk_ms: u64,
+}
+
+impl Default for SessionSettings {
+    fn default() -> Self {
+        Self {
+            idle: Duration::from_secs(talkloft_relay_proto::SESSION_IDLE_SECS),
+            sweep_every: Duration::from_secs(5),
+            max_chunk_ms: MAX_CHUNK_AUDIO_MS,
+        }
+    }
+}
+
+/// 진행 중인 세션들과 준비 운전.
+#[derive(Default)]
+pub struct Sessions {
+    map: Mutex<HashMap<String, Arc<Session>>>,
+    /// LLM 업스트림 ID → 돌고 있는 준비 운전(끝나면 켜지는 토큰). 같은 업스트림에 겹쳐 보내지 않는다(D-54).
+    warming: Arc<Mutex<HashMap<String, CancelToken>>>,
+}
+
+pub struct Session {
+    pub id: String,
+    /// 이 세션을 연 토큰 이름. 다른 토큰은 이 세션에 닿지 못한다(없는 세션처럼 404).
+    pub token: String,
+    last_seen: Mutex<Instant>,
+    cancel: CancelToken,
+    /// 이 세션이 기다릴 준비 운전(정리 체인 맨 앞이 준비 운전 대상일 때).
+    warm: Option<CancelToken>,
+    progress: Arc<Progress>,
+    inner: tokio::sync::Mutex<Inner>,
+}
+
+struct Inner {
+    transcriber: Option<StreamingTranscriber>,
+    /// 받은 순번마다 그때의 답. 같은 순번을 다시 받으면 이것을 그대로 돌려준다.
+    acks: Vec<ChunkAck>,
+    /// 지금까지 받은 오디오 길이(조각 시각을 매긴다).
+    audio_ms: u64,
+    replacer: Replacer,
+    cleaner: Cleaner,
+    llm_chain: LlmChain,
+    /// 연 때의 STT·LLM 업스트림 순서와 꺼졌는지(시도 목록의 `skipped_down`).
+    stt_order: Vec<(String, bool)>,
+    llm_order: Vec<(String, bool)>,
+    finished: bool,
+}
+
+/// 전사를 마친 조각 수와 조각마다 실은 용어 수. STT 칸 하나가 성공할 때마다 한 번 센다(체인은 성공한 칸에서 멈추므로
+/// 조각마다 한 번이다).
+#[derive(Default)]
+struct Progress {
+    transcribed: AtomicU32,
+    vocabulary_sent: Mutex<Vec<u32>>,
+}
+
+impl Progress {
+    fn transcribed(&self) -> u32 {
+        self.transcribed.load(Ordering::SeqCst)
+    }
+
+    fn record(&self, vocabulary_sent: usize) {
+        self.vocabulary_sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(u32::try_from(vocabulary_sent).unwrap_or(u32::MAX));
+        self.transcribed.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// 업스트림 STT 제공자를 감싸 전사를 마친 조각을 센다. 나머지는 그대로 넘긴다.
+struct Counted {
+    inner: Arc<dyn SttProvider>,
+    progress: Arc<Progress>,
+}
+
+#[async_trait]
+impl SttProvider for Counted {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    fn capabilities(&self) -> SttCapabilities {
+        self.inner.capabilities()
+    }
+
+    async fn transcribe(
+        &self,
+        req: SttRequest,
+        cancel: CancelToken,
+    ) -> Result<SttResult, ProviderError> {
+        let sent = self
+            .inner
+            .vocabulary_sent(&req)
+            .unwrap_or(req.vocabulary.len())
+            .min(req.vocabulary.len());
+        let result = self.inner.transcribe(req, cancel).await;
+        if result.is_ok() {
+            self.progress.record(sent);
+        }
+        result
+    }
+
+    fn vocabulary_sent(&self, req: &SttRequest) -> Option<usize> {
+        self.inner.vocabulary_sent(req)
+    }
+}
+
+impl Session {
+    fn touch(&self) {
+        *self
+            .last_seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Instant::now();
+    }
+
+    fn idle_for(&self) -> Duration {
+        self.last_seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .elapsed()
+    }
+
+    fn warming(&self) -> bool {
+        self.warm.as_ref().is_some_and(|done| !done.is_cancelled())
+    }
+}
+
+impl Sessions {
+    pub fn len(&self) -> usize {
+        self.lock().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Session>>> {
+        self.map.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 그 토큰이 연 세션. 없거나 다른 토큰의 것이면 `not_found`.
+    pub fn get(&self, id: &str, token: &str) -> Result<Arc<Session>, ApiError> {
+        self.lock()
+            .get(id)
+            .filter(|s| s.token == token)
+            .cloned()
+            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "no such session"))
+    }
+
+    fn remove(&self, id: &str) -> Option<Arc<Session>> {
+        let session = self.lock().remove(id);
+        if let Some(session) = &session {
+            session.cancel.cancel();
+        }
+        session
+    }
+
+    /// 마지막 요청 뒤 `idle` 이 지난 세션을 버린다. 버린 수.
+    pub fn sweep(&self, idle: Duration) -> usize {
+        let expired: Vec<String> = self
+            .lock()
+            .iter()
+            .filter(|(_, s)| s.idle_for() >= idle)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &expired {
+            if self.remove(id).is_some() {
+                tracing::info!(target: SESSION_LOG_TARGET, session = %id, "session expired");
+            }
+        }
+        expired.len()
+    }
+
+    /// 세션을 연다. 살아 있는 STT 업스트림이 없으면(정리를 하는 프로필이면 LLM 도) `no_upstream` 이다.
+    pub fn open(
+        &self,
+        upstreams: Arc<Upstreams>,
+        token: &str,
+        request: OpenSession,
+    ) -> Result<SessionOpened, ApiError> {
+        let bundle = Bundle::from_wire(&request.bundle).map_err(|e| match e {
+            BundleError::NewerSchema { .. } => ApiError::new(ErrorCode::Schema, e.to_string()),
+            other => ApiError::new(ErrorCode::BadRequest, other.to_string()),
+        })?;
+        let llm_enabled = bundle.profile.llm.enabled;
+        if !upstreams.any_stt_live() {
+            return Err(ApiError::new(ErrorCode::NoUpstream, "no live STT upstream"));
+        }
+        if llm_enabled && upstreams.all_llm_down() {
+            return Err(ApiError::new(ErrorCode::NoUpstream, "no live LLM upstream"));
+        }
+        let progress = Arc::new(Progress::default());
+        let stt_order: Vec<(String, bool)> = upstreams
+            .stt
+            .iter()
+            .map(|u| (u.id.clone(), u.health.is_down()))
+            .collect();
+        let stt_chain = SttChain::new(
+            upstreams
+                .stt
+                .iter()
+                .filter(|u| !u.health.is_down())
+                .map(|u| {
+                    let counted: Arc<dyn SttProvider> = Arc::new(Counted {
+                        inner: Arc::clone(&u.provider),
+                        progress: Arc::clone(&progress),
+                    });
+                    ChainEntry::new(counted, Some(u.timeout))
+                })
+                .collect(),
+        );
+        let live_llm: Vec<&LlmUpstream> = upstreams
+            .llm
+            .iter()
+            .filter(|u| !u.health.is_down())
+            .collect();
+        let llm_order = upstreams
+            .llm
+            .iter()
+            .map(|u| (u.id.clone(), u.health.is_down()))
+            .collect();
+        let llm_chain = LlmChain::new(
+            live_llm
+                .iter()
+                .map(|u| ChainEntry::new(Arc::clone(&u.provider), Some(u.timeout)))
+                .collect(),
+            Duration::from_millis(u64::from(bundle.llm.budget_ms)),
+        );
+        let warm = match live_llm.first() {
+            Some(first) if llm_enabled && first.warmable => Some(self.warm(first)),
+            _ => None,
+        };
+
+        let context_terms = ContextTerms::default();
+        if let Some(selected) = &bundle.selected_text {
+            context_terms.set(talkloft_core::selection::context_terms(selected));
+        }
+        let settings = SttSettings {
+            language: request.utterance.language.clone(),
+            vocabulary: Sensitive::new(if bundle.stt.use_vocabulary {
+                bundle.dictionary.vocabulary.clone()
+            } else {
+                Vec::new()
+            }),
+            context_terms,
+        };
+        let cancel = CancelToken::new();
+        let transcriber =
+            StreamingTranscriber::start(Arc::new(stt_chain), settings, cancel.child());
+        // 릴레이는 프롬프트 판 표(`prompt_version`)를 두지 않으므로 출처는 쓰이지 않는다. 판 ID 는 system 글만으로 정해진다.
+        let cleaner = Cleaner::new(
+            &bundle.profile,
+            &bundle.prompts.to_prompts(),
+            &bundle.dictionary,
+            PromptVersionSource::AppUpdate,
+        )
+        .with_selected_text(bundle.selected_text.clone().map(Sensitive::new));
+        let replacer = Replacer::new(&bundle.dictionary);
+
+        let id = ulid::Ulid::generate().to_string();
+        let session = Arc::new(Session {
+            id: id.clone(),
+            token: token.to_owned(),
+            last_seen: Mutex::new(Instant::now()),
+            cancel,
+            warm,
+            progress,
+            inner: tokio::sync::Mutex::new(Inner {
+                transcriber: Some(transcriber),
+                acks: Vec::new(),
+                audio_ms: 0,
+                replacer,
+                cleaner,
+                llm_chain,
+                stt_order,
+                llm_order,
+                finished: false,
+            }),
+        });
+        let warming = session.warming();
+        self.lock().insert(id.clone(), session);
+        tracing::info!(
+            target: SESSION_LOG_TARGET,
+            session = %id,
+            token = %token,
+            live_stt = upstreams.stt.iter().filter(|u| !u.health.is_down()).count(),
+            live_llm = live_llm.len(),
+            warming,
+            "session opened"
+        );
+        Ok(SessionOpened {
+            protocol: PROTOCOL_VERSION,
+            session_id: id,
+            warming,
+        })
+    }
+
+    /// 준비 운전(D-54): 같은 업스트림의 준비 운전이 돌고 있으면 그것을, 아니면 새로 띄운다. 시간 제한이 없고(D-60) 세션과
+    /// 상관없이 끝까지 둔다 — 올라간 모델은 다음 발화에도 쓰인다. 받아쓴 내용을 담지 않는 고정 요청이다.
+    fn warm(&self, upstream: &LlmUpstream) -> CancelToken {
+        let mut warming = self.warming.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(done) = warming.get(&upstream.id)
+            && !done.is_cancelled()
+        {
+            return done.clone();
+        }
+        let done = CancelToken::new();
+        warming.insert(upstream.id.clone(), done.clone());
+        let provider = Arc::clone(&upstream.provider);
+        let id = upstream.id.clone();
+        let finished = done.clone();
+        tokio::spawn(async move {
+            let started = Instant::now();
+            let result = provider.warm_up(CancelToken::new()).await;
+            let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            match result {
+                Ok(()) => {
+                    tracing::info!(target: SESSION_LOG_TARGET, upstream = %id, elapsed_ms, "warm-up finished")
+                }
+                Err(e) => {
+                    tracing::info!(target: SESSION_LOG_TARGET, upstream = %id, error = %e.kind(), elapsed_ms, "warm-up failed")
+                }
+            }
+            finished.cancel();
+        });
+        done
+    }
+
+    /// 조각 하나. 전사를 기다리지 않고 답한다.
+    pub async fn chunk(
+        &self,
+        session: &Session,
+        n: u32,
+        body: &[u8],
+        max_chunk_ms: u64,
+    ) -> Result<ChunkAck, ApiError> {
+        session.touch();
+        let mut inner = session.inner.lock().await;
+        if inner.finished {
+            return Err(ApiError::new(ErrorCode::NotFound, "no such session"));
+        }
+        let received = u32::try_from(inner.acks.len()).unwrap_or(u32::MAX);
+        if n < received {
+            return Ok(inner.acks[n as usize].clone());
+        }
+        if n > received {
+            return Err(ApiError::new(
+                ErrorCode::BadRequest,
+                format!("chunk {n} arrived before chunk {received}"),
+            ));
+        }
+        let max_samples =
+            usize::try_from(max_chunk_ms * u64::from(talkloft_opus::SAMPLE_RATE) / 1000)
+                .unwrap_or(usize::MAX)
+                + talkloft_opus::FRAME_SAMPLES;
+        let pcm = talkloft_opus::decode(body, max_samples).map_err(|e| match e {
+            talkloft_opus::OpusError::TooLong { .. } => ApiError::new(
+                ErrorCode::TooLarge,
+                format!("a chunk carries at most {max_chunk_ms} ms of audio"),
+            ),
+            _ => ApiError::new(ErrorCode::BadRequest, "the chunk body is not an opus chunk"),
+        })?;
+        let ms = pcm.len() as u64 * 1000 / u64::from(talkloft_opus::SAMPLE_RATE);
+        let start_ms = inner.audio_ms;
+        inner.audio_ms += ms;
+        let Some(transcriber) = inner.transcriber.as_ref() else {
+            return Err(ApiError::new(ErrorCode::NotFound, "no such session"));
+        };
+        transcriber.push(AudioChunk {
+            pcm: Arc::from(pcm),
+            start_ms,
+            end_ms: start_ms + ms,
+            weak: None,
+        });
+        let ack = ChunkAck {
+            protocol: PROTOCOL_VERSION,
+            transcribed: session.progress.transcribed(),
+            warming: session.warming(),
+        };
+        inner.acks.push(ack.clone());
+        Ok(ack)
+    }
+
+    /// 키를 뗐다. 남은 조각 전사 + 치환 + 정리를 기다려 결과 하나를 낸다. 세션은 이것으로 끝난다.
+    pub async fn finish(
+        &self,
+        session: &Session,
+        request: FinishRequest,
+    ) -> Result<PipelineOutcome, ApiError> {
+        session.touch();
+        let mut inner = session.inner.lock().await;
+        if inner.finished {
+            return Err(ApiError::new(ErrorCode::NotFound, "no such session"));
+        }
+        let received = u32::try_from(inner.acks.len()).unwrap_or(u32::MAX);
+        if request.chunks != received {
+            return Err(ApiError::new(
+                ErrorCode::BadRequest,
+                format!(
+                    "the device sent {} chunks; the relay received {received}",
+                    request.chunks
+                ),
+            ));
+        }
+        inner.finished = true;
+        let started = Instant::now();
+        // 발화 예산은 키를 뗀 때부터 잰다. 기기는 보낼 때까지 흐른 시간을 싣는다(두 시계를 맞추지 않는다).
+        let budget_from = started
+            .checked_sub(Duration::from_millis(request.release_age_ms))
+            .unwrap_or(started);
+        let result = self.process(session, &mut inner, budget_from).await;
+        drop(inner);
+        self.remove(&session.id);
+        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        match &result {
+            Ok(outcome) => tracing::info!(
+                target: SESSION_LOG_TARGET,
+                session = %session.id,
+                chunks = received,
+                status = ?outcome.status,
+                llm_upstream = outcome.trace.llm_upstream.as_deref(),
+                elapsed_ms,
+                "session finished"
+            ),
+            Err(e) => tracing::info!(
+                target: SESSION_LOG_TARGET,
+                session = %session.id,
+                chunks = received,
+                error = ?e.code(),
+                elapsed_ms,
+                "session failed"
+            ),
+        }
+        result
+    }
+
+    async fn process(
+        &self,
+        session: &Session,
+        inner: &mut Inner,
+        budget_from: Instant,
+    ) -> Result<PipelineOutcome, ApiError> {
+        let cancelled = || ApiError::new(ErrorCode::NotFound, "the session was cancelled");
+        let transcriber = inner.transcriber.take().ok_or_else(cancelled)?;
+        let transcript = transcriber.finish().await;
+        match transcript.status {
+            TranscriptStatus::Complete => {}
+            TranscriptStatus::Cancelled => return Err(cancelled()),
+            TranscriptStatus::Failed(reason) => {
+                return Err(ApiError::new(
+                    ErrorCode::SttFailed,
+                    format!(
+                        "every STT upstream failed for a chunk ({})",
+                        reason.as_skipped_reason()
+                    ),
+                ));
+            }
+        }
+        let replaced = inner.replacer.apply(&transcript.text);
+        let ready = {
+            let warm = session.warm.clone().filter(|done| !done.is_cancelled());
+            async move {
+                match warm {
+                    Some(done) => {
+                        done.cancelled().await;
+                        true
+                    }
+                    None => false,
+                }
+            }
+        };
+        // 빈 글·짧은 발화·정리 끔(`disabled`)은 이 함수가 건너뛴다 — 앱과 같은 판정이다.
+        let cleaned = clean_when_ready(
+            &inner.llm_chain,
+            &inner.cleaner,
+            &replaced.text,
+            budget_from,
+            &session.cancel,
+            &session.id,
+            ready,
+        )
+        .await;
+        if session.cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+
+        let mut trace = OutcomeTrace {
+            prompt_version_id: Some(inner.cleaner.prompt().version_id().as_str().to_owned()),
+            ..OutcomeTrace::default()
+        };
+        let vocabulary_sent = session
+            .progress
+            .vocabulary_sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        trace.chunks = transcript
+            .chunks
+            .iter()
+            .enumerate()
+            .map(|(i, c)| ChunkRecord {
+                upstream: c.provider.clone(),
+                model: c.model.clone(),
+                stt_ms: c.stt_ms,
+                vocabulary_sent: vocabulary_sent.get(i).copied().unwrap_or(0),
+                text: c.text.expose().clone(),
+            })
+            .collect();
+        for chunk in 0..transcript.chunks.len() {
+            for (id, down) in &inner.stt_order {
+                if *down {
+                    trace
+                        .stt_failed_attempts
+                        .push(skipped_down(Some(chunk), id));
+                    continue;
+                }
+                trace.stt_failed_attempts.extend(
+                    transcript
+                        .failed_attempts
+                        .iter()
+                        .filter(|a| a.chunk == chunk && &a.attempt.provider == id)
+                        .map(|a| record(Some(chunk), &a.attempt)),
+                );
+            }
+        }
+
+        let raw = transcript.text.expose().clone();
+        let replaced_text = replaced.text.expose().clone();
+        let (status, final_text) = if raw.trim().is_empty() {
+            (OutcomeStatus::Empty, String::new())
+        } else if let Some(llm) = &cleaned.llm {
+            for (id, down) in &inner.llm_order {
+                if *down {
+                    trace.llm_attempts.push(skipped_down(None, id));
+                    continue;
+                }
+                trace.llm_attempts.extend(
+                    llm.attempts
+                        .iter()
+                        .filter(|a| &a.provider == id)
+                        .map(|a| record(None, a)),
+                );
+            }
+            trace.llm_ms = Some(llm.elapsed_ms);
+            match &llm.output {
+                LlmOutput::Provider { provider, result } => {
+                    trace.llm_upstream = Some(provider.clone());
+                    trace.llm_model = Some(result.model.clone());
+                    trace.llm_input_tokens = result.input_tokens;
+                    trace.llm_output_tokens = result.output_tokens;
+                    (OutcomeStatus::Ok, result.text.expose().clone())
+                }
+                LlmOutput::Raw { reason, .. } => {
+                    trace.llm_skipped_reason = Some(reason.as_skipped_reason().to_owned());
+                    (OutcomeStatus::Fallback, replaced_text.clone())
+                }
+                LlmOutput::Cancelled => return Err(cancelled()),
+            }
+        } else if let Some(reason) = &cleaned.skipped_reason {
+            trace.llm_skipped_reason = Some(reason.clone());
+            (OutcomeStatus::Ok, replaced_text.clone())
+        } else {
+            return Err(cancelled());
+        };
+        Ok(PipelineOutcome {
+            protocol: PROTOCOL_VERSION,
+            raw_text: raw,
+            replaced_text,
+            final_text,
+            status,
+            trace,
+        })
+    }
+
+    /// 버림(최선 노력). 없는 세션이어도 성공이다.
+    pub fn cancel(&self, id: &str, token: &str) {
+        if self.get(id, token).is_ok() && self.remove(id).is_some() {
+            tracing::info!(target: SESSION_LOG_TARGET, session = %id, "session cancelled");
+        }
+    }
+}
+
+fn skipped_down(chunk: Option<usize>, upstream: &str) -> AttemptRecord {
+    AttemptRecord {
+        chunk: chunk.map(|c| u32::try_from(c).unwrap_or(u32::MAX)),
+        upstream: upstream.to_owned(),
+        outcome: "skipped_down".to_owned(),
+        elapsed_ms: 0,
+    }
+}
+
+fn record(chunk: Option<usize>, attempt: &talkloft_core::Attempt) -> AttemptRecord {
+    AttemptRecord {
+        chunk: chunk.map(|c| u32::try_from(c).unwrap_or(u32::MAX)),
+        upstream: attempt.provider.clone(),
+        outcome: match &attempt.outcome {
+            AttemptOutcome::Succeeded => "ok",
+            other => other.as_str(),
+        }
+        .to_owned(),
+        elapsed_ms: u64::try_from(attempt.elapsed.as_millis()).unwrap_or(u64::MAX),
+    }
+}

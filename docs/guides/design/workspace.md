@@ -167,6 +167,7 @@ flowchart TB
 - `talkloft-audio` 의 cpal 은 `capture` 기능(기본 켜짐) 뒤에 둔다. ffi 는 `default-features = false` 로 조각 나누기·리샘플링·VAD 만 쓴다.
 - Android 대상은 `aarch64-linux-android`·`x86_64-linux-android` 이고 `rust-toolchain.toml` 의 `targets` 에 둔다. 빌드는 `cargo-ndk`(`mise.toml` 이 판 고정), NDK 판은 개발 안내와 CI 에 적고, ffi 의 NDK API 수준은 26 이다.
 - 생성된 Kotlin 바인딩은 커밋한다(`bindings.ts` 와 같은 규칙: Rust 문서 주석만 고쳐도 다시 생성해 함께 커밋한다).
+- 모델 릴레이([D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md), 아직 만들지 않았다): 새 크레이트 `talkloft-relay-proto`(와이어 타입·프로토콜 판·`talkloft-relay:` URI, serde 만)와 `talkloft-opus`(Opus 인코드·디코드·조각 본문 틀, 인코더는 D-74 작업 B 가 고름), 새 실행 파일 `apps/relay`(`talkloft-relay`, axum, 컨테이너 이미지는 동기화 서버와 따로). `apps/relay` 는 core·llm·config·relay-proto·opus 에 의존하고 store·sync·host·runtime 을 모른다. `talkloft-llm` 은 `RelayPipeline`(core `PipelineProvider` 구현)을 위해 relay-proto·opus 를 더하고, 제공자 만들기를 공개 함수로 내어 host 와 릴레이가 같이 쓴다. host 는 설정 묶음·통합 처리 고르기·`PipelineDisclosure` 를 맡는다.
 
 ## 실행 파일
 
@@ -254,7 +255,7 @@ UI 사전(`apps/desktop/ui/src/i18n/`):
 | 전 크레이트 공통 | macOS(Apple Silicon) | `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test --workspace`. `--all-features`는 쓰지 않는다(engine의 `cuda`가 Windows에서 CUDA 툴킷을 요구한다) |
 | 전 크레이트 컴파일 | Windows | 링크하지 않는 `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`만. `cargo test`와 링크(`vulkan-1.lib`를 찾지 못해 실패한다)는 Windows 지원 단계에서 다시 켠다([D-40](../../adr/d-40-defer-windows-support.md)). 빌드 스크립트가 쓰는 Vulkan SDK를 판 고정으로 깐다 |
 | core·config·store·eval | Linux (빠른 확인용) | 위와 같음. OS 연동 크레이트는 제외 |
-| 금지 의존 | Linux | `scripts/check-forbidden-deps.sh`: `cargo tree --target all`(모든 OS 의 일반·빌드 의존)로 core 에 Tauri·reqwest·hyper·cpal·transcribe-cpp·handy-keys·OS API 크레이트·위층 talkloft 크레이트(sync 포함)가, platform 에 Tauri·core 가, sync-proto 에 다른 talkloft 크레이트·암호·HTTP 크레이트가, sync 에 core·Tauri·keyring 이 없는지 본다. 이름으로 고른 목록이라 목록 밖의 크레이트와 시험 전용 의존은 보지 않는다. 새 OS·UI·네트워크·STT 의존을 들이면 목록에도 더한다. 2단계(D-72): host 에 cpal·transcribe-cpp·keyring·Tauri 가 없는지, `audio` 를 기본 기능 없이 빌드하면 cpal 이 없는지도 본다 |
+| 금지 의존 | Linux | `scripts/check-forbidden-deps.sh`: `cargo tree --target all`(모든 OS 의 일반·빌드 의존)로 core 에 Tauri·reqwest·hyper·cpal·transcribe-cpp·handy-keys·OS API 크레이트·위층 talkloft 크레이트(sync 포함)가, platform 에 Tauri·core 가, sync-proto 에 다른 talkloft 크레이트·암호·HTTP 크레이트가, sync 에 core·Tauri·keyring 이 없는지 본다. 이름으로 고른 목록이라 목록 밖의 크레이트와 시험 전용 의존은 보지 않는다. 새 OS·UI·네트워크·STT 의존을 들이면 목록에도 더한다. 2단계(D-72): host 에 cpal·transcribe-cpp·keyring·Tauri 가 없는지, `audio` 를 기본 기능 없이 빌드하면 cpal 이 없는지도 본다. 릴레이(D-74): `apps/relay` 에 store·sync·host·runtime·engine·platform 이, `apps/sync-server` 에 core·relay 크레이트가 없는지 본다 |
 | Android 빌드 (2단계, D-72) | Linux | `cargo ndk` 로 `talkloft-ffi` 를 `arm64-v8a`·`x86_64` 로 빌드만 한다. strip 한 `.so` 크기를 출력한다. 시험은 호스트에서 돈다(에뮬레이터 없음) |
 | FFI 바인딩 (2단계, D-72) | macOS | 생성 Kotlin(`crates/ffi/bindings/kotlin/`)이 커밋본과 같은지(`git diff --exit-code`), `scripts/check-ffi-sensitive.sh`(레코드의 `String` 필드 이름이 내용을 뜻하는 목록에 걸리는지, 이름으로 고른 목록이라 리뷰를 대신하지 않는다), 호스트 라이브러리를 생성 바인딩으로 부르는 JVM 시험(JDK·Kotlin 은 `mise.toml`) |
 | UI | macOS | `pnpm typecheck`, `pnpm lint`, `pnpm test`, tauri-specta 생성 파일 일치 확인(위 「데스크톱 UI」) |

@@ -15,6 +15,8 @@
 | `talkloft-runtime` | 언제 돌릴지, 보안 저장소의 키·토큰, 받은 값의 검증(`ApplyGate` 구현), 변경 기록 `sync` | C |
 | `apps/sync-server` | 아래 「서버 규칙」의 HTTP·SQLite 구현 | B |
 
+모델 릴레이(`talkloft-relay`, [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md))는 동기화 기기가 아니고 동기화 키를 받지 않는다. 통합 처리에 필요한 프로필·사전은 기기가 세션마다 설정 묶음으로 싣는다 — 동기화 서버와 릴레이 사이에는 연결이 없다.
+
 `talkloft-sync` 는 core 를 모르고 타이머가 없다. 플랫폼 기능은 trait 으로 받는다: 지금 시각(`Clock`), 암호용 난수(`RandomSource`). 키와 기기 토큰은 호스트가 보안 저장소에서 꺼내 넘기므로 비밀 저장 trait 은 이 크레이트에 없다. D-71 표는 `sync` 가 `config` 에도 의존한다고 적지만 작업 A 는 config 를 쓰지 않아 의존을 두지 않았다. 받은 값 검증을 이 크레이트에 들일 때 더한다.
 
 ## 몫과 컬렉션

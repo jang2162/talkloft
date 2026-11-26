@@ -66,7 +66,10 @@ fn outcome_json_shape_is_stable() {
     let value = serde_json::to_value(&outcome).unwrap();
     assert_eq!(value["status"], "fallback");
     assert_eq!(value["trace"]["chunks"][0]["vocabulary_sent"], 2);
-    assert_eq!(value["trace"]["stt_failed_attempts"][0]["outcome"], "skipped_down");
+    assert_eq!(
+        value["trace"]["stt_failed_attempts"][0]["outcome"],
+        "skipped_down"
+    );
     let back: PipelineOutcome = serde_json::from_value(value).unwrap();
     assert_eq!(back, outcome);
 }
@@ -147,21 +150,39 @@ fn connect_uri_round_trips() {
 #[test]
 fn connect_uri_refusals_are_classified() {
     let cases = [
-        (format!("talkloft-sync:1:{TOKEN}:https://r"), UriError::Scheme),
-        (format!("talkloft-relay:{TOKEN}:https://r"), UriError::Version),
-        (format!("talkloft-relay:0:{TOKEN}:https://r"), UriError::Version),
+        (
+            format!("talkloft-sync:1:{TOKEN}:https://r"),
+            UriError::Scheme,
+        ),
+        (
+            format!("talkloft-relay:{TOKEN}:https://r"),
+            UriError::Version,
+        ),
+        (
+            format!("talkloft-relay:0:{TOKEN}:https://r"),
+            UriError::Version,
+        ),
         (
             format!("talkloft-relay:2:{TOKEN}:https://r"),
             UriError::NewerVersion(2),
         ),
-        ("talkloft-relay:1:short:https://r".to_owned(), UriError::Token),
+        (
+            "talkloft-relay:1:short:https://r".to_owned(),
+            UriError::Token,
+        ),
         (
             "talkloft-relay:1:has+plus/slash0123456:https://r".to_owned(),
             UriError::Token,
         ),
         (format!("talkloft-relay:1:{TOKEN}"), UriError::Token),
-        (format!("talkloft-relay:1:{TOKEN}:ftp://r"), UriError::BaseUrl),
-        (format!("talkloft-relay:1:{TOKEN}:https://"), UriError::BaseUrl),
+        (
+            format!("talkloft-relay:1:{TOKEN}:ftp://r"),
+            UriError::BaseUrl,
+        ),
+        (
+            format!("talkloft-relay:1:{TOKEN}:https://"),
+            UriError::BaseUrl,
+        ),
         (
             format!("talkloft-relay:1:{TOKEN}:https://user:pw@r"),
             UriError::BaseUrl,

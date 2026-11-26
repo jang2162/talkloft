@@ -1,0 +1,429 @@
+//! 통합 처리 길과 단계별 폴백(D-74 「폴백」). 가짜 릴레이(`FakePipeline`)로 세션 열기·조각·`finish` 실패를 만든다.
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use crate::audio::WeakChunk;
+use crate::chain::{ChainEntry, FallbackReason, LlmChain, SttChain};
+use crate::fakes::{FakeAudio, FakeLlm, FakePipeline, FakeStt, Step};
+use crate::pipeline::{
+    IntegratedPipeline, PipelineBundle, PipelineProvider, PipelineResult, PipelineStart,
+    PipelineStatus, PipelineTimeouts,
+};
+use crate::provider::{ErrorKind, ProviderError};
+use crate::sensitive::Sensitive;
+use crate::session::{RecordingSession, SessionOutput};
+use crate::stt::SttProvider;
+use crate::trace::{Outcome, Trace, TraceContext};
+use crate::transcriber::{SttSettings, TranscriptStatus};
+use crate::{LlmProvider, Replacer};
+
+fn ms(v: u64) -> Duration {
+    Duration::from_millis(v)
+}
+
+/// 0~1초, 1~2.5초, 2.5~3.3초 세 조각.
+fn audio() -> Arc<FakeAudio> {
+    FakeAudio::new(&[(1000, 0, 1000), (1500, 1000, 2500), (800, 2500, 3300)])
+}
+
+fn local_stt() -> Arc<FakeStt> {
+    FakeStt::new(
+        "local",
+        vec![
+            Step::ok("하나", 200),
+            Step::ok("둘", 200),
+            Step::ok("셋", 200),
+        ],
+    )
+}
+
+fn chain(stt: &Arc<FakeStt>) -> Arc<SttChain> {
+    Arc::new(SttChain::new(vec![ChainEntry::new(
+        stt.clone() as Arc<dyn SttProvider>,
+        None,
+    )]))
+}
+
+fn settings() -> SttSettings {
+    SttSettings {
+        language: Some("ko".to_owned()),
+        vocabulary: Sensitive::new(vec!["React".to_owned(), "useEffect".to_owned()]),
+        ..SttSettings::default()
+    }
+}
+
+fn integrated(relay: &Arc<FakePipeline>) -> IntegratedPipeline {
+    IntegratedPipeline {
+        provider: Arc::new(Arc::clone(relay)) as Arc<dyn PipelineProvider>,
+        start: PipelineStart {
+            bundle: PipelineBundle {
+                schema: 1,
+                value: Sensitive::new(serde_json::json!({})),
+            },
+            profile_id: Some("slack".to_owned()),
+            app_id: None,
+            language: Some("ko".to_owned()),
+            started_at_ms: 0,
+        },
+        timeouts: PipelineTimeouts {
+            request: ms(1000),
+            finish: ms(5000),
+        },
+    }
+}
+
+async fn record(relay: FakePipeline, stt: &Arc<FakeStt>) -> (SessionOutput, Arc<FakePipeline>) {
+    record_with(relay, stt, audio()).await
+}
+
+async fn record_with(
+    relay: FakePipeline,
+    stt: &Arc<FakeStt>,
+    audio: Arc<FakeAudio>,
+) -> (SessionOutput, Arc<FakePipeline>) {
+    let relay = Arc::new(relay);
+    let session =
+        RecordingSession::start_integrated(audio, chain(stt), settings(), integrated(&relay));
+    tokio::time::sleep(ms(5000)).await;
+    (session.finish().await, relay)
+}
+
+/// 짧은 발화도 정리하는 정리기(시험 발화는 세 낱말이다).
+fn cleaner() -> crate::cleaner::Cleaner {
+    let mut profile: talkloft_config::Profile =
+        serde_json::from_value(serde_json::json!({ "id": "p" })).unwrap();
+    profile.skip_llm_max_words = 0;
+    crate::cleaner::Cleaner::new(
+        &profile,
+        &talkloft_config::Prompts::default(),
+        &talkloft_config::Dictionary::default(),
+        talkloft_store::PromptVersionSource::UserEdit,
+    )
+}
+
+fn device() -> talkloft_store::DeviceId {
+    let store = talkloft_store::Store::open_in_memory().unwrap();
+    store.register_device("test-host").unwrap().id
+}
+
+fn result(out: &SessionOutput) -> &PipelineResult {
+    &out.pipeline.as_ref().expect("통합 처리 녹음").result
+}
+
+/// 단계별로 처음부터 했는지: 기기 STT 가 세 조각을 모두 받아 이었다.
+fn assert_stepwise_from_the_start(out: &SessionOutput, stt: &Arc<FakeStt>) {
+    assert_eq!(stt.calls(), 3);
+    assert_eq!(out.transcript.status, TranscriptStatus::Complete);
+    assert_eq!(out.transcript.text.expose(), "하나 둘 셋");
+    let spans: Vec<_> = out
+        .transcript
+        .chunks
+        .iter()
+        .map(|c| (c.start_ms, c.provider.as_str()))
+        .collect();
+    assert_eq!(spans, [(0, "local"), (1000, "local"), (2500, "local")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_relay_result_is_used_and_the_device_stt_is_not_called() {
+    let stt = local_stt();
+    let (out, relay) = record(FakePipeline::new(), &stt).await;
+
+    let PipelineResult::Integrated(outcome) = result(&out) else {
+        panic!("{:?}", result(&out));
+    };
+    assert_eq!(outcome.final_text.expose(), "0번 1번 2번.");
+    assert_eq!(stt.calls(), 0);
+    assert_eq!(relay.received(), [0, 1000, 2500]);
+    assert_eq!(relay.cancelled.load(Ordering::SeqCst), 0);
+    assert_eq!(out.transcript.text.expose(), "0번 1번 2번");
+    let chunks: Vec<_> = out
+        .transcript
+        .chunks
+        .iter()
+        .map(|c| {
+            (
+                c.start_ms,
+                c.end_ms,
+                c.text.expose().as_str(),
+                c.context_prompt.as_ref().map(|p| p.expose().clone()),
+                c.provider.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        chunks,
+        [
+            (0, 1000, "0번", None, "gpu"),
+            (1000, 2500, "1번", Some("0번".to_owned()), "gpu"),
+            (2500, 3300, "2번", Some("0번 1번".to_owned()), "gpu"),
+        ]
+    );
+    assert_eq!(out.transcript.vocabulary, ["React"]);
+    assert!(out.has_transcript());
+}
+
+#[tokio::test(start_paused = true)]
+async fn weak_chunks_are_kept_on_the_device_and_not_uploaded() {
+    let stt = local_stt();
+    let quiet = Some(WeakChunk {
+        peak_rms_dbfs: -70.0,
+    });
+    let audio = FakeAudio::with_weak(&[
+        (500, 0, 500, quiet),
+        (1000, 500, 1500, None),
+        (1000, 1500, 2500, None),
+    ]);
+    let (out, relay) = record_with(FakePipeline::new(), &stt, audio).await;
+    assert!(matches!(result(&out), PipelineResult::Integrated(_)));
+    assert_eq!(relay.received(), [500, 1500]);
+    assert_eq!(out.transcript.chunks.len(), 2);
+    assert_eq!(out.transcript.weak_chunks.len(), 1);
+    assert_eq!(out.transcript.weak_chunks[0].start_ms, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_open_failure_transcribes_every_chunk_in_steps() {
+    let stt = local_stt();
+    let relay = FakePipeline {
+        open: Step::err(ProviderError::unavailable("no_upstream"), 10),
+        ..FakePipeline::new()
+    };
+    let (out, relay) = record(relay, &stt).await;
+    assert!(matches!(
+        result(&out),
+        PipelineResult::Fallback(ErrorKind::Unavailable)
+    ));
+    assert_eq!(relay.received(), Vec::<u64>::new());
+    assert_stepwise_from_the_start(&out, &stt);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_open_timeout_falls_back() {
+    let stt = local_stt();
+    let relay = FakePipeline {
+        open: Step::ok("", 60_000),
+        ..FakePipeline::new()
+    };
+    let (out, _) = record(relay, &stt).await;
+    assert!(matches!(
+        result(&out),
+        PipelineResult::Fallback(ErrorKind::Timeout)
+    ));
+    assert_stepwise_from_the_start(&out, &stt);
+}
+
+/// 두째 조각이 시간 제한을 넘기면 릴레이 세션을 버리고, 이미 올린 첫 조각까지 처음부터 단계별로 한다.
+#[tokio::test(start_paused = true)]
+async fn a_chunk_failure_drops_the_session_and_restarts_from_the_first_chunk() {
+    let stt = local_stt();
+    let relay = FakePipeline {
+        chunks: vec![Step::ok("", 5), Step::ok("", 60_000)],
+        ..FakePipeline::new()
+    };
+    let (out, relay) = record(relay, &stt).await;
+    assert!(matches!(
+        result(&out),
+        PipelineResult::Fallback(ErrorKind::Timeout)
+    ));
+    assert_eq!(relay.received(), [0]);
+    assert_eq!(relay.cancelled.load(Ordering::SeqCst), 1);
+    assert_eq!(relay.finished.load(Ordering::SeqCst), 0);
+    assert_stepwise_from_the_start(&out, &stt);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_finish_failure_falls_back_for_each_error_kind() {
+    for (error, kind) in [
+        (
+            ProviderError::unavailable("stt_failed"),
+            ErrorKind::Unavailable,
+        ),
+        (ProviderError::auth("401"), ErrorKind::Auth),
+        (
+            ProviderError::invalid_output("bad body"),
+            ErrorKind::InvalidOutput,
+        ),
+        (ProviderError::Timeout, ErrorKind::Timeout),
+    ] {
+        let stt = local_stt();
+        let relay = FakePipeline {
+            finish: Step::err(error, 100),
+            ..FakePipeline::new()
+        };
+        let (out, relay) = record(relay, &stt).await;
+        assert!(
+            matches!(result(&out), PipelineResult::Fallback(k) if *k == kind),
+            "{kind:?}: {:?}",
+            result(&out)
+        );
+        assert_eq!(relay.cancelled.load(Ordering::SeqCst), 1);
+        assert_stepwise_from_the_start(&out, &stt);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_finish_is_cut_at_the_finish_timeout_and_falls_back() {
+    let stt = local_stt();
+    let relay = FakePipeline {
+        finish: Step::ok("", 60_000),
+        ..FakePipeline::new()
+    };
+    let relay = Arc::new(relay);
+    let session =
+        RecordingSession::start_integrated(audio(), chain(&stt), settings(), integrated(&relay));
+    tokio::time::sleep(ms(5000)).await;
+    let released = tokio::time::Instant::now();
+    let out = session.finish_at(released).await;
+    assert!(matches!(
+        result(&out),
+        PipelineResult::Fallback(ErrorKind::Timeout)
+    ));
+    // `finish` 시간 제한(5초) 뒤 단계별 세 조각(600 ms).
+    assert_eq!(out.stt_tail_ms, 5600);
+    assert_stepwise_from_the_start(&out, &stt);
+}
+
+/// 릴레이가 STT 를 마쳤는데 LLM 이 모두 실패해 `raw` 로 끝난 것은 정상 결과다(규칙 10). 기기는 폴백하지 않는다.
+#[tokio::test(start_paused = true)]
+async fn an_llm_only_failure_in_the_relay_is_not_a_fallback() {
+    let stt = local_stt();
+    let mut raw_end = FakePipeline::outcome_for(3);
+    raw_end.final_text = raw_end.replaced_text.clone();
+    raw_end.status = PipelineStatus::Fallback(FallbackReason::Failed(ErrorKind::Timeout));
+    raw_end.trace.llm_provider = None;
+    raw_end.trace.llm_skipped_reason = Some("fallback_timeout".to_owned());
+    let relay = FakePipeline::new();
+    *relay.outcome.lock().unwrap() = Some(raw_end);
+    let (out, relay) = record(relay, &stt).await;
+    let PipelineResult::Integrated(outcome) = result(&out) else {
+        panic!("{:?}", result(&out));
+    };
+    assert_eq!(outcome.final_text.expose(), "0번 1번 2번");
+    assert_eq!(stt.calls(), 0);
+    assert_eq!(relay.cancelled.load(Ordering::SeqCst), 0);
+}
+
+/// 올린 조각 수와 결과의 조각 수가 다르면 결과를 믿지 않는다.
+#[tokio::test(start_paused = true)]
+async fn an_outcome_with_the_wrong_chunk_count_falls_back() {
+    let stt = local_stt();
+    let relay = FakePipeline::new();
+    *relay.outcome.lock().unwrap() = Some(FakePipeline::outcome_for(2));
+    let (out, _) = record(relay, &stt).await;
+    assert!(matches!(
+        result(&out),
+        PipelineResult::Fallback(ErrorKind::InvalidOutput)
+    ));
+    assert_stepwise_from_the_start(&out, &stt);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_during_recording_does_not_fall_back() {
+    let stt = local_stt();
+    let relay = Arc::new(FakePipeline::new());
+    let session =
+        RecordingSession::start_integrated(audio(), chain(&stt), settings(), integrated(&relay));
+    tokio::time::sleep(ms(1200)).await;
+    session.cancel();
+    let out = session.finish().await;
+    assert!(matches!(result(&out), PipelineResult::Cancelled));
+    assert_eq!(out.transcript.status, TranscriptStatus::Cancelled);
+    assert_eq!(stt.calls(), 0);
+    assert_eq!(relay.cancelled.load(Ordering::SeqCst), 1);
+    assert_eq!(relay.finished.load(Ordering::SeqCst), 0);
+}
+
+/// 구현이 스스로 `Cancelled` 를 내도 폴백하지 않는다.
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_error_from_the_relay_does_not_fall_back() {
+    let stt = local_stt();
+    let relay = FakePipeline {
+        finish: Step::err(ProviderError::Cancelled, 100),
+        ..FakePipeline::new()
+    };
+    let (out, _) = record(relay, &stt).await;
+    assert!(matches!(result(&out), PipelineResult::Cancelled));
+    assert_eq!(out.transcript.status, TranscriptStatus::Cancelled);
+    assert_eq!(stt.calls(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn warming_follows_the_chunk_acks() {
+    let stt = local_stt();
+    let relay = Arc::new(FakePipeline::new());
+    relay.warming.store(true, Ordering::SeqCst);
+    let session =
+        RecordingSession::start_integrated(audio(), chain(&stt), settings(), integrated(&relay));
+    let warming = session.warming().expect("통합 처리");
+    tokio::time::sleep(ms(1200)).await;
+    assert!(*warming.borrow());
+    relay.warming.store(false, Ordering::SeqCst);
+    tokio::time::sleep(ms(1500)).await;
+    assert!(!*warming.borrow());
+    let _ = session.finish().await;
+    assert!(
+        RecordingSession::start(audio(), chain(&local_stt()), settings())
+            .warming()
+            .is_none()
+    );
+}
+
+/// 트레이스: 릴레이가 처리한 발화는 기기에서 다시 정리하지 않고 릴레이의 최종 글을 입력한다. 기록에는 어느 릴레이로
+/// 어떻게 끝났는지가 남는다.
+#[tokio::test(start_paused = true)]
+async fn the_trace_inserts_the_relay_text_without_cleaning_again() {
+    let stt = local_stt();
+    let (out, _) = record(FakePipeline::new(), &stt).await;
+    let mut trace = Trace::from_session(out, &Replacer::default(), TraceContext::default());
+    let llm = FakeLlm::new("local", vec![Step::ok("기기 정리", 10)]);
+    let chain = LlmChain::new(
+        vec![ChainEntry::new(llm.clone() as Arc<dyn LlmProvider>, None)],
+        ms(3500),
+    );
+    let cleaner = cleaner();
+    trace
+        .run_llm(&chain, &cleaner, &trace.session.cancel.clone())
+        .await;
+    assert_eq!(llm.calls(), 0);
+    assert_eq!(
+        trace.outcome(),
+        Outcome::Insert(&Sensitive::from("0번 1번 2번."))
+    );
+    let row = trace.to_new_utterance(device(), talkloft_store::UtteranceStatus::Inserted);
+    let f = &row.fields;
+    assert_eq!(f.llm_provider.as_deref(), Some("gpu-llm"));
+    assert_eq!(f.stt_provider.as_deref(), Some("gpu"));
+    let params: serde_json::Value =
+        serde_json::from_str(f.stt_params_json.as_deref().unwrap()).unwrap();
+    assert_eq!(params["pipeline"]["relay"], "home");
+    assert_eq!(params["pipeline"]["outcome"], "ok");
+    assert_eq!(params["pipeline"]["prompt_version_id"], "pv-relay");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_trace_records_a_fallback_and_cleans_on_the_device() {
+    let stt = local_stt();
+    let relay = FakePipeline {
+        open: Step::err(ProviderError::unavailable("no_upstream"), 10),
+        ..FakePipeline::new()
+    };
+    let (out, _) = record(relay, &stt).await;
+    let mut trace = Trace::from_session(out, &Replacer::default(), TraceContext::default());
+    let llm = FakeLlm::new("local", vec![Step::ok("하나 둘 셋.", 10)]);
+    let chain = LlmChain::new(
+        vec![ChainEntry::new(llm.clone() as Arc<dyn LlmProvider>, None)],
+        ms(3500),
+    );
+    let cleaner = cleaner();
+    trace
+        .run_llm(&chain, &cleaner, &trace.session.cancel.clone())
+        .await;
+    assert_eq!(llm.calls(), 1);
+    let row = trace.to_new_utterance(device(), talkloft_store::UtteranceStatus::Inserted);
+    let params: serde_json::Value =
+        serde_json::from_str(row.fields.stt_params_json.as_deref().unwrap()).unwrap();
+    assert_eq!(params["pipeline"]["outcome"], "fallback_unavailable");
+}

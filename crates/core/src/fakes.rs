@@ -354,3 +354,129 @@ impl AudioSource for FakeAudio {
         self.stop_notify.notify_waiters();
     }
 }
+
+/// 각본대로 답하는 가짜 릴레이(D-74). 세션 열기·조각(올린 순서)·`finish` 마다 지연과 결과를 정한다. 조각 결과가 모자라면
+/// 성공이다. `finish` 가 성공이면 받은 조각마다 `"<n>번"` 글을 이은 결과를 낸다(`outcome` 으로 바꿀 수 있다).
+pub struct FakePipeline {
+    pub open: Step,
+    pub chunks: Vec<Step>,
+    pub finish: Step,
+    /// `finish` 결과를 이 값으로 낸다. `None` 이면 받은 조각으로 만든다.
+    pub outcome: Mutex<Option<crate::pipeline::PipelineOutcome>>,
+    pub opened: AtomicUsize,
+    /// 받은 조각의 시작 시각(ms), 받은 순서.
+    pub received: Mutex<Vec<u64>>,
+    pub finished: AtomicUsize,
+    pub cancelled: AtomicUsize,
+    pub warming: AtomicBool,
+}
+
+impl FakePipeline {
+    pub fn new() -> Self {
+        Self {
+            open: Step::ok("", 10),
+            chunks: Vec::new(),
+            finish: Step::ok("", 100),
+            outcome: Mutex::new(None),
+            opened: AtomicUsize::new(0),
+            received: Mutex::new(Vec::new()),
+            finished: AtomicUsize::new(0),
+            cancelled: AtomicUsize::new(0),
+            warming: AtomicBool::new(false),
+        }
+    }
+
+    pub fn received(&self) -> Vec<u64> {
+        self.received.lock().unwrap().clone()
+    }
+
+    /// 조각 `n` 개를 정리한 결과(글은 `"<i>번"`, 정리는 끝에 `.`).
+    pub fn outcome_for(n: usize) -> crate::pipeline::PipelineOutcome {
+        use crate::pipeline::{PipelineChunk, PipelineOutcome, PipelineStatus, PipelineTrace};
+        let chunks: Vec<PipelineChunk> = (0..n)
+            .map(|i| PipelineChunk {
+                upstream: "gpu".to_owned(),
+                model: "relay-stt".to_owned(),
+                stt_ms: 50,
+                vocabulary_sent: 1,
+                text: Sensitive::new(format!("{i}번")),
+            })
+            .collect();
+        let raw = chunks
+            .iter()
+            .map(|c| c.text.expose().clone())
+            .collect::<Vec<_>>()
+            .join(" ");
+        PipelineOutcome {
+            raw_text: Sensitive::new(raw.clone()),
+            replaced_text: Sensitive::new(raw.clone()),
+            final_text: Sensitive::new(format!("{raw}.")),
+            status: PipelineStatus::Ok,
+            trace: PipelineTrace {
+                chunks,
+                llm_provider: Some("gpu-llm".to_owned()),
+                llm_model: Some("relay-llm".to_owned()),
+                llm_ms: Some(300),
+                prompt_version_id: Some("pv-relay".to_owned()),
+                ..PipelineTrace::default()
+            },
+        }
+    }
+}
+
+#[async_trait]
+impl crate::pipeline::PipelineProvider for Arc<FakePipeline> {
+    fn id(&self) -> &str {
+        "home"
+    }
+
+    async fn open(
+        &self,
+        _start: crate::pipeline::PipelineStart,
+        cancel: CancelToken,
+    ) -> Result<Box<dyn crate::pipeline::PipelineSession>, ProviderError> {
+        self.opened.fetch_add(1, Ordering::SeqCst);
+        play(self.open.clone(), &cancel).await?;
+        Ok(Box::new(FakePipelineSession(Arc::clone(self))))
+    }
+}
+
+struct FakePipelineSession(Arc<FakePipeline>);
+
+#[async_trait]
+impl crate::pipeline::PipelineSession for FakePipelineSession {
+    async fn chunk(
+        &mut self,
+        chunk: &AudioChunk,
+        cancel: CancelToken,
+    ) -> Result<crate::pipeline::ChunkAck, ProviderError> {
+        let n = self.0.received.lock().unwrap().len();
+        let step = self
+            .0
+            .chunks
+            .get(n)
+            .cloned()
+            .unwrap_or_else(|| Step::ok("", 5));
+        play(step, &cancel).await?;
+        self.0.received.lock().unwrap().push(chunk.start_ms);
+        Ok(crate::pipeline::ChunkAck {
+            transcribed: u32::try_from(n + 1).unwrap(),
+            warming: self.0.warming.load(Ordering::SeqCst),
+        })
+    }
+
+    async fn finish(
+        &mut self,
+        _released_at: tokio::time::Instant,
+        cancel: CancelToken,
+    ) -> Result<crate::pipeline::PipelineOutcome, ProviderError> {
+        self.0.finished.fetch_add(1, Ordering::SeqCst);
+        play(self.0.finish.clone(), &cancel).await?;
+        let preset = self.0.outcome.lock().unwrap().clone();
+        Ok(preset.unwrap_or_else(|| FakePipeline::outcome_for(self.0.received().len())))
+    }
+
+    fn cancel(&mut self) {
+        self.0.cancelled.fetch_add(1, Ordering::SeqCst);
+    }
+}

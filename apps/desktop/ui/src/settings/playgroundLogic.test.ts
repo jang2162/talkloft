@@ -19,7 +19,6 @@ import {
   contextStart,
   entryRestore,
   lateResult,
-  objectParticle,
   parseWeak,
   resetAll,
   resetField,
@@ -36,6 +35,7 @@ import {
   variantInput,
   variantsToRun,
 } from "./playgroundLogic.ts";
+import { objectParticle } from "../i18n/ko/particle.ts";
 
 const fields: PlaygroundFields = {
   stt_mode: null,

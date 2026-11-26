@@ -8,6 +8,7 @@ import type {
   PlaygroundVariantInput,
   PlaygroundVariantView,
 } from "../bindings.ts";
+import { t } from "../i18n/index.ts";
 import { type DiffPart, wordDiff } from "../preview/view.ts";
 
 // 플레이그라운드 화면(D-69, playground.md 「데스크톱 화면」)의 판단. 순수 함수이고 `playgroundLogic.test.ts` 가 시험한다.
@@ -66,21 +67,26 @@ export type Scope = "profile" | "common" | "device" | "run";
  * 시작점이 아니다(`rerun: false`). `from` 은 노드와 다른 다시 돌리기 시작점이다 — 맥락은 ①에 있지만 받아쓴 글은 그대로라
  * ③ 사전 치환부터 다시 돈다.
  */
-export const FIELDS: { key: FieldKey; stage: Stage; scope: Scope; label: string; rerun: boolean; from?: Stage }[] = [
-  { key: "context", stage: 1, scope: "run", label: "선택 텍스트 맥락", rerun: true, from: 3 },
-  { key: "stt_mode", stage: 2, scope: "profile", label: "STT 방식", rerun: true },
-  { key: "stt_provider", stage: 2, scope: "profile", label: "모델", rerun: true },
-  { key: "language", stage: 2, scope: "profile", label: "언어", rerun: true },
-  { key: "weak_dbfs", stage: 2, scope: "device", label: "약한 조각", rerun: true },
-  { key: "replacements", stage: 3, scope: "common", label: "실험용 치환", rerun: true },
-  { key: "llm_method", stage: 4, scope: "profile", label: "정리 방식", rerun: true },
-  { key: "style", stage: 4, scope: "profile", label: "스타일", rerun: true },
-  { key: "instructions", stage: 4, scope: "profile", label: "지시문", rerun: true },
-  { key: "rules", stage: 4, scope: "common", label: "공통 지침", rerun: true },
-  { key: "output_mode", stage: 5, scope: "profile", label: "입력 방식", rerun: false },
+export const FIELDS: { key: FieldKey; stage: Stage; scope: Scope; rerun: boolean; from?: Stage }[] = [
+  { key: "context", stage: 1, scope: "run", rerun: true, from: 3 },
+  { key: "stt_mode", stage: 2, scope: "profile", rerun: true },
+  { key: "stt_provider", stage: 2, scope: "profile", rerun: true },
+  { key: "language", stage: 2, scope: "profile", rerun: true },
+  { key: "weak_dbfs", stage: 2, scope: "device", rerun: true },
+  { key: "replacements", stage: 3, scope: "common", rerun: true },
+  { key: "llm_method", stage: 4, scope: "profile", rerun: true },
+  { key: "style", stage: 4, scope: "profile", rerun: true },
+  { key: "instructions", stage: 4, scope: "profile", rerun: true },
+  { key: "rules", stage: 4, scope: "common", rerun: true },
+  { key: "output_mode", stage: 5, scope: "profile", rerun: false },
 ];
 
 const fieldOf = (key: FieldKey) => FIELDS.find((f) => f.key === key)!;
+
+/** 칸 이름(화면 언어). */
+export function fieldLabel(key: FieldKey): string {
+  return t().playground.fields[key];
+}
 
 /** 칸이 놓인 노드. */
 export const stageOf = (key: FieldKey): Stage => fieldOf(key).stage;
@@ -132,10 +138,11 @@ export function experimentCounts(changed: FieldKey[]): Counts {
  * 범위라 작성자 판단 — 붙이지 않으면 수가 맞지 않는다).
  */
 export function counterText(c: Counts): string {
-  if (c.total === 0) return "실험 값 없음";
-  const device = c.device > 0 ? ` · 기기 ${c.device}` : "";
-  const run = c.run > 0 ? ` · 이번 실행만 ${c.run}` : "";
-  return `실험 값 ${c.total}개 · 프로필 ${c.profile} · 공통 ${c.common}${device}${run}`;
+  const text = t().playground;
+  if (c.total === 0) return text.counterNone;
+  const device = c.device > 0 ? text.counterDevice(c.device) : "";
+  const run = c.run > 0 ? text.counterRun(c.run) : "";
+  return `${text.counter(c.total, c.profile, c.common)}${device}${run}`;
 }
 
 /** 결과를 바꾸는 실험 값이 있는가. 입력 방식(⑤)만 바꿨으면 「지금」을 따로 돌리지 않는다(같은 설정을 두 번 부른다). */
@@ -317,26 +324,18 @@ export function entryRestore(entrySourceKey: string, sourceKey: string): "values
 export type WeakInput = { kind: "empty" } | { kind: "value"; value: number } | { kind: "error"; message: string };
 
 export function parseWeak(text: string): WeakInput {
-  const t = text.trim();
-  if (t === "" || t === "-") return { kind: "empty" };
-  const value = Number(t);
-  if (!Number.isFinite(value)) return { kind: "error", message: "숫자를 넣어 주세요" };
-  if (value < -120 || value > 0) return { kind: "error", message: "-120 에서 0 dBFS 사이로 넣어 주세요" };
+  const raw = text.trim();
+  if (raw === "" || raw === "-") return { kind: "empty" };
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return { kind: "error", message: t().playground.stt.weakNumber };
+  if (value < -120 || value > 0) return { kind: "error", message: t().playground.stt.weakRange };
   return { kind: "value", value };
-}
-
-/** 이름 뒤 목적격 조사(을/를). 받침이 있으면 「을」. 한글이 아니면(영문·숫자 끝) 「를」로 둔다. */
-export function objectParticle(word: string): "을" | "를" {
-  const last = word.trim().slice(-1);
-  const code = last.charCodeAt(0) - 0xac00;
-  if (code < 0 || code > 11171) return "를";
-  return code % 28 === 0 ? "를" : "을";
 }
 
 /** 다시 돌리기 단추 옆의 호출 수. */
 export function callText(e: PlaygroundEstimate | null): string {
-  if (!e) return "호출 수 계산 중";
-  return `LLM ${e.llm_calls}회 · STT ${e.stt_runs}회`;
+  if (!e) return t().playground.callsCounting;
+  return t().playground.calls(e.llm_calls, e.stt_runs);
 }
 
 /** 100회를 넘으면 한 번 더 묻는다(100회 정확히는 돈다, 설계 「안전장치」). */
@@ -357,30 +356,31 @@ export function inputText(
     | { kind: "text"; length: number }
     | { kind: "recording"; audioMs: number | null; capped: boolean; stt: PlaygroundSttView | null },
 ): string {
-  if (input.kind === "text") return `텍스트 ${input.length}자`;
+  const text = t().playground.input;
+  if (input.kind === "text") return text.textLength(input.length);
   if (input.kind === "recording") {
-    if (input.audioMs == null) return "아직 녹음하지 않았어요";
-    const parts = [`녹음 ${(input.audioMs / 1000).toFixed(1)}초`];
+    if (input.audioMs == null) return text.notRecorded;
+    const parts = [text.recordedSeconds((input.audioMs / 1000).toFixed(1))];
     if (input.stt) {
-      const weak = input.stt.weak_chunks > 0 ? ` (약한 조각 ${input.stt.weak_chunks}개 버림)` : "";
-      parts.push(`조각 ${input.stt.chunks}개${weak}`);
+      const weak = input.stt.weak_chunks > 0 ? text.weakDropped(input.stt.weak_chunks) : "";
+      parts.push(`${text.chunks(input.stt.chunks)}${weak}`);
     }
     if (input.capped) parts.push(recordingEndText("limit"));
     return parts.join(" · ");
   }
-  if (!input.hasAudio) return "기록의 받아쓴 글(보관한 오디오 없음)";
-  const audio = input.audioMs != null ? `오디오 ${(input.audioMs / 1000).toFixed(1)}초` : "보관한 오디오";
+  if (!input.hasAudio) return text.noAudio;
+  const audio = input.audioMs != null ? text.audioSeconds((input.audioMs / 1000).toFixed(1)) : text.keptAudio;
   // 조각 수는 다시 잘라 본 뒤에야 안다.
   if (!input.stt) return audio;
   const seconds = `${audio} · `;
-  const weak = input.stt.weak_chunks > 0 ? ` (약한 조각 ${input.stt.weak_chunks}개 버림)` : "";
-  return `${seconds}조각 ${input.stt.chunks}개${weak}`;
+  const weak = input.stt.weak_chunks > 0 ? text.weakDropped(input.stt.weak_chunks) : "";
+  return `${seconds}${text.chunks(input.stt.chunks)}${weak}`;
 }
 
 /** 실험 목록 한 줄: 시작값과 다른 칸 이름과 그때의 최종 결과. */
 export function experimentSummary(changed: FieldKey[], result: PlaygroundVariantView): string {
-  const what = changed.length ? changed.map((k) => fieldOf(k).label).join(" · ") : "시작값";
-  return `${what} → ${result.final_text ?? "(결과 없음)"}`;
+  const what = changed.length ? changed.map(fieldLabel).join(" · ") : t().playground.entries.startValues;
+  return `${what} → ${result.final_text ?? t().playground.entries.noResult}`;
 }
 
 /** 화면을 떠날 때 버릴지 묻는가: 실험 값이 있고 플레이그라운드를 떠날 때만(D-69 「실험 값은 저장하지 않는다」). */
@@ -410,7 +410,7 @@ export function mergeResult(
  * 않는다. 걸린 시간은 이름에 넣지 않는다(`recordElapsedText`, 0.5초마다 바뀌어 보조기술이 이름을 다시 읽는다).
  */
 export function recordButtonText(recording: boolean): string {
-  return recording ? "끝내고 돌리기" : "녹음해서 돌리기";
+  return recording ? t().playground.finishRun : t().playground.recordRun;
 }
 
 /** 녹음 중 걸린 시간(m:ss). */
@@ -422,11 +422,12 @@ export function recordElapsedText(elapsedS: number): string {
 
 /** ① 분할 단추의 칸. 녹음 중에는 다른 칸을 막는다 — 끝내면 지금 소스가 돌므로, 바꾸면 녹음이 아닌 것이 돈다. */
 export function sourceOptions(recording: boolean): { value: SourceKind; label: string; disabled?: string }[] {
-  const busy = recording ? "녹음 중에는 바꿀 수 없어요. 녹음을 끝낸 뒤 바꿔요" : undefined;
+  const text = t().playground.input;
+  const busy = recording ? text.sourceBusy : undefined;
   return [
-    { value: "recording", label: "녹음" },
-    { value: "trace", label: "지난 발화", disabled: busy },
-    { value: "text", label: "텍스트", disabled: busy },
+    { value: "recording", label: text.sources.recording },
+    { value: "trace", label: text.sources.trace, disabled: busy },
+    { value: "text", label: text.sources.text, disabled: busy },
   ];
 }
 
@@ -434,10 +435,10 @@ export function sourceOptions(recording: boolean): { value: SourceKind; label: s
 export function recordingEndText(reason: string): string {
   switch (reason) {
     case "limit":
-      return "5분에서 멈췄어요";
+      return t().playground.input.endLimit;
     case "level_preview":
-      return "음량 확인이 마이크를 열어 녹음을 멈췄어요. 녹음한 것은 버렸어요";
+      return t().playground.input.endLevelPreview;
     default:
-      return "받아쓰기가 시작돼 녹음을 멈췄어요. 녹음한 것은 버렸어요";
+      return t().playground.input.endDictation;
   }
 }

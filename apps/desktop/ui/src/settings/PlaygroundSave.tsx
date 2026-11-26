@@ -7,6 +7,8 @@ import {
   type PlaygroundStart,
 } from "../bindings";
 import { commandErrorText } from "../format";
+import { t } from "../i18n/index.ts";
+import { profileName } from "../i18n/profileName.ts";
 import { changedFields, counterText, type Experiment, experimentCounts } from "./playgroundLogic";
 import {
   canOverwrite,
@@ -33,6 +35,8 @@ import {
 // (API 비용).
 
 type Done = { key: string; view: PlaygroundSaveCheckView };
+
+const sv = () => t().playground.save;
 
 export function SaveDialogView({
   open,
@@ -113,7 +117,8 @@ export function SaveDialogView({
   const groups = savedGroups(startExp, now);
   const diff = profileDiff(startExp, now, labels);
   const common = commonLines(startExp, now);
-  const startName = start.profiles.find((p) => p.id === start.profile_id)?.name ?? "프로필 없음";
+  const startProfile = start.profiles.find((p) => p.id === start.profile_id);
+  const startName = startProfile ? profileName(startProfile) : sv().noProfile;
   const state = checkState({ enabled: d.check, traces: plan?.traces ?? null, done, key, planFailed: planError != null });
   const nothing = nothingToOverwrite(startExp, now, d);
   const blocked = saveBlocked({
@@ -168,16 +173,16 @@ export function SaveDialogView({
 
   return (
     <dialog ref={ref} className="pg-save" aria-labelledby="pg-save-title" onClose={onClose}>
-      <h2 id="pg-save-title">지금 실험 값을 프로필로 저장</h2>
+      <h2 id="pg-save-title">{sv().title}</h2>
       <p className="hint pg-save-sub">
-        시작 프로필 {startName} · {counterText(experimentCounts(changedFields(startExp, now)))}
+        {sv().sub(startName, counterText(experimentCounts(changedFields(startExp, now))))}
       </p>
       {/* 네이티브 라디오: 화살표로 옮기며 고르고, 고른 것만 Tab 순서에 든다. 고르기는 저장이 아니라 화살표로 골라도 된다. */}
-      <div className="pg-save-choice" role="radiogroup" aria-label="저장 방식">
+      <div className="pg-save-choice" role="radiogroup" aria-label={sv().mode}>
         <label className={d.mode === "new" ? "checked" : undefined}>
           <input type="radio" name="pg-save-mode" className="visually-hidden" checked={d.mode === "new"} onChange={() => choose("new")} />
-          <strong>새 프로필로 만들기</strong>
-          <small>{start.profile_id ? `${startName} 프로필은 그대로 두고 복사본을 만들어요` : "프로필 없는 기본값에서 새로 만들어요"}</small>
+          <strong>{sv().newTitle}</strong>
+          <small>{start.profile_id ? sv().newFrom(startName) : sv().newFromNone}</small>
         </label>
         <label className={[d.mode === "overwrite" && "checked", !canOverwrite(start.profile_id) && "disabled"].filter(Boolean).join(" ") || undefined}>
           <input
@@ -188,33 +193,33 @@ export function SaveDialogView({
             disabled={!canOverwrite(start.profile_id)}
             onChange={() => choose("overwrite")}
           />
-          <strong>{canOverwrite(start.profile_id) ? `${startName}에 덮어쓰기` : "덮어쓰기"}</strong>
-          <small>{canOverwrite(start.profile_id) ? `다음 받아쓰기부터 ${startName} 프로필이 바뀌어요` : "「프로필 없음」으로 시작해 덮어쓸 프로필이 없어요"}</small>
+          <strong>{canOverwrite(start.profile_id) ? sv().overwriteTitle(startName) : sv().overwrite}</strong>
+          <small>{canOverwrite(start.profile_id) ? sv().overwriteHint(startName) : sv().overwriteNone}</small>
         </label>
       </div>
 
       {d.mode === "new" && (
         <div className="group pg-save-group">
           <label className="pg-save-item">
-            <span>이름</span>
+            <span>{sv().name}</span>
             <input type="text" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} />
           </label>
           <div className="pg-save-item">
             <span>ID</span>
-            <span className="hint">{d.name.trim() === "" ? "이름을 적으면 만들어요" : (d.id ?? "만드는 중…")}</span>
+            <span className="hint">{d.name.trim() === "" ? sv().idEmpty : (d.id ?? sv().idMaking)}</span>
           </div>
           <div className="pg-save-item">
-            <span>대상 앱 · 전용 단축키</span>
-            <span className="hint">없음 · 프로필 화면에서 정해요</span>
+            <span>{sv().targets}</span>
+            <span className="hint">{sv().targetsHint}</span>
           </div>
         </div>
       )}
 
-      <h3 className="pg-save-sec">프로필에 들어가는 것</h3>
+      <h3 className="pg-save-sec">{sv().profileSection}</h3>
       <div className="group pg-save-group">
         {diff.length === 0 ? (
           <p className="pg-save-item hint">
-            {d.mode === "new" ? `바꾼 프로필 칸이 없어요. ${startName} 값을 그대로 복사해요.` : "바꾼 프로필 칸이 없어요."}
+            {d.mode === "new" ? sv().noProfileChangeNew(startName) : sv().noProfileChange}
           </p>
         ) : (
           diff.map((line) => (
@@ -228,16 +233,16 @@ export function SaveDialogView({
         )}
       </div>
 
-      <h3 className="pg-save-sec">모든 프로필에 적용되는 것</h3>
+      <h3 className="pg-save-sec">{sv().commonSection}</h3>
       <div className="group pg-save-group">
         <label className="pg-save-item pg-save-check">
           <span>
             <b>
-              공통 칸도 저장 <span className="pg-scope common">공통</span>
+              {sv().includeCommon} <span className="pg-scope common">{t().playground.scope.common}</span>
             </b>
             <small>
-              {common.length === 0 ? "바꾼 공통 칸이 없어요" : common.join(" · ")}
-              {common.length > 0 && ` · ${startName} 밖 프로필도 바뀌어요`}
+              {common.length === 0 ? sv().noCommonChange : common.join(" · ")}
+              {common.length > 0 && sv().commonOutside(startName)}
             </small>
           </span>
           <input
@@ -248,25 +253,25 @@ export function SaveDialogView({
           />
         </label>
         <p className="pg-save-item hint">
-          기기 칸(약한 조각 문턱)은 실험에만 쓰고 저장하지 않아요.
-          {groups.unsaved.includes("context") && " 선택 텍스트 맥락도 이번 실행에만 써요."}
+          {sv().deviceUnsaved}
+          {groups.unsaved.includes("context") && sv().contextUnsaved}
         </p>
       </div>
 
-      <h3 className="pg-save-sec">저장 전 확인</h3>
+      <h3 className="pg-save-sec">{sv().checkSection}</h3>
       <div className="group pg-save-group">
         <label className="pg-save-item pg-save-check">
           <span>
-            <b>최근 발화 20개로 다시 돌려 보기</b>
-            <small>{d.check ? checkPlanText(plan, planError) : "확인하지 않고 저장해요"}</small>
+            <b>{sv().checkTitle}</b>
+            <small>{d.check ? checkPlanText(plan, planError) : sv().noCheck}</small>
           </span>
           <input type="checkbox" checked={d.check} onChange={(e) => setD({ ...d, check: e.target.checked })} />
         </label>
         {d.check && planError && (
           <div className="pg-save-item pg-save-result" role="alert">
-            <span className="tone-text tone-error">확인할 발화를 읽지 못해 확인을 돌릴 수 없어요.</span>
+            <span className="tone-text tone-error">{sv().planFailed}</span>
             <button type="button" className="secondary" onClick={() => setPlanRetry((n) => n + 1)}>
-              다시 시도
+              {sv().retry}
             </button>
           </div>
         )}
@@ -281,33 +286,33 @@ export function SaveDialogView({
                 ))}
               </div>
             ) : (
-              <span className="hint">{running ? "돌리는 중…" : "확인을 돌려야 저장할 수 있어요"}</span>
+              <span className="hint">{running ? t().playground.running : sv().mustCheck}</span>
             )}
             <button type="button" className="secondary" disabled={running || saving} onClick={() => runCheck(false)}>
-              {running ? "돌리는 중…" : shown ? "다시 확인" : "확인 돌리기"}
+              {running ? t().playground.running : shown ? sv().recheck : sv().runCheck}
             </button>
           </div>
         )}
         {askCalls && plan && (
           <div className="pg-save-item callout tone-warn" role="alert">
-            이번에 LLM 을 {plan.estimate.llm_calls}회 불러요. 한 번에 확인 없이 부르는 {plan.estimate.limit}회를 넘어요.
+            {sv().manyCalls(plan.estimate.llm_calls, plan.estimate.limit)}
             <button type="button" onClick={() => runCheck(true)}>
-              그래도 돌리기
+              {t().playground.runAnyway}
             </button>
           </div>
         )}
         {state === "stale" && (
           <p className="pg-save-item tone-text tone-warn" role="status">
-            확인한 뒤 값이 바뀌었어요. 다시 확인해야 저장할 수 있어요.
+            {sv().staleCheck}
           </p>
         )}
         {shown && state === "fresh" && warningText(shown) && (
-          <p className="pg-save-item tone-text tone-warn">{warningText(shown)}. 결과를 보고 그래도 저장할 수 있어요.</p>
+          <p className="pg-save-item tone-text tone-warn">{sv().warnedSave(warningText(shown) ?? "")}</p>
         )}
       </div>
 
       <p className="hint pg-save-foot">
-        저장하면 변경 기록에 「플레이그라운드」로 남고, 가져오기·내보내기 화면의 기록에서 되돌릴 수 있어요.
+        {sv().foot}
       </p>
       {error && (
         <div className="callout tone-error" role="alert">
@@ -317,15 +322,15 @@ export function SaveDialogView({
       )}
       {nothing && (
         <p className="hint pg-save-foot" role="status">
-          시작 프로필과 다른 프로필 칸이 없어 덮어쓸 것이 없어요. 프로필 칸을 바꾸거나, 바꾼 공통 칸을 함께 저장해 주세요.
+          {sv().nothing}
         </p>
       )}
       <div className="actions dialog-actions">
         <button type="button" className="secondary" onClick={onClose}>
-          취소
+          {t().playground.cancel}
         </button>
         <button type="button" disabled={blocked} onClick={save}>
-          {saving ? "저장하는 중…" : d.mode === "new" ? "새 프로필 만들기" : `${startName}에 덮어쓰기`}
+          {saving ? sv().saving : d.mode === "new" ? sv().createNew : sv().overwriteTitle(startName)}
         </button>
       </div>
     </dialog>

@@ -90,9 +90,19 @@ D-75 A 는 시나리오 표의 기대값이 「Rust 출처를 사람이 읽은 �
 
 ## 구분력
 
-수정을 먼저 커밋한 뒤 한 자리씩 되돌려 돌렸다(아래 표). 복구는 `git checkout HEAD -- <파일>` 이다.
+수정을 먼저 커밋(`f5dad7e`)한 뒤 한 자리씩 되돌려 돌렸다. 복구는 `git checkout HEAD -- <파일>` 이고 끝에 `git status` 가 깨끗했다.
 
-(아래 「구분력 결과」)
+| 되돌린 것 | 돌린 것 | 실패한 시험 |
+| --- | --- | --- |
+| `FakeTalkloft.apiKeys` 를 전의 「넣은 키만 있음」으로 | 기본 `:core-bridge:testDebugUnitTest` | `FakeContractTest.fakeMatchesEveryScenario`(새 시나리오 「apiKeys lists the referenced keys…」) |
+| `TalkloftLoader` 가 `prepareNative` 를 부르지 않음 | 호스트 ffi | `BridgeTest.aFailingNativePreparationIsPlatformTlsAndSkipsOpening`(열려 버림) |
+| 시험용 JNA jar(`testImplementation(libs.jna)`) 뺌 | 호스트 ffi | 13개 — `RealFfiTest` 12개 전부와 위 `BridgeTest` 하나. 건너뛰지 않고 실패한다(「속성이 있으면 반드시 돈다」) |
+| rustls aar 판을 읽는 crate 이름을 틀리게 | `:core-bridge:assembleDebug` | 구성 실패 「rustls-platform-verifier-andr0id not found in …/Cargo.lock」 |
+| Rust `crates/ffi/src/core.rs` 의 `content_field` 코드를 바꿈(호스트 라이브러리 다시 빌드) | 호스트 ffi | `RealFfiTest.realMatchesEveryScenario` — Rust 겉면의 계약 변화가 Kotlin 쪽 시험에서 잡힌다 |
+
+처음 실제에 돌렸을 때 6개가 실패한 것(위 「실제 ffi 와 맞대 본 결과」)도 시나리오 표가 실제와 가짜를 가른다는 실증이다.
+
+실증하지 못한 것: Rust 의 `tls_not_initialized` 검사와 `PlatformTls` → JNI 초기화는 Android 에서만 돈다. 호스트에는 그 코드가 없어 되돌려 볼 시험이 없다(기기 확인 몫).
 
 ## 사람·CI 가 확인할 것
 

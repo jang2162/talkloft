@@ -1,0 +1,121 @@
+name: Release
+
+# 태그 v0.x.y 를 밀면 시험·린트 → 빌드 → (비밀값이 있으면) 서명·공증 → GitHub Release 초안.
+# 게시는 사람이 확인한 뒤 한다(distribution.md 「출시 빌드 과정」).
+on:
+  push:
+    tags: ["v0.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  macos:
+    name: macOS arm64
+    needs: ci
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    env:
+      # 비밀값이 없으면 빈 문자열이다. 아래 단계는 이 값으로 서명할지 정한다(스텝의 if 에서는 secrets 를 직접 못 본다).
+      MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      MACOS_NOTARY_KEY_P8: ${{ secrets.MACOS_NOTARY_KEY_P8 }}
+      MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+      MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v5
+      # node·pnpm 버전은 mise.toml 이 정본이다.
+      - uses: jdx/mise-action@v2
+      - run: pnpm install --frozen-lockfile
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+
+      # 인증서를 이 실행만 쓰는 임시 키체인에 넣는다. 잡이 끝나면 러너와 함께 사라지지만 마지막 단계에서도 지운다.
+      - name: Import signing certificate
+        if: env.MACOS_CERTIFICATE_P12 != ''
+        run: |
+          keychain="$RUNNER_TEMP/talkloft-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 24)"
+          echo "$MACOS_CERTIFICATE_P12" | base64 --decode >"$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+          # 기존 검색 목록 앞에 임시 키체인을 더한다(codesign 이 여기서 인증서를 찾는다).
+          existing=()
+          while IFS= read -r line; do
+            line="${line#"${line%%[![:space:]]*}"}"
+            existing+=("${line//\"/}")
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$keychain" "${existing[@]}"
+          rm -f "$RUNNER_TEMP/cert.p12"
+          # 인증서 이름은 비밀값으로 따로 받지 않고 넣은 인증서에서 읽는다. SHA-1 로 넘겨 이름이 겹쳐도 하나만 고른다.
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ {print $2; exit}')"
+          if [[ -z "$identity" ]]; then
+            echo "::error::MACOS_CERTIFICATE_P12 에 Developer ID Application 인증서가 없다."
+            exit 1
+          fi
+          {
+            echo "TALKLOFT_RELEASE_SIGNING_IDENTITY=$identity"
+            echo "TALKLOFT_RELEASE_KEYCHAIN=$keychain"
+          } >>"$GITHUB_ENV"
+
+      - name: Write notary API key
+        if: env.MACOS_CERTIFICATE_P12 != ''
+        run: |
+          if [[ -z "$MACOS_NOTARY_KEY_P8" || -z "$MACOS_NOTARY_KEY_ID" || -z "$MACOS_NOTARY_ISSUER_ID" ]]; then
+            echo "::error::인증서는 있는데 공증 비밀값(MACOS_NOTARY_KEY_P8·MACOS_NOTARY_KEY_ID·MACOS_NOTARY_ISSUER_ID)이 빠졌다."
+            exit 1
+          fi
+          key="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s\n' "$MACOS_NOTARY_KEY_P8" >"$key"
+          {
+            echo "TALKLOFT_NOTARY_KEY_PATH=$key"
+            echo "TALKLOFT_NOTARY_KEY_ID=$MACOS_NOTARY_KEY_ID"
+            echo "TALKLOFT_NOTARY_ISSUER=$MACOS_NOTARY_ISSUER_ID"
+          } >>"$GITHUB_ENV"
+
+      # 비밀값이 없으면 스크립트가 서명을 건너뛰고 이름에 unsigned 를 붙인다.
+      - name: Build, sign and notarize
+        run: scripts/macos-release-build.sh
+        env:
+          TALKLOFT_EXPECT_VERSION: ${{ github.ref_name }}
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          shopt -s nullglob
+          files=(target/release/dist/*.dmg target/release/dist/*.sha256)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "::error::target/release/dist 에 올릴 파일이 없다."
+            exit 1
+          fi
+          # 다시 돌리면(재실행) 이미 있는 초안에 파일을 덮어 올린다.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            gh release create "$TAG" "${files[@]}" --draft --verify-tag --title "Talkloft $TAG" --generate-notes
+          fi
+
+      - name: Remove signing material
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+          security delete-keychain "$RUNNER_TEMP/talkloft-signing.keychain-db" 2>/dev/null || true
+
+  # Windows x64 갈래(NSIS·서명)는 자리만 둔다. Windows 지원은 MVP 로드맵 뒤다(D-40).
+  # 자동 업데이트(latest.json·업데이터 서명)도 아직 만들지 않는다.

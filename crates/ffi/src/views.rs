@@ -219,8 +219,9 @@ fn snake_name<T: serde::Serialize>(value: &T) -> String {
         .unwrap_or_default()
 }
 
-/// 데스크톱 `settings_screen::api_key_status` 와 같은 규칙: LLM 제공자와 `stt.remote` 가 참조하는 키를 참조별로 모아
-/// 읽어 본다. 값은 읽어 보기만 하고 버린다.
+/// 데스크톱 `settings_screen::api_key_status` 와 같은 규칙: LLM 제공자와 원격 STT 제공자(기기 `stt.remote` 와 원격을
+/// 쓰는 경로가 가리키는 원격, 프로필 `stt.remote` 포함 — D-73 [`ConfigSet::stt_remotes_in_use`])가 참조하는 키를
+/// 참조별로 모아 읽어 본다. 값은 읽어 보기만 하고 버린다. 두 벌이 갈라지지 않게 host 로 모으는 일은 B2 몫이다.
 pub(crate) fn api_keys(set: &ConfigSet, secrets: &Secrets) -> Vec<ApiKeyView> {
     let config = &set.config;
     let llm = config
@@ -228,14 +229,15 @@ pub(crate) fn api_keys(set: &ConfigSet, secrets: &Secrets) -> Vec<ApiKeyView> {
         .providers
         .iter()
         .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r)));
-    let remote = config.stt.remote.as_ref().and_then(|id| {
-        config
-            .stt
-            .providers
-            .get(id)
-            .and_then(|p| p.api_key.as_ref())
-            .map(|r| (id, r))
-    });
+    let mut remotes = set.stt_remotes_in_use();
+    remotes.extend(config.stt.remote.clone());
+    let remote: Vec<(&String, &SecretRef)> = config
+        .stt
+        .providers
+        .iter()
+        .filter(|(id, _)| remotes.contains(*id))
+        .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r)))
+        .collect();
     let mut keys: Vec<(SecretRef, ApiKeyView)> = Vec::new();
     for (id, reference) in llm.chain(remote) {
         if let Some((_, view)) = keys.iter_mut().find(|(r, _)| r == reference) {

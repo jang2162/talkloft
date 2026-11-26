@@ -600,3 +600,52 @@ fn android_defaults_fail_only_where_b2_must_change_validation() {
     );
     assert!(errors.0.iter().all(|d| d.is_error()), "{errors}");
 }
+
+/// 키 상태는 데스크톱 설정 화면과 같은 규칙이다(D-73): 기기 `stt.remote` 가 없어도 프로필 `stt.remote` 가 가리키는
+/// 원격 STT 의 키를 보인다. 어떤 경로도 쓰지 않는 원격 제공자의 키는 보이지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn api_keys_include_remotes_routed_by_a_profile() {
+    use serde_json::json;
+    use talkloft_config::KeyPath;
+    use talkloft_config::settings::Change;
+    use talkloft_host::settings::Edit;
+
+    let opened = open().await;
+    let core = &opened.core;
+    let provider = |key: &str| {
+        json!({
+            "type": "openai_compatible",
+            "base_url": "http://100.64.0.10:8080/v1",
+            "model": "whisper-large-v3-turbo",
+            "api_key": format!("keychain:{key}"),
+        })
+    };
+    for (id, key) in [("home", "home-stt"), ("unused", "unused-stt")] {
+        core.host()
+            .write_settings(Edit::Import(Change::SetKey {
+                path: KeyPath::parse(&format!("stt.providers.{id}")),
+                value: provider(key),
+            }))
+            .unwrap();
+    }
+    for (path, value) in [("stt.remote", "home"), ("stt.mode", "remote_only")] {
+        core.set_profile_key(
+            "messenger".into(),
+            path.into(),
+            SettingValue::Text {
+                value: value.into(),
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    let keys = core.api_keys().await.unwrap();
+    let home = keys
+        .iter()
+        .find(|k| k.name == "home-stt")
+        .expect("프로필이 쓰는 원격의 키");
+    assert_eq!(home.providers, ["home"]);
+    assert_eq!(home.state, KeyState::Missing);
+    assert!(keys.iter().all(|k| k.name != "unused-stt"));
+}

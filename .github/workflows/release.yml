@@ -26,13 +26,6 @@ jobs:
     runs-on: macos-latest
     permissions:
       contents: write
-    env:
-      # 비밀값이 없으면 빈 문자열이다. 아래 단계는 이 값으로 서명할지 정한다(스텝의 if 에서는 secrets 를 직접 못 본다).
-      MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
-      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-      MACOS_NOTARY_KEY_P8: ${{ secrets.MACOS_NOTARY_KEY_P8 }}
-      MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-      MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
     steps:
       - uses: actions/checkout@v5
       # node·pnpm 버전은 mise.toml 이 정본이다.
@@ -41,57 +34,94 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
 
-      # 인증서를 이 실행만 쓰는 임시 키체인에 넣는다. 잡이 끝나면 러너와 함께 사라지지만 마지막 단계에서도 지운다.
-      - name: Import signing certificate
-        if: env.MACOS_CERTIFICATE_P12 != ''
+      # 비밀값은 그것을 쓰는 스텝의 env 에만 둔다. 잡 env 에 두면 pnpm install·서드파티 액션·의존성의 build.rs·
+      # tauri build 가 모두 환경 변수로 본다. 여기서는 있는지만 출력으로 내보낸다(스텝 if 에서는 secrets 를 직접 못 본다).
+      # 다섯 중 하나라도 있으면 다섯 다 있어야 한다. 일부만 넣은 실수가 조용히 unsigned 빌드가 되지 않게.
+      - name: Check signing secrets
+        id: secrets
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_NOTARY_KEY_P8: ${{ secrets.MACOS_NOTARY_KEY_P8 }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
         run: |
-          keychain="$RUNNER_TEMP/talkloft-signing.keychain-db"
-          keychain_password="$(openssl rand -hex 24)"
-          echo "$MACOS_CERTIFICATE_P12" | base64 --decode >"$RUNNER_TEMP/cert.p12"
-          security create-keychain -p "$keychain_password" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$keychain_password" "$keychain"
-          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
-          # 기존 검색 목록 앞에 임시 키체인을 더한다(codesign 이 여기서 인증서를 찾는다).
-          existing=()
-          while IFS= read -r line; do
-            line="${line#"${line%%[![:space:]]*}"}"
-            existing+=("${line//\"/}")
-          done < <(security list-keychains -d user)
-          security list-keychains -d user -s "$keychain" "${existing[@]}"
-          rm -f "$RUNNER_TEMP/cert.p12"
-          # 인증서 이름은 비밀값으로 따로 받지 않고 넣은 인증서에서 읽는다. SHA-1 로 넘겨 이름이 겹쳐도 하나만 고른다.
-          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ {print $2; exit}')"
-          if [[ -z "$identity" ]]; then
-            echo "::error::MACOS_CERTIFICATE_P12 에 Developer ID Application 인증서가 없다."
+          present=()
+          missing=()
+          for name in MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD MACOS_NOTARY_KEY_P8 MACOS_NOTARY_KEY_ID MACOS_NOTARY_ISSUER_ID; do
+            if [[ -n "${!name}" ]]; then present+=("$name"); else missing+=("$name"); fi
+          done
+          if [[ ${#present[@]} -eq 0 ]]; then
+            echo "signing=false" >>"$GITHUB_OUTPUT"
+            echo "::warning::서명 비밀값이 없어 unsigned 빌드를 만든다."
+          elif [[ ${#missing[@]} -eq 0 ]]; then
+            echo "signing=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::error::서명 비밀값이 일부만 있다. 빠진 것: ${missing[*]}"
             exit 1
           fi
-          {
-            echo "TALKLOFT_RELEASE_SIGNING_IDENTITY=$identity"
-            echo "TALKLOFT_RELEASE_KEYCHAIN=$keychain"
-          } >>"$GITHUB_ENV"
 
-      - name: Write notary API key
-        if: env.MACOS_CERTIFICATE_P12 != ''
-        run: |
-          if [[ -z "$MACOS_NOTARY_KEY_P8" || -z "$MACOS_NOTARY_KEY_ID" || -z "$MACOS_NOTARY_ISSUER_ID" ]]; then
-            echo "::error::인증서는 있는데 공증 비밀값(MACOS_NOTARY_KEY_P8·MACOS_NOTARY_KEY_ID·MACOS_NOTARY_ISSUER_ID)이 빠졌다."
-            exit 1
-          fi
-          key="$RUNNER_TEMP/AuthKey.p8"
-          printf '%s\n' "$MACOS_NOTARY_KEY_P8" >"$key"
-          {
-            echo "TALKLOFT_NOTARY_KEY_PATH=$key"
-            echo "TALKLOFT_NOTARY_KEY_ID=$MACOS_NOTARY_KEY_ID"
-            echo "TALKLOFT_NOTARY_ISSUER=$MACOS_NOTARY_ISSUER_ID"
-          } >>"$GITHUB_ENV"
-
-      # 비밀값이 없으면 스크립트가 서명을 건너뛰고 이름에 unsigned 를 붙인다.
-      - name: Build, sign and notarize
+      # 번들만 만든다. 이 스텝에는 비밀값도 키체인도 없다.
+      - name: Build bundle
         run: scripts/macos-release-build.sh
         env:
+          TALKLOFT_RELEASE_STEP: build
           TALKLOFT_EXPECT_VERSION: ${{ github.ref_name }}
+
+      # 서명·공증·dmg. 인증서는 이 스텝 안에서만 쓰는 임시 키체인에, API 키는 임시 파일에 두고 스텝이 끝나면
+      # (실패해도) 지운다. 마지막 정리 스텝은 취소처럼 trap 이 못 도는 경우를 덮는다.
+      - name: Sign, notarize and package
+        env:
+          SIGNING: ${{ steps.secrets.outputs.signing }}
+          MACOS_CERTIFICATE_P12: ${{ steps.secrets.outputs.signing == 'true' && secrets.MACOS_CERTIFICATE_P12 || '' }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ steps.secrets.outputs.signing == 'true' && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
+          MACOS_NOTARY_KEY_P8: ${{ steps.secrets.outputs.signing == 'true' && secrets.MACOS_NOTARY_KEY_P8 || '' }}
+          MACOS_NOTARY_KEY_ID: ${{ steps.secrets.outputs.signing == 'true' && secrets.MACOS_NOTARY_KEY_ID || '' }}
+          MACOS_NOTARY_ISSUER_ID: ${{ steps.secrets.outputs.signing == 'true' && secrets.MACOS_NOTARY_ISSUER_ID || '' }}
+          TALKLOFT_RELEASE_STEP: package
+          TALKLOFT_EXPECT_VERSION: ${{ github.ref_name }}
+        run: |
+          keychain="$RUNNER_TEMP/talkloft-signing.keychain-db"
+          cleanup() {
+            rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/AuthKey.p8"
+            security delete-keychain "$keychain" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          if [[ "$SIGNING" == "true" ]]; then
+            keychain_password="$(openssl rand -hex 24)"
+            echo "::add-mask::$keychain_password"
+            echo "$MACOS_CERTIFICATE_P12" | base64 --decode >"$RUNNER_TEMP/cert.p12"
+            security create-keychain -p "$keychain_password" "$keychain"
+            security set-keychain-settings -lut 21600 "$keychain"
+            security unlock-keychain -p "$keychain_password" "$keychain"
+            security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            rm -f "$RUNNER_TEMP/cert.p12"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+            # 기존 검색 목록 앞에 임시 키체인을 더한다. .p12 에 중간 인증서가 들었으면 codesign 이 여기서 찾는다.
+            existing=()
+            while IFS= read -r line; do
+              line="${line#"${line%%[![:space:]]*}"}"
+              existing+=("${line//\"/}")
+            done < <(security list-keychains -d user)
+            security list-keychains -d user -s "$keychain" "${existing[@]}"
+            # 인증서 이름은 비밀값으로 따로 받지 않고 넣은 인증서에서 읽는다. SHA-1 로 넘겨 이름이 겹쳐도 하나만 고른다.
+            identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ {print $2; exit}')"
+            if [[ -z "$identity" ]]; then
+              echo "::error::MACOS_CERTIFICATE_P12 에 쓸 수 있는 Developer ID Application 인증서가 없다(중간 인증서를 찾지 못하면 유효 목록에서 빠진다)."
+              exit 1
+            fi
+            printf '%s\n' "$MACOS_NOTARY_KEY_P8" >"$RUNNER_TEMP/AuthKey.p8"
+            export TALKLOFT_RELEASE_SIGNING_IDENTITY="$identity"
+            export TALKLOFT_RELEASE_KEYCHAIN="$keychain"
+            export TALKLOFT_NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+            export TALKLOFT_NOTARY_KEY_ID="$MACOS_NOTARY_KEY_ID"
+            export TALKLOFT_NOTARY_ISSUER="$MACOS_NOTARY_ISSUER_ID"
+          fi
+          # 스크립트에 넘기기 전에 원래 비밀값 변수를 지운다(스크립트와 그 자식은 위에서 만든 값만 본다).
+          unset MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD MACOS_NOTARY_KEY_P8 MACOS_NOTARY_KEY_ID MACOS_NOTARY_ISSUER_ID
+          # 비밀값이 없으면 스크립트가 임시 서명으로 묶고 이름에 unsigned 를 붙인다.
+          scripts/macos-release-build.sh
 
       - name: Create draft release
         env:
@@ -104,17 +134,22 @@ jobs:
             echo "::error::target/release/dist 에 올릴 파일이 없다."
             exit 1
           fi
-          # 다시 돌리면(재실행) 이미 있는 초안에 파일을 덮어 올린다.
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          # 다시 돌리면(재실행) 초안일 때만 파일을 덮어 올린다. 이미 게시한 Release 는 건드리지 않는다.
+          if is_draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            if [[ "$is_draft" != "true" ]]; then
+              echo "::error::$TAG Release 가 이미 게시돼 있어 파일을 올리지 않는다."
+              exit 1
+            fi
             gh release upload "$TAG" "${files[@]}" --clobber
           else
             gh release create "$TAG" "${files[@]}" --draft --verify-tag --title "Talkloft $TAG" --generate-notes
           fi
 
+      # 서명 스텝의 trap 이 못 돈 경우(취소 등)를 덮는다.
       - name: Remove signing material
         if: always()
         run: |
-          rm -f "$RUNNER_TEMP/AuthKey.p8"
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/AuthKey.p8"
           security delete-keychain "$RUNNER_TEMP/talkloft-signing.keychain-db" 2>/dev/null || true
 
   # Windows x64 갈래(NSIS·서명)는 자리만 둔다. Windows 지원은 MVP 로드맵 뒤다(D-40).

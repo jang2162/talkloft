@@ -15,6 +15,9 @@
 #     TALKLOFT_NOTARY_PROFILE          `xcrun notarytool store-credentials` 로 키체인에 넣은 프로필 이름
 #   TALKLOFT_RELEASE_KEYCHAIN          주면 인증서를 이 키체인 파일에서만 찾는다(검색 목록에 없는 임시 키체인으로 시험할 때).
 #   TALKLOFT_SKIP_NOTARIZATION=1       서명만 하고 공증하지 않는다(로컬에서 서명 흐름만 볼 때). 이름에 `unnotarized`.
+#   TALKLOFT_RELEASE_STEP              all(기본) | build | package. 출시 워크플로는 둘로 나눠 부른다: build 는 서명 값을
+#                                      읽지 않고 번들만 만들고(CLI 까지 넣는다), package 는 그 번들을 서명·공증해 dmg 로 묶는다.
+#                                      비밀값과 잠금이 풀린 키체인이 빌드(의존성 build.rs·tauri build) 동안 없게 하려는 나눔이다.
 #   TALKLOFT_EXPECT_VERSION            주면 앱 버전(Cargo 작업 공간 버전)과 같은지 본다. 앞의 `v` 는 뗀다. 출시 워크플로가 태그로 넣는다.
 #
 # 결과: target/release/dist/Talkloft_<버전>_aarch64[_unsigned|_unnotarized].dmg 와 같은 이름의 .sha256
@@ -28,7 +31,16 @@ fi
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-if [[ ! -x apps/desktop/ui/node_modules/.bin/tauri ]]; then
+step="${TALKLOFT_RELEASE_STEP:-all}"
+case "$step" in
+  all | build | package) ;;
+  *)
+    echo "error: TALKLOFT_RELEASE_STEP='$step' 는 all·build·package 중 하나여야 한다." >&2
+    exit 1
+    ;;
+esac
+
+if [[ "$step" != "package" && ! -x apps/desktop/ui/node_modules/.bin/tauri ]]; then
   echo "error: apps/desktop/ui/node_modules/.bin/tauri 가 없다. 먼저 저장소 루트에서 pnpm install 을 돌린다." >&2
   exit 1
 fi
@@ -43,49 +55,60 @@ min_macos="$(plutil -extract bundle.macOS.minimumSystemVersion raw -o - "$releas
 export MACOSX_DEPLOYMENT_TARGET="$min_macos"
 
 # --- 서명·공증 값 고르기 -------------------------------------------------------
-identity="${TALKLOFT_RELEASE_SIGNING_IDENTITY:-}"
-notary_args=()
-if [[ -n "${TALKLOFT_NOTARY_PROFILE:-}" ]]; then
-  notary_args=(--keychain-profile "$TALKLOFT_NOTARY_PROFILE")
-elif [[ -n "${TALKLOFT_NOTARY_KEY_PATH:-}${TALKLOFT_NOTARY_KEY_ID:-}${TALKLOFT_NOTARY_ISSUER:-}" ]]; then
-  if [[ -z "${TALKLOFT_NOTARY_KEY_PATH:-}" || -z "${TALKLOFT_NOTARY_KEY_ID:-}" || -z "${TALKLOFT_NOTARY_ISSUER:-}" ]]; then
-    echo "error: TALKLOFT_NOTARY_KEY_PATH·TALKLOFT_NOTARY_KEY_ID·TALKLOFT_NOTARY_ISSUER 는 셋 다 있어야 한다." >&2
-    exit 1
+# build 단계는 서명 값을 읽지 않는다. all 은 빌드 전에 골라 값이 틀렸으면 긴 빌드를 기다리지 않고 멈춘다.
+mode=build
+sign_with=""
+if [[ "$step" != "build" ]]; then
+  identity="${TALKLOFT_RELEASE_SIGNING_IDENTITY:-}"
+  notary_args=()
+  if [[ -n "${TALKLOFT_NOTARY_PROFILE:-}" ]]; then
+    notary_args=(--keychain-profile "$TALKLOFT_NOTARY_PROFILE")
+  elif [[ -n "${TALKLOFT_NOTARY_KEY_PATH:-}${TALKLOFT_NOTARY_KEY_ID:-}${TALKLOFT_NOTARY_ISSUER:-}" ]]; then
+    if [[ -z "${TALKLOFT_NOTARY_KEY_PATH:-}" || -z "${TALKLOFT_NOTARY_KEY_ID:-}" || -z "${TALKLOFT_NOTARY_ISSUER:-}" ]]; then
+      echo "error: TALKLOFT_NOTARY_KEY_PATH·TALKLOFT_NOTARY_KEY_ID·TALKLOFT_NOTARY_ISSUER 는 셋 다 있어야 한다." >&2
+      exit 1
+    fi
+    if [[ ! -f "$TALKLOFT_NOTARY_KEY_PATH" ]]; then
+      echo "error: TALKLOFT_NOTARY_KEY_PATH='$TALKLOFT_NOTARY_KEY_PATH' 파일이 없다." >&2
+      exit 1
+    fi
+    notary_args=(--key "$TALKLOFT_NOTARY_KEY_PATH" --key-id "$TALKLOFT_NOTARY_KEY_ID" --issuer "$TALKLOFT_NOTARY_ISSUER")
   fi
-  if [[ ! -f "$TALKLOFT_NOTARY_KEY_PATH" ]]; then
-    echo "error: TALKLOFT_NOTARY_KEY_PATH='$TALKLOFT_NOTARY_KEY_PATH' 파일이 없다." >&2
-    exit 1
-  fi
-  notary_args=(--key "$TALKLOFT_NOTARY_KEY_PATH" --key-id "$TALKLOFT_NOTARY_KEY_ID" --issuer "$TALKLOFT_NOTARY_ISSUER")
-fi
 
-if [[ -z "$identity" ]]; then
-  mode=unsigned
-  sign_with="-"
-  echo "warning: TALKLOFT_RELEASE_SIGNING_IDENTITY 가 없어 서명·공증을 건너뛴다(임시 서명, 이름에 unsigned)." >&2
-elif [[ "$identity" == "-" ]]; then
-  # 서명 흐름을 인증서 없이 볼 때. 공증은 임시 서명을 받지 않는다.
-  mode=unsigned
-  sign_with="-"
-else
-  keychain_args=()
-  if [[ -n "${TALKLOFT_RELEASE_KEYCHAIN:-}" ]]; then
-    keychain_args=("$TALKLOFT_RELEASE_KEYCHAIN")
-  fi
-  identities="$(security find-identity -p codesigning ${keychain_args[@]+"${keychain_args[@]}"})"
-  if ! grep -qF -- "$identity" <<<"$identities"; then
-    echo "error: TALKLOFT_RELEASE_SIGNING_IDENTITY='$identity' 인 코드 서명 인증서가 키체인에 없다." >&2
-    echo "       security find-identity -p codesigning 로 확인한다." >&2
+  if [[ -z "$identity" || "$identity" == "-" ]] && [[ ${#notary_args[@]} -gt 0 ]]; then
+    # 비밀값 일부만 넣은 실수가 조용히 unsigned 빌드가 되지 않게 한다.
+    echo "error: 공증 값(TALKLOFT_NOTARY_*)은 있는데 서명 인증서(TALKLOFT_RELEASE_SIGNING_IDENTITY)가 없다." >&2
     exit 1
   fi
-  sign_with="$identity"
-  if [[ ${#notary_args[@]} -gt 0 ]]; then
-    mode=notarized
-  elif [[ "${TALKLOFT_SKIP_NOTARIZATION:-}" == "1" ]]; then
-    mode=unnotarized
+
+  if [[ -z "$identity" ]]; then
+    mode=unsigned
+    sign_with="-"
+    echo "warning: TALKLOFT_RELEASE_SIGNING_IDENTITY 가 없어 서명·공증을 건너뛴다(임시 서명, 이름에 unsigned)." >&2
+  elif [[ "$identity" == "-" ]]; then
+    # 서명 흐름을 인증서 없이 볼 때. 공증은 임시 서명을 받지 않는다.
+    mode=unsigned
+    sign_with="-"
   else
-    echo "error: 서명 인증서는 있는데 공증 값이 없다. TALKLOFT_NOTARY_* 를 주거나, 공증 없이 보려면 TALKLOFT_SKIP_NOTARIZATION=1." >&2
-    exit 1
+    keychain_args=()
+    if [[ -n "${TALKLOFT_RELEASE_KEYCHAIN:-}" ]]; then
+      keychain_args=("$TALKLOFT_RELEASE_KEYCHAIN")
+    fi
+    identities="$(security find-identity -p codesigning ${keychain_args[@]+"${keychain_args[@]}"})"
+    if ! grep -qF -- "$identity" <<<"$identities"; then
+      echo "error: TALKLOFT_RELEASE_SIGNING_IDENTITY='$identity' 인 코드 서명 인증서가 키체인에 없다." >&2
+      echo "       security find-identity -p codesigning 로 확인한다." >&2
+      exit 1
+    fi
+    sign_with="$identity"
+    if [[ ${#notary_args[@]} -gt 0 ]]; then
+      mode=notarized
+    elif [[ "${TALKLOFT_SKIP_NOTARIZATION:-}" == "1" ]]; then
+      mode=unnotarized
+    else
+      echo "error: 서명 인증서는 있는데 공증 값이 없다. TALKLOFT_NOTARY_* 를 주거나, 공증 없이 보려면 TALKLOFT_SKIP_NOTARIZATION=1." >&2
+      exit 1
+    fi
   fi
 fi
 
@@ -99,33 +122,45 @@ if [[ -n "$expect" && "$expect" != "$version" ]]; then
   exit 1
 fi
 
-echo "release: version=$version mode=$mode min_macos=$min_macos"
-
-# --- 빌드 -------------------------------------------------------------------
-cargo build --release --locked -p talkloft
-# Tauri 번들러가 스스로 서명·공증하지 않게 한다. 서명은 CLI 를 넣은 뒤 아래에서 한 번에 한다.
-env -u APPLE_SIGNING_IDENTITY -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD \
-  -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID \
-  -u APPLE_API_KEY -u APPLE_API_ISSUER -u APPLE_API_KEY_PATH \
-  pnpm --dir apps/desktop/ui bundle --bundles app --config "$release_conf"
+echo "release: version=$version step=$step mode=$mode min_macos=$min_macos"
 
 app="target/release/bundle/macos/Talkloft.app"
-plist="$app/Contents/Info.plist"
-# 사용 문구가 없으면 macOS 는 마이크 요청 창을 띄우지 않고 조용히 막는다(소스: apps/desktop/src-tauri/Info.plist).
-if ! /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$plist" >/dev/null 2>&1; then
-  echo "error: $plist 에 NSMicrophoneUsageDescription 이 없다." >&2
+
+# --- 빌드 -------------------------------------------------------------------
+if [[ "$step" != "package" ]]; then
+  cargo build --release --locked -p talkloft
+  # Tauri 번들러가 스스로 서명·공증하지 않게 한다. 서명은 CLI 를 넣은 뒤 아래에서 한 번에 한다.
+  env -u APPLE_SIGNING_IDENTITY -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD \
+    -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID \
+    -u APPLE_API_KEY -u APPLE_API_ISSUER -u APPLE_API_KEY_PATH \
+    pnpm --dir apps/desktop/ui bundle --bundles app --config "$release_conf"
+
+  plist="$app/Contents/Info.plist"
+  # 사용 문구가 없으면 macOS 는 마이크 요청 창을 띄우지 않고 조용히 막는다(소스: apps/desktop/src-tauri/Info.plist).
+  if ! /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$plist" >/dev/null 2>&1; then
+    echo "error: $plist 에 NSMicrophoneUsageDescription 이 없다." >&2
+    exit 1
+  fi
+  if [[ "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist" 2>/dev/null)" != "$min_macos" ]]; then
+    echo "error: $plist 의 LSMinimumSystemVersion 이 $min_macos 가 아니다(출시 설정이 합쳐지지 않았다)." >&2
+    exit 1
+  fi
+  if [[ ! -f "$app/Contents/Resources/silero_vad_v4.onnx" ]]; then
+    echo "error: 번들에 silero_vad_v4.onnx 가 없다(models.md 「카탈로그」)." >&2
+    exit 1
+  fi
+  # CLI 는 번들 안에 둔다. 설정 창의 「CLI 설치」가 이 경로에 링크를 건다(D-21).
+  cp target/release/talkloft "$app/Contents/MacOS/talkloft"
+fi
+
+if [[ "$step" == "build" ]]; then
+  echo "built bundle: $app (서명은 TALKLOFT_RELEASE_STEP=package 로 한다)"
+  exit 0
+fi
+if [[ ! -x "$app/Contents/MacOS/talkloft-app" || ! -x "$app/Contents/MacOS/talkloft" ]]; then
+  echo "error: $app 에 앱·CLI 실행 파일이 없다. 먼저 TALKLOFT_RELEASE_STEP=build 로 번들을 만든다." >&2
   exit 1
 fi
-if [[ "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist" 2>/dev/null)" != "$min_macos" ]]; then
-  echo "error: $plist 의 LSMinimumSystemVersion 이 $min_macos 가 아니다(출시 설정이 합쳐지지 않았다)." >&2
-  exit 1
-fi
-if [[ ! -f "$app/Contents/Resources/silero_vad_v4.onnx" ]]; then
-  echo "error: 번들에 silero_vad_v4.onnx 가 없다(models.md 「카탈로그」)." >&2
-  exit 1
-fi
-# CLI 는 번들 안에 둔다. 설정 창의 「CLI 설치」가 이 경로에 링크를 건다(D-21).
-cp target/release/talkloft "$app/Contents/MacOS/talkloft"
 
 # --- 서명 -------------------------------------------------------------------
 # 안쪽 실행 파일부터 서명하고 번들을 마지막에 서명한다(--deep 으로 서명하지 않는다).

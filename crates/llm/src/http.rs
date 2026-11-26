@@ -4,7 +4,7 @@
 //! 만드는 `detail` 은 고정된 짧은 분류 문자열과 HTTP 상태 코드뿐이다. 응답 본문, `reqwest`·`serde_json`
 //! 의 오류 문구(URL·입력 일부가 들어간다)는 옮기지 않는다(D-24).
 
-use reqwest::header::HeaderValue;
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue};
 use reqwest::{Client, RequestBuilder, Response, StatusCode, Url};
 use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
@@ -102,6 +102,43 @@ pub(crate) fn secret_header(
         .map_err(|_| ProviderError::auth(INVALID_API_KEY))?;
     value.set_sensitive(true);
     Ok(value)
+}
+
+/// 키를 싣는 헤더의 꼴(D-73). 어느 꼴이든 값에 민감 표시를 붙인다([`secret_header`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeyHeader {
+    /// `Authorization: Bearer <키>`(OpenAI 형식).
+    Bearer,
+    /// `Authorization: Token <키>`(Deepgram).
+    Token,
+    /// `<이름>: <키>`(ElevenLabs `xi-api-key`). 이름은 소문자 상수다.
+    Named(&'static str),
+}
+
+/// 키를 `header` 꼴로 요청에 싣는다. 헤더로 보낼 수 없는 키면 `Auth`(`invalid api key`)다.
+pub(crate) fn with_key(
+    request: RequestBuilder,
+    header: KeyHeader,
+    key: &SecretString,
+) -> Result<RequestBuilder, ProviderError> {
+    Ok(match header {
+        KeyHeader::Bearer => request.header(AUTHORIZATION, secret_header("Bearer ", key)?),
+        KeyHeader::Token => request.header(AUTHORIZATION, secret_header("Token ", key)?),
+        KeyHeader::Named(name) => {
+            request.header(HeaderName::from_static(name), secret_header("", key)?)
+        }
+    })
+}
+
+/// 본문을 바이트 그대로 보내는 요청(Deepgram: 본문 = WAV, D-73).
+pub(crate) fn with_bytes_body(
+    request: RequestBuilder,
+    body: Vec<u8>,
+    content_type: &'static str,
+) -> RequestBuilder {
+    request
+        .header(CONTENT_TYPE, HeaderValue::from_static(content_type))
+        .body(body)
 }
 
 /// 요청 한 건이 실패한 까닭. 상태 코드를 그대로 들고 있어 연결 확인(D-55)이 결과를 나눌 수 있다. 체인에 넘길 때는
@@ -213,6 +250,48 @@ mod tests {
         assert!(value.is_sensitive());
         // 민감 표시가 붙은 헤더 값은 `Debug` 로 찍어도 내용이 나오지 않는다(reqwest 요청 로그 경로).
         assert_eq!(format!("{value:?}"), "Sensitive");
+    }
+
+    /// 세 꼴 모두 헤더 이름·값이 맞고 값에 민감 표시가 붙는다. 요청을 실제로 보내지 않고 만든 요청의 헤더를 본다.
+    #[test]
+    fn every_key_header_form_is_sensitive() {
+        let key = SecretString::from("sk-test");
+        let client = Client::new();
+        for (form, name, value) in [
+            (KeyHeader::Bearer, "authorization", "Bearer sk-test"),
+            (KeyHeader::Token, "authorization", "Token sk-test"),
+            (KeyHeader::Named("xi-api-key"), "xi-api-key", "sk-test"),
+        ] {
+            let request = with_key(client.post("http://127.0.0.1:1/"), form, &key)
+                .unwrap()
+                .build()
+                .unwrap();
+            let header = request.headers().get(name).expect(name);
+            assert_eq!(header, value, "{form:?}");
+            assert!(header.is_sensitive(), "{form:?}");
+            assert_eq!(format!("{header:?}"), "Sensitive", "{form:?}");
+        }
+        // 헤더로 보낼 수 없는 키(줄바꿈)는 보내지 않고 `Auth` 다. 키는 오류에 싣지 않는다.
+        let bad = SecretString::from("sk-\nCANARY");
+        let error =
+            with_key(client.post("http://127.0.0.1:1/"), KeyHeader::Token, &bad).unwrap_err();
+        assert_eq!(error, ProviderError::auth(INVALID_API_KEY));
+    }
+
+    #[test]
+    fn a_bytes_body_is_sent_as_is_with_its_content_type() {
+        let request = with_bytes_body(
+            Client::new().post("http://127.0.0.1:1/"),
+            vec![1, 2, 3],
+            "audio/wav",
+        )
+        .build()
+        .unwrap();
+        assert_eq!(request.headers().get("content-type").unwrap(), "audio/wav");
+        assert_eq!(
+            request.body().and_then(|b| b.as_bytes()),
+            Some(&[1u8, 2, 3][..])
+        );
     }
 
     /// 이름 풀이를 끝내지 않는 resolver. reqwest 의 `connect_timeout` 은 이름 풀이를 포함한 연결 단계 전체를 감싸므로

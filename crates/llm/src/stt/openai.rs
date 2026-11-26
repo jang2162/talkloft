@@ -7,9 +7,8 @@
 //! 싣지 않는다(D-24).
 
 use std::fmt;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use reqwest::header::AUTHORIZATION;
 use reqwest::multipart::{Form, Part};
 use reqwest::{Client, Url};
 use secrecy::SecretString;
@@ -19,11 +18,11 @@ use talkloft_core::{
     async_trait,
 };
 
+use super::wav::encode_wav;
+use super::{CONNECT_TIMEOUT, SendError};
 use crate::BuildError;
-use crate::http::{self, CallError};
+use crate::http::{self, CallError, KeyHeader};
 
-/// 연결 시간 제한(D-55, 판단값). 꺼진 사설망 상대에게 연결이 응답 없이 걸려도 칸의 시간 제한 전체를 기다리지 않는다.
-pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// `prompt` 의 용어 부분 상한(글자 수, D-55 판단값). 앞에서부터 통째로 싣는다.
 pub const VOCAB_PROMPT_CHARS: usize = 100;
 /// `prompt` 의 문맥 부분 상한(글자 수, D-55 판단값). 앞 조각 텍스트의 끝을 싣는다.
@@ -36,8 +35,6 @@ const PART_SEPARATOR: &str = ". ";
 const MIN_ECHO_TERMS: usize = 3;
 /// 덤프 바로 뒤에 와도 덤프로 보는 문장 부호(D-43 과 같다).
 const ECHO_TRAILING_PUNCTUATION: [char; 6] = ['.', ',', '!', '?', '。', '、'];
-/// 16 kHz 모노(providers.md 「STT 제공자」 `SttRequest::pcm`).
-const SAMPLE_RATE: u32 = 16_000;
 
 /// OpenAI 전사 API 형식의 원격 STT 제공자.
 pub struct OpenAiCompatibleStt {
@@ -101,7 +98,7 @@ impl OpenAiCompatibleStt {
     }
 
     /// 요청 한 건을 보내고 응답의 `text` 를 받는다. 키 참조가 있는데 키가 없으면 보내지 않는다.
-    async fn send(
+    pub(super) async fn send(
         &self,
         pcm: &[f32],
         language: Option<&str>,
@@ -127,8 +124,8 @@ impl OpenAiCompatibleStt {
         }
         let mut request = self.client.post(self.endpoint.clone()).multipart(form);
         if let Some(key) = &self.api_key {
-            let value = http::secret_header("Bearer ", key).map_err(SendError::Provider)?;
-            request = request.header(AUTHORIZATION, value);
+            request =
+                http::with_key(request, KeyHeader::Bearer, key).map_err(SendError::Provider)?;
         }
         // 구조체로 받으면 serde 가 배열(`["…"]`)도 받아 버린다. 객체만 받는다.
         let response: serde_json::Map<String, serde_json::Value> =
@@ -152,22 +149,6 @@ impl fmt::Debug for OpenAiCompatibleStt {
             .field("sends_vocabulary", &self.sends_vocabulary)
             .field("audio_leaves_device", &self.audio_leaves_device)
             .finish_non_exhaustive()
-    }
-}
-
-enum SendError {
-    MissingKey,
-    Call(CallError),
-    Provider(ProviderError),
-}
-
-impl SendError {
-    fn into_provider_error(self) -> ProviderError {
-        match self {
-            Self::MissingKey => ProviderError::auth(http::MISSING_API_KEY),
-            Self::Call(error) => error.into_provider_error(),
-            Self::Provider(error) => error,
-        }
     }
 }
 
@@ -224,34 +205,6 @@ impl SttProvider for OpenAiCompatibleStt {
             vocabulary_echo_removed,
         })
     }
-}
-
-// --- WAV ----------------------------------------------------------------------
-
-/// 16 kHz 모노 f32 PCM 을 16비트 PCM WAV(헤더 44바이트 + 샘플)로 만든다. 샘플은 `[-1, 1]` 로 자른 뒤 32767 을 곱해
-/// 반올림한다. 메모리에서만 만든다 — 결과는 요청 본문이고 파일이 아니다(규칙 4).
-pub fn encode_wav(pcm: &[f32]) -> Vec<u8> {
-    let data_len = u32::try_from(pcm.len() * 2).unwrap_or(u32::MAX);
-    let mut out = Vec::with_capacity(44 + pcm.len() * 2);
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&data_len.saturating_add(36).to_le_bytes());
-    out.extend_from_slice(b"WAVE");
-    out.extend_from_slice(b"fmt ");
-    out.extend_from_slice(&16u32.to_le_bytes()); // fmt 청크 길이
-    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    out.extend_from_slice(&1u16.to_le_bytes()); // 모노
-    out.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
-    out.extend_from_slice(&(SAMPLE_RATE * 2).to_le_bytes()); // 바이트/초
-    out.extend_from_slice(&2u16.to_le_bytes()); // 블록 정렬
-    out.extend_from_slice(&16u16.to_le_bytes()); // 비트/샘플
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&data_len.to_le_bytes());
-    for &sample in pcm {
-        // NaN 은 `as` 변환에서 0 이 된다.
-        let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16;
-        out.extend_from_slice(&value.to_le_bytes());
-    }
-    out
 }
 
 // --- prompt -------------------------------------------------------------------
@@ -382,97 +335,12 @@ pub fn strip_vocabulary_echo<'a>(text: &'a str, terms: &[String]) -> Option<&'a 
     }
 }
 
-// --- 연결 확인 ------------------------------------------------------------------
-
-/// 연결 확인의 시간 제한(D-55, 판단값). 모델을 늦게 올리는 서버를 기다린다.
-pub const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
-
-/// 연결 확인 결과(config.md 「설정 화면: 음성 인식(STT) 방식」). 로그에는 분류와 상태 코드만 남긴다.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SttCheck {
-    /// 전사 요청이 성공했다. 걸린 시간.
-    Connected(Duration),
-    /// 401·403.
-    AuthFailed(u16),
-    /// 404. 주소에 `/v1` 까지 적었는지.
-    NotFound,
-    /// 그 밖의 상태 코드(3xx·4xx·5xx).
-    ServerError(u16),
-    /// 연결하지 못했다(거부, 연결 시간 제한, 이름 풀기 실패).
-    ConnectFailed,
-    /// [`CHECK_TIMEOUT`] 안에 응답이 없었다.
-    TimedOut,
-    /// 응답이 `text` 문자열을 담은 JSON 객체가 아니다(1 MiB 넘음 포함).
-    MalformedResponse,
-    /// 설정에 키 참조가 있는데 키를 얻지 못했다.
-    MissingKey,
-    /// 주소가 `http(s)` 주소가 아니다.
-    InvalidAddress,
-}
-
-/// 저장된 원격 STT 설정으로 1초짜리 무음(16 kHz 0 샘플) WAV 를 전사 요청 하나로 보낸다(D-55). 누를 때만 부른다
-/// (규칙 11). `prompt` 는 싣지 않고(받아쓴 내용·사전 용어가 나가지 않는다) 응답 텍스트는 버린다. `language` 는 저장된
-/// `stt.language` 다.
-pub async fn check_connection(
-    config: &SttProviderConfig,
-    language: Option<&str>,
-    api_key: Option<SecretString>,
-) -> SttCheck {
-    let Ok(stt) = OpenAiCompatibleStt::from_config("check", config, api_key) else {
-        return SttCheck::InvalidAddress;
-    };
-    let silence = vec![0.0f32; SAMPLE_RATE as usize];
-    let started = Instant::now();
-    let cancel = CancelToken::new();
-    let call = stt.send(&silence, language, None, &cancel);
-    match tokio::time::timeout(CHECK_TIMEOUT, call).await {
-        Err(_) => SttCheck::TimedOut,
-        Ok(Ok(_)) => SttCheck::Connected(started.elapsed()),
-        // 헤더로 보낼 수 없는 키(`Provider`)는 보내지 못했다는 점에서 없는 키와 같다.
-        Ok(Err(SendError::MissingKey | SendError::Provider(_))) => SttCheck::MissingKey,
-        Ok(Err(SendError::Call(error))) => match error {
-            CallError::Status(status) => match status.as_u16() {
-                code @ (401 | 403) => SttCheck::AuthFailed(code),
-                404 => SttCheck::NotFound,
-                code => SttCheck::ServerError(code),
-            },
-            CallError::Connect | CallError::Request => SttCheck::ConnectFailed,
-            CallError::Timeout | CallError::Cancelled => SttCheck::TimedOut,
-            CallError::TooLarge | CallError::Malformed => SttCheck::MalformedResponse,
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn terms(list: &[&str]) -> Vec<String> {
         list.iter().map(|t| (*t).to_owned()).collect()
-    }
-
-    #[test]
-    fn known_pcm_becomes_the_expected_wav_bytes() {
-        let wav = encode_wav(&[0.0, 0.5, -1.0, 1.5]);
-        assert_eq!(wav.len(), 44 + 8);
-        assert_eq!(&wav[0..4], b"RIFF");
-        assert_eq!(u32::from_le_bytes(wav[4..8].try_into().unwrap()), 36 + 8);
-        assert_eq!(&wav[8..16], b"WAVEfmt ");
-        assert_eq!(u32::from_le_bytes(wav[16..20].try_into().unwrap()), 16);
-        assert_eq!(u16::from_le_bytes(wav[20..22].try_into().unwrap()), 1); // PCM
-        assert_eq!(u16::from_le_bytes(wav[22..24].try_into().unwrap()), 1); // 모노
-        assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 16_000);
-        assert_eq!(u32::from_le_bytes(wav[28..32].try_into().unwrap()), 32_000);
-        assert_eq!(u16::from_le_bytes(wav[32..34].try_into().unwrap()), 2);
-        assert_eq!(u16::from_le_bytes(wav[34..36].try_into().unwrap()), 16);
-        assert_eq!(&wav[36..40], b"data");
-        assert_eq!(u32::from_le_bytes(wav[40..44].try_into().unwrap()), 8);
-        let samples: Vec<i16> = wav[44..]
-            .chunks(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]))
-            .collect();
-        // 0.5 * 32767 = 16383.5 → 16384, 1.5 는 1 로 잘린다.
-        assert_eq!(samples, [0, 16384, -32767, 32767]);
     }
 
     #[test]

@@ -156,6 +156,8 @@ struct Env {
     loaded: Mutex<Vec<String>>,
     /// `stt_model_key` 를 물은 제공자 이름.
     keyed: Mutex<Vec<String>>,
+    /// 있으면 발화를 통합 처리(`--pipeline`, D-74)로 돌린다.
+    relay: Option<Arc<FakeRelay>>,
 }
 
 /// 조각마다 정한 대로 성공하거나 실패하는 원격 칸.
@@ -234,7 +236,18 @@ impl Env {
             remote: None,
             loaded: Mutex::new(Vec::new()),
             keyed: Mutex::new(Vec::new()),
+            relay: None,
         })
+    }
+
+    /// 통합 처리 환경. `open_fails` 면 릴레이 세션 열기가 `Unavailable` 이다(기기 단계별로 폴백).
+    fn integrated(open_fails: bool) -> Arc<Self> {
+        let mut env = Self::new(100, Some(vec![llm("api", 200, Ok(CLEANED))]));
+        Arc::get_mut(&mut env).unwrap().relay = Some(Arc::new(FakeRelay {
+            open_fails,
+            opened: AtomicUsize::new(0),
+        }));
+        env
     }
 
     /// 원격 먼저 경로(`[remote, local]`)의 환경. `fail_on` 은 원격을 부른 차례마다 실패할지다.
@@ -370,6 +383,117 @@ impl PipelineEnv for Env {
     fn replacer(&self) -> Arc<Replacer> {
         Arc::new(Replacer::new(&self.config.dictionary))
     }
+
+    fn integrated(&self, profile: &str) -> Result<Option<IntegratedPipeline>, EvalError> {
+        Ok(self.relay.as_ref().map(|relay| IntegratedPipeline {
+            provider: Arc::clone(relay) as Arc<dyn talkloft_core::PipelineProvider>,
+            start: talkloft_core::PipelineStart {
+                bundle: talkloft_core::PipelineBundle {
+                    schema: 2,
+                    value: Sensitive::new(serde_json::json!({})),
+                },
+                profile_id: Some(profile.to_owned()),
+                app_id: None,
+                language: Some("ko".to_owned()),
+                started_at_ms: 0,
+            },
+            timeouts: talkloft_core::PipelineTimeouts::default(),
+        }))
+    }
+}
+
+/// 가짜 릴레이: 조각마다 `릴레이<n>` 으로 받아 적고 `릴레이 정리.` 로 정리한다.
+struct FakeRelay {
+    open_fails: bool,
+    opened: AtomicUsize,
+}
+
+struct FakeRelaySession {
+    chunks: usize,
+}
+
+#[async_trait]
+impl talkloft_core::PipelineProvider for FakeRelay {
+    fn id(&self) -> &str {
+        "home"
+    }
+
+    async fn open(
+        &self,
+        _start: talkloft_core::PipelineStart,
+        _cancel: CancelToken,
+    ) -> Result<Box<dyn talkloft_core::PipelineSession>, ProviderError> {
+        self.opened.fetch_add(1, Ordering::SeqCst);
+        if self.open_fails {
+            return Err(ProviderError::unavailable("no_upstream"));
+        }
+        Ok(Box::new(FakeRelaySession { chunks: 0 }))
+    }
+}
+
+#[async_trait]
+impl talkloft_core::PipelineSession for FakeRelaySession {
+    async fn chunk(
+        &mut self,
+        _chunk: &talkloft_core::AudioChunk,
+        _cancel: CancelToken,
+    ) -> Result<talkloft_core::ChunkAck, ProviderError> {
+        self.chunks += 1;
+        Ok(talkloft_core::ChunkAck {
+            transcribed: self.chunks as u32,
+            warming: false,
+        })
+    }
+
+    async fn finish(
+        &mut self,
+        _released_at: Instant,
+        _cancel: CancelToken,
+    ) -> Result<PipelineOutcome, ProviderError> {
+        let chunks: Vec<talkloft_core::PipelineChunk> = (0..self.chunks)
+            .map(|i| talkloft_core::PipelineChunk {
+                upstream: "gpu".to_owned(),
+                model: "relay-whisper".to_owned(),
+                stt_ms: 40,
+                vocabulary_sent: 0,
+                text: Sensitive::new(format!("릴레이{i}")),
+            })
+            .collect();
+        let raw = (0..self.chunks)
+            .map(|i| format!("릴레이{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        Ok(PipelineOutcome {
+            raw_text: Sensitive::new(raw.clone()),
+            replaced_text: Sensitive::new(raw),
+            final_text: Sensitive::from("릴레이 정리."),
+            status: PipelineStatus::Ok,
+            trace: talkloft_core::PipelineTrace {
+                chunks,
+                llm_attempts: vec![
+                    talkloft_core::PipelineAttempt {
+                        chunk: None,
+                        provider: "ollama".to_owned(),
+                        outcome: "timeout".to_owned(),
+                        elapsed_ms: 2000,
+                    },
+                    talkloft_core::PipelineAttempt {
+                        chunk: None,
+                        provider: "relay-llm".to_owned(),
+                        outcome: "ok".to_owned(),
+                        elapsed_ms: 300,
+                    },
+                ],
+                llm_provider: Some("relay-llm".to_owned()),
+                llm_model: Some("gemma".to_owned()),
+                llm_ms: Some(2300),
+                prompt_version_id: Some("pv-relay".to_owned()),
+                ..talkloft_core::PipelineTrace::default()
+            },
+        })
+    }
+
+    fn cancel(&mut self) {}
 }
 
 /// 2.5초짜리 녹음. 내용은 상관없다 — 가짜 STT 는 소리를 보지 않는다. 해시만 녹음마다 다르게 둔다.
@@ -1265,4 +1389,73 @@ fn only_transcripts_finished_by_the_first_slot_alone_are_cacheable() {
         !first_slot_only(&retried, "remote"),
         "실패한 시도가 있으면 넣지 않는다"
     );
+}
+
+/// `--pipeline`(D-74): 릴레이가 처리한 발화는 릴레이의 글을 최종 출력으로 남기고, 기기 STT 모델을 올리지 않고, 기기 LLM 을
+/// 부르지 않으며, STT 캐시를 쓰지 않는다. 기록에는 어느 릴레이로 어떻게 끝났는지와 릴레이 쪽 정리 결과가 남는다.
+#[tokio::test(start_paused = true)]
+async fn an_integrated_run_records_the_relay_result() {
+    let env = Env::integrated(false);
+    let cache = tempfile::tempdir().unwrap();
+    let out = run(
+        &env,
+        vec![input("code-001", "ai_coding")],
+        PlaybackMode::Fast,
+        Some(cache.path()),
+    )
+    .await;
+    let item = &out.outputs[0];
+    assert_eq!(text(&item.texts.stt), Some("릴레이0 릴레이1 릴레이2"));
+    assert_eq!(text(&item.texts.final_text), Some("릴레이 정리."));
+    assert_eq!(env.stt_calls(), 0);
+    assert_eq!(
+        env.loads.load(Ordering::SeqCst),
+        0,
+        "기기 STT 모델을 올리지 않는다"
+    );
+    assert_eq!(env.llm.as_ref().unwrap()[0].calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        cache_entries(cache.path()),
+        0,
+        "릴레이 전사는 캐시에 넣지 않는다"
+    );
+    let run = item.run.as_ref().unwrap();
+    let pipeline = run.pipeline.as_ref().unwrap();
+    assert_eq!(pipeline.relay, "home");
+    assert_eq!(pipeline.outcome, "ok");
+    assert_eq!(pipeline.prompt_version_id.as_deref(), Some("pv-relay"));
+    assert_eq!(run.stt.provider, "relay:home");
+    assert_eq!(run.stt.chunks[0].provider.as_deref(), Some("gpu"));
+    let llm = run.llm.as_ref().unwrap();
+    assert_eq!(llm.outcome, LlmOutcome::Provider);
+    assert_eq!(llm.provider.as_deref(), Some("relay-llm"));
+    assert_eq!(llm.chain_index, Some(1));
+    assert_eq!(item.fallback, Some(true), "릴레이 체인의 둘째 칸이 냈다");
+    // 다시 돌려도 캐시에서 꺼내지 않는다.
+    let again = run_again(&env, &cache, PlaybackMode::Fast).await;
+    assert_eq!(again.cache_hits, 0);
+}
+
+/// 릴레이가 실패하면 앱과 같이 그 발화를 기기 단계별 체인으로 처음부터 하고(모델은 그때 올린다), 기기가 정리한다.
+#[tokio::test(start_paused = true)]
+async fn a_failed_relay_falls_back_to_the_device_steps() {
+    let env = Env::integrated(true);
+    let out = run(
+        &env,
+        vec![input("code-001", "ai_coding")],
+        PlaybackMode::Fast,
+        None,
+    )
+    .await;
+    let item = &out.outputs[0];
+    assert_eq!(text(&item.texts.final_text), Some(CLEANED));
+    assert_eq!(env.loads.load(Ordering::SeqCst), 1);
+    assert_eq!(env.stt_calls(), 3);
+    let run = item.run.as_ref().unwrap();
+    assert_eq!(
+        run.pipeline.as_ref().unwrap().outcome,
+        "fallback_unavailable"
+    );
+    assert_eq!(run.stt.provider, "local");
+    assert_eq!(run.llm.as_ref().unwrap().provider.as_deref(), Some("api"));
 }

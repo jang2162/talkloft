@@ -676,6 +676,7 @@ fn summary_md_names_the_audio_codec() {
             cache: None,
             cache_hits: 0,
             stt_failures: Vec::new(),
+            relay: None,
         });
         let md = render_summary_md(&info, &summary);
         assert!(md.contains(&line), "{codec}:\n{md}");

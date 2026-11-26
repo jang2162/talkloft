@@ -141,6 +141,18 @@ impl Assembly {
         let Some(id) = self.integrated_relay(profile) else {
             return Ok(None);
         };
+        self.integrated_pipeline_via(id, profile, selected_text, meta)
+            .map(Some)
+    }
+
+    /// [`Assembly::integrated_pipeline`] 과 같되 방식 고르기 없이 릴레이 `id` 로(평가 `talkloft eval --pipeline <ID>`).
+    pub fn integrated_pipeline_via(
+        &self,
+        id: &str,
+        profile: Option<&Profile>,
+        selected_text: Option<&Sensitive<String>>,
+        meta: UtteranceMeta,
+    ) -> Result<IntegratedStart, RelayError> {
         let relay = self.relay_config(id)?;
         let provider = Arc::new(self.relay_pipeline(id)?);
         let bundle = bundle(self.config(), profile, selected_text);
@@ -151,14 +163,14 @@ impl Assembly {
             language: self.stt_settings(profile).language,
             started_at_ms: meta.started_at_ms,
         };
-        Ok(Some(IntegratedStart {
+        Ok(IntegratedStart {
             pipeline: IntegratedPipeline {
                 provider,
                 start,
                 timeouts: timeouts(relay),
             },
             bundle,
-        }))
+        })
     }
 
     /// 전송 표시(D-74 「기기 쪽 설정과 화면」): 이 발화를 통합 처리로 보내면 무엇이 어디로 가는가. 통합 처리가 아니면

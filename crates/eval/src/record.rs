@@ -15,6 +15,21 @@ pub struct ItemRun {
     /// LLM 단계를 두지 않았으면(설정의 체인이 비었음) `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub llm: Option<LlmRun>,
+    /// 통합 처리(`--pipeline`, D-74)로 돌린 발화면 어느 릴레이로 어떻게 끝났는가. 단계별이면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pipeline: Option<PipelineItemRun>,
+}
+
+/// 통합 처리 발화 하나의 결과(앱 기록의 `stt_params_json.pipeline` 과 같은 값).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PipelineItemRun {
+    /// 릴레이 ID.
+    pub relay: String,
+    /// `ok`(릴레이가 처리), `fallback_<분류>`(릴레이를 버리고 기기 단계별로 처음부터), `cancelled`.
+    pub outcome: String,
+    /// 릴레이가 조립한 프롬프트의 판 ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_version_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

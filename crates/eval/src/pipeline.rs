@@ -14,9 +14,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use talkloft_core::{
-    AttemptOutcome, CancelToken, ChainEntry, Cleaner, LlmChain, LlmOutput, Outcome, ProviderError,
-    RecordingSession, Replacer, SessionOutput, SttCapabilities, SttChain, SttProvider, SttRequest,
-    SttResult, SttSettings, Trace, TraceContext, Transcript, UtteranceId, async_trait,
+    AttemptOutcome, CancelToken, ChainEntry, Cleaner, IntegratedPipeline, LlmChain, LlmOutput,
+    Outcome, PipelineOutcome, PipelineStatus, ProviderError, RecordingSession, Replacer,
+    SessionOutput, SttCapabilities, SttChain, SttProvider, SttRequest, SttResult, SttSettings,
+    Trace, TraceContext, Transcript, UtteranceId, async_trait,
 };
 use tokio::sync::OnceCell;
 use tokio::time::Instant;
@@ -27,8 +28,8 @@ use crate::error::EvalError;
 use crate::outputs::{StageOutputs, StageTexts};
 use crate::playback::{PlaybackMode, PlaybackSource, Segmenter};
 use crate::record::{
-    AttemptRun, ChunkRun, GuardRun, ItemRun, LlmOutcome, LlmRun, SttAttemptRun, SttRun, SttStatus,
-    WeakChunkRun,
+    AttemptRun, ChunkRun, GuardRun, ItemRun, LlmOutcome, LlmRun, PipelineItemRun, SttAttemptRun,
+    SttRun, SttStatus, WeakChunkRun,
 };
 use crate::score::ItemKey;
 
@@ -70,6 +71,12 @@ pub trait PipelineEnv: Send + Sync + 'static {
     fn segmenter(&self) -> Result<Box<dyn Segmenter>, EvalError>;
     fn vad_key(&self) -> VadKey;
     fn replacer(&self) -> Arc<Replacer>;
+    /// 이 프로필의 발화를 통합 처리(D-74, `talkloft eval --pipeline <릴레이>`)로 돌릴 것. 발화마다 부른다(시작 시각이
+    /// 발화마다 다르다). `None` 이면 단계별이다(기본). 통합 처리 발화는 STT 캐시를 읽지도 쓰지도 않고, 릴레이가 실패하면
+    /// 앱과 같이 그 발화를 기기 단계별 체인으로 처음부터 한다 — 그 체인의 칸은 폴백할 때 처음 만든다.
+    fn integrated(&self, _profile: &str) -> Result<Option<IntegratedPipeline>, EvalError> {
+        Ok(None)
+    }
 }
 
 /// 돌릴 발화 하나.
@@ -162,6 +169,30 @@ pub async fn run_pipeline(
     let total = inputs.len();
     for (index, input) in inputs.into_iter().enumerate() {
         let plan = Arc::clone(&plans[&input.profile]);
+        if let Some(pipeline) = env.integrated(&input.profile)? {
+            // 통합 처리(D-74): STT 는 릴레이가 한다. 캐시는 기기 STT 의 것이라 읽지도 쓰지도 않는다.
+            let route = &slots[&plan.stt_provider];
+            let chain = lazy_chain(&env, route);
+            let (mut session, played_at) =
+                record_integrated(&env, &input.audio, chain, &plan, options.mode, pipeline).await?;
+            // 폴백한 발화는 기기가 정리한다 — 단계별처럼 fast 에서는 전사가 끝난 때부터 예산을 잰다.
+            let processed = session.pipeline.as_ref().and_then(|p| p.integrated());
+            if options.mode == PlaybackMode::Fast && processed.is_none() {
+                session.released_at = Instant::now();
+            }
+            let output = finish_item(
+                input.key,
+                session,
+                &plan,
+                &replacer,
+                options.mode,
+                false,
+                Some(played_at),
+            )
+            .await;
+            note_item(&mut run, &mut progress, output, index, total, false);
+            continue;
+        }
         let cache_key = SttCacheKey::new(
             input.audio.sha256.clone(),
             model_keys[&plan.stt_provider].clone(),
@@ -230,25 +261,71 @@ pub async fn run_pipeline(
             played_at,
         )
         .await;
-        let stt_status = output
-            .run
-            .as_ref()
-            .map_or(SttStatus::Complete, |r| r.stt.status);
-        if stt_status != SttStatus::Complete {
-            run.stt_failures
-                .push(ItemKey::new(output.id.clone(), output.mic));
-        }
-        progress(Progress {
-            index,
-            total,
-            key: &ItemKey::new(output.id.clone(), output.mic),
-            cached: is_cached,
-            stt_status,
-            tail_latency_ms: output.tail_latency_ms,
-        });
-        run.outputs.push(output);
+        note_item(&mut run, &mut progress, output, index, total, is_cached);
     }
     Ok(run)
+}
+
+/// 마친 발화 하나를 결과에 넣고 진행을 알린다.
+fn note_item(
+    run: &mut PipelineRun,
+    progress: &mut impl FnMut(Progress<'_>),
+    output: StageOutputs,
+    index: usize,
+    total: usize,
+    cached: bool,
+) {
+    let stt_status = output
+        .run
+        .as_ref()
+        .map_or(SttStatus::Complete, |r| r.stt.status);
+    if stt_status != SttStatus::Complete {
+        run.stt_failures
+            .push(ItemKey::new(output.id.clone(), output.mic));
+    }
+    progress(Progress {
+        index,
+        total,
+        key: &ItemKey::new(output.id.clone(), output.mic),
+        cached,
+        stt_status,
+        tail_latency_ms: output.tail_latency_ms,
+    });
+    run.outputs.push(output);
+}
+
+/// 통합 처리 발화의 폴백 체인: 모든 칸을 폴백할 때 처음 만든다([`LazySlot`]). 릴레이가 처리하면 이 기기 모델을 올리지
+/// 않는다.
+fn lazy_chain(env: &Arc<dyn PipelineEnv>, route: &[String]) -> Arc<SttChain> {
+    Arc::new(SttChain::new(
+        route
+            .iter()
+            .map(|name| {
+                let slot: Arc<dyn SttProvider> = Arc::new(LazySlot {
+                    name: name.clone(),
+                    env: Arc::clone(env),
+                    cell: OnceCell::new(),
+                });
+                ChainEntry::new(slot, None)
+            })
+            .collect(),
+    ))
+}
+
+/// [`record`] 와 같되 통합 처리로(`RecordingSession::start_integrated`). 오디오가 끝난 순간 키를 뗀다.
+async fn record_integrated(
+    env: &Arc<dyn PipelineEnv>,
+    audio: &EvalAudio,
+    chain: Arc<SttChain>,
+    plan: &ProfilePlan,
+    mode: PlaybackMode,
+    pipeline: IntegratedPipeline,
+) -> Result<(SessionOutput, Instant), EvalError> {
+    let (source, played) = PlaybackSource::start(Arc::clone(&audio.pcm), env.segmenter()?, mode);
+    let session =
+        RecordingSession::start_integrated(source, chain, plan.stt_settings.clone(), pipeline);
+    let played_at = played.await.unwrap_or_else(|_| Instant::now());
+    Ok((session.finish().await, played_at))
 }
 
 /// 캐시에 넣어도 되는 전사인가(D-55): 모든 조각을 체인 첫 칸이 처리했고 실패한 시도가 없다. 원격 실패는 망 상태라
@@ -390,7 +467,18 @@ async fn finish_item(
             Outcome::Failed | Outcome::Cancelled => None,
         },
     };
-    let llm = plan.llm.as_ref().map(|stage| llm_run(&trace, &stage.chain));
+    let llm = match trace.integrated() {
+        // 릴레이가 정리했다(D-74). 기기 체인이 없어도 릴레이 결과는 남긴다.
+        Some(outcome) => Some(integrated_llm_run(outcome)),
+        None => plan.llm.as_ref().map(|stage| llm_run(&trace, &stage.chain)),
+    };
+    let pipeline = trace.session.pipeline.as_ref().map(|run| PipelineItemRun {
+        relay: run.relay.clone(),
+        outcome: run.outcome_name(),
+        prompt_version_id: run
+            .integrated()
+            .and_then(|o| o.trace.prompt_version_id.clone()),
+    });
     let fallback = llm.as_ref().and_then(|l| match l.outcome {
         LlmOutcome::Provider => Some(l.chain_index.is_some_and(|i| i > 0)),
         LlmOutcome::Raw => Some(true),
@@ -405,7 +493,14 @@ async fn finish_item(
         _ => None,
     };
     let stt = SttRun {
-        provider: plan.stt_provider.clone(),
+        // 릴레이가 전사했으면 STT 경로 이름 대신 `relay:<ID>` 다(조각마다 처리한 업스트림은 `chunks` 의 `provider`).
+        provider: match trace.integrated() {
+            Some(_) => format!(
+                "relay:{}",
+                pipeline.as_ref().map_or("", |p| p.relay.as_str())
+            ),
+            None => plan.stt_provider.clone(),
+        },
         model: transcript.model.clone(),
         device: transcript.provenance.device.clone(),
         status: SttStatus::new(&transcript.status, trace.session.audio_error.is_some()),
@@ -452,7 +547,12 @@ async fn finish_item(
         texts,
         fallback,
         tail_latency_ms,
-        run: Some(ItemRun { mode, stt, llm }),
+        run: Some(ItemRun {
+            mode,
+            stt,
+            llm,
+            pipeline,
+        }),
     }
 }
 
@@ -513,6 +613,54 @@ fn llm_run(trace: &Trace, chain: &LlmChain) -> LlmRun {
         }
         LlmOutput::Cancelled => run.outcome = LlmOutcome::Cancelled,
     }
+    run
+}
+
+/// 릴레이가 돌려준 정리 결과를 평가 기록 꼴로. 출력 검사 보고서는 와이어에 없어 `guard` 는 비어 있다 — 판정은
+/// `outcome`(`provider` 통과, `raw` 의 `fallback_invalid_output` 걸림)과 `attempts` 로 본다.
+fn integrated_llm_run(outcome: &PipelineOutcome) -> LlmRun {
+    let t = &outcome.trace;
+    let attempts: Vec<AttemptRun> = t
+        .llm_attempts
+        .iter()
+        .map(|a| AttemptRun {
+            provider: a.provider.clone(),
+            outcome: a.outcome.clone(),
+            elapsed_ms: a.elapsed_ms,
+            detail: None,
+        })
+        .collect();
+    let mut run = LlmRun {
+        elapsed_ms: t.llm_ms,
+        input_tokens: t.llm_input_tokens,
+        output_tokens: t.llm_output_tokens,
+        ..LlmRun::default()
+    };
+    match (&outcome.status, &t.llm_provider) {
+        (PipelineStatus::Ok, Some(provider)) => {
+            run.outcome = LlmOutcome::Provider;
+            run.provider = Some(provider.clone());
+            run.model = t.llm_model.clone();
+            run.chain_index = attempts.iter().position(|a| a.outcome == "ok");
+        }
+        (PipelineStatus::Fallback(reason), _) => {
+            run.outcome = LlmOutcome::Raw;
+            run.reason = Some(
+                t.llm_skipped_reason
+                    .clone()
+                    .unwrap_or_else(|| reason.as_skipped_reason().to_owned()),
+            );
+        }
+        (PipelineStatus::Ok, None) => match &t.llm_skipped_reason {
+            Some(reason) => {
+                run.outcome = LlmOutcome::Skipped;
+                run.reason = Some(reason.clone());
+            }
+            None => run.outcome = LlmOutcome::NotRun,
+        },
+        (PipelineStatus::Empty, _) => run.outcome = LlmOutcome::NotRun,
+    }
+    run.attempts = attempts;
     run
 }
 

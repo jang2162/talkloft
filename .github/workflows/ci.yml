@@ -57,7 +57,7 @@ jobs:
     name: rust (ubuntu-latest, OS 비의존 크레이트)
     runs-on: ubuntu-latest
     env:
-      CRATES: -p talkloft-config -p talkloft-store -p talkloft-core -p talkloft-eval -p talkloft-sync-proto -p talkloft-sync -p talkloft-sync-server -p talkloft-opus
+      CRATES: -p talkloft-config -p talkloft-store -p talkloft-core -p talkloft-eval -p talkloft-sync-proto -p talkloft-sync -p talkloft-sync-server -p talkloft-opus -p talkloft-relay-proto -p talkloft-relay
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install
@@ -71,6 +71,8 @@ jobs:
       - run: cargo test $CRATES
       # 동기화 서버 이미지가 빌드되는지 본다(D-71 「서버」). 올리지는 않는다.
       - run: docker build -f apps/sync-server/Dockerfile -t talkloft-sync-server .
+      # 모델 릴레이 이미지(D-74 「배포」). 릴레이는 Linux 컨테이너로 도는 것이라 시험도 여기서 함께 돈다.
+      - run: docker build -f apps/relay/Dockerfile -t talkloft-relay .
 
   # talkloft-ffi 의 생성 Kotlin 바인딩이 Rust 겉면과 같은지, 내용이 평범한 String 으로 새지 않는지 보고, 그 바인딩으로
   # 호스트 라이브러리를 JVM 에서 부른다(D-72 사용자 결정 5, ffi.md 「시험」). 바인딩이 다르면

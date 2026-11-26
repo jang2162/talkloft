@@ -11,9 +11,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use talkloft_audio::{ChunkSegmenter, VadResources};
-use talkloft_config::config_file::{
-    SttDevice, SttProviderConfig, SttProviderType, VadBackend, VadConfig,
-};
+use talkloft_config::config_file::{SttDevice, SttProviderConfig, VadBackend, VadConfig};
 use talkloft_config::settings::{
     ExportFile, ImportFile, ImportMode, ImportOptions, Part, Settings, import, initial_settings,
     read_import_files, snapshot,
@@ -758,6 +756,7 @@ fn redact_url_secrets(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use talkloft_config::config_file::SttProviderType;
 
     /// 원격 STT 의 캐시 키(D-55): 서버 모델 이름, 주소(userinfo·쿼리 제거), `prompt` 조립 판.
     #[test]

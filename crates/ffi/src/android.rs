@@ -28,6 +28,8 @@ pub(crate) fn tls_ready() -> bool {
 /// 실패(JNI 오류·패닉)는 Kotlin 에 `RuntimeException` 으로 던진다. 이름은 JNI 규칙의 맹글링이다 — Kotlin 클래스
 /// `dev.talkloft.android.bridge.PlatformTls` 의 `external fun nativeInit(context: Context)` 와 짝이고, 그 클래스의
 /// 패키지·이름을 바꾸면 여기도 바꾼다.
+// `no_mangle` 이 unsafe 인 까닭은 같은 이름의 심볼이 겹칠 수 있어서다. 이 이름은 JNI 맹글링(`Java_<패키지>_<클래스>_<메서드>`)이라
+// 이 함수 하나만 쓴다. 몸에는 unsafe 가 없다 — JNIEnv 의 수명은 `EnvUnowned` 가 맡는다.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_talkloft_android_bridge_PlatformTls_nativeInit<'caller>(
     mut unowned_env: EnvUnowned<'caller>,

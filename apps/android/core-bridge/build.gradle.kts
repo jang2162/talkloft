@@ -54,9 +54,13 @@ abstract class CargoLockVersion : ValueSource<String, CargoLockVersion.Params> {
         val lock = parameters.lockFile.get().asFile
         val name = parameters.crateName.get()
         val lines = lock.readLines()
-        val at = lines.indexOfFirst { it.trim() == "name = \"$name\"" }
-        val version = if (at < 0) null else lines.drop(at + 1).firstOrNull { it.trim().startsWith("version = ") }
-            ?.substringAfter('"')?.substringBefore('"')
+        val entries = lines.indices.filter { lines[it].trim() == "name = \"$name\"" }
+        // 판이 둘이면(다른 의존이 다른 판의 검증기를 끌어옴) 어느 쪽이 reqwest 가 쓰는 것인지 여기서 알 수 없다.
+        // 하나를 조용히 고르지 않고 멈춘다 — Cargo.toml 의 rustls-platform-verifier 주석이 말하는 「검증기가 둘」이다.
+        if (entries.size > 1) throw GradleException("$name appears ${entries.size} times in $lock; expected one version")
+        val version = entries.firstOrNull()?.let { at ->
+            lines.drop(at + 1).firstOrNull { it.trim().startsWith("version = ") }?.substringAfter('"')?.substringBefore('"')
+        }
         return version ?: throw GradleException("$name not found in $lock")
     }
 }

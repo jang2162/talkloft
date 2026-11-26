@@ -56,13 +56,14 @@ flowchart TB
 
 - **의존 판은 `compileSdk 36` 이 받는 것으로 고른다.** 2026-11 의 최신 AndroidX(`core` 1.19, Compose 1.12 = BOM 2026.09 이후)는 `compileSdk 37` 을 요구한다. `compileSdk` 를 올리는 일은 `targetSdk` 와 따로 할 수 있지만 D-75 가 「`compileSdk` 도 같다」로 정했으므로, `core-ktx` 1.18.0·Compose BOM 2026.06.01(Compose 1.11)로 둔다. 다음에 `targetSdk` 를 올릴 때 함께 올린다.
 - 판은 `gradle/libs.versions.toml` 한 곳에서 고정한다(구현 안내 규칙 16 의 Gradle 몫). 올릴 때는 나온 지 2주가 지난 판을 고른다.
-- 플러그인: AGP 9.5.1(Kotlin 은 AGP 에 들어 있는 것을 쓰고 `org.jetbrains.kotlin.android` 를 걸지 않는다), Compose 컴파일러 플러그인 Kotlin 2.4.21, Gradle 9.8.2(래퍼, 배포본 SHA-256 고정).
+- 플러그인: AGP 9.5.1(Kotlin 은 AGP 에 들어 있는 것을 쓰고 `org.jetbrains.kotlin.android` 를 걸지 않는다), Compose 컴파일러 플러그인 Kotlin 2.4.21(Kotlin 판의 정본은 이 판 목록이고 `mise.toml` 에는 두지 않는다, [D-77](../../adr/d-77-kotlin-version-in-gradle-catalog.md)), Gradle 9.8.2(래퍼, 배포본 SHA-256 고정).
 
 ## 빌드
 
 | 도구 | 판 고정 | 자리 |
 | --- | --- | --- |
 | JDK | `temurin-21.0.12+101.0.LTS` | `mise.toml` (`java`) |
+| Kotlin | 2.4.21 | `gradle/libs.versions.toml` (`kotlin`). `mise.toml` 에 두지 않는다(D-77) |
 | Gradle | 9.8.2 | `gradle/wrapper/gradle-wrapper.properties` (SHA-256) |
 | Android SDK | `platforms;android-36.1`, `build-tools` 는 AGP 기본 | `sdkmanager` 판 번호. 개발 기기와 CI 이미지의 SDK 를 쓴다 (`ANDROID_HOME` 또는 `local.properties` 의 `sdk.dir`) |
 | NDK | `ndk;28.2.13676358` (r28c) | `gradle/libs.versions.toml` 의 `ndk` 하나. AGP 의 `ndkVersion`(`:app`·`:core-bridge`)과 CI 의 `sdkmanager` 줄이 이 값을 읽는다 |

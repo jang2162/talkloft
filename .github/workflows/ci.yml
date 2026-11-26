@@ -89,7 +89,7 @@ jobs:
       # 새로 생긴 생성 파일(추적하지 않는 파일)도 낡음이다.
       - run: test -z "$(git status --porcelain -- crates/ffi/bindings/kotlin)"
       - run: scripts/check-ffi-sensitive.sh
-      # JDK 판은 mise.toml 이 정본이다. Kotlin 은 Gradle(apps/android/gradle/libs.versions.toml)이 고정한다.
+      # JDK 판은 mise.toml 이 정본이다. Kotlin 은 Gradle(apps/android/gradle/libs.versions.toml)이 고정한다(D-77).
       - uses: jdx/mise-action@v2
         with:
           install_args: java
@@ -158,8 +158,11 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
-      # node·pnpm 버전은 mise.toml 이 정본이다.
+      # node·pnpm·cmake 판은 mise.toml 이 정본이다. 이 잡이 쓰는 셋만 깐다 — 인자 없이 부르면 Android 몫(java,
+      # cargo:cargo-ndk)까지 깔고, cargo-ndk 는 아래 rustup 보다 먼저 `cargo install` 로 빌드된다(D-72 작업 E 리뷰).
       - uses: jdx/mise-action@v2
+        with:
+          install_args: node pnpm cmake
       - run: pnpm install --frozen-lockfile
       # tauri-specta 가 만든 `ui/src/bindings.ts` 가 Rust 명령·이벤트와 같은지 본다(workspace.md 「데스크톱 UI」).
       # 다르면 `cargo run -p talkloft-app --example export_bindings` 로 다시 만들어 커밋한다.

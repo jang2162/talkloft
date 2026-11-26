@@ -680,5 +680,10 @@ fn summary_md_names_the_audio_codec() {
         });
         let md = render_summary_md(&info, &summary);
         assert!(md.contains(&line), "{codec}:\n{md}");
+        assert!(!md.contains("통합 처리"), "{md}");
+        // `--pipeline` 실행은 그 릴레이를 적는다(D-74).
+        info.pipeline.as_mut().unwrap().relay = Some("home".to_owned());
+        let md = render_summary_md(&info, &summary);
+        assert!(md.contains("- 통합 처리: 릴레이 `home`"), "{md}");
     }
 }

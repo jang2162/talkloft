@@ -172,6 +172,9 @@ fn render_pipeline(md: &mut String, p: &PipelineInfo, home: Option<&Path>) {
         p.vad.backend, p.vad.pause_ms, p.vad.max_chunk_ms
     );
     let _ = writeln!(md, "- 오디오 코덱: {}", p.audio_codec.describe());
+    if let Some(relay) = &p.relay {
+        let _ = writeln!(md, "- 통합 처리: 릴레이 `{relay}`(발화마다 `run.pipeline`)");
+    }
     let g = &p.guard;
     let range = |r: &RatioRange| format!("{}..{}", r.min, r.max);
     let defaults = if *g == GuardInfo::from(&GuardSettings::default()) {

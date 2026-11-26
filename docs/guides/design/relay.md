@@ -2,7 +2,7 @@
 
 - 관련 결정: [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md)(이 문서의 원본 결정), [D-08](../../adr/d-08-provider-interface.md)(제공자 trait), [D-54](../../adr/d-54-llm-warm-up-at-recording-start.md)·[D-60](../../adr/d-60-cleanup-waits-for-the-warm-up.md)(준비 운전), [D-67](../../adr/d-67-drop-weak-chunks.md)(약한 조각), [D-71](../../adr/d-71-self-hosted-sync.md)(동기화와 신뢰 경계), [D-72](../../adr/d-72-android-ffi-boundary.md)(Android 세션 겉면), [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)(전송 표시의 값)
 - 함께 읽을 것: [제공자 인터페이스](providers.md) 「체인과 폴백」, [설정](config.md) 「config.yaml」, [저장소와 크레이트 구조](workspace.md) 「2단계에서 더하는 크레이트」, [로그와 진단 정보](logging.md)
-- 지금 코드에 있는 것(D-74 작업 A): core 의 `PipelineProvider`·`PipelineSession` 과 녹음 세션의 통합 처리 길·단계별 폴백, `talkloft-config` 의 `pipeline.*`·프로필 `pipeline.mode`·검증, `talkloft-relay-proto`(와이어 타입·연결 URI). Opus 틀은 `talkloft-opus`(작업 B)다. 릴레이 서버는 `apps/relay`(작업 C, 아래 「릴레이 서버」)다. 기기 쪽 HTTP 구현 `RelayPipeline`·host 의 설정 묶음과 고르기(작업 D), 화면(작업 E·F)은 아직 없다.
+- 지금 코드에 있는 것(D-74 작업 A): core 의 `PipelineProvider`·`PipelineSession` 과 녹음 세션의 통합 처리 길·단계별 폴백, `talkloft-config` 의 `pipeline.*`·프로필 `pipeline.mode`·검증, `talkloft-relay-proto`(와이어 타입·연결 URI). Opus 틀은 `talkloft-opus`(작업 B)다. 릴레이 서버는 `apps/relay`(작업 C, 아래 「릴레이 서버」)다. 기기 쪽 HTTP 구현 `RelayPipeline`(`talkloft-llm`), 설정 묶음의 꼴(`talkloft_config::bundle`), host 의 묶음 만들기·고르기·토큰·전송 표시·연결 확인(`talkloft_host::relay`), `talkloft relay check`, `talkloft eval --pipeline`, 동등 시험은 작업 D(아래 「기기 쪽 구현」)다. 받아쓰기 흐름이 통합 처리로 녹음을 시작하는 자리(데스크톱 `dictation/`, Android ffi)와 화면은 아직 없다(작업 E·F).
 
 모델 릴레이(`talkloft-relay`)는 사용자가 띄우는 이 프로젝트의 서버로, GPU 가 없고 모델을 돌리지 않는다. 기기가 보낸 조각 오디오와 그 발화의 설정 묶음을 받아 STT → 사전 치환 → 정리를 core 코드 그대로 서버에서 하고(통합 처리), 인증된 OpenAI 호환 주소로 뒤의 추론 서버 묶음을 라우팅하며(게이트웨이), 업스트림이 살아 있는지 서버 쪽에서 본다. 기기는 녹음·조각 나누기·입력·기록을 그대로 하고, 릴레이가 실패하면 그 발화를 단계별로 처음부터 한다.
 
@@ -40,6 +40,7 @@ core 에 `PipelineProvider`·`PipelineSession`(`crates/core/src/pipeline.rs`)이
 | `PipelineSession::chunk` | `(&AudioChunk, CancelToken) -> Result<ChunkAck, ProviderError>` | 조각 하나. 순번은 구현이 센다. `ChunkAck` 는 전사된 조각 수와 `warming` — 내용 없음 |
 | `PipelineSession::finish` | `(Instant, CancelToken) -> Result<PipelineOutcome, ProviderError>` | 키를 그 시각에 뗐다. 결과 하나 |
 | `PipelineSession::cancel` | `()` | 버림(최선 노력, 기다리지 않는다) |
+| `PipelineSession::warming` | `&self -> bool`(기본 `false`) | 세션을 연 답의 `warming`. core 는 열자마자 한 번 읽어 첫 조각의 답(최대 12초)을 기다리지 않고 「모델을 올리는 중」을 켠다 |
 | `PipelineOutcome` | `raw_text`·`replaced_text`·`final_text`(`Sensitive`), `status`(`Ok`·`Empty`·`Fallback(FallbackReason)`), `trace` | `trace`: 조각마다 업스트림·모델·`stt_ms`·실은 용어 수·글, STT 실패 시도(조각 순번), LLM 시도, 결과를 낸 LLM 업스트림·모델·`llm_ms`·토큰, `llm_skipped_reason`, `prompt_version_id`. 시도는 `PipelineAttempt`(이름으로 된 결과 — 릴레이에만 있는 `skipped_down` 때문에 core `Attempt` 를 쓰지 않는다) |
 
 - 시간 제한(`PipelineTimeouts`)은 기기 쪽이다: 세션 열기·조각마다 `request`(기본 10초), `finish` 는 `finish`(기본 30초). 설정 `pipeline.relays.<id>.timeout_ms`·`finish_timeout_ms` 가 바꾼다. 넘기면 `Timeout` 이고 구현에 넘긴 자식 취소 토큰을 켠다.
@@ -84,7 +85,7 @@ sequenceDiagram
 
 - 릴레이가 처리한 발화는 기기에서 다시 정리하지 않는다: `Trace::run_llm`·`run_llm_when_ready` 는 아무것도 하지 않고, `Trace::outcome` 은 릴레이의 `final_text` 를 입력한다(빈 글이면 `Empty`).
 - 사전 치환은 결정적 단계라 기기가 같은 사전으로 다시 한다(`Trace::from_session`). 그 결과가 릴레이의 `replaced_text` 와 다르면 길이 둘만 담은 `warn` 한 줄을 남기고 기기의 치환 기록(`dictionary_hits_json`·`replaced_text`)을 쓴다 — 릴레이와 앱의 core 판이 어긋난 신호다.
-- 기록 열: `llm_provider`·`llm_model`·`llm_ms`·토큰·`llm_skipped_reason`·`llm_attempts_json` 은 릴레이 트레이스에서 온다. 릴레이가 `raw` 로 끝냈는데(`status: Fallback`) `llm_skipped_reason` 을 비워 보내면 상태의 까닭(`fallback_<분류>`)으로 채운다. `stt_params_json` 에 `pipeline: { relay, outcome: ok | fallback_<분류> | cancelled }` 를 두고, 릴레이가 처리했으면 그 안에 릴레이의 `stt_failed_attempts` 와 `prompt_version_id` 를 함께 둔다(기록 DB 스키마는 그대로, JSON 칸 안). `prompt_version_id` 열은 기기가 같은 묶음으로 조립해 저장한 프롬프트의 ID 를 부르는 쪽(host, 작업 D)이 채우고, 릴레이의 ID 와 다르면 `warn` 한 줄(두 ID, 내용 없이)을 남긴다.
+- 기록 열: `llm_provider`·`llm_model`·`llm_ms`·토큰·`llm_skipped_reason`·`llm_attempts_json` 은 릴레이 트레이스에서 온다. 릴레이가 `raw` 로 끝냈는데(`status: Fallback`) `llm_skipped_reason` 을 비워 보내면 상태의 까닭(`fallback_<분류>`)으로 채운다. `stt_params_json` 에 `pipeline: { relay, outcome: ok | fallback_<분류> | cancelled }` 를 두고, 릴레이가 처리했으면 그 안에 릴레이의 `stt_failed_attempts` 와 `prompt_version_id` 를 함께 둔다(기록 DB 스키마는 그대로, JSON 칸 안). `prompt_version_id` 열은 기기가 같은 묶음으로 조립한 프롬프트의 ID 다: 부르는 쪽이 `Trace::set_integrated_prompt(&talkloft_host::relay::device_cleaner(&bundle, source))` 를 부르면, 릴레이가 정리를 불렀을 때(무음·짧은 발화·정리 끔이 아닐 때 — 단계별 길과 같은 조건) 그 열과 `prompt_version` 행이 기기의 것이고, 릴레이의 ID 와 다르면 `warn` 한 줄(두 ID, 내용 없이)을 남긴다. 부르지 않으면 열이 빈다.
 - 폴백한 발화는 단계별 기록 그대로이고 `stt_params_json.pipeline.outcome` 만 `fallback_<분류>` 다.
 
 ## 와이어 프로토콜
@@ -173,6 +174,56 @@ pipeline:
 - 기본값은 데스크톱·Android 모두 `steps` 다. Android 는 첫 실행의 「릴레이 연결(QR)」 뒤 같은 화면의 「통합 처리로 받아쓰기」를 사람이 확인해야 `integrated` 를 쓴다(규칙 6, D-75). 앱이 스스로 `integrated` 로 바꾸지 않는다.
 - 게이트웨이는 새 키 없이 `openai_compatible` 제공자(`base_url` = 릴레이 주소 + `/v1`, `api_key: keychain:relay-<id>`)로 붙인다.
 
+## 기기 쪽 구현
+
+```mermaid
+flowchart LR
+    flow["받아쓰기 흐름<br/>(데스크톱 dictation · Android ffi, 작업 E·F)"]
+    host["talkloft_host::relay<br/>묶음 · 고르기 · 토큰 · 전송 표시 · 연결 확인"]
+    llm["talkloft_llm::RelayPipeline<br/>HTTP · gzip · Opus · 오류 분류"]
+    core["core RecordingSession::start_integrated<br/>시간 제한 · 폴백 · Trace"]
+    relay["talkloft-relay"]
+    flow -- "integrated_pipeline(profile, selected, meta)" --> host
+    host -- "IntegratedPipeline" --> core
+    core -- "PipelineProvider" --> llm
+    llm -- "와이어 프로토콜" --> relay
+    flow -- "set_integrated_prompt(device_cleaner)" --> core
+```
+
+### `RelayPipeline`(`talkloft-llm`)
+
+- `RelayPipeline::new(id, base_url, token, opus_kbps)` 가 core 의 `PipelineProvider` 다. 다른 제공자와 같은 HTTP 규칙이다: 리다이렉트를 따라가지 않음(3xx 는 `Unavailable`), 루프백이면 프록시를 쓰지 않음, 연결 3초, 성공 본문 1 MiB, 토큰 헤더 민감 표시. 시간 제한과 폴백은 core 가 한다.
+- 세션 열기 본문은 gzip JSON(`Content-Encoding: gzip`)이다. 조각은 `talkloft_opus::encode`(블로킹 스레드)로 `opus_kbps`(없으면 `Kbps::DEFAULT`) 틀을 만들어 순번 `n`(성공한 조각마다 하나 오름)으로 보낸다. 같은 순번을 다시 보내는 재시도는 하지 않는다 — 실패하면 core 가 그 발화를 단계별로 한다.
+- 오류 응답은 본문을 16 KiB 까지만 읽어 `ErrorResponse.error` 의 `device_class` 로 옮긴다(위 「오류」 표). 설명(`message`)은 쓰지 않는다. 401 은 본문과 상관없이 `Auth`, 읽지 못한 오류 본문은 HTTP 상태 표(`http.rs`), 읽지 못한 성공 본문은 `InvalidOutput`(`malformed response`), 답의 `protocol` 이 다르면 `Unavailable { detail: "protocol" }`, 주소에 쓸 수 없는 세션 ID 는 `InvalidOutput`(`bad session id`)다.
+- 토큰이 없으면(읽지 못함) 보내지 않고 `Auth`(`missing relay token`)다. `cancel` 은 요청 하나를 띄우고 기다리지 않는다(`finish` 결과를 받은 뒤에는 보내지 않는다).
+- `finish` 의 `PipelineOutcome.status: fallback` 은 `llm_skipped_reason`(`fallback_<분류>`)을 core `FallbackReason` 으로 되읽는다. 모르는 값은 `Failed(Unavailable)` 로 읽고, 기록의 `llm_skipped_reason` 은 받은 글자 그대로다.
+- `relay_info(base_url, token)`: 연결 확인. `GET /v1/info` 한 번, 시간 제한 10초(`RELAY_CHECK_TIMEOUT`). 실패는 `RelayCheckError::code()`(`invalid_address`·`missing_token`·`unauthorized`·`connect`·`timeout`·`status`·`protocol`·`malformed`)로 나뉜다.
+- host·화면이 relay-proto 를 따로 의존하지 않게 `talkloft_llm::relay_proto` 로 다시 내보낸다(host 의 의존은 그대로).
+
+### host(`talkloft_host::relay`)
+
+| 자리 | 하는 일 |
+| --- | --- |
+| `bundle(config, profile, selected_text)` | 그 발화의 묶음: 프로필(없으면 `{"id": ""}`), 기기가 치환에 쓰는 사전 그대로(`ConfigSet::dictionary`), 프롬프트 사용자 층, `stt.use_vocabulary`, `llm.budget_ms`, 선택 텍스트 맥락은 그 프로필 `context.selected_text` 가 켜져 있고 빈 글이 아닐 때만 |
+| `device_cleaner(bundle, source)` | 기기가 같은 묶음으로 만든 정리기(릴레이 세션과 같은 재료·같은 순서). 통합 처리 발화의 기록 프롬프트(`Trace::set_integrated_prompt`) |
+| `Assembly::integrated_relay(profile)` | 고르기(`PipelineConfig::integrated_relay`): 통합 처리면 릴레이 ID |
+| `Assembly::integrated_pipeline(profile, selected, meta)` | 통합 처리면 `IntegratedStart { pipeline: IntegratedPipeline, bundle }`, 아니면 `None`. 시작 값은 묶음·프로필 ID(빈 ID 는 싣지 않음)·앱 ID·STT 언어(`stt_settings` 와 같은 값)·시작 시각, 시간 제한은 `pipeline.relays.<id>` 의 값. 선택 텍스트 명령 방식에는 부르지 않는다 |
+| `Assembly::relay_pipeline(id)` | 토큰을 그때 읽어 만든다. 읽지 못하면 토큰 없이 만들고 `warn` 한 줄 — 세션 열기가 `Auth` 로 실패해 그 발화는 단계별이다(원격 제공자의 키 없음과 같다) |
+| `Assembly::pipeline_disclosure(profile, info)` | 전송 표시 `PipelineDisclosure { relay, relay_host, sends { audio, dictionary, style_and_instructions, selected_text }, upstreams? }`. 업스트림은 `/v1/info` 를 받았을 때만, `cloud_vendors()` 가 클라우드 회사 이름 |
+| `check(config, secrets, id)`·`Assembly::check_relay(id)` | 연결 확인. 그 릴레이의 토큰만 읽는다(구성을 만들지 않으므로 다른 제공자 키를 읽지 않는다). 실패는 `RelayCheckFailure::code()`(`unknown_relay`·`missing_token`·위 `RelayCheckError` 의 것) |
+| `reads_this_bundle(info)` | 릴레이의 `bundle_schema` 가 이 앱의 `BUNDLE_SCHEMA` 이상인가. 아니면 모든 통합 처리 발화가 400 `schema` 로 단계별이 된다 |
+
+릴레이 연결은 녹음마다 만든다(토큰 읽기 한 번, HTTP 클라이언트 하나). 원격 STT·LLM 처럼 구성을 만들 때 미리 만들려면 `Assembly` 에 칸을 더해야 해 첫 판은 이렇게 둔다.
+
+### CLI
+
+- `talkloft relay check <id> [--json] [--data-dir]`: 설정 DB 를 읽기 전용으로 읽고 그 릴레이에 `/v1/info` 를 한 번 묻는다. 사람용은 릴레이 판·프로토콜·묶음 스키마와 업스트림마다 역할·호스트·`own_server`/클라우드 회사·`retention`·상태, 묶음을 읽지 못하는 릴레이면 경고 한 줄. `--json` 은 `{ relay, ok, reads_bundle?, info?, error? { code, message } }` 이다. 실패하면 종료 코드 1.
+- `talkloft eval --pipeline <id>`: 모든 발화를 그 릴레이로 앱과 같은 통합 처리(`RecordingSession::start_integrated`, host 의 묶음·시간 제한·토큰)로 돌린다. 프로필의 `pipeline.mode` 와 상관없이 그 릴레이다. STT 캐시를 읽지도 쓰지도 않고, 릴레이가 실패한 발화는 앱처럼 기기 단계별로 처음부터 한다(이 기기 STT 모델은 그때 처음 올린다). 기록(`items.jsonl`)의 `run.pipeline` 이 `{ relay, outcome: ok | fallback_<분류> | cancelled, prompt_version_id }`, `run.stt.provider` 가 `relay:<id>`, `run.llm` 은 릴레이 트레이스에서 옮긴다(출력 검사 보고서는 와이어에 없어 `guard` 가 비고, 판정은 `outcome`·`reason` 으로 본다). 실행 정보(`--json` 출력의 `pipeline.relay`)와 `summary.md` 의 「통합 처리」 줄에 릴레이 ID 가 남는다. `--llm`·출력 검사 기준 덮어쓰기·`--audio-codec opus:…` 와는 함께 쓰지 않는다(릴레이가 자기 체인·앱 기본 기준·자기 Opus 업로드로 처리한다).
+
+### 동등 시험
+
+`crates/host/tests/relay_parity.rs` 가 D-72 「결과가 같은지」의 결정적 단계 꼴로 본다. 같은 가짜 업스트림(wiremock: STT 는 매니페스트 `verbatim`, LLM 은 `expected`, 세 발화에 하나는 정답을 네 번 되풀이해 출력 검사에 걸리게)을 (1) 기기 단계별(데스크톱 받아쓰기와 같은 STT 체인 → 치환 → `Cleaner::new` 정리)과 (2) 루프백 임의 포트에 띄운 실제 릴레이(`talkloft-relay` 라이브러리, 임시 데이터 폴더)를 거친 통합 처리(host 의 `integrated_pipeline`)로 돌려 **최종 글·`prompt_version_id`(릴레이가 돌려준 것과 기기가 기록에 쓰는 것)·출력 검사 판정**과 업스트림이 받은 STT 요청 칸(오디오 밖)·LLM 요청 본문이 같은지 본다. 조각은 하나(VAD 없음)다. 매니페스트 50발화에서 통과 32·걸림 14·정리 안 함 4(짧은 발화)였다(2026-11-26).
+
 ## 릴레이 서버
 
 실행 파일 `talkloft-relay`(`apps/relay`, axum)다. talkloft 크레이트는 `core`·`llm`·`config`·`relay-proto`·`opus` 만 쓰고 store·sync·host·runtime·engine·platform 을 모른다(`scripts/check-forbidden-deps.sh`. store 는 core 가 기록 타입 때문에 끌어오므로 「직접 의존하지 않는다」만 본다). 통합 처리는 앱과 같은 core 코드다: `StreamingTranscriber`(앞 조각 문맥, 실패한 칸 건너뛰기, 앞 문맥 되풀이 지우기) → `Replacer` → `clean_when_ready`(짧은 발화·정리 끔 건너뛰기, 준비 운전 기다림, 칸마다 출력 검사, 끝에 `raw`). 업스트림 제공자는 앱과 같은 `talkloft_llm::remote_stt_from_config`·`provider_from_config` 로 만든다.
@@ -254,7 +305,7 @@ flowchart LR
 
 ### 설정 묶음의 꼴
 
-`ConfigBundle.value` 는 `talkloft_relay::bundle::Bundle` 이다. 기기(host, 작업 D)는 이 꼴로 만든다. 모르는 칸은 거부하므로 칸을 더하면 `schema` 를 올린다.
+`ConfigBundle.value` 는 `talkloft_config::bundle::Bundle` 이다(기기와 릴레이가 같은 타입·같은 검증 `Bundle::from_json` 을 쓴다. 릴레이의 `talkloft_relay::bundle` 은 와이어 `ConfigBundle` 과 옮기는 `WireBundle` 만 둔다). 기기는 `talkloft_host::relay::bundle` 로 만든다(아래 「기기 쪽 구현」). 모르는 칸은 거부하므로 칸을 더하면 `schema` 를 올린다.
 
 | 칸 | 타입 | 뜻 |
 | --- | --- | --- |
@@ -265,7 +316,7 @@ flowchart LR
 | `llm.budget_ms` | `u32` | 기기 `llm.budget_ms`. 1~120000 |
 | `selected_text` | `string?` | 받아쓰기 방식의 선택 텍스트 맥락(D-20). 맥락 용어도 릴레이가 core `selection::context_terms` 로 뽑는다 |
 
-STT 언어는 `OpenSession.utterance.language` 다. 프롬프트의 언어 층은 core 기본값(`Cleaner::new`, `ko`+`[en]`)이다 — 기기가 다른 언어 층을 고르게 되면(D-76 작업 B) 묶음에 칸을 더한다. 묶음 스키마 판은 설정 DB 판을 옮겨 적은 상수이고, 시험(`the_bundle_schema_is_the_settings_db_schema`, store 는 시험 전용 의존)이 둘이 같은지 본다.
+STT 언어는 `OpenSession.utterance.language` 다. 프롬프트의 언어 층은 core 기본값(`Cleaner::new`, `ko`+`[en]`)이다 — 기기가 다른 언어 층을 고르게 되면(D-76 작업 B) 묶음에 칸을 더한다. 묶음 스키마 판(`BUNDLE_SCHEMA`)은 설정 DB 판을 옮겨 적은 상수이고(config 는 store 를 모른다), 릴레이와 host 의 시험(`the_bundle_schema_is_the_settings_db_schema`)이 둘이 같은지 본다.
 
 ### 게이트웨이
 

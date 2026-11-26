@@ -309,9 +309,12 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// 같은 계정의 기기를 해제한다(자기 자신도 된다). 그 기기 토큰은 곧바로 무효다.
+    /// 같은 계정의 기기를 해제한다(자기 자신도 된다). 그 기기 토큰은 곧바로 무효이고, 그 기기가 만들어 둔 연결
+    /// 토큰도 지운다 — 남겨 두면 해제된 쪽이 미리 만든 토큰으로 10분 안에 다시 붙는다(같은 ID 든 새 ID 든).
     pub fn revoke_device(&self, who: &Authed, device_id: &str, now: i64) -> Result<()> {
-        let n = self.conn().execute(
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let n = tx.execute(
             "UPDATE device SET token_hash = NULL, revoked_at = ?1
              WHERE account_id = ?2 AND id = ?3 AND revoked_at IS NULL",
             params![now, who.account_id, device_id],
@@ -319,6 +322,11 @@ impl Db {
         if n == 0 {
             return Err(Error::NotFound);
         }
+        tx.execute(
+            "DELETE FROM link_token WHERE account_id = ?1 AND created_by = ?2",
+            params![who.account_id, device_id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 

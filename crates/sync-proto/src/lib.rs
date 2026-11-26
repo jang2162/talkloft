@@ -16,6 +16,15 @@ pub const MAX_ROWS_PER_REQUEST: u32 = 500;
 /// 설정 행 하나는 이보다 훨씬 작다. 요청 본문의 상한은 이 값 × [`MAX_ROWS_PER_REQUEST`] 에 여유를 더한 것이다.
 pub const MAX_CIPHERTEXT_CHARS: usize = 256 * 1024;
 
+/// 푸시 요청 본문(바이트)의 상한: 꽉 찬 푸시 한 번(행 수 상한 × 봉투 상한)에 겉 JSON 여유를 더한 것. 클라이언트는
+/// 행 수로만 쪽을 나누므로 이보다 작으면 정상 푸시가 413 으로 영영 막힌다. 이 큰 상한은 인증된 푸시에만 건다.
+pub const MAX_PUSH_BODY_BYTES: usize =
+    MAX_ROWS_PER_REQUEST as usize * (MAX_CIPHERTEXT_CHARS + 1024);
+
+/// 푸시 밖의 모든 요청 본문(바이트)의 상한. 인증 없는 연결 주소도 이것이라, 누구나 큰 본문으로 서버 메모리를
+/// 채우지 못한다. 가장 큰 것은 복구본(칸마다 1 KiB 이하)이다.
+pub const MAX_SMALL_BODY_BYTES: usize = 16 * 1024;
+
 /// `row_id`·`collection`·기기 ID·기기 이름의 글자 수 상한. 서버가 이보다 긴 값을 거절한다(400).
 pub const MAX_ROW_ID_CHARS: usize = 128;
 pub const MAX_COLLECTION_CHARS: usize = 64;

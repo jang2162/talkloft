@@ -806,3 +806,56 @@ fn non_json_error_pages_are_reported_by_status() {
         .unwrap_err();
     assert!(matches!(err, TransportError::Unreachable(_)), "{err:?}");
 }
+
+/// 인증 없는 연결 주소는 작은 본문 상한이라, 누구나 큰 본문을 보내 서버 메모리를 채우지 못한다. 큰 상한은 인증된
+/// 푸시에만 있고, 토큰이 틀린 푸시는 본문을 읽기 전에 401 이다.
+#[test]
+fn only_authenticated_pushes_may_send_large_bodies() {
+    use talkloft_sync_proto::{MAX_PUSH_BODY_BYTES, MAX_SMALL_BODY_BYTES};
+    let server = TestServer::start();
+    let rt = runtime();
+    let code = server.invite();
+    let token = rt
+        .block_on(
+            HttpTransport::new(&server.url)
+                .unwrap()
+                .connect_invite(&code, "D1", "Mac"),
+        )
+        .unwrap()
+        .device_token;
+    // 상한을 넘는 큰 본문: 모양이 맞는 JSON 이라도 읽기 전에 막힌다.
+    let padding = "x".repeat(MAX_SMALL_BODY_BYTES + 1);
+    let connect =
+        format!(r#"{{"protocol":1,"code":"{padding}","device_id":"D2","device_name":"Mac"}}"#);
+    rt.block_on(async {
+        for p in [path::CONNECT_INVITE, path::CONNECT_LINK] {
+            let (s, b) = raw(&server, p, None, &connect).await;
+            assert_eq!((s, error_of(&b).error), (413, ErrorCode::TooLarge), "{p}");
+        }
+        let pull = format!(r#"{{"protocol":1,"since":0,"limit":10,"pad":"{padding}"}}"#);
+        let (s, b) = raw(&server, path::PULL, Some(&token), &pull).await;
+        assert_eq!((s, error_of(&b).error), (413, ErrorCode::TooLarge));
+
+        // 인증된 푸시는 작은 상한의 백 배가 넘는 본문도 받는다(500행 × 봉투 4 KiB).
+        let big = PushRequest {
+            protocol: 1,
+            rows: (0..500)
+                .map(|i| PushRow {
+                    base_seq: None,
+                    envelope: Envelope {
+                        ciphertext: STANDARD.encode(vec![1u8; 3 * 1024]),
+                        ..envelope(&format!("r{i}"), "t")
+                    },
+                })
+                .collect(),
+        };
+        let body = serde_json::to_string(&big).unwrap();
+        assert!(body.len() > 100 * MAX_SMALL_BODY_BYTES && body.len() < MAX_PUSH_BODY_BYTES);
+        let (s, _) = raw(&server, path::PUSH, Some("not-a-token"), &body).await;
+        assert_eq!(s, 401);
+        let (s, b) = raw(&server, path::PUSH, Some(&token), &body).await;
+        assert_eq!(s, 200, "{b}");
+        let accepted: PushResponse = serde_json::from_str(&b).unwrap();
+        assert_eq!(accepted.accepted.len(), 500);
+    });
+}

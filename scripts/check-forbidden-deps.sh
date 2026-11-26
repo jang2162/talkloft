@@ -39,11 +39,10 @@ readonly SYNC_FORBIDDEN=(
   tauri tao wry keyring
   talkloft-core talkloft-audio talkloft-engine talkloft-llm talkloft-platform talkloft-runtime talkloft-eval talkloft-mcp
 )
-# 서버는 평문을 다루지 않는다: talkloft 크레이트는 sync-proto 만 쓰고, 봉투를 열 암호 크레이트도 들이지 않는다
-# (D-71 「크레이트 배치」). 시험의 클라이언트(sync·store)는 dev-dependencies 라 여기서 보지 않는다.
+# 서버는 평문을 다루지 않는다: 봉투를 열 암호 크레이트를 들이지 않는다(D-71 「크레이트 배치」). talkloft 크레이트는
+# 아래 `check_only_talkloft` 가 허용 목록(sync-proto 만)으로 본다 — 새 talkloft 크레이트(릴레이 등)가 생겨도 빠지지
+# 않게. 시험의 클라이언트(sync·store)는 dev-dependencies 라 여기서 보지 않는다.
 readonly SYNC_SERVER_FORBIDDEN=(
-  talkloft-config talkloft-store talkloft-core talkloft-sync talkloft-runtime talkloft-audio talkloft-engine
-  talkloft-llm talkloft-platform talkloft-eval talkloft-mcp talkloft-host talkloft-ffi
   chacha20poly1305 argon2 hkdf hmac reqwest tauri keyring
 )
 
@@ -87,11 +86,30 @@ check_args() {
   done
 }
 
+# 패키지가 의존하는 talkloft 크레이트가 허용 목록(자기 자신 포함)뿐인지 본다.
+check_only_talkloft() {
+  local package="$1"
+  shift
+  local name allowed
+  while read -r name; do
+    allowed=0
+    for ok in "$package" "$@"; do
+      [[ "$name" == "$ok" ]] && allowed=1
+    done
+    if [[ $allowed -eq 0 ]]; then
+      echo "error: $package 이 허용되지 않은 talkloft 크레이트 $name 에 의존한다(허용: $*):" >&2
+      cargo tree -p "$package" -e normal,build --target all -i "$name" >&2 || true
+      failed=1
+    fi
+  done < <(cargo tree -p "$package" -e normal,build --target all --prefix none --format '{p}' | awk '{print $1}' | sort -u | grep '^talkloft' || true)
+}
+
 check talkloft-core "${CORE_FORBIDDEN[@]}"
 check talkloft-platform "${PLATFORM_FORBIDDEN[@]}"
 check talkloft-sync-proto "${SYNC_PROTO_FORBIDDEN[@]}"
 check talkloft-sync "${SYNC_FORBIDDEN[@]}"
 check talkloft-sync-server "${SYNC_SERVER_FORBIDDEN[@]}"
+check_only_talkloft talkloft-sync-server talkloft-sync-proto
 check talkloft-host "${HOST_FORBIDDEN[@]}"
 check_args "--no-default-features" talkloft-audio "${AUDIO_NO_DEFAULT_FORBIDDEN[@]}"
 

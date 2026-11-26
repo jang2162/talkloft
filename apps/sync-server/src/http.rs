@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use axum::body::{Body, Bytes, HttpBody};
-use axum::extract::{FromRequest, MatchedPath, Request, State};
+use axum::extract::{DefaultBodyLimit, FromRequest, MatchedPath, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -18,16 +18,13 @@ use serde::de::DeserializeOwned;
 use talkloft_sync_proto::{
     ConnectRequest, ConnectResponse, DeviceList, Empty, Envelope, ErrorCode, ErrorResponse,
     LinkTokenResponse, MAX_CIPHERTEXT_CHARS, MAX_COLLECTION_CHARS, MAX_DEVICE_ID_CHARS,
-    MAX_DEVICE_NAME_CHARS, MAX_ROW_ID_CHARS, MAX_ROWS_PER_REQUEST, PROTOCOL_VERSION, PullRequest,
-    PullResponse, PushRequest, PushResponse, PutRecoveryKey, RevokeDevice, path,
+    MAX_DEVICE_NAME_CHARS, MAX_PUSH_BODY_BYTES, MAX_ROW_ID_CHARS, MAX_ROWS_PER_REQUEST,
+    MAX_SMALL_BODY_BYTES, PROTOCOL_VERSION, PullRequest, PullResponse, PushRequest, PushResponse,
+    PutRecoveryKey, RevokeDevice, path,
 };
 
 use crate::db::{self, Authed, Db};
 use crate::now_ms;
-
-/// 요청 본문의 상한: 꽉 찬 푸시 한 번(행 수 상한 × 봉투 상한)에 겉 JSON 여유를 더한 것. 클라이언트는 행 수로만
-/// 쪽을 나누므로 이보다 작으면 정상 푸시가 413 으로 영영 막힌다.
-pub const MAX_BODY_BYTES: usize = MAX_ROWS_PER_REQUEST as usize * (MAX_CIPHERTEXT_CHARS + 1024);
 
 /// 로그 한 줄의 target. 시험이 이 줄만 골라 본다.
 pub const REQUEST_LOG_TARGET: &str = "talkloft_sync_server::request";
@@ -40,7 +37,12 @@ pub struct AppState {
 pub fn router(db: Arc<Db>) -> Router {
     let state = AppState { db };
     let authed = Router::new()
-        .route(path::PUSH, post(push))
+        // 큰 본문 상한은 인증된 푸시에만 건다. 인증 미들웨어가 본문을 읽기 전에 토큰을 보므로, 토큰이 없는 쪽은
+        // 이 상한까지 읽히지 않는다.
+        .route(
+            path::PUSH,
+            post(push).layer(DefaultBodyLimit::max(MAX_PUSH_BODY_BYTES)),
+        )
         .route(path::PULL, post(pull))
         .route(path::LINK_TOKEN, post(link_token))
         .route(path::DEVICES, post(devices))
@@ -57,7 +59,7 @@ pub fn router(db: Arc<Db>) -> Router {
         )
         .merge(authed)
         .fallback(|| async { ApiError::new(ErrorCode::NotFound, "no such endpoint") })
-        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(DefaultBodyLimit::max(MAX_SMALL_BODY_BYTES))
         .layer(middleware::from_fn(log_request))
         .with_state(state)
 }

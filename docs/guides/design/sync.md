@@ -131,7 +131,7 @@ HTTPS 위의 JSON 이다. 요청과 응답마다 `protocol`(지금 1)을 싣고,
 | `/v1/connect/link` | 없음 | `ConnectRequest` → `ConnectResponse` | 연결 토큰으로 그 계정에 기기 하나 더 |
 | `/v1/link-token` | 기기 | `Empty` → `LinkTokenResponse` | 새 기기에 건넬 연결 토큰(10분, 한 번) |
 | `/v1/devices` | 기기 | `Empty` → `DeviceList` | 해제하지 않은 기기(이 기기 표시) |
-| `/v1/devices/revoke` | 기기 | `RevokeDevice` → `Empty` | 같은 계정의 기기 해제(자기 자신도 된다) |
+| `/v1/devices/revoke` | 기기 | `RevokeDevice` → `Empty` | 같은 계정의 기기 해제(자기 자신도 된다). 그 기기 토큰과 그 기기가 만든 연결 토큰이 무효가 된다. 해제는 서버 접근만 끊는다 — 그 기기가 가진 동기화 키는 남는다(D-71 「대가」, 키 교체는 작업 F) |
 | `/v1/recovery-key` | 기기 | `PutRecoveryKey` → `Empty` | 복구본을 두거나 바꾼다. 꺼내는 길은 복구 흐름(작업 F)이 더한다 |
 | `GET /healthz` | 없음 | → `ok` | 컨테이너 상태 확인. 앱은 부르지 않는다 |
 | `GET /invite/<코드>` | 없음 | → 안내 글 | 초대 링크를 브라우저로 열었을 때. 코드를 보지도 쓰지도 않는다(링크 미리보기가 초대를 써 버리지 않게) |
@@ -141,7 +141,7 @@ HTTPS 위의 JSON 이다. 요청과 응답마다 `protocol`(지금 1)을 싣고,
 - **초대 링크:** `<서버 주소>/invite/<초대 코드>`. 관리 명령 `invite create --public-url` 이 찍고, 앱은 `parse_invite_link` 로 서버 주소와 코드로 나눠 `/v1/connect/invite` 로 보낸다. 초대는 한 번, 기본 7일이다. QR·연결 코드(`talkloft-sync:` URI)에는 서버 주소와 연결 토큰·동기화 키를 싣는다 — 그 형식은 작업 C 가 정한다.
 - **오류:** HTTP 상태와 `ErrorResponse {protocol, error, message}`. `error` 는 `protocol`(400, 앱을 올리라고 알림)·`unauthorized`(401, 없거나 해제된 토큰)·`invalid_code`(403, 없거나 쓴 것이거나 지난 코드·토큰)·`not_found`(404)·`bad_request`(400)·`too_large`(413)·`internal`(500). `message` 는 영어이고 요청의 값을 되읊지 않는다(본문 해석 오류는 종류와 자리만). 판은 본문의 `protocol` 만 먼저 읽어 보므로, 다른 판의 요청은 모양이 달라도 `protocol` 오류다. `HttpTransport` 는 `unauthorized` 를 `TransportError::Unauthorized`, `protocol` 을 `ProtocolMismatch`, `invalid_code` 를 `InvalidCode`, 연결 실패·시간 초과(요청 하나 60초)를 `Unreachable`, 나머지와 JSON 이 아닌 오류 쪽(리버스 프록시)을 `Server` 로 돌려준다.
 - **겉모양 검사:** 서버는 봉투를 열지 못하지만 정직한 클라이언트가 만들 수 없는 봉투는 받지 않는다 — `row_id` 는 base64url 1~128자, `collection` 은 `a-z0-9_` 1~64자, `key_version` 은 1 이상, `nonce` 는 24바이트, `ciphertext` 는 16바이트(태그) 이상이고 `MAX_CIPHERTEXT_CHARS`(base64 256 KiB) 이하. 하나라도 틀리면 그 푸시를 통째로 거절한다(400·413). 받아 두면 모든 기기의 그 몫이 보류된다(위 「보류」). 컬렉션 이름의 목록은 보지 않는다 — 컬렉션을 더하는 클라이언트 판(작업 D)이 서버를 올리지 않아도 되게.
-- **크기:** 한 푸시는 `MAX_ROWS_PER_REQUEST` 행까지(넘으면 413). 요청 본문 상한은 행 수 상한 × (봉투 상한 + 1 KiB)다. 클라이언트는 행 수로만 쪽을 나누므로, 본문 상한이 이보다 작으면 정상 푸시가 영영 413 으로 막힌다.
+- **크기:** 한 푸시는 `MAX_ROWS_PER_REQUEST` 행까지(넘으면 413). 푸시 본문 상한 `MAX_PUSH_BODY_BYTES` 는 행 수 상한 × (봉투 상한 + 1 KiB)다 — 클라이언트는 행 수로만 쪽을 나누므로, 이보다 작으면 정상 푸시가 영영 413 으로 막힌다. 이 큰 상한은 인증된 푸시에만 건다(인증은 본문을 읽기 전에 본다). 나머지 모든 주소, 특히 인증 없는 연결 주소는 `MAX_SMALL_BODY_BYTES`(16 KiB)다 — 누구나 큰 본문으로 서버 메모리를 채우지 못하게.
 
 ## 서버 저장소
 
@@ -160,11 +160,11 @@ SQLite 파일 하나(`<데이터 폴더>/sync.db`, WAL)다. 마이그레이션�
 
 ## 서버 운영
 
-- **실행:** `talkloft-sync-server serve`(듣기 주소 `--listen`/`TALKLOFT_SYNC_LISTEN`, 기본 `127.0.0.1:8787`, 데이터 폴더 `--data-dir`/`TALKLOFT_SYNC_DATA_DIR`, 기본 `./data`). 컨테이너 이미지(`apps/sync-server/Dockerfile`, 빌드 맥락은 저장소 뿌리)는 `0.0.0.0:8787`·`/data` 볼륨·비루트 사용자로 돌고, `talkloft-sync-server health` 로 상태를 본다. `apps/sync-server/compose.yaml` 이 예시다 — 다른 talkloft 서버(모델 릴레이 등)는 같은 파일에 서비스를 하나 더 두고 이미지·볼륨을 따로 둔다.
+- **실행:** `talkloft-sync-server serve`(듣기 주소 `--listen`/`TALKLOFT_SYNC_LISTEN`, 기본 `127.0.0.1:8787`, 데이터 폴더 `--data-dir`/`TALKLOFT_SYNC_DATA_DIR`, 기본 `./data`). 컨테이너 이미지(`apps/sync-server/Dockerfile`, 빌드 맥락은 저장소 뿌리)는 `0.0.0.0:8787`·`/data` 볼륨·비루트 사용자로 돌고, `talkloft-sync-server health` 로 상태를 본다. `apps/sync-server/compose.yaml` 이 예시다(서비스 `sync-server`). 모델 릴레이는 같은 파일의 서비스 `relay` 로, 다른 이미지·볼륨이고 compose profile 로 고른다([D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md)).
 - **TLS:** 서버는 HTTP 로만 듣는다(D-71 「서버」). compose 예시는 포트를 `127.0.0.1` 에만 연다. 사설망(Tailscale)이나 리버스 프록시 + HTTPS 에 열 때 바꾼다.
-- **관리 하위 명령:** `invite create [--public-url URL] [--expires-in-days N] [--note 글]`(링크는 이때만 보인다), `invite list`, `invite delete <id>`, `account list`(기기 수·행 수·순번·복구본 유무), `account delete <id> --yes`, `device list [--account <id>]`(해제한 기기 포함). 서버가 도는 동안 같은 데이터 폴더로 부른다(컨테이너면 `docker compose exec sync talkloft-sync-server …`).
+- **관리 하위 명령:** `invite create [--public-url URL] [--expires-in-days N] [--note 글]`(링크는 이때만 보인다), `invite list`, `invite delete <id>`, `account list`(기기 수·행 수·순번·복구본 유무), `account delete <id> --yes`, `device list [--account <id>]`(해제한 기기 포함). 서버가 도는 동안 같은 데이터 폴더로 부른다(컨테이너면 `docker compose exec sync-server talkloft-sync-server …`).
 - **로그:** 요청마다 한 줄 — 방법, 요청 종류(경로 틀, 예: `/invite/{code}`. 주소 자체는 코드가 들 수 있어 남기지 않는다), HTTP 상태, 요청·응답 크기, 계정·기기 ID, 오류 종류, 걸린 시간. 요청 본문·머리말·토큰·기기 이름·`row_id`·컬렉션은 남기지 않는다. 성공한 상태 확인(`/healthz`)은 남기지 않는다. 표준 출력으로 내고, 터미널일 때만 색을 쓴다.
-- **백업에서 되돌리지 않는다.** 서버의 순번은 계정마다 늘기만 한다고 기기가 믿는다. 옛 사본으로 되돌린 서버는 기기들이 이미 받은 순번을 다시 매기므로, 기기는 그 사이의 행을 받지 못하고 그 행들의 푸시는 거절만 이어진다(지금 클라이언트는 되감긴 서버를 알아보지 못한다, [판단 기록](../../superpowers/reports/2026-11-26-sync-b.md) 「되감기」). 서버 데이터를 잃었거나 되돌렸으면 그 계정을 지우고(`account delete`) 새 초대로 다시 연결한다. 기기마다 로컬 값이 그대로 있어 첫 동기화가 합친다(D-71 「동기화는 백업이 아니다」). 서버를 옮길 때는 서버를 멈추고 `sync.db`(와 `-wal`·`-shm`)를 그대로 옮긴다.
+- **백업·스냅숏에서 되돌리지 않는다.** 볼륨 스냅숏·VM 스냅숏·NAS 의 자동 스냅숏으로 되돌리는 것도 같다. 서버의 순번은 계정마다 늘기만 한다고 기기가 믿는다. 옛 사본으로 되돌린 서버는 기기들이 이미 받은 순번을 다시 매기므로, 기기는 그 사이의 행을 받지 못하고 그 행들의 푸시는 거절만 이어진다(지금 클라이언트는 되감긴 서버를 알아보지 못한다. 알아보고 처음부터 다시 받는 것은 D-71 작업 C 가 아래 「되감긴 서버」대로 더한다). 서버 데이터를 잃었거나 되돌렸으면 그 계정을 지우고(`account delete`) 새 초대로 다시 연결한다. 기기마다 로컬 값이 그대로 있어 첫 동기화가 합친다(D-71 「동기화는 백업이 아니다」). 서버를 옮길 때는 서버를 멈추고 `sync.db`(와 `-wal`·`-shm`)를 그대로 옮긴다.
 
 ## 한 번의 동기화
 
@@ -221,6 +221,15 @@ sequenceDiagram
 - `connect` 는 `sync_state` 를 적는다(받은 순번 0). 기기 토큰은 그 전에 `HttpTransport::connect_invite`·`connect_link` 로 받는다(아래 「HTTP 와 인증」). 연결 화면과 보안 저장소에 두기는 작업 C 다.
 - `set_scope_enabled` 로 꺼진 몫을 켜면 받은 순번을 0으로 되돌린다. 꺼진 동안의 풀은 그 몫의 행을 건너뛰고 순번만 올렸기 때문이다.
 - `disconnect` 는 동기화 상태 표를 지운다. 로컬 값은 남는다. 보안 저장소의 키·토큰은 호스트가 지운다.
+
+### 되감긴 서버 (작업 C 가 더한다)
+
+서버가 백업·스냅숏에서 되돌려지면 순번이 기기가 이미 받은 것보다 뒤로 간다. 그대로 두면 ① 되돌린 뒤 매긴 순번이 기기의 `pull_seq` 이하라 그 행들을 다른 기기가 **오류 없이** 받지 못하고, ② 기기가 기억하는 `sync_row.server_seq` 가 서버에 없어 그 행의 푸시는 거절만 이어져 `gave_up` 이 된다. 클라이언트는 이것을 알아보고 이 기기의 동기화 상태(받은 순번 0, `sync_row` 비움)를 지운 뒤 처음부터 받고 올린다. 충돌 규칙이 마지막 수정 우선이라 다시 합쳐도 같은 답이 나므로 D-71 의 결정은 그대로다. 알아보는 자리는 둘이고 둘 다 둔다.
+
+- 푸시 거절의 `current_seq` 가 그 행의 `sync_row.server_seq` 보다 작거나 `None`.
+- 풀 응답에 서버의 그 계정 `last_seq` 를 싣고(새 칸) `last_seq < pull_seq`. 앞의 것만으로는 아무 행도 올리지 않는 기기가 되감김을 모른다. 프로토콜 1판은 아직 배포 전이라 판을 올리지 않고 칸을 더한다(서버는 `account.last_seq` 를 그대로 싣는다).
+
+악의 있는 서버의 되감기는 이것으로 막지 못한다(서버가 `last_seq` 를 속인다) — 정직한 복원만 다룬다. 그때까지는 「서버 운영」의 「백업·스냅숏에서 되돌리지 않는다」가 막는다.
 
 ## 호스트가 할 일 (작업 C)
 

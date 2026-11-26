@@ -1,17 +1,17 @@
 # talkloft 셀프 호스팅 서버 예시(D-71). 이 폴더에서:
 #
 #   docker compose up -d --build
-#   docker compose exec sync talkloft-sync-server invite create --note "my laptop"
+#   docker compose exec sync-server talkloft-sync-server invite create --note "my laptop"
 #
 # 서버는 HTTP 로 듣고 TLS 는 앞단이 맡는다. 사설망(Tailscale)에서 쓰거나, 공개하려면 리버스 프록시 + HTTPS 를
 # 앞에 둔다. 앱은 https 가 아닌 주소를 루프백·사설망 주소일 때만 받는다. 운영 규칙(백업·되감기)은
 # docs/guides/design/sync.md 「서버 운영」.
 #
-# 서비스마다 실행 파일·이미지가 따로다. 다른 talkloft 서버(모델 릴레이 등)는 아래 `services:` 에 서비스를 하나
-# 더 두고, 데이터 볼륨도 서비스마다 따로 둔다.
+# 서비스마다 실행 파일·이미지가 따로다(D-74). 모델 릴레이는 같은 파일의 서비스 `relay` 로 더하고 compose
+# profile 로 고른다(`docker compose --profile relay up -d`). 데이터 볼륨도 서비스마다 따로 둔다.
 
 services:
-  sync:
+  sync-server:
     build:
       context: ../..
       dockerfile: apps/sync-server/Dockerfile

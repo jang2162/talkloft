@@ -343,3 +343,29 @@ fn last_seen_is_written_at_most_once_a_minute() {
     db.authenticate(&token, T0 + 60_000).unwrap();
     assert_eq!(db.devices(&a).unwrap()[0].last_seen_at, T0 + 60_000);
 }
+
+#[test]
+fn revoking_a_device_drops_the_link_tokens_it_made() {
+    let (db, _dir) = db();
+    let (a, _) = account(&db, "D1");
+    let (link, _) = db.create_link_token(&a, T0).unwrap();
+    let b = db.redeem_link(&link, "D2", "Phone", T0).unwrap();
+    let b = db.authenticate(&b.device_token, T0).unwrap().unwrap();
+    // 해제될 기기(D2)가 미리 만들어 둔 토큰 둘과 남는 기기(D1)의 토큰 하나.
+    let (by_b, _) = db.create_link_token(&b, T0).unwrap();
+    let (by_b_again, _) = db.create_link_token(&b, T0).unwrap();
+    let (by_a, _) = db.create_link_token(&a, T0).unwrap();
+    db.revoke_device(&b, "D2", T0 + 1).unwrap();
+    // 자기 자신을 해제한 뒤 미리 만든 토큰으로 같은 ID·새 ID 로 다시 붙지 못한다.
+    assert!(matches!(
+        db.redeem_link(&by_b, "D2", "Phone", T0 + 2),
+        Err(Error::InvalidCode)
+    ));
+    assert!(matches!(
+        db.redeem_link(&by_b_again, "D9", "Other", T0 + 2),
+        Err(Error::InvalidCode)
+    ));
+    assert_eq!(db.devices(&a).unwrap().len(), 1);
+    // 다른 기기가 만든 토큰은 그대로다.
+    db.redeem_link(&by_a, "D3", "Tablet", T0 + 2).unwrap();
+}

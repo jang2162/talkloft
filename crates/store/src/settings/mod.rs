@@ -5,10 +5,12 @@
 //! talkloft-config 와 runtime 몫이다.
 
 mod position;
+mod sync;
 
 #[cfg(test)]
 mod tests;
 
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 use jiff::Zoned;
@@ -22,6 +24,9 @@ use crate::types::{
 use crate::upgrade::{backup_before_upgrade, user_version, with_suffix};
 
 pub use position::{position_between, positions_between};
+pub use sync::{
+    SettingsRow, SettingsTable, SyncConnection, SyncRowState, SyncScopeState, SyncStamp,
+};
 
 /// 데이터 폴더 안의 설정 DB 파일 이름(config.md 「위치」).
 pub const SETTINGS_DB_FILE: &str = "settings.db";
@@ -30,7 +35,10 @@ pub const SETTINGS_DB_FILE: &str = "settings.db";
 pub const SETTINGS_CHANGE_KEEP: u32 = 50;
 
 // 순서만 더한다. 이미 배포된 마이그레이션을 고치면 그 판을 이미 돌린 DB와 스키마가 갈라진다.
-const MIGRATION_SLICE: &[M<'static>] = &[M::up(include_str!("migrations/0001_init.sql"))];
+const MIGRATION_SLICE: &[M<'static>] = &[
+    M::up(include_str!("migrations/0001_init.sql")),
+    M::up(include_str!("migrations/0002_sync.sql")),
+];
 
 const MIGRATIONS: Migrations<'static> = Migrations::from_slice(MIGRATION_SLICE);
 
@@ -74,6 +82,8 @@ pub struct SettingsDocument {
     pub device_id: DeviceId,
     pub created_at: UnixMillis,
     pub updated_at: UnixMillis,
+    /// 그 행을 마지막으로 쓴 기기(2판, D-71). `device_id` 는 처음 만든 기기다.
+    pub updated_by: DeviceId,
     pub deleted_at: Option<UnixMillis>,
     /// JSON 문자열. 프롬프트·프로필 지시문처럼 사용자가 쓴 글이 들어 있어 `Debug` 에 내용을 내지 않는다.
     pub body: SensitiveText,
@@ -86,6 +96,8 @@ pub struct SettingsProfile {
     pub device_id: DeviceId,
     pub created_at: UnixMillis,
     pub updated_at: UnixMillis,
+    /// 그 행을 마지막으로 쓴 기기(2판, D-71). `device_id` 는 처음 만든 기기다.
+    pub updated_by: DeviceId,
     pub deleted_at: Option<UnixMillis>,
     pub position: String,
     pub body: SensitiveText,
@@ -98,6 +110,8 @@ pub struct SettingsVocabularyTerm {
     pub device_id: DeviceId,
     pub created_at: UnixMillis,
     pub updated_at: UnixMillis,
+    /// 그 행을 마지막으로 쓴 기기(2판, D-71). `device_id` 는 처음 만든 기기다.
+    pub updated_by: DeviceId,
     pub deleted_at: Option<UnixMillis>,
     pub position: String,
 }
@@ -109,6 +123,8 @@ pub struct SettingsReplacement {
     pub device_id: DeviceId,
     pub created_at: UnixMillis,
     pub updated_at: UnixMillis,
+    /// 그 행을 마지막으로 쓴 기기(2판, D-71). `device_id` 는 처음 만든 기기다.
+    pub updated_by: DeviceId,
     pub deleted_at: Option<UnixMillis>,
     pub position: String,
     pub body: SensitiveText,
@@ -246,10 +262,27 @@ impl SettingsStore {
     ///
     /// `f` 는 [`SettingsWrite::read_all`] 로 지금 행을 다시 읽고 그 위에 바꿀 것을 얹은 뒤, 검증을 통과했을
     /// 때만 `Ok` 를 돌려준다(config.md 「쓰기 경로」). 잠금을 잡은 뒤에 읽은 행이라, 앱과 CLI 가 같은 때 써도
-    /// 한쪽 변경을 덮어 잃지 않는다. 새로 쓰거나 고친 행의 시각은 잠금을 잡은 때 하나로 맞춘다.
+    /// 한쪽 변경을 덮어 잃지 않는다.
+    ///
+    /// 새로 쓰거나 고친 행의 시각은 하나다: `max(지금, 이 트랜잭션이 고친 행들의 고치기 전 updated_at 중 가장 큰
+    /// 값 + 1)`(D-71 「시계가 틀린 기기 대책」). 다른 기기에서 받은 값을 고치면 이 기기 시계가 늦어도 받은 값을
+    /// 이긴다. 같은 행의 판 `(updated_at, updated_by)` 이 쓸 때마다 커지므로 두 판이 같으면 내용도 같다.
     pub fn write<T, E>(
         &mut self,
         device_id: DeviceId,
+        f: impl FnOnce(&mut SettingsWrite<'_>) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<Error>,
+    {
+        self.write_at(device_id, UnixMillis::now(), f)
+    }
+
+    /// [`Self::write`] 를 정한 「지금」으로. 시계가 틀린 기기를 흉내 내는 시험과 동기화 흉내가 쓴다.
+    pub fn write_at<T, E>(
+        &mut self,
+        device_id: DeviceId,
+        now: UnixMillis,
         f: impl FnOnce(&mut SettingsWrite<'_>) -> Result<T, E>,
     ) -> Result<T, E>
     where
@@ -262,9 +295,12 @@ impl SettingsStore {
         let mut write = SettingsWrite {
             tx,
             device_id,
-            now: UnixMillis::now(),
+            now,
+            touched: RefCell::new(Vec::new()),
+            floor: Cell::new(None),
         };
         let out = f(&mut write)?;
+        write.settle_time()?;
         write.tx.commit().map_err(Error::from)?;
         Ok(out)
     }
@@ -327,9 +363,20 @@ impl SettingsStore {
 /// 기록 DB와 같다). 값이 그대로면 행을 고치지 않고 `false` 를 돌려준다 — 2단계 동기화가 `updated_at` 으로
 /// 나중 변경을 가리므로, 바꾸지 않은 행의 시각을 올리지 않는다.
 pub struct SettingsWrite<'a> {
-    tx: rusqlite::Transaction<'a>,
+    pub(crate) tx: rusqlite::Transaction<'a>,
     device_id: DeviceId,
     now: UnixMillis,
+    /// 이 트랜잭션이 실제로 고친 행. 커밋 전에 시각을 하나로 맞출 때 쓴다([`Self::settle_time`]).
+    touched: RefCell<Vec<Touched>>,
+    /// 고친 행들의 고치기 전 `updated_at` 중 가장 큰 값.
+    floor: Cell<Option<UnixMillis>>,
+}
+
+struct Touched {
+    table: &'static str,
+    key_column: &'static str,
+    key: String,
+    inserted: bool,
 }
 
 impl SettingsWrite<'_> {
@@ -348,10 +395,15 @@ impl SettingsWrite<'_> {
 
     pub fn put_document(&self, name: &str, body: &str) -> Result<bool> {
         self.upsert(
-            "INSERT INTO settings_document (name, device_id, created_at, updated_at, deleted_at, body) \
-             VALUES (?1, ?2, ?3, ?3, NULL, ?4) \
+            "settings_document",
+            "name",
+            name,
+            "INSERT INTO settings_document \
+             (name, device_id, created_at, updated_at, updated_by, deleted_at, body) \
+             VALUES (?1, ?2, ?3, ?3, ?2, NULL, ?4) \
              ON CONFLICT (name) DO UPDATE SET \
-             updated_at = excluded.updated_at, deleted_at = NULL, body = excluded.body \
+             updated_at = excluded.updated_at, updated_by = excluded.updated_by, \
+             deleted_at = NULL, body = excluded.body \
              WHERE deleted_at IS NOT NULL OR body IS NOT excluded.body",
             params![name, self.device_id, self.now, body],
         )
@@ -364,10 +416,14 @@ impl SettingsWrite<'_> {
     pub fn put_profile(&self, id: &str, position: &str, body: &str) -> Result<bool> {
         position::validated(position)?;
         self.upsert(
-            "INSERT INTO profile (id, device_id, created_at, updated_at, deleted_at, position, body) \
-             VALUES (?1, ?2, ?3, ?3, NULL, ?4, ?5) \
+            "profile",
+            "id",
+            id,
+            "INSERT INTO profile \
+             (id, device_id, created_at, updated_at, updated_by, deleted_at, position, body) \
+             VALUES (?1, ?2, ?3, ?3, ?2, NULL, ?4, ?5) \
              ON CONFLICT (id) DO UPDATE SET \
-             updated_at = excluded.updated_at, deleted_at = NULL, \
+             updated_at = excluded.updated_at, updated_by = excluded.updated_by, deleted_at = NULL, \
              position = excluded.position, body = excluded.body \
              WHERE deleted_at IS NOT NULL OR position IS NOT excluded.position \
              OR body IS NOT excluded.body",
@@ -382,10 +438,15 @@ impl SettingsWrite<'_> {
     pub fn put_vocabulary_term(&self, term: &str, position: &str) -> Result<bool> {
         position::validated(position)?;
         self.upsert(
-            "INSERT INTO vocabulary_term (term, device_id, created_at, updated_at, deleted_at, position) \
-             VALUES (?1, ?2, ?3, ?3, NULL, ?4) \
+            "vocabulary_term",
+            "term",
+            term,
+            "INSERT INTO vocabulary_term \
+             (term, device_id, created_at, updated_at, updated_by, deleted_at, position) \
+             VALUES (?1, ?2, ?3, ?3, ?2, NULL, ?4) \
              ON CONFLICT (term) DO UPDATE SET \
-             updated_at = excluded.updated_at, deleted_at = NULL, position = excluded.position \
+             updated_at = excluded.updated_at, updated_by = excluded.updated_by, \
+             deleted_at = NULL, position = excluded.position \
              WHERE deleted_at IS NOT NULL OR position IS NOT excluded.position",
             params![term, self.device_id, self.now, position],
         )
@@ -398,11 +459,14 @@ impl SettingsWrite<'_> {
     pub fn put_replacement(&self, match_text: &str, position: &str, body: &str) -> Result<bool> {
         position::validated(position)?;
         self.upsert(
+            "replacement",
+            "match_text",
+            match_text,
             "INSERT INTO replacement \
-             (match_text, device_id, created_at, updated_at, deleted_at, position, body) \
-             VALUES (?1, ?2, ?3, ?3, NULL, ?4, ?5) \
+             (match_text, device_id, created_at, updated_at, updated_by, deleted_at, position, body) \
+             VALUES (?1, ?2, ?3, ?3, ?2, NULL, ?4, ?5) \
              ON CONFLICT (match_text) DO UPDATE SET \
-             updated_at = excluded.updated_at, deleted_at = NULL, \
+             updated_at = excluded.updated_at, updated_by = excluded.updated_by, deleted_at = NULL, \
              position = excluded.position, body = excluded.body \
              WHERE deleted_at IS NOT NULL OR position IS NOT excluded.position \
              OR body IS NOT excluded.body",
@@ -463,21 +527,99 @@ impl SettingsWrite<'_> {
         recent_changes(&self.tx, limit)
     }
 
-    fn upsert(&self, sql: &str, params: impl rusqlite::Params) -> Result<bool> {
-        Ok(self.tx.prepare_cached(sql)?.execute(params)? > 0)
+    // `table`·`key_column` 은 이 파일 안의 상수만 넘긴다. 바깥 입력을 SQL 에 이어 붙이지 않는다.
+    fn upsert(
+        &self,
+        table: &'static str,
+        key_column: &'static str,
+        key: &str,
+        sql: &str,
+        params: impl rusqlite::Params,
+    ) -> Result<bool> {
+        let before = self.updated_at_of(table, key_column, key)?;
+        let changed = self.tx.prepare_cached(sql)?.execute(params)? > 0;
+        if changed {
+            self.touch(table, key_column, key, before);
+        }
+        Ok(changed)
     }
 
-    // `table`·`key` 는 이 파일 안의 상수만 넘긴다. 바깥 입력을 SQL 에 이어 붙이지 않는다.
-    fn tombstone(&self, table: &'static str, key: &'static str, value: &str) -> Result<bool> {
+    fn tombstone(&self, table: &'static str, key_column: &'static str, key: &str) -> Result<bool> {
+        let before = self.updated_at_of(table, key_column, key)?;
         let sql = format!(
-            "UPDATE {table} SET deleted_at = ?1, updated_at = ?1 \
-             WHERE {key} = ?2 AND deleted_at IS NULL"
+            "UPDATE {table} SET deleted_at = ?1, updated_at = ?1, updated_by = ?2 \
+             WHERE {key_column} = ?3 AND deleted_at IS NULL"
         );
+        let changed =
+            self.tx
+                .prepare_cached(&sql)?
+                .execute(params![self.now, self.device_id, key])?
+                > 0;
+        if changed {
+            self.touch(table, key_column, key, before);
+        }
+        Ok(changed)
+    }
+
+    fn updated_at_of(
+        &self,
+        table: &'static str,
+        key_column: &'static str,
+        key: &str,
+    ) -> Result<Option<UnixMillis>> {
+        let sql = format!("SELECT updated_at FROM {table} WHERE {key_column} = ?1");
         Ok(self
             .tx
             .prepare_cached(&sql)?
-            .execute(params![self.now, value])?
-            > 0)
+            .query_row([key], |r| r.get(0))
+            .optional()?)
+    }
+
+    fn touch(
+        &self,
+        table: &'static str,
+        key_column: &'static str,
+        key: &str,
+        before: Option<UnixMillis>,
+    ) {
+        let mut touched = self.touched.borrow_mut();
+        // 같은 트랜잭션에서 한 행을 두 번 고치면 두 번째의 「고치기 전」은 이 트랜잭션의 시각이라 보지 않는다.
+        if touched.iter().any(|t| t.table == table && t.key == key) {
+            return;
+        }
+        if let Some(before) = before {
+            self.floor
+                .set(Some(self.floor.get().map_or(before, |f| f.max(before))));
+        }
+        touched.push(Touched {
+            table,
+            key_column,
+            key: key.to_owned(),
+            inserted: before.is_none(),
+        });
+    }
+
+    /// 커밋 바로 전: 고친 행의 시각을 `max(지금, floor + 1)` 하나로 맞춘다. 대개 `floor` 가 지금보다 작아 아무것도
+    /// 하지 않는다. 행을 쓸 때 시각을 미리 알 수 없는 것은 어느 행을 고칠지가 `f` 가 끝나야 정해지기 때문이다.
+    fn settle_time(&self) -> Result<()> {
+        let Some(floor) = self.floor.get() else {
+            return Ok(());
+        };
+        let at = UnixMillis(floor.0.saturating_add(1));
+        if at <= self.now {
+            return Ok(());
+        }
+        for t in self.touched.borrow().iter() {
+            let (table, key_column) = (t.table, t.key_column);
+            let created = if t.inserted { "?1" } else { "created_at" };
+            let sql = format!(
+                "UPDATE {table} SET updated_at = ?1, created_at = {created}, \
+                 deleted_at = CASE WHEN deleted_at IS NULL THEN NULL ELSE ?1 END \
+                 WHERE {key_column} = ?2"
+            );
+            self.tx.prepare_cached(&sql)?.execute(params![at, t.key])?;
+        }
+        Ok(())
     }
 }
 
@@ -601,6 +743,7 @@ fn read_all(conn: &Connection) -> Result<SettingsSnapshot> {
                     device_id: r.get("device_id")?,
                     created_at: r.get("created_at")?,
                     updated_at: r.get("updated_at")?,
+                    updated_by: r.get("updated_by")?,
                     deleted_at: r.get("deleted_at")?,
                     body: r.get("body")?,
                 })
@@ -615,6 +758,7 @@ fn read_all(conn: &Connection) -> Result<SettingsSnapshot> {
                     device_id: r.get("device_id")?,
                     created_at: r.get("created_at")?,
                     updated_at: r.get("updated_at")?,
+                    updated_by: r.get("updated_by")?,
                     deleted_at: r.get("deleted_at")?,
                     position: r.get("position")?,
                     body: r.get("body")?,
@@ -630,6 +774,7 @@ fn read_all(conn: &Connection) -> Result<SettingsSnapshot> {
                     device_id: r.get("device_id")?,
                     created_at: r.get("created_at")?,
                     updated_at: r.get("updated_at")?,
+                    updated_by: r.get("updated_by")?,
                     deleted_at: r.get("deleted_at")?,
                     position: r.get("position")?,
                 })
@@ -644,6 +789,7 @@ fn read_all(conn: &Connection) -> Result<SettingsSnapshot> {
                     device_id: r.get("device_id")?,
                     created_at: r.get("created_at")?,
                     updated_at: r.get("updated_at")?,
+                    updated_by: r.get("updated_by")?,
                     deleted_at: r.get("deleted_at")?,
                     position: r.get("position")?,
                     body: r.get("body")?,

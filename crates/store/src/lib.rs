@@ -29,7 +29,8 @@ pub use schema::SCHEMA_VERSION;
 pub use settings::{
     ReadOnlySettingsStore, SETTINGS_CHANGE_KEEP, SETTINGS_DB_FILE, SETTINGS_SCHEMA_VERSION,
     SettingsChange, SettingsDocument, SettingsOpenError, SettingsProfile, SettingsReplacement,
-    SettingsSnapshot, SettingsStore, SettingsVocabularyTerm, SettingsWrite, position_between,
+    SettingsRow, SettingsSnapshot, SettingsStore, SettingsTable, SettingsVocabularyTerm,
+    SettingsWrite, SyncConnection, SyncRowState, SyncScopeState, SyncStamp, position_between,
     positions_between,
 };
 pub use stats::{DictionaryHitRow, StatsQuery, StatsRow};

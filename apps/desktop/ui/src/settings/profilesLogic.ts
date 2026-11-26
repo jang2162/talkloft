@@ -2,6 +2,7 @@ import type { CommandError, InstalledAppView, ProfileView, Saved } from "../bind
 import { keyLabel } from "../format.ts";
 import { t } from "../i18n/index.ts";
 import { objectParticle } from "../i18n/ko/particle.ts";
+import type { NamedProfile } from "../i18n/profileName.ts";
 import { appLabel, fieldErrorText, profileName, savedMessage } from "./screen.ts";
 
 type SaveResult = Saved | { status: "error"; error: CommandError };
@@ -145,7 +146,7 @@ export function deleteAnnouncement(name: string): string {
 }
 
 /** 복제 작은 창의 처음 이름(작성자 판단). */
-export function copyName(profile: Pick<ProfileView, "id" | "name" | "name_is_default">): string {
+export function copyName(profile: NamedProfile): string {
   return t().profiles.dialog.copyName(profileName(profile));
 }
 
@@ -187,7 +188,7 @@ export function dialogErrors(result: SaveResult): { name: string | null; id: str
  * 프로필 이름 칸을 떠날 때 쓸 값. 칸에는 보이는 이름(기본 이름 그대로면 화면 언어의 이름, `profileName`)을 보이므로, 그대로
  * 떠나면 쓰지 않는다 — 영어 화면에서 칸을 지나기만 해도 「Messenger」가 저장되면 사용자 모르게 값이 바뀐다(D-27, D-70).
  */
-export function profileNameCommit(draft: string, profile: Pick<ProfileView, "id" | "name" | "name_is_default">): string | null {
+export function profileNameCommit(draft: string, profile: NamedProfile): string | null {
   if (draft.trim() === profileName(profile).trim()) return null;
   return profileTextCommit(draft, profile.name);
 }

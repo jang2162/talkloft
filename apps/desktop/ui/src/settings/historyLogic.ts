@@ -2,7 +2,7 @@ import { type HistoryFilter, type HistoryShowChoice, type KeyChoice, ROUTES } fr
 import type { Tone } from "../format.ts";
 import type { IconName } from "../iconPaths.ts";
 import { t } from "../i18n/index.ts";
-import { profileName } from "../i18n/profileName.ts";
+import { type NamedProfile, profileName } from "../i18n/profileName.ts";
 
 // 「기록」 화면의 순수 함수(storage.md 「수정을 어떻게 수집하나」, D-68 「기록」): 경로 필터, 드롭다운 값, 날짜 묶음, 상태
 // 칩, 빈 목록 문구. `historyLogic.test.ts` 가 시험한다.
@@ -257,7 +257,7 @@ export const PROFILE_DEFAULT_COLOR = "#7c5cff";
  */
 export function profileDot(
   profileId: string | null,
-  profiles: { id: string; name: string | null; name_is_default: boolean; color: string | null }[],
+  profiles: (NamedProfile & { color: string | null })[],
 ): { color: string | null; name: string } | null {
   if (profileId == null) return null;
   const profile = profiles.find((p) => p.id === profileId);

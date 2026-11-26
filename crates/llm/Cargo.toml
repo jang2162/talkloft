@@ -9,12 +9,17 @@ publish = false
 [dependencies]
 talkloft-config.workspace = true
 talkloft-core.workspace = true
+# 통합 처리(D-74): 릴레이 와이어 타입과 조각 업로드의 Opus 틀(`RelayPipeline`).
+talkloft-relay-proto.workspace = true
+talkloft-opus.workspace = true
+# 세션 열기 본문 gzip(릴레이가 푸는 것과 같은 순수 Rust zlib-rs).
+flate2.workspace = true
 reqwest.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "time"] }
+tokio = { workspace = true, features = ["macros", "time", "rt"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }

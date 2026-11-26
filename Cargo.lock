@@ -5544,12 +5544,15 @@ dependencies = [
 name = "talkloft-llm"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "reqwest",
  "secrecy",
  "serde",
  "serde_json",
  "talkloft-config",
  "talkloft-core",
+ "talkloft-opus",
+ "talkloft-relay-proto",
  "thiserror 2.0.21",
  "tokio",
  "wiremock",

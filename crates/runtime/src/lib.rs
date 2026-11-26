@@ -40,6 +40,7 @@ pub use runtime::{
 };
 pub use secrets::{SecretError, Secrets};
 /// 동기화 구동(D-71 작업 C). 언제 돌릴지는 [`sync_schedule`].
+pub use talkloft_host::relay;
 pub use talkloft_host::sync;
 pub use talkloft_host::{
     Assembly, AssemblyError, DEFAULT_REMOTE_STT_TIMEOUT, DEFAULT_STT_TIMEOUT, KeyProblem, SttRoute,

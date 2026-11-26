@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
-use talkloft_config::bundle::{BUNDLE_SCHEMA, Bundle, BundleLlm, BundlePrompts, BundleStt};
+use talkloft_config::bundle::{Bundle, BundleLlm, BundlePrompts, BundleStt};
 use talkloft_config::pipeline::RelayConfig;
 use talkloft_config::{ConfigSet, Profile};
 use talkloft_core::{
@@ -19,7 +19,12 @@ use talkloft_core::{
     PromptVersionSource, Sensitive,
 };
 use talkloft_llm::relay_proto::{Destination, RelayInfo, Retention, UpstreamRole, UpstreamStatus};
-use talkloft_llm::{RelayCheckError, RelayPipeline, SecretString};
+use talkloft_llm::{RelayPipeline, SecretString};
+
+pub use talkloft_config::bundle::BUNDLE_SCHEMA;
+pub use talkloft_llm::RelayCheckError;
+// `/v1/info`·연결 URI 타입. 화면·CLI·ffi 가 relay-proto 를 따로 의존하지 않게 다시 내보낸다.
+pub use talkloft_llm::relay_proto;
 
 use crate::Assembly;
 use crate::secrets::SecretError;
@@ -195,15 +200,9 @@ impl Assembly {
         })
     }
 
-    /// 연결 확인: 릴레이에 `/v1/info` 를 한 번 묻는다(사람이 누를 때만, 규칙 11). 토큰을 읽지 못하면 묻지 않는다.
+    /// 연결 확인([`check`]).
     pub async fn check_relay(&self, id: &str) -> Result<RelayInfo, RelayCheckFailure> {
-        let relay = self
-            .relay_config(id)
-            .map_err(|_| RelayCheckFailure::UnknownRelay(id.to_owned()))?;
-        let token = self.relay_token(relay).map_err(RelayCheckFailure::Token)?;
-        talkloft_llm::relay_info(&relay.base_url, Some(&token))
-            .await
-            .map_err(RelayCheckFailure::Check)
+        check(self.config(), self.secrets(), id).await
     }
 
     fn relay_config(&self, id: &str) -> Result<&RelayConfig, RelayError> {
@@ -218,6 +217,33 @@ impl Assembly {
     fn relay_token(&self, relay: &RelayConfig) -> Result<SecretString, SecretError> {
         self.secrets().resolve(&relay.token)
     }
+}
+
+/// 연결 확인: 릴레이에 `/v1/info` 를 한 번 묻는다(사람이 누를 때만, 규칙 11). 그 릴레이의 토큰만 읽는다 — 구성을 만들지
+/// 않으므로 다른 제공자의 키를 읽지 않는다(CLI `talkloft relay check`). 토큰을 읽지 못하면 묻지 않는다.
+pub async fn check(
+    config: &ConfigSet,
+    secrets: &crate::Secrets,
+    id: &str,
+) -> Result<RelayInfo, RelayCheckFailure> {
+    let relay = config
+        .config
+        .pipeline
+        .relays
+        .get(id)
+        .ok_or_else(|| RelayCheckFailure::UnknownRelay(id.to_owned()))?;
+    let token = secrets
+        .resolve(&relay.token)
+        .map_err(RelayCheckFailure::Token)?;
+    talkloft_llm::relay_info(&relay.base_url, Some(&token))
+        .await
+        .map_err(RelayCheckFailure::Check)
+}
+
+/// 릴레이가 이 기기의 설정 묶음을 읽는가(`/v1/info` 의 `bundle_schema`). 읽지 못하면 세션 열기가 400 `schema` 로 거절되고
+/// 모든 발화가 단계별로 폴백한다 — 릴레이 이미지를 올리라고 알린다.
+pub fn reads_this_bundle(info: &RelayInfo) -> bool {
+    info.bundle_schema >= BUNDLE_SCHEMA
 }
 
 /// `pipeline.relays.<id>` 의 시간 제한(기기 쪽, 생략하면 10초·30초).

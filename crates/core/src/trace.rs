@@ -56,6 +56,8 @@ pub struct Trace {
     pub selection: Option<SelectionRecord>,
     /// 최근 오디오 보관(D-17)이 이 녹음을 남긴 자리(데이터 폴더 기준 상대 경로). 보관하지 않았으면 `None`.
     pub audio_path: Option<String>,
+    /// 통합 처리 발화(D-74)에서 기기가 같은 설정 묶음으로 조립한 프롬프트([`Trace::set_integrated_prompt`]).
+    integrated_prompt: Option<Arc<AssembledPrompt>>,
 }
 
 /// 미리보기 패널을 닫은 결과(storage.md `preview_ms`·`preview_edit_count`). 내용은 없다.
@@ -152,7 +154,43 @@ impl Trace {
             preview: None,
             selection: None,
             audio_path: None,
+            integrated_prompt: None,
         }
+    }
+
+    /// 통합 처리 발화의 프롬프트(D-74 「결정적 단계가 같은지」): 기기가 그 발화의 설정 묶음으로 조립한 프롬프트를 넣는다
+    /// (host 의 `talkloft_host::relay::device_cleaner`). 릴레이가 처리한 발화면 릴레이가 돌려준 판 ID 와 견주어 다르면 두
+    /// ID 만 담은 `warn` 한 줄을 남기고(릴레이와 앱의 core 판이 어긋난 신호), 릴레이가 정리를 불렀으면 기록의
+    /// `prompt_version_id` 열과 `prompt_version` 행은 이 기기의 것이다. 릴레이가 처리하지 않은 발화(단계별, 폴백)에서는
+    /// 아무것도 하지 않는다 — 그 발화의 프롬프트는 [`Trace::run_llm`] 이 정한다.
+    pub fn set_integrated_prompt(&mut self, prompt: Arc<AssembledPrompt>) {
+        let Some(outcome) = self.integrated() else {
+            return;
+        };
+        if let Some(relay) = &outcome.trace.prompt_version_id
+            && relay != prompt.version_id().as_str()
+        {
+            tracing::warn!(
+                utterance = %self.session.id,
+                device = %prompt.version_id().as_str(),
+                relay = %relay,
+                "relay prompt version differs from the device prompt"
+            );
+        }
+        self.integrated_prompt = Some(prompt);
+    }
+
+    /// 기록에 남길 통합 처리 발화의 프롬프트. 릴레이가 정리를 불렀을 때만이다 — 단계별 길도 정리를 부르지 않은 발화(무음,
+    /// 짧은 발화, 정리 끔)에는 프롬프트 판을 남기지 않는다.
+    fn recorded_integrated_prompt(&self) -> Option<&Arc<AssembledPrompt>> {
+        let outcome = self.integrated()?;
+        let skipped = matches!(
+            outcome.trace.llm_skipped_reason.as_deref(),
+            Some("short_utterance" | "disabled")
+        );
+        (outcome.status != PipelineStatus::Empty && !skipped)
+            .then_some(self.integrated_prompt.as_ref())
+            .flatten()
     }
 
     pub fn id(&self) -> UtteranceId {
@@ -311,6 +349,9 @@ impl Trace {
         }
         if let Some(outcome) = self.integrated() {
             integrated_fields(&mut f, outcome);
+            if let Some(prompt) = self.recorded_integrated_prompt() {
+                f.prompt_version_id = Some(prompt.version_id().clone());
+            }
         }
         if f.llm_skipped_reason.is_none() {
             f.llm_skipped_reason = self.llm_skipped_reason.clone();
@@ -833,7 +874,9 @@ impl TraceRecorder {
         let prompt: Option<NewPromptVersion> = trace
             .llm
             .as_ref()
-            .map(|llm| llm.prompt.to_new_prompt_version(self.device_id));
+            .map(|llm| &llm.prompt)
+            .or_else(|| trace.recorded_integrated_prompt())
+            .map(|prompt| prompt.to_new_prompt_version(self.device_id));
         let store = Arc::clone(&self.store);
         RecordHandle(tokio::task::spawn_blocking(move || {
             // 다른 쓰기가 패닉해도 연결 자체는 멀쩡하므로 잠금을 되살려 쓴다.

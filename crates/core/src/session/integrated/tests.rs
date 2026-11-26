@@ -371,6 +371,24 @@ async fn warming_follows_the_chunk_acks() {
     );
 }
 
+/// 세션을 연 답이 준비 운전 중이라고 하면 첫 조각의 답(여기서는 5초 뒤)을 기다리지 않고 곧바로 「모델을 올리는 중」이다.
+#[tokio::test(start_paused = true)]
+async fn warming_starts_from_the_open_reply() {
+    let stt = local_stt();
+    let mut relay = FakePipeline::new();
+    relay.chunks = vec![Step::ok("", 5000)];
+    let relay = Arc::new(relay);
+    relay.opened_warming.store(true, Ordering::SeqCst);
+    let session =
+        RecordingSession::start_integrated(audio(), chain(&stt), settings(), integrated(&relay));
+    let warming = session.warming().expect("통합 처리");
+    tokio::time::sleep(ms(100)).await;
+    assert_eq!(relay.received().len(), 0, "첫 조각의 답은 아직이다");
+    assert!(*warming.borrow());
+    let _ = session.finish().await;
+    assert!(!*warming.borrow());
+}
+
 /// 트레이스: 릴레이가 처리한 발화는 기기에서 다시 정리하지 않고 릴레이의 최종 글을 입력한다. 기록에는 어느 릴레이로
 /// 어떻게 끝났는지가 남는다.
 #[tokio::test(start_paused = true)]
@@ -534,4 +552,96 @@ async fn a_replacement_mismatch_with_the_relay_is_warned_without_content() {
             "0번 1번 2번"
         );
     }
+}
+
+/// 기기가 같은 묶음으로 조립한 프롬프트(D-74 「결정적 단계가 같은지」): 릴레이가 정리를 불렀으면 기록의
+/// `prompt_version_id` 열과 `prompt_version` 행이 기기의 것이고, 릴레이의 ID 와 다르면 두 ID 만 담은 경고 한 줄을 남긴다.
+/// 정리를 부르지 않은 발화(짧은 발화)에는 열을 채우지 않는다.
+#[tokio::test(start_paused = true)]
+async fn the_device_prompt_is_recorded_and_compared_with_the_relay() {
+    #[derive(Clone, Default)]
+    struct Buf(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Buf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let device_prompt = cleaner().prompt_arc();
+    let device_id = device_prompt.version_id().as_str().to_owned();
+    for (relay_id, warned, skipped) in [
+        (device_id.clone(), false, None),
+        ("pv-relay".to_owned(), true, None),
+        (device_id.clone(), false, Some("short_utterance")),
+    ] {
+        let stt = local_stt();
+        let mut outcome = FakePipeline::outcome_for(3);
+        outcome.trace.prompt_version_id = Some(relay_id);
+        outcome.trace.llm_skipped_reason = skipped.map(str::to_owned);
+        let relay = FakePipeline::new();
+        *relay.outcome.lock().unwrap() = Some(outcome);
+        let (out, _) = record(relay, &stt).await;
+        let mut trace = Trace::from_session(out, &Replacer::default(), TraceContext::default());
+        let buf = Buf::default();
+        let writer = buf.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            trace.set_integrated_prompt(Arc::clone(&device_prompt));
+        });
+        let logs = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(
+            logs.contains("relay prompt version differs"),
+            warned,
+            "{logs}"
+        );
+        let store = Arc::new(std::sync::Mutex::new(
+            talkloft_store::Store::open_in_memory().unwrap(),
+        ));
+        let device = store
+            .lock()
+            .unwrap()
+            .register_device("test-host")
+            .unwrap()
+            .id;
+        crate::TraceRecorder::new(Arc::clone(&store), device)
+            .record(&trace, talkloft_store::UtteranceStatus::Inserted)
+            .wait()
+            .await
+            .unwrap();
+        let row = store
+            .lock()
+            .unwrap()
+            .get_utterance(&trace.id())
+            .unwrap()
+            .unwrap();
+        let recorded = row
+            .fields
+            .prompt_version_id
+            .map(|id| id.as_str().to_owned());
+        if skipped.is_some() {
+            assert_eq!(recorded, None);
+        } else {
+            assert_eq!(recorded.as_deref(), Some(device_id.as_str()));
+        }
+    }
+}
+
+/// 릴레이가 처리하지 않은 발화(폴백)에는 기기 프롬프트를 넣어도 아무것도 바뀌지 않는다 — 정리는 `run_llm` 이 한다.
+#[tokio::test(start_paused = true)]
+async fn the_device_prompt_is_ignored_when_the_relay_did_not_process() {
+    let stt = local_stt();
+    let mut relay = FakePipeline::new();
+    relay.open = Step::err(ProviderError::unavailable("down"), 10);
+    let (out, _) = record(relay, &stt).await;
+    let mut trace = Trace::from_session(out, &Replacer::default(), TraceContext::default());
+    trace.set_integrated_prompt(cleaner().prompt_arc());
+    let row = trace.to_new_utterance(device(), talkloft_store::UtteranceStatus::Inserted);
+    assert_eq!(row.fields.prompt_version_id, None);
 }

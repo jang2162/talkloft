@@ -48,6 +48,12 @@ pub trait PipelineSession: Send {
 
     /// 세션을 버린다(최선 노력). 기다리지 않는다 — 구현은 요청을 띄워 두고 곧바로 돌아온다.
     fn cancel(&mut self);
+
+    /// 세션을 연 답의 `warming`(정리 체인 맨 앞이 준비 운전 중, D-54·D-60). core 는 열자마자 한 번 읽어 첫 조각의 답을
+    /// 기다리지 않고 「모델을 올리는 중」을 켠다. 그 뒤로는 조각의 답([`ChunkAck::warming`])을 따른다.
+    fn warming(&self) -> bool {
+        false
+    }
 }
 
 /// 세션을 열 때 싣는 것.

@@ -23,7 +23,8 @@ pub const MAX_CONTEXT_TERMS: usize = 20;
 /// 함께 본다. 앱을 모르면(`None`) 제외하지 않는다 — 비밀번호 칸·Secure Input 검사는 따로 한다.
 ///
 /// macOS 는 번들 ID 를 그대로, Windows 는 실행 파일 이름을 대소문자 없이 비교한다(Windows 파일 이름은 대소문자를
-/// 가리지 않는다).
+/// 가리지 않는다). Android 의 제외 목록(`context.exclude_apps.android_package`)은 D-75 작업 B 가 더한다 — 그 전에는
+/// 데스크톱 목록을 Android 패키지 이름에 맞추지 않으므로 제외하지 않는다.
 pub fn excluded(
     app_id: Option<&str>,
     platform: Platform,
@@ -39,6 +40,7 @@ pub fn excluded(
             .windows_exe
             .iter()
             .any(|e| e.trim().eq_ignore_ascii_case(app)),
+        Platform::Android => false,
     })
 }
 

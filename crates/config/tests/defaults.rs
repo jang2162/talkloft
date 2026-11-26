@@ -1,30 +1,37 @@
 //! 기본 YAML 시험. 기본 YAML은 새 설정 DB의 처음 값이다(docs/guides/design/config.md 「기본 설정」, 처음 값 자체는
 //! `tests/settings_values.rs`).
 
+use talkloft_config::config_file::SttMode;
 use talkloft_config::defaults::{DEFAULT_FILES, default_text};
 use talkloft_config::{
     Config, ConfigSet, FileKind, HotkeyBinding, HotkeyMode, Platform, Sources, parse_config,
 };
 
+const PLATFORMS: [Platform; 3] = [Platform::MacOs, Platform::Windows, Platform::Android];
+
+/// 그 OS의 기본 파일 셋을 그 OS 규칙으로 읽는다.
+fn load_defaults(platform: Platform) -> talkloft_config::Loaded<ConfigSet> {
+    let sources = DEFAULT_FILES
+        .iter()
+        .fold(Sources::new("/defaults"), |sources, kind| {
+            sources.with(*kind, default_text(*kind, platform).unwrap())
+        });
+    ConfigSet::from_sources(&sources, platform).unwrap()
+}
+
 #[test]
 fn default_files_load_cleanly_together() {
-    for platform in [Platform::MacOs, Platform::Windows] {
-        let sources = DEFAULT_FILES
-            .iter()
-            .fold(Sources::new("/defaults"), |sources, kind| {
-                sources.with(*kind, default_text(*kind, platform).unwrap())
-            });
-        let loaded = ConfigSet::from_sources(&sources, platform).unwrap();
-        assert_eq!(loaded.warnings, [], "{platform:?}");
+    for platform in PLATFORMS {
+        assert_eq!(load_defaults(platform).warnings, [], "{platform:?}");
     }
 }
 
 #[test]
 fn default_config_file_equals_the_built_in_defaults() {
-    // 키를 생략했을 때 들어가는 값(`Default`)과 기본 파일이 같은 설정을 말해야 한다.
-    for platform in [Platform::MacOs, Platform::Windows] {
-        let text = default_text(FileKind::Config, platform).unwrap();
-        let parsed = parse_config("config.yaml".as_ref(), &text).unwrap().value;
+    // 키를 생략했을 때 들어가는 값(`Default`)과 기본 파일이 같은 설정을 말해야 한다. Android 파일은 데스크톱 규칙
+    // (`parse_config` 는 빌드 대상 OS 규칙)으로는 걸리므로 셋째로 읽는다.
+    for platform in PLATFORMS {
+        let parsed = load_defaults(platform).value.config;
         assert_eq!(parsed, Config::for_platform(platform), "{platform:?}");
     }
 }
@@ -49,11 +56,33 @@ fn record_hotkey_default_differs_by_platform() {
     );
 }
 
+/// D-72 「Android 기본 설정」: STT 방식 원격, 전역 단축키 없음, 이 기기 모델 칸 없음. 프로필은 데스크톱과 같은 파일이다
+/// (동기화된다). Android 규칙으로는 데스크톱 전용 단축키·이 기기 모델 칸을 보지 않아 경고도 없다.
+#[test]
+fn android_defaults_are_remote_only_without_hotkeys_or_local_models() {
+    let android = load_defaults(Platform::Android).value;
+    assert_eq!(android.config.stt.mode, SttMode::RemoteOnly);
+    assert_eq!(android.config.stt.remote, None);
+    assert!(android.config.stt.providers.is_empty());
+    assert_eq!(android.config.hotkeys.registered(), []);
+    assert_eq!(android.config.audio.input_device, "default");
+    assert!(!android.config.history.keep_audio);
+    assert!(!android.config.history.keep_recent_audio.enabled);
+    assert_eq!(android.config.logging.content_debug_until, None);
+    assert_eq!(
+        android.profiles,
+        load_defaults(Platform::MacOs).value.profiles
+    );
+}
+
 /// config.md 「기본 설정」: 파일 맨 위 주석은 새 설정 DB의 처음 값이고 앱이 설정 DB를 만들 때 넣는다는 것을 말한다.
 #[test]
 fn default_files_say_they_are_the_first_values_of_a_new_settings_db() {
-    for kind in DEFAULT_FILES {
-        let text = default_text(kind, Platform::MacOs).unwrap();
+    for (kind, platform) in DEFAULT_FILES
+        .into_iter()
+        .flat_map(|kind| PLATFORMS.map(|platform| (kind, platform)))
+    {
+        let text = default_text(kind, platform).unwrap();
         let first = text.lines().next().unwrap();
         assert!(
             first.starts_with(&format!("# talkloft {} — ", kind.file_name())),
@@ -63,7 +92,7 @@ fn default_files_say_they_are_the_first_values_of_a_new_settings_db() {
         assert!(first.contains("앱이 설정 DB를 만들 때 넣는다"), "{first}");
         assert!(
             !text.contains("고쳐 쓰지 않는다"),
-            "옛 규칙 문장이 남았다: {kind:?}"
+            "옛 규칙 문장이 남았다: {kind:?} {platform:?}"
         );
     }
 }

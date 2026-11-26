@@ -82,6 +82,8 @@ impl ComboBuilder {
         match self.platform {
             Platform::MacOs => matches!(key, Key::Delete | Key::ForwardDelete),
             Platform::Windows => matches!(key, Key::ForwardDelete),
+            // Android 에는 전역 단축키가 없어 기록할 일이 없다(D-72). 이 크레이트는 Android 로 빌드하지 않는다.
+            Platform::Android => false,
         }
     }
 

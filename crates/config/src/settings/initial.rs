@@ -123,7 +123,7 @@ mod tests {
     /// 쓰면 `{}`는 「키 없는 단축키」, 키 없음은 「단축키 없음」이다. 지금 기본 YAML로는 닿지 않아 일부러 만든 입력이다.
     #[test]
     fn dropping_never_changes_what_is_read() {
-        for platform in [Platform::MacOs, Platform::Windows] {
+        for platform in [Platform::MacOs, Platform::Windows, Platform::Android] {
             let mut config = json!({
                 "hotkeys": { "fix_last": { "mode": "hybrid" } },
                 "vad": { "pause_ms": 400 },

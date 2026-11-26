@@ -1,6 +1,7 @@
 //! 그 OS의 기본 YAML. 새 설정 DB의 처음 값이다 — 앱이 설정 DB를 만들 때 가져오기 길로 넣고, 앱 내장 기본값과
 //! 같은 값은 거른다(`settings::initial_settings`, docs/guides/design/config.md 「기본 설정」). 내용은 config.md의
-//! 예시 YAML을 그대로 옮긴 것이다(`defaults/*.yaml`). 문서와 갈라지면 `tests/doc_examples.rs`가 깨진다.
+//! 예시 YAML을 그대로 옮긴 것이다(`defaults/*.yaml`). 문서와 갈라지면 `tests/doc_examples.rs`가 깨진다. Android 의
+//! `config.android.yaml` 만 설계 예시가 아니다(D-72, 칸마다 출처 주석).
 
 use std::borrow::Cow;
 
@@ -8,6 +9,8 @@ use crate::platform::Platform;
 use crate::version::FileKind;
 
 const CONFIG: &str = include_str!("../defaults/config.yaml");
+/// Android 기본 설정(D-72 「Android 기본 설정」). 설계 예시가 아니라 따로 둔 파일이다 — 칸마다 출처를 주석으로 단다.
+const CONFIG_ANDROID: &str = include_str!("../defaults/config.android.yaml");
 const PROFILES: &str = include_str!("../defaults/profiles.yaml");
 const DICTIONARY: &str = include_str!("../defaults/dictionary.yaml");
 
@@ -21,7 +24,10 @@ pub fn default_text(kind: FileKind, platform: Platform) -> Option<Cow<'static, s
         FileKind::Config => Some(match platform {
             Platform::MacOs => Cow::Borrowed(CONFIG),
             Platform::Windows => Cow::Owned(windows_config()),
+            Platform::Android => Cow::Borrowed(CONFIG_ANDROID),
         }),
+        // 프로필은 기기 사이에 동기화되므로(D-71) Android 도 같은 파일이다. 데스크톱 전용 칸(전용 단축키, 이 기기 모델
+        // `stt.provider`)은 Android 가 읽지도 검증하지도 않는다(D-72).
         FileKind::Profiles => Some(Cow::Borrowed(PROFILES)),
         FileKind::Dictionary => Some(Cow::Borrowed(DICTIONARY)),
         FileKind::Styles | FileKind::Examples => None,

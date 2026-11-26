@@ -43,7 +43,7 @@ fn every_file_kind_has_a_draft_2020_12_schema_with_version() {
 
 #[test]
 fn default_files_validate_against_their_schemas() {
-    for platform in [Platform::MacOs, Platform::Windows] {
+    for platform in [Platform::MacOs, Platform::Windows, Platform::Android] {
         for kind in DEFAULT_FILES {
             let text = default_text(kind, platform).unwrap();
             assert_eq!(errors(kind, &text), Vec::<String>::new(), "{kind:?}");

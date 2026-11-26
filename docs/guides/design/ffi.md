@@ -1,6 +1,6 @@
 # Android FFI (`talkloft-ffi`, D-72)
 
-- 상태: 확정 (2026-11-26). 작업 B 구현(`crates/ffi`: `TalkloftCore` 의 설정 읽기·쓰기·API 키, 콜백, `SensitiveText`, `TalkloftError`, 생성 Kotlin, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b.md)). 받아쓰기 세션(작업 C)·동기화 겉면(작업 D)·Android 빌드와 JVM 시험(작업 E)·Android 기본 설정 연결(후속 B2)은 아직이다.
+- 상태: 확정 (2026-11-26). 작업 B 구현(`crates/ffi`: `TalkloftCore` 의 설정 읽기·쓰기·API 키, 콜백, `SensitiveText`, `TalkloftError`, 생성 Kotlin, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b.md)). Android 기본 설정 연결(후속 B2, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b2.md))은 됐다. 받아쓰기 세션(작업 C)·동기화 겉면(작업 D)·Android 빌드와 JVM 시험(작업 E)은 아직이다.
 - 관련 결정: [D-72](../../adr/d-72-android-ffi-boundary.md)(이 문서의 결정), [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)(`SttDisclosure`), [D-75](../../adr/d-75-android-ime-app.md)(Android 앱, 세션의 `record_history`), [D-70](../../adr/d-70-desktop-ui-languages.md)(문장 대신 `code`), [D-27](../../adr/d-27-settings-store.md)(쓰기 경로), [로그](logging.md), [설정](config.md), [저장소와 크레이트 구조](workspace.md)
 
 Android IME(Kotlin)가 Rust 의 받아쓰기 파이프라인과 설정을 쓰는 유일한 길이다. 이 문서는 겉면(무엇이 FFI 를 건너는가), 그 겉면이 지키는 약속(내용·키가 Kotlin 로그로 새지 않음, 오류는 코드로), 바인딩을 만들고 낡음을 잡는 방법을 정한다. 무엇을 왜 그렇게 나눴는지는 D-72 가 정하고, 이 문서는 그 아래의 모양을 적는다.
@@ -97,7 +97,7 @@ UniFFI proc-macro 방식이다(`#[uniffi::export]`, `#[derive(uniffi::Record)]`,
     | 프로필 `hotkey`·`output` 아래 | `desktop_only` | 전용 단축키·출력 방식은 데스크톱 전용 키다 |
     | 프로필 `llm.instructions`(조상 `llm` 포함) | `content_field` | 지시문은 내용이다. `SettingValue.Text` 는 `data class` 라 `toString` 이 값을 찍는다. 고치는 겉면이 필요해지면 `SensitiveText` 로 받는 메서드를 따로 둔다 |
 
-  읽기만 하지 않는 키(단축키 등)도 스키마에는 남는다. 동기화로 받은 프로필의 전용 단축키는 Android 가 검증하지 않는다(D-72) — 그것은 B2 의 `Platform::Android` 몫이다.
+  읽기만 하지 않는 키(단축키 등)도 스키마에는 남는다. 동기화로 받은 프로필의 전용 단축키는 Android 가 검증하지 않는다(D-72, `Platform::Android` 의 검증 — 아래 「플랫폼과 Android 기본 설정」).
 
 ### 오류
 
@@ -134,16 +134,17 @@ D-72 의 핵심 약속이다: **받아쓴 내용이 Kotlin 쪽에서도 `toStrin
 
 ## 플랫폼과 Android 기본 설정
 
-- **지금 ffi 는 host 를 `Platform::MacOs` 로 연다(임시).** `talkloft-config` 의 `Platform` 에는 아직 Android 가 없고, 더하면 config·core·platform 크레이트의 `match` 가 함께 바뀐다. 그 일은 D-73 작업 A 병합 뒤 후속 작업 **B2** 가 한다.
-- 그 전에는 새 설정 DB 의 처음 값이 macOS 기본값(이 기기 STT `local`, 단축키)이다. **B2 전에는 Android 앱에 붙이지 않는다 — D-72 작업 C·E 의 선행 조건이다.**
-- Android 기본 YAML 은 `crates/config/defaults/config.android.yaml` 에 있다(아직 아무것도 읽지 않는다). 칸마다 출처를 주석으로 단다. 지금 검증 규칙으로 읽으면 B2 가 검증을 바꿔야 하는 세 자리(`stt.default` 가 이 기기 제공자를 가리켜야 함, 원격 방식이면 `stt.remote` 필수, 기본 프로필 `ai_coding` 의 `stt.provider: local`)에서만 걸린다. ffi 시험 `android_defaults_fail_only_where_b2_must_change_validation` 이 그 목록을 고정한다.
+- **ffi 는 host 를 늘 `Platform::Android` 로 연다**(`HOST_PLATFORM`). 빌드 대상과 상관없다 — 데스크톱에서 돌리는 `cargo test -p talkloft-ffi` 도 Android 기본 설정과 Android 검증을 본다.
+- 새 설정 DB 의 처음 값은 `crates/config/defaults/config.android.yaml` 이다(`defaults::default_text(_, Platform::Android)`). 칸마다 출처를 주석으로 단다. STT 방식 원격뿐(`remote_only`)·전역 단축키 없음·이 기기 모델 제공자 칸 없음은 Android 의 앱 내장 기본값(`Config::for_platform(Platform::Android)`)과 같아 저장하지 않으므로, 기기 설정에는 LLM 칸만 저장된다. 프로필·사전은 데스크톱과 같은 기본 파일이다(프로필은 동기화된다).
+- Android 검증(`talkloft-config` `validate`, [설정](config.md) 「config.yaml」)은 이 기기 STT 모델(`stt.default`·프로필 `stt.provider`)과 전역·프로필 전용 단축키(표기·입력 키·겹침)를 보지 않고, 원격 방식에 원격 ID 가 없어도 오류로 보지 않는다. 원격이 없는 첫 실행은 받아쓰기를 시작할 때 「STT 가 없음」으로 막는다(D-75). 프로필의 `stt.mode: local` 도 검증이 아니라 시작할 때 `no_local_stt` 로 막는다(D-73).
+- 프로필 앱 매칭과 선택 텍스트 제외 앱은 Android 에서 아직 아무것도 맞추지 않는다 — Android 의 키(`match.android_package`·`context.exclude_apps.android_package`)는 D-75 작업 B 가 더한다. 그 전에는 전용 단축키와 `default` 로만 프로필을 고른다.
 - 아직 스키마에 없는 Android 기본값(`pipeline.mode: steps`(D-74), `context.exclude_apps.android_package`(D-75))은 그 키를 더하는 작업이 이 파일에 함께 더한다.
 
 ## 바인딩 생성
 
 - 생성기는 워크스페이스 안 실행 파일 `uniffi-bindgen`(`crates/ffi/src/bin/`)이다. 런타임과 같은 판의 `uniffi` 로 만들어야 체크섬이 맞는다. 판은 워크스페이스 `[workspace.dependencies]` 의 `uniffi = "=0.33.0"` 하나로 고정한다.
 - 생성기는 `bindgen` 기능 뒤에 있다(`required-features`). uniffi 의 `cli`·`cargo-metadata` 기능(clap·cargo_metadata 등)이 Android 라이브러리 빌드에 끼지 않게 하려는 것이다. 그래서 워크스페이스의 uniffi 는 `default-features = false` 이고 ffi 는 `macro-scaffolding`·`tokio` 만 켠다. `cargo-metadata` 는 라이브러리 방식 생성이 `uniffi.toml`(패키지 이름)을 찾는 데 쓰므로 `bindgen` 이 켠다. 기본 빌드에 남는 `camino` 는 proc-macro(`uniffi_macros`)의 빌드 때 의존이라 `.so` 에 링크되지 않는다. 그래서 D-72 가 적은 `cargo run -p talkloft-ffi --bin uniffi-bindgen` 에 `--features bindgen` 이 붙는다.
-- 다시 만드는 명령은 `scripts/gen-ffi-bindings.sh` 하나다: 호스트용 `cdylib` 를 빌드하고 라이브러리 방식(`generate --library`)으로 `crates/ffi/bindings/kotlin/` 를 지우고 다시 만든다. 패키지는 `crates/ffi/uniffi.toml` 의 `dev.talkloft.ffi` 다. `--no-format` 으로 ktlint 가 깔린 머신과 아닌 머신의 결과를 같게 한다.
+- 다시 만드는 명령은 `scripts/gen-ffi-bindings.sh` 하나다: 호스트용 `cdylib` 를 빌드하고 라이브러리 방식(`generate --library`)으로 `crates/ffi/bindings/kotlin/` 를 지우고 다시 만든다. 패키지는 `crates/ffi/uniffi.toml` 의 `dev.talkloft.ffi` 다. 같은 파일의 `java_8_compatible = true` 는 생성 Kotlin 이 `java.lang.ref.Reference.reachabilityFence`(API 28)를 부르지 않게 한다 — Android minSdk 26 에서 lint `NewApi` 오류이고 API 26·27 기기에서 `NoSuchMethodError` 다. 대신 volatile 필드(`reachabilityFenceWorkaround`)를 바꾸고, Cleaner 는 늘 JNA 쪽이다. `android = true` 는 JVM 호스트 시험을 깨므로 쓰지 않는다. `--no-format` 으로 ktlint 가 깔린 머신과 아닌 머신의 결과를 같게 한다.
 - 생성 Kotlin 은 커밋한다. Rust 의 문서 주석도 생성 파일에 들어가므로 주석만 고쳐도 다시 만들어 함께 커밋한다(`bindings.ts` 와 같은 규칙). Android 앱(D-75)은 이 폴더를 Gradle 소스로 가져다 쓴다.
 - uniffi 판을 올릴 때: 워크스페이스 판을 바꾸고, 바인딩을 다시 만들고, 생성 Kotlin 의 꼴이 바뀌었으면 검사 스크립트가 여전히 필드를 읽는지(아래 구분력 확인) 본다.
 
@@ -176,15 +177,14 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 
 ## 시험
 
-- `cargo test -p talkloft-ffi`: ffi 를 Rust 라이브러리로 부른다. 임시 데이터 폴더와 가짜 콜백(`SecretStore`·`HostInfo`·`LogSink`)을 쓰고 키체인·네트워크·실제 데이터 폴더를 건드리지 않는다. 여는 것(폴더·기기 ID·기기 이름), 읽기, 쓰기 경로와 실행 중 구성 교체, 거절 코드, API 키 넣기·지우기·상태(저장소 실패는 「읽지 못함」), 값이 상태·오류에 나가지 않음, `SensitiveText` 의 `Debug`, 로그 출구가 내용을 가림, Android 기본 YAML 이 B2 의 세 자리에서만 걸림을 본다.
+- `cargo test -p talkloft-ffi`: ffi 를 Rust 라이브러리로 부른다. 임시 데이터 폴더와 가짜 콜백(`SecretStore`·`HostInfo`·`LogSink`)을 쓰고 키체인·네트워크·실제 데이터 폴더를 건드리지 않는다. 여는 것(폴더·기기 ID·기기 이름), 읽기, 쓰기 경로와 실행 중 구성 교체, 거절 코드, API 키 넣기·지우기·상태(저장소 실패는 「읽지 못함」), 값이 상태·오류에 나가지 않음, `SensitiveText` 의 `Debug`, 로그 출구가 내용을 가림, 처음 값이 Android 기본 설정(원격뿐·단축키 없음·이 기기 모델 칸 없음)임, Android 기본 YAML 이 Android 규칙으로는 통과하고 데스크톱 규칙으로는 세 자리에서만 걸림(`android_defaults_pass_only_under_android_rules`)을 본다.
 - Kotlin/JVM 에서 바인딩이 한국어 UTF-8·빈 글·긴 글·오류 갈래·취소·`SensitiveText` 를 제대로 나르는지는 작업 E 의 JVM 시험이 본다(D-72 사용자 결정 5).
 
 ## 다음 작업이 더할 자리
 
 | 작업 | 더하는 것 |
 | --- | --- |
-| B2 | `Platform::Android`, `config.android.yaml` 을 기본 YAML 로 잇기, Android 검증(`stt.default`·원격 필수·받은 프로필 단축키), ffi 의 `HOST_PLATFORM` 을 Android 로 |
-| C | `DictationSession`(`start` 의 선택 칸 `record_history`, D-75), `SessionListener`, `report_insert`, audio 의존, `NotReady`·`Network`·`Cancelled` 갈래 채우기 |
+| C | `DictationSession`(`start` 의 선택 칸 `record_history`, D-75), `SessionListener`, `report_insert`, audio 의존, `NotReady`·`Network`·`Cancelled` 갈래 채우기, 원격·클라우드 STT 가 하나도 없을 때와 그 프로필의 방식이 local 일 때 start 를 NotReady { reason }(no_stt·no_local_stt)로 막기(D-75 「시작할 때 막는 것」, B2 가 설정 검증에서 뺀 자리) |
 | D | 동기화 겉면, `Sync` 갈래 |
 | D-73 E | 읽기 옆의 `SttDisclosure` 레코드 |
 | E | Android 빌드(`cargo-ndk`), JVM 시험을 `ffi-bindings` 잡에, `rustls-platform-verifier` 초기화(`#[cfg(target_os = "android")]`) |

@@ -18,11 +18,10 @@ use crate::views::{
     ReplacementInput, SettingValue, SettingsWriteResult, StartupView,
 };
 
-/// host 를 여는 플랫폼. **임시로 macOS 다** — `talkloft-config` 에 `Platform::Android` 와 Android 기본 YAML
-/// (`crates/config/defaults/config.android.yaml`)을 잇는 일은 후속 작업 B2 몫이다(판단 기록
-/// docs/superpowers/reports/2026-11-26-ffi-b.md). 그 전에는 새 설정 DB 의 처음 값이 macOS 기본값(이 기기 STT, 단축키)
-/// 이므로 Android 앱에 붙이지 않는다.
-const HOST_PLATFORM: Platform = Platform::MacOs;
+/// host 를 여는 플랫폼. 빌드 대상과 상관없이 늘 Android 다 — 이 크레이트는 Android 앱의 겉면이고(D-72), 데스크톱
+/// 에서 돌리는 `cargo test` 도 Android 기본 설정(`crates/config/defaults/config.android.yaml`)과 Android 검증을 봐야
+/// 한다. 새 설정 DB 의 처음 값은 STT 방식 원격·전역 단축키 없음이다(D-72 「Android 기본 설정」).
+const HOST_PLATFORM: Platform = Platform::Android;
 
 /// 앱 프로세스에 하나. 안에 tokio 런타임 하나를 들고, 설정 DB·보안 저장소처럼 블로킹인 일은 그 런타임의
 /// `spawn_blocking` 에서 돈다 — Kotlin 은 어떤 메서드도 메인 스레드에서 블로킹으로 기다리지 않는다.

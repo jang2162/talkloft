@@ -43,8 +43,8 @@ struct Rule {
     enabled: bool,
     /// 이 OS 의 앱 조건(`macos_bundle` 또는 `windows_exe`).
     apps: Vec<String>,
-    /// 다른 OS 쪽 목록에만 앱 조건이 있다. 그때는 이 OS 에서 앱 조건을 채울 수 없다.
-    apps_elsewhere: bool,
+    /// 이 OS 에서 자동 선택될 수 없다: 다른 OS 쪽 목록에만 앱 조건이 있거나, Android 에서 조건이 하나라도 있다(아래).
+    unmatchable: bool,
     titles: Vec<Regex>,
 }
 
@@ -73,16 +73,32 @@ impl ProfileMatcher {
             // 같은 `id` 가 두 번 나오면 앞의 것만 본다 — `ProfilesFile::get`, `ConfigSet::hotkeys` 와 같다.
             .filter(|(_, p)| seen.insert(p.id.as_str()))
             .map(|(index, p)| {
-                let (apps, other) = match platform {
-                    Platform::MacOs => (&p.app_match.macos_bundle, &p.app_match.windows_exe),
-                    Platform::Windows => (&p.app_match.windows_exe, &p.app_match.macos_bundle),
+                let m = &p.app_match;
+                let (apps, unmatchable) = match platform {
+                    Platform::MacOs => (
+                        m.macos_bundle.clone(),
+                        m.macos_bundle.is_empty() && !m.windows_exe.is_empty(),
+                    ),
+                    Platform::Windows => (
+                        m.windows_exe.clone(),
+                        m.windows_exe.is_empty() && !m.macos_bundle.is_empty(),
+                    ),
+                    // Android 의 앱 조건 `match.android_package` 는 D-75 작업 B 가 더한다. 그 전에는 데스크톱 앱 조건만
+                    // 있고, 창 제목은 Android 에서 늘 맞지 않는다(config.md 「profiles.yaml」) — 그래서 조건이 있는
+                    // 프로필은 모두 자동 선택되지 않는다. 전용 단축키도 없으니 Android 는 `default` 만 쓴다.
+                    Platform::Android => (
+                        Vec::new(),
+                        !(m.macos_bundle.is_empty()
+                            && m.windows_exe.is_empty()
+                            && m.window_title.is_empty()),
+                    ),
                 };
                 Rule {
                     index,
                     id: p.id.clone(),
                     enabled: p.enabled,
-                    apps: apps.clone(),
-                    apps_elsewhere: apps.is_empty() && !other.is_empty(),
+                    apps,
+                    unmatchable,
                     // 틀린 정규식은 설정 검증이 이미 오류로 막는다. 여기까지 왔으면 건너뛴다.
                     titles: p
                         .app_match
@@ -141,7 +157,7 @@ impl Rule {
     /// 앱 조건 중 하나가 맞고, 창 제목 조건이 있으면 그것도 맞아야 한다(config.md 「profiles.yaml」).
     /// 앱 조건 없이 창 제목만 있으면 창 제목만 본다. 조건이 하나도 없으면 자동 선택하지 않는다.
     fn matches(&self, app_id: Option<&str>, window_title: Option<&str>) -> bool {
-        if self.apps_elsewhere || (self.apps.is_empty() && self.titles.is_empty()) {
+        if self.unmatchable || (self.apps.is_empty() && self.titles.is_empty()) {
             return false;
         }
         // 번들 ID 와 Windows 실행 파일 이름은 대소문자를 가리지 않는다(`OUTLOOK.EXE` 예시).

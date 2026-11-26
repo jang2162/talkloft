@@ -224,3 +224,17 @@ fn no_space_for_an_empty_side() {
     assert!(!space_after_selection("", "이 문장을"));
     assert!(!space_after_selection("설명합니다.", ""));
 }
+
+/// Android 의 제외 목록(`context.exclude_apps.android_package`)은 D-75 작업 B 가 더한다. 그 전에는 데스크톱 목록을
+/// Android 패키지 이름에 맞추지 않는다(같은 글자가 와도 제외하지 않는다).
+#[test]
+fn android_does_not_match_desktop_exclusion_lists() {
+    for app in ["com.1password.1password", "KeePassXC.exe"] {
+        assert!(!excluded(
+            Some(app),
+            Platform::Android,
+            &global(),
+            &global()
+        ));
+    }
+}

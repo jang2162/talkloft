@@ -296,7 +296,32 @@ pub enum SttProviderType {
     Elevenlabs,
 }
 
+/// `deepgram` 의 `base_url`·`model` 을 생략하면 쓰는 값(D-73).
+pub const DEEPGRAM_BASE_URL: &str = "https://api.deepgram.com/v1";
+pub const DEEPGRAM_MODEL: &str = "nova-3";
+/// `elevenlabs` 의 `base_url`·`model` 을 생략하면 쓰는 값(D-73).
+pub const ELEVENLABS_BASE_URL: &str = "https://api.elevenlabs.io/v1";
+pub const ELEVENLABS_MODEL: &str = "scribe_v2";
+
 impl SttProviderType {
+    /// `base_url` 을 생략하면 쓰는 주소. 클라우드만 있다.
+    pub fn default_base_url(self) -> Option<&'static str> {
+        match self {
+            Self::Deepgram => Some(DEEPGRAM_BASE_URL),
+            Self::Elevenlabs => Some(ELEVENLABS_BASE_URL),
+            Self::TranscribeCpp | Self::OpenaiCompatible => None,
+        }
+    }
+
+    /// `model` 을 생략하면 쓰는 모델. 클라우드만 있다.
+    pub fn default_model(self) -> Option<&'static str> {
+        match self {
+            Self::Deepgram => Some(DEEPGRAM_MODEL),
+            Self::Elevenlabs => Some(ELEVENLABS_MODEL),
+            Self::TranscribeCpp | Self::OpenaiCompatible => None,
+        }
+    }
+
     pub const ALL: [Self; 4] = [
         Self::TranscribeCpp,
         Self::OpenaiCompatible,

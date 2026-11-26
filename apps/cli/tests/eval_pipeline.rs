@@ -840,3 +840,85 @@ fn without_a_settings_db_eval_warns_and_does_not_create_one() {
     let db = talkloft_store::SettingsStore::path_in(fixture.sandbox.data_dir());
     assert!(!db.exists(), "CLI 는 설정 DB를 만들지 않는다");
 }
+
+/// `talkloft eval --stt <클라우드 ID>` 가 그 회사의 요청 꼴로 가짜 서버에 보내고(실제 API 는 부르지 않는다), 다시
+/// 돌리면 그 결과를 캐시에서 읽는다(D-73 작업 D). 키는 `env:` 참조로 준다(키체인을 건드리지 않는다).
+#[tokio::test(flavor = "multi_thread")]
+async fn eval_runs_a_cloud_stt_provider_and_caches_its_transcript() {
+    const CLOUD_TEXT: &str = "리액트 유즈 이펙트 클라우드";
+    for (id, kind, path_, body) in [
+        (
+            "dg",
+            "deepgram",
+            "/v1/listen",
+            serde_json::json!({ "results": { "channels": [ { "alternatives": [ { "transcript": CLOUD_TEXT } ] } ] } }),
+        ),
+        (
+            "el",
+            "elevenlabs",
+            "/v1/speech-to-text",
+            serde_json::json!({ "text": CLOUD_TEXT }),
+        ),
+    ] {
+        let llm = llm_server().await;
+        let cloud = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(path_))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&cloud)
+            .await;
+        let fixture = Arc::new(Fixture::new(&format!("{}/v1", llm.uri())));
+        let config = fixture.root().join("config/config.yaml");
+        let text = std::fs::read_to_string(&config).unwrap();
+        let text = replace_once(
+            &text,
+            "    local-whisper:\n",
+            &format!(
+                "    {id}:\n      type: {kind}\n      base_url: {}/v1\n      api_key: env:TALKLOFT_TEST_CLOUD_KEY\n    local-whisper:\n",
+                cloud.uri()
+            ),
+        );
+        std::fs::write(&config, text).unwrap();
+
+        let envs = [("TALKLOFT_TEST_CLOUD_KEY", "cloud-test-key")];
+        for (run, hits) in [("c1", 0), ("c2", 1)] {
+            let f = Arc::clone(&fixture);
+            let out =
+                blocking(move || f.talkloft_env(&["--run-id", run, "--stt", id, "--json"], &envs))
+                    .await;
+            let err = stderr(&out);
+            assert!(out.status.success(), "{kind} {run}: {err}");
+            let value: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+            assert_eq!(value["run"]["pipeline"]["stt"]["ai_coding"], id, "{kind}");
+            assert_eq!(value["run"]["pipeline"]["cache_hits"], hits, "{kind} {run}");
+            let items =
+                std::fs::read_to_string(fixture.root().join(format!("results/{run}/items.jsonl")))
+                    .unwrap();
+            let item: serde_json::Value =
+                serde_json::from_str(items.lines().next().unwrap()).unwrap();
+            assert_eq!(item["texts"]["stt"], CLOUD_TEXT, "{kind} {run}");
+            assert!(
+                !err.contains("클라우드"),
+                "받아쓴 내용은 진행 안내에 나오지 않는다: {err}"
+            );
+            assert!(!err.contains("cloud-test-key"), "{err}");
+        }
+        // 첫 실행만 보냈다(둘째는 캐시). 키는 그 회사의 헤더 꼴이다.
+        let requests = cloud.received_requests().await.unwrap();
+        assert!(!requests.is_empty(), "{kind}");
+        let sent = requests.len();
+        for request in &requests {
+            match kind {
+                "deepgram" => {
+                    assert_eq!(
+                        request.headers.get("authorization").unwrap(),
+                        "Token cloud-test-key"
+                    );
+                    assert!(request.url.query().unwrap().contains("mip_opt_out=true"));
+                }
+                _ => assert_eq!(request.headers.get("xi-api-key").unwrap(), "cloud-test-key"),
+            }
+        }
+        assert_eq!(cloud.received_requests().await.unwrap().len(), sent);
+    }
+}

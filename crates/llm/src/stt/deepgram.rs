@@ -17,10 +17,8 @@ use super::{CONNECT_TIMEOUT, SendError};
 use crate::BuildError;
 use crate::http::{self, CallError, KeyHeader};
 
-/// `base_url` 을 생략하면 쓰는 주소.
-pub const DEEPGRAM_BASE_URL: &str = "https://api.deepgram.com/v1";
-/// `model` 을 생략하면 쓰는 모델.
-pub const DEEPGRAM_MODEL: &str = "nova-3";
+/// `base_url`·`model` 을 생략하면 쓰는 값. 원본은 설정 크레이트다(평가 캐시 키도 같은 값을 쓴다).
+pub use talkloft_config::config_file::{DEEPGRAM_BASE_URL, DEEPGRAM_MODEL};
 
 /// Deepgram 의 동기 REST 전사 제공자(`type: deepgram`).
 pub struct DeepgramStt {

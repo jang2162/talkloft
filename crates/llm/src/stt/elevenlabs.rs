@@ -18,10 +18,8 @@ use super::{CONNECT_TIMEOUT, SendError};
 use crate::BuildError;
 use crate::http::{self, CallError, KeyHeader};
 
-/// `base_url` 을 생략하면 쓰는 주소.
-pub const ELEVENLABS_BASE_URL: &str = "https://api.elevenlabs.io/v1";
-/// `model` 을 생략하면 쓰는 모델.
-pub const ELEVENLABS_MODEL: &str = "scribe_v2";
+/// `base_url`·`model` 을 생략하면 쓰는 값. 원본은 설정 크레이트다(평가 캐시 키도 같은 값을 쓴다).
+pub use talkloft_config::config_file::{ELEVENLABS_BASE_URL, ELEVENLABS_MODEL};
 /// 키 헤더 이름.
 const KEY_HEADER: &str = "xi-api-key";
 /// 머리 없는 16비트 16 kHz 모노 PCM(문서: 지연이 낮다).

@@ -305,25 +305,47 @@ impl CliEnv {
 /// 원격 STT `prompt` 조립의 판(providers.md 「`prompt` 조립」). 구분자·길이·순서를 바꾸면 올린다 — 캐시 키의 엔진 칸이다.
 pub const REMOTE_PROMPT_ENGINE: &str = "openai_compatible prompt-v1";
 
-/// 원격 STT 의 캐시 키(D-55): 모델은 서버의 모델 이름, 지문은 주소(userinfo·쿼리 제거), 엔진은 `prompt` 조립 판과
-/// 용어를 싣지 않으면 ` no-vocab`. 키의 용어 목록은 설정의 것이라 제공자의 `vocabulary` 를 모른다 — 엔진 칸이
-/// 가르지 않으면 용어 실음·뺌 두 조건이 서로의 전사를 읽는다. 서버 쪽에서 같은 이름으로 모델을 바꾸면 키가
-/// 모른다(`--no-cache`).
+/// 클라우드 STT 용어 자르기(`keyterm`·`keyterms` 한도, D-73)의 판. 한도·순서를 바꾸면 올린다 — 캐시 키의 엔진 칸이다.
+pub const CLOUD_KEYTERM_ENGINE: &str = "keyterm-v1";
+
+/// 원격 종류 STT 의 캐시 키(D-55·D-73): 모델은 서버(그 회사)의 모델 이름, 지문은 `<type>:<주소>`(userinfo·쿼리 제거),
+/// 엔진은 용어 싣는 꼴의 판(`openai_compatible prompt-v1`, `deepgram keyterm-v1`, `elevenlabs keyterm-v1`)과 용어를
+/// 싣지 않으면 ` no-vocab`, 클라우드에 제공자 `language` 가 있으면 ` lang=<값>`. 클라우드는 모델·주소를 생략하면 그
+/// 회사의 기본값으로 적는다. 키의 용어 목록은 설정의 것이라 제공자의 `vocabulary` 를 모른다 — 엔진 칸이 가르지 않으면
+/// 용어 실음·뺌 두 조건이 서로의 전사를 읽는다. 서버 쪽에서 같은 이름으로 모델을 바꾸면 키가 모른다(`--no-cache`).
 fn remote_model_key(config: &SttProviderConfig) -> SttModelKey {
+    let default_base = config.kind.default_base_url();
+    let default_model = config.kind.default_model();
+    let engine = if config.kind.is_cloud() {
+        format!("{} {CLOUD_KEYTERM_ENGINE}", config.kind.as_str())
+    } else {
+        REMOTE_PROMPT_ENGINE.to_owned()
+    };
     let base_url = config
         .base_url
         .as_deref()
+        .or(default_base)
         .map(strip_url_secrets)
         .unwrap_or_default();
+    let mut engine = engine;
+    if !config.sends_vocabulary() {
+        engine.push_str(" no-vocab");
+    }
+    if config.kind.is_cloud()
+        && let Some(language) = &config.language
+    {
+        engine.push_str(&format!(" lang={language}"));
+    }
     SttModelKey {
-        model: config.model.clone().unwrap_or_default(),
+        model: config
+            .model
+            .as_deref()
+            .or(default_model)
+            .unwrap_or_default()
+            .to_owned(),
         quant: None,
-        fingerprint: Some(format!("openai_compatible:{base_url}")),
-        engine: Some(if config.sends_vocabulary() {
-            REMOTE_PROMPT_ENGINE.to_owned()
-        } else {
-            format!("{REMOTE_PROMPT_ENGINE} no-vocab")
-        }),
+        fingerprint: Some(format!("{}:{base_url}", config.kind.as_str())),
+        engine: Some(engine),
     }
 }
 
@@ -407,7 +429,7 @@ impl PipelineEnv for CliEnv {
         let config = self.stt_config(provider).ok_or_else(|| {
             EvalError::Pipeline(format!("`stt.providers` 에 `{provider}`가 없다"))
         })?;
-        if config.kind == SttProviderType::OpenaiCompatible {
+        if config.kind.is_remote() {
             return Ok(remote_model_key(config));
         }
         let spec = talkloft_runtime::stt::model_spec(self.runtime.models(), provider, config)
@@ -418,7 +440,7 @@ impl PipelineEnv for CliEnv {
     fn stt_devices(&self, provider: &str) -> Vec<String> {
         match self.stt_config(provider) {
             // 원격 서버는 장치를 알리지 않는다(장치 없는 키로 찾는다).
-            Some(config) if config.kind == SttProviderType::OpenaiCompatible => Vec::new(),
+            Some(config) if config.kind.is_remote() => Vec::new(),
             config => devices_for(config.map_or(SttDevice::Auto, SttProviderConfig::device)),
         }
     }
@@ -426,7 +448,7 @@ impl PipelineEnv for CliEnv {
     fn load_stt(&self, provider: &str) -> Result<Arc<dyn SttProvider>, EvalError> {
         if self
             .stt_config(provider)
-            .is_some_and(|c| c.kind == SttProviderType::OpenaiCompatible)
+            .is_some_and(|c| c.kind.is_remote())
         {
             eprintln!("talkloft eval: 원격 STT 제공자 `{provider}` 를 쓴다");
             return self.assembly.remote_stt(provider).map_err(pipeline_error);
@@ -784,6 +806,69 @@ mod tests {
         );
         // 생략은 뺌(D-55)과 같은 키다.
         assert_eq!(remote_model_key(&base), off);
+    }
+
+    /// 클라우드 STT 의 캐시 키(D-73): 생략한 모델·주소는 그 회사의 기본값, 엔진은 `<type> keyterm-v1` 에 ` no-vocab`·
+    /// ` lang=<값>`. 종류·용어·언어가 다르면 키가 다르다.
+    #[test]
+    fn the_cloud_cache_key_names_the_vendor_defaults_vocabulary_and_language() {
+        use talkloft_config::secret::SecretRef;
+        let deepgram =
+            SttProviderConfig::cloud(SttProviderType::Deepgram, SecretRef::Keychain("dg".into()));
+        let key = remote_model_key(&deepgram);
+        assert_eq!(key.model, "nova-3");
+        assert_eq!(key.quant, None);
+        assert_eq!(
+            key.fingerprint.as_deref(),
+            Some("deepgram:https://api.deepgram.com/v1")
+        );
+        assert_eq!(key.engine.as_deref(), Some("deepgram keyterm-v1 no-vocab"));
+
+        let tuned = remote_model_key(&SttProviderConfig {
+            model: Some("nova-3-general".into()),
+            base_url: Some("https://user:sk-CANARY@api.eu.deepgram.com/v1?x=CANARY".into()),
+            vocabulary: Some(true),
+            language: Some("multi".into()),
+            ..deepgram.clone()
+        });
+        assert_eq!(tuned.model, "nova-3-general");
+        assert_eq!(
+            tuned.fingerprint.as_deref(),
+            Some("deepgram:https://api.eu.deepgram.com/v1")
+        );
+        assert_eq!(
+            tuned.engine.as_deref(),
+            Some("deepgram keyterm-v1 lang=multi")
+        );
+        let ko = remote_model_key(&SttProviderConfig {
+            language: Some("ko".into()),
+            ..deepgram.clone()
+        });
+        assert_ne!(ko, key);
+        assert_eq!(
+            ko.engine.as_deref(),
+            Some("deepgram keyterm-v1 no-vocab lang=ko")
+        );
+
+        let elevenlabs = SttProviderConfig::cloud(
+            SttProviderType::Elevenlabs,
+            SecretRef::Keychain("el".into()),
+        );
+        let key = remote_model_key(&elevenlabs);
+        assert_eq!(key.model, "scribe_v2");
+        assert_eq!(
+            key.fingerprint.as_deref(),
+            Some("elevenlabs:https://api.elevenlabs.io/v1")
+        );
+        assert_eq!(
+            key.engine.as_deref(),
+            Some("elevenlabs keyterm-v1 no-vocab")
+        );
+        let on = remote_model_key(&SttProviderConfig {
+            vocabulary: Some(true),
+            ..elevenlabs
+        });
+        assert_eq!(on.engine.as_deref(), Some("elevenlabs keyterm-v1"));
     }
 
     /// 스냅숏 모양만 보는 시험이라 검증 없이 원문만 읽는다.

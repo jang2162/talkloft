@@ -59,6 +59,7 @@ Rust 셸: 트레이(고정 넷·준비 상태 둘·내용 디버그 셋), Secure
 ## 검증
 
 - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` 통과. `bindings.ts` 재생성 diff 를 커밋했다.
+- `cargo test --workspace --no-fail-fast` 1874개 통과, 실패 0, 무시 57(`paste::macos` 5개 포함 — [D-58](../../adr/d-58-paste-macos-tests-run-with-the-rest.md)).
 - UI: `pnpm typecheck`·`pnpm lint`·`pnpm build` 통과, `pnpm test` 318개 통과(mise Node 24).
 - 구분력(프로덕션 코드를 되돌려 실패를 확인하고 복구): `take` 를 `clone` 으로 바꾸면 runtime·설정 화면 시험 둘이 실패, `system` 의 마지막 대체를 한국어로 바꾸면 판정 시험이 실패, `en/` 에서 키 하나를 지우면 `tsc` 가 실패, 내비의 「녹음」을 글자로 박으면 `render.test.ts` 가 실패했다.
 

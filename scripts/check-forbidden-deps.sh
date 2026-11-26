@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host 와 기본 기능을 끈
+# talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host·talkloft-ffi 와 기본 기능을 끈
 # talkloft-audio 가 금지된 크레이트에 의존하지 않는지 본다(구현 안내 규칙 1·2, D-21, D-71, D-72).
 #
 #   scripts/check-forbidden-deps.sh
@@ -53,6 +53,14 @@ readonly HOST_FORBIDDEN=(
   cpal transcribe-cpp transcribe-cpp-sys keyring tracing-appender gethostname
   handy-keys enigo objc2 objc2-app-kit
   talkloft-audio talkloft-engine talkloft-platform talkloft-runtime talkloft-eval talkloft-mcp
+)
+# ffi 는 Kotlin 에 내보내는 크레이트다: host 위에 서고 데스크톱 것(runtime·engine·platform·mcp·eval, keyring·cpal·
+# Tauri·파일 로그 appender·호스트 이름 읽기)을 모른다(D-72 「크레이트 배치」). 녹음은 Kotlin 이 PCM 을 밀어 넣는다.
+readonly FFI_FORBIDDEN=(
+  tauri tao wry
+  cpal transcribe-cpp transcribe-cpp-sys keyring tracing-appender gethostname
+  handy-keys enigo objc2 objc2-app-kit
+  talkloft-engine talkloft-platform talkloft-runtime talkloft-eval talkloft-mcp
 )
 # audio 의 기본 기능(`capture`)을 끄면 cpal 이 없다: 조각 나누기·리샘플링·VAD 만 남는다(D-72).
 readonly AUDIO_NO_DEFAULT_FORBIDDEN=(
@@ -111,9 +119,10 @@ check talkloft-sync "${SYNC_FORBIDDEN[@]}"
 check talkloft-sync-server "${SYNC_SERVER_FORBIDDEN[@]}"
 check_only_talkloft talkloft-sync-server talkloft-sync-proto
 check talkloft-host "${HOST_FORBIDDEN[@]}"
+check talkloft-ffi "${FFI_FORBIDDEN[@]}"
 check_args "--no-default-features" talkloft-audio "${AUDIO_NO_DEFAULT_FORBIDDEN[@]}"
 
 if [[ $failed -ne 0 ]]; then
   exit 1
 fi
-echo "ok: talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host·talkloft-audio(기본 기능 없음) 에 금지 의존 없음"
+echo "ok: talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host·talkloft-ffi·talkloft-audio(기본 기능 없음) 에 금지 의존 없음"

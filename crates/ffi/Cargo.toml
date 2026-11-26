@@ -1,0 +1,44 @@
+[package]
+name = "talkloft-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# Kotlin(Android)에 내보내는 유일한 크레이트(D-72, docs/guides/design/ffi.md). 데스크톱 것(runtime·engine·platform·
+# keyring·cpal·Tauri)을 들이지 않는다(scripts/check-forbidden-deps.sh 가 막는다).
+[lib]
+# cdylib = Android 의 libtalkloft_ffi.so, staticlib = 나중의 iOS, lib = Rust 시험.
+crate-type = ["cdylib", "staticlib", "lib"]
+
+# 바인딩 생성기. uniffi 의 `cli`·`cargo-metadata` 기능(clap·cargo_metadata 등)이 Android 라이브러리 빌드에 끼지 않도록
+# 기능 뒤에 둔다.
+# scripts/gen-ffi-bindings.sh 가 `--features bindgen` 으로 부른다.
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+# `cargo-metadata` 는 라이브러리 방식 생성이 `uniffi.toml`(Kotlin 패키지 이름)을 찾는 데 쓴다.
+bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
+
+[dependencies]
+talkloft-config.workspace = true
+talkloft-core.workspace = true
+talkloft-host.workspace = true
+talkloft-store.workspace = true
+uniffi = { workspace = true, features = ["macro-scaffolding", "tokio"] }
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+# TalkloftCore 하나에 런타임 하나(D-72). 설정 DB 읽기·쓰기는 그 안의 spawn_blocking 에서 돈다.
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

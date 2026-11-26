@@ -111,6 +111,8 @@ pub struct Services {
     /// 연결한 뒤 연결 흐름 ④(첫 동기화 고르기)를 기다린다. 그동안 타이머는 돌지 않는다 — 사람이 「서버 값으로 바꾸기」를
     /// 고르기 전에 합치기가 먼저 돌지 않게. 앱을 다시 켜면 풀리고 기본(합치기)으로 돈다.
     pub(crate) sync_first_pending: std::sync::atomic::AtomicBool,
+    /// 받아쓰기가 쓰는 입력 백엔드(`Ports::output` 과 같은 것). 비밀을 복사하고 나중에 지울 때 쓴다.
+    pub(crate) output: Arc<PlatformOutput>,
     /// 설정 바꾸기의 후처리(단축키 등록·STT 올리기)까지 하나씩 한다. runtime 잠금은 구성을 바꿔 넣는 데까지라,
     /// 설정 감시와 쓰기 경로가 겹치면 앞 것이 나중에 옛 단축키를 등록할 수 있다.
     reload_lock: Mutex<()>,
@@ -231,6 +233,8 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
         let app = app.clone();
         move |id, end| crate::events::PlaygroundRecordingEnded::of(id, end).send(&app)
     });
+    // 받아쓰기와 같은 붙여넣기 백엔드(거래 잠금)를 동기화 연결 코드 복사도 쓴다.
+    let output = Arc::new(PlatformOutput::new(app.clone()));
     let dictation = Dictation::new(
         Context {
             platform,
@@ -254,7 +258,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
             }),
             stt: Arc::new(Arc::clone(&stt)),
             llm: Arc::new(ConfiguredLlm),
-            output: Arc::new(PlatformOutput::new(app.clone())),
+            output: Arc::clone(&output) as _,
             hotkeys: hotkeys.clone(),
             ui,
         },
@@ -309,6 +313,7 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
         )),
         sync_trouble: Mutex::new(None),
         sync_first_pending: std::sync::atomic::AtomicBool::new(false),
+        output,
         // 시작할 때 이미 한 번 등록을 시도했다(`after_start`). 그때의 권한을 기준으로 바뀜을 본다.
         last_accessibility: Mutex::new(Some(check_permissions().accessibility)),
     }))

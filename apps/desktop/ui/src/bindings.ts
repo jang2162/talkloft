@@ -284,6 +284,8 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	 *  첫 동기화는 하지 않는다 — 화면이 몫과 복구 암호문구를 고른 뒤 [`sync_first`] 를 부른다.
 	 */
 	syncConnect: (input: string) => typedError<SyncView, CommandError>(__TAURI_INVOKE("sync_connect", { input })),
+	/**  연결 흐름을 끝내지 않고 떠났다(화면을 옮김, 창을 닫음). 타이머를 다시 켜고 곧 한 번 돈다 — 기본(합치기)이다. */
+	syncLeaveFlow: () => typedError<null, CommandError>(__TAURI_INVOKE("sync_leave_flow")),
 	/**  연결 흐름 ④ 앞: 서버의 지금 값과 이 기기의 값을 견준 수. */
 	syncPreviewFirst: () => typedError<FirstSyncView, CommandError>(__TAURI_INVOKE("sync_preview_first")),
 	/**  연결 흐름 ④: 첫 동기화(합치기·서버 값으로 바꾸기). */
@@ -294,6 +296,11 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	syncSetRecovery: (passphrase: string) => typedError<null, CommandError>(__TAURI_INVOKE("sync_set_recovery", { passphrase })),
 	/**  「새 기기 연결」: 연결 토큰(10분, 한 번)을 받아 연결 코드와 QR 을 만든다. */
 	syncLinkCode: () => typedError<LinkCodeView, CommandError>(__TAURI_INVOKE("sync_link_code")),
+	/**
+	 *  「복사」: 연결 코드를 기록 제외 표시와 함께 클립보드에 올리고, [`LINK_CODE_CLIPBOARD_SECS`] 뒤 그사이 아무것도
+	 *  복사되지 않았으면 지운다. 다른 것을 복사했으면 건드리지 않는다(붙여넣기 복원과 같은 규칙, 같은 거래 잠금).
+	 */
+	syncCopyLinkCode: (text: string) => typedError<null, CommandError>(__TAURI_INVOKE("sync_copy_link_code", { text })),
 	syncDevices: () => typedError<SyncDeviceView[], CommandError>(__TAURI_INVOKE("sync_devices")),
 	/**  기기 하나를 해제한다. 해제는 서버 접근만 끊는다(그 기기의 동기화 키와 로컬 값은 남는다). */
 	syncRevoke: (deviceId: string) => typedError<null, CommandError>(__TAURI_INVOKE("sync_revoke", { deviceId })),

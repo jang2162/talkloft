@@ -296,6 +296,17 @@ pub(crate) fn problem(problem: SyncProblem) -> CommandError {
     }
 }
 
+/// 타이머의 때에 서버에 물을지. 연결하지 않았거나, 연결 흐름 ④(첫 동기화 고르기)를 기다리거나, 바뀐 5초 뒤인데 올릴
+/// 것이 없으면 묻지 않는다.
+pub(crate) fn should_run(
+    trigger: SyncTrigger,
+    connected: bool,
+    pending: bool,
+    first_pending: bool,
+) -> bool {
+    connected && !first_pending && (trigger != SyncTrigger::Changed || pending)
+}
+
 impl Services {
     /// 타이머의 때마다 부른다(앱 시작, 설정 창 열기, 설정 바뀐 5초 뒤, 15분마다). 연결하지 않았으면 서버에 아무것도
     /// 보내지 않는다. 바뀐 5초 뒤에는 올릴 것이 없으면 묻지 않는다.
@@ -309,7 +320,7 @@ impl Services {
         .ok()
         .flatten()?;
         let first_pending = self.sync_first_pending.load(Ordering::SeqCst);
-        if !connected || first_pending || (trigger == SyncTrigger::Changed && !pending) {
+        if !should_run(trigger, connected, pending, first_pending) {
             return None;
         }
         let outcome = driver(self).ok()?.sync_now().await;
@@ -369,6 +380,10 @@ pub async fn sync_status(shell: State<'_, Shell>) -> Result<SyncView> {
 pub async fn sync_now(shell: State<'_, Shell>) -> Result<SyncRunView> {
     let services = Arc::clone(services(&shell)?);
     let outcome = driver(&services)?.sync_now().await;
+    if outcome.is_ok() {
+        // 「지금 동기화」는 합치기로 돈 첫 동기화다. 연결 흐름을 기다리던 타이머를 다시 켠다.
+        services.sync_first_pending.store(false, Ordering::SeqCst);
+    }
     services.after_sync(outcome.as_ref().ok()).await;
     let outcome = outcome.map_err(problem)?;
     let status = driver(&services)?.status().map_err(problem)?;
@@ -392,6 +407,17 @@ pub async fn sync_connect(shell: State<'_, Shell>, input: String) -> Result<Sync
     services.sync_first_pending.store(true, Ordering::SeqCst);
     let _ = SyncChanged.emit(&services.app);
     Ok(view_of(&driver.status().map_err(problem)?))
+}
+
+/// 연결 흐름을 끝내지 않고 떠났다(화면을 옮김, 창을 닫음). 타이머를 다시 켜고 곧 한 번 돈다 — 기본(합치기)이다.
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_leave_flow(shell: State<'_, Shell>) -> Result<()> {
+    let services = Arc::clone(services(&shell)?);
+    if services.sync_first_pending.swap(false, Ordering::SeqCst) {
+        services.request_sync();
+    }
+    Ok(())
 }
 
 /// 연결 흐름 ④ 앞: 서버의 지금 값과 이 기기의 값을 견준 수.
@@ -467,6 +493,36 @@ pub async fn sync_link_code(shell: State<'_, Shell>) -> Result<LinkCodeView> {
     })
 }
 
+/// 연결 코드를 클립보드에 두는 시간. 지나서도 클립보드가 그 코드면 지운다(동기화 키가 들어 있다).
+pub const LINK_CODE_CLIPBOARD_SECS: u64 = 60;
+
+/// 「복사」: 연결 코드를 기록 제외 표시와 함께 클립보드에 올리고, [`LINK_CODE_CLIPBOARD_SECS`] 뒤 그사이 아무것도
+/// 복사되지 않았으면 지운다. 다른 것을 복사했으면 건드리지 않는다(붙여넣기 복원과 같은 규칙, 같은 거래 잠금).
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_copy_link_code(shell: State<'_, Shell>, text: String) -> Result<()> {
+    if !text.starts_with(&format!("{LINK_CODE_SCHEME}:")) {
+        return Err(CommandError::Internal);
+    }
+    let services = Arc::clone(services(&shell)?);
+    let output = Arc::clone(&services.output);
+    let mark = blocking(move || output.copy_secret(&text))
+        .await?
+        .map_err(|error| CommandError::Clipboard.logged(error))?;
+    let output = Arc::clone(&services.output);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(LINK_CODE_CLIPBOARD_SECS)).await;
+        match blocking(move || output.clear_secret(mark)).await {
+            Ok(Ok(cleared)) => tracing::info!(cleared, "sync link code clipboard check"),
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "sync link code not cleared from the clipboard")
+            }
+            Err(_) => {}
+        }
+    });
+    Ok(())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn sync_devices(shell: State<'_, Shell>) -> Result<Vec<SyncDeviceView>> {
@@ -506,6 +562,28 @@ pub async fn sync_disconnect(shell: State<'_, Shell>) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_timer_waits_for_the_first_sync_choice_and_skips_empty_changes() {
+        for trigger in [
+            SyncTrigger::Now,
+            SyncTrigger::Changed,
+            SyncTrigger::Periodic,
+        ] {
+            assert!(
+                !should_run(trigger, false, true, false),
+                "not connected: {trigger:?}"
+            );
+            assert!(
+                !should_run(trigger, true, true, true),
+                "waiting for step 4: {trigger:?}"
+            );
+            assert!(should_run(trigger, true, true, false), "{trigger:?}");
+        }
+        assert!(!should_run(SyncTrigger::Changed, true, false, false));
+        assert!(should_run(SyncTrigger::Periodic, true, false, false));
+        assert!(should_run(SyncTrigger::Now, true, false, false));
+    }
 
     #[test]
     fn qr_path_draws_one_square_per_dark_module() {

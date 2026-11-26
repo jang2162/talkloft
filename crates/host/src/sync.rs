@@ -867,13 +867,20 @@ impl SyncDriver {
         )
         .await?;
         self.save_sync_secrets(key, &response.device_token)?;
-        talkloft_sync::connect(
+        if let Err(error) = talkloft_sync::connect(
             &mut store,
             server,
             &response.account_id,
             self.device_id(),
             UnixMillis::now(),
-        )?;
+        ) {
+            // 연결을 적지 못했으면 방금 둔 키·토큰을 남기지 않는다(다음 연결이 덮기 전까지 보안 저장소에 고아로 남는다).
+            let secrets = self.secrets().store();
+            for name in [SYNC_KEY_SECRET, SYNC_TOKEN_SECRET] {
+                let _ = secrets.delete(name);
+            }
+            return Err(error.into());
+        }
         self.sync_memory().last_error = None;
         tracing::info!("sync connected");
         Ok(SyncConnectionInfo {

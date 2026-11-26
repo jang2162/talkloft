@@ -77,3 +77,19 @@ export function connectInputOk(input: string): boolean {
   const trimmed = input.trim();
   return trimmed.startsWith(LINK_CODE_PREFIX) || /^https?:\/\/.+\/invite\/[A-Za-z0-9_-]+$/.test(trimmed);
 }
+
+/** 무엇으로 붙었는가. 초대 링크면 이 기기가 계정을 만든 첫 기기다. */
+export type ConnectOrigin = "invite" | "link";
+
+export function connectOrigin(input: string): ConnectOrigin {
+  return input.trim().startsWith(LINK_CODE_PREFIX) ? "link" : "invite";
+}
+
+/**
+ * 연결 흐름 ② 다음. 복구 암호문구(③)는 계정을 만든 첫 기기만 정한다 — 복구본은 계정에 하나라 연결 코드로 붙은 기기가
+ * 정하면 첫 기기의 암호문구를 말없이 바꾼다(D-71 「종단간 암호화」). 나중 기기에서 바꾸는 것은 연결 뒤 「복구 암호문구
+ * 바꾸기」다.
+ */
+export function stepAfterScopes(origin: ConnectOrigin): "recovery" | "first" {
+  return origin === "invite" ? "recovery" : "first";
+}

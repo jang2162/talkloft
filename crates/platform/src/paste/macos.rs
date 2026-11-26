@@ -472,6 +472,42 @@ pub(super) fn copy_concealed(
     }
 }
 
+/// talkloft: [`copy_concealed`] that returns the changeCount after writing.
+pub(super) fn copy_concealed_marked(
+    text: &str,
+    main_thread: &Arc<dyn MainThread>,
+) -> Result<i64, PasteError> {
+    let text = text.to_owned();
+    let written = on_main(main_thread, MAIN_THREAD_LIMIT, move || {
+        write_concealed(&NSPasteboard::generalPasteboard(), &text)
+            .map(|count| count as i64)
+            .map_err(PasteError::Clipboard)
+    });
+    match written {
+        OnMain::Finished(result) => result,
+        OnMain::StillRunning => Err(PasteError::Abandoned),
+    }
+}
+
+/// talkloft: empties the pasteboard if its changeCount is still `mark` (nothing newer).
+pub(super) fn clear_if_unchanged(
+    mark: i64,
+    main_thread: &Arc<dyn MainThread>,
+) -> Result<bool, PasteError> {
+    let cleared = on_main(main_thread, MAIN_THREAD_LIMIT, move || {
+        let pasteboard = NSPasteboard::generalPasteboard();
+        if pasteboard.changeCount() as i64 != mark {
+            return Ok(false);
+        }
+        pasteboard.clearContents();
+        Ok(true)
+    });
+    match cleared {
+        OnMain::Finished(result) => result,
+        OnMain::StillRunning => Err(PasteError::Abandoned),
+    }
+}
+
 /// talkloft: the copy fallback ([`super::Paster::copy_selection`]). Snapshot and chord run on the
 /// main thread; the wait polls the changeCount from here, so the main thread (the pill) is not
 /// held for the whole wait. `permit` is the paste gate: no paste may snapshot the clipboard while

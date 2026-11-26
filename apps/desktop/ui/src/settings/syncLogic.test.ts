@@ -5,11 +5,13 @@ import type { SyncView } from "../bindings.ts";
 import { setLang } from "../i18n/index.ts";
 import {
   connectInputOk,
+  connectOrigin,
   firstSyncLine,
   heldText,
   overwrittenText,
   passphraseOk,
   statusSummary,
+  stepAfterScopes,
   syncProblemText,
 } from "./syncLogic.ts";
 
@@ -91,4 +93,11 @@ test("accepts invite links and link codes only", () => {
   assert.equal(connectInputOk("talkloft-sync:1?server=x"), true);
   assert.equal(connectInputOk("https://sync.example.ts.net"), false);
   assert.equal(connectInputOk(""), false);
+});
+
+test("only the device that made the account (invite) sets the recovery passphrase in the connect flow", () => {
+  assert.equal(connectOrigin(" https://sync.example.ts.net/invite/abc "), "invite");
+  assert.equal(connectOrigin("talkloft-sync:1?server=x"), "link");
+  assert.equal(stepAfterScopes("invite"), "recovery");
+  assert.equal(stepAfterScopes("link"), "first");
 });

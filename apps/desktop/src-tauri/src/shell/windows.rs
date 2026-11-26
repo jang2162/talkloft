@@ -60,6 +60,14 @@ pub fn open_main(app: &AppHandle, route: &str) {
         .emit_to(app, MAIN);
         return;
     }
+    // 창을 새로 만들면 그 안의 연결 흐름(화면 상태)은 없다. 닫힌 창에 남은 「④ 기다림」을 풀어 타이머를 다시 켠다.
+    if let Some(shell) = app.try_state::<super::Shell>()
+        && let Ok(services) = shell.services()
+    {
+        services
+            .sync_first_pending
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
     let url = WebviewUrl::App(format!("index.html#{route}").into());
     let built = WebviewWindowBuilder::new(app, MAIN, url)
         .title("Talkloft")

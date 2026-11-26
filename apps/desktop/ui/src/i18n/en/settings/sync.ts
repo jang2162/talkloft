@@ -101,16 +101,16 @@ export const sync = {
   },
   link: {
     title: "Link a new device",
-    hint: "Paste this link code on the new device's Sync screen. It contains the sync key — do not show it to others.",
+    hint: "Paste this link code on the new device's Sync screen. This code contains the sync key — do not show it to others. Copying marks it to stay out of clipboard history, and after one minute it is cleared if the clipboard still holds it.",
     create: "Create link code",
     copy: "Copy",
-    copied: "Copied",
+    copied: "Copied (cleared from the clipboard in one minute)",
     expires: (when: string) => `Works once until ${when}`,
     qrLabel: "Link code QR",
   },
   recovery: {
     title: "Change recovery passphrase",
-    hint: "Only the locked key copy on the server is uploaded again. Values are not re-encrypted.",
+    hint: "Changes this account's recovery passphrase, including one set on another device. Only the locked key copy on the server is uploaded again; values are not re-encrypted.",
   },
   disconnect: {
     title: "Disconnect",

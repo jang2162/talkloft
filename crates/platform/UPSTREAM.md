@@ -44,6 +44,7 @@ git diff <위 해시> -- crates/platform/src/paste crates/platform/src/secure_in
 | `paste/mod.rs` 외 | 정산 결과 `PasteSettlement`(영수증 여부, Enter, 복원 결과)를 채널로 돌려준다(`PasteInFlight`) | 영수증이 오지 않은 발화를 기록에 `insert_unconfirmed`로 남겨야 한다(text-insertion.md) |
 | `paste/mod.rs` 외 | `restore: fixed_delay` 추가: 약속 대신 텍스트를 바로 올리고 `FIXED_RESTORE_DELAY`(1초) 뒤 복원. Enter는 지연 뒤에 보낸다 | D-11 「영수증이 안 오는 앱은 fixed_delay」. 약속을 제대로 읽지 못하는 앱이 대상이라 바로 올린다 |
 | `paste/macos.rs`, `paste/windows.rs` | `ClipboardHandling::CopyToClipboard`(정산 때 텍스트를 표시 없이 남김)를 걷고, 클립보드에만 남기는 길 `copy_concealed`를 따로 둠 | talkloft에는 그 설정이 없다. 포커스가 바뀌었을 때 클립보드에 남기는 텍스트도 기록 제외 표시를 단다(D-11) |
+| `paste/mod.rs`, `paste/macos.rs`, `paste/windows.rs` | `Paster::copy_to_clipboard_marked`(쓴 뒤의 `changeCount`·클립보드 순번 `ClipboardMark` 를 돌려줌)와 `Paster::clear_if_unchanged`(그 뒤 아무것도 쓰지 않았을 때만 비움)를 더함. 둘 다 붙여넣기 거래 잠금을 지난다 | 동기화 연결 코드(동기화 키가 든다, D-71)를 복사한 뒤 시간이 지나면 지운다. 더 새 복사는 건드리지 않는 규칙이 붙여넣기 복원과 같다 |
 | `paste/macos.rs`, `paste/windows.rs` | Enter 키 종류 설정(`AutoSubmitKey`) 제거, Enter만 | 프로필 설정은 `output.press_enter` 하나다 |
 | `paste/macos.rs` | Objective-C 클래스 이름 `HandyPasteProvider` → `TalkloftPasteProvider`, Windows 창 클래스 `HandyPasteTxWindow` → `TalkloftPasteTxWindow` | 프로세스 전역 이름이라 출처와 섞이지 않게 한다 |
 | `paste/windows.rs` | 앞 트랜잭션을 정리할 때(`flush_pending`)도 같은 정산 함수를 쓰고, 정리된 쪽 타이머는 다시 정산하지 않고 끝낸다 | 정산 보고를 한 번만 보내기 위해서다 |

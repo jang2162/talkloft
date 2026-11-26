@@ -13,7 +13,9 @@ import { formatDateTime, t } from "../i18n/index.ts";
 import { fromResult, type Load } from "./logic";
 import { ErrorState, Header, Loading } from "./shared";
 import {
+  type ConnectOrigin,
   connectInputOk,
+  connectOrigin,
   firstSyncLine,
   heldText,
   MIN_PASSPHRASE_CHARS,
@@ -21,6 +23,7 @@ import {
   passphraseOk,
   scopeName,
   statusSummary,
+  stepAfterScopes,
 } from "./syncLogic";
 import { Group, Row, StatusDot, Switch } from "./ui";
 
@@ -32,6 +35,7 @@ import { Group, Row, StatusDot, Switch } from "./ui";
 export function Sync() {
   const [load, setLoad] = useState<Load<SyncView>>({ state: "loading" });
   const [flow, setFlow] = useState<Flow | null>(null);
+  const [origin, setOrigin] = useState<ConnectOrigin>("invite");
   const read = useCallback(() => void commands.syncStatus().then((r) => setLoad(fromResult(r))), []);
   useEffect(() => {
     read();
@@ -48,13 +52,14 @@ export function Sync() {
       <Header title={text.title}>{text.intro}</Header>
       {!view.connection ? (
         <ConnectCard
-          onConnected={(data) => {
+          onConnected={(data, how) => {
             ready(data);
+            setOrigin(how);
             setFlow("scopes");
           }}
         />
       ) : flow ? (
-        <ConnectFlow step={flow} view={view} onView={ready} onStep={setFlow} />
+        <ConnectFlow step={flow} origin={origin} view={view} onView={ready} onStep={setFlow} />
       ) : (
         <Connected view={view} onView={ready} />
       )}
@@ -66,7 +71,7 @@ export function Sync() {
 type Flow = "scopes" | "recovery" | "first";
 
 /** 연결 흐름 ①: 초대 링크나 연결 코드를 붙여 넣는다. 서버 주소 검사(https, 사설망의 http)는 셸이 한다. */
-function ConnectCard({ onConnected }: { onConnected: (view: SyncView) => void }) {
+function ConnectCard({ onConnected }: { onConnected: (view: SyncView, origin: ConnectOrigin) => void }) {
   const text = t().sync.connect;
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -76,7 +81,7 @@ function ConnectCard({ onConnected }: { onConnected: (view: SyncView) => void })
     setError(null);
     void commands.syncConnect(input).then((r) => {
       setBusy(false);
-      if (r.status === "ok") onConnected(r.data);
+      if (r.status === "ok") onConnected(r.data, connectOrigin(input));
       else setError(commandErrorText(r.error));
     });
   };
@@ -107,25 +112,31 @@ function ConnectCard({ onConnected }: { onConnected: (view: SyncView) => void })
   );
 }
 
-/** 연결 흐름 ②~④. 붙은 뒤 이 화면을 떠나면 셸의 타이머가 기본(합치기)으로 첫 동기화를 한다(앱을 다시 켤 때). */
+/**
+ * 연결 흐름 ②~④. ③은 초대로 붙은 첫 기기만이다(`stepAfterScopes`). 흐름을 떠나면(화면을 옮김) 셸에 알려 기다리던
+ * 타이머를 다시 켠다 — 첫 동기화는 기본(합치기)으로 돈다. ④를 마친 뒤의 알림은 아무것도 하지 않는다.
+ */
 function ConnectFlow({
   step,
+  origin,
   view,
   onView,
   onStep,
 }: {
   step: Flow;
+  origin: ConnectOrigin;
   view: SyncView;
   onView: (view: SyncView) => void;
   onStep: (step: Flow | null) => void;
 }) {
   const text = t().sync.steps;
+  useEffect(() => () => void commands.syncLeaveFlow(), []);
   if (step === "scopes") {
     return (
       <>
         <ScopeList view={view} onView={onView} title={text.scopes} hint={text.scopesHint} />
         <div className="actions">
-          <button type="button" onClick={() => onStep("recovery")}>
+          <button type="button" onClick={() => onStep(stepAfterScopes(origin))}>
             {text.next}
           </button>
         </div>
@@ -461,7 +472,12 @@ function LinkDevice() {
           <button
             type="button"
             className="secondary"
-            onClick={() => void navigator.clipboard.writeText(code.text).then(() => setCopied(true))}
+            onClick={() =>
+              void commands.syncCopyLinkCode(code.text).then((r) => {
+                if (r.status === "ok") setCopied(true);
+                else setError(commandErrorText(r.error));
+              })
+            }
           >
             {copied ? text.copied : text.copy}
           </button>

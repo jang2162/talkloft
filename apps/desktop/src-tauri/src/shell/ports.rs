@@ -611,6 +611,23 @@ impl PlatformOutput {
             inserter: TextInserter::new(SystemFocus, Paster::new(Arc::new(TauriMainThread(app)))),
         }
     }
+
+    /// 비밀이 든 글(동기화 연결 코드)을 기록 제외 표시와 함께 클립보드에 올리고, 나중에 지울 표시를 돌려준다. 받아쓰기와
+    /// 같은 붙여넣기 거래 잠금을 지난다.
+    pub fn copy_secret(&self, text: &str) -> Result<talkloft_platform::ClipboardMark, String> {
+        self.inserter
+            .backend()
+            .copy_to_clipboard_marked(text, &talkloft_platform::paste::NoGuard)
+            .map_err(|error| error.to_string())
+    }
+
+    /// `mark` 뒤로 클립보드에 아무것도 쓰이지 않았으면 비운다(더 새 복사는 건드리지 않는다).
+    pub fn clear_secret(&self, mark: talkloft_platform::ClipboardMark) -> Result<bool, String> {
+        self.inserter
+            .backend()
+            .clear_if_unchanged(mark)
+            .map_err(|error| error.to_string())
+    }
 }
 
 /// 붙여넣기 거래의 정산. 정산이 오지 않으면 platform 의 제한 시간 뒤 「영수증 없음」이다.

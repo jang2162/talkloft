@@ -324,3 +324,30 @@ fn debug_does_not_leak_sentence_endings() {
         Some("이요")
     );
 }
+
+// --- 언어 팩의 말투 방식(D-76 `text.formality`) ---
+
+#[test]
+fn formality_method_none_sees_no_levels_and_no_shift() {
+    use talkloft_config::packs::FormalityMethod;
+    let input = "그거 내가 고쳤거든. 확인해 봐";
+    let output = "그거 제가 고쳤습니다. 확인해 주세요.";
+    let ko = compare_with(FormalityMethod::KoSpeechLevels, input, output);
+    assert_eq!(ko, compare(input, output));
+    assert!(ko.shift.is_some());
+
+    let none = compare_with(FormalityMethod::None, input, output);
+    assert_eq!(none.input.len(), 2);
+    assert!(
+        none.input
+            .iter()
+            .chain(&none.output)
+            .all(|t| t.level == ToneLevel::Unknown && t.ending.is_none())
+    );
+    assert_eq!(none.shift, None);
+    assert_eq!(none.ending_changes, 0);
+    assert_eq!(
+        analyze_with(FormalityMethod::KoSpeechLevels, input),
+        analyze(input)
+    );
+}

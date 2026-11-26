@@ -16,6 +16,7 @@ pub mod diagnostic;
 pub mod dictionary;
 pub mod hotkey;
 mod load;
+pub mod packs;
 pub mod platform;
 pub mod profiles;
 pub mod prompts;

@@ -436,3 +436,48 @@ fn ha_words_and_non_endings_are_not_verb_forms() {
         assert_eq!(apply(rules.clone(), input), input, "{input}");
     }
 }
+
+// --- 언어 팩의 붙는 꼴 방식(D-76 `text.suffixes`) ---
+
+#[test]
+fn suffix_method_none_ignores_particles_and_needs_a_word_boundary() {
+    let d = dict(vec![rule("리액트", "React")]);
+    let run = |method, text: &str| {
+        Replacer::with_suffixes(&d, method)
+            .apply(&Sensitive::from(text))
+            .text
+            .expose()
+            .clone()
+    };
+    assert_eq!(
+        run(SuffixMethod::KoParticles, "리액트를 쓰면"),
+        "React를 쓰면"
+    );
+    assert_eq!(run(SuffixMethod::None, "리액트를 쓰면"), "리액트를 쓰면");
+    assert_eq!(run(SuffixMethod::None, "리액트 쓰면"), "React 쓰면");
+}
+
+/// 내장 팩의 `tests.replacements` 를 core 치환기로 돌린다(LLM 없이, D-76 「기여 검증」의 치환 시험).
+#[test]
+fn bundled_pack_replacement_tests_pass() {
+    for pack in talkloft_config::packs::bundled() {
+        assert!(
+            !pack.tests.replacements.is_empty(),
+            "{} has no tests",
+            pack.id
+        );
+        for case in &pack.tests.replacements {
+            let layer = pack.layer(&case.mixed).unwrap();
+            let got = Replacer::with_suffixes(&layer.dictionary, layer.suffixes)
+                .apply(&Sensitive::from(case.input.as_str()))
+                .text
+                .expose()
+                .clone();
+            assert_eq!(
+                got, case.expect,
+                "{} {:?} {:?}",
+                pack.id, case.mixed, case.input
+            );
+        }
+    }
+}

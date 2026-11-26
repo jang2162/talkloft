@@ -1,0 +1,74 @@
+# yaml-language-server: $schema=../pack.schema.json
+# talkloft 한국어 받아쓰기 언어 팩. 형식: talkloft 저장소 docs/guides/design/language-packs.md
+format: 1
+id: ko
+revision: 1
+name: { ko: 한국어, en: Korean, native: 한국어 }
+status: stable
+license: MIT
+authors: [talkloft contributors]
+changelog:
+  - { revision: 1, note: "1단계 내장 한국어 규칙을 팩으로 옮김(조립한 프롬프트가 바이트까지 같음)" }
+
+stt:
+  language: ko
+  recommended_models: [qwen3-asr-1.7b]
+
+text:
+  suffixes: ko_particles
+  formality: ko_speech_levels
+
+prompt:
+  rules:
+    - "Preserve the speaker's meaning, wording, tone, certainty, and politeness level (존댓말/반말). Do not paraphrase, summarize, or add information."
+    - "Remove fillers (음, 어, 그, 저, 뭐지, 그러니까 when used as filler), stutters, and accidental repetition."
+    - 'For clear self-corrections ("화요일, 아 아니다 수요일", "아니 그게 아니라", "다시 말하면", "wait, actually"), keep only the final intended wording.'
+    - "Fix spacing (띄어쓰기), punctuation, and obvious recognition errors. When uncertain, keep the original wording."
+    - "Keep English technical terms, code identifiers, file names, and commands in their original spelling and case."
+  style_rules:
+    polished:
+      - "Keep the meaning and the politeness level (존댓말/반말)."
+  examples:
+    common:
+      - input: "음 그 리액트에서 유즈 이펙트 의존성 배열 어 빼먹으면 어떻게 돼"
+        output: "React에서 useEffect 의존성 배열을 빼먹으면 어떻게 돼?"
+      - input: "회의는 화요일에 하자 아 아니다 수요일 오후로 하자"
+        output: "회의는 수요일 오후로 하자."
+      - input: "이 함수 리팩터링해 줘 그리고 테스트도 추가해 줘"
+        output: "이 함수 리팩터링해 줘. 그리고 테스트도 추가해 줘."
+      - input: "쿠버네티스 파드가 크래시 루프 백오프에 빠졌는데 로그 좀 봐 줄래요"
+        output: "Kubernetes 파드가 CrashLoopBackOff에 빠졌는데 로그 좀 봐 줄래요?"
+    minimal:
+      - input: "첫째 로그인 버튼 고치고 둘째 에러 메시지 바꾸고 셋째 테스트 돌려 줘"
+        output: "첫째 로그인 버튼 고치고, 둘째 에러 메시지 바꾸고, 셋째 테스트 돌려 줘."
+    casual:
+      - input: "아 그거 내가 어제 고쳤거든 음 확인해 봐"
+        output: "아 그거 내가 어제 고쳤거든. 확인해 봐"
+    polished:
+      - input: "음 이번 배포에서 바뀐 건 세 가지예요 로그인 화면 개선 그리고 알림 설정 추가 마지막으로 버그 수정이요"
+        output: "이번 배포에서 바뀐 건 세 가지예요.\n\n- 로그인 화면 개선\n- 알림 설정 추가\n- 버그 수정"
+
+dictionary:
+  vocabulary: [talkloft]
+  replacements:
+    - { match: 톡 로프트, to: talkloft, particles: false }
+
+mixed:
+  en:
+    prompt:
+      rules:
+        - "Restore Korean phonetic spellings of technical terms to English (리액트 → React, 유즈이펙트 → useEffect), but keep established loanwords in Korean (서버, 데이터, 리뷰, 로그인, 버튼)."
+    dictionary:
+      vocabulary: [React, useEffect, Kubernetes]
+      replacements:
+        - { match: 리액트, to: React }
+        - { match: 유즈 이펙트, to: useEffect }
+        - { match: "쿠버(네티스|네티즈)", regex: true, to: Kubernetes }
+
+tests:
+  replacements:
+    - { mixed: [en], input: "리액트를 쓰면", expect: "React를 쓰면" }
+    - { mixed: [en], input: "유즈 이펙트 안에서 쿠버네티스를", expect: "useEffect 안에서 Kubernetes를" }
+    - { input: "톡 로프트 설정", expect: "talkloft 설정" }
+    - { input: "톡 로프트를", expect: "톡 로프트를" }
+    - { input: "리액트를 쓰면", expect: "리액트를 쓰면" }

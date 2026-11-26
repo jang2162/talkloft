@@ -5,6 +5,7 @@
 
 use std::fmt;
 
+use talkloft_config::packs::FormalityMethod;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::sensitive::Sensitive;
@@ -48,12 +49,28 @@ pub struct SentenceTone {
     pub ending: Option<Sensitive<String>>,
 }
 
-/// 문장 끝 문장부호와 줄바꿈으로 나눈 뒤 문장마다 분류한다.
+/// 문장 끝 문장부호와 줄바꿈으로 나눈 뒤 문장마다 분류한다. 한국어 말투 등급(`ko_speech_levels`)이다.
 pub fn analyze(text: &str) -> Vec<SentenceTone> {
+    analyze_with(FormalityMethod::KoSpeechLevels, text)
+}
+
+/// 언어 팩이 고른 말투 방식(`text.formality`, D-76)으로 [`analyze`] 한다. `none` 이면 문장마다 판단 불가다.
+pub fn analyze_with(method: FormalityMethod, text: &str) -> Vec<SentenceTone> {
     split_sentences(text)
         .into_iter()
-        .map(classify_sentence)
+        .map(|sentence| classify_sentence_with(method, sentence))
         .collect()
+}
+
+/// 언어 팩이 고른 말투 방식으로 문장 하나를 분류한다.
+pub fn classify_sentence_with(method: FormalityMethod, sentence: &str) -> SentenceTone {
+    match method {
+        FormalityMethod::KoSpeechLevels => classify_sentence(sentence),
+        FormalityMethod::None => SentenceTone {
+            level: ToneLevel::Unknown,
+            ending: None,
+        },
+    }
 }
 
 /// `.?!…` 와 줄바꿈 뒤에서 나눈다. `.?!…` 는 뒤가 공백·끝·닫는 따옴표일 때만 끊는다(`3.5` 를 나누지 않게). 내용 글자가 없는 조각은 버린다.
@@ -468,9 +485,15 @@ pub fn representative_level(input: &[SentenceTone], ending: &[bool]) -> ToneLeve
         .map_or(ToneLevel::Unknown, |k| levels[k])
 }
 
+/// 한국어 말투 등급으로 [`compare_with`] 한다.
 pub fn compare(input: &str, output: &str) -> ToneComparison {
-    let input = analyze(input);
-    let output = analyze(output);
+    compare_with(FormalityMethod::KoSpeechLevels, input, output)
+}
+
+/// 언어 팩이 고른 말투 방식으로 비교한다. `none` 이면 등급 변화도 어미 변화도 없다.
+pub fn compare_with(method: FormalityMethod, input: &str, output: &str) -> ToneComparison {
+    let input = analyze_with(method, input);
+    let output = analyze_with(method, output);
     let shift = shift(&input, &output);
     let ending_changes = ending_changes(&input, &output);
     ToneComparison {

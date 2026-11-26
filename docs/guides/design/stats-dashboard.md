@@ -8,7 +8,7 @@
 ## 세는 발화
 
 - 톰스톤인 발화(`deleted_at`이 있음)는 세지 않는다. 수정도 톰스톤이 아닌 행만 본다.
-- 「입력 성공」은 `status`가 `inserted`·`insert_unconfirmed`·`clipboard_only`인 발화다(사용자가 결과 텍스트를 받았다. 클립보드에만 남은 것도 사용자가 붙여 넣는다). `empty`·`cancelled`·`failed`는 입력한 것이 없다.
+- 「입력 성공」은 `status`가 `inserted`·`insert_unconfirmed`·`clipboard_only`인 발화다(사용자가 결과 텍스트를 받았다. 클립보드에만 남은 것도 사용자가 붙여 넣는다). `empty`·`cancelled`·`failed`는 입력한 것이 없다. Android(D-72 `report_insert`)는 넣을 글이 있는 발화를 처리 끝에 `insert_unconfirmed` 로 쓰고 `inserted` 로 바꾼다. 넣지 못했다고 알린 발화와 알리지 않은 발화는 `insert_unconfirmed` 로 남아 「입력 성공」에 든다.
 - 사용량·절약한 시간·사용 패턴·품질·속도·사전은 입력 성공 발화로, 안정성(상태별 건수·폴백)과 비용은 모든 발화로 센다. 토큰은 입력이 실패해도 썼기 때문이다.
 
 ## 지표

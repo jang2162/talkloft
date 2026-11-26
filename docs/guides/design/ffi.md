@@ -107,7 +107,7 @@ sequenceDiagram
 
     | `reason` | 언제 |
     | --- | --- |
-    | `no_stt` | 원격·클라우드 STT 가 없다: 원격 ID(프로필 `stt.remote`, 없으면 기기 `stt.remote`)가 없거나 그 제공자를 만들 수 없다. Android 첫 실행이 이것이다 — 검증은 원격 방식에 원격 ID 가 없어도 통과시킨다(B2) |
+    | `no_stt` | 원격·클라우드 STT 가 없다: 원격 ID(프로필 `stt.remote`, 없으면 기기 `stt.remote`)가 없거나 그 제공자를 만들 수 없다. Android 첫 실행이 이것이다 — 검증은 원격 방식에 원격 ID 가 없어도 통과시킨다(B2). 릴레이를 게이트웨이(D-74, `openai_compatible` 제공자 = 릴레이 `/v1`)로 쓰면 보통 원격 STT 라 막지 않는다. 통합 처리(`pipeline.mode: integrated`)의 릴레이만 있으면 아직 `no_stt` 다 — 세션이 쓸 릴레이 클라이언트(`PipelineProvider` 구현)가 없어 시작해도 그 발화는 반드시 실패한다. 그 클라이언트가 들어오는 D-74 작업이 「릴레이 있음」도 STT 있음으로 센다(D-75 「시작할 때 막는 것」의 「원격·클라우드·릴레이 어느 것도」) |
     | `no_local_stt` | 이 발화의 STT 방식(프로필 `stt.mode`, 없으면 기기 `stt.mode`)이 `local` 이다(D-73). `remote_first` 는 원격만으로 받아쓴다 |
     | `vad_failed` | 조각 나누기를 준비하지 못했다: `vad.backend: silero` 인데 `set_vad_model` 을 부르지 않았거나 그 파일을 열지 못했다 |
     | `busy` | 앞 받아쓰기가 아직 녹음·처리 중이다. 한 코어에 받아쓰기는 하나다(D-75 「받아쓰기를 이미 처리하는 중」). 녹음 중에 취소한 받아쓰기는 바로 놓는다 — 남은 일은 `cancelled` 기록뿐이라, 취소하고 곧 다시 누른 사람을 막지 않는다 |
@@ -133,6 +133,7 @@ sequenceDiagram
 - **`recordHistory: false`**(시크릿 칸): 기록 DB 에 아무 행도 쓰지 않는다(발화·프롬프트 버전). 통계에도 없다. `report_insert` 는 `false` 다.
 - **선택 텍스트:** 맥락 방식(D-20)만이다. 데스크톱 `read_policy` 와 같은 규칙 — 프로필(없으면 기본값)의 `context.selected_text` 가 거짓이면 쓰지 않고, `context.max_chars` 를 넘으면 가운데를 줄인다. 제외 앱은 Android 목록(`exclude_apps.android_package`, D-75 작업 B)이 생기기 전까지 맞추지 않는다. 기록의 출처는 `accessibility`(직접 읽음), 편집 가능은 참이다(IME 의 입력 칸). STT 용어 목록 앞에 선택 텍스트의 용어를 붙이는 것도 데스크톱과 같다.
 - 세션 하나는 그것을 연 `TalkloftCore` 의 tokio 런타임에서 돈다. 세션을 끝내지 않고 버리면 녹음을 취소하고 기록하지 않는다(core `RecordingSession` 의 `Drop`).
+- **Kotlin 은 세션을 `use {}`·`close()` 로 닫는다.** UniFFI 객체는 닫거나 GC 가 거둘 때 Rust 쪽이 버려진다. `finish`·`cancel` 없이 닫지 않고 버리면 다음 `start_dictation` 이 GC 전까지 `busy` 다. `finish`·`cancel` 뒤에는 `busy` 가 이미 놓였으므로 닫는 것은 자원 정리다.
 
 ### ONNX Runtime
 

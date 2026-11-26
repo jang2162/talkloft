@@ -22,9 +22,9 @@ use talkloft_store::{Utterance, UtteranceMode, UtteranceStatus};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::session::{profile_defaults, prompt_source};
 use crate::tests::{Opened, open};
 use crate::*;
+use talkloft_host::dictation::{profile_defaults, prompt_source};
 
 const RATE: usize = STT_SAMPLE_RATE as usize;
 const SECRET_CANARY: &str = "받아쓴-내용-CANARY-3f9";
@@ -416,29 +416,37 @@ async fn a_failed_insert_leaves_the_record_unconfirmed() {
     );
 }
 
-/// 시크릿 칸(D-75): 받아쓰기는 하되 기록 DB 에 남기지 않는다.
+/// 기록 DB 에 발화 행도 프롬프트 버전 행도 없다.
+fn history_is_empty(opened: &Opened) -> bool {
+    let store = opened.core.host().store().lock().unwrap();
+    store.recent_utterances(100).unwrap().is_empty()
+        && store.recent_prompt_versions(100).unwrap().is_empty()
+}
+
+/// 시크릿 칸(D-75): 받아쓰기는 하되 기록 DB 에 남기지 않는다. 정리(LLM)와 선택 텍스트 맥락까지 간 발화도 발화 행과
+/// 프롬프트 버전 행을 남기지 않는다.
 #[tokio::test(flavor = "multi_thread")]
 async fn record_history_off_leaves_no_row() {
     let server = MockServer::start().await;
-    mount_stt(&server, "비밀 메모").await;
+    mount_stt(&server, "비밀 메모를 정리해서 다시 써 줘 내일 회의 전에").await;
+    mount_llm(
+        &server,
+        "비밀 메모를 정리해서 다시 써 줘. 내일 회의 전에.",
+        Duration::ZERO,
+    )
+    .await;
     let opened = ready(&server).await;
-    let mut req = request(None);
+    let mut req = request(Some("messenger"));
     req.record_history = false;
+    req.selection = Some(SensitiveText::new("시크릿 칸의 선택".into()));
     let (session, _) = start(&opened, req).await;
     feed_all(&session, &one_phrase(), 16_000);
     let outcome = session.finish().await.unwrap();
     assert_eq!(outcome.status, DictationStatus::Insert);
+    assert_eq!(outcome.llm_provider.as_deref(), Some("local"));
     assert!(!outcome.recorded);
     assert!(row(&opened, &outcome.utterance_id).is_none());
-    let recent = opened
-        .core
-        .host()
-        .store()
-        .lock()
-        .unwrap()
-        .recent_utterances(10)
-        .unwrap();
-    assert!(recent.is_empty());
+    assert!(history_is_empty(&opened));
     assert!(
         !opened
             .core
@@ -446,6 +454,82 @@ async fn record_history_off_leaves_no_row() {
             .await
             .unwrap()
     );
+}
+
+/// 시크릿 칸에서 녹음 중에 취소해도 `cancelled` 행을 남기지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn record_history_off_cancel_while_recording_leaves_no_row() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "버린 비밀").await;
+    let opened = ready(&server).await;
+    let mut req = request(None);
+    req.record_history = false;
+    let (session, _) = start(&opened, req).await;
+    session.feed(pcm16(&tone_at(RATE, 600)), 16_000).unwrap();
+    session.cancel();
+    // 취소한 발화의 처리는 백그라운드에서 몇 ms 안에 끝난다(기록을 켠 같은 길은 `wait_row` 가 곧 행을 본다). 0.5초 동안
+    // 행이 생기지 않는지 본다.
+    for _ in 0..50 {
+        assert!(row(&opened, &session.utterance_id()).is_none());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(history_is_empty(&opened));
+}
+
+/// 프롬프트 버전의 `source` 는 사용자 층(프로필 지시문 등)이 있으면 `user_edit`, 없으면 `app_update` 다. 기본 프로필
+/// 가운데 `ai_coding` 만 지시문이 있다.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_prompt_version_source_follows_the_user_layer() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "이 함수에 테스트를 더해 주고 이름도 바꿔 줘").await;
+    mount_llm(
+        &server,
+        "이 함수에 테스트를 더해 주고 이름도 바꿔 줘.",
+        Duration::ZERO,
+    )
+    .await;
+    let opened = ready(&server).await;
+    for (profile, expected) in [
+        ("ai_coding", talkloft_store::PromptVersionSource::UserEdit),
+        ("messenger", talkloft_store::PromptVersionSource::AppUpdate),
+    ] {
+        let (session, _) = start(&opened, request(Some(profile))).await;
+        feed_all(&session, &one_phrase(), 16_000);
+        let outcome = session.finish().await.unwrap();
+        let id = row(&opened, &outcome.utterance_id)
+            .unwrap()
+            .fields
+            .prompt_version_id
+            .expect("cleaned");
+        let version = opened
+            .core
+            .host()
+            .store()
+            .lock()
+            .unwrap()
+            .get_prompt_version(&id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(version.source, expected, "{profile}");
+    }
+}
+
+/// 릴레이를 통합 처리(`pipeline.mode: integrated`)로만 설정하고 원격 STT 가 없으면 아직 `no_stt` 다 — 세션이 쓸 릴레이
+/// 클라이언트(`PipelineProvider` 구현)가 없어 시작해도 그 발화는 반드시 실패하기 때문이다(판단 기록 「리뷰 반영」). 릴레이를
+/// 게이트웨이(`openai_compatible` 제공자)로 쓰면 보통 원격 STT 라 받아쓴다(`ready` 의 구성이 그 꼴이다). D-74 의 릴레이
+/// 클라이언트가 들어오면 이 시험을 「시작된다」로 뒤집는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_integrated_relay_alone_is_still_no_stt() {
+    let opened = open().await;
+    write(&opened, "vad.backend", json!("earshot"));
+    write(
+        &opened,
+        "pipeline.relays.home",
+        json!({ "base_url": "http://127.0.0.1:18300", "token": "keychain:relay-home" }),
+    );
+    write(&opened, "pipeline.relay", json!("home"));
+    write(&opened, "pipeline.mode", json!("integrated"));
+    assert_eq!(start_err(&opened, request(None)).await, not_ready("no_stt"));
 }
 
 /// 48 kHz 로 넣어도 Rust 가 16 kHz 로 바꿔 같은 처리를 한다.

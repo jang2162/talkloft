@@ -15,10 +15,11 @@ use talkloft_config::{Platform, Profile};
 use talkloft_core::selection::{self, SelectionContext};
 use talkloft_core::{
     AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, Cleaner, LlmChain, Outcome,
-    OutputMode, ProfileChoice, ProfileMatcher, PromptVersionSource, ProviderError,
-    RecordingSession, SttCapabilities, SttChain, SttProvider, SttRequest, SttResult, Trace,
-    TraceContext, TranscriptStatus, UtteranceId, async_trait,
+    OutputMode, ProfileChoice, ProfileMatcher, ProviderError, RecordingSession, SttCapabilities,
+    SttChain, SttProvider, SttRequest, SttResult, Trace, TraceContext, TranscriptStatus,
+    UtteranceId, async_trait,
 };
+use talkloft_host::dictation::{profile_defaults, prompt_source};
 use talkloft_host::{Assembly, Host};
 use talkloft_store::{SelectionSource, UtteranceMode, UtteranceStatus};
 use tokio::sync::mpsc;
@@ -538,30 +539,6 @@ async fn clean(trace: &mut Trace, job: &Job, profile: Option<&Profile>, cancel: 
     {
         tracing::info!(utterance = %id, provider, "llm warm-up aborted by cancel");
         running.abort();
-    }
-}
-
-/// 프로필 없이 받아쓸 때의 정리 설정(모든 칸이 기본값). 데스크톱 `profile_defaults` 와 같다.
-pub(crate) fn profile_defaults() -> Profile {
-    serde_json::from_value(serde_json::json!({ "id": "" }))
-        .expect("a profile with only an id has defaults for every other field")
-}
-
-/// `prompt_version.source`. 데스크톱 `prompt_source` 와 같은 규칙이다: 사용자 층(공통 지침, 스타일 파일, 예시 파일,
-/// 프로필 지시문)이 비어 있으면 `app_update`, 아니면 `user_edit`.
-pub(crate) fn prompt_source(
-    profile: &Profile,
-    prompts: &talkloft_config::Prompts,
-) -> PromptVersionSource {
-    let blank = |text: Option<&str>| text.is_none_or(|t| t.trim().is_empty());
-    let user_layer = !blank(prompts.rules.as_deref())
-        || !prompts.styles.styles.is_empty()
-        || !prompts.examples.examples.is_empty()
-        || !blank(profile.llm.instructions.as_deref());
-    if user_layer {
-        PromptVersionSource::UserEdit
-    } else {
-        PromptVersionSource::AppUpdate
     }
 }
 

@@ -17,6 +17,7 @@
 
 mod assembly;
 pub mod device;
+pub mod dictation;
 mod host;
 mod remote_stt;
 pub mod secrets;

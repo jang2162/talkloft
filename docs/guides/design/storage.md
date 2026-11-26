@@ -1,6 +1,6 @@
 # 로컬 저장소 스키마 (D-10)
 
-- 상태: 확정 (2026-10-09). D-17~D-20의 후속 기능용 열 추가 (2026-10-10). 설정 DB는 D-27 (2026-10-15)
+- 상태: 확정 (2026-10-09). D-17~D-20의 후속 기능용 열 추가 (2026-10-10). 설정 DB는 D-27 (2026-10-15). 설정 DB 2판(`updated_by`, 동기화 상태 표, 로컬 쓰기 시각 규칙)은 D-71 (2026-11-26)
 - 관련 결정: [D-10](../../adr/d-10-storage-schema.md), [D-27 설정 저장](../../adr/d-27-settings-store.md), [D-68 데스크톱 UI 재설계](../../adr/d-68-desktop-ui-redesign.md)(기록 화면), [D-09](config.md)
 
 기록과 수정 로그는 SQLite 파일 하나(데이터 폴더의 `talkloft.db`, [config](config.md) 「위치」: macOS `~/Library/Application Support/talkloft/data/talkloft.db`, Windows `%LOCALAPPDATA%\talkloft\talkloft.db`)에 둔다. 설정·사전·프로필은 같은 폴더의 다른 파일인 설정 DB에 둔다(아래 「설정 DB」). 기록 DB는 2단계 동기화를 위해 처음부터 다음 네 가지를 지킨다.
@@ -126,7 +126,7 @@ erDiagram
 - 값 열(`body`)은 JSON 문자열이다. 값의 모양과 변환(YAML ↔ 값, 값 → `ConfigSet`, 판 사이 변환)은 `talkloft-config`가 정하고, store는 행 읽기·쓰기, 트랜잭션, 마이그레이션을 맡는다. 판을 올릴 때 값 모양을 바꾸는 마이그레이션은 config의 변환 함수를 쓴다.
 - 값에는 사용자가 정한 키만 둔다. 가져온 YAML이나 화면에서 정한 키의 트리이고, 앱 기본값으로 채우지 않는다. 정하지 않은 키는 읽을 때 앱 기본값이 채운다.
 - 행의 키는 D-09의 자연 키다(프로필 `id`, 치환 `match`, 용어 문자열, 문서 이름). 기록 DB의 ULID 규칙의 예외다. 2단계 동기화가 이 키로 항목을 합친다. 그 밖의 공통 열(`created_at`·`updated_at`·`device_id`·`deleted_at`)은 기록 DB와 같다. 지운 항목은 톰스톤으로 남기고, 같은 키를 다시 더하면 그 행을 되살린다(`created_at`은 처음 만든 때 그대로).
-- 값이 그대로인 넣기는 행을 고치지 않는다(`updated_at`을 올리지 않는다). 가져오기의 바꾸기가 몫 전체를 다시 넣어도 바뀐 항목만 시각이 오른다. 2단계 동기화가 `updated_at`으로 나중 변경을 가리기 때문이다. 한 쓰기 트랜잭션 안의 행은 시각이 하나다.
+- 값이 그대로인 넣기는 행을 고치지 않는다(`updated_at`을 올리지 않는다). 가져오기의 바꾸기가 몫 전체를 다시 넣어도 바뀐 항목만 시각이 오른다. 동기화가 `(updated_at, updated_by)`로 나중 변경을 가리기 때문이다. 한 쓰기 트랜잭션 안의 행은 시각이 하나이고, 그 시각은 `max(지금, 그 트랜잭션이 고친 행들의 고치기 전 updated_at 중 가장 큰 값 + 1)`이다(2판, [D-71](../../adr/d-71-self-hosted-sync.md) 「시계가 틀린 기기 대책」). 다른 기기에서 받은 값을 고치면 이 기기 시계가 늦어도 받은 값을 이긴다. 동기화로 받은 판은 받은 시각 그대로 쓴다([동기화](sync.md) 「설정 DB」).
 - 목록 순서(프로필 매칭 순서, 용어 우선순위, 같은 길이 치환 규칙의 순서)는 `position` 열이 정한다. 사전식으로 비교하는 문자열이고, 두 항목 사이에 넣을 때 그 사이 값을 새로 만들어 다른 행을 고치지 않는다. 같으면 키 순이다. 사이 값을 만드는 함수는 `talkloft_store::position_between`(여럿을 한꺼번에 만들 때는 `positions_between`)이고, 그 함수가 정본이다. 값은 `0-9A-Za-z` 글자(ASCII 순이라 SQLite의 BINARY 비교와 같다)이고 끝이 `0`이 아니다. 항목을 넣는 메서드는 이 꼴이 아닌 `position`을 거부한다.
     - 쓰기 경로는 순서가 그대로인 항목의 `position`을 두고, 새로 들어오거나 자리를 옮긴 항목에만 이웃 사이 값을 만든다. 끝에 더하기만 하면 다른 행은 바뀌지 않는다.
     - 같은 `position`을 가진 두 이웃 사이에는 다른 행을 고치지 않고 넣을 값이 없다. 1단계 쓰기 길에서는 같은 값이 생기지 않는다. 동기화로는 생길 수 있다(두 기기가 같은 끝에 동시에 더함). 읽는 순서는 `(position, 키)`라 그대로 두고, 동기화는 `position`을 다시 매기지 않는다. 사람이 같은 값의 두 이웃 사이에 넣을 때만 그 쓰기 트랜잭션 안에서 그 구간을 새로 매긴다([D-71](../../adr/d-71-self-hosted-sync.md)).
@@ -157,17 +157,34 @@ erDiagram
         text source
         text before "JSON"
     }
+    sync_row {
+        text collection PK "테이블 이름"
+        text key PK
+        integer server_seq
+    }
+    sync_state {
+        text server_url
+        text account_id
+        integer pull_seq
+    }
+    sync_scope {
+        text scope PK "profiles · dictionary · prompts"
+        integer enabled
+        text held_reason "JSON"
+    }
 ```
 
 | 테이블 | 한 행 | 열 |
 | --- | --- | --- |
-| `settings_document` | 문서 몫 하나. `config`(`config.yaml` 몫 전체), `profiles`(`profiles.yaml`의 목록 밖 키: `default`), `prompt_rules`(`prompts/rules.md` 본문, JSON 문자열), `prompt_styles`(`prompts/styles.yaml` 몫), `prompt_examples`(`prompts/examples.yaml` 몫). 행이 없으면 빈 문서로 읽는다. 빈 문서는 `{}` 행을 쓰지 않고 행을 톰스톤으로 둔다 | `name` TEXT PK, `body` TEXT, 공통 열 |
-| `profile` | 프로필 하나 | `id` TEXT PK, `position` TEXT, `body` TEXT(`id` 밖의 프로필 키), 공통 열 |
-| `vocabulary_term` | 용어 하나 | `term` TEXT PK, `position` TEXT, 공통 열 |
-| `replacement` | 치환 규칙 하나 | `match_text` TEXT PK(규칙의 `match`), `position` TEXT, `body` TEXT(`to`, `regex`, `particles`), 공통 열 |
+| `settings_document` | 문서 몫 하나. `config`(`config.yaml` 몫 전체), `profiles`(`profiles.yaml`의 목록 밖 키: `default`), `prompt_rules`(`prompts/rules.md` 본문, JSON 문자열), `prompt_styles`(`prompts/styles.yaml` 몫), `prompt_examples`(`prompts/examples.yaml` 몫). 행이 없으면 빈 문서로 읽는다. 빈 문서는 `{}` 행을 쓰지 않고 행을 톰스톤으로 둔다 | `name` TEXT PK, `body` TEXT, 공통 열, `updated_by` |
+| `profile` | 프로필 하나 | `id` TEXT PK, `position` TEXT, `body` TEXT(`id` 밖의 프로필 키), 공통 열, `updated_by` |
+| `vocabulary_term` | 용어 하나 | `term` TEXT PK, `position` TEXT, 공통 열, `updated_by` |
+| `replacement` | 치환 규칙 하나 | `match_text` TEXT PK(규칙의 `match`), `position` TEXT, `body` TEXT(`to`, `regex`, `particles`), 공통 열, `updated_by` |
 | `settings_change` | 가져오기·에이전트 적용·플레이그라운드 저장·되돌리기 한 번 | `id` TEXT PK(ULID), `seq`(넣은 순서, 1부터), `created_at`, `updated_at`(늘 `created_at`과 같다), `device_id`, `source`(`import`, `agent_apply`, `playground`, `undo`), `kinds`(바뀐 몫 이름 JSON 배열), `before`(그 몫들의 바꾸기 전 저장된 값, 몫 이름 → 값 JSON) |
 
 - 공통 열은 `created_at`·`updated_at`(UTC 밀리초), `device_id`, `deleted_at`(NULL 가능)이다. `device_id`는 기록 DB의 `device`와 같은 이 기기 ID(데이터 폴더의 `device_id` 파일)다. 다른 파일이라 외래 키는 걸지 않는다. 항목 행의 `device_id`는 그 행을 처음 만든 기기이고, 고치거나 되살려도 바꾸지 않는다.
+- 항목·문서 행(`settings_document`·`profile`·`vocabulary_term`·`replacement`)에는 2판부터 `updated_by`(그 행을 마지막으로 쓴 기기 ID)가 있다. 고치기·지우기·되살리기가 쓴 기기로 바꾼다. 1판에서 올릴 때는 `device_id`로 채운다([D-71](../../adr/d-71-self-hosted-sync.md)).
+- 2판은 이 기기의 동기화 상태 표 `sync_state`(연결: 서버 주소·계정·기기 ID·받은 순번), `sync_row`(행마다 서버와 맞춘 순번과 판), `sync_scope`(몫마다 켜짐·보류)를 더한다. 동기화하지 않고, 「연결 끊기」가 실제로 지우므로 `deleted_at`이 없다. 열과 쓰는 법은 [동기화](sync.md) 「설정 DB」가 원본이다.
 - 처음 값을 넣었는지는 `SettingsStore::is_empty`로 본다. 문서·항목 행이 톰스톤까지 하나도 없고 변경 기록도 없으면 비었다. 톰스톤까지 세므로 사용자가 항목을 다 지운 DB는 비어 있지 않다([설정](config.md) 「시작할 때」).
 - 언어 팩([D-76](../../adr/d-76-language-packs.md), 작업 B·C): `settings_document` 에 사전 몫의 문서 행 `language`(받아쓰기 언어 선택과 팩 항목 끄기, 사전과 함께 동기화)를 더하고, 파일로 가져온 팩은 새 표 `language_pack`(`id` TEXT PK, `revision`, `body` JSON, 공통 열)에 본문째 둔다. `language_pack` 은 동기화하지 않는다. 앱 내장 팩은 설정 DB 에 없다(실행 파일에 있다). 팩의 용어·치환은 사전 행으로 복사하지 않는다.
 - 프롬프트 사용자 층은 문서 몫이다(2단계 동기화는 파일 단위, 위 「설정」 표). 스타일·예시를 항목 단위로 나눌지는 8단계(플레이그라운드)에서 다시 본다.

@@ -21,6 +21,8 @@ talkloft-platform = { path = "crates/platform" }
 talkloft-eval = { path = "crates/eval" }
 talkloft-mcp = { path = "crates/mcp" }
 talkloft-runtime = { path = "crates/runtime" }
+talkloft-sync-proto = { path = "crates/sync-proto" }
+talkloft-sync = { path = "crates/sync" }
 
 clap = { version = "4.6", features = ["derive"] }
 tauri = "2.12"
@@ -107,6 +109,17 @@ zip = { version = "9.0.3", default-features = false, features = ["deflate-flate2
 # talkloft-runtime. keyring 의 OS 저장소 기능(apple-native·windows-native)은 runtime 의 대상별 의존성에서 켠다.
 keyring = { version = "3.6.3", default-features = false }
 gethostname = "1.1.0"
+
+# talkloft-sync (D-71 작업 A). 암호는 RustCrypto 한 벌이다. sha2 0.10 과 같은 digest 0.10 세대에 맞춰
+# chacha20poly1305 0.10·hkdf 0.12·hmac 0.12·argon2 0.5 를 쓴다(새 세대로 올릴 때는 sha2 와 함께 올린다,
+# docs/superpowers/reports/2026-11-26-sync-a.md). 난수는 getrandom 으로 OS 에서 받는다.
+chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
+hkdf = "0.12.4"
+hmac = "0.12.1"
+argon2 = { version = "0.5.3", default-features = false, features = ["alloc"] }
+getrandom = "0.3.4"
+base64 = "0.22.1"
+zeroize = { version = "1.8", features = ["zeroize_derive"] }
 
 # talkloft-app (구현 1단계 작업 8). Rust ↔ TypeScript 타입 생성(workspace.md 「데스크톱 UI」). tauri-specta 와
 # specta 는 서로 같은 rc 판을 요구하므로 함께 올린다.

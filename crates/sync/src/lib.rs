@@ -1,0 +1,35 @@
+//! 동기화 클라이언트(D-71). 설계는 docs/guides/design/sync.md 가 원본이다.
+//!
+//! - [`key`]: 계정의 무작위 동기화 키, HKDF 하위 키, 복구 암호문구로 감싸기(Argon2id).
+//! - [`envelope`]: 행 ↔ 봉투(XChaCha20-Poly1305, 행 이름은 HMAC).
+//! - [`merge`]: 충돌 규칙(순수 함수).
+//! - [`SyncClient`]: 풀 → 합치기 → 푸시. 전송은 [`Transport`] 뒤에 있고, 시험은 [`MemoryServer`] 로 한다.
+//!
+//! core 를 모르고, 타이머가 없다. 설정 DB 에는 talkloft-store 를 거쳐서만 쓴다.
+
+mod client;
+pub mod envelope;
+pub mod key;
+mod memory;
+pub mod merge;
+mod platform;
+mod scope;
+mod transport;
+mod wire;
+
+#[cfg(test)]
+mod tests;
+
+pub use client::{
+    AcceptAll, ApplyGate, ChangedRow, HoldReason, MAX_REJECTED_PUSHES, PullReport, PushReport,
+    ScopeChange, SyncClient, SyncError, SyncReport, connect, disconnect, pending,
+    set_scope_enabled,
+};
+pub use key::{
+    MIN_PASSPHRASE_CHARS, RecoveryError, RecoveryParams, SubKeys, SyncKey, unwrap_key, wrap_key,
+    wrap_key_with,
+};
+pub use memory::{MemoryServer, MemoryTransport};
+pub use platform::{Clock, OsRandom, RandomSource, RandomUnavailable, SystemClock};
+pub use scope::Scope;
+pub use transport::{Transport, TransportError};

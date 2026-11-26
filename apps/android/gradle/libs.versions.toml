@@ -1,0 +1,35 @@
+# 판은 여기서 한 번만 고정한다(구현 안내 규칙 16 의 Gradle 몫). 판을 올릴 때는 나온 지 2주가 지난 것을 고른다.
+[versions]
+agp = "9.5.1"
+kotlin = "2.4.21"
+compose-bom = "2026.06.01"
+core-ktx = "1.18.0"
+activity-compose = "1.13.0"
+# 생성 바인딩(crates/ffi/bindings/kotlin)이 JNA 와 kotlinx.coroutines 를 부른다.
+jna = "5.19.1"
+coroutines = "1.11.0"
+junit = "4.13.2"
+robolectric = "4.17"
+androidx-test-core = "1.7.0"
+androidx-test-ext-junit = "1.3.0"
+
+[libraries]
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "core-ktx" }
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
+compose-material3 = { module = "androidx.compose.material3:material3" }
+compose-ui = { module = "androidx.compose.ui:ui" }
+compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
+compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
+jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+junit = { module = "junit:junit", version.ref = "junit" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+androidx-test-core = { module = "androidx.test:core-ktx", version.ref = "androidx-test-core" }
+androidx-test-ext-junit = { module = "androidx.test.ext:junit-ktx", version.ref = "androidx-test-ext-junit" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

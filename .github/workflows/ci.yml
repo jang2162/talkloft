@@ -88,6 +88,31 @@ jobs:
       - run: test -z "$(git status --porcelain -- crates/ffi/bindings/kotlin)"
       - run: scripts/check-ffi-sensitive.sh
 
+  # Android 앱(apps/android, D-75)의 빌드·JVM 시험·lint. 에뮬레이터를 돌리지 않는다(D-72·D-75).
+  # libtalkloft_ffi.so 는 아직 넣지 않는다(-Ptalkloft.rust 기본 끔): ffi 가 B2 전이고 NDK·cargo-ndk 판 고정은
+  # D-72 작업 E 몫이다. E 가 이 잡에 NDK 를 깔고 -Ptalkloft.rust=true 를 켠다(android.md 「빌드」).
+  android:
+    name: android app (ubuntu-latest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v5
+      # JDK 판은 mise.toml 이 정본이다. 이 잡은 JDK 만 깐다.
+      - uses: jdx/mise-action@v2
+        with:
+          install_args: java
+      # 래퍼 jar 검증과 Gradle 캐시. Android SDK 는 GitHub 의 Ubuntu 이미지에 들어 있다(ANDROID_HOME).
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew --console=plain assembleDebug testDebugUnitTest lintDebug
+      # 디버그 APK 를 산출물로만 올린다. 릴리스 서명은 CI 가 하지 않는다(D-75 「배포와 서명」).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: talkloft-android-debug-apk
+          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
   ui:
     runs-on: macos-latest
     steps:

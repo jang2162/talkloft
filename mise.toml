@@ -4,3 +4,7 @@ pnpm = "10.33.0"
 cmake = "4.1.6"
 # Android 앱(apps/android) 의 Gradle 이 쓰는 JDK(D-75 작업 A). Gradle 은 래퍼가 판을 고정한다.
 java = "temurin-21.0.12+101.0.LTS"
+# Rust ffi 를 Android 대상으로 빌드하는 cargo 하위 명령(D-72 작업 E). NDK 판은 apps/android/gradle/libs.versions.toml 의 `ndk`.
+# `cargo install` 로 깔리므로 rustup(rust-toolchain.toml)이 먼저 있어야 한다. CI 는 잡마다 install_args 로 필요한 것만 깐다.
+# Kotlin 은 두지 않는다 — 판의 정본은 apps/android/gradle/libs.versions.toml 이다(D-77).
+"cargo:cargo-ndk" = "4.1.2"

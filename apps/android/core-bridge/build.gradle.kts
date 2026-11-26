@@ -14,9 +14,13 @@ android {
         version = release(36) { minorApiLevel = 1 }
     }
 
+    // cargo ndk 가 쓰는 NDK(libs.versions.toml). AGP 가 이 판의 SDK 자리를 sdkComponents.ndkDirectory 로 알려 준다.
+    ndkVersion = libs.versions.ndk.get()
+
     defaultConfig {
         // D-72: ffi 의 NDK API 수준(링크 하한)과 같다. 26 아래로 내리지 않는다.
         minSdk = 26
+        consumerProguardFiles("consumer-rules.pro")
     }
 
     compileOptions {
@@ -37,13 +41,68 @@ android {
     }
 }
 
+// rustls-platform-verifier 의 Kotlin 구성 요소 판 = Cargo.lock 의 rustls-platform-verifier-android 판(crate README
+// 「Gradle Setup」). 다르면 Rust 가 JNI 로 찾는 클래스·메서드가 어긋나 기기에서 TLS 검증이 실패한다. 손으로 고정하지 않고
+// 잠금 파일에서 읽어 cargo update 와 함께 움직이게 한다. 구성 캐시가 파일 내용을 입력으로 알도록 ValueSource 로 읽는다.
+abstract class CargoLockVersion : ValueSource<String, CargoLockVersion.Params> {
+    interface Params : ValueSourceParameters {
+        val lockFile: RegularFileProperty
+        val crateName: Property<String>
+    }
+
+    override fun obtain(): String {
+        val lock = parameters.lockFile.get().asFile
+        val name = parameters.crateName.get()
+        val lines = lock.readLines()
+        val entries = lines.indices.filter { lines[it].trim() == "name = \"$name\"" }
+        // 판이 둘이면(다른 의존이 다른 판의 검증기를 끌어옴) 어느 쪽이 reqwest 가 쓰는 것인지 여기서 알 수 없다.
+        // 하나를 조용히 고르지 않고 멈춘다 — Cargo.toml 의 rustls-platform-verifier 주석이 말하는 「검증기가 둘」이다.
+        if (entries.size > 1) throw GradleException("$name appears ${entries.size} times in $lock; expected one version")
+        val version = entries.firstOrNull()?.let { at ->
+            lines.drop(at + 1).firstOrNull { it.trim().startsWith("version = ") }?.substringAfter('"')?.substringBefore('"')
+        }
+        return version ?: throw GradleException("$name not found in $lock")
+    }
+}
+
+val rustlsPlatformVerifierVersion = providers.of(CargoLockVersion::class) {
+    parameters.lockFile.set(repoRoot.resolve("Cargo.lock"))
+    parameters.crateName.set("rustls-platform-verifier-android")
+}
+
 dependencies {
     // 생성 바인딩이 JNA 로 libtalkloft_ffi.so 를 읽는다. Android 에서는 aar(libjnidispatch.so 포함)를 쓴다.
     api("${libs.jna.get()}@aar")
     api(libs.kotlinx.coroutines.android)
+    // Rust TLS 검증기의 Kotlin 짝(PlatformTls). 판은 위 Cargo.lock 에서.
+    implementation(libs.rustls.platform.verifier) {
+        version { strictly(rustlsPlatformVerifierVersion.get()) }
+    }
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    // 호스트 JVM 시험용 JNA. aar 에는 Android 용 libjnidispatch 만 있어 macOS·Linux JVM 에서 JNA 가 뜨지 않는다.
+    // jar 는 호스트 OS 용 libjnidispatch 를 담는다(실제 ffi 시험, 아래 talkloft.hostFfiDir).
+    testImplementation(libs.jna)
+}
+
+// ---- 호스트 ffi JVM 시험 (D-72 사용자 결정 5, android.md 「시험」) ----
+//
+// -Ptalkloft.hostFfiDir=<폴더> 를 주면 단위 시험 JVM 이 그 폴더의 호스트용 libtalkloft_ffi(.dylib/.so)를 JNA 로 읽고,
+// 실제 ffi 를 부르는 시험(RealFfiTest)이 「반드시 돈다」로 바뀐다(라이브러리를 못 읽으면 실패). 주지 않으면 그 시험은
+// 건너뛴다(Ignored). 폴더는 저장소 루트 기준 상대 경로도 된다(예: target/debug).
+val hostFfiDir = providers.gradleProperty("talkloft.hostFfiDir")
+
+tasks.withType<Test>().configureEach {
+    systemProperty("talkloft.repoRoot", repoRoot.path)
+    val dir = hostFfiDir.orNull?.let { repoRoot.resolve(it) }
+    if (dir != null) {
+        systemProperty("jna.library.path", dir.path)
+        systemProperty("talkloft.hostFfi", "required")
+        // 라이브러리가 바뀌어도 Gradle 이 시험을 「최신」으로 건너뛰지 않게 한다.
+        inputs.dir(dir).withPropertyName("hostFfiDir").optional()
+        outputs.upToDateWhen { false }
+    }
 }
 
 // ---- Rust ffi 이어 붙이기 (D-72 「Android 빌드」, D-75 「앱 구성」) ----
@@ -95,7 +154,7 @@ abstract class CargoNdkTask @Inject constructor(
             ?: throw GradleException(
                 "-Ptalkloft.rust=true needs the Android NDK, but none was found " +
                     "(AGP sdkComponents.ndkDirectory=${fromAgp ?: "unset"}, ANDROID_NDK_HOME=${fromEnv ?: "unset"}). " +
-                    "Install it with sdkmanager \"ndk;<version>\" (the version is pinned by D-72 work E) " +
+                    "Install it with sdkmanager \"ndk;<version>\" (the version is `ndk` in gradle/libs.versions.toml) " +
                     "or set ANDROID_NDK_HOME. See docs/guides/design/android.md \"빌드\".",
             )
     }
@@ -113,7 +172,7 @@ abstract class CargoNdkTask @Inject constructor(
             throw GradleException(
                 "-Ptalkloft.rust=true needs cargo-ndk (`cargo ndk --version` " +
                     (if (result == null) "could not run cargo" else "exited with $result") +
-                    "). Install the version pinned in mise.toml (D-72 work E) or turn the Rust build off " +
+                    "). Install the version pinned in mise.toml (`mise install`) or turn the Rust build off " +
                     "(talkloft.rust=false). See docs/guides/design/android.md \"빌드\".",
             )
         }

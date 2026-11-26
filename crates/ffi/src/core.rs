@@ -79,6 +79,11 @@ pub async fn open_core(
     secret_store: Box<dyn SecretStore>,
     host_info: Box<dyn HostInfo>,
 ) -> Result<Arc<TalkloftCore>, TalkloftError> {
+    // Android 는 TLS 플랫폼 검증기를 먼저 초기화해야 한다(src/android.rs). 안 됐으면 첫 요청에서 패닉하는 대신 여기서 막는다.
+    #[cfg(target_os = "android")]
+    if !crate::android::tls_ready() {
+        return Err(TalkloftError::internal("tls_not_initialized"));
+    }
     let runtime = Runtime::new()?;
     let secrets = Secrets::new(
         Arc::new(ForeignSecretStore(Arc::from(secret_store))),

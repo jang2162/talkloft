@@ -1,6 +1,9 @@
 # 판은 여기서 한 번만 고정한다(구현 안내 규칙 16 의 Gradle 몫). 판을 올릴 때는 나온 지 2주가 지난 것을 고른다.
 [versions]
 agp = "9.5.1"
+# NDK(D-72 작업 E): cargo ndk 의 링커와 AGP 의 .so strip 이 쓴다. AGP 9.5.1 의 기본 NDK 와 같은 r28c 로 둔다 —
+# 16 KB 페이지 정렬이 기본인 판(r28 부터)이다. 올릴 때 CI(.github/workflows/ci.yml 의 sdkmanager 줄)와 android.md 를 함께 고친다.
+ndk = "28.2.13676358"
 kotlin = "2.4.21"
 compose-bom = "2026.06.01"
 core-ktx = "1.18.0"
@@ -22,6 +25,8 @@ compose-ui = { module = "androidx.compose.ui:ui" }
 compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
 compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+# 판이 없는 까닭: Rust 쪽 짝(rustls-platform-verifier-android)과 같은 판이어야 해서 core-bridge 가 Cargo.lock 에서 읽어 넣는다.
+rustls-platform-verifier = { module = "org.rustls:rustls-platform-verifier" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 junit = { module = "junit:junit", version.ref = "junit" }

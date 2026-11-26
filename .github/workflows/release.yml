@@ -28,8 +28,11 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
-      # node·pnpm 버전은 mise.toml 이 정본이다.
+      # node·pnpm·cmake 판은 mise.toml 이 정본이다. 이 잡이 쓰는 셋만 깐다 — 인자 없이 부르면 Android 몫(java,
+      # cargo:cargo-ndk)까지 깔고, cargo-ndk 는 아래 rustup 보다 먼저 `cargo install` 로 빌드된다(D-72 작업 E 리뷰).
       - uses: jdx/mise-action@v2
+        with:
+          install_args: node pnpm cmake
       - run: pnpm install --frozen-lockfile
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2

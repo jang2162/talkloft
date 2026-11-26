@@ -30,6 +30,9 @@ android {
         version = release(36) { minorApiLevel = 1 }
     }
 
+    // .so strip(패키징)에 쓰는 NDK. core-bridge 의 cargo ndk 와 같은 판이다(libs.versions.toml).
+    ndkVersion = libs.versions.ndk.get()
+
     defaultConfig {
         applicationId = "dev.talkloft.android"
         // D-75 「앱 구성」: D-72 의 NDK API 수준과 같은 26.

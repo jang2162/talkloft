@@ -6,5 +6,6 @@
     <string name="core_status_ready">준비됐어요. 기기 ID %1$s</string>
     <string name="core_status_no_library">이 빌드에는 talkloft 코어 라이브러리가 없어요.</string>
     <string name="core_status_mismatch">앱과 코어 라이브러리의 빌드가 서로 달라요.</string>
+    <string name="core_status_platform_tls">talkloft 코어의 보안 연결(TLS) 확인을 준비하지 못했어요.</string>
     <string name="core_status_failed">talkloft 데이터를 열지 못했어요(%1$s: %2$s).</string>
 </resources>

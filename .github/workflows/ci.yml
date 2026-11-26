@@ -72,53 +72,97 @@ jobs:
       # 동기화 서버 이미지가 빌드되는지 본다(D-71 「서버」). 올리지는 않는다.
       - run: docker build -f apps/sync-server/Dockerfile -t talkloft-sync-server .
 
-  # talkloft-ffi 의 생성 Kotlin 바인딩이 Rust 겉면과 같은지, 내용이 평범한 String 으로 새지 않는지 본다(D-72, ffi.md).
-  # 다르면 `scripts/gen-ffi-bindings.sh` 로 다시 만들어 커밋한다. Kotlin 컴파일·JVM 시험은 D-72 작업 E 가 더한다.
+  # talkloft-ffi 의 생성 Kotlin 바인딩이 Rust 겉면과 같은지, 내용이 평범한 String 으로 새지 않는지 보고, 그 바인딩으로
+  # 호스트 라이브러리를 JVM 에서 부른다(D-72 사용자 결정 5, ffi.md 「시험」). 바인딩이 다르면
+  # `scripts/gen-ffi-bindings.sh` 로 다시 만들어 커밋한다.
   ffi-bindings:
-    name: ffi bindings (macos-latest)
-    # workspace.md 「테스트와 CI」가 macOS 로 정했다. 작업 E 의 JVM 시험이 같은 잡에 붙는다.
+    name: ffi bindings + JVM tests (macos-latest)
+    # workspace.md 「테스트와 CI」가 macOS 로 정했다.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+      # 호스트용 cdylib(target/debug/libtalkloft_ffi.dylib)를 빌드하고 그것으로 바인딩을 만든다. 아래 JVM 시험이 같은 것을 읽는다.
       - run: scripts/gen-ffi-bindings.sh
       - run: git diff --exit-code -- crates/ffi/bindings/kotlin
       # 새로 생긴 생성 파일(추적하지 않는 파일)도 낡음이다.
       - run: test -z "$(git status --porcelain -- crates/ffi/bindings/kotlin)"
       - run: scripts/check-ffi-sensitive.sh
+      # JDK 판은 mise.toml 이 정본이다. Kotlin 은 Gradle(apps/android/gradle/libs.versions.toml)이 고정한다(D-77).
+      - uses: jdx/mise-action@v2
+        with:
+          install_args: java
+      - uses: gradle/actions/setup-gradle@v4
+      # :core-bridge 의 JVM 단위 시험을 실제 ffi 로 돈다. -Ptalkloft.hostFfiDir 가 있으면 RealFfiTest 는 건너뛰지 않고,
+      # 라이브러리를 읽지 못하면 실패한다(android.md 「시험」). Android SDK 는 GitHub 의 macOS 이미지에 들어 있다.
+      - name: JVM binding tests against the host library
+        working-directory: apps/android
+        run: ./gradlew --console=plain :core-bridge:testDebugUnitTest -Ptalkloft.hostFfiDir=target/debug
 
-  # Android 앱(apps/android, D-75)의 빌드·JVM 시험·lint. 에뮬레이터를 돌리지 않는다(D-72·D-75).
-  # libtalkloft_ffi.so 는 아직 넣지 않는다(-Ptalkloft.rust 기본 끔): ffi 가 B2 전이고 NDK·cargo-ndk 판 고정은
-  # D-72 작업 E 몫이다. E 가 이 잡에 NDK 를 깔고 -Ptalkloft.rust=true 를 켠다(android.md 「빌드」).
+  # Android 빌드(D-72 「Android 빌드」)와 앱(apps/android, D-75)의 빌드·JVM 시험·lint. 에뮬레이터를 돌리지 않는다.
+  # Rust 는 Android 대상으로 빌드만 한다 — 시험은 호스트에서 돈다(rust 잡, ffi-bindings 잡의 JVM 시험).
   android:
-    name: android app (ubuntu-latest)
+    name: android build + app (ubuntu-latest)
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: apps/android
     steps:
       - uses: actions/checkout@v5
-      # JDK 판은 mise.toml 이 정본이다. 이 잡은 JDK 만 깐다.
+      # rust-toolchain.toml 의 판·컴포넌트와 Android 두 대상(targets)을 설치한다.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      # JDK 와 cargo-ndk 판은 mise.toml 이 정본이다. 이 잡은 그 둘만 깐다.
       - uses: jdx/mise-action@v2
         with:
-          install_args: java
-      # 래퍼 jar 검증과 Gradle 캐시. Android SDK 는 GitHub 의 Ubuntu 이미지에 들어 있다(ANDROID_HOME).
+          install_args: java cargo:cargo-ndk
+      # NDK 판은 apps/android/gradle/libs.versions.toml 의 `ndk` 하나가 정본이다(AGP 의 ndkVersion 도 같은 값).
+      # GitHub 의 Ubuntu 이미지에 Android SDK(ANDROID_HOME)와 sdkmanager 가 있다.
+      - name: Install the pinned NDK
+        run: |
+          ndk=$(sed -n 's/^ndk = "\(.*\)"$/\1/p' gradle/libs.versions.toml)
+          test -n "$ndk"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >>"$GITHUB_ENV"
+          echo "NDK $ndk"
+      # Android 에서만 컴파일되는 코드(crates/ffi/src/android.rs)는 호스트 clippy 가 보지 못한다.
+      - name: clippy talkloft-ffi for Android
+        working-directory: .
+        run: cargo ndk -t arm64-v8a --platform 26 clippy -p talkloft-ffi --all-targets -- -D warnings
+      # 릴리스 .so 를 두 ABI 로 빌드하고 strip 한 크기를 잡 요약에 적는다(D-72: 크기 목표는 두지 않고 값을 본다).
+      - name: Build release libtalkloft_ffi.so and report its size
+        working-directory: .
+        run: scripts/build-android-ffi.sh
+      # talkloft-opus 가 Android 두 대상에 C 빌드 없이 교차 컴파일되는지(D-74 작업 B). ffi 가 아직 의존하지 않아 따로 본다.
+      - name: Cross-compile talkloft-opus for Android
+        working-directory: .
+        run: cargo ndk -t arm64-v8a -t x86_64 --platform 26 build -p talkloft-opus --release
+      # 래퍼 jar 검증과 Gradle 캐시.
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew --console=plain assembleDebug testDebugUnitTest lintDebug
-      # 디버그 APK 를 산출물로만 올린다. 릴리스 서명은 CI 가 하지 않는다(D-75 「배포와 서명」).
+      # -Ptalkloft.rust=true: 디버그 변형의 libtalkloft_ffi.so 를 cargo ndk 로 빌드해 APK 에 넣는다. AGP 가 같은 NDK 로 strip 한다.
+      - run: ./gradlew --console=plain -Ptalkloft.rust=true assembleDebug testDebugUnitTest lintDebug
+      # 디버그 APK 와 릴리스 .so 를 산출물로만 올린다. 릴리스 서명은 CI 가 하지 않는다(D-75 「배포와 서명」).
       - uses: actions/upload-artifact@v4
         with:
           name: talkloft-android-debug-apk
           path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: talkloft-ffi-android-release
+          path: target/android-jniLibs
           if-no-files-found: error
 
   ui:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
-      # node·pnpm 버전은 mise.toml 이 정본이다.
+      # node·pnpm·cmake 판은 mise.toml 이 정본이다. 이 잡이 쓰는 셋만 깐다 — 인자 없이 부르면 Android 몫(java,
+      # cargo:cargo-ndk)까지 깔고, cargo-ndk 는 아래 rustup 보다 먼저 `cargo install` 로 빌드된다(D-72 작업 E 리뷰).
       - uses: jdx/mise-action@v2
+        with:
+          install_args: node pnpm cmake
       - run: pnpm install --frozen-lockfile
       # tauri-specta 가 만든 `ui/src/bindings.ts` 가 Rust 명령·이벤트와 같은지 본다(workspace.md 「데스크톱 UI」).
       # 다르면 `cargo run -p talkloft-app --example export_bindings` 로 다시 만들어 커밋한다.

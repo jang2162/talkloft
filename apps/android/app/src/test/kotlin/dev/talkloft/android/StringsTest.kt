@@ -27,6 +27,10 @@ class StringsTest {
             "이 빌드에는 talkloft 코어 라이브러리가 없어요.",
             statusText(CoreState.Unavailable(TalkloftLoader.CODE_NO_LIBRARY)),
         )
+        assertEquals(
+            "talkloft 코어의 보안 연결(TLS) 확인을 준비하지 못했어요.",
+            statusText(CoreState.Unavailable(TalkloftLoader.CODE_PLATFORM_TLS)),
+        )
     }
 
     @Test

@@ -6,6 +6,7 @@ import dev.talkloft.android.bridge.AppLog
 import dev.talkloft.android.bridge.FileSecretStore
 import dev.talkloft.android.bridge.KeystoreSecretCipher
 import dev.talkloft.android.bridge.LogRing
+import dev.talkloft.android.bridge.PlatformTls
 import dev.talkloft.android.bridge.RingLogSink
 import dev.talkloft.android.bridge.TalkloftLoader
 import dev.talkloft.android.bridge.TalkloftPaths
@@ -44,6 +45,7 @@ class TalkloftApp : Application() {
                 hostInfo = AndroidHostInfo(this@TalkloftApp),
                 logSink = logSink,
                 maxLevel = maxLevel,
+                prepareNative = { PlatformTls.init(this@TalkloftApp) },
             )
             _core.value = CoreState.from(result)
             log.info("talkloft_android::app", "core open: ${CoreState.describe(result)}")

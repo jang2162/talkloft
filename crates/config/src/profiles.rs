@@ -159,6 +159,9 @@ pub struct ProfileStt {
     /// STT 방식(D-55). 없으면 `stt.mode`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<SttMode>,
+    /// 이 프로필의 원격 종류 STT 제공자 ID(D-73). 없으면 `stt.remote`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
     /// 생략하면 전역 `stt.language`, `null`이면 자동 감지.
     /// (코드에서는 생략이 `None`, `null`이 `Some(None)`이다.)
     /// 생략을 생략으로 써야 다시 읽어도 같다(`null`로 쓰면 자동 감지가 된다).

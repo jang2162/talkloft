@@ -392,3 +392,78 @@ fn hotkeys_profiles_example_imports_onto_initial_values() {
     .unwrap();
     assert_eq!(imported.warnings, []);
 }
+
+/// 블록 안의 주석 처리된 예시 중 `keys` 로 시작하는 것을 푼다. 키 줄(`# <키>:`)과, 그 바로 아래 같은 들여쓰기의 이어지는
+/// 주석 줄(`#   <하위 키>`)을 함께 푼다.
+fn uncomment(text: &str, keys: &[&str]) -> String {
+    let mut out = String::new();
+    let mut inside: Option<usize> = None;
+    for line in text.lines() {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let rest = &line[indent..];
+        if let Some(body) = rest.strip_prefix("# ") {
+            if keys.iter().any(|k| body.starts_with(&format!("{k}:"))) {
+                out.push_str(&format!("{}{body}\n", " ".repeat(indent)));
+                inside = Some(indent);
+                continue;
+            }
+            if inside == Some(indent) && body.starts_with("  ") {
+                out.push_str(&format!("{}{body}\n", " ".repeat(indent)));
+                continue;
+            }
+        }
+        inside = None;
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+/// config.md 예시의 주석 처리된 원격 STT 예(D-55 내 서버, D-73 클라우드 둘, 기기 `stt.mode`·`stt.remote`, 프로필
+/// `stt.mode`·`stt.remote`)는 기본값과 같아야 하는 예시라 주석으로 남는다(`default_files_say_the_same_as_config_md`).
+/// 그 주석을 풀어도 경고 없이 읽히는지 본다 — 문서의 예가 코드가 받는 꼴이다.
+#[test]
+fn config_md_commented_remote_stt_examples_load_when_uncommented() {
+    let config = uncomment(&config_md(0), &["mode", "remote", "deepgram", "elevenlabs"])
+        .replace("\n  mode: local ", "\n  mode: remote_first ");
+    let profiles = uncomment(&config_md(1), &["mode", "remote"])
+        .replace("\n      mode: local ", "\n      mode: remote_only ");
+    for (needle, text) in [
+        ("\n  mode: remote_first ", &config),
+        ("\n  remote: remote ", &config),
+        ("\n    deepgram: ", &config),
+        ("\n      type: deepgram\n", &config),
+        ("\n      zero_retention: true ", &config),
+        ("\n      mode: remote_only ", &profiles),
+        ("\n      remote: deepgram ", &profiles),
+    ] {
+        assert!(
+            text.contains(needle),
+            "{needle:?} 가 풀리지 않았다:\n{text}"
+        );
+    }
+    assert_eq!(
+        schema_errors(FileKind::Config, &config),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        schema_errors(FileKind::Profiles, &profiles),
+        Vec::<String>::new()
+    );
+    let sources = Sources::new("/cfg")
+        .with(FileKind::Config, config)
+        .with(FileKind::Profiles, profiles)
+        .with(FileKind::Dictionary, config_md(2));
+    let loaded =
+        ConfigSet::from_sources(&sources, Platform::MacOs).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(loaded.warnings, []);
+    let set = loaded.value;
+    use talkloft_config::config_file::SttProviderType;
+    let providers = &set.config.stt.providers;
+    assert_eq!(providers["remote"].kind, SttProviderType::OpenaiCompatible);
+    assert_eq!(providers["deepgram"].kind, SttProviderType::Deepgram);
+    assert_eq!(providers["elevenlabs"].kind, SttProviderType::Elevenlabs);
+    assert!(providers["elevenlabs"].zero_retention());
+    let ai_coding = set.profiles.get("ai_coding").unwrap();
+    assert_eq!(ai_coding.stt.remote.as_deref(), Some("deepgram"));
+}

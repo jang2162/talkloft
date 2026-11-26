@@ -142,6 +142,8 @@ fn stt_provider_debug_hides_the_model_path() {
         base_url: None,
         api_key: None,
         vocabulary: None,
+        language: None,
+        zero_retention: None,
     };
     for debug in [format!("{provider:?}"), format!("{provider:#?}")] {
         assert!(!debug.contains(CANARY), "{debug}");

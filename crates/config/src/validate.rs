@@ -90,7 +90,9 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
                     if present {
                         sink.error(
                             path.key(key),
-                            format!("`{key}`는 원격(`openai_compatible`) STT 제공자에만 쓴다"),
+                            format!(
+                                "`{key}`는 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) STT 제공자에만 쓴다"
+                            ),
                         );
                     }
                 }
@@ -108,19 +110,45 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
                         "`openai_compatible` STT 제공자에는 `model`(서버의 모델 이름)이 필요하다",
                     );
                 }
-                for (key, present) in [
-                    ("model_path", provider.model_path.is_some()),
-                    ("quant", provider.quant.is_some()),
-                    ("device", provider.device.is_some()),
-                ] {
-                    if present {
-                        sink.error(
-                            path.key(key),
-                            format!("`{key}`는 이 기기 모델(`transcribe_cpp`) STT 제공자에만 쓴다"),
-                        );
-                    }
+            }
+            SttProviderType::Deepgram | SttProviderType::Elevenlabs => {
+                if provider.api_key.is_none() {
+                    sink.error(
+                        path.clone(),
+                        format!(
+                            "`{}` STT 제공자에는 `api_key`(`keychain:` 또는 `env:` 참조)가 필요하다",
+                            provider.kind.as_str()
+                        ),
+                    );
                 }
             }
+        }
+        if provider.kind.is_remote() {
+            for (key, present) in [
+                ("model_path", provider.model_path.is_some()),
+                ("quant", provider.quant.is_some()),
+                ("device", provider.device.is_some()),
+            ] {
+                if present {
+                    sink.error(
+                        path.key(key),
+                        format!("`{key}`는 이 기기 모델(`transcribe_cpp`) STT 제공자에만 쓴다"),
+                    );
+                }
+            }
+        }
+        // 그 회사에 없는 키는 바로 거부한다(D-73 「근거」: `type` 을 회사마다 두는 까닭).
+        if !provider.kind.is_cloud() && provider.language.is_some() {
+            sink.error(
+                path.key("language"),
+                "`language`는 클라우드(`deepgram`·`elevenlabs`) STT 제공자에만 쓴다. 요청 언어는 `stt.language`다",
+            );
+        }
+        if provider.kind != SttProviderType::Elevenlabs && provider.zero_retention.is_some() {
+            sink.error(
+                path.key("zero_retention"),
+                "`zero_retention`은 `elevenlabs` STT 제공자에만 쓴다",
+            );
         }
         // 상대 경로는 어디를 기준으로 읽느냐(앱·CLI의 작업 폴더, 가져온 파일의 자리)에 따라 다른 파일을 가리킨다(D-27).
         if let Some(model_path) = &provider.model_path
@@ -144,14 +172,19 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
                 stt.key("remote"),
                 format!("STT 제공자 `{remote}`가 `stt.providers`에 없다"),
             ),
-            Some(provider) if provider.kind != SttProviderType::OpenaiCompatible => sink.error(
+            Some(provider) if !provider.kind.is_remote() => sink.error(
                 stt.key("remote"),
-                "`stt.remote`는 원격(`openai_compatible`) STT 제공자여야 한다",
+                "`stt.remote`는 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) STT 제공자여야 한다",
             ),
             Some(_) => {}
         }
     }
-    if let Some(problem) = stt_mode_problem(&config.stt, config.stt.mode, &config.stt.default) {
+    if let Some(problem) = stt_mode_problem(
+        &config.stt,
+        config.stt.mode,
+        config.stt.remote.as_deref(),
+        &config.stt.default,
+    ) {
         sink.error(stt.key("mode"), problem);
     }
 
@@ -274,19 +307,25 @@ pub(crate) fn config(config: &Config, context: &FileContext, out: &mut Vec<Diagn
     }
 }
 
-/// 방식 `mode`와 이 기기 모델 `local`로 고른 경로가 풀리지 않으면 그 이유(D-55). 원격 방식인데 `stt.remote`가 없거나,
-/// 원격 경로 이름이 어떤 STT 제공자 ID와 글자까지 같으면(경로 이름으로 체인을 고르므로 그 제공자 하나로 풀린다) 오류다.
-fn stt_mode_problem(stt: &SttConfig, mode: SttMode, local: &str) -> Option<String> {
+/// 방식 `mode`·원격 ID `remote`(프로필 `stt.remote`, 없으면 기기 `stt.remote`)·이 기기 모델 `local`로 고른 경로가
+/// 풀리지 않으면 그 이유(D-55·D-73). 원격 방식인데 원격 ID 가 없거나, 원격 경로 이름이 어떤 STT 제공자 ID와 글자까지
+/// 같으면(경로 이름으로 체인을 고르므로 그 제공자 하나로 풀린다) 오류다.
+fn stt_mode_problem(
+    stt: &SttConfig,
+    mode: SttMode,
+    remote: Option<&str>,
+    local: &str,
+) -> Option<String> {
     if !mode.uses_remote() {
         return None;
     }
-    if stt.remote.is_none() {
+    if remote.is_none() {
         return Some(format!(
-            "`{}` 방식은 원격 STT 제공자를 쓴다. `stt.remote`에 `openai_compatible` 제공자를 적는다",
+            "`{}` 방식은 원격 STT 제공자를 쓴다. `stt.remote`(또는 프로필 `stt.remote`)에 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) 제공자를 적는다",
             mode.as_str()
         ));
     }
-    let route = stt.route_name(mode, local);
+    let route = stt.route_name_with(mode, remote, local);
     (mode == SttMode::RemoteFirst && stt.providers.contains_key(&route)).then(|| {
         format!(
             "원격 경로 이름 `{route}`가 같은 이름의 STT 제공자와 겹친다. 그 제공자의 ID를 바꾼다"
@@ -599,19 +638,37 @@ pub(crate) fn cross(set: &ConfigSet, contexts: &Contexts, out: &mut Vec<Diagnost
                 Some(_) => {}
             }
         }
-        // 기기 설정의 방식을 따르면서 `stt.remote`가 없는 것은 config.yaml 쪽(`stt.mode`)이 이미 보고했다.
-        // 꺼진 프로필도 본다 — 켜는 순간 쓰인다.
-        let inherits_missing_remote = profile.stt.mode.is_none() && stt.remote.is_none();
-        if (profile.stt.mode.is_some() || profile.stt.provider.is_some())
+        if let Some(remote) = &profile.stt.remote {
+            match stt.providers.get(remote) {
+                None => sink.error(
+                    path.key("stt").key("remote"),
+                    format!("STT 제공자 `{remote}`가 config.yaml의 `stt.providers`에 없다"),
+                ),
+                Some(definition) if !definition.kind.is_remote() => sink.error(
+                    path.key("stt").key("remote"),
+                    "프로필 `stt.remote`는 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) STT 제공자여야 한다",
+                ),
+                Some(_) => {}
+            }
+        }
+        // 기기 설정의 방식을 따르면서 원격 ID 가 없는 것(프로필 `stt.remote`·기기 `stt.remote` 모두 없음)은 config.yaml
+        // 쪽(`stt.mode`)이 이미 보고했다. 꺼진 프로필도 본다 — 켜는 순간 쓰인다.
+        let remote = profile.stt.remote.as_deref().or(stt.remote.as_deref());
+        let inherits_missing_remote = profile.stt.mode.is_none() && remote.is_none();
+        if (profile.stt.mode.is_some()
+            || profile.stt.provider.is_some()
+            || profile.stt.remote.is_some())
             && !inherits_missing_remote
         {
             let mode = profile.stt.mode.unwrap_or(stt.mode);
             let local = profile.stt.provider.as_deref().unwrap_or(&stt.default);
-            if let Some(problem) = stt_mode_problem(stt, mode, local) {
+            if let Some(problem) = stt_mode_problem(stt, mode, remote, local) {
                 let key = if profile.stt.mode.is_some() {
                     "mode"
-                } else {
+                } else if profile.stt.provider.is_some() {
                     "provider"
+                } else {
+                    "remote"
                 };
                 sink.error(path.key("stt").key(key), problem);
             }

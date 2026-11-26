@@ -202,6 +202,7 @@ mod tests {
                 "--data-dir",
                 "d",
             ],
+            &["talkloft", "eval", "--pipeline", "home", "--audio-dir", "a"],
             &[
                 "talkloft",
                 "prompt",

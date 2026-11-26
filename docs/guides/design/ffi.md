@@ -44,7 +44,7 @@ UniFFI proc-macro 방식이다(`#[uniffi::export]`, `#[derive(uniffi::Record)]`,
 | `set_setting(key_path, value)`·`remove_setting(key_path)` | `suspend` | 기기 설정 칸 하나 |
 | `add_term`·`remove_term`·`put_replacement`·`remove_replacement` | `suspend` | 사전 |
 | `add_profile(id, name?)`·`remove_profile`·`set_profile_key`·`remove_profile_key`·`set_default_profile` | `suspend` | 프로필 |
-| `set_api_key(name, value)`·`delete_api_key(name)` | `suspend` | `keychain:<name>` 의 값을 `SecretStore` 에 쓰거나 지우고 구성을 다시 만든다 |
+| `set_api_key(name, value)`·`delete_api_key(name)` | `suspend` | `keychain:<name>` 의 값을 `SecretStore` 에 쓰거나 지우고 구성을 다시 만든다. 넣기는 `SettingsWriteResult`, 지우기는 `ApiKeyDeleted { deleted, write }`(원래 없었으면 `deleted` 가 거짓, `write` 는 다시 만든 구성)를 돌려준다 |
 | `SensitiveText` | 객체 | FFI 너머의 내용(아래) |
 | `install_log_sink(sink, max_level)` | 동기 | 프로세스의 Rust 로그 출구(아래 「로그」) |
 | `ffi_version()` | 동기 | 크레이트 판 |
@@ -55,7 +55,9 @@ UniFFI proc-macro 방식이다(`#[uniffi::export]`, `#[derive(uniffi::Record)]`,
 | --- | --- | --- |
 | `SecretStore` | `get(name): String?`, `set(name, value)`, `delete(name): Boolean`. 실패는 `SecretStoreException.Failed(reason)` | runtime 의 `SecretStore` 와 같다. 없으면 `null`. `reason` 은 OS 사유이고 값을 넣지 않는다. Rust 는 받은 값을 바로 `SecretString` 으로 감싼다 |
 | `HostInfo` | `deviceName()`, `platformName()` | 기기 이름은 이 기기를 처음 등록할 때 `device` 행의 이름이다(동기화 기기 목록). 플랫폼 이름은 로그에만 쓴다 |
-| `LogSink` | `log(level, target, message)` | 받는 문장은 이미 가려진 것이다 |
+| `LogSink` | `log(level, target, message)`. 실패는 `LogSinkException.Failed` | 받는 문장은 이미 가려진 것이다. 구현이 예외를 던지면 Rust 는 그 줄을 버린다(아래 「로그」) |
+
+콜백에서 Kotlin 이 예외를 던지면 UniFFI 는 그 메서드의 반환이 `Result` 일 때만 `Err` 로 옮기고, 반환이 없으면 Rust 쪽에서 패닉한다(`Callback interface failure`, uniffi_core 0.33 `handle_callback_unexpected_error`). 그래서 `SecretStore`·`LogSink` 는 오류 타입을 둔다. `HostInfo` 는 열 때 한 번 부르는 값 읽기라 오류 타입이 없다 — 구현은 예외를 던지지 않는다(던지면 `openCore` 가 실패한다).
 
 `SessionListener`(세션 진행)는 작업 C 가 더한다.
 
@@ -85,7 +87,7 @@ UniFFI proc-macro 방식이다(`#[uniffi::export]`, `#[derive(uniffi::Record)]`,
 - 모든 쓰기는 host 의 쓰기 경로 하나(`Host::write_settings(Edit::Screen(..))`: 쓰기 잠금 → 다시 읽기 → 얹기 → 전체 검증 → 커밋 → 실행 중 구성 교체)를 지난다. 데스크톱 설정 화면의 한 칸과 같은 길이라 변경 기록을 남기지 않는다(config.md 「쓰기 경로」).
 - 결과 `SettingsWriteResult` 는 `applied`(실행 중 구성을 바꿨는가), `assemblyCode`(못 바꿨으면 그 까닭 코드), 경고 키 경로, 키 문제 제공자다. `applied` 가 거짓이어도 값은 이미 커밋됐다.
 - 칸 값은 `SettingValue`(`Null`·`Bool`·`Integer`·`Number`·`Text`·`TextList`)다. 키 경로는 점 경로(`stt.language`, 프로필은 본문 기준 `llm.style`)다.
-- **ffi 가 거절하는 칸**(아무것도 쓰지 않고 `Config { code, keyPath }`):
+- **ffi 가 거절하는 칸**(아무것도 쓰지 않고 `Config { code, keyPath }`). 그 칸 자신과 그 아래뿐 아니라 **조상**도 거절한다 — `history` 를 통째로 지우거나 `logging` 을 `Null` 로 쓰면 그 아래의 데스크톱 전용 칸까지 바뀌기 때문이다. 빈 경로(파일 최상위)는 ffi 가 보지 않고 쓰기 경로가 `not_a_key` 로 거절한다.
 
     | 칸 | `code` | 까닭 |
     | --- | --- | --- |
@@ -93,7 +95,7 @@ UniFFI proc-macro 방식이다(`#[uniffi::export]`, `#[derive(uniffi::Record)]`,
     | 기기 `logging.content_debug_until` | `desktop_only` | 내용 디버그 모드는 Android 첫 판에서 켜지지 않는다(D-72 「로그」) |
     | 기기 `history.keep_recent_audio`·`history.keep_audio` | `desktop_only` | 보관 오디오·디버그 WAV 는 Android 첫 판에 없다 |
     | 프로필 `hotkey`·`output` 아래 | `desktop_only` | 전용 단축키·출력 방식은 데스크톱 전용 키다 |
-    | 프로필 `llm.instructions` | `content_field` | 지시문은 내용이다. `SettingValue.Text` 는 `data class` 라 `toString` 이 값을 찍는다. 고치는 겉면이 필요해지면 `SensitiveText` 로 받는 메서드를 따로 둔다 |
+    | 프로필 `llm.instructions`(조상 `llm` 포함) | `content_field` | 지시문은 내용이다. `SettingValue.Text` 는 `data class` 라 `toString` 이 값을 찍는다. 고치는 겉면이 필요해지면 `SensitiveText` 로 받는 메서드를 따로 둔다 |
 
   읽기만 하지 않는 키(단축키 등)도 스키마에는 남는다. 동기화로 받은 프로필의 전용 단축키는 Android 가 검증하지 않는다(D-72) — 그것은 B2 의 `Platform::Android` 몫이다.
 
@@ -126,6 +128,7 @@ D-72 의 핵심 약속이다: **받아쓴 내용이 Kotlin 쪽에서도 `toStrin
 ## 로그
 
 - `install_log_sink(sink, max_level)` 이 프로세스 전역 `tracing` 구독자를 건다. 한 프로세스에 한 번이다 — 두 번째는 `Internal { code: "log_sink_installed" }`. `max_level` 보다 자세한 줄은 버린다. 릴리스 기본은 `INFO` 다(D-72).
+- `LogSink.log` 가 실패하면(Kotlin 예외) 그 줄을 버린다. 로그 실패를 다시 로그로 내면 같은 출구로 돌아오므로 내지 않는다. 로그는 설정 쓰기·tokio 작업 가운데서도 나가므로 출구의 실패가 그 일을 죽이지 않게 한다.
 - 한 줄은 `message` 뒤에 나머지 필드를 `이름=값` 으로 붙인 것이다. 값은 그 타입의 `Debug` 그대로라 `Sensitive` 는 이미 `<redacted len=N>` 이다. 대상(`target`)은 Rust 모듈 경로(`talkloft_host::assembly` 등)다.
 - 데스크톱의 내용 디버그 모드(logging.md)는 이 출구에 없다 — `logging.content_debug_until` 을 읽지 않고, 그 키는 쓰기에서 거절한다. 파일 로그도 없다(파일 appender 는 runtime 몫이다).
 
@@ -139,7 +142,7 @@ D-72 의 핵심 약속이다: **받아쓴 내용이 Kotlin 쪽에서도 `toStrin
 ## 바인딩 생성
 
 - 생성기는 워크스페이스 안 실행 파일 `uniffi-bindgen`(`crates/ffi/src/bin/`)이다. 런타임과 같은 판의 `uniffi` 로 만들어야 체크섬이 맞는다. 판은 워크스페이스 `[workspace.dependencies]` 의 `uniffi = "=0.33.0"` 하나로 고정한다.
-- 생성기는 `bindgen` 기능 뒤에 있다(`required-features`). uniffi 의 `cli` 기능(clap 등)이 Android 라이브러리 빌드에 끼지 않게 하려는 것이다. 그래서 D-72 가 적은 `cargo run -p talkloft-ffi --bin uniffi-bindgen` 에 `--features bindgen` 이 붙는다.
+- 생성기는 `bindgen` 기능 뒤에 있다(`required-features`). uniffi 의 `cli`·`cargo-metadata` 기능(clap·cargo_metadata 등)이 Android 라이브러리 빌드에 끼지 않게 하려는 것이다. 그래서 워크스페이스의 uniffi 는 `default-features = false` 이고 ffi 는 `macro-scaffolding`·`tokio` 만 켠다. `cargo-metadata` 는 라이브러리 방식 생성이 `uniffi.toml`(패키지 이름)을 찾는 데 쓰므로 `bindgen` 이 켠다. 기본 빌드에 남는 `camino` 는 proc-macro(`uniffi_macros`)의 빌드 때 의존이라 `.so` 에 링크되지 않는다. 그래서 D-72 가 적은 `cargo run -p talkloft-ffi --bin uniffi-bindgen` 에 `--features bindgen` 이 붙는다.
 - 다시 만드는 명령은 `scripts/gen-ffi-bindings.sh` 하나다: 호스트용 `cdylib` 를 빌드하고 라이브러리 방식(`generate --library`)으로 `crates/ffi/bindings/kotlin/` 를 지우고 다시 만든다. 패키지는 `crates/ffi/uniffi.toml` 의 `dev.talkloft.ffi` 다. `--no-format` 으로 ktlint 가 깔린 머신과 아닌 머신의 결과를 같게 한다.
 - 생성 Kotlin 은 커밋한다. Rust 의 문서 주석도 생성 파일에 들어가므로 주석만 고쳐도 다시 만들어 함께 커밋한다(`bindings.ts` 와 같은 규칙). Android 앱(D-75)은 이 폴더를 Gradle 소스로 가져다 쓴다.
 - uniffi 판을 올릴 때: 워크스페이스 판을 바꾸고, 바인딩을 다시 만들고, 생성 Kotlin 의 꼴이 바뀌었으면 검사 스크립트가 여전히 필드를 읽는지(아래 구분력 확인) 본다.
@@ -153,15 +156,21 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 
 `check-ffi-sensitive.sh` 가 **막는 것**:
 
-- 레코드·열거 갈래(Kotlin `data class`)와 오류 갈래(`class X(...) : …Exception()`)의 필드 가운데 타입이 `String`·`String?`·`List<String>`·`List<String>?` 이고 이름의 낱말이 내용을 뜻하는 목록 — `text`·`transcript`·`prompt`·`selection`·`raw`·`final`(D-72), 복수형 포함 — 에 걸리는 것. 둘 다 Kotlin 이 필드를 그대로 찍는 자리다(`toString()`, 예외 `message`). 이름은 camelCase 낱말로 나눠 본다: `finalText` → `final`·`text`, `rawPrompt` → `raw`·`prompt`, `selections` → `selection`. `textLen: UInt` 처럼 `String` 이 아닌 필드는 보지 않는다.
-- `SensitiveText` 클래스가 `toString` 을 덮어쓰는 것(Rust 의 `Display`·`Debug` 를 내보내면 생긴다).
+- 레코드·열거 갈래(Kotlin `data class`)와 오류 갈래(`class X(...) : …Exception()`)의 필드 가운데 **글자를 담는 타입**이고 이름의 낱말이 내용을 뜻하는 목록 낱말 — `text`·`transcript`·`prompt`·`selection`·`raw`·`final`(D-72) — **로 시작하는** 것. 둘 다 Kotlin 이 필드를 그대로 찍는 자리다(`toString()`, 예외 `message`).
+    - 글자를 담는 타입: 타입 어디든 `kotlin.String`·`kotlin.ByteArray` 를 품는 것 — nullable, 중첩 `List`(`List<List<String>>`), `Map` 의 키·값, 그리고 그것을 가리키는 UniFFI 사용자 타입(`typealias Transcript = kotlin.String`, 같은 파일에서 찾는다). `textLen: UInt` 처럼 품지 않는 필드는 보지 않는다.
+    - 이름은 camelCase 낱말로 나눠 본다: `finalText` → `final`·`text`, `rawPrompt` → `raw`·`prompt`. 낱말이 목록 낱말로 **시작하면** 걸리므로 복수형(`selections`)·파생형(`transcription`, `prompted`, `texture` 같은 우연한 겹침도)이 걸린다. 겹침으로 걸리면 이름을 바꾼다.
+- `SensitiveText` 클래스가 `toString`·`equals`·`hashCode` 를 덮어쓰는 것. Rust 의 `Display`·`Debug`·`Eq`·`Hash` 를 UniFFI 로 내보내면 생긴다. `toString` 은 내용을 찍고, `equals`·`hashCode` 는 찍지는 않지만 내용 비교·해시를 Kotlin 에 연다(예: 같은 글인지 맞혀 보기, 해시를 로그에 남기기).
 
 **보지 않는 것** — 이름으로 고른 목록이라 리뷰를 대신하지 않는다(금지 의존 검사와 같은 한계):
 
-- 목록에 없는 이름의 내용 필드(`body`, `content`, `note`, `value` 등). 그래서 내용을 담을 수 있는 `SettingValue.Text` 로 내용 칸(`llm.instructions`)을 받지 않도록 ffi 가 거절한다.
-- 함수 인자·반환값의 `String`(Kotlin 이 그 값을 로그에 넣는지는 앱 코드 몫), `Map` 의 값, 중첩 레코드가 무엇을 뜻하는지.
+- 목록 낱말로 시작하지 않는 이름의 내용 필드(`body`, `content`, `note`, `value`, `selectedText` 의 `selected` 등). 그래서 내용을 담을 수 있는 `SettingValue.Text` 로 내용 칸(`llm.instructions`)을 받지 않도록 ffi 가 거절한다.
+- 이름은 무해한데 **타입이 내용인** 필드(내용을 담은 레코드를 `entry` 같은 이름으로 싣는 것), 그리고 다른 파일에 정의된 사용자 타입. 레코드 타입 자체가 무엇을 뜻하는지는 리뷰가 본다.
+- 함수 인자·반환값의 `String`(Kotlin 이 그 값을 로그에 넣는지는 앱 코드 몫).
 - Kotlin 앱 코드가 `expose()` 한 값을 로그·예외에 넣는 것(D-75 리뷰).
 - 일반 `class`(오류 갈래가 아닌 것)의 필드 — UniFFI 가 내는 공개 일반 클래스는 객체 핸들뿐이라 필드가 없다.
+- 검사는 생성 Kotlin 의 꼴(`data class X (` 다음 줄마다 ``var `이름`: 타입``)에 기댄다. uniffi 판을 올려 꼴이 바뀌면 아래 실증으로 다시 본다.
+
+검사를 고치거나 uniffi 판을 올린 뒤에는 생성물 사본에 걸려야 할 필드(`transcription: String`, `texts: List<List<String>>`, `rawText: ByteArray`, `finalText: Transcript`)와 `SensitiveText` 의 `equals` 를 넣어 실패하는지 본다(판단 기록의 구분력 표).
 
 목록을 고치려면 스크립트의 `WORDS` 와 이 절을 함께 고친다. 내용 낱말과 겹치는 이름을 내용이 아닌 `String` 필드에 쓰고 싶으면 예외 목록을 두지 않고 이름을 바꾼다.
 

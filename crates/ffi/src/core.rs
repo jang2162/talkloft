@@ -14,8 +14,8 @@ use talkloft_host::{Host, HostOptions, Secrets, SettingsSource};
 use crate::callbacks::{ForeignSecretStore, HostInfo, SecretStore};
 use crate::error::TalkloftError;
 use crate::views::{
-    self, ApiKeyView, DeviceSettingsView, DictionaryView, ProfileView, ReplacementInput,
-    SettingValue, SettingsWriteResult, StartupView,
+    self, ApiKeyDeleted, ApiKeyView, DeviceSettingsView, DictionaryView, ProfileView,
+    ReplacementInput, SettingValue, SettingsWriteResult, StartupView,
 };
 
 /// host 를 여는 플랫폼. **임시로 macOS 다** — `talkloft-config` 에 `Platform::Android` 와 Android 기본 YAML
@@ -272,12 +272,15 @@ impl TalkloftCore {
         .await
     }
 
-    /// `keychain:<name>` 항목을 지우고 구성을 다시 만든다. 지웠으면 `true`, 원래 없었으면 `false`.
-    pub async fn delete_api_key(&self, name: String) -> Result<bool, TalkloftError> {
+    /// `keychain:<name>` 항목을 지우고 구성을 다시 만든다. 결과의 `deleted` 는 지웠으면 `true`, 원래 없었으면
+    /// `false` 이고, `write` 는 다시 만든 구성(지운 뒤 키를 얻지 못하게 된 제공자 등)이다.
+    pub async fn delete_api_key(&self, name: String) -> Result<ApiKeyDeleted, TalkloftError> {
         self.blocking(move |host| {
             let deleted = host.secrets().delete_api_key(&name)?;
-            host.reload();
-            Ok(deleted)
+            Ok(ApiKeyDeleted {
+                deleted,
+                write: views::write_result(&host.reload()),
+            })
         })
         .await
     }
@@ -327,10 +330,7 @@ const CONTENT_PROFILE_KEYS: [&str; 1] = ["llm.instructions"];
 
 fn device_key(dotted: &str) -> Result<KeyPath, TalkloftError> {
     let path = KeyPath::parse(dotted);
-    if DESKTOP_ONLY_DEVICE_KEYS
-        .iter()
-        .any(|prefix| starts_with(&path, prefix))
-    {
+    if touches(&path, &DESKTOP_ONLY_DEVICE_KEYS) {
         return Err(TalkloftError::desktop_only(&path));
     }
     Ok(path)
@@ -338,16 +338,10 @@ fn device_key(dotted: &str) -> Result<KeyPath, TalkloftError> {
 
 fn profile_key(dotted: &str) -> Result<KeyPath, TalkloftError> {
     let path = KeyPath::parse(dotted);
-    if DESKTOP_ONLY_PROFILE_KEYS
-        .iter()
-        .any(|prefix| starts_with(&path, prefix))
-    {
+    if touches(&path, &DESKTOP_ONLY_PROFILE_KEYS) {
         return Err(TalkloftError::desktop_only(&path));
     }
-    if CONTENT_PROFILE_KEYS
-        .iter()
-        .any(|prefix| starts_with(&path, prefix))
-    {
+    if touches(&path, &CONTENT_PROFILE_KEYS) {
         return Err(TalkloftError::Config {
             code: "content_field".to_owned(),
             key_path: path.to_string(),
@@ -356,9 +350,19 @@ fn profile_key(dotted: &str) -> Result<KeyPath, TalkloftError> {
     Ok(path)
 }
 
-/// `path` 가 `prefix`(점 경로) 자신이거나 그 아래인가.
-fn starts_with(path: &KeyPath, prefix: &str) -> bool {
-    let prefix = KeyPath::parse(prefix);
+/// `path` 를 쓰거나 지우면 `keys` 의 칸 하나라도 바뀌는가: 그 칸이거나 그 아래(`hotkeys.record.keys`), 또는 그
+/// 조상(`history` 를 통째로 지우면 `history.keep_recent_audio` 도 지워진다). 빈 경로(파일 최상위)는 여기서 보지 않고
+/// 쓰기 경로가 `not_a_key` 로 거절한다.
+fn touches(path: &KeyPath, keys: &[&str]) -> bool {
+    !path.is_root()
+        && keys.iter().any(|key| {
+            let key = KeyPath::parse(key);
+            starts_with(path, &key) || starts_with(&key, path)
+        })
+}
+
+/// `path` 가 `prefix` 자신이거나 그 아래인가.
+fn starts_with(path: &KeyPath, prefix: &KeyPath) -> bool {
     let (path, prefix) = (path.segments(), prefix.segments());
     path.len() >= prefix.len()
         && path

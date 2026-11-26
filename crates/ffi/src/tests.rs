@@ -343,6 +343,30 @@ async fn desktop_only_and_content_keys_are_refused() {
         config_error("content_field", "llm.instructions"),
     );
     // 이름이 겹칠 뿐인 다른 키는 거절하지 않는다.
+    // 데스크톱 전용 칸의 조상을 통째로 쓰거나 지우면 그 칸도 바뀌므로 거절한다.
+    for path in ["history", "logging"] {
+        assert_eq!(
+            core.remove_setting(path.into()).await.unwrap_err(),
+            config_error("desktop_only", path),
+        );
+        assert_eq!(
+            core.set_setting(path.into(), SettingValue::Null)
+                .await
+                .unwrap_err(),
+            config_error("desktop_only", path),
+        );
+    }
+    assert_eq!(
+        core.remove_profile_key("messenger".into(), "llm".into())
+            .await
+            .unwrap_err(),
+        config_error("content_field", "llm"),
+    );
+    // 빈 경로는 쓰기 경로가 거절한다(파일 최상위는 칸이 아니다).
+    assert_eq!(
+        core.remove_setting("".into()).await.unwrap_err(),
+        config_error("not_a_key", ""),
+    );
     core.set_setting(
         "history.retention_days".into(),
         SettingValue::Integer { value: 30 },
@@ -401,8 +425,23 @@ async fn api_keys_are_put_reported_and_deleted_through_the_secret_store() {
     // 상태 어디에도 값이 없다.
     assert!(!format!("{keys:?} {written:?}").contains("CANARY"));
 
-    assert!(core.delete_api_key("anthropic".into()).await.unwrap());
-    assert!(!core.delete_api_key("anthropic".into()).await.unwrap());
+    let removed = core.delete_api_key("anthropic".into()).await.unwrap();
+    assert!(removed.deleted);
+    // 다시 만든 구성이 함께 온다: 키를 잃은 제공자가 키 문제로 보인다.
+    assert!(removed.write.applied);
+    assert!(
+        removed
+            .write
+            .key_problem_providers
+            .contains(&"anthropic-fast".into())
+    );
+    assert!(
+        !core
+            .delete_api_key("anthropic".into())
+            .await
+            .unwrap()
+            .deleted
+    );
     let keys = core.api_keys().await.unwrap();
     assert_eq!(
         state(&keys, "anthropic").map(|s| s.1),
@@ -464,9 +503,46 @@ fn sensitive_text_hides_its_content_from_debug() {
 struct Captured(Arc<Mutex<Vec<(LogLevel, String, String)>>>);
 
 impl LogSink for Captured {
-    fn log(&self, level: LogLevel, target: String, message: String) {
+    fn log(&self, level: LogLevel, target: String, message: String) -> Result<(), LogSinkError> {
         self.0.lock().unwrap().push((level, target, message));
+        Ok(())
     }
+}
+
+/// Kotlin 구현이 예외를 던지는 로그 출구. UniFFI 는 그 예외를 `From<UnexpectedUniFFICallbackError>` 로 옮긴다.
+struct Throwing;
+
+impl LogSink for Throwing {
+    fn log(&self, _: LogLevel, _: String, _: String) -> Result<(), LogSinkError> {
+        Err(LogSinkError::from(
+            uniffi::UnexpectedUniFFICallbackError::new("java.lang.IllegalStateException"),
+        ))
+    }
+}
+
+/// 로그 출구가 실패해도 로그를 낸 쪽이 패닉하지 않는다. 예전 꼴(반환 없는 `log`)이면 UniFFI 가 Kotlin 예외를
+/// 패닉으로 바꿨다 — 아래 둘째 단언이 그 변환을 직접 본다.
+#[test]
+fn a_failing_log_sink_does_not_panic_the_caller() {
+    use tracing_subscriber::layer::SubscriberExt;
+    use uniffi::{LiftReturn, UnexpectedUniFFICallbackError};
+
+    let subscriber = tracing_subscriber::registry().with(SinkLayer(Arc::new(Throwing)));
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::warn!("출구가 실패해도 이어간다");
+    });
+
+    // UniFFI 가 Kotlin 예외(UNEXPECTED_ERROR)를 옮기는 길: `Result` 반환이면 `Err`, 반환이 없으면 패닉이다.
+    let lifted = <Result<(), LogSinkError> as LiftReturn<crate::UniFfiTag>>::handle_callback_unexpected_error(
+        UnexpectedUniFFICallbackError::new("boom"),
+    );
+    assert_eq!(lifted, Err(LogSinkError::Failed));
+    let unit = std::panic::catch_unwind(|| {
+        <() as LiftReturn<crate::UniFfiTag>>::handle_callback_unexpected_error(
+            UnexpectedUniFFICallbackError::new("boom"),
+        )
+    });
+    assert!(unit.is_err(), "반환 없는 콜백은 패닉한다");
 }
 
 #[test]

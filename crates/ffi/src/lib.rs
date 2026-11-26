@@ -19,14 +19,14 @@ mod views;
 #[cfg(test)]
 mod tests;
 
-pub use callbacks::{HostInfo, LogLevel, LogSink, SecretStore, SecretStoreError};
+pub use callbacks::{HostInfo, LogLevel, LogSink, LogSinkError, SecretStore, SecretStoreError};
 pub use core::{TalkloftCore, ffi_version, open_core};
 pub use error::TalkloftError;
 pub use logging::install_log_sink;
 pub use sensitive::SensitiveText;
 pub use views::{
-    ApiKeyView, DeviceSettingsView, DictionaryView, KeySource, KeyState, ProfileView,
-    ReplacementInput, ReplacementView, SettingValue, SettingsWriteResult, StartupView,
+    ApiKeyDeleted, ApiKeyView, DeviceSettingsView, DictionaryView, KeySource, KeyState,
+    ProfileView, ReplacementInput, ReplacementView, SettingValue, SettingsWriteResult, StartupView,
 };
 
 uniffi::setup_scaffolding!();

@@ -103,6 +103,15 @@ pub struct SettingsWriteResult {
     pub key_problem_providers: Vec<String>,
 }
 
+/// API 키를 지운 결과.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ApiKeyDeleted {
+    /// 지웠으면 `true`, 원래 없었으면 `false`.
+    pub deleted: bool,
+    /// 지운 뒤 다시 만든 구성.
+    pub write: SettingsWriteResult,
+}
+
 /// 설정 칸 하나의 값. 기기 설정과 프로필 본문의 칸에 쓴다.
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum SettingValue {

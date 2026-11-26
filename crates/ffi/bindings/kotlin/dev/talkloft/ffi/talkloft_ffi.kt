@@ -1115,7 +1115,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_api_keys() and 0xFFFF) != 3014) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_delete_api_key() and 0xFFFF) != 25288) {
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_delete_api_key() and 0xFFFF) != 18118) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_device_id() and 0xFFFF) != 6959) {
@@ -1181,7 +1181,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_hostinfo_platform_name() and 0xFFFF) != 30764) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_talkloft_ffi_checksum_method_logsink_log() and 0xFFFF) != 45094) {
+    if ((lib.uniffi_talkloft_ffi_checksum_method_logsink_log() and 0xFFFF) != 24443) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_secretstore_get() and 0xFFFF) != 55780) {
@@ -2014,9 +2014,10 @@ public interface TalkloftCoreInterface {
     suspend fun `apiKeys`(): List<ApiKeyView>
     
     /**
-     * `keychain:<name>` 항목을 지우고 구성을 다시 만든다. 지웠으면 `true`, 원래 없었으면 `false`.
+     * `keychain:<name>` 항목을 지우고 구성을 다시 만든다. 결과의 `deleted` 는 지웠으면 `true`, 원래 없었으면
+     * `false` 이고, `write` 는 다시 만든 구성(지운 뒤 키를 얻지 못하게 된 제공자 등)이다.
      */
-    suspend fun `deleteApiKey`(`name`: kotlin.String): kotlin.Boolean
+    suspend fun `deleteApiKey`(`name`: kotlin.String): ApiKeyDeleted
     
     /**
      * 이 기기 ID(ULID 글자).
@@ -2270,11 +2271,12 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
 
     
     /**
-     * `keychain:<name>` 항목을 지우고 구성을 다시 만든다. 지웠으면 `true`, 원래 없었으면 `false`.
+     * `keychain:<name>` 항목을 지우고 구성을 다시 만든다. 결과의 `deleted` 는 지웠으면 `true`, 원래 없었으면
+     * `false` 이고, `write` 는 다시 만든 구성(지운 뒤 키를 얻지 못하게 된 제공자 등)이다.
      */
     @Throws(TalkloftException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `deleteApiKey`(`name`: kotlin.String) : kotlin.Boolean {
+    override suspend fun `deleteApiKey`(`name`: kotlin.String) : ApiKeyDeleted {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_delete_api_key(
@@ -2283,11 +2285,11 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
         FfiConverterString.lower(`name`),
             )
         },
-        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_i8(future, callback, continuation) },
-        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_i8(future, continuation) },
-        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_i8(future) },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
         // lift function
-        { FfiConverterBoolean.lift(it) },
+        { FfiConverterTypeApiKeyDeleted.lift(it) },
         // Error FFI converter
         TalkloftException.ErrorHandler,
     )
@@ -2653,6 +2655,53 @@ public object FfiConverterTypeTalkloftCore: FfiConverter<TalkloftCore, Long> {
 
     override fun write(value: TalkloftCore, buf: ByteBuffer) {
         buf.putLong(lower(value))
+    }
+}
+
+
+
+/**
+ * API 키를 지운 결과.
+ */
+data class ApiKeyDeleted (
+    /**
+     * 지웠으면 `true`, 원래 없었으면 `false`.
+     */
+    var `deleted`: kotlin.Boolean
+    , 
+    /**
+     * 지운 뒤 다시 만든 구성.
+     */
+    var `write`: SettingsWriteResult
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeApiKeyDeleted: FfiConverterRustBuffer<ApiKeyDeleted> {
+    override fun read(buf: ByteBuffer): ApiKeyDeleted {
+        return ApiKeyDeleted(
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeSettingsWriteResult.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ApiKeyDeleted) = (
+            FfiConverterBoolean.allocationSize(value.`deleted`) +
+            FfiConverterTypeSettingsWriteResult.allocationSize(value.`write`)
+    )
+
+    override fun write(value: ApiKeyDeleted, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`deleted`, buf)
+            FfiConverterTypeSettingsWriteResult.write(value.`write`, buf)
     }
 }
 
@@ -3225,6 +3274,65 @@ public object FfiConverterTypeLogLevel: FfiConverterRustBuffer<LogLevel> {
 
 
 /**
+ * 로그 출구의 실패. Rust 는 받으면 그 줄을 버린다(로그 실패를 다시 로그로 내지 않는다).
+ */
+sealed class LogSinkException: kotlin.Exception() {
+    
+    class Failed(
+        ) : LogSinkException() {
+        override val message
+            get() = ""
+    }
+    
+
+    
+
+
+    companion object ErrorHandler : UniffiRustCallStatusErrorHandler<LogSinkException> {
+        override fun lift(error_buf: RustBuffer.ByValue): LogSinkException = FfiConverterTypeLogSinkError.lift(error_buf)
+    }
+
+    
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLogSinkError : FfiConverterRustBuffer<LogSinkException> {
+    override fun read(buf: ByteBuffer): LogSinkException {
+        
+
+        return when(buf.getInt()) {
+            1 -> LogSinkException.Failed()
+            else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: LogSinkException): ULong {
+        return when(value) {
+            is LogSinkException.Failed -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: LogSinkException, buf: ByteBuffer) {
+        when(value) {
+            is LogSinkException.Failed -> {
+                buf.putInt(1)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+}
+
+
+
+
+
+/**
  * 보안 저장소 자체의 실패. `reason` 은 OS 가 준 사유이고 키 값을 넣지 않는다. Rust 는 이 사유를 로그에만 남기고
  * Kotlin 에는 `TalkloftError.Auth` 로 돌려준다.
  */
@@ -3778,6 +3886,10 @@ public object FfiConverterTypeHostInfo: FfiConverterCallbackInterface<HostInfo>(
 
 /**
  * Rust 로그 한 줄을 받는 곳(Android 는 logcat). 받는 문장은 이미 가려진 것이다(내용은 `<redacted len=N>`).
+ *
+ * 반환이 `Result` 인 까닭: UniFFI 는 반환 없는 콜백에서 Kotlin 예외를 만나면 Rust 쪽에서 패닉한다
+ * (`Callback interface failure`). 로그는 어느 스레드·어느 호출 가운데서든 나가므로 그 패닉이 설정 쓰기나 tokio
+ * 작업을 죽인다. `Result` 면 예외가 [`LogSinkError`] 로 오고 Rust 는 그 줄을 버린다.
  */
 public interface LogSink {
     
@@ -3801,7 +3913,12 @@ internal object uniffiCallbackInterfaceLogSink {
                 )
             }
             val writeReturn = { _: Unit -> Unit }
-            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+            uniffiTraitInterfaceCallWithError(
+                uniffiCallStatus,
+                makeCall,
+                writeReturn,
+                { e: LogSinkException -> FfiConverterTypeLogSinkError.lower(e) }
+            )
         }
     }
 

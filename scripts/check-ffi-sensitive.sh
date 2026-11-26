@@ -3,14 +3,18 @@
 # 지킨다」, docs/guides/design/ffi.md 「check-ffi-sensitive.sh 가 보는 것」).
 #
 # 무엇을 막는가:
-#   1. 레코드·열거 갈래(Kotlin `data class`)와 오류 갈래(`class X(...) : ...Exception()`)의 String 필드
-#      (`String`·`String?`·`List<String>`·`List<String>?`) 가운데 이름의 낱말이 내용을 뜻하는 목록에 걸리는 것.
+#   1. 레코드·열거 갈래(Kotlin `data class`)와 오류 갈래(`class X(...) : ...Exception()`)의 글자를 담는 필드
+#      (타입 어디든 `kotlin.String`·`kotlin.ByteArray` 를 품는 것: nullable, 중첩 List, Map, 그리고 그것의
+#      UniFFI 사용자 타입 `typealias`) 가운데 이름의 낱말이 내용을 뜻하는 목록 낱말로 시작하는 것.
 #      둘 다 Kotlin 이 필드를 그대로 찍는 자리다(`data class` 의 `toString()`, 오류의 `message`).
-#      이름은 camelCase 낱말로 나눠 본다: `finalText` → final, text. 복수형(`selections`)도 걸린다. `textLen: UInt` 처럼 String 이 아니면 보지 않는다.
-#   2. `SensitiveText` 가 `toString` 을 덮어쓰는 것(Rust 쪽에서 Display·Debug 를 내보내면 생긴다).
+#      이름은 camelCase 낱말로 나눠 본다: `finalText` → final, text. 낱말이 목록 낱말로 시작하면 걸리므로 복수형
+#      (`selections`)·파생형(`transcription`, `prompted`)도 걸린다. `textLen: UInt` 처럼 String 이 아니면 보지 않는다.
+#   2. `SensitiveText` 가 `toString`·`equals`·`hashCode` 를 덮어쓰는 것(Rust 쪽에서 Display·Debug·Eq·Hash 를
+#      내보내면 생긴다).
 #
 # 무엇을 보지 않는가(리뷰를 대신하지 않는다 — 금지 의존 검사와 같은 한계):
-#   - 목록에 없는 이름의 내용 필드(`body`, `note` 등), 함수 인자·반환의 String, Map 의 값, 중첩 레코드의 뜻.
+#   - 목록에 없는 이름의 내용 필드(`body`, `note` 등), 함수 인자·반환의 String, 중첩 레코드가 무엇을 뜻하는지,
+#     이름이 아니라 타입으로 내용을 담는 것(필드 이름은 무해한데 그 레코드 타입 자체가 내용인 경우).
 #   - Kotlin 앱 코드가 `expose()` 한 값을 로그에 넣는 것(D-75 앱의 리뷰 몫).
 #
 # 쓰는 법: scripts/check-ffi-sensitive.sh [생성 Kotlin 파일...]  (인자가 없으면 커밋된 바인딩 전체)
@@ -32,30 +36,63 @@ fi
 
 status=0
 for file in "$@"; do
+  # 같은 파일을 두 번 읽는다: 첫 번째에 사용자 타입(`typealias X = kotlin.String`)을 모으고, 두 번째에 필드를 본다.
+  # typealias 는 그 타입을 쓰는 레코드보다 뒤에 나오기도 한다.
   if ! awk -v words="$WORDS" -v file="$file" '
     BEGIN {
       n = split(words, list, " ")
-      # 복수형(`selections`)도 같은 낱말로 본다.
-      for (i = 1; i <= n; i++) { banned[list[i]] = 1; banned[list[i] "s"] = 1 }
       inside = 0; failed = 0
     }
+    # 낱말이 목록 낱말로 시작하면 걸린다: 복수형(`selections`)과 파생형(`transcription`, `prompted`)도 잡는다.
+    function banned_word(word,    i) {
+      for (i = 1; i <= n; i++) if (substr(word, 1, length(list[i])) == list[i]) return 1
+      return 0
+    }
     # camelCase 이름을 소문자 낱말로 나눠 목록에 걸리는 첫 낱말을 돌려준다.
-    function hit(name,    i, c, word, out) {
+    function hit(name,    i, c, word) {
       word = ""
       for (i = 1; i <= length(name); i++) {
         c = substr(name, i, 1)
         if (c ~ /[A-Z]/) {
-          if (word != "" && (word in banned)) return word
+          if (word != "" && banned_word(word)) return word
           word = tolower(c)
         } else if (c == "_") {
-          if (word != "" && (word in banned)) return word
+          if (word != "" && banned_word(word)) return word
           word = ""
         } else {
           word = word c
         }
       }
-      if (word != "" && (word in banned)) return word
+      if (word != "" && banned_word(word)) return word
       return ""
+    }
+    # `: ` 뒤의 타입을 꺾쇠 깊이 0 의 `,`·`)`·`=` 앞까지 자른다(`Map<kotlin.String, kotlin.String>` 를 통째로).
+    function type_of(rest,    i, c, depth, out) {
+      depth = 0; out = ""
+      for (i = 1; i <= length(rest); i++) {
+        c = substr(rest, i, 1)
+        if (c == "<") depth++
+        else if (c == ">") depth--
+        else if (depth <= 0 && (c == "," || c == ")" || c == "=" || c == "{")) break
+        out = out c
+      }
+      return out
+    }
+    # 글자를 담을 수 있는 타입인가: String·ByteArray 를 어디든(중첩 List·Map·nullable) 품거나 그것의 사용자 타입이다.
+    function carries_text(type,    name) {
+      if (type ~ /kotlin\.(String|ByteArray)([^A-Za-z0-9_]|$)/) return 1
+      for (name in alias) if (type ~ ("(^|[^A-Za-z0-9_.])" name "([^A-Za-z0-9_]|$)")) return 1
+      return 0
+    }
+    FNR == NR {
+      if (match($0, /^[ \t]*(public |internal )?typealias [A-Za-z0-9_]+ *= */)) {
+        decl = $0
+        sub(/^[ \t]*(public |internal )?typealias /, "", decl)
+        name = decl; sub(/[ =].*/, "", name)
+        target = decl; sub(/^[^=]*= */, "", target)
+        if (target ~ /kotlin\.(String|ByteArray)([^A-Za-z0-9_]|$)/) alias[name] = 1
+      }
+      next
     }
     # KDoc 줄은 건너뛴다. UniFFI 는 주석 끝과 코드를 한 줄에 내기도 하므로(`*/override fun charLen() {`) 주석 끝
     # 앞만 떼고 나머지는 읽는다 — 버리면 그 줄의 필드와 괄호를 놓친다.
@@ -69,23 +106,26 @@ for file in "$@"; do
     }
     inside {
       line = $0
-      while (match(line, /(var|val) `?[A-Za-z0-9_]+`?: *(List<)?kotlin\.String>?\??/)) {
+      while (match(line, /(var|val) `?[A-Za-z0-9_]+`?: */)) {
         field = substr(line, RSTART, RLENGTH)
         line = substr(line, RSTART + RLENGTH)
+        type = type_of(line)
         sub(/^(var|val) `?/, "", field)
         sub(/`?:.*/, "", field)
+        if (!carries_text(type)) continue
         word = hit(field)
         if (word != "") {
-          printf "%s:%d: %s.%s 는 String 필드인데 이름에 내용 낱말 `%s` 가 있다 — SensitiveText 로 감싼다\n", file, NR, owner, field, word
+          printf "%s:%d: %s.%s(%s) 는 글자를 담는 필드인데 이름에 내용 낱말 `%s` 가 있다 — SensitiveText 로 감싼다\n", file, FNR, owner, field, type, word
           failed = 1
         }
       }
       if ($0 ~ /\)[ \t]*(:|\{|$)/ && $0 !~ /\($/) inside = 0
     }
-    /^[ \t]*open class SensitiveText[^A-Za-z0-9_]/ { sensitive = 1; depth = 0 }
+    /^[ \t]*open class SensitiveText[^A-Za-z0-9_]/ { sensitive = 1; depth = 0; seen = 0 }
     sensitive {
-      if ($0 ~ /override fun toString/) {
-        printf "%s:%d: SensitiveText 가 toString 을 덮어쓴다 — 내용이 찍힌다\n", file, NR
+      if ($0 ~ /override fun (toString|equals|hashCode)[^A-Za-z0-9_]/) {
+        what = $0; sub(/.*override fun /, "", what); sub(/[^A-Za-z0-9_].*/, "", what)
+        printf "%s:%d: SensitiveText 가 %s 를 덮어쓴다 — 내용이 찍히거나 비교·해시로 열린다\n", file, FNR, what
         failed = 1
       }
       t = $0; opens = gsub(/\{/, "{", t); t = $0; closes = gsub(/\}/, "}", t)
@@ -94,7 +134,7 @@ for file in "$@"; do
       if (opens > 0) seen = 1
     }
     END { exit failed }
-  ' "$file"; then
+  ' "$file" "$file"; then
     status=1
   fi
 done

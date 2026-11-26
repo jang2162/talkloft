@@ -42,9 +42,26 @@ pub trait HostInfo: Send + Sync {
 }
 
 /// Rust 로그 한 줄을 받는 곳(Android 는 logcat). 받는 문장은 이미 가려진 것이다(내용은 `<redacted len=N>`).
+///
+/// 반환이 `Result` 인 까닭: UniFFI 는 반환 없는 콜백에서 Kotlin 예외를 만나면 Rust 쪽에서 패닉한다
+/// (`Callback interface failure`). 로그는 어느 스레드·어느 호출 가운데서든 나가므로 그 패닉이 설정 쓰기나 tokio
+/// 작업을 죽인다. `Result` 면 예외가 [`LogSinkError`] 로 오고 Rust 는 그 줄을 버린다.
 #[uniffi::export(callback_interface)]
 pub trait LogSink: Send + Sync {
-    fn log(&self, level: LogLevel, target: String, message: String);
+    fn log(&self, level: LogLevel, target: String, message: String) -> Result<(), LogSinkError>;
+}
+
+/// 로그 출구의 실패. Rust 는 받으면 그 줄을 버린다(로그 실패를 다시 로그로 내지 않는다).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum LogSinkError {
+    #[error("log sink failed")]
+    Failed,
+}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for LogSinkError {
+    fn from(_: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::Failed
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, uniffi::Enum)]

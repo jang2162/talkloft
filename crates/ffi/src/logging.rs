@@ -50,7 +50,8 @@ impl<S: Subscriber> Layer<S> for SinkLayer {
         let metadata = event.metadata();
         let mut line = Line::default();
         event.record(&mut line);
-        self.0.log(
+        // 출구가 실패하면(Kotlin 예외) 그 줄을 버린다. 다시 로그로 내면 같은 출구로 돌아온다.
+        let _ = self.0.log(
             log_level(*metadata.level()),
             metadata.target().to_owned(),
             line.finish(),

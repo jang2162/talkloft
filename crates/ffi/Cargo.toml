@@ -12,7 +12,8 @@ publish = false
 # cdylib = Android 의 libtalkloft_ffi.so, staticlib = 나중의 iOS, lib = Rust 시험.
 crate-type = ["cdylib", "staticlib", "lib"]
 
-# 바인딩 생성기. uniffi 의 `cli` 기능(clap 등)이 Android 라이브러리 빌드에 끼지 않도록 기능 뒤에 둔다.
+# 바인딩 생성기. uniffi 의 `cli`·`cargo-metadata` 기능(clap·cargo_metadata 등)이 Android 라이브러리 빌드에 끼지 않도록
+# 기능 뒤에 둔다.
 # scripts/gen-ffi-bindings.sh 가 `--features bindgen` 으로 부른다.
 [[bin]]
 name = "uniffi-bindgen"
@@ -20,14 +21,15 @@ path = "src/bin/uniffi-bindgen.rs"
 required-features = ["bindgen"]
 
 [features]
-bindgen = ["uniffi/cli"]
+# `cargo-metadata` 는 라이브러리 방식 생성이 `uniffi.toml`(Kotlin 패키지 이름)을 찾는 데 쓴다.
+bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 
 [dependencies]
 talkloft-config.workspace = true
 talkloft-core.workspace = true
 talkloft-host.workspace = true
 talkloft-store.workspace = true
-uniffi = { workspace = true, features = ["tokio"] }
+uniffi = { workspace = true, features = ["macro-scaffolding", "tokio"] }
 secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true

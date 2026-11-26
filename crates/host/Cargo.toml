@@ -13,6 +13,11 @@ talkloft-config.workspace = true
 talkloft-store.workspace = true
 talkloft-llm.workspace = true
 talkloft-core.workspace = true
+# 동기화 구동(D-71 작업 C, src/sync.rs). HTTP 전송(reqwest)은 talkloft-sync 가 든다.
+talkloft-sync.workspace = true
+serde.workspace = true
+base64.workspace = true
+zeroize.workspace = true
 secrecy.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -20,7 +25,7 @@ tracing.workspace = true
 # `device_id` 를 임시 파일에 쓰고 덮어쓰지 않는 이름 바꾸기로 올린다(device.rs `write_new`).
 tempfile.workspace = true
 # LLM 준비 운전(D-54)을 따로 띄우고 시간 제한을 둔다. core 가 같은 기능으로 이미 쓰는 크레이트다.
-tokio = { workspace = true, features = ["rt", "time"] }
+tokio = { workspace = true, features = ["rt", "time", "sync"] }
 
 [dev-dependencies]
 rusqlite.workspace = true

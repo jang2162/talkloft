@@ -20,6 +20,8 @@ export const errors = {
     settings_unreadable: "저장된 설정을 읽지 못했어요",
     settingsUnreadableWith: (messages: string) => `저장된 설정을 읽지 못했어요:\n${messages}`,
     settings_write: "설정을 저장하지 못했어요",
+    /** 동기화 오류는 `problem` 으로 「동기화」 사전(`sync.problems`)의 문구를 고른다. 모르는 값이면 이것이다. */
+    sync: "동기화하지 못했어요",
     settings_reset: (detail: string) => `설정을 처음 값으로 다시 만들지 못했어요: ${detail}`,
     change_not_found: "그 변경 기록이 없어요(최근 50개만 남아요)",
     change_unreadable: "그 변경 기록의 이전 값을 읽지 못했어요",
@@ -70,6 +72,7 @@ export const errors = {
     model_failed: (problem: string) => `STT 모델을 쓸 수 없어요: ${problem}`,
     vad_model_missing:
       "음성 구간 모델(Silero VAD)이 없어 녹음할 수 없어요. 설정에서 vad.backend 를 earshot 으로 바꾸거나 TALKLOFT_SILERO_MODEL 로 모델 파일을 알려 주세요",
+    sync_trouble: (problem: string) => `동기화가 이어서 실패해요: ${problem}`,
     hotkey_failed: (keys: string, action: string, reason: string) => `단축키 ${keys} (${action})를 등록하지 못했어요. ${reason}`,
     /** 미리보기 `Tab` 은 설정 칸이 없는 고정 키라 동작 이름 대신 이것으로 보인다. */
     previewTab: "미리보기 Tab",

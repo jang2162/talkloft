@@ -111,6 +111,9 @@ pub struct PullResponse {
     pub rows: Vec<PulledRow>,
     /// 더 받을 쪽이 있으면 `true`. 다음 요청의 `since` 는 이 쪽 마지막 행의 순번이다.
     pub has_more: bool,
+    /// 서버가 그 계정에 마지막으로 매긴 순번(`account.last_seq`). 기기가 이미 받은 순번보다 작으면 서버가 백업·스냅숏에서
+    /// 되돌려진 것이다(sync.md 「되감긴 서버」). 1판 배포 전에 더한 칸이라 판을 올리지 않았다.
+    pub last_seq: Seq,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

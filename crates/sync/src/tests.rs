@@ -696,6 +696,7 @@ impl Transport for StuckPages {
             protocol: talkloft_sync_proto::PROTOCOL_VERSION,
             rows,
             has_more: true,
+            last_seq: request.since + 2,
         })
     }
 }

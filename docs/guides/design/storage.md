@@ -180,7 +180,7 @@ erDiagram
 | `profile` | 프로필 하나 | `id` TEXT PK, `position` TEXT, `body` TEXT(`id` 밖의 프로필 키), 공통 열, `updated_by` |
 | `vocabulary_term` | 용어 하나 | `term` TEXT PK, `position` TEXT, 공통 열, `updated_by` |
 | `replacement` | 치환 규칙 하나 | `match_text` TEXT PK(규칙의 `match`), `position` TEXT, `body` TEXT(`to`, `regex`, `particles`), 공통 열, `updated_by` |
-| `settings_change` | 가져오기·에이전트 적용·플레이그라운드 저장·되돌리기 한 번 | `id` TEXT PK(ULID), `seq`(넣은 순서, 1부터), `created_at`, `updated_at`(늘 `created_at`과 같다), `device_id`, `source`(`import`, `agent_apply`, `playground`, `undo`), `kinds`(바뀐 몫 이름 JSON 배열), `before`(그 몫들의 바꾸기 전 저장된 값, 몫 이름 → 값 JSON) |
+| `settings_change` | 가져오기·에이전트 적용·플레이그라운드 저장·되돌리기·값을 바꾼 동기화 풀 한 번 | `id` TEXT PK(ULID), `seq`(넣은 순서, 1부터), `created_at`, `updated_at`(늘 `created_at`과 같다), `device_id`, `source`(`import`, `agent_apply`, `playground`, `undo`, `sync`), `kinds`(바뀐 몫 이름 JSON 배열), `before`(그 몫들의 바꾸기 전 저장된 값, 몫 이름 → 값 JSON) |
 
 - 공통 열은 `created_at`·`updated_at`(UTC 밀리초), `device_id`, `deleted_at`(NULL 가능)이다. `device_id`는 기록 DB의 `device`와 같은 이 기기 ID(데이터 폴더의 `device_id` 파일)다. 다른 파일이라 외래 키는 걸지 않는다. 항목 행의 `device_id`는 그 행을 처음 만든 기기이고, 고치거나 되살려도 바꾸지 않는다.
 - 항목·문서 행(`settings_document`·`profile`·`vocabulary_term`·`replacement`)에는 2판부터 `updated_by`(그 행을 마지막으로 쓴 기기 ID)가 있다. 고치기·지우기·되살리기가 쓴 기기로 바꾼다. 1판에서 올릴 때는 `device_id`로 채운다([D-71](../../adr/d-71-self-hosted-sync.md)).

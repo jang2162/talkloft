@@ -22,6 +22,7 @@ pub mod settings_db;
 pub mod settings_screen;
 pub mod shell;
 pub mod stats;
+pub mod sync;
 pub mod ui_language;
 
 use tauri::{Manager, RunEvent};
@@ -121,6 +122,19 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             playground::playground_save_check_plan,
             playground::playground_save_check,
             playground::playground_save,
+            sync::sync_status,
+            sync::sync_now,
+            sync::sync_connect,
+            sync::sync_leave_flow,
+            sync::sync_preview_first,
+            sync::sync_first,
+            sync::sync_set_scope,
+            sync::sync_set_recovery,
+            sync::sync_link_code,
+            sync::sync_copy_link_code,
+            sync::sync_devices,
+            sync::sync_revoke,
+            sync::sync_disconnect,
         ])
         .events(collect_events![
             events::PillState,
@@ -136,6 +150,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             model_setup::ModelDownload,
             content_debug::ContentDebugStatus,
             ui_language::UiLanguageChanged,
+            sync::SyncChanged,
         ])
         // 설정 창 경로. 화면 라우터가 이 값을 쓴다(`events::route`).
         .constant("ROUTES", events::route::ROUTES)

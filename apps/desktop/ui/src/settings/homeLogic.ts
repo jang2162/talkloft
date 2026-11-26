@@ -9,7 +9,7 @@ import type { IconName } from "../iconPaths.ts";
 export type StatusCard =
   | { kind: "checking" }
   | { kind: "ready" }
-  | { kind: "todos"; count: number; text: string; step: OnboardingStep };
+  | { kind: "todos"; count: number; text: string; step: OnboardingStep; route: string | null };
 
 /**
  * 상태 카드의 모양. 준비 안 됨이면 「남은 할 일 N개: …」 단추 하나이고 누르면 첫 할 일의 안내 단계로 간다(트레이 맨
@@ -20,7 +20,7 @@ export function statusCard(readiness: Readiness | null): StatusCard {
   if (readiness.ready) return { kind: "ready" };
   const { todos } = readiness;
   const text = t().home;
-  if (todos.length === 0) return { kind: "todos", count: 0, text: text.todosLeft, step: "intro" };
+  if (todos.length === 0) return { kind: "todos", count: 0, text: text.todosLeft, step: "intro", route: null };
   // 단축키 둘이 등록되지 않으면 「단축키 등록」이 두 번 붙는다. 이름은 한 번만, 개수는 할 일 수 그대로다.
   const labels = [...new Set(todos.map((t) => todoShortLabel(t.item)))];
   return {
@@ -28,6 +28,8 @@ export function statusCard(readiness: Readiness | null): StatusCard {
     count: todos.length,
     text: text.todosButton(todos.length, labels.join(", ")),
     step: todos[0].step,
+    // 안내 단계가 아닌 할 일(동기화)은 그 화면으로 간다.
+    route: todos[0].route,
   };
 }
 
@@ -56,6 +58,8 @@ export function todoShortLabel(item: TodoItem): string {
       return text.hotkeysNotStarted;
     case "hotkey_failed":
       return text.hotkeyFailed;
+    case "sync_trouble":
+      return text.syncTrouble;
   }
 }
 

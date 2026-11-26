@@ -19,7 +19,7 @@ pub struct MemoryServer {
     inner: Arc<Mutex<State>>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct State {
     last_seq: Seq,
     rows: BTreeMap<String, (Seq, Envelope)>,
@@ -53,6 +53,16 @@ impl MemoryServer {
         state.last_seq += 1;
         let seq = state.last_seq;
         state.rows.insert(row_id.to_owned(), (seq, envelope));
+    }
+
+    /// 지금 상태를 떠 둔다(시험이 서버의 백업을 흉내 낸다).
+    pub fn snapshot(&self) -> MemorySnapshot {
+        MemorySnapshot(self.state().clone())
+    }
+
+    /// 떠 둔 상태로 되돌린다: 백업·스냅숏에서 되돌린 서버(sync.md 「되감긴 서버」). 순번이 그때로 돌아간다.
+    pub fn restore(&self, snapshot: &MemorySnapshot) {
+        *self.state() = snapshot.0.clone();
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -107,6 +117,7 @@ impl MemoryServer {
             protocol: PROTOCOL_VERSION,
             rows: newer,
             has_more,
+            last_seq: state.last_seq,
         })
     }
 }
@@ -121,6 +132,10 @@ fn check_protocol(version: u32) -> Result<(), TransportError> {
         })
     }
 }
+
+/// [`MemoryServer::snapshot`] 이 뜬 서버 상태.
+#[derive(Clone, Debug)]
+pub struct MemorySnapshot(State);
 
 /// [`MemoryServer`] 에 붙는 전송. 오프라인을 흉내 낼 수 있다.
 #[derive(Clone, Debug)]

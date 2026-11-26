@@ -1,0 +1,103 @@
+// `pnpm test`(node --test)가 타입을 지우고 돌린다. tsc 대상이 아니다(tsconfig 의 exclude).
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import type { SyncView } from "../bindings.ts";
+import { setLang } from "../i18n/index.ts";
+import {
+  connectInputOk,
+  connectOrigin,
+  firstSyncLine,
+  heldText,
+  overwrittenText,
+  passphraseOk,
+  statusSummary,
+  stepAfterScopes,
+  syncProblemText,
+} from "./syncLogic.ts";
+
+const view = (over: Partial<SyncView> = {}): SyncView => ({
+  connection: { server_url: "https://sync.example.ts.net", device_id: "01J" },
+  last_synced_at: null,
+  pending: 0,
+  scopes: [
+    { scope: "profiles", enabled: true, held: null },
+    { scope: "dictionary", enabled: true, held: null },
+    { scope: "prompts", enabled: false, held: null },
+  ],
+  last_error: null,
+  overwritten: [],
+  running: false,
+  needs_attention: false,
+  ...over,
+});
+
+afterEach(() => setLang("ko"));
+
+test("picks a problem text by kind and falls back for unknown kinds", () => {
+  assert.ok(syncProblemText("unauthorized").includes("해제된 기기"));
+  assert.ok(syncProblemText("insecure_http").includes("https"));
+  assert.equal(syncProblemText("toString"), "동기화하지 못했어요");
+  setLang("en");
+  assert.ok(syncProblemText("unreachable").includes("Could not reach"));
+});
+
+test("explains a hold and keeps the validation lines for a rejected scope", () => {
+  const rejected = heldText({ kind: "rejected", messages: ["profiles.yaml: profiles[0].stt.remote: 없는 제공자"] });
+  assert.ok(rejected.text.includes("이 기기 설정과 맞지 않아"));
+  assert.deepEqual(rejected.details, ["profiles.yaml: profiles[0].stt.remote: 없는 제공자"]);
+  assert.ok(heldText({ kind: "newer_schema", found: 3, supported: 2 }).text.includes("판 3"));
+  assert.deepEqual(heldText({ kind: "unreadable" }).details, []);
+});
+
+test("summarises status with a tone that only warns on holds and errors", () => {
+  assert.equal(statusSummary(view()).tone, "ok");
+  assert.equal(statusSummary(view()).lastSynced, "아직 없음");
+  const held = view({ scopes: [{ scope: "profiles", enabled: true, held: { kind: "unreadable" } }] });
+  assert.equal(statusSummary(held).held, 1);
+  assert.equal(statusSummary(held).tone, "warn");
+  assert.equal(statusSummary(view({ last_error: { problem: "unreachable", since: 0 } })).tone, "error");
+});
+
+test("says which scopes lost local changes to another device", () => {
+  assert.equal(overwrittenText([]), null);
+  assert.equal(overwrittenText([{ scope: "dictionary", count: 0 }]), null);
+  assert.equal(
+    overwrittenText([
+      { scope: "profiles", count: 2 },
+      { scope: "dictionary", count: 1 },
+    ]),
+    "다른 기기의 더 나중 값으로 바뀜: 프로필 2개, 사전 1개",
+  );
+});
+
+test("lists first-sync counts per scope", () => {
+  assert.equal(
+    firstSyncLine({ scope: "profiles", from_server: 2, kept_local: 0, removed_local: 1 }),
+    "프로필: 서버 값으로 2개, 이 기기에서 1개 지움",
+  );
+  assert.equal(
+    firstSyncLine({ scope: "prompts", from_server: 0, kept_local: 0, removed_local: 0 }),
+    "프롬프트 사용자 층: 바뀌는 것 없음",
+  );
+});
+
+test("checks the passphrase length after NFC like the sync crate", () => {
+  assert.equal(passphraseOk("짧은 문구"), false);
+  assert.equal(passphraseOk("열두 글자를 넘는 긴 문구"), true);
+  // 한글을 자모로 풀어 쓴(NFD) 입력도 NFC 글자 수로 센다.
+  assert.equal(passphraseOk("가나다라마바사아자차카".normalize("NFD")), false);
+});
+
+test("accepts invite links and link codes only", () => {
+  assert.equal(connectInputOk(" https://sync.example.ts.net/invite/abc-_9 "), true);
+  assert.equal(connectInputOk("talkloft-sync:1?server=x"), true);
+  assert.equal(connectInputOk("https://sync.example.ts.net"), false);
+  assert.equal(connectInputOk(""), false);
+});
+
+test("only the device that made the account (invite) sets the recovery passphrase in the connect flow", () => {
+  assert.equal(connectOrigin(" https://sync.example.ts.net/invite/abc "), "invite");
+  assert.equal(connectOrigin("talkloft-sync:1?server=x"), "link");
+  assert.equal(stepAfterScopes("invite"), "recovery");
+  assert.equal(stepAfterScopes("link"), "first");
+});

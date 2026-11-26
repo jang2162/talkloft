@@ -4408,3 +4408,37 @@ p.pg-save-item {
   align-items: center;
   gap: 6px;
 }
+
+/* 「동기화」 화면(Sync.tsx, D-71): 첫 동기화 고르기, 새 기기 연결 코드와 QR. QR 은 흰 바탕·검은 모듈로 테마와 상관없이 그린다. */
+.sync-choices {
+  border: 0;
+  padding: 0;
+  margin: 8px 0;
+  display: grid;
+  gap: 10px;
+}
+
+.sync-choices ul.hint {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.link-code {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin: 8px 0;
+}
+
+.link-qr {
+  width: 200px;
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
+.link-text {
+  word-break: break-all;
+  font-size: 12px;
+  user-select: all;
+}

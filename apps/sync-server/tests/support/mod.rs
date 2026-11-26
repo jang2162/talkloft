@@ -81,6 +81,18 @@ impl TestServer {
             .1
     }
 
+    /// 서버를 그 계정이 빈 옛 백업으로 되돌린 것과 같게 한다(sync.md 「되감긴 서버」): 봉투를 지우고 순번을 0으로.
+    pub fn wipe_rows(&self, account_id: &str) {
+        let conn = rusqlite::Connection::open(self._dir.path().join("sync.db")).unwrap();
+        conn.execute("DELETE FROM envelope WHERE account_id = ?1", [account_id])
+            .unwrap();
+        conn.execute(
+            "UPDATE account SET last_seq = 0 WHERE id = ?1",
+            [account_id],
+        )
+        .unwrap();
+    }
+
     /// 계정의 서버 행: `row_id` → (순번, 봉투).
     pub fn rows(&self, account_id: &str) -> Vec<talkloft_sync_proto::PulledRow> {
         let who = Authed {

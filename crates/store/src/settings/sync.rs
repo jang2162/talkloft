@@ -152,6 +152,17 @@ impl SettingsStore {
     pub fn sync_scopes(&self) -> Result<Vec<SyncScopeState>> {
         sync_scopes(&self.conn)
     }
+
+    /// 연결 상태를 마지막으로 고친 때(`sync_state.updated_at`). 풀마다 받은 순번을 적으므로 마지막으로 서버에서 받은
+    /// 때다(몫을 켜도 순번을 0으로 적어 함께 바뀐다). 연결하지 않았으면 `None`.
+    pub fn sync_synced_at(&self) -> Result<Option<UnixMillis>> {
+        Ok(self
+            .conn
+            .query_row("SELECT updated_at FROM sync_state WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
 }
 
 impl SettingsWrite<'_> {
@@ -264,6 +275,13 @@ impl SettingsWrite<'_> {
             "DELETE FROM sync_state; DELETE FROM sync_row; DELETE FROM sync_scope;",
         )?;
         Ok(())
+    }
+
+    /// 되감긴 서버(sync.md 「되감긴 서버」): 받은 순번을 0으로 되돌리고 서버와 맞춘 판(`sync_row`)을 모두 지운다. 연결과
+    /// 몫 켜짐은 그대로다. 다음 풀이 서버의 행을 처음부터 받고, 다음 푸시가 이 기기의 행을 모두 다시 올린다.
+    pub fn reset_sync_progress(&self, now: UnixMillis) -> Result<()> {
+        self.tx.execute("DELETE FROM sync_row", [])?;
+        self.set_pull_seq(0, now)
     }
 
     pub fn sync_rows(&self) -> Result<Vec<SyncRowState>> {

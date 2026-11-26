@@ -34,6 +34,7 @@ export const home = {
     vadModel: "음성 구간 모델",
     hotkeysNotStarted: "단축키 감시",
     hotkeyFailed: "단축키 등록",
+    syncTrouble: "동기화",
   },
   /** 준비됨 카드의 한 줄 요약(`homeSummaryLine`). */
   shortModes: {

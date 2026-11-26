@@ -33,8 +33,8 @@ pub use insert::{
 };
 pub use main_thread::{MainThread, MainThreadError};
 pub use paste::{
-    ClipboardOutcome, KeepSelection, NoGuard, PasteChord, PasteError, PasteGuard, PasteInFlight,
-    PasteOptions, PasteSettlement, Paster, ReceiptStatus,
+    ClipboardMark, ClipboardOutcome, KeepSelection, NoGuard, PasteChord, PasteError, PasteGuard,
+    PasteInFlight, PasteOptions, PasteSettlement, Paster, ReceiptStatus,
 };
 pub use permissions::{check_permissions, PermissionState, PermissionStatus};
 pub use selection::{classify as classify_selection, read_selection, RefusedReason, SelectionRead};

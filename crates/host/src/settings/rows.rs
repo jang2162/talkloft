@@ -234,20 +234,25 @@ fn removed<'a>(existing: &[(&'a str, &str)], wanted: &[&str]) -> Vec<&'a str> {
         .collect()
 }
 
-/// `wanted` 순서가 되도록 항목마다 `position` 을 정한다. 지금 순서를 그대로 지키는 가장 긴 항목들(지금 `position` 이
-/// 오름차순인 가장 긴 부분열)은 값을 그대로 두고, 새 항목과 옮긴 항목만 이웃 사이 값을 새로 만든다 — storage.md
-/// 「설정 DB」의 「두 항목 사이에 넣을 때 다른 행을 고치지 않는다」. 끝에 더하기만 하면 기존 행은 하나도 바뀌지 않는다.
+/// `wanted` 순서가 되도록 항목마다 `position` 을 정한다. 지금 순서를 그대로 지키는 가장 긴 항목들(읽는 순서
+/// `(position, 키)` 가 오름차순인 가장 긴 부분열)은 값을 그대로 두고, 새 항목과 옮긴 항목만 이웃 사이 값을 새로 만든다
+/// — storage.md 「설정 DB」의 「두 항목 사이에 넣을 때 다른 행을 고치지 않는다」. 끝에 더하기만 하면 기존 행은 하나도
+/// 바뀌지 않는다.
+///
+/// 동기화로 두 항목의 `position` 이 같아질 수 있다(D-71 「충돌 규칙」의 `position`). 같은 값이라도 키 순서가 원하는
+/// 순서와 맞으면 그대로 둔다 — 앱이 스스로 순서 값을 고쳐 올리지 않는다. 사람이 같은 값의 두 이웃 사이에 넣거나 같은 값
+/// 사이의 순서를 바꿀 때만 그 같은 값 구간을 이 쓰기 안에서 새로 매긴다(앞 이웃은 그대로 두고 뒤쪽을 다시 매긴다).
 pub(crate) fn positions(
     existing: &[(&str, &str)],
     wanted: &[&str],
 ) -> talkloft_store::Result<Vec<String>> {
-    let current: Vec<Option<&str>> = wanted
+    let current: Vec<Option<(&str, &str)>> = wanted
         .iter()
         .map(|key| {
             existing
                 .iter()
                 .find(|(k, _)| k == key)
-                .map(|(_, position)| *position)
+                .map(|(k, position)| (*position, *k))
         })
         .collect();
     let keep = longest_increasing(&current);
@@ -255,9 +260,9 @@ pub(crate) fn positions(
     let mut out: Vec<Option<String>> = current
         .iter()
         .enumerate()
-        .map(|(i, position)| {
+        .map(|(i, slot)| {
             keep.contains(&i)
-                .then(|| position.expect("남기는 항목은 지금 자리가 있다").to_owned())
+                .then(|| slot.expect("남기는 항목은 지금 자리가 있다").0.to_owned())
         })
         .collect();
     let mut start = 0;
@@ -266,10 +271,16 @@ pub(crate) fn positions(
             start += 1;
             continue;
         }
-        let end = (start..out.len())
+        let mut end = (start..out.len())
             .find(|&i| out[i].is_some())
             .unwrap_or(out.len());
         let before = start.checked_sub(1).and_then(|i| out[i].clone());
+        // 두 이웃의 값이 같으면 그 사이에 넣을 값이 없다. 뒤 이웃부터 같은 값이 이어지는 구간까지 함께 새로 매긴다.
+        if let Some(b) = &before {
+            while end < out.len() && out[end].as_ref().is_none_or(|p| p == b) {
+                end += 1;
+            }
+        }
         let after = out.get(end).cloned().flatten();
         let fresh = positions_between(before.as_deref(), after.as_deref(), end - start)?;
         for (slot, position) in out[start..end].iter_mut().zip(fresh) {
@@ -284,7 +295,7 @@ pub(crate) fn positions(
 }
 
 /// 값이 있는 칸 중 값이 엄격히 오르는 가장 긴 부분열의 색인. 같으면 앞의 것을 고른다. 항목 수가 작아 O(n²)이다.
-fn longest_increasing(values: &[Option<&str>]) -> Vec<usize> {
+fn longest_increasing<T: Ord + Copy>(values: &[Option<T>]) -> Vec<usize> {
     let n = values.len();
     let mut length = vec![0usize; n];
     let mut previous = vec![None; n];
@@ -341,18 +352,50 @@ mod tests {
         assert!(got[0].as_str() < "V");
     }
 
+    /// 읽는 순서 `(position, 키)` 가 `wanted` 순서와 같은가.
+    fn reads_in_order(wanted: &[&str], got: &[String]) -> bool {
+        let pairs: Vec<(&str, &str)> = got
+            .iter()
+            .map(String::as_str)
+            .zip(wanted.iter().copied())
+            .collect();
+        pairs.windows(2).all(|w| w[0] < w[1])
+    }
+
     #[test]
-    fn result_is_strictly_increasing_for_any_order() {
-        let existing = [("a", "V"), ("b", "V"), ("c", "W"), ("d", "U")];
+    fn result_reads_in_the_wanted_order_for_any_order() {
+        let existing = [("a", "V"), ("b", "V"), ("c", "W"), ("d", "U"), ("x", "W")];
         for wanted in [
             vec!["d", "c", "b", "a"],
             vec!["a", "b", "c", "d", "e"],
             vec!["e", "a", "f", "d"],
+            vec!["b", "a"],
+            vec!["a", "e", "b"],
+            vec!["a", "e", "b", "c", "f", "x"],
+            vec!["x", "c"],
             vec![],
         ] {
             let got = keys(&existing, &wanted);
             assert_eq!(got.len(), wanted.len());
-            assert!(got.windows(2).all(|w| w[0] < w[1]), "{wanted:?} → {got:?}");
+            assert!(reads_in_order(&wanted, &got), "{wanted:?} → {got:?}");
         }
+    }
+
+    #[test]
+    fn same_positions_from_sync_are_kept_until_someone_inserts_between_them() {
+        // 동기화로 a·b 가 같은 값이 됐다. 끝에 더하는 쓰기는 둘을 고치지 않는다.
+        let existing = [("a", "V"), ("b", "V")];
+        let got = keys(&existing, &["a", "b", "c"]);
+        assert_eq!(&got[..2], ["V", "V"]);
+        assert!(got[2].as_str() > "V");
+
+        // 둘 사이에 넣으면 같은 값 구간을 새로 매긴다: 앞 이웃은 그대로, 넣은 것과 뒤 이웃은 새 값.
+        let got = keys(&existing, &["a", "n", "b"]);
+        assert_eq!(got[0], "V");
+        assert!("V" < got[1].as_str() && got[1] < got[2], "{got:?}");
+
+        // 같은 값끼리 순서를 바꿔도 읽는 순서가 따라간다.
+        let got = keys(&existing, &["b", "a"]);
+        assert!(reads_in_order(&["b", "a"], &got), "{got:?}");
     }
 }

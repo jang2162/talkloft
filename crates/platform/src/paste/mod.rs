@@ -658,6 +658,11 @@ pub(crate) fn with_enigo<T>(
 ///
 /// Call from a worker thread, not the main thread: on macOS the work is handed to
 /// [`MainThread`] and this waits for the publish to finish.
+/// talkloft: the clipboard's change counter right after a write (macOS `changeCount`, Windows
+/// `GetClipboardSequenceNumber`). Only [`Paster::clear_if_unchanged`] reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClipboardMark(i64);
+
 pub struct Paster {
     main_thread: Arc<dyn MainThread>,
     enigo: EnigoSlot,
@@ -728,6 +733,44 @@ impl Paster {
             {
                 let _ = (&self.main_thread, &self.enigo, permit);
                 Ok(None)
+            }
+        })
+    }
+
+    /// talkloft: like [`Self::copy_to_clipboard`], and returns the clipboard's change mark right
+    /// after writing, for a later [`Self::clear_if_unchanged`]. For secrets the user copies on
+    /// purpose (the sync link code, D-71): they should not stay on the clipboard.
+    pub fn copy_to_clipboard_marked(
+        &self,
+        text: &str,
+        guard: &dyn PasteGuard,
+    ) -> Result<ClipboardMark, PasteError> {
+        transact(&self.gate, guard, |_permit| {
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            {
+                platform::copy_concealed_marked(text, &self.main_thread).map(ClipboardMark)
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            {
+                let _ = (text, &self.main_thread);
+                Err(PasteError::Unsupported)
+            }
+        })
+    }
+
+    /// talkloft: empties the clipboard only if nothing was written since `mark` — a newer copy by
+    /// the user (or anything else) is never touched, the same rule as the paste restore. Takes the
+    /// paste gate, so it waits for a paste in flight and its restore. `true` if it emptied it.
+    pub fn clear_if_unchanged(&self, mark: ClipboardMark) -> Result<bool, PasteError> {
+        transact(&self.gate, &NoGuard, |_permit| {
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            {
+                platform::clear_if_unchanged(mark.0, &self.main_thread)
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            {
+                let _ = (mark, &self.main_thread);
+                Err(PasteError::Unsupported)
             }
         })
     }

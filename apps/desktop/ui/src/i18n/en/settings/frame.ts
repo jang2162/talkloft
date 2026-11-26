@@ -15,6 +15,7 @@ export const frame = {
     stats: "Stats",
     manage: "Manage",
     apiKeys: "API Keys",
+    sync: "Sync",
     transfer: "Import & Export",
     troubleshoot: "Troubleshooting",
   },

@@ -20,6 +20,7 @@ export const errors = {
     settings_unreadable: "Couldn't read the saved settings",
     settingsUnreadableWith: (messages: string) => `Couldn't read the saved settings:\n${messages}`,
     settings_write: "Couldn't save the settings",
+    sync: "Could not sync",
     settings_reset: (detail: string) => `Couldn't recreate the settings from defaults: ${detail}`,
     change_not_found: "That change isn't in the log (only the last 50 are kept)",
     change_unreadable: "Couldn't read the earlier values of that change",
@@ -68,6 +69,7 @@ export const errors = {
     model_failed: (problem: string) => `The speech recognition model can't be used: ${problem}`,
     vad_model_missing:
       "Can't record without the speech detection model (Silero VAD). Set vad.backend to earshot in the settings, or point TALKLOFT_SILERO_MODEL at the model file",
+    sync_trouble: (problem: string) => `Sync keeps failing: ${problem}`,
     hotkey_failed: (keys: string, action: string, reason: string) => `Couldn't register shortcut ${keys} (${action}). ${reason}`,
     previewTab: "Preview Tab",
     hotkeyStart: {

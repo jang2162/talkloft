@@ -36,7 +36,7 @@ export function useReadiness(): Readiness | null {
   return readiness;
 }
 
-/** 준비 상태의 할 일 목록. 누르면 그 안내 단계로 간다. */
+/** 준비 상태의 할 일 목록. 누르면 그 안내 단계(동기화 할 일은 「동기화」 화면)로 간다. */
 export function ReadinessList({ readiness }: { readiness: Readiness | null }) {
   if (!readiness) return <Loading label={t().common.readinessChecking} />;
   if (readiness.ready) return <p className="callout tone-ok">{t().common.readyToDictate}</p>;
@@ -44,7 +44,7 @@ export function ReadinessList({ readiness }: { readiness: Readiness | null }) {
     <ul className="todos">
       {readiness.todos.map((todo, i) => (
         <li key={i}>
-          <a href={hrefOf(onboardingRoute(todo.step))}>{todoText(todo.item)}</a>
+          <a href={hrefOf(todo.route ?? onboardingRoute(todo.step))}>{todoText(todo.item)}</a>
         </li>
       ))}
     </ul>

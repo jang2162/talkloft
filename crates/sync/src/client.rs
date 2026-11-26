@@ -9,12 +9,12 @@ use talkloft_store::{
     SyncRowState, SyncScopeState, UnixMillis,
 };
 use talkloft_sync_proto::{
-    MAX_ROWS_PER_REQUEST, PROTOCOL_VERSION, PullRequest, PushRequest, PushRow, Seq,
+    MAX_ROWS_PER_REQUEST, PROTOCOL_VERSION, PullRequest, PulledRow, PushRequest, PushRow, Seq,
 };
 
 use crate::envelope::{OpenError, Opened, open, seal};
 use crate::key::SubKeys;
-use crate::merge::{Merge, merge};
+use crate::merge::{Merge, merge, same_content};
 use crate::platform::{Clock, RandomSource, RandomUnavailable};
 use crate::scope::Scope;
 use crate::transport::{Transport, TransportError};
@@ -99,6 +99,8 @@ pub struct PullReport {
     pub held: BTreeMap<Scope, HoldReason>,
     /// 꺼진 몫·모르는 컬렉션·동기화하지 않는 문서라 건너뛴 봉투 수.
     pub skipped: usize,
+    /// 서버의 `last_seq` 가 이 기기가 받은 순번보다 작았다(되감긴 서버). 이 기기의 동기화 상태를 비우고 처음부터 받았다.
+    pub rewound: bool,
 }
 
 /// 푸시 한 번의 결과.
@@ -107,6 +109,9 @@ pub struct PushReport {
     pub sent: usize,
     pub accepted: usize,
     pub rejected: usize,
+    /// 거절된 행의 서버 순번이 이 기기가 기억하는 것보다 작거나 없었다(되감긴 서버). 이 기기의 동기화 상태를 비웠다 —
+    /// 다음 풀이 처음부터 받고 다음 푸시가 모두 다시 올린다.
+    pub rewound: bool,
 }
 
 /// [`SyncClient::sync_now`] 의 결과.
@@ -116,6 +121,44 @@ pub struct SyncReport {
     pub pushes: Vec<PushReport>,
     /// 거절이 [`MAX_REJECTED_PUSHES`] 번 이어져 멈췄다.
     pub gave_up: bool,
+}
+
+impl SyncReport {
+    /// 이번 동기화에서 되감긴 서버를 알아보고 처음부터 다시 받았다.
+    pub fn rewound(&self) -> bool {
+        self.pulls.iter().any(|p| p.rewound) || self.pushes.iter().any(|p| p.rewound)
+    }
+}
+
+/// 첫 동기화(연결 흐름 ④)에서 이 기기의 값과 서버의 값을 어떻게 만나게 하는가(D-71 「첫 동기화가 기기의 기존 값과
+/// 만날 때」).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FirstSync {
+    /// 합친다(같은 키는 나중 값). 평소의 동기화와 같다. 기본이다.
+    #[default]
+    Merge,
+    /// 서버 값으로 바꾼다. 서버에 없는 이 기기의 항목은 지운다(바꾸기 전 값은 변경 기록 `sync` 에 남는다).
+    Replace,
+}
+
+/// 첫 동기화를 고르기 전에 보이는 수(몫마다). 서버의 지금 행을 받아 이 기기의 행과 견줘 센다 — 아무것도 쓰지 않는다.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FirstSyncPreview {
+    /// 서버에 있는 행 수(톰스톤 빼고, 켜진 몫).
+    pub server_rows: usize,
+    pub merge: BTreeMap<Scope, FirstSyncCounts>,
+    pub replace: BTreeMap<Scope, FirstSyncCounts>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FirstSyncCounts {
+    /// 이 기기의 값이 서버 값으로 바뀌거나 서버에서 새로 들어오는 항목.
+    pub from_server: usize,
+    /// 이 기기의 값이 남아 서버로 올라가는 항목.
+    pub kept_local: usize,
+    /// 이 기기에서 지워지는 항목(바꾸기만).
+    pub removed_local: usize,
 }
 
 /// 한 기기의 동기화 클라이언트. 동기화 키의 하위 키와 이 기기 ID 를 들고 있다. 계정·서버는 설정 DB 의
@@ -144,12 +187,44 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
         transport: &mut T,
         gate: &mut impl ApplyGate,
     ) -> Result<SyncReport, SyncError> {
+        self.sync_with(store, transport, gate, FirstSync::Merge)
+            .await
+    }
+
+    /// 첫 동기화(연결 흐름 ④). [`FirstSync::Merge`] 면 [`sync_now`](Self::sync_now) 와 같다. [`FirstSync::Replace`]
+    /// 면 첫 풀이 서버 판을 비교 없이 얹고 서버에 없는 이 기기의 항목을 지운다.
+    pub async fn sync_first<T: Transport>(
+        &mut self,
+        store: &mut SettingsStore,
+        transport: &mut T,
+        gate: &mut impl ApplyGate,
+        mode: FirstSync,
+    ) -> Result<SyncReport, SyncError> {
+        self.sync_with(store, transport, gate, mode).await
+    }
+
+    async fn sync_with<T: Transport>(
+        &mut self,
+        store: &mut SettingsStore,
+        transport: &mut T,
+        gate: &mut impl ApplyGate,
+        mode: FirstSync,
+    ) -> Result<SyncReport, SyncError> {
         let mut report = SyncReport::default();
-        report.pulls.push(self.pull(store, transport, gate).await?);
+        let first = self.pull_with(store, transport, gate, mode).await?;
+        // 되감긴 서버를 알아보고 처음부터 다시 받는 것은 한 번의 동기화에 한 번이다. 두 번째는 보통 거절로 센다 —
+        // 되감김을 알리는 서버가 거짓을 이어 가도 끝난다.
+        let mut rewound = first.rewound;
+        report.pulls.push(first);
         let mut rejections = 0;
         loop {
             let push = self.push(store, transport).await?;
             report.pushes.push(push);
+            if push.rewound && !rewound {
+                rewound = true;
+                report.pulls.push(self.pull(store, transport, gate).await?);
+                continue;
+            }
             if push.rejected == 0 {
                 break;
             }
@@ -163,50 +238,113 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
         Ok(report)
     }
 
+    /// 서버의 지금 행을 받아 첫 동기화의 두 방식이 이 기기에서 무엇을 바꾸는지 센다. 아무것도 쓰지 않는다.
+    pub async fn preview_first<T: Transport>(
+        &mut self,
+        // `&mut` 인 것은 퓨처가 스레드를 건너 갈 수 있게다(`SettingsStore` 는 `Sync` 가 아니다). 쓰지는 않는다.
+        store: &mut SettingsStore,
+        transport: &mut T,
+    ) -> Result<FirstSyncPreview, SyncError> {
+        let connection = store.sync_connection()?.ok_or(SyncError::NotConnected)?;
+        let (pulled, _) = fetch_since(transport, 0).await?;
+        let states = scope_states(store)?;
+        let mut preview = FirstSyncPreview::default();
+        let mut remote: HashMap<(SettingsTable, String), SettingsRow> = HashMap::new();
+        for pulled in pulled {
+            if let Ok(Opened::Row(row)) = open(&self.keys, &connection.account_id, &pulled.envelope)
+                && Scope::of(row.table, &row.key).is_some_and(|scope| states.enabled(scope))
+            {
+                remote.insert((row.table, row.key.clone()), row);
+            }
+        }
+        preview.server_rows = remote.values().filter(|r| r.deleted_at.is_none()).count();
+        for scope in Scope::ALL.into_iter().filter(|s| states.enabled(*s)) {
+            let merge_counts = preview.merge.entry(scope).or_default();
+            let replace_counts = preview.replace.entry(scope).or_default();
+            let mut seen = Vec::new();
+            for table in scope.tables() {
+                for local in store.rows(*table)? {
+                    if Scope::of(*table, &local.key) != Some(scope) {
+                        continue;
+                    }
+                    let key = (*table, local.key.clone());
+                    let live = local.deleted_at.is_none();
+                    match remote.get(&key) {
+                        None => {
+                            if live {
+                                merge_counts.kept_local += 1;
+                                replace_counts.removed_local += 1;
+                            }
+                        }
+                        Some(r) => {
+                            let differs = !same_content(&local, r);
+                            if differs {
+                                replace_counts.from_server += 1;
+                                match merge(Some(&local), None, r) {
+                                    Merge::TakeRemote { .. } => merge_counts.from_server += 1,
+                                    Merge::KeepLocal => merge_counts.kept_local += 1,
+                                    Merge::Same => {}
+                                }
+                            }
+                        }
+                    }
+                    seen.push(key);
+                }
+            }
+            for (key, row) in &remote {
+                if Scope::of(key.0, &key.1) == Some(scope)
+                    && row.deleted_at.is_none()
+                    && !seen.contains(key)
+                {
+                    merge_counts.from_server += 1;
+                    replace_counts.from_server += 1;
+                }
+            }
+        }
+        Ok(preview)
+    }
+
     /// 마지막으로 받은 순번 뒤의 봉투를 모두 받아 합친다. 몫마다 한 트랜잭션이고, 검증에 실패한 몫은 되돌리고
     /// 보류한다. 받은 순번은 보류된 몫의 가장 이른 행 앞까지만 올린다 — 다음 풀이 그 행들을 다시 받아 얹어 본다.
+    ///
+    /// 서버의 `last_seq` 가 이 기기가 받은 순번보다 작으면(되감긴 서버) 이 기기의 동기화 상태를 비우고 처음부터 받는다.
     pub async fn pull<T: Transport>(
         &mut self,
         store: &mut SettingsStore,
         transport: &mut T,
         gate: &mut impl ApplyGate,
     ) -> Result<PullReport, SyncError> {
+        self.pull_with(store, transport, gate, FirstSync::Merge)
+            .await
+    }
+
+    async fn pull_with<T: Transport>(
+        &mut self,
+        store: &mut SettingsStore,
+        transport: &mut T,
+        gate: &mut impl ApplyGate,
+        mode: FirstSync,
+    ) -> Result<PullReport, SyncError> {
         let connection = store.sync_connection()?.ok_or(SyncError::NotConnected)?;
         let mut report = PullReport::default();
 
-        let mut since = connection.pull_seq;
-        let mut pulled = Vec::new();
-        loop {
-            let page = transport
-                .pull(PullRequest {
-                    protocol: PROTOCOL_VERSION,
-                    since,
-                    limit: MAX_ROWS_PER_REQUEST,
-                })
-                .await?;
-            check_protocol(page.protocol)?;
-            // 서버는 순번을 늘 늘려 준다. 늘지 않는 쪽을 받아들이면 쪽 나누기가 틀린 서버 하나로 풀이 끝나지 않고
-            // 메모리를 먹는다(클라이언트에는 끊을 타이머가 없다).
-            let mut previous = since;
-            for row in &page.rows {
-                if row.seq <= previous {
-                    return Err(TransportError::Server(format!(
-                        "pull page is not in increasing sequence order after {since}"
-                    ))
-                    .into());
-                }
-                previous = row.seq;
-            }
-            let Some(last) = page.rows.last().map(|r| r.seq) else {
-                break;
-            };
-            since = last;
-            pulled.extend(page.rows);
-            if !page.has_more {
-                break;
-            }
+        let (mut pulled, last_seq) = fetch_since(transport, connection.pull_seq).await?;
+        if last_seq < connection.pull_seq {
+            // 서버가 옛 사본으로 돌아갔다. 이 기기가 기억하는 순번이 서버에 없거나 다른 행의 것이다.
+            store.write_at(self.device_id, self.clock.now(), |w| {
+                w.reset_sync_progress(self.clock.now())
+            })?;
+            report.rewound = true;
+            pulled = fetch_since(transport, 0).await?.0;
         }
-        let top = since;
+        let top = pulled.last().map_or(
+            if report.rewound {
+                0
+            } else {
+                connection.pull_seq
+            },
+            |r| r.seq,
+        );
         report.received = pulled.len();
 
         let states = scope_states(store)?;
@@ -257,11 +395,20 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
 
         let sync_rows = sync_row_map(store)?;
         let now = self.clock.now();
+        if mode == FirstSync::Replace {
+            // 바꾸기는 서버에 행이 하나도 없는 몫도 본다 — 서버에 없는 이 기기의 항목을 지운다.
+            for scope in Scope::ALL {
+                if states.enabled(scope) {
+                    rows.entry(scope).or_default();
+                    first_seq.entry(scope).or_insert(1);
+                }
+            }
+        }
         for (scope, scope_rows) in &rows {
             if held.contains_key(scope) {
                 continue;
             }
-            match self.apply(store, *scope, scope_rows, &sync_rows, gate, now)? {
+            match self.apply(store, *scope, scope_rows, &sync_rows, gate, now, mode)? {
                 Ok((applied, overwritten)) => {
                     if applied > 0 {
                         report.applied.insert(*scope, applied);
@@ -314,6 +461,7 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
     }
 
     /// 한 몫의 받은 행을 한 트랜잭션으로 얹는다. 바깥 `Err` 는 저장소 오류, 안쪽 `Err` 는 보류 사유다.
+    #[allow(clippy::too_many_arguments)]
     fn apply(
         &self,
         store: &mut SettingsStore,
@@ -322,6 +470,7 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
         sync_rows: &HashMap<(SettingsTable, String), SyncRowState>,
         gate: &mut impl ApplyGate,
         now: UnixMillis,
+        mode: FirstSync,
     ) -> Result<Result<(usize, usize), HoldReason>, SyncError> {
         enum Fail {
             Store(talkloft_store::Error),
@@ -348,7 +497,17 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                 let synced = sync_rows
                     .get(&(row.table, row.key.clone()))
                     .map(|s| s.synced);
-                if let Merge::TakeRemote { overwrote_local } = merge(local.as_ref(), synced, row) {
+                let take = match mode {
+                    FirstSync::Merge => match merge(local.as_ref(), synced, row) {
+                        Merge::TakeRemote { overwrote_local } => Some(overwrote_local),
+                        Merge::KeepLocal | Merge::Same => None,
+                    },
+                    // 서버 값으로 바꾼다: 판을 견주지 않고 서버 판을 얹는다. 이 기기의 값은 변경 기록에 남는다.
+                    FirstSync::Replace => (local.as_ref().map(SettingsRow::stamp)
+                        != Some(row.stamp()))
+                    .then_some(false),
+                };
+                if let Some(overwrote_local) = take {
                     w.put_received(row)?;
                     overwritten += usize::from(overwrote_local);
                     change.rows.push(ChangedRow {
@@ -362,6 +521,30 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                     server_seq: *seq,
                     synced: row.stamp(),
                 })?;
+            }
+            if mode == FirstSync::Replace {
+                // 서버에 없는 이 기기의 항목을 지운다. 이 기기의 쓰기라 이 기기 시각의 톰스톤이 되고 다음 푸시가 올린다.
+                for table in scope.tables() {
+                    for local in w.rows(*table)? {
+                        let on_server = rows
+                            .iter()
+                            .any(|(_, r)| r.table == *table && r.key == local.key);
+                        if on_server
+                            || local.deleted_at.is_some()
+                            || Scope::of(*table, &local.key) != Some(scope)
+                        {
+                            continue;
+                        }
+                        delete_local(w, *table, &local.key)?;
+                        let after = w
+                            .row(*table, &local.key)?
+                            .expect("a deleted row stays as a tombstone");
+                        change.rows.push(ChangedRow {
+                            before: Some(local),
+                            after,
+                        });
+                    }
+                }
             }
             gate.check(&change, w)
                 .map_err(|message| Fail::Hold(HoldReason::Rejected { message }))?;
@@ -385,31 +568,43 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
         let dirty = pending(store)?;
         let mut report = PushReport::default();
         for chunk in dirty.chunks(MAX_ROWS_PER_REQUEST as usize) {
-            let mut sent: HashMap<String, &SettingsRow> = HashMap::new();
+            // 행 이름 → (보낸 행, 보낼 때의 `base_seq`).
+            let mut sent: HashMap<String, (&SettingsRow, Option<Seq>)> = HashMap::new();
             let mut request = PushRequest {
                 protocol: PROTOCOL_VERSION,
                 rows: Vec::with_capacity(chunk.len()),
             };
             for (row, state) in chunk {
                 let envelope = seal(&self.keys, &connection.account_id, row, &mut self.rng)?;
-                sent.insert(envelope.row_id.clone(), row);
-                request.rows.push(PushRow {
-                    base_seq: state.as_ref().map(|s| s.server_seq),
-                    envelope,
-                });
+                let base_seq = state.as_ref().map(|s| s.server_seq);
+                sent.insert(envelope.row_id.clone(), (row, base_seq));
+                request.rows.push(PushRow { base_seq, envelope });
             }
             report.sent += request.rows.len();
             let response = transport.push(request).await?;
             check_protocol(response.protocol)?;
             report.accepted += response.accepted.len();
             report.rejected += response.rejected.len();
+            // 거절된 행의 서버 순번이 이 기기가 그 행에 기억하는 순번보다 작거나 없으면 서버가 되감긴 것이다. 정직한
+            // 서버의 순번은 늘기만 한다.
+            let rewound = response.rejected.iter().any(|rejected| {
+                let Some(&(_, Some(base))) = sent.get(&rejected.row_id) else {
+                    return false;
+                };
+                rejected.current_seq.is_none_or(|current| current < base)
+            });
             store.write_at(
                 self.device_id,
                 self.clock.now(),
                 |w| -> Result<(), SyncError> {
+                    if rewound {
+                        // 받은 행의 순번도 되감기 뒤의 것이라 그대로 적지 않는다. 처음부터 다시 받고 올린다.
+                        w.reset_sync_progress(self.clock.now())?;
+                        return Ok(());
+                    }
                     for accepted in &response.accepted {
                         // 보내지 않은 행 이름은 무시한다(서버 오류). 받은 것으로 적으면 그 행의 변경을 잃는다.
-                        let Some(row) = sent.get(&accepted.row_id) else {
+                        let Some(&(row, _)) = sent.get(&accepted.row_id) else {
                             continue;
                         };
                         w.set_sync_row(&SyncRowState {
@@ -422,8 +617,69 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                     Ok(())
                 },
             )?;
+            if rewound {
+                report.rewound = true;
+                break;
+            }
         }
         Ok(report)
+    }
+}
+
+/// `since` 뒤의 봉투를 쪽마다 모두 받는다. 둘째 값은 첫 쪽이 알린 서버의 `last_seq` 다.
+async fn fetch_since<T: Transport>(
+    transport: &mut T,
+    since: Seq,
+) -> Result<(Vec<PulledRow>, Seq), SyncError> {
+    let start = since;
+    let mut since = since;
+    let mut pulled = Vec::new();
+    let mut last_seq = None;
+    loop {
+        let page = transport
+            .pull(PullRequest {
+                protocol: PROTOCOL_VERSION,
+                since,
+                limit: MAX_ROWS_PER_REQUEST,
+            })
+            .await?;
+        check_protocol(page.protocol)?;
+        last_seq.get_or_insert(page.last_seq);
+        // 서버는 순번을 늘 늘려 준다. 늘지 않는 쪽을 받아들이면 쪽 나누기가 틀린 서버 하나로 풀이 끝나지 않고
+        // 메모리를 먹는다(클라이언트에는 끊을 타이머가 없다).
+        let mut previous = since;
+        for row in &page.rows {
+            if row.seq <= previous {
+                return Err(TransportError::Server(format!(
+                    "pull page is not in increasing sequence order after {start}"
+                ))
+                .into());
+            }
+            previous = row.seq;
+        }
+        let Some(last) = page.rows.last().map(|r| r.seq) else {
+            break;
+        };
+        since = last;
+        pulled.extend(page.rows);
+        if !page.has_more {
+            break;
+        }
+    }
+    Ok((pulled, last_seq.unwrap_or(0)))
+}
+
+/// 이 기기의 항목·문서 하나를 지운다(톰스톤, 첫 동기화의 바꾸기).
+fn delete_local(
+    w: &SettingsWrite<'_>,
+    table: SettingsTable,
+    key: &str,
+) -> Result<bool, talkloft_store::Error> {
+    match table {
+        SettingsTable::Document => w.delete_document(key),
+        SettingsTable::Profile => w.delete_profile(key),
+        SettingsTable::VocabularyTerm => w.delete_vocabulary_term(key),
+        SettingsTable::Replacement => w.delete_replacement(key),
     }
 }
 

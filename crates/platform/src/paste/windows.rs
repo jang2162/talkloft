@@ -732,6 +732,34 @@ pub(super) fn copy_concealed(
     unsafe { write_concealed(text) }.map_err(PasteError::Clipboard)
 }
 
+/// talkloft: [`copy_concealed`] that returns the clipboard sequence number after writing.
+pub(super) fn copy_concealed_marked(
+    text: &str,
+    _main_thread: &Arc<dyn MainThread>,
+) -> Result<i64, PasteError> {
+    flush_pending();
+    unsafe { write_concealed(text) }.map_err(PasteError::Clipboard)?;
+    Ok(i64::from(unsafe { GetClipboardSequenceNumber() }))
+}
+
+/// talkloft: empties the clipboard if its sequence number is still `mark` (nothing newer).
+pub(super) fn clear_if_unchanged(
+    mark: i64,
+    _main_thread: &Arc<dyn MainThread>,
+) -> Result<bool, PasteError> {
+    unsafe {
+        if i64::from(GetClipboardSequenceNumber()) != mark {
+            return Ok(false);
+        }
+        OpenClipboard(None)
+            .map_err(|e| PasteError::Clipboard(format!("OpenClipboard failed: {e}")))?;
+        let emptied = EmptyClipboard()
+            .map_err(|e| PasteError::Clipboard(format!("EmptyClipboard failed: {e}")));
+        let _ = CloseClipboard();
+        emptied.map(|()| true)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

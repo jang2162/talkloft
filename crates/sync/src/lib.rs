@@ -11,6 +11,7 @@ mod client;
 pub mod envelope;
 mod http;
 pub mod key;
+mod link;
 mod memory;
 pub mod merge;
 mod platform;
@@ -22,16 +23,22 @@ mod wire;
 mod tests;
 
 pub use client::{
-    AcceptAll, ApplyGate, ChangedRow, HoldReason, MAX_REJECTED_PUSHES, PullReport, PushReport,
-    ScopeChange, SyncClient, SyncError, SyncReport, connect, disconnect, pending,
-    set_scope_enabled,
+    AcceptAll, ApplyGate, ChangedRow, FirstSync, FirstSyncCounts, FirstSyncPreview, HoldReason,
+    MAX_REJECTED_PUSHES, PullReport, PushReport, ScopeChange, SyncClient, SyncError, SyncReport,
+    connect, disconnect, pending, set_scope_enabled,
 };
 pub use http::{HttpTransport, parse_invite_link};
 pub use key::{
     MIN_PASSPHRASE_CHARS, RecoveryError, RecoveryParams, SubKeys, SyncKey, unwrap_key, wrap_key,
     wrap_key_with,
 };
-pub use memory::{MemoryServer, MemoryTransport};
+pub use link::{
+    LINK_CODE_SCHEME, LINK_CODE_VERSION, LinkCode, LinkCodeError, ServerUrlError, check_server_url,
+};
+pub use memory::{MemoryServer, MemorySnapshot, MemoryTransport};
 pub use platform::{Clock, OsRandom, RandomSource, RandomUnavailable, SystemClock};
 pub use scope::Scope;
 pub use transport::{Transport, TransportError};
+
+/// 와이어 타입. 호스트가 sync-proto 를 따로 의존하지 않고 쓴다.
+pub use talkloft_sync_proto as proto;

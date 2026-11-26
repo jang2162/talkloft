@@ -44,6 +44,12 @@ pub fn log_activation_policy() {}
 ///
 /// 사람이 연 창(트레이·`fix_last`)이라 포커스를 가져온다. 녹음 알약과 달리 여기서는 그것이 맞다.
 pub fn open_main(app: &AppHandle, route: &str) {
+    // 설정 창을 열 때 한 번 동기화한다(D-71 「언제 도는가」). 연결하지 않았으면 서버에 묻지 않는다.
+    if let Some(shell) = app.try_state::<super::Shell>()
+        && let Ok(services) = shell.services()
+    {
+        services.request_sync();
+    }
     if let Some(window) = app.get_webview_window(MAIN) {
         let _ = window.unminimize();
         let _ = window.show();
@@ -53,6 +59,14 @@ pub fn open_main(app: &AppHandle, route: &str) {
         }
         .emit_to(app, MAIN);
         return;
+    }
+    // 창을 새로 만들면 그 안의 연결 흐름(화면 상태)은 없다. 닫힌 창에 남은 「④ 기다림」을 풀어 타이머를 다시 켠다.
+    if let Some(shell) = app.try_state::<super::Shell>()
+        && let Ok(services) = shell.services()
+    {
+        services
+            .sync_first_pending
+            .store(false, std::sync::atomic::Ordering::SeqCst);
     }
     let url = WebviewUrl::App(format!("index.html#{route}").into());
     let built = WebviewWindowBuilder::new(app, MAIN, url)

@@ -1,0 +1,549 @@
+//! 설정 창 「동기화」 화면(D-71 「데스크톱에서 보이는 것」)과 언제 돌릴지(D-71 「언제 도는가」)의 앱 몫.
+//!
+//! 동기화 자체(검증·보류·변경 기록 `sync`, 키·토큰 읽기)는 host 의 [`SyncDriver`]가 하고, 여기는 그것을 화면 값으로 바꾸고
+//! 타이머([`talkloft_runtime::sync_schedule`])를 돌린다. 연결 코드와 QR 에는 동기화 키가 들어 있어 로그에 남기지 않고,
+//! 화면에 보일 때만 만든다.
+
+use std::sync::Arc;
+
+use secrecy::SecretString;
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use talkloft_runtime::sync::{
+    FirstSync, FirstSyncCounts, FirstSyncPreview, HoldReason, LINK_CODE_SCHEME, Scope, SyncDriver,
+    SyncOutcome, SyncProblem, SyncStatus,
+};
+use talkloft_runtime::sync_schedule::SyncTrigger;
+use tauri::State;
+use tauri_specta::Event;
+
+use crate::commands::{CommandError, CommandResult as Result, blocking, services};
+use crate::shell::{Services, Shell, lock};
+
+// ---- 화면 값 ----
+
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct SyncView {
+    /// 연결하지 않았으면 `None`(「서버에 연결」 카드).
+    pub connection: Option<SyncConnectionView>,
+    /// 마지막으로 서버에서 받은 때(유닉스 밀리초).
+    pub last_synced_at: Option<f64>,
+    /// 올리지 못한 변경 수.
+    pub pending: u32,
+    pub scopes: Vec<SyncScopeView>,
+    /// 이번 실행의 마지막 동기화 오류. 이어지는 동안 `since` 는 처음 난 때다.
+    pub last_error: Option<SyncErrorView>,
+    /// 이 기기의 올리지 못한 변경이 다른 기기의 더 나중 값에 진 수(이번 실행, 몫마다).
+    pub overwritten: Vec<SyncScopeCount>,
+    pub running: bool,
+    /// 홈·트레이 할 일로 보이는 오류다.
+    pub needs_attention: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SyncConnectionView {
+    pub server_url: String,
+    pub device_id: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncScope {
+    Profiles,
+    Dictionary,
+    Prompts,
+}
+
+impl SyncScope {
+    fn of(name: &str) -> Option<Self> {
+        match Scope::from_name(name)? {
+            Scope::Profiles => Some(Self::Profiles),
+            Scope::Dictionary => Some(Self::Dictionary),
+            Scope::Prompts => Some(Self::Prompts),
+        }
+    }
+
+    fn scope(self) -> Scope {
+        match self {
+            Self::Profiles => Scope::Profiles,
+            Self::Dictionary => Scope::Dictionary,
+            Self::Prompts => Scope::Prompts,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SyncScopeView {
+    pub scope: SyncScope,
+    pub enabled: bool,
+    pub held: Option<HeldView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SyncScopeCount {
+    pub scope: SyncScope,
+    pub count: u32,
+}
+
+/// 보류 사유(sync.md 「보류」). `rejected` 의 `messages` 는 이 기기 검증의 진단 줄(몫·키 경로와 사유, 값은 없음)이다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HeldView {
+    NewerSchema { found: u32, supported: u32 },
+    KeyVersion,
+    Unreadable,
+    Rejected { messages: Vec<String> },
+}
+
+impl From<&HoldReason> for HeldView {
+    fn from(reason: &HoldReason) -> Self {
+        match reason {
+            HoldReason::NewerSchema { found, supported } => Self::NewerSchema {
+                found: *found,
+                supported: *supported,
+            },
+            HoldReason::KeyVersion { .. } => Self::KeyVersion,
+            HoldReason::Unreadable => Self::Unreadable,
+            HoldReason::Rejected { message } => Self::Rejected {
+                messages: message.lines().map(str::to_owned).collect(),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct SyncErrorView {
+    /// [`SyncProblem::kind`]: 화면이 문구를 고른다.
+    pub problem: String,
+    pub since: f64,
+}
+
+fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+pub fn view_of(status: &SyncStatus) -> SyncView {
+    SyncView {
+        connection: status.connection.as_ref().map(|c| SyncConnectionView {
+            server_url: c.server_url.clone(),
+            device_id: c.device_id.clone(),
+        }),
+        last_synced_at: status.last_synced_at.map(|t| t as f64),
+        pending: count(status.pending),
+        scopes: status
+            .scopes
+            .iter()
+            .filter_map(|s| {
+                Some(SyncScopeView {
+                    scope: SyncScope::of(&s.scope)?,
+                    enabled: s.enabled,
+                    held: s.held.as_ref().map(HeldView::from),
+                })
+            })
+            .collect(),
+        last_error: status.last_error.as_ref().map(|e| SyncErrorView {
+            problem: e.kind.clone(),
+            since: e.since as f64,
+        }),
+        overwritten: scope_counts(status.overwritten.iter()),
+        running: status.running,
+        needs_attention: status.needs_attention,
+    }
+}
+
+fn scope_counts<'a>(counts: impl Iterator<Item = (&'a String, &'a usize)>) -> Vec<SyncScopeCount> {
+    counts
+        .filter(|(_, n)| **n > 0)
+        .filter_map(|(name, n)| {
+            Some(SyncScopeCount {
+                scope: SyncScope::of(name)?,
+                count: count(*n),
+            })
+        })
+        .collect()
+}
+
+/// 「지금 동기화」 한 번의 결과와 그 뒤 상태.
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct SyncRunView {
+    pub applied: Vec<SyncScopeCount>,
+    pub overwritten: Vec<SyncScopeCount>,
+    pub held: Vec<SyncScope>,
+    pub rewound: bool,
+    pub gave_up: bool,
+    pub status: SyncView,
+}
+
+fn run_view(outcome: &SyncOutcome, status: SyncView) -> SyncRunView {
+    SyncRunView {
+        applied: scope_counts(outcome.applied.iter()),
+        overwritten: scope_counts(outcome.overwritten.iter()),
+        held: outcome
+            .held
+            .keys()
+            .filter_map(|s| SyncScope::of(s))
+            .collect(),
+        rewound: outcome.rewound,
+        gave_up: outcome.gave_up,
+        status,
+    }
+}
+
+/// 첫 동기화 고르기(연결 흐름 ④ 앞)의 수.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct FirstSyncView {
+    /// 서버에 이미 있는 항목 수. 0 이면 고를 것이 없다(첫 기기) — 화면은 합치기로 바로 간다.
+    pub server_rows: u32,
+    pub merge: Vec<FirstSyncScopeView>,
+    pub replace: Vec<FirstSyncScopeView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct FirstSyncScopeView {
+    pub scope: SyncScope,
+    pub from_server: u32,
+    pub kept_local: u32,
+    pub removed_local: u32,
+}
+
+fn first_view(preview: &FirstSyncPreview) -> FirstSyncView {
+    let scopes = |map: &std::collections::BTreeMap<Scope, FirstSyncCounts>| {
+        map.iter()
+            .filter_map(|(scope, c)| {
+                Some(FirstSyncScopeView {
+                    scope: SyncScope::of(scope.name())?,
+                    from_server: count(c.from_server),
+                    kept_local: count(c.kept_local),
+                    removed_local: count(c.removed_local),
+                })
+            })
+            .collect()
+    };
+    FirstSyncView {
+        server_rows: count(preview.server_rows),
+        merge: scopes(&preview.merge),
+        replace: scopes(&preview.replace),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum FirstSyncMode {
+    Merge,
+    Replace,
+}
+
+/// 「새 기기 연결」: 연결 코드 글자와 같은 내용의 QR. 이 창에만 보이고 로그·설정 DB 에 남지 않는다.
+#[derive(Clone, PartialEq, Serialize, Type)]
+pub struct LinkCodeView {
+    pub text: String,
+    /// QR 모듈 수(한 변). 화면은 `0 0 size size` 상자에 `path` 를 그린다.
+    pub size: u32,
+    /// 어두운 모듈 하나마다 `M x y h1v1h-1z` 인 SVG 경로.
+    pub path: String,
+    pub expires_at: f64,
+}
+
+impl std::fmt::Debug for LinkCodeView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LinkCodeView")
+            .field("size", &self.size)
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
+}
+
+/// QR 의 어두운 모듈을 SVG 경로 하나로. 오류 정정은 중간(M) — 화면에서 읽는 것이라 인쇄 손상은 없고, 키·주소가 길어
+/// 높은 단계는 모듈만 늘린다.
+pub fn qr_path(text: &str) -> Option<(u32, String)> {
+    let qr = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).ok()?;
+    let size = qr.size();
+    let mut path = String::new();
+    for y in 0..size {
+        for x in 0..size {
+            if qr.get_module(x, y) {
+                path.push_str(&format!("M{x} {y}h1v1h-1z"));
+            }
+        }
+    }
+    Some((u32::try_from(size).ok()?, path))
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct SyncDeviceView {
+    pub device_id: String,
+    pub name: String,
+    pub connected_at: f64,
+    pub last_seen_at: f64,
+    pub this_device: bool,
+}
+
+/// 동기화 상태가 바뀌었다(한 번 돌았다, 연결했다·끊었다). 「동기화」 화면과 홈이 상태를 다시 읽는다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type, Event)]
+pub struct SyncChanged;
+
+// ---- 앱 쪽 구동 ----
+
+fn driver(services: &Services) -> Result<&SyncDriver> {
+    services.runtime.host().sync().ok_or(CommandError::Internal)
+}
+
+pub(crate) fn problem(problem: SyncProblem) -> CommandError {
+    tracing::warn!(kind = problem.kind(), "sync command failed");
+    CommandError::Sync {
+        problem: problem.kind().to_owned(),
+    }
+}
+
+impl Services {
+    /// 타이머의 때마다 부른다(앱 시작, 설정 창 열기, 설정 바뀐 5초 뒤, 15분마다). 연결하지 않았으면 서버에 아무것도
+    /// 보내지 않는다. 바뀐 5초 뒤에는 올릴 것이 없으면 묻지 않는다.
+    pub async fn run_sync(self: &Arc<Self>, trigger: SyncTrigger) -> Option<SyncOutcome> {
+        let this = Arc::clone(self);
+        let (connected, pending) = blocking(move || {
+            let driver = this.runtime.host().sync()?;
+            Some((driver.connected(), driver.has_pending()))
+        })
+        .await
+        .ok()
+        .flatten()?;
+        if !connected || (trigger == SyncTrigger::Changed && !pending) {
+            return None;
+        }
+        let outcome = driver(self).ok()?.sync_now().await;
+        self.after_sync(outcome.as_ref().ok()).await;
+        outcome.ok()
+    }
+
+    /// 한 번 돈 뒤: 값이 바뀌었으면 실행 중 설정을 바로 바꾸고(감시 2초를 기다리지 않는다), 할 일을 새로 셈하고, 화면에
+    /// 알린다.
+    async fn after_sync(self: &Arc<Self>, outcome: Option<&SyncOutcome>) {
+        let changed = outcome.is_some_and(SyncOutcome::changed_settings);
+        let this = Arc::clone(self);
+        let _ = blocking(move || {
+            if changed {
+                this.poll_settings();
+            }
+            this.refresh_sync_trouble();
+        })
+        .await;
+        let _ = SyncChanged.emit(&self.app);
+    }
+
+    /// 홈·트레이의 동기화 할 일(오류가 이어질 때만, D-71)을 지금 상태로 다시 정한다.
+    pub fn refresh_sync_trouble(&self) {
+        let trouble = self
+            .runtime
+            .host()
+            .sync()
+            .and_then(|d| d.status().ok())
+            .filter(|s| s.needs_attention)
+            .and_then(|s| s.last_error.map(|e| e.kind));
+        let changed = {
+            let mut slot = lock(&self.sync_trouble);
+            let changed = *slot != trouble;
+            *slot = trouble;
+            changed
+        };
+        if changed {
+            self.refresh_readiness();
+        }
+    }
+}
+
+// ---- 명령 ----
+
+/// 지금 상태. 설정 DB 만 읽고 서버에 묻지 않는다.
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_status(shell: State<'_, Shell>) -> Result<SyncView> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || Ok(view_of(&driver(&services)?.status().map_err(problem)?))).await?
+}
+
+/// 「지금 동기화」.
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_now(shell: State<'_, Shell>) -> Result<SyncRunView> {
+    let services = Arc::clone(services(&shell)?);
+    let outcome = driver(&services)?.sync_now().await;
+    services.after_sync(outcome.as_ref().ok()).await;
+    let outcome = outcome.map_err(problem)?;
+    let status = driver(&services)?.status().map_err(problem)?;
+    Ok(run_view(&outcome, view_of(&status)))
+}
+
+/// 연결 흐름 ①: 초대 링크(`<서버 주소>/invite/<코드>`) 또는 다른 기기의 연결 코드(`talkloft-sync:…`)로 붙는다.
+/// 첫 동기화는 하지 않는다 — 화면이 몫과 복구 암호문구를 고른 뒤 [`sync_first`] 를 부른다.
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_connect(shell: State<'_, Shell>, input: String) -> Result<SyncView> {
+    let services = Arc::clone(services(&shell)?);
+    let driver = driver(&services)?;
+    let trimmed = input.trim();
+    let connected = if trimmed.starts_with(&format!("{LINK_CODE_SCHEME}:")) {
+        driver.connect_code(trimmed).await
+    } else {
+        driver.connect_invite(trimmed).await
+    };
+    connected.map_err(problem)?;
+    let _ = SyncChanged.emit(&services.app);
+    Ok(view_of(&driver.status().map_err(problem)?))
+}
+
+/// 연결 흐름 ④ 앞: 서버의 지금 값과 이 기기의 값을 견준 수.
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_preview_first(shell: State<'_, Shell>) -> Result<FirstSyncView> {
+    let services = Arc::clone(services(&shell)?);
+    let preview = driver(&services)?.preview_first().await.map_err(problem)?;
+    Ok(first_view(&preview))
+}
+
+/// 연결 흐름 ④: 첫 동기화(합치기·서버 값으로 바꾸기).
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_first(shell: State<'_, Shell>, mode: FirstSyncMode) -> Result<SyncRunView> {
+    let services = Arc::clone(services(&shell)?);
+    let mode = match mode {
+        FirstSyncMode::Merge => FirstSync::Merge,
+        FirstSyncMode::Replace => FirstSync::Replace,
+    };
+    let outcome = driver(&services)?.first_sync(mode).await;
+    services.after_sync(outcome.as_ref().ok()).await;
+    let outcome = outcome.map_err(problem)?;
+    let status = driver(&services)?.status().map_err(problem)?;
+    Ok(run_view(&outcome, view_of(&status)))
+}
+
+/// 몫 하나를 켜고 끈다. 켜면 다음 동기화가 그 몫의 서버 값을 처음부터 받는다.
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_set_scope(
+    shell: State<'_, Shell>,
+    scope: SyncScope,
+    enabled: bool,
+) -> Result<SyncView> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let driver = driver(&services)?;
+        driver.set_scope(scope.scope(), enabled).map_err(problem)?;
+        services.request_sync();
+        Ok(view_of(&driver.status().map_err(problem)?))
+    })
+    .await?
+}
+
+/// 연결 흐름 ③·복구 암호문구 바꾸기. 암호문구는 받자마자 감싸고 로그에 넣지 않는다.
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_set_recovery(shell: State<'_, Shell>, passphrase: String) -> Result<()> {
+    let services = Arc::clone(services(&shell)?);
+    let passphrase = SecretString::from(passphrase);
+    driver(&services)?
+        .set_recovery(&passphrase)
+        .await
+        .map_err(problem)
+}
+
+/// 「새 기기 연결」: 연결 토큰(10분, 한 번)을 받아 연결 코드와 QR 을 만든다.
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_link_code(shell: State<'_, Shell>) -> Result<LinkCodeView> {
+    let services = Arc::clone(services(&shell)?);
+    let code = driver(&services)?.link_code().await.map_err(problem)?;
+    let (size, path) = qr_path(&code.text).ok_or(CommandError::Internal)?;
+    Ok(LinkCodeView {
+        text: code.text.to_string(),
+        size,
+        path,
+        expires_at: code.expires_at as f64,
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_devices(shell: State<'_, Shell>) -> Result<Vec<SyncDeviceView>> {
+    let services = Arc::clone(services(&shell)?);
+    let devices = driver(&services)?.devices().await.map_err(problem)?;
+    Ok(devices
+        .into_iter()
+        .map(|d| SyncDeviceView {
+            device_id: d.device_id,
+            name: d.name,
+            connected_at: d.connected_at as f64,
+            last_seen_at: d.last_seen_at as f64,
+            this_device: d.this_device,
+        })
+        .collect())
+}
+
+/// 기기 하나를 해제한다. 해제는 서버 접근만 끊는다(그 기기의 동기화 키와 로컬 값은 남는다).
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_revoke(shell: State<'_, Shell>, device_id: String) -> Result<()> {
+    let services = Arc::clone(services(&shell)?);
+    driver(&services)?.revoke(&device_id).await.map_err(problem)
+}
+
+/// 「연결 끊기」: 이 기기의 동기화 상태와 키를 지운다(로컬 값은 남는다). 서버에서 이 기기를 해제했으면 `true`.
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_disconnect(shell: State<'_, Shell>) -> Result<bool> {
+    let services = Arc::clone(services(&shell)?);
+    let revoked = driver(&services)?.disconnect().await.map_err(problem)?;
+    services.after_sync(None).await;
+    Ok(revoked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qr_path_draws_one_square_per_dark_module() {
+        let (size, path) =
+            qr_path("talkloft-sync:1?server=https%3A%2F%2Fa&token=t&key=1.AAAA").unwrap();
+        assert!(
+            size >= 21 && (size - 17) % 4 == 0,
+            "QR sizes are 17 + 4n: {size}"
+        );
+        let squares = path.matches('M').count();
+        assert!(squares > 0 && squares < (size * size) as usize);
+        assert!(
+            path.starts_with("M0 0h1v1h-1z"),
+            "finder pattern corner: {path:.40}"
+        );
+    }
+
+    #[test]
+    fn hold_reasons_become_screen_values_without_losing_the_messages() {
+        let view = HeldView::from(&HoldReason::Rejected {
+            message: "profiles.yaml: profiles[0].stt.remote: 없는 제공자\n두 번째 줄".into(),
+        });
+        assert_eq!(
+            view,
+            HeldView::Rejected {
+                messages: vec![
+                    "profiles.yaml: profiles[0].stt.remote: 없는 제공자".into(),
+                    "두 번째 줄".into()
+                ]
+            }
+        );
+        assert_eq!(
+            HeldView::from(&HoldReason::KeyVersion { found: 2, have: 1 }),
+            HeldView::KeyVersion
+        );
+    }
+
+    #[test]
+    fn link_code_view_debug_hides_the_code() {
+        let view = LinkCodeView {
+            text: "talkloft-sync:1?key=SECRET".into(),
+            size: 21,
+            path: "M0 0h1v1h-1z".into(),
+            expires_at: 0.0,
+        };
+        assert!(!format!("{view:?}").contains("SECRET"));
+    }
+}

@@ -416,4 +416,7 @@ fn sync_futures_can_run_on_a_multi_threaded_runtime() {
     send(&d.host.sync().unwrap().first_sync(FirstSync::Merge));
     send(&d.host.sync().unwrap().connect_invite("x"));
     send(&d.host.sync().unwrap().link_code());
+    send(&d.host.sync().unwrap().preview_first());
+    send(&d.host.sync().unwrap().devices());
+    send(&d.host.sync().unwrap().disconnect());
 }

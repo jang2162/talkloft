@@ -841,11 +841,11 @@ impl SyncDriver {
     /// 첫 동기화 전에 두 방식이 바꿀 수를 센다(연결 흐름 ④ 앞). 서버의 행을 받기만 하고 쓰지 않는다.
     pub async fn preview_first(&self) -> Result<FirstSyncPreview, SyncProblem> {
         let _running = self.sync_lock().await;
-        let store = self.sync_store()?;
+        let mut store = self.sync_store()?;
         let (mut transport, key, _) = self.connected_transport(&store)?;
         Ok(self
             .client(&key)
-            .preview_first(&store, &mut transport)
+            .preview_first(&mut store, &mut transport)
             .await?)
     }
 

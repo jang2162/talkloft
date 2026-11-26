@@ -137,6 +137,8 @@ pub struct ReadinessInput {
     /// 설정이 `vad.backend: silero` 인데 Silero 모델 파일을 찾지 못했다(runtime `audio::find_silero_model`).
     /// 이때 녹음을 시작하면 마이크를 열지 못한다.
     pub vad_model_missing: bool,
+    /// 동기화 오류가 이어진다(`SyncProblem::kind`, D-71: 기기 토큰 거절이나 하루 넘게 서버에 닿지 못함). 받아쓰기는 그대로다.
+    pub sync_trouble: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -150,6 +152,8 @@ pub struct Todo {
     pub item: TodoItem,
     /// 누르면 갈 안내 단계.
     pub step: OnboardingStep,
+    /// 안내 단계 대신 갈 설정 창 경로(동기화 할 일은 「동기화」 화면). 없으면 `step` 의 안내 단계다.
+    pub route: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -184,11 +188,22 @@ pub enum TodoItem {
         restart_suggested: bool,
     },
     HotkeyFailed(HotkeyFailure),
+    /// 동기화 오류가 이어진다. 누르면 「동기화」 화면이다. 받아쓰기 준비와 상관없지만 사람이 고쳐야 풀린다(해제된 기기,
+    /// 판이 다름, 보안 저장소의 키가 없음, 하루 넘게 서버에 닿지 못함).
+    SyncTrouble {
+        problem: String,
+    },
 }
 
 pub fn compute(input: &ReadinessInput) -> Readiness {
     let mut todos = Vec::new();
-    let mut push = |item, step| todos.push(Todo { item, step });
+    let mut push = |item, step| {
+        todos.push(Todo {
+            item,
+            step,
+            route: None,
+        })
+    };
     let accessibility_missing = matches!(input.accessibility, PermissionState::Denied);
     if accessibility_missing {
         push(TodoItem::AccessibilityMissing, OnboardingStep::Permissions);
@@ -244,6 +259,15 @@ pub fn compute(input: &ReadinessInput) -> Readiness {
             OnboardingStep::Permissions,
         ),
     }
+    if let Some(problem) = &input.sync_trouble {
+        todos.push(Todo {
+            item: TodoItem::SyncTrouble {
+                problem: problem.clone(),
+            },
+            step: OnboardingStep::Intro,
+            route: Some(crate::events::route::SYNC.to_owned()),
+        });
+    }
     Readiness {
         ready: todos.is_empty(),
         todos,
@@ -259,6 +283,7 @@ pub fn settings_unreadable(label: &str) -> Readiness {
                 label: label.to_owned(),
             },
             step: OnboardingStep::Intro,
+            route: None,
         }],
     }
 }
@@ -286,6 +311,7 @@ mod tests {
                 failures: Vec::new(),
             },
             vad_model_missing: false,
+            sync_trouble: None,
         }
     }
 
@@ -469,5 +495,25 @@ mod tests {
             assert!(!readiness.ready);
             assert_eq!(readiness.todos[0].step, OnboardingStep::Model);
         }
+    }
+
+    /// D-71: 동기화 오류가 이어질 때만 할 일이고, 누르면 안내 단계가 아니라 「동기화」 화면이다. 정상 동기화는 알리지 않는다.
+    #[test]
+    fn a_lasting_sync_error_is_a_todo_that_opens_the_sync_screen() {
+        assert!(compute(&all_good()).ready);
+        let input = ReadinessInput {
+            sync_trouble: Some("unauthorized".into()),
+            ..all_good()
+        };
+        let readiness = compute(&input);
+        assert!(!readiness.ready);
+        assert_eq!(readiness.todos.len(), 1);
+        assert_eq!(
+            readiness.todos[0].item,
+            TodoItem::SyncTrouble {
+                problem: "unauthorized".into()
+            }
+        );
+        assert_eq!(readiness.todos[0].route.as_deref(), Some("/sync"));
     }
 }

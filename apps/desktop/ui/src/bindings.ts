@@ -275,6 +275,30 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	playgroundSaveCheck: (input: PlaygroundSaveCheckInput, confirmed: boolean) => typedError<PlaygroundSaveCheckView, CommandError>(__TAURI_INVOKE("playground_save_check", { input, confirmed })),
 	/**  저장 창의 저장 단추. 플레이그라운드에서 설정 DB 에 쓰는 것은 이 명령뿐이다(D-69 「실험 값은 저장하지 않는다」). */
 	playgroundSave: (input: PlaygroundSaveInput) => typedError<PlaygroundSaved, CommandError>(__TAURI_INVOKE("playground_save", { input })),
+	/**  지금 상태. 설정 DB 만 읽고 서버에 묻지 않는다. */
+	syncStatus: () => typedError<SyncView, CommandError>(__TAURI_INVOKE("sync_status")),
+	/**  「지금 동기화」. */
+	syncNow: () => typedError<SyncRunView, CommandError>(__TAURI_INVOKE("sync_now")),
+	/**
+	 *  연결 흐름 ①: 초대 링크(`<서버 주소>/invite/<코드>`) 또는 다른 기기의 연결 코드(`talkloft-sync:…`)로 붙는다.
+	 *  첫 동기화는 하지 않는다 — 화면이 몫과 복구 암호문구를 고른 뒤 [`sync_first`] 를 부른다.
+	 */
+	syncConnect: (input: string) => typedError<SyncView, CommandError>(__TAURI_INVOKE("sync_connect", { input })),
+	/**  연결 흐름 ④ 앞: 서버의 지금 값과 이 기기의 값을 견준 수. */
+	syncPreviewFirst: () => typedError<FirstSyncView, CommandError>(__TAURI_INVOKE("sync_preview_first")),
+	/**  연결 흐름 ④: 첫 동기화(합치기·서버 값으로 바꾸기). */
+	syncFirst: (mode: FirstSyncMode) => typedError<SyncRunView, CommandError>(__TAURI_INVOKE("sync_first", { mode })),
+	/**  몫 하나를 켜고 끈다. 켜면 다음 동기화가 그 몫의 서버 값을 처음부터 받는다. */
+	syncSetScope: (scope: SyncScope, enabled: boolean) => typedError<SyncView, CommandError>(__TAURI_INVOKE("sync_set_scope", { scope, enabled })),
+	/**  연결 흐름 ③·복구 암호문구 바꾸기. 암호문구는 받자마자 감싸고 로그에 넣지 않는다. */
+	syncSetRecovery: (passphrase: string) => typedError<null, CommandError>(__TAURI_INVOKE("sync_set_recovery", { passphrase })),
+	/**  「새 기기 연결」: 연결 토큰(10분, 한 번)을 받아 연결 코드와 QR 을 만든다. */
+	syncLinkCode: () => typedError<LinkCodeView, CommandError>(__TAURI_INVOKE("sync_link_code")),
+	syncDevices: () => typedError<SyncDeviceView[], CommandError>(__TAURI_INVOKE("sync_devices")),
+	/**  기기 하나를 해제한다. 해제는 서버 접근만 끊는다(그 기기의 동기화 키와 로컬 값은 남는다). */
+	syncRevoke: (deviceId: string) => typedError<null, CommandError>(__TAURI_INVOKE("sync_revoke", { deviceId })),
+	/**  「연결 끊기」: 이 기기의 동기화 상태와 키를 지운다(로컬 값은 남는다). 서버에서 이 기기를 해제했으면 `true`. */
+	syncDisconnect: () => typedError<boolean, CommandError>(__TAURI_INVOKE("sync_disconnect")),
 };
 
 /** Events */
@@ -291,13 +315,14 @@ export const events = {
 	previewPanelChanged: makeEvent<PreviewPanelChanged>("preview-panel-changed"),
 	previewPanelState: makeEvent<PreviewPanelState>("preview-panel-state"),
 	readinessChanged: makeEvent<ReadinessChanged>("readiness-changed"),
+	syncChanged: makeEvent<SyncChanged>("sync-changed"),
 	uiLanguageChanged: makeEvent<UiLanguageChanged>("ui-language-changed"),
 };
 
 /* Constants */
 export const PLAYGROUND_RECORD_LIMIT_S = 300 as const;
 
-export const ROUTES = {"api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","playground":"/playground","profiles":"/profiles","settings":"/settings","stats":"/stats","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
+export const ROUTES = {"api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","playground":"/playground","profiles":"/profiles","settings":"/settings","stats":"/stats","sync":"/sync","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
 
 /* Types */
 /**  키 확인 결과와, 넣은 뒤 다시 읽은 키 상태. */
@@ -449,6 +474,11 @@ export type CommandError =
 { kind: "playground_save" } | 
 /**  플레이그라운드: 그 녹음이 없다(받아쓰기가 시작돼 버렸거나, 화면을 떠나 버렸거나, 새로 녹음했다). */
 { kind: "playground_recording_gone" } | 
+/**
+ *  동기화(D-71): `problem` 은 `SyncProblem::kind`(`unreachable`, `unauthorized`, `insecure_http` 등)다. 화면이 문구를
+ *  고른다.
+ */
+{ kind: "sync"; problem: string } | 
 /**  앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등). */
 { kind: "internal" };
 
@@ -565,6 +595,26 @@ export type FieldError = {
 	path: string,
 	message: string,
 };
+
+export type FirstSyncMode = "merge" | "replace";
+
+export type FirstSyncScopeView = {
+	scope: SyncScope,
+	from_server: number,
+	kept_local: number,
+	removed_local: number,
+};
+
+/**  첫 동기화 고르기(연결 흐름 ④ 앞)의 수. */
+export type FirstSyncView = {
+	/**  서버에 이미 있는 항목 수. 0 이면 고를 것이 없다(첫 기기) — 화면은 합치기로 바로 간다. */
+	server_rows: number,
+	merge: FirstSyncScopeView[],
+	replace: FirstSyncScopeView[],
+};
+
+/**  보류 사유(sync.md 「보류」). `rejected` 의 `messages` 는 이 기기 검증의 진단 줄(몫·키 경로와 사유, 값은 없음)이다. */
+export type HeldView = { kind: "newer_schema"; found: number; supported: number } | { kind: "key_version" } | { kind: "unreadable" } | { kind: "rejected"; messages: string[] };
 
 /**  편집 창이 보일 한 건. */
 export type HistoryDetail = {
@@ -748,6 +798,16 @@ export type Lang = "ko" | "en";
 export type LanguageSetting = {
 	value: string | null,
 	origin: Origin,
+};
+
+/**  「새 기기 연결」: 연결 코드 글자와 같은 내용의 QR. 이 창에만 보이고 로그·설정 DB 에 남지 않는다. */
+export type LinkCodeView = {
+	text: string,
+	/**  QR 모듈 수(한 변). 화면은 `0 0 size size` 상자에 `path` 를 그린다. */
+	size: number,
+	/**  어두운 모듈 하나마다 `M x y h1v1h-1z` 인 SVG 경로. */
+	path: string,
+	expires_at: number | null,
 };
 
 /**  화면의 방식 네 가지(D-48). 값은 기기 설정 `llm.chain` 이다. */
@@ -1948,6 +2008,68 @@ export type SttView = {
 	catalog: CatalogChoice[],
 };
 
+/**  동기화 상태가 바뀌었다(한 번 돌았다, 연결했다·끊었다). 「동기화」 화면과 홈이 상태를 다시 읽는다. */
+export type SyncChanged = null;
+
+export type SyncConnectionView = {
+	server_url: string,
+	device_id: string,
+};
+
+export type SyncDeviceView = {
+	device_id: string,
+	name: string,
+	connected_at: number | null,
+	last_seen_at: number | null,
+	this_device: boolean,
+};
+
+export type SyncErrorView = {
+	/**  [`SyncProblem::kind`]: 화면이 문구를 고른다. */
+	problem: string,
+	since: number | null,
+};
+
+/**  「지금 동기화」 한 번의 결과와 그 뒤 상태. */
+export type SyncRunView = {
+	applied: SyncScopeCount[],
+	overwritten: SyncScopeCount[],
+	held: SyncScope[],
+	rewound: boolean,
+	gave_up: boolean,
+	status: SyncView,
+};
+
+export type SyncScope = "profiles" | "dictionary" | "prompts";
+
+export type SyncScopeCount = {
+	scope: SyncScope,
+	count: number,
+};
+
+export type SyncScopeView = {
+	scope: SyncScope,
+	enabled: boolean,
+	held: HeldView | null,
+};
+
+export type SyncView = {
+	/**  연결하지 않았으면 `None`(「서버에 연결」 카드). */
+	connection: SyncConnectionView | null,
+	/**  마지막으로 서버에서 받은 때(유닉스 밀리초). */
+	last_synced_at: number | null,
+	/**  올리지 못한 변경 수. */
+	pending: number,
+	scopes: SyncScopeView[],
+	/**  이번 실행의 마지막 동기화 오류. 이어지는 동안 `since` 는 처음 난 때다. */
+	last_error: SyncErrorView | null,
+	/**  이 기기의 올리지 못한 변경이 다른 기기의 더 나중 값에 진 수(이번 실행, 몫마다). */
+	overwritten: SyncScopeCount[],
+	running: boolean,
+	/**  홈·트레이 할 일로 보이는 오류다. */
+	needs_attention: boolean,
+};
+
 export type TextSetting = {
 	value: string,
 	origin: Origin,
@@ -1957,6 +2079,8 @@ export type Todo = {
 	item: TodoItem,
 	/**  누르면 갈 안내 단계. */
 	step: OnboardingStep,
+	/**  안내 단계 대신 갈 설정 창 경로(동기화 할 일은 「동기화」 화면). 없으면 `step` 의 안내 단계다. */
+	route: string | null,
 };
 
 export type TodoItem = 
@@ -1976,7 +2100,12 @@ label: string }) & { model?: never; percent?: never; problem?: never; reason?: n
 /**  접근성 권한은 있는데 단축키 감시를 시작하지 못했다. 앱 다시 시작을 권한다(onboarding.md 「권한 (macOS)」). */
 ({ kind: "hotkeys_not_started"; reason: HotkeyStartFailure; restart_suggested: boolean }) & { label?: never; model?: never; percent?: never; problem?: never } | {
 	kind: "hotkey_failed",
-} & HotkeyFailure;
+} & HotkeyFailure | 
+/**
+ *  동기화 오류가 이어진다. 누르면 「동기화」 화면이다. 받아쓰기 준비와 상관없지만 사람이 고쳐야 풀린다(해제된 기기,
+ *  판이 다름, 보안 저장소의 키가 없음, 하루 넘게 서버에 닿지 못함).
+ */
+({ kind: "sync_trouble"; problem: string }) & { label?: never; model?: never; percent?: never; reason?: never; restart_suggested?: never };
 
 /**  `ⓘ` 트레이스 요약(STT 모델, 사전 치환, 프롬프트 버전). */
 export type TraceSummary = {

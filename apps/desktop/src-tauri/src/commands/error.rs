@@ -101,6 +101,9 @@ pub enum CommandError {
     PlaygroundSave,
     /// 플레이그라운드: 그 녹음이 없다(받아쓰기가 시작돼 버렸거나, 화면을 떠나 버렸거나, 새로 녹음했다).
     PlaygroundRecordingGone,
+    /// 동기화(D-71): `problem` 은 `SyncProblem::kind`(`unreachable`, `unauthorized`, `insecure_http` 등)다. 화면이 문구를
+    /// 고른다.
+    Sync { problem: String },
     /// 앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등).
     Internal,
 }

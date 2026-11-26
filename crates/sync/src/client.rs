@@ -241,7 +241,8 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
     /// 서버의 지금 행을 받아 첫 동기화의 두 방식이 이 기기에서 무엇을 바꾸는지 센다. 아무것도 쓰지 않는다.
     pub async fn preview_first<T: Transport>(
         &mut self,
-        store: &SettingsStore,
+        // `&mut` 인 것은 퓨처가 스레드를 건너 갈 수 있게다(`SettingsStore` 는 `Sync` 가 아니다). 쓰지는 않는다.
+        store: &mut SettingsStore,
         transport: &mut T,
     ) -> Result<FirstSyncPreview, SyncError> {
         let connection = store.sync_connection()?.ok_or(SyncError::NotConnected)?;

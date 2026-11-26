@@ -130,7 +130,7 @@ fn first_sync_preview_counts_what_each_choice_changes_without_writing() {
     let (_server, mut d) = second_device_with_its_own_profiles();
     let before = d[1].synced_rows();
     let b = &mut d[1];
-    let preview = block_on(b.client.preview_first(&b.store, &mut b.transport)).unwrap();
+    let preview = block_on(b.client.preview_first(&mut b.store, &mut b.transport)).unwrap();
     assert_eq!(preview.server_rows, 2);
     assert_eq!(
         preview.merge[&Scope::Profiles],

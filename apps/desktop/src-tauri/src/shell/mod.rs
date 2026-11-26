@@ -104,6 +104,10 @@ pub struct Services {
     tray: OnceLock<Tray>,
     last_readiness: Mutex<Option<Readiness>>,
     last_accessibility: Mutex<Option<PermissionState>>,
+    /// 동기화를 언제 돌릴지(D-71 「언제 도는가」). 1초마다 동기화 루프가 본다.
+    sync_schedule: Mutex<talkloft_runtime::sync_schedule::SyncSchedule>,
+    /// 홈·트레이에 할 일로 보일 동기화 오류(`SyncProblem::kind`). 오류가 이어질 때만 있다.
+    pub(crate) sync_trouble: Mutex<Option<String>>,
     /// 설정 바꾸기의 후처리(단축키 등록·STT 올리기)까지 하나씩 한다. runtime 잠금은 구성을 바꿔 넣는 데까지라,
     /// 설정 감시와 쓰기 경로가 겹치면 앞 것이 나중에 옛 단축키를 등록할 수 있다.
     reload_lock: Mutex<()>,
@@ -297,6 +301,10 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
         tray: OnceLock::new(),
         last_readiness: Mutex::new(None),
         reload_lock: Mutex::new(()),
+        sync_schedule: Mutex::new(talkloft_runtime::sync_schedule::SyncSchedule::start(
+            std::time::Instant::now(),
+        )),
+        sync_trouble: Mutex::new(None),
         // 시작할 때 이미 한 번 등록을 시도했다(`after_start`). 그때의 권한을 기준으로 바뀜을 본다.
         last_accessibility: Mutex::new(Some(check_permissions().accessibility)),
     }))
@@ -338,6 +346,19 @@ impl Services {
         tauri::async_runtime::spawn(async move {
             loop {
                 this.tick();
+                tokio::time::sleep(TICK).await;
+            }
+        });
+
+        // 동기화(D-71 「언제 도는가」): 시간 맞추기만 1초마다 하고, 서버에는 그 때에만 묻는다. 연결하지 않았으면 묻지 않는다.
+        let this = Arc::clone(self);
+        tauri::async_runtime::spawn(async move {
+            loop {
+                let due = lock(&this.sync_schedule).due(std::time::Instant::now());
+                if let Some(trigger) = due {
+                    // 15분마다 도는 것이 실패해도 그때 할 일을 다시 셈해 「하루 넘게」 문턱을 넘는지 본다(`after_sync`).
+                    this.run_sync(trigger).await;
+                }
                 tokio::time::sleep(TICK).await;
             }
         });
@@ -423,6 +444,7 @@ impl Services {
             model,
             hotkeys: self.hotkeys.state(),
             vad_model_missing: self.vad_model_missing(),
+            sync_trouble: lock(&self.sync_trouble).clone(),
         })
     }
 
@@ -455,9 +477,17 @@ impl Services {
 
     fn first_todo_route(&self) -> String {
         match self.readiness().todos.first() {
-            Some(todo) => route::onboarding(todo.step),
+            Some(todo) => todo
+                .route
+                .clone()
+                .unwrap_or_else(|| route::onboarding(todo.step)),
             None => route::HOME.to_owned(),
         }
+    }
+
+    /// 바로 한 번 동기화하게 한다(설정 창을 열 때, 몫을 켤 때). 연결하지 않았으면 루프가 묻지 않고 넘어간다.
+    pub fn request_sync(&self) {
+        lock(&self.sync_schedule).request_now();
     }
 
     /// 다른 프로세스(CLI)가 설정 DB에 커밋했으면 다시 읽어 바꾼다(config.md 「다른 프로세스가 쓴 변경」). 설정 감시가
@@ -537,6 +567,8 @@ impl Services {
                 self.stt.load_default();
             }
         }
+        // 동기화 몫이 바뀌었을 수 있다. 5초 뒤 올릴 것이 있을 때만 서버에 보낸다(동기화 자신의 커밋은 올릴 것을 남기지 않는다).
+        lock(&self.sync_schedule).changed(std::time::Instant::now());
         tracing::info!(applied, messages = messages.len(), "settings changed");
         let event = ConfigReloaded {
             applied,

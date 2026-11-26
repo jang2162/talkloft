@@ -54,6 +54,24 @@
 - **고친 것(확인 중에 나온 것):** ① 임시 서명의 플래그는 `0x10002(adhoc,runtime)` 라 `flags=0x10000(runtime)` 만 보던 검사가 틀렸다. ② `codesign … | grep -q` 가 `pipefail` 에서 SIGPIPE 로 맞는데도 실패로 읽혔다 — 출력을 변수에 받은 뒤 보게 고쳤다.
 - **참고:** macOS 27 의 `hdiutil` 은 `create`·`attach` 에 「deprecated, `diskutil image` 를 쓰라」 경고를 내지만 동작한다. GitHub 러너의 macOS 에서도 쓸 수 있는 `hdiutil` 을 그대로 쓴다. 없어지면 `diskutil image create` 로 바꾼다.
 
+## 리뷰 반영
+
+리뷰어 판정 「고친 뒤 병합」(막음 0). 코디네이터 판정대로 모두 반영했다.
+
+- **비밀값을 잡 env 에서 뺐다.** 처음 판은 다섯 비밀값을 잡 전체 env 에 둬 `pnpm install`·서드파티 액션·의존성 `build.rs`·`tauri build` 가 모두 환경 변수로 볼 수 있었다. 이제 비밀값은 「유무 확인」 스텝(출력 `signing=true|false` 만 낸다)과 「서명·공증」 스텝의 env 에만 있다. 서명 스텝에는 `signing == 'true'` 일 때만 값이 들어간다. 스텝 안에서도 스크립트를 부르기 전에 원래 비밀값 변수를 `unset` 한다.
+- **빌드와 서명을 나눴다.** 스크립트에 `TALKLOFT_RELEASE_STEP=all|build|package` 를 더했다. `build` 는 서명 값을 읽지 않는다(엉터리 값을 줘도 번들을 만든다 — 확인함). 워크플로는 `build` 를 비밀값 없이 돌린 뒤, 서명 스텝 안에서 임시 키체인·`AuthKey.p8` 를 만들고 `package` 를 돌리고 `trap` 으로 바로 지운다. 그래서 잠금이 풀린 키체인과 키 파일이 빌드 동안 없다. 로컬 한 번에 돌리기(`all`, 기본)는 그대로다.
+- **비밀값 일부만 있음은 실패한다.** 워크플로: 다섯 중 하나라도 있으면 다섯 다 있어야 하고, 아니면 빠진 이름을 출력하고 실패한다. 스크립트: 서명 인증서가 비었거나 `-` 인데 공증 값(프로필·키 경로·Key ID·Issuer 어느 것이든)이 있으면 실패한다.
+- **게시된 Release 를 덮지 않는다.** 재실행 때 `gh release view --json isDraft` 가 `true` 일 때만 `--clobber` 로 올리고, 게시됐으면 실패한다.
+- **정리.** 마지막 `if: always()` 정리 스텝이 `cert.p12`·`AuthKey.p8`·임시 키체인을 지운다(서명 스텝의 `trap` 이 못 도는 취소 등). 키체인 암호에 `::add-mask::` 를 붙였다.
+- **러너의 Developer ID 중간 인증서.** 실제 인증서 없이는 확인할 수 없다. 첫 실제 서명 실행에서 볼 것으로 [수동 확인 절차](../../guides/manual-check.md) 「출시 빌드 (서명·공증)」의 「서명·공증」 줄에 적었다. 없으면 `.p12` 에 중간 인증서를 함께 넣거나 워크플로에서 Apple 의 중간 인증서를 임시 키체인에 더한다.
+
+반영 뒤 확인:
+
+- **워크플로의 유무 확인 스텝:** 그 `run` 을 뽑아 `env -i` 로 갈래마다 돌렸다. 없음 → 종료 0, `signing=false`. 다섯 다 → 0, `signing=true`. 하나씩만(다섯 갈래) → 모두 1. 넷(Issuer 빠짐) → 1, 「빠진 것: MACOS_NOTARY_ISSUER_ID」.
+- **스크립트 갈래(종료 코드):** 인증서 없음 + 공증 프로필 → 1. 인증서 없음 + 키 셋 → 1. 인증서 없음 + Key ID 만 → 1(셋 다 있어야 함). 인증서 `-` + 프로필 → 1. 키체인에 없는 인증서(`package`) → 1. 잘못된 단계 이름 → 1. 번들 없이 `package` → 1. `build` + 엉터리 서명 값 → 0, `dist` 없이 번들(CLI 포함)만. 그 뒤 `package`(값 없음) → 0, `…_unsigned.dmg`. 임시 키체인의 자체 서명 인증서로 `package` + `TALKLOFT_SKIP_NOTARIZATION=1` → 0, `…_unnotarized.dmg`, 앱·CLI `flags=0x10000(runtime)`·타임스탬프, `--verify --deep --strict` 통과(키체인은 지웠다). `all`(값 없음) → 0, `…_unsigned.dmg`, 번들 안 CLI·Silero, `adhoc,runtime`, `.sha256` 일치.
+- `actionlint`(+ shellcheck) 경고 0, 스크립트 `shellcheck` 경고 0.
+- 공통 검증: `cargo fmt --all --check`·`cargo clippy --workspace --all-targets -- -D warnings` 통과, `cargo test --workspace --no-fail-fast` 1868개 통과·실패 0·무시 57(시험 바이너리 69개).
+
 ## 사용자가 준비해 넣을 것
 
 GitHub 저장소 Settings → Secrets and variables → Actions → Repository secrets. 형식은 [배포](../../guides/design/distribution.md) 「서명·공증 비밀값」 표.

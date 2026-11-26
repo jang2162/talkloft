@@ -37,6 +37,7 @@ Windows는 개발 중 서명이 필요 없다.
 - 공증: `notarytool`에 App Store Connect API 키로 제출하고, 통과하면 `stapler`로 결과를 붙인다.
 - 형식: `.dmg` 안에 `.app`. CLI는 `Talkloft.app/Contents/MacOS/talkloft`에 넣고, 설정 창의 "CLI 설치"가 링크를 건다(D-21).
 - 출시 빌드는 `scripts/macos-release-build.sh` 로 만든다. 순서: CLI 릴리스 빌드 → 번들(`pnpm --dir apps/desktop/ui bundle --bundles app --config …/tauri.release.conf.json`, Tauri 번들러의 서명·공증은 끈다) → CLI 를 번들에 넣기 → CLI(`--identifier dev.talkloft.cli`) 다음 번들 서명(`--options runtime`, `--entitlements apps/desktop/src-tauri/Entitlements.plist`, `--timestamp`) → 검사(`codesign --verify --deep --strict`, 두 실행 파일의 runtime 플래그와 audio-input) → 앱 zip 공증·`stapler` → `hdiutil` 로 `.dmg`(앱과 `/Applications` 링크) → `.dmg` 서명·공증·`stapler` → `spctl` 확인 → `.sha256`. 앱에도 공증 결과를 붙이므로 `.dmg` 에서 꺼낸 앱을 네트워크 없이 처음 열어도 Gatekeeper 가 통과시킨다. Tauri 의 dmg 번들은 Finder 를 AppleScript 로 움직이므로 쓰지 않는다.
+- 스크립트는 `TALKLOFT_RELEASE_STEP` 으로 두 단계로 나눠 돌 수 있다: `build` 는 서명 값을 읽지 않고 번들(CLI 포함)까지, `package` 는 그 번들의 서명부터 `.sha256` 까지. 기본 `all` 은 둘을 이어 돌아 로컬에서 한 번에 끝낸다. 출시 워크플로는 나눠 불러, 비밀값·잠금이 풀린 키체인·API 키 파일이 빌드(의존성의 `build.rs`, `tauri build`) 동안 없게 한다.
 - 번들 식별자(`dev.talkloft.desktop`)와 CLI 서명 식별자(`dev.talkloft.cli`)는 개발 빌드와 같다(D-32). 인증서가 달라 개발 빌드에서 준 접근성·마이크 권한은 출시 빌드로 이어지지 않는다.
 - CLI 에도 audio-input entitlement 를 준다. hardened runtime 에서는 entitlement 가 없는 실행 파일이 마이크를 열면 무음이 되는데, CLI 도 녹음을 열 수 있다.
 
@@ -98,7 +99,9 @@ flowchart LR
 | `MACOS_NOTARY_KEY_ID` | 그 키의 Key ID(10자 안팎) |
 | `MACOS_NOTARY_ISSUER_ID` | 같은 화면 위의 Issuer ID(UUID) |
 
-셋이 모두 비어 있으면 `unsigned` 빌드가 나온다. 인증서만 있고 공증 값이 빠지면 실패한다. 워크플로는 인증서를 그 실행만 쓰는 임시 키체인에 넣고 끝에 지운다.
+다섯이 모두 비어 있으면 `unsigned` 빌드가 나온다. 하나라도 있으면 다섯 다 있어야 하고, 빠진 것이 있으면 빌드 전에 실패한다(빠진 이름을 출력한다). 비밀값은 그것을 쓰는 두 스텝(유무 확인, 서명·공증)의 env 에만 있다. 서명·공증 스텝이 빌드가 끝난 뒤 인증서를 그 스텝만 쓰는 임시 키체인에, API 키를 임시 파일에 넣고, 스텝이 끝나면(실패해도) 지운다. 같은 태그로 다시 돌리면 Release 가 아직 초안일 때만 파일을 덮어 올리고, 게시된 Release 는 건드리지 않고 실패한다.
+
+로컬 스크립트도 같다: 서명 인증서 없이(비었거나 `-`) 공증 값만 있으면 실패한다.
 
 로컬에서 서명·공증까지 돌릴 때는 인증서를 로그인 키체인에 넣고(`.p12` 를 두 번 눌러 가져오기) 환경 변수로 준다. API 키는 저장소 밖에 둔다.
 

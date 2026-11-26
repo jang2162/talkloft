@@ -204,7 +204,7 @@ $TALKLOFT settings undo <기록 ID> --yes                             # 되돌�
 
 | 항목 | 해 보는 방법과 기대 |
 | --- | --- |
-| 서명·공증 | 받은 `.dmg` 에 `spctl -a -vv -t open --context context:primary-signature <dmg>` → `accepted`, `source=Notarized Developer ID`. `xcrun stapler validate <dmg>` → `worked`. `.sha256` 과 `shasum -a 256` 이 같다 |
+| 서명·공증 | 받은 `.dmg` 에 `spctl -a -vv -t open --context context:primary-signature <dmg>` → `accepted`, `source=Notarized Developer ID`. `xcrun stapler validate <dmg>` → `worked`. `.sha256` 과 `shasum -a 256` 이 같다. **첫 실제 서명 실행에서:** 워크플로 로그의 서명 스텝에서 `codesign` 이 인증서 체인 오류(`unable to build chain`, `CSSMERR_TP_NOT_TRUSTED`)나 「쓸 수 있는 Developer ID Application 인증서가 없다」로 멈추지 않는지 본다. 멈추면 러너에 Developer ID 중간 인증서가 없는 것이다 — `.p12` 를 내보낼 때 중간 인증서(Developer ID Certification Authority)를 함께 넣거나, 워크플로에서 Apple 의 중간 인증서를 임시 키체인에 더한다 |
 | 설치 | 브라우저로 받은 `.dmg` 를 열어(격리 표시가 붙은 채) `Talkloft.app` 을 응용 프로그램으로 끈다. 처음 열 때 「확인 없이 열기」 없이 「인터넷에서 받은 앱」 확인 창만 뜨고 열린다. `spctl -a -vv /Applications/Talkloft.app` → `accepted`, `source=Notarized Developer ID`. 네트워크를 끈 채 처음 열어도 같다(앱에 공증 결과가 붙어 있다) |
 | 마이크 권한 | 첫 실행 안내의 마이크 단계에서 시스템 요청 창이 뜨고, 허용한 뒤 받아쓰기가 무음이 아니다(hardened runtime 에서 entitlement 가 빠지면 요청 창 없이 무음이 된다). `codesign -d --entitlements - /Applications/Talkloft.app` 에 `com.apple.security.device.audio-input` |
 | 접근성 권한 | 손쉬운 사용에 Talkloft 를 켠 뒤 단축키·붙여넣기가 된다. 같은 판의 `.dmg` 로 덮어 설치하고 다시 띄워도 권한이 유지된다 |

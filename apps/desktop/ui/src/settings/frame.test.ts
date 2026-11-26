@@ -6,7 +6,7 @@ import {
   isChanged,
   contentWidth,
   frameOf,
-  NAV_GROUPS,
+  navGroups,
   navCountText,
   RELOAD_TOAST_MS,
   recordHotkey,
@@ -19,7 +19,7 @@ import { hrefOf, parseRoute } from "./logic.ts";
 
 test("내비는 홈 / 받아쓰기 / 활동 / 관리 네 묶음이다", () => {
   assert.deepEqual(
-    NAV_GROUPS.map((g) => [g.title, g.items.map((i) => i.label)]),
+    navGroups().map((g) => [g.title, g.items.map((i) => i.label)]),
     [
       [null, ["홈"]],
       ["받아쓰기", ["기본 설정", "프로필", "사전", "플레이그라운드"]],
@@ -30,20 +30,20 @@ test("내비는 홈 / 받아쓰기 / 활동 / 관리 네 묶음이다", () => {
 });
 
 test("내비에 설정 도우미가 없다", () => {
-  const items = NAV_GROUPS.flatMap((g) => g.items);
+  const items = navGroups().flatMap((g) => g.items);
   assert.ok(items.every((i) => i.section !== "onboarding"));
   assert.ok(items.every((i) => i.href !== hrefOf(ROUTES.onboarding)));
 });
 
 test("내비 항목의 주소는 ROUTES 에서 오고, 그 주소를 읽으면 같은 절이다", () => {
-  for (const item of NAV_GROUPS.flatMap((g) => g.items)) {
+  for (const item of navGroups().flatMap((g) => g.items)) {
     assert.equal(item.href, hrefOf(ROUTES[item.section]));
     assert.equal(parseRoute(item.href).section, item.section);
   }
 });
 
 test("항목마다 아이콘이 있고 서로 다르다", () => {
-  const icons = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.icon));
+  const icons = navGroups().flatMap((g) => g.items.map((i) => i.icon));
   assert.equal(new Set(icons).size, icons.length);
   for (const icon of icons) assert.ok(ICONS[icon]?.length, icon);
 });

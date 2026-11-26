@@ -14,6 +14,7 @@ import {
   type SpeechMode,
 } from "../bindings";
 import { commandErrorText } from "../format";
+import { formatDateTime, formatNumber } from "../i18n/index.ts";
 import type { DiffPart } from "../preview/view";
 import { setLeaveGuard } from "./leave";
 import { parseRoute, sectionOf } from "./logic";
@@ -126,7 +127,7 @@ const experimentOf = (start: PlaygroundStart, kind: SourceKind): Experiment => (
 });
 
 const ms = (value: number | null | undefined) =>
-  value == null ? null : `${Math.round(value).toLocaleString("ko-KR")} ms`;
+  value == null ? null : `${formatNumber(Math.round(value))} ms`;
 
 export function Playground() {
   const [start, setStart] = useState<PlaygroundStart | null>(null);
@@ -1249,14 +1250,14 @@ function providerLabel(start: PlaygroundStart, id: string): string {
 }
 
 function utteranceLabel(u: PlaygroundUtterance): string {
-  const when = u.created_at_ms != null ? new Date(u.created_at_ms).toLocaleString("ko-KR", { dateStyle: "short", timeStyle: "short" }) : "";
+  const when = u.created_at_ms != null ? formatDateTime(u.created_at_ms, { dateStyle: "short", timeStyle: "short" }) : "";
   const body = (u.text ?? "(글 없음)").slice(0, 36);
   return `${when} · ${body}${u.has_audio ? " · 오디오" : ""}`;
 }
 
 function totalText(result: PlaygroundVariantView): string {
   const total = (result.stt?.elapsed_ms ?? 0) + (result.replace?.elapsed_ms ?? 0) + (result.llm.elapsed_ms ?? 0);
-  return total > 0 ? ` · 합계 ${Math.round(total).toLocaleString("ko-KR")} ms` : "";
+  return total > 0 ? ` · 합계 ${formatNumber(Math.round(total))} ms` : "";
 }
 
 function agoText(at: number): string {

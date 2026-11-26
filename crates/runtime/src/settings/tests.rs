@@ -1221,3 +1221,30 @@ fn a_playground_save_sees_the_values_read_under_the_lock() {
         .unwrap();
     assert!(seen);
 }
+
+/// D-70 「화면 언어와 받아쓰기 결과 언어를 가른다」: `ui.language` 를 바꿔도 받아쓰기 흐름에 넘기는 설정 구조체
+/// (`LoadedSettings::set`, `Assembly` 가 받는다)는 같고, 화면 언어는 `ui` 로만 나온다.
+#[test]
+fn ui_language_does_not_reach_the_dictation_settings() {
+    use talkloft_config::config_file::UiLanguage;
+    let base = talkloft_config::settings::initial_settings(PLATFORM);
+    let with = |language: &str| {
+        let mut settings = base.clone();
+        settings
+            .config
+            .insert("ui".into(), json!({ "language": language }));
+        LoadedSettings::check(settings, PLATFORM).unwrap()
+    };
+    let plain = LoadedSettings::check(base.clone(), PLATFORM).unwrap();
+    let ko = with("ko");
+    let en = with("en");
+    assert_eq!(plain.ui.language, UiLanguage::System);
+    assert_eq!(ko.ui.language, UiLanguage::Ko);
+    assert_eq!(en.ui.language, UiLanguage::En);
+    assert_eq!(*ko.set, *en.set);
+    assert_eq!(*ko.set, *plain.set);
+    assert_eq!(
+        ko.set.config.ui,
+        talkloft_config::config_file::UiConfig::default()
+    );
+}

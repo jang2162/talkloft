@@ -192,7 +192,35 @@ CLI 설치: 앱 설정 창의 "CLI 설치"가 macOS에서는 앱 번들 안의 `
 - 화면의 기초는 공용이다: 색 토큰(보라 강조색, 보라 쪽으로 살짝 기운 중립색), 대비 기준, 다크 모드, 시스템 글꼴, SVG 아이콘 한 벌(D-68). 글자 아이콘과 프로필 이모지를 아이콘 자리에 쓰지 않는다.
 - Rust ↔ TypeScript 타입은 tauri-specta로 생성한다(Handy와 같은 방식). 생성은 `cargo run -p talkloft-app --example export_bindings`이고 결과는 `apps/desktop/ui/src/bindings.ts`다. 생성 파일은 커밋하고, CI의 UI 잡이 같은 명령 뒤 `git diff --exit-code`로 커밋본과 같은지 확인한다. 이 단계 때문에 UI 잡은 앱 전체(엔진 포함)를 빌드한다. 명령·이벤트 타입의 문서 주석(`///`)도 생성 파일에 들어가므로, 주석만 고쳤어도 생성 명령을 다시 돌려 `bindings.ts` 를 함께 커밋한다(2026-11-13, 주석 두 줄 차이로 main 의 UI 잡이 실패했다).
 - 앱 화면이 사용자에게 보이는 안내 문구는 「~어요」체로 쓴다. 설정 검증의 진단 문구는 CLI와 화면이 같이 쓰므로 「~다」체이고, 화면은 그것을 「~어요」체 안내 아래에 그대로 붙인다. YAML 가져오기·되돌리기 확인·저장 뒤 경고는 진단 줄(`<파일>:<줄>:<칸>: error: <키 경로>: <이유>`, 설정 DB의 값이면 파일 자리에 몫 이름이 오고 줄·칸이 없다)을 CLI와 같은 모양으로, 칸 저장과 첫 실행 안내의 거부는 「키 경로: 이유」로 붙인다([설정](config.md) 「1단계 설정 화면」). 녹음을 시작하지 못한 알림(알약의 「녹음할 수 없어요」)은 src-tauri 가 Rust 오류 문장 대신 까닭 코드(`events::NotReadyReason`: 모델 없음·받는 중·올리는 중·쓸 수 없음, 마이크 없음·권한 없음·열지 못함, 음성 구간 감지 실패)를 보내고 화면이 「~어요」체 문구를 고른다(`format.ts` 의 `notReadyText`). 오류 문장은 로그에만 남긴다. 준비 상태 할 일의 `model_failed`·`hotkeys_not_started`·`hotkey_failed`(`model_setup::ModelProblem`·`readiness::HotkeyStartFailure`·`HotkeyFailureReason`), 모델 받기 실패(`model-download` 의 `failed`, `model_setup::DownloadFailure`)와 모델 파일 `invalid` 의 사유(`ModelProblem`), 명령의 오류 결과(`commands::CommandError`)도 같은 방식이다(`format.ts` 의 `modelProblemText`·`downloadFailureText`·`todoText`·`commandErrorText`). 사용자가 고칠 때 필요한 원문(모델 파일 경로, 내보내기에서 겹친 파일 이름, 파일을 쓰지 못한 OS 오류 문장, 저장된 설정의 진단 줄)만 문구 뒤에 붙이고, 받아쓴 내용·API 키는 싣지 않는다. 아직 Rust 문장을 그대로 붙이는 것: 시작 실패 화면의 사유(`startup_error`), 설정 DB를 읽지 못한 화면에서 YAML 가져오기가 검증 밖 이유로 실패한 한 줄과 「기본값으로 초기화」가 실패한 까닭(`ImportFailed::one`·`CommandError::SettingsReset` 의 `detail`. 데이터 폴더 경로가 들 수 있어 로그에는 남기지 않는다), 설정 반영 결과(`config-reloaded`·저장 뒤 경고)의 구성 오류 줄(`AssemblyError`), API 키 상태 「읽지 못함」의 이유(`settings_screen::KeyState::Unreadable` 의 `reason`, `SecretError` 문장).
+- 화면 문구는 한국어 원문과 영어 번역 두 벌이다(아래 「화면 언어」).
 - 설정 창 경로(홈·기록·문제 해결·편집·안내)는 src-tauri `events::route` 가 원천이다. 같은 값을 바인딩 상수 `ROUTES` 로 내보내고, 화면 라우터와 탐색 막대가 그것을 쓴다. 트레이·`fix_last` 가 여는 경로와 화면 라우터가 어긋나지 않게 하기 위해서다.
+
+### 화면 언어
+
+[D-70](../../adr/d-70-desktop-ui-languages.md). 데스크톱 앱이 사람에게 보이는 문구를 한국어(원문)와 영어로 낸다. 받아쓰기 결과 언어는 이것과 따로다(기기 설정 `ui.language` 는 셸과 UI 만 읽는다, [설정](config.md) 「config.yaml」 규칙).
+
+```mermaid
+flowchart LR
+    S[ui.language<br/>system·ko·en] --> R[셸 ui_language::resolve]
+    P[macOS 선호 언어] --> R
+    R --> T[트레이·Secure Input 경고·파일 창 제목<br/>셸의 언어별 표]
+    R -- "ui_language 명령<br/>ui-language-changed 이벤트" --> W[창 세 개<br/>i18n 사전]
+```
+
+- 셸의 판정(`apps/desktop/src-tauri/src/ui_language.rs`): `ko`·`en` 은 그대로, `system` 이면 macOS 선호 언어 목록(`NSLocale.preferredLanguages`)을 앞에서부터 보고 주 언어가 `ko`·`en` 인 첫 언어, 둘 다 없으면 영어다. Windows 는 목록을 읽지 않아 영어다(D-40, 확인하지 않는다). 설정 DB 를 읽기 전(시작 실패·설정을 읽지 못한 화면)에는 `system` 으로 판정한다.
+- 셸은 설정이 바뀐 뒤처리(`Services::after_settings_change`)마다 다시 판정하고, 바뀌었으면 트레이 고정 항목과 맨 위 준비 상태를 다시 쓰고 `ui-language-changed` 를 보낸다. 다시 시작하지 않는다. `system` 이면 OS 선호 언어도 이때 다시 읽는다 — 설정이 바뀌지 않는 동안 OS 언어를 바꾼 것은 따라가지 않는다.
+- 셸의 문구(트레이 메뉴, 내용 디버그 항목, Secure Input 경고, 파일 고르기·저장 창 제목과 거르개 이름)는 `ui_language::Text` 의 언어별 `match` 표와 변수 있는 문구 함수에 둔다. 셸 로그·트레이스는 번역하지 않는다.
+- 창은 처음 그리기 전에 `ui_language` 명령으로 언어를 받고(`main.tsx` 의 `startLanguageSync`), 그 뒤 이벤트를 따른다. `<html lang>` 도 그 언어로 바꾼다.
+- macOS 권한 요청 문구는 macOS 가 시스템 언어로 고른다: `src-tauri/macos/<언어>.lproj/InfoPlist.strings` 를 `tauri.conf.json` 의 `bundle.macOS.files` 가 번들 `Contents/Resources/` 에 넣는다. `Info.plist` 의 문구는 그 둘에 없는 언어의 기본값이다. 화면 언어를 따르지 않는다.
+
+UI 사전(`apps/desktop/ui/src/i18n/`):
+
+- `ko/` 가 원본, `en/` 이 번역이다. 영역마다 파일 하나(`ko/common.ts`, `ko/settings/<화면>.ts` …)이고 `ko/index.ts` 가 묶어 `Messages` 타입을 만든다. `en/` 의 영역 파일은 `satisfies Messages["<영역>"]` 라 키가 빠지거나 함수 인자가 다르면 `pnpm typecheck` 가 실패한다. 새 영역은 두 `index.ts` 에 함께 더한다.
+- 항목은 글자이거나, 변수가 있으면 함수다(`(n: number) => string`). 영어 복수형은 `en/plural.ts`(`Intl.PluralRules("en")`)로 고르고, 한국어는 단위 명사(「3개」)라 복수형이 없다. 한국어 조사는 변수 뒤에 오지 않게 문장을 짠다. 문장 중간에 링크·`<kbd>`·`<code>` 가 끼면 앞·뒤 조각(`…Before`·`…After`)으로 나눈다.
+- 화면은 `useT()`(`i18n/react.ts`)로 지금 사전을 읽는다. 창의 뿌리(`Settings` 등)가 `useT()` 를 부르므로 언어가 바뀌면 그 아래가 다시 그린다. 순수 모듈(`*Logic.ts`·`screen.ts`·`format.ts`)은 `t()`(`i18n/index.ts`)로 읽고, 언어를 정하기 전(시험 포함)에는 한국어다. 그래서 순수 모듈은 문구를 모듈 상수로 두지 않고 부를 때 사전을 읽는 함수로 둔다(`navGroups()`, `llmMethods()` …).
+- 숫자·날짜는 `formatNumber`·`formatDateTime`(`Intl`, `ko-KR`·`en-US`)으로 낸다. `toLocaleString` 에 지역을 박지 않는다.
+- 사용자가 쓴 값(프로필 이름·사전·지시문)과 받아쓴 글은 번역하지 않는다. 기록 DB·트레이스에는 코드를 남기고 화면이 그때의 언어로 읽는다.
+- 시험: `*.test.ts` 는 한국어 사전으로 지금 문구를 그대로 확인한다. `i18n/i18n.test.ts` 는 영어 복수형과 영어 사전에 한글이 남지 않았는지 본다. 화면 컴포넌트는 `settings/render.test.ts` 가 `react-dom/server` 로 두 언어로 그려 본다 — 시험 파일이 `module.register` 로 거는 `src/test/tsx-hooks.mjs` 가 `.tsx` 를 vite 의 oxc 변환으로 읽는다. 효과(`useEffect`)는 돌지 않아 처음 그림만 본다.
 
 ## 가져온 코드 관리 (D-04)
 
@@ -234,7 +262,7 @@ CLI 설치: 앱 설정 창의 "CLI 설치"가 macOS에서는 앱 번들 안의 `
 | 플랫폼 연동 | 수동 | 붙여넣기 영수증, 선택 텍스트, 포커스 처리는 대상 앱 목록으로 사람이 확인(D-11 검증 목록) |
 
 - core 단위 시험은 가짜 제공자(정해진 응답·지연·오류를 내는 `SttProvider`, `LlmProvider`)로 체인, 폴백, 출력 검사, 프롬프트 조립을 확인한다. 모델과 네트워크 없이 돈다.
-- UI 의 상태 → 문구·표시 로직은 순수 모듈(`ui/src/format.ts`, `pill/view.ts`, `settings/logic.ts`)에 두고 `pnpm test`(Node 내장 `node --test`, 타입은 Node 가 지운다)로 시험한다. 새 개발 의존이 없다. 시험 파일(`*.test.ts`)은 `@types/node` 가 없어 tsc 대상에서 빠지고, 시험 대상 모듈끼리 값을 가져올 때는 `.ts` 확장자를 붙인다.
+- UI 의 상태 → 문구·표시 로직은 순수 모듈(`ui/src/format.ts`, `pill/view.ts`, `settings/logic.ts`)에 두고 `pnpm test`(Node 내장 `node --test`, 타입은 Node 가 지운다)로 시험한다. 새 개발 의존이 없다. 시험 파일(`*.test.ts`)은 `@types/node` 가 없어 tsc 대상에서 빠지고, 시험 대상 모듈끼리 값을 가져올 때는 `.ts` 확장자를 붙인다. 화면 컴포넌트(`.tsx`)를 그려 보는 시험은 위 「화면 언어」의 `settings/render.test.ts` 꼴을 따른다.
 - 내 목소리 평가 세트는 CI에서 돌리지 않는다(오디오가 저장소에 없음). 로컬에서 `talkloft eval`로 돌리고 결과 요약만 `eval/reports/`에 커밋한다.
 - `tracing` 범위 구독자(`set_default`·`with_default`)로 로그 내용을 검사하는 시험은 다른 시험과 같은 시험 바이너리에 두지 않고 `tests/` 아래 별도 파일로 둔다. 같은 바이너리에서 병렬로 돌면 로그 줄이 가끔 빠진다(`crates/runtime/tests/logging.rs`, `apps/desktop/src-tauri/tests/content_log.rs`).
 

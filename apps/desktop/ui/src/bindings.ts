@@ -9,6 +9,8 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	/**  시작에 실패했으면 그 이유. 정상이거나 설정 DB를 읽지 못한 것이면(그때는 [`settings_unreadable`]) `None`. */
 	startupError: () => __TAURI_INVOKE<string | null>("startup_error"),
+	/**  셸이 정한 화면 언어(D-70). 창은 처음 그리기 전에 이것을 읽고, 바뀌면 `UiLanguageChanged` 를 받는다. */
+	uiLanguage: () => __TAURI_INVOKE<Lang>("ui_language"),
 	/**  준비 상태. 설정 DB를 읽지 못해 받아쓰기를 시작하지 않았으면 할 일 「설정을 읽지 못함」 하나다. */
 	readiness: () => typedError<Readiness, CommandError>(__TAURI_INVOKE("readiness")),
 	/**  알약 창이 뜰 때 지금 상태를 받는다(이벤트를 놓친 경우). */
@@ -289,6 +291,7 @@ export const events = {
 	previewPanelChanged: makeEvent<PreviewPanelChanged>("preview-panel-changed"),
 	previewPanelState: makeEvent<PreviewPanelState>("preview-panel-state"),
 	readinessChanged: makeEvent<ReadinessChanged>("readiness-changed"),
+	uiLanguageChanged: makeEvent<UiLanguageChanged>("ui-language-changed"),
 };
 
 /* Constants */
@@ -737,6 +740,9 @@ export type KeysChanged = {
 	/**  적용하지 못한 이유와 경고(몫·키 경로와 사유). 키 값은 싣지 않는다. */
 	messages: string[],
 };
+
+/**  셸이 정한 화면 언어. `system` 은 여기 오기 전에 풀린다. */
+export type Lang = "ko" | "en";
 
 /**  `stt.language`. `None` 이면 자동 감지. */
 export type LanguageSetting = {
@@ -1827,7 +1833,9 @@ export type ScreenEdit =
 /**  `llm.providers.local.model`. */
 { kind: "set_local_model"; model: string } | 
 /**  `stats.typing_cpm`(분당 글자 수, 1 이상). */
-{ kind: "set_typing_cpm"; cpm: number };
+{ kind: "set_typing_cpm"; cpm: number } | 
+/**  「화면 언어」(`ui.language`, D-70). `system` 은 키를 지운다 — 시스템 언어 따르기는 저장된 값이 없는 상태다. */
+{ kind: "set_ui_language"; language: string };
 
 /**  「기본값으로」를 누를 수 있는 칸. */
 export type ScreenField = { hotkey: HotkeyName } | "record_mode" | "input_device" | "language" | 
@@ -1854,6 +1862,8 @@ export type ScreenView = {
 	speech: SpeechView,
 	/**  `stats.typing_cpm`(분당 글자 수). 「통계」 탭이 보이고 고친다(stats-dashboard.md 「지표」). */
 	typing_cpm: NumberSetting,
+	/**  `ui.language`(`system`·`ko`·`en`). 홈 「화면 언어」 칸이 보이고 고친다(D-70). */
+	ui_language: TextSetting,
 	/**  저장된 설정의 경고(몫·키 경로). */
 	warnings: string[],
 };
@@ -1969,6 +1979,11 @@ export type TraceSummary = {
 	/**  `prompt_version.id`(조립된 system 프롬프트의 해시). LLM 을 부르지 않았으면 `None`. */
 	prompt_version: string | null,
 	base_prompt_version: string | null,
+};
+
+/**  화면 언어가 바뀌었다. 열려 있는 창(설정 창·알약·미리보기)이 다시 그린다. */
+export type UiLanguageChanged = {
+	language: Lang,
 };
 
 export type UndoPreview = {

@@ -1,5 +1,6 @@
 import type { HistoryItem, OnboardingStep, ProfileView, Readiness, ScreenView, TodoItem } from "../bindings.ts";
 import { appLabel, formatWhen, historyStatus, type Tone } from "../format.ts";
+import { formatNumber, lookup, messagesOf, t } from "../i18n/index.ts";
 import type { IconName } from "../iconPaths.ts";
 
 // 「홈」 화면(D-68 「홈」, config.md 「설정 창의 틀」)의 순수 함수. `homeLogic.test.ts` 가 시험한다.
@@ -17,54 +18,48 @@ export function statusCard(readiness: Readiness | null): StatusCard {
   if (!readiness) return { kind: "checking" };
   if (readiness.ready) return { kind: "ready" };
   const { todos } = readiness;
-  if (todos.length === 0) return { kind: "todos", count: 0, text: "남은 할 일이 있어요", step: "intro" };
+  const text = t().home;
+  if (todos.length === 0) return { kind: "todos", count: 0, text: text.todosLeft, step: "intro" };
   // 단축키 둘이 등록되지 않으면 「단축키 등록」이 두 번 붙는다. 이름은 한 번만, 개수는 할 일 수 그대로다.
   const labels = [...new Set(todos.map((t) => todoShortLabel(t.item)))];
   return {
     kind: "todos",
     count: todos.length,
-    text: `남은 할 일 ${todos.length}개: ${labels.join(", ")}`,
+    text: text.todosButton(todos.length, labels.join(", ")),
     step: todos[0].step,
   };
 }
 
 /** 상태 카드 단추에 넣는 할 일 이름. 까닭·경로 같은 원문은 단추 아래 목록(`todoText`)이 싣는다. */
 export function todoShortLabel(item: TodoItem): string {
+  const text = t().home.todoShort;
   switch (item.kind) {
     case "settings_unreadable":
-      return "설정 읽기";
+      return text.settingsUnreadable;
     case "accessibility_missing":
-      return "접근성 권한";
+      return text.accessibility;
     case "microphone_denied":
     case "microphone_not_asked":
-      return "마이크 권한";
+      return text.microphone;
     case "model_missing":
-      return "STT 모델 받기";
+      return text.modelMissing;
     case "model_downloading":
-      return `STT 모델 받는 중 ${item.percent}%`;
+      return text.modelDownloading(item.percent);
     case "model_loading":
-      return "STT 모델 올리는 중";
+      return text.modelLoading;
     case "model_failed":
-      return "STT 모델 확인";
+      return text.modelFailed;
     case "vad_model_missing":
-      return "음성 구간 모델";
+      return text.vadModel;
     case "hotkeys_not_started":
-      return "단축키 감시";
+      return text.hotkeysNotStarted;
     case "hotkey_failed":
-      return "단축키 등록";
+      return text.hotkeyFailed;
   }
 }
 
 /** 요약 줄이 읽는 화면 값의 몫. */
 export type HomeScreen = Pick<ScreenView, "record_mode" | "profiles" | "llm">;
-
-/** 한 줄에 들어가도록 줄인 녹음 방식. 설정 화면의 긴 설명은 `format.ts` 의 `modeLabel`. */
-const SHORT_MODES: Record<string, string> = {
-  hybrid: "길게 누르거나 눌러서 켜고 끄기",
-  push_to_talk: "누르고 있는 동안 녹음",
-  toggle: "눌러서 켜고 끄기",
-  double_tap: "두 번 눌러 켜고 끄기",
-};
 
 const profileLabel = (p: Pick<ProfileView, "id" | "name">) => p.name ?? p.id;
 
@@ -73,29 +68,32 @@ const profileLabel = (p: Pick<ProfileView, "id" | "name">) => p.name ?? p.id;
  * 기본은 맞는 프로필이 없을 때 늘 쓰여 세면 모든 기기에서 같은 수가 붙는다(작성자 판단).
  */
 export function homeSummaryLine(screen: HomeScreen): string {
-  const mode = SHORT_MODES[screen.record_mode.value] ?? screen.record_mode.value;
+  const text = t().home;
+  // 한 줄에 들어가도록 줄인 녹음 방식. 설정 화면의 긴 설명은 `format.ts` 의 `modeLabel`.
+  const mode = lookup(text.shortModes, screen.record_mode.value) ?? screen.record_mode.value;
   const on = screen.profiles.profiles.filter((p) => p.enabled && !p.is_default);
   const profiles =
     on.length === 0
-      ? "켜진 프로필 없음"
+      ? text.noProfileOn
       : on.length === 1
-        ? `프로필 ${profileLabel(on[0])} 켜짐`
-        : `프로필 ${profileLabel(on[0])} 외 ${on.length - 1}개 켜짐`;
+        ? text.oneProfileOn(profileLabel(on[0]))
+        : text.profilesOn(profileLabel(on[0]), on.length - 1);
   return [mode, profiles, cleanupText(screen.llm)].join(" · ");
 }
 
 /** 정리 제공자: 방식이 먼저 부르는 제공자의 모델 이름. 모델 표시 이름 규칙은 아직 없다(D-68 「녹음 알약」 행). */
 function cleanupText(llm: HomeScreen["llm"]): string {
+  const text = t().home;
   switch (llm.method) {
     case "api_then_local":
     case "api_only":
-      return `정리 ${llm.api_model ?? "API"}`;
+      return text.cleanupWith(llm.api_model ?? "API");
     case "local_only":
-      return `정리 ${llm.local_model ?? "로컬"}`;
+      return text.cleanupWith(llm.local_model ?? text.cleanupLocal);
     case "no_llm":
-      return "정리 안 함";
+      return text.cleanupOff;
     case null:
-      return "정리 사용자 지정";
+      return text.cleanupCustom;
   }
 }
 
@@ -103,10 +101,11 @@ export type TodayCard = { label: string; value: string; unit: string };
 
 /** 「오늘」 요약 셋. 값은 통계 보고서 `summary` 그대로이고, 숫자와 단위를 나눠 숫자만 크게 보인다. */
 export function todayCards(summary: { dictations: number; chars: number; saved_ms: number }): TodayCard[] {
+  const text = t().home;
   return [
-    { label: "받아쓰기", value: summary.dictations.toLocaleString("ko-KR"), unit: "회" },
-    { label: "입력한 글자", value: summary.chars.toLocaleString("ko-KR"), unit: "자" },
-    { label: "절약한 시간(추정)", ...savedParts(summary.saved_ms) },
+    { label: text.dictations, value: formatNumber(summary.dictations), unit: text.dictationsUnit(summary.dictations) },
+    { label: text.chars, value: formatNumber(summary.chars), unit: text.charsUnit(summary.chars) },
+    { label: text.saved, ...savedParts(summary.saved_ms) },
   ];
 }
 
@@ -116,9 +115,10 @@ function savedParts(ms: number): { value: string; unit: string } {
   const total = Math.floor(Math.abs(ms) / 1000);
   const h = Math.floor(total / 3600);
   const m = Math.floor(total / 60) % 60;
-  if (h > 0) return { value: `${sign}${h}시간 ${m}`, unit: "분" };
-  if (m > 0) return { value: `${sign}${m}`, unit: "분" };
-  return { value: `${sign}${total}`, unit: "초" };
+  const text = t().home;
+  if (h > 0) return text.hoursMinutes(sign, h, m);
+  if (m > 0) return text.minutes(sign, m);
+  return text.seconds(sign, total);
 }
 
 export type RecentChip = { label: string; tone: Tone; icon: IconName };
@@ -144,9 +144,10 @@ export function recentChip(status: string): RecentChip | null {
 export function relativeWhen(ms: number | null, now: number): string {
   if (ms == null) return "";
   const minutes = Math.floor((now - ms) / 60_000);
-  if (minutes < 1) return "방금";
-  if (minutes < 60) return `${minutes}분 전`;
-  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}시간 전`;
+  const text = t().home;
+  if (minutes < 1) return text.justNow;
+  if (minutes < 60) return text.minutesAgo(minutes);
+  if (minutes < 24 * 60) return text.hoursAgo(Math.floor(minutes / 60));
   return formatWhen(ms, now);
 }
 
@@ -159,4 +160,13 @@ export function recentMeta(
   const profile = item.profile_id && profiles.find((p) => p.id === item.profile_id);
   const profileText = profile ? profileLabel(profile) : item.profile_id;
   return [appLabel(item.app_id, appNames), profileText].filter(Boolean).join(" · ");
+}
+
+/** 「화면 언어」 칸의 선택지(D-70 「언어 고르기」). `system` 은 키를 지운다. 언어 이름은 그 언어로 쓴다(어느 화면 언어에서도 찾을 수 있게). */
+export function uiLanguageOptions(): { value: "system" | "ko" | "en"; label: string }[] {
+  return [
+    { value: "system", label: t().home.uiLanguageSystem },
+    { value: "ko", label: messagesOf("ko").prefs.languages.ko },
+    { value: "en", label: messagesOf("en").prefs.languages.en },
+  ];
 }

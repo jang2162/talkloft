@@ -17,6 +17,7 @@ use crate::content_debug::{ContentDebugStatus, badge_rgba, tray_text};
 use crate::events::route;
 use crate::readiness::{Readiness, tray_label};
 use crate::shell::{lock, windows};
+use crate::ui_language::{Lang, Text};
 
 const STATUS: &str = "readiness";
 const WARNING: &str = "secure_input";
@@ -26,14 +27,16 @@ const QUIT: &str = "quit";
 const CONTENT_DEBUG: &str = "content_debug";
 
 const TOOLTIP: &str = "Talkloft";
-/// macOS 메뉴 막대에서 아이콘 옆에 붙는 글자. Windows 는 이 글자를 보이지 않아 아이콘의 점·풍선 도움말·메뉴 항목으로 안다.
-const CONTENT_DEBUG_TITLE: &str = "내용 기록";
 
 pub struct Tray {
     status: MenuItem<Wry>,
     menu: Menu<Wry>,
     icon: TrayIcon<Wry>,
     content_debug: MenuItem<Wry>,
+    /// 글자가 화면 언어만 따르는 항목(설정 열기·기록·종료). 언어가 바뀌면 [`Tray::relabel`] 이 다시 쓴다.
+    open: MenuItem<Wry>,
+    history: MenuItem<Wry>,
+    quit: MenuItem<Wry>,
     /// 평소 아이콘과 점을 붙인 아이콘. 앱 아이콘이 없으면 둘 다 `None`(점을 붙이지 않는다).
     icons: Option<(Image<'static>, Image<'static>)>,
     /// 메뉴 맨 위 줄들을 넣고 빼는 일은 이 잠금 안에서 한다(경고 줄 자리가 내용 디버그 줄에 달려 있다).
@@ -65,24 +68,24 @@ impl Tray {
         app: &AppHandle,
         first_todo: impl Fn() -> String + Send + Sync + 'static,
     ) -> tauri::Result<Self> {
-        let status = MenuItem::with_id(app, STATUS, "준비 상태 확인 중", true, None::<&str>)?;
-        let content_debug = MenuItem::with_id(
-            app,
-            CONTENT_DEBUG,
-            "내용 디버그 모드 켜짐",
-            true,
-            None::<&str>,
-        )?;
+        let lang = crate::ui_language::current();
+        let item =
+            |id: &str, text: Text| MenuItem::with_id(app, id, text.get(lang), true, None::<&str>);
+        let status = item(STATUS, Text::TrayChecking)?;
+        let content_debug = item(CONTENT_DEBUG, Text::ContentDebugOn)?;
         let warning = MenuItem::with_id(app, WARNING, "", false, None::<&str>)?;
+        let open = item(OPEN, Text::TrayOpen)?;
+        let history = item(HISTORY, Text::TrayHistory)?;
+        let quit = item(QUIT, Text::TrayQuit)?;
         let menu = Menu::with_items(
             app,
             &[
                 &status,
                 &PredefinedMenuItem::separator(app)?,
-                &MenuItem::with_id(app, OPEN, "설정 열기", true, None::<&str>)?,
-                &MenuItem::with_id(app, HISTORY, "기록", true, None::<&str>)?,
+                &open,
+                &history,
                 &PredefinedMenuItem::separator(app)?,
-                &MenuItem::with_id(app, QUIT, "Talkloft 종료", true, None::<&str>)?,
+                &quit,
             ],
         )?;
         let mut builder = TrayIconBuilder::with_id("main")
@@ -116,6 +119,9 @@ impl Tray {
             menu,
             icon,
             content_debug,
+            open,
+            history,
+            quit,
             icons,
             content_debug_state: Mutex::new(MarkState::default()),
             warning,
@@ -124,15 +130,38 @@ impl Tray {
     }
 
     pub fn update(&self, readiness: &Readiness) {
-        if let Err(error) = self.status.set_text(tray_label(readiness)) {
+        let lang = crate::ui_language::current();
+        if let Err(error) = self.status.set_text(tray_label(readiness, lang)) {
             tracing::warn!(%error, "tray status not updated");
+        }
+    }
+
+    /// 화면 언어가 바뀐 뒤 고정 항목과 맨 위 준비 상태를 새 언어로 다시 쓴다(D-70: 다시 시작하지 않는다). 내용 디버그
+    /// 항목과 Secure Input 경고는 글자가 바뀌므로 다음 반영([`Tray::set_content_debug`]·[`Tray::set_warning`])이 다시 쓴다.
+    pub fn relabel(&self, lang: Lang, readiness: Option<&Readiness>) {
+        let rows = [
+            (&self.open, Text::TrayOpen),
+            (&self.history, Text::TrayHistory),
+            (&self.quit, Text::TrayQuit),
+        ];
+        for (item, text) in rows {
+            if let Err(error) = item.set_text(text.get(lang)) {
+                tracing::warn!(%error, "tray item not relabeled");
+            }
+        }
+        let status = match readiness {
+            Some(readiness) => tray_label(readiness, lang),
+            None => Text::TrayChecking.get(lang).to_owned(),
+        };
+        if let Err(error) = self.status.set_text(status) {
+            tracing::warn!(%error, "tray status not relabeled");
         }
     }
 
     /// 내용 디버그 모드 표시를 지금 상태에 맞춘다. 1초마다 불러도 되고, 이미 반영했으면 아무것도 하지 않는다.
     /// 한 단계가 실패하면 반영하지 않은 것으로 남겨 다음 호출이 다시 시도한다(메뉴 항목은 실제로 넣고 뺀 대로 센다).
     pub fn set_content_debug(&self, status: &ContentDebugStatus) {
-        let text = tray_text(status);
+        let text = tray_text(status, crate::ui_language::current());
         let mut state = crate::shell::lock(&self.content_debug_state);
         if state.applied.as_ref() == Some(&text) {
             return;
@@ -174,8 +203,10 @@ impl Tray {
             Some(text) => format!("{TOOLTIP} — {text}"),
             None => TOOLTIP.to_owned(),
         }))?;
-        self.icon
-            .set_title(text.is_some().then_some(CONTENT_DEBUG_TITLE))
+        self.icon.set_title(
+            text.is_some()
+                .then(|| Text::ContentDebugTitle.get(crate::ui_language::current())),
+        )
     }
 
     /// Secure Input 경고 줄을 보이거나 내린다. 같은 문구면 아무것도 하지 않는다.

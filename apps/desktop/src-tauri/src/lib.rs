@@ -21,6 +21,7 @@ pub mod settings_db;
 pub mod settings_screen;
 pub mod shell;
 pub mod stats;
+pub mod ui_language;
 
 use tauri::{Manager, RunEvent};
 use tauri_specta::{Builder, collect_commands, collect_events};
@@ -33,6 +34,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
         .commands(collect_commands![
             commands::startup_error,
+            commands::ui_language,
             commands::readiness,
             commands::pill_state,
             commands::pill_transcript,
@@ -132,6 +134,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             events::PlaygroundRecordingEnded,
             model_setup::ModelDownload,
             content_debug::ContentDebugStatus,
+            ui_language::UiLanguageChanged,
         ])
         // 설정 창 경로. 화면 라우터가 이 값을 쓴다(`events::route`).
         .constant("ROUTES", events::route::ROUTES)

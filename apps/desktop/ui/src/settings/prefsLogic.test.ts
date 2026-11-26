@@ -15,9 +15,9 @@ import {
   micPreviewWanted,
   modelCard,
   modelCardLine,
-  RECORD_MODE_SPLIT,
+  recordModeSplit,
   rowFeedback,
-  SPEECH_MODE_SPLIT,
+  speechModeSplit,
 } from "./prefsLogic.ts";
 
 const choice = (over: Partial<CatalogChoice> = {}): CatalogChoice => ({
@@ -64,11 +64,11 @@ test("단축키 칸의 「없음」: 녹음 단축키만 없다(기록 중 Delet
 
 test("녹음 방식은 네 칸 다(기본 hybrid 가 첫 칸), 음성 인식 방식은 세 칸", () => {
   assert.deepEqual(
-    RECORD_MODE_SPLIT.map((o) => o.value),
+    recordModeSplit().map((o) => o.value),
     ["hybrid", "push_to_talk", "toggle", "double_tap"],
   );
   assert.deepEqual(
-    SPEECH_MODE_SPLIT.map((o) => o.value),
+    speechModeSplit().map((o) => o.value),
     ["local", "remote_first", "remote_only"],
   );
 });

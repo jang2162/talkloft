@@ -54,6 +54,8 @@ secrecy.workspace = true
 # 녹음 알약을 키 윈도로 만들지 않고 앞에 띄운다(`orderFrontRegardless`). 기기 메모리(`sysctl hw.memsize`).
 objc2.workspace = true
 objc2-app-kit.workspace = true
+# 화면 언어 `system` 의 OS 선호 언어(`NSLocale.preferredLanguages`, D-70).
+objc2-foundation.workspace = true
 libc.workspace = true
 # Secure Input 대체 등록(Carbon 전역 단축키). Windows 에는 Secure Input 이 없다.
 tauri-plugin-global-shortcut.workspace = true

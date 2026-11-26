@@ -126,6 +126,11 @@ impl<E: std::fmt::Display> From<E> for StartError {
 /// 창을 연다(이 앱의 알림 관례). 다른 이유로 실패하면 이유를 `Shell::startup_error` 에 남기고 설정 창을 연다.
 pub fn start(app: &AppHandle) {
     let shell = app.state::<Shell>();
+    // 설정을 읽기 전(읽지 못한 화면 포함)에는 시스템 언어다. 읽으면 `build` 가 설정 값으로 다시 정한다.
+    crate::ui_language::replace(crate::ui_language::resolve(
+        talkloft_config::config_file::UiLanguage::System,
+        &crate::ui_language::preferred_languages(),
+    ));
     let built = build(app, &shell);
     // 로그는 `build` 가 연다.
     windows::log_activation_policy();
@@ -193,6 +198,10 @@ fn build(app: &AppHandle, shell: &Shell) -> Result<Arc<Services>, StartError> {
     );
     let runtime = Arc::new(runtime);
     let platform = Platform::current();
+    crate::ui_language::replace(crate::ui_language::resolve(
+        runtime.ui().language,
+        &crate::ui_language::preferred_languages(),
+    ));
 
     let pill = Pill::create(app)?;
     let preview_panel = PreviewPanel::create(app)?;
@@ -426,7 +435,10 @@ impl Services {
     /// 바뀌었으면 트레이와 화면에 알린다. Secure Input 경고는 준비 상태와 따로 트레이에만 보인다.
     pub fn refresh_readiness(&self) {
         if let Some(tray) = self.tray.get() {
-            tray.set_warning(self.secure_input.tray_warning());
+            tray.set_warning(
+                self.secure_input
+                    .tray_warning(crate::ui_language::current()),
+            );
         }
         let readiness = self.readiness();
         let mut last = lock(&self.last_readiness);
@@ -531,10 +543,28 @@ impl Services {
             messages,
             source,
         };
+        self.refresh_ui_language();
         let _ = event.clone().emit(&self.app);
         self.refresh_readiness();
         self.refresh_content_debug();
         event
+    }
+
+    /// 화면 언어를 지금 설정으로 다시 정하고, 바뀌었으면 트레이를 다시 쓰고 창에 알린다(D-70: 다시 시작하지 않는다).
+    /// `system` 이면 OS 선호 언어를 이때 다시 읽는다.
+    fn refresh_ui_language(&self) {
+        let lang = crate::ui_language::resolve(
+            self.runtime.ui().language,
+            &crate::ui_language::preferred_languages(),
+        );
+        if !crate::ui_language::replace(lang) {
+            return;
+        }
+        tracing::info!(?lang, "ui language changed");
+        if let Some(tray) = self.tray.get() {
+            tray.relabel(lang, lock(&self.last_readiness).as_ref());
+        }
+        let _ = crate::ui_language::UiLanguageChanged { language: lang }.emit(&self.app);
     }
 
     /// `stt.default` 모델 받기. 같은 파일을 받는 중이면 그대로 두고, 다른 파일을 받는 중이면 `busy_is_error` 에 따라

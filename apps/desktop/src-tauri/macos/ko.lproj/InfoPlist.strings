@@ -1,0 +1,2 @@
+/* macOS 마이크 권한 요청 창의 문구(D-70). macOS 가 시스템 언어로 고르므로 화면 언어(ui.language)를 따르지 않는다. */
+"NSMicrophoneUsageDescription" = "받아쓸 말을 녹음하려고 마이크를 써요. 녹음한 소리는 디스크에 저장하지 않아요.";

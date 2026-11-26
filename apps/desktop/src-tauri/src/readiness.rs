@@ -264,11 +264,12 @@ pub fn settings_unreadable(label: &str) -> Readiness {
 }
 
 /// 트레이 메뉴 맨 위 줄.
-pub fn tray_label(readiness: &Readiness) -> String {
+pub fn tray_label(readiness: &Readiness, lang: crate::ui_language::Lang) -> String {
+    use crate::ui_language::{Text, tray_todos};
     if readiness.ready {
-        "준비됨".to_owned()
+        Text::TrayReady.get(lang).to_owned()
     } else {
-        format!("할 일 {}개", readiness.todos.len())
+        tray_todos(readiness.todos.len(), lang)
     }
 }
 
@@ -326,7 +327,10 @@ mod tests {
     fn everything_in_place_is_ready() {
         let readiness = compute(&all_good());
         assert!(readiness.ready);
-        assert_eq!(tray_label(&readiness), "준비됨");
+        assert_eq!(
+            tray_label(&readiness, crate::ui_language::Lang::Ko),
+            "준비됨"
+        );
     }
 
     #[test]
@@ -342,7 +346,10 @@ mod tests {
             ..all_good()
         };
         let readiness = compute(&input);
-        assert_eq!(tray_label(&readiness), "할 일 2개");
+        assert_eq!(
+            tray_label(&readiness, crate::ui_language::Lang::Ko),
+            "할 일 2개"
+        );
         assert_eq!(
             items(&input),
             vec![

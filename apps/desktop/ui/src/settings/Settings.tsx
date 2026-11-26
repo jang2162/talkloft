@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { commands, events, ROUTES } from "../bindings";
+import { commands, events, type Readiness, ROUTES } from "../bindings";
 import { commandErrorText, keyLabel } from "../format";
 import { ApiKeys } from "./ApiKeys";
 import { Dictionary } from "./Dictionary";
 import { Editor } from "./Editor";
-import { contentWidth, frameOf, NAV_GROUPS, RELOAD_TOAST_MS, recordHotkey, type ReloadToast, reloadToast } from "./frame";
+import { useT } from "../i18n/react";
+import { contentWidth, frameOf, navGroups, RELOAD_TOAST_MS, recordHotkey, type ReloadToast, reloadToast } from "./frame";
 import { History } from "./History";
 import { holdLeave, setLeaveGuard, undoStep } from "./leave";
 import { Home } from "./Home";
-import { hrefOf, parseRoute, readinessSummary, type Route, sectionOf } from "./logic";
+import { hrefOf, parseRoute, readinessSummary, type Route, type Section, sectionOf } from "./logic";
 import { Onboarding } from "./Onboarding";
 import { Playground } from "./Playground";
 import { Preferences } from "./Preferences";
@@ -107,6 +108,8 @@ function useReloadToast(): [ReloadToast | null, () => void] {
 }
 
 export function Settings() {
+  // 화면 언어가 바뀌면 창 전체를 다시 그린다(D-70). 아래 화면과 순수 함수는 지금 언어의 사전을 읽는다.
+  const text = useT();
   const route = useRoute();
   const readiness = useReadiness();
   const recordKeys = useRecordHotkey(route);
@@ -127,11 +130,11 @@ export function Settings() {
   if (startupError) {
     return (
       <main className="startup-error">
-        <Header title="Talkloft 를 시작하지 못했어요">아래 이유를 해결한 뒤 앱을 다시 시작하세요.</Header>
+        <Header title={text.frame.startupError.title}>{text.frame.startupError.lede}</Header>
         <pre className="error-text">{startupError}</pre>
         <div className="actions">
           <button type="button" onClick={() => void commands.restartApp()}>
-            앱 다시 시작
+            {text.frame.startupError.restart}
           </button>
         </div>
       </main>
@@ -148,49 +151,9 @@ export function Settings() {
     );
   }
 
-  const section = sectionOf(route);
-  const summary = readinessSummary(readiness);
   return (
     <div className="shell">
-      <nav className="sidebar" aria-label="설정">
-        <p className="brand">
-          <span className="brand-mark">
-            <Icon name="mic" />
-          </span>
-          talkloft
-        </p>
-        {NAV_GROUPS.map((group, i) => (
-          <div className="nav-group" key={group.title ?? i}>
-            {group.title && (
-              <p className="nav-group-title" id={`nav-group-${i}`}>
-                {group.title}
-              </p>
-            )}
-            <ul aria-labelledby={group.title ? `nav-group-${i}` : undefined}>
-              {group.items.map((item) => (
-                <li key={item.section}>
-                  <a href={item.href} aria-current={item.section === section ? "page" : undefined}>
-                    <Icon name={item.icon} />
-                    <span className="nav-label">{item.label}</span>
-                    {item.section === "history" && <NavCount count={attention} label="주의 필요" />}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-        <a className="sidebar-foot" href={hrefOf(ROUTES.home)}>
-          <span className="sidebar-status">
-            <StatusDot tone={summary.tone} />
-            {summary.text}
-          </span>
-          {recordKeys && (
-            <small>
-              녹음 <kbd>{keyLabel(recordKeys, isMac)}</kbd>
-            </small>
-          )}
-        </a>
-      </nav>
+      <Sidebar section={sectionOf(route)} readiness={readiness} attention={attention} recordKeys={recordKeys} />
       <main className={`content content-${contentWidth(route)}`}>
         {route.section === "history" ? (
           // 통계에서 다른 앱·프로필로 넘어오면 머리의 거르기를 새로 잡는다.
@@ -222,11 +185,69 @@ export function Settings() {
   );
 }
 
+/** 내비와 그 아래 준비 상태·녹음 단축키. 이름은 지금 화면 언어다. */
+export function Sidebar({
+  section,
+  readiness,
+  attention,
+  recordKeys,
+}: {
+  section: Section;
+  readiness: Readiness | null;
+  attention: number | null;
+  recordKeys: string | null;
+}) {
+  const text = useT().frame;
+  const summary = readinessSummary(readiness);
+  return (
+    <nav className="sidebar" aria-label={text.navLabel}>
+      <p className="brand">
+        <span className="brand-mark">
+          <Icon name="mic" />
+        </span>
+        talkloft
+      </p>
+      {navGroups().map((group, i) => (
+        <div className="nav-group" key={i}>
+          {group.title && (
+            <p className="nav-group-title" id={`nav-group-${i}`}>
+              {group.title}
+            </p>
+          )}
+          <ul aria-labelledby={group.title ? `nav-group-${i}` : undefined}>
+            {group.items.map((item) => (
+              <li key={item.section}>
+                <a href={item.href} aria-current={item.section === section ? "page" : undefined}>
+                  <Icon name={item.icon} />
+                  <span className="nav-label">{item.label}</span>
+                  {item.section === "history" && <NavCount count={attention} label={text.attention} />}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      <a className="sidebar-foot" href={hrefOf(ROUTES.home)}>
+        <span className="sidebar-status">
+          <StatusDot tone={summary.tone} />
+          {summary.text}
+        </span>
+        {recordKeys && (
+          <small>
+            {text.record} <kbd>{keyLabel(recordKeys, isMac)}</kbd>
+          </small>
+        )}
+      </a>
+    </nav>
+  );
+}
+
 /**
  * 시작할 때 설정 DB를 읽지 못해 받아쓰기를 시작하지 않은 화면(config.md 「시작할 때 설정 DB를 읽지 못하면」). 사유의 종류와
  * 선택지 셋을 보인다. 앱이 스스로 초기화하지 않는다.
  */
 function SettingsUnreadable({ info }: { info: Unreadable }) {
+  const text = useT().frame.unreadable;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string[] | null>(null);
   const run = (action: () => Promise<string[] | null>) => {
@@ -245,36 +266,38 @@ function SettingsUnreadable({ info }: { info: Unreadable }) {
     );
   return (
     <main className="startup-error">
-      <Header title="설정을 읽지 못해 받아쓰기를 시작하지 않았어요">
-        사유: {info.label}. 기록·모델·로그는 그대로 있어요. 아래 셋 중 하나를 고르세요.
-      </Header>
+      <Header title={text.title}>{text.lede(info.label)}</Header>
       {info.messages.length > 0 && <pre className="error-text">{info.messages.join("\n")}</pre>}
-      <h2>기본값으로 초기화</h2>
+      <h2>{text.resetTitle}</h2>
       <p>
-        지금 설정 파일은 지우지 않고 <code>settings.db.unreadable-날짜-시각</code> 으로 옮겨 남긴 뒤, 기본 설정으로 새로 만들고
-        앱을 다시 시작해요. 저장된 값은 <code>talkloft settings export --db &lt;옮긴 파일&gt;</code> 로 꺼낼 수 있어요.
+        {text.resetBefore}
+        <code>{text.resetFileName}</code>
+        {text.resetMiddle}
+        <code>{text.resetCommand}</code>
+        {text.resetAfter}
       </p>
       <div className="actions">
         <button type="button" disabled={busy} onClick={reset}>
-          기본값으로 초기화
+          {text.reset}
         </button>
       </div>
-      <h2>YAML 가져오기</h2>
+      <h2>{text.importTitle}</h2>
       <p>
-        내보낸 설정 파일(<code>config.yaml</code> 등)을 고르면 먼저 검사해요. 통과하면 지금 설정 파일을 옮겨 남기고 고른 설정으로
-        새로 만들어요. 고르지 않은 몫은 기본 설정이에요. 검사에 실패하면 아무것도 바꾸지 않아요.
+        {text.importBefore}
+        <code>config.yaml</code>
+        {text.importAfter}
       </p>
       <div className="actions">
         <button type="button" disabled={busy} onClick={() => importFrom(false)}>
-          파일 고르기
+          {text.pickFile}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={() => importFrom(true)}>
-          폴더 고르기
+          {text.pickFolder}
         </button>
       </div>
       {error && (
         <div className="callout tone-error" role="alert">
-          <p>바꾸지 않았어요.</p>
+          <p>{text.unchanged}</p>
           <pre>{error.join("\n")}</pre>
         </div>
       )}

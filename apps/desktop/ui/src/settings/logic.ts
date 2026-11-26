@@ -17,6 +17,7 @@ import {
   ROUTES,
 } from "../bindings.ts";
 import { commandErrorText, downloadFailureText, modelProblemText, type Tone } from "../format.ts";
+import { t } from "../i18n/index.ts";
 import { fieldErrorText } from "./screen.ts";
 import { parseHistoryFilter } from "./historyLogic.ts";
 
@@ -393,21 +394,22 @@ export function modelFileText(file: ModelFileState): { label: string; tone: Tone
 
 /** 받기 진행 표시. `percent` 는 진행 막대 값(모르면 `null`). */
 export function downloadView(event: ModelDownload): { text: string; percent: number | null; tone: Tone } {
+  const text = t().prefs.model;
   switch (event.phase) {
     case "progress": {
       const percent = event.total ? Math.min(100, Math.floor(((event.downloaded ?? 0) / event.total) * 100)) : null;
-      return { text: percent == null ? "받는 중" : `받는 중 ${percent}%`, percent, tone: "info" };
+      return { text: percent == null ? text.downloading : text.downloadingPercent(percent), percent, tone: "info" };
     }
     case "retrying":
-      return { text: `연결이 끊겨 다시 받는 중이에요 (${event.attempt}번째)`, percent: null, tone: "warn" };
+      return { text: text.retrying(event.attempt), percent: null, tone: "warn" };
     case "verifying":
-      return { text: "받은 파일을 확인하는 중이에요", percent: 100, tone: "info" };
+      return { text: text.verifying, percent: 100, tone: "info" };
     case "finished":
-      return { text: "받았어요", percent: 100, tone: "ok" };
+      return { text: text.finished, percent: 100, tone: "ok" };
     case "cancelled":
-      return { text: "멈췄어요. 다시 누르면 이어 받아요", percent: null, tone: "info" };
+      return { text: text.cancelled, percent: null, tone: "info" };
     case "failed":
-      return { text: `받지 못했어요: ${downloadFailureText(event.failure)}`, percent: null, tone: "error" };
+      return { text: text.failed(downloadFailureText(event.failure)), percent: null, tone: "error" };
   }
 }
 
@@ -436,7 +438,7 @@ export type DeviceChoice = { name: string; label: string; systemDefault: boolean
 export function deviceChoices(devices: InputDevices): { choices: DeviceChoice[]; missing: string | null } {
   const configured = devices.configured;
   const choices: DeviceChoice[] = [
-    { name: "default", label: "시스템 기본 장치", systemDefault: false, used: configured === "default" },
+    { name: "default", label: t().prefs.systemDevice, systemDefault: false, used: configured === "default" },
     ...devices.devices.map((d) => ({ name: d.name, label: d.name, systemDefault: d.is_default, used: configured === d.name })),
   ];
   return { choices, missing: choices.some((c) => c.used) ? null : configured };
@@ -445,7 +447,7 @@ export function deviceChoices(devices: InputDevices): { choices: DeviceChoice[];
 /**
  * 단축키 기록 결과. 누른 키가 있으면 `keys`, 기록 중 Delete 면 `none`(「없음」, D-68. 「없음」이 있는 칸에서만 온다) — 둘 다
  * 부른 화면이 저장한다. 그 밖에는 보일 문구다. 기록 중 문구는
- * {@link HOTKEY_RECORDING_TEXT}.
+ * {@link hotkeyRecordingText}.
  */
 export function capturedHotkey(
   result: { status: "ok"; data: RecordedHotkey } | { status: "error"; error: CommandError },
@@ -457,9 +459,9 @@ export function capturedHotkey(
     case "none":
       return { none: true };
     case "cancelled":
-      return { text: "바꾸지 않았어요", tone: "info" };
+      return { text: t().common.hotkey.cancelled, tone: "info" };
     case "timed_out":
-      return { text: "10초 동안 누른 키가 없어 그만뒀어요", tone: "info" };
+      return { text: t().common.hotkey.timedOut, tone: "info" };
   }
 }
 
@@ -507,12 +509,10 @@ export function commandGate() {
   };
 }
 
-export const HOTKEY_RECORDING_TEXT =
-  "새 단축키를 누르세요. 수정 키만 쓰려면 눌렀다 떼면 돼요. Esc 를 누르면 그만둬요.";
-
 /** 기록 중 문구. 「없음」이 있는 칸이면 Delete 가 「없음」이라는 것을 덧붙인다(녹음 단축키 칸에서는 Delete 가 아무것도 하지 않는다). */
 export function hotkeyRecordingText(allowNone: boolean): string {
-  return allowNone ? `${HOTKEY_RECORDING_TEXT} Delete 를 누르면 「없음」이에요.` : HOTKEY_RECORDING_TEXT;
+  const text = t().common.hotkey;
+  return allowNone ? `${text.recording} ${text.recordingWithNone}` : text.recording;
 }
 
 /** 안내에서 고른 값을 저장한 결과. 검증에 실패하면 저장하지 않고 이유(키 경로)를 보인다(onboarding.md 「단축키 연습」). */
@@ -620,7 +620,8 @@ export function practiceTasks(mode: string, results: { status: string; style: Re
 
 /** 준비 상태 요약(트레이 맨 위와 같은 말). */
 export function readinessSummary(readiness: Readiness | null): { text: string; tone: Tone } {
-  if (!readiness) return { text: "확인 중", tone: "info" };
-  if (readiness.ready) return { text: "준비됨", tone: "ok" };
-  return { text: `할 일 ${readiness.todos.length}개`, tone: "warn" };
+  const text = t().frame.readiness;
+  if (!readiness) return { text: text.checking, tone: "info" };
+  if (readiness.ready) return { text: text.ready, tone: "ok" };
+  return { text: text.todos(readiness.todos.length), tone: "warn" };
 }

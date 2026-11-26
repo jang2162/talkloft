@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use talkloft_audio::{AudioCapture, AudioError, LevelCallback, VadResources};
+use talkloft_config::config_file::UiConfig;
 use talkloft_config::settings::{Change, Settings};
 use talkloft_config::{Diagnostic, Diagnostics, Platform};
 use talkloft_core::TraceRecorder;
@@ -147,6 +148,8 @@ pub struct Runtime {
     models: ModelStore,
     vad: VadResources,
     current: RwLock<Arc<Assembly>>,
+    /// 지금 구성과 함께 바꿔 넣은 화면 언어(D-70). 받아쓰기 흐름의 구성(`Assembly`)에는 없다.
+    ui: RwLock<UiConfig>,
     /// 앱의 설정 DB 연결. 쓰기 경로와 `data_version` 감시가 같은 연결을 쓴다(config.md 「다른 프로세스가 쓴
     /// 변경」). `SettingsSource::Fixed` 면 없다.
     settings: Option<Mutex<SettingsDb>>,
@@ -206,6 +209,7 @@ impl Runtime {
             }
         };
         let assembly = Assembly::build(Arc::clone(&loaded.set), &secrets)?;
+        let ui = loaded.ui.clone();
         let report = StartupReport {
             settings_created,
             warnings: loaded.warnings,
@@ -217,6 +221,7 @@ impl Runtime {
             vad: audio::vad_resources(resource_dir.as_deref()),
             engine: EngineSupervisor::with_options(engine),
             current: RwLock::new(Arc::new(assembly)),
+            ui: RwLock::new(ui),
             settings: db.map(Mutex::new),
             fixed,
             settings_created,
@@ -233,6 +238,14 @@ impl Runtime {
     /// 지금 구성. 발화 하나는 시작할 때 받은 것을 끝까지 쓴다.
     pub fn assembly(&self) -> Arc<Assembly> {
         Arc::clone(&self.current.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// 지금 화면 언어 설정(`ui`). 구성을 바꿔 넣을 때 함께 바뀐다 — 새 구성을 만들지 못하면 이전 값 그대로다.
+    pub fn ui(&self) -> UiConfig {
+        self.ui
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// 설정 DB를 다시 읽어 구성을 새로 만든다. 설정이 틀렸거나 구성을 만들지 못하면 이전 구성을 그대로 쓴다. 키는
@@ -360,10 +373,12 @@ impl Runtime {
             }
         };
         let diagnostics = Diagnostics(loaded.warnings);
+        let ui = loaded.ui;
         match Assembly::build(loaded.set, &self.secrets) {
             Ok(assembly) => {
                 let key_problems = assembly.key_problems().to_vec();
                 *self.current.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(assembly);
+                *self.ui.write().unwrap_or_else(PoisonError::into_inner) = ui;
                 ReloadOutcome {
                     applied: true,
                     diagnostics,

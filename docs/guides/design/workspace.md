@@ -93,6 +93,7 @@ flowchart TB
     runtime --> core
     runtime --> store
     runtime --> config
+    host --> sync
     host --> llm
     host --> core
     host --> store

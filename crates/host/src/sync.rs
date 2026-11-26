@@ -1,0 +1,948 @@
+//! 동기화 구동(D-71 작업 C 의 OS 를 모르는 몫, D-72 「host 에 들어올 것」). 설계는 docs/guides/design/sync.md
+//! 「호스트가 할 일」이 원본이다.
+//!
+//! - [`SettingsGate`]: 받은 몫을 이 기기의 설정 검증으로 보고, 통과하면 같은 트랜잭션에 변경 기록(출처 `sync`, 바꾸기 전
+//!   값)을 남긴다. 통과하지 못하면 그 몫을 보류한다.
+//! - [`Host::sync_now`] 등: 보안 저장소에서 동기화 키·기기 토큰을 꺼내 한 번의 동기화를 돌리고, 연결·기기 관리를 한다.
+//!
+//! 언제 돌릴지(타이머)는 부르는 쪽이 정한다 — 데스크톱은 runtime·앱 셸, Android 는 백그라운드 작업 장치. 동기화는 설정
+//! DB 에 **따로 연 연결**로 쓴다(네트워크를 기다리는 동안 앱의 쓰기 경로를 막지 않는다). 그래서 받은 값의 커밋은 앱의
+//! `data_version` 감시가 다른 연결의 커밋으로 알아보고 실행 중 설정을 바꾼다. 부르는 쪽은 동기화 뒤 바로
+//! [`Host::poll_settings`] 를 불러 2초를 기다리지 않아도 된다.
+
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
+
+use secrecy::{ExposeSecret, SecretString};
+use serde::Serialize;
+use talkloft_config::settings::Part;
+use talkloft_config::{Diagnostic, Diagnostics, Platform};
+use talkloft_store::{
+    SensitiveText, SettingsChangeSource, SettingsDocument, SettingsProfile, SettingsReplacement,
+    SettingsRow, SettingsSnapshot, SettingsStore, SettingsTable, SettingsVocabularyTerm,
+    SettingsWrite, UnixMillis,
+};
+use talkloft_sync::{
+    ApplyGate, ChangedRow, HttpTransport, LinkCode, LinkCodeError, OsRandom, RecoveryError,
+    ScopeChange, ServerUrlError, SyncClient, SyncError, SyncKey, SyncReport, SystemClock,
+    Transport, TransportError, check_server_url, parse_invite_link, pending,
+};
+use zeroize::Zeroizing;
+
+// 앱·CLI 가 sync 를 따로 의존하지 않고 쓰는 타입.
+pub use talkloft_sync::{FirstSync, FirstSyncPreview, HoldReason, Scope};
+pub use talkloft_sync::{FirstSyncCounts, LINK_CODE_SCHEME};
+
+use crate::host::Host;
+use crate::settings::rows::settings_from_rows;
+use crate::settings::{LoadedSettings, before_json};
+
+/// 보안 저장소에서 동기화 키를 두는 이름(계정). API 키와 같은 저장소(서비스 `talkloft`)다. 값은 `<키 판>.<base64url>`.
+pub const SYNC_KEY_SECRET: &str = "talkloft-sync-key";
+/// 보안 저장소에서 기기 토큰을 두는 이름.
+pub const SYNC_TOKEN_SECRET: &str = "talkloft-sync-device-token";
+
+/// 동기화 오류가 이만큼 이어지면 홈·트레이에 할 일로 보인다(D-71 「데스크톱에서 보이는 것」: 「하루 넘게 서버에 닿지
+/// 못함」). 기기 토큰 거절처럼 저절로 풀리지 않는 것은 바로 보인다.
+pub const SYNC_TROUBLE_AFTER_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// 받은 값이 이 기기에서 틀릴 때 보류하는 문구의 앞부분: 이 기기가 모르는 키(더 새 판 앱이 쓴 키)를 담은 받은 값.
+const NEWER_KEY_MESSAGE: &str = "모르는 키";
+
+// ---- 받은 값의 검증 ----
+
+/// 받은 몫을 이 기기의 검증(설정 쓰기 경로와 같은 `LoadedSettings::check`: 스키마, 없는 STT·LLM 제공자, 단축키 겹침,
+/// 프로필 `stt.remote` 등)으로 본다(D-71 「합친 결과가 이 기기에서 틀릴 때」).
+///
+/// 한 가지를 더 본다: 받은 값에 이 기기가 모르는 키가 새로 생겼으면(경고 「모르는 키다. 무시한다」) 보류한다. 더 새 판
+/// 앱이 더한 키를 옛 판이 무시하면 그 키가 정하는 것(예: 프로필 `stt.remote` 의 오디오 보낼 곳)을 사용자가 고른 것과
+/// 다르게 할 수 있다 — 앱을 올리면 다음 동기화가 다시 얹는다.
+///
+/// 통과하고 값이 바뀌었으면 같은 트랜잭션에서 변경 기록(출처 `sync`)에 바꾼 몫의 바꾸기 전 값을 남긴다. 설정 행은 쓰지
+/// 않는다(`ApplyGate` 의 약속). 행의 내용을 로그에 남기지 않는다.
+#[derive(Debug, Clone, Copy)]
+pub struct SettingsGate {
+    platform: Platform,
+}
+
+impl SettingsGate {
+    pub fn new(platform: Platform) -> Self {
+        Self { platform }
+    }
+}
+
+impl ApplyGate for SettingsGate {
+    fn check(&mut self, change: &ScopeChange, write: &SettingsWrite<'_>) -> Result<(), String> {
+        // 판만 다르고 값이 같은 행(두 기기가 같은 처음 값을 따로 만든 것 등)은 사람이 볼 변경이 아니다. 검증은 그래도 한다.
+        let changed_values = change
+            .rows
+            .iter()
+            .any(|r| !same_value(r.before.as_ref(), &r.after));
+        if change.rows.is_empty() {
+            return Ok(());
+        }
+        let after_rows = write.read_all().map_err(|e| e.to_string())?;
+        let (after, problems) = settings_from_rows(&after_rows);
+        if !problems.is_empty() {
+            return Err(Diagnostics(problems).to_string());
+        }
+        let loaded = LoadedSettings::check(after, self.platform).map_err(|d| errors_only(&d))?;
+        let (before, _) = settings_from_rows(&revert(&after_rows, &change.rows));
+        let known_before: Vec<Diagnostic> = LoadedSettings::check(before.clone(), self.platform)
+            .map(|l| l.warnings)
+            .unwrap_or_default();
+        let newer: Vec<&Diagnostic> = loaded
+            .warnings
+            .iter()
+            .filter(|w| w.message.starts_with(NEWER_KEY_MESSAGE) && !known_before.contains(w))
+            .collect();
+        if !newer.is_empty() {
+            let paths: Vec<String> = newer.iter().map(|d| d.path.to_string()).collect();
+            return Err(format!(
+                "다른 기기의 더 새 판 앱이 쓴 키({})가 있다. 이 기기 앱을 올리면 얹힌다",
+                paths.join(", ")
+            ));
+        }
+        if !changed_values {
+            return Ok(());
+        }
+        let parts = parts_of(change);
+        let names: Vec<&str> = parts.iter().map(|p| p.name()).collect();
+        write
+            .record_change(
+                SettingsChangeSource::Sync,
+                &names,
+                &before_json(&before, &parts),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+/// 사람이 보기에 같은 값인가(있음·순서·본문). 없던 행과 톰스톤은 같은 「없음」이다.
+fn same_value(before: Option<&SettingsRow>, after: &SettingsRow) -> bool {
+    let live = |r: &SettingsRow| r.deleted_at.is_none();
+    match before {
+        None => !live(after),
+        Some(b) if !live(b) && !live(after) => true,
+        Some(b) => live(b) == live(after) && b.position == after.position && b.body == after.body,
+    }
+}
+
+/// 진단 가운데 오류만 문구로. 경고는 쓰기 경로처럼 쓰고 알릴 뿐 보류 사유가 아니다.
+fn errors_only(diagnostics: &Diagnostics) -> String {
+    let errors: Vec<Diagnostic> = diagnostics
+        .0
+        .iter()
+        .filter(|d| d.severity == talkloft_config::Severity::Error)
+        .cloned()
+        .collect();
+    if errors.is_empty() {
+        diagnostics.to_string()
+    } else {
+        Diagnostics(errors).to_string()
+    }
+}
+
+/// 바뀐 몫의 변경 기록 몫 이름. 프롬프트 몫은 실제로 바뀐 문서만이다.
+fn parts_of(change: &ScopeChange) -> Vec<Part> {
+    let mut parts: Vec<Part> = match change.scope {
+        Scope::Profiles => vec![Part::Profiles],
+        Scope::Dictionary => vec![Part::Dictionary],
+        Scope::Prompts => change
+            .rows
+            .iter()
+            .filter_map(|r| Part::ALL.into_iter().find(|p| p.name() == r.after.key))
+            .collect(),
+    };
+    parts.sort();
+    parts.dedup();
+    parts
+}
+
+/// 바꾼 뒤의 행에서 바꾼 행을 바꾸기 전으로 되돌린 스냅숏(같은 트랜잭션에서 읽은 바꾸기 전 행으로).
+fn revert(after: &SettingsSnapshot, rows: &[ChangedRow]) -> SettingsSnapshot {
+    let mut snapshot = after.clone();
+    for changed in rows {
+        let key = changed.after.key.as_str();
+        let live = changed.before.as_ref().filter(|b| b.deleted_at.is_none());
+        match changed.after.table {
+            SettingsTable::Document => {
+                snapshot.documents.retain(|d| d.name != key);
+                if let Some(b) = live {
+                    snapshot.documents.push(SettingsDocument {
+                        name: b.key.clone(),
+                        device_id: b.device_id,
+                        created_at: b.created_at,
+                        updated_at: b.updated_at,
+                        updated_by: b.updated_by,
+                        deleted_at: None,
+                        body: b.body.clone().unwrap_or_else(|| SensitiveText::new("")),
+                    });
+                }
+            }
+            SettingsTable::Profile => {
+                snapshot.profiles.retain(|p| p.id != key);
+                if let Some(b) = live {
+                    snapshot.profiles.push(SettingsProfile {
+                        id: b.key.clone(),
+                        device_id: b.device_id,
+                        created_at: b.created_at,
+                        updated_at: b.updated_at,
+                        updated_by: b.updated_by,
+                        deleted_at: None,
+                        position: b.position.clone().unwrap_or_default(),
+                        body: b.body.clone().unwrap_or_else(|| SensitiveText::new("")),
+                    });
+                }
+            }
+            SettingsTable::VocabularyTerm => {
+                snapshot.vocabulary_terms.retain(|t| t.term != key);
+                if let Some(b) = live {
+                    snapshot.vocabulary_terms.push(SettingsVocabularyTerm {
+                        term: b.key.clone(),
+                        device_id: b.device_id,
+                        created_at: b.created_at,
+                        updated_at: b.updated_at,
+                        updated_by: b.updated_by,
+                        deleted_at: None,
+                        position: b.position.clone().unwrap_or_default(),
+                    });
+                }
+            }
+            SettingsTable::Replacement => {
+                snapshot.replacements.retain(|r| r.match_text != key);
+                if let Some(b) = live {
+                    snapshot.replacements.push(SettingsReplacement {
+                        match_text: b.key.clone(),
+                        device_id: b.device_id,
+                        created_at: b.created_at,
+                        updated_at: b.updated_at,
+                        updated_by: b.updated_by,
+                        deleted_at: None,
+                        position: b.position.clone().unwrap_or_default(),
+                        body: b.body.clone().unwrap_or_else(|| SensitiveText::new("")),
+                    });
+                }
+            }
+        }
+    }
+    // 읽는 순서는 `(position, 키)` 다(storage.md 「설정 DB」).
+    snapshot
+        .profiles
+        .sort_by(|a, b| (&a.position, &a.id).cmp(&(&b.position, &b.id)));
+    snapshot
+        .vocabulary_terms
+        .sort_by(|a, b| (&a.position, &a.term).cmp(&(&b.position, &b.term)));
+    snapshot
+        .replacements
+        .sort_by(|a, b| (&a.position, &a.match_text).cmp(&(&b.position, &b.match_text)));
+    snapshot
+}
+
+// ---- 오류와 상태 ----
+
+/// 동기화·연결의 오류. 값(토큰·키·행 내용)은 싣지 않는다.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SyncProblem {
+    /// 설정 DB 없이 연 host(`talkloft eval`)다.
+    #[error("이 실행은 설정 DB 없이 떴다")]
+    NoDatabase,
+    #[error("동기화 서버에 연결하지 않았다")]
+    NotConnected,
+    #[error("이미 동기화 서버에 연결했다. 먼저 연결을 끊는다")]
+    AlreadyConnected,
+    /// 보안 저장소에 동기화 키나 기기 토큰이 없다(키체인을 지웠거나 다른 사용자 계정).
+    #[error("보안 저장소에 동기화 키나 기기 토큰이 없다. 연결을 끊고 다시 연결한다")]
+    MissingSecret,
+    #[error("보안 저장소: {0}")]
+    Secret(String),
+    #[error("초대 링크의 모양이 틀렸다(`<서버 주소>/invite/<코드>`)")]
+    BadInvite,
+    #[error("연결 코드를 읽지 못했다: {0}")]
+    BadLinkCode(LinkCodeError),
+    #[error("서버 주소: {0}")]
+    ServerUrl(ServerUrlError),
+    /// 기기 토큰이 거절됐다(이 기기가 해제됐다).
+    #[error("서버가 이 기기를 거절했다(해제된 기기)")]
+    Unauthorized,
+    #[error("서버에 닿지 못했다: {0}")]
+    Unreachable(String),
+    #[error("서버의 프로토콜 판({server})이 이 앱({client})과 다르다. 앱이나 서버를 올린다")]
+    Protocol { server: u32, client: u32 },
+    #[error("초대 코드나 연결 코드가 없거나, 이미 썼거나, 지났다")]
+    InvalidCode,
+    #[error("서버 오류: {0}")]
+    Server(String),
+    #[error("복구 암호문구: {0}")]
+    Recovery(String),
+    #[error("설정 DB: {0}")]
+    Store(String),
+}
+
+impl SyncProblem {
+    /// 기계용 이름(`--json`, 화면 바인딩).
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::NoDatabase => "no_database",
+            Self::NotConnected => "not_connected",
+            Self::AlreadyConnected => "already_connected",
+            Self::MissingSecret => "missing_secret",
+            Self::Secret(_) => "secret",
+            Self::BadInvite => "bad_invite",
+            Self::BadLinkCode(_) => "bad_link_code",
+            Self::ServerUrl(ServerUrlError::InsecureHttp) => "insecure_http",
+            Self::ServerUrl(_) => "bad_server_url",
+            Self::Unauthorized => "unauthorized",
+            Self::Unreachable(_) => "unreachable",
+            Self::Protocol { .. } => "protocol",
+            Self::InvalidCode => "invalid_code",
+            Self::Server(_) => "server",
+            Self::Recovery(_) => "recovery",
+            Self::Store(_) => "store",
+        }
+    }
+
+    /// 저절로 풀리지 않아 바로 할 일로 보일 오류(해제된 기기, 판이 다름, 키가 없음).
+    pub fn needs_attention_now(&self) -> bool {
+        matches!(
+            self,
+            Self::Unauthorized | Self::Protocol { .. } | Self::MissingSecret
+        )
+    }
+}
+
+impl From<TransportError> for SyncProblem {
+    fn from(error: TransportError) -> Self {
+        match error {
+            TransportError::Unreachable(reason) => Self::Unreachable(reason),
+            TransportError::Unauthorized => Self::Unauthorized,
+            TransportError::ProtocolMismatch { server, client } => {
+                Self::Protocol { server, client }
+            }
+            TransportError::InvalidCode => Self::InvalidCode,
+            TransportError::Server(reason) => Self::Server(reason),
+        }
+    }
+}
+
+impl From<SyncError> for SyncProblem {
+    fn from(error: SyncError) -> Self {
+        match error {
+            SyncError::NotConnected => Self::NotConnected,
+            SyncError::Store(e) => Self::Store(e.to_string()),
+            SyncError::Transport(e) => e.into(),
+            SyncError::Random(e) => Self::Secret(e.to_string()),
+        }
+    }
+}
+
+impl From<talkloft_store::Error> for SyncProblem {
+    fn from(error: talkloft_store::Error) -> Self {
+        Self::Store(error.to_string())
+    }
+}
+
+impl From<talkloft_store::SettingsOpenError> for SyncProblem {
+    fn from(error: talkloft_store::SettingsOpenError) -> Self {
+        Self::Store(error.to_string())
+    }
+}
+
+/// 「동기화」 화면·`talkloft sync status` 가 보이는 상태. 설정 DB 의 상태 표와 이번 실행에서 기억한 것을 합친다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct SyncStatus {
+    /// 연결하지 않았으면 `None`.
+    pub connection: Option<SyncConnectionInfo>,
+    /// 마지막으로 서버에서 받은 때(유닉스 밀리초).
+    pub last_synced_at: Option<i64>,
+    /// 올리지 못한 변경 수(켜져 있고 보류가 아닌 몫).
+    pub pending: usize,
+    pub scopes: Vec<SyncScopeInfo>,
+    /// 이번 실행의 마지막 동기화가 실패했으면 그 오류.
+    pub last_error: Option<SyncErrorInfo>,
+    /// 이번 실행에서 이 기기의 올리지 못한 변경이 다른 기기의 더 나중 값에 진 수(몫 이름 → 수).
+    pub overwritten: BTreeMap<String, usize>,
+    /// 지금 동기화하는 중이다.
+    pub running: bool,
+    /// 홈·트레이에 할 일로 보일 오류가 있다([`SyncProblem::needs_attention_now`], 또는 하루 넘게 실패).
+    pub needs_attention: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SyncConnectionInfo {
+    pub server_url: String,
+    pub account_id: String,
+    pub device_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SyncScopeInfo {
+    /// 몫 이름(`profiles`, `dictionary`, `prompts`).
+    pub scope: String,
+    pub enabled: bool,
+    /// 보류 사유. 보류가 아니면 `None`.
+    pub held: Option<HoldReason>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SyncErrorInfo {
+    pub kind: String,
+    pub message: String,
+    /// 이 오류가 처음 난 때(이어지는 동안 그대로).
+    pub since: i64,
+}
+
+/// 한 번의 동기화 결과 요약.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct SyncOutcome {
+    pub received: usize,
+    /// 몫 이름 → 받은 판으로 바꾼 행 수.
+    pub applied: BTreeMap<String, usize>,
+    pub overwritten: BTreeMap<String, usize>,
+    /// 이번에 보류한 몫 이름 → 사유.
+    pub held: BTreeMap<String, HoldReason>,
+    pub sent: usize,
+    pub accepted: usize,
+    pub gave_up: bool,
+    /// 되감긴 서버를 알아보고 처음부터 다시 받았다.
+    pub rewound: bool,
+}
+
+impl SyncOutcome {
+    fn from_report(report: &SyncReport) -> Self {
+        let mut out = Self {
+            gave_up: report.gave_up,
+            rewound: report.rewound(),
+            ..Self::default()
+        };
+        for pull in &report.pulls {
+            out.received += pull.received;
+            for (scope, n) in &pull.applied {
+                *out.applied.entry(scope.name().to_owned()).or_default() += n;
+            }
+            for (scope, n) in &pull.overwritten {
+                *out.overwritten.entry(scope.name().to_owned()).or_default() += n;
+            }
+            for (scope, reason) in &pull.held {
+                out.held.insert(scope.name().to_owned(), reason.clone());
+            }
+        }
+        for push in &report.pushes {
+            out.sent += push.sent;
+            out.accepted += push.accepted;
+        }
+        out
+    }
+
+    /// 설정 값이 바뀌었다(실행 중 설정을 다시 읽을 때).
+    pub fn changed_settings(&self) -> bool {
+        self.applied.values().any(|n| *n > 0)
+    }
+}
+
+/// 새 기기에 건넬 연결 코드(QR 과 같은 글자). 동기화 키가 들어 있어 지워지는 버퍼다.
+pub struct LinkCodeText {
+    pub text: Zeroizing<String>,
+    /// 이 시각(유닉스 밀리초)이 지나면 쓰지 못한다.
+    pub expires_at: i64,
+}
+
+impl std::fmt::Debug for LinkCodeText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LinkCodeText")
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SyncDevice {
+    pub device_id: String,
+    pub name: String,
+    pub connected_at: i64,
+    pub last_seen_at: i64,
+    pub this_device: bool,
+}
+
+/// 이번 실행에서 기억하는 것. 설정 DB 에 두지 않는다(동기화 상태 표는 연결·순번·몫만).
+#[derive(Debug, Default)]
+pub(crate) struct SyncMemory {
+    last_error: Option<(SyncProblem, i64)>,
+    overwritten: BTreeMap<String, usize>,
+}
+
+/// [`Host`] 가 드는 동기화 상태.
+#[derive(Debug, Default)]
+pub(crate) struct SyncSlot {
+    /// 한 번의 동기화·연결 바꾸기를 하나씩 한다.
+    run: tokio::sync::Mutex<()>,
+    running: std::sync::atomic::AtomicBool,
+    memory: Mutex<SyncMemory>,
+}
+
+/// 하나씩 돌리는 잠금과 「도는 중」 표시를 함께 쥔다.
+struct Running<'a> {
+    _guard: tokio::sync::MutexGuard<'a, ()>,
+    flag: &'a std::sync::atomic::AtomicBool,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.flag.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+// ---- Host 의 진입점 ----
+
+impl Host {
+    async fn sync_lock(&self) -> Running<'_> {
+        let guard = self.sync.run.lock().await;
+        self.sync
+            .running
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        Running {
+            _guard: guard,
+            flag: &self.sync.running,
+        }
+    }
+
+    fn sync_memory(&self) -> std::sync::MutexGuard<'_, SyncMemory> {
+        self.sync
+            .memory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 동기화가 쓰는 설정 DB 연결. 앱의 쓰기 경로와 다른 연결이다(맨 위 설명).
+    fn sync_store(&self) -> Result<SettingsStore, SyncProblem> {
+        if !self.has_settings_db() {
+            return Err(SyncProblem::NoDatabase);
+        }
+        Ok(SettingsStore::open_existing(SettingsStore::path_in(
+            self.data_dir(),
+        ))?)
+    }
+
+    fn read_secret(&self, name: &str) -> Result<Option<SecretString>, SyncProblem> {
+        self.secrets()
+            .store()
+            .get(name)
+            .map_err(|e| SyncProblem::Secret(e.to_string()))
+    }
+
+    fn sync_secrets(&self) -> Result<(SyncKey, SecretString), SyncProblem> {
+        let key = self
+            .read_secret(SYNC_KEY_SECRET)?
+            .ok_or(SyncProblem::MissingSecret)?;
+        let token = self
+            .read_secret(SYNC_TOKEN_SECRET)?
+            .ok_or(SyncProblem::MissingSecret)?;
+        let key = decode_key(key.expose_secret()).ok_or(SyncProblem::MissingSecret)?;
+        Ok((key, token))
+    }
+
+    fn save_sync_secrets(&self, key: &SyncKey, token: &str) -> Result<(), SyncProblem> {
+        let store = self.secrets().store();
+        let set = |name: &str, value: SecretString| {
+            store
+                .set(name, &value)
+                .map_err(|e| SyncProblem::Secret(e.to_string()))
+        };
+        set(
+            SYNC_KEY_SECRET,
+            SecretString::from(encode_key(key).to_string()),
+        )?;
+        set(SYNC_TOKEN_SECRET, SecretString::from(token.to_owned()))
+    }
+
+    fn connected_transport(
+        &self,
+        store: &SettingsStore,
+    ) -> Result<(HttpTransport, SyncKey, talkloft_store::SyncConnection), SyncProblem> {
+        let connection = store.sync_connection()?.ok_or(SyncProblem::NotConnected)?;
+        let (key, token) = self.sync_secrets()?;
+        let transport = HttpTransport::new(&connection.server_url)?
+            .with_device_token(token.expose_secret().to_owned());
+        Ok((transport, key, connection))
+    }
+
+    fn client(&self, key: &SyncKey) -> SyncClient<OsRandom, SystemClock> {
+        SyncClient::new(key.derive(), self.device_id(), OsRandom, SystemClock)
+    }
+
+    /// 결과를 이번 실행의 기억에 남긴다. 성공하면 오류가 풀리고, 실패가 이어지면 처음 난 때를 그대로 둔다.
+    fn remember<T>(&self, result: &Result<T, SyncProblem>) {
+        let mut memory = self.sync_memory();
+        match result {
+            Ok(_) => memory.last_error = None,
+            Err(problem) => {
+                let since = match &memory.last_error {
+                    Some((_, since)) => *since,
+                    None => UnixMillis::now().0,
+                };
+                memory.last_error = Some((problem.clone(), since));
+            }
+        }
+    }
+
+    /// 한 번의 동기화(D-71 「언제 도는가」의 때마다 부르는 쪽이 부른다). 연결하지 않았으면 [`SyncProblem::NotConnected`]
+    /// 이고 서버에 아무것도 보내지 않는다. 받은 값으로 설정이 바뀌었으면([`SyncOutcome::changed_settings`]) 부르는 쪽이
+    /// [`Host::poll_settings`] 로 실행 중 설정을 바꾼다.
+    pub async fn sync_now(&self) -> Result<SyncOutcome, SyncProblem> {
+        let transport = self
+            .sync_store()
+            .and_then(|store| self.connected_transport(&store).map(|(t, _, _)| t));
+        match transport {
+            Ok(mut transport) => self.sync_now_with(&mut transport).await,
+            Err(problem) => {
+                let result = Err(problem);
+                if self.sync_connected() {
+                    self.remember(&result);
+                }
+                result
+            }
+        }
+    }
+
+    /// [`sync_now`](Self::sync_now) 의 몸통. 전송을 받는다 — 시험은 메모리 서버의 전송을 넣는다.
+    pub(crate) async fn sync_now_with<T: Transport>(
+        &self,
+        transport: &mut T,
+    ) -> Result<SyncOutcome, SyncProblem> {
+        let _running = self.sync_lock().await;
+        let result = match self.sync_store().and_then(|store| {
+            let (key, _) = self.sync_secrets()?;
+            Ok((store, key))
+        }) {
+            Ok((store, key)) => self.sync_once_with(store, transport, &key, None).await,
+            Err(problem) => Err(problem),
+        };
+        self.remember(&result);
+        match &result {
+            Ok(outcome) => {
+                let mut memory = self.sync_memory();
+                for (scope, n) in &outcome.overwritten {
+                    *memory.overwritten.entry(scope.clone()).or_default() += n;
+                }
+                tracing::info!(
+                    received = outcome.received,
+                    sent = outcome.sent,
+                    held = outcome.held.len(),
+                    gave_up = outcome.gave_up,
+                    rewound = outcome.rewound,
+                    "sync finished"
+                );
+            }
+            Err(problem) => tracing::warn!(kind = problem.kind(), "sync failed"),
+        }
+        result
+    }
+
+    async fn sync_once(&self, first: Option<FirstSync>) -> Result<SyncOutcome, SyncProblem> {
+        let store = self.sync_store()?;
+        let (mut transport, key, _) = self.connected_transport(&store)?;
+        self.sync_once_with(store, &mut transport, &key, first)
+            .await
+    }
+
+    /// 전송을 받아 한 번 돈다. 시험은 메모리 서버의 전송을 넣는다.
+    pub(crate) async fn sync_once_with<T: Transport>(
+        &self,
+        mut store: SettingsStore,
+        transport: &mut T,
+        key: &SyncKey,
+        first: Option<FirstSync>,
+    ) -> Result<SyncOutcome, SyncProblem> {
+        let mut client = self.client(key);
+        let mut gate = SettingsGate::new(self.platform());
+        let report = match first {
+            None => client.sync_now(&mut store, transport, &mut gate).await?,
+            Some(mode) => {
+                client
+                    .sync_first(&mut store, transport, &mut gate, mode)
+                    .await?
+            }
+        };
+        Ok(SyncOutcome::from_report(&report))
+    }
+
+    /// 지금 상태. 설정 DB 를 읽기만 하고 서버에 묻지 않는다.
+    pub fn sync_status(&self) -> Result<SyncStatus, SyncProblem> {
+        let store = self.sync_store()?;
+        let connection = store.sync_connection()?;
+        let memory = self.sync_memory();
+        let mut status = SyncStatus {
+            running: self.sync.running.load(std::sync::atomic::Ordering::SeqCst),
+            overwritten: memory.overwritten.clone(),
+            last_error: memory.last_error.as_ref().map(|(p, since)| SyncErrorInfo {
+                kind: p.kind().to_owned(),
+                message: p.to_string(),
+                since: *since,
+            }),
+            ..SyncStatus::default()
+        };
+        let Some(connection) = connection else {
+            status.last_error = None;
+            return Ok(status);
+        };
+        status.last_synced_at = store.sync_synced_at()?.map(|t| t.0);
+        status.connection = Some(SyncConnectionInfo {
+            server_url: connection.server_url,
+            account_id: connection.account_id,
+            device_id: connection.device_id.to_string(),
+        });
+        status.pending = pending(&store)?.len();
+        let stored = store.sync_scopes()?;
+        for scope in Scope::ALL {
+            let row = stored.iter().find(|s| s.scope == scope.name());
+            status.scopes.push(SyncScopeInfo {
+                scope: scope.name().to_owned(),
+                enabled: row.map_or(scope.enabled_by_default(), |s| s.enabled),
+                held: row
+                    .and_then(|s| s.held_reason.as_deref())
+                    .and_then(|r| serde_json::from_str(r).ok()),
+            });
+        }
+        // 오류가 이어지는 동안 마지막으로 받은 때(받은 적이 없으면 처음 실패한 때)부터 하루가 지났는가.
+        status.needs_attention = memory.last_error.as_ref().is_some_and(|(problem, since)| {
+            let reference = status.last_synced_at.unwrap_or(*since);
+            problem.needs_attention_now()
+                || UnixMillis::now().0 - reference >= SYNC_TROUBLE_AFTER_MS
+        });
+        Ok(status)
+    }
+
+    /// 올리지 못한 변경이 있는가(설정 DB 만 읽는다). 변경 5초 뒤의 동기화가 바뀐 것이 없으면 서버에 묻지 않게 쓴다.
+    pub fn sync_has_pending(&self) -> bool {
+        self.sync_store()
+            .ok()
+            .and_then(|store| {
+                store.sync_connection().ok().flatten()?;
+                pending(&store).ok()
+            })
+            .is_some_and(|rows| !rows.is_empty())
+    }
+
+    /// 동기화 서버에 연결했는가(설정 DB 만 읽는다). 타이머가 서버에 묻기 전에 본다.
+    pub fn sync_connected(&self) -> bool {
+        self.sync_store()
+            .ok()
+            .and_then(|store| store.sync_connection().ok().flatten())
+            .is_some()
+    }
+
+    /// 초대 링크로 이 기기를 새 계정의 첫 기기로 붙인다(연결 흐름 ①). 동기화 키를 새로 만들고 키·토큰을 보안 저장소에
+    /// 둔다. 첫 동기화는 부르지 않는다 — 화면이 몫을 고른 뒤 [`Host::sync_first`] 를 부른다.
+    pub async fn sync_connect_invite(&self, link: &str) -> Result<SyncConnectionInfo, SyncProblem> {
+        let _running = self.sync_lock().await;
+        let (server, code) = parse_invite_link(link).ok_or(SyncProblem::BadInvite)?;
+        let server = check_server_url(&server).map_err(SyncProblem::ServerUrl)?;
+        let key =
+            SyncKey::generate(&mut OsRandom).map_err(|e| SyncProblem::Secret(e.to_string()))?;
+        self.connect_with(&server, &key, |transport, device_id, name| async move {
+            transport.connect_invite(&code, &device_id, &name).await
+        })
+        .await
+    }
+
+    /// 다른 기기의 연결 코드(QR 과 같은 글자)로 이 기기를 그 계정에 붙인다. 동기화 키는 연결 코드의 것이다.
+    pub async fn sync_connect_code(&self, code: &str) -> Result<SyncConnectionInfo, SyncProblem> {
+        let _running = self.sync_lock().await;
+        let link = LinkCode::parse(code).map_err(SyncProblem::BadLinkCode)?;
+        let server = check_server_url(&link.server_url).map_err(SyncProblem::ServerUrl)?;
+        let token = link.link_token.clone();
+        self.connect_with(
+            &server,
+            &link.key,
+            |transport, device_id, name| async move {
+                transport.connect_link(&token, &device_id, &name).await
+            },
+        )
+        .await
+    }
+
+    async fn connect_with<F, Fut>(
+        &self,
+        server: &str,
+        key: &SyncKey,
+        connect: F,
+    ) -> Result<SyncConnectionInfo, SyncProblem>
+    where
+        F: FnOnce(HttpTransport, String, String) -> Fut,
+        Fut: std::future::Future<
+                Output = Result<talkloft_sync::proto::ConnectResponse, TransportError>,
+            >,
+    {
+        let mut store = self.sync_store()?;
+        if store.sync_connection()?.is_some() {
+            return Err(SyncProblem::AlreadyConnected);
+        }
+        let transport = HttpTransport::new(server)?;
+        let response = connect(
+            transport,
+            self.device_id().to_string(),
+            self.device_name().to_owned(),
+        )
+        .await?;
+        self.save_sync_secrets(key, &response.device_token)?;
+        talkloft_sync::connect(
+            &mut store,
+            server,
+            &response.account_id,
+            self.device_id(),
+            UnixMillis::now(),
+        )?;
+        self.sync_memory().last_error = None;
+        tracing::info!("sync connected");
+        Ok(SyncConnectionInfo {
+            server_url: server.to_owned(),
+            account_id: response.account_id,
+            device_id: self.device_id().to_string(),
+        })
+    }
+
+    /// 첫 동기화 전에 두 방식이 바꿀 수를 센다(연결 흐름 ④ 앞). 서버의 행을 받기만 하고 쓰지 않는다.
+    pub async fn sync_preview_first(&self) -> Result<FirstSyncPreview, SyncProblem> {
+        let _running = self.sync_lock().await;
+        let store = self.sync_store()?;
+        let (mut transport, key, _) = self.connected_transport(&store)?;
+        Ok(self
+            .client(&key)
+            .preview_first(&store, &mut transport)
+            .await?)
+    }
+
+    /// 첫 동기화(연결 흐름 ④): 합치기 또는 서버 값으로 바꾸기.
+    pub async fn sync_first(&self, mode: FirstSync) -> Result<SyncOutcome, SyncProblem> {
+        let _running = self.sync_lock().await;
+        let result = self.sync_once(Some(mode)).await;
+        self.remember(&result);
+        result
+    }
+
+    /// 몫 하나를 켜거나 끈다(설정 DB 만 쓴다). 꺼진 몫을 켜면 다음 동기화가 그 몫의 서버 행을 처음부터 받는다.
+    pub fn sync_set_scope(&self, scope: Scope, enabled: bool) -> Result<(), SyncProblem> {
+        let mut store = self.sync_store()?;
+        store.sync_connection()?.ok_or(SyncProblem::NotConnected)?;
+        Ok(talkloft_sync::set_scope_enabled(
+            &mut store,
+            self.device_id(),
+            scope,
+            enabled,
+            UnixMillis::now(),
+        )?)
+    }
+
+    /// 「새 기기 연결」: 연결 토큰(10분, 한 번)을 받아 연결 코드를 만든다.
+    pub async fn sync_link_code(&self) -> Result<LinkCodeText, SyncProblem> {
+        let store = self.sync_store()?;
+        let (transport, key, connection) = self.connected_transport(&store)?;
+        let result = transport
+            .create_link_token()
+            .await
+            .map_err(SyncProblem::from);
+        self.remember(&result);
+        let token = result?;
+        let code = LinkCode {
+            server_url: connection.server_url,
+            link_token: token.link_token,
+            key,
+        };
+        Ok(LinkCodeText {
+            text: code.to_text(),
+            expires_at: token.expires_at,
+        })
+    }
+
+    pub async fn sync_devices(&self) -> Result<Vec<SyncDevice>, SyncProblem> {
+        let store = self.sync_store()?;
+        let (transport, _, _) = self.connected_transport(&store)?;
+        let result = transport.devices().await.map_err(SyncProblem::from);
+        self.remember(&result);
+        Ok(result?
+            .devices
+            .into_iter()
+            .map(|d| SyncDevice {
+                device_id: d.device_id,
+                name: d.name,
+                connected_at: d.connected_at,
+                last_seen_at: d.last_seen_at,
+                this_device: d.this_device,
+            })
+            .collect())
+    }
+
+    /// 기기 하나를 해제한다(그 기기의 토큰이 무효가 된다). 해제는 서버 접근만 끊는다 — 그 기기가 가진 동기화 키와 로컬
+    /// 값은 남는다(D-71 「대가」, 키 교체는 작업 F).
+    pub async fn sync_revoke(&self, device_id: &str) -> Result<(), SyncProblem> {
+        let store = self.sync_store()?;
+        let (transport, _, _) = self.connected_transport(&store)?;
+        Ok(transport.revoke_device(device_id).await?)
+    }
+
+    /// 복구 암호문구로 동기화 키를 감싼 사본을 서버에 둔다(연결 흐름 ③, 바꿀 때도 같다).
+    pub async fn sync_set_recovery(&self, passphrase: &SecretString) -> Result<(), SyncProblem> {
+        let store = self.sync_store()?;
+        let (transport, key, connection) = self.connected_transport(&store)?;
+        let wrapped = talkloft_sync::wrap_key(
+            &key,
+            passphrase.expose_secret(),
+            &connection.account_id,
+            &mut OsRandom,
+        )
+        .map_err(|e| match e {
+            RecoveryError::PassphraseTooShort => SyncProblem::Recovery(e.to_string()),
+            other => SyncProblem::Recovery(other.to_string()),
+        })?;
+        Ok(transport.put_recovery_key(&wrapped).await?)
+    }
+
+    /// 「연결 끊기」: 서버에 이 기기의 해제를 한 번 청하고(닿지 않아도 이어 간다), 이 기기의 동기화 상태 표와 보안
+    /// 저장소의 키·토큰을 지운다. 로컬 값은 남는다. 서버에서 해제됐으면 `true`.
+    pub async fn sync_disconnect(&self) -> Result<bool, SyncProblem> {
+        let _running = self.sync_lock().await;
+        let mut store = self.sync_store()?;
+        let revoked = match self.connected_transport(&store) {
+            Ok((transport, _, _)) => transport
+                .revoke_device(&self.device_id().to_string())
+                .await
+                .is_ok(),
+            Err(_) => false,
+        };
+        talkloft_sync::disconnect(&mut store, self.device_id())?;
+        let secrets = self.secrets().store();
+        for name in [SYNC_KEY_SECRET, SYNC_TOKEN_SECRET] {
+            secrets
+                .delete(name)
+                .map_err(|e| SyncProblem::Secret(e.to_string()))?;
+        }
+        *self.sync_memory() = SyncMemory::default();
+        tracing::info!(revoked, "sync disconnected");
+        Ok(revoked)
+    }
+}
+
+/// 보안 저장소에 두는 동기화 키 글자: `<키 판>.<base64url 32바이트>`(연결 코드의 `key` 칸과 같다).
+fn encode_key(key: &SyncKey) -> Zeroizing<String> {
+    use base64::Engine;
+    let encoded =
+        Zeroizing::new(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.expose_bytes()));
+    Zeroizing::new(format!("{}.{}", key.version(), encoded.as_str()))
+}
+
+fn decode_key(text: &str) -> Option<SyncKey> {
+    use base64::Engine;
+    let (version, encoded) = text.split_once('.')?;
+    let version: u32 = version.parse().ok().filter(|v| *v >= 1)?;
+    let bytes = Zeroizing::new(
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(encoded)
+            .ok()?,
+    );
+    let bytes: &[u8; talkloft_sync::key::KEY_LEN] = bytes.as_slice().try_into().ok()?;
+    Some(SyncKey::from_bytes(version, bytes))
+}
+
+#[cfg(test)]
+mod tests;

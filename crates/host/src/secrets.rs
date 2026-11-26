@@ -142,6 +142,11 @@ impl Secrets {
             })
     }
 
+    /// 보안 저장소 자체. API 키 밖의 비밀(동기화 키·기기 토큰, [`crate::sync`])을 이 저장소에 둘 때 쓴다.
+    pub fn store(&self) -> &Arc<dyn SecretStore> {
+        &self.store
+    }
+
     /// `keychain:<name>` 항목을 지운다. 지웠으면 `true`, 없었으면 `false`.
     pub fn delete_api_key(&self, name: &str) -> Result<bool, SecretError> {
         let name = checked_name(name)?;

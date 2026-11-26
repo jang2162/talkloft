@@ -413,7 +413,7 @@ pub fn parts_of(change: &Change) -> Vec<Part> {
 }
 
 /// 변경 기록의 `before`: 몫 이름 → 그 몫의 저장된 값(storage.md 「설정 DB」 `settings_change`).
-fn before_json(settings: &Settings, parts: &[Part]) -> String {
+pub(crate) fn before_json(settings: &Settings, parts: &[Part]) -> String {
     let mut map = Map::new();
     for &part in parts {
         let tagged = serde_json::to_value(settings.part(part)).expect("값은 JSON 으로 쓸 수 있다");

@@ -12,14 +12,15 @@
 //! - [`Assembly`]: 설정 하나로 만든 원격 STT·LLM 체인·사전 치환·STT 요청 설정. 로컬 STT 는 이름(칸)만 고르고
 //!   올리는 것은 부르는 쪽이 한다.
 //!
-//! 동기화를 구동하는 진입점(D-71 작업 C 의 OS 를 모르는 몫: `sync_now`, 받은 값을 쓰기 경로로 얹기·보류·변경 기록
-//! `sync`)과 원격 STT 경로 해석(D-73)이 들어올 자리도 여기다.
+//! - [`sync`]: 동기화 구동(D-71 작업 C 의 OS 를 모르는 몫): [`Host::sync_now`], 받은 값의 검증과 보류·변경 기록
+//!   `sync`([`sync::SettingsGate`]), 연결·기기 관리. 언제 돌릴지는 부르는 쪽이 정한다.
 
 mod assembly;
 pub mod device;
 mod host;
 pub mod secrets;
 pub mod settings;
+pub mod sync;
 
 #[cfg(test)]
 mod tests;

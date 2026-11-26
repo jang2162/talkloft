@@ -39,3 +39,6 @@ pub use memory::{MemoryServer, MemorySnapshot, MemoryTransport};
 pub use platform::{Clock, OsRandom, RandomSource, RandomUnavailable, SystemClock};
 pub use scope::Scope;
 pub use transport::{Transport, TransportError};
+
+/// 와이어 타입. 호스트가 sync-proto 를 따로 의존하지 않고 쓴다.
+pub use talkloft_sync_proto as proto;

@@ -152,6 +152,17 @@ impl SettingsStore {
     pub fn sync_scopes(&self) -> Result<Vec<SyncScopeState>> {
         sync_scopes(&self.conn)
     }
+
+    /// 연결 상태를 마지막으로 고친 때(`sync_state.updated_at`). 풀마다 받은 순번을 적으므로 마지막으로 서버에서 받은
+    /// 때다(몫을 켜도 순번을 0으로 적어 함께 바뀐다). 연결하지 않았으면 `None`.
+    pub fn sync_synced_at(&self) -> Result<Option<UnixMillis>> {
+        Ok(self
+            .conn
+            .query_row("SELECT updated_at FROM sync_state WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
 }
 
 impl SettingsWrite<'_> {

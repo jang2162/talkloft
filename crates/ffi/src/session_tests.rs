@@ -880,8 +880,21 @@ async fn manifest_items_give_the_same_deterministic_result_through_ffi_and_core(
     let manifest = talkloft_eval::Manifest::load(&manifest_path).unwrap();
     let server = MockServer::start().await;
     let opened = ready(&server).await;
+    // 매니페스트의 `verbatim` 은 이미 기본 사전의 결과 꼴(React·useEffect)이라 기본 규칙이 걸리지 않는다. 사전 치환 단계도
+    // 비교하도록 매니페스트에 걸리는 규칙 하나를 더한다(두 길이 같은 사전을 쓴다).
+    opened
+        .core
+        .put_replacement(ReplacementInput {
+            pattern: "줘".into(),
+            to: "주세요".into(),
+            regex: false,
+            particles: false,
+        })
+        .await
+        .unwrap();
     let mut compared = 0;
     let mut cleaned = 0;
+    let mut replaced = 0;
     for item in &manifest.items {
         let (Some(verbatim), Some(expected)) = (&item.verbatim, &item.expected) else {
             continue;
@@ -915,10 +928,12 @@ async fn manifest_items_give_the_same_deterministic_result_through_ffi_and_core(
         assert_eq!(through_ffi, direct, "{}", item.id);
         compared += 1;
         cleaned += usize::from(direct.llm_provider.is_some());
+        replaced += usize::from(direct.replaced.as_deref() != Some(verbatim.expose()));
     }
     // 매니페스트가 비지 않았고 정리(LLM)를 거친 발화도 있어야 비교한 것이다.
     assert!(compared >= 40, "compared {compared}");
     assert!(cleaned >= 20, "cleaned {cleaned}");
+    assert!(replaced >= 3, "replaced {replaced}");
 }
 
 // --- 조각 경계 동등 --------------------------------------------------------------

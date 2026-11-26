@@ -552,6 +552,9 @@ async fn cancel_while_recording_drops_the_audio_and_records_a_cancelled_utteranc
         session.finish().await.unwrap_err(),
         TalkloftError::Cancelled
     );
+    // 취소하고 곧 다시 누르면 시작된다 — 앞 발화의 `cancelled` 기록이 아직 끝나지 않았어도.
+    let (next, _) = start(&opened, request(None)).await;
+    next.cancel();
     let recorded = wait_row(&opened, &session.utterance_id()).await;
     assert_eq!(recorded.fields.status, UtteranceStatus::Cancelled);
     // 전사 요청은 없다(정리 체인 맨 앞 자체 서버의 준비 운전 요청은 녹음을 시작할 때 이미 나갔다, D-54).
@@ -563,9 +566,6 @@ async fn cancel_while_recording_drops_the_audio_and_records_a_cancelled_utteranc
             .iter()
             .all(|r| r.url.path() != "/v1/audio/transcriptions")
     );
-    // 취소 뒤에는 다음 받아쓰기를 시작할 수 있다(처리가 기록까지 마친 뒤).
-    let (next, _) = start(&opened, request(None)).await;
-    next.cancel();
 }
 
 /// 정리 요청이 걸려 있는 동안 취소하면 그 요청을 끊고 `finish` 가 곧 `Cancelled` 결과를 낸다(D-72 「확인할 것」의 첫 줄).

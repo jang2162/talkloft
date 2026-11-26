@@ -164,8 +164,9 @@ struct Job {
     selection: Option<SelectionContext>,
     record_history: bool,
     listener: Arc<dyn SessionListener>,
-    /// 처리가 끝나면 놓는다(한 번에 받아쓰기 하나, D-75 「시작할 때 막는 것」).
-    _busy: BusyGuard,
+    /// 처리가 끝나면 놓는다(한 번에 받아쓰기 하나, D-75 「시작할 때 막는 것」). 녹음 중에 취소하면 바로 놓는다 — 남은
+    /// 일은 `cancelled` 기록뿐이라 다음 받아쓰기와 부딪히지 않고, 취소하고 곧 다시 누른 사람을 막지 않는다.
+    busy: Option<BusyGuard>,
 }
 
 impl Job {
@@ -230,8 +231,9 @@ impl DictationSession {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        if let Some(pending) = pending {
+        if let Some(mut pending) = pending {
             tracing::info!(utterance = %self.id, "dictation cancelled while recording");
+            drop(pending.job.busy.take());
             // 남은 PCM 을 조각으로 내지 않고 버린다. 그 뒤의 `stop` 은 아무것도 하지 않는다.
             self.audio.abort();
             let _enter = self.runtime.enter();
@@ -342,7 +344,7 @@ pub(crate) async fn start(
         selection,
         record_history: request.record_history,
         listener: Arc::clone(&listener),
-        _busy: busy,
+        busy: Some(busy),
     };
     notify(&listener, |l| l.on_state(SessionState::Listening));
     Ok(Arc::new(DictationSession {

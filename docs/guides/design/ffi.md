@@ -110,7 +110,7 @@ sequenceDiagram
     | `no_stt` | 원격·클라우드 STT 가 없다: 원격 ID(프로필 `stt.remote`, 없으면 기기 `stt.remote`)가 없거나 그 제공자를 만들 수 없다. Android 첫 실행이 이것이다 — 검증은 원격 방식에 원격 ID 가 없어도 통과시킨다(B2) |
     | `no_local_stt` | 이 발화의 STT 방식(프로필 `stt.mode`, 없으면 기기 `stt.mode`)이 `local` 이다(D-73). `remote_first` 는 원격만으로 받아쓴다 |
     | `vad_failed` | 조각 나누기를 준비하지 못했다: `vad.backend: silero` 인데 `set_vad_model` 을 부르지 않았거나 그 파일을 열지 못했다 |
-    | `busy` | 앞 받아쓰기가 아직 녹음·처리 중이다. 한 코어에 받아쓰기는 하나다(D-75 「받아쓰기를 이미 처리하는 중」) |
+    | `busy` | 앞 받아쓰기가 아직 녹음·처리 중이다. 한 코어에 받아쓰기는 하나다(D-75 「받아쓰기를 이미 처리하는 중」). 녹음 중에 취소한 받아쓰기는 바로 놓는다 — 남은 일은 `cancelled` 기록뿐이라, 취소하고 곧 다시 누른 사람을 막지 않는다 |
 
   원격 STT 체인은 host 의 `Assembly::remote_stt_chain` 이다(D-73 작업 E 의 `RemoteSttSource` 가 생기면 그 안으로 옮긴다). 칸은 원격 하나이고 이 기기로 폴백하지 않는다.
 - **VAD 모델:** Silero 모델(`silero_vad_v4.onnx`, models.md 의 같은 파일·sha256)은 앱이 APK 자산에서 앱 전용 폴더로 풀고 `set_vad_model(path)` 로 한 번 알린다. 세션을 시작할 때마다 그 파일로 조각 나누기를 만든다. 경로를 `open_core` 인자로 받지 않은 것은 B 의 겉면(`openCore(dataDir, secretStore, hostInfo)`)을 그대로 두려는 것이다.

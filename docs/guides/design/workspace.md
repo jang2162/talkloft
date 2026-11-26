@@ -166,7 +166,7 @@ host 의 모양은 아래를 받도록 잡았다. 들어온 것은 그렇게 적
 
 ## 2단계에서 더하는 크레이트
 
-[D-72](../../adr/d-72-android-ffi-boundary.md)가 정한 Android 경계다. ffi 는 작업 B 가 `TalkloftCore`(설정 읽기·쓰기·API 키)·콜백·`SensitiveText`·`TalkloftError`·생성 Kotlin 까지 만들었고, Android 빌드와 JVM 시험(작업 E)도 됐다. 받아쓰기 세션(작업 C)·동기화 겉면(작업 D)은 아직이다. 겉면과 규칙은 [FFI](ffi.md)가 원본이다. host 와 audio 의 `capture` 기능은 작업 A 가 만들어 위 크레이트 표·그림에 있고, 동기화 크레이트(`talkloft-sync-proto`·`talkloft-sync`)도 위에 있다([동기화](sync.md)). 서버 `talkloft-sync-server` 는 위 그림의 실행 파일이다. 아래 그림은 ffi 가 들어온 뒤의 모양이고, `host --> sync` 는 D-71 작업 C 가 이었다(위 「host 에 들어올 것」).
+[D-72](../../adr/d-72-android-ffi-boundary.md)가 정한 Android 경계다. ffi 는 작업 B 가 `TalkloftCore`(설정 읽기·쓰기·API 키)·콜백·`SensitiveText`·`TalkloftError`·생성 Kotlin 까지, 작업 C 가 받아쓰기 세션(`DictationSession`, audio 의 `StreamResampler`, host 의 원격 STT 체인)까지 만들었고, Android 빌드와 JVM 시험(작업 E)도 됐다. 동기화 겉면(작업 D)은 아직이다. Silero VAD 가 ONNX Runtime 을 들이므로 Android 빌드는 ABI 마다 `scripts/fetch-onnxruntime-android.sh` 가 받은 `libonnxruntime.so` 에 링크한다([FFI](ffi.md) 「ONNX Runtime」). 겉면과 규칙은 [FFI](ffi.md)가 원본이다. host 와 audio 의 `capture` 기능은 작업 A 가 만들어 위 크레이트 표·그림에 있고, 동기화 크레이트(`talkloft-sync-proto`·`talkloft-sync`)도 위에 있다([동기화](sync.md)). 서버 `talkloft-sync-server` 는 위 그림의 실행 파일이다. 아래 그림은 ffi 가 들어온 뒤의 모양이고, `host --> sync` 는 D-71 작업 C 가 이었다(위 「host 에 들어올 것」).
 
 ```mermaid
 flowchart TB

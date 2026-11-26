@@ -3,8 +3,6 @@ import type {
   CommandError,
   CommandReason,
   DownloadFailure,
-  HotkeyFailureReason,
-  HotkeyStartFailure,
   ModelProblem,
   Notice,
   NotReadyReason,
@@ -94,21 +92,16 @@ export function modelProblemText(problem: ModelProblem): string {
 
 /** 모델 받기에 실패한 까닭. */
 export function downloadFailureText(failure: DownloadFailure): string {
+  const text = t().errors.download;
   switch (failure.kind) {
     case "no_space":
-      return `디스크 공간이 모자라요(필요 ${bytes(failure.needed)}, 남은 공간 ${bytes(failure.available)})`;
-    case "network":
-      return "서버에 연결하지 못했어요. 네트워크를 확인해 주세요";
+      return text.no_space(bytes(failure.needed), bytes(failure.available));
     case "http":
-      return `서버가 오류로 답했어요(HTTP ${failure.status})`;
-    case "verification":
-      return "받은 파일이 카탈로그와 맞지 않아요. 다시 받아 주세요";
-    case "busy":
-      return "다른 talkloft(CLI 등)가 이 모델을 받는 중이에요";
+      return text.http(failure.status);
     case "io":
-      return `파일을 쓰지 못했어요: ${failure.detail}`;
-    case "other":
-      return "모델을 받지 못했어요";
+      return text.io(failure.detail);
+    default:
+      return text[failure.kind];
   }
 }
 
@@ -117,108 +110,30 @@ export function downloadFailureText(failure: DownloadFailure): string {
  * 사용자가 고칠 때 필요한 원문만 문구 뒤에 붙는다.
  */
 export function commandErrorText(error: CommandError): string {
+  const text = t().errors.command;
   switch (error.kind) {
-    case "starting":
-      return "앱이 아직 시작 중이에요. 잠시 뒤 다시 해 주세요";
-    case "start_failed":
-      return "앱이 시작하지 못했어요. 앱을 다시 켜 주세요";
-    case "not_recovering":
-      return "설정을 읽지 못한 채 떴을 때만 할 수 있어요";
-    case "dictation_busy":
-      return "받아쓰기가 끝난 뒤 다시 해 주세요";
-    case "capture_busy":
-      return "이미 단축키를 기록하는 중이에요";
     case "capture_failed":
-      return error.reason === "accessibility" ? "접근성 권한이 없어 키를 기록하지 못했어요" : "키를 기록하지 못했어요";
-    case "history_store":
-      return "기록을 읽거나 저장하지 못했어요";
-    case "history_not_found":
-      return "그 기록을 찾지 못했어요";
-    case "clipboard":
-      return "클립보드에 올리지 못했어요";
-    case "stats_period":
-      return "기간이 올바르지 않아요. 끝일이 시작일보다 앞이 아닌지 보세요";
-    case "empty_text":
-      return "고친 텍스트가 비었어요";
-    case "onboarding_file":
-      return "안내 진행 상태를 저장하지 못했어요";
+      return error.reason === "accessibility" ? text.captureAccessibility : text.capture_failed;
     case "settings_unreadable":
-      return error.messages.length > 0
-        ? `저장된 설정을 읽지 못했어요:\n${error.messages.join("\n")}`
-        : "저장된 설정을 읽지 못했어요";
-    case "settings_write":
-      return "설정을 저장하지 못했어요";
+      return error.messages.length > 0 ? text.settingsUnreadableWith(error.messages.join("\n")) : text.settings_unreadable;
     case "settings_reset":
-      return `설정을 처음 값으로 다시 만들지 못했어요: ${error.detail}`;
-    case "change_not_found":
-      return "그 변경 기록이 없어요(최근 50개만 남아요)";
-    case "change_unreadable":
-      return "그 변경 기록의 이전 값을 읽지 못했어요";
-    case "expired":
-      return "그사이 미리보기가 바뀌었어요. 처음부터 다시 해 주세요";
-    case "keychain":
-      return "보안 저장소(키체인)를 쓰지 못했어요";
+      return text.settings_reset(error.detail);
     case "microphone":
       return notReadyText(error.reason);
-    case "input_devices":
-      return "입력 장치 목록을 읽지 못했어요";
-    case "open_system_settings":
-      return "시스템 설정을 열지 못했어요";
-    case "open_link":
-      return "브라우저로 열지 못했어요";
     case "model":
       return modelProblemText(error.problem);
-    case "external_model":
-      return "직접 고른 모델 파일(model_path)은 받지 않아요";
-    case "model_download_busy":
-      return "다른 모델을 받는 중이에요. 끝난 뒤 다시 눌러 주세요";
-    case "picked_path":
-      return "고른 것을 파일 경로로 쓸 수 없어요";
     case "export_exists":
-      return `같은 이름 파일이 있어 아무것도 쓰지 않았어요: ${error.files.join(", ")}`;
-    case "diagnostics_exists":
-      return "이미 같은 이름의 파일이 있어 덮어쓰지 않았어요. 다른 이름을 고르세요";
+      return text.export_exists(error.files.join(", "));
     case "diagnostics_unreadable":
-      return `진단 정보에 넣을 것을 모으지 못했어요: ${error.detail}`;
+      return text.diagnostics_unreadable(error.detail);
     case "file_write":
-      return `파일을 쓰지 못했어요: ${error.detail}`;
-    case "preview_closed":
-      return "미리보기가 이미 닫혔어요";
-    case "preview_segment":
-      return "그 문장이 없어요";
-    case "preview_busy":
-      return "다시 정리하거나 다시 말하는 중이에요. 끝난 뒤 다시 해 주세요";
-    case "preview_profile":
-      return "그 번호의 프로필이 없어요";
-    case "preview_command":
-      return "선택 텍스트를 고치는 미리보기에서는 할 수 없어요";
+      return text.file_write(error.detail);
     case "playground_too_many_calls":
-      return `이번에 부를 호출이 ${error.estimated}회로 한 번에 허용하는 ${error.limit}회를 넘어요. 확인한 뒤 다시 돌려 주세요`;
-    case "playground_values":
-      return "실험 값이 지금 설정과 맞지 않아요. 시작 프로필을 다시 골라 주세요";
-    case "playground_engine":
-      return "정리나 음성 인식을 준비하지 못해 돌리지 않았어요. API 키와 모델을 확인해 주세요";
-    case "playground_save":
-      return "실험 결과 파일을 쓰지 못해 돌리지 않았어요. 데이터 폴더의 쓰기 권한을 확인해 주세요";
-    case "playground_recording_gone":
-      return "녹음이 없어요(받아쓰기가 시작됐거나 화면을 떠나 버렸어요). 다시 녹음해 주세요";
-    case "internal":
-      return "앱 안에서 오류가 났어요. 문제 해결의 진단 정보로 알려 주세요";
+      return text.playground_too_many_calls(error.estimated, error.limit);
+    default:
+      return text[error.kind];
   }
 }
-
-const hotkeyStartFailures: Record<HotkeyStartFailure, string> = {
-  not_yet: "단축키를 아직 등록하지 않았어요",
-  accessibility: "접근성 권한이 없어 단축키를 등록하지 못했어요",
-  failed: "단축키 감시를 시작하지 못했어요",
-  stopped: "단축키 감시가 멈췄어요",
-  settings_unreadable: "설정을 읽지 못해 단축키를 등록하지 않았어요",
-};
-
-const hotkeyFailureReasons: Record<HotkeyFailureReason, string> = {
-  invalid_keys: "키 이름을 읽을 수 없어요",
-  refused: "다른 단축키와 겹치거나 다른 앱이 쓰고 있을 수 있어요",
-};
 
 export function noticeText(notice: Notice): string {
   switch (notice.kind) {
@@ -286,62 +201,48 @@ export function noticeTone(notice: Notice): Tone {
 }
 
 export function todoText(item: TodoItem): string {
+  const text = t().errors.todo;
   switch (item.kind) {
     case "settings_unreadable":
-      return `설정을 읽지 못해 받아쓰기를 시작하지 않았어요(${item.label})`;
-    case "accessibility_missing":
-      return "접근성 권한이 없어요";
-    case "microphone_denied":
-      return "마이크 권한이 꺼져 있어요";
-    case "microphone_not_asked":
-      return "마이크 권한을 아직 묻지 않았어요";
+      return text.settings_unreadable(item.label);
     case "model_missing":
-      return `STT 모델(${item.model})을 받아야 해요`;
+      return text.model_missing(item.model);
     case "model_downloading":
-      return `STT 모델 받는 중 (${item.percent}%)`;
-    case "model_loading":
-      return "STT 모델을 올리는 중이에요";
+      return text.model_downloading(item.percent);
     case "model_failed":
-      return `STT 모델을 쓸 수 없어요: ${modelProblemText(item.problem)}`;
-    case "vad_model_missing":
-      return "음성 구간 모델(Silero VAD)이 없어 녹음할 수 없어요. 설정에서 vad.backend 를 earshot 으로 바꾸거나 TALKLOFT_SILERO_MODEL 로 모델 파일을 알려 주세요";
+      return text.model_failed(modelProblemText(item.problem));
     case "hotkeys_not_started":
-      return hotkeyStartFailures[item.reason];
+      return text.hotkeyStart[item.reason];
     case "hotkey_failed":
-      return `단축키 ${item.keys} (${hotkeyActionText(item.action)})를 등록하지 못했어요. ${hotkeyFailureReasons[item.reason]}`;
+      return text.hotkey_failed(item.keys, hotkeyActionText(item.action), text.hotkeyFailure[item.reason]);
+    default:
+      return text[item.kind];
   }
 }
 
 /** 등록 실패에 보일 단축키 이름. 미리보기 `Tab` 은 설정 칸이 없는 고정 키라(D-51) 동작 이름 대신 이것으로 보인다. */
 function hotkeyActionText(action: string): string {
-  return action === "preview" ? "미리보기 Tab" : action;
+  return action === "preview" ? t().errors.todo.previewTab : action;
 }
 
 /** 기록 한 줄의 상태 표시. `hint` 는 사용자가 할 수 있는 일이 있을 때만 있다. */
 export type HistoryStatus = { label: string; tone: Tone; hint: string | null };
 
 export function historyStatus(status: string): HistoryStatus {
+  const text = t().errors.historyStatus;
   switch (status) {
     case "inserted":
-      return { label: "입력함", tone: "ok", hint: null };
+      return { label: text.inserted, tone: "ok", hint: null };
     case "insert_unconfirmed":
-      return {
-        label: "붙여넣기 확인 안 됨",
-        tone: "warn",
-        hint: "앱이 붙여넣기를 받았는지 확인하지 못했어요. 안 들어갔으면 눌러서 텍스트를 가져가세요",
-      };
+      return { label: text.insertUnconfirmed, tone: "warn", hint: text.insertUnconfirmedHint };
     case "clipboard_only":
-      return {
-        label: "클립보드에만",
-        tone: "warn",
-        hint: "붙여넣지 않고 클립보드에만 남겼어요. 그 뒤에 다른 것을 복사했다면 눌러서 텍스트를 가져가세요",
-      };
+      return { label: text.clipboardOnly, tone: "warn", hint: text.clipboardOnlyHint };
     case "cancelled":
-      return { label: "취소", tone: "info", hint: null };
+      return { label: text.cancelled, tone: "info", hint: null };
     case "empty":
-      return { label: "들린 말 없음", tone: "info", hint: null };
+      return { label: text.empty, tone: "info", hint: null };
     case "failed":
-      return { label: "실패", tone: "error", hint: "입력하지 못했어요. 받아쓴 것이 있으면 눌러서 볼 수 있어요" };
+      return { label: text.failed, tone: "error", hint: text.failedHint };
     default:
       return { label: status, tone: "info", hint: null };
   }
@@ -369,11 +270,10 @@ export function formatWhen(ms: number | null, now: number): string {
   const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((day(new Date(now)) - day(at)) / 86_400_000);
   if (days === 0) return time;
-  if (days === 1) return `어제 ${time}`;
-  const date = `${at.getMonth() + 1}월 ${at.getDate()}일`;
-  return at.getFullYear() === new Date(now).getFullYear()
-    ? `${date} ${time}`
-    : `${at.getFullYear()}년 ${date} ${time}`;
+  const when = t().errors.when;
+  if (days === 1) return when.yesterday(time);
+  const date = when.date(at.getMonth() + 1, at.getDate());
+  return at.getFullYear() === new Date(now).getFullYear() ? `${date} ${time}` : `${when.withYear(at.getFullYear(), date)} ${time}`;
 }
 
 /** `save_correction` 결과 문구. `null` 은 지금 보이는 결과와 같아 저장하지 않은 것이다. */
@@ -382,8 +282,8 @@ export function saveMessage(
 ): { text: string; tone: Tone } {
   if (result.status === "error") return { text: commandErrorText(result.error), tone: "error" };
   return result.data == null
-    ? { text: "바뀐 것이 없어 저장하지 않았어요.", tone: "info" }
-    : { text: "저장했어요.", tone: "ok" };
+    ? { text: t().errors.correctionUnchanged, tone: "info" }
+    : { text: t().errors.correctionSaved, tone: "ok" };
 }
 
 const KEY_NAMES: Record<string, [mac: string, other: string]> = {

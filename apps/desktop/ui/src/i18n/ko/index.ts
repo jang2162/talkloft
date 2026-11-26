@@ -1,4 +1,5 @@
 import { common } from "./common.ts";
+import { errors } from "./errors.ts";
 import { frame } from "./settings/frame.ts";
 import { home } from "./settings/home.ts";
 import { prefs } from "./settings/prefs.ts";
@@ -6,6 +7,6 @@ import { prefs } from "./settings/prefs.ts";
 // 원본 사전(한국어). 영역마다 파일 하나다(`settings/*.ts`, 뒤 작업이 `pill.ts`·`preview.ts`·`notice.ts` 를 더한다).
 // `Messages` 는 이 꼴에서 만든 타입이라 `en/` 에 키가 빠지거나 함수 인자가 다르면 `tsc` 가 막는다.
 
-export const ko = { common, frame, home, prefs };
+export const ko = { common, errors, frame, home, prefs };
 
 export type Messages = typeof ko;

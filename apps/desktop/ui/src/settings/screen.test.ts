@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  apiKeyLabels,
   apiKeyText,
   changeSourceLabel,
   contentDebugView,
@@ -143,6 +144,21 @@ test("내보내기: 같은 이름 파일이 있으면 그 목록을 보이고 �
     ["config.yaml"],
   );
   assert.deepEqual(exportConflicts({ token: 1, folder: "/f", files: [] }), []);
+});
+
+test("API 키 줄: 주 줄은 쓰는 제공자 이름이고, keychain·env 참조는 「자세히」 몫으로 따로 낸다(D-68)", () => {
+  const key = (source: "keychain" | "env", providers: string[], name = "anthropic") => ({
+    name,
+    source,
+    providers,
+    state: { kind: "present" },
+  });
+  const one = apiKeyLabels(key("keychain", ["anthropic-fast"]));
+  assert.deepEqual(one, { title: "anthropic-fast", reference: "keychain:anthropic" });
+  assert.ok(!one.title.includes("keychain"));
+  assert.deepEqual(apiKeyLabels(key("keychain", ["anthropic-fast", "anthropic-slow"])).title, "anthropic-fast, anthropic-slow");
+  assert.deepEqual(apiKeyLabels(key("env", ["remote"], "STT_KEY")), { title: "remote", reference: "env:STT_KEY" });
+  assert.equal(apiKeyLabels(key("keychain", [])).title, "anthropic");
 });
 
 test("API 키 상태: 있음·없음·읽지 못함을 나눠 보이고, 읽지 못하면 이유를 함께 둔다(값은 보이지 않는다)", () => {

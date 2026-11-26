@@ -3,7 +3,7 @@ import { type ApiKeyView, commands, events } from "../bindings";
 import { commandErrorText } from "../format";
 import { commandGate, fromResult, type Load } from "./logic";
 import { keysChangedNote, type RowNote } from "./prefsLogic";
-import { apiKeyText } from "./screen";
+import { apiKeyLabels, apiKeyText } from "./screen";
 import { Badge, Empty, ErrorState, Header, Loading } from "./shared";
 import { RowNoteView, SavedCheck, useSavedCheck } from "./ui";
 
@@ -48,6 +48,7 @@ export function ApiKeys() {
 
 /**
  * 키 하나의 줄. 「정리」 탭의 API 키 칸과 「음성 인식」 탭의 원격 키도 이 줄을 그대로 쓴다(config.md 「설정 화면: 정리 방식(LLM)」).
+ * 주 줄은 키를 쓰는 제공자 이름이고, 참조(`keychain:<이름>`)는 「자세히」 아래에 둔다(`apiKeyLabels`, D-68).
  * 넣기·지우기 뒤의 반영 결과(키를 다시 읽어 구성을 다시 만든 것)는 창 안에서 한 일이라 토스트가 아니라 이 줄 옆에 보인다:
  * 깨끗하면 체크 표시, 경고·적용하지 못함은 줄 아래에 고정한다(`keysChangedNote`).
  */
@@ -66,6 +67,7 @@ export function KeyRow({
   const [saved, markSaved] = useSavedCheck();
   const [note, setNote] = useState<RowNote | null>(null);
   const status = apiKeyText(apiKey);
+  const labels = apiKeyLabels(apiKey);
   const present = apiKey.state.kind === "present";
   const run = (action: () => ReturnType<typeof commands.deleteApiKey>) => {
     setBusy(true);
@@ -85,17 +87,17 @@ export function KeyRow({
   return (
     <li>
       <p className="key-name">
-        <code>
-          {apiKey.source === "keychain" ? "keychain" : "env"}:{apiKey.name}
-        </code>{" "}
-        <Badge tone={status.tone}>{status.label}</Badge> <SavedCheck at={saved} />
+        {labels.title} <Badge tone={status.tone}>{status.label}</Badge> <SavedCheck at={saved} />
       </p>
       {status.reason && (
         <p className="tone-text tone-error" role="alert">
           이유: {status.reason}
         </p>
       )}
-      <p className="hint">쓰는 제공자: {apiKey.providers.join(", ")}</p>
+      <details className="hint">
+        <summary>자세히</summary>
+        설정의 참조: <code>{labels.reference}</code>
+      </details>
       {apiKey.source === "keychain" && (
         <form
           className="inline-form"

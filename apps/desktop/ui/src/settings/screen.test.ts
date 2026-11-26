@@ -345,14 +345,14 @@ import {
   deleteConfirmText,
   hotkeyOverrideText,
   installedMatches,
-  LOADS_ANOTHER_MODEL_TEXT,
+  loadsAnotherModelText,
   matchedAppsText,
-  NO_MATCHING_APP_TEXT,
-  PROFILE_LANGUAGES,
-  PROFILE_LLM_METHODS,
+  noMatchingAppText,
+  profileLanguages,
+  profileLlmMethods,
   PROFILE_MODEL_CUSTOM,
   PROFILE_MODEL_FOLLOW,
-  PROFILE_ORDER_TEXT,
+  profileOrderText,
   profileEffectiveMethod,
   profileHotkeyText,
   profileLanguageChoice,
@@ -371,12 +371,12 @@ const installed = [
 test("프로필 이름: 없으면 id, 목록 위 한 줄은 매칭 순서를 말한다", () => {
   assert.equal(profileName({ id: "messenger", name: null }), "messenger");
   assert.equal(profileName({ id: "messenger", name: "메신저" }), "메신저");
-  assert.match(PROFILE_ORDER_TEXT, /위에서부터 처음 맞는/);
+  assert.match(profileOrderText(), /위에서부터 처음 맞는/);
 });
 
 test("정리 방식 다섯: 따름·체인 셋·정리 안 함, 넷과 다른 체인은 사용자 지정", () => {
   assert.deepEqual(
-    PROFILE_LLM_METHODS.map((m) => m.value),
+    profileLlmMethods().map((m) => m.value),
     ["follow", "api_then_local", "local_only", "api_only", "off"],
   );
   assert.equal(profileLlmMethodLabel("follow", null), "설정 화면의 방식 따름");
@@ -400,7 +400,7 @@ test("전송 안내·메모리 경고는 프로필이 실제로 쓰는 방식으
 
 test("언어: 기본 따름(키 없음)·한국어·영어·자동 감지(null), 가져온 다른 값은 그대로", () => {
   assert.deepEqual(
-    PROFILE_LANGUAGES.map((l) => l.value),
+    profileLanguages().map((l) => l.value),
     ["follow", "ko", "en", "auto"],
   );
   assert.equal(profileLanguageChoice({ follows: true, value: null }), "follow");
@@ -423,8 +423,8 @@ test("7단계: 프로필의 번들 ID 중 설치된 앱 이름, 없으면 「맞
   const messenger = ["com.tinyspeck.slackmacgap", "COM.KAKAO.KAKAOTALKMAC", "com.hnc.Discord"];
   assert.deepEqual(installedMatches(messenger, installed), ["Slack", "카카오톡"]);
   assert.equal(matchedAppsText(messenger, installed), "Slack, 카카오톡");
-  assert.equal(matchedAppsText(["com.apple.Terminal"], installed), NO_MATCHING_APP_TEXT);
-  assert.equal(matchedAppsText([], []), NO_MATCHING_APP_TEXT);
+  assert.equal(matchedAppsText(["com.apple.Terminal"], installed), noMatchingAppText());
+  assert.equal(matchedAppsText([], []), noMatchingAppText());
 });
 
 test("전용 단축키와 이 기기 덮어쓰기 문구", () => {
@@ -453,7 +453,7 @@ test("STT 모델 칸: 따름은 빈 값, 카탈로그 모델은 카탈로그 표
   assert.ok(profileModelNeedsDownload({ ...stt, model_ready: false }));
   assert.ok(!profileModelNeedsDownload({ ...stt, model_ready: true }));
   assert.ok(!profileModelNeedsDownload(stt));
-  assert.match(LOADS_ANOTHER_MODEL_TEXT, /첫 조각이 늦어져요/);
+  assert.match(loadsAnotherModelText(), /첫 조각이 늦어져요/);
 });
 
 // --- 음성 인식(STT) 방식 (D-55) -------------------------------------------------------------------
@@ -466,7 +466,7 @@ import {
   profileModelNote,
   profileSpeechText,
   profileSpeechValue,
-  REMOTE_FALLBACK_MODEL_TEXT,
+  remoteFallbackModelText,
   remoteOnlyModelText,
   remoteCheckText,
   remoteFieldsDimmed,
@@ -474,7 +474,7 @@ import {
   speechModes,
   speechModeLabel,
   speechTransmissionText,
-  LOADS_ANOTHER_MODEL_TEXT as LOADS_TEXT,
+  loadsAnotherModelText as loadsText,
 } from "./screen.ts";
 
 test("STT 방식 셋과 프로필의 「기본 방식 따름」", () => {
@@ -547,9 +547,9 @@ test("프로필 STT 모델 칸: 원격 먼저면 폴백, 원격만이면 쓰지 
     mode: null,
     effective_mode,
   });
-  assert.equal(profileModelNote(stt("remote_first")), REMOTE_FALLBACK_MODEL_TEXT);
+  assert.equal(profileModelNote(stt("remote_first")), remoteFallbackModelText());
   assert.equal(profileModelNote(stt("remote_only")), remoteOnlyModelText());
-  assert.equal(profileModelNote(stt("local", true)), LOADS_TEXT);
+  assert.equal(profileModelNote(stt("local", true)), loadsText());
   assert.equal(profileModelNote(stt("local")), null);
   assert.equal(profileModelDimmed(stt("remote_only")), true);
   assert.equal(profileModelDimmed(stt("remote_first")), false);

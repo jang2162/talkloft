@@ -15,12 +15,14 @@ import {
   objectParticle,
   previewOrder,
   profileListLine,
+  profileNameCommit,
   profileSummary,
   profileTextCommit,
   selectionAfterDelete,
   summaryText,
   wordsCommit,
 } from "./profilesLogic.ts";
+import { setLang } from "../i18n/index.ts";
 
 const installed: InstalledAppView[] = [
   { name: "Slack", bundle_id: "com.tinyspeck.slackmacgap" },
@@ -243,4 +245,42 @@ test("지운 뒤 고를 프로필: 같은 자리의 다음 것, 끝이면 앞의
 test("지움 알림: 화면 읽기 프로그램에 읽힐 문장", () => {
   assert.equal(deleteAnnouncement("Slack"), "「Slack」을 지웠어요.");
   assert.equal(deleteAnnouncement("메신저"), "「메신저」를 지웠어요.");
+});
+
+test("영어 한 줄 요약: 앱 앞에 동사, 단축키는 Press, 조사 없이", () => {
+  const text = (p: ProfileView) => summaryText(profileSummary(p, installed, true));
+  setLang("en");
+  try {
+    assert.equal(text(slack), "Speak in Slack·Discord, or press ⌥ Option + 1 to dictate with this profile.");
+    assert.equal(text({ ...slack, hotkey: null }), "Speak in Slack·Discord to dictate with this profile.");
+    assert.equal(
+      text({ ...slack, macos_bundle: [], hotkey: "ctrl+2" }),
+      "Press ⌃ Control + 2 in any app to dictate with this profile.",
+    );
+    assert.equal(
+      text(profile({ macos_bundle: ["com.tinyspeck.slackmacgap"], window_title: ["^#dev"] })),
+      "Speak in Slack when the window title matches to dictate with this profile.",
+    );
+    assert.equal(moveAnnouncement("Slack", 0, 3), "Moved “Slack” to position 1 of 3.");
+    assert.equal(profileListLine(profile({ enabled: false }), installed, true), "Off");
+  } finally {
+    setLang("ko");
+  }
+});
+
+test("이름 칸: 보이는 이름 그대로 떠나면 쓰지 않는다(영어 화면의 기본 이름도)", () => {
+  const messenger = { id: "messenger", name: "메신저", name_is_default: true };
+  assert.equal(profileNameCommit("메신저", messenger), null);
+  assert.equal(profileNameCommit("팀 메신저", messenger), "팀 메신저");
+  setLang("en");
+  try {
+    // 칸에는 「Messenger」가 보인다. 그대로 떠나면 저장된 「메신저」를 바꾸지 않는다.
+    assert.equal(profileNameCommit("Messenger", messenger), null);
+    assert.equal(profileNameCommit(" Messenger ", messenger), null);
+    assert.equal(profileNameCommit("Team chat", messenger), "Team chat");
+    assert.equal(profileNameCommit("", messenger), "");
+    assert.equal(profileNameCommit("Slack", { id: "slack", name: "Slack", name_is_default: false }), null);
+  } finally {
+    setLang("ko");
+  }
 });

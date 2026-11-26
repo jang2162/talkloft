@@ -290,8 +290,8 @@ export function apiTransmissionNotice(method: LlmMethod | null): boolean {
 
 /** 이 칸을 따르지 않는 프로필 한 줄. */
 export function profileLlmText(profile: ProfileLlmView): string {
-  if (!profile.cleanup) return t().prefs.cleanup.profileOff(profile.name);
-  return `${profile.name}: ${chainText(profile.chain ?? [])}`;
+  if (!profile.cleanup) return t().prefs.cleanup.profileOff(profileName(profile));
+  return `${profileName(profile)}: ${chainText(profile.chain ?? [])}`;
 }
 
 export function modelListFailureText(reason: ModelListFailure): string {
@@ -373,25 +373,31 @@ export function keyCheckText(check: KeyCheck): { text: string; tone: Tone } {
 // --- 프로필 (config.md 「설정 화면: 프로필」, D-49) -------------------------------------------------
 
 /** 목록 위에 적는 한 줄(config.md: 순서는 앱 매칭에서 처음 맞는 것을 고르는 순서다). */
-export const PROFILE_ORDER_TEXT = "앱 매칭은 위에서부터 처음 맞는 프로필을 써요.";
+export function profileOrderText(): string {
+  return t().profiles.list.orderText;
+}
 
 /** 화면에 보일 프로필 이름. 기본 이름 그대로면 화면 언어로, `name` 이 없으면 `id`(`i18n/profileName.ts`). */
 export { profileName };
 
 
 /** 프로필 정리 방식 다섯(D-49). 체인 셋의 말은 「정리 방식」 칸과 같다. */
-export const PROFILE_LLM_METHODS: { value: ProfileLlmMethod; label: string }[] = [
-  { value: "follow", label: "설정 화면의 방식 따름" },
-  { value: "api_then_local", label: "API 먼저, 실패하면 로컬" },
-  { value: "local_only", label: "로컬만" },
-  { value: "api_only", label: "API만" },
-  { value: "off", label: "정리 안 함" },
-];
+export function profileLlmMethods(): { value: ProfileLlmMethod; label: string }[] {
+  const text = t().profiles.cleanup;
+  const methods = t().prefs.cleanup.methods;
+  return [
+    { value: "follow", label: text.follow },
+    { value: "api_then_local", label: methods.api_then_local },
+    { value: "local_only", label: methods.local_only },
+    { value: "api_only", label: methods.api_only },
+    { value: "off", label: text.off },
+  ];
+}
 
 /** 저장된 체인이 넷과 다르면(`null`) 「사용자 지정」과 그 체인. */
 export function profileLlmMethodLabel(method: ProfileLlmMethod | null, chain: string[] | null): string {
-  if (method == null) return `사용자 지정 (${chainText(chain ?? [])})`;
-  return PROFILE_LLM_METHODS.find((m) => m.value === method)?.label ?? method;
+  if (method == null) return t().prefs.cleanup.custom(chainText(chain ?? []));
+  return profileLlmMethods().find((m) => m.value === method)?.label ?? method;
 }
 
 /**
@@ -412,12 +418,10 @@ export function profileEffectiveMethod(method: ProfileLlmMethod | null, global: 
 }
 
 /** 언어 칸: 「기본 따름」(키 지움)·한국어·영어·자동 감지(`null`). */
-export const PROFILE_LANGUAGES: { value: ProfileLanguage; label: string }[] = [
-  { value: "follow", label: "기본 따름" },
-  { value: "ko", label: "한국어" },
-  { value: "en", label: "영어" },
-  { value: "auto", label: "자동 감지" },
-];
+export function profileLanguages(): { value: ProfileLanguage; label: string }[] {
+  const text = t().profiles.speech.languages;
+  return (["follow", "ko", "en", "auto"] as const).map((value) => ({ value, label: text[value] }));
+}
 
 /** 저장된 언어 → 고르기 값. 가져온 다른 값(`ja` 등)은 `null` 이고 화면이 그 값을 그대로 보인다. */
 export function profileLanguageChoice(language: ProfileView["language"]): ProfileLanguage | null {
@@ -439,7 +443,9 @@ export function appChoices(installed: InstalledAppView[], picked: string[]): Ins
 }
 
 /** 7단계: `match.macos_bundle` 중 이 기기에 설치된 앱의 이름(onboarding.md 「프로필」). 없으면 그 문구. */
-export const NO_MATCHING_APP_TEXT = "이 기기에 맞는 앱이 없어요";
+export function noMatchingAppText(): string {
+  return t().profiles.noMatchingApp;
+}
 
 export function installedMatches(bundles: string[], installed: InstalledAppView[]): string[] {
   const names: string[] = [];
@@ -452,28 +458,29 @@ export function installedMatches(bundles: string[], installed: InstalledAppView[
 
 export function matchedAppsText(bundles: string[], installed: InstalledAppView[]): string {
   const names = installedMatches(bundles, installed);
-  return names.length ? names.join(", ") : NO_MATCHING_APP_TEXT;
+  return names.length ? names.join(", ") : noMatchingAppText();
 }
 
 /** 전용 단축키 문구. 없으면 「없음」. */
 export function profileHotkeyText(profile: Pick<ProfileView, "hotkey">, mac: boolean): string {
-  return profile.hotkey == null ? "없음" : keyLabel(profile.hotkey, mac);
+  return profile.hotkey == null ? t().profiles.target.none : keyLabel(profile.hotkey, mac);
 }
 
 /** 이 기기 덮어쓰기 문구(`hotkeys.profiles.<id>`). `null` 값은 이 기기에서 끈 것이다. */
 export function hotkeyOverrideText(override: HotkeyOverrideView, mac: boolean): string {
   return override.keys == null
-    ? "이 기기에서는 전용 단축키를 꺼 두었어요"
-    : `이 기기에서는 ${keyLabel(override.keys, mac)} 로 덮어써요`;
+    ? t().profiles.target.overrideOff
+    : t().profiles.target.overrideKeys(keyLabel(override.keys, mac));
 }
 
 /** 지우기 확인 문구. 기본 프로필이면 D-49 의 문장을 더한다. */
 export function deleteConfirmText(
   profile: Pick<ProfileView, "id" | "name" | "name_is_default" | "is_default" | "hotkey_override">,
 ): string {
-  const lines = [`「${profileName(profile)}」 프로필을 지울까요?`];
-  if (profile.is_default) lines.push("기본 프로필이 없어지면 맞는 프로필이 없는 앱은 기본 설정으로 받아써요.");
-  if (profile.hotkey_override) lines.push("이 기기의 전용 단축키 덮어쓰기는 남아요(설정 검증이 경고해요).");
+  const text = t().profiles.head;
+  const lines = [text.deleteQuestion(profileName(profile))];
+  if (profile.is_default) lines.push(text.deleteDefault);
+  if (profile.hotkey_override) lines.push(text.deleteOverride);
   return lines.join(" ");
 }
 
@@ -487,7 +494,9 @@ export function profileModelValue(stt: ProfileView["stt"], catalog: CatalogChoic
   return catalog.find((c) => c.id.toLowerCase() === stt.model!.toLowerCase())?.id ?? PROFILE_MODEL_CUSTOM;
 }
 
-export const LOADS_ANOTHER_MODEL_TEXT = "녹음을 시작할 때 모델을 바꿔 올려 첫 조각이 늦어져요.";
+export function loadsAnotherModelText(): string {
+  return t().profiles.speech.loadsAnother;
+}
 
 /** 받기 단추를 보일까: 카탈로그 모델이고 아직 받지 않았을 때만. */
 export function profileModelNeedsDownload(stt: ProfileView["stt"]): boolean {
@@ -548,7 +557,7 @@ export function remoteFirstWithoutModel(mode: SpeechMode, defaultModelReady: boo
 
 /** 기본 방식 칸 아래 자기 방식 프로필 한 줄. */
 export function profileSpeechText(profile: ProfileSpeechView): string {
-  return t().prefs.speech.profileLine(profile.name, speechModeLabel(profile.mode));
+  return t().prefs.speech.profileLine(profileName(profile), speechModeLabel(profile.mode));
 }
 
 /** 연결 확인 결과 문구(config.md 「설정 화면: 음성 인식(STT) 방식」의 분류). */
@@ -578,7 +587,9 @@ export function remoteCheckText(check: RemoteCheck): { tone: Tone; text: string 
   }
 }
 
-export const REMOTE_FALLBACK_MODEL_TEXT = "원격이 실패하면 이 모델로 받아써요.";
+export function remoteFallbackModelText(): string {
+  return t().profiles.speech.remoteFallback;
+}
 
 /**
  * 프로필 STT 모델 칸 아래 안내(D-55): 원격 먼저면 폴백 모델이라는 것, 원격만이면 쓰지 않는다는 것, 이 기기만이고 녹음할 때
@@ -587,11 +598,11 @@ export const REMOTE_FALLBACK_MODEL_TEXT = "원격이 실패하면 이 모델로 
 export function profileModelNote(stt: ProfileView["stt"]): string | null {
   switch (stt.effective_mode) {
     case "remote_first":
-      return REMOTE_FALLBACK_MODEL_TEXT;
+      return remoteFallbackModelText();
     case "remote_only":
       return remoteOnlyModelText();
     case "local":
-      return stt.loads_another_model ? LOADS_ANOTHER_MODEL_TEXT : null;
+      return stt.loads_another_model ? loadsAnotherModelText() : null;
   }
 }
 

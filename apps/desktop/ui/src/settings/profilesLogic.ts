@@ -1,5 +1,7 @@
 import type { CommandError, InstalledAppView, ProfileView, Saved } from "../bindings.ts";
 import { keyLabel } from "../format.ts";
+import { t } from "../i18n/index.ts";
+import { objectParticle } from "../i18n/ko/particle.ts";
 import { appLabel, fieldErrorText, profileName, savedMessage } from "./screen.ts";
 
 type SaveResult = Saved | { status: "error"; error: CommandError };
@@ -9,23 +11,7 @@ type SaveResult = Saved | { status: "error"; error: CommandError };
 /** 목록 줄에 이름으로 보일 앱 수. 넘으면 「외 N」(작성자 판단 — 왼쪽 목록 폭에 두 이름이 들어간다). */
 const LIST_APPS = 2;
 
-/**
- * 목적격 조사(을/를). 끝 글자의 받침으로 고른다: 한글은 받침, 숫자는 한국어 읽기(일·삼·육·칠·팔·영), 영문 한 글자는 이름
- * (엘·엠·엔·알), 영문 낱말은 끝 글자(b·k·l·m·n·p 와 ng — 탭·슬랙·메일·리턴). 낱말 읽기는 어림이라 「Shift」(시프트) 같은
- * 것은 틀릴 수 있다. 앱 이름·키 이름 뒤에만 쓴다.
- */
-export function objectParticle(word: string): "을" | "를" {
-  const trimmed = word.replace(/[^\p{L}\p{N}]+$/u, "");
-  const last = trimmed.at(-1);
-  if (last == null) return "를";
-  const code = last.charCodeAt(0) - 0xac00;
-  if (code >= 0 && code < 11172) return code % 28 === 0 ? "를" : "을";
-  if (/[0-9]/.test(last)) return "013678".includes(last) ? "을" : "를";
-  const token = trimmed.match(/[A-Za-z]+$/)?.[0];
-  if (token == null) return "를";
-  if (token.length === 1) return "LMNR".includes(token.toUpperCase()) ? "을" : "를";
-  return /(?:[bklmnp]|ng)$/i.test(token) ? "을" : "를";
-}
+export { objectParticle };
 
 /** 이 기기에서 쓰는 전용 단축키: 이 기기 덮어쓰기(`hotkeys.profiles.<id>`)가 있으면 그것(`null` 이면 끔), 없으면 프로필 값. */
 export function effectiveHotkey(profile: Pick<ProfileView, "hotkey" | "hotkey_override">): string | null {
@@ -47,19 +33,20 @@ function appNames(profile: ProfileView, installed: InstalledAppView[]): string[]
  * 보인다(시안). 창 제목 조건은 「창 제목」으로만 알린다(정규식은 길다).
  */
 export function profileListLine(profile: ProfileView, installed: InstalledAppView[], mac: boolean): string {
-  if (!profile.enabled) return "꺼짐";
-  if (profile.is_default) return "기본 프로필";
+  const text = t().profiles.list;
+  if (!profile.enabled) return text.off;
+  if (profile.is_default) return text.default;
   const names = appNames(profile, installed);
   const parts: string[] = [];
   if (names.length > 0) {
     const shown = names.length > LIST_APPS + 1 ? names.slice(0, LIST_APPS) : names;
     const rest = names.length - shown.length;
-    parts.push(shown.join(", ") + (rest > 0 ? ` 외 ${rest}` : ""));
+    parts.push(shown.join(", ") + (rest > 0 ? text.more(rest) : ""));
   }
-  if (profile.window_title.length > 0) parts.push("창 제목");
+  if (profile.window_title.length > 0) parts.push(text.windowTitle);
   const keys = effectiveHotkey(profile);
   if (keys) parts.push(keyLabel(keys, mac));
-  return parts.length > 0 ? parts.join(" · ") : "대상 없음";
+  return parts.length > 0 ? parts.join(" · ") : text.noTarget;
 }
 
 export type SummaryPiece = { kind: "text" | "apps" | "keys"; text: string };
@@ -70,8 +57,9 @@ export type SummaryPiece = { kind: "text" | "apps" | "keys"; text: string };
  * 목록만 있으면 이 기기에서는 고르지 않음)은 config.md 「profiles.yaml」을 따른다. 이 화면은 macOS 앱 목록만 고친다.
  */
 export function profileSummary(profile: ProfileView, installed: InstalledAppView[], mac: boolean): SummaryPiece[] {
-  const text = (t: string): SummaryPiece => ({ kind: "text", text: t });
-  if (!profile.enabled) return [text("꺼져 있어 쓰이지 않아요.")];
+  const words = t().profiles.summary;
+  const text = (value: string): SummaryPiece => ({ kind: "text", text: value });
+  if (!profile.enabled) return [text(words.off)];
   const names = appNames(profile, installed);
   const titles = profile.window_title.length > 0;
   const otherOsOnly = names.length === 0 && profile.windows_exe.length > 0;
@@ -80,29 +68,24 @@ export function profileSummary(profile: ProfileView, installed: InstalledAppView
 
   const pieces: SummaryPiece[] = [];
   if (names.length > 0) {
-    pieces.push({ kind: "apps", text: names.join("·") }, text(titles ? " 에서 창 제목이 맞을 때 말하" : " 에서 말하"));
+    if (words.appsBefore) pieces.push(text(words.appsBefore));
+    pieces.push({ kind: "apps", text: names.join("·") });
+    if (words.appsAfter(titles)) pieces.push(text(words.appsAfter(titles)));
   } else if (titles && !otherOsOnly) {
-    pieces.push(text("창 제목이 맞는 앱에서 말하"));
+    pieces.push(text(words.titlesOnly));
   }
   if (keyText) {
-    pieces.push(
-      text(pieces.length > 0 ? "거나 " : "어느 앱에서든 "),
-      { kind: "keys", text: keyText },
-      text(` ${objectParticle(keyText)} 누르면 이 프로필로 받아써요.`),
-    );
+    const afterApps = pieces.length > 0;
+    pieces.push(text(words.keysBefore(afterApps)), { kind: "keys", text: keyText }, text(words.keysAfter(keyText, afterApps)));
   } else if (pieces.length > 0) {
-    pieces.push(text("면 이 프로필로 받아써요."));
+    pieces.push(text(words.end));
   }
   if (pieces.length === 0) {
     return [
-      text(
-        profile.is_default
-          ? "대상 앱도 전용 단축키도 없어요. 맞는 프로필이 없는 앱에서 이 프로필로 받아써요."
-          : "대상 앱도 전용 단축키도 없어 자동으로 쓰이지 않아요.",
-      ),
+      text(profile.is_default ? words.defaultOnly : words.unused),
     ];
   }
-  if (profile.is_default) pieces.push(text(" 맞는 프로필이 없는 앱에서도 이 프로필을 써요."));
+  if (profile.is_default) pieces.push(text(words.alsoDefault));
   // 이어진 글 조각은 하나로 붙인다(화면은 조각마다 요소를 그린다).
   return pieces.reduce<SummaryPiece[]>((out, piece) => {
     const last = out.at(-1);
@@ -142,7 +125,7 @@ export function altArrowMove(e: { key: string; altKey: boolean }, index: number,
 
 /** 순서를 바꾼 뒤 화면 읽기 프로그램에 읽힐 문장. `to` 는 0부터다. */
 export function moveAnnouncement(name: string, to: number, total: number): string {
-  return `「${name}」${objectParticle(name)} ${total}개 중 ${to + 1}번째로 옮겼어요.`;
+  return t().profiles.list.moved(name, to + 1, total);
 }
 
 /**
@@ -158,12 +141,12 @@ export function selectionAfterDelete(ids: string[], deleted: string): string | n
 
 /** 프로필을 지운 뒤 화면 읽기 프로그램에 읽힐 문장. */
 export function deleteAnnouncement(name: string): string {
-  return `「${name}」${objectParticle(name)} 지웠어요.`;
+  return t().profiles.list.deleted(name);
 }
 
 /** 복제 작은 창의 처음 이름(작성자 판단). */
 export function copyName(profile: Pick<ProfileView, "id" | "name" | "name_is_default">): string {
-  return `${profileName(profile)} 사본`;
+  return t().profiles.dialog.copyName(profileName(profile));
 }
 
 /**
@@ -178,7 +161,7 @@ export function profileTextCommit(draft: string, stored: string | null): string 
 /** 「LLM 건너뛸 단어 수」 칸을 떠날 때. 0 이상 정수가 아니면 칸 아래 오류이고 쓰지 않는다. */
 export function wordsCommit(draft: string, stored: number): { words: number } | { error: string } | null {
   const text = draft.trim();
-  if (!/^\d+$/.test(text)) return { error: "0 이상의 정수를 넣어요." };
+  if (!/^\d+$/.test(text)) return { error: t().profiles.cleanup.skipInvalid };
   const words = Number(text);
   return words === stored ? null : { words };
 }
@@ -198,4 +181,13 @@ export function dialogErrors(result: SaveResult): { name: string | null; id: str
     else out.other.push(fieldErrorText(error));
   }
   return out;
+}
+
+/**
+ * 프로필 이름 칸을 떠날 때 쓸 값. 칸에는 보이는 이름(기본 이름 그대로면 화면 언어의 이름, `profileName`)을 보이므로, 그대로
+ * 떠나면 쓰지 않는다 — 영어 화면에서 칸을 지나기만 해도 「Messenger」가 저장되면 사용자 모르게 값이 바뀐다(D-27, D-70).
+ */
+export function profileNameCommit(draft: string, profile: Pick<ProfileView, "id" | "name" | "name_is_default">): string | null {
+  if (draft.trim() === profileName(profile).trim()) return null;
+  return profileTextCommit(draft, profile.name);
 }

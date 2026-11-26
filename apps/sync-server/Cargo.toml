@@ -39,8 +39,12 @@ jiff.workspace = true
 [dev-dependencies]
 talkloft-sync.workspace = true
 talkloft-store.workspace = true
+# 앱이 쓰는 동기화 진입점(D-71 작업 C, `tests/host.rs`)이 실제 서버와 맞물리는지 본다.
+talkloft-host.workspace = true
+talkloft-config.workspace = true
+secrecy.workspace = true
 reqwest.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["sync", "rt"] }
+tokio = { workspace = true, features = ["sync", "rt", "rt-multi-thread", "macros"] }
 tracing-subscriber.workspace = true
 ulid.workspace = true

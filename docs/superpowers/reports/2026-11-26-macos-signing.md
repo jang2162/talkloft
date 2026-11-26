@@ -50,6 +50,7 @@
 - **실패해야 하는 경로:** 인증서만 있고 공증 값 없음, 공증 값 일부만 있음, 키체인에 없는 인증서 이름, 태그와 다른 버전(`TALKLOFT_EXPECT_VERSION=v0.2.0`) — 넷 다 빌드 전에 오류 문구로 멈췄다.
 - **공증:** 실제 키가 없어 제출하지 않았다. `xcrun notarytool submit --help` 로 `--key`·`--key-id`·`--issuer`·`--keychain-profile`·`--wait`·`--timeout`·`--output-format json` 을, `notarytool log <id>`(출력 경로 생략 시 표준 출력)와 `stapler staple`·`validate` 사용법을 확인했다. 결과 JSON 의 `status`·`id` 를 `plutil -extract` 로 읽는 것은 예시 JSON 으로 확인했다.
 - **워크플로:** `actionlint` 1.7.12(+ shellcheck 0.11.0, `mise exec` 로 받음) — `release.yml` 경고 0. `ci.yml` 에는 원래 있던 `$CRATES` 따옴표 정보 3건만 나온다(일부러 나누는 값이라 그대로 둠). 스크립트 `shellcheck` 경고 0.
+- **기존 검증:** Rust 코드는 바꾸지 않았다. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` 통과, `cargo test --workspace --no-fail-fast` 1868개 통과·실패 0·무시 57(시험 바이너리 69개). UI 는 바꾸지 않아 pnpm 검사는 돌리지 않았다. 새 코드는 셸 스크립트·워크플로라 Rust 시험을 더하지 않았고, 구분력은 위 「실패해야 하는 경로」 넷과 서명 검사 두 군데의 실제 실패로 갈음한다.
 - **고친 것(확인 중에 나온 것):** ① 임시 서명의 플래그는 `0x10002(adhoc,runtime)` 라 `flags=0x10000(runtime)` 만 보던 검사가 틀렸다. ② `codesign … | grep -q` 가 `pipefail` 에서 SIGPIPE 로 맞는데도 실패로 읽혔다 — 출력을 변수에 받은 뒤 보게 고쳤다.
 - **참고:** macOS 27 의 `hdiutil` 은 `create`·`attach` 에 「deprecated, `diskutil image` 를 쓰라」 경고를 내지만 동작한다. GitHub 러너의 macOS 에서도 쓸 수 있는 `hdiutil` 을 그대로 쓴다. 없어지면 `diskutil image create` 로 바꾼다.
 

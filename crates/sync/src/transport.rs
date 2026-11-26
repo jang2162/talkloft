@@ -1,4 +1,4 @@
-//! 서버와 주고받는 길. 실제 HTTP(reqwest)는 작업 C 가 이 trait 으로 구현하고, 시험은 [`MemoryServer`](crate::MemoryServer)
+//! 서버와 주고받는 길. 실제 HTTP 는 [`HttpTransport`](crate::HttpTransport), 시험은 [`MemoryServer`](crate::MemoryServer)
 //! 를 쓴다.
 
 use std::future::Future;
@@ -29,6 +29,9 @@ pub enum TransportError {
     /// 서버가 이 프로토콜 판을 모른다.
     #[error("sync server speaks protocol version {server}, this app speaks {client}")]
     ProtocolMismatch { server: u32, client: u32 },
+    /// 초대 코드·연결 토큰이 없거나, 썼거나, 지났다(연결할 때만).
+    #[error("invite code or link token is unknown, used or expired")]
+    InvalidCode,
     #[error("sync server error: {0}")]
     Server(String),
 }

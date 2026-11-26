@@ -12,6 +12,25 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// 한 요청에 싣는 행(푸시) 또는 한 쪽에 받는 행(풀)의 상한. 서버는 이보다 큰 `limit` 을 이 값으로 줄인다.
 pub const MAX_ROWS_PER_REQUEST: u32 = 500;
 
+/// 봉투 하나의 `ciphertext`(base64 글자 수) 상한. 서버는 이보다 큰 봉투가 든 푸시를 통째로 거절한다(413).
+/// 설정 행 하나는 이보다 훨씬 작다. 요청 본문의 상한은 이 값 × [`MAX_ROWS_PER_REQUEST`] 에 여유를 더한 것이다.
+pub const MAX_CIPHERTEXT_CHARS: usize = 256 * 1024;
+
+/// 푸시 요청 본문(바이트)의 상한: 꽉 찬 푸시 한 번(행 수 상한 × 봉투 상한)에 겉 JSON 여유를 더한 것. 클라이언트는
+/// 행 수로만 쪽을 나누므로 이보다 작으면 정상 푸시가 413 으로 영영 막힌다. 이 큰 상한은 인증된 푸시에만 건다.
+pub const MAX_PUSH_BODY_BYTES: usize =
+    MAX_ROWS_PER_REQUEST as usize * (MAX_CIPHERTEXT_CHARS + 1024);
+
+/// 푸시 밖의 모든 요청 본문(바이트)의 상한. 인증 없는 연결 주소도 이것이라, 누구나 큰 본문으로 서버 메모리를
+/// 채우지 못한다. 가장 큰 것은 복구본(칸마다 1 KiB 이하)이다.
+pub const MAX_SMALL_BODY_BYTES: usize = 16 * 1024;
+
+/// `row_id`·`collection`·기기 ID·기기 이름의 글자 수 상한. 서버가 이보다 긴 값을 거절한다(400).
+pub const MAX_ROW_ID_CHARS: usize = 128;
+pub const MAX_COLLECTION_CHARS: usize = 64;
+pub const MAX_DEVICE_ID_CHARS: usize = 64;
+pub const MAX_DEVICE_NAME_CHARS: usize = 100;
+
 /// 서버 순번. 계정마다 1부터 늘어난다. 0 은 「아무것도 받지 않음」이다.
 pub type Seq = u64;
 
@@ -121,6 +140,170 @@ pub struct WrappedKey {
     pub nonce: String,
     /// 감싼 키 32바이트 + 태그(base64).
     pub ciphertext: String,
+}
+
+/// 주소(`POST`, 본문과 응답은 JSON). 주소 앞의 경로는 서버 주소에 붙인다(리버스 프록시의 경로 접두어를 쓸 수 있다).
+/// 인증이 필요한 요청은 `Authorization: Bearer <기기 토큰>` 을 싣는다. 뜻은 docs/guides/design/sync.md
+/// 「HTTP 와 인증」이 원본이다.
+pub mod path {
+    /// 푸시([`PushRequest`](super::PushRequest) → [`PushResponse`](super::PushResponse)). 인증.
+    pub const PUSH: &str = "/v1/push";
+    /// 풀([`PullRequest`](super::PullRequest) → [`PullResponse`](super::PullResponse)). 인증.
+    pub const PULL: &str = "/v1/pull";
+    /// 초대로 첫 기기 연결([`ConnectRequest`](super::ConnectRequest) → [`ConnectResponse`](super::ConnectResponse)).
+    pub const CONNECT_INVITE: &str = "/v1/connect/invite";
+    /// 연결 토큰으로 다음 기기 연결([`ConnectRequest`](super::ConnectRequest) → [`ConnectResponse`](super::ConnectResponse)).
+    pub const CONNECT_LINK: &str = "/v1/connect/link";
+    /// 새 기기를 붙일 연결 토큰 만들기([`Empty`](super::Empty) → [`LinkTokenResponse`](super::LinkTokenResponse)). 인증.
+    pub const LINK_TOKEN: &str = "/v1/link-token";
+    /// 계정의 기기 목록([`Empty`](super::Empty) → [`DeviceList`](super::DeviceList)). 인증.
+    pub const DEVICES: &str = "/v1/devices";
+    /// 기기 해제([`RevokeDevice`](super::RevokeDevice) → [`Empty`](super::Empty)). 인증.
+    pub const REVOKE_DEVICE: &str = "/v1/devices/revoke";
+    /// 복구본 올리기([`PutRecoveryKey`](super::PutRecoveryKey) → [`Empty`](super::Empty)). 인증.
+    pub const RECOVERY_KEY: &str = "/v1/recovery-key";
+    /// 살아 있는지(`GET`, 본문 `ok`). 컨테이너 상태 확인용이고 앱은 부르지 않는다.
+    pub const HEALTH: &str = "/healthz";
+    /// 초대 링크의 경로 앞부분(`GET <서버 주소>/invite/<초대 코드>`). 앱은 링크에서 서버 주소와 코드를 떼어
+    /// [`CONNECT_INVITE`] 로 보낸다. 브라우저로 열면 서버가 안내 글만 보이고 초대를 쓰지 않는다.
+    pub const INVITE_LINK_PREFIX: &str = "/invite/";
+}
+
+/// 본문이 판뿐인 요청·응답.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Empty {
+    pub protocol: u32,
+}
+
+impl Default for Empty {
+    fn default() -> Self {
+        Self {
+            protocol: PROTOCOL_VERSION,
+        }
+    }
+}
+
+/// 초대 코드나 연결 토큰으로 이 기기를 계정에 붙인다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectRequest {
+    pub protocol: u32,
+    /// 초대 코드([`path::CONNECT_INVITE`]) 또는 연결 토큰([`path::CONNECT_LINK`]).
+    pub code: String,
+    /// 이 기기 ID(설정 DB 의 `device_id`, 행의 `updated_by` 와 같은 값). 같은 계정에 같은 ID 로 다시 붙으면 그
+    /// 기기의 토큰을 새로 낸다(옛 토큰은 무효).
+    pub device_id: String,
+    /// 기기 목록에 보일 이름. 서버는 평문으로 안다.
+    pub device_name: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectResponse {
+    pub protocol: u32,
+    pub account_id: String,
+    /// 기기 토큰. OS 보안 저장소에만 둔다. 서버는 해시만 갖는다.
+    pub device_token: String,
+}
+
+impl std::fmt::Debug for ConnectResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectResponse")
+            .field("protocol", &self.protocol)
+            .field("account_id", &self.account_id)
+            .field("device_token", &"<redacted>")
+            .finish()
+    }
+}
+
+/// 새 기기에 건넬 일회용 연결 토큰(QR·연결 코드에 싣는다).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkTokenResponse {
+    pub protocol: u32,
+    pub link_token: String,
+    /// 이 시각(유닉스 밀리초)이 지나면 쓰지 못한다. 만든 뒤 [`LINK_TOKEN_TTL_MS`].
+    pub expires_at: i64,
+}
+
+impl std::fmt::Debug for LinkTokenResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LinkTokenResponse")
+            .field("protocol", &self.protocol)
+            .field("link_token", &"<redacted>")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+/// 연결 토큰의 수명(D-71 「계정과 기기 연결」: 10분, 한 번).
+pub const LINK_TOKEN_TTL_MS: i64 = 10 * 60 * 1000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceList {
+    pub protocol: u32,
+    /// 해제하지 않은 기기. 먼저 붙은 순서다.
+    pub devices: Vec<DeviceInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceInfo {
+    pub device_id: String,
+    pub name: String,
+    /// 붙은 시각(유닉스 밀리초).
+    pub connected_at: i64,
+    /// 마지막으로 인증된 요청을 보낸 시각(유닉스 밀리초, 1분 단위로 적는다).
+    pub last_seen_at: i64,
+    /// 이 요청을 보낸 기기인지.
+    pub this_device: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RevokeDevice {
+    pub protocol: u32,
+    pub device_id: String,
+}
+
+/// 계정의 복구본을 바꾼다(없으면 둔다). 서버는 그대로 보관만 한다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PutRecoveryKey {
+    pub protocol: u32,
+    pub wrapped: WrappedKey,
+}
+
+/// 실패 응답의 본문. HTTP 상태와 함께 온다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ErrorResponse {
+    /// 서버의 프로토콜 판. `error` 가 [`ErrorCode::Protocol`] 이면 클라이언트는 이 값으로 앱을 올리라고 알린다.
+    pub protocol: u32,
+    pub error: ErrorCode,
+    /// 사람이 읽을 설명(영어). 요청의 내용을 싣지 않는다.
+    pub message: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    /// 요청의 프로토콜 판을 모른다(400).
+    Protocol,
+    /// 기기 토큰이 없거나 무효다(해제된 기기 포함, 401).
+    Unauthorized,
+    /// 초대 코드·연결 토큰이 없거나, 썼거나, 지났다(403).
+    InvalidCode,
+    /// 해제할 기기가 이 계정에 없다(404).
+    NotFound,
+    /// 본문 모양이 틀렸다(400).
+    BadRequest,
+    /// 본문이 너무 크다(413).
+    TooLarge,
+    /// 서버 쪽 실패(500).
+    Internal,
 }
 
 #[cfg(test)]

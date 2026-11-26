@@ -7,8 +7,7 @@ license.workspace = true
 publish = false
 
 # 동기화 클라이언트(D-71 「크레이트 배치」). core 를 모른다. 플랫폼 기능(비밀 저장·시각·난수)은 trait 으로 받고,
-# 타이머가 없다 — 언제 돌릴지는 호스트(runtime, Android)가 정한다. HTTP 전송(reqwest)은 작업 C 가 Transport 를
-# 구현하며 더한다.
+# 타이머가 없다 — 언제 돌릴지는 호스트(runtime, Android)가 정한다. HTTP 전송은 reqwest(`HttpTransport`)다.
 [dependencies]
 talkloft-sync-proto.workspace = true
 talkloft-store.workspace = true
@@ -24,6 +23,7 @@ getrandom.workspace = true
 base64.workspace = true
 zeroize.workspace = true
 unicode-normalization.workspace = true
+reqwest.workspace = true
 
 [dev-dependencies]
 ulid.workspace = true

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host·talkloft-ffi 와 기본 기능을 끈
-# talkloft-audio 가 금지된 크레이트에 의존하지 않는지 본다(구현 안내 규칙 1·2, D-21, D-71, D-72).
+# talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host·talkloft-ffi·talkloft-opus
+# 와 기본 기능을 끈 talkloft-audio 가 금지된 크레이트에 의존하지 않는지 본다(구현 안내 규칙 1·2, D-21, D-71, D-72, D-74).
 #
 #   scripts/check-forbidden-deps.sh
 #
@@ -44,6 +44,13 @@ readonly SYNC_FORBIDDEN=(
 # 않게. 시험의 클라이언트(sync·store)는 dev-dependencies 라 여기서 보지 않는다.
 readonly SYNC_SERVER_FORBIDDEN=(
   chacha20poly1305 argon2 hkdf hmac reqwest tauri keyring
+)
+
+# opus 는 순수 Rust 인코더만 쓴다: C 빌드(cmake·cc)와 libopus 바인딩을 들이면 Android 교차 빌드가 NDK 컴파일러를
+# 요구하게 된다(D-74 작업 B 판단 기록). libopus(`opus`)는 시험 전용 의존이라 여기서 보지 않는다. talkloft 크레이트는
+# `check_only_talkloft` 가 본다(자기 자신만).
+readonly OPUS_FORBIDDEN=(
+  cmake cc opus opusic-sys audiopus_sys
 )
 
 # host 는 호스트 중립 조립이다: 녹음(cpal)·로컬 STT(transcribe-cpp)·OS 보안 저장소(keyring)·Tauri·파일 로그
@@ -120,9 +127,11 @@ check talkloft-sync-server "${SYNC_SERVER_FORBIDDEN[@]}"
 check_only_talkloft talkloft-sync-server talkloft-sync-proto
 check talkloft-host "${HOST_FORBIDDEN[@]}"
 check talkloft-ffi "${FFI_FORBIDDEN[@]}"
+check talkloft-opus "${OPUS_FORBIDDEN[@]}"
+check_only_talkloft talkloft-opus
 check_args "--no-default-features" talkloft-audio "${AUDIO_NO_DEFAULT_FORBIDDEN[@]}"
 
 if [[ $failed -ne 0 ]]; then
   exit 1
 fi
-echo "ok: talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host·talkloft-ffi·talkloft-audio(기본 기능 없음) 에 금지 의존 없음"
+echo "ok: talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-sync-server·talkloft-host·talkloft-ffi·talkloft-opus·talkloft-audio(기본 기능 없음) 에 금지 의존 없음"

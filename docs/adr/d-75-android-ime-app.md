@@ -1,6 +1,6 @@
 # D-75 Android IME 앱
 
-- 상태: 제안 (2026-11-26). 사용자 결정: 2단계([phase2](../guides/plan/phase2.md)) 가운데 iOS·Windows 를 뺀 나머지를 진행하고, 이 결정은 「모바일」의 Android 몫과 「2단계 로드맵」 5(Android IME: 서버·API 제공자 기본, 소형 로컬 STT 선택)를 정한다. 2단계 결정은 이것으로 끝난다. 갈리는 여덟 자리는 「사용자 결정 필요」에 모았고, 본문은 작성자 추천 쪽으로 썼다. 확정되면 [D-72](d-72-android-ffi-boundary.md)(세션 시작 선택 칸을 더함, 「다음 결정에 넘김」의 D-75 몫)·[D-73](d-73-cloud-stt-and-shared-routing.md)(Android 「음성 인식」 화면)·[D-74](d-74-model-relay-and-integrated-pipeline.md)(Android 첫 실행의 릴레이 단계)·[D-16](d-16-hotkeys-profiles.md)(프로필 대상 앱에 Android 패키지)·[D-20](d-20-selection-context.md)(Android 의 선택 텍스트 읽기)·[D-70](d-70-desktop-ui-languages.md)(Android 화면 언어)을 보완한다.
+- 상태: 확정 (2026-11-26). 사용자 결정: 2단계([phase2](../guides/plan/phase2.md)) 가운데 iOS·Windows 를 뺀 나머지를 진행하고, 이 결정은 「모바일」의 Android 몫과 「2단계 로드맵」 5(Android IME: 서버·API 제공자 기본, 소형 로컬 STT 선택)를 정한다. 2단계 결정은 이것으로 끝난다. 제안에서 갈리던 여덟 자리는 모두 작성자 추천대로 정했다 — 받아쓰기 전용 키보드, 마이크 단추 hybrid(탭 토글 + 길게 누르기), 미리보기는 `output.mode` 를 따르고 넣기·버리기·조각별 원문 되돌리기, 선택 텍스트는 맥락 방식만, 소형 로컬 STT 는 D-72 작업 G 조건부 그대로, 첫 배포는 GitHub Releases 서명 APK, QR 은 CameraX + ZXing + URI 붙여넣기, 사설 CA 는 믿지 않고 시스템 CA 만(아래 「사용자 결정」). 나머지는 작성자 판단이다. [D-72](d-72-android-ffi-boundary.md)(세션 시작 선택 칸 `record_history` 를 더함, 「다음 결정에 넘김」의 D-75 몫)·[D-73](d-73-cloud-stt-and-shared-routing.md)(Android 「음성 인식」 화면)·[D-74](d-74-model-relay-and-integrated-pipeline.md)(Android 첫 실행의 릴레이 단계)·[D-16](d-16-hotkeys-profiles.md)(프로필 대상 앱에 Android 패키지)·[D-20](d-20-selection-context.md)(Android 의 선택 텍스트 읽기)·[D-70](d-70-desktop-ui-languages.md)(Android 화면 언어)을 보완한다.
 - 원본: [phase2](../guides/plan/phase2.md) 「모바일」·「통합 처리 모드 (선택)」·「보안과 프라이버시」·「2단계 로드맵」 5, [D-72](d-72-android-ffi-boundary.md)(`talkloft-ffi`·`DictationSession`·`SensitiveText`·콜백·`noBackupFilesDir`·Keystore, 「다음 결정에 넘김」), [D-71](d-71-self-hosted-sync.md)(기기 연결·QR, WorkManager 주기는 D-72 사용자 결정 4), [D-73](d-73-cloud-stt-and-shared-routing.md)(`RemoteSttSource`, 이 기기 STT 없음, `SttDisclosure`), [D-74](d-74-model-relay-and-integrated-pipeline.md)(모바일 기본은 단계별로 시작, 릴레이 연결 때 사람이 「통합 처리로 받아쓰기」를 확인, `PipelineDisclosure`), [D-76](d-76-language-packs.md)(받아쓰기 언어), 데스크톱 설계 [플로팅 UI](../guides/design/floating-ui.md)·[텍스트 입력](../guides/design/text-insertion.md)·[단축키와 프로필](../guides/design/hotkeys-profiles.md)·[선택 텍스트](../guides/design/selection-context.md)·[첫 실행 안내](../guides/design/onboarding.md)·[통계](../guides/design/stats-dashboard.md)·[설정](../guides/design/config.md), [구현 안내](../guides/implementation-guide.md) 규칙 3·4·5·6·10·11.
 - 설계: `docs/guides/design/android.md` 는 작업 A 가 새로 쓴다. 그때까지 이 문서의 「결정」이 설계 초안이다.
 
@@ -206,20 +206,20 @@ D-72 작업 E(호스트 Kotlin 시험·Android 빌드 잡)와 F(기기 위 평�
 
 판을 올릴 때마다 위 목록을 다시 돈다(D-72 「대가」: 기기 고유의 차이는 CI 가 막지 못한다). 목록은 작업 A 가 `docs/guides/design/android.md` 「릴리스 확인」에 둔다.
 
-## 사용자 결정 필요
+## 사용자 결정
 
-여덟 자리를 사용자가 고른다. 본문은 첫째 줄(작성자 추천)로 쓰였다.
+여덟 자리를 사용자가 골랐다(2026-11-26, 모두 작성자 추천). 본문은 고른 쪽으로 쓰였고, 여기에는 고르지 않은 쪽과 고른 까닭만 남긴다.
 
-| # | 자리 | 선택지 | 작성자 추천과 까닭 |
-| --- | --- | --- | --- |
-| 1 | 키보드 모양 | (가) 받아쓰기 전용 키보드(마이크·지우기·띄어쓰기·엔터·키보드 바꾸기) (나) 글자 키보드(두벌식·QWERTY)까지 갖춘 키보드 | **(가).** 한국어 글자 키보드(두벌식 조합, 천지인, 자동 수정)는 그것만으로 큰 제품이고 이 앱의 핵심이 아니다. Gboard 음성 입력처럼 바꿔 들어오는 꼴이 Android 에서 익숙하다. 대가는 받아쓰기와 타이핑 사이에 키보드를 바꾸는 한 번의 손이고, 미리보기에서 글자 고치기를 못 한다(위 4) |
-| 2 | 마이크 단추 동작 | (가) hybrid(짧게 탭 = 켜고 끄기, 길게 누름 = 누르는 동안) (나) 탭으로 켜고 끄기만 (다) 누르고 있는 동안만 | **(가).** 데스크톱 기본(`hybrid`)과 같은 뜻이라 두 기기에서 손이 같다. 긴 발화는 탭, 짧은 말은 누르고 있기가 편하다. 대가는 0.4초 판정을 사람이 익혀야 한다는 것 |
-| 3 | 미리보기 첫 판 범위 | (가) 프로필 `output.mode` 를 따르고, 미리보기 띠에 넣기·버리기·조각별 원문 되돌리기 (나) 첫 판은 늘 바로 입력(`output.mode` 무시) (다) 데스크톱처럼 다시 정리·다시 말하기까지 | **(가).** 동기화된 프로필이 `preview` 인데 Android 가 무시하면 사람이 고른 값을 기기가 다르게 읽는다(D-73 이 `stt.mode: local` 에서 피한 것과 같은 문제). 원문 되돌리기는 키 없이 누르기만으로 되고, 정리가 말을 바꿨을 때 가장 쓸모 있는 고치기다. (다)는 화면·상태가 두 배다 |
-| 4 | 선택 텍스트 | (가) 맥락 방식만(시작 때 `getSelectedText`), 명령 방식은 다음 (나) 맥락·명령 둘 다 (다) 둘 다 첫 판에 없음 | **(가).** 세션 겉면이 이미 선택을 받고(D-72), 읽기 한 번이라 값이 싸다. 명령 방식은 두 번째 녹음 입구와 D-66 의 버리기 규칙 화면이 필요하고, D-74 도 Android 첫 판에 없다고 보았다 |
-| 5 | 소형 로컬 STT(phase2 로드맵 5 「선택」) | (가) 이번에도 넣지 않음. D-72 의 조건부 작업 G 그대로(서버·망 없이 쓰려는 요구가 생길 때) (나) 이번 결정에서 작업 G 를 범위에 넣음 | **(가).** D-72 사용자 결정 3 의 까닭(엔진 격리 방식부터 새로 정해야 함, 모델 받기·저장 공간·발열)이 그대로다. 대가는 서버·API 없이는 받아쓰지 못한다는 것(첫 실행 4단계를 건너뛸 수 없는 단계로 만듦). phase2 「서버에 닿지 않으면 소형 로컬 STT」는 첫 판에서 「받아쓰기 실패, 알림」이 된다 |
-| 6 | 배포 경로 | (가) GitHub Releases 의 서명 APK 먼저, Play·F-Droid 는 나중에 따로 결정 (나) 첫 판부터 Google Play (다) 첫 판부터 F-Droid | **(가).** Play 는 입력기·마이크·네트워크를 함께 쓰는 앱에 데이터 보안 양식·정책 검토가 무겁고, `targetSdk` 를 해마다 올려야 한다. F-Droid 는 저장소가 소스에서 다시 빌드하므로 Rust·NDK·ONNX Runtime 빌드를 그쪽 빌드 서버에 맞춰야 한다. 둘 다 첫 판의 핵심 검증(키보드가 쓸 만한가)과 상관없다. 대가는 사람이 직접 받아 설치하고(출처를 알 수 없는 앱 허용) 업데이트도 손으로 한다는 것 |
-| 7 | QR 읽기 | (가) CameraX + ZXing(Play 서비스 없음) + URI 붙여넣기 칸 (나) Google 코드 스캐너(ML Kit, 카메라 권한 없이 Play 서비스가 화면을 띄움) | **(가).** Play 서비스가 없는 기기(직접 APK 를 까는 사람에게 흔함)에서도 되고 나중의 F-Droid 를 막지 않는다. 대가는 카메라 권한을 묻고 스캔 화면을 직접 만든다는 것. (나)는 권한이 필요 없고 인식이 좋다 |
-| 8 | 사설 CA 로 연 셀프 호스팅 서버 | (가) 시스템 CA 만 믿음, 도움말에 공인 인증서(Tailscale `ts.net`·Let's Encrypt)나 사설망 `http` 안내 (나) 사용자가 설치한 CA 도 믿음(네트워크 보안 설정 `<certificates src="user"/>`) (다) 서버마다 그 서버의 CA 를 앱에 가져와 그 서버에만 믿음 | **(가).** (나)는 기기에 설치된 모든 사용자 CA(회사 MDM 등)가 클라우드 API 요청까지 가로챌 수 있게 하고, 그 판단을 앱이 사람 대신 한다. (다)가 가장 정확하지만 rustls 의 서버별 신뢰 목록과 화면이 새로 필요하다. 사설 CA 를 쓰는 사람이 있으면 (다)로 다시 연다 |
+| # | 자리 | 고른 것 | 고르지 않은 것 | 까닭 |
+| --- | --- | --- | --- | --- |
+| 1 | 키보드 모양 | 받아쓰기 전용 키보드(마이크·지우기·띄어쓰기·엔터·키보드 바꾸기) | 글자 키보드(두벌식·QWERTY)까지 갖춘 키보드 | 한국어 글자 키보드(두벌식 조합, 천지인, 자동 수정)는 그것만으로 큰 제품이고 이 앱의 핵심이 아니다. Gboard 음성 입력처럼 바꿔 들어오는 꼴이 Android 에서 익숙하다. 대가는 받아쓰기와 타이핑 사이에 키보드를 바꾸는 한 번의 손이고, 미리보기에서 글자 고치기를 못 한다(위 4) |
+| 2 | 마이크 단추 동작 | hybrid(짧게 탭 = 켜고 끄기, 길게 누름 = 누르는 동안) | 탭으로 켜고 끄기만, 누르고 있는 동안만 | 데스크톱 기본(`hybrid`)과 같은 뜻이라 두 기기에서 손이 같다. 긴 발화는 탭, 짧은 말은 누르고 있기가 편하다. 대가는 0.4초 판정을 사람이 익혀야 한다는 것 |
+| 3 | 미리보기 첫 판 범위 | 프로필 `output.mode` 를 따르고, 미리보기 띠에 넣기·버리기·조각별 원문 되돌리기 | 첫 판은 늘 바로 입력(`output.mode` 무시), 데스크톱처럼 다시 정리·다시 말하기까지 | 동기화된 프로필이 `preview` 인데 Android 가 무시하면 사람이 고른 값을 기기가 다르게 읽는다(D-73 이 `stt.mode: local` 에서 피한 것과 같은 문제). 원문 되돌리기는 키 없이 누르기만으로 되고, 정리가 말을 바꿨을 때 가장 쓸모 있는 고치기다. 데스크톱 전부는 화면·상태가 두 배다 |
+| 4 | 선택 텍스트 | 맥락 방식만(시작 때 `getSelectedText`), 명령 방식은 다음 | 맥락·명령 둘 다, 둘 다 첫 판에 없음 | 세션 겉면이 이미 선택을 받고(D-72), 읽기 한 번이라 값이 싸다. 명령 방식은 두 번째 녹음 입구와 D-66 의 버리기 규칙 화면이 필요하고, D-74 도 Android 첫 판에 없다고 보았다 |
+| 5 | 소형 로컬 STT(phase2 로드맵 5 「선택」) | 이번에도 넣지 않음. D-72 의 조건부 작업 G 그대로(서버·망 없이 쓰려는 요구가 생길 때) | 이번 결정에서 작업 G 를 범위에 넣음 | D-72 사용자 결정 3 의 까닭(엔진 격리 방식부터 새로 정해야 함, 모델 받기·저장 공간·발열)이 그대로다. 대가는 서버·API 없이는 받아쓰지 못한다는 것(첫 실행 4단계를 건너뛸 수 없는 단계로 만듦). phase2 「서버에 닿지 않으면 소형 로컬 STT」는 첫 판에서 「받아쓰기 실패, 알림」이 된다 |
+| 6 | 배포 경로 | GitHub Releases 의 서명 APK 먼저, Play·F-Droid 는 나중에 따로 결정 | 첫 판부터 Google Play, 첫 판부터 F-Droid | Play 는 입력기·마이크·네트워크를 함께 쓰는 앱에 데이터 보안 양식·정책 검토가 무겁고, `targetSdk` 를 해마다 올려야 한다. F-Droid 는 저장소가 소스에서 다시 빌드하므로 Rust·NDK·ONNX Runtime 빌드를 그쪽 빌드 서버에 맞춰야 한다. 둘 다 첫 판의 핵심 검증(키보드가 쓸 만한가)과 상관없다. 대가는 사람이 직접 받아 설치하고(출처를 알 수 없는 앱 허용) 업데이트도 손으로 한다는 것 |
+| 7 | QR 읽기 | CameraX + ZXing(Play 서비스 없음) + URI 붙여넣기 칸 | Google 코드 스캐너(ML Kit, 카메라 권한 없이 Play 서비스가 화면을 띄움) | Play 서비스가 없는 기기(직접 APK 를 까는 사람에게 흔함)에서도 되고 나중의 F-Droid 를 막지 않는다. 대가는 카메라 권한을 묻고 스캔 화면을 직접 만든다는 것. 고르지 않은 쪽은 권한이 필요 없고 인식이 좋다 |
+| 8 | 사설 CA 로 연 셀프 호스팅 서버 | 시스템 CA 만 믿음, 도움말에 공인 인증서(Tailscale `ts.net`·Let's Encrypt)나 사설망 `http` 안내 | 사용자가 설치한 CA 도 믿음(네트워크 보안 설정 `<certificates src="user"/>`), 서버마다 그 서버의 CA 를 앱에 가져와 그 서버에만 믿음 | 사용자 CA 를 믿으면 기기에 설치된 모든 사용자 CA(회사 MDM 등)가 클라우드 API 요청까지 가로챌 수 있게 하고, 그 판단을 앱이 사람 대신 한다. 서버별 CA 가 가장 정확하지만 rustls 의 서버별 신뢰 목록과 화면이 새로 필요하다. 사설 CA 를 쓰는 사람이 있으면 서버별 CA 로 다시 연다 |
 
 ## 근거
 
@@ -272,20 +272,21 @@ D-72 작업 E(호스트 Kotlin 시험·Android 빌드 잡)와 F(기기 위 평�
 | E | 동기화 화면(D-71 겉면, D-72 D): 연결·QR·첫 동기화 미리보기·상태·기기 목록·해제·끊기, `SyncWorker`(15분, 네트워크 조건), IME 가 뜰 때·설정 화면을 열 때·변경 5초 뒤의 `sync_now` | D(QR), D-72 D |
 | F | (사람, 음성 트랙) 위 9 「사람이 기기로 확인할 것」 전부, D-72 작업 F 의 기기 평가, 첫 릴리스 APK 서명(사용자 결정 6)과 GitHub Releases 올리기. 결과는 판단 기록과 `eval/reports/` | B~E, D-72 F |
 
-## 다른 문서에 넣을 문장
+## 다른 문서에 반영한 것
 
-확정되면 다음을 넣는다. 확정된 결정 문서(D-16·D-20·D-70·D-72·D-73·D-74)는 고쳐 쓰지 않고 결정 로그 표의 상태 칸에 「D-75에서 보완」을 붙인다.
+확정된 결정 문서(D-16·D-20·D-70·D-72·D-73·D-74)는 고쳐 쓰지 않고 결정 로그 표의 상태 칸에 「D-75에서 보완」을 붙였다. 설계·계획 문서에는 다음을 넣었다. 새 키(`match.android_package`, `context.exclude_apps.android_package`)는 설계 문서의 YAML 예시 블록에 넣지 않고 글로만 적었다 — 예시는 시험이 지금 코드로 읽으므로 작업 B 가 코드와 함께 넣는다.
 
-- [phase2](../guides/plan/phase2.md) 「모바일」 끝에: 「Android 앱은 받아쓰기 전용 키보드(IME)와 설정·기록 화면을 가진 본 앱이 한 APK 이고, 첫 판의 STT 는 원격·클라우드·릴레이뿐이다(소형 로컬 STT 는 D-72 의 조건부 작업). 비밀번호 칸에서는 받아쓰지 않는다([D-75](../../adr/d-75-android-ime-app.md)).」 「2단계 로드맵」 5 끝에 「([D-75](../../adr/d-75-android-ime-app.md): 첫 판은 GitHub Releases APK, 로컬 STT 는 조건부)」.
-- [설정](../guides/design/config.md) 「profiles.yaml」 규칙의 앱 조건 줄: 「앱 조건(`macos_bundle`, `windows_exe`, `android_package`) 중 하나가 맞고 …」, 그 아래에 「`android_package` 는 대소문자를 가린다. Android 에서는 `window_title` 이 늘 맞지 않는다(D-75).」 `context.exclude_apps` 설명에 `android_package`. 「출력」에 「Android 는 `output.mode`·`press_enter` 만 읽는다(D-75)」. (YAML 예시 블록에는 작업 B 가 코드와 함께 넣는다.)
-- [단축키와 프로필](../guides/design/hotkeys-profiles.md) 「프로필 선택」에: 「Android 에는 전용 단축키 대신 키보드의 프로필 칩이 있고, 칩으로 고른 프로필은 그 입력 칸에서만 쓴다(D-75).」
-- [선택 텍스트](../guides/design/selection-context.md) 「선택 텍스트 읽기」에: 「Android 는 녹음 시작 때 `InputConnection.getSelectedText(0)` 을 한 번 읽고, 결과는 선택 끝에 넣는다. 명령 방식은 Android 에 없다(D-75).」
-- [텍스트 입력](../guides/design/text-insertion.md) 끝에 「Android」 절: `commitText`, 클립보드를 쓰지 않음, 넣지 못하면 기록에 남기고 같은 칸일 때만 다음에 넣기, 비밀번호 칸 막기.
-- [플로팅 UI](../guides/design/floating-ui.md) 「입력 방식」 끝에: 「Android 는 키보드 안 미리보기 띠로 `output.mode` 를 따르고, 조각별 원문 되돌리기·넣기·버리기만 있다(D-75).」
-- [첫 실행 안내](../guides/design/onboarding.md) 맨 앞에: 「Android 의 첫 실행은 [D-75](../../adr/d-75-android-ime-app.md) 「제공자·첫 실행·화면」의 여섯 단계다.」
-- [저장소와 크레이트 구조](../guides/design/workspace.md) 「디렉터리」에 `apps/android/`(Gradle, 2단계), 「테스트와 CI」 표에 「Android 앱」 줄(JVM·Robolectric 시험, lint, `assembleDebug`, 에뮬레이터 없음).
-- [로그와 진단 정보](../guides/design/logging.md) 「구현 규칙」에: 「Android 의 진단 정보는 파일 로그 대신 `LogSink` 고리 버퍼의 최근 500줄을 싣는다. Kotlin 로그에 `expose()` 결과를 넣지 않는 것을 lint 가 본다(D-75).」
-- [AGENTS.md](../../.ruler/AGENTS.md) 원본의 첫 문단(확정 뒤 구현이 시작될 때): Android 앱의 자리(`apps/android/`)와 기기 확인이 음성 트랙이라는 것.
+- [phase2](../guides/plan/phase2.md): 「모바일」 끝에 Android 앱의 모양(전용 키보드 + 본 앱 한 APK, 첫 판 STT 는 원격·클라우드·릴레이, 로컬 STT 는 조건부, 비밀번호 칸 막기), 「2단계 로드맵」 5 에 D-75(첫 판은 GitHub Releases 서명 APK).
+- [설정](../guides/design/config.md): 「profiles.yaml」 규칙의 앱 조건에 `android_package`(대소문자를 가림, Android 에서 `window_title` 은 늘 맞지 않음, `context.exclude_apps.android_package`), 출력 규칙에 Android 는 `output.mode`·`press_enter` 만 읽음.
+- [단축키와 프로필](../guides/design/hotkeys-profiles.md) 「어떤 프로필을 쓰나」: Android 의 프로필 칩과 패키지 매칭.
+- [선택 텍스트](../guides/design/selection-context.md) 「선택 텍스트 읽기」: Android 의 `getSelectedText`, 선택 뒤에 넣기, 비밀번호 칸·제외 앱, 명령 방식 없음.
+- [텍스트 입력](../guides/design/text-insertion.md): 새 절 「Android (D-75)」(`commitText`, 띄어쓰기, 넣지 못했을 때, 비밀번호 칸·시크릿 칸).
+- [플로팅 UI](../guides/design/floating-ui.md) 「입력 방식」: Android 의 미리보기 띠 범위.
+- [첫 실행 안내](../guides/design/onboarding.md) 머리: Android 첫 실행 여섯 단계.
+- [저장소와 크레이트 구조](../guides/design/workspace.md): 「디렉터리」에 `apps/android/`, 「테스트와 CI」 표에 「Android 앱」 줄.
+- [로그와 진단 정보](../guides/design/logging.md) 「구현 규칙」: Android 진단 정보의 로그 고리 버퍼와 Kotlin 로그 lint.
+
+에이전트 안내(`.ruler/AGENTS.md` 첫 문단)에 Android 앱의 자리와 기기 확인이 음성 트랙이라는 것을 넣는 일은 작업 A 가 `apps/android/` 를 만들 때 한다(지금은 자리가 없다).
 
 ## 다음 결정에 넘김
 
@@ -293,7 +294,7 @@ D-72 작업 E(호스트 Kotlin 시험·Android 빌드 잡)와 F(기기 위 평�
 - **명령 방식(D-66) Android 판**, 미리보기의 다시 정리·다시 말하기, 키보드 안 글자 고치기.
 - **소형 로컬 STT:** D-72 작업 G 의 조건 그대로.
 - **통계:** 데스크톱 통계가 동기화된 다른 기기의 발화를 셀지, Android 에 통계 화면을 둘지.
-- **사설 CA 서버별 신뢰**(사용자 결정 8 의 (다)).
+- **사설 CA 서버별 신뢰**(사용자 결정 8 에서 고르지 않은 길).
 - **iOS:** D-72 대로 범위 밖. 이 결정이 Rust 에 둔 판정(띄어쓰기, 프로필 매칭 규칙)은 iOS 셸도 쓴다. 키보드 확장·본 앱 녹음 흐름은 iOS 결정이 본다.
 
 ## 확인할 것

@@ -32,7 +32,8 @@ talkloft/
 │   ├── desktop/
 │   │   ├── src-tauri/         # 실행 파일 talkloft-app (Tauri 2)
 │   │   └── ui/                # React + TypeScript + Vite (설정 창, 플로팅 UI, 기록, 통계)
-│   └── cli/                   # 실행 파일 talkloft (clap)
+│   ├── cli/                   # 실행 파일 talkloft (clap)
+│   └── android/               # (2단계, D-75) Android 앱 Gradle 프로젝트: `:app`(IME·화면) · `:core-bridge`(ffi 파사드)
 ├── scripts/                   # 개발 보조 스크립트 (macOS 개발 빌드 서명, Silero VAD 모델 받기 등)
 ├── skills/
 │   └── talkloft-tuning/       # 에이전트 스킬 원본 (SKILL.md + examples/, `talkloft skill install` 이 실행 파일에 넣어 설치, D-17)
@@ -258,6 +259,7 @@ UI 사전(`apps/desktop/ui/src/i18n/`):
 | 금지 의존 | Linux | `scripts/check-forbidden-deps.sh`: `cargo tree --target all`(모든 OS 의 일반·빌드 의존)로 core 에 Tauri·reqwest·hyper·cpal·transcribe-cpp·handy-keys·OS API 크레이트·위층 talkloft 크레이트(sync 포함)가, platform 에 Tauri·core 가, sync-proto 에 다른 talkloft 크레이트·암호·HTTP 크레이트가, sync 에 core·Tauri·keyring 이 없는지 본다. 이름으로 고른 목록이라 목록 밖의 크레이트와 시험 전용 의존은 보지 않는다. 새 OS·UI·네트워크·STT 의존을 들이면 목록에도 더한다. 2단계(D-72): host 에 cpal·transcribe-cpp·keyring·Tauri 가 없는지, `audio` 를 기본 기능 없이 빌드하면 cpal 이 없는지도 본다. 릴레이(D-74): `apps/relay` 에 store·sync·host·runtime·engine·platform 이, `apps/sync-server` 에 core·relay 크레이트가 없는지 본다 |
 | Android 빌드 (2단계, D-72) | Linux | `cargo ndk` 로 `talkloft-ffi` 를 `arm64-v8a`·`x86_64` 로 빌드만 한다. strip 한 `.so` 크기를 출력한다. 시험은 호스트에서 돈다(에뮬레이터 없음) |
 | FFI 바인딩 (2단계, D-72) | macOS | 생성 Kotlin(`crates/ffi/bindings/kotlin/`)이 커밋본과 같은지(`git diff --exit-code`), `scripts/check-ffi-sensitive.sh`(레코드의 `String` 필드 이름이 내용을 뜻하는 목록에 걸리는지, 이름으로 고른 목록이라 리뷰를 대신하지 않는다), 호스트 라이브러리를 생성 바인딩으로 부르는 JVM 시험(JDK·Kotlin 은 `mise.toml`) |
+| Android 앱 (2단계, D-75) | Linux | `apps/android` 의 `assembleDebug`, JVM 단위 시험·Robolectric(입력·화면 시험, 에뮬레이터 없음), Android lint(`MissingTranslation` 등 오류로). 실제 기기 확인은 사람([D-75](../../adr/d-75-android-ime-app.md) 작업 F) |
 | UI | macOS | `pnpm typecheck`, `pnpm lint`, `pnpm test`, tauri-specta 생성 파일 일치 확인(위 「데스크톱 UI」) |
 | 엔진 연기 시험 | macOS (Windows는 Windows 지원 단계, D-40) | 작은 공개 모델(whisper-tiny)과 transcribe.cpp 예제 음성으로 `talkloft eval` 한 번. 모델은 CI 캐시 |
 | 플랫폼 연동 | 수동 | 붙여넣기 영수증, 선택 텍스트, 포커스 처리는 대상 앱 목록으로 사람이 확인(D-11 검증 목록) |

@@ -24,6 +24,7 @@
     - 포커스된 요소가 비밀번호 칸(macOS `AXSecureTextField`, Windows `IsPassword`)
     - macOS Secure Event Input이 켜져 있을 때
     - 제외 앱 목록(`context.exclude_apps`, 기본값에 비밀번호 관리자 포함)에 있는 앱
+- Android 는 녹음 시작 때 `InputConnection.getSelectedText(0)` 을 한 번 읽고(복사 키 대체 방법은 없다), 결과는 커서를 선택 끝으로 옮겨 선택 뒤에 넣는다. 비밀번호 칸은 받아쓰기 자체를 막고, 제외 앱은 `context.exclude_apps.android_package` 다. 명령 방식은 Android 에 없다([D-75](../../adr/d-75-android-ime-app.md)).
 - 최대 길이는 `context.max_chars`(기본 4000자). 넘으면 맥락 방식에서는 앞뒤를 남기고 가운데를 줄이고, 명령 방식에서는 시작하지 않고 알린다.
 
 ## 맥락 방식

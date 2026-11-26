@@ -229,8 +229,9 @@ profiles:
 ```
 
 - 프로필 선택 순서: 프로필 전용 단축키 → 포커스 앱 매칭(목록 순서상 처음 맞는 것) → `default`. `default`를 생략했거나 그 프로필이 꺼져 있으면 프로필 없이 `config.yaml`의 기본값으로 녹음한다(D-28). 목록의 다른 프로필을 대신 쓰지 않는다. 자세한 동작은 [단축키와 프로필](hotkeys-profiles.md)에 있다.
-- 한 프로필 안에서는 앱 조건(`macos_bundle`, `windows_exe`) 중 하나가 맞고, `window_title`이 있으면 그것도 맞아야 한다.
-    - `macos_bundle`·`windows_exe`는 대소문자를 가리지 않고 비교한다.
+- 한 프로필 안에서는 앱 조건(`macos_bundle`, `windows_exe`, `android_package`) 중 하나가 맞고, `window_title`이 있으면 그것도 맞아야 한다. `android_package`(Android 패키지 이름 목록)는 2단계 Android 앱의 키다([D-75](../../adr/d-75-android-ime-app.md), 이 문서의 예시에는 아직 없다 — 코드와 함께 넣는다).
+    - `macos_bundle`·`windows_exe`는 대소문자를 가리지 않고 비교한다. `android_package` 는 대소문자를 가린다.
+    - Android 에서는 `window_title` 이 늘 맞지 않는다(창 제목이 없다). 그래서 `window_title` 이 있는 프로필은 Android 에서 자동 선택되지 않는다. 같은 꼴로 `context.exclude_apps` 에도 `android_package` 를 둔다(기본값에 Android 비밀번호 관리자).
     - 앱 조건 없이 `window_title`만 있으면 모든 앱에서 창 제목만 본다. 앱 조건도 `window_title`도 없으면 자동 선택하지 않는다.
     - 지금 OS의 앱 목록이 비어 있고 다른 OS의 목록만 있으면 지금 OS에서는 자동 선택하지 않는다(`window_title`이 있어도).
     - 전용 단축키의 프로필이 없거나 꺼졌으면(설정을 다시 읽은 사이) 앱 매칭으로 넘어간다.
@@ -239,6 +240,7 @@ profiles:
 - `name`은 생략할 수 있고, 생략하면 녹음 알약에 `id`를 보인다.
 - `match.window_title` 정규식을 컴파일할 수 없으면 오류다(사전 정규식과 달리 건너뛸 규칙 단위가 없다).
 - `llm.style`은 내장 스타일이나 `prompts/styles.yaml`에 정의한 이름이어야 한다. 없는 이름이면 오류다.
+- Android 는 출력 설정 가운데 `output.mode`·`output.press_enter` 만 읽고, 붙여넣기 쪽(`paste_keys`·`restore`·`on_focus_change`)은 읽지 않는다(입력이 `commitText` 라 클립보드를 쓰지 않는다, [D-75](../../adr/d-75-android-ime-app.md)).
 - `output.paste_keys`는 글자·숫자·`space` 하나와 `fn` 밖의 수정 키 조합만 쓴다. Windows는 `insert`도 쓸 수 있다. 그 밖의 키는 설정 검증이 오류로 거부한다. 설정 검증은 OS를 가리지 않고 `insert`를 받으므로, macOS의 `insert`는 `talkloft-platform`이 붙여넣기 설정을 만들 때 거부한다.
 - 2단계 동기화 때 전용 단축키는 기기마다 다를 수 있으므로, 기기별 덮어쓰기를 `config.yaml`의 `hotkeys.profiles.<id>`로 허용한다. 값이 `null`이면 이 기기에서 그 프로필 전용 단축키를 끈다. `profiles.yaml`에 없는 `id`면 경고하고 쓰지 않는다(동기화로 나중에 올 수 있다).
 

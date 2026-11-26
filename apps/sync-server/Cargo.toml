@@ -1,0 +1,46 @@
+[package]
+name = "talkloft-sync-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# 셀프 호스팅 동기화 서버(D-71 「서버」·「크레이트 배치」). talkloft 크레이트는 `talkloft-sync-proto` 하나만 쓴다 —
+# 서버는 평문을 다루지 않으므로 store·config·core·sync 를 링크하지 않는다(scripts/check-forbidden-deps.sh 가 본다).
+# 시험은 실제 클라이언트(talkloft-sync)와 HTTP 로 맞물려 보므로 dev-dependencies 에만 sync·store 가 있다.
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "talkloft-sync-server"
+path = "src/main.rs"
+
+[dependencies]
+talkloft-sync-proto.workspace = true
+axum.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal"] }
+rusqlite.workspace = true
+rusqlite_migration.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+getrandom.workspace = true
+base64.workspace = true
+ulid.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+clap = { workspace = true, features = ["env"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+jiff.workspace = true
+
+[dev-dependencies]
+talkloft-sync.workspace = true
+talkloft-store.workspace = true
+reqwest.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["sync", "rt"] }
+tracing-subscriber.workspace = true
+ulid.workspace = true

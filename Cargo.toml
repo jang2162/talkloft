@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/cli", "apps/desktop/src-tauri"]
+members = ["crates/*", "apps/cli", "apps/desktop/src-tauri", "apps/sync-server"]
 
 [workspace.package]
 version = "0.1.0"
@@ -121,6 +121,9 @@ argon2 = { version = "0.5.3", default-features = false, features = ["alloc"] }
 getrandom = "0.3.4"
 base64 = "0.22.1"
 zeroize = { version = "1.8", features = ["zeroize_derive"] }
+
+# talkloft-sync-server (D-71 작업 B). HTTP 서버. hyper 1 세대라 wiremock·reqwest 와 같은 hyper 를 쓴다.
+axum = "0.8.9"
 
 # talkloft-app (구현 1단계 작업 8). Rust ↔ TypeScript 타입 생성(workspace.md 「데스크톱 UI」). tauri-specta 와
 # specta 는 서로 같은 rc 판을 요구하므로 함께 올린다.

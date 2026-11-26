@@ -9,6 +9,7 @@
 
 mod client;
 pub mod envelope;
+mod http;
 pub mod key;
 mod memory;
 pub mod merge;
@@ -25,6 +26,7 @@ pub use client::{
     ScopeChange, SyncClient, SyncError, SyncReport, connect, disconnect, pending,
     set_scope_enabled,
 };
+pub use http::{HttpTransport, parse_invite_link};
 pub use key::{
     MIN_PASSPHRASE_CHARS, RecoveryError, RecoveryParams, SubKeys, SyncKey, unwrap_key, wrap_key,
     wrap_key_with,

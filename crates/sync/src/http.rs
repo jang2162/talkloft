@@ -1,0 +1,263 @@
+//! HTTP 전송: `talkloft-sync-server` 와 JSON 으로 주고받는다. 주소·인증·오류 본문은 docs/guides/design/sync.md
+//! 「HTTP 와 인증」이 원본이다.
+//!
+//! 서버 주소가 `https` 가 아니어도 되는지(루프백·사설망만)는 연결 화면이 판단한다(D-71 「서버」). 이 전송은 받은
+//! 주소로만 보낸다. 기기 토큰은 `Debug` 에 나오지 않는다.
+
+use std::time::Duration;
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use talkloft_sync_proto::{
+    ConnectRequest, ConnectResponse, DeviceList, Empty, ErrorCode, ErrorResponse,
+    LinkTokenResponse, PROTOCOL_VERSION, PullRequest, PullResponse, PushRequest, PushResponse,
+    PutRecoveryKey, RevokeDevice, WrappedKey, path,
+};
+
+use crate::transport::{Transport, TransportError};
+
+/// 요청 하나가 끝나기를 기다리는 시간. 동기화를 언제 돌릴지 정하는 타이머가 아니라, 닿지 않는 서버에 한 번의
+/// 동기화가 매달리지 않게 하는 끊개다.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Clone)]
+pub struct HttpTransport {
+    client: reqwest::Client,
+    /// 끝의 `/` 를 뗀 서버 주소. 경로 접두어(리버스 프록시)를 가질 수 있다.
+    base: String,
+    device_token: Option<String>,
+}
+
+impl std::fmt::Debug for HttpTransport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpTransport")
+            .field("base", &self.base)
+            .field(
+                "device_token",
+                &self.device_token.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
+}
+
+impl HttpTransport {
+    /// 연결 전(초대·연결 토큰으로 기기 토큰을 받을 때)의 전송.
+    pub fn new(server_url: &str) -> Result<Self, TransportError> {
+        let client = reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .map_err(|e| TransportError::Unreachable(e.to_string()))?;
+        Ok(Self {
+            client,
+            base: server_url.trim_end_matches('/').to_owned(),
+            device_token: None,
+        })
+    }
+
+    /// 연결한 기기의 전송. 푸시·풀과 기기 관리에 기기 토큰을 싣는다.
+    pub fn with_device_token(mut self, device_token: impl Into<String>) -> Self {
+        self.device_token = Some(device_token.into());
+        self
+    }
+
+    pub fn server_url(&self) -> &str {
+        &self.base
+    }
+
+    /// 초대 코드로 첫 기기를 붙인다(새 계정).
+    pub async fn connect_invite(
+        &self,
+        code: &str,
+        device_id: &str,
+        device_name: &str,
+    ) -> Result<ConnectResponse, TransportError> {
+        self.connect(path::CONNECT_INVITE, code, device_id, device_name)
+            .await
+    }
+
+    /// 다른 기기가 만든 연결 토큰으로 이 기기를 붙인다.
+    pub async fn connect_link(
+        &self,
+        link_token: &str,
+        device_id: &str,
+        device_name: &str,
+    ) -> Result<ConnectResponse, TransportError> {
+        self.connect(path::CONNECT_LINK, link_token, device_id, device_name)
+            .await
+    }
+
+    async fn connect(
+        &self,
+        path: &str,
+        code: &str,
+        device_id: &str,
+        device_name: &str,
+    ) -> Result<ConnectResponse, TransportError> {
+        let response: ConnectResponse = self
+            .post(
+                path,
+                &ConnectRequest {
+                    protocol: PROTOCOL_VERSION,
+                    code: code.to_owned(),
+                    device_id: device_id.to_owned(),
+                    device_name: device_name.to_owned(),
+                },
+            )
+            .await?;
+        check_protocol(response.protocol)?;
+        Ok(response)
+    }
+
+    /// 새 기기에 건넬 연결 토큰(10분, 한 번).
+    pub async fn create_link_token(&self) -> Result<LinkTokenResponse, TransportError> {
+        let response: LinkTokenResponse = self.post(path::LINK_TOKEN, &Empty::default()).await?;
+        check_protocol(response.protocol)?;
+        Ok(response)
+    }
+
+    pub async fn devices(&self) -> Result<DeviceList, TransportError> {
+        let response: DeviceList = self.post(path::DEVICES, &Empty::default()).await?;
+        check_protocol(response.protocol)?;
+        Ok(response)
+    }
+
+    pub async fn revoke_device(&self, device_id: &str) -> Result<(), TransportError> {
+        let response: Empty = self
+            .post(
+                path::REVOKE_DEVICE,
+                &RevokeDevice {
+                    protocol: PROTOCOL_VERSION,
+                    device_id: device_id.to_owned(),
+                },
+            )
+            .await?;
+        check_protocol(response.protocol)
+    }
+
+    pub async fn put_recovery_key(&self, wrapped: &WrappedKey) -> Result<(), TransportError> {
+        let response: Empty = self
+            .post(
+                path::RECOVERY_KEY,
+                &PutRecoveryKey {
+                    protocol: PROTOCOL_VERSION,
+                    wrapped: wrapped.clone(),
+                },
+            )
+            .await?;
+        check_protocol(response.protocol)
+    }
+
+    async fn post<B: Serialize + ?Sized, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<R, TransportError> {
+        let mut request = self.client.post(format!("{}{path}", self.base)).json(body);
+        if let Some(token) = &self.device_token {
+            request = request.bearer_auth(token);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|e| TransportError::Unreachable(without_url(e)))?;
+        let status = response.status();
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|e| TransportError::Unreachable(without_url(e)))?;
+        if status.is_success() {
+            return serde_json::from_slice(&bytes).map_err(|e| {
+                TransportError::Server(format!(
+                    "unexpected response body from the sync server: {e}"
+                ))
+            });
+        }
+        let Ok(error) = serde_json::from_slice::<ErrorResponse>(&bytes) else {
+            // 서버 앞단(리버스 프록시)의 오류 쪽이거나 다른 서버다.
+            return Err(TransportError::Server(format!("HTTP {status}")));
+        };
+        Err(match error.error {
+            ErrorCode::Unauthorized => TransportError::Unauthorized,
+            ErrorCode::Protocol => TransportError::ProtocolMismatch {
+                server: error.protocol,
+                client: PROTOCOL_VERSION,
+            },
+            ErrorCode::InvalidCode => TransportError::InvalidCode,
+            _ => TransportError::Server(format!("HTTP {status}: {}", error.message)),
+        })
+    }
+}
+
+impl Transport for HttpTransport {
+    async fn push(&mut self, request: PushRequest) -> Result<PushResponse, TransportError> {
+        self.post(path::PUSH, &request).await
+    }
+
+    async fn pull(&mut self, request: PullRequest) -> Result<PullResponse, TransportError> {
+        self.post(path::PULL, &request).await
+    }
+}
+
+fn check_protocol(found: u32) -> Result<(), TransportError> {
+    if found == PROTOCOL_VERSION {
+        Ok(())
+    } else {
+        Err(TransportError::ProtocolMismatch {
+            server: found,
+            client: PROTOCOL_VERSION,
+        })
+    }
+}
+
+/// reqwest 오류 문구에는 요청 주소가 들어간다. 주소 자체는 비밀이 아니지만 상태 줄·로그에 같은 주소가 되풀이되지
+/// 않게 뗀다.
+fn without_url(e: reqwest::Error) -> String {
+    e.without_url().to_string()
+}
+
+/// 초대 링크(`<서버 주소>/invite/<초대 코드>`)를 서버 주소와 코드로 나눈다. 서버 주소에 경로 접두어가 있어도
+/// 된다. 모양이 틀리면 `None`.
+pub fn parse_invite_link(link: &str) -> Option<(String, String)> {
+    let link = link.trim();
+    let at = link.rfind(path::INVITE_LINK_PREFIX)?;
+    let (server, rest) = link.split_at(at);
+    let code = &rest[path::INVITE_LINK_PREFIX.len()..];
+    let scheme_ok = server.starts_with("https://") || server.starts_with("http://");
+    let code_ok = !code.is_empty()
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    (scheme_ok && code_ok && server.len() > "https://".len())
+        .then(|| (server.to_owned(), code.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invite_link_splits_into_server_and_code() {
+        assert_eq!(
+            parse_invite_link(" https://sync.example.ts.net/invite/abc-_9 "),
+            Some(("https://sync.example.ts.net".into(), "abc-_9".into()))
+        );
+        assert_eq!(
+            parse_invite_link("https://example.com/talkloft/invite/xyz"),
+            Some(("https://example.com/talkloft".into(), "xyz".into()))
+        );
+        assert_eq!(parse_invite_link("https://example.com/invite/"), None);
+        assert_eq!(parse_invite_link("ftp://example.com/invite/abc"), None);
+        assert_eq!(parse_invite_link("https://example.com/invite/a b"), None);
+        assert_eq!(parse_invite_link("abc"), None);
+    }
+
+    #[test]
+    fn debug_hides_the_device_token() {
+        let t = HttpTransport::new("http://127.0.0.1:1")
+            .unwrap()
+            .with_device_token("secret-token-value");
+        let shown = format!("{t:?}");
+        assert!(!shown.contains("secret-token-value"), "{shown}");
+        assert!(shown.contains("<redacted>"), "{shown}");
+    }
+}

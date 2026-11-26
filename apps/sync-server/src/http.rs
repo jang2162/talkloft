@@ -1,0 +1,474 @@
+//! HTTP 겉면(axum). 주소·인증·오류 본문은 docs/guides/design/sync.md 「HTTP 와 인증」이 원본이다.
+//!
+//! 로그에는 요청 본문·주소·토큰을 남기지 않는다(D-71 「서버」). 한 요청에 한 줄: 요청 종류(경로 틀), 결과, 크기,
+//! 계정·기기 ID, 걸린 시간 — [`log_request`].
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use axum::body::{Body, Bytes, HttpBody};
+use axum::extract::{FromRequest, MatchedPath, Request, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use talkloft_sync_proto::{
+    ConnectRequest, ConnectResponse, DeviceList, Empty, Envelope, ErrorCode, ErrorResponse,
+    LinkTokenResponse, MAX_CIPHERTEXT_CHARS, MAX_COLLECTION_CHARS, MAX_DEVICE_ID_CHARS,
+    MAX_DEVICE_NAME_CHARS, MAX_ROW_ID_CHARS, MAX_ROWS_PER_REQUEST, PROTOCOL_VERSION, PullRequest,
+    PullResponse, PushRequest, PushResponse, PutRecoveryKey, RevokeDevice, path,
+};
+
+use crate::db::{self, Authed, Db};
+use crate::now_ms;
+
+/// 요청 본문의 상한: 꽉 찬 푸시 한 번(행 수 상한 × 봉투 상한)에 겉 JSON 여유를 더한 것. 클라이언트는 행 수로만
+/// 쪽을 나누므로 이보다 작으면 정상 푸시가 413 으로 영영 막힌다.
+pub const MAX_BODY_BYTES: usize = MAX_ROWS_PER_REQUEST as usize * (MAX_CIPHERTEXT_CHARS + 1024);
+
+/// 로그 한 줄의 target. 시험이 이 줄만 골라 본다.
+pub const REQUEST_LOG_TARGET: &str = "talkloft_sync_server::request";
+
+#[derive(Clone)]
+pub struct AppState {
+    db: Arc<Db>,
+}
+
+pub fn router(db: Arc<Db>) -> Router {
+    let state = AppState { db };
+    let authed = Router::new()
+        .route(path::PUSH, post(push))
+        .route(path::PULL, post(pull))
+        .route(path::LINK_TOKEN, post(link_token))
+        .route(path::DEVICES, post(devices))
+        .route(path::REVOKE_DEVICE, post(revoke_device))
+        .route(path::RECOVERY_KEY, post(put_recovery_key))
+        .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
+    Router::new()
+        .route(path::CONNECT_INVITE, post(connect_invite))
+        .route(path::CONNECT_LINK, post(connect_link))
+        .route(path::HEALTH, get(|| async { "ok" }))
+        .route(
+            &format!("{}{{code}}", path::INVITE_LINK_PREFIX),
+            get(invite_page),
+        )
+        .merge(authed)
+        .fallback(|| async { ApiError::new(ErrorCode::NotFound, "no such endpoint") })
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn(log_request))
+        .with_state(state)
+}
+
+// ---- 오류 ----
+
+#[derive(Debug)]
+pub struct ApiError {
+    code: ErrorCode,
+    message: String,
+}
+
+impl ApiError {
+    fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    fn bad(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::BadRequest, message)
+    }
+}
+
+impl From<db::Error> for ApiError {
+    fn from(e: db::Error) -> Self {
+        match e {
+            db::Error::InvalidCode => Self::new(ErrorCode::InvalidCode, e.to_string()),
+            db::Error::NotFound => Self::new(ErrorCode::NotFound, "not found"),
+            other => {
+                // DB 오류 문구에는 묶은 값이 들지 않는다(rusqlite 는 SQL 과 코드만 낸다).
+                tracing::error!(error = %other, "storage error");
+                Self::new(ErrorCode::Internal, "internal server error")
+            }
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let status = match self.code {
+            ErrorCode::Protocol | ErrorCode::BadRequest => StatusCode::BAD_REQUEST,
+            ErrorCode::Unauthorized => StatusCode::UNAUTHORIZED,
+            ErrorCode::InvalidCode => StatusCode::FORBIDDEN,
+            ErrorCode::NotFound => StatusCode::NOT_FOUND,
+            ErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        let mut response = (
+            status,
+            Json(ErrorResponse {
+                protocol: PROTOCOL_VERSION,
+                error: self.code,
+                message: self.message,
+            }),
+        )
+            .into_response();
+        response.extensions_mut().insert(self.code);
+        response
+    }
+}
+
+// ---- 본문 ----
+
+/// 판을 먼저 보고 나머지를 읽는 JSON 본문. 판이 다르면 모양이 달라도 [`ErrorCode::Protocol`] 로 답한다.
+pub struct Proto<T>(pub T);
+
+#[derive(Deserialize)]
+struct ProtocolProbe {
+    protocol: u32,
+}
+
+impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Proto<T> {
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let bytes = Bytes::from_request(req, state).await.map_err(|e| {
+            if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                ApiError::new(ErrorCode::TooLarge, "request body is too large")
+            } else {
+                ApiError::bad("cannot read request body")
+            }
+        })?;
+        match serde_json::from_slice::<ProtocolProbe>(&bytes) {
+            Ok(probe) if probe.protocol != PROTOCOL_VERSION => {
+                return Err(ApiError::new(
+                    ErrorCode::Protocol,
+                    format!(
+                        "server speaks protocol {PROTOCOL_VERSION}, request used {}",
+                        probe.protocol
+                    ),
+                ));
+            }
+            Ok(_) => {}
+            Err(e) => return Err(body_error(&e)),
+        }
+        serde_json::from_slice(&bytes)
+            .map(Proto)
+            .map_err(|e| body_error(&e))
+    }
+}
+
+/// serde 의 문구는 받은 값을 되읊을 수 있어(봉투·기기 이름) 종류와 자리만 알린다.
+fn body_error(e: &serde_json::Error) -> ApiError {
+    ApiError::bad(format!(
+        "invalid request body ({:?} error at line {} column {})",
+        e.classify(),
+        e.line(),
+        e.column()
+    ))
+}
+
+// ---- 인증 ----
+
+async fn authenticate(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let Some(token) = bearer(&headers) else {
+        return ApiError::new(ErrorCode::Unauthorized, "missing device token").into_response();
+    };
+    let db = state.db.clone();
+    let found = blocking(move || db.authenticate(&token, now_ms())).await;
+    let who = match found {
+        Ok(Some(who)) => who,
+        Ok(None) => {
+            return ApiError::new(ErrorCode::Unauthorized, "unknown or revoked device token")
+                .into_response();
+        }
+        Err(e) => return e.into_response(),
+    };
+    req.extensions_mut().insert(who.clone());
+    let mut response = next.run(req).await;
+    response.extensions_mut().insert(who);
+    response
+}
+
+fn bearer(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let token = value.strip_prefix("Bearer ")?.trim();
+    (!token.is_empty()).then(|| token.to_owned())
+}
+
+/// DB 일은 막는 호출이라 async 일꾼을 잡지 않게 따로 돌린다.
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, db::Error> + Send + 'static,
+) -> Result<T, ApiError> {
+    match tokio::task::spawn_blocking(f).await {
+        Ok(result) => result.map_err(ApiError::from),
+        Err(e) => {
+            tracing::error!(error = %e, "storage task failed");
+            Err(ApiError::new(ErrorCode::Internal, "internal server error"))
+        }
+    }
+}
+
+// ---- 처리기 ----
+
+async fn push(
+    State(state): State<AppState>,
+    Extension(who): Extension<Authed>,
+    Proto(request): Proto<PushRequest>,
+) -> Result<Json<PushResponse>, ApiError> {
+    if request.rows.len() > MAX_ROWS_PER_REQUEST as usize {
+        return Err(ApiError::new(
+            ErrorCode::TooLarge,
+            format!("at most {MAX_ROWS_PER_REQUEST} rows per push"),
+        ));
+    }
+    for row in &request.rows {
+        check_envelope(&row.envelope)?;
+    }
+    let db = state.db.clone();
+    Ok(Json(blocking(move || db.push(&who, request.rows)).await?))
+}
+
+async fn pull(
+    State(state): State<AppState>,
+    Extension(who): Extension<Authed>,
+    Proto(request): Proto<PullRequest>,
+) -> Result<Json<PullResponse>, ApiError> {
+    let db = state.db.clone();
+    Ok(Json(
+        blocking(move || db.pull(&who, request.since, request.limit)).await?,
+    ))
+}
+
+async fn connect_invite(
+    State(state): State<AppState>,
+    Proto(request): Proto<ConnectRequest>,
+) -> Result<Response, ApiError> {
+    check_device(&request)?;
+    let db = state.db.clone();
+    let connected = blocking(move || {
+        db.redeem_invite(
+            &request.code,
+            &request.device_id,
+            &request.device_name,
+            now_ms(),
+        )
+        .map(|c| (c, request.device_id))
+    })
+    .await?;
+    Ok(connected_response(connected))
+}
+
+async fn connect_link(
+    State(state): State<AppState>,
+    Proto(request): Proto<ConnectRequest>,
+) -> Result<Response, ApiError> {
+    check_device(&request)?;
+    let db = state.db.clone();
+    let connected = blocking(move || {
+        db.redeem_link(
+            &request.code,
+            &request.device_id,
+            &request.device_name,
+            now_ms(),
+        )
+        .map(|c| (c, request.device_id))
+    })
+    .await?;
+    Ok(connected_response(connected))
+}
+
+fn connected_response((connected, device_id): (db::Connected, String)) -> Response {
+    let who = Authed {
+        account_id: connected.account_id.clone(),
+        device_id,
+    };
+    let mut response = Json(ConnectResponse {
+        protocol: PROTOCOL_VERSION,
+        account_id: connected.account_id,
+        device_token: connected.device_token,
+    })
+    .into_response();
+    response.extensions_mut().insert(who);
+    response
+}
+
+async fn link_token(
+    State(state): State<AppState>,
+    Extension(who): Extension<Authed>,
+    Proto(_): Proto<Empty>,
+) -> Result<Json<LinkTokenResponse>, ApiError> {
+    let db = state.db.clone();
+    let (link_token, expires_at) = blocking(move || db.create_link_token(&who, now_ms())).await?;
+    Ok(Json(LinkTokenResponse {
+        protocol: PROTOCOL_VERSION,
+        link_token,
+        expires_at,
+    }))
+}
+
+async fn devices(
+    State(state): State<AppState>,
+    Extension(who): Extension<Authed>,
+    Proto(_): Proto<Empty>,
+) -> Result<Json<DeviceList>, ApiError> {
+    let db = state.db.clone();
+    let devices = blocking(move || db.devices(&who)).await?;
+    Ok(Json(DeviceList {
+        protocol: PROTOCOL_VERSION,
+        devices,
+    }))
+}
+
+async fn revoke_device(
+    State(state): State<AppState>,
+    Extension(who): Extension<Authed>,
+    Proto(request): Proto<RevokeDevice>,
+) -> Result<Json<Empty>, ApiError> {
+    let db = state.db.clone();
+    blocking(move || db.revoke_device(&who, &request.device_id, now_ms())).await?;
+    Ok(Json(Empty::default()))
+}
+
+async fn put_recovery_key(
+    State(state): State<AppState>,
+    Extension(who): Extension<Authed>,
+    Proto(request): Proto<PutRecoveryKey>,
+) -> Result<Json<Empty>, ApiError> {
+    let w = &request.wrapped;
+    if [&w.kdf, &w.salt, &w.nonce, &w.ciphertext]
+        .iter()
+        .any(|s| s.len() > 1024)
+    {
+        return Err(ApiError::bad("recovery key fields are too long"));
+    }
+    let db = state.db.clone();
+    blocking(move || db.put_recovery_key(&who, &request.wrapped)).await?;
+    Ok(Json(Empty::default()))
+}
+
+/// 초대 링크를 브라우저로 열었을 때의 안내. 코드를 확인하지도 쓰지도 않는다(링크를 미리보기로 여는 메신저가
+/// 초대를 써 버리지 않게).
+async fn invite_page() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        "talkloft sync invite\n\n\
+         이 링크를 talkloft 설정 창의 「동기화」 화면에 붙여 넣는다.\n\
+         Paste this link into the Sync screen of the talkloft settings window.\n",
+    )
+}
+
+// ---- 검사 ----
+
+/// 서버는 봉투를 열지 못하지만 겉모양은 본다: 정직한 클라이언트가 만들 수 없는 값을 받아 두면 모든 기기의 그
+/// 몫이 보류된다(sync.md 「보류」). base64 는 디코드해 길이를 본다.
+fn check_envelope(e: &Envelope) -> Result<(), ApiError> {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+
+    if e.row_id.is_empty()
+        || e.row_id.len() > MAX_ROW_ID_CHARS
+        || !e
+            .row_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(ApiError::bad("row_id must be 1-128 base64url characters"));
+    }
+    if e.collection.is_empty()
+        || e.collection.len() > MAX_COLLECTION_CHARS
+        || !e
+            .collection
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    {
+        return Err(ApiError::bad(
+            "collection must be 1-64 characters of a-z, 0-9 and _",
+        ));
+    }
+    if e.key_version == 0 {
+        return Err(ApiError::bad("key_version starts at 1"));
+    }
+    if !matches!(STANDARD.decode(&e.nonce), Ok(n) if n.len() == 24) {
+        return Err(ApiError::bad("nonce must be 24 bytes of base64"));
+    }
+    if e.ciphertext.len() > MAX_CIPHERTEXT_CHARS {
+        return Err(ApiError::new(
+            ErrorCode::TooLarge,
+            format!("ciphertext is longer than {MAX_CIPHERTEXT_CHARS} characters"),
+        ));
+    }
+    // 태그(16바이트)보다 짧은 암호문은 어떤 평문으로도 나오지 않는다.
+    if !matches!(STANDARD.decode(&e.ciphertext), Ok(c) if c.len() >= 16) {
+        return Err(ApiError::bad(
+            "ciphertext must be base64 of at least 16 bytes",
+        ));
+    }
+    Ok(())
+}
+
+fn check_device(request: &ConnectRequest) -> Result<(), ApiError> {
+    let id = &request.device_id;
+    if id.is_empty()
+        || id.len() > MAX_DEVICE_ID_CHARS
+        || !id.bytes().all(|b| b.is_ascii_alphanumeric())
+    {
+        return Err(ApiError::bad(
+            "device_id must be 1-64 ASCII letters and digits",
+        ));
+    }
+    let name = request.device_name.trim();
+    if name.is_empty()
+        || name.chars().count() > MAX_DEVICE_NAME_CHARS
+        || name.chars().any(char::is_control)
+    {
+        return Err(ApiError::bad(
+            "device_name must be 1-100 characters without control characters",
+        ));
+    }
+    if request.code.is_empty() || request.code.len() > 128 {
+        return Err(ApiError::new(
+            ErrorCode::InvalidCode,
+            db::Error::InvalidCode.to_string(),
+        ));
+    }
+    Ok(())
+}
+
+// ---- 로그 ----
+
+/// 요청 한 줄. 주소(`/invite/<코드>` 같은 비밀이 들 수 있다)가 아니라 경로 틀(`/invite/{code}`)을 남기고, 본문·
+/// 머리말은 크기만 본다.
+async fn log_request(matched: Option<MatchedPath>, req: Request<Body>, next: Next) -> Response {
+    let start = Instant::now();
+    let kind = matched
+        .as_ref()
+        .map_or("unmatched", |m| m.as_str())
+        .to_owned();
+    let method = req.method().clone();
+    let request_bytes = req.body().size_hint().exact();
+    let response = next.run(req).await;
+    let who = response.extensions().get::<Authed>();
+    let error = response.extensions().get::<ErrorCode>();
+    tracing::info!(
+        target: REQUEST_LOG_TARGET,
+        method = %method,
+        kind = %kind,
+        status = response.status().as_u16(),
+        request_bytes,
+        response_bytes = response.body().size_hint().exact(),
+        account = who.map(|w| w.account_id.as_str()),
+        device = who.map(|w| w.device_id.as_str()),
+        error = error.map(|e| format!("{e:?}")),
+        elapsed_ms = start.elapsed().as_millis() as u64,
+    );
+    response
+}

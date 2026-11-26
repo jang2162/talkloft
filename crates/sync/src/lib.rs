@@ -21,8 +21,9 @@ mod wire;
 mod tests;
 
 pub use client::{
-    AcceptAll, ApplyGate, HoldReason, MAX_REJECTED_PUSHES, PullReport, PushReport, SyncClient,
-    SyncError, SyncReport, connect, disconnect, pending, set_scope_enabled,
+    AcceptAll, ApplyGate, ChangedRow, HoldReason, MAX_REJECTED_PUSHES, PullReport, PushReport,
+    ScopeChange, SyncClient, SyncError, SyncReport, connect, disconnect, pending,
+    set_scope_enabled,
 };
 pub use key::{
     MIN_PASSPHRASE_CHARS, RecoveryError, RecoveryParams, SubKeys, SyncKey, unwrap_key, wrap_key,

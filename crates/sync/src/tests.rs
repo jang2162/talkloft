@@ -91,7 +91,7 @@ fn subkeys_are_deterministic_and_separate() {
 
 #[test]
 fn debug_never_shows_key_bytes() {
-    let k = SyncKey::from_bytes(1, [0xAB; 32]);
+    let k = SyncKey::from_bytes(1, &[0xAB; 32]);
     let text = format!("{k:?} {:?}", k.derive());
     assert!(
         !text.contains("171") && !text.to_lowercase().contains("ab, "),
@@ -160,21 +160,30 @@ fn recommended_params_are_argon2id_64_mib_3_passes() {
 
 #[test]
 fn unwrap_refuses_parameters_that_would_stall_the_device() {
-    let wrapped = WrappedKey {
-        format: 1,
-        key_version: 1,
-        kdf: "argon2id".into(),
-        memory_kib: 4 * 1024 * 1024,
-        iterations: 1,
-        parallelism: 1,
-        salt: String::new(),
-        nonce: String::new(),
-        ciphertext: String::new(),
-    };
-    assert!(matches!(
-        unwrap_key(&wrapped, "correct horse battery", "acct"),
-        Err(RecoveryError::Unsupported(_))
-    ));
+    // 나머지는 올바른 복구본이라, 거절은 매개변수 상한에서만 나온다(솔트·논스가 틀리면 다른 자리에서 같은 종류의
+    // 오류가 나 상한을 가르지 못한다).
+    let good = wrap_key_with(
+        &key(),
+        "correct horse battery",
+        "acct",
+        FAST,
+        &mut Counter(11),
+    )
+    .unwrap();
+    assert!(unwrap_key(&good, "correct horse battery", "acct").is_ok());
+    for (memory_kib, iterations, parallelism) in [(1024 * 1024 + 1, 1, 1), (64, 65, 1), (64, 1, 17)]
+    {
+        let mut wrapped = good.clone();
+        wrapped.memory_kib = memory_kib;
+        wrapped.iterations = iterations;
+        wrapped.parallelism = parallelism;
+        match unwrap_key(&wrapped, "correct horse battery", "acct") {
+            Err(RecoveryError::Unsupported(message)) => {
+                assert!(message.contains("memory_kib"), "{message}")
+            }
+            other => panic!("{memory_kib} {iterations} {parallelism}: {other:?}"),
+        }
+    }
 }
 
 // --- 봉투 ---
@@ -256,6 +265,28 @@ fn moved_or_tampered_envelopes_do_not_open() {
         open(&keys, "acct", &next_version),
         Err(OpenError::KeyVersion { found: 2, have: 1 })
     ));
+}
+
+#[test]
+fn key_version_is_bound_into_the_envelope() {
+    // 같은 키 바이트를 판만 바꿔 쓰면 하위 키가 같다. 봉투의 판을 바꿔도 열리지 않아야 판이 연관 데이터에 든 것이다.
+    let bytes = [7u8; 32];
+    let v1 = SyncKey::from_bytes(1, &bytes).derive();
+    let v2 = SyncKey::from_bytes(2, &bytes).derive();
+    let mut envelope = seal(&v1, "acct", &term("React", 1), &mut Counter(12)).unwrap();
+    assert!(open(&v1, "acct", &envelope).is_ok());
+    envelope.key_version = 2;
+    assert!(matches!(
+        open(&v2, "acct", &envelope),
+        Err(OpenError::Undecryptable)
+    ));
+}
+
+#[test]
+fn settings_row_debug_hides_the_key() {
+    let text = format!("{:?}", term("Kubernetes-secret-term", 1));
+    assert!(!text.contains("Kubernetes"), "{text}");
+    assert!(text.contains("key_len"), "{text}");
 }
 
 #[test]
@@ -426,8 +457,8 @@ fn newer_schema_row_holds_its_scope_and_keeps_pulling_it() {
 struct Refuse(bool);
 
 impl ApplyGate for Refuse {
-    fn check(&mut self, scope: Scope, _write: &SettingsWrite<'_>) -> Result<(), String> {
-        if self.0 && scope == Scope::Profiles {
+    fn check(&mut self, change: &ScopeChange, _write: &SettingsWrite<'_>) -> Result<(), String> {
+        if self.0 && change.scope == Scope::Profiles {
             Err("stt provider `cloud` does not exist on this device".into())
         } else {
             Ok(())
@@ -554,4 +585,177 @@ fn received_rows_keep_received_stamps() {
         (UnixMillis(10_000), a.device)
     );
     assert_eq!(row.body, Some(SensitiveText::new(r#"{"to":"Kubernetes"}"#)));
+}
+
+/// 바꾸기 전·바꾼 뒤를 적어 두고, 호스트가 할 일처럼 같은 트랜잭션에 변경 기록을 남긴다.
+#[derive(Default)]
+struct Recording {
+    seen: Vec<(Scope, Vec<(Option<String>, Option<String>)>)>,
+}
+
+impl ApplyGate for Recording {
+    fn check(&mut self, change: &ScopeChange, write: &SettingsWrite<'_>) -> Result<(), String> {
+        let body = |r: &SettingsRow| r.body.as_ref().map(|b| b.expose().to_owned());
+        let pairs: Vec<_> = change
+            .rows
+            .iter()
+            .map(|c| (c.before.as_ref().and_then(body), body(&c.after)))
+            .collect();
+        if !pairs.is_empty() {
+            let before = serde_json::json!(pairs.iter().map(|p| p.0.clone()).collect::<Vec<_>>());
+            write
+                .record_change(
+                    talkloft_store::SettingsChangeSource::Import,
+                    &[change.scope.name()],
+                    &before.to_string(),
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        self.seen.push((change.scope, pairs));
+        Ok(())
+    }
+}
+
+#[test]
+fn gate_gets_the_rows_before_they_were_replaced_in_the_same_transaction() {
+    let server = MemoryServer::new();
+    let mut a = rig(&server, 1);
+    let mut b = rig(&server, 2);
+    a.edit(10, |w| w.put_profile("work", "V", r#"{"v":1}"#));
+    a.sync();
+    let mut gate = Recording::default();
+    b.sync_with(&mut gate);
+    assert_eq!(
+        gate.seen,
+        [(Scope::Profiles, vec![(None, Some(r#"{"v":1}"#.to_owned()))])]
+    );
+
+    a.edit(20, |w| w.put_profile("work", "V", r#"{"v":2}"#));
+    a.sync();
+    let mut gate = Recording::default();
+    b.sync_with(&mut gate);
+    assert_eq!(
+        gate.seen,
+        [(
+            Scope::Profiles,
+            vec![(Some(r#"{"v":1}"#.to_owned()), Some(r#"{"v":2}"#.to_owned()))]
+        )]
+    );
+    // 호스트가 같은 트랜잭션에 남긴 변경 기록은 커밋되고, 바꾸기 전 값을 담는다.
+    let changes = b.store.recent_changes(10).unwrap();
+    assert_eq!(changes.len(), 2);
+    assert!(
+        changes[0].before.expose().contains(r#"{\"v\":1}"#),
+        "{}",
+        changes[0].before.expose()
+    );
+
+    // 바뀐 것이 없는 풀에서는 gate 가 불리지 않거나 빈 변경만 받는다 — 변경 기록이 늘지 않는다.
+    let mut gate = Recording::default();
+    b.sync_with(&mut gate);
+    assert!(gate.seen.iter().all(|(_, rows)| rows.is_empty()));
+    assert_eq!(b.store.recent_changes(10).unwrap().len(), 2);
+}
+
+/// 순번이 늘지 않는 쪽을 주는 서버. 고치기 전 클라이언트는 이것을 끝없이 부르므로 몇 번 뒤에 패닉으로 끊는다.
+struct StuckPages {
+    calls: u32,
+    reversed: bool,
+    envelope: talkloft_sync_proto::Envelope,
+}
+
+impl Transport for StuckPages {
+    async fn push(
+        &mut self,
+        _request: talkloft_sync_proto::PushRequest,
+    ) -> Result<talkloft_sync_proto::PushResponse, TransportError> {
+        unreachable!("pull fails first")
+    }
+
+    async fn pull(
+        &mut self,
+        request: talkloft_sync_proto::PullRequest,
+    ) -> Result<talkloft_sync_proto::PullResponse, TransportError> {
+        self.calls += 1;
+        assert!(
+            self.calls < 10,
+            "client kept pulling a page that does not advance"
+        );
+        let row = |seq| talkloft_sync_proto::PulledRow {
+            seq,
+            envelope: self.envelope.clone(),
+        };
+        let rows = if self.reversed {
+            vec![row(request.since + 2), row(request.since + 1)]
+        } else {
+            vec![row(request.since)]
+        };
+        Ok(talkloft_sync_proto::PullResponse {
+            protocol: talkloft_sync_proto::PROTOCOL_VERSION,
+            rows,
+            has_more: true,
+        })
+    }
+}
+
+#[test]
+fn pull_stops_on_a_page_whose_sequence_does_not_increase() {
+    for reversed in [false, true] {
+        let server = MemoryServer::new();
+        let mut a = rig(&server, 1);
+        let envelope = seal(&key().derive(), "acct", &term("React", 1), &mut Counter(13)).unwrap();
+        let mut stuck = StuckPages {
+            calls: 0,
+            reversed,
+            envelope,
+        };
+        let err = block_on(a.client.pull(&mut a.store, &mut stuck, &mut AcceptAll)).unwrap_err();
+        assert!(
+            matches!(err, SyncError::Transport(TransportError::Server(_))),
+            "{reversed}: {err:?}"
+        );
+        assert_eq!(a.pull_seq(), 0, "nothing is recorded from a bad page");
+        assert!(
+            a.store
+                .rows(SettingsTable::VocabularyTerm)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+/// 받은 행 이름을 엉뚱하게 바꿔 돌려주는 서버.
+struct WrongAccepted(MemoryTransport);
+
+impl Transport for WrongAccepted {
+    async fn push(
+        &mut self,
+        request: talkloft_sync_proto::PushRequest,
+    ) -> Result<talkloft_sync_proto::PushResponse, TransportError> {
+        let mut response = self.0.push(request).await?;
+        for accepted in &mut response.accepted {
+            accepted.row_id = "not-a-row-we-sent".to_owned();
+        }
+        Ok(response)
+    }
+
+    async fn pull(
+        &mut self,
+        request: talkloft_sync_proto::PullRequest,
+    ) -> Result<talkloft_sync_proto::PullResponse, TransportError> {
+        self.0.pull(request).await
+    }
+}
+
+#[test]
+fn accepted_rows_we_did_not_send_are_not_recorded_as_synced() {
+    let server = MemoryServer::new();
+    let mut a = rig(&server, 1);
+    a.edit(10, |w| w.put_vocabulary_term("React", "V"));
+    let mut wrong = WrongAccepted(server.transport());
+    let report = block_on(a.client.push(&mut a.store, &mut wrong)).unwrap();
+    assert_eq!(report.accepted, 1);
+    // 이 기기는 그 행을 서버와 맞춘 것으로 적지 않는다 — 적으면 그 변경을 다시 올리지 않아 잃는다.
+    assert_eq!(pending(&a.store).unwrap().len(), 1);
+    assert!(a.store.sync_rows().unwrap().is_empty());
 }

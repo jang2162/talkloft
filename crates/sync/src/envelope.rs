@@ -13,13 +13,14 @@ use talkloft_store::{
     DeviceId, SETTINGS_SCHEMA_VERSION, SensitiveText, SettingsRow, SettingsTable, UnixMillis,
 };
 use talkloft_sync_proto::Envelope;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::key::SubKeys;
 use crate::platform::{RandomSource, RandomUnavailable};
 use crate::wire::{aad, decode, encode, encode_id};
 
-/// 봉투의 평문. 테이블에 없는 열은 `null` 이다.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// 봉투의 평문. 테이블에 없는 열은 `null` 이다. 키와 본문이 사용자가 쓴 내용이라 놓을 때 지운다.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(deny_unknown_fields)]
 struct RowPlain {
     collection: String,
@@ -147,7 +148,8 @@ pub fn open(keys: &SubKeys, account_id: &str, envelope: &Envelope) -> Result<Ope
     if schema > SETTINGS_SCHEMA_VERSION {
         return Ok(Opened::NewerSchema { found: schema });
     }
-    let row: RowPlain = serde_json::from_slice(&plain).map_err(|_| OpenError::Malformed("row"))?;
+    let mut row: RowPlain =
+        serde_json::from_slice(&plain).map_err(|_| OpenError::Malformed("row"))?;
     // 키를 가진 쪽이 다른 행의 평문을 이 행 이름으로 잠갔다면 여기서 드러난다.
     if row.collection != envelope.collection
         || row_id(keys, &row.collection, &row.key) != envelope.row_id
@@ -155,7 +157,9 @@ pub fn open(keys: &SubKeys, account_id: &str, envelope: &Envelope) -> Result<Ope
         return Err(OpenError::Malformed("row id does not match the content"));
     }
     let Some(table) = SettingsTable::from_name(&row.collection) else {
-        return Ok(Opened::UnknownCollection(row.collection));
+        return Ok(Opened::UnknownCollection(std::mem::take(
+            &mut row.collection,
+        )));
     };
     if row.position.is_some() != table.has_position() || row.body.is_some() != table.has_body() {
         return Err(OpenError::Malformed("columns do not match the collection"));
@@ -166,14 +170,15 @@ pub fn open(keys: &SubKeys, account_id: &str, envelope: &Envelope) -> Result<Ope
         .map_err(|_| OpenError::Malformed("updated_by"))?;
     Ok(Opened::Row(SettingsRow {
         table,
-        key: row.key,
+        // 꺼내는 칸은 옮긴다(사본을 남기지 않는다). 남은 평문은 놓을 때 지워진다.
+        key: std::mem::take(&mut row.key),
         device_id: updated_by,
         created_at: UnixMillis(row.updated_at),
         updated_at: UnixMillis(row.updated_at),
         updated_by,
         deleted_at: row.deleted_at.map(UnixMillis),
-        position: row.position,
-        body: row.body.map(SensitiveText::new),
+        position: row.position.take(),
+        body: row.body.take().map(SensitiveText::new),
     }))
 }
 

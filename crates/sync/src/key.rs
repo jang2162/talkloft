@@ -41,14 +41,20 @@ impl std::fmt::Debug for SyncKey {
 impl SyncKey {
     /// 새 무작위 키(판 1).
     pub fn generate(rng: &mut impl RandomSource) -> Result<Self, RandomUnavailable> {
-        let mut bytes = [0u8; KEY_LEN];
-        rng.fill(&mut bytes)?;
-        Ok(Self { version: 1, bytes })
+        let mut key = Self {
+            version: 1,
+            bytes: [0u8; KEY_LEN],
+        };
+        rng.fill(&mut key.bytes)?;
+        Ok(key)
     }
 
-    /// 보안 저장소·연결 코드에서 꺼낸 키.
-    pub fn from_bytes(version: u32, bytes: [u8; KEY_LEN]) -> Self {
-        Self { version, bytes }
+    /// 보안 저장소·연결 코드에서 꺼낸 키. 참조로 받아 값 복사본을 스택에 남기지 않는다 — 원본은 부르는 쪽이 지운다.
+    pub fn from_bytes(version: u32, bytes: &[u8; KEY_LEN]) -> Self {
+        Self {
+            version,
+            bytes: *bytes,
+        }
     }
 
     pub fn version(&self) -> u32 {
@@ -63,17 +69,17 @@ impl SyncKey {
     /// HKDF-SHA256 으로 암호화용·HMAC 용 하위 키를 따로 만든다. 같은 키에서는 늘 같은 하위 키다.
     pub fn derive(&self) -> SubKeys {
         let hk = Hkdf::<Sha256>::new(Some(b"talkloft-sync"), &self.bytes);
-        let mut enc = [0u8; KEY_LEN];
-        let mut mac = [0u8; KEY_LEN];
-        hk.expand(b"talkloft-sync/v1/envelope-encryption", &mut enc)
-            .expect("32 bytes is a valid HKDF-SHA256 length");
-        hk.expand(b"talkloft-sync/v1/row-id-hmac", &mut mac)
-            .expect("32 bytes is a valid HKDF-SHA256 length");
-        SubKeys {
+        // 하위 키를 지역 변수에 만든 뒤 옮기면 지워지지 않는 사본이 스택에 남는다. 돌려줄 값 안에 바로 쓴다.
+        let mut keys = SubKeys {
             version: self.version,
-            enc,
-            mac,
-        }
+            enc: [0u8; KEY_LEN],
+            mac: [0u8; KEY_LEN],
+        };
+        hk.expand(b"talkloft-sync/v1/envelope-encryption", &mut keys.enc)
+            .expect("32 bytes is a valid HKDF-SHA256 length");
+        hk.expand(b"talkloft-sync/v1/row-id-hmac", &mut keys.mac)
+            .expect("32 bytes is a valid HKDF-SHA256 length");
+        keys
     }
 }
 
@@ -239,7 +245,7 @@ pub fn unwrap_key(
             )
             .map_err(|_| RecoveryError::WrongPassphrase)?,
     );
-    let bytes: [u8; KEY_LEN] = plain
+    let bytes: &[u8; KEY_LEN] = plain
         .as_slice()
         .try_into()
         .map_err(|_| RecoveryError::Unsupported("key length".to_owned()))?;

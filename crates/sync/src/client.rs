@@ -24,8 +24,30 @@ pub const MAX_REJECTED_PUSHES: u32 = 3;
 
 /// 받은 행을 얹은 뒤, 커밋하기 전에 그 몫을 이 기기에서 검증한다(runtime 이 설정 쓰기 경로의 검증을 넣는다).
 /// `Err` 면 그 몫의 받은 행은 모두 되돌리고 보류로 둔다.
+///
+/// `change` 는 이 트랜잭션에서 실제로 바꾼 행과 그 바꾸기 전 행이다. 호스트는 이것으로 변경 기록(출처 `sync`,
+/// 바꾸기 전 값)을 같은 트랜잭션에서 남긴다(`write.record_change`). 바꾸기 전 값은 트랜잭션 밖에서 미리 읽으면
+/// 그사이 다른 연결(CLI)의 쓰기가 끼어 틀리므로 여기서만 얻는다. `change.rows` 가 비었으면 값이 바뀌지 않은
+/// 풀이라 변경 기록을 남기지 않는다(D-71 「대가」).
+///
+/// `write` 로 설정 행을 쓰지 않는다(`put_*`·`delete_*`). 그렇게 쓴 행은 이 기기 시각으로 찍혀 받은 판을 이기고,
+/// 사용자가 하지 않은 변경이 다른 기기로 퍼진다. 쓸 수 있는 것은 변경 기록뿐이다.
 pub trait ApplyGate {
-    fn check(&mut self, scope: Scope, write: &SettingsWrite<'_>) -> Result<(), String>;
+    fn check(&mut self, change: &ScopeChange, write: &SettingsWrite<'_>) -> Result<(), String>;
+}
+
+/// 한 몫에서 받은 판으로 바꾼 행들.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopeChange {
+    pub scope: Scope,
+    pub rows: Vec<ChangedRow>,
+}
+
+/// 받은 판으로 바꾼 행 하나. `before` 는 같은 트랜잭션에서 바꾸기 직전에 읽은 행(없던 행이면 `None`)이다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangedRow {
+    pub before: Option<SettingsRow>,
+    pub after: SettingsRow,
 }
 
 /// 검증 없이 모두 받는다(시험과 흉내).
@@ -33,7 +55,7 @@ pub trait ApplyGate {
 pub struct AcceptAll;
 
 impl ApplyGate for AcceptAll {
-    fn check(&mut self, _scope: Scope, _write: &SettingsWrite<'_>) -> Result<(), String> {
+    fn check(&mut self, _change: &ScopeChange, _write: &SettingsWrite<'_>) -> Result<(), String> {
         Ok(())
     }
 }
@@ -163,10 +185,22 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                 })
                 .await?;
             check_protocol(page.protocol)?;
+            // 서버는 순번을 늘 늘려 준다. 늘지 않는 쪽을 받아들이면 쪽 나누기가 틀린 서버 하나로 풀이 끝나지 않고
+            // 메모리를 먹는다(클라이언트에는 끊을 타이머가 없다).
+            let mut previous = since;
+            for row in &page.rows {
+                if row.seq <= previous {
+                    return Err(TransportError::Server(format!(
+                        "pull page is not in increasing sequence order after {since}"
+                    ))
+                    .into());
+                }
+                previous = row.seq;
+            }
             let Some(last) = page.rows.last().map(|r| r.seq) else {
                 break;
             };
-            since = since.max(last);
+            since = last;
             pulled.extend(page.rows);
             if !page.has_more {
                 break;
@@ -304,7 +338,11 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
         }
 
         let result = store.write_at(self.device_id, now, |w| -> Result<(usize, usize), Fail> {
-            let (mut applied, mut overwritten) = (0, 0);
+            let mut change = ScopeChange {
+                scope,
+                rows: Vec::new(),
+            };
+            let mut overwritten = 0;
             for (seq, row) in rows {
                 let local = w.row(row.table, &row.key)?;
                 let synced = sync_rows
@@ -312,8 +350,11 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                     .map(|s| s.synced);
                 if let Merge::TakeRemote { overwrote_local } = merge(local.as_ref(), synced, row) {
                     w.put_received(row)?;
-                    applied += 1;
                     overwritten += usize::from(overwrote_local);
+                    change.rows.push(ChangedRow {
+                        before: local,
+                        after: row.clone(),
+                    });
                 }
                 w.set_sync_row(&SyncRowState {
                     table: row.table,
@@ -322,9 +363,9 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                     synced: row.stamp(),
                 })?;
             }
-            gate.check(scope, w)
+            gate.check(&change, w)
                 .map_err(|message| Fail::Hold(HoldReason::Rejected { message }))?;
-            Ok((applied, overwritten))
+            Ok((change.rows.len(), overwritten))
         });
         match result {
             Ok(counts) => Ok(Ok(counts)),

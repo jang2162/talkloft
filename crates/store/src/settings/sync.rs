@@ -67,7 +67,9 @@ pub struct SyncStamp {
 }
 
 /// 톰스톤까지 포함한 설정 DB 의 한 행. 테이블에 없는 열(`position`·`body`)은 `None` 이다.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// `Debug` 는 키를 내지 않는다(길이만). 사전 용어·치환 `match` 처럼 키가 곧 사용자가 쓴 내용이다.
+#[derive(Clone, PartialEq, Eq)]
 pub struct SettingsRow {
     pub table: SettingsTable,
     pub key: String,
@@ -78,6 +80,22 @@ pub struct SettingsRow {
     pub deleted_at: Option<UnixMillis>,
     pub position: Option<String>,
     pub body: Option<SensitiveText>,
+}
+
+impl std::fmt::Debug for SettingsRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SettingsRow")
+            .field("table", &self.table)
+            .field("key_len", &self.key.chars().count())
+            .field("device_id", &self.device_id)
+            .field("created_at", &self.created_at)
+            .field("updated_at", &self.updated_at)
+            .field("updated_by", &self.updated_by)
+            .field("deleted_at", &self.deleted_at)
+            .field("position", &self.position)
+            .field("body", &self.body)
+            .finish()
+    }
 }
 
 impl SettingsRow {

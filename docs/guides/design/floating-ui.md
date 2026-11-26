@@ -17,6 +17,8 @@
 
 녹음 중에 `Tab`을 누르면 이번 발화만 미리보기로 바꾼다(`auto`인 프로필에서도).
 
+Android 는 키보드 안 미리보기 띠로 `output.mode` 를 따르고, 조각별 원문 되돌리기·넣기·버리기만 있다(글자 고치기·다시 정리·다시 말하기·`Tab` 은 없다, [D-75](../../adr/d-75-android-ime-app.md)).
+
 미리보기는 5단계([D-47](../../adr/d-47-feature-first-roadmap.md) 순서 3, 범위는 [D-51](../../adr/d-51-preview-editing-scope.md))에서 만든다. A(D-51)에서 입력 방식 판정·`Tab`·macOS 패널을 만들었다. `1`~`9` 다시 정리와 다시 말하기는 B, Windows 패널 동작은 D-40 단계다.
 
 ## 상태와 화면

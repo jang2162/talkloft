@@ -44,6 +44,7 @@
     - 파일 경로: 사용자 이름이 들 수 있는 경로(`model_path`, 가져오기에서 고른 파일, 홈 폴더, 내보낼 폴더)는 로그(`Debug`)와 진단 정보(`system.txt`·설정 사본)에 싣지 않는다. 사용자 앞에 바로 보이는 오류 위치(설정 진단의 파일, CLI 표준 오류, 화면)에는 싣는다. 어느 파일이 문제인지 알아야 고칠 수 있기 때문이다.
     - platform: 창 제목을 `WindowTitle`(가린 `Debug`, `Display` 없음)로 다룬다. 붙여넣을 텍스트는 앱이 `expose()`로 꺼내 `&str`로 넘기고, platform은 글자 수·`changeCount`·결정만 남긴다.
 - FFI 너머(Kotlin, 2단계)로 내용을 넘길 때는 레코드의 `String` 필드가 아니라 객체 `SensitiveText`(`expose()`·`charLen()`)로 넘긴다. UniFFI 레코드는 Kotlin `data class` 가 되고 그 `toString()` 이 모든 필드를 찍기 때문이다. API 키만 `SecretStore` 콜백과 키 넣기에서 `String` 으로 건너고 Rust 가 바로 `SecretString` 으로 감싼다. Rust 로그는 `LogSink` 콜백으로 logcat 에 가고, Android 에서는 내용 디버그 모드를 켜지 않는다([D-72](../../adr/d-72-android-ffi-boundary.md)).
+- Android 앱은 파일 로그가 없어, 진단 정보에 `LogSink` 가 메모리 고리 버퍼에 둔 최근 로그 500줄을 싣는다. Kotlin 로그에 `SensitiveText.expose()` 결과·키·QR 글자를 넣지 않는 것을 Android lint 사용자 규칙이 본다([D-75](../../adr/d-75-android-ime-app.md)).
 - 모델 릴레이 서버(`talkloft-relay`, 2단계)는 요청 본문·오디오·글을 로그·디스크에 남기지 않고 내용 디버그 모드가 없다. 로그는 시각·토큰 이름·세션 ID·조각 수·크기·업스트림 ID·오류 분류·걸린 시간만이다([D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md)).
 - 패닉 메시지(`panic!`·`expect` 인자)에 내용을 `String`으로 넣지 않는다. 충돌 기록에 그대로 남는다(`Sensitive`를 넣으면 가려진다).
 - 비밀 값: API 키는 `secrecy` 크레이트 타입으로 다뤄 출력되지 않게 한다. HTTP 클라이언트의 요청 로그는 헤더를 남기지 않고, URL은 쿼리를 지운 뒤 남긴다.

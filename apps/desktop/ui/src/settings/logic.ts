@@ -109,16 +109,10 @@ export const STEP_ORDER: OnboardingStep[] = [
   "try_elsewhere",
 ];
 
-export const STEP_TITLES: Record<OnboardingStep, string> = {
-  intro: "데이터가 가는 곳",
-  permissions: "권한",
-  microphone: "마이크",
-  model: "음성 인식 모델",
-  practice: "단축키 연습",
-  llm: "정리 방식",
-  profiles: "프로필",
-  try_elsewhere: "다른 앱에서 해 보기",
-};
+/** 단계 이름(화면 언어). */
+export function stepTitle(step: OnboardingStep): string {
+  return t().onboarding.steps[step];
+}
 
 /** 보일 단계. 이미 있는 설정 DB로 처음 켠 경우(`missing_only`) 할 일이 있는 단계와 마지막 단계만. */
 export function stepsToShow(state: OnboardingState | null, readiness: Readiness | null): OnboardingStep[] {
@@ -173,21 +167,22 @@ export function stepNav(
 }
 
 export function permissionView(permission: Permission | undefined): { label: string; tone: Tone } {
+  const text = t().onboarding.permission;
   switch (permission) {
     case "granted":
-      return { label: "켜짐", tone: "ok" };
+      return { label: text.granted, tone: "ok" };
     case "denied":
-      return { label: "꺼짐", tone: "error" };
+      return { label: text.denied, tone: "error" };
     case "not_determined":
-      return { label: "아직 묻지 않음", tone: "warn" };
+      return { label: text.not_determined, tone: "warn" };
     case "restricted":
-      return { label: "바꿀 수 없음(기기 관리)", tone: "error" };
+      return { label: text.restricted, tone: "error" };
     case "not_required":
-      return { label: "필요 없음", tone: "ok" };
+      return { label: text.not_required, tone: "ok" };
     case "unknown":
-      return { label: "알 수 없음", tone: "info" };
+      return { label: text.unknown, tone: "info" };
     case undefined:
-      return { label: "확인 중", tone: "info" };
+      return { label: text.checking, tone: "info" };
   }
 }
 
@@ -374,19 +369,18 @@ export function offerRestartForAccessibility(trip: SettingsTrip, accessibility: 
 }
 
 export function modelFileText(file: ModelFileState): { label: string; tone: Tone } {
+  const text = t().onboarding.modelFile;
   switch (file.state) {
     case "ready":
-      return { label: "받았어요", tone: "ok" };
+      return { label: text.ready, tone: "ok" };
     case "missing":
-      return { label: "아직 받지 않았어요", tone: "warn" };
+      return { label: text.missing, tone: "warn" };
     case "partial":
-      return { label: "받다 멈췄어요. 받기를 누르면 이어 받아요", tone: "warn" };
+      return { label: text.partial, tone: "warn" };
     case "unverified":
-      return { label: "파일은 있는데 확인하지 않았어요. 받기를 누르면 먼저 확인해요", tone: "warn" };
+      return { label: text.unverified, tone: "warn" };
     case "external":
-      return file.exists
-        ? { label: "설정의 model_path 파일을 써요", tone: "ok" }
-        : { label: "설정의 model_path 파일이 없어요", tone: "error" };
+      return file.exists ? { label: text.external, tone: "ok" } : { label: text.externalMissing, tone: "error" };
     case "invalid":
       return { label: modelProblemText(file.problem), tone: "error" };
   }
@@ -519,18 +513,18 @@ export function hotkeyRecordingText(allowNone: boolean): string {
 export function pickResultView(
   result: { status: "ok"; data: PickOutcome } | { status: "error"; error: CommandError },
 ): { text: string; tone: Tone; messages: string[] } {
-  if (result.status === "error")
-    return { text: `저장하지 못했어요: ${commandErrorText(result.error)}`, tone: "error", messages: [] };
+  const text = t().onboarding.pick;
+  if (result.status === "error") return { text: text.failed(commandErrorText(result.error)), tone: "error", messages: [] };
   switch (result.data.kind) {
     case "saved":
       // 반영 경고는 여기서만 보인다 — onboarding.md 「단계」의 화면 목록(반영 경고).
       return result.data.warnings.length
-        ? { text: "저장했어요. 확인할 것이 있어요", tone: "warn", messages: result.data.warnings }
-        : { text: "저장했어요", tone: "ok", messages: [] };
+        ? { text: text.savedWithWarnings, tone: "warn", messages: result.data.warnings }
+        : { text: text.saved, tone: "ok", messages: [] };
     case "unchanged":
-      return { text: "지금 쓰는 값이라 그대로 뒀어요", tone: "info", messages: [] };
+      return { text: text.unchanged, tone: "info", messages: [] };
     case "rejected":
-      return { text: "저장하지 않았어요", tone: "error", messages: result.data.errors.map(fieldErrorText) };
+      return { text: text.rejected, tone: "error", messages: result.data.errors.map(fieldErrorText) };
   }
 }
 
@@ -559,8 +553,8 @@ export function combinePickResults(results: ReturnType<typeof pickResultView>[])
   if (failed) return failed;
   const warned = results.filter((r) => r.tone === "warn");
   if (warned.length) return { ...warned[0], messages: warned.flatMap((r) => r.messages) };
-  if (results.some((r) => r.tone === "ok")) return { text: "저장했어요", tone: "ok", messages: [] };
-  return { text: "지금 쓰는 값이라 그대로 뒀어요", tone: "info", messages: [] };
+  if (results.some((r) => r.tone === "ok")) return { text: t().onboarding.pick.saved, tone: "ok", messages: [] };
+  return { text: t().onboarding.pick.unchanged, tone: "info", messages: [] };
 }
 
 /** 고르기 여럿을 차례로 저장한다. 하나가 거부되면 멈춘다 — 주소를 저장하지 못했는데 방식만 「로컬만」이 되지 않게. */
@@ -591,20 +585,19 @@ export type PracticeTask = { style: RecordStyle; text: string; done: boolean };
  * 둘 다 해 본다. 모르는 방식은 기본값 hybrid 로 본다.
  */
 function practiceTaskTexts(mode: string): { style: RecordStyle; text: string }[] {
-  const holdAndRelease = { style: "held" as const, text: "단축키를 누른 채 말하고, 다 말하면 떼세요." };
+  const text = t().onboarding.practice;
+  const holdAndRelease = { style: "held" as const, text: text.hold };
   switch (mode) {
     case "push_to_talk":
       return [holdAndRelease];
     case "toggle":
-      return [{ style: "tapped", text: "단축키를 한 번 눌러 녹음을 켜고, 말한 뒤 다시 한 번 눌러 끝내세요." }];
+      return [{ style: "tapped", text: text.toggle }];
     case "double_tap":
-      return [
-        { style: "tapped", text: "단축키를 빠르게 두 번 눌러 녹음을 켜고, 말한 뒤 다시 빠르게 두 번 눌러 끝내세요." },
-      ];
+      return [{ style: "tapped", text: text.doubleTap }];
     default:
       return [
         holdAndRelease,
-        { style: "tapped", text: "이번엔 단축키를 짧게 한 번 눌러 녹음을 켜고, 말한 뒤 다시 한 번 눌러 끝내세요." },
+        { style: "tapped", text: text.tapAfterHold },
       ];
   }
 }

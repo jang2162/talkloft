@@ -352,21 +352,22 @@ export function localModelChoices(
 
 /** 첫 실행 안내의 키 확인 결과(onboarding.md 「정리 방식(LLM)」). 실패해도 키는 저장했다. */
 export function keyCheckText(check: KeyCheck): { text: string; tone: Tone } {
+  const text = t().onboarding.llm.check;
   switch (check.kind) {
     case "valid":
-      return { text: "키를 저장했고, 정리 요청이 통과했어요.", tone: "ok" };
+      return { text: text.valid, tone: "ok" };
     case "invalid_key":
-      return { text: "키를 저장했지만 Anthropic 이 이 키를 받지 않았어요. 키를 다시 확인해 주세요.", tone: "error" };
+      return { text: text.invalid_key, tone: "error" };
     case "model_not_found":
-      return { text: `키를 저장했지만 모델 ${check.model} 을 찾지 못했어요. 설정 창에서 API 모델을 고쳐 주세요.`, tone: "error" };
+      return { text: text.model_not_found(check.model), tone: "error" };
     case "unreachable":
-      return { text: "키를 저장했어요. 네트워크에 닿지 않아 확인하지는 못했어요.", tone: "warn" };
+      return { text: text.unreachable, tone: "warn" };
     case "failed":
-      return { text: `키를 저장했어요. 확인 요청이 실패했어요(${check.detail}).`, tone: "warn" };
+      return { text: text.failed(check.detail), tone: "warn" };
     case "not_configured":
-      return { text: "키를 저장했어요. 설정에 anthropic-fast 제공자가 없어 확인하지 못했어요.", tone: "warn" };
+      return { text: text.not_configured, tone: "warn" };
     case "settings_unreadable":
-      return { text: "키를 저장했어요. 설정을 읽지 못해 확인하지는 못했어요.", tone: "warn" };
+      return { text: text.settings_unreadable, tone: "warn" };
   }
 }
 

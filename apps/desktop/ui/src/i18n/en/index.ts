@@ -13,7 +13,8 @@ import { history } from "./settings/history.ts";
 import { stats } from "./settings/stats.ts";
 import { profiles } from "./settings/profiles.ts";
 import { playground } from "./settings/playground.ts";
+import { onboarding } from "./settings/onboarding.ts";
 
 // 영어 사전. 영역 파일마다 `satisfies Messages["<영역>"]` 로 원본(`ko/`)과 같은 꼴을 강제한다.
 
-export const en = { common, dictionary, errors, frame, history, home, keys, playground, prefs, profileNames, profiles, stats, transfer, troubleshoot } satisfies Messages;
+export const en = { common, dictionary, errors, frame, history, home, keys, onboarding, playground, prefs, profileNames, profiles, stats, transfer, troubleshoot } satisfies Messages;

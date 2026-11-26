@@ -4396,3 +4396,15 @@ p.pg-save-item {
   border-color: var(--error);
   font-variant-numeric: tabular-nums;
 }
+
+/* 설정 도우미 첫 화면의 화면 언어 고르기(D-70). 「나중에 하기」 옆에 작게 둔다. */
+.wizard-top {
+  align-items: center;
+  gap: 8px;
+}
+
+.wizard-language {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

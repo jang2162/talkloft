@@ -9,6 +9,7 @@
 //! - [`settings`]: 설정 DB의 값(몫별로 사용자가 정한 키만 담은 트리)과 YAML 가져오기·내보내기.
 
 pub mod apps;
+pub mod bundle;
 pub mod config_file;
 mod de;
 pub mod defaults;

@@ -2,7 +2,7 @@
 
 - 관련 결정: [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md)(이 문서의 원본 결정), [D-08](../../adr/d-08-provider-interface.md)(제공자 trait), [D-54](../../adr/d-54-llm-warm-up-at-recording-start.md)·[D-60](../../adr/d-60-cleanup-waits-for-the-warm-up.md)(준비 운전), [D-67](../../adr/d-67-drop-weak-chunks.md)(약한 조각), [D-71](../../adr/d-71-self-hosted-sync.md)(동기화와 신뢰 경계), [D-72](../../adr/d-72-android-ffi-boundary.md)(Android 세션 겉면), [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)(전송 표시의 값)
 - 함께 읽을 것: [제공자 인터페이스](providers.md) 「체인과 폴백」, [설정](config.md) 「config.yaml」, [저장소와 크레이트 구조](workspace.md) 「2단계에서 더하는 크레이트」, [로그와 진단 정보](logging.md)
-- 지금 코드에 있는 것(D-74 작업 A): core 의 `PipelineProvider`·`PipelineSession` 과 녹음 세션의 통합 처리 길·단계별 폴백, `talkloft-config` 의 `pipeline.*`·프로필 `pipeline.mode`·검증, `talkloft-relay-proto`(와이어 타입·연결 URI). Opus 틀은 `talkloft-opus`(작업 B)다. 릴레이 서버(`apps/relay`, 작업 C), 기기 쪽 HTTP 구현 `RelayPipeline`·host 의 설정 묶음과 고르기(작업 D), 화면(작업 E·F)은 아직 없다.
+- 지금 코드에 있는 것(D-74 작업 A): core 의 `PipelineProvider`·`PipelineSession` 과 녹음 세션의 통합 처리 길·단계별 폴백, `talkloft-config` 의 `pipeline.*`·프로필 `pipeline.mode`·검증, `talkloft-relay-proto`(와이어 타입·연결 URI). Opus 틀은 `talkloft-opus`(작업 B)다. 릴레이 서버는 `apps/relay`(작업 C, 아래 「릴레이 서버」)다. 기기 쪽 HTTP 구현 `RelayPipeline`·host 의 설정 묶음과 고르기(작업 D), 화면(작업 E·F)은 아직 없다.
 
 모델 릴레이(`talkloft-relay`)는 사용자가 띄우는 이 프로젝트의 서버로, GPU 가 없고 모델을 돌리지 않는다. 기기가 보낸 조각 오디오와 그 발화의 설정 묶음을 받아 STT → 사전 치환 → 정리를 core 코드 그대로 서버에서 하고(통합 처리), 인증된 OpenAI 호환 주소로 뒤의 추론 서버 묶음을 라우팅하며(게이트웨이), 업스트림이 살아 있는지 서버 쪽에서 본다. 기기는 녹음·조각 나누기·입력·기록을 그대로 하고, 릴레이가 실패하면 그 발화를 단계별로 처음부터 한다.
 
@@ -173,6 +173,115 @@ pipeline:
 - 기본값은 데스크톱·Android 모두 `steps` 다. Android 는 첫 실행의 「릴레이 연결(QR)」 뒤 같은 화면의 「통합 처리로 받아쓰기」를 사람이 확인해야 `integrated` 를 쓴다(규칙 6, D-75). 앱이 스스로 `integrated` 로 바꾸지 않는다.
 - 게이트웨이는 새 키 없이 `openai_compatible` 제공자(`base_url` = 릴레이 주소 + `/v1`, `api_key: keychain:relay-<id>`)로 붙인다.
 
-## 릴레이 서버 (작업 C)
+## 릴레이 서버
 
-서버 쪽은 작업 C 가 이 절을 채운다. D-74 가 정한 것: 실행 파일 `talkloft-relay`(axum), 토큰 SHA-256 만 두는 SQLite 파일, 관리 하위 명령(`token create --name`·`token list`·`token revoke`), 릴레이 설정 파일 `relay.yaml`(업스트림 STT·LLM 순서 목록, `talkloft-config` 의 제공자 타입, 키는 `env:`·`file:` 만, 사설망 밖·클라우드 종류는 `allow_cloud: true`), 30초마다 자체 서버 업스트림 상태 확인(꺼진 것은 15초마다 다시, 체인에서 `skipped_down`), 준비 운전, 게이트웨이 주소, `/v1/info`, 본문 없는 로그(시각·토큰 이름·세션 ID·조각 수·크기·업스트림 ID·오류 분류·걸린 시간). 받은 조각은 `talkloft_opus::decode(body, max_samples)` 로 풀고 `max_samples` 는 조각 길이 상한(`vad.max_chunk_ms` 에 여유)에서 정한다.
+실행 파일 `talkloft-relay`(`apps/relay`, axum)다. talkloft 크레이트는 `core`·`llm`·`config`·`relay-proto`·`opus` 만 쓰고 store·sync·host·runtime·engine·platform 을 모른다(`scripts/check-forbidden-deps.sh`. store 는 core 가 기록 타입 때문에 끌어오므로 「직접 의존하지 않는다」만 본다). 통합 처리는 앱과 같은 core 코드다: `StreamingTranscriber`(앞 조각 문맥, 실패한 칸 건너뛰기, 앞 문맥 되풀이 지우기) → `Replacer` → `clean_when_ready`(짧은 발화·정리 끔 건너뛰기, 준비 운전 기다림, 칸마다 출력 검사, 끝에 `raw`). 업스트림 제공자는 앱과 같은 `talkloft_llm::remote_stt_from_config`·`provider_from_config` 로 만든다.
+
+```mermaid
+flowchart LR
+    dev["기기"] -- "Bearer 토큰" --> auth["인증<br/>(본문 읽기 전)"]
+    auth --> pipe["통합 처리 세션<br/>메모리 · 60초"]
+    auth --> gw["게이트웨이<br/>/v1/audio · /v1/chat · /v1/models"]
+    auth --> info["/v1/info"]
+    pipe --> ups["업스트림 묶음<br/>relay.yaml"]
+    gw --> ups
+    health["상태 확인<br/>30초 · 꺼짐 15초"] --> ups
+    auth -.-> db[("relay.db<br/>토큰 SHA-256")]
+```
+
+### 실행과 관리 명령
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `talkloft-relay serve` | HTTP 로 듣는다(`TALKLOFT_RELAY_LISTEN`, 기본 `127.0.0.1:8790`, 컨테이너 `0.0.0.0:8790`). 설정 파일 `TALKLOFT_RELAY_CONFIG`(기본 `./relay.yaml`), 데이터 폴더 `TALKLOFT_RELAY_DATA_DIR`(기본 `./data`). `SIGHUP` 이면 설정 파일을 다시 읽고, 읽지 못하면 앞 묶음을 그대로 쓴다. 이미 열린 세션은 연 때의 묶음을 끝까지 쓴다 |
+| `talkloft-relay check-config` | 설정 파일을 읽고 키 참조까지 풀어 본다. 서버는 띄우지 않는다 |
+| `talkloft-relay token create --name <기기 이름> [--public-url <주소>]` | 토큰을 만들어 글자, 연결 URI(`talkloft-relay:1:<토큰>:<주소>`), 터미널 QR 을 한 번 보인다. 주소는 `TALKLOFT_RELAY_PUBLIC_URL` 로도 준다. 같은 이름이 있으면 거절한다 |
+| `talkloft-relay token list` | 이름·만든 때·마지막으로 쓴 때(분 단위). 토큰 값은 해시만 있어 다시 보일 수 없다 |
+| `talkloft-relay token revoke <이름>` | 그 줄을 지운다 — 해시가 남지 않아 그 토큰은 다음 요청부터 401 이다(이미 열린 세션의 다음 조각도). 동기화도 쓰는 기기면 동기화 서버에서도 해제하라고 알린다(D-74 「대가」) |
+| `talkloft-relay health` | `/healthz` 를 부른다(컨테이너 상태 확인) |
+
+### 토큰 저장소
+
+데이터 폴더의 `relay.db`(SQLite, WAL) 표 하나 `token(name, token_hash, created_at, last_used_at)` 다. 토큰은 256비트 무작위를 base64url 로 쓴 43자이고(`relay-proto` 의 토큰 꼴), DB 에는 SHA-256 만 둔다. 릴레이 디스크에 남는 것은 이 파일뿐이다.
+
+### 설정 파일 `relay.yaml`
+
+원본 예시는 `apps/relay/relay.example.yaml` 이다(릴레이 시험 `the_example_file_parses` 가 읽는다 — 여기에 YAML 을 옮겨 적지 않는다). STT·LLM 순서 목록 하나씩이고 위에서부터 시도한다. 항목 하나는 `id`·`type`·`base_url`·`model` 에 선택으로 `api_key`·`timeout_ms`·`allow_cloud` 등을 둔다.
+
+- 항목은 앱의 `SttProviderConfig`·`LlmProviderConfig` 그대로에 `id`·`allow_cloud` 를 더한 것이다. `api_key` 는 릴레이 몫으로 떼어 `env:<변수>`·`file:<경로>` 만 받는다(`keychain:` 은 「릴레이에는 보안 저장소가 없다」, 평문은 값을 되읊지 않고 거절). 키는 시작할 때 읽고, 읽지 못하면 시작하지 않는다.
+- 거절하는 것: 모르는 키(오타), `transcribe_cpp`(릴레이는 모델을 돌리지 않는다), 같은 `id` 두 번(STT·LLM 사이에도), `id: raw`, `openai_compatible` 의 `base_url`·STT `model` 없음, 주소의 userinfo·쿼리, `timeout_ms: 0`, 업스트림이 하나도 없음. 진단에는 자리(`llm[1].api_key`)와 까닭만 싣는다.
+- **클라우드 판정:** 종류가 `anthropic`·`deepgram`·`elevenlabs` 이거나 주소의 호스트가 루프백·사설망 IP(기기 쪽 `relay_url_problem` 과 같은 범위, `localhost` 포함)가 아니면 클라우드이고 `allow_cloud: true` 가 있어야 시작한다. **이름 주소(`http://ollama:11434`, `*.ts.net`)는 가리키는 IP 를 알 수 없어 클라우드로 본다** — 같은 망의 서버면 사설망 IP 를 쓴다(아래 「확인할 것」).
+- 시간 제한: STT 칸은 `timeout_ms`, 없으면 10초(앱의 원격 STT 기본값). LLM 칸은 `timeout_ms`, 없으면 2초(앱의 `llm.timeout_ms` 기본값). 발화 예산은 묶음의 `llm.budget_ms` 다.
+
+### 업스트림 상태 확인
+
+| 자리 | 값 |
+| --- | --- |
+| 대상 | 클라우드가 아닌 업스트림(`/v1/info` 의 `own_server`). 클라우드는 확인하지 않는다(`unchecked`) |
+| 확인 | `GET {base_url}/models`, 시간 제한 5초, 리다이렉트 따라가지 않음, 본문 읽지 않음. 응답이 오면(404 포함) `up`, 연결 실패·시간 초과·5xx 면 `down` |
+| 간격 | `up`(또는 아직 모름)이면 30초, `down` 이면 15초 |
+| 첫 확인 전 | `unchecked` — 건너뛰지 않는다 |
+| 로그 | 상태가 바뀔 때만 한 줄(`talkloft_relay::health`, 업스트림 ID·상태) |
+
+세션을 열 때의 상태로 그 세션의 체인을 만든다: `down` 인 칸은 체인에서 빼고 시도 목록에 `skipped_down`(STT 는 조각마다, LLM 은 정리한 때 한 번, 설정 순서 자리에)으로 남긴다. 살아 있는 STT 업스트림이 없으면, 또는 정리하는 프로필(`llm.enabled`)인데 LLM 업스트림을 두었고 모두 `down` 이면 세션 열기가 503 `no_upstream` 이다 — 기기는 조각을 올리기 전에 폴백한다. LLM 업스트림을 하나도 두지 않은 릴레이는 STT·치환만 하고 `raw`(`fallback_no_provider`)로 끝낸다.
+
+### 통합 처리 세션
+
+| 자리 | 값 |
+| --- | --- |
+| 세션 ID | ULID 26자. 그 세션을 연 토큰만 닿는다 — 다른 토큰에는 없는 세션처럼 404 |
+| 묶음 | `ConfigBundle.schema` 가 [`BUNDLE_SCHEMA`](설정 DB 스키마 판, 지금 2)보다 크면 400 `schema`, 0 이면 400. 값은 아래 「설정 묶음의 꼴」 |
+| 조각 | `talkloft_opus::decode` 로 메모리에서 푼다. 조각 하나에 30초(`MAX_CHUNK_AUDIO_MS`, 기기 조각 상한 12초에 여유)를 넘는 오디오는 413 — 2 MiB 본문 상한만으로는 낮은 비트율에서 수십 분을 풀 수 있다. 푼 PCM 은 전사 큐로 가고 디스크에 쓰지 않는다 |
+| 순번 | `n` 이 받은 수보다 작으면 그때의 답을 그대로, 같으면 새 조각, 크면 400 `bad_request` |
+| `ChunkAck` | `transcribed` 는 전사를 마친 조각 수(STT 칸이 성공할 때 센다), `warming` 은 이 세션이 기다릴 준비 운전이 아직 돌고 있는가 |
+| `finish` | `chunks` 가 받은 수와 다르면 400. 예산은 받은 시각에서 `release_age_ms` 를 뺀 때부터. 한 조각이라도 STT 체인이 모두 실패하면 502 `stt_failed`. 결과를 내면 세션을 지운다 |
+| 버림 | `finish`·`cancel`, 또는 마지막 요청 뒤 60초(`SESSION_IDLE_SECS`, 5초마다 찾는다). 버리면 세션 취소 토큰을 켜 전사·정리도 멈춘다 |
+| 준비 운전 | 세션을 열 때, 정리하는 프로필이고 살아 있는 첫 LLM 칸이 키 없는 `openai_compatible` 이면 그 업스트림에 `warm_up` 을 보낸다(같은 업스트림에 겹쳐 보내지 않음, 시간 제한 없음, 세션이 끝나도 끝까지 둠). 정리는 그것이 끝나기를 기다린다(D-60) |
+
+`PipelineOutcome` 은 `status: empty`(받아쓴 글이 비었다), `fallback`(LLM 칸이 모두 실패해 `raw`, `llm_skipped_reason: fallback_<분류>`), 나머지는 `ok`(정책으로 건너뛰었으면 `llm_skipped_reason: short_utterance`·`disabled`)다. 트레이스의 조각 `vocabulary_sent` 는 그 조각을 받아 적은 칸에 실제로 실은 용어 수다.
+
+### 설정 묶음의 꼴
+
+`ConfigBundle.value` 는 `talkloft_relay::bundle::Bundle` 이다. 기기(host, 작업 D)는 이 꼴로 만든다. 모르는 칸은 거부하므로 칸을 더하면 `schema` 를 올린다.
+
+| 칸 | 타입 | 뜻 |
+| --- | --- | --- |
+| `profile` | `talkloft-config` `Profile` | 그 발화의 프로필(말투·지시문·`skip_llm_max_words`·`llm.enabled`). 프로필이 없으면 `{"id": ""}`. 프로필의 `llm.chain` 같은 제공자 이름은 쓰지 않는다 |
+| `dictionary` | `Dictionary` | 언어 팩 층(D-76)을 얹은 사전. 치환·STT 용어·프롬프트 용어 |
+| `prompts` | `{ rules, styles, examples }` | 프롬프트 사용자 층(`rules.md`·`styles.yaml`·`examples.yaml`). 생략하면 빈 값 |
+| `stt.use_vocabulary` | `bool` | 기기 `stt.use_vocabulary`. 켜져 있으면 사전 용어를 STT 에 싣는다(업스트림이 받으면) |
+| `llm.budget_ms` | `u32` | 기기 `llm.budget_ms`. 1~120000 |
+| `selected_text` | `string?` | 받아쓰기 방식의 선택 텍스트 맥락(D-20). 맥락 용어도 릴레이가 core `selection::context_terms` 로 뽑는다 |
+
+STT 언어는 `OpenSession.utterance.language` 다. 프롬프트의 언어 층은 core 기본값(`Cleaner::new`, `ko`+`[en]`)이다 — 기기가 다른 언어 층을 고르게 되면(D-76 작업 B) 묶음에 칸을 더한다. 묶음 스키마 판은 설정 DB 판을 옮겨 적은 상수이고, 시험(`the_bundle_schema_is_the_settings_db_schema`, store 는 시험 전용 의존)이 둘이 같은지 본다.
+
+### 게이트웨이
+
+인증된 OpenAI 호환 주소다. 앱의 `openai_compatible` 제공자(`base_url` = 릴레이 주소 + `/v1`, `api_key: keychain:relay-<id>`)가 그대로 붙는다(시험 `the_app_provider_works_against_the_gateway`).
+
+| 주소 | 받는 것 → 답 |
+| --- | --- |
+| `POST /v1/audio/transcriptions` | multipart `file`(16 kHz 모노 16비트 WAV, 앱이 보내는 꼴만), `language`, `prompt`(앞 조각 문맥으로 넘긴다 — 앱이 용어와 문맥을 이미 한 글로 묶었다). 다른 칸(`model` 등)은 버린다 → `{"text"}`. 본문 8 MiB |
+| `POST /v1/chat/completions` | `messages`(system·developer 는 이어 붙여 system, user·assistant), `temperature`, `max_tokens`·`max_completion_tokens`(없으면 1024) → OpenAI 꼴 답 하나(`finish_reason: stop`, `usage`). 출력 검사는 하지 않는다(앱이 한다). 빈 응답은 다음 칸으로. 본문 1 MiB |
+| `GET /v1/models` | 이름 하나 `relay`. 요청의 `model` 은 보지 않는다 — 어느 모델을 쓸지는 `relay.yaml` 이 정한다 |
+
+꺼진 칸은 건너뛰고 칸마다 그 칸의 시간 제한이다. 살아 있는 칸이 없으면 503 `no_upstream`, 모두 실패하면 전사는 502 `stt_failed`, 정리는 500 `internal` — 앱은 5xx 를 `Unavailable` 로 받아 자기 체인의 다음 칸으로 간다.
+
+### 본문 상한과 인증 순서
+
+인증 미들웨어가 본문을 읽기 전에 토큰을 본다. 라우터 전체의 본문 상한은 16 KiB(`MAX_SMALL_BODY_BYTES`)이고, 큰 본문을 받는 인증된 주소에만 그 주소의 상한을 건다: 세션 열기 1 MiB(gzip 이면 푼 크기도 1 MiB, 압축 폭탄은 413), 조각 2 MiB, 게이트웨이 전사 8 MiB·정리 1 MiB. 그래서 토큰이 없거나 틀린 요청은 큰 본문을 읽히지 못한다(D-71 B 리뷰의 「인증 전 큰 본문」을 처음부터 막음). 모르는 주소는 본문을 읽지 않고 404 다.
+
+### 로그
+
+요청마다 한 줄(`talkloft_relay::request`): 방법, 경로 틀(`/v1/pipeline/sessions/{id}/chunks/{n}` — 주소 글자 대신), 상태, 요청·응답 크기, 토큰 이름, 세션 ID(릴레이가 매기는 꼴일 때만), 조각 순번·수, 결과를 낸 업스트림 ID, 오류 분류, 걸린 시간. 세션마다 열기·끝 두 줄(`talkloft_relay::session`: 세션 ID·토큰 이름·살아 있는 칸 수·`warming`·조각 수·상태·걸린 시간). 성공한 `/healthz` 는 남기지 않는다. 표준 출력으로 내고 터미널일 때만 색을 쓴다. 내용 디버그 모드는 없다. 오류 응답의 `message` 도 요청의 내용을 되읊지 않는다(serde 문구 대신 종류와 자리만).
+
+카나리아 시험(`apps/relay/tests/log.rs`)이 사전 용어·치환 규칙·지시문·공통 지침·선택 텍스트·받아쓴 글·정리 결과·게이트웨이 본문에 카나리아를 실어 끝까지 돌리고, 모든 수준의 로그·오류 응답 본문·데이터 폴더의 모든 파일·임시 폴더(`TMPDIR`)에 없는지 본다. 로그와 DB 파일에 토큰 글자가 없는지도 본다.
+
+### 배포
+
+이미지 `talkloft-relay`(`apps/relay/Dockerfile`, 동기화 서버와 다른 이미지): 비루트 사용자(uid 10001), `/data` 볼륨(토큰 DB), `/config/relay.yaml`(이미지에는 예시가 들어 있고 compose 가 읽기 전용으로 덮는다), 루트 인증서(클라우드 업스트림의 https), 포트 8790, `HEALTHCHECK` 는 `talkloft-relay health`. compose 예시는 `apps/sync-server/compose.yaml` 의 서비스 `relay`(compose profile `relay`, 볼륨 `relay-data`)다. 외부 접속은 동기화 서버와 같다(Tailscale 권장, 공개는 리버스 프록시 + HTTPS). GPU 는 필요 없지만 오디오 길을 줄이려면 추론 서버와 같은 기계·망에 둔다.
+
+### 확인할 것 (작업 C)
+
+- 이름 주소 업스트림(compose 서비스 이름, `*.ts.net`)을 클라우드로 보는 것이 실제 배치에서 번거로운지. 번거로우면 「사람이 내 서버라고 적은 이름」(`own_server: true` 같은 키)을 새 결정으로 연다 — 지금 그 키를 두면 `allow_cloud` 의 뜻(사람이 고른 예외)이 흐려진다.
+- 게이트웨이 전사가 받는 WAV 꼴이 앱의 것(16 kHz 모노 16비트)뿐이라, 다른 OpenAI 호환 클라이언트(44.1 kHz, mp3)는 400 이다. 필요가 보이면 리샘플링을 더한다.

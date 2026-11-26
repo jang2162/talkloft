@@ -55,3 +55,11 @@ D-76 결정 5대로 `dev` 평가 대신 시험이 근거다.
 
 - 작업 B~F(D-76 「구현 나누기」). 특히 B 가 할 것: 설정 `language`, 합친 사전(팩 사전을 실제로 씀), `stt.language` 생략 = 팩 따름, 트레이스의 팩 판, `talkloft packs …` CLI(스키마 쓰기 포함).
 - 사람이 확인할 것: 없음(실제 앱 동작이 바뀌지 않았고, 바뀌지 않음은 시험이 본다).
+
+## 리뷰 반영과 rebase
+
+- 리뷰 판정 「병합」, 사소 2건을 반영했다.
+  1. 팩의 모르는 키 오류가 설정 파일 문구(「모르는 키다. 무시한다」)를 그대로 써, 거부된 팩에 「무시한다」가 떴다. 팩은 `UNKNOWN_KEY`(「모르는 키다. 팩은 모르는 키가 있으면 읽지 않는다 …」)로 바꾸고, `deny_unknown_fields` 가 내는 serde 의 영어 문구(`unknown field …, expected one of …`)도 같은 문구 + 「쓸 수 있는 키」로 바꿨다. 두 길이 한 문구로 나온다.
+  2. `tests/packs.rs` 의 needle `"error"` 가 아무 오류에나 맞았다. 리뷰가 짚은 모르는 키 시험 외에 같은 needle 셋(`status`·`suffixes` 의 모르는 값, 내장 스타일이 아닌 예시 키)도 그 오류에만 맞는 문구로 좁혔다.
+- 구분력: 모르는 키 시험의 입력을 다른 오류(`status: beta`)로 바꾸면 실패한다(옛 needle 이면 통과했을 경우). 경고 문구 바꾸기를 빼면, serde 문구 바꾸기를 빼면 각각 실패한다. 복구 뒤 `git status` 는 깨끗했다.
+- 로컬 `main`(`3371144`, D-72 B·D-73·D-74 B 등 30커밋) 위로 rebase 했다. 충돌은 없었다. rebase 한 트리에서 `cargo test --workspace --no-fail-fast` 는 통과 2064·실패 0·무시 57이고, 바이트 동일 시험(`korean_pack_assembly_is_byte_identical_to_phase1`)과 설계 템플릿·문서 예시 시험이 통과했다.

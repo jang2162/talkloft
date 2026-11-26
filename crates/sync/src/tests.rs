@@ -7,7 +7,6 @@ use std::task::{Context, Poll, Waker};
 use talkloft_store::{
     DeviceId, SensitiveText, SettingsRow, SettingsStore, SettingsTable, SettingsWrite, UnixMillis,
 };
-use talkloft_sync_proto::WrappedKey;
 
 use super::*;
 use crate::envelope::{OpenError, Opened, open, row_id, seal, seal_raw};
@@ -587,10 +586,13 @@ fn received_rows_keep_received_stamps() {
     assert_eq!(row.body, Some(SensitiveText::new(r#"{"to":"Kubernetes"}"#)));
 }
 
+/// 행 하나의 (바꾸기 전 본문, 바꾼 뒤 본문).
+type BodyChange = (Option<String>, Option<String>);
+
 /// 바꾸기 전·바꾼 뒤를 적어 두고, 호스트가 할 일처럼 같은 트랜잭션에 변경 기록을 남긴다.
 #[derive(Default)]
 struct Recording {
-    seen: Vec<(Scope, Vec<(Option<String>, Option<String>)>)>,
+    seen: Vec<(Scope, Vec<BodyChange>)>,
 }
 
 impl ApplyGate for Recording {

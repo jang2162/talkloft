@@ -33,15 +33,9 @@ impl AudioCodec {
         };
         let pcm = talkloft_opus::round_trip(&audio.pcm, kbps)
             .map_err(|e| EvalError::Pipeline(format!("오디오 코덱 {self}: {e}")))?;
-        let mut hasher = Sha256::new();
-        hasher.update(audio.sha256.as_bytes());
-        hasher.update(b"\n");
-        hasher.update(self.to_string().as_bytes());
-        hasher.update(b"\n");
-        hasher.update(talkloft_opus::ENCODER.as_bytes());
         Ok(EvalAudio {
             pcm: pcm.into(),
-            sha256: hex(&hasher.finalize()),
+            sha256: coded_hash(&audio.sha256, self, talkloft_opus::ENCODER),
         })
     }
 
@@ -55,6 +49,18 @@ impl AudioCodec {
             ),
         }
     }
+}
+
+/// 코덱을 거친 오디오의 해시: 원래 해시·코덱·인코더 판을 줄바꿈으로 이어 sha256 한다. 인코더 판이 들어야
+/// 인코더를 올렸을 때 옛 캐시(다른 STT 입력으로 만든 것)를 꺼내지 않는다.
+fn coded_hash(original: &str, codec: AudioCodec, encoder: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(original.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(codec.to_string().as_bytes());
+    hasher.update(b"\n");
+    hasher.update(encoder.as_bytes());
+    hex(&hasher.finalize())
 }
 
 impl fmt::Display for AudioCodec {
@@ -151,5 +157,24 @@ mod tests {
             .apply(&audio)
             .unwrap();
         assert_eq!(again.sha256, a.sha256);
+        assert_eq!(
+            a.sha256,
+            coded_hash(
+                &audio.sha256,
+                AudioCodec::Opus(Kbps::new(16).unwrap()),
+                talkloft_opus::ENCODER
+            )
+        );
+    }
+
+    /// 인코더 판을 올리면 같은 녹음·같은 코덱이라도 캐시 키가 갈린다(evaluation.md 「채점 도구」).
+    #[test]
+    fn encoder_version_splits_the_cache_hash() {
+        let codec = AudioCodec::Opus(Kbps::DEFAULT);
+        let original = "ab".repeat(32);
+        assert_ne!(
+            coded_hash(&original, codec, "opus-rs 0.1.42"),
+            coded_hash(&original, codec, "opus-rs 0.1.43")
+        );
     }
 }

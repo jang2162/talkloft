@@ -214,4 +214,38 @@ mod tests {
         // 민감 표시가 붙은 헤더 값은 `Debug` 로 찍어도 내용이 나오지 않는다(reqwest 요청 로그 경로).
         assert_eq!(format!("{value:?}"), "Sensitive");
     }
+
+    /// 이름 풀이를 끝내지 않는 resolver. reqwest 의 `connect_timeout` 은 이름 풀이를 포함한 연결 단계 전체를 감싸므로
+    /// (`connect.rs` 의 `with_timeout`), 이것으로 「연결이 응답 없이 걸림」을 네트워크 없이 결정적으로 만든다.
+    struct NeverResolves;
+
+    impl reqwest::dns::Resolve for NeverResolves {
+        fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    /// 연결 시간 제한은 reqwest 가 `is_connect` 와 `is_timeout` 을 함께 켜고, 설계는 그것을 `Connect`
+    /// (`Unavailable`, `connect failed`)로 둔다(D-55). `classify_transport` 의 두 분기를 뒤집으면 `Timeout` 이 되어 실패한다.
+    #[tokio::test]
+    async fn connect_timeout_is_classified_as_connect_not_timeout() {
+        // 프록시를 쓰지 않는다. 환경·시스템 프록시가 있으면 reqwest 는 이름 풀이 대신 프록시에 연결해 이 시험이 프록시의
+        // 상태를 재게 된다(`HTTP_PROXY=http://127.0.0.1:9` 면 연결 거부로 `is_timeout` 이 거짓이다).
+        let client = builder(false)
+            .no_proxy()
+            .connect_timeout(std::time::Duration::from_millis(50))
+            .dns_resolver(NeverResolves)
+            .build()
+            .unwrap();
+        // 바깥 시간 제한은 시험이 걸려 멈추지 않게 하는 안전판이다. 연결 시간 제한(50ms)이 먼저 끝나야 한다.
+        let error = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            client.get("http://never-resolves.invalid/").send(),
+        )
+        .await
+        .expect("connect_timeout did not fire")
+        .unwrap_err();
+        assert!(error.is_connect() && error.is_timeout(), "{error:?}");
+        assert_eq!(classify_transport(error), CallError::Connect);
+    }
 }

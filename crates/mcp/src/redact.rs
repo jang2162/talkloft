@@ -182,8 +182,10 @@ pub const GET_PROMPT: &[&str] = &[
     "layers[].profile",
 ];
 
-/// 다시 돌린 결과 한 줄(`results[]`)의 메타데이터. 입력·원래 최종·다시 돌린 텍스트·원본 응답은 가린다.
-const RESULTS: [&str; 19] = [
+/// 다시 돌린 결과 한 줄(`results[]`)의 메타데이터. 입력·원래 최종·다시 돌린 텍스트·원본 응답은 가린다. `--from stt` 의
+/// 다시 받아쓴 결과(`stt`)는 상태·제공자·모델·언어와 조각의 제공자·모델만 남기고 받아쓴 글(`text`·조각 `text`)과 원래 STT 원문
+/// (`original.raw_text`)은 가린다. 조각 수·용어 수 같은 수는 원래 남는다.
+const RESULTS: [&str; 25] = [
     "results[].trace_id",
     // 맥락 방식 발화를 어떻게 재현했나(`selected_text`·`not_stored`). 선택 텍스트 본문은 싣지 않는다.
     "results[].context",
@@ -204,6 +206,12 @@ const RESULTS: [&str; 19] = [
     "results[].replay.params.**",
     "results[].replay.guard.**",
     "results[].replay.tone_shift",
+    "results[].stt.status",
+    "results[].stt.provider",
+    "results[].stt.model",
+    "results[].stt.language",
+    "results[].stt.chunks[].provider",
+    "results[].stt.chunks[].model",
 ];
 
 /// `replay`·`compare_variants`(`replay`·`compare --json`). 변형의 지침·지시문 본문은 가린다.
@@ -349,6 +357,39 @@ mod tests {
         assert!(!is_allowed("llm.provider2", &["llm.provider"]));
         // 전체를 통과시키는 패턴은 없다.
         assert!(!is_allowed("anything", &["**"]));
+    }
+
+    /// `--from stt` 결과(`SttRerun::to_json`)의 메타데이터(상태·제공자·모델·언어, 조각의 제공자·모델)는 남고, 받아쓴 글과 원래 STT 원문은 가려진다.
+    #[test]
+    fn rerun_stt_keeps_metadata_and_hides_transcripts() {
+        let value = json!({ "results": [{
+            "trace_id": "01J",
+            "original": { "raw_text": "원래 받아쓴 말" },
+            "stt": {
+                "text": "다시 받아쓴 말",
+                "status": "complete",
+                "provider": "local",
+                "model": "whisper-large-v3-turbo",
+                "language": "ko",
+                "chunks": [{ "text": "다시 받아쓴", "provider": "local", "model": "m1", "start_ms": 0 }],
+                "vocabulary_len": 3,
+            },
+        }]});
+        for allowed in [experiment(), proposal()] {
+            let out = redact(&value, &allowed);
+            let stt = &out["results"][0]["stt"];
+            assert_eq!(stt["status"], "complete");
+            assert_eq!(stt["provider"], "local");
+            assert_eq!(stt["model"], "whisper-large-v3-turbo");
+            assert_eq!(stt["language"], "ko");
+            assert_eq!(stt["vocabulary_len"], 3);
+            assert_eq!(stt["chunks"][0]["start_ms"], 0);
+            assert_eq!(stt["chunks"][0]["provider"], "local");
+            assert_eq!(stt["chunks"][0]["model"], "m1");
+            assert_eq!(stt["text"]["redacted"], true);
+            assert_eq!(stt["chunks"][0]["text"]["redacted"], true);
+            assert_eq!(out["results"][0]["original"]["raw_text"]["redacted"], true);
+        }
     }
 
     #[test]

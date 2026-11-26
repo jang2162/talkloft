@@ -120,6 +120,18 @@ fn transcripts_dictionary_and_prompts_never_reach_logs_disk_or_error_bodies() {
         let mut unknown = serde_json::to_value(open_request(&bundle)).unwrap();
         unknown["bundle"]["value"]["SELECTEDCANARY"] = json!("SELECTEDCANARY");
         replies.push(client.post_json(path::SESSIONS, &unknown).await);
+        // serde 는 틀린 꼴의 글자 값을 문구에 되읊는다(`invalid type: string "…"`). 릴레이는 종류와 자리만 싣는다.
+        let mut mistyped = serde_json::to_value(open_request(&bundle)).unwrap();
+        mistyped["utterance"]["started_at_ms"] = json!("SELECTEDCANARY");
+        replies.push(client.post_json(path::SESSIONS, &mistyped).await);
+        replies.push(
+            client
+                .post_json(
+                    "/v1/chat/completions",
+                    &json!({ "messages": [], "max_tokens": "GATEWAYCHATCANARY" }),
+                )
+                .await,
+        );
         let session = client.open_ok(&bundle).await;
         replies.push(client.chunk(&session, 0, b"SPOKENCANARY not opus".to_vec()).await);
         replies.push(

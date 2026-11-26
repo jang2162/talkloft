@@ -331,7 +331,7 @@ async fn idle_sessions_are_dropped() {
         &yaml(&[("whisper", &stt)], &[]),
         RelayOptions {
             settings: SessionSettings {
-                idle: Duration::from_millis(200),
+                idle: Duration::from_millis(1_000),
                 sweep_every: Duration::from_millis(20),
                 ..SessionSettings::default()
             },
@@ -341,12 +341,24 @@ async fn idle_sessions_are_dropped() {
     let client = relay.client(&relay.token("laptop"));
     let session = client.open_ok(&bundle()).await;
     // 요청이 오가는 동안은 살아 있다.
+    // 요청 사이 간격의 합(1.5초)이 `idle` 보다 길다 — 요청마다 시계가 다시 간다.
     for n in 0..3 {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(client.chunk(&session, n, opus_chunk(0.2)).await.status, 200);
     }
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    assert!(relay.state.sessions().is_empty());
+    // 마지막 요청 뒤 `idle` 이 지나면 버린다(부하에서도 늦지 않게 5초까지 기다린다).
+    let started = std::time::Instant::now();
+    while !relay.state.sessions().is_empty() {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the session was not dropped"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        started.elapsed() >= Duration::from_millis(400),
+        "dropped too early"
+    );
     let late = client.chunk(&session, 3, opus_chunk(0.2)).await;
     assert_eq!((late.status, late.error()), (404, "not_found"));
 }

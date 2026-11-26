@@ -232,6 +232,11 @@ fn pull_returns_the_latest_envelope_per_row_in_sequence_order_by_page() {
         .collect();
     assert_eq!(got, [(2, "y1"), (3, "z1"), (4, "x2")]);
     assert!(!all.has_more);
+    // 서버의 마지막 순번을 싣는다(sync.md 「되감긴 서버」). 받을 것이 없는 풀에도, 다른 계정과 따로.
+    assert_eq!(all.last_seq, 4);
+    assert_eq!(db.pull(&a, 4, 10).unwrap().last_seq, 4);
+    let (other, _) = account(&db, "D2");
+    assert_eq!(db.pull(&other, 0, 10).unwrap().last_seq, 0);
 
     let first = db.pull(&a, 0, 2).unwrap();
     assert_eq!(first.rows.len(), 2);

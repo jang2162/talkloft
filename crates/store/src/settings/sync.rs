@@ -266,6 +266,13 @@ impl SettingsWrite<'_> {
         Ok(())
     }
 
+    /// 되감긴 서버(sync.md 「되감긴 서버」): 받은 순번을 0으로 되돌리고 서버와 맞춘 판(`sync_row`)을 모두 지운다. 연결과
+    /// 몫 켜짐은 그대로다. 다음 풀이 서버의 행을 처음부터 받고, 다음 푸시가 이 기기의 행을 모두 다시 올린다.
+    pub fn reset_sync_progress(&self, now: UnixMillis) -> Result<()> {
+        self.tx.execute("DELETE FROM sync_row", [])?;
+        self.set_pull_seq(0, now)
+    }
+
     pub fn sync_rows(&self) -> Result<Vec<SyncRowState>> {
         sync_rows(&self.tx)
     }

@@ -795,6 +795,7 @@ fn pull_stops_on_a_page_whose_sequence_does_not_increase() {
                         envelope: envelope("loop", "loop"),
                     }],
                     has_more: true,
+                    last_seq: req.since,
                 })
             }
         }),

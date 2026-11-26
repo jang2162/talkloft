@@ -442,10 +442,18 @@ impl Db {
             .collect::<Result<_, _>>()?;
         let has_more = rows.len() > limit as usize;
         rows.truncate(limit as usize);
+        drop(stmt);
+        // 같은 연결에서 읽어 위 행들과 어긋나지 않는다(쓰기는 연결 하나를 잠가 한 줄로 선다).
+        let last_seq: i64 = conn.query_row(
+            "SELECT last_seq FROM account WHERE id = ?1",
+            params![who.account_id],
+            |r| r.get(0),
+        )?;
         Ok(PullResponse {
             protocol: PROTOCOL_VERSION,
             rows,
             has_more,
+            last_seq: last_seq as Seq,
         })
     }
 

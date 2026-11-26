@@ -47,7 +47,7 @@ pub fn merge(
 }
 
 /// 사람이 보기에 같은 값인가(지워짐 여부·순서·본문). 판이 다른 같은 값은 「진 변경」으로 세지 않는다.
-fn same_content(a: &SettingsRow, b: &SettingsRow) -> bool {
+pub(crate) fn same_content(a: &SettingsRow, b: &SettingsRow) -> bool {
     a.deleted_at.is_some() == b.deleted_at.is_some() && a.position == b.position && a.body == b.body
 }
 

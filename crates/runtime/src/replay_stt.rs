@@ -21,9 +21,9 @@ use talkloft_core::{AudioChunk, SttChain, SttProvider, SttSettings};
 use talkloft_engine::models::ModelStore;
 use talkloft_engine::supervisor::EngineSupervisor;
 
-use crate::assembly::{Assembly, SttRoute};
 use crate::recent_audio::RecentAudio;
 use crate::secrets::Secrets;
+use talkloft_host::{Assembly, SttRoute};
 
 /// 이 기기 칸을 올리는 길. STT 경로의 이 기기 제공자 이름을 받는다.
 pub type LocalStt = Arc<dyn Fn(&str) -> Result<Arc<dyn SttProvider>, String> + Send + Sync>;

@@ -1,4 +1,6 @@
-use crate::handy::{is_microphone_access_denied, is_no_input_device_error, vad::VadError};
+use crate::handy::vad::VadError;
+#[cfg(feature = "capture")]
+use crate::handy::{is_microphone_access_denied, is_no_input_device_error};
 
 /// 녹음·VAD 실패. 메시지에는 장치 이름과 크기만 들어가고 오디오 샘플은 들어가지 않는다.
 #[derive(Debug, Clone, thiserror::Error)]
@@ -22,6 +24,7 @@ pub enum AudioError {
     Vad(#[from] VadError),
 }
 
+#[cfg(feature = "capture")]
 impl AudioError {
     /// 가져온 Handy 녹음기는 `Box<dyn Error>` 를 돌려준다. 분류는 Handy 의 문자열 판정을 그대로 쓴다.
     pub(crate) fn from_recorder(error: Box<dyn std::error::Error>) -> Self {
@@ -36,7 +39,7 @@ impl AudioError {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "capture"))]
 mod tests {
     use super::*;
 

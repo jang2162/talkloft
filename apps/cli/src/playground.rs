@@ -423,13 +423,13 @@ pub(crate) fn run_experiment(
         estimate.estimated_calls,
         estimate.max_calls
     );
-    let chains = AssemblyChains::new(talkloft_runtime::Secrets::system());
+    let chains = AssemblyChains::new(talkloft_runtime::secrets::system());
     // `--from stt` 만 STT 를 만든다. 엔진 워커는 이 실행 파일 자신이다(`talkloft eval` 과 같다). 이 기기 모델은
     // 데이터 폴더의 `models/` 에서 찾는다.
     let stt = (from == ReplayFrom::Stt).then(|| {
         AssemblySttReplay::new(
             &data_dir,
-            talkloft_runtime::Secrets::system(),
+            talkloft_runtime::secrets::system(),
             EngineSupervisor::with_options(SupervisorOptions {
                 gpu_allowed: true,
                 ..SupervisorOptions::default()

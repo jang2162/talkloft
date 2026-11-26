@@ -6,12 +6,19 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+# `capture`(기본 켜짐): cpal 로 마이크를 여는 녹음(`AudioCapture`·`RecordingSource`·장치 목록). 끄면 조각
+# 나누기(`ChunkSegmenter`)·리샘플링·VAD 만 남는다 — Android(`talkloft-ffi`)는 녹음을 Kotlin 이 하므로 끄고 쓴다
+# (D-72). `scripts/check-forbidden-deps.sh` 가 기본 기능 없이 cpal 이 따라오지 않는지 본다.
+[features]
+default = ["capture"]
+capture = ["dep:cpal", "dep:rtrb"]
+
 [dependencies]
+cpal = { workspace = true, optional = true }
+rtrb = { workspace = true, optional = true }
 talkloft-core.workspace = true
 talkloft-config.workspace = true
-cpal.workspace = true
 rubato.workspace = true
-rtrb.workspace = true
 rustfft.workspace = true
 earshot.workspace = true
 vad-rs.workspace = true

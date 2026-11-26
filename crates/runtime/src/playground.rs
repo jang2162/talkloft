@@ -26,12 +26,12 @@ use talkloft_store::{
     SettingsChangeSource, SettingsStore,
 };
 
-use crate::assembly::Assembly;
 use crate::secrets::Secrets;
 use crate::settings::{
     Edit, LoadedSettings, UndoPreview, WriteError, Written, read_checked, undo_preview,
     write_agent_apply,
 };
+use talkloft_host::Assembly;
 
 /// 데이터 폴더 안 실행 결과 폴더.
 pub const RUNS_DIR: &str = "playground/runs";

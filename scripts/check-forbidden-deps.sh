@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync 가 금지된 크레이트에 의존하지 않는지 본다
-# (구현 안내 규칙 1·2, D-21, D-71).
+# talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-host 와 기본 기능을 끈
+# talkloft-audio 가 금지된 크레이트에 의존하지 않는지 본다(구현 안내 규칙 1·2, D-21, D-71, D-72).
 #
 #   scripts/check-forbidden-deps.sh
 #
@@ -20,12 +20,13 @@ readonly CORE_FORBIDDEN=(
   transcribe-cpp transcribe-cpp-sys
   handy-keys enigo objc2 objc2-app-kit core-foundation windows keyring
   talkloft-audio talkloft-engine talkloft-llm talkloft-platform talkloft-runtime talkloft-eval talkloft-mcp
-  talkloft-sync talkloft-sync-proto
+  talkloft-sync talkloft-sync-proto talkloft-host
 )
 # platform 은 core 와 Tauri 를 모른다(메인 스레드 실행은 trait 으로 주입받는다).
 readonly PLATFORM_FORBIDDEN=(
   tauri tao wry
   talkloft-core talkloft-audio talkloft-engine talkloft-llm talkloft-runtime talkloft-eval talkloft-mcp
+  talkloft-host
 )
 
 # sync-proto 는 와이어 타입만 둔다: serde 밖의 talkloft 크레이트를 모른다(D-71 「크레이트 배치」).
@@ -39,18 +40,41 @@ readonly SYNC_FORBIDDEN=(
   talkloft-core talkloft-audio talkloft-engine talkloft-llm talkloft-platform talkloft-runtime talkloft-eval talkloft-mcp
 )
 
+# host 는 호스트 중립 조립이다: 녹음(cpal)·로컬 STT(transcribe-cpp)·OS 보안 저장소(keyring)·Tauri·파일 로그
+# appender·호스트 이름 읽기(gethostname, 기기 이름은 값으로 받는다)와 그것을 담은 위층 크레이트를 모른다(D-72 「크레이트 배치」). Android(talkloft-ffi)가 이 위에 선다.
+readonly HOST_FORBIDDEN=(
+  tauri tao wry
+  cpal transcribe-cpp transcribe-cpp-sys keyring tracing-appender gethostname
+  handy-keys enigo objc2 objc2-app-kit
+  talkloft-audio talkloft-engine talkloft-platform talkloft-runtime talkloft-eval talkloft-mcp
+)
+# audio 의 기본 기능(`capture`)을 끄면 cpal 이 없다: 조각 나누기·리샘플링·VAD 만 남는다(D-72).
+readonly AUDIO_NO_DEFAULT_FORBIDDEN=(
+  cpal
+)
+
 failed=0
 
+# check <패키지> <금지 크레이트>... — 기본 기능으로 본다.
+# check_args "<cargo tree 인자>" <패키지> <금지 크레이트>... — 기능을 바꿔 본다(예: --no-default-features).
 check() {
-  local package="$1"
-  shift
+  check_args "" "$@"
+}
+
+check_args() {
+  local args="$1"
+  local package="$2"
+  shift 2
+  local label="$package${args:+ $args}"
   local deps
-  deps="$(cargo tree -p "$package" -e normal,build --target all --prefix none --format '{p}' | awk '{print $1}' | sort -u)"
+  # shellcheck disable=SC2086 # args 는 빈 문자열이거나 cargo 인자 몇 개다
+  deps="$(cargo tree -p "$package" $args -e normal,build --target all --prefix none --format '{p}' | awk '{print $1}' | sort -u)"
   local name
   for name in "$@"; do
     if grep -qx -- "$name" <<<"$deps"; then
-      echo "error: $package 이 금지된 크레이트 $name 에 의존한다:" >&2
-      cargo tree -p "$package" -e normal,build --target all -i "$name" >&2 || true
+      echo "error: $label 이 금지된 크레이트 $name 에 의존한다:" >&2
+      # shellcheck disable=SC2086
+      cargo tree -p "$package" $args -e normal,build --target all -i "$name" >&2 || true
       failed=1
     fi
   done
@@ -60,8 +84,10 @@ check talkloft-core "${CORE_FORBIDDEN[@]}"
 check talkloft-platform "${PLATFORM_FORBIDDEN[@]}"
 check talkloft-sync-proto "${SYNC_PROTO_FORBIDDEN[@]}"
 check talkloft-sync "${SYNC_FORBIDDEN[@]}"
+check talkloft-host "${HOST_FORBIDDEN[@]}"
+check_args "--no-default-features" talkloft-audio "${AUDIO_NO_DEFAULT_FORBIDDEN[@]}"
 
 if [[ $failed -ne 0 ]]; then
   exit 1
 fi
-echo "ok: talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync 에 금지 의존 없음"
+echo "ok: talkloft-core·talkloft-platform·talkloft-sync-proto·talkloft-sync·talkloft-host·talkloft-audio(기본 기능 없음) 에 금지 의존 없음"

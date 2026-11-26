@@ -5136,6 +5136,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "talkloft-host"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "secrecy",
+ "serde_json",
+ "talkloft-config",
+ "talkloft-core",
+ "talkloft-llm",
+ "talkloft-store",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "wiremock",
+]
+
+[[package]]
 name = "talkloft-llm"
 version = "0.1.0"
 dependencies = [
@@ -5197,6 +5216,7 @@ dependencies = [
  "talkloft-config",
  "talkloft-core",
  "talkloft-engine",
+ "talkloft-host",
  "talkloft-llm",
  "talkloft-store",
  "tempfile",

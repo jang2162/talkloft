@@ -7,8 +7,7 @@ use std::path::PathBuf;
 
 use crate::device::DEVICE_ID_FILE;
 
-/// 기록 DB 파일 이름. 데이터 폴더 바로 아래에 둔다(storage.md 의 `data/talkloft.db`).
-pub const DB_FILE: &str = "talkloft.db";
+pub use talkloft_host::DB_FILE;
 
 /// 이 실행에서 쓸 폴더. 시험과 도구는 [`Paths::new`] 로 임시 폴더를 넣는다.
 #[derive(Debug, Clone, PartialEq, Eq)]

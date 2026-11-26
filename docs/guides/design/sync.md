@@ -12,7 +12,8 @@
 | `talkloft-sync-proto` | 와이어 타입(`Envelope`, 푸시·풀 요청과 응답, `WrappedKey`), `PROTOCOL_VERSION`, `MAX_ROWS_PER_REQUEST`. serde 만 쓴다 | A |
 | `talkloft-sync` | 동기화 키·하위 키·복구본(`key`), 봉투(`envelope`), 충돌 규칙(`merge`), 몫(`Scope`), 한 번의 동기화(`SyncClient`), 전송 trait(`Transport`)과 메모리 서버(`MemoryServer`) | A. HTTP 전송(reqwest)은 C |
 | `talkloft-store` | 설정 DB 2판: `updated_by`, 동기화 상태 표, 로컬 쓰기 시각 규칙, 받은 판 쓰기(`put_received`), 톰스톤까지 읽기(`rows`) | A |
-| `talkloft-runtime` | 언제 돌릴지, 보안 저장소의 키·토큰, 받은 값의 검증(`ApplyGate` 구현), 변경 기록 `sync` | C |
+| `talkloft-host` | OS 를 모르는 몫([D-72](../../adr/d-72-android-ffi-boundary.md)): 진입점 `sync_now`, 받은 값의 검증(`ApplyGate` 구현)과 쓰기 경로로 얹기·보류, 변경 기록 `sync`, 키·토큰을 `SecretStore` 로 읽기. 자리는 [저장소와 크레이트 구조](workspace.md) 「host 에 들어올 것」 | C |
+| `talkloft-runtime` | 언제 돌릴지(데스크톱 타이머), keyring 의 키·토큰 | C |
 | `apps/sync-server` | 아래 「서버 규칙」의 HTTP·SQLite 구현 | B |
 
 모델 릴레이(`talkloft-relay`, [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md))는 동기화 기기가 아니고 동기화 키를 받지 않는다. 통합 처리에 필요한 프로필·사전은 기기가 세션마다 설정 묶음으로 싣는다 — 동기화 서버와 릴레이 사이에는 연결이 없다.

@@ -46,6 +46,13 @@ pub fn startup_error(shell: State<'_, Shell>) -> Option<String> {
     })
 }
 
+/// 셸이 정한 화면 언어(D-70). 창은 처음 그리기 전에 이것을 읽고, 바뀌면 `UiLanguageChanged` 를 받는다.
+#[tauri::command]
+#[specta::specta]
+pub fn ui_language() -> crate::ui_language::Lang {
+    crate::ui_language::current()
+}
+
 /// 준비 상태. 설정 DB를 읽지 못해 받아쓰기를 시작하지 않았으면 할 일 「설정을 읽지 못함」 하나다.
 #[tauri::command]
 #[specta::specta]
@@ -101,12 +108,18 @@ pub async fn import_settings(
     let dialog = app.clone();
     let outcome = blocking(
         move || -> Result<Option<std::result::Result<_, ImportFailed>>> {
-            let picker = dialog.dialog().file().set_title("가져올 설정");
+            let picker = dialog
+                .dialog()
+                .file()
+                .set_title(crate::ui_language::Text::PickImport.get(crate::ui_language::current()));
             let picked = if folder {
                 picker.blocking_pick_folder().map(|p| vec![p])
             } else {
                 picker
-                    .add_filter("talkloft 설정", &["yaml", "md"])
+                    .add_filter(
+                        crate::ui_language::Text::FilterSettings.get(crate::ui_language::current()),
+                        &["yaml", "md"],
+                    )
                     .blocking_pick_files()
             };
             let Some(picked) = picked else {
@@ -861,7 +874,7 @@ pub async fn export_diagnostics(
         let Some(chosen) = app
             .dialog()
             .file()
-            .set_title("진단 정보 저장")
+            .set_title(crate::ui_language::Text::SaveDiagnostics.get(crate::ui_language::current()))
             .set_file_name(diagnostics::default_file_name(&jiff::Zoned::now()))
             .add_filter("zip", &["zip"])
             .blocking_save_file()

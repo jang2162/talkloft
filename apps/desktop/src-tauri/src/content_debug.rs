@@ -58,13 +58,14 @@ pub fn status(until: Option<Timestamp>, now: Timestamp, tz: &TimeZone) -> Conten
 }
 
 /// 켜져 있는 동안 트레이 메뉴 맨 위에 둘 문구. 꺼져 있으면 `None`(항목을 뺀다).
-pub fn tray_text(status: &ContentDebugStatus) -> Option<String> {
+pub fn tray_text(status: &ContentDebugStatus, lang: crate::ui_language::Lang) -> Option<String> {
+    use crate::ui_language::{Text, content_debug_until};
     if !status.active {
         return None;
     }
     Some(match &status.until_local {
-        Some(until) => format!("내용 디버그 모드 켜짐 ({until}까지)"),
-        None => "내용 디버그 모드 켜짐".to_owned(),
+        Some(until) => content_debug_until(until, lang),
+        None => Text::ContentDebugOn.get(lang).to_owned(),
     })
 }
 
@@ -120,15 +121,19 @@ mod tests {
         assert_eq!(before.until_local.as_deref(), Some("2026-10-14 15:00"));
         assert_eq!(before.key, "logging.content_debug_until");
         assert_eq!(
-            tray_text(&before).as_deref(),
+            tray_text(&before, crate::ui_language::Lang::Ko).as_deref(),
             Some("내용 디버그 모드 켜짐 (2026-10-14 15:00까지)")
+        );
+        assert_eq!(
+            tray_text(&before, crate::ui_language::Lang::En).as_deref(),
+            Some("Content debug mode on (until 2026-10-14 15:00)")
         );
 
         // 끝 시각이 되면 꺼지고 트레이 항목이 사라진다. 지난 값은 화면에 남는다.
         let after = status(Some(until), until, &seoul());
         assert!(!after.active);
         assert_eq!(after.until_local.as_deref(), Some("2026-10-14 15:00"));
-        assert_eq!(tray_text(&after), None);
+        assert_eq!(tray_text(&after, crate::ui_language::Lang::Ko), None);
     }
 
     #[test]
@@ -136,7 +141,7 @@ mod tests {
         let off = status(None, at("2026-10-14T05:00:00Z"), &seoul());
         assert!(!off.active);
         assert_eq!(off.until, None);
-        assert_eq!(tray_text(&off), None);
+        assert_eq!(tray_text(&off, crate::ui_language::Lang::Ko), None);
     }
 
     #[test]
@@ -144,7 +149,7 @@ mod tests {
         let status = current(None);
         assert!(status.unavailable);
         assert!(!status.active);
-        assert_eq!(tray_text(&status), None);
+        assert_eq!(tray_text(&status, crate::ui_language::Lang::Ko), None);
     }
 
     #[test]

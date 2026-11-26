@@ -1157,3 +1157,40 @@ fn a_batch_applies_all_or_nothing() {
     assert_eq!(error, EditError::NoProfile);
     assert!(copy == settings);
 }
+
+// --- 화면 언어 (D-70) -------------------------------------------------------------
+
+/// `ui.language` 는 `system`·`ko`·`en` 이고 내장 기본값은 `system` 이다. 새 DB 에는 저장하지 않는다(`system` 은 저장된
+/// 값이 없는 상태). 그 밖의 값은 키 경로가 붙은 오류다.
+#[test]
+fn ui_language_reads_three_values_and_rejects_others() {
+    use talkloft_config::config_file::UiLanguage;
+    let initial = initial_settings(Platform::MacOs);
+    assert!(!initial.config.contains_key("ui"));
+    assert_eq!(read(&initial).config.ui.language, UiLanguage::System);
+
+    for (value, expected) in [
+        ("system", UiLanguage::System),
+        ("ko", UiLanguage::Ko),
+        ("en", UiLanguage::En),
+    ] {
+        let mut settings = initial.clone();
+        settings
+            .config
+            .insert("ui".into(), json!({ "language": value }));
+        assert_eq!(read(&settings).config.ui.language, expected, "{value}");
+    }
+
+    let mut wrong = initial.clone();
+    wrong
+        .config
+        .insert("ui".into(), json!({ "language": "fr" }));
+    let errors = wrong.to_config_set(Platform::MacOs).unwrap_err();
+    assert!(
+        errors
+            .0
+            .iter()
+            .any(|d| d.severity == Severity::Error && d.path == KeyPath::parse("ui.language")),
+        "{errors:?}"
+    );
+}

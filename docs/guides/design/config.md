@@ -97,6 +97,9 @@ logging:                   # 로그 (D-24)
 updates:                   # 업데이트 확인 (D-25, 공개 배포 버전)
   auto_check: false        # 첫 실행 안내에서 사용자가 정함
 
+ui:                        # 데스크톱 앱 화면 (D-70)
+  language: system         # system | ko | en. system 이면 OS 선호 언어에서 ko·en 중 앞의 것, 둘 다 없으면 en
+
 models:                    # 모델 받기 (D-22)
   mirrors: []              # 선택. Hugging Face 실패 시 시도할 주소. 파일은 {mirror}/{repo}/{revision}/{filename}. sha256 검증은 같음
 

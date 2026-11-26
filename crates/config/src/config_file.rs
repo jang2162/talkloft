@@ -31,6 +31,9 @@ pub struct Config {
     pub stt: SttConfig,
     pub logging: LoggingConfig,
     pub updates: UpdatesConfig,
+    /// 데스크톱 앱의 화면 언어(D-70). 셸과 UI 만 읽는다 — 앱은 받아쓰기 흐름에 넘기기 전에 이 칸을 떼어 낸다
+    /// (`talkloft-runtime` 의 `LoadedSettings::check`).
+    pub ui: UiConfig,
     pub models: ModelsConfig,
     pub llm: LlmConfig,
     pub history: HistoryConfig,
@@ -55,6 +58,7 @@ impl Config {
             stt: SttConfig::default(),
             logging: LoggingConfig::default(),
             updates: UpdatesConfig::default(),
+            ui: UiConfig::default(),
             models: ModelsConfig::default(),
             llm: LlmConfig::default(),
             history: HistoryConfig::default(),
@@ -590,6 +594,36 @@ impl ReasoningEffort {
             Self::High => "high",
             Self::Xhigh => "xhigh",
             Self::Max => "max",
+        }
+    }
+}
+
+/// 데스크톱 앱 화면(D-70). 기기마다 OS 언어가 다를 수 있어 기기 설정이다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct UiConfig {
+    pub language: UiLanguage,
+}
+
+/// 화면 언어. `system` 은 OS 의 선호 언어에서 고른다(둘 다 없으면 영어, D-70 「언어 고르기」).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UiLanguage {
+    #[default]
+    System,
+    Ko,
+    En,
+}
+
+impl UiLanguage {
+    pub const ALL: [Self; 3] = [Self::System, Self::Ko, Self::En];
+
+    /// 설정에 쓰는 값.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Ko => "ko",
+            Self::En => "en",
         }
     }
 }

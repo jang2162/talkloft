@@ -201,8 +201,11 @@ pub async fn pick_stt_model_file(
         let Some(picked) = app
             .dialog()
             .file()
-            .set_title("STT 모델 파일 고르기")
-            .add_filter("GGUF 모델", &["gguf"])
+            .set_title(crate::ui_language::Text::PickSttModel.get(crate::ui_language::current()))
+            .add_filter(
+                crate::ui_language::Text::FilterGguf.get(crate::ui_language::current()),
+                &["gguf"],
+            )
             .blocking_pick_file()
         else {
             return Ok(None);
@@ -406,12 +409,18 @@ pub async fn prepare_settings_import(
     use tauri_plugin_dialog::DialogExt;
     let services = Arc::clone(services(&shell)?);
     let prepared = blocking(move || -> Result<Option<_>> {
-        let picker = app.dialog().file().set_title("가져올 설정");
+        let picker = app
+            .dialog()
+            .file()
+            .set_title(crate::ui_language::Text::PickImport.get(crate::ui_language::current()));
         let picked = if folder {
             picker.blocking_pick_folder().map(|p| vec![p])
         } else {
             picker
-                .add_filter("talkloft 설정", &["yaml", "md"])
+                .add_filter(
+                    crate::ui_language::Text::FilterSettings.get(crate::ui_language::current()),
+                    &["yaml", "md"],
+                )
                 .blocking_pick_files()
         };
         let Some(picked) = picked else {
@@ -554,7 +563,9 @@ pub async fn prepare_settings_export(
         let Some(folder) = app
             .dialog()
             .file()
-            .set_title("설정을 내보낼 폴더")
+            .set_title(
+                crate::ui_language::Text::PickExportFolder.get(crate::ui_language::current()),
+            )
             .blocking_pick_folder()
         else {
             return Ok(None);

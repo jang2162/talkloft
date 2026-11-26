@@ -48,7 +48,8 @@ impl SecureInputStatus {
     }
 
     /// Secure Input 이 이어지는 동안 사용자에게 영향이 있을 때만 한 줄을 낸다.
-    pub fn tray_warning(&self) -> Option<String> {
+    pub fn tray_warning(&self, lang: crate::ui_language::Lang) -> Option<String> {
+        use crate::ui_language::{secure_input_degraded, secure_input_on, secure_input_uncovered};
         if !self.sustained || !self.report.warning_active() {
             return None;
         }
@@ -61,17 +62,17 @@ impl SecureInputStatus {
         };
         let mut parts = Vec::new();
         if !self.report.uncovered.is_empty() {
-            parts.push(format!("{} 동작 안 함", names(&self.report.uncovered)));
+            parts.push(secure_input_uncovered(&names(&self.report.uncovered), lang));
         }
         if !self.report.degraded.is_empty() {
-            parts.push(format!("{} 좌우 구분 없음", names(&self.report.degraded)));
+            parts.push(secure_input_degraded(&names(&self.report.degraded), lang));
         }
         let holder = self
             .holder
             .as_ref()
             .map(|name| format!(" ({name})"))
             .unwrap_or_default();
-        Some(format!("Secure Input 켜짐{holder}: {}", parts.join(" · ")))
+        Some(secure_input_on(&holder, &parts.join(" · "), lang))
     }
 }
 
@@ -118,8 +119,8 @@ impl SecureInput {
         let _ = busy;
     }
 
-    pub fn tray_warning(&self) -> Option<String> {
-        lock(&self.status).tray_warning()
+    pub fn tray_warning(&self, lang: crate::ui_language::Lang) -> Option<String> {
+        lock(&self.status).tray_warning(lang)
     }
 }
 
@@ -534,12 +535,20 @@ mod tests {
         status.set_report(report(&[], &[], &[HotkeyAction::FixLast]));
 
         observe(&mut tracker, &mut status, true, s(0));
-        assert_eq!(status.tray_warning(), None, "켜진 순간");
+        assert_eq!(
+            status.tray_warning(crate::ui_language::Lang::Ko),
+            None,
+            "켜진 순간"
+        );
         observe(&mut tracker, &mut status, true, s(2));
-        assert_eq!(status.tray_warning(), None, "2초");
+        assert_eq!(
+            status.tray_warning(crate::ui_language::Lang::Ko),
+            None,
+            "2초"
+        );
         observe(&mut tracker, &mut status, true, s(3));
         assert_eq!(
-            status.tray_warning().as_deref(),
+            status.tray_warning(crate::ui_language::Lang::Ko).as_deref(),
             Some("Secure Input 켜짐 (Terminal): fix_last 동작 안 함")
         );
         // 켜진 채 다른 앱이 쥐면 이름이 따라 바뀐다.
@@ -551,11 +560,15 @@ mod tests {
             }),
         });
         assert_eq!(
-            status.tray_warning().as_deref(),
+            status.tray_warning(crate::ui_language::Lang::Ko).as_deref(),
             Some("Secure Input 켜짐 (1Password): fix_last 동작 안 함")
         );
         observe(&mut tracker, &mut status, false, s(4));
-        assert_eq!(status.tray_warning(), None, "꺼지면 바로 내린다");
+        assert_eq!(
+            status.tray_warning(crate::ui_language::Lang::Ko),
+            None,
+            "꺼지면 바로 내린다"
+        );
     }
 
     #[test]
@@ -567,9 +580,9 @@ mod tests {
         });
         // 수정 키 단독(기본 녹음 키)만 있거나 모두 그대로 덮였으면 알릴 것이 없다.
         status.set_report(FallbackReport::default());
-        assert_eq!(status.tray_warning(), None);
+        assert_eq!(status.tray_warning(crate::ui_language::Lang::Ko), None);
         status.set_report(report(&[HotkeyAction::PasteLast], &[], &[]));
-        assert_eq!(status.tray_warning(), None);
+        assert_eq!(status.tray_warning(crate::ui_language::Lang::Ko), None);
 
         status.set_report(report(
             &[HotkeyAction::PasteLast],
@@ -577,8 +590,15 @@ mod tests {
             &[HotkeyAction::FixLast, HotkeyAction::Cancel],
         ));
         assert_eq!(
-            status.tray_warning().as_deref(),
+            status.tray_warning(crate::ui_language::Lang::Ko).as_deref(),
             Some("Secure Input 켜짐: fix_last, cancel 동작 안 함 · profile:en 좌우 구분 없음")
+        );
+        // 화면 언어가 영어면 같은 줄을 영어로(D-70). 동작 이름은 설정 키 그대로다.
+        assert_eq!(
+            status.tray_warning(crate::ui_language::Lang::En).as_deref(),
+            Some(
+                "Secure Input on: fix_last, cancel not working · profile:en can't tell left from right"
+            )
         );
     }
 }

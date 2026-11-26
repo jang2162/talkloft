@@ -1183,11 +1183,17 @@ fn switching_content_debug_on_and_off_moves_the_tray_at_once() {
 
     let (_, on) = press(Some(1));
     assert!(on.active);
-    assert!(content_debug::tray_text(&on).is_some(), "트레이 맨 위 항목");
+    assert!(
+        content_debug::tray_text(&on, crate::ui_language::Lang::Ko).is_some(),
+        "트레이 맨 위 항목"
+    );
 
     let (now, off) = press(None);
     assert!(!off.active);
-    assert_eq!(content_debug::tray_text(&off), None);
+    assert_eq!(
+        content_debug::tray_text(&off, crate::ui_language::Lang::Ko),
+        None
+    );
     // 끄기가 저장한 값은 그 시각이다. 앱은 이 값을 지우지 않는다.
     let stored_until: Timestamp = config_at(&stored(&runtime), "logging.content_debug_until")
         .and_then(Value::as_str)
@@ -1574,6 +1580,57 @@ fn typing_speed_is_one_key_and_resets_to_the_default() {
     );
     assert_eq!(view.typing_cpm.origin, Origin::Default);
     assert_eq!(view.typing_cpm.value, 300);
+}
+
+// --- 홈의 화면 언어 (D-70 「언어 고르기」) -----------------------------------------------------
+
+/// `ko`·`en` 은 그 값을 쓰고 `system` 은 키를 지운다. 실행 중 화면 언어(`Runtime::ui`)도 함께 바뀌고, 받아쓰기 흐름의
+/// 구성(`assembly().config()`)에는 오지 않는다.
+#[test]
+fn ui_language_writes_one_key_and_system_clears_it() {
+    use talkloft_config::config_file::{UiConfig, UiLanguage};
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = stored(&runtime);
+    let first = view(&runtime);
+    assert_eq!(first.ui_language.value, "system");
+    assert_eq!(first.ui_language.origin, Origin::Default);
+
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::SetUiLanguage {
+            language: "en".into(),
+        },
+    ));
+    assert_eq!(
+        stored(&runtime),
+        with_key(&before, "ui.language", Some(json!("en")))
+    );
+    assert_eq!(view.ui_language.value, "en");
+    assert_eq!(view.ui_language.origin, Origin::Stored);
+    assert_eq!(runtime.ui().language, UiLanguage::En);
+    assert_eq!(runtime.assembly().config().config.ui, UiConfig::default());
+
+    assert_eq!(
+        rejected(edit(
+            &runtime,
+            ScreenEdit::SetUiLanguage {
+                language: "fr".into(),
+            },
+        )),
+        ["config: ui.language: 모르는 화면 언어 `fr`"]
+    );
+
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::SetUiLanguage {
+            language: "system".into(),
+        },
+    ));
+    assert_eq!(stored(&runtime), before, "시스템 언어 따르기: 키를 지운다");
+    assert_eq!(view.ui_language.value, "system");
+    assert_eq!(view.ui_language.origin, Origin::Default);
+    assert_eq!(runtime.ui().language, UiLanguage::System);
 }
 
 /// 저장은 했지만 실행 중 구성을 만들지 못했으면 그 이유가 경고 줄로 실린다(설정 화면과 첫 실행 안내가 같이 쓴다).

@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 use talkloft_config::config_file::LoggingConfig;
+use talkloft_config::config_file::UiConfig;
 use talkloft_config::settings::{
     Change, EditError, ImportFile, ImportMode, ImportOptions, Imported, Part, PartValue, Preview,
     Settings, import, initial_settings, preview,
@@ -126,18 +127,26 @@ impl std::error::Error for Unreadable {}
 #[derive(Debug, Clone)]
 pub struct LoadedSettings {
     pub settings: Settings,
+    /// 받아쓰기 흐름(`Assembly`)이 받는 설정. 화면 언어(`ui`)는 떼어 내 늘 기본값이다 — [`LoadedSettings::ui`].
     pub set: Arc<ConfigSet>,
+    /// 화면 언어(`ui.language`, D-70). 셸과 UI 만 읽는다.
+    pub ui: UiConfig,
     /// 경고(사전 중복, `stats.prices` 등). 쓰고 알린다.
     pub warnings: Vec<Diagnostic>,
 }
 
 impl LoadedSettings {
     /// 저장된 값을 읽어 검증한다. 읽지 못한 행이 있거나 검증에 실패하면 그 진단.
+    ///
+    /// 화면 언어는 검증까지만 함께 하고 `set` 에서 떼어 낸다(D-70 「화면 언어와 받아쓰기 결과 언어를 가른다」): 받아쓰기
+    /// 흐름에 넘기는 설정 구조체는 `ui.language` 를 바꿔도 같다.
     pub fn check(settings: Settings, platform: Platform) -> Result<Self, Diagnostics> {
-        let loaded = settings.to_config_set(platform)?;
+        let mut loaded = settings.to_config_set(platform)?;
+        let ui = std::mem::take(&mut loaded.value.config.ui);
         Ok(Self {
             settings,
             set: Arc::new(loaded.value),
+            ui,
             warnings: loaded.warnings,
         })
     }

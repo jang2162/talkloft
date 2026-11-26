@@ -206,6 +206,8 @@ pub struct ScreenView {
     pub speech: stt::SpeechView,
     /// `stats.typing_cpm`(분당 글자 수). 「통계」 탭이 보이고 고친다(stats-dashboard.md 「지표」).
     pub typing_cpm: NumberSetting,
+    /// `ui.language`(`system`·`ko`·`en`). 홈 「화면 언어」 칸이 보이고 고친다(D-70).
+    pub ui_language: TextSetting,
     /// 저장된 설정의 경고(몫·키 경로).
     pub warnings: Vec<String>,
 }
@@ -329,6 +331,11 @@ pub fn screen_view(loaded: &LoadedSettings) -> ScreenView {
         typing_cpm: NumberSetting {
             value: config.stats.typing_cpm,
             origin: origin(has("stats.typing_cpm")),
+        },
+        // `loaded.set` 에서는 떼어 냈다(받아쓰기 흐름에 가지 않는다). 화면 값은 `loaded.ui` 에서 읽는다.
+        ui_language: TextSetting {
+            value: loaded.ui.language.as_str().to_owned(),
+            origin: origin(has(UI_LANGUAGE_KEY)),
         },
         warnings: lines(&loaded.warnings),
     }
@@ -508,6 +515,10 @@ pub enum ScreenEdit {
     /// `stats.typing_cpm`(분당 글자 수, 1 이상).
     SetTypingCpm {
         cpm: u32,
+    },
+    /// 「화면 언어」(`ui.language`, D-70). `system` 은 키를 지운다 — 시스템 언어 따르기는 저장된 값이 없는 상태다.
+    SetUiLanguage {
+        language: String,
     },
 }
 
@@ -736,11 +747,24 @@ pub fn change_for(
                 set(TYPING_CPM_KEY, json!(cpm))
             }
         }
+        ScreenEdit::SetUiLanguage { language } => {
+            use talkloft_config::config_file::UiLanguage;
+            match UiLanguage::ALL.into_iter().find(|l| l.as_str() == language) {
+                Some(UiLanguage::System) => remove(UI_LANGUAGE_KEY),
+                Some(chosen) => set(UI_LANGUAGE_KEY, json!(chosen.as_str())),
+                None => {
+                    return refuse(UI_LANGUAGE_KEY, format!("모르는 화면 언어 `{language}`"));
+                }
+            }
+        }
     })
 }
 
 /// 「통계」 탭의 타이핑 속도 칸.
 const TYPING_CPM_KEY: &str = "stats.typing_cpm";
+
+/// 홈의 「화면 언어」 칸.
+const UI_LANGUAGE_KEY: &str = "ui.language";
 
 fn hotkey_path(action: HotkeyName) -> String {
     match action {

@@ -28,7 +28,7 @@
 | 2 | 의존은 위에서 아래로만. `talkloft-platform`은 core에 의존하지 않는다 | [D-21](../adr/d-21-workspace.md) |
 | 3 | 받아쓴 텍스트·선택 텍스트·프롬프트·LLM 응답은 `Sensitive<String>`으로 다루고, 로그에는 ID와 수치만 남긴다. 창 제목·클립보드·API 키·오디오는 어떤 로그에도 남기지 않는다 | [D-24](../adr/d-24-logging.md) |
 | 4 | 오디오는 디스크에 쓰지 않는다. 예외는 `keep_audio`(디버그)와 사용자가 켠 최근 오디오 보관뿐 | [D-10](../adr/d-10-storage-schema.md), [D-17](../adr/d-17-playground.md) |
-| 5 | API 키는 OS 보안 저장소에만 둔다. 설정(설정 DB와 가져오는 YAML)에는 `keychain:`·`env:` 참조만 허용하고 평문 키는 오류로 거부한다 | [D-09](../adr/d-09-config-schema.md), [D-27](../adr/d-27-settings-store.md) |
+| 5 | API 키는 OS 보안 저장소에만 둔다. 설정(설정 DB와 가져오는 YAML)에는 `keychain:`·`env:` 참조만 허용하고 평문 키는 오류로 거부한다. Android(2단계)는 Keystore AES 키로 감싼 앱 전용 파일(`noBackupFilesDir`)이 보안 저장소다 | [D-09](../adr/d-09-config-schema.md), [D-27](../adr/d-27-settings-store.md), [D-72](../adr/d-72-android-ffi-boundary.md) |
 | 6 | 설정의 원본은 앱의 설정 DB다. 사용자가 설정 화면·첫 실행 안내·YAML 가져오기·에이전트 제안 확인·플레이그라운드 저장으로 바꾼 것과, 사용자가 켠 동기화로 받은 다른 기기의 변경만 저장한다. 앱이 사용자 모르게 설정 값을 바꾸지 않는다(스키마 판 올리기는 값의 뜻을 바꾸지 않는다) | [D-27](../adr/d-27-settings-store.md), [D-17](../adr/d-17-playground.md), [D-69](../adr/d-69-desktop-playground.md), [D-71](../adr/d-71-self-hosted-sync.md) |
 | 7 | 받아쓴 텍스트는 녹음을 시작한 앱이 아직 앞에 있을 때만 붙여넣는다. 클립보드는 읽기 영수증을 받은 뒤, 아직 우리가 갖고 있을 때만 복원한다 | [D-11](../adr/d-11-text-insertion.md) |
 | 8 | 맥락으로 쓴 선택 텍스트는 덮어쓰지 않는다 | [D-20](../adr/d-20-selection-context.md) |

@@ -133,8 +133,8 @@ pub struct Host {
     settings_created: bool,
     /// 서버에 붙일 때 보내는 기기 이름(D-71 기기 목록). `device` 행의 이름과 같은 값이다.
     device_name: String,
-    /// 동기화를 하나씩 돌리는 잠금과 이번 실행의 동기화 기억([`crate::sync`]).
-    pub(crate) sync: crate::sync::SyncSlot,
+    /// 동기화 진입점([`crate::sync`]). 설정 DB 없이 떴으면 없다.
+    sync: Option<crate::sync::SyncDriver>,
     /// 실행 중 설정 바꾸기(쓰기, 다시 읽기)를 하나씩 한다. 겹치면 먼저 읽은 쪽이 나중에 바꿔 넣어 오래된 구성이 이길
     /// 수 있다(config.md 「다시 읽기는 한 번에 하나씩」).
     pub(crate) reload_lock: Mutex<()>,
@@ -184,6 +184,7 @@ impl Host {
                 (None, Some(settings), loaded, false)
             }
         };
+        let settings_db = db.is_some();
         let assembly = Assembly::build(Arc::clone(&loaded.set), &secrets)?;
         let ui = loaded.ui.clone();
         let report = StartupReport {
@@ -199,8 +200,16 @@ impl Host {
             fixed,
             settings_created,
             reload_lock: Mutex::new(()),
+            sync: settings_db.then(|| {
+                crate::sync::SyncDriver::new(
+                    data_dir.clone(),
+                    platform,
+                    secrets.clone(),
+                    device_id,
+                    device_name.clone(),
+                )
+            }),
             device_name,
-            sync: crate::sync::SyncSlot::default(),
             data_dir,
             platform,
             secrets,
@@ -395,9 +404,9 @@ impl Host {
         &self.device_name
     }
 
-    /// 설정 DB 로 떴는가(`SettingsSource::Database`).
-    pub fn has_settings_db(&self) -> bool {
-        self.settings.is_some()
+    /// 동기화 진입점. 설정 DB 없이 떴으면(`talkloft eval`) `None`.
+    pub fn sync(&self) -> Option<&crate::sync::SyncDriver> {
+        self.sync.as_ref()
     }
 
     pub fn trace_recorder(&self) -> &TraceRecorder {

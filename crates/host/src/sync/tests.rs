@@ -14,7 +14,7 @@ use talkloft_sync::{MemoryServer, OsRandom};
 use super::*;
 use crate::secrets::{MemorySecretStore, SecretStore};
 use crate::settings::Edit;
-use crate::{HostOptions, Secrets, SettingsSource};
+use crate::{Host, HostOptions, Secrets, SettingsSource};
 
 const ACCOUNT: &str = "01JACCOUNT0000000000000000";
 
@@ -47,7 +47,7 @@ fn options(root: &Path, name: &str, store: Arc<MemorySecretStore>) -> HostOption
 
 /// 초대·연결 코드로 붙은 것과 같은 상태로 만든다: 설정 DB 의 연결과 보안 저장소의 키·토큰.
 fn connect(d: &Device, key: &SyncKey) {
-    let mut store = d.host.sync_store().unwrap();
+    let mut store = d.host.sync().unwrap().sync_store().unwrap();
     talkloft_sync::connect(
         &mut store,
         "memory://",
@@ -56,11 +56,20 @@ fn connect(d: &Device, key: &SyncKey) {
         UnixMillis::now(),
     )
     .unwrap();
-    d.host.save_sync_secrets(key, "device-token").unwrap();
+    d.host
+        .sync()
+        .unwrap()
+        .save_sync_secrets(key, "device-token")
+        .unwrap();
 }
 
 async fn sync(d: &Device, server: &MemoryServer) -> SyncOutcome {
-    d.host.sync_now_with(&mut server.transport()).await.unwrap()
+    d.host
+        .sync()
+        .unwrap()
+        .sync_now_with(&mut server.transport())
+        .await
+        .unwrap()
 }
 
 fn set_key(path: &str, value: Value) -> Change {
@@ -130,7 +139,7 @@ async fn a_received_profile_pointing_at_a_provider_missing_here_is_held_until_it
     assert!(!message.contains("keychain:dg"), "{message}");
     assert!(!profile_ids(&b).contains(&"chat-remote".to_owned()));
     assert!(b.host.settings_changes(10).unwrap().is_empty());
-    let status = b.host.sync_status().unwrap();
+    let status = b.host.sync().unwrap().status().unwrap();
     let profiles = status
         .scopes
         .iter()
@@ -146,7 +155,7 @@ async fn a_received_profile_pointing_at_a_provider_missing_here_is_held_until_it
     assert!(applied.held.is_empty(), "{applied:?}");
     assert!(applied.changed_settings());
     assert!(profile_ids(&b).contains(&"chat-remote".to_owned()));
-    let status = b.host.sync_status().unwrap();
+    let status = b.host.sync().unwrap().status().unwrap();
     assert!(status.scopes.iter().all(|s| s.held.is_none()), "{status:?}");
 
     // 받은 값의 커밋은 다른 연결의 것이라 감시가 알아보고 실행 중 설정을 바꾼다.
@@ -227,7 +236,7 @@ async fn a_received_profile_with_a_key_this_app_does_not_know_is_held() {
     let (server, a, b) = two_devices();
     sync(&b, &server).await;
     // 더 새 판 앱이 더한 키를 흉내 낸다(이 판이 모르는 키). 그 판에서는 맞는 값이다.
-    let mut store = a.host.sync_store().unwrap();
+    let mut store = a.host.sync().unwrap().sync_store().unwrap();
     store
         .write(a.host.device_id(), |w| {
             w.put_profile("future", "V", r#"{"stt":{"next_gen_route":"x"}}"#)
@@ -247,22 +256,31 @@ async fn a_received_profile_with_a_key_this_app_does_not_know_is_held() {
 async fn status_reads_only_the_settings_db_and_flags_errors_that_need_attention() {
     let (server, a, _b) = two_devices();
     let fresh = device("C");
-    let status = fresh.host.sync_status().unwrap();
+    let status = fresh.host.sync().unwrap().status().unwrap();
     assert!(status.connection.is_none());
-    assert!(!fresh.host.sync_connected());
+    assert!(!fresh.host.sync().unwrap().connected());
     assert_eq!(
-        fresh.host.sync_now().await.unwrap_err(),
+        fresh.host.sync().unwrap().sync_now().await.unwrap_err(),
         SyncProblem::NotConnected
     );
-    assert!(fresh.host.sync_status().unwrap().last_error.is_none());
+    assert!(
+        fresh
+            .host
+            .sync()
+            .unwrap()
+            .status()
+            .unwrap()
+            .last_error
+            .is_none()
+    );
 
     a.host
         .write_settings(Edit::Screen(Change::AddTerm("Rust".into())))
         .unwrap();
-    assert!(a.host.sync_has_pending());
+    assert!(a.host.sync().unwrap().has_pending());
     sync(&a, &server).await;
-    assert!(!a.host.sync_has_pending());
-    let status = a.host.sync_status().unwrap();
+    assert!(!a.host.sync().unwrap().has_pending());
+    let status = a.host.sync().unwrap().status().unwrap();
     assert_eq!(status.pending, 0);
     assert!(status.last_synced_at.is_some());
     assert_eq!(status.scopes.len(), 3);
@@ -271,18 +289,30 @@ async fn status_reads_only_the_settings_db_and_flags_errors_that_need_attention(
     // 오프라인은 이어져도 하루가 지나기 전에는 할 일이 아니다.
     let mut offline = server.transport();
     offline.set_offline(true);
-    let error = a.host.sync_now_with(&mut offline).await.unwrap_err();
+    let error = a
+        .host
+        .sync()
+        .unwrap()
+        .sync_now_with(&mut offline)
+        .await
+        .unwrap_err();
     assert_eq!(error.kind(), "unreachable");
-    let status = a.host.sync_status().unwrap();
+    let status = a.host.sync().unwrap().status().unwrap();
     assert_eq!(status.last_error.as_ref().unwrap().kind, "unreachable");
     assert!(!status.needs_attention);
 
     // 해제된 기기(토큰 거절)는 바로 할 일이다. 다시 성공하면 풀린다.
-    let error = a.host.sync_now_with(&mut Refused).await.unwrap_err();
+    let error = a
+        .host
+        .sync()
+        .unwrap()
+        .sync_now_with(&mut Refused)
+        .await
+        .unwrap_err();
     assert_eq!(error, SyncProblem::Unauthorized);
-    assert!(a.host.sync_status().unwrap().needs_attention);
+    assert!(a.host.sync().unwrap().status().unwrap().needs_attention);
     sync(&a, &server).await;
-    let status = a.host.sync_status().unwrap();
+    let status = a.host.sync().unwrap().status().unwrap();
     assert!(status.last_error.is_none() && !status.needs_attention);
 }
 
@@ -301,12 +331,19 @@ impl Transport for Refused {
 async fn connecting_refuses_bad_links_and_public_http_before_any_request() {
     let d = device("A");
     assert_eq!(
-        d.host.sync_connect_invite("not a link").await.unwrap_err(),
+        d.host
+            .sync()
+            .unwrap()
+            .connect_invite("not a link")
+            .await
+            .unwrap_err(),
         SyncProblem::BadInvite
     );
     assert_eq!(
         d.host
-            .sync_connect_invite("http://8.8.8.8:1/invite/abc")
+            .sync()
+            .unwrap()
+            .connect_invite("http://8.8.8.8:1/invite/abc")
             .await
             .unwrap_err(),
         SyncProblem::ServerUrl(ServerUrlError::InsecureHttp)
@@ -317,17 +354,24 @@ async fn connecting_refuses_bad_links_and_public_http_before_any_request() {
         key: SyncKey::generate(&mut OsRandom).unwrap(),
     };
     assert_eq!(
-        d.host.sync_connect_code(&code.to_text()).await.unwrap_err(),
+        d.host
+            .sync()
+            .unwrap()
+            .connect_code(&code.to_text())
+            .await
+            .unwrap_err(),
         SyncProblem::ServerUrl(ServerUrlError::InsecureHttp)
     );
     assert!(matches!(
         d.host
-            .sync_connect_code("talkloft-sync:9?x")
+            .sync()
+            .unwrap()
+            .connect_code("talkloft-sync:9?x")
             .await
             .unwrap_err(),
         SyncProblem::BadLinkCode(LinkCodeError::NewerFormat { .. })
     ));
-    assert!(!d.host.sync_connected());
+    assert!(!d.host.sync().unwrap().connected());
     assert!(d.secrets.get(SYNC_KEY_SECRET).unwrap().is_none());
 }
 
@@ -339,8 +383,8 @@ async fn disconnect_clears_the_sync_state_and_secrets_but_keeps_local_values() {
         .unwrap();
     sync(&a, &server).await;
     // 서버(`memory://`)에는 HTTP 로 닿지 않는다 — 해제는 못 했어도 이 기기 쪽은 지운다.
-    assert!(!a.host.sync_disconnect().await.unwrap());
-    assert!(!a.host.sync_connected());
+    assert!(!a.host.sync().unwrap().disconnect().await.unwrap());
+    assert!(!a.host.sync().unwrap().connected());
     assert!(a.secrets.get(SYNC_KEY_SECRET).unwrap().is_none());
     assert!(a.secrets.get(SYNC_TOKEN_SECRET).unwrap().is_none());
     assert!(
@@ -368,8 +412,8 @@ fn the_stored_sync_key_round_trips_and_bad_text_is_missing() {
 fn sync_futures_can_run_on_a_multi_threaded_runtime() {
     fn send<T: Send>(_: &T) {}
     let d = device("A");
-    send(&d.host.sync_now());
-    send(&d.host.sync_first(FirstSync::Merge));
-    send(&d.host.sync_connect_invite("x"));
-    send(&d.host.sync_link_code());
+    send(&d.host.sync().unwrap().sync_now());
+    send(&d.host.sync().unwrap().first_sync(FirstSync::Merge));
+    send(&d.host.sync().unwrap().connect_invite("x"));
+    send(&d.host.sync().unwrap().link_code());
 }

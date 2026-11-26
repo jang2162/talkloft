@@ -15,6 +15,7 @@ mod proposal;
 mod settings;
 mod skill;
 mod stats;
+mod sync;
 mod traces;
 
 /// 한국어·영어 개발 용어가 섞인 발화를 받아쓰는 talkloft의 CLI.
@@ -45,6 +46,8 @@ enum Command {
     Diagnostics(diagnostics::DiagnosticsArgs),
     /// 설정 내보내기·가져오기·변경 기록·되돌리기 (D-27)
     Settings(settings::SettingsArgs),
+    /// 동기화 상태 보기·지금 동기화 (D-71, 연결은 앱의 「동기화」 화면)
+    Sync(sync::SyncArgs),
     /// 정리 프롬프트 보기·변경 제안·적용·이력·되돌리기·팩 (D-17)
     Prompt(playground::PromptArgs),
     /// 사용자 예시 추가 제안 (D-17, 적용은 `prompt apply`)
@@ -69,6 +72,7 @@ impl Command {
     fn data_dir(&self) -> Option<&Path> {
         match self {
             Command::Settings(args) => args.data_dir(),
+            Command::Sync(args) => args.data_dir(),
             Command::Diagnostics(args) => args.data_dir(),
             Command::Prompt(args) => args.data_dir(),
             Command::Replay(args) => args.data_dir(),
@@ -113,6 +117,7 @@ fn main() -> ExitCode {
         },
         Command::Diagnostics(args) => diagnostics::run(args),
         Command::Settings(args) => settings::run(args),
+        Command::Sync(args) => sync::run(args),
         Command::Prompt(args) => playground::run_prompt(args),
         Command::Replay(args) => playground::run_replay(args),
         Command::Compare(args) => playground::run_compare(args),

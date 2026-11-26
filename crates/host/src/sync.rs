@@ -3,12 +3,12 @@
 //!
 //! - [`SettingsGate`]: 받은 몫을 이 기기의 설정 검증으로 보고, 통과하면 같은 트랜잭션에 변경 기록(출처 `sync`, 바꾸기 전
 //!   값)을 남긴다. 통과하지 못하면 그 몫을 보류한다.
-//! - [`Host::sync_now`] 등: 보안 저장소에서 동기화 키·기기 토큰을 꺼내 한 번의 동기화를 돌리고, 연결·기기 관리를 한다.
+//! - [`SyncDriver`]([`Host::sync`](crate::Host::sync)) 의 `sync_now` 등: 보안 저장소에서 동기화 키·기기 토큰을 꺼내 한 번의 동기화를 돌리고, 연결·기기 관리를 한다.
 //!
 //! 언제 돌릴지(타이머)는 부르는 쪽이 정한다 — 데스크톱은 runtime·앱 셸, Android 는 백그라운드 작업 장치. 동기화는 설정
 //! DB 에 **따로 연 연결**로 쓴다(네트워크를 기다리는 동안 앱의 쓰기 경로를 막지 않는다). 그래서 받은 값의 커밋은 앱의
 //! `data_version` 감시가 다른 연결의 커밋으로 알아보고 실행 중 설정을 바꾼다. 부르는 쪽은 동기화 뒤 바로
-//! [`Host::poll_settings`] 를 불러 2초를 기다리지 않아도 된다.
+//! [`Host::poll_settings`](crate::Host::poll_settings) 를 불러 2초를 기다리지 않아도 된다.
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
@@ -33,7 +33,11 @@ use zeroize::Zeroizing;
 pub use talkloft_sync::{FirstSync, FirstSyncPreview, HoldReason, Scope};
 pub use talkloft_sync::{FirstSyncCounts, LINK_CODE_SCHEME};
 
-use crate::host::Host;
+use std::path::PathBuf;
+
+use talkloft_store::DeviceId;
+
+use crate::secrets::Secrets;
 use crate::settings::rows::settings_from_rows;
 use crate::settings::{LoadedSettings, before_json};
 
@@ -245,9 +249,6 @@ fn revert(after: &SettingsSnapshot, rows: &[ChangedRow]) -> SettingsSnapshot {
 /// 동기화·연결의 오류. 값(토큰·키·행 내용)은 싣지 않는다.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SyncProblem {
-    /// 설정 DB 없이 연 host(`talkloft eval`)다.
-    #[error("이 실행은 설정 DB 없이 떴다")]
-    NoDatabase,
     #[error("동기화 서버에 연결하지 않았다")]
     NotConnected,
     #[error("이미 동기화 서버에 연결했다. 먼저 연결을 끊는다")]
@@ -284,7 +285,6 @@ impl SyncProblem {
     /// 기계용 이름(`--json`, 화면 바인딩).
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::NoDatabase => "no_database",
             Self::NotConnected => "not_connected",
             Self::AlreadyConnected => "already_connected",
             Self::MissingSecret => "missing_secret",
@@ -472,9 +472,15 @@ pub(crate) struct SyncMemory {
     overwritten: BTreeMap<String, usize>,
 }
 
-/// [`Host`] 가 드는 동기화 상태.
-#[derive(Debug, Default)]
-pub(crate) struct SyncSlot {
+/// 동기화 진입점. [`Host`](crate::Host) 가 하나를 들고([`Host::sync`](crate::Host::sync)), CLI 처럼 받아쓰기 구성 없이 동기화만 하는 쪽은
+/// [`SyncDriver::new`] 로 직접 만든다(API 키를 읽거나 설정 DB 를 만들지 않는다).
+#[derive(Debug)]
+pub struct SyncDriver {
+    data_dir: PathBuf,
+    platform: Platform,
+    secrets: Secrets,
+    device_id: DeviceId,
+    device_name: String,
     /// 한 번의 동기화·연결 바꾸기를 하나씩 한다.
     run: tokio::sync::Mutex<()>,
     running: std::sync::atomic::AtomicBool,
@@ -493,34 +499,64 @@ impl Drop for Running<'_> {
     }
 }
 
-// ---- Host 의 진입점 ----
+// ---- 진입점 ----
 
-impl Host {
+impl SyncDriver {
+    /// 데이터 폴더의 설정 DB(앱이 이미 만든 것)와 보안 저장소로 동기화한다. 설정 DB 를 만들거나 판을 올리지 않는다 —
+    /// 없거나 판이 다르면 동기화가 [`SyncProblem::Store`] 로 끝난다.
+    pub fn new(
+        data_dir: impl Into<PathBuf>,
+        platform: Platform,
+        secrets: Secrets,
+        device_id: DeviceId,
+        device_name: impl Into<String>,
+    ) -> Self {
+        Self {
+            data_dir: data_dir.into(),
+            platform,
+            secrets,
+            device_id,
+            device_name: device_name.into(),
+            run: tokio::sync::Mutex::new(()),
+            running: std::sync::atomic::AtomicBool::new(false),
+            memory: Mutex::new(SyncMemory::default()),
+        }
+    }
+
+    fn platform(&self) -> Platform {
+        self.platform
+    }
+
+    fn secrets(&self) -> &Secrets {
+        &self.secrets
+    }
+
+    fn device_id(&self) -> DeviceId {
+        self.device_id
+    }
+
+    fn device_name(&self) -> &str {
+        &self.device_name
+    }
+
     async fn sync_lock(&self) -> Running<'_> {
-        let guard = self.sync.run.lock().await;
-        self.sync
-            .running
+        let guard = self.run.lock().await;
+        self.running
             .store(true, std::sync::atomic::Ordering::SeqCst);
         Running {
             _guard: guard,
-            flag: &self.sync.running,
+            flag: &self.running,
         }
     }
 
     fn sync_memory(&self) -> std::sync::MutexGuard<'_, SyncMemory> {
-        self.sync
-            .memory
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.memory.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// 동기화가 쓰는 설정 DB 연결. 앱의 쓰기 경로와 다른 연결이다(맨 위 설명).
     fn sync_store(&self) -> Result<SettingsStore, SyncProblem> {
-        if !self.has_settings_db() {
-            return Err(SyncProblem::NoDatabase);
-        }
         Ok(SettingsStore::open_existing(SettingsStore::path_in(
-            self.data_dir(),
+            &self.data_dir,
         ))?)
     }
 
@@ -588,7 +624,7 @@ impl Host {
 
     /// 한 번의 동기화(D-71 「언제 도는가」의 때마다 부르는 쪽이 부른다). 연결하지 않았으면 [`SyncProblem::NotConnected`]
     /// 이고 서버에 아무것도 보내지 않는다. 받은 값으로 설정이 바뀌었으면([`SyncOutcome::changed_settings`]) 부르는 쪽이
-    /// [`Host::poll_settings`] 로 실행 중 설정을 바꾼다.
+    /// [`Host::poll_settings`](crate::Host::poll_settings) 로 실행 중 설정을 바꾼다.
     pub async fn sync_now(&self) -> Result<SyncOutcome, SyncProblem> {
         let transport = self
             .sync_store()
@@ -597,7 +633,7 @@ impl Host {
             Ok(mut transport) => self.sync_now_with(&mut transport).await,
             Err(problem) => {
                 let result = Err(problem);
-                if self.sync_connected() {
+                if self.connected() {
                     self.remember(&result);
                 }
                 result
@@ -668,12 +704,12 @@ impl Host {
     }
 
     /// 지금 상태. 설정 DB 를 읽기만 하고 서버에 묻지 않는다.
-    pub fn sync_status(&self) -> Result<SyncStatus, SyncProblem> {
+    pub fn status(&self) -> Result<SyncStatus, SyncProblem> {
         let store = self.sync_store()?;
         let connection = store.sync_connection()?;
         let memory = self.sync_memory();
         let mut status = SyncStatus {
-            running: self.sync.running.load(std::sync::atomic::Ordering::SeqCst),
+            running: self.running.load(std::sync::atomic::Ordering::SeqCst),
             overwritten: memory.overwritten.clone(),
             last_error: memory.last_error.as_ref().map(|(p, since)| SyncErrorInfo {
                 kind: p.kind().to_owned(),
@@ -714,7 +750,7 @@ impl Host {
     }
 
     /// 올리지 못한 변경이 있는가(설정 DB 만 읽는다). 변경 5초 뒤의 동기화가 바뀐 것이 없으면 서버에 묻지 않게 쓴다.
-    pub fn sync_has_pending(&self) -> bool {
+    pub fn has_pending(&self) -> bool {
         self.sync_store()
             .ok()
             .and_then(|store| {
@@ -725,7 +761,7 @@ impl Host {
     }
 
     /// 동기화 서버에 연결했는가(설정 DB 만 읽는다). 타이머가 서버에 묻기 전에 본다.
-    pub fn sync_connected(&self) -> bool {
+    pub fn connected(&self) -> bool {
         self.sync_store()
             .ok()
             .and_then(|store| store.sync_connection().ok().flatten())
@@ -733,8 +769,8 @@ impl Host {
     }
 
     /// 초대 링크로 이 기기를 새 계정의 첫 기기로 붙인다(연결 흐름 ①). 동기화 키를 새로 만들고 키·토큰을 보안 저장소에
-    /// 둔다. 첫 동기화는 부르지 않는다 — 화면이 몫을 고른 뒤 [`Host::sync_first`] 를 부른다.
-    pub async fn sync_connect_invite(&self, link: &str) -> Result<SyncConnectionInfo, SyncProblem> {
+    /// 둔다. 첫 동기화는 부르지 않는다 — 화면이 몫을 고른 뒤 [`SyncDriver::first_sync`] 를 부른다.
+    pub async fn connect_invite(&self, link: &str) -> Result<SyncConnectionInfo, SyncProblem> {
         let _running = self.sync_lock().await;
         let (server, code) = parse_invite_link(link).ok_or(SyncProblem::BadInvite)?;
         let server = check_server_url(&server).map_err(SyncProblem::ServerUrl)?;
@@ -747,7 +783,7 @@ impl Host {
     }
 
     /// 다른 기기의 연결 코드(QR 과 같은 글자)로 이 기기를 그 계정에 붙인다. 동기화 키는 연결 코드의 것이다.
-    pub async fn sync_connect_code(&self, code: &str) -> Result<SyncConnectionInfo, SyncProblem> {
+    pub async fn connect_code(&self, code: &str) -> Result<SyncConnectionInfo, SyncProblem> {
         let _running = self.sync_lock().await;
         let link = LinkCode::parse(code).map_err(SyncProblem::BadLinkCode)?;
         let server = check_server_url(&link.server_url).map_err(SyncProblem::ServerUrl)?;
@@ -803,7 +839,7 @@ impl Host {
     }
 
     /// 첫 동기화 전에 두 방식이 바꿀 수를 센다(연결 흐름 ④ 앞). 서버의 행을 받기만 하고 쓰지 않는다.
-    pub async fn sync_preview_first(&self) -> Result<FirstSyncPreview, SyncProblem> {
+    pub async fn preview_first(&self) -> Result<FirstSyncPreview, SyncProblem> {
         let _running = self.sync_lock().await;
         let store = self.sync_store()?;
         let (mut transport, key, _) = self.connected_transport(&store)?;
@@ -814,7 +850,7 @@ impl Host {
     }
 
     /// 첫 동기화(연결 흐름 ④): 합치기 또는 서버 값으로 바꾸기.
-    pub async fn sync_first(&self, mode: FirstSync) -> Result<SyncOutcome, SyncProblem> {
+    pub async fn first_sync(&self, mode: FirstSync) -> Result<SyncOutcome, SyncProblem> {
         let _running = self.sync_lock().await;
         let result = self.sync_once(Some(mode)).await;
         self.remember(&result);
@@ -822,7 +858,7 @@ impl Host {
     }
 
     /// 몫 하나를 켜거나 끈다(설정 DB 만 쓴다). 꺼진 몫을 켜면 다음 동기화가 그 몫의 서버 행을 처음부터 받는다.
-    pub fn sync_set_scope(&self, scope: Scope, enabled: bool) -> Result<(), SyncProblem> {
+    pub fn set_scope(&self, scope: Scope, enabled: bool) -> Result<(), SyncProblem> {
         let mut store = self.sync_store()?;
         store.sync_connection()?.ok_or(SyncProblem::NotConnected)?;
         Ok(talkloft_sync::set_scope_enabled(
@@ -835,7 +871,7 @@ impl Host {
     }
 
     /// 「새 기기 연결」: 연결 토큰(10분, 한 번)을 받아 연결 코드를 만든다.
-    pub async fn sync_link_code(&self) -> Result<LinkCodeText, SyncProblem> {
+    pub async fn link_code(&self) -> Result<LinkCodeText, SyncProblem> {
         let store = self.sync_store()?;
         let (transport, key, connection) = self.connected_transport(&store)?;
         let result = transport
@@ -855,7 +891,7 @@ impl Host {
         })
     }
 
-    pub async fn sync_devices(&self) -> Result<Vec<SyncDevice>, SyncProblem> {
+    pub async fn devices(&self) -> Result<Vec<SyncDevice>, SyncProblem> {
         let store = self.sync_store()?;
         let (transport, _, _) = self.connected_transport(&store)?;
         let result = transport.devices().await.map_err(SyncProblem::from);
@@ -875,14 +911,14 @@ impl Host {
 
     /// 기기 하나를 해제한다(그 기기의 토큰이 무효가 된다). 해제는 서버 접근만 끊는다 — 그 기기가 가진 동기화 키와 로컬
     /// 값은 남는다(D-71 「대가」, 키 교체는 작업 F).
-    pub async fn sync_revoke(&self, device_id: &str) -> Result<(), SyncProblem> {
+    pub async fn revoke(&self, device_id: &str) -> Result<(), SyncProblem> {
         let store = self.sync_store()?;
         let (transport, _, _) = self.connected_transport(&store)?;
         Ok(transport.revoke_device(device_id).await?)
     }
 
     /// 복구 암호문구로 동기화 키를 감싼 사본을 서버에 둔다(연결 흐름 ③, 바꿀 때도 같다).
-    pub async fn sync_set_recovery(&self, passphrase: &SecretString) -> Result<(), SyncProblem> {
+    pub async fn set_recovery(&self, passphrase: &SecretString) -> Result<(), SyncProblem> {
         let store = self.sync_store()?;
         let (transport, key, connection) = self.connected_transport(&store)?;
         let wrapped = talkloft_sync::wrap_key(
@@ -900,7 +936,7 @@ impl Host {
 
     /// 「연결 끊기」: 서버에 이 기기의 해제를 한 번 청하고(닿지 않아도 이어 간다), 이 기기의 동기화 상태 표와 보안
     /// 저장소의 키·토큰을 지운다. 로컬 값은 남는다. 서버에서 해제됐으면 `true`.
-    pub async fn sync_disconnect(&self) -> Result<bool, SyncProblem> {
+    pub async fn disconnect(&self) -> Result<bool, SyncProblem> {
         let _running = self.sync_lock().await;
         let mut store = self.sync_store()?;
         let revoked = match self.connected_transport(&store) {

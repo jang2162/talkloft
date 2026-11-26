@@ -28,6 +28,7 @@ mod runtime;
 pub mod secrets;
 pub mod settings;
 pub mod stt;
+pub mod sync_schedule;
 
 #[cfg(test)]
 mod tests;
@@ -38,6 +39,8 @@ pub use runtime::{
     SettingsWriteError, SettingsWritten, StartupReport,
 };
 pub use secrets::{SecretError, Secrets};
+/// 동기화 구동(D-71 작업 C). 언제 돌릴지는 [`sync_schedule`].
+pub use talkloft_host::sync;
 pub use talkloft_host::{
     Assembly, AssemblyError, DEFAULT_REMOTE_STT_TIMEOUT, DEFAULT_STT_TIMEOUT, KeyProblem, SttRoute,
     WarmUpRunning,

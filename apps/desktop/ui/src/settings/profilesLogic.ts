@@ -162,7 +162,7 @@ export function deleteAnnouncement(name: string): string {
 }
 
 /** 복제 작은 창의 처음 이름(작성자 판단). */
-export function copyName(profile: Pick<ProfileView, "id" | "name">): string {
+export function copyName(profile: Pick<ProfileView, "id" | "name" | "name_is_default">): string {
   return `${profileName(profile)} 사본`;
 }
 

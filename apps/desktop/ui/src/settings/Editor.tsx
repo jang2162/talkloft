@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { commands, type EditSource, type HistoryDetail, ROUTES } from "../bindings";
 import { formatWhen, historyStatus, saveMessage, type Tone } from "../format";
+import { t } from "../i18n/index.ts";
 import { fromResult, hrefOf, type Load } from "./logic";
 import { Badge, Empty, ErrorState, Header, isMac, Loading } from "./shared";
 
@@ -33,13 +34,13 @@ export function Editor({ id, source }: { id: string; source: EditSource }) {
     });
   };
 
-  if (detail.state === "loading") return <Loading label="기록을 읽는 중이에요" />;
+  if (detail.state === "loading") return <Loading label={t().history.loading} />;
   if (detail.state === "error") return <ErrorState message={detail.message} onRetry={load} />;
   if (!detail.data) {
     return (
-      <Empty title="이 기록을 찾을 수 없어요">
-        <p>지워진 기록일 수 있어요.</p>
-        <a href={hrefOf(ROUTES.history)}>기록으로 돌아가기</a>
+      <Empty title={t().history.editor.notFound}>
+        <p>{t().history.editor.notFoundBody}</p>
+        <a href={hrefOf(ROUTES.history)}>{t().history.editor.back}</a>
       </Empty>
     );
   }
@@ -48,10 +49,10 @@ export function Editor({ id, source }: { id: string; source: EditSource }) {
   return (
     <section>
       <p className="crumb">
-        <a href={hrefOf(ROUTES.history)}>기록</a>
+        <a href={hrefOf(ROUTES.history)}>{t().history.editor.breadcrumb}</a>
       </p>
-      <Header title={source === "fix_last" ? "방금 결과 고치기" : "결과 고치기"}>
-        고친 결과는 수정 기록에 남아요. 이미 입력한 곳의 글은 바뀌지 않아요.
+      <Header title={source === "fix_last" ? t().history.editor.titleLast : t().history.editor.title}>
+        {t().history.editor.intro}
       </Header>
       <p className="history-meta">
         <time>{formatWhen(d.item.created_at_ms, Date.now())}</time>
@@ -61,11 +62,11 @@ export function Editor({ id, source }: { id: string; source: EditSource }) {
         {d.latency_ms != null && <span className="app">{d.latency_ms} ms</span>}
       </p>
       <label className="field">
-        <span>STT 원문</span>
+        <span>{t().history.editor.raw}</span>
         <textarea readOnly value={d.raw_text ?? ""} rows={3} />
       </label>
       <label className="field">
-        <span>내가 원한 결과</span>
+        <span>{t().history.editor.wanted}</span>
         <textarea
           autoFocus
           value={text}
@@ -84,7 +85,7 @@ export function Editor({ id, source }: { id: string; source: EditSource }) {
       </label>
       <div className="actions">
         <button type="button" disabled={saving} onClick={save}>
-          {saving ? "저장하는 중…" : "저장"}
+          {saving ? t().history.editor.saving : t().history.editor.save}
         </button>
         <span className="hint">{isMac ? "⌘" : "Ctrl"}+Enter</span>
       </div>

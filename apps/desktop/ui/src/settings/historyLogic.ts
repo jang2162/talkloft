@@ -1,6 +1,8 @@
 import { type HistoryFilter, type HistoryShowChoice, type KeyChoice, ROUTES } from "../bindings.ts";
 import type { Tone } from "../format.ts";
 import type { IconName } from "../iconPaths.ts";
+import { t } from "../i18n/index.ts";
+import { profileName } from "../i18n/profileName.ts";
 
 // 「기록」 화면의 순수 함수(storage.md 「수정을 어떻게 수집하나」, D-68 「기록」): 경로 필터, 드롭다운 값, 날짜 묶음, 상태
 // 칩, 빈 목록 문구. `historyLogic.test.ts` 가 시험한다.
@@ -107,17 +109,18 @@ export function historyFilter(search: string, show: HistoryShowChoice, app: KeyC
  * 않는다. 0 이거나 아직 못 읽었으면 수를 붙이지 않는다.
  */
 export function attentionChipLabel(count: number | null): string {
-  return count ? `주의 필요 ${count}` : "주의 필요";
+  return count ? t().history.attentionCount(count) : t().history.attention;
 }
 
 /** 빈 목록의 문구. 거르기 때문에 비었으면 그렇다고 말하고 「필터 지우기」를 둔다. */
 export function emptyText(filter: HistoryFilter): { title: string; body: string; canClear: boolean } {
+  const text = t().history.empty;
   const filtered = filter.search !== "" || filter.show !== "all" || filter.app.kind !== "any" || filter.profile.kind !== "any";
-  if (!filtered) return { title: "아직 기록이 없어요", body: "단축키를 누르고 말하면 여기에 남아요.", canClear: false };
+  if (!filtered) return { title: text.none, body: text.noneBody, canClear: false };
   if (filter.show === "attention" && filter.search === "" && filter.app.kind === "any" && filter.profile.kind === "any") {
-    return { title: "주의가 필요한 기록이 없어요", body: "최근 7일 동안 모두 제대로 입력했어요.", canClear: true };
+    return { title: text.attention, body: text.attentionBody, canClear: true };
   }
-  return { title: "맞는 기록이 없어요", body: "검색어나 필터를 바꿔 보세요.", canClear: true };
+  return { title: text.filtered, body: text.filteredBody, canClear: true };
 }
 
 /** 한 번에 읽는 줄 수. 더 오래된 것은 검색어·필터로 좁혀 찾는다(명령의 상한은 500). */
@@ -125,7 +128,7 @@ export const HISTORY_LIMIT = 200;
 
 /** 목록이 한도까지 찼을 때 목록 아래 한 줄. */
 export function limitText(count: number): string | null {
-  return count >= HISTORY_LIMIT ? `최근 ${HISTORY_LIMIT}개까지 보여요. 더 오래된 것은 검색어나 필터로 좁혀 찾으세요.` : null;
+  return count >= HISTORY_LIMIT ? t().history.limit(HISTORY_LIMIT) : null;
 }
 
 /** 앱 이벤트 하나(`bindings.ts` 의 `events.*`). */
@@ -181,18 +184,19 @@ export function dayGroups<T extends { created_at_ms: number | null }>(
       same.items.push(item);
       continue;
     }
-    groups.push({ key, title: ms == null ? "날짜 모름" : dayTitle(ms, now, yesterday.getTime()), items: [item] });
+    groups.push({ key, title: ms == null ? t().history.unknownDay : dayTitle(ms, now, yesterday.getTime()), items: [item] });
   }
   return groups;
 }
 
 function dayTitle(ms: number, now: number, yesterday: number): string {
   const at = new Date(ms);
-  const date = `${at.getMonth() + 1}월 ${at.getDate()}일`;
+  const when = t().errors.when;
+  const date = when.date(at.getMonth() + 1, at.getDate());
   const key = dayKey(ms);
-  if (key === dayKey(now)) return "오늘";
-  if (key === dayKey(yesterday)) return `어제 · ${date}`;
-  return at.getFullYear() === new Date(now).getFullYear() ? date : `${at.getFullYear()}년 ${date}`;
+  if (key === dayKey(now)) return t().history.today;
+  if (key === dayKey(yesterday)) return t().history.yesterday(date);
+  return at.getFullYear() === new Date(now).getFullYear() ? date : when.withYear(at.getFullYear(), date);
 }
 
 /** 줄의 시각 「14:52」. 시도 두 자리로 맞춰 열이 흔들리지 않게 한다. */
@@ -208,6 +212,7 @@ export type StatusChip = { tone: Tone; icon: IconName; text: string; attention: 
  * `attention` 은 「주의 필요」 셋(`clipboard_only`·`insert_unconfirmed`·`failed`)이라 줄 바탕에도 색이 든다.
  */
 export function statusChip(status: string, mac: boolean): StatusChip | null {
+  const text = t().history.chip;
   switch (status) {
     case "inserted":
       return null;
@@ -215,17 +220,17 @@ export function statusChip(status: string, mac: boolean): StatusChip | null {
       return {
         tone: "warn",
         icon: "clip",
-        text: `클립보드에만 남았어요 · ${mac ? "⌘V" : "Ctrl+V"} 로 넣으세요`,
+        text: text.clipboardOnly(mac ? "⌘V" : "Ctrl+V"),
         attention: true,
       };
     case "insert_unconfirmed":
-      return { tone: "warn", icon: "alert", text: "붙여넣었는지 확인하지 못했어요", attention: true };
+      return { tone: "warn", icon: "alert", text: text.insertUnconfirmed, attention: true };
     case "failed":
-      return { tone: "error", icon: "alert", text: "입력하지 못했어요", attention: true };
+      return { tone: "error", icon: "alert", text: text.failed, attention: true };
     case "cancelled":
-      return { tone: "info", icon: "x", text: "취소했어요", attention: false };
+      return { tone: "info", icon: "x", text: text.cancelled, attention: false };
     case "empty":
-      return { tone: "info", icon: "mic", text: "들린 말이 없었어요", attention: false };
+      return { tone: "info", icon: "mic", text: text.empty, attention: false };
     default:
       return { tone: "info", icon: "info", text: status, attention: false };
   }
@@ -252,10 +257,10 @@ export const PROFILE_DEFAULT_COLOR = "#7c5cff";
  */
 export function profileDot(
   profileId: string | null,
-  profiles: { id: string; name: string | null; color: string | null }[],
+  profiles: { id: string; name: string | null; name_is_default: boolean; color: string | null }[],
 ): { color: string | null; name: string } | null {
   if (profileId == null) return null;
   const profile = profiles.find((p) => p.id === profileId);
   if (!profile) return { color: null, name: profileId };
-  return { color: profile.color ?? PROFILE_DEFAULT_COLOR, name: profile.name ?? profile.id };
+  return { color: profile.color ?? PROFILE_DEFAULT_COLOR, name: profileName(profile) };
 }

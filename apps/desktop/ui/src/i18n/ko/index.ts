@@ -7,10 +7,13 @@ import { prefs } from "./settings/prefs.ts";
 import { transfer } from "./settings/transfer.ts";
 import { troubleshoot } from "./settings/troubleshoot.ts";
 import { dictionary } from "./settings/dictionary.ts";
+import { profileNames } from "./profileNames.ts";
+import { history } from "./settings/history.ts";
+import { stats } from "./settings/stats.ts";
 
 // 원본 사전(한국어). 영역마다 파일 하나다(`settings/*.ts`, 뒤 작업이 `pill.ts`·`preview.ts`·`notice.ts` 를 더한다).
 // `Messages` 는 이 꼴에서 만든 타입이라 `en/` 에 키가 빠지거나 함수 인자가 다르면 `tsc` 가 막는다.
 
-export const ko = { common, dictionary, errors, frame, home, keys, prefs, transfer, troubleshoot };
+export const ko = { common, dictionary, errors, frame, history, home, keys, prefs, profileNames, stats, transfer, troubleshoot };
 
 export type Messages = typeof ko;

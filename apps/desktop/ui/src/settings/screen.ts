@@ -29,6 +29,7 @@ import type {
 } from "../bindings.ts";
 import { commandErrorText, keyLabel, type Tone } from "../format.ts";
 import { lookup, t } from "../i18n/index.ts";
+import { profileName } from "../i18n/profileName.ts";
 
 // 설정 화면(config.md 「1단계 설정 화면」·「설정 화면: 정리 방식(LLM)」)의 상태 → 문구. `screen.test.ts` 가 시험한다.
 
@@ -374,10 +375,9 @@ export function keyCheckText(check: KeyCheck): { text: string; tone: Tone } {
 /** 목록 위에 적는 한 줄(config.md: 순서는 앱 매칭에서 처음 맞는 것을 고르는 순서다). */
 export const PROFILE_ORDER_TEXT = "앱 매칭은 위에서부터 처음 맞는 프로필을 써요.";
 
-/** 녹음 알약에 보일 이름. `name` 이 없으면 `id`. */
-export function profileName(profile: Pick<ProfileView, "id" | "name">): string {
-  return profile.name ?? profile.id;
-}
+/** 화면에 보일 프로필 이름. 기본 이름 그대로면 화면 언어로, `name` 이 없으면 `id`(`i18n/profileName.ts`). */
+export { profileName };
+
 
 /** 프로필 정리 방식 다섯(D-49). 체인 셋의 말은 「정리 방식」 칸과 같다. */
 export const PROFILE_LLM_METHODS: { value: ProfileLlmMethod; label: string }[] = [
@@ -468,7 +468,9 @@ export function hotkeyOverrideText(override: HotkeyOverrideView, mac: boolean): 
 }
 
 /** 지우기 확인 문구. 기본 프로필이면 D-49 의 문장을 더한다. */
-export function deleteConfirmText(profile: Pick<ProfileView, "id" | "name" | "is_default" | "hotkey_override">): string {
+export function deleteConfirmText(
+  profile: Pick<ProfileView, "id" | "name" | "name_is_default" | "is_default" | "hotkey_override">,
+): string {
   const lines = [`「${profileName(profile)}」 프로필을 지울까요?`];
   if (profile.is_default) lines.push("기본 프로필이 없어지면 맞는 프로필이 없는 앱은 기본 설정으로 받아써요.");
   if (profile.hotkey_override) lines.push("이 기기의 전용 단축키 덮어쓰기는 남아요(설정 검증이 경고해요).");

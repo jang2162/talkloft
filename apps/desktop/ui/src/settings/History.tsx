@@ -17,11 +17,13 @@ import {
   profileDot,
   statusChip,
 } from "./historyLogic";
+import { t } from "../i18n/index.ts";
+import { profileName } from "../i18n/profileName.ts";
 import { editRoute, fromResult, hrefOf, type Load } from "./logic";
 import { Empty, ErrorState, isMac, Loading } from "./shared";
 import { Group, Icon, Split } from "./ui";
 
-type ProfileInfo = { id: string; name: string | null; color: string | null };
+type ProfileInfo = { id: string; name: string | null; name_is_default: boolean; color: string | null };
 
 /** 검색어를 멈추고 이만큼 지나면 찾는다(글자마다 기록 DB 를 훑지 않게). */
 const SEARCH_DELAY_MS = 200;
@@ -94,23 +96,23 @@ export function History({
 
   // 목록을 읽을 때마다 다시 그리므로 그때의 시각이면 충분하다(묶음 제목·주의 바탕색).
   const now = Date.now();
-  const appLabelOf = (v: string | null) => (v == null ? "앱 없음" : (appLabel(v, appNames) ?? v));
+  const appLabelOf = (v: string | null) => (v == null ? t().history.noApp : (appLabel(v, appNames) ?? v));
   const profileLabelOf = (v: string | null) => {
-    if (v == null) return "프로필 없음";
+    if (v == null) return t().history.noProfile;
     const p = profiles.find((x) => x.id === v);
-    return p?.name ?? v;
+    return p ? profileName(p) : v;
   };
 
   return (
     <section className="history-screen">
       <div className="page-head">
-        <h1>기록</h1>
+        <h1>{t().history.title}</h1>
         <label className="search-field">
           <Icon name="search" />
           <input
             type="search"
-            aria-label="받아쓴 내용 찾기"
-            placeholder="받아쓴 내용 찾기"
+            aria-label={t().history.search}
+            placeholder={t().history.search}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -119,21 +121,21 @@ export function History({
           />
         </label>
       </div>
-      <div className="history-filters" role="group" aria-label="거르기">
+      <div className="history-filters" role="group" aria-label={t().history.filters}>
         <Split
-          label="보기"
+          label={t().history.show}
           value={show}
           onChange={setShow}
           options={[
-            { value: "all", label: "전체" },
+            { value: "all", label: t().history.all },
             { value: "attention", label: attentionChipLabel(attention) },
-            { value: "corrected", label: "고친 것" },
+            { value: "corrected", label: t().history.corrected },
           ]}
         />
-        <KeySelect label="앱" anyLabel="모든 앱" keys={keys.apps} value={app} onChange={setApp} labelOf={appLabelOf} />
+        <KeySelect label={t().history.app} anyLabel={t().history.anyApp} keys={keys.apps} value={app} onChange={setApp} labelOf={appLabelOf} />
         <KeySelect
-          label="프로필"
-          anyLabel="모든 프로필"
+          label={t().history.profile}
+          anyLabel={t().history.anyProfile}
           keys={keys.profiles}
           value={profile}
           onChange={setProfile}
@@ -141,7 +143,7 @@ export function History({
         />
       </div>
 
-      {items.state === "loading" && <Loading label="기록을 읽는 중이에요" />}
+      {items.state === "loading" && <Loading label={t().history.loading} />}
       {items.state === "error" && <ErrorState message={items.message} onRetry={load} />}
       {items.state === "ready" && items.data.length === 0 && <EmptyList query={query} onClear={clear} />}
       {items.state === "ready" && items.data.length > 0 && (
@@ -196,7 +198,7 @@ function EmptyList({ query, onClear }: { query: ReturnType<typeof historyFilter>
       <p>{text.body}</p>
       {text.canClear && (
         <button type="button" className="secondary" onClick={onClear}>
-          필터 지우기
+          {t().history.clearFilters}
         </button>
       )}
     </Empty>
@@ -228,6 +230,7 @@ function Row({
   }, [copied]);
   // 받아쓴 내용은 웹뷰 클립보드 API 로 올리지 않는다 — 클립보드 관리자가 기록하지 않게 하는 표시를 달 수 없다. 앱이
   // 기록 DB 에서 읽어 표시와 함께 올린다(`copy_history_result`, text-insertion.md 「클립보드 기록 제외」).
+  const copyLabel = copied === "ok" ? t().history.copied : copied === "failed" ? t().history.copyFailed : t().history.copy;
   const copy = () => {
     void commands.copyHistoryResult(item.id).then((r) => setCopied(r.status === "ok" ? "ok" : "failed"));
   };
@@ -240,7 +243,7 @@ function Row({
           {at == null ? "" : clockText(at)}
         </time>
         <span className="history-body">
-          <span className={item.text ? "history-text" : "history-text none"}>{item.text ?? "받아쓴 내용이 없어요"}</span>
+          <span className={item.text ? "history-text" : "history-text none"}>{item.text ?? t().history.noText}</span>
           <span className="history-meta">
             {chip && (
               <span className={`chip tone-${chip.tone}`}>
@@ -250,14 +253,14 @@ function Row({
             )}
             {dot && (
               <span className="history-dot" style={dot.color ? { background: dot.color } : undefined} title={dot.name}>
-                <span className="visually-hidden">프로필 {dot.name}</span>
+                <span className="visually-hidden">{t().history.profileDot(dot.name)}</span>
               </span>
             )}
             {appName && <span>{appName}</span>}
             {item.corrected && (
               <span className="history-corrected">
                 <Icon name="pen" />
-                고침
+                {t().history.correctedBadge}
               </span>
             )}
           </span>
@@ -268,19 +271,19 @@ function Row({
           <button
             type="button"
             className="icon-button"
-            aria-label={copied === "ok" ? "복사했어요" : copied === "failed" ? "복사하지 못했어요" : "복사"}
-            title={copied === "ok" ? "복사했어요" : copied === "failed" ? "복사하지 못했어요" : "복사"}
+            aria-label={copyLabel}
+            title={copyLabel}
             onClick={copy}
           >
             <Icon name={copied === "ok" ? "check" : copied === "failed" ? "alert" : "copy"} />
           </button>
         )}
-        <a className="icon-button" href={edit} aria-label="고치기" title="고치기">
+        <a className="icon-button" href={edit} aria-label={t().history.edit} title={t().history.edit}>
           <Icon name="pen" />
         </a>
       </span>
       <span className="visually-hidden" role="status">
-        {copied === "ok" ? "복사했어요" : copied === "failed" ? "복사하지 못했어요" : ""}
+        {copied === "ok" ? t().history.copied : copied === "failed" ? t().history.copyFailed : ""}
       </span>
     </li>
   );

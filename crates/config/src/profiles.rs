@@ -9,6 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::apps::AppSet;
 use crate::config_file::SttMode;
 use crate::hotkey::HotkeyBinding;
+use crate::pipeline::ProfilePipeline;
 use crate::redact::{RedactedList, RedactedOption};
 use crate::version::CURRENT_VERSION;
 
@@ -66,6 +67,9 @@ pub struct Profile {
     pub context: ProfileContext,
     #[serde(default)]
     pub output: Output,
+    /// 처리 방식(D-74). 생략하면 기기 `pipeline.mode`.
+    #[serde(default, skip_serializing_if = "ProfilePipeline::is_empty")]
+    pub pipeline: ProfilePipeline,
 }
 
 impl Profile {

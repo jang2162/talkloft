@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::apps::AppSet;
 use crate::diagnostic::KeyPath;
 use crate::hotkey::{HotkeyAction, HotkeyBinding, HotkeyMode, HotkeyOrigin, RegisteredHotkey};
+use crate::pipeline::PipelineConfig;
 use crate::platform::Platform;
 use crate::redact::RedactedOption;
 use crate::secret::SecretRef;
@@ -39,6 +40,8 @@ pub struct Config {
     pub history: HistoryConfig,
     pub context: GlobalContextConfig,
     pub stats: StatsConfig,
+    /// 통합 처리(D-74). 기기 설정 몫이라 동기화하지 않는다.
+    pub pipeline: PipelineConfig,
 }
 
 impl Default for Config {
@@ -71,6 +74,7 @@ impl Config {
             history: HistoryConfig::default(),
             context: GlobalContextConfig::default(),
             stats: StatsConfig::default(),
+            pipeline: PipelineConfig::default(),
         }
     }
 }

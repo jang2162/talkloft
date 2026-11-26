@@ -1484,3 +1484,150 @@ fn android_keeps_the_rules_that_are_not_about_local_stt_or_hotkeys() {
         "{errors:#?}"
     );
 }
+
+// --- 통합 처리 (D-74) ------------------------------------------------------------
+
+fn pipeline_config(body: &str) -> String {
+    format!("version: 1\npipeline:\n{body}")
+}
+
+const HOME_RELAY: &str = "  relays:\n    home:\n      base_url: http://100.64.0.10:8790\n      token: keychain:relay-home\n";
+
+#[test]
+fn integrated_mode_needs_a_relay() {
+    let errs = errors(&sources(
+        &pipeline_config(&format!("  mode: integrated\n{HOME_RELAY}")),
+        MINIMAL,
+    ));
+    find(&errs, "config.yaml", "pipeline.mode", Severity::Error);
+}
+
+#[test]
+fn pipeline_relay_must_name_a_defined_relay() {
+    let errs = errors(&sources(
+        &pipeline_config(&format!("  relay: other\n{HOME_RELAY}")),
+        MINIMAL,
+    ));
+    find(&errs, "config.yaml", "pipeline.relay", Severity::Error);
+}
+
+#[test]
+fn integrated_mode_with_a_defined_relay_loads() {
+    let loaded = load(&sources(
+        &pipeline_config(&format!(
+            "  mode: integrated\n  relay: home\n{HOME_RELAY}      timeout_ms: 5000\n      opus_kbps: 24\n"
+        )),
+        MINIMAL,
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(loaded.warnings, []);
+    let pipeline = &loaded.value.config.pipeline;
+    let (id, relay) = pipeline.integrated_relay(None).unwrap();
+    assert_eq!(id, "home");
+    assert_eq!(relay.timeout_ms(), 5000);
+    assert_eq!(relay.finish_timeout_ms(), 30_000);
+}
+
+#[test]
+fn relay_token_must_be_a_keychain_reference() {
+    let errs = errors(&sources(
+        &pipeline_config(
+            "  relays:\n    home:\n      base_url: https://relay.home.ts.net\n      token: env:RELAY_TOKEN\n",
+        ),
+        MINIMAL,
+    ));
+    find(
+        &errs,
+        "config.yaml",
+        "pipeline.relays.home.token",
+        Severity::Error,
+    );
+}
+
+#[test]
+fn relay_plaintext_token_is_refused_without_echoing_it() {
+    const TOKEN: &str = "AbCdEf0123456789_-plain";
+    let diagnostics = load(&sources(
+        &pipeline_config(&format!(
+            "  relays:\n    home:\n      base_url: https://relay.home.ts.net\n      token: {TOKEN}\n"
+        )),
+        MINIMAL,
+    ))
+    .unwrap_err();
+    let text = diagnostics.to_string();
+    assert!(!text.contains(TOKEN), "{text}");
+    assert!(diagnostics.errors().next().is_some());
+}
+
+#[test]
+fn plain_http_relay_is_refused_outside_loopback_and_private_networks() {
+    let errs = errors(&sources(
+        &pipeline_config(
+            "  relays:\n    home:\n      base_url: http://relay.example.com\n      token: keychain:relay-home\n",
+        ),
+        MINIMAL,
+    ));
+    find(
+        &errs,
+        "config.yaml",
+        "pipeline.relays.home.base_url",
+        Severity::Error,
+    );
+}
+
+#[test]
+fn relay_timeouts_and_bitrate_are_range_checked() {
+    let errs = errors(&sources(
+        &pipeline_config(&format!(
+            "{HOME_RELAY}      timeout_ms: 0\n      finish_timeout_ms: 0\n      opus_kbps: 1000\n"
+        )),
+        MINIMAL,
+    ));
+    for key in ["timeout_ms", "finish_timeout_ms", "opus_kbps"] {
+        find(
+            &errs,
+            "config.yaml",
+            &format!("pipeline.relays.home.{key}"),
+            Severity::Error,
+        );
+    }
+}
+
+/// 동기화로 온 `integrated` 프로필이 릴레이 없는 기기에 와도 오류가 아니다 — 그 기기에서는 단계별로 처리한다(D-74).
+#[test]
+fn integrated_profile_without_a_relay_on_this_device_loads_and_runs_in_steps() {
+    let loaded = load(&sources(
+        MINIMAL,
+        &profiles("  - id: phone\n    pipeline:\n      mode: integrated\n"),
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(loaded.warnings, []);
+    let set = loaded.value;
+    let phone = set.profiles.get("phone").unwrap();
+    use talkloft_config::pipeline::PipelineMode;
+    assert_eq!(phone.pipeline.mode, Some(PipelineMode::Integrated));
+    assert_eq!(
+        set.config.pipeline.mode_for(Some(phone)),
+        PipelineMode::Integrated
+    );
+    assert_eq!(set.config.pipeline.integrated_relay(Some(phone)), None);
+}
+
+/// 프로필 `steps` 는 기기 `integrated` 를 덮어쓴다. 프로필이 생략하면 기기 값이다.
+#[test]
+fn profile_pipeline_mode_overrides_the_device_mode() {
+    let set = load(&sources(
+        &pipeline_config(&format!("  mode: integrated\n  relay: home\n{HOME_RELAY}")),
+        &profiles("  - id: steps\n    pipeline:\n      mode: steps\n  - id: inherit\n"),
+    ))
+    .unwrap_or_else(|e| panic!("{e}"))
+    .value;
+    let pipeline = &set.config.pipeline;
+    assert_eq!(pipeline.integrated_relay(set.profiles.get("steps")), None);
+    assert_eq!(
+        pipeline
+            .integrated_relay(set.profiles.get("inherit"))
+            .map(|(id, _)| id),
+        Some("home")
+    );
+}

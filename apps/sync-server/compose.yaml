@@ -42,8 +42,10 @@ services:
     image: talkloft-relay
     restart: unless-stopped
     environment:
-      # 기기가 이 릴레이에 닿는 주소. `token create` 가 연결 URI(`talkloft-relay:`)·QR 의 뒷부분으로 쓴다.
-      TALKLOFT_RELAY_PUBLIC_URL: ${TALKLOFT_RELAY_PUBLIC_URL:-http://localhost:8790}
+      # 기기가 이 릴레이에 닿는 주소(예: https://relay.home.ts.net). `token create` 가 연결 URI(`talkloft-relay:`)·QR 의
+      # 뒷부분으로 쓴다. 비워 두면 토큰만 보이고 「주소는 따로 넣는다」고 안내한다 — 컨테이너 안의 localhost 는 기기에서
+      # 닿지 않으므로 기본값을 두지 않는다.
+      TALKLOFT_RELAY_PUBLIC_URL: ${TALKLOFT_RELAY_PUBLIC_URL:-}
       # 클라우드 업스트림 키는 relay.yaml 에 `api_key: env:<변수>` 나 `file:/run/secrets/<이름>` 으로 가리킨다.
       # ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes:

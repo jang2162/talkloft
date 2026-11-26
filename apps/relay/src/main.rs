@@ -208,6 +208,8 @@ fn health(listen: SocketAddr) -> anyhow::Result<()> {
 fn token(db: &Db, command: TokenCommand) -> anyhow::Result<()> {
     match command {
         TokenCommand::Create { name, public_url } => {
+            // compose 가 빈 값으로 넘길 수 있다. 빈 주소는 「주소 없음」이다.
+            let public_url = public_url.filter(|u| !u.trim().is_empty());
             let created = db.create(&name, now_ms())?;
             println!("token for `{}` (shown once):", created.name);
             println!("{}", created.token);

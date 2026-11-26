@@ -235,8 +235,20 @@ flowchart LR
 | 순번 | `n` 이 받은 수보다 작으면 그때의 답을 그대로, 같으면 새 조각, 크면 400 `bad_request` |
 | `ChunkAck` | `transcribed` 는 전사를 마친 조각 수(STT 칸이 성공할 때 센다), `warming` 은 이 세션이 기다릴 준비 운전이 아직 돌고 있는가 |
 | `finish` | `chunks` 가 받은 수와 다르면 400. 예산은 받은 시각에서 `release_age_ms` 를 뺀 때부터. 한 조각이라도 STT 체인이 모두 실패하면 502 `stt_failed`. 결과를 내면 세션을 지운다 |
+| 상한 | 동시에 열린 세션은 토큰마다 4개(`MAX_SESSIONS_PER_TOKEN`)·릴레이 전체 32개(`MAX_SESSIONS`), 넘으면 세션 열기가 429 `too_large`. 세션 하나는 조각 600개(`MAX_CHUNKS_PER_SESSION`)·오디오 총 10분(`MAX_SESSION_AUDIO_MS`), 넘는 조각은 413 `too_large` 이고 받지 않은 것으로 친다(그 뒤 `finish` 는 받은 수로). 아래 「상한의 근거」 |
 | 버림 | `finish`·`cancel`, 또는 마지막 요청 뒤 60초(`SESSION_IDLE_SECS`, 5초마다 찾는다). 버리면 세션 취소 토큰을 켜 전사·정리도 멈춘다 |
 | 준비 운전 | 세션을 열 때, 정리하는 프로필이고 살아 있는 첫 LLM 칸이 키 없는 `openai_compatible` 이면 그 업스트림에 `warm_up` 을 보낸다(같은 업스트림에 겹쳐 보내지 않음, 시간 제한 없음, 세션이 끝나도 끝까지 둠). 정리는 그것이 끝나기를 기다린다(D-60) |
+
+#### 상한의 근거
+
+모두 판단값이다. 와이어에 「바쁨」 분류가 없어 세션 수 상한도 `too_large` 로 답하고 상태만 429 로 둔다 — 기기는 `error` 로 분류하므로(`Unavailable { detail: "too_large" }`) 어느 쪽이든 그 발화를 단계별로 폴백한다.
+
+| 상한 | 값 | 근거 |
+| --- | --- | --- |
+| 토큰마다 동시 세션 | 4 | 기기는 발화 하나씩 처리하지만 앞 발화의 `finish` 와 다음 녹음, 다시 처리·플레이그라운드 녹음 입력이 겹칠 수 있다. 토큰 하나가 세션을 수백 개 열어 메모리를 채우지 못하게 한다(리뷰 지적: 한 토큰으로 열기 500번이 모두 201) |
+| 전체 동시 세션 | 32 | 세션 하나는 전사 큐에 쌓인 조각 PCM 을 쥔다. 오디오 상한 10분이면 f32 PCM 약 38 MB 라 32개면 가장 나쁜 경우 약 1.2 GB 다. 사람 몇이 쓰는 자기 서버에 넉넉하다 |
+| 세션의 오디오 총길이 | 10분 | 받아쓰기 한 발화로 넉넉하다. 기기도 그 발화의 조각 PCM 을 세션 동안 메모리에 둔다(1분에 약 3.8 MB) |
+| 세션의 조각 수 | 600 | VAD 는 쉼에서 자르므로 조각이 1초 안팎으로 짧을 수 있다. 10분을 1초 조각으로 채워도 넘지 않는 수다 |
 
 `PipelineOutcome` 은 `status: empty`(받아쓴 글이 비었다), `fallback`(LLM 칸이 모두 실패해 `raw`, `llm_skipped_reason: fallback_<분류>`), 나머지는 `ok`(정책으로 건너뛰었으면 `llm_skipped_reason: short_utterance`·`disabled`)다. 트레이스의 조각 `vocabulary_sent` 는 그 조각을 받아 적은 칸에 실제로 실은 용어 수다.
 
@@ -279,9 +291,10 @@ STT 언어는 `OpenSession.utterance.language` 다. 프롬프트의 언어 층�
 
 ### 배포
 
-이미지 `talkloft-relay`(`apps/relay/Dockerfile`, 동기화 서버와 다른 이미지): 비루트 사용자(uid 10001), `/data` 볼륨(토큰 DB), `/config/relay.yaml`(이미지에는 예시가 들어 있고 compose 가 읽기 전용으로 덮는다), 루트 인증서(클라우드 업스트림의 https), 포트 8790, `HEALTHCHECK` 는 `talkloft-relay health`. compose 예시는 `apps/sync-server/compose.yaml` 의 서비스 `relay`(compose profile `relay`, 볼륨 `relay-data`)다. 외부 접속은 동기화 서버와 같다(Tailscale 권장, 공개는 리버스 프록시 + HTTPS). GPU 는 필요 없지만 오디오 길을 줄이려면 추론 서버와 같은 기계·망에 둔다.
+이미지 `talkloft-relay`(`apps/relay/Dockerfile`, 동기화 서버와 다른 이미지): glibc 동적 링크 실행 파일을 `debian:trixie-slim` 위에 둔다(동기화 서버 이미지와 같은 꼴 — D-74 「배포」의 「정적 링크 실행 파일」과 다르다. musl 정적 링크는 빌드 대상·인증서 처리를 하나 더 두는 값이 있어 두 서버 이미지를 같은 꼴로 맞췄다), 비루트 사용자(uid 10001), `/data` 볼륨(토큰 DB), `/config/relay.yaml`(이미지에는 예시가 들어 있고 compose 가 읽기 전용으로 덮는다), 루트 인증서(클라우드 업스트림의 https), 포트 8790, `HEALTHCHECK` 는 `talkloft-relay health`. compose 예시는 `apps/sync-server/compose.yaml` 의 서비스 `relay`(compose profile `relay`, 볼륨 `relay-data`)다. 외부 접속은 동기화 서버와 같다(Tailscale 권장, 공개는 리버스 프록시 + HTTPS). GPU 는 필요 없지만 오디오 길을 줄이려면 추론 서버와 같은 기계·망에 둔다.
 
 ### 확인할 것 (작업 C)
 
 - 이름 주소 업스트림(compose 서비스 이름, `*.ts.net`)을 클라우드로 보는 것이 실제 배치에서 번거로운지. 번거로우면 「사람이 내 서버라고 적은 이름」(`own_server: true` 같은 키)을 새 결정으로 연다 — 지금 그 키를 두면 `allow_cloud` 의 뜻(사람이 고른 예외)이 흐려진다.
+- **이름 주소를 클라우드로 보는 판단의 숨은 대가:** 클라우드 업스트림은 상태 확인을 받지 않는다(`unchecked`). 그래서 이름으로 적은 자체 서버(compose 서비스 이름, `*.ts.net`)는 **꺼져 있어도 체인에서 건너뛰지 않고**(조각마다 그 칸의 시간 제한을 다 쓰고 실패한 뒤 core 가 그 세션의 남은 조각에서 건너뛴다), **모두 꺼져도 세션 열기가 `no_upstream` 을 내지 않는다** — 기기는 조각을 다 올리고 `finish` 에서 `stt_failed` 를 받은 뒤에야 폴백해 꼬리 지연이 길다. `/v1/info` 에도 클라우드로 보여 전송 표시가 실제와 다르다. 지금 동작은 바꾸지 않는다(바꾸려면 새 결정). 피하려면 사설망 IP 로 적는다.
 - 게이트웨이 전사가 받는 WAV 꼴이 앱의 것(16 kHz 모노 16비트)뿐이라, 다른 OpenAI 호환 클라이언트(44.1 kHz, mp3)는 400 이다. 필요가 보이면 리샘플링을 더한다.

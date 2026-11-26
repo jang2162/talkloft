@@ -27,7 +27,7 @@ import {
   pickResultView,
   combinePickResults,
   savePicksInOrder,
-  STEP_TITLES,
+  stepTitle,
   modelFileText,
   offerRestartForAccessibility,
   parseRoute,
@@ -558,7 +558,7 @@ test("단축키 연습 과제는 녹음 방식이 낼 수 있는 끝내기만 �
 
 test("6단계 정리 방식은 단축키 연습과 7단계 프로필 사이에 있다", () => {
   assert.deepEqual(STEP_ORDER, ["intro", "permissions", "microphone", "model", "practice", "llm", "profiles", "try_elsewhere"]);
-  assert.equal(STEP_TITLES.llm, "정리 방식");
+  assert.equal(stepTitle("llm"), "정리 방식");
   assert.deepEqual(stepNav(STEP_ORDER, "llm"), { current: "llm", index: 5, prev: "practice", next: "profiles" });
   // 할 일이 없으므로 빠진 것만 묻는 안내에는 나오지 않는다(onboarding.md: 권한·모델만 묻는다).
   const missing = { completed: false, mode: "missing_only", steps: [] };
@@ -566,7 +566,7 @@ test("6단계 정리 방식은 단축키 연습과 7단계 프로필 사이에 �
 });
 
 test("7단계 프로필은 정리 방식과 다른 앱에서 해 보기 사이에 있고, 할 일이 없어 빠진 것만 묻는 안내에는 없다", () => {
-  assert.equal(STEP_TITLES.profiles, "프로필");
+  assert.equal(stepTitle("profiles"), "프로필");
   assert.deepEqual(stepNav(STEP_ORDER, "profiles"), { current: "profiles", index: 6, prev: "llm", next: "try_elsewhere" });
   const missing = { completed: false, mode: "missing_only", steps: [] };
   assert.ok(!stepsToShow(missing, { ready: false, todos: [todo("model")] }).includes("profiles"));
@@ -609,7 +609,7 @@ test("6단계 고르기는 차례로 저장하고, 거부되면 뒤의 것(방�
 
 test("단계 이름은 D-68 의 여덟", () => {
   assert.deepEqual(
-    STEP_ORDER.map((s) => STEP_TITLES[s]),
+    STEP_ORDER.map((s) => stepTitle(s)),
     ["데이터가 가는 곳", "권한", "마이크", "음성 인식 모델", "단축키 연습", "정리 방식", "프로필", "다른 앱에서 해 보기"],
   );
 });

@@ -346,6 +346,7 @@ fn profile_modes_are_stored_and_listed_under_the_default_mode() {
         [ProfileSpeechView {
             id: "messenger".into(),
             name: "메신저".into(),
+            name_is_default: true,
             mode: SpeechMode::Local
         }]
     );

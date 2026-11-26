@@ -110,6 +110,8 @@ pub struct ProfileLlmView {
     pub id: String,
     /// 보일 이름(`name`, 없으면 `id`).
     pub name: String,
+    /// 저장된 이름이 그 `id` 의 기본 YAML 이름 그대로다. 설정 창은 그때 화면 언어의 이름을 보인다(D-70 「기본 프로필 이름」).
+    pub name_is_default: bool,
     /// `llm.enabled: false` 면 정리하지 않는다(체인이 있어도).
     pub cleanup: bool,
     /// `profiles.*.llm.chain`. 없으면 방식 칸을 따르지만 정리를 끈 프로필이라 목록에 있다.
@@ -202,6 +204,10 @@ pub fn llm_view(set: &ConfigSet) -> LlmView {
             .map(|p| ProfileLlmView {
                 id: p.id.clone(),
                 name: p.name.clone().unwrap_or_else(|| p.id.clone()),
+                name_is_default: crate::default_profile_name::is_default_name(
+                    &p.id,
+                    p.name.as_deref(),
+                ),
                 cleanup: p.llm.enabled,
                 chain: p.llm.chain.clone(),
             })

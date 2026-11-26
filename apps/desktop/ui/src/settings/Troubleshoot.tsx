@@ -7,6 +7,7 @@ import {
   type DiagnosticsPreview,
 } from "../bindings";
 import { commandErrorText } from "../format";
+import { t } from "../i18n/index.ts";
 import { fromResult, type Load } from "./logic";
 import { contentDebugView } from "./screen";
 import { ErrorState, Header, Loading } from "./shared";
@@ -14,9 +15,10 @@ import { SaveNote, type SaveResult } from "./useScreen";
 
 /** 「문제 해결」(logging.md, 1단계 설정 화면의 「로그·진단」): 내용 디버그 켜기·끄기와 진단 정보 내보내기. */
 export function Troubleshoot() {
+  const text = t().troubleshoot;
   return (
     <section>
-      <Header title="문제 해결">문제를 알릴 때 쓸 로그와 진단 정보예요. 앱은 이것을 어디에도 보내지 않아요.</Header>
+      <Header title={text.title}>{text.intro}</Header>
       <ContentDebug />
       <Diagnostics />
     </section>
@@ -34,7 +36,7 @@ function ContentDebug() {
 
   return (
     <>
-      <h2>내용 디버그 모드</h2>
+      <h2>{t().troubleshoot.contentDebug.title}</h2>
       {load.state === "loading" && <Loading />}
       {load.state === "error" && <ErrorState message={load.message} onRetry={read} />}
       {load.state === "ready" && <ContentDebugBody status={load.data} />}
@@ -49,6 +51,7 @@ function ContentDebug() {
 function ContentDebugBody({ status }: { status: ContentDebugStatus }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<SaveResult | null>(null);
+  const text = t().troubleshoot.contentDebug;
   const view = contentDebugView(status);
   const press = (hours: number | null) => {
     setBusy(true);
@@ -66,22 +69,22 @@ function ContentDebugBody({ status }: { status: ContentDebugStatus }) {
       </p>
       <div className="actions">
         <button type="button" disabled={busy || !view.canTurnOn} onClick={() => press(1)}>
-          1시간 켜기
+          {text.oneHour}
         </button>
         <button type="button" className="secondary" disabled={busy || !view.canTurnOn} onClick={() => press(24)}>
-          24시간 켜기
+          {text.oneDay}
         </button>
         {view.canTurnOff && (
           <button type="button" className="secondary" disabled={busy} onClick={() => press(null)}>
-            끄기
+            {text.turnOff}
           </button>
         )}
       </div>
       <SaveNote result={result} />
       <p className="meta">
-        켜져 있는 동안 받아쓴 내용을 <code>logs/content-날짜.log</code> 에만 따로 남기고, 트레이 아이콘에 빨간 점을 붙여요. 정한
-        시간이 지나면 저절로 꺼지고, 내용 로그는 꺼진 뒤 24시간이 지나면 지워져요. 창 제목·클립보드·API 키는 켜져 있어도 남기지
-        않아요.
+        {text.aboutBefore}
+        <code>{text.aboutFile}</code>
+        {text.aboutAfter}
       </p>
     </>
   );
@@ -112,14 +115,15 @@ export function Diagnostics() {
     });
   };
 
+  const text = t().troubleshoot.diagnostics;
   return (
     <>
-      <h2>진단 정보 내보내기</h2>
-      <p>로그·설정 사본·시스템 정보를 zip 파일 하나로 만들어요. 어디에도 보내지 않아요.</p>
+      <h2>{text.title}</h2>
+      <p>{text.intro}</p>
       {!preview ? (
         <div className="actions">
           <button type="button" className="secondary" onClick={() => showPreview(includeContent)}>
-            포함할 파일 보기
+            {text.showFiles}
           </button>
         </div>
       ) : (
@@ -128,11 +132,11 @@ export function Diagnostics() {
             {preview.entries.map((e) => (
               <li key={e.path}>
                 <code>{e.path}</code>
-                {e.withheld ? " (설정 사본 대신 이유만 넣어요)" : ""}
+                {e.withheld ? text.withheld : ""}
               </li>
             ))}
           </ul>
-          <p className="meta">넣지 않는 것: {preview.excluded.join(", ")}</p>
+          <p className="meta">{text.excluded(preview.excluded.join(", "))}</p>
           {preview.content_logs > 0 && (
             <label className="check">
               <input
@@ -143,20 +147,22 @@ export function Diagnostics() {
                   showPreview(e.target.checked);
                 }}
               />
-              내용 디버그 로그도 넣기 (받아쓴 내용이 들어 있어요)
+              {text.includeContent}
             </label>
           )}
           <div className="actions">
             <button type="button" disabled={busy} onClick={exportZip}>
-              {busy ? "만드는 중…" : "저장할 곳 골라 만들기"}
+              {busy ? text.making : text.make}
             </button>
           </div>
         </>
       )}
       {result && (
         <p className="callout tone-ok" role="status">
-          만들었어요: <code>{result.path}</code>
-          {result.skipped.length > 0 && ` (그사이 지워진 파일 ${result.skipped.length}개는 빠졌어요)`}
+          {text.made}
+          <code>{result.path}</code>
+          {result.skipped.length > 0 && text.skipped(result.skipped.length)}
+
         </p>
       )}
       {error && <ErrorState message={error} />}

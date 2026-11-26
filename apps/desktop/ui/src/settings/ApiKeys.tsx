@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type ApiKeyView, commands, events } from "../bindings";
 import { commandErrorText } from "../format";
+import { t } from "../i18n/index.ts";
 import { commandGate, fromResult, type Load } from "./logic";
 import { keysChangedNote, type RowNote } from "./prefsLogic";
 import { apiKeyLabels, apiKeyText } from "./screen";
@@ -24,16 +25,21 @@ export function ApiKeys() {
     });
     return () => void off.then((f) => f());
   }, [read, gate]);
-  if (load.state === "loading") return <Loading label="키를 확인하는 중이에요" />;
+  const text = t().keys;
+  if (load.state === "loading") return <Loading label={t().common.keysChecking} />;
   if (load.state === "error") return <ErrorState message={load.message} onRetry={read} />;
   const keys = load.data;
   const setKeys = (data: ApiKeyView[]) => setLoad({ state: "ready", data });
   return (
     <section>
-      <Header title="API 키">LLM 정리와 원격 STT 서버에 쓰는 키예요. OS 보안 저장소에만 넣고, 화면·로그·설정 파일에는 남기지 않아요.</Header>
+      <Header title={text.title}>{text.intro}</Header>
       {keys.length === 0 ? (
-        <Empty title="키를 쓰는 LLM 제공자가 없어요">
-          <p className="hint">제공자 설정에 <code>api_key: keychain:이름</code> 을 적으면 여기에 나와요.</p>
+        <Empty title={text.emptyTitle}>
+          <p className="hint">
+            {text.emptyBefore}
+            <code>{text.emptyCode}</code>
+            {text.emptyAfter}
+          </p>
         </Empty>
       ) : (
         <ul className="key-list">
@@ -66,6 +72,7 @@ export function KeyRow({
   const [error, setError] = useState<string | null>(null);
   const [saved, markSaved] = useSavedCheck();
   const [note, setNote] = useState<RowNote | null>(null);
+  const text = t().keys;
   const status = apiKeyText(apiKey);
   const labels = apiKeyLabels(apiKey);
   const present = apiKey.state.kind === "present";
@@ -91,12 +98,13 @@ export function KeyRow({
       </p>
       {status.reason && (
         <p className="tone-text tone-error" role="alert">
-          이유: {status.reason}
+          {text.reason(status.reason)}
         </p>
       )}
       <details className="hint">
-        <summary>자세히</summary>
-        설정의 참조: <code>{labels.reference}</code>
+        <summary>{text.details}</summary>
+        {text.reference}
+        <code>{labels.reference}</code>
       </details>
       {apiKey.source === "keychain" && (
         <form
@@ -111,16 +119,17 @@ export function KeyRow({
             autoComplete="off"
             spellCheck={false}
             aria-label={labels.input}
-            placeholder={present ? "새 키로 바꾸기" : "키 붙여넣기"}
+            placeholder={present ? text.replace : text.paste}
             value={value}
             onChange={(e) => setValue(e.target.value)}
           />
           <button type="submit" disabled={busy || !value.trim()}>
-            저장
+            {text.save}
           </button>
           {present && (
             <button type="button" className="secondary" disabled={busy} onClick={() => run(() => commands.deleteApiKey(apiKey.name))}>
-              지우기
+              {text.delete}
+
             </button>
           )}
         </form>

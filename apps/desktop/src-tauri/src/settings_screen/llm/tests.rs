@@ -142,6 +142,7 @@ fn a_new_settings_db_shows_the_default_method_and_both_providers() {
         [ProfileLlmView {
             id: "ai_coding".into(),
             name: "AI 코딩 도구".into(),
+            name_is_default: true,
             cleanup: true,
             chain: Some(vec!["local".into()]),
         }]

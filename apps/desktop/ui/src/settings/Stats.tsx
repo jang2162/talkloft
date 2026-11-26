@@ -1,7 +1,8 @@
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { commands, events, ROUTES, type StatsRange } from "../bindings";
 import { appLabel, appNameMap, commandErrorText } from "../format";
-import { formatNumber } from "../i18n/index.ts";
+import { formatNumber, t } from "../i18n/index.ts";
+import { profileName } from "../i18n/profileName.ts";
 import { historyRowRoute, statsToHistoryRoute } from "./historyLogic";
 import { hrefOf } from "./logic";
 import { Badge, Empty, ErrorState, Loading } from "./shared";
@@ -28,7 +29,7 @@ import {
   profileColor,
   qualityTiles,
   rateTicks,
-  RANGE_CHOICES,
+  rangeChoices,
   type RangeChoice,
   rangeOf,
   singleCurrency,
@@ -39,10 +40,12 @@ import {
   toneHints,
   typingHint,
   typingSubmit,
-  WEEKDAYS,
+  weekdays,
 } from "./statsLogic";
 import { CommitInput, Group, Icon, IconButton, Row, Split } from "./ui";
 import { useRowResults, useScreen } from "./useScreen";
+
+const tx = () => t().stats;
 
 type Load = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; report: StatsReport };
 
@@ -107,11 +110,11 @@ export function Stats() {
   return (
     <section className="stats">
       <div className="page-head">
-        <h1>통계</h1>
-        <div className="page-head-tools" role="group" aria-label="기간과 필터">
-          <Split label="기간" value={choice} onChange={setChoice} options={RANGE_CHOICES} />
-          <select aria-label="프로필" value={profile} onChange={(e) => setProfile(e.target.value)}>
-            <option value="">모든 프로필</option>
+        <h1>{tx().title}</h1>
+        <div className="page-head-tools" role="group" aria-label={tx().tools}>
+          <Split label={tx().period} value={choice} onChange={setChoice} options={rangeChoices()} />
+          <select aria-label={tx().profile} value={profile} onChange={(e) => setProfile(e.target.value)}>
+            <option value="">{tx().anyProfile}</option>
             {options.profiles
               .filter((p): p is string => p != null)
               .map((p) => (
@@ -120,8 +123,8 @@ export function Stats() {
                 </option>
               ))}
           </select>
-          <select aria-label="앱" value={app} onChange={(e) => setApp(e.target.value)}>
-            <option value="">모든 앱</option>
+          <select aria-label={tx().app} value={app} onChange={(e) => setApp(e.target.value)}>
+            <option value="">{tx().anyApp}</option>
             {options.apps
               .filter((a): a is string => a != null)
               .map((a) => (
@@ -132,17 +135,17 @@ export function Stats() {
           </select>
         </div>
       </div>
-      <p className="lede">이 기기의 받아쓰기 기록에서 계산해요. 밖으로 보내지 않아요.</p>
+      <p className="lede">{tx().lede}</p>
       {choice === "custom" && (
         <p className="date-range">
-          <input type="date" aria-label="시작일" value={from} onChange={(e) => setFrom(e.target.value)} />
+          <input type="date" aria-label={tx().from} value={from} onChange={(e) => setFrom(e.target.value)} />
           ~
-          <input type="date" aria-label="끝일" value={to} onChange={(e) => setTo(e.target.value)} />
+          <input type="date" aria-label={tx().to} value={to} onChange={(e) => setTo(e.target.value)} />
         </p>
       )}
 
-      {!range && <p className="callout tone-info">시작일과 끝일을 고르세요(끝일은 시작일과 같거나 뒤).</p>}
-      {range && load.state === "loading" && <Loading label="통계를 계산하는 중이에요" />}
+      {!range && <p className="callout tone-info">{tx().pickRange}</p>}
+      {range && load.state === "loading" && <Loading label={tx().loading} />}
       {range && load.state === "error" && <ErrorState message={load.message} onRetry={read} />}
       {range && load.state === "ready" && (
         <Report
@@ -174,8 +177,8 @@ function Report({
   const p = report.previous?.summary;
   if (report.stability.utterances === 0) {
     return (
-      <Empty title="이 기간에는 기록이 없어요">
-        <p>단축키를 누르고 말하면 여기에 쌓여요.</p>
+      <Empty title={tx().emptyTitle}>
+        <p>{tx().emptyBody}</p>
       </Empty>
     );
   }
@@ -183,17 +186,22 @@ function Report({
   return (
     <>
       <div className="kpis">
-        <Kpi label="받아쓰기" value={formatNumber(s.dictations)} unit="회" delta={deltaText(s.dictations, p?.dictations, (n) => `${n}회`)} />
         <Kpi
-          label="입력한 글자"
+          label={tx().kpi.dictations}
+          value={formatNumber(s.dictations)}
+          unit={tx().kpi.dictationsUnit(s.dictations)}
+          delta={deltaText(s.dictations, p?.dictations, (n) => tx().kpi.dictationsDelta(formatNumber(n)))}
+        />
+        <Kpi
+          label={tx().kpi.chars}
           value={formatNumber(s.chars)}
-          unit="자"
-          delta={deltaText(s.chars, p?.chars, (n) => `${formatNumber(n)}자`)}
+          unit={tx().kpi.charsUnit(s.chars)}
+          delta={deltaText(s.chars, p?.chars, (n) => tx().kpi.charsDelta(formatNumber(n)))}
         />
         <SavedKpi report={report} previous={p?.saved_ms} onSaved={onTypingSaved} />
         <Kpi
-          label="예상 비용"
-          value={report.settings.priced_providers.length === 0 ? "단가 없음" : moneyText(s.cost)}
+          label={tx().kpi.cost}
+          value={report.settings.priced_providers.length === 0 ? tx().kpi.noPrice : moneyText(s.cost)}
           delta={(() => {
             const now = singleCurrency(s.cost);
             const before = p ? singleCurrency(p.cost) : null;
@@ -205,26 +213,26 @@ function Report({
       {p && previousLabel(choice) && <p className="hint">{previousLabel(choice)}</p>}
 
       <div className="stats-charts">
-        <ChartCard title="일별 사용량" hint="입력한 글자 수, 프로필별">
+        <ChartCard title={tx().charts.daily} hint={tx().charts.dailyHint}>
           <DailyBars days={report.daily} profiles={profiles} names={names} />
         </ChartCard>
-        <ChartCard title="응답 속도" hint="키를 뗀 뒤 입력까지">
+        <ChartCard title={tx().charts.speed} hint={tx().charts.speedHint}>
           <SpeedLines report={report} />
         </ChartCard>
       </div>
 
-      <Group title="사용 시간대">
+      <Group title={tx().charts.hours}>
         <div className="chart-card">
           <Heatmap cells={report.pattern.heatmap} />
         </div>
       </Group>
 
       <Group
-        title="품질"
+        title={tx().quality.title}
         bare
         action={
           <a href={hrefOf(historyLink)}>
-            기록에서 보기 <Icon name="chev" className="inline-icon" />
+            {tx().quality.seeHistory} <Icon name="chev" className="inline-icon" />
           </a>
         }
       >
@@ -242,31 +250,31 @@ function Report({
         </div>
         <div className="chart-card">
           <Lines
-            title="날짜별 수정·말투 변화·폴백 비율"
+            title={tx().quality.rates}
             days={report.daily}
             series={[
-              { label: "수정", values: report.daily.map((d) => d.correction_rate), color: "var(--chart-1)" },
-              { label: "말투 변화", values: report.daily.map((d) => d.tone_change_rate), color: "var(--chart-3)" },
-              { label: "정리 실패(폴백)", values: report.daily.map((d) => d.fallback_rate), color: "var(--chart-4)" },
+              { label: tx().quality.rateCorrected, values: report.daily.map((d) => d.correction_rate), color: "var(--chart-1)" },
+              { label: tx().quality.rateTone, values: report.daily.map((d) => d.tone_change_rate), color: "var(--chart-3)" },
+              { label: tx().quality.rateFallback, values: report.daily.map((d) => d.fallback_rate), color: "var(--chart-4)" },
             ]}
             axisOf={rateTicks}
             format={(v) => percentText(v)}
             tick={(v) => `${Math.round(v * 100)}%`}
           />
         </div>
-        <ToneHints report={report} />
+        <ToneHints report={report} names={names} />
       </Group>
 
-      <Group title="앱·프로필별" hint="줄을 누르면 그 앱·프로필의 기록으로 가요.">
+      <Group title={tx().table.title} hint={tx().table.hint}>
         <table className="stats-table">
           <thead>
             <tr>
-              <th>앱</th>
-              <th>프로필</th>
-              <th className="num">횟수</th>
-              <th className="num">글자 수</th>
-              <th className="num">수정 비율</th>
-              <th className="num">평균 지연</th>
+              <th>{tx().table.app}</th>
+              <th>{tx().table.profile}</th>
+              <th className="num">{tx().table.count}</th>
+              <th className="num">{tx().table.chars}</th>
+              <th className="num">{tx().table.corrected}</th>
+              <th className="num">{tx().table.latency}</th>
             </tr>
           </thead>
           <tbody>
@@ -286,18 +294,18 @@ function Report({
         </table>
       </Group>
 
-      <Group title="비용">
+      <Group title={tx().cost.title}>
         {report.cost.providers.length === 0 ? (
-          <p className="group-empty">이 기간에는 LLM 정리를 쓴 기록이 없어요.</p>
+          <p className="group-empty">{tx().cost.none}</p>
         ) : (
           <table className="stats-table">
             <thead>
               <tr>
-                <th>제공자</th>
-                <th>모델</th>
-                <th className="num">입력 토큰</th>
-                <th className="num">출력 토큰</th>
-                <th className="num">예상 비용</th>
+                <th>{tx().cost.provider}</th>
+                <th>{tx().cost.model}</th>
+                <th className="num">{tx().cost.input}</th>
+                <th className="num">{tx().cost.output}</th>
+                <th className="num">{tx().cost.cost}</th>
               </tr>
             </thead>
             <tbody>
@@ -308,8 +316,8 @@ function Report({
                   <td className="num">{formatNumber(c.input_tokens)}</td>
                   <td className="num">{formatNumber(c.output_tokens)}</td>
                   <td className="num">
-                    {c.cost == null ? <Badge tone="info">단가 없음</Badge> : moneyText([{ currency: c.currency, amount: c.cost }])}
-                    {c.missing_tokens > 0 && <span className="hint"> 토큰 기록 없음 {c.missing_tokens}건</span>}
+                    {c.cost == null ? <Badge tone="info">{tx().cost.noPrice}</Badge> : moneyText([{ currency: c.currency, amount: c.cost }])}
+                    {c.missing_tokens > 0 && <span className="hint">{tx().cost.missingTokens(c.missing_tokens)}</span>}
                   </td>
                 </tr>
               ))}
@@ -318,12 +326,18 @@ function Report({
         )}
       </Group>
       <p className="hint">
-        단가는 앱에 넣지 않아요(자주 바뀌어요). <a href={hrefOf(ROUTES.transfer)}>가져오기·내보내기</a>에서 설정을 내보내{" "}
-        <code>stats.prices</code> 에 제공자별 <code>input_per_mtok</code>·<code>output_per_mtok</code>(100만 토큰당)를 적고 다시 가져오세요.
-        단가가 없으면 토큰만 보여요. 실패한 시도의 토큰은 기록되지 않아 실제보다 적게 나올 수 있어요.
+        {tx().cost.pricesBefore}
+        <a href={hrefOf(ROUTES.transfer)}>{tx().cost.pricesLink}</a>
+        {tx().cost.pricesMiddle}
+        <code>stats.prices</code>
+        {tx().cost.pricesKeysBefore}
+        <code>input_per_mtok</code>
+        {tx().cost.pricesKeysJoin}
+        <code>output_per_mtok</code>
+        {tx().cost.pricesKeysAfter}
       </p>
 
-      <p className="hint">시간대 {report.period.timezone} 기준.</p>
+      <p className="hint">{tx().timezone(report.period.timezone)}</p>
     </>
   );
 }
@@ -396,15 +410,15 @@ function SavedKpi({ report, previous, onSaved }: { report: StatsReport; previous
       }}
     >
       <Kpi
-        label="절약한 시간"
+        label={tx().kpi.saved}
         value={durationText(report.summary.saved_ms)}
         delta={deltaText(report.summary.saved_ms, previous, durationText)}
         info={
           <button
             type="button"
             className="icon-button kpi-info"
-            aria-label="절약한 시간 계산과 타이핑 속도"
-            title="절약한 시간 계산과 타이핑 속도"
+            aria-label={tx().kpi.savedInfo}
+            title={tx().kpi.savedInfo}
             aria-expanded={open}
             aria-controls="saved-detail"
             onClick={() => setOpen((v) => !v)}
@@ -415,28 +429,28 @@ function SavedKpi({ report, previous, onSaved }: { report: StatsReport; previous
         below={
           typing && typingHint(typing.origin) ? (
             <button type="button" className="link-button" onClick={openTyping}>
-              타이핑 속도 재기 <Icon name="chev" className="inline-icon" />
+              {tx().kpi.measureTyping} <Icon name="chev" className="inline-icon" />
             </button>
           ) : null
         }
       />
       {open && (
-        <div className="kpi-pop" id="saved-detail" role="dialog" aria-label="절약한 시간">
+        <div className="kpi-pop" id="saved-detail" role="dialog" aria-label={tx().kpi.saved}>
           <div className="kpi-pop-head">
-            <b>절약한 시간(추정)</b>
-            <IconButton icon="x" label="닫기" onClick={() => setOpen(false)} />
+            <b>{tx().kpi.savedTitle}</b>
+            <IconButton icon="x" label={tx().kpi.close} onClick={() => setOpen(false)} />
           </div>
-          <p className="formula">절약한 시간 = {s.formula}</p>
+          <p className="formula">{tx().kpi.formula(s.formula)}</p>
           <dl className="saved-items">
-            <dt>타이핑했다면</dt>
+            <dt>{tx().kpi.typed}</dt>
             <dd>{durationText(s.typing_ms)}</dd>
-            <dt>말한 시간</dt>
+            <dt>{tx().kpi.spoken}</dt>
             <dd>− {durationText(s.spoken_ms)}</dd>
-            <dt>처리 대기</dt>
+            <dt>{tx().kpi.wait}</dt>
             <dd>− {durationText(s.wait_ms)}</dd>
-            <dt>미리보기</dt>
+            <dt>{tx().kpi.preview}</dt>
             <dd>− {durationText(s.preview_ms)}</dd>
-            <dt>절약</dt>
+            <dt>{tx().kpi.savedRow}</dt>
             <dd>
               <b>{durationText(s.saved_ms)}</b>
             </dd>
@@ -486,10 +500,10 @@ function TypingSpeedRow({
   return (
     <div className="group">
       <Row
-        label={<label htmlFor="typing-cpm">내 타이핑 속도</label>}
-        hint={typingHint(typing.origin) ? `기본값(분당 ${typing.value}자)이에요. 타자 연습 사이트 등에서 재 본 값을 넣으면 더 맞아요.` : undefined}
+        label={<label htmlFor="typing-cpm">{tx().typing.label}</label>}
+        hint={typingHint(typing.origin) ? tx().typing.hint(typing.value) : undefined}
         saved={results.saved("typing_cpm")}
-        changed={{ origin: typing.origin, onReset: reset, field: "타이핑 속도" }}
+        changed={{ origin: typing.origin, onReset: reset, field: tx().typing.field }}
         error={invalid}
         note={results.note("typing_cpm")}
       >
@@ -500,7 +514,7 @@ function TypingSpeedRow({
           value={String(typing.value)}
           onCommit={commit}
         />
-        <span className="unit">자/분</span>
+        <span className="unit">{tx().typing.unit}</span>
       </Row>
     </div>
   );
@@ -558,7 +572,7 @@ function DailyBars({ days, profiles, names }: { days: Day[]; profiles: (string |
   const y = (v: number) => TOP_PAD + plotH - (v / axis.top) * plotH;
   return (
     <figure className="chart" ref={ref as RefObject<HTMLElement>}>
-      <svg viewBox={`0 0 ${width} ${CHART_H + X_AXIS_H}`} role="img" aria-label="날짜별 입력한 글자 수, 프로필별로 쌓음">
+      <svg viewBox={`0 0 ${width} ${CHART_H + X_AXIS_H}`} role="img" aria-label={tx().charts.dailyLabel}>
         <desc>{barsDescription(days, names.profile)}</desc>
         {axis.ticks.map((t) => (
           <g key={t}>
@@ -571,7 +585,7 @@ function DailyBars({ days, profiles, names }: { days: Day[]; profiles: (string |
         <g transform={`translate(${AXIS_W} ${TOP_PAD})`}>
           {bars.map((bar, i) => (
             <g key={bar.date}>
-              <title>{`${bar.date}: ${formatNumber(bar.total)}자`}</title>
+              <title>{tx().charts.dayChars(bar.date, formatNumber(bar.total))}</title>
               {bar.segments.map((seg) => (
                 <rect
                   key={String(seg.profile)}
@@ -615,7 +629,7 @@ function SpeedLines({ report }: { report: StatsReport }) {
   return (
     <>
       <Lines
-        title="날짜별 응답 속도, 보통과 느릴 때"
+        title={tx().charts.speedLabel}
         days={report.daily}
         series={[
           { label: p50.label, values: report.daily.map((d) => d.latency_p50_ms), color: "var(--chart-1)", title: p50.title },
@@ -623,11 +637,11 @@ function SpeedLines({ report }: { report: StatsReport }) {
         ]}
         target={report.speed.target_ms}
         format={(v) => msText(v)}
-        tick={(v) => (v === 0 ? "0" : v >= 1000 ? `${v / 1000}초` : `${v}ms`)}
+        tick={(v) => (v === 0 ? "0" : v >= 1000 ? tx().charts.tickSeconds(v / 1000) : `${v}ms`)}
         legendValues={[report.speed.latency_ms.p50, report.speed.latency_ms.p90]}
       />
-      <p className="hint" title="STT 꼬리: 키를 뗀 뒤 남은 소리를 받아쓰는 시간. LLM: 정리에 걸린 시간.">
-        기간 전체 STT 꼬리 보통 {msText(report.speed.stt_tail_ms.p50)} · LLM 보통 {msText(report.speed.llm_ms.p50)}
+      <p className="hint" title={tx().charts.speedTail}>
+        {tx().charts.speedSummary(msText(report.speed.stt_tail_ms.p50), msText(report.speed.llm_ms.p50))}
       </p>
     </>
   );
@@ -640,12 +654,12 @@ function Heatmap({ cells }: { cells: { weekday: number; hour: number; dictations
   const ch = 16;
   return (
     <figure className="chart heatmap">
-      <svg viewBox={`0 0 ${24 * cw + 24} ${7 * ch + 16}`} role="img" aria-label="요일과 시간대별 받아쓰기 횟수">
+      <svg viewBox={`0 0 ${24 * cw + 24} ${7 * ch + 16}`} role="img" aria-label={tx().charts.heatLabel}>
         <desc>{heatDescription(cells)}</desc>
         {grid.map((row, d) => (
           <g key={d}>
             <text x={0} y={d * ch + 12} className="axis">
-              {WEEKDAYS[d]}
+              {weekdays()[d]}
             </text>
             {row.map((n, h) => (
               <rect
@@ -658,7 +672,7 @@ function Heatmap({ cells }: { cells: { weekday: number; hour: number; dictations
                 fill="var(--accent)"
                 fillOpacity={n === 0 ? 0.06 : 0.2 + 0.8 * (n / max)}
               >
-                <title>{`${WEEKDAYS[d]} ${h}시: ${n}회`}</title>
+                <title>{tx().charts.heatCell(weekdays()[d], h, n)}</title>
               </rect>
             ))}
           </g>
@@ -723,7 +737,7 @@ function Lines({
             <>
               <line x1={frame.x} x2={frame.x + frame.width} y1={y(target)} y2={y(target)} className="target" />
               <text x={frame.labelX} y={y(target)} dominantBaseline="middle" className="axis">
-                목표 {format(target)}
+                {tx().charts.target(format(target))}
               </text>
             </>
           )}
@@ -767,7 +781,7 @@ function Lines({
         {target != null && (
           <span>
             <i className="legend-dash" />
-            목표 {format(target)}
+            {tx().charts.target(format(target))}
           </span>
         )}
       </figcaption>
@@ -776,21 +790,25 @@ function Lines({
 }
 
 /** 말투 변화가 많은 프로필 → 플레이그라운드(CLI·MCP) 안내. */
-function ToneHints({ report }: { report: StatsReport }) {
+function ToneHints({ report, names }: { report: StatsReport; names: Names }) {
   const hints = toneHints(report.quality.profiles);
   if (hints.length === 0) return null;
   return (
     <div className="callout tone-warn" role="status">
-      <p>말투가 자주 바뀐 프로필이 있어요. 플레이그라운드에서 어떤 발화가 왜 바뀌었는지 볼 수 있어요.</p>
+      <p>{tx().tone.intro}</p>
       <ul>
         {hints.map((h) => (
           <li key={h.profile_id}>
-            <strong>{h.profile_id}</strong>: {h.tone_changed}/{h.tone_checked}건({percentText(h.tone_change_rate)}) —{" "}
+            <strong>{names.profile(h.profile_id)}</strong>: {tx().tone.count(h.tone_changed, h.tone_checked, percentText(h.tone_change_rate))} —{" "}
             <code>{toneCommand(h.profile_id)}</code>
           </li>
         ))}
       </ul>
-      <p>에이전트에 talkloft MCP 를 연결했다면 「이 프로필에서 말투가 바뀐 받아쓰기 보여 줘」라고 물어도 돼요(<code>list_traces</code>).</p>
+      <p>
+        {tx().tone.mcpBefore}
+        <code>list_traces</code>
+        {tx().tone.mcpAfter}
+      </p>
     </div>
   );
 }
@@ -798,7 +816,7 @@ function ToneHints({ report }: { report: StatsReport }) {
 /** 앱 표시 이름(설치된 앱 목록)과 프로필 이름(화면 값). 못 읽으면 id 그대로, 빈 칸은 「(없음)」이다. */
 function useNames(): Names {
   const [apps, setApps] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [profiles, setProfiles] = useState<{ id: string; name: string | null }[]>([]);
+  const [profiles, setProfiles] = useState<{ id: string; name: string | null; name_is_default: boolean }[]>([]);
   useEffect(() => {
     void commands.installedApps().then((r) => {
       if (r.status === "ok") setApps(appNameMap(r.data));
@@ -812,7 +830,11 @@ function useNames(): Names {
     return () => void off.then((f) => f());
   }, []);
   return {
-    app: (id) => appLabel(id, apps) ?? "(없음)",
-    profile: (id) => (id == null ? "(없음)" : (profiles.find((p) => p.id === id)?.name ?? id)),
+    app: (id) => appLabel(id, apps) ?? tx().none,
+    profile: (id) => {
+      if (id == null) return tx().none;
+      const p = profiles.find((x) => x.id === id);
+      return p ? profileName(p) : id;
+    },
   };
 }

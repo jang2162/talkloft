@@ -33,7 +33,7 @@ import {
   toneCommand,
   toneHints,
   TARGET_LABEL_W,
-  TYPING_INVALID,
+  typingInvalid,
   typingHint,
   typingSubmit,
 } from "./statsLogic.ts";
@@ -177,7 +177,7 @@ test("typing speed saves only what the user changed", () => {
   assert.deepEqual(typingSubmit(" 420 ", 300), { kind: "save", cpm: 420 });
   assert.deepEqual(typingSubmit("300", 420), { kind: "save", cpm: 300 }, "저장된 값에서 기본값으로 바꾸는 것은 보낸다");
   for (const bad of ["0", "", "-5", "12.5", "abc"]) {
-    assert.deepEqual(typingSubmit(bad, 300), { kind: "invalid", message: TYPING_INVALID }, bad);
+    assert.deepEqual(typingSubmit(bad, 300), { kind: "invalid", message: typingInvalid() }, bad);
   }
 });
 

@@ -1,6 +1,7 @@
-import type { HistoryItem, OnboardingStep, ProfileView, Readiness, ScreenView, TodoItem } from "../bindings.ts";
+import type { HistoryItem, OnboardingStep, Readiness, ScreenView, TodoItem } from "../bindings.ts";
 import { appLabel, formatWhen, historyStatus, type Tone } from "../format.ts";
 import { formatNumber, lookup, messagesOf, t } from "../i18n/index.ts";
+import { type NamedProfile, profileName } from "../i18n/profileName.ts";
 import type { IconName } from "../iconPaths.ts";
 
 // 「홈」 화면(D-68 「홈」, config.md 「설정 창의 틀」)의 순수 함수. `homeLogic.test.ts` 가 시험한다.
@@ -61,8 +62,6 @@ export function todoShortLabel(item: TodoItem): string {
 /** 요약 줄이 읽는 화면 값의 몫. */
 export type HomeScreen = Pick<ScreenView, "record_mode" | "profiles" | "llm">;
 
-const profileLabel = (p: Pick<ProfileView, "id" | "name">) => p.name ?? p.id;
-
 /**
  * 준비됨 상태 카드의 한 줄 요약: 녹음 방식 · 켜진 프로필 · 정리 제공자(D-68 「홈」). 프로필은 「기본」을 빼고 센다 —
  * 기본은 맞는 프로필이 없을 때 늘 쓰여 세면 모든 기기에서 같은 수가 붙는다(작성자 판단).
@@ -76,8 +75,8 @@ export function homeSummaryLine(screen: HomeScreen): string {
     on.length === 0
       ? text.noProfileOn
       : on.length === 1
-        ? text.oneProfileOn(profileLabel(on[0]))
-        : text.profilesOn(profileLabel(on[0]), on.length - 1);
+        ? text.oneProfileOn(profileName(on[0]))
+        : text.profilesOn(profileName(on[0]), on.length - 1);
   return [mode, profiles, cleanupText(screen.llm)].join(" · ");
 }
 
@@ -154,11 +153,11 @@ export function relativeWhen(ms: number | null, now: number): string {
 /** 최근 기록 둘째 줄: 앱 표시 이름 · 프로필 이름. 지금 목록에 없는 프로필은 id 그대로다. */
 export function recentMeta(
   item: Pick<HistoryItem, "app_id" | "profile_id">,
-  profiles: Pick<ProfileView, "id" | "name">[],
+  profiles: NamedProfile[],
   appNames: ReadonlyMap<string, string>,
 ): string {
   const profile = item.profile_id && profiles.find((p) => p.id === item.profile_id);
-  const profileText = profile ? profileLabel(profile) : item.profile_id;
+  const profileText = profile ? profileName(profile) : item.profile_id;
   return [appLabel(item.app_id, appNames), profileText].filter(Boolean).join(" · ");
 }
 

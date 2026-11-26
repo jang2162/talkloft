@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HistoryItem, LlmView, ProfileView, Readiness, Todo, TodoItem } from "../bindings.ts";
 import { formatWhen } from "../format.ts";
+import { setLang } from "../i18n/index.ts";
 import {
   type HomeScreen,
   homeSummaryLine,
@@ -160,4 +161,20 @@ test("최근 기록 둘째 줄: 앱 표시 이름(목록에 없으면 번들 id)
   assert.equal(recentMeta(item(null, "gone"), profiles, apps), "gone");
   assert.equal(recentMeta(item("com.apple.mail", null), [], new Map()), "com.apple.mail");
   assert.equal(recentMeta(item(null, null), profiles, apps), "");
+});
+
+test("영어 홈: 요약 줄과 최근 기록의 기본 프로필 이름은 화면 언어로, 고친 이름은 그대로", () => {
+  const messenger = profile("messenger", { name: "메신저", name_is_default: true });
+  const team = profile("team", { name: "팀 채널", name_is_default: false });
+  const item = { app_id: null, profile_id: "messenger" };
+  assert.match(homeSummaryLine(screen({ profiles: [messenger] })), / · 프로필 메신저 켜짐 · /);
+  setLang("en");
+  try {
+    assert.match(homeSummaryLine(screen({ profiles: [messenger] })), / · Profile Messenger on · /);
+    assert.match(homeSummaryLine(screen({ profiles: [team, messenger] })), / · Profile 팀 채널 and 1 other on · /);
+    assert.equal(recentMeta(item, [messenger], new Map()), "Messenger");
+    assert.equal(recentMeta({ ...item, profile_id: "team" }, [team], new Map()), "팀 채널");
+  } finally {
+    setLang("ko");
+  }
 });

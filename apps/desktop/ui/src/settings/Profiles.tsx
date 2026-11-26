@@ -17,6 +17,7 @@ import {
   type ScreenView,
 } from "../bindings";
 import { commandErrorText, keyLabel, modeLabel } from "../format";
+import { t } from "../i18n/index.ts";
 import { KeycapRow } from "./HotkeyRecorder";
 import { downloadView } from "./logic";
 import { recordModeSplit } from "./prefsLogic";
@@ -32,6 +33,7 @@ import {
   previewOrder,
   profileListLine,
   profileSummary,
+  profileNameCommit,
   profileTextCommit,
   selectionAfterDelete,
   wordsCommit,
@@ -47,11 +49,11 @@ import {
   localTransmissionText,
   lowMemoryText,
   lowMemoryWarning,
-  PROFILE_LANGUAGES,
-  PROFILE_LLM_METHODS,
+  profileLanguages,
+  profileLlmMethods,
   PROFILE_MODEL_CUSTOM,
   PROFILE_MODEL_FOLLOW,
-  PROFILE_ORDER_TEXT,
+  profileOrderText,
   profileEffectiveMethod,
   profileLanguageChoice,
   profileLlmMethodLabel,
@@ -72,12 +74,12 @@ type Save = (field: string, edit: ProfileEdit) => Promise<SaveResult>;
 
 type ProfileTab = "target" | "dictation" | "cleanup" | "output";
 
-const TABS: { id: ProfileTab; label: string }[] = [
-  { id: "target", label: "대상" },
-  { id: "dictation", label: "받아쓰기" },
-  { id: "cleanup", label: "정리" },
-  { id: "output", label: "출력" },
-];
+const px = () => t().profiles;
+
+function tabs(): { id: ProfileTab; label: string }[] {
+  const text = px().tabs;
+  return (["target", "dictation", "cleanup", "output"] as const).map((id) => ({ id, label: text[id] }));
+}
 
 /** 색을 정하지 않은 프로필의 점·색 칸(녹음 알약의 기본 색과 같은 강조색). */
 const DEFAULT_COLOR = "#7c5cff";
@@ -106,7 +108,7 @@ export function Profiles() {
     void commands.installedApps().then((r) => r.status === "ok" && setInstalled(r.data));
     void commands.llmMemoryBelowRecommended().then((r) => r.status === "ok" && setBelow(r.data));
   }, []);
-  if (load.state === "loading") return <Loading label="프로필을 읽는 중이에요" />;
+  if (load.state === "loading") return <Loading label={px().loading} />;
   if (load.state === "error") return <ErrorState message={load.message} onRetry={read} />;
   const view = load.data;
   const profiles = view.profiles.profiles;
@@ -162,14 +164,14 @@ export function Profiles() {
             reread={read}
           />
         ) : (
-          <Empty title="프로필이 없어요">
-            <p className="hint">「새로」로 만들면 여기서 고쳐요. 프로필이 없으면 모든 앱이 기본 설정으로 받아써요.</p>
+          <Empty title={px().emptyTitle}>
+            <p className="hint">{px().emptyHint}</p>
           </Empty>
         )}
       </div>
       {view.profiles.orphan_overrides.length > 0 && (
         <div className="callout tone-warn" role="status">
-          <p>목록에 없는 프로필의 이 기기 단축키 덮어쓰기가 남아 있어요(쓰지 않아요): {view.profiles.orphan_overrides.join(", ")}</p>
+          <p>{px().orphan(view.profiles.orphan_overrides.join(", "))}</p>
           <div className="actions">
             {view.profiles.orphan_overrides.map((id) => (
               <button
@@ -178,7 +180,7 @@ export function Profiles() {
                 className="secondary"
                 onClick={() => void save("orphan", { kind: "clear_hotkey_override", id })}
               >
-                {id} 덮어쓰기 지우기
+                {px().clearOrphan(id)}
               </button>
             ))}
           </div>
@@ -310,20 +312,18 @@ function ProfileList({
   return (
     <div className="profile-list">
       <div className="profile-list-head">
-        <h1>프로필</h1>
+        <h1>{px().title}</h1>
         <button ref={newButton} type="button" className="profile-new" onClick={onNew}>
           <Icon name="plus" />
-          새로
+          {px().list.new}
         </button>
       </div>
       <p className="profile-order-label" id={hint}>
-        우선순위 순 · 끌어서 바꿔요
-        <span className="visually-hidden">
-          . {PROFILE_ORDER_TEXT} 옵션 키와 위아래 화살표로도 옮겨요.
-        </span>
+        {px().list.order}
+        <span className="visually-hidden">{px().list.orderHidden(profileOrderText())}</span>
       </p>
       {profiles.length > 0 && (
-        <ol className={drag ? "profile-rows group dragging" : "profile-rows group"} aria-label="프로필 목록">
+        <ol className={drag ? "profile-rows group dragging" : "profile-rows group"} aria-label={px().list.label}>
           {shown.map((p) => {
             const index = profiles.indexOf(p);
             return (
@@ -343,7 +343,7 @@ function ProfileList({
                 <span
                   className="profile-grip"
                   aria-hidden="true"
-                  title="끌어서 순서 바꾸기"
+                  title={px().list.grip}
                   onPointerDown={(e) => startDrag(e, p, index)}
                 >
                   <Icon name="grip" />
@@ -438,7 +438,7 @@ function ProfileEditor({
           ),
         )}
       </p>
-      <Tabs tabs={TABS} current={tab} onChange={onTab} label={`${profileName(profile)} 프로필`} idPrefix="profile" />
+      <Tabs tabs={tabs()} current={tab} onChange={onTab} label={px().tabsLabel(profileName(profile))} idPrefix="profile" />
       <TabPanel idPrefix="profile" id={tab}>
         {tab === "target" && <TargetTab profile={profile} installed={installed} save={save} results={results} />}
         {tab === "dictation" && <DictationTab view={view} profile={profile} save={save} results={results} reread={reread} />}
@@ -488,11 +488,11 @@ function ProfileHead({
   return (
     <div className="profile-head-block">
       <div className="profile-head">
-        <label className="profile-color" style={{ background: shownColor }} title="녹음 알약 색">
+        <label className="profile-color" style={{ background: shownColor }} title={px().head.color}>
           <input
             ref={color}
             type="color"
-            aria-label="녹음 알약 색"
+            aria-label={px().head.color}
             value={shownColor}
             onChange={(e) => setShownColor(e.target.value)}
           />
@@ -500,22 +500,22 @@ function ProfileHead({
         <div className="profile-title">
           <CommitInput
             className="profile-name"
-            aria-label="이름"
+            aria-label={px().head.name}
             placeholder={id}
-            value={profile.name}
+            value={profileName(profile)}
             onCommit={(draft) => {
-              const name = profileTextCommit(draft, profile.name);
+              const name = profileNameCommit(draft, profile);
               if (name != null) void save("name", { kind: "set_name", id, name });
             }}
           />
-          <code className="profile-id" title="id 는 기록의 키라 만든 뒤에는 바꾸지 않아요">
+          <code className="profile-id" title={px().head.idTitle}>
             {id}
           </code>
         </div>
         <SavedMark results={results} fields={["name", "color", "enabled", "default", "icon"]} />
         <Switch
           checked={profile.enabled}
-          label={profile.enabled ? "켜짐" : "꺼짐"}
+          label={profile.enabled ? px().head.on : px().head.off}
           onChange={(enabled) => void save("enabled", { kind: "set_enabled", id, enabled })}
         />
         <ProfileMenu profile={profile} onCopy={onCopy} onDelete={onDelete} save={save} />
@@ -606,8 +606,8 @@ function ProfileMenu({
         ref={toggle}
         type="button"
         className="icon-button"
-        aria-label="더 보기: 복제, 기본 프로필, 아이콘, 지우기"
-        title="더 보기"
+        aria-label={px().head.more}
+        title={px().head.moreTitle}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menu : undefined}
@@ -616,7 +616,7 @@ function ProfileMenu({
         <Icon name="more" />
       </button>
       {open && step === "menu" && (
-        <div className="menu" role="menu" id={menu} aria-label="프로필 메뉴">
+        <div className="menu" role="menu" id={menu} aria-label={px().head.menu}>
           <button
             type="button"
             role="menuitem"
@@ -626,43 +626,43 @@ function ProfileMenu({
             }}
           >
             <Icon name="copy" />
-            복제…
+            {px().head.copy}
           </button>
           {profile.is_default ? (
             <button type="button" role="menuitem" onClick={() => run({ kind: "clear_default" }, "default")}>
               <Icon name="x" />
-              기본 프로필 해제
+              {px().head.clearDefault}
             </button>
           ) : (
             <button type="button" role="menuitem" onClick={() => run({ kind: "make_default", id }, "default")}>
               <Icon name="check" />
-              기본 프로필로
+              {px().head.makeDefault}
             </button>
           )}
           <button type="button" role="menuitem" onClick={() => setStep("icon")}>
             <Icon name="pen" />
-            아이콘{profile.icon ? ` (${profile.icon})` : ""}…
+            {px().head.icon(profile.icon)}
           </button>
           {profile.color && (
             <button type="button" role="menuitem" onClick={() => run({ kind: "set_color", id, color: null }, "color")}>
               <Icon name="reset" />
-              기본 색으로
+              {px().head.defaultColor}
             </button>
           )}
           <button type="button" role="menuitem" className="danger" onClick={() => setStep("delete")}>
             <Icon name="x" />
-            지우기…
+            {px().head.delete}
           </button>
         </div>
       )}
       {open && step === "icon" && (
-        <div className="menu menu-form" id={menu} role="group" aria-label="프로필 아이콘">
+        <div className="menu menu-form" id={menu} role="group" aria-label={px().head.iconMenu}>
           <label className="menu-field">
-            <span>아이콘</span>
+            <span>{px().head.iconLabel}</span>
             <CommitInput
               data-autofocus
-              aria-label="프로필 아이콘"
-              placeholder="이모지나 기호 한 글자"
+              aria-label={px().head.iconMenu}
+              placeholder={px().head.iconPlaceholder}
               value={profile.icon}
               onCommit={(draft) => {
                 const icon = profileTextCommit(draft, profile.icon);
@@ -674,11 +674,11 @@ function ProfileMenu({
               }}
             />
           </label>
-          <p className="hint">편집 화면에만 보여요. 녹음 알약은 아이콘을 쓰지 않아요. 비우면 지워요.</p>
+          <p className="hint">{px().head.iconHint}</p>
         </div>
       )}
       {open && step === "delete" && (
-        <div className="menu menu-form" id={menu} role="alertdialog" aria-label="프로필 지우기 확인">
+        <div className="menu menu-form" id={menu} role="alertdialog" aria-label={px().head.deleteMenu}>
           <p>{deleteConfirmText(profile)}</p>
           <div className="actions">
             <button
@@ -689,10 +689,10 @@ function ProfileMenu({
                 onDelete();
               }}
             >
-              지우기
+              {px().head.deleteConfirm}
             </button>
             <button type="button" className="secondary" data-autofocus onClick={() => setStep("menu")}>
-              그만두기
+              {px().head.cancel}
             </button>
           </div>
         </div>
@@ -724,7 +724,7 @@ function TargetTab({
     void save("titles", { kind: "add_window_title", id, pattern }).then((r) => r.status === "saved" && setPattern(""));
   return (
     <>
-      <Group title="이 앱에서 말하면">
+      <Group title={px().target.apps}>
         {profile.macos_bundle.map((bundle) => (
           <div key={bundle} className="row app-row">
             <Icon name="app" className="app-icon" />
@@ -734,7 +734,7 @@ function TargetTab({
             </div>
             <IconButton
               icon="x"
-              label={`${appLabel(bundle, installed)} 빼기`}
+              label={px().target.removeApp(appLabel(bundle, installed))}
               onClick={() => void save("apps", { kind: "remove_app", id, bundle_id: bundle })}
             />
           </div>
@@ -743,20 +743,20 @@ function TargetTab({
           label={
             <span className="add-label">
               <Icon name="plus" />
-              앱 더하기
+              {px().target.addApp}
             </span>
           }
           saved={results.saved("apps")}
           note={results.note("apps")}
           below={
             profile.windows_exe.length > 0 && (
-              <p className="hint">Windows 실행 파일: {profile.windows_exe.join(", ")} (가져오기로 고쳐요)</p>
+              <p className="hint">{px().target.windowsExe(profile.windows_exe.join(", "))}</p>
             )
           }
         >
           {choices.length > 0 && (
-            <select aria-label="설치된 앱에서 더하기" value="" onChange={(e) => e.target.value && addApp(e.target.value)}>
-              <option value="">설치된 앱에서</option>
+            <select aria-label={px().target.fromInstalled} value="" onChange={(e) => e.target.value && addApp(e.target.value)}>
+              <option value="">{px().target.installed}</option>
               {choices.map((app) => (
                 <option key={app.bundle_id} value={app.bundle_id}>
                   {app.name}
@@ -766,8 +766,8 @@ function TargetTab({
           )}
           <input
             type="text"
-            aria-label="번들 ID 직접 입력"
-            placeholder="번들 ID (com.example.App)"
+            aria-label={px().target.bundle}
+            placeholder={px().target.bundlePlaceholder}
             spellCheck={false}
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
@@ -781,27 +781,27 @@ function TargetTab({
         </Row>
       </Group>
 
-      <Group title="창 제목이 맞으면" hint="정규식 · 선택">
+      <Group title={px().target.titles} hint={px().target.titlesHint}>
         {profile.window_title.map((p, i) => (
           <div key={`${i}:${p}`} className="row app-row">
             <code className="row-label">{p}</code>
             <IconButton
               icon="x"
-              label={`정규식 ${i + 1} 빼기`}
+              label={px().target.removeTitle(i + 1)}
               onClick={() => void save("titles", { kind: "remove_window_title", id, pattern: p })}
             />
           </div>
         ))}
         <Row
-          label="정규식 더하기"
-          hint="앱 조건 중 하나가 맞고 이것도 맞아야 해요. 앱 없이 두면 모든 앱에서 창 제목만 봐요."
+          label={px().target.addTitle}
+          hint={px().target.addTitleHint}
           saved={results.saved("titles")}
           note={results.note("titles")}
         >
           <input
             type="text"
-            aria-label="창 제목 정규식 더하기"
-            placeholder="예: ^#dev-.*"
+            aria-label={px().target.titleInput}
+            placeholder={px().target.titlePlaceholder}
             spellCheck={false}
             value={pattern}
             onChange={(e) => setPattern(e.target.value)}
@@ -815,16 +815,16 @@ function TargetTab({
         </Row>
       </Group>
 
-      <Group title="전용 단축키">
+      <Group title={px().target.hotkey}>
         <KeycapRow
-          label="단축키"
-          hint="어느 앱에서든 이 프로필로 녹음"
+          label={px().target.hotkeyLabel}
+          hint={px().target.hotkeyHint}
           shown={profile.hotkey ? keyLabel(profile.hotkey, isMac) : null}
-          spoken={profile.hotkey ? keyLabel(profile.hotkey, isMac) : "없음"}
+          spoken={profile.hotkey ? keyLabel(profile.hotkey, isMac) : px().target.none}
           empty={
             <>
               <Icon name="plus" />
-              단축키 정하기
+              {px().target.setHotkey}
             </>
           }
           saved={results.saved("hotkey")}
@@ -838,7 +838,7 @@ function TargetTab({
                   className="button-link"
                   onClick={() => void save("hotkey", { kind: "clear_hotkey_override", id })}
                 >
-                  이 기기 덮어쓰기 지우기
+                  {px().target.clearOverride}
                 </button>
               </div>
             )
@@ -847,15 +847,15 @@ function TargetTab({
           onNone={() => save("hotkey", { kind: "no_hotkey", id }).then(() => undefined)}
         />
         <Row
-          label="녹음 방식"
-          hint={profile.hotkey ? modeLabel(profile.hotkey_mode) : "단축키를 정하면 골라요"}
+          label={px().target.mode}
+          hint={profile.hotkey ? modeLabel(profile.hotkey_mode) : px().target.modeHint}
           dimmed={!profile.hotkey}
           saved={results.saved("hotkey_mode")}
           note={results.note("hotkey_mode")}
         >
           {profile.hotkey && (
             <Split
-              label="전용 단축키 녹음 방식"
+              label={px().target.modeLabel}
               options={recordModeSplit()}
               value={profile.hotkey_mode}
               onChange={(mode) => void save("hotkey_mode", { kind: "set_hotkey_mode", id, mode })}
@@ -903,15 +903,15 @@ function DictationTab({
   const transmission = speechTransmissionText(profile.stt.effective_mode, view.speech.remote);
   const speech = profileSpeechValue(profile.stt) || FOLLOW;
   return (
-    <Group title="음성 인식">
+    <Group title={px().speech.title}>
       <Row
-        label="STT 방식"
+        label={px().speech.mode}
         hint={transmission}
         saved={results.saved("stt_mode")}
         note={results.note("stt_mode")}
       >
         <Split
-          label="STT 방식"
+          label={px().speech.mode}
           options={profileSpeechModes().map((m) => ({ value: m.value ?? FOLLOW, label: m.label }))}
           value={speech}
           onChange={(next) =>
@@ -924,7 +924,7 @@ function DictationTab({
         />
       </Row>
       <Row
-        label="STT 모델"
+        label={px().speech.model}
         hint={modelNote}
         dimmed={profileModelDimmed(profile.stt)}
         saved={results.saved("stt")}
@@ -933,7 +933,7 @@ function DictationTab({
           <>
             {profileModelNeedsDownload(profile.stt) && (
               <div className="row-error hint">
-                이 모델을 아직 받지 않았어요.{" "}
+                {px().speech.notDownloaded}{" "}
                 <button
                   type="button"
                   className="secondary"
@@ -943,7 +943,7 @@ function DictationTab({
                     })
                   }
                 >
-                  받기
+                  {px().speech.download}
                 </button>
               </div>
             )}
@@ -953,31 +953,31 @@ function DictationTab({
         }
       >
         <select
-          aria-label="STT 모델"
+          aria-label={px().speech.model}
           value={value}
           onChange={(e) => {
             if (e.target.value === PROFILE_MODEL_CUSTOM) return;
             void save("stt", { kind: "set_stt_model", id, model: e.target.value || null });
           }}
         >
-          <option value={PROFILE_MODEL_FOLLOW}>기본 모델 따름</option>
+          <option value={PROFILE_MODEL_FOLLOW}>{px().speech.followModel}</option>
           {catalog.map((m) => (
             <option key={m.id} value={m.id}>
               {m.name}
             </option>
           ))}
-          {value === PROFILE_MODEL_CUSTOM && <option value={PROFILE_MODEL_CUSTOM}>사용자 지정 ({profile.stt.provider})</option>}
+          {value === PROFILE_MODEL_CUSTOM && <option value={PROFILE_MODEL_CUSTOM}>{px().speech.customModel(profile.stt.provider ?? "")}</option>}
         </select>
       </Row>
       <Row
-        label="받아쓸 언어"
-        hint={language == null ? `가져오기로 넣은 값: ${profile.language.value}` : undefined}
+        label={px().speech.language}
+        hint={language == null ? px().speech.importedLanguage(profile.language.value ?? "") : undefined}
         saved={results.saved("language")}
         note={results.note("language")}
       >
         <Split
-          label="받아쓸 언어"
-          options={PROFILE_LANGUAGES}
+          label={px().speech.language}
+          options={profileLanguages()}
           // 가져오기로 넣은 다른 언어면 아무 칸도 고르지 않은 채 둔다(고르기 전까지 그대로).
           value={language ?? ("other" as ProfileLanguage)}
           onChange={(next) => void save("language", { kind: "set_language", id, language: next })}
@@ -1009,10 +1009,10 @@ function CleanupTab({
   const [wordsError, setWordsError] = useState<string | null>(null);
   const localText = localTransmissionText(effective, view.llm);
   return (
-    <Group title="정리">
+    <Group title={px().cleanup.title}>
       <Row
-        label="정리 방식"
-        hint={profile.llm_method == null ? "가져오기로 넣은 체인이에요. 고르기 전까지 그대로 둬요." : undefined}
+        label={px().cleanup.method}
+        hint={profile.llm_method == null ? px().cleanup.customHint : undefined}
         saved={results.saved("llm_method")}
         note={results.note("llm_method")}
         below={
@@ -1026,14 +1026,14 @@ function CleanupTab({
         }
       >
         <select
-          aria-label="프로필 정리 방식"
+          aria-label={px().cleanup.methodLabel}
           value={profile.llm_method ?? PROFILE_MODEL_CUSTOM}
           onChange={(e) => {
-            const method = PROFILE_LLM_METHODS.find((m) => m.value === e.target.value)?.value;
+            const method = profileLlmMethods().find((m) => m.value === e.target.value)?.value;
             if (method) void save("llm_method", { kind: "set_llm_method", id, method });
           }}
         >
-          {PROFILE_LLM_METHODS.map((m) => (
+          {profileLlmMethods().map((m) => (
             <option key={m.value} value={m.value}>
               {m.label}
             </option>
@@ -1044,16 +1044,16 @@ function CleanupTab({
         </select>
       </Row>
       <Row
-        label="스타일"
+        label={px().cleanup.style}
         saved={results.saved("style")}
         note={results.note("style")}
         changed={{
           origin: profile.style == null ? "default" : "stored",
           onReset: () => void save("style", { kind: "set_style", id, style: null }),
-          field: "스타일",
+          field: px().cleanup.style,
         }}
       >
-        <select aria-label="스타일" value={style} onChange={(e) => void save("style", { kind: "set_style", id, style: e.target.value })}>
+        <select aria-label={px().cleanup.style} value={style} onChange={(e) => void save("style", { kind: "set_style", id, style: e.target.value })}>
           {styles.map((s) => (
             <option key={s} value={s}>
               {s}
@@ -1063,20 +1063,20 @@ function CleanupTab({
       </Row>
       <InstructionsRow profile={profile} save={save} results={results} />
       <Row
-        label="LLM 건너뛸 단어 수"
-        hint="이 단어 수 이하로 말하면 정리를 건너뛰어요"
+        label={px().cleanup.skip}
+        hint={px().cleanup.skipHint}
         saved={results.saved("words")}
         note={wordsError ? { text: wordsError, tone: "error", details: [] } : results.note("words")}
         changed={{
           origin: profile.skip_llm_max_words_stored ? "stored" : "default",
           onReset: () => void save("words", { kind: "set_skip_llm_max_words", id, words: null }),
-          field: "LLM 건너뛸 단어 수",
+          field: px().cleanup.skip,
         }}
       >
         <CommitInput
           className="number-input"
           inputMode="numeric"
-          aria-label="LLM 건너뛸 단어 수"
+          aria-label={px().cleanup.skip}
           value={String(profile.skip_llm_max_words)}
           onCommit={(draft) => {
             const next = wordsCommit(draft, profile.skip_llm_max_words);
@@ -1095,17 +1095,17 @@ function InstructionsRow({ profile, save, results }: { profile: ProfileView; sav
   useEffect(() => setDraft(profile.instructions ?? ""), [profile.instructions]);
   return (
     <Row
-      label="추가 지시문"
-      hint="기본 정리 규칙 뒤에 덧붙여요"
+      label={px().cleanup.instructions}
+      hint={px().cleanup.instructionsHint}
       saved={results.saved("instructions")}
       note={results.note("instructions")}
       below={
         <textarea
           className="row-textarea"
-          aria-label="추가 지시문"
+          aria-label={px().cleanup.instructions}
           rows={3}
           value={draft}
-          placeholder="예: 축약하거나 요약하지 말 것. 비우면 지워요."
+          placeholder={px().cleanup.instructionsPlaceholder}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => {
             const text = profileTextCommit(draft, profile.instructions);
@@ -1119,21 +1119,10 @@ function InstructionsRow({ profile, save, results }: { profile: ProfileView; sav
 
 // --- 탭: 출력 -------------------------------------------------------------------------------------
 
-const OUTPUT_MODES = [
-  { value: "auto", label: "바로 입력" },
-  { value: "preview", label: "항상 미리보기" },
-  { value: "preview_on_change", label: "바뀌었을 때만" },
-];
-
-const FOCUS_CHANGES = [
-  { value: "clipboard", label: "클립보드에만" },
-  { value: "paste", label: "그대로 붙여넣기" },
-];
-
-const RESTORES = [
-  { value: "receipt", label: "영수증 받은 뒤" },
-  { value: "fixed_delay", label: "고정 지연 뒤" },
-];
+/** 코드 값 → 사전 이름의 고르기 칸 목록(순서는 표의 순서). */
+function choices(table: Record<string, string>): { value: string; label: string }[] {
+  return Object.entries(table).map(([value, label]) => ({ value, label }));
+}
 
 function OutputTab({ profile, save, results }: { profile: ProfileView; save: Save; results: RowResults }) {
   const id = profile.id;
@@ -1143,41 +1132,41 @@ function OutputTab({ profile, save, results }: { profile: ProfileView; save: Sav
     </Row>
   );
   return (
-    <Group title="입력">
+    <Group title={px().output.title}>
       {split(
         "output_mode",
-        "입력 방식",
-        OUTPUT_MODES,
+        px().output.mode,
+        choices(px().output.modes),
         profile.output_mode,
         (value) => ({ kind: "set_output_mode", id, value }),
-        "미리보기는 넣기 전에 고칠 수 있어요",
+        px().output.modeHint,
       )}
-      <Row label="붙여넣은 뒤 Enter" saved={results.saved("press_enter")} note={results.note("press_enter")}>
+      <Row label={px().output.enter} saved={results.saved("press_enter")} note={results.note("press_enter")}>
         <Switch
           checked={profile.press_enter}
-          label={profile.press_enter ? "누름" : "안 누름"}
+          label={profile.press_enter ? px().output.pressed : px().output.notPressed}
           onChange={(on) => void save("press_enter", { kind: "set_press_enter", id, on })}
         />
       </Row>
-      {split("focus", "포커스가 바뀌었을 때", FOCUS_CHANGES, profile.on_focus_change, (value) => ({
+      {split("focus", px().output.focus, choices(px().output.focusChanges), profile.on_focus_change, (value) => ({
         kind: "set_on_focus_change",
         id,
         value,
       }))}
       <Row
-        label="붙여넣기 키"
-        hint="예: 터미널에서 ctrl+shift+v. 글자·숫자·space 하나와 수정 키만"
+        label={px().output.pasteKeys}
+        hint={px().output.pasteKeysHint}
         saved={results.saved("paste_keys")}
         note={results.note("paste_keys")}
         changed={{
           origin: profile.paste_keys == null ? "default" : "stored",
           onReset: () => void save("paste_keys", { kind: "set_paste_keys", id, keys: null }),
-          field: "붙여넣기 키",
+          field: px().output.pasteKeys,
         }}
       >
         <CommitInput
-          aria-label="붙여넣기 키"
-          placeholder={isMac ? "기본 (Cmd+V)" : "기본 (Ctrl+V)"}
+          aria-label={px().output.pasteKeys}
+          placeholder={px().output.pasteDefault(isMac ? "Cmd+V" : "Ctrl+V")}
           value={profile.paste_keys}
           onCommit={(draft) => {
             const keys = profileTextCommit(draft, profile.paste_keys);
@@ -1185,7 +1174,7 @@ function OutputTab({ profile, save, results }: { profile: ProfileView; save: Sav
           }}
         />
       </Row>
-      {split("restore", "클립보드 복원", RESTORES, profile.restore, (value) => ({ kind: "set_restore", id, value }))}
+      {split("restore", px().output.restore, choices(px().output.restores), profile.restore, (value) => ({ kind: "set_restore", id, value }))}
     </Group>
   );
 }
@@ -1271,9 +1260,9 @@ function CreateDialog({
           });
         }}
       >
-        <h2 id="profile-dialog-title">{copyFrom ? `「${profileName(copyFrom)}」 복제` : "새 프로필"}</h2>
+        <h2 id="profile-dialog-title">{copyFrom ? px().dialog.copyTitle(profileName(copyFrom)) : px().dialog.newTitle}</h2>
         <label className="dialog-field">
-          <span>이름</span>
+          <span>{px().dialog.name}</span>
           <input
             type="text"
             autoFocus
@@ -1288,9 +1277,9 @@ function CreateDialog({
             {errors.name}
           </p>
         )}
-        {copyFrom && <p className="hint">이름과 전용 단축키를 빼고 복사해요.</p>}
+        {copyFrom && <p className="hint">{px().dialog.copyHint}</p>}
         <details open={details} onToggle={(e) => setDetails(e.currentTarget.open)}>
-          <summary>자세히</summary>
+          <summary>{px().dialog.details}</summary>
           <label className="dialog-field">
             <span>id</span>
             <input
@@ -1310,17 +1299,17 @@ function CreateDialog({
               {errors.id}
             </p>
           )}
-          <p className="hint">id 는 기록과 동기화의 키라 만든 뒤에는 바꾸지 않아요.</p>
+          <p className="hint">{px().dialog.idHint}</p>
         </details>
         {errors && errors.other.length > 0 && (
-          <RowNoteView note={{ text: "저장하지 않았어요.", tone: "error", details: errors.other }} />
+          <RowNoteView note={{ text: px().dialog.notSaved, tone: "error", details: errors.other }} />
         )}
         <div className="actions dialog-actions">
           <button type="button" className="secondary" onClick={onClose}>
-            그만두기
+            {px().dialog.cancel}
           </button>
           <button type="submit" disabled={pending} aria-busy={pending || undefined}>
-            {copyFrom ? "복제" : "만들기"}
+            {copyFrom ? px().dialog.copy : px().dialog.create}
           </button>
         </div>
       </form>

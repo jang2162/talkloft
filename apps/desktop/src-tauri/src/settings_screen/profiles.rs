@@ -106,6 +106,8 @@ pub struct ProfileView {
     pub id: String,
     /// 저장된 `name`. 없으면 녹음 알약에 `id` 를 보인다.
     pub name: Option<String>,
+    /// 저장된 이름이 그 `id` 의 기본 YAML 이름 그대로다. 설정 창은 그때 화면 언어의 이름을 보인다(D-70 「기본 프로필 이름」).
+    pub name_is_default: bool,
     pub enabled: bool,
     pub is_default: bool,
     /// 전용 단축키(설정 표기). 없으면 `None`.
@@ -219,6 +221,10 @@ pub fn profiles_view(loaded: &LoadedSettings) -> ProfilesView {
             ProfileView {
                 id: p.id.clone(),
                 name: p.name.clone(),
+                name_is_default: crate::default_profile_name::is_default_name(
+                    &p.id,
+                    p.name.as_deref(),
+                ),
                 enabled: p.enabled,
                 is_default: set.profiles.default.as_deref() == Some(p.id.as_str()),
                 hotkey: hotkey.and_then(|h| h.keys.clone()),

@@ -1,6 +1,6 @@
 import type { StatsRange } from "../bindings.ts";
 import type { Tone } from "../format.ts";
-import { formatNumber } from "../i18n/index.ts";
+import { formatNumber, lookup, t } from "../i18n/index.ts";
 
 // 「통계」 탭의 순수 함수: 보고서 타입, 기간 선택, 증감 문구, 차트 칸·눈금 계산, 품질 타일, 말투 안내.
 // `statsLogic.test.ts` 가 시험한다. 보고서는 core `stats::StatsReport` 의 JSON(`talkloft stats --json` 과 같다)이다.
@@ -101,13 +101,10 @@ export type StatsReport = {
 /** 화면의 기간 선택. */
 export type RangeChoice = "today" | "7d" | "30d" | "all" | "custom";
 
-export const RANGE_CHOICES: { value: RangeChoice; label: string }[] = [
-  { value: "today", label: "오늘" },
-  { value: "7d", label: "7일" },
-  { value: "30d", label: "30일" },
-  { value: "all", label: "전체" },
-  { value: "custom", label: "직접 지정" },
-];
+export function rangeChoices(): { value: RangeChoice; label: string }[] {
+  const text = t().stats.ranges;
+  return (["today", "7d", "30d", "all", "custom"] as const).map((value) => ({ value, label: text[value] }));
+}
 
 /** 선택 → 명령 인자. 직접 지정인데 날짜가 비었거나 끝일이 시작일보다 앞이면 `null`(보내지 않는다). */
 export function rangeOf(choice: RangeChoice, from: string, to: string): StatsRange | null {
@@ -129,16 +126,10 @@ export function rangeOf(choice: RangeChoice, from: string, to: string): StatsRan
 /** 요약 카드 아래에 적는 비교 구간(core `Range::previous` 와 같은 뜻). 전체는 비교하지 않는다. */
 export function previousLabel(choice: RangeChoice): string | null {
   switch (choice) {
-    case "today":
-      return "지난 기간은 어제 0시부터 어제의 지금 시각까지예요.";
-    case "7d":
-      return "지난 기간은 그 앞 7일, 7일 전의 지금 시각까지예요.";
-    case "30d":
-      return "지난 기간은 그 앞 30일, 30일 전의 지금 시각까지예요.";
-    case "custom":
-      return "지난 기간은 바로 앞의 같은 일수예요.";
     case "all":
       return null;
+    default:
+      return t().stats.previous[choice];
   }
 }
 
@@ -149,9 +140,10 @@ export function durationText(ms: number): string {
   const h = Math.floor(total / 3600);
   const m = Math.floor(total / 60) % 60;
   const s = total % 60;
-  if (h > 0) return `${sign}${h}시간 ${m}분`;
-  if (m > 0) return `${sign}${m}분 ${s}초`;
-  return `${sign}${s}초`;
+  const text = t().stats;
+  if (h > 0) return text.hoursMinutes(sign, h, m);
+  if (m > 0) return text.minutesSeconds(sign, m, s);
+  return text.seconds(sign, s);
 }
 
 export function percentText(rate: number | null): string {
@@ -160,7 +152,7 @@ export function percentText(rate: number | null): string {
 
 export function msText(ms: number | null): string {
   if (ms == null) return "–";
-  return ms >= 1000 ? `${(ms / 1000).toFixed(2)}초` : `${ms}ms`;
+  return ms >= 1000 ? t().stats.secondsDecimal((ms / 1000).toFixed(2)) : `${ms}ms`;
 }
 
 export function moneyText(money: Money[]): string {
@@ -183,12 +175,12 @@ export function deltaText(
 } | null {
   if (previous == null) return null;
   const diff = current - previous;
-  if (diff === 0) return { text: "지난 기간과 같아요", tone: "info" };
+  if (diff === 0) return { text: t().stats.same, tone: "info" };
   const sign = diff > 0 ? "+" : "-";
   const amount = format(Math.abs(diff));
   const pct = previous !== 0 ? ` (${sign}${Math.round((Math.abs(diff) / Math.abs(previous)) * 100)}%)` : "";
   const good = better === "up" ? diff > 0 : diff < 0;
-  return { text: `지난 기간보다 ${sign}${amount}${pct}`, tone: good ? "ok" : "warn" };
+  return { text: t().stats.delta(`${sign}${amount}${pct}`), tone: good ? "ok" : "warn" };
 }
 
 /** 같은 통화끼리 더한 지난 기간 비용(통화가 하나일 때만 비교한다). */
@@ -299,7 +291,7 @@ export function lineDescription(
     });
     return parts.length === 0 ? [] : [`${date}: ${parts.join(", ")}`];
   });
-  return lines.length === 0 ? "값이 없어요" : lines.join("; ");
+  return lines.length === 0 ? t().stats.charts.noValues : lines.join("; ");
 }
 
 /** 요일(1=월 … 7=일) × 시간(0–23) 7×24 칸의 횟수. */
@@ -311,18 +303,21 @@ export function heatGrid(cells: { weekday: number; hour: number; dictations: num
   return grid;
 }
 
-export const WEEKDAYS = ["월", "화", "수", "목", "금", "토", "일"];
+/** 요일 이름(월요일부터). */
+export function weekdays(): string[] {
+  return t().stats.charts.weekdays;
+}
 
 /**
  * 막대 차트의 값을 글로(`<desc>`): 날짜마다 글자 수와 프로필별 몫. `role="img"` 안의 `<title>` 은 보조 기술이 읽지 않아
  * 선 차트(`lineDescription`)처럼 값을 따로 싣는다.
  */
 export function barsDescription(days: Day[], profileName: (id: string | null) => string): string {
-  if (days.length === 0) return "값이 없어요";
+  if (days.length === 0) return t().stats.charts.noValues;
   return days
     .map((d) => {
       const parts = d.by_profile.map((p) => `${profileName(p.profile_id)} ${formatNumber(p.chars)}`);
-      return `${d.date}: ${formatNumber(d.chars)}자${parts.length ? `(${parts.join(", ")})` : ""}`;
+      return `${t().stats.charts.dayChars(d.date, formatNumber(d.chars))}${parts.length ? t().stats.charts.dayParts(parts.join(", ")) : ""}`;
     })
     .join("; ");
 }
@@ -331,8 +326,8 @@ export function barsDescription(days: Day[], profileName: (id: string | null) =>
 export function heatDescription(cells: { weekday: number; hour: number; dictations: number }[]): string {
   const lines = cells
     .filter((c) => c.dictations > 0 && c.weekday >= 1 && c.weekday <= 7)
-    .map((c) => `${WEEKDAYS[c.weekday - 1]} ${c.hour}시 ${c.dictations}회`);
-  return lines.length === 0 ? "값이 없어요" : lines.join("; ");
+    .map((c) => t().stats.charts.heatLine(weekdays()[c.weekday - 1], c.hour, c.dictations));
+  return lines.length === 0 ? t().stats.charts.noValues : lines.join("; ");
 }
 
 /** 프로필마다 같은 색(막대 쌓기·범례). */
@@ -381,7 +376,9 @@ function shellQuote(text: string): string {
 /** 「내 타이핑 속도」 칸에서 Enter·포커스 이동 때 할 일. */
 export type TypingSubmit = { kind: "skip" } | { kind: "save"; cpm: number } | { kind: "invalid"; message: string };
 
-export const TYPING_INVALID = "타이핑 속도는 1 이상의 정수로 적어요(분당 글자 수).";
+export function typingInvalid(): string {
+  return t().stats.typing.invalid;
+}
 
 /**
  * 칸을 손대지 않았거나(`draft == null`) 지금 값과 같으면 저장하지 않는다 — 기본값을 사용자 값으로 굳히지 않는다(규칙 6,
@@ -391,7 +388,7 @@ export function typingSubmit(draft: string | null, current: number): TypingSubmi
   if (draft == null) return { kind: "skip" };
   const text = draft.trim();
   const cpm = Number(text);
-  if (text === "" || !Number.isInteger(cpm) || cpm < 1) return { kind: "invalid", message: TYPING_INVALID };
+  if (text === "" || !Number.isInteger(cpm) || cpm < 1) return { kind: "invalid", message: typingInvalid() };
   if (cpm === current) return { kind: "skip" };
   return { kind: "save", cpm };
 }
@@ -439,17 +436,8 @@ export function typingHint(origin: "default" | "stored"): boolean {
 // --- 품질 타일 ----------------------------------------------------------------------------
 
 /** 폴백 사유(`utterance.llm_skipped_reason` 의 `fallback_*`, core `FallbackReason`)를 말로. 모르는 값은 그대로. */
-const FALLBACK_REASONS: Record<string, string> = {
-  fallback_timeout: "시간 초과",
-  fallback_unavailable: "연결 안 됨",
-  fallback_auth: "인증 실패",
-  fallback_invalid_output: "잘못된 출력",
-  fallback_budget: "시간 예산 끝남",
-  fallback_no_provider: "제공자 없음",
-};
-
 export function fallbackReasonText(key: string): string {
-  return FALLBACK_REASONS[key] ?? key;
+  return lookup(t().stats.quality.reasons, key) ?? key;
 }
 
 export type QualityTile = { key: string; label: string; value: string; detail: string | null; warn: boolean; title: string };
@@ -464,6 +452,7 @@ export type QualityTile = { key: string; label: string; value: string; detail: s
 export function qualityTiles(report: Pick<StatsReport, "quality" | "stability">): QualityTile[] {
   const q = report.quality;
   const st = report.stability;
+  const text = t().stats.quality;
   const fallbackReasons = st.reasons
     .filter((r) => r.key.startsWith("fallback_"))
     .map((r) => `${fallbackReasonText(r.key)} ${r.count}`)
@@ -471,51 +460,51 @@ export function qualityTiles(report: Pick<StatsReport, "quality" | "stability">)
   return [
     {
       key: "corrected",
-      label: "직접 고침",
+      label: text.corrected,
       value: percentText(q.correction_rate),
       detail: null,
       warn: false,
-      title: `입력한 발화 ${q.dictations}건 중 기록에서 고친 것 ${q.corrected}건`,
+      title: text.correctedTitle(q.dictations, q.corrected),
     },
     {
       key: "preview_edited",
-      label: "미리보기 수정",
+      label: text.previewEdited,
       value: percentText(q.preview_edit_rate),
       detail: null,
       warn: false,
-      title: `미리보기 ${q.preview}건 중 고쳐서 넣은 것 ${q.preview_edited}건`,
+      title: text.previewEditedTitle(q.preview, q.preview_edited),
     },
     {
       key: "tone_changed",
-      label: "말투 변화",
+      label: text.toneChanged,
       value: percentText(q.tone_change_rate),
       detail: null,
       warn: q.tone_checked >= TONE_HINT_MIN && q.tone_checked > 0 && q.tone_changed / q.tone_checked >= TONE_HINT_RATE,
-      title: `말투를 본 ${q.tone_checked}건 중 바뀐 것 ${q.tone_changed}건`,
+      title: text.toneChangedTitle(q.tone_checked, q.tone_changed),
     },
     {
       key: "fallback",
-      label: "정리 실패",
+      label: text.fallback,
       value: percentText(st.fallback_rate),
       detail: fallbackReasons || null,
       warn: st.fallback > 0,
-      title: `LLM 을 부른 ${st.llm_called}건 중 정리하지 못하고 받아쓴 그대로 넣은 것(폴백) ${st.fallback}건`,
+      title: text.fallbackTitle(st.llm_called, st.fallback),
     },
     {
       key: "insert_unconfirmed",
-      label: "붙여넣기 미확인",
-      value: `${st.insert_unconfirmed}건`,
+      label: text.unconfirmed,
+      value: text.unconfirmedValue(st.insert_unconfirmed),
       detail: null,
       warn: st.insert_unconfirmed > 0,
-      title: "붙여넣었는지 확인하지 못한 발화",
+      title: text.unconfirmedTitle,
     },
     {
       key: "guard_failed",
-      label: "출력 검사 실패",
+      label: text.guardFailed,
       value: percentText(q.guard_fail_rate),
       detail: null,
       warn: q.guard_failed > 0,
-      title: `출력을 검사한 ${q.guard_checked}건 중 검사에 걸린 것 ${q.guard_failed}건`,
+      title: text.guardFailedTitle(q.guard_checked, q.guard_failed),
     },
   ];
 }
@@ -523,6 +512,6 @@ export function qualityTiles(report: Pick<StatsReport, "quality" | "stability">)
 /** 응답 속도 선의 이름. 화면은 쉬운 이름, 정확한 이름은 마우스를 올리면(`title`) 보인다(D-68 「통계」). */
 export function speedLabel(kind: "p50" | "p90"): { label: string; title: string } {
   return kind === "p50"
-    ? { label: "보통", title: "p50(중앙값): 절반이 이보다 빨랐어요" }
-    : { label: "느릴 때", title: "p90: 10번 중 9번은 이보다 빨랐어요" };
+    ? { label: t().stats.charts.p50, title: t().stats.charts.p50Title }
+    : { label: t().stats.charts.p90, title: t().stats.charts.p90Title };
 }

@@ -10,6 +10,7 @@ import {
   ruleEditSession,
   sameRule,
 } from "./dictionaryLogic";
+import { t } from "../i18n/index.ts";
 import { type RowNote, serialQueue } from "./prefsLogic";
 import { Empty, ErrorState, Header, Loading } from "./shared";
 import { listenForStatsRefresh } from "./statsLogic";
@@ -23,11 +24,13 @@ type Save = (field: string, edit: ScreenEdit) => Promise<SaveResult>;
  * 규칙은 첫 행에서 더하고, 행을 누르면 그 자리에서 고친다(찾을 말을 바꿔도 자리 그대로). 행 끝의 최근 30일 적용 횟수는 통계
  * 탭에서 옮겨 온 것이다(stats-dashboard.md 「화면」).
  */
+const d = () => t().dictionary;
+
 export function Dictionary() {
   const { load, read, save } = useScreen();
   const results = useRowResults();
   const [hits, refreshHits] = useRuleHits();
-  if (load.state === "loading") return <Loading label="사전을 읽는 중이에요" />;
+  if (load.state === "loading") return <Loading label={d().loading} />;
   if (load.state === "error") return <ErrorState message={load.message} onRetry={read} />;
   const view = load.data;
   const store: Save = (field, edit) =>
@@ -43,10 +46,10 @@ export function Dictionary() {
 
   return (
     <section className="dictionary">
-      <Header title="사전">자주 쓰는 용어를 알려 주고, 잘못 들은 말을 바로잡아요.</Header>
+      <Header title={d().title}>{d().intro}</Header>
       <Terms terms={view.vocabulary} store={store} results={results} />
       <Rules rules={view.replacements} hits={hitsOf(hits)} store={storeRule} results={results} />
-      <p className="hint dictionary-foot">긴 말부터 적용해요. 조사가 붙어도 바꿔요(리액트를 → React를). 행을 누르면 고쳐요.</p>
+      <p className="hint dictionary-foot">{d().foot}</p>
     </section>
   );
 }
@@ -69,7 +72,7 @@ function useRuleHits(): [RuleHitsView[] | null, () => void] {
   return [hits, read];
 }
 
-function Terms({ terms, store, results }: { terms: string[]; store: Save; results: RowResults }) {
+export function Terms({ terms, store, results }: { terms: string[]; store: Save; results: RowResults }) {
   const [draft, setDraft] = useState("");
   const add = () => {
     const edit = addTermEdit(draft);
@@ -77,16 +80,16 @@ function Terms({ terms, store, results }: { terms: string[]; store: Save; result
   };
   const note = results.note("term-add") ?? results.note("term-remove");
   return (
-    <Group title="용어" count={terms.length} hint="음성 인식과 정리에 함께 알려 줘요 · 앞쪽이 우선">
+    <Group title={d().terms.title} count={terms.length} hint={d().terms.hint}>
       <div className="term-box">
-        <ul className="term-chips" aria-label="용어 목록">
+        <ul className="term-chips" aria-label={d().terms.list}>
           {terms.map((t) => (
             <li key={t} className="term-chip">
               <span>{t}</span>
               <IconButton
                 icon="x"
                 className="hover-action"
-                label={`${t} 지우기`}
+                label={d().terms.remove(t)}
                 onClick={() => void store("term-remove", { kind: "remove_term", term: t })}
               />
             </li>
@@ -96,8 +99,8 @@ function Terms({ terms, store, results }: { terms: string[]; store: Save; result
           type="text"
           className="term-input"
           spellCheck={false}
-          aria-label="더할 용어"
-          placeholder={terms.length === 0 ? "아직 용어가 없어요. 용어 입력 후 Enter…" : "용어 입력 후 Enter…"}
+          aria-label={d().terms.add}
+          placeholder={terms.length === 0 ? d().terms.placeholderEmpty : d().terms.placeholder}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -114,7 +117,7 @@ function Terms({ terms, store, results }: { terms: string[]; store: Save; result
   );
 }
 
-function Rules({
+export function Rules({
   rules,
   hits,
   store,
@@ -166,7 +169,7 @@ function Rules({
 
   return (
     <Group
-      title="치환 규칙"
+      title={d().rules.title}
       count={rules.length}
       action={
         <label className="rule-search">
@@ -174,8 +177,8 @@ function Rules({
           <input
             type="search"
             spellCheck={false}
-            aria-label="규칙 찾기"
-            placeholder="규칙 찾기"
+            aria-label={d().rules.search}
+            placeholder={d().rules.search}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -185,13 +188,13 @@ function Rules({
       <AddRule rules={rules} store={store} results={results} />
       {removeNote && <RowNoteView note={removeNote} />}
       {rules.length === 0 ? (
-        <Empty title="아직 치환 규칙이 없어요">
-          <p className="hint">위 칸에 찾을 말과 바꿀 말을 넣고 Enter 를 눌러요.</p>
+        <Empty title={d().rules.emptyTitle}>
+          <p className="hint">{d().rules.emptyHint}</p>
         </Empty>
       ) : shown.length === 0 ? (
-        <Empty title={`「${query.trim()}」에 맞는 규칙이 없어요`} />
+        <Empty title={d().rules.noMatch(query.trim())} />
       ) : (
-        <ul className="rule-list" aria-label="치환 규칙 목록" ref={list}>
+        <ul className="rule-list" aria-label={d().rules.list} ref={list}>
           {shown.map((r) =>
             editingRule?.match === r.match ? (
               <RuleEditor
@@ -254,8 +257,8 @@ function AddRule({ rules, store, results }: { rules: ReplacementView[]; store: S
           ref={first}
           type="text"
           spellCheck={false}
-          aria-label="찾을 말"
-          placeholder="찾을 말"
+          aria-label={d().rules.match}
+          placeholder={d().rules.match}
           value={match}
           onChange={(e) => setMatch(e.target.value)}
         />
@@ -263,20 +266,20 @@ function AddRule({ rules, store, results }: { rules: ReplacementView[]; store: S
         <input
           type="text"
           spellCheck={false}
-          aria-label="바꿀 말"
-          placeholder="바꿀 말"
+          aria-label={d().rules.to}
+          placeholder={d().rules.to}
           value={to}
           onChange={(e) => setTo(e.target.value)}
         />
         <SavedCheck at={results.saved("rule-add")} />
         <button type="submit" disabled={!match.trim()}>
           <Icon name="plus" />
-          더하기
+          {d().rules.add}
         </button>
       </div>
       {existing && (
         <p className="hint rule-add-note" role="status">
-          이미 있는 규칙이에요(→ {existing.to}). 더하면 그 규칙을 바꿔요.
+          {d().rules.existing(existing.to)}
         </p>
       )}
       {note && <RowNoteView note={note} />}
@@ -301,7 +304,7 @@ function RuleRow({
         type="button"
         className="rule-open"
         data-match={rule.match}
-        aria-label={`${rule.match} 규칙 고치기`}
+        aria-label={d().rules.edit(rule.match)}
         onClick={onOpen}
       >
         <code>{rule.match}</code>
@@ -314,7 +317,7 @@ function RuleRow({
         ))}
       </button>
       {hits && <span className="rule-hits">{hits.text}</span>}
-      <IconButton icon="x" className="hover-action" label={`${rule.match} 규칙 지우기`} onClick={onRemove} />
+      <IconButton icon="x" className="hover-action" label={d().rules.remove(rule.match)} onClick={onRemove} />
     </li>
   );
 }
@@ -383,26 +386,26 @@ function RuleEditor({
     onClose();
   };
   const note: RowNote | null =
-    emptyMatch ? { tone: "error", text: "찾을 말이 비었어요. 저장하지 않았어요.", details: [] } : results.note("rule-edit");
+    emptyMatch ? { tone: "error", text: d().rules.emptyMatch, details: [] } : results.note("rule-edit");
   return (
     <li className="rule-row editing" onKeyDown={onKeyDown}>
       <div className="rule-edit" ref={box}>
         <div className="rule-edit-fields">
-          <CommitInput key={matchKey} value={rule.match} aria-label="찾을 말" onCommit={(match) => commit({ match })} />
+          <CommitInput key={matchKey} value={rule.match} aria-label={d().rules.match} onCommit={(match) => commit({ match })} />
           <Icon name="chev" className="rule-arrow" />
-          <CommitInput value={rule.to} aria-label="바꿀 말" onCommit={(to) => commit({ to })} />
+          <CommitInput value={rule.to} aria-label={d().rules.to} onCommit={(to) => commit({ to })} />
           <SavedCheck at={results.saved("rule-edit")} />
         </div>
         <div className="rule-edit-switches">
           {/* 화면의 값(`rule`)은 저장이 돌아온 뒤에 바뀌므로, 누를 때마다 보낸 값의 반대로 쓴다. */}
-          <Switch checked={rule.regex} label="정규식" onChange={() => commit({ regex: !session.base().regex })} />
+          <Switch checked={rule.regex} label={d().rules.regex} onChange={() => commit({ regex: !session.base().regex })} />
           <Switch
             checked={rule.particles}
-            label="조사 살리기"
+            label={d().rules.particles}
             onChange={() => commit({ particles: !session.base().particles })}
           />
           <button type="button" className="secondary rule-close" onClick={onClose}>
-            닫기
+            {d().rules.close}
           </button>
         </div>
         {note && <RowNoteView note={note} />}

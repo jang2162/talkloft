@@ -28,7 +28,8 @@ import type {
   SpeechMode,
 } from "../bindings.ts";
 import { commandErrorText, keyLabel, type Tone } from "../format.ts";
-import { t } from "../i18n/index.ts";
+import { lookup, t } from "../i18n/index.ts";
+import { profileName } from "../i18n/profileName.ts";
 
 // 설정 화면(config.md 「1단계 설정 화면」·「설정 화면: 정리 방식(LLM)」)의 상태 → 문구. `screen.test.ts` 가 시험한다.
 
@@ -100,28 +101,12 @@ export function savedMessage(result: Saved | { status: "error"; error: CommandEr
 
 // --- 미리보기·변경 기록 --------------------------------------------------------------------------
 
-const PARTS: Record<string, string> = {
-  config: "기기 설정",
-  profiles: "프로필",
-  dictionary: "사전",
-  prompt_rules: "프롬프트 공통 지침",
-  prompt_styles: "프롬프트 스타일",
-  prompt_examples: "프롬프트 예시",
-};
-
 export function partLabel(name: string): string {
-  return PARTS[name] ?? name;
+  return lookup(t().transfer.parts, name) ?? name;
 }
 
-const SOURCES: Record<string, string> = {
-  import: "가져오기",
-  agent_apply: "에이전트 제안 적용",
-  undo: "되돌리기",
-  playground: "플레이그라운드",
-};
-
 export function changeSourceLabel(source: string): string {
-  return SOURCES[source] ?? source;
+  return lookup(t().transfer.sources, source) ?? source;
 }
 
 /** 몫 하나의 미리보기(config.md 「가져오기」 6, 「되돌리기」). 순서 바뀜은 수와 따로 보인다. */
@@ -131,11 +116,12 @@ export function previewSummary(part: PartView): {
   lines: { label: string; items: string[] }[];
   empty: boolean;
 } {
+  const text = t().transfer.summary;
   const groups = [
-    ["키", part.keys],
-    ["프로필", part.profiles],
-    ["용어", part.vocabulary],
-    ["치환", part.replacements],
+    [text.groups.keys, part.keys],
+    [text.groups.profiles, part.profiles],
+    [text.groups.vocabulary, part.vocabulary],
+    [text.groups.replacements, part.replacements],
   ] as const;
   const lines: { label: string; items: string[] }[] = [];
   let added = 0;
@@ -148,20 +134,26 @@ export function previewSummary(part: PartView): {
     removed += changes.removed.length;
     reordered ||= changes.reordered;
     for (const [verb, items] of [
-      ["더함", changes.added],
-      ["바뀜", changes.changed],
-      ["지움", changes.removed],
+      [text.added, changes.added],
+      [text.changed, changes.changed],
+      [text.removed, changes.removed],
     ] as const) {
-      if (items.length) lines.push({ label: `${label} ${verb}`, items: items.map((i) => i || "(본문 전체)") });
+      if (items.length) lines.push({ label: text.line(label, verb), items: items.map((i) => i || text.wholeBody) });
     }
-    if (changes.reordered) lines.push({ label: `${label} 순서 바뀜`, items: [] });
+    if (changes.reordered) lines.push({ label: text.reordered(label), items: [] });
   }
   const empty = added + changed + removed === 0 && !reordered;
   return {
     title: `${partLabel(part.part)} (${part.file})`,
     counts: empty
-      ? "바뀌는 것 없음"
-      : [`더함 ${added}`, `바뀜 ${changed}`, `지움 ${removed}`, ...(reordered ? ["순서 바뀜"] : [])].join(" · "),
+      ? text.nothing
+      : [
+          text.count(text.added, added),
+          text.count(text.changed, changed),
+          text.count(text.removed, removed),
+          ...(reordered ? [text.orderChanged] : []),
+        ].join(" · "),
+
     lines,
     empty,
   };
@@ -177,13 +169,14 @@ export function exportConflicts(plan: ExportPlan): string[] {
 /** 키 상태 문구. 읽지 못했으면(저장소 잠김·거부) 「없음」과 나눠 보이고 그 이유를 칸 옆에 둔다. */
 export function apiKeyText(key: ApiKeyView): { label: string; tone: Tone; reason: string | null } {
   const env = key.source === "env";
+  const text = t().keys.state;
   switch (key.state.kind) {
     case "present":
-      return { label: env ? `환경 변수 ${key.name} 에서 읽어요` : "넣어 둠", tone: "ok", reason: null };
+      return { label: env ? text.envPresent(key.name) : text.present, tone: "ok", reason: null };
     case "missing":
-      return { label: env ? `환경 변수 ${key.name} 가 없어요` : "아직 없음", tone: "warn", reason: null };
+      return { label: env ? text.envMissing(key.name) : text.missing, tone: "warn", reason: null };
     case "unreadable":
-      return { label: env ? `환경 변수 ${key.name} 를 읽지 못함` : "읽지 못함", tone: "error", reason: key.state.reason };
+      return { label: env ? text.envUnreadable(key.name) : text.unreadable, tone: "error", reason: key.state.reason };
   }
 }
 
@@ -198,7 +191,7 @@ export function apiKeyLabels(key: ApiKeyView): { title: string; reference: strin
     title,
     reference: `${key.source === "keychain" ? "keychain" : "env"}:${key.name}`,
     // 입력 칸의 이름(`aria-label`)은 보이는 주 줄 이름을 따른다. 화면 읽기가 보이지 않는 참조 이름을 읽지 않게 한다.
-    input: `${title} 키`,
+    input: t().keys.input(title),
   };
 }
 
@@ -209,18 +202,19 @@ export function contentDebugView(status: ContentDebugStatus): {
   canTurnOn: boolean;
   canTurnOff: boolean;
 } {
+  const text = t().troubleshoot.contentDebug;
   if (status.unavailable) {
-    return { text: "로그를 걸지 못해 쓸 수 없어요.", tone: "warn", canTurnOn: false, canTurnOff: false };
+    return { text: text.unavailable, tone: "warn", canTurnOn: false, canTurnOff: false };
   }
   if (status.active) {
     return {
-      text: `켜져 있어요. ${status.until_local ?? ""}까지 받아쓴 내용을 별도 로그 파일에 남겨요.`,
+      text: text.on(status.until_local ?? ""),
       tone: "warn",
       canTurnOn: true,
       canTurnOff: true,
     };
   }
-  return { text: "꺼져 있어요. 받아쓴 내용은 로그에 남지 않아요.", tone: "info", canTurnOn: true, canTurnOff: false };
+  return { text: text.off, tone: "info", canTurnOn: true, canTurnOff: false };
 }
 
 // --- 정리 방식(LLM) (config.md 「설정 화면: 정리 방식(LLM)」, D-48) ----------------------------------------
@@ -296,8 +290,8 @@ export function apiTransmissionNotice(method: LlmMethod | null): boolean {
 
 /** 이 칸을 따르지 않는 프로필 한 줄. */
 export function profileLlmText(profile: ProfileLlmView): string {
-  if (!profile.cleanup) return t().prefs.cleanup.profileOff(profile.name);
-  return `${profile.name}: ${chainText(profile.chain ?? [])}`;
+  if (!profile.cleanup) return t().prefs.cleanup.profileOff(profileName(profile));
+  return `${profileName(profile)}: ${chainText(profile.chain ?? [])}`;
 }
 
 export function modelListFailureText(reason: ModelListFailure): string {
@@ -358,47 +352,53 @@ export function localModelChoices(
 
 /** 첫 실행 안내의 키 확인 결과(onboarding.md 「정리 방식(LLM)」). 실패해도 키는 저장했다. */
 export function keyCheckText(check: KeyCheck): { text: string; tone: Tone } {
+  const text = t().onboarding.llm.check;
   switch (check.kind) {
     case "valid":
-      return { text: "키를 저장했고, 정리 요청이 통과했어요.", tone: "ok" };
+      return { text: text.valid, tone: "ok" };
     case "invalid_key":
-      return { text: "키를 저장했지만 Anthropic 이 이 키를 받지 않았어요. 키를 다시 확인해 주세요.", tone: "error" };
+      return { text: text.invalid_key, tone: "error" };
     case "model_not_found":
-      return { text: `키를 저장했지만 모델 ${check.model} 을 찾지 못했어요. 설정 창에서 API 모델을 고쳐 주세요.`, tone: "error" };
+      return { text: text.model_not_found(check.model), tone: "error" };
     case "unreachable":
-      return { text: "키를 저장했어요. 네트워크에 닿지 않아 확인하지는 못했어요.", tone: "warn" };
+      return { text: text.unreachable, tone: "warn" };
     case "failed":
-      return { text: `키를 저장했어요. 확인 요청이 실패했어요(${check.detail}).`, tone: "warn" };
+      return { text: text.failed(check.detail), tone: "warn" };
     case "not_configured":
-      return { text: "키를 저장했어요. 설정에 anthropic-fast 제공자가 없어 확인하지 못했어요.", tone: "warn" };
+      return { text: text.not_configured, tone: "warn" };
     case "settings_unreadable":
-      return { text: "키를 저장했어요. 설정을 읽지 못해 확인하지는 못했어요.", tone: "warn" };
+      return { text: text.settings_unreadable, tone: "warn" };
   }
 }
 
 // --- 프로필 (config.md 「설정 화면: 프로필」, D-49) -------------------------------------------------
 
 /** 목록 위에 적는 한 줄(config.md: 순서는 앱 매칭에서 처음 맞는 것을 고르는 순서다). */
-export const PROFILE_ORDER_TEXT = "앱 매칭은 위에서부터 처음 맞는 프로필을 써요.";
-
-/** 녹음 알약에 보일 이름. `name` 이 없으면 `id`. */
-export function profileName(profile: Pick<ProfileView, "id" | "name">): string {
-  return profile.name ?? profile.id;
+export function profileOrderText(): string {
+  return t().profiles.list.orderText;
 }
 
+/** 화면에 보일 프로필 이름. 기본 이름 그대로면 화면 언어로, `name` 이 없으면 `id`(`i18n/profileName.ts`). */
+export { profileName };
+
+
 /** 프로필 정리 방식 다섯(D-49). 체인 셋의 말은 「정리 방식」 칸과 같다. */
-export const PROFILE_LLM_METHODS: { value: ProfileLlmMethod; label: string }[] = [
-  { value: "follow", label: "설정 화면의 방식 따름" },
-  { value: "api_then_local", label: "API 먼저, 실패하면 로컬" },
-  { value: "local_only", label: "로컬만" },
-  { value: "api_only", label: "API만" },
-  { value: "off", label: "정리 안 함" },
-];
+export function profileLlmMethods(): { value: ProfileLlmMethod; label: string }[] {
+  const text = t().profiles.cleanup;
+  const methods = t().prefs.cleanup.methods;
+  return [
+    { value: "follow", label: text.follow },
+    { value: "api_then_local", label: methods.api_then_local },
+    { value: "local_only", label: methods.local_only },
+    { value: "api_only", label: methods.api_only },
+    { value: "off", label: text.off },
+  ];
+}
 
 /** 저장된 체인이 넷과 다르면(`null`) 「사용자 지정」과 그 체인. */
 export function profileLlmMethodLabel(method: ProfileLlmMethod | null, chain: string[] | null): string {
-  if (method == null) return `사용자 지정 (${chainText(chain ?? [])})`;
-  return PROFILE_LLM_METHODS.find((m) => m.value === method)?.label ?? method;
+  if (method == null) return t().prefs.cleanup.custom(chainText(chain ?? []));
+  return profileLlmMethods().find((m) => m.value === method)?.label ?? method;
 }
 
 /**
@@ -419,12 +419,10 @@ export function profileEffectiveMethod(method: ProfileLlmMethod | null, global: 
 }
 
 /** 언어 칸: 「기본 따름」(키 지움)·한국어·영어·자동 감지(`null`). */
-export const PROFILE_LANGUAGES: { value: ProfileLanguage; label: string }[] = [
-  { value: "follow", label: "기본 따름" },
-  { value: "ko", label: "한국어" },
-  { value: "en", label: "영어" },
-  { value: "auto", label: "자동 감지" },
-];
+export function profileLanguages(): { value: ProfileLanguage; label: string }[] {
+  const text = t().profiles.speech.languages;
+  return (["follow", "ko", "en", "auto"] as const).map((value) => ({ value, label: text[value] }));
+}
 
 /** 저장된 언어 → 고르기 값. 가져온 다른 값(`ja` 등)은 `null` 이고 화면이 그 값을 그대로 보인다. */
 export function profileLanguageChoice(language: ProfileView["language"]): ProfileLanguage | null {
@@ -446,7 +444,9 @@ export function appChoices(installed: InstalledAppView[], picked: string[]): Ins
 }
 
 /** 7단계: `match.macos_bundle` 중 이 기기에 설치된 앱의 이름(onboarding.md 「프로필」). 없으면 그 문구. */
-export const NO_MATCHING_APP_TEXT = "이 기기에 맞는 앱이 없어요";
+export function noMatchingAppText(): string {
+  return t().profiles.noMatchingApp;
+}
 
 export function installedMatches(bundles: string[], installed: InstalledAppView[]): string[] {
   const names: string[] = [];
@@ -459,26 +459,29 @@ export function installedMatches(bundles: string[], installed: InstalledAppView[
 
 export function matchedAppsText(bundles: string[], installed: InstalledAppView[]): string {
   const names = installedMatches(bundles, installed);
-  return names.length ? names.join(", ") : NO_MATCHING_APP_TEXT;
+  return names.length ? names.join(", ") : noMatchingAppText();
 }
 
 /** 전용 단축키 문구. 없으면 「없음」. */
 export function profileHotkeyText(profile: Pick<ProfileView, "hotkey">, mac: boolean): string {
-  return profile.hotkey == null ? "없음" : keyLabel(profile.hotkey, mac);
+  return profile.hotkey == null ? t().profiles.target.none : keyLabel(profile.hotkey, mac);
 }
 
 /** 이 기기 덮어쓰기 문구(`hotkeys.profiles.<id>`). `null` 값은 이 기기에서 끈 것이다. */
 export function hotkeyOverrideText(override: HotkeyOverrideView, mac: boolean): string {
   return override.keys == null
-    ? "이 기기에서는 전용 단축키를 꺼 두었어요"
-    : `이 기기에서는 ${keyLabel(override.keys, mac)} 로 덮어써요`;
+    ? t().profiles.target.overrideOff
+    : t().profiles.target.overrideKeys(keyLabel(override.keys, mac));
 }
 
 /** 지우기 확인 문구. 기본 프로필이면 D-49 의 문장을 더한다. */
-export function deleteConfirmText(profile: Pick<ProfileView, "id" | "name" | "is_default" | "hotkey_override">): string {
-  const lines = [`「${profileName(profile)}」 프로필을 지울까요?`];
-  if (profile.is_default) lines.push("기본 프로필이 없어지면 맞는 프로필이 없는 앱은 기본 설정으로 받아써요.");
-  if (profile.hotkey_override) lines.push("이 기기의 전용 단축키 덮어쓰기는 남아요(설정 검증이 경고해요).");
+export function deleteConfirmText(
+  profile: Pick<ProfileView, "id" | "name" | "name_is_default" | "is_default" | "hotkey_override">,
+): string {
+  const text = t().profiles.head;
+  const lines = [text.deleteQuestion(profileName(profile))];
+  if (profile.is_default) lines.push(text.deleteDefault);
+  if (profile.hotkey_override) lines.push(text.deleteOverride);
   return lines.join(" ");
 }
 
@@ -492,7 +495,9 @@ export function profileModelValue(stt: ProfileView["stt"], catalog: CatalogChoic
   return catalog.find((c) => c.id.toLowerCase() === stt.model!.toLowerCase())?.id ?? PROFILE_MODEL_CUSTOM;
 }
 
-export const LOADS_ANOTHER_MODEL_TEXT = "녹음을 시작할 때 모델을 바꿔 올려 첫 조각이 늦어져요.";
+export function loadsAnotherModelText(): string {
+  return t().profiles.speech.loadsAnother;
+}
 
 /** 받기 단추를 보일까: 카탈로그 모델이고 아직 받지 않았을 때만. */
 export function profileModelNeedsDownload(stt: ProfileView["stt"]): boolean {
@@ -553,7 +558,7 @@ export function remoteFirstWithoutModel(mode: SpeechMode, defaultModelReady: boo
 
 /** 기본 방식 칸 아래 자기 방식 프로필 한 줄. */
 export function profileSpeechText(profile: ProfileSpeechView): string {
-  return t().prefs.speech.profileLine(profile.name, speechModeLabel(profile.mode));
+  return t().prefs.speech.profileLine(profileName(profile), speechModeLabel(profile.mode));
 }
 
 /** 연결 확인 결과 문구(config.md 「설정 화면: 음성 인식(STT) 방식」의 분류). */
@@ -583,7 +588,9 @@ export function remoteCheckText(check: RemoteCheck): { tone: Tone; text: string 
   }
 }
 
-export const REMOTE_FALLBACK_MODEL_TEXT = "원격이 실패하면 이 모델로 받아써요.";
+export function remoteFallbackModelText(): string {
+  return t().profiles.speech.remoteFallback;
+}
 
 /**
  * 프로필 STT 모델 칸 아래 안내(D-55): 원격 먼저면 폴백 모델이라는 것, 원격만이면 쓰지 않는다는 것, 이 기기만이고 녹음할 때
@@ -592,11 +599,11 @@ export const REMOTE_FALLBACK_MODEL_TEXT = "원격이 실패하면 이 모델로 
 export function profileModelNote(stt: ProfileView["stt"]): string | null {
   switch (stt.effective_mode) {
     case "remote_first":
-      return REMOTE_FALLBACK_MODEL_TEXT;
+      return remoteFallbackModelText();
     case "remote_only":
       return remoteOnlyModelText();
     case "local":
-      return stt.loads_another_model ? LOADS_ANOTHER_MODEL_TEXT : null;
+      return stt.loads_another_model ? loadsAnotherModelText() : null;
   }
 }
 

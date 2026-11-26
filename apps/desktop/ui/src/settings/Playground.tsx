@@ -14,7 +14,8 @@ import {
   type SpeechMode,
 } from "../bindings";
 import { commandErrorText } from "../format";
-import { formatDateTime, formatNumber } from "../i18n/index.ts";
+import { formatDateTime, formatNumber, lookup, t } from "../i18n/index.ts";
+import { profileName } from "../i18n/profileName.ts";
 import type { DiffPart } from "../preview/view";
 import { setLeaveGuard } from "./leave";
 import { parseRoute, sectionOf } from "./logic";
@@ -37,7 +38,6 @@ import {
   leaveAsk,
   mergeResult,
   needsAsk,
-  objectParticle,
   parseWeak,
   RECORDED,
   recordButtonText,
@@ -57,6 +57,7 @@ import {
   variantInput,
 } from "./playgroundLogic";
 import { SaveDialogView } from "./PlaygroundSave";
+import { profileLanguages, profileLlmMethods, speechModes } from "./screen";
 import type { Labels } from "./playgroundSaveLogic";
 import { Icon } from "../Icon";
 import { IconButton, Split } from "./ui";
@@ -66,34 +67,12 @@ import { IconButton, Split } from "./ui";
 // 칸은 강조색 테두리다. 설정 DB 에 쓰는 것은 「프로필로 저장…」 창의 저장 단추뿐이다(`PlaygroundSave.tsx`). 녹음 입력은
 // 위 줄의 「녹음해서 돌리기」로만 한다. 녹음은 앱 메모리에만 있고 새로 녹음하거나 화면을 떠나면 버린다(떠날 때 따로 묻지 않는다).
 
-const SPEECH_MODES: { value: SpeechMode; label: string }[] = [
-  { value: "local", label: "이 기기만" },
-  { value: "remote_first", label: "원격 먼저, 실패하면 이 기기" },
-  { value: "remote_only", label: "원격만" },
-];
+const pg = () => t().playground;
 
-const LLM_METHODS: { value: ProfileLlmMethod; label: string }[] = [
-  { value: "follow", label: "설정 화면의 방식 따름" },
-  { value: "api_then_local", label: "API 먼저, 실패하면 로컬" },
-  { value: "local_only", label: "로컬만" },
-  { value: "api_only", label: "API만" },
-  { value: "off", label: "정리 안 함" },
-];
-
-const OUTPUT_MODES: { value: string; label: string }[] = [
-  { value: "auto", label: "바로 입력" },
-  { value: "preview", label: "미리보기" },
-  { value: "preview_on_change", label: "바뀌면 미리보기" },
-];
-
-const LANGUAGES: { value: string; label: string }[] = [
-  { value: "follow", label: "기본 따름" },
-  { value: "ko", label: "한국어" },
-  { value: "en", label: "영어" },
-  { value: "auto", label: "자동 감지" },
-];
-
-const STAGE_NAMES: Record<Stage, string> = { 1: "입력", 2: "음성 인식", 3: "사전 치환", 4: "LLM 정리", 5: "검사·결과" };
+/** STT 방식·정리 방식·언어는 설정 화면의 이름을 같이 쓴다. 입력 방식은 이 화면의 짧은 이름이다. */
+function outputModes(): { value: string; label: string }[] {
+  return Object.entries(pg().outputModes).map(([value, label]) => ({ value, label }));
+}
 
 /**
  * 지난 「지금」 실행. 노드 글이 이것을 보이고, `usable` 이면 다시 돌리기의 시작점이다(멈춘·실패한 결과 뒤에는 ①부터 —
@@ -275,7 +254,7 @@ export function Playground() {
   useEffect(() => {
     setLeaveGuard((target, go) => {
       if (!leaveAsk(hasExperiment, "playground", sectionOf(parseRoute(target)))) return false;
-      setAsk({ kind: "discard", title: "실험 값을 버리고 화면을 떠날까요?", onYes: go });
+      setAsk({ kind: "discard", title: pg().discardLeave, onYes: go });
       return true;
     });
     return () => setLeaveGuard(null);
@@ -287,7 +266,7 @@ export function Playground() {
     let live = true;
     void closeRequests((event) => {
       event.preventDefault();
-      setAsk({ kind: "discard", title: "실험 값을 버리고 창을 닫을까요?", onYes: () => void destroyWindow() });
+      setAsk({ kind: "discard", title: pg().discardClose, onYes: () => void destroyWindow() });
     }).then((f) => {
       if (live) off = f;
       else f();
@@ -303,7 +282,7 @@ export function Playground() {
       setSaved(null);
       loadStart(id);
     };
-    if (hasExperiment) setAsk({ kind: "discard", title: "실험 값을 버리고 시작 프로필을 바꿀까요?", onYes: go });
+    if (hasExperiment) setAsk({ kind: "discard", title: pg().discardSwitch, onYes: go });
     else go();
   };
 
@@ -451,7 +430,7 @@ export function Playground() {
     return (
       <>
         <PageHead />
-        <p className="hint">불러오는 중…</p>
+        <p className="hint">{pg().loading}</p>
       </>
     );
   }
@@ -470,36 +449,35 @@ export function Playground() {
     <div className="playground">
       <PageHead>
         <label className="pg-start">
-          시작 프로필
+          {pg().startProfile}
           <select
             value={startExp.profileId ?? ""}
             onChange={(e) => chooseProfile(e.target.value === "" ? null : e.target.value)}
           >
             {start.profiles.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name}
+                {profileName(p)}
               </option>
             ))}
-            <option value="">프로필 없음 (기본값)</option>
+            <option value="">{pg().noProfile}</option>
           </select>
         </label>
         <button type="button" disabled={!hasExperiment || busy} onClick={() => setSaveOpen(true)}>
-          프로필로 저장…
+          {pg().saveAs}
         </button>
       </PageHead>
       {saved && (
         <div className="callout tone-ok" role="status">
-          「{saved.name}」 프로필로 저장했어요. 이 프로필을 새 시작 프로필로 해서 실험 값을 비웠어요. 가져오기·내보내기 화면의 변경
-          기록에서 되돌릴 수 있어요.
+          {pg().savedNotice(saved.name)}
           {saved.warnings.length > 0 && <pre className="tone-text tone-warn">{saved.warnings.join("\n")}</pre>}
         </div>
       )}
 
       <div className="pg-bar">
         <span className="chip tone-accent">{counterText(experimentCounts(changed))}</span>
-        <span className="hint">강조색 테두리 칸이 시작 프로필과 달라요. 앱 설정에는 저장하지 않아요.</span>
+        <span className="hint">{pg().changedHint}</span>
         <button type="button" className="ghost" disabled={!hasExperiment} onClick={() => setNow(resetAll(startExp))}>
-          모두 시작값으로
+          {pg().resetAll}
         </button>
         <span className="pg-spacer" />
         <span className="hint" aria-live="polite">
@@ -511,7 +489,7 @@ export function Playground() {
           disabled={!inputs || !estimate || busy || recording != null}
           onClick={() => run(false)}
         >
-          {busy ? "돌리는 중…" : !ran ? "돌리기" : dirty == null ? "다시 돌릴 것이 없어요" : "바뀐 단계부터 다시"}
+          {busy ? pg().running : !ran ? pg().run : dirty == null ? pg().nothingToRerun : pg().rerunChanged}
         </button>
         {/* 시안 「1.」의 주 단추. 행동 단추라 상태는 이름(「끝내고 돌리기」)이 들고, 걸린 시간은 이름 밖 글자다. */}
         <button
@@ -531,13 +509,13 @@ export function Playground() {
         </p>
       )}
 
-      <section className="pg-canvas" aria-label="처리 단계">
+      <section className="pg-canvas" aria-label={pg().canvas}>
         <div className="pg-flow">
           <Node stage={1} stale={stale(1)} count={0}>
             <Rows>
               <div className="pg-col">
                 <Split
-                  label="입력 소스"
+                  label={pg().input.source}
                   value={sourceKind}
                   options={sourceOptions(recording != null)}
                   onChange={(v) => chooseKind(v)}
@@ -545,10 +523,10 @@ export function Playground() {
               </div>
               {sourceKind === "trace" ? (
                 utterances && utterances.length === 0 ? (
-                  <p className="pg-note">아직 기록이 없어요. 텍스트로 돌려 보세요.</p>
+                  <p className="pg-note">{pg().input.noHistory}</p>
                 ) : (
                   <label className="pg-col">
-                    <span>발화</span>
+                    <span>{pg().input.utterance}</span>
                     <select value={traceId ?? ""} onChange={(e) => setTraceId(e.target.value)}>
                       {(utterances ?? []).map((u) => (
                         <option key={u.id} value={u.id}>
@@ -561,27 +539,27 @@ export function Playground() {
               ) : sourceKind === "recording" ? (
                 <p className="pg-note">
                   {recording
-                    ? "녹음 중이에요. 위 줄의 「끝내고 돌리기」를 누르면 음성 인식부터 돌아요."
-                    : "위 줄의 「녹음해서 돌리기」로 녹음해요. 녹음은 저장하지 않고, 새로 녹음하거나 화면을 떠나면 버려요."}
+                    ? pg().input.recordingNow
+                    : pg().input.recordingHint}
                 </p>
               ) : (
                 <label className="pg-col">
-                  <span>텍스트</span>
-                  <textarea rows={3} value={text} placeholder="받아쓴 글처럼 적어 보세요" onChange={(e) => setText(e.target.value)} />
+                  <span>{pg().input.text}</span>
+                  <textarea rows={3} value={text} placeholder={pg().input.textPlaceholder} onChange={(e) => setText(e.target.value)} />
                 </label>
               )}
-              <FieldRow label="선택 텍스트 맥락" changed={isChanged("context")} onReset={() => reset("context")}>
+              <FieldRow label={pg().fields.context} changed={isChanged("context")} onReset={() => reset("context")}>
                 {sourceKind === "trace" ? (
                   <select
                     value={now.context === RECORDED ? RECORDED : ""}
                     onChange={(e) => setNow({ ...now, context: e.target.value === RECORDED ? RECORDED : null })}
                   >
-                    <option value={RECORDED}>기록된 맥락 싣기</option>
-                    <option value="">빼기</option>
+                    <option value={RECORDED}>{pg().input.contextRecorded}</option>
+                    <option value="">{pg().input.contextOff}</option>
                   </select>
                 ) : (
                   <select value={now.context ?? ""} onChange={(e) => setNow({ ...now, context: e.target.value || null })}>
-                    <option value="">없음</option>
+                    <option value="">{pg().input.contextNone}</option>
                     {(utterances ?? []).map((u) => (
                       <option key={u.id} value={u.id}>
                         {utteranceLabel(u)}
@@ -591,11 +569,11 @@ export function Playground() {
                 )}
               </FieldRow>
             </Rows>
-            <Out label="받은 것" stale={false}>
+            <Out label={pg().input.received} stale={false}>
               <span>
                 {sourceKind === "recording"
                   ? recording
-                    ? "녹음 중…"
+                    ? pg().input.recording
                     : inputText({
                         kind: "recording",
                         audioMs: recorded?.audio_ms ?? null,
@@ -603,7 +581,7 @@ export function Playground() {
                         stt: result?.stt ?? null,
                       })
                   : source == null
-                    ? "입력이 없어요"
+                    ? pg().input.empty
                     : source.kind === "text"
                       ? inputText({ kind: "text", length: [...source.text].length })
                       : source.kind === "trace"
@@ -617,10 +595,10 @@ export function Playground() {
               )}
               <small>
                 {sourceKind === "recording"
-                  ? "녹음한 오디오로 음성 인식부터 돌아요"
+                  ? pg().input.fromRecording
                   : source?.kind === "trace" && source.hasAudio
-                    ? "보관한 오디오로 음성 인식부터 돌아요"
-                    : "음성 인식을 건너뛰고 사전 치환부터 돌아요"}
+                    ? pg().input.fromAudio
+                    : pg().input.fromText}
               </small>
             </Out>
           </Node>
@@ -628,22 +606,22 @@ export function Playground() {
           <Arrow />
           <Node stage={2} stale={stale(2)} count={stageCount(2)} time={ms(result?.stt?.elapsed_ms)}>
             <Rows dimmed={sttDimmed}>
-              <FieldRow label="방식" changed={isChanged("stt_mode")} onReset={() => reset("stt_mode")}>
+              <FieldRow label={pg().stt.mode} changed={isChanged("stt_mode")} onReset={() => reset("stt_mode")}>
                 <select
                   value={now.fields.stt_mode ?? ""}
                   onChange={(e) => set({ stt_mode: e.target.value === "" ? null : (e.target.value as SpeechMode) })}
                 >
-                  <option value="">기본 방식 따름 ({SPEECH_MODES.find((m) => m.value === start.stt_default_mode)?.label})</option>
-                  {SPEECH_MODES.map((m) => (
+                  <option value="">{pg().stt.followMode(speechModes().find((m) => m.value === start.stt_default_mode)?.label ?? "")}</option>
+                  {speechModes().map((m) => (
                     <option key={m.value} value={m.value}>
                       {m.label}
                     </option>
                   ))}
                 </select>
               </FieldRow>
-              <FieldRow label="모델" changed={isChanged("stt_provider")} onReset={() => reset("stt_provider")}>
+              <FieldRow label={pg().fields.stt_provider} changed={isChanged("stt_provider")} onReset={() => reset("stt_provider")}>
                 <select value={now.fields.stt_provider ?? ""} onChange={(e) => set({ stt_provider: e.target.value || null })}>
-                  <option value="">기본 모델 따름 ({providerLabel(start, start.stt_default)})</option>
+                  <option value="">{pg().stt.followModel(providerLabel(start, start.stt_default))}</option>
                   {start.stt_providers.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.label}
@@ -651,7 +629,7 @@ export function Playground() {
                   ))}
                 </select>
               </FieldRow>
-              <FieldRow label="언어" changed={isChanged("language")} onReset={() => reset("language")}>
+              <FieldRow label={pg().fields.language} changed={isChanged("language")} onReset={() => reset("language")}>
                 <select
                   value={languageValue(now.fields)}
                   onChange={(e) => {
@@ -662,19 +640,19 @@ export function Playground() {
                     });
                   }}
                 >
-                  {LANGUAGES.map((l) => (
+                  {profileLanguages().map((l) => (
                     <option key={l.value} value={l.value}>
                       {l.label}
                     </option>
                   ))}
-                  {!LANGUAGES.some((l) => l.value === languageValue(now.fields)) && (
+                  {!profileLanguages().some((l) => l.value === languageValue(now.fields)) && (
                     <option value={languageValue(now.fields)}>{languageValue(now.fields)}</option>
                   )}
                 </select>
               </FieldRow>
               <FieldRow
-                label="약한 조각"
-                scope="기기"
+                label={pg().fields.weak_dbfs}
+                scope={pg().scope.device}
                 changed={isChanged("weak_dbfs")}
                 onReset={() => {
                   setWeakText(null);
@@ -687,7 +665,7 @@ export function Playground() {
                     step={1}
                     max={0}
                     min={-120}
-                    aria-label="약한 조각 문턱(dBFS)"
+                    aria-label={pg().stt.weakLabel}
                     aria-invalid={weakError != null}
                     aria-describedby={weakError ? "pg-weak-error" : undefined}
                     value={weakText ?? String(now.weakDbfs)}
@@ -709,23 +687,24 @@ export function Playground() {
             </Rows>
             {sttDimmed && (
               <p className="pg-note">
-                녹음과 보관한 오디오가 있는 지난 발화만 음성 인식부터 다시 돌아요. 이 입력에서는 이 칸이 결과를 바꾸지 않아요.
+                {pg().stt.dimmed}
               </p>
             )}
-            <Out label="받아쓴 글" stale={stale(2)}>
-              {sttText != null ? <span>{sttText}</span> : <span className="hint">{source?.kind === "text" ? "건너뜀" : "아직 돌리지 않았어요"}</span>}
+            <Out label={pg().stt.out} stale={stale(2)}>
+              {sttText != null ? <span>{sttText}</span> : <span className="hint">{source?.kind === "text" ? pg().stt.skipped : pg().notRun}</span>}
               {result?.stt && result.stt.status !== "complete" && (
-                <small className="tone-text tone-warn">{result.stt.status === "cancelled" ? "받아쓰기가 시작돼 멈췄어요" : `받아쓰지 못했어요 (${result.stt.status})`}</small>
+                <small className="tone-text tone-warn">{result.stt.status === "cancelled" ? pg().stt.cancelled : pg().stt.failed(result.stt.status)}</small>
               )}
             </Out>
           </Node>
 
           <Arrow />
-          <Node stage={3} stale={stale(3)} count={stageCount(3)} scope="공통" time={result?.replace ? `${(result.replace.elapsed_ms ?? 0).toFixed(1)} ms` : null}>
+          <Node stage={3} stale={stale(3)} count={stageCount(3)} scope={pg().scope.common} time={result?.replace ? `${(result.replace.elapsed_ms ?? 0).toFixed(1)} ms` : null}>
             <Rows>
-              <FieldRow label="사전 규칙">
+              <FieldRow label={pg().replace.rules}>
                 <span className="hint">
-                  {start.dictionary_rules}개{result?.replace ? ` · 걸린 것 ${result.replace.hits.length}` : ""}
+                  {pg().replace.ruleCount(start.dictionary_rules)}
+                  {result?.replace ? pg().replace.hits(result.replace.hits.length) : ""}
                 </span>
               </FieldRow>
               {result?.replace && result.replace.hits.length > 0 && (
@@ -742,20 +721,20 @@ export function Playground() {
                   <div className="pg-rule" key={i}>
                     <input
                       type="text"
-                      aria-label={`실험용 치환 ${i + 1} 찾을 말`}
-                      placeholder="찾을 말"
+                      aria-label={pg().replace.match(i + 1)}
+                      placeholder={pg().replace.matchPlaceholder}
                       value={r.pattern}
                       onChange={(e) => setNow(updateRule(now, i, { pattern: e.target.value }))}
                     />
                     →
                     <input
                       type="text"
-                      aria-label={`실험용 치환 ${i + 1} 바꿀 말`}
-                      placeholder="바꿀 말"
+                      aria-label={pg().replace.to(i + 1)}
+                      placeholder={pg().replace.toPlaceholder}
                       value={r.to}
                       onChange={(e) => setNow(updateRule(now, i, { to: e.target.value }))}
                     />
-                    <IconButton icon="x" label={`실험용 치환 ${i + 1} 빼기`} onClick={() => setNow(removeRule(now, i))} />
+                    <IconButton icon="x" label={pg().replace.remove(i + 1)} onClick={() => setNow(removeRule(now, i))} />
                   </div>
                 ))}
                 <span className="pg-inline">
@@ -766,19 +745,19 @@ export function Playground() {
                       setNow({ ...now, common: { ...now.common, replacements_add: [...now.common.replacements_add, { pattern: "", to: "" }] } })
                     }
                   >
-                    + 실험용 치환
+                    {pg().replace.add}
                   </button>
                   {isChanged("replacements") && (
-                    <IconButton icon="reset" label={resetLabel("실험용 치환")} onClick={() => reset("replacements")} />
+                    <IconButton icon="reset" label={resetLabel(pg().fields.replacements)} onClick={() => reset("replacements")} />
                   )}
                 </span>
               </div>
             </Rows>
-            <Out label="바꾼 글" stale={stale(3)}>
+            <Out label={pg().replace.out} stale={stale(3)}>
               {result?.replace ? (
                 <DiffText parts={stageDiff(sttText ?? (source?.kind === "text" ? source.text : null), result.replace.text)} />
               ) : (
-                <span className="hint">{result ? "이번에는 다시 치환하지 않았어요" : "아직 돌리지 않았어요"}</span>
+                <span className="hint">{result ? pg().replace.notReplaced : pg().notRun}</span>
               )}
             </Out>
           </Node>
@@ -786,22 +765,22 @@ export function Playground() {
           <Arrow />
           <Node stage={4} stale={stale(4)} count={stageCount(4)} time={ms(result?.llm.elapsed_ms)} wide>
             <Rows>
-              <FieldRow label="정리 방식" changed={isChanged("llm_method")} onReset={() => reset("llm_method")}>
+              <FieldRow label={pg().fields.llm_method} changed={isChanged("llm_method")} onReset={() => reset("llm_method")}>
                 <select
                   value={now.fields.llm_method ?? "custom"}
                   onChange={(e) => e.target.value !== "custom" && set({ llm_method: e.target.value as ProfileLlmMethod })}
                 >
-                  {LLM_METHODS.map((m) => (
+                  {profileLlmMethods().map((m) => (
                     <option key={m.value} value={m.value}>
                       {m.label}
                     </option>
                   ))}
-                  {now.fields.llm_method == null && <option value="custom">사용자 지정 ({(now.fields.llm_chain ?? []).join(" → ")})</option>}
+                  {now.fields.llm_method == null && <option value="custom">{pg().llm.custom((now.fields.llm_chain ?? []).join(" → "))}</option>}
                 </select>
               </FieldRow>
-              <FieldRow label="스타일" changed={isChanged("style")} onReset={() => reset("style")}>
+              <FieldRow label={pg().fields.style} changed={isChanged("style")} onReset={() => reset("style")}>
                 <select value={now.fields.style ?? ""} onChange={(e) => set({ style: e.target.value || null })}>
-                  <option value="">minimal (기본값)</option>
+                  <option value="">{pg().llm.styleDefault}</option>
                   {start.styles.map((s) => (
                     <option key={s} value={s}>
                       {s}
@@ -810,21 +789,21 @@ export function Playground() {
                 </select>
               </FieldRow>
               <TextField
-                label="프로필 지시문"
+                label={pg().llm.instructions}
                 value={now.fields.instructions}
                 changed={isChanged("instructions")}
                 onReset={() => reset("instructions")}
                 onChange={(v) => set({ instructions: v })}
               />
               <TextField
-                label="공통 지침"
-                scope="공통"
+                label={pg().fields.rules}
+                scope={pg().scope.common}
                 value={now.common.rules}
                 changed={isChanged("rules")}
                 onReset={() => reset("rules")}
                 onChange={(v) => setNow({ ...now, common: { ...now.common, rules: v } })}
               />
-              <FieldRow label={`예시 ${start.examples}개`}>
+              <FieldRow label={pg().llm.examples(start.examples)}>
                 <button
                   type="button"
                   className="ghost"
@@ -839,23 +818,23 @@ export function Playground() {
                     );
                   }}
                 >
-                  {prompt != null ? "프롬프트 닫기" : "조립된 프롬프트"}
+                  {prompt != null ? pg().llm.closePrompt : pg().llm.showPrompt}
                 </button>
               </FieldRow>
               {prompt != null && <pre className="pg-prompt">{prompt}</pre>}
             </Rows>
-            <Out label="정리한 글" stale={stale(4)}>
-              {result ? <LlmOut result={result} /> : <span className="hint">아직 돌리지 않았어요</span>}
+            <Out label={pg().llm.out} stale={stale(4)}>
+              {result ? <LlmOut result={result} /> : <span className="hint">{pg().notRun}</span>}
             </Out>
           </Node>
 
           <Arrow />
           <Node stage={5} stale={stale(5)} count={stageCount(5)}>
             <Rows>
-              <div className="pg-col pg-chips">{result ? <GuardChips result={result} /> : <span className="hint">돌린 뒤에 보여요</span>}</div>
-              <FieldRow label="입력 방식" changed={isChanged("output_mode")} onReset={() => reset("output_mode")}>
+              <div className="pg-col pg-chips">{result ? <GuardChips result={result} /> : <span className="hint">{pg().guard.afterRun}</span>}</div>
+              <FieldRow label={pg().fields.output_mode} changed={isChanged("output_mode")} onReset={() => reset("output_mode")}>
                 <select value={now.fields.output_mode} onChange={(e) => set({ output_mode: e.target.value })}>
-                  {OUTPUT_MODES.map((m) => (
+                  {outputModes().map((m) => (
                     <option key={m.value} value={m.value}>
                       {m.label}
                     </option>
@@ -863,23 +842,23 @@ export function Playground() {
                 </select>
               </FieldRow>
             </Rows>
-            <Out label={`최종 결과${result ? totalText(result) : ""}`} stale={stale(5)}>
-              <span className="pg-final">{result?.final_text ?? (result ? "입력할 글이 없어요" : "아직 돌리지 않았어요")}</span>
-              <small>다른 앱에 입력하지 않고 기록에도 남기지 않아요</small>
+            <Out label={`${pg().guard.final}${result ? totalText(result) : ""}`} stale={stale(5)}>
+              <span className="pg-final">{result?.final_text ?? (result ? pg().guard.nothingToType : pg().notRun)}</span>
+              <small>{pg().guard.notTyped}</small>
             </Out>
           </Node>
         </div>
       </section>
 
       <div className="pg-two">
-        <section className="group pg-compare" aria-label="원래 결과와 비교">
-          <div className="pg-gh">시작 프로필 그대로 돌린 결과와 비교</div>
+        <section className="group pg-compare" aria-label={pg().compare.label}>
+          <div className="pg-gh">{pg().compare.title}</div>
           <Compare start={startCached ? (startResult?.result ?? null) : null} now={result} />
         </section>
-        <section className="group" aria-label="이번 실험 기록">
-          <div className="pg-gh">이번 실험 · 누르면 그때 실험 값으로 돌아가요(입력이 다르면 값만)</div>
+        <section className="group" aria-label={pg().entries.label}>
+          <div className="pg-gh">{pg().entries.title}</div>
           {entries.length === 0 ? (
-            <p className="group-empty">아직 돌린 실험이 없어요.</p>
+            <p className="group-empty">{pg().entries.empty}</p>
           ) : (
             <ul className="pg-entries">
               {entries.map((e, i) => (
@@ -887,7 +866,7 @@ export function Playground() {
                   <button type="button" onClick={() => restore(e)}>
                     <span className="pg-n">#{e.n}</span>
                     <span className="pg-sum">{experimentSummary(e.changed, e.result)}</span>
-                    {i === 0 ? <span className="chip tone-accent">최근</span> : <small>{agoText(e.at)}</small>}
+                    {i === 0 ? <span className="chip tone-accent">{pg().entries.latest}</span> : <small>{agoText(e.at)}</small>}
                   </button>
                 </li>
               ))}
@@ -920,8 +899,8 @@ function PageHead({ children }: { children?: ReactNode }) {
   return (
     <div className="page-head pg-head">
       <div>
-        <h1>플레이그라운드</h1>
-        <p className="lede">녹음·지난 발화·텍스트로 단계마다 설정을 바꿔 보며 결과를 봐요. 앱 설정은 바뀌지 않아요.</p>
+        <h1>{pg().title}</h1>
+        <p className="lede">{pg().lede}</p>
       </div>
       {children}
     </div>
@@ -947,13 +926,13 @@ function Node({
 }) {
   const cls = ["pg-node", count > 0 ? "on" : "", wide ? "wide" : ""].filter(Boolean).join(" ");
   return (
-    <article className={cls} aria-label={STAGE_NAMES[stage]}>
+    <article className={cls} aria-label={pg().stages[stage]}>
       <header>
         <span className="pg-num">{stage}</span>
-        <strong>{STAGE_NAMES[stage]}</strong>
+        <strong>{pg().stages[stage]}</strong>
         {scope && <span className="pg-scope common">{scope}</span>}
-        {count > 0 && <span className="chip tone-accent">실험 {count}</span>}
-        {stale && <span className="chip tone-warn">다시 돌려야 함</span>}
+        {count > 0 && <span className="chip tone-accent">{pg().experimentChip(count)}</span>}
+        {stale && <span className="chip tone-warn">{pg().staleChip}</span>}
         {time && <span className="pg-time">{time}</span>}
       </header>
       {children}
@@ -1058,22 +1037,15 @@ function DiffText({ parts }: { parts: DiffPart[] }) {
   );
 }
 
-const REASONS: Record<string, string> = {
-  disabled: "정리 안 함이라 부르지 않았어요",
-  short_utterance: "짧은 발화라 정리를 건너뛰었어요",
-  no_input: "정리할 글이 없어요",
-  no_selection: "선택 텍스트가 기록되지 않아 명령을 다시 돌릴 수 없어요",
-};
-
 function LlmOut({ result }: { result: PlaygroundVariantView }) {
   const llm = result.llm;
-  if (llm.outcome === "cancelled") return <span className="tone-text tone-warn">받아쓰기가 시작돼 멈췄어요</span>;
-  if (llm.outcome === "skipped") return <span className="hint">{REASONS[llm.reason ?? ""] ?? `건너뛰었어요 (${llm.reason})`}</span>;
+  if (llm.outcome === "cancelled") return <span className="tone-text tone-warn">{pg().llm.cancelled}</span>;
+  if (llm.outcome === "skipped") return <span className="hint">{lookup(pg().llm.reasons, llm.reason ?? "") ?? pg().llm.skipped(llm.reason ?? "")}</span>;
   return (
     <>
       {llm.text != null && <DiffText parts={stageDiff(llm.input, llm.text)} />}
       {llm.outcome === "raw" ? (
-        <small className="tone-text tone-warn">정리하지 못해 바꾼 글 그대로예요 ({llm.reason})</small>
+        <small className="tone-text tone-warn">{pg().llm.raw(llm.reason ?? "")}</small>
       ) : (
         <small>
           {llm.provider} · {llm.model}
@@ -1087,15 +1059,20 @@ function GuardChips({ result }: { result: PlaygroundVariantView }) {
   const llm = result.llm;
   const last = llm.guard[llm.guard.length - 1];
   const chips: { tone: string; text: string }[] = [];
-  if (!last) chips.push({ tone: "muted", text: "검사하지 않음" });
+  const text = pg().guard;
+  if (!last) chips.push({ tone: "muted", text: text.notChecked });
   else {
-    chips.push(last.passed ? { tone: "ok", text: "검사 통과" } : { tone: "warn", text: `검사 걸림 · ${GUARD_NAMES[last.failure ?? ""] ?? last.failure}` });
-    if (last.length_ratio != null) chips.push({ tone: "muted", text: `길이 ${last.length_ratio.toFixed(2)}` });
-    if (last.terms_total > 0) chips.push({ tone: "muted", text: `용어 ${last.terms_total - last.terms_missing}/${last.terms_total}` });
+    chips.push(
+      last.passed
+        ? { tone: "ok", text: text.passed }
+        : { tone: "warn", text: text.failed(lookup(text.names, last.failure ?? "") ?? last.failure ?? "") },
+    );
+    if (last.length_ratio != null) chips.push({ tone: "muted", text: text.length(last.length_ratio.toFixed(2)) });
+    if (last.terms_total > 0) chips.push({ tone: "muted", text: text.terms(last.terms_total - last.terms_missing, last.terms_total) });
   }
   if (llm.outcome === "llm") {
     const kept = llm.tone_shift == null && (llm.ending_changes ?? 0) === 0;
-    chips.push(kept ? { tone: "ok", text: "말투 그대로" } : { tone: "warn", text: "말투 바뀜" });
+    chips.push(kept ? { tone: "ok", text: text.toneKept } : { tone: "warn", text: text.toneChanged });
   }
   return (
     <>
@@ -1108,23 +1085,15 @@ function GuardChips({ result }: { result: PlaygroundVariantView }) {
   );
 }
 
-const GUARD_NAMES: Record<string, string> = {
-  length_ratio: "길이",
-  term_loss: "용어",
-  empty: "빈 결과",
-  copied_selection: "선택 텍스트 베낌",
-  explanation: "설명문",
-};
-
 function Compare({ start, now }: { start: PlaygroundVariantView | null; now: PlaygroundVariantView | null }) {
-  if (!start || !now) return <p className="group-empty">한 번 돌리면 시작 프로필 그대로의 결과와 나란히 보여요.</p>;
+  if (!start || !now) return <p className="group-empty">{pg().compare.empty}</p>;
   const a = start.final_text ?? "";
   const b = now.final_text ?? "";
   const parts = stageDiff(a, b);
   return (
     <>
       <div className="pg-item">
-        <span className="pg-tag">원래</span>
+        <span className="pg-tag">{pg().compare.before}</span>
         <span className="pg-diff">
           {parts.filter((p) => p.kind !== "ins").map((p, i) =>
             p.kind === "del" ? (
@@ -1138,7 +1107,7 @@ function Compare({ start, now }: { start: PlaygroundVariantView | null; now: Pla
         </span>
       </div>
       <div className="pg-item">
-        <span className="pg-tag now">지금</span>
+        <span className="pg-tag now">{pg().compare.now}</span>
         <span className="pg-diff">
           {parts.filter((p) => p.kind !== "del").map((p, i) =>
             p.kind === "ins" ? (
@@ -1151,7 +1120,7 @@ function Compare({ start, now }: { start: PlaygroundVariantView | null; now: Pla
           )}
         </span>
       </div>
-      {a === b && <p className="hint pg-same">두 결과가 같아요.</p>}
+      {a === b && <p className="hint pg-same">{pg().compare.same}</p>}
     </>
   );
 }
@@ -1164,20 +1133,19 @@ function AskDialog({ ask, onClose }: { ask: Ask | null; onClose: () => void }) {
     if (ask && !el.open) el.showModal();
     else if (!ask && el.open) el.close();
   }, [ask]);
-  const title = ask?.kind === "discard" ? ask.title : "호출 수가 많아요";
+  const title = ask?.kind === "discard" ? ask.title : pg().manyCalls;
   return (
     <dialog ref={ref} className="small-dialog" aria-labelledby="pg-ask-title" onClose={onClose}>
       <h2 id="pg-ask-title">{title}</h2>
-      {ask?.kind === "discard" && <p className="hint">실험 값은 저장하지 않아서 지금 고친 칸이 모두 사라져요.</p>}
+      {ask?.kind === "discard" && <p className="hint">{pg().discardHint}</p>}
       {ask?.kind === "calls" && (
         <p className="hint">
-          이번에 LLM 을 {ask.estimate.llm_calls}회 불러요. 한 번에 확인 없이 부르는 {ask.estimate.limit}회를 넘어요. API 비용이 들 수
-          있어요.
+          {pg().manyCallsBody(ask.estimate.llm_calls, ask.estimate.limit)}
         </p>
       )}
       <div className="actions dialog-actions">
         <button type="button" className="secondary" onClick={onClose}>
-          취소
+          {pg().cancel}
         </button>
         <button
           type="button"
@@ -1188,7 +1156,7 @@ function AskDialog({ ask, onClose }: { ask: Ask | null; onClose: () => void }) {
             yes?.();
           }}
         >
-          {ask?.kind === "calls" ? "그래도 돌리기" : "버리기"}
+          {ask?.kind === "calls" ? pg().runAnyway : pg().discard}
         </button>
       </div>
     </dialog>
@@ -1197,7 +1165,7 @@ function AskDialog({ ask, onClose }: { ask: Ask | null; onClose: () => void }) {
 
 /** 되돌리기 단추의 이름. 을/를은 받침으로 고른다(S2). */
 function resetLabel(label: string): string {
-  return `${label}${objectParticle(label)} 시작값으로`;
+  return pg().resetTo(label);
 }
 
 // 설정 창 닫기 요청(S5). 브라우저 스텁에서는 창이 없어 아무것도 걸지 않는다.
@@ -1231,10 +1199,10 @@ function removeRule(e: Experiment, i: number): Experiment {
 function labelsOf(start: PlaygroundStart): Labels {
   const map = (list: { value: string; label: string }[]) => Object.fromEntries(list.map((x) => [x.value, x.label]));
   return {
-    speechModes: map(SPEECH_MODES),
-    llmMethods: map(LLM_METHODS),
-    outputModes: map(OUTPUT_MODES),
-    languages: map(LANGUAGES),
+    speechModes: map(speechModes()),
+    llmMethods: map(profileLlmMethods()),
+    outputModes: map(outputModes()),
+    languages: map(profileLanguages()),
     providers: Object.fromEntries(start.stt_providers.map((p) => [p.id, p.label])),
     sttDefault: providerLabel(start, start.stt_default),
   };
@@ -1251,16 +1219,16 @@ function providerLabel(start: PlaygroundStart, id: string): string {
 
 function utteranceLabel(u: PlaygroundUtterance): string {
   const when = u.created_at_ms != null ? formatDateTime(u.created_at_ms, { dateStyle: "short", timeStyle: "short" }) : "";
-  const body = (u.text ?? "(글 없음)").slice(0, 36);
-  return `${when} · ${body}${u.has_audio ? " · 오디오" : ""}`;
+  const body = (u.text ?? pg().input.utteranceNoText).slice(0, 36);
+  return `${when} · ${body}${u.has_audio ? pg().input.utteranceAudio : ""}`;
 }
 
 function totalText(result: PlaygroundVariantView): string {
   const total = (result.stt?.elapsed_ms ?? 0) + (result.replace?.elapsed_ms ?? 0) + (result.llm.elapsed_ms ?? 0);
-  return total > 0 ? ` · 합계 ${formatNumber(Math.round(total))} ms` : "";
+  return total > 0 ? pg().guard.total(formatNumber(Math.round(total))) : "";
 }
 
 function agoText(at: number): string {
   const minutes = Math.round((Date.now() - at) / 60_000);
-  return minutes < 1 ? "방금" : `${minutes}분 전`;
+  return minutes < 1 ? pg().entries.justNow : pg().entries.minutesAgo(minutes);
 }

@@ -111,6 +111,8 @@ pub struct ProfileSpeechView {
     pub id: String,
     /// 보일 이름(`name`, 없으면 `id`).
     pub name: String,
+    /// 저장된 이름이 그 `id` 의 기본 YAML 이름 그대로다. 설정 창은 그때 화면 언어의 이름을 보인다(D-70 「기본 프로필 이름」).
+    pub name_is_default: bool,
     pub mode: SpeechMode,
 }
 
@@ -151,6 +153,10 @@ pub fn speech_view(loaded: &LoadedSettings) -> SpeechView {
                 p.stt.mode.map(|mode| ProfileSpeechView {
                     id: p.id.clone(),
                     name: p.name.clone().unwrap_or_else(|| p.id.clone()),
+                    name_is_default: crate::default_profile_name::is_default_name(
+                        &p.id,
+                        p.name.as_deref(),
+                    ),
                     mode: mode.into(),
                 })
             })

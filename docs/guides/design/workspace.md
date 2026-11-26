@@ -241,7 +241,8 @@ UI 사전(`apps/desktop/ui/src/i18n/`):
 - 화면은 `useT()`(`i18n/react.ts`)로 지금 사전을 읽는다. 창의 뿌리(`Settings` 등)가 `useT()` 를 부르므로 언어가 바뀌면 그 아래가 다시 그린다. 순수 모듈(`*Logic.ts`·`screen.ts`·`format.ts`)은 `t()`(`i18n/index.ts`)로 읽고, 언어를 정하기 전(시험 포함)에는 한국어다. 그래서 순수 모듈은 문구를 모듈 상수로 두지 않고 부를 때 사전을 읽는 함수로 둔다(`navGroups()`, `llmMethods()` …).
 - 숫자·날짜는 `formatNumber`·`formatDateTime`(`Intl`, `ko-KR`·`en-US`)으로 낸다. `toLocaleString` 에 지역을 박지 않는다.
 - 사용자가 쓴 값(프로필 이름·사전·지시문)과 받아쓴 글은 번역하지 않는다. 기록 DB·트레이스에는 코드를 남기고 화면이 그때의 언어로 읽는다.
-- 시험: `*.test.ts` 는 한국어 사전으로 지금 문구를 그대로 확인한다. `i18n/i18n.test.ts` 는 영어 복수형과 영어 사전에 한글이 남지 않았는지 본다. 화면 컴포넌트는 `settings/render.test.ts` 가 `react-dom/server` 로 두 언어로 그려 본다 — 시험 파일이 `module.register` 로 거는 `src/test/tsx-hooks.mjs` 가 `.tsx` 를 vite 의 oxc 변환으로 읽는다. 효과(`useEffect`)는 돌지 않아 처음 그림만 본다.
+- 기본 프로필 이름(D-70 「기본 프로필 이름」): 셸이 저장된 `name` 을 기본 YAML(`talkloft_config::defaults`)의 그 `id` 이름과 글자 그대로 견줘(`src-tauri/src/default_profile_name.rs`) 프로필 이름을 넘기는 화면 값마다 `name_is_default` 를 싣는다(`ProfileView`·`ProfileLlmView`·`ProfileSpeechView`·`PlaygroundProfileOption`). 화면은 `i18n/profileName.ts` 의 `profileName` 으로 보이고, 그것이 `true` 일 때만 `profileNames` 사전의 이름을 쓴다. 이름 칸은 보이는 이름 그대로 떠나면 쓰지 않는다(`profileNameCommit`) — 영어 화면에서 칸을 지나기만 해도 영어 이름이 저장되지 않게 한다. 알약·미리보기의 프로필 칩은 아직 이 값을 받지 않는다(D-70 작업 C).
+- 시험: `*.test.ts` 는 한국어 사전으로 지금 문구를 그대로 확인한다. `i18n/i18n.test.ts` 는 영어 복수형과 영어 사전에 한글이 남지 않았는지 본다. 화면 컴포넌트는 `settings/render.test.ts`(틀·홈·기본 설정)와 `settings/screens.test.ts`(나머지 화면)가 `react-dom/server` 로 두 언어로 그려 본다 — 시험 파일이 `module.register` 로 거는 `src/test/tsx-hooks.mjs` 가 `.tsx` 를 vite 의 oxc 변환으로 읽는다. 효과(`useEffect`)는 돌지 않아 처음 그림만 보므로, 값이 있어야 그려지는 부분은 안쪽 부품에 값을 넣어 그린다. `i18n/profileName.test.ts` 는 한국어 사전의 기본 프로필 이름이 기본 YAML 과 같은지 본다.
 
 ## 가져온 코드 관리 (D-04)
 

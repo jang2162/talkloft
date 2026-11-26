@@ -19,7 +19,7 @@ talkloft/
 │   ├── core/                  # talkloft-core    파이프라인·trait·체인·프롬프트·출력 검사·플레이그라운드·통계
 │   ├── audio/                 # talkloft-audio   녹음·리샘플링·VAD·조각 나누기 (Handy audio_toolkit 복사)
 │   ├── engine/                # talkloft-engine  transcribe.cpp 격리 실행·STT 제공자·모델 관리 (Handy engine_supervisor 복사)
-│   ├── llm/                   # talkloft-llm     OpenAI 호환·Anthropic 클라이언트, 원격 STT
+│   ├── llm/                   # talkloft-llm     OpenAI 호환·Anthropic 클라이언트, 원격·클라우드 STT
 │   ├── platform/              # talkloft-platform 데스크톱 OS 연동: 단축키·포커스 앱·선택 텍스트·붙여넣기·권한 (Handy paste_tx 복사)
 │   ├── eval/                  # talkloft-eval    평가 지표와 실행기
 │   ├── mcp/                   # talkloft-mcp     MCP 서버 (플레이그라운드 서비스 노출)
@@ -120,7 +120,7 @@ flowchart TB
 | `talkloft-core` | `RecordingSession`, `StreamingTranscriber`, `SttProvider`·`LlmProvider`·`AudioSource` trait, `SttChain`·`LlmChain`, 사전 치환, 프롬프트 층 조립·출력 검사(D-12), 프로필 결정, 말투 변화 분석, 트레이스 기록, 플레이그라운드 서비스(D-17), 통계 계산(D-18) | Tauri, OS API, reqwest, transcribe-cpp, cpal |
 | `talkloft-audio` | `AudioSource` 구현(cpal 녹음), 리샘플링(rubato), VAD(Silero·Earshot), VAD 조각 나누기(`ChunkSegmenter`: 쉼·최대 길이, D-30. 약한 조각 판정, D-67) | Tauri, UI |
 | `talkloft-engine` | `SttProvider` 구현(`TranscribeCppStt`), 엔진 워커 프로세스 격리와 CPU 재시도, 모델 카탈로그·다운로드·검증 | Tauri, UI |
-| `talkloft-llm` | `LlmProvider` 구현(`OpenAiCompatibleLlm`, `AnthropicLlm`), 원격 `SttProvider` 구현(`OpenAiCompatibleStt`, D-55), HTTP 오류 분류 | Tauri, UI |
+| `talkloft-llm` | `LlmProvider` 구현(`OpenAiCompatibleLlm`, `AnthropicLlm`), 원격 `SttProvider` 구현(`OpenAiCompatibleStt`, D-55. 클라우드 `DeepgramStt`·`ElevenLabsStt`, D-73), HTTP 오류 분류 | Tauri, UI |
 | `talkloft-platform` | handy-keys 단축키, 포커스 앱·창 제목, 선택 텍스트 읽기와 편집 가능 판단, 캐럿 위치, 붙여넣기와 읽기 영수증 복원, 클립보드 기록 제외 표시, 권한 확인. 단축키 목록과 출력 설정은 config 타입으로 받는다 | Tauri(메인 스레드 실행은 trait으로 주입받음), core |
 | `talkloft-eval` | CER·용어 정확도·말투 유지율 등 지표, 매니페스트 읽기, 실시간 재생 실행기, 결과 비교 | Tauri, platform |
 | `talkloft-mcp` | MCP 서버(stdio, 줄 단위 JSON-RPC를 SDK 없이 직접), 도구·리소스 정의와 인자 해석(core 타입으로), 쓰기 도구의 `confirm` 확인, `--redact` 가리기, 프라이버시 안내. 도구 실행은 trait `Backend`로 받는다(CLI가 구현). 바깥 의존은 `serde_json`·`tracing`뿐 | Tauri, platform, runtime, eval |
@@ -150,7 +150,7 @@ flowchart TB
 
 | 크레이트 | 담는 것 | 의존하면 안 되는 것 |
 | --- | --- | --- |
-| `talkloft-host` | runtime 에서 뗀 호스트 중립 부분: 설정 DB 쓰기 경로와 실행 중 설정 교체(D-27), 조립(원격 STT·LLM 체인, 사전·프로필·프롬프트), 이 기기 ID, `SecretStore` trait 과 메모리 구현, 동기화 진입점(`sync_now`)과 받은 값 얹기·보류·변경 기록 `sync`. 데이터 폴더는 값으로 받는다 | cpal, transcribe-cpp, keyring, Tauri, 파일 로그 appender, platform |
+| `talkloft-host` | runtime 에서 뗀 호스트 중립 부분: 설정 DB 쓰기 경로와 실행 중 설정 교체(D-27), 조립(원격 STT·LLM 체인, 사전·프로필·프롬프트), 이 기기 ID, `SecretStore` trait 과 메모리 구현, 동기화 진입점(`sync_now`)과 받은 값 얹기·보류·변경 기록 `sync`, STT 경로 해석·칸 풀기(`SttSlots`)·이 기기 칸 없는 `RemoteSttSource`·원격 연결 확인·전송 표시 `SttDisclosure`(D-73). 데이터 폴더는 값으로 받는다 | cpal, transcribe-cpp, keyring, Tauri, 파일 로그 appender, platform |
 | `talkloft-ffi` | Kotlin 에 내보내는 겉면(UniFFI proc-macro): `TalkloftCore`, `DictationSession`, `SensitiveText`, `TalkloftError`, 콜백 `SecretStore`·`HostInfo`·`SessionListener`·`LogSink`, 동기화 겉면. `crate-type = ["cdylib", "staticlib", "lib"]` | platform, engine, mcp, Tauri, JNI·Android 타입(공개 겉면에) |
 
 - runtime 은 host 를 다시 내보내고, 그 위에 데스크톱 것만 얹는다: keyring `SecretStore`, 데이터 폴더 위치, 파일 로그와 진단 정보 내보내기, 녹음(cpal), 로컬 STT 와 모델 관리, 보관 오디오. 앱·CLI 코드는 바뀌지 않는다.

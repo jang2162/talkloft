@@ -145,7 +145,7 @@ fn device_config(fake: &str, relay: &str) -> ConfigSet {
         "gpu".into(),
         serde_json::from_value(json!({
             "type": "openai_compatible", "base_url": format!("{fake}/v1"), "model": "fake-whisper",
-            "timeout_ms": 3000
+            "timeout_ms": 3000, "vocabulary": true
         }))
         .unwrap(),
     );
@@ -178,10 +178,11 @@ fn device_config(fake: &str, relay: &str) -> ConfigSet {
     config
 }
 
-/// 같은 가짜 업스트림을 가리키는 `relay.yaml`(앱과 같은 제공자 꼴·같은 모델·같은 시간 제한).
+/// 같은 가짜 업스트림을 가리키는 `relay.yaml`(앱과 같은 제공자 꼴·같은 모델·같은 시간 제한). STT 는 두 쪽 모두 용어를 싣는다
+/// (`vocabulary: true`) — 기본값(`false`)이면 용어 목록이 요청에 가지 않아 묶음의 사전·`use_vocabulary` 를 견주지 못한다.
 fn relay_yaml(fake: &str) -> String {
     format!(
-        "stt:\n  - id: gpu\n    type: openai_compatible\n    base_url: {fake}/v1\n    model: fake-whisper\n    timeout_ms: 3000\n\
+        "stt:\n  - id: gpu\n    type: openai_compatible\n    base_url: {fake}/v1\n    model: fake-whisper\n    timeout_ms: 3000\n    vocabulary: true\n\
          llm:\n  - id: gpu-llm\n    type: openai_compatible\n    base_url: {fake}/v1\n    model: fake-llm\n    timeout_ms: 3000\n"
     )
 }
@@ -415,6 +416,15 @@ async fn steps_and_relay_give_the_same_result_for_the_manifest() {
         let (through_relay, recorded) = run_relay(&assembly, profile.as_ref(), &script).await;
 
         assert_eq!(steps, through_relay, "{}", item.id);
+        // 용어 목록이 STT 요청에 실제로 실렸다(묶음의 사전·`use_vocabulary` 를 견준 것이다).
+        assert!(
+            steps
+                .stt_request
+                .iter()
+                .all(|f| f.get("prompt").is_some_and(|p| !p.is_empty())),
+            "{}",
+            item.id
+        );
         // 기록의 프롬프트 판(기기가 묶음으로 조립한 것)도 같다. 정리를 부르지 않은 발화는 둘 다 비어 있다.
         assert_eq!(recorded, steps.prompt_version_id, "{}", item.id);
         match steps.guard_passed {

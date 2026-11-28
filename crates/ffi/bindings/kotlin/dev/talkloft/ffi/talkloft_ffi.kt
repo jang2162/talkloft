@@ -1223,7 +1223,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_remove_term() and 0xFFFF) != 56250) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_report_insert() and 0xFFFF) != 6727) {
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_report_insert() and 0xFFFF) != 43782) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_set_api_key() and 0xFFFF) != 41587) {
@@ -2548,9 +2548,11 @@ public interface TalkloftCoreInterface {
     
     /**
      * `commitText` 의 결과를 기록에 알린다(D-72 「받아쓰기 세션」, D-75 「입력」). 받아쓰기는 처리가 끝난 때
-     * `insert_unconfirmed` 로 기록되고, `Inserted` 면 `inserted` 로 바꾼다. `Failed` 면 그대로 둔다(기록 화면의 「주의
-     * 필요」). 바꿀 행이 있었으면 `true` — 기록하지 않은 발화(`record_history: false`), 이미 알린 발화, 입력할 글이 없던
-     * 발화는 `false` 다. `utterance_id` 가 ULID 가 아니면 `Internal { code: "utterance_id" }`.
+     * `insert_unconfirmed` 로 기록되고, `Inserted` 면 `inserted`, `Failed` 면 `insert_failed`(통계의 실패, 기록 화면의
+     * 「주의 필요」)로 바꾼다. 「입력하지 못한 받아쓰기 · 넣기」로 나중에 넣었으면 `Inserted` 를 다시 알린다 —
+     * `insert_failed` 도 `inserted` 로 바뀐다(D-78). 바꾼 행이 있었으면 `true` — 기록하지 않은 발화(`record_history:
+     * false`), 이미 알린 발화(`inserted`, 또는 `insert_failed` 에 다시 `Failed`), 입력할 글이 없던 발화는 `false` 다.
+     * `utterance_id` 가 ULID 가 아니면 `Internal { code: "utterance_id" }`.
      */
     suspend fun `reportInsert`(`utteranceId`: kotlin.String, `result`: InsertResult): kotlin.Boolean
     
@@ -3020,9 +3022,11 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
     
     /**
      * `commitText` 의 결과를 기록에 알린다(D-72 「받아쓰기 세션」, D-75 「입력」). 받아쓰기는 처리가 끝난 때
-     * `insert_unconfirmed` 로 기록되고, `Inserted` 면 `inserted` 로 바꾼다. `Failed` 면 그대로 둔다(기록 화면의 「주의
-     * 필요」). 바꿀 행이 있었으면 `true` — 기록하지 않은 발화(`record_history: false`), 이미 알린 발화, 입력할 글이 없던
-     * 발화는 `false` 다. `utterance_id` 가 ULID 가 아니면 `Internal { code: "utterance_id" }`.
+     * `insert_unconfirmed` 로 기록되고, `Inserted` 면 `inserted`, `Failed` 면 `insert_failed`(통계의 실패, 기록 화면의
+     * 「주의 필요」)로 바꾼다. 「입력하지 못한 받아쓰기 · 넣기」로 나중에 넣었으면 `Inserted` 를 다시 알린다 —
+     * `insert_failed` 도 `inserted` 로 바뀐다(D-78). 바꾼 행이 있었으면 `true` — 기록하지 않은 발화(`record_history:
+     * false`), 이미 알린 발화(`inserted`, 또는 `insert_failed` 에 다시 `Failed`), 입력할 글이 없던 발화는 `false` 다.
+     * `utterance_id` 가 ULID 가 아니면 `Internal { code: "utterance_id" }`.
      */
     @Throws(TalkloftException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
@@ -3991,7 +3995,8 @@ enum class InsertResult {
     
     INSERTED,
     /**
-     * `commitText` 가 거짓이거나 그 사이 `InputConnection` 이 바뀌었다. 기록은 `insert_unconfirmed` 그대로다.
+     * `commitText` 가 거짓이거나 그 사이 `InputConnection` 이 바뀌었다(키보드가 내려간 때 포함). 기록은
+     * `insert_failed` 가 된다(D-78).
      */
     FAILED;
 

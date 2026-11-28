@@ -5,7 +5,8 @@
 //! - [`compute`]: 순수 계산 — 합계, 백분위(최근접 순위), 절약 시간 식, 날짜·요일×시간 칸, 단가 × 토큰.
 //!
 //! 「입력 성공」은 `status` 가 `inserted`·`insert_unconfirmed`·`clipboard_only` 인 발화다(결과 텍스트를 사용자가
-//! 받았다). 사용량·절약·패턴·품질·속도·사전은 그 발화로, 안정성·비용은 톰스톤이 아닌 모든 발화로 센다.
+//! 받았다). 앱이 넣지 못했다고 알린 `insert_failed` 는 들지 않는다(D-78). 사용량·절약·패턴·품질·속도·사전은 그
+//! 발화로, 안정성·비용은 톰스톤이 아닌 모든 발화로 센다.
 
 mod period;
 
@@ -323,6 +324,8 @@ pub struct Stability {
     pub provider_failures: u64,
     /// 붙여넣기 영수증을 못 받은 발화(`insert_unconfirmed`).
     pub insert_unconfirmed: u64,
+    /// 앱이 입력 칸에 넣지 못했다고 알린 발화(`insert_failed`, Android, D-78).
+    pub insert_failed: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -425,7 +428,7 @@ pub struct Group {
 
 // --- 계산 ------------------------------------------------------------------------------------
 
-/// 입력 성공: 사용자가 결과 텍스트를 받았다.
+/// 입력 성공: 사용자가 결과 텍스트를 받았다. `insert_failed`(넣지 못했다고 알림, D-78)는 아니다.
 pub fn delivered(status: UtteranceStatus) -> bool {
     matches!(
         status,
@@ -829,6 +832,7 @@ pub fn compute(
         reasons: Vec::new(),
         provider_failures: 0,
         insert_unconfirmed: 0,
+        insert_failed: 0,
     };
     for r in rows {
         *statuses.entry(r.status.as_str().to_owned()).or_default() += 1;
@@ -839,6 +843,7 @@ pub fn compute(
         stability.fallback += u64::from(is_fallback(r));
         stability.provider_failures += u64::from(provider_failure(r));
         stability.insert_unconfirmed += u64::from(r.status == UtteranceStatus::InsertUnconfirmed);
+        stability.insert_failed += u64::from(r.status == UtteranceStatus::InsertFailed);
     }
     stability.statuses = counts(statuses);
     stability.reasons = counts(reasons);

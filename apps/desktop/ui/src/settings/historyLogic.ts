@@ -209,7 +209,8 @@ export type StatusChip = { tone: Tone; icon: IconName; text: string; attention: 
 
 /**
  * 줄의 상태 칩. 정상 발화(`inserted`)는 칩이 없고, 그 밖의 상태만 색 바탕 + 아이콘 + 문장 세 겹이다(D-68 「기록」).
- * `attention` 은 「주의 필요」 셋(`clipboard_only`·`insert_unconfirmed`·`failed`)이라 줄 바탕에도 색이 든다.
+ * `attention` 은 「주의 필요」 넷(`clipboard_only`·`insert_unconfirmed`·`insert_failed`·`failed`, D-78)이라 줄 바탕에도
+ * 색이 든다.
  */
 export function statusChip(status: string, mac: boolean): StatusChip | null {
   const text = t().history.chip;
@@ -225,6 +226,8 @@ export function statusChip(status: string, mac: boolean): StatusChip | null {
       };
     case "insert_unconfirmed":
       return { tone: "warn", icon: "alert", text: text.insertUnconfirmed, attention: true };
+    case "insert_failed":
+      return { tone: "error", icon: "alert", text: text.insertFailed, attention: true };
     case "failed":
       return { tone: "error", icon: "alert", text: text.failed, attention: true };
     case "cancelled":
@@ -240,7 +243,7 @@ export function statusChip(status: string, mac: boolean): StatusChip | null {
 export const ATTENTION_WINDOW_MS = 168 * 60 * 60 * 1000;
 
 /**
- * 줄 바탕에 주의 색을 입히는가: 「주의 필요」 셋이고 최근 168시간 안(경계 포함)이다. 7일이 지난 줄은 칩(상태 문장)은 그대로
+ * 줄 바탕에 주의 색을 입히는가: 「주의 필요」 넷이고 최근 168시간 안(경계 포함)이다. 7일이 지난 줄은 칩(상태 문장)은 그대로
  * 두고 바탕색만 뺀다 — 칩 「주의 필요 N」과 내비 배지가 세지 않는 줄이 색으로 그 수에 든 것처럼 보이지 않게.
  */
 export function highlighted(item: { status: string; created_at_ms: number | null }, now: number): boolean {

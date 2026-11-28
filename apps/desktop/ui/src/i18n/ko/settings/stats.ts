@@ -101,6 +101,9 @@ export const stats = {
     unconfirmed: "붙여넣기 미확인",
     unconfirmedValue: (n: number) => `${n}건`,
     unconfirmedTitle: "붙여넣었는지 확인하지 못한 발화",
+    insertFailed: "입력하지 못함",
+    insertFailedValue: (n: number) => `${n}건`,
+    insertFailedTitle: "키보드에서 입력하지 못한 받아쓰기. 입력 성공에 세지 않아요",
     guardFailed: "출력 검사 실패",
     guardFailedTitle: (total: number, n: number) => `출력을 검사한 ${total}건 중 검사에 걸린 것 ${n}건`,
     /** 폴백 사유(`fallback_*`). */

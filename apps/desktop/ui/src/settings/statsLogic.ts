@@ -79,6 +79,7 @@ export type StatsReport = {
     reasons: Count[];
     provider_failures: number;
     insert_unconfirmed: number;
+    insert_failed: number;
   };
   cost: {
     providers: {
@@ -497,6 +498,14 @@ export function qualityTiles(report: Pick<StatsReport, "quality" | "stability">)
       detail: null,
       warn: st.insert_unconfirmed > 0,
       title: text.unconfirmedTitle,
+    },
+    {
+      key: "insert_failed",
+      label: text.insertFailed,
+      value: text.insertFailedValue(st.insert_failed),
+      detail: null,
+      warn: st.insert_failed > 0,
+      title: text.insertFailedTitle,
     },
     {
       key: "guard_failed",

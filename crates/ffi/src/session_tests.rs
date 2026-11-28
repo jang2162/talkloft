@@ -381,8 +381,9 @@ async fn a_dictation_runs_stt_cleaning_and_records_until_the_insert_is_reported(
     );
 }
 
+/// 넣지 못했다고 알리면 `insert_failed`(통계의 실패), 「넣기」로 나중에 넣으면 `inserted`(D-78).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_failed_insert_leaves_the_record_unconfirmed() {
+async fn a_failed_insert_is_recorded_and_a_later_insert_fixes_it() {
     let server = MockServer::start().await;
     mount_stt(&server, "확인").await;
     let opened = ready(&server).await;
@@ -395,16 +396,28 @@ async fn a_failed_insert_leaves_the_record_unconfirmed() {
         outcome.llm_skipped_reason.as_deref(),
         Some("short_utterance")
     );
-    assert!(
-        opened
-            .core
-            .report_insert(outcome.utterance_id.clone(), InsertResult::Failed)
-            .await
-            .unwrap()
-    );
+    let id = outcome.utterance_id.clone();
+    let report = |result| opened.core.report_insert(id.clone(), result);
+    assert!(report(InsertResult::Failed).await.unwrap());
+    let failed = row(&opened, &id).unwrap();
+    assert_eq!(failed.fields.status, UtteranceStatus::InsertFailed);
+    // 「넣기」가 넣을 글이 남아 있다.
     assert_eq!(
-        row(&opened, &outcome.utterance_id).unwrap().fields.status,
-        UtteranceStatus::InsertUnconfirmed
+        failed.fields.final_text.as_ref().map(|t| t.expose()),
+        Some("확인")
+    );
+    // 같은 실패를 다시 알려도 바꾸지 않는다.
+    assert!(!report(InsertResult::Failed).await.unwrap());
+    // 「입력하지 못한 받아쓰기 · 넣기」로 넣었다.
+    assert!(report(InsertResult::Inserted).await.unwrap());
+    assert_eq!(
+        row(&opened, &id).unwrap().fields.status,
+        UtteranceStatus::Inserted
+    );
+    assert!(!report(InsertResult::Failed).await.unwrap());
+    assert_eq!(
+        row(&opened, &id).unwrap().fields.status,
+        UtteranceStatus::Inserted
     );
     assert_eq!(
         opened

@@ -275,6 +275,39 @@ fn human_output_has_the_summary() {
     );
 }
 
+/// 안정성 줄은 붙여넣기 미확인과 입력하지 못한 발화(`insert_failed`, D-78)를 따로 센다. 입력하지 못한 발화는
+/// 받아쓰기 횟수에 들지 않는다.
+#[test]
+fn stability_line_counts_unconfirmed_and_not_inserted() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    common::settings_db(&data_dir, &[]);
+    let store = Store::open(data_dir.join("talkloft.db")).unwrap();
+    let device = store.register_device("host").unwrap().id;
+    put(&store, device, inserted("넣음", "chat"));
+    let mut unconfirmed = inserted("확인 못 함", "chat");
+    unconfirmed.status = UtteranceStatus::InsertUnconfirmed;
+    put(&store, device, unconfirmed);
+    for _ in 0..2 {
+        let mut failed = inserted("키보드가 못 넣음", "chat");
+        failed.status = UtteranceStatus::InsertFailed;
+        put(&store, device, failed);
+    }
+    drop(store);
+
+    let v = json_out(&talkloft(&data_dir, &["--json"]));
+    assert_eq!(v["summary"]["dictations"], 2);
+    assert_eq!(v["stability"]["insert_unconfirmed"], 1);
+    assert_eq!(v["stability"]["insert_failed"], 2);
+    let out = talkloft(&data_dir, &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(
+        text.contains("붙여넣기 미확인 1, 입력하지 못함 2"),
+        "{text}"
+    );
+}
+
 #[test]
 fn does_not_write_the_history_db() {
     let f = fixture();

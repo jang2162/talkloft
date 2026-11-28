@@ -240,6 +240,8 @@ export function historyStatus(status: string): HistoryStatus {
       return { label: text.inserted, tone: "ok", hint: null };
     case "insert_unconfirmed":
       return { label: text.insertUnconfirmed, tone: "warn", hint: text.insertUnconfirmedHint };
+    case "insert_failed":
+      return { label: text.insertFailed, tone: "error", hint: text.insertFailedHint };
     case "clipboard_only":
       return { label: text.clipboardOnly, tone: "warn", hint: text.clipboardOnlyHint };
     case "cancelled":

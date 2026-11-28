@@ -304,6 +304,7 @@ test("quality tiles colour only what went wrong", () => {
       ],
       provider_failures: 2,
       insert_unconfirmed: 0,
+      insert_failed: 0,
     },
   };
   const tiles = qualityTiles(report);
@@ -315,20 +316,22 @@ test("quality tiles colour only what went wrong", () => {
       ["말투 변화", "5.0%", false],
       ["정리 실패", "5.0%", true],
       ["붙여넣기 미확인", "0건", false],
+      ["입력하지 못함", "0건", false],
       ["출력 검사 실패", "0.0%", false],
     ],
   );
   assert.equal(tiles[3].detail, "시간 초과 2", "폴백 사유만, LLM 을 건너뛴 사유는 빼고");
   const worse = qualityTiles({
     quality: { ...report.quality, tone_changed: 5, tone_change_rate: 0.25, guard_failed: 1, guard_fail_rate: 0.05 },
-    stability: { ...report.stability, fallback: 0, fallback_rate: 0, reasons: [], insert_unconfirmed: 3 },
+    stability: { ...report.stability, fallback: 0, fallback_rate: 0, reasons: [], insert_unconfirmed: 3, insert_failed: 2 },
   });
   assert.deepEqual(
     worse.map((t) => t.warn),
-    [false, false, true, false, true, true],
+    [false, false, true, false, true, true, true],
     "말투 변화는 안내 문턱(20%)부터, 실패는 한 건이라도",
   );
   assert.equal(worse[4].value, "3건");
+  assert.equal(worse[5].value, "2건");
 });
 
 test("fallback reasons read in words; unknown ones stay as they are", () => {

@@ -126,15 +126,21 @@ test("only exceptions get a chip, told by colour, icon and words", () => {
   assert.match(statusChip("clipboard_only", false)!.text, /Ctrl\+V/);
   assert.deepEqual([statusChip("insert_unconfirmed", true)?.tone, statusChip("insert_unconfirmed", true)?.icon], ["warn", "alert"]);
   assert.deepEqual([statusChip("failed", true)?.tone, statusChip("failed", true)?.icon], ["error", "alert"]);
+  assert.deepEqual(
+    [statusChip("insert_failed", true)?.tone, statusChip("insert_failed", true)?.icon, statusChip("insert_failed", true)?.text],
+    ["error", "alert", "키보드에서 입력하지 못했어요"],
+  );
   for (const s of ["cancelled", "empty", "something_new"]) {
     const chip = statusChip(s, true);
     assert.equal(chip?.tone, "info", s);
     assert.ok(chip?.text, s);
   }
-  // 주의 필요 셋만 줄 바탕에 색이 든다(내비 배지와 같은 셋).
+  // 주의 필요 넷만 줄 바탕에 색이 든다(내비 배지와 같은 넷, store `ATTENTION_STATUSES`).
   assert.deepEqual(
-    ["clipboard_only", "insert_unconfirmed", "failed", "cancelled", "empty"].map((s) => statusChip(s, true)?.attention),
-    [true, true, true, false, false],
+    ["clipboard_only", "insert_unconfirmed", "insert_failed", "failed", "cancelled", "empty"].map(
+      (s) => statusChip(s, true)?.attention,
+    ),
+    [true, true, true, true, false, false],
   );
 });
 

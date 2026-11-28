@@ -1,7 +1,7 @@
 # 로컬 저장소 스키마 (D-10)
 
 - 상태: 확정 (2026-10-09). D-17~D-20의 후속 기능용 열 추가 (2026-10-10). 설정 DB는 D-27 (2026-10-15). 설정 DB 2판(`updated_by`, 동기화 상태 표, 로컬 쓰기 시각 규칙)은 D-71 (2026-11-26)
-- 관련 결정: [D-10](../../adr/d-10-storage-schema.md), [D-27 설정 저장](../../adr/d-27-settings-store.md), [D-68 데스크톱 UI 재설계](../../adr/d-68-desktop-ui-redesign.md)(기록 화면), [D-09](config.md)
+- 관련 결정: [D-10](../../adr/d-10-storage-schema.md), [D-27 설정 저장](../../adr/d-27-settings-store.md), [D-68 데스크톱 UI 재설계](../../adr/d-68-desktop-ui-redesign.md)(기록 화면), [D-78](../../adr/d-78-insert-failed-status.md)(`status` 의 `insert_failed`), [D-09](config.md)
 
 기록과 수정 로그는 SQLite 파일 하나(데이터 폴더의 `talkloft.db`, [config](config.md) 「위치」: macOS `~/Library/Application Support/talkloft/data/talkloft.db`, Windows `%LOCALAPPDATA%\talkloft\talkloft.db`)에 둔다. 설정·사전·프로필은 같은 폴더의 다른 파일인 설정 DB에 둔다(아래 「설정 DB」). 기록 DB는 2단계 동기화를 위해 처음부터 다음 네 가지를 지킨다.
 
@@ -73,7 +73,7 @@ erDiagram
 | `raw_text` | TEXT | 조각별 STT 결과를 이어 붙인 원문 |
 | `replaced_text` | TEXT | 사전 치환 후 텍스트 |
 | `final_text` | TEXT | 실제로 입력한 텍스트. 취소·실패면 NULL. 미리보기 방식이면 패널에 띄운 정리 결과이고(고친 것은 `correction`의 `preview_edit`), 미리보기에서 `Esc`로 취소한 발화도 그 결과를 남긴다([D-52](../../adr/d-52-preview-cancel-keeps-result.md)) |
-| `status` | TEXT | `inserted`, `insert_unconfirmed`(붙여넣기 영수증 없음), `clipboard_only`(포커스 변경 등으로 클립보드에만 남김), `empty`(전사 결과가 비어 입력하지 않음, `final_text` NULL, D-30), `cancelled`, `failed`. `restore: fixed_delay`는 영수증을 보지 않으므로 붙여넣기 키를 보냈으면 `inserted`다. 붙여넣기와 클립보드 쓰기가 모두 실패하면 `failed`이고(`final_text` NULL) 텍스트는 `raw_text`·`replaced_text`에 남는다. Android(D-72 `report_insert`)는 넣을 글이 있는 발화를 처리 끝에 `insert_unconfirmed` 로 쓰고 `inserted` 로 바꾼다. 넣지 못했다고 알린 발화와 알리지 않은 발화는 `insert_unconfirmed` 로 남아 통계의 「입력 성공」에 든다 |
+| `status` | TEXT | `inserted`, `insert_unconfirmed`(붙여넣기 영수증 없음), `insert_failed`(넣을 글이 있고 앱이 입력 칸에 넣지 못했다고 알림, `final_text` 있음, [D-78](../../adr/d-78-insert-failed-status.md)), `clipboard_only`(포커스 변경 등으로 클립보드에만 남김), `empty`(전사 결과가 비어 입력하지 않음, `final_text` NULL, D-30), `cancelled`, `failed`. `restore: fixed_delay`는 영수증을 보지 않으므로 붙여넣기 키를 보냈으면 `inserted`다. 붙여넣기와 클립보드 쓰기가 모두 실패하면 `failed`이고(`final_text` NULL) 텍스트는 `raw_text`·`replaced_text`에 남는다. Android(D-72 `report_insert`)는 넣을 글이 있는 발화를 처리 끝에 `insert_unconfirmed` 로 쓰고, 넣었다고 알리면 `inserted`, 넣지 못했다고 알리면 `insert_failed` 로 바꾼다. `insert_failed` 는 「입력하지 못한 받아쓰기 · 넣기」(D-75)로 넣었다고 알리면 `inserted` 가 된다. 아무것도 알리지 않은 발화는 `insert_unconfirmed` 로 남아 통계의 「입력 성공」에 든다(D-78). 데스크톱은 `insert_failed` 를 쓰지 않는다(데스크톱 알림의 `insert_failed` 는 기록이 `failed` 인 경우다) |
 | `stt_provider`, `stt_model` | TEXT | 처리한 제공자와 모델. STT 체인(D-55)에서 조각마다 제공자가 다르면 마지막으로 성공한 조각의 것이다(조각별은 트레이스 `chunks_json`) |
 | `llm_provider`, `llm_model` | TEXT | `raw`로 끝났거나 LLM을 건너뛰면 NULL |
 | `llm_skipped_reason` | TEXT | `short_utterance`(짧은 발화라 LLM을 건너뜀), `fallback_<분류>`(마지막으로 시도한 제공자의 오류 분류: `fallback_timeout`·`fallback_unavailable`·`fallback_auth`·`fallback_invalid_output`), `fallback_budget`(발화 예산이 끝나 남은 제공자를 건너뜀), `fallback_no_provider`(체인이 비었음), `disabled`(프로필이 `llm.enabled: false`라 LLM을 부르지 않음, D-29) |
@@ -198,7 +198,7 @@ erDiagram
 1. 기록 화면: 발화 목록에서 결과를 고쳐 저장한다.
     - 목록은 오늘 / 어제 / 날짜로 묶고 시각, 결과 텍스트, 앱 표시 이름(설치된 앱 목록에 없으면 번들 ID 그대로)과 프로필 색 점을 보인다. 행 끝에 복사·고치기를 마우스 올림·포커스 때 보인다(D-68).
     - 머리에 검색(「받아쓴 내용 찾기」), 필터 칩(전체 / 주의 필요 / 고친 것), 앱·프로필 드롭다운을 두고 함께 거른다. 거르기와 검색은 store SQL 로 한다. 검색 대상은 목록이 보이는 결과 텍스트(가장 최근 수정, 없으면 `final_text`, 없으면 `replaced_text`)다. 검색어는 받아쓴 내용과 같이 `Sensitive` 로 다루고 로그에 남기지 않는다.
-    - 「주의 필요」는 최근 7일(지금부터 168시간)의 톰스톤 아닌 발화 중 `status` 가 `clipboard_only`·`insert_unconfirmed`·`failed` 인 것이다. 「확인함」 상태는 두지 않아 7일이 지나면 저절로 빠진다. 설정 창 내비의 기록 배지와 필터 칩이 같은 수(설정 창이 한 번 센 값)를 보이고, 받아쓰기가 끝날 때(`dictation-finished` 는 기록을 DB 에 쓴 뒤에 나간다) 다시 센다. 7일이 지나 빠지는 것은 알리는 이벤트가 없어, 설정 창이 포커스를 다시 받을 때와 절을 옮길 때도 다시 센다.
+    - 「주의 필요」는 최근 7일(지금부터 168시간)의 톰스톤 아닌 발화 중 `status` 가 `clipboard_only`·`insert_unconfirmed`·`insert_failed`·`failed` 인 것이다(`insert_failed` 는 D-78. 데스크톱은 동기화로 받은 Android 발화에서만 본다). 「확인함」 상태는 두지 않아 7일이 지나면 저절로 빠진다. 설정 창 내비의 기록 배지와 필터 칩이 같은 수(설정 창이 한 번 센 값)를 보이고, 받아쓰기가 끝날 때(`dictation-finished` 는 기록을 DB 에 쓴 뒤에 나간다) 다시 센다. 7일이 지나 빠지는 것은 알리는 이벤트가 없어, 설정 창이 포커스를 다시 받을 때와 절을 옮길 때도 다시 센다.
     - 정상 발화(`inserted`)는 상태를 표시하지 않고, 그 밖의 상태만 색 바탕 + 아이콘 + 문장으로 보인다.
 2. `fix_last` 단축키: 마지막 발화를 같은 편집 창으로 바로 연다. 기록 화면의 편집 기능을 그대로 쓰므로 MVP 1단계에 함께 넣는다.
 

@@ -1,5 +1,6 @@
 //! 통합 처리의 기기 쪽 조립(D-74 「크레이트 배치」의 host 줄, relay.md 「기기 쪽 설정」): 설정 묶음 만들기, 그 발화를
-//! 통합 처리로 할지 고르기, 릴레이 토큰 읽기, 전송 표시([`PipelineDisclosure`]), 연결 확인.
+//! 통합 처리로 할지 고르기, 릴레이 토큰 읽기, 전송 표시([`PipelineDisclosure`]), 연결 확인, 연결·끊기([`connect`]·
+//! [`disconnect`]).
 //!
 //! 데스크톱(`talkloft-runtime` 위의 받아쓰기 흐름)과 Android(`talkloft-ffi`)가 같은 함수를 쓴다. 녹음을 어느 길로 시작할지
 //! (`RecordingSession::start` 또는 `start_integrated`)는 부르는 쪽이 [`Assembly::integrated_pipeline`] 의 값으로 정한다.
@@ -28,6 +29,12 @@ pub use talkloft_llm::relay_proto;
 
 use crate::Assembly;
 use crate::secrets::SecretError;
+
+mod link;
+pub use link::{
+    Connected, Disconnected, RelayLinkError, RelaySettings, connect, disconnect, gateway_users,
+    token_name, token_reference, uri_code,
+};
 
 /// 프로필이 없는 발화의 프로필(`{"id": ""}`, 데스크톱 받아쓰기 흐름의 `profile_defaults` 와 같다).
 pub fn no_profile() -> Profile {
@@ -186,34 +193,7 @@ impl Assembly {
         info: Option<&RelayInfo>,
     ) -> Option<PipelineDisclosure> {
         let id = self.integrated_relay(profile)?;
-        let relay = self.relay_config(id).ok()?;
-        let selected_text = profile.map_or_else(
-            || no_profile().context.selected_text,
-            |p| p.context.selected_text,
-        );
-        Some(PipelineDisclosure {
-            relay: id.to_owned(),
-            relay_host: talkloft_llm::url_host(&relay.base_url).unwrap_or_default(),
-            sends: PipelineSends {
-                audio: true,
-                dictionary: true,
-                style_and_instructions: true,
-                selected_text,
-            },
-            upstreams: info.map(|info| {
-                info.upstreams
-                    .iter()
-                    .map(|u| UpstreamDisclosure {
-                        id: u.id.clone(),
-                        role: u.role,
-                        destination: u.destination.clone(),
-                        host: u.host.clone(),
-                        retention: u.retention,
-                        status: u.status,
-                    })
-                    .collect()
-            }),
-        })
+        relay_disclosure(self.config(), id, profile, info)
     }
 
     /// 연결 확인([`check`]).
@@ -233,6 +213,44 @@ impl Assembly {
     fn relay_token(&self, relay: &RelayConfig) -> Result<SecretString, SecretError> {
         self.secrets().resolve(&relay.token)
     }
+}
+
+/// 릴레이 `id` 로 통합 처리하면 무엇이 어디로 가는가(방식 고르기 없이). 「릴레이」 화면이 「통합 처리로 받아쓰기」를 켜기
+/// 전에도 보인다. 없는 릴레이면 `None`. 업스트림 목록은 `/v1/info` 를 받았을 때만 채운다.
+pub fn relay_disclosure(
+    config: &ConfigSet,
+    id: &str,
+    profile: Option<&Profile>,
+    info: Option<&RelayInfo>,
+) -> Option<PipelineDisclosure> {
+    let relay = config.config.pipeline.relays.get(id)?;
+    let selected_text = profile.map_or_else(
+        || no_profile().context.selected_text,
+        |p| p.context.selected_text,
+    );
+    Some(PipelineDisclosure {
+        relay: id.to_owned(),
+        relay_host: talkloft_llm::url_host(&relay.base_url).unwrap_or_default(),
+        sends: PipelineSends {
+            audio: true,
+            dictionary: true,
+            style_and_instructions: true,
+            selected_text,
+        },
+        upstreams: info.map(|info| {
+            info.upstreams
+                .iter()
+                .map(|u| UpstreamDisclosure {
+                    id: u.id.clone(),
+                    role: u.role,
+                    destination: u.destination.clone(),
+                    host: u.host.clone(),
+                    retention: u.retention,
+                    status: u.status,
+                })
+                .collect()
+        }),
+    })
 }
 
 /// 연결 확인: 릴레이에 `/v1/info` 를 한 번 묻는다(사람이 누를 때만, 규칙 11). 그 릴레이의 토큰만 읽는다 — 구성을 만들지

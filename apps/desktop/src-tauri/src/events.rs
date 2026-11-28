@@ -295,6 +295,8 @@ pub mod route {
     pub const API_KEYS: &str = "/keys";
     /// 「동기화」(D-71 「데스크톱에서 보이는 것」).
     pub const SYNC: &str = "/sync";
+    /// 「릴레이」(D-74 「기기 쪽 설정과 화면」).
+    pub const RELAY: &str = "/relay";
     /// 「가져오기·내보내기」: 가져오기, 내보내기, 변경 기록과 되돌리기.
     pub const TRANSFER: &str = "/transfer";
     /// 「통계」(stats-dashboard.md 「화면」, D-18).
@@ -314,6 +316,7 @@ pub mod route {
         pub profiles: &'static str,
         pub api_keys: &'static str,
         pub sync: &'static str,
+        pub relay: &'static str,
         pub transfer: &'static str,
         pub stats: &'static str,
         pub edit: &'static str,
@@ -330,6 +333,7 @@ pub mod route {
         profiles: PROFILES,
         api_keys: API_KEYS,
         sync: SYNC,
+        relay: RELAY,
         transfer: TRANSFER,
         stats: STATS,
         edit: EDIT,

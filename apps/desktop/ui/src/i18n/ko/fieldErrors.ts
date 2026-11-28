@@ -46,4 +46,12 @@ export const fieldErrors = {
   mixed_not_in_pack: (value: string) => `주 언어 팩에 섞어 쓰는 언어 \`${value}\` 칸이 없다`,
   too_many_mixed: "섞어 쓰는 언어는 2개까지다",
   pack_item_gone: "팩에 그 항목이 없다(팩이 바뀌었을 수 있다)",
+  no_relay: "릴레이를 먼저 연결한다",
+  relay_id: "릴레이 ID 는 영문 소문자·숫자·`-`·`_` 로 1~32자다",
+  relay_uri_scheme: "연결 링크는 `talkloft-relay:` 로 시작한다",
+  relay_uri_version: "연결 링크의 판 번호를 읽지 못했다",
+  relay_uri_newer: "이 앱보다 새 판의 연결 링크다(앱을 올린다)",
+  relay_uri_token: "연결 링크의 토큰을 읽지 못했다",
+  relay_uri_address: "연결 링크의 릴레이 주소를 읽지 못했다",
+  relay_address: "`http` 릴레이 주소는 루프백·사설망(Tailscale 포함)만 쓴다. 다른 주소는 `https` 여야 한다",
 } satisfies Kinds;

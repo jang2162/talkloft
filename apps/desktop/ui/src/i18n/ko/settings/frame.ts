@@ -15,6 +15,7 @@ export const frame = {
     manage: "관리",
     apiKeys: "API 키",
     sync: "동기화",
+    relay: "릴레이",
     transfer: "가져오기·내보내기",
     troubleshoot: "문제 해결",
   },

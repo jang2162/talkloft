@@ -94,6 +94,10 @@ export const profiles = {
   },
   speech: {
     title: "Speech Recognition",
+    pipeline: "Processing",
+    pipelineModes: { follow: "Use the default", steps: "Step by step", integrated: "Integrated" },
+    pipelineHint: "With integrated processing, devices that use it (Android) let the connected relay handle this profile's dictation in one go.",
+    pipelineStepsHere: "This device has no relay, so it processes step by step.",
     mode: "Speech recognition mode",
     model: "Speech recognition model",
     notDownloaded: "This model isn't downloaded yet.",

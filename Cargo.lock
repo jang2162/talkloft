@@ -5378,6 +5378,7 @@ dependencies = [
  "talkloft-eval",
  "talkloft-llm",
  "talkloft-platform",
+ "talkloft-relay",
  "talkloft-runtime",
  "talkloft-store",
  "tauri",

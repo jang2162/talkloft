@@ -36,6 +36,8 @@ export const ICONS = {
   ],
   check: [{ path: "m5 12 5 5 9-10" }],
   reset: [{ path: "M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4" }],
+  // 「릴레이」: 서버 두 칸.
+  relay: [{ path: "M4 5h16v5H4zM4 14h16v5H4zM8 7.5h.01M8 16.5h.01" }],
   chev: [{ path: "m9 6 6 6-6 6" }],
   copy: [{ rect: [8, 8, 12, 12, 2] }, { path: "M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" }],
   pen: [{ path: "M4 20h4L19 9l-4-4L4 16z" }],

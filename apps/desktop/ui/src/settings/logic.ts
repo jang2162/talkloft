@@ -39,6 +39,7 @@ export type Section =
   | "profiles"
   | "api_keys"
   | "sync"
+  | "relay"
   | "transfer"
   | "history"
   | "stats"
@@ -53,6 +54,7 @@ export type Route =
   | { section: "profiles" }
   | { section: "api_keys" }
   | { section: "sync" }
+  | { section: "relay" }
   | { section: "transfer" }
   | { section: "history"; filter?: { app: KeyChoice; profile: KeyChoice } }
   | { section: "stats" }
@@ -85,6 +87,7 @@ export function parseRoute(hash: string): Route {
   if (section === first(ROUTES.profiles)) return { section: "profiles" };
   if (section === first(ROUTES.api_keys)) return { section: "api_keys" };
   if (section === first(ROUTES.sync)) return { section: "sync" };
+  if (section === first(ROUTES.relay)) return { section: "relay" };
   if (section === first(ROUTES.transfer)) return { section: "transfer" };
   if (section === first(ROUTES.troubleshoot)) return { section: "troubleshoot" };
   if (section === first(ROUTES.onboarding)) return { section: "onboarding", step: rest[0] ?? null };

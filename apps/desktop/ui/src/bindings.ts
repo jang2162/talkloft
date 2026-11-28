@@ -332,6 +332,20 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	syncConnectRecovery: (link: string, passphrase: string) => typedError<SyncView, CommandError>(__TAURI_INVOKE("sync_connect_recovery", { link, passphrase })),
 	/**  「연결 끊기」: 이 기기의 동기화 상태와 키를 지운다(로컬 값은 남는다). 서버에서 이 기기를 해제했으면 `true`. */
 	syncDisconnect: () => typedError<boolean, CommandError>(__TAURI_INVOKE("sync_disconnect")),
+	/**  지금 값. 설정 DB 만 읽고 릴레이에 묻지 않는다. */
+	relayScreen: () => typedError<RelayScreenView, CommandError>(__TAURI_INVOKE("relay_screen")),
+	/**
+	 *  「연결」: 붙여 넣은 연결 URI(`talkloft-relay:<판>:<토큰>:<주소>`)로 연결한다([`connect_flow`]). `pipeline.mode` 는
+	 *  바꾸지 않는다.
+	 */
+	relayConnect: (uri: string) => typedError<RelayConnected, CommandError>(__TAURI_INVOKE("relay_connect", { uri })),
+	/**  「연결 확인」([`check_flow`]): 누를 때와 화면을 연 때 한 번(규칙 11, D-74 「업스트림 상태」). */
+	relayCheck: () => typedError<RelayCheckView, CommandError>(__TAURI_INVOKE("relay_check")),
+	/**
+	 *  「연결 끊기」([`disconnect_flow`]): 통합 처리였으면 `pipeline.mode` → `steps`, 릴레이 설정·토큰을 지운다. 릴레이 서버의
+	 *  토큰은 그대로다 — 화면이 `token revoke` 안내를 보인다.
+	 */
+	relayDisconnect: () => typedError<RelayScreenView, CommandError>(__TAURI_INVOKE("relay_disconnect")),
 };
 
 /** Events */
@@ -355,7 +369,7 @@ export const events = {
 /* Constants */
 export const PLAYGROUND_RECORD_LIMIT_S = 300 as const;
 
-export const ROUTES = {"api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","playground":"/playground","profiles":"/profiles","settings":"/settings","stats":"/stats","sync":"/sync","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
+export const ROUTES = {"api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","playground":"/playground","profiles":"/profiles","relay":"/relay","settings":"/settings","stats":"/stats","sync":"/sync","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
 
 /* Types */
 /**  키 확인 결과와, 넣은 뒤 다시 읽은 키 상태. */
@@ -723,7 +737,23 @@ export type FieldErrorCode =
 /**  섞어 쓰는 언어는 2개까지다(`packs::MAX_MIXED`). */
 { kind: "too_many_mixed" } | 
 /**  「팩에서」 묶음의 항목이 지금 팩에 없다(그사이 팩이 바뀌었다). */
-{ kind: "pack_item_gone" };
+{ kind: "pack_item_gone" } | 
+/**  통합 처리·「릴레이 주소 쓰기」를 쓰는 릴레이(`pipeline.relay`) 없이 저장하려 했다(D-74). */
+{ kind: "no_relay" } | 
+/**  릴레이 ID 가 꼴 밖이다(config `relay_id_problem`). 가져오기로 들어온 ID 로 다시 연결할 때 난다. */
+{ kind: "relay_id" } | 
+/**  연결 링크가 `talkloft-relay:` 로 시작하지 않는다. */
+{ kind: "relay_uri_scheme" } | 
+/**  연결 링크의 판 번호를 읽지 못했다. */
+{ kind: "relay_uri_version" } | 
+/**  연결 링크가 이 앱보다 새 판이다. */
+{ kind: "relay_uri_newer" } | 
+/**  연결 링크의 토큰 꼴이 아니다. */
+{ kind: "relay_uri_token" } | 
+/**  연결 링크의 주소가 `http(s)` 가 아니거나 호스트가 없거나 userinfo 가 있다. */
+{ kind: "relay_uri_address" } | 
+/**  `http` 릴레이 주소가 루프백·사설망이 아니다(config `relay_url_problem`, 설정 검증과 같은 규칙). */
+{ kind: "relay_address" };
 
 export type FirstSyncMode = "merge" | "replace";
 
@@ -742,6 +772,19 @@ export type FirstSyncView = {
 	replace: FirstSyncScopeView[],
 	/**  합치면 이 기기에서 먼저 고른 받아쓰기 언어가 서버의 판 올림 `hide` 를 이긴다(화면이 합치기 아래에 알린다). */
 	language_hide_at_risk: boolean,
+};
+
+export type GatewayPart = "stt" | "llm";
+
+export type GatewayUserView = {
+	part: GatewayPart,
+	provider: string,
+};
+
+/**  「릴레이 주소 쓰기」가 쓸 게이트웨이(쓰는 릴레이의 `/v1` 주소). 쓰는 릴레이가 없으면 `None`(단추를 숨긴다). */
+export type GatewayView = {
+	relay: string,
+	base_url: string,
 };
 
 /**
@@ -979,6 +1022,8 @@ export type LlmView = {
 	local_loopback: boolean,
 	local_model: string | null,
 	profiles: ProfileLlmView[],
+	/**  「릴레이 주소 쓰기」가 쓸 게이트웨이(D-74). 쓰는 릴레이가 없으면 `None`(단추를 숨긴다). */
+	gateway: GatewayView | null,
 };
 
 /**
@@ -1372,6 +1417,24 @@ earlier: boolean };
 export type PillTranscriptChanged = {
 	/**  지금까지 텍스트가 붙은 조각 수. */
 	chunks: number,
+};
+
+/**  처리 방식(`pipeline.mode`). 프로필 칸은 `None` 이 「기본 따름」이다. */
+export type PipelineChoice = "steps" | "integrated";
+
+/**  통합 처리 전송 표시(host `PipelineDisclosure`). 내용은 없다. */
+export type PipelineDisclosureView = {
+	relay: string,
+	relay_host: string,
+	audio: boolean,
+	dictionary: boolean,
+	style_and_instructions: boolean,
+	/**  선택 텍스트 맥락(그 프로필이 쓸 때, D-20). */
+	selected_text: boolean,
+	/**  릴레이가 신고한 업스트림. 연결 확인을 하지 않았으면 `None`. */
+	upstreams: RelayUpstreamView[] | null,
+	/**  클라우드 업스트림 회사 이름(겹치지 않게, 신고 순서). */
+	cloud_vendors: string[],
 };
 
 /**  회귀 확인의 경고(`answers_increased`·`term_accuracy_dropped`·`not_checked`). 경고가 있어도 저장할 수 있다. */
@@ -1870,6 +1933,8 @@ export type ProfileEdit =
 { kind: "set_stt_mode"; id: string; mode: SpeechMode | null } | 
 /**  원격 서버(D-73). `None` 이면 「기본 따름」(`stt.remote` 를 지운다). 원격 종류 제공자 ID 만 받는다 — 만들지 않는다. */
 { kind: "set_stt_remote"; id: string; remote: string | null } | { kind: "set_llm_method"; id: string; method: ProfileLlmMethod } | 
+/**  「처리 방식」(D-74). `None` 이면 「기본 따름」(`pipeline.mode` 를 지운다). 통합 처리는 쓰는 릴레이가 있어야 한다. */
+{ kind: "set_pipeline_mode"; id: string; mode: PipelineChoice | null } | 
 /**  `None` 이면 지운다(`minimal`). */
 { kind: "set_style"; id: string; style: string | null } | 
 /**  비우면 키를 지운다. */
@@ -1977,6 +2042,10 @@ export type ProfileView = {
 	window_title: string[],
 	stt: ProfileSttView,
 	language: ProfileLanguageView,
+	/**  「처리 방식」(`pipeline.mode`, D-74). `None` 이면 「기본 따름」. */
+	pipeline: PipelineChoice | null,
+	/**  이 프로필이 통합 처리를 골랐는데 이 기기에 쓰는 릴레이가 없어 단계별로 처리한다. */
+	pipeline_steps_here: boolean,
 	/**  `None` 이면 「사용자 지정」(가져오기로 넣은 체인). */
 	llm_method: ProfileLlmMethod | null,
 	llm_chain: string[] | null,
@@ -2031,6 +2100,72 @@ export type RecordedHotkey =
 { kind: "none" } | 
 /**  Escape 를 눌렀거나 화면이 취소했다. */
 { kind: "cancelled" } | { kind: "timed_out" };
+
+/**  연결 확인 결과(`/v1/info`, 릴레이의 자기 신고). */
+export type RelayCheckView = { status: "ok"; relay_version: string; protocol: number; 
+/**  릴레이가 이 앱의 설정 묶음을 읽는가. 거짓이면 모든 통합 처리 발화가 단계별로 폴백한다 — 릴레이를 올리라고 알린다. */
+reads_bundle: boolean; 
+/**  업스트림이 채워진 전송 표시. */
+disclosure: PipelineDisclosureView | null } | 
+/**
+ *  `RelayCheckFailure::code`(`unknown_relay`·`missing_token`·`invalid_address`·`unauthorized`·`connect`·`timeout`·
+ *  `status`·`protocol`·`malformed`). 화면이 문구를 고른다.
+ */
+{ status: "failed"; code: string };
+
+/**  연결 결과. 거절이면 그 칸 옆 오류. */
+export type RelayConnected = { status: "connected"; 
+/**  같은 릴레이에 다시 연결했다(주소·토큰만 바뀜). */
+reconnected: boolean; view: RelayScreenView } | { status: "rejected"; errors: FieldError[] };
+
+export type RelayConnectionView = {
+	id: string,
+	/**  릴레이 주소(userinfo 는 검증이 막는다). */
+	base_url: string,
+	host: string,
+	/**  `pipeline.relay` 가 이 릴레이다. */
+	in_use: boolean,
+};
+
+export type RelayProfileView = {
+	id: string,
+	name: string,
+	name_is_default: boolean,
+};
+
+export type RelayScreenView = {
+	/**  화면이 다루는 릴레이(`pipeline.relay`, 없으면 `pipeline.relays` 의 첫 것). 없으면 「릴레이에 연결」 카드. */
+	relay: RelayConnectionView | null,
+	/**  기기 `pipeline.mode` 가 `integrated` 다(「통합 처리로 받아쓰기」). */
+	integrated: boolean,
+	/**  자기 방식이 통합 처리인 프로필. 릴레이를 연결하면 기기 방식과 상관없이 곧바로 릴레이로 간다(부작용 ①). */
+	integrated_profiles: RelayProfileView[],
+	/**  기기 설정(프로필 없음)으로 이 릴레이에 보내면 무엇이 가는가. 업스트림은 연결 확인([`relay_check`])이 채운다. */
+	disclosure: PipelineDisclosureView | null,
+	/**  이 릴레이 토큰을 게이트웨이 키로 쓰는 제공자. 끊으면 키가 없어진다. */
+	gateway_users: GatewayUserView[],
+	/**  동기화 서버에 연결했다 — 해제 안내가 동기화 기기 목록을 함께 적는다(D-74 「대가」 기기 목록 둘). */
+	sync_connected: boolean,
+	/**
+	 *  이 판의 데스크톱이 지금 실제로 음성 인식을 보내는 곳(단계별, 기기 설정). 이 기기 모델이면 `None`. 데스크톱 받아쓰기가
+	 *  아직 통합 처리를 쓰지 않으므로(D-74 작업 E 음성 트랙 전) 전송 표시는 이것을 먼저 말한다.
+	 */
+	steps_disclosure: SttDisclosureView | null,
+};
+
+export type RelayUpstreamStatus = "up" | "down" | 
+/**  클라우드 업스트림은 릴레이가 확인하지 않는다. */
+"unchecked";
+
+export type RelayUpstreamView = {
+	id: string,
+	role: GatewayPart,
+	/**  클라우드면 회사 이름, 자체 서버면 `None`. */
+	vendor: string | null,
+	host: string,
+	retention: RetentionView,
+	status: RelayUpstreamStatus,
+};
 
 /**
  *  설정이 바뀐 출처. 설정 창은 창 밖에서 온 변경만 토스트로 알린다 — 창 안에서 쓴 것은 그 결과를 쓴 화면이 칸 옆에
@@ -2152,6 +2287,10 @@ export type ScreenEdit =
 { kind: "set_local_base_url"; base_url: string } | 
 /**  `llm.providers.local.model`. */
 { kind: "set_local_model"; model: string } | 
+/**  LLM 화면 「내 서버」의 「릴레이 주소 쓰기」: `llm.providers.local` 을 쓰는 릴레이의 게이트웨이로(D-74). */
+{ kind: "use_relay_for_llm" } | 
+/**  「릴레이」 화면 「통합 처리로 받아쓰기」(`pipeline.mode`). 켜기는 쓰는 릴레이가 있어야 한다. */
+{ kind: "set_integrated"; on: boolean } | 
 /**  `stats.typing_cpm`(분당 글자 수, 1 이상). */
 { kind: "set_typing_cpm"; cpm: number } | 
 /**  「화면 언어」(`ui.language`, D-70). `system` 은 키를 지운다 — 시스템 언어 따르기는 저장된 값이 없는 상태다. */
@@ -2241,7 +2380,9 @@ export type SpeechEdit =
 /**  클라우드 모델. 비우면 키를 지운다(그 회사의 기본 모델). */
 { kind: "set_cloud_model"; model: string } | 
 /**  ElevenLabs 무보존 모드. 끄면 키를 지운다(생략하면 거짓). */
-{ kind: "set_zero_retention"; on: boolean };
+{ kind: "set_zero_retention"; on: boolean } | 
+/**  「내 서버」의 「릴레이 주소 쓰기」: 원격 제공자를 쓰는 릴레이의 게이트웨이로(D-74). 없으면 만든다. */
+{ kind: "use_relay" };
 
 /**  화면의 STT 방식 셋(D-55). 값은 기기 설정·프로필의 `stt.mode` 다. */
 export type SpeechMode = 
@@ -2274,6 +2415,8 @@ export type SpeechView = {
 	 */
 	default_model_ready: boolean | null,
 	profiles: ProfileSpeechView[],
+	/**  「릴레이 주소 쓰기」가 쓸 게이트웨이(D-74). 쓰는 릴레이가 없으면 `None`(단추를 숨긴다). */
+	gateway: GatewayView | null,
 };
 
 /**  화면의 기간 선택. */

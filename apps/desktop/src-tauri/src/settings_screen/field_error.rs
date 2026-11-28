@@ -102,6 +102,22 @@ pub enum FieldErrorCode {
     TooManyMixed,
     /// 「팩에서」 묶음의 항목이 지금 팩에 없다(그사이 팩이 바뀌었다).
     PackItemGone,
+    /// 통합 처리·「릴레이 주소 쓰기」를 쓰는 릴레이(`pipeline.relay`) 없이 저장하려 했다(D-74).
+    NoRelay,
+    /// 릴레이 ID 가 꼴 밖이다(config `relay_id_problem`). 가져오기로 들어온 ID 로 다시 연결할 때 난다.
+    RelayId,
+    /// 연결 링크가 `talkloft-relay:` 로 시작하지 않는다.
+    RelayUriScheme,
+    /// 연결 링크의 판 번호를 읽지 못했다.
+    RelayUriVersion,
+    /// 연결 링크가 이 앱보다 새 판이다.
+    RelayUriNewer,
+    /// 연결 링크의 토큰 꼴이 아니다.
+    RelayUriToken,
+    /// 연결 링크의 주소가 `http(s)` 가 아니거나 호스트가 없거나 userinfo 가 있다.
+    RelayUriAddress,
+    /// `http` 릴레이 주소가 루프백·사설망이 아니다(config `relay_url_problem`, 설정 검증과 같은 규칙).
+    RelayAddress,
 }
 
 impl FieldErrorCode {
@@ -144,6 +160,16 @@ impl FieldErrorCode {
                 talkloft_config::packs::MAX_MIXED
             ),
             Self::PackItemGone => "팩에 그 항목이 없다(팩이 바뀌었을 수 있다)".to_owned(),
+            Self::NoRelay => "릴레이를 먼저 연결한다".to_owned(),
+            Self::RelayId => talkloft_config::pipeline::relay_id_problem("")
+                .unwrap_or_default()
+                .to_owned(),
+            Self::RelayUriScheme => "연결 링크는 `talkloft-relay:` 로 시작한다".to_owned(),
+            Self::RelayUriVersion => "연결 링크의 판 번호를 읽지 못했다".to_owned(),
+            Self::RelayUriNewer => "이 앱보다 새 판의 연결 링크다(앱을 올린다)".to_owned(),
+            Self::RelayUriToken => "연결 링크의 토큰을 읽지 못했다".to_owned(),
+            Self::RelayUriAddress => "연결 링크의 릴레이 주소를 읽지 못했다".to_owned(),
+            Self::RelayAddress => "`http` 릴레이 주소는 루프백·사설망(Tailscale 포함)만 쓴다. 다른 주소는 `https` 여야 한다".to_owned(),
             Self::NoRemoteServer => super::stt::NO_REMOTE_SERVER.to_owned(),
             Self::ProfileNoRemoteServer => super::profiles::NO_REMOTE_SERVER.to_owned(),
             Self::NotRemoteProvider { id } => format!("원격 STT 제공자가 아니다: {id}"),
@@ -252,6 +278,14 @@ mod tests {
             MixedNotInPack { value: x() },
             TooManyMixed,
             PackItemGone,
+            NoRelay,
+            RelayId,
+            RelayUriScheme,
+            RelayUriVersion,
+            RelayUriNewer,
+            RelayUriToken,
+            RelayUriAddress,
+            RelayAddress,
         ]
     }
 

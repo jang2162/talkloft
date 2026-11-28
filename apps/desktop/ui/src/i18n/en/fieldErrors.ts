@@ -41,4 +41,12 @@ export const fieldErrors = {
   mixed_not_in_pack: (value: string) => `The dictation language pack has no mixed-in language \`${value}\``,
   too_many_mixed: "You can mix in up to 2 languages",
   pack_item_gone: "The pack no longer has that entry (the pack may have changed)",
+  no_relay: "Connect a relay first",
+  relay_id: "A relay ID is 1–32 lowercase letters, digits, `-` or `_`",
+  relay_uri_scheme: "A connection link starts with `talkloft-relay:`",
+  relay_uri_version: "Couldn't read the connection link's version",
+  relay_uri_newer: "This connection link is from a newer version (update the app)",
+  relay_uri_token: "Couldn't read the connection link's token",
+  relay_uri_address: "Couldn't read the relay address in the connection link",
+  relay_address: "An `http` relay address must be loopback or a private network (Tailscale included). Use `https` for anything else",
 } satisfies Messages["fieldErrors"];

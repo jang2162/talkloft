@@ -468,7 +468,7 @@ flowchart LR
 | 받아쓰기 | 플레이그라운드([D-69](../../adr/d-69-desktop-playground.md), [플레이그라운드](playground.md) 「데스크톱 화면」) | |
 | 활동 | 기록 | |
 | 활동 | 통계 | |
-| 관리 | API 키, 가져오기·내보내기, 문제 해결 | |
+| 관리 | API 키, 동기화([D-71](../../adr/d-71-self-hosted-sync.md)), 릴레이([D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md), [모델 릴레이와 통합 처리](relay.md) 「데스크톱 화면(작업 E)」), 가져오기·내보내기, 문제 해결 | |
 
 - 내비는 위 네 묶음이고 묶음 제목과 항목마다 SVG 아이콘을 둔다. 내비 아래에 준비 상태와 녹음 단축키를 늘 보인다. 기록 항목 옆 숫자는 「주의 필요」 발화 수다([저장소](storage.md) 「수정을 어떻게 수집하나」).
 - 설정 도우미(첫 실행 안내)는 내비에 없다. 홈의 상태 카드·바로가기와 준비 상태 할 일에서 연다([첫 실행 안내](onboarding.md) 「준비 상태와 다시 실행」).
@@ -525,6 +525,7 @@ flowchart LR
 | API 키 | 위 절의 API 키 입력과 같은 칸(`keychain:anthropic`) | 보안 저장소 |
 | 자체 서버 주소 | 글칸과 「찾기」. 이 기기의 서버(Ollama·LM Studio)나 내 서버(같은 망·사설망의 GPU 서버)의 주소 | `llm.providers.local.base_url` |
 | 자체 서버 모델 | 서버가 알려 준 모델 목록에서 고르기. 목록을 못 받으면 글칸 | `llm.providers.local.model` |
+| 릴레이 주소 쓰기 | 단추(D-74 게이트웨이). 「릴레이」 화면에서 연결해 쓰는 릴레이(`pipeline.relay`)가 있고 자체 서버 주소가 그 게이트웨이가 아닐 때만 보인다. 이미 주소가 있으면 무엇을 덮는지 보이고 한 번 더 받는다. `local` 이 `openai_compatible` 이 아니면 제공자를 통째로 게이트웨이로 쓴다. 한 쓰기에서 주소를 릴레이 주소 + `/v1`, 키를 `keychain:relay-<id>` 로 바꾼다(모델·체인은 그대로, `local` 이 없으면 `openai_compatible`·모델 `relay` 로 만든다). 게이트웨이를 쓰는 동안 칸 아래에 「준비 운전을 보내지 않는다」(D-74 「대가」)를 보인다. 쓰는 릴레이가 없으면 `no_relay` | `llm.providers.local.base_url`·`api_key` |
 
 - 저장된 `llm.chain`이 위 넷과 다르면 방식 칸은 「사용자 지정」을 보이고, 고르기 전까지 바꾸지 않는다. 방식에 따라 쓰지 않는 칸(「API만」의 로컬 칸 등)은 숨기지 않고 흐리게 둔다(값은 남는다).
 - 화면의 방식 이름 「로컬」은 이 제공자(`local`)를 가리킨다. 주소가 원격이어도 같은 칸이다(D-55). 원격 주소는 글칸에 직접 넣는다(`http://100.x.y.z:11434/v1`).
@@ -549,6 +550,7 @@ flowchart LR
 | 클라우드 모델 | (Deepgram·ElevenLabs) 글칸. 비우면 기본 모델 | `stt.providers.<stt.remote>.model`(비우면 지움) |
 | 클라우드 키 | (Deepgram·ElevenLabs) API 키 줄(키 화면과 같은 줄, 이름 `deepgram`·`elevenlabs`) | `stt.providers.<stt.remote>.api_key`(`keychain:deepgram`·`keychain:elevenlabs`) |
 | 무보존 모드 | (ElevenLabs) 켜기·끄기, 「기업 요금제만」 | `stt.providers.<stt.remote>.zero_retention`(끄면 지움) |
+| 릴레이 주소 쓰기 | (내 서버) 단추(D-74 게이트웨이). 쓰는 릴레이(`pipeline.relay`)가 있을 때만 보이고, 주소가 이미 그 게이트웨이면 「쓰고 있다」를 보인다. 다른 주소가 있으면 무엇을 덮는지 보이고 한 번 더 받는다. 한 쓰기에서 `stt.remote` 제공자의 주소를 릴레이 주소 + `/v1`, 키를 `keychain:relay-<id>` 로 바꾼다(모델은 그대로). 「내 서버」가 없으면 `stt.providers.remote`(`openai_compatible`, 모델 `relay` — 릴레이는 요청의 모델을 보지 않는다)를 만들고 `stt.remote` 를 같은 쓰기에서 쓴다. 쓰는 릴레이가 없으면 `no_relay` | `stt.providers.<stt.remote>.base_url`·`api_key`(또는 `stt.providers.remote`·`stt.remote`) |
 | 연결 확인 | 단추. 저장된 설정으로 한 번 보낸다 | 저장하지 않는다 |
 
 - 원격 제공자가 없으면(`stt.remote`가 없음) 주소와 모델 칸은 함께 저장한다. 한 쓰기에서 `stt.providers.remote`(`type: openai_compatible`, `base_url`, `model`)를 만들고 `stt.remote: remote`를 쓴다. 그 이름의 제공자가 이미 있으면(가져온 것) `remote-2`부터 번호를 붙인다. 원격 제공자가 있으면 각 칸을 따로 저장하고, 가져오기로 넣은 다른 ID의 제공자면 그 ID의 값을 고친다.
@@ -574,7 +576,7 @@ flowchart LR
 | 목록 | 「새로」(빈 프로필), 끌어서 순서 바꾸기(키보드 `⌥↑`·`⌥↓`, 놓을 때 한 번 쓰고 바뀐 순서를 화면 읽기 프로그램에 알린다) | `profiles` 목록 |
 | 머리 | 색, 이름, 켜기 스위치, `⋯` 메뉴(복제, 기본 프로필로, 아이콘, 지우기) | `display.color`, `name`, `enabled`, `default`, `display.icon` |
 | 대상 탭 | 앱(설치된 앱 목록에서 고르기, 번들 ID 직접 입력, 빼기), 창 제목 정규식, 전용 녹음 단축키(누른 키 기록, 「없음」)와 동작 방식 | `match.macos_bundle`, `match.window_title`, `hotkey` |
-| 받아쓰기 탭 | STT 방식(「기본 방식 따름」·이 기기만·원격 먼저·원격만, D-55), 원격 서버(「기본 따름」 또는 원격 종류 제공자, D-73), STT 모델(「기본 모델 따름」 또는 카탈로그 모델), 언어(「기본 따름」·한국어·영어·자동 감지) | `stt.mode`, `stt.remote`, `stt.provider`(필요하면 `config` 몫의 `stt.providers`), `stt.language` |
+| 받아쓰기 탭 | 처리 방식(「기본 따름」·단계별·통합 처리, D-74), STT 방식(「기본 방식 따름」·이 기기만·원격 먼저·원격만, D-55), 원격 서버(「기본 따름」 또는 원격 종류 제공자, D-73), STT 모델(「기본 모델 따름」 또는 카탈로그 모델), 언어(「기본 따름」·한국어·영어·자동 감지) | `pipeline.mode`, `stt.mode`, `stt.remote`, `stt.provider`(필요하면 `config` 몫의 `stt.providers`), `stt.language` |
 | 정리 탭 | 정리 방식, 스타일, 추가 지시문, LLM 건너뛸 단어 수 | `llm.enabled`·`chain`·`style`·`instructions`, `skip_llm_max_words` |
 | 입력 탭 | 입력 방식(바로 입력·항상 미리보기·바뀌었을 때만, D-51), 붙여넣은 뒤 Enter, 포커스가 바뀌었을 때(클립보드에만·그대로 붙여넣기), 붙여넣기 키, 클립보드 복원(붙여넣은 것을 확인한 뒤·고정 지연. 설정 값은 `receipt`·`fixed_delay`) | `output.mode`·`press_enter`·`on_focus_change`·`paste_keys`·`restore` |
 
@@ -587,6 +589,7 @@ flowchart LR
 - 언어의 「기본 따름」은 키를 지우고, 「자동 감지」는 `null`을 쓴다(위 「기본 설정」의 키 없음과 `null`).
 - STT 모델: 고른 카탈로그 모델과 양자화를 가진 로컬 제공자(`type: transcribe_cpp`, `model_path` 없음)가 있으면 그 ID를 쓴다(대소문자 무시). 없으면 `config` 몫에 `local-<카탈로그 ID 소문자>`(겹치면 `-2`…)를 `stt.default` 제공자의 `quant`·`device`로 만들고 같은 쓰기에서 가리킨다. `stt.default`가 파일 제공자(`model_path`)면 `quant`는 옮기지 않고 카탈로그 기본을 쓴다(D-50. 검사와 저장이 같은 값을 본다). 그 양자화가 모델에 없으면 저장하지 않고 칸 옆에 알린다. 「기본 모델 따름」은 `stt.provider`를 지운다. 프로필이 더는 쓰지 않는 제공자는 지우지 않는다. 이 프로필의 방식이 `local`이고 고른 모델이 `stt.default`와 다르거나 기본 방식이 원격이면(앱이 그 모델을 올려 두지 않는다) 「녹음을 시작할 때 모델을 올려 첫 조각이 늦어진다」를(이 프로필의 방식이 원격 먼저면 이 안내 대신 「원격이 실패하면 이 모델로 받아쓴다」를), 받지 않았으면 받기 단추를 보인다.
 - STT 방식: 「기본 방식 따름」은 프로필 `stt.mode`를 지우고, 나머지 셋은 `local`·`remote_first`·`remote_only`를 쓴다(「이 기기만」도 값으로 쓴다 — 기본 방식이 원격이어도 이 프로필은 이 기기로 받아쓰게 하는 덮어쓰기다). 원격 서버(프로필 `stt.remote`·기기 `stt.remote`)가 둘 다 없으면 원격 방식은 저장하지 않고 칸 옆에 「설정 화면의 음성 인식(STT) 방식에서 원격 서버를 먼저 저장한다」를 보인다. 방식이 원격을 쓰면 STT 전송 표시를 「음성 인식(STT) 방식」 절과 같이 보이고, 「원격만」이면 STT 모델 칸을 흐리게 둔다(값은 남는다). 「원격 먼저」면 STT 모델 칸 아래 안내는 「원격이 실패하면 이 모델로 받아쓴다」이고, 그 모델을 받지 않았으면 받기 단추를 보인다.
+- 처리 방식(D-74): 이 판의 데스크톱은 아직 단계별이라 칸 아래에 그 경고를 보인다(relay.md 「데스크톱 화면(작업 E)」, 음성 트랙 작업이 걷는다). 「기본 따름」은 프로필 `pipeline.mode` 를 지우고, 단계별·통합 처리는 `steps`·`integrated` 를 쓴다. 통합 처리는 사람이 고를 때만 쓰고, 이 기기에 쓰는 릴레이(`pipeline.relay`)가 없으면 저장하지 않고 칸 옆에 `no_relay`(「릴레이를 먼저 연결한다」)를 보인다. 동기화로 온 `integrated` 프로필은 이 칸을 지나지 않아 그대로 남고, 이 기기에 쓰는 릴레이가 없으면 칸 아래에 「이 기기에 릴레이가 없어 단계별로 처리한다」를 보인다(relay.md 「기기 쪽 설정」).
 - 원격 서버: 「기본 따름」은 프로필 `stt.remote`를 지우고, 나머지는 원격 종류 STT 제공자 목록(제공자 ID 와 종류, 예: 「home(내 서버)」·「deepgram(Deepgram)」)에서 골라 그 ID 를 쓴다. 제공자를 새로 만들지 않는다(만드는 것은 기본 설정의 「음성 인식」 탭). 원격 종류가 아닌 ID 는 저장하지 않고 칸 옆에 알린다(`not_remote_provider`). 방식이 원격을 쓰지 않으면 흐리게 두고 값은 남는다. 전송 표시는 이 프로필의 방식·원격·선택 텍스트 맥락으로 보인다(`SttDisclosure`, D-73). 칸 아래의 「연결 확인」은 이 프로필이 쓰는 원격(프로필 `stt.remote`, 없으면 기기 `stt.remote`)으로 보낸다. 언어는 기기 `stt.language` 다(연결 확인은 받아쓰기가 아니라 주소·키·모델을 보는 것이라 프로필 언어로 바꾸지 않는다).
 - 정리 방식: 「설정 화면의 방식 따름」(`llm.chain` 지움, `llm.enabled` 켬), 「API 먼저, 실패하면 로컬」·「로컬만」·「API만」(`llm.chain`, 값은 위 「정리 방식」 표와 같다), 「정리 안 함」(`llm.enabled: false`, 체인은 남긴다). 저장된 체인이 넷과 다르면 「사용자 지정」을 보이고 고르기 전까지 바꾸지 않는다. 방식이 API를 쓰면 전송 안내를, 로컬을 쓰고 24GB 미만이면 메모리 경고를 위 절과 같이 보인다.
 - 스타일은 내장 셋과 `prompts/styles.yaml`의 이름에서 고른다. 추가 지시문을 비우면 키를 지운다.

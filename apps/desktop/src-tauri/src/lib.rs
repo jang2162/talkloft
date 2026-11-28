@@ -17,6 +17,7 @@ pub mod model_setup;
 pub mod onboarding;
 pub mod playground;
 pub mod readiness;
+pub mod relay;
 pub mod reload;
 pub mod settings_db;
 pub mod settings_screen;
@@ -141,6 +142,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             sync::sync_recover_key,
             sync::sync_connect_recovery,
             sync::sync_disconnect,
+            relay::relay_screen,
+            relay::relay_connect,
+            relay::relay_check,
+            relay::relay_disconnect,
         ])
         .events(collect_events![
             events::PillState,

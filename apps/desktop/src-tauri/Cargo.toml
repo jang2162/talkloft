@@ -72,6 +72,8 @@ rusqlite.workspace = true
 tempfile.workspace = true
 # 「찾기」·키 확인을 가짜 서버로 시험한다.
 wiremock.workspace = true
+# 「릴레이」 화면의 연결 확인을 루프백 임의 포트에 띄운 실제 릴레이로 시험한다(D-74 작업 E).
+talkloft-relay.workspace = true
 zip.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "test-util"] }
 # 정산이 오지 않는 붙여넣기를 흉내 낸다(`PasteInFlight::with_limit`).

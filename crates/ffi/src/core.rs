@@ -14,6 +14,7 @@ use talkloft_host::{Host, HostOptions, Secrets, SettingsSource};
 
 use crate::callbacks::{ForeignSecretStore, HostInfo, SecretStore};
 use crate::error::TalkloftError;
+use crate::preview::{self, PreviewDraft, PreviewResult};
 use crate::session::{
     self, DictationSession, DictationStart, InsertResult, ProfileChoiceView, SessionListener,
 };
@@ -384,6 +385,27 @@ impl TalkloftCore {
             .parse()
             .map_err(|_| TalkloftError::internal("utterance_id"))?;
         self.blocking(move |host| session::report_insert(host, &id, result))
+            .await
+    }
+
+    /// 미리보기 띠(D-75 사용자 결정 3)를 닫은 결과를 기록에 알린다. 결과에 띠(`DictationOutcome.preview`)가 있던 발화는
+    /// `report_insert` 대신 이것을 부른다. 처리 끝의 `insert_unconfirmed` 를 `Inserted` 면 `inserted`, `Failed` 면
+    /// `insert_failed`(D-78), `Discarded` 면 `cancelled`(결과 글은 남는다, D-52)로 바꾸고, `preview_ms`(띠를 연 뒤 닫기까지)와
+    /// `preview_edit_count`(되돌린 조각 수)를 쓴다. 조각을 되돌렸으면 수정 로그(`preview_edit`)를 남긴다. 바꾼 행이
+    /// 있었으면 `true` — 기록하지 않은 발화(`record_history: false`, 수정 로그도 없다)와 이미 알린 발화는 `false` 다.
+    /// `Failed` 뒤 「입력하지 못한 받아쓰기 · 넣기」로 넣으면 `report_insert(Inserted)` 다. `utterance_id` 가 ULID 가
+    /// 아니면 `Internal { code: "utterance_id" }`.
+    pub async fn report_preview(
+        &self,
+        utterance_id: String,
+        draft: Arc<PreviewDraft>,
+        result: PreviewResult,
+        preview_ms: u64,
+    ) -> Result<bool, TalkloftError> {
+        let id: talkloft_core::UtteranceId = utterance_id
+            .parse()
+            .map_err(|_| TalkloftError::internal("utterance_id"))?;
+        self.blocking(move |host| preview::report(host, &id, &draft, result, preview_ms))
             .await
     }
 }

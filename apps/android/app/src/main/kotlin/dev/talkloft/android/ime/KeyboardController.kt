@@ -6,9 +6,12 @@ import dev.talkloft.android.bridge.Dictation
 import dev.talkloft.android.bridge.DictationListener
 import dev.talkloft.android.bridge.DictationRequest
 import dev.talkloft.android.bridge.DictationResult
+import dev.talkloft.android.bridge.PreviewDraft
+import dev.talkloft.android.bridge.PreviewSegment
 import dev.talkloft.android.bridge.Talkloft
 import dev.talkloft.ffi.DictationStatus
 import dev.talkloft.ffi.InsertResult
+import dev.talkloft.ffi.PreviewResult
 import dev.talkloft.ffi.ProfileChoiceSource
 import dev.talkloft.ffi.SessionState
 import dev.talkloft.ffi.TalkloftException
@@ -23,7 +26,8 @@ import kotlinx.coroutines.launch
  * 모든 메서드와 [scope] 의 코루틴은 한 스레드(서비스는 메인 스레드)에서 돈다. 녹음 스레드는 [Dictation.feed] 만 부르고,
  * 세션 콜백은 [scope] 로 옮겨 온다. 시각은 [now](ms, 단조)로 주입한다 — hybrid 판정 시험이 시계를 정한다.
  *
- * 받아쓴 글은 [DictatedText] 로만 들고, 넣는 자리(`commitText`)에서만 꺼낸다. 로그에는 코드·글자 수만 남긴다.
+ * 받아쓴 글은 [DictatedText] 로만 들고, 넣는 자리(`commitText`)와 미리보기 띠가 그리는 자리에서만 꺼낸다. 로그에는
+ * 코드·글자 수만 남긴다. 선택 텍스트는 녹음을 시작할 때 읽어 세션에 넘기기만 하고 들고 있지 않는다(D-75 사용자 결정 4).
  */
 class KeyboardController(
     private val scope: CoroutineScope,
@@ -48,10 +52,15 @@ class KeyboardController(
     private var run: Run? = null
     private var pending: PendingInsert? = null
 
+    /** 열린 미리보기 띠(D-75 사용자 결정 3). 열린 동안 마이크 자리를 띠가 쓴다. */
+    private var strip: Strip? = null
+
     // --- 입력 칸 ---
 
     /** `onStartInputView`. 같은 칸이 다시 와도 된다. */
     fun onFieldStarted(info: FieldInfo, input: InputTarget) {
+        // 띠가 열린 채 다른 칸·연결로 왔다(내려간다는 알림 없이): 내려간 것과 같다 — 넣지 않고 「입력하지 못한 받아쓰기」.
+        strip?.let { s -> if (info.key != s.field || input != s.target) failStrip(s) }
         field = info
         target = input
         val p = pending
@@ -72,9 +81,11 @@ class KeyboardController(
         // 처리 중에 내려갔다: 그 결과는 다시 올라와도(같은 칸·같은 연결이어도) 넣지 않는다. 기록 행은 처리가 끝나야 생기므로
         // FAILED 는 결과가 온 때 보낸다(D-78 결정 6).
         if (r != null && r.phase.processing) r.wentDown = true
+        // 띠가 열린 채 내려갔다: 자동으로 넣지 않고 FAILED(작업 B 와 같은 규칙, D-78 결정 6). 띠에서 오간 결과가 넣을 글이다.
+        strip?.let(::failStrip)
         field = null
         target = null
-        _ui.value = _ui.value.copy(notice = null)
+        _ui.value = _ui.value.copy(notice = null, preview = null)
     }
 
     // --- 마이크 단추(hybrid, D-75 사용자 결정 2) ---
@@ -83,6 +94,8 @@ class KeyboardController(
         val at = now()
         val r = run
         when {
+            // 띠가 마이크 자리를 쓰는 동안은 받아쓰지 않는다. 넣기·버리기로 닫는다.
+            strip != null -> {}
             r == null -> begin(at)
             // 핸즈프리 녹음 중의 누름은 끝이다(데스크톱 hybrid 와 같다).
             r.phase == Phase.LISTENING && r.handsFree -> stop(r)
@@ -157,6 +170,40 @@ class KeyboardController(
         refresh(notice = _ui.value.notice)
     }
 
+    // --- 미리보기 띠(D-75 사용자 결정 3) ---
+
+    /** 조각을 눌렀다: 정리본 ↔ 원문. */
+    fun previewToggle(index: Int) {
+        val s = strip ?: return
+        if (s.draft.toggle(index)) refresh(notice = _ui.value.notice)
+    }
+
+    /** 「넣기」. 넣으면 `report_preview(INSERTED)`, 넣지 못하면 `FAILED` 와 「입력하지 못한 받아쓰기」(작업 B 와 같다). */
+    fun previewInsert() {
+        val s = strip ?: return
+        val t = target
+        val f = field
+        val text = s.draft.text()
+        strip = null
+        val same = t != null && f != null && f.key == s.field && t == s.target
+        if (same && insert(t, text, s.pressEnter, f.enterAction)) {
+            reportPreview(s, PreviewResult.INSERTED)
+            refresh(notice = null)
+        } else {
+            reportPreview(s, PreviewResult.FAILED)
+            pending = PendingInsert(s.utteranceId, text, s.field, s.pressEnter, shown = f != null)
+            refresh(notice = if (same) Notice.INSERT_FAILED else null)
+        }
+    }
+
+    /** 「버리기」. 결과는 기록에 남는다(`cancelled`, D-52). */
+    fun previewDiscard() {
+        val s = strip ?: return
+        strip = null
+        reportPreview(s, PreviewResult.DISCARDED)
+        refresh(notice = null)
+    }
+
     // --- 안쪽 ---
 
     private fun begin(at: Long) {
@@ -171,9 +218,12 @@ class KeyboardController(
         val r = Run(field = f.key, target = target, downAt = at, recordHistory = !f.isIncognito)
         run = r
         show(r, notice = null)
+        // 선택 텍스트는 시작할 때 한 번 읽어 맥락으로 넘긴다(D-75 사용자 결정 4). 비밀번호 칸은 위에서 막혀 읽지 않는다.
+        // 제외 앱·`context.selected_text`·`max_chars` 는 Rust 가 본다. 요청 밖에 들고 있지 않는다.
         val request = DictationRequest(
             appPackage = f.packageName,
             profileId = chipByField[f.key],
+            selection = target?.selectedText()?.takeIf { it.isNotEmpty() },
             recordHistory = r.recordHistory,
         )
         scope.launch {
@@ -252,6 +302,12 @@ class KeyboardController(
                 val f = field
                 // 처리 중 키보드가 내려갔거나 다른 칸·연결로 바뀌었으면 넣지 않는다(D-75 「녹음 흐름」, D-11 과 같은 생각).
                 val same = !r.wentDown && t != null && f != null && f.key == r.field && t == r.target
+                val draft = result.preview
+                if (draft != null) {
+                    // 미리보기: 같은 칸이면 띠를 연다. 띠를 띄울 칸이 없으면 바로 넣을 때와 같이 넣지 않고 FAILED.
+                    if (same) return openStrip(r, result, draft, t)
+                    draft.close()
+                }
                 if (same && insert(t, text, result.pressEnter, f.enterAction)) {
                     report(result.utteranceId, InsertResult.INSERTED)
                     end(r, null)
@@ -265,6 +321,18 @@ class KeyboardController(
             DictationStatus.FAILED -> end(r, Notice.sttFailed(result.sttFailure))
             DictationStatus.CANCELLED -> end(r, null)
         }
+    }
+
+    private fun openStrip(r: Run, result: DictationResult, draft: PreviewDraft, t: InputTarget) {
+        strip = Strip(result.utteranceId, draft, r.field, t, result.pressEnter, openedAt = now())
+        end(r, null)
+    }
+
+    /** 띠를 연 채 넣지 못하게 됐다(키보드가 내려감, 다른 칸·연결). 띠에서 오간 결과를 「입력하지 못한 받아쓰기」로 든다. */
+    private fun failStrip(s: Strip) {
+        strip = null
+        pending = PendingInsert(s.utteranceId, s.draft.text(), s.field, s.pressEnter, shown = false)
+        reportPreview(s, PreviewResult.FAILED)
     }
 
     private fun cancelRun(r: Run) {
@@ -283,11 +351,15 @@ class KeyboardController(
     }
 
     /**
-     * 띄어쓰기(host 규칙) → `commitText` → `press_enter`. 붙인 공백은 입력에만 쓴다(기록의 최종 글은 Rust 가 이미 썼다).
-     * 선택 텍스트를 지우지 않게 커서를 옮기는 일은 작업 C 몫이다.
+     * 선택을 끝으로 접기 → 띄어쓰기(host 규칙) → `commitText` → `press_enter`. 붙인 공백은 입력에만 쓴다(기록의 최종 글은
+     * Rust 가 이미 썼다). 선택을 접지 못하면 넣지 않는다 — `commitText` 가 사람이 고른 글을 지운다(D-75 「입력」).
      */
     private fun insert(t: InputTarget, text: DictatedText, pressEnter: Boolean, enter: EnterAction): Boolean {
         val talkloft = core() ?: return false
+        if (!t.collapseSelection()) {
+            log("selection not collapsed; not inserted")
+            return false
+        }
         val before = t.textBeforeCursor(1)
         val space = talkloft.needsLeadingSpace(before, text)
         val body = text.expose()
@@ -310,6 +382,25 @@ class KeyboardController(
                 talkloft.reportInsert(id, result)
             } catch (e: TalkloftException) {
                 log("insert not reported: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /** 띠를 닫은 결과를 알리고 띠를 닫는다(핸들은 알린 뒤에 놓는다). */
+    private fun reportPreview(s: Strip, result: PreviewResult) {
+        val talkloft = core()
+        if (talkloft == null) {
+            s.draft.close()
+            return
+        }
+        val ms = now() - s.openedAt
+        scope.launch {
+            try {
+                talkloft.reportPreview(s.utteranceId, s.draft, result, ms)
+            } catch (e: TalkloftException) {
+                log("preview not reported: ${e.javaClass.simpleName}")
+            } finally {
+                s.draft.close()
             }
         }
     }
@@ -353,6 +444,7 @@ class KeyboardController(
             },
             profiles = profiles.filter { it.enabled }.map { ProfileItem(it.id, it.name) },
             pending = if (p != null && f != null) PendingLine(sameField = p.field == f.key) else null,
+            preview = strip?.let { PreviewUi(it.draft.segments()) },
         )
     }
 
@@ -400,6 +492,16 @@ class KeyboardController(
         /** 처리 중에 키보드가 내려간 적이 있다. */
         var wentDown = false
     }
+
+    /** 열린 띠 하나. */
+    private class Strip(
+        val utteranceId: String,
+        val draft: PreviewDraft,
+        val field: FieldKey,
+        val target: InputTarget,
+        val pressEnter: Boolean,
+        val openedAt: Long,
+    )
 
     private class PendingInsert(
         val utteranceId: String,
@@ -469,6 +571,9 @@ data class ProfileItem(val id: String, val name: String)
 
 data class PendingLine(val sameField: Boolean)
 
+/** 미리보기 띠에 그릴 조각들. 조각의 글은 [PreviewSegment] 안의 `DictatedText` 라 `toString` 에 내용이 없다. */
+data class PreviewUi(val segments: List<PreviewSegment>)
+
 data class KeyboardUi(
     val phase: Phase = Phase.IDLE,
     val recordingSince: Long? = null,
@@ -481,4 +586,6 @@ data class KeyboardUi(
     val profile: ChipUi? = null,
     val profiles: List<ProfileItem> = emptyList(),
     val pending: PendingLine? = null,
+    /** 있으면 마이크 자리에 미리보기 띠를 그린다. */
+    val preview: PreviewUi? = null,
 )

@@ -26,6 +26,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::error::TalkloftError;
+use crate::preview::PreviewDraft;
 use crate::sensitive::SensitiveText;
 
 /// 받아쓰기를 시작할 때 Kotlin 이 주는 것. 모두 선택 칸이다.
@@ -148,6 +149,10 @@ pub struct DictationOutcome {
     pub stt_failure: Option<String>,
     /// 기록 DB 에 남겼다(`record_history` 가 거짓이거나 쓰지 못했으면 거짓).
     pub recorded: bool,
+    /// 있으면 바로 넣지 않고 미리보기 띠를 연다(D-75 사용자 결정 3). `insert_mode` 가 `Preview` 면 늘,
+    /// `PreviewOnChange` 면 말투가 바뀌었거나 정리가 폴백했을 때만 있다(데스크톱과 같은 판정). 띠를 닫으면
+    /// `report_insert` 대신 `report_preview` 로 알린다.
+    pub preview: Option<Arc<PreviewDraft>>,
 }
 
 /// 받아쓰기 한 번. `TalkloftCore.start_dictation` 이 만든다.
@@ -510,10 +515,25 @@ async fn process(
         Outcome::Failed => (DictationStatus::Failed, UtteranceStatus::Failed, None),
         Outcome::Cancelled => (DictationStatus::Cancelled, UtteranceStatus::Cancelled, None),
     };
-    if status == DictationStatus::Insert {
-        // 입력은 Kotlin 이 결과를 받자마자 한다(미리보기 띠는 D-75 작업 B). 그래서 결과를 낸 지금을 입력 시각으로 본다.
-        trace.output_mode = Some(OutputMode::Auto);
+    let mut preview = None;
+    if let Some(text) = &text {
+        // 바로 넣으면 Kotlin 이 결과를 받자마자 넣고, 미리보기면 띠가 뜬다. 어느 쪽이든 결과를 낸 지금을 입력(또는 띠가
+        // 뜬) 시각으로 본다 — 데스크톱 미리보기의 `latency_ms` 도 패널이 뜰 때까지다(storage.md). 띠를 연 뒤의 시간은
+        // `report_preview` 의 `preview_ms` 다.
+        let mode = talkloft_core::preview::output_mode(
+            profile.map(|p| p.output.mode).unwrap_or_default(),
+            false,
+            &trace,
+        );
+        trace.output_mode = Some(mode);
         trace.latency_ms = Some(millis(released_at.elapsed()));
+        if mode == OutputMode::Preview {
+            let input = trace
+                .replaced
+                .as_ref()
+                .map_or_else(|| text.expose_ref().to_owned(), |r| r.text.expose().clone());
+            preview = Some(Arc::new(PreviewDraft::build(text.expose_ref(), &input)));
+        }
     }
     let id = trace.id();
     let row = trace.to_new_utterance(host.device_id(), recorded_status);
@@ -560,6 +580,7 @@ async fn process(
         llm_skipped_reason: row.fields.llm_skipped_reason,
         stt_failure,
         recorded,
+        preview,
     }
 }
 

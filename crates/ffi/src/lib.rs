@@ -8,6 +8,7 @@
 //! - [`TalkloftError`]: 갈래와 `code` 만 싣는 오류.
 //! - [`DictationSession`](`TalkloftCore::start_dictation`): 받아쓰기 한 번. PCM 을 밀어 넣고(`feed`) 결과 하나를 받는다.
 //!   진행은 콜백 [`SessionListener`] 로 온다.
+//! - [`PreviewDraft`]: 미리보기 띠(D-75)의 조각과 조각별 원문 되돌리기. 닫으면 `TalkloftCore::report_preview`.
 //!
 //! 동기화 겉면(작업 D)은 이 위에 얹는다.
 
@@ -17,6 +18,7 @@ mod callbacks;
 mod core;
 mod error;
 mod logging;
+mod preview;
 mod sensitive;
 mod session;
 mod views;
@@ -30,6 +32,7 @@ pub use callbacks::{HostInfo, LogLevel, LogSink, LogSinkError, SecretStore, Secr
 pub use core::{TalkloftCore, ffi_version, open_core};
 pub use error::TalkloftError;
 pub use logging::install_log_sink;
+pub use preview::{PreviewDraft, PreviewResult, PreviewSegment};
 pub use sensitive::SensitiveText;
 pub use session::{
     DictationOutcome, DictationSession, DictationStart, DictationStatus, InsertMode, InsertResult,

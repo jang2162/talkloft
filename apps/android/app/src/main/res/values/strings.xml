@@ -54,4 +54,9 @@
     <string name="kb_pending_insert">Insert</string>
     <string name="kb_pending_history">See history</string>
     <string name="kb_pending_dismiss">Close</string>
+    <string name="kb_preview_insert">Insert</string>
+    <string name="kb_preview_discard">Discard</string>
+    <string name="kb_preview_original">Original</string>
+    <string name="kb_preview_changed">Changed</string>
+    <string name="kb_preview_toggle">Switch between the cleaned sentence and what you said</string>
 </resources>

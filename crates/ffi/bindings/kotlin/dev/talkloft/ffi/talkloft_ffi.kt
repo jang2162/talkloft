@@ -898,6 +898,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_report_insert(
     ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_report_preview(
+    ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_set_api_key(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_set_default_profile(
@@ -914,6 +916,14 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_stt_disclosure(
     ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_previewdraft_edit_count(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_previewdraft_segments(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_previewdraft_text(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_previewdraft_toggle(
+    ): Int
     external fun uniffi_talkloft_ffi_checksum_method_sensitivetext_char_len(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_sensitivetext_expose(
@@ -927,6 +937,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_talkloft_ffi_checksum_method_dictationsession_finish(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_dictationsession_utterance_id(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_constructor_previewdraft_new(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_constructor_sensitivetext_new(
     ): Int
@@ -1009,6 +1021,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_report_insert(`ptr`: Long,`utteranceId`: RustBuffer.ByValue,`result`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_report_preview(`ptr`: Long,`utteranceId`: RustBuffer.ByValue,`draft`: Long,`result`: RustBuffer.ByValue,`previewMs`: Long,
+    ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_set_api_key(`ptr`: Long,`name`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_set_default_profile(`ptr`: Long,`id`: RustBuffer.ByValue,
@@ -1025,6 +1039,20 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_stt_disclosure(`ptr`: Long,`profileId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_talkloft_ffi_fn_clone_previewdraft(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_free_previewdraft(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_talkloft_ffi_fn_constructor_previewdraft_new(`output`: Long,`input`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_previewdraft_edit_count(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_talkloft_ffi_fn_method_previewdraft_segments(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_talkloft_ffi_fn_method_previewdraft_text(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_previewdraft_toggle(`ptr`: Long,`index`: Int,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_talkloft_ffi_fn_clone_sensitivetext(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_talkloft_ffi_fn_free_sensitivetext(`handle`: Long,uniffi_out_err: Pointer, 
@@ -1244,6 +1272,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_report_insert() and 0xFFFF) != 43782) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_report_preview() and 0xFFFF) != 23229) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_set_api_key() and 0xFFFF) != 41587) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1268,6 +1299,18 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_stt_disclosure() and 0xFFFF) != 18170) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_previewdraft_edit_count() and 0xFFFF) != 28975) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_previewdraft_segments() and 0xFFFF) != 6287) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_previewdraft_text() and 0xFFFF) != 54978) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_previewdraft_toggle() and 0xFFFF) != 64710) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_talkloft_ffi_checksum_method_sensitivetext_char_len() and 0xFFFF) != 46842) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1287,6 +1330,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_dictationsession_utterance_id() and 0xFFFF) != 27386) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_constructor_previewdraft_new() and 0xFFFF) != 42078) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_constructor_sensitivetext_new() and 0xFFFF) != 36329) {
@@ -1544,6 +1590,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterULong: FfiConverter<ULong, Long> {
+    override fun lift(value: Long): ULong {
+        return value.toULong()
+    }
+
+    override fun read(buf: ByteBuffer): ULong {
+        return lift(buf.getLong())
+    }
+
+    override fun lower(value: ULong): Long {
+        return value.toLong()
+    }
+
+    override fun allocationSize(value: ULong) = 8UL
+
+    override fun write(value: ULong, buf: ByteBuffer) {
+        buf.putLong(value.toLong())
     }
 }
 
@@ -2179,6 +2248,355 @@ public object FfiConverterTypeDictationSession: FfiConverter<DictationSession, L
 
 
 /**
+ * 띠에서 다루는 결과 하나(core `PreviewDraft`). 조작은 조각 오가기뿐이다.
+ */
+public interface PreviewDraftInterface {
+    
+    /**
+     * 되돌린 조각 수(`utterance.preview_edit_count`).
+     */
+    fun `editCount`(): kotlin.UInt
+    
+    fun `segments`(): List<PreviewSegment>
+    
+    /**
+     * 넣을 글: 조각을 처음 사이 공백으로 잇는다.
+     */
+    fun `text`(): SensitiveText
+    
+    /**
+     * 조각 `index` 를 정리본 ↔ 원문으로 바꾼다. 바뀌었으면 `true` — 없는 조각이거나 되돌릴 수 없는 조각이면 `false`.
+     */
+    fun `toggle`(`index`: kotlin.UInt): kotlin.Boolean
+    
+    companion object
+}
+
+/**
+ * 띠에서 다루는 결과 하나(core `PreviewDraft`). 조작은 조각 오가기뿐이다.
+ */
+open class PreviewDraft: Disposable, AutoCloseable, PreviewDraftInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+    /**
+     * `output`(정리된 글)을 조각으로 나누고 `input`(LLM 입력, 사전 치환 후 원문)에 맞춘다. 받아쓰기 결과의 띠는
+     * 세션이 만들어 준다(`DictationOutcome.preview`). 이 생성자는 세션 밖(시험의 계약 표 등)에서 쓴다.
+     */
+    constructor(`output`: SensitiveText, `input`: SensitiveText) :
+        this(UniffiWithHandle, 
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_talkloft_ffi_fn_constructor_previewdraft_new(
+    
+        
+        FfiConverterTypeSensitiveText.lower(`output`),
+        FfiConverterTypeSensitiveText.lower(`input`),_status)
+}
+    )
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+    /**
+     * @suppress
+     */
+    @Volatile
+    public var reachabilityFenceWorkaround: Boolean = false
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_talkloft_ffi_fn_free_previewdraft(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_talkloft_ffi_fn_clone_previewdraft(handle, status).also {
+                // We want to ensure this object isn't finalized while `handle` is "in-flight" to the Rust side of things. 
+                // However, the `java_8_compatible` flag is set, so we can't use `reachabilityFence`.
+                // Mutate a volatile variable instead, which achieves the same thing at the cost of some performance
+                reachabilityFenceWorkaround = !reachabilityFenceWorkaround
+            }
+        }
+    }
+
+    
+    /**
+     * 되돌린 조각 수(`utterance.preview_edit_count`).
+     */override fun `editCount`(): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_talkloft_ffi_fn_method_previewdraft_edit_count(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `segments`(): List<PreviewSegment> {
+            return FfiConverterSequenceTypePreviewSegment.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_talkloft_ffi_fn_method_previewdraft_segments(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * 넣을 글: 조각을 처음 사이 공백으로 잇는다.
+     */override fun `text`(): SensitiveText {
+            return FfiConverterTypeSensitiveText.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_talkloft_ffi_fn_method_previewdraft_text(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * 조각 `index` 를 정리본 ↔ 원문으로 바꾼다. 바뀌었으면 `true` — 없는 조각이거나 되돌릴 수 없는 조각이면 `false`.
+     */override fun `toggle`(`index`: kotlin.UInt): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_talkloft_ffi_fn_method_previewdraft_toggle(
+        it,
+        
+        FfiConverterUInt.lower(`index`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePreviewDraft: FfiConverter<PreviewDraft, Long> {
+    override fun lower(value: PreviewDraft): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): PreviewDraft {
+        return PreviewDraft(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): PreviewDraft {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: PreviewDraft) = 8UL
+
+    override fun write(value: PreviewDraft, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
  * 내용 하나. Kotlin 은 입력하는 자리(`commitText`)와 화면에 보이는 자리에서만 `expose()` 를 부른다. 로그에는
  * `charLen()` 만 남긴다.
  */
@@ -2583,6 +3001,17 @@ public interface TalkloftCoreInterface {
      * `utterance_id` 가 ULID 가 아니면 `Internal { code: "utterance_id" }`.
      */
     suspend fun `reportInsert`(`utteranceId`: kotlin.String, `result`: InsertResult): kotlin.Boolean
+    
+    /**
+     * 미리보기 띠(D-75 사용자 결정 3)를 닫은 결과를 기록에 알린다. 결과에 띠(`DictationOutcome.preview`)가 있던 발화는
+     * `report_insert` 대신 이것을 부른다. 처리 끝의 `insert_unconfirmed` 를 `Inserted` 면 `inserted`, `Failed` 면
+     * `insert_failed`(D-78), `Discarded` 면 `cancelled`(결과 글은 남는다, D-52)로 바꾸고, `preview_ms`(띠를 연 뒤 닫기까지)와
+     * `preview_edit_count`(되돌린 조각 수)를 쓴다. 조각을 되돌렸으면 수정 로그(`preview_edit`)를 남긴다. 바꾼 행이
+     * 있었으면 `true` — 기록하지 않은 발화(`record_history: false`, 수정 로그도 없다)와 이미 알린 발화는 `false` 다.
+     * `Failed` 뒤 「입력하지 못한 받아쓰기 · 넣기」로 넣으면 `report_insert(Inserted)` 다. `utterance_id` 가 ULID 가
+     * 아니면 `Internal { code: "utterance_id" }`.
+     */
+    suspend fun `reportPreview`(`utteranceId`: kotlin.String, `draft`: PreviewDraft, `result`: PreviewResult, `previewMs`: kotlin.ULong): kotlin.Boolean
     
     /**
      * `keychain:<name>` 의 값을 `SecretStore` 에 쓰고 구성을 다시 만든다(새 키로 제공자를 만든다). 앞뒤 공백은 뗀다.
@@ -3107,6 +3536,40 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
 
     
     /**
+     * 미리보기 띠(D-75 사용자 결정 3)를 닫은 결과를 기록에 알린다. 결과에 띠(`DictationOutcome.preview`)가 있던 발화는
+     * `report_insert` 대신 이것을 부른다. 처리 끝의 `insert_unconfirmed` 를 `Inserted` 면 `inserted`, `Failed` 면
+     * `insert_failed`(D-78), `Discarded` 면 `cancelled`(결과 글은 남는다, D-52)로 바꾸고, `preview_ms`(띠를 연 뒤 닫기까지)와
+     * `preview_edit_count`(되돌린 조각 수)를 쓴다. 조각을 되돌렸으면 수정 로그(`preview_edit`)를 남긴다. 바꾼 행이
+     * 있었으면 `true` — 기록하지 않은 발화(`record_history: false`, 수정 로그도 없다)와 이미 알린 발화는 `false` 다.
+     * `Failed` 뒤 「입력하지 못한 받아쓰기 · 넣기」로 넣으면 `report_insert(Inserted)` 다. `utterance_id` 가 ULID 가
+     * 아니면 `Internal { code: "utterance_id" }`.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `reportPreview`(`utteranceId`: kotlin.String, `draft`: PreviewDraft, `result`: PreviewResult, `previewMs`: kotlin.ULong) : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_report_preview(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`utteranceId`),
+        FfiConverterTypePreviewDraft.lower(`draft`),
+        FfiConverterTypePreviewResult.lower(`result`),
+        FfiConverterULong.lower(`previewMs`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * `keychain:<name>` 의 값을 `SecretStore` 에 쓰고 구성을 다시 만든다(새 키로 제공자를 만든다). 앞뒤 공백은 뗀다.
      * 값은 받자마자 `SecretString` 으로 감싸고 어디에도 남기지 않는다.
      */
@@ -3563,6 +4026,13 @@ data class DictationOutcome (
      * 기록 DB 에 남겼다(`record_history` 가 거짓이거나 쓰지 못했으면 거짓).
      */
     var `recorded`: kotlin.Boolean
+    , 
+    /**
+     * 있으면 바로 넣지 않고 미리보기 띠를 연다(D-75 사용자 결정 3). `insert_mode` 가 `Preview` 면 늘,
+     * `PreviewOnChange` 면 말투가 바뀌었거나 정리가 폴백했을 때만 있다(데스크톱과 같은 판정). 띠를 닫으면
+     * `report_insert` 대신 `report_preview` 로 알린다.
+     */
+    var `preview`: PreviewDraft?
     
 ): Disposable{
     
@@ -3584,7 +4054,8 @@ data class DictationOutcome (
         this.`llmProvider`,
         this.`llmSkippedReason`,
         this.`sttFailure`,
-        this.`recorded`
+        this.`recorded`,
+        this.`preview`
     )
     }
     
@@ -3608,6 +4079,7 @@ public object FfiConverterTypeDictationOutcome: FfiConverterRustBuffer<Dictation
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalTypePreviewDraft.read(buf),
         )
     }
 
@@ -3622,7 +4094,8 @@ public object FfiConverterTypeDictationOutcome: FfiConverterRustBuffer<Dictation
             FfiConverterOptionalString.allocationSize(value.`llmProvider`) +
             FfiConverterOptionalString.allocationSize(value.`llmSkippedReason`) +
             FfiConverterOptionalString.allocationSize(value.`sttFailure`) +
-            FfiConverterBoolean.allocationSize(value.`recorded`)
+            FfiConverterBoolean.allocationSize(value.`recorded`) +
+            FfiConverterOptionalTypePreviewDraft.allocationSize(value.`preview`)
     )
 
     override fun write(value: DictationOutcome, buf: ByteBuffer) {
@@ -3637,6 +4110,7 @@ public object FfiConverterTypeDictationOutcome: FfiConverterRustBuffer<Dictation
             FfiConverterOptionalString.write(value.`llmSkippedReason`, buf)
             FfiConverterOptionalString.write(value.`sttFailure`, buf)
             FfiConverterBoolean.write(value.`recorded`, buf)
+            FfiConverterOptionalTypePreviewDraft.write(value.`preview`, buf)
     }
 }
 
@@ -3751,6 +4225,89 @@ public object FfiConverterTypeDictionaryView: FfiConverterRustBuffer<DictionaryV
     override fun write(value: DictionaryView, buf: ByteBuffer) {
             FfiConverterSequenceString.write(value.`terms`, buf)
             FfiConverterSequenceTypeReplacementView.write(value.`replacements`, buf)
+    }
+}
+
+
+
+/**
+ * 띠에 보이는 조각 하나. 글은 `SensitiveText` 로만 건넌다.
+ */
+data class PreviewSegment (
+    /**
+     * 지금 보이는 글(정리본, 또는 되돌렸으면 원문).
+     */
+    var `text`: SensitiveText
+    , 
+    /**
+     * 이 조각에 맞춘 LLM 입력(사전 치환 후 원문) 부분. LLM 이 새로 쓴 조각이면 빌 수 있다.
+     */
+    var `original`: SensitiveText
+    , 
+    /**
+     * 원문으로 되돌린 상태다.
+     */
+    var `reverted`: kotlin.Boolean
+    , 
+    /**
+     * 되돌릴 수 있다: 원문이 있고 정리본과 다르다. 아니면 눌러도 바뀌지 않는다(지우기는 띠에 없다).
+     */
+    var `revertible`: kotlin.Boolean
+    , 
+    /**
+     * LLM 이 크게 바꾼 조각(말투·종결 어미·단어 차이, core `SegmentMarks`).
+     */
+    var `marked`: kotlin.Boolean
+    
+): Disposable{
+    
+
+    
+
+    
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+        
+    Disposable.destroy(
+        this.`text`,
+        this.`original`,
+        this.`reverted`,
+        this.`revertible`,
+        this.`marked`
+    )
+    }
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePreviewSegment: FfiConverterRustBuffer<PreviewSegment> {
+    override fun read(buf: ByteBuffer): PreviewSegment {
+        return PreviewSegment(
+            FfiConverterTypeSensitiveText.read(buf),
+            FfiConverterTypeSensitiveText.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PreviewSegment) = (
+            FfiConverterTypeSensitiveText.allocationSize(value.`text`) +
+            FfiConverterTypeSensitiveText.allocationSize(value.`original`) +
+            FfiConverterBoolean.allocationSize(value.`reverted`) +
+            FfiConverterBoolean.allocationSize(value.`revertible`) +
+            FfiConverterBoolean.allocationSize(value.`marked`)
+    )
+
+    override fun write(value: PreviewSegment, buf: ByteBuffer) {
+            FfiConverterTypeSensitiveText.write(value.`text`, buf)
+            FfiConverterTypeSensitiveText.write(value.`original`, buf)
+            FfiConverterBoolean.write(value.`reverted`, buf)
+            FfiConverterBoolean.write(value.`revertible`, buf)
+            FfiConverterBoolean.write(value.`marked`, buf)
     }
 }
 
@@ -4465,6 +5022,55 @@ public object FfiConverterTypeLogSinkError : FfiConverterRustBuffer<LogSinkExcep
     }
 
 }
+
+
+
+/**
+ * 띠를 닫은 결과.
+ */
+
+enum class PreviewResult {
+    
+    /**
+     * 「넣기」로 `commitText` 가 됐다 → `inserted`.
+     */
+    INSERTED,
+    /**
+     * 넣지 못했다: 「넣기」의 `commitText` 가 거짓이었거나, 띠가 열린 채 키보드가 내려갔거나 칸·연결이 바뀌었다
+     * (D-75 작업 B 와 같은 규칙, 자동으로 넣지 않는다) → `insert_failed`(D-78). 「입력하지 못한 받아쓰기 · 넣기」로
+     * 나중에 넣으면 `report_insert(Inserted)` 다.
+     */
+    FAILED,
+    /**
+     * 「버리기」 → `cancelled`. 데스크톱 미리보기의 `Esc` 처럼 결과(`final_text`)는 기록에 남는다(D-52).
+     */
+    DISCARDED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePreviewResult: FfiConverterRustBuffer<PreviewResult> {
+    override fun read(buf: ByteBuffer) = try {
+        PreviewResult.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: PreviewResult) = 4UL
+
+    override fun write(value: PreviewResult, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
 
 
 
@@ -5660,6 +6266,38 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypePreviewDraft: FfiConverterRustBuffer<PreviewDraft?> {
+    override fun read(buf: ByteBuffer): PreviewDraft? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypePreviewDraft.read(buf)
+    }
+
+    override fun allocationSize(value: PreviewDraft?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypePreviewDraft.allocationSize(value)
+        }
+    }
+
+    override fun write(value: PreviewDraft?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypePreviewDraft.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeSensitiveText: FfiConverterRustBuffer<SensitiveText?> {
     override fun read(buf: ByteBuffer): SensitiveText? {
         if (buf.get().toInt() == 0) {
@@ -5802,6 +6440,34 @@ public object FfiConverterSequenceTypeApiKeyView: FfiConverterRustBuffer<List<Ap
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeApiKeyView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypePreviewSegment: FfiConverterRustBuffer<List<PreviewSegment>> {
+    override fun read(buf: ByteBuffer): List<PreviewSegment> {
+        val len = buf.getInt()
+        return List<PreviewSegment>(len) {
+            FfiConverterTypePreviewSegment.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PreviewSegment>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePreviewSegment.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PreviewSegment>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePreviewSegment.write(it, buf)
         }
     }
 }

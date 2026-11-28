@@ -7,6 +7,7 @@ import dev.talkloft.ffi.DictationStatus
 import dev.talkloft.ffi.DictionaryView
 import dev.talkloft.ffi.InsertMode
 import dev.talkloft.ffi.InsertResult
+import dev.talkloft.ffi.PreviewResult
 import dev.talkloft.ffi.ProfileChoiceSource
 import dev.talkloft.ffi.ProfileChoiceView
 import dev.talkloft.ffi.SessionState
@@ -88,12 +89,21 @@ class FakeTalkloft(
     var vadModel: String? = null
         private set
 
+    /** 마지막으로 결과에 실은 띠(시험이 닫혔는지 본다). */
+    var lastPreview: FakePreviewDraft? = null
+        private set
+
     private var dictating = false
     private var nextUtterance = 0L
     private val utterances = mutableMapOf<String, String>()
 
+    private val previews = mutableMapOf<String, FakePreviewRecord>()
+
     /** 기록 상태(storage.md `utterance.status`): `insert_unconfirmed`·`inserted`·`insert_failed`·`empty`·`cancelled`. */
     fun utteranceStatus(id: String): String? = utterances[id]
+
+    /** `reportPreview` 가 기록에 쓴 것(미리보기 열과 수정 로그). */
+    fun previewRecord(id: String): FakePreviewRecord? = previews[id]
 
     fun setting(keyPath: String): SettingValue? = settings[keyPath]
     fun hasApiKey(name: String): Boolean = name in keys
@@ -241,6 +251,35 @@ class FakeTalkloft(
     override fun needsLeadingSpace(beforeCursor: String?, text: DictatedText): Boolean =
         leadingSpace(beforeCursor, text.expose())
 
+    // ffi preview.rs `report`: insert_unconfirmed 만 INSERTED → inserted, FAILED → insert_failed, DISCARDED → cancelled.
+    // 바꿨고 되돌린 조각이 있으면 수정 로그. 그 밖(없는 발화, 이미 알린 발화, 기록하지 않은 발화)은 false.
+    override suspend fun reportPreview(
+        utteranceId: String,
+        draft: PreviewDraft,
+        result: PreviewResult,
+        previewMs: Long,
+    ): Boolean {
+        if (!ULID.matches(utteranceId)) throw TalkloftException.Internal("utterance_id")
+        if (utterances[utteranceId] != "insert_unconfirmed") return false
+        utterances[utteranceId] = when (result) {
+            PreviewResult.INSERTED -> "inserted"
+            PreviewResult.FAILED -> "insert_failed"
+            PreviewResult.DISCARDED -> "cancelled"
+        }
+        val edits = draft.editCount()
+        previews[utteranceId] = FakePreviewRecord(previewMs, edits, draft.text().expose().takeIf { edits > 0 })
+        return true
+    }
+
+    // core preview.rs `segments` 의 줄인 사본: 문장 끝(. ! ? 와 전각) 뒤 공백에서 나누고, 원문도 같이 나눠 조각 수가 같으면
+    // 짝짓는다(다르면 원문 전체를 첫 조각에). 실제의 맞추기(LCS)는 흉내 내지 않는다 — 계약 표는 둘이 같게 나누는 글만 쓴다.
+    override fun previewDraft(output: DictatedText, input: DictatedText): PreviewDraft {
+        val out = sentences(output.expose())
+        val inp = sentences(input.expose())
+        val originals = if (inp.size == out.size) inp else out.indices.map { if (it == 0) input.expose().trim() else "" }
+        return FakePreviewDraft(out.zip(originals))
+    }
+
     override fun close() {
         closed = true
     }
@@ -289,6 +328,7 @@ class FakeTalkloft(
                 pressEnter = scripted.pressEnter,
                 sttFailure = scripted.sttFailure,
                 recorded = request.recordHistory,
+                preview = scripted.preview?.let(::FakePreviewDraft)?.also { lastPreview = it },
             ).also { record(if (scripted.status == DictationStatus.INSERT) "insert_unconfirmed" else "failed") }
         }
 
@@ -346,6 +386,10 @@ class FakeTalkloft(
 
     companion object {
         private val ULID = Regex("^[0-7][0-9A-HJKMNP-TV-Z]{25}$")
+        private val SENTENCE_END = Regex("(?<=[.!?。！？])\\s+")
+
+        private fun sentences(text: String): List<String> =
+            text.trim().split(SENTENCE_END).filter { it.isNotBlank() }
 
         /**
          * host dictation.rs `needs_leading_space` 의 사본(FakeContractTest 가 실제와 맞댄다): 커서 앞 글자가 글자·숫자이고
@@ -389,7 +433,57 @@ class FakeResult(
     val insertMode: InsertMode = InsertMode.AUTO,
     val pressEnter: Boolean = false,
     val sttFailure: String? = null,
+    /** 두면 결과가 미리보기 띠를 연다(Rust 가 `output.mode` 로 정한 것의 대본): (정리본 조각, 원문) 목록. */
+    val preview: List<Pair<String, String>>? = null,
 )
+
+/** 가짜 파사드가 `reportPreview` 로 받은 것. `correctedText` 는 되돌린 조각이 있을 때만. */
+class FakePreviewRecord(val previewMs: Long, val editCount: Int, val correctedText: String?) {
+    override fun toString(): String = "FakePreviewRecord(previewMs=$previewMs, editCount=$editCount)"
+}
+
+/**
+ * 가짜 파사드의 [PreviewDraft]: (정리본, 원문) 조각을 공백 하나로 잇는다. 오가기 규칙은 ffi preview.rs 와 같다 — 원문이 있고
+ * 정리본과 다를 때만 오간다.
+ */
+class FakePreviewDraft(segments: List<Pair<String, String>>) : PreviewDraft {
+    private val initial = segments.map { it.first }
+    private val originals = segments.map { it.second }
+    private val reverted = BooleanArray(segments.size)
+
+    var closed = false
+        private set
+
+    override fun segments(): List<PreviewSegment> = initial.indices.map { i ->
+        PreviewSegment(
+            text = FakeDictatedText(current(i)),
+            original = FakeDictatedText(originals[i]),
+            reverted = reverted[i],
+            revertible = revertible(i),
+            marked = false,
+        )
+    }
+
+    override fun toggle(index: Int): Boolean {
+        if (index !in initial.indices || !revertible(index)) return false
+        reverted[index] = !reverted[index]
+        return true
+    }
+
+    override fun text(): DictatedText = FakeDictatedText(initial.indices.joinToString(" ") { current(it) })
+
+    override fun editCount(): Int = reverted.count { it }
+
+    override fun close() {
+        closed = true
+    }
+
+    override fun toString(): String = "PreviewDraft"
+
+    private fun current(i: Int) = if (reverted[i]) originals[i] else initial[i]
+
+    private fun revertible(i: Int) = originals[i].isNotEmpty() && originals[i] != initial[i]
+}
 
 /** 가짜 파사드의 [DictatedText]. */
 class FakeDictatedText(private val value: String) : DictatedText {

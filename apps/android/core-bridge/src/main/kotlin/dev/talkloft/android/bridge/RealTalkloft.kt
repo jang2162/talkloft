@@ -12,6 +12,8 @@ import dev.talkloft.ffi.StartupView
 import dev.talkloft.ffi.DictationSession
 import dev.talkloft.ffi.DictationStart
 import dev.talkloft.ffi.InsertResult
+import dev.talkloft.ffi.PreviewResult
+import dev.talkloft.ffi.PreviewDraft as FfiPreviewDraft
 import dev.talkloft.ffi.ProfileChoiceView
 import dev.talkloft.ffi.SensitiveText
 import dev.talkloft.ffi.SessionListener
@@ -73,9 +75,26 @@ class RealTalkloft internal constructor(private val core: TalkloftCore) : Talklo
     override suspend fun reportInsert(utteranceId: String, result: InsertResult): Boolean =
         core.reportInsert(utteranceId, result)
 
-    override fun needsLeadingSpace(beforeCursor: String?, text: DictatedText): Boolean = when (text) {
-        is RealDictatedText -> ffiNeedsLeadingSpace(beforeCursor, text.inner)
-        else -> SensitiveText(text.expose()).use { ffiNeedsLeadingSpace(beforeCursor, it) }
+    override fun needsLeadingSpace(beforeCursor: String?, text: DictatedText): Boolean =
+        withSensitive(text) { ffiNeedsLeadingSpace(beforeCursor, it) }
+
+    override suspend fun reportPreview(
+        utteranceId: String,
+        draft: PreviewDraft,
+        result: PreviewResult,
+        previewMs: Long,
+    ): Boolean {
+        require(draft is RealPreviewDraft) { "draft from another facade" }
+        return core.reportPreview(utteranceId, draft.inner, result, previewMs.coerceAtLeast(0).toULong())
+    }
+
+    override fun previewDraft(output: DictatedText, input: DictatedText): PreviewDraft =
+        withSensitive(output) { o -> withSensitive(input) { i -> RealPreviewDraft(FfiPreviewDraft(o, i)) } }
+
+    /** 실제 핸들이면 그대로, 아니면(가짜 글) 잠시 감싸 넘기고 닫는다. */
+    private inline fun <T> withSensitive(text: DictatedText, block: (SensitiveText) -> T): T = when (text) {
+        is RealDictatedText -> block(text.inner)
+        else -> SensitiveText(text.expose()).use(block)
     }
 
     override fun close() = core.close()
@@ -86,6 +105,23 @@ internal class RealDictatedText(val inner: SensitiveText) : DictatedText {
     override fun expose(): String = inner.expose()
     override fun charLen(): Int = inner.charLen().toInt()
     override fun toString(): String = "DictatedText(chars=${charLen()})"
+}
+
+/** 생성 바인딩의 `PreviewDraft` 를 감싼 것. 조각의 글은 [RealDictatedText] 로 건넌다. */
+internal class RealPreviewDraft(val inner: FfiPreviewDraft) : PreviewDraft {
+    override fun segments(): List<PreviewSegment> = inner.segments().map {
+        PreviewSegment(RealDictatedText(it.text), RealDictatedText(it.original), it.reverted, it.revertible, it.marked)
+    }
+
+    override fun toggle(index: Int): Boolean = index >= 0 && inner.toggle(index.toUInt())
+
+    override fun text(): DictatedText = RealDictatedText(inner.text())
+
+    override fun editCount(): Int = inner.editCount().toInt()
+
+    override fun close() = inner.close()
+
+    override fun toString(): String = "PreviewDraft"
 }
 
 /** ffi 콜백 → 파사드 콜백. 던진 예외는 ffi 가 버리지만(`SessionListenerError`), 여기서 먼저 삼켜 Rust 로 넘기지 않는다. */
@@ -119,6 +155,7 @@ private class RealDictation(private val session: DictationSession) : Dictation {
             pressEnter = o.pressEnter,
             sttFailure = o.sttFailure,
             recorded = o.recorded,
+            preview = o.preview?.let(::RealPreviewDraft),
         )
     }
 

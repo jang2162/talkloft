@@ -505,7 +505,9 @@ async fn status_reads_only_the_settings_db_and_flags_errors_that_need_attention(
     let status = a.host.sync().unwrap().status().unwrap();
     assert_eq!(status.pending, 0);
     assert!(status.last_synced_at.is_some());
-    assert_eq!(status.scopes.len(), 3);
+    assert_eq!(status.scopes.len(), 4);
+    let history = status.scopes.iter().find(|s| s.scope == "history").unwrap();
+    assert!(!history.enabled, "the history scope starts off");
     assert!(!status.needs_attention);
 
     // 오프라인은 이어져도 하루가 지나기 전에는 할 일이 아니다.
@@ -618,6 +620,103 @@ async fn disconnect_clears_the_sync_state_and_secrets_but_keeps_local_values() {
             .vocabulary
             .contains(&"Rust".to_owned())
     );
+}
+
+fn say(d: &Device, text: &str) -> talkloft_store::UtteranceId {
+    let id = talkloft_store::UtteranceId::new();
+    let mut fields =
+        talkloft_store::UtteranceFields::new(talkloft_store::UtteranceStatus::Inserted);
+    fields.final_text = Some(SensitiveText::new(text));
+    fields.selected_text = Some(SensitiveText::new("selected elsewhere"));
+    d.host
+        .store()
+        .lock()
+        .unwrap()
+        .insert_utterance(&talkloft_store::NewUtterance {
+            id,
+            device_id: d.host.device_id(),
+            fields,
+        })
+        .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn received_history_arrives_through_the_driver_once_both_turn_it_on() {
+    let (server, a, b) = two_devices();
+    let id = say(&a, "hello from a");
+    sync(&a, &server).await;
+    sync(&b, &server).await;
+    assert!(
+        b.host
+            .store()
+            .lock()
+            .unwrap()
+            .get_utterance(&id)
+            .unwrap()
+            .is_none()
+    );
+
+    for d in [&a, &b] {
+        d.host
+            .sync()
+            .unwrap()
+            .set_scope(Scope::History, true)
+            .unwrap();
+    }
+    assert!(a.host.sync().unwrap().has_pending());
+    assert_eq!(a.host.sync().unwrap().status().unwrap().pending, 2);
+    sync(&a, &server).await;
+    let got = sync(&b, &server).await;
+    assert!(got.changed_history());
+    assert!(!got.changed_settings(), "history rows are not settings");
+    let row = b
+        .host
+        .store()
+        .lock()
+        .unwrap()
+        .get_utterance(&id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.fields.final_text,
+        Some(SensitiveText::new("hello from a"))
+    );
+    assert_eq!(row.fields.selected_text, None);
+    assert_eq!(b.host.sync().unwrap().status().unwrap().pending, 0);
+}
+
+#[tokio::test]
+async fn a_history_scope_without_a_history_database_is_a_problem_not_a_silent_skip() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(SettingsStore::open(SettingsStore::path_in(dir.path())).unwrap());
+    let driver = SyncDriver::new(
+        dir.path(),
+        Platform::MacOs,
+        Secrets::new(Arc::new(MemorySecretStore::new()), |_| None::<OsString>),
+        DeviceId::from_ulid(7u128.into()),
+        "cli",
+    );
+    let mut store = driver.sync_store().unwrap();
+    talkloft_sync::connect(
+        &mut store,
+        "memory://",
+        ACCOUNT,
+        driver.device_id(),
+        UnixMillis::now(),
+    )
+    .unwrap();
+    let key = SyncKey::generate(&mut OsRandom).unwrap();
+    driver.save_sync_secrets(&key, "device-token").unwrap();
+    let server = MemoryServer::new();
+    driver.sync_now_with(&mut server.transport()).await.unwrap();
+    driver.set_scope(Scope::History, true).unwrap();
+    let error = driver
+        .sync_now_with(&mut server.transport())
+        .await
+        .unwrap_err();
+    assert_eq!(error, SyncProblem::HistoryUnavailable);
+    assert_eq!(error.kind(), "history_unavailable");
 }
 
 #[test]

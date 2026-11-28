@@ -53,6 +53,8 @@ pub enum SyncScope {
     Profiles,
     Dictionary,
     Prompts,
+    /// 받아쓰기 기록·수정 로그(D-71 작업 D). 처음에 꺼져 있다.
+    History,
 }
 
 impl SyncScope {
@@ -61,6 +63,7 @@ impl SyncScope {
             Scope::Profiles => Some(Self::Profiles),
             Scope::Dictionary => Some(Self::Dictionary),
             Scope::Prompts => Some(Self::Prompts),
+            Scope::History => Some(Self::History),
         }
     }
 
@@ -69,6 +72,7 @@ impl SyncScope {
             Self::Profiles => Scope::Profiles,
             Self::Dictionary => Scope::Dictionary,
             Self::Prompts => Scope::Prompts,
+            Self::History => Scope::History,
         }
     }
 }

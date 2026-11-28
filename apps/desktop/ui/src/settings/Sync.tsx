@@ -17,11 +17,11 @@ import {
   connectInputOk,
   connectOrigin,
   firstSyncLine,
-  heldText,
   MIN_PASSPHRASE_CHARS,
   overwrittenText,
   passphraseOk,
   scopeName,
+  scopeNote,
   statusSummary,
   stepAfterScopes,
 } from "./syncLogic";
@@ -224,13 +224,12 @@ function ScopeList({
   return (
     <Group title={title} hint={hint}>
       {view.scopes.map((scope) => {
-        const held = scope.held ? heldText(scope.held) : null;
         return (
           <Row
             key={scope.scope}
             label={scopeName(scope.scope)}
             hint={text.scopeHints[scope.scope]}
-            note={held ? { tone: "warn", text: held.text, details: held.details } : null}
+            note={scopeNote(scope)}
           >
             <Switch checked={scope.enabled} onChange={(next) => toggle(scope.scope, next)} label={scopeName(scope.scope)} />
           </Row>

@@ -532,8 +532,8 @@ fn fail_settings_writes_when(opened: &Opened, when: &str) {
     .unwrap();
 }
 
-/// 첫 쓰기(`pipeline.relays.<id>`)가 실패하면 넣은 토큰을 지운다. 두 번째 쓰기(`pipeline.relay`)가 실패하면 먼저 쓴
-/// 릴레이 칸도 걷는다 — 토큰 없는 릴레이가 남지 않는다.
+/// 설정 쓰기가 실패하면 넣은 토큰을 지운다. 연결은 `pipeline.relays.<id>` 와 `pipeline.relay` 를 한 번의 쓰기로 쓰므로(host
+/// `relay::connect`) 어느 칸이 걸려도 쓰기 전체가 버려진다 — 토큰 없는 릴레이가 남지 않는다. 두 조건은 그 두 칸이다.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_connect_leaves_neither_a_token_nor_a_relay_entry() {
     for (step, when) in [

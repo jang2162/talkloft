@@ -111,6 +111,8 @@ android.md 「릴리스 확인」의 띠·선택 두 줄에 적었다. 특히:
 
 - **남은 것(리뷰 지적, 고치지 않음):** `failStrip` 직후(띠가 열린 채 내려가 `reportPreview(FAILED)` 를 `launch` 한 직후) 같은 칸이 돌아와 곧바로 「넣기」를 누르면 `reportInsert(INSERTED)` 도 `launch` 로 나간다. 두 코루틴은 같은 `scope`(메인 스레드)에 띄운 순서대로 시작하지만, 둘 다 Rust 의 `spawn_blocking` 으로 넘어가므로 끝나는 순서는 보장되지 않는다. `INSERTED` 가 먼저 닿으면 `insert_unconfirmed → inserted` 가 되고, 뒤에 온 `FAILED` 의 `report_preview` 는 `false`(이미 알린 발화)라 최종 상태는 `inserted` 로 맞다. 다만 그때는 `preview_ms`·`preview_edit_count`·수정 로그가 남지 않는다. 사람이 그 사이에 누르기는 어렵다고 보고 순서를 묶지 않았다 — 묶으려면 컨트롤러가 발화마다 알림을 한 줄로 세워 보내야 한다.
 - **rebase:** main(`e35645c`, D-76 C 병합) 위로 옮겼다. 충돌은 없었고, 옮긴 뒤 바인딩 생성기를 다시 돌려 diff 가 없었다.
+- **구분력(리뷰 반영분, 커밋 뒤 되돌림, 복구는 `git checkout HEAD --`, 끝에 `git status` 깨끗):** 조각을 옛 `pointerInput` + `detectTapGestures` 로 되돌리면 `aRevertibleSegmentHasANamedClickActionAndKeepsItsText` 가 실패하고, 되돌릴 수 없는 조각에도 `clickable` 을 붙이면 `aSegmentThatCannotRevertHasNoClickAction` 이 실패한다. 낱말 목록은 위 표대로 사본으로 봤다. 그 사이 한 번, 사본 검사 뒤 낱말 목록을 커밋 전에 `git checkout HEAD --` 로 되돌려 수정이 지워졌다(계약이 경고한 사고) — 바로 다시 넣고 커밋했다.
+- **합친 트리의 검증(`e35645c` 위, 리뷰 반영 커밋까지):** `cargo fmt --all --check`·`cargo clippy --workspace --all-targets -- -D warnings` 통과, `check-ffi-sensitive.sh`·`check-forbidden-deps.sh` 통과, 바인딩 재생성 diff 없음. `cargo test --workspace --no-fail-fast`: `test result:` 줄 102개 합계 **통과 2348·실패 0·무시 59**(시험 줄 `ok` 2347, 병렬 출력 섞임 하나). Gradle `--rerun-tasks assembleDebug testDebugUnitTest lintDebug :lint-rules:test -Ptalkloft.hostFfiDir=target/debug` 성공: `:app` **51 통과**(새 `PreviewSegmentRowTest` 2), `:core-bridge` **36 가운데 1 건너뜀**·0 실패, `:lint-rules` **15 통과**, `TalkloftSensitiveLog` 지적 0. 띄운 것: Gradle 데몬, `cargo test` / 끈 것: `./gradlew --stop`.
 
 ## 지침 보고
 

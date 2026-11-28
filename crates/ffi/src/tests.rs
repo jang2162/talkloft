@@ -14,6 +14,8 @@ const CANARY: &str = "sk-ant-CANARY-ffi-7d21";
 #[derive(Default)]
 pub(crate) struct FakeSecrets {
     entries: Mutex<HashMap<String, String>>,
+    /// `set` 을 부른 이름(차례대로). 넣었다 지운 것도 남는다.
+    sets: Mutex<Vec<String>>,
     fail: bool,
 }
 
@@ -29,6 +31,7 @@ impl SecretStore for Arc<FakeSecrets> {
         if self.fail {
             return Err(locked());
         }
+        self.sets.lock().unwrap().push(name.clone());
         self.entries.lock().unwrap().insert(name, value);
         Ok(())
     }
@@ -45,6 +48,11 @@ impl FakeSecrets {
     /// 저장된 값(시험이 토큰이 어디에 있는지 본다).
     pub(crate) fn value(&self, name: &str) -> Option<String> {
         self.entries.lock().unwrap().get(name).cloned()
+    }
+
+    /// `set` 을 부른 이름(넣었다 지운 것 포함).
+    pub(crate) fn set_calls(&self) -> Vec<String> {
+        self.sets.lock().unwrap().clone()
     }
 
     pub(crate) fn names(&self) -> Vec<String> {

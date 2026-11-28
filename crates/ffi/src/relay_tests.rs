@@ -294,6 +294,8 @@ async fn bad_links_ids_and_addresses_are_refused_before_anything_is_written() {
         assert_eq!(error, expected, "{id} {link}");
         assert!(!format!("{error:?}").contains(TOKEN));
     }
+    // 거절한 연결은 토큰을 한 번도 보안 저장소에 넣지 않는다(넣었다 지운 것도 아니다).
+    assert!(opened.secrets.set_calls().is_empty());
     assert!(opened.secrets.names().is_empty());
     assert_eq!(stored_pipeline(&opened), json!({ "mode": "steps" }));
     // 사설망·루프백 http 는 받는다.

@@ -112,7 +112,7 @@ sequenceDiagram
     | `vad_failed` | 조각 나누기를 준비하지 못했다: `vad.backend: silero` 인데 `set_vad_model` 을 부르지 않았거나 그 파일을 열지 못했다 |
     | `busy` | 앞 받아쓰기가 아직 녹음·처리 중이다. 한 코어에 받아쓰기는 하나다(D-75 「받아쓰기를 이미 처리하는 중」). 녹음 중에 취소한 받아쓰기는 바로 놓는다 — 남은 일은 `cancelled` 기록뿐이라, 취소하고 곧 다시 누른 사람을 막지 않는다 |
 
-  원격 STT 체인은 host 의 `Assembly::remote_stt_chain` 이다(D-73 작업 E 의 `RemoteSttSource` 가 생기면 그 안으로 옮긴다). 칸은 원격 하나이고 이 기기로 폴백하지 않는다.
+  원격 STT 체인은 host 의 `RemoteSttSource`(D-73 작업 E, 세션은 `Assembly::remote_stt_chain` 으로 부른다)다. 경로 이름(`remote>local`)을 거치지 않고 방식과 원격 ID 로 바로 고른다 — Android 설정에는 `stt.default` 가 가리키는 이 기기 제공자가 없어 그 이름이 풀리지 않는다. 칸은 원격 하나이고 이 기기로 폴백하지 않는다.
 - **VAD 모델:** Silero 모델(`silero_vad_v4.onnx`, models.md 의 같은 파일·sha256)은 앱이 APK 자산에서 앱 전용 폴더로 풀고 `set_vad_model(path)` 로 한 번 알린다. 세션을 시작할 때마다 그 파일로 조각 나누기를 만든다. 경로를 `open_core` 인자로 받지 않은 것은 B 의 겉면(`openCore(dataDir, secretStore, hostInfo)`)을 그대로 두려는 것이다.
 - **`feed(pcm16le, sampleRate)`:** `AudioRecord` 의 PCM16 리틀 엔디언 모노를 `ByteArray` 로 넣는다(`List<Short>` 는 샘플마다 상자에 담겨 느리다). 비율은 첫 `feed` 의 값으로 고정되고, 16 kHz 가 아니면 `talkloft-audio` 의 `StreamResampler`(녹음기와 같은 Handy `FrameResampler`)가 바꾼다. 16 kHz 입력은 손대지 않는다 — 조각 나누기에 바로 넣은 것과 경계가 같아야 한다. 조각 나누기(VAD)를 그 호출 안에서 하므로 녹음 스레드에서 부르고 메인 스레드에서 부르지 않는다. 오디오는 메모리에만 있다(규칙 4). 거절은 `Internal { code }`: `pcm_odd_bytes`, `sample_rate`(8~192 kHz 밖), `sample_rate_changed`. `finish`·`cancel` 뒤에 온 PCM 은 버린다.
 - **`finish()`:** 녹음 끝 → 남은 조각 전사 → 사전 치환 → 정리(프로필 체인, 칸마다 출력 검사, 끝의 `raw`) → 기록. 데스크톱 녹음 세션과 같은 core 경로이고, 정리 체인 맨 앞 자체 서버의 준비 운전(D-54)과 그 기다림(D-60)도 같다. 결과 `DictationOutcome`:
@@ -161,10 +161,13 @@ Silero VAD 는 `ort` 2.0.0-rc.12 를 거쳐 ONNX Runtime 1.24.2 를 쓴다. 작�
 | `DictionaryView` | `terms`, `replacements`(`pattern`·`to`·`regex`·`particles`) |
 | `DeviceSettingsView` | `sttMode`(`local`·`remote_first`·`remote_only`), `sttRemote`, `sttLanguage`, `llmChain`, `uiLanguage` |
 | `ApiKeyView` | `name`, `source`(`KEYCHAIN`·`ENV`), `providers`, `state`(`PRESENT`·`MISSING`·`UNREADABLE`) |
+| `SttDisclosureView`(`sttDisclosure(profileId)`) | `provider`, `destination`(`ThisDevice`·`OwnServer`·`Cloud { vendor }`), `host`, `audio`, `vocabulary`, `selectionTerms`, `context`, `retention`(`NOT_STORED`·`VENDOR_POLICY`·`UNKNOWN`) |
 
 - 프로필 지시문(`llm.instructions`, 프롬프트 사용자 층)은 내용이라 읽기에 싣지 않는다. D-75 첫 판의 프로필 화면은 지시문을 고치지 않는다.
 - 키 상태 「읽지 못함」의 OS 사유는 Rust 로그에만 남긴다(`warn`). `env:` 참조는 Android 에서 늘 「없음」이다.
-- 전송 표시 `SttDisclosure`(D-73)는 D-73 작업 E 가 이 읽기 옆에 레코드로 더한다. 이 작업은 자리만 비워 둔다.
+- 키 상태를 고르는 규칙(LLM 제공자와 원격을 쓰는 경로가 가리키는 원격 STT 제공자, 참조별로 모음)은 host 의 `api_key_status` 하나이고 데스크톱 설정 창과 같다(D-73 작업 E). ffi 는 그 결과를 `ApiKeyView` 로 옮기기만 한다.
+- 전송 표시 `sttDisclosure(profileId)`(D-73)는 host 의 `SttDisclosure` 를 그대로 옮긴 것이다 — 판정(내 서버·클라우드, 보존)을 Kotlin 이 다시 하지 않는다(D-75 「네트워크 표시」). 그 프로필(없으면 기기 설정)의 방식이 원격을 쓰지 않거나 원격이 없으면 없다. 없는 프로필은 `Config { code: "no_profile" }`. 보안 저장소는 읽지 않는다.
+- 원격 연결 확인의 요청은 host 의 `SttCheckRequest` 가 만든다(데스크톱과 같은 요청, D-73). ffi 겉면에 내는 것은 D-75 작업 D(음성 인식 화면) 몫이다.
 
 ### 쓰기
 
@@ -286,7 +289,6 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 | 작업 | 더하는 것 |
 | --- | --- |
 | D | 동기화 겉면, `Sync` 갈래 |
-| D-73 E | 읽기 옆의 `SttDisclosure` 레코드 |
 | C 후속 | `RealFfiTest` 에 세션 겉면(파사드에 세션이 생기고 ffi 로 원격 STT 제공자를 만들 수 있게 된 뒤), APK 에 ONNX Runtime 고지(앱 안 「정보」 화면, D-75 작업 D. 원문은 `THIRD_PARTY_NOTICES.md` 「ONNX Runtime」) |
 | D-75 B | 세션 결과에 입력 방식(`output.mode`·`press_enter`)과 미리보기 띠, `match.android_package`·`exclude_apps.android_package`(지금은 칩·`default` 만 맞고 제외하지 않음), 띄어쓰기 판정 함수, Silero 모델을 APK 자산에서 풀어 `set_vad_model` |
 | D-74 | 통합 처리(`pipeline.mode: integrated`)면 세션이 조각을 나누지 않고 릴레이에 흘려 보내는 길. 겉면(`feed`·`finish`)은 그대로다 |

@@ -17,7 +17,7 @@ use crate::error::TalkloftError;
 use crate::session::{self, DictationSession, DictationStart, InsertResult, SessionListener};
 use crate::views::{
     self, ApiKeyDeleted, ApiKeyView, DeviceSettingsView, DictionaryView, ProfileView,
-    ReplacementInput, SettingValue, SettingsWriteResult, StartupView,
+    ReplacementInput, SettingValue, SettingsWriteResult, StartupView, SttDisclosureView,
 };
 
 /// host 를 여는 플랫폼. 빌드 대상과 상관없이 늘 Android 다 — 이 크레이트는 Android 앱의 겉면이고(D-72), 데스크톱
@@ -147,6 +147,25 @@ impl TalkloftCore {
     pub fn device_settings(&self) -> Result<DeviceSettingsView, TalkloftError> {
         let loaded = self.host.stored_settings()?;
         Ok(views::device_settings(&loaded.set, &loaded.ui))
+    }
+
+    /// STT 전송 표시(D-73): 그 프로필(`profileId`, 없으면 기기 설정)로 받아쓰면 STT 가 무엇을 어디로 보내는가. 방식이
+    /// 원격을 쓰지 않거나 원격이 설정되지 않았으면 없다. 보안 저장소는 읽지 않는다. 없는 프로필은 `Config { code:
+    /// "no_profile" }`.
+    pub fn stt_disclosure(
+        &self,
+        profile_id: Option<String>,
+    ) -> Result<Option<SttDisclosureView>, TalkloftError> {
+        let loaded = self.host.stored_settings()?;
+        let set = &loaded.set;
+        let profile = match profile_id.as_deref() {
+            Some(id) => Some(set.profiles.get(id).ok_or_else(|| TalkloftError::Config {
+                code: "no_profile".to_owned(),
+                key_path: String::new(),
+            })?),
+            None => None,
+        };
+        Ok(talkloft_host::stt_disclosure(set, profile).map(views::stt_disclosure))
     }
 
     /// API 키 상태. 보안 저장소를 읽으므로(Keystore 복호화) 메인 스레드에서 부르지 않는다.

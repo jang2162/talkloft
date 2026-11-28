@@ -667,3 +667,79 @@ async fn api_keys_include_remotes_routed_by_a_profile() {
     assert_eq!(home.state, KeyState::Missing);
     assert!(keys.iter().all(|k| k.name != "unused-stt"));
 }
+
+/// 전송 표시는 host `SttDisclosure` 그대로다(D-73): 그 프로필의 원격(프로필 `stt.remote` 가 먼저)으로 고르고, 클라우드면
+/// 회사와 보존이 실린다. 없는 프로필은 `no_profile` 이다.
+#[tokio::test(flavor = "multi_thread")]
+async fn stt_disclosure_follows_the_profile_remote() {
+    use serde_json::json;
+    use talkloft_config::KeyPath;
+    use talkloft_config::settings::Change;
+    use talkloft_host::settings::Edit;
+
+    let opened = open().await;
+    let core = &opened.core;
+    let providers = [
+        (
+            "home",
+            json!({"type": "openai_compatible", "base_url": "http://100.64.0.10:8080/v1", "model": "whisper-large-v3-turbo"}),
+        ),
+        (
+            "dg",
+            json!({"type": "deepgram", "api_key": "keychain:dg", "vocabulary": true}),
+        ),
+    ];
+    for (id, value) in providers {
+        core.host()
+            .write_settings(Edit::Import(Change::SetKey {
+                path: KeyPath::parse(&format!("stt.providers.{id}")),
+                value,
+            }))
+            .unwrap();
+    }
+    core.set_setting(
+        "stt.remote".into(),
+        SettingValue::Text {
+            value: "home".into(),
+        },
+    )
+    .await
+    .unwrap();
+    core.set_profile_key(
+        "messenger".into(),
+        "stt.remote".into(),
+        SettingValue::Text { value: "dg".into() },
+    )
+    .await
+    .unwrap();
+
+    let device = core
+        .stt_disclosure(None)
+        .unwrap()
+        .expect("기본 방식이 원격");
+    assert_eq!(device.provider, "home");
+    assert_eq!(device.destination, SttDestinationView::OwnServer);
+    assert_eq!(device.host.as_deref(), Some("100.64.0.10"));
+    assert_eq!(device.retention, RetentionView::Unknown);
+    assert!(device.audio && device.context && !device.vocabulary);
+
+    let cloud = core
+        .stt_disclosure(Some("messenger".into()))
+        .unwrap()
+        .expect("프로필 원격");
+    assert_eq!(cloud.provider, "dg");
+    assert_eq!(
+        cloud.destination,
+        SttDestinationView::Cloud {
+            vendor: "deepgram".into()
+        }
+    );
+    assert_eq!(cloud.host.as_deref(), Some("api.deepgram.com"));
+    assert_eq!(cloud.retention, RetentionView::NotStored);
+    assert!(cloud.vocabulary && !cloud.context);
+
+    assert!(matches!(
+        core.stt_disclosure(Some("nope".into())),
+        Err(TalkloftError::Config { code, .. }) if code == "no_profile"
+    ));
+}

@@ -15,7 +15,7 @@ use talkloft_platform::{
     FocusError, FocusProbe, FocusedApp, InsertOptions, InsertOutcome, MainThread, MainThreadError,
     PasteInFlight, ReceiptStatus, SystemFocus, TextInserter,
 };
-use talkloft_runtime::{Runtime, SttRoute};
+use talkloft_runtime::{Runtime, SttSlots};
 use talkloft_store::UtteranceId;
 use tauri::AppHandle;
 use tauri_specta::Event;
@@ -427,7 +427,7 @@ impl EngineStt {
 }
 
 impl SttSource for Arc<EngineStt> {
-    /// `provider` 는 STT 경로 이름이다(D-55, `Assembly::stt_provider_name`). 지금 구성의 `Assembly::stt_route` 로 칸을
+    /// `provider` 는 STT 경로 이름이다(D-55, `Assembly::stt_provider_name`). 지금 구성의 `Assembly::stt_slots` 로 칸을
     /// 푼다: 이 기기만이면 지금처럼(모델이 없으면 시작하지 않는다), 원격 먼저면 원격 + 이 기기(이 기기 모델을 쓸 수
     /// 없으면 원격만 — 녹음은 시작한다), 원격만이면 원격 하나다. 풀리지 않으면(제공자가 사라짐) 「없는 제공자」다.
     fn chain(&self, provider: &str) -> Result<Arc<SttChain>, NotStarted> {
@@ -448,21 +448,21 @@ impl SttSource for Arc<EngineStt> {
                 detail,
             })
         };
-        let route = assembly
-            .stt_route(provider)
-            .ok_or_else(|| unknown(format!("`stt.providers` 에 `{provider}` 가 없다")))?;
+        // 칸 풀기(경로 해석·원격 제공자 만들기)는 host 의 `SttSlots` 다(D-73). 이 기기 칸을 채우는 것만 여기서 한다.
+        let SttSlots {
+            mode,
+            remote,
+            local,
+        } = assembly
+            .stt_slots(provider)
+            .map_err(|error| unknown(error.to_string()))?;
         let mut slots: Vec<Arc<dyn SttProvider>> = Vec::with_capacity(2);
-        if let Some(remote) = route.remote() {
-            let remote = assembly
-                .remote_stt(remote)
-                .map_err(|error| unknown(error.to_string()))?;
-            slots.push(remote);
-        }
-        if let Some(local) = route.local() {
+        slots.extend(remote);
+        if let Some(local) = local.as_deref() {
             match self.local_slot(local, hold.take()) {
                 Ok(stt) => slots.push(stt),
                 // 원격 먼저인데 이 기기 모델을 쓸 수 없다: 원격만으로 받아쓴다(D-55 「녹음 시작」).
-                Err(state) if matches!(route, SttRoute::RemoteFirst { .. }) => {
+                Err(state) if mode == SttMode::RemoteFirst => {
                     tracing::info!(
                         provider = local,
                         reason = model_not_started(state).detail,

@@ -17,8 +17,8 @@ use specta::Type;
 use talkloft_config::config_file::{SttMode, SttProviderConfig, SttProviderType};
 use talkloft_config::settings::Change;
 use talkloft_config::{ConfigSet, KeyPath, SecretRef};
-use talkloft_llm::SttCheck;
 use talkloft_runtime::settings::LoadedSettings;
+use talkloft_runtime::{SttCheck, SttCheckRequest};
 
 use super::{FieldError, FieldErrorCode};
 
@@ -187,14 +187,7 @@ pub fn mark_default_model_ready(
 /// `stt.remote` 가 가리키는 원격 종류 제공자(`openai_compatible`·`deepgram`·`elevenlabs`, D-73). 없거나 원격 종류가
 /// 아니면 `None`. 원격 방식을 저장할 수 있는가(「원격 서버를 먼저 저장한다」)와 연결 확인이 이것을 본다.
 pub fn remote_target(set: &ConfigSet) -> Option<(&str, &SttProviderConfig)> {
-    let id = set.config.stt.remote.as_deref()?;
-    let provider = set
-        .config
-        .stt
-        .providers
-        .get(id)
-        .filter(|p| p.kind.is_remote())?;
-    Some((id, provider))
+    talkloft_runtime::stt_check_target(set, None)
 }
 
 /// `stt.remote` 가 가리키는 「내 서버」(`openai_compatible`) 제공자. 화면의 주소·모델·키 사용 칸은 이 꼴만 고친다
@@ -382,31 +375,6 @@ pub enum RemoteCheck {
     NotConfigured,
 }
 
-impl RemoteCheck {
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::Connected { .. } => "connected",
-            Self::AuthFailed { .. } => "auth_failed",
-            Self::NotFound => "not_found",
-            Self::ServerError { .. } => "server_error",
-            Self::ConnectFailed => "connect_failed",
-            Self::TimedOut => "timed_out",
-            Self::MalformedResponse => "malformed_response",
-            Self::MissingKey => "missing_key",
-            Self::InvalidAddress => "invalid_address",
-            Self::NotConfigured => "not_configured",
-        }
-    }
-
-    fn status(&self) -> Option<u16> {
-        match self {
-            Self::AuthFailed { status } | Self::ServerError { status } => Some(*status),
-            Self::NotFound => Some(404),
-            _ => None,
-        }
-    }
-}
-
 impl From<SttCheck> for RemoteCheck {
     fn from(check: SttCheck) -> Self {
         match check {
@@ -426,20 +394,13 @@ impl From<SttCheck> for RemoteCheck {
 }
 
 /// 저장된 설정(원격 제공자·`stt.language`·키)으로 연결을 확인한다. 누를 때만 부른다(규칙 11). `key` 는 부르는 쪽이
-/// 키 참조를 해석한 값이다(참조가 없거나 읽지 못했으면 `None`).
+/// 키 참조를 해석한 값이다(참조가 없거나 읽지 못했으면 `None`). 요청을 만들고 보내는 것은 host 의 `SttCheckRequest` 다
+/// (Android 화면과 같은 요청, D-73).
 pub async fn check_remote(set: &ConfigSet, key: Option<SecretString>) -> RemoteCheck {
-    let Some((_, provider)) = remote_target(set) else {
-        return RemoteCheck::NotConfigured;
-    };
-    let language = set.stt_language(None, &set.resolve_language(None).layer);
-    let language = language.as_deref();
-    let check = RemoteCheck::from(talkloft_llm::check_connection(provider, language, key).await);
-    tracing::info!(
-        outcome = check.kind(),
-        status = check.status(),
-        "remote stt connection checked"
-    );
-    check
+    match SttCheckRequest::new(set, None, key) {
+        Some(request) => RemoteCheck::from(request.send().await),
+        None => RemoteCheck::NotConfigured,
+    }
 }
 
 #[cfg(test)]

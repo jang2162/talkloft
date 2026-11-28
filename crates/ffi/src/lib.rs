@@ -37,7 +37,8 @@ pub use session::{
 };
 pub use views::{
     ApiKeyDeleted, ApiKeyView, DeviceSettingsView, DictionaryView, KeySource, KeyState,
-    ProfileView, ReplacementInput, ReplacementView, SettingValue, SettingsWriteResult, StartupView,
+    ProfileView, ReplacementInput, ReplacementView, RetentionView, SettingValue,
+    SettingsWriteResult, StartupView, SttDestinationView, SttDisclosureView,
 };
 
 uniffi::setup_scaffolding!();

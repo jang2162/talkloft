@@ -12,7 +12,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use secrecy::{ExposeSecret, SecretString};
-use talkloft_config::SecretRef;
+use talkloft_config::{ConfigSet, SecretRef};
 
 /// 키 하나를 이름으로 읽고 쓰는 저장소.
 pub trait SecretStore: Send + Sync {
@@ -183,6 +183,58 @@ pub enum SecretError {
     EmptyKey,
     #[error("보안 저장소의 `keychain:{name}` 를 다루지 못했다: {source}")]
     Store { name: String, source: StoreError },
+}
+
+impl SecretError {
+    /// 항목이 없거나 비었다(「없음」). 그 밖의 오류는 「읽지 못함」이다 — 화면이 이미 넣은 키를 다시 넣게 하지 않도록 둘을
+    /// 가른다.
+    pub fn is_missing(&self) -> bool {
+        matches!(self, Self::MissingKeychain { .. } | Self::MissingEnv { .. })
+    }
+}
+
+/// 설정이 참조하는 API 키 하나의 상태. 값은 싣지 않는다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiKeyStatus {
+    pub reference: SecretRef,
+    /// 이 키를 쓰는 제공자 ID(LLM 제공자 먼저, 그다음 원격 STT, 각각 ID 순).
+    pub providers: Vec<String>,
+    /// 읽어 본 결과. 없음과 읽지 못함은 [`SecretError::is_missing`] 으로 가른다.
+    pub state: Result<(), SecretError>,
+}
+
+/// 설정 화면의 API 키 목록(데스크톱 설정 창과 Android 화면이 같은 규칙을 쓴다, D-72·D-73): LLM 제공자와 원격 STT 제공자가
+/// 참조하는 키를 참조별로 모아 있는지 읽어 본다. 값은 읽어 보기만 하고 버린다. 원격 STT 는 기기 `stt.remote` 와, 원격을
+/// 쓰는 경로가 가리키는 원격(프로필 `stt.remote` 포함, [`ConfigSet::stt_remotes_in_use`])이다. 그 밖의 원격 STT
+/// 제공자의 키는 보이지 않는다(쓰지 않을 키체인 항목을 읽지 않는다).
+pub fn api_key_status(set: &ConfigSet, secrets: &Secrets) -> Vec<ApiKeyStatus> {
+    let config = &set.config;
+    let llm = config
+        .llm
+        .providers
+        .iter()
+        .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r)));
+    let mut remotes = set.stt_remotes_in_use();
+    remotes.extend(config.stt.remote.clone());
+    let remote = config
+        .stt
+        .providers
+        .iter()
+        .filter(|(id, _)| remotes.contains(*id))
+        .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r)));
+    let mut keys: Vec<ApiKeyStatus> = Vec::new();
+    for (id, reference) in llm.chain(remote) {
+        if let Some(status) = keys.iter_mut().find(|k| &k.reference == reference) {
+            status.providers.push(id.clone());
+            continue;
+        }
+        keys.push(ApiKeyStatus {
+            reference: reference.clone(),
+            providers: vec![id.clone()],
+            state: secrets.resolve(reference).map(drop),
+        });
+    }
+    keys
 }
 
 #[cfg(test)]

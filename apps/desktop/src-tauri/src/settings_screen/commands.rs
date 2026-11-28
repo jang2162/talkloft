@@ -118,20 +118,24 @@ pub async fn save_speech_setting(shell: State<'_, Shell>, edit: SpeechEdit) -> R
 }
 
 /// 「연결 확인」: 저장된 원격 STT 설정으로 1초짜리 무음을 전사 요청 하나로 보낸다. 누를 때만 부른다(규칙 11). 키는
-/// 이때 보안 저장소에서 읽는다(참조가 있을 때만).
+/// 이때 보안 저장소에서 읽는다(참조가 있을 때만). 요청은 host 의 `SttCheckRequest` 가 만든다(D-73).
 #[tauri::command]
 #[specta::specta]
 pub async fn check_remote_stt(shell: State<'_, Shell>) -> Result<RemoteCheck> {
     let services = Arc::clone(services(&shell)?);
-    let (set, key) = blocking(move || {
+    let request = blocking(move || {
         let loaded = stored(&services)?;
-        let key = stt::remote_target(&loaded.set)
-            .and_then(|(_, p)| p.api_key.as_ref())
-            .and_then(|reference| services.runtime.secrets().resolve(reference).ok());
-        Ok::<_, CommandError>((loaded.set, key))
+        Ok::<_, CommandError>(talkloft_runtime::SttCheckRequest::resolving(
+            &loaded.set,
+            services.runtime.secrets(),
+            None,
+        ))
     })
     .await??;
-    Ok(stt::check_remote(&set, key).await)
+    Ok(match request {
+        Some(request) => RemoteCheck::from(request.send().await),
+        None => RemoteCheck::NotConfigured,
+    })
 }
 
 /// 설치된 앱 목록(macOS 표준 폴더의 `.app`). 프로필 화면·7단계를 열 때 한 번 부른다. 로그에는 남기지 않는다.

@@ -47,6 +47,10 @@ export function heldText(held: HeldView): { text: string; details: string[] } {
  */
 export function scopeNote(scope: SyncScopeView): { tone: Tone; text: string; details: string[] } | null {
   if (scope.held) {
+    // 기록 몫의 거절은 서버에서 가리키는 행이 사라진 때뿐이라 설정 몫의 「이 기기에서 고치면」 대신 회복할 일을 보인다.
+    if (scope.scope === "history" && scope.held.kind === "rejected") {
+      return { tone: "warn", text: t().sync.held.history_missing, details: [] };
+    }
     const held = heldText(scope.held);
     return { tone: "warn", text: held.text, details: held.details };
   }

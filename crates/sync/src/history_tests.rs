@@ -6,9 +6,9 @@ use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
 use talkloft_store::{
-    CorrectionSource, DeviceId, HISTORY_SYNC_SCHEMA_VERSION, HistoryTable, NewCorrection,
-    NewUtterance, OutputMode, SensitiveText, SettingsStore, SettingsTable, StatsQuery, Store,
-    UnixMillis, UtteranceFields, UtteranceId, UtteranceMode, UtteranceStatus,
+    CorrectionSource, DeviceId, HISTORY_SYNC_SCHEMA_VERSION, HistoryRow, HistoryTable,
+    NewCorrection, NewUtterance, OutputMode, SensitiveText, SettingsStore, SettingsTable,
+    StatsQuery, Store, UnixMillis, UtteranceFields, UtteranceId, UtteranceMode, UtteranceStatus,
 };
 
 use super::*;
@@ -449,6 +449,70 @@ fn a_correction_whose_utterance_never_arrived_holds_history_instead_of_failing()
     assert!(b.pull_seq_below(fresh.last_seq() + 1));
 }
 
+/// 위의 보류를 푸는 길(sync.md 「받아쓰기 기록 몫」): 잃은 행을 가진 기기(A)가 연결을 끊고 다시 붙어 기록 몫을 다시 켜면
+/// `sync_row` 가 비어 A 의 기록을 모두 다시 올린다. 서버에 있는 행은 거절된 뒤 같은 판으로 맞춰지고, 잃은 행만 새로
+/// 들어가 B 의 다음 동기화가 보류를 푼다.
+#[test]
+fn reconnecting_the_device_that_has_the_lost_row_uploads_it_again_and_releases_the_hold() {
+    let server = MemoryServer::new();
+    let mut a = rig(&server, 1);
+    let mut b = rig(&server, 2);
+    a.set_history(true);
+    b.set_history(true);
+    let lost = a.say("lost");
+    a.correct(lost, "fix");
+    a.sync();
+    let keys = key().derive();
+    let lost_rid = row_id(&keys, "utterance", &lost.to_string());
+    // 순번은 그대로 두고 발화 행 하나만 잃은 서버.
+    let fresh = MemoryServer::new();
+    for (rid, (_, envelope)) in server.rows() {
+        if rid != lost_rid {
+            fresh.replace(&rid, envelope);
+        }
+    }
+    a.transport = fresh.transport();
+    b.transport = fresh.transport();
+    a.sync();
+    assert!(
+        !fresh.rows().contains_key(&lost_rid),
+        "a sync alone does not re-upload it"
+    );
+    b.sync();
+    assert!(matches!(b.held(), Some(HoldReason::Rejected { .. })));
+    // 보류가 이어지면 B 의 기록 올리기도 멈춘다.
+    b.say("b waits");
+    assert_eq!(pending_history(&b.store, &b.history).unwrap(), vec![]);
+
+    // A: 연결 끊기 → 다시 연결 → 기록 몫 다시 켜기(끊기가 몫 켜짐도 지운다).
+    disconnect(&mut a.store, a.device).unwrap();
+    connect(&mut a.store, "memory://", "acct", a.device, UnixMillis(2)).unwrap();
+    a.set_history(true);
+    a.sync();
+    assert!(fresh.rows().contains_key(&lost_rid));
+    assert_eq!(pending_count(&a.store, Some(&a.history)).unwrap(), 0);
+
+    let report = b.sync();
+    assert!(
+        report.pulls[0].held.is_empty(),
+        "{:?}",
+        report.pulls[0].held
+    );
+    assert_eq!(b.held(), None);
+    assert_eq!(
+        b.history
+            .latest_correction(&lost)
+            .unwrap()
+            .unwrap()
+            .corrected_text,
+        SensitiveText::new("fix")
+    );
+    // 풀린 뒤 B 의 기다리던 기록이 올라간다.
+    assert_eq!(pending_history(&b.store, &b.history).unwrap(), vec![]);
+    a.sync();
+    assert_eq!(a.history.recent_utterances(50).unwrap().len(), 2);
+}
+
 impl Rig {
     fn pull_seq_below(&self, bound: u64) -> bool {
         self.store.sync_connection().unwrap().unwrap().pull_seq < bound
@@ -566,5 +630,221 @@ fn first_upload_of_a_year_of_history() {
     eprintln!(
         "rows={} push={pushed:?} pull+apply={pulled:?} envelope_chars={bytes}",
         history_envelopes(&server).len()
+    );
+}
+
+/// 같은 판의 기록 봉투에 정한 칸 밖의 칸(예: 옛 판에 없던 `selected_text`)이 있으면 읽지 않는다 — 받아 두면 그 칸을 모르는
+/// 채 얹어 보낸 쪽의 뜻과 다른 행이 된다.
+#[test]
+fn an_extra_field_in_a_history_body_is_unreadable() {
+    let server = MemoryServer::new();
+    let mut b = rig(&server, 2);
+    b.set_history(true);
+    let keys = key().derive();
+    let other = DeviceId::from_ulid(1u128.into()).to_string();
+    let id = UtteranceId::new().to_string();
+    let rid = row_id(&keys, "utterance", &id);
+    let body = serde_json::json!({
+        "created_at": 5, "app_id": null, "profile_id": null, "raw_text": null,
+        "replaced_text": null, "final_text": "x", "status": "inserted", "mode": null,
+        "output_mode": null, "selected_text": "from another app"
+    })
+    .to_string();
+    let plain = serde_json::json!({
+        "collection": "utterance", "key": id, "updated_at": 5, "updated_by": other,
+        "deleted_at": null, "position": null, "body": body, "schema": HISTORY_SYNC_SCHEMA_VERSION
+    });
+    server.replace(
+        &rid,
+        seal_raw(&keys, "acct", "utterance", &rid, &plain, [9; 24]),
+    );
+    let report = b.sync();
+    assert_eq!(
+        report.pulls[0].held.get(&Scope::History),
+        Some(&HoldReason::Unreadable)
+    );
+    assert_eq!(b.history.recent_utterances(50).unwrap().len(), 0);
+}
+
+/// 기기 행은 그 기기만 쓴다. 다른 기기가 쓴 기기 행(행 ID ≠ 쓴 기기)은 읽지 않는다.
+#[test]
+fn a_device_row_written_by_another_device_is_unreadable() {
+    let server = MemoryServer::new();
+    let mut b = rig(&server, 2);
+    b.set_history(true);
+    let keys = key().derive();
+    let forged = HistoryRow {
+        id: DeviceId::from_ulid(5u128.into()).to_string(),
+        device_id: DeviceId::from_ulid(1u128.into()),
+        created_at: UnixMillis(5),
+        updated_at: UnixMillis(5),
+        deleted_at: None,
+        values: talkloft_store::HistoryValues::Device {
+            name: "forged".into(),
+        },
+    };
+    let envelope = crate::envelope::seal_history(&keys, "acct", &forged, &mut Counter(3)).unwrap();
+    server.replace(&envelope.row_id.clone(), envelope);
+    let report = b.sync();
+    assert_eq!(
+        report.pulls[0].held.get(&Scope::History),
+        Some(&HoldReason::Unreadable)
+    );
+    assert!(
+        b.history
+            .get_device(&DeviceId::from_ulid(5u128.into()))
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// 서버의 순번이 수정 → 발화 → 기기 차례여도(기기 이름을 나중에 바꾼 경우 등) 한 번의 풀에서 기기 → 발화 → 수정 순서로
+/// 얹어 가리키는 행이 먼저 들어간다.
+#[test]
+fn rows_pulled_in_reverse_reference_order_are_applied_referenced_first() {
+    let server = MemoryServer::new();
+    let mut a = rig(&server, 1);
+    a.set_history(true);
+    let id = a.say("ordered");
+    a.correct(id, "fixed");
+    a.sync();
+    let mut rows: Vec<(u64, String, talkloft_sync_proto::Envelope)> = server
+        .rows()
+        .into_iter()
+        .filter(|(_, (_, e))| HistoryTable::from_name(&e.collection).is_some())
+        .map(|(rid, (seq, e))| (seq, rid, e))
+        .collect();
+    rows.sort_by_key(|(seq, _, _)| std::cmp::Reverse(*seq));
+    let reversed = MemoryServer::new();
+    for (_, rid, envelope) in rows {
+        reversed.replace(&rid, envelope);
+    }
+    let mut b = rig(&reversed, 2);
+    b.set_history(true);
+    let report = b.sync();
+    assert!(
+        report.pulls[0].held.is_empty(),
+        "{:?}",
+        report.pulls[0].held
+    );
+    assert_eq!(
+        b.history
+            .latest_correction(&id)
+            .unwrap()
+            .unwrap()
+            .corrected_text,
+        SensitiveText::new("fixed")
+    );
+}
+
+/// 카나리아: 발화의 모든 열(구조체 리터럴이라 열이 늘면 여기서 컴파일이 깨진다)에 다른 값을 넣고, 꺼짐이면 기록 봉투가 하나도
+/// 없고, 켜면 봉투 평문에 D-71 의 열(결과 글 셋·앱·프로필·상태·`mode`·`output_mode`)의 값만 나오는지 본다.
+#[test]
+fn only_the_d71_columns_of_an_utterance_ever_reach_an_envelope() {
+    use talkloft_store::{NewPromptVersion, PromptVersionId, PromptVersionSource, SelectionSource};
+    let server = MemoryServer::new();
+    let mut a = rig(&server, 1);
+    let c = |name: &str| format!("canary-{name}");
+    let s = |name: &str| Some(SensitiveText::new(c(name)));
+    a.history
+        .save_prompt_version(&NewPromptVersion {
+            id: PromptVersionId::new(c("prompt_version_id")),
+            device_id: a.device,
+            base_version: c("base_version"),
+            system_text: SensitiveText::new(c("system_text")),
+            layers_json: SensitiveText::new(c("layers_json")),
+            source: PromptVersionSource::AppUpdate,
+        })
+        .unwrap();
+    let fields = UtteranceFields {
+        app_id: Some(c("app_id")),
+        profile_id: Some(c("profile_id")),
+        language: Some(c("language")),
+        raw_text: s("raw_text"),
+        replaced_text: s("replaced_text"),
+        final_text: s("final_text"),
+        status: UtteranceStatus::ClipboardOnly,
+        stt_provider: Some(c("stt_provider")),
+        stt_model: Some(c("stt_model")),
+        llm_provider: Some(c("llm_provider")),
+        llm_model: Some(c("llm_model")),
+        llm_skipped_reason: Some(c("llm_skipped_reason")),
+        input_device: Some(c("input_device")),
+        mode: Some(UtteranceMode::Command),
+        selected_text: s("selected_text"),
+        selected_text_len: Some(7_301_001),
+        selected_text_hash: Some(c("selected_text_hash")),
+        selection_source: Some(SelectionSource::CopyFallback),
+        selection_editable: Some(true),
+        output_mode: Some(OutputMode::Preview),
+        preview_ms: Some(7_301_002),
+        preview_edit_count: Some(7_301_003),
+        audio_ms: Some(7_301_004),
+        latency_ms: Some(7_301_005),
+        stt_tail_ms: Some(7_301_006),
+        llm_ms: Some(7_301_007),
+        chunk_count: Some(7_301_008),
+        llm_input_tokens: Some(7_301_009),
+        llm_output_tokens: Some(7_301_010),
+        chunks_json: s("chunks_json"),
+        stt_params_json: Some(c("stt_params_json")),
+        dictionary_hits_json: s("dictionary_hits_json"),
+        llm_attempts_json: s("llm_attempts_json"),
+        prompt_version_id: Some(PromptVersionId::new(c("prompt_version_id"))),
+        fewshot_ids: Some(c("fewshot_ids")),
+        llm_params_json: Some(c("llm_params_json")),
+        llm_raw_output: s("llm_raw_output"),
+        guard_json: s("guard_json"),
+        tone_shift: Some(c("tone_shift")),
+        ending_changes: Some(7_301_011),
+        audio_path: Some(c("audio_path")),
+    };
+    a.history
+        .insert_utterance(&NewUtterance {
+            id: UtteranceId::new(),
+            device_id: a.device,
+            fields,
+        })
+        .unwrap();
+
+    a.sync();
+    assert!(history_envelopes(&server).is_empty(), "off: nothing leaves");
+
+    a.set_history(true);
+    a.sync();
+    let keys = key().derive();
+    let plain: String = history_envelopes(&server)
+        .iter()
+        .filter(|e| e.collection == "utterance")
+        .map(|e| open_plain(&keys, "acct", e).to_string())
+        .collect();
+    let allowed = [
+        "app_id",
+        "profile_id",
+        "raw_text",
+        "replaced_text",
+        "final_text",
+    ];
+    for name in allowed {
+        assert!(plain.contains(&c(name)), "{name} should sync");
+    }
+    for value in ["clipboard_only", "\\\"command\\\"", "\\\"preview\\\""] {
+        assert!(plain.contains(value), "{value} should sync");
+    }
+    let found: Vec<&str> = plain
+        .match_indices("canary-")
+        .map(|(i, _)| {
+            let rest = &plain[i + "canary-".len()..];
+            &rest[..rest
+                .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+                .unwrap()]
+        })
+        .filter(|name| !allowed.contains(name))
+        .collect();
+    assert!(found.is_empty(), "columns outside D-71 leaked: {found:?}");
+    assert!(!plain.contains("730100"), "measured values never sync");
+    assert!(
+        !plain.contains("copy_fallback"),
+        "selection source never syncs"
     );
 }

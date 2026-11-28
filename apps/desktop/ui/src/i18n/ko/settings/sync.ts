@@ -74,6 +74,9 @@ export const sync = {
     key_version: "이 기기에 없는 동기화 키 판으로 잠긴 값이에요.",
     unreadable: "서버의 값을 열지 못했어요(다른 동기화 키로 잠겼거나 모양이 틀림).",
     rejected: "받은 값이 이 기기 설정과 맞지 않아 얹지 않았어요. 이 기기에서 고치면(제공자 추가 등) 다음 동기화가 다시 얹어요:",
+    /** 기록 몫의 `rejected` 는 받은 수정·발화가 가리키는 발화·기기가 서버에 없을 때뿐이다(sync.md 「받아쓰기 기록 몫」). */
+    history_missing:
+      "서버에 기록 일부가 없어 받은 기록을 얹지 못했어요. 그 기록을 만든 기기에서 연결을 끊고 다시 연결한 뒤 기록 몫을 다시 켜면 그 기기가 기록을 다시 올리고, 다음 동기화가 얹어요.",
   },
   overwritten: (parts: string) => `다른 기기의 더 나중 값으로 바뀜: ${parts}`,
   overwrittenPart: (scope: string, n: number) => `${scope} ${n}개`,

@@ -43,6 +43,10 @@ test("the history part always carries its cost sentence unless a hold explains i
   assert.equal(held?.tone, "warn");
   assert.ok(held?.text.includes("앱을 올리면"));
   assert.equal(scopeNote({ scope: "profiles", enabled: true, held: null }), null);
+  const missing = scopeNote({ scope: "history", enabled: true, held: { kind: "rejected", messages: ["x"] } });
+  assert.ok(missing?.text.includes("연결을 끊고 다시 연결"));
+  assert.deepEqual(missing?.details, []);
+  assert.ok(scopeNote({ scope: "profiles", enabled: true, held: { kind: "rejected", messages: ["x"] } })?.text.includes("제공자 추가"));
   setLang("en");
   assert.ok(scopeNote({ scope: "history", enabled: false, held: null })?.text.includes("every connected device"));
 });

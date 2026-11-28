@@ -72,6 +72,8 @@ export const sync = {
       `Written by a newer app (version ${found}, this app reads ${supported}). Update the app to receive it.`,
     key_version: "Locked with a sync key version this device does not have.",
     unreadable: "A value on the server could not be opened (another sync key, or malformed).",
+    history_missing:
+      "Part of the history is missing on the server, so received history was not added. On the device that made it, disconnect, connect again and turn history back on: it uploads its history again and the next sync adds it.",
     rejected: "The received values do not fit this device's settings, so they were not applied. Fix it here (add the provider, etc.) and the next sync applies them again:",
   },
   overwritten: (parts: string) => `Replaced by later values from another device: ${parts}`,

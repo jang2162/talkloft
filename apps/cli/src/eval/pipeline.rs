@@ -17,7 +17,9 @@ use talkloft_config::settings::{
     read_import_files, snapshot,
 };
 use talkloft_config::{Platform, Profile};
-use talkloft_core::{AudioChunk, Cleaner, GuardSettings, RatioRange, Replacer, SttProvider};
+use talkloft_core::{
+    AudioChunk, Cleaner, GuardSettings, IntegratedPipeline, RatioRange, Replacer, SttProvider,
+};
 use talkloft_engine::ModelSpec;
 use talkloft_eval::{
     EvalError, LlmStage, Manifest, Mic, MicFilter, PipelineEnv, PipelineInput, PipelineOptions,
@@ -40,6 +42,8 @@ pub struct Overrides {
     pub vad_pause_ms: Option<u32>,
     /// 출력 검사 기준값. LLM 단계 뒤의 일이라 STT 캐시 키에 들지 않는다.
     pub guard: GuardArgs,
+    /// 통합 처리로 돌릴 릴레이 ID(`--pipeline`, D-74). 모든 발화를 이 릴레이로 보낸다.
+    pub pipeline: Option<String>,
 }
 
 /// 오디오 폴더에서 고른 split·마이크의 녹음을 읽는다. 매니페스트에 적혔지만 폴더에 없는 녹음은 돌리지 않고
@@ -368,6 +372,24 @@ fn pipeline_error(error: impl std::fmt::Display) -> EvalError {
 }
 
 impl PipelineEnv for CliEnv {
+    /// `--pipeline <릴레이>`: 앱과 같은 통합 처리 시작 값(설정 묶음·시간 제한·토큰)을 host 가 만든다. 선택 텍스트 맥락은
+    /// 없다(평가 발화에는 선택이 없다).
+    fn integrated(&self, profile_id: &str) -> Result<Option<IntegratedPipeline>, EvalError> {
+        let Some(relay) = &self.overrides.pipeline else {
+            return Ok(None);
+        };
+        let profile = self.profile(profile_id)?;
+        let meta = talkloft_runtime::relay::UtteranceMeta {
+            app_id: None,
+            started_at_ms: u64::try_from(jiff::Timestamp::now().as_millisecond()).unwrap_or(0),
+        };
+        let start = self
+            .assembly
+            .integrated_pipeline_via(relay, Some(profile), None, meta)
+            .map_err(pipeline_error)?;
+        Ok(Some(start.pipeline))
+    }
+
     fn plan(&self, profile_id: &str) -> Result<ProfilePlan, EvalError> {
         let profile = self.profile(profile_id)?;
         let stt_provider = self.stt_name(profile);
@@ -655,6 +677,7 @@ pub fn config_snapshot(captured: &CapturedConfig, overrides: &Overrides, vad: &V
     let opt = |v: &Option<String>| v.as_deref().map_or("null".to_owned(), yaml_string);
     let _ = writeln!(out, "  stt: {}", opt(&overrides.stt));
     let _ = writeln!(out, "  llm: {}", opt(&overrides.llm));
+    let _ = writeln!(out, "  pipeline: {}", opt(&overrides.pipeline));
     let _ = writeln!(
         out,
         "  vad_pause_ms: {}",
@@ -968,6 +991,7 @@ mod tests {
         let overrides = Overrides {
             stt: Some("local".into()),
             llm: None,
+            pipeline: None,
             vad_pause_ms: Some(300),
             guard: GuardArgs {
                 guard_casual: Some(RatioRange { min: 0.3, max: 1.6 }),

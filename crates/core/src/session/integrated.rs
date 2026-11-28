@@ -126,7 +126,11 @@ impl Worker {
         )
         .await;
         let mut route = match opened {
-            Ok(session) => Route::Relay(session),
+            Ok(session) => {
+                // 첫 조각(최대 12초)의 답까지 기다리지 않고 「모델을 올리는 중」을 켠다.
+                self.warming.send_replace(session.warming());
+                Route::Relay(session)
+            }
             Err(ProviderError::Cancelled) => return self.cancelled(),
             Err(e) => self.fall_back(&e, "open"),
         };

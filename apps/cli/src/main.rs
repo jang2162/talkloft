@@ -12,6 +12,7 @@ mod models;
 mod output;
 mod playground;
 mod proposal;
+mod relay;
 mod settings;
 mod skill;
 mod stats;
@@ -48,6 +49,8 @@ enum Command {
     Settings(settings::SettingsArgs),
     /// 동기화 상태 보기·지금 동기화 (D-71, 연결은 앱의 「동기화」 화면)
     Sync(sync::SyncArgs),
+    /// 통합 처리 릴레이(D-74): 연결 확인
+    Relay(relay::RelayArgs),
     /// 정리 프롬프트 보기·변경 제안·적용·이력·되돌리기·팩 (D-17)
     Prompt(playground::PromptArgs),
     /// 사용자 예시 추가 제안 (D-17, 적용은 `prompt apply`)
@@ -73,6 +76,7 @@ impl Command {
         match self {
             Command::Settings(args) => args.data_dir(),
             Command::Sync(args) => args.data_dir(),
+            Command::Relay(args) => args.data_dir(),
             Command::Diagnostics(args) => args.data_dir(),
             Command::Prompt(args) => args.data_dir(),
             Command::Replay(args) => args.data_dir(),
@@ -118,6 +122,7 @@ fn main() -> ExitCode {
         Command::Diagnostics(args) => diagnostics::run(args),
         Command::Settings(args) => settings::run(args),
         Command::Sync(args) => sync::run(args),
+        Command::Relay(args) => relay::run(args),
         Command::Prompt(args) => playground::run_prompt(args),
         Command::Replay(args) => playground::run_replay(args),
         Command::Compare(args) => playground::run_compare(args),
@@ -188,6 +193,16 @@ mod tests {
                 "d",
             ],
             &["talkloft", "settings", "history", "--json"],
+            &[
+                "talkloft",
+                "relay",
+                "check",
+                "home",
+                "--json",
+                "--data-dir",
+                "d",
+            ],
+            &["talkloft", "eval", "--pipeline", "home", "--audio-dir", "a"],
             &[
                 "talkloft",
                 "prompt",

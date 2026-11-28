@@ -165,7 +165,7 @@ flowchart LR
     sc --> out["results/run-id/<br/>items.jsonl · summary.md"]
 ```
 
-- 입력: 매니페스트, 오디오 폴더, 설정(설정 DB, 또는 `--config-dir`의 YAML). 명령줄로 일부를 덮어쓴다(예: `--stt local-whisper`, `--llm anthropic-fast`, `--vad-pause-ms 300`, `--split dev`, `--audio-codec opus:24`). `--split` 기본값은 `dev`다. `holdout`은 명시해야 채점한다. `--mic` 기본값은 `builtin`이다.
+- 입력: 매니페스트, 오디오 폴더, 설정(설정 DB, 또는 `--config-dir`의 YAML). 명령줄로 일부를 덮어쓴다(예: `--stt local-whisper`, `--llm anthropic-fast`, `--vad-pause-ms 300`, `--split dev`, `--audio-codec opus:24`, `--pipeline home`). `--pipeline <릴레이 ID>` 는 앱과 같은 통합 처리로 돌린다(D-74, relay.md 「기기 쪽 구현」의 CLI). `--split` 기본값은 `dev`다. `holdout`은 명시해야 채점한다. `--mic` 기본값은 `builtin`이다.
     - 출력 검사 기준값([LLM 정리](cleanup-prompt.md) 「기준값」)은 설정 키가 없고 명령줄로만 바꾼다(D-29): `--guard-minimal`·`--guard-casual`·`--guard-polished`(스타일별 길이 비율 범위 `MIN..MAX`, 양 끝 포함, 예: `0.5..2.0`), `--guard-max-term-loss`(용어 손실 비율이 이 값을 넘으면 실패, 0~1). `--guard-min-term-chars`는 D-45로 없앴다(용어 보존 검사가 영어 단어를 세지 않는다). 주지 않은 값은 core `GuardSettings` 기본값이다. 범위가 거꾸로이거나 값이 범위 밖이면 돌리기 전에 인자 오류다. LLM 단계 뒤의 일이라 STT 캐시 키에 들지 않아, 기준값만 바꾼 실행은 STT 캐시를 그대로 쓴다. 쓴 값은 `summary.md` 머리와 `config.snapshot.yaml`에 남는다.
     - 녹음은 16 kHz 모노 16비트 PCM WAV만 읽고 변환하지 않는다. 형식이 다르면 첫 발화를 돌리기 전에 멈춘다. 매니페스트에 있는데 폴더에 없는 녹음은 그 발화의 「출력 없음」으로 채점한다.
     - 프로필은 매니페스트 항목의 `profile`로 `profiles.yaml`에서 찾는다. STT는 `--stt <id>`면 그 제공자 하나(이 기기 모델이든 원격 STT든, 폴백 없음)이고, 없으면 앱과 같은 체인이다: 그 프로필의 이 기기 모델, 그 프로필의 방식(프로필 `stt.mode`, 없으면 기기 설정)과 `stt.remote`([제공자 인터페이스](providers.md) 「STT 방식과 체인」). 원격을 쓰는 체인의 이 기기 모델은 처음 필요한 조각에서 올린다(앱과 같다). 실패한 칸을 그 발화의 남은 조각에서 건너뛰는 것도 앱과 같다. LLM 체인은 `--llm`이면 그 제공자 하나, 아니면 프로필 `llm.chain`, 그것도 없으면 `config.yaml`의 `llm.chain`이다.

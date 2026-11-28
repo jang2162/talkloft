@@ -59,6 +59,9 @@ pub struct PipelineInfo {
     pub cache_hits: usize,
     /// STT 가 끝까지 되지 않은 발화.
     pub stt_failures: Vec<ItemKey>,
+    /// 통합 처리로 돌렸으면 그 릴레이 ID(`--pipeline`, D-74). 발화마다 어떻게 끝났는지는 `items.jsonl` 의 `run.pipeline`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
 }
 
 /// 실행에 쓴 출력 검사 기준(cleanup-prompt.md 「기준값」). `GuardSettings` 를 그대로 옮긴다.
@@ -169,6 +172,9 @@ fn render_pipeline(md: &mut String, p: &PipelineInfo, home: Option<&Path>) {
         p.vad.backend, p.vad.pause_ms, p.vad.max_chunk_ms
     );
     let _ = writeln!(md, "- 오디오 코덱: {}", p.audio_codec.describe());
+    if let Some(relay) = &p.relay {
+        let _ = writeln!(md, "- 통합 처리: 릴레이 `{relay}`(발화마다 `run.pipeline`)");
+    }
     let g = &p.guard;
     let range = |r: &RatioRange| format!("{}..{}", r.min, r.max);
     let defaults = if *g == GuardInfo::from(&GuardSettings::default()) {

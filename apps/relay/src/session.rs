@@ -24,7 +24,7 @@ use talkloft_relay_proto::{
 };
 use tokio::time::Instant;
 
-use crate::bundle::{Bundle, BundleError};
+use crate::bundle::{Bundle, BundleError, WireBundle};
 use crate::http::ApiError;
 use crate::upstream::{LlmUpstream, Upstreams};
 

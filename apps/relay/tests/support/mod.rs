@@ -15,7 +15,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
-use talkloft_relay::bundle::{Bundle, BundleLlm, BundlePrompts, BundleStt};
+use talkloft_relay::bundle::{Bundle, BundleLlm, BundlePrompts, BundleStt, WireBundle};
 use talkloft_relay::{AppState, Db, HealthTiming, RelayConfig, SessionSettings, Upstreams};
 use talkloft_relay_proto::{
     CHUNK_CONTENT_TYPE, ConfigBundle, FinishRequest, OpenSession, PROTOCOL_HEADER,

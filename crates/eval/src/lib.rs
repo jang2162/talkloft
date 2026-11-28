@@ -56,8 +56,8 @@ pub use pipeline::{
 };
 pub use playback::{FEED_MS, PlaybackMode, PlaybackSource, Segmenter};
 pub use record::{
-    AttemptRun, ChunkRun, GuardRun, ItemRun, LlmOutcome, LlmRun, SttAttemptRun, SttRun, SttStatus,
-    WeakChunkRun,
+    AttemptRun, ChunkRun, GuardRun, ItemRun, LlmOutcome, LlmRun, PipelineItemRun, SttAttemptRun,
+    SttRun, SttStatus, WeakChunkRun,
 };
 pub use report::{
     GuardInfo, ITEMS_FILE, MIXED_SPLITS_WARNING, PipelineInfo, RunInfo, SUMMARY_FILE,

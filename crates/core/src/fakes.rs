@@ -369,6 +369,8 @@ pub struct FakePipeline {
     pub finished: AtomicUsize,
     pub cancelled: AtomicUsize,
     pub warming: AtomicBool,
+    /// 세션을 연 답의 `warming`(`PipelineSession::warming`).
+    pub opened_warming: AtomicBool,
 }
 
 impl FakePipeline {
@@ -383,6 +385,7 @@ impl FakePipeline {
             finished: AtomicUsize::new(0),
             cancelled: AtomicUsize::new(0),
             warming: AtomicBool::new(false),
+            opened_warming: AtomicBool::new(false),
         }
     }
 
@@ -478,5 +481,9 @@ impl crate::pipeline::PipelineSession for FakePipelineSession {
 
     fn cancel(&mut self) {
         self.0.cancelled.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn warming(&self) -> bool {
+        self.0.opened_warming.load(Ordering::SeqCst)
     }
 }

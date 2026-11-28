@@ -179,6 +179,11 @@ impl Assembly {
         &self.replacer
     }
 
+    /// 키 참조를 푸는 곳. 통합 처리의 릴레이 토큰(`relay.rs`, D-74)이 같은 저장소를 쓴다.
+    pub(crate) fn secrets(&self) -> &Secrets {
+        &self.secrets
+    }
+
     pub fn key_problems(&self) -> &[KeyProblem] {
         &self.key_problems
     }

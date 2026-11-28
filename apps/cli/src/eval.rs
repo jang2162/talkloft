@@ -102,6 +102,11 @@ struct RunArgs {
     /// 안에서 인코드 → 디코드, D-74). 코덱이 다르면 STT 캐시도 갈린다
     #[arg(long, value_name = "pcm|opus:KBPS", default_value_t = AudioCodec::Pcm)]
     audio_codec: AudioCodec,
+    /// 통합 처리로 돌린다(D-74): 발화마다 설정의 릴레이(`pipeline.relays.<ID>`)에 앱과 같은 설정 묶음과 Opus 조각을 보내고,
+    /// 릴레이가 실패하면 앱처럼 그 발화를 기기 단계별로 처음부터 한다. STT 캐시를 쓰지 않는다. `--llm`·출력 검사 기준
+    /// 덮어쓰기·`--audio-codec opus:…` 와 함께 쓰지 않는다(릴레이가 자기 체인·앱 기본 기준·자기 Opus 업로드로 처리한다)
+    #[arg(long, value_name = "RELAY", conflicts_with = "llm")]
+    pipeline: Option<String>,
     #[command(flatten)]
     guard: guard::GuardArgs,
 }
@@ -219,6 +224,16 @@ fn pipeline(args: RunArgs) -> Result<()> {
              단계별 출력이 이미 있으면 `talkloft eval score <파일>` 로 채점한다"
         );
     };
+    if args.pipeline.is_some() {
+        if args.audio_codec != AudioCodec::Pcm {
+            bail!("--pipeline 은 --audio-codec 과 함께 쓰지 않는다 — 릴레이 업로드가 이미 Opus 다");
+        }
+        if args.guard.settings() != talkloft_core::GuardSettings::default() {
+            bail!(
+                "--pipeline 은 출력 검사 기준 덮어쓰기와 함께 쓰지 않는다 — 릴레이는 앱 기본 기준으로 검사한다"
+            );
+        }
+    }
     let (mut inputs, absent) =
         pipeline::read_inputs(&manifest, audio_dir, s.split.into(), s.mic.into())?;
     for input in &mut inputs {
@@ -247,6 +262,7 @@ fn pipeline(args: RunArgs) -> Result<()> {
         llm: args.llm.clone(),
         vad_pause_ms: args.vad_pause_ms,
         guard: args.guard.clone(),
+        pipeline: args.pipeline.clone(),
     };
     let env = Arc::new(pipeline::CliEnv::new(
         Arc::clone(&runtime),
@@ -296,9 +312,11 @@ fn pipeline(args: RunArgs) -> Result<()> {
             vad: vad.clone(),
             audio_codec: args.audio_codec,
             guard: GuardInfo::from(env.guard()),
-            cache: (!args.no_cache).then_some(cache_dir),
+            // 통합 처리(`--pipeline`)는 폴백한 발화까지 STT 캐시를 읽지도 쓰지도 않는다 — 쓰지 않은 폴더를 적지 않는다.
+            cache: (!args.no_cache && args.pipeline.is_none()).then_some(cache_dir),
             cache_hits: run.cache_hits,
             stt_failures: run.stt_failures,
+            relay: args.pipeline.clone(),
         }),
     };
     let snapshot = pipeline::config_snapshot(&captured_config, &overrides, &vad);

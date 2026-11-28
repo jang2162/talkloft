@@ -25,7 +25,7 @@ const RESPONSE_TOO_LARGE: &str = "response too large";
 
 /// 성공 응답 본문을 이만큼까지만 읽는다. 정리 응답은 `max_output_tokens` 로 수 KB 안쪽이라 넉넉하다.
 /// 상한이 없으면 고장 난(또는 악의적인) 서버가 체인 타임아웃까지 메모리를 끝없이 채울 수 있다.
-const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const CONNECT_FAILED: &str = "connect failed";
 const REQUEST_FAILED: &str = "request failed";
 
@@ -205,7 +205,10 @@ pub(crate) async fn send_json_detailed<T: DeserializeOwned>(
 }
 
 /// 본문을 조각으로 읽다가 `limit` 을 넘으면 그 자리에서 멈춘다(`Content-Length` 를 믿지 않는다).
-async fn read_capped(mut response: Response, limit: usize) -> Result<Vec<u8>, CallError> {
+pub(crate) async fn read_capped(
+    mut response: Response,
+    limit: usize,
+) -> Result<Vec<u8>, CallError> {
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(classify_transport)? {
         if body.len() + chunk.len() > limit {
@@ -230,7 +233,7 @@ fn classify_status(status: StatusCode) -> ProviderError {
 /// 연결 단계의 실패(거부, 연결 시간 제한)를 시간 초과보다 먼저 본다. 연결 시간 제한은 reqwest 가 `is_timeout` 과
 /// `is_connect` 를 함께 켜는데, 설계는 그것을 `Unavailable`(`connect failed`)로 둔다(D-55) — 서버에 닿지 못한
 /// 것이지 처리가 늦은 것이 아니다. 클라이언트 타임아웃을 두지 않는 LLM 쪽은 이 순서와 상관없다.
-fn classify_transport(error: reqwest::Error) -> CallError {
+pub(crate) fn classify_transport(error: reqwest::Error) -> CallError {
     if error.is_connect() {
         CallError::Connect
     } else if error.is_timeout() {

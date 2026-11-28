@@ -217,11 +217,11 @@ flowchart LR
 ```
 
 - **화면(`ui/SyncScreen.kt`, 홈 목록의 「동기화」):** 데스크톱 `Sync.tsx` 와 같은 흐름이다. 연결 전: 「서버에 연결」(QR 읽기 `QrScanner`, 또는 초대 링크·연결 코드 붙여넣기 — 가린 칸 `SecretField`), 「복구 초대로 되찾기」(D-79). 붙은 뒤 연결 흐름: ② 몫(기록 몫은 꺼져 있음) → ③ 복구 암호문구(초대로 붙은 첫 기기만, 건너뛸 수 있음) → ④ 첫 동기화(서버가 비었으면 고를 것 없이 합치기, 아니면 합치기·바꾸기와 몫마다의 수, `languageHideAtRisk` 경고). 그 뒤: 상태(서버·마지막 동기화·올리지 못한 변경·보류·다른 기기에 진 변경·키 교체 중·마지막 오류), 「지금 동기화」, 몫과 보류 사유(진단 줄, 없는 언어 팩 `id`), 기기 목록(누를 때만)·해제·「해제 뒤 키 교체」 권고, 「새 기기 연결」(QR `QrImage` + 복사, 10분), 복구 암호문구 바꾸기, 동기화 키 바꾸기(암호문구 없이 바꾸려면 따로 고르고 한 번 더 묻는다), 연결 끊기(한 번 더 묻는다). 키가 없거나 다른 기기가 키를 바꿨으면 「동기화 키 되찾기」. 문구는 데스크톱 `sync.ts` 와 같은 뜻이고 오류는 `Sync { code }` 로 고른다(`ui/SyncLogic.kt`). 화면 끝에 「동기화는 백업이 아니다」, 「Android 의 백그라운드 제한으로 다른 기기의 변경이 15분보다 늦게 올 수 있다」(D-72), 사설 CA 안내를 둔다.
-- **흐름을 떠날 때:** 연결 흐름을 마치지 않고 뒤로 가면(위 단추·시스템 뒤로) `syncLeaveFlow` 로 기다림을 풀고 곧 한 번 동기화한다 — 데스크톱 `sync_leave_flow` 와 같다(기본: 합치기). 동기화 화면을 다시 열었을 때 아직 기다리는 중이면 흐름을 ②부터 다시 보인다(③은 건너뛴다 — 복구 암호문구는 나중에 「바꾸기」로 정한다).
+- **흐름을 떠날 때:** 연결 흐름을 마치지 않고 뒤로 가면(위 단추·시스템 뒤로) `syncLeaveFlow` 로 기다림을 풀고 곧 한 번 동기화한다(`PERIODIC` — 간격 없이) — 데스크톱 `sync_leave_flow` 와 같다(기본: 합치기). 동기화 화면을 다시 열었을 때 아직 기다리는 중이면 흐름을 ②부터 다시 보인다(③은 건너뛴다 — 복구 암호문구는 나중에 「바꾸기」로 정한다).
 - **기록 몫(D-71 작업 D):** 처음에 꺼져 있다. 몫 줄 아래에 늘 대가 문장(「켜면 받아쓴 글 전체가 연결된 모든 기기에 모여요…」)을 보이고, 켜려면 스위치 뒤 「켜기」를 한 번 더 누른다.
 - **비밀:** 연결 코드·초대 링크·복구 초대·암호문구는 화면 상태(`remember`)에만 두고 저장 상태(`rememberSaveable`)·로그에 넣지 않는다(`SyncScreensTest` 가 `SaveableStateRegistry.performSave()` 를 들여다본다). 칸과 QR 이 있는 동안 `FLAG_SECURE`. 파사드는 `CharSequence` 로 받아 `RealTalkloft` 가 바로 `SensitiveText` 로 감싸고 넘긴 뒤 핸들을 닫는다. 연결 코드는 `SyncLinkCode(code: DictatedText)` 로 와서 lint `TalkloftSensitiveLog` 가 `expose()` 의 로그·문자열을 막는다. 꺼내는 자리는 QR 그리기와 「복사」뿐이다.
 - **연결 코드 복사(`sync/LinkCodeClipboard.kt`):** 데스크톱 `sync_copy_link_code` 와 같은 규칙이다. 라벨 `talkloft-sync-link` 와 민감 표시(13 이상 `EXTRA_IS_SENSITIVE`)로 올리고 올린 시각(`ClipDescription.timestamp`)을 표로 기억한다. 60초 뒤 클립보드가 아직 그 표면 지우고(`clearPrimaryClip`, 28 아래는 빈 클립), 다른 것이 올라왔으면 건드리지 않는다. Android 10 이상은 앞에 있지 않은 앱이 클립보드를 읽지 못한다 — 그때는 지우지 않고 기다렸다가 `MainActivity.onResume` 에서 다시 본다(남의 클립을 지우지 않는 쪽).
-- **부르는 때(`sync/SyncScheduler.kt`, 앱 프로세스에 하나 — `TalkloftApp.sync`):** IME 가 뜰 때(`onStartInputView`, 같은 칸의 다시 시작은 빼고), 설정 화면을 열 때(`MainActivity.onResume`), 동기화 몫이 바뀐 5초 뒤(마지막 변경에서 5초, 앱 프로세스가 살아 있을 때만), WorkManager. 모두 앱 범위 코루틴에서 돌아 받아쓰기·화면은 기다리지 않는다. 서버에 물을지는 ffi `sync_on` 이 정한다(연결 안 함·흐름 기다림·겹침·변경 뒤 올릴 것 없음·IME 1분 간격이면 묻지 않음). 실패는 `sync <때> failed: <code>` 한 줄만 로그에 남긴다.
+- **부르는 때(`sync/SyncScheduler.kt`, 앱 프로세스에 하나 — `TalkloftApp.sync`):** IME 가 뜰 때(`onStartInputView`, 같은 칸의 다시 시작은 빼고), 설정 화면을 열 때(`MainActivity.onResume` — 앱 전환·권한 창·QR 에서 돌아올 때마다 앞에 오므로 IME 와 같이 마지막으로 물은 지 1분이 지났을 때만), 동기화 몫이 바뀐 5초 뒤(마지막 변경에서 5초, 앱 프로세스가 살아 있을 때만), WorkManager. 모두 앱 범위 코루틴에서 돌아 받아쓰기·화면은 기다리지 않는다. 서버에 물을지는 ffi `sync_on` 이 정한다(연결 안 함·흐름 기다림·겹침·변경 뒤 올릴 것 없음·IME 1분 간격이면 묻지 않음). 실패는 `sync <때> failed: <code>` 한 줄만 로그에 남긴다.
 - **변경 알림(`sync/SyncNotifyingTalkloft.kt`):** `TalkloftApp` 이 연 파사드를 감싸 화면·IME 가 받는 것이다. 성공한 쓰기 가운데 동기화되는 몫(사전 용어·치환·받아쓰기 언어, 프로필, 그리고 기록 몫이 켜졌을 때의 기록 — 받아쓰기 결과 알림·고치기·지우기)만 `changed()` 를 부른다. 기기 설정·API 키는 알리지 않는다.
 - **WorkManager(`sync/SyncWorker.kt`, D-72 사용자 결정 4):** 연결돼 있으면 고유 주기 작업 하나(`talkloft-sync`, 15분, 조건 「네트워크 연결됨」, `KEEP` — 앱을 열 때마다 주기를 다시 세지 않는다), 아니면 지운다. 맞추는 때는 core 를 연 뒤, 동기화 화면에서 연결·끊은 뒤, 그리고 `sync_on` 을 부를 때마다(다른 데서 끊긴 연결이면 지운다). 작업은 core 가 열리기를 30초까지 기다렸다가 `PERIODIC` 으로 부르고 늘 성공으로 끝난다 — 다음 주기가 다시 한다. WorkManager 판은 2.12.0(compileSdk 35 이상, `libs.versions.toml`).
 
@@ -229,7 +229,7 @@ flowchart LR
 
 | 항목 | 값 | 출처 |
 | --- | --- | --- |
-| 권한 | `RECORD_AUDIO`, `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA`, `VIBRATE`, 그리고 WorkManager 가 더하는 `WAKE_LOCK`·`RECEIVE_BOOT_COMPLETED` | D-75 「개인정보」. `POST_NOTIFICATIONS`·포그라운드 서비스 권한은 없다 — WorkManager 가 더하는 `FOREGROUND_SERVICE` 는 `tools:node="remove"` 로 뺀다(작업 E) |
+| 권한 | `RECORD_AUDIO`, `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA`, `VIBRATE`, 그리고 WorkManager 가 더하는 `WAKE_LOCK`·`RECEIVE_BOOT_COMPLETED` | D-75 「개인정보」, 뒤의 둘은 [D-81](../../adr/d-81-android-workmanager-permissions.md)(재부팅 뒤 15분 주기 유지). `POST_NOTIFICATIONS`·포그라운드 서비스 권한은 없다 — WorkManager 가 더하는 `FOREGROUND_SERVICE` 는 `tools:node="remove"` 로 뺀다(D-81) |
 | 기능 | `android.hardware.camera`·`.autofocus` 는 `required="false"` | 카메라가 없는 기기도 URI 붙여넣기로 연결한다(D-75 사용자 결정 7). `CAMERA` 권한이 카메라를 필수 기능으로 만들지 않게 한다 |
 | `<queries>` | `ACTION_MAIN` + `CATEGORY_LAUNCHER` | 프로필 대상 앱 고르기. `QUERY_ALL_PACKAGES` 를 쓰지 않는다(D-75 「프로필」) |
 | 백업 | `allowBackup="false"`, `fullBackupContent="false"`, `dataExtractionRules` 가 클라우드 백업·기기 대 기기 전송 둘 다에서 모든 영역을 뺀다 | D-75 「백업」. `allowBackup=false` 만으로는 Android 12 이상의 기기 대 기기 전송이 남는다 |
@@ -237,7 +237,7 @@ flowchart LR
 | 입력기 | `ime.TalkloftInputMethodService`(`exported`, `android:permission="android.permission.BIND_INPUT_METHOD"`, `android.view.InputMethod` 인텐트, `android.view.im` 메타데이터 `@xml/method`) | 시스템만 묶을 수 있다. 언어 하위 유형을 두지 않는다 — 받아쓰기 언어는 설정이 정한다(D-76) |
 | 화면 언어 | `androidResources.generateLocaleConfig`, `res/resources.properties` 의 `unqualifiedResLocale=en` | 앱별 언어(Android 13 이상) 목록을 `values-*` 에서 만든다 |
 
-- **합친 매니페스트가 기준이다.** 의존 라이브러리가 권한을 더할 수 있다. AndroidX core 는 앱 자신의 서명 권한 `dev.talkloft.android.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` 을 더한다(다른 앱에 주는 권한이 아니라 동적 리시버 보호용). WorkManager(작업 E)는 `WAKE_LOCK`·`RECEIVE_BOOT_COMPLETED`·`FOREGROUND_SERVICE` 를 더한다. 앞의 둘은 남긴다 — 작업 실행 중의 깨움과, 기기를 다시 켠 뒤 주기 작업을 다시 거는 데 쓴다(사람에게 묻는 권한이 아니다). `FOREGROUND_SERVICE` 는 뺀다 — 이 앱은 포그라운드 작업(`setForeground`)을 쓰지 않는다. `ManifestTest` 가 이 목록을 고정한다.
+- **합친 매니페스트가 기준이다.** 의존 라이브러리가 권한을 더할 수 있다. AndroidX core 는 앱 자신의 서명 권한 `dev.talkloft.android.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` 을 더한다(다른 앱에 주는 권한이 아니라 동적 리시버 보호용). WorkManager(작업 E)는 `WAKE_LOCK`·`RECEIVE_BOOT_COMPLETED`·`FOREGROUND_SERVICE` 를 더한다. 앞의 둘은 남긴다 — 작업 실행 중의 깨움과, 기기를 다시 켠 뒤 주기 작업을 다시 거는 데 쓴다(사람에게 묻는 권한이 아니다). `FOREGROUND_SERVICE` 는 뺀다 — 이 앱은 포그라운드 작업(`setForeground`)을 쓰지 않는다. 이 판단은 [D-81](../../adr/d-81-android-workmanager-permissions.md) 이 D-75 「권한 목록」을 보완해 정했다. `ManifestTest` 가 이 목록을 고정한다.
 - **평문 `http`:** 매니페스트의 `usesCleartextTraffic`·네트워크 보안 설정이 정하지 않는다. Rust reqwest 는 Android 의 `cleartextTrafficPermitted` 를 거치지 않으므로, 평문을 허락하는 규칙은 Rust 설정 검증(D-55·D-71·D-74 의 주소 규칙)이다. 사람이 매니페스트를 고쳐도 바뀌지 않는다. 신뢰하는 CA 는 시스템 CA 뿐이다(D-75 사용자 결정 8, 위 「TLS 검증기」).
 
 ## 문자열 자원

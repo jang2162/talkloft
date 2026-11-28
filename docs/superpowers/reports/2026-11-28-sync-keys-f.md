@@ -82,6 +82,40 @@
 - **기기별 공개키로 감싼 건넴(D-79 「다음에 볼 것」):** 교체 뒤 다시 연결이 무거우면 연다.
 - **Android:** ffi 가 `SyncDriver` 의 새 진입점(`rotate_key`·`recover_key`·`connect_recovery`)을 내보내는 것은 D-75 몫이다. 이 작업은 ffi 를 고치지 않았다.
 - **교체 뒤 첫 동기화 전 상태 칸:** `status` 의 키 판·`needs_key`·`rotating` 은 이번 실행의 기억이라 앱을 켠 뒤 첫 동기화 전에는 비어 있다. 키체인을 읽는 가벼운 길(CLI 는 건드리지 않게)이 필요해지면 그때 본다.
-- **아무도 열지 못하는 옛 판 봉투:** 교체한 기기도 열지 못한 봉투는 서버에 남는다(「남은 수」로 보이고 `previous` 를 지우지 못한다 — 두 번째 교체가 `rotation_in_progress` 로 막힌다). 정직한 클라이언트에서는 생기지 않지만, 생기면 지금은 그 계정을 지우고 다시 연결하는 것밖에 없다. 「봉투 하나 지우기」 관리 명령(작업 B 가 남긴 것)과 함께 본다.
+- **아무도 열지 못하는 옛 판 봉투:** 교체한 기기도 열지 못한 봉투(바꿔치기·더 옛 판)는 서버에 남는다(「남은 수」로 보이고 `previous` 를 지우지 못한다 — 두 번째 교체가 `rotation_in_progress` 로 막힌다). 교체 도중 새 키로 붙은 기기가 같은 행을 먼저 올린 경우는 리뷰 반영으로 막았다(아래). 남은 경우는 지금 그 계정을 지우고 다시 연결하는 것밖에 없다. 「봉투 하나 지우기」 관리 명령(작업 B 가 남긴 것)과 함께 본다.
+
+## 리뷰 반영 (2026-11-28)
+
+리뷰 판정 「고친 뒤 병합」(암호·D-79 (c) 문제 없음)의 고칠 것 둘·권하는 것 셋과 main(e35645c, D-76 C) 위로 다시 얹기다.
+
+- **F1 — 새 판이 이미 있는 행의 다시 봉하기.** 리뷰어 재현(교체를 알린 뒤 끊긴 사이 새 연결 코드로 붙은 C 가 같은 행을 먼저 올림 → 다시 봉하기가 `base_seq: null` 로 거절 → 옛 판 봉투가 영영 남아 `left: 1`, 옛 키를 버리지 못함)을 정식 시험으로 넣었다. 리뷰어 권고대로 **서버(와 메모리 서버)가 `replaces` 가 실린 행을 거절할 때도 새 행 이름에 봉투가 있으면 옛 판 봉투를 지운다.** 더해서 클라이언트는 같은 풀에서 받은 새 판의 판(`peek_stamp`)과 옛 판을 견줘, 옛 판이 나중이면 그 순번을 `base_seq` 로 실어 옛 판 값이 이기게 한다 — 서버 규칙만으로는 C 의 처음 값이 A 가 다시 봉한 더 나중 값을 서버에서 덮는다(값은 A 의 로컬에 남아 다음 합치기에서 돌아오지만, A 가 그 몫을 꺼 두었으면 돌아오지 않는다). 거절은 `ResealReport::superseded` 로 세고 남은 수에 넣지 않는다. 대안(「지우기만」 요청)은 프로토콜 칸이 하나 더 필요해 고르지 않았다. 시험 sync `a_row_already_uploaded_with_the_new_key_supersedes_the_old_envelope_and_the_rotation_finishes`(두 방향: C 의 판이 나중·A 의 옛 판이 나중), HTTP `a_rejected_reseal_of_a_row_already_on_the_new_key_still_removes_the_old_envelope`. D-79 「대가」와 sync.md 「키 교체」의 「새 판이 이미 있는 행」에 적었다. 남는 틈: 견준 뒤 푸시 전에 그 행이 또 바뀌어 거절되면 옛 판이 더 나중이었어도 서버에서 지워진다 — 그 값을 쓴 기기가 새 키로 다시 붙을 때 돌아온다.
+- **F2 — 복구 초대 뒤 암호문구를 틀렸다가 되찾은 새 기기.** host `recover_key` 가 `RecoveredKey { fresh }`(되찾기 전에 키가 아예 없었다)를 돌려주고, 데스크톱 `sync_recover_key` 는 `fresh` 면 ④를 기다리며(`sync_first_pending`, 바로 돌지 않음) 화면이 몫 고르기로 간다(`flowAfterUnlock`). 옛 키만 있던 기기는 그대로 합친다. 시험 host `recovering_a_key_on_a_device_without_one_starts_the_connect_flow`, UI `a device that had no key walks the connect flow after recovering it; an old-key device just merges`.
+- **F3 — 다시 봉하기의 논스.** 시험 `resealed_envelopes_never_share_a_nonce`(넷을 다시 봉해 논스가 모두 다르고, 0 이 아니고, 옛 논스와 겹치지 않음).
+- **F4 — 상태의 키 칸.** `SyncStatus.needs_key`·`rotating` 을 `Option<bool>` 로 바꿨다(`null` = 이번 실행에서 아직 키를 보지 않음). CLI `talkloft sync status` 는 늘 `null` 이고 글 출력에 「이 명령은 보안 저장소를 읽지 않는다(`talkloft sync now` 가 키를 쓴다)」를 보인다. 데스크톱은 모름을 「아니다」로 그린다(앱 시작 때 곧 동기화가 채운다). 시험 host `key_fields_are_unknown_until_this_run_has_seen_the_keys`, CLI `status_after_connecting_reads_the_settings_db_only` 에 단언을 더함.
+- **F5 — 작은 틈.** ① 지금 키를 쓴 뒤 진행을 비우기 전에 끊긴 경우 `resume_rotation` 이 진행을 다시 비운다(시험 `a_rotation_cut_after_the_key_switch_resets_progress_on_the_next_sync`). ② CLI 와 앱이 잠금을 함께 쓰지 않는 것, ③ 다시 붙는 동안 잠깐 뜨는 해제 뒤 권고는 sync.md 「키 교체」에 적었다(막지 않음).
+- **D-76 C 가 넘긴 몫 — 받기 전 언어 고르기.** 첫 동기화 미리보기가 「합치면 이 기기의 `language` 가 이기는데 서버 쪽에 다른 `hide` 가 있다」를 `language_hide_at_risk` 로 알리고, 화면이 합치기 아래에 한·영 문구(합친 뒤 「<팩> 팩에서」에서 끄거나 바꾸기를 고름)를 보인다. 막지는 않는다. 시험 sync `first_sync_preview_flags_a_local_language_choice_that_would_drop_the_servers_hide`(`hide` 가 다름·같음·없음, 서버 쪽이 나중). language-packs.md 「확인할 것」의 「작업 F 다」를 이 동작으로 바꿨다.
+- **main 위로 다시 얹기:** 충돌은 language-packs.md 「확인할 것」 하나였다. 리뷰어 안내대로 첫 줄은 main(D-76 C)의 문장을, 바꾸기 줄은 이 브랜치의 「지우지 않고 올린다」를 두었다.
+
+### 리뷰 반영 검증 (다시 얹은 트리)
+
+- `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 경고 0, `scripts/check-forbidden-deps.sh` 통과.
+- `cargo test --workspace --no-fail-fast`: 104 묶음, 통과 2366·실패 0·무시 60(`test result` 줄의 합. `... ok` 줄로 다시 세면 2365, 앞과 같은 한 줄 섞임). main 의 D-76 C 시험이 함께 든 수다.
+- 바인딩 재생성: `FirstSyncView.language_hide_at_risk`·`SyncUnlockView` 를 더한 diff 를 리뷰 반영 커밋에 넣었고, 다시 돌려 diff 없음.
+- UI(CI 와 같은 명령): `typecheck`·`lint`·`test`(357 통과, 실패 0)·`build` 모두 exit 0.
+
+| 되돌린 것 | 실패한 시험 |
+| --- | --- |
+| 서버가 거절된 다시 봉하기의 옛 판을 남김 | `a_rejected_reseal_of_a_row_already_on_the_new_key_still_removes_the_old_envelope` |
+| 메모리 서버가 같음 | `a_row_already_uploaded_with_the_new_key_supersedes_the_old_envelope_and_the_rotation_finishes` |
+| 다시 봉하기가 새 판의 판을 견주지 않음 | 위와 같음(옛 판이 나중인 방향) |
+| 거절을 남은 수로 셈 | 위와 같음 |
+| 다시 봉하기의 논스를 0 으로 고정 | `resealed_envelopes_never_share_a_nonce` |
+| `fresh` 를 늘 거짓으로 | `recovering_a_key_on_a_device_without_one_starts_the_connect_flow` |
+| 미리보기가 `hide` 를 견주지 않음 | `first_sync_preview_flags_a_local_language_choice_that_would_drop_the_servers_hide` |
+| 상태가 보지 않은 키를 본 것으로 | `key_fields_are_unknown_until_this_run_has_seen_the_keys` |
+| UI `flowAfterUnlock` 가 늘 `null` | UI 시험 1 실패(357 중) |
+| `resume_rotation` 의 진행 다시 비우기를 뺌 | **실패하지 않음** — 비우지 않아도 다시 봉한 행을 같은 풀에서 받아 `sync_row` 가 새 순번이 되어 풀린다(리뷰어가 예상한 그대로). 시험은 그 수렴을 지키는 것으로 두고, 다시 비우기는 깔끔함을 위한 것이라 남겼다 |
+
+복구는 모두 `git checkout HEAD -- <파일>`, 끝에 `git status` 깨끗.
 
 띄운 것: 없음(시험 바이너리와 시험 안의 루프백 서버만, 모두 끝남) / 끈 것: 없음.

@@ -1287,7 +1287,8 @@ async fn key_fields_are_unknown_until_this_run_has_seen_the_keys() {
 }
 
 /// 리뷰 F5: 교체가 지금 키를 쓴 뒤 진행을 비우기 전에 끊겼다(새 키 자리가 남고 `sync_row` 는 옛 행 이름의 순번). 다음
-/// 동기화가 진행을 다시 비워 처음부터 받고 수렴한다.
+/// 동기화가 진행을 다시 비우고 수렴한다. 다시 비우지 않아도 다시 봉한 행을 같은 풀에서 받아 `sync_row` 가 새 순번으로
+/// 바뀌어 풀린다 — 이 시험은 그 수렴을 지키고, 다시 비우기 자체를 가르지는 못한다(판단 기록 「구분력」).
 #[tokio::test]
 async fn a_rotation_cut_after_the_key_switch_resets_progress_on_the_next_sync() {
     let (server, a, b) = two_devices();

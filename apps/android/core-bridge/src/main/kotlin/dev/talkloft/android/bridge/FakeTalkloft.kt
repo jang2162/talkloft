@@ -421,6 +421,9 @@ class FakeTalkloft(
         return id
     }
 
+    /** 시험용: 그 행에 고친 글이 남았는가(값은 싣지 않는다). */
+    fun historyCorrected(id: String): Boolean = history.firstOrNull { it.id == id }?.corrected != null
+
     // host stt_disclosure.rs: 그 프로필의 원격(프로필 `stt.remote` → 기기), 방식이 local 이면 없음. 회사·보존은 종류로.
     override fun sttDisclosure(profileId: String?): SttDisclosureView? {
         val keys = if (profileId != null) {

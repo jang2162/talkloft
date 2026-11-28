@@ -2,6 +2,7 @@ package dev.talkloft.android.ui
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -126,11 +127,14 @@ fun ProfileScreen(talkloft: Talkloft, env: AppEnv, id: String, onBack: () -> Uni
         }
         if (picking) {
             for (app in apps) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val on = app.packageName in profile.androidPackages
-                    Checkbox(checked = on, onCheckedChange = { c ->
+                val on = app.packageName in profile.androidPackages
+                Row(
+                    Modifier.toggleable(value = on, onValueChange = { c ->
                         write(if (c) profile.androidPackages + app.packageName else profile.androidPackages - app.packageName)
-                    })
+                    }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = on, onCheckedChange = null)
                     Column {
                         Text(app.label)
                         Hint(app.packageName)

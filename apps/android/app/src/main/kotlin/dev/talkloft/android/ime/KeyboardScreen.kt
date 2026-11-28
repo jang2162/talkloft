@@ -16,8 +16,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -48,7 +51,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 받아쓰기 전용 키보드(D-75 「키보드 모양」): 위 줄(프로필 칩 · 기록하지 않음), 알림 줄, 마이크 단추(음량 고리)와 상태 ·
- * 지난 시간, 아래 줄(키보드 바꾸기 · 띄어쓰기 · 지우기 · 엔터 · 녹음 중에만 취소). 높이는 글자 키보드와 비슷하게 둔다.
+ * 지난 시간(미리보기 띠가 열리면 그 자리를 띠가 쓴다), 아래 줄(키보드 바꾸기 · 띄어쓰기 · 지우기 · 엔터 · 녹음 중에만 취소). 높이는 글자 키보드와 비슷하게 둔다.
  */
 @Composable
 fun KeyboardScreen(
@@ -66,7 +69,12 @@ fun KeyboardScreen(
             ) {
                 TopRow(ui, onChoose = controller::chooseProfile)
                 NoticeLine(ui, controller, onOpenApp)
-                MicArea(ui, controller, now, modifier = Modifier.weight(1f))
+                val preview = ui.preview
+                if (preview != null) {
+                    PreviewStrip(preview, controller, modifier = Modifier.weight(1f))
+                } else {
+                    MicArea(ui, controller, now, modifier = Modifier.weight(1f))
+                }
                 BottomRow(ui, controller, onSwitchKeyboard)
             }
         }
@@ -173,6 +181,68 @@ private fun MicArea(ui: KeyboardUi, controller: KeyboardController, now: () -> L
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(top = 6.dp),
         )
+    }
+}
+
+/**
+ * 미리보기 띠(D-75 사용자 결정 3): 마이크 자리에 결과를 문장 조각으로 보인다. 조각을 누르면 정리본 ↔ 원문(사전 치환까지)을
+ * 오가고, 되돌린 조각은 밑줄 대신 「원문」 표시를 붙인다(색만으로 뜻을 전하지 않는다). 단추는 「넣기」·「버리기」 둘.
+ * 글자 고치기는 없다 — 이 키보드에는 띠 안의 편집 칸에 글자를 넣을 키가 없다.
+ */
+@Composable
+private fun PreviewStrip(preview: PreviewUi, controller: KeyboardController, modifier: Modifier) {
+    val revertLabel = stringResource(R.string.kb_preview_toggle)
+    Column(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+        ) {
+            preview.segments.forEachIndexed { index, segment ->
+                val shape = RoundedCornerShape(6.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                        .clip(shape)
+                        .background(
+                            if (segment.reverted) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                        )
+                        .then(
+                            if (segment.revertible) {
+                                Modifier
+                                    .semantics { contentDescription = revertLabel }
+                                    .pointerInput(index) { detectTapGestures(onTap = { controller.previewToggle(index) }) }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                ) {
+                    Text(segment.text.expose(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    when {
+                        segment.reverted -> Text(
+                            stringResource(R.string.kb_preview_original),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        segment.marked -> Text(
+                            stringResource(R.string.kb_preview_changed),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = controller::previewDiscard) { Text(stringResource(R.string.kb_preview_discard)) }
+            Button(onClick = controller::previewInsert) { Text(stringResource(R.string.kb_preview_insert)) }
+        }
     }
 }
 

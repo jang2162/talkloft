@@ -69,8 +69,47 @@ class DictationResult(
     /** STT 실패의 까닭 코드. */
     val sttFailure: String?,
     val recorded: Boolean,
+    /**
+     * 있으면 바로 넣지 않고 미리보기 띠를 연다(D-75 사용자 결정 3). 열지는 Rust 가 정했다(`output.mode`, `preview_on_change`
+     * 판정). 띠를 닫으면 [Talkloft.reportInsert] 대신 [Talkloft.reportPreview] 로 알리고 [PreviewDraft.close] 한다.
+     */
+    val preview: PreviewDraft? = null,
 ) {
     override fun toString(): String =
         "DictationResult(utteranceId=$utteranceId, status=$status, textChars=${text?.charLen()}, profileId=$profileId, " +
-            "insertMode=$insertMode, pressEnter=$pressEnter, sttFailure=$sttFailure, recorded=$recorded)"
+            "insertMode=$insertMode, pressEnter=$pressEnter, sttFailure=$sttFailure, recorded=$recorded, " +
+            "preview=${preview != null})"
+}
+
+/**
+ * 미리보기 띠에서 다루는 결과 하나(ffi `PreviewDraft`). 조각을 누르면 정리본과 원문(사전 치환까지)을 오간다 — 데스크톱
+ * 「원문 되돌리기」의 모바일 꼴이다. 글자 고치기·지우기는 없다(D-75 「입력」). 메인 스레드에서 불러도 된다(메모리 안의 일).
+ */
+interface PreviewDraft : AutoCloseable {
+    fun segments(): List<PreviewSegment>
+
+    /** 조각 `index` 를 정리본 ↔ 원문으로. 바뀌었으면 참(없는 조각, 되돌릴 수 없는 조각은 거짓). */
+    fun toggle(index: Int): Boolean
+
+    /** 넣을 글: 조각을 처음 사이 공백으로 잇는다. */
+    fun text(): DictatedText
+
+    /** 되돌린 조각 수. */
+    fun editCount(): Int
+}
+
+/** 띠의 조각 하나(ffi `PreviewSegment`). `toString` 에 글을 싣지 않는다. */
+class PreviewSegment(
+    /** 지금 보이는 글. */
+    val text: DictatedText,
+    /** 이 조각의 원문(LLM 입력의 그 부분). 빌 수 있다. */
+    val original: DictatedText,
+    val reverted: Boolean,
+    /** 원문이 있고 정리본과 다르다. 아니면 눌러도 바뀌지 않는다. */
+    val revertible: Boolean,
+    /** 정리가 크게 바꾼 조각(말투·종결 어미·단어 차이). */
+    val marked: Boolean,
+) {
+    override fun toString(): String =
+        "PreviewSegment(chars=${text.charLen()}, reverted=$reverted, revertible=$revertible, marked=$marked)"
 }

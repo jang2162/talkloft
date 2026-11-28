@@ -48,4 +48,9 @@
     <string name="kb_pending_insert">넣기</string>
     <string name="kb_pending_history">기록에서 보기</string>
     <string name="kb_pending_dismiss">닫기</string>
+    <string name="kb_preview_insert">넣기</string>
+    <string name="kb_preview_discard">버리기</string>
+    <string name="kb_preview_original">원문</string>
+    <string name="kb_preview_changed">바뀜</string>
+    <string name="kb_preview_toggle">정리한 문장과 말한 그대로를 오가기</string>
 </resources>

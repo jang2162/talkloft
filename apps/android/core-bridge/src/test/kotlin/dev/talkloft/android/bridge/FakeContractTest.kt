@@ -1,6 +1,7 @@
 package dev.talkloft.android.bridge
 
 import dev.talkloft.ffi.InsertResult
+import dev.talkloft.ffi.PreviewResult
 import dev.talkloft.ffi.KeySource
 import dev.talkloft.ffi.ProfileChoiceSource
 import dev.talkloft.ffi.KeyState
@@ -173,6 +174,40 @@ class FakeContractTest {
                 assertEquals(default to ProfileChoiceSource.DEFAULT, t.chooseProfile("org.example.kbnotes", null)?.pair())
                 t.setDefaultProfile(null)
                 assertEquals(null, t.chooseProfile(null, null))
+            },
+            // --- 미리보기 띠(D-75 작업 C) ---
+            Scenario("previewDraft splits sentences and toggles only revertible segments", "ffi preview.rs PreviewDraft / core preview.rs segments") { t ->
+                t.previewDraft(FakeDictatedText("같은 문장. 바뀐 문장이야."), FakeDictatedText("같은 문장. 바뀐 문장이에요.")).use { d ->
+                    val s = d.segments()
+                    assertEquals(listOf("같은 문장.", "바뀐 문장이야."), s.map { it.text.expose() })
+                    assertEquals(listOf("같은 문장.", "바뀐 문장이에요."), s.map { it.original.expose() })
+                    assertEquals(listOf(false, true), s.map { it.revertible })
+                    assertFalse(d.toggle(0))
+                    assertFalse(d.toggle(2))
+                    assertFalse(d.toggle(-1))
+                    assertTrue(d.toggle(1))
+                    assertTrue(d.segments()[1].reverted)
+                    assertEquals("같은 문장. 바뀐 문장이에요.", d.text().expose())
+                    assertEquals(1, d.editCount())
+                    assertTrue(d.toggle(1))
+                    assertEquals("같은 문장. 바뀐 문장이야.", d.text().expose())
+                    assertEquals(0, d.editCount())
+                    assertFalse(d.toString().contains("문장"))
+                    assertFalse(s.toString().contains("문장"))
+                }
+            },
+            Scenario("reportPreview of an unknown utterance is false, a non-ULID is utterance_id", "ffi core.rs report_preview / preview.rs report") { t ->
+                t.previewDraft(FakeDictatedText("하나."), FakeDictatedText("하나")).use { d ->
+                    for (r in PreviewResult.entries) {
+                        assertFalse(t.reportPreview("01HZZZZZZZZZZZZZZZZZZZZZZZ", d, r, 10))
+                    }
+                    try {
+                        t.reportPreview("not-a-ulid", d, PreviewResult.INSERTED, 0)
+                        fail("expected Internal(utterance_id)")
+                    } catch (e: TalkloftException.Internal) {
+                        assertEquals("utterance_id", e.code)
+                    }
+                }
             },
             Scenario("needsLeadingSpace follows the host rule", "host dictation.rs needs_leading_space") { t ->
                 val cases = listOf(

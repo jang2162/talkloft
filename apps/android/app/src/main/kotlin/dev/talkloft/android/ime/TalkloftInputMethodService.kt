@@ -44,6 +44,9 @@ class TalkloftInputMethodService : InputMethodService(), LifecycleOwner, SavedSt
     private val scope = MainScope()
     private var inputView: View? = null
 
+    /** 지금 칸의 선택 끝(위치만, 글은 없다). */
+    private var selectionEnd: Int? = null
+
     override val lifecycle: Lifecycle get() = lifecycleRegistry
     override val savedStateRegistry: SavedStateRegistry get() = savedState.savedStateRegistry
     override val viewModelStore: ViewModelStore get() = store
@@ -92,9 +95,23 @@ class TalkloftInputMethodService : InputMethodService(), LifecycleOwner, SavedSt
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        selectionEnd = info.initialSelEnd.takeIf { it >= 0 }
         // 연결이 없으면 앞 칸의 것을 들고 있지 않게 내려간 것으로 본다.
         val connection = currentInputConnection ?: return controller.onFieldFinished()
-        controller.onFieldStarted(FieldInfo.of(info), ConnectionTarget(connection))
+        controller.onFieldStarted(FieldInfo.of(info), ConnectionTarget(connection) { selectionEnd })
+    }
+
+    /** 선택 끝을 따라간다. `getExtractedText` 를 주지 않는 앱에서 선택을 끝으로 접을 때 쓴다(D-75 「입력」). */
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int,
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        selectionEnd = maxOf(newSelStart, newSelEnd).takeIf { it >= 0 }
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {

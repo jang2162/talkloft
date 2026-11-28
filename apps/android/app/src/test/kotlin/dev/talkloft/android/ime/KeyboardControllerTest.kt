@@ -29,9 +29,35 @@ class KeyboardControllerTest {
         val committed = mutableListOf<String>()
         val keys = mutableListOf<Int>()
         val actions = mutableListOf<Int>()
+
+        /** 지금 선택된 글. 넣을 때 접혀야 한다. */
+        var selection: String? = null
+
+        /** 거짓이면 선택 끝을 알 수 없는 앱이다. */
+        var collapsible = true
+        var selectionReads = 0
+
+        /** 일어난 순서: `collapse`, `commit`. */
+        val events = mutableListOf<String>()
         override fun textBeforeCursor(n: Int): String? = before
+        override fun selectedText(): CharSequence? {
+            selectionReads++
+            return selection
+        }
+        override fun collapseSelection(): Boolean {
+            if (selection.isNullOrEmpty()) return true
+            if (!collapsible) return false
+            events += "collapse"
+            selection = null
+            return true
+        }
         override fun commitText(text: String): Boolean {
-            if (accept) committed += text
+            // 선택이 남아 있으면 commitText 가 그것을 대체한다 — 시험은 그런 일이 없었는지 본다.
+            check(selection.isNullOrEmpty()) { "commitText would replace the selection" }
+            if (accept) {
+                committed += text
+                events += "commit"
+            }
             return accept
         }
         override fun performEditorAction(action: Int): Boolean {
@@ -468,15 +494,223 @@ class KeyboardControllerTest {
         assertEquals(listOf(KeyEvent.KEYCODE_ENTER), memoInput.keys)
     }
 
+    // --- 미리보기 띠(D-75 사용자 결정 3, 작업 C) ---
+
+    private val strip = listOf("내일 회의는 10시로 옮기자." to "내일 회의는 열 시로 옮기자", "자료 보내 줘." to "자료 보내 줘.")
+
+    /** 띠를 여는 결과 하나까지(Rust 가 미리보기로 정한 결과). */
+    private fun TestScope.openStrip(r: Rig, pressEnter: Boolean = false): String {
+        r.open()
+        r.talkloft.nextResult = FakeResult(
+            "내일 회의는 10시로 옮기자. 자료 보내 줘.",
+            insertMode = InsertMode.PREVIEW,
+            pressEnter = pressEnter,
+            preview = strip,
+        )
+        tap(r)
+        tap(r)
+        return r.talkloft.lastDictation!!.utteranceId
+    }
+
     @Test
-    fun previewModesAreInsertedDirectlyUntilTheStripExists() = runTest {
-        // 미리보기 띠는 작업 C 다. 그때까지 output.mode 와 상관없이 바로 넣는다(판단 기록).
+    fun aPreviewResultOpensTheStripInsteadOfInserting() = runTest {
+        val r = rig()
+        val id = openStrip(r)
+        assertTrue(r.input.committed.isEmpty())
+        assertEquals(Phase.IDLE, r.ui.phase)
+        val segments = r.ui.preview!!.segments
+        assertEquals(listOf("내일 회의는 10시로 옮기자.", "자료 보내 줘."), segments.map { it.text.expose() })
+        assertEquals(listOf(true, false), segments.map { it.revertible })
+        assertEquals("insert_unconfirmed", r.talkloft.utteranceStatus(id))
+        // 띠가 열린 동안 마이크는 받아쓰지 않는다.
+        r.controller.micDown()
+        runCurrent()
+        assertEquals(id, r.talkloft.lastDictation!!.utteranceId)
+        assertEquals(Phase.IDLE, r.ui.phase)
+        // 화면 상태를 찍어도 글이 나오지 않는다.
+        assertFalse(r.ui.toString().contains("회의"))
+    }
+
+    @Test
+    fun aSegmentTogglesAndInsertReportsInsertedWithTheEdits() = runTest {
+        val r = rig()
+        val id = openStrip(r, pressEnter = true)
+        r.clock += 2_000
+        r.controller.previewToggle(0)
+        assertTrue(r.ui.preview!!.segments[0].reverted)
+        assertEquals("내일 회의는 열 시로 옮기자", r.ui.preview!!.segments[0].text.expose())
+        r.controller.previewToggle(1) // 원문과 같은 조각은 바뀌지 않는다.
+        assertFalse(r.ui.preview!!.segments[1].reverted)
+        r.controller.previewInsert()
+        runCurrent()
+        assertEquals(listOf("내일 회의는 열 시로 옮기자 자료 보내 줘."), r.input.committed)
+        assertEquals(listOf(EditorInfo.IME_ACTION_SEND), r.input.actions)
+        assertNull(r.ui.preview)
+        assertEquals("inserted", r.talkloft.utteranceStatus(id))
+        val record = r.talkloft.previewRecord(id)!!
+        // 띠는 둘째 탭을 누른 때 열렸고, 탭의 뗌(100 ms)과 기다린 2초 뒤에 닫혔다.
+        assertEquals(2_100L, record.previewMs)
+        assertEquals(1, record.editCount)
+        assertEquals("내일 회의는 열 시로 옮기자 자료 보내 줘.", record.correctedText)
+        assertTrue(r.talkloft.lastPreview!!.closed)
+    }
+
+    @Test
+    fun discardingTheStripInsertsNothingAndKeepsTheRecordAsCancelled() = runTest {
+        val r = rig()
+        val id = openStrip(r)
+        r.controller.previewDiscard()
+        runCurrent()
+        assertTrue(r.input.committed.isEmpty())
+        assertNull(r.ui.preview)
+        assertNull(r.ui.pending)
+        assertEquals("cancelled", r.talkloft.utteranceStatus(id))
+        assertEquals(0, r.talkloft.previewRecord(id)!!.editCount)
+        assertTrue(r.talkloft.lastPreview!!.closed)
+        // 띠가 닫히면 다시 받아쓴다.
+        r.talkloft.nextResult = FakeResult("다음")
+        tap(r)
+        tap(r)
+        assertEquals(listOf("다음"), r.input.committed)
+    }
+
+    /** 띠가 열린 채 키보드가 내려가면 자동으로 넣지 않고 FAILED, 같은 칸에서 「넣기」로 띠의 결과를 넣는다(작업 B 와 같은 규칙). */
+    @Test
+    fun theKeyboardGoingDownWithTheStripOpenFailsAndOffersTheStripResultLater() = runTest {
+        val r = rig()
+        val id = openStrip(r)
+        r.controller.previewToggle(0)
+        r.controller.onFieldFinished()
+        runCurrent()
+        assertNull(r.ui.preview)
+        assertTrue(r.input.committed.isEmpty())
+        assertEquals("insert_failed", r.talkloft.utteranceStatus(id))
+        assertEquals(1, r.talkloft.previewRecord(id)!!.editCount)
+        assertTrue(r.talkloft.lastPreview!!.closed)
+
+        r.open()
+        assertNull(r.ui.preview)
+        assertEquals(PendingLine(sameField = true), r.ui.pending)
+        r.controller.insertPending()
+        runCurrent()
+        assertEquals(listOf("내일 회의는 열 시로 옮기자 자료 보내 줘."), r.input.committed)
+        assertEquals("inserted", r.talkloft.utteranceStatus(id))
+    }
+
+    @Test
+    fun anotherFieldStartingWhileTheStripIsOpenFailsTheStrip() = runTest {
+        val r = rig()
+        val id = openStrip(r)
+        r.open(r.chat.copy(fieldId = 2))
+        runCurrent()
+        assertNull(r.ui.preview)
+        assertEquals("insert_failed", r.talkloft.utteranceStatus(id))
+        assertEquals(PendingLine(sameField = false), r.ui.pending)
+        // 같은 칸·같은 연결의 재시작은 띠를 그대로 둔다.
+        val second = rig()
+        openStrip(second)
+        second.open()
+        assertTrue(second.ui.preview != null)
+    }
+
+    @Test
+    fun aPreviewResultAfterTheKeyboardWentDownIsNeverShown() = runTest {
         val r = rig()
         r.open()
-        r.talkloft.nextResult = FakeResult("미리보기 프로필", insertMode = InsertMode.PREVIEW)
+        r.talkloft.processing = CompletableDeferred()
+        r.talkloft.nextResult = FakeResult("띠 결과", insertMode = InsertMode.PREVIEW, preview = listOf("띠 결과" to "띠 결과"))
         tap(r)
         tap(r)
-        assertEquals(listOf("미리보기 프로필"), r.input.committed)
+        r.controller.onFieldFinished()
+        r.open()
+        r.talkloft.processing!!.complete(Unit)
+        runCurrent()
+        val id = r.talkloft.lastDictation!!.utteranceId
+        assertNull(r.ui.preview)
+        assertTrue(r.input.committed.isEmpty())
+        assertEquals("insert_failed", r.talkloft.utteranceStatus(id))
+        assertTrue(r.talkloft.lastPreview!!.closed)
+        assertEquals(PendingLine(sameField = true), r.ui.pending)
+    }
+
+    @Test
+    fun aStripInsertThatFailsReportsFailedAndOffersInsert() = runTest {
+        val r = rig()
+        val id = openStrip(r)
+        r.input.accept = false
+        r.controller.previewInsert()
+        runCurrent()
+        assertEquals("insert_failed", r.talkloft.utteranceStatus(id))
+        assertEquals(Notice.INSERT_FAILED, r.ui.notice)
+        assertEquals(PendingLine(sameField = true), r.ui.pending)
+        r.input.accept = true
+        r.controller.insertPending()
+        runCurrent()
+        assertEquals("inserted", r.talkloft.utteranceStatus(id))
+    }
+
+    @Test
+    fun autoResultsWithoutAStripAreInsertedDirectly() = runTest {
+        // Rust 가 띠를 싣지 않으면(auto, 걸리지 않은 preview_on_change) 모드와 상관없이 바로 넣는다.
+        val r = rig()
+        r.open()
+        r.talkloft.nextResult = FakeResult("바로", insertMode = InsertMode.PREVIEW_ON_CHANGE)
+        tap(r)
+        tap(r)
+        assertEquals(listOf("바로"), r.input.committed)
+        assertNull(r.ui.preview)
+    }
+
+    // --- 선택 텍스트(D-75 사용자 결정 4, 작업 C) ---
+
+    @Test
+    fun theSelectionIsReadOnceAtStartAndGoesToTheSessionAsContext() = runTest {
+        val r = rig()
+        r.open()
+        r.input.selection = "고칠 문단"
+        r.talkloft.nextResult = FakeResult("정리한 글")
+        tap(r)
+        assertEquals(1, r.input.selectionReads)
+        assertEquals("고칠 문단", r.talkloft.lastDictation!!.request.selection.toString())
+        assertFalse(r.talkloft.lastDictation!!.request.toString().contains("고칠"))
+        tap(r)
+        // 넣기 전에 선택을 끝으로 접는다 — 선택은 그대로 두고 그 뒤에 넣는다.
+        assertEquals(listOf("collapse", "commit"), r.input.events)
+        assertEquals(listOf("정리한 글"), r.input.committed)
+        assertEquals(1, r.input.selectionReads)
+    }
+
+    @Test
+    fun noSelectionSendsNoContext() = runTest {
+        val r = rig()
+        r.open()
+        r.input.selection = ""
+        tap(r)
+        assertNull(r.talkloft.lastDictation!!.request.selection)
+    }
+
+    @Test
+    fun aSelectionThatCannotBeCollapsedIsNotReplaced() = runTest {
+        val r = rig()
+        r.open()
+        r.input.selection = "지우면 안 되는 글"
+        r.input.collapsible = false
+        r.talkloft.nextResult = FakeResult("결과")
+        tap(r)
+        tap(r)
+        val id = r.talkloft.lastDictation!!.utteranceId
+        assertTrue(r.input.committed.isEmpty())
+        assertEquals("insert_failed", r.talkloft.utteranceStatus(id))
+        assertEquals(Notice.INSERT_FAILED, r.ui.notice)
+    }
+
+    @Test
+    fun aPasswordFieldNeverReadsTheSelection() = runTest {
+        val r = rig()
+        r.input.selection = "비밀"
+        r.open(r.chat.copy(inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD))
+        tap(r)
+        assertEquals(0, r.input.selectionReads)
     }
 
     @Test

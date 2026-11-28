@@ -5,6 +5,7 @@ import dev.talkloft.ffi.ApiKeyView
 import dev.talkloft.ffi.DeviceSettingsView
 import dev.talkloft.ffi.DictionaryView
 import dev.talkloft.ffi.InsertResult
+import dev.talkloft.ffi.PreviewResult
 import dev.talkloft.ffi.ProfileChoiceView
 import dev.talkloft.ffi.ProfileView
 import dev.talkloft.ffi.ReplacementInput
@@ -62,6 +63,16 @@ interface Talkloft : AutoCloseable {
 
     /** `commitText` 의 결과를 기록에 알린다(D-78). 바꾼 행이 있었으면 `true`. */
     suspend fun reportInsert(utteranceId: String, result: InsertResult): Boolean
+
+    /**
+     * 미리보기 띠를 닫은 결과를 기록에 알린다(ffi `report_preview`): `INSERTED` → `inserted`, `FAILED` → `insert_failed`
+     * (D-78), `DISCARDED` → `cancelled`(결과 글은 남는다). `previewMs` 는 띠를 연 뒤 닫기까지, 되돌린 조각이 있으면 수정
+     * 로그가 남는다. 바꾼 행이 있었으면 `true`. `FAILED` 뒤 「넣기」는 [reportInsert] 다.
+     */
+    suspend fun reportPreview(utteranceId: String, draft: PreviewDraft, result: PreviewResult, previewMs: Long): Boolean
+
+    /** 세션 밖에서 띠 하나를 만든다(ffi `PreviewDraft.new`: `output` 을 조각으로 나눠 `input` 에 맞춤). 계약 표가 쓴다. */
+    fun previewDraft(output: DictatedText, input: DictatedText): PreviewDraft
 
     /** 커서 앞 글자(읽지 못했으면 `null`)와 넣을 글로 앞에 공백 하나를 붙일지(host 규칙, D-75 「입력」). */
     fun needsLeadingSpace(beforeCursor: String?, text: DictatedText): Boolean

@@ -1,5 +1,6 @@
 # 1단계(D-76 작업 B 전) 기본 사전. 그때 만든 설정 DB 에는 이 네 줄이 사용자 행으로 있다. 「기존 사용자의 정리 결과가
-# 바뀌지 않는다」 시험이 읽는다(config `tests/packs.rs`, host `src/tests.rs`). 고치지 않는다.
+# 바뀌지 않는다」 시험이 읽는다(config `tests/packs.rs`·`tests/language.rs`, host `src/tests.rs`). 판 올림이 끄는 키
+# (`settings::PHASE1_VOCABULARY`·`PHASE1_REPLACEMENTS`)와 같아야 한다. 고치지 않는다.
 
 version: 1
 

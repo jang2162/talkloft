@@ -370,3 +370,30 @@ fn resolving_never_touches_the_user_rows() {
     };
     assert!(!set.dictionary.replacements.contains(&rule));
 }
+
+/// 판 올림이 끄는 1단계 키(`PHASE1_VOCABULARY`·`PHASE1_REPLACEMENTS`)가 1단계 처음 사전 그대로다. 비지 않은 사용자 사전은
+/// 그 키 중 빠진 것만 끈다.
+#[test]
+fn the_upgrade_hides_exactly_the_missing_phase1_initial_entries() {
+    use talkloft_config::settings::{PHASE1_REPLACEMENTS, PHASE1_VOCABULARY, phase1_language};
+    let phase1: Dictionary = talkloft_config::parse_dictionary(
+        std::path::Path::new("dictionary.yaml"),
+        PHASE1_DICTIONARY,
+    )
+    .unwrap()
+    .value;
+    assert_eq!(phase1.vocabulary, PHASE1_VOCABULARY);
+    assert_eq!(matches(&phase1), PHASE1_REPLACEMENTS);
+    assert_eq!(
+        phase1_language(&PHASE1_VOCABULARY, &PHASE1_REPLACEMENTS),
+        None
+    );
+    let language = phase1_language(&["talkloft", "Docker"], &["리 액트", "톡 로프트"]).unwrap();
+    assert_eq!(
+        serde_json::Value::Object(language),
+        json!({ "hide": {
+            "vocabulary": ["React", "useEffect", "Kubernetes"],
+            "replacements": ["리액트", "유즈 이펙트", "쿠버(네티스|네티즈)"],
+        } })
+    );
+}

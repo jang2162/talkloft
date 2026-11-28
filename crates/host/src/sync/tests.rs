@@ -296,6 +296,111 @@ async fn the_language_row_travels_with_the_dictionary_scope() {
     assert_eq!(changes[0].kinds, ["dictionary"]);
 }
 
+/// 1단계부터 쓰던 기기의 2판 설정 DB 를 만든다(아직 3판으로 열지 않는다, `crate::tests::phase1_database`).
+fn phase1_dir(name: &str, edited: Option<&str>) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    crate::tests::phase1_database(
+        || options(dir.path(), name, Arc::new(MemorySecretStore::new())),
+        edited,
+    );
+    dir
+}
+
+/// 그 데이터 폴더를 앱처럼 연다(2판이면 이 열기가 3판으로 올린다).
+fn open_device(name: &str, dir: tempfile::TempDir) -> Device {
+    let secrets = Arc::new(MemorySecretStore::new());
+    let (host, _) = Host::open(options(dir.path(), name, Arc::clone(&secrets))).unwrap();
+    Device {
+        host,
+        secrets,
+        _dir: dir,
+    }
+}
+
+fn talkloft_hidden() -> talkloft_config::settings::Document {
+    let Value::Object(language) =
+        json!({ "hide": { "vocabulary": ["talkloft"], "replacements": ["톡 로프트"] } })
+    else {
+        unreachable!()
+    };
+    language
+}
+
+/// 판 올림의 hide 는 사전 몫으로 오가 다른 기기에서도 사람이 지운 1단계 항목을 끈다. 한 기기만 지웠어도 그 톰스톤과
+/// hide 가 함께 이겨, 두 기기 모두 1단계처럼 그 항목 없이 받아쓴다(D-76 「기존 사용자」).
+#[tokio::test]
+async fn a_phase1_item_removed_on_one_device_stays_off_on_both_after_upgrading_and_syncing() {
+    // B 의 행이 먼저 생겨, 나중에 지운 A 의 톰스톤이 이긴다(실제로는 2판 동안의 동기화가 같은 결과를 낸다).
+    let b_dir = phase1_dir("B", None);
+    let a_dir = phase1_dir("A", Some(crate::tests::PHASE1_WITHOUT_TALKLOFT));
+    let (a, b) = (open_device("A", a_dir), open_device("B", b_dir));
+    assert_eq!(language_of(&a), talkloft_hidden());
+    assert!(language_of(&b).is_empty(), "B kept every phase 1 item");
+
+    let server = MemoryServer::new();
+    let key = SyncKey::generate(&mut OsRandom).unwrap();
+    connect(&a, &key);
+    connect(&b, &key);
+    sync(&a, &server).await;
+    let received = sync(&b, &server).await;
+    assert!(received.held.is_empty(), "{received:?}");
+    sync(&a, &server).await;
+
+    for d in [&a, &b] {
+        assert_eq!(language_of(d), talkloft_hidden());
+        d.host.poll_settings();
+        let stt = d.host.assembly().stt_settings(None);
+        assert_eq!(
+            stt.vocabulary.expose(),
+            &["React", "useEffect", "Kubernetes"]
+                .map(String::from)
+                .to_vec()
+        );
+        let input = talkloft_core::Sensitive::new("톡 로프트를".to_owned());
+        assert_eq!(
+            d.host.assembly().replacer(None).apply(&input).text.expose(),
+            "톡 로프트를"
+        );
+    }
+}
+
+/// 판 올림의 hide 는 그 DB 의 처음 값 시각으로 적혀, 먼저 올린 기기에서 사람이 고른 언어 값을 덮지 않는다. 늦게 올린 기기가
+/// 지금 시각으로 썼다면 그 기기의 판 올림 값이 사람의 값을 이겼을 것이다.
+#[tokio::test]
+async fn a_language_choice_made_after_upgrading_beats_another_devices_upgrade_hide() {
+    let b_dir = phase1_dir("B", Some(crate::tests::PHASE1_WITHOUT_TALKLOFT));
+    let a_dir = phase1_dir("A", Some(crate::tests::PHASE1_WITHOUT_TALKLOFT));
+    let a = open_device("A", a_dir);
+    let Value::Object(mixed) = json!({ "mixed": [] }) else {
+        unreachable!()
+    };
+    a.host
+        .write_settings(Edit::Import(Change::MergeItems {
+            profiles: None,
+            dictionary: Some(talkloft_config::settings::DictionaryValue {
+                language: mixed,
+                ..Default::default()
+            }),
+        }))
+        .unwrap();
+    let mut chosen = talkloft_hidden();
+    chosen.insert("mixed".into(), json!([]));
+    assert_eq!(language_of(&a), chosen, "the merge keeps the upgrade hide");
+    // B 는 사람이 A 에서 고른 뒤에 앱을 올린다.
+    let b = open_device("B", b_dir);
+    assert_eq!(language_of(&b), talkloft_hidden());
+
+    let server = MemoryServer::new();
+    let key = SyncKey::generate(&mut OsRandom).unwrap();
+    connect(&a, &key);
+    connect(&b, &key);
+    sync(&b, &server).await;
+    sync(&a, &server).await;
+    sync(&b, &server).await;
+    assert_eq!(language_of(&a), chosen);
+    assert_eq!(language_of(&b), chosen);
+}
+
 /// 이 기기에 없는 언어 팩을 고른 받은 값은 사전 몫째 보류한다(D-76 「동기화」, D-71 「합친 결과가 이 기기에서 틀릴 때」).
 #[tokio::test]
 async fn a_received_language_pack_missing_here_holds_the_dictionary_scope() {

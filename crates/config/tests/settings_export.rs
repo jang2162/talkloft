@@ -188,8 +188,9 @@ fn unset_config_keys_are_written_as_commented_defaults() {
         text.contains("\n# audio:  # 기본값\n#   input_device: default\n"),
         "{text}"
     );
-    // `stt.language` 는 내장 기본값이 「생략 = 받아쓰기 언어 팩 따름」이라 주석 줄도 없다(D-76).
-    assert!(!text.contains("\n  # language: ko"), "{text}");
+    // `stt.language` 의 내장 기본값은 「생략 = 받아쓰기 언어 팩 따름」이다. 키를 찾을 수 있게 고른 팩(내장 기본 `ko`)의 값을
+    // 기본값 주석으로 쓴다(D-76).
+    assert!(text.contains("\n  # language: ko  # 기본값\n"), "{text}");
     assert!(
         !text.contains("\n  # chain"),
         "chain 은 저장돼 있어 주석이 아니다: {text}"

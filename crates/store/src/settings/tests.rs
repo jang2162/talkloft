@@ -119,17 +119,19 @@ fn tables_match_storage_md() {
             "body"
         ])
     );
+    // 3판: 판 올림 뒤 할 일. 끝내면 실제로 지우므로 공통 열이 없다(sync_state 와 같은 예외).
+    assert_eq!(columns(&store.conn, "settings_upgrade"), set(&["step"]));
     let strict: i64 = store
         .conn
         .query_row(
             "SELECT count(*) FROM pragma_table_list WHERE schema = 'main' AND strict = 1 \
              AND name IN ('settings_document', 'profile', 'vocabulary_term', 'replacement', \
-             'settings_change', 'language_pack')",
+             'settings_change', 'language_pack', 'settings_upgrade')",
             [],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(strict, 6);
+    assert_eq!(strict, 7);
 }
 
 /// 2판(D-71)에서 3판(D-76)으로: 판을 올리기 전에 `settings.db.bak-2` 를 남기고(distribution.md 「버전과 호환」), 행은
@@ -168,6 +170,58 @@ fn version_two_upgrades_to_three_with_a_backup_and_keeps_the_rows() {
         )
         .unwrap();
     assert_eq!(has_packs, 0, "the backup is the version 2 schema");
+}
+
+/// 3판으로 올릴 때 행이 있던 DB 에만 `phase1_dictionary` 할 일이 남는다. 새 DB 와 처음 값을 넣기 전에 멈춘 빈 2판 DB 는
+/// 새 사용자와 같아 남지 않는다. 끝내면 지워지고 다시 열어도 생기지 않는다.
+#[test]
+fn only_a_used_database_gets_the_phase1_dictionary_step_and_finishing_it_removes_it() {
+    let (_dir, path) = temp();
+    let store = SettingsStore::open(&path).unwrap();
+    assert!(store.pending_upgrades().unwrap().is_empty(), "new database");
+    drop(store);
+
+    let (_dir, path) = temp();
+    let v2 = Migrations::new(MIGRATION_SLICE[..2].to_vec());
+    drop(open_app(&path, &v2, 2).unwrap());
+    let store = SettingsStore::open(&path).unwrap();
+    assert!(
+        store.pending_upgrades().unwrap().is_empty(),
+        "empty version 2"
+    );
+    drop(store);
+
+    let (_dir, path) = temp();
+    let mut store = open_app(&path, &v2, 2).unwrap();
+    let id = device();
+    put_term(&mut store, id, "React", "V");
+    store
+        .write_at(id, UnixMillis(5), |w| w.delete_vocabulary_term("React"))
+        .unwrap();
+    drop(store);
+    let mut store = SettingsStore::open(&path).unwrap();
+    assert_eq!(
+        store.pending_upgrades().unwrap(),
+        [UPGRADE_PHASE1_DICTIONARY]
+    );
+    let earliest = store.write(id, |w| w.earliest_created_at()).unwrap();
+    assert!(earliest.is_some(), "a tombstone still counts");
+    assert!(
+        store
+            .write(id, |w| w.finish_upgrade(UPGRADE_PHASE1_DICTIONARY))
+            .unwrap()
+    );
+    assert!(
+        !store
+            .write(id, |w| w.finish_upgrade(UPGRADE_PHASE1_DICTIONARY))
+            .unwrap()
+    );
+    drop(store);
+    let store = SettingsStore::open(&path).unwrap();
+    assert!(
+        store.pending_upgrades().unwrap().is_empty(),
+        "finished stays finished"
+    );
 }
 
 // --- 열기 ---

@@ -159,7 +159,16 @@ flowchart LR
 새 설정 DB 의 처음 사전은 비어 있다(`defaults/dictionary.yaml` 의 `vocabulary: []`·`replacements: []`, `language` 는 주석). 1단계 처음 사전 네 줄(React·useEffect·Kubernetes·talkloft와 그 치환)은 한국어 팩의 바탕·혼용 `en` 칸에 있다. 1단계부터 쓰던 설정 DB 에는 그 네 줄이 사용자 행으로 남고, 팩의 같은 항목과 키가 같아 사용자 행이 이긴다. 두 경우 모두 합친 사전·STT 요청(언어·용어)·정리 프롬프트 버전이 1단계 조립과 같다 — 시험이 고정한다:
 
 - config `tests/language.rs` `old_and_new_settings_dbs_merge_to_the_phase1_dictionary`: 합친 사전·언어 층·STT 언어(프로필마다).
-- host `src/tests.rs` `old_and_new_settings_dbs_dictate_exactly_like_phase1`: 치환 결과, STT 언어·용어, 정리 프롬프트 버전 ID 가 1단계 조립(사용자 사전만 + 내장 언어 층)과 같다(프로필마다).
+- host `src/tests.rs` `old_and_new_settings_dbs_dictate_exactly_like_phase1`: 치환 결과, STT 언어·용어, 정리 프롬프트 버전 ID 가 1단계 조립(사용자 사전만 + 내장 언어 층)과 같다(프로필마다). 옛 설정 DB 는 실제 2판 DB 를 3판으로 올려 만든다.
+
+**1단계 처음 사전을 고친 사용자.** 처음 항목을 지웠거나 `match` 를 바꾼 사용자(사전을 통째로 비운 사용자 포함)는 그 항목이 1단계 정리 결과에 없었다. 팩 항목은 사용자 행에 같은 키가 없으면 붙으므로, 그대로 두면 바탕 칸에서 되살아나 치환·STT 용어가 바뀐다. 그래서 설정 DB 를 2판에서 3판으로 올릴 때 **1단계 처음 사전 항목(`settings::PHASE1_VOCABULARY`·`PHASE1_REPLACEMENTS`) 중 사용자 행에 지금 없는 것을 `language.hide` 로 적는다**(톰스톤이 있든 없든 「처음 사전에 있었는데 지금 없다」로 판정한다). 끌 것이 없으면 `language` 행을 만들지 않는다. 판 올림 뒤 한 번만 한다 — 자리와 시각 규칙은 [저장소](storage.md) 「설정 DB」의 `settings_upgrade`. 새 설정 DB 는 해당 없다.
+
+- 가져오기·내보내기: 내보낸 `dictionary.yaml` 맨 위에 `language: { hide: … }` 로 보이고, 그 파일을 다시 가져오면 같은 값이다. `language:` 가 없는 파일로 **바꾸기** 가져오기를 하면 `hide` 도 빠져 팩 항목이 다시 쓰인다(가져오기의 뜻 그대로, 미리보기의 사전 몫에 보인다). 판 올림은 다시 돌지 않는다.
+- 동기화: `hide` 는 `language` 행이라 사전 몫으로 오간다. 한 기기에서만 지운 처음 항목도 그 톰스톤과 `hide` 가 함께 이겨 두 기기 모두 그 항목 없이 받아쓴다. 판 올림의 `language` 행은 처음 값을 넣은 때의 시각이라, 먼저 3판으로 오른 기기에서 사람이 고른 언어 값이 늦게 오른 기기의 판 올림 값에 덮이지 않는다.
+- 대가: 기기 하나가 아직 2판인 동안 그 기기에서 지운 처음 항목은, 이미 3판인 기기에서 `hide` 가 되지 않는다(그 기기의 판 올림은 이미 끝났다). 그 기기에서는 팩 항목이 다시 보이고, 사전 화면의 「팩에서」 묶음(작업 C)에서 끈다. 2판 기기가 3판으로 오르면 그 기기의 판 올림이 같은 항목을 끄지만, 행 단위 마지막 수정 우선이라 먼저 오른 기기의 `language` 행과 섞이지 않고 한쪽이 이긴다.
+- 시험: config `tests/language.rs` `the_upgrade_hides_exactly_the_missing_phase1_initial_entries`(끄는 키가 1단계 처음 사전 그대로), host `src/tests.rs` `an_edited_phase1_dictionary_still_dictates_like_phase1_after_the_upgrade`(지운 항목·비운 사전·`match` 를 바꾼 항목·더하고 순서를 바꾼 사전에서 치환·STT·정리 프롬프트가 1단계와 같음, 내보내기·가져오기), host `sync/tests.rs` `a_phase1_item_removed_on_one_device_stays_off_on_both_after_upgrading_and_syncing`·`a_language_choice_made_after_upgrading_beats_another_devices_upgrade_hide`, store `only_a_used_database_gets_the_phase1_dictionary_step_and_finishing_it_removes_it`.
+
+**판이 다른 기기 사이의 동기화.** 동기화 봉투의 `schema` 는 행마다가 아니라 쓴 앱의 설정 DB 판이다. 그래서 3판 기기가 올린 **모든 행**(`language` 만이 아니라 용어·치환·프로필·프롬프트까지)을 2판 기기는 `newer_schema` 로 몫째 보류한다. 한쪽만 앱을 올리면 그동안 다른 쪽은 아무 몫도 받지 않고 앱을 올리라는 알림을 본다([동기화](sync.md) 「보류」). D-71 설계 그대로의 동작이고, 2판 앱이 모르는 `language` 행을 잘못 읽지 않게 하는 대가다.
 
 기본 `config.yaml` 에서도 `stt.language: ko` 줄을 주석으로 바꿨다. 새 설정 DB 에 `ko` 가 사용자 값으로 들어가면 주 언어 팩을 바꿔도 STT 언어가 따라오지 않는다. 1단계 처음 값 넣기는 그 줄을 내장 기본값과 같다고 걸렀으므로 옛 설정 DB 에도 그 행이 없다.
 

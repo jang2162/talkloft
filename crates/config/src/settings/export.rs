@@ -84,6 +84,12 @@ pub fn export(settings: &Settings, parts: &[Part], options: &ExportOptions) -> V
             Part::Config => {
                 let mut stored = Value::Object(settings.config.clone());
                 let mut defaults = Value::Object(built_in_config(options.platform));
+                // 내장 기본값의 `stt.language` 는 생략(주 언어 팩을 따름)이라 기본값 맵에 없다. 키를 찾을 수 있게 지금
+                // 고른 주 언어 팩이 정하는 값을 기본값 주석으로 쓴다(config.md 「stt.language」).
+                if let Some(Value::Object(stt)) = defaults.get_mut("stt") {
+                    stt.entry("language")
+                        .or_insert_with(|| Value::String(pack_stt_language(settings)));
+                }
                 if options.redact {
                     redact(&mut stored, false);
                     redact(&mut defaults, false);
@@ -106,6 +112,20 @@ pub fn export(settings: &Settings, parts: &[Part], options: &ExportOptions) -> V
         files.push(ExportFile { part, text });
     }
     files
+}
+
+/// 사전 몫의 `language.primary`(없으면 내장 기본값) 팩의 STT 언어. 이 기기에 없는 팩이면 내장 기본 팩의 것이다.
+fn pack_stt_language(settings: &Settings) -> String {
+    settings
+        .dictionary
+        .language
+        .get("primary")
+        .and_then(Value::as_str)
+        .and_then(crate::packs::bundled_pack)
+        .map_or_else(
+            || crate::packs::default_layer().stt_language.clone(),
+            |pack| pack.stt.language.clone(),
+        )
 }
 
 /// 평가 스냅숏: 실행에 쓴 설정(저장된 값에 앱 기본값을 채운 것)을 몫별 YAML로 쓴다. 내보내기와 달리 기본값까지

@@ -15,3 +15,22 @@ CREATE TABLE language_pack (
     revision    INTEGER NOT NULL,
     body        TEXT    NOT NULL
 ) STRICT;
+
+-- settings_upgrade 는 판을 올린 뒤 앱이 한 번 할 일이다(storage.md 「설정 DB」). 행 이름은 store 가 뜻을 모르는 글자다.
+-- 끝내면 실제로 지운다(규칙 14 의 예외, sync_state 와 같다). 동기화하지 않는다.
+--
+-- phase1_dictionary: 1단계 처음 사전 항목 중 사용자가 지우거나 match 를 바꾼 것을 언어 문서의 hide 로 적는다(D-76 「기존 사용자」). 그
+-- 항목이 한국어 팩(바탕 칸)에서 되살아나지 않게 하려는 것이다. 행이 하나라도 있던 DB(1·2판에서 쓰던 DB)에만 남긴다 —
+-- 새로 만드는 DB 는 이 마이그레이션 때 비어 있고, 처음 값을 넣기 전에 죽은 2판 DB 도 비어 있어 새 사용자와 같다.
+-- 지운 것과 처음부터 없던 것은 이 판 올림 때만 가를 수 있어 앱이 그 일을 끝낼 때까지 이 행이 기억한다.
+CREATE TABLE settings_upgrade (
+    step        TEXT    NOT NULL PRIMARY KEY
+) STRICT;
+
+INSERT INTO settings_upgrade (step)
+SELECT 'phase1_dictionary'
+WHERE EXISTS (SELECT 1 FROM settings_document)
+   OR EXISTS (SELECT 1 FROM profile)
+   OR EXISTS (SELECT 1 FROM vocabulary_term)
+   OR EXISTS (SELECT 1 FROM replacement)
+   OR EXISTS (SELECT 1 FROM settings_change);

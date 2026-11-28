@@ -1156,16 +1156,15 @@ mod stt_routes {
 /// 1단계(D-76 작업 B 전) 기본 사전. 그때 만든 설정 DB 에는 이 네 줄이 사용자 행으로 있다.
 const PHASE1_DICTIONARY: &str = include_str!("../../config/tests/fixtures/phase1-dictionary.yaml");
 
-/// 1단계부터 쓰던 설정 DB: 처음 값 위에 1단계 처음 사전 네 줄이 사용자 행으로 있다.
-fn phase1_user(root: &Path) {
+/// 사전 몫을 YAML 가져오기(바꾸기)로 쓴다. 파일에 없는 줄은 톰스톤이 된다(사람이 사전에서 지운 것과 같다).
+fn import_dictionary(host: &Host, text: &str) {
     use talkloft_config::settings::{ImportFile, ImportMode, ImportOptions, Part, import};
-    let (host, _) = Host::open(options(root, Arc::new(MemorySecretStore::new()))).unwrap();
     let current = host.stored_settings().unwrap().settings;
     let imported = import(
         &[ImportFile {
             part: Part::Dictionary,
             path: "dictionary.yaml".into(),
-            text: PHASE1_DICTIONARY.to_owned(),
+            text: text.to_owned(),
         }],
         &current,
         &ImportOptions::new(ImportMode::Replace, Platform::MacOs),
@@ -1174,14 +1173,81 @@ fn phase1_user(root: &Path) {
     host.write_settings(Edit::Import(imported.change)).unwrap();
 }
 
+/// 1단계부터 쓰던 설정 DB 를 2판으로 만든다: 처음 값 위에 1단계 처음 사전 네 줄을 사용자 행으로 넣고, `edited` 가 있으면
+/// 사람이 사전을 그렇게 고쳤다. 끝에 3판이 더한 표를 지우고 판을 2로 되돌린다 — 3판 마이그레이션은 표만 더하므로 이것이
+/// 2판 DB 와 같고, 다음 열기가 실제 2판→3판 올림(`settings_upgrade` 의 할 일 포함)을 지난다.
+pub(crate) fn phase1_database(options: impl Fn() -> HostOptions, edited: Option<&str>) {
+    let data_dir = options().data_dir;
+    let (host, _) = Host::open(options()).unwrap();
+    import_dictionary(&host, PHASE1_DICTIONARY);
+    if let Some(edited) = edited {
+        import_dictionary(&host, edited);
+    }
+    drop(host);
+    let conn = rusqlite::Connection::open(data_dir.join("settings.db")).unwrap();
+    let language: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM settings_document WHERE name = 'language'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(language, 0, "a version 2 database has no language row");
+    conn.execute_batch(
+        "DROP TABLE language_pack; DROP TABLE settings_upgrade; PRAGMA user_version = 2;",
+    )
+    .unwrap();
+}
+
+fn phase1_user(root: &Path) {
+    phase1_database(|| options(root, Arc::new(MemorySecretStore::new())), None);
+}
+
+fn parse_dictionary(text: &str) -> talkloft_config::Dictionary {
+    talkloft_config::parse_dictionary(Path::new("dictionary.yaml"), text)
+        .unwrap()
+        .value
+}
+
+/// 사용자 사전만으로 조립한 1단계의 치환·STT·정리 프롬프트와 `assembly` 가 같은지 프로필마다 본다.
+fn assert_dictates_like_phase1(
+    assembly: &Assembly,
+    phase1: &talkloft_config::Dictionary,
+    input: &talkloft_core::Sensitive<String>,
+    label: &str,
+) {
+    let expected = talkloft_core::Replacer::new(phase1).apply(input);
+    let mut profiles: Vec<Option<&talkloft_config::Profile>> = vec![None];
+    profiles.extend(assembly.config().profiles.profiles.iter().map(Some));
+    for profile in profiles {
+        let label = format!("{label} {}", profile.map_or("(none)", |p| p.id.as_str()));
+        let replaced = assembly.replacer(profile).apply(input);
+        assert_eq!(replaced.text.expose(), expected.text.expose(), "{label}");
+        let stt = assembly.stt_settings(profile);
+        assert_eq!(stt.language.as_deref(), Some("ko"), "{label}");
+        assert_eq!(stt.vocabulary.expose(), &phase1.vocabulary, "{label}");
+        if let Some(profile) = profile {
+            let phase1_prompt = talkloft_core::Cleaner::new(
+                profile,
+                &assembly.config().prompts,
+                phase1,
+                talkloft_core::PromptVersionSource::AppUpdate,
+            );
+            let cleaner = assembly.cleaner(profile, talkloft_core::PromptVersionSource::AppUpdate);
+            assert_eq!(
+                cleaner.prompt().version_id(),
+                phase1_prompt.prompt().version_id(),
+                "{label}"
+            );
+        }
+    }
+}
+
 /// D-76 「기존 사용자의 정리 결과가 바뀌지 않는다」: 옛 설정 DB(사용자 행 네 줄 + 팩)와 새 설정 DB(빈 사전 + 팩)의 치환
 /// 결과·STT 요청(언어·용어)·정리 프롬프트(버전 ID)가 1단계 조립(사용자 사전만, 내장 언어 층)과 같다. 프로필마다 본다.
 #[test]
 fn old_and_new_settings_dbs_dictate_exactly_like_phase1() {
-    let phase1: talkloft_config::Dictionary =
-        talkloft_config::parse_dictionary(Path::new("dictionary.yaml"), PHASE1_DICTIONARY)
-            .unwrap()
-            .value;
+    let phase1 = parse_dictionary(PHASE1_DICTIONARY);
     let old_dir = tempfile::tempdir().unwrap();
     phase1_user(old_dir.path());
     let new_dir = tempfile::tempdir().unwrap();
@@ -1191,6 +1257,15 @@ fn old_and_new_settings_dbs_dictate_exactly_like_phase1() {
             .0
     };
     let (old, new) = (open(old_dir.path()), open(new_dir.path()));
+    // 고치지 않은 1단계 사전은 끌 것이 없어 언어 행을 만들지 않는다.
+    assert!(
+        old.stored_settings()
+            .unwrap()
+            .settings
+            .dictionary
+            .language
+            .is_empty()
+    );
     let (old, new) = (old.assembly(), new.assembly());
     assert_eq!(
         old.config().dictionary.vocabulary.len(),
@@ -1205,35 +1280,116 @@ fn old_and_new_settings_dbs_dictate_exactly_like_phase1() {
     let input = talkloft_core::Sensitive::new(
         "리액트에서 유즈 이펙트 쓰고 쿠버네티즈에 올린 톡 로프트를 리액트들에서".to_owned(),
     );
-    let expected = talkloft_core::Replacer::new(&phase1).apply(&input);
-    let mut profiles: Vec<Option<&talkloft_config::Profile>> = vec![None];
-    profiles.extend(old.config().profiles.profiles.iter().map(Some));
-    for profile in profiles {
-        let label = profile.map_or("(none)", |p| p.id.as_str());
-        for assembly in [&old, &new] {
-            let replaced = assembly.replacer(profile).apply(&input);
-            assert_eq!(replaced.text.expose(), expected.text.expose(), "{label}");
-            let stt = assembly.stt_settings(profile);
-            assert_eq!(stt.language.as_deref(), Some("ko"), "{label}");
-            assert_eq!(stt.vocabulary.expose(), &phase1.vocabulary, "{label}");
-        }
-        if let Some(profile) = profile {
-            let phase1_prompt = talkloft_core::Cleaner::new(
-                profile,
-                &old.config().prompts,
-                &phase1,
-                talkloft_core::PromptVersionSource::AppUpdate,
-            );
-            for assembly in [&old, &new] {
-                let cleaner =
-                    assembly.cleaner(profile, talkloft_core::PromptVersionSource::AppUpdate);
-                assert_eq!(
-                    cleaner.prompt().version_id(),
-                    phase1_prompt.prompt().version_id(),
-                    "{label}"
-                );
-            }
-        }
+    assert_dictates_like_phase1(&old, &phase1, &input, "old");
+    assert_dictates_like_phase1(&new, &phase1, &input, "new");
+}
+
+pub(crate) const PHASE1_WITHOUT_TALKLOFT: &str = "version: 1
+vocabulary: [React, useEffect, Kubernetes]
+replacements:
+  - { match: 리액트, to: React }
+  - { match: 유즈 이펙트, to: useEffect }
+  - { match: 쿠버(네티스|네티즈), regex: true, to: Kubernetes }
+";
+
+/// 리뷰 지적 재현(D-76 「기존 사용자」): 1단계 처음 사전을 고친 사용자도 3판으로 오른 뒤 정리 결과가 1단계와 같다 —
+/// 지우거나 `match` 를 바꾼 처음 항목은 판 올림이 `language.hide` 로 적어 한국어 팩에서 되살아나지 않는다. 더하고 순서만
+/// 바꾼 사전은 끌 것이 없다.
+#[test]
+fn an_edited_phase1_dictionary_still_dictates_like_phase1_after_the_upgrade() {
+    let cases: [(&str, &str, Value); 4] = [
+        (
+            "removed",
+            PHASE1_WITHOUT_TALKLOFT,
+            json!({ "hide": { "vocabulary": ["talkloft"], "replacements": ["톡 로프트"] } }),
+        ),
+        (
+            "emptied",
+            "version: 1\nvocabulary: []\nreplacements: []\n",
+            json!({ "hide": {
+                "vocabulary": ["React", "useEffect", "Kubernetes", "talkloft"],
+                "replacements": ["리액트", "유즈 이펙트", "쿠버(네티스|네티즈)", "톡 로프트"],
+            } }),
+        ),
+        (
+            "match changed",
+            "version: 1
+vocabulary: [React, useEffect, Kubernetes, talkloft]
+replacements:
+  - { match: 리 액트, to: React }
+  - { match: 유즈 이펙트, to: useEffect }
+  - { match: 쿠버(네티스|네티즈), regex: true, to: Kubernetes }
+  - { match: 톡 로프트, to: talkloft, particles: false }
+",
+            json!({ "hide": { "replacements": ["리액트"] } }),
+        ),
+        (
+            "added and reordered",
+            "version: 1
+vocabulary: [talkloft, Docker, React, useEffect, Kubernetes]
+replacements:
+  - { match: 톡 로프트, to: talkloft, particles: false }
+  - { match: 도커, to: Docker }
+  - { match: 리액트, to: React }
+  - { match: 유즈 이펙트, to: useEffect }
+  - { match: 쿠버(네티스|네티즈), regex: true, to: Kubernetes }
+",
+            json!({}),
+        ),
+    ];
+    let input = talkloft_core::Sensitive::new(
+        "리액트랑 리 액트에서 유즈 이펙트 쓰고 쿠버네티즈와 도커에 올린 톡 로프트를".to_owned(),
+    );
+    for (label, edited, language) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || options(dir.path(), Arc::new(MemorySecretStore::new()));
+        phase1_database(open, Some(edited));
+        let (host, _) = Host::open(open()).unwrap();
+        let stored = host.stored_settings().unwrap().settings;
+        assert_eq!(
+            Value::Object(stored.dictionary.language.clone()),
+            language,
+            "{label}"
+        );
+        assert_dictates_like_phase1(&host.assembly(), &parse_dictionary(edited), &input, label);
+
+        // 내보낸 dictionary.yaml 에 그대로 보이고, 그 파일을 다시 가져와도(바꾸기) 같은 값이다.
+        let exported = talkloft_config::settings::export(
+            &stored,
+            &[talkloft_config::settings::Part::Dictionary],
+            &talkloft_config::settings::ExportOptions {
+                platform: Platform::MacOs,
+                redact: false,
+            },
+        );
+        let text = &exported[0].text;
+        assert_eq!(
+            text.contains("hide:"),
+            label != "added and reordered",
+            "{label}\n{text}"
+        );
+        import_dictionary(&host, text);
+        assert_eq!(
+            host.stored_settings().unwrap().settings.dictionary,
+            stored.dictionary,
+            "{label}"
+        );
+
+        // 할 일은 한 번뿐이다: `language:` 가 없는 파일로 바꾸면 hide 가 빠지고(팩 항목이 다시 쓰인다), 다시 열어도
+        // 판 올림이 되살리지 않는다.
+        import_dictionary(&host, edited);
+        drop(host);
+        let (host, _) = Host::open(open()).unwrap();
+        assert!(
+            host.stored_settings()
+                .unwrap()
+                .settings
+                .dictionary
+                .language
+                .is_empty(),
+            "{label}"
+        );
+        drop(host);
     }
 }
 

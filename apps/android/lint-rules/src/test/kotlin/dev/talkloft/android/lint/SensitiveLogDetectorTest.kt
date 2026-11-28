@@ -5,6 +5,7 @@ import com.android.tools.lint.checks.infrastructure.TestFile
 import com.android.tools.lint.detector.api.Detector
 import com.android.tools.lint.detector.api.Issue
 
+/** 리뷰가 쓴 위반 꼴 11개 가운데 잡는 10개를 하나씩, 못 보는 꼴(문서에 적은 것)과 막지 않을 꼴을 고정한다. */
 class SensitiveLogDetectorTest : LintDetectorTest() {
     override fun getDetector(): Detector = SensitiveLogDetector()
     override fun getIssues(): List<Issue> = listOf(SensitiveLogDetector.ISSUE)
@@ -26,47 +27,94 @@ class SensitiveLogDetectorTest : LintDetectorTest() {
         ).indented(),
     )
 
-    fun testExposeInLogsAndTemplatesIsAnError() {
-        lint().files(
-            *stubs,
-            kotlin(
-                """
-                package dev.talkloft.android
-                import android.util.Log
-                import dev.talkloft.android.bridge.AppLog
-                import dev.talkloft.android.bridge.DictatedText
-                import dev.talkloft.ffi.SensitiveText
-                fun bad(log: AppLog, t: DictatedText, s: SensitiveText) {
-                    log.info("ime", t.expose())
-                    Log.d("talkloft", s.expose())
-                    val line = "text=${'$'}{t.expose()}"
-                    val joined = "text=" + s.expose()
-                    println(t.expose())
-                }
-                """,
-            ).indented(),
-        ).allowMissingSdk().run().expectErrorCount(5)
+    private fun run(body: String) = lint().files(
+        *stubs,
+        kotlin(
+            """
+            package dev.talkloft.android
+            import android.util.Log
+            import dev.talkloft.android.bridge.AppLog
+            import dev.talkloft.android.bridge.DictatedText
+            import dev.talkloft.ffi.SensitiveText
+            interface Target { fun commitText(text: String): Boolean }
+            class Other { fun expose(): String = "" }
+            fun use(log: AppLog, t: DictatedText, s: SensitiveText, target: Target, o: Other, out: (String) -> Unit): Any? {
+                $body
+                return null
+            }
+            """,
+        ).indented(),
+    ).allowMissingSdk().run()
+
+    private fun flags(body: String) {
+        run(body).expectErrorCount(1)
     }
 
-    fun testCommittingAndCountingIsClean() {
-        lint().files(
-            *stubs,
-            kotlin(
-                """
-                package dev.talkloft.android
-                import dev.talkloft.android.bridge.AppLog
-                import dev.talkloft.android.bridge.DictatedText
-                interface Target { fun commitText(text: String): Boolean }
-                class Other { fun expose(): String = "" }
-                fun good(log: AppLog, t: DictatedText, target: Target, o: Other) {
-                    val body = t.expose()
-                    target.commitText(body)
-                    target.commitText(t.expose())
-                    log.info("ime", "chars=${'$'}{t.charLen()}")
-                    log.info("ime", "other=${'$'}{o.expose()}")
-                }
-                """,
-            ).indented(),
-        ).allowMissingSdk().run().expectClean()
+    private fun clean(body: String) {
+        run(body).expectClean()
+    }
+
+    // --- 잡는 꼴 (리뷰의 11 꼴 가운데 10) ---
+    fun testAppLogArgument() {
+        flags("""log.info("ime", t.expose())""")
+    }
+    fun testAndroidLogArgument() {
+        flags("""Log.i("t", s.expose())""")
+    }
+    fun testPrintln() {
+        flags("""println(t.expose())""")
+    }
+    fun testConcatenationInsideALogCall() {
+        flags("""Log.i("t", "x=" + t.expose())""")
+    }
+    fun testExceptionConstructor() {
+        flags("""throw IllegalStateException(t.expose())""")
+    }
+    fun testErrorFunction() {
+        flags("""error(t.expose())""")
+    }
+    fun testLazyRequireMessage() {
+        flags("""require(target.commitText("")) { t.expose() }""")
+    }
+    fun testSingleInjectionTemplate() {
+        flags("""val line = "${'$'}{t.expose()}"""")
+    }
+    fun testStringBuilderAppend() {
+        flags("""val b = StringBuilder().append(t.expose())""")
+    }
+    fun testStringFormat() {
+        flags("""val f = String.format("%s", t.expose())""")
+    }
+    fun testKotlinFormat() {
+        flags("""val f = "%s".format(t.expose())""")
+    }
+    fun testStringPlus() {
+        flags("""val p = "a".plus(t.expose())""")
+    }
+
+    // --- 보지 않는 꼴 (KDoc 「보지 않는 것」, android.md 「HostInfo·로그」) ---
+    fun testDocumentedBlindSpotsAreNotFlagged() {
+        clean(
+        """
+        val joined = listOf(t.expose()).joinToString()
+        val body = t.expose()
+        log.info("ime", body)
+        out(body)
+        """,
+        )
+    }
+
+    // --- 막지 않을 꼴 ---
+    fun testCommittingCountingAndOtherClassesAreClean() {
+        clean(
+        """
+        val body = t.expose()
+        target.commitText(body)
+        target.commitText(t.expose())
+        log.info("ime", "chars=${'$'}{t.charLen()}")
+        log.info("ime", "other=${'$'}{o.expose()}")
+        listOf(1).forEach { target.commitText(t.expose()) }
+        """,
+        )
     }
 }

@@ -92,7 +92,8 @@ class TalkloftInputMethodService : InputMethodService(), LifecycleOwner, SavedSt
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        val connection = currentInputConnection ?: return
+        // 연결이 없으면 앞 칸의 것을 들고 있지 않게 내려간 것으로 본다.
+        val connection = currentInputConnection ?: return controller.onFieldFinished()
         controller.onFieldStarted(FieldInfo.of(info), ConnectionTarget(connection))
     }
 

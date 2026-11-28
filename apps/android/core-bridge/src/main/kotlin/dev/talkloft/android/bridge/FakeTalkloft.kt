@@ -258,7 +258,11 @@ class FakeTalkloft(
             private set
         private var done = false
 
+        /** 시험용: 두면 다음 feed 들이 이것을 던진다(닫힌 uniffi 객체 흉내). */
+        var throwOnFeed: Exception? = null
+
         override fun feed(pcm16le: ByteArray, sampleRate: Int) {
+            throwOnFeed?.let { throw it }
             if (pcm16le.size % 2 != 0) throw TalkloftException.Internal("pcm_odd_bytes")
             if (done) return
             fedBytes += pcm16le.size

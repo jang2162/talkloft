@@ -304,6 +304,46 @@ class KeyboardControllerTest {
         assertNull(r.ui.pending)
     }
 
+    /**
+     * 처리 중 내려갔다가 결과 전에 같은 칸·같은 연결로 다시 올라와도 자동으로 넣지 않는다(D-75 「녹음 흐름」, D-78 결정 6).
+     * 숨겼다 다시 띄운 IME 는 같은 currentInputConnection 을 받을 수 있다(리뷰 지적 1).
+     */
+    @Test
+    fun goingDownWhileProcessingNeverAutoInsertsEvenIfTheSameConnectionComesBack() = runTest {
+        val r = rig()
+        r.open()
+        r.talkloft.processing = CompletableDeferred()
+        r.talkloft.nextResult = FakeResult("내려갔다 올라옴")
+        tap(r)
+        tap(r)
+        r.controller.onFieldFinished()
+        r.open() // 같은 FieldInfo, 같은 InputTarget
+        r.talkloft.processing!!.complete(Unit)
+        runCurrent()
+        val id = r.talkloft.lastDictation!!.utteranceId
+        assertTrue(r.input.committed.isEmpty())
+        assertEquals("insert_failed", r.talkloft.utteranceStatus(id))
+        assertEquals(PendingLine(sameField = true), r.ui.pending)
+        r.controller.insertPending()
+        runCurrent()
+        assertEquals(listOf("내려갔다 올라옴"), r.input.committed)
+        assertEquals("inserted", r.talkloft.utteranceStatus(id))
+    }
+
+    /** 멈춘 뒤 늦게 온 덩이가 닫힌 세션에서 TalkloftException 이 아닌 예외를 내도 녹음 스레드로 새지 않는다(리뷰 nit). */
+    @Test
+    fun aFeedThrowingAnyExceptionDoesNotEscapeTheMicThread() = runTest {
+        val r = rig()
+        r.open()
+        tap(r)
+        val onPcm = r.capture.onPcm!!
+        r.controller.cancel()
+        runCurrent()
+        onPcm(ByteArray(3), 16_000) // 홀수 바이트: 가짜는 TalkloftException
+        r.talkloft.lastDictation!!.throwOnFeed = IllegalStateException("closed")
+        onPcm(ByteArray(2), 16_000)
+    }
+
     @Test
     fun aPendingResultInAnotherFieldOnlyOffersHistoryAndShowsOnce() = runTest {
         val r = rig()

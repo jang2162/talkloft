@@ -69,6 +69,9 @@ class KeyboardController(
     fun onFieldFinished() {
         val r = run
         if (r != null && r.phase.recording) cancelRun(r)
+        // 처리 중에 내려갔다: 그 결과는 다시 올라와도(같은 칸·같은 연결이어도) 넣지 않는다. 기록 행은 처리가 끝나야 생기므로
+        // FAILED 는 결과가 온 때 보낸다(D-78 결정 6).
+        if (r != null && r.phase.processing) r.wentDown = true
         field = null
         target = null
         _ui.value = _ui.value.copy(notice = null)
@@ -191,9 +194,11 @@ class KeyboardController(
             }
             r.dictation = dictation
             val opened = capture.start { pcm, rate ->
+                // 녹음 스레드다. 여기서 빠져나간 예외는 앱을 죽인다 — 멈춘 뒤 늦게 온 덩이가 닫힌 세션에 닿는 경우(uniffi 의
+                // 닫힌 객체는 TalkloftException 이 아닌 예외를 던진다)까지 모두 잡는다.
                 try {
                     dictation.feed(pcm, rate)
-                } catch (e: TalkloftException) {
+                } catch (e: Exception) {
                     log("pcm not accepted: ${e.javaClass.simpleName}")
                 }
             }
@@ -246,7 +251,7 @@ class KeyboardController(
                 val t = target
                 val f = field
                 // 처리 중 키보드가 내려갔거나 다른 칸·연결로 바뀌었으면 넣지 않는다(D-75 「녹음 흐름」, D-11 과 같은 생각).
-                val same = t != null && f != null && f.key == r.field && t == r.target
+                val same = !r.wentDown && t != null && f != null && f.key == r.field && t == r.target
                 if (same && insert(t, text, result.pressEnter, f.enterAction)) {
                     report(result.utteranceId, InsertResult.INSERTED)
                     end(r, null)
@@ -391,6 +396,9 @@ class KeyboardController(
         var since: Long? = null
         var level = 0f
         var cancelled = false
+
+        /** 처리 중에 키보드가 내려간 적이 있다. */
+        var wentDown = false
     }
 
     private class PendingInsert(

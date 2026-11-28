@@ -117,7 +117,7 @@ D-72 「저장소」의 Kotlin 구현이다. 두 조각으로 나눈다 — Keys
 - **`AppLog`:** Kotlin 앱 코드의 로그 출구. 같은 버퍼·logcat 으로 가고 `maxLevel` 보다 자세한 줄을 버린다. 로그 실패를 다시 로그로 내지 않는다.
 - 단계는 릴리스 `INFO`, 디버그 빌드 `DEBUG` 다(D-72 는 릴리스 기본만 정했다). 로그 출구는 프로세스에 한 번 걸고(`TalkloftLoader` 가 기억한다), 두 번째의 `log_sink_installed` 는 이미 걸린 것으로 본다.
 - **로그에 넣지 않는 것:** `SensitiveText.expose()`·`DictatedText.expose()` 결과, API 키, QR 글자, 설치된 앱 목록(D-75 「로그」).
-- **lint 규칙 `TalkloftSensitiveLog`(오류, `:lint-rules`):** `expose()`(`SensitiveText`·`SensitiveTextInterface`·`DictatedText` 의 것) 호출이 ① 로그 호출(`android.util.Log`, `AppLog`, `RingLogSink`, `LogWriter`, `println`)의 인자 안에 있거나 ② 문자열 틀(`"…${t.expose()}…"`)·문자열 잇기 안에 있으면 막는다. **보지 않는 것:** 꺼낸 값을 변수에 담은 뒤 그 변수를 로그에 넣는 것, 함수 값(`(String) -> Unit`, 예: `KeyboardController` 의 `log`)으로 받은 로그 출구. 그 둘은 리뷰가 본다. 넣는 자리(`commitText`)는 꺼낸 값을 변수로 받아 쓴다. lint 판은 AGP 판 + 23.0.0(9.5.1 → 32.5.1)이고 AGP 를 올릴 때 `libs.versions.toml` 의 `lint` 를 함께 올린다.
+- **lint 규칙 `TalkloftSensitiveLog`(오류, `:lint-rules`):** `expose()`(`SensitiveText`·`SensitiveTextInterface`·`DictatedText` 의 것) 호출에서 바깥으로 올라가며 ① 로그 호출(`android.util.Log`, `AppLog`, `RingLogSink`, `LogWriter`, `println`), ② 예외 만들기(`Throwable` 을 잇는 클래스의 생성자, `error`·`require`·`check`·`requireNotNull`·`checkNotNull`·`TODO` — `require(x) { … }` 의 지연 메시지 람다 포함), ③ 문자열 만들기(문자열 틀 — 마디 하나짜리 `"${t.expose()}"` 도 —, 문자열 잇기 `+`, `String.plus`, `StringBuilder`·`Appendable` 의 `append`·`appendLine`·`insert`, `String.format`·`"…".format(…)`)를 만나면 막는다. 올라가기는 함수·클래스 경계에서, 람다는 그 람다를 받는 호출이 위 목록이 아니면 멈춘다. **보지 않는 것:** 꺼낸 값을 변수에 담은 뒤 그 변수를 로그·예외·문자열에 넣는 것, 컬렉션 같은 일반 함수 인자를 거쳐 문자열이 되는 것(`listOf(t.expose()).joinToString()`), 함수 값(`(String) -> Unit`, 예: `KeyboardController` 의 `log`)으로 받은 로그 출구. 그 셋은 리뷰가 본다(규칙 시험 `testDocumentedBlindSpotsAreNotFlagged` 가 이 범위를 고정한다). 넣는 자리(`commitText`)는 꺼낸 값을 변수로 받거나 그대로 인자로 넘긴다 — 둘 다 막지 않는다. lint 판은 AGP 판 + 23.0.0(9.5.1 → 32.5.1)이고 AGP 를 올릴 때 `libs.versions.toml` 의 `lint` 를 함께 올린다.
 - 진단 정보 내보내기(작업 D)는 `TalkloftApp.logRing.snapshot()` 을 싣는다. 파일 로그는 없다(D-72).
 
 ## core 열기
@@ -162,8 +162,10 @@ flowchart LR
 - **hybrid 기준은 0.5초(경계 포함)**다. D-75 는 「0.4초 넘게(데스크톱 값을 확인해 같게)」라고 적었고, 데스크톱 hybrid 는 0.5초다(hotkeys-profiles.md, `crates/platform` 의 `hybrid_hold_boundary_is_half_a_second`). 핸즈프리 녹음 중의 누름은 끝이다. 세션이 열리기 전에 떼면 열린 뒤 그 누름 시간으로 판정한다.
 - **시작할 때 막는 것**(알림 줄 한 줄): 비밀번호 칸(마이크 단추도 끈다), 마이크 권한 없음(「앱 열기」), core 가 아직 없음, `NotReady` 의 `no_stt`(「앱 열기」)·`no_local_stt`·`vad_failed`·`busy`, 처리 중의 누름(`busy`), 마이크를 열지 못함(세션을 취소한다).
 - **넣기:** 커서 앞 한 글자(`getTextBeforeCursor(1)`)와 결과로 `needsLeadingSpace` → `commitText(text, 1)` → `pressEnter` 면 엔터 동작 한 번. 넣으면 `reportInsert(INSERTED)`, `commitText` 가 거짓이면 `FAILED` 와 알림 「입력 칸에 넣지 못했어요」·「넣기」.
-- **처리 중 키보드가 내려가거나 연결이 바뀌면** 넣지 않고 `reportInsert(FAILED)`(D-78 결정 6). 같은 칸인지는 `FieldKey`, 같은 연결인지는 `ConnectionTarget` 이 감싼 `InputConnection` 의 동일성으로 본다. 넣지 못한 받아쓰기는 **메모리에만** 든다(내용을 디스크에 쓰지 않는다 — 프로세스가 죽으면 사라지고 기록에만 남는다). 다음에 키보드를 열 때 한 번 보이고, 같은 칸이면 「넣기」(→ `INSERTED`, `insert_failed` 가 `inserted` 가 된다), 다른 칸이면 「기록에서 보기」(기록 화면은 작업 D 몫이라 지금은 앱을 연다)와 「닫기」. 보인 뒤 다시 열면 치운다.
+- **처리 중 키보드가 내려가거나 연결이 바뀌면** 넣지 않고 `reportInsert(FAILED)`(D-78 결정 6). 결과가 오기 전에 같은 칸·같은 연결로 다시 올라와도 자동으로 넣지 않는다 — 내려간 순간 그 발화에 「내려감」을 표시하고, `FAILED` 는 결과가 온 때 보낸다(기록 행이 처리가 끝나야 생긴다). 그 칸에서는 줄이 바로 보여 「넣기」를 누를 수 있다. 같은 칸인지는 `FieldKey`, 같은 연결인지는 `ConnectionTarget` 이 감싼 `InputConnection` 의 동일성으로 본다. 넣지 못한 받아쓰기는 **메모리에만** 든다(내용을 디스크에 쓰지 않는다 — 프로세스가 죽으면 사라지고 기록에만 남는다). 다음에 키보드를 열 때 한 번 보이고, 같은 칸이면 「넣기」(→ `INSERTED`, `insert_failed` 가 `inserted` 가 된다), 다른 칸이면 「기록에서 보기」(기록 화면은 작업 D 몫이라 지금은 앱을 연다)와 「닫기」. 보인 뒤 다시 열면 치운다.
 - **프로필 칩:** 녹음 전에 `chooseProfile(packageName, 칩)` 으로 보인다(칩이 아니면 「앱에 맞춤」). 메뉴는 「앱에 맞춰 고르기」와 켜진 프로필. 칩으로 고른 것은 그 입력 칸(`FieldKey`)에서만, 프로세스가 사는 동안만 쓴다.
+- **녹음 스레드의 `feed` 예외**는 모두 잡아 로그 한 줄로 끝낸다 — 멈춘 뒤 늦게 온 덩이가 닫힌 세션에 닿으면 uniffi 가 `TalkloftException` 이 아닌 예외를 던지고, 녹음 스레드에서 빠져나가면 앱이 죽는다. `onStartInputView` 에 연결이 없으면 내려간 것으로 본다(앞 칸을 들고 있지 않게).
+- **알려진 한계:** 「입력하지 못한 받아쓰기」 줄이 보이는 중에 앱이 `restartInput` 을 하면(`onStartInputView(restarting=true)`) 「한 번 보였다」로 세어 다음에 치운다. `getTextBeforeCursor(1)` 은 UTF-16 한 단위라 커서 앞이 이모지면 짝 없는 대리 문자가 와 공백을 붙이지 않는다(붙이지 않는 쪽으로만 틀린다).
 - **미리보기 띠는 아직 없다(작업 C).** 그때까지 결과의 `insertMode` 가 `PREVIEW`·`PREVIEW_ON_CHANGE` 여도 바로 넣는다.
 - **선택 텍스트는 아직 넘기지 않는다(작업 C).** `commitText` 는 선택을 대체하므로 선택이 있는 칸에서는 지금 선택이 결과로 바뀐다.
 
@@ -231,6 +233,8 @@ CI 의 `android` 잡(Ubuntu)은 위 「빌드」의 순서로 Rust 를 Android �
 - [ ] 여러 앱(카카오톡, Slack, Chrome 주소창과 본문, Gmail, 메모 앱)에서 받아쓰기·넣기, 프로필 자동 선택, 칩으로 바꾸기, `press_enter`.
 - [ ] 비밀번호 칸(앱 로그인, 웹 로그인)에서 마이크가 꺼지는지, Chrome 시크릿 탭에서 기록에 남지 않는지.
 - [ ] 키보드가 떠 있는 동안 포그라운드 서비스 없이 녹음이 되는지, 녹음 중 화면 끄기·앱 바꾸기의 취소, 처리 중 키보드 내려감 → 다음에 「넣기」.
+- [ ] 키보드의 「입력하지 못한 받아쓰기」 줄이 보이는 중에 앱이 `restartInput` 을 하는 경우(채팅 앱의 보내기 뒤 등) 줄이 바로 사라지는지, 그래도 받아들일 만한지.
+- [ ] **릴리스 노트에 적을 것(D-75 작업 B):** ① 이미 쓰던 데스크톱 설정의 프로필에는 `match.android_package` 가 생기지 않는다(기본 YAML 은 새 설정 DB 의 처음 값일 뿐, D-27). 그래서 동기화로 그 프로필을 받은 Android 는 앱 매칭 없이 `default` 프로필을 쓴다 — 데스크톱에서 가져오기나 Android 프로필 화면(작업 D)으로 패키지를 더해야 한다. ② 이 판의 데스크톱을 새로 설치하면 기본 프로필에 `android_package` 가 저장되므로, 이 키를 모르는 옛 판 기기가 동기화로 받으면 모르는 키로 그 몫을 보류한다(D-71 「이 판이 모르는 값」). 모든 기기를 함께 올리라고 적는다.
 - [ ] 키보드(작업 B): 시스템 입력기 목록에 「talkloft 받아쓰기」가 보이고 켜지는지, Compose 입력 뷰가 그려지는지(뷰 트리 소유자), 키보드를 여러 번 내렸다 올려도(`onCreateInputView` 반복) 그려지는지, 높이·창 인셋, hybrid 0.5초 손맛, 음량 고리, 지우기 반복, 「키보드 바꾸기」(API 28 이상은 앞 키보드, 아래는 고르기 창), 엔터의 보내기·검색 동작, 「앱 열기」, Silero 모델이 풀려 `vad_failed` 가 나지 않는지, 16 kHz 를 주지 않는 기기.
 - [ ] 미리보기 띠, 선택 텍스트 맥락(선택 뒤에 들어가는지).
 - [ ] 집 밖 휴대폰 망에서 원격·클라우드·릴레이의 꼬리 지연, 릴레이에 닿지 않을 때 단계별 폴백.

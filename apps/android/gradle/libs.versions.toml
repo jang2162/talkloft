@@ -11,6 +11,9 @@ activity-compose = "1.13.0"
 # 생성 바인딩(crates/ffi/bindings/kotlin)이 JNA 와 kotlinx.coroutines 를 부른다.
 jna = "5.19.1"
 coroutines = "1.11.0"
+# QR 읽기(D-75 사용자 결정 7): CameraX + ZXing 코어(Google Play 서비스에 기대지 않음). 그리기도 ZXing 인코더.
+camerax = "1.6.2"
+zxing = "3.5.3"
 junit = "4.13.2"
 robolectric = "4.17"
 androidx-test-core = "1.7.0"
@@ -30,6 +33,10 @@ compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
 compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
 compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+camerax-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
+camerax-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
+camerax-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 # 판이 없는 까닭: Rust 쪽 짝(rustls-platform-verifier-android)과 같은 판이어야 해서 core-bridge 가 Cargo.lock 에서 읽어 넣는다.
 rustls-platform-verifier = { module = "org.rustls:rustls-platform-verifier" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }

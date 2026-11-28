@@ -1,9 +1,11 @@
 package dev.talkloft.android
 
+import android.content.Context
+import android.os.Build
 import android.os.Bundle
-import androidx.annotation.StringRes
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -19,23 +21,84 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import dev.talkloft.android.bridge.FakeTalkloft
 import dev.talkloft.android.bridge.TalkloftLoader
+import dev.talkloft.android.bridge.TalkloftPaths
+import dev.talkloft.android.ui.AndroidDeviceProbe
+import dev.talkloft.android.ui.AppEnv
+import dev.talkloft.android.ui.AppLocale
+import dev.talkloft.android.ui.Dest
+import dev.talkloft.android.ui.DiagnosticsFacts
+import dev.talkloft.android.ui.OnboardingStore
+import dev.talkloft.android.ui.TalkloftAppContent
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
- * 런처 화면이자 IME 의 설정 화면(D-75 「앱 구성」). 지금은 골격이라 core 상태 한 줄만 보인다 —
- * 첫 실행·설정·기록 화면은 작업 D·E 가 이 자리에 얹는다.
+ * 런처 화면이자 IME 의 설정 화면(D-75 「앱 구성」). core 가 열리면 첫 실행·홈·설정 화면(`ui/`)을, 열리지 않으면 core 상태 한 줄을
+ * 보인다. 키보드의 「기록에서 보기」는 [EXTRA_DEST] 로 기록 화면을 연다.
  */
 class MainActivity : ComponentActivity() {
+    private val resumes = MutableStateFlow(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as TalkloftApp
+        val env = appEnv(this, app, resumes)
+        val start = intent?.getStringExtra(EXTRA_DEST)?.let(Dest::of)
         setContent {
             val state by app.core.collectAsState()
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    CoreStatus(state)
+                    when (val s = state) {
+                        is CoreState.Ready -> TalkloftAppContent(s.talkloft, env, start)
+                        else -> CoreStatus(s)
+                    }
                 }
             }
         }
+    }
+
+    // 13 아래의 앱별 언어(AppLocale). core 를 부르지 않는다 — 아직 열리지 않았을 수 있다.
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocale.wrap(newBase))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumes.value++
+    }
+
+    companion object {
+        /** 열 화면(`Dest.key`). */
+        const val EXTRA_DEST = "dev.talkloft.android.DEST"
+
+        fun appEnv(context: Context, app: TalkloftApp, resumes: MutableStateFlow<Int>): AppEnv = AppEnv(
+            device = AndroidDeviceProbe(context),
+            onboarding = OnboardingStore(context.getSharedPreferences(OnboardingStore.PREFS, Context.MODE_PRIVATE)),
+            dataDir = TalkloftPaths.of(context).dataDir,
+            facts = {
+                DiagnosticsFacts(
+                    appVersion = BuildConfig.VERSION_NAME,
+                    versionCode = BuildConfig.VERSION_CODE.toLong(),
+                    buildType = BuildConfig.BUILD_TYPE,
+                    sdkInt = Build.VERSION.SDK_INT,
+                    device = "${Build.MANUFACTURER} ${Build.MODEL}",
+                    coreState = when (val s = app.core.value) {
+                        is CoreState.Ready -> "ready"
+                        CoreState.Opening -> "opening"
+                        is CoreState.Unavailable -> "unavailable ${s.code}"
+                        is CoreState.Failed -> "failed ${s.kind} ${s.code}"
+                    },
+                )
+            },
+            logLines = { app.logRing.snapshot() },
+            asset = { name -> runCatching { context.assets.open(name).bufferedReader().use { it.readText() } }.getOrNull() },
+            resumes = resumes,
+            languagePicker = AppLocale.pickerShown(),
+            setLanguage = { language ->
+                AppLocale.save(context, language)
+                (context as? android.app.Activity)?.recreate()
+            },
+            language = { AppLocale.load(context) },
+        )
     }
 }
 

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 앱 아이콘 앞면: 마이크(받아쓰기 키보드). 108dp 캔버스의 가운데 72dp 안에 둔다(적응형 아이콘 안전 영역). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,30a9,9 0,0 1,9 9v16a9,9 0,0 1,-18 0V39a9,9 0,0 1,9 -9z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37,53h4a13,13 0,0 0,26 0h4a17,17 0,0 1,-15 16.9V77h-4v-7.1A17,17 0,0 1,37 53z" />
+</vector>

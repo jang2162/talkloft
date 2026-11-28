@@ -23,6 +23,7 @@ pub mod platform;
 pub mod profiles;
 pub mod prompts;
 mod redact;
+pub mod sanitize;
 pub mod schema;
 pub mod secret;
 pub mod settings;

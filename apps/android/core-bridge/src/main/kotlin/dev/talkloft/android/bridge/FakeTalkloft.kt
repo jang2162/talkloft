@@ -26,6 +26,14 @@ import dev.talkloft.ffi.SettingValue
 import dev.talkloft.ffi.SettingsWriteResult
 import dev.talkloft.ffi.StartupView
 import dev.talkloft.ffi.TalkloftException
+import dev.talkloft.ffi.LanguagePackView
+import dev.talkloft.ffi.LanguageSettingsView
+import dev.talkloft.ffi.LlmProviderView
+import dev.talkloft.ffi.RetentionView
+import dev.talkloft.ffi.SttCheckView
+import dev.talkloft.ffi.SttDestinationView
+import dev.talkloft.ffi.SttDisclosureView
+import dev.talkloft.ffi.SttProviderView
 import kotlinx.coroutines.CompletableDeferred
 
 /**
@@ -54,7 +62,7 @@ import kotlinx.coroutines.CompletableDeferred
 class FakeTalkloft(
     private val deviceId: String = "01FAKEDEVICE0000000000000",
     initialProfiles: List<ProfileView> = listOf(
-        ProfileView(id = "default", name = "default", enabled = true, style = null, isDefault = true),
+        fakeProfile("default", isDefault = true),
     ),
     /**
      * 설정이 참조하는 키 이름 → 그 키를 쓰는 제공자. 기본값은 Android 기본 설정(`config.android.yaml`)의 LLM 제공자다.
@@ -124,24 +132,68 @@ class FakeTalkloft(
     fun previewRecord(id: String): FakePreviewRecord? = previews[id]
 
     fun setting(keyPath: String): SettingValue? = settings[keyPath]
+
+    /** 시험용: 프로필 본문에 저장된 칸(없으면 `null` — 기본값을 따름). */
+    fun profileSetting(id: String, keyPath: String): SettingValue? = profileKeys[id]?.get(keyPath)
     fun hasApiKey(name: String): Boolean = name in keys
 
     override fun deviceId(): String = deviceId
     override fun startup(): StartupView = StartupView(settingsCreated = false, warningPaths = emptyList(), keyProblemProviders = emptyList())
-    override fun profiles(): List<ProfileView> = profiles.toList()
+    // ffi views.rs `profiles`: 대상 앱, 창 제목, 이 기기 STT 방식(프로필 → 기기), 처리 방식(프로필 → 기기)과 릴레이 있음.
+    override fun profiles(): List<ProfileView> = profiles.map { p ->
+        val keys = profileKeys[p.id].orEmpty()
+        val sttMode = (keys["stt.mode"] as? SettingValue.Text)?.value ?: deviceText("stt.mode") ?: "remote_only"
+        val mode = (keys["pipeline.mode"] as? SettingValue.Text)?.value ?: pipelineMode()
+        val integrated = mode == "integrated"
+        p.copy(
+            androidPackages = (keys["match.android_package"] as? SettingValue.TextList)?.values.orEmpty(),
+            hasWindowTitle = (keys["match.window_title"] as? SettingValue.TextList)?.values.orEmpty().isNotEmpty(),
+            localStt = sttMode == "local",
+            integrated = integrated,
+            integratedWithoutRelay = integrated && integratedRelay(p.id) == null,
+        )
+    }
     override fun dictionary(): DictionaryView = DictionaryView(terms.toList(), replacements.toList())
 
     override fun deviceSettings(): DeviceSettingsView = DeviceSettingsView(
-        sttMode = (settings["stt.mode"] as? SettingValue.Text)?.value ?: "remote_only",
-        sttRemote = (settings["stt.remote"] as? SettingValue.Text)?.value,
-        sttLanguage = (settings["stt.language"] as? SettingValue.Text)?.value,
-        llmChain = (settings["llm.chain"] as? SettingValue.TextList)?.values ?: emptyList(),
+        sttMode = deviceText("stt.mode") ?: "remote_only",
+        sttRemote = deviceText("stt.remote"),
+        sttLanguage = deviceText("stt.language"),
+        llmChain = (settings["llm.chain"] as? SettingValue.TextList)?.values ?: listOf("anthropic-fast", "local"),
         uiLanguage = "system",
+        llmTimeoutMs = ((settings["llm.timeout_ms"] as? SettingValue.Integer)?.value ?: 2000L).toUInt(),
+        sttProviders = providerMaps("stt.providers.").mapNotNull { (id, m) ->
+            val kind = m.text("type") ?: return@mapNotNull null
+            if (kind !in REMOTE_STT_KINDS) return@mapNotNull null
+            SttProviderView(
+                id = id, kind = kind, baseUrl = m.text("base_url"), model = m.text("model"),
+                keyName = m.text("api_key")?.removePrefix("keychain:")?.takeIf { m.text("api_key")!!.startsWith("keychain:") },
+                vocabulary = m.bool("vocabulary") ?: false, zeroRetention = m.bool("zero_retention") ?: false,
+            )
+        },
+        llmProviders = (DEFAULT_LLM_PROVIDERS + providerMaps("llm.providers.").mapNotNull { (id, m) ->
+            LlmProviderView(
+                id = id, kind = m.text("type") ?: return@mapNotNull null, baseUrl = m.text("base_url"),
+                model = m.text("model") ?: return@mapNotNull null,
+                keyName = m.text("api_key")?.takeIf { it.startsWith("keychain:") }?.removePrefix("keychain:"),
+                timeoutMs = (m["timeout_ms"] as? SettingValue.Integer)?.value?.toUInt(),
+            )
+        }).associateBy { it.id }.toSortedMap().values.toList(),
+        historyEnabled = (settings["history.enabled"] as? SettingValue.Bool)?.value ?: true,
+        historyRetentionDays = (settings["history.retention_days"] as? SettingValue.Integer)?.value?.toUInt(),
     )
 
-    override suspend fun apiKeys(): List<ApiKeyView> = referencedKeys.map { (name, providers) ->
-        val state = if (name in keys) KeyState.PRESENT else KeyState.MISSING
-        ApiKeyView(name = name, source = KeySource.KEYCHAIN, providers = providers, state = state)
+    // host secrets.rs `api_key_status`: LLM 제공자의 키와, 원격을 쓰는 경로(기기·프로필 `stt.remote`)가 가리키는 원격 STT 의 키.
+    override suspend fun apiKeys(): List<ApiKeyView> {
+        val remotes = (listOfNotNull(deviceText("stt.remote")) +
+            profileKeys.values.mapNotNull { (it["stt.remote"] as? SettingValue.Text)?.value }).toSet()
+        val stt = deviceSettings().sttProviders.filter { it.id in remotes && it.keyName != null }
+            .groupBy({ it.keyName!! }, { it.id })
+        return (referencedKeys.keys + stt.keys).map { name ->
+            val state = if (name in keys) KeyState.PRESENT else KeyState.MISSING
+            val providers = referencedKeys[name].orEmpty() + stt[name].orEmpty()
+            ApiKeyView(name = name, source = KeySource.KEYCHAIN, providers = providers, state = state)
+        }
     }
 
     // host/secrets.rs `set_api_key`·`checked_name`: 이름과 값의 앞뒤 공백을 떼고, 비면 거절한다.
@@ -183,7 +235,7 @@ class FakeTalkloft(
 
     override suspend fun addProfile(id: String, name: String?) = write("addProfile") {
         if (profiles.any { it.id == id }) throw TalkloftException.Config("profile_exists", "")
-        profiles += ProfileView(id = id, name = name ?: id, enabled = true, style = null, isDefault = false)
+        profiles += fakeProfile(id, name ?: id)
     }
 
     // config settings/edit.rs `RemoveProfile`: 지운 프로필이 기본이었으면 기본도 지운다.
@@ -205,8 +257,10 @@ class FakeTalkloft(
 
     override suspend fun removeProfileKey(id: String, keyPath: String) = write("removeProfileKey") {
         profileBodyKey(keyPath)
-        profileIndex(id)
+        val index = profileIndex(id)
         profileKeys[id]?.remove(keyPath)
+        // 지운 칸은 기본값을 따른다(프로필 `enabled` 의 기본은 켜짐).
+        if (keyPath == "enabled") profiles[index] = profiles[index].copy(enabled = true)
     }
 
     // config validate.rs: `default` 가 없는 프로필을 가리키면 전체 검증 오류 → ffi error.rs `invalid`, 첫 오류 칸 `default`.
@@ -356,6 +410,134 @@ class FakeTalkloft(
         )
     }
 
+    // --- 설정 화면(D-75 작업 D) ---
+
+    /** 다음 `checkStt` 들이 돌려줄 결과(원격이 설정돼 있을 때). `null` 이면 `connect_failed`. */
+    var sttCheck: SttCheckView? = null
+
+    private var languagePrimary = "ko"
+    private var languageMixed = listOf("en")
+    private val history = mutableListOf<FakeHistoryRow>()
+
+    /** 시험용: 기록 행 하나를 맨 앞(새것)에 넣고 ID 를 돌려준다. */
+    fun addHistory(finalText: String?, status: String = "inserted", appId: String? = "com.example.chat", replaced: String? = finalText): String {
+        val id = "01HHXTR" + (nextUtterance++).toString().padStart(19, '0')
+        history.add(0, FakeHistoryRow(id, 1_700_000_000_000L + history.size, appId, null, status, "raw", replaced, finalText))
+        return id
+    }
+
+    /** 시험용: 그 행에 고친 글이 남았는가(값은 싣지 않는다). */
+    fun historyCorrected(id: String): Boolean = history.firstOrNull { it.id == id }?.corrected != null
+
+    // host stt_disclosure.rs: 그 프로필의 원격(프로필 `stt.remote` → 기기), 방식이 local 이면 없음. 회사·보존은 종류로.
+    override fun sttDisclosure(profileId: String?): SttDisclosureView? {
+        val keys = if (profileId != null) {
+            if (profiles.none { it.id == profileId }) throw TalkloftException.Config("no_profile", "")
+            profileKeys[profileId].orEmpty()
+        } else emptyMap()
+        val mode = (keys["stt.mode"] as? SettingValue.Text)?.value ?: deviceText("stt.mode") ?: "remote_only"
+        if (mode == "local") return null
+        val id = (keys["stt.remote"] as? SettingValue.Text)?.value ?: deviceText("stt.remote") ?: return null
+        val p = deviceSettings().sttProviders.firstOrNull { it.id == id } ?: return null
+        val cloud = p.kind != "openai_compatible"
+        val host = p.baseUrl?.let(::hostOf) ?: when (p.kind) {
+            "deepgram" -> "api.deepgram.com"
+            "elevenlabs" -> "api.elevenlabs.io"
+            else -> null
+        }
+        val loopback = host == "localhost" || host == "127.0.0.1" || host == "::1"
+        return SttDisclosureView(
+            provider = id,
+            destination = when {
+                cloud -> SttDestinationView.Cloud(p.kind)
+                loopback -> SttDestinationView.ThisDevice
+                else -> SttDestinationView.OwnServer
+            },
+            host = host,
+            audio = !loopback,
+            vocabulary = p.vocabulary,
+            selectionTerms = false,
+            context = !cloud,
+            retention = when {
+                p.kind == "deepgram" || (p.kind == "elevenlabs" && p.zeroRetention) -> RetentionView.NOT_STORED
+                cloud -> RetentionView.VENDOR_POLICY
+                else -> RetentionView.UNKNOWN
+            },
+        )
+    }
+
+    // ffi screens.rs `check_stt`: 확인할 원격이 없으면 not_configured, 있으면 대본(없으면 connect_failed).
+    override suspend fun checkStt(remote: String?): SttCheckView {
+        check(!closed) { "closed" }
+        val id = remote ?: deviceText("stt.remote")
+        if (id == null || deviceSettings().sttProviders.none { it.id == id }) return SttCheckView("not_configured", null)
+        return sttCheck ?: SttCheckView("connect_failed", null)
+    }
+
+    // ffi screens.rs `language_settings`: 내장 팩 ko(안정, 혼용 en)·en(실험), 안정 팩 먼저.
+    override fun languageSettings(): LanguageSettingsView = LanguageSettingsView(
+        primary = languagePrimary,
+        mixed = languageMixed,
+        packs = listOf(
+            LanguagePackView("ko", "한국어", "Korean", "한국어", imported = false, experimental = false, mixedOptions = listOf("en")),
+            LanguagePackView("en", "영어", "English", "English", imported = false, experimental = true, mixedOptions = emptyList()),
+        ),
+    )
+
+    // ffi core.rs `set_dictation_language`: 없는 팩은 쓰기 전에 invalid/language.primary, 그 팩에 없는 혼용은 검증 거절.
+    override suspend fun setDictationLanguage(primary: String, mixed: List<String>) = write("setDictationLanguage") {
+        val pack = languageSettings().packs.firstOrNull { it.id == primary }
+            ?: throw TalkloftException.Config("invalid", "language.primary")
+        if (mixed.any { it !in pack.mixedOptions }) throw TalkloftException.Config("invalid", "language.mixed")
+        languagePrimary = primary
+        languageMixed = mixed
+    }
+
+    override suspend fun history(limit: Int): List<HistoryEntry> = history.take(limit.coerceIn(0, 500)).map { it.entry() }
+
+    override suspend fun historyDetail(utteranceId: String): HistoryDetail? {
+        if (!ULID.matches(utteranceId)) throw TalkloftException.Internal("utterance_id")
+        val row = history.firstOrNull { it.id == utteranceId } ?: return null
+        return HistoryDetail(
+            row.entry(), row.raw?.let(::FakeDictatedText), row.replaced?.let(::FakeDictatedText),
+            row.final?.let(::FakeDictatedText), row.corrected?.let(::FakeDictatedText),
+            sttProvider = "home", sttModel = null, llmProvider = null, llmModel = null, audioMs = 1200, latencyMs = 800,
+        )
+    }
+
+    override suspend fun deleteHistory(utteranceId: String): Boolean {
+        if (!ULID.matches(utteranceId)) throw TalkloftException.Internal("utterance_id")
+        return history.removeAll { it.id == utteranceId }
+    }
+
+    // ffi screens.rs `save_correction`: 빈 글 → empty_text, 없는 발화 → no_utterance, 보이는 결과와 같으면 false.
+    override suspend fun saveCorrection(utteranceId: String, text: CharSequence): Boolean {
+        if (!ULID.matches(utteranceId)) throw TalkloftException.Internal("utterance_id")
+        val value = text.toString()
+        if (value.isBlank()) throw TalkloftException.Config("empty_text", "")
+        val row = history.firstOrNull { it.id == utteranceId } ?: throw TalkloftException.Config("no_utterance", "")
+        if (row.shown() == value) return false
+        row.corrected = value
+        return true
+    }
+
+    override suspend fun diagnosticsSettings(): List<DiagnosticsFile> = listOf(
+        DiagnosticsFile("config.yaml", FakeDictatedText("version: 1\n")),
+        DiagnosticsFile("profiles.yaml", FakeDictatedText("version: 1\n")),
+        DiagnosticsFile("dictionary.yaml", FakeDictatedText("version: 1\n")),
+    )
+
+    private fun deviceText(key: String): String? = (settings[key] as? SettingValue.Text)?.value
+
+    /** `stt.providers.<id>` 처럼 맵 값으로 쓴 칸(ID 순). */
+    private fun providerMaps(prefix: String): List<Pair<String, Map<String, SettingValue>>> = settings.entries
+        .filter { it.key.startsWith(prefix) && '.' !in it.key.removePrefix(prefix) }
+        .mapNotNull { (k, v) -> (v as? SettingValue.Map)?.let { k.removePrefix(prefix) to it.entries.associate { e -> e.key to e.value } } }
+        .sortedBy { it.first }
+
+    private fun Map<String, SettingValue>.text(key: String) = (this[key] as? SettingValue.Text)?.value
+    private fun Map<String, SettingValue>.bool(key: String) = (this[key] as? SettingValue.Bool)?.value
+
     override fun close() {
         closed = true
     }
@@ -479,6 +661,21 @@ class FakeTalkloft(
         private val ULID = Regex("^[0-7][0-9A-HJKMNP-TV-Z]{25}$")
         private val RELAY_ID = Regex("^[a-z0-9_-]{1,32}$")
         private val RELAY_TOKEN = Regex("^[A-Za-z0-9_-]{16,128}$")
+        private val REMOTE_STT_KINDS = setOf("openai_compatible", "deepgram", "elevenlabs")
+
+        /** config.android.yaml 의 LLM 제공자(실제 새 core 의 처음 값). */
+        private val DEFAULT_LLM_PROVIDERS = listOf(
+            LlmProviderView("anthropic-fast", "anthropic", null, "claude-haiku-5-5", "anthropic", 2000u),
+            LlmProviderView("local", "openai_compatible", "http://localhost:11434/v1", "gemma4:e4b", null, null),
+            LlmProviderView("openai-fast", "openai_compatible", "https://api.openai.com/v1", "<빠른 소형 등급 모델>", "openai", null),
+        )
+
+        /** 가짜 파사드의 프로필 하나(표시 칸은 [profiles] 가 채운다). */
+        fun fakeProfile(id: String, name: String = id, isDefault: Boolean = false) = ProfileView(
+            id = id, name = name, enabled = true, style = null, isDefault = isDefault,
+            androidPackages = emptyList(), hasWindowTitle = false, localStt = false, integrated = false,
+            integratedWithoutRelay = false,
+        )
 
         /** relay-proto `ConnectUri::parse` 의 사본: (토큰, 주소). 거절은 `Config(relay_uri_<까닭>)`. */
         private fun parseRelayUri(uri: String): Pair<String, String> {
@@ -627,4 +824,23 @@ class FakeDictatedText(private val value: String) : DictatedText {
     override fun expose(): String = value
     override fun charLen(): Int = value.codePointCount(0, value.length)
     override fun toString(): String = "DictatedText(chars=${charLen()})"
+}
+
+/** 가짜 파사드의 기록 행. */
+internal class FakeHistoryRow(
+    val id: String,
+    val createdAtMs: Long,
+    val appId: String?,
+    val profileId: String?,
+    val status: String,
+    val raw: String?,
+    val replaced: String?,
+    val final: String?,
+    var corrected: String? = null,
+) {
+    fun shown(): String? = corrected ?: final ?: replaced
+
+    fun entry() = HistoryEntry(id, createdAtMs, appId, profileId, status, shown()?.let(::FakeDictatedText), corrected != null)
+
+    override fun toString(): String = "FakeHistoryRow($id)"
 }

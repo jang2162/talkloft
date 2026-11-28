@@ -1,6 +1,6 @@
 # Android FFI (`talkloft-ffi`, D-72)
 
-- 상태: 확정 (2026-11-26). 작업 B 구현(`crates/ffi`: `TalkloftCore` 의 설정 읽기·쓰기·API 키, 콜백, `SensitiveText`, `TalkloftError`, 생성 Kotlin, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b.md)). Android 기본 설정 연결(후속 B2, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b2.md))은 됐다. Android 빌드·TLS 검증기 초기화·JVM 시험(작업 E, [판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))과 받아쓰기 세션(작업 C: `DictationSession`·`SessionListener`·`report_insert`, ONNX Runtime Android 라이브러리 받기, [판단 기록](../../superpowers/reports/2026-11-26-ffi-c.md))도 됐다. 미리보기 띠의 겉면(`PreviewDraft`·`report_preview`)은 D-75 작업 C([판단 기록](../../superpowers/reports/2026-11-28-android-preview-c.md))가 더했다. 릴레이 연결·연결 확인·전송 표시와 받아쓰기 세션의 통합 처리 길은 D-74 작업 F([판단 기록](../../superpowers/reports/2026-11-28-relay-ffi-f.md))가 더했다. 동기화 겉면(작업 D)은 아직이다.
+- 상태: 확정 (2026-11-26). 작업 B 구현(`crates/ffi`: `TalkloftCore` 의 설정 읽기·쓰기·API 키, 콜백, `SensitiveText`, `TalkloftError`, 생성 Kotlin, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b.md)). Android 기본 설정 연결(후속 B2, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b2.md))은 됐다. Android 빌드·TLS 검증기 초기화·JVM 시험(작업 E, [판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))과 받아쓰기 세션(작업 C: `DictationSession`·`SessionListener`·`report_insert`, ONNX Runtime Android 라이브러리 받기, [판단 기록](../../superpowers/reports/2026-11-26-ffi-c.md))도 됐다. 미리보기 띠의 겉면(`PreviewDraft`·`report_preview`)은 D-75 작업 C([판단 기록](../../superpowers/reports/2026-11-28-android-preview-c.md))가 더했다. 릴레이 연결·연결 확인·전송 표시와 받아쓰기 세션의 통합 처리 길은 D-74 작업 F([판단 기록](../../superpowers/reports/2026-11-28-relay-ffi-f.md))가 더했다. D-75 작업 D([판단 기록](../../superpowers/reports/2026-11-28-android-screens-d.md))가 설정 화면의 겉면(맵 값 `SettingValue::Map`, 원격 STT 연결 확인, 받아쓰기 언어, 기록, 진단 정보의 설정 사본, 프로필·기기 설정 레코드의 화면 칸)을 더했다. 동기화 겉면(작업 D)은 아직이다.
 - 관련 결정: [D-72](../../adr/d-72-android-ffi-boundary.md)(이 문서의 결정), [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)(`SttDisclosure`), [D-75](../../adr/d-75-android-ime-app.md)(Android 앱, 세션의 `record_history`), [D-70](../../adr/d-70-desktop-ui-languages.md)(문장 대신 `code`), [D-27](../../adr/d-27-settings-store.md)(쓰기 경로), [로그](logging.md), [설정](config.md), [저장소와 크레이트 구조](workspace.md)
 
 Android IME(Kotlin)가 Rust 의 받아쓰기 파이프라인과 설정을 쓰는 유일한 길이다. 이 문서는 겉면(무엇이 FFI 를 건너는가), 그 겉면이 지키는 약속(내용·키가 Kotlin 로그로 새지 않음, 오류는 코드로), 바인딩을 만들고 낡음을 잡는 방법을 정한다. 무엇을 왜 그렇게 나눴는지는 D-72 가 정하고, 이 문서는 그 아래의 모양을 적는다.
@@ -61,6 +61,11 @@ UniFFI proc-macro 방식이다(`#[uniffi::export]`, `#[derive(uniffi::Record)]`,
 | `connect_relay(relay_id, uri)`·`disconnect_relay(relay_id)` | `suspend` | 연결 URI 로 릴레이 연결(토큰은 `SecretStore` 에만), 끊기(아래 「릴레이」) |
 | `check_relay(relay_id)` | `suspend` | 연결 확인 `/v1/info` 한 번(누를 때만, 규칙 11) |
 | `pipeline_disclosure(profile_id, check?)` | 동기 | 통합 처리 전송 표시(host `PipelineDisclosure`) |
+| `stt_disclosure(profile_id?)` | 동기 | STT 전송 표시(host `SttDisclosure`, 아래 「읽기」) |
+| `check_stt(remote?)` | `suspend` | 원격 STT 연결 확인 한 번(누를 때만, 규칙 11). 결과 `SttCheckView { code, status? }`(아래 「설정 화면」) |
+| `language_settings()`·`set_dictation_language(primary, mixed)` | 동기·`suspend` | 받아쓰기 언어(사전 몫 `language`, D-76)와 고를 수 있는 팩 |
+| `history(limit)`·`history_detail(id)`·`delete_history(id)`·`save_correction(id, text)` | `suspend` | 기록 화면(D-72 「기록」, 아래 「설정 화면」) |
+| `diagnostics_settings()` | `suspend` | 진단 정보의 설정 사본(가림) |
 | `set_api_key(name, value)`·`delete_api_key(name)` | `suspend` | `keychain:<name>` 의 값을 `SecretStore` 에 쓰거나 지우고 구성을 다시 만든다. 넣기는 `SettingsWriteResult`, 지우기는 `ApiKeyDeleted { deleted, write }`(원래 없었으면 `deleted` 가 거짓, `write` 는 다시 만든 구성)를 돌려준다 |
 | `SensitiveText` | 객체 | FFI 너머의 내용(아래) |
 | `PreviewDraft` | 객체 | 미리보기 띠의 조각과 조각별 원문 되돌리기. 받아쓰기 결과가 싣고, 생성자 `PreviewDraft(output, input)` 은 세션 밖(계약 표)에서 쓴다 |
@@ -172,9 +177,9 @@ Silero VAD 는 `ort` 2.0.0-rc.12 를 거쳐 ONNX Runtime 1.24.2 를 쓴다. 작�
 
 | 레코드 | 칸 |
 | --- | --- |
-| `ProfileView` | `id`, `name`(없으면 `id`), `enabled`, `style`(말투), `isDefault` |
+| `ProfileView` | `id`, `name`(없으면 `id`), `enabled`, `style`(말투), `isDefault`, `androidPackages`(`match.android_package`), `hasWindowTitle`, `localStt`(그 프로필의 STT 방식이 `local` — Android 에서 `no_local_stt`), `integrated`(처리 방식이 `integrated`), `integratedWithoutRelay`(통합 처리인데 이 기기에 그 릴레이가 없어 단계별) |
 | `DictionaryView` | `terms`, `replacements`(`pattern`·`to`·`regex`·`particles`) |
-| `DeviceSettingsView` | `sttMode`(`local`·`remote_first`·`remote_only`), `sttRemote`, `sttLanguage`, `llmChain`, `uiLanguage` |
+| `DeviceSettingsView` | `sttMode`(`local`·`remote_first`·`remote_only`), `sttRemote`, `sttLanguage`, `llmChain`, `uiLanguage`, `llmTimeoutMs`, `sttProviders`(원격 종류만: `SttProviderView { id, kind, baseUrl, model, keyName, vocabulary, zeroRetention }`), `llmProviders`(`LlmProviderView { id, kind, baseUrl, model, keyName, timeoutMs }`), `historyEnabled`, `historyRetentionDays` — 키 값은 없고 `keychain:` 참조의 이름(`keyName`)만 |
 | `ApiKeyView` | `name`, `source`(`KEYCHAIN`·`ENV`), `providers`, `state`(`PRESENT`·`MISSING`·`UNREADABLE`) |
 | `SttDisclosureView`(`sttDisclosure(profileId)`) | `provider`, `destination`(`ThisDevice`·`OwnServer`·`Cloud { vendor }`), `host`, `audio`, `vocabulary`, `selectionTerms`, `context`, `retention`(`NOT_STORED`·`VENDOR_POLICY`·`UNKNOWN`) |
 
@@ -183,13 +188,13 @@ Silero VAD 는 `ort` 2.0.0-rc.12 를 거쳐 ONNX Runtime 1.24.2 를 쓴다. 작�
 - 키 상태를 고르는 규칙(LLM 제공자와 원격을 쓰는 경로가 가리키는 원격 STT 제공자, 참조별로 모음)은 host 의 `api_key_status` 하나이고 데스크톱 설정 창과 같다(D-73 작업 E). ffi 는 그 결과를 `ApiKeyView` 로 옮기기만 한다.
 - 전송 표시 `sttDisclosure(profileId)`(D-73)는 host 의 `SttDisclosure` 를 그대로 옮긴 것이다 — 판정(내 서버·클라우드, 보존)을 Kotlin 이 다시 하지 않는다(D-75 「네트워크 표시」). 그 프로필(없으면 기기 설정)의 방식이 원격을 쓰지 않거나 원격이 없으면 없다. 없는 프로필은 `Config { code: "no_profile" }`. 보안 저장소는 읽지 않는다.
 - 릴레이 레코드(아래 「릴레이」): `PipelineSettingsView { mode, relay, relays: [RelayView { id, baseUrl }] }`, `RelayCheckView { relay, relayVersion, protocol, bundleSchema, readsBundle, upstreams }`, `RelayUpstreamView { id, role(STT·LLM), destination(OwnServer·Cloud { vendor }), host, retention, status(UP·DOWN·UNCHECKED) }`, `PipelineDisclosureView { relay, relayHost, sends { audio, dictionary, styleAndInstructions, selectedText }, upstreams?, cloudVendors }`. 토큰·URI 는 어느 레코드에도 없다.
-- 원격 연결 확인의 요청은 host 의 `SttCheckRequest` 가 만든다(데스크톱과 같은 요청, D-73). ffi 겉면에 내는 것은 D-75 작업 D(음성 인식 화면) 몫이다.
+- 원격 연결 확인의 요청은 host 의 `SttCheckRequest` 가 만든다(데스크톱과 같은 요청, D-73). ffi 는 `check_stt` 로 낸다(아래 「설정 화면」).
 
 ### 쓰기
 
 - 모든 쓰기는 host 의 쓰기 경로 하나(`Host::write_settings(Edit::Screen(..))`: 쓰기 잠금 → 다시 읽기 → 얹기 → 전체 검증 → 커밋 → 실행 중 구성 교체)를 지난다. 데스크톱 설정 화면의 한 칸과 같은 길이라 변경 기록을 남기지 않는다(config.md 「쓰기 경로」).
 - 결과 `SettingsWriteResult` 는 `applied`(실행 중 구성을 바꿨는가), `assemblyCode`(못 바꿨으면 그 까닭 코드), 경고 키 경로, 키 문제 제공자다. `applied` 가 거짓이어도 값은 이미 커밋됐다.
-- 칸 값은 `SettingValue`(`Null`·`Bool`·`Integer`·`Number`·`Text`·`TextList`)다. 키 경로는 점 경로(`stt.language`, 프로필은 본문 기준 `llm.style`)다.
+- 칸 값은 `SettingValue`(`Null`·`Bool`·`Integer`·`Number`·`Text`·`TextList`·`Map { entries: [SettingEntry { key, value }] }`)다. `Map` 은 제공자 정의(`stt.providers.<id>`·`llm.providers.<id>`)처럼 한 번에 써야 검증을 지나는 칸이다 — 칸마다 쓰면 첫 쓰기가 「`base_url` 이 없다」로 거절된다. 값은 재귀(맵 안의 맵)를 받지만 화면은 평평한 맵만 쓴다. 평문 키는 맵 안에서도 검증이 거절한다. 키 경로는 점 경로(`stt.language`, 프로필은 본문 기준 `llm.style`)다.
 - **ffi 가 거절하는 칸**(아무것도 쓰지 않고 `Config { code, keyPath }`). 그 칸 자신과 그 아래뿐 아니라 **조상**도 거절한다 — `history` 를 통째로 지우거나 `logging` 을 `Null` 로 쓰면 그 아래의 데스크톱 전용 칸까지 바뀌기 때문이다. 빈 경로(파일 최상위)는 ffi 가 보지 않고 쓰기 경로가 `not_a_key` 로 거절한다.
 
     | 칸 | `code` | 까닭 |
@@ -201,6 +206,13 @@ Silero VAD 는 `ort` 2.0.0-rc.12 를 거쳐 ONNX Runtime 1.24.2 를 쓴다. 작�
     | 프로필 `llm.instructions`(조상 `llm` 포함) | `content_field` | 지시문은 내용이다. `SettingValue.Text` 는 `data class` 라 `toString` 이 값을 찍는다. 고치는 겉면이 필요해지면 `SensitiveText` 로 받는 메서드를 따로 둔다 |
 
   읽기만 하지 않는 키(단축키 등)도 스키마에는 남는다. 동기화로 받은 프로필의 전용 단축키는 Android 가 검증하지 않는다(D-72, `Platform::Android` 의 검증 — 아래 「플랫폼과 Android 기본 설정」).
+
+### 설정 화면 (D-75 작업 D)
+
+- **`check_stt(remote?)`:** `remote`(없으면 기기 `stt.remote`)의 제공자 키만 읽어 host `SttCheckRequest::resolving(..).send()` — 데스크톱 설정 화면과 같은 1초 무음 요청이다. `SttCheckView.code` 는 host `stt_check_code`(`connected`·`auth_failed`·`not_found`·`server_error`·`connect_failed`·`timed_out`·`malformed_response`·`missing_key`·`invalid_address`)이고, 확인할 원격 제공자가 없으면 `not_configured` 다. `status` 는 HTTP 상태(있을 때). 로그에는 분류와 상태만 남는다.
+- **받아쓰기 언어:** `language_settings()` 는 `LanguageSettingsView { primary, mixed, packs: [LanguagePackView { id, nameKo, nameEn, native, imported, experimental, mixedOptions }] }`(사전 몫, 프로필의 덮어쓰기는 보지 않는다). 팩은 데스크톱 「받아쓰기 언어」와 같이 안정 팩 먼저, 그 안에서 `id` 순이다. `set_dictation_language(primary, mixed)` 는 쓰기 하나(`Change::Batch[주 언어, 혼용]`)라 중간 상태가 검증에 걸리지 않는다. 내장 기본값과 같은 값(주 언어 `ko`, 혼용 `[en]`)은 값 대신 키를 지운다(language-packs.md 「설정 화면」, 데스크톱 `set_primary`·`mixed_change` 와 같은 규칙). 이 기기에 없는 팩은 아무것도 쓰지 않고 `Config { invalid, "language.primary" }`.
+- **기록:** `history(limit)`(새것부터, 500줄까지)·`history_detail(id)` 의 글(`text`·`rawText`·`replacedText`·`finalText`·`correctedText`)은 `SensitiveText` 다. 보일 결과는 데스크톱 기록 화면과 같은 순서(가장 최근 수정 → `final_text` → `replaced_text`). `delete_history` 는 톰스톤, `save_correction(id, text)` 은 수정 로그(`history_edit`)에 더한다 — 보이는 결과와 같으면 쓰지 않고 `false`, 빈 글 `Config { empty_text }`, 없는 발화 `Config { no_utterance }`, ULID 가 아니면 `Internal { utterance_id }`, 기록 DB 실패는 `Storage { history_db }`. 데스크톱 `history.rs` 의 같은 규칙을 ffi 에 옮겨 적었다(그 모듈은 앱 크레이트라 ffi 가 쓰지 못한다) — 규칙을 바꾸면 두 곳을 함께 고친다.
+- **진단 정보의 설정 사본:** `diagnostics_settings()` 는 설정 DB 의 모든 몫을 데스크톱 진단과 같은 두 단계로 가린 파일들이다: `export(redact: true)`(키 자리의 평문, URL userinfo·쿼리, 파일 경로) 뒤 `talkloft_config::sanitize::sanitize_config`(키 이름 규칙으로 다시 가리고, 평문 비밀이 남거나 YAML 로 읽히지 않으면 그 파일을 `# withheld: …` 한 줄로 바꿈). 이 함수는 리뷰 반영에서 runtime 에서 config 로 옮겨 데스크톱과 같이 쓴다. 프롬프트 사용자 층이 들 수 있어 글은 `SensitiveText` 다. 판·로그 줄은 Kotlin 이 붙인다.
 
 ### 오류
 
@@ -324,6 +336,6 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 | 작업 | 더하는 것 |
 | --- | --- |
 | D | 동기화 겉면, `Sync` 갈래 |
-| C 후속 | `RealFfiTest` 에 세션 겉면(파사드에 세션이 생기고 ffi 로 원격 STT 제공자를 만들 수 있게 된 뒤), APK 에 ONNX Runtime 고지(앱 안 「정보」 화면, D-75 작업 D. 원문은 `THIRD_PARTY_NOTICES.md` 「ONNX Runtime」) |
+| C 후속 | `RealFfiTest` 에 세션 겉면 — 이제 `SettingValue.Map` 으로 원격 STT 제공자를 만들 수 있다(D-75 작업 D). APK 의 ONNX Runtime 고지는 D-75 작업 D 가 넣었다 |
 | D-75 C | 미리보기 띠(`insertMode` 가 `PREVIEW`·`PREVIEW_ON_CHANGE` 일 때, `preview_on_change` 판정과 기록의 `output_mode`), 선택 텍스트를 선택 끝 뒤에 넣기 |
-| D-75 | 릴레이 화면(QR 연결, 「통합 처리로 받아쓰기」 확인, 연결 확인·전송 표시, 연결 끊기, 위 「릴레이」의 부작용 두 가지 안내), 녹음 화면의 `WARMING`, `relayOutcome` 이 `fallback_*` 인 `FAILED` 의 「릴레이에 닿지 않았다」 문구. ffi 겉면은 D-74 작업 F 가 더했다 — 통합 처리도 조각 나누기는 기기이고(D-74 가 「흘려 보내는 길」을 택하지 않음) 세션 겉면(`feed`·`finish`)은 그대로다 |
+| D-75 | 릴레이 화면·`relayOutcome` 문구는 작업 D 가 넣었다(android.md 「화면」). 남은 것: 기록 동기화 화면·동기화 겉면(작업 E) |

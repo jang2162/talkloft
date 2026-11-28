@@ -16,6 +16,11 @@ use crate::callbacks::{ForeignSecretStore, HostInfo, SecretStore};
 use crate::error::TalkloftError;
 use crate::preview::{self, PreviewDraft, PreviewResult};
 use crate::relay::{self, PipelineDisclosureView, PipelineSettingsView, RelayCheckView};
+use crate::screens::{
+    self, DiagnosticsFileView, HistoryDetailView, HistoryItemView, LanguageSettingsView,
+    SttCheckView,
+};
+use crate::sensitive::SensitiveText;
 use crate::session::{
     self, DictationSession, DictationStart, InsertResult, ProfileChoiceView, SessionListener,
 };
@@ -460,6 +465,77 @@ impl TalkloftCore {
         check: Option<RelayCheckView>,
     ) -> Result<Option<PipelineDisclosureView>, TalkloftError> {
         relay::disclosure(&self.host, profile_id.as_deref(), check)
+    }
+}
+
+/// 설정 화면(D-75 작업 D, [`crate::screens`]): 원격 STT 연결 확인, 받아쓰기 언어, 기록, 진단 정보의 설정 사본.
+#[uniffi::export(async_runtime = "tokio")]
+impl TalkloftCore {
+    /// 원격 STT 연결 확인(누를 때만, 규칙 11): `remote`(없으면 기기 `stt.remote`)의 제공자 키만 읽어 1초 무음을 그 종류의
+    /// 전사 요청 하나로 보낸다(데스크톱 설정 화면과 같은 host `SttCheckRequest`). 결과는 코드다.
+    pub async fn check_stt(&self, remote: Option<String>) -> Result<SttCheckView, TalkloftError> {
+        let runtime = self.runtime.handle().clone();
+        screens::check_stt(Arc::clone(&self.host), &runtime, remote).await
+    }
+
+    /// 받아쓰기 언어(사전 몫 `language`, D-76)와 고를 수 있는 팩.
+    pub fn language_settings(&self) -> Result<LanguageSettingsView, TalkloftError> {
+        Ok(screens::language_settings(
+            &self.host.stored_settings()?.set,
+        ))
+    }
+
+    /// 주 언어와 혼용 언어를 한 번의 쓰기(`Change::Batch`)로 정한다. 데스크톱 「받아쓰기 언어」와 같이 내장 기본값(`ko`, `[en]`)과
+    /// 같은 값은 키를 지운다(language-packs.md 「설정 화면」). 이 기기에 없는 팩은 아무것도 쓰지 않고
+    /// `Config { invalid, "language.primary" }`, 그 밖의 거절은 쓰기 경로의 `Config { invalid, "language.…" }`.
+    pub async fn set_dictation_language(
+        &self,
+        primary: String,
+        mixed: Vec<String>,
+    ) -> Result<SettingsWriteResult, TalkloftError> {
+        self.blocking(move |host| {
+            let current = host.stored_settings()?.set;
+            let change = screens::language_change(&current, &primary, &mixed)?;
+            let written = host.write_settings(Edit::Screen(change))?;
+            Ok(views::write_result(&written.outcome))
+        })
+        .await
+    }
+
+    /// 최근 받아쓰기(새것부터, 많아야 500줄).
+    pub async fn history(&self, limit: u32) -> Result<Vec<HistoryItemView>, TalkloftError> {
+        self.blocking(move |host| screens::history(host, limit))
+            .await
+    }
+
+    /// 한 발화. 없거나 지운 발화는 `None`, ULID 가 아니면 `Internal { utterance_id }`.
+    pub async fn history_detail(
+        &self,
+        utterance_id: String,
+    ) -> Result<Option<HistoryDetailView>, TalkloftError> {
+        self.blocking(move |host| screens::history_detail(host, &utterance_id))
+            .await
+    }
+
+    /// 기록에서 지운다(톰스톤). 지웠으면 `true`.
+    pub async fn delete_history(&self, utterance_id: String) -> Result<bool, TalkloftError> {
+        self.blocking(move |host| screens::delete_history(host, &utterance_id))
+            .await
+    }
+
+    /// 사람이 고친 결과를 수정 로그(`history_edit`)에 더한다. 보이는 결과와 같으면 쓰지 않고 `false`.
+    pub async fn save_correction(
+        &self,
+        utterance_id: String,
+        text: Arc<SensitiveText>,
+    ) -> Result<bool, TalkloftError> {
+        self.blocking(move |host| screens::save_correction(host, &utterance_id, &text))
+            .await
+    }
+
+    /// 진단 정보의 설정 사본(가림, 몫마다 한 파일). 판·로그 줄은 Kotlin 이 붙인다(D-75 「진단 정보 내보내기」).
+    pub async fn diagnostics_settings(&self) -> Result<Vec<DiagnosticsFileView>, TalkloftError> {
+        self.blocking(screens::diagnostics_settings).await
     }
 }
 

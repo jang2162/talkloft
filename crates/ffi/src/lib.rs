@@ -22,12 +22,15 @@ mod error;
 mod logging;
 mod preview;
 mod relay;
+mod screens;
 mod sensitive;
 mod session;
 mod views;
 
 #[cfg(test)]
 mod relay_tests;
+#[cfg(test)]
+mod screens_tests;
 #[cfg(test)]
 mod session_tests;
 #[cfg(test)]
@@ -42,6 +45,10 @@ pub use relay::{
     PipelineDisclosureView, PipelineSendsView, PipelineSettingsView, RelayCheckView,
     RelayDestinationView, RelayUpstreamRole, RelayUpstreamStatus, RelayUpstreamView, RelayView,
 };
+pub use screens::{
+    DiagnosticsFileView, HistoryDetailView, HistoryItemView, LanguagePackView,
+    LanguageSettingsView, LlmProviderView, SttCheckView, SttProviderView,
+};
 pub use sensitive::SensitiveText;
 pub use session::{
     DictationOutcome, DictationSession, DictationStart, DictationStatus, InsertMode, InsertResult,
@@ -50,7 +57,7 @@ pub use session::{
 };
 pub use views::{
     ApiKeyDeleted, ApiKeyView, DeviceSettingsView, DictionaryView, KeySource, KeyState,
-    ProfileView, ReplacementInput, ReplacementView, RetentionView, SettingValue,
+    ProfileView, ReplacementInput, ReplacementView, RetentionView, SettingEntry, SettingValue,
     SettingsWriteResult, StartupView, SttDestinationView, SttDisclosureView,
 };
 

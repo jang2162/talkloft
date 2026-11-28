@@ -1,0 +1,92 @@
+package dev.talkloft.android.ui
+
+import androidx.annotation.StringRes
+import dev.talkloft.android.R
+import dev.talkloft.ffi.TalkloftException
+
+/** 문구 자원과 인자. 문구는 코드로 고른다(D-72 「오류」, D-70: Rust 는 문장을 넘기지 않는다). */
+class Message(@StringRes val resId: Int, vararg val args: Any) {
+    override fun toString(): String = "Message($resId)"
+}
+
+/** 화면의 쓰기·읽기 실패 → 문구. 거절 코드와 칸(`keyPath`)으로 고른다. */
+fun errorMessage(error: Throwable): Message = when (error) {
+    is FormError -> Message(
+        when (error.problem) {
+            FormProblem.BASE_URL_REQUIRED -> R.string.err_base_url_required
+            FormProblem.MODEL_REQUIRED -> R.string.err_model_required
+            FormProblem.KEY_REQUIRED -> R.string.err_key_required
+            FormProblem.TIMEOUT_INVALID -> R.string.err_timeout_invalid
+        },
+    )
+    is TalkloftException.Config -> when (error.code) {
+        "relay_uri_scheme", "relay_uri_version", "relay_uri_token", "relay_uri_address" -> Message(R.string.err_relay_uri)
+        "relay_uri_newer" -> Message(R.string.err_relay_uri_newer)
+        "relay_id" -> Message(R.string.err_relay_id)
+        "unknown_relay" -> Message(R.string.err_unknown_relay)
+        "empty_key" -> Message(R.string.err_empty_key)
+        "empty_key_name" -> Message(R.string.err_empty_key)
+        "empty_text" -> Message(R.string.err_empty_text)
+        "no_utterance" -> Message(R.string.err_no_utterance)
+        "no_profile" -> Message(R.string.err_no_profile)
+        "profile_exists" -> Message(R.string.err_profile_exists)
+        "desktop_only" -> Message(R.string.err_desktop_only, error.keyPath)
+        "invalid" -> if (error.keyPath.endsWith(".base_url")) {
+            Message(R.string.err_invalid_address)
+        } else {
+            Message(R.string.err_invalid, error.keyPath)
+        }
+        else -> Message(R.string.err_config, error.code)
+    }
+    is TalkloftException.Auth -> Message(R.string.err_auth)
+    is TalkloftException.Network -> networkMessage(error.kind)
+    is TalkloftException.Storage -> Message(R.string.err_storage, error.code)
+    else -> Message(R.string.err_unknown)
+}
+
+/** 연결 확인(릴레이)의 `Network(kind)` → 문구. */
+fun networkMessage(kind: String): Message = Message(
+    when (kind) {
+        "connect" -> R.string.net_connect
+        "timeout" -> R.string.net_timeout
+        "unauthorized" -> R.string.net_unauthorized
+        "invalid_address" -> R.string.err_invalid_address
+        else -> R.string.net_other
+    },
+)
+
+/** 원격 STT 연결 확인 코드(host `stt_check_code`) → 문구. */
+fun sttCheckMessage(code: String, status: Int?): Message = when (code) {
+    "connected" -> Message(R.string.check_connected)
+    "auth_failed" -> Message(R.string.check_auth_failed)
+    "not_found" -> Message(R.string.check_not_found)
+    "server_error" -> Message(R.string.check_server_error, status ?: 0)
+    "connect_failed" -> Message(R.string.check_connect_failed)
+    "timed_out" -> Message(R.string.check_timed_out)
+    "malformed_response" -> Message(R.string.check_malformed)
+    "missing_key" -> Message(R.string.check_missing_key)
+    "invalid_address" -> Message(R.string.err_invalid_address)
+    "not_configured" -> Message(R.string.check_not_configured)
+    else -> Message(R.string.err_unknown)
+}
+
+@StringRes
+fun readinessText(item: ReadinessItem): Int = when (item) {
+    ReadinessItem.KEYBOARD_OFF -> R.string.ready_keyboard_off
+    ReadinessItem.MIC_PERMISSION -> R.string.ready_mic
+    ReadinessItem.NO_STT -> R.string.ready_no_stt
+    ReadinessItem.STT_KEY_MISSING -> R.string.ready_stt_key
+    ReadinessItem.KEY_UNREADABLE -> R.string.ready_key_unreadable
+    ReadinessItem.RELAY_UNREACHABLE -> R.string.ready_relay_unreachable
+}
+
+/** 기록 상태(storage.md `utterance.status`) → 문구. */
+@StringRes
+fun historyStatusText(status: String): Int = when (status) {
+    "inserted" -> R.string.hist_status_inserted
+    "insert_unconfirmed" -> R.string.hist_status_unconfirmed
+    "insert_failed" -> R.string.hist_status_insert_failed
+    "cancelled" -> R.string.hist_status_cancelled
+    "empty" -> R.string.hist_status_empty
+    else -> R.string.hist_status_failed
+}

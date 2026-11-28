@@ -56,6 +56,11 @@ class TalkloftInputMethodService : InputMethodService(), LifecycleOwner, SavedSt
     lateinit var controller: KeyboardController
         private set
 
+    // 13 아래의 앱별 언어(AppLocale): 키보드 문구도 앱 화면과 같은 언어로.
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(dev.talkloft.android.ui.AppLocale.wrap(newBase))
+    }
+
     override fun onCreate() {
         super.onCreate()
         savedState.performRestore(null)
@@ -86,6 +91,7 @@ class TalkloftInputMethodService : InputMethodService(), LifecycleOwner, SavedSt
                     now = SystemClock::elapsedRealtime,
                     onSwitchKeyboard = ::switchKeyboard,
                     onOpenApp = ::openApp,
+                    onOpenHistory = ::openHistory,
                 )
             }
         }
@@ -138,6 +144,15 @@ class TalkloftInputMethodService : InputMethodService(), LifecycleOwner, SavedSt
     }
 
     /** 권한·STT 설정은 앱 화면에서 한다(IME 는 권한 창을 띄울 수 없다, D-75 「앱 구성」). */
+    /** 「입력하지 못한 받아쓰기 · 기록에서 보기」: 앱의 기록 화면을 연다. */
+    private fun openHistory() {
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_DEST, "history")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+
     private fun openApp() {
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }

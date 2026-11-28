@@ -734,6 +734,56 @@ class KeyboardControllerTest {
         assertTrue(r.input.committed.isEmpty())
     }
 
+    /** D-74 작업 F 「남은 것」: 통합 처리 발화가 릴레이에 닿지 않아 단계별로 다시 했는데도 실패하면 「릴레이에 닿지 않았다」. */
+    @Test
+    fun aFailedRelayFallbackSaysTheRelayWasUnreachable() = runTest {
+        val r = rig()
+        r.open()
+        r.talkloft.nextResult = FakeResult(null, sttFailure = "fallback_timeout", relayOutcome = "fallback_unavailable")
+        tap(r)
+        tap(r)
+        assertEquals(Notice.RELAY_UNREACHABLE, r.ui.notice)
+        r.talkloft.nextResult = FakeResult(null, sttFailure = "fallback_timeout", relayOutcome = "ok")
+        tap(r)
+        tap(r)
+        assertEquals(Notice.STT_TIMEOUT, r.ui.notice)
+    }
+
+    /** 위 줄의 전송 표시(D-75 「네트워크 표시」): 단계별이면 STT 목적지(호스트·클라우드 회사), 통합 처리면 릴레이 호스트. */
+    @Test
+    fun theTopLineShowsWhereThisUtteranceGoes() = runTest {
+        val r = rig()
+        r.open()
+        assertEquals(null, r.ui.sendTo)
+        val own = dev.talkloft.ffi.SettingValue.Map(
+            listOf(
+                dev.talkloft.ffi.SettingEntry("type", dev.talkloft.ffi.SettingValue.Text("openai_compatible")),
+                dev.talkloft.ffi.SettingEntry("base_url", dev.talkloft.ffi.SettingValue.Text("http://100.64.0.10:8080/v1")),
+                dev.talkloft.ffi.SettingEntry("model", dev.talkloft.ffi.SettingValue.Text("whisper")),
+            ),
+        )
+        r.talkloft.setSetting("stt.providers.home", own)
+        r.talkloft.setSetting("stt.remote", dev.talkloft.ffi.SettingValue.Text("home"))
+        r.open()
+        assertEquals(SendTo("100.64.0.10", cloud = false), r.ui.sendTo)
+        r.talkloft.setSetting(
+            "stt.providers.dg",
+            dev.talkloft.ffi.SettingValue.Map(
+                listOf(
+                    dev.talkloft.ffi.SettingEntry("type", dev.talkloft.ffi.SettingValue.Text("deepgram")),
+                    dev.talkloft.ffi.SettingEntry("api_key", dev.talkloft.ffi.SettingValue.Text("keychain:dg")),
+                ),
+            ),
+        )
+        r.talkloft.setSetting("stt.remote", dev.talkloft.ffi.SettingValue.Text("dg"))
+        r.open()
+        assertEquals(SendTo("deepgram", cloud = true), r.ui.sendTo)
+        r.talkloft.connectRelay("home", "talkloft-relay:1:AbCdEfGh_ijklmnop-0123456789:https://relay.example.ts.net")
+        r.talkloft.setSetting("pipeline.mode", dev.talkloft.ffi.SettingValue.Text("integrated"))
+        r.open()
+        assertEquals(SendTo("relay.example.ts.net", cloud = false), r.ui.sendTo)
+    }
+
     // --- 시크릿 칸·프로필 칩 ---
 
     @Test

@@ -104,5 +104,5 @@ main `e7d1f3f`(D-76 작업 D: 영어 팩 내장) 위로 충돌 없이 옮긴 뒤
 | 실험 표시를 뺌 | `anExperimentalPackIsMarkedAndListedAfterTheStableOne` |
 | `AppLocale.wrap` 이 늘 문맥을 그대로 | `AppLocaleTest.belowThirteenTheChosenLanguageWinsOverTheSystem` |
 
-검증(합친 트리): 아래 「검증 결과(리뷰 반영)」.
+검증(합친 트리, main `e7d1f3f` 위): `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 경고 없음, `cargo test --workspace --no-fail-fast` 결과 줄 105개 합계 통과 2415·실패 0·무시 60, `check-ffi-sensitive`·`check-forbidden-deps` 통과, 바인딩 재생성 diff 없음. `ANDROID_HOME=~/Library/Android/sdk ./gradlew assembleDebug testDebugUnitTest lintDebug :lint-rules:test --rerun-tasks -Ptalkloft.hostFfiDir=target/debug` 성공(116 작업 실행): `:app` 84, `:core-bridge` 36 가운데 1 건너뜀·`RealFfiTest` 12 실행, `:lint-rules` 15, 실패 0. 끝에 `./gradlew --stop`. 띄운 것: Gradle 데몬, 시험 안 wiremock / 끈 것: 둘 다.
 

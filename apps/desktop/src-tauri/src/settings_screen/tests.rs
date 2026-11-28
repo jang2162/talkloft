@@ -1767,7 +1767,14 @@ fn switching_the_dictation_pack_drops_mixed_languages_the_new_pack_lacks() {
     assert_eq!(before.dictation.primary, "ko");
     assert_eq!(before.dictation.mixed, ["en"]);
     assert_eq!(before.dictation.origin, Origin::Default);
-    assert_eq!(before.dictation.packs.len(), 1);
+    // 내장 팩 둘(`en`·`ko`, id 순).
+    let ids: Vec<&str> = before
+        .dictation
+        .packs
+        .iter()
+        .map(|p| p.id.as_str())
+        .collect();
+    assert_eq!(ids, ["en", "ko"]);
 
     let refused = rejected_errors(edit(
         &runtime,
@@ -1961,7 +1968,12 @@ fn removing_an_imported_pack_from_the_screen_is_recorded() {
         .write_settings(Edit::Import(Change::PutLanguagePack(Box::new(older))))
         .unwrap();
     let choice = view(&runtime);
-    let ko_choice = &choice.dictation.packs[0];
+    let ko_choice = choice
+        .dictation
+        .packs
+        .iter()
+        .find(|p| p.id == "ko")
+        .unwrap();
     assert_eq!(ko_choice.origin, language::PackOrigin::Imported);
     assert!(ko_choice.shadows_bundled);
     assert_eq!(
@@ -1976,7 +1988,12 @@ fn removing_an_imported_pack_from_the_screen_is_recorded() {
         ScreenEdit::RemoveLanguagePack { id: "ko".into() },
     ));
     assert_eq!(
-        view.dictation.packs[0].origin,
+        view.dictation
+            .packs
+            .iter()
+            .find(|p| p.id == "ko")
+            .unwrap()
+            .origin,
         language::PackOrigin::Bundled
     );
     let changes = runtime.settings_changes(50).unwrap();

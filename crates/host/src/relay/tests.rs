@@ -24,9 +24,9 @@ fn base_config() -> ConfigSet {
         platform: Platform::MacOs,
         secrets: secrets(false),
         device_name: "test-host".to_owned(),
-        settings: SettingsSource::Fixed(talkloft_config::settings::initial_settings(
+        settings: SettingsSource::Fixed(Box::new(talkloft_config::settings::initial_settings(
             Platform::MacOs,
-        )),
+        ))),
     })
     .unwrap();
     host.assembly().config().as_ref().clone()
@@ -81,7 +81,10 @@ fn the_bundle_carries_the_resolved_values() {
 
     let b = bundle(&config, Some(&profile), Some(&selected));
     assert_eq!(b.profile, profile);
-    assert_eq!(b.dictionary, config.dictionary);
+    // 사전과 언어 층은 그 프로필의 언어 고르기로 해석한 것이다(D-76): 사용자 사전 위에 팩 사전을 얹었다.
+    let resolved = config.resolve_language(Some(&profile));
+    assert_eq!(b.dictionary, resolved.dictionary);
+    assert_eq!(b.language, resolved.layer);
     assert!(
         !b.dictionary.vocabulary.is_empty(),
         "사전은 용어 쓰기와 상관없이 간다"
@@ -111,20 +114,24 @@ fn the_bundle_carries_the_resolved_values() {
     assert_eq!(bundle(&config, None, None).profile.id, "");
 }
 
-/// 기기가 묶음으로 만든 정리기의 프롬프트는 데스크톱 받아쓰기가 설정에서 바로 만드는 것과 같다 — 묶음이 프롬프트에 드는
-/// 것을 빠짐없이 싣는다는 뜻이다.
+/// 기기가 묶음으로 만든 정리기의 프롬프트는 데스크톱 받아쓰기가 설정에서 바로 만드는 것(`Assembly::cleaner`)과 같다 —
+/// 묶음이 프롬프트에 드는 것(언어 층 포함, D-76)을 빠짐없이 싣는다는 뜻이다. `messenger` 는 기본과 다른 언어 층이다.
 #[test]
 fn the_device_cleaner_matches_the_steps_cleaner() {
     let mut config = base_config();
     config.prompts.rules = Some("공통 지침".into());
+    config
+        .profiles
+        .profiles
+        .iter_mut()
+        .find(|p| p.id == "messenger")
+        .unwrap()
+        .language
+        .mixed = Some(Vec::new());
+    let a = assembly(config.clone(), false);
     for id in ["ai_coding", "messenger"] {
         let profile = config.profiles.get(id).unwrap().clone();
-        let steps = Cleaner::new(
-            &profile,
-            &config.prompts,
-            &config.dictionary,
-            PromptVersionSource::UserEdit,
-        );
+        let steps = a.cleaner(&profile, PromptVersionSource::UserEdit);
         let device = device_cleaner(
             &bundle(&config, Some(&profile), None),
             PromptVersionSource::UserEdit,

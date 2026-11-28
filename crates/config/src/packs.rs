@@ -298,7 +298,11 @@ pub struct ReplacementTest {
 
 /// 주 언어 팩 하나와 고른 혼용 칸을 겹친 한 발화의 언어 층. 겹치는 순서는 바탕 칸 → 혼용 칸(고른 순서)이고, 사전만
 /// 혼용 칸이 앞선다(아래 [`LanguageLayer::dictionary`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// 통합 처리의 설정 묶음(`bundle::Bundle::language`)에 그대로 실린다. 릴레이에 없는 팩(가져온 팩)도 같은 층으로 정리하게
+/// 하려는 것이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LanguageLayer {
     pub pack_id: String,
     pub revision: u32,
@@ -318,8 +322,9 @@ pub struct LanguageLayer {
     pub dictionary: Dictionary,
 }
 
-/// 팩의 출처. 트레이스의 `language_pack.source` 값이다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// 팩의 출처. 트레이스의 `language_pack.source` 값이다. JSON 꼴은 [`PackSource::as_str`] 와 같다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PackSource {
     /// 앱 내장(저장소 `packs/`).
     Bundled,

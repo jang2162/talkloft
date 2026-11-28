@@ -317,19 +317,22 @@ impl Sessions {
                 Vec::new()
             }),
             context_terms,
+            language_pack: Some(talkloft_core::LanguagePackRef::of(&bundle.language)),
         };
         let cancel = CancelToken::new();
         let transcriber =
             StreamingTranscriber::start(Arc::new(stt_chain), settings, cancel.child());
         // 릴레이는 프롬프트 판 표(`prompt_version`)를 두지 않으므로 출처는 쓰이지 않는다. 판 ID 는 system 글만으로 정해진다.
-        let cleaner = Cleaner::new(
+        // 언어 층은 묶음의 것이다(D-76): 기기의 `device_cleaner` 와 같은 재료라 판 ID 가 같다.
+        let cleaner = Cleaner::with_language(
             &bundle.profile,
             &bundle.prompts.to_prompts(),
             &bundle.dictionary,
+            &bundle.language,
             PromptVersionSource::AppUpdate,
         )
         .with_selected_text(bundle.selected_text.clone().map(Sensitive::new));
-        let replacer = Replacer::new(&bundle.dictionary);
+        let replacer = Replacer::with_suffixes(&bundle.dictionary, bundle.language.suffixes);
 
         let id = ulid::Ulid::generate().to_string();
         let session = Arc::new(Session {

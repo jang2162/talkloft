@@ -14,10 +14,10 @@ use talkloft_audio::{ChunkSegmenter, SpeechChunk, StreamResampler};
 use talkloft_config::{Platform, Profile};
 use talkloft_core::selection::{self, SelectionContext};
 use talkloft_core::{
-    AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, Cleaner, LlmChain, Outcome,
-    OutputMode, ProfileChoice, ProfileMatcher, ProviderError, RecordingSession, SttCapabilities,
-    SttChain, SttProvider, SttRequest, SttResult, Trace, TraceContext, TranscriptStatus,
-    UtteranceId, async_trait,
+    AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, LlmChain, Outcome, OutputMode,
+    ProfileChoice, ProfileMatcher, ProviderError, RecordingSession, SttCapabilities, SttChain,
+    SttProvider, SttRequest, SttResult, Trace, TraceContext, TranscriptStatus, UtteranceId,
+    async_trait,
 };
 use talkloft_host::dictation::{profile_defaults, prompt_source};
 use talkloft_host::{Assembly, Host};
@@ -408,7 +408,7 @@ async fn process(
     let assembly = &job.assembly;
     let mut trace = Trace::from_session(
         output,
-        assembly.replacer(),
+        &assembly.replacer(profile),
         TraceContext {
             app_id: job.app_package.clone(),
             profile_id: job.choice.as_ref().map(|c| c.id.clone()),
@@ -504,13 +504,10 @@ async fn clean(trace: &mut Trace, job: &Job, profile: Option<&Profile>, cancel: 
         }
     };
     let prompts = &assembly.config().prompts;
-    let cleaner = Cleaner::new(
-        profile,
-        prompts,
-        &assembly.config().dictionary,
-        prompt_source(profile, prompts),
-    )
-    .with_selected_text(job.selection.as_ref().map(|c| c.text.clone()));
+    // 언어 층과 합친 사전으로 조립한다(D-76, 데스크톱 받아쓰기와 같다).
+    let cleaner = assembly
+        .cleaner(profile, prompt_source(profile, prompts))
+        .with_selected_text(job.selection.as_ref().map(|c| c.text.clone()));
     let warming = chain.entries().first().and_then(|entry| {
         let provider = entry.provider.id();
         assembly

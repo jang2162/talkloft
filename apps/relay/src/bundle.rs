@@ -36,6 +36,7 @@ mod tests {
                 vocabulary: vec!["React".into()],
                 ..talkloft_config::Dictionary::default()
             },
+            language: talkloft_config::packs::default_layer().clone(),
             prompts: BundlePrompts::default(),
             stt: BundleStt {
                 use_vocabulary: true,

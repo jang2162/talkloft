@@ -18,9 +18,8 @@ use serde_json::{Value, json};
 use talkloft_config::pipeline::{PipelineMode, RelayConfig};
 use talkloft_config::{ConfigSet, Platform, Profile, SecretRef};
 use talkloft_core::{
-    AudioChunk, AudioError, AudioSource, CancelToken, Cleaner, Outcome, PipelineResult,
-    PipelineStatus, PromptVersionSource, RecordingSession, SttProvider, Trace, TraceContext,
-    async_trait,
+    AudioChunk, AudioError, AudioSource, CancelToken, Outcome, PipelineResult, PipelineStatus,
+    PromptVersionSource, RecordingSession, SttProvider, Trace, TraceContext, async_trait,
 };
 use talkloft_host::relay::{UtteranceMeta, device_cleaner};
 use talkloft_host::secrets::{MemorySecretStore, SecretStore};
@@ -130,6 +129,9 @@ const TOKEN_NAME: &str = "relay-home";
 /// 시험 사전에 더하는 치환(찾을 것, 바꿀 것). 매니페스트에 여러 번 나오는 낱말이다.
 const REPLACEMENTS: [(&str, &str); 2] = [("Next.js", "NextJS"), ("pnpm", "PNPM")];
 
+/// 언어 층을 내장 기본 층과 다르게 고른 프로필(혼용 칸 없음).
+const OTHER_LAYER_PROFILE: &str = "messenger";
+
 /// 그 OS 처음 값 위에 가짜 업스트림을 가리키는 STT `gpu`·LLM `gpu-llm` 과 릴레이 `home` 을 둔 설정.
 fn device_config(fake: &str, relay: &str) -> ConfigSet {
     let dir = tempfile::tempdir().unwrap();
@@ -138,9 +140,9 @@ fn device_config(fake: &str, relay: &str) -> ConfigSet {
         platform: Platform::MacOs,
         secrets: Secrets::new(Arc::new(MemorySecretStore::new()), |_| None::<OsString>),
         device_name: "test-host".to_owned(),
-        settings: SettingsSource::Fixed(talkloft_config::settings::initial_settings(
+        settings: SettingsSource::Fixed(Box::new(talkloft_config::settings::initial_settings(
             Platform::MacOs,
-        )),
+        ))),
     })
     .unwrap();
     let mut config = host.assembly().config().as_ref().clone();
@@ -179,6 +181,11 @@ fn device_config(fake: &str, relay: &str) -> ConfigSet {
     for profile in &mut config.profiles.profiles {
         profile.llm.chain = Some(vec!["gpu-llm".into()]);
         profile.llm.command_chain = None;
+        // 한 프로필은 내장 기본 층과 다른 언어 층(혼용 칸 없음)이다. 릴레이가 묶음의 층 대신 기본 층으로 정리하면 그 프로필의
+        // 프롬프트 판·LLM 요청이 갈린다(D-76).
+        if profile.id == OTHER_LAYER_PROFILE {
+            profile.language.mixed = Some(Vec::new());
+        }
     }
     let pipeline = &mut config.config.pipeline;
     pipeline.mode = PipelineMode::Integrated;
@@ -301,12 +308,11 @@ async fn run_steps(
         assembly.stt_settings(profile),
     );
     let out = session.finish().await;
-    let mut trace = Trace::from_session(out, assembly.replacer(), TraceContext::default());
+    let mut trace = Trace::from_session(out, &assembly.replacer(profile), TraceContext::default());
     let no_profile = talkloft_host::relay::no_profile();
-    let cleaner = Cleaner::new(
+    // 데스크톱 받아쓰기와 같이 그 프로필의 언어 층과 합친 사전으로 조립한다(D-76).
+    let cleaner = assembly.cleaner(
         profile.unwrap_or(&no_profile),
-        &assembly.config().prompts,
-        &assembly.config().dictionary,
         PromptVersionSource::UserEdit,
     );
     let chain = assembly.profile_llm_chain(profile).unwrap();
@@ -345,7 +351,7 @@ async fn run_relay(
         start.pipeline,
     );
     let out = session.finish().await;
-    let mut trace = Trace::from_session(out, assembly.replacer(), TraceContext::default());
+    let mut trace = Trace::from_session(out, &assembly.replacer(profile), TraceContext::default());
     let outcome = trace
         .integrated()
         .unwrap_or_else(|| {
@@ -412,6 +418,7 @@ async fn steps_and_relay_give_the_same_result_for_the_manifest() {
     let assembly = Assembly::build(Arc::new(config), &secrets).unwrap();
 
     let mut compared = 0;
+    let mut other_layer = 0;
     let (mut passed, mut rejected, mut replaced) = (0, 0, 0);
     for (i, item) in manifest.items.iter().enumerate() {
         let (Some(verbatim), Some(expected)) = (&item.verbatim, &item.expected) else {
@@ -488,6 +495,9 @@ async fn steps_and_relay_give_the_same_result_for_the_manifest() {
             Some(false) => rejected += 1,
             None => {}
         }
+        if item.profile == OTHER_LAYER_PROFILE && steps.prompt_version_id.is_some() {
+            other_layer += 1;
+        }
         compared += 1;
     }
     relay.shut_down().await;
@@ -500,6 +510,8 @@ async fn steps_and_relay_give_the_same_result_for_the_manifest() {
     );
     // 치환이 한 번도 LLM 요청에 걸리지 않으면 치환 단계를 견주지 않은 것이다.
     assert!(replaced > 0, "replaced {replaced}");
+    // 기본과 다른 언어 층으로 정리한 발화가 없으면 묶음의 `language` 를 견주지 않은 것이다.
+    assert!(other_layer > 0, "other language layer {other_layer}");
     // 출력(성공·실패 모두)에 내용을 싣지 않는다 — 발화 ID·칸 이름·개수만.
     eprintln!(
         "relay parity: {compared} items, guard passed {passed}, rejected {rejected}, replaced {replaced}"

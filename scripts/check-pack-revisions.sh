@@ -13,8 +13,8 @@
 # 한 번에 비교하지 않고(1→2→3 을 묶어 올리면 거짓 실패, 한 병합이 올리고 다음 병합이 안 올리면 거짓 통과)
 # `git rev-list --first-parent before..after` 의 커밋 하나하나를 그 첫 부모와 비교한다 — 병합 커밋이면 그 병합 전체다.
 # - before 가 0 SHA(새 브랜치)면 비교할 것이 없어 건너뛴다.
-# - force push(before 가 after 의 조상이 아님)는 merge-base..after 를 본다(남은 공통 이력 뒤의 커밋 전부). 공통 조상이
-#   없으면 건너뛴다.
+# - force push(before 가 after 의 조상이 아님)도 `before..after` 그대로다 — merge-base 뒤의 커밋이 그 범위다.
+# - before 를 받아 올 수 없으면 실패한다(검사를 건너뛴 push 가 통과로 보이지 않게).
 # - 빨리 감기(fast-forward)로 들어온 여러 커밋은 커밋마다 본다. 팩을 바꾸는 브랜치는 --no-ff 로 병합하거나 커밋 하나에
 #   revision 까지 담는다(packs/README.md).
 # 기준 커밋이 로컬에 없으면(얕은 체크아웃) PR 모드는 그 커밋 하나를, push 모드는 전체 이력을 받아 온다.
@@ -119,19 +119,15 @@ if [ "${1:-}" = "--range" ]; then
     # force push 로 사라진 커밋은 이름으로 받아 온다(GitHub 은 도달할 수 없는 커밋도 SHA 로 준다).
     git fetch --no-tags --quiet origin "$before" || true
   fi
+  # 비교할 커밋이 없으면 건너뛰지 않고 실패한다. 건너뛰면 검사가 돌지 않은 push 가 통과로 보인다.
+  have_commit "$before" || { echo "error: previous commit $before is not available" >&2; exit 1; }
   have_commit "$after" || { echo "error: $after is not in this repository" >&2; exit 1; }
-  if ! have_commit "$before"; then
-    echo "warning: previous commit $before is not available; skipping the revision check" >&2
-    exit 0
+  # force push 여도 `before..after` 는 merge-base 뒤의 커밋(after 에서 닿고 before 에서 닿지 않는 것)이라 따로 셈하지 않는다.
+  # 공통 이력이 없으면 after 의 이력 전부를 본다.
+  if ! git merge-base --is-ancestor "$before" "$after"; then
+    echo "force push: $before is not an ancestor of $after; checking the commits after their merge-base"
   fi
   start=$before
-  if ! git merge-base --is-ancestor "$before" "$after"; then
-    if ! start=$(git merge-base "$before" "$after"); then
-      echo "warning: $before and $after share no history (force push); skipping the revision check" >&2
-      exit 0
-    fi
-    echo "force push: $before is not an ancestor of $after; checking from merge-base $start"
-  fi
   count=0
   while IFS= read -r commit; do
     count=$((count + 1))

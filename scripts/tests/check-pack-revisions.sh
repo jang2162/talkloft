@@ -50,17 +50,18 @@ new_repo() {
   commit "first" >/dev/null
 }
 
-# expect <0|1> <name> <args…>
+# expect <0|1> <name> <출력에 있어야 할 글> <args…>. 종료 코드와 함께 출력을 본다 — 건너뛰기도 종료 0 이라 코드만으로는
+# 검사가 돌았는지 알 수 없다.
 expect() {
-  local want=$1 name=$2 got=0 out
-  shift 2
+  local want=$1 name=$2 needle=$3 got=0 out
+  shift 3
   out=$("$script" "$@" 2>&1) || got=$?
-  if { [ "$want" = 0 ] && [ "$got" = 0 ]; } || { [ "$want" = 1 ] && [ "$got" = 1 ]; }; then
+  if [ "$got" = "$want" ] && [[ "$out" == *"$needle"* ]]; then
     passed=$((passed + 1))
     echo "ok   $name"
   else
     failures=$((failures + 1))
-    echo "FAIL $name (exit $got, wanted $want)"
+    echo "FAIL $name (exit $got, wanted $want; output should contain: $needle)"
     printf '%s\n' "$out" | sed 's/^/     /'
   fi
 }
@@ -68,18 +69,18 @@ expect() {
 # --- PR 모드 ---
 new_repo
 base=$(git rev-parse HEAD)
-expect 0 "pr: unchanged pack" "$base"
+expect 0 "pr: unchanged pack" "consistent with" "$base"
 write_pack en 1 "edited"
-expect 1 "pr: changed pack without a revision bump" "$base"
+expect 1 "pr: changed pack without a revision bump" "expected 2" "$base"
 write_pack en 2 "edited"
-expect 0 "pr: changed pack with revision + 1" "$base"
+expect 0 "pr: changed pack with revision + 1" "revision 1 -> 2" "$base"
 write_pack en 3 "edited"
-expect 1 "pr: revision raised by 2" "$base"
+expect 1 "pr: revision raised by 2" "expected 2" "$base"
 git checkout -q -- packs
 write_pack xx 2 "new"
-expect 1 "pr: new pack not starting at 1" "$base"
+expect 1 "pr: new pack not starting at 1" "starts at revision 1" "$base"
 write_pack xx 1 "new"
-expect 0 "pr: new pack at revision 1" "$base"
+expect 0 "pr: new pack at revision 1" "new pack, revision 1" "$base"
 rm -rf packs/xx
 
 # --- push 모드: 병합 둘을 한 번에 push(1→2→3) — 한 번에 비교하면 거짓 실패하던 경우 ---
@@ -87,18 +88,18 @@ new_repo
 before=$(git rev-parse HEAD)
 merge_change a 2 "second" >/dev/null
 after=$(merge_change b 3 "third")
-expect 0 "push: two merges each raising by 1 (1->2->3)" --range "$before" "$after"
+expect 0 "push: two merges each raising by 1 (1->2->3)" "checked 2 commit(s)" --range "$before" "$after"
 
 # --- push 모드: A 가 올리고 B 는 안 올리고 바꿈 — 한 번에 비교하면 거짓 통과하던 경우 ---
 new_repo
 before=$(git rev-parse HEAD)
 merge_change a 2 "second" >/dev/null
 after=$(merge_change b 2 "changed again")
-expect 1 "push: second merge changes the pack without a bump" --range "$before" "$after"
+expect 1 "push: second merge changes the pack without a bump" "expected 3" --range "$before" "$after"
 
 # --- push 모드: before 가 0 SHA(새 브랜치) ---
 new_repo
-expect 0 "push: zero before SHA is skipped" --range 0000000000000000000000000000000000000000 "$(git rev-parse HEAD)"
+expect 0 "push: zero before SHA is skipped" "nothing to compare" --range 0000000000000000000000000000000000000000 "$(git rev-parse HEAD)"
 
 # --- push 모드: force push(before 가 after 의 조상이 아님) ---
 new_repo
@@ -107,11 +108,11 @@ before=$(merge_change a 2 "second")
 git checkout -q -B main "$root"
 git branch -q -D a
 good=$(merge_change c 2 "rewritten")
-expect 0 "push: force push checks from the merge-base (good history)" --range "$before" "$good"
+expect 0 "push: force push checks from the merge-base (good history)" "checked 1 commit(s)" --range "$before" "$good"
 git checkout -q -B main "$root"
 git branch -q -D c
 bad=$(merge_change d 1 "rewritten without bump")
-expect 1 "push: force push checks from the merge-base (bad history)" --range "$before" "$bad"
+expect 1 "push: force push checks from the merge-base (bad history)" "expected 2" --range "$before" "$bad"
 
 # --- push 모드: 얕은 클론이면 이력을 받아 와 본다 ---
 new_repo
@@ -120,7 +121,7 @@ merge_change a 2 "second" >/dev/null
 after=$(merge_change b 3 "third")
 git clone -q --depth=1 --no-local "file://$work/repo" "$work/shallow"
 cd "$work/shallow"
-expect 0 "push: shallow clone is unshallowed first" --range "$before" "$after"
+expect 0 "push: shallow clone is unshallowed first" "checked 2 commit(s)" --range "$before" "$after"
 cd "$work/repo"
 rm -rf "$work/shallow"
 

@@ -5,6 +5,7 @@
 
 mod error;
 mod history;
+mod history_sync;
 mod records;
 mod schema;
 mod settings;
@@ -20,6 +21,10 @@ pub use error::{Error, Result};
 pub use history::{
     ATTENTION_STATUSES, ATTENTION_WINDOW_MS, HistoryKeys, HistoryQuery, HistoryShow, KeyFilter,
     attention_since,
+};
+pub use history_sync::{
+    HISTORY_SYNC_SCHEMA_VERSION, HistoryRow, HistorySyncRow, HistoryTable, HistoryValues,
+    HistoryWrite, SyncedCorrection, SyncedUtterance,
 };
 pub use records::{
     Correction, Device, NewCorrection, NewPromptProposal, NewPromptVersion, NewUtterance,

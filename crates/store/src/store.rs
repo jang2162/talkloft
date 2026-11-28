@@ -73,7 +73,7 @@ impl Store {
     /// 돌려준 [`ReadOnlyStore`] 에는 쓰기 메서드가 없다.
     pub fn open_read_only(path: impl AsRef<Path>) -> Result<ReadOnlyStore> {
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        Self::open_existing(path.as_ref(), flags).map(ReadOnlyStore)
+        Self::open_existing_for(path.as_ref(), flags).map(ReadOnlyStore)
     }
 
     /// 플레이그라운드의 제안·적용(`talkloft prompt propose`·`apply`·`rollback`)이 여는 기록 DB. 읽기 전용 열기와 같이
@@ -82,7 +82,7 @@ impl Store {
     /// 쓸 길이 타입에 없다.
     pub fn open_for_playground(path: impl AsRef<Path>) -> Result<PlaygroundStore> {
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let store = Self::open_existing(path.as_ref(), flags)?;
+        let store = Self::open_existing_for(path.as_ref(), flags)?;
         // 파일이 쓰기 금지면 SQLite 는 오류 없이 읽기 전용으로 연다. 쓸 때(LLM 호출을 마친 뒤)가 아니라 여기서 알린다.
         if store.conn.is_readonly(rusqlite::MAIN_DB)? {
             return Err(Error::Sqlite(rusqlite::Error::SqliteFailure(
@@ -95,7 +95,7 @@ impl Store {
         Ok(PlaygroundStore(ReadOnlyStore(store)))
     }
 
-    fn open_existing(path: &Path, flags: OpenFlags) -> Result<Self> {
+    pub(crate) fn open_existing_for(path: &Path, flags: OpenFlags) -> Result<Self> {
         let conn = Connection::open_with_flags(path, flags)?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
         let store = Self { conn };
@@ -192,7 +192,8 @@ impl Store {
             "INSERT INTO device (id, device_id, created_at, updated_at, deleted_at, name) \
              VALUES (?1, ?1, ?2, ?2, NULL, ?3) \
              ON CONFLICT (id) DO UPDATE SET \
-             deleted_at = NULL, updated_at = excluded.updated_at, name = excluded.name \
+             deleted_at = NULL, updated_at = MAX(excluded.updated_at, device.updated_at + 1), \
+             name = excluded.name \
              RETURNING *",
             params![id, now, name],
             device_from_row,
@@ -333,6 +334,9 @@ impl Store {
     /// 기록한 뒤에 알게 된 입력 결과로 `status` 를 바꾼다(D-72 `report_insert`: Android 는 처리가 끝난 때 기록하고, 앱이
     /// `commitText` 결과를 나중에 알린다). 지금 상태가 `from` 인 지우지 않은 행만 바꾸고 `updated_at` 을 고친다. 바꿨으면
     /// `true`, 없거나 이미 다른 상태면 `false` — 같은 알림이 두 번 와도 두 번째는 아무것도 하지 않는다.
+    ///
+    /// 고친 시각은 `max(지금, 그 행의 updated_at + 1)` 이다(D-71 「시계가 틀린 기기 대책」). 기록 동기화(작업 D)는 판을
+    /// 시각으로 견주므로 시계가 뒤로 간 기기의 새 판이 옛 판에 지지 않게 한다.
     pub fn update_utterance_status(
         &self,
         id: &UtteranceId,
@@ -342,7 +346,7 @@ impl Store {
         let changed = self
             .conn
             .prepare_cached(
-                "UPDATE utterance SET status = ?1, updated_at = ?2 \
+                "UPDATE utterance SET status = ?1, updated_at = MAX(?2, updated_at + 1) \
                  WHERE id = ?3 AND status = ?4 AND deleted_at IS NULL",
             )?
             .execute(params![to, UnixMillis::now(), id, from])?;
@@ -531,11 +535,13 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    // `table` 은 이 파일 안의 상수만 넘긴다. 바깥 입력을 SQL 에 이어 붙이지 않는다.
+    // `table` 은 이 파일 안의 상수만 넘긴다. 바깥 입력을 SQL 에 이어 붙이지 않는다. 지운 시각은 위
+    // `update_utterance_status` 와 같이 `max(지금, updated_at + 1)` 이다.
     fn tombstone(&self, table: &'static str, id: &dyn ToSql) -> Result<bool> {
         let now = UnixMillis::now();
         let sql = format!(
-            "UPDATE {table} SET deleted_at = ?1, updated_at = ?1 \
+            "UPDATE {table} SET deleted_at = MAX(?1, updated_at + 1), \
+             updated_at = MAX(?1, updated_at + 1) \
              WHERE id = ?2 AND deleted_at IS NULL"
         );
         let changed = self.conn.prepare_cached(&sql)?.execute(params![now, id])?;

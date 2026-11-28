@@ -189,7 +189,7 @@ pub fn dictation_view(loaded: &LoadedSettings) -> DictationLanguageView {
     let set = &loaded.set;
     let stored_language = &loaded.settings.dictionary.language;
     let stt = stored_at(&loaded.settings.config, "stt.language");
-    let packs = packs::available(&set.language_packs)
+    let mut packs: Vec<PackChoiceView> = packs::available(&set.language_packs)
         .into_iter()
         .map(|(pack, source)| {
             let bundled = packs::bundled_pack(&pack.id);
@@ -209,6 +209,9 @@ pub fn dictation_view(loaded: &LoadedSettings) -> DictationLanguageView {
             }
         })
         .collect();
+    // 안정 팩을 먼저 보인다(그 안에서는 `id` 순). `id` 순 그대로면 실험 팩 「영어」가 기본 「한국어」 위에 와 먼저
+    // 고르라는 것처럼 보인다. 정렬은 안정 정렬이라 같은 상태끼리는 `available` 의 순서다.
+    packs.sort_by_key(|pack| pack.experimental);
     DictationLanguageView {
         primary: set.dictionary.language.primary.clone(),
         mixed: set.dictionary.language.mixed.clone(),

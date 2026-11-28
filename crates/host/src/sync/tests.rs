@@ -627,7 +627,8 @@ async fn a_missing_pack_and_another_problem_keep_both_in_the_hold_reason() {
 async fn language_choice_hide_and_profile_language_round_trip_between_two_devices() {
     let (server, a, b) = two_devices();
     sync(&b, &server).await;
-    // 내장 팩은 아직 `ko` 하나라(영어 팩은 D-76 작업 D) 두 기기 모두에 가져온 `ja` 를 둔다.
+    // 내장 팩(`ko`·`en`)이 아닌 가져온 팩도 고르기와 함께 오가는지 보려고 두 기기 모두에 가져온 `ja` 를 둔다(가져온 팩
+    // 본문은 동기화하지 않는다, D-76).
     for d in [&a, &b] {
         d.host
             .write_settings(Edit::Import(Change::PutLanguagePack(Box::new(ja_pack()))))

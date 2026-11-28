@@ -1767,14 +1767,14 @@ fn switching_the_dictation_pack_drops_mixed_languages_the_new_pack_lacks() {
     assert_eq!(before.dictation.primary, "ko");
     assert_eq!(before.dictation.mixed, ["en"]);
     assert_eq!(before.dictation.origin, Origin::Default);
-    // 내장 팩 둘(`en`·`ko`, id 순).
-    let ids: Vec<&str> = before
+    // 내장 팩 둘. 안정 팩(`ko`)이 실험 팩(`en`)보다 먼저다(`id` 순이 아니다).
+    let ids: Vec<(&str, bool)> = before
         .dictation
         .packs
         .iter()
-        .map(|p| p.id.as_str())
+        .map(|p| (p.id.as_str(), p.experimental))
         .collect();
-    assert_eq!(ids, ["en", "ko"]);
+    assert_eq!(ids, [("ko", false), ("en", true)]);
 
     let refused = rejected_errors(edit(
         &runtime,
@@ -1803,6 +1803,9 @@ fn switching_the_dictation_pack_drops_mixed_languages_the_new_pack_lacks() {
         Some("ko"),
         "STT 언어는 팩을 따른다"
     );
+    // 가져온 안정 팩도 실험 팩보다 먼저이고, 안정 팩끼리는 `id` 순이다.
+    let order: Vec<&str> = view.dictation.packs.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(order, ["ja", "ko", "en"]);
     let ja = view.dictation.packs.iter().find(|p| p.id == "ja").unwrap();
     assert_eq!(ja.origin, language::PackOrigin::Imported);
 

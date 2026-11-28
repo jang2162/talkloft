@@ -200,7 +200,7 @@ flowchart LR
 - **키보드의 실패 문구:** 결과가 `FAILED` 이고 `relayOutcome` 이 `fallback_*` 면 「릴레이에 닿지 않았고 단계별로 다시 했지만 실패했어요」(D-74 작업 F 「남은 것」). 「입력하지 못한 받아쓰기 · 기록에서 보기」는 앱의 기록 화면을 연다(`MainActivity.EXTRA_DEST`).
 - **진단 정보 내보내기(`ui/Diagnostics.kt`):** 판·빌드·SDK·기기 모델·core 상태, 데이터 폴더의 파일 이름과 크기, 설정 사본(ffi `diagnostics_settings`, 가림), `LogRing` 의 최근 줄을 글 한 덩이로 만들어 시스템 공유 창(`ACTION_SEND`, `text/plain`)으로 보낸다. 앱이 파일로 남기지 않는다. 받아쓴 내용은 없다.
 - **판 정보·라이선스(`AboutScreen`):** 저장소 `THIRD_PARTY_NOTICES.md` 를 빌드가 자산으로 복사해(`noticesAsset<Variant>`, 원본 하나) 그대로 보이고, ONNX Runtime 1.24.2 의 `LICENSE`·`ThirdPartyNotices.txt` 원문(`app/src/main/assets/notices/`, 커밋함 — AAR 에 없어 같은 판 PyPI 배포본에서 꺼냄, sha256 은 `THIRD_PARTY_NOTICES.md` 와 `CodecTest` 가 맞춘다)과 Android 의존(Compose·AndroidX·CameraX·ZXing·JNA·kotlinx.coroutines, Apache-2.0)을 보인다. Cargo 의존의 라이선스 목록은 아직 없다(`THIRD_PARTY_NOTICES.md` 머리: 출시 빌드 때 도구로) — 그 도구가 생기면 같은 자산으로 싣는다.
-- **화면 언어:** 일반 화면의 「화면 언어」는 Android 13 이상에서 시스템 앱별 언어 화면(`ACTION_APP_LOCALE_SETTINGS`)을 연다. 13 아래는 지금 「시스템 언어를 따라요」 한 줄이다 — 13 아래의 앱별 언어는 리뷰 반영에서 코디네이터 판정을 기다린다(판단 기록 「리뷰 반영」).
+- **화면 언어(D-75 「언어」):** Android 13 이상은 일반 화면의 「화면 언어」가 시스템 앱별 언어 화면(`ACTION_APP_LOCALE_SETTINGS`)을 연다. 13 아래는 일반 화면에 고르기(시스템 언어 따르기·한국어·English)를 보이고, 고른 값을 앱 SharedPreferences `app_locale`(백업은 매니페스트가 끈다)에만 둔다 — 시스템 언어로 돌아가면 키를 지운다. `MainActivity`·IME 서비스의 `attachBaseContext` 가 `AppLocale.wrap`(`createConfigurationContext`)으로 적용하고, 고르면 화면을 다시 만든다. AppCompat 은 들이지 않았다. 이 값은 설정 DB 에 쓰지 않으므로(기기 설정 `ui.language` 를 읽지도 쓰지도 않는다) 동기화·진단 사본에도 없다 — `ScreensTest.theAppLanguagePickerNeverTouchesTheSettingsDatabase` 가 고정한다. `attachBaseContext` 는 core 가 열리기 전에 돌므로 core 를 부르지 않는 것이 맞다.
 
 ## 매니페스트
 
@@ -222,7 +222,7 @@ flowchart LR
 - `values/strings.xml` 이 영어(시스템 언어가 한·영 둘 다 아닐 때 보이는 기본 자원), `values-ko/strings.xml` 이 한국어다. 한국어가 원문이고 말투는 데스크톱 UI 와 같은 「~해요」체다. 키를 더하면 두 파일을 함께 고친다.
 - 빠진 번역은 lint `MissingTranslation` 을 오류로 올려 막는다(D-70 의 `tsc` 자리). 번역하지 않는 문자열(`app_name`)은 `translatable="false"` 다.
 - 오류 문구는 `TalkloftException`·`OpenResult` 의 코드로 고른다. Rust 에서 문장을 받지 않는다(D-70 「백엔드는 문장 대신 구조를 넘긴다」).
-- 기기 설정 `ui.language` 는 Android 에서 읽지도 쓰지도 않는다(D-75 「언어」).
+- 기기 설정 `ui.language` 는 Android 에서 읽지도 쓰지도 않는다(D-75 「언어」). 13 아래의 앱 언어 고르기는 앱 SharedPreferences 에 둔다(아래 「화면」의 「화면 언어」).
 - Compose 안에서는 `stringResource` 로 읽는다(`LocalContext.current.getString` 은 lint 오류 — 구성이 바뀌어도 다시 그리지 않는다).
 
 ## 시험
@@ -240,6 +240,7 @@ CI 는 에뮬레이터를 돌리지 않는다(D-72·D-75). 모두 JVM 이다.
 | `:app` | `ManifestTest` (Robolectric) | 합친 매니페스트의 권한 목록이 위 표와 같음, 백업 끔, 추출 규칙이 두 절에서 모든 영역을 뺌, 런처 화면 |
 | `:app` | `StringsTest` (Robolectric) | 한국어 기기는 `values-ko`, 다른 언어는 영어, 코드 → 문구 |
 | `:app` | `LogicTest` (JVM) | 준비 상태(순서, 없는 원격·통합 처리 릴레이, 키 상태), 첫 실행 단계(전체·빠진 것만, 된 단계 빼기, 기록 없는 첫 단계, 마침), 음성 인식·정리 칸 → 쓰기(새 제공자는 맵 하나, 바뀐 칸만, 비운 칸은 지움, 클라우드 키 필수, 무보존은 ElevenLabs 만, 체인·시간 제한), 패키지 이름 꼴, 거절 코드·연결 확인 코드 → 문구 |
+| `:app` | `AppLocaleTest` (Robolectric) | 13 아래 고른 언어가 시스템 언어보다 앞섬(`createConfigurationContext`), 시스템 언어 따르기·13 이상은 문맥을 그대로 둠, 시스템으로 돌아가면 키를 지움 |
 | `:app` | `CodecTest` (JVM) | QR 그리기 → 읽기 왕복(행 간격이 폭보다 긴 평면 포함), 잡음은 못 읽음, 진단 정보 덩이, ONNX Runtime 고지 원문의 sha256 = `THIRD_PARTY_NOTICES.md` 의 값 |
 | `:app` | `ScreensTest` (Robolectric Compose, 가짜 파사드·`DeviceProbe`) | 키 칸이 있는 동안 `FLAG_SECURE`·저장 뒤 빈 칸·키는 보안 저장소에만, 릴레이 연결 뒤 「확인」에서만 `pipeline.mode` 를 씀(끄고 확인하면 안 씀), 거절 코드 → 문구, 첫 실행 이동·건너뛰기·나중에 하기가 기록만 남기고 설정을 쓰지 않음, 마지막 단계의 마침, 기록 복사·고치기·지우기, 홈 준비 상태 → 그 화면, 프로필 대상 앱(꼴 거절·직접·목록에서·빼기), 라이선스 화면, 진단 정보 공유 |
 | `:app` | `ManifestTest` 의 입력기 줄 | 입력기 서비스가 하나이고 `BIND_INPUT_METHOD` 로 지켜지며, `method.xml` 의 설정 화면이 `MainActivity` |

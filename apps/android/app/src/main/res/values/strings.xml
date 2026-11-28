@@ -220,7 +220,6 @@
     <string name="hist_status_failed">failed</string>
     <string name="general_language">App language</string>
     <string name="general_language_open">Open the system app language setting</string>
-    <string name="general_language_old">This Android version (below 13) follows the system language.</string>
     <string name="diag_title">Diagnostics</string>
     <string name="diag_hint">Shares version and build info, data folder state, a redacted settings copy and the last 500 log lines. No dictated content.</string>
     <string name="diag_export">Export diagnostics</string>
@@ -298,4 +297,8 @@
     <string name="kb_send_cloud">☁︎ %1$s</string>
 
     <string name="lang_experimental">experimental</string>
+
+    <string name="general_language_system">Follow the system language</string>
+    <string name="general_language_ko">한국어</string>
+    <string name="general_language_en">English</string>
 </resources>

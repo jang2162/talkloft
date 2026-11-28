@@ -213,7 +213,6 @@
     <string name="hist_status_failed">실패</string>
     <string name="general_language">화면 언어</string>
     <string name="general_language_open">시스템의 앱 언어 설정 열기</string>
-    <string name="general_language_old">이 Android 판(13 아래)은 시스템 언어를 따라요.</string>
     <string name="diag_title">진단 정보</string>
     <string name="diag_hint">판·빌드 정보, 데이터 폴더 상태, 가린 설정 사본, 최근 로그 500줄을 공유 창으로 보내요. 받아쓴 내용은 없어요.</string>
     <string name="diag_export">진단 정보 내보내기</string>
@@ -291,4 +290,8 @@
     <string name="kb_send_cloud">☁︎ %1$s</string>
 
     <string name="lang_experimental">실험</string>
+
+    <string name="general_language_system">시스템 언어 따르기</string>
+    <string name="general_language_ko">한국어</string>
+    <string name="general_language_en">English</string>
 </resources>

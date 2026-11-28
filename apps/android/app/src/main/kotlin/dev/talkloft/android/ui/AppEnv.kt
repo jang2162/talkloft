@@ -57,6 +57,10 @@ class AppEnv(
     val asset: (String) -> String?,
     /** 화면이 다시 앞에 올 때마다 하나씩 는다(시스템 설정에서 돌아옴 → 다시 확인). */
     val resumes: StateFlow<Int> = MutableStateFlow(0),
+    /** 13 아래면 일반 화면이 앱 언어 고르기를 보인다([AppLocale]). */
+    val languagePicker: Boolean = false,
+    val setLanguage: (AppLanguage) -> Unit = {},
+    val language: () -> AppLanguage = { AppLanguage.SYSTEM },
 ) {
     @Composable
     fun resumeCount(): Int = resumes.collectAsState().value

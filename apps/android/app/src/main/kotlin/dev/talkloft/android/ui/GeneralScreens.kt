@@ -28,10 +28,29 @@ fun GeneralScreen(talkloft: Talkloft, env: AppEnv, onBack: () -> Unit, onAbout: 
     val subject = stringResource(R.string.diag_subject)
     ScreenFrame(stringResource(R.string.screen_general), onBack) {
         SectionTitle(stringResource(R.string.general_language))
-        OutlinedButton(
-            onClick = { if (!env.device.openAppLocaleSettings()) message = Message(R.string.general_language_old) },
-            modifier = Modifier.testTag("general_language"),
-        ) { Text(stringResource(R.string.general_language_open)) }
+        if (env.languagePicker) {
+            // Android 13 아래: 앱 안에서 고른다(앱 SharedPreferences 에만, 설정 DB·동기화에 없음).
+            val current = remember { env.language() }
+            Choice(
+                AppLanguage.entries,
+                current,
+                label = {
+                    stringResource(
+                        when (it) {
+                            AppLanguage.SYSTEM -> R.string.general_language_system
+                            AppLanguage.KO -> R.string.general_language_ko
+                            AppLanguage.EN -> R.string.general_language_en
+                        },
+                    )
+                },
+                tag = { "app_language_${it.name}" },
+            ) { if (it != current) env.setLanguage(it) }
+        } else {
+            OutlinedButton(
+                onClick = { env.device.openAppLocaleSettings() },
+                modifier = Modifier.testTag("general_language"),
+            ) { Text(stringResource(R.string.general_language_open)) }
+        }
         SectionTitle(stringResource(R.string.diag_title))
         Hint(stringResource(R.string.diag_hint))
         ActionButton(stringResource(R.string.diag_export), tag = "diag_export") {

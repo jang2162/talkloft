@@ -56,6 +56,11 @@ class TalkloftInputMethodService : InputMethodService(), LifecycleOwner, SavedSt
     lateinit var controller: KeyboardController
         private set
 
+    // 13 아래의 앱별 언어(AppLocale): 키보드 문구도 앱 화면과 같은 언어로.
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(dev.talkloft.android.ui.AppLocale.wrap(newBase))
+    }
+
     override fun onCreate() {
         super.onCreate()
         savedState.performRestore(null)

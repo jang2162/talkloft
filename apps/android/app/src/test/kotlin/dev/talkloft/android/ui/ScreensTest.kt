@@ -316,4 +316,24 @@ class ScreensTest {
         assertEquals("en", fake.languageSettings().primary)
         assertEquals(emptyList<String>(), fake.languageSettings().mixed)
     }
+
+    /** 13 아래의 앱 언어 고르기는 설정 DB 에 쓰지 않는다 — `ui.language` 도, 동기화·진단 사본도 그것을 모른다(D-75 「언어」). */
+    @Test
+    fun theAppLanguagePickerNeverTouchesTheSettingsDatabase() {
+        val chosen = mutableListOf<AppLanguage>()
+        val base = env()
+        val env = AppEnv(
+            base.device, base.onboarding, base.dataDir, base.facts, base.logLines, base.asset,
+            languagePicker = true, setLanguage = { chosen += it }, language = { AppLanguage.SYSTEM },
+        )
+        compose.setContent { GeneralScreen(fake, env, {}, {}) }
+        click("app_language_KO")
+        assertEquals(listOf(AppLanguage.KO), chosen)
+        assertEquals(emptyList<String>(), fake.writes)
+        assertNull(fake.setting("ui.language"))
+        assertEquals("system", fake.deviceSettings().uiLanguage)
+        click("diag_export")
+        compose.waitForIdle()
+        assertFalse(AppLocale.PREFS in device.shared.single())
+    }
 }

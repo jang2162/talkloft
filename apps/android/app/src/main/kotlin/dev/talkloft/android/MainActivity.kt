@@ -24,6 +24,7 @@ import dev.talkloft.android.bridge.TalkloftLoader
 import dev.talkloft.android.bridge.TalkloftPaths
 import dev.talkloft.android.ui.AndroidDeviceProbe
 import dev.talkloft.android.ui.AppEnv
+import dev.talkloft.android.ui.AppLocale
 import dev.talkloft.android.ui.Dest
 import dev.talkloft.android.ui.DiagnosticsFacts
 import dev.talkloft.android.ui.OnboardingStore
@@ -53,6 +54,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    // 13 아래의 앱별 언어(AppLocale). core 를 부르지 않는다 — 아직 열리지 않았을 수 있다.
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocale.wrap(newBase))
     }
 
     override fun onResume() {
@@ -86,6 +92,12 @@ class MainActivity : ComponentActivity() {
             logLines = { app.logRing.snapshot() },
             asset = { name -> runCatching { context.assets.open(name).bufferedReader().use { it.readText() } }.getOrNull() },
             resumes = resumes,
+            languagePicker = AppLocale.pickerShown(),
+            setLanguage = { language ->
+                AppLocale.save(context, language)
+                (context as? android.app.Activity)?.recreate()
+            },
+            language = { AppLocale.load(context) },
         )
     }
 }

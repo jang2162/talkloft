@@ -346,19 +346,54 @@ fn use_relay_writes_the_gateway_into_the_own_server_slots() {
     // 이미 있는 「내 서버」면 주소·키만 바꾸고 모델은 그대로다.
     write(
         &runtime,
-        Change::SetKey {
-            path: KeyPath::parse(&format!("stt.providers.{remote_id}.model")),
-            value: json!("whisper-large"),
-        },
+        Change::Batch(vec![
+            Change::SetKey {
+                path: KeyPath::parse(&format!("stt.providers.{remote_id}.model")),
+                value: json!("whisper-large"),
+            },
+            Change::SetKey {
+                path: KeyPath::parse(&format!("stt.providers.{remote_id}.base_url")),
+                value: json!("http://100.64.0.9:8080/v1"),
+            },
+            Change::RemoveKey {
+                path: KeyPath::parse(&format!("stt.providers.{remote_id}.api_key")),
+            },
+        ]),
     );
     write(
         &runtime,
         gateway_stt_change(&runtime.stored_settings().unwrap()).unwrap(),
     );
+    let config = set(&runtime);
+    let remote = &config.config.stt.providers[&remote_id];
+    assert_eq!(remote.model.as_deref(), Some("whisper-large"));
     assert_eq!(
-        set(&runtime).config.stt.providers[&remote_id]
-            .model
-            .as_deref(),
-        Some("whisper-large")
+        remote.base_url.as_deref(),
+        Some("https://relay.home.ts.net/v1")
+    );
+    assert_eq!(
+        remote.api_key,
+        Some(talkloft_config::SecretRef::Keychain("relay-home".into()))
+    );
+}
+
+/// 화면이 다루는 릴레이가 이미 있으면(가져오기 등으로 다른 ID) 새 릴레이를 늘리지 않고 그 ID 로 다시 연결한다.
+#[test]
+fn a_paste_reconnects_the_relay_on_screen_instead_of_adding_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let uri = SecretString::from("talkloft-relay:1:AbCdEfGhIjKlMnOpQr:https://relay.office.ts.net");
+    host_relay::connect(runtime.host(), "office", &uri).unwrap();
+    let again =
+        SecretString::from("talkloft-relay:1:ZyXwVuTsRqPoNmLkJi:https://relay2.office.ts.net");
+    assert!(connected(connect_flow(runtime.host(), &again)).reconnected);
+    let config = set(&runtime);
+    assert_eq!(
+        config.config.pipeline.relays.keys().collect::<Vec<_>>(),
+        ["office"]
+    );
+    assert_eq!(
+        config.config.pipeline.relays["office"].base_url,
+        "https://relay2.office.ts.net"
     );
 }

@@ -1369,7 +1369,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_set_default_profile() and 0xFFFF) != 31204) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_set_dictation_language() and 0xFFFF) != 25173) {
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_set_dictation_language() and 0xFFFF) != 7077) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_set_profile_key() and 0xFFFF) != 18068) {
@@ -3214,8 +3214,9 @@ public interface TalkloftCoreInterface {
     suspend fun `setDefaultProfile`(`id`: kotlin.String?): SettingsWriteResult
     
     /**
-     * 주 언어와 혼용 언어를 정한다. 주 언어가 바뀌면 혼용을 먼저 비운다 — 혼용은 주 언어 팩의 것만 쓸 수 있어 한 번에
-     * 바꾸면 중간 상태가 검증에 걸린다. 거절은 쓰기 경로의 `Config { invalid, "language.…" }`.
+     * 주 언어와 혼용 언어를 한 번의 쓰기(`Change::Batch`)로 정한다. 데스크톱 「받아쓰기 언어」와 같이 내장 기본값(`ko`, `[en]`)과
+     * 같은 값은 키를 지운다(language-packs.md 「설정 화면」). 이 기기에 없는 팩은 아무것도 쓰지 않고
+     * `Config { invalid, "language.primary" }`, 그 밖의 거절은 쓰기 경로의 `Config { invalid, "language.…" }`.
      */
     suspend fun `setDictationLanguage`(`primary`: kotlin.String, `mixed`: List<kotlin.String>): SettingsWriteResult
     
@@ -4107,8 +4108,9 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
 
     
     /**
-     * 주 언어와 혼용 언어를 정한다. 주 언어가 바뀌면 혼용을 먼저 비운다 — 혼용은 주 언어 팩의 것만 쓸 수 있어 한 번에
-     * 바꾸면 중간 상태가 검증에 걸린다. 거절은 쓰기 경로의 `Config { invalid, "language.…" }`.
+     * 주 언어와 혼용 언어를 한 번의 쓰기(`Change::Batch`)로 정한다. 데스크톱 「받아쓰기 언어」와 같이 내장 기본값(`ko`, `[en]`)과
+     * 같은 값은 키를 지운다(language-packs.md 「설정 화면」). 이 기기에 없는 팩은 아무것도 쓰지 않고
+     * `Config { invalid, "language.primary" }`, 그 밖의 거절은 쓰기 경로의 `Config { invalid, "language.…" }`.
      */
     @Throws(TalkloftException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
@@ -4525,7 +4527,8 @@ public object FfiConverterTypeDeviceSettingsView: FfiConverterRustBuffer<DeviceS
 
 /**
  * 진단 정보의 설정 사본 한 파일(`config.yaml`·`profiles.yaml`·`dictionary.yaml`·`prompts/…`). 데스크톱 진단과 같은
- * 가림(`export(redact: true)`: 키 자리의 평문, URL userinfo·쿼리, 파일 경로)을 거쳤다.
+ * 두 단계 가림을 거쳤다: `export(redact: true)`(키 자리의 평문, URL userinfo·쿼리, 파일 경로) 뒤 `sanitize_config`(키 이름
+ * 규칙으로 다시 가리고, 평문 비밀이 남거나 읽히지 않으면 파일을 뺌).
  */
 data class DiagnosticsFileView (
     var `name`: kotlin.String
@@ -5058,6 +5061,11 @@ data class LanguagePackView (
     var `imported`: kotlin.Boolean
     , 
     /**
+     * `status: experimental`(화면이 「실험」 표시를 붙인다).
+     */
+    var `experimental`: kotlin.Boolean
+    , 
+    /**
      * 이 팩을 주 언어로 할 때 고를 수 있는 혼용 언어.
      */
     var `mixedOptions`: List<kotlin.String>
@@ -5082,6 +5090,7 @@ public object FfiConverterTypeLanguagePackView: FfiConverterRustBuffer<LanguageP
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterSequenceString.read(buf),
         )
     }
@@ -5092,6 +5101,7 @@ public object FfiConverterTypeLanguagePackView: FfiConverterRustBuffer<LanguageP
             FfiConverterString.allocationSize(value.`nameEn`) +
             FfiConverterString.allocationSize(value.`native`) +
             FfiConverterBoolean.allocationSize(value.`imported`) +
+            FfiConverterBoolean.allocationSize(value.`experimental`) +
             FfiConverterSequenceString.allocationSize(value.`mixedOptions`)
     )
 
@@ -5101,6 +5111,7 @@ public object FfiConverterTypeLanguagePackView: FfiConverterRustBuffer<LanguageP
             FfiConverterString.write(value.`nameEn`, buf)
             FfiConverterString.write(value.`native`, buf)
             FfiConverterBoolean.write(value.`imported`, buf)
+            FfiConverterBoolean.write(value.`experimental`, buf)
             FfiConverterSequenceString.write(value.`mixedOptions`, buf)
     }
 }

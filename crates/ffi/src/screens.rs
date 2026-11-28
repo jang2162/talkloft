@@ -8,8 +8,8 @@
 use std::sync::{Arc, PoisonError};
 
 use talkloft_config::config_file::{LlmProviderConfig, SttProviderConfig};
-use talkloft_config::settings::{ExportOptions, Part, export};
-use talkloft_config::{ConfigSet, Platform, SecretRef, packs};
+use talkloft_config::settings::{Change, ExportOptions, Part, export};
+use talkloft_config::{ConfigSet, KeyPath, Platform, SecretRef, packs};
 use talkloft_host::Host;
 use talkloft_store::{
     CorrectionSource, NewCorrection, SensitiveText as StoredText, Store, Utterance, UtteranceId,
@@ -63,6 +63,8 @@ pub struct LanguagePackView {
     pub native: String,
     /// 가져온 팩(설정 DB `language_pack`)이다. Android 첫 판은 가져오기가 없어 동기화로만 생긴다.
     pub imported: bool,
+    /// `status: experimental`(화면이 「실험」 표시를 붙인다).
+    pub experimental: bool,
     /// 이 팩을 주 언어로 할 때 고를 수 있는 혼용 언어.
     pub mixed_options: Vec<String>,
 }
@@ -108,7 +110,8 @@ pub struct HistoryDetailView {
 }
 
 /// 진단 정보의 설정 사본 한 파일(`config.yaml`·`profiles.yaml`·`dictionary.yaml`·`prompts/…`). 데스크톱 진단과 같은
-/// 가림(`export(redact: true)`: 키 자리의 평문, URL userinfo·쿼리, 파일 경로)을 거쳤다.
+/// 두 단계 가림을 거쳤다: `export(redact: true)`(키 자리의 평문, URL userinfo·쿼리, 파일 경로) 뒤 `sanitize_config`(키 이름
+/// 규칙으로 다시 가리고, 평문 비밀이 남거나 읽히지 않으면 파일을 뺌).
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct DiagnosticsFileView {
     pub name: String,
@@ -162,23 +165,62 @@ pub(crate) fn llm_providers(set: &ConfigSet) -> Vec<LlmProviderView> {
         .collect()
 }
 
+/// 안정 팩을 먼저, 그 안에서는 `id` 순(데스크톱 `dictation_view` 와 같다 — `id` 순 그대로면 실험 팩 「English」가 기본
+/// 「한국어」 위에 온다).
 pub(crate) fn language_settings(set: &ConfigSet) -> LanguageSettingsView {
     let (primary, mixed) = set.language_choice(None);
+    let mut packs: Vec<LanguagePackView> = packs::available(&set.language_packs)
+        .into_iter()
+        .map(|(pack, source)| LanguagePackView {
+            id: pack.id.clone(),
+            name_ko: pack.name.ko.clone(),
+            name_en: pack.name.en.clone(),
+            native: pack.name.native.clone(),
+            imported: source == packs::PackSource::Imported,
+            experimental: pack.status == packs::PackStatus::Experimental,
+            mixed_options: pack.mixed.keys().cloned().collect(),
+        })
+        .collect();
+    packs.sort_by_key(|p| p.experimental);
     LanguageSettingsView {
         primary: primary.to_owned(),
         mixed: mixed.to_vec(),
-        packs: packs::available(&set.language_packs)
-            .into_iter()
-            .map(|(pack, source)| LanguagePackView {
-                id: pack.id.clone(),
-                name_ko: pack.name.ko.clone(),
-                name_en: pack.name.en.clone(),
-                native: pack.name.native.clone(),
-                imported: source == packs::PackSource::Imported,
-                mixed_options: pack.mixed.keys().cloned().collect(),
-            })
-            .collect(),
+        packs,
     }
+}
+
+/// 받아쓰기 언어를 바꾸는 쓰기 하나. 내장 기본값과 같은 값은 키를 지운다(데스크톱 `set_primary`·`mixed_change` 와 같은 규칙).
+pub(crate) fn language_change(
+    set: &ConfigSet,
+    primary: &str,
+    mixed: &[String],
+) -> Result<Change, TalkloftError> {
+    if packs::find(&set.language_packs, primary).is_none() {
+        return Err(TalkloftError::Config {
+            code: "invalid".to_owned(),
+            key_path: "language.primary".to_owned(),
+        });
+    }
+    let key = |name: &str| KeyPath::root().key(name);
+    let primary = if primary == packs::DEFAULT_PRIMARY {
+        Change::RemoveLanguageKey {
+            path: key("primary"),
+        }
+    } else {
+        Change::SetLanguageKey {
+            path: key("primary"),
+            value: serde_json::json!(primary),
+        }
+    };
+    let mixed = if mixed.iter().map(String::as_str).eq(packs::DEFAULT_MIXED) {
+        Change::RemoveLanguageKey { path: key("mixed") }
+    } else {
+        Change::SetLanguageKey {
+            path: key("mixed"),
+            value: serde_json::json!(mixed),
+        }
+    };
+    Ok(Change::Batch(vec![primary, mixed]))
 }
 
 pub(crate) async fn check_stt(
@@ -371,7 +413,20 @@ pub(crate) fn diagnostics_settings(host: &Host) -> Result<Vec<DiagnosticsFileVie
     .into_iter()
     .map(|file| DiagnosticsFileView {
         name: file.part.file_name().to_owned(),
-        text: SensitiveText::new(file.text),
+        text: SensitiveText::new(second_pass(&file.text)),
     })
     .collect())
+}
+
+/// 데스크톱 진단과 같은 두 번째 단계(`talkloft_config::sanitize::sanitize_config`): 키 이름 규칙으로 평문 값을 다시 가리고,
+/// 가린 뒤에도 평문 비밀이 남았거나 YAML 로 읽히지 않으면 그 파일을 통째로 뺀다(실패해도 닫힌다).
+pub(crate) fn second_pass(text: &str) -> String {
+    use talkloft_config::sanitize::{ConfigCopy, sanitize_config};
+    match sanitize_config(text) {
+        ConfigCopy::Masked(masked) => masked,
+        ConfigCopy::Withheld(reason) => {
+            tracing::warn!(reason, "진단 정보의 설정 사본 하나를 뺐다");
+            format!("# withheld: {reason}\n")
+        }
+    }
 }

@@ -46,6 +46,20 @@ fn record(opened: &Opened, final_text: Option<&str>, status: UtteranceStatus) ->
     id.to_string()
 }
 
+/// 설정 DB 의 사전 몫 `language` 문서에 저장된 키(앱 기본값과 같으면 없다).
+fn stored_language_keys(opened: &Opened) -> Vec<String> {
+    let loaded = opened.core.host().stored_settings().unwrap();
+    let mut keys: Vec<String> = loaded
+        .settings
+        .dictionary
+        .language
+        .keys()
+        .cloned()
+        .collect();
+    keys.sort();
+    keys
+}
+
 fn exposed(t: &Option<std::sync::Arc<SensitiveText>>) -> Option<String> {
     t.as_ref().map(|t| t.expose())
 }
@@ -203,14 +217,39 @@ async fn the_dictation_language_switches_primary_and_mixed_in_a_valid_order() {
     assert!(ko.mixed_options.contains(&"en".to_owned()));
     assert!(!ko.imported);
 
-    core.set_dictation_language("ko".into(), vec![])
+    // 안정 팩(ko)이 실험 팩(en) 앞에 온다(데스크톱과 같다).
+    let order: Vec<(&str, bool)> = start
+        .packs
+        .iter()
+        .map(|p| (p.id.as_str(), p.experimental))
+        .collect();
+    assert_eq!(order, [("ko", false), ("en", true)]);
+
+    // ko + [en] → en + []: 한 번의 쓰기라 중간 상태가 검증에 걸리지 않는다.
+    core.set_dictation_language("en".into(), vec![])
         .await
         .unwrap();
-    assert!(core.language_settings().unwrap().mixed.is_empty());
+    let now = core.language_settings().unwrap();
+    assert_eq!((now.primary.as_str(), now.mixed.len()), ("en", 0));
+    assert!(stored_language_keys(&opened).contains(&"primary".to_owned()));
+
+    // 기본값(ko, [en])으로 돌아가면 값을 쓰지 않고 키를 지운다(language-packs.md 「설정 화면」).
     core.set_dictation_language("ko".into(), vec!["en".into()])
         .await
         .unwrap();
-    assert_eq!(core.language_settings().unwrap().mixed, ["en"]);
+    let back = core.language_settings().unwrap();
+    assert_eq!(
+        (back.primary.as_str(), back.mixed.clone()),
+        ("ko", vec!["en".to_owned()])
+    );
+    assert_eq!(stored_language_keys(&opened), Vec::<String>::new());
+    core.set_dictation_language("ko".into(), vec![])
+        .await
+        .unwrap();
+    assert_eq!(stored_language_keys(&opened), ["mixed"]);
+    core.set_dictation_language("ko".into(), vec!["en".into()])
+        .await
+        .unwrap();
 
     // 이 기기에 없는 주 언어는 아무것도 쓰지 않는다(혼용을 비운 채 남기지 않는다).
     let missing = core.set_dictation_language("xx".into(), vec![]).await;
@@ -325,6 +364,24 @@ async fn the_diagnostics_settings_copy_is_redacted() {
         .unwrap()
         .text
         .expose();
-    assert!(config.contains("stt.example.com"));
+    assert!(config.contains("stt.example.com"), "{config}");
     assert!(!config.contains("QUERY-CANARY-1234"), "{config}");
+}
+
+/// 두 번째 단계(`sanitize_config`): 첫 단계(`export(redact: true)`)를 지나온 글에 키 이름 규칙에 걸리는 평문이 남아 있으면
+/// 가리고, YAML 로 읽히지 않는 글은 통째로 뺀다. 첫 단계는 설정 DB 의 값에서 이미 이것을 걷으므로 여기서는 단계 함수를
+/// 직접 부른다.
+#[test]
+fn the_second_redaction_pass_masks_secret_names_and_withholds_unreadable_files() {
+    let leaked = "stt:\n  providers:\n    home:\n      api_key: CANARY-second-pass-9f31\n      session_token: CANARY-token-77aa\n      model: whisper\n";
+    let masked = crate::screens::second_pass(leaked);
+    assert!(!masked.contains("CANARY"), "{masked}");
+    assert!(masked.contains("model: whisper"));
+    assert_eq!(masked.lines().count(), leaked.lines().count());
+    let refs = "llm:\n  providers:\n    a:\n      api_key: keychain:anthropic\n";
+    assert!(crate::screens::second_pass(refs).contains("keychain:anthropic"));
+    let broken = "api_key: [unclosed CANARY-broken-1234\n";
+    let withheld = crate::screens::second_pass(broken);
+    assert!(withheld.starts_with("# withheld"), "{withheld}");
+    assert!(!withheld.contains("CANARY"));
 }

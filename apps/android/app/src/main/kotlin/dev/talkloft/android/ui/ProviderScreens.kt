@@ -211,7 +211,8 @@ fun LanguageEditor(talkloft: Talkloft) {
     SectionTitle(stringResource(R.string.lang_title))
     Hint(stringResource(R.string.lang_synced))
     val pack = lang.packs.firstOrNull { it.id == lang.primary }
-    Choice(lang.packs, pack, label = { it.native }, tag = { "lang_primary_${it.id}" }) { p ->
+    val experimental = stringResource(R.string.lang_experimental)
+    Choice(lang.packs, pack, label = { if (it.experimental) "${it.native} · $experimental" else it.native }, tag = { "lang_primary_${it.id}" }) { p ->
         if (p.id != lang.primary) {
             scope.launch {
                 runCatching { talkloft.setDictationLanguage(p.id, emptyList()) }

@@ -132,6 +132,9 @@ class FakeTalkloft(
     fun previewRecord(id: String): FakePreviewRecord? = previews[id]
 
     fun setting(keyPath: String): SettingValue? = settings[keyPath]
+
+    /** 시험용: 프로필 본문에 저장된 칸(없으면 `null` — 기본값을 따름). */
+    fun profileSetting(id: String, keyPath: String): SettingValue? = profileKeys[id]?.get(keyPath)
     fun hasApiKey(name: String): Boolean = name in keys
 
     override fun deviceId(): String = deviceId
@@ -254,8 +257,10 @@ class FakeTalkloft(
 
     override suspend fun removeProfileKey(id: String, keyPath: String) = write("removeProfileKey") {
         profileBodyKey(keyPath)
-        profileIndex(id)
+        val index = profileIndex(id)
         profileKeys[id]?.remove(keyPath)
+        // 지운 칸은 기본값을 따른다(프로필 `enabled` 의 기본은 켜짐).
+        if (keyPath == "enabled") profiles[index] = profiles[index].copy(enabled = true)
     }
 
     // config validate.rs: `default` 가 없는 프로필을 가리키면 전체 검증 오류 → ffi error.rs `invalid`, 첫 오류 칸 `default`.
@@ -469,11 +474,14 @@ class FakeTalkloft(
         return sttCheck ?: SttCheckView("connect_failed", null)
     }
 
-    // ffi screens.rs `language_settings`: 내장 팩은 ko 하나(혼용 en).
+    // ffi screens.rs `language_settings`: 내장 팩 ko(안정, 혼용 en)·en(실험), 안정 팩 먼저.
     override fun languageSettings(): LanguageSettingsView = LanguageSettingsView(
         primary = languagePrimary,
         mixed = languageMixed,
-        packs = listOf(LanguagePackView("ko", "한국어", "Korean", "한국어", imported = false, mixedOptions = listOf("en"))),
+        packs = listOf(
+            LanguagePackView("ko", "한국어", "Korean", "한국어", imported = false, experimental = false, mixedOptions = listOf("en")),
+            LanguagePackView("en", "영어", "English", "English", imported = false, experimental = true, mixedOptions = emptyList()),
+        ),
     )
 
     // ffi core.rs `set_dictation_language`: 없는 팩은 쓰기 전에 invalid/language.primary, 그 팩에 없는 혼용은 검증 거절.

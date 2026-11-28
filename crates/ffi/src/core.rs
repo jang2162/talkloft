@@ -485,8 +485,9 @@ impl TalkloftCore {
         ))
     }
 
-    /// 주 언어와 혼용 언어를 정한다. 주 언어가 바뀌면 혼용을 먼저 비운다 — 혼용은 주 언어 팩의 것만 쓸 수 있어 한 번에
-    /// 바꾸면 중간 상태가 검증에 걸린다. 거절은 쓰기 경로의 `Config { invalid, "language.…" }`.
+    /// 주 언어와 혼용 언어를 한 번의 쓰기(`Change::Batch`)로 정한다. 데스크톱 「받아쓰기 언어」와 같이 내장 기본값(`ko`, `[en]`)과
+    /// 같은 값은 키를 지운다(language-packs.md 「설정 화면」). 이 기기에 없는 팩은 아무것도 쓰지 않고
+    /// `Config { invalid, "language.primary" }`, 그 밖의 거절은 쓰기 경로의 `Config { invalid, "language.…" }`.
     pub async fn set_dictation_language(
         &self,
         primary: String,
@@ -494,43 +495,9 @@ impl TalkloftCore {
     ) -> Result<SettingsWriteResult, TalkloftError> {
         self.blocking(move |host| {
             let current = host.stored_settings()?.set;
-            let (now, before_mixed) = current.language_choice(None);
-            let before_mixed = before_mixed.to_vec();
-            let mut last = None;
-            if now != primary {
-                // 없는 팩이면 아무것도 쓰지 않는다(혼용을 비운 채 남기지 않게).
-                if talkloft_config::packs::find(&current.language_packs, &primary).is_none() {
-                    return Err(TalkloftError::Config {
-                        code: "invalid".to_owned(),
-                        key_path: "language.primary".to_owned(),
-                    });
-                }
-                let set_mixed = |values: &[String]| {
-                    host.write_settings(Edit::Screen(Change::SetLanguageKey {
-                        path: KeyPath::root().key("mixed"),
-                        value: serde_json::json!(values),
-                    }))
-                };
-                set_mixed(&[])?;
-                match host.write_settings(Edit::Screen(Change::SetLanguageKey {
-                    path: KeyPath::root().key("primary"),
-                    value: serde_json::Value::String(primary),
-                })) {
-                    Ok(written) => last = Some(written),
-                    Err(error) => {
-                        // 주 언어를 쓰지 못했으면 비운 혼용을 되돌린다 — 사람이 고르지 않은 값이 남지 않게(D-27).
-                        let _ = set_mixed(&before_mixed);
-                        return Err(error.into());
-                    }
-                }
-            }
-            if last.is_none() || !mixed.is_empty() {
-                last = Some(host.write_settings(Edit::Screen(Change::SetLanguageKey {
-                    path: KeyPath::root().key("mixed"),
-                    value: serde_json::json!(mixed),
-                }))?);
-            }
-            Ok(views::write_result(&last.expect("한 번은 썼다").outcome))
+            let change = screens::language_change(&current, &primary, &mixed)?;
+            let written = host.write_settings(Edit::Screen(change))?;
+            Ok(views::write_result(&written.outcome))
         })
         .await
     }

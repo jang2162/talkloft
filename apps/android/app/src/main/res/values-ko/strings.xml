@@ -289,4 +289,6 @@
     <string name="onb_try_done">됐어요! 「마치기」를 눌러 주세요.</string>
     <string name="kb_notice_relay_unreachable">받아쓰지 못했어요: 릴레이에 닿지 않았고 단계별로 다시 했지만 실패했어요.</string>
     <string name="kb_send_cloud">☁︎ %1$s</string>
+
+    <string name="lang_experimental">실험</string>
 </resources>

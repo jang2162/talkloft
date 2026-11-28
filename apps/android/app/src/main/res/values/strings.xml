@@ -296,4 +296,6 @@
     <string name="onb_try_done">It works! Tap “Finish”.</string>
     <string name="kb_notice_relay_unreachable">Couldn\'t dictate: the relay was unreachable and the step-by-step retry failed too.</string>
     <string name="kb_send_cloud">☁︎ %1$s</string>
+
+    <string name="lang_experimental">experimental</string>
 </resources>

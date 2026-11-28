@@ -133,7 +133,7 @@ dependencies {
 //
 // 「정보」 화면은 저장소의 THIRD_PARTY_NOTICES.md 를 그대로 보인다 — 한 원본에서 복사하므로 둘이 갈리지 않는다. ONNX Runtime 의
 // LICENSE·ThirdPartyNotices.txt 원문은 app/src/main/assets/notices/ 에 커밋했다(AAR 에 없어 같은 판 PyPI 배포본에서 꺼냄,
-// sha256 은 THIRD_PARTY_NOTICES.md 「ONNX Runtime」과 NoticesTest 가 맞춘다).
+// sha256 은 THIRD_PARTY_NOTICES.md 「ONNX Runtime」과 CodecTest 가 맞춘다).
 abstract class NoticesAssetTask : DefaultTask() {
     @get:InputFile abstract val notices: RegularFileProperty
     @get:OutputDirectory abstract val outputDir: DirectoryProperty

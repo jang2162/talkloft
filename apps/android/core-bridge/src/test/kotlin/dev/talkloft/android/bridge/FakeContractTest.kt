@@ -345,6 +345,12 @@ class FakeContractTest {
                 assertEquals(RetentionView.UNKNOWN, d.retention)
                 assertTrue(t.apiKeys().any { it.name == "stt-home" && it.state == KeyState.MISSING })
             },
+            Scenario("stable language packs come before experimental ones", "ffi screens.rs language_settings (desktop dictation_view order)") { t ->
+                val packs = t.languageSettings().packs
+                assertEquals(packs.sortedBy { it.experimental }.map { it.id }, packs.map { it.id })
+                assertFalse(packs.first().experimental)
+                assertTrue(packs.any { it.id == "en" && it.experimental })
+            },
             Scenario("a missing dictation language pack is refused without writing", "ffi core.rs set_dictation_language") { t ->
                 val before = t.languageSettings()
                 assertTrue(before.packs.any { it.id == before.primary })

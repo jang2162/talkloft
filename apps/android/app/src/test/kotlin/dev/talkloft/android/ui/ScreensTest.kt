@@ -262,4 +262,58 @@ class ScreensTest {
         compose.waitForIdle()
         assertEquals(listOf("com.kakao.talk"), fake.profiles().single().androidPackages)
     }
+
+    /**
+     * 기본값이 켜짐인 칸은 켤 때 값을 쓰지 않고 키를 지운다(onboarding.md 「프로필」·D-27) — 기본값을 사용자 값으로 굳히는 회귀를
+     * 잡는다: `history.enabled`, 프로필 `enabled`, 릴레이 화면의 통합 처리 끄기(`pipeline.mode` 의 기본 `steps`).
+     */
+    @Test
+    fun turningADefaultOnBackRemovesTheKeyInsteadOfWritingTheDefault() {
+        val env = env()
+        kotlinx.coroutines.runBlocking {
+            fake.connectRelay("home", "talkloft-relay:1:AbCdEfGh_ijklmnop-0123456789:https://relay.example.ts.net")
+            fake.setSetting("pipeline.mode", SettingValue.Text("integrated"))
+        }
+        var screen by mutableStateOf("history")
+        compose.setContent {
+            when (screen) {
+                "history" -> HistoryScreen(fake, {}) {}
+                "profiles" -> ProfilesScreen(fake, {}) {}
+                else -> RelayScreen(fake, env) {}
+            }
+        }
+        click("hist_enabled")
+        compose.waitForIdle()
+        assertEquals(SettingValue.Bool(false), fake.setting("history.enabled"))
+        click("hist_enabled")
+        compose.waitForIdle()
+        assertNull(fake.setting("history.enabled"))
+
+        screen = "profiles"
+        compose.waitForIdle()
+        click("profile_enabled_default")
+        compose.waitForIdle()
+        assertEquals(SettingValue.Bool(false), fake.profileSetting("default", "enabled"))
+        click("profile_enabled_default")
+        compose.waitForIdle()
+        assertNull(fake.profileSetting("default", "enabled"))
+        assertTrue(fake.profiles().single().enabled)
+
+        screen = "relay"
+        compose.waitForIdle()
+        click("relay_integrated")
+        compose.waitForIdle()
+        assertNull(fake.setting("pipeline.mode"))
+    }
+
+    @Test
+    fun anExperimentalPackIsMarkedAndListedAfterTheStableOne() {
+        val env = env()
+        compose.setContent { SttScreen(fake, env) {} }
+        compose.onNodeWithText("English · experimental").assertExists()
+        click("lang_primary_en")
+        compose.waitForIdle()
+        assertEquals("en", fake.languageSettings().primary)
+        assertEquals(emptyList<String>(), fake.languageSettings().mixed)
+    }
 }

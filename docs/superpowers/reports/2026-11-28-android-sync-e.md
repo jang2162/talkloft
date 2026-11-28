@@ -66,6 +66,23 @@
 | 매니페스트의 `FOREGROUND_SERVICE` 빼기 없앰 | `ManifestTest.requestedPermissionsAreExactlyTheD75List` |
 | 워커의 네트워크 조건 없앰 | `SyncWorkerTest` |
 
+### 리뷰 반영 뒤 (main e1b2292 위로 rebase 한 합친 트리)
+
+| 명령 | 결과 |
+| --- | --- |
+| `cargo fmt --all --check`·`cargo clippy --workspace --all-targets -- -D warnings` | 통과 |
+| `cargo test --workspace --no-fail-fast` | 통과 2439·실패 0·무시 66(시험 묶음 106). 새 카나리아 시험과 그 자식(자식은 `ignored` 로 센다) 포함 |
+| `check-ffi-sensitive.sh`·`check-forbidden-deps.sh`, 바인딩 재생성 diff | 통과, 통과, diff 없음 |
+| `./gradlew assembleDebug testDebugUnitTest lintDebug :lint-rules:test --rerun-tasks -Ptalkloft.hostFfiDir=target/debug` | 통과. `:app` 106·`:core-bridge` 37(건너뜀 1)·`:lint-rules` 15, 실패 0, `RealFfiTest` 12 실행. 뒤에 `./gradlew --stop` |
+
+리뷰 반영의 구분력(커밋 뒤 되돌림, 복구는 `git checkout HEAD -- crates/ffi/src/sync.rs`, 복구 뒤 `git status` 깨끗):
+
+| 되돌림 | 실패한 시험 |
+| --- | --- |
+| `after_sync` 의 `poll_settings` 없앰 | 실제 서버 시험(B 의 매처가 받은 프로필을 고르지 않음) |
+| `SETTINGS_OPENED` 의 1분 간격 없앰 | 판정 표, 실제 서버 시험 |
+| `sync_connect` 에 입력을 `debug!` 로 남김 | `sync_secrets_stay_out_of_the_log`(자식 시험이 실패) |
+
 ## 사람이 확인할 것
 
 android.md 「릴리스 확인」의 동기화 줄(작업 F): 데스크톱 QR 을 Android 로 읽기·반대로, 클립보드 미리보기 가림과 1분 지우기(앞에 둔 채, 뒤로 보냈다 돌아온 뒤), 키보드·사전 변경 뒤 다른 기기에 오는 시간, 재부팅 뒤 주기 작업, WorkManager 주기가 밀리는 정도, 해제·키 교체 뒤 화면, 저사양 기기의 Argon2id 시간.

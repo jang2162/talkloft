@@ -1,8 +1,6 @@
 # 영어 팩 평가(packs/en/eval)에 쓰는 profiles.yaml. `talkloft eval --config-dir packs/en/eval/config` 로 준다.
-# 새 설정 DB 의 처음 값(crates/config/defaults/profiles.yaml)에서 두 줄만 바꿨다:
-# - ai_coding 의 `stt.language: ko` 를 뺐다. 이 줄이 있으면 사용자의 STT 언어가 팩보다 앞서(D-76) 영어 팩 평가가 한국어로
-#   받아쓴다.
-# - ai_coding 의 `llm.chain` 을 비웠다(LLM 단계 없음). 첫 평가는 키·로컬 모델 없이 STT·사전 치환까지만 잰다.
+# 새 설정 DB 의 처음 값(crates/config/defaults/profiles.yaml)에서 ai_coding 의 `llm.chain` 만 비웠다(LLM 단계 없음).
+# 첫 평가는 키·로컬 모델 없이 STT·사전 치환까지만 잰다.
 # talkloft profiles.yaml — 새 설정 DB의 처음 값이다. 앱이 설정 DB를 만들 때 넣는다(앱 내장 기본값과 같은 값은 저장하지 않는다).
 # 설정은 설정 창이나 YAML 가져오기로 바꾼다. 형식 설명: talkloft 저장소 docs/guides/design/config.md
 
@@ -21,6 +19,7 @@ profiles:
     stt:
       provider: local      # 생략하면 stt.default
       # mode: local        # 선택. local | remote_first | remote_only. 생략하면 stt.mode (D-55)
+      # language: ko       # 선택. 생략하면 stt.language, 그것도 생략이면 받아쓰기 언어 팩 (D-80)
     llm:
       enabled: true
       chain: []            # 평가: LLM 단계 없음

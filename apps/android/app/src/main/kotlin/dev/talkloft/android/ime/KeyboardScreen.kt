@@ -62,6 +62,7 @@ fun KeyboardScreen(
     now: () -> Long,
     onSwitchKeyboard: () -> Unit,
     onOpenApp: () -> Unit,
+    onOpenHistory: () -> Unit = onOpenApp,
 ) {
     val ui by controller.ui.collectAsState()
     MaterialTheme {
@@ -71,7 +72,7 @@ fun KeyboardScreen(
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 TopRow(ui, onChoose = controller::chooseProfile)
-                NoticeLine(ui, controller, onOpenApp)
+                NoticeLine(ui, controller, onOpenApp, onOpenHistory)
                 val preview = ui.preview
                 if (preview != null) {
                     PreviewStrip(preview, controller, modifier = Modifier.weight(1f))
@@ -116,6 +117,10 @@ private fun TopRow(ui: KeyboardUi, onChoose: (String?) -> Unit) {
             }
         }
         Spacer(Modifier.weight(1f))
+        ui.sendTo?.let {
+            val label = if (it.cloud) stringResource(R.string.kb_send_cloud, dev.talkloft.android.ui.vendorName(it.label)) else it.label
+            Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(end = 8.dp))
+        }
         if (ui.incognito) {
             Text(stringResource(R.string.kb_incognito), style = MaterialTheme.typography.labelMedium)
         }
@@ -123,7 +128,7 @@ private fun TopRow(ui: KeyboardUi, onChoose: (String?) -> Unit) {
 }
 
 @Composable
-private fun NoticeLine(ui: KeyboardUi, controller: KeyboardController, onOpenApp: () -> Unit) {
+private fun NoticeLine(ui: KeyboardUi, controller: KeyboardController, onOpenApp: () -> Unit, onOpenHistory: () -> Unit) {
     val pending = ui.pending
     val notice = ui.notice ?: if (ui.passwordField) Notice.PASSWORD else null
     when {
@@ -145,7 +150,7 @@ private fun NoticeLine(ui: KeyboardUi, controller: KeyboardController, onOpenApp
                 TextButton(onClick = controller::insertPending) { Text(stringResource(R.string.kb_pending_insert)) }
             } else {
                 // 기록 화면은 작업 D 몫이다. 그때까지 앱을 연다.
-                TextButton(onClick = onOpenApp) { Text(stringResource(R.string.kb_pending_history)) }
+                TextButton(onClick = onOpenHistory) { Text(stringResource(R.string.kb_pending_history)) }
             }
             TextButton(onClick = controller::dismissPending) { Text(stringResource(R.string.kb_pending_dismiss)) }
         }
@@ -336,6 +341,7 @@ fun noticeText(notice: Notice): Int = when (notice) {
     Notice.STT_UNAVAILABLE -> R.string.kb_notice_stt_unavailable
     Notice.STT_AUTH -> R.string.kb_notice_stt_auth
     Notice.STT_FAILED -> R.string.kb_notice_stt_failed
+    Notice.RELAY_UNREACHABLE -> R.string.kb_notice_relay_unreachable
     Notice.FAILED -> R.string.kb_notice_failed
     Notice.INSERT_FAILED -> R.string.kb_notice_insert_failed
 }

@@ -112,6 +112,10 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
     implementation(libs.compose.ui.tooling.preview)
+    implementation(libs.camerax.camera2)
+    implementation(libs.camerax.lifecycle)
+    implementation(libs.camerax.view)
+    implementation(libs.zxing.core)
     debugImplementation(libs.compose.ui.tooling)
     // createComposeRule 이 띄우는 빈 Activity. 디버그 빌드에만 들어간다.
     debugImplementation(libs.compose.ui.test.manifest)
@@ -123,6 +127,37 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
+}
+
+// ---- 라이선스 고지를 APK 자산으로 (D-75 「배포와 서명」, android.md 「릴리스 확인」) ----
+//
+// 「정보」 화면은 저장소의 THIRD_PARTY_NOTICES.md 를 그대로 보인다 — 한 원본에서 복사하므로 둘이 갈리지 않는다. ONNX Runtime 의
+// LICENSE·ThirdPartyNotices.txt 원문은 app/src/main/assets/notices/ 에 커밋했다(AAR 에 없어 같은 판 PyPI 배포본에서 꺼냄,
+// sha256 은 THIRD_PARTY_NOTICES.md 「ONNX Runtime」과 NoticesTest 가 맞춘다).
+abstract class NoticesAssetTask : DefaultTask() {
+    @get:InputFile abstract val notices: RegularFileProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        out.resolve("notices").mkdirs()
+        notices.get().asFile.copyTo(out.resolve("notices/THIRD_PARTY_NOTICES.md"))
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val name = variant.name.replaceFirstChar { it.uppercase() }
+        val task = tasks.register<NoticesAssetTask>("noticesAsset$name") {
+            group = "talkloft"
+            description = "Puts THIRD_PARTY_NOTICES.md into the ${variant.name} assets."
+            notices.set(repoRoot.resolve("THIRD_PARTY_NOTICES.md"))
+            outputDir.set(layout.buildDirectory.dir("noticesAssets/${variant.name}"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(task, NoticesAssetTask::outputDir)
+    }
 }
 
 // ---- Silero VAD 모델을 APK 자산으로 (D-72 작업 C 「남은 것」, D-75 작업 B) ----

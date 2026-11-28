@@ -11,6 +11,7 @@ import dev.talkloft.android.bridge.PreviewSegment
 import dev.talkloft.android.bridge.Talkloft
 import dev.talkloft.ffi.DictationStatus
 import dev.talkloft.ffi.InsertResult
+import dev.talkloft.ffi.SttDestinationView
 import dev.talkloft.ffi.PreviewResult
 import dev.talkloft.ffi.ProfileChoiceSource
 import dev.talkloft.ffi.SessionState
@@ -318,7 +319,7 @@ class KeyboardController(
                 }
             }
             DictationStatus.EMPTY -> end(r, Notice.EMPTY)
-            DictationStatus.FAILED -> end(r, Notice.sttFailed(result.sttFailure))
+            DictationStatus.FAILED -> end(r, Notice.failed(result.sttFailure, result.relayOutcome))
             DictationStatus.CANCELLED -> end(r, null)
         }
     }
@@ -445,8 +446,24 @@ class KeyboardController(
             profiles = profiles.filter { it.enabled }.map { ProfileItem(it.id, it.name) },
             pending = if (p != null && f != null) PendingLine(sameField = p.field == f.key) else null,
             preview = strip?.let { PreviewUi(it.draft.segments()) },
+            sendTo = talkloft?.let { sendTo(it, choice?.profileId) },
         )
     }
+
+    /**
+     * 위 줄의 전송 표시(D-75 「네트워크 표시」): 통합 처리면 릴레이 호스트, 단계별이면 STT 목적지(호스트 또는 회사 이름). 판정은
+     * `PipelineDisclosure`·`SttDisclosure` 그대로다 — 여기서 다시 하지 않는다. 클라우드 업스트림은 연결 확인 없이 알 수 없으므로
+     * 릴레이에는 구름을 붙이지 않는다(자세한 것은 릴레이 화면).
+     */
+    private fun sendTo(talkloft: Talkloft, profileId: String?): SendTo? = runCatching {
+        talkloft.pipelineDisclosure(profileId, null)?.let { return@runCatching SendTo(it.relayHost, cloud = false) }
+        val d = talkloft.sttDisclosure(profileId) ?: return@runCatching null
+        when (val dest = d.destination) {
+            is SttDestinationView.Cloud -> SendTo(dest.vendor, cloud = true)
+            SttDestinationView.ThisDevice -> SendTo(d.host ?: "localhost", cloud = false)
+            SttDestinationView.OwnServer -> SendTo(d.host ?: d.provider, cloud = false)
+        }
+    }.getOrNull()
 
     private inner class Listener(private val r: Run) : DictationListener {
         override fun onState(state: SessionState) {
@@ -543,6 +560,7 @@ enum class Notice(val openApp: Boolean = false) {
     STT_UNAVAILABLE,
     STT_AUTH(openApp = true),
     STT_FAILED,
+    RELAY_UNREACHABLE,
     FAILED,
     INSERT_FAILED,
     ;
@@ -556,6 +574,13 @@ enum class Notice(val openApp: Boolean = false) {
             else -> FAILED
         }
 
+        /**
+         * 실패한 결과의 알림. 통합 처리 발화가 릴레이에 닿지 않아(`relayOutcome` 이 `fallback_*`) 단계별로 다시 했는데도 실패했으면
+         * 「릴레이에 닿지 않았다」(D-74 작업 F 「남은 것」), 아니면 STT 실패 코드로.
+         */
+        fun failed(sttFailure: String?, relayOutcome: String?): Notice =
+            if (relayOutcome?.startsWith("fallback_") == true) RELAY_UNREACHABLE else sttFailed(sttFailure)
+
         fun sttFailed(code: String?): Notice = when (code) {
             "fallback_timeout" -> STT_TIMEOUT
             "fallback_unavailable" -> STT_UNAVAILABLE
@@ -566,6 +591,9 @@ enum class Notice(val openApp: Boolean = false) {
 }
 
 data class ChipUi(val profileId: String, val name: String, val source: ProfileChoiceSource)
+
+/** 위 줄의 전송 표시: 보낼 곳(호스트, 또는 클라우드 회사 ID)과 내 하드웨어 밖인가. */
+data class SendTo(val label: String, val cloud: Boolean)
 
 data class ProfileItem(val id: String, val name: String)
 
@@ -588,4 +616,5 @@ data class KeyboardUi(
     val pending: PendingLine? = null,
     /** 있으면 마이크 자리에 미리보기 띠를 그린다. */
     val preview: PreviewUi? = null,
+    val sendTo: SendTo? = null,
 )

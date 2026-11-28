@@ -41,7 +41,7 @@
 ## 검증
 
 - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`: 통과.
-- `cargo test --workspace --no-fail-fast`: (아래 「검증 결과」).
+- `cargo test --workspace --no-fail-fast`: 통과 2291 · 실패 0 · 무시 58(102개 시험 실행 파일 합). 바인딩을 다시 만든 뒤 diff 없음.
 - UI(CI 와 같은 명령): `pnpm --filter talkloft-ui typecheck`·`lint`·`test`(352 통과 · 0 실패)·`build` 통과.
 - 바인딩 `cargo run -p talkloft-app --example export_bindings` 재생성, `TALKLOFT_WRITE_FIELD_ERRORS=1` 로 `fieldErrors.shell.json` 재생성(코드 33 → 37).
 
@@ -55,6 +55,24 @@
 | 데스크톱 `settings_screen::tests` 넷 | 팩 바꾸기가 없는 혼용 언어를 뺌·기본값이면 키 지움·거절 코드 셋, 자동 감지 켜기·끄기, 끄기·켜기·복사·덮어씀·「팩 값이 바뀜」 표시, 화면의 가져온 팩 지우기는 기록됨 |
 | CLI `tests/packs.rs` `import_previews_the_full_layer_and_writes_only_with_yes` | 미리보기의 메타데이터·언어 층 줄, `--yes` 없이는 쓰지 않음, 쓴 뒤 `list` 의 출처·변경 기록, 같은 본문은 쓰지 않음, 지우기, 내장 팩 지우기 거부, 틀린 파일 거부 |
 | UI `languageLogic.test.ts` 여섯, `screens.test.ts` 하나 | 팩 이름·언어 이름(`lookup`, 상속 이름), 항목 표시, 섞어 쓰는 언어 상한, 가져온 팩 안내 줄, 알림 줄, 항목 동작; 두 묶음을 한·영으로 그려 영어에 한글이 남지 않음 |
+
+## 구분력 실증
+
+코드를 커밋(`72588ce`)한 뒤 프로덕션 쪽을 하나씩 되돌려 `--no-fail-fast` 로 돌리고 `git checkout HEAD -- <파일>` 로 복구했다. 끝에 `git status` 는 깨끗했다.
+
+| 되돌린 것 | 실패한 시험 |
+| --- | --- |
+| ① `packs::find` 가 가져온 팩을 보지 않음 | config 넷(`an_imported_pack_becomes_pickable…`, `…with_a_bundled_id…`, `removing_a_pack_that_a_choice_still_uses…`, `the_import_preview…`), host 넷(`pack_tests` 셋, `importing_the_missing_pack_here…`) |
+| ② 쓰기 검증이 팩 본문을 다시 읽지 않음 | config `an_invalid_pack_value_fails_validation_before_it_is_stored` |
+| ③ 행에서 팩을 읽지 않음 | host 셋(`importing_and_removing…`, `removing_a_pack_that_is_in_use…`, `importing_the_missing_pack_here…`) |
+| ④ `HidePackItem` 이 아무것도 하지 않음 | config 둘(`hiding_and_unhiding…`, `the_pack_group_shows…`), 데스크톱 `the_pack_group_hides_copies_and_shows_overrides` |
+| ⑤ 지운 팩 행을 톰스톤하지 않음 | host `importing_and_removing_a_pack_are_recorded_and_undoable` |
+| ⑥ 판 알림이 바뀐 키를 모으지 않음 | host `a_pack_revision_change_is_noticed_once…`, 데스크톱 `the_pack_group_hides_copies_and_shows_overrides` |
+| ⑦ 화면의 팩 지우기를 기록하지 않음 | 데스크톱 `removing_an_imported_pack_from_the_screen_is_recorded` |
+| ⑧ 팩을 바꿀 때 없는 혼용 언어를 빼지 않음 | 데스크톱 `switching_the_dictation_pack_drops_mixed_languages_the_new_pack_lacks` |
+| ⑨ 「팩에 없음」을 비움 | config `the_pack_group_shows_active_hidden_overridden_and_missing_entries` |
+| ⑩ CLI 가 `--yes` 없이도 씀 | CLI `import_previews_the_full_layer_and_writes_only_with_yes` |
+| ⑪ UI 섞어 쓰는 언어 상한을 보지 않음 | UI 「섞어 쓰는 언어는 고른 순서로…」 |
 
 ## 사람이 확인할 것
 

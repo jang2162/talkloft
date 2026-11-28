@@ -401,6 +401,48 @@ async fn a_language_choice_made_after_upgrading_beats_another_devices_upgrade_hi
     assert_eq!(language_of(&b), chosen);
 }
 
+/// language-packs.md 「확인할 것(작업 C)」의 재현: 새 3판 기기가 다른 기기의 판 올림 `hide` 를 받기 전에 언어를 고르면,
+/// 그 기기의 `language` 행(`hide` 없음)이 나중 시각이라 행째 이겨 다른 기기에서 지운 1단계 항목이 되살아난다. 막지
+/// 않고 보이게 하는 동작(D-76 C, 「팩에서」 묶음의 「쓰는 중」)이라 그 대가를 시험으로 고정한다. 바뀌면 문서를 고친다.
+#[tokio::test]
+async fn a_language_choice_made_before_receiving_the_upgrade_hide_wins_and_revives_the_item() {
+    let a = open_device(
+        "A",
+        phase1_dir("A", Some(crate::tests::PHASE1_WITHOUT_TALKLOFT)),
+    );
+    assert_eq!(language_of(&a), talkloft_hidden());
+    let b = device("B");
+    b.host
+        .write_settings(Edit::Screen(Change::SetLanguageKey {
+            path: KeyPath::root().key("mixed"),
+            value: json!([]),
+        }))
+        .unwrap();
+
+    let server = MemoryServer::new();
+    let key = SyncKey::generate(&mut OsRandom).unwrap();
+    connect(&a, &key);
+    connect(&b, &key);
+    sync(&a, &server).await;
+    sync(&b, &server).await;
+    sync(&a, &server).await;
+    let chosen = {
+        let Value::Object(m) = json!({ "mixed": [] }) else {
+            unreachable!()
+        };
+        m
+    };
+    assert_eq!(language_of(&a), chosen, "B's later row wins on A");
+    assert_eq!(language_of(&b), chosen);
+    a.host.poll_settings();
+    let stt = a.host.assembly().stt_settings(None);
+    assert!(
+        stt.vocabulary.expose().contains(&"talkloft".to_owned()),
+        "the item removed on A is used again: {:?}",
+        stt.vocabulary.expose()
+    );
+}
+
 /// 이 기기에 없는 언어 팩을 고른 받은 값은 사전 몫째 보류한다(D-76 「동기화」, D-71 「합친 결과가 이 기기에서 틀릴 때」).
 #[tokio::test]
 async fn a_received_language_pack_missing_here_holds_the_dictionary_scope() {

@@ -312,7 +312,8 @@ fn pipeline(args: RunArgs) -> Result<()> {
             vad: vad.clone(),
             audio_codec: args.audio_codec,
             guard: GuardInfo::from(env.guard()),
-            cache: (!args.no_cache).then_some(cache_dir),
+            // 통합 처리(`--pipeline`)는 폴백한 발화까지 STT 캐시를 읽지도 쓰지도 않는다 — 쓰지 않은 폴더를 적지 않는다.
+            cache: (!args.no_cache && args.pipeline.is_none()).then_some(cache_dir),
             cache_hits: run.cache_hits,
             stt_failures: run.stt_failures,
             relay: args.pipeline.clone(),

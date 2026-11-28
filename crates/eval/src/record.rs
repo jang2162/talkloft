@@ -27,9 +27,13 @@ pub struct PipelineItemRun {
     pub relay: String,
     /// `ok`(릴레이가 처리), `fallback_<분류>`(릴레이를 버리고 기기 단계별로 처음부터), `cancelled`.
     pub outcome: String,
-    /// 릴레이가 조립한 프롬프트의 판 ID.
+    /// 릴레이가 조립해 돌려준 프롬프트의 판 ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_version_id: Option<String>,
+    /// 기기가 같은 설정으로 조립한 프롬프트의 판 ID(앱 기록의 `prompt_version_id` 열과 같은 출처). 릴레이가 판 ID 를 돌려줬고
+    /// 기기 정리 단계가 있을 때만이다. `prompt_version_id` 와 다르면 릴레이와 이 기기의 core 판이 어긋난 것이다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_prompt_version_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

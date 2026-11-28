@@ -452,6 +452,8 @@ async fn finish_item(
         trace
             .run_llm(&llm.chain, &llm.cleaner, &CancelToken::new())
             .await;
+        // 통합 처리 발화면 앱과 같이 기기 프롬프트를 견준다(판이 다르면 `warn`). 단계별·폴백 발화에서는 아무것도 하지 않는다.
+        trace.set_integrated_prompt(&llm.cleaner);
     }
     let finished_at = Instant::now();
 
@@ -478,6 +480,11 @@ async fn finish_item(
         prompt_version_id: run
             .integrated()
             .and_then(|o| o.trace.prompt_version_id.clone()),
+        device_prompt_version_id: run
+            .integrated()
+            .and_then(|o| o.trace.prompt_version_id.as_ref())
+            .and(plan.llm.as_ref())
+            .map(|llm| llm.cleaner.prompt().version_id().as_str().to_owned()),
     });
     let fallback = llm.as_ref().and_then(|l| match l.outcome {
         LlmOutcome::Provider => Some(l.chain_index.is_some_and(|i| i > 0)),

@@ -127,6 +127,9 @@ impl AudioSource for OneChunk {
 
 const TOKEN_NAME: &str = "relay-home";
 
+/// 시험 사전에 더하는 치환(찾을 것, 바꿀 것). 매니페스트에 여러 번 나오는 낱말이다.
+const REPLACEMENTS: [(&str, &str); 2] = [("Next.js", "NextJS"), ("pnpm", "PNPM")];
+
 /// 그 OS 처음 값 위에 가짜 업스트림을 가리키는 STT `gpu`·LLM `gpu-llm` 과 릴레이 `home` 을 둔 설정.
 fn device_config(fake: &str, relay: &str) -> ConfigSet {
     let dir = tempfile::tempdir().unwrap();
@@ -158,6 +161,21 @@ fn device_config(fake: &str, relay: &str) -> ConfigSet {
         .unwrap(),
     );
     config.config.llm.chain = vec!["gpu-llm".into()];
+    // 매니페스트 `verbatim` 몇 발화에 실제로 걸리는 치환. 처음 값의 사전은 매니페스트에 걸리지 않아 `raw == replaced` 이고,
+    // 그러면 두 길의 치환이 달라도(릴레이가 빈 사전으로 치환하거나 묶음이 치환 항목을 빠뜨려도) 같은 글이 나온다.
+    config
+        .dictionary
+        .replacements
+        .extend(
+            REPLACEMENTS
+                .iter()
+                .map(|(from, to)| talkloft_config::dictionary::Replacement {
+                    pattern: (*from).to_owned(),
+                    to: (*to).to_owned(),
+                    regex: false,
+                    particles: true,
+                }),
+        );
     for profile in &mut config.profiles.profiles {
         profile.llm.chain = Some(vec!["gpu-llm".into()]);
         profile.llm.command_chain = None;
@@ -241,7 +259,6 @@ impl RunningRelay {
 }
 
 /// 한 길의 결과 가운데 견주는 것.
-#[derive(Debug, PartialEq, Eq)]
 struct Result_ {
     final_text: Option<String>,
     prompt_version_id: Option<String>,
@@ -395,7 +412,7 @@ async fn steps_and_relay_give_the_same_result_for_the_manifest() {
     let assembly = Assembly::build(Arc::new(config), &secrets).unwrap();
 
     let mut compared = 0;
-    let (mut passed, mut rejected) = (0, 0);
+    let (mut passed, mut rejected, mut replaced) = (0, 0, 0);
     for (i, item) in manifest.items.iter().enumerate() {
         let (Some(verbatim), Some(expected)) = (&item.verbatim, &item.expected) else {
             continue;
@@ -415,18 +432,57 @@ async fn steps_and_relay_give_the_same_result_for_the_manifest() {
         let steps = run_steps(&assembly, profile.as_ref(), &script).await;
         let (through_relay, recorded) = run_relay(&assembly, profile.as_ref(), &script).await;
 
-        assert_eq!(steps, through_relay, "{}", item.id);
+        // 칸별로 견준다. 실패 메시지에는 발화 ID 와 칸 이름만 싣는다(매니페스트 글·프롬프트를 싣지 않는다).
+        let id = &item.id;
+        assert!(
+            steps.final_text == through_relay.final_text,
+            "{id} final_text"
+        );
+        assert!(
+            steps.prompt_version_id == through_relay.prompt_version_id,
+            "{id} prompt_version_id"
+        );
+        assert!(
+            steps.guard_passed == through_relay.guard_passed,
+            "{id} guard_passed"
+        );
+        assert!(
+            steps.stt_request == through_relay.stt_request,
+            "{id} stt_request"
+        );
+        assert!(
+            steps.llm_request == through_relay.llm_request,
+            "{id} llm_request"
+        );
+        // 치환이 이 발화에 걸렸으면 LLM 요청의 전사는 `verbatim` 이 아니라 치환한 글이다.
+        if REPLACEMENTS
+            .iter()
+            .any(|(from, _)| verbatim.expose().contains(from))
+        {
+            assert!(
+                steps.llm_request.iter().all(|body| {
+                    let body = body.to_string();
+                    REPLACEMENTS.iter().any(|(_, to)| body.contains(to))
+                }),
+                "{id} replaced transcript"
+            );
+            if !steps.llm_request.is_empty() {
+                replaced += 1;
+            }
+        }
         // 용어 목록이 STT 요청에 실제로 실렸다(묶음의 사전·`use_vocabulary` 를 견준 것이다).
         assert!(
             steps
                 .stt_request
                 .iter()
                 .all(|f| f.get("prompt").is_some_and(|p| !p.is_empty())),
-            "{}",
-            item.id
+            "{id} stt vocabulary"
         );
         // 기록의 프롬프트 판(기기가 묶음으로 조립한 것)도 같다. 정리를 부르지 않은 발화는 둘 다 비어 있다.
-        assert_eq!(recorded, steps.prompt_version_id, "{}", item.id);
+        assert!(
+            recorded == steps.prompt_version_id,
+            "{id} recorded prompt_version_id"
+        );
         match steps.guard_passed {
             Some(true) => passed += 1,
             Some(false) => rejected += 1,
@@ -442,6 +498,10 @@ async fn steps_and_relay_give_the_same_result_for_the_manifest() {
         passed > 0 && rejected > 0,
         "passed {passed}, rejected {rejected}"
     );
-    // 출력에 내용을 싣지 않는다 — 개수만.
-    eprintln!("relay parity: {compared} items, guard passed {passed}, rejected {rejected}");
+    // 치환이 한 번도 LLM 요청에 걸리지 않으면 치환 단계를 견주지 않은 것이다.
+    assert!(replaced > 0, "replaced {replaced}");
+    // 출력(성공·실패 모두)에 내용을 싣지 않는다 — 발화 ID·칸 이름·개수만.
+    eprintln!(
+        "relay parity: {compared} items, guard passed {passed}, rejected {rejected}, replaced {replaced}"
+    );
 }

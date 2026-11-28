@@ -1424,6 +1424,12 @@ async fn an_integrated_run_records_the_relay_result() {
     assert_eq!(pipeline.relay, "home");
     assert_eq!(pipeline.outcome, "ok");
     assert_eq!(pipeline.prompt_version_id.as_deref(), Some("pv-relay"));
+    // 기기가 같은 설정으로 조립한 판도 함께 남는다(가짜 릴레이의 판 ID 와는 달라 어긋남이 기록에서 보인다).
+    let device = pipeline.device_prompt_version_id.as_deref();
+    assert!(
+        device.is_some_and(|id| id != "pv-relay" && !id.is_empty()),
+        "device prompt version"
+    );
     assert_eq!(run.stt.provider, "relay:home");
     assert_eq!(run.stt.chunks[0].provider.as_deref(), Some("gpu"));
     let llm = run.llm.as_ref().unwrap();

@@ -35,6 +35,15 @@ import dev.talkloft.ffi.SttDestinationView
 import dev.talkloft.ffi.SttDisclosureView
 import dev.talkloft.ffi.SttProviderView
 import kotlinx.coroutines.CompletableDeferred
+import dev.talkloft.ffi.FirstSyncMode
+import dev.talkloft.ffi.FirstSyncView
+import dev.talkloft.ffi.SyncDevicesView
+import dev.talkloft.ffi.SyncRotateView
+import dev.talkloft.ffi.SyncRunView
+import dev.talkloft.ffi.SyncScope
+import dev.talkloft.ffi.SyncStatusView
+import dev.talkloft.ffi.SyncTrigger
+import dev.talkloft.ffi.SyncUnlockView
 
 /**
  * 네이티브 라이브러리 없이 도는 가짜 파사드. 화면·IME 시험과 Compose 미리보기가 쓴다.
@@ -55,6 +64,9 @@ import kotlinx.coroutines.CompletableDeferred
  * 키 저장소에만 두기, 끊기, 전송 표시의 고르기(프로필 `pipeline.mode` → 기기 값, 릴레이 있음)를 실제와 같게 둔다. 연결 확인은
  * 네트워크가 없으므로 [relayCheck] 대본을 돌려준다(없으면 `Network(connect)`). 통합 처리 릴레이가 있으면 [sttReady] 가
  * 거짓이어도 받아쓰기를 시작한다.
+ *
+ * 동기화(D-75 작업 E)는 [sync]([FakeSync])의 대본 서버다. 사전·프로필·받아쓰기 언어 쓰기와 기록 고치기·지우기가 그 몫의 올릴
+ * 것을 늘린다(연결했고 몫이 켜져 있을 때).
  *
  * 처음 데이터(프로필 `default` 하나, 빈 사전)는 실제와 다르다 — 실제 새 core 는 기본 프로필 셋(`messenger` 가 기본)과
  * 기본 사전으로 시작한다. 시나리오 표는 처음 상태에 기대지 않게 짰다(D-72 작업 E 가 실제에 돌려 맞댐).
@@ -86,6 +98,9 @@ class FakeTalkloft(
 
     /** 다음 `checkRelay` 들이 돌려줄 결과(릴레이 `/v1/info` 의 대본). `null` 이면 `Network(connect)`. */
     var relayCheck: RelayCheckView? = null
+
+    /** 동기화의 대본 서버(D-75 작업 E). */
+    val sync = FakeSync { deviceId }
 
     /** 다음 쓰기 한 번이 던질 예외. 던진 뒤 비운다. */
     var failNext: TalkloftException? = null
@@ -654,10 +669,42 @@ class FakeTalkloft(
         }
         block()
         writes += name
+        SYNCED_WRITES[name]?.let(sync::changed)
         return SettingsWriteResult(applied = true, assemblyCode = null, warningPaths = emptyList(), keyProblemProviders = emptyList())
     }
 
+    override fun syncStatus(): SyncStatusView = sync.status()
+    override suspend fun syncConnect(input: CharSequence): SyncStatusView = sync.connect(input)
+    override suspend fun syncConnectRecovery(link: CharSequence, passphrase: CharSequence): SyncStatusView =
+        sync.connectRecovery(link, passphrase)
+    override fun syncLeaveFlow(): Boolean = sync.leaveFlow()
+    override suspend fun syncPreviewFirst(): FirstSyncView = sync.previewFirst()
+    override suspend fun syncFirst(mode: FirstSyncMode): SyncRunView = sync.first(mode)
+    override suspend fun syncNow(): SyncRunView = sync.runNow()
+    override suspend fun syncOn(trigger: SyncTrigger): SyncRunView? = sync.on(trigger)
+    override suspend fun syncSetScope(scope: SyncScope, enabled: Boolean): SyncStatusView = sync.setScope(scope, enabled)
+    override suspend fun syncSetRecovery(passphrase: CharSequence) = sync.setRecovery(passphrase)
+    override suspend fun syncLinkCode(): SyncLinkCode = sync.linkCode()
+    override suspend fun syncDevices(): SyncDevicesView = sync.deviceList()
+    override suspend fun syncRevoke(deviceId: String) = sync.revoke(deviceId)
+    override suspend fun syncRotateKey(passphrase: CharSequence?): SyncRotateView = sync.rotate(passphrase)
+    override suspend fun syncRecoverKey(passphrase: CharSequence): SyncUnlockView = sync.recoverKey(passphrase)
+    override suspend fun syncDisconnect(): Boolean = sync.disconnect()
+
     companion object {
+        /** 동기화되는 몫을 바꾸는 쓰기(sync scope.rs: 프로필·사전, 받아쓰기 언어는 사전 몫의 문서 행). */
+        private val SYNCED_WRITES = mapOf(
+            "addTerm" to SyncScope.DICTIONARY,
+            "removeTerm" to SyncScope.DICTIONARY,
+            "putReplacement" to SyncScope.DICTIONARY,
+            "removeReplacement" to SyncScope.DICTIONARY,
+            "setDictationLanguage" to SyncScope.DICTIONARY,
+            "addProfile" to SyncScope.PROFILES,
+            "removeProfile" to SyncScope.PROFILES,
+            "setProfileKey" to SyncScope.PROFILES,
+            "removeProfileKey" to SyncScope.PROFILES,
+            "setDefaultProfile" to SyncScope.PROFILES,
+        )
         private val ULID = Regex("^[0-7][0-9A-HJKMNP-TV-Z]{25}$")
         private val RELAY_ID = Regex("^[a-z0-9_-]{1,32}$")
         private val RELAY_TOKEN = Regex("^[A-Za-z0-9_-]{16,128}$")

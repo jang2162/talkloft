@@ -14,6 +14,8 @@ coroutines = "1.11.0"
 # QR 읽기(D-75 사용자 결정 7): CameraX + ZXing 코어(Google Play 서비스에 기대지 않음). 그리기도 ZXing 인코더.
 camerax = "1.6.2"
 zxing = "3.5.3"
+# 15분 주기 동기화(D-72 사용자 결정 4, D-75 작업 E). 2.12.0 은 2026-09-23 판이고 compileSdk 35 이상을 요구한다.
+work = "2.12.0"
 junit = "4.13.2"
 robolectric = "4.17"
 androidx-test-core = "1.7.0"
@@ -37,6 +39,8 @@ camerax-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "ca
 camerax-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
 camerax-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+work-runtime = { module = "androidx.work:work-runtime", version.ref = "work" }
+work-testing = { module = "androidx.work:work-testing", version.ref = "work" }
 # 판이 없는 까닭: Rust 쪽 짝(rustls-platform-verifier-android)과 같은 판이어야 해서 core-bridge 가 Cargo.lock 에서 읽어 넣는다.
 rustls-platform-verifier = { module = "org.rustls:rustls-platform-verifier" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }

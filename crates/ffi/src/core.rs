@@ -1,6 +1,6 @@
 //! `TalkloftCore`: 앱 프로세스에 하나인 Rust 쪽 상태(D-72 「무엇을 내보내는가」). 데이터 폴더와 호스트 콜백을 받아
 //! host 를 열고, 설정 읽기·쓰기와 API 키 넣기·지우기, 받아쓰기 세션(`start_dictation`, [`crate::session`])을
-//! 내보낸다. 동기화(작업 D)는 이 위에 얹는다.
+//! 내보낸다. 동기화 겉면은 [`crate::sync`] 에 있다.
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -24,6 +24,7 @@ use crate::sensitive::SensitiveText;
 use crate::session::{
     self, DictationSession, DictationStart, InsertResult, ProfileChoiceView, SessionListener,
 };
+use crate::sync::SyncState;
 use crate::views::{
     self, ApiKeyDeleted, ApiKeyView, DeviceSettingsView, DictionaryView, ProfileView,
     ReplacementInput, SettingValue, SettingsWriteResult, StartupView, SttDisclosureView,
@@ -44,6 +45,8 @@ pub struct TalkloftCore {
     vad: Mutex<talkloft_audio::VadResources>,
     /// 받아쓰기가 하나 진행 중(녹음 또는 처리)이다.
     dictating: Arc<AtomicBool>,
+    /// 동기화의 이 프로세스 상태(첫 동기화 고르기 기다림, 트리거가 도는 중, IME 의 1분 간격, [`crate::sync`]).
+    sync: SyncState,
     runtime: Runtime,
 }
 
@@ -122,6 +125,7 @@ pub async fn open_core(
         startup: views::startup(&report),
         vad: Mutex::default(),
         dictating: Arc::default(),
+        sync: SyncState::default(),
         runtime,
     }))
 }
@@ -548,7 +552,7 @@ impl TalkloftCore {
         .await
     }
 
-    async fn blocking<T: Send + 'static>(
+    pub(crate) async fn blocking<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Host) -> Result<T, TalkloftError> + Send + 'static,
     ) -> Result<T, TalkloftError> {
@@ -559,9 +563,20 @@ impl TalkloftCore {
             .await?
     }
 
-    #[cfg(test)]
     pub(crate) fn host(&self) -> &Host {
         &self.host
+    }
+
+    pub(crate) fn host_arc(&self) -> Arc<Host> {
+        Arc::clone(&self.host)
+    }
+
+    pub(crate) fn runtime_handle(&self) -> &tokio::runtime::Handle {
+        self.runtime.handle()
+    }
+
+    pub(crate) fn sync_state(&self) -> &SyncState {
+        &self.sync
     }
 }
 

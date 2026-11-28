@@ -27,6 +27,7 @@ talkloft-sync = { path = "crates/sync" }
 talkloft-opus = { path = "crates/opus" }
 talkloft-relay-proto = { path = "crates/relay-proto" }
 talkloft-relay = { path = "apps/relay" }
+talkloft-sync-server = { path = "apps/sync-server" }
 
 clap = { version = "4.6", features = ["derive"] }
 tauri = "2.12"

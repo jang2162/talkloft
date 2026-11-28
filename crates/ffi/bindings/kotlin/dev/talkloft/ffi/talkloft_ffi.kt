@@ -942,6 +942,38 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_stt_disclosure(
     ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_connect(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_connect_recovery(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_devices(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_disconnect(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_first(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_leave_flow(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_link_code(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_now(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_on(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_preview_first(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_recover_key(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_revoke(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_rotate_key(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_set_recovery(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_set_scope(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_status(
+    ): Int
     external fun uniffi_talkloft_ffi_checksum_method_previewdraft_edit_count(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_previewdraft_segments(
@@ -1090,6 +1122,38 @@ internal object UniffiLib {
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_startup(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_stt_disclosure(`ptr`: Long,`profileId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_connect(`ptr`: Long,`input`: Long,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_connect_recovery(`ptr`: Long,`link`: Long,`passphrase`: Long,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_devices(`ptr`: Long,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_disconnect(`ptr`: Long,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_first(`ptr`: Long,`mode`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_leave_flow(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_link_code(`ptr`: Long,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_now(`ptr`: Long,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_on(`ptr`: Long,`trigger`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_preview_first(`ptr`: Long,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_recover_key(`ptr`: Long,`passphrase`: Long,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_revoke(`ptr`: Long,`deviceId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_rotate_key(`ptr`: Long,`passphrase`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_set_recovery(`ptr`: Long,`passphrase`: Long,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_set_scope(`ptr`: Long,`scope`: RustBuffer.ByValue,`enabled`: Byte,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_sync_status(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_talkloft_ffi_fn_clone_previewdraft(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -1388,6 +1452,54 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_stt_disclosure() and 0xFFFF) != 18170) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_connect() and 0xFFFF) != 35936) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_connect_recovery() and 0xFFFF) != 48831) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_devices() and 0xFFFF) != 46539) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_disconnect() and 0xFFFF) != 4163) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_first() and 0xFFFF) != 64674) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_leave_flow() and 0xFFFF) != 65529) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_link_code() and 0xFFFF) != 40183) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_now() and 0xFFFF) != 12252) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_on() and 0xFFFF) != 16278) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_preview_first() and 0xFFFF) != 47389) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_recover_key() and 0xFFFF) != 14808) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_revoke() and 0xFFFF) != 38786) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_rotate_key() and 0xFFFF) != 11341) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_set_recovery() and 0xFFFF) != 18757) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_set_scope() and 0xFFFF) != 27363) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_sync_status() and 0xFFFF) != 42029) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_previewdraft_edit_count() and 0xFFFF) != 28975) {
@@ -3257,6 +3369,99 @@ public interface TalkloftCoreInterface {
      */
     fun `sttDisclosure`(`profileId`: kotlin.String?): SttDisclosureView?
     
+    /**
+     * 연결 흐름 ①: 초대 링크(`<서버 주소>/invite/<코드>`) 또는 다른 기기의 연결 코드(`talkloft-sync:…`, QR 과 같은 글자)로
+     * 붙는다. 동기화 키·기기 토큰은 `SecretStore` 에만 둔다. 첫 동기화는 하지 않는다 — 화면이 몫(과 첫 기기면 복구
+     * 암호문구)을 고른 뒤 [`TalkloftCore::sync_first`] 를 부른다. 그때까지 [`TalkloftCore::sync_on`] 은 서버에 묻지 않는다.
+     */
+    suspend fun `syncConnect`(`input`: SensitiveText): SyncStatusView
+    
+    /**
+     * 복구 초대(`<서버 주소>/recover/<코드>`)와 복구 암호문구로 기존 계정에 붙는다(모든 기기를 잃었을 때, D-79). 붙은 뒤
+     * 암호문구가 틀리면 `Sync { wrong_passphrase }` 이고 이 기기는 키 없이 연결된 채로 남는다 — [`TalkloftCore::sync_recover_key`]
+     * 로 다시 넣는다. 되찾으면 연결 코드로 붙을 때처럼 첫 동기화 고르기를 기다린다.
+     */
+    suspend fun `syncConnectRecovery`(`link`: SensitiveText, `passphrase`: SensitiveText): SyncStatusView
+    
+    /**
+     * 기기 목록(서버에 묻는다 — 누를 때만).
+     */
+    suspend fun `syncDevices`(): SyncDevicesView
+    
+    /**
+     * 「연결 끊기」: 서버에 이 기기의 해제를 한 번 청하고(닿지 않아도 이어 간다), 이 기기의 동기화 상태와 키·토큰을
+     * 지운다. 로컬 값은 남는다. 서버에서 해제됐으면 `true`. Kotlin 은 끊은 뒤 주기 작업을 지운다.
+     */
+    suspend fun `syncDisconnect`(): kotlin.Boolean
+    
+    /**
+     * 연결 흐름 ④: 첫 동기화(합치기·서버 값으로 바꾸기). 끝나면 첫 동기화 고르기를 그만 기다린다.
+     */
+    suspend fun `syncFirst`(`mode`: FirstSyncMode): SyncRunView
+    
+    /**
+     * 연결 흐름을 끝내지 않고 떠났다(화면을 옮김). 첫 동기화 고르기를 그만 기다린다 — 다음 [`TalkloftCore::sync_on`] 이
+     * 기본(합치기)으로 돈다. 기다리던 중이었으면 `true`(부르는 쪽이 곧 한 번 부른다).
+     */
+    fun `syncLeaveFlow`(): kotlin.Boolean
+    
+    /**
+     * 「새 기기 연결」: 연결 토큰(10분, 한 번)을 받아 연결 코드를 만든다. 코드에는 동기화 키가 들어 있다.
+     */
+    suspend fun `syncLinkCode`(): SyncLinkCodeView
+    
+    /**
+     * 「지금 동기화」. 연결 흐름 중이면 그것을 합치기로 마친 것과 같다(데스크톱과 같다). 다른 동기화가 도는 중이면 그것이
+     * 끝나기를 기다렸다가 한 번 더 돈다.
+     */
+    suspend fun `syncNow`(): SyncRunView
+    
+    /**
+     * Android 가 부르는 때(`trigger`)의 동기화. 서버에 묻지 않았으면 `None` 이다: 연결하지 않음, 첫 동기화 고르기를
+     * 기다림, 다른 동기화가 도는 중(겹쳐 돌지 않는다), 바뀐 5초 뒤인데 올릴 것이 없음, IME 가 떴는데 마지막으로 물은 지
+     * 1분이 안 됨. 받아쓰기는 이것을 기다리지 않는다 — Kotlin 은 백그라운드에서 부른다.
+     */
+    suspend fun `syncOn`(`trigger`: SyncTrigger): SyncRunView?
+    
+    /**
+     * 연결 흐름 ④ 앞: 서버의 지금 값과 이 기기의 값을 견준 수. 서버 행을 받기만 하고 쓰지 않는다.
+     */
+    suspend fun `syncPreviewFirst`(): FirstSyncView
+    
+    /**
+     * 「동기화 키 되찾기」: 복구 암호문구로 서버의 복구본을 열어 동기화 키를 되찾는다(다른 기기가 키를 바꿨거나, 복구
+     * 초대로 붙은 뒤 암호문구가 틀렸을 때). 키가 아예 없던 새 기기(`fresh`)는 첫 동기화 고르기를 기다린다.
+     */
+    suspend fun `syncRecoverKey`(`passphrase`: SensitiveText): SyncUnlockView
+    
+    /**
+     * 기기 하나를 해제한다. 해제는 서버 접근만 끊는다(그 기기의 동기화 키와 로컬 값은 남는다) — 기기 목록이 키 교체를
+     * 권한다(D-79).
+     */
+    suspend fun `syncRevoke`(`deviceId`: kotlin.String)
+    
+    /**
+     * 「동기화 키 바꾸기」(D-79). `passphrase` 를 주면 새 키의 복구본을 함께 둔다. 주지 않으면 서버의 옛 복구본이 지워진다.
+     */
+    suspend fun `syncRotateKey`(`passphrase`: SensitiveText?): SyncRotateView
+    
+    /**
+     * 연결 흐름 ③·「복구 암호문구 바꾸기」: 동기화 키를 이 암호문구로 감싼 사본을 서버에 둔다. 12자보다 짧으면
+     * `Sync { recovery }`.
+     */
+    suspend fun `syncSetRecovery`(`passphrase`: SensitiveText)
+    
+    /**
+     * 몫 하나를 켜고 끈다(설정 DB 만 쓴다). 켜면 다음 동기화가 그 몫의 서버 값을 처음부터 받는다. 기록 몫은 처음에 꺼져
+     * 있고, 켜는 화면이 대가 문장(D-71 「대가」)을 보인다.
+     */
+    suspend fun `syncSetScope`(`scope`: SyncScope, `enabled`: kotlin.Boolean): SyncStatusView
+    
+    /**
+     * 지금 상태. 설정 DB 와 이 프로세스의 기억만 읽고 서버에 묻지 않는다(홈 준비 상태가 연 때마다 부른다).
+     */
+    fun `syncStatus`(): SyncStatusView
+    
     companion object
 }
 
@@ -4271,6 +4476,401 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
     
 
     
+    /**
+     * 연결 흐름 ①: 초대 링크(`<서버 주소>/invite/<코드>`) 또는 다른 기기의 연결 코드(`talkloft-sync:…`, QR 과 같은 글자)로
+     * 붙는다. 동기화 키·기기 토큰은 `SecretStore` 에만 둔다. 첫 동기화는 하지 않는다 — 화면이 몫(과 첫 기기면 복구
+     * 암호문구)을 고른 뒤 [`TalkloftCore::sync_first`] 를 부른다. 그때까지 [`TalkloftCore::sync_on`] 은 서버에 묻지 않는다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncConnect`(`input`: SensitiveText) : SyncStatusView {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_connect(
+                uniffiHandle,
+                
+        FfiConverterTypeSensitiveText.lower(`input`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeSyncStatusView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 복구 초대(`<서버 주소>/recover/<코드>`)와 복구 암호문구로 기존 계정에 붙는다(모든 기기를 잃었을 때, D-79). 붙은 뒤
+     * 암호문구가 틀리면 `Sync { wrong_passphrase }` 이고 이 기기는 키 없이 연결된 채로 남는다 — [`TalkloftCore::sync_recover_key`]
+     * 로 다시 넣는다. 되찾으면 연결 코드로 붙을 때처럼 첫 동기화 고르기를 기다린다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncConnectRecovery`(`link`: SensitiveText, `passphrase`: SensitiveText) : SyncStatusView {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_connect_recovery(
+                uniffiHandle,
+                
+        FfiConverterTypeSensitiveText.lower(`link`),
+        FfiConverterTypeSensitiveText.lower(`passphrase`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeSyncStatusView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 기기 목록(서버에 묻는다 — 누를 때만).
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncDevices`() : SyncDevicesView {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_devices(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeSyncDevicesView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 「연결 끊기」: 서버에 이 기기의 해제를 한 번 청하고(닿지 않아도 이어 간다), 이 기기의 동기화 상태와 키·토큰을
+     * 지운다. 로컬 값은 남는다. 서버에서 해제됐으면 `true`. Kotlin 은 끊은 뒤 주기 작업을 지운다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncDisconnect`() : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_disconnect(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 연결 흐름 ④: 첫 동기화(합치기·서버 값으로 바꾸기). 끝나면 첫 동기화 고르기를 그만 기다린다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncFirst`(`mode`: FirstSyncMode) : SyncRunView {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_first(
+                uniffiHandle,
+                
+        FfiConverterTypeFirstSyncMode.lower(`mode`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeSyncRunView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 연결 흐름을 끝내지 않고 떠났다(화면을 옮김). 첫 동기화 고르기를 그만 기다린다 — 다음 [`TalkloftCore::sync_on`] 이
+     * 기본(합치기)으로 돈다. 기다리던 중이었으면 `true`(부르는 쪽이 곧 한 번 부른다).
+     */override fun `syncLeaveFlow`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_leave_flow(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * 「새 기기 연결」: 연결 토큰(10분, 한 번)을 받아 연결 코드를 만든다. 코드에는 동기화 키가 들어 있다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncLinkCode`() : SyncLinkCodeView {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_link_code(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeSyncLinkCodeView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 「지금 동기화」. 연결 흐름 중이면 그것을 합치기로 마친 것과 같다(데스크톱과 같다). 다른 동기화가 도는 중이면 그것이
+     * 끝나기를 기다렸다가 한 번 더 돈다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncNow`() : SyncRunView {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_now(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeSyncRunView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Android 가 부르는 때(`trigger`)의 동기화. 서버에 묻지 않았으면 `None` 이다: 연결하지 않음, 첫 동기화 고르기를
+     * 기다림, 다른 동기화가 도는 중(겹쳐 돌지 않는다), 바뀐 5초 뒤인데 올릴 것이 없음, IME 가 떴는데 마지막으로 물은 지
+     * 1분이 안 됨. 받아쓰기는 이것을 기다리지 않는다 — Kotlin 은 백그라운드에서 부른다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncOn`(`trigger`: SyncTrigger) : SyncRunView? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_on(
+                uniffiHandle,
+                
+        FfiConverterTypeSyncTrigger.lower(`trigger`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalTypeSyncRunView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 연결 흐름 ④ 앞: 서버의 지금 값과 이 기기의 값을 견준 수. 서버 행을 받기만 하고 쓰지 않는다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncPreviewFirst`() : FirstSyncView {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_preview_first(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeFirstSyncView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 「동기화 키 되찾기」: 복구 암호문구로 서버의 복구본을 열어 동기화 키를 되찾는다(다른 기기가 키를 바꿨거나, 복구
+     * 초대로 붙은 뒤 암호문구가 틀렸을 때). 키가 아예 없던 새 기기(`fresh`)는 첫 동기화 고르기를 기다린다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncRecoverKey`(`passphrase`: SensitiveText) : SyncUnlockView {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_recover_key(
+                uniffiHandle,
+                
+        FfiConverterTypeSensitiveText.lower(`passphrase`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeSyncUnlockView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 기기 하나를 해제한다. 해제는 서버 접근만 끊는다(그 기기의 동기화 키와 로컬 값은 남는다) — 기기 목록이 키 교체를
+     * 권한다(D-79).
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncRevoke`(`deviceId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_revoke(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`deviceId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 「동기화 키 바꾸기」(D-79). `passphrase` 를 주면 새 키의 복구본을 함께 둔다. 주지 않으면 서버의 옛 복구본이 지워진다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncRotateKey`(`passphrase`: SensitiveText?) : SyncRotateView {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_rotate_key(
+                uniffiHandle,
+                
+        FfiConverterOptionalTypeSensitiveText.lower(`passphrase`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeSyncRotateView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 연결 흐름 ③·「복구 암호문구 바꾸기」: 동기화 키를 이 암호문구로 감싼 사본을 서버에 둔다. 12자보다 짧으면
+     * `Sync { recovery }`.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncSetRecovery`(`passphrase`: SensitiveText) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_set_recovery(
+                uniffiHandle,
+                
+        FfiConverterTypeSensitiveText.lower(`passphrase`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 몫 하나를 켜고 끈다(설정 DB 만 쓴다). 켜면 다음 동기화가 그 몫의 서버 값을 처음부터 받는다. 기록 몫은 처음에 꺼져
+     * 있고, 켜는 화면이 대가 문장(D-71 「대가」)을 보인다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `syncSetScope`(`scope`: SyncScope, `enabled`: kotlin.Boolean) : SyncStatusView {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_set_scope(
+                uniffiHandle,
+                
+        FfiConverterTypeSyncScope.lower(`scope`),
+        FfiConverterBoolean.lower(`enabled`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeSyncStatusView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 지금 상태. 설정 DB 와 이 프로세스의 기억만 읽고 서버에 묻지 않는다(홈 준비 상태가 연 때마다 부른다).
+     */
+    @Throws(TalkloftException::class)override fun `syncStatus`(): SyncStatusView {
+            return FfiConverterTypeSyncStatusView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(TalkloftException) { _status ->
+    UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_sync_status(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
 
     
 
@@ -4842,6 +5442,111 @@ public object FfiConverterTypeDictionaryView: FfiConverterRustBuffer<DictionaryV
     override fun write(value: DictionaryView, buf: ByteBuffer) {
             FfiConverterSequenceString.write(value.`terms`, buf)
             FfiConverterSequenceTypeReplacementView.write(value.`replacements`, buf)
+    }
+}
+
+
+
+data class FirstSyncScopeView (
+    var `scope`: SyncScope
+    , 
+    var `fromServer`: kotlin.UInt
+    , 
+    var `keptLocal`: kotlin.UInt
+    , 
+    var `removedLocal`: kotlin.UInt
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFirstSyncScopeView: FfiConverterRustBuffer<FirstSyncScopeView> {
+    override fun read(buf: ByteBuffer): FirstSyncScopeView {
+        return FirstSyncScopeView(
+            FfiConverterTypeSyncScope.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FirstSyncScopeView) = (
+            FfiConverterTypeSyncScope.allocationSize(value.`scope`) +
+            FfiConverterUInt.allocationSize(value.`fromServer`) +
+            FfiConverterUInt.allocationSize(value.`keptLocal`) +
+            FfiConverterUInt.allocationSize(value.`removedLocal`)
+    )
+
+    override fun write(value: FirstSyncScopeView, buf: ByteBuffer) {
+            FfiConverterTypeSyncScope.write(value.`scope`, buf)
+            FfiConverterUInt.write(value.`fromServer`, buf)
+            FfiConverterUInt.write(value.`keptLocal`, buf)
+            FfiConverterUInt.write(value.`removedLocal`, buf)
+    }
+}
+
+
+
+/**
+ * 첫 동기화 고르기(연결 흐름 ④ 앞)의 수. 서버 행을 받아 세기만 하고 아무것도 쓰지 않는다.
+ */
+data class FirstSyncView (
+    /**
+     * 서버에 이미 있는 항목 수. 0 이면 고를 것이 없다(첫 기기) — 화면은 합치기로 바로 간다.
+     */
+    var `serverRows`: kotlin.UInt
+    , 
+    var `merge`: List<FirstSyncScopeView>
+    , 
+    var `replace`: List<FirstSyncScopeView>
+    , 
+    /**
+     * 합치면 이 기기에서 먼저 고른 받아쓰기 언어가 서버의 판 올림 `hide` 를 이긴다(D-76 작업 C).
+     */
+    var `languageHideAtRisk`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFirstSyncView: FfiConverterRustBuffer<FirstSyncView> {
+    override fun read(buf: ByteBuffer): FirstSyncView {
+        return FirstSyncView(
+            FfiConverterUInt.read(buf),
+            FfiConverterSequenceTypeFirstSyncScopeView.read(buf),
+            FfiConverterSequenceTypeFirstSyncScopeView.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FirstSyncView) = (
+            FfiConverterUInt.allocationSize(value.`serverRows`) +
+            FfiConverterSequenceTypeFirstSyncScopeView.allocationSize(value.`merge`) +
+            FfiConverterSequenceTypeFirstSyncScopeView.allocationSize(value.`replace`) +
+            FfiConverterBoolean.allocationSize(value.`languageHideAtRisk`)
+    )
+
+    override fun write(value: FirstSyncView, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`serverRows`, buf)
+            FfiConverterSequenceTypeFirstSyncScopeView.write(value.`merge`, buf)
+            FfiConverterSequenceTypeFirstSyncScopeView.write(value.`replace`, buf)
+            FfiConverterBoolean.write(value.`languageHideAtRisk`, buf)
     }
 }
 
@@ -6255,6 +6960,591 @@ public object FfiConverterTypeSttProviderView: FfiConverterRustBuffer<SttProvide
 
 
 
+data class SyncConnectionView (
+    var `serverUrl`: kotlin.String
+    , 
+    var `deviceId`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncConnectionView: FfiConverterRustBuffer<SyncConnectionView> {
+    override fun read(buf: ByteBuffer): SyncConnectionView {
+        return SyncConnectionView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SyncConnectionView) = (
+            FfiConverterString.allocationSize(value.`serverUrl`) +
+            FfiConverterString.allocationSize(value.`deviceId`)
+    )
+
+    override fun write(value: SyncConnectionView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`serverUrl`, buf)
+            FfiConverterString.write(value.`deviceId`, buf)
+    }
+}
+
+
+
+data class SyncDeviceView (
+    var `deviceId`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    var `connectedAtMs`: kotlin.Long
+    , 
+    var `lastSeenAtMs`: kotlin.Long
+    , 
+    var `thisDevice`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncDeviceView: FfiConverterRustBuffer<SyncDeviceView> {
+    override fun read(buf: ByteBuffer): SyncDeviceView {
+        return SyncDeviceView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SyncDeviceView) = (
+            FfiConverterString.allocationSize(value.`deviceId`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterLong.allocationSize(value.`connectedAtMs`) +
+            FfiConverterLong.allocationSize(value.`lastSeenAtMs`) +
+            FfiConverterBoolean.allocationSize(value.`thisDevice`)
+    )
+
+    override fun write(value: SyncDeviceView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`deviceId`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterLong.write(value.`connectedAtMs`, buf)
+            FfiConverterLong.write(value.`lastSeenAtMs`, buf)
+            FfiConverterBoolean.write(value.`thisDevice`, buf)
+    }
+}
+
+
+
+/**
+ * 기기 목록과 「해제 뒤 키 교체」 권고(D-79).
+ */
+data class SyncDevicesView (
+    var `devices`: List<SyncDeviceView>
+    , 
+    /**
+     * 마지막 키 교체 뒤 해제한 기기 수. 0 보다 크면 화면이 키 교체를 권한다.
+     */
+    var `revokedSinceKeyChange`: kotlin.UInt
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncDevicesView: FfiConverterRustBuffer<SyncDevicesView> {
+    override fun read(buf: ByteBuffer): SyncDevicesView {
+        return SyncDevicesView(
+            FfiConverterSequenceTypeSyncDeviceView.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SyncDevicesView) = (
+            FfiConverterSequenceTypeSyncDeviceView.allocationSize(value.`devices`) +
+            FfiConverterUInt.allocationSize(value.`revokedSinceKeyChange`)
+    )
+
+    override fun write(value: SyncDevicesView, buf: ByteBuffer) {
+            FfiConverterSequenceTypeSyncDeviceView.write(value.`devices`, buf)
+            FfiConverterUInt.write(value.`revokedSinceKeyChange`, buf)
+    }
+}
+
+
+
+data class SyncErrorView (
+    /**
+     * host `SyncProblem::kind`(`unreachable`·`unauthorized`·`stale_key` 등). 화면이 문구를 고른다.
+     */
+    var `problem`: kotlin.String
+    , 
+    /**
+     * 이 오류가 처음 난 때(유닉스 밀리초). 이어지는 동안 그대로다.
+     */
+    var `sinceMs`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncErrorView: FfiConverterRustBuffer<SyncErrorView> {
+    override fun read(buf: ByteBuffer): SyncErrorView {
+        return SyncErrorView(
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SyncErrorView) = (
+            FfiConverterString.allocationSize(value.`problem`) +
+            FfiConverterLong.allocationSize(value.`sinceMs`)
+    )
+
+    override fun write(value: SyncErrorView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`problem`, buf)
+            FfiConverterLong.write(value.`sinceMs`, buf)
+    }
+}
+
+
+
+/**
+ * 「새 기기 연결」의 연결 코드(QR 과 같은 글자). 동기화 키가 들어 있어 [`SensitiveText`] 로만 건넌다 — 화면에 보이는
+ * 자리(QR 그리기)와 「복사」에서만 꺼낸다.
+ */
+data class SyncLinkCodeView (
+    var `linkCode`: SensitiveText
+    , 
+    /**
+     * 이 시각(유닉스 밀리초)이 지나면 쓰지 못한다(10분, 한 번).
+     */
+    var `expiresAtMs`: kotlin.Long
+    
+): Disposable{
+    
+
+    
+
+    
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+        
+    Disposable.destroy(
+        this.`linkCode`,
+        this.`expiresAtMs`
+    )
+    }
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncLinkCodeView: FfiConverterRustBuffer<SyncLinkCodeView> {
+    override fun read(buf: ByteBuffer): SyncLinkCodeView {
+        return SyncLinkCodeView(
+            FfiConverterTypeSensitiveText.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SyncLinkCodeView) = (
+            FfiConverterTypeSensitiveText.allocationSize(value.`linkCode`) +
+            FfiConverterLong.allocationSize(value.`expiresAtMs`)
+    )
+
+    override fun write(value: SyncLinkCodeView, buf: ByteBuffer) {
+            FfiConverterTypeSensitiveText.write(value.`linkCode`, buf)
+            FfiConverterLong.write(value.`expiresAtMs`, buf)
+    }
+}
+
+
+
+data class SyncRotateView (
+    var `keyVersion`: kotlin.UInt
+    , 
+    /**
+     * 새 키를 감싼 복구본을 두었다. 아니면 서버의 옛 복구본이 지워졌다.
+     */
+    var `recoverySet`: kotlin.Boolean
+    , 
+    /**
+     * 교체 뒤 한 번의 동기화가 실패했으면 그 종류(교체는 끝났고 다음 동기화가 이어 한다).
+     */
+    var `syncProblem`: kotlin.String?
+    , 
+    var `status`: SyncStatusView
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncRotateView: FfiConverterRustBuffer<SyncRotateView> {
+    override fun read(buf: ByteBuffer): SyncRotateView {
+        return SyncRotateView(
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterTypeSyncStatusView.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SyncRotateView) = (
+            FfiConverterUInt.allocationSize(value.`keyVersion`) +
+            FfiConverterBoolean.allocationSize(value.`recoverySet`) +
+            FfiConverterOptionalString.allocationSize(value.`syncProblem`) +
+            FfiConverterTypeSyncStatusView.allocationSize(value.`status`)
+    )
+
+    override fun write(value: SyncRotateView, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`keyVersion`, buf)
+            FfiConverterBoolean.write(value.`recoverySet`, buf)
+            FfiConverterOptionalString.write(value.`syncProblem`, buf)
+            FfiConverterTypeSyncStatusView.write(value.`status`, buf)
+    }
+}
+
+
+
+/**
+ * 한 번의 동기화 결과와 그 뒤 상태.
+ */
+data class SyncRunView (
+    var `applied`: List<SyncScopeCount>
+    , 
+    var `overwritten`: List<SyncScopeCount>
+    , 
+    var `held`: List<SyncScope>
+    , 
+    var `rewound`: kotlin.Boolean
+    , 
+    var `gaveUp`: kotlin.Boolean
+    , 
+    var `status`: SyncStatusView
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncRunView: FfiConverterRustBuffer<SyncRunView> {
+    override fun read(buf: ByteBuffer): SyncRunView {
+        return SyncRunView(
+            FfiConverterSequenceTypeSyncScopeCount.read(buf),
+            FfiConverterSequenceTypeSyncScopeCount.read(buf),
+            FfiConverterSequenceTypeSyncScope.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeSyncStatusView.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SyncRunView) = (
+            FfiConverterSequenceTypeSyncScopeCount.allocationSize(value.`applied`) +
+            FfiConverterSequenceTypeSyncScopeCount.allocationSize(value.`overwritten`) +
+            FfiConverterSequenceTypeSyncScope.allocationSize(value.`held`) +
+            FfiConverterBoolean.allocationSize(value.`rewound`) +
+            FfiConverterBoolean.allocationSize(value.`gaveUp`) +
+            FfiConverterTypeSyncStatusView.allocationSize(value.`status`)
+    )
+
+    override fun write(value: SyncRunView, buf: ByteBuffer) {
+            FfiConverterSequenceTypeSyncScopeCount.write(value.`applied`, buf)
+            FfiConverterSequenceTypeSyncScopeCount.write(value.`overwritten`, buf)
+            FfiConverterSequenceTypeSyncScope.write(value.`held`, buf)
+            FfiConverterBoolean.write(value.`rewound`, buf)
+            FfiConverterBoolean.write(value.`gaveUp`, buf)
+            FfiConverterTypeSyncStatusView.write(value.`status`, buf)
+    }
+}
+
+
+
+data class SyncScopeCount (
+    var `scope`: SyncScope
+    , 
+    var `count`: kotlin.UInt
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncScopeCount: FfiConverterRustBuffer<SyncScopeCount> {
+    override fun read(buf: ByteBuffer): SyncScopeCount {
+        return SyncScopeCount(
+            FfiConverterTypeSyncScope.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SyncScopeCount) = (
+            FfiConverterTypeSyncScope.allocationSize(value.`scope`) +
+            FfiConverterUInt.allocationSize(value.`count`)
+    )
+
+    override fun write(value: SyncScopeCount, buf: ByteBuffer) {
+            FfiConverterTypeSyncScope.write(value.`scope`, buf)
+            FfiConverterUInt.write(value.`count`, buf)
+    }
+}
+
+
+
+data class SyncScopeView (
+    var `scope`: SyncScope
+    , 
+    var `enabled`: kotlin.Boolean
+    , 
+    var `held`: SyncHoldView?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncScopeView: FfiConverterRustBuffer<SyncScopeView> {
+    override fun read(buf: ByteBuffer): SyncScopeView {
+        return SyncScopeView(
+            FfiConverterTypeSyncScope.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalTypeSyncHoldView.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SyncScopeView) = (
+            FfiConverterTypeSyncScope.allocationSize(value.`scope`) +
+            FfiConverterBoolean.allocationSize(value.`enabled`) +
+            FfiConverterOptionalTypeSyncHoldView.allocationSize(value.`held`)
+    )
+
+    override fun write(value: SyncScopeView, buf: ByteBuffer) {
+            FfiConverterTypeSyncScope.write(value.`scope`, buf)
+            FfiConverterBoolean.write(value.`enabled`, buf)
+            FfiConverterOptionalTypeSyncHoldView.write(value.`held`, buf)
+    }
+}
+
+
+
+/**
+ * 「동기화」 화면·홈 준비 상태가 보이는 상태. 설정 DB 와 이번 프로세스에서 기억한 것만 읽고 서버에 묻지 않는다.
+ */
+data class SyncStatusView (
+    /**
+     * 연결하지 않았으면 없다.
+     */
+    var `connection`: SyncConnectionView?
+    , 
+    var `lastSyncedAtMs`: kotlin.Long?
+    , 
+    /**
+     * 올리지 못한 변경 수(켜져 있고 보류가 아닌 몫).
+     */
+    var `pending`: kotlin.UInt
+    , 
+    var `scopes`: List<SyncScopeView>
+    , 
+    /**
+     * 이 프로세스의 마지막 동기화 오류.
+     */
+    var `lastError`: SyncErrorView?
+    , 
+    /**
+     * 이 기기의 올리지 못한 변경이 다른 기기의 더 나중 값에 진 수(이 프로세스, 몫마다).
+     */
+    var `overwritten`: List<SyncScopeCount>
+    , 
+    var `running`: kotlin.Boolean
+    , 
+    /**
+     * 홈 할 일로 보일 오류다(해제된 기기, 판이 다름, 키가 없거나 바뀜, 하루 넘게 실패).
+     */
+    var `needsAttention`: kotlin.Boolean
+    , 
+    var `keyVersion`: kotlin.UInt?
+    , 
+    /**
+     * 연결했는데 동기화 키가 없다(복구 초대로 붙은 뒤 암호문구를 맞히지 못함). 「동기화 키 되찾기」를 보인다.
+     */
+    var `needsKey`: kotlin.Boolean
+    , 
+    /**
+     * 이 기기가 바꾼 키의 교체가 아직 끝나지 않았다(다음 동기화가 이어 한다).
+     */
+    var `rotating`: kotlin.Boolean
+    , 
+    /**
+     * 연결한 뒤 첫 동기화 고르기(합치기·바꾸기)를 기다린다. 이때 [`TalkloftCore::sync_on`] 은 서버에 묻지 않는다.
+     */
+    var `firstPending`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncStatusView: FfiConverterRustBuffer<SyncStatusView> {
+    override fun read(buf: ByteBuffer): SyncStatusView {
+        return SyncStatusView(
+            FfiConverterOptionalTypeSyncConnectionView.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterSequenceTypeSyncScopeView.read(buf),
+            FfiConverterOptionalTypeSyncErrorView.read(buf),
+            FfiConverterSequenceTypeSyncScopeCount.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SyncStatusView) = (
+            FfiConverterOptionalTypeSyncConnectionView.allocationSize(value.`connection`) +
+            FfiConverterOptionalLong.allocationSize(value.`lastSyncedAtMs`) +
+            FfiConverterUInt.allocationSize(value.`pending`) +
+            FfiConverterSequenceTypeSyncScopeView.allocationSize(value.`scopes`) +
+            FfiConverterOptionalTypeSyncErrorView.allocationSize(value.`lastError`) +
+            FfiConverterSequenceTypeSyncScopeCount.allocationSize(value.`overwritten`) +
+            FfiConverterBoolean.allocationSize(value.`running`) +
+            FfiConverterBoolean.allocationSize(value.`needsAttention`) +
+            FfiConverterOptionalUInt.allocationSize(value.`keyVersion`) +
+            FfiConverterBoolean.allocationSize(value.`needsKey`) +
+            FfiConverterBoolean.allocationSize(value.`rotating`) +
+            FfiConverterBoolean.allocationSize(value.`firstPending`)
+    )
+
+    override fun write(value: SyncStatusView, buf: ByteBuffer) {
+            FfiConverterOptionalTypeSyncConnectionView.write(value.`connection`, buf)
+            FfiConverterOptionalLong.write(value.`lastSyncedAtMs`, buf)
+            FfiConverterUInt.write(value.`pending`, buf)
+            FfiConverterSequenceTypeSyncScopeView.write(value.`scopes`, buf)
+            FfiConverterOptionalTypeSyncErrorView.write(value.`lastError`, buf)
+            FfiConverterSequenceTypeSyncScopeCount.write(value.`overwritten`, buf)
+            FfiConverterBoolean.write(value.`running`, buf)
+            FfiConverterBoolean.write(value.`needsAttention`, buf)
+            FfiConverterOptionalUInt.write(value.`keyVersion`, buf)
+            FfiConverterBoolean.write(value.`needsKey`, buf)
+            FfiConverterBoolean.write(value.`rotating`, buf)
+            FfiConverterBoolean.write(value.`firstPending`, buf)
+    }
+}
+
+
+
+data class SyncUnlockView (
+    /**
+     * 이 기기에 키가 아예 없었다(복구 초대로 붙은 새 기기). 화면은 몫 고르기와 첫 동기화(④)로 간다.
+     */
+    var `fresh`: kotlin.Boolean
+    , 
+    var `status`: SyncStatusView
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncUnlockView: FfiConverterRustBuffer<SyncUnlockView> {
+    override fun read(buf: ByteBuffer): SyncUnlockView {
+        return SyncUnlockView(
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeSyncStatusView.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SyncUnlockView) = (
+            FfiConverterBoolean.allocationSize(value.`fresh`) +
+            FfiConverterTypeSyncStatusView.allocationSize(value.`status`)
+    )
+
+    override fun write(value: SyncUnlockView, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`fresh`, buf)
+            FfiConverterTypeSyncStatusView.write(value.`status`, buf)
+    }
+}
+
+
+
 /**
  * 발화 하나의 결과.
  */
@@ -6295,6 +7585,46 @@ public object FfiConverterTypeDictationStatus: FfiConverterRustBuffer<DictationS
     override fun allocationSize(value: DictationStatus) = 4UL
 
     override fun write(value: DictationStatus, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class FirstSyncMode {
+    
+    /**
+     * 합친다(같은 항목은 나중 값). 기본이다.
+     */
+    MERGE,
+    /**
+     * 서버 값으로 바꾼다. 서버에 없는 이 기기의 항목은 지운다(바꾸기 전 값은 변경 기록 `sync` 에 남는다).
+     */
+    REPLACE;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFirstSyncMode: FfiConverterRustBuffer<FirstSyncMode> {
+    override fun read(buf: ByteBuffer) = try {
+        FirstSyncMode.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FirstSyncMode) = 4UL
+
+    override fun write(value: FirstSyncMode, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -7325,6 +8655,242 @@ public object FfiConverterTypeSttDestinationView : FfiConverterRustBuffer<SttDes
 
 
 
+/**
+ * 보류 사유(sync.md 「보류」). `Rejected` 의 `messages` 는 이 기기 검증의 진단 줄(몫·키 경로와 사유, 값은 없음)이고,
+ * `missing_language_packs` 는 받은 값이 고른, 이 기기에 없는 언어 팩 `id` 다(D-76 작업 F).
+ */
+sealed class SyncHoldView {
+    
+    /**
+     * 더 새 판 앱이 쓴 값이다. 앱을 올리면 받는다.
+     */
+    data class NewerSchema(
+        val `found`: kotlin.UInt, 
+        val `supported`: kotlin.UInt) : SyncHoldView()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * 다른 기기가 동기화 키를 바꿨다(D-79). 새 연결 코드로 다시 연결하거나 복구 암호문구로 새 키를 되찾는다.
+     */
+    data class KeyVersion(
+        val `found`: kotlin.UInt, 
+        val `have`: kotlin.UInt) : SyncHoldView()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * 열 수 없거나 모양이 틀린 봉투.
+     */
+    object Unreadable : SyncHoldView()
+    
+    
+    data class Rejected(
+        val `messages`: List<kotlin.String>, 
+        val `missingLanguagePacks`: List<kotlin.String>) : SyncHoldView()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncHoldView : FfiConverterRustBuffer<SyncHoldView>{
+    override fun read(buf: ByteBuffer): SyncHoldView {
+        return when(buf.getInt()) {
+            1 -> SyncHoldView.NewerSchema(
+                FfiConverterUInt.read(buf),
+                FfiConverterUInt.read(buf),
+                )
+            2 -> SyncHoldView.KeyVersion(
+                FfiConverterUInt.read(buf),
+                FfiConverterUInt.read(buf),
+                )
+            3 -> SyncHoldView.Unreadable
+            4 -> SyncHoldView.Rejected(
+                FfiConverterSequenceString.read(buf),
+                FfiConverterSequenceString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: SyncHoldView): ULong = when(value) {
+        is SyncHoldView.NewerSchema -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.`found`)
+                + FfiConverterUInt.allocationSize(value.`supported`)
+            )
+        }
+        is SyncHoldView.KeyVersion -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.`found`)
+                + FfiConverterUInt.allocationSize(value.`have`)
+            )
+        }
+        is SyncHoldView.Unreadable -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is SyncHoldView.Rejected -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterSequenceString.allocationSize(value.`messages`)
+                + FfiConverterSequenceString.allocationSize(value.`missingLanguagePacks`)
+            )
+        }
+    }
+
+    override fun write(value: SyncHoldView, buf: ByteBuffer) {
+        when(value) {
+            is SyncHoldView.NewerSchema -> {
+                buf.putInt(1)
+                FfiConverterUInt.write(value.`found`, buf)
+                FfiConverterUInt.write(value.`supported`, buf)
+                Unit
+            }
+            is SyncHoldView.KeyVersion -> {
+                buf.putInt(2)
+                FfiConverterUInt.write(value.`found`, buf)
+                FfiConverterUInt.write(value.`have`, buf)
+                Unit
+            }
+            is SyncHoldView.Unreadable -> {
+                buf.putInt(3)
+                Unit
+            }
+            is SyncHoldView.Rejected -> {
+                buf.putInt(4)
+                FfiConverterSequenceString.write(value.`messages`, buf)
+                FfiConverterSequenceString.write(value.`missingLanguagePacks`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * 동기화 몫(D-71 「무엇을 동기화하는가」). 기록 몫은 처음에 꺼져 있다(D-71 작업 D).
+ */
+
+enum class SyncScope {
+    
+    PROFILES,
+    DICTIONARY,
+    PROMPTS,
+    HISTORY;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncScope: FfiConverterRustBuffer<SyncScope> {
+    override fun read(buf: ByteBuffer) = try {
+        SyncScope.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: SyncScope) = 4UL
+
+    override fun write(value: SyncScope, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Android 호스트가 동기화를 부르는 때(D-72 사용자 결정 4). 「지금 동기화」는 [`TalkloftCore::sync_now`] 다.
+ */
+
+enum class SyncTrigger {
+    
+    /**
+     * 키보드(IME)가 뜰 때. 마지막으로 물은 때에서 1분이 지났을 때만 묻는다.
+     */
+    KEYBOARD,
+    /**
+     * 앱의 설정 화면을 열 때(앞에 올 때). IME 와 같이 마지막으로 물은 지 1분이 지났을 때만 묻는다.
+     */
+    SETTINGS_OPENED,
+    /**
+     * 설정이 바뀐 5초 뒤. 올릴 것이 없으면 묻지 않는다.
+     */
+    CHANGED,
+    /**
+     * WorkManager 의 15분 주기 작업, 그리고 연결 흐름을 떠난 뒤의 한 번(간격 없음).
+     */
+    PERIODIC;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncTrigger: FfiConverterRustBuffer<SyncTrigger> {
+    override fun read(buf: ByteBuffer) = try {
+        SyncTrigger.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: SyncTrigger) = 4UL
+
+    override fun write(value: SyncTrigger, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 
 
 sealed class TalkloftException: kotlin.Exception() {
@@ -8299,6 +9865,134 @@ public object FfiConverterOptionalTypeSttDisclosureView: FfiConverterRustBuffer<
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeSyncConnectionView: FfiConverterRustBuffer<SyncConnectionView?> {
+    override fun read(buf: ByteBuffer): SyncConnectionView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeSyncConnectionView.read(buf)
+    }
+
+    override fun allocationSize(value: SyncConnectionView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeSyncConnectionView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: SyncConnectionView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeSyncConnectionView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeSyncErrorView: FfiConverterRustBuffer<SyncErrorView?> {
+    override fun read(buf: ByteBuffer): SyncErrorView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeSyncErrorView.read(buf)
+    }
+
+    override fun allocationSize(value: SyncErrorView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeSyncErrorView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: SyncErrorView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeSyncErrorView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeSyncRunView: FfiConverterRustBuffer<SyncRunView?> {
+    override fun read(buf: ByteBuffer): SyncRunView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeSyncRunView.read(buf)
+    }
+
+    override fun allocationSize(value: SyncRunView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeSyncRunView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: SyncRunView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeSyncRunView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeSyncHoldView: FfiConverterRustBuffer<SyncHoldView?> {
+    override fun read(buf: ByteBuffer): SyncHoldView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeSyncHoldView.read(buf)
+    }
+
+    override fun allocationSize(value: SyncHoldView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeSyncHoldView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: SyncHoldView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeSyncHoldView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalSequenceTypeRelayUpstreamView: FfiConverterRustBuffer<List<RelayUpstreamView>?> {
     override fun read(buf: ByteBuffer): List<RelayUpstreamView>? {
         if (buf.get().toInt() == 0) {
@@ -8405,6 +10099,34 @@ public object FfiConverterSequenceTypeDiagnosticsFileView: FfiConverterRustBuffe
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeDiagnosticsFileView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFirstSyncScopeView: FfiConverterRustBuffer<List<FirstSyncScopeView>> {
+    override fun read(buf: ByteBuffer): List<FirstSyncScopeView> {
+        val len = buf.getInt()
+        return List<FirstSyncScopeView>(len) {
+            FfiConverterTypeFirstSyncScopeView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FirstSyncScopeView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFirstSyncScopeView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FirstSyncScopeView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFirstSyncScopeView.write(it, buf)
         }
     }
 }
@@ -8685,6 +10407,118 @@ public object FfiConverterSequenceTypeSttProviderView: FfiConverterRustBuffer<Li
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeSttProviderView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeSyncDeviceView: FfiConverterRustBuffer<List<SyncDeviceView>> {
+    override fun read(buf: ByteBuffer): List<SyncDeviceView> {
+        val len = buf.getInt()
+        return List<SyncDeviceView>(len) {
+            FfiConverterTypeSyncDeviceView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SyncDeviceView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSyncDeviceView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SyncDeviceView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSyncDeviceView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeSyncScopeCount: FfiConverterRustBuffer<List<SyncScopeCount>> {
+    override fun read(buf: ByteBuffer): List<SyncScopeCount> {
+        val len = buf.getInt()
+        return List<SyncScopeCount>(len) {
+            FfiConverterTypeSyncScopeCount.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SyncScopeCount>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSyncScopeCount.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SyncScopeCount>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSyncScopeCount.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeSyncScopeView: FfiConverterRustBuffer<List<SyncScopeView>> {
+    override fun read(buf: ByteBuffer): List<SyncScopeView> {
+        val len = buf.getInt()
+        return List<SyncScopeView>(len) {
+            FfiConverterTypeSyncScopeView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SyncScopeView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSyncScopeView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SyncScopeView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSyncScopeView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeSyncScope: FfiConverterRustBuffer<List<SyncScope>> {
+    override fun read(buf: ByteBuffer): List<SyncScope> {
+        val len = buf.getInt()
+        return List<SyncScope>(len) {
+            FfiConverterTypeSyncScope.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SyncScope>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSyncScope.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SyncScope>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSyncScope.write(it, buf)
         }
     }
 }

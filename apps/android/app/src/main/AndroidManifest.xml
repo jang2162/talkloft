@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- D-75 「개인정보」 권한 목록. 바꾸면 ManifestTest 의 목록과 android.md 를 함께 고친다. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -9,6 +10,13 @@
     <!-- QR 화면을 열 때만 요청한다(D-75 사용자 결정 7). -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!--
+      WorkManager(SyncWorker, D-75 작업 E)가 합친 매니페스트에 더하는 권한. WAKE_LOCK·RECEIVE_BOOT_COMPLETED 는 남긴다 —
+      작업 실행 중의 깨움과, 기기를 다시 켠 뒤 주기 작업을 다시 거는 데 쓴다. FOREGROUND_SERVICE 는 뺀다 — 이 앱은
+      포그라운드 작업(setForeground)을 쓰지 않는다(D-75 「개인정보」: 포그라운드 서비스 권한 없음).
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
 
     <!-- 카메라가 없는 기기도 URI 붙여넣기로 연결할 수 있다. CAMERA 권한이 카메라를 필수 기능으로 만들지 않게 한다. -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />

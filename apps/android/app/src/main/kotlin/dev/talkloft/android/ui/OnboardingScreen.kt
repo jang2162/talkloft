@@ -12,6 +12,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -151,7 +153,17 @@ private fun StepBody(step: OnboardingStep, talkloft: Talkloft, env: AppEnv, resu
             }
         }
         OnboardingStep.SYNC -> {
-            SectionTitle(stringResource(R.string.onb_skip_sync))
+            SectionTitle(stringResource(R.string.onb_sync_title))
+            Text(stringResource(R.string.onb_sync_body))
+            SyncEditor(talkloft, env)
+            Hint(stringResource(R.string.sync_not_backup))
+            // 연결 흐름을 마치지 않고 다음 단계로 가면 기다림을 풀고 곧 한 번 동기화한다(기본: 합치기). 화면 돌리기는 떠난 것이 아니다.
+            val activity = LocalContext.current.findActivity()
+            DisposableEffect(Unit) {
+                onDispose {
+                    if (activity?.isChangingConfigurations != true && talkloft.syncLeaveFlow()) env.sync.requestSync()
+                }
+            }
         }
         OnboardingStep.TRY -> {
             SectionTitle(stringResource(R.string.onb_try_title))

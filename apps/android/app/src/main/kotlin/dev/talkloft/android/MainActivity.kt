@@ -28,7 +28,9 @@ import dev.talkloft.android.ui.AppLocale
 import dev.talkloft.android.ui.Dest
 import dev.talkloft.android.ui.DiagnosticsFacts
 import dev.talkloft.android.ui.OnboardingStore
+import dev.talkloft.android.ui.SyncHooks
 import dev.talkloft.android.ui.TalkloftAppContent
+import dev.talkloft.ffi.SyncTrigger
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
@@ -64,6 +66,17 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumes.value++
+        val app = application as TalkloftApp
+        app.foregroundScreens++
+        app.checkClipboard()
+        // 설정 화면을 열 때의 동기화(D-72). 서버에 물을지는 Rust 가 정한다(연결 안 함·첫 동기화 고르기 기다림이면 묻지 않음,
+        // 앱 전환·권한 창에서 돌아올 때마다 묻지 않게 마지막으로 물은 지 1분이 지났을 때만).
+        app.sync.trigger(SyncTrigger.SETTINGS_OPENED)
+    }
+
+    override fun onPause() {
+        (application as TalkloftApp).foregroundScreens--
+        super.onPause()
     }
 
     companion object {
@@ -98,6 +111,12 @@ class MainActivity : ComponentActivity() {
                 (context as? android.app.Activity)?.recreate()
             },
             language = { AppLocale.load(context) },
+            sync = SyncHooks(
+                ensureSchedule = { app.sync.ensureSchedule() },
+                copyLinkCode = { app.copyLinkCode(it) },
+                // 연결 흐름을 떠난 뒤의 한 번은 간격 없이(PERIODIC) — 방금 화면을 열 때 물었어도 기본(합치기)으로 한 번 돈다.
+                requestSync = { app.sync.trigger(SyncTrigger.PERIODIC) },
+            ),
         )
     }
 }

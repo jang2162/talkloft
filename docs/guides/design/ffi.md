@@ -1,6 +1,6 @@
 # Android FFI (`talkloft-ffi`, D-72)
 
-- 상태: 확정 (2026-11-26). 작업 B 구현(`crates/ffi`: `TalkloftCore` 의 설정 읽기·쓰기·API 키, 콜백, `SensitiveText`, `TalkloftError`, 생성 Kotlin, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b.md)). Android 기본 설정 연결(후속 B2, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b2.md))은 됐다. Android 빌드·TLS 검증기 초기화·JVM 시험(작업 E, [판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))과 받아쓰기 세션(작업 C: `DictationSession`·`SessionListener`·`report_insert`, ONNX Runtime Android 라이브러리 받기, [판단 기록](../../superpowers/reports/2026-11-26-ffi-c.md))도 됐다. 미리보기 띠의 겉면(`PreviewDraft`·`report_preview`)은 D-75 작업 C([판단 기록](../../superpowers/reports/2026-11-28-android-preview-c.md))가 더했다. 릴레이 연결·연결 확인·전송 표시와 받아쓰기 세션의 통합 처리 길은 D-74 작업 F([판단 기록](../../superpowers/reports/2026-11-28-relay-ffi-f.md))가 더했다. D-75 작업 D([판단 기록](../../superpowers/reports/2026-11-28-android-screens-d.md))가 설정 화면의 겉면(맵 값 `SettingValue::Map`, 원격 STT 연결 확인, 받아쓰기 언어, 기록, 진단 정보의 설정 사본, 프로필·기기 설정 레코드의 화면 칸)을 더했다. 동기화 겉면(작업 D)은 아직이다.
+- 상태: 확정 (2026-11-26). 작업 B 구현(`crates/ffi`: `TalkloftCore` 의 설정 읽기·쓰기·API 키, 콜백, `SensitiveText`, `TalkloftError`, 생성 Kotlin, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b.md)). Android 기본 설정 연결(후속 B2, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b2.md))은 됐다. Android 빌드·TLS 검증기 초기화·JVM 시험(작업 E, [판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))과 받아쓰기 세션(작업 C: `DictationSession`·`SessionListener`·`report_insert`, ONNX Runtime Android 라이브러리 받기, [판단 기록](../../superpowers/reports/2026-11-26-ffi-c.md))도 됐다. 미리보기 띠의 겉면(`PreviewDraft`·`report_preview`)은 D-75 작업 C([판단 기록](../../superpowers/reports/2026-11-28-android-preview-c.md))가 더했다. 릴레이 연결·연결 확인·전송 표시와 받아쓰기 세션의 통합 처리 길은 D-74 작업 F([판단 기록](../../superpowers/reports/2026-11-28-relay-ffi-f.md))가 더했다. D-75 작업 D([판단 기록](../../superpowers/reports/2026-11-28-android-screens-d.md))가 설정 화면의 겉면(맵 값 `SettingValue::Map`, 원격 STT 연결 확인, 받아쓰기 언어, 기록, 진단 정보의 설정 사본, 프로필·기기 설정 레코드의 화면 칸)을 더했다. 동기화 겉면(D-72 작업 D)은 D-75 작업 E([판단 기록](../../superpowers/reports/2026-11-28-android-sync-e.md))가 더했다(아래 「동기화」).
 - 관련 결정: [D-72](../../adr/d-72-android-ffi-boundary.md)(이 문서의 결정), [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)(`SttDisclosure`), [D-75](../../adr/d-75-android-ime-app.md)(Android 앱, 세션의 `record_history`), [D-70](../../adr/d-70-desktop-ui-languages.md)(문장 대신 `code`), [D-27](../../adr/d-27-settings-store.md)(쓰기 경로), [로그](logging.md), [설정](config.md), [저장소와 크레이트 구조](workspace.md)
 
 Android IME(Kotlin)가 Rust 의 받아쓰기 파이프라인과 설정을 쓰는 유일한 길이다. 이 문서는 겉면(무엇이 FFI 를 건너는가), 그 겉면이 지키는 약속(내용·키가 Kotlin 로그로 새지 않음, 오류는 코드로), 바인딩을 만들고 낡음을 잡는 방법을 정한다. 무엇을 왜 그렇게 나눴는지는 D-72 가 정하고, 이 문서는 그 아래의 모양을 적는다.
@@ -66,6 +66,7 @@ UniFFI proc-macro 방식이다(`#[uniffi::export]`, `#[derive(uniffi::Record)]`,
 | `language_settings()`·`set_dictation_language(primary, mixed)` | 동기·`suspend` | 받아쓰기 언어(사전 몫 `language`, D-76)와 고를 수 있는 팩 |
 | `history(limit)`·`history_detail(id)`·`delete_history(id)`·`save_correction(id, text)` | `suspend` | 기록 화면(D-72 「기록」, 아래 「설정 화면」) |
 | `diagnostics_settings()` | `suspend` | 진단 정보의 설정 사본(가림) |
+| `sync_status()`·`sync_connect(input)`·`sync_connect_recovery(link, passphrase)`·`sync_leave_flow()`·`sync_preview_first()`·`sync_first(mode)`·`sync_now()`·`sync_on(trigger)`·`sync_set_scope(scope, enabled)`·`sync_set_recovery(passphrase)`·`sync_link_code()`·`sync_devices()`·`sync_revoke(device_id)`·`sync_rotate_key(passphrase?)`·`sync_recover_key(passphrase)`·`sync_disconnect()` | 상태·흐름 기다림 풀기는 동기, 나머지 `suspend` | 동기화(host `SyncDriver`, 아래 「동기화」). 동기화 키가 든 글자와 복구 암호문구는 `SensitiveText` |
 | `set_api_key(name, value)`·`delete_api_key(name)` | `suspend` | `keychain:<name>` 의 값을 `SecretStore` 에 쓰거나 지우고 구성을 다시 만든다. 넣기는 `SettingsWriteResult`, 지우기는 `ApiKeyDeleted { deleted, write }`(원래 없었으면 `deleted` 가 거짓, `write` 는 다시 만든 구성)를 돌려준다 |
 | `SensitiveText` | 객체 | FFI 너머의 내용(아래) |
 | `PreviewDraft` | 객체 | 미리보기 띠의 조각과 조각별 원문 되돌리기. 받아쓰기 결과가 싣고, 생성자 `PreviewDraft(output, input)` 은 세션 밖(계약 표)에서 쓴다 |
@@ -225,7 +226,7 @@ Silero VAD 는 `ort` 2.0.0-rc.12 를 거쳐 ONNX Runtime 1.24.2 를 쓴다. 작�
 | `Auth { reference }` | `reference` 는 `keychain:<이름>`·`env:<이름>`. 저장소가 실패했거나 키가 없다 |
 | `NotReady { reason }` | `no_stt`·`no_local_stt`·`vad_failed`·`busy`(「받아쓰기 세션」) |
 | `Cancelled` | 녹음 중에 취소한 세션의 `finish` |
-| `Network { kind }`·`Sync { code }` | `Network` 는 릴레이 연결 확인이 쓴다(「릴레이」). 동기화는 작업 D 가 채운다. 받아쓰기의 STT·LLM 실패는 오류가 아니라 결과다 |
+| `Network { kind }`·`Sync { code }` | `Network` 는 릴레이 연결 확인이 쓴다(「릴레이」). 동기화는 `Sync { code }` 하나이고 `code` 는 host `SyncProblem::kind`(「동기화」). 받아쓰기의 STT·LLM 실패는 오류가 아니라 결과다 |
 | `Internal { code }` | `panic`(잡힌 패닉 — 그 `TalkloftCore` 는 다시 연다), `cancelled_task`, `runtime`, `no_settings_db`, `log_sink_installed`, `tls_not_initialized`(Android 에서 아래 TLS 초기화 없이 `open_core`), 세션의 `pcm_odd_bytes`·`sample_rate`·`sample_rate_changed`·`session_finished`, `report_insert` 의 `utterance_id` |
 
 - 설정 검증 진단의 한국어 문장(config 크레이트)은 넘기지 않는다. 데스크톱 화면처럼 문장을 보일 자리가 생기면 그때 `code` 를 더한다(D-70 의 범위와 같은 생각).
@@ -248,6 +249,41 @@ D-74 「기기 쪽 설정과 화면」의 Android 몫이다(`crates/ffi/src/rela
 | ID 꼴 | `Config { relay_id, "pipeline.relays" }` |
 | 주소 규칙 | `Config { invalid, "pipeline.relays.<id>.base_url" }` — 쓰기 경로의 전체 검증이 같은 칸에서 내는 것과 같다 |
 | 연결 확인 | 모르는 릴레이 `Config { unknown_relay, "pipeline.relays" }`, 토큰을 읽지 못함 `Auth { keychain:relay-<id> }`, 그 밖 `Network { kind }`(`RelayCheckError::code`: `invalid_address`·`unauthorized`·`connect`·`timeout`·`status`·`protocol`·`malformed`) |
+
+### 동기화 (D-72 작업 D, D-75 작업 E)
+
+`crates/ffi/src/sync.rs`. 동기화 자체(받은 값 검증·보류·변경 기록 `sync`, 키·토큰 읽기, 연결·기기 관리, 키 교체·복구)는 host 의 `SyncDriver`(`Host::sync`)가 하고 — 데스크톱 설정 창 「동기화」와 같은 진입점이다 — ffi 는 그것을 화면 레코드로 옮기고 Android 가 부르는 때의 판정을 둔다. 판정 규칙(서버 주소, 보류, 첫 동기화)은 Kotlin 이 다시 하지 않는다.
+
+```mermaid
+sequenceDiagram
+    participant K as Kotlin (화면·IME·SyncWorker)
+    participant F as TalkloftCore (sync.rs)
+    participant D as host SyncDriver
+    participant S as 동기화 서버
+    K->>F: syncConnect(SensitiveText)
+    F->>D: connect_code / connect_invite
+    D->>S: 연결(키·토큰은 SecretStore 에)
+    F-->>K: SyncStatusView(firstPending)
+    K->>F: syncSetScope · syncSetRecovery · syncPreviewFirst
+    K->>F: syncFirst(MERGE|REPLACE)
+    F->>D: first_sync → poll_settings
+    Note over K,F: 그 뒤 IME·설정 화면·변경 5초 뒤·15분 주기
+    K->>F: syncOn(trigger)
+    F-->>K: null(묻지 않음) 또는 SyncRunView
+```
+
+- **레코드:** `SyncStatusView { connection?, lastSyncedAtMs?, pending, scopes: [SyncScopeView { scope, enabled, held? }], lastError?: SyncErrorView { problem, sinceMs }, overwritten, running, needsAttention, keyVersion?, needsKey, rotating, firstPending }`. 연결하지 않았으면 `connection` 이 없고 몫 목록이 비어 있다(host `status` 가 연결 전에는 몫을 싣지 않는다). 보류 `SyncHoldView` 는 `NewerSchema { found, supported }`·`KeyVersion { found, have }`·`Unreadable`·`Rejected { messages, missingLanguagePacks }`(진단 줄과 이 기기에 없는 언어 팩 `id`, 값은 없음). 그 밖에 `SyncRunView`(이번에 바꾼·진·보류한 몫과 그 뒤 상태), `FirstSyncView`(서버 행 수, 두 방식의 몫마다 수, `languageHideAtRisk`), `SyncDevicesView`, `SyncRotateView`, `SyncUnlockView { fresh }`. `needsKey`·`rotating` 은 이 프로세스에서 아직 키를 보지 않았으면 거짓이다(데스크톱 `view_of` 와 같다).
+- **비밀:** 연결 입력(초대 링크·연결 코드)·복구 초대·복구 암호문구는 `SensitiveText` 로 받아 바로 `SecretString` 으로 감싼다(앞뒤 공백을 뗀다). 연결 코드는 `SyncLinkCodeView { linkCode: SensitiveText, expiresAtMs }` 로 건넌다. 어느 레코드·오류·로그에도 키·토큰·코드·암호문구가 없다 — 오류는 `Sync { code }` 하나이고 로그는 `kind` 만 남긴다(문장에 서버 주소가 들 수 있다).
+- **런타임:** 연결·동기화·기기 목록처럼 서버에 묻는 일은 이 코어의 tokio 런타임에 띄운다(reqwest·`SecretStore` 콜백이 그 위에서 돈다). 받은 값으로 설정이 바뀌었으면(`changed_settings`) 바로 `Host::poll_settings` 를 불러 실행 중 구성을 바꾼다 — 동기화는 설정 DB 에 따로 연 연결로 쓰고 Android 에는 데스크톱의 2초 감시가 없다.
+- **부르는 때(`sync_on(trigger)`, D-72 「동기화를 Android 에서 돌리는 때」):** 타이머는 Kotlin 이 갖고 판정은 여기 있다(`should_run`). `KEYBOARD`(IME 가 뜰 때)와 `SETTINGS_OPENED`(설정 화면이 앞에 올 때)는 마지막으로 물은 지 1분이 지났을 때만, `CHANGED`(올릴 것이 있을 때만), `PERIODIC`(WorkManager, 그리고 연결 흐름을 떠난 뒤의 한 번 — 간격 없음). 연결하지 않았거나, 연결 흐름 ④를 기다리거나(`firstPending`), 다른 동기화가 도는 중이면(`sync_on` 끼리는 원자 깃발, 「지금 동기화」 등은 host 의 `running`) 서버에 묻지 않고 `null` 이다 — 겹쳐 돌지 않는다. 「지금 동기화」(`sync_now`)는 판정 없이 돈다(돌던 것이 있으면 host 잠금에서 기다린다).
+- **연결 흐름의 기다림(`firstPending`):** 데스크톱 `sync_first_pending` 과 같다. 연결(`sync_connect`, 복구 초대, 키가 아예 없던 기기의 `sync_recover_key`)이 켜고, `sync_first`·`sync_now`·`sync_disconnect`·`sync_leave_flow` 가 끈다. 설정 DB 에 두지 않으므로 프로세스가 죽으면 잊는다 — 그 뒤의 첫 주기가 합치기로 돈다(데스크톱 앱을 다시 켤 때와 같다).
+
+| 거절 | 갈래 |
+| --- | --- |
+| 연결 전 | `Sync { not_connected }`(서버에 아무것도 보내지 않는다) |
+| 입력 꼴 | `Sync { bad_invite \| bad_link_code \| bad_recovery_link \| insecure_http \| bad_server_url }` |
+| 서버 | `Sync { unreachable \| unauthorized \| invalid_code \| protocol \| server \| stale_key \| key_conflict \| no_recovery_key \| recovery_stale }` |
+| 키·복구 | `Sync { wrong_passphrase \| recovery \| missing_secret \| secret \| rotation_in_progress }`, 그 밖 `already_connected`·`store`·`history_unavailable` |
 
 ## `SensitiveText`
 
@@ -303,7 +339,7 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 
 `check-ffi-sensitive.sh` 가 **막는 것**:
 
-- 레코드·열거 갈래(Kotlin `data class`)와 오류 갈래(`class X(...) : …Exception()`)의 필드 가운데 **글자를 담는 타입**이고 이름의 낱말이 내용을 뜻하는 목록 낱말 — `text`·`transcript`·`prompt`·`selection`·`raw`·`final`(D-72)·`original`(미리보기 조각의 원문, D-75 작업 C), 그리고 비밀을 뜻하는 `token`·`secret`·`uri`·`password`·`credential`(D-74 작업 F, 릴레이 토큰과 연결 URI) — **로 시작하는** 것. `key` 는 넣지 않는다 — `keyPath`·`keyProblemProviders` 가 내용이 아닌 `String` 이라 늘 걸린다(API 키 값은 레코드에 싣지 않고 함수 인자로만 받는다). 둘 다 Kotlin 이 필드를 그대로 찍는 자리다(`toString()`, 예외 `message`). 둘 다 Kotlin 이 필드를 그대로 찍는 자리다(`toString()`, 예외 `message`).
+- 레코드·열거 갈래(Kotlin `data class`)와 오류 갈래(`class X(...) : …Exception()`)의 필드 가운데 **글자를 담는 타입**이고 이름의 낱말이 내용을 뜻하는 목록 낱말 — `text`·`transcript`·`prompt`·`selection`·`raw`·`final`(D-72)·`original`(미리보기 조각의 원문, D-75 작업 C), 그리고 비밀을 뜻하는 `token`·`secret`·`uri`·`password`·`credential`(D-74 작업 F, 릴레이 토큰과 연결 URI)·`passphrase`·`link`·`invite`(D-75 작업 E, 동기화 키가 든 연결 코드·초대 링크와 복구 암호문구) — **로 시작하는** 것. `key` 는 넣지 않는다 — `keyPath`·`keyProblemProviders` 가 내용이 아닌 `String` 이라 늘 걸린다(API 키 값은 레코드에 싣지 않고 함수 인자로만 받는다). 둘 다 Kotlin 이 필드를 그대로 찍는 자리다(`toString()`, 예외 `message`).
     - 글자를 담는 타입: 타입 어디든 `kotlin.String`·`kotlin.ByteArray` 를 품는 것 — nullable, 중첩 `List`(`List<List<String>>`), `Map` 의 키·값, 그리고 그것을 가리키는 UniFFI 사용자 타입(`typealias Transcript = kotlin.String`, 같은 파일에서 찾는다). `textLen: UInt` 처럼 품지 않는 필드는 보지 않는다.
     - 이름은 camelCase 낱말로 나눠 본다: `finalText` → `final`·`text`, `rawPrompt` → `raw`·`prompt`. 낱말이 목록 낱말로 **시작하면** 걸리므로 복수형(`selections`)·파생형(`transcription`, `prompted`, `texture` 같은 우연한 겹침도)이 걸린다. 겹침으로 걸리면 이름을 바꾼다.
 - `SensitiveText` 클래스가 `toString`·`equals`·`hashCode` 를 덮어쓰는 것. Rust 의 `Display`·`Debug`·`Eq`·`Hash` 를 UniFFI 로 내보내면 생긴다. `toString` 은 내용을 찍고, `equals`·`hashCode` 는 찍지는 않지만 내용 비교·해시를 Kotlin 에 연다(예: 같은 글인지 맞혀 보기, 해시를 로그에 남기기).
@@ -312,12 +348,12 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 
 - 목록 낱말로 시작하지 않는 이름의 내용 필드(`body`, `content`, `note`, `value`, `selectedText` 의 `selected` 등). 그래서 내용을 담을 수 있는 `SettingValue.Text` 로 내용 칸(`llm.instructions`)을 받지 않도록 ffi 가 거절한다.
 - 이름은 무해한데 **타입이 내용인** 필드(내용을 담은 레코드를 `entry` 같은 이름으로 싣는 것), 그리고 다른 파일에 정의된 사용자 타입. 레코드 타입 자체가 무엇을 뜻하는지는 리뷰가 본다.
-- 함수 인자·반환값의 `String`(Kotlin 이 그 값을 로그에 넣는지는 앱 코드 몫).
+- 함수 인자·반환값의 `String`(Kotlin 이 그 값을 로그에 넣는지는 앱 코드 몫). 동기화 비밀의 입구(`sync_connect`·`sync_connect_recovery`·`sync_set_recovery`·`sync_rotate_key`·`sync_recover_key`)가 모두 함수 인자라 새 낱말 `passphrase`·`link`·`invite` 가 실제로 지키는 것은 레코드 필드(`SyncLinkCodeView.linkCode`)뿐이다 — 그 인자를 `String` 으로 바꿔도 이 검사는 걸리지 않는다(D-75 작업 E 리뷰). 지금 그 인자는 `SensitiveText` 이고, 리뷰가 본다.
 - Kotlin 앱 코드가 `expose()` 한 값을 로그·예외에 넣는 것(D-75 리뷰).
 - 일반 `class`(오류 갈래가 아닌 것)의 필드 — UniFFI 가 내는 공개 일반 클래스는 객체 핸들뿐이라 필드가 없다.
 - 검사는 생성 Kotlin 의 꼴(`data class X (` 다음 줄마다 ``var `이름`: 타입``)에 기댄다. uniffi 판을 올려 꼴이 바뀌면 아래 실증으로 다시 본다.
 
-검사를 고치거나 uniffi 판을 올린 뒤에는 생성물 사본에 걸려야 할 필드(`transcription: String`, `texts: List<List<String>>`, `rawText: ByteArray`, `finalText: Transcript`, `relayToken: String?`, `connectUri: String`, `secretValue: List<String>`)와 `SensitiveText` 의 `equals` 를 넣어 실패하는지 본다(판단 기록의 구분력 표).
+검사를 고치거나 uniffi 판을 올린 뒤에는 생성물 사본에 걸려야 할 필드(`transcription: String`, `texts: List<List<String>>`, `rawText: ByteArray`, `finalText: Transcript`, `relayToken: String?`, `connectUri: String`, `secretValue: List<String>`, `linkCode: String`, `recoveryPassphrase: String?`, `inviteUrl: List<String>`)와 `SensitiveText` 의 `equals` 를 넣어 실패하는지 본다(판단 기록의 구분력 표).
 
 목록을 고치려면 스크립트의 `WORDS` 와 이 절을 함께 고친다. 내용 낱말과 겹치는 이름을 내용이 아닌 `String` 필드에 쓰고 싶으면 예외 목록을 두지 않고 이름을 바꾼다.
 
@@ -328,6 +364,7 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 - 릴레이(`relay_tests.rs`, 세션 쪽은 `session_tests.rs`): 루프백 임의 포트(`127.0.0.1:0`)에 띄운 실제 `talkloft-relay`(임시 데이터 폴더, 업스트림은 wiremock)와 아무도 듣지 않는 루프백 주소를 쓴다. 연결이 토큰을 보안 저장소에만·설정에는 참조만 둠, 다시 연결이 다른 칸을 지킴, 틀린 URI·ID·공개 `http` 주소가 아무것도 쓰지 않음(보안 저장소의 `set` 도 부르지 않음), 끊기의 순서, 연결 확인 결과와 실패 코드(`unknown_relay`·`Auth`·`connect`·`unauthorized`), 전송 표시(통합 처리일 때만, 업스트림·클라우드 회사, 프로필의 `steps`), 통합 처리 받아쓰기가 릴레이를 거쳐 끝까지 감(연결 URI → 통합 처리 켜기 → 녹음 → 릴레이 결과 입력·기록, 기록의 `prompt_version_id` = 릴레이 판, `WARMING` 이 켜졌다 꺼짐, `CLEANING` 없음), 릴레이만 있는 기기의 시작과 닿지 않을 때의 `FAILED`·`relayOutcome`, 닿지 않을 때 원격 단계별 폴백을 본다.
 - **결정적 단계 동등**(D-72 「결과가 같은지 보는 방법」 첫 줄, `manifest_items_give_the_same_deterministic_result_through_ffi_and_core`): `eval/manifest.yaml` 의 `verbatim`·`expected` 가 있는 모든 발화를 그 프로필로, ffi 겉면(가짜 서버가 `verbatim` 을 전사로, `expected` 를 정리 결과로 줌)과 core 직접 호출(같은 구성, 프로세스 안 가짜 제공자)로 돌려 사전 치환 글·프롬프트 버전(내용 주소)·정리 제공자·건너뛴 까닭·출력 검사 기록·최종 글이 모두 같은지 본다.
 - **조각 경계 동등:** 같은 16 kHz PCM 을 `feed` 로 넣은 경계(기록의 `chunks_json`)가 `ChunkSegmenter` 에 바로 넣은 경계와 같다. CI 는 Earshot·합성 신호로 돈다. Silero·실제 말소리(공개 음성 파일, 평가 오디오 아님)는 `TALKLOFT_SILERO_MODEL`·`TALKLOFT_SPEECH_WAV` 가 있을 때만 돈다(`ignored`, 만드는 법은 시험 주석). Android(arm64)와 macOS 의 경계 비교는 작업 F 다.
+- 동기화(`sync_tests.rs`): 부르는 때의 판정 표(`should_run`), 연결 전에는 어느 때도 서버에 묻지 않고 `not_connected`, 틀린 입력이 그 글자를 오류에 싣지 않고 아무것도 쓰지 않음, 그리고 **루프백 임의 포트(`127.0.0.1:0`)에 띄운 실제 `talkloft-sync-server`**(임시 데이터 폴더, 시험이 끝나면 멈춤)와 ffi 겉면만으로 두 기기를 끝까지 돌림: 초대 → 흐름 기다림 동안 트리거가 묻지 않음 → 복구 암호문구(짧으면 `recovery`) → 첫 동기화 → 바뀐 5초 뒤(올릴 것이 있을 때만)·IME 1분 간격·겹친 두 트리거 중 하나만 → 연결 코드(`SensitiveText`, `Debug` 에 없음) → 둘째 기기의 미리보기·합치기로 용어가 옴 → 같은 코드 두 번은 `invalid_code` → 기록 몫은 처음에 꺼짐 → 받은 프로필이 열린 코어의 실행 중 구성(앱 매칭)에 바로 들어감(첫 동기화와 평소 동기화, `poll_settings`) → 기기 목록·해제 → 해제된 기기의 `unauthorized`·할 일 → 연결 끊기(키·토큰 지움, 로컬 값은 남음) → 복구 초대와 틀린·맞는 암호문구 → 바꾸기. 그리고 같은 길을 자식 프로세스에서 전역 로그 출구(`install_log_sink(Trace)`, `talkloft_core::test_support::run_log_child`)로 돌려 비밀 10개(초대 코드, 복구 초대 코드, 연결 코드와 그 안의 연결 토큰·동기화 키, 보안 저장소의 동기화 키, 두 기기의 기기 토큰, 맞는·틀린 복구 암호문구)가 어느 줄에도 없음을 본다(`sync_secrets_stay_out_of_the_log`, 캡처가 돌았는지 「줄이 있다」 단언을 먼저 둔다).
 - Kotlin/JVM(D-72 사용자 결정 5): `apps/android` 의 `:core-bridge` 단위 시험 `RealFfiTest` 가 생성 바인딩과 JNA 로 호스트용 `libtalkloft_ffi.dylib`/`.so` 를 불러 한국어·이모지·결합 문자·긴 글의 왕복, 빈 글, 오류 갈래(`Config`·`Storage`·`Auth`), 코루틴 취소, 콜백(`SecretStore`·`LogSink`)이 던진 Kotlin 예외, 닫은 객체, `SensitiveText`, 파사드 시나리오 표를 본다(목록은 android.md 「시험」). CI 는 `ffi-bindings` 잡이 바인딩을 다시 만든 그 라이브러리로 돈다: `./gradlew :core-bridge:testDebugUnitTest -Ptalkloft.hostFfiDir=target/debug`. 바인딩과 라이브러리의 체크섬이 어긋나도 여기서 실패한다.
 - `RealFfiTest` 에 세션 겉면(진행 중 HTTP 를 끊는 취소, `SessionListener` 콜백 예외)을 더하는 것은 남았다(작업 C 판단 기록 「남은 것」).
 
@@ -335,7 +372,7 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 
 | 작업 | 더하는 것 |
 | --- | --- |
-| D | 동기화 겉면, `Sync` 갈래 |
+| D | 동기화 겉면과 `Sync` 갈래는 D-75 작업 E 가 더했다(「동기화」). 남은 것: 메모리 서버(D-71 작업 A 의 전송 trait)로 도는 시험은 두지 않고 실제 서버 시험으로 대신했다 |
 | C 후속 | `RealFfiTest` 에 세션 겉면 — 이제 `SettingValue.Map` 으로 원격 STT 제공자를 만들 수 있다(D-75 작업 D). APK 의 ONNX Runtime 고지는 D-75 작업 D 가 넣었다 |
 | D-75 C | 미리보기 띠(`insertMode` 가 `PREVIEW`·`PREVIEW_ON_CHANGE` 일 때, `preview_on_change` 판정과 기록의 `output_mode`), 선택 텍스트를 선택 끝 뒤에 넣기 |
-| D-75 | 릴레이 화면·`relayOutcome` 문구는 작업 D 가 넣었다(android.md 「화면」). 남은 것: 기록 동기화 화면·동기화 겉면(작업 E) |
+| D-75 | 릴레이 화면·`relayOutcome` 문구는 작업 D 가 넣었다(android.md 「화면」). 동기화 화면·겉면은 작업 E 가 넣었다(android.md 「동기화」) |

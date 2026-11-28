@@ -1,6 +1,6 @@
 # 받아쓰기 언어 팩 (D-76)
 
-- 상태: 확정 (2026-11-26). 작업 A 구현(팩 형식 `format: 1`·스키마·로더·검증·한도, 한국어 팩 `packs/ko`, core 의 언어 자리·방식 이름, [판단 기록](../../superpowers/reports/2026-11-26-language-packs-a.md)). 작업 B 구현(설정 `language`·프로필 `language`·`stt.language` 생략 = 팩 따름, 합친 사전, 설정 DB 3판, 트레이스의 팩 판, CLI `talkloft packs`·`prompt show --pack`, [판단 기록](../../superpowers/reports/2026-11-26-language-packs-b.md)). 가져온 팩·화면(작업 C), 영어 팩(작업 D), 기여 안내·CI(작업 E)는 아직이다.
+- 상태: 확정 (2026-11-26). 작업 A 구현(팩 형식 `format: 1`·스키마·로더·검증·한도, 한국어 팩 `packs/ko`, core 의 언어 자리·방식 이름, [판단 기록](../../superpowers/reports/2026-11-26-language-packs-a.md)). 작업 B 구현(설정 `language`·프로필 `language`·`stt.language` 생략 = 팩 따름, 합친 사전, 설정 DB 3판, 트레이스의 팩 판, CLI `talkloft packs`·`prompt show --pack`, [판단 기록](../../superpowers/reports/2026-11-26-language-packs-b.md)). 작업 C 구현(가져온 팩의 설정 DB 쓰기·변경 기록·미리보기, `talkloft packs import·remove`, 설정 창의 받아쓰기 언어 묶음과 사전 화면 「팩에서」 묶음, 판 알림, [판단 기록](../../superpowers/reports/2026-11-28-language-packs-c.md)). 영어 팩(작업 D), 기여 안내·CI(작업 E)는 아직이다.
 - 관련 결정: [D-76](../../adr/d-76-language-packs.md)(이 문서의 결정), [D-12 정리 프롬프트](../../adr/d-12-cleanup-prompt.md), [D-17 플레이그라운드](../../adr/d-17-playground.md), [D-27 설정 저장](../../adr/d-27-settings-store.md), [정리 프롬프트](cleanup-prompt.md), [설정](config.md), [플레이그라운드](playground.md) 「프롬프트 구조: 사용자별 층」
 
 언어 팩은 「이 언어로 말한 것을 어떻게 받아쓰고 정리하는가」의 묶음이다. 화면 언어(D-70 `ui.language`)와 서로 값을 읽지 않고, 플레이그라운드의 프롬프트 팩(한 사람의 사용자 층)과도 다르다. 언어 팩은 앱 내장 기본 층 쪽의 읽기 전용 층이다. 무엇을 왜 담는지, 고르기·합치기·동기화·평가·기여는 D-76 이 정하고, 이 문서는 그 아래의 모양(파일 꼴, 검증, 언어 층을 겹치는 순서, 코드의 자리)을 정한다.
@@ -171,7 +171,7 @@ flowchart LR
 
 **확인할 것(작업 C·F).** 판 올림 `hide` 가 사람의 뜻 없이 지는 길이 둘 남는다. 둘 다 코드로 재현하지 않았다.
 
-- 새 3판 기기가 다른 기기의 `hide` 를 받기 전에 사람이 거기서 언어를 고르면, 그 기기의 `language` 행(`hide` 없음)이 나중 시각이라 이겨 다른 기기에서도 지운 항목이 되살아난다. 작업 C 의 언어 화면은 받은 `language` 문서 위에서 고친 키만 바꾸고, 동기화를 켜기 전 첫 고르기가 이 문제를 낳는지 본다.
+- 새 3판 기기가 다른 기기의 `hide` 를 받기 전에 사람이 거기서 언어를 고르면, 그 기기의 `language` 행(`hide` 없음)이 나중 시각이라 이겨 다른 기기에서도 지운 항목이 되살아난다. 작업 C 의 언어 화면은 언어 문서의 고친 키만 바꾼다(`Change::SetLanguageKey`·`HidePackItem`, 쓰기 잠금 안에서 다시 읽은 문서에 얹음) — 이미 받은 `hide` 는 그대로다. 그래도 **받기 전** 첫 고르기는 막지 않는다: 행 단위 마지막 수정 우선이라 화면이 키만 바꿔도 행째 이긴다. 대신 보이게 한다 — 되살아난 항목은 사전 화면 「팩에서」 묶음에 「쓰는 중」으로 보이고 그 자리에서 끈다(아래 「설정 창」). 첫 동기화 미리보기가 이 경우를 따로 알릴지는 작업 F 다.
 - 첫 동기화 「바꾸기」로 3판 기기를 연결할 때 서버에 `language` 행이 없으면(다른 기기가 아직 2판) 이 기기의 `hide` 가 지워진다. 미리보기의 「이 기기에서 지워짐」 수에는 잡힌다. 작업 F 의 연결 화면 문구에서 다룬다.
 
 **판이 다른 기기 사이의 동기화.** 동기화 봉투의 `schema` 는 행마다가 아니라 쓴 앱의 설정 DB 판이다. 그래서 3판 기기가 올린 **모든 행**(`language` 만이 아니라 용어·치환·프로필·프롬프트까지)을 2판 기기는 `newer_schema` 로 몫째 보류한다. 한쪽만 앱을 올리면 그동안 다른 쪽은 아무 몫도 받지 않고 앱을 올리라는 알림을 본다([동기화](sync.md) 「보류」). D-71 설계 그대로의 동작이고, 2판 앱이 모르는 `language` 행을 잘못 읽지 않게 하는 대가다.
@@ -230,24 +230,84 @@ flowchart TB
 | `talkloft-config` | `ConfigSet::language_choice`·`resolve_language`·`stt_language`, `packs::merge_dictionary`, `ResolvedLanguage`, `PackSource` | 고르기와 합친 사전(위 「설정과 합친 사전」) |
 | `talkloft-core` | `Cleaner::for_set`, `Replacer::for_language`, `run_pack_tests`, `LanguagePackRef` | 설정에서 조립하기, 팩 치환 시험, 트레이스의 팩 판 |
 | `talkloft-host` | `Assembly::language`·`replacer(profile)`·`cleaner`·`stt_settings` | 고르기마다 미리 만든 구성 |
+| `talkloft-config` | `packs::find`·`available`, `ConfigSet::language_packs`, `Settings::language_packs`, `Part::LanguagePacks`, `Change::PutLanguagePack`·`RemoveLanguagePack`·`SetLanguageKey`·`RemoveLanguageKey`·`HidePackItem`·`UnhidePackItem` | 가져온 팩과 언어 문서 고치기(아래 「가져온 팩」) |
+| `talkloft-config` | `packs::import`(`preview_file`·`preview`·`layer_text`·`parse_stored`·`stored_body`), `packs::view`(`pack_group`·`missing_hides`·`pack_item`) | 가져오기 미리보기, 설정 DB 본문, 사전 화면 「팩에서」 묶음의 값 |
+| `talkloft-store` | `SettingsSnapshot::language_packs`, `SettingsWrite::put_language_pack`·`delete_language_pack` | `language_pack` 표 |
+| `talkloft-host` | `settings::rows`(행 ↔ 값), `settings::pack_notice`(상태 파일 `language_packs.json`, `observe`·`changed`·`dismiss`) | 쓰기 경로와 판 알림 |
 | `apps/cli` | `talkloft packs …`, `prompt show --pack` | 아래 「CLI」 |
+| `apps/desktop` | `settings_screen::language`, UI `DictationLanguage.tsx`·`PackDictionary.tsx`·`languageLogic.ts` | 아래 「설정 창」 |
 
 내장 팩의 `tests.replacements` 는 core 시험 `bundled_pack_replacement_tests_pass` 가 `run_pack_tests` 로 돌린다(`talkloft packs test` 와 같은 함수).
 
 ## CLI
 
-모두 읽기만 한다(설정 DB 에 쓰지 않고, 팩 파일을 가져오지 않고, 네트워크를 쓰지 않는다). 팩 자리에는 내장 팩 `id`(`ko`)나 `pack.yaml`·팩 디렉터리(그 안의 `pack.yaml`)를 준다. 모두 `--json` 을 받는다.
+네트워크를 쓰지 않는다. `import`·`remove` 만 설정 DB 에 쓰고(`--yes` 일 때만, 앱과 같은 쓰기 경로), 나머지는 읽기만 한다. 팩 자리에는 내장 팩 `id`(`ko`)나 `pack.yaml`·팩 디렉터리(그 안의 `pack.yaml`)를 준다. 모두 `--json` 을 받고, 설정 DB 를 보는 셋(`list`·`import`·`remove`)은 `--data-dir` 을 받는다.
 
 | 명령 | 하는 일 | 실패 |
 | --- | --- | --- |
-| `talkloft packs list` | 앱 내장 팩: `id`·`revision`·`status`·이름 셋·혼용 칸·라이선스·STT 언어 | - |
+| `talkloft packs list` | 이 기기의 팩(내장 팩과 가져온 팩, 같은 `id` 는 가져온 팩): `id`·`revision`·`status`·이름 셋·혼용 칸·라이선스·STT 언어·출처(가져온 팩이 내장 팩을 가리면 그 말, 내장 쪽이 더 새 판이면 그 판). 설정 DB 가 없거나 읽지 못하면 내장 팩만 보이고 까닭을 적는다 | - |
+| `talkloft packs import <팩> [--yes]` | 앱과 같은 로더로 읽고 미리보기를 보인다: 메타데이터·라이선스·갈아 끼우는 것(같은 `id` 의 가져온 팩이나 내장 팩)·팩 전체 항목 수·**언어 층 전문**(바탕 칸과 혼용 칸마다 언어 자리 줄·스타일 뒤 줄·예시). `--yes` 면 쓴다(변경 기록 출처 `import`, 몫 `language_packs`). 같은 본문이 이미 있으면 쓰지 않는다. 가져와도 주 언어로 고르기 전에는 받아쓰기에 쓰이지 않는다 | 팩을 읽을 수 없음, 설정 DB 를 읽지 못함, 쓰기 경로의 검증 실패(예: 같은 `id` 의 내장 팩 대신 쓰는데 지금 고른 혼용 언어 칸이 새 팩에 없음) |
+| `talkloft packs remove <id> [--yes]` | 가져온 팩을 지운다(변경 기록 출처 `import`, `talkloft settings undo` 로 되돌린다). 같은 `id` 의 내장 팩이 있으면 그 뒤로 그것을 쓴다 | 가져온 팩이 아님(내장 팩은 지울 수 없다), 그 팩을 주 언어로 고른 설정이 남음 |
 | `talkloft packs show <팩> [--mixed <코드,…>]` | 메타데이터, 팩 전체 항목 수, 고른 혼용 칸으로 겹친 언어 층(언어 자리 줄·스타일 뒤 줄·예시 수·사전) | 팩에 없는 혼용 언어 |
 | `talkloft packs check <팩…> [--license <SPDX>]` | 앱과 같은 로더(`parse_pack`)로 읽는다: 모르는 키·타입·한도·팩 안 중복 키·정규식·판 규칙. `--license` 를 주면 팩의 `license` 가 그 값이어야 한다(저장소 팩은 `MIT`, CI 단계 작업 E 가 쓴다) | 오류가 하나라도 있으면 |
 | `talkloft packs test <팩…>` | `tests.replacements` 를 core 치환기로 돌린다(그 시험의 혼용 칸으로 겹친 팩 사전만, 사용자 사전 없음, 팩의 붙는 꼴 방식). 다른 줄은 자리·입력·기대·결과를 보인다 | 하나라도 다르면 |
 | `talkloft packs schema [--output <파일>]` | `packs::schema_text()`(= `packs/pack.schema.json` 의 글) | - |
 | `talkloft prompt show --pack <팩> [--mixed <코드,…>] [--profile id] [--layers]` | 그 팩을 이 조립에만 주 언어 팩으로 쓴 정리 프롬프트. 사용자 층과 사용자 사전은 설정 DB 의 것이 그대로 얹힌다. `--mixed` 를 생략하면 설정(그 프로필)의 혼용 언어 중 그 팩에 있는 것, `--mixed ""` 는 혼용 없음 | 설정 DB 가 없음, 팩을 읽을 수 없음 |
 
-`--pack` 으로 쓴 팩의 출처는 `file` 이다(`PackSource::File`, `--layers` 의 언어 층 줄에 「파일, 가져오지 않음」). 팩 파일 가져오기(`packs import`·`remove`)는 작업 C 다.
+`--pack` 으로 쓴 팩의 출처는 `file` 이다(`PackSource::File`, `--layers` 의 언어 층 줄에 「파일, 가져오지 않음」). `prompt show --pack <id>` 의 `id` 는 내장 팩만 찾는다 — 가져온 팩은 설정 DB 에서 주 언어로 고르면 `--pack` 없이 보인다.
+
+## 가져온 팩
+
+D-76 「어디서 받는가」의 파일 가져오기다. 작업 C 가 구현했다.
+
+```mermaid
+flowchart LR
+    F["pack.yaml"] -- "parse_pack" --> P["미리보기<br/>메타데이터 · 항목 수 · 언어 층 전문"]
+    P -- "--yes" --> W["쓰기 경로<br/>Change::PutLanguagePack<br/>변경 기록 import"]
+    W --> T["설정 DB language_pack<br/>(body = 팩 값의 JSON)"]
+    T -- "parse_stored (같은 로더)" --> S["Settings::language_packs<br/>→ ConfigSet::language_packs"]
+    S --> R["packs::find: 가져온 팩 > 내장 팩"]
+```
+
+- **자리:** 설정 DB `language_pack`(3판, [저장소](storage.md) 「설정 DB」). `body` 는 검증한 팩 값의 JSON(`packs::import::stored_body`)이고, 읽을 때 가져올 때와 같은 로더(`parse_pack`, JSON 은 YAML 이다)를 다시 지난다(`parse_stored`). 그래서 이 앱보다 새 `format` 이나 모르는 키가 든 본문은 「읽지 못함」(내용 오류, 자리 `language_pack/<id>`, 값은 싣지 않음)이다. 행의 `id` 와 본문의 `id` 가 다르면 오류다.
+- **값:** `Settings::language_packs`(`id` 순)는 몫 `Part::LanguagePacks`(이름 `language_packs`)다. YAML 몫 파일이 아니라 `Part::ALL` 에 없다 — 가져오기·내보내기(`talkloft settings`)와 동기화가 보지 않는다. 변경 기록과 되돌리기만 이 몫 이름을 쓴다. 쓰기 경로의 검증(`to_config_set`)은 저장할 팩 값도 같은 로더로 다시 본다 — 손으로 만든 틀린 팩 값이 저장돼 다음 열기가 「읽지 못함」이 되는 길을 막는다.
+- **고르기:** `packs::find(가져온 팩, id)` 가 가져온 팩을 같은 `id` 의 내장 팩보다 앞세운다(D-76 「이 기기에서 내장 팩 대신 쓴다」). 검증(주 언어 팩이 이 기기에 있는가, 혼용 칸이 그 팩에 있는가)·`resolve_language`·「팩에서」 묶음이 모두 이 함수를 쓴다. 그렇게 고른 언어 층의 `source` 는 `imported` 라 트레이스·프롬프트 버전 층에 남는다.
+- **`id` 검증:** 가져오는 팩의 `id` 는 `parse_pack` 의 BCP 47 꼴 검사를 지난다. 내장 팩과 같은 `id` 는 막지 않는다(그 팩 대신 쓴다). 그때 지금 고른 혼용 언어가 새 팩에 없으면 쓰기 경로의 검증이 가져오기를 거부한다(먼저 혼용 언어를 바꾼다).
+- **바꿀 것:** `PutLanguagePack`(같은 `id` 면 그 자리, 없으면 `id` 순 자리), `RemoveLanguagePack`(가져온 팩이 아니면 `EditError::NoLanguagePack`). 둘 다 변경 기록을 남기는 길(`Edit::Import`)로 쓴다 — 지우면 본문이 사라지므로 설정 창의 「가져온 팩 지우기」도 기록한다. 그 팩을 주 언어로 고른 설정이 남아 있으면 지우기는 검증에서 거부된다.
+- **동기화:** `language_pack` 은 동기화하지 않는다(D-76 「사용자 결정」). 다른 기기에서 받은 선택이 이 기기에 없는 팩을 가리키면 사전 몫째 보류하고, 이 기기에서 같은 팩을 가져오면 다음 동기화가 얹는다(host 시험 `importing_the_missing_pack_here_lets_the_next_sync_apply_the_held_choice`).
+
+## 설정 창
+
+화면 문구는 D-70 화면 문구 사전(`i18n/ko`·`i18n/en`)에 한·영 둘 다 있다. 팩 이름은 팩의 `name.ko`·`name.en` 을 화면 언어로 고른다(화면 언어가 팩에 닿는 곳은 이것 하나).
+
+**기본 설정 → 입력 → 「언어」 묶음.**
+
+| 칸 | 저장 | 비고 |
+| --- | --- | --- |
+| 받아쓰기 언어 | 언어 문서 `primary`(`ko` 면 키를 지움) | 이 기기의 팩(`id` 순, `이름 · rev N`, 실험·가져온 팩 표시). 새 팩에 없는 섞어 쓰는 언어는 같은 쓰기에서 뺀다(`mixed` 를 `[en]` 이면 키를 지우고 아니면 쓴다). 「기본값으로」는 `primary`·`mixed` 를 지운다. 가져온 팩이면 「가져온 팩」 안내, 내장 팩을 가리는지, 앱에 더 새 판(rev N)이 있는지와 「가져온 팩 지우기」 |
+| 섞어 쓰는 언어 | 언어 문서 `mixed`(고른 순서, `[en]` 이면 키를 지움) | 주 언어 팩의 혼용 칸마다 스위치. 2개(`MAX_MIXED`)를 넘기면 저장하지 않고 알린다. 혼용 칸이 없는 팩은 「섞어 쓰는 언어가 없어요」 |
+| 언어 자동 감지 (STT) | 켜면 `stt.language: null`, 끄면 키를 지움(주 언어 팩 따름) | 가져오기로 넣은 코드(`stt.language: ko` 등)가 있으면 「고정돼 있어요」 안내와 되돌리기 |
+
+칸은 쓰기 경로의 화면 길(`Edit::Screen`, 기록 없음)이고, 언어 문서의 고친 키만 바꾼다. 프로필의 `language` 는 이 묶음이 고치지 않는다(가져오기로 넣는다).
+
+**판 알림(첫 열기).** 그 팩을 쓰는 첫 설정 창 열기에서 「받아쓰기 언어」 묶음 위에 「한국어 팩이 rev 1 에서 rev 2 로 바뀌었어요」, 출처가 바뀌었으면 그 줄(앱 내장 → 가져온 팩), 그 사이 판의 `changelog` 줄, 값이 달라진 팩 항목 수를 보인다. 「확인」을 누르거나 앱을 끌 때까지 이 실행 동안 보인다.
+
+- 본 판은 데이터 폴더의 상태 파일 `language_packs.json`(host `settings::pack_notice`)에 둔다. 설정이 아니라 이 기기의 상태라 설정 DB 에 쓰지 않고(D-27) 동기화하지 않는다(`onboarding.json` 과 같은 자리). 파일에는 팩 `id`·판·출처와 팩 항목의 값(공개된 팩 파일의 글)만 있다.
+- `observe` 는 쓰는 팩(사전 몫과 프로필마다의 주 언어 팩)마다 본 판과 지금 판을 견준다. 처음 보는 팩(새 설치, 이 기능 전의 기기)은 알리지 않고 적기만 한다. 판·출처·항목 값 중 하나라도 다르면 알리고, 값이 달라진 항목의 키를 `changed` 에 더한 뒤 본 판을 지금 것으로 적는다. 판이 내려가면(가져온 팩을 지워 내장 팩으로) `changelog` 줄 없이 알린다.
+- 셸은 이 실행에서 처음 부른 때 한 번 정하고(`language_pack_notices`) 그 결과를 실행 동안 쥔다. 상태 파일을 쓰지 못하면 다음 실행에 같은 알림이 한 번 더 보일 뿐이다. 읽지 못하는 상태 파일은 빈 상태로 읽는다.
+
+**사전 화면 「<팩> 팩에서」 묶음.** 「내 사전」 아래에 사전 몫이 고른 팩과 혼용 칸의 항목을 합친 사전과 같은 순서(용어, 치환 각각 혼용 칸 → 바탕 칸)로 보인다(`packs::view::pack_group`).
+
+| 상태 | 뜻 | 동작 |
+| --- | --- | --- |
+| 쓰는 중 | 합친 사전에 들어간다 | 「끄기」(`hide` 에 더함), 「내 사전으로 복사」(같은 키의 사용자 항목. 치환은 팩 값 그대로, 기본값 칸은 적지 않음) |
+| 꺼 둠 | `hide` 에 있다 | 「켜기」(`hide` 에서 뺌, 빈 목록·빈 `hide` 는 지움), 「내 사전으로 복사」 |
+| 내 사전이 덮어씀 | 같은 자연 키의 사용자 항목이 이긴다. 값이 다르면 「내 사전: → …」 | 「끄기」·「켜기」 |
+| 팩 사전 꺼 둠 | `pack_dictionary: false` | 묶음 머리의 「팩 사전 쓰기」 스위치 |
+
+- **팩 값이 바뀜:** 「내 사전이 덮어씀」 항목 중 판 알림의 `changed` 에 있는 것. 「그대로 두기」(상태 파일에서 치움, 설정 DB 에 쓰지 않음)와 「내 항목 지우기」(사용자 항목을 지워 팩 값을 씀)를 둔다. 덮어쓰지 않은 항목은 팩의 새 값을 이미 쓰므로 표시하지 않는다.
+- **팩에 없음:** `hide` 의 키 중 이 기기의 어느 팩(내장·가져온 팩, 모든 칸)에도 없는 것. 쓰이지 않는다는 안내와 줄 지우기(`UnhidePackItem`). 앱은 이 줄을 스스로 지우지 않는다(D-76).
+- 새 설치는 사용자 사전이 비어 「내 사전」이 빈 채로 보이지만, 「팩에서」 묶음이 적용되는 팩 항목을 보인다(작업 B 판단 7 의 「사전 화면이 비어 보임」). 2판 기기에서 지운 처음 항목이 3판 기기에서 되살아난 것(위 「기존 사용자와 새 사용자」의 대가)도 여기서 「끄기」로 끈다.
 
 ## 트레이스
 

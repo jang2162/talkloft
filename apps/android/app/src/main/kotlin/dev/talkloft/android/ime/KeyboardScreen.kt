@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.talkloft.android.R
+import dev.talkloft.android.bridge.PreviewSegment
 import dev.talkloft.ffi.ProfileChoiceSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch

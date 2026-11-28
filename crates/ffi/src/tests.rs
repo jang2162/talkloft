@@ -12,7 +12,7 @@ use crate::*;
 const CANARY: &str = "sk-ant-CANARY-ffi-7d21";
 
 #[derive(Default)]
-struct FakeSecrets {
+pub(crate) struct FakeSecrets {
     entries: Mutex<HashMap<String, String>>,
     fail: bool,
 }
@@ -59,11 +59,11 @@ impl HostInfo for FakeHost {
     }
 }
 
-struct Opened {
+pub(crate) struct Opened {
     _dir: tempfile::TempDir,
     data_dir: String,
     secrets: Arc<FakeSecrets>,
-    core: Arc<TalkloftCore>,
+    pub(crate) core: Arc<TalkloftCore>,
 }
 
 async fn open_with(secrets: FakeSecrets) -> Opened {
@@ -85,7 +85,7 @@ async fn open_with(secrets: FakeSecrets) -> Opened {
     }
 }
 
-async fn open() -> Opened {
+pub(crate) async fn open() -> Opened {
     open_with(FakeSecrets::default()).await
 }
 

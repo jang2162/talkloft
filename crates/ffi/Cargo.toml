@@ -25,6 +25,8 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 
 [dependencies]
+# 조각 나누기·리샘플링·VAD 만(D-72). 녹음(cpal)은 Kotlin 이 하므로 `capture` 를 끈다.
+talkloft-audio = { workspace = true, default-features = false }
 talkloft-config.workspace = true
 talkloft-core.workspace = true
 talkloft-host.workspace = true
@@ -37,7 +39,7 @@ thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 # TalkloftCore 하나에 런타임 하나(D-72). 설정 DB 읽기·쓰기는 그 안의 spawn_blocking 에서 돈다.
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 
 # Android 에서만: TLS 플랫폼 검증기 초기화(src/android.rs). 공개 겉면(UniFFI)에는 JNI 타입을 싣지 않는다.
 [target.'cfg(target_os = "android")'.dependencies]
@@ -45,5 +47,8 @@ rustls-platform-verifier.workspace = true
 jni.workspace = true
 
 [dev-dependencies]
+# 결정적 단계 동등 시험이 매니페스트(eval/manifest.yaml)를 읽는다. 시험에만 쓴다(금지 의존 검사는 normal·build 만 본다).
+talkloft-eval.workspace = true
 tempfile.workspace = true
+wiremock.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

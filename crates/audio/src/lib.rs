@@ -2,6 +2,7 @@
 //!
 //! - `AudioCapture`: 마이크를 열고 녹음 하나를 [`SpeechChunk`] 스트림으로 내보낸다(`capture` 기능).
 //! - [`ChunkSegmenter`]: 16 kHz PCM 을 VAD 조각으로 나눈다. 마이크 없이 PCM 을 넣어도 된다.
+//! - [`StreamResampler`]: 다른 샘플레이트의 PCM 을 16 kHz 로 바꾼다(Android 의 `feed`, D-72).
 //! - `list_input_devices`: 설정 `audio.input_device` 에 쓸 장치 이름(`capture` 기능).
 //!
 //! cpal 에 닿는 것(녹음·장치 목록)은 `capture` 기능(기본 켜짐) 뒤에 있다. 끄면 조각 나누기·리샘플링·VAD 만
@@ -19,6 +20,7 @@ mod error;
 #[allow(dead_code)]
 #[cfg_attr(not(feature = "capture"), allow(unused_imports))]
 mod handy;
+mod resample;
 pub mod segment;
 mod source;
 pub mod vad;
@@ -35,6 +37,9 @@ pub use capture::{ActiveRecording, AudioCapture, ChunkStream, FinishedRecording,
 #[cfg(feature = "capture")]
 pub use device::{list_input_devices, InputDeviceInfo, DEFAULT_INPUT_DEVICE};
 pub use error::AudioError;
+pub use resample::{
+    InvalidSampleRate, StreamResampler, MAX_INPUT_SAMPLE_RATE, MIN_INPUT_SAMPLE_RATE,
+};
 pub use segment::{
     judge_chunk, judge_chunk_below, peak_rms_dbfs, ChunkBoundary, ChunkSegmenter, SpeechChunk,
     STT_SAMPLE_RATE, WEAK_CHUNK_MIN_PEAK_DBFS,

@@ -733,6 +733,15 @@ internal interface UniffiCallbackInterfaceSecretStoreMethod1 : com.sun.jna.Callb
 internal interface UniffiCallbackInterfaceSecretStoreMethod2 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`name`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfaceSessionListenerMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`state`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceSessionListenerMethod1 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`transcribed`: Int,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceSessionListenerMethod2 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`level`: Float,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 @Structure.FieldOrder("uniffiFree", "uniffiClone", "deviceName", "platformName")
 internal open class UniffiVTableCallbackInterfaceHostInfo(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -799,6 +808,31 @@ internal open class UniffiVTableCallbackInterfaceSecretStore(
     }
 
 }
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onState", "onChunkTranscribed", "onLevel")
+internal open class UniffiVTableCallbackInterfaceSessionListener(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `onState`: UniffiCallbackInterfaceSessionListenerMethod0? = null,
+    @JvmField internal var `onChunkTranscribed`: UniffiCallbackInterfaceSessionListenerMethod1? = null,
+    @JvmField internal var `onLevel`: UniffiCallbackInterfaceSessionListenerMethod2? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `onState`: UniffiCallbackInterfaceSessionListenerMethod0? = null,
+        `onChunkTranscribed`: UniffiCallbackInterfaceSessionListenerMethod1? = null,
+        `onLevel`: UniffiCallbackInterfaceSessionListenerMethod2? = null,
+    ): UniffiVTableCallbackInterfaceSessionListener(`uniffiFree`,`uniffiClone`,`onState`,`onChunkTranscribed`,`onLevel`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceSessionListener) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `onState` = other.`onState`
+        `onChunkTranscribed` = other.`onChunkTranscribed`
+        `onLevel` = other.`onLevel`
+    }
+
+}
 
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
@@ -858,6 +892,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_remove_term(
     ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_report_insert(
+    ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_set_api_key(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_set_default_profile(
@@ -866,6 +902,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_set_setting(
     ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_set_vad_model(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_start_dictation(
+    ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_startup(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_sensitivetext_char_len(
@@ -873,6 +913,14 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_talkloft_ffi_checksum_method_sensitivetext_expose(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_sensitivetext_is_empty(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_dictationsession_cancel(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_dictationsession_feed(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_dictationsession_finish(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_dictationsession_utterance_id(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_constructor_sensitivetext_new(
     ): Int
@@ -887,6 +935,12 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_talkloft_ffi_checksum_method_secretstore_set(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_secretstore_delete(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_sessionlistener_on_state(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_sessionlistener_on_chunk_transcribed(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_sessionlistener_on_level(
     ): Int
     external fun ffi_talkloft_ffi_uniffi_contract_version(
     ): Int
@@ -908,6 +962,7 @@ internal object UniffiLib {
         uniffiCallbackInterfaceHostInfo.register(this)
         uniffiCallbackInterfaceLogSink.register(this)
         uniffiCallbackInterfaceSecretStore.register(this)
+        uniffiCallbackInterfaceSessionListener.register(this)
         
     }
 
@@ -944,6 +999,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_remove_term(`ptr`: Long,`term`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_report_insert(`ptr`: Long,`utteranceId`: RustBuffer.ByValue,`result`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_set_api_key(`ptr`: Long,`name`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_set_default_profile(`ptr`: Long,`id`: RustBuffer.ByValue,
@@ -951,6 +1008,10 @@ internal object UniffiLib {
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_set_profile_key(`ptr`: Long,`id`: RustBuffer.ByValue,`keyPath`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_set_setting(`ptr`: Long,`keyPath`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_set_vad_model(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_start_dictation(`ptr`: Long,`request`: RustBuffer.ByValue,`listener`: Long,
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_startup(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -966,11 +1027,25 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_talkloft_ffi_fn_method_sensitivetext_is_empty(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_talkloft_ffi_fn_clone_dictationsession(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_free_dictationsession(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_talkloft_ffi_fn_method_dictationsession_cancel(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_talkloft_ffi_fn_method_dictationsession_feed(`ptr`: Long,`pcm16le`: RustBuffer.ByValue,`sampleRate`: Int,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_talkloft_ffi_fn_method_dictationsession_finish(`ptr`: Long,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_dictationsession_utterance_id(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_talkloft_ffi_fn_init_callback_vtable_hostinfo(`vtable`: UniffiVTableCallbackInterfaceHostInfo,
     ): Unit
     external fun uniffi_talkloft_ffi_fn_init_callback_vtable_logsink(`vtable`: UniffiVTableCallbackInterfaceLogSink,
     ): Unit
     external fun uniffi_talkloft_ffi_fn_init_callback_vtable_secretstore(`vtable`: UniffiVTableCallbackInterfaceSecretStore,
+    ): Unit
+    external fun uniffi_talkloft_ffi_fn_init_callback_vtable_sessionlistener(`vtable`: UniffiVTableCallbackInterfaceSessionListener,
     ): Unit
     external fun uniffi_talkloft_ffi_fn_func_ffi_version(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1148,6 +1223,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_remove_term() and 0xFFFF) != 56250) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_report_insert() and 0xFFFF) != 6727) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_set_api_key() and 0xFFFF) != 41587) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1160,6 +1238,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_set_setting() and 0xFFFF) != 11342) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_set_vad_model() and 0xFFFF) != 27423) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_start_dictation() and 0xFFFF) != 47985) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_startup() and 0xFFFF) != 65278) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1170,6 +1254,18 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_sensitivetext_is_empty() and 0xFFFF) != 49532) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_dictationsession_cancel() and 0xFFFF) != 56950) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_dictationsession_feed() and 0xFFFF) != 17750) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_dictationsession_finish() and 0xFFFF) != 62616) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_dictationsession_utterance_id() and 0xFFFF) != 27386) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_constructor_sensitivetext_new() and 0xFFFF) != 36329) {
@@ -1191,6 +1287,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_secretstore_delete() and 0xFFFF) != 24223) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_sessionlistener_on_state() and 0xFFFF) != 24326) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_sessionlistener_on_chunk_transcribed() and 0xFFFF) != 27840) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_sessionlistener_on_level() and 0xFFFF) != 64998) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1447,6 +1552,29 @@ public object FfiConverterLong: FfiConverter<Long, Long> {
 /**
  * @suppress
  */
+public object FfiConverterFloat: FfiConverter<Float, Float> {
+    override fun lift(value: Float): Float {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Float {
+        return buf.getFloat()
+    }
+
+    override fun lower(value: Float): Float {
+        return value
+    }
+
+    override fun allocationSize(value: Float) = 4UL
+
+    override fun write(value: Float, buf: ByteBuffer) {
+        buf.putFloat(value)
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterDouble: FfiConverter<Double, Double> {
     override fun lift(value: Double): Double {
         return value
@@ -1544,6 +1672,392 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
         val byteBuf = toUtf8(value)
         buf.putInt(byteBuf.limit())
         buf.put(byteBuf)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
+    override fun read(buf: ByteBuffer): ByteArray {
+        val len = buf.getInt()
+        val byteArr = ByteArray(len)
+        buf.get(byteArr)
+        return byteArr
+    }
+    override fun allocationSize(value: ByteArray): ULong {
+        return 4UL + value.size.toULong()
+    }
+    override fun write(value: ByteArray, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        buf.put(value)
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * 받아쓰기 한 번. `TalkloftCore.start_dictation` 이 만든다.
+ *
+ * `feed` 는 녹음 스레드에서, `finish` 는 코루틴에서 부른다. `cancel` 은 언제든 된다: 녹음 중이면 녹음을 버리고,
+ * `finish` 가 처리 중이면 그 처리를 멈춘다(그 `finish` 는 `Cancelled` 결과를 낸다). Kotlin 코루틴 취소는 Rust 의
+ * 처리를 멈추지 않는다 — 처리는 코어의 런타임에서 끝까지 돌고 기록한다. 멈추려면 `cancel` 을 부른다.
+ */
+public interface DictationSessionInterface {
+    
+    /**
+     * 취소. 녹음 중이면 녹음을 버리고(데스크톱처럼 `cancelled` 로 기록한다, `record_history` 가 참일 때),
+     * `finish` 가 처리 중이면 진행 중인 STT·LLM 요청을 끊고 그 `finish` 가 `Cancelled` 결과를 낸다. 이미 끝난 세션에는
+     * 아무것도 하지 않는다.
+     */
+    fun `cancel`()
+    
+    /**
+     * PCM16 리틀 엔디언 모노(`AudioRecord` 의 `ENCODING_PCM_16BIT`)를 넣는다. `sample_rate` 는 첫 `feed` 의 값으로
+     * 고정되고 16 kHz 가 아니면 Rust 가 리샘플한다. 조각 나누기(VAD)를 이 호출 안에서 하므로 메인 스레드에서 부르지
+     * 않는다. `finish`·`cancel` 뒤에 온 PCM 은 버린다.
+     *
+     * 거절: 바이트 수가 홀수(`Internal { code: "pcm_odd_bytes" }`), 받을 수 없는 비율(`Internal { code:
+     * "sample_rate" }`, 8~192 kHz 밖), 세션 가운데 비율이 바뀜(`Internal { code: "sample_rate_changed" }`).
+     */
+    fun `feed`(`pcm16le`: kotlin.ByteArray, `sampleRate`: kotlin.UInt)
+    
+    /**
+     * 녹음을 끝내고 남은 조각 전사·정리·출력 검사·기록까지 한 결과. 두 번째 호출은 `Internal { code:
+     * "session_finished" }`, 녹음 중에 `cancel` 한 세션이면 `Cancelled` 다.
+     */
+    suspend fun `finish`(): DictationOutcome
+    
+    fun `utteranceId`(): kotlin.String
+    
+    companion object
+}
+
+/**
+ * 받아쓰기 한 번. `TalkloftCore.start_dictation` 이 만든다.
+ *
+ * `feed` 는 녹음 스레드에서, `finish` 는 코루틴에서 부른다. `cancel` 은 언제든 된다: 녹음 중이면 녹음을 버리고,
+ * `finish` 가 처리 중이면 그 처리를 멈춘다(그 `finish` 는 `Cancelled` 결과를 낸다). Kotlin 코루틴 취소는 Rust 의
+ * 처리를 멈추지 않는다 — 처리는 코어의 런타임에서 끝까지 돌고 기록한다. 멈추려면 `cancel` 을 부른다.
+ */
+open class DictationSession: Disposable, AutoCloseable, DictationSessionInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+    /**
+     * @suppress
+     */
+    @Volatile
+    public var reachabilityFenceWorkaround: Boolean = false
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_talkloft_ffi_fn_free_dictationsession(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_talkloft_ffi_fn_clone_dictationsession(handle, status).also {
+                // We want to ensure this object isn't finalized while `handle` is "in-flight" to the Rust side of things. 
+                // However, the `java_8_compatible` flag is set, so we can't use `reachabilityFence`.
+                // Mutate a volatile variable instead, which achieves the same thing at the cost of some performance
+                reachabilityFenceWorkaround = !reachabilityFenceWorkaround
+            }
+        }
+    }
+
+    
+    /**
+     * 취소. 녹음 중이면 녹음을 버리고(데스크톱처럼 `cancelled` 로 기록한다, `record_history` 가 참일 때),
+     * `finish` 가 처리 중이면 진행 중인 STT·LLM 요청을 끊고 그 `finish` 가 `Cancelled` 결과를 낸다. 이미 끝난 세션에는
+     * 아무것도 하지 않는다.
+     */override fun `cancel`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_talkloft_ffi_fn_method_dictationsession_cancel(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * PCM16 리틀 엔디언 모노(`AudioRecord` 의 `ENCODING_PCM_16BIT`)를 넣는다. `sample_rate` 는 첫 `feed` 의 값으로
+     * 고정되고 16 kHz 가 아니면 Rust 가 리샘플한다. 조각 나누기(VAD)를 이 호출 안에서 하므로 메인 스레드에서 부르지
+     * 않는다. `finish`·`cancel` 뒤에 온 PCM 은 버린다.
+     *
+     * 거절: 바이트 수가 홀수(`Internal { code: "pcm_odd_bytes" }`), 받을 수 없는 비율(`Internal { code:
+     * "sample_rate" }`, 8~192 kHz 밖), 세션 가운데 비율이 바뀜(`Internal { code: "sample_rate_changed" }`).
+     */
+    @Throws(TalkloftException::class)override fun `feed`(`pcm16le`: kotlin.ByteArray, `sampleRate`: kotlin.UInt)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(TalkloftException) { _status ->
+    UniffiLib.uniffi_talkloft_ffi_fn_method_dictationsession_feed(
+        it,
+        
+        FfiConverterByteArray.lower(`pcm16le`),
+        FfiConverterUInt.lower(`sampleRate`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * 녹음을 끝내고 남은 조각 전사·정리·출력 검사·기록까지 한 결과. 두 번째 호출은 `Internal { code:
+     * "session_finished" }`, 녹음 중에 `cancel` 한 세션이면 `Cancelled` 다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `finish`() : DictationOutcome {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_dictationsession_finish(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeDictationOutcome.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    override fun `utteranceId`(): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_talkloft_ffi_fn_method_dictationsession_utterance_id(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDictationSession: FfiConverter<DictationSession, Long> {
+    override fun lower(value: DictationSession): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): DictationSession {
+        return DictationSession(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): DictationSession {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: DictationSession) = 8UL
+
+    override fun write(value: DictationSession, buf: ByteBuffer) {
+        buf.putLong(lower(value))
     }
 }
 
@@ -2033,6 +2547,14 @@ public interface TalkloftCoreInterface {
     suspend fun `removeTerm`(`term`: kotlin.String): SettingsWriteResult
     
     /**
+     * `commitText` 의 결과를 기록에 알린다(D-72 「받아쓰기 세션」, D-75 「입력」). 받아쓰기는 처리가 끝난 때
+     * `insert_unconfirmed` 로 기록되고, `Inserted` 면 `inserted` 로 바꾼다. `Failed` 면 그대로 둔다(기록 화면의 「주의
+     * 필요」). 바꿀 행이 있었으면 `true` — 기록하지 않은 발화(`record_history: false`), 이미 알린 발화, 입력할 글이 없던
+     * 발화는 `false` 다. `utterance_id` 가 ULID 가 아니면 `Internal { code: "utterance_id" }`.
+     */
+    suspend fun `reportInsert`(`utteranceId`: kotlin.String, `result`: InsertResult): kotlin.Boolean
+    
+    /**
      * `keychain:<name>` 의 값을 `SecretStore` 에 쓰고 구성을 다시 만든다(새 키로 제공자를 만든다). 앞뒤 공백은 뗀다.
      * 값은 받자마자 `SecretString` 으로 감싸고 어디에도 남기지 않는다.
      */
@@ -2053,6 +2575,20 @@ public interface TalkloftCoreInterface {
      * 기기 설정 칸 하나를 정한다(`stt.language` 같은 점 경로). 데스크톱 전용 키는 `Config { code: "desktop_only" }`.
      */
     suspend fun `setSetting`(`keyPath`: kotlin.String, `value`: SettingValue): SettingsWriteResult
+    
+    /**
+     * Silero VAD 모델 파일(`silero_vad_v4.onnx`)의 경로. 앱은 APK 자산의 모델을 앱 전용 폴더에 풀고 받아쓰기 전에 한 번
+     * 부른다(models.md 의 같은 파일·sha256). `None` 이면 지운다. 설정의 `vad.backend` 가 `silero` 인데 경로가 없거나 열지
+     * 못하면 `start_dictation` 이 `NotReady { reason: "vad_failed" }` 다. 파일은 세션을 시작할 때마다 다시 연다.
+     */
+    fun `setVadModel`(`path`: kotlin.String?)
+    
+    /**
+     * 받아쓰기를 시작한다(마이크 단추). 녹음을 시작하지 않고 막는 것은 `NotReady { reason }` 이다:
+     * `no_stt`(원격·클라우드 STT 가 설정되지 않음), `no_local_stt`(이 발화의 STT 방식이 `local`, D-73), `vad_failed`,
+     * `busy`(앞 받아쓰기가 아직 녹음·처리 중). 프로필은 `request.profile_id`(칩) → 앱 매칭 → `default` 순서로 고른다.
+     */
+    suspend fun `startDictation`(`request`: DictationStart, `listener`: SessionListener): DictationSession
     
     /**
      * 열 때의 알림(첫 실행인가, 경고, 키 문제).
@@ -2483,6 +3019,35 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
 
     
     /**
+     * `commitText` 의 결과를 기록에 알린다(D-72 「받아쓰기 세션」, D-75 「입력」). 받아쓰기는 처리가 끝난 때
+     * `insert_unconfirmed` 로 기록되고, `Inserted` 면 `inserted` 로 바꾼다. `Failed` 면 그대로 둔다(기록 화면의 「주의
+     * 필요」). 바꿀 행이 있었으면 `true` — 기록하지 않은 발화(`record_history: false`), 이미 알린 발화, 입력할 글이 없던
+     * 발화는 `false` 다. `utterance_id` 가 ULID 가 아니면 `Internal { code: "utterance_id" }`.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `reportInsert`(`utteranceId`: kotlin.String, `result`: InsertResult) : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_report_insert(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`utteranceId`),
+        FfiConverterTypeInsertResult.lower(`result`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * `keychain:<name>` 의 값을 `SecretStore` 에 쓰고 구성을 다시 만든다(새 키로 제공자를 만든다). 앞뒤 공백은 뗀다.
      * 값은 받자마자 `SecretString` 으로 감싸고 어디에도 남기지 않는다.
      */
@@ -2582,6 +3147,52 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
         { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterTypeSettingsWriteResult.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Silero VAD 모델 파일(`silero_vad_v4.onnx`)의 경로. 앱은 APK 자산의 모델을 앱 전용 폴더에 풀고 받아쓰기 전에 한 번
+     * 부른다(models.md 의 같은 파일·sha256). `None` 이면 지운다. 설정의 `vad.backend` 가 `silero` 인데 경로가 없거나 열지
+     * 못하면 `start_dictation` 이 `NotReady { reason: "vad_failed" }` 다. 파일은 세션을 시작할 때마다 다시 연다.
+     */override fun `setVadModel`(`path`: kotlin.String?)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_set_vad_model(
+        it,
+        
+        FfiConverterOptionalString.lower(`path`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * 받아쓰기를 시작한다(마이크 단추). 녹음을 시작하지 않고 막는 것은 `NotReady { reason }` 이다:
+     * `no_stt`(원격·클라우드 STT 가 설정되지 않음), `no_local_stt`(이 발화의 STT 방식이 `local`, D-73), `vad_failed`,
+     * `busy`(앞 받아쓰기가 아직 녹음·처리 중). 프로필은 `request.profile_id`(칩) → 앱 매칭 → `default` 순서로 고른다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `startDictation`(`request`: DictationStart, `listener`: SessionListener) : DictationSession {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_start_dictation(
+                uniffiHandle,
+                
+        FfiConverterTypeDictationStart.lower(`request`),
+        FfiConverterTypeSessionListener.lower(`listener`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_u64(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_u64(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_u64(future) },
+        // lift function
+        { FfiConverterTypeDictationSession.lift(it) },
         // Error FFI converter
         TalkloftException.ErrorHandler,
     )
@@ -2813,6 +3424,198 @@ public object FfiConverterTypeDeviceSettingsView: FfiConverterRustBuffer<DeviceS
             FfiConverterOptionalString.write(value.`sttLanguage`, buf)
             FfiConverterSequenceString.write(value.`llmChain`, buf)
             FfiConverterString.write(value.`uiLanguage`, buf)
+    }
+}
+
+
+
+/**
+ * `finish` 의 결과(D-72 `DictationOutcome`). 받아쓴 글은 `SensitiveText` 로만 건넌다.
+ */
+data class DictationOutcome (
+    /**
+     * 발화 ID(ULID). `report_insert` 와 기록 화면이 이것으로 가리킨다.
+     */
+    var `utteranceId`: kotlin.String
+    , 
+    var `status`: DictationStatus
+    , 
+    /**
+     * 넣을 글. `status` 가 `Insert` 일 때만 있다.
+     */
+    var `text`: SensitiveText?
+    , 
+    /**
+     * 고른 프로필. 없으면 기본 설정으로 받아썼다.
+     */
+    var `profileId`: kotlin.String?
+    , 
+    /**
+     * 마지막으로 성공한 조각의 STT 제공자 ID.
+     */
+    var `sttProvider`: kotlin.String?
+    , 
+    /**
+     * 정리한 LLM 제공자 ID. 정리하지 않았거나 `raw` 로 끝났으면 없다.
+     */
+    var `llmProvider`: kotlin.String?
+    , 
+    /**
+     * LLM 을 건너뛰었거나 `raw` 로 끝난 까닭(`short_utterance`·`fallback_<분류>`·`disabled`, storage.md).
+     */
+    var `llmSkippedReason`: kotlin.String?
+    , 
+    /**
+     * STT 실패의 까닭(`fallback_timeout`·`fallback_unavailable`·`fallback_auth`·`fallback_no_provider` 등).
+     */
+    var `sttFailure`: kotlin.String?
+    , 
+    /**
+     * 기록 DB 에 남겼다(`record_history` 가 거짓이거나 쓰지 못했으면 거짓).
+     */
+    var `recorded`: kotlin.Boolean
+    
+): Disposable{
+    
+
+    
+
+    
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+        
+    Disposable.destroy(
+        this.`utteranceId`,
+        this.`status`,
+        this.`text`,
+        this.`profileId`,
+        this.`sttProvider`,
+        this.`llmProvider`,
+        this.`llmSkippedReason`,
+        this.`sttFailure`,
+        this.`recorded`
+    )
+    }
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDictationOutcome: FfiConverterRustBuffer<DictationOutcome> {
+    override fun read(buf: ByteBuffer): DictationOutcome {
+        return DictationOutcome(
+            FfiConverterString.read(buf),
+            FfiConverterTypeDictationStatus.read(buf),
+            FfiConverterOptionalTypeSensitiveText.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DictationOutcome) = (
+            FfiConverterString.allocationSize(value.`utteranceId`) +
+            FfiConverterTypeDictationStatus.allocationSize(value.`status`) +
+            FfiConverterOptionalTypeSensitiveText.allocationSize(value.`text`) +
+            FfiConverterOptionalString.allocationSize(value.`profileId`) +
+            FfiConverterOptionalString.allocationSize(value.`sttProvider`) +
+            FfiConverterOptionalString.allocationSize(value.`llmProvider`) +
+            FfiConverterOptionalString.allocationSize(value.`llmSkippedReason`) +
+            FfiConverterOptionalString.allocationSize(value.`sttFailure`) +
+            FfiConverterBoolean.allocationSize(value.`recorded`)
+    )
+
+    override fun write(value: DictationOutcome, buf: ByteBuffer) {
+            FfiConverterString.write(value.`utteranceId`, buf)
+            FfiConverterTypeDictationStatus.write(value.`status`, buf)
+            FfiConverterOptionalTypeSensitiveText.write(value.`text`, buf)
+            FfiConverterOptionalString.write(value.`profileId`, buf)
+            FfiConverterOptionalString.write(value.`sttProvider`, buf)
+            FfiConverterOptionalString.write(value.`llmProvider`, buf)
+            FfiConverterOptionalString.write(value.`llmSkippedReason`, buf)
+            FfiConverterOptionalString.write(value.`sttFailure`, buf)
+            FfiConverterBoolean.write(value.`recorded`, buf)
+    }
+}
+
+
+
+/**
+ * 받아쓰기를 시작할 때 Kotlin 이 주는 것. 모두 선택 칸이다.
+ */
+data class DictationStart (
+    /**
+     * 입력 대상 앱의 패키지 이름(`EditorInfo.packageName`). 데스크톱의 번들 ID 자리(`app_id`)에 들어간다. 프로필 앱
+     * 매칭은 `match.android_package` 가 생기면(D-75 작업 B) 이것을 본다 — 그 전에는 기록에만 남는다.
+     */
+    var `appPackage`: kotlin.String? = null 
+    , 
+    /**
+     * 키보드의 프로필 칩으로 고른 프로필(D-75 「프로필 고르는 순서」의 첫째). 없거나 꺼진 프로필이면 앱 매칭 →
+     * `default` 로 넘어간다(데스크톱의 전용 단축키 자리).
+     */
+    var `profileId`: kotlin.String? = null 
+    , 
+    /**
+     * 녹음을 시작할 때 읽은 선택 텍스트(`InputConnection.getSelectedText`). 맥락 방식(D-20)으로만 쓴다.
+     */
+    var `selection`: SensitiveText? = null 
+    , 
+    /**
+     * 거짓이면 기록 DB 에 남기지 않는다(시크릿 칸, D-75). 그 발화는 통계에도 없다.
+     */
+    var `recordHistory`: kotlin.Boolean = true 
+    
+): Disposable{
+    
+
+    
+
+    
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+        
+    Disposable.destroy(
+        this.`appPackage`,
+        this.`profileId`,
+        this.`selection`,
+        this.`recordHistory`
+    )
+    }
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDictationStart: FfiConverterRustBuffer<DictationStart> {
+    override fun read(buf: ByteBuffer): DictationStart {
+        return DictationStart(
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalTypeSensitiveText.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DictationStart) = (
+            FfiConverterOptionalString.allocationSize(value.`appPackage`) +
+            FfiConverterOptionalString.allocationSize(value.`profileId`) +
+            FfiConverterOptionalTypeSensitiveText.allocationSize(value.`selection`) +
+            FfiConverterBoolean.allocationSize(value.`recordHistory`)
+    )
+
+    override fun write(value: DictationStart, buf: ByteBuffer) {
+            FfiConverterOptionalString.write(value.`appPackage`, buf)
+            FfiConverterOptionalString.write(value.`profileId`, buf)
+            FfiConverterOptionalTypeSensitiveText.write(value.`selection`, buf)
+            FfiConverterBoolean.write(value.`recordHistory`, buf)
     }
 }
 
@@ -3132,6 +3935,94 @@ public object FfiConverterTypeStartupView: FfiConverterRustBuffer<StartupView> {
 
 
 
+/**
+ * 발화 하나의 결과.
+ */
+
+enum class DictationStatus {
+    
+    /**
+     * 넣을 글이 있다(`text`). 입력한 뒤 `report_insert` 로 결과를 알린다.
+     */
+    INSERT,
+    /**
+     * 받아쓴 것이 없다(무음).
+     */
+    EMPTY,
+    /**
+     * STT 가 모두 실패했다(이 기기로 폴백하지 않는다, D-72). `stt_failure` 가 까닭이다.
+     */
+    FAILED,
+    CANCELLED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDictationStatus: FfiConverterRustBuffer<DictationStatus> {
+    override fun read(buf: ByteBuffer) = try {
+        DictationStatus.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: DictationStatus) = 4UL
+
+    override fun write(value: DictationStatus, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * `commitText` 의 결과(D-75 「입력」).
+ */
+
+enum class InsertResult {
+    
+    INSERTED,
+    /**
+     * `commitText` 가 거짓이거나 그 사이 `InputConnection` 이 바뀌었다. 기록은 `insert_unconfirmed` 그대로다.
+     */
+    FAILED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeInsertResult: FfiConverterRustBuffer<InsertResult> {
+    override fun read(buf: ByteBuffer) = try {
+        InsertResult.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: InsertResult) = 4UL
+
+    override fun write(value: InsertResult, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 
 enum class KeySource {
     
@@ -3379,6 +4270,110 @@ public object FfiConverterTypeSecretStoreError : FfiConverterRustBuffer<SecretSt
 
 
 
+
+
+sealed class SessionListenerException: kotlin.Exception() {
+    
+    class Failed(
+        ) : SessionListenerException() {
+        override val message
+            get() = ""
+    }
+    
+
+    
+
+
+    companion object ErrorHandler : UniffiRustCallStatusErrorHandler<SessionListenerException> {
+        override fun lift(error_buf: RustBuffer.ByValue): SessionListenerException = FfiConverterTypeSessionListenerError.lift(error_buf)
+    }
+
+    
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSessionListenerError : FfiConverterRustBuffer<SessionListenerException> {
+    override fun read(buf: ByteBuffer): SessionListenerException {
+        
+
+        return when(buf.getInt()) {
+            1 -> SessionListenerException.Failed()
+            else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: SessionListenerException): ULong {
+        return when(value) {
+            is SessionListenerException.Failed -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: SessionListenerException, buf: ByteBuffer) {
+        when(value) {
+            is SessionListenerException.Failed -> {
+                buf.putInt(1)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+}
+
+
+
+
+enum class SessionState {
+    
+    /**
+     * 듣는 중(`start` 뒤).
+     */
+    LISTENING,
+    /**
+     * 전사 중(`finish` 뒤 남은 조각).
+     */
+    TRANSCRIBING,
+    /**
+     * 정리 중(LLM 체인).
+     */
+    CLEANING,
+    /**
+     * 체인 맨 앞 자체 서버의 모델을 올리는 중이라 정리가 기다린다(D-60, D-74 의 `warming`).
+     */
+    WARMING;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSessionState: FfiConverterRustBuffer<SessionState> {
+    override fun read(buf: ByteBuffer) = try {
+        SessionState.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: SessionState) = 4UL
+
+    override fun write(value: SessionState, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 /**
  * 설정 칸 하나의 값. 기기 설정과 프로필 본문의 칸에 쓴다.
  */
@@ -3605,7 +4600,7 @@ sealed class TalkloftException: kotlin.Exception() {
     }
     
     /**
-     * 받아쓰기를 시작할 수 없다(데스크톱 `NotReadyReason` 과 같은 까닭 코드, 작업 C).
+     * 받아쓰기를 시작할 수 없다: `no_stt`·`no_local_stt`·`vad_failed`·`busy`(ffi.md 「오류」).
      */
     class NotReady(
         
@@ -3626,6 +4621,9 @@ sealed class TalkloftException: kotlin.Exception() {
             get() = "code=${ `code` }"
     }
     
+    /**
+     * 녹음 중에 취소한 세션을 `finish` 했다.
+     */
     class Cancelled(
         ) : TalkloftException() {
         override val message
@@ -4053,6 +5051,123 @@ public object FfiConverterTypeSecretStore: FfiConverterCallbackInterface<SecretS
 
 
 
+
+/**
+ * 세션 진행. 녹음 화면 표시(D-75)용이고 내용은 싣지 않는다.
+ *
+ * 반환이 `Result` 인 까닭은 [`crate::LogSink`] 와 같다: 반환이 없는 콜백에서 Kotlin 예외가 나면 Rust 쪽이 패닉해
+ * 그 발화의 처리가 죽는다. 실패는 버린다.
+ */
+public interface SessionListener {
+    
+    fun `onState`(`state`: SessionState)
+    
+    /**
+     * 조각 하나가 전사됐다. `transcribed` 는 이 세션에서 지금까지 전사된 조각 수다(내용 없음).
+     */
+    fun `onChunkTranscribed`(`transcribed`: kotlin.UInt)
+    
+    /**
+     * `feed` 한 번의 음량(받은 PCM 의 RMS, 0.0~1.0). `feed` 를 부른 스레드에서 부른다.
+     */
+    fun `onLevel`(`level`: kotlin.Float)
+    
+    companion object
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceSessionListener {
+    internal object `onState`: UniffiCallbackInterfaceSessionListenerMethod0 {
+        override fun callback(`uniffiHandle`: Long,`state`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeSessionListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onState`(
+                    FfiConverterTypeSessionState.lift(`state`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCallWithError(
+                uniffiCallStatus,
+                makeCall,
+                writeReturn,
+                { e: SessionListenerException -> FfiConverterTypeSessionListenerError.lower(e) }
+            )
+        }
+    }
+    internal object `onChunkTranscribed`: UniffiCallbackInterfaceSessionListenerMethod1 {
+        override fun callback(`uniffiHandle`: Long,`transcribed`: Int,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeSessionListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onChunkTranscribed`(
+                    FfiConverterUInt.lift(`transcribed`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCallWithError(
+                uniffiCallStatus,
+                makeCall,
+                writeReturn,
+                { e: SessionListenerException -> FfiConverterTypeSessionListenerError.lower(e) }
+            )
+        }
+    }
+    internal object `onLevel`: UniffiCallbackInterfaceSessionListenerMethod2 {
+        override fun callback(`uniffiHandle`: Long,`level`: Float,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeSessionListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onLevel`(
+                    FfiConverterFloat.lift(`level`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCallWithError(
+                uniffiCallStatus,
+                makeCall,
+                writeReturn,
+                { e: SessionListenerException -> FfiConverterTypeSessionListenerError.lower(e) }
+            )
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeSessionListener.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypeSessionListener.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceSessionListener.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `onState`,
+        `onChunkTranscribed`,
+        `onLevel`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_talkloft_ffi_fn_init_callback_vtable_sessionlistener(vtable)
+    }
+}
+
+/**
+ * The ffiConverter which transforms the Callbacks in to handles to pass to Rust.
+ *
+ * @suppress
+ */
+public object FfiConverterTypeSessionListener: FfiConverterCallbackInterface<SessionListener>()
+
+
+
+
 /**
  * @suppress
  */
@@ -4078,6 +5193,38 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
         } else {
             buf.put(1)
             FfiConverterString.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeSensitiveText: FfiConverterRustBuffer<SensitiveText?> {
+    override fun read(buf: ByteBuffer): SensitiveText? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeSensitiveText.read(buf)
+    }
+
+    override fun allocationSize(value: SensitiveText?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeSensitiveText.allocationSize(value)
+        }
+    }
+
+    override fun write(value: SensitiveText?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeSensitiveText.write(value, buf)
         }
     }
 }

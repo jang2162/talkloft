@@ -5502,8 +5502,10 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
+ "talkloft-audio",
  "talkloft-config",
  "talkloft-core",
+ "talkloft-eval",
  "talkloft-host",
  "talkloft-store",
  "tempfile",
@@ -5512,6 +5514,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uniffi",
+ "wiremock",
 ]
 
 [[package]]

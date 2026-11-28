@@ -1,9 +1,10 @@
 //! `TalkloftCore`: 앱 프로세스에 하나인 Rust 쪽 상태(D-72 「무엇을 내보내는가」). 데이터 폴더와 호스트 콜백을 받아
-//! host 를 열고, 설정 읽기·쓰기와 API 키 넣기·지우기를 내보낸다. 받아쓰기 세션(작업 C)과 동기화(작업 D)는 이 위에
-//! 얹는다.
+//! host 를 열고, 설정 읽기·쓰기와 API 키 넣기·지우기, 받아쓰기 세션(`start_dictation`, [`crate::session`])을
+//! 내보낸다. 동기화(작업 D)는 이 위에 얹는다.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use secrecy::SecretString;
 use talkloft_config::settings::{Change, Entry};
@@ -13,6 +14,7 @@ use talkloft_host::{Host, HostOptions, Secrets, SettingsSource};
 
 use crate::callbacks::{ForeignSecretStore, HostInfo, SecretStore};
 use crate::error::TalkloftError;
+use crate::session::{self, DictationSession, DictationStart, InsertResult, SessionListener};
 use crate::views::{
     self, ApiKeyDeleted, ApiKeyView, DeviceSettingsView, DictionaryView, ProfileView,
     ReplacementInput, SettingValue, SettingsWriteResult, StartupView,
@@ -29,6 +31,10 @@ const HOST_PLATFORM: Platform = Platform::Android;
 pub struct TalkloftCore {
     host: Arc<Host>,
     startup: StartupView,
+    /// 받아쓰기 세션의 VAD 자원(Silero 모델 파일 경로). [`TalkloftCore::set_vad_model`] 이 정한다.
+    vad: Mutex<talkloft_audio::VadResources>,
+    /// 받아쓰기가 하나 진행 중(녹음 또는 처리)이다.
+    dictating: Arc<AtomicBool>,
     runtime: Runtime,
 }
 
@@ -105,6 +111,8 @@ pub async fn open_core(
     Ok(Arc::new(TalkloftCore {
         host: Arc::new(host),
         startup: views::startup(&report),
+        vad: Mutex::default(),
+        dictating: Arc::default(),
         runtime,
     }))
 }
@@ -287,6 +295,61 @@ impl TalkloftCore {
             })
         })
         .await
+    }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl TalkloftCore {
+    /// Silero VAD 모델 파일(`silero_vad_v4.onnx`)의 경로. 앱은 APK 자산의 모델을 앱 전용 폴더에 풀고 받아쓰기 전에 한 번
+    /// 부른다(models.md 의 같은 파일·sha256). `None` 이면 지운다. 설정의 `vad.backend` 가 `silero` 인데 경로가 없거나 열지
+    /// 못하면 `start_dictation` 이 `NotReady { reason: "vad_failed" }` 다. 파일은 세션을 시작할 때마다 다시 연다.
+    pub fn set_vad_model(&self, path: Option<String>) {
+        self.vad
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .silero_model = path.map(PathBuf::from);
+    }
+
+    /// 받아쓰기를 시작한다(마이크 단추). 녹음을 시작하지 않고 막는 것은 `NotReady { reason }` 이다:
+    /// `no_stt`(원격·클라우드 STT 가 설정되지 않음), `no_local_stt`(이 발화의 STT 방식이 `local`, D-73), `vad_failed`,
+    /// `busy`(앞 받아쓰기가 아직 녹음·처리 중). 프로필은 `request.profile_id`(칩) → 앱 매칭 → `default` 순서로 고른다.
+    pub async fn start_dictation(
+        &self,
+        request: DictationStart,
+        listener: Box<dyn SessionListener>,
+    ) -> Result<Arc<DictationSession>, TalkloftError> {
+        let vad = self
+            .vad
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        session::start(
+            session::Opener {
+                host: &self.host,
+                runtime: self.runtime.handle(),
+                vad,
+                busy: &self.dictating,
+            },
+            request,
+            listener,
+        )
+        .await
+    }
+
+    /// `commitText` 의 결과를 기록에 알린다(D-72 「받아쓰기 세션」, D-75 「입력」). 받아쓰기는 처리가 끝난 때
+    /// `insert_unconfirmed` 로 기록되고, `Inserted` 면 `inserted` 로 바꾼다. `Failed` 면 그대로 둔다(기록 화면의 「주의
+    /// 필요」). 바꿀 행이 있었으면 `true` — 기록하지 않은 발화(`record_history: false`), 이미 알린 발화, 입력할 글이 없던
+    /// 발화는 `false` 다. `utterance_id` 가 ULID 가 아니면 `Internal { code: "utterance_id" }`.
+    pub async fn report_insert(
+        &self,
+        utterance_id: String,
+        result: InsertResult,
+    ) -> Result<bool, TalkloftError> {
+        let id: talkloft_core::UtteranceId = utterance_id
+            .parse()
+            .map_err(|_| TalkloftError::internal("utterance_id"))?;
+        self.blocking(move |host| session::report_insert(host, &id, result))
+            .await
     }
 }
 

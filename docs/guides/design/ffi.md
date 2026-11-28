@@ -1,6 +1,6 @@
 # Android FFI (`talkloft-ffi`, D-72)
 
-- 상태: 확정 (2026-11-26). 작업 B 구현(`crates/ffi`: `TalkloftCore` 의 설정 읽기·쓰기·API 키, 콜백, `SensitiveText`, `TalkloftError`, 생성 Kotlin, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b.md)). Android 기본 설정 연결(후속 B2, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b2.md))은 됐다. Android 빌드·TLS 검증기 초기화·JVM 시험(작업 E, [판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))도 됐다. 받아쓰기 세션(작업 C)·동기화 겉면(작업 D)은 아직이다.
+- 상태: 확정 (2026-11-26). 작업 B 구현(`crates/ffi`: `TalkloftCore` 의 설정 읽기·쓰기·API 키, 콜백, `SensitiveText`, `TalkloftError`, 생성 Kotlin, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b.md)). Android 기본 설정 연결(후속 B2, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b2.md))은 됐다. Android 빌드·TLS 검증기 초기화·JVM 시험(작업 E, [판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))과 받아쓰기 세션(작업 C: `DictationSession`·`SessionListener`·`report_insert`, ONNX Runtime Android 라이브러리 받기, [판단 기록](../../superpowers/reports/2026-11-26-ffi-c.md))도 됐다. 동기화 겉면(작업 D)은 아직이다.
 - 관련 결정: [D-72](../../adr/d-72-android-ffi-boundary.md)(이 문서의 결정), [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)(`SttDisclosure`), [D-75](../../adr/d-75-android-ime-app.md)(Android 앱, 세션의 `record_history`), [D-70](../../adr/d-70-desktop-ui-languages.md)(문장 대신 `code`), [D-27](../../adr/d-27-settings-store.md)(쓰기 경로), [로그](logging.md), [설정](config.md), [저장소와 크레이트 구조](workspace.md)
 
 Android IME(Kotlin)가 Rust 의 받아쓰기 파이프라인과 설정을 쓰는 유일한 길이다. 이 문서는 겉면(무엇이 FFI 를 건너는가), 그 겉면이 지키는 약속(내용·키가 Kotlin 로그로 새지 않음, 오류는 코드로), 바인딩을 만들고 낡음을 잡는 방법을 정한다. 무엇을 왜 그렇게 나눴는지는 D-72 가 정하고, 이 문서는 그 아래의 모양을 적는다.
@@ -15,19 +15,26 @@ flowchart LR
     end
     subgraph ffi["talkloft-ffi (crates/ffi)"]
         open["open_core()"]
-        coreobj["TalkloftCore<br/>설정 읽기·쓰기 · API 키"]
+        coreobj["TalkloftCore<br/>설정 읽기·쓰기 · API 키 · report_insert"]
+        sess["DictationSession<br/>feed · finish · cancel"]
         st["SensitiveText"]
         err["TalkloftError(code)"]
         logl["install_log_sink()"]
     end
-    host["talkloft-host<br/>Host · 쓰기 경로 · Assembly · Secrets"]
+    host["talkloft-host<br/>Host · 쓰기 경로 · Assembly · Secrets · 원격 STT 체인"]
+    audio["talkloft-audio<br/>(capture 끔)<br/>StreamResampler · ChunkSegmenter"]
     app --> open --> coreobj --> host
+    coreobj -- start_dictation --> sess
+    sess --> audio
+    sess --> host
     impl -. 콜백 .-> coreobj
     impl -. 콜백 .-> logl
+    impl -. SessionListener .-> sess
 ```
 
 - 크레이트는 `crates/ffi/`(`talkloft-ffi`), `crate-type = ["cdylib", "staticlib", "lib"]` 다. Android 에는 `libtalkloft_ffi.so` 하나가 나간다.
-- 의존은 host·config·store·core 와 UniFFI·tokio·tracing 이다. runtime·engine·platform·mcp·eval, keyring·cpal·Tauri·`tracing-appender`·gethostname 은 들이지 않는다(`scripts/check-forbidden-deps.sh` 의 `FFI_FORBIDDEN`). audio(`default-features = false`)는 세션을 만드는 작업 C 가 더한다.
+- 의존은 host·config·store·core·audio(`default-features = false`: 녹음 `capture` 없이 조각 나누기·리샘플링·VAD 만) 와 UniFFI·tokio·tracing 이다. runtime·engine·platform·mcp·eval, keyring·cpal·Tauri·`tracing-appender`·gethostname 은 들이지 않는다(`scripts/check-forbidden-deps.sh` 의 `FFI_FORBIDDEN`). eval 은 시험(dev-dependency)에서만 매니페스트를 읽으려고 쓴다 — 검사는 normal·build 의존만 본다.
+- audio 가 Silero VAD(vad-rs → `ort`)를 들이므로 Android 산출물에는 ONNX Runtime(`libonnxruntime.so`)이 함께 나간다(아래 「ONNX Runtime」).
 - 공개 겉면에는 JNI·Android 타입이 없다. 이름은 플랫폼 중립이다(같은 크레이트로 Swift 바인딩을 만드는 길을 막지 않는다). 예외는 Android 로 빌드할 때만 있는 JNI 진입점 하나(아래 「Android TLS 초기화」)이고, UniFFI 겉면이 아니라 생성 바인딩에 나타나지 않는다.
 
 ## 겉면
@@ -44,6 +51,9 @@ UniFFI proc-macro 방식이다(`#[uniffi::export]`, `#[derive(uniffi::Record)]`,
 | `set_setting(key_path, value)`·`remove_setting(key_path)` | `suspend` | 기기 설정 칸 하나 |
 | `add_term`·`remove_term`·`put_replacement`·`remove_replacement` | `suspend` | 사전 |
 | `add_profile(id, name?)`·`remove_profile`·`set_profile_key`·`remove_profile_key`·`set_default_profile` | `suspend` | 프로필 |
+| `set_vad_model(path?)` | 동기 | Silero VAD 모델 파일 경로(아래 「받아쓰기 세션」) |
+| `start_dictation(request, listener)` | `suspend` | 받아쓰기 하나를 시작해 `DictationSession` 을 돌려준다 |
+| `report_insert(utterance_id, result)` | `suspend` | `commitText` 결과를 기록에 알린다 |
 | `set_api_key(name, value)`·`delete_api_key(name)` | `suspend` | `keychain:<name>` 의 값을 `SecretStore` 에 쓰거나 지우고 구성을 다시 만든다. 넣기는 `SettingsWriteResult`, 지우기는 `ApiKeyDeleted { deleted, write }`(원래 없었으면 `deleted` 가 거짓, `write` 는 다시 만든 구성)를 돌려준다 |
 | `SensitiveText` | 객체 | FFI 너머의 내용(아래) |
 | `install_log_sink(sink, max_level)` | 동기 | 프로세스의 Rust 로그 출구(아래 「로그」) |
@@ -59,12 +69,86 @@ UniFFI proc-macro 방식이다(`#[uniffi::export]`, `#[derive(uniffi::Record)]`,
 
 콜백에서 Kotlin 이 예외를 던지면 UniFFI 는 그 메서드의 반환이 `Result` 일 때만 `Err` 로 옮기고, 반환이 없으면 Rust 쪽에서 패닉한다(`Callback interface failure`, uniffi_core 0.33 `handle_callback_unexpected_error`). 그래서 `SecretStore`·`LogSink` 는 오류 타입을 둔다. `HostInfo` 는 열 때 한 번 부르는 값 읽기라 오류 타입이 없다 — 구현은 예외를 던지지 않는다(던지면 `openCore` 가 실패한다).
 
-`SessionListener`(세션 진행)는 작업 C 가 더한다.
+| `SessionListener` | `onState(state)`, `onChunkTranscribed(transcribed)`, `onLevel(level)`. 실패는 `SessionListenerException.Failed` | 세션 진행(아래 「받아쓰기 세션」). 내용을 싣지 않는다. 실패는 버린다 — 받아쓰기는 멈추지 않는다 |
+
+`SessionListener` 도 `LogSink` 와 같은 까닭으로 오류 타입을 둔다: 진행 알림은 tokio 작업 가운데(조각 전사, 정리)서 나가므로 반환 없는 콜백의 Kotlin 예외가 Rust 패닉이 되면 그 발화의 처리가 죽는다.
+
+### 받아쓰기 세션
+
+```mermaid
+sequenceDiagram
+    participant K as Kotlin (IME)
+    participant C as TalkloftCore
+    participant S as DictationSession
+    participant H as host · core · audio
+    participant N as 원격 STT·LLM
+    K->>C: startDictation(DictationStart, listener)
+    C->>H: 프로필 고르기 · remote_stt_chain · ChunkSegmenter
+    C-->>K: DictationSession (또는 NotReady)
+    S-->>K: onState(LISTENING)
+    loop 녹음하는 동안
+        K->>S: feed(pcm16le, sampleRate)
+        S->>H: StreamResampler(16 kHz) → ChunkSegmenter
+        S-->>K: onLevel
+        H->>N: 조각마다 전사
+        S-->>K: onChunkTranscribed(n)
+    end
+    K->>S: finish()
+    S-->>K: onState(TRANSCRIBING) · onState(CLEANING)
+    H->>N: 정리(체인, 칸마다 출력 검사)
+    H->>H: 기록(insert_unconfirmed)
+    S-->>K: DictationOutcome
+    K->>K: commitText(outcome.text.expose())
+    K->>C: reportInsert(id, INSERTED)
+```
+
+- **시작(`start_dictation`):** `DictationStart` 의 칸은 모두 선택이다 — `appPackage`(`EditorInfo.packageName`, 기록의 `app_id`), `profileId`(키보드의 프로필 칩, D-75), `selection`(`SensitiveText`, 맥락 방식), `recordHistory`(기본 참, 시크릿 칸이면 거짓, D-75). 프로필은 `profileId` → 앱 매칭 → `default` 순서로 고른다(`ProfileMatcher`, `Platform::Android`). Android 의 앱 매칭 키(`match.android_package`)는 D-75 작업 B 가 더하므로 그 전에는 칩과 `default` 만 맞는다.
+- **시작할 때 막는 것**(녹음을 시작하지 않고 `NotReady { reason }`):
+
+    | `reason` | 언제 |
+    | --- | --- |
+    | `no_stt` | 원격·클라우드 STT 가 없다: 원격 ID(프로필 `stt.remote`, 없으면 기기 `stt.remote`)가 없거나 그 제공자를 만들 수 없다. Android 첫 실행이 이것이다 — 검증은 원격 방식에 원격 ID 가 없어도 통과시킨다(B2). 릴레이를 게이트웨이(D-74, `openai_compatible` 제공자 = 릴레이 `/v1`)로 쓰면 보통 원격 STT 라 막지 않는다. 통합 처리(`pipeline.mode: integrated`)의 릴레이만 있으면 아직 `no_stt` 다 — 세션이 쓸 릴레이 클라이언트(`PipelineProvider` 구현)가 없어 시작해도 그 발화는 반드시 실패한다. 그 클라이언트가 들어오는 D-74 작업이 「릴레이 있음」도 STT 있음으로 센다(D-75 「시작할 때 막는 것」의 「원격·클라우드·릴레이 어느 것도」) |
+    | `no_local_stt` | 이 발화의 STT 방식(프로필 `stt.mode`, 없으면 기기 `stt.mode`)이 `local` 이다(D-73). `remote_first` 는 원격만으로 받아쓴다 |
+    | `vad_failed` | 조각 나누기를 준비하지 못했다: `vad.backend: silero` 인데 `set_vad_model` 을 부르지 않았거나 그 파일을 열지 못했다 |
+    | `busy` | 앞 받아쓰기가 아직 녹음·처리 중이다. 한 코어에 받아쓰기는 하나다(D-75 「받아쓰기를 이미 처리하는 중」). 녹음 중에 취소한 받아쓰기는 바로 놓는다 — 남은 일은 `cancelled` 기록뿐이라, 취소하고 곧 다시 누른 사람을 막지 않는다 |
+
+  원격 STT 체인은 host 의 `Assembly::remote_stt_chain` 이다(D-73 작업 E 의 `RemoteSttSource` 가 생기면 그 안으로 옮긴다). 칸은 원격 하나이고 이 기기로 폴백하지 않는다.
+- **VAD 모델:** Silero 모델(`silero_vad_v4.onnx`, models.md 의 같은 파일·sha256)은 앱이 APK 자산에서 앱 전용 폴더로 풀고 `set_vad_model(path)` 로 한 번 알린다. 세션을 시작할 때마다 그 파일로 조각 나누기를 만든다. 경로를 `open_core` 인자로 받지 않은 것은 B 의 겉면(`openCore(dataDir, secretStore, hostInfo)`)을 그대로 두려는 것이다.
+- **`feed(pcm16le, sampleRate)`:** `AudioRecord` 의 PCM16 리틀 엔디언 모노를 `ByteArray` 로 넣는다(`List<Short>` 는 샘플마다 상자에 담겨 느리다). 비율은 첫 `feed` 의 값으로 고정되고, 16 kHz 가 아니면 `talkloft-audio` 의 `StreamResampler`(녹음기와 같은 Handy `FrameResampler`)가 바꾼다. 16 kHz 입력은 손대지 않는다 — 조각 나누기에 바로 넣은 것과 경계가 같아야 한다. 조각 나누기(VAD)를 그 호출 안에서 하므로 녹음 스레드에서 부르고 메인 스레드에서 부르지 않는다. 오디오는 메모리에만 있다(규칙 4). 거절은 `Internal { code }`: `pcm_odd_bytes`, `sample_rate`(8~192 kHz 밖), `sample_rate_changed`. `finish`·`cancel` 뒤에 온 PCM 은 버린다.
+- **`finish()`:** 녹음 끝 → 남은 조각 전사 → 사전 치환 → 정리(프로필 체인, 칸마다 출력 검사, 끝의 `raw`) → 기록. 데스크톱 녹음 세션과 같은 core 경로이고, 정리 체인 맨 앞 자체 서버의 준비 운전(D-54)과 그 기다림(D-60)도 같다. 결과 `DictationOutcome`:
+
+    | 칸 | 뜻 |
+    | --- | --- |
+    | `utteranceId` | 발화 ID(ULID) |
+    | `status` | `INSERT`(넣을 글이 있음)·`EMPTY`(무음)·`FAILED`(STT 실패)·`CANCELLED` |
+    | `text` | `SensitiveText?`. `INSERT` 일 때만 |
+    | `profileId`·`sttProvider`·`llmProvider` | 고른 프로필, 마지막으로 성공한 조각의 STT 제공자, 정리한 LLM 제공자(`raw` 로 끝났으면 없음) |
+    | `llmSkippedReason`·`sttFailure` | storage.md 의 `llm_skipped_reason` 값, STT 실패의 같은 꼴 코드(`fallback_unavailable` 등, 녹음 전에 오디오가 끊겼으면 `audio_failed`) |
+    | `recorded` | 기록 DB 에 남겼는가 |
+
+  STT·LLM 의 실패는 오류가 아니라 결과(`FAILED`·`llmSkippedReason`)로 온다 — 그 발화도 기록되고 ID 가 있기 때문이다. 그래서 `Network { kind }` 갈래는 세션이 쓰지 않는다(동기화·연결 확인이 쓴다). 두 번째 `finish` 는 `Internal { code: "session_finished" }`, 녹음 중에 취소한 세션의 `finish` 는 `Cancelled` 다.
+- **`cancel()`:** 녹음 중이면 남은 PCM 을 조각으로 내지 않고 버리고, 데스크톱처럼 `cancelled` 로 기록한다(`recordHistory` 가 참일 때). `finish` 가 처리 중이면 core 의 `CancelToken` 을 켜 진행 중인 STT·LLM 요청을 끊고, 그 `finish` 가 `CANCELLED` 결과를 낸다. Kotlin 코루틴을 취소해도 Rust 처리는 코어의 런타임에서 끝까지 돌고 기록한다 — 멈추려면 `cancel()` 을 부른다(D-72 「비동기」).
+- **진행(`SessionListener`):** `onState` 는 `LISTENING`(시작 뒤) → `TRANSCRIBING`(`finish` 뒤) → `CLEANING`(정리할 때만), 준비 운전을 기다리면 그 사이 `WARMING`(D-74 의 `warming`). `onChunkTranscribed(n)` 은 이 세션에서 전사된 조각 수, `onLevel(level)` 은 `feed` 한 번의 RMS(0.0~1.0)이고 `feed` 를 부른 스레드에서 온다.
+- **입력과 기록:** 결과의 입력(`commitText`)은 Kotlin 이 한다. 넣을 글이 있는 발화는 처리가 끝난 때 `insert_unconfirmed` 로 기록된다 — 키보드가 내려가 입력하지 못해도 기록에 남는다(D-75). `report_insert(id, INSERTED)` 면 `inserted` 로 바꾸고, `FAILED` 면 `insert_unconfirmed` 그대로 둔다(기록 화면의 「주의 필요」). `failed` 는 storage.md 에서 「입력할 글이 없음」(`final_text` NULL)이라 쓰지 않는다. 바꿀 행이 있었으면 `true` 다 — 같은 알림이 두 번 오면 두 번째는 `false`. 바꾸는 것은 store 의 `update_utterance_status(id, from, to)` 이고 지금 상태가 `from` 인 행만 바꾼다. `latency_ms` 는 결과를 낸 때까지다(Kotlin 이 받자마자 넣는다). 입력 방식(`output_mode`)은 `auto` 로 남는다 — 미리보기 띠(`output.mode`)는 D-75 작업 B 다.
+- **`recordHistory: false`**(시크릿 칸): 기록 DB 에 아무 행도 쓰지 않는다(발화·프롬프트 버전). 통계에도 없다. `report_insert` 는 `false` 다.
+- **선택 텍스트:** 맥락 방식(D-20)만이다. 데스크톱 `read_policy` 와 같은 규칙 — 프로필(없으면 기본값)의 `context.selected_text` 가 거짓이면 쓰지 않고, `context.max_chars` 를 넘으면 가운데를 줄인다. 제외 앱은 Android 목록(`exclude_apps.android_package`, D-75 작업 B)이 생기기 전까지 맞추지 않는다. 기록의 출처는 `accessibility`(직접 읽음), 편집 가능은 참이다(IME 의 입력 칸). STT 용어 목록 앞에 선택 텍스트의 용어를 붙이는 것도 데스크톱과 같다.
+- 세션 하나는 그것을 연 `TalkloftCore` 의 tokio 런타임에서 돈다. 세션을 끝내지 않고 버리면 녹음을 취소하고 기록하지 않는다(core `RecordingSession` 의 `Drop`).
+- **Kotlin 은 세션을 `use {}`·`close()` 로 닫는다.** UniFFI 객체는 닫거나 GC 가 거둘 때 Rust 쪽이 버려진다. `finish`·`cancel` 없이 닫지 않고 버리면 다음 `start_dictation` 이 GC 전까지 `busy` 다. `finish`·`cancel` 뒤에는 `busy` 가 이미 놓였으므로 닫는 것은 자원 정리다.
+
+### ONNX Runtime
+
+Silero VAD 는 `ort` 2.0.0-rc.12 를 거쳐 ONNX Runtime 1.24.2 를 쓴다. 작업 C 의 첫 확인 결과(판단 기록 「ONNX Runtime 첫 확인」):
+
+- `ort` 가 미리 빌드해 내려받는 바이너리(pyke)는 `aarch64-linux-android` 만 있다(정적 `libonnxruntime.a`, `c++_shared` 링크). `x86_64-linux-android`(에뮬레이터)는 없어 그 대상의 빌드는 `ort-sys` 빌드 스크립트에서 실패한다.
+- 그래서 두 ABI 모두 ONNX Runtime 공식 배포본(Maven Central `com.microsoft.onnxruntime:onnxruntime-android:1.24.2` AAR)의 `jni/<ABI>/libonnxruntime.so` 에 동적으로 링크한다. `scripts/fetch-onnxruntime-android.sh` 가 판·sha256 을 고정해 받고 ABI 마다 꺼낸다. 빌드는 ABI 마다 `ORT_LIB_LOCATION=<그 ABI 폴더> ORT_PREFER_DYNAMIC_LINK=1 cargo ndk -t <ABI> build -p talkloft-ffi --release` 다(`ORT_LIB_LOCATION` 은 대상 하나에 하나). 앱은 그 `.so` 를 `jniLibs/<ABI>/` 에 `libtalkloft_ffi.so` 와 함께 넣는다.
+- 판은 `ort` 가 기대하는 ONNX Runtime 판(`ort-sys` 의 `dist.txt`)과 같아야 한다. `vad-rs`·`ort` 를 올리면 판·sha256 도 바꾼다. 판과 AAR sha256 은 `scripts/onnxruntime-android.env` 한 곳에 있고, `fetch-onnxruntime-android.sh`·`build-android-ffi.sh` 가 source 하고 `core-bridge/build.gradle.kts` 가 `ORT_VERSION=` 줄을 읽는다 — 그 파일만 고친다. 덮어쓰기 자리(`ORT_ANDROID_DIR`, `-Ptalkloft.onnxruntimeDir`)로 준 폴더는 sha256 을 보지 않는다(android.md 「빌드」).
+- 고지: ONNX Runtime 은 MIT 이고 배포본에 protobuf 등이 정적으로 들어 있다. 고지 원문은 microsoft/onnxruntime 태그 `v1.24.2` 의 `LICENSE` 와 `ThirdPartyNotices.txt` 다. AAR 에는 고지 파일이 없다. 저장소 `THIRD_PARTY_NOTICES.md` 「ONNX Runtime」에 적었고, 앱 안 고지 전에는 APK 를 배포하지 않는다(android.md 「릴리스 확인」).
+- 연결: `scripts/build-android-ffi.sh`(CI `android` 잡)와 Gradle `-Ptalkloft.rust=true` 작업이 이 스크립트로 받아 ABI 마다 빌드하고 `.so` 를 함께 싣는다(android.md 「빌드」). NDK r28c 로 두 ABI 의 릴리스 링크와 디버그 APK(`lib/<abi>/libonnxruntime.so` 포함)를 확인했다(작업 C 판단 기록 「main(E) 위로 다시 옮김」). 기기에서 ONNX Runtime 을 실제로 여는 것은 작업 F 가 본다. 열지 못하면 `vad.backend: earshot` 으로 내려간다(D-72 사용자 결정 2) — 그 길은 이미 있다: Earshot 은 모델이 필요 없고 같은 `feed` 경로로 돈다(시험이 Earshot 으로 돈다). 그때도 `vad-rs` 가 `ort` 를 늘 들이므로 빌드에는 ONNX Runtime 이 있어야 한다 — ONNX Runtime 없이 빌드하려면 audio 의 Silero 를 기능 뒤로 옮겨야 한다(지금은 하지 않는다).
 
 ### 스레드와 비동기
 
 - `TalkloftCore` 하나가 tokio 다중 스레드 런타임 하나를 든다(스레드 이름 `talkloft-ffi`). 설정 DB 쓰기·`SecretStore` 호출처럼 블로킹인 일은 그 런타임의 `spawn_blocking` 에서 돌고, `suspend` 메서드는 그 작업이 끝나기를 기다린다. Kotlin 은 어떤 메서드도 메인 스레드에서 블로킹으로 기다리지 않는다 — 동기 메서드는 설정 DB 읽기 하나짜리만 둔다.
-- 비동기 내보내기는 `#[uniffi::export(async_runtime = "tokio")]` 다. 작업 C·D 의 네트워크(reqwest)도 같은 런타임 위에서 돈다.
+- 비동기 내보내기는 `#[uniffi::export(async_runtime = "tokio")]` 다. UniFFI 는 그 퓨처를 제 런타임에서 poll 하므로, core 가 작업을 띄우는 일(녹음 세션의 펌프·전사기, 처리)은 코어의 런타임에 들어가(`Handle::enter`·`spawn`) 한다. 받아쓰기의 네트워크(reqwest)도 그 런타임 위에서 돈다.
 - `TalkloftCore` 가 버려질 때 런타임은 기다리지 않고 끈다(`shutdown_background`). Kotlin 이 마지막 참조를 어느 스레드에서 놓든 패닉하지 않게 하려는 것이다. 진행 중이던 블로킹 작업(설정 쓰기)은 끝까지 돈다 — 쓰기 경로는 트랜잭션이라 중간에 끊겨도 반쯤 쓴 값이 남지 않는다.
 
 ### 읽기
@@ -106,10 +190,12 @@ UniFFI proc-macro 방식이다(`#[uniffi::export]`, `#[derive(uniffi::Record)]`,
 | 갈래 | `code` (작업 B 가 내는 것) |
 | --- | --- |
 | `Config { code, keyPath }` | `invalid`(바꾼 뒤 전체 검증 실패, `keyPath` 는 첫 오류 칸), `not_a_key`·`not_a_map`·`not_a_list`, `no_profile`·`profile_exists`, `no_replacement`·`replacement_exists`, `rejected`, `unknown_change`, `desktop_only`, `content_field`, `empty_key`·`empty_key_name`, 구성 오류 `unknown_llm_provider`·`llm_provider`·`unknown_remote_stt`·`remote_stt` |
-| `Storage { code }` | `settings_corrupt`·`settings_too_new`·`settings_upgrade_failed`·`settings_invalid`·`settings_too_old`(열 때 설정 DB 를 읽지 못함), `settings_unreadable`·`settings_db`(쓰기 때), `data_dir`, `history_db`, `device_id` |
+| `Storage { code }` | `history_db`(`report_insert` 가 기록 DB 에 쓰지 못함), `settings_corrupt`·`settings_too_new`·`settings_upgrade_failed`·`settings_invalid`·`settings_too_old`(열 때 설정 DB 를 읽지 못함), `settings_unreadable`·`settings_db`(쓰기 때), `data_dir`, `history_db`, `device_id` |
 | `Auth { reference }` | `reference` 는 `keychain:<이름>`·`env:<이름>`. 저장소가 실패했거나 키가 없다 |
-| `Network { kind }`·`NotReady { reason }`·`Sync { code }`·`Cancelled` | 작업 C·D 가 채운다 |
-| `Internal { code }` | `panic`(잡힌 패닉 — 그 `TalkloftCore` 는 다시 연다), `cancelled_task`, `runtime`, `no_settings_db`, `log_sink_installed`, `tls_not_initialized`(Android 에서 아래 TLS 초기화 없이 `open_core`) |
+| `NotReady { reason }` | `no_stt`·`no_local_stt`·`vad_failed`·`busy`(「받아쓰기 세션」) |
+| `Cancelled` | 녹음 중에 취소한 세션의 `finish` |
+| `Network { kind }`·`Sync { code }` | 작업 D 가 채운다. 받아쓰기의 STT·LLM 실패는 오류가 아니라 결과다 |
+| `Internal { code }` | `panic`(잡힌 패닉 — 그 `TalkloftCore` 는 다시 연다), `cancelled_task`, `runtime`, `no_settings_db`, `log_sink_installed`, `tls_not_initialized`(Android 에서 아래 TLS 초기화 없이 `open_core`), 세션의 `pcm_odd_bytes`·`sample_rate`·`sample_rate_changed`·`session_finished`, `report_insert` 의 `utterance_id` |
 
 - 설정 검증 진단의 한국어 문장(config 크레이트)은 넘기지 않는다. 데스크톱 화면처럼 문장을 보일 자리가 생기면 그때 `code` 를 더한다(D-70 의 범위와 같은 생각).
 - 패닉은 UniFFI 가 잡아 Kotlin 예외로 바꾼다. ffi 산출물은 `panic = "unwind"` 를 유지한다(워크스페이스 프로필에 `panic = "abort"` 를 두지 않는다).
@@ -189,13 +275,18 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 ## 시험
 
 - `cargo test -p talkloft-ffi`: ffi 를 Rust 라이브러리로 부른다. 임시 데이터 폴더와 가짜 콜백(`SecretStore`·`HostInfo`·`LogSink`)을 쓰고 키체인·네트워크·실제 데이터 폴더를 건드리지 않는다. 여는 것(폴더·기기 ID·기기 이름), 읽기, 쓰기 경로와 실행 중 구성 교체, 거절 코드, API 키 넣기·지우기·상태(저장소 실패는 「읽지 못함」), 값이 상태·오류에 나가지 않음, `SensitiveText` 의 `Debug`, 로그 출구가 내용을 가림, 처음 값이 Android 기본 설정(원격뿐·단축키 없음·이 기기 모델 칸 없음)임, Android 기본 YAML 이 Android 규칙으로는 통과하고 데스크톱 규칙으로는 세 자리에서만 걸림(`android_defaults_pass_only_under_android_rules`)을 본다.
+- 받아쓰기 세션(`session_tests.rs`): 원격 STT·LLM 은 가짜 서버(wiremock), 오디오는 합성 신호(톤·무음), VAD 는 모델이 없어도 되는 Earshot 이다. 시작할 때 막는 넷(`no_stt`·`no_local_stt`·`vad_failed`·`busy`), 한 발화의 상태 알림·조각 수·음량·기록(`insert_unconfirmed`)과 `report_insert`, `recordHistory: false` 가 행을 남기지 않음, 48 kHz 리샘플, PCM 거절, 무음은 `EMPTY`, STT 실패는 `FAILED` 와 까닭 코드, 녹음 중 취소(기록은 `cancelled`, 전사 요청 없음), 정리 중 취소가 걸린 LLM 요청을 끊음, 던지는 콜백에도 끝까지 감, 선택 텍스트 맥락과 결과 `Debug` 에 내용이 없음을 본다.
+- **결정적 단계 동등**(D-72 「결과가 같은지 보는 방법」 첫 줄, `manifest_items_give_the_same_deterministic_result_through_ffi_and_core`): `eval/manifest.yaml` 의 `verbatim`·`expected` 가 있는 모든 발화를 그 프로필로, ffi 겉면(가짜 서버가 `verbatim` 을 전사로, `expected` 를 정리 결과로 줌)과 core 직접 호출(같은 구성, 프로세스 안 가짜 제공자)로 돌려 사전 치환 글·프롬프트 버전(내용 주소)·정리 제공자·건너뛴 까닭·출력 검사 기록·최종 글이 모두 같은지 본다.
+- **조각 경계 동등:** 같은 16 kHz PCM 을 `feed` 로 넣은 경계(기록의 `chunks_json`)가 `ChunkSegmenter` 에 바로 넣은 경계와 같다. CI 는 Earshot·합성 신호로 돈다. Silero·실제 말소리(공개 음성 파일, 평가 오디오 아님)는 `TALKLOFT_SILERO_MODEL`·`TALKLOFT_SPEECH_WAV` 가 있을 때만 돈다(`ignored`, 만드는 법은 시험 주석). Android(arm64)와 macOS 의 경계 비교는 작업 F 다.
 - Kotlin/JVM(D-72 사용자 결정 5): `apps/android` 의 `:core-bridge` 단위 시험 `RealFfiTest` 가 생성 바인딩과 JNA 로 호스트용 `libtalkloft_ffi.dylib`/`.so` 를 불러 한국어·이모지·결합 문자·긴 글의 왕복, 빈 글, 오류 갈래(`Config`·`Storage`·`Auth`), 코루틴 취소, 콜백(`SecretStore`·`LogSink`)이 던진 Kotlin 예외, 닫은 객체, `SensitiveText`, 파사드 시나리오 표를 본다(목록은 android.md 「시험」). CI 는 `ffi-bindings` 잡이 바인딩을 다시 만든 그 라이브러리로 돈다: `./gradlew :core-bridge:testDebugUnitTest -Ptalkloft.hostFfiDir=target/debug`. 바인딩과 라이브러리의 체크섬이 어긋나도 여기서 실패한다.
-- 세션(작업 C)이 생기면 같은 시험에 세션 겉면(진행 중 HTTP 를 끊는 취소, `SessionListener` 콜백 예외)을 더한다.
+- `RealFfiTest` 에 세션 겉면(진행 중 HTTP 를 끊는 취소, `SessionListener` 콜백 예외)을 더하는 것은 남았다(작업 C 판단 기록 「남은 것」).
 
 ## 다음 작업이 더할 자리
 
 | 작업 | 더하는 것 |
 | --- | --- |
-| C | audio 를 더한 뒤 Android 빌드가 그대로 도는지(`scripts/build-android-ffi.sh`, ONNX Runtime `.so` 를 크기 표에), `RealFfiTest` 에 세션 겉면, `DictationSession`(`start` 의 선택 칸 `record_history`, D-75), `SessionListener`, `report_insert`, audio 의존, `NotReady`·`Network`·`Cancelled` 갈래 채우기, 원격·클라우드 STT 가 하나도 없을 때와 그 프로필의 방식이 local 일 때 start 를 NotReady { reason }(no_stt·no_local_stt)로 막기(D-75 「시작할 때 막는 것」, B2 가 설정 검증에서 뺀 자리) |
 | D | 동기화 겉면, `Sync` 갈래 |
 | D-73 E | 읽기 옆의 `SttDisclosure` 레코드 |
+| C 후속 | `RealFfiTest` 에 세션 겉면(파사드에 세션이 생기고 ffi 로 원격 STT 제공자를 만들 수 있게 된 뒤), APK 에 ONNX Runtime 고지(앱 안 「정보」 화면, D-75 작업 D. 원문은 `THIRD_PARTY_NOTICES.md` 「ONNX Runtime」) |
+| D-75 B | 세션 결과에 입력 방식(`output.mode`·`press_enter`)과 미리보기 띠, `match.android_package`·`exclude_apps.android_package`(지금은 칩·`default` 만 맞고 제외하지 않음), 띄어쓰기 판정 함수, Silero 모델을 APK 자산에서 풀어 `set_vad_model` |
+| D-74 | 통합 처리(`pipeline.mode: integrated`)면 세션이 조각을 나누지 않고 릴레이에 흘려 보내는 길. 겉면(`feed`·`finish`)은 그대로다 |

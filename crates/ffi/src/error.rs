@@ -21,12 +21,13 @@ pub enum TalkloftError {
     /// API 키를 읽지·쓰지 못했다. `reference` 는 `keychain:<이름>` 꼴이다(값은 없다).
     #[error("auth: {reference}")]
     Auth { reference: String },
-    /// 받아쓰기를 시작할 수 없다(데스크톱 `NotReadyReason` 과 같은 까닭 코드, 작업 C).
+    /// 받아쓰기를 시작할 수 없다: `no_stt`·`no_local_stt`·`vad_failed`·`busy`(ffi.md 「오류」).
     #[error("not ready: {reason}")]
     NotReady { reason: String },
     /// 동기화 실패(작업 D).
     #[error("sync: {code}")]
     Sync { code: String },
+    /// 녹음 중에 취소한 세션을 `finish` 했다.
     #[error("cancelled")]
     Cancelled,
     /// 내부 오류(잡힌 패닉 포함). 그 `TalkloftCore` 는 다시 연다.
@@ -51,6 +52,12 @@ impl TalkloftError {
     pub(crate) fn internal(code: &str) -> Self {
         Self::Internal {
             code: code.to_owned(),
+        }
+    }
+
+    pub(crate) fn not_ready(reason: &str) -> Self {
+        Self::NotReady {
+            reason: reason.to_owned(),
         }
     }
 

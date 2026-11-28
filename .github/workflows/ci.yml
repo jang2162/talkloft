@@ -143,6 +143,7 @@ jobs:
       # 래퍼 jar 검증과 Gradle 캐시.
       - uses: gradle/actions/setup-gradle@v4
       # -Ptalkloft.rust=true: 디버그 변형의 libtalkloft_ffi.so 를 cargo ndk 로 빌드해 APK 에 넣는다. AGP 가 같은 NDK 로 strip 한다.
+      # ONNX Runtime 은 위 build-android-ffi.sh 가 받아 둔 target/onnxruntime-android/<판> 을 쓴다(core-bridge 의 기본 자리, 판은 scripts/onnxruntime-android.env).
       - run: ./gradlew --console=plain -Ptalkloft.rust=true assembleDebug testDebugUnitTest lintDebug
       # 디버그 APK 와 릴리스 .so 를 산출물로만 올린다. 릴리스 서명은 CI 가 하지 않는다(D-75 「배포와 서명」).
       - uses: actions/upload-artifact@v4

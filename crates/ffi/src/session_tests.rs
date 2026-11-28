@@ -1,0 +1,1111 @@
+//! 받아쓰기 세션(작업 C)을 Rust 라이브러리로 부르는 시험. 원격 STT·LLM 은 가짜 서버(wiremock)이고, 오디오는 합성
+//! 신호(톤·무음)다. 평가 오디오(사용자 목소리)는 쓰지 않는다. Silero 와 실제 말소리로 조각 경계를 보는 시험은 모델과
+//! 공개 음성 파일이 있을 때만 돈다(`ignored`).
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use talkloft_audio::{ChunkSegmenter, STT_SAMPLE_RATE, VadResources};
+use talkloft_config::config_file::{VadBackend, VadConfig};
+use talkloft_config::settings::Change;
+use talkloft_config::{KeyPath, Profile};
+use talkloft_core::{
+    AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, Cleaner, LlmCapabilities,
+    LlmChain, LlmProvider, LlmRequest, LlmResult, Outcome, ProviderError, RecordingSession,
+    Sensitive, SttCapabilities, SttProvider, SttRequest, SttResult, Trace, TraceContext,
+    UtteranceId, async_trait,
+};
+use talkloft_host::settings::Edit;
+use talkloft_store::{Utterance, UtteranceMode, UtteranceStatus};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use crate::tests::{Opened, open};
+use crate::*;
+use talkloft_host::dictation::{profile_defaults, prompt_source};
+
+const RATE: usize = STT_SAMPLE_RATE as usize;
+const SECRET_CANARY: &str = "받아쓴-내용-CANARY-3f9";
+
+// --- 준비 -------------------------------------------------------------------------
+
+/// 세션이 알린 것.
+#[derive(Default)]
+struct Events {
+    states: Mutex<Vec<SessionState>>,
+    chunks: Mutex<Vec<u32>>,
+    levels: AtomicU32,
+}
+
+impl SessionListener for Arc<Events> {
+    fn on_state(&self, state: SessionState) -> Result<(), SessionListenerError> {
+        self.states.lock().unwrap().push(state);
+        Ok(())
+    }
+
+    fn on_chunk_transcribed(&self, transcribed: u32) -> Result<(), SessionListenerError> {
+        self.chunks.lock().unwrap().push(transcribed);
+        Ok(())
+    }
+
+    fn on_level(&self, level: f32) -> Result<(), SessionListenerError> {
+        assert!((0.0..=1.0).contains(&level), "{level}");
+        self.levels.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// Kotlin 구현이 예외를 던지는 것과 같다. 받아쓰기는 멈추지 않아야 한다.
+struct FailingListener;
+
+impl SessionListener for FailingListener {
+    fn on_state(&self, _: SessionState) -> Result<(), SessionListenerError> {
+        Err(SessionListenerError::Failed)
+    }
+    fn on_chunk_transcribed(&self, _: u32) -> Result<(), SessionListenerError> {
+        Err(SessionListenerError::Failed)
+    }
+    fn on_level(&self, _: f32) -> Result<(), SessionListenerError> {
+        Err(SessionListenerError::Failed)
+    }
+}
+
+fn write(opened: &Opened, path: &str, value: Value) {
+    opened
+        .core
+        .host()
+        .write_settings(Edit::Screen(Change::SetKey {
+            path: KeyPath::parse(path),
+            value,
+        }))
+        .unwrap();
+}
+
+/// 원격 STT(`home`)와 정리(`local`)를 가짜 서버로 돌리는 코어. VAD 는 모델이 없어도 되는 Earshot 이다.
+async fn ready(server: &MockServer) -> Opened {
+    let opened = open().await;
+    let base = format!("{}/v1", server.uri());
+    write(
+        &opened,
+        "stt.providers.home",
+        json!({ "type": "openai_compatible", "base_url": base, "model": "whisper-test" }),
+    );
+    write(&opened, "stt.remote", json!("home"));
+    write(&opened, "vad.backend", json!("earshot"));
+    write(&opened, "llm.providers.local.base_url", json!(base));
+    write(&opened, "llm.chain", json!(["local"]));
+    opened
+}
+
+async fn mount_stt(server: &MockServer, text: &str) {
+    Mock::given(method("POST"))
+        .and(path("/v1/audio/transcriptions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "text": text })))
+        .mount(server)
+        .await;
+}
+
+fn chat(content: &str) -> Value {
+    json!({
+        "id": "chatcmpl-1", "object": "chat.completion", "model": "gemma-test",
+        "choices": [{ "index": 0, "message": { "role": "assistant", "content": content }, "finish_reason": "stop" }],
+        "usage": { "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15 }
+    })
+}
+
+async fn mount_llm(server: &MockServer, content: &str, delay: Duration) {
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(chat(content))
+                .set_delay(delay),
+        )
+        .mount(server)
+        .await;
+}
+
+fn ms(n: usize) -> usize {
+    n * RATE / 1000
+}
+
+fn silence(n: usize) -> Vec<f32> {
+    vec![0.0; ms(n)]
+}
+
+fn tone_at(rate: usize, n: usize) -> Vec<f32> {
+    (0..n * rate / 1000)
+        .map(|i| 0.3 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / rate as f32).sin())
+        .collect()
+}
+
+/// 조각 하나가 되는 신호: 쉼 300 ms, 톤 1.2 초, 쉼 800 ms.
+fn one_phrase() -> Vec<f32> {
+    [silence(300), tone_at(RATE, 1200), silence(800)].concat()
+}
+
+/// 쉼으로 끝난 말 둘 + 쉼 없이 끝나는 꼬리(조각 셋).
+fn two_phrases_and_a_tail() -> Vec<f32> {
+    [
+        silence(300),
+        tone_at(RATE, 800),
+        silence(600),
+        tone_at(RATE, 800),
+        silence(600),
+        tone_at(RATE, 700),
+    ]
+    .concat()
+}
+
+fn pcm16(samples: &[f32]) -> Vec<u8> {
+    samples
+        .iter()
+        .flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes())
+        .collect()
+}
+
+/// `AudioRecord` 처럼 100 ms 씩 넣는다.
+fn feed_all(session: &DictationSession, samples: &[f32], rate: u32) {
+    for piece in samples.chunks(rate as usize / 10) {
+        session.feed(pcm16(piece), rate).unwrap();
+    }
+}
+
+fn request(profile: Option<&str>) -> DictationStart {
+    DictationStart {
+        app_package: Some("com.example.chat".into()),
+        profile_id: profile.map(str::to_owned),
+        selection: None,
+        record_history: true,
+    }
+}
+
+async fn start(opened: &Opened, request: DictationStart) -> (Arc<DictationSession>, Arc<Events>) {
+    let events = Arc::new(Events::default());
+    let session = opened
+        .core
+        .start_dictation(request, Box::new(Arc::clone(&events)))
+        .await
+        .unwrap();
+    (session, events)
+}
+
+async fn start_err(opened: &Opened, request: DictationStart) -> TalkloftError {
+    opened
+        .core
+        .start_dictation(request, Box::new(Arc::new(Events::default())))
+        .await
+        .expect_err("start is refused")
+}
+
+fn row(opened: &Opened, id: &str) -> Option<Utterance> {
+    let id: UtteranceId = id.parse().unwrap();
+    opened
+        .core
+        .host()
+        .store()
+        .lock()
+        .unwrap()
+        .get_utterance(&id)
+        .unwrap()
+}
+
+/// 백그라운드 기록(녹음 중 취소)을 기다린다.
+async fn wait_row(opened: &Opened, id: &str) -> Utterance {
+    for _ in 0..200 {
+        if let Some(row) = row(opened, id) {
+            return row;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no row for {id}");
+}
+
+fn not_ready(reason: &str) -> TalkloftError {
+    TalkloftError::NotReady {
+        reason: reason.into(),
+    }
+}
+
+// --- 시작할 때 막는 것 -----------------------------------------------------------
+
+/// Android 첫 실행(처음 값)에는 원격 STT 가 없다 — 검증은 통과시키고 시작에서 막는다(D-75, B2).
+#[tokio::test(flavor = "multi_thread")]
+async fn first_run_without_remote_stt_is_no_stt() {
+    let opened = open().await;
+    write(&opened, "vad.backend", json!("earshot"));
+    assert_eq!(start_err(&opened, request(None)).await, not_ready("no_stt"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_profile_or_device_mode_is_no_local_stt() {
+    let server = MockServer::start().await;
+    let opened = ready(&server).await;
+    opened
+        .core
+        .set_profile_key(
+            "ai_coding".into(),
+            "stt.mode".into(),
+            SettingValue::Text {
+                value: "local".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        start_err(&opened, request(Some("ai_coding"))).await,
+        not_ready("no_local_stt")
+    );
+    // 다른 프로필은 그대로 받아쓴다. 막힌 시작은 「진행 중」을 남기지 않는다.
+    let (session, _) = start(&opened, request(Some("messenger"))).await;
+    session.cancel();
+    drop(session);
+
+    let opened = ready(&server).await;
+    write(&opened, "stt.mode", json!("local"));
+    assert_eq!(
+        start_err(&opened, request(None)).await,
+        not_ready("no_local_stt")
+    );
+}
+
+/// Silero 인데 모델 경로가 없거나 열지 못하면 녹음을 시작하지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn silero_without_a_usable_model_is_vad_failed() {
+    let server = MockServer::start().await;
+    let opened = ready(&server).await;
+    write(&opened, "vad.backend", json!("silero"));
+    assert_eq!(
+        start_err(&opened, request(None)).await,
+        not_ready("vad_failed")
+    );
+    opened
+        .core
+        .set_vad_model(Some("/nonexistent/silero_vad_v4.onnx".into()));
+    assert_eq!(
+        start_err(&opened, request(None)).await,
+        not_ready("vad_failed")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_dictation_waits_until_the_first_is_processed() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "배포").await;
+    let opened = ready(&server).await;
+    let (first, _) = start(&opened, request(None)).await;
+    assert_eq!(start_err(&opened, request(None)).await, not_ready("busy"));
+    feed_all(&first, &one_phrase(), 16_000);
+    first.finish().await.unwrap();
+    let (second, _) = start(&opened, request(None)).await;
+    second.cancel();
+}
+
+// --- 한 발화 ---------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dictation_runs_stt_cleaning_and_records_until_the_insert_is_reported() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "오늘 배포 스크립트를 고쳐서 다시 올려 줘").await;
+    mount_llm(
+        &server,
+        "오늘 배포 스크립트를 고쳐서 다시 올려 줘.",
+        Duration::ZERO,
+    )
+    .await;
+    let opened = ready(&server).await;
+    let (session, events) = start(&opened, request(Some("messenger"))).await;
+    feed_all(&session, &one_phrase(), 16_000);
+    let outcome = session.finish().await.unwrap();
+
+    assert_eq!(outcome.status, DictationStatus::Insert);
+    assert_eq!(outcome.utterance_id, session.utterance_id());
+    assert_eq!(
+        outcome.text.as_ref().unwrap().expose(),
+        "오늘 배포 스크립트를 고쳐서 다시 올려 줘."
+    );
+    assert_eq!(outcome.profile_id.as_deref(), Some("messenger"));
+    assert_eq!(outcome.stt_provider.as_deref(), Some("home"));
+    assert_eq!(outcome.llm_provider.as_deref(), Some("local"));
+    assert_eq!(outcome.stt_failure, None);
+    assert!(outcome.recorded);
+    assert_eq!(
+        *events.states.lock().unwrap(),
+        [
+            SessionState::Listening,
+            SessionState::Transcribing,
+            SessionState::Cleaning
+        ]
+    );
+    assert_eq!(*events.chunks.lock().unwrap(), [1]);
+    assert!(events.levels.load(Ordering::SeqCst) > 0);
+
+    let recorded = row(&opened, &outcome.utterance_id).unwrap();
+    assert_eq!(recorded.fields.status, UtteranceStatus::InsertUnconfirmed);
+    assert_eq!(recorded.fields.app_id.as_deref(), Some("com.example.chat"));
+    assert_eq!(recorded.fields.mode, Some(UtteranceMode::Dictate));
+    assert_eq!(recorded.fields.chunk_count, Some(1));
+    assert!(recorded.fields.latency_ms.is_some());
+    assert_eq!(recorded.fields.input_device, None);
+
+    let id = outcome.utterance_id.clone();
+    assert!(
+        opened
+            .core
+            .report_insert(id.clone(), InsertResult::Inserted)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        row(&opened, &id).unwrap().fields.status,
+        UtteranceStatus::Inserted
+    );
+    // 두 번째 알림은 아무것도 바꾸지 않는다.
+    assert!(
+        !opened
+            .core
+            .report_insert(id.clone(), InsertResult::Failed)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        row(&opened, &id).unwrap().fields.status,
+        UtteranceStatus::Inserted
+    );
+    // 두 번째 finish.
+    assert_eq!(
+        session.finish().await.unwrap_err(),
+        TalkloftError::internal("session_finished")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_insert_leaves_the_record_unconfirmed() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "확인").await;
+    let opened = ready(&server).await;
+    let (session, _) = start(&opened, request(None)).await;
+    feed_all(&session, &one_phrase(), 16_000);
+    let outcome = session.finish().await.unwrap();
+    // 짧은 발화라 정리하지 않는다. 사전 치환까지 한 원문이 입력된다.
+    assert_eq!(outcome.text.unwrap().expose(), "확인");
+    assert_eq!(
+        outcome.llm_skipped_reason.as_deref(),
+        Some("short_utterance")
+    );
+    assert!(
+        opened
+            .core
+            .report_insert(outcome.utterance_id.clone(), InsertResult::Failed)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        row(&opened, &outcome.utterance_id).unwrap().fields.status,
+        UtteranceStatus::InsertUnconfirmed
+    );
+    assert_eq!(
+        opened
+            .core
+            .report_insert("not-a-ulid".into(), InsertResult::Inserted)
+            .await
+            .unwrap_err(),
+        TalkloftError::internal("utterance_id")
+    );
+}
+
+/// 기록 DB 에 발화 행도 프롬프트 버전 행도 없다.
+fn history_is_empty(opened: &Opened) -> bool {
+    let store = opened.core.host().store().lock().unwrap();
+    store.recent_utterances(100).unwrap().is_empty()
+        && store.recent_prompt_versions(100).unwrap().is_empty()
+}
+
+/// 시크릿 칸(D-75): 받아쓰기는 하되 기록 DB 에 남기지 않는다. 정리(LLM)와 선택 텍스트 맥락까지 간 발화도 발화 행과
+/// 프롬프트 버전 행을 남기지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn record_history_off_leaves_no_row() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "비밀 메모를 정리해서 다시 써 줘 내일 회의 전에").await;
+    mount_llm(
+        &server,
+        "비밀 메모를 정리해서 다시 써 줘. 내일 회의 전에.",
+        Duration::ZERO,
+    )
+    .await;
+    let opened = ready(&server).await;
+    let mut req = request(Some("messenger"));
+    req.record_history = false;
+    req.selection = Some(SensitiveText::new("시크릿 칸의 선택".into()));
+    let (session, _) = start(&opened, req).await;
+    feed_all(&session, &one_phrase(), 16_000);
+    let outcome = session.finish().await.unwrap();
+    assert_eq!(outcome.status, DictationStatus::Insert);
+    assert_eq!(outcome.llm_provider.as_deref(), Some("local"));
+    assert!(!outcome.recorded);
+    assert!(row(&opened, &outcome.utterance_id).is_none());
+    assert!(history_is_empty(&opened));
+    assert!(
+        !opened
+            .core
+            .report_insert(outcome.utterance_id, InsertResult::Inserted)
+            .await
+            .unwrap()
+    );
+}
+
+/// 시크릿 칸에서 녹음 중에 취소해도 `cancelled` 행을 남기지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn record_history_off_cancel_while_recording_leaves_no_row() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "버린 비밀").await;
+    let opened = ready(&server).await;
+    let mut req = request(None);
+    req.record_history = false;
+    let (session, _) = start(&opened, req).await;
+    session.feed(pcm16(&tone_at(RATE, 600)), 16_000).unwrap();
+    session.cancel();
+    // 취소한 발화의 처리는 백그라운드에서 몇 ms 안에 끝난다(기록을 켠 같은 길은 `wait_row` 가 곧 행을 본다). 0.5초 동안
+    // 행이 생기지 않는지 본다.
+    for _ in 0..50 {
+        assert!(row(&opened, &session.utterance_id()).is_none());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(history_is_empty(&opened));
+}
+
+/// 프롬프트 버전의 `source` 는 사용자 층(프로필 지시문 등)이 있으면 `user_edit`, 없으면 `app_update` 다. 기본 프로필
+/// 가운데 `ai_coding` 만 지시문이 있다.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_prompt_version_source_follows_the_user_layer() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "이 함수에 테스트를 더해 주고 이름도 바꿔 줘").await;
+    mount_llm(
+        &server,
+        "이 함수에 테스트를 더해 주고 이름도 바꿔 줘.",
+        Duration::ZERO,
+    )
+    .await;
+    let opened = ready(&server).await;
+    for (profile, expected) in [
+        ("ai_coding", talkloft_store::PromptVersionSource::UserEdit),
+        ("messenger", talkloft_store::PromptVersionSource::AppUpdate),
+    ] {
+        let (session, _) = start(&opened, request(Some(profile))).await;
+        feed_all(&session, &one_phrase(), 16_000);
+        let outcome = session.finish().await.unwrap();
+        let id = row(&opened, &outcome.utterance_id)
+            .unwrap()
+            .fields
+            .prompt_version_id
+            .expect("cleaned");
+        let version = opened
+            .core
+            .host()
+            .store()
+            .lock()
+            .unwrap()
+            .get_prompt_version(&id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(version.source, expected, "{profile}");
+    }
+}
+
+/// 릴레이를 통합 처리(`pipeline.mode: integrated`)로만 설정하고 원격 STT 가 없으면 아직 `no_stt` 다 — 세션이 쓸 릴레이
+/// 클라이언트(`PipelineProvider` 구현)가 없어 시작해도 그 발화는 반드시 실패하기 때문이다(판단 기록 「리뷰 반영」). 릴레이를
+/// 게이트웨이(`openai_compatible` 제공자)로 쓰면 보통 원격 STT 라 받아쓴다(`ready` 의 구성이 그 꼴이다). D-74 의 릴레이
+/// 클라이언트가 들어오면 이 시험을 「시작된다」로 뒤집는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_integrated_relay_alone_is_still_no_stt() {
+    let opened = open().await;
+    write(&opened, "vad.backend", json!("earshot"));
+    write(
+        &opened,
+        "pipeline.relays.home",
+        json!({ "base_url": "http://127.0.0.1:18300", "token": "keychain:relay-home" }),
+    );
+    write(&opened, "pipeline.relay", json!("home"));
+    write(&opened, "pipeline.mode", json!("integrated"));
+    assert_eq!(start_err(&opened, request(None)).await, not_ready("no_stt"));
+}
+
+/// 48 kHz 로 넣어도 Rust 가 16 kHz 로 바꿔 같은 처리를 한다.
+#[tokio::test(flavor = "multi_thread")]
+async fn pcm_at_48_khz_is_resampled() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "사십팔 킬로헤르츠").await;
+    let opened = ready(&server).await;
+    let (session, events) = start(&opened, request(None)).await;
+    let pcm = [
+        vec![0.0; 48 * 300],
+        tone_at(48_000, 1200),
+        vec![0.0; 48 * 800],
+    ]
+    .concat();
+    feed_all(&session, &pcm, 48_000);
+    let outcome = session.finish().await.unwrap();
+    assert_eq!(outcome.status, DictationStatus::Insert);
+    assert_eq!(*events.chunks.lock().unwrap(), [1]);
+    let fields = row(&opened, &outcome.utterance_id).unwrap().fields;
+    // 녹음 길이는 16 kHz 로 잰다: 약 2.3 초.
+    let audio_ms = fields.audio_ms.unwrap();
+    assert!((1500..=2400).contains(&audio_ms), "{audio_ms}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bad_pcm_is_refused_and_pcm_after_finish_is_dropped() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "끝").await;
+    let opened = ready(&server).await;
+    let (session, _) = start(&opened, request(None)).await;
+    assert_eq!(
+        session.feed(vec![0, 0, 0], 16_000).unwrap_err(),
+        TalkloftError::internal("pcm_odd_bytes")
+    );
+    assert_eq!(
+        session.feed(vec![0, 0], 4_000).unwrap_err(),
+        TalkloftError::internal("sample_rate")
+    );
+    session.feed(pcm16(&silence(100)), 16_000).unwrap();
+    assert_eq!(
+        session.feed(pcm16(&silence(100)), 44_100).unwrap_err(),
+        TalkloftError::internal("sample_rate_changed")
+    );
+    feed_all(&session, &one_phrase(), 16_000);
+    session.finish().await.unwrap();
+    // 끝난 뒤 온 PCM 은 버린다(Kotlin 의 녹음 스레드가 늦게 한 번 더 넣을 수 있다).
+    session.feed(pcm16(&silence(100)), 16_000).unwrap();
+}
+
+/// 무음뿐이면 조각이 없고 결과는 `Empty` 다(입력하지 않는다).
+#[tokio::test(flavor = "multi_thread")]
+async fn silence_only_is_empty() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "들리면 안 됨").await;
+    let opened = ready(&server).await;
+    let (session, events) = start(&opened, request(None)).await;
+    feed_all(&session, &silence(1500), 16_000);
+    let outcome = session.finish().await.unwrap();
+    assert_eq!(outcome.status, DictationStatus::Empty);
+    assert!(outcome.text.is_none());
+    assert!(events.chunks.lock().unwrap().is_empty());
+    assert_eq!(
+        row(&opened, &outcome.utterance_id).unwrap().fields.status,
+        UtteranceStatus::Empty
+    );
+}
+
+/// 원격 STT 가 실패하면 이 기기로 폴백하지 않고 그 발화는 실패다(D-72). 까닭은 코드로 온다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failing_remote_stt_fails_the_utterance_with_its_reason() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/audio/transcriptions"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    let opened = ready(&server).await;
+    let (session, events) = start(&opened, request(None)).await;
+    feed_all(&session, &one_phrase(), 16_000);
+    let outcome = session.finish().await.unwrap();
+    assert_eq!(outcome.status, DictationStatus::Failed);
+    assert!(outcome.text.is_none());
+    assert_eq!(outcome.stt_failure.as_deref(), Some("fallback_unavailable"));
+    assert!(events.chunks.lock().unwrap().is_empty());
+    assert_eq!(
+        row(&opened, &outcome.utterance_id).unwrap().fields.status,
+        UtteranceStatus::Failed
+    );
+}
+
+// --- 취소 ------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_while_recording_drops_the_audio_and_records_a_cancelled_utterance() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "버린 말").await;
+    let opened = ready(&server).await;
+    let (session, _) = start(&opened, request(None)).await;
+    // 조각이 끝나기 전(쉼 전)에 취소한다.
+    session.feed(pcm16(&tone_at(RATE, 600)), 16_000).unwrap();
+    session.cancel();
+    assert_eq!(
+        session.finish().await.unwrap_err(),
+        TalkloftError::Cancelled
+    );
+    // 취소하고 곧 다시 누르면 시작된다 — 앞 발화의 `cancelled` 기록이 아직 끝나지 않았어도.
+    let (next, _) = start(&opened, request(None)).await;
+    next.cancel();
+    let recorded = wait_row(&opened, &session.utterance_id()).await;
+    assert_eq!(recorded.fields.status, UtteranceStatus::Cancelled);
+    // 전사 요청은 없다(정리 체인 맨 앞 자체 서버의 준비 운전 요청은 녹음을 시작할 때 이미 나갔다, D-54).
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .all(|r| r.url.path() != "/v1/audio/transcriptions")
+    );
+}
+
+/// 정리 요청이 걸려 있는 동안 취소하면 그 요청을 끊고 `finish` 가 곧 `Cancelled` 결과를 낸다(D-72 「확인할 것」의 첫 줄).
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_while_cleaning_cuts_the_llm_request() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "정리가 오래 걸리는 꽤 긴 문장을 받아쓴다").await;
+    mount_llm(&server, "안 와야 한다", Duration::from_secs(30)).await;
+    let opened = ready(&server).await;
+    write(&opened, "llm.timeout_ms", json!(60_000));
+    write(&opened, "llm.budget_ms", json!(60_000));
+    let (session, events) = start(&opened, request(None)).await;
+    feed_all(&session, &one_phrase(), 16_000);
+    let finishing = {
+        let session = Arc::clone(&session);
+        tokio::spawn(async move { session.finish().await })
+    };
+    // 정리 중이 될 때까지 기다린 뒤 취소한다.
+    for _ in 0..500 {
+        if events
+            .states
+            .lock()
+            .unwrap()
+            .contains(&SessionState::Cleaning)
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let cancelled_at = std::time::Instant::now();
+    session.cancel();
+    let outcome = tokio::time::timeout(Duration::from_secs(5), finishing)
+        .await
+        .expect("finish returns soon after cancel")
+        .unwrap()
+        .unwrap();
+    assert!(cancelled_at.elapsed() < Duration::from_secs(5));
+    assert_eq!(outcome.status, DictationStatus::Cancelled);
+    assert!(outcome.text.is_none());
+    assert_eq!(
+        row(&opened, &outcome.utterance_id).unwrap().fields.status,
+        UtteranceStatus::Cancelled
+    );
+}
+
+/// Kotlin 쪽 콜백이 예외를 던져도 받아쓰기는 끝까지 간다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_throwing_listener_does_not_stop_the_dictation() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "콜백이 실패해도").await;
+    let opened = ready(&server).await;
+    let session = opened
+        .core
+        .start_dictation(request(None), Box::new(FailingListener))
+        .await
+        .unwrap();
+    feed_all(&session, &one_phrase(), 16_000);
+    let outcome = session.finish().await.unwrap();
+    assert_eq!(outcome.status, DictationStatus::Insert);
+}
+
+// --- 선택 텍스트·내용 보호 --------------------------------------------------------
+
+/// 선택 텍스트는 맥락 방식으로만 쓴다: 정리 프롬프트에 들어가고 기록에는 길이·해시와 출처가 남는다. 결과 레코드의
+/// `Debug`(Kotlin `toString` 의 자리)에는 받아쓴 글도 선택 텍스트도 나오지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_selection_is_used_as_context_and_content_stays_out_of_debug() {
+    let server = MockServer::start().await;
+    mount_stt(
+        &server,
+        &format!("{SECRET_CANARY} 이 부분을 조금 더 다듬어 줘"),
+    )
+    .await;
+    mount_llm(
+        &server,
+        &format!("{SECRET_CANARY} 이 부분을 조금 더 다듬어 줘."),
+        Duration::ZERO,
+    )
+    .await;
+    let opened = ready(&server).await;
+    let mut req = request(Some("messenger"));
+    req.selection = Some(SensitiveText::new("선택-CANARY 원래 문단".into()));
+    let (session, _) = start(&opened, req).await;
+    feed_all(&session, &one_phrase(), 16_000);
+    let outcome = session.finish().await.unwrap();
+
+    let llm_body = server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        // 녹음을 시작할 때 나간 준비 운전 요청(D-54)이 아니라 받아쓴 글을 실은 정리 요청.
+        .find(|r| String::from_utf8_lossy(&r.body).contains(SECRET_CANARY))
+        .expect("cleaning request");
+    assert!(String::from_utf8_lossy(&llm_body.body).contains("선택-CANARY 원래 문단"));
+
+    let fields = row(&opened, &outcome.utterance_id).unwrap().fields;
+    assert_eq!(fields.mode, Some(UtteranceMode::DictateWithContext));
+    assert_eq!(fields.selected_text_len, Some(15));
+    assert!(fields.selected_text_hash.is_some());
+    assert_eq!(fields.selection_editable, Some(true));
+
+    let debug = format!("{outcome:?}");
+    assert!(!debug.contains(SECRET_CANARY), "{debug}");
+    assert!(!debug.contains("선택-CANARY"), "{debug}");
+}
+
+/// 프로필이 선택 텍스트를 끄면 넘겨도 쓰지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_profile_with_selected_text_off_ignores_the_selection() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "선택은 무시하고 이 문장만 정리해 줘").await;
+    mount_llm(
+        &server,
+        "선택은 무시하고 이 문장만 정리해 줘.",
+        Duration::ZERO,
+    )
+    .await;
+    let opened = ready(&server).await;
+    opened
+        .core
+        .set_profile_key(
+            "messenger".into(),
+            "context.selected_text".into(),
+            SettingValue::Bool { value: false },
+        )
+        .await
+        .unwrap();
+    let mut req = request(Some("messenger"));
+    req.selection = Some(SensitiveText::new("쓰면-안-되는-선택".into()));
+    let (session, _) = start(&opened, req).await;
+    feed_all(&session, &one_phrase(), 16_000);
+    let outcome = session.finish().await.unwrap();
+    let fields = row(&opened, &outcome.utterance_id).unwrap().fields;
+    assert_eq!(fields.mode, Some(UtteranceMode::Dictate));
+    assert_eq!(fields.selected_text_len, None);
+    for r in server.received_requests().await.unwrap() {
+        assert!(!String::from_utf8_lossy(&r.body).contains("쓰면-안-되는-선택"));
+    }
+}
+
+// --- 결정적 단계 동등(D-72 「결과가 같은지 보는 방법」 첫 줄) ----------------------
+
+struct FixedStt(String);
+
+#[async_trait]
+impl SttProvider for FixedStt {
+    fn id(&self) -> &str {
+        "home"
+    }
+
+    fn capabilities(&self) -> SttCapabilities {
+        SttCapabilities {
+            vocabulary: true,
+            context_prompt: true,
+            audio_leaves_device: true,
+        }
+    }
+
+    async fn transcribe(&self, _: SttRequest, _: CancelToken) -> Result<SttResult, ProviderError> {
+        Ok(SttResult {
+            text: Sensitive::new(self.0.clone()),
+            language: None,
+            elapsed: Duration::from_millis(1),
+            model: "whisper-test".into(),
+            revision: None,
+            quant: None,
+            sha256_prefix: None,
+            device: None,
+            vocabulary_echo_removed: false,
+        })
+    }
+}
+
+struct FixedLlm(String);
+
+#[async_trait]
+impl LlmProvider for FixedLlm {
+    fn id(&self) -> &str {
+        "local"
+    }
+
+    fn capabilities(&self) -> LlmCapabilities {
+        LlmCapabilities::default()
+    }
+
+    fn request_params(&self, _: &LlmRequest) -> Option<Value> {
+        None
+    }
+
+    async fn complete(&self, _: LlmRequest, _: CancelToken) -> Result<LlmResult, ProviderError> {
+        Ok(LlmResult {
+            text: Sensitive::new(self.0.clone()),
+            model: "gemma-test".into(),
+            input_tokens: None,
+            output_tokens: None,
+            elapsed: Duration::from_millis(1),
+        })
+    }
+}
+
+/// 조각 하나를 내고 끝나는 오디오.
+struct OneChunk(Mutex<Option<AudioChunk>>);
+
+#[async_trait]
+impl AudioSource for OneChunk {
+    fn input_device(&self) -> Option<String> {
+        None
+    }
+
+    async fn next_chunk(&self) -> Result<Option<AudioChunk>, AudioError> {
+        Ok(self.0.lock().unwrap().take())
+    }
+
+    fn stop(&self) {}
+}
+
+/// 결정적 단계의 결과(모델 이름처럼 가짜마다 다른 칸은 뺀다).
+#[derive(Debug, PartialEq, Eq)]
+struct Deterministic {
+    replaced: Option<String>,
+    final_text: Option<String>,
+    prompt_version: Option<String>,
+    llm_provider: Option<String>,
+    llm_skipped_reason: Option<String>,
+    guard: Option<Value>,
+}
+
+fn deterministic(fields: &talkloft_store::UtteranceFields) -> Deterministic {
+    Deterministic {
+        replaced: fields.replaced_text.as_ref().map(|t| t.expose().to_owned()),
+        final_text: fields.final_text.as_ref().map(|t| t.expose().to_owned()),
+        prompt_version: fields.prompt_version_id.as_ref().map(ToString::to_string),
+        llm_provider: fields.llm_provider.clone(),
+        llm_skipped_reason: fields.llm_skipped_reason.clone(),
+        guard: fields
+            .guard_json
+            .as_ref()
+            .map(|g| serde_json::from_str(g.expose()).unwrap()),
+    }
+}
+
+/// core 를 직접 불러 같은 단계를 돈다: 가짜 STT 가 `verbatim` 을 주고 → 사전 치환 → 프롬프트 조립 → 가짜 LLM 이
+/// `expected` 를 주고 → 출력 검사. 구성은 ffi 가 쓰는 것(코어의 설정)과 같다.
+async fn core_direct(
+    opened: &Opened,
+    profile: Option<&Profile>,
+    verbatim: &str,
+    expected: &str,
+) -> Deterministic {
+    let assembly = opened.core.host().assembly();
+    let chunk = AudioChunk::from(talkloft_audio::SpeechChunk {
+        index: 0,
+        pcm: Arc::from(tone_at(RATE, 1200)),
+        start_ms: 0,
+        boundary: talkloft_audio::ChunkBoundary::Stop,
+        weak: None,
+    });
+    let stt: Arc<dyn SttProvider> = Arc::new(FixedStt(verbatim.to_owned()));
+    let session = RecordingSession::start(
+        Arc::new(OneChunk(Mutex::new(Some(chunk)))),
+        Arc::new(assembly.stt_chain([stt])),
+        assembly.stt_settings(profile),
+    );
+    let output = session.finish().await;
+    let mut trace = Trace::from_session(
+        output,
+        assembly.replacer(),
+        TraceContext {
+            app_id: None,
+            profile_id: profile.map(|p| p.id.clone()),
+            mode: Some(UtteranceMode::Dictate),
+        },
+    );
+    let llm = &assembly.config().config.llm;
+    let chain = LlmChain::new(
+        vec![ChainEntry::new(
+            Arc::new(FixedLlm(expected.to_owned())) as Arc<dyn LlmProvider>,
+            Some(Duration::from_millis(u64::from(llm.timeout_ms))),
+        )],
+        Duration::from_millis(u64::from(llm.budget_ms)),
+    );
+    let defaults = profile_defaults();
+    let p = profile.unwrap_or(&defaults);
+    let prompts = &assembly.config().prompts;
+    let cleaner = Cleaner::new(
+        p,
+        prompts,
+        &assembly.config().dictionary,
+        prompt_source(p, prompts),
+    );
+    trace.run_llm(&chain, &cleaner, &CancelToken::new()).await;
+    let status = match trace.outcome() {
+        Outcome::Insert(_) => UtteranceStatus::InsertUnconfirmed,
+        Outcome::Empty => UtteranceStatus::Empty,
+        Outcome::Failed => UtteranceStatus::Failed,
+        Outcome::Cancelled => UtteranceStatus::Cancelled,
+    };
+    deterministic(
+        &trace
+            .to_new_utterance(opened.core.host().device_id(), status)
+            .fields,
+    )
+}
+
+/// 매니페스트(eval/manifest.yaml)의 모든 발화를 ffi 겉면(가짜 서버를 거친 원격 STT·LLM)과 core 직접 호출로 돌려 사전
+/// 치환·프롬프트 버전(내용 주소)·출력 검사 판정·최종 글이 모두 같은지 본다. 발화마다 그 프로필로 받아쓴다.
+#[tokio::test(flavor = "multi_thread")]
+async fn manifest_items_give_the_same_deterministic_result_through_ffi_and_core() {
+    let manifest_path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval/manifest.yaml");
+    let manifest = talkloft_eval::Manifest::load(&manifest_path).unwrap();
+    let server = MockServer::start().await;
+    let opened = ready(&server).await;
+    // 매니페스트의 `verbatim` 은 이미 기본 사전의 결과 꼴(React·useEffect)이라 기본 규칙이 걸리지 않는다. 사전 치환 단계도
+    // 비교하도록 매니페스트에 걸리는 규칙 하나를 더한다(두 길이 같은 사전을 쓴다).
+    opened
+        .core
+        .put_replacement(ReplacementInput {
+            pattern: "줘".into(),
+            to: "주세요".into(),
+            regex: false,
+            particles: false,
+        })
+        .await
+        .unwrap();
+    let mut compared = 0;
+    let mut cleaned = 0;
+    let mut replaced = 0;
+    for item in &manifest.items {
+        let (Some(verbatim), Some(expected)) = (&item.verbatim, &item.expected) else {
+            continue;
+        };
+        server.reset().await;
+        mount_stt(&server, verbatim.expose()).await;
+        mount_llm(&server, expected.expose(), Duration::ZERO).await;
+
+        let (session, events) = start(&opened, request(Some(&item.profile))).await;
+        feed_all(&session, &one_phrase(), 16_000);
+        let outcome = session.finish().await.unwrap();
+        assert_eq!(*events.chunks.lock().unwrap(), [1], "{}", item.id);
+        assert_eq!(outcome.profile_id.as_deref(), Some(item.profile.as_str()));
+        let through_ffi = deterministic(&row(&opened, &outcome.utterance_id).unwrap().fields);
+        assert_eq!(
+            outcome.text.as_ref().map(|t| t.expose()),
+            through_ffi.final_text,
+            "{}",
+            item.id
+        );
+
+        let assembly = opened.core.host().assembly();
+        let profile = assembly
+            .config()
+            .profiles
+            .profiles
+            .iter()
+            .find(|p| p.id == item.profile);
+        assert!(profile.is_some(), "{} 의 프로필", item.id);
+        let direct = core_direct(&opened, profile, verbatim.expose(), expected.expose()).await;
+        assert_eq!(through_ffi, direct, "{}", item.id);
+        compared += 1;
+        cleaned += usize::from(direct.llm_provider.is_some());
+        replaced += usize::from(direct.replaced.as_deref() != Some(verbatim.expose()));
+    }
+    // 매니페스트가 비지 않았고 정리(LLM)를 거친 발화도 있어야 비교한 것이다.
+    assert!(compared >= 40, "compared {compared}");
+    assert!(cleaned >= 20, "cleaned {cleaned}");
+    assert!(replaced >= 3, "replaced {replaced}");
+}
+
+// --- 조각 경계 동등 --------------------------------------------------------------
+
+/// `ChunkSegmenter` 에 녹음 전체를 바로 넣은 조각 경계(시작·끝 ms).
+fn direct_boundaries(config: &VadConfig, resources: &VadResources, pcm: &[f32]) -> Vec<(u64, u64)> {
+    let mut seg = ChunkSegmenter::from_config(config, resources).unwrap();
+    let mut out = Vec::new();
+    let mut emit = |c: talkloft_audio::SpeechChunk| {
+        if c.weak.is_none() {
+            out.push((c.start_ms, c.start_ms + c.duration_ms()));
+        }
+    };
+    for piece in pcm.chunks(480) {
+        seg.push(piece, &mut emit);
+    }
+    seg.finish(&mut emit);
+    out
+}
+
+/// 기록의 `chunks_json` 에서 조각 경계를 읽는다.
+fn recorded_boundaries(fields: &talkloft_store::UtteranceFields) -> Vec<(u64, u64)> {
+    let chunks: Value =
+        serde_json::from_str(fields.chunks_json.as_ref().unwrap().expose()).unwrap();
+    chunks
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["start_ms"].as_u64().unwrap(),
+                c["end_ms"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+async fn ffi_boundaries(opened: &Opened, pcm: &[f32]) -> Vec<(u64, u64)> {
+    let (session, _) = start(opened, request(None)).await;
+    feed_all(&session, pcm, 16_000);
+    let outcome = session.finish().await.unwrap();
+    recorded_boundaries(&row(opened, &outcome.utterance_id).unwrap().fields)
+}
+
+/// 같은 16 kHz PCM 을 `feed` 로 넣은 조각 경계가 조각 나누기를 바로 부른 것과 같다(Earshot, 합성 신호).
+#[tokio::test(flavor = "multi_thread")]
+async fn feeding_gives_the_same_chunk_boundaries_as_the_segmenter() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "조각").await;
+    let opened = ready(&server).await;
+    let pcm = two_phrases_and_a_tail();
+    let config = VadConfig {
+        backend: VadBackend::Earshot,
+        ..VadConfig::default()
+    };
+    let direct = direct_boundaries(&config, &VadResources::default(), &pcm);
+    assert_eq!(direct.len(), 3, "{direct:?}");
+    assert_eq!(ffi_boundaries(&opened, &pcm).await, direct);
+}
+
+/// Silero(데스크톱 기본, D-72 사용자 결정 2)와 실제 말소리로 같은 것을 본다. 평가 오디오가 아닌 공개 음성 파일을 쓴다.
+///
+/// ```sh
+/// scripts/fetch-silero-vad.sh --dest /tmp/silero_vad_v4.onnx
+/// # 문장 사이 1초 쉼([[slnc]])이 있어야 조각이 여럿이 된다. `say -o` 는 파일에만 쓰고 스피커로 틀지 않는다.
+/// say -o /tmp/speech.aiff "The quick brown fox jumps over the lazy dog. [[slnc 1000]] Pack my box with five dozen liquor jugs. [[slnc 1000]] How vexingly quick daft zebras jump."
+/// afconvert -f WAVE -d LEI16@16000 -c 1 /tmp/speech.aiff /tmp/speech.wav
+/// TALKLOFT_SILERO_MODEL=/tmp/silero_vad_v4.onnx TALKLOFT_SPEECH_WAV=/tmp/speech.wav \
+///   cargo test -p talkloft-ffi -- --ignored silero
+/// ```
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs TALKLOFT_SILERO_MODEL and TALKLOFT_SPEECH_WAV"]
+async fn silero_feeding_gives_the_same_chunk_boundaries_on_speech() {
+    let model = std::env::var("TALKLOFT_SILERO_MODEL").expect("TALKLOFT_SILERO_MODEL");
+    let wav = std::env::var("TALKLOFT_SPEECH_WAV").expect("TALKLOFT_SPEECH_WAV");
+    let speech = talkloft_eval::read_wav(std::path::Path::new(&wav)).unwrap();
+    let pcm = [silence(300), speech.pcm.to_vec(), silence(800)].concat();
+    let server = MockServer::start().await;
+    mount_stt(&server, "speech").await;
+    let opened = ready(&server).await;
+    write(&opened, "vad.backend", json!("silero"));
+    opened.core.set_vad_model(Some(model.clone()));
+    let resources = VadResources {
+        silero_model: Some(model.into()),
+    };
+    let direct = direct_boundaries(&VadConfig::default(), &resources, &pcm);
+    assert!(direct.len() >= 2, "{direct:?}");
+    let fed = ffi_boundaries(&opened, &pcm).await;
+    eprintln!("silero chunks: {fed:?}");
+    assert_eq!(fed, direct);
+}

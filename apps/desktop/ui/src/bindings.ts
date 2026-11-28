@@ -163,6 +163,11 @@ export const commands = {
 	settingsScreen: () => typedError<ScreenView, CommandError>(__TAURI_INVOKE("settings_screen")),
 	/**  칸 하나를 쓰기 경로로 저장한다. 검증에 실패하면 쓰지 않고 `rejected` 로 그 진단을 돌려준다. */
 	saveSetting: (edit: ScreenEdit) => typedError<Saved, CommandError>(__TAURI_INVOKE("save_setting", { edit })),
+	languagePackNotices: () => typedError<PackNoticeView[], CommandError>(__TAURI_INVOKE("language_pack_notices")),
+	/**  알림 「확인」: 이 실행에서 그 팩의 알림을 더 보이지 않는다. */
+	dismissLanguagePackNotice: (packId: string) => typedError<null, CommandError>(__TAURI_INVOKE("dismiss_language_pack_notice", { packId })),
+	/**  「팩 값이 바뀜」의 「그대로 두기」: 내 항목을 그대로 쓰고 표시를 치운다. 설정 DB 에는 쓰지 않는다(상태 파일만). */
+	keepPackOverride: (packId: string, kind: PackItemKindView, key: string) => typedError<ScreenView, CommandError>(__TAURI_INVOKE("keep_pack_override", { packId, kind, key })),
 	/**  GGUF 파일을 고르게 하고 그 절대 경로를 `model_path` 로 저장한다(`model` 은 지운다). 고르지 않으면 `None`. */
 	pickSttModelFile: () => typedError<{ status: "saved"; view: ScreenView; 
 /**  저장한 뒤의 경고(사전 중복, 정규식 컴파일 실패 등)와, 저장은 했지만 실행 중 설정에 반영하지 못한 이유. */
@@ -381,6 +386,12 @@ export type ChangeView = {
 	kinds: string[],
 };
 
+/**  첫 열기 알림 한 줄의 판 기록. */
+export type ChangelogLine = {
+	revision: number,
+	note: string,
+};
+
 /**  몫 하나의 바뀐 것(문자열로). 키 경로는 `a.b` 꼴, 본문 전체(`prompts/rules.md`)는 빈 문자열이다. */
 export type ChangesView = {
 	added: string[],
@@ -555,6 +566,26 @@ export type DictationFinished = {
 	record_style: RecordStyle | null,
 };
 
+/**  기본 설정 「입력」 탭의 받아쓰기 언어 묶음. */
+export type DictationLanguageView = {
+	/**  사전 몫이 고른 주 언어 팩 `id`. */
+	primary: string,
+	/**  고른 섞어 쓰는 언어, 고른 순서. */
+	mixed: string[],
+	/**  언어 문서에 `primary`·`mixed` 중 하나라도 저장돼 있다. */
+	origin: Origin,
+	/**  이 기기에서 고를 수 있는 팩(`id` 순). */
+	packs: PackChoiceView[],
+	/**  `stt.language: null`(STT 자동 감지)로 저장돼 있다. */
+	auto_detect: boolean,
+	/**  `stt.language` 가 코드로 저장돼 있으면 그 코드(팩을 따르지 않고 고정). 가져오기로 넣은 값이다. */
+	stt_fixed: string | null,
+	/**  `stt.language` 가 저장돼 있다(자동 감지든 고정이든). */
+	stt_origin: Origin,
+	/**  섞어 쓰는 언어 상한(2). */
+	max_mixed: number,
+};
+
 /**
  *  받기에 실패한 까닭. 화면은 `kind` 로 「~어요」체 문구를 고른다(`format.ts` 의 `downloadFailureText`). 오류 문장은
  *  로그에만 남긴다.
@@ -646,7 +677,15 @@ export type FieldErrorCode =
 /**  같은 `id` 의 프로필이나 남은 이 기기 단축키 덮어쓰기와 겹친다(대소문자 무시). */
 { kind: "id_taken"; id: string } | { kind: "copy_source_missing" } | { kind: "profile_missing"; id: string } | 
 /**  설정 도우미를 연 뒤 다른 곳에서 지운 프로필을 고치려 했다. */
-{ kind: "profile_gone" } | { kind: "bundle_empty" } | { kind: "app_exists" } | { kind: "title_pattern_empty" } | { kind: "title_pattern_exists" } | { kind: "paste_keys_empty" };
+{ kind: "profile_gone" } | { kind: "bundle_empty" } | { kind: "app_exists" } | { kind: "title_pattern_empty" } | { kind: "title_pattern_exists" } | { kind: "paste_keys_empty" } | 
+/**  받아쓰기 언어 칸에 이 기기에 없는 언어 팩(D-76). */
+{ kind: "pack_not_here"; id: string } | 
+/**  섞어 쓰는 언어가 주 언어 팩의 혼용 칸에 없다. */
+{ kind: "mixed_not_in_pack"; value: string } | 
+/**  섞어 쓰는 언어는 2개까지다(`packs::MAX_MIXED`). */
+{ kind: "too_many_mixed" } | 
+/**  「팩에서」 묶음의 항목이 지금 팩에 없다(그사이 팩이 바뀌었다). */
+{ kind: "pack_item_gone" };
 
 export type FirstSyncMode = "merge" | "replace";
 
@@ -913,6 +952,11 @@ export type LocalServerProbe = {
 	result: ModelList,
 };
 
+export type MissingHideView = {
+	kind: PackItemKindView,
+	key: string,
+};
+
 export type ModelChoice = {
 	id: string,
 	name: string,
@@ -1088,6 +1132,91 @@ export type OnboardingStep =
 
 /**  값이 어디서 왔는가. 설정 DB에 그 키가 없으면 앱 기본값이다. `null`(「없음」·「자동 감지」)도 저장된 값이다. */
 export type Origin = "default" | "stored";
+
+/**  받아쓰기 언어 칸에서 고를 수 있는 팩 하나. */
+export type PackChoiceView = {
+	id: string,
+	revision: number,
+	name: PackNameView,
+	/**  `status: experimental`. */
+	experimental: boolean,
+	origin: PackOrigin,
+	/**  섞어 쓸 수 있는 언어(팩의 혼용 칸). */
+	mixed: string[],
+	/**  가져온 팩이 같은 `id` 의 내장 팩을 가리는데 내장 쪽 판이 더 크면 그 판(「앱에 더 새 판(rev N)이 있다」). */
+	newer_bundled: number | null,
+	/**  가져온 팩이 같은 `id` 의 내장 팩 대신 쓰인다. */
+	shadows_bundled: boolean,
+	license: string,
+};
+
+/**  사전 화면의 「<팩> 팩에서」 묶음. */
+export type PackDictionaryView = {
+	pack_id: string,
+	revision: number,
+	name: PackNameView,
+	origin: PackOrigin,
+	experimental: boolean,
+	mixed: string[],
+	/**  `pack_dictionary`. 거짓이면 팩의 용어·치환을 하나도 쓰지 않는다. */
+	pack_dictionary: boolean,
+	items: PackItemView[],
+	/**  「팩에 없음」: 끈 키 중 이 기기의 어느 팩에도 없는 것. 사람이 지운다. */
+	missing: MissingHideView[],
+};
+
+export type PackItemKindView = "vocabulary" | "replacements";
+
+export type PackItemStateView = "active" | "hidden" | "overridden" | "dictionary_off";
+
+/**  「팩에서」 묶음의 항목 하나. */
+export type PackItemView = {
+	kind: PackItemKindView,
+	key: string,
+	/**  혼용 칸이면 그 언어 코드. */
+	mixed: string | null,
+	/**  치환 규칙이면 그 값. */
+	replacement: ReplacementView | null,
+	state: PackItemStateView,
+	/**  「내 사전이 덮어씀」 항목의 사용자 값이 팩 값과 다르다. */
+	user_differs: boolean,
+	/**  `hide` 에도 있다. */
+	hidden: boolean,
+	/**
+	 *  「팩 값이 바뀜」: 팩 판이 바뀌며 이 항목의 팩 값이 달라졌고 사용자가 같은 키를 덮어쓰고 있다. 사람이 「그대로 두기」나
+	 *  「내 항목 지우기」로 치울 때까지 남는다. 화면 값은 상태 파일을 읽지 않아 거짓이고 명령이 [`mark_pack_changed`] 로 채운다.
+	 */
+	pack_changed: boolean,
+};
+
+/**
+ *  팩 표시 이름 셋. 화면 언어로 `ko`·`en` 을 고르고, `native` 는 그 언어의 이름이다(D-76 「언어 팩은 받아쓰기 결과 언어의
+ *  것이다」 — 화면 언어가 팩에 닿는 곳은 이것 하나).
+ */
+export type PackNameView = {
+	ko: string,
+	en: string,
+	native: string,
+};
+
+/**  첫 열기 알림(D-76 「팩 갱신 때 사용자가 고친 것 지키기」): 「한국어 팩 rev 1 → rev 2」와 그 사이 `changelog`. */
+export type PackNoticeView = {
+	pack_id: string,
+	name: PackNameView,
+	from_revision: number,
+	from_origin: PackOrigin,
+	to_revision: number,
+	to_origin: PackOrigin,
+	changelog: ChangelogLine[],
+	/**  값이 달라진 팩 항목 수. */
+	changed: number,
+};
+
+export type PackOrigin = 
+/**  앱 내장(저장소 `packs/`). */
+"bundled" | 
+/**  파일로 가져온 팩(`talkloft packs import`). 화면은 「가져온 팩」으로 늘 표시한다(D-76 「안전」). */
+"imported";
 
 export type PartView = {
 	/**  몫 이름(`config`·`profiles`·`dictionary`·`prompt_rules`·`prompt_styles`·`prompt_examples`). */
@@ -1957,14 +2086,32 @@ export type ScreenEdit =
 /**  `stats.typing_cpm`(분당 글자 수, 1 이상). */
 { kind: "set_typing_cpm"; cpm: number } | 
 /**  「화면 언어」(`ui.language`, D-70). `system` 은 키를 지운다 — 시스템 언어 따르기는 저장된 값이 없는 상태다. */
-{ kind: "set_ui_language"; language: string };
+{ kind: "set_ui_language"; language: string } | 
+/**  「받아쓰기 언어」: 주 언어 팩(D-76). 새 팩에 없는 섞어 쓰는 언어는 같은 쓰기에서 뺀다. */
+{ kind: "set_primary_pack"; id: string } | 
+/**  「섞어 쓰는 언어」: 고른 것 전부, 고른 순서(0~2개). */
+{ kind: "set_mixed_languages"; codes: string[] } | 
+/**  「언어 자동 감지(STT)」: 켜면 `stt.language: null`, 끄면 주 언어 팩을 따른다. */
+{ kind: "set_auto_detect"; on: boolean } | 
+/**  「팩에서」 묶음의 팩 사전 전체 켜기·끄기(`pack_dictionary`). */
+{ kind: "set_pack_dictionary"; on: boolean } | 
+/**  「끄기」: 팩 항목 하나를 `hide` 에 더한다. */
+{ kind: "hide_pack_item"; item: PackItemKindView; key: string } | 
+/**  「켜기」·「팩에 없음」 줄 지우기: `hide` 에서 뺀다. */
+{ kind: "unhide_pack_item"; item: PackItemKindView; key: string } | 
+/**  「내 사전으로 복사」: 팩 값으로 같은 키의 사용자 항목을 더한다. */
+{ kind: "copy_pack_item"; item: PackItemKindView; key: string } | 
+/**  「가져온 팩 지우기」. 변경 기록을 남긴다(되돌릴 수 있다). */
+{ kind: "remove_language_pack"; id: string };
 
 /**  「기본값으로」를 누를 수 있는 칸. */
 export type ScreenField = { hotkey: HotkeyName } | "record_mode" | "input_device" | "language" | 
 /**  「정리 방식」의 API 모델(`llm.providers.anthropic-fast.model`). */
 "api_model" | 
 /**  「통계」의 타이핑 속도(`stats.typing_cpm`). */
-"typing_cpm";
+"typing_cpm" | 
+/**  받아쓰기 언어와 섞어 쓰는 언어(언어 문서의 `primary`·`mixed`, D-76). 기본값은 한국어 + 영어. */
+"dictation_language";
 
 export type ScreenView = {
 	hotkeys: HotkeyField[],
@@ -1973,7 +2120,12 @@ export type ScreenView = {
 	/**  `audio.input_device`(장치 이름 또는 `default`). */
 	input_device: TextSetting,
 	stt: SttView,
+	/**  STT 요청의 실제 언어(생략이면 주 언어 팩의 것, D-76). */
 	language: LanguageSetting,
+	/**  「입력」 탭의 받아쓰기 언어 묶음(D-76 작업 C): 주 언어 팩·섞어 쓰는 언어·자동 감지. */
+	dictation: DictationLanguageView,
+	/**  사전 화면의 「팩에서」 묶음. 사전 몫이 고른 팩의 항목이다. */
+	pack_dictionary: PackDictionaryView | null,
 	vocabulary: string[],
 	replacements: ReplacementView[],
 	/**  「정리 방식(LLM)」(config.md 「설정 화면: 정리 방식(LLM)」). */

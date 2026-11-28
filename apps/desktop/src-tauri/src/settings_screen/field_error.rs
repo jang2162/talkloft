@@ -86,6 +86,18 @@ pub enum FieldErrorCode {
     TitlePatternEmpty,
     TitlePatternExists,
     PasteKeysEmpty,
+    /// 받아쓰기 언어 칸에 이 기기에 없는 언어 팩(D-76).
+    PackNotHere {
+        id: String,
+    },
+    /// 섞어 쓰는 언어가 주 언어 팩의 혼용 칸에 없다.
+    MixedNotInPack {
+        value: String,
+    },
+    /// 섞어 쓰는 언어는 2개까지다(`packs::MAX_MIXED`).
+    TooManyMixed,
+    /// 「팩에서」 묶음의 항목이 지금 팩에 없다(그사이 팩이 바뀌었다).
+    PackItemGone,
 }
 
 impl FieldErrorCode {
@@ -119,6 +131,15 @@ impl FieldErrorCode {
             Self::TypingCpmZero => "타이핑 속도는 1 이상이어야 한다".to_owned(),
             Self::UnknownUiLanguage { value } => format!("모르는 화면 언어 `{value}`"),
             Self::PathNotAbsolute => "절대 경로만 쓴다".to_owned(),
+            Self::PackNotHere { id } => format!("언어 팩 `{id}` 이 이 기기에 없다"),
+            Self::MixedNotInPack { value } => {
+                format!("주 언어 팩에 섞어 쓰는 언어 `{value}` 칸이 없다")
+            }
+            Self::TooManyMixed => format!(
+                "섞어 쓰는 언어는 {}개까지다",
+                talkloft_config::packs::MAX_MIXED
+            ),
+            Self::PackItemGone => "팩에 그 항목이 없다(팩이 바뀌었을 수 있다)".to_owned(),
             Self::NoRemoteServer => super::stt::NO_REMOTE_SERVER.to_owned(),
             Self::ProfileNoRemoteServer => super::profiles::NO_REMOTE_SERVER.to_owned(),
             Self::NameEmpty => "이름이 비었다".to_owned(),
@@ -221,6 +242,10 @@ mod tests {
             TitlePatternEmpty,
             TitlePatternExists,
             PasteKeysEmpty,
+            PackNotHere { id: x() },
+            MixedNotInPack { value: x() },
+            TooManyMixed,
+            PackItemGone,
         ]
     }
 

@@ -206,5 +206,31 @@
       "kind": "paste_keys_empty"
     },
     "message": "붙여넣기 키가 비었다"
+  },
+  {
+    "code": {
+      "id": "x",
+      "kind": "pack_not_here"
+    },
+    "message": "언어 팩 `x` 이 이 기기에 없다"
+  },
+  {
+    "code": {
+      "kind": "mixed_not_in_pack",
+      "value": "x"
+    },
+    "message": "주 언어 팩에 섞어 쓰는 언어 `x` 칸이 없다"
+  },
+  {
+    "code": {
+      "kind": "too_many_mixed"
+    },
+    "message": "섞어 쓰는 언어는 2개까지다"
+  },
+  {
+    "code": {
+      "kind": "pack_item_gone"
+    },
+    "message": "팩에 그 항목이 없다(팩이 바뀌었을 수 있다)"
   }
 ]

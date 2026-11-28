@@ -3,7 +3,8 @@
 //!
 //! 본 판은 이 기기의 상태라 설정 DB(사용자가 정한 값만, D-27)가 아니라 데이터 폴더의 상태 파일 [`PACK_STATE_FILE`] 에 둔다
 //! (첫 실행 안내의 `onboarding.json` 과 같은 자리). 동기화하지 않는다. 파일에는 팩 `id`·판·출처와 팩 항목의 값(용어·치환
-//! 규칙)만 있다 — 팩 항목은 팩 파일에 있는 공개 글이고 받아쓴 내용이 아니다.
+//! 규칙)만 있다. 받아쓴 내용은 없지만, 가져온 팩은 사람이 만든 개인 파일일 수 있어 그 용어·치환도 이 파일에 남는다 — 설정 DB 의
+//! `language_pack` 행과 같은 내용이고 같은 데이터 폴더에 있다. 로그에는 싣지 않는다.
 //!
 //! 사용자가 덮어쓴 항목 중 팩 값이 바뀐 것(「팩 값이 바뀜」)도 여기서 정한다: 판이 바뀔 때 팩 항목의 값이 달라진(새로 생기거나
 //! 사라진 것 포함) 자연 키를 `changed` 에 모아 두고, 사람이 그 항목을 정리할(「그대로 두기」) 때까지 남긴다.
@@ -63,7 +64,8 @@ pub struct PackNotice {
     pub to_source: PackSource,
     /// `from_revision` 보다 크고 `to_revision` 이하인 판의 줄(오른 판만). 판이 내려가면 비어 있다.
     pub changelog: Vec<ChangelogEntry>,
-    /// 값이 달라진 팩 항목 수.
+    /// 값이 달라진 팩 항목 중 사용자가 같은 키로 덮어쓴 것의 수 — 사전 화면이 「팩 값이 바뀜」으로 보이는 항목 수와 같다.
+    /// 덮어쓰지 않은 항목은 팩의 새 값을 이미 쓰므로 세지 않는다.
     pub changed: usize,
 }
 
@@ -140,7 +142,14 @@ pub fn observe(state: &mut PackState, set: &ConfigSet) -> Vec<PackNotice> {
             .filter(|key| seen.entries.get(*key) != now.get(*key))
             .filter_map(|key| parse_entry_key(key))
             .collect();
-        let changed = differs.len();
+        let user = &set.dictionary;
+        let changed = differs
+            .iter()
+            .filter(|(kind, key)| match kind {
+                PackItemKind::Vocabulary => user.vocabulary.contains(key),
+                PackItemKind::Replacements => user.replacements.iter().any(|r| r.pattern == *key),
+            })
+            .count();
         seen.changed.extend(differs);
         notices.push(PackNotice {
             pack_id: id.to_owned(),

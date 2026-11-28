@@ -64,7 +64,7 @@ export const prefs = {
     noticeSource: (from: string, to: string) => `${from} → ${to}`,
     origins: { bundled: "Built-in", imported: "Imported pack" },
     noticeChanged: (n: number) =>
-      `${count(n, "pack entry", "pack entries")} changed value. See the pack group in Dictionary.`,
+      `${count(n, "entry", "entries")} you override changed in the pack. See the pack group in Dictionary.`,
     noticeDismiss: "OK",
   },
   languages: { ko: "Korean", en: "English", auto: "Auto-detect" },

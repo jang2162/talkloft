@@ -246,6 +246,24 @@ fn import_previews_the_full_layer_and_writes_only_with_yes() {
     assert!(!builtin.status.success());
     assert!(String::from_utf8_lossy(&builtin.stderr).contains("가져온 팩이 아니다"));
 
+    let big = sandbox.path().join("big.yaml");
+    fs::write(&big, format!("{PACK}# {}\n", "z".repeat(6_500_000))).unwrap();
+    let refused = run(
+        &sandbox,
+        &["import", big.to_str().unwrap(), "--data-dir", data_arg],
+    );
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("바이트까지"));
+
+    let big = sandbox.path().join("big.yaml");
+    fs::write(&big, format!("{PACK}# {}\n", "z".repeat(6_500_000))).unwrap();
+    let refused = run(
+        &sandbox,
+        &["import", big.to_str().unwrap(), "--data-dir", data_arg],
+    );
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("바이트까지"));
+
     let broken = sandbox.path().join("broken.yaml");
     fs::write(
         &broken,

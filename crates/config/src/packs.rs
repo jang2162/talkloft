@@ -52,6 +52,16 @@ pub mod limits {
     pub const COMMON_EXAMPLES: usize = 6;
     /// 스타일 예시, 스타일마다.
     pub const STYLE_EXAMPLES: usize = 3;
+    /// 용어 하나의 글자(char) 수. 용어는 매 STT 요청(문맥)과 정리 프롬프트의 용어 목록에 실리므로 개발 용어 하나에 넉넉한
+    /// 길이로 묶는다 — 한도 100개를 다 채워도 6,400자다.
+    pub const TERM_CHARS: usize = 64;
+    /// 치환 규칙의 `match`·`to` 하나의 글자 수. 요청에 실리지 않지만 치환기가 매 발화 돌린다(정규식 포함).
+    pub const REPLACEMENT_CHARS: usize = 200;
+    /// 예시 `input`·`output`, 치환 시험 `input`·`expect` 하나의 글자 수. 예시는 정리 프롬프트에 매번 실린다.
+    pub const EXAMPLE_CHARS: usize = 1_000;
+    /// 가져오는 팩 파일의 바이트 수. 위 한도를 모두 채운 팩(치환 2,000개)도 들어가는 크기이고, 읽기 전에 본다(CLI 는 파일을
+    /// 열기 전 메타데이터로). 설정 DB 에 둔 본문은 칸마다의 한도로 묶이므로 다시 읽을 때 이 한도는 보지 않는다.
+    pub const FILE_BYTES: u64 = 1024 * 1024;
 }
 
 /// 팩 한 파일(`pack.yaml`).
@@ -666,6 +676,19 @@ impl Checker<'_> {
         for (i, ex) in examples.iter().enumerate() {
             self.not_blank(path.index(i).key("input"), &ex.input);
             self.not_blank(path.index(i).key("output"), &ex.output);
+            self.max_chars(path.index(i).key("input"), &ex.input, limits::EXAMPLE_CHARS);
+            self.max_chars(
+                path.index(i).key("output"),
+                &ex.output,
+                limits::EXAMPLE_CHARS,
+            );
+        }
+    }
+
+    /// 글자 수 한도. 값은 진단에 싣지 않는다(키 경로와 한도만).
+    fn max_chars(&mut self, path: KeyPath, text: &str, limit: usize) {
+        if text.chars().count() > limit {
+            self.error(path, format!("{limit}자까지다"));
         }
     }
 
@@ -684,9 +707,12 @@ impl Checker<'_> {
     fn dictionary(&mut self, path: &KeyPath, dictionary: &PackDictionary) {
         for (i, term) in dictionary.vocabulary.iter().enumerate() {
             self.not_blank(path.key("vocabulary").index(i), term);
+            self.max_chars(path.key("vocabulary").index(i), term, limits::TERM_CHARS);
         }
         for (i, r) in dictionary.replacements.iter().enumerate() {
             let at = path.key("replacements").index(i);
+            self.max_chars(at.key("match"), &r.pattern, limits::REPLACEMENT_CHARS);
+            self.max_chars(at.key("to"), &r.to, limits::REPLACEMENT_CHARS);
             if r.pattern.trim().is_empty() {
                 self.error(at.key("match"), "빈 값이다");
             } else if r.regex
@@ -886,6 +912,8 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
     for (i, test) in pack.tests.replacements.iter().enumerate() {
         let at = root.key("tests").key("replacements").index(i);
         c.not_blank(at.key("input"), &test.input);
+        c.max_chars(at.key("input"), &test.input, limits::EXAMPLE_CHARS);
+        c.max_chars(at.key("expect"), &test.expect, limits::EXAMPLE_CHARS);
         if let Err(error) = pack.layer(&test.mixed) {
             c.error(at.key("mixed"), error.to_string());
         }

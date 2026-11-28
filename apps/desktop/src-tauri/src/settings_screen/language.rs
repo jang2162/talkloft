@@ -45,10 +45,20 @@ pub enum PackOrigin {
     Imported,
 }
 
+/// 화면에 보일 출처. `PackSource::File`(가져오지 않고 한 실행에만 쓴 팩 파일, `prompt show --pack`·`eval --pack`)은 앱의
+/// 설정에서 나오지 않는다 — 화면 값은 `packs::find` 가 고른 팩(내장·가져온)만 싣는다. 그래도 `match` 를 닫아야 해서, 사람이
+/// 그 팩을 「가져온 팩」으로 착각해 지우기 단추를 누르지 않게 지우기가 없는 쪽(`Bundled`)에 둔다.
 fn pack_origin(source: PackSource) -> PackOrigin {
     match source {
         PackSource::Imported => PackOrigin::Imported,
-        PackSource::Bundled | PackSource::File => PackOrigin::Bundled,
+        PackSource::Bundled => PackOrigin::Bundled,
+        PackSource::File => {
+            debug_assert!(
+                false,
+                "a pack file used for one run never reaches the settings screen"
+            );
+            PackOrigin::Bundled
+        }
     }
 }
 
@@ -280,7 +290,7 @@ pub struct PackNoticeView {
     pub to_revision: u32,
     pub to_origin: PackOrigin,
     pub changelog: Vec<ChangelogLine>,
-    /// 값이 달라진 팩 항목 수.
+    /// 값이 달라진 팩 항목 중 내 사전이 덮어쓴 것의 수(사전 화면의 「팩 값이 바뀜」 수와 같다).
     pub changed: u32,
 }
 

@@ -188,7 +188,10 @@ fn a_pack_revision_change_is_noticed_once_with_its_changelog_and_changed_keys() 
         [3],
         "오른 판의 줄만"
     );
-    assert_eq!(notice.changed, 1);
+    assert_eq!(
+        notice.changed, 0,
+        "덮어쓴 항목이 없으면 화면이 보일 것도 없다"
+    );
     assert!(
         pack_notice::observe(&mut state, &newer).is_empty(),
         "한 번만"
@@ -215,6 +218,42 @@ fn a_pack_revision_change_is_noticed_once_with_its_changelog_and_changed_keys() 
     assert_eq!(back.len(), 1);
     assert_eq!((back[0].from_revision, back[0].to_revision), (3, 1));
     assert!(back[0].changelog.is_empty());
+}
+
+/// 알림의 수는 사전 화면이 「팩 값이 바뀜」으로 보이는 수(바뀐 항목 중 내 사전이 덮어쓴 것)와 같다.
+#[test]
+fn the_notice_counts_only_changed_entries_the_user_overrides() {
+    let mut settings = initial_settings(PLATFORM);
+    settings
+        .dictionary
+        .replacements
+        .push(talkloft_config::settings::Entry {
+            key: "리액트".into(),
+            body: json!({ "to": "React.js" }).as_object().unwrap().clone(),
+        });
+    let set = |packs: Vec<LanguagePack>| {
+        let mut s = settings.clone();
+        s.language_packs = packs;
+        s.to_config_set(PLATFORM).unwrap().value
+    };
+    let mut state = PackState::default();
+    pack_notice::observe(&mut state, &set(Vec::new()));
+    let mut newer = ko(2, "ReactJS");
+    // 덮어쓰지 않은 항목도 하나 바꾼다. 알림의 수에는 들지 않는다.
+    newer
+        .mixed
+        .get_mut("en")
+        .unwrap()
+        .dictionary
+        .vocabulary
+        .push("Svelte".into());
+    let notices = pack_notice::observe(&mut state, &set(vec![newer]));
+    assert_eq!(notices[0].changed, 1);
+    assert_eq!(
+        pack_notice::changed(&state, "ko").len(),
+        2,
+        "바뀐 키는 모두 적어 둔다"
+    );
 }
 
 #[test]

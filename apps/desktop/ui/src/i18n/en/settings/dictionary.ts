@@ -60,8 +60,8 @@ export const dictionary = {
     hideLabel: (key: string) => `Turn off ${key}`,
     unhideLabel: (key: string) => `Turn on ${key}`,
     copyLabel: (key: string) => `Copy ${key} to my dictionary`,
-    missingTitle: "Not in any pack",
-    missingHint: "You turned these off, but no pack has them anymore. They do nothing, so you can remove them.",
+    missingTitle: "Not in this device's packs",
+    missingHint: "You turned these off, but no pack on this device has them. They may belong to a pack used on another device. Removing a line turns that entry back on there too.",
     missingRemove: (key: string) => `Remove the ${key} line`,
   },
 } satisfies Messages["dictionary"];

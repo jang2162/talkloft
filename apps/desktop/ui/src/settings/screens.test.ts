@@ -221,7 +221,7 @@ test("받아쓰기 언어 묶음과 「팩에서」 묶음: 두 언어로", asyn
   both(
     createElement(PackDictionary, { group, packs: [ko], store: save, results: rowResults, onView: () => undefined }),
     ["한국어 팩에서", "팩 사전 쓰기", "내 사전이 덮어씀", "팩 값이 바뀜", "그대로 두기", "내 항목 지우기", "켜기", "팩에 없음"],
-    ["From the Korean pack", "Use the pack dictionary", "Overridden by my dictionary", "Pack value changed", "Keep mine", "Remove my entry", "Turn on", "Not in any pack"],
+    ["From the Korean pack", "Use the pack dictionary", "Overridden by my dictionary", "Pack value changed", "Keep mine", "Remove my entry", "Turn on", "Not in this device's packs"],
     ["리액트", "깃헙"],
   );
 });

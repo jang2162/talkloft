@@ -1208,7 +1208,7 @@ export type PackNoticeView = {
 	to_revision: number,
 	to_origin: PackOrigin,
 	changelog: ChangelogLine[],
-	/**  값이 달라진 팩 항목 수. */
+	/**  값이 달라진 팩 항목 중 내 사전이 덮어쓴 것의 수(사전 화면의 「팩 값이 바뀜」 수와 같다). */
 	changed: number,
 };
 

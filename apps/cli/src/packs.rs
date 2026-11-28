@@ -602,6 +602,13 @@ fn write_pack_change(
 
 fn import(data_dir: Option<PathBuf>, path: &Path, yes: bool, json: bool) -> Result<bool> {
     let file = pack_file(path);
+    // 읽기 전에 크기를 본다 — 큰 파일을 메모리에 올리지 않는다.
+    let bytes = std::fs::metadata(&file)
+        .with_context(|| format!("{} 을 읽을 수 없다", file.display()))?
+        .len();
+    if let Some(error) = talkloft_config::packs::import::too_large(&file, bytes) {
+        bail!("{error}");
+    }
     let text = std::fs::read_to_string(&file)
         .with_context(|| format!("{} 을 읽을 수 없다", file.display()))?;
     let (data_dir, mut store, current) = open_settings(data_dir, yes)?;

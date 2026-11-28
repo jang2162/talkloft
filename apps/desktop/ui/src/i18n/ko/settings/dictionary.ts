@@ -63,8 +63,8 @@ export const dictionary = {
     hideLabel: (key: string) => `${key} 끄기`,
     unhideLabel: (key: string) => `${key} 켜기`,
     copyLabel: (key: string) => `${key} 내 사전으로 복사`,
-    missingTitle: "팩에 없음",
-    missingHint: "꺼 둔 항목인데 이제 어느 팩에도 없어요. 쓰이지 않으니 지워도 돼요.",
+    missingTitle: "이 기기의 팩에 없음",
+    missingHint: "꺼 둔 항목인데 이 기기의 팩에는 없어요. 다른 기기에서 쓰는 팩의 항목일 수 있어요. 지우면 그 기기에서도 다시 쓰여요.",
     missingRemove: (key: string) => `${key} 줄 지우기`,
   },
 };

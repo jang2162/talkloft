@@ -71,7 +71,7 @@ export const prefs = {
     noticeTitle: (name: string, from: number, to: number) => `${name} 팩이 rev ${from} 에서 rev ${to} 로 바뀌었어요`,
     noticeSource: (from: string, to: string) => `${from} → ${to}`,
     origins: { bundled: "앱 내장", imported: "가져온 팩" },
-    noticeChanged: (count: number) => `팩 항목 ${count}개의 값이 달라졌어요. 「사전」의 팩 묶음에서 볼 수 있어요.`,
+    noticeChanged: (count: number) => `내 사전이 덮어쓴 항목 ${count}개의 팩 값이 바뀌었어요. 「사전」의 팩 묶음에서 볼 수 있어요.`,
     noticeDismiss: "확인",
   },
   /** 받아쓰기 언어(`languages`). */

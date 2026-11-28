@@ -404,3 +404,46 @@ fn an_invalid_pack_value_fails_validation_before_it_is_stored() {
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert_eq!(errors[0].0, "language_pack/ja");
 }
+
+/// 리뷰 재현: 50만 자 용어·200만 자 예시는 칸의 글자 한도로, 6.5MB 본문은 파일 크기 한도로 거절한다. 내장 한국어 팩은 넉넉히
+/// 지난다(이 파일의 다른 시험이 읽는다).
+#[test]
+fn huge_terms_examples_and_files_are_refused() {
+    let base = import::stored_body(&ja(1));
+    let mut value: serde_json::Value = serde_json::from_str(&base).unwrap();
+    value["dictionary"]["vocabulary"] = json!(["가".repeat(500_000)]);
+    let errors = import::parse_stored("ja", &value.to_string()).unwrap_err();
+    assert_eq!(errors[0].path, KeyPath::parse("dictionary.vocabulary[0]"));
+    assert!(!errors[0].message.contains("가가"), "값을 싣지 않는다");
+
+    let mut value: serde_json::Value = serde_json::from_str(&base).unwrap();
+    value["prompt"]["examples"]["common"][0]["output"] = json!("x".repeat(2_000_000));
+    let errors = import::parse_stored("ja", &value.to_string()).unwrap_err();
+    assert_eq!(
+        errors[0].path,
+        KeyPath::parse("prompt.examples.common[0].output")
+    );
+
+    let mut value: serde_json::Value = serde_json::from_str(&base).unwrap();
+    value["dictionary"]["replacements"][0]["to"] = json!("y".repeat(201));
+    assert!(import::parse_stored("ja", &value.to_string()).is_err());
+
+    let huge = format!(
+        "{}\n# {}",
+        packs::bundled_text("ko").unwrap(),
+        "z".repeat(6_500_000)
+    );
+    let errors = import::preview_file(&[], Path::new("big.yaml"), &huge).unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert!(
+        errors[0].message.contains("바이트까지"),
+        "{}",
+        errors[0].message
+    );
+
+    // 한도에 딱 맞는 용어는 지난다.
+    let mut value: serde_json::Value = serde_json::from_str(&base).unwrap();
+    value["dictionary"]["vocabulary"] = json!(["a".repeat(packs::limits::TERM_CHARS)]);
+    assert!(import::parse_stored("ja", &value.to_string()).is_ok());
+    assert!((packs::bundled_text("ko").unwrap().len() as u64) < packs::limits::FILE_BYTES / 100);
+}

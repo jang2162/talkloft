@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::{LanguagePack, PackExample, PackPrompt, PackSource, find, parse_pack};
+use super::{LanguagePack, PackExample, PackPrompt, PackSource, find, limits, parse_pack};
 use crate::diagnostic::Diagnostic;
 
 /// 가져오면 무엇을 갈아 끼우는가.
@@ -62,12 +62,15 @@ pub struct PackPreview {
 }
 
 /// 가져올 팩 파일을 읽고 검증해 미리보기를 만든다. `imported` 는 이 기기에 이미 가져온 팩이다. 오류는
-/// [`parse_pack`] 의 진단 그대로다(위치·키 경로).
+/// [`parse_pack`] 의 진단 그대로다(위치·키 경로). 글이 [`limits::FILE_BYTES`] 를 넘으면 YAML 을 읽지도 않는다.
 pub fn preview_file(
     imported: &[LanguagePack],
     path: &Path,
     text: &str,
 ) -> Result<PackPreview, Vec<Diagnostic>> {
+    if let Some(error) = too_large(path, text.len() as u64) {
+        return Err(vec![error]);
+    }
     let pack = parse_pack(path, text)?;
     Ok(preview(imported, pack))
 }
@@ -102,6 +105,21 @@ pub fn preview(imported: &[LanguagePack], pack: LanguagePack) -> PackPreview {
         sections,
         pack,
     }
+}
+
+/// 파일 크기가 [`limits::FILE_BYTES`] 를 넘으면 그 진단. CLI 는 파일을 열기 전에 메타데이터의 크기로 부른다.
+pub fn too_large(path: &Path, bytes: u64) -> Option<Diagnostic> {
+    (bytes > limits::FILE_BYTES).then(|| Diagnostic {
+        severity: crate::diagnostic::Severity::Error,
+        file: path.to_path_buf(),
+        location: None,
+        path: crate::diagnostic::KeyPath::root(),
+        message: format!(
+            "팩 파일이 {} 바이트다. 가져오는 팩은 {} 바이트까지다",
+            bytes,
+            limits::FILE_BYTES
+        ),
+    })
 }
 
 fn section(mixed: Option<String>, prompt: &PackPrompt) -> LayerSection {

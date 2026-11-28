@@ -21,7 +21,7 @@ items:
     split: dev
     audio:
       builtin: en-code-002.builtin.wav
-    duration_ms: 5468
+    duration_ms: 5421
     verbatim: "refactor this component and uh add tests for it with Vitest and React Testing Library"
     expected: "Refactor this component and add tests for it with Vitest and React Testing Library."
     terms: [Vitest, React Testing Library]
@@ -43,7 +43,7 @@ items:
     split: dev
     audio:
       builtin: en-code-004.builtin.wav
-    duration_ms: 4829
+    duration_ms: 4713
     verbatim: "how do I handle a form with a server action in the Next.js App Router"
     expected: "How do I handle a form with a server action in the Next.js App Router?"
     terms: [Next.js, App Router]

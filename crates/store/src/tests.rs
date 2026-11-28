@@ -735,6 +735,53 @@ fn utterance_status_changes_only_from_the_expected_status() {
 }
 
 #[test]
+fn preview_result_changes_status_and_preview_columns_from_the_expected_status() {
+    let (store, device) = store_with_device();
+    let u = insert(
+        &store,
+        &device,
+        UtteranceFields::new(UtteranceStatus::InsertUnconfirmed),
+    );
+    let (from, to) = (
+        UtteranceStatus::InsertUnconfirmed,
+        UtteranceStatus::Cancelled,
+    );
+    assert!(
+        store
+            .update_utterance_preview(&u.id, from, to, 1200, 2)
+            .unwrap()
+    );
+    let after = store.get_utterance(&u.id).unwrap().unwrap();
+    assert_eq!(after.fields.status, UtteranceStatus::Cancelled);
+    assert_eq!(after.fields.preview_ms, Some(1200));
+    assert_eq!(after.fields.preview_edit_count, Some(2));
+    assert!(after.updated_at > u.updated_at);
+    assert_eq!(after.fields.final_text, u.fields.final_text);
+    // 이미 바뀐 행에는 다시 쓰지 않는다.
+    assert!(
+        !store
+            .update_utterance_preview(&u.id, from, to, 5, 5)
+            .unwrap()
+    );
+    assert_eq!(
+        store
+            .get_utterance(&u.id)
+            .unwrap()
+            .unwrap()
+            .fields
+            .preview_ms,
+        Some(1200)
+    );
+    let gone = insert(&store, &device, UtteranceFields::new(from));
+    assert!(store.delete_utterance(&gone.id).unwrap());
+    assert!(
+        !store
+            .update_utterance_preview(&gone.id, from, to, 1, 0)
+            .unwrap()
+    );
+}
+
+#[test]
 fn tombstoned_utterance_leaves_list_but_row_stays() {
     let (store, device) = store_with_device();
     let keep = insert(

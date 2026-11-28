@@ -353,6 +353,34 @@ impl Store {
         Ok(changed > 0)
     }
 
+    /// 기록한 뒤에 닫힌 미리보기의 결과(Android 미리보기 띠, D-75 「입력」): `status` 를 바꾸며 `preview_ms`·
+    /// `preview_edit_count` 를 함께 쓴다. 고르는 행과 고친 시각은 [`Store::update_utterance_status`] 와 같다.
+    pub fn update_utterance_preview(
+        &self,
+        id: &UtteranceId,
+        from: UtteranceStatus,
+        to: UtteranceStatus,
+        preview_ms: i64,
+        edit_count: i64,
+    ) -> Result<bool> {
+        let changed = self
+            .conn
+            .prepare_cached(
+                "UPDATE utterance SET status = ?1, preview_ms = ?2, preview_edit_count = ?3, \
+                 updated_at = MAX(?4, updated_at + 1) \
+                 WHERE id = ?5 AND status = ?6 AND deleted_at IS NULL",
+            )?
+            .execute(params![
+                to,
+                preview_ms,
+                edit_count,
+                UnixMillis::now(),
+                id,
+                from
+            ])?;
+        Ok(changed > 0)
+    }
+
     /// 톰스톤으로 지운다. 지운 행이 있으면 `true`, 없거나 이미 지웠으면 `false`.
     pub fn delete_utterance(&self, id: &UtteranceId) -> Result<bool> {
         self.tombstone("utterance", id)

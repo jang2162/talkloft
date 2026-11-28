@@ -349,6 +349,12 @@ async fn a_dictation_runs_stt_cleaning_and_records_until_the_insert_is_reported(
     assert_eq!(recorded.fields.chunk_count, Some(1));
     assert!(recorded.fields.latency_ms.is_some());
     assert_eq!(recorded.fields.input_device, None);
+    // 기본 프로필(`auto`)은 띠 없이 바로 넣는다.
+    assert!(outcome.preview.is_none());
+    assert_eq!(
+        recorded.fields.output_mode,
+        Some(talkloft_store::OutputMode::Auto)
+    );
 
     let id = outcome.utterance_id.clone();
     assert!(
@@ -1227,4 +1233,312 @@ fn the_leading_space_surface_follows_the_host_rule() {
     assert!(!needs_leading_space(Some("안녕 ".into()), text("하세요")));
     assert!(!needs_leading_space(Some("안녕".into()), text(", 하세요")));
     assert!(!needs_leading_space(None, text("하세요")));
+}
+
+// --- 선택 텍스트 길이 한도(D-75 작업 C) -------------------------------------------
+
+/// `context.max_chars` 를 넘는 선택은 core 가 가운데를 줄여 맥락으로 쓴다(데스크톱 규칙 그대로).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_selection_is_cut_to_the_profile_limit() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "이 문단을 짧게 줄여서 다시 써 줘").await;
+    mount_llm(&server, "이 문단을 짧게 줄여서 다시 써 줘.", Duration::ZERO).await;
+    let opened = ready(&server).await;
+    opened
+        .core
+        .set_profile_key(
+            "messenger".into(),
+            "context.max_chars".into(),
+            SettingValue::Integer { value: 20 },
+        )
+        .await
+        .unwrap();
+    let middle = "가운데-CANARY";
+    let selection = format!("{}{middle}{}", "앞".repeat(30), "뒤".repeat(30));
+    let mut req = request(Some("messenger"));
+    req.selection = Some(SensitiveText::new(selection));
+    let (session, _) = start(&opened, req).await;
+    feed_all(&session, &one_phrase(), 16_000);
+    let outcome = session.finish().await.unwrap();
+    let fields = row(&opened, &outcome.utterance_id).unwrap().fields;
+    assert_eq!(fields.mode, Some(UtteranceMode::DictateWithContext));
+    let len = fields.selected_text_len.unwrap();
+    assert!(len <= 21, "{len}");
+    for r in server.received_requests().await.unwrap() {
+        assert!(!String::from_utf8_lossy(&r.body).contains(middle));
+    }
+}
+
+// --- 미리보기 띠(D-75 사용자 결정 3, 작업 C) -------------------------------------
+
+/// 프로필의 `output.mode` 를 정한다. ffi 의 `set_profile_key` 는 `output` 을 데스크톱 칸으로 거절하므로 쓰기 경로로 바로 쓴다
+/// (동기화로 받은 프로필이 이 값을 가진 경우와 같다).
+fn set_output_mode(opened: &Opened, profile: &str, mode: &str) {
+    opened
+        .core
+        .host()
+        .write_settings(Edit::Screen(Change::SetProfileKey {
+            id: profile.into(),
+            path: KeyPath::parse("output.mode"),
+            value: json!(mode),
+        }))
+        .unwrap();
+}
+
+const SPOKEN: &str = "음 그러니까 내일 회의는 열 시로 옮기자 그리고 자료는 미리 보내 줘";
+const CLEANED: &str = "내일 회의는 10시로 옮기자. 자료는 미리 보내 줘.";
+
+async fn preview_outcome(opened: &Opened, mut req: DictationStart) -> DictationOutcome {
+    req.profile_id = Some("messenger".into());
+    let (session, _) = start(opened, req).await;
+    feed_all(&session, &one_phrase(), 16_000);
+    session.finish().await.unwrap()
+}
+
+fn latest_correction(opened: &Opened, id: &str) -> Option<talkloft_store::Correction> {
+    let id: UtteranceId = id.parse().unwrap();
+    opened
+        .core
+        .host()
+        .store()
+        .lock()
+        .unwrap()
+        .latest_correction(&id)
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_profile_opens_the_strip_and_records_what_the_strip_did() {
+    let server = MockServer::start().await;
+    mount_stt(&server, SPOKEN).await;
+    mount_llm(&server, CLEANED, Duration::ZERO).await;
+    let opened = ready(&server).await;
+    set_output_mode(&opened, "messenger", "preview");
+    let outcome = preview_outcome(&opened, request(None)).await;
+    assert_eq!(outcome.status, DictationStatus::Insert);
+    assert_eq!(outcome.insert_mode, InsertMode::Preview);
+    let draft = outcome.preview.clone().expect("strip");
+    let segments = draft.segments();
+    assert_eq!(segments.len(), 2);
+    assert_eq!(segments[0].text.expose(), "내일 회의는 10시로 옮기자.");
+    assert!(segments.iter().all(|s| s.revertible && !s.reverted));
+    assert_eq!(draft.text().expose(), CLEANED);
+    // 띠가 뜬 시각까지가 지연이고, 기록은 미리보기 방식으로 이미 남았다.
+    let recorded = row(&opened, &outcome.utterance_id).unwrap().fields;
+    assert_eq!(recorded.status, UtteranceStatus::InsertUnconfirmed);
+    assert_eq!(
+        recorded.output_mode,
+        Some(talkloft_store::OutputMode::Preview)
+    );
+    assert!(recorded.latency_ms.is_some());
+    assert_eq!(recorded.preview_ms, None);
+
+    // 첫 조각을 원문으로, 다시 정리본으로, 또 원문으로.
+    let original = segments[0].original.expose();
+    assert!(draft.toggle(0));
+    assert_eq!(draft.segments()[0].text.expose(), original);
+    assert!(draft.segments()[0].reverted);
+    assert_eq!(draft.edit_count(), 1);
+    assert!(draft.toggle(0));
+    assert_eq!(
+        draft.segments()[0].text.expose(),
+        "내일 회의는 10시로 옮기자."
+    );
+    assert_eq!(draft.edit_count(), 0);
+    assert!(draft.toggle(0));
+    assert!(!draft.toggle(2));
+    let inserted = draft.text().expose();
+    assert!(inserted.starts_with(&original), "{inserted}");
+    assert!(inserted.ends_with("자료는 미리 보내 줘."), "{inserted}");
+
+    let id = outcome.utterance_id.clone();
+    let report = |result| {
+        opened
+            .core
+            .report_preview(id.clone(), Arc::clone(&draft), result, 1_500)
+    };
+    assert!(report(PreviewResult::Inserted).await.unwrap());
+    let fields = row(&opened, &id).unwrap().fields;
+    assert_eq!(fields.status, UtteranceStatus::Inserted);
+    assert_eq!(fields.preview_ms, Some(1_500));
+    assert_eq!(fields.preview_edit_count, Some(1));
+    let correction = latest_correction(&opened, &id).expect("correction");
+    assert_eq!(
+        correction.source,
+        talkloft_store::CorrectionSource::PreviewEdit
+    );
+    assert_eq!(correction.corrected_text.expose(), inserted);
+    assert_eq!(
+        correction.edit_ops_json.as_ref().map(|j| j.expose()),
+        Some(r#"[{"op":"revert","segment":0}]"#)
+    );
+    // 이미 알린 발화는 바꾸지 않는다.
+    assert!(!report(PreviewResult::Discarded).await.unwrap());
+    assert_eq!(
+        row(&opened, &id).unwrap().fields.status,
+        UtteranceStatus::Inserted
+    );
+    assert_eq!(
+        opened
+            .core
+            .report_preview("not-a-ulid".into(), draft, PreviewResult::Inserted, 0)
+            .await
+            .unwrap_err(),
+        TalkloftError::internal("utterance_id")
+    );
+    let debug = format!("{outcome:?}");
+    assert!(!debug.contains("회의"), "{debug}");
+}
+
+/// 「버리기」는 데스크톱 미리보기의 `Esc` 처럼 결과를 기록에 남긴 채 `cancelled` 다(D-52). 되돌린 조각이 없으면 수정
+/// 로그도 없다.
+#[tokio::test(flavor = "multi_thread")]
+async fn discarding_the_strip_keeps_the_result_as_cancelled() {
+    let server = MockServer::start().await;
+    mount_stt(&server, SPOKEN).await;
+    mount_llm(&server, CLEANED, Duration::ZERO).await;
+    let opened = ready(&server).await;
+    set_output_mode(&opened, "messenger", "preview");
+    let outcome = preview_outcome(&opened, request(None)).await;
+    let draft = outcome.preview.expect("strip");
+    let id = outcome.utterance_id;
+    assert!(
+        opened
+            .core
+            .report_preview(id.clone(), draft, PreviewResult::Discarded, 800)
+            .await
+            .unwrap()
+    );
+    let fields = row(&opened, &id).unwrap().fields;
+    assert_eq!(fields.status, UtteranceStatus::Cancelled);
+    assert_eq!(
+        fields.final_text.as_ref().map(|t| t.expose()),
+        Some(CLEANED)
+    );
+    assert_eq!(fields.preview_ms, Some(800));
+    assert_eq!(fields.preview_edit_count, Some(0));
+    assert!(latest_correction(&opened, &id).is_none());
+}
+
+/// 띠가 열린 채 키보드가 내려가면 넣지 않고 `insert_failed`(D-78), 「입력하지 못한 받아쓰기 · 넣기」는 `report_insert`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_strip_that_could_not_insert_is_insert_failed_until_inserted_later() {
+    let server = MockServer::start().await;
+    mount_stt(&server, SPOKEN).await;
+    mount_llm(&server, CLEANED, Duration::ZERO).await;
+    let opened = ready(&server).await;
+    set_output_mode(&opened, "messenger", "preview");
+    let outcome = preview_outcome(&opened, request(None)).await;
+    let draft = outcome.preview.expect("strip");
+    let id = outcome.utterance_id;
+    assert!(draft.toggle(1));
+    assert!(
+        opened
+            .core
+            .report_preview(id.clone(), Arc::clone(&draft), PreviewResult::Failed, 300)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        row(&opened, &id).unwrap().fields.status,
+        UtteranceStatus::InsertFailed
+    );
+    // 넣을 글(되돌린 결과)은 수정 로그에 있다 — 기록 화면이 보이는 글이 키보드가 들고 있는 글과 같다.
+    assert_eq!(
+        latest_correction(&opened, &id)
+            .unwrap()
+            .corrected_text
+            .expose(),
+        draft.text().expose()
+    );
+    assert!(
+        opened
+            .core
+            .report_insert(id.clone(), InsertResult::Inserted)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        row(&opened, &id).unwrap().fields.status,
+        UtteranceStatus::Inserted
+    );
+}
+
+/// `preview_on_change`: 말투가 그대로고 정리가 폴백하지 않았으면 띠 없이 바로 넣고, 폴백하면 띠를 연다(데스크톱 판정).
+#[tokio::test(flavor = "multi_thread")]
+async fn preview_on_change_opens_the_strip_only_when_cleaning_falls_back() {
+    let server = MockServer::start().await;
+    mount_stt(&server, SPOKEN).await;
+    mount_llm(&server, CLEANED, Duration::ZERO).await;
+    let opened = ready(&server).await;
+    set_output_mode(&opened, "messenger", "preview_on_change");
+    let calm = preview_outcome(&opened, request(None)).await;
+    assert_eq!(calm.insert_mode, InsertMode::PreviewOnChange);
+    assert!(calm.preview.is_none());
+    assert_eq!(
+        row(&opened, &calm.utterance_id).unwrap().fields.output_mode,
+        Some(talkloft_store::OutputMode::Auto)
+    );
+
+    let failing = MockServer::start().await;
+    mount_stt(&failing, SPOKEN).await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&failing)
+        .await;
+    let opened = ready(&failing).await;
+    set_output_mode(&opened, "messenger", "preview_on_change");
+    let fell_back = preview_outcome(&opened, request(None)).await;
+    assert_eq!(fell_back.status, DictationStatus::Insert);
+    assert!(fell_back.llm_skipped_reason.is_some());
+    let draft = fell_back.preview.expect("strip after a fallback");
+    // 폴백한 결과는 원문 그대로라 오갈 것이 없다.
+    assert!(draft.segments().iter().all(|s| !s.revertible));
+    assert!(!draft.toggle(0));
+}
+
+/// 시크릿 칸(기록하지 않음)의 띠: 알릴 행이 없어 `false` 이고 수정 로그도 남지 않는다(D-75 「개인정보」).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_strip_in_an_incognito_field_leaves_nothing_behind() {
+    let server = MockServer::start().await;
+    mount_stt(&server, SPOKEN).await;
+    mount_llm(&server, CLEANED, Duration::ZERO).await;
+    let opened = ready(&server).await;
+    set_output_mode(&opened, "messenger", "preview");
+    let mut req = request(None);
+    req.record_history = false;
+    let outcome = preview_outcome(&opened, req).await;
+    let draft = outcome.preview.expect("strip");
+    assert!(draft.toggle(0));
+    assert!(
+        !opened
+            .core
+            .report_preview(outcome.utterance_id, draft, PreviewResult::Inserted, 10)
+            .await
+            .unwrap()
+    );
+    assert!(history_is_empty(&opened));
+    let store = opened.core.host().store().lock().unwrap();
+    assert!(store.recent_utterances(10).unwrap().is_empty());
+}
+
+/// 띠의 조각은 core 의 조각 나누기 그대로이고, 원문이 정리본과 같은 조각은 오가지 않는다. `Debug` 에 내용이 없다.
+#[test]
+fn a_draft_built_outside_a_session_splits_and_toggles_like_the_strip() {
+    let text = |t: &str| SensitiveText::new(t.into());
+    let draft = PreviewDraft::new(
+        text("같은 문장. 바뀐 문장이야."),
+        text("같은 문장. 바뀐 문장이에요."),
+    );
+    let segments = draft.segments();
+    assert_eq!(segments.len(), 2);
+    assert!(!segments[0].revertible);
+    assert!(segments[1].revertible);
+    assert!(!draft.toggle(0));
+    assert!(draft.toggle(1));
+    assert_eq!(draft.text().expose(), "같은 문장. 바뀐 문장이에요.");
+    assert!(!draft.toggle(7));
+    let debug = format!("{draft:?} {segments:?}");
+    assert!(!debug.contains("문장"), "{debug}");
 }

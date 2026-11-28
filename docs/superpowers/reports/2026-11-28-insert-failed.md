@@ -41,7 +41,19 @@ flowchart LR
 
 ## 구분력
 
-아래 「구분력 실증」 절에 적는다.
+수정을 커밋한 뒤 프로덕션 코드만 하나씩 되돌려 `--no-fail-fast` 로 돌렸고, 매번 `git checkout HEAD -- <파일>` 로 복구한 뒤 `git status` 가 깨끗했다.
+
+| 되돌린 것 | 실패한 시험 |
+| --- | --- |
+| ffi `Failed` 를 옛 동작(`insert_unconfirmed` 그대로) | `session_tests::a_failed_insert_is_recorded_and_a_later_insert_fixes_it`(403행, 상태) |
+| ffi `Inserted` 가 `insert_failed` 에서 바꾸지 않음 | 같은 시험(412행, 「넣기」 뒤 `true`) |
+| store `ATTENTION_WHERE` 에서 `insert_failed` 뺌 | `history::tests::attention_is_the_last_168_hours_of_four_statuses` |
+| core `delivered` 에 `InsertFailed` 넣음 | `stats::tests::undelivered_utterances_are_left_out_of_usage_but_counted_for_stability`(128행, 횟수) |
+| core `stability.insert_failed` 세지 않음 | 같은 시험(136행) |
+| UI `statusChip`·`recentChip` 아이콘·`historyStatus` 의 `insert_failed` 뺌 | 세 시험(기록 상태, 상태 칩, 최근 기록 칩) |
+| UI 통계 타일 「입력하지 못함」 뺌 | `quality tiles colour only what went wrong` |
+
+시험 이름 `…of_three_statuses` 는 넷이 되어 `…of_four_statuses` 로 고쳤다.
 
 ## 남은 것
 

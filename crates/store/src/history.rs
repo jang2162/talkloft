@@ -463,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn attention_is_the_last_168_hours_of_three_statuses() {
+    fn attention_is_the_last_168_hours_of_four_statuses() {
         let (store, device) = setup();
         let edge = put(
             &store,

@@ -908,6 +908,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_startup(
     ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_stt_disclosure(
+    ): Int
     external fun uniffi_talkloft_ffi_checksum_method_sensitivetext_char_len(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_sensitivetext_expose(
@@ -1014,6 +1016,8 @@ internal object UniffiLib {
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_start_dictation(`ptr`: Long,`request`: RustBuffer.ByValue,`listener`: Long,
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_startup(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_stt_disclosure(`ptr`: Long,`profileId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_talkloft_ffi_fn_clone_sensitivetext(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -1245,6 +1249,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_startup() and 0xFFFF) != 65278) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_stt_disclosure() and 0xFFFF) != 18170) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_sensitivetext_char_len() and 0xFFFF) != 46842) {
@@ -2597,6 +2604,13 @@ public interface TalkloftCoreInterface {
      */
     fun `startup`(): StartupView
     
+    /**
+     * STT 전송 표시(D-73): 그 프로필(`profileId`, 없으면 기기 설정)로 받아쓰면 STT 가 무엇을 어디로 보내는가. 방식이
+     * 원격을 쓰지 않거나 원격이 설정되지 않았으면 없다. 보안 저장소는 읽지 않는다. 없는 프로필은 `Config { code:
+     * "no_profile" }`.
+     */
+    fun `sttDisclosure`(`profileId`: kotlin.String?): SttDisclosureView?
+    
     companion object
 }
 
@@ -3212,6 +3226,26 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
     UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_startup(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * STT 전송 표시(D-73): 그 프로필(`profileId`, 없으면 기기 설정)로 받아쓰면 STT 가 무엇을 어디로 보내는가. 방식이
+     * 원격을 쓰지 않거나 원격이 설정되지 않았으면 없다. 보안 저장소는 읽지 않는다. 없는 프로필은 `Config { code:
+     * "no_profile" }`.
+     */
+    @Throws(TalkloftException::class)override fun `sttDisclosure`(`profileId`: kotlin.String?): SttDisclosureView? {
+            return FfiConverterOptionalTypeSttDisclosureView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(TalkloftException) { _status ->
+    UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_stt_disclosure(
+        it,
+        
+        FfiConverterOptionalString.lower(`profileId`),_status)
 }
     }
     )
@@ -3940,6 +3974,96 @@ public object FfiConverterTypeStartupView: FfiConverterRustBuffer<StartupView> {
 
 
 /**
+ * STT 전송 표시(D-73). 판정은 host 의 `SttDisclosure` 이고 데스크톱 화면과 같은 값이다 — Kotlin 이 다시 판정하지 않는다
+ * (D-75 「네트워크 표시」). 내용은 없다.
+ */
+data class SttDisclosureView (
+    /**
+     * 원격 STT 제공자 ID.
+     */
+    var `provider`: kotlin.String
+    , 
+    var `destination`: SttDestinationView
+    , 
+    /**
+     * 보내는 곳의 호스트(userinfo·포트·쿼리 없음). 읽을 수 없는 주소면 없다.
+     */
+    var `host`: kotlin.String?
+    , 
+    /**
+     * 말한 오디오가 기기를 떠나는가(`ThisDevice` 면 거짓).
+     */
+    var `audio`: kotlin.Boolean
+    , 
+    /**
+     * 사전 용어가 실리는가.
+     */
+    var `vocabulary`: kotlin.Boolean
+    , 
+    /**
+     * 선택 텍스트에서 뽑은 용어가 실리는가(용어를 싣고 그 프로필이 선택 텍스트 맥락을 쓸 때).
+     */
+    var `selectionTerms`: kotlin.Boolean
+    , 
+    /**
+     * 앞 문장이 실리는가(클라우드 둘은 거짓).
+     */
+    var `context`: kotlin.Boolean
+    , 
+    var `retention`: RetentionView
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSttDisclosureView: FfiConverterRustBuffer<SttDisclosureView> {
+    override fun read(buf: ByteBuffer): SttDisclosureView {
+        return SttDisclosureView(
+            FfiConverterString.read(buf),
+            FfiConverterTypeSttDestinationView.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeRetentionView.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SttDisclosureView) = (
+            FfiConverterString.allocationSize(value.`provider`) +
+            FfiConverterTypeSttDestinationView.allocationSize(value.`destination`) +
+            FfiConverterOptionalString.allocationSize(value.`host`) +
+            FfiConverterBoolean.allocationSize(value.`audio`) +
+            FfiConverterBoolean.allocationSize(value.`vocabulary`) +
+            FfiConverterBoolean.allocationSize(value.`selectionTerms`) +
+            FfiConverterBoolean.allocationSize(value.`context`) +
+            FfiConverterTypeRetentionView.allocationSize(value.`retention`)
+    )
+
+    override fun write(value: SttDisclosureView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`provider`, buf)
+            FfiConverterTypeSttDestinationView.write(value.`destination`, buf)
+            FfiConverterOptionalString.write(value.`host`, buf)
+            FfiConverterBoolean.write(value.`audio`, buf)
+            FfiConverterBoolean.write(value.`vocabulary`, buf)
+            FfiConverterBoolean.write(value.`selectionTerms`, buf)
+            FfiConverterBoolean.write(value.`context`, buf)
+            FfiConverterTypeRetentionView.write(value.`retention`, buf)
+    }
+}
+
+
+
+/**
  * 발화 하나의 결과.
  */
 
@@ -4206,6 +4330,53 @@ public object FfiConverterTypeLogSinkError : FfiConverterRustBuffer<LogSinkExcep
     }
 
 }
+
+
+
+/**
+ * 보내는 곳이 받은 것을 남기는가.
+ */
+
+enum class RetentionView {
+    
+    /**
+     * Deepgram 학습 제외, ElevenLabs 무보존.
+     */
+    NOT_STORED,
+    /**
+     * 그 회사 정책대로 남는다.
+     */
+    VENDOR_POLICY,
+    /**
+     * 내 서버(모른다).
+     */
+    UNKNOWN;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRetentionView: FfiConverterRustBuffer<RetentionView> {
+    override fun read(buf: ByteBuffer) = try {
+        RetentionView.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: RetentionView) = 4UL
+
+    override fun write(value: RetentionView, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
 
 
 
@@ -4544,6 +4715,105 @@ public object FfiConverterTypeSettingValue : FfiConverterRustBuffer<SettingValue
             is SettingValue.TextList -> {
                 buf.putInt(6)
                 FfiConverterSequenceString.write(value.`values`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * STT 오디오가 가는 곳(D-73 `SttDisclosure` 의 `destination`).
+ */
+sealed class SttDestinationView {
+    
+    /**
+     * 루프백 주소(이 기기의 서버).
+     */
+    object ThisDevice : SttDestinationView()
+    
+    
+    /**
+     * 내 서버(`openai_compatible` 의 그 밖 주소).
+     */
+    object OwnServer : SttDestinationView()
+    
+    
+    /**
+     * 클라우드 회사(`deepgram`·`elevenlabs`·`openai`·`groq`). 회사 이름은 화면이 고른다.
+     */
+    data class Cloud(
+        val `vendor`: kotlin.String) : SttDestinationView()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSttDestinationView : FfiConverterRustBuffer<SttDestinationView>{
+    override fun read(buf: ByteBuffer): SttDestinationView {
+        return when(buf.getInt()) {
+            1 -> SttDestinationView.ThisDevice
+            2 -> SttDestinationView.OwnServer
+            3 -> SttDestinationView.Cloud(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: SttDestinationView): ULong = when(value) {
+        is SttDestinationView.ThisDevice -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is SttDestinationView.OwnServer -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is SttDestinationView.Cloud -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`vendor`)
+            )
+        }
+    }
+
+    override fun write(value: SttDestinationView, buf: ByteBuffer) {
+        when(value) {
+            is SttDestinationView.ThisDevice -> {
+                buf.putInt(1)
+                Unit
+            }
+            is SttDestinationView.OwnServer -> {
+                buf.putInt(2)
+                Unit
+            }
+            is SttDestinationView.Cloud -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.`vendor`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -5230,6 +5500,38 @@ public object FfiConverterOptionalTypeSensitiveText: FfiConverterRustBuffer<Sens
         } else {
             buf.put(1)
             FfiConverterTypeSensitiveText.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeSttDisclosureView: FfiConverterRustBuffer<SttDisclosureView?> {
+    override fun read(buf: ByteBuffer): SttDisclosureView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeSttDisclosureView.read(buf)
+    }
+
+    override fun allocationSize(value: SttDisclosureView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeSttDisclosureView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: SttDisclosureView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeSttDisclosureView.write(value, buf)
         }
     }
 }

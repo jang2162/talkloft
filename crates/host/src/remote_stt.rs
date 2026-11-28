@@ -1,5 +1,6 @@
-//! 이 기기 칸이 없는 STT 체인(D-73 「`RemoteSttSource`」의 첫 몫, D-72 작업 C). Android 의 받아쓰기 세션
-//! (`talkloft-ffi` `DictationSession`)이 녹음을 시작할 때 쓴다. 데스크톱은 이 기기 모델을 올리는 `EngineStt` 를 쓴다.
+//! 이 기기 칸이 없는 STT 소스(D-73 「`RemoteSttSource`」, D-72 작업 C 의 `remote_stt_chain` 을 옮김). Android 의 받아쓰기
+//! 세션(`talkloft-ffi` `DictationSession`)이 녹음을 시작할 때 쓴다. 데스크톱은 이 기기 모델을 올리는 `EngineStt` 가
+//! [`crate::SttSlots`] 를 받아 쓴다.
 //!
 //! - 방식 `local`(프로필 `stt.mode`, 없으면 기기 `stt.mode`): 녹음을 시작하지 않는다 — [`NoRemoteStt::NoLocalStt`].
 //!   사람이 고른 값을 기기가 「기본 방식 따름」으로 바꿔 읽지 않는다(D-73).
@@ -9,7 +10,8 @@
 //!   (D-75 「시작할 때 막는 것」의 「STT 가 없음」). 첫 실행에 아직 서버가 없는 경우다 — Android 검증은 원격 방식에 원격
 //!   ID 가 없어도 오류로 보지 않으므로(D-72 작업 B2) 여기서 막는다.
 //!
-//! D-73 작업 E 가 `SttSlots`·`RemoteSttSource` 를 더할 때 이 함수를 그 안으로 옮긴다.
+//! 경로 이름(`remote>local`)을 거치지 않고 방식과 원격 ID 로 바로 고른다. Android 설정에는 `stt.default` 가 가리키는 이
+//! 기기 제공자가 없어 `remote_first` 의 경로 이름이 [`Assembly::stt_route`] 로 풀리지 않기 때문이다.
 
 use talkloft_config::Profile;
 use talkloft_config::config_file::SttMode;
@@ -37,20 +39,27 @@ impl NoRemoteStt {
     }
 }
 
-impl Assembly {
+/// 이 기기 칸이 없는 STT 소스. 구성 하나를 빌려 발화마다 [`RemoteSttSource::chain`] 을 부른다.
+#[derive(Debug, Clone, Copy)]
+pub struct RemoteSttSource<'a> {
+    assembly: &'a Assembly,
+}
+
+impl<'a> RemoteSttSource<'a> {
+    pub fn new(assembly: &'a Assembly) -> Self {
+        Self { assembly }
+    }
+
     /// 이 발화(`profile`, 없으면 기기 설정)의 원격 STT 체인. 칸은 원격 하나이고 시간 제한은 그 제공자의
     /// [`Assembly::stt_timeout`] 이다. 이 기기로 폴백하지 않으므로 그 칸이 실패하면 그 발화는 실패다(D-72 「받아쓰기 세션」).
-    pub fn remote_stt_chain(&self, profile: Option<&Profile>) -> Result<SttChain, NoRemoteStt> {
-        let stt = &self.config().config.stt;
-        let mode = profile.and_then(|p| p.stt.mode).unwrap_or(stt.mode);
+    pub fn chain(&self, profile: Option<&Profile>) -> Result<SttChain, NoRemoteStt> {
+        let assembly = self.assembly;
+        let mode = assembly.stt_mode(profile);
         if mode == SttMode::Local {
             return Err(NoRemoteStt::NoLocalStt);
         }
-        let remote = profile
-            .and_then(|p| p.stt.remote.as_deref())
-            .or(stt.remote.as_deref())
-            .ok_or(NoRemoteStt::NoStt)?;
-        let provider = self.remote_stt(remote).map_err(|error| {
+        let remote = assembly.stt_remote_id(profile).ok_or(NoRemoteStt::NoStt)?;
+        let provider = assembly.remote_stt(remote).map_err(|error| {
             tracing::warn!(provider = remote, %error, "remote stt unavailable");
             NoRemoteStt::NoStt
         })?;
@@ -60,7 +69,14 @@ impl Assembly {
                 "remote_first without local stt on this device; remote only"
             );
         }
-        Ok(self.stt_chain([provider]))
+        Ok(assembly.stt_chain([provider]))
+    }
+}
+
+impl Assembly {
+    /// [`RemoteSttSource::chain`]. ffi 의 받아쓰기 세션이 부른다.
+    pub fn remote_stt_chain(&self, profile: Option<&Profile>) -> Result<SttChain, NoRemoteStt> {
+        RemoteSttSource::new(self).chain(profile)
     }
 }
 

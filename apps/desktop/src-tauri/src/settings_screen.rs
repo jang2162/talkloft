@@ -13,7 +13,6 @@ use std::sync::Mutex;
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use specta::Type;
@@ -385,52 +384,31 @@ fn stored_at<'a>(document: &'a Map<String, Value>, dotted: &str) -> Option<&'a V
     Some(value)
 }
 
-/// LLM 제공자와 원격 STT 제공자(D-55·D-73)가 참조하는 키를 이름별로 모아 있는지 읽어 본다. 값은 읽어 보기만 하고
-/// 버린다. 원격 STT 는 기기 `stt.remote` 와, 원격을 쓰는 경로가 가리키는 원격(프로필 `stt.remote` 포함,
-/// [`ConfigSet::stt_remotes_in_use`])이다. 그 밖의 원격 STT 제공자의 키는 보이지 않는다.
+/// LLM 제공자와 원격 STT 제공자(D-55·D-73)가 참조하는 키를 이름별로 모아 있는지 읽어 본다. 고르는 규칙은 host 의
+/// `secrets::api_key_status` 이고(Android 화면과 같은 규칙, D-72·D-73) 여기서는 화면 꼴로 옮기기만 한다. 「읽지 못함」은
+/// 사유 문장(`SecretError`)을 함께 싣는다.
 pub fn api_key_status(set: &ConfigSet, secrets: &Secrets) -> Vec<ApiKeyView> {
-    let config = &set.config;
-    let llm = config
-        .llm
-        .providers
-        .iter()
-        .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r)));
-    let mut remotes = set.stt_remotes_in_use();
-    remotes.extend(config.stt.remote.clone());
-    let remote: Vec<(&String, &SecretRef)> = config
-        .stt
-        .providers
-        .iter()
-        .filter(|(id, _)| remotes.contains(*id))
-        .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r)))
-        .collect();
-    let mut keys: Vec<(SecretRef, ApiKeyView)> = Vec::new();
-    for (id, reference) in llm.chain(remote) {
-        if let Some((_, view)) = keys.iter_mut().find(|(r, _)| r == reference) {
-            view.providers.push(id.clone());
-            continue;
-        }
-        let (name, source) = match reference {
-            SecretRef::Keychain(name) => (name.clone(), KeySource::Keychain),
-            SecretRef::Env(name) => (name.clone(), KeySource::Env),
-        };
-        let view = ApiKeyView {
-            name,
-            source,
-            providers: vec![id.clone()],
-            state: key_state(secrets.resolve(reference)),
-        };
-        keys.push((reference.clone(), view));
-    }
-    keys.into_iter().map(|(_, view)| view).collect()
+    talkloft_runtime::secrets::api_key_status(set, secrets)
+        .into_iter()
+        .map(|status| {
+            let (name, source) = match status.reference {
+                SecretRef::Keychain(name) => (name, KeySource::Keychain),
+                SecretRef::Env(name) => (name, KeySource::Env),
+            };
+            ApiKeyView {
+                name,
+                source,
+                providers: status.providers,
+                state: key_state(status.state),
+            }
+        })
+        .collect()
 }
 
-fn key_state(resolved: Result<SecretString, SecretError>) -> KeyState {
+fn key_state(resolved: Result<(), SecretError>) -> KeyState {
     match resolved {
-        Ok(_) => KeyState::Present,
-        Err(SecretError::MissingKeychain { .. } | SecretError::MissingEnv { .. }) => {
-            KeyState::Missing
-        }
+        Ok(()) => KeyState::Present,
+        Err(error) if error.is_missing() => KeyState::Missing,
         Err(error) => KeyState::Unreadable {
             reason: error.to_string(),
         },

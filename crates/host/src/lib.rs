@@ -11,6 +11,8 @@
 //! - [`device`]: 이 기기 ID(`device_id` 파일과 `device` 행).
 //! - [`Assembly`]: 설정 하나로 만든 원격 STT·LLM 체인·사전 치환·STT 요청 설정. 로컬 STT 는 이름(칸)만 고르고
 //!   올리는 것은 부르는 쪽이 한다.
+//! - STT 라우팅(D-73): 경로 이름을 칸으로 풀기([`SttSlots`]), 이 기기 칸이 없는 소스([`RemoteSttSource`]), 원격 연결
+//!   확인([`SttCheckRequest`]), 전송 표시([`SttDisclosure`]).
 //!
 //! - [`relay`]: 통합 처리(D-74)의 기기 쪽: 설정 묶음, 통합 처리 고르기, 릴레이 토큰, 전송 표시, 연결 확인.
 //! - [`sync`]: 동기화 구동(D-71 작업 C 의 OS 를 모르는 몫): [`Host::sync_now`], 받은 값의 검증과 보류·변경 기록
@@ -24,6 +26,9 @@ pub mod relay;
 mod remote_stt;
 pub mod secrets;
 pub mod settings;
+mod stt_check;
+mod stt_disclosure;
+mod stt_slots;
 pub mod sync;
 
 #[cfg(test)]
@@ -37,5 +42,11 @@ pub use host::{
     DB_FILE, Host, HostError, HostOptions, ReloadOutcome, SettingsReadError, SettingsSource,
     SettingsWriteError, SettingsWritten, StartupReport,
 };
-pub use remote_stt::NoRemoteStt;
-pub use secrets::{SecretError, Secrets};
+pub use remote_stt::{NoRemoteStt, RemoteSttSource};
+pub use secrets::{ApiKeyStatus, SecretError, Secrets, api_key_status};
+pub use stt_check::{SttCheckRequest, stt_check_code, stt_check_status, stt_check_target};
+pub use stt_disclosure::{SttDestination, SttDisclosure, stt_disclosure};
+pub use stt_slots::{SttSlots, SttSlotsError};
+// 연결 확인 결과와 전송 표시의 보존 값. 화면·ffi 가 talkloft-llm·relay-proto 를 따로 의존하지 않게 다시 내보낸다.
+pub use talkloft_llm::SttCheck;
+pub use talkloft_llm::relay_proto::Retention;

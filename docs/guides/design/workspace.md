@@ -162,7 +162,7 @@ runtime 은 시작할 때 데이터 폴더(`paths`)와 호스트 이름을 정�
 host 의 모양은 아래를 받도록 잡았다. 들어온 것은 그렇게 적는다.
 
 - **동기화 구동(D-71 작업 C, 들어왔다):** `host --> sync` 간선과 `talkloft_host::sync`. `Host::sync()` 가 든 `SyncDriver` 의 `sync_now`·연결·기기 관리가 진입점이고(언제 돌릴지는 부르는 쪽이 정한다 — 데스크톱은 runtime 의 `sync_schedule` 과 앱의 루프, Android 는 WorkManager), CLI 는 받아쓰기 구성 없이 `SyncDriver::new` 로 직접 만든다. 받은 값은 같은 검증(`LoadedSettings::check`)을 지나는 `SettingsGate`(`ApplyGate` 구현)로 보류하거나 얹고, 같은 트랜잭션에 변경 기록 출처 `sync` 를 남긴다. 동기화는 설정 DB 에 **따로 연 연결**로 쓴다 — 네트워크를 기다리는 동안 `Host` 의 쓰기 경로(`reload_lock`)를 막지 않고, 커밋은 `data_version` 감시(`poll_settings`, `reload_lock` 안)가 다른 연결의 커밋으로 알아봐 실행 중 설정을 바꾼다(앱은 동기화 뒤 바로 부른다). 동기화 키·기기 토큰은 `Host` 가 든 `Secrets` 의 `SecretStore` 로 읽는다(데스크톱 keyring, Android Keystore). 기기 이름은 `HostOptions::device_name` 으로 받은 값이다. 자세한 것은 [동기화](sync.md) 「호스트가 할 일」.
-- **STT 경로와 원격 제공자(D-73):** 경로 해석·칸 풀기(`SttSlots`)·이 기기 칸 없는 `RemoteSttSource`·원격 연결 확인·전송 표시 `SttDisclosure` 는 `Assembly`(지금 `stt_route`·`remote_stt`·`stt_chain`)를 넓혀 넣는다. 로컬 칸을 올리는 일(엔진 워커)은 runtime 에 남는다.
+- **STT 경로와 원격 제공자(D-73 작업 E, 들어왔다):** 칸 풀기 `Assembly::stt_slots`(`SttSlots { mode, remote, local }`), 이 기기 칸 없는 `RemoteSttSource`(ffi 세션), 원격 연결 확인 `SttCheckRequest`, 전송 표시 `SttDisclosure`, 설정 화면의 API 키 상태 `api_key_status` 가 host 에 있다. 데스크톱 `EngineStt` 는 `SttSlots` 의 이 기기 칸만 채운다(올리기·되돌리기는 셸·runtime 에 남는다).
 
 ## 2단계에서 더하는 크레이트
 

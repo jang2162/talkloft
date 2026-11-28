@@ -51,6 +51,48 @@ pub struct DeviceSettingsView {
     pub ui_language: String,
 }
 
+/// STT 오디오가 가는 곳(D-73 `SttDisclosure` 의 `destination`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum SttDestinationView {
+    /// 루프백 주소(이 기기의 서버).
+    ThisDevice,
+    /// 내 서버(`openai_compatible` 의 그 밖 주소).
+    OwnServer,
+    /// 클라우드 회사(`deepgram`·`elevenlabs`·`openai`·`groq`). 회사 이름은 화면이 고른다.
+    Cloud { vendor: String },
+}
+
+/// 보내는 곳이 받은 것을 남기는가.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RetentionView {
+    /// Deepgram 학습 제외, ElevenLabs 무보존.
+    NotStored,
+    /// 그 회사 정책대로 남는다.
+    VendorPolicy,
+    /// 내 서버(모른다).
+    Unknown,
+}
+
+/// STT 전송 표시(D-73). 판정은 host 의 `SttDisclosure` 이고 데스크톱 화면과 같은 값이다 — Kotlin 이 다시 판정하지 않는다
+/// (D-75 「네트워크 표시」). 내용은 없다.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SttDisclosureView {
+    /// 원격 STT 제공자 ID.
+    pub provider: String,
+    pub destination: SttDestinationView,
+    /// 보내는 곳의 호스트(userinfo·포트·쿼리 없음). 읽을 수 없는 주소면 없다.
+    pub host: Option<String>,
+    /// 말한 오디오가 기기를 떠나는가(`ThisDevice` 면 거짓).
+    pub audio: bool,
+    /// 사전 용어가 실리는가.
+    pub vocabulary: bool,
+    /// 선택 텍스트에서 뽑은 용어가 실리는가(용어를 싣고 그 프로필이 선택 텍스트 맥락을 쓸 때).
+    pub selection_terms: bool,
+    /// 앞 문장이 실리는가(클라우드 둘은 거짓).
+    pub context: bool,
+    pub retention: RetentionView,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum KeySource {
     /// `keychain:<이름>` — `SecretStore` 콜백. 화면에서 넣고 지운다.
@@ -208,6 +250,28 @@ pub(crate) fn device_settings(
     }
 }
 
+pub(crate) fn stt_disclosure(disclosure: talkloft_host::SttDisclosure) -> SttDisclosureView {
+    use talkloft_host::{Retention, SttDestination};
+    SttDisclosureView {
+        provider: disclosure.provider,
+        destination: match disclosure.destination {
+            SttDestination::ThisDevice => SttDestinationView::ThisDevice,
+            SttDestination::OwnServer => SttDestinationView::OwnServer,
+            SttDestination::Cloud { vendor } => SttDestinationView::Cloud { vendor },
+        },
+        host: disclosure.host,
+        audio: disclosure.audio,
+        vocabulary: disclosure.vocabulary,
+        selection_terms: disclosure.selection_terms,
+        context: disclosure.context,
+        retention: match disclosure.retention {
+            Retention::NotStored => RetentionView::NotStored,
+            Retention::VendorPolicy => RetentionView::VendorPolicy,
+            Retention::Unknown => RetentionView::Unknown,
+        },
+    }
+}
+
 fn stt_mode_name(mode: SttMode) -> String {
     snake_name(&mode)
 }
@@ -220,55 +284,32 @@ fn snake_name<T: serde::Serialize>(value: &T) -> String {
         .unwrap_or_default()
 }
 
-/// 데스크톱 `settings_screen::api_key_status` 와 같은 규칙: LLM 제공자와 원격 STT 제공자(기기 `stt.remote` 와 원격을
-/// 쓰는 경로가 가리키는 원격, 프로필 `stt.remote` 포함 — D-73 [`ConfigSet::stt_remotes_in_use`])가 참조하는 키를
-/// 참조별로 모아 읽어 본다. 값은 읽어 보기만 하고 버린다. 두 벌이 갈라지지 않게 host 로 모으는 일은 B2 몫이다.
+/// API 키 상태. 고르는 규칙(LLM 제공자와 원격을 쓰는 경로가 가리키는 원격 STT 제공자, 참조별로 모음)은 host 의
+/// [`talkloft_host::api_key_status`] 이고 데스크톱 설정 창과 같다(D-72·D-73). 「읽지 못함」의 사유는 로그에만 남긴다.
 pub(crate) fn api_keys(set: &ConfigSet, secrets: &Secrets) -> Vec<ApiKeyView> {
-    let config = &set.config;
-    let llm = config
-        .llm
-        .providers
-        .iter()
-        .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r)));
-    let mut remotes = set.stt_remotes_in_use();
-    remotes.extend(config.stt.remote.clone());
-    let remote: Vec<(&String, &SecretRef)> = config
-        .stt
-        .providers
-        .iter()
-        .filter(|(id, _)| remotes.contains(*id))
-        .filter_map(|(id, p)| p.api_key.as_ref().map(|r| (id, r)))
-        .collect();
-    let mut keys: Vec<(SecretRef, ApiKeyView)> = Vec::new();
-    for (id, reference) in llm.chain(remote) {
-        if let Some((_, view)) = keys.iter_mut().find(|(r, _)| r == reference) {
-            view.providers.push(id.clone());
-            continue;
-        }
-        let (name, source) = match reference {
-            SecretRef::Keychain(name) => (name.clone(), KeySource::Keychain),
-            SecretRef::Env(name) => (name.clone(), KeySource::Env),
-        };
-        let state = match secrets.resolve(reference) {
-            Ok(_) => KeyState::Present,
-            Err(
-                talkloft_host::SecretError::MissingKeychain { .. }
-                | talkloft_host::SecretError::MissingEnv { .. },
-            ) => KeyState::Missing,
-            Err(error) => {
-                tracing::warn!(error = %error, "API 키를 읽지 못했다");
-                KeyState::Unreadable
+    talkloft_host::api_key_status(set, secrets)
+        .into_iter()
+        .map(|status| {
+            let (name, source) = match status.reference {
+                SecretRef::Keychain(name) => (name, KeySource::Keychain),
+                SecretRef::Env(name) => (name, KeySource::Env),
+            };
+            let state = match status.state {
+                Ok(()) => KeyState::Present,
+                Err(error) if error.is_missing() => KeyState::Missing,
+                Err(error) => {
+                    tracing::warn!(error = %error, "API 키를 읽지 못했다");
+                    KeyState::Unreadable
+                }
+            };
+            ApiKeyView {
+                name,
+                source,
+                providers: status.providers,
+                state,
             }
-        };
-        let view = ApiKeyView {
-            name,
-            source,
-            providers: vec![id.clone()],
-            state,
-        };
-        keys.push((reference.clone(), view));
-    }
-    keys.into_iter().map(|(_, view)| view).collect()
+        })
+        .collect()
 }
 
 fn key_problem_providers(problems: &[KeyProblem]) -> Vec<String> {

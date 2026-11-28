@@ -46,3 +46,8 @@ pub use talkloft_host::{
     Assembly, AssemblyError, DEFAULT_REMOTE_STT_TIMEOUT, DEFAULT_STT_TIMEOUT, KeyProblem, SttRoute,
     WarmUpRunning,
 };
+/// STT 칸 풀기·연결 확인·전송 표시(D-73 작업 E). 데스크톱 셸과 설정 화면이 쓴다.
+pub use talkloft_host::{
+    SttCheck, SttCheckRequest, SttDestination, SttDisclosure, SttSlots, SttSlotsError,
+    stt_check_code, stt_check_status, stt_check_target, stt_disclosure,
+};

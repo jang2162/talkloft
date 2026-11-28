@@ -118,3 +118,39 @@ android.md 「릴리스 확인」에 키보드 줄을 더했다. 이 작업 몫�
 - **무엇이 비었나:** 새 워크트리에 `apps/android/local.properties` 가 없고 셸에 `ANDROID_HOME` 이 없어, Gradle 을 돌릴 때마다 `ANDROID_HOME=$HOME/Library/Android/sdk` 를 붙였다. 개인 환경 문제라 저장소 지침에 넣을 것은 아니다 — 사람이 `~/.zshrc` 등에 `ANDROID_HOME` 을 두면 된다.
 
 띄운 것: Gradle 데몬(빌드·시험·lint 여러 번), `cargo test` 한 번(끝까지 돌고 끝남) / 끈 것: `./gradlew --stop`. 받은 Silero 모델·ONNX Runtime 은 저장소의 `target/`(gitignore)에 있다. NDK 는 받지 않았다.
+
+## 리뷰 반영 (2026-11-28, 판정 「고친 뒤 병합」)
+
+| 지적 | 반영 |
+| --- | --- |
+| 고칠 것 1: 처리 중 내려갔다가 결과 전에 같은 칸·같은 연결로 다시 올라오면 자동 입력하고 `INSERTED` | `onFieldFinished` 가 처리 중인 발화에 `wentDown` 을 표시하고, 결과의 「같은가」 판정에 넣었다. 그런 발화는 같은 연결이 돌아와도 넣지 않고 `FAILED` + 「입력하지 못한 받아쓰기」(그 칸이면 바로 「넣기」)다. `FAILED` 를 내려간 순간이 아니라 **결과가 온 때** 보내는 까닭: 기록 행은 처리가 끝나야 생겨(`insert_unconfirmed`), 그 전의 `report_insert` 는 바꿀 행이 없어 `false` 로 버려지고 나중에 생긴 행은 `insert_unconfirmed` 로 남는다. 「넣지 않는다」는 결정은 내려간 순간에 정해진다. 리뷰어의 임시 시험을 `goingDownWhileProcessingNeverAutoInsertsEvenIfTheSameConnectionComesBack` 로 넣었다 |
+| 고칠 것 2: `TalkloftSensitiveLog` 가 11 꼴 가운데 3 꼴만 잡음 | `expose()` 에서 바깥으로 올라가며 로그 호출, 예외 만들기(`Throwable` 생성자, `error`·`require`·`check`·`requireNotNull`·`checkNotNull`·`TODO`, 지연 메시지 람다), 문자열 만들기(마디 하나짜리 틀 포함한 문자열 틀, `+`, `String.plus`, `append`·`appendLine`·`insert`, `String.format`·`"…".format`)를 만나면 막는다. 11 꼴 가운데 10 꼴을 잡는다(꼴마다 lint 시험 하나, `"…".format` 과 `require {}` 람다를 더해 12). 못 잡는 꼴(변수에 담은 뒤, `listOf(…).joinToString()` 같은 일반 함수 인자, 함수 값 로그 출구)은 규칙 KDoc 「보지 않는 것」과 android.md 「`HostInfo`·로그」에 적고 시험 `testDocumentedBlindSpotsAreNotFlagged` 로 범위를 고정했다. 람다 경계(람다를 받는 호출이 내보내는 곳이 아니면 멈춤)는 `testALambdaStopsTheWalkUnlessItsCallIsASink` 가 본다. `:app` 에 예외 생성자·`error`·한 마디 틀을 넣으면 `:app:lintDebug` 가 오류 3개로 실패했다 |
+| nit 1: `join(500)` 초과 뒤 녹음 스레드가 닫힌 세션에 `feed` | `feed` 람다가 모든 `Exception` 을 잡아 로그 한 줄로 끝낸다(시험 `aFeedThrowingAnyExceptionDoesNotEscapeTheMicThread`, 가짜 `throwOnFeed`) |
+| nit 2: `currentInputConnection` 이 `null` 이면 앞 칸이 남음 | 그때 `onFieldFinished()` 를 부른다 |
+| nit 3: 줄이 보이는 중 `restartInput` 이면 바로 치워짐 | 고치지 않았다. android.md 「키보드」의 알려진 한계와 「릴리스 확인」(기기 확인)에 적었다 |
+| nit 4: `textBeforeCursor(1)` 의 짝 없는 대리 문자 | 고치지 않았다(공백을 붙이지 않는 쪽으로만 틀림). android.md 「키보드」 알려진 한계에 적었다 |
+| hybrid 0.5초 | 보완 결정 없이 둔다(코디네이터 판정). `docs/adr/readme.md` 의 D-75 줄 상태 칸에 「길게 누르기 기준은 데스크톱과 같은 0.5초(D-75 작업 B)」 |
+| 릴리스 노트감 둘 | android.md 「릴리스 확인」에 한 항목으로: 기존 데스크톱 프로필에는 `android_package` 가 없어 Android 가 `default` 를 씀, 새 데스크톱이 저장한 `android_package` 를 옛 판 기기가 모르는 키로 보류함 |
+| 수 세기 | 위 「검증」의 `test result:` 줄 수 101개를 리뷰어는 98개로 셌다(합계는 같다). 이 기록은 로그의 `^test result` 줄을 센다 — 그 가운데 20줄은 0개 실행인 문서 시험·빈 대상이라 셈에서 줄 수만 다르다. 합계로 맞대면 된다 |
+
+**rebase:** main(`259586b`, D-73 E·D-71 D 병합) 위로 옮겼다. 충돌은 생성물 `crates/ffi/bindings/kotlin/dev/talkloft/ffi/talkloft_ffi.kt` 하나였고 `scripts/gen-ffi-bindings.sh` 로 다시 만들어 풀었다(`bindings.ts` 도 다시 만들었다). 나머지는 저절로 합쳐졌다. rebase 뒤 두 생성기를 다시 돌려 diff 가 없음을 봤다.
+
+**구분력(리뷰 반영분, 커밋 뒤 되돌려 봄, 복구는 `git checkout HEAD --`, 끝에 `git status` 깨끗):**
+
+| 되돌린 것 | 실패한 시험 |
+| --- | --- |
+| 「같은가」에서 `wentDown` 을 뺌 | `goingDownWhileProcessingNeverAutoInsertsEvenIfTheSameConnectionComesBack` |
+| `feed` 람다를 `TalkloftException` 만 잡게 | `aFeedThrowingAnyExceptionDoesNotEscapeTheMicThread` |
+| lint 의 예외 생성자·전제 조건 갈래를 뺌 | `testExceptionConstructor`, `testErrorFunction`, `testLazyRequireMessage` |
+| 문자열 틀을 마디 둘 이상으로(옛 조건) | `testSingleInjectionTemplate` |
+| `append`·`format`·`plus` 갈래를 뺌 | `testStringBuilderAppend`, `testStringFormat`, `testKotlinFormat`, `testStringPlus` |
+| 람다 경계를 뺌 | 처음에는 아무것도 실패하지 않았다 — 그 갈래를 보는 시험이 없었다. `testALambdaStopsTheWalkUnlessItsCallIsASink` 를 더해 커밋한 뒤 다시 되돌리니 그 시험이 실패했다 |
+
+**합친 트리의 검증(`e5ff8f3` 뒤 lint 시험 커밋까지):**
+
+- `cargo fmt --all --check`·`cargo clippy --workspace --all-targets -- -D warnings` 통과, `check-ffi-sensitive.sh`·`check-forbidden-deps.sh` 통과, 두 바인딩 생성기 뒤 diff 없음.
+- `cargo test --workspace --no-fail-fast`: `test result:` 줄 101개(0개 실행 20줄 포함) 합계 통과 2318·실패 0·무시 59, 시험 줄 `ok` 2317(병렬 출력 섞임 하나). `talkloft-ffi` 40 통과·1 무시.
+- UI(CI 명령): typecheck·lint·test(346 통과·0 실패)·build 통과.
+- Gradle `--rerun-tasks assembleDebug testDebugUnitTest lintDebug :lint-rules:test -Ptalkloft.hostFfiDir=target/debug` 성공: `:app` 38 통과·0 실패, `:core-bridge` 36 가운데 1 건너뜀(`openWithoutNativeLibraryIsUnavailable` — 호스트 ffi 가 있으면 건너뛴다)·0 실패, `:lint-rules` 15 통과. `TalkloftSensitiveLog` 지적 0.
+
+띄운 것: Gradle 데몬, `cargo test` / 끈 것: `./gradlew --stop`.

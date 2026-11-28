@@ -49,7 +49,9 @@ fn settings_with(profiles: &str, rules: Option<&str>) -> ConfigSet {
         .with(FileKind::Profiles, profiles)
         .with(
             FileKind::Dictionary,
-            "version: 1\nvocabulary: [React]\nreplacements:\n  - { match: 리액트, to: React }\n",
+            // 팩 사전은 끈다: 이 시험들은 사전 한 줄(리액트)의 치환 수·프롬프트를 센다. 팩 사전이 얹히는 것은 config
+            // `tests/language.rs` 와 host 시험이 본다(D-76).
+            "version: 1\nlanguage: { pack_dictionary: false }\nvocabulary: [React]\nreplacements:\n  - { match: 리액트, to: React }\n",
         );
     if let Some(rules) = rules {
         sources = sources.with_rules(rules);
@@ -400,10 +402,9 @@ fn prompt_view_picks_the_profile_the_app_would_use_and_lists_layers_in_order() {
     assert_eq!(messenger.profile_source, ProfileSource::Argument);
     assert_eq!(messenger.style, "casual");
     // 앱이 같은 프로필로 조립하는 버전과 같다.
-    let cleaner = crate::Cleaner::new(
+    let cleaner = crate::Cleaner::for_set(
         set.profiles.get("messenger").unwrap(),
-        &set.prompts,
-        &set.dictionary,
+        &set,
         talkloft_store::PromptVersionSource::UserEdit,
     );
     assert_eq!(messenger.version_id, cleaner.prompt().version_id().as_str());
@@ -453,6 +454,7 @@ fn prompt_view_picks_the_profile_the_app_would_use_and_lists_layers_in_order() {
         layers,
         [
             ("base_template", "builtin"),
+            ("language", "language_pack"),
             ("base_style", "builtin"),
             ("user_style", "prompt_styles"),
             ("user_rules", "prompt_rules"),
@@ -462,8 +464,51 @@ fn prompt_view_picks_the_profile_the_app_would_use_and_lists_layers_in_order() {
             ("user_examples", "prompt_examples"),
         ]
     );
-    assert_eq!(json["layers"][4]["terms"], serde_json::json!(["React"]));
+    assert_eq!(json["layers"][5]["terms"], serde_json::json!(["React"]));
+    assert_eq!(json["layers"][1]["pack"]["id"], "ko");
+    assert_eq!(
+        json["layers"][1]["pack"]["mixed"],
+        serde_json::json!(["en"])
+    );
     assert!(messenger.to_json(false).get("layers").is_none());
+}
+
+/// `prompt show --pack`: 팩 파일을 가져오지 않고 그 조립에만 주 언어 팩으로 쓴다(D-76). 사용자 층은 그대로 얹힌다.
+#[test]
+fn prompt_view_with_a_pack_file_swaps_only_the_language_layer() {
+    let set = settings();
+    let text = "format: 1
+id: xx
+revision: 3
+name: { ko: 시험어, en: Testish, native: Testish }
+status: experimental
+license: MIT
+authors: [someone]
+changelog: [{ revision: 3, note: third }]
+stt: { language: xx }
+text: { suffixes: none, formality: none }
+prompt:
+  rules: [Pack rule one.]
+dictionary: { vocabulary: [Alpha] }
+";
+    let pack = talkloft_config::packs::parse_pack(std::path::Path::new("pack.yaml"), text).unwrap();
+    let mut layer = pack.layer::<&str>(&[]).unwrap();
+    layer.source = talkloft_config::packs::PackSource::File;
+    let view = super::prompt_view_with_language(&set, Some("messenger"), Some(&layer)).unwrap();
+    let system = view.system.expose();
+    assert!(system.contains("- Pack rule one.\n"), "{system}");
+    assert!(!system.contains("존댓말"), "한국어 팩 줄이 빠진다");
+    // 사용자 사전(팩 사전을 끈 시험 설정)이라 팩 용어도 얹히지 않는다.
+    assert!(!system.contains("Alpha"));
+    let json = view.to_json(true);
+    assert_eq!(
+        json["layers"][1]["pack"],
+        serde_json::json!({ "id": "xx", "revision": 3, "source": "file", "mixed": [] })
+    );
+    assert_ne!(
+        view.version_id,
+        prompt_view(&set, Some("messenger")).unwrap().version_id
+    );
 }
 
 // --- 변형 ---
@@ -1023,8 +1068,8 @@ async fn a_sink_that_stops_accepting_lines_stops_the_calls() {
 use serde_json::json;
 use talkloft_config::settings::{ImportFile, ImportMode, ImportOptions, Part, Settings, import};
 
-const DICT: &str =
-    "version: 1\nvocabulary: [React]\nreplacements:\n  - { match: 리액트, to: React }\n";
+/// 팩 사전은 끈다(`settings_with` 와 같은 까닭).
+const DICT: &str = "version: 1\nlanguage: { pack_dictionary: false }\nvocabulary: [React]\nreplacements:\n  - { match: 리액트, to: React }\n";
 
 /// 설정 DB 에 저장된 값(가져오기와 같은 길로 만든다).
 fn stored() -> Settings {

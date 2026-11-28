@@ -402,7 +402,13 @@ fn parse(file: &ImportFile, home: Option<&Path>, out: &mut Vec<Diagnostic>) -> O
                 _ => Vec::new(),
             };
             let replacements = take_items(&mut document, "replacements", "match");
+            // `language:` 은 타입 읽기가 맵인지 봤다. `null` 이나 빈 맵은 「정하지 않음」이라 행이 없다.
+            let language = match document.remove("language") {
+                Some(Value::Object(language)) => language,
+                _ => Document::new(),
+            };
             PartValue::Dictionary(DictionaryValue {
+                language,
                 vocabulary,
                 replacements,
             })

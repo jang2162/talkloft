@@ -580,6 +580,15 @@ fn version_row_keeps_text_and_layer_sources() {
     assert_eq!(examples[5]["id"], "ex-1");
     assert_eq!(examples[5]["origin"], "user");
     assert_eq!(examples[0]["origin"], "builtin");
+    // 언어 층(D-76): 팩 판과 언어 자리의 줄 원문. 스타일 뒤 줄은 이 스타일(minimal)의 것이라 비었다.
+    let layer = talkloft_config::packs::default_layer();
+    assert_eq!(
+        layers["language"]["pack"],
+        json!({ "id": "ko", "revision": layer.revision, "source": "bundled", "mixed": ["en"] })
+    );
+    assert_eq!(layers["language"]["rules"], json!(layer.rules));
+    assert_eq!(layers["language"]["style_rules"], json!([]));
+    assert!(system(&c).contains(&layer.rules[0]));
 }
 
 #[test]

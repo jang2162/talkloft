@@ -18,7 +18,7 @@ use talkloft_config::settings::{
 };
 use talkloft_config::{Platform, Profile};
 use talkloft_core::{
-    AudioChunk, Cleaner, GuardSettings, IntegratedPipeline, RatioRange, Replacer, SttProvider,
+    AudioChunk, GuardSettings, IntegratedPipeline, RatioRange, Replacer, SttProvider,
 };
 use talkloft_engine::ModelSpec;
 use talkloft_eval::{
@@ -170,7 +170,7 @@ pub fn start_runtime(config_dir: Option<&Path>) -> Result<(Runtime, CapturedConf
     let mut options = RuntimeOptions::system()?;
     let settings_db = options.paths.settings_db_path();
     let (settings, mut captured) = read_settings(config_dir, &settings_db, options.platform)?;
-    options.settings = SettingsSource::Fixed(settings);
+    options.settings = SettingsSource::Fixed(Box::new(settings));
     let (runtime, report) = Runtime::start(options)?;
     if let CapturedConfig::Settings { files, .. } = &mut captured {
         *files = snapshot(runtime.assembly().config());
@@ -405,13 +405,10 @@ impl PipelineEnv for CliEnv {
         let llm = (!chain.entries().is_empty()).then(|| LlmStage {
             chain,
             // `source` 는 프롬프트 버전을 기록할 때만 쓰인다. 평가는 기록하지 않는다.
-            cleaner: Cleaner::new(
-                profile,
-                &self.assembly.config().prompts,
-                &self.assembly.config().dictionary,
-                PromptVersionSource::AppUpdate,
-            )
-            .with_guard(self.guard.clone()),
+            cleaner: self
+                .assembly
+                .cleaner(profile, PromptVersionSource::AppUpdate)
+                .with_guard(self.guard.clone()),
         });
         Ok(ProfilePlan {
             stt_provider,
@@ -488,8 +485,10 @@ impl PipelineEnv for CliEnv {
         Self::vad_key_of(&self.vad, &self.vad_resources)
     }
 
+    // 평가 실행 하나의 치환기는 사전 몫의 받아쓰기 언어다(프로필마다 다른 팩을 고르는 평가는 D-76 작업 D 의
+    // `--pack`·`--mixed`).
     fn replacer(&self) -> Arc<Replacer> {
-        Arc::clone(self.assembly.replacer())
+        self.assembly.replacer(None)
     }
 }
 

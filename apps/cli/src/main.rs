@@ -10,6 +10,7 @@ mod logging;
 mod mcp;
 mod models;
 mod output;
+mod packs;
 mod playground;
 mod proposal;
 mod relay;
@@ -53,6 +54,8 @@ enum Command {
     Relay(relay::RelayArgs),
     /// 정리 프롬프트 보기·변경 제안·적용·이력·되돌리기·팩 (D-17)
     Prompt(playground::PromptArgs),
+    /// 받아쓰기 언어 팩 목록·보기·검사·치환 시험·스키마 (D-76, 읽기 전용)
+    Packs(packs::PacksArgs),
     /// 사용자 예시 추가 제안 (D-17, 적용은 `prompt apply`)
     Examples(proposal::ExamplesArgs),
     /// 사전 치환 규칙 추가 제안 (D-17, 적용은 `prompt apply`)
@@ -88,6 +91,7 @@ impl Command {
             Command::Eval(_)
             | Command::Traces(_)
             | Command::Models { .. }
+            | Command::Packs(_)
             | Command::Skill { .. } => None,
         }
     }
@@ -124,6 +128,7 @@ fn main() -> ExitCode {
         Command::Sync(args) => sync::run(args),
         Command::Relay(args) => relay::run(args),
         Command::Prompt(args) => playground::run_prompt(args),
+        Command::Packs(args) => packs::run(args),
         Command::Replay(args) => playground::run_replay(args),
         Command::Compare(args) => playground::run_compare(args),
         Command::Examples(args) => proposal::run_examples(args),

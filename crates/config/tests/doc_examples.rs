@@ -44,10 +44,14 @@ const EXPECTED: &[(&str, &[Use])] = &[
             File(FileKind::Config),
             File(FileKind::Profiles),
             File(FileKind::Dictionary),
+            Fragment(FileKind::Dictionary),
         ],
     ),
     ("design/hotkeys-profiles.md", &[File(FileKind::Profiles)]),
-    ("design/language-packs.md", &[Pack]),
+    (
+        "design/language-packs.md",
+        &[Pack, Fragment(FileKind::Dictionary), ProfileFragment],
+    ),
     ("design/logging.md", &[Fragment(FileKind::Config)]),
     ("design/stats-dashboard.md", &[Fragment(FileKind::Config)]),
     (
@@ -290,9 +294,9 @@ fn design_yaml_examples_are_read_as_written() {
             documents += read;
         }
     }
-    // 보고서의 수와 맞춘다: 블록 18개 중 15개를 읽고(YAML 문서 16개, 언어 팩 예시 하나와 relay.md 의 기기·프로필 조각 둘
+    // 보고서의 수와 맞춘다: 블록 21개 중 18개를 읽고(YAML 문서 19개, 언어 팩 문서의 팩·사전·프로필 예시 셋과 relay.md 의 기기·프로필 조각 둘
     // 포함), 3개는 설정이 아니다(변경안 두 블록은 core 시험 `the_patch_examples_in_the_design_doc_parse` 가 읽는다).
-    assert_eq!((total, read_blocks, documents), (18, 15, 16));
+    assert_eq!((total, read_blocks, documents), (21, 18, 19));
 }
 
 fn config_md(index: usize) -> String {

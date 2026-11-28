@@ -101,9 +101,16 @@ struct ShowArgs {
     /// 이 프로필의 프롬프트. 없으면 맞는 앱이 없을 때 쓰는 프로필(`default`, 없으면 프로필 없음)
     #[arg(long)]
     profile: Option<String>,
-    /// 층(기본 템플릿·스타일·사용자 지침·용어·프로필 지시문·예시)과 출처를 함께 보인다
+    /// 층(기본 템플릿·언어 층·스타일·사용자 지침·용어·프로필 지시문·예시)과 출처를 함께 보인다
     #[arg(long)]
     layers: bool,
+    /// 이 언어 팩(내장 팩 id 나 `pack.yaml`·팩 디렉터리)을 가져오지 않고 이 조립에만 주 언어 팩으로 쓴다(D-76). 팩을
+    /// 고치는 사람이 조립될 프롬프트를 보는 데 쓴다
+    #[arg(long)]
+    pack: Option<String>,
+    /// `--pack` 과 함께: 겹칠 혼용 언어(쉼표로). 생략하면 설정의 혼용 언어 중 그 팩에 있는 것
+    #[arg(long, value_delimiter = ',', requires = "pack")]
+    mixed: Option<Vec<String>>,
 }
 
 /// `replay`·`compare` 공통.
@@ -212,7 +219,31 @@ pub fn run_prompt(args: PromptArgs) -> ExitCode {
 }
 
 fn prompt_show(data_dir: Option<PathBuf>, json: bool, args: ShowArgs) -> Result<()> {
-    let view = prompt_view_in(data_dir, args.profile.as_deref())?;
+    let view = match &args.pack {
+        None => prompt_view_in(data_dir, args.profile.as_deref())?,
+        Some(spec) => {
+            let data_dir = crate::settings::data_dir(data_dir)?;
+            let settings = read_settings(&data_dir)?;
+            let (pack, source) = crate::packs::resolve_pack(spec)?;
+            let mixed = match &args.mixed {
+                Some(mixed) => mixed.clone(),
+                None => {
+                    let profile = args
+                        .profile
+                        .as_deref()
+                        .and_then(|id| settings.profiles.get(id));
+                    let (_, mixed) = settings.language_choice(profile);
+                    mixed
+                        .iter()
+                        .filter(|code| pack.mixed.contains_key(*code))
+                        .cloned()
+                        .collect()
+                }
+            };
+            let layer = crate::packs::layer_of(&pack, source, &mixed)?;
+            playground::prompt_view_with_language(&settings, args.profile.as_deref(), Some(&layer))?
+        }
+    };
     if json {
         return print_json(&view.to_json(args.layers));
     }
@@ -253,6 +284,11 @@ fn render_prompt(view: &PromptView, layers: bool) -> String {
         for layer in view.layers.expose() {
             let origin = match layer["origin"].as_str().unwrap_or_default() {
                 "builtin" => "앱 내장".to_owned(),
+                "language_pack" => match layer["pack"]["source"].as_str().unwrap_or_default() {
+                    "bundled" => "언어 팩(앱 내장)".to_owned(),
+                    "imported" => "언어 팩(가져온 팩)".to_owned(),
+                    _ => "언어 팩(파일, 가져오지 않음)".to_owned(),
+                },
                 other => format!("설정 DB `{other}`"),
             };
             w!(
@@ -278,6 +314,24 @@ fn layer_summary(layer: &serde_json::Value) -> String {
     };
     match layer["layer"].as_str().unwrap_or_default() {
         "base_template" => format!("판 {}", layer["version"].as_str().unwrap_or("-")),
+        "language" => {
+            let pack = &layer["pack"];
+            let mixed: Vec<&str> = pack["mixed"]
+                .as_array()
+                .map(|m| m.iter().filter_map(serde_json::Value::as_str).collect())
+                .unwrap_or_default();
+            format!(
+                "{} rev {}, 혼용 {}, 규칙 줄 {}개",
+                pack["id"].as_str().unwrap_or("-"),
+                pack["revision"],
+                if mixed.is_empty() {
+                    "없음".to_owned()
+                } else {
+                    mixed.join(", ")
+                },
+                count("rules")
+            )
+        }
         "base_style" => format!(
             "{} 규칙 {}개",
             layer["name"].as_str().unwrap_or("-"),

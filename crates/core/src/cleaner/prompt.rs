@@ -299,8 +299,7 @@ impl AssembledPrompt {
             "style": {
                 "name": style.name,
                 "base": style.base.as_str(),
-                // 1단계와 같은 값을 남긴다(내장 스타일 줄 + 언어 층의 스타일 뒤 줄). 언어 층을 따로 남기는 것은
-                // 트레이스 작업(D-76 작업 B)이다.
+                // 1단계와 같은 값을 남긴다(내장 스타일 줄 + 언어 층의 스타일 뒤 줄). 언어 층 원문은 아래 `language`.
                 "builtin_rules": builtin_rules,
                 "user_rules": style.user_rules.expose(),
             },
@@ -308,6 +307,18 @@ impl AssembledPrompt {
             "profile": { "id": profile.id, "instructions": profile.llm.instructions },
             "vocabulary": dictionary.vocabulary,
             "examples": examples,
+            // 언어 층(D-76): 팩 판과 이 조립에 들어간 언어 층 원문(언어 자리의 줄, 이 스타일 뒤의 줄). 예시는 위
+            // `examples` 의 `origin: builtin` 이다.
+            "language": {
+                "pack": {
+                    "id": language.pack_id,
+                    "revision": language.revision,
+                    "source": language.source.as_str(),
+                    "mixed": language.mixed,
+                },
+                "rules": language.rules,
+                "style_rules": language.style_rules.get(style.base.as_str()),
+            },
         });
 
         Self {

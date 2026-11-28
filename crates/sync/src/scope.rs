@@ -7,7 +7,7 @@ use talkloft_store::SettingsTable;
 pub enum Scope {
     /// `profile` 행과 문서 `profiles`(`default`).
     Profiles,
-    /// `vocabulary_term`·`replacement` 행.
+    /// `vocabulary_term`·`replacement` 행과 문서 `language`(받아쓰기 언어 고르기, D-76).
     Dictionary,
     /// 문서 `prompt_rules`·`prompt_styles`·`prompt_examples`.
     Prompts,
@@ -38,7 +38,11 @@ impl Scope {
     pub fn tables(self) -> &'static [SettingsTable] {
         match self {
             Self::Profiles => &[SettingsTable::Document, SettingsTable::Profile],
-            Self::Dictionary => &[SettingsTable::VocabularyTerm, SettingsTable::Replacement],
+            Self::Dictionary => &[
+                SettingsTable::Document,
+                SettingsTable::VocabularyTerm,
+                SettingsTable::Replacement,
+            ],
             Self::Prompts => &[SettingsTable::Document],
         }
     }
@@ -50,6 +54,8 @@ impl Scope {
             SettingsTable::VocabularyTerm | SettingsTable::Replacement => Some(Self::Dictionary),
             SettingsTable::Document => match key {
                 "profiles" => Some(Self::Profiles),
+                // 받아쓰기 언어 고르기는 사전 몫 안의 문서 행이다(D-76 「동기화」). `hide` 가 사전 항목의 키라 함께 간다.
+                "language" => Some(Self::Dictionary),
                 "prompt_rules" | "prompt_styles" | "prompt_examples" => Some(Self::Prompts),
                 // `config`(기기 설정, 제공자 정의 포함)는 동기화하지 않는다.
                 _ => None,
@@ -70,6 +76,10 @@ mod tests {
             Scope::of(SettingsTable::Document, "profiles"),
             Some(Scope::Profiles)
         );
+        assert_eq!(
+            Scope::of(SettingsTable::Document, "language"),
+            Some(Scope::Dictionary)
+        );
         for name in ["prompt_rules", "prompt_styles", "prompt_examples"] {
             assert_eq!(
                 Scope::of(SettingsTable::Document, name),
@@ -81,7 +91,7 @@ mod tests {
     #[test]
     fn every_scope_lists_the_tables_its_rows_live_in() {
         for table in SettingsTable::ALL {
-            for key in ["profiles", "prompt_rules", "x"] {
+            for key in ["profiles", "prompt_rules", "language", "x"] {
                 if let Some(scope) = Scope::of(table, key) {
                     assert!(scope.tables().contains(&table), "{scope:?} {table:?}");
                 }

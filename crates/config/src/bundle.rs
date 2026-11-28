@@ -3,8 +3,8 @@
 //! 만들고 릴레이(`apps/relay`)가 같은 타입·같은 검증으로 읽는다 — 꼴은 docs/guides/design/relay.md 「설정 묶음의 꼴」이
 //! 원본이다.
 //!
-//! 칸은 이 크레이트의 타입 그대로다: 프로필(말투·지시문·`skip_llm_max_words`·`llm.enabled`), 언어 팩 층을 얹은 사전,
-//! 프롬프트 사용자 층, STT 용어 쓰기, 발화 예산, 그 발화의 선택 텍스트 맥락. 제공자 정의·API 키·기기 설정은 싣지 않는다 —
+//! 칸은 이 크레이트의 타입 그대로다: 프로필(말투·지시문·`skip_llm_max_words`·`llm.enabled`), 언어 팩 층을 얹은 사전과
+//! 그 언어 층(D-76), 프롬프트 사용자 층, STT 용어 쓰기, 발화 예산, 그 발화의 선택 텍스트 맥락. 제공자 정의·API 키·기기 설정은 싣지 않는다 —
 //! 어느 STT·LLM 서버를 쓸지는 릴레이의 `relay.yaml` 이 정한다. 프로필의 `llm.chain` 같은 제공자 이름도 릴레이는 쓰지 않는다.
 //!
 //! 이 크레이트는 와이어 크레이트를 모르므로 `schema` 와 JSON 값으로 주고받는다([`Bundle::from_json`]·[`Bundle::to_json`]).
@@ -15,13 +15,17 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::dictionary::Dictionary;
+use crate::packs::{LanguageLayer, default_layer};
 use crate::profiles::Profile;
 use crate::prompts::{ExamplesFile, Prompts, StylesFile};
 
 /// 가장 새 묶음 스키마 판. 설정 DB 스키마 판(`talkloft_store::SETTINGS_SCHEMA_VERSION`)과 같다 — 설정 값의 꼴은 설정
 /// DB 스키마 판이 정한다(`version.rs`). 이 크레이트는 store 를 모르므로 값을 옮겨 적고, 시험(릴레이·host)이 둘이 같은지
 /// 본다(설정 DB 판이 오르면 시험이 실패해 이 값과 묶음 꼴을 함께 보게 한다).
-pub const BUNDLE_SCHEMA: u32 = 2;
+///
+/// 3판(D-76 작업 B): `language` 칸을 더하고 `dictionary` 가 합친 사전이 됐다. 2판 묶음은 `language` 가 없어 내장 기본 층
+/// (`ko` + `[en]`)으로 읽는다 — 그때 기기의 정리 프롬프트가 그 층이었다.
+pub const BUNDLE_SCHEMA: u32 = 3;
 
 /// 발화 예산(`budget_ms`)의 상한. 기기 `finish_timeout_ms` 의 상한(120초, [`crate::pipeline::MAX_RELAY_FINISH_TIMEOUT_MS`])과
 /// 같다 — 그보다 긴 예산은 기기가 기다리지 못한다.
@@ -33,8 +37,13 @@ pub const MAX_BUDGET_MS: u32 = crate::pipeline::MAX_RELAY_FINISH_TIMEOUT_MS;
 pub struct Bundle {
     /// 그 발화의 프로필. 프로필이 없는 발화는 기본값 프로필(`{"id": ""}`)이다.
     pub profile: Profile,
-    /// 언어 팩 층(D-76)을 얹은 사전. 치환·STT 용어·프롬프트 용어가 이것을 쓴다.
+    /// 사용자 사전에 언어 팩 사전을 얹은 합친 사전(D-76 「팩 항목과 사용자 항목 합치기」). 치환·STT 용어·프롬프트 용어가
+    /// 이것을 쓴다.
     pub dictionary: Dictionary,
+    /// 그 발화의 언어 층(주 언어 팩 + 고른 혼용 칸, 3판). 정리 프롬프트의 언어 자리·치환의 붙는 꼴 방식·트레이스의 팩
+    /// 판이 이것을 쓴다. 없으면(2판 묶음) 내장 기본 층이다.
+    #[serde(default = "default_language")]
+    pub language: LanguageLayer,
     /// 프롬프트 사용자 층.
     #[serde(default)]
     pub prompts: BundlePrompts,
@@ -49,6 +58,7 @@ impl fmt::Debug for Bundle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Bundle")
             .field("profile_id", &self.profile.id)
+            .field("language_pack", &self.language.pack_id)
             .field("vocabulary", &self.dictionary.vocabulary.len())
             .field("replacements", &self.dictionary.replacements.len())
             .field(
@@ -57,6 +67,10 @@ impl fmt::Debug for Bundle {
             )
             .finish_non_exhaustive()
     }
+}
+
+fn default_language() -> LanguageLayer {
+    default_layer().clone()
 }
 
 /// `prompts/` 의 세 층(`rules.md`, `styles.yaml`, `examples.yaml`).
@@ -150,6 +164,7 @@ mod tests {
                 vocabulary: vec!["React".into()],
                 ..Dictionary::default()
             },
+            language: default_layer().clone(),
             prompts: BundlePrompts::default(),
             stt: BundleStt {
                 use_vocabulary: true,
@@ -170,6 +185,22 @@ mod tests {
             })
         );
         assert_eq!(Bundle::from_json(0, &value), Err(BundleError::ZeroSchema));
+    }
+
+    /// 2판 묶음(D-76 B 전 기기)에는 `language` 가 없다. 그때 기기 정리기의 층이던 내장 기본 층으로 읽는다.
+    #[test]
+    fn a_version_two_bundle_reads_the_built_in_language_layer() {
+        let mut value = sample().to_json();
+        value.as_object_mut().unwrap().remove("language");
+        let bundle = Bundle::from_json(2, &value).unwrap();
+        assert_eq!(&bundle.language, default_layer());
+        let mut other = sample();
+        other.language.mixed.clear();
+        assert_eq!(
+            Bundle::from_json(BUNDLE_SCHEMA, &other.to_json()).unwrap(),
+            other,
+            "the layer travels as is"
+        );
     }
 
     #[test]

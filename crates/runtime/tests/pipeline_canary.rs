@@ -20,9 +20,9 @@ use std::sync::{Arc, Mutex};
 use talkloft_config::settings::Change;
 use talkloft_config::{KeyPath, Platform};
 use talkloft_core::{
-    AudioChunk, AudioError, AudioSource, CancelToken, Cleaner, Outcome, ProviderError,
-    RecordingSession, Sensitive, SttCapabilities, SttProvider, SttRequest, SttResult, Trace,
-    TraceContext, async_trait,
+    AudioChunk, AudioError, AudioSource, CancelToken, Outcome, ProviderError, RecordingSession,
+    Sensitive, SttCapabilities, SttProvider, SttRequest, SttResult, Trace, TraceContext,
+    async_trait,
 };
 use talkloft_engine::supervisor::SupervisorOptions;
 use talkloft_runtime::logging::{self, LogKind, LogOptions};
@@ -253,7 +253,7 @@ async fn canary_utterance_reaches_only_the_content_log() {
     assert_eq!(chunk_providers, ["remote", "remote"]);
     let mut trace = Trace::from_session(
         output,
-        assembly.replacer(),
+        &assembly.replacer(Some(profile)),
         TraceContext {
             app_id: Some("com.apple.TextEdit".to_owned()),
             profile_id: Some(profile.id.clone()),
@@ -261,12 +261,7 @@ async fn canary_utterance_reaches_only_the_content_log() {
         },
     );
     let chain = assembly.profile_llm_chain(Some(profile)).unwrap();
-    let cleaner = Cleaner::new(
-        profile,
-        &assembly.config().prompts,
-        &assembly.config().dictionary,
-        PromptVersionSource::AppUpdate,
-    );
+    let cleaner = assembly.cleaner(profile, PromptVersionSource::AppUpdate);
     trace.run_llm(&chain, &cleaner, &cancel).await;
     let id = trace.id();
     let replaced = trace.replaced.as_ref().expect("치환 결과").text.clone();

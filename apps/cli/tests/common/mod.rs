@@ -81,3 +81,46 @@ pub fn settings_db(data_dir: &Path, keys: &[(&str, serde_json::Value)]) -> PathB
     }
     path
 }
+
+/// 1단계부터 쓰던 설정 DB 처럼 1단계 처음 사전 네 줄을 사용자 행으로 넣는다. 새 설정 DB 의 처음 사전은 비어 있어(D-76)
+/// 「안 쓰인 규칙」·순서 바뀜 같은 사용자 사전 시험이 볼 행이 없다.
+#[allow(dead_code)] // 이 모듈을 쓰는 시험 파일마다 따로 컴파일된다.
+pub fn put_phase1_dictionary(data_dir: &Path) {
+    use talkloft_config::settings::{Change, DictionaryValue, Entry};
+    use talkloft_runtime::settings::{Edit, SettingsDb};
+
+    let path = talkloft_store::SettingsStore::path_in(data_dir);
+    let platform = talkloft_config::Platform::current();
+    let device = "01JAAAAAAAAAAAAAAAAAAAAAAA";
+    let mut db = SettingsDb::open(&path, platform, device.parse().unwrap())
+        .unwrap()
+        .db;
+    let entry = |key: &str, body: serde_json::Value| Entry {
+        key: key.to_owned(),
+        body: body.as_object().unwrap().clone(),
+    };
+    // crates/config/tests/fixtures/phase1-dictionary.yaml 과 같은 행.
+    let dictionary = Some(DictionaryValue {
+        language: Default::default(),
+        vocabulary: ["React", "useEffect", "Kubernetes", "talkloft"]
+            .map(str::to_owned)
+            .to_vec(),
+        replacements: vec![
+            entry("리액트", serde_json::json!({ "to": "React" })),
+            entry("유즈 이펙트", serde_json::json!({ "to": "useEffect" })),
+            entry(
+                "쿠버(네티스|네티즈)",
+                serde_json::json!({ "regex": true, "to": "Kubernetes" }),
+            ),
+            entry(
+                "톡 로프트",
+                serde_json::json!({ "to": "talkloft", "particles": false }),
+            ),
+        ],
+    });
+    db.write(Edit::Screen(Change::MergeItems {
+        profiles: None,
+        dictionary,
+    }))
+    .unwrap();
+}

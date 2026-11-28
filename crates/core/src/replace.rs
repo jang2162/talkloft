@@ -58,6 +58,11 @@ impl Replacer {
     /// 언어 팩이 고른 붙는 꼴 방식(`text.suffixes`, D-76)으로 컴파일한다. `none` 이면 규칙의 `particles` 를 보지 않고
     /// 뒤가 늘 단어 경계여야 한다. 정규식 컴파일에 실패한 규칙과 빈 `match` 는 건너뛰고 경고한다(config 검증도 같은
     /// 경고를 낸다).
+    /// 그 발화의 받아쓰기 언어(D-76)로 만든다: 합친 사전(사용자 + 팩)과 주 언어 팩의 붙는 꼴 방식.
+    pub fn for_language(language: &talkloft_config::ResolvedLanguage) -> Self {
+        Self::with_suffixes(&language.dictionary, language.layer.suffixes)
+    }
+
     pub fn with_suffixes(dictionary: &Dictionary, suffixes: SuffixMethod) -> Self {
         let ko_particles = suffixes == SuffixMethod::KoParticles;
         let mut rules = Vec::with_capacity(dictionary.replacements.len());
@@ -390,3 +395,32 @@ fn is_verb_form(tail: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// 팩의 `tests.replacements` 한 줄이 기대와 다르게 나온 것(`talkloft packs test`, D-76 「기여 검증」).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackTestFailure {
+    /// `tests.replacements` 안의 자리(0부터).
+    pub index: usize,
+    pub got: String,
+}
+
+/// 팩의 치환 시험을 LLM 없이 돌린다: 시험마다 고른 혼용 칸으로 언어 층을 만들고, 그 팩 사전(사용자 사전 없음)과 팩의 붙는
+/// 꼴 방식으로 치환한다. 시험의 `mixed` 는 로더가 팩에 있는지 봤다.
+pub fn run_pack_tests(pack: &talkloft_config::packs::LanguagePack) -> Vec<PackTestFailure> {
+    pack.tests
+        .replacements
+        .iter()
+        .enumerate()
+        .filter_map(|(index, case)| {
+            let got = match pack.layer(&case.mixed) {
+                Ok(layer) => Replacer::with_suffixes(&layer.dictionary, layer.suffixes)
+                    .apply(&Sensitive::from(case.input.as_str()))
+                    .text
+                    .expose()
+                    .clone(),
+                Err(error) => format!("<{error}>"),
+            };
+            (got != case.expect).then_some(PackTestFailure { index, got })
+        })
+        .collect()
+}

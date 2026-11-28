@@ -26,6 +26,40 @@ pub struct SttSettings {
     /// 이번 발화의 선택 텍스트에서 뽑은 용어(D-20 맥락 방식). 조각마다 그때의 값을 `vocabulary` 앞에 붙인다 — 녹음이
     /// 시작된 뒤 복사 키로 읽은 선택이 오거나 `Backspace` 로 뺄 수 있어 녹음 중에 바뀐다.
     pub context_terms: ContextTerms,
+    /// 이 발화의 주 언어 팩과 고른 혼용 언어(D-76). 트레이스 `stt_params_json.language_pack` 에 남는다. 언어 팩을 모르는
+    /// 부르는 쪽(시험·평가의 옛 길)은 `None` 이다.
+    pub language_pack: Option<LanguagePackRef>,
+}
+
+/// 트레이스에 남기는 언어 팩 판(D-76 「팩 갱신 때 사용자가 고친 것 지키기」). 팩 `id`·`revision`·출처와 고른 혼용 언어라
+/// 받아쓴 내용이 없다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LanguagePackRef {
+    pub id: String,
+    pub revision: u32,
+    /// `bundled` · `imported`.
+    pub source: &'static str,
+    pub mixed: Vec<String>,
+}
+
+impl LanguagePackRef {
+    pub fn of(layer: &talkloft_config::packs::LanguageLayer) -> Self {
+        Self {
+            id: layer.pack_id.clone(),
+            revision: layer.revision,
+            source: layer.source.as_str(),
+            mixed: layer.mixed.clone(),
+        }
+    }
+
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id,
+            "revision": self.revision,
+            "source": self.source,
+            "mixed": self.mixed,
+        })
+    }
 }
 
 /// 녹음 중에 바뀌는 맥락 용어. 복제본은 같은 목록을 본다. 사용자가 고른 텍스트에서 나온 말이라 `Debug` 는 개수만

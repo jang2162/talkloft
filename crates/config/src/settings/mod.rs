@@ -7,7 +7,7 @@
 //! - [`Settings::to_config_set`]: 저장된 값에 앱 내장 기본값을 채워 YAML과 같은 타입·같은 검증으로 읽는다.
 //! - [`import`]: YAML 몫 파일을 값으로 바꾸고 미리보기를 만든다(쓰기는 쓰기 경로가 한다).
 //! - [`export`]: 저장된 값만 YAML로 쓴다. [`snapshot`]은 평가용으로 기본값까지 채워 쓴다.
-//! - [`initial_settings`]: 새 설정 DB의 처음 값.
+//! - [`initial_settings`]: 새 설정 DB의 처음 값. [`phase1_language`]: 1·2판 DB 를 3판으로 올린 뒤 적는 언어 문서.
 //! - [`Change`]: 쓰기 경로가 트랜잭션 안에서 다시 읽은 값에 얹는 바꿀 것.
 
 mod edit;
@@ -17,6 +17,7 @@ mod fill;
 mod import;
 mod initial;
 mod preview;
+mod upgrade;
 
 use std::fmt;
 
@@ -32,6 +33,7 @@ pub use export::{ExportFile, ExportOptions, export, snapshot};
 pub use import::{ImportFile, ImportMode, ImportOptions, Imported, import, read_import_files};
 pub use initial::initial_settings;
 pub use preview::{Changes, PartPreview, Preview, preview};
+pub use upgrade::{PHASE1_REPLACEMENTS, PHASE1_VOCABULARY, phase1_language};
 
 /// 문서 몫의 본문, 항목의 본문. 키 → 값 맵이다.
 pub type Document = Map<String, Value>;
@@ -124,9 +126,12 @@ pub struct ProfilesValue {
     pub items: Vec<Entry>,
 }
 
-/// 사전 몫: 용어(자연 키뿐이라 본문이 없다)와 치환 규칙.
+/// 사전 몫: 받아쓰기 언어 고르기의 문서(`language`, D-76), 용어(자연 키뿐이라 본문이 없다)와 치환 규칙.
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DictionaryValue {
+    /// 문서 행 `language`(`dictionary.yaml` 의 `language:` 맵). 비면 행이 없고 내장 기본값(`ko` + `[en]`)을 쓴다.
+    #[serde(default, skip_serializing_if = "Document::is_empty")]
+    pub language: Document,
     pub vocabulary: Vec<String>,
     pub replacements: Vec<Entry>,
 }
@@ -218,11 +223,13 @@ impl fmt::Debug for ProfilesValue {
 impl fmt::Debug for DictionaryValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self {
+            language,
             vocabulary,
             replacements,
         } = self;
-        // 용어는 자연 키다(`Dictionary`의 `Debug`도 그대로 보인다).
+        // 용어는 자연 키다(`Dictionary`의 `Debug`도 그대로 보인다). 언어 문서는 키 이름만 보인다(`hide` 에 용어가 있다).
         f.debug_struct("DictionaryValue")
+            .field("language", &RedactedMap(language))
             .field("vocabulary", vocabulary)
             .field("replacements", replacements)
             .finish()

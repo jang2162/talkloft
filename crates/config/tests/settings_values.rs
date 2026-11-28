@@ -81,23 +81,11 @@ fn initial_values_store_only_what_has_no_built_in_default() {
             .collect();
         assert_eq!(ids, ["ai_coding", "messenger", "document"]);
         assert!(!settings.profiles.items[0].body.contains_key("id"));
+        // 새 설정 DB 의 처음 사전은 비고, 언어 선택 행도 없다(내장 기본값 `ko` + `[en]`). 용어·치환은 팩이 채운다(D-76).
         assert_eq!(
-            settings.dictionary.vocabulary,
-            ["React", "useEffect", "Kubernetes", "talkloft"]
-        );
-        let matches: Vec<_> = settings
-            .dictionary
-            .replacements
-            .iter()
-            .map(|e| e.key.as_str())
-            .collect();
-        assert_eq!(
-            matches,
-            ["리액트", "유즈 이펙트", "쿠버(네티스|네티즈)", "톡 로프트"]
-        );
-        assert_eq!(
-            settings.dictionary.replacements[2].body,
-            doc(json!({ "regex": true, "to": "Kubernetes" }))
+            settings.dictionary,
+            DictionaryValue::default(),
+            "{platform:?}"
         );
         assert_eq!(settings.prompt_rules, None);
     }
@@ -142,7 +130,10 @@ fn unset_keys_are_filled_from_the_platform_defaults() {
     );
     let mac = read(&settings);
     assert_eq!(mac.config.vad.pause_ms, 400);
-    assert_eq!(mac.config.stt.language.as_deref(), Some("ko"));
+    // `stt.language` 는 처음 값에 없다(생략 = 받아쓰기 언어 팩을 따름, D-76). 한국어 팩이라 요청 언어는 `ko` 다.
+    assert_eq!(mac.config.stt.language, None);
+    let layer = mac.resolve_language(None).layer;
+    assert_eq!(mac.stt_language(None, &layer).as_deref(), Some("ko"));
 }
 
 /// 제공자·체인에는 내장 기본값이 없다. 지우면 비고, `stt.default`가 가리킬 제공자가 없어 검증 오류다.
@@ -224,7 +215,12 @@ fn null_is_a_user_value_and_removing_the_key_restores_the_default() {
         Value::Null,
         "null 은 저장된다"
     );
-    assert_eq!(read(&auto_detect).config.stt.language, None);
+    assert_eq!(read(&auto_detect).config.stt.language, Some(None));
+    let auto = read(&auto_detect);
+    assert_eq!(
+        auto.stt_language(None, &auto.resolve_language(None).layer),
+        None
+    );
 
     let back = apply(
         &auto_detect,
@@ -238,7 +234,13 @@ fn null_is_a_user_value_and_removing_the_key_restores_the_default() {
             .unwrap()
             .contains_key("language")
     );
-    assert_eq!(read(&back).config.stt.language.as_deref(), Some("ko"));
+    let back = read(&back);
+    assert_eq!(back.config.stt.language, None);
+    assert_eq!(
+        back.stt_language(None, &back.resolve_language(None).layer)
+            .as_deref(),
+        Some("ko")
+    );
 
     let no_cancel = apply(
         &base,
@@ -356,6 +358,7 @@ fn stt_model_choice_writes_one_of_model_and_model_path() {
 fn dictionary_items_are_added_and_removed_by_natural_key() {
     let base = Settings {
         dictionary: DictionaryValue {
+            language: Default::default(),
             vocabulary: vec!["React".into(), "Vue".into()],
             replacements: vec![
                 entry("리액트", json!({ "to": "React" })),
@@ -400,6 +403,7 @@ fn dictionary_items_are_added_and_removed_by_natural_key() {
 fn editing_a_replacement_keeps_its_place_even_when_the_match_changes() {
     let base = Settings {
         dictionary: DictionaryValue {
+            language: Default::default(),
             vocabulary: Vec::new(),
             replacements: vec![
                 entry("리액트", json!({ "to": "React" })),

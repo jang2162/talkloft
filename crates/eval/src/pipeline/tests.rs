@@ -294,12 +294,7 @@ impl PipelineEnv for Env {
                     .collect(),
                 Duration::from_millis(3_500),
             ),
-            cleaner: Cleaner::new(
-                &p,
-                &self.config.prompts,
-                &self.config.dictionary,
-                PromptVersionSource::AppUpdate,
-            ),
+            cleaner: Cleaner::for_set(&p, &self.config, PromptVersionSource::AppUpdate),
         });
         Ok(ProfilePlan {
             stt_provider: if self.remote.is_some() {
@@ -310,9 +305,9 @@ impl PipelineEnv for Env {
             stt_settings: SttSettings {
                 language: self.language.clone(),
                 vocabulary: Sensitive::new(
-                    self.vocabulary
-                        .clone()
-                        .unwrap_or_else(|| self.config.dictionary.vocabulary.clone()),
+                    self.vocabulary.clone().unwrap_or_else(|| {
+                        self.config.resolve_language(None).dictionary.vocabulary
+                    }),
                 ),
                 ..SttSettings::default()
             },
@@ -381,7 +376,7 @@ impl PipelineEnv for Env {
     }
 
     fn replacer(&self) -> Arc<Replacer> {
-        Arc::new(Replacer::new(&self.config.dictionary))
+        Arc::new(Replacer::for_language(&self.config.resolve_language(None)))
     }
 
     fn integrated(&self, profile: &str) -> Result<Option<IntegratedPipeline>, EvalError> {
@@ -665,7 +660,7 @@ async fn changing_any_cache_key_part_runs_stt_again() {
         (
             "vocabulary order",
             |e| {
-                let mut v = e.config.dictionary.vocabulary.clone();
+                let mut v = e.config.resolve_language(None).dictionary.vocabulary;
                 v.reverse();
                 e.vocabulary = Some(v);
             },
@@ -687,8 +682,16 @@ async fn changing_any_cache_key_part_runs_stt_again() {
             false,
         ),
     ];
-    // 기본 사전의 용어가 둘 이상이어야 순서 행이 뜻이 있다.
-    assert!(Env::new(100, None).config.dictionary.vocabulary.len() >= 2);
+    // 기본 사전(새 설정 DB 는 한국어 팩의 용어)의 용어가 둘 이상이어야 순서 행이 뜻이 있다.
+    assert!(
+        Env::new(100, None)
+            .config
+            .resolve_language(None)
+            .dictionary
+            .vocabulary
+            .len()
+            >= 2
+    );
 
     for (name, change, hit) in rows {
         let cache = tempfile::tempdir().unwrap();
@@ -1011,7 +1014,7 @@ fn key_of(env: &Env, id: &str) -> SttCacheKey {
         env.stt_model_key("local").unwrap(),
         env.vad_key(),
         Some("ko".to_owned()),
-        env.config.dictionary.vocabulary.clone(),
+        env.config.resolve_language(None).dictionary.vocabulary,
     )
     .with_device(Some("cpu".to_owned()))
 }

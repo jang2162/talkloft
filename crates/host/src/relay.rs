@@ -35,8 +35,9 @@ pub fn no_profile() -> Profile {
         .expect("a profile with only an id has defaults for every other field")
 }
 
-/// 그 발화의 설정 묶음(relay.md 「설정 묶음의 꼴」). 값은 기기가 이미 해석한 것이다: 프로필(없으면 [`no_profile`]), 사전
-/// (언어 팩 층을 얹은 결과 — 기기가 치환에 쓰는 `ConfigSet::dictionary` 그대로), 프롬프트 사용자 층, `stt.use_vocabulary`,
+/// 그 발화의 설정 묶음(relay.md 「설정 묶음의 꼴」). 값은 기기가 이미 해석한 것이다: 프로필(없으면 [`no_profile`]), 그
+/// 프로필의 언어 고르기로 합친 사전과 언어 층(`ConfigSet::resolve_language`, 기기가 단계별 발화에 쓰는 것 그대로), 프롬프트
+/// 사용자 층, `stt.use_vocabulary`,
 /// `llm.budget_ms`, 그리고 받아쓰기 방식의 선택 텍스트 맥락(그 프로필이 선택 텍스트 맥락을 쓸 때만, D-20). 제공자 정의·API
 /// 키·기기 설정은 싣지 않는다.
 pub fn bundle(
@@ -44,13 +45,15 @@ pub fn bundle(
     profile: Option<&Profile>,
     selected_text: Option<&Sensitive<String>>,
 ) -> Bundle {
+    let language = config.resolve_language(profile);
     let profile = profile.cloned().unwrap_or_else(no_profile);
     let selected_text = selected_text
         .filter(|_| profile.context.selected_text)
         .map(|text| text.expose().clone())
         .filter(|text| !text.trim().is_empty());
     Bundle {
-        dictionary: config.dictionary.clone(),
+        dictionary: language.dictionary,
+        language: language.layer,
         prompts: BundlePrompts::from_prompts(&config.prompts),
         stt: BundleStt {
             use_vocabulary: config.config.stt.use_vocabulary,
@@ -75,10 +78,11 @@ pub fn pipeline_bundle(bundle: &Bundle) -> PipelineBundle {
 /// 같아야 한다(D-74 「결정적 단계가 같은지」). 통합 처리 발화의 기록은 이 프롬프트를 쓴다
 /// (`Trace::set_integrated_prompt(&cleaner)`). `source` 는 `prompt_version.source` 이고 판 ID 에는 들지 않는다.
 pub fn device_cleaner(bundle: &Bundle, source: PromptVersionSource) -> Cleaner {
-    Cleaner::new(
+    Cleaner::with_language(
         &bundle.profile,
         &bundle.prompts.to_prompts(),
         &bundle.dictionary,
+        &bundle.language,
         source,
     )
     .with_selected_text(bundle.selected_text.clone().map(Sensitive::new))

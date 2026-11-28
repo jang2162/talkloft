@@ -210,8 +210,13 @@ pub struct SttConfig {
     /// 프로필이 자기 `stt.remote` 를 두지 않으면 필수(D-55·D-73).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote: Option<String>,
-    /// `null`이면 자동 감지.
-    pub language: Option<String>,
+    /// STT 요청의 언어. 생략하면 그 발화의 주 언어 팩 `stt.language`(D-76), `null`이면 자동 감지.
+    /// (코드에서는 생략이 `None`, `null`이 `Some(None)`이다. 프로필 `stt.language` 와 같은 꼴.)
+    #[serde(
+        deserialize_with = "crate::profiles::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub language: Option<Option<String>>,
     /// dictionary.yaml의 vocabulary를 STT에 전달한다. 받지 않는 모델(Whisper, D-39)에는 체인이 넘기지 않는다.
     pub use_vocabulary: bool,
     /// 다른 모델을 쓴 뒤 이 시간 동안 안 쓰면 기본 모델로 되돌린다.
@@ -243,7 +248,7 @@ impl Default for SttConfig {
             default: "local".into(),
             mode: SttMode::Local,
             remote: None,
-            language: Some("ko".into()),
+            language: None,
             use_vocabulary: true,
             idle_unload_s: 120,
             providers,

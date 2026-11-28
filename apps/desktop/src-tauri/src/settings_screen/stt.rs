@@ -431,7 +431,8 @@ pub async fn check_remote(set: &ConfigSet, key: Option<SecretString>) -> RemoteC
     let Some((_, provider)) = remote_target(set) else {
         return RemoteCheck::NotConfigured;
     };
-    let language = set.config.stt.language.as_deref();
+    let language = set.stt_language(None, &set.resolve_language(None).layer);
+    let language = language.as_deref();
     let check = RemoteCheck::from(talkloft_llm::check_connection(provider, language, key).await);
     tracing::info!(
         outcome = check.kind(),

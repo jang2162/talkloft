@@ -41,7 +41,7 @@ vad:                       # 데스크톱 기본과 같은 Silero(D-72 사용자
 stt:
   mode: remote_only        # 원격뿐(D-72 사용자 결정 3, D-73). 체인 끝에 이 기기 칸이 없다
   # remote: remote         # 원격 STT 제공자 ID. 첫 실행 안내의 「음성 인식」 단계에서 사람이 넣는다(D-75)
-  language: ko             # 데스크톱 기본과 같다. null이면 자동 감지
+  # language: ko           # 데스크톱 기본과 같다. 생략하면 받아쓰기 언어 팩을 따름, null이면 자동 감지
   use_vocabulary: true
   providers: {}            # 이 기기 모델(transcribe_cpp) 칸 없음(D-72 「Android 기본 설정」)
 

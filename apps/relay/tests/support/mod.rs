@@ -336,6 +336,7 @@ pub fn bundle() -> Bundle {
             "replacements": [{ "match": "리액트", "to": "React" }],
         }))
         .unwrap(),
+        language: talkloft_config::packs::default_layer().clone(),
         prompts: BundlePrompts::default(),
         stt: BundleStt {
             use_vocabulary: true,

@@ -3,12 +3,11 @@
 use std::path::Path;
 
 use serde_json::Value;
-use talkloft_config::defaults::default_text;
 use talkloft_config::packs::{
     self, FormalityMethod, LayerError, PackStatus, SuffixMethod, limits, parse_pack,
 };
+use talkloft_config::parse_dictionary;
 use talkloft_config::schema::yaml_to_json;
-use talkloft_config::{FileKind, Platform, parse_dictionary};
 
 const MINIMAL_PACK: &str = "\
 format: 1
@@ -126,8 +125,8 @@ fn default_layer_is_korean_with_english_mixed() {
 /// 팩의 사전(혼용 `en` 칸 → 바탕 칸)이 1단계 처음 사전 네 줄과 항목·순서까지 같다(D-76 「기존 사용자」).
 #[test]
 fn default_layer_dictionary_is_the_phase1_initial_dictionary() {
-    let text = default_text(FileKind::Dictionary, Platform::MacOs).unwrap();
-    let initial = parse_dictionary(Path::new("dictionary.yaml"), &text)
+    let text = include_str!("fixtures/phase1-dictionary.yaml");
+    let initial = parse_dictionary(Path::new("dictionary.yaml"), text)
         .unwrap()
         .value;
     let layer = packs::default_layer();
@@ -148,15 +147,12 @@ fn bundled_pack_validates_against_the_committed_schema() {
     assert!(errors.is_empty(), "{errors:#?}");
 }
 
-/// `packs/pack.schema.json` 은 [`packs::json_schema`] 의 출력이다(`talkloft packs schema` 는 작업 B). 타입을 바꾸면
-/// `TALKLOFT_WRITE_PACK_SCHEMA=1 cargo test -p talkloft-config --test packs` 로 다시 쓴다.
+/// `packs/pack.schema.json` 은 [`packs::json_schema`] 의 출력이다. 타입을 바꾸면 `talkloft packs schema --output
+/// packs/pack.schema.json`(또는 `TALKLOFT_WRITE_PACK_SCHEMA=1 cargo test -p talkloft-config --test packs`)로 다시 쓴다.
 #[test]
 fn committed_schema_is_current() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packs/pack.schema.json");
-    let generated = format!(
-        "{}\n",
-        serde_json::to_string_pretty(&packs::json_schema()).unwrap()
-    );
+    let generated = packs::schema_text();
     if std::env::var_os("TALKLOFT_WRITE_PACK_SCHEMA").is_some() {
         std::fs::write(path, &generated).unwrap();
     }

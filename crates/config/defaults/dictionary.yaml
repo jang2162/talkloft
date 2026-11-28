@@ -3,20 +3,11 @@
 
 version: 1
 
-vocabulary:                # STT 용어 힌트(Whisper 제외, D-39)와 LLM 프롬프트에 함께 쓰는 목록, 앞쪽이 우선
-  - React
-  - useEffect
-  - Kubernetes
-  - talkloft
+# language:                # 받아쓰기 언어(D-76). 생략하면 아래 값이다
+#   primary: ko            # 주 언어 팩 id
+#   mixed: [en]            # 혼용 언어 0~2개, 주 언어 팩의 mixed 칸에 있는 것만
+#   pack_dictionary: true  # false 면 팩의 용어·치환을 쓰지 않는다
 
-replacements:              # 사전 치환, STT 출력에 적용
-  - match: 리액트
-    to: React
-  - match: 유즈 이펙트
-    to: useEffect
-  - match: 쿠버(네티스|네티즈)
-    regex: true
-    to: Kubernetes
-  - match: 톡 로프트
-    to: talkloft
-    particles: false       # 기본 true: 뒤에 붙은 조사·「들」·「하다」 활용형(을, 들을, 했어 …)을 살려 둔 채 치환
+vocabulary: []             # 내 용어. 고른 언어 팩의 용어(한국어 팩: React, useEffect, Kubernetes, talkloft)는 여기에 없어도 쓰인다
+
+replacements: []           # 내 치환 규칙. 팩의 치환 규칙 위에 얹히고, 같은 match 면 이것이 이긴다

@@ -406,10 +406,8 @@ pub(crate) fn plan(
     variants: Vec<PreparedVariant>,
     subjects: Vec<Subject>,
 ) -> Experiment {
-    let replacers: Vec<Replacer> = variants
-        .iter()
-        .map(|v| Replacer::new(&v.settings.dictionary))
-        .collect();
+    // 치환기는 실행(변형)·프로필마다다: 프로필이 받아쓰기 언어를 바꾸면 합친 사전과 붙는 꼴 방식이 달라진다(D-76).
+    let mut replacers: HashMap<(usize, String), Replacer> = HashMap::new();
     let mut cleaners: HashMap<(usize, String), Cleaner> = HashMap::new();
     let mut jobs = Vec::with_capacity(subjects.len() * variants.len());
     for (t, subject) in subjects.iter().enumerate() {
@@ -424,13 +422,12 @@ pub(crate) fn plan(
                 .entry((v, profile.id.clone()))
                 .or_insert_with(|| {
                     // `source` 는 프롬프트 버전을 기록할 때만 쓰인다. 다시 돌리기는 기록하지 않는다.
-                    Cleaner::new(
-                        &profile,
-                        &set.prompts,
-                        &set.dictionary,
-                        PromptVersionSource::AppUpdate,
-                    )
+                    Cleaner::for_set(&profile, set, PromptVersionSource::AppUpdate)
                 })
+                .clone();
+            let replacer = replacers
+                .entry((v, profile.id.clone()))
+                .or_insert_with(|| Replacer::for_language(&set.resolve_language(Some(&profile))))
                 .clone();
             // 맥락 방식 발화는 저장된 선택 텍스트로 재현한다. 짧은 발화 건너뛰기는 앱과 같이 맥락보다 먼저다.
             // 명령 방식(D-20) 발화는 명령 정리기로 다시 쓴다. 선택 텍스트를 저장하지 않았으면 다시 쓸 글이 없어 부르지
@@ -448,14 +445,14 @@ pub(crate) fn plan(
             // 도 그런 발화는 다시 돌리지 않는다.
             let (input, replace) = match (subject, from) {
                 (Subject::Probe(probe), _) => {
-                    let (text, step) = ReplaceStep::run(&replacers[v], &probe.raw);
+                    let (text, step) = ReplaceStep::run(&replacer, &probe.raw);
                     (Some(text), Some(step))
                 }
                 (Subject::Text { text, from, .. }, _) => match from {
                     ReplayFrom::Llm => (Some(text.clone()), None),
                     // `plan_playground` 이 `Stt` 를 거부한다. 남는 것은 사전 치환부터다.
                     ReplayFrom::Replace | ReplayFrom::Stt => {
-                        let (text, step) = ReplaceStep::run(&replacers[v], text);
+                        let (text, step) = ReplaceStep::run(&replacer, text);
                         (Some(text), Some(step))
                     }
                 },
@@ -467,7 +464,7 @@ pub(crate) fn plan(
                     match (&utterance.fields.raw_text, &utterance.fields.replaced_text) {
                         (Some(raw), Some(_)) => {
                             let (text, step) =
-                                ReplaceStep::run(&replacers[v], &Sensitive::from(raw.clone()));
+                                ReplaceStep::run(&replacer, &Sensitive::from(raw.clone()));
                             (Some(text), Some(step))
                         }
                         _ => (None, None),
@@ -779,10 +776,12 @@ impl Experiment {
                         let rerun =
                             transcribe(chain, base, &job.context_terms, chunks, &cancel).await;
                         if rerun.transcript.status == TranscriptStatus::Complete {
-                            let (text, step) = ReplaceStep::run(
-                                &Replacer::new(&self.variants[job.variant].settings.dictionary),
-                                &rerun.transcript.text,
+                            let replacer = Replacer::for_language(
+                                &self.variants[job.variant]
+                                    .settings
+                                    .resolve_language(job.stt_profile.as_ref()),
                             );
+                            let (text, step) = ReplaceStep::run(&replacer, &rerun.transcript.text);
                             dictionary_hits = Some(step.hits.len());
                             replace = Some(step);
                             input = Some(text).filter(|t| !t.expose().trim().is_empty());
@@ -1229,6 +1228,7 @@ async fn transcribe(
         language: base.language.clone(),
         vocabulary: base.vocabulary.clone(),
         context_terms: ContextTerms::default(),
+        language_pack: base.language_pack.clone(),
     };
     settings.context_terms.set(context_terms.to_vec());
     let transcriber =

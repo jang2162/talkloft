@@ -1419,7 +1419,7 @@ impl Dictation {
         };
         let mut trace = Trace::from_session(
             output,
-            job.assembly.replacer(),
+            &job.assembly.replacer(job.profile()),
             TraceContext {
                 app_id: job.focus.app_id.clone(),
                 profile_id: job.choice.as_ref().map(|c| c.id.clone()),
@@ -2192,13 +2192,9 @@ impl Dictation {
             .as_ref()
             .filter(|open| open.id == id)
             .and_then(|open| open.origin.selection.clone());
-        let cleaner = Cleaner::new(
-            profile,
-            prompts,
-            &assembly.config().dictionary,
-            prompt_source(profile, prompts),
-        )
-        .with_selected_text(selected);
+        let cleaner = assembly
+            .cleaner(profile, prompt_source(profile, prompts))
+            .with_selected_text(selected);
         let warming = chain.entries().first().and_then(|entry| {
             let provider = entry.provider.id();
             self.ports
@@ -2453,7 +2449,7 @@ impl Dictation {
         let stt_provider = output.transcript.provider.clone();
         let trace = Trace::from_session(
             output,
-            job.assembly.replacer(),
+            &job.assembly.replacer(job.profile()),
             TraceContext {
                 app_id: None,
                 profile_id: job.choice.as_ref().map(|c| c.id.clone()),
@@ -2588,13 +2584,9 @@ impl Dictation {
         let cleaner = match context {
             // 명령 방식: 받아쓴 지시대로 선택 텍스트를 다시 쓴다. 지시가 짧아도 건너뛰지 않는다.
             Some(context) if job.command => Cleaner::command(context.text.clone()),
-            _ => Cleaner::new(
-                profile,
-                prompts,
-                &assembly.config().dictionary,
-                prompt_source(profile, prompts),
-            )
-            .with_selected_text(context.map(|c| c.text.clone())),
+            _ => assembly
+                .cleaner(profile, prompt_source(profile, prompts))
+                .with_selected_text(context.map(|c| c.text.clone())),
         };
         // D-60: 체인 맨 앞 제공자의 준비 운전이 돌고 있으면 끝나기를 기다린 뒤 보낸다. 기다리는 동안 알약은 「모델을
         // 올리는 중」이다. 기다림은 정리를 실제로 부를 때만 시작한다(core 가 짧은 발화 등을 거른 뒤 `ready` 를 기다린다).

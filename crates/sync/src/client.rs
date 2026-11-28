@@ -380,7 +380,7 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                 }
                 Err(OpenError::Undecryptable | OpenError::Malformed(_)) => HoldReason::Unreadable,
             };
-            // 읽지 못한 행은 키를 모르므로 컬렉션이 걸친 몫을 모두 보류한다(문서는 프로필·프롬프트 둘).
+            // 읽지 못한 행은 키를 모르므로 컬렉션이 걸친 몫을 모두 보류한다(문서는 프로필·사전·프롬프트 셋).
             let Some(table) = SettingsTable::from_name(&envelope.collection) else {
                 report.skipped += 1;
                 continue;

@@ -41,7 +41,7 @@ pub use patch::{
     PatchRecord, ProfilePatch, ReplacementAdd, ReplacementsAdd, ResolvedPatch, RulesPatch,
     ScopePatch, StylePatch, TermsAdd, USER_LAYER_PARTS, base_digest, export_pack,
 };
-pub use prompt_view::{ProfileSource, PromptView, prompt_view};
+pub use prompt_view::{ProfileSource, PromptView, prompt_view, prompt_view_with_language};
 pub use proposal::{
     AFTER, ANSWER_CER, BEFORE, EvalSet, ProposalError, ProposalOutcome, ProposalPlan,
     ProposalRequest, ProposalWarning, Scorer, VariantMetrics, compare, plan_proposal,
@@ -75,9 +75,7 @@ pub fn changed_prompt_versions(
     source: PromptVersionSource,
     device_id: DeviceId,
 ) -> Vec<NewPromptVersion> {
-    let cleaner = |set: &ConfigSet, profile: &Profile| {
-        Cleaner::new(profile, &set.prompts, &set.dictionary, source)
-    };
+    let cleaner = |set: &ConfigSet, profile: &Profile| Cleaner::for_set(profile, set, source);
     let mut profiles: Vec<Profile> = vec![no_profile()];
     profiles.extend(after.profiles.profiles.iter().cloned());
     let mut out: Vec<NewPromptVersion> = Vec::new();

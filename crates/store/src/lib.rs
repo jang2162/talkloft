@@ -30,8 +30,8 @@ pub use settings::{
     ReadOnlySettingsStore, SETTINGS_CHANGE_KEEP, SETTINGS_DB_FILE, SETTINGS_SCHEMA_VERSION,
     SettingsChange, SettingsDocument, SettingsOpenError, SettingsProfile, SettingsReplacement,
     SettingsRow, SettingsSnapshot, SettingsStore, SettingsTable, SettingsVocabularyTerm,
-    SettingsWrite, SyncConnection, SyncRowState, SyncScopeState, SyncStamp, position_between,
-    positions_between,
+    SettingsWrite, SyncConnection, SyncRowState, SyncScopeState, SyncStamp,
+    UPGRADE_PHASE1_DICTIONARY, position_between, positions_between,
 };
 pub use stats::{DictionaryHitRow, StatsQuery, StatsRow};
 pub use store::{GoneUtterances, PlaygroundStore, ReadOnlyStore, Store};

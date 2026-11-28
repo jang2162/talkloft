@@ -62,7 +62,8 @@ pub enum Change {
     /// 몫들을 통째로 바꾼다(가져오기의 바꾸기, 되돌리기).
     ReplaceParts(Vec<PartValue>),
     /// 자연 키로 합친다(가져오기의 합치기). 같은 키는 그 자리에서 바꾸고, 새 항목은 끝에 더하고, 지우지 않는다.
-    /// 프로필 문서의 키(`default`)는 여기에 있는 것만 바꾼다.
+    /// 프로필 문서의 키(`default`)와 사전의 언어 문서(`language` 의 `primary`·`mixed`·`pack_dictionary`·`hide`)는 여기에
+    /// 있는 것만 바꾼다.
     MergeItems {
         profiles: Option<ProfilesValue>,
         dictionary: Option<DictionaryValue>,
@@ -290,6 +291,10 @@ impl Settings {
                     }
                 }
                 if let Some(dictionary) = dictionary {
+                    // 언어 문서(D-76)는 프로필 문서처럼 파일에 있는 키만 바꾼다.
+                    for (key, value) in &dictionary.language {
+                        self.dictionary.language.insert(key.clone(), value.clone());
+                    }
                     for term in &dictionary.vocabulary {
                         if !self.dictionary.vocabulary.contains(term) {
                             self.dictionary.vocabulary.push(term.clone());

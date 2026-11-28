@@ -15,8 +15,9 @@ use crate::defaults::default_text;
 use crate::diagnostic::{Diagnostic, Diagnostics, KeyPath, Severity};
 use crate::dictionary::Dictionary;
 use crate::hotkey::{HotkeyAction, HotkeyOrigin, RegisteredHotkey};
+use crate::packs::{self, LanguageLayer};
 use crate::platform::Platform;
-use crate::profiles::ProfilesFile;
+use crate::profiles::{Profile, ProfilesFile};
 use crate::prompts::{ExamplesFile, Prompts, StylesFile};
 use crate::validate;
 use crate::version::FileKind;
@@ -173,7 +174,57 @@ impl ConfigSet {
     }
 }
 
+/// 한 발화의 받아쓰기 언어: 언어 층과 그 위에 얹은 실행 중 사전(D-76).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedLanguage {
+    pub layer: LanguageLayer,
+    /// 사용자 사전 + 팩 사전([`packs::merge_dictionary`]). 치환·STT 용어·정리 프롬프트 용어 목록에 쓴다.
+    pub dictionary: Dictionary,
+}
+
 impl ConfigSet {
+    /// 그 프로필(없으면 사전 몫)이 고른 주 언어 팩 `id` 와 혼용 언어. 프로필 `language` 의 칸이 사전 몫의 것을 덮어쓴다.
+    pub fn language_choice<'a>(&'a self, profile: Option<&'a Profile>) -> (&'a str, &'a [String]) {
+        let global = &self.dictionary.language;
+        let language = profile.map(|p| &p.language);
+        let primary = language
+            .and_then(|l| l.primary.as_deref())
+            .unwrap_or(&global.primary);
+        let mixed = language
+            .and_then(|l| l.mixed.as_deref())
+            .unwrap_or(&global.mixed);
+        (primary, mixed)
+    }
+
+    /// 그 프로필이 쓰는 언어 층과 실행 중 사전. 고른 팩·혼용 언어는 검증(`language_problems`)이 봤으므로 맞지 않는 일이
+    /// 없다 — 검증을 거치지 않고 만든 값(시험이 손으로 만든 `ConfigSet`)이면 내장 기본값 `ko` + `[en]` 을 쓴다.
+    pub fn resolve_language(&self, profile: Option<&Profile>) -> ResolvedLanguage {
+        let (primary, mixed) = self.language_choice(profile);
+        let layer = packs::bundled_pack(primary)
+            .and_then(|pack| pack.layer(mixed).ok())
+            .unwrap_or_else(|| {
+                debug_assert!(
+                    false,
+                    "the language choice was validated: {primary} {mixed:?}"
+                );
+                packs::default_layer().clone()
+            });
+        let dictionary = packs::merge_dictionary(&self.dictionary, &layer);
+        ResolvedLanguage { layer, dictionary }
+    }
+
+    /// STT 요청의 언어: 프로필 `stt.language`, 없으면 기기 `stt.language`, 그것도 생략이면 그 발화의 주 언어 팩
+    /// `stt.language`(D-76). `None` 은 자동 감지다.
+    pub fn stt_language(&self, profile: Option<&Profile>, layer: &LanguageLayer) -> Option<String> {
+        match profile.and_then(|p| p.stt.language.as_ref()) {
+            Some(language) => language.clone(),
+            None => match &self.config.stt.language {
+                Some(language) => language.clone(),
+                None => Some(layer.stt_language.clone()),
+            },
+        }
+    }
+
     /// 기기 설정이나 어느 프로필(꺼진 프로필 포함)의 STT 방식이 원격을 쓰는가(D-55). 쓰지 않으면 `stt.remote`는
     /// 남아 있어도 쓰지 않는다(키를 읽지 않는다).
     pub fn stt_remote_in_use(&self) -> bool {

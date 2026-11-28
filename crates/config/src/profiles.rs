@@ -54,6 +54,9 @@ pub struct Profile {
     pub hotkey: Option<HotkeyBinding>,
     #[serde(default, rename = "match")]
     pub app_match: AppMatch,
+    /// 받아쓰기 언어(D-76). 생략한 칸은 사전 몫의 `language` 를 쓴다.
+    #[serde(default, skip_serializing_if = "ProfileLanguage::is_empty")]
+    pub language: ProfileLanguage,
     #[serde(default)]
     pub stt: ProfileStt,
     #[serde(default)]
@@ -154,6 +157,25 @@ impl AppMatch {
     }
 }
 
+/// 프로필의 `language`. `primary`·`mixed` 만 덮어쓴다 — 팩 사전 끄기(`pack_dictionary`·`hide`)는 사전 몫의 것 하나다
+/// (D-76 「설정: 고르기와 켜고 끄기」).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default)]
+pub struct ProfileLanguage {
+    /// 주 언어 팩 `id`. 없으면 사전 몫의 `language.primary`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub primary: Option<String>,
+    /// 혼용 언어. 없으면 사전 몫의 `language.mixed`(그 값도 이 프로필의 주 언어 팩에 맞아야 한다).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mixed: Option<Vec<String>>,
+}
+
+impl ProfileLanguage {
+    pub fn is_empty(&self) -> bool {
+        self.primary.is_none() && self.mixed.is_none()
+    }
+}
+
 /// 생략한 항목은 config.yaml의 `stt` 값을 쓴다.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(default)]
@@ -166,7 +188,7 @@ pub struct ProfileStt {
     /// 이 프로필의 원격 종류 STT 제공자 ID(D-73). 없으면 `stt.remote`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote: Option<String>,
-    /// 생략하면 전역 `stt.language`, `null`이면 자동 감지.
+    /// 생략하면 전역 `stt.language`(그것도 생략이면 주 언어 팩의 `stt.language`, D-76), `null`이면 자동 감지.
     /// (코드에서는 생략이 `None`, `null`이 `Some(None)`이다.)
     /// 생략을 생략으로 써야 다시 읽어도 같다(`null`로 쓰면 자동 감지가 된다).
     #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
@@ -290,7 +312,7 @@ pub struct Output {
 }
 
 /// 키가 있으면(값이 `null`이어도) `Some`으로 감싼다. 생략과 `null`을 구분하는 자리에 쓴다.
-fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(crate) fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,

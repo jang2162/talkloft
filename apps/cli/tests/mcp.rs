@@ -663,6 +663,7 @@ async fn logs_go_to_the_mcp_file_without_content() {
 #[tokio::test]
 async fn get_stats_equals_stats_json_and_redacts_rules() {
     let home = Home::new(2).await;
+    common::put_phase1_dictionary(&home.data());
     let data = home.data();
     let data = data.to_str().unwrap();
     // 기간을 날짜로 고정해 두 실행의 「지금」이 달라도 같은 값이 나오게 한다(자식 프로세스는 같은 시간대를 쓴다).

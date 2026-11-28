@@ -353,6 +353,9 @@ fn undo_restores_the_recorded_parts_and_can_itself_be_undone() {
     let (_dir, path) = temp();
     let mut opened = open(&path);
     let db = &mut opened.db;
+    // 새 설정 DB 의 사전은 비어 있다(D-76). 되돌리기가 되살릴 용어를 하나 둔다.
+    db.write(Edit::Screen(Change::AddTerm("before".into())))
+        .unwrap();
     let original = stored(&path);
 
     let record = db

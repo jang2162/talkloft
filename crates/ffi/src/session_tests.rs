@@ -12,10 +12,10 @@ use talkloft_config::config_file::{VadBackend, VadConfig};
 use talkloft_config::settings::Change;
 use talkloft_config::{KeyPath, Profile};
 use talkloft_core::{
-    AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, Cleaner, LlmCapabilities,
-    LlmChain, LlmProvider, LlmRequest, LlmResult, Outcome, ProviderError, RecordingSession,
-    Sensitive, SttCapabilities, SttProvider, SttRequest, SttResult, Trace, TraceContext,
-    UtteranceId, async_trait,
+    AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, LlmCapabilities, LlmChain,
+    LlmProvider, LlmRequest, LlmResult, Outcome, ProviderError, RecordingSession, Sensitive,
+    SttCapabilities, SttProvider, SttRequest, SttResult, Trace, TraceContext, UtteranceId,
+    async_trait,
 };
 use talkloft_host::settings::Edit;
 use talkloft_store::{Utterance, UtteranceMode, UtteranceStatus};
@@ -930,7 +930,7 @@ async fn core_direct(
     let output = session.finish().await;
     let mut trace = Trace::from_session(
         output,
-        assembly.replacer(),
+        &assembly.replacer(profile),
         TraceContext {
             app_id: None,
             profile_id: profile.map(|p| p.id.clone()),
@@ -948,12 +948,7 @@ async fn core_direct(
     let defaults = profile_defaults();
     let p = profile.unwrap_or(&defaults);
     let prompts = &assembly.config().prompts;
-    let cleaner = Cleaner::new(
-        p,
-        prompts,
-        &assembly.config().dictionary,
-        prompt_source(p, prompts),
-    );
+    let cleaner = assembly.cleaner(p, prompt_source(p, prompts));
     trace.run_llm(&chain, &cleaner, &CancelToken::new()).await;
     let status = match trace.outcome() {
         Outcome::Insert(_) => UtteranceStatus::InsertUnconfirmed,

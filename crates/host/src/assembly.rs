@@ -11,10 +11,10 @@ use std::time::{Duration, Instant};
 use talkloft_config::config_file::{
     LlmProviderType, STT_ROUTE_SEPARATOR, SttMode, SttProviderType,
 };
-use talkloft_config::{ConfigSet, Profile};
+use talkloft_config::{ConfigSet, Profile, ResolvedLanguage};
 use talkloft_core::{
-    CancelToken, ChainEntry, LlmChain, LlmProvider, Replacer, Sensitive, SttChain, SttProvider,
-    SttSettings,
+    CancelToken, ChainEntry, Cleaner, LanguagePackRef, LlmChain, LlmProvider, PromptVersionSource,
+    Replacer, Sensitive, SttChain, SttProvider, SttSettings,
 };
 use talkloft_llm::BuildError;
 
@@ -116,7 +116,9 @@ pub struct KeyProblem {
 pub struct Assembly {
     config: Arc<ConfigSet>,
     secrets: Secrets,
-    replacer: Arc<Replacer>,
+    /// 받아쓰기 언어 고르기(주 언어 팩 `id`, 혼용 언어)마다 하나. 기본(프로필 없음)과 모든 프로필의 고르기를 미리 만든다
+    /// — 치환 규칙 컴파일을 발화마다 하지 않기 위해서다(D-76).
+    languages: BTreeMap<(String, Vec<String>), Arc<AssembledLanguage>>,
     llm: BTreeMap<String, Arc<dyn LlmProvider>>,
     /// 원격을 쓰는 경로가 가리키는 원격 STT 제공자(기기·프로필 `stt.remote`, D-55·D-73)를 미리 만든 것.
     remote_stt: BTreeMap<String, Arc<dyn SttProvider>>,
@@ -158,8 +160,18 @@ impl Assembly {
             key_problems.extend(problem);
             remote_stt.insert(remote, provider);
         }
+        let mut languages = BTreeMap::new();
+        let choices = std::iter::once(None).chain(config.profiles.profiles.iter().map(Some));
+        for profile in choices {
+            let (primary, mixed) = config.language_choice(profile);
+            languages
+                .entry((primary.to_owned(), mixed.to_vec()))
+                .or_insert_with(|| {
+                    Arc::new(AssembledLanguage::new(config.resolve_language(profile)))
+                });
+        }
         Ok(Self {
-            replacer: Arc::new(Replacer::new(&config.dictionary)),
+            languages,
             stt_routes: route_names(&config),
             config,
             secrets: secrets.clone(),
@@ -174,9 +186,34 @@ impl Assembly {
         &self.config
     }
 
-    /// `dictionary.yaml` 의 치환 규칙. 컴파일하지 못한 정규식 규칙은 이미 빠져 있다.
-    pub fn replacer(&self) -> &Arc<Replacer> {
-        &self.replacer
+    /// 그 프로필(없으면 사전 몫)의 받아쓰기 언어: 언어 층, 합친 사전, 치환기(D-76).
+    pub fn language(&self, profile: Option<&Profile>) -> Arc<AssembledLanguage> {
+        let (primary, mixed) = self.config.language_choice(profile);
+        match self.languages.get(&(primary.to_owned(), mixed.to_vec())) {
+            Some(language) => Arc::clone(language),
+            // `build` 가 모든 프로필의 고르기를 만들었으므로 설정에 없는 프로필(플레이그라운드 변형 등)만 여기로 온다.
+            None => Arc::new(AssembledLanguage::new(
+                self.config.resolve_language(profile),
+            )),
+        }
+    }
+
+    /// 그 프로필의 사전 치환: 사용자 사전 위에 주 언어 팩 사전을 얹은 것(D-76). 컴파일하지 못한 정규식 규칙은 이미
+    /// 빠져 있다.
+    pub fn replacer(&self, profile: Option<&Profile>) -> Arc<Replacer> {
+        Arc::clone(&self.language(profile).replacer)
+    }
+
+    /// 그 프로필의 정리기. 언어 층과 합친 사전으로 조립한다(D-76).
+    pub fn cleaner(&self, profile: &Profile, source: PromptVersionSource) -> Cleaner {
+        let language = self.language(Some(profile));
+        Cleaner::with_language(
+            profile,
+            &self.config.prompts,
+            &language.resolved.dictionary,
+            &language.resolved.layer,
+            source,
+        )
     }
 
     /// 키 참조를 푸는 곳. 통합 처리의 릴레이 토큰(`relay.rs`, D-74)이 같은 저장소를 쓴다.
@@ -433,23 +470,39 @@ impl Assembly {
         )
     }
 
-    /// STT 요청에 매번 넣는 값. 언어는 프로필의 `stt.language`(`null` 이면 자동 감지), 없으면
-    /// `stt.language`. 용어 목록은 `stt.use_vocabulary` 가 켜져 있을 때만 사전의 `vocabulary` 다.
+    /// STT 요청에 매번 넣는 값. 언어는 프로필의 `stt.language`(`null` 이면 자동 감지), 없으면 `stt.language`, 그것도
+    /// 생략이면 그 발화의 주 언어 팩 `stt.language`(D-76). 용어 목록은 `stt.use_vocabulary` 가 켜져 있을 때만 합친 사전의
+    /// `vocabulary`(사용자 → 팩)다.
     pub fn stt_settings(&self, profile: Option<&Profile>) -> SttSettings {
         let stt = &self.config.config.stt;
-        let language = match profile.and_then(|p| p.stt.language.as_ref()) {
-            Some(language) => language.clone(),
-            None => stt.language.clone(),
-        };
+        let language = self.language(profile);
+        let layer = &language.resolved.layer;
         let vocabulary = if stt.use_vocabulary {
-            self.config.dictionary.vocabulary.clone()
+            language.resolved.dictionary.vocabulary.clone()
         } else {
             Vec::new()
         };
         SttSettings {
-            language,
+            language: self.config.stt_language(profile, layer),
             vocabulary: Sensitive::new(vocabulary),
+            language_pack: Some(LanguagePackRef::of(layer)),
             ..SttSettings::default()
+        }
+    }
+}
+
+/// 받아쓰기 언어 고르기 하나의 구성: 언어 층과 합친 사전, 그것으로 만든 치환기.
+#[derive(Debug)]
+pub struct AssembledLanguage {
+    pub resolved: ResolvedLanguage,
+    pub replacer: Arc<Replacer>,
+}
+
+impl AssembledLanguage {
+    fn new(resolved: ResolvedLanguage) -> Self {
+        Self {
+            replacer: Arc::new(Replacer::for_language(&resolved)),
+            resolved,
         }
     }
 }

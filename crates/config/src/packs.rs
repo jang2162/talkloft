@@ -7,7 +7,7 @@
 //!
 //! 이 모듈은 값만 만든다. 프롬프트 조립·치환·말투 분류는 talkloft-core 가 이 값으로 한다.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -298,10 +298,16 @@ pub struct ReplacementTest {
 
 /// 주 언어 팩 하나와 고른 혼용 칸을 겹친 한 발화의 언어 층. 겹치는 순서는 바탕 칸 → 혼용 칸(고른 순서)이고, 사전만
 /// 혼용 칸이 앞선다(아래 [`LanguageLayer::dictionary`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// 통합 처리의 설정 묶음(`bundle::Bundle::language`)에 그대로 실린다. 릴레이에 없는 팩(가져온 팩)도 같은 층으로 정리하게
+/// 하려는 것이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LanguageLayer {
     pub pack_id: String,
     pub revision: u32,
+    /// 팩이 어디서 왔는가. 트레이스에 남는다(D-76 「팩 갱신 때 사용자가 고친 것 지키기」).
+    pub source: PackSource,
     /// 고른 혼용 언어, 고른 순서.
     pub mixed: Vec<String>,
     pub stt_language: String,
@@ -311,9 +317,66 @@ pub struct LanguageLayer {
     pub rules: Vec<String>,
     pub style_rules: StyleRules,
     pub examples: PackExamples,
-    /// 팩의 사전: 혼용 칸(고른 순서) → 바탕 칸. D-76 「팩 항목과 사용자 항목 합치기」의 순서다. 사용자 사전과 합치는
-    /// 일은 작업 B 가 한다 — 지금은 쓰지 않는다.
+    /// 팩의 사전: 혼용 칸(고른 순서) → 바탕 칸. D-76 「팩 항목과 사용자 항목 합치기」의 순서다. 사용자 사전과는
+    /// [`merge_dictionary`] 가 합친다.
     pub dictionary: Dictionary,
+}
+
+/// 팩의 출처. 트레이스의 `language_pack.source` 값이다. JSON 꼴은 [`PackSource::as_str`] 와 같다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackSource {
+    /// 앱 내장(저장소 `packs/`).
+    Bundled,
+    /// 파일로 가져온 팩(D-76 작업 C).
+    Imported,
+    /// 가져오지 않고 그 실행에만 쓴 팩 파일(`talkloft prompt show --pack`, `talkloft eval --pack`). 앱의 받아쓰기에는 없다.
+    File,
+}
+
+impl PackSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bundled => "bundled",
+            Self::Imported => "imported",
+            Self::File => "file",
+        }
+    }
+}
+
+/// 실행 중 쓰는 사전: 사용자 사전 위에 팩 사전을 얹는다(D-76 「팩 항목과 사용자 항목 합치기」). 설정 DB 에 쓰지 않는다.
+///
+/// - 같은 자연 키(용어 문자열, 치환 `match`)는 사용자 > 혼용 칸(고른 순서) > 팩 바탕 칸 순서로 앞의 것 하나만 쓴다.
+///   팩 안의 순서는 `layer.dictionary` 가 이미 혼용 칸 → 바탕 칸이다.
+/// - 용어 순서는 사용자 → 팩. 치환은 치환기가 긴 `match` 먼저로 다시 줄 세우고, 길이가 같으면 이 순서를 지킨다.
+/// - `user.language.pack_dictionary` 가 거짓이면 팩 항목을 하나도 얹지 않고, `hide` 의 키는 팩 항목에서만 뺀다(사용자
+///   항목은 `hide` 와 무관하다).
+/// - 돌려준 사전의 `language` 는 사용자 사전의 것 그대로다.
+pub fn merge_dictionary(user: &Dictionary, layer: &LanguageLayer) -> Dictionary {
+    let mut merged = user.clone();
+    let language = &user.language;
+    if !language.pack_dictionary {
+        return merged;
+    }
+    let mut terms: HashSet<String> = merged.vocabulary.iter().cloned().collect();
+    for term in &layer.dictionary.vocabulary {
+        if !language.hide.vocabulary.contains(term) && terms.insert(term.clone()) {
+            merged.vocabulary.push(term.clone());
+        }
+    }
+    let mut matches: HashSet<String> = merged
+        .replacements
+        .iter()
+        .map(|r| r.pattern.clone())
+        .collect();
+    for rule in &layer.dictionary.replacements {
+        if !language.hide.replacements.contains(&rule.pattern)
+            && matches.insert(rule.pattern.clone())
+        {
+            merged.replacements.push(rule.clone());
+        }
+    }
+    merged
 }
 
 /// 혼용 언어를 고른 값이 그 팩에 맞지 않는다.
@@ -328,7 +391,8 @@ pub enum LayerError {
 }
 
 impl LanguagePack {
-    /// 바탕 칸과 고른 혼용 칸으로 언어 층을 만든다.
+    /// 바탕 칸과 고른 혼용 칸으로 언어 층을 만든다. 출처는 [`PackSource::Bundled`] 로 두므로 가져온 팩은 부르는 쪽이
+    /// `source` 를 바꾼다.
     pub fn layer<S: AsRef<str>>(&self, mixed: &[S]) -> Result<LanguageLayer, LayerError> {
         if mixed.len() > MAX_MIXED {
             return Err(LayerError::TooManyMixed);
@@ -376,6 +440,7 @@ impl LanguagePack {
         Ok(LanguageLayer {
             pack_id: self.id.clone(),
             revision: self.revision,
+            source: PackSource::Bundled,
             mixed: chosen,
             stt_language: self.stt.language.clone(),
             suffixes: self.text.suffixes,
@@ -433,6 +498,14 @@ static DEFAULT_LAYER: LazyLock<LanguageLayer> = LazyLock::new(|| {
 /// 내장 기본값 `ko` + `[en]` 의 언어 층.
 pub fn default_layer() -> &'static LanguageLayer {
     &DEFAULT_LAYER
+}
+
+/// `packs/pack.schema.json` 에 쓰는 글: [`json_schema`] 를 들여 쓴 JSON 과 끝 줄바꿈(`talkloft packs schema`).
+pub fn schema_text() -> String {
+    format!(
+        "{}\n",
+        serde_json::to_string_pretty(&json_schema()).expect("schema is JSON")
+    )
 }
 
 /// 팩 파일의 JSON Schema(Draft 2020-12). 저장소 `packs/pack.schema.json` 이 이것과 같아야 한다.

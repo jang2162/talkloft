@@ -48,8 +48,14 @@ fn keys(entries: &[talkloft_config::settings::Entry]) -> Vec<&str> {
     entries.iter().map(|e| e.key.as_str()).collect()
 }
 
+/// 1단계부터 쓰던 설정 DB: 처음 값에 1단계 기본 사전 네 줄이 사용자 행으로 있다(D-76 「기존 사용자」).
 fn base() -> Settings {
-    initial_settings(Platform::MacOs)
+    let initial = initial_settings(Platform::MacOs);
+    let phase1 = file(
+        Part::Dictionary,
+        include_str!("fixtures/phase1-dictionary.yaml"),
+    );
+    run(&initial, ImportMode::Replace, &[phase1]).settings
 }
 
 /// 처음 값의 프로필이 가리키는 제공자(STT `local`, LLM `local`·`openai-fast`·`anthropic-fast`)만 둔 config.yaml 꼬리.

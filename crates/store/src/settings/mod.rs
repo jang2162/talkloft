@@ -38,6 +38,7 @@ pub const SETTINGS_CHANGE_KEEP: u32 = 50;
 const MIGRATION_SLICE: &[M<'static>] = &[
     M::up(include_str!("migrations/0001_init.sql")),
     M::up(include_str!("migrations/0002_sync.sql")),
+    M::up(include_str!("migrations/0003_language.sql")),
 ];
 
 const MIGRATIONS: Migrations<'static> = Migrations::from_slice(MIGRATION_SLICE);
@@ -45,6 +46,12 @@ const MIGRATIONS: Migrations<'static> = Migrations::from_slice(MIGRATION_SLICE);
 /// 설정 DB 마이그레이션을 모두 돌린 뒤의 `user_version`. 기록 DB의 [`SCHEMA_VERSION`](crate::SCHEMA_VERSION)
 /// 과 따로 센다.
 pub const SETTINGS_SCHEMA_VERSION: u32 = MIGRATION_SLICE.len() as u32;
+
+/// 판을 올린 뒤 앱이 한 번 할 일(`settings_upgrade`, 3판)의 이름. store 는 뜻을 모르고 행만 지킨다.
+///
+/// `phase1_dictionary`: 1·2판에서 쓰던 DB 에만 남는다. host 가 1단계 처음 사전 항목 중 사용자 행에 없는 것을 언어
+/// 문서의 `hide` 로 적고 같은 트랜잭션에서 지운다(storage.md 「설정 DB」, language-packs.md 「기존 사용자와 새 사용자」).
+pub const UPGRADE_PHASE1_DICTIONARY: &str = "phase1_dictionary";
 
 /// 설정 DB를 열지 못한 사유. config.md 「시작할 때 설정 DB를 읽지 못하면」의 저장 쪽 종류다. 행의 값을
 /// 읽지 못하거나 검증에 실패한 것(「내용 오류」)은 config·runtime 이 가린다.
@@ -257,6 +264,11 @@ impl SettingsStore {
         get_change(&self.conn, id)
     }
 
+    /// 아직 끝내지 않은 판 올림 뒤 할 일([`UPGRADE_PHASE1_DICTIONARY`] 등), 이름 순.
+    pub fn pending_upgrades(&self) -> Result<Vec<String>> {
+        pending_upgrades(&self.conn)
+    }
+
     /// 쓰기 트랜잭션. 쓰기 잠금으로 시작하고(`BEGIN IMMEDIATE`, 다른 연결이 쓰는 중이면 `busy_timeout` 안에서
     /// 기다린다), `f` 가 `Ok` 를 돌려주면 커밋, `Err` 면 아무것도 쓰지 않고 롤백한다.
     ///
@@ -391,6 +403,41 @@ impl SettingsWrite<'_> {
     /// 항목을 다 지운 DB는 비어 있지 않다(설정 DB의 톰스톤은 지우지 않는다).
     pub fn is_empty(&self) -> Result<bool> {
         is_empty(&self.tx)
+    }
+
+    /// 잠금을 잡은 뒤의 판 올림 뒤 할 일. [`SettingsStore::pending_upgrades`] 와 같다.
+    pub fn pending_upgrades(&self) -> Result<Vec<String>> {
+        pending_upgrades(&self.tx)
+    }
+
+    /// 판 올림 뒤 할 일 하나를 끝냈다고 적는다(행을 실제로 지운다). 없던 이름이면 `false`.
+    pub fn finish_upgrade(&self, step: &str) -> Result<bool> {
+        Ok(self
+            .tx
+            .execute("DELETE FROM settings_upgrade WHERE step = ?1", [step])?
+            > 0)
+    }
+
+    /// 변경 기록 한 행의 `before` 를 바꾼다(판 올림 뒤 할 일만 쓴다 — 옛 기록을 새 판의 꼴로 옮겨 적을 때). 없는 ID 면
+    /// `false`. 기록의 다른 열은 그대로다.
+    pub fn set_change_before(&self, id: &SettingsChangeId, before: &str) -> Result<bool> {
+        Ok(self.tx.execute(
+            "UPDATE settings_change SET before = ?1 WHERE id = ?2",
+            params![before, id],
+        )? > 0)
+    }
+
+    /// 문서·항목 행 중 가장 이른 `created_at`(톰스톤 포함). 행이 없으면 `None`. 처음 값을 넣은 때에 가깝다.
+    pub fn earliest_created_at(&self) -> Result<Option<UnixMillis>> {
+        Ok(self.tx.query_row(
+            "SELECT min(created_at) FROM ( \
+             SELECT created_at FROM settings_document UNION ALL \
+             SELECT created_at FROM profile UNION ALL \
+             SELECT created_at FROM vocabulary_term UNION ALL \
+             SELECT created_at FROM replacement)",
+            [],
+            |r| r.get(0),
+        )?)
     }
 
     pub fn put_document(&self, name: &str, body: &str) -> Result<bool> {
@@ -797,6 +844,14 @@ fn read_all(conn: &Connection) -> Result<SettingsSnapshot> {
             },
         )?,
     })
+}
+
+fn pending_upgrades(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare_cached("SELECT step FROM settings_upgrade ORDER BY step")?;
+    let steps = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(steps)
 }
 
 fn is_empty(conn: &Connection) -> Result<bool> {

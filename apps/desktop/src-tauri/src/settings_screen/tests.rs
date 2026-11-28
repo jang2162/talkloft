@@ -323,7 +323,7 @@ fn reset_removes_the_key_while_auto_and_none_store_null() {
     );
     assert_eq!(view.language.value, None);
     assert_eq!(view.language.origin, Origin::Stored);
-    assert_eq!(runtime.assembly().config().config.stt.language, None);
+    assert_eq!(runtime.assembly().config().config.stt.language, Some(None));
 
     // 「기본값으로」는 키를 지운다 — 앱 기본값(ko)을 따른다.
     let (view, _) = saved(edit(
@@ -334,6 +334,7 @@ fn reset_removes_the_key_while_auto_and_none_store_null() {
     ));
     assert_eq!(config_at(&stored(&runtime), "stt.language"), None);
     assert_eq!(view.language.origin, Origin::Default);
+    // 생략은 받아쓰기 언어 팩을 따른다(D-76) — 한국어 팩이라 `ko` 다.
     assert_eq!(view.language.value.as_deref(), Some("ko"));
     assert_eq!(stored(&runtime), with_key(&before, "stt.language", None));
 
@@ -1291,6 +1292,10 @@ fn switching_content_debug_on_and_off_moves_the_tray_at_once() {
 fn an_import_is_previewed_then_written_and_can_be_undone() {
     let dir = tempfile::tempdir().unwrap();
     let runtime = start(dir.path());
+    // 새 설정 DB 의 사용자 사전은 비어 있다(D-76). 순서 바뀜을 보려고 용어 둘을 먼저 넣는다.
+    for term in ["React", "useEffect"] {
+        saved(edit(&runtime, ScreenEdit::AddTerm { term: term.into() }));
+    }
     let before = stored(&runtime);
     let mut vocabulary = before.dictionary.vocabulary.clone();
     vocabulary.reverse();

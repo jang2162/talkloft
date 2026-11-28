@@ -352,8 +352,9 @@ fn import_without_yes_only_previews_and_with_yes_writes_one_change() {
     let file = dictionary(&home.path().join("in"), "Tauri, React");
 
     let preview = ok(&home.talkloft(&["import", file.to_str().unwrap()]));
-    assert!(preview.contains("dictionary.yaml: 더함 1"), "{preview}");
-    assert!(preview.contains("용어 더함: Tauri"), "{preview}");
+    // 새 설정 DB 의 사용자 사전은 비어 있다(D-76) — 둘 다 새로 더한다.
+    assert!(preview.contains("dictionary.yaml: 더함 2"), "{preview}");
+    assert!(preview.contains("용어 더함: Tauri, React"), "{preview}");
     assert!(preview.contains("--yes"), "{preview}");
     assert_eq!(home.rows(), before, "미리보기는 쓰지 않는다");
 
@@ -369,6 +370,7 @@ fn import_without_yes_only_previews_and_with_yes_writes_one_change() {
 #[test]
 fn import_preview_shows_a_reordered_list() {
     let home = Home::new().with_db();
+    common::put_phase1_dictionary(&home.data_dir());
     let current = home.vocabulary();
     assert!(current.len() >= 2);
     let mut reversed = current.clone();

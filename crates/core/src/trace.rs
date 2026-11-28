@@ -612,6 +612,8 @@ fn stt_params_json(trace: &Trace) -> Value {
         "sha256_prefix": p.sha256_prefix,
         "device": p.device,
         "language": settings.language,
+        // 이 발화의 주 언어 팩 판과 혼용 언어(D-76). 「언제부터 정리가 달라졌나」를 팩 판으로 가른다.
+        "language_pack": settings.language_pack.as_ref().map(|p| p.to_json()),
         "vocabulary_len": vocabulary.len(),
         "vocabulary_hash": vocabulary_hash(vocabulary),
         // 선택 텍스트에서 더한 STT 용어 수(D-20). 녹음 중에 `Backspace` 로 뺐으면 0 이다.

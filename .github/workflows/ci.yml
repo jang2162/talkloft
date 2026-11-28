@@ -68,6 +68,27 @@ jobs:
       # audio 를 `capture`(cpal) 없이 컴파일한다(D-72). 워크스페이스 빌드는 runtime 이 켠 기본 기능과 합쳐져 이것을 보지 못한다.
       - run: cargo check -p talkloft-audio --no-default-features --all-targets
       - run: cargo clippy $CRATES --all-targets -- -D warnings
+      # 언어 팩(D-76 「기여 안내와 기여 검증」, packs/README.md). OS 와 무관해 이 잡에 둔다 — config·core 는 아래
+      # `cargo test $CRATES` 가 어차피 빌드하므로 따로 잡을 두면 같은 빌드를 한 번 더 한다. 아래 `cargo test $CRATES` 도
+      # 이 시험들을 다시 돌지만(이미 빌드돼 몇 초), 실패가 「packs」 단계 이름으로 보이게 먼저 따로 부른다.
+      # 기준 커밋 대비 바뀐 pack.yaml 은 revision 이 1 올라야 한다. PR 은 기준 브랜치, main push 는 push 전 커밋과 비교하고,
+      # 출시 워크플로가 부를 때(태그 push)는 건너뛴다.
+      - name: "packs: revision bumped when a pack changed"
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: scripts/check-pack-revisions.sh "$BASE"
+      # 모든 packs/*/pack.yaml 을 앱과 같은 로더로 읽기·MIT 확인·내장 여부, pack.schema.json 이 최신인지.
+      - name: "packs: load, license, schema"
+        run: |
+          cargo test -p talkloft-config --test packs
+          cargo test -p talkloft-core --test language_packs -- every_repo_pack_loads_and_is_mit every_repo_pack_is_bundled_with_the_same_text
+      # 치환 시험(LLM 없이 core 치환기), 팩 × 혼용 조합의 조립 프롬프트 스냅숏(packs/<id>/prompt-snapshot.txt),
+      # 내장 기본값 ko + [en] 이 1단계 프롬프트와 바이트까지 같은지.
+      - name: "packs: replacement tests, prompt snapshots, Korean byte identity"
+        run: |
+          cargo test -p talkloft-core --test language_packs -- every_repo_pack_passes_its_replacement_tests assembled_prompts_match_the_committed_snapshots
+          cargo test -p talkloft-core --lib -- --exact cleaner::tests::korean_pack_assembly_is_byte_identical_to_phase1 cleaner::tests::full_assembly_is_the_design_template_with_layers_filled_in
       - run: cargo test $CRATES
       # 동기화 서버 이미지가 빌드되는지 본다(D-71 「서버」). 올리지는 않는다.
       - run: docker build -f apps/sync-server/Dockerfile -t talkloft-sync-server .

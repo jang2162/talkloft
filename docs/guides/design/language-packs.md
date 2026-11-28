@@ -1,6 +1,6 @@
 # 받아쓰기 언어 팩 (D-76)
 
-- 상태: 확정 (2026-11-26). 작업 A 구현(팩 형식 `format: 1`·스키마·로더·검증·한도, 한국어 팩 `packs/ko`, core 의 언어 자리·방식 이름, [판단 기록](../../superpowers/reports/2026-11-26-language-packs-a.md)). 작업 B 구현(설정 `language`·프로필 `language`·`stt.language` 생략 = 팩 따름, 합친 사전, 설정 DB 3판, 트레이스의 팩 판, CLI `talkloft packs`·`prompt show --pack`, [판단 기록](../../superpowers/reports/2026-11-26-language-packs-b.md)). 작업 C 구현(가져온 팩의 설정 DB 쓰기·변경 기록·미리보기, `talkloft packs import·remove`, 설정 창의 받아쓰기 언어 묶음과 사전 화면 「팩에서」 묶음, 판 알림, [판단 기록](../../superpowers/reports/2026-11-28-language-packs-c.md)). 작업 F 구현(동기화 연결: 사전 몫의 `language` 행과 프로필 `language` 의 두 기기 왕복 시험, 없는 가져온 팩의 보류 사유 `missing_language_packs` 와 「동기화」 화면 문구, [판단 기록](../../superpowers/reports/2026-11-28-language-packs-f.md)). 작업 D 구현(영어 팩 `packs/en`(`experimental`)과 내장, `talkloft eval --pack`·`--mixed`, 해당 없는 지표의 「해당 없음」, 영어 WER, 영어 평가 세트·`say` 합성 오디오 스크립트, 첫 평가 보고, [판단 기록](../../superpowers/reports/2026-11-28-language-packs-d.md)). 기여 안내·CI(작업 E)는 아직이다.
+- 상태: 확정 (2026-11-26). 작업 A 구현(팩 형식 `format: 1`·스키마·로더·검증·한도, 한국어 팩 `packs/ko`, core 의 언어 자리·방식 이름, [판단 기록](../../superpowers/reports/2026-11-26-language-packs-a.md)). 작업 B 구현(설정 `language`·프로필 `language`·`stt.language` 생략 = 팩 따름, 합친 사전, 설정 DB 3판, 트레이스의 팩 판, CLI `talkloft packs`·`prompt show --pack`, [판단 기록](../../superpowers/reports/2026-11-26-language-packs-b.md)). 작업 C 구현(가져온 팩의 설정 DB 쓰기·변경 기록·미리보기, `talkloft packs import·remove`, 설정 창의 받아쓰기 언어 묶음과 사전 화면 「팩에서」 묶음, 판 알림, [판단 기록](../../superpowers/reports/2026-11-28-language-packs-c.md)). 작업 F 구현(동기화 연결: 사전 몫의 `language` 행과 프로필 `language` 의 두 기기 왕복 시험, 없는 가져온 팩의 보류 사유 `missing_language_packs` 와 「동기화」 화면 문구, [판단 기록](../../superpowers/reports/2026-11-28-language-packs-f.md)). 작업 D 구현(영어 팩 `packs/en`(`experimental`)과 내장, `talkloft eval --pack`·`--mixed`, 해당 없는 지표의 「해당 없음」, 영어 WER, 영어 평가 세트·`say` 합성 오디오 스크립트, 첫 평가 보고, [판단 기록](../../superpowers/reports/2026-11-28-language-packs-d.md)). 작업 E 구현(기여 안내 `packs/README.md` 「Contributing a language pack」, CI `packs` 단계: 디스크의 모든 팩 읽기·MIT·내장 여부, 치환 시험, 조립 프롬프트 스냅숏 `packs/<id>/prompt-snapshot.txt`, 한국어 바이트 동일, `revision` 검사 `scripts/check-pack-revisions.sh`, [판단 기록](../../superpowers/reports/2026-11-28-language-packs-e.md)). `CONTRIBUTING.md` 「언어 팩」 절은 README 재작성 작업이 파일을 만들 때 `packs/README.md` 의 기여 절을 옮긴다.
 - 관련 결정: [D-76](../../adr/d-76-language-packs.md)(이 문서의 결정), [D-12 정리 프롬프트](../../adr/d-12-cleanup-prompt.md), [D-17 플레이그라운드](../../adr/d-17-playground.md), [D-27 설정 저장](../../adr/d-27-settings-store.md), [정리 프롬프트](cleanup-prompt.md), [설정](config.md), [플레이그라운드](playground.md) 「프롬프트 구조: 사용자별 층」
 
 언어 팩은 「이 언어로 말한 것을 어떻게 받아쓰고 정리하는가」의 묶음이다. 화면 언어(D-70 `ui.language`)와 서로 값을 읽지 않고, 플레이그라운드의 프롬프트 팩(한 사람의 사용자 층)과도 다르다. 언어 팩은 앱 내장 기본 층 쪽의 읽기 전용 층이다. 무엇을 왜 담는지, 고르기·합치기·동기화·평가·기여는 D-76 이 정하고, 이 문서는 그 아래의 모양(파일 꼴, 검증, 언어 층을 겹치는 순서, 코드의 자리)을 정한다.
@@ -69,7 +69,7 @@ tests:
 ## 판
 
 - `format` 은 파일 꼴의 판이다. 지금은 `1` 이고, 앱이 아는 것(`PACK_FORMAT`)보다 새 `format` 은 읽지 않는다 — 모르는 키는 프롬프트에 들어갈 내용일 수 있어 반쯤 읽은 팩으로 받아쓰지 않는다. 설정 YAML 의 「새 판이면 아는 키만 읽는다」와 다르다. `format` 이 없거나 `1` 보다 작은 값도 오류다.
-- `revision` 은 내용의 판이다. 1부터 세고 내용이 바뀌는 병합마다 1 올리며 `changelog` 에 한 줄을 더한다. `changelog` 의 각 줄은 1 이상 `revision` 이하이고, 지금 `revision` 의 줄이 있어야 한다. 「`main` 대비 내용이 바뀌었는데 `revision` 이 그대로」를 보는 일은 CI(작업 E)다.
+- `revision` 은 내용의 판이다. 1부터 세고 내용이 바뀌는 병합마다 1 올리며 `changelog` 에 한 줄을 더한다. `changelog` 의 각 줄은 1 이상 `revision` 이하이고, 지금 `revision` 의 줄이 있어야 한다. 「`main` 대비 내용이 바뀌었는데 `revision` 이 그대로」를 보는 일은 CI(작업 E)다 — 아래 「기여 검증 (CI)」.
 
 ## 검증
 
@@ -256,6 +256,19 @@ flowchart TB
 | `talkloft prompt show --pack <팩> [--mixed <코드,…>] [--profile id] [--layers]` | 그 팩을 이 조립에만 주 언어 팩으로 쓴 정리 프롬프트. 사용자 층과 사용자 사전은 설정 DB 의 것이 그대로 얹힌다. `--mixed` 를 생략하면 설정(그 프로필)의 혼용 언어 중 그 팩에 있는 것, `--mixed ""` 는 혼용 없음 | 설정 DB 가 없음, 팩을 읽을 수 없음 |
 
 `--pack` 으로 쓴 팩의 출처는 `file` 이다(`PackSource::File`, `--layers` 의 언어 층 줄에 「파일, 가져오지 않음」). `prompt show --pack <id>` 의 `id` 는 내장 팩만 찾는다 — 가져온 팩은 설정 DB 에서 주 언어로 고르면 `--pack` 없이 보인다.
+
+## 기여 검증 (CI)
+
+D-76 「기여 안내와 기여 검증」의 `packs` 단계는 `.github/workflows/ci.yml` 의 Linux 잡(`rust-linux`)에 있다. config·core 를 그 잡이 어차피 빌드하므로 따로 잡을 두지 않았다. 기여자 안내는 [`packs/README.md`](../../../packs/README.md)(영어) 다.
+
+| 단계 | 명령 | 보는 것 |
+| --- | --- | --- |
+| revision | `scripts/check-pack-revisions.sh <기준 커밋>` | 기준 커밋 대비 바이트가 다른 `packs/*/pack.yaml` 은 `revision` 이 기준 + 1, 새 팩은 1. 기준은 PR 이면 기준 브랜치 커밋, `main` push 면 push 전 커밋이고, 출시 워크플로가 부를 때(태그 push)는 건너뛴다 |
+| 읽기·라이선스·스키마 | `cargo test -p talkloft-config --test packs`, `cargo test -p talkloft-core --test language_packs` | 디렉터리를 훑어 모든 `packs/*/pack.yaml` 을 `parse_pack` 으로 읽기, `id` = 디렉터리 이름, `license: MIT`, 디스크의 팩 = 내장 팩(`BUNDLED_SOURCES`), `pack.schema.json` 이 최신 |
+| 치환 시험·스냅숏·바이트 동일 | 같은 `language_packs` 시험, core `cleaner::tests` 의 바이트 동일 시험 둘 | `run_pack_tests`, 팩 × 혼용 조합(이름 순 부분집합, `MAX_MIXED` 까지) × 내장 스타일의 조립 system 이 `packs/<id>/prompt-snapshot.txt` 와 같음(사용자 층 빔, 사전은 팩 사전), `ko` + `[en]` 의 1단계 바이트 동일 |
+
+- 스냅숏은 `TALKLOFT_WRITE_PACK_SNAPSHOTS=1 cargo test -p talkloft-core --test language_packs` 로 다시 쓴다. 바뀐 프롬프트가 PR 의 차이로 보이게 하려는 것이라 파일 하나에 조합·스타일마다 버전 ID 와 전문을 둔다.
+- `revision` 검사는 주석만 바뀌어도 판을 올리게 한다. YAML 의 주석과 블록 문자열 안의 `#` 줄을 셸에서 가르지 못하고, 판을 덜 올리는 것(같은 판에 다른 내용)이 더 올리는 것보다 나쁘기 때문이다.
 
 ## 가져온 팩
 

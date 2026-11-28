@@ -72,7 +72,7 @@ impl Config {
             models: ModelsConfig::default(),
             llm: LlmConfig::default(),
             history: HistoryConfig::default(),
-            context: GlobalContextConfig::default(),
+            context: GlobalContextConfig::for_platform(platform),
             stats: StatsConfig::default(),
             pipeline: PipelineConfig::default(),
         }
@@ -804,15 +804,37 @@ pub struct GlobalContextConfig {
 
 impl Default for GlobalContextConfig {
     fn default() -> Self {
-        Self {
-            exclude_apps: AppSet {
+        Self::for_platform(Platform::current())
+    }
+}
+
+impl GlobalContextConfig {
+    /// 비밀번호 관리자. 데스크톱은 데스크톱 두 목록, Android 는 패키지 목록만 갖는다(D-75 「제외 앱」) — 기기 설정이라
+    /// 동기화되지 않으므로 다른 OS 의 목록을 들고 있을 까닭이 없다.
+    pub fn for_platform(platform: Platform) -> Self {
+        let exclude_apps = if platform == Platform::Android {
+            AppSet {
+                android_package: [
+                    "com.x8bit.bitwarden",
+                    "com.onepassword.android",
+                    "com.kunzisoft.keepass.free",
+                    "com.kunzisoft.keepass.libre",
+                ]
+                .map(String::from)
+                .to_vec(),
+                ..AppSet::default()
+            }
+        } else {
+            AppSet {
                 macos_bundle: vec![
                     "com.1password.1password".into(),
                     "com.apple.keychainaccess".into(),
                 ],
                 windows_exe: vec!["1Password.exe".into(), "KeePassXC.exe".into()],
-            },
-        }
+                android_package: Vec::new(),
+            }
+        };
+        Self { exclude_apps }
     }
 }
 

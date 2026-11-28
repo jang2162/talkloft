@@ -18,7 +18,6 @@
 #
 # 아직 스키마에 없어 적지 않은 것(그 키를 더하는 작업이 이 파일에 함께 더한다):
 #   - pipeline.mode: steps (D-74 「Android 기본 설정」)
-#   - context.exclude_apps.android_package: 비밀번호 관리자 목록 (D-75 「제외 앱」, D-75 작업 B 가 목록을 확인)
 
 version: 1
 
@@ -78,6 +77,11 @@ llm:                       # 데스크톱 기본과 같다. 기본 프로필(pro
       base_url: https://api.openai.com/v1
       model: <빠른 소형 등급 모델>
       api_key: keychain:openai
+
+context:
+  exclude_apps:            # 선택 텍스트를 읽지 않을 앱(D-75 「제외 앱」). 기기 설정이라 동기화되지 않는다. 받아쓰기는 막지 않는다
+    # 비밀번호 관리자: Bitwarden, 1Password, KeePassDX(free·libre). 패키지 이름은 대소문자를 가린다
+    android_package: [com.x8bit.bitwarden, com.onepassword.android, com.kunzisoft.keepass.free, com.kunzisoft.keepass.libre]
 
 history:
   enabled: true

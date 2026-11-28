@@ -41,9 +41,11 @@ struct Rule {
     index: usize,
     id: String,
     enabled: bool,
-    /// 이 OS 의 앱 조건(`macos_bundle` 또는 `windows_exe`).
+    /// Android 패키지 이름은 대소문자를 가린다(D-75). 번들 ID·실행 파일 이름은 가리지 않는다.
+    case_sensitive: bool,
+    /// 이 OS 의 앱 조건(`macos_bundle`·`windows_exe`·`android_package` 가운데 하나).
     apps: Vec<String>,
-    /// 이 OS 에서 자동 선택될 수 없다: 다른 OS 쪽 목록에만 앱 조건이 있거나, Android 에서 조건이 하나라도 있다(아래).
+    /// 이 OS 에서 자동 선택될 수 없다: 다른 OS 쪽 목록에만 앱 조건이 있거나, Android 에서 창 제목 조건이 있다(아래).
     unmatchable: bool,
     titles: Vec<Regex>,
 }
@@ -74,29 +76,32 @@ impl ProfileMatcher {
             .filter(|(_, p)| seen.insert(p.id.as_str()))
             .map(|(index, p)| {
                 let m = &p.app_match;
+                // 지금 OS 의 앱 목록이 비어 있고 다른 OS 의 목록만 있으면 자동 선택하지 않는다(config.md 「profiles.yaml」).
+                let others_only = |own: &[String], others: [&[String]; 2]| {
+                    own.is_empty() && others.iter().any(|o| !o.is_empty())
+                };
                 let (apps, unmatchable) = match platform {
                     Platform::MacOs => (
                         m.macos_bundle.clone(),
-                        m.macos_bundle.is_empty() && !m.windows_exe.is_empty(),
+                        others_only(&m.macos_bundle, [&m.windows_exe, &m.android_package]),
                     ),
                     Platform::Windows => (
                         m.windows_exe.clone(),
-                        m.windows_exe.is_empty() && !m.macos_bundle.is_empty(),
+                        others_only(&m.windows_exe, [&m.macos_bundle, &m.android_package]),
                     ),
-                    // Android 의 앱 조건 `match.android_package` 는 D-75 작업 B 가 더한다. 그 전에는 데스크톱 앱 조건만
-                    // 있고, 창 제목은 Android 에서 늘 맞지 않는다(config.md 「profiles.yaml」) — 그래서 조건이 있는
-                    // 프로필은 모두 자동 선택되지 않는다. 전용 단축키도 없으니 Android 는 `default` 만 쓴다.
+                    // Android 는 `android_package` 만 본다. 창 제목이 없으므로 `window_title` 이 있는 프로필은 늘 맞지
+                    // 않는다(D-75 「프로필」) — 다른 뜻으로 바꾸지 않고 「맞지 않음」으로 읽는다.
                     Platform::Android => (
-                        Vec::new(),
-                        !(m.macos_bundle.is_empty()
-                            && m.windows_exe.is_empty()
-                            && m.window_title.is_empty()),
+                        m.android_package.clone(),
+                        !m.window_title.is_empty()
+                            || others_only(&m.android_package, [&m.macos_bundle, &m.windows_exe]),
                     ),
                 };
                 Rule {
                     index,
                     id: p.id.clone(),
                     enabled: p.enabled,
+                    case_sensitive: platform == Platform::Android,
                     apps,
                     unmatchable,
                     // 틀린 정규식은 설정 검증이 이미 오류로 막는다. 여기까지 왔으면 건너뛴다.
@@ -118,8 +123,8 @@ impl ProfileMatcher {
         Self { rules, default }
     }
 
-    /// `forced` 는 프로필 전용 단축키로 고른 프로필 ID, `app_id` 는 macOS 번들 ID 또는 Windows 실행 파일
-    /// 이름이다. 전용 단축키도 앱 매칭도 아니고 `default` 가 없거나 꺼진 프로필을 가리키면 `None` — 그때는
+    /// `forced` 는 프로필 전용 단축키(Android 는 키보드의 프로필 칩)로 고른 프로필 ID, `app_id` 는 macOS 번들 ID,
+    /// Windows 실행 파일 이름, Android 패키지 이름이다. 전용 단축키도 앱 매칭도 아니고 `default` 가 없거나 꺼진 프로필을 가리키면 `None` — 그때는
     /// `config.yaml` 의 기본값으로 녹음한다(결정 7). 목록의 다른 프로필로 대신하지 않는다: 그러면 첫 프로필의
     /// 출력 설정(`press_enter` 등)이 아무 앱에서나 쓰이고, 목록 순서만 바꿔도 동작이 조용히 바뀐다.
     ///
@@ -160,9 +165,17 @@ impl Rule {
         if self.unmatchable || (self.apps.is_empty() && self.titles.is_empty()) {
             return false;
         }
-        // 번들 ID 와 Windows 실행 파일 이름은 대소문자를 가리지 않는다(`OUTLOOK.EXE` 예시).
+        // 번들 ID 와 Windows 실행 파일 이름은 대소문자를 가리지 않는다(`OUTLOOK.EXE` 예시). Android 패키지 이름은
+        // 가린다(`com.Slack`).
+        let same = |a: &String, app: &str| {
+            if self.case_sensitive {
+                a == app
+            } else {
+                a.eq_ignore_ascii_case(app)
+            }
+        };
         let app_ok = self.apps.is_empty()
-            || app_id.is_some_and(|app| self.apps.iter().any(|a| a.eq_ignore_ascii_case(app)));
+            || app_id.is_some_and(|app| self.apps.iter().any(|a| same(a, app)));
         let title_ok = self.titles.is_empty()
             || window_title.is_some_and(|title| self.titles.iter().any(|re| re.is_match(title)));
         app_ok && title_ok

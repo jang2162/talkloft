@@ -32,8 +32,9 @@ pub use error::TalkloftError;
 pub use logging::install_log_sink;
 pub use sensitive::SensitiveText;
 pub use session::{
-    DictationOutcome, DictationSession, DictationStart, DictationStatus, InsertResult,
-    SessionListener, SessionListenerError, SessionState,
+    DictationOutcome, DictationSession, DictationStart, DictationStatus, InsertMode, InsertResult,
+    ProfileChoiceSource, ProfileChoiceView, SessionListener, SessionListenerError, SessionState,
+    needs_leading_space,
 };
 pub use views::{
     ApiKeyDeleted, ApiKeyView, DeviceSettingsView, DictionaryView, KeySource, KeyState,

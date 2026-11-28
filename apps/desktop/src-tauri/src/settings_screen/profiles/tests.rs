@@ -135,6 +135,12 @@ fn view_shows_the_default_profiles_as_stored() {
     );
     assert!(ai.skip_llm_max_words_stored, "기본 YAML 은 4 를 적어 둔다");
     assert_eq!(ai.windows_exe, ["WindowsTerminal.exe"]);
+    assert!(ai.android_package.is_empty());
+    // 기본 프로필은 Android 패키지를 함께 가진다(D-75). 화면은 보이기만 한다.
+    assert_eq!(
+        get("messenger", &view).android_package,
+        ["com.Slack", "com.kakao.talk", "com.discord"]
+    );
 
     let messenger = get("messenger", &view);
     assert!(messenger.is_default && messenger.enabled);

@@ -1794,6 +1794,8 @@ export type ProfileView = {
 	macos_bundle: string[],
 	/**  화면에서는 보이기만 한다(D-40). */
 	windows_exe: string[],
+	/**  Android 패키지 이름(D-75). `windows_exe` 처럼 보이기만 한다. */
+	android_package: string[],
 	window_title: string[],
 	stt: ProfileSttView,
 	language: ProfileLanguageView,

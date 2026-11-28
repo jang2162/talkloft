@@ -1117,3 +1117,114 @@ async fn silero_feeding_gives_the_same_chunk_boundaries_on_speech() {
     eprintln!("silero chunks: {fed:?}");
     assert_eq!(fed, direct);
 }
+
+// --- 프로필과 입력 (D-75 작업 B) -------------------------------------------------
+
+fn write_profile(opened: &Opened, id: &str, path: &str, value: Value) {
+    opened
+        .core
+        .host()
+        .write_settings(Edit::Screen(Change::SetProfileKey {
+            id: id.into(),
+            path: KeyPath::parse(path),
+            value,
+        }))
+        .unwrap();
+}
+
+/// 키보드 칩이 녹음 전에 보이는 프로필은 받아쓰기가 고르는 것과 같은 규칙이다: 칩 → `match.android_package`(대소문자를
+/// 가림) → `default`. 기본 프로필에 Android 패키지가 들어 있다(D-75 「기본 프로필」).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_chip_shows_the_profile_the_package_picks() {
+    let opened = open().await;
+    let choose = |package: Option<&str>, chip: Option<&str>| {
+        opened
+            .core
+            .choose_profile(package.map(str::to_owned), chip.map(str::to_owned))
+            .map(|c| (c.profile_id, c.source))
+    };
+    let pick = |id: &str, source| Some((id.to_owned(), source));
+    assert_eq!(
+        choose(Some("com.kakao.talk"), None),
+        pick("messenger", ProfileChoiceSource::AppMatch)
+    );
+    assert_eq!(
+        choose(Some("com.google.android.gm"), None),
+        pick("document", ProfileChoiceSource::AppMatch)
+    );
+    assert_eq!(
+        choose(Some("com.KAKAO.talk"), None),
+        pick("messenger", ProfileChoiceSource::Default)
+    );
+    assert_eq!(
+        choose(Some("com.kakao.talk"), Some("document")),
+        pick("document", ProfileChoiceSource::Chip)
+    );
+    // 없는 칩은 앱 매칭으로 넘어간다.
+    assert_eq!(
+        choose(Some("com.google.android.gm"), Some("gone")),
+        pick("document", ProfileChoiceSource::AppMatch)
+    );
+}
+
+/// 받아쓰기도 패키지로 프로필을 고르고, 결과에 그 프로필의 `output.mode`·`press_enter` 를 싣는다(D-75 「입력」).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_outcome_carries_the_matched_profile_and_its_output_settings() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "회의 끝나고 다시 연락할게").await;
+    mount_llm(&server, "회의 끝나고 다시 연락할게.", Duration::ZERO).await;
+    let opened = ready(&server).await;
+    write_profile(&opened, "document", "output.press_enter", json!(true));
+    write_profile(&opened, "document", "output.mode", json!("preview"));
+
+    let mut req = request(None);
+    req.app_package = Some("com.google.android.gm".into());
+    let (session, _) = start(&opened, req).await;
+    feed_all(&session, &one_phrase(), 16_000);
+    let outcome = session.finish().await.unwrap();
+    assert_eq!(outcome.profile_id.as_deref(), Some("document"));
+    assert_eq!(outcome.insert_mode, InsertMode::Preview);
+    assert!(outcome.press_enter);
+
+    let mut req = request(None);
+    req.app_package = Some("com.kakao.talk".into());
+    let (session, _) = start(&opened, req).await;
+    feed_all(&session, &one_phrase(), 16_000);
+    let outcome = session.finish().await.unwrap();
+    assert_eq!(outcome.profile_id.as_deref(), Some("messenger"));
+    assert_eq!(outcome.insert_mode, InsertMode::Auto);
+    assert!(!outcome.press_enter);
+}
+
+/// 제외 앱(Android 기본값의 비밀번호 관리자)에서는 넘긴 선택 텍스트를 쓰지 않는다. 받아쓰기는 막지 않는다(D-75 「제외 앱」).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_excluded_package_ignores_the_selection() {
+    let server = MockServer::start().await;
+    mount_stt(&server, "메모에 적어 둔 것을 정리해 줘").await;
+    mount_llm(&server, "메모에 적어 둔 것을 정리해 줘.", Duration::ZERO).await;
+    let opened = ready(&server).await;
+    for (package, mode) in [
+        ("com.x8bit.bitwarden", UtteranceMode::Dictate),
+        ("com.example.notes", UtteranceMode::DictateWithContext),
+    ] {
+        let mut req = request(None);
+        req.app_package = Some(package.into());
+        req.selection = Some(SensitiveText::new("금고-선택".into()));
+        let (session, _) = start(&opened, req).await;
+        feed_all(&session, &one_phrase(), 16_000);
+        let outcome = session.finish().await.unwrap();
+        assert_eq!(outcome.status, DictationStatus::Insert, "{package}");
+        let fields = row(&opened, &outcome.utterance_id).unwrap().fields;
+        assert_eq!(fields.mode, Some(mode), "{package}");
+    }
+}
+
+/// 띄어쓰기 판정의 ffi 겉면은 host 규칙 그대로다(표는 host `a_space_goes_between_a_word_and_a_word`).
+#[test]
+fn the_leading_space_surface_follows_the_host_rule() {
+    let text = |t: &str| SensitiveText::new(t.into());
+    assert!(needs_leading_space(Some("안녕".into()), text("하세요")));
+    assert!(!needs_leading_space(Some("안녕 ".into()), text("하세요")));
+    assert!(!needs_leading_space(Some("안녕".into()), text(", 하세요")));
+    assert!(!needs_leading_space(None, text("하세요")));
+}

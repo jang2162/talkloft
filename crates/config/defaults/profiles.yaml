@@ -44,6 +44,7 @@ profiles:
       # 번들 ID와 실행 파일 이름은 설치된 앱에서 확인해 맞춘다
       macos_bundle: [com.tinyspeck.slackmacgap, com.kakao.KakaoTalkMac, com.hnc.Discord]
       windows_exe: [slack.exe, KakaoTalk.exe, Discord.exe]
+      android_package: [com.Slack, com.kakao.talk, com.discord]   # Android 패키지 이름은 대소문자를 가린다(D-75)
     llm: { style: casual }
 
   - id: document
@@ -51,4 +52,5 @@ profiles:
     match:
       macos_bundle: [com.apple.mail]
       windows_exe: [OUTLOOK.EXE]
+      android_package: [com.google.android.gm]                    # Gmail
     llm: { style: polished }

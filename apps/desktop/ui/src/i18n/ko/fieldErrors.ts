@@ -41,4 +41,8 @@ export const fieldErrors = {
   title_pattern_empty: "정규식이 비었다",
   title_pattern_exists: "이미 있는 정규식이다",
   paste_keys_empty: "붙여넣기 키가 비었다",
+  pack_not_here: (id: string) => `언어 팩 \`${id}\` 이 이 기기에 없다`,
+  mixed_not_in_pack: (value: string) => `주 언어 팩에 섞어 쓰는 언어 \`${value}\` 칸이 없다`,
+  too_many_mixed: "섞어 쓰는 언어는 2개까지다",
+  pack_item_gone: "팩에 그 항목이 없다(팩이 바뀌었을 수 있다)",
 } satisfies Kinds;

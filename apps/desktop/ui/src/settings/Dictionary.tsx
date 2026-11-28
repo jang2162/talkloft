@@ -11,6 +11,7 @@ import {
   sameRule,
 } from "./dictionaryLogic";
 import { t } from "../i18n/index.ts";
+import { PackDictionary } from "./PackDictionary";
 import { type RowNote, serialQueue } from "./prefsLogic";
 import { Empty, ErrorState, Header, Loading } from "./shared";
 import { listenForStatsRefresh } from "./statsLogic";
@@ -27,7 +28,7 @@ type Save = (field: string, edit: ScreenEdit) => Promise<SaveResult>;
 const d = () => t().dictionary;
 
 export function Dictionary() {
-  const { load, read, save } = useScreen();
+  const { load, read, save, setView } = useScreen();
   const results = useRowResults();
   const [hits, refreshHits] = useRuleHits();
   if (load.state === "loading") return <Loading label={d().loading} />;
@@ -49,6 +50,15 @@ export function Dictionary() {
       <Header title={d().title}>{d().intro}</Header>
       <Terms terms={view.vocabulary} store={store} results={results} />
       <Rules rules={view.replacements} hits={hitsOf(hits)} store={storeRule} results={results} />
+      {view.pack_dictionary && (
+        <PackDictionary
+          group={view.pack_dictionary}
+          packs={view.dictation.packs}
+          store={storeRule}
+          results={results}
+          onView={(r) => r.status === "ok" && setView(r.data)}
+        />
+      )}
       <p className="hint dictionary-foot">{d().foot}</p>
     </section>
   );

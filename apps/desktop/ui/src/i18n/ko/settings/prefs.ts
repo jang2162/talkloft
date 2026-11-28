@@ -20,9 +20,9 @@ export const prefs = {
     levelHint: "말해 보면 막대가 움직여요",
     levelMeter: "마이크 음량",
     language: "언어",
-    /** `stt.language`. 홈의 「화면 언어」와 헷갈리지 않게 「받아쓰기 언어」라 부른다(D-70). */
+    /** 주 언어 팩(D-76). 홈의 「화면 언어」와 헷갈리지 않게 「받아쓰기 언어」라 부른다(D-70). */
     dictationLanguage: "받아쓰기 언어",
-    dictationLanguageHint: "한국어로 두면 섞인 영어 용어도 받아요",
+    dictationLanguageHint: "말하는 언어예요. 화면 언어와 따로 정해요",
     footer:
       "앱별 단축키와 녹음 방식은 「프로필」에서 고쳐요. 그 밖의 단축키 설정은 「가져오기·내보내기」에서 내보내 고친 뒤 가져와요.",
   },
@@ -43,6 +43,37 @@ export const prefs = {
     double_tap: "빠르게 두 번 눌러 시작하고, 다시 두 번 눌러 끝",
   },
   modeSplit: { hybrid: "둘 다", push_to_talk: "누르고 있기", toggle: "켜고 끄기", double_tap: "두 번 탭" },
+  /**
+   * 받아쓰기 언어 묶음(`DictationLanguage.tsx`, `languageLogic.ts`, D-76): 주 언어 팩·섞어 쓰는 언어·자동 감지·가져온 팩·첫 열기
+   * 알림. 팩 이름은 팩이 준 `name.ko`·`name.en` 을 화면 언어로 고른다.
+   */
+  dictation: {
+    packLabel: "언어 팩",
+    experimental: "실험",
+    imported: "가져온 팩",
+    importedHint: "파일로 가져온 팩이에요. 팩의 규칙 줄이 정리 프롬프트에 그대로 들어가요.",
+    shadowsBundled: "앱 내장 팩 대신 이 기기에서 써요.",
+    newerBundled: (revision: number) => `앱에 더 새 판(rev ${revision})이 있어요. 가져온 팩을 지우면 그것을 써요.`,
+    removeImported: "가져온 팩 지우기",
+    removedHint: "지운 것은 「가져오기·내보내기」의 기록에서 되돌릴 수 있어요.",
+    option: (name: string, revision: number) => `${name} · rev ${revision}`,
+    mixed: "섞어 쓰는 언어",
+    mixedHint: (max: number) => `${max}개까지 골라요. 그 언어의 용어와 철자 규칙을 함께 써요`,
+    mixedNone: "이 팩에는 섞어 쓰는 언어가 없어요",
+    mixedTooMany: (max: number) => `${max}개까지 고를 수 있어요`,
+    autoDetect: "언어 자동 감지 (STT)",
+    autoDetectHint: "켜면 음성 인식이 말한 언어를 스스로 알아내요. 끄면 받아쓰기 언어로 받아요",
+    sttFixed: (code: string) => `음성 인식 언어가 ${code} 로 고정돼 있어요(가져온 설정). 되돌리면 받아쓰기 언어를 따라요.`,
+    /** 섞어 쓰는 언어 코드의 이름. 팩 이름이 있으면 그것을 쓰고, 표에 없으면 코드를 그대로 보인다(`lookup`). */
+    languageNames: { ko: "한국어", en: "영어", ja: "일본어", zh: "중국어" },
+    /** 첫 열기 알림(D-76 「팩 갱신 때 사용자가 고친 것 지키기」). */
+    noticeLabel: "언어 팩 판이 바뀌었어요",
+    noticeTitle: (name: string, from: number, to: number) => `${name} 팩이 rev ${from} 에서 rev ${to} 로 바뀌었어요`,
+    noticeSource: (from: string, to: string) => `${from} → ${to}`,
+    origins: { bundled: "앱 내장", imported: "가져온 팩" },
+    noticeChanged: (count: number) => `팩 항목 ${count}개의 값이 달라졌어요. 「사전」의 팩 묶음에서 볼 수 있어요.`,
+    noticeDismiss: "확인",
+  },
   /** 받아쓰기 언어(`languages`). */
   languages: { ko: "한국어", en: "영어", auto: "자동 감지" },
   /** 입력 장치(`deviceOptions`, `deviceChoices`). */

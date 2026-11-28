@@ -165,3 +165,63 @@ test("통계·정리 탭 문구를 영어로: 길이·증감·품질 타일·폴
   assert.equal(durationText(3_725_000), "1시간 2분");
   assert.equal(profileLlmText({ id: "messenger", name: "메신저", name_is_default: true, cleanup: false, chain: null }), "메신저: 정리 안 함");
 });
+
+test("받아쓰기 언어 묶음과 「팩에서」 묶음: 두 언어로", async () => {
+  const { DictationLanguage } = await import("./DictationLanguage.tsx");
+  const { PackDictionary } = await import("./PackDictionary.tsx");
+  const ko = {
+    id: "ko",
+    revision: 1,
+    name: { ko: "한국어", en: "Korean", native: "한국어" },
+    experimental: false,
+    origin: "imported" as const,
+    mixed: ["en"],
+    newer_bundled: 2,
+    shadows_bundled: true,
+    license: "MIT",
+  };
+  const dictation = {
+    primary: "ko",
+    mixed: ["en"],
+    origin: "default" as const,
+    packs: [ko],
+    auto_detect: false,
+    stt_fixed: "ko",
+    stt_origin: "stored" as const,
+    max_mixed: 2,
+  };
+  both(
+    createElement(DictationLanguage, { view: { dictation } as never, store: save, results: rowResults }),
+    ["받아쓰기 언어", "섞어 쓰는 언어", "언어 자동 감지 (STT)", "가져온 팩 지우기", "앱에 더 새 판(rev 2)", "영어"],
+    ["Dictation language", "Mixed-in languages", "Detect language automatically (STT)", "Remove imported pack", "newer revision (rev 2)", "English"],
+  );
+  const group = {
+    pack_id: "ko",
+    revision: 1,
+    name: ko.name,
+    origin: "bundled" as const,
+    experimental: false,
+    mixed: ["en"],
+    pack_dictionary: true,
+    items: [
+      {
+        kind: "replacements" as const,
+        key: "리액트",
+        mixed: "en",
+        replacement: { match: "리액트", to: "React", regex: false, particles: true },
+        state: "overridden" as const,
+        user_differs: true,
+        hidden: false,
+        pack_changed: true,
+      },
+      { kind: "vocabulary" as const, key: "talkloft", mixed: null, replacement: null, state: "hidden" as const, user_differs: false, hidden: true, pack_changed: false },
+    ],
+    missing: [{ kind: "replacements" as const, key: "깃헙" }],
+  };
+  both(
+    createElement(PackDictionary, { group, packs: [ko], store: save, results: rowResults, onView: () => undefined }),
+    ["한국어 팩에서", "팩 사전 쓰기", "내 사전이 덮어씀", "팩 값이 바뀜", "그대로 두기", "내 항목 지우기", "켜기", "팩에 없음"],
+    ["From the Korean pack", "Use the pack dictionary", "Overridden by my dictionary", "Pack value changed", "Keep mine", "Remove my entry", "Turn on", "Not in any pack"],
+    ["리액트", "깃헙"],
+  );
+});

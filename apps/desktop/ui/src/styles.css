@@ -4442,3 +4442,31 @@ p.pg-save-item {
   font-size: 12px;
   user-select: all;
 }
+
+/* 받아쓰기 언어 팩(D-76 작업 C): 섞어 쓰는 언어 스위치 줄, 줄 아래 안내, 판 알림, 「팩에서」 항목 목록. */
+.check-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.row-below {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding-top: 6px;
+}
+.pack-notices .row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.pack-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pack-item.dimmed .row-name {
+  opacity: 0.6;
+}

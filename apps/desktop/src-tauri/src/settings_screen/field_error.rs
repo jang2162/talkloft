@@ -250,7 +250,7 @@ mod tests {
     }
 
     /// 코드마다의 셸 문장을 `ui/src/i18n/ko/fieldErrors.shell.json` 에 적어 두고, UI 시험(`settings/screen.test.ts`
-    /// 「칸 거절 코드」)이 그 파일로 한국어 사전 33개를 모두 대조한다. 셸 문장을 바꾸면 이 시험이, 한국어 사전만
+    /// 「칸 거절 코드」)이 그 파일로 한국어 사전 37개를 모두 대조한다. 셸 문장을 바꾸면 이 시험이, 한국어 사전만
     /// 바꾸면 UI 시험이 실패한다. 커밋된 파일은 코드를 달기 전의 문장 그대로다.
     ///
     /// 셸 문장을 일부러 바꿨으면 `TALKLOFT_WRITE_FIELD_ERRORS=1 cargo test -p talkloft-app field_error` 로 파일을 다시

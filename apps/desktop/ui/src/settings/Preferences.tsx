@@ -11,13 +11,12 @@ import {
 import { commandErrorText, modeLabel } from "../format";
 import { t } from "../i18n/index.ts";
 import { CleanupTab } from "./Cleanup";
+import { DictationLanguage } from "./DictationLanguage";
 import { KeycapRow } from "./HotkeyRecorder";
 import { fromResult, type Load } from "./logic";
 import {
   dictationRecording,
   hotkeyAllowsNone,
-  languageFromSplit,
-  languageSplit,
   levelPreviewController,
   micPreviewWanted,
   recordModeSplit,
@@ -97,7 +96,6 @@ function InputTab({ view, store, results }: { view: ScreenView; store: Store<Scr
   const run = (field: string, edit: ScreenEdit) => void store(field, edit);
   const text = t().prefs.input;
   const mode = view.record_mode;
-  const language = languageSplit(view.language.value);
   return (
     <>
       <Group title={text.hotkeys}>
@@ -122,26 +120,7 @@ function InputTab({ view, store, results }: { view: ScreenView; store: Store<Scr
 
       <MicGroup view={view} store={store} results={results} />
 
-      <Group title={text.language}>
-        <Row
-          label={text.dictationLanguage}
-          hint={text.dictationLanguageHint}
-          saved={results.saved("language")}
-          note={results.note("language")}
-          changed={{
-            origin: view.language.origin,
-            onReset: () => run("language", { kind: "reset", field: "language" }),
-            field: text.dictationLanguage,
-          }}
-        >
-          <Split
-            label={text.dictationLanguage}
-            options={language.options}
-            value={language.value}
-            onChange={(value) => run("language", { kind: "set_language", language: languageFromSplit(value) })}
-          />
-        </Row>
-      </Group>
+      <DictationLanguage view={view} store={store} results={results} />
 
       <p className="hint">{text.footer}</p>
     </>

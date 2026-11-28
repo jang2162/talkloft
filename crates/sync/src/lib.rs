@@ -1,7 +1,7 @@
 //! 동기화 클라이언트(D-71). 설계는 docs/guides/design/sync.md 가 원본이다.
 //!
 //! - [`key`]: 계정의 무작위 동기화 키, HKDF 하위 키, 복구 암호문구로 감싸기(Argon2id).
-//! - [`envelope`]: 행 ↔ 봉투(XChaCha20-Poly1305, 행 이름은 HMAC).
+//! - [`envelope`]: 행 ↔ 봉투(XChaCha20-Poly1305, 행 이름은 HMAC). 설정 DB 행과 기록 몫 행(작업 D) 둘 다.
 //! - [`merge`]: 충돌 규칙(순수 함수).
 //! - [`SyncClient`]: 풀 → 합치기 → 푸시. 전송은 [`Transport`] 뒤에 있고, 시험은 [`MemoryServer`] 로 한다.
 //!
@@ -20,12 +20,15 @@ mod transport;
 mod wire;
 
 #[cfg(test)]
+mod history_tests;
+#[cfg(test)]
 mod tests;
 
 pub use client::{
-    AcceptAll, ApplyGate, ChangedRow, FirstSync, FirstSyncCounts, FirstSyncPreview, HoldReason,
-    MAX_REJECTED_PUSHES, PullReport, PushReport, ScopeChange, SyncClient, SyncError, SyncReport,
-    connect, disconnect, pending, set_scope_enabled,
+    AcceptAll, ApplyGate, ChangedRow, FirstSync, FirstSyncCounts, FirstSyncPreview,
+    HISTORY_APPLY_CHUNK, HoldReason, MAX_REJECTED_PUSHES, PullReport, PushReport, ScopeChange,
+    SyncClient, SyncError, SyncReport, connect, disconnect, pending, pending_count,
+    pending_history, set_scope_enabled,
 };
 pub use http::{HttpTransport, parse_invite_link};
 pub use key::{

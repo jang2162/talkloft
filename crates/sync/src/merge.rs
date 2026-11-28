@@ -32,14 +32,30 @@ pub fn merge(
     synced: Option<SyncStamp>,
     remote: &SettingsRow,
 ) -> Merge {
+    merge_stamps(
+        local.map(SettingsRow::stamp),
+        synced,
+        remote.stamp(),
+        || local.is_some_and(|l| same_content(l, remote)),
+    )
+}
+
+/// [`merge`] 의 판만 보는 꼴. 기록 몫(작업 D)처럼 행 모양이 다른 컬렉션도 같은 규칙으로 합친다. `same_content` 는
+/// 이 기기의 행과 받은 행이 사람이 보기에 같은 값인지다(「진 변경」을 셀 때만 부른다).
+pub fn merge_stamps(
+    local: Option<SyncStamp>,
+    synced: Option<SyncStamp>,
+    remote: SyncStamp,
+    same_content: impl FnOnce() -> bool,
+) -> Merge {
     let Some(local) = local else {
         return Merge::TakeRemote {
             overwrote_local: false,
         };
     };
-    match compare(remote.stamp(), local.stamp()) {
+    match compare(remote, local) {
         Ordering::Greater => Merge::TakeRemote {
-            overwrote_local: synced != Some(local.stamp()) && !same_content(local, remote),
+            overwrote_local: synced != Some(local) && !same_content(),
         },
         Ordering::Equal => Merge::Same,
         Ordering::Less => Merge::KeepLocal,

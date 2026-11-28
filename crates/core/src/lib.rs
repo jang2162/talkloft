@@ -27,6 +27,8 @@ mod transcriber;
 
 #[cfg(test)]
 mod fakes;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 pub use audio::{AudioChunk, AudioError, AudioSource, WeakChunk};
 pub use cancel::CancelToken;

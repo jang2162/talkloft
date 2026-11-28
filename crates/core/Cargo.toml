@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# 다른 크레이트의 시험이 쓰는 로그 캡처 도우미(`test_support`)를 연다. dev-dependencies 에서만 켠다.
+test-support = []
+
 [dependencies]
 talkloft-config.workspace = true
 talkloft-store.workspace = true

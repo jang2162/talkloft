@@ -56,7 +56,7 @@ test("기록 상태: 클립보드에만·실패는 눈에 띄고 할 일을 알�
   }
   assert.deepEqual(historyStatus("inserted"), { label: "입력함", tone: "ok", hint: null });
   // 키보드가 넣지 못했다고 알린 발화(D-78)는 실패 색이다. 데스크톱 알림의 `insert_failed`(기록은 `failed`)와 다르다.
-  assert.deepEqual([historyStatus("insert_failed").label, historyStatus("insert_failed").tone], ["넣지 못함", "error"]);
+  assert.deepEqual([historyStatus("insert_failed").label, historyStatus("insert_failed").tone], ["입력하지 못함", "error"]);
   assert.equal(historyStatus("cancelled").hint, null);
   // 무음(결정 6)은 실패가 아니다. 할 일도 없다.
   assert.deepEqual(historyStatus("empty"), { label: "들린 말 없음", tone: "info", hint: null });

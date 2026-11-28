@@ -54,7 +54,7 @@ export const history = {
   chip: {
     clipboardOnly: (keys: string) => `클립보드에만 남았어요 · ${keys} 로 넣으세요`,
     insertUnconfirmed: "붙여넣었는지 확인하지 못했어요",
-    insertFailed: "입력 칸에 넣지 못했어요",
+    insertFailed: "키보드에서 입력하지 못했어요",
     failed: "입력하지 못했어요",
     cancelled: "취소했어요",
     empty: "들린 말이 없었어요",

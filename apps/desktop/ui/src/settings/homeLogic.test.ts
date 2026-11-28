@@ -136,7 +136,7 @@ test("최근 기록 칩: 「주의 필요」 넷만 아이콘 칩, 나머지는 
   assert.deepEqual(recentChip("clipboard_only"), { label: "클립보드에만", tone: "warn", icon: "clip" });
   assert.deepEqual(recentChip("insert_unconfirmed"), { label: "붙여넣기 확인 안 됨", tone: "warn", icon: "alert" });
   assert.deepEqual(recentChip("failed"), { label: "실패", tone: "error", icon: "alert" });
-  assert.deepEqual(recentChip("insert_failed"), { label: "넣지 못함", tone: "error", icon: "alert" });
+  assert.deepEqual(recentChip("insert_failed"), { label: "입력하지 못함", tone: "error", icon: "alert" });
   for (const status of ["inserted", "cancelled", "empty", "later_status"]) {
     assert.equal(recentChip(status), null, status);
   }

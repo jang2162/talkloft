@@ -128,7 +128,7 @@ test("only exceptions get a chip, told by colour, icon and words", () => {
   assert.deepEqual([statusChip("failed", true)?.tone, statusChip("failed", true)?.icon], ["error", "alert"]);
   assert.deepEqual(
     [statusChip("insert_failed", true)?.tone, statusChip("insert_failed", true)?.icon, statusChip("insert_failed", true)?.text],
-    ["error", "alert", "입력 칸에 넣지 못했어요"],
+    ["error", "alert", "키보드에서 입력하지 못했어요"],
   );
   for (const s of ["cancelled", "empty", "something_new"]) {
     const chip = statusChip(s, true);

@@ -196,6 +196,15 @@ abstract class CargoNdkTask @Inject constructor(
 val rustEnabled = providers.gradleProperty("talkloft.rust").map { it.toBoolean() }.getOrElse(false)
 val onnxRuntimeDirProp = providers.gradleProperty("talkloft.onnxruntimeDir")
 
+// ONNX Runtime 판의 단일 원본. 스크립트가 source 하는 파일의 `ORT_VERSION=` 줄을 읽는다.
+val onnxRuntimeVersion: String =
+    repoRoot.resolve("scripts/onnxruntime-android.env").readLines()
+        .map { it.trim() }
+        .firstOrNull { it.startsWith("ORT_VERSION=") }
+        ?.removePrefix("ORT_VERSION=")
+        ?.takeIf { it.isNotEmpty() }
+        ?: throw GradleException("scripts/onnxruntime-android.env has no ORT_VERSION= line.")
+
 androidComponents {
     onVariants { variant ->
         if (!rustEnabled) return@onVariants
@@ -208,14 +217,18 @@ androidComponents {
             abis.set(listOf("arm64-v8a", "x86_64"))
             apiLevel.set(26)
             workDir.set(repoRoot)
-            // 기본은 scripts/fetch-onnxruntime-android.sh 의 기본 자리다. 없으면 그 스크립트를 돌리라고 말하며 실패한다.
+            // 기본은 scripts/fetch-onnxruntime-android.sh 의 기본 자리(판은 scripts/onnxruntime-android.env)다. 어느 ABI 든
+            // .so 가 없으면 그 스크립트를 돌리라고 말하며 실패한다. sha256 은 여기서 다시 보지 않는다 — 기본 자리는 fetch 가
+            // 확인한 AAR 에서 꺼낸 것이고, -Ptalkloft.onnxruntimeDir 는 고정 sha256 과 다른 빌드를 쓰려는 덮어쓰기 자리다.
             val ortDir = onnxRuntimeDirProp.orNull?.let { file(it) }
-                ?: repoRoot.resolve("target/onnxruntime-android/1.24.2")
-            if (!ortDir.resolve("arm64-v8a/libonnxruntime.so").isFile) {
+                ?: repoRoot.resolve("target/onnxruntime-android/$onnxRuntimeVersion")
+            val missing = abis.get().filterNot { ortDir.resolve("$it/libonnxruntime.so").isFile }
+            if (missing.isNotEmpty()) {
                 throw GradleException(
                     "-Ptalkloft.rust=true needs the ONNX Runtime Android libraries in $ortDir " +
-                        "(<abi>/libonnxruntime.so). Run scripts/fetch-onnxruntime-android.sh or pass " +
-                        "-Ptalkloft.onnxruntimeDir=<folder>. See docs/guides/design/ffi.md \"ONNX Runtime\".",
+                        "(missing ${missing.joinToString { "$it/libonnxruntime.so" }}). Run " +
+                        "scripts/fetch-onnxruntime-android.sh or pass -Ptalkloft.onnxruntimeDir=<folder>. " +
+                        "See docs/guides/design/ffi.md \"ONNX Runtime\".",
                 )
             }
             onnxRuntimeDir.set(ortDir)

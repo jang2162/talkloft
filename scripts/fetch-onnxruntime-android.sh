@@ -6,6 +6,7 @@
 # 바이너리(pyke)는 aarch64-linux-android 만 있고 x86_64-linux-android(에뮬레이터)는 없어, 그 대상의 빌드는 ort-sys
 # 빌드 스크립트에서 실패한다. 그래서 두 ABI 모두 ONNX Runtime 공식 배포본의 .so 에 동적으로 링크한다. 판은 ort 가
 # 기대하는 ONNX Runtime 판(ort-sys 2.0.0-rc.12 의 dist.txt `ms@1.24.2`)과 같아야 한다 — ort 를 올리면 이 판도 바꾼다.
+# 판과 sha256 은 scripts/onnxruntime-android.env 한 곳에 있다(build-android-ffi.sh·core-bridge Gradle 도 그것을 읽는다).
 #
 #   scripts/fetch-onnxruntime-android.sh                 기본 위치(target/onnxruntime-android/<판>/)에 받는다
 #   scripts/fetch-onnxruntime-android.sh --dest <폴더>   다른 위치에 받는다
@@ -17,12 +18,13 @@
 # --sha256 는 실패 경로를 시험하려고만 쓴다(일부러 틀린 값을 준다). 평소에는 쓰지 않는다.
 set -euo pipefail
 
-readonly ORT_VERSION="1.24.2"
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=SCRIPTDIR/onnxruntime-android.env
+source "$repo_root/scripts/onnxruntime-android.env"
+readonly ORT_VERSION ORT_SHA256
 readonly ORT_URL="https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/${ORT_VERSION}/onnxruntime-android-${ORT_VERSION}.aar"
-readonly ORT_SHA256="bc461499a735653dff285a6a3477d28b9cfd119a09c7753eaf003426b577f223"
 readonly ABIS=(arm64-v8a x86_64)
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dest="$repo_root/target/onnxruntime-android/$ORT_VERSION"
 expected="$ORT_SHA256"
 

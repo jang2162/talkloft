@@ -13,8 +13,13 @@
 # 모두 공식 배포본의 libonnxruntime.so 에 동적으로 링크한다. ort 의 미리 빌드본은 x86_64-linux-android 가 없다.
 # scripts/fetch-onnxruntime-android.sh 로 받고(ORT_ANDROID_DIR 을 주면 그 폴더의 <abi>/libonnxruntime.so 를 쓴다),
 # ORT_LIB_LOCATION 이 대상 하나에 하나라 ABI 마다 따로 빌드한다. 출력 폴더의 <abi>/ 에 libonnxruntime.so 를 함께 둔다.
+# 판은 scripts/onnxruntime-android.env 가 정한다. ORT_ANDROID_DIR 을 주면 받지도 sha256 을 보지도 않는다 — 직접 빌드한
+# ONNX Runtime 처럼 고정 sha256 과 다른 것을 쓰려는 덮어쓰기 자리이기 때문이다. 상대 경로는 저장소 루트 기준이다
+# (아래에서 루트로 cd 한다). 주지 않으면 매번 fetch 가 AAR 의 sha256 을 확인하고 .so 를 다시 꺼낸다.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=SCRIPTDIR/onnxruntime-android.env
+source scripts/onnxruntime-android.env
 
 out=${1:-target/android-jniLibs}
 # D-72: arm64-v8a 가 기본, x86_64 는 에뮬레이터용. NDK API 수준(링크 하한)은 26.
@@ -34,7 +39,7 @@ if [[ ! -x "$strip_bin" ]]; then
 fi
 
 if [[ -z "${ORT_ANDROID_DIR:-}" ]]; then
-  ORT_ANDROID_DIR=target/onnxruntime-android/1.24.2
+  ORT_ANDROID_DIR="target/onnxruntime-android/$ORT_VERSION"
   scripts/fetch-onnxruntime-android.sh --dest "$ORT_ANDROID_DIR" >/dev/null
 fi
 ort_dir="$(cd "$ORT_ANDROID_DIR" && pwd)"
@@ -67,7 +72,7 @@ for abi in "${abis[@]}"; do
   table+=$'\n'"| $abi | $ort B ($(mib "$ort")) |"
 done
 
-echo "libtalkloft_ffi.so (release, NDK API $api) · libonnxruntime.so 1.24.2"
+echo "libtalkloft_ffi.so (release, NDK API $api) · libonnxruntime.so $ORT_VERSION"
 echo "$table"
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {

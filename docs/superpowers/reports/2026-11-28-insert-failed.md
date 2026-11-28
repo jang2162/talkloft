@@ -60,3 +60,13 @@ flowchart LR
 - D-75 작업 B: 키보드가 내려간 때 `FAILED` 알리기, 「넣기」 뒤 `INSERTED`, Robolectric 시험에 `insert_failed → inserted`.
 - D-71 작업 D: 모르는 `status` 값을 받는 이전 판 기기(D-78 「확인할 것」).
 - 사람이 확인할 것: 없음(데스크톱은 이 값을 만들지 않고, Android 키보드는 아직 없다).
+
+## 리뷰 반영 (판정 「병합」, 사소 3건)
+
+| 지적 | 한 것 |
+| --- | --- |
+| 1 CLI 안정성 줄에 시험이 없다 | `apps/cli/tests/stats.rs` `stability_line_counts_unconfirmed_and_not_inserted`: `inserted` 1·`insert_unconfirmed` 1·`insert_failed` 2 를 넣고 JSON(`summary.dictations` 2, `stability.insert_failed` 2)과 요약 줄 「붙여넣기 미확인 1, 입력하지 못함 2」를 본다. 커밋 뒤 `apps/cli/src/stats.rs` 의 「입력하지 못함 {}」를 빼면 이 시험이 실패했고, `git checkout HEAD --` 로 복구한 뒤 `git status` 가 깨끗했다 |
+| 2 D-78 「대가」가 실제보다 넓다 | 「대가」를 지금 열린 길이 없다는 것과 `user_version` 으로 가를 수 없다는 것으로 좁혔다. 모르는 `status` 행 하나가 목록·통계 전체를 깨뜨리는 일반 문제와 작업 D 가 고를 두 길은 「확인할 것」에 적었다(같은 작업 안에서 아직 병합 전이라 고쳐 썼다) |
+| 3 한국어 문구가 화면마다 다르다 | 이름을 D-75 「입력하지 못한 받아쓰기」에 맞춰 「입력하지 못함」 하나로(통계 타일·기록 상태·홈 칩). 기록 칩은 「키보드에서 입력하지 못했어요」로 데스크톱 `failed` 칩(「입력하지 못했어요」)과 가른다. 안내·툴팁도 「키보드에서 입력하지 못한 받아쓰기」. 영어는 이름 「Not inserted」, 칩 「The keyboard didn't insert it」, 안내·툴팁 「…the keyboard didn't/couldn't insert」 |
+
+로컬 main(`12c6267`, D-74 D 병합) 위로 rebase 한 뒤 다시 잰 것: `cargo fmt --all --check` 통과, clippy `-D warnings` 종료 0, `cargo test --workspace --no-fail-fast` 99 묶음 통과 2243 · 실패 0 · 무시 58, UI `typecheck`·`lint`·`test`(345 · 0 실패)·`build` 종료 0, `scripts/gen-ffi-bindings.sh` 뒤 Kotlin 바인딩 diff 없음·porcelain 깨끗, `export_bindings` 뒤 `bindings.ts` diff 없음.

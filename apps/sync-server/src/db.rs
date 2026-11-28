@@ -554,6 +554,19 @@ impl Db {
                 )
                 .optional()?;
             if current != row.base_seq {
+                // 거절된 다시 봉하기(키 교체): 새 행 이름에 지금 판의 봉투가 이미 있으면 옛 판 봉투는 그 판으로 대체됐다.
+                // 그래도 지운다 — 남겨 두면 교체한 기기가 옛 키를 영영 버리지 못한다(sync.md 「키 교체」).
+                if current.is_some()
+                    && let Some(old) = row
+                        .replaces
+                        .as_deref()
+                        .filter(|old| *old != envelope.row_id)
+                {
+                    tx.execute(
+                        "DELETE FROM envelope WHERE account_id = ?1 AND row_id = ?2 AND key_version < ?3",
+                        params![who.account_id, old, key_version],
+                    )?;
+                }
                 response.rejected.push(Rejected {
                     row_id: envelope.row_id,
                     current_seq: current,

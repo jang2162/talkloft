@@ -320,9 +320,10 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	syncRotateKey: (passphrase: string | null) => typedError<SyncRotateView, CommandError>(__TAURI_INVOKE("sync_rotate_key", { passphrase })),
 	/**
 	 *  「키 되찾기」: 복구 암호문구로 서버의 복구본을 열어 동기화 키를 되찾는다(다른 기기가 키를 바꿨거나, 복구 초대로
-	 *  붙은 뒤 암호문구가 틀렸을 때). 되찾으면 곧 한 번 동기화한다(합치기).
+	 *  붙은 뒤 암호문구가 틀렸을 때). 키가 아예 없던 새 기기면 연결 코드로 붙을 때처럼 ④를 기다린다(타이머를 멈추고 바로
+	 *  돌지 않는다). 옛 키만 있던 기기는 곧 한 번 동기화한다(합치기).
 	 */
-	syncRecoverKey: (passphrase: string) => typedError<SyncView, CommandError>(__TAURI_INVOKE("sync_recover_key", { passphrase })),
+	syncRecoverKey: (passphrase: string) => typedError<SyncUnlockView, CommandError>(__TAURI_INVOKE("sync_recover_key", { passphrase })),
 	/**
 	 *  복구 초대(`<서버 주소>/recover/<코드>`)와 복구 암호문구로 기존 계정에 붙는다(모든 기기를 잃었을 때). 붙은 뒤 암호문구가
 	 *  틀리면 `wrong_passphrase` 이고 이 기기는 키 없이 연결된 채로 남는다 — 화면은 「키 되찾기」 카드로 다시 넣게 한다.
@@ -739,6 +740,8 @@ export type FirstSyncView = {
 	server_rows: number,
 	merge: FirstSyncScopeView[],
 	replace: FirstSyncScopeView[],
+	/**  합치면 이 기기에서 먼저 고른 받아쓰기 언어가 서버의 판 올림 `hide` 를 이긴다(화면이 합치기 아래에 알린다). */
+	language_hide_at_risk: boolean,
 };
 
 /**  보류 사유(sync.md 「보류」). `rejected` 의 `messages` 는 이 기기 검증의 진단 줄(몫·키 경로와 사유, 값은 없음)이다. */
@@ -2375,6 +2378,13 @@ export type SyncScopeView = {
 	scope: SyncScope,
 	enabled: boolean,
 	held: HeldView | null,
+};
+
+/**  「키 되찾기」의 결과. */
+export type SyncUnlockView = {
+	/**  이 기기에 키가 아예 없었다(복구 초대로 붙은 뒤 암호문구가 틀렸던 새 기기). 화면은 몫 고르기와 첫 동기화(④)로 간다. */
+	fresh: boolean,
+	status: SyncView,
 };
 
 export type SyncView = {

@@ -67,6 +67,8 @@ export const sync = {
     merge: "Merge (the later edit wins for the same item)",
     replace: "Replace with the server's values (this device's values stay in the change history)",
     replaceKeepsLanguage: "If the server has no dictation language choice, this device's choice is kept and uploaded (older apps cannot hold it).",
+    languageHideAtRisk:
+      "You picked a dictation language on this device before syncing, so merging keeps this device's choice. Initial dictionary items removed on another device may come back as language pack items — turn them off in the “From the <pack> pack” group on the Dictionary screen after merging, or choose Replace.",
     start: "Start first sync",
     next: "Next",
   },

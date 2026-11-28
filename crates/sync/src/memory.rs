@@ -128,6 +128,19 @@ impl MemoryServer {
             let row_id = row.envelope.row_id.clone();
             let current = state.rows.get(&row_id).map(|(seq, _)| *seq);
             if current != row.base_seq {
+                // 거절된 다시 봉하기: 새 판이 이미 있으면 옛 판 봉투는 대체됐다(서버와 같은 규칙).
+                if current.is_some()
+                    && let Some(old) = row.replaces.as_deref().filter(|old| *old != row_id)
+                {
+                    let key_version = state.key_version;
+                    if state
+                        .rows
+                        .get(old)
+                        .is_some_and(|(_, e)| e.key_version < key_version)
+                    {
+                        state.rows.remove(old);
+                    }
+                }
                 response.rejected.push(Rejected {
                     row_id,
                     current_seq: current,

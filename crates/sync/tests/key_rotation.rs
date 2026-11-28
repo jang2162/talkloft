@@ -254,3 +254,97 @@ fn next_key_bumps_the_version_and_refuses_a_repeating_random_source() {
         "{err:?}"
     );
 }
+
+/// 리뷰 재현(F1): 알린 뒤 다시 봉하기 전에 끊긴 동안 새 연결 코드(새 키)로 붙은 C 가 같은 행을 먼저 올렸다. 다시 봉한
+/// 봉투는 새 행 이름에 C 의 행이 있어 거절되지만, 서버는 그 옛 판 봉투를 지우고 교체가 끝난다(옛 키를 버릴 수 있다).
+/// 둘 가운데 나중 판이 남는다 — C 의 판이 나중이면 C 의 것, A 가 다시 봉한 옛 판이 나중이면 그것.
+#[test]
+fn a_row_already_uploaded_with_the_new_key_supersedes_the_old_envelope_and_the_rotation_finishes() {
+    for old_is_later in [false, true] {
+        let (server, mut a, mut b) = two_devices();
+        let k1 = shared_key();
+        a.edit(|t| t.put_vocabulary_term("React", "V"));
+        a.edit(|t| t.put_vocabulary_term("Rust", "V"));
+        a.sync();
+        b.sync();
+        let k2 = k1.next(&mut Seeded(99)).unwrap();
+        block_on(
+            SyncClient::new(k1.derive(), a.id, Seeded(5), a.clock.clone()).announce_rotation(
+                &mut a.transport,
+                &k2.derive(),
+                None,
+            ),
+        )
+        .unwrap();
+
+        // C 의 처음 값 `React`: 시계로 A 의 옛 판보다 앞서거나 뒤진다.
+        let c_clock = ManualClock::at(if old_is_later { T0 - 1_000 } else { T0 + 1_000 });
+        let mut c = Device::new("C", 3, &k2, &server, c_clock);
+        c.edit(|t| t.put_vocabulary_term("React", "W"));
+        assert!(!c.sync().gave_up);
+
+        adopt(&mut a, &k2, Some(&k1));
+        let report = a.sync();
+        let resealed = report.resealed.expect("A still holds the old key");
+        assert_eq!(resealed.left, 0, "{old_is_later}: {resealed:?}");
+        assert_eq!(
+            resealed.resealed + resealed.superseded,
+            2,
+            "{old_is_later}: {resealed:?}"
+        );
+        assert_eq!(
+            resealed.superseded,
+            usize::from(!old_is_later),
+            "{resealed:?}"
+        );
+        assert!(
+            key_versions(&server).iter().all(|v| *v == 2),
+            "{old_is_later}: {:?}",
+            key_versions(&server)
+        );
+        for _ in 0..2 {
+            a.sync();
+            c.sync();
+        }
+        let react = server_rows(&server, &k2)
+            .into_iter()
+            .find(|r| r.key == "React")
+            .unwrap();
+        let expected = if old_is_later { a.id } else { c.id };
+        assert_eq!(react.updated_by, expected, "{old_is_later}");
+        assert_eq!(sorted(a.synced_rows()), server_rows(&server, &k2));
+        assert_eq!(sorted(c.synced_rows()), server_rows(&server, &k2));
+    }
+}
+
+/// 리뷰 권고(F3): 다시 봉한 봉투마다 새 논스다. 같은 키로 논스가 겹치면 XChaCha20 키스트림이 다시 쓰인다.
+#[test]
+fn resealed_envelopes_never_share_a_nonce() {
+    let (server, mut a, mut b) = two_devices();
+    let k1 = shared_key();
+    for term in ["React", "Rust", "Tauri", "Kotlin"] {
+        a.edit(|t| t.put_vocabulary_term(term, "V"));
+    }
+    a.sync();
+    b.sync();
+    let old_nonces: Vec<String> = server
+        .rows()
+        .values()
+        .map(|(_, e)| e.nonce.clone())
+        .collect();
+    let k2 = k1.next(&mut Seeded(99)).unwrap();
+    rotate(&mut a, &k1, &k2);
+    a.sync();
+    let mut nonces: Vec<String> = server
+        .rows()
+        .values()
+        .map(|(_, e)| e.nonce.clone())
+        .collect();
+    assert_eq!(nonces.len(), 4);
+    let zero = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [0u8; 24]);
+    assert!(!nonces.contains(&zero));
+    assert!(nonces.iter().all(|n| !old_nonces.contains(n)));
+    nonces.sort();
+    nonces.dedup();
+    assert_eq!(nonces.len(), 4, "every resealed envelope has its own nonce");
+}

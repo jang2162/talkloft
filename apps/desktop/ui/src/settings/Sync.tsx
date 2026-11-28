@@ -17,6 +17,7 @@ import {
   connectInputOk,
   connectOrigin,
   firstSyncLine,
+  flowAfterUnlock,
   keyTrouble,
   MIN_PASSPHRASE_CHARS,
   overwrittenText,
@@ -74,7 +75,18 @@ export function Sync() {
         </>
       ) : keyTrouble(view) === "missing" ? (
         <>
-          <UnlockCard trouble="missing" onView={ready} />
+          <UnlockCard
+            trouble="missing"
+            onView={ready}
+            onUnlocked={(fresh) => {
+              // 키가 아예 없던 새 기기(복구 초대 뒤 암호문구를 틀렸다)는 연결 코드로 붙을 때처럼 ②~④를 밟는다.
+              const next = flowAfterUnlock(fresh);
+              if (next) {
+                setOrigin("link");
+                setFlow(next);
+              }
+            }}
+          />
           <Disconnect onDone={ready} />
         </>
       ) : flow ? (
@@ -200,7 +212,15 @@ function RecoverCard({
 }
 
 /** 「동기화 키 되찾기」(D-79): 복구 암호문구로 서버의 복구본을 열어 이 기기의 키를 새로 둔다. */
-function UnlockCard({ trouble, onView }: { trouble: "changed" | "missing"; onView: (view: SyncView) => void }) {
+function UnlockCard({
+  trouble,
+  onView,
+  onUnlocked,
+}: {
+  trouble: "changed" | "missing";
+  onView: (view: SyncView) => void;
+  onUnlocked?: (fresh: boolean) => void;
+}) {
   const text = t().sync.unlock;
   const [passphrase, setPassphrase] = useState("");
   const [busy, setBusy] = useState(false);
@@ -214,7 +234,8 @@ function UnlockCard({ trouble, onView }: { trouble: "changed" | "missing"; onVie
       setPassphrase("");
       if (r.status === "ok") {
         setDone(true);
-        onView(r.data);
+        onView(r.data.status);
+        onUnlocked?.(r.data.fresh);
       } else setError(commandErrorText(r.error));
     });
   };
@@ -323,6 +344,9 @@ function FirstSync({ onDone }: { onDone: (view: SyncView) => void }) {
                   ))}
                   {choice === "replace" && <li>{text.replaceKeepsLanguage}</li>}
                 </ul>
+                {choice === "merge" && data.language_hide_at_risk && (
+                  <p className="callout tone-warn">{text.languageHideAtRisk}</p>
+                )}
               </span>
             </label>
           ))}

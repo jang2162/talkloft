@@ -7,6 +7,7 @@ import {
   connectInputOk,
   connectOrigin,
   firstSyncLine,
+  flowAfterUnlock,
   heldText,
   keyTrouble,
   overwrittenText,
@@ -164,4 +165,9 @@ test("every key rotation and recovery problem has its own text in both languages
     const unknown = syncProblemText("no_such_kind");
     for (const kind of kinds) assert.notEqual(syncProblemText(kind), unknown, `${lang} ${kind}`);
   }
+});
+
+test("a device that had no key walks the connect flow after recovering it; an old-key device just merges", () => {
+  assert.equal(flowAfterUnlock(true), "scopes");
+  assert.equal(flowAfterUnlock(false), null);
 });

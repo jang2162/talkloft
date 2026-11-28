@@ -77,6 +77,47 @@ struct CorrectionBody {
 struct PlainPlace {
     collection: String,
     key: String,
+    updated_at: i64,
+    updated_by: String,
+}
+
+/// 봉투 평문의 판(`(updated_at, updated_by)`). 다시 봉하기가 같은 행의 옛 판·새 판 가운데 나중 것을 고를 때 쓴다 —
+/// `merge::compare` 와 같은 순서다(기기 ID 는 ULID 라 글자 순서가 값 순서다).
+pub type PlainStamp = (i64, String);
+
+/// [`reseal`] 의 결과: 새 키로 잠근 봉투와 그 평문의 판.
+#[derive(Debug)]
+pub struct Resealed {
+    pub envelope: Envelope,
+    pub stamp: PlainStamp,
+}
+
+/// 봉투를 열어 행 자리가 맞는지 보고 평문의 판만 읽는다(나머지 칸은 보지 않는다).
+pub fn peek_stamp(
+    keys: &SubKeys,
+    account_id: &str,
+    envelope: &Envelope,
+) -> Result<PlainStamp, OpenError> {
+    if envelope.key_version != keys.version {
+        return Err(OpenError::KeyVersion {
+            found: envelope.key_version,
+            have: keys.version,
+        });
+    }
+    let plain = decrypt(keys, account_id, envelope)?;
+    let mut place = place_of(keys, envelope, &plain)?;
+    Ok((place.updated_at, std::mem::take(&mut place.updated_by)))
+}
+
+fn place_of(keys: &SubKeys, envelope: &Envelope, plain: &[u8]) -> Result<PlainPlace, OpenError> {
+    let place: PlainPlace =
+        serde_json::from_slice(plain).map_err(|_| OpenError::Malformed("row"))?;
+    if place.collection != envelope.collection
+        || row_id(keys, &place.collection, &place.key) != envelope.row_id
+    {
+        return Err(OpenError::Malformed("row id does not match the content"));
+    }
+    Ok(place)
 }
 
 /// 판만 먼저 읽는다. 더 새 판의 평문은 모양이 다를 수 있어 전체를 읽기 전에 거른다.
@@ -137,7 +178,7 @@ pub fn reseal(
     account_id: &str,
     envelope: &Envelope,
     rng: &mut impl RandomSource,
-) -> Result<Envelope, ResealError> {
+) -> Result<Resealed, ResealError> {
     if envelope.key_version != old.version {
         return Err(ResealError::Open(OpenError::KeyVersion {
             found: envelope.key_version,
@@ -145,15 +186,7 @@ pub fn reseal(
         }));
     }
     let plain = decrypt(old, account_id, envelope).map_err(ResealError::Open)?;
-    let place: PlainPlace = serde_json::from_slice(&plain)
-        .map_err(|_| ResealError::Open(OpenError::Malformed("row")))?;
-    if place.collection != envelope.collection
-        || row_id(old, &place.collection, &place.key) != envelope.row_id
-    {
-        return Err(ResealError::Open(OpenError::Malformed(
-            "row id does not match the content",
-        )));
-    }
+    let mut place = place_of(old, envelope, &plain).map_err(ResealError::Open)?;
     let new_row_id = row_id(new, &place.collection, &place.key);
     let mut nonce = [0u8; 24];
     rng.fill(&mut nonce).map_err(ResealError::Random)?;
@@ -166,12 +199,15 @@ pub fn reseal(
             },
         )
         .expect("XChaCha20-Poly1305 encryption does not fail for in-memory rows");
-    Ok(Envelope {
-        row_id: new_row_id,
-        collection: envelope.collection.clone(),
-        key_version: new.version,
-        nonce: encode(&nonce),
-        ciphertext: encode(&ciphertext),
+    Ok(Resealed {
+        stamp: (place.updated_at, std::mem::take(&mut place.updated_by)),
+        envelope: Envelope {
+            row_id: new_row_id,
+            collection: envelope.collection.clone(),
+            key_version: new.version,
+            nonce: encode(&nonce),
+            ciphertext: encode(&ciphertext),
+        },
     })
 }
 

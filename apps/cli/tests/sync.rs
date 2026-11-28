@@ -95,6 +95,15 @@ fn status_after_connecting_reads_the_settings_db_only() {
     // 기록 몫(D-71 작업 D)은 사람이 켤 때까지 꺼져 있다.
     assert_eq!(value["scopes"][3]["enabled"], false);
     assert_eq!(value["last_error"], Value::Null);
+    // 키 칸은 보안 저장소를 읽지 않으므로 「모름」이다(D-79 리뷰 F4). 글 출력도 그렇게 밝힌다.
+    for field in ["key_version", "needs_key", "rotating"] {
+        assert_eq!(value[field], Value::Null, "{field}: {value}");
+    }
+    let text = home.talkloft(&["status"]);
+    assert!(
+        String::from_utf8_lossy(&text.stdout).contains("보안 저장소를 읽지 않는다"),
+        "{text:?}"
+    );
 }
 
 #[test]

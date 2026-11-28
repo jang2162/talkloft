@@ -881,7 +881,10 @@ async fn rotating_the_key_locks_out_the_old_key_until_the_passphrase_brings_the_
     assert_eq!(server.recovery().map(|w| w.key_version), Some(2));
     let status = a.host.sync().unwrap().status().unwrap();
     assert_eq!(status.key_version, Some(2));
-    assert!(!status.rotating && !status.needs_attention, "{status:?}");
+    assert!(
+        status.rotating == Some(false) && !status.needs_attention,
+        "{status:?}"
+    );
 
     // 옛 키의 B: 모든 몫이 보류되고 바로 할 일이다. B 의 변경은 올라가지 않는다.
     add_term(&b, "Leaked");
@@ -1036,7 +1039,7 @@ async fn an_interrupted_rotation_resumes_with_the_same_key_on_the_next_sync() {
     assert_eq!(server.key_version(), 2);
     assert_eq!(key_of(&a).version(), 1);
     let next = decode_key(&secret(&a, SYNC_NEXT_KEY_SECRET).unwrap()).unwrap();
-    assert!(driver.status().unwrap().rotating);
+    assert_eq!(driver.status().unwrap().rotating, Some(true));
 
     // 다음 동기화가 같은 새 키로 이어 해 끝낸다(복구본도 이어 둔 것으로).
     let outcome = sync(&a, &server).await;
@@ -1044,7 +1047,7 @@ async fn an_interrupted_rotation_resumes_with_the_same_key_on_the_next_sync() {
     assert_eq!(key_of(&a).expose_bytes(), next.expose_bytes());
     assert!(server.rows().values().all(|(_, e)| e.key_version == 2));
     assert_eq!(server.recovery().map(|w| w.key_version), Some(2));
-    assert!(!driver.status().unwrap().rotating);
+    assert_eq!(driver.status().unwrap().rotating, Some(false));
     assert_ne!(next.expose_bytes(), k1.expose_bytes());
 
     // 그동안 다른 기기가 먼저 바꿨다면: B 의 교체는 충돌이고 B 의 새 키는 버린다.
@@ -1210,4 +1213,111 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
     fn make_writer(&'a self) -> Self {
         self.clone()
     }
+}
+
+/// 리뷰 F2: 복구 초대로 붙어 암호문구를 틀린 새 기기(키 없이 연결됨)가 뒤에 맞히면 `fresh` 다 — 화면이 몫 고르기와 첫
+/// 동기화(④)로 간다. 다른 기기가 키를 바꿔 옛 키만 있던 기기는 `fresh` 가 아니다(평소처럼 합친다).
+#[tokio::test]
+async fn recovering_a_key_on_a_device_without_one_starts_the_connect_flow() {
+    let (server, a, b) = two_devices();
+    put_recovery(&server, &key_of(&a));
+    // 복구 초대로 막 붙은 기기: 토큰은 있고 키는 없다.
+    let fresh = device("R");
+    {
+        let mut store = fresh.host.sync().unwrap().sync_store().unwrap();
+        talkloft_sync::connect(
+            &mut store,
+            "memory://",
+            ACCOUNT,
+            fresh.host.device_id(),
+            UnixMillis::now(),
+        )
+        .unwrap();
+    }
+    let driver = fresh.host.sync().unwrap();
+    driver
+        .write_secret(SYNC_TOKEN_SECRET, SecretString::from("device-token"))
+        .unwrap();
+    assert_eq!(
+        driver
+            .recover_key_with(
+                &mut server.transport(),
+                &SecretString::from("wrong passphrase here")
+            )
+            .await
+            .unwrap_err(),
+        SyncProblem::WrongPassphrase
+    );
+    let status = driver.status().unwrap();
+    assert_eq!(status.needs_key, Some(true), "{status:?}");
+    assert!(status.needs_attention);
+    let recovered = driver
+        .recover_key_with(&mut server.transport(), &SecretString::from(PASSPHRASE))
+        .await
+        .unwrap();
+    assert!(recovered.fresh);
+    assert_eq!(driver.status().unwrap().needs_key, Some(false));
+
+    // 옛 키가 있던 기기의 되찾기는 `fresh` 가 아니다.
+    let recovered = b
+        .host
+        .sync()
+        .unwrap()
+        .recover_key_with(&mut server.transport(), &SecretString::from(PASSPHRASE))
+        .await
+        .unwrap();
+    assert!(!recovered.fresh);
+}
+
+/// 리뷰 F4: 상태는 보안 저장소를 읽지 않으므로, 이번 실행에서 아직 키를 보지 않았으면 키 칸은 「모름」(`None`)이다.
+#[tokio::test]
+async fn key_fields_are_unknown_until_this_run_has_seen_the_keys() {
+    let (server, a, _b) = two_devices();
+    let status = a.host.sync().unwrap().status().unwrap();
+    assert_eq!(
+        (status.key_version, status.needs_key, status.rotating),
+        (None, None, None)
+    );
+    sync(&a, &server).await;
+    let status = a.host.sync().unwrap().status().unwrap();
+    assert_eq!(
+        (status.key_version, status.needs_key, status.rotating),
+        (Some(1), Some(false), Some(false))
+    );
+}
+
+/// 리뷰 F5: 교체가 지금 키를 쓴 뒤 진행을 비우기 전에 끊겼다(새 키 자리가 남고 `sync_row` 는 옛 행 이름의 순번). 다음
+/// 동기화가 진행을 다시 비워 처음부터 받고 수렴한다.
+#[tokio::test]
+async fn a_rotation_cut_after_the_key_switch_resets_progress_on_the_next_sync() {
+    let (server, a, b) = two_devices();
+    add_term(&a, "Rust");
+    sync(&a, &server).await;
+    sync(&b, &server).await;
+    let driver = a.host.sync().unwrap();
+    let k1 = key_of(&a);
+    let k2 = k1.next(&mut OsRandom).unwrap();
+    driver
+        .client(&k1)
+        .announce_rotation(&mut server.transport(), &k2.derive(), None)
+        .await
+        .unwrap();
+    driver.write_key(SYNC_PREVIOUS_KEY_SECRET, &k1).unwrap();
+    driver.write_key(SYNC_KEY_SECRET, &k2).unwrap();
+    driver.write_key(SYNC_NEXT_KEY_SECRET, &k2).unwrap();
+    assert!(
+        !driver.sync_store().unwrap().sync_rows().unwrap().is_empty(),
+        "progress still points at the old row names"
+    );
+    let outcome = sync(&a, &server).await;
+    assert!(!outcome.gave_up, "{outcome:?}");
+    assert!(outcome.held.is_empty(), "{outcome:?}");
+    assert_eq!(secret(&a, SYNC_NEXT_KEY_SECRET), None);
+    assert_eq!(
+        secret(&a, SYNC_PREVIOUS_KEY_SECRET),
+        None,
+        "reseal finished"
+    );
+    assert!(server.rows().values().all(|(_, e)| e.key_version == 2));
+    assert!(!driver.has_pending());
 }

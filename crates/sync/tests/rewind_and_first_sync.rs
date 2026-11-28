@@ -272,3 +272,44 @@ fn first_sync_replace_keeps_this_devices_language_when_the_server_has_none() {
         Some(hide)
     );
 }
+
+/// D-76 작업 C 가 넘긴 몫: 동기화를 켜기 전에 이 기기에서 받아쓰기 언어를 골라 그 `language` 행이 서버의 것(다른 기기의
+/// 판 올림 `hide`)보다 나중이면, 합치기가 서버의 `hide` 를 진다 — 미리보기가 그것을 알린다. 서버 쪽에 `hide` 가 없거나 같으면
+/// 알리지 않는다.
+#[test]
+fn first_sync_preview_flags_a_local_language_choice_that_would_drop_the_servers_hide() {
+    for (server_body, local_body, at_risk) in [
+        (
+            r#"{"hide":{"vocabulary":["talkloft"]}}"#,
+            r#"{"mixed":[]}"#,
+            true,
+        ),
+        (
+            r#"{"hide":{"vocabulary":["talkloft"]}}"#,
+            r#"{"hide":{"vocabulary":["talkloft"]},"mixed":[]}"#,
+            false,
+        ),
+        (r#"{"mixed":["en"]}"#, r#"{"mixed":[]}"#, false),
+    ] {
+        let (_server, mut d) = devices(2);
+        d[0].edit(|t| t.put_document("language", server_body));
+        assert!(!d[0].sync().gave_up);
+        d[1].clock.advance(10_000);
+        d[1].edit(|t| t.put_document("language", local_body));
+        let b = &mut d[1];
+        let preview = block_on(b.client.preview_first(&mut b.store, &mut b.transport)).unwrap();
+        assert_eq!(
+            preview.language_hide_at_risk, at_risk,
+            "{server_body} / {local_body}"
+        );
+    }
+    // 서버 쪽이 더 나중이면(합치기가 서버 값을 얹는다) 알리지 않는다.
+    let (_server, mut d) = devices(2);
+    d[1].edit(|t| t.put_document("language", r#"{"mixed":[]}"#));
+    d[0].clock.advance(10_000);
+    d[0].edit(|t| t.put_document("language", r#"{"hide":{"vocabulary":["talkloft"]}}"#));
+    assert!(!d[0].sync().gave_up);
+    let b = &mut d[1];
+    let preview = block_on(b.client.preview_first(&mut b.store, &mut b.transport)).unwrap();
+    assert!(!preview.language_hide_at_risk);
+}

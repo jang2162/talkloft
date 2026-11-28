@@ -356,3 +356,49 @@ fn the_device_list_counts_devices_revoked_since_the_last_key_change() {
     assert_eq!(page.key_version, 2);
     assert!(page.rows.is_empty());
 }
+
+/// 리뷰 재현(F1)의 실제 HTTP 판: 교체 도중 새 키로 붙은 기기가 같은 행을 먼저 올리면, 다시 봉하기는 거절되지만 서버가
+/// 옛 판 봉투를 지워 교체가 끝난다.
+#[test]
+fn a_rejected_reseal_of_a_row_already_on_the_new_key_still_removes_the_old_envelope() {
+    let server = TestServer::start();
+    let k1 = shared_key();
+    let (mut a, mut b) = two_devices(&server, &k1);
+    a.edit(|t| t.put_vocabulary_term("React", "V"));
+    a.sync();
+    b.sync();
+    let k2 = k1.next(&mut OsRandom).unwrap();
+    a.rt.block_on(
+        SyncClient::new(k1.derive(), a.id, OsRandom, a.clock.clone()).announce_rotation(
+            &mut a.transport,
+            &k2.derive(),
+            None,
+        ),
+    )
+    .unwrap();
+    let token = a.link_token();
+    let mut c = Device::join(
+        "C",
+        3,
+        &k2,
+        &server,
+        Join::Link(&token),
+        ManualClock::at(T0 + 5_000),
+    );
+    c.edit(|t| t.put_vocabulary_term("React", "W"));
+    c.sync();
+
+    a.client =
+        SyncClient::new(k2.derive(), a.id, OsRandom, a.clock.clone()).with_previous(k1.derive());
+    let now = a.clock.now();
+    reset_for_new_key(&mut a.store, a.id, now).unwrap();
+    let report = a.sync();
+    let resealed = report.resealed.unwrap();
+    assert_eq!(
+        (resealed.resealed, resealed.superseded, resealed.left),
+        (0, 1, 0)
+    );
+    let rows = server.rows(&a.account_id);
+    assert_eq!(rows.len(), 1);
+    assert!(rows.iter().all(|r| r.envelope.key_version == 2));
+}

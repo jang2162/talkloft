@@ -481,12 +481,24 @@ pub struct SyncStatus {
     /// 홈·트레이에 할 일로 보일 오류가 있다([`SyncProblem::needs_attention_now`], 또는 하루 넘게 실패, 또는 키가
     /// 바뀌어 보류됐거나 키가 없음).
     pub needs_attention: bool,
-    /// 이 기기가 가진 동기화 키 판. 연결했는데 키가 없으면 `None`.
+    /// 이 기기가 가진 동기화 키 판. 키가 없거나 이번 실행에서 아직 키를 보지 않았으면 `None`.
     pub key_version: Option<u32>,
     /// 연결했는데 동기화 키가 없다(복구 초대로 붙은 뒤 암호문구를 아직 맞히지 못함). 복구 암호문구를 넣어야 한다.
-    pub needs_key: bool,
+    /// `None` 은 이번 실행에서 아직 키를 보지 않았다는 뜻이다 — 상태는 보안 저장소를 읽지 않고, 동기화·교체·복구·연결이
+    /// 키를 다룬 뒤에야 안다. CLI `talkloft sync status` 는 실행마다 새 프로세스라 늘 `None` 이다.
+    pub needs_key: Option<bool>,
     /// 이 기기가 바꾼 키의 교체가 아직 끝나지 않았다(서버에 알리기나 옛 봉투 다시 봉하기가 남음). 다음 동기화가 이어 한다.
-    pub rotating: bool,
+    /// `None` 은 [`needs_key`](Self::needs_key) 와 같은 뜻이다.
+    pub rotating: Option<bool>,
+}
+
+/// 복구 암호문구로 키를 되찾은 결과.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct RecoveredKey {
+    /// 되찾기 전에 이 기기에 동기화 키가 아예 없었다(복구 초대로 붙은 새 기기). 그러면 부르는 쪽은 연결 코드로 붙을 때처럼
+    /// 몫 고르기와 첫 동기화(④)로 간다 — 새 기기의 처음 값이 지금 시각이라 서버의 옛 톰스톤을 이길 수 있어 「바꾸기」를 고를
+    /// 자리가 필요하다. 옛 키만 있던 기기(다른 기기가 키를 바꿈)는 `false` 이고 평소처럼 합친다.
+    pub fresh: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -625,6 +637,7 @@ pub(crate) struct SyncMemory {
 /// 마지막으로 보안 저장소의 키를 본 때의 것(상태가 키체인을 읽지 않게).
 #[derive(Debug, Default, Clone, Copy)]
 struct KeyMemory {
+    observed: bool,
     version: Option<u32>,
     needs_key: bool,
     rotating: bool,
@@ -867,6 +880,7 @@ impl SyncDriver {
             .map(|k| k.version());
         self.sync_memory().keys = if connected {
             KeyMemory {
+                observed: true,
                 version,
                 needs_key: version.is_none(),
                 rotating: next || previous.zip(version).is_some_and(|(p, v)| p < v),
@@ -1011,6 +1025,10 @@ impl SyncDriver {
             // 이미 지금 키가 된 새 키(지우기 전에 끊김)이거나 쓸모없는 값이다.
             self.delete_secret(SYNC_NEXT_KEY_SECRET)?;
             self.delete_secret(SYNC_NEXT_RECOVERY_SECRET)?;
+            if next.version() == key.version() {
+                // 지금 키를 쓴 뒤 진행을 비우기 전에 끊겼을 수 있다. 다시 비운다 — 이미 비웠으면 처음부터 한 번 더 받을 뿐이다.
+                talkloft_sync::reset_for_new_key(store, self.device_id(), UnixMillis::now())?;
+            }
             return Ok(key);
         }
         let recovery = self
@@ -1131,7 +1149,10 @@ impl SyncDriver {
 
     /// 복구 암호문구로 서버의 복구본을 열어 동기화 키를 되찾는다(D-79). 복구 초대로 붙은 새 기기, 다른 기기가 키를
     /// 바꿔 보류된 기기가 쓴다. 되찾으면 이 기기의 동기화 진행을 비우고 보류를 푼다 — 다음 동기화가 처음부터 받아 합친다.
-    pub async fn recover_key(&self, passphrase: &SecretString) -> Result<(), SyncProblem> {
+    pub async fn recover_key(
+        &self,
+        passphrase: &SecretString,
+    ) -> Result<RecoveredKey, SyncProblem> {
         let store = self.sync_store()?;
         let mut transport = self.token_transport(&store)?;
         drop(store);
@@ -1142,15 +1163,16 @@ impl SyncDriver {
         &self,
         transport: &mut T,
         passphrase: &SecretString,
-    ) -> Result<(), SyncProblem> {
+    ) -> Result<RecoveredKey, SyncProblem> {
         let _running = self.sync_lock().await;
         let mut store = self.sync_store()?;
         let connection = store.sync_connection()?.ok_or(SyncProblem::NotConnected)?;
+        let fresh = self.read_key(SYNC_KEY_SECRET)?.is_none();
         let result = self
             .recover_into(&mut store, &connection, transport, passphrase)
             .await;
         self.note_keys();
-        result
+        result.map(|()| RecoveredKey { fresh })
     }
 
     async fn recover_into<T: Transport>(
@@ -1224,14 +1246,15 @@ impl SyncDriver {
         }
         // 오류가 이어지는 동안 마지막으로 받은 때(받은 적이 없으면 처음 실패한 때)부터 하루가 지났는가.
         // 보안 저장소는 읽지 않는다(상태는 설정 DB 와 이번 실행의 기억만). 키 판·교체 중은 마지막으로 키를 다룬 때의 것이다.
-        status.key_version = memory.keys.version;
-        status.needs_key = memory.keys.needs_key;
-        status.rotating = memory.keys.rotating;
+        let keys = memory.keys;
+        status.key_version = keys.version;
+        status.needs_key = keys.observed.then_some(keys.needs_key);
+        status.rotating = keys.observed.then_some(keys.rotating);
         let key_changed = status
             .scopes
             .iter()
             .any(|s| matches!(s.held, Some(HoldReason::KeyVersion { .. })));
-        status.needs_attention = status.needs_key
+        status.needs_attention = status.needs_key == Some(true)
             || key_changed
             || memory.last_error.as_ref().is_some_and(|(problem, since)| {
                 let reference = status.last_synced_at.unwrap_or(*since);

@@ -110,6 +110,15 @@ export function keyTrouble(view: SyncView): "changed" | "missing" | null {
   return view.scopes.some((s) => s.held?.kind === "key_version") ? "changed" : null;
 }
 
+/**
+ * 「동기화 키 되찾기」 뒤 연결 흐름을 밟는가(D-79, sync.md 「복구」). 키가 아예 없던 새 기기(`fresh`, 복구 초대 뒤 암호문구를
+ * 틀렸다)는 연결 코드로 붙을 때처럼 몫 고르기부터 — 새 기기의 처음 값이 서버의 옛 톰스톤을 이길 수 있어 ④의 「바꾸기」를 고를
+ * 자리가 필요하다. 옛 키만 있던 기기는 흐름 없이 합친다.
+ */
+export function flowAfterUnlock(fresh: boolean): "scopes" | null {
+  return fresh ? "scopes" : null;
+}
+
 /** 무엇으로 붙었는가. 초대 링크면 이 기기가 계정을 만든 첫 기기다. */
 export type ConnectOrigin = "invite" | "link";
 

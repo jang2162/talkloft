@@ -160,8 +160,9 @@ pub fn view_of(status: &SyncStatus) -> SyncView {
         running: status.running,
         needs_attention: status.needs_attention,
         key_version: status.key_version,
-        needs_key: status.needs_key,
-        rotating: status.rotating,
+        // 이번 실행에서 아직 키를 보지 않았으면(앱 시작 직후) 「아니다」로 보인다 — 곧 도는 동기화가 채운다.
+        needs_key: status.needs_key.unwrap_or(false),
+        rotating: status.rotating.unwrap_or(false),
     }
 }
 
@@ -210,6 +211,8 @@ pub struct FirstSyncView {
     pub server_rows: u32,
     pub merge: Vec<FirstSyncScopeView>,
     pub replace: Vec<FirstSyncScopeView>,
+    /// 합치면 이 기기에서 먼저 고른 받아쓰기 언어가 서버의 판 올림 `hide` 를 이긴다(화면이 합치기 아래에 알린다).
+    pub language_hide_at_risk: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -237,6 +240,7 @@ fn first_view(preview: &FirstSyncPreview) -> FirstSyncView {
         server_rows: count(preview.server_rows),
         merge: scopes(&preview.merge),
         replace: scopes(&preview.replace),
+        language_hide_at_risk: preview.language_hide_at_risk,
     }
 }
 
@@ -600,18 +604,37 @@ pub async fn sync_rotate_key(
     })
 }
 
+/// 「키 되찾기」의 결과.
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct SyncUnlockView {
+    /// 이 기기에 키가 아예 없었다(복구 초대로 붙은 뒤 암호문구가 틀렸던 새 기기). 화면은 몫 고르기와 첫 동기화(④)로 간다.
+    pub fresh: bool,
+    pub status: SyncView,
+}
+
 /// 「키 되찾기」: 복구 암호문구로 서버의 복구본을 열어 동기화 키를 되찾는다(다른 기기가 키를 바꿨거나, 복구 초대로
-/// 붙은 뒤 암호문구가 틀렸을 때). 되찾으면 곧 한 번 동기화한다(합치기).
+/// 붙은 뒤 암호문구가 틀렸을 때). 키가 아예 없던 새 기기면 연결 코드로 붙을 때처럼 ④를 기다린다(타이머를 멈추고 바로
+/// 돌지 않는다). 옛 키만 있던 기기는 곧 한 번 동기화한다(합치기).
 #[tauri::command]
 #[specta::specta]
-pub async fn sync_recover_key(shell: State<'_, Shell>, passphrase: String) -> Result<SyncView> {
+pub async fn sync_recover_key(
+    shell: State<'_, Shell>,
+    passphrase: String,
+) -> Result<SyncUnlockView> {
     let services = Arc::clone(services(&shell)?);
     let passphrase = SecretString::from(passphrase);
     let driver = driver(&services)?;
-    driver.recover_key(&passphrase).await.map_err(problem)?;
-    services.request_sync();
+    let recovered = driver.recover_key(&passphrase).await.map_err(problem)?;
+    if recovered.fresh {
+        services.sync_first_pending.store(true, Ordering::SeqCst);
+    } else {
+        services.request_sync();
+    }
     let _ = SyncChanged.emit(&services.app);
-    Ok(view_of(&driver.status().map_err(problem)?))
+    Ok(SyncUnlockView {
+        fresh: recovered.fresh,
+        status: view_of(&driver.status().map_err(problem)?),
+    })
 }
 
 /// 복구 초대(`<서버 주소>/recover/<코드>`)와 복구 암호문구로 기존 계정에 붙는다(모든 기기를 잃었을 때). 붙은 뒤 암호문구가

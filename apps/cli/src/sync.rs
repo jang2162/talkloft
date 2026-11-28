@@ -214,7 +214,7 @@ fn run_recover(data_dir_arg: Option<PathBuf>, link: Option<&str>, json: bool) ->
     let result = runtime()?.block_on(async {
         match link {
             Some(link) => driver.connect_recovery(link, &passphrase).await.map(|_| ()),
-            None => driver.recover_key(&passphrase).await,
+            None => driver.recover_key(&passphrase).await.map(|_| ()),
         }
     });
     match result {
@@ -264,6 +264,28 @@ fn status_text(status: &SyncStatus) -> String {
             (None, false) => "꺼짐".to_owned(),
         };
         text.push_str(&format!("{:<11} {state}\n", scope.scope));
+    }
+    // 상태는 보안 저장소를 읽지 않는다. 키 판·키 없음·교체 중은 그 실행이 키를 다룬 뒤에야 알고, 이 명령은 실행마다 새
+    // 프로세스라 늘 「모름」이다(`--json` 의 `null`). `talkloft sync now` 의 오류(`missing_secret`·`stale_key`)가 실제 값이다.
+    match (status.needs_key, status.rotating) {
+        (Some(needs_key), Some(rotating)) => text.push_str(&format!(
+            "동기화 키    {}{}\n",
+            if needs_key {
+                "없음(복구 암호문구로 되찾는다)".to_owned()
+            } else {
+                status
+                    .key_version
+                    .map_or_else(|| "있음".to_owned(), |v| format!("{v}판"))
+            },
+            if rotating {
+                ", 교체가 끝나지 않음"
+            } else {
+                ""
+            }
+        )),
+        _ => text.push_str(
+            "동기화 키    이 명령은 보안 저장소를 읽지 않는다(`talkloft sync now` 가 키를 쓴다)\n",
+        ),
     }
     if let Some(error) = &status.last_error {
         text.push_str(&format!(

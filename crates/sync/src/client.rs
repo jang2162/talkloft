@@ -14,7 +14,7 @@ use talkloft_sync_proto::{
 };
 
 use crate::envelope::{
-    OpenError, Opened, ResealError, key_check, open, reseal, seal, seal_history,
+    OpenError, Opened, ResealError, key_check, open, peek_stamp, reseal, seal, seal_history,
 };
 use crate::key::SubKeys;
 use crate::merge::{Merge, merge, merge_stamps, same_content};
@@ -142,6 +142,9 @@ pub struct SyncReport {
 pub struct ResealReport {
     /// 새 키로 다시 봉해 서버가 받은 봉투 수.
     pub resealed: usize,
+    /// 새 키의 같은 행이 이미 서버에 있어(교체 도중 새 키로 붙은 기기가 먼저 올림) 다시 올리지 않고 옛 판 봉투만 지운 수.
+    /// 서버의 새 판이 더 나중이거나, 다시 봉하는 사이에 그 행이 또 바뀌었다.
+    pub superseded: usize,
     /// 아직 옛 판으로 남은 봉투 수(열리지 않거나 서버가 거절한 것). 0 이면 옛 키가 더 필요 없다.
     pub left: usize,
 }
@@ -172,6 +175,11 @@ pub struct FirstSyncPreview {
     pub server_rows: usize,
     pub merge: BTreeMap<Scope, FirstSyncCounts>,
     pub replace: BTreeMap<Scope, FirstSyncCounts>,
+    /// 합치면 이 기기의 문서 `language` 가 서버의 것을 이기는데 서버의 것에는 다른 `hide`(판 올림이 끈 팩 항목)가 있다
+    /// (D-76 작업 C 가 넘긴 몫). 동기화를 켜기 전에 이 기기에서 받아쓰기 언어를 골라 그 행이 더 나중이 된 경우다. 합치면
+    /// 다른 기기에서 지운 1단계 처음 사전 항목이 팩 항목으로 다시 켜질 수 있어 화면이 알린다. 바꾸기는 서버 값을 얹으므로
+    /// 해당 없다.
+    pub language_hide_at_risk: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -248,6 +256,16 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
         let connection = store.sync_connection()?.ok_or(SyncError::NotConnected)?;
         let pulled = fetch_since(transport, 0).await?.0;
         let mut report = ResealReport::default();
+        // 이미 지금 키 판으로 서버에 있는 행: 새 행 이름 → (순번, 판). 교체 도중 새 연결 코드로 붙은 기기가 먼저 올린
+        // 행이다. 그 행 이름으로 다시 봉한 봉투를 `base_seq: None` 으로 올리면 거절만 이어진다.
+        let mut current: HashMap<String, (Seq, crate::envelope::PlainStamp)> = HashMap::new();
+        for pulled in &pulled {
+            if pulled.envelope.key_version == self.keys.version()
+                && let Ok(stamp) = peek_stamp(&self.keys, &connection.account_id, &pulled.envelope)
+            {
+                current.insert(pulled.envelope.row_id.clone(), (pulled.seq, stamp));
+            }
+        }
         let mut rows = Vec::new();
         for pulled in pulled {
             let old = pulled.envelope;
@@ -261,11 +279,20 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                 &old,
                 &mut self.rng,
             ) {
-                Ok(envelope) => rows.push(PushRow {
-                    base_seq: None,
-                    envelope,
-                    replaces: Some(old.row_id),
-                }),
+                Ok(resealed) => {
+                    // 새 판이 이미 있으면 둘 가운데 나중 판이 남게 한다(충돌 규칙과 같은 순서). 옛 판이 나중이면 새 판을
+                    // 그 순번으로 바꾸고, 새 판이 나중이면 일부러 거절될 `base_seq: None` 으로 보내 서버가 옛 판만 지우게
+                    // 한다(아래 「거절된 다시 봉하기」, sync.md 「키 교체」).
+                    let base_seq = current
+                        .get(&resealed.envelope.row_id)
+                        .filter(|(_, stamp)| resealed.stamp > *stamp)
+                        .map(|(seq, _)| *seq);
+                    rows.push(PushRow {
+                        base_seq,
+                        envelope: resealed.envelope,
+                        replaces: Some(old.row_id),
+                    });
+                }
                 Err(ResealError::Random(e)) => return Err(e.into()),
                 // 이 기기도 열지 못하는 봉투(더 옛 판, 바꿔치기)는 누구도 열지 못한다. 남은 수로만 센다.
                 Err(ResealError::Open(_)) => report.left += 1,
@@ -280,7 +307,15 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                 .await?;
             check_protocol(response.protocol)?;
             report.resealed += response.accepted.len();
-            report.left += response.rejected.len();
+            // 거절된 다시 봉하기: 새 행 이름에 지금 판의 봉투가 있으면(`current_seq` 가 있음) 서버가 `replaces` 의 옛 판
+            // 봉투를 그래도 지웠다 — 새 판으로 대체된 것이다. 없는데 거절된 것은 남은 수다.
+            for rejected in &response.rejected {
+                if rejected.current_seq.is_some() {
+                    report.superseded += 1;
+                } else {
+                    report.left += 1;
+                }
+            }
         }
         Ok(Some(report))
     }
@@ -445,7 +480,15 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                                 replace_counts.from_server += 1;
                                 match merge(Some(&local), None, r) {
                                     Merge::TakeRemote { .. } => merge_counts.from_server += 1,
-                                    Merge::KeepLocal => merge_counts.kept_local += 1,
+                                    Merge::KeepLocal => {
+                                        merge_counts.kept_local += 1;
+                                        if *table == SettingsTable::Document
+                                            && local.key == "language"
+                                            && hide_differs(&local, r)
+                                        {
+                                            preview.language_hide_at_risk = true;
+                                        }
+                                    }
                                     Merge::Same => {}
                                 }
                             }
@@ -912,6 +955,22 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
 /// 서버 값으로 바뀐다.
 fn kept_by_replace(table: SettingsTable, key: &str) -> bool {
     table == SettingsTable::Document && key == "language"
+}
+
+/// 두 `language` 문서의 `hide` 칸이 다른가(서버 쪽에 `hide` 가 있을 때만). 문서 모양은 config 의 것이지만 이 크레이트는
+/// config 를 모르므로 칸 이름 하나만 JSON 으로 본다. 읽지 못하면 다르지 않다고 본다(알림을 띄울 근거가 없다).
+fn hide_differs(local: &SettingsRow, remote: &SettingsRow) -> bool {
+    let hide = |row: &SettingsRow| {
+        row.body
+            .as_ref()
+            .and_then(|b| serde_json::from_str::<serde_json::Value>(b.expose()).ok())
+            .and_then(|v| v.get("hide").cloned())
+            .filter(|h| !h.is_null())
+    };
+    match hide(remote) {
+        Some(remote_hide) => hide(local) != Some(remote_hide),
+        None => false,
+    }
 }
 
 /// `since` 뒤의 봉투를 쪽마다 모두 받는다. 둘째 값은 첫 쪽이 알린 서버의 `last_seq`, 셋째는 계정의 키 판이다.

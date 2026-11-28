@@ -102,7 +102,9 @@ sequenceDiagram
     K->>C: reportInsert(id, INSERTED)
 ```
 
-- **시작(`start_dictation`):** `DictationStart` 의 칸은 모두 선택이다 — `appPackage`(`EditorInfo.packageName`, 기록의 `app_id`), `profileId`(키보드의 프로필 칩, D-75), `selection`(`SensitiveText`, 맥락 방식), `recordHistory`(기본 참, 시크릿 칸이면 거짓, D-75). 프로필은 `profileId` → 앱 매칭 → `default` 순서로 고른다(`ProfileMatcher`, `Platform::Android`). Android 의 앱 매칭 키(`match.android_package`)는 D-75 작업 B 가 더하므로 그 전에는 칩과 `default` 만 맞는다.
+- **시작(`start_dictation`):** `DictationStart` 의 칸은 모두 선택이다 — `appPackage`(`EditorInfo.packageName`, 기록의 `app_id`), `profileId`(키보드의 프로필 칩, D-75), `selection`(`SensitiveText`, 맥락 방식), `recordHistory`(기본 참, 시크릿 칸이면 거짓, D-75). 프로필은 `profileId` → 앱 매칭(`match.android_package`, 대소문자를 가림, `window_title` 이 있는 프로필은 맞지 않음) → `default` 순서로 고른다(`ProfileMatcher`, `Platform::Android`, D-75 작업 B).
+- **프로필 고르기(`choose_profile(appPackage, profileId)`):** 녹음 전에 키보드의 프로필 칩이 보일 프로필이다. `start_dictation` 과 같은 매처라 둘이 갈리지 않는다. 결과 `ProfileChoiceView { profileId, source }` 의 `source` 는 `CHIP`·`APP_MATCH`·`DEFAULT`, 아무것도 아니면 `null`(기본 설정으로 받아쓴다).
+- **띄어쓰기 판정(`needs_leading_space(beforeCursor, text)`, 자유 함수):** 커서 앞 글자(`getTextBeforeCursor(1)`, 읽지 못했으면 `null`)와 넣을 글(`SensitiveText`)로 앞에 공백 하나를 붙일지. 규칙은 host `dictation::needs_leading_space` 다(D-75 「입력」): 앞 글자가 유니코드 글자·숫자이고 글이 공백·문장부호(ASCII, U+2000–U+206F, U+3000–U+303F, 전각 문장부호)로 시작하지 않으면 참, 앞 글자를 읽지 못했거나 비었으면 거짓. 붙인 공백은 입력에만 쓰고 기록에 넣지 않는다.
 - **시작할 때 막는 것**(녹음을 시작하지 않고 `NotReady { reason }`):
 
     | `reason` | 언제 |
@@ -123,15 +125,16 @@ sequenceDiagram
     | `status` | `INSERT`(넣을 글이 있음)·`EMPTY`(무음)·`FAILED`(STT 실패)·`CANCELLED` |
     | `text` | `SensitiveText?`. `INSERT` 일 때만 |
     | `profileId`·`sttProvider`·`llmProvider` | 고른 프로필, 마지막으로 성공한 조각의 STT 제공자, 정리한 LLM 제공자(`raw` 로 끝났으면 없음) |
+    | `insertMode`·`pressEnter` | 그 프로필의 `output.mode`(`AUTO`·`PREVIEW`·`PREVIEW_ON_CHANGE`)와 `output.press_enter`. 프로필이 없으면 `AUTO`·거짓. Android 는 출력 설정 가운데 이 둘만 읽는다(D-75 「입력」) |
     | `llmSkippedReason`·`sttFailure` | storage.md 의 `llm_skipped_reason` 값, STT 실패의 같은 꼴 코드(`fallback_unavailable` 등, 녹음 전에 오디오가 끊겼으면 `audio_failed`) |
     | `recorded` | 기록 DB 에 남겼는가 |
 
   STT·LLM 의 실패는 오류가 아니라 결과(`FAILED`·`llmSkippedReason`)로 온다 — 그 발화도 기록되고 ID 가 있기 때문이다. 그래서 `Network { kind }` 갈래는 세션이 쓰지 않는다(동기화·연결 확인이 쓴다). 두 번째 `finish` 는 `Internal { code: "session_finished" }`, 녹음 중에 취소한 세션의 `finish` 는 `Cancelled` 다.
 - **`cancel()`:** 녹음 중이면 남은 PCM 을 조각으로 내지 않고 버리고, 데스크톱처럼 `cancelled` 로 기록한다(`recordHistory` 가 참일 때). `finish` 가 처리 중이면 core 의 `CancelToken` 을 켜 진행 중인 STT·LLM 요청을 끊고, 그 `finish` 가 `CANCELLED` 결과를 낸다. Kotlin 코루틴을 취소해도 Rust 처리는 코어의 런타임에서 끝까지 돌고 기록한다 — 멈추려면 `cancel()` 을 부른다(D-72 「비동기」).
 - **진행(`SessionListener`):** `onState` 는 `LISTENING`(시작 뒤) → `TRANSCRIBING`(`finish` 뒤) → `CLEANING`(정리할 때만), 준비 운전을 기다리면 그 사이 `WARMING`(D-74 의 `warming`). `onChunkTranscribed(n)` 은 이 세션에서 전사된 조각 수, `onLevel(level)` 은 `feed` 한 번의 RMS(0.0~1.0)이고 `feed` 를 부른 스레드에서 온다.
-- **입력과 기록:** 결과의 입력(`commitText`)은 Kotlin 이 한다. 넣을 글이 있는 발화는 처리가 끝난 때 `insert_unconfirmed` 로 기록된다 — 키보드가 내려가 입력하지 못해도 기록에 남는다(D-75). `report_insert(id, INSERTED)` 면 `inserted` 로 바꾸고, `FAILED` 면 `insert_failed`(통계의 실패, 기록 화면의 「주의 필요」)로 바꾼다. 「입력하지 못한 받아쓰기 · 넣기」로 나중에 넣으면 같은 `report_insert(id, INSERTED)` 를 부르고 `insert_failed` 도 `inserted` 가 된다([D-78](../../adr/d-78-insert-failed-status.md)). `failed` 는 storage.md 에서 「입력할 글이 없음」(`final_text` NULL)이라 쓰지 않는다. 바꾼 행이 있었으면 `true` 다 — 같은 알림이 두 번 오면 두 번째는 `false`(`insert_failed` 에 다시 `FAILED`, `inserted` 에 오는 알림). 바꾸는 것은 store 의 `update_utterance_status(id, from, to)` 이고 지금 상태가 `from` 인 행만 바꾼다(`INSERTED` 는 `insert_unconfirmed` 다음 `insert_failed` 순서로 본다). `latency_ms` 는 결과를 낸 때까지다(Kotlin 이 받자마자 넣는다). 입력 방식(`output_mode`)은 `auto` 로 남는다 — 미리보기 띠(`output.mode`)는 D-75 작업 B 다.
+- **입력과 기록:** 결과의 입력(`commitText`)은 Kotlin 이 한다. 넣을 글이 있는 발화는 처리가 끝난 때 `insert_unconfirmed` 로 기록된다 — 키보드가 내려가 입력하지 못해도 기록에 남는다(D-75). `report_insert(id, INSERTED)` 면 `inserted` 로 바꾸고, `FAILED` 면 `insert_failed`(통계의 실패, 기록 화면의 「주의 필요」)로 바꾼다. 「입력하지 못한 받아쓰기 · 넣기」로 나중에 넣으면 같은 `report_insert(id, INSERTED)` 를 부르고 `insert_failed` 도 `inserted` 가 된다([D-78](../../adr/d-78-insert-failed-status.md)). `failed` 는 storage.md 에서 「입력할 글이 없음」(`final_text` NULL)이라 쓰지 않는다. 바꾼 행이 있었으면 `true` 다 — 같은 알림이 두 번 오면 두 번째는 `false`(`insert_failed` 에 다시 `FAILED`, `inserted` 에 오는 알림). 바꾸는 것은 store 의 `update_utterance_status(id, from, to)` 이고 지금 상태가 `from` 인 행만 바꾼다(`INSERTED` 는 `insert_unconfirmed` 다음 `insert_failed` 순서로 본다). `latency_ms` 는 결과를 낸 때까지다(Kotlin 이 받자마자 넣는다). 기록의 입력 방식(`output_mode`)은 `auto` 로 남는다 — 키보드는 결과의 `insertMode` 를 받고, 미리보기 띠(`PREVIEW`·`PREVIEW_ON_CHANGE`)와 그때의 기록 칸은 D-75 작업 C 가 더한다. 그때까지 키보드는 모드와 상관없이 바로 넣는다.
 - **`recordHistory: false`**(시크릿 칸): 기록 DB 에 아무 행도 쓰지 않는다(발화·프롬프트 버전). 통계에도 없다. `report_insert` 는 `false` 다.
-- **선택 텍스트:** 맥락 방식(D-20)만이다. 데스크톱 `read_policy` 와 같은 규칙 — 프로필(없으면 기본값)의 `context.selected_text` 가 거짓이면 쓰지 않고, `context.max_chars` 를 넘으면 가운데를 줄인다. 제외 앱은 Android 목록(`exclude_apps.android_package`, D-75 작업 B)이 생기기 전까지 맞추지 않는다. 기록의 출처는 `accessibility`(직접 읽음), 편집 가능은 참이다(IME 의 입력 칸). STT 용어 목록 앞에 선택 텍스트의 용어를 붙이는 것도 데스크톱과 같다.
+- **선택 텍스트:** 맥락 방식(D-20)만이다. 데스크톱 `read_policy` 와 같은 규칙 — 프로필(없으면 기본값)의 `context.selected_text` 가 거짓이면 쓰지 않고, `context.max_chars` 를 넘으면 가운데를 줄인다. 제외 앱은 전역·프로필의 `context.exclude_apps.android_package` 를 `appPackage` 로 본다(대소문자를 가림, D-75 작업 B). 제외 앱이면 선택 텍스트만 쓰지 않고 받아쓰기는 한다. 기록의 출처는 `accessibility`(직접 읽음), 편집 가능은 참이다(IME 의 입력 칸). STT 용어 목록 앞에 선택 텍스트의 용어를 붙이는 것도 데스크톱과 같다.
 - 세션 하나는 그것을 연 `TalkloftCore` 의 tokio 런타임에서 돈다. 세션을 끝내지 않고 버리면 녹음을 취소하고 기록하지 않는다(core `RecordingSession` 의 `Drop`).
 - **Kotlin 은 세션을 `use {}`·`close()` 로 닫는다.** UniFFI 객체는 닫거나 GC 가 거둘 때 Rust 쪽이 버려진다. `finish`·`cancel` 없이 닫지 않고 버리면 다음 `start_dictation` 이 GC 전까지 `busy` 다. `finish`·`cancel` 뒤에는 `busy` 가 이미 놓였으므로 닫는 것은 자원 정리다.
 
@@ -226,8 +229,8 @@ D-72 의 핵심 약속이다: **받아쓴 내용이 Kotlin 쪽에서도 `toStrin
 - **ffi 는 host 를 늘 `Platform::Android` 로 연다**(`HOST_PLATFORM`). 빌드 대상과 상관없다 — 데스크톱에서 돌리는 `cargo test -p talkloft-ffi` 도 Android 기본 설정과 Android 검증을 본다.
 - 새 설정 DB 의 처음 값은 `crates/config/defaults/config.android.yaml` 이다(`defaults::default_text(_, Platform::Android)`). 칸마다 출처를 주석으로 단다. STT 방식 원격뿐(`remote_only`)·전역 단축키 없음·이 기기 모델 제공자 칸 없음은 Android 의 앱 내장 기본값(`Config::for_platform(Platform::Android)`)과 같아 저장하지 않으므로, 기기 설정에는 LLM 칸만 저장된다. 프로필·사전은 데스크톱과 같은 기본 파일이다(프로필은 동기화된다).
 - Android 검증(`talkloft-config` `validate`, [설정](config.md) 「config.yaml」)은 이 기기 STT 모델(`stt.default`·프로필 `stt.provider`)과 전역·프로필 전용 단축키(표기·입력 키·겹침)를 보지 않고, 원격 방식에 원격 ID 가 없어도 오류로 보지 않는다. 원격이 없는 첫 실행은 받아쓰기를 시작할 때 「STT 가 없음」으로 막는다(D-75). 프로필의 `stt.mode: local` 도 검증이 아니라 시작할 때 `no_local_stt` 로 막는다(D-73).
-- 프로필 앱 매칭과 선택 텍스트 제외 앱은 Android 에서 아직 아무것도 맞추지 않는다 — Android 의 키(`match.android_package`·`context.exclude_apps.android_package`)는 D-75 작업 B 가 더한다. 그 전에는 전용 단축키와 `default` 로만 프로필을 고른다.
-- 아직 스키마에 없는 Android 기본값(`pipeline.mode: steps`(D-74), `context.exclude_apps.android_package`(D-75))은 그 키를 더하는 작업이 이 파일에 함께 더한다.
+- 프로필 앱 매칭은 `match.android_package` 만, 선택 텍스트 제외 앱은 `context.exclude_apps.android_package` 만 본다(D-75 작업 B). 데스크톱 목록은 Android 에서 맞추지 않는다. Android 앱 내장 기본값의 제외 목록은 비밀번호 관리자 패키지이고 데스크톱 두 목록은 비어 있다(`GlobalContextConfig::for_platform`). `config.android.yaml` 도 같은 값을 적는다.
+- 아직 스키마에 없는 Android 기본값(`pipeline.mode: steps`(D-74))은 그 키를 더하는 작업이 이 파일에 함께 더한다.
 
 ## Android TLS 초기화
 
@@ -290,5 +293,5 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 | --- | --- |
 | D | 동기화 겉면, `Sync` 갈래 |
 | C 후속 | `RealFfiTest` 에 세션 겉면(파사드에 세션이 생기고 ffi 로 원격 STT 제공자를 만들 수 있게 된 뒤), APK 에 ONNX Runtime 고지(앱 안 「정보」 화면, D-75 작업 D. 원문은 `THIRD_PARTY_NOTICES.md` 「ONNX Runtime」) |
-| D-75 B | 세션 결과에 입력 방식(`output.mode`·`press_enter`)과 미리보기 띠, `match.android_package`·`exclude_apps.android_package`(지금은 칩·`default` 만 맞고 제외하지 않음), 띄어쓰기 판정 함수, Silero 모델을 APK 자산에서 풀어 `set_vad_model` |
+| D-75 C | 미리보기 띠(`insertMode` 가 `PREVIEW`·`PREVIEW_ON_CHANGE` 일 때, `preview_on_change` 판정과 기록의 `output_mode`), 선택 텍스트를 선택 끝 뒤에 넣기 |
 | D-74 | 통합 처리(`pipeline.mode: integrated`)면 세션이 조각을 나누지 않고 릴레이에 흘려 보내는 길. 겉면(`feed`·`finish`)은 그대로다 |

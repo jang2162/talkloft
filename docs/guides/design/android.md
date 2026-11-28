@@ -1,6 +1,6 @@
 # Android 앱 (`apps/android`, D-75)
 
-- 상태: 작업 A 구현 (2026-11-26, [판단 기록](../../superpowers/reports/2026-11-26-android-a.md)): Gradle 프로젝트 골격, `:core-bridge`(파사드·Keystore 비밀 저장·`HostInfo`·`LogSink`), 매니페스트, 문자열 자원 틀, CI 잡. D-72 작업 E([판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))가 NDK·`cargo-ndk` 판 고정, `.so` 이어 붙이기의 CI, TLS 검증기 초기화(`PlatformTls`), 실제 ffi JVM 시험(`RealFfiTest`)을 더했다. 키보드(작업 B)·미리보기와 선택 텍스트(C)·화면(D)·동기화(E)·기기 확인(F)은 아직이다. 그때까지 키보드·화면의 설계 초안은 D-75 「결정」이다.
+- 상태: 작업 A 구현 (2026-11-26, [판단 기록](../../superpowers/reports/2026-11-26-android-a.md)): Gradle 프로젝트 골격, `:core-bridge`(파사드·Keystore 비밀 저장·`HostInfo`·`LogSink`), 매니페스트, 문자열 자원 틀, CI 잡. D-72 작업 E([판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))가 NDK·`cargo-ndk` 판 고정, `.so` 이어 붙이기의 CI, TLS 검증기 초기화(`PlatformTls`), 실제 ffi JVM 시험(`RealFfiTest`)을 더했다. 작업 B([판단 기록](../../superpowers/reports/2026-11-28-android-keyboard-b.md))가 받아쓰기 키보드(IME 서비스·Compose 입력 뷰·hybrid 마이크·`AudioRecord`·입력·「입력하지 못한 받아쓰기」·프로필 칩), 파사드의 세션 겉면, Silero 자산, Kotlin 로그 lint 규칙을 더했다. 미리보기와 선택 텍스트(C)·화면(D)·동기화(E)·기기 확인(F)은 아직이다. 그때까지 화면의 설계 초안은 D-75 「결정」이다.
 - 관련 결정: [D-75](../../adr/d-75-android-ime-app.md)(이 앱), [D-72](../../adr/d-72-android-ffi-boundary.md)(ffi 경계·저장소·Keystore·Android 빌드), [FFI](ffi.md)(겉면), [D-70](../../adr/d-70-desktop-ui-languages.md)(화면 언어), [로그](logging.md), [저장소와 크레이트 구조](workspace.md)
 
 Android 앱은 D-72 의 ffi(`libtalkloft_ffi.so`, 생성 Kotlin 바인딩) 위에 올라가는 Kotlin 셸이다. 받아쓰기·프로필 결정·기록은 Rust 가 하고, 이 앱은 OS 만 가진 것(마이크, 입력 칸, Keystore, 카메라, 백그라운드 작업)을 잇는다. 이 문서는 프로젝트의 모양, 빌드, Kotlin 쪽 약속(비밀·로그·매니페스트), 시험과 릴리스 확인을 적는다.
@@ -35,12 +35,13 @@ flowchart TB
 | 자리 | 담는 것 |
 | --- | --- |
 | `apps/android/` | Gradle 프로젝트 하나(래퍼 커밋). `settings.gradle.kts`, 판 목록 `gradle/libs.versions.toml` |
-| `:app` | `TalkloftApp`(Application), `MainActivity`, 매니페스트, 문자열 자원. 작업 B 가 IME 서비스, D·E 가 화면·`SyncWorker` 를 더한다 |
+| `:app` | `TalkloftApp`(Application), `MainActivity`, 매니페스트, 문자열 자원, 받아쓰기 키보드(`ime/`, 아래 「키보드」), `VadModel`. D·E 가 화면·`SyncWorker` 를 더한다 |
 | `:core-bridge` | 생성 바인딩을 소스로 쓰고, 그 위의 파사드와 콜백 구현. Android 라이브러리 모듈 |
+| `:lint-rules` | Android lint 사용자 규칙 `TalkloftSensitiveLog`(Kotlin JVM 모듈, `:app`·`:core-bridge` 가 `lintChecks` 로 건다, 아래 「`HostInfo`·로그」) |
 
-- **화면·IME 코드는 생성 바인딩의 객체(`TalkloftCore`, 앞으로의 `DictationSession`)를 직접 부르지 않고 `Talkloft` 파사드만 부른다.** 화면 시험이 `.so` 없이 `FakeTalkloft` 로 돌게 하려는 것이다(D-75 「앱 구성」). 레코드(`ProfileView` 등)·`SettingValue`·`TalkloftException` 은 생성 바인딩의 타입을 그대로 쓴다 — 평범한 Kotlin 클래스라 만들 때 네이티브 라이브러리를 읽지 않는다. `SensitiveText` 는 생성자가 Rust 를 부르므로 가짜 파사드 쪽 겉면에 그대로 싣지 못한다 — 세션 겉면(작업 B·D-72 C)을 파사드에 옮길 때 정한다.
+- **화면·IME 코드는 생성 바인딩의 객체(`TalkloftCore`, 앞으로의 `DictationSession`)를 직접 부르지 않고 `Talkloft` 파사드만 부른다.** 화면 시험이 `.so` 없이 `FakeTalkloft` 로 돌게 하려는 것이다(D-75 「앱 구성」). 레코드(`ProfileView` 등)·`SettingValue`·`TalkloftException` 은 생성 바인딩의 타입을 그대로 쓴다 — 평범한 Kotlin 클래스라 만들 때 네이티브 라이브러리를 읽지 않는다. `SensitiveText` 는 생성자가 Rust 를 부르므로 가짜 파사드 쪽 겉면에 그대로 싣지 못한다. 그래서 세션 겉면은 파사드의 Kotlin 타입으로 감싼다(작업 B): 내용은 `DictatedText`(`expose()`·`charLen()`, 실제는 `SensitiveText` 를 감싸고 가짜는 글자를 든다), 세션은 `Dictation`(`feed`·`finish`·`cancel`·`close`), 결과는 `DictationResult`, 콜백은 `DictationListener`, 시작 요청은 `DictationRequest`(선택 텍스트는 `CharSequence` 로 받아 실제 파사드가 `SensitiveText` 로 감싼다). 셋 다 `toString` 에 내용을 싣지 않는다. 상태 열거형(`DictationStatus`·`SessionState`·`InsertMode`·`InsertResult`·`ProfileChoiceSource`)과 `ProfileChoiceView` 는 생성 바인딩의 것을 그대로 쓴다.
 - 파사드 메서드는 ffi 겉면과 일대일이다. ffi 가 겉면을 더하면 `Talkloft`·`RealTalkloft`·`FakeTalkloft` 셋을 함께 고친다.
-- `FakeTalkloft` 는 설정 검증 전체를 흉내 내지 않는다(규칙은 Rust 시험이 본다). 대신 화면이 기대는 겉면 계약은 실제 ffi 와 같게 둔다: ffi 가 쓰기 전에 거절하는 칸(기기 `hotkeys`·`logging.content_debug_until`·`history.keep_recent_audio`·`history.keep_audio`, 프로필 `hotkey`·`output` 은 `desktop_only`, `llm.instructions` 는 `content_field`, 그 칸의 아래·조상까지), 없는 용어·치환을 지우면 오류 없이 성공, 같은 패턴의 치환은 제자리에서 바꿈, 없는 프로필은 `no_profile`, 없는 기본 프로필은 `invalid`/`default`, API 키 이름·값의 앞뒤 공백을 떼고 비면 `empty_key_name`·`empty_key`. 그 밖의 거절은 `failNext` 로 넣는다. 계약은 `FakeContractTest` 의 시나리오 표(Rust 출처를 함께 적음)가 고정한다.
+- `FakeTalkloft` 는 설정 검증 전체를 흉내 내지 않는다(규칙은 Rust 시험이 본다). 대신 화면이 기대는 겉면 계약은 실제 ffi 와 같게 둔다: ffi 가 쓰기 전에 거절하는 칸(기기 `hotkeys`·`logging.content_debug_until`·`history.keep_recent_audio`·`history.keep_audio`, 프로필 `hotkey`·`output` 은 `desktop_only`, `llm.instructions` 는 `content_field`, 그 칸의 아래·조상까지), 없는 용어·치환을 지우면 오류 없이 성공, 같은 패턴의 치환은 제자리에서 바꿈, 없는 프로필은 `no_profile`, 없는 기본 프로필은 `invalid`/`default`, API 키 이름·값의 앞뒤 공백을 떼고 비면 `empty_key_name`·`empty_key`. 그 밖의 거절은 `failNext` 로 넣는다. 세션 쪽(작업 B)은 새 core 의 `startDictation` 이 `no_stt`, `reportInsert` 가 없는 발화에 `false`·ULID 가 아니면 `Internal(utterance_id)`, `chooseProfile` 의 칩 → `match.android_package`(대소문자를 가림, `window_title` 이 있으면 맞지 않음, 꺼진 프로필은 건너뜀) → `default`, `needsLeadingSpace` 의 표(host 규칙의 사본)다. 가짜 세션은 대본대로 돈다(`sttReady`·`nextResult`·`processing`·`startFailure`, 한 번에 하나, D-78 의 상태 바꾸기). 계약은 `FakeContractTest` 의 시나리오 표(Rust 출처를 함께 적음)가 고정한다.
 
 ## 판
 
@@ -87,7 +88,9 @@ flowchart TB
 - **ONNX Runtime:** ffi 가 Silero VAD(`vad-rs` → `ort`)를 들이므로 두 ABI 모두 ONNX Runtime 1.24.2 공식 배포본의 `libonnxruntime.so` 에 동적으로 링크하고 APK 에 함께 넣는다(D-72 작업 C, [FFI](ffi.md) 「ONNX Runtime」). `ort` 의 미리 빌드본은 `x86_64-linux-android` 가 없어 그대로는 x86_64 빌드가 `ort-sys` 에서 실패한다. `scripts/fetch-onnxruntime-android.sh` 가 판·sha256(`scripts/onnxruntime-android.env` 한 곳, 빌드 스크립트·Gradle 도 그것을 읽는다)을 고정해 `target/onnxruntime-android/<판>/<abi>/` 에 받는다. Gradle 작업은 `-Ptalkloft.onnxruntimeDir=<폴더>`(기본은 그 자리)의 `.so` 로 ABI 마다 `cargo ndk` 를 따로 부르고(`ORT_LIB_LOCATION`·`ORT_PREFER_DYNAMIC_LINK=1`, 대상 하나에 하나), 같은 출력에 `.so` 를 복사한다. 그 폴더에 두 ABI 가운데 하나라도 `.so` 가 없으면 빠진 파일을 말하고 스크립트를 돌리라며 실패한다. `-Ptalkloft.onnxruntimeDir`·`ORT_ANDROID_DIR`(빌드 스크립트, 상대 경로는 저장소 루트 기준)로 준 폴더는 sha256 을 보지 않는다 — 직접 빌드한 ONNX Runtime 처럼 고정 sha256 과 다른 것을 쓰려는 덮어쓰기 자리라서다. 기본 자리는 fetch 가 AAR 의 sha256 을 확인하고 꺼낸 것이고, CI 는 기본 자리만 쓴다. 고지는 아래 「릴리스 확인」.
 - **릴리스 `.so` 와 크기:** `scripts/build-android-ffi.sh`(`ANDROID_NDK_HOME` 필요)가 `cargo ndk … build -p talkloft-ffi --release` 로 두 ABI 를 빌드해 `target/android-jniLibs/<abi>/` 에 두고, AGP 와 같은 `llvm-strip --strip-unneeded` 로 strip 한 크기를 적는다(`cargo-ndk` 4 는 스스로 strip 하지 않는다). 동적 심볼(uniffi 함수, JNI 진입점)은 남는다. 크기 목표는 두지 않는다(D-72). 첫 값(2026-11-26, ONNX Runtime 없음): arm64-v8a 15.4 MiB → **10.6 MiB**, x86_64 15.8 MiB → **12.2 MiB**. 큰 몫은 aws-lc(reqwest 의 rustls 암호 백엔드)·SQLite·tokio 다 — 줄일 일이 생기면 그때 크레이트별로 잰다. 받아쓰기 세션(D-72 작업 C, audio·VAD·ONNX Runtime 바인딩)을 더한 뒤(2026-11-26): `libtalkloft_ffi.so` arm64-v8a 18.1 MiB → **12.3 MiB**, x86_64 19.1 MiB → **14.5 MiB**, 그 옆의 `libonnxruntime.so`(배포본 그대로) arm64-v8a **24.6 MiB**, x86_64 **29.8 MiB**. 스크립트는 ONNX Runtime 을 받아 ABI 마다 빌드하고 그 크기도 표에 적는다. 두 `.so` 모두 `LOAD` 정렬 `0x4000`(16 KB 페이지)이고, `libtalkloft_ffi.so` 의 `NEEDED` 는 `libonnxruntime.so` 와 시스템 라이브러리뿐이다(`libc++_shared` 없음).
 
-**CI `android` 잡(Ubuntu).** `rustup toolchain install`(Android 대상 포함) → `mise` 로 JDK·`cargo-ndk` → `sdkmanager` 로 위 NDK → Android 대상 clippy(`cargo ndk -t arm64-v8a clippy -p talkloft-ffi`, `#[cfg(target_os = "android")]` 코드는 호스트 clippy 가 보지 못한다) → `scripts/build-android-ffi.sh`(크기를 잡 요약에) → `talkloft-opus` 의 Android 두 대상 교차 빌드(D-74 작업 B, ffi 가 아직 의존하지 않아 따로) → `./gradlew -Ptalkloft.rust=true assembleDebug testDebugUnitTest lintDebug` → 디버그 APK 와 릴리스 `.so` 를 산출물로 올린다.
+**Silero VAD 모델(APK 자산).** 받아쓰기 세션의 조각 나누기는 Silero 다(Android 기본 `vad.backend: silero`, D-72). 모델은 저장소에 커밋하지 않는다(models.md). `-Ptalkloft.rust=true` 일 때만 `:app` 의 `sileroAsset<Variant>` 작업이 `scripts/fetch-silero-vad.sh --dest target/silero/silero_vad_v4.onnx` 로 받은 파일(`-Ptalkloft.sileroModel=<경로>` 로 바꿈, 저장소 루트 기준)의 sha256 을 그 스크립트의 `SILERO_SHA256` 줄과 맞춰 보고 자산 `silero_vad_v4.onnx` 로 넣는다. 파일이 없거나 sha256 이 다르면 까닭을 말하며 실패한다. 앱은 core 를 연 뒤 한 번 자산을 `noBackupFilesDir/talkloft/models/` 에 풀고(같은 크기 1,807,522 바이트면 그대로) `setVadModel(path)` 로 알린다(`VadModel`). 꺼진 빌드에는 모델도 core 라이브러리도 없다.
+
+**CI `android` 잡(Ubuntu).** `rustup toolchain install`(Android 대상 포함) → `mise` 로 JDK·`cargo-ndk` → `sdkmanager` 로 위 NDK → Android 대상 clippy(`cargo ndk -t arm64-v8a clippy -p talkloft-ffi`, `#[cfg(target_os = "android")]` 코드는 호스트 clippy 가 보지 못한다) → `scripts/build-android-ffi.sh`(크기를 잡 요약에) → `talkloft-opus` 의 Android 두 대상 교차 빌드(D-74 작업 B, ffi 가 아직 의존하지 않아 따로) → Silero 모델 받기(`scripts/fetch-silero-vad.sh --dest target/silero/silero_vad_v4.onnx`) → `./gradlew -Ptalkloft.rust=true assembleDebug testDebugUnitTest lintDebug :lint-rules:test` → 디버그 APK 와 릴리스 `.so` 를 산출물로 올린다.
 
 **릴리스 서명.** 환경 변수 `TALKLOFT_ANDROID_KEYSTORE`(`.jks` 경로)·`TALKLOFT_ANDROID_KEYSTORE_PASSWORD`·`TALKLOFT_ANDROID_KEY_ALIAS`·`TALKLOFT_ANDROID_KEY_PASSWORD` 가 있으면 `assembleRelease` 가 그 키로 서명한다. 없으면 서명하지 않은 릴리스가 나온다. 키 저장소는 저장소 밖에 두고(`apps/android/.gitignore` 가 `*.jks`·`*.keystore` 를 막는다), **키를 잃으면 같은 패키지로 업데이트할 수 없다** — Android 는 서명 키가 앱의 정체다(D-75 「배포와 서명」). 릴리스 빌드는 R8 줄이기를 끈다: 생성 바인딩이 JNA 로 이름을 찾아 부르므로 켜려면 보존 규칙과 기기 확인이 함께 필요하다.
 
@@ -113,7 +116,8 @@ D-72 「저장소」의 Kotlin 구현이다. 두 조각으로 나눈다 — Keys
 - **`RingLogSink`:** ffi 의 `LogSink`. 한 줄을 메모리 고리 버퍼 `LogRing`(500줄, 가득 차면 가장 오래된 줄을 버림)과 logcat(태그 `talkloft`, 줄 앞에 Rust 대상)에 쓴다. 버퍼에 먼저 넣으므로 logcat 이 실패해도 진단 정보는 그 줄을 갖는다. 실패는 `LogSinkException.Failed` 만 던진다(ffi 는 그 줄을 버린다).
 - **`AppLog`:** Kotlin 앱 코드의 로그 출구. 같은 버퍼·logcat 으로 가고 `maxLevel` 보다 자세한 줄을 버린다. 로그 실패를 다시 로그로 내지 않는다.
 - 단계는 릴리스 `INFO`, 디버그 빌드 `DEBUG` 다(D-72 는 릴리스 기본만 정했다). 로그 출구는 프로세스에 한 번 걸고(`TalkloftLoader` 가 기억한다), 두 번째의 `log_sink_installed` 는 이미 걸린 것으로 본다.
-- **로그에 넣지 않는 것:** `SensitiveText.expose()` 결과, API 키, QR 글자, 설치된 앱 목록(D-75 「로그」). 이것을 보는 Android lint 사용자 규칙(D-75 「시험과 확인」 정적 층)은 아직 없다 — Kotlin 코드에 `expose()` 를 부르는 자리가 처음 생기는 작업(B)이 함께 만든다.
+- **로그에 넣지 않는 것:** `SensitiveText.expose()`·`DictatedText.expose()` 결과, API 키, QR 글자, 설치된 앱 목록(D-75 「로그」).
+- **lint 규칙 `TalkloftSensitiveLog`(오류, `:lint-rules`):** `expose()`(`SensitiveText`·`SensitiveTextInterface`·`DictatedText` 의 것) 호출이 ① 로그 호출(`android.util.Log`, `AppLog`, `RingLogSink`, `LogWriter`, `println`)의 인자 안에 있거나 ② 문자열 틀(`"…${t.expose()}…"`)·문자열 잇기 안에 있으면 막는다. **보지 않는 것:** 꺼낸 값을 변수에 담은 뒤 그 변수를 로그에 넣는 것, 함수 값(`(String) -> Unit`, 예: `KeyboardController` 의 `log`)으로 받은 로그 출구. 그 둘은 리뷰가 본다. 넣는 자리(`commitText`)는 꺼낸 값을 변수로 받아 쓴다. lint 판은 AGP 판 + 23.0.0(9.5.1 → 32.5.1)이고 AGP 를 올릴 때 `libs.versions.toml` 의 `lint` 를 함께 올린다.
 - 진단 정보 내보내기(작업 D)는 `TalkloftApp.logRing.snapshot()` 을 싣는다. 파일 로그는 없다(D-72).
 
 ## core 열기
@@ -132,6 +136,37 @@ Rust 의 reqwest 는 rustls 와 `rustls-platform-verifier` 로 서버 인증서�
 - **R8:** 릴리스는 R8 을 끄지만, 켤 때를 위해 `core-bridge/consumer-rules.pro` 가 `org.rustls.platformverifier.**` 와 `PlatformTls` 의 네이티브 메서드를 남긴다 — Rust 가 JNI 로 이름을 찾으므로 R8 이 보지 못한다.
 - **믿는 CA:** 검증기는 Android 의 기본 `TrustManager` 를 쓰므로 이 앱의 네트워크 보안 설정을 따른다. 이 앱은 설정을 두지 않으므로(`targetSdk` 24 이상의 기본값) **시스템 CA 만** 믿고, 사용자가 깐 CA 는 믿지 않는다(D-75 사용자 결정 8). 그래서 사설 CA 로 연 셀프 호스팅 서버(동기화·릴레이)는 Android 에서 인증서 오류로 연결되지 않는다 — 안내는 「공인 인증서(Let's Encrypt 등)를 쓰는 주소로 열어 주세요」다. 화면 문구와 오류 코드 연결은 연결 화면을 만드는 D-75 작업 D 가 정한다.
 
+## 키보드 (작업 B)
+
+받아쓰기 전용 키보드(D-75 사용자 결정 1)다. 원본은 D-75 「키보드 모양」·「녹음 흐름」·「입력」·「개인정보」이고, 여기에는 Kotlin 쪽 모양과 구현에서 정한 값을 적는다.
+
+```mermaid
+flowchart LR
+    svc["TalkloftInputMethodService<br/>뷰 트리 소유자 셋"] --> view["KeyboardScreen (Compose)"]
+    svc --> ctl["KeyboardController<br/>상태 기계 · 입력"]
+    view --> ctl
+    ctl --> cap["AudioCapture<br/>AudioRecordCapture"]
+    ctl --> tgt["InputTarget<br/>ConnectionTarget(InputConnection)"]
+    ctl --> facade["Talkloft 파사드<br/>startDictation · chooseProfile · needsLeadingSpace · reportInsert"]
+    cap -. "PCM (녹음 스레드)" .-> facade
+```
+
+| 자리 | 하는 일 |
+| --- | --- |
+| `TalkloftInputMethodService` | IME 서비스. Activity 밖에서 Compose 를 돌리려고 `LifecycleOwner`·`SavedStateRegistryOwner`·`ViewModelStoreOwner` 를 직접 구현하고, `onCreateInputView` 마다 창의 뿌리 뷰와 `ComposeView` 에 붙인다. 수명은 `onCreate` 에서 `RESUMED`, `onDestroy` 에서 `ON_DESTROY`. `onStartInputView` → 컨트롤러에 칸, `onFinishInputView` → 내려감. 포그라운드 서비스를 두지 않는다 |
+| `KeyboardController` | 상태 기계와 입력. 메인 스레드에서만 돈다. 세션 콜백은 코루틴 범위로 옮겨 온다. 시각(`now`)·마이크·입력 칸·권한을 주입받아 JVM 에서 시험한다 |
+| `KeyboardScreen` | 위 줄(프로필 칩 · 「기록하지 않음」), 알림 줄(알림 또는 「입력하지 못한 받아쓰기」), 마이크 단추(음량 고리)와 상태 · 지난 시간, 아래 줄(키보드 바꾸기 · 띄어쓰기 · 지우기(길게 누르면 0.4초 뒤 60 ms 마다 반복) · 엔터 · 녹음 중에만 취소). 높이 260 dp |
+| `FieldInfo` | `EditorInfo` 의 판정: 비밀번호 칸(`TYPE_CLASS_TEXT` + `PASSWORD`·`VISIBLE_PASSWORD`·`WEB_PASSWORD`, `TYPE_CLASS_NUMBER` + `NUMBER_VARIATION_PASSWORD`), 시크릿 칸(`IME_FLAG_NO_PERSONALIZED_LEARNING`), 엔터 동작(`IME_FLAG_NO_ENTER_ACTION` 이나 동작 `NONE`·`UNSPECIFIED` 면 줄바꿈 키, 아니면 `performEditorAction`), 같은 칸(`packageName` + `fieldId`) |
+| `AudioRecordCapture` | 소스 `VOICE_RECOGNITION`, 모노 PCM16, 16 kHz 가 되면 그것 아니면 48·44.1 kHz. 40 ms 덩이를 녹음 스레드에서 `feed` 로 넘기고 버퍼를 다시 쓴다. 파일·로그에 남기지 않는다 |
+
+- **hybrid 기준은 0.5초(경계 포함)**다. D-75 는 「0.4초 넘게(데스크톱 값을 확인해 같게)」라고 적었고, 데스크톱 hybrid 는 0.5초다(hotkeys-profiles.md, `crates/platform` 의 `hybrid_hold_boundary_is_half_a_second`). 핸즈프리 녹음 중의 누름은 끝이다. 세션이 열리기 전에 떼면 열린 뒤 그 누름 시간으로 판정한다.
+- **시작할 때 막는 것**(알림 줄 한 줄): 비밀번호 칸(마이크 단추도 끈다), 마이크 권한 없음(「앱 열기」), core 가 아직 없음, `NotReady` 의 `no_stt`(「앱 열기」)·`no_local_stt`·`vad_failed`·`busy`, 처리 중의 누름(`busy`), 마이크를 열지 못함(세션을 취소한다).
+- **넣기:** 커서 앞 한 글자(`getTextBeforeCursor(1)`)와 결과로 `needsLeadingSpace` → `commitText(text, 1)` → `pressEnter` 면 엔터 동작 한 번. 넣으면 `reportInsert(INSERTED)`, `commitText` 가 거짓이면 `FAILED` 와 알림 「입력 칸에 넣지 못했어요」·「넣기」.
+- **처리 중 키보드가 내려가거나 연결이 바뀌면** 넣지 않고 `reportInsert(FAILED)`(D-78 결정 6). 같은 칸인지는 `FieldKey`, 같은 연결인지는 `ConnectionTarget` 이 감싼 `InputConnection` 의 동일성으로 본다. 넣지 못한 받아쓰기는 **메모리에만** 든다(내용을 디스크에 쓰지 않는다 — 프로세스가 죽으면 사라지고 기록에만 남는다). 다음에 키보드를 열 때 한 번 보이고, 같은 칸이면 「넣기」(→ `INSERTED`, `insert_failed` 가 `inserted` 가 된다), 다른 칸이면 「기록에서 보기」(기록 화면은 작업 D 몫이라 지금은 앱을 연다)와 「닫기」. 보인 뒤 다시 열면 치운다.
+- **프로필 칩:** 녹음 전에 `chooseProfile(packageName, 칩)` 으로 보인다(칩이 아니면 「앱에 맞춤」). 메뉴는 「앱에 맞춰 고르기」와 켜진 프로필. 칩으로 고른 것은 그 입력 칸(`FieldKey`)에서만, 프로세스가 사는 동안만 쓴다.
+- **미리보기 띠는 아직 없다(작업 C).** 그때까지 결과의 `insertMode` 가 `PREVIEW`·`PREVIEW_ON_CHANGE` 여도 바로 넣는다.
+- **선택 텍스트는 아직 넘기지 않는다(작업 C).** `commitText` 는 선택을 대체하므로 선택이 있는 칸에서는 지금 선택이 결과로 바뀐다.
+
 ## 매니페스트
 
 | 항목 | 값 | 출처 |
@@ -140,7 +175,8 @@ Rust 의 reqwest 는 rustls 와 `rustls-platform-verifier` 로 서버 인증서�
 | 기능 | `android.hardware.camera`·`.autofocus` 는 `required="false"` | 카메라가 없는 기기도 URI 붙여넣기로 연결한다(D-75 사용자 결정 7). `CAMERA` 권한이 카메라를 필수 기능으로 만들지 않게 한다 |
 | `<queries>` | `ACTION_MAIN` + `CATEGORY_LAUNCHER` | 프로필 대상 앱 고르기. `QUERY_ALL_PACKAGES` 를 쓰지 않는다(D-75 「프로필」) |
 | 백업 | `allowBackup="false"`, `fullBackupContent="false"`, `dataExtractionRules` 가 클라우드 백업·기기 대 기기 전송 둘 다에서 모든 영역을 뺀다 | D-75 「백업」. `allowBackup=false` 만으로는 Android 12 이상의 기기 대 기기 전송이 남는다 |
-| 런처 | `MainActivity`(`exported`) | IME 의 설정 화면도 겸한다(작업 B 가 `android:settingsActivity` 로 잇는다) |
+| 런처 | `MainActivity`(`exported`) | IME 의 설정 화면도 겸한다(`res/xml/method.xml` 의 `android:settingsActivity`) |
+| 입력기 | `ime.TalkloftInputMethodService`(`exported`, `android:permission="android.permission.BIND_INPUT_METHOD"`, `android.view.InputMethod` 인텐트, `android.view.im` 메타데이터 `@xml/method`) | 시스템만 묶을 수 있다. 언어 하위 유형을 두지 않는다 — 받아쓰기 언어는 설정이 정한다(D-76) |
 | 화면 언어 | `androidResources.generateLocaleConfig`, `res/resources.properties` 의 `unqualifiedResLocale=en` | 앱별 언어(Android 13 이상) 목록을 `values-*` 에서 만든다 |
 
 - **합친 매니페스트가 기준이다.** 의존 라이브러리가 권한을 더할 수 있다. AndroidX core 는 앱 자신의 서명 권한 `dev.talkloft.android.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` 을 더한다(다른 앱에 주는 권한이 아니라 동적 리시버 보호용). WorkManager(작업 E)는 `WAKE_LOCK`·`RECEIVE_BOOT_COMPLETED`·`FOREGROUND_SERVICE` 를 더한다 — 그때 `ManifestTest` 가 걸리고, 목록을 고칠지 `tools:node="remove"` 로 뺄지를 그 작업이 D-75 「권한 목록」에 비춰 정한다.
@@ -168,6 +204,10 @@ CI 는 에뮬레이터를 돌리지 않는다(D-72·D-75). 모두 JVM 이다.
 | `:core-bridge` | `BridgeTest` | 데이터 폴더 자리, 기기 이름 고르기, `.so` 없는 열기가 예외 없이 `no_native_library`, 오류 갈래·코드, 가짜 파사드(키 값이 읽기에 없음, `failNext`) |
 | `:app` | `ManifestTest` (Robolectric) | 합친 매니페스트의 권한 목록이 위 표와 같음, 백업 끔, 추출 규칙이 두 절에서 모든 영역을 뺌, 런처 화면 |
 | `:app` | `StringsTest` (Robolectric) | 한국어 기기는 `values-ko`, 다른 언어는 영어, 코드 → 문구 |
+| `:app` | `ManifestTest` 의 입력기 줄 | 입력기 서비스가 하나이고 `BIND_INPUT_METHOD` 로 지켜지며, `method.xml` 의 설정 화면이 `MainActivity` |
+| `:app` | `FieldInfoTest` (JVM) | 비밀번호 칸 입력 종류 비트 조합 표, 시크릿 칸, 엔터 동작, 같은 칸 |
+| `:app` | `KeyboardControllerTest` (JVM, 가짜 파사드·입력 칸·마이크, 시각 주입) | D-75 「녹음 흐름」 그림의 화살표: 시작에서 막는 것 전부, hybrid(0.5초 경계, 열리기 전에 뗌), PCM·음량, 취소·내려감(녹음 중·시작 중), 처리 중 내려감 → `FAILED` → 같은 칸 「넣기」 → `INSERTED`, 다른 칸·한 번만, 연결이 바뀜, `commitText` 실패, 띄어쓰기, `press_enter`(동작·줄바꿈·넣지 못하면 안 보냄), 빈 결과·STT 실패 알림, 시크릿 칸, 프로필 칩 |
+| `:lint-rules` | `SensitiveLogDetectorTest` (lint-tests) | 로그 호출·문자열 틀·잇기 안의 `expose()` 는 오류, 변수로 받아 넣기·`charLen()`·다른 클래스의 `expose()` 는 통과 |
 
 - `KeystoreSecretCipher` 의 암호화·키 만들기는 JVM 에서 돌지 않는다(Robolectric 에 `AndroidKeyStore` 가 없다). 감싼 꼴 파싱만 `KeystoreFrameTest` 가 보고, 나머지는 기기 확인 몫이다(아래).
 - Robolectric 의 SDK 36 환경은 JDK 내부(`jdk.internal.access`)를 만지므로 단위 시험 JVM 에 `--add-exports=java.base/jdk.internal.access=ALL-UNNAMED` 를 준다(`app/build.gradle.kts`).
@@ -191,6 +231,7 @@ CI 의 `android` 잡(Ubuntu)은 위 「빌드」의 순서로 Rust 를 Android �
 - [ ] 여러 앱(카카오톡, Slack, Chrome 주소창과 본문, Gmail, 메모 앱)에서 받아쓰기·넣기, 프로필 자동 선택, 칩으로 바꾸기, `press_enter`.
 - [ ] 비밀번호 칸(앱 로그인, 웹 로그인)에서 마이크가 꺼지는지, Chrome 시크릿 탭에서 기록에 남지 않는지.
 - [ ] 키보드가 떠 있는 동안 포그라운드 서비스 없이 녹음이 되는지, 녹음 중 화면 끄기·앱 바꾸기의 취소, 처리 중 키보드 내려감 → 다음에 「넣기」.
+- [ ] 키보드(작업 B): 시스템 입력기 목록에 「talkloft 받아쓰기」가 보이고 켜지는지, Compose 입력 뷰가 그려지는지(뷰 트리 소유자), 키보드를 여러 번 내렸다 올려도(`onCreateInputView` 반복) 그려지는지, 높이·창 인셋, hybrid 0.5초 손맛, 음량 고리, 지우기 반복, 「키보드 바꾸기」(API 28 이상은 앞 키보드, 아래는 고르기 창), 엔터의 보내기·검색 동작, 「앱 열기」, Silero 모델이 풀려 `vad_failed` 가 나지 않는지, 16 kHz 를 주지 않는 기기.
 - [ ] 미리보기 띠, 선택 텍스트 맥락(선택 뒤에 들어가는지).
 - [ ] 집 밖 휴대폰 망에서 원격·클라우드·릴레이의 꼬리 지연, 릴레이에 닿지 않을 때 단계별 폴백.
 - [ ] WorkManager 15분 주기가 실제로 얼마나 밀리는지.
@@ -207,6 +248,6 @@ CI 의 `android` 잡(Ubuntu)은 위 「빌드」의 순서로 Rust 를 Android �
 | 작업 | 더하는 것 |
 | --- | --- |
 | D-72 C 후속 | 세션 겉면을 `RealFfiTest` 에(취소가 진행 중 HTTP 를 끊는지, `SessionListener` 가 던진 예외) — 파사드에 세션이 생기고(D-75) ffi 로 원격 STT 제공자(`stt.providers.<id>`, 맵 값)를 만들 수 있게 된 뒤다. 지금 `SettingValue` 는 스칼라뿐이다. |
-| D-75 B | IME 서비스·`method.xml`·`android:settingsActivity`, 세션 겉면을 파사드에, Kotlin 로그 lint 사용자 규칙 |
+| D-75 C | 미리보기 띠(`insertMode`), 선택 텍스트(`getSelectedText` → `DictationRequest.selection`, 선택 끝으로 옮기기, 비밀번호 칸에서는 읽지 않음) |
 | D-75 D | 첫 실행·설정 화면, 진단 정보 내보내기(`LogRing`), 앱 아이콘, `FLAG_SECURE`, 「정보」 화면의 ONNX Runtime 고지 — microsoft/onnxruntime 태그 `v1.24.2` 의 `LICENSE`(MIT)와 `ThirdPartyNotices.txt`. AAR 에는 고지 파일이 없다(위 「릴리스 확인」) |
 | D-75 E | `SyncWorker`(WorkManager, 합친 매니페스트 권한을 위 「매니페스트」대로 정리) |

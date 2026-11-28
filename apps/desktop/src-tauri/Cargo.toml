@@ -76,3 +76,5 @@ zip.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "test-util"] }
 # 정산이 오지 않는 붙여넣기를 흉내 낸다(`PasteInFlight::with_limit`).
 talkloft-platform = { workspace = true, features = ["test-support"] }
+# 로그를 보는 시험을 자식 프로세스 + 전역 구독자로 돌린다(`talkloft_core::test_support`).
+talkloft-core = { workspace = true, features = ["test-support"] }

@@ -1,8 +1,10 @@
 //! 내용 디버그 모드(logging.md 「내용 디버그 모드」): 켜져 있으면 받아쓴 내용은 `content-*.log` 에만 가고 일반 로그에는
 //! 가지 않는다.
 //!
-//! 이 시험은 따로 된 시험 바이너리다. 범위 구독자(`set_default`)를 거는 시험이 다른 시험과 같은 프로세스에서 병렬로
-//! 돌면 tracing 의 호출 지점 관심 캐시가 엇갈려 일반 로그 줄이 가끔 빠진다(단위 시험으로 두었을 때 8번 중 1번).
+//! 이 시험은 따로 된 시험 바이너리이고 시험이 하나뿐이며, 구독자를 전역으로 건다(실제 앱의 `logging::init` 과 같은 길).
+//! 범위 구독자(`set_default`)는 그 스레드의 줄만 받아 블로킹 스레드(수정 로그 저장 등)의 줄을 보지 못하고, 그 스레드가
+//! 먼저 지난 로그 자리는 tracing 의 호출 지점 관심 캐시에 「받는 구독자 없음」으로 굳어 이 스레드의 줄까지 빠질 수 있다
+//! (단위 시험으로 두었을 때 8번 중 1번, logging.md 「시험」).
 
 use std::collections::VecDeque;
 use std::fs;
@@ -228,7 +230,7 @@ async fn content_debug_mode_writes_text_only_to_the_content_log() {
     let mut options = LogOptions::new(LogKind::App, logs.path(), &LoggingConfig::default());
     options.content_debug_until = Some("2999-01-01T00:00:00Z".into());
     let (dispatch, logging) = logging::build(options, Arc::new(SystemClock)).unwrap();
-    let _guard = tracing::dispatcher::set_default(&dispatch);
+    tracing::dispatcher::set_global_default(dispatch).unwrap();
 
     // 새 설정 DB의 처음 값과 같은 설정.
     let config = Arc::new(
@@ -295,13 +297,12 @@ async fn content_debug_mode_writes_text_only_to_the_content_log() {
     dictation.preview_submit(false, None).unwrap();
     let done = processing.await.unwrap();
     assert_eq!(done.status, talkloft_store::UtteranceStatus::Inserted);
-    // 고친 결과는 수정 로그에 남았다(그 로그 줄은 블로킹 스레드라 이 범위 구독자 밖이다).
+    // 고친 결과는 수정 로그에 남았다(그 로그 줄은 블로킹 스레드에서 난다 — 아래 `correction saved`).
     let corrected = store.lock().unwrap().latest_correction(&done.id).unwrap();
     assert_eq!(corrected.unwrap().corrected_text.expose(), EDITED);
     drop(dictation);
+    // 쓰는 스레드를 닫아 남은 줄을 파일에 흘린다. 전역 구독자는 프로세스 끝까지 남는다.
     drop(logging);
-    drop(_guard);
-    drop(dispatch);
 
     let (mut content, mut general) = (String::new(), String::new());
     for entry in fs::read_dir(logs.path()).unwrap() {
@@ -325,6 +326,8 @@ async fn content_debug_mode_writes_text_only_to_the_content_log() {
     assert!(general.contains("dictation started"), "{general}");
     assert!(general.contains("dictation finished"), "{general}");
     assert!(general.contains("preview closed"), "{general}");
+    // 블로킹 스레드의 줄도 잡혔다(범위 구독자였을 때는 빠졌다).
+    assert!(general.contains("correction saved"), "{general}");
     assert!(
         !general.contains("카나리아"),
         "text leaked into the general log: {general}"

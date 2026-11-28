@@ -507,19 +507,22 @@ async fn a_raw_end_without_a_reason_is_recorded_from_the_status() {
 }
 
 /// 기기가 다시 한 사전 치환이 릴레이의 치환과 다르면 경고 한 줄(길이만)을 남기고 기기 것을 쓴다. 같으면 남기지 않는다.
+///
+/// 로그는 자식 프로세스 + 전역 구독자로 본다(`crate::test_support`). 범위 구독자로 보면 병렬로 도는 다른 시험이 구독자 없이
+/// `Trace::from_session` 의 자리를 먼저 지날 때 그 줄이 빠져, 「경고가 없다」·「카나리아가 없다」가 거짓으로 통과할 수 있다.
+#[test]
+fn a_replacement_mismatch_with_the_relay_is_warned_without_content() {
+    crate::test_support::run_log_child(
+        "session::integrated::tests::a_replacement_mismatch_with_the_relay_is_warned_without_content_child",
+    );
+}
+
 #[tokio::test(start_paused = true)]
-async fn a_replacement_mismatch_with_the_relay_is_warned_without_content() {
-    #[derive(Clone, Default)]
-    struct Buf(Arc<std::sync::Mutex<Vec<u8>>>);
-    impl std::io::Write for Buf {
-        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(b);
-            Ok(b.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
+#[ignore = "자식 프로세스 전용: a_replacement_mismatch_with_the_relay_is_warned_without_content 가 띄운다"]
+async fn a_replacement_mismatch_with_the_relay_is_warned_without_content_child() {
+    let Some(logs) = crate::test_support::capture_logs() else {
+        return;
+    };
     const CANARY: &str = "카나리아치환";
     for (relay_replaced, warned) in [(None, false), (Some(CANARY), true)] {
         let stt = local_stt();
@@ -530,23 +533,21 @@ async fn a_replacement_mismatch_with_the_relay_is_warned_without_content() {
         let relay = FakePipeline::new();
         *relay.outcome.lock().unwrap() = Some(outcome);
         let (out, _) = record(relay, &stt).await;
-        let buf = Buf::default();
-        let writer = buf.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::TRACE)
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
-        let trace = tracing::subscriber::with_default(subscriber, || {
-            Trace::from_session(out, &Replacer::default(), TraceContext::default())
-        });
-        let logs = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
-        assert_eq!(
-            logs.contains("relay replaced text differs"),
-            warned,
-            "{logs}"
+        let trace = Trace::from_session(out, &Replacer::default(), TraceContext::default());
+        let lines = logs.take();
+        // 캡처가 실제로 돌았다(같은 함수의 다른 자리). 빠진 줄은 아래 검사를 비껴간다.
+        assert!(
+            lines.iter().any(|l| l.contains("dictionary applied")),
+            "{lines:?}"
         );
-        assert!(!logs.contains(CANARY), "{logs}");
+        assert_eq!(
+            lines
+                .iter()
+                .any(|l| l.contains("relay replaced text differs")),
+            warned,
+            "{lines:?}"
+        );
+        assert!(lines.iter().all(|l| !l.contains(CANARY)), "{lines:?}");
         assert_eq!(
             trace.replaced.as_ref().unwrap().text.expose(),
             "0번 1번 2번"
@@ -557,19 +558,21 @@ async fn a_replacement_mismatch_with_the_relay_is_warned_without_content() {
 /// 기기가 같은 묶음으로 조립한 프롬프트(D-74 「결정적 단계가 같은지」): 릴레이가 정리를 불렀으면 기록의
 /// `prompt_version_id` 열과 `prompt_version` 행이 기기의 것이고, 릴레이의 ID 와 다르면 두 ID 만 담은 경고 한 줄을 남긴다.
 /// 정리를 부르지 않은 발화(짧은 발화)에는 열을 채우지 않는다.
+///
+/// 로그는 자식 프로세스 + 전역 구독자로 본다(`crate::test_support`, 위 시험과 같은 까닭).
+#[test]
+fn the_device_prompt_is_recorded_and_compared_with_the_relay() {
+    crate::test_support::run_log_child(
+        "session::integrated::tests::the_device_prompt_is_recorded_and_compared_with_the_relay_child",
+    );
+}
+
 #[tokio::test(start_paused = true)]
-async fn the_device_prompt_is_recorded_and_compared_with_the_relay() {
-    #[derive(Clone, Default)]
-    struct Buf(Arc<std::sync::Mutex<Vec<u8>>>);
-    impl std::io::Write for Buf {
-        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(b);
-            Ok(b.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
+#[ignore = "자식 프로세스 전용: the_device_prompt_is_recorded_and_compared_with_the_relay 가 띄운다"]
+async fn the_device_prompt_is_recorded_and_compared_with_the_relay_child() {
+    let Some(logs) = crate::test_support::capture_logs() else {
+        return;
+    };
     let device_cleaner = cleaner();
     let device_id = device_cleaner.prompt().version_id().as_str().to_owned();
     for (relay_id, warned, skipped) in [
@@ -585,21 +588,19 @@ async fn the_device_prompt_is_recorded_and_compared_with_the_relay() {
         *relay.outcome.lock().unwrap() = Some(outcome);
         let (out, _) = record(relay, &stt).await;
         let mut trace = Trace::from_session(out, &Replacer::default(), TraceContext::default());
-        let buf = Buf::default();
-        let writer = buf.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::TRACE)
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
-        tracing::subscriber::with_default(subscriber, || {
-            trace.set_integrated_prompt(&device_cleaner);
-        });
-        let logs = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        trace.set_integrated_prompt(&device_cleaner);
+        let lines = logs.take();
+        // 캡처가 실제로 돌았다(이 발화의 `Trace::from_session` 줄). 빠진 줄은 아래 검사를 비껴간다.
+        assert!(
+            lines.iter().any(|l| l.contains("dictionary applied")),
+            "{lines:?}"
+        );
         assert_eq!(
-            logs.contains("relay prompt version differs"),
+            lines
+                .iter()
+                .any(|l| l.contains("relay prompt version differs")),
             warned,
-            "{logs}"
+            "{lines:?}"
         );
         let store = Arc::new(std::sync::Mutex::new(
             talkloft_store::Store::open_in_memory().unwrap(),

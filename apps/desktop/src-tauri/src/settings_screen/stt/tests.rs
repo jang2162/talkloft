@@ -696,6 +696,44 @@ fn the_remote_kind_points_at_or_creates_its_provider() {
     );
 }
 
+/// 지금 `stt.remote` 가 그 종류면 종류를 다시 눌러도 그대로 둔다 — ID 순 첫 것(`dg`)으로 옮기지 않는다(판단 5). 종류를
+/// 오가도 앞 제공자의 내용은 그대로다.
+#[test]
+fn picking_the_current_kind_again_keeps_the_current_remote_and_its_contents() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    server(&runtime, "http://100.64.0.10:8080/v1");
+    saved(edit(&runtime, SpeechEdit::SetUseKey { on: true }));
+    let before = stt_doc(&stored(&runtime))["providers"]["remote"].clone();
+    write(
+        &runtime,
+        "stt.providers.dg",
+        json!({ "type": "deepgram", "api_key": "keychain:dg" }),
+    );
+    write(
+        &runtime,
+        "stt.providers.dg2",
+        json!({ "type": "deepgram", "api_key": "keychain:dg2", "model": "nova-2" }),
+    );
+    write(&runtime, "stt.remote", json!("dg2"));
+    let kind = |k| SpeechEdit::SetRemoteKind { remote_kind: k };
+
+    let v = saved(edit(&runtime, kind(RemoteKind::Deepgram)));
+    assert_eq!(stt_doc(&stored(&runtime))["remote"], "dg2");
+    assert_eq!(v.speech.cloud.unwrap().id, "dg2");
+
+    // 다른 종류로 갔다 오면 그 종류의 ID 순 첫 것이다. 제공자 내용은 어느 쪽도 바뀌지 않는다.
+    saved(edit(&runtime, kind(RemoteKind::OwnServer)));
+    saved(edit(&runtime, kind(RemoteKind::Deepgram)));
+    let doc = stt_doc(&stored(&runtime));
+    assert_eq!(doc["remote"], "dg");
+    assert_eq!(doc["providers"]["remote"], before, "내 서버 제공자 그대로");
+    assert_eq!(
+        doc["providers"]["dg2"],
+        json!({ "type": "deepgram", "api_key": "keychain:dg2", "model": "nova-2" })
+    );
+}
+
 /// 클라우드 칸: 모델은 비우면 지우고(기본 모델), 무보존은 ElevenLabs 만이며 끄면 지운다. 보존 표시가 따라 바뀐다.
 #[test]
 fn cloud_fields_write_model_and_zero_retention() {

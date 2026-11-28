@@ -552,7 +552,7 @@ flowchart LR
 | 연결 확인 | 단추. 저장된 설정으로 한 번 보낸다 | 저장하지 않는다 |
 
 - 원격 제공자가 없으면(`stt.remote`가 없음) 주소와 모델 칸은 함께 저장한다. 한 쓰기에서 `stt.providers.remote`(`type: openai_compatible`, `base_url`, `model`)를 만들고 `stt.remote: remote`를 쓴다. 그 이름의 제공자가 이미 있으면(가져온 것) `remote-2`부터 번호를 붙인다. 원격 제공자가 있으면 각 칸을 따로 저장하고, 가져오기로 넣은 다른 ID의 제공자면 그 ID의 값을 고친다.
-- 칸 이름 「주소」·「모델」·「인증 키」는 종류가 「내 서버」일 때의 칸이다. 종류를 Deepgram·ElevenLabs 로 고르면 그 종류의 제공자가 있으면(ID 순 첫 것) `stt.remote` 를 그것으로 바꾸고, 없으면 한 쓰기에서 `stt.providers.deepgram`(`type: deepgram`, `api_key: keychain:deepgram`) 또는 `stt.providers.elevenlabs`(`type: elevenlabs`, `api_key: keychain:elevenlabs`)를 만들고 `stt.remote` 를 쓴다(그 ID 가 이미 다른 종류로 있으면 `-2` 부터). 「내 서버」로 되돌리면 `openai_compatible` 제공자가 있으면 그것을 가리키고, 없으면 주소·모델 칸을 함께 저장하는 아래 규칙대로다. 앞의 제공자는 지우지 않는다. 가격은 보이지 않고 「요금은 <회사> 계정에 청구된다」를 보인다(D-73).
+- 칸 이름 「주소」·「모델」·「인증 키」는 종류가 「내 서버」일 때의 칸이다. 종류를 Deepgram·ElevenLabs 로 고르면 지금 `stt.remote` 가 그 종류면 그대로 두고, 아니면 그 종류의 제공자가 있으면(ID 순 첫 것) `stt.remote` 를 그것으로 바꾸고, 없으면 한 쓰기에서 `stt.providers.deepgram`(`type: deepgram`, `api_key: keychain:deepgram`) 또는 `stt.providers.elevenlabs`(`type: elevenlabs`, `api_key: keychain:elevenlabs`)를 만들고 `stt.remote` 를 쓴다(그 ID 가 이미 다른 종류로 있으면 `-2` 부터). 「내 서버」로 되돌리면(지금 원격이 「내 서버」면 그대로) `openai_compatible` 제공자가 있으면 그것을 가리키고, 없으면 주소·모델 칸을 함께 저장하는 아래 규칙대로다. 앞의 제공자는 지우지 않는다. 가격은 보이지 않고 「요금은 <회사> 계정에 청구된다」를 보인다(D-73).
 - 원격 제공자가 없을 때 「원격 먼저」·「원격만」을 고르면 저장하지 않고 칸 옆에 「원격 서버 주소와 모델을 먼저 저장한다」를 보인다(화면 단계 오류).
 - 주소는 저장하기 전에 LLM 주소와 같은 검사(`http(s)`, 호스트 있음)를 한다.
 - 「키 사용」을 끄면 `api_key` 참조만 지운다. 보안 저장소의 키는 API 키 화면에서 지운다(다른 제공자가 같은 이름을 참조할 수 있다).

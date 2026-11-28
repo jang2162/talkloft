@@ -137,9 +137,9 @@ export const prefs = {
       return `${what} ${items.length > 1 ? "are" : "is"} sent to ${place}.`;
     },
     cloudPlace: (vendor: string, host: string) => `${vendor} (${host}, cloud)`,
-    retentionNoTraining: "It's asked not to use them for training.",
-    retentionNotStored: "It's asked not to keep any record (zero retention mode).",
-    retentionKept: (vendor: string) => `Records are kept under ${vendor}'s policy.`,
+    retentionNoTraining: "The app asks Deepgram not to use it for model training.",
+    retentionNotStored: "The app asks ElevenLabs not to keep any record (zero retention mode).",
+    retentionKept: (vendor: string) => `Records are kept according to the ${vendor} data policy.`,
     remoteFirstNoModel: "The on-device model isn't downloaded, so dictation fails if the remote server fails.",
     remoteOnlyModel: "This model isn't used while the mode is Remote only.",
     profileLine: (name: string, mode: string) => `${name}: ${mode}`,

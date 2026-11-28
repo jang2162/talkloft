@@ -612,7 +612,7 @@ test("STT 전송 표시는 host SttDisclosure 로 고른다: 없으면 숨기고
     );
     assert.equal(
       sttDisclosureText(eleven),
-      "Your audio is sent to ElevenLabs (api.elevenlabs.io, cloud). Records are kept under ElevenLabs's policy.",
+      "Your audio is sent to ElevenLabs (api.elevenlabs.io, cloud). Records are kept according to the ElevenLabs data policy.",
     );
   } finally {
     setLang("ko");

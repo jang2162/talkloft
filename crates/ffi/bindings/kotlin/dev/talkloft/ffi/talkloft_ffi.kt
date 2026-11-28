@@ -874,19 +874,31 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_check_relay(
     ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_check_stt(
+    ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_choose_profile(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_connect_relay(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_delete_api_key(
     ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_delete_history(
+    ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_device_id(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_device_settings(
     ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_diagnostics_settings(
+    ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_dictionary(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_disconnect_relay(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_history(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_history_detail(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_language_settings(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_pipeline_disclosure(
     ): Int
@@ -910,9 +922,13 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_report_preview(
     ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_save_correction(
+    ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_set_api_key(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_set_default_profile(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_set_dictation_language(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_set_profile_key(
     ): Int
@@ -1007,20 +1023,32 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_check_relay(`ptr`: Long,`relayId`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_check_stt(`ptr`: Long,`remote`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_choose_profile(`ptr`: Long,`appPackage`: RustBuffer.ByValue,`profileId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_connect_relay(`ptr`: Long,`relayId`: RustBuffer.ByValue,`uri`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_delete_api_key(`ptr`: Long,`name`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_delete_history(`ptr`: Long,`utteranceId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_device_id(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_device_settings(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_diagnostics_settings(`ptr`: Long,
+    ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_dictionary(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_disconnect_relay(`ptr`: Long,`relayId`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_history(`ptr`: Long,`limit`: Int,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_history_detail(`ptr`: Long,`utteranceId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_language_settings(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_pipeline_disclosure(`ptr`: Long,`profileId`: RustBuffer.ByValue,`check`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_pipeline_settings(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1043,9 +1071,13 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_report_preview(`ptr`: Long,`utteranceId`: RustBuffer.ByValue,`draft`: Long,`result`: RustBuffer.ByValue,`previewMs`: Long,
     ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_save_correction(`ptr`: Long,`utteranceId`: RustBuffer.ByValue,`text`: Long,
+    ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_set_api_key(`ptr`: Long,`name`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_set_default_profile(`ptr`: Long,`id`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_set_dictation_language(`ptr`: Long,`primary`: RustBuffer.ByValue,`mixed`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_set_profile_key(`ptr`: Long,`id`: RustBuffer.ByValue,`keyPath`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,
     ): Long
@@ -1256,6 +1288,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_check_relay() and 0xFFFF) != 26772) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_check_stt() and 0xFFFF) != 17685) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_choose_profile() and 0xFFFF) != 48135) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1265,16 +1300,31 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_delete_api_key() and 0xFFFF) != 18118) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_delete_history() and 0xFFFF) != 10038) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_device_id() and 0xFFFF) != 6959) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_device_settings() and 0xFFFF) != 40859) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_diagnostics_settings() and 0xFFFF) != 1156) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_dictionary() and 0xFFFF) != 62560) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_disconnect_relay() and 0xFFFF) != 35773) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_history() and 0xFFFF) != 4812) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_history_detail() and 0xFFFF) != 6409) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_language_settings() and 0xFFFF) != 33997) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_pipeline_disclosure() and 0xFFFF) != 61205) {
@@ -1310,10 +1360,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_report_preview() and 0xFFFF) != 23229) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_save_correction() and 0xFFFF) != 45094) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_set_api_key() and 0xFFFF) != 41587) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_set_default_profile() and 0xFFFF) != 31204) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_set_dictation_language() and 0xFFFF) != 25173) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_set_profile_key() and 0xFFFF) != 18068) {
@@ -1604,6 +1660,33 @@ private class UniffiJnaCleanable(
 
 private fun UniffiCleaner.Companion.create(): UniffiCleaner = UniffiJnaCleaner()
 
+
+/**
+ * @suppress
+ */
+public object FfiConverterUShort: FfiConverter<UShort, Short> {
+    override fun lift(value: Short): UShort {
+        return value.toUShort()
+    }
+
+    fun lift(value: Int): UShort {
+        return value.toUShort()
+    }
+
+    override fun read(buf: ByteBuffer): UShort {
+        return lift(buf.getShort())
+    }
+
+    override fun lower(value: UShort): Short {
+        return value.toShort()
+    }
+
+    override fun allocationSize(value: UShort) = 2UL
+
+    override fun write(value: UShort, buf: ByteBuffer) {
+        buf.putShort(value.toShort())
+    }
+}
 
 /**
  * @suppress
@@ -2987,6 +3070,12 @@ public interface TalkloftCoreInterface {
     suspend fun `checkRelay`(`relayId`: kotlin.String): RelayCheckView
     
     /**
+     * 원격 STT 연결 확인(누를 때만, 규칙 11): `remote`(없으면 기기 `stt.remote`)의 제공자 키만 읽어 1초 무음을 그 종류의
+     * 전사 요청 하나로 보낸다(데스크톱 설정 화면과 같은 host `SttCheckRequest`). 결과는 코드다.
+     */
+    suspend fun `checkStt`(`remote`: kotlin.String?): SttCheckView
+    
+    /**
      * 이 입력 칸에서 쓸 프로필(D-75 「프로필 고르는 순서」): 칩으로 고른 `profile_id`(켜진 프로필일 때) → 입력 대상
      * 패키지(`match.android_package`, 목록 순서상 처음) → `default`. `start_dictation` 이 같은 규칙으로 고르므로 키보드의
      * 프로필 칩은 녹음 전에 이것을 보인다. 아무것도 아니면 `None`(기본 설정으로 받아쓴다).
@@ -3010,11 +3099,21 @@ public interface TalkloftCoreInterface {
     suspend fun `deleteApiKey`(`name`: kotlin.String): ApiKeyDeleted
     
     /**
+     * 기록에서 지운다(톰스톤). 지웠으면 `true`.
+     */
+    suspend fun `deleteHistory`(`utteranceId`: kotlin.String): kotlin.Boolean
+    
+    /**
      * 이 기기 ID(ULID 글자).
      */
     fun `deviceId`(): kotlin.String
     
     fun `deviceSettings`(): DeviceSettingsView
+    
+    /**
+     * 진단 정보의 설정 사본(가림, 몫마다 한 파일). 판·로그 줄은 Kotlin 이 붙인다(D-75 「진단 정보 내보내기」).
+     */
+    suspend fun `diagnosticsSettings`(): List<DiagnosticsFileView>
     
     fun `dictionary`(): DictionaryView
     
@@ -3023,6 +3122,21 @@ public interface TalkloftCoreInterface {
      * 지우고 토큰을 지운다. `deleted` 는 토큰이 있었는가다.
      */
     suspend fun `disconnectRelay`(`relayId`: kotlin.String): ApiKeyDeleted
+    
+    /**
+     * 최근 받아쓰기(새것부터, 많아야 500줄).
+     */
+    suspend fun `history`(`limit`: kotlin.UInt): List<HistoryItemView>
+    
+    /**
+     * 한 발화. 없거나 지운 발화는 `None`, ULID 가 아니면 `Internal { utterance_id }`.
+     */
+    suspend fun `historyDetail`(`utteranceId`: kotlin.String): HistoryDetailView?
+    
+    /**
+     * 받아쓰기 언어(사전 몫 `language`, D-76)와 고를 수 있는 팩.
+     */
+    fun `languageSettings`(): LanguageSettingsView
     
     /**
      * 통합 처리 전송 표시: 그 프로필(`profileId`, 없으면 기기 설정)로 받아쓰면 무엇이 어느 릴레이로 가는가. 통합 처리가
@@ -3084,6 +3198,11 @@ public interface TalkloftCoreInterface {
     suspend fun `reportPreview`(`utteranceId`: kotlin.String, `draft`: PreviewDraft, `result`: PreviewResult, `previewMs`: kotlin.ULong): kotlin.Boolean
     
     /**
+     * 사람이 고친 결과를 수정 로그(`history_edit`)에 더한다. 보이는 결과와 같으면 쓰지 않고 `false`.
+     */
+    suspend fun `saveCorrection`(`utteranceId`: kotlin.String, `text`: SensitiveText): kotlin.Boolean
+    
+    /**
      * `keychain:<name>` 의 값을 `SecretStore` 에 쓰고 구성을 다시 만든다(새 키로 제공자를 만든다). 앞뒤 공백은 뗀다.
      * 값은 받자마자 `SecretString` 으로 감싸고 어디에도 남기지 않는다.
      */
@@ -3093,6 +3212,12 @@ public interface TalkloftCoreInterface {
      * 프로필 몫의 `default` 를 정한다. `None` 이면 지운다.
      */
     suspend fun `setDefaultProfile`(`id`: kotlin.String?): SettingsWriteResult
+    
+    /**
+     * 주 언어와 혼용 언어를 정한다. 주 언어가 바뀌면 혼용을 먼저 비운다 — 혼용은 주 언어 팩의 것만 쓸 수 있어 한 번에
+     * 바꾸면 중간 상태가 검증에 걸린다. 거절은 쓰기 경로의 `Config { invalid, "language.…" }`.
+     */
+    suspend fun `setDictationLanguage`(`primary`: kotlin.String, `mixed`: List<kotlin.String>): SettingsWriteResult
     
     /**
      * 프로필 본문 칸 하나를 정한다(본문 기준 점 경로: `llm.style`). 데스크톱 전용 칸(`hotkey`, `output`)과 내용 칸
@@ -3353,6 +3478,32 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
 
     
     /**
+     * 원격 STT 연결 확인(누를 때만, 규칙 11): `remote`(없으면 기기 `stt.remote`)의 제공자 키만 읽어 1초 무음을 그 종류의
+     * 전사 요청 하나로 보낸다(데스크톱 설정 화면과 같은 host `SttCheckRequest`). 결과는 코드다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `checkStt`(`remote`: kotlin.String?) : SttCheckView {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_check_stt(
+                uniffiHandle,
+                
+        FfiConverterOptionalString.lower(`remote`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeSttCheckView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * 이 입력 칸에서 쓸 프로필(D-75 「프로필 고르는 순서」): 칩으로 고른 `profile_id`(켜진 프로필일 때) → 입력 대상
      * 패키지(`match.android_package`, 목록 순서상 처음) → `default`. `start_dictation` 이 같은 규칙으로 고르므로 키보드의
      * 프로필 칩은 녹음 전에 이것을 보인다. 아무것도 아니면 `None`(기본 설정으로 받아쓴다).
@@ -3430,6 +3581,31 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
 
     
     /**
+     * 기록에서 지운다(톰스톤). 지웠으면 `true`.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `deleteHistory`(`utteranceId`: kotlin.String) : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_delete_history(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`utteranceId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * 이 기기 ID(ULID 글자).
      */override fun `deviceId`(): kotlin.String {
             return FfiConverterString.lift(
@@ -3457,6 +3633,30 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
     )
     }
     
+
+    
+    /**
+     * 진단 정보의 설정 사본(가림, 몫마다 한 파일). 판·로그 줄은 Kotlin 이 붙인다(D-75 「진단 정보 내보내기」).
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `diagnosticsSettings`() : List<DiagnosticsFileView> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_diagnostics_settings(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeDiagnosticsFileView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
 
     
     @Throws(TalkloftException::class)override fun `dictionary`(): DictionaryView {
@@ -3497,6 +3697,73 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
         TalkloftException.ErrorHandler,
     )
     }
+
+    
+    /**
+     * 최근 받아쓰기(새것부터, 많아야 500줄).
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `history`(`limit`: kotlin.UInt) : List<HistoryItemView> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_history(
+                uniffiHandle,
+                
+        FfiConverterUInt.lower(`limit`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeHistoryItemView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 한 발화. 없거나 지운 발화는 `None`, ULID 가 아니면 `Internal { utterance_id }`.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `historyDetail`(`utteranceId`: kotlin.String) : HistoryDetailView? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_history_detail(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`utteranceId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalTypeHistoryDetailView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 받아쓰기 언어(사전 몫 `language`, D-76)와 고를 수 있는 팩.
+     */
+    @Throws(TalkloftException::class)override fun `languageSettings`(): LanguageSettingsView {
+            return FfiConverterTypeLanguageSettingsView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(TalkloftException) { _status ->
+    UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_language_settings(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
 
     
     /**
@@ -3762,6 +4029,32 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
 
     
     /**
+     * 사람이 고친 결과를 수정 로그(`history_edit`)에 더한다. 보이는 결과와 같으면 쓰지 않고 `false`.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `saveCorrection`(`utteranceId`: kotlin.String, `text`: SensitiveText) : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_save_correction(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`utteranceId`),
+        FfiConverterTypeSensitiveText.lower(`text`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * `keychain:<name>` 의 값을 `SecretStore` 에 쓰고 구성을 다시 만든다(새 키로 제공자를 만든다). 앞뒤 공백은 뗀다.
      * 값은 받자마자 `SecretString` 으로 감싸고 어디에도 남기지 않는다.
      */
@@ -3800,6 +4093,33 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
                 uniffiHandle,
                 
         FfiConverterOptionalString.lower(`id`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeSettingsWriteResult.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 주 언어와 혼용 언어를 정한다. 주 언어가 바뀌면 혼용을 먼저 비운다 — 혼용은 주 언어 팩의 것만 쓸 수 있어 한 번에
+     * 바꾸면 중간 상태가 검증에 걸린다. 거절은 쓰기 경로의 `Config { invalid, "language.…" }`.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setDictationLanguage`(`primary`: kotlin.String, `mixed`: List<kotlin.String>) : SettingsWriteResult {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_set_dictation_language(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`primary`),
+        FfiConverterSequenceString.lower(`mixed`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -4120,6 +4440,31 @@ data class DeviceSettingsView (
      * `ui.language`(`system`·`ko`·`en`).
      */
     var `uiLanguage`: kotlin.String
+    , 
+    /**
+     * `llm.timeout_ms`(정리 제공자 하나의 기본 시간 제한).
+     */
+    var `llmTimeoutMs`: kotlin.UInt
+    , 
+    /**
+     * 원격 STT 제공자(원격 종류만, ID 순).
+     */
+    var `sttProviders`: List<SttProviderView>
+    , 
+    /**
+     * LLM 제공자(ID 순).
+     */
+    var `llmProviders`: List<LlmProviderView>
+    , 
+    /**
+     * `history.enabled`.
+     */
+    var `historyEnabled`: kotlin.Boolean
+    , 
+    /**
+     * `history.retention_days`. 없으면 지우지 않는다.
+     */
+    var `historyRetentionDays`: kotlin.UInt?
     
 ){
     
@@ -4141,6 +4486,11 @@ public object FfiConverterTypeDeviceSettingsView: FfiConverterRustBuffer<DeviceS
             FfiConverterOptionalString.read(buf),
             FfiConverterSequenceString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterSequenceTypeSttProviderView.read(buf),
+            FfiConverterSequenceTypeLlmProviderView.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalUInt.read(buf),
         )
     }
 
@@ -4149,7 +4499,12 @@ public object FfiConverterTypeDeviceSettingsView: FfiConverterRustBuffer<DeviceS
             FfiConverterOptionalString.allocationSize(value.`sttRemote`) +
             FfiConverterOptionalString.allocationSize(value.`sttLanguage`) +
             FfiConverterSequenceString.allocationSize(value.`llmChain`) +
-            FfiConverterString.allocationSize(value.`uiLanguage`)
+            FfiConverterString.allocationSize(value.`uiLanguage`) +
+            FfiConverterUInt.allocationSize(value.`llmTimeoutMs`) +
+            FfiConverterSequenceTypeSttProviderView.allocationSize(value.`sttProviders`) +
+            FfiConverterSequenceTypeLlmProviderView.allocationSize(value.`llmProviders`) +
+            FfiConverterBoolean.allocationSize(value.`historyEnabled`) +
+            FfiConverterOptionalUInt.allocationSize(value.`historyRetentionDays`)
     )
 
     override fun write(value: DeviceSettingsView, buf: ByteBuffer) {
@@ -4158,6 +4513,62 @@ public object FfiConverterTypeDeviceSettingsView: FfiConverterRustBuffer<DeviceS
             FfiConverterOptionalString.write(value.`sttLanguage`, buf)
             FfiConverterSequenceString.write(value.`llmChain`, buf)
             FfiConverterString.write(value.`uiLanguage`, buf)
+            FfiConverterUInt.write(value.`llmTimeoutMs`, buf)
+            FfiConverterSequenceTypeSttProviderView.write(value.`sttProviders`, buf)
+            FfiConverterSequenceTypeLlmProviderView.write(value.`llmProviders`, buf)
+            FfiConverterBoolean.write(value.`historyEnabled`, buf)
+            FfiConverterOptionalUInt.write(value.`historyRetentionDays`, buf)
+    }
+}
+
+
+
+/**
+ * 진단 정보의 설정 사본 한 파일(`config.yaml`·`profiles.yaml`·`dictionary.yaml`·`prompts/…`). 데스크톱 진단과 같은
+ * 가림(`export(redact: true)`: 키 자리의 평문, URL userinfo·쿼리, 파일 경로)을 거쳤다.
+ */
+data class DiagnosticsFileView (
+    var `name`: kotlin.String
+    , 
+    var `text`: SensitiveText
+    
+): Disposable{
+    
+
+    
+
+    
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+        
+    Disposable.destroy(
+        this.`name`,
+        this.`text`
+    )
+    }
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDiagnosticsFileView: FfiConverterRustBuffer<DiagnosticsFileView> {
+    override fun read(buf: ByteBuffer): DiagnosticsFileView {
+        return DiagnosticsFileView(
+            FfiConverterString.read(buf),
+            FfiConverterTypeSensitiveText.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DiagnosticsFileView) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterTypeSensitiveText.allocationSize(value.`text`)
+    )
+
+    override fun write(value: DiagnosticsFileView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterTypeSensitiveText.write(value.`text`, buf)
     }
 }
 
@@ -4428,6 +4839,379 @@ public object FfiConverterTypeDictionaryView: FfiConverterRustBuffer<DictionaryV
     override fun write(value: DictionaryView, buf: ByteBuffer) {
             FfiConverterSequenceString.write(value.`terms`, buf)
             FfiConverterSequenceTypeReplacementView.write(value.`replacements`, buf)
+    }
+}
+
+
+
+/**
+ * 한 발화 보기.
+ */
+data class HistoryDetailView (
+    var `item`: HistoryItemView
+    , 
+    var `rawText`: SensitiveText?
+    , 
+    var `replacedText`: SensitiveText?
+    , 
+    var `finalText`: SensitiveText?
+    , 
+    var `correctedText`: SensitiveText?
+    , 
+    var `sttProvider`: kotlin.String?
+    , 
+    var `sttModel`: kotlin.String?
+    , 
+    var `llmProvider`: kotlin.String?
+    , 
+    var `llmModel`: kotlin.String?
+    , 
+    var `audioMs`: kotlin.Long?
+    , 
+    var `latencyMs`: kotlin.Long?
+    
+): Disposable{
+    
+
+    
+
+    
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+        
+    Disposable.destroy(
+        this.`item`,
+        this.`rawText`,
+        this.`replacedText`,
+        this.`finalText`,
+        this.`correctedText`,
+        this.`sttProvider`,
+        this.`sttModel`,
+        this.`llmProvider`,
+        this.`llmModel`,
+        this.`audioMs`,
+        this.`latencyMs`
+    )
+    }
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeHistoryDetailView: FfiConverterRustBuffer<HistoryDetailView> {
+    override fun read(buf: ByteBuffer): HistoryDetailView {
+        return HistoryDetailView(
+            FfiConverterTypeHistoryItemView.read(buf),
+            FfiConverterOptionalTypeSensitiveText.read(buf),
+            FfiConverterOptionalTypeSensitiveText.read(buf),
+            FfiConverterOptionalTypeSensitiveText.read(buf),
+            FfiConverterOptionalTypeSensitiveText.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterOptionalLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: HistoryDetailView) = (
+            FfiConverterTypeHistoryItemView.allocationSize(value.`item`) +
+            FfiConverterOptionalTypeSensitiveText.allocationSize(value.`rawText`) +
+            FfiConverterOptionalTypeSensitiveText.allocationSize(value.`replacedText`) +
+            FfiConverterOptionalTypeSensitiveText.allocationSize(value.`finalText`) +
+            FfiConverterOptionalTypeSensitiveText.allocationSize(value.`correctedText`) +
+            FfiConverterOptionalString.allocationSize(value.`sttProvider`) +
+            FfiConverterOptionalString.allocationSize(value.`sttModel`) +
+            FfiConverterOptionalString.allocationSize(value.`llmProvider`) +
+            FfiConverterOptionalString.allocationSize(value.`llmModel`) +
+            FfiConverterOptionalLong.allocationSize(value.`audioMs`) +
+            FfiConverterOptionalLong.allocationSize(value.`latencyMs`)
+    )
+
+    override fun write(value: HistoryDetailView, buf: ByteBuffer) {
+            FfiConverterTypeHistoryItemView.write(value.`item`, buf)
+            FfiConverterOptionalTypeSensitiveText.write(value.`rawText`, buf)
+            FfiConverterOptionalTypeSensitiveText.write(value.`replacedText`, buf)
+            FfiConverterOptionalTypeSensitiveText.write(value.`finalText`, buf)
+            FfiConverterOptionalTypeSensitiveText.write(value.`correctedText`, buf)
+            FfiConverterOptionalString.write(value.`sttProvider`, buf)
+            FfiConverterOptionalString.write(value.`sttModel`, buf)
+            FfiConverterOptionalString.write(value.`llmProvider`, buf)
+            FfiConverterOptionalString.write(value.`llmModel`, buf)
+            FfiConverterOptionalLong.write(value.`audioMs`, buf)
+            FfiConverterOptionalLong.write(value.`latencyMs`, buf)
+    }
+}
+
+
+
+/**
+ * 기록 목록의 한 줄(새것부터).
+ */
+data class HistoryItemView (
+    var `id`: kotlin.String
+    , 
+    /**
+     * UTC 밀리초.
+     */
+    var `createdAtMs`: kotlin.Long
+    , 
+    /**
+     * 입력 대상 앱(Android 패키지 이름).
+     */
+    var `appId`: kotlin.String?
+    , 
+    var `profileId`: kotlin.String?
+    , 
+    /**
+     * storage.md `utterance.status`(`inserted`·`insert_unconfirmed`·`insert_failed`·`cancelled`·`failed` …).
+     */
+    var `status`: kotlin.String
+    , 
+    /**
+     * 보일 결과: 가장 최근 수정, 없으면 최종 글, 없으면 치환 후 글(데스크톱 기록 화면과 같은 순서).
+     */
+    var `text`: SensitiveText?
+    , 
+    var `corrected`: kotlin.Boolean
+    
+): Disposable{
+    
+
+    
+
+    
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+        
+    Disposable.destroy(
+        this.`id`,
+        this.`createdAtMs`,
+        this.`appId`,
+        this.`profileId`,
+        this.`status`,
+        this.`text`,
+        this.`corrected`
+    )
+    }
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeHistoryItemView: FfiConverterRustBuffer<HistoryItemView> {
+    override fun read(buf: ByteBuffer): HistoryItemView {
+        return HistoryItemView(
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalTypeSensitiveText.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: HistoryItemView) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterLong.allocationSize(value.`createdAtMs`) +
+            FfiConverterOptionalString.allocationSize(value.`appId`) +
+            FfiConverterOptionalString.allocationSize(value.`profileId`) +
+            FfiConverterString.allocationSize(value.`status`) +
+            FfiConverterOptionalTypeSensitiveText.allocationSize(value.`text`) +
+            FfiConverterBoolean.allocationSize(value.`corrected`)
+    )
+
+    override fun write(value: HistoryItemView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterLong.write(value.`createdAtMs`, buf)
+            FfiConverterOptionalString.write(value.`appId`, buf)
+            FfiConverterOptionalString.write(value.`profileId`, buf)
+            FfiConverterString.write(value.`status`, buf)
+            FfiConverterOptionalTypeSensitiveText.write(value.`text`, buf)
+            FfiConverterBoolean.write(value.`corrected`, buf)
+    }
+}
+
+
+
+/**
+ * 고를 수 있는 언어 팩 하나(D-76).
+ */
+data class LanguagePackView (
+    var `id`: kotlin.String
+    , 
+    var `nameKo`: kotlin.String
+    , 
+    var `nameEn`: kotlin.String
+    , 
+    var `native`: kotlin.String
+    , 
+    /**
+     * 가져온 팩(설정 DB `language_pack`)이다. Android 첫 판은 가져오기가 없어 동기화로만 생긴다.
+     */
+    var `imported`: kotlin.Boolean
+    , 
+    /**
+     * 이 팩을 주 언어로 할 때 고를 수 있는 혼용 언어.
+     */
+    var `mixedOptions`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLanguagePackView: FfiConverterRustBuffer<LanguagePackView> {
+    override fun read(buf: ByteBuffer): LanguagePackView {
+        return LanguagePackView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: LanguagePackView) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`nameKo`) +
+            FfiConverterString.allocationSize(value.`nameEn`) +
+            FfiConverterString.allocationSize(value.`native`) +
+            FfiConverterBoolean.allocationSize(value.`imported`) +
+            FfiConverterSequenceString.allocationSize(value.`mixedOptions`)
+    )
+
+    override fun write(value: LanguagePackView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`nameKo`, buf)
+            FfiConverterString.write(value.`nameEn`, buf)
+            FfiConverterString.write(value.`native`, buf)
+            FfiConverterBoolean.write(value.`imported`, buf)
+            FfiConverterSequenceString.write(value.`mixedOptions`, buf)
+    }
+}
+
+
+
+/**
+ * 받아쓰기 언어(사전 몫 `language`, 동기화된다).
+ */
+data class LanguageSettingsView (
+    var `primary`: kotlin.String
+    , 
+    var `mixed`: List<kotlin.String>
+    , 
+    var `packs`: List<LanguagePackView>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLanguageSettingsView: FfiConverterRustBuffer<LanguageSettingsView> {
+    override fun read(buf: ByteBuffer): LanguageSettingsView {
+        return LanguageSettingsView(
+            FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceTypeLanguagePackView.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: LanguageSettingsView) = (
+            FfiConverterString.allocationSize(value.`primary`) +
+            FfiConverterSequenceString.allocationSize(value.`mixed`) +
+            FfiConverterSequenceTypeLanguagePackView.allocationSize(value.`packs`)
+    )
+
+    override fun write(value: LanguageSettingsView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`primary`, buf)
+            FfiConverterSequenceString.write(value.`mixed`, buf)
+            FfiConverterSequenceTypeLanguagePackView.write(value.`packs`, buf)
+    }
+}
+
+
+
+/**
+ * LLM 제공자 하나(`llm.providers.<id>`).
+ */
+data class LlmProviderView (
+    var `id`: kotlin.String
+    , 
+    /**
+     * `openai_compatible`·`anthropic`.
+     */
+    var `kind`: kotlin.String
+    , 
+    var `baseUrl`: kotlin.String?
+    , 
+    var `model`: kotlin.String
+    , 
+    var `keyName`: kotlin.String?
+    , 
+    var `timeoutMs`: kotlin.UInt?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLlmProviderView: FfiConverterRustBuffer<LlmProviderView> {
+    override fun read(buf: ByteBuffer): LlmProviderView {
+        return LlmProviderView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: LlmProviderView) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`kind`) +
+            FfiConverterOptionalString.allocationSize(value.`baseUrl`) +
+            FfiConverterString.allocationSize(value.`model`) +
+            FfiConverterOptionalString.allocationSize(value.`keyName`) +
+            FfiConverterOptionalUInt.allocationSize(value.`timeoutMs`)
+    )
+
+    override fun write(value: LlmProviderView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`kind`, buf)
+            FfiConverterOptionalString.write(value.`baseUrl`, buf)
+            FfiConverterString.write(value.`model`, buf)
+            FfiConverterOptionalString.write(value.`keyName`, buf)
+            FfiConverterOptionalUInt.write(value.`timeoutMs`, buf)
     }
 }
 
@@ -4747,6 +5531,32 @@ data class ProfileView (
      * 프로필 몫의 `default` 가 이 프로필이다.
      */
     var `isDefault`: kotlin.Boolean
+    , 
+    /**
+     * 대상 앱(`match.android_package`, 목록 순서 그대로).
+     */
+    var `androidPackages`: List<kotlin.String>
+    , 
+    /**
+     * `match.window_title` 이 있다 — Android 에서는 늘 맞지 않아 자동 선택되지 않는다(D-75 「프로필」).
+     */
+    var `hasWindowTitle`: kotlin.Boolean
+    , 
+    /**
+     * 이 프로필의 STT 방식(프로필 `stt.mode`, 없으면 기기)이 `local` 이다 — Android 에서는 `no_local_stt` 로 받아쓰지
+     * 못한다(D-73).
+     */
+    var `localStt`: kotlin.Boolean
+    , 
+    /**
+     * 이 프로필의 처리 방식(프로필 `pipeline.mode`, 없으면 기기)이 `integrated` 다.
+     */
+    var `integrated`: kotlin.Boolean
+    , 
+    /**
+     * 통합 처리 프로필인데 이 기기에 그 릴레이가 없어 단계별로 처리한다(D-74 「기기 쪽 설정과 화면」).
+     */
+    var `integratedWithoutRelay`: kotlin.Boolean
     
 ){
     
@@ -4768,6 +5578,11 @@ public object FfiConverterTypeProfileView: FfiConverterRustBuffer<ProfileView> {
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -4776,7 +5591,12 @@ public object FfiConverterTypeProfileView: FfiConverterRustBuffer<ProfileView> {
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterBoolean.allocationSize(value.`enabled`) +
             FfiConverterOptionalString.allocationSize(value.`style`) +
-            FfiConverterBoolean.allocationSize(value.`isDefault`)
+            FfiConverterBoolean.allocationSize(value.`isDefault`) +
+            FfiConverterSequenceString.allocationSize(value.`androidPackages`) +
+            FfiConverterBoolean.allocationSize(value.`hasWindowTitle`) +
+            FfiConverterBoolean.allocationSize(value.`localStt`) +
+            FfiConverterBoolean.allocationSize(value.`integrated`) +
+            FfiConverterBoolean.allocationSize(value.`integratedWithoutRelay`)
     )
 
     override fun write(value: ProfileView, buf: ByteBuffer) {
@@ -4785,6 +5605,11 @@ public object FfiConverterTypeProfileView: FfiConverterRustBuffer<ProfileView> {
             FfiConverterBoolean.write(value.`enabled`, buf)
             FfiConverterOptionalString.write(value.`style`, buf)
             FfiConverterBoolean.write(value.`isDefault`, buf)
+            FfiConverterSequenceString.write(value.`androidPackages`, buf)
+            FfiConverterBoolean.write(value.`hasWindowTitle`, buf)
+            FfiConverterBoolean.write(value.`localStt`, buf)
+            FfiConverterBoolean.write(value.`integrated`, buf)
+            FfiConverterBoolean.write(value.`integratedWithoutRelay`, buf)
     }
 }
 
@@ -5059,6 +5884,47 @@ public object FfiConverterTypeReplacementView: FfiConverterRustBuffer<Replacemen
 
 
 /**
+ * [`SettingValue::Map`] 의 칸 하나.
+ */
+data class SettingEntry (
+    var `key`: kotlin.String
+    , 
+    var `value`: SettingValue
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSettingEntry: FfiConverterRustBuffer<SettingEntry> {
+    override fun read(buf: ByteBuffer): SettingEntry {
+        return SettingEntry(
+            FfiConverterString.read(buf),
+            FfiConverterTypeSettingValue.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SettingEntry) = (
+            FfiConverterString.allocationSize(value.`key`) +
+            FfiConverterTypeSettingValue.allocationSize(value.`value`)
+    )
+
+    override fun write(value: SettingEntry, buf: ByteBuffer) {
+            FfiConverterString.write(value.`key`, buf)
+            FfiConverterTypeSettingValue.write(value.`value`, buf)
+    }
+}
+
+
+
+/**
  * 쓰기 경로로 설정을 바꾼 결과. 값은 이미 커밋됐다.
  */
 data class SettingsWriteResult (
@@ -5171,6 +6037,49 @@ public object FfiConverterTypeStartupView: FfiConverterRustBuffer<StartupView> {
 
 
 /**
+ * 원격 STT 연결 확인(누를 때만, 규칙 11). `code` 는 host `stt_check_code`(`connected`·`auth_failed`·`not_found`·
+ * `server_error`·`connect_failed`·`timed_out`·`malformed_response`·`missing_key`·`invalid_address`)이거나, 확인할 원격이
+ * 없으면 `not_configured` 다. 문구는 Kotlin 이 이 코드로 고른다.
+ */
+data class SttCheckView (
+    var `code`: kotlin.String
+    , 
+    var `status`: kotlin.UShort?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSttCheckView: FfiConverterRustBuffer<SttCheckView> {
+    override fun read(buf: ByteBuffer): SttCheckView {
+        return SttCheckView(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalUShort.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SttCheckView) = (
+            FfiConverterString.allocationSize(value.`code`) +
+            FfiConverterOptionalUShort.allocationSize(value.`status`)
+    )
+
+    override fun write(value: SttCheckView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`code`, buf)
+            FfiConverterOptionalUShort.write(value.`status`, buf)
+    }
+}
+
+
+
+/**
  * STT 전송 표시(D-73). 판정은 host 의 `SttDisclosure` 이고 데스크톱 화면과 같은 값이다 — Kotlin 이 다시 판정하지 않는다
  * (D-75 「네트워크 표시」). 내용은 없다.
  */
@@ -5255,6 +6164,81 @@ public object FfiConverterTypeSttDisclosureView: FfiConverterRustBuffer<SttDiscl
             FfiConverterBoolean.write(value.`selectionTerms`, buf)
             FfiConverterBoolean.write(value.`context`, buf)
             FfiConverterTypeRetentionView.write(value.`retention`, buf)
+    }
+}
+
+
+
+/**
+ * 원격 STT 제공자 하나(`stt.providers.<id>`, 원격 종류만). 키 값은 없고 참조 이름만 있다.
+ */
+data class SttProviderView (
+    var `id`: kotlin.String
+    , 
+    /**
+     * `openai_compatible`·`deepgram`·`elevenlabs`.
+     */
+    var `kind`: kotlin.String
+    , 
+    var `baseUrl`: kotlin.String?
+    , 
+    var `model`: kotlin.String?
+    , 
+    /**
+     * `keychain:<이름>` 의 이름. `env:` 참조나 참조 없음이면 없다.
+     */
+    var `keyName`: kotlin.String?
+    , 
+    var `vocabulary`: kotlin.Boolean
+    , 
+    /**
+     * ElevenLabs 무보존(`zero_retention`).
+     */
+    var `zeroRetention`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSttProviderView: FfiConverterRustBuffer<SttProviderView> {
+    override fun read(buf: ByteBuffer): SttProviderView {
+        return SttProviderView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SttProviderView) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`kind`) +
+            FfiConverterOptionalString.allocationSize(value.`baseUrl`) +
+            FfiConverterOptionalString.allocationSize(value.`model`) +
+            FfiConverterOptionalString.allocationSize(value.`keyName`) +
+            FfiConverterBoolean.allocationSize(value.`vocabulary`) +
+            FfiConverterBoolean.allocationSize(value.`zeroRetention`)
+    )
+
+    override fun write(value: SttProviderView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`kind`, buf)
+            FfiConverterOptionalString.write(value.`baseUrl`, buf)
+            FfiConverterOptionalString.write(value.`model`, buf)
+            FfiConverterOptionalString.write(value.`keyName`, buf)
+            FfiConverterBoolean.write(value.`vocabulary`, buf)
+            FfiConverterBoolean.write(value.`zeroRetention`, buf)
     }
 }
 
@@ -6085,6 +7069,18 @@ sealed class SettingValue {
         companion object
     }
     
+    /**
+     * 맵 하나(제공자 정의 `stt.providers.<id>`·`llm.providers.<id>` 같은 칸). 같은 키가 두 번 오면 뒤의 것이다.
+     */
+    data class Map(
+        val `entries`: List<dev.talkloft.ffi.SettingEntry>) : SettingValue()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -6116,6 +7112,9 @@ public object FfiConverterTypeSettingValue : FfiConverterRustBuffer<SettingValue
                 )
             6 -> SettingValue.TextList(
                 FfiConverterSequenceString.read(buf),
+                )
+            7 -> SettingValue.Map(
+                FfiConverterSequenceTypeSettingEntry.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -6163,6 +7162,13 @@ public object FfiConverterTypeSettingValue : FfiConverterRustBuffer<SettingValue
                 + FfiConverterSequenceString.allocationSize(value.`values`)
             )
         }
+        is SettingValue.Map -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterSequenceTypeSettingEntry.allocationSize(value.`entries`)
+            )
+        }
     }
 
     override fun write(value: SettingValue, buf: ByteBuffer) {
@@ -6194,6 +7200,11 @@ public object FfiConverterTypeSettingValue : FfiConverterRustBuffer<SettingValue
             is SettingValue.TextList -> {
                 buf.putInt(6)
                 FfiConverterSequenceString.write(value.`values`, buf)
+                Unit
+            }
+            is SettingValue.Map -> {
+                buf.putInt(7)
+                FfiConverterSequenceTypeSettingEntry.write(value.`entries`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -6925,6 +7936,102 @@ public object FfiConverterTypeSessionListener: FfiConverterCallbackInterface<Ses
 /**
  * @suppress
  */
+public object FfiConverterOptionalUShort: FfiConverterRustBuffer<kotlin.UShort?> {
+    override fun read(buf: ByteBuffer): kotlin.UShort? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterUShort.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.UShort?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterUShort.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.UShort?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterUShort.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalUInt: FfiConverterRustBuffer<kotlin.UInt?> {
+    override fun read(buf: ByteBuffer): kotlin.UInt? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterUInt.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.UInt?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterUInt.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.UInt?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterUInt.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalLong: FfiConverterRustBuffer<kotlin.Long?> {
+    override fun read(buf: ByteBuffer): kotlin.Long? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterLong.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Long?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterLong.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Long?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterLong.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
     override fun read(buf: ByteBuffer): kotlin.String? {
         if (buf.get().toInt() == 0) {
@@ -7011,6 +8118,38 @@ public object FfiConverterOptionalTypeSensitiveText: FfiConverterRustBuffer<Sens
         } else {
             buf.put(1)
             FfiConverterTypeSensitiveText.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeHistoryDetailView: FfiConverterRustBuffer<HistoryDetailView?> {
+    override fun read(buf: ByteBuffer): HistoryDetailView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeHistoryDetailView.read(buf)
+    }
+
+    override fun allocationSize(value: HistoryDetailView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeHistoryDetailView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: HistoryDetailView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeHistoryDetailView.write(value, buf)
         }
     }
 }
@@ -7237,6 +8376,118 @@ public object FfiConverterSequenceTypeApiKeyView: FfiConverterRustBuffer<List<Ap
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeDiagnosticsFileView: FfiConverterRustBuffer<List<DiagnosticsFileView>> {
+    override fun read(buf: ByteBuffer): List<DiagnosticsFileView> {
+        val len = buf.getInt()
+        return List<DiagnosticsFileView>(len) {
+            FfiConverterTypeDiagnosticsFileView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<DiagnosticsFileView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeDiagnosticsFileView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<DiagnosticsFileView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeDiagnosticsFileView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeHistoryItemView: FfiConverterRustBuffer<List<HistoryItemView>> {
+    override fun read(buf: ByteBuffer): List<HistoryItemView> {
+        val len = buf.getInt()
+        return List<HistoryItemView>(len) {
+            FfiConverterTypeHistoryItemView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<HistoryItemView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeHistoryItemView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<HistoryItemView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeHistoryItemView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeLanguagePackView: FfiConverterRustBuffer<List<LanguagePackView>> {
+    override fun read(buf: ByteBuffer): List<LanguagePackView> {
+        val len = buf.getInt()
+        return List<LanguagePackView>(len) {
+            FfiConverterTypeLanguagePackView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<LanguagePackView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeLanguagePackView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<LanguagePackView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeLanguagePackView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeLlmProviderView: FfiConverterRustBuffer<List<LlmProviderView>> {
+    override fun read(buf: ByteBuffer): List<LlmProviderView> {
+        val len = buf.getInt()
+        return List<LlmProviderView>(len) {
+            FfiConverterTypeLlmProviderView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<LlmProviderView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeLlmProviderView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<LlmProviderView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeLlmProviderView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypePreviewSegment: FfiConverterRustBuffer<List<PreviewSegment>> {
     override fun read(buf: ByteBuffer): List<PreviewSegment> {
         val len = buf.getInt()
@@ -7367,6 +8618,62 @@ public object FfiConverterSequenceTypeReplacementView: FfiConverterRustBuffer<Li
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeReplacementView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeSettingEntry: FfiConverterRustBuffer<List<SettingEntry>> {
+    override fun read(buf: ByteBuffer): List<SettingEntry> {
+        val len = buf.getInt()
+        return List<SettingEntry>(len) {
+            FfiConverterTypeSettingEntry.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SettingEntry>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSettingEntry.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SettingEntry>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSettingEntry.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeSttProviderView: FfiConverterRustBuffer<List<SttProviderView>> {
+    override fun read(buf: ByteBuffer): List<SttProviderView> {
+        val len = buf.getInt()
+        return List<SttProviderView>(len) {
+            FfiConverterTypeSttProviderView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SttProviderView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSttProviderView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SttProviderView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSttProviderView.write(it, buf)
         }
     }
 }

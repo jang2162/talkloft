@@ -19,6 +19,17 @@ pub struct ProfileView {
     pub style: Option<String>,
     /// 프로필 몫의 `default` 가 이 프로필이다.
     pub is_default: bool,
+    /// 대상 앱(`match.android_package`, 목록 순서 그대로).
+    pub android_packages: Vec<String>,
+    /// `match.window_title` 이 있다 — Android 에서는 늘 맞지 않아 자동 선택되지 않는다(D-75 「프로필」).
+    pub has_window_title: bool,
+    /// 이 프로필의 STT 방식(프로필 `stt.mode`, 없으면 기기)이 `local` 이다 — Android 에서는 `no_local_stt` 로 받아쓰지
+    /// 못한다(D-73).
+    pub local_stt: bool,
+    /// 이 프로필의 처리 방식(프로필 `pipeline.mode`, 없으면 기기)이 `integrated` 다.
+    pub integrated: bool,
+    /// 통합 처리 프로필인데 이 기기에 그 릴레이가 없어 단계별로 처리한다(D-74 「기기 쪽 설정과 화면」).
+    pub integrated_without_relay: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -49,6 +60,16 @@ pub struct DeviceSettingsView {
     pub llm_chain: Vec<String>,
     /// `ui.language`(`system`·`ko`·`en`).
     pub ui_language: String,
+    /// `llm.timeout_ms`(정리 제공자 하나의 기본 시간 제한).
+    pub llm_timeout_ms: u32,
+    /// 원격 STT 제공자(원격 종류만, ID 순).
+    pub stt_providers: Vec<crate::screens::SttProviderView>,
+    /// LLM 제공자(ID 순).
+    pub llm_providers: Vec<crate::screens::LlmProviderView>,
+    /// `history.enabled`.
+    pub history_enabled: bool,
+    /// `history.retention_days`. 없으면 지우지 않는다.
+    pub history_retention_days: Option<u32>,
 }
 
 /// STT 오디오가 가는 곳(D-73 `SttDisclosure` 의 `destination`).
@@ -174,6 +195,17 @@ pub enum SettingValue {
     TextList {
         values: Vec<String>,
     },
+    /// 맵 하나(제공자 정의 `stt.providers.<id>`·`llm.providers.<id>` 같은 칸). 같은 키가 두 번 오면 뒤의 것이다.
+    Map {
+        entries: Vec<SettingEntry>,
+    },
+}
+
+/// [`SettingValue::Map`] 의 칸 하나.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SettingEntry {
+    pub key: String,
+    pub value: SettingValue,
 }
 
 impl SettingValue {
@@ -190,6 +222,12 @@ impl SettingValue {
             Self::TextList { values } => {
                 Value::Array(values.into_iter().map(Value::String).collect())
             }
+            Self::Map { entries } => Value::Object(
+                entries
+                    .into_iter()
+                    .map(|e| (e.key, e.value.into_json()))
+                    .collect(),
+            ),
         }
     }
 }
@@ -204,16 +242,27 @@ pub struct ReplacementInput {
 }
 
 pub(crate) fn profiles(set: &ConfigSet) -> Vec<ProfileView> {
+    use talkloft_config::pipeline::PipelineMode;
     let default = set.profiles.default.as_deref();
+    let pipeline = &set.config.pipeline;
     set.profiles
         .profiles
         .iter()
-        .map(|p| ProfileView {
-            id: p.id.clone(),
-            name: p.display_name().to_owned(),
-            enabled: p.enabled,
-            style: p.llm.style.clone(),
-            is_default: default == Some(p.id.as_str()),
+        .map(|p| {
+            let integrated = pipeline.mode_for(Some(p)) == PipelineMode::Integrated;
+            ProfileView {
+                id: p.id.clone(),
+                name: p.display_name().to_owned(),
+                enabled: p.enabled,
+                style: p.llm.style.clone(),
+                is_default: default == Some(p.id.as_str()),
+                android_packages: p.app_match.android_package.clone(),
+                has_window_title: !p.app_match.window_title.is_empty(),
+                local_stt: p.stt.mode.unwrap_or(set.config.stt.mode) == SttMode::Local,
+                integrated,
+                integrated_without_relay: integrated
+                    && pipeline.integrated_relay(Some(p)).is_none(),
+            }
         })
         .collect()
 }
@@ -247,6 +296,11 @@ pub(crate) fn device_settings(
         stt_language: set.stt_language(None, &set.resolve_language(None).layer),
         llm_chain: set.config.llm.chain.clone(),
         ui_language: snake_name(&ui.language),
+        llm_timeout_ms: set.config.llm.timeout_ms,
+        stt_providers: crate::screens::stt_providers(set),
+        llm_providers: crate::screens::llm_providers(set),
+        history_enabled: set.config.history.enabled,
+        history_retention_days: set.config.history.retention_days,
     }
 }
 

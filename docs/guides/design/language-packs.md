@@ -259,15 +259,16 @@ flowchart TB
 
 ## 기여 검증 (CI)
 
-D-76 「기여 안내와 기여 검증」의 `packs` 단계는 `.github/workflows/ci.yml` 의 Linux 잡(`rust-linux`)에 있다. config·core 를 그 잡이 어차피 빌드하므로 따로 잡을 두지 않았다. 기여자 안내는 [`packs/README.md`](../../../packs/README.md)(영어) 다.
+D-76 「기여 안내와 기여 검증」의 `packs` 단계는 `.github/workflows/ci.yml` 의 Linux 잡(`rust-linux`)에서 `cargo test $CRATES` 뒤에 돈다. config·core 를 그 잡이 어차피 빌드하므로 따로 잡을 두지 않았고, 같은 `$CRATES` 로 불러 기능 통합이 같으니 다시 빌드하지 않는다. 기여자 안내는 [`packs/README.md`](../../../packs/README.md)(영어) 다.
 
 | 단계 | 명령 | 보는 것 |
 | --- | --- | --- |
-| revision | `scripts/check-pack-revisions.sh <기준 커밋>` | 기준 커밋 대비 바이트가 다른 `packs/*/pack.yaml` 은 `revision` 이 기준 + 1, 새 팩은 1. 기준은 PR 이면 기준 브랜치 커밋, `main` push 면 push 전 커밋이고, 출시 워크플로가 부를 때(태그 push)는 건너뛴다 |
-| 읽기·라이선스·스키마 | `cargo test -p talkloft-config --test packs`, `cargo test -p talkloft-core --test language_packs` | 디렉터리를 훑어 모든 `packs/*/pack.yaml` 을 `parse_pack` 으로 읽기, `id` = 디렉터리 이름, `license: MIT`, 디스크의 팩 = 내장 팩(`BUNDLED_SOURCES`), `pack.schema.json` 이 최신 |
+| revision | PR: `scripts/check-pack-revisions.sh <기준 브랜치 커밋>`, `main` push: `scripts/check-pack-revisions.sh --range <push 전> <push 뒤>`, 스크립트 시험 `scripts/tests/check-pack-revisions.sh` | 한 번 비교에서 바이트가 다른 `packs/*/pack.yaml` 은 `revision` 이 이전 + 1, 새 팩은 1. PR 은 작업 트리를 기준 커밋과 한 번 비교한다. push 는 로컬 병합 여럿이 한 push 에 묶이므로 `git rev-list --first-parent` 의 커밋마다 첫 부모와 비교한다(병합 커밋이면 그 병합 전체). push 전 SHA 가 0 이면 건너뛰고, force push 는 merge-base 부터 본다. 출시 워크플로가 부를 때(태그 push)는 건너뛴다 |
+| 읽기·라이선스·스키마 | `cargo test $CRATES --test packs --test language_packs` | 디렉터리를 훑어 모든 `packs/*/pack.yaml` 을 `parse_pack` 으로 읽기, `id` = 디렉터리 이름, `license: MIT`, 디스크의 팩 = 내장 팩(`BUNDLED_SOURCES`), `pack.schema.json` 이 최신 |
 | 치환 시험·스냅숏·바이트 동일 | 같은 `language_packs` 시험, core `cleaner::tests` 의 바이트 동일 시험 둘 | `run_pack_tests`, 팩 × 혼용 조합(이름 순 부분집합, `MAX_MIXED` 까지) × 내장 스타일의 조립 system 이 `packs/<id>/prompt-snapshot.txt` 와 같음(사용자 층 빔, 사전은 팩 사전), `ko` + `[en]` 의 1단계 바이트 동일 |
 
 - 스냅숏은 `TALKLOFT_WRITE_PACK_SNAPSHOTS=1 cargo test -p talkloft-core --test language_packs` 로 다시 쓴다. 바뀐 프롬프트가 PR 의 차이로 보이게 하려는 것이라 파일 하나에 조합·스타일마다 버전 ID 와 전문을 둔다.
+- push 모드는 빨리 감기로 들어온 커밋도 하나씩 본다. 팩을 바꾸는 브랜치는 `--no-ff` 로 병합하거나, 바꿈과 판 올림을 커밋 하나에 담는다(`packs/README.md` 「Changing an existing pack」).
 - `revision` 검사는 주석만 바뀌어도 판을 올리게 한다. YAML 의 주석과 블록 문자열 안의 `#` 줄을 셸에서 가르지 못하고, 판을 덜 올리는 것(같은 판에 다른 내용)이 더 올리는 것보다 나쁘기 때문이다.
 
 ## 가져온 팩

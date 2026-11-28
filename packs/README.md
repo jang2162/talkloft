@@ -1,13 +1,13 @@
 # Language packs
 
-A language pack tells talkloft how to clean up dictation spoken in one language. It holds the cleanup prompt rules and examples for that language, a starter dictionary, the STT language code, and replacement tests. It does not change the app's interface language.
+A language pack tells talkloft how to clean up dictation spoken in one language. It holds the cleanup prompt rules and examples for that language, a starter dictionary, the speech-to-text (STT) language code, and replacement tests. The cleanup prompt is the instruction text talkloft sends to a large language model (LLM) to tidy up the raw transcript. A language pack does not change the app's interface language.
 
 Every pack in this directory ships inside the app. The app reads only `pack.yaml`. The format is decided in [D-76](../docs/adr/d-76-language-packs.md) and specified in the [language pack design](../docs/guides/design/language-packs.md).
 
-| Pack | Revision | Status | Mixed languages | Notes |
-| --- | --- | --- | --- | --- |
-| [`ko`](ko/pack.yaml) Korean | 1 | stable | `en` | Default. Evaluation set: [`eval/`](../eval/) |
-| [`en`](en/pack.yaml) English | 1 | experimental | none | Evaluated with synthetic voices only. See [`en/README.md`](en/README.md) |
+| Pack | Status | Mixed languages | Notes |
+| --- | --- | --- | --- |
+| [`ko`](ko/pack.yaml) Korean | stable | `en` | Default. See [`ko/README.md`](ko/README.md) |
+| [`en`](en/pack.yaml) English | experimental | none | Evaluated with synthetic voices only. See [`en/README.md`](en/README.md) |
 
 ## Layout
 
@@ -110,7 +110,7 @@ talkloft packs show packs/<id> --mixed <code>
 talkloft prompt show --pack packs/<id> --mixed <code> --layers
 ```
 
-`packs show` prints the metadata and the layered result. `prompt show --pack` prints the full cleanup prompt the app would send. It reads the settings database of an installed app but does not write to it.
+`packs show` prints the metadata and the layered result. `prompt show --pack` prints the full cleanup prompt the app would send. It reads the settings database of an installed app but does not write to it. Without a settings database it fails. In that case, read `packs/<id>/prompt-snapshot.txt` instead (see [Check it locally](#4-check-it-locally)).
 
 ```bash
 talkloft packs schema --output packs/pack.schema.json
@@ -194,7 +194,7 @@ Any change to `pack.yaml`, even to a comment, needs a new revision:
 2. Add a `changelog` line for the new revision.
 3. Regenerate `prompt-snapshot.txt` if the prompt changed.
 
-CI compares each `pack.yaml` with the base branch. It fails when the file changed but `revision` did not go up by 1, and when a new pack does not start at 1. Changes to `README.md`, `eval/`, or the snapshot alone need no new revision.
+CI compares each `pack.yaml` with the base branch in a pull request. On a push to `main` it checks every merge in the push against its first parent, so several merges pushed together each need their own bump. It fails when the file changed but `revision` did not go up by 1, and when a new pack does not start at 1. Merge a branch that changes a pack with `--no-ff`, or put the change and the bump in one commit: a fast-forward brings in each commit separately, and each one is checked. Changes to `README.md`, `eval/`, or the snapshot alone need no new revision.
 
 > [!WARNING]
 > The Korean pack's default assembly (`ko` with `[en]`) must stay byte-identical to the phase 1 prompt. Tests in `crates/core/src/cleaner/tests.rs` fail when its lines change. An intended change needs a new revision, a `dev` evaluation, and updated reference values in those tests.
@@ -212,6 +212,6 @@ The `packs` steps run in the Linux job of [`.github/workflows/ci.yml`](../.githu
 - Every `packs/*/pack.yaml` loads with the app's loader, is MIT, and is bundled in the app. `pack.schema.json` matches the code.
 - Every pack's replacement tests pass.
 - `prompt-snapshot.txt` matches the assembled prompts, and the Korean default assembly is byte-identical to phase 1.
-- A changed `pack.yaml` has a revision raised by 1 (`scripts/check-pack-revisions.sh`).
+- A changed `pack.yaml` has a revision raised by 1 (`scripts/check-pack-revisions.sh`, tested by `scripts/tests/check-pack-revisions.sh`).
 
 CI does not run evaluations, because it has no audio and no API keys. The evaluation report in the pull request takes their place.

@@ -180,55 +180,87 @@ impl FieldErrorCode {
 mod tests {
     use super::*;
 
-    /// 코드마다 문장이 코드를 달기 전과 같다. UI 의 한국어 사전(`i18n/ko/fieldErrors.ts`)도 같은 표를 시험한다
-    /// (`settings/screen.test.ts` 의 `fieldErrorMessage`).
+    /// 변형마다 하나씩, 값이 있는 변형은 값 `x`(양자화는 `q8`)로 채운 코드.
+    fn every_code() -> Vec<FieldErrorCode> {
+        use FieldErrorCode::*;
+        let x = || "x".to_owned();
+        vec![
+            KeysEmpty,
+            KeysEmptyPart,
+            KeysFnUnsupported,
+            KeysUnknown { notation: x() },
+            TypingKey,
+            MouseButton,
+            UnknownHotkeyMode { value: x() },
+            UnknownValue { value: x() },
+            InputDeviceEmpty,
+            UnknownModel { model: x() },
+            UnknownQuant {
+                model: x(),
+                quant: "q8".into(),
+            },
+            LanguageNotPickable { value: x() },
+            TermEmpty,
+            MatchEmpty,
+            ModelEmpty,
+            UrlEmpty,
+            UrlInvalid,
+            TypingCpmZero,
+            UnknownUiLanguage { value: x() },
+            PathNotAbsolute,
+            NoRemoteServer,
+            ProfileNoRemoteServer,
+            NameEmpty,
+            IdEmpty,
+            IdTaken { id: x() },
+            CopySourceMissing,
+            ProfileMissing { id: x() },
+            ProfileGone,
+            BundleEmpty,
+            AppExists,
+            TitlePatternEmpty,
+            TitlePatternExists,
+            PasteKeysEmpty,
+        ]
+    }
+
+    /// 코드마다의 셸 문장을 `ui/src/i18n/ko/fieldErrors.shell.json` 에 적어 두고, UI 시험(`settings/screen.test.ts`
+    /// 「칸 거절 코드」)이 그 파일로 한국어 사전 33개를 모두 대조한다. 셸 문장을 바꾸면 이 시험이, 한국어 사전만
+    /// 바꾸면 UI 시험이 실패한다. 커밋된 파일은 코드를 달기 전의 문장 그대로다.
+    ///
+    /// 셸 문장을 일부러 바꿨으면 `TALKLOFT_WRITE_FIELD_ERRORS=1 cargo test -p talkloft-app field_error` 로 파일을 다시
+    /// 쓰고 한국어 사전을 같이 고친다. 변형을 더했으면 `every_code` 에도 더한다(UI 시험이 사전 키와 파일 키가 같은지 본다).
     #[test]
-    fn messages_are_the_sentences_before_codes() {
-        let v = || "x".to_owned();
-        for (code, message) in [
-            (FieldErrorCode::KeysEmpty, "단축키 표기가 비었다"),
-            (
-                FieldErrorCode::KeysEmptyPart,
-                "`+`로 나눈 단축키 표기에 빈 칸이 있다",
-            ),
-            (
-                FieldErrorCode::KeysUnknown { notation: v() },
-                "handy-keys가 읽지 못하는 단축키 표기다: x",
-            ),
-            (
-                FieldErrorCode::UnknownHotkeyMode { value: v() },
-                "모르는 방식 `x`",
-            ),
-            (
-                FieldErrorCode::UnknownModel { model: v() },
-                "모델 `x` 은 카탈로그에 없다",
-            ),
-            (
-                FieldErrorCode::UnknownQuant {
-                    model: v(),
-                    quant: "q8".into(),
-                },
-                "모델 `x` 에 양자화 `q8` 가 없다",
-            ),
-            (
-                FieldErrorCode::UrlInvalid,
-                "base_url 이 올바른 http(s) 주소가 아니다",
-            ),
-            (
-                FieldErrorCode::IdTaken { id: v() },
-                "`x` 는 이미 있는 프로필이나 남은 이 기기 단축키 덮어쓰기와 겹친다(대소문자 무시)",
-            ),
-            (
-                FieldErrorCode::NoRemoteServer,
-                "원격 서버 주소와 모델을 먼저 저장한다",
-            ),
-            (
-                FieldErrorCode::ProfileNoRemoteServer,
-                "설정 화면의 음성 인식(STT) 방식에서 원격 서버를 먼저 저장한다",
-            ),
-        ] {
-            assert_eq!(code.message(), message, "{code:?}");
+    fn shell_sentences_match_the_committed_list() {
+        let codes = every_code();
+        let entries: Vec<serde_json::Value> = codes
+            .iter()
+            .map(|code| serde_json::json!({ "code": code, "message": code.message() }))
+            .collect();
+        let mut kinds: Vec<&str> = entries
+            .iter()
+            .map(|e| e["code"]["kind"].as_str().unwrap())
+            .collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        assert_eq!(
+            kinds.len(),
+            codes.len(),
+            "every_code 에 같은 변형이 둘 있다"
+        );
+        let generated = serde_json::to_string_pretty(&entries).unwrap() + "\n";
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ui/src/i18n/ko/fieldErrors.shell.json");
+        if std::env::var_os("TALKLOFT_WRITE_FIELD_ERRORS").is_some() {
+            std::fs::write(&path, &generated).unwrap();
         }
+        let committed = std::fs::read_to_string(&path).unwrap_or_default();
+        assert_eq!(
+            committed,
+            generated,
+            "셸 문장이 {} 와 다르다. 일부러 바꿨으면 TALKLOFT_WRITE_FIELD_ERRORS=1 로 다시 쓰고 한국어 사전도 고친다",
+            path.display()
+        );
     }
 
     #[test]

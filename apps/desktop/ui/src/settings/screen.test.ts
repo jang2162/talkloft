@@ -35,6 +35,8 @@ import {
 } from "./screen.ts";
 import type { FieldError, FieldErrorCode } from "../bindings.ts";
 import { setLang } from "../i18n/index.ts";
+import { fieldErrors as koFieldErrors } from "../i18n/ko/fieldErrors.ts";
+import { readFileSync } from "node:fs";
 
 test("단축키 칸 문구: 없으면 「없음」, 이름은 사람이 읽는 키", () => {
   assert.equal(hotkeyText({ action: "paste_last", keys: null, origin: "default" }, true), "없음");
@@ -76,16 +78,25 @@ test("칸 옆 오류 한 줄: 키 경로와 이유, 기기 설정이 아닌 몫�
   assert.equal(fieldErrorText({ part: "config", path: "", message: "키 경로가 아니다" }), "키 경로가 아니다");
 });
 
-test("칸 거절 코드: 한국어 사전은 셸 문장과 같고, 영어 화면은 영어, 코드가 없으면 셸 문장 그대로", () => {
-  // 셸 `field_error.rs` 의 `messages_are_the_sentences_before_codes` 와 같은 표다.
+test("칸 거절 코드: 한국어 사전은 33개 모두 셸 문장과 같다", () => {
+  // 셸 `field_error.rs` 의 `shell_sentences_match_the_committed_list` 가 이 파일이 셸 문장과 같은지 본다.
+  const shell: { code: FieldErrorCode; message: string }[] = JSON.parse(
+    readFileSync(new URL("../i18n/ko/fieldErrors.shell.json", import.meta.url), "utf8"),
+  );
+  assert.deepEqual(shell.map((e) => e.code.kind).sort(), Object.keys(koFieldErrors).sort(), "셸 목록과 한국어 사전의 kind");
+  const error = (code: FieldErrorCode): FieldError => ({ part: "config", path: "", message: "셸 문장", code });
+  for (const { code, message } of shell) assert.equal(fieldErrorMessage(error(code)), message, code.kind);
+});
+
+test("칸 거절 코드: 영어 화면은 영어, 코드가 없으면 셸 문장 그대로", () => {
   const cases: [FieldErrorCode, string, string][] = [
     [{ kind: "keys_empty" }, "단축키 표기가 비었다", "The shortcut is empty"],
     [{ kind: "keys_empty_part" }, "`+`로 나눈 단축키 표기에 빈 칸이 있다", "The shortcut has an empty part between `+` signs"],
-    [{ kind: "keys_unknown", notation: "x" }, "handy-keys가 읽지 못하는 단축키 표기다: x", "handy-keys can't read this shortcut: x"],
+    [{ kind: "keys_unknown", notation: "x" }, "handy-keys가 읽지 못하는 단축키 표기다: x", "This shortcut isn't recognized: x"],
     [{ kind: "unknown_hotkey_mode", value: "x" }, "모르는 방식 `x`", "Unknown mode `x`"],
     [{ kind: "unknown_model", model: "x" }, "모델 `x` 은 카탈로그에 없다", "Model `x` isn't in the catalog"],
     [{ kind: "unknown_quant", model: "x", quant: "q8" }, "모델 `x` 에 양자화 `q8` 가 없다", "Model `x` has no quantization `q8`"],
-    [{ kind: "url_invalid" }, "base_url 이 올바른 http(s) 주소가 아니다", "base_url isn't a valid http(s) address"],
+    [{ kind: "url_invalid" }, "base_url 이 올바른 http(s) 주소가 아니다", "The address must start with http:// or https:// and include a host"],
     [
       { kind: "id_taken", id: "x" },
       "`x` 는 이미 있는 프로필이나 남은 이 기기 단축키 덮어쓰기와 겹친다(대소문자 무시)",
@@ -95,7 +106,7 @@ test("칸 거절 코드: 한국어 사전은 셸 문장과 같고, 영어 화면
     [
       { kind: "profile_no_remote_server" },
       "설정 화면의 음성 인식(STT) 방식에서 원격 서버를 먼저 저장한다",
-      "Save a remote server first under Speech recognition (STT) in the settings",
+      "Save a remote server first in General › Speech Recognition",
     ],
     [
       { kind: "typing_key" },

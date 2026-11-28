@@ -22,6 +22,7 @@ use talkloft_store::{Utterance, UtteranceMode, UtteranceStatus};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use crate::relay_tests::{FakeUpstream, RELAY_ID, RunningRelay, closed_url};
 use crate::tests::{Opened, open};
 use crate::*;
 use talkloft_host::dictation::{profile_defaults, prompt_source};
@@ -538,17 +539,166 @@ async fn the_prompt_version_source_follows_the_user_layer() {
 /// 게이트웨이(`openai_compatible` 제공자)로 쓰면 보통 원격 STT 라 받아쓴다(`ready` 의 구성이 그 꼴이다). D-74 의 릴레이
 /// 클라이언트가 들어오면 이 시험을 「시작된다」로 뒤집는다.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_integrated_relay_alone_is_still_no_stt() {
+async fn an_integrated_relay_alone_starts_and_fails_with_the_relay_outcome() {
+    // 원격 STT 없이 통합 처리 릴레이만 있는 기기(D-74 작업 F 가 D-72 C 의 `no_stt` 를 뒤집음). 릴레이에 닿지 않으면 폴백할
+    // 기기 체인이 없어 그 발화는 실패이고, 결과가 그 까닭(`relay_outcome`)을 싣는다.
     let opened = open().await;
     write(&opened, "vad.backend", json!("earshot"));
-    write(
-        &opened,
-        "pipeline.relays.home",
-        json!({ "base_url": "http://127.0.0.1:18300", "token": "keychain:relay-home" }),
-    );
-    write(&opened, "pipeline.relay", json!("home"));
+    opened
+        .core
+        .connect_relay(
+            RELAY_ID.into(),
+            format!(
+                "talkloft-relay:1:AbCdEfGh_ijklmnop-0123456789:{}",
+                closed_url().await
+            ),
+        )
+        .await
+        .unwrap();
     write(&opened, "pipeline.mode", json!("integrated"));
+    let (session, _) = start(&opened, request(None)).await;
+    feed_all(&session, &one_phrase(), 16_000);
+    let outcome = session.finish().await.unwrap();
+    assert_eq!(outcome.status, DictationStatus::Failed);
+    assert_eq!(outcome.stt_failure.as_deref(), Some("fallback_no_provider"));
+    assert_eq!(
+        outcome.relay_outcome.as_deref(),
+        Some("fallback_unavailable")
+    );
+    let fields = row(&opened, &outcome.utterance_id).unwrap().fields;
+    let params: Value = serde_json::from_str(fields.stt_params_json.as_deref().unwrap()).unwrap();
+    assert_eq!(params["pipeline"]["outcome"], json!("fallback_unavailable"));
+    // 통합 처리가 아니면(방식 steps) 지금처럼 막는다.
+    write(&opened, "pipeline.mode", json!("steps"));
     assert_eq!(start_err(&opened, request(None)).await, not_ready("no_stt"));
+}
+
+/// 루프백에 띄운 실제 릴레이(가짜 업스트림)로 받아쓰기 세션이 끝까지 돈다: 연결 URI 로 연결 → 통합 처리 켜기 → 녹음 →
+/// 릴레이가 전사·치환·정리 → 결과·기록. 기기 STT·LLM 은 부르지 않는다(설정에 없다).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_integrated_dictation_runs_end_to_end_through_a_loopback_relay() {
+    let upstream = crate::relay_tests::upstream(FakeUpstream {
+        stt_text: format!("오늘 회의에서 정한 배포 일정을 팀 채널에 공유해 주세요 {SECRET_CANARY}"),
+        llm_text: format!(
+            "오늘 회의에서 정한 배포 일정을 팀 채널에 공유해 주세요. {SECRET_CANARY}"
+        ),
+        // 준비 운전이 녹음 동안 이어지게 해 「모델을 올리는 중」을 본다.
+        warm_delay: Duration::from_millis(800),
+    })
+    .await;
+    let relay = RunningRelay::start(&upstream.uri()).await;
+    let opened = open().await;
+    write(&opened, "vad.backend", json!("earshot"));
+    opened
+        .core
+        .connect_relay(RELAY_ID.into(), relay.uri())
+        .await
+        .unwrap();
+    write(&opened, "pipeline.mode", json!("integrated"));
+    let (session, events) = start(&opened, request(None)).await;
+    feed_all(&session, &one_phrase(), 16_000);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let outcome = session.finish().await.unwrap();
+    assert_eq!(outcome.status, DictationStatus::Insert);
+    assert_eq!(outcome.relay_outcome.as_deref(), Some("ok"));
+    let text = outcome.text.as_ref().unwrap().expose();
+    assert_eq!(
+        text,
+        format!("오늘 회의에서 정한 배포 일정을 팀 채널에 공유해 주세요. {SECRET_CANARY}")
+    );
+    assert!(!format!("{outcome:?}").contains(SECRET_CANARY));
+    assert_eq!(*events.chunks.lock().unwrap().last().unwrap(), 1);
+    let states = events.states.lock().unwrap().clone();
+    assert_eq!(states.first(), Some(&SessionState::Listening));
+    let warming = states.iter().position(|s| *s == SessionState::Warming);
+    let warming = warming.unwrap_or_else(|| panic!("no warming state: {states:?}"));
+    assert!(
+        states[warming + 1..]
+            .iter()
+            .any(|s| *s != SessionState::Warming),
+        "warming is turned back off: {states:?}"
+    );
+    // 릴레이가 정리했으므로 기기 정리(`CLEANING`)는 없다.
+    assert!(!states.contains(&SessionState::Cleaning), "{states:?}");
+
+    let fields = row(&opened, &outcome.utterance_id).unwrap().fields;
+    assert_eq!(fields.llm_provider.as_deref(), Some("gpu-llm"));
+    let params: Value = serde_json::from_str(fields.stt_params_json.as_deref().unwrap()).unwrap();
+    assert_eq!(params["pipeline"]["relay"], json!("home"));
+    assert_eq!(params["pipeline"]["outcome"], json!("ok"));
+    // 기록의 프롬프트 판은 기기가 같은 묶음으로 조립한 것이고, 릴레이가 돌려준 판과 같다.
+    let relay_prompt = params["pipeline"]["prompt_version_id"].as_str().unwrap();
+    assert_eq!(
+        fields
+            .prompt_version_id
+            .as_ref()
+            .map(ToString::to_string)
+            .as_deref(),
+        Some(relay_prompt)
+    );
+    assert!(
+        opened
+            .core
+            .report_insert(outcome.utterance_id.clone(), InsertResult::Inserted)
+            .await
+            .unwrap()
+    );
+    relay.shut_down().await;
+}
+
+/// 릴레이에 닿지 않으면 그 발화를 기기의 원격 STT·정리로 처음부터 한다(D-74 「폴백」).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreachable_relay_falls_back_to_the_remote_steps() {
+    let server = MockServer::start().await;
+    mount_stt(
+        &server,
+        "릴레이 대신 기기에서 단계별로 다시 처리한 받아쓰기",
+    )
+    .await;
+    mount_llm(
+        &server,
+        "릴레이 대신 기기에서 단계별로 다시 처리한 받아쓰기.",
+        Duration::ZERO,
+    )
+    .await;
+    let opened = ready(&server).await;
+    opened
+        .core
+        .connect_relay(
+            RELAY_ID.into(),
+            format!(
+                "talkloft-relay:1:AbCdEfGh_ijklmnop-0123456789:{}",
+                closed_url().await
+            ),
+        )
+        .await
+        .unwrap();
+    write(&opened, "pipeline.mode", json!("integrated"));
+    let (session, events) = start(&opened, request(None)).await;
+    feed_all(&session, &one_phrase(), 16_000);
+    let outcome = session.finish().await.unwrap();
+    assert_eq!(outcome.status, DictationStatus::Insert);
+    assert_eq!(
+        outcome.text.as_ref().unwrap().expose(),
+        "릴레이 대신 기기에서 단계별로 다시 처리한 받아쓰기."
+    );
+    assert_eq!(
+        outcome.relay_outcome.as_deref(),
+        Some("fallback_unavailable")
+    );
+    assert_eq!(outcome.llm_provider.as_deref(), Some("local"));
+    assert!(
+        events
+            .states
+            .lock()
+            .unwrap()
+            .contains(&SessionState::Cleaning)
+    );
+    // 단계별 발화는 relay_outcome 이 없다.
+    write(&opened, "pipeline.mode", json!("steps"));
+    let (session, _) = start(&opened, request(None)).await;
+    feed_all(&session, &one_phrase(), 16_000);
+    assert_eq!(session.finish().await.unwrap().relay_outcome, None);
 }
 
 /// 48 kHz 로 넣어도 Rust 가 16 kHz 로 바꿔 같은 처리를 한다.
@@ -1541,4 +1691,51 @@ fn a_draft_built_outside_a_session_splits_and_toggles_like_the_strip() {
     assert!(!draft.toggle(7));
     let debug = format!("{draft:?} {segments:?}");
     assert!(!debug.contains("문장"), "{debug}");
+}
+
+/// 「모델을 올리는 중」 옮기기: 켜지면 `WARMING`, 꺼지면 그때의 상태로 되돌리고, 결과를 낸 뒤(`Done`)에는 알리지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn warming_is_forwarded_and_stops_after_the_result() {
+    use crate::session::{Phase, forward_warming};
+    use std::sync::atomic::AtomicU8;
+
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let events = Arc::new(Events::default());
+    let phase = Arc::new(AtomicU8::new(Phase::Listening as u8));
+    let task = tokio::spawn(forward_warming(
+        rx,
+        Arc::new(Arc::clone(&events)) as Arc<dyn SessionListener>,
+        Arc::clone(&phase),
+    ));
+    let settle = || tokio::time::sleep(Duration::from_millis(50));
+    tx.send(true).unwrap();
+    settle().await;
+    tx.send(false).unwrap();
+    settle().await;
+    phase.store(Phase::Transcribing as u8, Ordering::SeqCst);
+    tx.send(true).unwrap();
+    settle().await;
+    tx.send(false).unwrap();
+    settle().await;
+    tx.send(true).unwrap();
+    settle().await;
+    phase.store(Phase::Done as u8, Ordering::SeqCst);
+    // 결과를 낸 뒤 늦게 온 「꺼짐」은 화면을 되돌리지 않는다.
+    tx.send(false).unwrap();
+    settle().await;
+    drop(tx);
+    tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        *events.states.lock().unwrap(),
+        [
+            SessionState::Warming,
+            SessionState::Listening,
+            SessionState::Warming,
+            SessionState::Transcribing,
+            SessionState::Warming,
+        ]
+    );
 }

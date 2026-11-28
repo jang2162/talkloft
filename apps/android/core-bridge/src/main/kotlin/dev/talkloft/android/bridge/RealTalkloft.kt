@@ -12,7 +12,10 @@ import dev.talkloft.ffi.StartupView
 import dev.talkloft.ffi.DictationSession
 import dev.talkloft.ffi.DictationStart
 import dev.talkloft.ffi.InsertResult
+import dev.talkloft.ffi.PipelineDisclosureView
+import dev.talkloft.ffi.PipelineSettingsView
 import dev.talkloft.ffi.PreviewResult
+import dev.talkloft.ffi.RelayCheckView
 import dev.talkloft.ffi.PreviewDraft as FfiPreviewDraft
 import dev.talkloft.ffi.ProfileChoiceView
 import dev.talkloft.ffi.SensitiveText
@@ -97,6 +100,13 @@ class RealTalkloft internal constructor(private val core: TalkloftCore) : Talklo
         else -> SensitiveText(text.expose()).use(block)
     }
 
+    override fun pipelineSettings(): PipelineSettingsView = core.pipelineSettings()
+    override suspend fun connectRelay(relayId: String, uri: String): SettingsWriteResult = core.connectRelay(relayId, uri)
+    override suspend fun disconnectRelay(relayId: String): ApiKeyDeleted = core.disconnectRelay(relayId)
+    override suspend fun checkRelay(relayId: String): RelayCheckView = core.checkRelay(relayId)
+    override fun pipelineDisclosure(profileId: String?, check: RelayCheckView?): PipelineDisclosureView? =
+        core.pipelineDisclosure(profileId, check)
+
     override fun close() = core.close()
 }
 
@@ -156,6 +166,7 @@ private class RealDictation(private val session: DictationSession) : Dictation {
             sttFailure = o.sttFailure,
             recorded = o.recorded,
             preview = o.preview?.let(::RealPreviewDraft),
+            relayOutcome = o.relayOutcome,
         )
     }
 

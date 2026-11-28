@@ -5,6 +5,14 @@ import dev.talkloft.ffi.PreviewResult
 import dev.talkloft.ffi.KeySource
 import dev.talkloft.ffi.ProfileChoiceSource
 import dev.talkloft.ffi.KeyState
+import dev.talkloft.ffi.PipelineSettingsView
+import dev.talkloft.ffi.RelayCheckView
+import dev.talkloft.ffi.RelayDestinationView
+import dev.talkloft.ffi.RelayUpstreamRole
+import dev.talkloft.ffi.RelayUpstreamStatus
+import dev.talkloft.ffi.RelayUpstreamView
+import dev.talkloft.ffi.RelayView
+import dev.talkloft.ffi.RetentionView
 import dev.talkloft.ffi.ReplacementInput
 import dev.talkloft.ffi.SettingValue
 import dev.talkloft.ffi.TalkloftException
@@ -209,6 +217,86 @@ class FakeContractTest {
                     }
                 }
             },
+            // --- 릴레이(D-74 작업 F) ---
+            Scenario("connectRelay keeps the token out of the settings; disclosure and disconnect follow", "ffi relay.rs connect / disconnect / disclosure, host relay.rs pipeline_disclosure") { t ->
+                val result = t.connectRelay("home", "talkloft-relay:1:$RELAY_TOKEN:https://relay.home.ts.net/")
+                assertTrue(result.applied)
+                val settings = t.pipelineSettings()
+                assertEquals(PipelineSettingsView("steps", "home", listOf(RelayView("home", "https://relay.home.ts.net"))), settings)
+                assertFalse(settings.toString().contains(RELAY_TOKEN))
+                // 처리 방식은 사람이 확인해 따로 쓴다. 그 전에는 전송 표시가 없다.
+                assertEquals(null, t.pipelineDisclosure(null, null))
+                t.setSetting("pipeline.mode", SettingValue.Text("integrated"))
+                val shown = t.pipelineDisclosure(null, null)!!
+                assertEquals("home", shown.relay)
+                assertEquals("relay.home.ts.net", shown.relayHost)
+                assertTrue(shown.sends.audio && shown.sends.dictionary && shown.sends.styleAndInstructions && shown.sends.selectedText)
+                assertEquals(null, shown.upstreams)
+                val check = RelayCheckView(
+                    relay = "home", relayVersion = "0.1.0", protocol = 1u, bundleSchema = 1u, readsBundle = true,
+                    upstreams = listOf(
+                        RelayUpstreamView("gpu", RelayUpstreamRole.STT, RelayDestinationView.OwnServer, "10.0.0.5:8000", RetentionView.UNKNOWN, RelayUpstreamStatus.UP),
+                        RelayUpstreamView("dg", RelayUpstreamRole.STT, RelayDestinationView.Cloud("deepgram"), "api.deepgram.com", RetentionView.NOT_STORED, RelayUpstreamStatus.UNCHECKED),
+                        RelayUpstreamView("dg2", RelayUpstreamRole.STT, RelayDestinationView.Cloud("deepgram"), "api.deepgram.com", RetentionView.NOT_STORED, RelayUpstreamStatus.UNCHECKED),
+                    ),
+                )
+                val withCheck = t.pipelineDisclosure(null, check)!!
+                assertEquals(check.upstreams, withCheck.upstreams)
+                assertEquals(listOf("deepgram"), withCheck.cloudVendors)
+                expectConfig("no_profile", "") { t.pipelineDisclosure("ghost", null) }
+                val removed = t.disconnectRelay("home")
+                assertTrue(removed.deleted)
+                assertEquals(PipelineSettingsView("steps", null, emptyList()), t.pipelineSettings())
+                assertEquals(null, t.pipelineDisclosure(null, null))
+                assertFalse(t.disconnectRelay("home").deleted)
+            },
+            Scenario("connectRelay refuses bad links, ids and public http before writing", "ffi relay.rs connect / uri_error / checked_relay_id, config pipeline.rs relay_url_problem") { t ->
+                val cases = listOf(
+                    Triple("home", "https://relay.home.ts.net", "relay_uri_scheme" to ""),
+                    Triple("home", "talkloft-relay:x:$RELAY_TOKEN:https://r", "relay_uri_version" to ""),
+                    Triple("home", "talkloft-relay:9:$RELAY_TOKEN:https://r", "relay_uri_newer" to ""),
+                    Triple("home", "talkloft-relay:1:short:https://r", "relay_uri_token" to ""),
+                    Triple("home", "talkloft-relay:1:$RELAY_TOKEN:ftp://r", "relay_uri_address" to ""),
+                    Triple("home", "talkloft-relay:1:$RELAY_TOKEN:https://user:pw@r", "relay_uri_address" to ""),
+                    Triple("home", "talkloft-relay:1:$RELAY_TOKEN:http://relay.example.org", "invalid" to "pipeline.relays.home.base_url"),
+                    Triple("home", "talkloft-relay:1:$RELAY_TOKEN:http://8.8.8.8:8300", "invalid" to "pipeline.relays.home.base_url"),
+                    Triple("my.relay", "talkloft-relay:1:$RELAY_TOKEN:https://r", "relay_id" to "pipeline.relays"),
+                    Triple("Home", "talkloft-relay:1:$RELAY_TOKEN:https://r", "relay_id" to "pipeline.relays"),
+                )
+                for ((id, link, expected) in cases) {
+                    expectConfig(expected.first, expected.second) { t.connectRelay(id, link) }
+                }
+                assertEquals(emptyList<RelayView>(), t.pipelineSettings().relays)
+                // 사설망·루프백·Tailscale http 는 받는다.
+                for ((n, address) in listOf("http://127.0.0.1:8300", "http://192.168.0.10", "http://100.64.1.2:8300", "http://[::1]:8300").withIndex()) {
+                    t.connectRelay("r$n", "talkloft-relay:1:$RELAY_TOKEN:$address")
+                }
+                assertEquals(listOf("r0", "r1", "r2", "r3"), t.pipelineSettings().relays.map { it.id })
+            },
+            Scenario("checkRelay of an unknown relay or a missing token is refused without asking", "ffi relay.rs check_error") { t ->
+                expectConfig("unknown_relay", "pipeline.relays") { t.checkRelay("home") }
+                t.connectRelay("home", "talkloft-relay:1:$RELAY_TOKEN:https://relay.home.ts.net")
+                assertTrue(t.deleteApiKey("relay-home").deleted)
+                try {
+                    t.checkRelay("home")
+                    fail("expected Auth")
+                } catch (e: TalkloftException.Auth) {
+                    assertEquals("keychain:relay-home", e.reference)
+                }
+            },
+            Scenario("startDictation with only an integrated relay is not no_stt", "ffi session.rs start (integrated_start, D-74 작업 F)") { t ->
+                t.setSetting("vad.backend", SettingValue.Text("earshot"))
+                t.connectRelay("home", "talkloft-relay:1:$RELAY_TOKEN:https://relay.home.ts.net")
+                t.setSetting("pipeline.mode", SettingValue.Text("integrated"))
+                t.startDictation(DictationRequest(appPackage = "org.example.chat"), NoListener).use { it.cancel() }
+                t.setSetting("pipeline.mode", SettingValue.Text("steps"))
+                try {
+                    t.startDictation(DictationRequest(appPackage = "org.example.chat"), NoListener)
+                    fail("expected NotReady(no_stt)")
+                } catch (e: TalkloftException.NotReady) {
+                    assertEquals("no_stt", e.reason)
+                }
+            },
             Scenario("needsLeadingSpace follows the host rule", "host dictation.rs needs_leading_space") { t ->
                 val cases = listOf(
                     Triple("hello", "world", true),
@@ -233,6 +321,8 @@ class FakeContractTest {
         )
 
         private fun dev.talkloft.ffi.ProfileChoiceView.pair() = profileId to source
+
+        private const val RELAY_TOKEN = "AbCdEfGh_ijklmnop-0123456789"
 
         object NoListener : DictationListener {
             override fun onState(state: dev.talkloft.ffi.SessionState) {}

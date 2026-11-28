@@ -1,6 +1,6 @@
 # Android FFI (`talkloft-ffi`, D-72)
 
-- 상태: 확정 (2026-11-26). 작업 B 구현(`crates/ffi`: `TalkloftCore` 의 설정 읽기·쓰기·API 키, 콜백, `SensitiveText`, `TalkloftError`, 생성 Kotlin, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b.md)). Android 기본 설정 연결(후속 B2, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b2.md))은 됐다. Android 빌드·TLS 검증기 초기화·JVM 시험(작업 E, [판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))과 받아쓰기 세션(작업 C: `DictationSession`·`SessionListener`·`report_insert`, ONNX Runtime Android 라이브러리 받기, [판단 기록](../../superpowers/reports/2026-11-26-ffi-c.md))도 됐다. 미리보기 띠의 겉면(`PreviewDraft`·`report_preview`)은 D-75 작업 C([판단 기록](../../superpowers/reports/2026-11-28-android-preview-c.md))가 더했다. 동기화 겉면(작업 D)은 아직이다.
+- 상태: 확정 (2026-11-26). 작업 B 구현(`crates/ffi`: `TalkloftCore` 의 설정 읽기·쓰기·API 키, 콜백, `SensitiveText`, `TalkloftError`, 생성 Kotlin, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b.md)). Android 기본 설정 연결(후속 B2, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b2.md))은 됐다. Android 빌드·TLS 검증기 초기화·JVM 시험(작업 E, [판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))과 받아쓰기 세션(작업 C: `DictationSession`·`SessionListener`·`report_insert`, ONNX Runtime Android 라이브러리 받기, [판단 기록](../../superpowers/reports/2026-11-26-ffi-c.md))도 됐다. 미리보기 띠의 겉면(`PreviewDraft`·`report_preview`)은 D-75 작업 C([판단 기록](../../superpowers/reports/2026-11-28-android-preview-c.md))가 더했다. 릴레이 연결·연결 확인·전송 표시와 받아쓰기 세션의 통합 처리 길은 D-74 작업 F([판단 기록](../../superpowers/reports/2026-11-28-relay-ffi-f.md))가 더했다. 동기화 겉면(작업 D)은 아직이다.
 - 관련 결정: [D-72](../../adr/d-72-android-ffi-boundary.md)(이 문서의 결정), [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)(`SttDisclosure`), [D-75](../../adr/d-75-android-ime-app.md)(Android 앱, 세션의 `record_history`), [D-70](../../adr/d-70-desktop-ui-languages.md)(문장 대신 `code`), [D-27](../../adr/d-27-settings-store.md)(쓰기 경로), [로그](logging.md), [설정](config.md), [저장소와 크레이트 구조](workspace.md)
 
 Android IME(Kotlin)가 Rust 의 받아쓰기 파이프라인과 설정을 쓰는 유일한 길이다. 이 문서는 겉면(무엇이 FFI 를 건너는가), 그 겉면이 지키는 약속(내용·키가 Kotlin 로그로 새지 않음, 오류는 코드로), 바인딩을 만들고 낡음을 잡는 방법을 정한다. 무엇을 왜 그렇게 나눴는지는 D-72 가 정하고, 이 문서는 그 아래의 모양을 적는다.
@@ -57,6 +57,10 @@ UniFFI proc-macro 방식이다(`#[uniffi::export]`, `#[derive(uniffi::Record)]`,
 | `start_dictation(request, listener)` | `suspend` | 받아쓰기 하나를 시작해 `DictationSession` 을 돌려준다 |
 | `report_insert(utterance_id, result)` | `suspend` | `commitText` 결과를 기록에 알린다 |
 | `report_preview(utterance_id, draft, result, preview_ms)` | `suspend` | 미리보기 띠를 닫은 결과(`INSERTED`·`FAILED`·`DISCARDED`)를 기록에 알린다(아래 「미리보기 띠」) |
+| `pipeline_settings()` | 동기 | 기기 설정 `pipeline`(처리 방식, 쓸 릴레이, 연결한 릴레이 목록. 토큰 없음, 아래 「릴레이」) |
+| `connect_relay(relay_id, uri)`·`disconnect_relay(relay_id)` | `suspend` | 연결 URI 로 릴레이 연결(토큰은 `SecretStore` 에만), 끊기(아래 「릴레이」) |
+| `check_relay(relay_id)` | `suspend` | 연결 확인 `/v1/info` 한 번(누를 때만, 규칙 11) |
+| `pipeline_disclosure(profile_id, check?)` | 동기 | 통합 처리 전송 표시(host `PipelineDisclosure`) |
 | `set_api_key(name, value)`·`delete_api_key(name)` | `suspend` | `keychain:<name>` 의 값을 `SecretStore` 에 쓰거나 지우고 구성을 다시 만든다. 넣기는 `SettingsWriteResult`, 지우기는 `ApiKeyDeleted { deleted, write }`(원래 없었으면 `deleted` 가 거짓, `write` 는 다시 만든 구성)를 돌려준다 |
 | `SensitiveText` | 객체 | FFI 너머의 내용(아래) |
 | `PreviewDraft` | 객체 | 미리보기 띠의 조각과 조각별 원문 되돌리기. 받아쓰기 결과가 싣고, 생성자 `PreviewDraft(output, input)` 은 세션 밖(계약 표)에서 쓴다 |
@@ -113,11 +117,12 @@ sequenceDiagram
 
     | `reason` | 언제 |
     | --- | --- |
-    | `no_stt` | 원격·클라우드 STT 가 없다: 원격 ID(프로필 `stt.remote`, 없으면 기기 `stt.remote`)가 없거나 그 제공자를 만들 수 없다. Android 첫 실행이 이것이다 — 검증은 원격 방식에 원격 ID 가 없어도 통과시킨다(B2). 릴레이를 게이트웨이(D-74, `openai_compatible` 제공자 = 릴레이 `/v1`)로 쓰면 보통 원격 STT 라 막지 않는다. 통합 처리(`pipeline.mode: integrated`)의 릴레이만 있으면 아직 `no_stt` 다 — 세션이 쓸 릴레이 클라이언트(`PipelineProvider` 구현)가 없어 시작해도 그 발화는 반드시 실패한다. 그 클라이언트가 들어오는 D-74 작업이 「릴레이 있음」도 STT 있음으로 센다(D-75 「시작할 때 막는 것」의 「원격·클라우드·릴레이 어느 것도」) |
+    | `no_stt` | 원격·클라우드 STT 도, 이 발화를 통합 처리로 보낼 릴레이도 없다: 원격 ID(프로필 `stt.remote`, 없으면 기기 `stt.remote`)가 없거나 그 제공자를 만들 수 없고, 통합 처리가 아니다(`Assembly::integrated_relay` 가 없음). Android 첫 실행이 이것이다 — 검증은 원격 방식에 원격 ID 가 없어도 통과시킨다(B2). 릴레이를 게이트웨이(D-74, `openai_compatible` 제공자 = 릴레이 `/v1`)로 쓰면 보통 원격 STT 라 막지 않는다. 통합 처리(프로필 `pipeline.mode`, 없으면 기기 값이 `integrated` 이고 `pipeline.relay` 가 있음)면 릴레이만 있어도 시작한다(D-74 작업 F, D-75 「원격·클라우드·릴레이 어느 것도」) — 그때 원격 STT 는 폴백이고, 없으면 릴레이에 닿지 않은 발화는 `FAILED`(`sttFailure: fallback_no_provider`, `relayOutcome: fallback_<분류>`)다. `no_local_stt` 도 같다: 통합 처리면 막지 않는다 |
     | `no_local_stt` | 이 발화의 STT 방식(프로필 `stt.mode`, 없으면 기기 `stt.mode`)이 `local` 이다(D-73). `remote_first` 는 원격만으로 받아쓴다 |
     | `vad_failed` | 조각 나누기를 준비하지 못했다: `vad.backend: silero` 인데 `set_vad_model` 을 부르지 않았거나 그 파일을 열지 못했다 |
     | `busy` | 앞 받아쓰기가 아직 녹음·처리 중이다. 한 코어에 받아쓰기는 하나다(D-75 「받아쓰기를 이미 처리하는 중」). 녹음 중에 취소한 받아쓰기는 바로 놓는다 — 남은 일은 `cancelled` 기록뿐이라, 취소하고 곧 다시 누른 사람을 막지 않는다 |
 
+- **통합 처리(D-74, relay.md 「녹음 세션」):** 시작할 때 host `Assembly::integrated_pipeline(profile, 선택 텍스트 맥락, { app_id, 시작 시각 })` 이 있으면 `RecordingSession::start_integrated` 로 연다 — 조각 나누기(VAD)는 기기 그대로이고 조각은 릴레이로 간다. 폴백 체인은 위 원격 STT 체인(없으면 빈 체인)이다. 릴레이 클라이언트를 만들지 못하면(`RelayError`) `warn` 한 줄을 남기고 단계별로 시작한다. 선택 텍스트 맥락은 위 「선택 텍스트」 규칙을 지난 것만 묶음에 싣는다. 기기의 준비 운전(D-54)은 깨우지 않는다 — 릴레이가 세션을 열 때 한다. 릴레이가 처리한 발화는 기기에서 다시 정리하지 않고(`CLEANING` 없음), 기록 전에 `Trace::set_integrated_prompt(&device_cleaner(묶음, prompt_source))` 를 불러 기록의 `prompt_version_id` 를 기기가 같은 묶음으로 조립한 판으로 채운다(릴레이 판과 다르면 core 가 `warn`). 폴백한 발화는 단계별과 같이 기기에서 정리한다. 진행 알림: `onChunkTranscribed` 는 조각 답의 `transcribed` 가 늘 때와 `finish` 결과의 조각 수로, `WARMING` 은 릴레이의 `warming`(세션 열기 답·조각 답)이 켜질 때 오고 꺼지면 그때의 `LISTENING`·`TRANSCRIBING` 으로 되돌린다(결과를 낸 뒤에는 오지 않는다).
   원격 STT 체인은 host 의 `RemoteSttSource`(D-73 작업 E, 세션은 `Assembly::remote_stt_chain` 으로 부른다)다. 경로 이름(`remote>local`)을 거치지 않고 방식과 원격 ID 로 바로 고른다 — Android 설정에는 `stt.default` 가 가리키는 이 기기 제공자가 없어 그 이름이 풀리지 않는다. 칸은 원격 하나이고 이 기기로 폴백하지 않는다.
 - **VAD 모델:** Silero 모델(`silero_vad_v4.onnx`, models.md 의 같은 파일·sha256)은 앱이 APK 자산에서 앱 전용 폴더로 풀고 `set_vad_model(path)` 로 한 번 알린다. 세션을 시작할 때마다 그 파일로 조각 나누기를 만든다. 경로를 `open_core` 인자로 받지 않은 것은 B 의 겉면(`openCore(dataDir, secretStore, hostInfo)`)을 그대로 두려는 것이다.
 - **`feed(pcm16le, sampleRate)`:** `AudioRecord` 의 PCM16 리틀 엔디언 모노를 `ByteArray` 로 넣는다(`List<Short>` 는 샘플마다 상자에 담겨 느리다). 비율은 첫 `feed` 의 값으로 고정되고, 16 kHz 가 아니면 `talkloft-audio` 의 `StreamResampler`(녹음기와 같은 Handy `FrameResampler`)가 바꾼다. 16 kHz 입력은 손대지 않는다 — 조각 나누기에 바로 넣은 것과 경계가 같아야 한다. 조각 나누기(VAD)를 그 호출 안에서 하므로 녹음 스레드에서 부르고 메인 스레드에서 부르지 않는다. 오디오는 메모리에만 있다(규칙 4). 거절은 `Internal { code }`: `pcm_odd_bytes`, `sample_rate`(8~192 kHz 밖), `sample_rate_changed`. `finish`·`cancel` 뒤에 온 PCM 은 버린다.
@@ -132,6 +137,7 @@ sequenceDiagram
     | `insertMode`·`pressEnter` | 그 프로필의 `output.mode`(`AUTO`·`PREVIEW`·`PREVIEW_ON_CHANGE`)와 `output.press_enter`. 프로필이 없으면 `AUTO`·거짓. Android 는 출력 설정 가운데 이 둘만 읽는다(D-75 「입력」) |
     | `llmSkippedReason`·`sttFailure` | storage.md 의 `llm_skipped_reason` 값, STT 실패의 같은 꼴 코드(`fallback_unavailable` 등, 녹음 전에 오디오가 끊겼으면 `audio_failed`) |
     | `recorded` | 기록 DB 에 남겼는가 |
+    | `relayOutcome` | 통합 처리로 시작한 발화의 결과(`stt_params_json.pipeline.outcome` 과 같은 값): `ok`·`fallback_<분류>`·`cancelled`. 단계별 발화는 없다 |
     | `preview` | `PreviewDraft?`. 있으면 바로 넣지 않고 미리보기 띠를 연다. `INSERT` 이고 `insertMode` 가 `PREVIEW` 거나, `PREVIEW_ON_CHANGE` 에서 말투가 바뀌었거나 정리가 폴백했을 때(데스크톱 `talkloft_core::preview::output_mode` 그대로, 체인이 비어 `raw` 로 끝난 것은 폴백이 아니다) |
 
   STT·LLM 의 실패는 오류가 아니라 결과(`FAILED`·`llmSkippedReason`)로 온다 — 그 발화도 기록되고 ID 가 있기 때문이다. 그래서 `Network { kind }` 갈래는 세션이 쓰지 않는다(동기화·연결 확인이 쓴다). 두 번째 `finish` 는 `Internal { code: "session_finished" }`, 녹음 중에 취소한 세션의 `finish` 는 `Cancelled` 다.
@@ -176,6 +182,7 @@ Silero VAD 는 `ort` 2.0.0-rc.12 를 거쳐 ONNX Runtime 1.24.2 를 쓴다. 작�
 - 키 상태 「읽지 못함」의 OS 사유는 Rust 로그에만 남긴다(`warn`). `env:` 참조는 Android 에서 늘 「없음」이다.
 - 키 상태를 고르는 규칙(LLM 제공자와 원격을 쓰는 경로가 가리키는 원격 STT 제공자, 참조별로 모음)은 host 의 `api_key_status` 하나이고 데스크톱 설정 창과 같다(D-73 작업 E). ffi 는 그 결과를 `ApiKeyView` 로 옮기기만 한다.
 - 전송 표시 `sttDisclosure(profileId)`(D-73)는 host 의 `SttDisclosure` 를 그대로 옮긴 것이다 — 판정(내 서버·클라우드, 보존)을 Kotlin 이 다시 하지 않는다(D-75 「네트워크 표시」). 그 프로필(없으면 기기 설정)의 방식이 원격을 쓰지 않거나 원격이 없으면 없다. 없는 프로필은 `Config { code: "no_profile" }`. 보안 저장소는 읽지 않는다.
+- 릴레이 레코드(아래 「릴레이」): `PipelineSettingsView { mode, relay, relays: [RelayView { id, baseUrl }] }`, `RelayCheckView { relay, relayVersion, protocol, bundleSchema, readsBundle, upstreams }`, `RelayUpstreamView { id, role(STT·LLM), destination(OwnServer·Cloud { vendor }), host, retention, status(UP·DOWN·UNCHECKED) }`, `PipelineDisclosureView { relay, relayHost, sends { audio, dictionary, styleAndInstructions, selectedText }, upstreams?, cloudVendors }`. 토큰·URI 는 어느 레코드에도 없다.
 - 원격 연결 확인의 요청은 host 의 `SttCheckRequest` 가 만든다(데스크톱과 같은 요청, D-73). ffi 겉면에 내는 것은 D-75 작업 D(음성 인식 화면) 몫이다.
 
 ### 쓰기
@@ -201,16 +208,34 @@ Silero VAD 는 `ort` 2.0.0-rc.12 를 거쳐 ONNX Runtime 1.24.2 를 쓴다. 작�
 
 | 갈래 | `code` (작업 B 가 내는 것) |
 | --- | --- |
-| `Config { code, keyPath }` | `invalid`(바꾼 뒤 전체 검증 실패, `keyPath` 는 첫 오류 칸), `not_a_key`·`not_a_map`·`not_a_list`, `no_profile`·`profile_exists`, `no_replacement`·`replacement_exists`, `rejected`, `unknown_change`, `desktop_only`, `content_field`, `empty_key`·`empty_key_name`, 구성 오류 `unknown_llm_provider`·`llm_provider`·`unknown_remote_stt`·`remote_stt` |
+| `Config { code, keyPath }` | `invalid`(바꾼 뒤 전체 검증 실패, `keyPath` 는 첫 오류 칸), `not_a_key`·`not_a_map`·`not_a_list`, `no_profile`·`profile_exists`, `no_replacement`·`replacement_exists`, `rejected`, `unknown_change`, `desktop_only`, `content_field`, `empty_key`·`empty_key_name`, 구성 오류 `unknown_llm_provider`·`llm_provider`·`unknown_remote_stt`·`remote_stt`, 릴레이 `relay_uri_*`·`relay_id`·`unknown_relay`(「릴레이」) |
 | `Storage { code }` | `history_db`(`report_insert` 가 기록 DB 에 쓰지 못함), `settings_corrupt`·`settings_too_new`·`settings_upgrade_failed`·`settings_invalid`·`settings_too_old`(열 때 설정 DB 를 읽지 못함), `settings_unreadable`·`settings_db`(쓰기 때), `data_dir`, `history_db`, `device_id` |
 | `Auth { reference }` | `reference` 는 `keychain:<이름>`·`env:<이름>`. 저장소가 실패했거나 키가 없다 |
 | `NotReady { reason }` | `no_stt`·`no_local_stt`·`vad_failed`·`busy`(「받아쓰기 세션」) |
 | `Cancelled` | 녹음 중에 취소한 세션의 `finish` |
-| `Network { kind }`·`Sync { code }` | 작업 D 가 채운다. 받아쓰기의 STT·LLM 실패는 오류가 아니라 결과다 |
+| `Network { kind }`·`Sync { code }` | `Network` 는 릴레이 연결 확인이 쓴다(「릴레이」). 동기화는 작업 D 가 채운다. 받아쓰기의 STT·LLM 실패는 오류가 아니라 결과다 |
 | `Internal { code }` | `panic`(잡힌 패닉 — 그 `TalkloftCore` 는 다시 연다), `cancelled_task`, `runtime`, `no_settings_db`, `log_sink_installed`, `tls_not_initialized`(Android 에서 아래 TLS 초기화 없이 `open_core`), 세션의 `pcm_odd_bytes`·`sample_rate`·`sample_rate_changed`·`session_finished`, `report_insert` 의 `utterance_id` |
 
 - 설정 검증 진단의 한국어 문장(config 크레이트)은 넘기지 않는다. 데스크톱 화면처럼 문장을 보일 자리가 생기면 그때 `code` 를 더한다(D-70 의 범위와 같은 생각).
 - 패닉은 UniFFI 가 잡아 Kotlin 예외로 바꾼다. ffi 산출물은 `panic = "unwind"` 를 유지한다(워크스페이스 프로필에 `panic = "abort"` 를 두지 않는다).
+
+### 릴레이
+
+D-74 「기기 쪽 설정과 화면」의 Android 몫이다(`crates/ffi/src/relay.rs`). 판정은 host(`talkloft_host::relay`)와 config(`relay_url_problem`)의 것이고 데스크톱 화면과 같다.
+
+- **연결(`connect_relay(relay_id, uri)`):** QR 로 읽은 `talkloft-relay:<판>:<토큰>:<주소>` 를 받는다. 순서: ID 꼴(config `relay_id_problem`: 영문 소문자·숫자·`-`·`_`, 1~32자 — 설정 키 경로와 보안 저장소 이름에 그대로 들어간다. 설정 검증은 같은 규칙을 경고로 낸다) → URI 읽기(relay-proto `ConnectUri::parse`) → 주소를 설정 검증과 같은 함수(`relay_url_problem`: `http` 는 루프백·사설망 IP·Tailscale 만)로 → 토큰을 `SecretStore` 의 `relay-<id>` 에 → 쓰기 경로로 `pipeline.relays.<id>`(`base_url`, `token: keychain:relay-<id>`) → `pipeline.relay: <id>`. 앞의 셋에서 막히면 아무것도 쓰지 않는다(토큰도 넣지 않는다). 같은 ID 로 다시 연결하면 `base_url`·`token` 칸만 바꿔 그 릴레이의 다른 칸(`timeout_ms` 등)은 그대로다. 설정을 쓰지 못했고 새 릴레이였으면 넣은 토큰과 먼저 쓴 `pipeline.relays.<id>` 를 걷는다(두 번째 쓰기 `pipeline.relay` 가 실패해도 토큰 없는 릴레이가 남지 않는다). **`pipeline.mode` 는 바꾸지 않는다** — 같은 화면의 「통합 처리로 받아쓰기」를 사람이 확인하면 Kotlin 이 `set_setting("pipeline.mode", "integrated")` 를 부른다(규칙 6, D-75). URI 는 받자마자 `SecretString` 으로 감싸고 로그·오류에 싣지 않는다.
+- **끊기(`disconnect_relay(relay_id)`):** 설정에 있는 릴레이면 ID 꼴을 보지 않는다 — 꼴 규칙 전에 가져오기로 들어온 대문자·점 ID 도 끊을 수 있다(키 경로를 점 경로로 다시 읽지 않고 칸으로 만든다). 이 릴레이가 `pipeline.relay` 면 `pipeline.mode` 를 `steps` 로(통합 처리였으면) 쓰고 `pipeline.relay` 를 지운 뒤, `pipeline.relays.<id>` 를 지우고 토큰을 지운다. 쓰기마다 그 뒤의 설정이 검증을 지나는 순서다. 결과는 `ApiKeyDeleted`(`deleted` 는 토큰이 있었는가).
+- **연결 확인(`check_relay(relay_id)`):** host `relay::check` — 그 릴레이 토큰만 읽고 `/v1/info` 를 한 번(10초). 블로킹 스레드에서 돈다(보안 저장소 읽기).
+- **전송 표시(`pipeline_disclosure(profile_id, check?)`):** host `Assembly::pipeline_disclosure`. 통합 처리가 아니면 `null`. `check` 에 그 화면을 연 때의 `check_relay` 결과를 넘기면 업스트림 목록과 `cloudVendors` 를 채운다 — 화면은 연 때 한 번 묻는다(규칙 11). 보안 저장소·네트워크를 쓰지 않는다.
+
+- **부작용 두 가지(D-75 화면이 알려야 한다):** ① 연결은 `pipeline.relay` 를 쓰므로, 동기화로 온 `integrated` 프로필은 **릴레이를 연결하는 즉시** 그 릴레이로 간다 — 기기 `pipeline.mode` 가 `steps` 여도 그렇다(`integrated_relay` 는 프로필 방식이 기기 방식을 덮는다). 연결 화면은 「통합 처리로 받아쓰기」 확인과 별개로 「이 기기의 통합 처리 프로필 N개가 바로 릴레이를 쓴다」를 보인다. ② 두 번째 릴레이를 연결하면 `pipeline.relay` 가 새 릴레이로 바뀌어 **쓰이는 릴레이가 바뀐다**(앞 릴레이 설정·토큰은 남는다). 화면은 이미 릴레이가 있을 때 「쓰는 릴레이를 바꾼다」를 알리고, 바꾸지 않으려면 앞 것을 그대로 두는 길을 보인다.
+
+| 거절 | 갈래 |
+| --- | --- |
+| URI 꼴 | `Config { relay_uri_scheme \| relay_uri_version \| relay_uri_newer \| relay_uri_token \| relay_uri_address }`(`relay_uri_address` 는 `http(s)` 가 아니거나 호스트가 없거나 userinfo 가 있음) |
+| ID 꼴 | `Config { relay_id, "pipeline.relays" }` |
+| 주소 규칙 | `Config { invalid, "pipeline.relays.<id>.base_url" }` — 쓰기 경로의 전체 검증이 같은 칸에서 내는 것과 같다 |
+| 연결 확인 | 모르는 릴레이 `Config { unknown_relay, "pipeline.relays" }`, 토큰을 읽지 못함 `Auth { keychain:relay-<id> }`, 그 밖 `Network { kind }`(`RelayCheckError::code`: `invalid_address`·`unauthorized`·`connect`·`timeout`·`status`·`protocol`·`malformed`) |
 
 ## `SensitiveText`
 
@@ -266,7 +291,7 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 
 `check-ffi-sensitive.sh` 가 **막는 것**:
 
-- 레코드·열거 갈래(Kotlin `data class`)와 오류 갈래(`class X(...) : …Exception()`)의 필드 가운데 **글자를 담는 타입**이고 이름의 낱말이 내용을 뜻하는 목록 낱말 — `text`·`transcript`·`prompt`·`selection`·`raw`·`final`(D-72)·`original`(미리보기 조각의 원문, D-75 작업 C) — **로 시작하는** 것. 둘 다 Kotlin 이 필드를 그대로 찍는 자리다(`toString()`, 예외 `message`).
+- 레코드·열거 갈래(Kotlin `data class`)와 오류 갈래(`class X(...) : …Exception()`)의 필드 가운데 **글자를 담는 타입**이고 이름의 낱말이 내용을 뜻하는 목록 낱말 — `text`·`transcript`·`prompt`·`selection`·`raw`·`final`(D-72)·`original`(미리보기 조각의 원문, D-75 작업 C), 그리고 비밀을 뜻하는 `token`·`secret`·`uri`·`password`·`credential`(D-74 작업 F, 릴레이 토큰과 연결 URI) — **로 시작하는** 것. `key` 는 넣지 않는다 — `keyPath`·`keyProblemProviders` 가 내용이 아닌 `String` 이라 늘 걸린다(API 키 값은 레코드에 싣지 않고 함수 인자로만 받는다). 둘 다 Kotlin 이 필드를 그대로 찍는 자리다(`toString()`, 예외 `message`). 둘 다 Kotlin 이 필드를 그대로 찍는 자리다(`toString()`, 예외 `message`).
     - 글자를 담는 타입: 타입 어디든 `kotlin.String`·`kotlin.ByteArray` 를 품는 것 — nullable, 중첩 `List`(`List<List<String>>`), `Map` 의 키·값, 그리고 그것을 가리키는 UniFFI 사용자 타입(`typealias Transcript = kotlin.String`, 같은 파일에서 찾는다). `textLen: UInt` 처럼 품지 않는 필드는 보지 않는다.
     - 이름은 camelCase 낱말로 나눠 본다: `finalText` → `final`·`text`, `rawPrompt` → `raw`·`prompt`. 낱말이 목록 낱말로 **시작하면** 걸리므로 복수형(`selections`)·파생형(`transcription`, `prompted`, `texture` 같은 우연한 겹침도)이 걸린다. 겹침으로 걸리면 이름을 바꾼다.
 - `SensitiveText` 클래스가 `toString`·`equals`·`hashCode` 를 덮어쓰는 것. Rust 의 `Display`·`Debug`·`Eq`·`Hash` 를 UniFFI 로 내보내면 생긴다. `toString` 은 내용을 찍고, `equals`·`hashCode` 는 찍지는 않지만 내용 비교·해시를 Kotlin 에 연다(예: 같은 글인지 맞혀 보기, 해시를 로그에 남기기).
@@ -280,7 +305,7 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 - 일반 `class`(오류 갈래가 아닌 것)의 필드 — UniFFI 가 내는 공개 일반 클래스는 객체 핸들뿐이라 필드가 없다.
 - 검사는 생성 Kotlin 의 꼴(`data class X (` 다음 줄마다 ``var `이름`: 타입``)에 기댄다. uniffi 판을 올려 꼴이 바뀌면 아래 실증으로 다시 본다.
 
-검사를 고치거나 uniffi 판을 올린 뒤에는 생성물 사본에 걸려야 할 필드(`transcription: String`, `texts: List<List<String>>`, `rawText: ByteArray`, `finalText: Transcript`)와 `SensitiveText` 의 `equals` 를 넣어 실패하는지 본다(판단 기록의 구분력 표).
+검사를 고치거나 uniffi 판을 올린 뒤에는 생성물 사본에 걸려야 할 필드(`transcription: String`, `texts: List<List<String>>`, `rawText: ByteArray`, `finalText: Transcript`, `relayToken: String?`, `connectUri: String`, `secretValue: List<String>`)와 `SensitiveText` 의 `equals` 를 넣어 실패하는지 본다(판단 기록의 구분력 표).
 
 목록을 고치려면 스크립트의 `WORDS` 와 이 절을 함께 고친다. 내용 낱말과 겹치는 이름을 내용이 아닌 `String` 필드에 쓰고 싶으면 예외 목록을 두지 않고 이름을 바꾼다.
 
@@ -288,6 +313,7 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 
 - `cargo test -p talkloft-ffi`: ffi 를 Rust 라이브러리로 부른다. 임시 데이터 폴더와 가짜 콜백(`SecretStore`·`HostInfo`·`LogSink`)을 쓰고 키체인·네트워크·실제 데이터 폴더를 건드리지 않는다. 여는 것(폴더·기기 ID·기기 이름), 읽기, 쓰기 경로와 실행 중 구성 교체, 거절 코드, API 키 넣기·지우기·상태(저장소 실패는 「읽지 못함」), 값이 상태·오류에 나가지 않음, `SensitiveText` 의 `Debug`, 로그 출구가 내용을 가림, 처음 값이 Android 기본 설정(원격뿐·단축키 없음·이 기기 모델 칸 없음)임, Android 기본 YAML 이 Android 규칙으로는 통과하고 데스크톱 규칙으로는 세 자리에서만 걸림(`android_defaults_pass_only_under_android_rules`)을 본다.
 - 받아쓰기 세션(`session_tests.rs`): 원격 STT·LLM 은 가짜 서버(wiremock), 오디오는 합성 신호(톤·무음), VAD 는 모델이 없어도 되는 Earshot 이다. 시작할 때 막는 넷(`no_stt`·`no_local_stt`·`vad_failed`·`busy`), 한 발화의 상태 알림·조각 수·음량·기록(`insert_unconfirmed`)과 `report_insert`, `recordHistory: false` 가 행을 남기지 않음, 48 kHz 리샘플, PCM 거절, 무음은 `EMPTY`, STT 실패는 `FAILED` 와 까닭 코드, 녹음 중 취소(기록은 `cancelled`, 전사 요청 없음), 정리 중 취소가 걸린 LLM 요청을 끊음, 던지는 콜백에도 끝까지 감, 선택 텍스트 맥락과 결과 `Debug` 에 내용이 없음, `context.max_chars` 를 넘는 선택이 줄어 쓰임, 미리보기 띠(`preview` 프로필의 띠·조각 오가기·`report_preview` 의 상태와 미리보기 열·수정 로그, 버리기의 `cancelled`, `FAILED` 뒤 `report_insert`, `preview_on_change` 의 폴백 판정, 시크릿 칸의 띠, 세션 밖 `PreviewDraft`)를 본다.
+- 릴레이(`relay_tests.rs`, 세션 쪽은 `session_tests.rs`): 루프백 임의 포트(`127.0.0.1:0`)에 띄운 실제 `talkloft-relay`(임시 데이터 폴더, 업스트림은 wiremock)와 아무도 듣지 않는 루프백 주소를 쓴다. 연결이 토큰을 보안 저장소에만·설정에는 참조만 둠, 다시 연결이 다른 칸을 지킴, 틀린 URI·ID·공개 `http` 주소가 아무것도 쓰지 않음(보안 저장소의 `set` 도 부르지 않음), 끊기의 순서, 연결 확인 결과와 실패 코드(`unknown_relay`·`Auth`·`connect`·`unauthorized`), 전송 표시(통합 처리일 때만, 업스트림·클라우드 회사, 프로필의 `steps`), 통합 처리 받아쓰기가 릴레이를 거쳐 끝까지 감(연결 URI → 통합 처리 켜기 → 녹음 → 릴레이 결과 입력·기록, 기록의 `prompt_version_id` = 릴레이 판, `WARMING` 이 켜졌다 꺼짐, `CLEANING` 없음), 릴레이만 있는 기기의 시작과 닿지 않을 때의 `FAILED`·`relayOutcome`, 닿지 않을 때 원격 단계별 폴백을 본다.
 - **결정적 단계 동등**(D-72 「결과가 같은지 보는 방법」 첫 줄, `manifest_items_give_the_same_deterministic_result_through_ffi_and_core`): `eval/manifest.yaml` 의 `verbatim`·`expected` 가 있는 모든 발화를 그 프로필로, ffi 겉면(가짜 서버가 `verbatim` 을 전사로, `expected` 를 정리 결과로 줌)과 core 직접 호출(같은 구성, 프로세스 안 가짜 제공자)로 돌려 사전 치환 글·프롬프트 버전(내용 주소)·정리 제공자·건너뛴 까닭·출력 검사 기록·최종 글이 모두 같은지 본다.
 - **조각 경계 동등:** 같은 16 kHz PCM 을 `feed` 로 넣은 경계(기록의 `chunks_json`)가 `ChunkSegmenter` 에 바로 넣은 경계와 같다. CI 는 Earshot·합성 신호로 돈다. Silero·실제 말소리(공개 음성 파일, 평가 오디오 아님)는 `TALKLOFT_SILERO_MODEL`·`TALKLOFT_SPEECH_WAV` 가 있을 때만 돈다(`ignored`, 만드는 법은 시험 주석). Android(arm64)와 macOS 의 경계 비교는 작업 F 다.
 - Kotlin/JVM(D-72 사용자 결정 5): `apps/android` 의 `:core-bridge` 단위 시험 `RealFfiTest` 가 생성 바인딩과 JNA 로 호스트용 `libtalkloft_ffi.dylib`/`.so` 를 불러 한국어·이모지·결합 문자·긴 글의 왕복, 빈 글, 오류 갈래(`Config`·`Storage`·`Auth`), 코루틴 취소, 콜백(`SecretStore`·`LogSink`)이 던진 Kotlin 예외, 닫은 객체, `SensitiveText`, 파사드 시나리오 표를 본다(목록은 android.md 「시험」). CI 는 `ffi-bindings` 잡이 바인딩을 다시 만든 그 라이브러리로 돈다: `./gradlew :core-bridge:testDebugUnitTest -Ptalkloft.hostFfiDir=target/debug`. 바인딩과 라이브러리의 체크섬이 어긋나도 여기서 실패한다.
@@ -300,4 +326,4 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 | D | 동기화 겉면, `Sync` 갈래 |
 | C 후속 | `RealFfiTest` 에 세션 겉면(파사드에 세션이 생기고 ffi 로 원격 STT 제공자를 만들 수 있게 된 뒤), APK 에 ONNX Runtime 고지(앱 안 「정보」 화면, D-75 작업 D. 원문은 `THIRD_PARTY_NOTICES.md` 「ONNX Runtime」) |
 | D-75 C | 미리보기 띠(`insertMode` 가 `PREVIEW`·`PREVIEW_ON_CHANGE` 일 때, `preview_on_change` 판정과 기록의 `output_mode`), 선택 텍스트를 선택 끝 뒤에 넣기 |
-| D-74 | 통합 처리(`pipeline.mode: integrated`)면 세션이 조각을 나누지 않고 릴레이에 흘려 보내는 길. 겉면(`feed`·`finish`)은 그대로다 |
+| D-75 | 릴레이 화면(QR 연결, 「통합 처리로 받아쓰기」 확인, 연결 확인·전송 표시, 연결 끊기, 위 「릴레이」의 부작용 두 가지 안내), 녹음 화면의 `WARMING`, `relayOutcome` 이 `fallback_*` 인 `FAILED` 의 「릴레이에 닿지 않았다」 문구. ffi 겉면은 D-74 작업 F 가 더했다 — 통합 처리도 조각 나누기는 기기이고(D-74 가 「흘려 보내는 길」을 택하지 않음) 세션 겉면(`feed`·`finish`)은 그대로다 |

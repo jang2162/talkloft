@@ -7,6 +7,12 @@ import dev.talkloft.ffi.DictationStatus
 import dev.talkloft.ffi.DictionaryView
 import dev.talkloft.ffi.InsertMode
 import dev.talkloft.ffi.InsertResult
+import dev.talkloft.ffi.PipelineDisclosureView
+import dev.talkloft.ffi.PipelineSendsView
+import dev.talkloft.ffi.PipelineSettingsView
+import dev.talkloft.ffi.RelayCheckView
+import dev.talkloft.ffi.RelayDestinationView
+import dev.talkloft.ffi.RelayView
 import dev.talkloft.ffi.PreviewResult
 import dev.talkloft.ffi.ProfileChoiceSource
 import dev.talkloft.ffi.ProfileChoiceView
@@ -37,6 +43,11 @@ import kotlinx.coroutines.CompletableDeferred
  * 받아쓰기 하나(`busy`), `reportInsert` 의 상태 바꾸기(D-78), 프로필 고르기(칩 → `match.android_package` → `default`),
  * 띄어쓰기 판정(host `needs_leading_space` 의 사본)은 실제와 같게 둔다.
  *
+ * 릴레이(D-74 작업 F)는 연결 URI 읽기·ID 꼴·주소 규칙(ffi relay.rs, config pipeline.rs `relay_url_problem` 의 사본), 토큰을
+ * 키 저장소에만 두기, 끊기, 전송 표시의 고르기(프로필 `pipeline.mode` → 기기 값, 릴레이 있음)를 실제와 같게 둔다. 연결 확인은
+ * 네트워크가 없으므로 [relayCheck] 대본을 돌려준다(없으면 `Network(connect)`). 통합 처리 릴레이가 있으면 [sttReady] 가
+ * 거짓이어도 받아쓰기를 시작한다.
+ *
  * 처음 데이터(프로필 `default` 하나, 빈 사전)는 실제와 다르다 — 실제 새 core 는 기본 프로필 셋(`messenger` 가 기본)과
  * 기본 사전으로 시작한다. 시나리오 표는 처음 상태에 기대지 않게 짰다(D-72 작업 E 가 실제에 돌려 맞댐).
  */
@@ -60,6 +71,13 @@ class FakeTalkloft(
     private val settings = linkedMapOf<String, SettingValue>()
     private val profileKeys = mutableMapOf<String, MutableMap<String, SettingValue>>()
     private val keys = mutableMapOf<String, String>()
+    /** `pipeline.relays`: ID → 주소(ID 순서, 실제의 BTreeMap 과 같다). */
+    private val relays = sortedMapOf<String, String>()
+    /** `pipeline.relay`. */
+    private var relay: String? = null
+
+    /** 다음 `checkRelay` 들이 돌려줄 결과(릴레이 `/v1/info` 의 대본). `null` 이면 `Network(connect)`. */
+    var relayCheck: RelayCheckView? = null
 
     /** 다음 쓰기 한 번이 던질 예외. 던진 뒤 비운다. */
     var failNext: TalkloftException? = null
@@ -221,7 +239,9 @@ class FakeTalkloft(
     override suspend fun startDictation(request: DictationRequest, listener: DictationListener): Dictation {
         check(!closed) { "closed" }
         if (dictating) throw TalkloftException.NotReady("busy")
-        if (!sttReady) throw TalkloftException.NotReady("no_stt")
+        if (!sttReady && integratedRelay(chooseProfile(request.appPackage, request.profileId)?.profileId) == null) {
+            throw TalkloftException.NotReady("no_stt")
+        }
         startFailure?.let {
             startFailure = null
             throw it
@@ -280,8 +300,73 @@ class FakeTalkloft(
         return FakePreviewDraft(out.zip(originals))
     }
 
+    override fun pipelineSettings(): PipelineSettingsView =
+        PipelineSettingsView(pipelineMode(), relay, relays.map { RelayView(it.key, it.value) })
+
+    // ffi relay.rs `connect`: ID 꼴 → URI → 주소 규칙(쓰기 전에 거절) → 토큰은 키 저장소에, 설정에는 참조와 `pipeline.relay`.
+    // `pipeline.mode` 는 바꾸지 않는다.
+    override suspend fun connectRelay(relayId: String, uri: String) = write("connectRelay") {
+        checkRelayId(relayId)
+        val (token, baseUrl) = parseRelayUri(uri)
+        if (relayUrlProblem(baseUrl)) throw TalkloftException.Config("invalid", "pipeline.relays.$relayId.base_url")
+        keys["relay-$relayId"] = token
+        relays[relayId] = baseUrl
+        relay = relayId
+    }
+
+    // ffi relay.rs `disconnect`: 쓰이던 릴레이면 mode → steps, `pipeline.relay` 지움, 릴레이와 토큰을 지운다.
+    override suspend fun disconnectRelay(relayId: String): ApiKeyDeleted {
+        var deleted = false
+        val result = write("disconnectRelay") {
+            // 설정에 있는 릴레이는 꼴과 상관없이 끊는다(가져오기로 들어온 ID). 없는 것만 꼴을 본다.
+            if (relayId !in relays) checkRelayId(relayId)
+            if (relay == relayId) {
+                if (pipelineMode() == "integrated") settings["pipeline.mode"] = SettingValue.Text("steps")
+                relay = null
+            }
+            relays.remove(relayId)
+            deleted = keys.remove("relay-$relayId") != null
+        }
+        return ApiKeyDeleted(deleted, result)
+    }
+
+    // ffi relay.rs `check_error`: 모르는 릴레이 → Config(unknown_relay), 토큰 없음 → Auth, 그 밖은 대본 또는 Network(connect).
+    override suspend fun checkRelay(relayId: String): RelayCheckView {
+        check(!closed) { "closed" }
+        if (relayId !in relays) throw TalkloftException.Config("unknown_relay", "pipeline.relays")
+        if ("relay-$relayId" !in keys) throw TalkloftException.Auth("keychain:relay-$relayId")
+        return relayCheck?.copy(relay = relayId) ?: throw TalkloftException.Network("connect")
+    }
+
+    // host relay.rs `pipeline_disclosure`: 통합 처리일 때만. 선택 텍스트는 그 프로필의 `context.selected_text`(기본 참).
+    override fun pipelineDisclosure(profileId: String?, check: RelayCheckView?): PipelineDisclosureView? {
+        if (profileId != null && profiles.none { it.id == profileId }) throw TalkloftException.Config("no_profile", "")
+        val id = integratedRelay(profileId) ?: return null
+        val selected = (profileKeys[profileId]?.get("context.selected_text") as? SettingValue.Bool)?.value ?: true
+        val upstreams = check?.upstreams
+        val vendors = upstreams.orEmpty()
+            .mapNotNull { (it.destination as? RelayDestinationView.Cloud)?.vendor }
+            .distinct()
+        return PipelineDisclosureView(
+            relay = id,
+            relayHost = hostOf(relays.getValue(id)),
+            sends = PipelineSendsView(audio = true, dictionary = true, styleAndInstructions = true, selectedText = selected),
+            upstreams = upstreams,
+            cloudVendors = vendors,
+        )
+    }
+
     override fun close() {
         closed = true
+    }
+
+    private fun pipelineMode(): String = (settings["pipeline.mode"] as? SettingValue.Text)?.value ?: "steps"
+
+    // config pipeline.rs `integrated_relay`: 프로필 `pipeline.mode`(없으면 기기 값)가 integrated 이고 `pipeline.relay` 가 있을 때.
+    private fun integratedRelay(profileId: String?): String? {
+        val profileMode = (profileKeys[profileId]?.get("pipeline.mode") as? SettingValue.Text)?.value
+        if ((profileMode ?: pipelineMode()) != "integrated") return null
+        return relay?.takeIf { it in relays }
     }
 
     /** 가짜 받아쓰기 한 번. */
@@ -329,6 +414,7 @@ class FakeTalkloft(
                 sttFailure = scripted.sttFailure,
                 recorded = request.recordHistory,
                 preview = scripted.preview?.let(::FakePreviewDraft)?.also { lastPreview = it },
+                relayOutcome = scripted.relayOutcome,
             ).also { record(if (scripted.status == DictationStatus.INSERT) "insert_unconfirmed" else "failed") }
         }
 
@@ -353,6 +439,11 @@ class FakeTalkloft(
         private fun record(status: String) {
             if (request.recordHistory) utterances[utteranceId] = status
         }
+    }
+
+    // config pipeline.rs `relay_id_problem`(ffi relay.rs `checked_relay_id`): 영문 소문자·숫자·`-`·`_`, 1~32자.
+    private fun checkRelayId(id: String) {
+        if (!RELAY_ID.matches(id)) throw TalkloftException.Config("relay_id", "pipeline.relays")
     }
 
     private fun checkedKeyName(name: String): String =
@@ -386,6 +477,50 @@ class FakeTalkloft(
 
     companion object {
         private val ULID = Regex("^[0-7][0-9A-HJKMNP-TV-Z]{25}$")
+        private val RELAY_ID = Regex("^[a-z0-9_-]{1,32}$")
+        private val RELAY_TOKEN = Regex("^[A-Za-z0-9_-]{16,128}$")
+
+        /** relay-proto `ConnectUri::parse` 의 사본: (토큰, 주소). 거절은 `Config(relay_uri_<까닭>)`. */
+        private fun parseRelayUri(uri: String): Pair<String, String> {
+            fun refuse(code: String): Nothing = throw TalkloftException.Config("relay_uri_$code", "")
+            val rest = uri.trim().removePrefix("talkloft-relay:").takeIf { it.length != uri.trim().length } ?: refuse("scheme")
+            val version = rest.substringBefore(':', "").toUIntOrNull() ?: refuse("version")
+            if (version > 1u) refuse("newer")
+            if (version == 0u) refuse("version")
+            val afterVersion = rest.substringAfter(':')
+            if (':' !in afterVersion) refuse("token")
+            val token = afterVersion.substringBefore(':')
+            val baseUrl = afterVersion.substringAfter(':')
+            if (!RELAY_TOKEN.matches(token)) refuse("token")
+            val authority = baseUrl.removePrefix("https://").removePrefix("http://")
+                .takeIf { baseUrl.startsWith("https://") || baseUrl.startsWith("http://") }
+                ?.split('/', '?', '#')?.first() ?: refuse("address")
+            if (authority.isEmpty() || '@' in authority || authority.any { it.isWhitespace() }) refuse("address")
+            return token to baseUrl.trimEnd('/')
+        }
+
+        /** config pipeline.rs `relay_url_problem` 의 사본: `http` 는 루프백·사설망 IP(Tailscale 포함)만. */
+        private fun relayUrlProblem(url: String): Boolean {
+            if (url.startsWith("https://")) return hostOf(url).isEmpty()
+            val host = hostOf(url)
+            if (host.equals("localhost", ignoreCase = true)) return false
+            if (':' in host) {
+                val first = host.substringBefore(':').ifEmpty { "0" }.toIntOrNull(16) ?: return true
+                return !(host == "::1" || (first and 0xfe00) == 0xfc00)
+            }
+            val octets = host.split('.').map { it.toIntOrNull() ?: return true }
+            if (octets.size != 4 || octets.any { it !in 0..255 }) return true
+            val (a, b) = octets
+            val private = a == 127 || a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168) ||
+                (a == 100 && b in 64..127)
+            return !private
+        }
+
+        /** 주소의 호스트(`[v6]` 는 괄호 안). */
+        private fun hostOf(url: String): String {
+            val authority = url.substringAfter("://").split('/', '?', '#').first()
+            return if (authority.startsWith("[")) authority.drop(1).substringBefore(']') else authority.substringBefore(':')
+        }
         private val SENTENCE_END = Regex("(?<=[.!?。！？])\\s+")
 
         private fun sentences(text: String): List<String> =
@@ -435,6 +570,8 @@ class FakeResult(
     val sttFailure: String? = null,
     /** 두면 결과가 미리보기 띠를 연다(Rust 가 `output.mode` 로 정한 것의 대본): (정리본 조각, 원문) 목록. */
     val preview: List<Pair<String, String>>? = null,
+    /** 통합 처리 발화의 결과 대본(`ok`·`fallback_<분류>`). 단계별이면 `null`. */
+    val relayOutcome: String? = null,
 )
 
 /** 가짜 파사드가 `reportPreview` 로 받은 것. `correctedText` 는 되돌린 조각이 있을 때만. */

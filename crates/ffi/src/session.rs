@@ -6,20 +6,23 @@
 //! 결과의 입력(`commitText`)은 Kotlin 이 한다. 기록에는 처리가 끝난 때 `insert_unconfirmed` 로 남기고, Kotlin 이
 //! 입력 결과를 [`crate::TalkloftCore::report_insert`] 로 알린다(넣었으면 `inserted`, 넣지 못했으면 `insert_failed`, D-78).
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use talkloft_audio::{ChunkSegmenter, SpeechChunk, StreamResampler};
+use talkloft_config::bundle::Bundle;
 use talkloft_config::{Platform, Profile};
 use talkloft_core::selection::{self, SelectionContext};
 use talkloft_core::{
-    AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, LlmChain, Outcome, OutputMode,
-    ProfileChoice, ProfileMatcher, ProfileSource, ProviderError, RecordingSession, SttCapabilities,
-    SttChain, SttProvider, SttRequest, SttResult, Trace, TraceContext, TranscriptStatus,
-    UtteranceId, async_trait,
+    AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, ChunkAck, IntegratedPipeline,
+    LlmChain, Outcome, OutputMode, PipelineOutcome, PipelineProvider, PipelineSession,
+    PipelineStart, ProfileChoice, ProfileMatcher, ProfileSource, ProviderError, RecordingSession,
+    SttCapabilities, SttChain, SttProvider, SttRequest, SttResult, Trace, TraceContext,
+    TranscriptStatus, UtteranceId, async_trait,
 };
 use talkloft_host::dictation::{profile_defaults, prompt_source};
+use talkloft_host::relay::{IntegratedStart, UtteranceMeta, device_cleaner};
 use talkloft_host::{Assembly, Host};
 use talkloft_store::{SelectionSource, UtteranceMode, UtteranceStatus};
 use tokio::sync::mpsc;
@@ -153,6 +156,10 @@ pub struct DictationOutcome {
     /// `PreviewOnChange` 면 말투가 바뀌었거나 정리가 폴백했을 때만 있다(데스크톱과 같은 판정). 띠를 닫으면
     /// `report_insert` 대신 `report_preview` 로 알린다.
     pub preview: Option<Arc<PreviewDraft>>,
+    /// 통합 처리(D-74)로 시작한 발화면 그 결과(`stt_params_json.pipeline.outcome` 과 같은 값): `ok`(릴레이가 처리함),
+    /// `fallback_<분류>`(릴레이에 닿지 않거나 실패해 기기 단계별로 다시 함), `cancelled`. 단계별 발화는 없다. `FAILED` 이고
+    /// `fallback_*` 면 「릴레이에 닿지 않았다」를 보인다.
+    pub relay_outcome: Option<String>,
 }
 
 /// 받아쓰기 한 번. `TalkloftCore.start_dictation` 이 만든다.
@@ -169,8 +176,30 @@ pub struct DictationSession {
     /// `finish` 나 `cancel` 이 가져간다.
     pending: Mutex<Option<Pending>>,
     cancelled: AtomicBool,
+    /// 녹음·전사·끝 가운데 어디인가([`Phase`]). 준비 운전 표시가 꺼질 때 되돌릴 상태다.
+    phase: Arc<AtomicU8>,
     runtime: tokio::runtime::Handle,
     host: Arc<Host>,
+}
+
+/// 세션이 어디까지 왔나. 통합 처리 녹음의 「모델을 올리는 중」(`warming`)이 꺼지면 이 상태로 되돌려 알린다.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Phase {
+    Listening = 0,
+    Transcribing = 1,
+    /// 결과를 냈다. 그 뒤로는 상태를 알리지 않는다.
+    Done = 2,
+}
+
+impl Phase {
+    fn load(phase: &AtomicU8) -> Self {
+        match phase.load(Ordering::SeqCst) {
+            0 => Self::Listening,
+            1 => Self::Transcribing,
+            _ => Self::Done,
+        }
+    }
 }
 
 impl std::fmt::Debug for DictationSession {
@@ -197,6 +226,9 @@ struct Job {
     /// 처리가 끝나면 놓는다(한 번에 받아쓰기 하나, D-75 「시작할 때 막는 것」). 녹음 중에 취소하면 바로 놓는다 — 남은
     /// 일은 `cancelled` 기록뿐이라 다음 받아쓰기와 부딪히지 않고, 취소하고 곧 다시 누른 사람을 막지 않는다.
     busy: Option<BusyGuard>,
+    /// 통합 처리로 시작했으면 그 발화의 설정 묶음. 기록할 기기 프롬프트([`device_cleaner`])를 이것으로 만든다.
+    integrated: Option<Bundle>,
+    phase: Arc<AtomicU8>,
 }
 
 impl Job {
@@ -241,6 +273,8 @@ impl DictationSession {
     pub async fn finish(&self) -> Result<DictationOutcome, TalkloftError> {
         let pending = self.take_pending()?;
         let released_at = Instant::now();
+        self.phase
+            .store(Phase::Transcribing as u8, Ordering::SeqCst);
         notify(&self.listener, |l| l.on_state(SessionState::Transcribing));
         let host = Arc::clone(&self.host);
         let cancel = self.cancel.clone();
@@ -319,10 +353,31 @@ pub(crate) async fn start(
     let profile = choice
         .as_ref()
         .map(|c| &assembly.config().profiles.profiles[c.index]);
-    let chain = assembly.remote_stt_chain(profile).map_err(|refusal| {
-        tracing::info!(reason = refusal.code(), "dictation not started");
-        TalkloftError::not_ready(refusal.code())
-    })?;
+    let selection = request.selection.as_deref().and_then(|text| {
+        selection_context(&assembly, profile, request.app_package.as_deref(), text)
+    });
+    let integrated = integrated_start(
+        &assembly,
+        profile,
+        selection.as_ref(),
+        request.app_package.as_deref(),
+    );
+    // 통합 처리면 릴레이만 있어도 시작한다(D-74 작업 F, D-75 「원격·클라우드·릴레이 어느 것도 설정되지 않음」). 원격 STT 는
+    // 릴레이가 실패했을 때의 폴백이고, 없으면 그 발화는 폴백할 곳이 없어 실패다(`fallback_no_provider`).
+    let chain = match (assembly.remote_stt_chain(profile), &integrated) {
+        (Ok(chain), _) => chain,
+        (Err(refusal), Some(_)) => {
+            tracing::info!(
+                reason = refusal.code(),
+                "integrated dictation without a device fallback chain"
+            );
+            SttChain::new(Vec::new())
+        }
+        (Err(refusal), None) => {
+            tracing::info!(reason = refusal.code(), "dictation not started");
+            return Err(TalkloftError::not_ready(refusal.code()));
+        }
+    };
     let vad_config = assembly.config().config.vad.clone();
     let vad = opener.vad;
     // Silero 는 모델 파일을 읽어 ONNX 세션을 만든다 — 블로킹이다.
@@ -336,9 +391,6 @@ pub(crate) async fn start(
         })?;
     let listener: Arc<dyn SessionListener> = Arc::from(listener);
     let settings = assembly.stt_settings(profile);
-    let selection = request.selection.as_deref().and_then(|text| {
-        selection_context(&assembly, profile, request.app_package.as_deref(), text)
-    });
     if let Some(context) = &selection {
         settings
             .context_terms
@@ -346,14 +398,30 @@ pub(crate) async fn start(
     }
     let chain = notifying_chain(&chain, &listener);
     let audio = Arc::new(FedAudio::new(segmenter));
-    let session = {
+    let source = Arc::clone(&audio) as Arc<dyn AudioSource>;
+    let (session, bundle) = {
         // core 의 녹음 세션은 지금 런타임에 작업을 띄운다. 이 퓨처는 UniFFI 의 런타임에서 돌므로 코어의 런타임에 들어간다.
         let _enter = opener.runtime.enter();
-        let session =
-            RecordingSession::start(Arc::clone(&audio) as Arc<dyn AudioSource>, chain, settings);
-        // 녹음이 실제로 시작된 뒤에만 체인 맨 앞 자체 서버를 깨운다(D-54).
-        drop(assembly.warm_llm(profile));
-        session
+        match integrated {
+            Some(IntegratedStart { pipeline, bundle }) => {
+                // 준비 운전(D-54)은 릴레이가 세션을 열 때 한다. 기기는 깨우지 않는다.
+                let pipeline = IntegratedPipeline {
+                    provider: Arc::new(NotifyingPipeline {
+                        inner: pipeline.provider,
+                        listener: Arc::clone(&listener),
+                    }),
+                    ..pipeline
+                };
+                let session = RecordingSession::start_integrated(source, chain, settings, pipeline);
+                (session, Some(bundle))
+            }
+            None => {
+                let session = RecordingSession::start(source, chain, settings);
+                // 녹음이 실제로 시작된 뒤에만 체인 맨 앞 자체 서버를 깨운다(D-54).
+                drop(assembly.warm_llm(profile));
+                (session, None)
+            }
+        }
     };
     let id = session.id();
     tracing::info!(
@@ -362,8 +430,11 @@ pub(crate) async fn start(
         app_id = request.app_package.as_deref(),
         selection_chars = selection.as_ref().map(SelectionContext::chars),
         record_history = request.record_history,
+        integrated = bundle.is_some(),
         "dictation started"
     );
+    let warming = session.warming();
+    let phase = Arc::new(AtomicU8::new(Phase::Listening as u8));
     let cancel = session.cancel_token();
     let job = Job {
         assembly,
@@ -373,8 +444,17 @@ pub(crate) async fn start(
         record_history: request.record_history,
         listener: Arc::clone(&listener),
         busy: Some(busy),
+        integrated: bundle,
+        phase: Arc::clone(&phase),
     };
     notify(&listener, |l| l.on_state(SessionState::Listening));
+    if let Some(warming) = warming {
+        opener.runtime.spawn(forward_warming(
+            warming,
+            Arc::clone(&listener),
+            Arc::clone(&phase),
+        ));
+    }
     Ok(Arc::new(DictationSession {
         id,
         cancel,
@@ -382,9 +462,62 @@ pub(crate) async fn start(
         listener,
         pending: Mutex::new(Some(Pending { session, job })),
         cancelled: AtomicBool::new(false),
+        phase,
         runtime: opener.runtime.clone(),
         host: Arc::clone(opener.host),
     }))
+}
+
+/// 이 발화를 통합 처리로 시작할 것(host `integrated_pipeline`). 통합 처리가 아니거나 릴레이 클라이언트를 만들지 못하면
+/// `None` 이고 단계별로 시작한다 — 만들지 못한 까닭은 `warn` 한 줄로 남긴다.
+fn integrated_start(
+    assembly: &Assembly,
+    profile: Option<&Profile>,
+    selection: Option<&SelectionContext>,
+    app_package: Option<&str>,
+) -> Option<IntegratedStart> {
+    let meta = UtteranceMeta {
+        app_id: app_package.map(str::to_owned),
+        started_at_ms: unix_millis(),
+    };
+    assembly
+        .integrated_pipeline(profile, selection.map(|c| &c.text), meta)
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "relay not usable; dictating in steps");
+            None
+        })
+}
+
+fn unix_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, millis)
+}
+
+/// 통합 처리 녹음의 「모델을 올리는 중」(D-60, 릴레이 정리 체인 맨 앞의 준비 운전)을 `onState(WARMING)` 으로 옮기고, 꺼지면
+/// 그때의 상태(`LISTENING`·`TRANSCRIBING`)로 되돌려 알린다. 결과를 낸 뒤에는 알리지 않는다.
+pub(crate) async fn forward_warming(
+    mut warming: tokio::sync::watch::Receiver<bool>,
+    listener: Arc<dyn SessionListener>,
+    phase: Arc<AtomicU8>,
+) {
+    let mut shown = false;
+    loop {
+        let now = *warming.borrow_and_update();
+        if now != shown {
+            shown = now;
+            let state = match Phase::load(&phase) {
+                Phase::Done => return,
+                _ if now => SessionState::Warming,
+                Phase::Listening => SessionState::Listening,
+                Phase::Transcribing => SessionState::Transcribing,
+            };
+            notify(&listener, |l| l.on_state(state));
+        }
+        if warming.changed().await.is_err() {
+            return;
+        }
+    }
 }
 
 fn matcher(assembly: &Assembly) -> ProfileMatcher {
@@ -478,6 +611,7 @@ async fn process(
 ) -> DictationOutcome {
     let Pending { session, job } = pending;
     let output = session.finish_at(released_at).await;
+    let relay_outcome = output.pipeline.as_ref().map(|run| run.outcome_name());
     let profile = job.profile();
     let (insert_mode, press_enter) = profile.map_or((InsertMode::Auto, false), |p| {
         (InsertMode::from(p.output.mode), p.output.press_enter)
@@ -501,7 +635,22 @@ async fn process(
         .selection
         .as_ref()
         .map(|c| c.record(assembly.config().config.history.store_context));
-    if matches!(trace.outcome(), Outcome::Insert(_)) {
+    if let Some(bundle) = &job.integrated {
+        // 통합 처리 발화의 기록 프롬프트는 기기가 같은 묶음으로 조립한 것이다(relay.md 「트레이스」). 릴레이의 판 ID 와
+        // 다르면 core 가 `warn` 한 줄을 남긴다.
+        let defaults;
+        let source_profile = match profile {
+            Some(profile) => profile,
+            None => {
+                defaults = profile_defaults();
+                &defaults
+            }
+        };
+        let source = prompt_source(source_profile, &assembly.config().prompts);
+        trace.set_integrated_prompt(&device_cleaner(bundle, source));
+    }
+    // 릴레이가 처리한 발화는 이미 정리됐다(기기에서 다시 정리하지 않는다).
+    if matches!(trace.outcome(), Outcome::Insert(_)) && trace.integrated().is_none() {
         notify(&job.listener, |l| l.on_state(SessionState::Cleaning));
         clean(&mut trace, &job, profile, &cancel).await;
     }
@@ -561,11 +710,13 @@ async fn process(
         tracing::info!(utterance = %id, "not recorded: record_history is off");
         false
     };
+    job.phase.store(Phase::Done as u8, Ordering::SeqCst);
     tracing::info!(
         utterance = %id,
         status = recorded_status.as_str(),
         latency_ms = trace.latency_ms,
         recorded,
+        relay_outcome = relay_outcome.as_deref(),
         "dictation finished"
     );
     DictationOutcome {
@@ -581,6 +732,7 @@ async fn process(
         stt_failure,
         recorded,
         preview,
+        relay_outcome,
     }
 }
 
@@ -691,6 +843,79 @@ impl SttProvider for Notifying {
             notify(&self.listener, |l| l.on_chunk_transcribed(n));
         }
         result
+    }
+}
+
+/// 릴레이 클라이언트를 감싸 조각 답(`ChunkAck.transcribed`)이 늘 때마다 전사된 조각 수를 알린다(단계별의 [`Notifying`]
+/// 자리, 내용 없음). 릴레이는 전사를 기다리지 않고 답하므로 수는 실제 전사보다 늦게 따라오고, 끝의 수는 `finish` 결과의
+/// 조각 수로 알린다.
+struct NotifyingPipeline {
+    inner: Arc<dyn PipelineProvider>,
+    listener: Arc<dyn SessionListener>,
+}
+
+#[async_trait]
+impl PipelineProvider for NotifyingPipeline {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    async fn open(
+        &self,
+        start: PipelineStart,
+        cancel: CancelToken,
+    ) -> Result<Box<dyn PipelineSession>, ProviderError> {
+        let inner = self.inner.open(start, cancel).await?;
+        Ok(Box::new(NotifyingSession {
+            inner,
+            listener: Arc::clone(&self.listener),
+            transcribed: 0,
+        }))
+    }
+}
+
+struct NotifyingSession {
+    inner: Box<dyn PipelineSession>,
+    listener: Arc<dyn SessionListener>,
+    transcribed: u32,
+}
+
+#[async_trait]
+impl PipelineSession for NotifyingSession {
+    async fn chunk(
+        &mut self,
+        chunk: &AudioChunk,
+        cancel: CancelToken,
+    ) -> Result<ChunkAck, ProviderError> {
+        let ack = self.inner.chunk(chunk, cancel).await?;
+        if ack.transcribed > self.transcribed {
+            self.transcribed = ack.transcribed;
+            notify(&self.listener, |l| l.on_chunk_transcribed(ack.transcribed));
+        }
+        Ok(ack)
+    }
+
+    async fn finish(
+        &mut self,
+        released_at: Instant,
+        cancel: CancelToken,
+    ) -> Result<PipelineOutcome, ProviderError> {
+        let outcome = self.inner.finish(released_at, cancel).await?;
+        // 조각 답은 전사를 기다리지 않으므로 마지막 조각들의 전사는 결과에서야 안다.
+        let transcribed = u32::try_from(outcome.trace.chunks.len()).unwrap_or(u32::MAX);
+        if transcribed > self.transcribed {
+            self.transcribed = transcribed;
+            notify(&self.listener, |l| l.on_chunk_transcribed(transcribed));
+        }
+        Ok(outcome)
+    }
+
+    fn cancel(&mut self) {
+        self.inner.cancel();
+    }
+
+    fn warming(&self) -> bool {
+        self.inner.warming()
     }
 }
 

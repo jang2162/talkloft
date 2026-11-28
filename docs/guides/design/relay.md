@@ -2,7 +2,7 @@
 
 - 관련 결정: [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md)(이 문서의 원본 결정), [D-08](../../adr/d-08-provider-interface.md)(제공자 trait), [D-54](../../adr/d-54-llm-warm-up-at-recording-start.md)·[D-60](../../adr/d-60-cleanup-waits-for-the-warm-up.md)(준비 운전), [D-67](../../adr/d-67-drop-weak-chunks.md)(약한 조각), [D-71](../../adr/d-71-self-hosted-sync.md)(동기화와 신뢰 경계), [D-72](../../adr/d-72-android-ffi-boundary.md)(Android 세션 겉면), [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)(전송 표시의 값)
 - 함께 읽을 것: [제공자 인터페이스](providers.md) 「체인과 폴백」, [설정](config.md) 「config.yaml」, [저장소와 크레이트 구조](workspace.md) 「2단계에서 더하는 크레이트」, [로그와 진단 정보](logging.md)
-- 지금 코드에 있는 것(D-74 작업 A): core 의 `PipelineProvider`·`PipelineSession` 과 녹음 세션의 통합 처리 길·단계별 폴백, `talkloft-config` 의 `pipeline.*`·프로필 `pipeline.mode`·검증, `talkloft-relay-proto`(와이어 타입·연결 URI). Opus 틀은 `talkloft-opus`(작업 B)다. 릴레이 서버는 `apps/relay`(작업 C, 아래 「릴레이 서버」)다. 기기 쪽 HTTP 구현 `RelayPipeline`(`talkloft-llm`), 설정 묶음의 꼴(`talkloft_config::bundle`), host 의 묶음 만들기·고르기·토큰·전송 표시·연결 확인(`talkloft_host::relay`), `talkloft relay check`, `talkloft eval --pipeline`, 동등 시험은 작업 D(아래 「기기 쪽 구현」)다. 받아쓰기 흐름이 통합 처리로 녹음을 시작하는 자리(데스크톱 `dictation/`, Android ffi)와 화면은 아직 없다(작업 E·F).
+- 지금 코드에 있는 것(D-74 작업 A): core 의 `PipelineProvider`·`PipelineSession` 과 녹음 세션의 통합 처리 길·단계별 폴백, `talkloft-config` 의 `pipeline.*`·프로필 `pipeline.mode`·검증, `talkloft-relay-proto`(와이어 타입·연결 URI). Opus 틀은 `talkloft-opus`(작업 B)다. 릴레이 서버는 `apps/relay`(작업 C, 아래 「릴레이 서버」)다. 기기 쪽 HTTP 구현 `RelayPipeline`(`talkloft-llm`), 설정 묶음의 꼴(`talkloft_config::bundle`), host 의 묶음 만들기·고르기·토큰·전송 표시·연결 확인(`talkloft_host::relay`), `talkloft relay check`, `talkloft eval --pipeline`, 동등 시험은 작업 D(아래 「기기 쪽 구현」)다. Android ffi 의 릴레이 연결(URI·토큰·설정 쓰기)·연결 확인·전송 표시 레코드와 `DictationSession` 의 통합 처리 길은 작업 F([Android FFI](ffi.md) 「릴레이」·「받아쓰기 세션」)다. 데스크톱 받아쓰기 흐름(`dictation/`)이 통합 처리로 녹음을 시작하는 자리와 화면은 아직 없다(작업 E).
 
 모델 릴레이(`talkloft-relay`)는 사용자가 띄우는 이 프로젝트의 서버로, GPU 가 없고 모델을 돌리지 않는다. 기기가 보낸 조각 오디오와 그 발화의 설정 묶음을 받아 STT → 사전 치환 → 정리를 core 코드 그대로 서버에서 하고(통합 처리), 인증된 OpenAI 호환 주소로 뒤의 추론 서버 묶음을 라우팅하며(게이트웨이), 업스트림이 살아 있는지 서버 쪽에서 본다. 기기는 녹음·조각 나누기·입력·기록을 그대로 하고, 릴레이가 실패하면 그 발화를 단계별로 처음부터 한다.
 
@@ -214,6 +214,11 @@ flowchart LR
 | `reads_this_bundle(info)` | 릴레이의 `bundle_schema` 가 이 앱의 `BUNDLE_SCHEMA` 이상인가. 아니면 모든 통합 처리 발화가 400 `schema` 로 단계별이 된다 |
 
 릴레이 연결은 녹음마다 만든다(토큰 읽기 한 번, HTTP 클라이언트 하나). 원격 STT·LLM 처럼 구성을 만들 때 미리 만들려면 `Assembly` 에 칸을 더해야 해 첫 판은 이렇게 둔다.
+
+### Android ffi(작업 F)
+
+- `DictationSession` 은 시작할 때 `Assembly::integrated_pipeline` 이 있으면 `start_integrated` 로 연다(폴백 체인은 원격 STT, 없으면 빈 체인). 그래서 통합 처리 릴레이만 있는 기기도 받아쓰기를 시작하고(`no_stt` 아님), 릴레이에 닿지 않으면 그 발화는 `fallback_no_provider` 로 실패한다. 결과 `relayOutcome` 이 `stt_params_json.pipeline.outcome` 과 같은 값이다. 기록 전에 `Trace::set_integrated_prompt(&device_cleaner(..))` 를 부른다.
+- 연결은 `connect_relay(id, uri)`(토큰은 `SecretStore` 의 `relay-<id>`, 설정에는 참조와 `pipeline.relay`, `pipeline.mode` 는 그대로), 끊기는 `disconnect_relay`, 연결 확인은 `check_relay`, 전송 표시는 `pipeline_disclosure`. 자세한 것은 [Android FFI](ffi.md) 「릴레이」.
 
 ### CLI
 

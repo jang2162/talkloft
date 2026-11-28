@@ -21,8 +21,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# 내용을 뜻하는 낱말(D-72). 더하거나 빼려면 ffi.md 와 함께 고친다.
-WORDS="text transcript prompt selection raw final original"
+# 내용을 뜻하는 낱말(D-72)과 비밀을 뜻하는 낱말(D-74 작업 F: token·secret·uri·password·credential). 더하거나 빼려면
+# ffi.md 와 함께 고친다. `key` 는 넣지 않는다 — `keyPath`·`keyProblemProviders` 가 내용이 아닌 String 이다.
+WORDS="text transcript prompt selection raw final original token secret uri password credential"
 
 if [ "$#" -eq 0 ]; then
   files=()

@@ -15,6 +15,7 @@ use talkloft_host::{Host, HostOptions, Secrets, SettingsSource};
 use crate::callbacks::{ForeignSecretStore, HostInfo, SecretStore};
 use crate::error::TalkloftError;
 use crate::preview::{self, PreviewDraft, PreviewResult};
+use crate::relay::{self, PipelineDisclosureView, PipelineSettingsView, RelayCheckView};
 use crate::session::{
     self, DictationSession, DictationStart, InsertResult, ProfileChoiceView, SessionListener,
 };
@@ -407,6 +408,58 @@ impl TalkloftCore {
             .map_err(|_| TalkloftError::internal("utterance_id"))?;
         self.blocking(move |host| preview::report(host, &id, &draft, result, preview_ms))
             .await
+    }
+}
+
+/// 릴레이(D-74 「기기 쪽 설정과 화면」, [`crate::relay`]).
+#[uniffi::export(async_runtime = "tokio")]
+impl TalkloftCore {
+    /// 기기 설정 `pipeline`: 처리 방식, 통합 처리에 쓸 릴레이, 연결한 릴레이 목록. 토큰은 싣지 않는다.
+    pub fn pipeline_settings(&self) -> Result<PipelineSettingsView, TalkloftError> {
+        relay::pipeline_settings(&self.host)
+    }
+
+    /// 릴레이에 연결한다: 연결 URI(`talkloft-relay:<판>:<토큰>:<주소>`, QR 로 읽은 글자)를 읽어 토큰은 `SecretStore` 의
+    /// `relay-<relayId>` 에만 넣고, 설정에 `pipeline.relays.<relayId>`(주소, `keychain:relay-<relayId>`)와
+    /// `pipeline.relay` 를 쓴다. `pipeline.mode` 는 바꾸지 않는다 — 「통합 처리로 받아쓰기」를 사람이 확인하면
+    /// `set_setting("pipeline.mode", "integrated")` 로 쓴다. 거절: URI 꼴 `Config { relay_uri_scheme·relay_uri_version·
+    /// relay_uri_newer·relay_uri_token·relay_uri_address }`, ID 꼴 `Config { relay_id }`, `http` 인데 루프백·사설망이 아닌
+    /// 주소 등 설정 검증과 같은 규칙 `Config { invalid, "pipeline.relays.<id>.base_url" }`. 값은 받자마자 감싸고 남기지 않는다.
+    pub async fn connect_relay(
+        &self,
+        relay_id: String,
+        uri: String,
+    ) -> Result<SettingsWriteResult, TalkloftError> {
+        let uri = SecretString::from(uri);
+        self.blocking(move |host| relay::connect(host, &relay_id, &uri))
+            .await
+    }
+
+    /// 연결을 끊는다: 이 릴레이가 쓰이고 있으면 `pipeline.mode` 를 `steps` 로, `pipeline.relay`·`pipeline.relays.<id>` 를
+    /// 지우고 토큰을 지운다. `deleted` 는 토큰이 있었는가다.
+    pub async fn disconnect_relay(&self, relay_id: String) -> Result<ApiKeyDeleted, TalkloftError> {
+        self.blocking(move |host| relay::disconnect(host, &relay_id))
+            .await
+    }
+
+    /// 연결 확인(사람이 누를 때만, 규칙 11): 그 릴레이 토큰만 읽어 `/v1/info` 를 한 번 묻는다(시간 제한 10초). 실패는
+    /// `Config { unknown_relay }`, `Auth { keychain:relay-<id> }`, `Network { kind }`(`invalid_address`·`unauthorized`·
+    /// `connect`·`timeout`·`status`·`protocol`·`malformed`).
+    pub async fn check_relay(&self, relay_id: String) -> Result<RelayCheckView, TalkloftError> {
+        let runtime = self.runtime.handle().clone();
+        self.blocking(move |host| relay::check(host, &runtime, &relay_id))
+            .await
+    }
+
+    /// 통합 처리 전송 표시: 그 프로필(`profileId`, 없으면 기기 설정)로 받아쓰면 무엇이 어느 릴레이로 가는가. 통합 처리가
+    /// 아니면 없다. `check` 에 그 화면을 연 때의 [`TalkloftCore::check_relay`] 결과를 넘기면 업스트림과 클라우드 회사를
+    /// 채운다. 보안 저장소·네트워크를 쓰지 않는다. 없는 프로필은 `Config { no_profile }`.
+    pub fn pipeline_disclosure(
+        &self,
+        profile_id: Option<String>,
+        check: Option<RelayCheckView>,
+    ) -> Result<Option<PipelineDisclosureView>, TalkloftError> {
+        relay::disclosure(&self.host, profile_id.as_deref(), check)
     }
 }
 

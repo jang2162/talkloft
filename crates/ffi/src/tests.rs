@@ -14,6 +14,8 @@ const CANARY: &str = "sk-ant-CANARY-ffi-7d21";
 #[derive(Default)]
 pub(crate) struct FakeSecrets {
     entries: Mutex<HashMap<String, String>>,
+    /// `set` 을 부른 이름(차례대로). 넣었다 지운 것도 남는다.
+    sets: Mutex<Vec<String>>,
     fail: bool,
 }
 
@@ -29,6 +31,7 @@ impl SecretStore for Arc<FakeSecrets> {
         if self.fail {
             return Err(locked());
         }
+        self.sets.lock().unwrap().push(name.clone());
         self.entries.lock().unwrap().insert(name, value);
         Ok(())
     }
@@ -38,6 +41,24 @@ impl SecretStore for Arc<FakeSecrets> {
             return Err(locked());
         }
         Ok(self.entries.lock().unwrap().remove(&name).is_some())
+    }
+}
+
+impl FakeSecrets {
+    /// 저장된 값(시험이 토큰이 어디에 있는지 본다).
+    pub(crate) fn value(&self, name: &str) -> Option<String> {
+        self.entries.lock().unwrap().get(name).cloned()
+    }
+
+    /// `set` 을 부른 이름(넣었다 지운 것 포함).
+    pub(crate) fn set_calls(&self) -> Vec<String> {
+        self.sets.lock().unwrap().clone()
+    }
+
+    pub(crate) fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.entries.lock().unwrap().keys().cloned().collect();
+        names.sort();
+        names
     }
 }
 
@@ -61,8 +82,8 @@ impl HostInfo for FakeHost {
 
 pub(crate) struct Opened {
     _dir: tempfile::TempDir,
-    data_dir: String,
-    secrets: Arc<FakeSecrets>,
+    pub(crate) data_dir: String,
+    pub(crate) secrets: Arc<FakeSecrets>,
     pub(crate) core: Arc<TalkloftCore>,
 }
 
@@ -512,7 +533,7 @@ fn sensitive_text_hides_its_content_from_debug() {
     assert_eq!(wrapped.to_sensitive().expose(), "");
 }
 
-struct Captured(Arc<Mutex<Vec<(LogLevel, String, String)>>>);
+pub(crate) struct Captured(pub(crate) Arc<Mutex<Vec<(LogLevel, String, String)>>>);
 
 impl LogSink for Captured {
     fn log(&self, level: LogLevel, target: String, message: String) -> Result<(), LogSinkError> {

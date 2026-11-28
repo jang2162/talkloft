@@ -14,7 +14,9 @@ use crate::ignore::create_ignored_dir;
 use crate::manifest::{Mic, MicFilter, SplitFilter};
 use crate::outputs::parse_jsonl;
 use crate::score::{ItemKey, ItemResult, REVIEW_CER_THRESHOLD};
-use crate::summary::{Aggregate, RunSummary, Summary, Unit, format_value, mic_role};
+use crate::summary::{
+    Aggregate, NOT_APPLICABLE, RunSummary, Summary, Unit, format_value, mic_role,
+};
 
 pub const ITEMS_FILE: &str = "items.jsonl";
 
@@ -40,6 +42,35 @@ pub struct RunInfo {
     /// 오디오부터 돌렸을 때의 조건.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pipeline: Option<PipelineInfo>,
+    /// `--pack` 으로 준 언어 팩(D-76 「평가」). 없으면 설정의 받아쓰기 언어로 돌았다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<LanguageInfo>,
+}
+
+/// 이 실행에만 주 언어 팩으로 쓴 팩(`talkloft eval --pack`). 팩 내용은 싣지 않고 판과 해시만 싣는다.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LanguageInfo {
+    pub id: String,
+    pub revision: u32,
+    /// `bundled`(앱 내장 팩 id 로 줌)·`file`(파일, 가져오지 않음).
+    pub source: String,
+    /// 팩 원문(`pack.yaml` 바이트)의 sha256.
+    pub sha256: String,
+    /// 고른 혼용 언어, 고른 순서.
+    pub mixed: Vec<String>,
+    /// 붙는 꼴 방식(`text.suffixes`)과 말투 방식(`text.formality`) 이름.
+    pub suffixes: String,
+    pub formality: String,
+    /// 프로필별 STT 요청 언어(`auto` 는 자동 감지). 사용자의 `stt.language` 가 팩보다 앞선다(D-76 「설정」).
+    pub stt_language: std::collections::BTreeMap<String, String>,
+}
+
+impl LanguageInfo {
+    /// 팩 원문의 sha256(16진수).
+    pub fn text_sha256(text: &str) -> String {
+        use sha2::{Digest, Sha256};
+        crate::audio::hex(&Sha256::digest(text.as_bytes()))
+    }
 }
 
 /// 오디오부터 돌린 실행의 조건. 비교할 때 무엇이 달랐는지 보는 데 쓴다. 키·내용은 없다.
@@ -123,7 +154,18 @@ pub fn render_summary_md(info: &RunInfo, summary: &RunSummary) -> String {
     if let Some(p) = &info.pipeline {
         render_pipeline(&mut md, p, home.as_deref());
     }
-    if !info.tone_classifier {
+    let tone_applicable = match &info.language {
+        Some(language) => {
+            render_language(&mut md, language);
+            language.formality != "none"
+        }
+        None => true,
+    };
+    if !tone_applicable {
+        md.push_str(
+            "- 말투 등급 유지율·말투 짝 없는 결과 문장·종결 어미 유지율은 이 팩의 말투 방식이 `none` 이라 해당 없음이다.\n",
+        );
+    } else if !info.tone_classifier {
         md.push_str("- 말투 등급·종결 어미 유지율은 말투 분류기를 붙이지 않아 재지 않았다.\n");
     }
     md.push_str(
@@ -204,6 +246,31 @@ fn render_pipeline(md: &mut String, p: &PipelineInfo, home: Option<&Path>) {
     let _ = writeln!(md, "- STT 실패: {}", key_list(&p.stt_failures));
 }
 
+fn render_language(md: &mut String, l: &LanguageInfo) {
+    let source = match l.source.as_str() {
+        "file" => "파일, 가져오지 않음",
+        "bundled" => "앱 내장",
+        other => other,
+    };
+    let mixed = if l.mixed.is_empty() {
+        "없음".to_owned()
+    } else {
+        l.mixed.join(", ")
+    };
+    let _ = writeln!(
+        md,
+        "- 언어 팩: {} rev {} ({source}, sha256 {}), 혼용 언어 {mixed}, 붙는 꼴 {}, 말투 {}",
+        l.id, l.revision, l.sha256, l.suffixes, l.formality
+    );
+    let stt = l
+        .stt_language
+        .iter()
+        .map(|(profile, language)| format!("{profile}={language}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let _ = writeln!(md, "- STT 언어(프로필별): {stt}");
+}
+
 fn render_mic_section(md: &mut String, mic: Mic, summary: &Summary) {
     let name = match mic {
         Mic::Builtin => "내장 마이크",
@@ -271,13 +338,23 @@ fn render_mic_section(md: &mut String, mic: Mic, summary: &Summary) {
 }
 
 fn category_cells(agg: &Aggregate) -> Vec<String> {
+    let only = |applicable: bool, value: Option<f64>| {
+        if applicable {
+            format_value(value, Unit::Rate)
+        } else {
+            NOT_APPLICABLE.to_owned()
+        }
+    };
     vec![
         agg.items.to_string(),
         format_value(agg.stt_cer.value.rate(), Unit::Rate),
         format_value(agg.final_cer.value.rate(), Unit::Rate),
         format_value(agg.term_accuracy.final_text.value.rate(), Unit::Rate),
-        format_value(agg.over_restoration.value.rate(), Unit::Rate),
-        format_value(agg.tone_retention.value.rate(), Unit::Rate),
+        only(
+            agg.applicable.over_restoration,
+            agg.over_restoration.value.rate(),
+        ),
+        only(agg.applicable.tone, agg.tone_retention.value.rate()),
     ]
 }
 

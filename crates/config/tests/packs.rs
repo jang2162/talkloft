@@ -83,7 +83,58 @@ fn bundled_korean_pack_is_the_phase1_built_in() {
         ),
         ("한국어", "Korean", "한국어")
     );
-    assert_eq!(packs::bundled().len(), 1, "en 팩은 작업 D 몫이다");
+}
+
+// --- 내장 영어 팩(작업 D) ---
+
+/// D-76 「한국어·영어 기준 팩의 범위」: 영어 발화(혼용 없음), `experimental`, 붙는 꼴·말투 `none`, 고정 예시 4개(질문·요청에
+/// 답하지 않는 것 둘 포함), 스타일 예시 셋, 사전은 `talkloft` 와 개발 용어 몇 개.
+#[test]
+fn bundled_english_pack_is_the_d76_english_pack() {
+    let ids: Vec<&str> = packs::bundled().iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["en", "ko"], "내장 팩은 id 순");
+    let en = packs::bundled_pack("en").expect("bundled en");
+    assert_eq!((en.format, en.revision), (packs::PACK_FORMAT, 1));
+    assert_eq!(en.status, PackStatus::Experimental);
+    assert_eq!(en.license, "MIT");
+    assert_eq!(
+        (
+            en.name.ko.as_str(),
+            en.name.en.as_str(),
+            en.name.native.as_str()
+        ),
+        ("영어", "English", "English")
+    );
+    assert_eq!(en.stt.language, "en");
+    assert_eq!(en.text.suffixes, SuffixMethod::None);
+    assert_eq!(en.text.formality, FormalityMethod::None);
+    assert!(en.mixed.is_empty(), "혼용 칸은 기여로 연다");
+    assert_eq!(en.prompt.examples.common.len(), 4);
+    let examples = &en.prompt.examples;
+    assert_eq!(
+        (
+            examples.minimal.len(),
+            examples.casual.len(),
+            examples.polished.len()
+        ),
+        (1, 1, 1)
+    );
+    // 질문·요청에 답하지 않는 고정 예시가 둘 이상(기여 안내 3).
+    let unanswered = en
+        .prompt
+        .examples
+        .common
+        .iter()
+        .filter(|e| e.output.ends_with('?') || e.input.starts_with("refactor"))
+        .count();
+    assert!(unanswered >= 2, "{unanswered}");
+    assert!(en.dictionary.vocabulary.contains(&"talkloft".to_owned()));
+    // 한국어 낱말이 영어 팩의 프롬프트 줄에 없다(한국어 팩의 줄을 그대로 옮기지 않았다).
+    let hangul = |s: &str| s.chars().any(|c| ('가'..='힣').contains(&c));
+    assert!(!en.prompt.rules.iter().any(|r| hangul(r)));
+    let layer = en.layer::<&str>(&[]).unwrap();
+    assert_eq!(layer.stt_language, "en");
+    assert_eq!(layer.rules, en.prompt.rules);
 }
 
 #[test]
@@ -139,12 +190,14 @@ fn bundled_pack_validates_against_the_committed_schema() {
     let schema: Value =
         serde_json::from_str(include_str!("../../../packs/pack.schema.json")).unwrap();
     let validator = jsonschema::validator_for(&schema).unwrap();
-    let instance = yaml_to_json(packs::bundled_text("ko").unwrap()).unwrap();
-    let errors: Vec<String> = validator
-        .iter_errors(&instance)
-        .map(|e| e.to_string())
-        .collect();
-    assert!(errors.is_empty(), "{errors:#?}");
+    for id in ["ko", "en"] {
+        let instance = yaml_to_json(packs::bundled_text(id).unwrap()).unwrap();
+        let errors: Vec<String> = validator
+            .iter_errors(&instance)
+            .map(|e| e.to_string())
+            .collect();
+        assert!(errors.is_empty(), "{id}: {errors:#?}");
+    }
 }
 
 /// `packs/pack.schema.json` 은 [`packs::json_schema`] 의 출력이다. 타입을 바꾸면 `talkloft packs schema --output

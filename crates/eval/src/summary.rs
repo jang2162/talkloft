@@ -6,7 +6,7 @@ use std::ops::Add;
 use serde::Serialize;
 
 use crate::manifest::{Mic, MicFilter};
-use crate::metrics::{CharErrors, Ratio, percentile};
+use crate::metrics::{CharErrors, Ratio, WordErrors, percentile};
 use crate::score::{ItemKey, ItemResult};
 
 /// `summary.md` 의 「최종 CER이 높은 발화」 개수.
@@ -74,12 +74,39 @@ impl Latency {
     }
 }
 
+/// 이 실행에서 해당하는 지표(D-76 「평가」). 해당 없는 지표는 0 이나 100% 가 아니라 「해당 없음」으로 낸다 — 재지
+/// 않은 것(「-」, 잰 발화 0개)과도 가른다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Applicable {
+    /// 말투 등급 유지율·말투 짝 없는 결과 문장·종결 어미 유지율. 팩의 `text.formality` 가 `none` 이면 거짓.
+    pub tone: bool,
+    /// 과잉 복원율. 매니페스트(고른 split)에 `keep_korean` 이 있는 발화가 없으면 거짓.
+    pub over_restoration: bool,
+    /// 단어 오류율(WER). 띄어 쓰는 언어의 팩(붙는 꼴 방식 `none`)일 때만 참.
+    pub word_errors: bool,
+}
+
+/// 1단계(한국어) 그대로: 말투·과잉 복원율을 내고 WER 은 내지 않는다.
+impl Default for Applicable {
+    fn default() -> Self {
+        Self {
+            tone: true,
+            over_restoration: true,
+            word_errors: false,
+        }
+    }
+}
+
 /// 발화 묶음 하나(전체 또는 범주 하나)의 지표.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Aggregate {
     pub items: usize,
+    pub applicable: Applicable,
     pub stt_cer: Measured<CharErrors>,
     pub final_cer: Measured<CharErrors>,
+    /// 단어 오류율(WER). 기록 지표다.
+    pub stt_wer: Measured<WordErrors>,
+    pub final_wer: Measured<WordErrors>,
     pub term_accuracy: StageMeasured,
     pub over_restoration: Measured<Ratio>,
     pub tone_retention: Measured<Ratio>,
@@ -104,7 +131,18 @@ pub struct Aggregate {
 
 impl Aggregate {
     pub fn from_items<'a>(items: impl IntoIterator<Item = &'a ItemResult>) -> Self {
-        let mut agg = Aggregate::default();
+        Self::from_items_in(items, Applicable::default())
+    }
+
+    /// [`Aggregate::from_items`] 에 해당하는 지표를 준다.
+    pub fn from_items_in<'a>(
+        items: impl IntoIterator<Item = &'a ItemResult>,
+        applicable: Applicable,
+    ) -> Self {
+        let mut agg = Aggregate {
+            applicable,
+            ..Aggregate::default()
+        };
         let mut latencies = Vec::new();
         let mut normal = Vec::new();
         let mut llm_ms = Vec::new();
@@ -113,6 +151,8 @@ impl Aggregate {
             agg.items += 1;
             agg.stt_cer.add(m.stt_cer);
             agg.final_cer.add(m.final_cer);
+            agg.stt_wer.add(m.stt_wer);
+            agg.final_wer.add(m.final_wer);
             agg.term_accuracy.stt.add(m.term_accuracy.stt);
             agg.term_accuracy.replaced.add(m.term_accuracy.replaced);
             agg.term_accuracy.final_text.add(m.term_accuracy.final_text);
@@ -149,6 +189,7 @@ impl Aggregate {
             unit: Unit::Rate,
             items: m.items,
             target,
+            applicable: true,
         };
         let cer = |key, label, m: Measured<CharErrors>| MetricRow {
             key,
@@ -157,6 +198,20 @@ impl Aggregate {
             unit: Unit::Rate,
             items: m.items,
             target: "-",
+            applicable: true,
+        };
+        let a = self.applicable;
+        let only = |applicable: bool, row: MetricRow| {
+            if applicable {
+                row
+            } else {
+                MetricRow {
+                    value: None,
+                    items: 0,
+                    applicable: false,
+                    ..row
+                }
+            }
         };
         let latency =
             |key, label, of: Option<Latency>, pick: fn(&Latency) -> u64, target| MetricRow {
@@ -166,11 +221,26 @@ impl Aggregate {
                 unit: Unit::Millis,
                 items: of.map_or(0, |l| l.items),
                 target,
+                applicable: true,
             };
         let t = &self.term_accuracy;
         vec![
             cer("stt_cer", "STT CER", self.stt_cer),
             cer("final_cer", "최종 CER", self.final_cer),
+            only(
+                a.word_errors,
+                MetricRow {
+                    target: "기록",
+                    ..cer("stt_wer", "STT WER", self.stt_wer)
+                },
+            ),
+            only(
+                a.word_errors,
+                MetricRow {
+                    target: "기록",
+                    ..cer("final_wer", "최종 WER", self.final_wer)
+                },
+            ),
             rate("term_accuracy_stt", "영어 용어 정확도 (STT)", t.stt, "-"),
             rate(
                 "term_accuracy_replaced",
@@ -184,29 +254,41 @@ impl Aggregate {
                 t.final_text,
                 "95% 이상",
             ),
-            rate(
-                "over_restoration",
-                "과잉 복원율",
-                self.over_restoration,
-                "0%",
+            only(
+                a.over_restoration,
+                rate(
+                    "over_restoration",
+                    "과잉 복원율",
+                    self.over_restoration,
+                    "0%",
+                ),
             ),
-            rate(
-                "tone_retention",
-                "말투 등급 유지율",
-                self.tone_retention,
-                "98% 이상",
+            only(
+                a.tone,
+                rate(
+                    "tone_retention",
+                    "말투 등급 유지율",
+                    self.tone_retention,
+                    "98% 이상",
+                ),
             ),
-            rate(
-                "tone_unpaired",
-                "말투 짝 없는 결과 문장",
-                self.tone_unpaired,
-                "기록",
+            only(
+                a.tone,
+                rate(
+                    "tone_unpaired",
+                    "말투 짝 없는 결과 문장",
+                    self.tone_unpaired,
+                    "기록",
+                ),
             ),
-            rate(
-                "ending_retention",
-                "종결 어미 유지율",
-                self.ending_retention,
-                "기록",
+            only(
+                a.tone,
+                rate(
+                    "ending_retention",
+                    "종결 어미 유지율",
+                    self.ending_retention,
+                    "기록",
+                ),
             ),
             rate("fallback_rate", "폴백 비율", self.fallback, "기록"),
             rate(
@@ -266,10 +348,18 @@ pub struct MetricRow {
     pub unit: Unit,
     pub items: usize,
     pub target: &'static str,
+    /// 거짓이면 이 실행에 해당 없는 지표다(값은 `None`, 발화 수 0).
+    pub applicable: bool,
 }
+
+/// 해당 없는 지표의 값 칸.
+pub const NOT_APPLICABLE: &str = "해당 없음";
 
 impl MetricRow {
     pub fn format_value(&self) -> String {
+        if !self.applicable {
+            return NOT_APPLICABLE.to_owned();
+        }
         format_value(self.value, self.unit)
     }
 }
@@ -303,13 +393,23 @@ pub struct Summary {
 
 impl Summary {
     pub fn from_items(items: &[ItemResult]) -> Self {
+        Self::from_items_in(items, Applicable::default())
+    }
+
+    /// [`Summary::from_items`] 에 해당하는 지표를 준다(범주별 표에도 같게 건다).
+    pub fn from_items_in(items: &[ItemResult], applicable: Applicable) -> Self {
         let mut grouped: BTreeMap<&str, Vec<&ItemResult>> = BTreeMap::new();
         for item in items {
             grouped.entry(&item.category).or_default().push(item);
         }
         let by_category = grouped
             .into_iter()
-            .map(|(category, items)| (category.to_owned(), Aggregate::from_items(items)))
+            .map(|(category, items)| {
+                (
+                    category.to_owned(),
+                    Aggregate::from_items_in(items, applicable),
+                )
+            })
             .collect();
 
         let mut worst: Vec<WorstItem> = items
@@ -333,7 +433,7 @@ impl Summary {
         worst.truncate(WORST_ITEMS);
 
         Summary {
-            metrics: Aggregate::from_items(items),
+            metrics: Aggregate::from_items_in(items, applicable),
             by_category,
             worst_final_cer: worst,
             review_candidates: items
@@ -356,13 +456,18 @@ pub struct RunSummary {
 
 impl RunSummary {
     pub fn from_items(items: &[ItemResult], mics: MicFilter) -> Self {
+        Self::from_items_in(items, mics, Applicable::default())
+    }
+
+    /// [`RunSummary::from_items`] 에 해당하는 지표([`crate::Scoring::applicable`])를 준다.
+    pub fn from_items_in(items: &[ItemResult], mics: MicFilter, applicable: Applicable) -> Self {
         let mics = [Mic::Builtin, Mic::Usb]
             .into_iter()
             .filter(|&m| mics.includes(m))
             .map(|m| {
                 let of_mic: Vec<ItemResult> =
                     items.iter().filter(|i| i.mic == m).cloned().collect();
-                (m, Summary::from_items(&of_mic))
+                (m, Summary::from_items_in(&of_mic, applicable))
             })
             .collect();
         Self { mics }

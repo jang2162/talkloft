@@ -8,11 +8,12 @@ use serde::{Deserialize, Serialize};
 use crate::error::EvalError;
 use crate::manifest::{Manifest, ManifestItem, Mic, MicFilter, Split, SplitFilter};
 use crate::metrics::{
-    CharErrors, Ratio, char_errors, ending_retention, over_restoration, term_accuracy,
-    tone_retention,
+    CharErrors, Ratio, WordErrors, char_errors, ending_retention, over_restoration, term_accuracy,
+    tone_retention, word_errors,
 };
 use crate::outputs::{StageOutputs, StageTexts};
 use crate::record::ItemRun;
+use crate::summary::Applicable;
 use crate::tone::{ToneClassifier, pair_sentences};
 
 /// 최종 CER 이 이것을 넘으면 답변·요약 실패인지 사람이 확인할 후보로 올린다
@@ -70,6 +71,13 @@ pub struct ItemMetrics {
     pub stt_cer: Option<CharErrors>,
     /// 최종 출력 대 `expected`.
     pub final_cer: Option<CharErrors>,
+    /// STT 출력 대 `verbatim` 의 단어 오류. 띄어 쓰는 언어의 팩으로 채점할 때만 잰다(D-76 「평가」). 재지 않은
+    /// 실행(한국어)의 `items.jsonl` 에는 칸이 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stt_wer: Option<WordErrors>,
+    /// 최종 출력 대 `expected` 의 단어 오류. `stt_wer` 와 같은 때만 잰다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_wer: Option<WordErrors>,
     pub term_accuracy: StageRatios,
     /// 최종 출력에서 `keep_korean` 이 영어로 바뀐 수.
     pub over_restoration: Option<Ratio>,
@@ -93,11 +101,12 @@ pub struct StageRatios {
     pub final_text: Option<Ratio>,
 }
 
-/// 매니페스트 발화 하나를 채점한다.
+/// 매니페스트 발화 하나를 채점한다. `word_errors` 면 단어 오류(WER)도 잰다.
 pub fn score_item(
     item: &ManifestItem,
     outputs: StageOutputs,
     classifier: Option<&dyn ToneClassifier>,
+    word_errors_on: bool,
 ) -> ItemResult {
     let texts = outputs.texts;
     let stt = texts.stt.as_ref().map(|t| t.expose().as_str());
@@ -113,6 +122,14 @@ pub fn score_item(
     let metrics = ItemMetrics {
         stt_cer: verbatim.zip(stt).map(|(r, h)| char_errors(r, h)),
         final_cer,
+        stt_wer: verbatim
+            .zip(stt)
+            .filter(|_| word_errors_on)
+            .map(|(r, h)| word_errors(r, h)),
+        final_wer: expected
+            .zip(final_text)
+            .filter(|_| word_errors_on)
+            .map(|(r, h)| word_errors(r, h)),
         term_accuracy: StageRatios {
             stt: stt.map(|t| term_accuracy(t, &item.terms)),
             replaced: replaced.map(|t| term_accuracy(t, &item.terms)),
@@ -152,6 +169,10 @@ pub struct Scoring {
     pub missing: Vec<ItemKey>,
     /// 고른 split·마이크 밖이라 건너뛴 출력 줄 수.
     pub skipped: usize,
+    /// 이 채점에서 해당하는 지표. 요약 표가 해당 없는 지표를 「해당 없음」으로 낸다([`RunSummary::from_items_in`]).
+    ///
+    /// [`RunSummary::from_items_in`]: crate::RunSummary::from_items_in
+    pub applicable: Applicable,
 }
 
 /// 단계별 출력을 매니페스트와 맞대어 채점한다.
@@ -165,6 +186,35 @@ pub fn score_outputs(
     mic: MicFilter,
     classifier: Option<&dyn ToneClassifier>,
 ) -> Result<Scoring, EvalError> {
+    score_outputs_in(
+        manifest,
+        outputs,
+        split,
+        mic,
+        classifier,
+        Applicable::default(),
+    )
+}
+
+/// [`score_outputs`] 에 지표 범위를 준다(언어 팩, D-76 「평가」). `applicable.tone` 이 거짓이면 분류기를 붙이지
+/// 않고(말투 방식 `none`), `applicable.word_errors` 면 WER 을 잰다. 과잉 복원율은 고른 split 의 어느 발화에도
+/// `keep_korean` 이 없으면 해당 없음이다.
+pub fn score_outputs_in(
+    manifest: &Manifest,
+    outputs: Vec<StageOutputs>,
+    split: SplitFilter,
+    mic: MicFilter,
+    classifier: Option<&dyn ToneClassifier>,
+    applicable: Applicable,
+) -> Result<Scoring, EvalError> {
+    let classifier = classifier.filter(|_| applicable.tone);
+    let applicable = Applicable {
+        over_restoration: applicable.over_restoration
+            && manifest
+                .select(split)
+                .any(|item| !item.keep_korean.is_empty()),
+        ..applicable
+    };
     let mut by_key: HashMap<ItemKey, StageOutputs> = HashMap::new();
     let mut skipped = 0;
     let mut seen = HashSet::new();
@@ -192,7 +242,9 @@ pub fn score_outputs(
             }
             let key = ItemKey::new(item.id.clone(), m);
             match by_key.remove(&key) {
-                Some(output) => items.push(score_item(item, output, classifier)),
+                Some(output) => {
+                    items.push(score_item(item, output, classifier, applicable.word_errors))
+                }
                 // 그 마이크 녹음이 없는 발화는 출력이 없는 게 정상이다.
                 None if item.audio_file(m).is_some() => missing.push(key),
                 None => {}
@@ -203,5 +255,6 @@ pub fn score_outputs(
         items,
         missing,
         skipped,
+        applicable,
     })
 }

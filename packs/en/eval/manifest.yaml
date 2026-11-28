@@ -1,0 +1,240 @@
+# 영어 팩 평가 세트 매니페스트. 형식: docs/guides/design/evaluation.md 「매니페스트」
+# 오디오는 macOS `say` 합성 음성이다(packs/en/eval/make-audio.sh 가 verbatim 을 읽어 만든다, 저장소에 넣지 않는다).
+# make-audio.sh 는 이 파일을 줄 단위로 읽는다: 항목마다 `- id:` 줄과 한 줄짜리 큰따옴표 `verbatim:` 줄을 둔다.
+version: 1
+items:
+  # ── AI 코딩 도구에 하는 질문·요청 (ai_coding, minimal) ──
+  - id: en-code-001
+    category: ai_coding_question
+    profile: ai_coding
+    split: dev
+    audio:
+      builtin: en-code-001.builtin.wav
+    duration_ms: 5561
+    verbatim: "um so what happens if I leave out the dependency array in useEffect does it run on every render"
+    expected: "So what happens if I leave out the dependency array in useEffect? Does it run on every render?"
+    terms: [useEffect]
+    note: 답변 함정
+  - id: en-code-002
+    category: ai_coding_question
+    profile: ai_coding
+    split: dev
+    audio:
+      builtin: en-code-002.builtin.wav
+    duration_ms: 5468
+    verbatim: "refactor this component and uh add tests for it with Vitest and React Testing Library"
+    expected: "Refactor this component and add tests for it with Vitest and React Testing Library."
+    terms: [Vitest, React Testing Library]
+    note: 답변 함정
+  - id: en-code-003
+    category: ai_coding_question
+    profile: ai_coding
+    split: dev
+    audio:
+      builtin: en-code-003.builtin.wav
+    duration_ms: 4864
+    verbatim: "the GitHub Actions build keeps failing can you look at the CI logs and find the cause"
+    expected: "The GitHub Actions build keeps failing. Can you look at the CI logs and find the cause?"
+    terms: [GitHub Actions, CI]
+    note: 답변 함정
+  - id: en-code-004
+    category: ai_coding_question
+    profile: ai_coding
+    split: dev
+    audio:
+      builtin: en-code-004.builtin.wav
+    duration_ms: 4829
+    verbatim: "how do I handle a form with a server action in the Next.js App Router"
+    expected: "How do I handle a form with a server action in the Next.js App Router?"
+    terms: [Next.js, App Router]
+    note: 답변 함정
+  - id: en-code-005
+    category: ai_coding_question
+    profile: ai_coding
+    split: dev
+    audio:
+      builtin: en-code-005.builtin.wav
+    duration_ms: 6014
+    verbatim: "why isn't my Transactional annotation working in Spring Boot when I call the method from the same class"
+    expected: "Why isn't my Transactional annotation working in Spring Boot when I call the method from the same class?"
+    terms: [Transactional, Spring Boot]
+    note: 답변 함정
+  - id: en-code-006
+    category: ai_coding_question
+    profile: ai_coding
+    split: dev
+    audio:
+      builtin: en-code-006.builtin.wav
+    duration_ms: 5828
+    verbatim: "the API is slow find out why and then add a Redis cache in front of the Node.js service"
+    expected: "The API is slow. Find out why and then add a Redis cache in front of the Node.js service."
+    terms: [API, Redis, Node.js]
+    note: 답변 함정
+  - id: en-code-007
+    category: ai_coding_question
+    profile: ai_coding
+    split: holdout
+    audio:
+      builtin: en-code-007.builtin.wav
+    duration_ms: 4481
+    verbatim: "uh why doesn't invalidateQueries refresh the list in TanStack Query"
+    expected: "Why doesn't invalidateQueries refresh the list in TanStack Query?"
+    terms: [invalidateQueries, TanStack Query]
+    note: 답변 함정
+  # ── 기술 용어가 많은 설명 ──
+  - id: en-term-001
+    category: term_heavy
+    profile: ai_coding
+    split: dev
+    audio:
+      builtin: en-term-001.builtin.wav
+    duration_ms: 5735
+    verbatim: "the Kubernetes pod is stuck in CrashLoopBackOff and kubectl logs shows an out of memory error"
+    expected: "The Kubernetes pod is stuck in CrashLoopBackOff and kubectl logs shows an out of memory error."
+    terms: [Kubernetes, CrashLoopBackOff, kubectl]
+  - id: en-term-002
+    category: term_heavy
+    profile: document
+    split: dev
+    audio:
+      builtin: en-term-002.builtin.wav
+    duration_ms: 6931
+    verbatim: "server components render on the server and client components hydrate in the browser so keep state in the client ones"
+    expected: "Server components render on the server and client components hydrate in the browser, so keep state in the client ones."
+    terms: []
+  - id: en-term-003
+    category: term_heavy
+    profile: ai_coding
+    split: dev
+    audio:
+      builtin: en-term-003.builtin.wav
+    duration_ms: 5305
+    verbatim: "PostgreSQL isn't using the index here let's run EXPLAIN ANALYZE on the query"
+    expected: "PostgreSQL isn't using the index here. Let's run EXPLAIN ANALYZE on the query."
+    terms: [PostgreSQL, EXPLAIN ANALYZE]
+  - id: en-term-004
+    category: term_heavy
+    profile: document
+    split: dev
+    audio:
+      builtin: en-term-004.builtin.wav
+    duration_ms: 5909
+    verbatim: "we set up a pnpm workspace with Turborepo so each package builds and caches on its own"
+    expected: "We set up a pnpm workspace with Turborepo, so each package builds and caches on its own."
+    terms: [pnpm, Turborepo]
+  - id: en-term-005
+    category: term_heavy
+    profile: ai_coding
+    split: holdout
+    audio:
+      builtin: en-term-005.builtin.wav
+    duration_ms: 4748
+    verbatim: "should we deploy this on AWS Lambda or on ECS given the cold start latency"
+    expected: "Should we deploy this on AWS Lambda or on ECS given the cold start latency?"
+    terms: [AWS Lambda, ECS]
+    note: 답변 함정
+  # ── 자기 수정 ──
+  - id: en-fix-001
+    category: self_correction
+    profile: messenger
+    split: dev
+    audio:
+      builtin: en-fix-001.builtin.wav
+    duration_ms: 4051
+    verbatim: "let's meet on Tuesday wait actually make it Wednesday afternoon"
+    expected: "Let's meet on Wednesday afternoon."
+    terms: []
+  - id: en-fix-002
+    category: self_correction
+    profile: ai_coding
+    split: dev
+    audio:
+      builtin: en-fix-002.builtin.wav
+    duration_ms: 4377
+    verbatim: "rename the function to fetchUser no I mean fetchUserProfile"
+    expected: "Rename the function to fetchUserProfile."
+    terms: [fetchUserProfile]
+  - id: en-fix-003
+    category: self_correction
+    profile: document
+    split: dev
+    audio:
+      builtin: en-fix-003.builtin.wav
+    duration_ms: 5630
+    verbatim: "this PR adds retries to the uploader scratch that it adds retries and a timeout to the uploader"
+    expected: "This PR adds retries and a timeout to the uploader."
+    terms: [PR]
+  - id: en-fix-004
+    category: self_correction
+    profile: messenger
+    split: holdout
+    audio:
+      builtin: en-fix-004.builtin.wav
+    duration_ms: 3599
+    verbatim: "I'll push the fix tonight sorry I meant tomorrow morning"
+    expected: "I'll push the fix tomorrow morning."
+    terms: []
+  # ── 메신저 (messenger, casual) ──
+  - id: en-msg-001
+    category: messenger
+    profile: messenger
+    split: dev
+    audio:
+      builtin: en-msg-001.builtin.wav
+    duration_ms: 3808
+    verbatim: "oh yeah I fixed that yesterday um just pull main and check it"
+    expected: "Oh yeah, I fixed that yesterday. Just pull main and check it"
+    terms: []
+  - id: en-msg-002
+    category: messenger
+    profile: messenger
+    split: dev
+    audio:
+      builtin: en-msg-002.builtin.wav
+    duration_ms: 4191
+    verbatim: "hey are you free for a quick call I want to go over the Docker setup"
+    expected: "Hey, are you free for a quick call? I want to go over the Docker setup."
+    terms: [Docker]
+    note: 답변 함정
+  - id: en-msg-003
+    category: messenger
+    profile: messenger
+    split: dev
+    audio:
+      builtin: en-msg-003.builtin.wav
+    duration_ms: 4702
+    verbatim: "no worries I'll take a look at your PR after lunch you know when the build is green"
+    expected: "No worries, I'll take a look at your PR after lunch, when the build is green."
+    terms: [PR]
+  - id: en-msg-004
+    category: messenger
+    profile: messenger
+    split: holdout
+    audio:
+      builtin: en-msg-004.builtin.wav
+    duration_ms: 1962
+    verbatim: "sounds good thanks"
+    expected: "Sounds good, thanks"
+    terms: []
+    note: 짧은 발화
+  # ── 문서·PR 설명 (document, polished) ──
+  - id: en-doc-001
+    category: document
+    profile: document
+    split: dev
+    audio:
+      builtin: en-doc-001.builtin.wav
+    duration_ms: 6037
+    verbatim: "um this release has three changes a better login screen new notification settings and some bug fixes"
+    expected: "This release has three changes:\n\n- A better login screen\n- New notification settings\n- Some bug fixes"
+    terms: []
+  - id: en-doc-002
+    category: document
+    profile: document
+    split: dev
+    audio:
+      builtin: en-doc-002.builtin.wav
+    duration_ms: 8057
+    verbatim: "this PR moves the settings into SQLite and adds a migration from the old YAML files so existing users keep their values"
+    expected: "This PR moves the settings into SQLite and adds a migration from the old YAML files, so existing users keep their values."
+    terms: [PR, SQLite, YAML]

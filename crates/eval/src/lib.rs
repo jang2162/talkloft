@@ -46,8 +46,8 @@ pub use manifest::{
     SplitFilter,
 };
 pub use metrics::{
-    CharErrors, Ratio, char_errors, ending_retention, normalize_for_cer, over_restoration,
-    percentile, term_accuracy, tone_retention,
+    CharErrors, Ratio, WordErrors, char_errors, ending_retention, normalize_for_cer,
+    normalize_for_wer, over_restoration, percentile, term_accuracy, tone_retention, word_errors,
 };
 pub use outputs::{StageOutputs, StageTexts, parse_stage_outputs, read_stage_outputs};
 pub use pipeline::{
@@ -60,17 +60,17 @@ pub use record::{
     SttRun, SttStatus, WeakChunkRun,
 };
 pub use report::{
-    GuardInfo, ITEMS_FILE, MIXED_SPLITS_WARNING, PipelineInfo, RunInfo, SUMMARY_FILE,
+    GuardInfo, ITEMS_FILE, LanguageInfo, MIXED_SPLITS_WARNING, PipelineInfo, RunInfo, SUMMARY_FILE,
     read_items_jsonl, render_summary_md, write_run, write_run_with,
 };
 pub use score::{
     ItemKey, ItemMetrics, ItemResult, REVIEW_CER_THRESHOLD, Scoring, StageRatios, score_item,
-    score_outputs,
+    score_outputs, score_outputs_in,
 };
 pub use scorer::EvalScorer;
 pub use summary::{
-    Aggregate, Latency, Measured, MetricRow, RunSummary, StageMeasured, Summary, Unit, WORST_ITEMS,
-    WorstItem,
+    Aggregate, Applicable, Latency, Measured, MetricRow, NOT_APPLICABLE, RunSummary, StageMeasured,
+    Summary, Unit, WORST_ITEMS, WorstItem,
 };
 pub use tone::{
     CoreToneClassifier, LevelRetention, SentencePair, SentencePairing, SentenceTone,

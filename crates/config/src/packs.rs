@@ -469,7 +469,11 @@ impl LanguagePack {
 }
 
 /// 저장소 `packs/<id>/pack.yaml`. 빌드가 실행 파일에 넣는다(정본은 저장소 맨 위 `packs/`, D-76 「검토한 대안」).
-const BUNDLED_SOURCES: [(&str, &str); 1] = [("ko", include_str!("../../../packs/ko/pack.yaml"))];
+/// `id` 순이다(화면·`packs list` 가 이 순서를 그대로 쓴다).
+const BUNDLED_SOURCES: [(&str, &str); 2] = [
+    ("en", include_str!("../../../packs/en/pack.yaml")),
+    ("ko", include_str!("../../../packs/ko/pack.yaml")),
+];
 
 static BUNDLED: LazyLock<Vec<LanguagePack>> = LazyLock::new(|| {
     BUNDLED_SOURCES

@@ -53,7 +53,7 @@ flowchart LR
 | `keys_empty` | | 단축키 표기가 비었다 | The shortcut is empty |
 | `keys_empty_part` | | `+`로 나눈 단축키 표기에 빈 칸이 있다 | The shortcut has an empty part between `+` signs |
 | `keys_fn_unsupported` | | `fn` 키는 macOS에서만 쓸 수 있다 | The `fn` key works only on macOS |
-| `keys_unknown` | `notation` | handy-keys가 읽지 못하는 단축키 표기다: x | handy-keys can't read this shortcut: x |
+| `keys_unknown` | `notation` | handy-keys가 읽지 못하는 단축키 표기다: x | This shortcut isn't recognized: x |
 | `typing_key` | | 수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 누르는 키는 F 키만 늘 등록되는 단축키로 쓸 수 있다. 그 키를 어느 앱에서도 칠 수 없게 되기 때문이다. 수정 키와 함께 쓴다 | Without a modifier key (ctrl, option, cmd, etc.; shift alone doesn't count), only F keys can be always-on shortcuts, because the key could no longer be typed in any app. Use it with a modifier key |
 | `mouse_button` | | 마우스 왼쪽·오른쪽 단추는 수정 키(ctrl·option·cmd 등. shift 만으로는 안 된다) 없이 늘 등록되는 단축키로 쓸 수 없다 | The left and right mouse buttons can't be always-on shortcuts without a modifier key (ctrl, option, cmd, etc.; shift alone doesn't count) |
 | `unknown_hotkey_mode` | `value` | 모르는 방식 `x` | Unknown mode `x` |
@@ -66,12 +66,12 @@ flowchart LR
 | `match_empty` | | `match` 가 비었다 | `match` is empty |
 | `model_empty` | | 모델 이름이 비었다 | The model name is empty |
 | `url_empty` | | 주소가 비었다 | The address is empty |
-| `url_invalid` | | base_url 이 올바른 http(s) 주소가 아니다 | base_url isn't a valid http(s) address |
+| `url_invalid` | | base_url 이 올바른 http(s) 주소가 아니다 | The address must start with http:// or https:// and include a host |
 | `typing_cpm_zero` | | 타이핑 속도는 1 이상이어야 한다 | Typing speed must be 1 or more |
 | `unknown_ui_language` | `value` | 모르는 화면 언어 `x` | Unknown display language `x` |
 | `path_not_absolute` | | 절대 경로만 쓴다 | Only absolute paths are allowed |
 | `no_remote_server` | | 원격 서버 주소와 모델을 먼저 저장한다 | Save the remote server address and model first |
-| `profile_no_remote_server` | | 설정 화면의 음성 인식(STT) 방식에서 원격 서버를 먼저 저장한다 | Save a remote server first under Speech recognition (STT) in the settings |
+| `profile_no_remote_server` | | 설정 화면의 음성 인식(STT) 방식에서 원격 서버를 먼저 저장한다 | Save a remote server first in General › Speech Recognition |
 | `name_empty` | | 이름이 비었다 | The name is empty |
 | `id_empty` | | `id` 가 비었다 | `id` is empty |
 | `id_taken` | `id` | `x` 는 이미 있는 프로필이나 남은 이 기기 단축키 덮어쓰기와 겹친다(대소문자 무시) | `x` matches an existing profile or a leftover per-device shortcut override (case-insensitive) |
@@ -97,3 +97,42 @@ flowchart LR
 
 - 영어 문구 훑기(D-70 결정 6). 파일은 `apps/desktop/ui/src/i18n/en/fieldErrors.ts`.
 - 가장 긴 거절(`typing_key`·`mouse_button`)이 칸 옆 오류 줄에서 어떻게 접히는지 영어 화면으로 본다(실제 앱 확인은 하지 않았다).
+
+## 리뷰 반영
+
+리뷰 판정은 「병합」이고 사소 지적 셋을 모두 반영했다. 위 표의 영어 열은 반영한 뒤의 문장이다.
+
+### 한국어 사전을 33개 모두 셸 문장과 대조한다
+
+- 전에는 셸 시험이 10개, UI 시험이 12개만 봐서 `ko/fieldErrors.ts` 의 `input_device_empty` 를 바꿔도 통과했다.
+- 셸 시험 `field_error::tests::shell_sentences_match_the_committed_list` 가 변형마다 하나씩(값은 `x`, 양자화는 `q8`) 만든 33개 코드의 `message()` 를 `apps/desktop/ui/src/i18n/ko/fieldErrors.shell.json` 과 대조한다. 셸 문장을 일부러 바꿨으면 `TALKLOFT_WRITE_FIELD_ERRORS=1 cargo test -p talkloft-app field_error` 로 파일을 다시 쓴다.
+- UI 시험 「칸 거절 코드: 한국어 사전은 33개 모두 셸 문장과 같다」 가 그 파일을 읽어 한국어 화면의 `fieldErrorMessage` 33개를 대조하고, 파일의 `kind` 집합이 한국어 사전 키와 같은지 본다. 사전 키는 `satisfies Kinds` 로 `FieldErrorCode` 의 `kind` 전부이므로, 변형을 더하고 셸 목록(`every_code`)에 넣지 않으면 이 시험이 실패한다.
+- 두 표를 33줄씩 늘리는 쪽은 두 표가 서로 같은지 아무것도 보지 않아 버렸다. 파일 하나를 두 시험이 함께 보면 셸 문장과 한국어 사전이 기계로 이어진다.
+- 커밋된 파일의 문장은 코드를 달기 전 셸 문장 그대로다(리뷰어의 기계 대조와 같은 33개).
+- 구분력(커밋 뒤 되돌리고 `git checkout HEAD --` 로 복구, `git status` 깨끗):
+
+| 되돌림 | 결과 |
+| --- | --- |
+| `ko/fieldErrors.ts` 의 `input_device_empty` 를 「장치 이름이 없다」로 | UI 시험 1개 실패(344/1) |
+| 셸 `InputDeviceEmpty` 문장을 「장치 이름이 없다」로 | 셸 시험 `shell_sentences_match_the_committed_list` 실패 |
+| `fieldErrors.shell.json` 에서 마지막 항목을 빼기 | UI 시험 1개 실패(kind 집합 불일치) |
+
+### 영어 화면 이름과 맞춘다
+
+- `profile_no_remote_server` 를 「Save a remote server first in General › Speech Recognition」 으로 고쳤다. 사이드바 이름 `en/settings/frame.ts` 의 `nav.settings`(General)와 탭 이름 `en/settings/prefs.ts` 의 `tabs.speech`(Speech Recognition)이다. `›` 꼴은 `en/settings/home.ts` 의 「General › Input」 과 같다.
+- `en/fieldErrors.ts` 에서 화면 이름을 부르는 문장은 이것 하나다.
+- 칸 거절 밖에서 화면 이름을 부르는 영어 문장도 훑었다. `en/settings/onboarding.ts` 의 「under Cleanup method in the settings」 는 실제 칸 이름(`prefs.cleanup.cleanupMethod`)과 같고, 「in the settings」 는 화면 이름이 아니라 설정 창 전체를 가리켜 이번 범위(작업 D)에서 고치지 않았다. `en/errors.ts` 의 `vad.backend` 문장은 키 이름을 부르는 것이라 아래 구현 용어 쪽 몫이고, 칸 거절이 아니어서 이번 범위 밖이다.
+
+### 영어 문구의 구현 용어를 사람이 읽는 말로 바꾼다(D-68 「구현 용어는 자세히로」)
+
+- `keys_unknown`: 「This shortcut isn't recognized: x」(라이브러리 이름 handy-keys 를 뺐다).
+- `url_invalid`: 「The address must start with http:// or https:// and include a host」(키 이름 `base_url` 을 뺐다).
+- `en/fieldErrors.ts` 의 나머지 33개도 훑었다. `match_empty`(`` `match` is empty``)·`id_empty`(`` `id` is empty``)는 키 이름이지만 칸 옆 오류 줄이 이미 키 경로를 앞에 붙이고(`fieldErrorText`), 프로필 화면의 칸 이름을 따로 정하는 것은 이번 범위가 아니라 두었다. 사람이 영어 문구를 훑을 때 함께 본다.
+- 한국어는 코드를 달기 전과 글자까지 같아야 하므로 고치지 않았다. 같은 노출이 남아 있다: `keys_unknown`(「handy-keys가 읽지 못하는 단축키 표기다」), `url_invalid`(「base_url 이 …」), `match_empty`·`id_empty`, 그리고 화면 이름이 어긋난 `profile_no_remote_server`(「설정 화면의 음성 인식(STT) 방식」 — 실제 이름은 「기본 설정」 › 「음성 인식」). 한국어 문장을 고치는 것은 셸 문장·`fieldErrors.shell.json` 과 함께 고치는 별도 작업이다.
+
+### 검증(main `e7d395f` 위로 rebase 한 뒤)
+
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`: 통과.
+- `cargo test --workspace --no-fail-fast`: 통과 2184, 실패 0, 무시 57(결과 줄 98개).
+- `pnpm --filter talkloft-ui typecheck`·`lint`·`test`·`build`: 모두 exit 0. UI 시험 345 통과, 0 실패(새 시험 1개).
+- `cargo run -p talkloft-app --example export_bindings`: `bindings.ts` diff 없음.

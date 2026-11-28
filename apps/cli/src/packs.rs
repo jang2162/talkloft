@@ -617,7 +617,7 @@ fn import(data_dir: Option<PathBuf>, path: &Path, yes: bool, json: bool) -> Resu
         (Some(store), false) => write_pack_change(
             &data_dir,
             store,
-            Change::PutLanguagePack(preview.pack.clone()),
+            Change::PutLanguagePack(Box::new(preview.pack.clone())),
         )?,
         _ => None,
     };

@@ -42,7 +42,7 @@ fn keys(runtime: &Runtime) -> Vec<ApiKeyView> {
     api_key_status(&runtime.stored_settings().unwrap().set, runtime.secrets())
 }
 
-/// 화면의 「칸 하나 바꾸기」와 같은 길: 바꿀 것을 만들고 쓰기 경로(`Edit::Screen`)로 쓴다.
+/// 화면의 「칸 하나 바꾸기」와 같은 길: 바꿀 것을 만들고 쓰기 경로(`Edit::Screen`, 가져온 팩 지우기는 기록하는 길)로 쓴다.
 fn edit(runtime: &Runtime, edit: ScreenEdit) -> Saved {
     let loaded = runtime.stored_settings().unwrap();
     let change = match change_for(&edit, &loaded, Platform::MacOs) {
@@ -51,7 +51,7 @@ fn edit(runtime: &Runtime, edit: ScreenEdit) -> Saved {
     };
     save(
         |e| runtime.write_settings(e),
-        Edit::Screen(change),
+        language::edit_for(change),
         || Ok(view(runtime)),
     )
     .unwrap()
@@ -1745,4 +1745,249 @@ fn an_assembly_error_after_saving_is_a_warning_line() {
         warnings[0].contains("반영하지 못해") && warnings[0].contains("gone"),
         "{warnings:?}"
     );
+}
+
+// --- 받아쓰기 언어 팩(D-76 작업 C) -------------------------------------------------------------
+
+/// 혼용 칸 없는 가져온 팩 `ja`(내장 한국어 팩의 바탕 칸을 빌린다).
+fn ja_pack() -> talkloft_config::packs::LanguagePack {
+    let mut pack = talkloft_config::packs::bundled_pack("ko").unwrap().clone();
+    pack.id = "ja".into();
+    pack.name.ko = "일본어".into();
+    pack.mixed.clear();
+    pack.tests.replacements.clear();
+    pack
+}
+
+#[test]
+fn switching_the_dictation_pack_drops_mixed_languages_the_new_pack_lacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let before = view(&runtime);
+    assert_eq!(before.dictation.primary, "ko");
+    assert_eq!(before.dictation.mixed, ["en"]);
+    assert_eq!(before.dictation.origin, Origin::Default);
+    assert_eq!(before.dictation.packs.len(), 1);
+
+    let refused = rejected_errors(edit(
+        &runtime,
+        ScreenEdit::SetPrimaryPack { id: "ja".into() },
+    ));
+    assert_eq!(
+        refused[0].code,
+        Some(FieldErrorCode::PackNotHere { id: "ja".into() })
+    );
+
+    runtime
+        .write_settings(Edit::Import(Change::PutLanguagePack(Box::new(ja_pack()))))
+        .unwrap();
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::SetPrimaryPack { id: "ja".into() },
+    ));
+    assert_eq!(view.dictation.primary, "ja");
+    assert!(
+        view.dictation.mixed.is_empty(),
+        "ja 에 없는 en 은 같은 쓰기에서 뺀다"
+    );
+    assert_eq!(view.dictation.origin, Origin::Stored);
+    assert_eq!(
+        view.language.value.as_deref(),
+        Some("ko"),
+        "STT 언어는 팩을 따른다"
+    );
+    let ja = view.dictation.packs.iter().find(|p| p.id == "ja").unwrap();
+    assert_eq!(ja.origin, language::PackOrigin::Imported);
+
+    // 한국어로 돌아가면 기본값과 같은 키는 지운다(섞어 쓰는 언어는 사람이 다시 켠다).
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::SetPrimaryPack { id: "ko".into() },
+    ));
+    assert!(view.dictation.mixed.is_empty());
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::SetMixedLanguages {
+            codes: vec!["en".into()],
+        },
+    ));
+    assert_eq!(view.dictation.origin, Origin::Default);
+    assert!(stored(&runtime).dictionary.language.is_empty());
+
+    let refused = rejected_errors(edit(
+        &runtime,
+        ScreenEdit::SetMixedLanguages {
+            codes: vec!["fr".into()],
+        },
+    ));
+    assert_eq!(
+        refused[0].code,
+        Some(FieldErrorCode::MixedNotInPack { value: "fr".into() })
+    );
+    let refused = rejected_errors(edit(
+        &runtime,
+        ScreenEdit::SetMixedLanguages {
+            codes: vec!["en".into(), "ja".into(), "fr".into()],
+        },
+    ));
+    assert_eq!(refused[0].code, Some(FieldErrorCode::TooManyMixed));
+}
+
+#[test]
+fn auto_detect_writes_null_and_turning_it_off_follows_the_pack() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let (view, _) = saved(edit(&runtime, ScreenEdit::SetAutoDetect { on: true }));
+    assert!(view.dictation.auto_detect);
+    assert_eq!(view.language.value, None);
+    let (view, _) = saved(edit(&runtime, ScreenEdit::SetAutoDetect { on: false }));
+    assert!(!view.dictation.auto_detect);
+    assert_eq!(view.dictation.stt_origin, Origin::Default);
+    assert_eq!(view.language.value.as_deref(), Some("ko"));
+}
+
+#[test]
+fn the_pack_group_hides_copies_and_shows_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let group = view(&runtime).pack_dictionary.unwrap();
+    assert_eq!(group.pack_id, "ko");
+    assert!(
+        group
+            .items
+            .iter()
+            .all(|i| i.state == language::PackItemStateView::Active)
+    );
+    let rule = |view: &ScreenView, key: &str| {
+        view.pack_dictionary
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .find(|i| i.key == key)
+            .unwrap()
+            .clone()
+    };
+    let kind = language::PackItemKindView::Replacements;
+
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::HidePackItem {
+            item: kind,
+            key: "리액트".into(),
+        },
+    ));
+    assert_eq!(
+        rule(&view, "리액트").state,
+        language::PackItemStateView::Hidden
+    );
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::UnhidePackItem {
+            item: kind,
+            key: "리액트".into(),
+        },
+    ));
+    assert_eq!(
+        rule(&view, "리액트").state,
+        language::PackItemStateView::Active
+    );
+
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::CopyPackItem {
+            item: kind,
+            key: "리액트".into(),
+        },
+    ));
+    let copied = rule(&view, "리액트");
+    assert_eq!(copied.state, language::PackItemStateView::Overridden);
+    assert!(!copied.user_differs, "복사한 값은 팩 값과 같다");
+    let mine = view
+        .replacements
+        .iter()
+        .find(|r| r.pattern == "리액트")
+        .unwrap();
+    assert_eq!(mine.to, "React");
+
+    let refused = rejected_errors(edit(
+        &runtime,
+        ScreenEdit::CopyPackItem {
+            item: kind,
+            key: "없는 말".into(),
+        },
+    ));
+    assert_eq!(refused[0].code, Some(FieldErrorCode::PackItemGone));
+
+    // 「팩 값이 바뀜」은 상태 파일의 바뀐 키 중 덮어쓴 것만이다.
+    let mut state = talkloft_runtime::settings::pack_notice::PackState::default();
+    let set = runtime.stored_settings().unwrap().set;
+    talkloft_runtime::settings::pack_notice::observe(&mut state, &set);
+    let mut newer = set.as_ref().clone();
+    let mut ko = talkloft_config::packs::bundled_pack("ko").unwrap().clone();
+    ko.revision = 2;
+    for rule in &mut ko.mixed.get_mut("en").unwrap().dictionary.replacements {
+        rule.to.push_str(".js");
+    }
+    newer.language_packs = vec![ko];
+    talkloft_runtime::settings::pack_notice::observe(&mut state, &newer);
+    let mut group = Some(view.pack_dictionary.clone().unwrap());
+    language::mark_pack_changed(&mut group, &state);
+    let group = group.unwrap();
+    let marked: Vec<&str> = group
+        .items
+        .iter()
+        .filter(|i| i.pack_changed)
+        .map(|i| i.key.as_str())
+        .collect();
+    assert_eq!(marked, ["리액트"], "바뀐 치환 중 덮어쓴 것 하나");
+}
+
+#[test]
+fn removing_an_imported_pack_from_the_screen_is_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let mut ko = talkloft_config::packs::bundled_pack("ko").unwrap().clone();
+    ko.revision = 0;
+    ko.changelog.retain(|c| c.revision == 0);
+    ko.changelog.push(talkloft_config::packs::ChangelogEntry {
+        revision: 0,
+        note: "old".into(),
+    });
+    let mut older = talkloft_config::packs::bundled_pack("ko").unwrap().clone();
+    older.revision = 1;
+    older.status = talkloft_config::packs::PackStatus::Experimental;
+    runtime
+        .write_settings(Edit::Import(Change::PutLanguagePack(Box::new(older))))
+        .unwrap();
+    let choice = view(&runtime);
+    let ko_choice = &choice.dictation.packs[0];
+    assert_eq!(ko_choice.origin, language::PackOrigin::Imported);
+    assert!(ko_choice.shadows_bundled);
+    assert_eq!(
+        ko_choice.newer_bundled, None,
+        "같은 판이면 더 새 판이 아니다"
+    );
+    assert!(ko_choice.experimental);
+
+    let before = runtime.settings_changes(50).unwrap().len();
+    let (view, _) = saved(edit(
+        &runtime,
+        ScreenEdit::RemoveLanguagePack { id: "ko".into() },
+    ));
+    assert_eq!(
+        view.dictation.packs[0].origin,
+        language::PackOrigin::Bundled
+    );
+    let changes = runtime.settings_changes(50).unwrap();
+    assert_eq!(
+        changes.len(),
+        before + 1,
+        "지우기는 되돌릴 수 있게 기록한다"
+    );
+    assert_eq!(changes[0].kinds, ["language_packs"]);
+    assert!(matches!(
+        language::edit_for(Change::AddTerm("x".into())),
+        Edit::Screen(_)
+    ));
 }

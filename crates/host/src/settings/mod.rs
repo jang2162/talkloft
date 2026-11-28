@@ -790,6 +790,9 @@ pub fn read_stored(store: &SettingsStore) -> Result<(Settings, Vec<Diagnostic>),
 
 /// CLI 가 설정 DB를 연 결과(config.md 「CLI가 설정을 읽는 자리」). CLI 는 설정 DB를 만들지 않고 판을 올리지 않는다.
 #[derive(Debug)]
+// CLI 한 번에 하나 만드는 값이라 크기가 문제 되지 않는다. `Settings` 에 가져온 팩 칸(D-76 작업 C)이 생겨 넘었다 — 상자에
+// 넣으면 부르는 쪽마다 풀어 써야 해서 그대로 둔다.
+#[allow(clippy::large_enum_variant)]
 pub enum CliSettings {
     /// 설정 DB가 없다(앱을 아직 띄우지 않았다).
     Missing,
@@ -888,3 +891,6 @@ fn move_aside(path: &Path) -> Result<Option<PathBuf>, RecoverError> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod pack_tests;

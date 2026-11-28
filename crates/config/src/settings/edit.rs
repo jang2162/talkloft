@@ -150,7 +150,7 @@ pub enum Change {
     },
     /// 파일로 가져온 언어 팩을 넣는다(`talkloft packs import`, D-76). 같은 `id` 가 있으면 그 자리에서 바꾸고 없으면 `id`
     /// 순 자리에 넣는다. 검증은 가져오기가 [`crate::packs::parse_pack`] 으로 이미 했다.
-    PutLanguagePack(LanguagePack),
+    PutLanguagePack(Box<LanguagePack>),
     /// 가져온 언어 팩을 지운다(`talkloft packs remove`, 「가져온 팩 지우기」). 없으면 오류다. 내장 팩은 지울 수 없다 — 같은
     /// `id` 의 내장 팩이 있으면 그 뒤로 그것을 쓴다.
     RemoveLanguagePack(String),
@@ -523,10 +523,10 @@ impl Settings {
             Change::PutLanguagePack(pack) => {
                 let packs = &mut self.language_packs;
                 match packs.iter_mut().find(|p| p.id == pack.id) {
-                    Some(slot) => *slot = pack.clone(),
+                    Some(slot) => *slot = (**pack).clone(),
                     None => {
                         let at = packs.partition_point(|p| p.id < pack.id);
-                        packs.insert(at, pack.clone());
+                        packs.insert(at, (**pack).clone());
                     }
                 }
             }

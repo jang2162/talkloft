@@ -1,4 +1,4 @@
-//! `talkloft packs` (D-76 「기여 안내와 기여 검증」). 팩 파일과 내장 팩을 읽기만 한다.
+//! `talkloft packs` (D-76 「기여 안내와 기여 검증」·「어디서 받는가」). `import`·`remove` 만 설정 DB 에 쓴다.
 
 mod common;
 
@@ -140,4 +140,127 @@ fn schema_is_the_committed_schema_file() {
     let out = run(&sandbox, &["schema", "--output", file.to_str().unwrap()]);
     assert!(out.status.success());
     assert_eq!(fs::read_to_string(file).unwrap(), committed);
+}
+
+/// D-76 「어디서 받는가」: 가져오기는 미리보기(메타데이터·항목 수·언어 층 전문)를 보이고 `--yes` 일 때만 쓰고(변경 기록
+/// `import`), 가져온 팩은 `list` 에 출처와 함께 보이고, `remove` 로 지운다.
+#[test]
+fn import_previews_the_full_layer_and_writes_only_with_yes() {
+    let sandbox = Sandbox::new();
+    let data = sandbox.path().join("data");
+    common::settings_db(&data, &[]);
+    let data_arg = data.to_str().unwrap();
+    let file = sandbox.path().join("xx.yaml");
+    let pack = PACK.replace(
+        "dictionary:",
+        "prompt:\n  rules: [\"Remove Testish fillers (erm).\"]\ndictionary:",
+    );
+    fs::write(&file, &pack).unwrap();
+    let file_arg = file.to_str().unwrap();
+
+    let preview = run(&sandbox, &["import", file_arg, "--data-dir", data_arg]);
+    assert!(
+        preview.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    let out = text(&preview);
+    assert!(out.contains("xx rev 1 (experimental)"), "{out}");
+    assert!(out.contains("라이선스: Apache-2.0"), "{out}");
+    assert!(
+        out.contains("- Remove Testish fillers (erm).\n"),
+        "언어 층 전문: {out}"
+    );
+    assert!(out.contains("미리보기만 했다"), "{out}");
+    let listed = json_of(&run(&sandbox, &["list", "--json", "--data-dir", data_arg]));
+    assert!(
+        listed["packs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["id"] != "xx"),
+        "--yes 없이는 쓰지 않는다"
+    );
+
+    let wrote = run(
+        &sandbox,
+        &["import", file_arg, "--yes", "--data-dir", data_arg],
+    );
+    assert!(
+        wrote.status.success(),
+        "{}",
+        String::from_utf8_lossy(&wrote.stderr)
+    );
+    assert!(
+        text(&wrote).contains("talkloft settings undo"),
+        "{}",
+        text(&wrote)
+    );
+    let listed = json_of(&run(&sandbox, &["list", "--json", "--data-dir", data_arg]));
+    let xx = listed["packs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "xx")
+        .expect("가져온 팩이 목록에 있다")
+        .clone();
+    assert_eq!(xx["source"], "imported");
+    let history = sandbox
+        .command()
+        .args(["settings", "history", "--json", "--data-dir", data_arg])
+        .output()
+        .unwrap();
+    let history: Value = serde_json::from_slice(&history.stdout).unwrap();
+    assert_eq!(history["changes"][0]["source"], "import");
+    assert_eq!(
+        history["changes"][0]["kinds"],
+        serde_json::json!(["language_packs"])
+    );
+
+    let again = run(
+        &sandbox,
+        &["import", file_arg, "--yes", "--data-dir", data_arg],
+    );
+    assert!(
+        text(&again).contains("같은 팩이 이미 있어"),
+        "{}",
+        text(&again)
+    );
+
+    let removed = run(&sandbox, &["remove", "xx", "--yes", "--data-dir", data_arg]);
+    assert!(
+        removed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&removed.stderr)
+    );
+    let listed = json_of(&run(&sandbox, &["list", "--json", "--data-dir", data_arg]));
+    assert!(
+        listed["packs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["id"] != "xx")
+    );
+
+    let builtin = run(&sandbox, &["remove", "ko", "--data-dir", data_arg]);
+    assert!(!builtin.status.success());
+    assert!(String::from_utf8_lossy(&builtin.stderr).contains("가져온 팩이 아니다"));
+
+    let broken = sandbox.path().join("broken.yaml");
+    fs::write(
+        &broken,
+        PACK.replace("status: experimental", "status: beta"),
+    )
+    .unwrap();
+    let refused = run(
+        &sandbox,
+        &[
+            "import",
+            broken.to_str().unwrap(),
+            "--yes",
+            "--data-dir",
+            data_arg,
+        ],
+    );
+    assert!(!refused.status.success());
 }

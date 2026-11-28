@@ -1,0 +1,393 @@
+//! 동기화 겉면(D-75 작업 E): 부르는 때의 판정([`should_run`]), 연결하지 않았을 때·모양이 틀린 입력의 거절, 그리고 루프백
+//! 임의 포트에 띄운 **실제 동기화 서버**(`talkloft-sync-server`, 임시 데이터 폴더)와 ffi 겉면만으로 두 기기를 끝까지
+//! 돌리는 시험(초대 → 복구 암호문구 → 첫 동기화 → 바뀐 5초 뒤 → 연결 코드 → 둘째 기기의 미리보기·합치기 → 기기 목록·해제
+//! → 복구 초대 → 연결 끊기). 서버는 시험이 끝나면 멈춘다. 키체인·실제 데이터 폴더를 건드리지 않는다.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::sync::{KEYBOARD_INTERVAL, should_run};
+use crate::tests::open;
+use crate::*;
+
+/// 실제 서버 하나(임시 데이터 폴더, `127.0.0.1:0`). 버리면 멈추고 그 스레드를 기다린다.
+struct Server {
+    url: String,
+    db: Arc<talkloft_sync_server::Db>,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    _dir: tempfile::TempDir,
+}
+
+impl Server {
+    fn start() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(talkloft_sync_server::Db::open_in(dir.path()).unwrap());
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let (addr_tx, addr_rx) = std::sync::mpsc::channel();
+        let served = Arc::clone(&db);
+        let thread = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                let listener = talkloft_sync_server::bind("127.0.0.1:0".parse().unwrap())
+                    .await
+                    .unwrap();
+                addr_tx.send(listener.local_addr().unwrap()).unwrap();
+                talkloft_sync_server::serve(served, listener, async {
+                    let _ = stopped.await;
+                })
+                .await
+                .unwrap();
+            });
+        });
+        let addr = addr_rx.recv().unwrap();
+        Self {
+            url: format!("http://{addr}"),
+            db,
+            stop: Some(stop),
+            thread: Some(thread),
+            _dir: dir,
+        }
+    }
+
+    fn invite(&self) -> String {
+        let code = self
+            .db
+            .create_invite(talkloft_sync_server::now_ms(), 3_600_000, "")
+            .unwrap()
+            .1;
+        format!("{}/invite/{code}", self.url)
+    }
+
+    fn recovery_invite(&self, account_id: &str) -> String {
+        let code = self
+            .db
+            .create_recovery_invite(account_id, talkloft_sync_server::now_ms(), 3_600_000, "")
+            .unwrap()
+            .1;
+        format!("{}/recover/{code}", self.url)
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn text(value: &str) -> Arc<SensitiveText> {
+    SensitiveText::new(value.to_owned())
+}
+
+fn sync_error(code: &str) -> TalkloftError {
+    TalkloftError::Sync { code: code.into() }
+}
+
+const PASSPHRASE: &str = "correct horse battery staple";
+const SYNC_SECRETS: [&str; 2] = ["talkloft-sync-device-token", "talkloft-sync-key"];
+
+#[test]
+fn the_trigger_asks_the_server_only_when_it_should() {
+    use SyncTrigger::*;
+    let minute = Some(KEYBOARD_INTERVAL);
+    let soon = Some(Duration::from_secs(5));
+    // (trigger, connected, first_pending, running, pending, since) → 묻는가
+    let table = [
+        (Periodic, true, false, false, false, None, true),
+        (SettingsOpened, true, false, false, false, soon, true),
+        (Periodic, false, false, false, true, None, false),
+        // 연결 흐름 ④(첫 동기화 고르기)를 기다리는 동안은 어떤 때도 묻지 않는다.
+        (Periodic, true, true, false, true, None, false),
+        (SettingsOpened, true, true, false, true, None, false),
+        // 겹쳐 돌지 않는다.
+        (Periodic, true, false, true, true, None, false),
+        // 바뀐 5초 뒤에는 올릴 것이 있을 때만.
+        (Changed, true, false, false, false, None, false),
+        (Changed, true, false, false, true, soon, true),
+        // IME 가 뜰 때는 마지막으로 물은 지 1분이 지났을 때만.
+        (Keyboard, true, false, false, false, None, true),
+        (Keyboard, true, false, false, false, soon, false),
+        (Keyboard, true, false, false, false, minute, true),
+    ];
+    for (trigger, connected, first, running, pending, since, expected) in table {
+        assert_eq!(
+            should_run(trigger, connected, first, running, pending, since),
+            expected,
+            "{trigger:?} connected={connected} first={first} running={running} pending={pending} since={since:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_connection_nothing_reaches_a_server_and_calls_say_not_connected() {
+    let opened = open().await;
+    let core = &opened.core;
+    let status = core.sync_status().unwrap();
+    assert_eq!(status.connection, None);
+    assert!(!status.first_pending && !status.needs_attention);
+    // 몫은 연결한 뒤에 정한다(연결 전 상태는 설정 DB 의 동기화 표가 비어 몫을 싣지 않는다).
+    assert!(status.scopes.is_empty());
+    for trigger in [
+        SyncTrigger::Keyboard,
+        SyncTrigger::SettingsOpened,
+        SyncTrigger::Changed,
+        SyncTrigger::Periodic,
+    ] {
+        assert_eq!(core.sync_on(trigger).await.unwrap(), None);
+    }
+    assert_eq!(
+        core.sync_now().await.unwrap_err(),
+        sync_error("not_connected")
+    );
+    assert_eq!(
+        core.sync_set_scope(SyncScope::History, true)
+            .await
+            .unwrap_err(),
+        sync_error("not_connected")
+    );
+    assert_eq!(
+        core.sync_link_code().await.unwrap_err(),
+        sync_error("not_connected")
+    );
+    assert!(!core.sync_leave_flow());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn malformed_inputs_are_refused_without_echoing_them() {
+    let opened = open().await;
+    let core = &opened.core;
+    let cases = [
+        ("https://sync.example.com/not-an-invite", "bad_invite"),
+        ("talkloft-sync:garbage-SECRET-7f3a", "bad_link_code"),
+        // 공개망 주소의 평문 http 는 받지 않는다(D-71, 설정 검증과 같은 규칙).
+        ("http://sync.example.com/invite/abc", "insecure_http"),
+    ];
+    for (input, code) in cases {
+        let error = core.sync_connect(text(input)).await.unwrap_err();
+        assert_eq!(error, sync_error(code), "{input}");
+        assert!(!format!("{error} {error:?}").contains("SECRET"));
+    }
+    let error = core
+        .sync_connect_recovery(
+            text("https://sync.example.com/invite/abc"),
+            text(PASSPHRASE),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error, sync_error("bad_recovery_link"));
+    assert!(opened.secrets.names().is_empty());
+    assert_eq!(core.sync_status().unwrap().connection, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_android_devices_sync_through_a_real_server_with_only_the_ffi_surface() {
+    let server = Server::start();
+    let (a, b) = (open().await, open().await);
+
+    // ① 초대 링크로 첫 기기. 키·토큰은 SecretStore 에만, 설정 DB 에는 주소와 ID 만.
+    let invite = server.invite();
+    let status = a.core.sync_connect(text(&invite)).await.unwrap();
+    let connection = status.connection.clone().unwrap();
+    assert_eq!(connection.server_url, server.url);
+    assert_eq!(connection.device_id, a.core.device_id());
+    assert!(status.first_pending);
+    for name in SYNC_SECRETS {
+        assert!(a.secrets.value(name).is_some(), "{name}");
+    }
+    // 같은 초대는 한 번만. 이미 붙은 기기는 다시 붙지 않는다.
+    assert_eq!(
+        a.core.sync_connect(text(&invite)).await.unwrap_err(),
+        sync_error("already_connected")
+    );
+    // 연결 흐름 ④를 기다리는 동안 부르는 때(IME·설정 화면·주기)는 서버에 묻지 않는다.
+    assert_eq!(a.core.sync_on(SyncTrigger::Periodic).await.unwrap(), None);
+    assert_eq!(a.core.sync_on(SyncTrigger::Keyboard).await.unwrap(), None);
+
+    // ③ 복구 암호문구(짧으면 거절), ④ 첫 동기화(서버가 비어 고를 것이 없다).
+    assert_eq!(
+        a.core
+            .sync_set_recovery(text("too short"))
+            .await
+            .unwrap_err(),
+        sync_error("recovery")
+    );
+    a.core.sync_set_recovery(text(PASSPHRASE)).await.unwrap();
+    assert_eq!(a.core.sync_preview_first().await.unwrap().server_rows, 0);
+    let first = a.core.sync_first(FirstSyncMode::Merge).await.unwrap();
+    assert!(!first.status.first_pending);
+    assert!(first.status.last_synced_at_ms.is_some());
+    assert!(first.status.last_error.is_none());
+
+    // 바뀐 5초 뒤: 올릴 것이 있으면 한 번 묻고, 그 뒤 올릴 것이 없으면 묻지 않는다.
+    a.core.add_term("Kubernetes".into()).await.unwrap();
+    assert!(a.core.sync_status().unwrap().pending > 0);
+    let changed = a.core.sync_on(SyncTrigger::Changed).await.unwrap().unwrap();
+    assert_eq!(changed.status.pending, 0);
+    assert_eq!(a.core.sync_on(SyncTrigger::Changed).await.unwrap(), None);
+    // IME 가 뜰 때는 마지막으로 물은 지 1분이 안 됐으면 묻지 않는다. 설정 화면을 열 때는 묻는다.
+    assert_eq!(a.core.sync_on(SyncTrigger::Keyboard).await.unwrap(), None);
+    assert!(
+        a.core
+            .sync_on(SyncTrigger::SettingsOpened)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    // 겹쳐 돌지 않는다: 같은 때 둘이 오면 하나만 서버에 묻는다.
+    let (one, two) = tokio::join!(
+        a.core.sync_on(SyncTrigger::Periodic),
+        a.core.sync_on(SyncTrigger::Periodic)
+    );
+    let ran = [one.unwrap(), two.unwrap()]
+        .iter()
+        .filter(|r| r.is_some())
+        .count();
+    assert_eq!(ran, 1);
+
+    // 「새 기기 연결」: 연결 코드는 SensitiveText 로만 온다.
+    let link = a.core.sync_link_code().await.unwrap();
+    let code = link.link_code.expose();
+    assert!(code.starts_with("talkloft-sync:"));
+    assert!(link.expires_at_ms > talkloft_sync_server::now_ms());
+    assert!(!format!("{link:?}").contains(&code));
+
+    // 둘째 기기: 연결 코드로 붙고, 이 기기에도 값이 있어 미리보기가 두 방식의 수를 보인다. 합치면 A 의 용어가 온다.
+    let joined = b
+        .core
+        .sync_connect(text(&format!("  {code}\n")))
+        .await
+        .unwrap();
+    assert!(joined.first_pending);
+    assert_eq!(
+        joined.connection.as_ref().map(|c| c.server_url.as_str()),
+        Some(server.url.as_str())
+    );
+    let preview = b.core.sync_preview_first().await.unwrap();
+    assert!(preview.server_rows > 0);
+    assert!(!preview.merge.is_empty() && !preview.replace.is_empty());
+    let merged = b.core.sync_first(FirstSyncMode::Merge).await.unwrap();
+    assert!(!merged.status.first_pending);
+    assert!(
+        b.core
+            .dictionary()
+            .unwrap()
+            .terms
+            .contains(&"Kubernetes".to_owned())
+    );
+    // 같은 연결 코드는 한 번만.
+    let c = open().await;
+    assert_eq!(
+        c.core.sync_connect(text(&code)).await.unwrap_err(),
+        sync_error("invalid_code")
+    );
+
+    // 기록 몫은 처음에 꺼져 있고(D-71 작업 D) 켜고 끌 수 있다(설정 DB 만 쓴다). 나머지 몫은 켜져 있다.
+    let scopes = b.core.sync_status().unwrap().scopes;
+    assert_eq!(scopes.len(), 4);
+    for scope in &scopes {
+        assert_eq!(
+            scope.enabled,
+            scope.scope != SyncScope::History,
+            "{scope:?}"
+        );
+    }
+    let on = b
+        .core
+        .sync_set_scope(SyncScope::History, true)
+        .await
+        .unwrap();
+    assert!(
+        on.scopes
+            .iter()
+            .any(|s| s.scope == SyncScope::History && s.enabled)
+    );
+    b.core
+        .sync_set_scope(SyncScope::History, false)
+        .await
+        .unwrap();
+
+    // 기기 목록·해제. 해제된 기기는 서버에 닿지 못하고 그것이 할 일로 보인다.
+    let devices = a.core.sync_devices().await.unwrap();
+    assert_eq!(devices.devices.len(), 2);
+    assert_eq!(devices.devices.iter().filter(|d| d.this_device).count(), 1);
+    a.core.sync_revoke(b.core.device_id()).await.unwrap();
+    assert_eq!(
+        a.core
+            .sync_devices()
+            .await
+            .unwrap()
+            .revoked_since_key_change,
+        1
+    );
+    assert_eq!(
+        b.core.sync_now().await.unwrap_err(),
+        sync_error("unauthorized")
+    );
+    let refused = b.core.sync_status().unwrap();
+    assert!(refused.needs_attention);
+    assert_eq!(
+        refused.last_error.map(|e| e.problem),
+        Some("unauthorized".to_owned())
+    );
+    // 연결 끊기: 서버에서는 이미 해제돼 `false`, 이 기기의 키·토큰은 지운다. 로컬 값은 남는다.
+    assert!(!b.core.sync_disconnect().await.unwrap());
+    assert!(b.secrets.names().is_empty());
+    assert_eq!(b.core.sync_status().unwrap().connection, None);
+    assert!(
+        b.core
+            .dictionary()
+            .unwrap()
+            .terms
+            .contains(&"Kubernetes".to_owned())
+    );
+
+    // 복구 초대(D-79): 모든 기기를 잃은 셋째 기기가 복구 암호문구로 키를 되찾는다. 틀리면 키 없이 연결된 채로 남는다.
+    let account = a
+        .core
+        .host()
+        .sync()
+        .unwrap()
+        .status()
+        .unwrap()
+        .connection
+        .unwrap()
+        .account_id;
+    let d = open().await;
+    let recover = server.recovery_invite(&account);
+    assert_eq!(
+        d.core
+            .sync_connect_recovery(text(&recover), text("not the right passphrase"))
+            .await
+            .unwrap_err(),
+        sync_error("wrong_passphrase")
+    );
+    let locked = d.core.sync_status().unwrap();
+    assert!(locked.connection.is_some() && locked.needs_key);
+    let unlocked = d.core.sync_recover_key(text(PASSPHRASE)).await.unwrap();
+    assert!(unlocked.fresh);
+    assert!(unlocked.status.first_pending && !unlocked.status.needs_key);
+    d.core.sync_first(FirstSyncMode::Replace).await.unwrap();
+    assert!(
+        d.core
+            .dictionary()
+            .unwrap()
+            .terms
+            .contains(&"Kubernetes".to_owned())
+    );
+
+    // 첫 기기의 연결 끊기: 서버에서 해제되고 키·토큰이 지워진다.
+    assert!(a.core.sync_disconnect().await.unwrap());
+    for name in SYNC_SECRETS {
+        assert_eq!(a.secrets.value(name), None, "{name}");
+    }
+    drop(server);
+}

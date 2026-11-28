@@ -5513,6 +5513,7 @@ dependencies = [
  "talkloft-host",
  "talkloft-relay",
  "talkloft-store",
+ "talkloft-sync-server",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

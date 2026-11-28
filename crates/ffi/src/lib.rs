@@ -12,7 +12,8 @@
 //! - 릴레이(D-74 작업 F): `TalkloftCore::connect_relay`·`disconnect_relay`·`check_relay`·`pipeline_disclosure`·
 //!   `pipeline_settings`. 통합 처리 프로필의 받아쓰기는 같은 [`DictationSession`] 겉면으로 릴레이를 거친다.
 //!
-//! 동기화 겉면(작업 D)은 이 위에 얹는다.
+//! - 동기화(D-72 작업 D, D-75 작업 E): `TalkloftCore::sync_*`. host 의 `SyncDriver` 를 감싸고, 동기화 키가 든 글자와
+//!   복구 암호문구는 [`SensitiveText`] 로만 건넌다. 언제 부를지는 Kotlin 이 정하고 [`SyncTrigger`] 로 알린다.
 
 #[cfg(target_os = "android")]
 mod android;
@@ -25,6 +26,7 @@ mod relay;
 mod screens;
 mod sensitive;
 mod session;
+mod sync;
 mod views;
 
 #[cfg(test)]
@@ -33,6 +35,8 @@ mod relay_tests;
 mod screens_tests;
 #[cfg(test)]
 mod session_tests;
+#[cfg(test)]
+mod sync_tests;
 #[cfg(test)]
 mod tests;
 
@@ -54,6 +58,11 @@ pub use session::{
     DictationOutcome, DictationSession, DictationStart, DictationStatus, InsertMode, InsertResult,
     ProfileChoiceSource, ProfileChoiceView, SessionListener, SessionListenerError, SessionState,
     needs_leading_space,
+};
+pub use sync::{
+    FirstSyncMode, FirstSyncScopeView, FirstSyncView, SyncConnectionView, SyncDeviceView,
+    SyncDevicesView, SyncErrorView, SyncHoldView, SyncLinkCodeView, SyncRotateView, SyncRunView,
+    SyncScope, SyncScopeCount, SyncScopeView, SyncStatusView, SyncTrigger, SyncUnlockView,
 };
 pub use views::{
     ApiKeyDeleted, ApiKeyView, DeviceSettingsView, DictionaryView, KeySource, KeyState,

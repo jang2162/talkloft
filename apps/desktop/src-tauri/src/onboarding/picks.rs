@@ -17,7 +17,7 @@ use talkloft_runtime::{SettingsWriteError, SettingsWritten};
 use crate::commands::CommandError;
 use crate::model_setup;
 use crate::settings_screen::llm::{self, LlmMethod};
-use crate::settings_screen::{self, FieldError};
+use crate::settings_screen::{self, FieldError, FieldErrorCode};
 
 /// 안내에서 고른 값.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Type)]
@@ -99,9 +99,10 @@ pub fn decide(
             if same {
                 Decision::Unchanged
             } else if let Err(error) = model_setup::catalog_target(Some(&id), quant) {
-                Decision::Refuse(FieldError::config(
+                Decision::Refuse(settings_screen::model_refusal(
+                    "config",
                     &format!("stt.providers.{default}.quant"),
-                    error.to_string(),
+                    &error,
                 ))
             } else {
                 Decision::Write(Change::SetSttModel(SttModel::Catalog(id)))
@@ -109,18 +110,16 @@ pub fn decide(
         }
         OnboardingPick::RecordKeys { keys } => {
             const PATH: &str = "hotkeys.record";
-            let refuse = |reason: String| {
-                Ok(Decision::Refuse(FieldError::config(
-                    &format!("{PATH}.keys"),
-                    reason,
-                )))
-            };
+            let refuse = |error: FieldError| Ok(Decision::Refuse(error));
+            let path = format!("{PATH}.keys");
             let hotkey = match parse_keys(keys, platform) {
                 Ok(hotkey) => hotkey,
-                Err(error) => return refuse(error.to_string()),
+                Err(error) => {
+                    return refuse(FieldError::config(&path, FieldErrorCode::of_keys(&error)));
+                }
             };
             if let Some(reason) = record_key_refusal(&hotkey) {
-                return refuse(reason.to_owned());
+                return refuse(settings_screen::hotkey_refusal("config", &path, reason));
             }
             // 별칭·순서가 달라도(`right_alt` = `right_option`) 같은 단축키면 같은 값이다.
             let now = config
@@ -151,9 +150,7 @@ pub fn decide(
         OnboardingPick::LocalLlmServer { base_url } => {
             let local = config.llm.providers.get(llm::LOCAL_PROVIDER);
             match llm::base_url(base_url) {
-                Err(reason) => {
-                    Decision::Refuse(FieldError::config(llm::LOCAL_BASE_URL_KEY, reason))
-                }
+                Err(code) => Decision::Refuse(FieldError::config(llm::LOCAL_BASE_URL_KEY, code)),
                 Ok(url) if local.and_then(|p| p.base_url.as_deref()) == Some(url.as_str()) => {
                     Decision::Unchanged
                 }
@@ -163,17 +160,17 @@ pub fn decide(
         OnboardingPick::LocalLlmModel { model } => {
             let local = config.llm.providers.get(llm::LOCAL_PROVIDER);
             match llm::model_name(model) {
-                Err(reason) => Decision::Refuse(FieldError::config(llm::LOCAL_MODEL_KEY, reason)),
+                Err(code) => Decision::Refuse(FieldError::config(llm::LOCAL_MODEL_KEY, code)),
                 Ok(model) if local.is_some_and(|p| p.model == model) => Decision::Unchanged,
                 Ok(model) => Decision::Write(set_key(llm::LOCAL_MODEL_KEY, model.into())),
             }
         }
         OnboardingPick::ProfileEnabled { id, enabled } => match current.profiles.get(id) {
             // 안내를 연 뒤 다른 곳에서 지웠다. 쓰기 경로도 거부하지만 여기서 칸 옆 오류로 보인다.
-            None => Decision::Refuse(FieldError::new(
+            None => Decision::Refuse(FieldError::coded(
                 "profiles",
                 "enabled",
-                "고치려는 프로필이 없다(다른 곳에서 지웠을 수 있다)",
+                FieldErrorCode::ProfileGone,
             )),
             Some(profile) if profile.enabled == *enabled => Decision::Unchanged,
             // 켜기는 키를 지운다(앱 기본값이 켜짐). 껐다 다시 켠 프로필에 처음에 없던 `enabled: true` 를 남기지 않는다.

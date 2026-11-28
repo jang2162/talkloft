@@ -3,7 +3,7 @@ import { keyLabel } from "../format.ts";
 import { t } from "../i18n/index.ts";
 import { objectParticle } from "../i18n/ko/particle.ts";
 import type { NamedProfile } from "../i18n/profileName.ts";
-import { appLabel, fieldErrorText, profileName, savedMessage } from "./screen.ts";
+import { appLabel, fieldErrorMessage, fieldErrorText, profileName, savedMessage } from "./screen.ts";
 
 type SaveResult = Saved | { status: "error"; error: CommandError };
 
@@ -178,7 +178,7 @@ export function dialogErrors(result: SaveResult): { name: string | null; id: str
   if (result.status === "saved") return out;
   if (result.status === "error") return { ...out, other: [savedMessage(result).text] };
   for (const error of result.errors) {
-    if (error.part === "profiles" && (error.path === "name" || error.path === "id")) out[error.path] ??= error.message;
+    if (error.part === "profiles" && (error.path === "name" || error.path === "id")) out[error.path] ??= fieldErrorMessage(error);
     else out.other.push(fieldErrorText(error));
   }
   return out;

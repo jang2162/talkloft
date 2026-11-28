@@ -5,6 +5,7 @@ import type {
   CatalogChoice,
   ExportPlan,
   FieldError,
+  FieldErrorCode,
   HotkeyOverrideView,
   InstalledAppView,
   HotkeyField,
@@ -77,7 +78,43 @@ export function deviceOptions(devices: InputDevice[], configured: string): { val
 /** 칸 옆 오류 한 줄(설정 화면과 첫 실행 안내가 같이 쓴다). 칸 대부분은 기기 설정이라 다른 몫일 때만 몫 이름을 붙인다. */
 export function fieldErrorText(error: FieldError): string {
   const where = [error.part === "config" ? "" : partLabel(error.part), error.path].filter(Boolean).join(" ");
-  return where ? `${where}: ${error.message}` : error.message;
+  const message = fieldErrorMessage(error);
+  return where ? `${where}: ${message}` : message;
+}
+
+/**
+ * 칸 거절의 이유. 코드가 있으면(화면에서 고칠 수 있는 칸의 거절, D-70) 지금 언어의 문장이고, 없으면(설정 검증 진단 등)
+ * 셸의 한국어 문장 그대로다.
+ */
+export function fieldErrorMessage(error: FieldError): string {
+  return error.code ? fieldErrorCodeText(error.code) : error.message;
+}
+
+function fieldErrorCodeText(code: FieldErrorCode): string {
+  const text = t().fieldErrors;
+  switch (code.kind) {
+    case "keys_unknown":
+      return text.keys_unknown(code.notation);
+    case "unknown_hotkey_mode":
+      return text.unknown_hotkey_mode(code.value);
+    case "unknown_value":
+      return text.unknown_value(code.value);
+    case "unknown_model":
+      return text.unknown_model(code.model);
+    case "unknown_quant":
+      return text.unknown_quant(code.model, code.quant);
+    case "language_not_pickable":
+      return text.language_not_pickable(code.value);
+    case "unknown_ui_language":
+      return text.unknown_ui_language(code.value);
+    case "id_taken":
+      return text.id_taken(code.id);
+    case "profile_missing":
+      return text.profile_missing(code.id);
+    default:
+      // 값이 없는 코드는 글자 그대로다. 값이 있는 코드를 위에 두지 않으면 함수가 그대로 와 `tsc` 가 막는다.
+      return text[code.kind];
+  }
 }
 
 /** 칸 저장 결과. 저장하지 않았으면 오류 줄(키 경로와 이유)을 그 칸 옆에 보인다. */

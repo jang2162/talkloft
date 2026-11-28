@@ -20,7 +20,7 @@ use talkloft_config::{ConfigSet, KeyPath, SecretRef};
 use talkloft_llm::SttCheck;
 use talkloft_runtime::settings::LoadedSettings;
 
-use super::FieldError;
+use super::{FieldError, FieldErrorCode};
 
 /// 화면이 처음 만드는 원격 제공자의 ID. 그 이름의 제공자가 이미 있으면(가져온 것) `remote-2` 부터 번호를 붙인다.
 pub const REMOTE_PROVIDER: &str = "remote";
@@ -262,7 +262,7 @@ pub fn speech_change(
         path: KeyPath::parse(dotted),
         value,
     };
-    let refuse = |dotted: &str, message: &str| Err(vec![FieldError::config(dotted, message)]);
+    let refuse = |dotted: &str, code: FieldErrorCode| Err(vec![FieldError::config(dotted, code)]);
     let remote = remote_provider(&loaded.set).map(|(id, _)| id.to_owned());
     let field = |id: &str, key: &str| format!("stt.providers.{id}.{key}");
     Ok(match edit {
@@ -270,22 +270,22 @@ pub fn speech_change(
             (SpeechMode::Local, _) => Change::RemoveKey {
                 path: KeyPath::parse(MODE_KEY),
             },
-            (_, None) => return refuse(MODE_KEY, NO_REMOTE_SERVER),
+            (_, None) => return refuse(MODE_KEY, FieldErrorCode::NoRemoteServer),
             (mode, Some(_)) => set(MODE_KEY, json!(mode.value())),
         },
         SpeechEdit::SetServer { base_url, model } => {
             let base_url = match super::llm::base_url(base_url) {
                 Ok(url) => url,
-                Err(message) => {
+                Err(code) => {
                     let id = remote.as_deref().unwrap_or(REMOTE_PROVIDER);
-                    return refuse(&field(id, "base_url"), &message);
+                    return refuse(&field(id, "base_url"), code);
                 }
             };
             let model = match super::llm::model_name(model) {
                 Ok(model) => model,
-                Err(message) => {
+                Err(code) => {
                     let id = remote.as_deref().unwrap_or(REMOTE_PROVIDER);
-                    return refuse(&field(id, "model"), &message);
+                    return refuse(&field(id, "model"), code);
                 }
             };
             match &remote {
@@ -308,25 +308,25 @@ pub fn speech_change(
         }
         SpeechEdit::SetBaseUrl { base_url } => {
             let Some(id) = &remote else {
-                return refuse(REMOTE_KEY_PATH, NO_REMOTE_SERVER);
+                return refuse(REMOTE_KEY_PATH, FieldErrorCode::NoRemoteServer);
             };
             match super::llm::base_url(base_url) {
                 Ok(url) => set(&field(id, "base_url"), json!(url)),
-                Err(message) => return refuse(&field(id, "base_url"), &message),
+                Err(code) => return refuse(&field(id, "base_url"), code),
             }
         }
         SpeechEdit::SetModel { model } => {
             let Some(id) = &remote else {
-                return refuse(REMOTE_KEY_PATH, NO_REMOTE_SERVER);
+                return refuse(REMOTE_KEY_PATH, FieldErrorCode::NoRemoteServer);
             };
             match super::llm::model_name(model) {
                 Ok(model) => set(&field(id, "model"), json!(model)),
-                Err(message) => return refuse(&field(id, "model"), &message),
+                Err(code) => return refuse(&field(id, "model"), code),
             }
         }
         SpeechEdit::SetUseKey { on } => {
             let Some(id) = &remote else {
-                return refuse(REMOTE_KEY_PATH, NO_REMOTE_SERVER);
+                return refuse(REMOTE_KEY_PATH, FieldErrorCode::NoRemoteServer);
             };
             if *on {
                 set(

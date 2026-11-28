@@ -7,6 +7,7 @@ import {
   type PlaygroundStart,
 } from "../bindings";
 import { commandErrorText } from "../format";
+import { fieldErrorMessage } from "./screen";
 import { t } from "../i18n/index.ts";
 import { profileName } from "../i18n/profileName.ts";
 import { changedFields, counterText, type Experiment, experimentCounts } from "./playgroundLogic";
@@ -317,7 +318,7 @@ export function SaveDialogView({
       {error && (
         <div className="callout tone-error" role="alert">
           {error.text}
-          {error.fields.length > 0 && <pre>{error.fields.map((f) => `${f.part} ${f.path}: ${f.message}`).join("\n")}</pre>}
+          {error.fields.length > 0 && <pre>{error.fields.map((f) => `${f.part} ${f.path}: ${fieldErrorMessage(f)}`).join("\n")}</pre>}
         </div>
       )}
       {nothing && (

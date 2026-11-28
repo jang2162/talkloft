@@ -181,8 +181,93 @@ fn rejections_are_structured_by_part_key_path_and_message() {
     );
     assert_eq!(
         serde_json::to_value(&errors[0]).unwrap(),
-        json!({ "part": "dictionary", "path": "vocabulary", "message": errors[0].message })
+        json!({
+            "part": "dictionary",
+            "path": "vocabulary",
+            "message": "빈 용어는 더하지 않는다",
+            "code": { "kind": "term_empty" },
+        })
     );
+}
+
+/// 화면에서 고치는 칸의 거절은 코드를 싣고(화면이 그 언어로 문장을 고른다, D-70), 문장은 코드를 달기 전 그대로다. 설정
+/// 전체 검증의 진단은 코드 없이 문장만 싣는다.
+#[test]
+fn screen_refusals_carry_a_code_and_validation_diagnostics_do_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+
+    let errors = rejected_errors(edit(
+        &runtime,
+        ScreenEdit::SetUiLanguage {
+            language: "fr".into(),
+        },
+    ));
+    assert_eq!(
+        errors,
+        [FieldError {
+            part: "config".into(),
+            path: "ui.language".into(),
+            message: "모르는 화면 언어 `fr`".into(),
+            code: Some(FieldErrorCode::UnknownUiLanguage { value: "fr".into() }),
+        }]
+    );
+
+    let errors = rejected_errors(edit(
+        &runtime,
+        ScreenEdit::SetHotkey {
+            action: HotkeyName::PasteLast,
+            keys: "a".into(),
+        },
+    ));
+    assert_eq!(
+        errors[0].code,
+        Some(FieldErrorCode::TypingKey),
+        "{errors:?}"
+    );
+    assert_eq!(
+        errors[0].message,
+        talkloft_config::hotkey::TYPING_KEY_REFUSAL
+    );
+
+    let errors = rejected_errors(edit(
+        &runtime,
+        ScreenEdit::SetHotkey {
+            action: HotkeyName::PasteLast,
+            keys: "ctrl+없는키".into(),
+        },
+    ));
+    assert!(
+        matches!(errors[0].code, Some(FieldErrorCode::KeysUnknown { .. })),
+        "{errors:?}"
+    );
+
+    let errors = rejected_errors(edit(
+        &runtime,
+        ScreenEdit::SetLocalBaseUrl {
+            base_url: "ftp://example".into(),
+        },
+    ));
+    assert_eq!(
+        errors[0].code,
+        Some(FieldErrorCode::UrlInvalid),
+        "{errors:?}"
+    );
+    assert_eq!(
+        errors[0].message,
+        "base_url 이 올바른 http(s) 주소가 아니다"
+    );
+
+    // 단축키 겹침은 쓰기 경로의 설정 검증이 거부한다 — 코드가 없다.
+    let errors = rejected_errors(edit(
+        &runtime,
+        ScreenEdit::SetHotkey {
+            action: HotkeyName::Cancel,
+            keys: "right_option".into(),
+        },
+    ));
+    assert!(!errors.is_empty());
+    assert!(errors.iter().all(|e| e.code.is_none()), "{errors:?}");
 }
 
 #[test]

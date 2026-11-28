@@ -11,6 +11,7 @@ use std::fmt;
 use std::future::Future;
 use std::time::Duration;
 
+use super::FieldErrorCode;
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -222,22 +223,23 @@ pub const LOCAL_BASE_URL_KEY: &str = "llm.providers.local.base_url";
 pub const LOCAL_MODEL_KEY: &str = "llm.providers.local.model";
 
 /// 글칸의 모델 이름. 비우면 저장하지 않는다.
-pub fn model_name(text: &str) -> Result<String, String> {
+pub fn model_name(text: &str) -> Result<String, FieldErrorCode> {
     let model = text.trim();
     if model.is_empty() {
-        Err("모델 이름이 비었다".to_owned())
+        Err(FieldErrorCode::ModelEmpty)
     } else {
         Ok(model.to_owned())
     }
 }
 
 /// 로컬 서버 주소. `http(s)` 와 호스트가 있어야 한다 — 그렇지 않은 주소는 저장해도 제공자를 만들지 못한다.
-pub fn base_url(text: &str) -> Result<String, String> {
+pub fn base_url(text: &str) -> Result<String, FieldErrorCode> {
     let url = text.trim();
     if url.is_empty() {
-        return Err("주소가 비었다".to_owned());
+        return Err(FieldErrorCode::UrlEmpty);
     }
-    talkloft_llm::check_base_url(url).map_err(|e| e.to_string())?;
+    // `check_base_url` 이 돌려주는 것은 `InvalidBaseUrl` 뿐이다(`talkloft_llm::http::base_url`).
+    talkloft_llm::check_base_url(url).map_err(|_| FieldErrorCode::UrlInvalid)?;
     Ok(url.to_owned())
 }
 

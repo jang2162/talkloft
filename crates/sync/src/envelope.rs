@@ -10,7 +10,9 @@ use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use talkloft_store::{
-    DeviceId, SETTINGS_SCHEMA_VERSION, SensitiveText, SettingsRow, SettingsTable, UnixMillis,
+    DeviceId, HISTORY_SYNC_SCHEMA_VERSION, HistoryRow, HistoryTable, HistoryValues,
+    SETTINGS_SCHEMA_VERSION, SensitiveText, SettingsRow, SettingsTable, SyncedCorrection,
+    SyncedUtterance, UnixMillis,
 };
 use talkloft_sync_proto::Envelope;
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -31,8 +33,43 @@ struct RowPlain {
     position: Option<String>,
     /// 설정 DB `body` 열의 JSON 문자열 그대로.
     body: Option<String>,
-    /// 설정 DB 스키마 판.
+    /// 그 컬렉션의 값 판: 설정 DB 컬렉션은 설정 DB 스키마 판, 기록 몫 컬렉션은 기록 값 판
+    /// ([`HISTORY_SYNC_SCHEMA_VERSION`]).
     schema: u32,
+}
+
+/// 기록 몫 행의 `body`(JSON). 동기화하는 열만 칸이 있다 — 트레이스 열과 선택 텍스트 열은 이 타입에 없어 실을 길이
+/// 없다(D-71 「무엇을 동기화하는가」). 행을 만든 기기는 평문의 `updated_by` 다(기록 행은 만든 기기만 쓴다).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(deny_unknown_fields)]
+struct DeviceBody {
+    created_at: i64,
+    name: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(deny_unknown_fields)]
+struct UtteranceBody {
+    created_at: i64,
+    app_id: Option<String>,
+    profile_id: Option<String>,
+    raw_text: Option<String>,
+    replaced_text: Option<String>,
+    final_text: Option<String>,
+    status: String,
+    mode: Option<String>,
+    output_mode: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(deny_unknown_fields)]
+struct CorrectionBody {
+    created_at: i64,
+    utterance_id: String,
+    corrected_text: String,
+    source: String,
+    edit_ops_json: Option<String>,
+    use_as_example: bool,
 }
 
 /// 판만 먼저 읽는다. 더 새 판의 평문은 모양이 다를 수 있어 전체를 읽기 전에 거른다.
@@ -44,6 +81,9 @@ struct SchemaOnly {
 /// 연 봉투.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Opened {
+    /// 받은 기록 몫 행(작업 D). 값 목록 밖의 값(모르는 `status` 등)은 여기까지 오지 않는다 — 열 때
+    /// [`OpenError::Malformed`] 다.
+    History(HistoryRow),
     /// 받은 행. `device_id`·`created_at` 은 봉투에 없어 받은 판의 기기·시각으로 채운다
     /// ([`SettingsWrite::put_received`](talkloft_store::SettingsWrite::put_received) 는 있던 행의 것을 두므로 새 행에만 쓰인다).
     Row(SettingsRow),
@@ -90,8 +130,69 @@ pub fn seal(
         body: row.body.as_ref().map(|b| b.expose().to_owned()),
         schema: SETTINGS_SCHEMA_VERSION,
     };
-    let msg = zeroize::Zeroizing::new(serde_json::to_vec(&plain).expect("row serializes"));
-    let row_id = row_id(keys, collection, &row.key);
+    seal_plain(keys, account_id, collection, &plain, rng)
+}
+
+/// 기록 몫 행 하나를 봉투로 잠근다. `schema` 는 기록 값 판이고 `position` 은 없다.
+pub fn seal_history(
+    keys: &SubKeys,
+    account_id: &str,
+    row: &HistoryRow,
+    rng: &mut impl RandomSource,
+) -> Result<Envelope, RandomUnavailable> {
+    let collection = row.table().name();
+    let created_at = row.created_at.0;
+    let text = |t: &Option<SensitiveText>| t.as_ref().map(|t| t.expose().to_owned());
+    let body = zeroize::Zeroizing::new(
+        match &row.values {
+            HistoryValues::Device { name } => serde_json::to_string(&DeviceBody {
+                created_at,
+                name: name.clone(),
+            }),
+            HistoryValues::Utterance(u) => serde_json::to_string(&UtteranceBody {
+                created_at,
+                app_id: u.app_id.clone(),
+                profile_id: u.profile_id.clone(),
+                raw_text: text(&u.raw_text),
+                replaced_text: text(&u.replaced_text),
+                final_text: text(&u.final_text),
+                status: u.status.as_str().to_owned(),
+                mode: u.mode.map(|m| m.as_str().to_owned()),
+                output_mode: u.output_mode.map(|m| m.as_str().to_owned()),
+            }),
+            HistoryValues::Correction(c) => serde_json::to_string(&CorrectionBody {
+                created_at,
+                utterance_id: c.utterance_id.to_string(),
+                corrected_text: c.corrected_text.expose().to_owned(),
+                source: c.source.as_str().to_owned(),
+                edit_ops_json: text(&c.edit_ops_json),
+                use_as_example: c.use_as_example,
+            }),
+        }
+        .expect("history body serializes"),
+    );
+    let plain = RowPlain {
+        collection: collection.to_owned(),
+        key: row.id.clone(),
+        updated_at: row.updated_at.0,
+        updated_by: row.device_id.to_string(),
+        deleted_at: row.deleted_at.map(|t| t.0),
+        position: None,
+        body: Some(body.to_string()),
+        schema: HISTORY_SYNC_SCHEMA_VERSION,
+    };
+    seal_plain(keys, account_id, collection, &plain, rng)
+}
+
+fn seal_plain(
+    keys: &SubKeys,
+    account_id: &str,
+    collection: &str,
+    plain: &RowPlain,
+    rng: &mut impl RandomSource,
+) -> Result<Envelope, RandomUnavailable> {
+    let msg = zeroize::Zeroizing::new(serde_json::to_vec(plain).expect("row serializes"));
+    let row_id = row_id(keys, collection, &plain.key);
     let mut nonce = [0u8; 24];
     rng.fill(&mut nonce)?;
     let ciphertext = XChaCha20Poly1305::new((&keys.enc).into())
@@ -145,7 +246,13 @@ pub fn open(keys: &SubKeys, account_id: &str, envelope: &Envelope) -> Result<Ope
 
     let SchemaOnly { schema } =
         serde_json::from_slice(&plain).map_err(|_| OpenError::Malformed("schema"))?;
-    if schema > SETTINGS_SCHEMA_VERSION {
+    // 판은 컬렉션마다 다르다. 봉투의 컬렉션은 연관 데이터에 묶여 있어 복호화가 통과했으면 믿을 수 있다.
+    let supported = if HistoryTable::from_name(&envelope.collection).is_some() {
+        HISTORY_SYNC_SCHEMA_VERSION
+    } else {
+        SETTINGS_SCHEMA_VERSION
+    };
+    if schema > supported {
         return Ok(Opened::NewerSchema { found: schema });
     }
     let mut row: RowPlain =
@@ -155,6 +262,9 @@ pub fn open(keys: &SubKeys, account_id: &str, envelope: &Envelope) -> Result<Ope
         || row_id(keys, &row.collection, &row.key) != envelope.row_id
     {
         return Err(OpenError::Malformed("row id does not match the content"));
+    }
+    if let Some(table) = HistoryTable::from_name(&row.collection) {
+        return open_history(table, &mut row).map(Opened::History);
     }
     let Some(table) = SettingsTable::from_name(&row.collection) else {
         return Ok(Opened::UnknownCollection(std::mem::take(
@@ -180,6 +290,105 @@ pub fn open(keys: &SubKeys, account_id: &str, envelope: &Envelope) -> Result<Ope
         position: row.position.take(),
         body: row.body.take().map(SensitiveText::new),
     }))
+}
+
+/// 기록 몫 평문을 행으로. 값 목록 밖의 값·정한 칸 밖의 칸·틀린 ID 는 [`OpenError::Malformed`] 다 — 그런 행을
+/// 얹으면 이 기기의 기록 목록·통계 읽기가 그 행 하나로 깨진다(D-78).
+fn open_history(table: HistoryTable, row: &mut RowPlain) -> Result<HistoryRow, OpenError> {
+    const BAD: OpenError = OpenError::Malformed("history row");
+    if row.position.is_some() {
+        return Err(OpenError::Malformed("columns do not match the collection"));
+    }
+    let body = row
+        .body
+        .take()
+        .map(zeroize::Zeroizing::new)
+        .ok_or(OpenError::Malformed("columns do not match the collection"))?;
+    let device_id: DeviceId = row
+        .updated_by
+        .parse()
+        .map_err(|_| OpenError::Malformed("updated_by"))?;
+    let canonical = |id: &str| {
+        ulid_text(id).ok_or(BAD)?;
+        Ok::<(), OpenError>(())
+    };
+    canonical(&row.key)?;
+    let text = |t: &mut Option<String>| t.take().map(SensitiveText::new);
+    let (created_at, values) = match table {
+        HistoryTable::Device => {
+            let mut b: DeviceBody = serde_json::from_str(&body).map_err(|_| BAD)?;
+            // 기기 행은 그 기기만 쓰므로 행 ID 가 곧 쓴 기기다.
+            if row.key != row.updated_by {
+                return Err(BAD);
+            }
+            (
+                b.created_at,
+                HistoryValues::Device {
+                    name: std::mem::take(&mut b.name),
+                },
+            )
+        }
+        HistoryTable::Utterance => {
+            let mut b: UtteranceBody = serde_json::from_str(&body).map_err(|_| BAD)?;
+            let status = b.status.parse().map_err(|_| BAD)?;
+            let mode = b
+                .mode
+                .as_deref()
+                .map(str::parse)
+                .transpose()
+                .map_err(|_| BAD)?;
+            let output_mode = b
+                .output_mode
+                .as_deref()
+                .map(str::parse)
+                .transpose()
+                .map_err(|_| BAD)?;
+            (
+                b.created_at,
+                HistoryValues::Utterance(SyncedUtterance {
+                    app_id: b.app_id.take(),
+                    profile_id: b.profile_id.take(),
+                    raw_text: text(&mut b.raw_text),
+                    replaced_text: text(&mut b.replaced_text),
+                    final_text: text(&mut b.final_text),
+                    status,
+                    mode,
+                    output_mode,
+                }),
+            )
+        }
+        HistoryTable::Correction => {
+            let mut b: CorrectionBody = serde_json::from_str(&body).map_err(|_| BAD)?;
+            let utterance_id = ulid_text(&b.utterance_id)
+                .and_then(|_| b.utterance_id.parse().ok())
+                .ok_or(BAD)?;
+            let source = b.source.parse().map_err(|_| BAD)?;
+            (
+                b.created_at,
+                HistoryValues::Correction(SyncedCorrection {
+                    utterance_id,
+                    corrected_text: SensitiveText::new(std::mem::take(&mut b.corrected_text)),
+                    source,
+                    edit_ops_json: text(&mut b.edit_ops_json),
+                    use_as_example: b.use_as_example,
+                }),
+            )
+        }
+    };
+    Ok(HistoryRow {
+        id: std::mem::take(&mut row.key),
+        device_id,
+        created_at: UnixMillis(created_at),
+        updated_at: UnixMillis(row.updated_at),
+        deleted_at: row.deleted_at.map(UnixMillis),
+        values,
+    })
+}
+
+/// 정규 ULID 글자(대문자 26자)인가. 소문자도 읽히는 ULID 를 그대로 받으면 같은 행이 두 키가 된다.
+fn ulid_text(id: &str) -> Option<()> {
+    let parsed: DeviceId = id.parse().ok()?;
+    (parsed.to_string() == id).then_some(())
 }
 
 fn row_aad(account_id: &str, collection: &str, row_id: &str, key_version: u32) -> Vec<u8> {
@@ -218,4 +427,28 @@ pub(crate) fn seal_raw(
         nonce: encode(&nonce),
         ciphertext: encode(&ciphertext),
     }
+}
+
+/// 시험이 봉투의 평문을 그대로 볼 때 쓴다(기록 몫에 트레이스·선택 텍스트 칸이 없는지).
+#[cfg(test)]
+pub(crate) fn open_plain(
+    keys: &SubKeys,
+    account_id: &str,
+    envelope: &Envelope,
+) -> serde_json::Value {
+    let plain = XChaCha20Poly1305::new((&keys.enc).into())
+        .decrypt(
+            XNonce::from_slice(&decode(&envelope.nonce).unwrap()),
+            Payload {
+                msg: &decode(&envelope.ciphertext).unwrap(),
+                aad: &row_aad(
+                    account_id,
+                    &envelope.collection,
+                    &envelope.row_id,
+                    envelope.key_version,
+                ),
+            },
+        )
+        .unwrap();
+    serde_json::from_slice(&plain).unwrap()
 }

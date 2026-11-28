@@ -10,6 +10,7 @@ import {
   heldText,
   overwrittenText,
   passphraseOk,
+  scopeNote,
   statusSummary,
   stepAfterScopes,
   syncProblemText,
@@ -32,6 +33,23 @@ const view = (over: Partial<SyncView> = {}): SyncView => ({
 });
 
 afterEach(() => setLang("ko"));
+
+test("the history part always carries its cost sentence unless a hold explains it", () => {
+  const off = scopeNote({ scope: "history", enabled: false, held: null });
+  assert.equal(off?.tone, "info");
+  assert.ok(off?.text.includes("모든 기기에 모여요"));
+  assert.deepEqual(scopeNote({ scope: "history", enabled: true, held: null }), off);
+  const held = scopeNote({ scope: "history", enabled: true, held: { kind: "newer_schema", found: 2, supported: 1 } });
+  assert.equal(held?.tone, "warn");
+  assert.ok(held?.text.includes("앱을 올리면"));
+  assert.equal(scopeNote({ scope: "profiles", enabled: true, held: null }), null);
+  const missing = scopeNote({ scope: "history", enabled: true, held: { kind: "rejected", messages: ["x"] } });
+  assert.ok(missing?.text.includes("연결을 끊고 다시 연결"));
+  assert.deepEqual(missing?.details, []);
+  assert.ok(scopeNote({ scope: "profiles", enabled: true, held: { kind: "rejected", messages: ["x"] } })?.text.includes("제공자 추가"));
+  setLang("en");
+  assert.ok(scopeNote({ scope: "history", enabled: false, held: null })?.text.includes("every connected device"));
+});
 
 test("picks a problem text by kind and falls back for unknown kinds", () => {
   assert.ok(syncProblemText("unauthorized").includes("해제된 기기"));

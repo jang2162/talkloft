@@ -334,16 +334,17 @@ fn newer_schema_rows_are_not_read() {
 #[test]
 fn unknown_collections_are_skipped() {
     let keys = key().derive();
-    let id = row_id(&keys, "utterance", "01H");
+    // 기록 몫(`utterance` 등, 작업 D)은 이제 아는 컬렉션이다. 나중 판이 더할 컬렉션을 흉내 낸다.
+    let id = row_id(&keys, "stats_snapshot", "01H");
     let plain = serde_json::json!({
-        "collection": "utterance", "key": "01H", "updated_at": 1,
+        "collection": "stats_snapshot", "key": "01H", "updated_at": 1,
         "updated_by": dev(1).to_string(), "deleted_at": null, "position": null, "body": "{}",
         "schema": talkloft_store::SETTINGS_SCHEMA_VERSION
     });
-    let envelope = seal_raw(&keys, "acct", "utterance", &id, &plain, [4; 24]);
+    let envelope = seal_raw(&keys, "acct", "stats_snapshot", &id, &plain, [4; 24]);
     assert_eq!(
         open(&keys, "acct", &envelope).unwrap(),
-        Opened::UnknownCollection("utterance".into())
+        Opened::UnknownCollection("stats_snapshot".into())
     );
 }
 

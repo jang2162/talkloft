@@ -1,4 +1,4 @@
-import type { FirstSyncScopeView, HeldView, SyncScope, SyncScopeCount, SyncView } from "../bindings.ts";
+import type { FirstSyncScopeView, HeldView, SyncScope, SyncScopeCount, SyncScopeView, SyncView } from "../bindings.ts";
 import type { Tone } from "../format.ts";
 import { formatDateTime, lookup, t } from "../i18n/index.ts";
 
@@ -39,6 +39,23 @@ export function heldText(held: HeldView): { text: string; details: string[] } {
     default:
       return { text: text[held.kind], details: [] };
   }
+}
+
+/**
+ * 몫 한 줄 아래의 알림. 보류면 그 사유, 아니면 기록 몫에는 켜는 대가 문장(D-71 「대가」)을 늘 보인다 — 꺼져 있을 때 켜기 전에
+ * 읽게, 켜져 있을 때 무엇이 모이는지 잊지 않게.
+ */
+export function scopeNote(scope: SyncScopeView): { tone: Tone; text: string; details: string[] } | null {
+  if (scope.held) {
+    // 기록 몫의 거절은 서버에서 가리키는 행이 사라진 때뿐이라 설정 몫의 「이 기기에서 고치면」 대신 회복할 일을 보인다.
+    if (scope.scope === "history" && scope.held.kind === "rejected") {
+      return { tone: "warn", text: t().sync.held.history_missing, details: [] };
+    }
+    const held = heldText(scope.held);
+    return { tone: "warn", text: held.text, details: held.details };
+  }
+  if (scope.scope === "history") return { tone: "info", text: t().sync.historyCost, details: [] };
+  return null;
 }
 
 /** 상태 줄: 마지막 동기화, 올리지 못한 변경, 보류 수. `tone` 은 보류·오류가 있으면 경고다. */

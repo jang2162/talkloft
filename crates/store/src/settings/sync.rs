@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::{SettingsStore, SettingsWrite};
 use crate::error::Result;
+use crate::history_sync::{HistorySyncRow, HistoryTable};
 use crate::types::{DeviceId, SensitiveText, UnixMillis};
 
 /// 설정 DB 의 항목·문서 테이블. 동기화의 「컬렉션」이 이 넷이다.
@@ -153,6 +154,11 @@ impl SettingsStore {
         sync_scopes(&self.conn)
     }
 
+    /// 기록 몫(D-71 작업 D)의 `sync_row`. 같은 표에 컬렉션 이름(`device`·`utterance`·`correction`)으로 든다.
+    pub fn history_sync_rows(&self) -> Result<Vec<HistorySyncRow>> {
+        history_sync_rows(&self.conn)
+    }
+
     /// 연결 상태를 마지막으로 고친 때(`sync_state.updated_at`). 풀마다 받은 순번을 적으므로 마지막으로 서버에서 받은
     /// 때다(몫을 켜도 순번을 0으로 적어 함께 바뀐다). 연결하지 않았으면 `None`.
     pub fn sync_synced_at(&self) -> Result<Option<UnixMillis>> {
@@ -288,26 +294,60 @@ impl SettingsWrite<'_> {
         sync_rows(&self.tx)
     }
 
+    pub fn history_sync_rows(&self) -> Result<Vec<HistorySyncRow>> {
+        history_sync_rows(&self.tx)
+    }
+
+    /// 기록 몫 행 하나를 서버와 맞춘 판으로 적는다. 기록 DB 가 아니라 이 설정 DB 의 `sync_row` 에 둔다 — 「연결 끊기」·
+    /// 되감긴 서버가 한 표만 지우면 되게. 기록 DB 의 커밋과 한 트랜잭션이 아니라서, 얹은 뒤 이것을 적지 못하면 그 행은
+    /// 올리지 못한 행으로 보이고 다음 푸시가 거절된 뒤 풀이 같은 판으로 다시 적는다.
+    pub fn set_history_sync_row(&self, state: &HistorySyncRow) -> Result<()> {
+        put_sync_row(
+            &self.tx,
+            state.table.name(),
+            &state.key,
+            state.server_seq,
+            state.synced,
+        )
+    }
+
     pub fn set_sync_row(&self, state: &SyncRowState) -> Result<()> {
-        self.tx
-            .prepare_cached(
-                "INSERT INTO sync_row \
+        put_sync_row(
+            &self.tx,
+            state.table.name(),
+            &state.key,
+            state.server_seq,
+            state.synced,
+        )
+    }
+}
+
+fn put_sync_row(
+    tx: &rusqlite::Transaction<'_>,
+    collection: &str,
+    key: &str,
+    server_seq: u64,
+    synced: SyncStamp,
+) -> Result<()> {
+    tx.prepare_cached(
+        "INSERT INTO sync_row \
                  (collection, key, server_seq, synced_updated_at, synced_updated_by) \
                  VALUES (?1, ?2, ?3, ?4, ?5) \
                  ON CONFLICT (collection, key) DO UPDATE SET server_seq = excluded.server_seq, \
                  synced_updated_at = excluded.synced_updated_at, \
                  synced_updated_by = excluded.synced_updated_by",
-            )?
-            .execute(params![
-                state.table.name(),
-                state.key,
-                to_sql_seq(state.server_seq),
-                state.synced.updated_at,
-                state.synced.updated_by
-            ])?;
-        Ok(())
-    }
+    )?
+    .execute(params![
+        collection,
+        key,
+        to_sql_seq(server_seq),
+        synced.updated_at,
+        synced.updated_by
+    ])?;
+    Ok(())
+}
 
+impl SettingsWrite<'_> {
     pub fn sync_scopes(&self) -> Result<Vec<SyncScopeState>> {
         sync_scopes(&self.tx)
     }
@@ -390,11 +430,20 @@ fn sync_connection(conn: &Connection) -> Result<Option<SyncConnection>> {
         .optional()?)
 }
 
+/// `sync_row` 에서 이 컬렉션들의 행만 고르는 조건. 이름은 이 크레이트의 상수뿐이다.
+fn collection_filter(names: impl Iterator<Item = &'static str>) -> String {
+    let quoted: Vec<String> = names.map(|n| format!("'{n}'")).collect();
+    format!("collection IN ({})", quoted.join(", "))
+}
+
 fn sync_rows(conn: &Connection) -> Result<Vec<SyncRowState>> {
-    let mut stmt = conn.prepare_cached(
+    // 기록 몫의 행(작업 D)도 같은 표에 있다. 설정 몫만 고른다.
+    let sql = format!(
         "SELECT collection, key, server_seq, synced_updated_at, synced_updated_by \
-         FROM sync_row ORDER BY collection, key",
-    )?;
+         FROM sync_row WHERE {} ORDER BY collection, key",
+        collection_filter(SettingsTable::ALL.into_iter().map(SettingsTable::name))
+    );
+    let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map([], |r| {
         let collection: String = r.get(0)?;
         let table = SettingsTable::from_name(&collection).ok_or_else(|| {
@@ -405,6 +454,29 @@ fn sync_rows(conn: &Connection) -> Result<Vec<SyncRowState>> {
             )
         })?;
         Ok(SyncRowState {
+            table,
+            key: r.get(1)?,
+            server_seq: from_sql_seq(r.get(2)?),
+            synced: SyncStamp {
+                updated_at: r.get(3)?,
+                updated_by: r.get(4)?,
+            },
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn history_sync_rows(conn: &Connection) -> Result<Vec<HistorySyncRow>> {
+    let sql = format!(
+        "SELECT collection, key, server_seq, synced_updated_at, synced_updated_by \
+         FROM sync_row WHERE {} ORDER BY collection, key",
+        collection_filter(HistoryTable::ALL.into_iter().map(HistoryTable::name))
+    );
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let rows = stmt.query_map([], |r| {
+        let collection: String = r.get(0)?;
+        let table = HistoryTable::from_name(&collection).expect("filtered to history collections");
+        Ok(HistorySyncRow {
             table,
             key: r.get(1)?,
             server_seq: from_sql_seq(r.get(2)?),

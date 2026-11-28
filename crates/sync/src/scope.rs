@@ -2,7 +2,7 @@
 
 use talkloft_store::SettingsTable;
 
-/// 몫. 「동기화」 화면이 몫마다 켜고 끈다. 받아쓰기 기록(작업 D)은 기록 DB 몫이라 여기에 아직 없다.
+/// 몫. 「동기화」 화면이 몫마다 켜고 끈다. 세 몫은 설정 DB 의 것이고, [`Scope::History`] 만 기록 DB 의 것이다(작업 D).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Scope {
     /// `profile` 행과 문서 `profiles`(`default`).
@@ -11,10 +11,21 @@ pub enum Scope {
     Dictionary,
     /// 문서 `prompt_rules`·`prompt_styles`·`prompt_examples`.
     Prompts,
+    /// 받아쓰기 기록·수정 로그: 기록 DB `device`·`utterance`·`correction` 의 정한 열(D-71 「무엇을 동기화하는가」).
+    /// 처음에 꺼져 있다.
+    History,
 }
 
 impl Scope {
-    pub const ALL: [Scope; 3] = [Self::Profiles, Self::Dictionary, Self::Prompts];
+    pub const ALL: [Scope; 4] = [
+        Self::Profiles,
+        Self::Dictionary,
+        Self::Prompts,
+        Self::History,
+    ];
+
+    /// 설정 DB 의 몫. 받은 값의 검증(`ApplyGate`)·변경 기록·첫 동기화의 바꾸기가 이 몫들의 것이다.
+    pub const SETTINGS: [Scope; 3] = [Self::Profiles, Self::Dictionary, Self::Prompts];
 
     /// `sync_scope.scope` 에 쓰는 이름.
     pub fn name(self) -> &'static str {
@@ -22,6 +33,7 @@ impl Scope {
             Self::Profiles => "profiles",
             Self::Dictionary => "dictionary",
             Self::Prompts => "prompts",
+            Self::History => "history",
         }
     }
 
@@ -29,12 +41,18 @@ impl Scope {
         Self::ALL.into_iter().find(|s| s.name() == name)
     }
 
-    /// 몫 행이 없을 때의 켜짐(D-71 표의 「처음 켰을 때」). 세 몫 모두 켜짐이다.
+    /// 몫 행이 없을 때의 켜짐(D-71 표의 「처음 켰을 때」). 설정 몫은 켜짐, 기록은 꺼짐이다 — 받아쓴 글 전체가 연결된
+    /// 모든 기기에 모이므로 사람이 켤 때만 간다(D-71 「대가」).
     pub fn enabled_by_default(self) -> bool {
-        true
+        !matches!(self, Self::History)
     }
 
-    /// 이 몫의 행을 담는 테이블.
+    /// 설정 DB 의 몫인가.
+    pub fn is_settings(self) -> bool {
+        !matches!(self, Self::History)
+    }
+
+    /// 이 몫의 행을 담는 설정 DB 테이블. 기록 몫은 설정 DB 테이블이 없어 비어 있다.
     pub fn tables(self) -> &'static [SettingsTable] {
         match self {
             Self::Profiles => &[SettingsTable::Document, SettingsTable::Profile],
@@ -44,6 +62,7 @@ impl Scope {
                 SettingsTable::Replacement,
             ],
             Self::Prompts => &[SettingsTable::Document],
+            Self::History => &[],
         }
     }
 
@@ -85,6 +104,16 @@ mod tests {
                 Scope::of(SettingsTable::Document, name),
                 Some(Scope::Prompts)
             );
+        }
+    }
+
+    #[test]
+    fn history_is_off_until_someone_turns_it_on() {
+        assert!(!Scope::History.enabled_by_default());
+        assert!(!Scope::History.is_settings());
+        assert_eq!(Scope::from_name("history"), Some(Scope::History));
+        for scope in Scope::SETTINGS {
+            assert!(scope.enabled_by_default() && scope.is_settings());
         }
     }
 

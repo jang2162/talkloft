@@ -5,6 +5,9 @@
 //!   값)을 남긴다. 통과하지 못하면 그 몫을 보류한다.
 //! - [`SyncDriver`]([`Host::sync`](crate::Host::sync)) 의 `sync_now` 등: 보안 저장소에서 동기화 키·기기 토큰을 꺼내 한 번의 동기화를 돌리고, 연결·기기 관리를 한다.
 //!
+//! 받아쓰기 기록 몫(작업 D, 기본 꺼짐)은 기록 DB 에도 따로 연 연결([`Store::open_for_sync`])로 쓴다. 기록 행은 설정 값이
+//! 아니라 [`SettingsGate`] 를 지나지 않고 변경 기록도 남기지 않는다.
+//!
 //! 언제 돌릴지(타이머)는 부르는 쪽이 정한다 — 데스크톱은 runtime·앱 셸, Android 는 백그라운드 작업 장치. 동기화는 설정
 //! DB 에 **따로 연 연결**로 쓴다(네트워크를 기다리는 동안 앱의 쓰기 경로를 막지 않는다). 그래서 받은 값의 커밋은 앱의
 //! `data_version` 감시가 다른 연결의 커밋으로 알아보고 실행 중 설정을 바꾼다. 부르는 쪽은 동기화 뒤 바로
@@ -20,12 +23,12 @@ use talkloft_config::{Diagnostic, Diagnostics, Platform};
 use talkloft_store::{
     SensitiveText, SettingsChangeSource, SettingsDocument, SettingsProfile, SettingsReplacement,
     SettingsRow, SettingsSnapshot, SettingsStore, SettingsTable, SettingsVocabularyTerm,
-    SettingsWrite, UnixMillis,
+    SettingsWrite, Store, UnixMillis,
 };
 use talkloft_sync::{
     ApplyGate, ChangedRow, HttpTransport, LinkCode, LinkCodeError, OsRandom, RecoveryError,
     ScopeChange, ServerUrlError, SyncClient, SyncError, SyncKey, SyncReport, SystemClock,
-    Transport, TransportError, check_server_url, parse_invite_link, pending,
+    Transport, TransportError, check_server_url, parse_invite_link, pending_count,
 };
 use zeroize::Zeroizing;
 
@@ -37,6 +40,7 @@ use std::path::PathBuf;
 
 use talkloft_store::DeviceId;
 
+use crate::host::DB_FILE;
 use crate::secrets::Secrets;
 use crate::settings::rows::settings_from_rows;
 use crate::settings::{LoadedSettings, before_json};
@@ -203,6 +207,8 @@ fn parts_of(change: &ScopeChange) -> Vec<Part> {
             .iter()
             .filter_map(|r| Part::ALL.into_iter().find(|p| p.name() == r.after.key))
             .collect(),
+        // 기록 몫은 설정 값이 아니라 gate 를 지나지 않는다.
+        Scope::History => Vec::new(),
     };
     parts.sort();
     parts.dedup();
@@ -324,6 +330,9 @@ pub enum SyncProblem {
     Recovery(String),
     #[error("설정 DB: {0}")]
     Store(String),
+    /// 기록 몫을 켰는데 기록 DB 를 열지 못했다(없거나 판이 다름).
+    #[error("기록 몫을 켰는데 기록 DB 를 열지 못했다. 앱을 한 번 열거나 기록 몫을 끈다")]
+    HistoryUnavailable,
 }
 
 impl SyncProblem {
@@ -345,6 +354,7 @@ impl SyncProblem {
             Self::Server(_) => "server",
             Self::Recovery(_) => "recovery",
             Self::Store(_) => "store",
+            Self::HistoryUnavailable => "history_unavailable",
         }
     }
 
@@ -378,6 +388,7 @@ impl From<SyncError> for SyncProblem {
             SyncError::Store(e) => Self::Store(e.to_string()),
             SyncError::Transport(e) => e.into(),
             SyncError::Random(e) => Self::Secret(e.to_string()),
+            SyncError::HistoryUnavailable => Self::HistoryUnavailable,
         }
     }
 }
@@ -401,7 +412,7 @@ pub struct SyncStatus {
     pub connection: Option<SyncConnectionInfo>,
     /// 마지막으로 서버에서 받은 때(유닉스 밀리초).
     pub last_synced_at: Option<i64>,
-    /// 올리지 못한 변경 수(켜져 있고 보류가 아닌 몫).
+    /// 올리지 못한 변경 수(켜져 있고 보류가 아닌 몫). 기록 몫을 켰으면 올리지 못한 기록 행도 든다.
     pub pending: usize,
     pub scopes: Vec<SyncScopeInfo>,
     /// 이번 실행의 마지막 동기화가 실패했으면 그 오류.
@@ -423,7 +434,7 @@ pub struct SyncConnectionInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SyncScopeInfo {
-    /// 몫 이름(`profiles`, `dictionary`, `prompts`).
+    /// 몫 이름(`profiles`, `dictionary`, `prompts`, `history`).
     pub scope: String,
     pub enabled: bool,
     /// 보류 사유. 보류가 아니면 `None`.
@@ -480,9 +491,18 @@ impl SyncOutcome {
         out
     }
 
-    /// 설정 값이 바뀌었다(실행 중 설정을 다시 읽을 때).
+    /// 설정 값이 바뀌었다(실행 중 설정을 다시 읽을 때). 받은 기록 행은 설정이 아니라 세지 않는다.
     pub fn changed_settings(&self) -> bool {
-        self.applied.values().any(|n| *n > 0)
+        self.applied
+            .iter()
+            .any(|(scope, n)| *n > 0 && scope != Scope::History.name())
+    }
+
+    /// 다른 기기의 기록을 받았다(기록·통계 화면을 다시 읽을 때).
+    pub fn changed_history(&self) -> bool {
+        self.applied
+            .get(Scope::History.name())
+            .is_some_and(|n| *n > 0)
     }
 }
 
@@ -603,6 +623,18 @@ impl SyncDriver {
         Ok(SettingsStore::open_existing(SettingsStore::path_in(
             &self.data_dir,
         ))?)
+    }
+
+    /// 동기화가 쓰는 기록 DB 연결(기록 몫, 작업 D). 앱의 받아쓰기 기록 연결과 다른 연결이고, 파일을 만들거나 판을 올리지
+    /// 않는다. 열지 못하면 `None` — 기록 몫이 켜져 있으면 동기화가 [`SyncProblem::HistoryUnavailable`] 로 끝난다.
+    fn history_store(&self) -> Option<Store> {
+        match Store::open_for_sync(self.data_dir.join(DB_FILE)) {
+            Ok(store) => Some(store),
+            Err(error) => {
+                tracing::debug!(%error, "history database not opened for sync");
+                None
+            }
+        }
     }
 
     fn read_secret(&self, name: &str) -> Result<Option<SecretString>, SyncProblem> {
@@ -737,9 +769,15 @@ impl SyncDriver {
     ) -> Result<SyncOutcome, SyncProblem> {
         let mut client = self.client(key);
         let mut gate = SettingsGate::new(self.platform());
-        let report = match first {
-            None => client.sync_now(&mut store, transport, &mut gate).await?,
-            Some(mode) => {
+        let mode = first.unwrap_or_default();
+        let report = match self.history_store() {
+            Some(mut history) => {
+                client
+                    .sync_first_with_history(&mut store, &mut history, transport, &mut gate, mode)
+                    .await?
+            }
+            // 기록 몫이 꺼져 있으면 설정만 돈다. 켜져 있으면 `HistoryUnavailable` 로 끝난다.
+            None => {
                 client
                     .sync_first(&mut store, transport, &mut gate, mode)
                     .await?
@@ -773,7 +811,7 @@ impl SyncDriver {
             account_id: connection.account_id,
             device_id: connection.device_id.to_string(),
         });
-        status.pending = pending(&store)?.len();
+        status.pending = pending_count(&store, self.history_store().as_ref())?;
         let stored = store.sync_scopes()?;
         for scope in Scope::ALL {
             let row = stored.iter().find(|s| s.scope == scope.name());
@@ -800,9 +838,9 @@ impl SyncDriver {
             .ok()
             .and_then(|store| {
                 store.sync_connection().ok().flatten()?;
-                pending(&store).ok()
+                pending_count(&store, self.history_store().as_ref()).ok()
             })
-            .is_some_and(|rows| !rows.is_empty())
+            .is_some_and(|count| count > 0)
     }
 
     /// 동기화 서버에 연결했는가(설정 DB 만 읽는다). 타이머가 서버에 묻기 전에 본다.

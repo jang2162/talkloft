@@ -4,7 +4,7 @@ import type { Messages } from "../../ko/index.ts";
 
 export const sync = {
   title: "Sync",
-  intro: "Keep profiles, the dictionary and prompts the same across devices through a sync server you run. The server only sees ciphertext.",
+  intro: "Keep profiles, the dictionary and prompts (and, if you turn it on, dictation history) the same across devices through a sync server you run. The server only sees ciphertext.",
   notBackup: "Sync is not a backup. If the sync key is lost, nobody can open the data on the server (each device keeps its own values).",
   connect: {
     title: "Connect to a server",
@@ -44,12 +44,17 @@ export const sync = {
     profiles: "Profiles",
     dictionary: "Dictionary",
     prompts: "Prompt user layer",
+    history: "Dictation history and corrections",
   },
   scopeHints: {
     profiles: "The profile list and the default profile. This device's profile hotkey overrides stay here.",
     dictionary: "Terms and replacement rules",
     prompts: "Shared rules, styles and examples",
+    history: "Dictated result text, status, app, profile and corrections. Selected text, processing traces and audio are never sent.",
   },
+  /** D-71 「대가」: shown wherever the history part is turned on (`scopeNote`). */
+  historyCost:
+    "When on, everything you dictate gathers on every connected device. Lose one device and it holds what you dictated on the others too (protected by the device lock and OS encryption). The server only sees ciphertext, but it can tell when and how much you dictate.",
   notSynced: "Device settings (hotkeys, input device, STT and LLM providers) and API keys are not synced.",
   status: {
     title: "Status",
@@ -67,6 +72,8 @@ export const sync = {
       `Written by a newer app (version ${found}, this app reads ${supported}). Update the app to receive it.`,
     key_version: "Locked with a sync key version this device does not have.",
     unreadable: "A value on the server could not be opened (another sync key, or malformed).",
+    history_missing:
+      "Part of the history is missing on the server, so received history was not added. On the device that made it, disconnect, connect again and turn history back on: it uploads its history again and the next sync adds it.",
     rejected: "The received values do not fit this device's settings, so they were not applied. Fix it here (add the provider, etc.) and the next sync applies them again:",
   },
   overwritten: (parts: string) => `Replaced by later values from another device: ${parts}`,
@@ -88,6 +95,7 @@ export const sync = {
     server: "The server returned an error",
     recovery: "Could not set the recovery passphrase (12+ characters)",
     store: "Could not read or write the settings database",
+    history_unavailable: "Could not open the history database, so history was not synced. Open the app once or turn history off",
   },
   problemUnknown: "Could not sync",
   devices: {

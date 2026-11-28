@@ -25,6 +25,9 @@ pub enum Error {
     /// [`position_between`](crate::position_between) 에 넘긴 값이 그 함수가 만드는 꼴이 아니거나 순서가 거꾸로다.
     #[error("invalid settings position")]
     InvalidPosition,
+    /// 동기화로 받은 기록 행의 모양이 틀렸다(정규 ULID 가 아닌 ID 등).
+    #[error("invalid history row: {0}")]
+    InvalidHistoryRow(&'static str),
     /// 같은 밀리초 안에서 ULID 난수 부분이 넘쳤다.
     #[error("ULID generator overflowed")]
     IdOverflow,

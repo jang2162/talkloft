@@ -2092,7 +2092,9 @@ export type SyncRunView = {
 	status: SyncView,
 };
 
-export type SyncScope = "profiles" | "dictionary" | "prompts";
+export type SyncScope = "profiles" | "dictionary" | "prompts" | 
+/**  받아쓰기 기록·수정 로그(D-71 작업 D). 처음에 꺼져 있다. */
+"history";
 
 export type SyncScopeCount = {
 	scope: SyncScope,

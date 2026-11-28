@@ -5,22 +5,27 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 use talkloft_store::{
-    DeviceId, SETTINGS_SCHEMA_VERSION, SettingsRow, SettingsStore, SettingsTable, SettingsWrite,
-    SyncRowState, SyncScopeState, UnixMillis,
+    DeviceId, HistoryRow, HistorySyncRow, HistoryTable, SETTINGS_SCHEMA_VERSION, SettingsRow,
+    SettingsStore, SettingsTable, SettingsWrite, Store, SyncRowState, SyncScopeState, UnixMillis,
 };
 use talkloft_sync_proto::{
     MAX_ROWS_PER_REQUEST, PROTOCOL_VERSION, PullRequest, PulledRow, PushRequest, PushRow, Seq,
 };
 
-use crate::envelope::{OpenError, Opened, open, seal};
+use crate::envelope::{OpenError, Opened, open, seal, seal_history};
 use crate::key::SubKeys;
-use crate::merge::{Merge, merge, same_content};
+use crate::merge::{Merge, merge, merge_stamps, same_content};
 use crate::platform::{Clock, RandomSource, RandomUnavailable};
 use crate::scope::Scope;
 use crate::transport::{Transport, TransportError};
 
 /// 한 번의 동기화에서 푸시 거절이 이만큼 이어지면 멈추고 다음 때를 기다린다.
 pub const MAX_REJECTED_PUSHES: u32 = 3;
+
+/// 받은 기록 행을 한 트랜잭션에 이만큼씩 얹는다. 기록 DB 는 받아쓰기가 같은 파일에 쓰므로(따로 연 연결) 첫 동기화의
+/// 수만 행을 한 트랜잭션으로 얹으면 그동안 받아쓰기의 기록 쓰기가 잠금을 기다린다(`busy_timeout` 5초). 기록 행끼리는
+/// 몫 안의 참조 검증(설정 몫의 gate)이 없어 나눠 커밋해도 반쯤 들어온 상태가 틀리지 않다.
+pub const HISTORY_APPLY_CHUNK: usize = 500;
 
 /// 받은 행을 얹은 뒤, 커밋하기 전에 그 몫을 이 기기에서 검증한다(runtime 이 설정 쓰기 경로의 검증을 넣는다).
 /// `Err` 면 그 몫의 받은 행은 모두 되돌리고 보류로 둔다.
@@ -84,6 +89,9 @@ pub enum SyncError {
     Transport(#[from] TransportError),
     #[error(transparent)]
     Random(#[from] RandomUnavailable),
+    /// 기록 몫이 켜져 있는데 기록 DB 를 넘기지 않았다([`SyncClient::sync_now_with_history`]).
+    #[error("the history scope is on but the history database was not given")]
+    HistoryUnavailable,
 }
 
 /// 풀 한 번의 결과.
@@ -187,7 +195,34 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
         transport: &mut T,
         gate: &mut impl ApplyGate,
     ) -> Result<SyncReport, SyncError> {
-        self.sync_with(store, transport, gate, FirstSync::Merge)
+        self.sync_with(store, None, transport, gate, FirstSync::Merge)
+            .await
+    }
+
+    /// 기록 몫(작업 D)까지 도는 한 번의 동기화. `history` 는 이 기기의 기록 DB 다. 기록 몫이 꺼져 있으면
+    /// [`sync_now`](Self::sync_now) 와 같다.
+    pub async fn sync_now_with_history<T: Transport>(
+        &mut self,
+        store: &mut SettingsStore,
+        history: &mut Store,
+        transport: &mut T,
+        gate: &mut impl ApplyGate,
+    ) -> Result<SyncReport, SyncError> {
+        self.sync_with(store, Some(history), transport, gate, FirstSync::Merge)
+            .await
+    }
+
+    /// [`sync_first`](Self::sync_first) 의 기록 몫까지 도는 꼴. 기록 몫은 바꾸기에서도 합친다 — 기록 행은 기기마다 다른
+    /// ID 라 같은 키의 「이 기기 값」이 없고, 서버에 없는 이 기기의 기록을 지우면 받아쓴 글을 잃는다.
+    pub async fn sync_first_with_history<T: Transport>(
+        &mut self,
+        store: &mut SettingsStore,
+        history: &mut Store,
+        transport: &mut T,
+        gate: &mut impl ApplyGate,
+        mode: FirstSync,
+    ) -> Result<SyncReport, SyncError> {
+        self.sync_with(store, Some(history), transport, gate, mode)
             .await
     }
 
@@ -200,29 +235,43 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
         gate: &mut impl ApplyGate,
         mode: FirstSync,
     ) -> Result<SyncReport, SyncError> {
-        self.sync_with(store, transport, gate, mode).await
+        self.sync_with(store, None, transport, gate, mode).await
     }
 
     async fn sync_with<T: Transport>(
         &mut self,
         store: &mut SettingsStore,
+        mut history: Option<&mut Store>,
         transport: &mut T,
         gate: &mut impl ApplyGate,
         mode: FirstSync,
     ) -> Result<SyncReport, SyncError> {
         let mut report = SyncReport::default();
-        let first = self.pull_with(store, transport, gate, mode).await?;
+        let first = self
+            .pull_with(store, history.as_deref_mut(), transport, gate, mode)
+            .await?;
         // 되감긴 서버를 알아보고 처음부터 다시 받는 것은 한 번의 동기화에 한 번이다. 두 번째는 보통 거절로 센다 —
         // 되감김을 알리는 서버가 거짓을 이어 가도 끝난다.
         let mut rewound = first.rewound;
         report.pulls.push(first);
         let mut rejections = 0;
         loop {
-            let push = self.push(store, transport).await?;
+            let push = self
+                .push_with(store, history.as_deref_mut(), transport)
+                .await?;
             report.pushes.push(push);
             if push.rewound && !rewound {
                 rewound = true;
-                report.pulls.push(self.pull(store, transport, gate).await?);
+                report.pulls.push(
+                    self.pull_with(
+                        store,
+                        history.as_deref_mut(),
+                        transport,
+                        gate,
+                        FirstSync::Merge,
+                    )
+                    .await?,
+                );
                 continue;
             }
             if push.rejected == 0 {
@@ -233,7 +282,16 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                 report.gave_up = true;
                 break;
             }
-            report.pulls.push(self.pull(store, transport, gate).await?);
+            report.pulls.push(
+                self.pull_with(
+                    store,
+                    history.as_deref_mut(),
+                    transport,
+                    gate,
+                    FirstSync::Merge,
+                )
+                .await?,
+            );
         }
         Ok(report)
     }
@@ -258,7 +316,8 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
             }
         }
         preview.server_rows = remote.values().filter(|r| r.deleted_at.is_none()).count();
-        for scope in Scope::ALL.into_iter().filter(|s| states.enabled(*s)) {
+        // 기록 몫은 첫 동기화에서도 합치기만 한다(`sync_first_with_history`). 미리보기는 설정 몫만 센다.
+        for scope in Scope::SETTINGS.into_iter().filter(|s| states.enabled(*s)) {
             let merge_counts = preview.merge.entry(scope).or_default();
             let replace_counts = preview.replace.entry(scope).or_default();
             let mut seen = Vec::new();
@@ -314,18 +373,23 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
         transport: &mut T,
         gate: &mut impl ApplyGate,
     ) -> Result<PullReport, SyncError> {
-        self.pull_with(store, transport, gate, FirstSync::Merge)
+        self.pull_with(store, None, transport, gate, FirstSync::Merge)
             .await
     }
 
     async fn pull_with<T: Transport>(
         &mut self,
         store: &mut SettingsStore,
+        history: Option<&mut Store>,
         transport: &mut T,
         gate: &mut impl ApplyGate,
         mode: FirstSync,
     ) -> Result<PullReport, SyncError> {
         let connection = store.sync_connection()?.ok_or(SyncError::NotConnected)?;
+        // 기록 몫이 켜져 있는데 기록 DB 가 없으면 받지 않는다 — 받아서 건너뛰면 순번이 그 행들을 지나가 다시 오지 않는다.
+        if scope_states(store)?.enabled(Scope::History) && history.is_none() {
+            return Err(SyncError::HistoryUnavailable);
+        }
         let mut report = PullReport::default();
 
         let (mut pulled, last_seq) = fetch_since(transport, connection.pull_seq).await?;
@@ -349,6 +413,7 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
 
         let states = scope_states(store)?;
         let mut rows: BTreeMap<Scope, Vec<(Seq, SettingsRow)>> = BTreeMap::new();
+        let mut history_rows: Vec<(Seq, HistoryRow)> = Vec::new();
         let mut held: BTreeMap<Scope, (HoldReason, Seq)> = BTreeMap::new();
         // 몫마다 이번에 받은 가장 이른 순번. 보류하면 받은 순번을 그 앞으로 둔다.
         let mut first_seq: BTreeMap<Scope, Seq> = BTreeMap::new();
@@ -367,19 +432,42 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                         continue;
                     }
                 },
+                Ok(Opened::History(row)) => {
+                    if states.enabled(Scope::History) {
+                        first_seq.entry(Scope::History).or_insert(seq);
+                        history_rows.push((seq, row));
+                    } else {
+                        report.skipped += 1;
+                    }
+                    continue;
+                }
                 Ok(Opened::UnknownCollection(_)) => {
                     report.skipped += 1;
                     continue;
                 }
                 Ok(Opened::NewerSchema { found }) => HoldReason::NewerSchema {
                     found,
-                    supported: SETTINGS_SCHEMA_VERSION,
+                    supported: if HistoryTable::from_name(&envelope.collection).is_some() {
+                        talkloft_store::HISTORY_SYNC_SCHEMA_VERSION
+                    } else {
+                        SETTINGS_SCHEMA_VERSION
+                    },
                 },
                 Err(OpenError::KeyVersion { found, have }) => {
                     HoldReason::KeyVersion { found, have }
                 }
                 Err(OpenError::Undecryptable | OpenError::Malformed(_)) => HoldReason::Unreadable,
             };
+            // 기록 몫의 읽지 못한 행(더 새 값 판, 모르는 `status` 등)은 기록 몫만 보류한다. 설정 몫은 그대로 얹는다.
+            if HistoryTable::from_name(&envelope.collection).is_some() {
+                if states.enabled(Scope::History) {
+                    first_seq.entry(Scope::History).or_insert(seq);
+                    held.entry(Scope::History).or_insert((reason, seq));
+                } else {
+                    report.skipped += 1;
+                }
+                continue;
+            }
             // 읽지 못한 행은 키를 모르므로 컬렉션이 걸친 몫을 모두 보류한다(문서는 프로필·사전·프롬프트 셋).
             let Some(table) = SettingsTable::from_name(&envelope.collection) else {
                 report.skipped += 1;
@@ -396,8 +484,8 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
         let sync_rows = sync_row_map(store)?;
         let now = self.clock.now();
         if mode == FirstSync::Replace {
-            // 바꾸기는 서버에 행이 하나도 없는 몫도 본다 — 서버에 없는 이 기기의 항목을 지운다.
-            for scope in Scope::ALL {
+            // 바꾸기는 서버에 행이 하나도 없는 몫도 본다 — 서버에 없는 이 기기의 항목을 지운다. 기록 몫은 합친다.
+            for scope in Scope::SETTINGS {
                 if states.enabled(scope) {
                     rows.entry(scope).or_default();
                     first_seq.entry(scope).or_insert(1);
@@ -423,10 +511,35 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
             }
         }
 
+        let mut history_synced = Vec::new();
+        if !history_rows.is_empty() && !held.contains_key(&Scope::History) {
+            let history = history.ok_or(SyncError::HistoryUnavailable)?;
+            let applied = apply_history(history, &mut history_rows, &history_sync_row_map(store)?)?;
+            if applied.applied > 0 {
+                report.applied.insert(Scope::History, applied.applied);
+            }
+            if applied.overwritten > 0 {
+                report
+                    .overwritten
+                    .insert(Scope::History, applied.overwritten);
+            }
+            history_synced = applied.synced;
+            if let Some(reason) = applied.hold {
+                held.insert(Scope::History, (reason, first_seq[&Scope::History]));
+            }
+        }
+
         let mut pull_seq = top;
         store.write_at(self.device_id, now, |w| -> Result<(), SyncError> {
+            // 얹은 기록 행의 맞춘 판. 기록 DB 의 커밋 뒤라 한 트랜잭션이 아니다 — 여기서 실패하면 순번도 오르지 않아 다음
+            // 풀이 같은 행을 다시 받아(같은 판이라 바뀌지 않는다) 다시 적는다.
+            for state in &history_synced {
+                w.set_history_sync_row(state)?;
+            }
             for scope in Scope::ALL {
                 let was = states.held(scope);
+                let received = rows.contains_key(&scope)
+                    || (scope == Scope::History && !history_rows.is_empty());
                 if let Some((reason, _)) = held.get(&scope) {
                     let from = first_seq[&scope];
                     pull_seq = pull_seq.min(from.saturating_sub(1));
@@ -441,7 +554,7 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                         },
                         now,
                     )?;
-                } else if was && rows.contains_key(&scope) {
+                } else if was && received {
                     w.set_sync_scope(
                         &SyncScopeState {
                             scope: scope.name().to_owned(),
@@ -472,20 +585,6 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
         now: UnixMillis,
         mode: FirstSync,
     ) -> Result<Result<(usize, usize), HoldReason>, SyncError> {
-        enum Fail {
-            Store(talkloft_store::Error),
-            Hold(HoldReason),
-        }
-        impl From<talkloft_store::Error> for Fail {
-            fn from(e: talkloft_store::Error) -> Self {
-                match e {
-                    // 받은 `position` 이 꼴에 맞지 않으면 봉투가 틀린 것이다. 설정 DB 를 망가뜨리지 않고 보류한다.
-                    talkloft_store::Error::InvalidPosition => Fail::Hold(HoldReason::Unreadable),
-                    other => Fail::Store(other),
-                }
-            }
-        }
-
         let result = store.write_at(self.device_id, now, |w| -> Result<(usize, usize), Fail> {
             let mut change = ScopeChange {
                 scope,
@@ -564,19 +663,45 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
         store: &mut SettingsStore,
         transport: &mut T,
     ) -> Result<PushReport, SyncError> {
+        self.push_with(store, None, transport).await
+    }
+
+    async fn push_with<T: Transport>(
+        &mut self,
+        store: &mut SettingsStore,
+        history: Option<&mut Store>,
+        transport: &mut T,
+    ) -> Result<PushReport, SyncError> {
         let connection = store.sync_connection()?.ok_or(SyncError::NotConnected)?;
-        let dirty = pending(store)?;
+        let mut dirty: Vec<Outgoing> = pending(store)?
+            .into_iter()
+            .map(|(row, state)| Outgoing::Settings(row, state))
+            .collect();
+        match history {
+            Some(history) => {
+                for (table, id, state) in pending_history(store, history)? {
+                    // 목록을 만든 뒤 사라진 행은 올릴 것이 없다.
+                    if let Some(row) = history.history_row(table, &id)? {
+                        dirty.push(Outgoing::History(row, state));
+                    }
+                }
+            }
+            None if scope_states(store)?.enabled(Scope::History) => {
+                return Err(SyncError::HistoryUnavailable);
+            }
+            None => {}
+        }
         let mut report = PushReport::default();
         for chunk in dirty.chunks(MAX_ROWS_PER_REQUEST as usize) {
             // 행 이름 → (보낸 행, 보낼 때의 `base_seq`).
-            let mut sent: HashMap<String, (&SettingsRow, Option<Seq>)> = HashMap::new();
+            let mut sent: HashMap<String, (&Outgoing, Option<Seq>)> = HashMap::new();
             let mut request = PushRequest {
                 protocol: PROTOCOL_VERSION,
                 rows: Vec::with_capacity(chunk.len()),
             };
-            for (row, state) in chunk {
-                let envelope = seal(&self.keys, &connection.account_id, row, &mut self.rng)?;
-                let base_seq = state.as_ref().map(|s| s.server_seq);
+            for row in chunk {
+                let envelope = row.seal(&self.keys, &connection.account_id, &mut self.rng)?;
+                let base_seq = row.base_seq();
                 sent.insert(envelope.row_id.clone(), (row, base_seq));
                 request.rows.push(PushRow { base_seq, envelope });
             }
@@ -607,12 +732,22 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                         let Some(&(row, _)) = sent.get(&accepted.row_id) else {
                             continue;
                         };
-                        w.set_sync_row(&SyncRowState {
-                            table: row.table,
-                            key: row.key.clone(),
-                            server_seq: accepted.seq,
-                            synced: row.stamp(),
-                        })?;
+                        match row {
+                            Outgoing::Settings(row, _) => w.set_sync_row(&SyncRowState {
+                                table: row.table,
+                                key: row.key.clone(),
+                                server_seq: accepted.seq,
+                                synced: row.stamp(),
+                            })?,
+                            Outgoing::History(row, _) => {
+                                w.set_history_sync_row(&HistorySyncRow {
+                                    table: row.table(),
+                                    key: row.id.clone(),
+                                    server_seq: accepted.seq,
+                                    synced: row.stamp(),
+                                })?
+                            }
+                        }
                     }
                     Ok(())
                 },
@@ -667,6 +802,183 @@ async fn fetch_since<T: Transport>(
         }
     }
     Ok((pulled, last_seq.unwrap_or(0)))
+}
+
+/// 올릴 행 하나.
+enum Outgoing {
+    Settings(SettingsRow, Option<SyncRowState>),
+    History(HistoryRow, Option<HistorySyncRow>),
+}
+
+impl Outgoing {
+    fn base_seq(&self) -> Option<Seq> {
+        match self {
+            Self::Settings(_, state) => state.as_ref().map(|s| s.server_seq),
+            Self::History(_, state) => state.as_ref().map(|s| s.server_seq),
+        }
+    }
+
+    fn seal(
+        &self,
+        keys: &SubKeys,
+        account_id: &str,
+        rng: &mut impl RandomSource,
+    ) -> Result<talkloft_sync_proto::Envelope, RandomUnavailable> {
+        match self {
+            Self::Settings(row, _) => seal(keys, account_id, row, rng),
+            Self::History(row, _) => seal_history(keys, account_id, row, rng),
+        }
+    }
+}
+
+/// 얹다가 멈춘 까닭: 저장소 오류이거나 그 몫을 보류할 사유.
+enum Fail {
+    Store(talkloft_store::Error),
+    Hold(HoldReason),
+}
+
+impl From<talkloft_store::Error> for Fail {
+    fn from(e: talkloft_store::Error) -> Self {
+        match e {
+            // 받은 `position`·기록 행 ID 가 꼴에 맞지 않으면 봉투가 틀린 것이다. DB 를 망가뜨리지 않고 보류한다.
+            talkloft_store::Error::InvalidPosition
+            | talkloft_store::Error::InvalidHistoryRow(_) => Fail::Hold(HoldReason::Unreadable),
+            other => Fail::Store(other),
+        }
+    }
+}
+
+/// 받은 기록 행을 얹은 결과.
+#[derive(Default)]
+struct HistoryApplied {
+    applied: usize,
+    overwritten: usize,
+    /// 이번에 본 행의 맞춘 판(얹었든 이 기기 판이 이겼든). 설정 DB `sync_row` 에 적는다.
+    synced: Vec<HistorySyncRow>,
+    /// 얹다가 보류할 사유가 생겼다. 그 앞 쪽은 이미 커밋했다.
+    hold: Option<HoldReason>,
+}
+
+/// 받은 기록 행을 기기 → 발화 → 수정 순서로 [`HISTORY_APPLY_CHUNK`] 행씩 얹는다. 충돌 규칙은 설정 몫과 같다(판 순서,
+/// 같은 판이면 그대로). 기록 행은 설정 값이 아니라 검증(`ApplyGate`)·변경 기록을 지나지 않는다 — 값 목록은 봉투를 열 때
+/// 이미 보았다.
+fn apply_history(
+    history: &mut Store,
+    rows: &mut [(Seq, HistoryRow)],
+    synced: &HashMap<(HistoryTable, String), HistorySyncRow>,
+) -> Result<HistoryApplied, SyncError> {
+    rows.sort_by_key(|(seq, row)| (row.table(), *seq));
+    let mut out = HistoryApplied::default();
+    for chunk in rows.chunks(HISTORY_APPLY_CHUNK) {
+        let result =
+            history.write_history(|w| -> Result<(usize, usize, Vec<HistorySyncRow>), Fail> {
+                let (mut applied, mut overwritten, mut done) = (0, 0, Vec::new());
+                for (seq, row) in chunk {
+                    let table = row.table();
+                    let local = w.row(table, &row.id)?;
+                    let merged = merge_stamps(
+                        local.as_ref().map(HistoryRow::stamp),
+                        synced.get(&(table, row.id.clone())).map(|s| s.synced),
+                        row.stamp(),
+                        || local.as_ref().is_some_and(|l| same_history_content(l, row)),
+                    );
+                    if let Merge::TakeRemote { overwrote_local } = merged {
+                        check_references(w, row)?;
+                        w.put_received(row)?;
+                        applied += 1;
+                        overwritten += usize::from(overwrote_local);
+                    }
+                    done.push(HistorySyncRow {
+                        table,
+                        key: row.id.clone(),
+                        server_seq: *seq,
+                        synced: row.stamp(),
+                    });
+                }
+                Ok((applied, overwritten, done))
+            });
+        match result {
+            Ok((applied, overwritten, done)) => {
+                out.applied += applied;
+                out.overwritten += overwritten;
+                out.synced.extend(done);
+            }
+            Err(Fail::Hold(reason)) => {
+                out.hold = Some(reason);
+                break;
+            }
+            Err(Fail::Store(e)) => return Err(e.into()),
+        }
+    }
+    Ok(out)
+}
+
+/// 받은 발화·수정이 가리키는 기기·발화가 이 기기에 있는가. 기기 행은 발화보다, 발화는 수정보다 먼저 올라가고 먼저 얹으므로
+/// 정직한 서버에서는 늘 있다. 없으면(서버가 행을 잃었다) 외래 키 오류로 동기화 전체를 멈추는 대신 기록 몫을 보류한다.
+fn check_references(w: &talkloft_store::HistoryWrite<'_>, row: &HistoryRow) -> Result<(), Fail> {
+    let missing =
+        |table: HistoryTable, id: &str| -> Result<bool, Fail> { Ok(!w.exists(table, id)?) };
+    let device_missing = || missing(HistoryTable::Device, &row.device_id.to_string());
+    let gone = match &row.values {
+        talkloft_store::HistoryValues::Device { .. } => false,
+        talkloft_store::HistoryValues::Utterance(_) => device_missing()?,
+        talkloft_store::HistoryValues::Correction(c) => {
+            device_missing()? || missing(HistoryTable::Utterance, &c.utterance_id.to_string())?
+        }
+    };
+    if gone {
+        return Err(Fail::Hold(HoldReason::Rejected {
+            message: "받은 기록이 가리키는 기기나 발화가 서버에 없다".to_owned(),
+        }));
+    }
+    Ok(())
+}
+
+/// 사람이 보기에 같은 기록 값인가(지워짐 여부와 동기화하는 열).
+fn same_history_content(a: &HistoryRow, b: &HistoryRow) -> bool {
+    a.deleted_at.is_some() == b.deleted_at.is_some() && a.values == b.values
+}
+
+fn history_sync_row_map(
+    store: &SettingsStore,
+) -> Result<HashMap<(HistoryTable, String), HistorySyncRow>, SyncError> {
+    Ok(store
+        .history_sync_rows()?
+        .into_iter()
+        .map(|s| ((s.table, s.key.clone()), s))
+        .collect())
+}
+
+/// 기록 몫(켜져 있고 보류가 아닐 때)에서 아직 올리지 못한 행: 서버와 맞춘 판이 없거나 지금 판과 다른 행. 톰스톤도 든다.
+/// 기기 → 발화 → 수정 순서라 다른 행이 가리키는 행(기기·발화)이 서버에서 먼저 순번을 받는다. 판만 읽고 내용은 읽지 않는다.
+pub fn pending_history(
+    store: &SettingsStore,
+    history: &Store,
+) -> Result<Vec<(HistoryTable, String, Option<HistorySyncRow>)>, SyncError> {
+    let states = scope_states(store)?;
+    if !states.enabled(Scope::History) || states.held(Scope::History) {
+        return Ok(Vec::new());
+    }
+    let mut synced = history_sync_row_map(store)?;
+    let mut out = Vec::new();
+    for table in HistoryTable::ALL {
+        for (id, stamp) in history.history_stamps(table)? {
+            let state = synced.remove(&(table, id.clone()));
+            if state.as_ref().map(|s| s.synced) != Some(stamp) {
+                out.push((table, id, state));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// 「동기화」 화면의 「올리지 못한 변경 수」: 설정 몫과 기록 몫(기록 DB 를 넘겼을 때)을 합친 수.
+pub fn pending_count(store: &SettingsStore, history: Option<&Store>) -> Result<usize, SyncError> {
+    let mut count = pending(store)?.len();
+    if let Some(history) = history {
+        count += pending_history(store, history)?.len();
+    }
+    Ok(count)
 }
 
 /// 이 기기의 항목·문서 하나를 지운다(톰스톤, 첫 동기화의 바꾸기).

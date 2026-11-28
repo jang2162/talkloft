@@ -1,6 +1,6 @@
 # Android 앱 (`apps/android`, D-75)
 
-- 상태: 작업 A 구현 (2026-11-26, [판단 기록](../../superpowers/reports/2026-11-26-android-a.md)): Gradle 프로젝트 골격, `:core-bridge`(파사드·Keystore 비밀 저장·`HostInfo`·`LogSink`), 매니페스트, 문자열 자원 틀, CI 잡. D-72 작업 E([판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))가 NDK·`cargo-ndk` 판 고정, `.so` 이어 붙이기의 CI, TLS 검증기 초기화(`PlatformTls`), 실제 ffi JVM 시험(`RealFfiTest`)을 더했다. 작업 B([판단 기록](../../superpowers/reports/2026-11-28-android-keyboard-b.md))가 받아쓰기 키보드(IME 서비스·Compose 입력 뷰·hybrid 마이크·`AudioRecord`·입력·「입력하지 못한 받아쓰기」·프로필 칩), 파사드의 세션 겉면, Silero 자산, Kotlin 로그 lint 규칙을 더했다. 작업 C([판단 기록](../../superpowers/reports/2026-11-28-android-preview-c.md))가 미리보기 띠와 선택 텍스트 맥락을 더했다. 화면(D)·동기화(E)·기기 확인(F)은 아직이다. 그때까지 화면의 설계 초안은 D-75 「결정」이다.
+- 상태: 작업 A 구현 (2026-11-26, [판단 기록](../../superpowers/reports/2026-11-26-android-a.md)): Gradle 프로젝트 골격, `:core-bridge`(파사드·Keystore 비밀 저장·`HostInfo`·`LogSink`), 매니페스트, 문자열 자원 틀, CI 잡. D-72 작업 E([판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))가 NDK·`cargo-ndk` 판 고정, `.so` 이어 붙이기의 CI, TLS 검증기 초기화(`PlatformTls`), 실제 ffi JVM 시험(`RealFfiTest`)을 더했다. 작업 B([판단 기록](../../superpowers/reports/2026-11-28-android-keyboard-b.md))가 받아쓰기 키보드(IME 서비스·Compose 입력 뷰·hybrid 마이크·`AudioRecord`·입력·「입력하지 못한 받아쓰기」·프로필 칩), 파사드의 세션 겉면, Silero 자산, Kotlin 로그 lint 규칙을 더했다. 작업 C([판단 기록](../../superpowers/reports/2026-11-28-android-preview-c.md))가 미리보기 띠와 선택 텍스트 맥락을 더했다. 작업 D([판단 기록](../../superpowers/reports/2026-11-28-android-screens-d.md))가 앱 화면(첫 실행·홈 준비 상태·음성 인식·정리·릴레이·프로필·사전·기록·일반·판 정보와 라이선스)과 QR 읽기·그리기, 키보드 위 줄의 전송 표시, 앱 아이콘을 더했다(아래 「화면」). 동기화(E)·기기 확인(F)은 아직이다.
 - 관련 결정: [D-75](../../adr/d-75-android-ime-app.md)(이 앱), [D-72](../../adr/d-72-android-ffi-boundary.md)(ffi 경계·저장소·Keystore·Android 빌드), [FFI](ffi.md)(겉면), [D-70](../../adr/d-70-desktop-ui-languages.md)(화면 언어), [로그](logging.md), [저장소와 크레이트 구조](workspace.md)
 
 Android 앱은 D-72 의 ffi(`libtalkloft_ffi.so`, 생성 Kotlin 바인딩) 위에 올라가는 Kotlin 셸이다. 받아쓰기·프로필 결정·기록은 Rust 가 하고, 이 앱은 OS 만 가진 것(마이크, 입력 칸, Keystore, 카메라, 백그라운드 작업)을 잇는다. 이 문서는 프로젝트의 모양, 빌드, Kotlin 쪽 약속(비밀·로그·매니페스트), 시험과 릴리스 확인을 적는다.
@@ -35,13 +35,13 @@ flowchart TB
 | 자리 | 담는 것 |
 | --- | --- |
 | `apps/android/` | Gradle 프로젝트 하나(래퍼 커밋). `settings.gradle.kts`, 판 목록 `gradle/libs.versions.toml` |
-| `:app` | `TalkloftApp`(Application), `MainActivity`, 매니페스트, 문자열 자원, 받아쓰기 키보드(`ime/`, 아래 「키보드」), `VadModel`. D·E 가 화면·`SyncWorker` 를 더한다 |
+| `:app` | `TalkloftApp`(Application), `MainActivity`, 매니페스트, 문자열 자원, 받아쓰기 키보드(`ime/`, 아래 「키보드」), 앱 화면(`ui/`, 아래 「화면」), `VadModel`, 라이선스 고지 자산(`assets/notices/`). E 가 동기화 화면·`SyncWorker` 를 더한다 |
 | `:core-bridge` | 생성 바인딩을 소스로 쓰고, 그 위의 파사드와 콜백 구현. Android 라이브러리 모듈 |
 | `:lint-rules` | Android lint 사용자 규칙 `TalkloftSensitiveLog`(Kotlin JVM 모듈, `:app`·`:core-bridge` 가 `lintChecks` 로 건다, 아래 「`HostInfo`·로그」) |
 
-- **화면·IME 코드는 생성 바인딩의 객체(`TalkloftCore`, 앞으로의 `DictationSession`)를 직접 부르지 않고 `Talkloft` 파사드만 부른다.** 화면 시험이 `.so` 없이 `FakeTalkloft` 로 돌게 하려는 것이다(D-75 「앱 구성」). 레코드(`ProfileView` 등)·`SettingValue`·`TalkloftException` 은 생성 바인딩의 타입을 그대로 쓴다 — 평범한 Kotlin 클래스라 만들 때 네이티브 라이브러리를 읽지 않는다. `SensitiveText` 는 생성자가 Rust 를 부르므로 가짜 파사드 쪽 겉면에 그대로 싣지 못한다. 그래서 세션 겉면은 파사드의 Kotlin 타입으로 감싼다(작업 B): 내용은 `DictatedText`(`expose()`·`charLen()`, 실제는 `SensitiveText` 를 감싸고 가짜는 글자를 든다), 세션은 `Dictation`(`feed`·`finish`·`cancel`·`close`), 결과는 `DictationResult`, 콜백은 `DictationListener`, 시작 요청은 `DictationRequest`(선택 텍스트는 `CharSequence` 로 받아 실제 파사드가 `SensitiveText` 로 감싼다). 셋 다 `toString` 에 내용을 싣지 않는다. 상태 열거형(`DictationStatus`·`SessionState`·`InsertMode`·`InsertResult`·`ProfileChoiceSource`)과 `ProfileChoiceView` 는 생성 바인딩의 것을 그대로 쓴다.
+- **화면·IME 코드는 생성 바인딩의 객체(`TalkloftCore`, 앞으로의 `DictationSession`)를 직접 부르지 않고 `Talkloft` 파사드만 부른다.** 화면 시험이 `.so` 없이 `FakeTalkloft` 로 돌게 하려는 것이다(D-75 「앱 구성」). 레코드(`ProfileView` 등)·`SettingValue`·`TalkloftException` 은 생성 바인딩의 타입을 그대로 쓴다(기록·진단 사본처럼 `SensitiveText` 를 든 레코드는 세션 결과와 같이 파사드 타입 `HistoryEntry`·`HistoryDetail`·`DiagnosticsFile` 로 감싼다 — 작업 D) — 평범한 Kotlin 클래스라 만들 때 네이티브 라이브러리를 읽지 않는다. `SensitiveText` 는 생성자가 Rust 를 부르므로 가짜 파사드 쪽 겉면에 그대로 싣지 못한다. 그래서 세션 겉면은 파사드의 Kotlin 타입으로 감싼다(작업 B): 내용은 `DictatedText`(`expose()`·`charLen()`, 실제는 `SensitiveText` 를 감싸고 가짜는 글자를 든다), 세션은 `Dictation`(`feed`·`finish`·`cancel`·`close`), 결과는 `DictationResult`, 콜백은 `DictationListener`, 시작 요청은 `DictationRequest`(선택 텍스트는 `CharSequence` 로 받아 실제 파사드가 `SensitiveText` 로 감싼다). 셋 다 `toString` 에 내용을 싣지 않는다. 상태 열거형(`DictationStatus`·`SessionState`·`InsertMode`·`InsertResult`·`ProfileChoiceSource`)과 `ProfileChoiceView` 는 생성 바인딩의 것을 그대로 쓴다.
 - 파사드 메서드는 ffi 겉면과 일대일이다. ffi 가 겉면을 더하면 `Talkloft`·`RealTalkloft`·`FakeTalkloft` 셋을 함께 고친다.
-- `FakeTalkloft` 는 설정 검증 전체를 흉내 내지 않는다(규칙은 Rust 시험이 본다). 대신 화면이 기대는 겉면 계약은 실제 ffi 와 같게 둔다: ffi 가 쓰기 전에 거절하는 칸(기기 `hotkeys`·`logging.content_debug_until`·`history.keep_recent_audio`·`history.keep_audio`, 프로필 `hotkey`·`output` 은 `desktop_only`, `llm.instructions` 는 `content_field`, 그 칸의 아래·조상까지), 없는 용어·치환을 지우면 오류 없이 성공, 같은 패턴의 치환은 제자리에서 바꿈, 없는 프로필은 `no_profile`, 없는 기본 프로필은 `invalid`/`default`, API 키 이름·값의 앞뒤 공백을 떼고 비면 `empty_key_name`·`empty_key`. 그 밖의 거절은 `failNext` 로 넣는다. 세션 쪽(작업 B)은 새 core 의 `startDictation` 이 `no_stt`, `reportInsert` 가 없는 발화에 `false`·ULID 가 아니면 `Internal(utterance_id)`, `chooseProfile` 의 칩 → `match.android_package`(대소문자를 가림, `window_title` 이 있으면 맞지 않음, 꺼진 프로필은 건너뜀) → `default`, `needsLeadingSpace` 의 표(host 규칙의 사본)다. 가짜 세션은 대본대로 돈다(`sttReady`·`nextResult`·`processing`·`startFailure`, 한 번에 하나, D-78 의 상태 바꾸기). 릴레이 쪽(D-74 작업 F)은 연결 URI 읽기·ID 꼴·주소 규칙(`relay_url_problem` 의 사본)과 그 거절 코드, 토큰을 키 저장소에만 둠, 끊기, 연결 확인의 `unknown_relay`·`Auth`(그 밖은 `relayCheck` 대본, 없으면 `Network(connect)`), 전송 표시의 고르기, 통합 처리 릴레이만 있어도 `startDictation` 이 막히지 않음이다. 계약은 `FakeContractTest` 의 시나리오 표(Rust 출처를 함께 적음)가 고정한다.
+- `FakeTalkloft` 는 설정 검증 전체를 흉내 내지 않는다(규칙은 Rust 시험이 본다). 대신 화면이 기대는 겉면 계약은 실제 ffi 와 같게 둔다: ffi 가 쓰기 전에 거절하는 칸(기기 `hotkeys`·`logging.content_debug_until`·`history.keep_recent_audio`·`history.keep_audio`, 프로필 `hotkey`·`output` 은 `desktop_only`, `llm.instructions` 는 `content_field`, 그 칸의 아래·조상까지), 없는 용어·치환을 지우면 오류 없이 성공, 같은 패턴의 치환은 제자리에서 바꿈, 없는 프로필은 `no_profile`, 없는 기본 프로필은 `invalid`/`default`, API 키 이름·값의 앞뒤 공백을 떼고 비면 `empty_key_name`·`empty_key`. 그 밖의 거절은 `failNext` 로 넣는다. 세션 쪽(작업 B)은 새 core 의 `startDictation` 이 `no_stt`, `reportInsert` 가 없는 발화에 `false`·ULID 가 아니면 `Internal(utterance_id)`, `chooseProfile` 의 칩 → `match.android_package`(대소문자를 가림, `window_title` 이 있으면 맞지 않음, 꺼진 프로필은 건너뜀) → `default`, `needsLeadingSpace` 의 표(host 규칙의 사본)다. 가짜 세션은 대본대로 돈다(`sttReady`·`nextResult`·`processing`·`startFailure`, 한 번에 하나, D-78 의 상태 바꾸기). 릴레이 쪽(D-74 작업 F)은 연결 URI 읽기·ID 꼴·주소 규칙(`relay_url_problem` 의 사본)과 그 거절 코드, 토큰을 키 저장소에만 둠, 끊기, 연결 확인의 `unknown_relay`·`Auth`(그 밖은 `relayCheck` 대본, 없으면 `Network(connect)`), 전송 표시의 고르기, 통합 처리 릴레이만 있어도 `startDictation` 이 막히지 않음이다. 설정 화면 쪽(작업 D)은 맵 값으로 쓴 제공자를 `deviceSettings` 의 제공자 목록으로 읽기(원격 STT 는 원격 종류만), 원격을 쓰는 경로의 STT 키가 `apiKeys` 에 듦, `sttDisclosure` 의 고르기(종류 → 회사·보존), `checkStt` 의 `not_configured`(그 밖은 `sttCheck` 대본, 없으면 `connect_failed`), 받아쓰기 언어(내장 팩 `ko` 하나, 없는 팩은 `invalid`/`language.primary`), 기록의 거절 코드(`empty_text`·`no_utterance`·`utterance_id`), 프로필 표시 칸이다. 계약은 `FakeContractTest` 의 시나리오 표(Rust 출처를 함께 적음)가 고정한다.
 
 ## 판
 
@@ -174,6 +174,34 @@ flowchart LR
     - 띠의 조각 글은 `PreviewSegment` 안의 `DictatedText` 로 들고 Compose 가 그리는 자리에서만 꺼낸다. `KeyboardUi`(data class)의 `toString` 에 글이 없다.
 - **선택 텍스트(작업 C, D-75 사용자 결정 4):** 녹음을 시작할 때 `getSelectedText(0)` 을 한 번 읽어 `DictationRequest.selection` 으로 넘긴다(빈 선택은 넘기지 않는다). 컨트롤러는 들고 있지 않는다 — 요청 객체가 세션 시작까지만 가지고, 실제 파사드가 `SensitiveText` 로 감싸 Rust 에 넘긴 뒤 바로 닫는다. 비밀번호 칸은 받아쓰기부터 막혀 읽지 않는다. 제외 앱(`context.exclude_apps.android_package`)·`context.selected_text`·`context.max_chars`(넘으면 가운데를 줄임)는 Rust 가 본다(데스크톱과 같은 core). 시크릿 칸에서도 맥락으로는 쓰고, 기록하지 않으므로 선택 텍스트 열도 남지 않는다. 명령 방식(D-66)은 없다.
 
+## 화면 (작업 D)
+
+원본은 D-75 「제공자·첫 실행·화면」·「개인정보」이고, 여기에는 Kotlin 쪽 모양과 구현에서 정한 값을 적는다. 모두 Compose 이고 `MainActivity` 하나 안에서 화면을 쌓는다(`ui/App.kt` 의 `Dest`·`Navigator`, 저장 상태에는 화면 키만 남는다 — 기록 ID 밖의 내용은 없다). 화면은 OS 에 묻는 것을 `DeviceProbe`(키보드 켜짐, 권한, 시스템 설정 열기, 런처 앱 목록, 클립보드, 공유 창)로만 부르므로 시험이 가짜를 넣는다.
+
+| 화면 | 담는 것 | 쓰기 |
+| --- | --- | --- |
+| 첫 실행(`OnboardingScreen`) | 데이터가 가는 곳 → 키보드 켜기 → 마이크 권한 → 처리 방식(릴레이 QR 또는 직접 연결) → 해 보기. 위에 진행(「2 / 5」)·「나중에 하기」, 아래 고정 줄(이전 · 건너뛰기 · 다음) | 이동·건너뛰기·나중에 하기는 설정을 쓰지 않는다. 단계 안의 저장 단추만 쓴다 |
+| 홈(`HomeScreen`) | 준비 상태(할 일 줄, 누르면 그 화면), 「설정 도우미 다시 실행」, 설정 화면 목록 | — |
+| 음성 인식 | 원격 STT 하나(내 서버·Deepgram·ElevenLabs, 주소·모델·키·무보존·용어 싣기), 연결 확인, 전송 표시, 받아쓰기 언어(주 언어·혼용, 「다른 기기에도 적용돼요」), 사설 CA 도움말 | 저장 단추. 바뀐 칸만 |
+| 정리(LLM) | 「LLM 없이」·Anthropic·내 서버·OpenAI 호환 하나, 모델·키·시간 제한, 말투 기본값(기본 프로필의 `llm.style`) | 저장 단추 |
+| 릴레이 | 연결(QR 또는 연결 링크 붙여넣기) → 같은 화면의 「통합 처리로 받아쓰기」(기본 켜짐) 확인, 연결한 릴레이·연결 끊기, 연결 확인과 업스트림 상태(화면을 연 때 한 번), 전송 표시, 부작용 두 가지 안내 | 연결은 릴레이·토큰만, 처리 방식은 「확인」에서만 |
+| 프로필 | 목록, 켜기·끄기, 기본 고르기, 표시(이 기기 STT 없음·통합 처리·릴레이 없음·창 제목). 한 프로필: 대상 앱(설치된 앱에서·패키지 직접·빼기) | 칸마다 |
+| 사전 | 용어·치환 더하기·지우기 | 칸마다 |
+| 기록 | 최근 200줄(글·앱·시각·상태), `history.enabled`·`retention_days`. 한 발화: 결과·원문·정리한 글·제공자, 복사·고치기·지우기 | 고치기는 수정 로그 |
+| 일반 | 화면 언어(시스템 앱별 언어 화면, 13 아래는 안내 한 줄), 진단 정보 내보내기, 판 정보·라이선스 | — |
+
+- **설정을 쓰는 규칙(D-27·onboarding.md):** 화면은 사람이 누른 저장·켜기·고르기만 쓰고, 지금 값과 같으면 쓰지 않는다. 기본값이 켜짐인 칸(프로필 `enabled`, `history.enabled`, `pipeline.mode` 의 `steps`)을 켜면 값을 쓰지 않고 키를 지운다 — 기본값을 사용자 값으로 굳히지 않게. 제공자는 처음 만들 때 맵 하나(`SettingValue.Map`), 같은 ID·같은 종류가 있으면 바뀐 칸만 쓴다(화면에 없는 `timeout_ms` 등을 지키려고). 화면이 만드는 이름: 원격 STT `remote`·`deepgram`·`elevenlabs`(지금 `stt.remote` 와 종류가 같으면 그 ID), 키 `stt-<id>`, LLM `anthropic-fast`(기본 설정의 것)·`own-llm`·`openai-fast`, 체인은 고른 하나(끝의 `raw` 는 늘 붙는다). 판정은 `ui/ProviderForms.kt` 의 순수 함수라 JVM 에서 본다.
+- **키·토큰 칸(`SecretField`):** 가린 칸(`PasswordVisualTransformation`, 비밀번호 키보드 종류, 붙여넣기 가능). 칸이 구성에 있는 동안 창에 `FLAG_SECURE`(여러 칸이 있으면 수를 세어 마지막 칸이 사라질 때 푼다). 값은 `remember` 에만 두고 `rememberSaveable` 에 넣지 않는다. 저장하면 `setApiKey` 로 보안 저장소에만 쓰고 칸을 비운다. 화면은 키 상태(있음·없음·읽지 못함)만 보인다. 릴레이 연결 링크 칸도 토큰을 담으므로 같은 칸이고, QR 미리보기·QR 그림도 `FLAG_SECURE` 를 건다.
+- **받아쓴 글:** 기록 화면은 `DictatedText.expose()` 를 그리는 자리(`Text`)와 사람이 누른 복사·고치기에서만 꺼낸다. 고칠 글과 「해 보기」 칸의 글은 `remember` 에만 둔다(저장 상태에 남지 않는다). 복사는 Android 13 이상에서 `EXTRA_IS_SENSITIVE` 를 붙인다.
+- **준비 상태(`ui/Readiness.kt`):** 키보드 꺼짐, 마이크 권한 없음, STT 없음(기기 `stt.remote` 가 있는 원격 제공자를 가리키지 않고, 통합 처리 릴레이도 없음), 원격 STT 의 키 없음, 읽지 못한 키, 릴레이에 닿지 않음(통합 처리 릴레이를 홈을 연 때 한 번 `checkRelay`). STT 있음 판정은 기기 설정만 본다 — 프로필 `stt.remote` 로만 받아쓰는 설정은 「STT 없음」으로 보인다(남은 것). LLM 키 없음은 세지 않는다(새 Android 기본 체인이 키 없는 `anthropic-fast` 라 늘 할 일이 된다). 동기화 보류·가져온 팩 없음은 작업 E·동기화 겉면이 생긴 뒤 더한다.
+- **첫 실행 단계 기록(`ui/Onboarding.kt`):** 데스크톱 `onboarding.json` 의 Android 꼴을 SharedPreferences(`onboarding`, 백업 끔)에 둔다 — 모드(`FULL`·`MISSING_ONLY`), 마침, 단계별 `DONE`·`SKIPPED`. 상태가 없고 이번에 설정 DB 를 새로 만들었으면 전체, 아니면 빠진 것만(키보드·마이크·처리 방식). 이미 된 키보드·마이크 단계는 목록에서 뺀다(연 때 정한다). 다시 열면 기록 없는 첫 단계부터, 모두 기록됐으면 마지막. 「설정 도우미 다시 실행」은 기록을 비우고 전체로 연다. **동기화 단계(5)는 작업 E 가 화면을 넣을 때 켠다**(`SYNC_STEP_AVAILABLE`). 「해 보기」는 앱 안 칸에 글이 들어오고 지금 입력기가 이 키보드면 「됐어요」를 보인다.
+- **QR(`ui/QrCodec.kt`·`ui/QrScanner.kt`, D-75 사용자 결정 7):** 읽기는 CameraX(`Preview` + `ImageAnalysis` 최신 한 장) → Y 평면 → ZXing `MultiFormatReader`(QR 만, `TRY_HARDER`, 행 간격 반영). 카메라 권한은 QR 부품이 처음 나올 때만 묻고, 없거나 거절되면 안내 한 줄 — 같은 화면의 붙여넣기 칸을 쓴다. 읽은 글은 한 번만 넘기고 로그에 넣지 않는다. 그리기는 ZXing `QRCodeWriter`(오류 정정 M, 테두리 4칸). 동기화 화면(작업 E)이 둘 다 다시 쓴다. 판: CameraX 1.6.2, ZXing 코어 3.5.3(`libs.versions.toml`).
+- **전송 표시:** 음성 인식 화면은 `sttDisclosure(null)`, 릴레이 화면은 `pipelineDisclosure(null, 연결 확인 결과)`. 키보드 위 줄(`KeyboardUi.sendTo`)은 그 입력 칸의 프로필로 `pipelineDisclosure` 가 있으면 릴레이 호스트, 없으면 `sttDisclosure` 의 호스트(클라우드면 「☁︎ 회사」). 릴레이에는 구름을 붙이지 않는다 — 업스트림 회사는 연결 확인 없이 모른다(자세한 것은 릴레이 화면). 판정을 Kotlin 이 다시 하지 않는다.
+- **키보드의 실패 문구:** 결과가 `FAILED` 이고 `relayOutcome` 이 `fallback_*` 면 「릴레이에 닿지 않았고 단계별로 다시 했지만 실패했어요」(D-74 작업 F 「남은 것」). 「입력하지 못한 받아쓰기 · 기록에서 보기」는 앱의 기록 화면을 연다(`MainActivity.EXTRA_DEST`).
+- **진단 정보 내보내기(`ui/Diagnostics.kt`):** 판·빌드·SDK·기기 모델·core 상태, 데이터 폴더의 파일 이름과 크기, 설정 사본(ffi `diagnostics_settings`, 가림), `LogRing` 의 최근 줄을 글 한 덩이로 만들어 시스템 공유 창(`ACTION_SEND`, `text/plain`)으로 보낸다. 앱이 파일로 남기지 않는다. 받아쓴 내용은 없다.
+- **판 정보·라이선스(`AboutScreen`):** 저장소 `THIRD_PARTY_NOTICES.md` 를 빌드가 자산으로 복사해(`noticesAsset<Variant>`, 원본 하나) 그대로 보이고, ONNX Runtime 1.24.2 의 `LICENSE`·`ThirdPartyNotices.txt` 원문(`app/src/main/assets/notices/`, 커밋함 — AAR 에 없어 같은 판 PyPI 배포본에서 꺼냄, sha256 은 `THIRD_PARTY_NOTICES.md` 와 `CodecTest` 가 맞춘다)과 Android 의존(Compose·AndroidX·CameraX·ZXing·JNA·kotlinx.coroutines, Apache-2.0)을 보인다. Cargo 의존의 라이선스 목록은 아직 없다(`THIRD_PARTY_NOTICES.md` 머리: 출시 빌드 때 도구로) — 그 도구가 생기면 같은 자산으로 싣는다.
+- **화면 언어:** 일반 화면의 「화면 언어」는 Android 13 이상에서 시스템 앱별 언어 화면(`ACTION_APP_LOCALE_SETTINGS`)을 연다. 13 아래는 「시스템 언어를 따라요」 한 줄이다 — AppCompat 의 앱별 언어는 `AppCompatActivity` 가 필요해 첫 판에 들이지 않았다(D-75 「언어」와 다르다, 판단 기록).
+
 ## 매니페스트
 
 | 항목 | 값 | 출처 |
@@ -211,6 +239,9 @@ CI 는 에뮬레이터를 돌리지 않는다(D-72·D-75). 모두 JVM 이다.
 | `:core-bridge` | `BridgeTest` | 데이터 폴더 자리, 기기 이름 고르기, `.so` 없는 열기가 예외 없이 `no_native_library`, 오류 갈래·코드, 가짜 파사드(키 값이 읽기에 없음, `failNext`) |
 | `:app` | `ManifestTest` (Robolectric) | 합친 매니페스트의 권한 목록이 위 표와 같음, 백업 끔, 추출 규칙이 두 절에서 모든 영역을 뺌, 런처 화면 |
 | `:app` | `StringsTest` (Robolectric) | 한국어 기기는 `values-ko`, 다른 언어는 영어, 코드 → 문구 |
+| `:app` | `LogicTest` (JVM) | 준비 상태(순서, 없는 원격·통합 처리 릴레이, 키 상태), 첫 실행 단계(전체·빠진 것만, 된 단계 빼기, 기록 없는 첫 단계, 마침), 음성 인식·정리 칸 → 쓰기(새 제공자는 맵 하나, 바뀐 칸만, 비운 칸은 지움, 클라우드 키 필수, 무보존은 ElevenLabs 만, 체인·시간 제한), 패키지 이름 꼴, 거절 코드·연결 확인 코드 → 문구 |
+| `:app` | `CodecTest` (JVM) | QR 그리기 → 읽기 왕복(행 간격이 폭보다 긴 평면 포함), 잡음은 못 읽음, 진단 정보 덩이, ONNX Runtime 고지 원문의 sha256 = `THIRD_PARTY_NOTICES.md` 의 값 |
+| `:app` | `ScreensTest` (Robolectric Compose, 가짜 파사드·`DeviceProbe`) | 키 칸이 있는 동안 `FLAG_SECURE`·저장 뒤 빈 칸·키는 보안 저장소에만, 릴레이 연결 뒤 「확인」에서만 `pipeline.mode` 를 씀(끄고 확인하면 안 씀), 거절 코드 → 문구, 첫 실행 이동·건너뛰기·나중에 하기가 기록만 남기고 설정을 쓰지 않음, 마지막 단계의 마침, 기록 복사·고치기·지우기, 홈 준비 상태 → 그 화면, 프로필 대상 앱(꼴 거절·직접·목록에서·빼기), 라이선스 화면, 진단 정보 공유 |
 | `:app` | `ManifestTest` 의 입력기 줄 | 입력기 서비스가 하나이고 `BIND_INPUT_METHOD` 로 지켜지며, `method.xml` 의 설정 화면이 `MainActivity` |
 | `:app` | `FieldInfoTest` (JVM) | 비밀번호 칸 입력 종류 비트 조합 표, 시크릿 칸, 엔터 동작, 같은 칸 |
 | `:app` | `KeyboardControllerTest` (JVM, 가짜 파사드·입력 칸·마이크, 시각 주입) | D-75 「녹음 흐름」 그림의 화살표: 시작에서 막는 것 전부, hybrid(0.5초 경계, 열리기 전에 뗌), PCM·음량, 취소·내려감(녹음 중·시작 중), 처리 중 내려감 → `FAILED` → 같은 칸 「넣기」 → `INSERTED`, 다른 칸·한 번만, 연결이 바뀜, `commitText` 실패, 띄어쓰기, `press_enter`(동작·줄바꿈·넣지 못하면 안 보냄), 빈 결과·STT 실패 알림, 시크릿 칸, 프로필 칩. 미리보기 띠(작업 C): 띠가 열리고 넣지 않음, 열린 동안 마이크 무시, 조각 오가기 → 「넣기」 → `INSERTED`·`preview_ms`·되돌린 수, 「버리기」 → `cancelled`, 띠가 열린 채 내려감·다른 칸 → `FAILED` → 「넣기」, 처리 중 내려간 결과는 띠를 열지 않음, 띠의 「넣기」 실패. 선택 텍스트: 시작에 한 번 읽어 요청에, 넣기 전에 접기(접기 → `commitText` 순서), 접지 못하면 넣지 않음, 비밀번호 칸은 읽지 않음 |
@@ -235,6 +266,7 @@ CI 의 `android` 잡(Ubuntu)은 위 「빌드」의 순서로 Rust 를 Android �
 판을 올릴 때마다 사람이 실제 기기(arm64, 가능하면 제조사가 다른 둘 — 예: Pixel·Samsung)로 돈다. 말소리가 필요하므로 음성 트랙이다(D-53). 데스크톱 실제 앱·실제 데이터 폴더와는 부딪히지 않는다. 기기 고유의 차이는 CI 가 막지 못한다(D-72 「대가」). 목록의 원본은 D-75 「시험과 확인」이고, 결과는 판단 기록과 `eval/reports/` 에 남긴다.
 
 - [ ] 첫 실행 흐름 전부: 키보드 켜기, 마이크 권한, 릴레이 QR, 직접 연결, 동기화 QR, 해 보기.
+- [ ] 화면(작업 D): 시스템 입력기 설정에서 돌아오면 「켜져 있어요」로 바뀌는지, 마이크 권한 「다시 묻지 않음」 뒤 앱 정보 단추, 키 칸이 있는 화면이 최근 앱 미리보기·화면 녹화에 검게 나오는지(`FLAG_SECURE`), 키를 저장한 뒤 칸이 비고 「키: 있음」, QR 화면의 카메라 권한 요청·거절 뒤 붙여넣기, 데스크톱·릴레이 화면의 QR 을 실제로 읽는지(작은 화면, 모아레), 「통합 처리로 받아쓰기」 확인 뒤 키보드 위 줄이 릴레이 호스트로 바뀌는지, 설치된 앱 목록(런처 앱만), 기록 복사 뒤 클립보드 미리보기에 글이 보이지 않는지(13 이상), 진단 정보 공유 창, 앱별 언어 화면(13 이상)과 한국어·영어 전환, 「판 정보·라이선스」에서 ONNX Runtime 고지가 열리는지(큰 글이 느린지), 앱 아이콘.
 - [ ] 여러 앱(카카오톡, Slack, Chrome 주소창과 본문, Gmail, 메모 앱)에서 받아쓰기·넣기, 프로필 자동 선택, 칩으로 바꾸기, `press_enter`.
 - [ ] 비밀번호 칸(앱 로그인, 웹 로그인)에서 마이크가 꺼지는지, Chrome 시크릿 탭에서 기록에 남지 않는지.
 - [ ] 키보드가 떠 있는 동안 포그라운드 서비스 없이 녹음이 되는지, 녹음 중 화면 끄기·앱 바꾸기의 취소, 처리 중 키보드 내려감 → 다음에 「넣기」.
@@ -251,12 +283,12 @@ CI 의 `android` 잡(Ubuntu)은 위 「빌드」의 순서로 Rust 를 Android �
 - [ ] TLS 검증기: 공인 인증서 서버(원격 STT·LLM·동기화)에 HTTPS 로 닿는지, 자체 서명·사설 CA 서버는 인증서 오류로 거절되는지, 사용자 CA 를 깐 기기에서도 거절되는지(위 「TLS 검증기」). core 상태가 `platform_tls` 로 떨어지지 않는지.
 - [ ] 설정의 「백업」·기기 대 기기 전송(새 휴대폰으로 옮기기)에 talkloft 데이터가 따라가지 않는지.
 - [ ] 릴리스 APK 서명·설치·같은 키로 업데이트(데이터가 남는지).
-- [ ] **ONNX Runtime 고지:** APK 에 `libonnxruntime.so` 가 실리므로, microsoft/onnxruntime 태그 `v1.24.2`(판이 바뀌면 그 판)의 `LICENSE`(MIT)와 `ThirdPartyNotices.txt`(배포본에 정적으로 들어간 protobuf 등의 고지)를 앱 안 「정보」 화면에 넣는다. **AAR 에는 고지 파일이 없다**(원문을 얻는 자리는 저장소의 `THIRD_PARTY_NOTICES.md` 「ONNX Runtime」). **이 고지를 앱에 넣기 전에는 APK 를 배포하지 않는다** — 협업자 밖의 첫 사람(내부 테스터 포함)에게 건네는 것도 배포다. 「정보」 화면은 D-75 작업 D 몫이다.
+- [ ] **ONNX Runtime 고지:** APK 에 `libonnxruntime.so` 가 실리므로, microsoft/onnxruntime 태그 `v1.24.2`(판이 바뀌면 그 판)의 `LICENSE`(MIT)와 `ThirdPartyNotices.txt`(배포본에 정적으로 들어간 protobuf 등의 고지)를 앱 안 「정보」 화면에 넣는다. **AAR 에는 고지 파일이 없다**(원문을 얻는 자리는 저장소의 `THIRD_PARTY_NOTICES.md` 「ONNX Runtime」). **이 고지를 앱에 넣기 전에는 APK 를 배포하지 않는다** — 협업자 밖의 첫 사람(내부 테스터 포함)에게 건네는 것도 배포다. 작업 D 가 「판 정보·라이선스」 화면에 넣었다(위 「화면」) — 판을 올릴 때마다 사람이 기기에서 그 화면이 열리는지 보고, ONNX Runtime 판이 바뀌면 자산 두 파일·`THIRD_PARTY_NOTICES.md` 의 sha256·화면 문구의 판을 함께 바꾼다.
 
 ## 다음 작업이 더할 자리
 
 | 작업 | 더하는 것 |
 | --- | --- |
 | D-72 C 후속 | 세션 겉면을 `RealFfiTest` 에(취소가 진행 중 HTTP 를 끊는지, `SessionListener` 가 던진 예외) — 파사드에 세션이 생기고(D-75) ffi 로 원격 STT 제공자(`stt.providers.<id>`, 맵 값)를 만들 수 있게 된 뒤다. 지금 `SettingValue` 는 스칼라뿐이다. |
-| D-75 D | 첫 실행·설정 화면, 진단 정보 내보내기(`LogRing`), 앱 아이콘, `FLAG_SECURE`, 「정보」 화면의 ONNX Runtime 고지 — microsoft/onnxruntime 태그 `v1.24.2` 의 `LICENSE`(MIT)와 `ThirdPartyNotices.txt`. AAR 에는 고지 파일이 없다(위 「릴리스 확인」) |
-| D-75 E | `SyncWorker`(WorkManager, 합친 매니페스트 권한을 위 「매니페스트」대로 정리) |
+| D-75 D 후속 | 준비 상태의 동기화 보류·가져온 팩 없음, 프로필 `stt.remote` 만 있는 설정의 「STT 없음」 판정, Cargo 의존 라이선스 목록(도구가 생기면) |
+| D-75 E | 동기화 화면(QR 읽기·그리기는 `ui/QrScanner.kt` 의 `QrScanner`·`QrImage` 를 쓴다), 첫 실행 동기화 단계(`SYNC_STEP_AVAILABLE` 켜기), `SyncWorker`(WorkManager, 합친 매니페스트 권한을 위 「매니페스트」대로 정리) |

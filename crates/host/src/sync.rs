@@ -202,7 +202,6 @@ fn warning_identity(
     )
 }
 
-/// 진단 가운데 오류만 문구로. 경고는 쓰기 경로처럼 쓰고 알릴 뿐 보류 사유가 아니다.
 /// 합친 값의 받아쓰기 언어 고르기(사전 몫 `language.primary`, 프로필 `language.primary`) 중 이 기기에 없는 팩 `id`
 /// (`id` 순, 겹침 없음). 가져온 팩 본문은 동기화하지 않아(D-76 「동기화」) 다른 기기에서 가져온 팩을 고른 값이 이렇게
 /// 온다. 빈 `id` 는 없는 팩이 아니라 틀린 값이라 넣지 않는다(검증 오류로 그대로 보인다).
@@ -273,6 +272,7 @@ fn refusal(diagnostics: &Diagnostics, missing: &[String]) -> Refusal {
     }
 }
 
+/// 진단 가운데 오류만 문구로. 경고는 쓰기 경로처럼 쓰고 알릴 뿐 보류 사유가 아니다.
 fn errors_only(diagnostics: &Diagnostics) -> String {
     let errors: Vec<Diagnostic> = diagnostics
         .0

@@ -825,3 +825,46 @@ fn accepted_rows_we_did_not_send_are_not_recorded_as_synced() {
     assert_eq!(pending(&a.store).unwrap().len(), 1);
     assert!(a.store.sync_rows().unwrap().is_empty());
 }
+
+/// 이 칸(`missing_language_packs`, D-76 작업 F)이 생기기 전 판이 `sync_scope.held_reason` 에 적은 `HoldReason` 의 사본.
+/// 옛 판과 새 판이 같은 설정 DB 를 번갈아 열 수 있어 두 방향 모두 읽혀야 한다.
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum OldHoldReason {
+    NewerSchema { found: u32, supported: u32 },
+    KeyVersion { found: u32, have: u32 },
+    Unreadable,
+    Rejected { message: String },
+}
+
+#[test]
+fn stored_hold_reasons_round_trip_between_the_old_and_new_shapes() {
+    // 옛 꼴을 새 판이 빈 목록으로 읽고, 다시 쓰면 바이트가 같다.
+    let old = r#"{"kind":"rejected","message":"x"}"#;
+    let read: HoldReason = serde_json::from_str(old).unwrap();
+    assert_eq!(
+        read,
+        HoldReason::Rejected {
+            message: "x".into(),
+            missing_language_packs: Vec::new(),
+        }
+    );
+    assert_eq!(serde_json::to_string(&read).unwrap(), old);
+
+    // 새 꼴(팩 칸이 있음)을 옛 판이 Rejected 로 읽는다. 모르는 칸은 버려진다.
+    let new = serde_json::to_string(&HoldReason::Rejected {
+        message: "y".into(),
+        missing_language_packs: vec!["ja".into()],
+    })
+    .unwrap();
+    assert_eq!(
+        new,
+        r#"{"kind":"rejected","message":"y","missing_language_packs":["ja"]}"#
+    );
+    assert_eq!(
+        serde_json::from_str::<OldHoldReason>(&new).unwrap(),
+        OldHoldReason::Rejected {
+            message: "y".into()
+        }
+    );
+}

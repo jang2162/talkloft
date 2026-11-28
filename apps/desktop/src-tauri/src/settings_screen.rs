@@ -506,6 +506,12 @@ pub enum ScreenEdit {
     SetLocalModel {
         model: String,
     },
+    /// LLM 화면 「내 서버」의 「릴레이 주소 쓰기」: `llm.providers.local` 을 쓰는 릴레이의 게이트웨이로(D-74).
+    UseRelayForLlm,
+    /// 「릴레이」 화면 「통합 처리로 받아쓰기」(`pipeline.mode`). 켜기는 쓰는 릴레이가 있어야 한다.
+    SetIntegrated {
+        on: bool,
+    },
     /// `stats.typing_cpm`(분당 글자 수, 1 이상).
     SetTypingCpm {
         cpm: u32,
@@ -799,6 +805,8 @@ pub fn change_for(
             Ok(model) => set(llm::LOCAL_MODEL_KEY, json!(model)),
             Err(code) => return refuse(llm::LOCAL_MODEL_KEY, code),
         },
+        ScreenEdit::UseRelayForLlm => crate::relay::gateway_llm_change(&loaded.set)?,
+        ScreenEdit::SetIntegrated { on } => crate::relay::integrated_change(*on, &loaded.set)?,
         ScreenEdit::SetTypingCpm { cpm } => {
             if *cpm == 0 {
                 return refuse(TYPING_CPM_KEY, FieldErrorCode::TypingCpmZero);

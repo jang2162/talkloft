@@ -916,6 +916,25 @@ function DictationTab({
   return (
     <Group title={px().speech.title}>
       <Row
+        label={px().speech.pipeline}
+        hint={profile.pipeline_steps_here ? px().speech.pipelineStepsHere : px().speech.pipelineHint}
+        saved={results.saved("pipeline_mode")}
+        note={results.note("pipeline_mode")}
+      >
+        <Split
+          label={px().speech.pipeline}
+          options={(["follow", "steps", "integrated"] as const).map((value) => ({
+            value,
+            label: px().speech.pipelineModes[value],
+          }))}
+          value={profile.pipeline ?? "follow"}
+          onChange={(next) =>
+            // 통합 처리는 사람이 고를 때만 쓴다(규칙 6). 쓰는 릴레이가 없으면 셸이 거절한다(`no_relay`).
+            void save("pipeline_mode", { kind: "set_pipeline_mode", id, mode: next === "follow" ? null : next })
+          }
+        />
+      </Row>
+      <Row
         label={px().speech.mode}
         hint={transmission}
         saved={results.saved("stt_mode")}

@@ -275,6 +275,8 @@ pub struct SpeechView {
     /// 모델이 아니거나 읽지 않았으면 `None` — 명령이 [`mark_default_model_ready`] 로 채운다.
     pub default_model_ready: Option<bool>,
     pub profiles: Vec<ProfileSpeechView>,
+    /// 「릴레이 주소 쓰기」가 쓸 게이트웨이(D-74). 쓰는 릴레이가 없으면 `None`(단추를 숨긴다).
+    pub gateway: Option<crate::relay::GatewayView>,
 }
 
 pub fn speech_view(loaded: &LoadedSettings) -> SpeechView {
@@ -304,6 +306,7 @@ pub fn speech_view(loaded: &LoadedSettings) -> SpeechView {
             .collect(),
         disclosure: disclosure(set, None),
         default_model_ready: None,
+        gateway: crate::relay::gateway_view(set),
         profiles: set
             .profiles
             .profiles
@@ -428,6 +431,8 @@ pub enum SpeechEdit {
     SetCloudModel { model: String },
     /// ElevenLabs 무보존 모드. 끄면 키를 지운다(생략하면 거짓).
     SetZeroRetention { on: bool },
+    /// 「내 서버」의 「릴레이 주소 쓰기」: 원격 제공자를 쓰는 릴레이의 게이트웨이로(D-74). 없으면 만든다.
+    UseRelay,
 }
 
 pub const MODE_KEY: &str = "stt.mode";
@@ -560,6 +565,7 @@ pub fn speech_change(
                 model => set(&field(id, "model"), json!(model)),
             }
         }
+        SpeechEdit::UseRelay => crate::relay::gateway_stt_change(loaded)?,
         SpeechEdit::SetZeroRetention { on } => {
             let Some((id, _)) =
                 cloud_provider(&loaded.set).filter(|(_, p)| p.kind == SttProviderType::Elevenlabs)
@@ -581,7 +587,7 @@ pub fn speech_change(
 pub const NO_REMOTE_SERVER: &str = "원격 서버 주소와 모델을 먼저 저장한다";
 
 /// 새 원격 제공자 ID: `base`(`remote`·`deepgram`·`elevenlabs`), 그 이름의 STT 제공자가 이미 있으면 `<base>-2`, `-3`…
-fn new_provider_id(loaded: &LoadedSettings, base: &str) -> String {
+pub fn new_provider_id(loaded: &LoadedSettings, base: &str) -> String {
     let providers = &loaded.set.config.stt.providers;
     std::iter::once(base.to_owned())
         .chain((2..).map(|n| format!("{base}-{n}")))

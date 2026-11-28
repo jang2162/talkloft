@@ -368,12 +368,41 @@ function CloudRows({ cloud, save, results }: { cloud: CloudSttView; save: Store<
   );
 }
 
+/** 「릴레이 주소 쓰기」(D-74 「게이트웨이로 쓰기」): 쓰는 릴레이가 있을 때만 보인다. 주소·키를 한 쓰기에 바꾼다(셸). */
+function RelayGatewayRow({ speech, save, results }: { speech: SpeechView; save: Store<SpeechEdit>; results: RowResults }) {
+  const gateway = speech.gateway;
+  if (!gateway) return null;
+  const msg = t().prefs.speech;
+  const using = speech.remote?.base_url === gateway.base_url;
+  return (
+    <Row
+      label={msg.relay}
+      hint={using ? msg.usingRelay : msg.useRelayHint(gateway.base_url)}
+      saved={results.saved("remote_relay")}
+      note={results.note("remote_relay")}
+    >
+      {!using && (
+        <button type="button" className="secondary" onClick={() => void save("remote_relay", { kind: "use_relay" })}>
+          {msg.useRelay}
+        </button>
+      )}
+    </Row>
+  );
+}
+
 function ServerRows({ speech, save, results }: { speech: SpeechView; save: Store<SpeechEdit>; results: RowResults }) {
   const remote = speech.remote;
-  if (!remote) return <NewServerRow save={save} results={results} />;
+  if (!remote)
+    return (
+      <>
+        <RelayGatewayRow speech={speech} save={save} results={results} />
+        <NewServerRow save={save} results={results} />
+      </>
+    );
   const msg = t().prefs.speech;
   return (
     <>
+      <RelayGatewayRow speech={speech} save={save} results={results} />
       <Row label={msg.serverUrl} saved={results.saved("remote_url")} note={results.note("remote_url")}>
         <CommitInput
           aria-label={msg.remoteUrlLabel}

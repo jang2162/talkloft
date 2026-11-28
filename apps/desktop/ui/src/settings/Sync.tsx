@@ -587,6 +587,7 @@ function Devices() {
           </Row>
         ))
       )}
+      <p className="hint">{text.relayNote}</p>
       {devices?.state === "ready" && devices.data.revoked_since_key_change > 0 && (
         <p className="callout tone-warn" role="status">
           {text.rotateAdvice(devices.data.revoked_since_key_change)}

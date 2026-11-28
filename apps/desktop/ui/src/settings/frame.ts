@@ -35,6 +35,8 @@ export function navGroups(): { title: string | null; items: NavItem[] }[] {
         item("api_keys", nav.apiKeys, "key"),
         // 「동기화」는 API 키 다음이다(D-71 「데스크톱에서 보이는 것」).
         item("sync", nav.sync, "reset"),
+        // 「릴레이」는 동기화 다음이다(D-74 「기기 쪽 설정과 화면」).
+        item("relay", nav.relay, "relay"),
         item("transfer", nav.transfer, "swap"),
         item("troubleshoot", nav.troubleshoot, "wrench"),
       ],

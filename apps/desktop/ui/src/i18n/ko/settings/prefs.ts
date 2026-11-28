@@ -125,6 +125,11 @@ export const prefs = {
     remoteModelLabel: "원격 모델",
     authKey: "인증 키",
     useKey: "키 사용",
+    /** 「릴레이 주소 쓰기」(D-74 게이트웨이). */
+    relay: "릴레이",
+    useRelay: "릴레이 주소 쓰기",
+    useRelayHint: (url: string) => `연결한 릴레이의 게이트웨이(${url})와 릴레이 토큰을 이 서버 칸에 써요. 릴레이가 자기 서버 묶음으로 넘겨요.`,
+    usingRelay: "연결한 릴레이의 게이트웨이를 쓰고 있어요.",
     urlAndModel: "주소·모델",
     urlAndModelHint: "OpenAI 전사 API 형식의 서버예요(whisper.cpp 서버 등). 주소는 버전 경로(/v1)까지 적어요.",
     check: "연결 확인",
@@ -209,6 +214,9 @@ export const prefs = {
     localUrlLabel: "자체 서버 주소",
     finding: "찾는 중",
     find: "찾기",
+    useRelay: "릴레이 주소 쓰기",
+    /** D-74 「대가」: 게이트웨이는 키가 있는 제공자라 준비 운전(D-54)이 나가지 않는다. */
+    relayNoWarmUp: "릴레이 게이트웨이를 쓰는 동안은 녹음을 시작할 때 모델 준비 운전을 보내지 않아요. 서버가 모델을 내렸으면 첫 정리가 늦거나 정리 없이 들어갈 수 있어요.",
     listFailed: (reason: string) => `모델 목록을 받지 못해 직접 적어요: ${reason}`,
     localModelLabel: "로컬 모델",
     choose: "고르세요",

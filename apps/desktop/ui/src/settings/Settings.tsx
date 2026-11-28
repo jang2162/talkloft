@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, events, type Readiness, ROUTES } from "../bindings";
 import { commandErrorText, keyLabel } from "../format";
 import { ApiKeys } from "./ApiKeys";
+import { Relay } from "./Relay";
 import { Sync } from "./Sync";
 import { Dictionary } from "./Dictionary";
 import { Editor } from "./Editor";
@@ -177,6 +178,8 @@ export function Settings() {
           <ApiKeys />
         ) : route.section === "sync" ? (
           <Sync />
+        ) : route.section === "relay" ? (
+          <Relay />
         ) : route.section === "transfer" ? (
           <Transfer />
         ) : (

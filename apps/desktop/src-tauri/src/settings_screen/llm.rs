@@ -142,6 +142,8 @@ pub struct LlmView {
     pub local_loopback: bool,
     pub local_model: Option<String>,
     pub profiles: Vec<ProfileLlmView>,
+    /// 「릴레이 주소 쓰기」가 쓸 게이트웨이(D-74). 쓰는 릴레이가 없으면 `None`(단추를 숨긴다).
+    pub gateway: Option<crate::relay::GatewayView>,
 }
 
 impl fmt::Debug for LlmView {
@@ -165,6 +167,7 @@ impl fmt::Debug for LlmView {
             .field("local_loopback", &self.local_loopback)
             .field("local_model", &self.local_model)
             .field("profiles", &self.profiles)
+            .field("gateway", &self.gateway.as_ref().map(|g| &g.relay))
             .finish()
     }
 }
@@ -213,6 +216,7 @@ pub fn llm_view(set: &ConfigSet) -> LlmView {
                 chain: p.llm.chain.clone(),
             })
             .collect(),
+        gateway: crate::relay::gateway_view(set),
     }
 }
 

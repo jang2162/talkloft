@@ -152,6 +152,7 @@ export const sync = {
     lastSeen: (when: string) => `Last seen ${when}`,
     revoke: "Remove",
     revokeHint: "A removed device can no longer reach the server. The sync key and values on it stay.",
+    relayNote: "If you also use a relay, revoke the lost device's relay token on the relay server too (`talkloft-relay token revoke <device name>`, see the “Relay” screen) — there are two device lists.",
     rotateAdvice: (n: number) =>
       `${count(n, "removed device")} still ${plural(n, "knows", "know")} the current sync key. If a device was lost, change the key with “Change the sync key” below.`,
     empty: "No devices",

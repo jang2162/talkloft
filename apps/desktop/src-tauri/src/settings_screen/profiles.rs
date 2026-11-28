@@ -127,6 +127,10 @@ pub struct ProfileView {
     pub window_title: Vec<String>,
     pub stt: ProfileSttView,
     pub language: ProfileLanguageView,
+    /// 「처리 방식」(`pipeline.mode`, D-74). `None` 이면 「기본 따름」.
+    pub pipeline: Option<crate::relay::PipelineChoice>,
+    /// 이 프로필이 통합 처리를 골랐는데 이 기기에 쓰는 릴레이가 없어 단계별로 처리한다.
+    pub pipeline_steps_here: bool,
     /// `None` 이면 「사용자 지정」(가져오기로 넣은 체인).
     pub llm_method: Option<ProfileLlmMethod>,
     pub llm_chain: Option<Vec<String>>,
@@ -259,6 +263,8 @@ pub fn profiles_view(loaded: &LoadedSettings) -> ProfilesView {
                     follows: p.stt.language.is_none(),
                     value: p.stt.language.clone().flatten(),
                 },
+                pipeline: p.pipeline.mode.map(Into::into),
+                pipeline_steps_here: crate::relay::steps_without_relay(set, p),
                 llm_method: ProfileLlmMethod::of(p.llm.enabled, p.llm.chain.as_deref()),
                 llm_chain: p.llm.chain.clone(),
                 style: p.llm.style.clone(),
@@ -590,6 +596,11 @@ pub enum ProfileEdit {
         id: String,
         method: ProfileLlmMethod,
     },
+    /// 「처리 방식」(D-74). `None` 이면 「기본 따름」(`pipeline.mode` 를 지운다). 통합 처리는 쓰는 릴레이가 있어야 한다.
+    SetPipelineMode {
+        id: String,
+        mode: Option<crate::relay::PipelineChoice>,
+    },
     /// `None` 이면 지운다(`minimal`).
     SetStyle {
         id: String,
@@ -662,6 +673,7 @@ impl ProfileEdit {
             Self::SetSttModel { id, .. } => ("set_stt_model", Some(id)),
             Self::SetLanguage { id, .. } => ("set_language", Some(id)),
             Self::SetSttMode { id, .. } => ("set_stt_mode", Some(id)),
+            Self::SetPipelineMode { id, .. } => ("set_pipeline_mode", Some(id)),
             Self::SetSttRemote { id, .. } => ("set_stt_remote", Some(id)),
             Self::SetLlmMethod { id, .. } => ("set_llm_method", Some(id)),
             Self::SetStyle { id, .. } => ("set_style", Some(id)),
@@ -911,6 +923,9 @@ pub fn profile_change(
                 json!(talkloft_config::config_file::SttMode::from(*mode).as_str()),
             ),
         },
+        ProfileEdit::SetPipelineMode { id, mode } => {
+            crate::relay::profile_pipeline_change(id, *mode, &loaded.set)?
+        }
         ProfileEdit::SetSttRemote { id, remote } => match remote {
             None => remove(id, "stt.remote"),
             Some(remote)

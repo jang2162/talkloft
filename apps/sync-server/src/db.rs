@@ -13,7 +13,10 @@ use talkloft_sync_proto::{
 
 use crate::token;
 
-const MIGRATION_SLICE: &[M<'static>] = &[M::up(include_str!("migrations/0001_init.sql"))];
+const MIGRATION_SLICE: &[M<'static>] = &[
+    M::up(include_str!("migrations/0001_init.sql")),
+    M::up(include_str!("migrations/0002_key_rotation.sql")),
+];
 const MIGRATIONS: Migrations<'static> = Migrations::from_slice(MIGRATION_SLICE);
 
 /// `last_seen_at` 을 이보다 잦게 고쳐 쓰지 않는다. 요청마다 쓰기가 하나 더 생기지 않게 한다.
@@ -29,6 +32,18 @@ pub enum Error {
     InvalidCode,
     #[error("not found")]
     NotFound,
+    /// 봉투·복구본의 키 판이 계정의 지금 키 판보다 낮다(다른 기기가 키를 바꿨다, D-79).
+    #[error("the account's sync key has changed")]
+    StaleKey,
+    /// 봉투의 키 판이 계정의 지금 키 판보다 높다(키 판을 올리지 않고 새 키로 잠갔다).
+    #[error("envelope key version is newer than the account's key version")]
+    UnknownKeyVersion,
+    /// 키 판 올리기가 지금 판에서 시작하지 않았다(다른 기기가 먼저 바꿨다).
+    #[error("the account's sync key was changed by another device")]
+    KeyConflict,
+    /// 복구 초대의 계정에 복구본이 없다.
+    #[error("the account has no recovery key")]
+    NoRecoveryKey,
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
     #[error(transparent)]
@@ -73,6 +88,8 @@ pub struct InviteInfo {
     pub expires_at: i64,
     pub used_at: Option<i64>,
     pub account_id: Option<String>,
+    /// 복구 초대면 되찾을 계정. 새 계정 초대는 `None`.
+    pub recover_account_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +100,7 @@ pub struct AccountInfo {
     pub rows: u64,
     pub last_seq: Seq,
     pub has_recovery_key: bool,
+    pub key_version: u32,
 }
 
 /// 관리 명령의 기기 목록 한 줄(해제한 기기 포함).
@@ -128,6 +146,39 @@ impl Db {
 
     /// 새 계정 초대를 만든다. 돌려주는 코드는 이때만 평문으로 있다(DB 에는 해시).
     pub fn create_invite(&self, now: i64, ttl_ms: i64, note: &str) -> Result<(InviteInfo, String)> {
+        self.insert_invite(now, ttl_ms, note, None)
+    }
+
+    /// 기존 계정의 복구 초대를 만든다(모든 기기를 잃었을 때, D-71 「복구본」). 새 기기가 이 초대로 그 계정에 붙고
+    /// 복구 암호문구로 동기화 키를 연다. 계정이 없으면 [`Error::NotFound`]. 복구본이 없어도 만든다 — 붙을 때 거절한다.
+    pub fn create_recovery_invite(
+        &self,
+        account_id: &str,
+        now: i64,
+        ttl_ms: i64,
+        note: &str,
+    ) -> Result<(InviteInfo, String)> {
+        let exists: Option<i64> = self
+            .conn()
+            .query_row(
+                "SELECT 1 FROM account WHERE id = ?1",
+                params![account_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Err(Error::NotFound);
+        }
+        self.insert_invite(now, ttl_ms, note, Some(account_id))
+    }
+
+    fn insert_invite(
+        &self,
+        now: i64,
+        ttl_ms: i64,
+        note: &str,
+        recover: Option<&str>,
+    ) -> Result<(InviteInfo, String)> {
         let code = token::generate()?;
         let info = InviteInfo {
             id: ulid::Ulid::generate().to_string(),
@@ -136,10 +187,19 @@ impl Db {
             expires_at: now.saturating_add(ttl_ms),
             used_at: None,
             account_id: None,
+            recover_account_id: recover.map(str::to_owned),
         };
         self.conn().execute(
-            "INSERT INTO invite (id, code_hash, note, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![info.id, token::hash(&code), info.note, info.created_at, info.expires_at],
+            "INSERT INTO invite (id, code_hash, note, created_at, expires_at, recover_account_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                info.id,
+                token::hash(&code),
+                info.note,
+                info.created_at,
+                info.expires_at,
+                info.recover_account_id
+            ],
         )?;
         Ok((info, code))
     }
@@ -147,7 +207,8 @@ impl Db {
     pub fn invites(&self) -> Result<Vec<InviteInfo>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT id, note, created_at, expires_at, used_at, account_id FROM invite ORDER BY created_at, id",
+            "SELECT id, note, created_at, expires_at, used_at, account_id, recover_account_id FROM invite
+             ORDER BY created_at, id",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(InviteInfo {
@@ -157,6 +218,7 @@ impl Db {
                 expires_at: r.get(3)?,
                 used_at: r.get(4)?,
                 account_id: r.get(5)?,
+                recover_account_id: r.get(6)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -185,7 +247,8 @@ impl Db {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let invite: Option<String> = tx
             .query_row(
-                "SELECT id FROM invite WHERE code_hash = ?1 AND used_at IS NULL AND expires_at > ?2",
+                "SELECT id FROM invite WHERE code_hash = ?1 AND used_at IS NULL AND expires_at > ?2
+                   AND recover_account_id IS NULL",
                 params![token::hash(code), now],
                 |r| r.get(0),
             )
@@ -201,6 +264,44 @@ impl Db {
         tx.execute(
             "UPDATE invite SET used_at = ?1, account_id = ?2 WHERE id = ?3",
             params![now, account_id, invite],
+        )?;
+        let device_token = attach_device(&tx, &account_id, device_id, device_name, now)?;
+        tx.commit()?;
+        Ok(Connected {
+            account_id,
+            device_token,
+        })
+    }
+
+    /// 복구 초대 코드로 기기를 그 계정에 붙인다. 초대는 한 번만 쓴다. 그 계정에 복구본이 없으면 초대를 쓰지 않고
+    /// [`Error::NoRecoveryKey`] — 붙어도 키를 되찾을 길이 없다.
+    pub fn redeem_recovery(
+        &self,
+        code: &str,
+        device_id: &str,
+        device_name: &str,
+        now: i64,
+    ) -> Result<Connected> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let found: Option<(String, String, bool)> = tx
+            .query_row(
+                "SELECT i.id, a.id, a.recovery_key IS NOT NULL FROM invite i
+                 JOIN account a ON a.id = i.recover_account_id
+                 WHERE i.code_hash = ?1 AND i.used_at IS NULL AND i.expires_at > ?2",
+                params![token::hash(code), now],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((invite, account_id, has_recovery)) = found else {
+            return Err(Error::InvalidCode);
+        };
+        if !has_recovery {
+            return Err(Error::NoRecoveryKey);
+        }
+        tx.execute(
+            "UPDATE invite SET used_at = ?1 WHERE id = ?2",
+            params![now, invite],
         )?;
         let device_token = attach_device(&tx, &account_id, device_id, device_name, now)?;
         tx.commit()?;
@@ -330,16 +431,81 @@ impl Db {
         Ok(())
     }
 
+    /// 마지막 키 교체 뒤(바꾼 적이 없으면 계정을 만든 뒤) 해제한 기기 수(D-79 「해제 뒤 키 교체」).
+    pub fn revoked_since_key_change(&self, who: &Authed) -> Result<u32> {
+        let n: i64 = self.conn().query_row(
+            "SELECT count(*) FROM device d JOIN account a ON a.id = d.account_id
+             WHERE d.account_id = ?1 AND d.revoked_at IS NOT NULL
+               AND d.revoked_at > COALESCE(a.key_changed_at, -1)",
+            params![who.account_id],
+            |r| r.get(0),
+        )?;
+        Ok(u32::try_from(n).unwrap_or(u32::MAX))
+    }
+
+    /// 복구본을 두거나 바꾼다. 감싼 키 판이 계정의 지금 키 판과 다르면 [`Error::StaleKey`] — 옛 키를 감싼 사본은
+    /// 새 키를 되찾지 못한다.
     pub fn put_recovery_key(&self, who: &Authed, wrapped: &WrappedKey) -> Result<()> {
         let json = serde_json::to_string(wrapped)?;
-        self.conn().execute(
-            "UPDATE account SET recovery_key = ?1 WHERE id = ?2",
-            params![json, who.account_id],
+        let n = self.conn().execute(
+            "UPDATE account SET recovery_key = ?1 WHERE id = ?2 AND key_version = ?3",
+            params![json, who.account_id, wrapped.key_version],
         )?;
+        if n == 0 {
+            return Err(Error::StaleKey);
+        }
         Ok(())
     }
 
-    /// 복구본(관리·시험용. 기기에 돌려주는 길은 복구 흐름, D-71 작업 F 가 정한다).
+    /// 인증된 기기에 돌려주는 복구본과 계정의 지금 키 판(복구 흐름, D-79).
+    pub fn recovery_key_for(&self, who: &Authed) -> Result<(u32, Option<WrappedKey>)> {
+        let (version, json): (u32, Option<String>) = self.conn().query_row(
+            "SELECT key_version, recovery_key FROM account WHERE id = ?1",
+            params![who.account_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let wrapped = json
+            .map(|j| serde_json::from_str(&j).map_err(Error::from))
+            .transpose()?;
+        Ok((version, wrapped))
+    }
+
+    /// 계정의 동기화 키 판을 `from` 에서 `to`(= `from` + 1)로 올린다(D-79). 지금 판이 `from` 이 아니면
+    /// [`Error::KeyConflict`] — 다만 지금 판이 이미 `to` 이고 확인 값이 같으면 같은 교체를 다시 보낸 것이라 그대로
+    /// 성공이다. 복구본은 새 것으로 바꾸고, 없으면 옛 것을 지운다(옛 키를 감쌌다).
+    pub fn rotate_key(
+        &self,
+        who: &Authed,
+        from: u32,
+        to: u32,
+        check: &str,
+        recovery: Option<&WrappedKey>,
+        now: i64,
+    ) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (current, current_check): (u32, Option<String>) = tx.query_row(
+            "SELECT key_version, key_check FROM account WHERE id = ?1",
+            params![who.account_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if current == to && current_check.as_deref() == Some(check) {
+            return Ok(());
+        }
+        if current != from || from.checked_add(1) != Some(to) {
+            return Err(Error::KeyConflict);
+        }
+        let recovery = recovery.map(serde_json::to_string).transpose()?;
+        tx.execute(
+            "UPDATE account SET key_version = ?1, key_check = ?2, key_changed_at = ?3, recovery_key = ?4
+             WHERE id = ?5",
+            params![to, check, now, recovery, who.account_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// 복구본(관리·시험용. 기기에 돌려주는 길은 [`recovery_key_for`](Self::recovery_key_for)).
     pub fn recovery_key(&self, account_id: &str) -> Result<Option<WrappedKey>> {
         let json: Option<Option<String>> = self
             .conn()
@@ -361,11 +527,19 @@ impl Db {
     pub fn push(&self, who: &Authed, rows: Vec<PushRow>) -> Result<PushResponse> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut last_seq: Seq = tx.query_row(
-            "SELECT last_seq FROM account WHERE id = ?1",
+        let (mut last_seq, key_version): (Seq, u32) = tx.query_row(
+            "SELECT last_seq, key_version FROM account WHERE id = ?1",
             params![who.account_id],
-            |r| r.get::<_, i64>(0).map(|v| v as Seq),
+            |r| Ok((r.get::<_, i64>(0)? as Seq, r.get(1)?)),
         )?;
+        // 키를 바꾼 뒤에는 지금 키 판의 봉투만 받는다(D-79). 옛 판을 받아 두면 새 키만 가진 기기가 그 행을 읽지 못한다.
+        for row in &rows {
+            match row.envelope.key_version.cmp(&key_version) {
+                std::cmp::Ordering::Less => return Err(Error::StaleKey),
+                std::cmp::Ordering::Greater => return Err(Error::UnknownKeyVersion),
+                std::cmp::Ordering::Equal => {}
+            }
+        }
         let mut response = PushResponse {
             protocol: PROTOCOL_VERSION,
             ..PushResponse::default()
@@ -380,11 +554,35 @@ impl Db {
                 )
                 .optional()?;
             if current != row.base_seq {
+                // 거절된 다시 봉하기(키 교체): 새 행 이름에 지금 판의 봉투가 이미 있으면 옛 판 봉투는 그 판으로 대체됐다.
+                // 그래도 지운다 — 남겨 두면 교체한 기기가 옛 키를 영영 버리지 못한다(sync.md 「키 교체」).
+                if current.is_some()
+                    && let Some(old) = row
+                        .replaces
+                        .as_deref()
+                        .filter(|old| *old != envelope.row_id)
+                {
+                    tx.execute(
+                        "DELETE FROM envelope WHERE account_id = ?1 AND row_id = ?2 AND key_version < ?3",
+                        params![who.account_id, old, key_version],
+                    )?;
+                }
                 response.rejected.push(Rejected {
                     row_id: envelope.row_id,
                     current_seq: current,
                 });
                 continue;
+            }
+            if let Some(old) = row
+                .replaces
+                .as_deref()
+                .filter(|old| *old != envelope.row_id)
+            {
+                // 키 교체의 다시 봉하기: 옛 키 판으로 잠긴 같은 행을 지운다. 지금 판의 봉투는 지우지 않는다.
+                tx.execute(
+                    "DELETE FROM envelope WHERE account_id = ?1 AND row_id = ?2 AND key_version < ?3",
+                    params![who.account_id, old, key_version],
+                )?;
             }
             last_seq += 1;
             tx.execute(
@@ -444,16 +642,17 @@ impl Db {
         rows.truncate(limit as usize);
         drop(stmt);
         // 같은 연결에서 읽어 위 행들과 어긋나지 않는다(쓰기는 연결 하나를 잠가 한 줄로 선다).
-        let last_seq: i64 = conn.query_row(
-            "SELECT last_seq FROM account WHERE id = ?1",
+        let (last_seq, key_version): (i64, u32) = conn.query_row(
+            "SELECT last_seq, key_version FROM account WHERE id = ?1",
             params![who.account_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         Ok(PullResponse {
             protocol: PROTOCOL_VERSION,
             rows,
             has_more,
             last_seq: last_seq as Seq,
+            key_version,
         })
     }
 
@@ -462,7 +661,7 @@ impl Db {
     pub fn accounts(&self) -> Result<Vec<AccountInfo>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT a.id, a.created_at, a.last_seq, a.recovery_key IS NOT NULL,
+            "SELECT a.id, a.created_at, a.last_seq, a.recovery_key IS NOT NULL, a.key_version,
                (SELECT count(*) FROM device d WHERE d.account_id = a.id AND d.revoked_at IS NULL),
                (SELECT count(*) FROM envelope e WHERE e.account_id = a.id)
              FROM account a ORDER BY a.created_at, a.id",
@@ -473,8 +672,9 @@ impl Db {
                 created_at: r.get(1)?,
                 last_seq: r.get::<_, i64>(2)? as Seq,
                 has_recovery_key: r.get(3)?,
-                devices: r.get::<_, i64>(4)? as u64,
-                rows: r.get::<_, i64>(5)? as u64,
+                key_version: r.get(4)?,
+                devices: r.get::<_, i64>(5)? as u64,
+                rows: r.get::<_, i64>(6)? as u64,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

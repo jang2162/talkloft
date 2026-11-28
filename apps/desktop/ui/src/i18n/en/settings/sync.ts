@@ -1,6 +1,7 @@
 // The "Sync" screen (`Sync.tsx`, `syncLogic.ts`). D-71 "What the desktop shows".
 
 import type { Messages } from "../../ko/index.ts";
+import { count, plural } from "../plural.ts";
 
 export const sync = {
   title: "Sync",
@@ -13,6 +14,40 @@ export const sync = {
     placeholder: "https://…/invite/… or talkloft-sync:1?…",
     submit: "Connect",
     connecting: "Connecting…",
+  },
+  recover: {
+    title: "Recover with a recovery invite",
+    hint: "If you lost every device, ask your admin for this account's recovery invite, paste it here and enter the recovery passphrase you set when you first connected.",
+    linkLabel: "Recovery invite link",
+    linkPlaceholder: "https://…/recover/…",
+    passphraseLabel: "Recovery passphrase",
+    submit: "Recover",
+    working: "Recovering…",
+  },
+  unlock: {
+    title: "Recover the sync key",
+    hintChanged: "Another device changed the sync key. Connect again with that device's “Link a new device” code (disconnect, then paste it), or recover the new key with the recovery passphrase. Until then this device neither receives nor uploads.",
+    hintMissing: "This device does not have the sync key yet. Enter the recovery passphrase.",
+    submit: "Recover key",
+    working: "Opening…",
+    done: "Recovered the sync key. The server's values will be received and merged with this device's.",
+  },
+  rotate: {
+    title: "Change the sync key",
+    hint: "Locks every value on the server again with a new random key. A removed (lost) device only knows the old key and cannot open anything after this.",
+    warn: "Every other device has to connect again with this device's new link code, or recover the new key with the recovery passphrase. Until then those devices stop syncing.",
+    passphraseLabel: "Recovery passphrase for the new key",
+    passphraseHint: "With a recovery passphrase, a copy of the new key locked with it is kept on the server (you can enter the one you use now).",
+    noRecovery: "Change without a recovery passphrase (the old recovery copy on the server is removed — if you lose every device, the data on the server cannot be opened)",
+    button: "Change key",
+    confirm: "Change the sync key?",
+    yes: "Change",
+    no: "Keep",
+    working: "Changing…",
+    done: (version: number) => `Changed the sync key to version ${version}. Connect your other devices again.`,
+    doneNoRecovery: "Changed without a recovery copy. You can set the recovery passphrase again with “Change recovery passphrase”.",
+    syncFailed: "The key changed, but the sync that followed failed. The next sync continues.",
+    rotating: "The key change is not finished yet. The next sync continues it.",
   },
   steps: {
     scopes: "What to sync",
@@ -31,6 +66,9 @@ export const sync = {
     firstHint: "This device has values too. Choose how they meet.",
     merge: "Merge (the later edit wins for the same item)",
     replace: "Replace with the server's values (this device's values stay in the change history)",
+    replaceKeepsLanguage: "If the server has no dictation language choice, this device's choice is kept and uploaded (older apps cannot hold it).",
+    languageHideAtRisk:
+      "You picked a dictation language on this device before syncing, so merging keeps this device's choice. Initial dictionary items removed on another device may come back as language pack items — turn them off in the “From the <pack> pack” group on the Dictionary screen after merging, or choose Replace.",
     start: "Start first sync",
     next: "Next",
   },
@@ -70,7 +108,7 @@ export const sync = {
   held: {
     newer_schema: (found: number, supported: number) =>
       `Written by a newer app (version ${found}, this app reads ${supported}). Update the app to receive it.`,
-    key_version: "Locked with a sync key version this device does not have.",
+    key_version: "Another device changed the sync key. Connect again with a new link code, or recover the new key with the recovery passphrase.",
     unreadable: "A value on the server could not be opened (another sync key, or malformed).",
     history_missing:
       "Part of the history is missing on the server, so received history was not added. On the device that made it, disconnect, connect again and turn history back on: it uploads its history again and the next sync adds it.",
@@ -85,6 +123,13 @@ export const sync = {
     missing_secret: "The sync key or device token is missing from the keychain. Disconnect and connect again",
     secret: "Could not use the keychain",
     bad_invite: "The invite link does not look right (…/invite/<code>)",
+    bad_recovery_link: "The recovery invite link does not look right (…/recover/<code>)",
+    wrong_passphrase: "The recovery passphrase does not match. Try again",
+    no_recovery_key: "The server has no recovery copy for this account. Connect with a new link code from another device",
+    recovery_stale: "The recovery copy on the server is for an old sync key. Set the recovery passphrase again on the device that changed the key, or connect with a new link code",
+    stale_key: "Another device changed the sync key. Connect again with a new link code, or recover the new key with the recovery passphrase",
+    key_conflict: "Another device changed the sync key first. Connect again with a new link code, or recover the new key with the recovery passphrase",
+    rotation_in_progress: "The last key change is not finished yet. Run one sync, then try again",
     bad_link_code: "Could not read the link code. Copy it again, or update the app if a newer app made it",
     insecure_http: "Public addresses need https. http works only for this computer and private networks (Tailscale, etc.)",
     bad_server_url: "Could not read the server address",
@@ -105,6 +150,8 @@ export const sync = {
     lastSeen: (when: string) => `Last seen ${when}`,
     revoke: "Remove",
     revokeHint: "A removed device can no longer reach the server. The sync key and values on it stay.",
+    rotateAdvice: (n: number) =>
+      `${count(n, "removed device")} still ${plural(n, "knows", "know")} the current sync key. If a device was lost, change the key with “Change the sync key” below.`,
     empty: "No devices",
   },
   link: {

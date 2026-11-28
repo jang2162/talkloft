@@ -5331,6 +5331,7 @@ dependencies = [
  "hound",
  "jiff",
  "rusqlite",
+ "secrecy",
  "serde",
  "serde_json",
  "talkloft-audio",
@@ -5347,6 +5348,7 @@ dependencies = [
  "transcribe-cpp",
  "wiremock",
  "yaml-rust2",
+ "zeroize",
  "zip",
 ]
 

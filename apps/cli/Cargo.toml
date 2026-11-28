@@ -26,6 +26,9 @@ transcribe-cpp.workspace = true
 jiff.workspace = true
 tracing.workspace = true
 anyhow.workspace = true
+# 복구 암호문구(`talkloft sync rotate-key·recover·unlock`)를 지워지는 버퍼로 받는다.
+secrecy.workspace = true
+zeroize.workspace = true
 clap = { workspace = true, features = ["env"] }
 serde.workspace = true
 serde_json.workspace = true

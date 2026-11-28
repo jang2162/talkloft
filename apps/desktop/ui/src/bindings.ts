@@ -307,9 +307,29 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	 *  복사되지 않았으면 지운다. 다른 것을 복사했으면 건드리지 않는다(붙여넣기 복원과 같은 규칙, 같은 거래 잠금).
 	 */
 	syncCopyLinkCode: (text: string) => typedError<null, CommandError>(__TAURI_INVOKE("sync_copy_link_code", { text })),
-	syncDevices: () => typedError<SyncDeviceView[], CommandError>(__TAURI_INVOKE("sync_devices")),
-	/**  기기 하나를 해제한다. 해제는 서버 접근만 끊는다(그 기기의 동기화 키와 로컬 값은 남는다). */
+	syncDevices: () => typedError<SyncDevicesView, CommandError>(__TAURI_INVOKE("sync_devices")),
+	/**
+	 *  기기 하나를 해제한다. 해제는 서버 접근만 끊는다(그 기기의 동기화 키와 로컬 값은 남는다) — 기기 목록이 키 교체를
+	 *  권한다(D-79).
+	 */
 	syncRevoke: (deviceId: string) => typedError<null, CommandError>(__TAURI_INVOKE("sync_revoke", { deviceId })),
+	/**
+	 *  「동기화 키 바꾸기」(D-79): 새 키로 서버의 봉투를 모두 다시 봉한다. 다른 기기는 새 연결 코드로 다시 연결하거나
+	 *  복구 암호문구로 새 키를 되찾는다. `passphrase` 를 주면 새 키의 복구본을 함께 둔다(받자마자 감싸고 로그에 넣지 않는다).
+	 */
+	syncRotateKey: (passphrase: string | null) => typedError<SyncRotateView, CommandError>(__TAURI_INVOKE("sync_rotate_key", { passphrase })),
+	/**
+	 *  「키 되찾기」: 복구 암호문구로 서버의 복구본을 열어 동기화 키를 되찾는다(다른 기기가 키를 바꿨거나, 복구 초대로
+	 *  붙은 뒤 암호문구가 틀렸을 때). 키가 아예 없던 새 기기면 연결 코드로 붙을 때처럼 ④를 기다린다(타이머를 멈추고 바로
+	 *  돌지 않는다). 옛 키만 있던 기기는 곧 한 번 동기화한다(합치기).
+	 */
+	syncRecoverKey: (passphrase: string) => typedError<SyncUnlockView, CommandError>(__TAURI_INVOKE("sync_recover_key", { passphrase })),
+	/**
+	 *  복구 초대(`<서버 주소>/recover/<코드>`)와 복구 암호문구로 기존 계정에 붙는다(모든 기기를 잃었을 때). 붙은 뒤 암호문구가
+	 *  틀리면 `wrong_passphrase` 이고 이 기기는 키 없이 연결된 채로 남는다 — 화면은 「키 되찾기」 카드로 다시 넣게 한다.
+	 *  되찾으면 연결 코드로 붙을 때처럼 몫 고르기와 첫 동기화(④)로 간다.
+	 */
+	syncConnectRecovery: (link: string, passphrase: string) => typedError<SyncView, CommandError>(__TAURI_INVOKE("sync_connect_recovery", { link, passphrase })),
 	/**  「연결 끊기」: 이 기기의 동기화 상태와 키를 지운다(로컬 값은 남는다). 서버에서 이 기기를 해제했으면 `true`. */
 	syncDisconnect: () => typedError<boolean, CommandError>(__TAURI_INVOKE("sync_disconnect")),
 };
@@ -720,6 +740,8 @@ export type FirstSyncView = {
 	server_rows: number,
 	merge: FirstSyncScopeView[],
 	replace: FirstSyncScopeView[],
+	/**  합치면 이 기기에서 먼저 고른 받아쓰기 언어가 서버의 판 올림 `hide` 를 이긴다(화면이 합치기 아래에 알린다). */
+	language_hide_at_risk: boolean,
 };
 
 /**  보류 사유(sync.md 「보류」). `rejected` 의 `messages` 는 이 기기 검증의 진단 줄(몫·키 경로와 사유, 값은 없음)이다. */
@@ -2310,10 +2332,27 @@ export type SyncDeviceView = {
 	this_device: boolean,
 };
 
+/**  기기 목록과 「해제 뒤 키 교체」 권고(D-79). */
+export type SyncDevicesView = {
+	devices: SyncDeviceView[],
+	/**  마지막 키 교체 뒤 해제한 기기 수. 0 보다 크면 화면이 키 교체를 권한다. */
+	revoked_since_key_change: number,
+};
+
 export type SyncErrorView = {
 	/**  [`SyncProblem::kind`]: 화면이 문구를 고른다. */
 	problem: string,
 	since: number | null,
+};
+
+/**  키 교체 결과. */
+export type SyncRotateView = {
+	key_version: number,
+	/**  새 키를 감싼 복구본을 두었다. 아니면 서버의 옛 복구본이 지워졌다. */
+	recovery_set: boolean,
+	/**  교체 뒤 한 번의 동기화가 실패했으면 그 오류 종류(교체는 끝났고 다음 동기화가 이어 한다). */
+	sync_problem: string | null,
+	status: SyncView,
 };
 
 /**  「지금 동기화」 한 번의 결과와 그 뒤 상태. */
@@ -2341,6 +2380,13 @@ export type SyncScopeView = {
 	held: HeldView | null,
 };
 
+/**  「키 되찾기」의 결과. */
+export type SyncUnlockView = {
+	/**  이 기기에 키가 아예 없었다(복구 초대로 붙은 뒤 암호문구가 틀렸던 새 기기). 화면은 몫 고르기와 첫 동기화(④)로 간다. */
+	fresh: boolean,
+	status: SyncView,
+};
+
 export type SyncView = {
 	/**  연결하지 않았으면 `None`(「서버에 연결」 카드). */
 	connection: SyncConnectionView | null,
@@ -2356,6 +2402,12 @@ export type SyncView = {
 	running: boolean,
 	/**  홈·트레이 할 일로 보이는 오류다. */
 	needs_attention: boolean,
+	/**  이 기기의 동기화 키 판. 연결했는데 키가 없으면 `None`. */
+	key_version: number | null,
+	/**  연결했는데 동기화 키가 없다(복구 초대로 붙은 뒤 암호문구를 맞히지 못함). 「키 되찾기」 카드를 보인다. */
+	needs_key: boolean,
+	/**  이 기기가 바꾼 키의 교체가 아직 끝나지 않았다(다음 동기화가 이어 한다). */
+	rotating: boolean,
 };
 
 export type TextSetting = {

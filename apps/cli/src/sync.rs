@@ -1,15 +1,20 @@
-//! `talkloft sync status·now` (D-71 「크레이트 배치」: 에이전트가 동기화 상태를 읽을 수 있게, `--json`).
+//! `talkloft sync status·now` (D-71 「크레이트 배치」: 에이전트가 동기화 상태를 읽을 수 있게, `--json`)와 키 교체·복구
+//! (`rotate-key`·`recover`·`unlock`, D-79).
 //!
 //! 연결은 앱의 「동기화」 화면에서 한다. CLI 는 설정 DB를 만들지 않고 판을 올리지 않는다. `status` 는 설정 DB 만 읽고
 //! 서버에 묻지 않는다. `now` 는 연결했을 때만 그 서버 하나와 한 번 동기화한다(구현 안내 규칙 11 의 「지금 동기화」).
 //! 받은 값은 앱과 같은 검증을 지나고(`talkloft_runtime::sync::SettingsGate`), 앱이 켜져 있으면 2초 안에 알아챈다.
 //! `--json` 이면 표준 출력에는 JSON 값 하나만 쓴다(규칙 13).
+//!
+//! 복구 암호문구는 명령줄 인자로 받지 않는다(프로세스 목록·셸 기록에 남는다). 표준 입력의 첫 줄로만 받고, 출력에는
+//! 동기화 키·암호문구·복구본이 나오지 않는다.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
+use secrecy::SecretString;
 use serde_json::{Value, json};
 use talkloft_config::Platform;
 use talkloft_runtime::sync::{SyncDriver, SyncOutcome, SyncProblem, SyncStatus};
@@ -32,6 +37,37 @@ enum SyncCommand {
     Status(OutputArgs),
     /// 지금 한 번 동기화한다(연결했을 때만 서버에 보낸다)
     Now(OutputArgs),
+    /// 동기화 키를 바꾼다(해제한 기기가 옛 키를 안다, D-79). 다른 기기는 새 연결 코드로 다시 연결하거나 복구
+    /// 암호문구로 새 키를 되찾는다
+    RotateKey(RotateArgs),
+    /// 복구 초대 링크(`<서버 주소>/recover/<코드>`)로 기존 계정에 붙고 복구 암호문구(표준 입력 첫 줄)로 키를 되찾는다
+    Recover(RecoverArgs),
+    /// 복구 암호문구(표준 입력 첫 줄)로 서버의 복구본을 열어 동기화 키를 되찾는다(다른 기기가 키를 바꿨을 때)
+    Unlock(OutputArgs),
+}
+
+#[derive(Args)]
+struct RotateArgs {
+    /// 새 키를 감싼 복구본을 둘 복구 암호문구를 표준 입력 첫 줄로 받는다
+    #[arg(
+        long,
+        conflicts_with = "no_recovery",
+        required_unless_present = "no_recovery"
+    )]
+    passphrase_stdin: bool,
+    /// 복구본 없이 바꾼다. 서버의 옛 복구본은 지워진다(모든 기기를 잃으면 서버의 데이터를 열 수 없다)
+    #[arg(long)]
+    no_recovery: bool,
+    #[command(flatten)]
+    out: OutputArgs,
+}
+
+#[derive(Args)]
+struct RecoverArgs {
+    /// 관리자가 만든 복구 초대 링크
+    link: String,
+    #[command(flatten)]
+    out: OutputArgs,
 }
 
 #[derive(Args)]
@@ -50,6 +86,15 @@ pub fn run(args: SyncArgs) -> ExitCode {
     let (json, result) = match args.command {
         SyncCommand::Status(out) => (out.json, run_status(args.data_dir, out.json)),
         SyncCommand::Now(out) => (out.json, run_now(args.data_dir, out.json)),
+        SyncCommand::RotateKey(rotate) => (
+            rotate.out.json,
+            run_rotate(args.data_dir, rotate.passphrase_stdin, rotate.out.json),
+        ),
+        SyncCommand::Recover(recover) => (
+            recover.out.json,
+            run_recover(args.data_dir, Some(&recover.link), recover.out.json),
+        ),
+        SyncCommand::Unlock(out) => (out.json, run_recover(args.data_dir, None, out.json)),
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,
@@ -98,16 +143,88 @@ fn run_status(data_dir_arg: Option<PathBuf>, json: bool) -> Result<bool> {
 
 fn run_now(data_dir_arg: Option<PathBuf>, json: bool) -> Result<bool> {
     let driver = driver(data_dir_arg)?;
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .context("tokio 런타임을 만들지 못했다")?;
-    match runtime.block_on(driver.sync_now()) {
+    match runtime()?.block_on(driver.sync_now()) {
         Ok(outcome) => {
             if json {
                 output::print(&format!("{}\n", json!({ "outcome": outcome })))?;
             } else {
                 output::print(&outcome_text(&outcome))?;
+            }
+            Ok(true)
+        }
+        Err(problem) => report_problem(&problem, json),
+    }
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("tokio 런타임을 만들지 못했다")
+}
+
+/// 표준 입력의 첫 줄(끝의 줄바꿈을 뗀다). 비어 있으면 오류다.
+fn passphrase_from_stdin() -> Result<SecretString> {
+    let mut line = zeroize::Zeroizing::new(String::new());
+    std::io::stdin()
+        .read_line(&mut line)
+        .context("표준 입력에서 복구 암호문구를 읽지 못했다")?;
+    let trimmed = line.trim_end_matches(['\r', '\n']);
+    anyhow::ensure!(
+        !trimmed.is_empty(),
+        "표준 입력의 첫 줄에 복구 암호문구를 넣는다"
+    );
+    Ok(SecretString::from(trimmed.to_owned()))
+}
+
+fn run_rotate(data_dir_arg: Option<PathBuf>, with_passphrase: bool, json: bool) -> Result<bool> {
+    let passphrase = with_passphrase.then(passphrase_from_stdin).transpose()?;
+    let driver = driver(data_dir_arg)?;
+    match runtime()?.block_on(driver.rotate_key(passphrase.as_ref())) {
+        Ok(outcome) => {
+            if json {
+                output::print(&format!("{}\n", json!({ "rotated": outcome })))?;
+            } else {
+                let mut text = format!("동기화 키를 {}판으로 바꿨다\n", outcome.key_version);
+                text.push_str(if outcome.recovery_set {
+                    "새 키의 복구본을 서버에 두었다\n"
+                } else {
+                    "서버의 옛 복구본을 지웠다(모든 기기를 잃으면 서버의 데이터를 열 수 없다)\n"
+                });
+                text.push_str(
+                    "다른 기기는 이 기기의 새 연결 코드로 다시 연결하거나 복구 암호문구로 새 키를 되찾는다\n",
+                );
+                if let Err(error) = &outcome.sync {
+                    text.push_str(&format!(
+                        "이어진 동기화가 실패했다: {} ({}). 다음 동기화가 이어 한다\n",
+                        error.message, error.kind
+                    ));
+                }
+                output::print(&text)?;
+            }
+            Ok(true)
+        }
+        Err(problem) => report_problem(&problem, json),
+    }
+}
+
+fn run_recover(data_dir_arg: Option<PathBuf>, link: Option<&str>, json: bool) -> Result<bool> {
+    let passphrase = passphrase_from_stdin()?;
+    let driver = driver(data_dir_arg)?;
+    let result = runtime()?.block_on(async {
+        match link {
+            Some(link) => driver.connect_recovery(link, &passphrase).await.map(|_| ()),
+            None => driver.recover_key(&passphrase).await.map(|_| ()),
+        }
+    });
+    match result {
+        Ok(()) => {
+            if json {
+                output::print(&format!("{}\n", json!({ "recovered": true })))?;
+            } else {
+                output::print(
+                    "동기화 키를 되찾았다. `talkloft sync now` 가 서버의 값을 받아 이 기기의 값과 합친다\n",
+                )?;
             }
             Ok(true)
         }
@@ -147,6 +264,28 @@ fn status_text(status: &SyncStatus) -> String {
             (None, false) => "꺼짐".to_owned(),
         };
         text.push_str(&format!("{:<11} {state}\n", scope.scope));
+    }
+    // 상태는 보안 저장소를 읽지 않는다. 키 판·키 없음·교체 중은 그 실행이 키를 다룬 뒤에야 알고, 이 명령은 실행마다 새
+    // 프로세스라 늘 「모름」이다(`--json` 의 `null`). `talkloft sync now` 의 오류(`missing_secret`·`stale_key`)가 실제 값이다.
+    match (status.needs_key, status.rotating) {
+        (Some(needs_key), Some(rotating)) => text.push_str(&format!(
+            "동기화 키    {}{}\n",
+            if needs_key {
+                "없음(복구 암호문구로 되찾는다)".to_owned()
+            } else {
+                status
+                    .key_version
+                    .map_or_else(|| "있음".to_owned(), |v| format!("{v}판"))
+            },
+            if rotating {
+                ", 교체가 끝나지 않음"
+            } else {
+                ""
+            }
+        )),
+        _ => text.push_str(
+            "동기화 키    이 명령은 보안 저장소를 읽지 않는다(`talkloft sync now` 가 키를 쓴다)\n",
+        ),
     }
     if let Some(error) = &status.last_error {
         text.push_str(&format!(

@@ -28,7 +28,8 @@ use talkloft_store::{
 use talkloft_sync::{
     ApplyGate, ChangedRow, HttpTransport, LinkCode, LinkCodeError, OsRandom, RecoveryError,
     ScopeChange, ServerUrlError, SyncClient, SyncError, SyncKey, SyncReport, SystemClock,
-    Transport, TransportError, check_server_url, parse_invite_link, pending_count,
+    Transport, TransportError, check_server_url, parse_invite_link, parse_recovery_link,
+    pending_count,
 };
 use zeroize::Zeroizing;
 
@@ -49,6 +50,22 @@ use crate::settings::{LoadedSettings, before_json};
 pub const SYNC_KEY_SECRET: &str = "talkloft-sync-key";
 /// 보안 저장소에서 기기 토큰을 두는 이름.
 pub const SYNC_TOKEN_SECRET: &str = "talkloft-sync-device-token";
+/// 키를 바꾼 기기가 옛 키 판의 봉투를 모두 다시 봉할 때까지 들고 있는 옛 키(D-79). 다 봉하면 지운다.
+pub const SYNC_PREVIOUS_KEY_SECRET: &str = "talkloft-sync-key-previous";
+/// 키를 바꾸는 도중의 새 키. 서버가 키 판 올리기를 받으면 지금 키가 되고 지운다 — 그 전에 끊기면 다음 동기화가 같은
+/// 새 키로 이어 한다(서버는 같은 교체를 다시 받아도 된다).
+pub const SYNC_NEXT_KEY_SECRET: &str = "talkloft-sync-key-next";
+/// 키를 바꾸는 도중의 새 키를 감싼 복구본(JSON). 이어 할 때 사람이 암호문구를 다시 넣지 않게 둔다. 서버에 올라가는
+/// 값이라 비밀은 아니지만 새 키와 함께 지운다.
+pub const SYNC_NEXT_RECOVERY_SECRET: &str = "talkloft-sync-key-next-recovery";
+
+/// 동기화 키에 딸린 보안 저장소 이름 모두(「연결 끊기」가 지운다).
+const KEY_SECRETS: [&str; 4] = [
+    SYNC_KEY_SECRET,
+    SYNC_PREVIOUS_KEY_SECRET,
+    SYNC_NEXT_KEY_SECRET,
+    SYNC_NEXT_RECOVERY_SECRET,
+];
 
 /// 동기화 오류가 이만큼 이어지면 홈·트레이에 할 일로 보인다(D-71 「데스크톱에서 보이는 것」: 「하루 넘게 서버에 닿지
 /// 못함」). 기기 토큰 거절처럼 저절로 풀리지 않는 것은 바로 보인다.
@@ -311,6 +328,8 @@ pub enum SyncProblem {
     Secret(String),
     #[error("초대 링크의 모양이 틀렸다(`<서버 주소>/invite/<코드>`)")]
     BadInvite,
+    #[error("복구 초대 링크의 모양이 틀렸다(`<서버 주소>/recover/<코드>`)")]
+    BadRecoveryLink,
     #[error("연결 코드를 읽지 못했다: {0}")]
     BadLinkCode(LinkCodeError),
     #[error("서버 주소: {0}")]
@@ -328,6 +347,30 @@ pub enum SyncProblem {
     Server(String),
     #[error("복구 암호문구: {0}")]
     Recovery(String),
+    /// 복구 암호문구가 서버의 복구본을 열지 못했다(틀린 암호문구). 다시 넣을 수 있다.
+    #[error("복구 암호문구가 맞지 않는다")]
+    WrongPassphrase,
+    /// 서버에 이 계정의 복구본이 없다(복구 암호문구를 정한 적이 없거나, 키를 바꿀 때 정하지 않았다).
+    #[error("서버에 이 계정의 복구본이 없다. 다른 기기의 새 연결 코드로 연결한다")]
+    NoRecoveryKey,
+    /// 서버의 복구본이 옛 키 판을 감쌌다(키를 바꾼 뒤 복구 암호문구를 다시 정하지 않았다).
+    #[error(
+        "서버의 복구본이 옛 동기화 키의 것이다. 키를 바꾼 기기에서 복구 암호문구를 다시 정하거나 새 연결 코드로 연결한다"
+    )]
+    RecoveryStale,
+    /// 다른 기기가 동기화 키를 바꿔 이 기기의 키가 옛 판이다(D-79).
+    #[error(
+        "다른 기기가 동기화 키를 바꿨다. 새 연결 코드로 다시 연결하거나 복구 암호문구로 새 키를 되찾는다"
+    )]
+    StaleKey,
+    /// 키를 바꾸려 했는데 다른 기기가 먼저 바꿨다. 이 기기의 키도 옛 판이 됐다.
+    #[error(
+        "다른 기기가 먼저 동기화 키를 바꿨다. 새 연결 코드로 다시 연결하거나 복구 암호문구로 새 키를 되찾는다"
+    )]
+    KeyConflict,
+    /// 지난 키 교체의 다시 봉하기가 아직 끝나지 않았다. 동기화가 끝나면 다시 바꿀 수 있다.
+    #[error("지난 키 교체가 아직 끝나지 않았다. 지금 동기화를 한 번 마친 뒤 다시 한다")]
+    RotationInProgress,
     #[error("설정 DB: {0}")]
     Store(String),
     /// 기록 몫을 켰는데 기록 DB 를 열지 못했다(없거나 판이 다름).
@@ -344,6 +387,7 @@ impl SyncProblem {
             Self::MissingSecret => "missing_secret",
             Self::Secret(_) => "secret",
             Self::BadInvite => "bad_invite",
+            Self::BadRecoveryLink => "bad_recovery_link",
             Self::BadLinkCode(_) => "bad_link_code",
             Self::ServerUrl(ServerUrlError::InsecureHttp) => "insecure_http",
             Self::ServerUrl(_) => "bad_server_url",
@@ -353,16 +397,26 @@ impl SyncProblem {
             Self::InvalidCode => "invalid_code",
             Self::Server(_) => "server",
             Self::Recovery(_) => "recovery",
+            Self::WrongPassphrase => "wrong_passphrase",
+            Self::NoRecoveryKey => "no_recovery_key",
+            Self::RecoveryStale => "recovery_stale",
+            Self::StaleKey => "stale_key",
+            Self::KeyConflict => "key_conflict",
+            Self::RotationInProgress => "rotation_in_progress",
             Self::Store(_) => "store",
             Self::HistoryUnavailable => "history_unavailable",
         }
     }
 
-    /// 저절로 풀리지 않아 바로 할 일로 보일 오류(해제된 기기, 판이 다름, 키가 없음).
+    /// 저절로 풀리지 않아 바로 할 일로 보일 오류(해제된 기기, 판이 다름, 키가 없음, 다른 기기가 키를 바꿈).
     pub fn needs_attention_now(&self) -> bool {
         matches!(
             self,
-            Self::Unauthorized | Self::Protocol { .. } | Self::MissingSecret
+            Self::Unauthorized
+                | Self::Protocol { .. }
+                | Self::MissingSecret
+                | Self::StaleKey
+                | Self::KeyConflict
         )
     }
 }
@@ -376,6 +430,9 @@ impl From<TransportError> for SyncProblem {
                 Self::Protocol { server, client }
             }
             TransportError::InvalidCode => Self::InvalidCode,
+            TransportError::StaleKey => Self::StaleKey,
+            TransportError::KeyConflict => Self::KeyConflict,
+            TransportError::NoRecoveryKey => Self::NoRecoveryKey,
             TransportError::Server(reason) => Self::Server(reason),
         }
     }
@@ -421,8 +478,27 @@ pub struct SyncStatus {
     pub overwritten: BTreeMap<String, usize>,
     /// 지금 동기화하는 중이다.
     pub running: bool,
-    /// 홈·트레이에 할 일로 보일 오류가 있다([`SyncProblem::needs_attention_now`], 또는 하루 넘게 실패).
+    /// 홈·트레이에 할 일로 보일 오류가 있다([`SyncProblem::needs_attention_now`], 또는 하루 넘게 실패, 또는 키가
+    /// 바뀌어 보류됐거나 키가 없음).
     pub needs_attention: bool,
+    /// 이 기기가 가진 동기화 키 판. 키가 없거나 이번 실행에서 아직 키를 보지 않았으면 `None`.
+    pub key_version: Option<u32>,
+    /// 연결했는데 동기화 키가 없다(복구 초대로 붙은 뒤 암호문구를 아직 맞히지 못함). 복구 암호문구를 넣어야 한다.
+    /// `None` 은 이번 실행에서 아직 키를 보지 않았다는 뜻이다 — 상태는 보안 저장소를 읽지 않고, 동기화·교체·복구·연결이
+    /// 키를 다룬 뒤에야 안다. CLI `talkloft sync status` 는 실행마다 새 프로세스라 늘 `None` 이다.
+    pub needs_key: Option<bool>,
+    /// 이 기기가 바꾼 키의 교체가 아직 끝나지 않았다(서버에 알리기나 옛 봉투 다시 봉하기가 남음). 다음 동기화가 이어 한다.
+    /// `None` 은 [`needs_key`](Self::needs_key) 와 같은 뜻이다.
+    pub rotating: Option<bool>,
+}
+
+/// 복구 암호문구로 키를 되찾은 결과.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct RecoveredKey {
+    /// 되찾기 전에 이 기기에 동기화 키가 아예 없었다(복구 초대로 붙은 새 기기). 그러면 부르는 쪽은 연결 코드로 붙을 때처럼
+    /// 몫 고르기와 첫 동기화(④)로 간다 — 새 기기의 처음 값이 지금 시각이라 서버의 옛 톰스톤을 이길 수 있어 「바꾸기」를 고를
+    /// 자리가 필요하다. 옛 키만 있던 기기(다른 기기가 키를 바꿈)는 `false` 이고 평소처럼 합친다.
+    pub fresh: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -521,6 +597,26 @@ impl std::fmt::Debug for LinkCodeText {
     }
 }
 
+/// 「동기화」 화면의 기기 목록.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct SyncDeviceList {
+    pub devices: Vec<SyncDevice>,
+    /// 마지막 키 교체 뒤 해제한 기기 수. 0 보다 크면 키 교체를 권한다 — 해제한 기기는 지금 동기화 키를 아직 안다
+    /// (D-71 「대가」, D-79).
+    pub revoked_since_key_change: u32,
+}
+
+/// 키 교체 결과.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RotateOutcome {
+    /// 새 키 판.
+    pub key_version: u32,
+    /// 새 키를 감싼 복구본을 서버에 두었다. 아니면 서버의 옛 복구본이 지워졌다.
+    pub recovery_set: bool,
+    /// 교체 뒤 한 번의 동기화 결과. 실패했으면 그 오류(교체 자체는 끝났고 다음 동기화가 이어 한다).
+    pub sync: Result<SyncOutcome, SyncErrorInfo>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SyncDevice {
     pub device_id: String,
@@ -535,6 +631,16 @@ pub struct SyncDevice {
 pub(crate) struct SyncMemory {
     last_error: Option<(SyncProblem, i64)>,
     overwritten: BTreeMap<String, usize>,
+    keys: KeyMemory,
+}
+
+/// 마지막으로 보안 저장소의 키를 본 때의 것(상태가 키체인을 읽지 않게).
+#[derive(Debug, Default, Clone, Copy)]
+struct KeyMemory {
+    observed: bool,
+    version: Option<u32>,
+    needs_key: bool,
+    rotating: bool,
 }
 
 /// 동기화 진입점. [`Host`](crate::Host) 가 하나를 들고([`Host::sync`](crate::Host::sync)), CLI 처럼 받아쓰기 구성 없이 동기화만 하는 쪽은
@@ -550,6 +656,8 @@ pub struct SyncDriver {
     run: tokio::sync::Mutex<()>,
     running: std::sync::atomic::AtomicBool,
     memory: Mutex<SyncMemory>,
+    /// 복구본을 감쌀 때의 Argon2id 매개변수. 늘 권장값이고, 시험만 작은 값으로 바꾼다(열 때는 복구본에 실린 값을 쓴다).
+    recovery_params: Mutex<talkloft_sync::RecoveryParams>,
 }
 
 /// 하나씩 돌리는 잠금과 「도는 중」 표시를 함께 쥔다.
@@ -585,6 +693,7 @@ impl SyncDriver {
             run: tokio::sync::Mutex::new(()),
             running: std::sync::atomic::AtomicBool::new(false),
             memory: Mutex::new(SyncMemory::default()),
+            recovery_params: Mutex::new(talkloft_sync::RecoveryParams::RECOMMENDED),
         }
     }
 
@@ -612,6 +721,38 @@ impl SyncDriver {
             _guard: guard,
             flag: &self.running,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn use_fast_recovery_params(&self) {
+        *self
+            .recovery_params
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = talkloft_sync::RecoveryParams {
+            memory_kib: 8,
+            iterations: 1,
+            parallelism: 1,
+        };
+    }
+
+    fn wrap(
+        &self,
+        key: &SyncKey,
+        passphrase: &SecretString,
+        account_id: &str,
+    ) -> Result<talkloft_sync::proto::WrappedKey, SyncProblem> {
+        let params = *self
+            .recovery_params
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        talkloft_sync::wrap_key_with(
+            key,
+            passphrase.expose_secret(),
+            account_id,
+            params,
+            &mut OsRandom,
+        )
+        .map_err(|e| SyncProblem::Recovery(e.to_string()))
     }
 
     fn sync_memory(&self) -> std::sync::MutexGuard<'_, SyncMemory> {
@@ -655,6 +796,31 @@ impl SyncDriver {
         Ok((key, token))
     }
 
+    fn read_key(&self, name: &str) -> Result<Option<SyncKey>, SyncProblem> {
+        Ok(self
+            .read_secret(name)?
+            .and_then(|text| decode_key(text.expose_secret())))
+    }
+
+    fn write_secret(&self, name: &str, value: SecretString) -> Result<(), SyncProblem> {
+        self.secrets()
+            .store()
+            .set(name, &value)
+            .map_err(|e| SyncProblem::Secret(e.to_string()))
+    }
+
+    fn delete_secret(&self, name: &str) -> Result<(), SyncProblem> {
+        self.secrets()
+            .store()
+            .delete(name)
+            .map_err(|e| SyncProblem::Secret(e.to_string()))
+            .map(|_| ())
+    }
+
+    fn write_key(&self, name: &str, key: &SyncKey) -> Result<(), SyncProblem> {
+        self.write_secret(name, SecretString::from(encode_key(key).to_string()))
+    }
+
     fn save_sync_secrets(&self, key: &SyncKey, token: &str) -> Result<(), SyncProblem> {
         let store = self.secrets().store();
         let set = |name: &str, value: SecretString| {
@@ -680,8 +846,48 @@ impl SyncDriver {
         Ok((transport, key, connection))
     }
 
+    /// 기기 토큰만 실은 전송(키가 없어도 된다 — 복구 암호문구로 키를 되찾을 때).
+    fn token_transport(&self, store: &SettingsStore) -> Result<HttpTransport, SyncProblem> {
+        let connection = store.sync_connection()?.ok_or(SyncProblem::NotConnected)?;
+        let token = self
+            .read_secret(SYNC_TOKEN_SECRET)?
+            .ok_or(SyncProblem::MissingSecret)?;
+        Ok(HttpTransport::new(&connection.server_url)?
+            .with_device_token(token.expose_secret().to_owned()))
+    }
+
     fn client(&self, key: &SyncKey) -> SyncClient<OsRandom, SystemClock> {
         SyncClient::new(key.derive(), self.device_id(), OsRandom, SystemClock)
+    }
+
+    /// 보안 저장소의 키 상태를 이번 실행의 기억에 남긴다(동기화·교체·복구·연결 뒤). 연결하지 않았으면 비운다.
+    fn note_keys(&self) {
+        let connected = self.connected();
+        let version = self
+            .read_key(SYNC_KEY_SECRET)
+            .ok()
+            .flatten()
+            .map(|k| k.version());
+        let next = self
+            .read_secret(SYNC_NEXT_KEY_SECRET)
+            .ok()
+            .flatten()
+            .is_some();
+        let previous = self
+            .read_key(SYNC_PREVIOUS_KEY_SECRET)
+            .ok()
+            .flatten()
+            .map(|k| k.version());
+        self.sync_memory().keys = if connected {
+            KeyMemory {
+                observed: true,
+                version,
+                needs_key: version.is_none(),
+                rotating: next || previous.zip(version).is_some_and(|(p, v)| p < v),
+            }
+        } else {
+            KeyMemory::default()
+        };
     }
 
     /// 결과를 이번 실행의 기억에 남긴다. 성공하면 오류가 풀리고, 실패가 이어지면 처음 난 때를 그대로 둔다.
@@ -728,7 +934,10 @@ impl SyncDriver {
             let (key, _) = self.sync_secrets()?;
             Ok((store, key))
         }) {
-            Ok((store, key)) => self.sync_once_with(store, transport, &key, None).await,
+            Ok((mut store, key)) => match self.resume_rotation(&mut store, transport, key).await {
+                Ok(key) => self.sync_once_with(store, transport, &key, None).await,
+                Err(problem) => Err(problem),
+            },
             Err(problem) => Err(problem),
         };
         self.remember(&result);
@@ -749,12 +958,16 @@ impl SyncDriver {
             }
             Err(problem) => tracing::warn!(kind = problem.kind(), "sync failed"),
         }
+        self.note_keys();
         result
     }
 
     async fn sync_once(&self, first: Option<FirstSync>) -> Result<SyncOutcome, SyncProblem> {
-        let store = self.sync_store()?;
+        let mut store = self.sync_store()?;
         let (mut transport, key, _) = self.connected_transport(&store)?;
+        let key = self
+            .resume_rotation(&mut store, &mut transport, key)
+            .await?;
         self.sync_once_with(store, &mut transport, &key, first)
             .await
     }
@@ -768,6 +981,12 @@ impl SyncDriver {
         first: Option<FirstSync>,
     ) -> Result<SyncOutcome, SyncProblem> {
         let mut client = self.client(key);
+        let previous = self
+            .read_key(SYNC_PREVIOUS_KEY_SECRET)?
+            .filter(|p| p.version() < key.version());
+        if let Some(previous) = &previous {
+            client = client.with_previous(previous.derive());
+        }
         let mut gate = SettingsGate::new(self.platform());
         let mode = first.unwrap_or_default();
         let report = match self.history_store() {
@@ -783,7 +1002,209 @@ impl SyncDriver {
                     .await?
             }
         };
+        if report.resealed.is_some_and(|r| r.left == 0) {
+            // 옛 키 판의 봉투를 모두 새 키로 다시 봉했다. 옛 키는 더 필요 없다.
+            self.delete_secret(SYNC_PREVIOUS_KEY_SECRET)?;
+            tracing::info!("sync key rotation finished");
+        }
         Ok(SyncOutcome::from_report(&report))
+    }
+
+    /// 끊긴 키 교체를 이어 한다: 새 키가 남아 있으면 서버에 같은 교체를 다시 알리고(서버는 이미 받았으면 그대로 답한다)
+    /// 새 키를 지금 키로 삼는다. 돌려주는 키가 이번 동기화의 지금 키다.
+    async fn resume_rotation<T: Transport>(
+        &self,
+        store: &mut SettingsStore,
+        transport: &mut T,
+        key: SyncKey,
+    ) -> Result<SyncKey, SyncProblem> {
+        let Some(next) = self.read_key(SYNC_NEXT_KEY_SECRET)? else {
+            return Ok(key);
+        };
+        if next.version() != key.version() + 1 {
+            // 이미 지금 키가 된 새 키(지우기 전에 끊김)이거나 쓸모없는 값이다.
+            self.delete_secret(SYNC_NEXT_KEY_SECRET)?;
+            self.delete_secret(SYNC_NEXT_RECOVERY_SECRET)?;
+            if next.version() == key.version() {
+                // 지금 키를 쓴 뒤 진행을 비우기 전에 끊겼을 수 있다. 다시 비운다 — 이미 비웠으면 처음부터 한 번 더 받을 뿐이다.
+                talkloft_sync::reset_for_new_key(store, self.device_id(), UnixMillis::now())?;
+            }
+            return Ok(key);
+        }
+        let recovery = self
+            .read_secret(SYNC_NEXT_RECOVERY_SECRET)?
+            .and_then(|json| serde_json::from_str(json.expose_secret()).ok());
+        self.finish_rotation(store, transport, &key, &next, recovery)
+            .await?;
+        Ok(next)
+    }
+
+    /// 서버에 키 판 올리기를 알리고, 받으면 보안 저장소에서 옛 키를 「옛 키」로, 새 키를 지금 키로 옮긴 뒤 이 기기의
+    /// 동기화 진행을 비운다. 다른 기기가 먼저 바꿨으면 새 키를 버리고 [`SyncProblem::KeyConflict`].
+    async fn finish_rotation<T: Transport>(
+        &self,
+        store: &mut SettingsStore,
+        transport: &mut T,
+        key: &SyncKey,
+        next: &SyncKey,
+        recovery: Option<talkloft_sync::proto::WrappedKey>,
+    ) -> Result<(), SyncProblem> {
+        match self
+            .client(key)
+            .announce_rotation(transport, &next.derive(), recovery)
+            .await
+        {
+            Ok(()) => {}
+            Err(SyncError::Transport(TransportError::KeyConflict)) => {
+                self.delete_secret(SYNC_NEXT_KEY_SECRET)?;
+                self.delete_secret(SYNC_NEXT_RECOVERY_SECRET)?;
+                return Err(SyncProblem::KeyConflict);
+            }
+            Err(error) => return Err(error.into()),
+        }
+        // 이 차례로 쓴다: 옛 키 → 지금 키 → 새 키 지우기. 사이에 끊겨도 다음 동기화가 남은 새 키로 이어 하거나(지금
+        // 키가 아직 옛 것), 이미 지금 키가 된 새 키를 지운다.
+        self.write_key(SYNC_PREVIOUS_KEY_SECRET, key)?;
+        self.write_key(SYNC_KEY_SECRET, next)?;
+        self.delete_secret(SYNC_NEXT_KEY_SECRET)?;
+        self.delete_secret(SYNC_NEXT_RECOVERY_SECRET)?;
+        talkloft_sync::reset_for_new_key(store, self.device_id(), UnixMillis::now())?;
+        tracing::info!(key_version = next.version(), "sync key changed");
+        Ok(())
+    }
+
+    /// 동기화 키를 바꾼다(D-79, 기기 해제 뒤 권하는 할 일). 새 무작위 키(판 + 1)를 만들어 서버의 키 판을 올리고, 옛 키
+    /// 판의 봉투를 모두 새 키로 다시 봉해 올린다. 다른 기기는 새 연결 코드로 다시 연결하거나 복구 암호문구로 새 키를
+    /// 되찾는다 — 그 전까지 그 기기들은 받지도 올리지도 않고 보류한다.
+    ///
+    /// `passphrase` 를 주면 새 키를 감싼 복구본을 함께 둔다. 주지 않으면 서버의 옛 복구본이 지워진다(옛 키를 감싼
+    /// 사본으로는 새 키를 되찾지 못한다). 서버에 알린 뒤 끊기면 다음 동기화가 같은 새 키로 이어 한다.
+    pub async fn rotate_key(
+        &self,
+        passphrase: Option<&SecretString>,
+    ) -> Result<RotateOutcome, SyncProblem> {
+        let store = self.sync_store()?;
+        let mut transport = self.connected_transport(&store)?.0;
+        drop(store);
+        self.rotate_key_with(&mut transport, passphrase).await
+    }
+
+    pub(crate) async fn rotate_key_with<T: Transport>(
+        &self,
+        transport: &mut T,
+        passphrase: Option<&SecretString>,
+    ) -> Result<RotateOutcome, SyncProblem> {
+        let _running = self.sync_lock().await;
+        let mut store = self.sync_store()?;
+        let connection = store.sync_connection()?.ok_or(SyncProblem::NotConnected)?;
+        let (key, _) = self.sync_secrets()?;
+        if self
+            .read_key(SYNC_PREVIOUS_KEY_SECRET)?
+            .is_some_and(|p| p.version() < key.version())
+        {
+            // 지난 교체의 옛 봉투가 남았다. 옛 키를 덮으면 그 봉투는 아무도 열지 못한다.
+            return Err(SyncProblem::RotationInProgress);
+        }
+        let next = match self.read_key(SYNC_NEXT_KEY_SECRET)? {
+            Some(next) if next.version() == key.version() + 1 => next,
+            _ => key
+                .next(&mut OsRandom)
+                .map_err(|e| SyncProblem::Secret(e.to_string()))?,
+        };
+        let recovery = match passphrase {
+            Some(passphrase) => Some(self.wrap(&next, passphrase, &connection.account_id)?),
+            None => None,
+        };
+        // 서버에 알리기 전에 새 키를 둔다. 알린 뒤 끊겨도 이 키로 이어 한다(잃으면 아무도 새 키를 갖지 못한다).
+        self.write_key(SYNC_NEXT_KEY_SECRET, &next)?;
+        match &recovery {
+            Some(wrapped) => self.write_secret(
+                SYNC_NEXT_RECOVERY_SECRET,
+                SecretString::from(serde_json::to_string(wrapped).expect("wrapped key serializes")),
+            )?,
+            None => self.delete_secret(SYNC_NEXT_RECOVERY_SECRET)?,
+        }
+        let recovery_set = recovery.is_some();
+        let result = self
+            .finish_rotation(&mut store, transport, &key, &next, recovery)
+            .await;
+        self.remember(&result);
+        if let Err(problem) = result {
+            self.note_keys();
+            return Err(problem);
+        }
+        let sync = self.sync_once_with(store, transport, &next, None).await;
+        self.remember(&sync);
+        self.note_keys();
+        Ok(RotateOutcome {
+            key_version: next.version(),
+            recovery_set,
+            sync: sync.map_err(|p| SyncErrorInfo {
+                kind: p.kind().to_owned(),
+                message: p.to_string(),
+                since: UnixMillis::now().0,
+            }),
+        })
+    }
+
+    /// 복구 암호문구로 서버의 복구본을 열어 동기화 키를 되찾는다(D-79). 복구 초대로 붙은 새 기기, 다른 기기가 키를
+    /// 바꿔 보류된 기기가 쓴다. 되찾으면 이 기기의 동기화 진행을 비우고 보류를 푼다 — 다음 동기화가 처음부터 받아 합친다.
+    pub async fn recover_key(
+        &self,
+        passphrase: &SecretString,
+    ) -> Result<RecoveredKey, SyncProblem> {
+        let store = self.sync_store()?;
+        let mut transport = self.token_transport(&store)?;
+        drop(store);
+        self.recover_key_with(&mut transport, passphrase).await
+    }
+
+    pub(crate) async fn recover_key_with<T: Transport>(
+        &self,
+        transport: &mut T,
+        passphrase: &SecretString,
+    ) -> Result<RecoveredKey, SyncProblem> {
+        let _running = self.sync_lock().await;
+        let mut store = self.sync_store()?;
+        let connection = store.sync_connection()?.ok_or(SyncProblem::NotConnected)?;
+        let fresh = self.read_key(SYNC_KEY_SECRET)?.is_none();
+        let result = self
+            .recover_into(&mut store, &connection, transport, passphrase)
+            .await;
+        self.note_keys();
+        result.map(|()| RecoveredKey { fresh })
+    }
+
+    async fn recover_into<T: Transport>(
+        &self,
+        store: &mut SettingsStore,
+        connection: &talkloft_store::SyncConnection,
+        transport: &mut T,
+        passphrase: &SecretString,
+    ) -> Result<(), SyncProblem> {
+        let response = transport.recovery_key().await?;
+        let wrapped = response.wrapped.ok_or(SyncProblem::NoRecoveryKey)?;
+        if wrapped.key_version < response.key_version {
+            return Err(SyncProblem::RecoveryStale);
+        }
+        let key =
+            talkloft_sync::unwrap_key(&wrapped, passphrase.expose_secret(), &connection.account_id)
+                .map_err(|e| match e {
+                    RecoveryError::WrongPassphrase => SyncProblem::WrongPassphrase,
+                    other => SyncProblem::Recovery(other.to_string()),
+                })?;
+        self.write_key(SYNC_KEY_SECRET, &key)?;
+        for name in [
+            SYNC_PREVIOUS_KEY_SECRET,
+            SYNC_NEXT_KEY_SECRET,
+            SYNC_NEXT_RECOVERY_SECRET,
+        ] {
+            self.delete_secret(name)?;
+        }
+        talkloft_sync::reset_for_new_key(store, self.device_id(), UnixMillis::now())?;
+        self.sync_memory().last_error = None;
+        tracing::info!(key_version = key.version(), "sync key recovered");
+        Ok(())
     }
 
     /// 지금 상태. 설정 DB 를 읽기만 하고 서버에 묻지 않는다.
@@ -824,11 +1245,22 @@ impl SyncDriver {
             });
         }
         // 오류가 이어지는 동안 마지막으로 받은 때(받은 적이 없으면 처음 실패한 때)부터 하루가 지났는가.
-        status.needs_attention = memory.last_error.as_ref().is_some_and(|(problem, since)| {
-            let reference = status.last_synced_at.unwrap_or(*since);
-            problem.needs_attention_now()
-                || UnixMillis::now().0 - reference >= SYNC_TROUBLE_AFTER_MS
-        });
+        // 보안 저장소는 읽지 않는다(상태는 설정 DB 와 이번 실행의 기억만). 키 판·교체 중은 마지막으로 키를 다룬 때의 것이다.
+        let keys = memory.keys;
+        status.key_version = keys.version;
+        status.needs_key = keys.observed.then_some(keys.needs_key);
+        status.rotating = keys.observed.then_some(keys.rotating);
+        let key_changed = status
+            .scopes
+            .iter()
+            .any(|s| matches!(s.held, Some(HoldReason::KeyVersion { .. })));
+        status.needs_attention = status.needs_key == Some(true)
+            || key_changed
+            || memory.last_error.as_ref().is_some_and(|(problem, since)| {
+                let reference = status.last_synced_at.unwrap_or(*since);
+                problem.needs_attention_now()
+                    || UnixMillis::now().0 - reference >= SYNC_TROUBLE_AFTER_MS
+            });
         Ok(status)
     }
 
@@ -859,10 +1291,36 @@ impl SyncDriver {
         let server = check_server_url(&server).map_err(SyncProblem::ServerUrl)?;
         let key =
             SyncKey::generate(&mut OsRandom).map_err(|e| SyncProblem::Secret(e.to_string()))?;
-        self.connect_with(&server, &key, |transport, device_id, name| async move {
-            transport.connect_invite(&code, &device_id, &name).await
-        })
+        self.connect_with(
+            &server,
+            Some(&key),
+            |transport, device_id, name| async move {
+                transport.connect_invite(&code, &device_id, &name).await
+            },
+        )
         .await
+    }
+
+    /// 관리자가 만든 복구 초대(`<서버 주소>/recover/<코드>`)로 이 기기를 기존 계정에 붙이고 복구 암호문구로 동기화 키를
+    /// 되찾는다(모든 기기를 잃었을 때, D-71 「복구본」). 붙은 뒤 암호문구가 틀리면 [`SyncProblem::WrongPassphrase`] 이고
+    /// 이 기기는 키 없이 연결된 채로 남는다 — [`recover_key`](Self::recover_key) 로 다시 넣는다(초대는 이미 썼다).
+    /// 그 계정에 복구본이 없으면 서버가 초대를 쓰지 않고 거절한다([`SyncProblem::NoRecoveryKey`]).
+    pub async fn connect_recovery(
+        &self,
+        link: &str,
+        passphrase: &SecretString,
+    ) -> Result<SyncConnectionInfo, SyncProblem> {
+        let info = {
+            let _running = self.sync_lock().await;
+            let (server, code) = parse_recovery_link(link).ok_or(SyncProblem::BadRecoveryLink)?;
+            let server = check_server_url(&server).map_err(SyncProblem::ServerUrl)?;
+            self.connect_with(&server, None, |transport, device_id, name| async move {
+                transport.connect_recover(&code, &device_id, &name).await
+            })
+            .await?
+        };
+        self.recover_key(passphrase).await?;
+        Ok(info)
     }
 
     /// 다른 기기의 연결 코드(QR 과 같은 글자)로 이 기기를 그 계정에 붙인다. 동기화 키는 연결 코드의 것이다.
@@ -873,7 +1331,7 @@ impl SyncDriver {
         let token = link.link_token.clone();
         self.connect_with(
             &server,
-            &link.key,
+            Some(&link.key),
             |transport, device_id, name| async move {
                 transport.connect_link(&token, &device_id, &name).await
             },
@@ -884,7 +1342,7 @@ impl SyncDriver {
     async fn connect_with<F, Fut>(
         &self,
         server: &str,
-        key: &SyncKey,
+        key: Option<&SyncKey>,
         connect: F,
     ) -> Result<SyncConnectionInfo, SyncProblem>
     where
@@ -904,7 +1362,19 @@ impl SyncDriver {
             self.device_name().to_owned(),
         )
         .await?;
-        self.save_sync_secrets(key, &response.device_token)?;
+        match key {
+            Some(key) => self.save_sync_secrets(key, &response.device_token)?,
+            // 복구 초대: 키는 붙은 뒤 복구본에서 되찾는다. 지난 연결의 키가 남지 않게 지운다.
+            None => {
+                for name in KEY_SECRETS {
+                    self.delete_secret(name)?;
+                }
+                self.write_secret(
+                    SYNC_TOKEN_SECRET,
+                    SecretString::from(response.device_token.clone()),
+                )?;
+            }
+        }
         if let Err(error) = talkloft_sync::connect(
             &mut store,
             server,
@@ -914,12 +1384,13 @@ impl SyncDriver {
         ) {
             // 연결을 적지 못했으면 방금 둔 키·토큰을 남기지 않는다(다음 연결이 덮기 전까지 보안 저장소에 고아로 남는다).
             let secrets = self.secrets().store();
-            for name in [SYNC_KEY_SECRET, SYNC_TOKEN_SECRET] {
+            for name in KEY_SECRETS.into_iter().chain([SYNC_TOKEN_SECRET]) {
                 let _ = secrets.delete(name);
             }
             return Err(error.into());
         }
         self.sync_memory().last_error = None;
+        self.note_keys();
         tracing::info!("sync connected");
         Ok(SyncConnectionInfo {
             server_url: server.to_owned(),
@@ -981,26 +1452,30 @@ impl SyncDriver {
         })
     }
 
-    pub async fn devices(&self) -> Result<Vec<SyncDevice>, SyncProblem> {
+    pub async fn devices(&self) -> Result<SyncDeviceList, SyncProblem> {
         let store = self.sync_store()?;
-        let (transport, _, _) = self.connected_transport(&store)?;
+        let transport = self.token_transport(&store)?;
         let result = transport.devices().await.map_err(SyncProblem::from);
         self.remember(&result);
-        Ok(result?
-            .devices
-            .into_iter()
-            .map(|d| SyncDevice {
-                device_id: d.device_id,
-                name: d.name,
-                connected_at: d.connected_at,
-                last_seen_at: d.last_seen_at,
-                this_device: d.this_device,
-            })
-            .collect())
+        let list = result?;
+        Ok(SyncDeviceList {
+            devices: list
+                .devices
+                .into_iter()
+                .map(|d| SyncDevice {
+                    device_id: d.device_id,
+                    name: d.name,
+                    connected_at: d.connected_at,
+                    last_seen_at: d.last_seen_at,
+                    this_device: d.this_device,
+                })
+                .collect(),
+            revoked_since_key_change: list.revoked_since_key_change,
+        })
     }
 
     /// 기기 하나를 해제한다(그 기기의 토큰이 무효가 된다). 해제는 서버 접근만 끊는다 — 그 기기가 가진 동기화 키와 로컬
-    /// 값은 남는다(D-71 「대가」, 키 교체는 작업 F).
+    /// 값은 남는다(D-71 「대가」). 그래서 기기 목록이 「해제 뒤 키 교체」를 권한다([`rotate_key`](Self::rotate_key), D-79).
     pub async fn revoke(&self, device_id: &str) -> Result<(), SyncProblem> {
         let store = self.sync_store()?;
         let (transport, _, _) = self.connected_transport(&store)?;
@@ -1011,16 +1486,7 @@ impl SyncDriver {
     pub async fn set_recovery(&self, passphrase: &SecretString) -> Result<(), SyncProblem> {
         let store = self.sync_store()?;
         let (transport, key, connection) = self.connected_transport(&store)?;
-        let wrapped = talkloft_sync::wrap_key(
-            &key,
-            passphrase.expose_secret(),
-            &connection.account_id,
-            &mut OsRandom,
-        )
-        .map_err(|e| match e {
-            RecoveryError::PassphraseTooShort => SyncProblem::Recovery(e.to_string()),
-            other => SyncProblem::Recovery(other.to_string()),
-        })?;
+        let wrapped = self.wrap(&key, passphrase, &connection.account_id)?;
         Ok(transport.put_recovery_key(&wrapped).await?)
     }
 
@@ -1029,19 +1495,16 @@ impl SyncDriver {
     pub async fn disconnect(&self) -> Result<bool, SyncProblem> {
         let _running = self.sync_lock().await;
         let mut store = self.sync_store()?;
-        let revoked = match self.connected_transport(&store) {
-            Ok((transport, _, _)) => transport
+        let revoked = match self.token_transport(&store) {
+            Ok(transport) => transport
                 .revoke_device(&self.device_id().to_string())
                 .await
                 .is_ok(),
             Err(_) => false,
         };
         talkloft_sync::disconnect(&mut store, self.device_id())?;
-        let secrets = self.secrets().store();
-        for name in [SYNC_KEY_SECRET, SYNC_TOKEN_SECRET] {
-            secrets
-                .delete(name)
-                .map_err(|e| SyncProblem::Secret(e.to_string()))?;
+        for name in KEY_SECRETS.into_iter().chain([SYNC_TOKEN_SECRET]) {
+            self.delete_secret(name)?;
         }
         *self.sync_memory() = SyncMemory::default();
         tracing::info!(revoked, "sync disconnected");

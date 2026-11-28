@@ -9,10 +9,13 @@ use talkloft_store::{
     SettingsStore, SettingsTable, SettingsWrite, Store, SyncRowState, SyncScopeState, UnixMillis,
 };
 use talkloft_sync_proto::{
-    MAX_ROWS_PER_REQUEST, PROTOCOL_VERSION, PullRequest, PulledRow, PushRequest, PushRow, Seq,
+    MAX_ROWS_PER_REQUEST, PROTOCOL_VERSION, PullRequest, PulledRow, PushRequest, PushRow,
+    RotateKey, Seq, WrappedKey,
 };
 
-use crate::envelope::{OpenError, Opened, open, seal, seal_history};
+use crate::envelope::{
+    OpenError, Opened, ResealError, key_check, open, peek_stamp, reseal, seal, seal_history,
+};
 use crate::key::SubKeys;
 use crate::merge::{Merge, merge, merge_stamps, same_content};
 use crate::platform::{Clock, RandomSource, RandomUnavailable};
@@ -71,7 +74,8 @@ impl ApplyGate for AcceptAll {
 pub enum HoldReason {
     /// 더 새 판 앱이 쓴 행이다. 앱을 올려야 한다(값을 옛 판으로 덮어 올리지 않는다).
     NewerSchema { found: u32, supported: u32 },
-    /// 이 기기에 없는 키 판으로 잠긴 행이다(키 교체 뒤, 작업 F).
+    /// 다른 기기가 동기화 키를 바꿔(D-79) 계정의 키 판이 이 기기의 것보다 높다. 이 기기는 받지도 올리지도 않는다 —
+    /// 새 연결 코드로 다시 연결하거나 복구 암호문구로 새 키를 되찾아야 풀린다.
     KeyVersion { found: u32, have: u32 },
     /// 열 수 없거나 모양이 틀린 봉투다.
     Unreadable,
@@ -129,6 +133,20 @@ pub struct SyncReport {
     pub pushes: Vec<PushReport>,
     /// 거절이 [`MAX_REJECTED_PUSHES`] 번 이어져 멈췄다.
     pub gave_up: bool,
+    /// 키 교체 뒤 옛 키 판의 봉투를 다시 봉했다(이 기기가 옛 키를 아직 들고 있을 때만, D-79).
+    pub resealed: Option<ResealReport>,
+}
+
+/// 옛 키 판 봉투의 다시 봉하기 결과.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ResealReport {
+    /// 새 키로 다시 봉해 서버가 받은 봉투 수.
+    pub resealed: usize,
+    /// 새 키의 같은 행이 이미 서버에 있어(교체 도중 새 키로 붙은 기기가 먼저 올림) 다시 올리지 않고 옛 판 봉투만 지운 수.
+    /// 서버의 새 판이 더 나중이거나, 다시 봉하는 사이에 그 행이 또 바뀌었다.
+    pub superseded: usize,
+    /// 아직 옛 판으로 남은 봉투 수(열리지 않거나 서버가 거절한 것). 0 이면 옛 키가 더 필요 없다.
+    pub left: usize,
 }
 
 impl SyncReport {
@@ -157,6 +175,11 @@ pub struct FirstSyncPreview {
     pub server_rows: usize,
     pub merge: BTreeMap<Scope, FirstSyncCounts>,
     pub replace: BTreeMap<Scope, FirstSyncCounts>,
+    /// 합치면 이 기기의 문서 `language` 가 서버의 것을 이기는데 서버의 것에는 다른 `hide`(판 올림이 끈 팩 항목)가 있다
+    /// (D-76 작업 C 가 넘긴 몫). 동기화를 켜기 전에 이 기기에서 받아쓰기 언어를 골라 그 행이 더 나중이 된 경우다. 합치면
+    /// 다른 기기에서 지운 1단계 처음 사전 항목이 팩 항목으로 다시 켜질 수 있어 화면이 알린다. 바꾸기는 서버 값을 얹으므로
+    /// 해당 없다.
+    pub language_hide_at_risk: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -173,6 +196,8 @@ pub struct FirstSyncCounts {
 /// `sync_state` 에서 읽는다.
 pub struct SyncClient<R, C> {
     keys: SubKeys,
+    /// 키 교체 뒤 아직 다시 봉하지 못한 봉투를 여는 옛 키(교체한 기기만, D-79).
+    previous: Option<SubKeys>,
     device_id: DeviceId,
     rng: R,
     clock: C,
@@ -182,10 +207,117 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
     pub fn new(keys: SubKeys, device_id: DeviceId, rng: R, clock: C) -> Self {
         Self {
             keys,
+            previous: None,
             device_id,
             rng,
             clock,
         }
+    }
+
+    /// 키를 바꾼 기기: 옛 키 판의 봉투를 이 키로 열어 지금 키로 다시 봉한다(한 번의 동기화 맨 앞).
+    pub fn with_previous(mut self, previous: SubKeys) -> Self {
+        self.previous = Some(previous);
+        self
+    }
+
+    /// 계정의 키 판을 지금 키에서 `next` 로 올린다(D-79 「키 교체」). 서버가 받은 뒤에만 부르는 쪽이 `next` 를 지금 키로
+    /// 삼는다. `recovery` 는 `next` 를 감싼 복구본이고, 없으면 서버의 옛 복구본이 지워진다. 같은 `next` 로 다시 부르면
+    /// (교체 도중 끊긴 뒤) 서버가 이미 된 것으로 답한다. 다른 기기가 먼저 바꿨으면 `TransportError::KeyConflict`.
+    pub async fn announce_rotation<T: Transport>(
+        &self,
+        transport: &mut T,
+        next: &SubKeys,
+        recovery: Option<WrappedKey>,
+    ) -> Result<(), SyncError> {
+        transport
+            .rotate_key(RotateKey {
+                protocol: PROTOCOL_VERSION,
+                from_version: self.keys.version(),
+                to_version: next.version(),
+                check: key_check(next),
+                recovery,
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// 옛 키 판의 봉투를 지금 키로 다시 봉해 올린다(옛 행 이름은 `replaces` 로 서버가 지운다). 서버의 행 전부를 받는다.
+    /// 다시 봉한 봉투는 새 행 이름이라 `base_seq` 가 없다. 이 기기의 `sync_row` 는 건드리지 않는다 — 다음 풀이 새
+    /// 순번을 받아 적는다.
+    async fn reseal_previous<T: Transport>(
+        &mut self,
+        // `&mut` 은 퓨처가 스레드를 건너 갈 수 있게다(`SettingsStore` 는 `Sync` 가 아니다). 쓰지는 않는다.
+        store: &mut SettingsStore,
+        transport: &mut T,
+    ) -> Result<Option<ResealReport>, SyncError> {
+        let Some(previous) = self.previous.clone() else {
+            return Ok(None);
+        };
+        let connection = store.sync_connection()?.ok_or(SyncError::NotConnected)?;
+        let pulled = fetch_since(transport, 0).await?.0;
+        let mut report = ResealReport::default();
+        // 이미 지금 키 판으로 서버에 있는 행: 새 행 이름 → (순번, 판). 교체 도중 새 연결 코드로 붙은 기기가 먼저 올린
+        // 행이다. 그 행 이름으로 다시 봉한 봉투를 `base_seq: None` 으로 올리면 거절만 이어진다.
+        let mut current: HashMap<String, (Seq, crate::envelope::PlainStamp)> = HashMap::new();
+        for pulled in &pulled {
+            if pulled.envelope.key_version == self.keys.version()
+                && let Ok(stamp) = peek_stamp(&self.keys, &connection.account_id, &pulled.envelope)
+            {
+                current.insert(pulled.envelope.row_id.clone(), (pulled.seq, stamp));
+            }
+        }
+        let mut rows = Vec::new();
+        for pulled in pulled {
+            let old = pulled.envelope;
+            if old.key_version >= self.keys.version() {
+                continue;
+            }
+            match reseal(
+                &previous,
+                &self.keys,
+                &connection.account_id,
+                &old,
+                &mut self.rng,
+            ) {
+                Ok(resealed) => {
+                    // 새 판이 이미 있으면 둘 가운데 나중 판이 남게 한다(충돌 규칙과 같은 순서). 옛 판이 나중이면 새 판을
+                    // 그 순번으로 바꾸고, 새 판이 나중이면 일부러 거절될 `base_seq: None` 으로 보내 서버가 옛 판만 지우게
+                    // 한다(아래 「거절된 다시 봉하기」, sync.md 「키 교체」).
+                    let base_seq = current
+                        .get(&resealed.envelope.row_id)
+                        .filter(|(_, stamp)| resealed.stamp > *stamp)
+                        .map(|(seq, _)| *seq);
+                    rows.push(PushRow {
+                        base_seq,
+                        envelope: resealed.envelope,
+                        replaces: Some(old.row_id),
+                    });
+                }
+                Err(ResealError::Random(e)) => return Err(e.into()),
+                // 이 기기도 열지 못하는 봉투(더 옛 판, 바꿔치기)는 누구도 열지 못한다. 남은 수로만 센다.
+                Err(ResealError::Open(_)) => report.left += 1,
+            }
+        }
+        for chunk in rows.chunks(MAX_ROWS_PER_REQUEST as usize) {
+            let response = transport
+                .push(PushRequest {
+                    protocol: PROTOCOL_VERSION,
+                    rows: chunk.to_vec(),
+                })
+                .await?;
+            check_protocol(response.protocol)?;
+            report.resealed += response.accepted.len();
+            // 거절된 다시 봉하기: 새 행 이름에 지금 판의 봉투가 있으면(`current_seq` 가 있음) 서버가 `replaces` 의 옛 판
+            // 봉투를 그래도 지웠다 — 새 판으로 대체된 것이다. 없는데 거절된 것은 남은 수다.
+            for rejected in &response.rejected {
+                if rejected.current_seq.is_some() {
+                    report.superseded += 1;
+                } else {
+                    report.left += 1;
+                }
+            }
+        }
+        Ok(Some(report))
     }
 
     /// 한 번의 동기화: 풀 → 푸시, 거절이 있으면 풀 → 푸시를 거절이 [`MAX_REJECTED_PUSHES`] 번 이어질 때까지.
@@ -246,7 +378,10 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
         gate: &mut impl ApplyGate,
         mode: FirstSync,
     ) -> Result<SyncReport, SyncError> {
-        let mut report = SyncReport::default();
+        let mut report = SyncReport {
+            resealed: self.reseal_previous(store, transport).await?,
+            ..SyncReport::default()
+        };
         let first = self
             .pull_with(store, history.as_deref_mut(), transport, gate, mode)
             .await?;
@@ -304,7 +439,7 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
         transport: &mut T,
     ) -> Result<FirstSyncPreview, SyncError> {
         let connection = store.sync_connection()?.ok_or(SyncError::NotConnected)?;
-        let (pulled, _) = fetch_since(transport, 0).await?;
+        let (pulled, _, _) = fetch_since(transport, 0).await?;
         let states = scope_states(store)?;
         let mut preview = FirstSyncPreview::default();
         let mut remote: HashMap<(SettingsTable, String), SettingsRow> = HashMap::new();
@@ -332,7 +467,11 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                         None => {
                             if live {
                                 merge_counts.kept_local += 1;
-                                replace_counts.removed_local += 1;
+                                if kept_by_replace(*table, &local.key) {
+                                    replace_counts.kept_local += 1;
+                                } else {
+                                    replace_counts.removed_local += 1;
+                                }
                             }
                         }
                         Some(r) => {
@@ -341,7 +480,15 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                                 replace_counts.from_server += 1;
                                 match merge(Some(&local), None, r) {
                                     Merge::TakeRemote { .. } => merge_counts.from_server += 1,
-                                    Merge::KeepLocal => merge_counts.kept_local += 1,
+                                    Merge::KeepLocal => {
+                                        merge_counts.kept_local += 1;
+                                        if *table == SettingsTable::Document
+                                            && local.key == "language"
+                                            && hide_differs(&local, r)
+                                        {
+                                            preview.language_hide_at_risk = true;
+                                        }
+                                    }
                                     Merge::Same => {}
                                 }
                             }
@@ -392,7 +539,37 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
         }
         let mut report = PullReport::default();
 
-        let (mut pulled, last_seq) = fetch_since(transport, connection.pull_seq).await?;
+        let (mut pulled, last_seq, key_version) =
+            fetch_since(transport, connection.pull_seq).await?;
+        if key_version > self.keys.version() {
+            // 다른 기기가 키를 바꿨다(D-79). 새 키의 봉투는 열 수 없고, 이 기기의 변경을 옛 키로 올리면 서버가 거절한다.
+            // 켜진 몫을 모두 보류하고 받은 순번도 올리지 않는다 — 새 키를 되찾으면 처음부터 받는다.
+            let states = scope_states(store)?;
+            let reason = HoldReason::KeyVersion {
+                found: key_version,
+                have: self.keys.version(),
+            };
+            let now = self.clock.now();
+            store.write_at(self.device_id, now, |w| -> Result<(), SyncError> {
+                for scope in Scope::ALL.into_iter().filter(|s| states.enabled(*s)) {
+                    w.set_sync_scope(
+                        &SyncScopeState {
+                            scope: scope.name().to_owned(),
+                            enabled: true,
+                            held_reason: Some(
+                                serde_json::to_string(&reason).expect("reason serializes"),
+                            ),
+                            held_from_seq: Some(connection.pull_seq.saturating_add(1)),
+                        },
+                        now,
+                    )?;
+                    report.held.insert(scope, reason.clone());
+                }
+                Ok(())
+            })?;
+            report.received = pulled.len();
+            return Ok(report);
+        }
         if last_seq < connection.pull_seq {
             // 서버가 옛 사본으로 돌아갔다. 이 기기가 기억하는 순번이 서버에 없거나 다른 행의 것이다.
             store.write_at(self.device_id, self.clock.now(), |w| {
@@ -453,6 +630,11 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                         SETTINGS_SCHEMA_VERSION
                     },
                 },
+                Err(OpenError::KeyVersion { found, have }) if found < have => {
+                    // 키 교체 뒤 아직 다시 봉하지 않은 옛 판의 봉투다. 바꾼 기기가 새 키로 다시 올리면 새 순번으로 온다.
+                    report.skipped += 1;
+                    continue;
+                }
                 Err(OpenError::KeyVersion { found, have }) => {
                     HoldReason::KeyVersion { found, have }
                 }
@@ -631,6 +813,7 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                         if on_server
                             || local.deleted_at.is_some()
                             || Scope::of(*table, &local.key) != Some(scope)
+                            || kept_by_replace(*table, &local.key)
                         {
                             continue;
                         }
@@ -703,7 +886,11 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                 let envelope = row.seal(&self.keys, &connection.account_id, &mut self.rng)?;
                 let base_seq = row.base_seq();
                 sent.insert(envelope.row_id.clone(), (row, base_seq));
-                request.rows.push(PushRow { base_seq, envelope });
+                request.rows.push(PushRow {
+                    base_seq,
+                    envelope,
+                    replaces: None,
+                });
             }
             report.sent += request.rows.len();
             let response = transport.push(request).await?;
@@ -761,15 +948,41 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
     }
 }
 
-/// `since` 뒤의 봉투를 쪽마다 모두 받는다. 둘째 값은 첫 쪽이 알린 서버의 `last_seq` 다.
+/// 첫 동기화의 「서버 값으로 바꾸기」가 서버에 없어도 지우지 않는 이 기기의 행: 문서 `language`(D-76). 2판 앱은 이
+/// 문서를 모르므로 서버에 없는 것은 「다른 기기가 언어를 고르지 않았다」가 아니라 「고를 수 없었다」일 수 있다. 지우면
+/// 판 올림이 적은 `hide`(1단계 처음 사전에서 지운 항목 끄기)가 사람 뜻 없이 사라지고, 그 톰스톤이 나중 시각이라 다른
+/// 기기가 판을 올리며 적을 `hide` 도 이긴다(D-76 B 의 이월, sync.md 「첫 동기화」). 서버에 `language` 행이 있으면 평소처럼
+/// 서버 값으로 바뀐다.
+fn kept_by_replace(table: SettingsTable, key: &str) -> bool {
+    table == SettingsTable::Document && key == "language"
+}
+
+/// 두 `language` 문서의 `hide` 칸이 다른가(서버 쪽에 `hide` 가 있을 때만). 문서 모양은 config 의 것이지만 이 크레이트는
+/// config 를 모르므로 칸 이름 하나만 JSON 으로 본다. 읽지 못하면 다르지 않다고 본다(알림을 띄울 근거가 없다).
+fn hide_differs(local: &SettingsRow, remote: &SettingsRow) -> bool {
+    let hide = |row: &SettingsRow| {
+        row.body
+            .as_ref()
+            .and_then(|b| serde_json::from_str::<serde_json::Value>(b.expose()).ok())
+            .and_then(|v| v.get("hide").cloned())
+            .filter(|h| !h.is_null())
+    };
+    match hide(remote) {
+        Some(remote_hide) => hide(local) != Some(remote_hide),
+        None => false,
+    }
+}
+
+/// `since` 뒤의 봉투를 쪽마다 모두 받는다. 둘째 값은 첫 쪽이 알린 서버의 `last_seq`, 셋째는 계정의 키 판이다.
 async fn fetch_since<T: Transport>(
     transport: &mut T,
     since: Seq,
-) -> Result<(Vec<PulledRow>, Seq), SyncError> {
+) -> Result<(Vec<PulledRow>, Seq, u32), SyncError> {
     let start = since;
     let mut since = since;
     let mut pulled = Vec::new();
     let mut last_seq = None;
+    let mut key_version = 1;
     loop {
         let page = transport
             .pull(PullRequest {
@@ -779,6 +992,9 @@ async fn fetch_since<T: Transport>(
             })
             .await?;
         check_protocol(page.protocol)?;
+        if last_seq.is_none() {
+            key_version = page.key_version;
+        }
         last_seq.get_or_insert(page.last_seq);
         // 서버는 순번을 늘 늘려 준다. 늘지 않는 쪽을 받아들이면 쪽 나누기가 틀린 서버 하나로 풀이 끝나지 않고
         // 메모리를 먹는다(클라이언트에는 끊을 타이머가 없다).
@@ -801,7 +1017,7 @@ async fn fetch_since<T: Transport>(
             break;
         }
     }
-    Ok((pulled, last_seq.unwrap_or(0)))
+    Ok((pulled, last_seq.unwrap_or(0), key_version))
 }
 
 /// 올릴 행 하나.
@@ -1103,6 +1319,35 @@ pub fn set_scope_enabled(
         )?;
         if enabled && !was {
             w.set_pull_seq(0, now)?;
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// 새 동기화 키를 지금 키로 삼은 뒤(키를 바꾼 기기, 복구 암호문구로 되찾은 기기): 받은 순번 0, `sync_row` 비움, 보류를
+/// 모두 푼다. `sync_row` 의 순번은 옛 키의 행 이름에 매긴 것이라 새 행 이름의 `base_seq` 로 쓰면 거절만 이어진다. 연결과
+/// 몫 켜짐은 그대로다 — 다음 동기화가 처음부터 받아 합치고 올린다.
+pub fn reset_for_new_key(
+    store: &mut SettingsStore,
+    device_id: DeviceId,
+    now: UnixMillis,
+) -> Result<(), SyncError> {
+    let states = scope_states(store)?;
+    store.write_at(device_id, now, |w| -> Result<(), talkloft_store::Error> {
+        w.reset_sync_progress(now)?;
+        for scope in Scope::ALL {
+            if states.held(scope) {
+                w.set_sync_scope(
+                    &SyncScopeState {
+                        scope: scope.name().to_owned(),
+                        enabled: states.enabled(scope),
+                        held_reason: None,
+                        held_from_seq: None,
+                    },
+                    now,
+                )?;
+            }
         }
         Ok(())
     })?;

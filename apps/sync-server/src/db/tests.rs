@@ -24,6 +24,7 @@ fn row(row_id: &str, base: Option<Seq>, tag: &str) -> PushRow {
     PushRow {
         base_seq: base,
         envelope: envelope(row_id, tag),
+        replaces: None,
     }
 }
 

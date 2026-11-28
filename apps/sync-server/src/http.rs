@@ -18,9 +18,10 @@ use serde::de::DeserializeOwned;
 use talkloft_sync_proto::{
     ConnectRequest, ConnectResponse, DeviceList, Empty, Envelope, ErrorCode, ErrorResponse,
     LinkTokenResponse, MAX_CIPHERTEXT_CHARS, MAX_COLLECTION_CHARS, MAX_DEVICE_ID_CHARS,
-    MAX_DEVICE_NAME_CHARS, MAX_PUSH_BODY_BYTES, MAX_ROW_ID_CHARS, MAX_ROWS_PER_REQUEST,
-    MAX_SMALL_BODY_BYTES, PROTOCOL_VERSION, PullRequest, PullResponse, PushRequest, PushResponse,
-    PutRecoveryKey, RevokeDevice, path,
+    MAX_DEVICE_NAME_CHARS, MAX_KEY_CHECK_CHARS, MAX_PUSH_BODY_BYTES, MAX_ROW_ID_CHARS,
+    MAX_ROWS_PER_REQUEST, MAX_SMALL_BODY_BYTES, PROTOCOL_VERSION, PullRequest, PullResponse,
+    PushRequest, PushResponse, PutRecoveryKey, RecoveryKeyResponse, RevokeDevice, RotateKey,
+    WrappedKey, path,
 };
 
 use crate::db::{self, Authed, Db};
@@ -48,14 +49,21 @@ pub fn router(db: Arc<Db>) -> Router {
         .route(path::DEVICES, post(devices))
         .route(path::REVOKE_DEVICE, post(revoke_device))
         .route(path::RECOVERY_KEY, post(put_recovery_key))
+        .route(path::RECOVERY_KEY_GET, post(get_recovery_key))
+        .route(path::KEY_ROTATE, post(rotate_key))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     Router::new()
         .route(path::CONNECT_INVITE, post(connect_invite))
         .route(path::CONNECT_LINK, post(connect_link))
+        .route(path::CONNECT_RECOVER, post(connect_recover))
         .route(path::HEALTH, get(|| async { "ok" }))
         .route(
             &format!("{}{{code}}", path::INVITE_LINK_PREFIX),
             get(invite_page),
+        )
+        .route(
+            &format!("{}{{code}}", path::RECOVER_LINK_PREFIX),
+            get(recover_page),
         )
         .merge(authed)
         .fallback(|| async { ApiError::new(ErrorCode::NotFound, "no such endpoint") })
@@ -90,6 +98,10 @@ impl From<db::Error> for ApiError {
         match e {
             db::Error::InvalidCode => Self::new(ErrorCode::InvalidCode, e.to_string()),
             db::Error::NotFound => Self::new(ErrorCode::NotFound, "not found"),
+            db::Error::StaleKey => Self::new(ErrorCode::StaleKey, e.to_string()),
+            db::Error::KeyConflict => Self::new(ErrorCode::KeyConflict, e.to_string()),
+            db::Error::NoRecoveryKey => Self::new(ErrorCode::NoRecoveryKey, e.to_string()),
+            db::Error::UnknownKeyVersion => Self::bad(e.to_string()),
             other => {
                 // DB 오류 문구에는 묶은 값이 들지 않는다(rusqlite 는 SQL 과 코드만 낸다).
                 tracing::error!(error = %other, "storage error");
@@ -108,6 +120,9 @@ impl IntoResponse for ApiError {
             ErrorCode::NotFound => StatusCode::NOT_FOUND,
             ErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::StaleKey | ErrorCode::KeyConflict | ErrorCode::NoRecoveryKey => {
+                StatusCode::CONFLICT
+            }
         };
         let mut response = (
             status,
@@ -234,6 +249,9 @@ async fn push(
     }
     for row in &request.rows {
         check_envelope(&row.envelope)?;
+        if let Some(old) = &row.replaces {
+            check_row_id(old)?;
+        }
     }
     let db = state.db.clone();
     Ok(Json(blocking(move || db.push(&who, request.rows)).await?))
@@ -288,6 +306,25 @@ async fn connect_link(
     Ok(connected_response(connected))
 }
 
+async fn connect_recover(
+    State(state): State<AppState>,
+    Proto(request): Proto<ConnectRequest>,
+) -> Result<Response, ApiError> {
+    check_device(&request)?;
+    let db = state.db.clone();
+    let connected = blocking(move || {
+        db.redeem_recovery(
+            &request.code,
+            &request.device_id,
+            &request.device_name,
+            now_ms(),
+        )
+        .map(|c| (c, request.device_id))
+    })
+    .await?;
+    Ok(connected_response(connected))
+}
+
 fn connected_response((connected, device_id): (db::Connected, String)) -> Response {
     let who = Authed {
         account_id: connected.account_id.clone(),
@@ -323,10 +360,12 @@ async fn devices(
     Proto(_): Proto<Empty>,
 ) -> Result<Json<DeviceList>, ApiError> {
     let db = state.db.clone();
-    let devices = blocking(move || db.devices(&who)).await?;
+    let (devices, revoked_since_key_change) =
+        blocking(move || Ok((db.devices(&who)?, db.revoked_since_key_change(&who)?))).await?;
     Ok(Json(DeviceList {
         protocol: PROTOCOL_VERSION,
         devices,
+        revoked_since_key_change,
     }))
 }
 
@@ -345,16 +384,71 @@ async fn put_recovery_key(
     Extension(who): Extension<Authed>,
     Proto(request): Proto<PutRecoveryKey>,
 ) -> Result<Json<Empty>, ApiError> {
-    let w = &request.wrapped;
+    check_wrapped(&request.wrapped)?;
+    let db = state.db.clone();
+    blocking(move || db.put_recovery_key(&who, &request.wrapped)).await?;
+    Ok(Json(Empty::default()))
+}
+
+async fn get_recovery_key(
+    State(state): State<AppState>,
+    Extension(who): Extension<Authed>,
+    Proto(_): Proto<Empty>,
+) -> Result<Json<RecoveryKeyResponse>, ApiError> {
+    let db = state.db.clone();
+    let (key_version, wrapped) = blocking(move || db.recovery_key_for(&who)).await?;
+    Ok(Json(RecoveryKeyResponse {
+        protocol: PROTOCOL_VERSION,
+        key_version,
+        wrapped,
+    }))
+}
+
+async fn rotate_key(
+    State(state): State<AppState>,
+    Extension(who): Extension<Authed>,
+    Proto(request): Proto<RotateKey>,
+) -> Result<Json<Empty>, ApiError> {
+    if request.check.is_empty()
+        || request.check.len() > MAX_KEY_CHECK_CHARS
+        || !request
+            .check
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(ApiError::bad("check must be 1-64 base64url characters"));
+    }
+    if let Some(wrapped) = &request.recovery {
+        check_wrapped(wrapped)?;
+        if wrapped.key_version != request.to_version {
+            return Err(ApiError::bad(
+                "the recovery key must wrap the new key version",
+            ));
+        }
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        db.rotate_key(
+            &who,
+            request.from_version,
+            request.to_version,
+            &request.check,
+            request.recovery.as_ref(),
+            now_ms(),
+        )
+    })
+    .await?;
+    Ok(Json(Empty::default()))
+}
+
+fn check_wrapped(w: &WrappedKey) -> Result<(), ApiError> {
     if [&w.kdf, &w.salt, &w.nonce, &w.ciphertext]
         .iter()
         .any(|s| s.len() > 1024)
     {
         return Err(ApiError::bad("recovery key fields are too long"));
     }
-    let db = state.db.clone();
-    blocking(move || db.put_recovery_key(&who, &request.wrapped)).await?;
-    Ok(Json(Empty::default()))
+    Ok(())
 }
 
 /// 초대 링크를 브라우저로 열었을 때의 안내. 코드를 확인하지도 쓰지도 않는다(링크를 미리보기로 여는 메신저가
@@ -368,6 +462,17 @@ async fn invite_page() -> impl IntoResponse {
     )
 }
 
+/// 복구 초대 링크를 브라우저로 열었을 때의 안내. 초대 링크와 같이 코드를 보지도 쓰지도 않는다.
+async fn recover_page() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        "talkloft sync recovery invite\n\n\
+         이 링크를 새 기기의 talkloft 설정 창 「동기화」 화면의 「복구 초대로 되찾기」에 붙여 넣고 복구 암호문구를 넣는다.\n\
+         Paste this link into \"Recover with a recovery invite\" on the Sync screen of the talkloft settings window \
+         and enter the recovery passphrase.\n",
+    )
+}
+
 // ---- 검사 ----
 
 /// 서버는 봉투를 열지 못하지만 겉모양은 본다: 정직한 클라이언트가 만들 수 없는 값을 받아 두면 모든 기기의 그
@@ -376,15 +481,7 @@ fn check_envelope(e: &Envelope) -> Result<(), ApiError> {
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
 
-    if e.row_id.is_empty()
-        || e.row_id.len() > MAX_ROW_ID_CHARS
-        || !e
-            .row_id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
-        return Err(ApiError::bad("row_id must be 1-128 base64url characters"));
-    }
+    check_row_id(&e.row_id)?;
     if e.collection.is_empty()
         || e.collection.len() > MAX_COLLECTION_CHARS
         || !e
@@ -413,6 +510,18 @@ fn check_envelope(e: &Envelope) -> Result<(), ApiError> {
         return Err(ApiError::bad(
             "ciphertext must be base64 of at least 16 bytes",
         ));
+    }
+    Ok(())
+}
+
+fn check_row_id(row_id: &str) -> Result<(), ApiError> {
+    if row_id.is_empty()
+        || row_id.len() > MAX_ROW_ID_CHARS
+        || !row_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(ApiError::bad("row_id must be 1-128 base64url characters"));
     }
     Ok(())
 }

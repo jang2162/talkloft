@@ -95,6 +95,30 @@ export function connectInputOk(input: string): boolean {
   return trimmed.startsWith(LINK_CODE_PREFIX) || /^https?:\/\/.+\/invite\/[A-Za-z0-9_-]+$/.test(trimmed);
 }
 
+/** 붙여 넣은 글자가 복구 초대 링크(`…/recover/<코드>`, D-79) 모양인가. */
+export function recoveryLinkOk(input: string): boolean {
+  return /^https?:\/\/.+\/recover\/[A-Za-z0-9_-]+$/.test(input.trim());
+}
+
+/**
+ * 이 기기에 맞는 동기화 키가 없는가(D-79): 다른 기기가 키를 바꿔 몫이 `key_version` 으로 보류됐거나, 복구 초대로 붙은 뒤
+ * 암호문구를 아직 맞히지 못했다. 「동기화 키 되찾기」 카드를 보일 때. `missing` 이면 키가 아예 없다.
+ */
+export function keyTrouble(view: SyncView): "changed" | "missing" | null {
+  if (!view.connection) return null;
+  if (view.needs_key) return "missing";
+  return view.scopes.some((s) => s.held?.kind === "key_version") ? "changed" : null;
+}
+
+/**
+ * 「동기화 키 되찾기」 뒤 연결 흐름을 밟는가(D-79, sync.md 「복구」). 키가 아예 없던 새 기기(`fresh`, 복구 초대 뒤 암호문구를
+ * 틀렸다)는 연결 코드로 붙을 때처럼 몫 고르기부터 — 새 기기의 처음 값이 서버의 옛 톰스톤을 이길 수 있어 ④의 「바꾸기」를 고를
+ * 자리가 필요하다. 옛 키만 있던 기기는 흐름 없이 합친다.
+ */
+export function flowAfterUnlock(fresh: boolean): "scopes" | null {
+  return fresh ? "scopes" : null;
+}
+
 /** 무엇으로 붙었는가. 초대 링크면 이 기기가 계정을 만든 첫 기기다. */
 export type ConnectOrigin = "invite" | "link";
 

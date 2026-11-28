@@ -698,7 +698,21 @@ impl Transport for StuckPages {
             rows,
             has_more: true,
             last_seq: request.since + 2,
+            key_version: 1,
         })
+    }
+
+    async fn rotate_key(
+        &mut self,
+        _request: talkloft_sync_proto::RotateKey,
+    ) -> Result<(), TransportError> {
+        unreachable!("not used")
+    }
+
+    async fn recovery_key(
+        &mut self,
+    ) -> Result<talkloft_sync_proto::RecoveryKeyResponse, TransportError> {
+        unreachable!("not used")
     }
 }
 
@@ -748,6 +762,19 @@ impl Transport for WrongAccepted {
         request: talkloft_sync_proto::PullRequest,
     ) -> Result<talkloft_sync_proto::PullResponse, TransportError> {
         self.0.pull(request).await
+    }
+
+    async fn rotate_key(
+        &mut self,
+        _request: talkloft_sync_proto::RotateKey,
+    ) -> Result<(), TransportError> {
+        unreachable!("not used")
+    }
+
+    async fn recovery_key(
+        &mut self,
+    ) -> Result<talkloft_sync_proto::RecoveryKeyResponse, TransportError> {
+        unreachable!("not used")
     }
 }
 

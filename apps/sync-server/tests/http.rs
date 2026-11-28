@@ -33,6 +33,7 @@ fn push_row(row_id: &str, base: Option<u64>, tag: &str) -> PushRow {
     PushRow {
         base_seq: base,
         envelope: envelope(row_id, tag),
+        replaces: None,
     }
 }
 
@@ -621,6 +622,7 @@ fn http_errors_have_a_status_and_a_json_body() {
                 rows: vec![PushRow {
                     base_seq: None,
                     envelope: e,
+                    replaces: None,
                 }],
             })
             .unwrap()
@@ -796,6 +798,7 @@ fn pull_stops_on_a_page_whose_sequence_does_not_increase() {
                     }],
                     has_more: true,
                     last_seq: req.since,
+                    key_version: 1,
                 })
             }
         }),
@@ -898,6 +901,7 @@ fn only_authenticated_pushes_may_send_large_bodies() {
                         ciphertext: STANDARD.encode(vec![1u8; 3 * 1024]),
                         ..envelope(&format!("r{i}"), "t")
                     },
+                    replaces: None,
                 })
                 .collect(),
         };

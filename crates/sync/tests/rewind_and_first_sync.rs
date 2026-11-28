@@ -203,3 +203,113 @@ fn first_sync_replace_takes_the_server_values_and_drops_local_only_items() {
     assert_eq!(live(&d[0], "p2").as_deref(), Some(r#"{"from":"A"}"#));
     assert_eq!(live(&d[0], "p3"), None);
 }
+
+/// D-76 B 의 이월: 서버에 `language` 문서가 없는데(다른 기기가 아직 2판이라 그 문서를 모른다) 「서버 값으로 바꾸기」를
+/// 고르면 이 기기의 `language`(판 올림이 적은 `hide`)를 지우지 않는다. 미리보기도 지울 것으로 세지 않는다. 서버에
+/// `language` 가 있으면 평소처럼 서버 값으로 바뀐다.
+#[test]
+fn first_sync_replace_keeps_this_devices_language_when_the_server_has_none() {
+    let (server, mut d) = devices(2);
+    d[0].edit(|t| t.put_vocabulary_term("React", "V"));
+    assert!(!d[0].sync().gave_up);
+    let hide = r#"{"hide":{"vocabulary":["talkloft"]}}"#;
+    d[1].clock.advance(10_000);
+    d[1].edit(|t| {
+        t.put_document("language", hide)?;
+        t.put_vocabulary_term("Local", "W")
+    });
+    let b = &mut d[1];
+    let preview = block_on(b.client.preview_first(&mut b.store, &mut b.transport)).unwrap();
+    assert_eq!(
+        preview.replace[&Scope::Dictionary],
+        FirstSyncCounts {
+            from_server: 1,
+            kept_local: 1,
+            removed_local: 1
+        },
+        "only the local term is removed; the language row is kept"
+    );
+    let report = block_on(b.client.sync_first(
+        &mut b.store,
+        &mut b.transport,
+        &mut AcceptAll,
+        FirstSync::Replace,
+    ))
+    .unwrap();
+    assert!(!report.gave_up);
+    let live = |d: &Device, table, key| {
+        d.row(table, key)
+            .filter(|r| r.deleted_at.is_none())
+            .and_then(|r| r.body.map(|b| b.into_inner()).or(Some(String::new())))
+    };
+    assert_eq!(
+        live(&d[1], SettingsTable::Document, "language").as_deref(),
+        Some(hide)
+    );
+    assert_eq!(live(&d[1], SettingsTable::VocabularyTerm, "Local"), None);
+    sync_all(&mut d);
+    converged(&server, &d);
+    assert_eq!(
+        live(&d[0], SettingsTable::Document, "language").as_deref(),
+        Some(hide),
+        "the kept language row went up to the server"
+    );
+
+    // 서버에 `language` 가 생긴 뒤 새로 붙는 기기의 바꾸기는 서버 값을 얹는다.
+    let key = shared_key();
+    let mut c = Device::new("C", 3, &key, &server, ManualClock::at(T0 + 50_000));
+    c.edit(|t| t.put_document("language", r#"{"mixed":[]}"#));
+    let report = block_on(c.client.sync_first(
+        &mut c.store,
+        &mut c.transport,
+        &mut AcceptAll,
+        FirstSync::Replace,
+    ))
+    .unwrap();
+    assert!(!report.gave_up);
+    assert_eq!(
+        live(&c, SettingsTable::Document, "language").as_deref(),
+        Some(hide)
+    );
+}
+
+/// D-76 작업 C 가 넘긴 몫: 동기화를 켜기 전에 이 기기에서 받아쓰기 언어를 골라 그 `language` 행이 서버의 것(다른 기기의
+/// 판 올림 `hide`)보다 나중이면, 합치기가 서버의 `hide` 를 진다 — 미리보기가 그것을 알린다. 서버 쪽에 `hide` 가 없거나 같으면
+/// 알리지 않는다.
+#[test]
+fn first_sync_preview_flags_a_local_language_choice_that_would_drop_the_servers_hide() {
+    for (server_body, local_body, at_risk) in [
+        (
+            r#"{"hide":{"vocabulary":["talkloft"]}}"#,
+            r#"{"mixed":[]}"#,
+            true,
+        ),
+        (
+            r#"{"hide":{"vocabulary":["talkloft"]}}"#,
+            r#"{"hide":{"vocabulary":["talkloft"]},"mixed":[]}"#,
+            false,
+        ),
+        (r#"{"mixed":["en"]}"#, r#"{"mixed":[]}"#, false),
+    ] {
+        let (_server, mut d) = devices(2);
+        d[0].edit(|t| t.put_document("language", server_body));
+        assert!(!d[0].sync().gave_up);
+        d[1].clock.advance(10_000);
+        d[1].edit(|t| t.put_document("language", local_body));
+        let b = &mut d[1];
+        let preview = block_on(b.client.preview_first(&mut b.store, &mut b.transport)).unwrap();
+        assert_eq!(
+            preview.language_hide_at_risk, at_risk,
+            "{server_body} / {local_body}"
+        );
+    }
+    // 서버 쪽이 더 나중이면(합치기가 서버 값을 얹는다) 알리지 않는다.
+    let (_server, mut d) = devices(2);
+    d[1].edit(|t| t.put_document("language", r#"{"mixed":[]}"#));
+    d[0].clock.advance(10_000);
+    d[0].edit(|t| t.put_document("language", r#"{"hide":{"vocabulary":["talkloft"]}}"#));
+    assert!(!d[0].sync().gave_up);
+    let b = &mut d[1];
+    let preview = block_on(b.client.preview_first(&mut b.store, &mut b.transport)).unwrap();
+    assert!(!preview.language_hide_at_risk);
+}

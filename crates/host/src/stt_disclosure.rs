@@ -36,7 +36,7 @@ pub struct SttDisclosure {
     pub host: Option<String>,
     /// 말한 오디오가 기기를 떠나는가(`this_device` 면 거짓).
     pub audio: bool,
-    /// 사전 용어가 실리는가(그 제공자의 `vocabulary`).
+    /// 사전 용어가 실리는가(그 제공자의 `vocabulary`, [`stt_disclosure`] 는 기기 `stt.use_vocabulary` 도 본다).
     pub vocabulary: bool,
     /// 선택 텍스트에서 뽑은 용어가 실리는가(`vocabulary` 이고 그 프로필이 선택 텍스트 맥락을 쓸 때, D-20).
     pub selection_terms: bool,
@@ -100,6 +100,9 @@ impl SttDisclosure {
 
 /// 이 발화(`profile`, 없으면 기기 설정)의 STT 전송 표시. 방식(프로필 `stt.mode`, 없으면 기기)이 원격을 쓰지 않거나 원격
 /// (프로필 `stt.remote`, 없으면 기기 `stt.remote`)이 원격 종류 제공자가 아니면 `None` 이다. 보안 저장소는 읽지 않는다.
+///
+/// 사전 용어(`vocabulary`)는 제공자의 `vocabulary` 이고 기기 `stt.use_vocabulary` 도 켜져 있을 때만이다 — 꺼져 있으면
+/// 요청의 용어 목록에 사전 용어가 없다([`Assembly::stt_settings`]). 선택 텍스트 용어는 그래도 실린다(D-65).
 pub fn stt_disclosure(set: &ConfigSet, profile: Option<&Profile>) -> Option<SttDisclosure> {
     let stt = &set.config.stt;
     let mode = profile.and_then(|p| p.stt.mode).unwrap_or(stt.mode);
@@ -114,7 +117,9 @@ pub fn stt_disclosure(set: &ConfigSet, profile: Option<&Profile>) -> Option<SttD
         || crate::relay::no_profile().context.selected_text,
         |p| p.context.selected_text,
     );
-    SttDisclosure::of(id, provider, selected_text)
+    let mut disclosure = SttDisclosure::of(id, provider, selected_text)?;
+    disclosure.vocabulary &= stt.use_vocabulary;
+    Some(disclosure)
 }
 
 impl Assembly {

@@ -17,3 +17,11 @@ export function objectParticle(word: string): "을" | "를" {
   if (token.length === 1) return "LMNR".includes(token.toUpperCase()) ? "을" : "를";
   return /(?:[bklmnp]|ng)$/i.test(token) ? "을" : "를";
 }
+
+/** 주격 조사(이/가). 끝 글자가 한글일 때만 받침으로 고르고, 그 밖은 「가」다. 전송 표시처럼 한국어 낱말로 끝나는 말 뒤에만 쓴다. */
+export function subjectParticle(word: string): "이" | "가" {
+  const last = word.at(-1);
+  if (last == null) return "가";
+  const code = last.charCodeAt(0) - 0xac00;
+  return code >= 0 && code < 11172 && code % 28 !== 0 ? "이" : "가";
+}

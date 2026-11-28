@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use talkloft_config::Platform;
 use talkloft_config::settings::Settings;
 use talkloft_engine::supervisor::SupervisorOptions;
-use talkloft_runtime::secrets::MemorySecretStore;
+use talkloft_runtime::secrets::{MemorySecretStore, SecretStore};
 use talkloft_runtime::settings::Edit;
 use talkloft_runtime::{Paths, Runtime, RuntimeOptions, Secrets, SettingsSource};
 use wiremock::matchers::{method, path};
@@ -93,6 +93,12 @@ fn stt_doc(settings: &Settings) -> serde_json::Map<String, Value> {
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default()
+}
+
+/// 명령 `check_remote_stt` 와 같은 길: 그 제공자의 키만 읽어 요청을 만들고(`SttCheckRequest::resolving`) 보낸다.
+async fn check(runtime: &Runtime, remote: Option<&str>) -> RemoteCheck {
+    let set = runtime.stored_settings().unwrap().set;
+    send_check(check_request(&set, runtime.secrets(), remote)).await
 }
 
 fn server(runtime: &Runtime, base_url: &str) -> ScreenView {
@@ -444,8 +450,7 @@ fn a_local_profile_under_a_remote_default_loads_its_model_when_recording() {
 async fn the_connection_check_uses_the_saved_settings_and_classifies_the_result() {
     let dir = tempfile::tempdir().unwrap();
     let runtime = start(dir.path());
-    let set = runtime.stored_settings().unwrap().set;
-    assert_eq!(check_remote(&set, None).await, RemoteCheck::NotConfigured);
+    assert_eq!(check(&runtime, None).await, RemoteCheck::NotConfigured);
 
     for (status, expected) in [
         (200, None),
@@ -460,8 +465,7 @@ async fn the_connection_check_uses_the_saved_settings_and_classifies_the_result(
             .mount(&mock)
             .await;
         server(&runtime, &format!("{}/v1", mock.uri()));
-        let set = runtime.stored_settings().unwrap().set;
-        let result = check_remote(&set, None).await;
+        let result = check(&runtime, None).await;
         match expected {
             None => assert!(
                 matches!(result, RemoteCheck::Connected { .. }),
@@ -474,8 +478,7 @@ async fn the_connection_check_uses_the_saved_settings_and_classifies_the_result(
 
     // 키 사용을 켰는데 키가 없으면 보내지 않는다.
     saved(edit(&runtime, SpeechEdit::SetUseKey { on: true }));
-    let set = runtime.stored_settings().unwrap().set;
-    assert_eq!(check_remote(&set, None).await, RemoteCheck::MissingKey);
+    assert_eq!(check(&runtime, None).await, RemoteCheck::MissingKey);
 }
 
 // --- 「정리 방식」의 주소 판정 ----------------------------------------------------------------------------
@@ -562,11 +565,12 @@ async fn a_cloud_stt_remote_can_be_used_listed_and_checked() {
         .expect("API 키 절에 dg 칸");
     assert_eq!(dg.providers, ["dg"]);
 
-    assert_eq!(check_remote(&set, None).await, RemoteCheck::MissingKey);
+    assert_eq!(check(&runtime, None).await, RemoteCheck::MissingKey);
     assert!(mock.received_requests().await.unwrap().is_empty());
-    let key = Some(talkloft_llm::SecretString::from("dg-test-key"));
+    keys.set("dg", &talkloft_llm::SecretString::from("dg-test-key"))
+        .unwrap();
     assert!(matches!(
-        check_remote(&set, key).await,
+        check(&runtime, None).await,
         RemoteCheck::Connected { .. }
     ));
     let requests = mock.received_requests().await.unwrap();
@@ -600,4 +604,324 @@ fn profile_remote_keys_are_listed_only_when_their_profile_uses_remote() {
         .collect();
     assert!(names.contains(&"dg".to_owned()), "{names:?}");
     assert!(!names.contains(&"el".to_owned()), "{names:?}");
+}
+
+// --- 원격 종류·클라우드 칸·전송 표시·프로필 원격 서버 (D-73 작업 F) -----------------------------------
+
+fn write(runtime: &Runtime, dotted: &str, value: Value) {
+    runtime
+        .write_settings(Edit::Screen(Change::SetKey {
+            path: KeyPath::parse(dotted),
+            value,
+        }))
+        .unwrap();
+}
+
+fn speech_profile(v: &ScreenView, id: &str) -> crate::settings_screen::profiles::ProfileView {
+    v.profiles
+        .profiles
+        .iter()
+        .find(|p| p.id == id)
+        .cloned()
+        .unwrap()
+}
+
+/// 종류 칸: 그 종류의 제공자가 없으면 클라우드는 한 쓰기에서 만들어 가리키고(`keychain:<회사>`), 있으면 그것을 가리킨다.
+/// 앞의 제공자는 지우지 않아 되돌리면 그대로 돌아온다. ID 가 다른 종류로 있으면 `-2` 부터. 「내 서버」가 없으면 쓰지 않는다.
+#[test]
+fn the_remote_kind_points_at_or_creates_its_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let kind = |k| SpeechEdit::SetRemoteKind { remote_kind: k };
+    let errors = rejected(edit(&runtime, kind(RemoteKind::OwnServer)));
+    assert_eq!(errors[0].code, Some(FieldErrorCode::NoRemoteServer));
+
+    let v = saved(edit(&runtime, kind(RemoteKind::Deepgram)));
+    let doc = stt_doc(&stored(&runtime));
+    assert_eq!(doc["remote"], "deepgram");
+    assert_eq!(
+        doc["providers"]["deepgram"],
+        json!({ "type": "deepgram", "api_key": "keychain:deepgram" })
+    );
+    assert_eq!(v.speech.remote_kind, Some(RemoteKind::Deepgram));
+    assert!(v.speech.remote.is_none(), "내 서버 칸은 비어 있다");
+    let cloud = v.speech.cloud.unwrap();
+    assert_eq!(
+        (cloud.id.as_str(), cloud.model, cloud.default_model.as_str()),
+        ("deepgram", None, "nova-3")
+    );
+    assert_eq!(
+        (cloud.key.as_deref(), cloud.key_env),
+        (Some("deepgram"), false)
+    );
+
+    // 「내 서버」 주소·모델을 저장하면 그 제공자를 만들어 가리킨다. 종류를 되돌리면 앞의 것이 돌아온다.
+    let v = server(&runtime, "http://100.64.0.10:8080/v1");
+    assert_eq!(v.speech.remote_kind, Some(RemoteKind::OwnServer));
+    saved(edit(&runtime, kind(RemoteKind::Deepgram)));
+    assert_eq!(stt_doc(&stored(&runtime))["remote"], "deepgram");
+    let v = saved(edit(&runtime, kind(RemoteKind::OwnServer)));
+    assert_eq!(stt_doc(&stored(&runtime))["remote"], "remote");
+    assert_eq!(v.speech.remote.unwrap().id, "remote");
+
+    // `elevenlabs` 라는 ID 가 다른 종류로 있으면 `elevenlabs-2` 를 만든다.
+    write(
+        &runtime,
+        "stt.providers.elevenlabs",
+        json!({ "type": "openai_compatible", "base_url": "http://10.0.0.2/v1", "model": "w" }),
+    );
+    saved(edit(&runtime, kind(RemoteKind::Elevenlabs)));
+    let doc = stt_doc(&stored(&runtime));
+    assert_eq!(doc["remote"], "elevenlabs-2");
+    assert_eq!(
+        doc["providers"]["elevenlabs-2"]["api_key"],
+        "keychain:elevenlabs"
+    );
+    let v = view(&runtime);
+    let listed: Vec<(&str, RemoteKind)> = v
+        .speech
+        .remotes
+        .iter()
+        .map(|r| (r.id.as_str(), r.kind))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("deepgram", RemoteKind::Deepgram),
+            ("elevenlabs", RemoteKind::OwnServer),
+            ("elevenlabs-2", RemoteKind::Elevenlabs),
+            ("remote", RemoteKind::OwnServer),
+        ],
+        "원격 종류만, ID 순"
+    );
+}
+
+/// 지금 `stt.remote` 가 그 종류면 종류를 다시 눌러도 그대로 둔다 — ID 순 첫 것(`dg`)으로 옮기지 않는다(판단 5). 종류를
+/// 오가도 앞 제공자의 내용은 그대로다.
+#[test]
+fn picking_the_current_kind_again_keeps_the_current_remote_and_its_contents() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    server(&runtime, "http://100.64.0.10:8080/v1");
+    saved(edit(&runtime, SpeechEdit::SetUseKey { on: true }));
+    let before = stt_doc(&stored(&runtime))["providers"]["remote"].clone();
+    write(
+        &runtime,
+        "stt.providers.dg",
+        json!({ "type": "deepgram", "api_key": "keychain:dg" }),
+    );
+    write(
+        &runtime,
+        "stt.providers.dg2",
+        json!({ "type": "deepgram", "api_key": "keychain:dg2", "model": "nova-2" }),
+    );
+    write(&runtime, "stt.remote", json!("dg2"));
+    let kind = |k| SpeechEdit::SetRemoteKind { remote_kind: k };
+
+    let v = saved(edit(&runtime, kind(RemoteKind::Deepgram)));
+    assert_eq!(stt_doc(&stored(&runtime))["remote"], "dg2");
+    assert_eq!(v.speech.cloud.unwrap().id, "dg2");
+
+    // 다른 종류로 갔다 오면 그 종류의 ID 순 첫 것이다. 제공자 내용은 어느 쪽도 바뀌지 않는다.
+    saved(edit(&runtime, kind(RemoteKind::OwnServer)));
+    saved(edit(&runtime, kind(RemoteKind::Deepgram)));
+    let doc = stt_doc(&stored(&runtime));
+    assert_eq!(doc["remote"], "dg");
+    assert_eq!(doc["providers"]["remote"], before, "내 서버 제공자 그대로");
+    assert_eq!(
+        doc["providers"]["dg2"],
+        json!({ "type": "deepgram", "api_key": "keychain:dg2", "model": "nova-2" })
+    );
+}
+
+/// 클라우드 칸: 모델은 비우면 지우고(기본 모델), 무보존은 ElevenLabs 만이며 끄면 지운다. 보존 표시가 따라 바뀐다.
+#[test]
+fn cloud_fields_write_model_and_zero_retention() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let errors = rejected(edit(
+        &runtime,
+        SpeechEdit::SetCloudModel {
+            model: "nova-2".into(),
+        },
+    ));
+    assert_eq!(errors[0].code, Some(FieldErrorCode::NoRemoteServer));
+
+    saved(edit(
+        &runtime,
+        SpeechEdit::SetRemoteKind {
+            remote_kind: RemoteKind::Deepgram,
+        },
+    ));
+    let v = saved(edit(
+        &runtime,
+        SpeechEdit::SetCloudModel {
+            model: " nova-2 ".into(),
+        },
+    ));
+    assert_eq!(v.speech.cloud.unwrap().model.as_deref(), Some("nova-2"));
+    saved(edit(
+        &runtime,
+        SpeechEdit::SetCloudModel { model: "".into() },
+    ));
+    assert!(
+        stt_doc(&stored(&runtime))["providers"]["deepgram"]
+            .get("model")
+            .is_none()
+    );
+    // Deepgram 에는 무보존 칸이 없다.
+    rejected(edit(&runtime, SpeechEdit::SetZeroRetention { on: true }));
+
+    saved(edit(
+        &runtime,
+        SpeechEdit::SetRemoteKind {
+            remote_kind: RemoteKind::Elevenlabs,
+        },
+    ));
+    saved(edit(
+        &runtime,
+        SpeechEdit::SetMode {
+            mode: SpeechMode::RemoteOnly,
+        },
+    ));
+    let v = view(&runtime);
+    assert_eq!(
+        v.speech.disclosure.unwrap().retention,
+        RetentionView::VendorPolicy
+    );
+    let v = saved(edit(&runtime, SpeechEdit::SetZeroRetention { on: true }));
+    assert!(v.speech.cloud.unwrap().zero_retention);
+    assert_eq!(
+        v.speech.disclosure.unwrap().retention,
+        RetentionView::NotStored
+    );
+    saved(edit(&runtime, SpeechEdit::SetZeroRetention { on: false }));
+    assert!(
+        stt_doc(&stored(&runtime))["providers"]["elevenlabs"]
+            .get("zero_retention")
+            .is_none()
+    );
+}
+
+/// 전송 표시는 host `SttDisclosure` 다: 기본 방식이 원격을 쓸 때만, 보내는 곳·호스트·보존. 사전 용어는 제공자
+/// `vocabulary` 이고 기기 `stt.use_vocabulary` 도 켜져 있을 때만이다(E 리뷰 이월 — 꺼져 있으면 사전 용어가 나가지 않는다).
+#[test]
+fn the_disclosure_shows_where_audio_goes_and_follows_the_vocabulary_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    saved(edit(
+        &runtime,
+        SpeechEdit::SetRemoteKind {
+            remote_kind: RemoteKind::Deepgram,
+        },
+    ));
+    assert_eq!(
+        view(&runtime).speech.disclosure,
+        None,
+        "기본 방식 이 기기만"
+    );
+    write(&runtime, "stt.providers.deepgram.vocabulary", json!(true));
+    saved(edit(
+        &runtime,
+        SpeechEdit::SetMode {
+            mode: SpeechMode::RemoteFirst,
+        },
+    ));
+    let d = view(&runtime).speech.disclosure.unwrap();
+    assert_eq!(
+        d.destination,
+        SttDestinationView::Cloud {
+            vendor: "deepgram".into()
+        }
+    );
+    assert_eq!(d.host.as_deref(), Some("api.deepgram.com"));
+    assert_eq!(
+        (d.audio, d.vocabulary, d.context, d.retention),
+        (true, true, false, RetentionView::NotStored)
+    );
+    let messenger = speech_profile(&view(&runtime), "messenger");
+    assert!(messenger.stt.disclosure.unwrap().vocabulary);
+
+    write(&runtime, "stt.use_vocabulary", json!(false));
+    let v = view(&runtime);
+    assert!(!v.speech.disclosure.as_ref().unwrap().vocabulary);
+    assert!(
+        !speech_profile(&v, "messenger")
+            .stt
+            .disclosure
+            .unwrap()
+            .vocabulary
+    );
+}
+
+/// 프로필 받아쓰기 탭의 원격 서버: 원격 종류 제공자만 받고(만들지 않는다), 「기본 따름」은 지운다. 전송 표시와 연결
+/// 확인은 그 프로필의 원격으로 간다. 원격이 아닌 ID 의 연결 확인은 「원격 서버를 먼저 저장한다」다(명령과 같은 길).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_profile_remote_is_picked_from_remote_providers_and_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    let home = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/audio/transcriptions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "text": "" })))
+        .mount(&home)
+        .await;
+    let other = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/audio/transcriptions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "text": "" })))
+        .mount(&other)
+        .await;
+    server(&runtime, &format!("{}/v1", home.uri()));
+    write(
+        &runtime,
+        "stt.providers.other",
+        json!({ "type": "openai_compatible", "base_url": format!("{}/v1", other.uri()), "model": "w" }),
+    );
+    let pick = |remote: Option<&str>| ProfileEdit::SetSttRemote {
+        id: "messenger".into(),
+        remote: remote.map(str::to_owned),
+    };
+
+    let errors = rejected(profile(&runtime, pick(Some("local"))));
+    assert_eq!(errors[0].path, "stt.remote");
+    assert_eq!(
+        errors[0].code,
+        Some(FieldErrorCode::NotRemoteProvider { id: "local".into() })
+    );
+    let v = saved(profile(&runtime, pick(Some("other"))));
+    let messenger = speech_profile(&v, "messenger");
+    assert_eq!(messenger.stt.remote.as_deref(), Some("other"));
+    assert_eq!(messenger.stt.disclosure, None, "방식이 이 기기만");
+    saved(profile(
+        &runtime,
+        ProfileEdit::SetSttMode {
+            id: "messenger".into(),
+            mode: Some(SpeechMode::RemoteOnly),
+        },
+    ));
+    let messenger = speech_profile(&view(&runtime), "messenger");
+    assert_eq!(messenger.stt.disclosure.unwrap().provider, "other");
+
+    assert!(matches!(
+        check(&runtime, Some("other")).await,
+        RemoteCheck::Connected { .. }
+    ));
+    assert_eq!(other.received_requests().await.unwrap().len(), 1);
+    assert!(home.received_requests().await.unwrap().is_empty());
+    assert!(matches!(
+        check(&runtime, None).await,
+        RemoteCheck::Connected { .. }
+    ));
+    assert_eq!(home.received_requests().await.unwrap().len(), 1);
+    assert_eq!(
+        check(&runtime, Some("local")).await,
+        RemoteCheck::NotConfigured
+    );
+
+    // 「기본 따름」은 키를 지운다. 전송 표시는 기기 원격으로 돌아간다.
+    let v = saved(profile(&runtime, pick(None)));
+    let messenger = speech_profile(&v, "messenger");
+    assert_eq!(messenger.stt.remote, None);
+    assert_eq!(messenger.stt.disclosure.unwrap().provider, "remote");
 }

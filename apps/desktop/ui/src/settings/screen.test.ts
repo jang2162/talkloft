@@ -533,7 +533,11 @@ import {
   remoteFirstWithoutModel,
   speechModes,
   speechModeLabel,
-  speechTransmissionText,
+  sttDisclosureText,
+  profileRemoteOption,
+  remoteKindSplit,
+  remoteKindWrites,
+  shownRemoteKind,
   loadsAnotherModelText as loadsText,
 } from "./screen.ts";
 
@@ -554,19 +558,83 @@ test("원격 칸은 방식이 원격을 쓰지 않을 때만 흐리다", () => {
   assert.equal(remoteFieldsDimmed("remote_only"), false);
 });
 
-test("STT 전송 표시: 원격을 쓸 때만, 루프백이면 이 기기, 아니면 호스트와 실리는 것", () => {
-  const remote = { loopback: false, host: "100.64.0.10", vocabulary: true };
-  assert.equal(speechTransmissionText("local", remote), null);
-  assert.equal(speechTransmissionText("remote_first", null), null);
+test("STT 전송 표시는 host SttDisclosure 로 고른다: 없으면 숨기고, 루프백이면 이 기기, 아니면 나가는 것과 곳", () => {
+  const own = {
+    provider: "home",
+    destination: { kind: "own_server" as const },
+    host: "100.64.0.10",
+    audio: true,
+    vocabulary: true,
+    selection_terms: false,
+    context: true,
+    retention: "unknown" as const,
+  };
+  assert.equal(sttDisclosureText(null), null);
+  assert.equal(sttDisclosureText(own), "말한 오디오와 사전 용어·앞 문장이 100.64.0.10로 전송돼요.");
+  assert.equal(sttDisclosureText({ ...own, vocabulary: false }), "말한 오디오와 앞 문장이 100.64.0.10로 전송돼요.");
+  // 기기 stt.use_vocabulary 가 꺼져 있으면 host 가 vocabulary 를 거짓으로 준다(E 리뷰 이월). 선택 용어는 따로 보인다.
   assert.equal(
-    speechTransmissionText("remote_first", remote),
-    "말한 오디오와 사전 용어·앞 문장이 100.64.0.10로 전송돼요.",
+    sttDisclosureText({ ...own, vocabulary: false, selection_terms: true }),
+    "말한 오디오와 선택한 글의 용어·앞 문장이 100.64.0.10로 전송돼요.",
   );
+  assert.match(sttDisclosureText({ ...own, destination: { kind: "this_device" }, audio: false }) ?? "", /이 기기의 서버/);
+
+  const deepgram = {
+    ...own,
+    provider: "deepgram",
+    destination: { kind: "cloud" as const, vendor: "deepgram" },
+    host: "api.deepgram.com",
+    context: false,
+    retention: "not_stored" as const,
+  };
   assert.equal(
-    speechTransmissionText("remote_only", { ...remote, vocabulary: false }),
-    "말한 오디오와 앞 문장이 100.64.0.10로 전송돼요.",
+    sttDisclosureText(deepgram),
+    "말한 오디오와 사전 용어가 Deepgram(api.deepgram.com, 클라우드)로 전송돼요. 학습에 쓰지 않도록 요청해요.",
   );
-  assert.match(speechTransmissionText("remote_only", { ...remote, loopback: true }) ?? "", /이 기기의 서버/);
+  const eleven = {
+    ...deepgram,
+    provider: "elevenlabs",
+    destination: { kind: "cloud" as const, vendor: "elevenlabs" },
+    host: "api.elevenlabs.io",
+    vocabulary: false,
+    retention: "vendor_policy" as const,
+  };
+  assert.equal(
+    sttDisclosureText(eleven),
+    "말한 오디오가 ElevenLabs(api.elevenlabs.io, 클라우드)로 전송돼요. ElevenLabs 정책대로 기록이 남아요.",
+  );
+  assert.match(sttDisclosureText({ ...eleven, retention: "not_stored" }) ?? "", /기록을 남기지 않도록/);
+  setLang("en");
+  try {
+    assert.equal(
+      sttDisclosureText(own),
+      "Your audio, dictionary terms, and preceding text are sent to 100.64.0.10.",
+    );
+    assert.equal(
+      sttDisclosureText(eleven),
+      "Your audio is sent to ElevenLabs (api.elevenlabs.io, cloud). Records are kept according to the ElevenLabs data policy.",
+    );
+  } finally {
+    setLang("ko");
+  }
+});
+
+test("원격 종류 칸: 셋, 보일 종류, 「내 서버」가 없으면 쓰지 않는다", () => {
+  assert.deepEqual(
+    remoteKindSplit().map((k) => [k.value, k.label]),
+    [
+      ["own_server", "내 서버"],
+      ["deepgram", "Deepgram"],
+      ["elevenlabs", "ElevenLabs"],
+    ],
+  );
+  assert.equal(shownRemoteKind(null, null), "own_server");
+  assert.equal(shownRemoteKind("deepgram", null), "deepgram");
+  assert.equal(shownRemoteKind("deepgram", "own_server"), "own_server");
+  assert.equal(remoteKindWrites("own_server", [{ id: "dg", kind: "deepgram" }]), false);
+  assert.equal(remoteKindWrites("own_server", [{ id: "home", kind: "own_server" }]), true);
+  assert.equal(remoteKindWrites("elevenlabs", []), true, "클라우드는 없으면 만든다");
+  assert.equal(profileRemoteOption({ id: "home", kind: "own_server" }), "home (내 서버)");
 });
 
 test("원격 먼저에서 이 기기 모델을 받지 않았으면 안내한다(판정 못 했으면 보이지 않는다)", () => {
@@ -595,6 +663,14 @@ test("연결 확인 결과는 분류마다 문구가 다르다", () => {
   const texts = new Set(kinds.map((kind) => remoteCheckText({ kind }).text));
   assert.equal(texts.size, kinds.length);
   for (const kind of kinds) assert.notEqual(remoteCheckText({ kind }).tone, "ok", kind);
+  // 「키가 없음」은 그 제공자의 키 이름을, 모르면 이 서버의 키를 말한다. 응답 모양은 클라우드면 다른 문구다.
+  assert.match(remoteCheckText({ kind: "missing_key" }).text, /remote-stt/);
+  assert.match(remoteCheckText({ kind: "missing_key" }, { key: "deepgram", cloud: true }).text, /deepgram 키/);
+  assert.match(remoteCheckText({ kind: "missing_key" }, { key: null, cloud: false }).text, /이 서버의 키/);
+  assert.notEqual(
+    remoteCheckText({ kind: "malformed_response" }, { key: null, cloud: true }).text,
+    remoteCheckText({ kind: "malformed_response" }).text,
+  );
 });
 
 test("프로필 STT 모델 칸: 원격 먼저면 폴백, 원격만이면 쓰지 않고 흐림, 이 기기만은 올리기 안내", () => {

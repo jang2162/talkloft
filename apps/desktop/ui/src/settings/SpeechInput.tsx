@@ -2,10 +2,12 @@ import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "re
 import {
   type ApiKeyView,
   type CatalogChoice,
+  type CloudSttView,
   commands,
   events,
   type ModelDownload,
   type RemoteCheck,
+  type RemoteKind,
   ROUTES,
   type Saved,
   type ScreenEdit,
@@ -26,17 +28,22 @@ import {
   remoteCheckText,
   remoteFieldsDimmed,
   remoteFirstWithoutModel,
+  remoteKindSplit,
+  remoteKindWrites,
+  shownRemoteKind,
   speechModes,
-  speechTransmissionText,
+  sttDisclosureText,
+  vendorName,
 } from "./screen";
 import { Loading } from "./shared";
 import { CommitInput, Group, Icon, Row, Split } from "./ui";
 import type { RowResults } from "./useScreen";
 
 /**
- * 「음성 인식」 탭(config.md 「설정 화면: 음성 인식(STT) 방식」·「1단계 설정 화면」의 STT 모델, D-55·D-68). 기본 방식 셋 중
- * 하나를 `stt.mode` 로 고르고, 이 기기 모델을 카드에서 고르고 받고, 원격 서버 주소·모델·키 사용을 고치고, 연결을 확인한다.
- * 체인 편집기가 아니다. 방식이 원격을 쓰지 않으면 원격 칸은 흐리게 두고 값은 남긴다.
+ * 「음성 인식」 탭(config.md 「설정 화면: 음성 인식(STT) 방식」·「1단계 설정 화면」의 STT 모델, D-55·D-68·D-73). 기본 방식
+ * 셋 중 하나를 `stt.mode` 로 고르고, 이 기기 모델을 카드에서 고르고 받고, 원격 종류(내 서버·Deepgram·ElevenLabs)를 고르고
+ * 그 칸(내 서버: 주소·모델·키 사용, 클라우드: 모델·API 키·무보존)을 고치고, 연결을 확인한다. 체인 편집기가 아니다. 방식이
+ * 원격을 쓰지 않으면 원격 칸은 흐리게 두고 값은 남긴다. 전송 표시는 host `SttDisclosure` 로 고른다.
  *
  * 네트워크는 「연결 확인」과 모델 「받기」를 누를 때만 쓴다(규칙 11).
  */
@@ -57,7 +64,7 @@ export function SpeechTab({
 }) {
   const speech = view.speech;
   const mode = speech.mode;
-  const transmission = speechTransmissionText(mode, speech.remote);
+  const transmission = sttDisclosureText(speech.disclosure);
   const msg = t().prefs.speech;
   return (
     <>
@@ -107,7 +114,7 @@ export function SpeechTab({
 
       <div className={remoteFieldsDimmed(mode) ? "dimmed" : undefined}>
         <Group title={msg.remoteServer}>
-          <ServerRows speech={speech} save={saveSpeech} results={results} />
+          <RemoteRows speech={speech} save={saveSpeech} results={results} />
         </Group>
       </div>
       <p className="hint">{msg.footer}</p>
@@ -281,6 +288,86 @@ function DownloadProgress({ event, error }: { event: ModelDownload | null; error
   );
 }
 
+/**
+ * 원격 음성 인식 묶음(D-73): 맨 위의 종류 칸과 그 종류의 칸. 종류를 고르면 그 종류의 제공자를 가리키거나 만든다(백엔드). 「내
+ * 서버」가 아직 없으면 쓰지 않고 이 화면에서만 「내 서버」로 두어 주소·모델 칸을 보인다 — 그 칸이 제공자를 만든다.
+ */
+function RemoteRows({ speech, save, results }: { speech: SpeechView; save: Store<SpeechEdit>; results: RowResults }) {
+  const [picked, setPicked] = useState<RemoteKind | null>(null);
+  const kind = shownRemoteKind(speech.remote_kind, picked);
+  const msg = t().prefs.speech;
+  const pick = (next: RemoteKind) => {
+    if (!remoteKindWrites(next, speech.remotes)) {
+      setPicked(next);
+      return;
+    }
+    setPicked(null);
+    void save("remote_kind", { kind: "set_remote_kind", remote_kind: next });
+  };
+  const cloud = speech.cloud?.kind === kind ? speech.cloud : null;
+  return (
+    <>
+      <Row
+        label={msg.remoteKind}
+        hint={kind === "own_server" ? msg.ownServerHint : msg.billing(vendorName(kind))}
+        saved={results.saved("remote_kind")}
+        note={results.note("remote_kind")}
+      >
+        <Split label={msg.remoteKindLabel} options={remoteKindSplit()} value={kind} onChange={pick} />
+      </Row>
+      {kind === "own_server" ? (
+        <ServerRows speech={speech} save={save} results={results} />
+      ) : (
+        cloud && <CloudRows cloud={cloud} save={save} results={results} />
+      )}
+    </>
+  );
+}
+
+/** 클라우드 칸(D-73): 모델(비우면 기본 모델), API 키 줄, ElevenLabs 무보존 모드, 연결 확인. 가격은 보이지 않는다. */
+function CloudRows({ cloud, save, results }: { cloud: CloudSttView; save: Store<SpeechEdit>; results: RowResults }) {
+  const msg = t().prefs.speech;
+  return (
+    <>
+      <Row
+        label={msg.model}
+        hint={msg.cloudModelHint(cloud.default_model)}
+        saved={results.saved("cloud_model")}
+        note={results.note("cloud_model")}
+      >
+        <CommitInput
+          aria-label={msg.cloudModelLabel}
+          placeholder={cloud.default_model}
+          value={cloud.model}
+          onCommit={(draft) => {
+            if (draft.trim() !== (cloud.model ?? "")) void save("cloud_model", { kind: "set_cloud_model", model: draft });
+          }}
+        />
+      </Row>
+      <Row label={msg.apiKey} below={cloud.key != null && <RemoteKeyRow name={cloud.key} env={cloud.key_env} />} />
+      {cloud.kind === "elevenlabs" && (
+        <Row
+          label={msg.zeroRetention}
+          hint={msg.zeroRetentionHint}
+          saved={results.saved("zero_retention")}
+          note={results.note("zero_retention")}
+          below={!cloud.zero_retention && <p className="hint">{msg.retentionKept(vendorName(cloud.kind))}</p>}
+        >
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={cloud.zero_retention}
+              onChange={(e) => void save("zero_retention", { kind: "set_zero_retention", on: e.target.checked })}
+            />
+            <span>{msg.zeroRetentionOn}</span>
+          </label>
+        </Row>
+      )}
+      <ConnectionCheck remote={null} keyName={cloud.key} cloud />
+    </>
+  );
+}
+
 function ServerRows({ speech, save, results }: { speech: SpeechView; save: Store<SpeechEdit>; results: RowResults }) {
   const remote = speech.remote;
   if (!remote) return <NewServerRow save={save} results={results} />;
@@ -328,7 +415,7 @@ function ServerRows({ speech, save, results }: { speech: SpeechView; save: Store
           <span>{msg.useKey}</span>
         </label>
       </Row>
-      <ConnectionCheck />
+      <ConnectionCheck remote={null} keyName={remote.key} cloud={false} />
     </>
   );
 }
@@ -403,20 +490,23 @@ function RemoteKeyRow({ name, env }: { name: string; env: boolean }) {
   );
 }
 
-/** 저장된 설정으로 1초짜리 무음을 한 번 보낸다. 응답 텍스트는 보이지 않는다. */
-function ConnectionCheck() {
+/**
+ * 저장된 설정으로 1초짜리 무음을 한 번 보낸다. 응답 텍스트는 보이지 않는다. `remote` 는 확인할 원격 제공자 ID(프로필의 원격
+ * 서버)이고 `null` 이면 기기 `stt.remote` 다. `keyName`·`cloud` 는 결과 문구(「키가 없음」의 키 이름, 응답 모양)에만 쓴다.
+ */
+export function ConnectionCheck({ remote, keyName, cloud }: { remote: string | null; keyName: string | null; cloud: boolean }) {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<RemoteCheck | null>(null);
   const [error, setError] = useState<string | null>(null);
   const run = async () => {
     setRunning(true);
     setError(null);
-    const r = await commands.checkRemoteStt();
+    const r = await commands.checkRemoteStt(remote);
     if (r.status === "ok") setResult(r.data);
     else setError(commandErrorText(r.error));
     setRunning(false);
   };
-  const shown = result ? remoteCheckText(result) : null;
+  const shown = result ? remoteCheckText(result, { key: keyName, cloud }) : null;
   const msg = t().prefs.speech;
   return (
     <Row

@@ -192,10 +192,11 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	 */
 	saveSpeechSetting: (edit: SpeechEdit) => typedError<Saved, CommandError>(__TAURI_INVOKE("save_speech_setting", { edit })),
 	/**
-	 *  「연결 확인」: 저장된 원격 STT 설정으로 1초짜리 무음을 전사 요청 하나로 보낸다. 누를 때만 부른다(규칙 11). 키는
-	 *  이때 보안 저장소에서 읽는다(참조가 있을 때만). 요청은 host 의 `SttCheckRequest` 가 만든다(D-73).
+	 *  「연결 확인」: 저장된 원격 STT 설정으로 1초짜리 무음을 전사 요청 하나로 보낸다. 누를 때만 부른다(규칙 11).
+	 *  `remote` 는 프로필 받아쓰기 탭의 원격 서버(프로필 `stt.remote`)이고, 없으면 기기 `stt.remote` 다. 키는 이때 보안
+	 *  저장소에서 그 제공자의 것만 읽는다. 요청은 host 의 `SttCheckRequest` 가 만든다(D-73).
 	 */
-	checkRemoteStt: () => typedError<RemoteCheck, CommandError>(__TAURI_INVOKE("check_remote_stt")),
+	checkRemoteStt: (remote: string | null) => typedError<RemoteCheck, CommandError>(__TAURI_INVOKE("check_remote_stt", { remote })),
 	/**  설치된 앱 목록(macOS 표준 폴더의 `.app`). 프로필 화면·7단계를 열 때 한 번 부른다. 로그에는 남기지 않는다. */
 	installedApps: () => typedError<InstalledAppView[], CommandError>(__TAURI_INVOKE("installed_apps")),
 	/**  프로필이 고른 카탈로그 모델을 받는다. 진행은 `model-download` 이벤트로 온다. 다른 받기가 도는 중이면 오류다. */
@@ -405,6 +406,21 @@ export type ClipboardReason = "focus_changed" | "focus_unknown" | "accessibility
 "selection_changed" | 
 /**  명령 방식(D-66): 선택이 편집할 수 없는 곳(접근성으로 읽음)이라 대체하지 않았다. */
 "not_editable";
+
+/**  `stt.remote` 가 가리키는 클라우드 제공자(`deepgram`·`elevenlabs`, D-73). */
+export type CloudSttView = {
+	id: string,
+	kind: RemoteKind,
+	/**  저장된 모델. `None` 이면 그 회사의 기본 모델(`default_model`). */
+	model: string | null,
+	default_model: string,
+	/**  `api_key` 참조 이름(필수 키라 늘 있다, 설정 검증). */
+	key: string | null,
+	/**  키가 환경 변수(`env:`)면 화면에서 넣지 않는다. */
+	key_env: boolean,
+	/**  ElevenLabs 무보존 모드(`zero_retention`, 생략하면 거짓). Deepgram 은 늘 거짓이다(칸이 없다). */
+	zero_retention: boolean,
+};
 
 export type CommandError = 
 /**  앱이 아직 시작 중이다. */
@@ -673,7 +689,9 @@ export type FieldErrorCode =
 /**  원격 STT 칸(주소·모델·키)·「원격」 방식을 원격 서버 없이 저장하려 했다(기본 설정 「음성 인식」). */
 { kind: "no_remote_server" } | 
 /**  프로필의 「원격」 방식을 원격 서버 없이 저장하려 했다(프로필 화면은 기본 설정을 가리킨다). */
-{ kind: "profile_no_remote_server" } | { kind: "name_empty" } | { kind: "id_empty" } | 
+{ kind: "profile_no_remote_server" } | 
+/**  프로필 원격 서버 칸에 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) STT 제공자가 아닌 ID(D-73). */
+{ kind: "not_remote_provider"; id: string } | { kind: "name_empty" } | { kind: "id_empty" } | 
 /**  같은 `id` 의 프로필이나 남은 이 기기 단축키 덮어쓰기와 겹친다(대소문자 무시). */
 { kind: "id_taken"; id: string } | { kind: "copy_source_missing" } | { kind: "profile_missing"; id: string } | 
 /**  설정 도우미를 연 뒤 다른 곳에서 지운 프로필을 고치려 했다. */
@@ -1824,7 +1842,9 @@ export type ProfileEdit =
  *  STT 방식(D-55). `None` 이면 「기본 방식 따름」(`stt.mode` 를 지운다). 「이 기기만」도 값으로 쓴다 — 기본 방식이
  *  원격이어도 이 프로필은 이 기기로 받아쓰게 하는 덮어쓰기다.
  */
-{ kind: "set_stt_mode"; id: string; mode: SpeechMode | null } | { kind: "set_llm_method"; id: string; method: ProfileLlmMethod } | 
+{ kind: "set_stt_mode"; id: string; mode: SpeechMode | null } | 
+/**  원격 서버(D-73). `None` 이면 「기본 따름」(`stt.remote` 를 지운다). 원격 종류 제공자 ID 만 받는다 — 만들지 않는다. */
+{ kind: "set_stt_remote"; id: string; remote: string | null } | { kind: "set_llm_method"; id: string; method: ProfileLlmMethod } | 
 /**  `None` 이면 지운다(`minimal`). */
 { kind: "set_style"; id: string; style: string | null } | 
 /**  비우면 키를 지운다. */
@@ -1905,6 +1925,10 @@ export type ProfileSttView = {
 	effective_mode: SpeechMode,
 	/**  그 모델 파일을 받아 검증까지 했는가. 카탈로그 모델이 아니거나 읽지 않았으면 `None`. */
 	model_ready: boolean | null,
+	/**  저장된 원격 서버(`stt.remote`, D-73). `None` 이면 「기본 따름」(기기 `stt.remote`). */
+	remote: string | null,
+	/**  이 프로필의 STT 전송 표시(host `SttDisclosure`: 이 프로필의 방식·원격·선택 텍스트 맥락). 원격을 쓰지 않으면 `None`. */
+	disclosure: SttDisclosureView | null,
 };
 
 export type ProfileView = {
@@ -2016,6 +2040,17 @@ export type RemoteCheck =
 /**  원격 서버를 저장하지 않았다. */
 { kind: "not_configured" };
 
+/**  원격 종류 제공자 하나(프로필 「원격 서버」 목록, ID 순). */
+export type RemoteChoiceView = {
+	id: string,
+	kind: RemoteKind,
+};
+
+/**  원격 종류(D-73): 「음성 인식」 탭의 종류 칸과 프로필 원격 서버 목록. */
+export type RemoteKind = 
+/**  「내 서버(OpenAI 전사 형식)」(`openai_compatible`). */
+"own_server" | "deepgram" | "elevenlabs";
+
 /**  `stt.remote` 가 가리키는 원격 제공자. */
 export type RemoteSttView = {
 	id: string,
@@ -2045,6 +2080,15 @@ export type ReplacementView = {
 	regex: boolean,
 	particles: boolean,
 };
+
+/**  보존 정책(relay-proto `Retention` 의 화면 꼴). */
+export type RetentionView = 
+/**  Deepgram 학습 제외, ElevenLabs 무보존. */
+"not_stored" | 
+/**  그 회사 정책대로 남는다. */
+"vendor_policy" | 
+/**  내 서버(모른다). */
+"unknown";
 
 /**  치환 규칙 하나의 최근 30일 적용 횟수. 지금 설정의 규칙 순서대로, 0회도 싣는다. */
 export type RuleHitsView = {
@@ -2163,7 +2207,16 @@ export type SpeechEdit =
 /**  원격 제공자의 모델 이름 하나. */
 { kind: "set_model"; model: string } | 
 /**  「키 사용」. 켜면 `api_key: keychain:remote-stt`, 끄면 참조만 지운다(보안 저장소의 키는 API 키 절에서 지운다). */
-{ kind: "set_use_key"; on: boolean };
+{ kind: "set_use_key"; on: boolean } | 
+/**
+ *  원격 종류(D-73). 지금 원격이 그 종류면 그대로, 아니면 그 종류의 제공자(ID 순 첫 것)를 가리키고, 없으면 클라우드는
+ *  한 쓰기에서 만들어 가리킨다. 「내 서버」가 없으면 쓰지 않는다(주소·모델을 함께 저장하는 칸이 만든다).
+ */
+{ kind: "set_remote_kind"; remote_kind: RemoteKind } | 
+/**  클라우드 모델. 비우면 키를 지운다(그 회사의 기본 모델). */
+{ kind: "set_cloud_model"; model: string } | 
+/**  ElevenLabs 무보존 모드. 끄면 키를 지운다(생략하면 거짓). */
+{ kind: "set_zero_retention"; on: boolean };
 
 /**  화면의 STT 방식 셋(D-55). 값은 기기 설정·프로필의 `stt.mode` 다. */
 export type SpeechMode = 
@@ -2180,8 +2233,16 @@ export type SpeechView = {
 	mode: SpeechMode,
 	/**  `stt.mode` 를 저장했는가(「이 기기만」은 키를 지운다). */
 	mode_stored: boolean,
-	/**  `stt.remote` 가 가리키는 원격 제공자. 없거나 원격 꼴이 아니면 `None`. */
+	/**  `stt.remote` 가 가리키는 「내 서버」(`openai_compatible`) 제공자. 없거나 그 꼴이 아니면 `None`. */
 	remote: RemoteSttView | null,
+	/**  `stt.remote` 가 가리키는 원격 종류 제공자의 종류. 없으면 `None`(화면은 「내 서버」 칸을 보인다). */
+	remote_kind: RemoteKind | null,
+	/**  `stt.remote` 가 가리키는 클라우드 제공자. 없거나 클라우드가 아니면 `None`. */
+	cloud: CloudSttView | null,
+	/**  원격 종류 제공자 전부(ID 순). 프로필 「원격 서버」 목록이 쓴다. */
+	remotes: RemoteChoiceView[],
+	/**  기본 방식의 전송 표시(프로필 없음). 기본 방식이 원격을 쓰지 않으면 `None`. */
+	disclosure: SttDisclosureView | null,
 	/**
 	 *  `stt.default` 모델 파일을 받아 검증까지 했는가(「원격 먼저」의 「원격이 실패하면 받아쓰지 못한다」). 카탈로그
 	 *  모델이 아니거나 읽지 않았으면 `None` — 명령이 [`mark_default_model_ready`] 로 채운다.
@@ -2202,6 +2263,25 @@ export type StepStatus = "done" | "skipped";
 export type StepView = {
 	step: OnboardingStep,
 	status: StepStatus | null,
+};
+
+/**  오디오가 가는 곳(host `SttDestination` 의 화면 꼴). */
+export type SttDestinationView = { kind: "this_device" } | { kind: "own_server" } | 
+/**  `deepgram`·`elevenlabs`·`openai`·`groq`. 회사 이름은 화면이 고른다. */
+{ kind: "cloud"; vendor: string };
+
+/**  STT 전송 표시(host `SttDisclosure`, D-73). 화면 문구는 이 값으로 고른다(`settings/screen.ts`). */
+export type SttDisclosureView = {
+	provider: string,
+	destination: SttDestinationView,
+	/**  보내는 곳의 호스트(userinfo·포트·쿼리 없음). `Debug` 는 가린다. */
+	host: string | null,
+	audio: boolean,
+	/**  사전 용어가 나가는가(제공자 `vocabulary` 이고 기기 `stt.use_vocabulary`). */
+	vocabulary: boolean,
+	selection_terms: boolean,
+	context: boolean,
+	retention: RetentionView,
 };
 
 /**  `stt.providers.<stt.default>` 의 모델. `model`(카탈로그 ID)과 `model_path` 중 하나만 있다. */

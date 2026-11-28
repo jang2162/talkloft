@@ -105,6 +105,10 @@ export const profiles = {
     languages: { follow: "Use default", ko: "Korean", en: "English", auto: "Auto-detect" },
     loadsAnother: "Loads a different model when recording starts, so the first chunk is slower.",
     remoteFallback: "Dictates with this model when the remote server fails.",
+    remote: "Remote server",
+    followRemote: "Follow the default",
+    remoteOption: (id: string, kind: string) => `${id} (${kind})`,
+    remoteHint: "Add remote servers in General › Speech Recognition.",
   },
   cleanup: {
     title: "Cleanup",

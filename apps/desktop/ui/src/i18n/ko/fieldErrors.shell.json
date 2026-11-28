@@ -141,6 +141,13 @@
   },
   {
     "code": {
+      "id": "x",
+      "kind": "not_remote_provider"
+    },
+    "message": "원격 STT 제공자가 아니다: x"
+  },
+  {
+    "code": {
       "kind": "name_empty"
     },
     "message": "이름이 비었다"

@@ -159,3 +159,18 @@ D-76 「구현 나누기」 끝 문단대로 `dev` 평가 대신 시험이 근�
 
 - 1단계부터 쓰던 데이터 폴더(사전을 고친 것)로 앱을 띄워 3판 오름 뒤 사전 화면은 전과 같고, 지운 항목(예: 「톡 로프트」)을 말해도 치환되지 않는지. 실제 데이터 폴더라 하지 않았다.
 - 릴레이를 쓰는 기기는 릴레이도 이 판으로 올려야 통합 처리가 된다(2판 릴레이는 3판 묶음을 거절해 단계별로 처리). `talkloft relay check` 의 경고 줄이 그것을 보인다.
+
+## 재리뷰 반영 (2026-11-28)
+
+재리뷰 판정 「고친 뒤 병합」. 앞 리뷰의 막음은 풀렸고 새 지적 하나를 고쳤다.
+
+- **판 올림 전 변경 기록의 되돌리기:** 2판 때 남은 사전 변경 기록의 `before` 에는 `language` 가 없어, 3판에서 되돌리면 사전 몫이 통째로 바뀌며 판 올림 `hide` 가 지워지고 지운 1단계 항목이 치환·STT 용어로 되살아났다(재리뷰어 재현). 판 올림 트랜잭션(`finish_upgrades` → `phase1_hide_in_records`)에서 최근 변경 기록의 사전 스냅숏 중 `language` 가 없는 것마다 그 스냅숏의 `phase1_language` 를 넣는다(store `SettingsWrite::set_change_before`). 1단계 네 줄이 다 있는 스냅숏과 읽지 못하는 기록은 그대로다. 시험 host `undoing_a_change_recorded_before_the_upgrade_keeps_the_phase1_result`(재현 그대로: 1단계 → `talkloft`·`톡 로프트` 지움 → `Docker` 더함, 2판으로 내려 올린 뒤 마지막 기록 되돌리기 — `hide` 가 남고 치환·STT 용어·정리 프롬프트 판이 1단계와 같음).
+- **구분력:** `phase1_hide_in_records` 를 부르지 않게 되돌리자 위 시험만 실패했다(host 113 통과 · 1 실패). `git checkout HEAD -- crates/host/src/settings/mod.rs` 로 복구, `git status` 깨끗.
+- **문서:** storage.md 「설정 DB」(기록 스냅숏에도 넣는다), language-packs.md 「기존 사용자와 새 사용자」(되돌리기 줄, 「1단계 때 내보낸 사전 파일을 바꾸기로 가져오면 지운 1단계 항목이 다시 적용된다」, 「확인할 것(작업 C·F)」), relay.md(2판 릴레이는 3판 묶음을 400 `schema` 로 거절해 발화마다 단계별 폴백 — 앱과 릴레이를 함께 올린다).
+- **검증:** main 이 `12c6267` 그대로라 rebase 하지 않았다. `cargo fmt --all --check`·`cargo clippy --workspace --all-targets -- -D warnings` 통과, `cargo test --workspace --no-fail-fast` 통과 2270 · 실패 0 · 무시 58(101개 시험 실행 파일).
+
+### 남은 것 (작업 C·F)
+
+- **작업 C:** 새 3판 기기가 다른 기기의 판 올림 `hide` 를 받기 전에 사람이 거기서 언어를 고르면 그 기기의 `language` 행(`hide` 없음)이 나중 시각이라 이겨, 다른 기기에서도 지운 1단계 항목이 되살아난다. 언어 화면은 받은 `language` 문서 위에서 고친 키만 바꾸고, 동기화 전 첫 고르기가 이 길을 여는지 본다.
+- **작업 F:** 첫 동기화 「바꾸기」로 3판 기기를 연결할 때 서버에 `language` 행이 없으면(다른 기기가 아직 2판) 이 기기의 `hide` 가 지워진다. 미리보기의 「이 기기에서 지워짐」 수에는 잡힌다. 연결 화면 문구에서 다룬다.
+- 둘 다 코드로 재현하지 않았다(language-packs.md 「확인할 것(작업 C·F)」).

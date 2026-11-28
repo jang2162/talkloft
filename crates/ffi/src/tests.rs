@@ -41,6 +41,19 @@ impl SecretStore for Arc<FakeSecrets> {
     }
 }
 
+impl FakeSecrets {
+    /// 저장된 값(시험이 토큰이 어디에 있는지 본다).
+    pub(crate) fn value(&self, name: &str) -> Option<String> {
+        self.entries.lock().unwrap().get(name).cloned()
+    }
+
+    pub(crate) fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.entries.lock().unwrap().keys().cloned().collect();
+        names.sort();
+        names
+    }
+}
+
 fn locked() -> SecretStoreError {
     SecretStoreError::Failed {
         reason: "keystore locked".into(),
@@ -62,7 +75,7 @@ impl HostInfo for FakeHost {
 pub(crate) struct Opened {
     _dir: tempfile::TempDir,
     data_dir: String,
-    secrets: Arc<FakeSecrets>,
+    pub(crate) secrets: Arc<FakeSecrets>,
     pub(crate) core: Arc<TalkloftCore>,
 }
 

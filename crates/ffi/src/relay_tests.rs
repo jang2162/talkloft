@@ -1,0 +1,518 @@
+//! 릴레이 연결 겉면(D-74 작업 F)을 Rust 라이브러리로 부르는 시험. 릴레이는 시험 안에서 루프백 임의 포트에 띄운 실제
+//! `talkloft-relay`(임시 데이터 폴더)이고, 그 뒤의 업스트림은 가짜 서버(wiremock)다. 실제 STT·LLM·키체인은 쓰지 않는다.
+//! 받아쓰기 세션이 릴레이를 거쳐 끝까지 도는 시험은 `session_tests.rs` 에 있고 여기의 [`RunningRelay`] 를 쓴다.
+
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+use crate::tests::{Opened, open};
+use crate::*;
+
+pub(crate) const RELAY_ID: &str = "home";
+
+/// 루프백 임의 포트(`127.0.0.1:0`)에 띄운 릴레이. 업스트림 STT `gpu`·LLM `gpu-llm` 은 가짜 서버를 가리킨다.
+pub(crate) struct RunningRelay {
+    pub(crate) url: String,
+    pub(crate) token: String,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    task: tokio::task::JoinHandle<()>,
+    _dir: tempfile::TempDir,
+}
+
+impl RunningRelay {
+    pub(crate) async fn start(upstream: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let db = std::sync::Arc::new(talkloft_relay::Db::open_in(dir.path()).unwrap());
+        let token = db.create("ffi", talkloft_relay::now_ms()).unwrap().token;
+        let yaml = format!(
+            "stt:\n  - id: gpu\n    type: openai_compatible\n    base_url: {upstream}/v1\n    model: fake-whisper\n    timeout_ms: 3000\n\
+             llm:\n  - id: gpu-llm\n    type: openai_compatible\n    base_url: {upstream}/v1\n    model: fake-llm\n    timeout_ms: 3000\n"
+        );
+        let config = talkloft_relay::RelayConfig::parse(Path::new("relay.yaml"), &yaml).unwrap();
+        let upstreams = talkloft_relay::Upstreams::build(&config).unwrap();
+        upstreams.start_checks(talkloft_relay::HealthTiming {
+            up_every: Duration::from_secs(30),
+            down_every: Duration::from_secs(15),
+            timeout: Duration::from_secs(2),
+        });
+        let state = talkloft_relay::AppState::new(
+            db,
+            upstreams,
+            talkloft_relay::SessionSettings::default(),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            talkloft_relay::serve(state, listener, async {
+                let _ = stopped.await;
+            })
+            .await
+            .unwrap();
+        });
+        Self {
+            url,
+            token,
+            stop: Some(stop),
+            task,
+            _dir: dir,
+        }
+    }
+
+    /// `token create` 가 보이는 연결 URI.
+    pub(crate) fn uri(&self) -> String {
+        format!("talkloft-relay:1:{}:{}", self.token, self.url)
+    }
+
+    pub(crate) async fn shut_down(mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(5), &mut self.task).await;
+    }
+}
+
+/// 가짜 업스트림: STT 는 `stt_text`, LLM 은 `llm_text`. 준비 운전(`max_tokens: 1`)은 `warm_delay` 뒤에 답한다.
+#[derive(Clone)]
+pub(crate) struct FakeUpstream {
+    pub(crate) stt_text: String,
+    pub(crate) llm_text: String,
+    pub(crate) warm_delay: Duration,
+}
+
+impl Respond for FakeUpstream {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let path = request.url.path();
+        if path.ends_with("/audio/transcriptions") {
+            ResponseTemplate::new(200).set_body_json(json!({ "text": self.stt_text }))
+        } else if path.ends_with("/chat/completions") {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            if body["max_tokens"] == json!(1) {
+                return ResponseTemplate::new(200)
+                    .set_body_json(chat("Hi"))
+                    .set_delay(self.warm_delay);
+            }
+            ResponseTemplate::new(200).set_body_json(chat(&self.llm_text))
+        } else {
+            // `/models`(릴레이 상태 확인): 404 도 살아 있음이다.
+            ResponseTemplate::new(404)
+        }
+    }
+}
+
+fn chat(text: &str) -> Value {
+    json!({
+        "model": "fake-llm",
+        "choices": [{ "message": { "role": "assistant", "content": text }, "finish_reason": "stop" }],
+        "usage": { "prompt_tokens": 11, "completion_tokens": 7 },
+    })
+}
+
+pub(crate) async fn upstream(fake: FakeUpstream) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(fake.clone())
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(fake)
+        .mount(&server)
+        .await;
+    server
+}
+
+/// 지금은 아무도 듣지 않는 루프백 주소(임의 포트를 잡았다 놓음).
+pub(crate) async fn closed_url() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    url
+}
+
+fn config_error(code: &str, key_path: &str) -> TalkloftError {
+    TalkloftError::Config {
+        code: code.into(),
+        key_path: key_path.into(),
+    }
+}
+
+/// 저장된 설정의 `pipeline`(JSON).
+fn stored_pipeline(opened: &Opened) -> Value {
+    let loaded = opened.core.host().stored_settings().unwrap();
+    serde_json::to_value(&loaded.set.config.pipeline).unwrap()
+}
+
+const TOKEN: &str = "AbCdEfGh_ijklmnop-0123456789";
+
+fn uri(base_url: &str) -> String {
+    format!("talkloft-relay:1:{TOKEN}:{base_url}")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_puts_the_token_in_the_secret_store_and_a_reference_in_the_settings() {
+    let opened = open().await;
+    let result = opened
+        .core
+        .connect_relay(RELAY_ID.into(), uri("https://relay.home.ts.net/"))
+        .await
+        .unwrap();
+    assert!(result.applied);
+    assert_eq!(opened.secrets.value("relay-home").as_deref(), Some(TOKEN));
+    let pipeline = stored_pipeline(&opened);
+    assert_eq!(
+        pipeline,
+        json!({
+            "mode": "steps",
+            "relay": "home",
+            "relays": { "home": { "base_url": "https://relay.home.ts.net", "token": "keychain:relay-home" } },
+        })
+    );
+    // 토큰은 설정 어디에도 없다.
+    let stored = opened.core.host().stored_settings().unwrap();
+    let all = serde_json::to_string(&stored.set.config).unwrap();
+    assert!(!all.contains(TOKEN));
+    // 처리 방식은 사람이 확인해 따로 쓴다(규칙 6).
+    let view = opened.core.pipeline_settings().unwrap();
+    assert_eq!(view.mode, "steps");
+    assert_eq!(view.relay.as_deref(), Some("home"));
+    assert_eq!(
+        view.relays,
+        [RelayView {
+            id: "home".into(),
+            base_url: "https://relay.home.ts.net".into()
+        }]
+    );
+    assert!(!format!("{view:?}").contains(TOKEN));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reconnecting_keeps_the_other_relay_fields() {
+    let opened = open().await;
+    opened
+        .core
+        .connect_relay(RELAY_ID.into(), uri("http://100.101.102.103:8300"))
+        .await
+        .unwrap();
+    opened
+        .core
+        .set_setting(
+            "pipeline.relays.home.timeout_ms".into(),
+            SettingValue::Integer { value: 5000 },
+        )
+        .await
+        .unwrap();
+    let second = "ZZZZzzzz_new-token-000000000";
+    opened
+        .core
+        .connect_relay(
+            RELAY_ID.into(),
+            format!("talkloft-relay:1:{second}:https://relay.example.org"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(opened.secrets.value("relay-home").as_deref(), Some(second));
+    assert_eq!(
+        stored_pipeline(&opened)["relays"]["home"],
+        json!({ "base_url": "https://relay.example.org", "token": "keychain:relay-home", "timeout_ms": 5000 })
+    );
+}
+
+/// URI·ID·주소가 틀리면 아무것도 쓰지 않는다(토큰도). 주소 규칙은 설정 검증과 같은 함수다.
+#[tokio::test(flavor = "multi_thread")]
+async fn bad_links_ids_and_addresses_are_refused_before_anything_is_written() {
+    let opened = open().await;
+    let cases = [
+        (
+            RELAY_ID,
+            "https://relay.home.ts.net".to_owned(),
+            config_error("relay_uri_scheme", ""),
+        ),
+        (
+            RELAY_ID,
+            format!("talkloft-relay:x:{TOKEN}:https://r"),
+            config_error("relay_uri_version", ""),
+        ),
+        (
+            RELAY_ID,
+            format!("talkloft-relay:9:{TOKEN}:https://r"),
+            config_error("relay_uri_newer", ""),
+        ),
+        (
+            RELAY_ID,
+            "talkloft-relay:1:short:https://r".to_owned(),
+            config_error("relay_uri_token", ""),
+        ),
+        (
+            RELAY_ID,
+            format!("talkloft-relay:1:{TOKEN}:ftp://r"),
+            config_error("relay_uri_address", ""),
+        ),
+        // http 는 루프백·사설망 IP 만(D-71 과 같은 규칙), 이름 주소·userinfo 는 안 된다.
+        (
+            RELAY_ID,
+            uri("http://relay.example.org"),
+            config_error("invalid", "pipeline.relays.home.base_url"),
+        ),
+        (
+            RELAY_ID,
+            uri("http://8.8.8.8:8300"),
+            config_error("invalid", "pipeline.relays.home.base_url"),
+        ),
+        // userinfo 는 URI 가 먼저 거절한다.
+        (
+            RELAY_ID,
+            uri("https://user:pw@relay.example.org"),
+            config_error("relay_uri_address", ""),
+        ),
+        (
+            "",
+            uri("https://relay.example.org"),
+            config_error("relay_id", "pipeline.relays"),
+        ),
+        (
+            "my.relay",
+            uri("https://relay.example.org"),
+            config_error("relay_id", "pipeline.relays"),
+        ),
+        (
+            "Home",
+            uri("https://relay.example.org"),
+            config_error("relay_id", "pipeline.relays"),
+        ),
+    ];
+    for (id, link, expected) in cases {
+        let error = opened
+            .core
+            .connect_relay(id.into(), link.clone())
+            .await
+            .expect_err(&link);
+        assert_eq!(error, expected, "{id} {link}");
+        assert!(!format!("{error:?}").contains(TOKEN));
+    }
+    assert!(opened.secrets.names().is_empty());
+    assert_eq!(stored_pipeline(&opened), json!({ "mode": "steps" }));
+    // 사설망·루프백 http 는 받는다.
+    for (n, link) in [
+        "http://127.0.0.1:8300",
+        "http://192.168.0.10",
+        "http://[::1]:8300",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let id = format!("r{n}");
+        opened.core.connect_relay(id, uri(link)).await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn disconnect_turns_integrated_off_and_removes_the_relay_and_its_token() {
+    let opened = open().await;
+    opened
+        .core
+        .connect_relay(RELAY_ID.into(), uri("https://relay.home.ts.net"))
+        .await
+        .unwrap();
+    opened
+        .core
+        .set_setting(
+            "pipeline.mode".into(),
+            SettingValue::Text {
+                value: "integrated".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let removed = opened.core.disconnect_relay(RELAY_ID.into()).await.unwrap();
+    assert!(removed.deleted);
+    assert!(removed.write.applied);
+    assert_eq!(stored_pipeline(&opened), json!({ "mode": "steps" }));
+    assert!(opened.secrets.value("relay-home").is_none());
+    // 두 번째는 지울 것이 없다.
+    assert!(
+        !opened
+            .core
+            .disconnect_relay(RELAY_ID.into())
+            .await
+            .unwrap()
+            .deleted
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn check_reports_the_relay_and_feeds_the_disclosure() {
+    let upstream = upstream(FakeUpstream {
+        stt_text: String::new(),
+        llm_text: String::new(),
+        warm_delay: Duration::ZERO,
+    })
+    .await;
+    let relay = RunningRelay::start(&upstream.uri()).await;
+    let opened = open().await;
+    opened
+        .core
+        .connect_relay(RELAY_ID.into(), relay.uri())
+        .await
+        .unwrap();
+    let check = opened.core.check_relay(RELAY_ID.into()).await.unwrap();
+    assert_eq!(check.relay, "home");
+    assert!(check.reads_bundle);
+    assert_eq!(check.protocol, 1);
+    let host = upstream.address().to_string();
+    assert_eq!(
+        check
+            .upstreams
+            .iter()
+            .map(|u| (
+                u.id.as_str(),
+                u.role,
+                u.destination.clone(),
+                u.host.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "gpu",
+                RelayUpstreamRole::Stt,
+                RelayDestinationView::OwnServer,
+                host.as_str()
+            ),
+            (
+                "gpu-llm",
+                RelayUpstreamRole::Llm,
+                RelayDestinationView::OwnServer,
+                host.as_str()
+            ),
+        ]
+    );
+    assert!(!format!("{check:?}").contains(&relay.token));
+
+    // 통합 처리가 아니면 전송 표시가 없다.
+    assert_eq!(opened.core.pipeline_disclosure(None, None).unwrap(), None);
+    opened
+        .core
+        .set_setting(
+            "pipeline.mode".into(),
+            SettingValue::Text {
+                value: "integrated".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let without = opened
+        .core
+        .pipeline_disclosure(None, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(without.relay, "home");
+    assert_eq!(without.relay_host, "127.0.0.1");
+    assert!(
+        without.sends.audio && without.sends.dictionary && without.sends.style_and_instructions
+    );
+    assert_eq!(without.upstreams, None);
+    let with = opened
+        .core
+        .pipeline_disclosure(None, Some(check.clone()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(with.upstreams.as_deref(), Some(check.upstreams.as_slice()));
+    assert!(with.cloud_vendors.is_empty());
+    // 클라우드 업스트림을 신고하면 그 회사 이름을 함께 보인다(겹치지 않게).
+    let mut cloud = check.clone();
+    for u in &mut cloud.upstreams {
+        u.destination = RelayDestinationView::Cloud {
+            vendor: "deepgram".into(),
+        };
+    }
+    let with = opened
+        .core
+        .pipeline_disclosure(None, Some(cloud))
+        .unwrap()
+        .unwrap();
+    assert_eq!(with.cloud_vendors, ["deepgram"]);
+    // 프로필이 단계별을 고르면 그 프로필로는 보내지 않는다.
+    let profile = opened.core.profiles().unwrap()[0].id.clone();
+    opened
+        .core
+        .set_profile_key(
+            profile.clone(),
+            "pipeline.mode".into(),
+            SettingValue::Text {
+                value: "steps".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        opened
+            .core
+            .pipeline_disclosure(Some(profile), None)
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        opened
+            .core
+            .pipeline_disclosure(Some("ghost".into()), None)
+            .unwrap_err(),
+        config_error("no_profile", "")
+    );
+    relay.shut_down().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn check_failures_are_codes() {
+    let opened = open().await;
+    assert_eq!(
+        opened.core.check_relay("home".into()).await.unwrap_err(),
+        config_error("unknown_relay", "pipeline.relays")
+    );
+    opened
+        .core
+        .connect_relay(RELAY_ID.into(), uri(&closed_url().await))
+        .await
+        .unwrap();
+    assert_eq!(
+        opened.core.check_relay(RELAY_ID.into()).await.unwrap_err(),
+        TalkloftError::Network {
+            kind: "connect".into()
+        }
+    );
+    // 토큰을 읽지 못하면 묻지 않는다.
+    opened
+        .core
+        .delete_api_key("relay-home".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        opened.core.check_relay(RELAY_ID.into()).await.unwrap_err(),
+        TalkloftError::Auth {
+            reference: "keychain:relay-home".into()
+        }
+    );
+    // 토큰이 틀리면 릴레이가 거절한다.
+    let upstream = upstream(FakeUpstream {
+        stt_text: String::new(),
+        llm_text: String::new(),
+        warm_delay: Duration::ZERO,
+    })
+    .await;
+    let relay = RunningRelay::start(&upstream.uri()).await;
+    opened
+        .core
+        .connect_relay(RELAY_ID.into(), uri(&relay.url))
+        .await
+        .unwrap();
+    assert_eq!(
+        opened.core.check_relay(RELAY_ID.into()).await.unwrap_err(),
+        TalkloftError::Network {
+            kind: "unauthorized".into()
+        }
+    );
+    relay.shut_down().await;
+}

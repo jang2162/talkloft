@@ -74,11 +74,16 @@ class DictationResult(
      * 판정). 띠를 닫으면 [Talkloft.reportInsert] 대신 [Talkloft.reportPreview] 로 알리고 [PreviewDraft.close] 한다.
      */
     val preview: PreviewDraft? = null,
+    /**
+     * 통합 처리(D-74)로 시작한 발화의 결과: `ok`, `fallback_<분류>`(릴레이에 닿지 않거나 실패해 단계별로 다시 함),
+     * `cancelled`. 단계별 발화는 `null`. `FAILED` 이고 `fallback_*` 면 「릴레이에 닿지 않았다」를 보인다.
+     */
+    val relayOutcome: String? = null,
 ) {
     override fun toString(): String =
         "DictationResult(utteranceId=$utteranceId, status=$status, textChars=${text?.charLen()}, profileId=$profileId, " +
             "insertMode=$insertMode, pressEnter=$pressEnter, sttFailure=$sttFailure, recorded=$recorded, " +
-            "preview=${preview != null})"
+            "preview=${preview != null}, relayOutcome=$relayOutcome)"
 }
 
 /**

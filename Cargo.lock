@@ -5509,6 +5509,7 @@ dependencies = [
  "talkloft-core",
  "talkloft-eval",
  "talkloft-host",
+ "talkloft-relay",
  "talkloft-store",
  "tempfile",
  "thiserror 2.0.21",

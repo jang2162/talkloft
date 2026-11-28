@@ -872,7 +872,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_api_keys(
     ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_check_relay(
+    ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_choose_profile(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_connect_relay(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_delete_api_key(
     ): Int
@@ -881,6 +885,12 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_device_settings(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_dictionary(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_disconnect_relay(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_pipeline_disclosure(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_pipeline_settings(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_profiles(
     ): Int
@@ -995,8 +1005,12 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_api_keys(`ptr`: Long,
     ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_check_relay(`ptr`: Long,`relayId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_choose_profile(`ptr`: Long,`appPackage`: RustBuffer.ByValue,`profileId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_connect_relay(`ptr`: Long,`relayId`: RustBuffer.ByValue,`uri`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_delete_api_key(`ptr`: Long,`name`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_device_id(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1004,6 +1018,12 @@ internal object UniffiLib {
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_device_settings(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_dictionary(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_disconnect_relay(`ptr`: Long,`relayId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_pipeline_disclosure(`ptr`: Long,`profileId`: RustBuffer.ByValue,`check`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_pipeline_settings(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_profiles(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1233,7 +1253,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_api_keys() and 0xFFFF) != 3014) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_check_relay() and 0xFFFF) != 26772) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_choose_profile() and 0xFFFF) != 48135) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_connect_relay() and 0xFFFF) != 10399) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_delete_api_key() and 0xFFFF) != 18118) {
@@ -1246,6 +1272,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_dictionary() and 0xFFFF) != 62560) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_disconnect_relay() and 0xFFFF) != 35773) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_pipeline_disclosure() and 0xFFFF) != 61205) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_pipeline_settings() and 0xFFFF) != 11806) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_profiles() and 0xFFFF) != 326) {
@@ -2945,11 +2980,28 @@ public interface TalkloftCoreInterface {
     suspend fun `apiKeys`(): List<ApiKeyView>
     
     /**
+     * 연결 확인(사람이 누를 때만, 규칙 11): 그 릴레이 토큰만 읽어 `/v1/info` 를 한 번 묻는다(시간 제한 10초). 실패는
+     * `Config { unknown_relay }`, `Auth { keychain:relay-<id> }`, `Network { kind }`(`invalid_address`·`unauthorized`·
+     * `connect`·`timeout`·`status`·`protocol`·`malformed`).
+     */
+    suspend fun `checkRelay`(`relayId`: kotlin.String): RelayCheckView
+    
+    /**
      * 이 입력 칸에서 쓸 프로필(D-75 「프로필 고르는 순서」): 칩으로 고른 `profile_id`(켜진 프로필일 때) → 입력 대상
      * 패키지(`match.android_package`, 목록 순서상 처음) → `default`. `start_dictation` 이 같은 규칙으로 고르므로 키보드의
      * 프로필 칩은 녹음 전에 이것을 보인다. 아무것도 아니면 `None`(기본 설정으로 받아쓴다).
      */
     fun `chooseProfile`(`appPackage`: kotlin.String?, `profileId`: kotlin.String?): ProfileChoiceView?
+    
+    /**
+     * 릴레이에 연결한다: 연결 URI(`talkloft-relay:<판>:<토큰>:<주소>`, QR 로 읽은 글자)를 읽어 토큰은 `SecretStore` 의
+     * `relay-<relayId>` 에만 넣고, 설정에 `pipeline.relays.<relayId>`(주소, `keychain:relay-<relayId>`)와
+     * `pipeline.relay` 를 쓴다. `pipeline.mode` 는 바꾸지 않는다 — 「통합 처리로 받아쓰기」를 사람이 확인하면
+     * `set_setting("pipeline.mode", "integrated")` 로 쓴다. 거절: URI 꼴 `Config { relay_uri_scheme·relay_uri_version·
+     * relay_uri_newer·relay_uri_token·relay_uri_address }`, ID 꼴 `Config { relay_id }`, `http` 인데 루프백·사설망이 아닌
+     * 주소 등 설정 검증과 같은 규칙 `Config { invalid, "pipeline.relays.<id>.base_url" }`. 값은 받자마자 감싸고 남기지 않는다.
+     */
+    suspend fun `connectRelay`(`relayId`: kotlin.String, `uri`: kotlin.String): SettingsWriteResult
     
     /**
      * `keychain:<name>` 항목을 지우고 구성을 다시 만든다. 결과의 `deleted` 는 지웠으면 `true`, 원래 없었으면
@@ -2965,6 +3017,24 @@ public interface TalkloftCoreInterface {
     fun `deviceSettings`(): DeviceSettingsView
     
     fun `dictionary`(): DictionaryView
+    
+    /**
+     * 연결을 끊는다: 이 릴레이가 쓰이고 있으면 `pipeline.mode` 를 `steps` 로, `pipeline.relay`·`pipeline.relays.<id>` 를
+     * 지우고 토큰을 지운다. `deleted` 는 토큰이 있었는가다.
+     */
+    suspend fun `disconnectRelay`(`relayId`: kotlin.String): ApiKeyDeleted
+    
+    /**
+     * 통합 처리 전송 표시: 그 프로필(`profileId`, 없으면 기기 설정)로 받아쓰면 무엇이 어느 릴레이로 가는가. 통합 처리가
+     * 아니면 없다. `check` 에 그 화면을 연 때의 [`TalkloftCore::check_relay`] 결과를 넘기면 업스트림과 클라우드 회사를
+     * 채운다. 보안 저장소·네트워크를 쓰지 않는다. 없는 프로필은 `Config { no_profile }`.
+     */
+    fun `pipelineDisclosure`(`profileId`: kotlin.String?, `check`: RelayCheckView?): PipelineDisclosureView?
+    
+    /**
+     * 기기 설정 `pipeline`: 처리 방식, 통합 처리에 쓸 릴레이, 연결한 릴레이 목록. 토큰은 싣지 않는다.
+     */
+    fun `pipelineSettings`(): PipelineSettingsView
     
     /**
      * 프로필 목록(목록 순서 = 앱 매칭 순서).
@@ -3256,6 +3326,33 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
 
     
     /**
+     * 연결 확인(사람이 누를 때만, 규칙 11): 그 릴레이 토큰만 읽어 `/v1/info` 를 한 번 묻는다(시간 제한 10초). 실패는
+     * `Config { unknown_relay }`, `Auth { keychain:relay-<id> }`, `Network { kind }`(`invalid_address`·`unauthorized`·
+     * `connect`·`timeout`·`status`·`protocol`·`malformed`).
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `checkRelay`(`relayId`: kotlin.String) : RelayCheckView {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_check_relay(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`relayId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeRelayCheckView.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * 이 입력 칸에서 쓸 프로필(D-75 「프로필 고르는 순서」): 칩으로 고른 `profile_id`(켜진 프로필일 때) → 입력 대상
      * 패키지(`match.android_package`, 목록 순서상 처음) → `default`. `start_dictation` 이 같은 규칙으로 고르므로 키보드의
      * 프로필 칩은 녹음 전에 이것을 보인다. 아무것도 아니면 `None`(기본 설정으로 받아쓴다).
@@ -3273,6 +3370,37 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
     )
     }
     
+
+    
+    /**
+     * 릴레이에 연결한다: 연결 URI(`talkloft-relay:<판>:<토큰>:<주소>`, QR 로 읽은 글자)를 읽어 토큰은 `SecretStore` 의
+     * `relay-<relayId>` 에만 넣고, 설정에 `pipeline.relays.<relayId>`(주소, `keychain:relay-<relayId>`)와
+     * `pipeline.relay` 를 쓴다. `pipeline.mode` 는 바꾸지 않는다 — 「통합 처리로 받아쓰기」를 사람이 확인하면
+     * `set_setting("pipeline.mode", "integrated")` 로 쓴다. 거절: URI 꼴 `Config { relay_uri_scheme·relay_uri_version·
+     * relay_uri_newer·relay_uri_token·relay_uri_address }`, ID 꼴 `Config { relay_id }`, `http` 인데 루프백·사설망이 아닌
+     * 주소 등 설정 검증과 같은 규칙 `Config { invalid, "pipeline.relays.<id>.base_url" }`. 값은 받자마자 감싸고 남기지 않는다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `connectRelay`(`relayId`: kotlin.String, `uri`: kotlin.String) : SettingsWriteResult {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_connect_relay(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`relayId`),
+        FfiConverterString.lower(`uri`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeSettingsWriteResult.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
 
     
     /**
@@ -3336,6 +3464,70 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
     callWithHandle {
     uniffiRustCallWithError(TalkloftException) { _status ->
     UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_dictionary(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * 연결을 끊는다: 이 릴레이가 쓰이고 있으면 `pipeline.mode` 를 `steps` 로, `pipeline.relay`·`pipeline.relays.<id>` 를
+     * 지우고 토큰을 지운다. `deleted` 는 토큰이 있었는가다.
+     */
+    @Throws(TalkloftException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `disconnectRelay`(`relayId`: kotlin.String) : ApiKeyDeleted {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_disconnect_relay(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`relayId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_talkloft_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeApiKeyDeleted.lift(it) },
+        // Error FFI converter
+        TalkloftException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * 통합 처리 전송 표시: 그 프로필(`profileId`, 없으면 기기 설정)로 받아쓰면 무엇이 어느 릴레이로 가는가. 통합 처리가
+     * 아니면 없다. `check` 에 그 화면을 연 때의 [`TalkloftCore::check_relay`] 결과를 넘기면 업스트림과 클라우드 회사를
+     * 채운다. 보안 저장소·네트워크를 쓰지 않는다. 없는 프로필은 `Config { no_profile }`.
+     */
+    @Throws(TalkloftException::class)override fun `pipelineDisclosure`(`profileId`: kotlin.String?, `check`: RelayCheckView?): PipelineDisclosureView? {
+            return FfiConverterOptionalTypePipelineDisclosureView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(TalkloftException) { _status ->
+    UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_pipeline_disclosure(
+        it,
+        
+        FfiConverterOptionalString.lower(`profileId`),
+        FfiConverterOptionalTypeRelayCheckView.lower(`check`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * 기기 설정 `pipeline`: 처리 방식, 통합 처리에 쓸 릴레이, 연결한 릴레이 목록. 토큰은 싣지 않는다.
+     */
+    @Throws(TalkloftException::class)override fun `pipelineSettings`(): PipelineSettingsView {
+            return FfiConverterTypePipelineSettingsView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(TalkloftException) { _status ->
+    UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_pipeline_settings(
         it,
         _status)
 }
@@ -4033,6 +4225,13 @@ data class DictationOutcome (
      * `report_insert` 대신 `report_preview` 로 알린다.
      */
     var `preview`: PreviewDraft?
+    , 
+    /**
+     * 통합 처리(D-74)로 시작한 발화면 그 결과(`stt_params_json.pipeline.outcome` 과 같은 값): `ok`(릴레이가 처리함),
+     * `fallback_<분류>`(릴레이에 닿지 않거나 실패해 기기 단계별로 다시 함), `cancelled`. 단계별 발화는 없다. `FAILED` 이고
+     * `fallback_*` 면 「릴레이에 닿지 않았다」를 보인다.
+     */
+    var `relayOutcome`: kotlin.String?
     
 ): Disposable{
     
@@ -4055,7 +4254,8 @@ data class DictationOutcome (
         this.`llmSkippedReason`,
         this.`sttFailure`,
         this.`recorded`,
-        this.`preview`
+        this.`preview`,
+        this.`relayOutcome`
     )
     }
     
@@ -4080,6 +4280,7 @@ public object FfiConverterTypeDictationOutcome: FfiConverterRustBuffer<Dictation
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypePreviewDraft.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -4095,7 +4296,8 @@ public object FfiConverterTypeDictationOutcome: FfiConverterRustBuffer<Dictation
             FfiConverterOptionalString.allocationSize(value.`llmSkippedReason`) +
             FfiConverterOptionalString.allocationSize(value.`sttFailure`) +
             FfiConverterBoolean.allocationSize(value.`recorded`) +
-            FfiConverterOptionalTypePreviewDraft.allocationSize(value.`preview`)
+            FfiConverterOptionalTypePreviewDraft.allocationSize(value.`preview`) +
+            FfiConverterOptionalString.allocationSize(value.`relayOutcome`)
     )
 
     override fun write(value: DictationOutcome, buf: ByteBuffer) {
@@ -4111,6 +4313,7 @@ public object FfiConverterTypeDictationOutcome: FfiConverterRustBuffer<Dictation
             FfiConverterOptionalString.write(value.`sttFailure`, buf)
             FfiConverterBoolean.write(value.`recorded`, buf)
             FfiConverterOptionalTypePreviewDraft.write(value.`preview`, buf)
+            FfiConverterOptionalString.write(value.`relayOutcome`, buf)
     }
 }
 
@@ -4225,6 +4428,180 @@ public object FfiConverterTypeDictionaryView: FfiConverterRustBuffer<DictionaryV
     override fun write(value: DictionaryView, buf: ByteBuffer) {
             FfiConverterSequenceString.write(value.`terms`, buf)
             FfiConverterSequenceTypeReplacementView.write(value.`replacements`, buf)
+    }
+}
+
+
+
+/**
+ * 통합 처리의 전송 표시(host `PipelineDisclosure`). 내용은 없다.
+ */
+data class PipelineDisclosureView (
+    var `relay`: kotlin.String
+    , 
+    /**
+     * 릴레이 주소의 호스트(「relay.home.ts.net 로 전송된다」).
+     */
+    var `relayHost`: kotlin.String
+    , 
+    var `sends`: PipelineSendsView
+    , 
+    /**
+     * 릴레이가 신고한 업스트림. 연결 확인 결과를 넘기지 않았으면 없다.
+     */
+    var `upstreams`: List<RelayUpstreamView>?
+    , 
+    /**
+     * 클라우드 업스트림 회사 이름(겹치지 않게, 신고 순서). 화면이 「그 회사 이름을 함께 보인다」.
+     */
+    var `cloudVendors`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePipelineDisclosureView: FfiConverterRustBuffer<PipelineDisclosureView> {
+    override fun read(buf: ByteBuffer): PipelineDisclosureView {
+        return PipelineDisclosureView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypePipelineSendsView.read(buf),
+            FfiConverterOptionalSequenceTypeRelayUpstreamView.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PipelineDisclosureView) = (
+            FfiConverterString.allocationSize(value.`relay`) +
+            FfiConverterString.allocationSize(value.`relayHost`) +
+            FfiConverterTypePipelineSendsView.allocationSize(value.`sends`) +
+            FfiConverterOptionalSequenceTypeRelayUpstreamView.allocationSize(value.`upstreams`) +
+            FfiConverterSequenceString.allocationSize(value.`cloudVendors`)
+    )
+
+    override fun write(value: PipelineDisclosureView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`relay`, buf)
+            FfiConverterString.write(value.`relayHost`, buf)
+            FfiConverterTypePipelineSendsView.write(value.`sends`, buf)
+            FfiConverterOptionalSequenceTypeRelayUpstreamView.write(value.`upstreams`, buf)
+            FfiConverterSequenceString.write(value.`cloudVendors`, buf)
+    }
+}
+
+
+
+/**
+ * 릴레이로 나가는 것.
+ */
+data class PipelineSendsView (
+    var `audio`: kotlin.Boolean
+    , 
+    var `dictionary`: kotlin.Boolean
+    , 
+    var `styleAndInstructions`: kotlin.Boolean
+    , 
+    /**
+     * 선택 텍스트 맥락(그 프로필이 쓸 때, D-20).
+     */
+    var `selectedText`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePipelineSendsView: FfiConverterRustBuffer<PipelineSendsView> {
+    override fun read(buf: ByteBuffer): PipelineSendsView {
+        return PipelineSendsView(
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PipelineSendsView) = (
+            FfiConverterBoolean.allocationSize(value.`audio`) +
+            FfiConverterBoolean.allocationSize(value.`dictionary`) +
+            FfiConverterBoolean.allocationSize(value.`styleAndInstructions`) +
+            FfiConverterBoolean.allocationSize(value.`selectedText`)
+    )
+
+    override fun write(value: PipelineSendsView, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`audio`, buf)
+            FfiConverterBoolean.write(value.`dictionary`, buf)
+            FfiConverterBoolean.write(value.`styleAndInstructions`, buf)
+            FfiConverterBoolean.write(value.`selectedText`, buf)
+    }
+}
+
+
+
+/**
+ * 기기 설정 `pipeline`(D-74). 토큰 값은 없다.
+ */
+data class PipelineSettingsView (
+    /**
+     * `pipeline.mode`(`steps`·`integrated`).
+     */
+    var `mode`: kotlin.String
+    , 
+    /**
+     * `pipeline.relay`(통합 처리에 쓸 릴레이 ID).
+     */
+    var `relay`: kotlin.String?
+    , 
+    /**
+     * `pipeline.relays`(ID 순서).
+     */
+    var `relays`: List<RelayView>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePipelineSettingsView: FfiConverterRustBuffer<PipelineSettingsView> {
+    override fun read(buf: ByteBuffer): PipelineSettingsView {
+        return PipelineSettingsView(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterSequenceTypeRelayView.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PipelineSettingsView) = (
+            FfiConverterString.allocationSize(value.`mode`) +
+            FfiConverterOptionalString.allocationSize(value.`relay`) +
+            FfiConverterSequenceTypeRelayView.allocationSize(value.`relays`)
+    )
+
+    override fun write(value: PipelineSettingsView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`mode`, buf)
+            FfiConverterOptionalString.write(value.`relay`, buf)
+            FfiConverterSequenceTypeRelayView.write(value.`relays`, buf)
     }
 }
 
@@ -4408,6 +4785,172 @@ public object FfiConverterTypeProfileView: FfiConverterRustBuffer<ProfileView> {
             FfiConverterBoolean.write(value.`enabled`, buf)
             FfiConverterOptionalString.write(value.`style`, buf)
             FfiConverterBoolean.write(value.`isDefault`, buf)
+    }
+}
+
+
+
+/**
+ * 연결 확인 결과(`/v1/info`, 릴레이의 자기 신고).
+ */
+data class RelayCheckView (
+    var `relay`: kotlin.String
+    , 
+    var `relayVersion`: kotlin.String
+    , 
+    var `protocol`: kotlin.UInt
+    , 
+    var `bundleSchema`: kotlin.UInt
+    , 
+    /**
+     * 릴레이가 이 앱의 설정 묶음을 읽는가. 거짓이면 모든 통합 처리 발화가 단계별로 폴백한다 — 릴레이를 올리라고 알린다.
+     */
+    var `readsBundle`: kotlin.Boolean
+    , 
+    var `upstreams`: List<RelayUpstreamView>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRelayCheckView: FfiConverterRustBuffer<RelayCheckView> {
+    override fun read(buf: ByteBuffer): RelayCheckView {
+        return RelayCheckView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeRelayUpstreamView.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RelayCheckView) = (
+            FfiConverterString.allocationSize(value.`relay`) +
+            FfiConverterString.allocationSize(value.`relayVersion`) +
+            FfiConverterUInt.allocationSize(value.`protocol`) +
+            FfiConverterUInt.allocationSize(value.`bundleSchema`) +
+            FfiConverterBoolean.allocationSize(value.`readsBundle`) +
+            FfiConverterSequenceTypeRelayUpstreamView.allocationSize(value.`upstreams`)
+    )
+
+    override fun write(value: RelayCheckView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`relay`, buf)
+            FfiConverterString.write(value.`relayVersion`, buf)
+            FfiConverterUInt.write(value.`protocol`, buf)
+            FfiConverterUInt.write(value.`bundleSchema`, buf)
+            FfiConverterBoolean.write(value.`readsBundle`, buf)
+            FfiConverterSequenceTypeRelayUpstreamView.write(value.`upstreams`, buf)
+    }
+}
+
+
+
+data class RelayUpstreamView (
+    var `id`: kotlin.String
+    , 
+    var `role`: RelayUpstreamRole
+    , 
+    var `destination`: RelayDestinationView
+    , 
+    /**
+     * 업스트림 주소의 호스트(포트까지).
+     */
+    var `host`: kotlin.String
+    , 
+    var `retention`: RetentionView
+    , 
+    var `status`: RelayUpstreamStatus
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRelayUpstreamView: FfiConverterRustBuffer<RelayUpstreamView> {
+    override fun read(buf: ByteBuffer): RelayUpstreamView {
+        return RelayUpstreamView(
+            FfiConverterString.read(buf),
+            FfiConverterTypeRelayUpstreamRole.read(buf),
+            FfiConverterTypeRelayDestinationView.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeRetentionView.read(buf),
+            FfiConverterTypeRelayUpstreamStatus.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RelayUpstreamView) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterTypeRelayUpstreamRole.allocationSize(value.`role`) +
+            FfiConverterTypeRelayDestinationView.allocationSize(value.`destination`) +
+            FfiConverterString.allocationSize(value.`host`) +
+            FfiConverterTypeRetentionView.allocationSize(value.`retention`) +
+            FfiConverterTypeRelayUpstreamStatus.allocationSize(value.`status`)
+    )
+
+    override fun write(value: RelayUpstreamView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterTypeRelayUpstreamRole.write(value.`role`, buf)
+            FfiConverterTypeRelayDestinationView.write(value.`destination`, buf)
+            FfiConverterString.write(value.`host`, buf)
+            FfiConverterTypeRetentionView.write(value.`retention`, buf)
+            FfiConverterTypeRelayUpstreamStatus.write(value.`status`, buf)
+    }
+}
+
+
+
+data class RelayView (
+    var `id`: kotlin.String
+    , 
+    /**
+     * 릴레이 주소(userinfo 는 검증이 막는다).
+     */
+    var `baseUrl`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRelayView: FfiConverterRustBuffer<RelayView> {
+    override fun read(buf: ByteBuffer): RelayView {
+        return RelayView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RelayView) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`baseUrl`)
+    )
+
+    override fun write(value: RelayView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`baseUrl`, buf)
     }
 }
 
@@ -5113,6 +5656,154 @@ public object FfiConverterTypeProfileChoiceSource: FfiConverterRustBuffer<Profil
     override fun allocationSize(value: ProfileChoiceSource) = 4UL
 
     override fun write(value: ProfileChoiceSource, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * 업스트림이 오디오·글을 보내는 곳(relay-proto `Destination`).
+ */
+sealed class RelayDestinationView {
+    
+    object OwnServer : RelayDestinationView()
+    
+    
+    data class Cloud(
+        val `vendor`: kotlin.String) : RelayDestinationView()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRelayDestinationView : FfiConverterRustBuffer<RelayDestinationView>{
+    override fun read(buf: ByteBuffer): RelayDestinationView {
+        return when(buf.getInt()) {
+            1 -> RelayDestinationView.OwnServer
+            2 -> RelayDestinationView.Cloud(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: RelayDestinationView): ULong = when(value) {
+        is RelayDestinationView.OwnServer -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is RelayDestinationView.Cloud -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`vendor`)
+            )
+        }
+    }
+
+    override fun write(value: RelayDestinationView, buf: ByteBuffer) {
+        when(value) {
+            is RelayDestinationView.OwnServer -> {
+                buf.putInt(1)
+                Unit
+            }
+            is RelayDestinationView.Cloud -> {
+                buf.putInt(2)
+                FfiConverterString.write(value.`vendor`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+
+enum class RelayUpstreamRole {
+    
+    STT,
+    LLM;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRelayUpstreamRole: FfiConverterRustBuffer<RelayUpstreamRole> {
+    override fun read(buf: ByteBuffer) = try {
+        RelayUpstreamRole.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: RelayUpstreamRole) = 4UL
+
+    override fun write(value: RelayUpstreamRole, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class RelayUpstreamStatus {
+    
+    UP,
+    DOWN,
+    /**
+     * 클라우드 업스트림은 릴레이가 확인하지 않는다.
+     */
+    UNCHECKED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRelayUpstreamStatus: FfiConverterRustBuffer<RelayUpstreamStatus> {
+    override fun read(buf: ByteBuffer) = try {
+        RelayUpstreamStatus.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: RelayUpstreamStatus) = 4UL
+
+    override fun write(value: RelayUpstreamStatus, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -6330,6 +7021,38 @@ public object FfiConverterOptionalTypeSensitiveText: FfiConverterRustBuffer<Sens
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypePipelineDisclosureView: FfiConverterRustBuffer<PipelineDisclosureView?> {
+    override fun read(buf: ByteBuffer): PipelineDisclosureView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypePipelineDisclosureView.read(buf)
+    }
+
+    override fun allocationSize(value: PipelineDisclosureView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypePipelineDisclosureView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: PipelineDisclosureView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypePipelineDisclosureView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeProfileChoiceView: FfiConverterRustBuffer<ProfileChoiceView?> {
     override fun read(buf: ByteBuffer): ProfileChoiceView? {
         if (buf.get().toInt() == 0) {
@@ -6362,6 +7085,38 @@ public object FfiConverterOptionalTypeProfileChoiceView: FfiConverterRustBuffer<
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeRelayCheckView: FfiConverterRustBuffer<RelayCheckView?> {
+    override fun read(buf: ByteBuffer): RelayCheckView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeRelayCheckView.read(buf)
+    }
+
+    override fun allocationSize(value: RelayCheckView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeRelayCheckView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: RelayCheckView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeRelayCheckView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeSttDisclosureView: FfiConverterRustBuffer<SttDisclosureView?> {
     override fun read(buf: ByteBuffer): SttDisclosureView? {
         if (buf.get().toInt() == 0) {
@@ -6384,6 +7139,38 @@ public object FfiConverterOptionalTypeSttDisclosureView: FfiConverterRustBuffer<
         } else {
             buf.put(1)
             FfiConverterTypeSttDisclosureView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalSequenceTypeRelayUpstreamView: FfiConverterRustBuffer<List<RelayUpstreamView>?> {
+    override fun read(buf: ByteBuffer): List<RelayUpstreamView>? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterSequenceTypeRelayUpstreamView.read(buf)
+    }
+
+    override fun allocationSize(value: List<RelayUpstreamView>?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterSequenceTypeRelayUpstreamView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: List<RelayUpstreamView>?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterSequenceTypeRelayUpstreamView.write(value, buf)
         }
     }
 }
@@ -6496,6 +7283,62 @@ public object FfiConverterSequenceTypeProfileView: FfiConverterRustBuffer<List<P
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeProfileView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRelayUpstreamView: FfiConverterRustBuffer<List<RelayUpstreamView>> {
+    override fun read(buf: ByteBuffer): List<RelayUpstreamView> {
+        val len = buf.getInt()
+        return List<RelayUpstreamView>(len) {
+            FfiConverterTypeRelayUpstreamView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RelayUpstreamView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRelayUpstreamView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RelayUpstreamView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRelayUpstreamView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRelayView: FfiConverterRustBuffer<List<RelayView>> {
+    override fun read(buf: ByteBuffer): List<RelayView> {
+        val len = buf.getInt()
+        return List<RelayView>(len) {
+            FfiConverterTypeRelayView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RelayView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRelayView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RelayView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRelayView.write(it, buf)
         }
     }
 }

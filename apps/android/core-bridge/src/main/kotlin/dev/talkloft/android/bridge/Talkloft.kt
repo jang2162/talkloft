@@ -5,6 +5,9 @@ import dev.talkloft.ffi.ApiKeyView
 import dev.talkloft.ffi.DeviceSettingsView
 import dev.talkloft.ffi.DictionaryView
 import dev.talkloft.ffi.InsertResult
+import dev.talkloft.ffi.PipelineDisclosureView
+import dev.talkloft.ffi.PipelineSettingsView
+import dev.talkloft.ffi.RelayCheckView
 import dev.talkloft.ffi.PreviewResult
 import dev.talkloft.ffi.ProfileChoiceView
 import dev.talkloft.ffi.ProfileView
@@ -58,6 +61,7 @@ interface Talkloft : AutoCloseable {
 
     /**
      * 받아쓰기를 시작한다. 막히면 `TalkloftException.NotReady(reason)`: `no_stt`·`no_local_stt`·`vad_failed`·`busy`.
+     * 통합 처리(`pipeline.mode: integrated`)의 릴레이가 있으면 원격 STT 가 없어도 시작한다(D-74 작업 F).
      */
     suspend fun startDictation(request: DictationRequest, listener: DictationListener): Dictation
 
@@ -76,4 +80,29 @@ interface Talkloft : AutoCloseable {
 
     /** 커서 앞 글자(읽지 못했으면 `null`)와 넣을 글로 앞에 공백 하나를 붙일지(host 규칙, D-75 「입력」). */
     fun needsLeadingSpace(beforeCursor: String?, text: DictatedText): Boolean
+
+    // --- 릴레이(D-74 작업 F, ffi relay.rs) ---
+
+    /** 기기 설정 `pipeline`: 처리 방식(`steps`·`integrated`), 쓸 릴레이, 연결한 릴레이 목록. 토큰은 없다. */
+    fun pipelineSettings(): PipelineSettingsView
+
+    /**
+     * QR 로 읽은 연결 URI(`talkloft-relay:<판>:<토큰>:<주소>`)로 연결한다. 토큰은 `SecretStore` 의 `relay-<relayId>` 에만,
+     * 설정에는 `keychain:relay-<relayId>` 참조와 `pipeline.relay` 를 쓴다. `pipeline.mode` 는 바꾸지 않는다 — 「통합 처리로
+     * 받아쓰기」를 사람이 확인하면 `setSetting("pipeline.mode", Text("integrated"))`. 거절은 `Config`: `relay_uri_*`,
+     * `relay_id`, `invalid`(`pipeline.relays.<id>.base_url`, `http` 인데 루프백·사설망이 아님). [uri] 를 로그에 넣지 않는다.
+     */
+    suspend fun connectRelay(relayId: String, uri: String): SettingsWriteResult
+
+    /** 연결을 끊는다: 쓰이고 있으면 `pipeline.mode` 를 `steps` 로, 설정의 릴레이와 토큰을 지운다. */
+    suspend fun disconnectRelay(relayId: String): ApiKeyDeleted
+
+    /**
+     * 연결 확인(누를 때만): `/v1/info` 한 번. 실패는 `Config(unknown_relay)`, `Auth(keychain:relay-<id>)`,
+     * `Network(kind)`(`connect`·`timeout`·`unauthorized`·`status`·`protocol`·`malformed`·`invalid_address`).
+     */
+    suspend fun checkRelay(relayId: String): RelayCheckView
+
+    /** 통합 처리 전송 표시. 통합 처리가 아니면 `null`. [check] 를 주면 업스트림·클라우드 회사를 채운다. */
+    fun pipelineDisclosure(profileId: String?, check: RelayCheckView?): PipelineDisclosureView?
 }

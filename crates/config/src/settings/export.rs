@@ -159,6 +159,7 @@ pub fn snapshot(set: &ConfigSet) -> Vec<ExportFile> {
                 }
                 continue;
             }
+            Part::LanguagePacks => unreachable!("Part::ALL 에 없다"),
         };
         let mut map = as_map(value);
         map.insert("version".into(), CURRENT_VERSION.into());
@@ -221,6 +222,7 @@ fn stored_tree(settings: &Settings, part: Part) -> Document {
         Part::PromptStyles => settings.prompt_styles.clone(),
         Part::PromptExamples => settings.prompt_examples.clone(),
         Part::PromptRules => unreachable!("본문 그대로 쓴다"),
+        Part::LanguagePacks => unreachable!("YAML 몫 파일이 아니다"),
     };
     tree.insert("version".into(), CURRENT_VERSION.into());
     tree
@@ -424,6 +426,6 @@ fn order(part: Part) -> Order {
                 source: Some("x".into()),
             }],
         }),
-        Part::PromptRules => Order::default(),
+        Part::PromptRules | Part::LanguagePacks => Order::default(),
     }
 }

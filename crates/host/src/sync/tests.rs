@@ -424,6 +424,51 @@ async fn a_received_language_pack_missing_here_holds_the_dictionary_scope() {
     assert!(b.host.settings_changes(10).unwrap().is_empty());
 }
 
+/// D-76 「동기화」: 가져온 팩 본문은 동기화하지 않는다. 받은 선택이 이 기기에 없는 팩을 가리키면 보류하고, 사람이 이 기기에서
+/// 같은 팩을 가져오면 다음 동기화가 얹는다. 가져온 쪽의 `language_pack` 행은 다른 기기로 가지 않는다.
+#[tokio::test]
+async fn importing_the_missing_pack_here_lets_the_next_sync_apply_the_held_choice() {
+    let (server, a, b) = two_devices();
+    sync(&b, &server).await;
+    let mut ja = talkloft_config::packs::bundled_pack("ko").unwrap().clone();
+    ja.id = "ja".into();
+    a.host
+        .write_settings(Edit::Import(Change::PutLanguagePack(Box::new(ja.clone()))))
+        .unwrap();
+    a.host
+        .write_settings(Edit::Screen(Change::Batch(vec![
+            Change::SetLanguageKey {
+                path: talkloft_config::KeyPath::root().key("primary"),
+                value: serde_json::json!("ja"),
+            },
+            Change::SetLanguageKey {
+                path: talkloft_config::KeyPath::root().key("mixed"),
+                value: serde_json::json!([]),
+            },
+        ])))
+        .unwrap();
+    sync(&a, &server).await;
+
+    let held = sync(&b, &server).await;
+    assert!(held.held.contains_key("dictionary"), "{held:?}");
+    let b_store = b.host.sync().unwrap().sync_store().unwrap();
+    assert!(
+        b_store.read_all().unwrap().language_packs.is_empty(),
+        "팩 본문은 오지 않는다"
+    );
+    drop(b_store);
+
+    b.host
+        .write_settings(Edit::Import(Change::PutLanguagePack(Box::new(ja))))
+        .unwrap();
+    let applied = sync(&b, &server).await;
+    assert!(applied.held.is_empty(), "{applied:?}");
+    assert_eq!(
+        language_of(&b).get("primary"),
+        Some(&serde_json::json!("ja"))
+    );
+}
+
 /// 더 새 판 앱이 `language` 에 더한 키(이 판이 모르는 키)는 프로필의 모르는 키와 같이 보류한다(D-71 C 의 게이트).
 #[tokio::test]
 async fn a_received_language_row_with_a_key_this_app_does_not_know_is_held() {

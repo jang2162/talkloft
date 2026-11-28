@@ -137,6 +137,20 @@ pub struct SettingsReplacement {
     pub body: SensitiveText,
 }
 
+/// 파일로 가져온 언어 팩 한 행(`language_pack`, 3판, D-76). `body` 는 팩 값의 JSON 이다(talkloft-config `packs::import`).
+/// 동기화하지 않아 `updated_by` 가 없다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingsLanguagePack {
+    pub id: String,
+    pub device_id: DeviceId,
+    pub created_at: UnixMillis,
+    pub updated_at: UnixMillis,
+    pub deleted_at: Option<UnixMillis>,
+    pub revision: u32,
+    /// 프롬프트에 들어갈 규칙 줄·예시가 있어 `Debug` 에 내용을 내지 않는다.
+    pub body: SensitiveText,
+}
+
 /// 한 읽기 트랜잭션에서 읽은 톰스톤이 아닌 모든 행. 항목은 `position` → 키 순이다.
 /// 문서 행이 없는 몫은 빠져 있다(빈 문서로 읽는 것은 config 몫).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -145,6 +159,8 @@ pub struct SettingsSnapshot {
     pub profiles: Vec<SettingsProfile>,
     pub vocabulary_terms: Vec<SettingsVocabularyTerm>,
     pub replacements: Vec<SettingsReplacement>,
+    /// `id` 순.
+    pub language_packs: Vec<SettingsLanguagePack>,
 }
 
 /// 변경 기록 한 행(`settings_change`). 가져오기·에이전트 적용·플레이그라운드 저장·되돌리기 한 번이다.
@@ -525,6 +541,38 @@ impl SettingsWrite<'_> {
         self.tombstone("replacement", "match_text", match_text)
     }
 
+    /// 가져온 언어 팩 한 행을 넣는다(D-76 작업 C). 같은 `id` 가 톰스톤이면 되살린다. 값이 그대로면 고치지 않고 `false`.
+    /// 동기화하지 않는 표라 `updated_by` 가 없고, 커밋 전 시각 맞추기([`Self::settle_time`])에도 들지 않는다 — 그
+    /// 시각 규칙은 동기화의 행 단위 마지막 수정 우선을 위한 것이다.
+    pub fn put_language_pack(&self, id: &str, revision: u32, body: &str) -> Result<bool> {
+        Ok(self
+            .tx
+            .prepare_cached(
+                "INSERT INTO language_pack \
+             (id, device_id, created_at, updated_at, deleted_at, revision, body) \
+             VALUES (?1, ?2, ?3, ?3, NULL, ?4, ?5) \
+             ON CONFLICT (id) DO UPDATE SET \
+             updated_at = excluded.updated_at, deleted_at = NULL, \
+             revision = excluded.revision, body = excluded.body \
+             WHERE deleted_at IS NOT NULL OR revision IS NOT excluded.revision \
+             OR body IS NOT excluded.body",
+            )?
+            .execute(params![id, self.device_id, self.now, revision, body])?
+            > 0)
+    }
+
+    /// 가져온 언어 팩 한 행을 지운다(톰스톤). 없거나 이미 지웠으면 `false`.
+    pub fn delete_language_pack(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .tx
+            .prepare_cached(
+                "UPDATE language_pack SET deleted_at = ?1, updated_at = ?1 \
+             WHERE id = ?2 AND deleted_at IS NULL",
+            )?
+            .execute(params![self.now, id])?
+            > 0)
+    }
+
     /// 변경 기록 한 행을 더하고, [`SETTINGS_CHANGE_KEEP`] 개를 넘는 오래된 행은 실제로 지운다. 「오래된」은
     /// 넣은 순서(`seq`)다 — 시각으로 가리면 시계가 뒤로 간 뒤 방금 넣은 행이 가장 오래된 것으로 보여 바로 지워진다.
     pub fn record_change(
@@ -839,6 +887,21 @@ fn read_all(conn: &Connection) -> Result<SettingsSnapshot> {
                     updated_by: r.get("updated_by")?,
                     deleted_at: r.get("deleted_at")?,
                     position: r.get("position")?,
+                    body: r.get("body")?,
+                })
+            },
+        )?,
+        language_packs: rows(
+            conn,
+            "SELECT * FROM language_pack WHERE deleted_at IS NULL ORDER BY id",
+            |r| {
+                Ok(SettingsLanguagePack {
+                    id: r.get("id")?,
+                    device_id: r.get("device_id")?,
+                    created_at: r.get("created_at")?,
+                    updated_at: r.get("updated_at")?,
+                    deleted_at: r.get("deleted_at")?,
+                    revision: r.get("revision")?,
                     body: r.get("body")?,
                 })
             },

@@ -15,7 +15,7 @@ use crate::hotkey::{
     Chord, HotkeyAction, HotkeyBinding, HotkeyOrigin, Overlap, typing_key_refusal,
 };
 use crate::load::{ConfigSet, Contexts};
-use crate::packs::{self, MAX_MIXED};
+use crate::packs::{self, LanguagePack, MAX_MIXED};
 use crate::pipeline::{
     MAX_RELAY_FINISH_TIMEOUT_MS, MAX_RELAY_TIMEOUT_MS, OPUS_KBPS_RANGE, PipelineConfig,
     PipelineMode, RELAY_SECRET_PREFIX, relay_url_problem,
@@ -676,10 +676,19 @@ fn regex_problem(pattern: &str) -> Option<String> {
 /// 같은 `match`가 다시 나오거나 정규식으로 읽을 수 없는 규칙은 경고하고 `dict`에서 뺀다. 사전 쪽 문제는 그 규칙만
 /// 건너뛰고 경고한다는 설계(config.md 「dictionary.yaml」)를 따른다 — 규칙 하나로 설정 전체를 거부해 마지막 정상
 /// 설정으로 돌아가지 않게 하기 위해서다. 빼는 것은 읽은 값에서뿐이고 설정 DB의 행은 그대로다(규칙 6).
-pub(crate) fn dictionary(dict: &mut Dictionary, context: &FileContext, out: &mut Vec<Diagnostic>) {
+///
+/// `imported` 는 이 기기에 가져온 언어 팩이다. 받아쓰기 언어 고르기는 그것과 내장 팩 중에서만 고를 수 있다.
+pub(crate) fn dictionary(
+    dict: &mut Dictionary,
+    imported: &[LanguagePack],
+    context: &FileContext,
+    out: &mut Vec<Diagnostic>,
+) {
     let mut sink = Sink { context, out };
     let language = root().key("language");
-    for (key, message) in language_problems(Some(&dict.language.primary), &dict.language.mixed) {
+    for (key, message) in
+        language_problems(imported, Some(&dict.language.primary), &dict.language.mixed)
+    {
         sink.error(key.under(&language), message);
     }
     let mut words = HashSet::new();
@@ -739,8 +748,12 @@ impl LanguageKey {
 }
 
 /// 주 언어 팩과 혼용 언어 고르기를 본다. `primary` 가 `None` 이면 주 언어 팩은 보지 않고 혼용 언어만 본다(팩이 없어
-/// 볼 수 없을 때). 팩은 이 기기에 있는 것만 고를 수 있다 — 지금은 앱 내장 팩(가져온 팩은 D-76 작업 C).
-fn language_problems(primary: Option<&str>, mixed: &[String]) -> Vec<(LanguageKey, String)> {
+/// 볼 수 없을 때). 팩은 이 기기에 있는 것만 고를 수 있다 — 앱 내장 팩과 가져온 팩(`imported`). 같은 `id` 면 가져온 팩이다.
+fn language_problems(
+    imported: &[LanguagePack],
+    primary: Option<&str>,
+    mixed: &[String],
+) -> Vec<(LanguageKey, String)> {
     let mut problems = Vec::new();
     if mixed.len() > MAX_MIXED {
         problems.push((
@@ -753,14 +766,17 @@ fn language_problems(primary: Option<&str>, mixed: &[String]) -> Vec<(LanguageKe
             problems.push((LanguageKey::Primary, "주 언어 팩이 비었다".to_owned()));
             None
         }
-        Some(id) => match packs::bundled_pack(id) {
-            Some(pack) => Some(pack),
+        Some(id) => match packs::find(imported, id) {
+            Some((pack, _)) => Some(pack),
             None => {
-                let known: Vec<&str> = packs::bundled().iter().map(|p| p.id.as_str()).collect();
+                let known: Vec<&str> = packs::available(imported)
+                    .iter()
+                    .map(|(p, _)| p.id.as_str())
+                    .collect();
                 problems.push((
                     LanguageKey::Primary,
                     format!(
-                        "언어 팩 `{id}` 이 이 기기에 없다. 앱 내장 팩: {}",
+                        "언어 팩 `{id}` 이 이 기기에 없다. 이 기기의 팩: {}",
                         known.join(", ")
                     ),
                 ));
@@ -926,7 +942,7 @@ pub(crate) fn cross(
                 .mixed
                 .as_deref()
                 .unwrap_or(&set.dictionary.language.mixed);
-            for (key, message) in language_problems(Some(primary), mixed) {
+            for (key, message) in language_problems(&set.language_packs, Some(primary), mixed) {
                 // 사전 몫에서 물려받은 혼용 언어가 이 프로필의 주 언어 팩에 맞지 않으면 프로필의 `primary` 에 알린다 —
                 // 고칠 곳은 이 프로필이다(`mixed` 를 적거나 주 언어를 바꾼다).
                 let key = match key {

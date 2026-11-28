@@ -46,6 +46,8 @@ pub struct PartPreview {
     pub profiles: Changes<String>,
     pub vocabulary: Changes<String>,
     pub replacements: Changes<String>,
+    /// 가져온 언어 팩의 `id`(D-76). 같은 `id` 의 판이나 본문이 다르면 「바뀜」이다.
+    pub language_packs: Changes<String>,
 }
 
 impl PartPreview {
@@ -60,6 +62,7 @@ impl PartPreview {
             count(&self.profiles),
             count(&self.vocabulary),
             count(&self.replacements),
+            count(&self.language_packs),
         ];
         lists.iter().fold((0, 0, 0), |(a, c, r), (a2, c2, r2)| {
             (a + a2, c + c2, r + r2)
@@ -71,6 +74,7 @@ impl PartPreview {
             && self.profiles.is_empty()
             && self.vocabulary.is_empty()
             && self.replacements.is_empty()
+            && self.language_packs.is_empty()
     }
 }
 
@@ -99,6 +103,7 @@ pub fn preview(before: &Settings, after: &Settings, parts: &[Part]) -> Preview {
                 profiles: Changes::default(),
                 vocabulary: Changes::default(),
                 replacements: Changes::default(),
+                language_packs: Changes::default(),
             };
             match part {
                 Part::Config => diff_documents(
@@ -153,6 +158,25 @@ pub fn preview(before: &Settings, after: &Settings, parts: &[Part]) -> Preview {
                     &KeyPath::root(),
                     &mut preview.keys,
                 ),
+                Part::LanguagePacks => {
+                    let entries = |packs: &[crate::packs::LanguagePack]| -> Vec<Entry> {
+                        packs
+                            .iter()
+                            .map(|p| Entry {
+                                key: p.id.clone(),
+                                body: match serde_json::to_value(p) {
+                                    Ok(Value::Object(map)) => map,
+                                    _ => Document::new(),
+                                },
+                            })
+                            .collect()
+                    };
+                    preview.language_packs = diff_entries(
+                        &entries(&before.language_packs),
+                        &entries(&after.language_packs),
+                    );
+                    preview.language_packs.reordered = false;
+                }
             }
             preview
         })

@@ -244,7 +244,7 @@ pub fn import(
             Part::Dictionary => contexts.dictionary = context,
             Part::PromptStyles => contexts.styles = context,
             Part::PromptExamples => contexts.examples = context,
-            Part::PromptRules => {}
+            Part::PromptRules | Part::LanguagePacks => {}
         }
     }
 
@@ -330,7 +330,12 @@ fn validate_merged_file(
             validate::profiles(&alone, platform, &file.context, out);
         }
         Typed::Dictionary(dictionary) => {
-            validate::dictionary(&mut dictionary.clone(), &file.context, out);
+            validate::dictionary(
+                &mut dictionary.clone(),
+                &merged.language_packs,
+                &file.context,
+                out,
+            );
         }
         Typed::Other => {}
     }
@@ -416,6 +421,7 @@ fn parse(file: &ImportFile, home: Option<&Path>, out: &mut Vec<Diagnostic>) -> O
         Part::PromptStyles => PartValue::PromptStyles(document),
         Part::PromptExamples => PartValue::PromptExamples(document),
         Part::PromptRules => unreachable!("위에서 돌려줬다"),
+        Part::LanguagePacks => unreachable!("파일 이름으로 고를 수 없다(Part::ALL 에 없다)"),
     };
     Some(Parsed {
         part: file.part,

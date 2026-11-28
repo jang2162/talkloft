@@ -5,6 +5,8 @@
 //! - [`LanguagePack::layer`]: 주 언어 팩 하나와 고른 혼용 칸으로 그 발화의 언어 층을 만든다.
 //! - [`default_layer`]: 사용자가 고르는 설정이 생기기 전(작업 B)까지 늘 쓰는 `ko` + `[en]`.
 //!
+//! - [`import`]: 파일로 가져오는 팩의 미리보기와 설정 DB 본문 다시 읽기(작업 C). [`view`]: 사전 화면 「팩에서」 묶음의 값.
+//!
 //! 이 모듈은 값만 만든다. 프롬프트 조립·치환·말투 분류는 talkloft-core 가 이 값으로 한다.
 
 use std::collections::{BTreeMap, HashSet};
@@ -20,6 +22,9 @@ use crate::de::{FileContext, decode};
 use crate::diagnostic::{Diagnostic, KeyPath, Severity};
 use crate::dictionary::{Dictionary, Replacement};
 use crate::yaml;
+
+pub mod import;
+pub mod view;
 
 /// 이 앱이 읽는 팩 파일 형식의 판. 이보다 새 `format` 은 읽지 않는다 — 모르는 키가 프롬프트에 들어갈 내용일 수 있어,
 /// 반쯤 읽은 팩으로 받아쓰지 않는다(설정 YAML 의 「아는 키만 읽는다」와 다르다).
@@ -47,6 +52,16 @@ pub mod limits {
     pub const COMMON_EXAMPLES: usize = 6;
     /// 스타일 예시, 스타일마다.
     pub const STYLE_EXAMPLES: usize = 3;
+    /// 용어 하나의 글자(char) 수. 용어는 매 STT 요청(문맥)과 정리 프롬프트의 용어 목록에 실리므로 개발 용어 하나에 넉넉한
+    /// 길이로 묶는다 — 한도 100개를 다 채워도 6,400자다.
+    pub const TERM_CHARS: usize = 64;
+    /// 치환 규칙의 `match`·`to` 하나의 글자 수. 요청에 실리지 않지만 치환기가 매 발화 돌린다(정규식 포함).
+    pub const REPLACEMENT_CHARS: usize = 200;
+    /// 예시 `input`·`output`, 치환 시험 `input`·`expect` 하나의 글자 수. 예시는 정리 프롬프트에 매번 실린다.
+    pub const EXAMPLE_CHARS: usize = 1_000;
+    /// 가져오는 팩 파일의 바이트 수. 위 한도를 모두 채운 팩(치환 2,000개)도 들어가는 크기이고, 읽기 전에 본다(CLI 는 파일을
+    /// 열기 전 메타데이터로). 설정 DB 에 둔 본문은 칸마다의 한도로 묶이므로 다시 읽을 때 이 한도는 보지 않는다.
+    pub const FILE_BYTES: u64 = 1024 * 1024;
 }
 
 /// 팩 한 파일(`pack.yaml`).
@@ -488,6 +503,30 @@ pub fn bundled_text(id: &str) -> Option<&'static str> {
         .map(|(_, t)| *t)
 }
 
+/// 이 기기에서 그 `id` 로 쓰는 팩과 출처. 가져온 팩(`imported`, 설정 DB `language_pack`)이 같은 `id` 의 내장 팩보다
+/// 앞선다(D-76 「어디서 받는가」: 내장 팩과 `id` 가 같으면 이 기기에서 내장 팩 대신 쓴다).
+pub fn find<'a>(imported: &'a [LanguagePack], id: &str) -> Option<(&'a LanguagePack, PackSource)> {
+    imported
+        .iter()
+        .find(|p| p.id == id)
+        .map(|p| (p, PackSource::Imported))
+        .or_else(|| bundled_pack(id).map(|p| (p, PackSource::Bundled)))
+}
+
+/// 이 기기에서 고를 수 있는 팩 전부(`id` 순). 같은 `id` 는 가져온 팩 하나만 든다.
+pub fn available(imported: &[LanguagePack]) -> Vec<(&LanguagePack, PackSource)> {
+    let mut ids: Vec<&str> = bundled()
+        .iter()
+        .map(|p| p.id.as_str())
+        .chain(imported.iter().map(|p| p.id.as_str()))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids.into_iter()
+        .filter_map(|id| find(imported, id))
+        .collect()
+}
+
 static DEFAULT_LAYER: LazyLock<LanguageLayer> = LazyLock::new(|| {
     bundled_pack(DEFAULT_PRIMARY)
         .expect("bundled default pack")
@@ -637,6 +676,19 @@ impl Checker<'_> {
         for (i, ex) in examples.iter().enumerate() {
             self.not_blank(path.index(i).key("input"), &ex.input);
             self.not_blank(path.index(i).key("output"), &ex.output);
+            self.max_chars(path.index(i).key("input"), &ex.input, limits::EXAMPLE_CHARS);
+            self.max_chars(
+                path.index(i).key("output"),
+                &ex.output,
+                limits::EXAMPLE_CHARS,
+            );
+        }
+    }
+
+    /// 글자 수 한도. 값은 진단에 싣지 않는다(키 경로와 한도만).
+    fn max_chars(&mut self, path: KeyPath, text: &str, limit: usize) {
+        if text.chars().count() > limit {
+            self.error(path, format!("{limit}자까지다"));
         }
     }
 
@@ -655,9 +707,12 @@ impl Checker<'_> {
     fn dictionary(&mut self, path: &KeyPath, dictionary: &PackDictionary) {
         for (i, term) in dictionary.vocabulary.iter().enumerate() {
             self.not_blank(path.key("vocabulary").index(i), term);
+            self.max_chars(path.key("vocabulary").index(i), term, limits::TERM_CHARS);
         }
         for (i, r) in dictionary.replacements.iter().enumerate() {
             let at = path.key("replacements").index(i);
+            self.max_chars(at.key("match"), &r.pattern, limits::REPLACEMENT_CHARS);
+            self.max_chars(at.key("to"), &r.to, limits::REPLACEMENT_CHARS);
             if r.pattern.trim().is_empty() {
                 self.error(at.key("match"), "빈 값이다");
             } else if r.regex
@@ -857,6 +912,8 @@ fn validate(context: &FileContext, pack: &LanguagePack, errors: &mut Vec<Diagnos
     for (i, test) in pack.tests.replacements.iter().enumerate() {
         let at = root.key("tests").key("replacements").index(i);
         c.not_blank(at.key("input"), &test.input);
+        c.max_chars(at.key("input"), &test.input, limits::EXAMPLE_CHARS);
+        c.max_chars(at.key("expect"), &test.expect, limits::EXAMPLE_CHARS);
         if let Err(error) = pack.layer(&test.mixed) {
             c.error(at.key("mixed"), error.to_string());
         }

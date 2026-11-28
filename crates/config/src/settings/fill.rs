@@ -209,6 +209,15 @@ pub(crate) fn check(
     mut diagnostics: Vec<Diagnostic>,
 ) -> Result<Loaded<ConfigSet>, Diagnostics> {
     let contexts = plan.contexts;
+    // 가져온 언어 팩(D-76 작업 C)은 설정 DB 에 쓸 본문을 가져올 때와 같은 로더로 다시 읽어 본다. 쓰기 경로가 이 검증을 지나므로
+    // 검증하지 않은 팩 값(`Change::PutLanguagePack` 을 손으로 만든 것)이 저장돼 다음 열기가 「읽지 못함」이 되는 일이 없다.
+    for pack in &settings.language_packs {
+        if let Err(errors) =
+            crate::packs::import::parse_stored(&pack.id, &crate::packs::import::stored_body(pack))
+        {
+            diagnostics.extend(errors);
+        }
+    }
     let trees = trees(settings, platform);
     let config = read::<Config>(&trees.config, &contexts.config, &mut diagnostics);
     let profiles = read::<ProfilesFile>(&trees.profiles, &contexts.profiles, &mut diagnostics);
@@ -224,7 +233,12 @@ pub(crate) fn check(
         validate::profiles(profiles, platform, &contexts.profiles, &mut diagnostics);
     }
     if let (Some(dictionary), true) = (&mut dictionary, plan.dictionary) {
-        validate::dictionary(dictionary, &contexts.dictionary, &mut diagnostics);
+        validate::dictionary(
+            dictionary,
+            &settings.language_packs,
+            &contexts.dictionary,
+            &mut diagnostics,
+        );
     }
     if let (Some(styles), true) = (&styles, plan.styles) {
         validate::styles(styles, &contexts.styles, &mut diagnostics);
@@ -250,6 +264,7 @@ pub(crate) fn check(
             styles,
             examples,
         },
+        language_packs: settings.language_packs.clone(),
     };
     let cross_contexts = Contexts {
         config: contexts.config,

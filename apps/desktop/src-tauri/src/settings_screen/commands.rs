@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use jiff::tz::TimeZone;
 use secrecy::SecretString;
-use talkloft_runtime::settings::{Edit, LoadedSettings};
+use talkloft_runtime::settings::{Edit, LoadedSettings, pack_notice};
 use talkloft_store::SettingsChangeId;
 use tauri::State;
 
+use super::language;
 use super::llm::{self, KeyCheck, LocalServerProbe, ModelList};
 use super::profiles::{self, InstalledAppView, ProfileEdit};
 use super::stt::{self, RemoteCheck, SpeechEdit};
@@ -41,6 +42,8 @@ fn view(services: &Services) -> Result<ScreenView> {
     super::mark_catalog_downloaded(&mut view.stt, &loaded.set, |model, file| {
         crate::model_setup::file_ready(models, model, file)
     });
+    let state = pack_notice::load(&services.runtime.paths().data_dir);
+    language::mark_pack_changed(&mut view.pack_dictionary, &state);
     Ok(view)
 }
 
@@ -71,9 +74,77 @@ pub async fn save_setting(shell: State<'_, Shell>, edit: ScreenEdit) -> Result<S
     blocking(move || {
         let loaded = stored(&services)?;
         match super::change_for(&edit, &loaded, services.platform) {
-            Ok(change) => write(&services, Edit::Screen(change)),
+            Ok(change) => write(&services, language::edit_for(change)),
             Err(errors) => Ok(Saved::Rejected { errors }),
         }
+    })
+    .await?
+}
+
+/// 이 실행에서 보일 언어 팩 판 알림(D-76 「팩 갱신 때 사용자가 고친 것 지키기」). 처음 부른 때 상태 파일과 견주어 정하고
+/// 본 판을 적은 뒤, 앱을 끌 때까지(또는 「확인」까지) 같은 알림을 돌려준다 — 「받아쓰기 언어」를 언제 열어도 이 실행에서는
+/// 보이고, 다음 실행에서는 다시 보이지 않는다.
+static NOTICES: std::sync::Mutex<Option<Vec<language::PackNoticeView>>> =
+    std::sync::Mutex::new(None);
+
+#[tauri::command]
+#[specta::specta]
+pub async fn language_pack_notices(
+    shell: State<'_, Shell>,
+) -> Result<Vec<language::PackNoticeView>> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let mut cached = NOTICES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(notices) = cached.as_ref() {
+            return Ok(notices.clone());
+        }
+        let loaded = stored(&services)?;
+        let data_dir = &services.runtime.paths().data_dir;
+        let mut state = pack_notice::load(data_dir);
+        let notices: Vec<language::PackNoticeView> = pack_notice::observe(&mut state, &loaded.set)
+            .iter()
+            .map(Into::into)
+            .collect();
+        // 상태 파일을 쓰지 못하면 다음 실행에 같은 알림이 한 번 더 보일 뿐이다. 이 실행의 알림은 그대로 보인다.
+        if let Err(error) = pack_notice::save(data_dir, &state) {
+            tracing::warn!(%error, "언어 팩 상태 파일을 쓰지 못했다");
+        }
+        *cached = Some(notices.clone());
+        Ok(notices)
+    })
+    .await?
+}
+
+/// 알림 「확인」: 이 실행에서 그 팩의 알림을 더 보이지 않는다.
+#[tauri::command]
+#[specta::specta]
+pub async fn dismiss_language_pack_notice(pack_id: String) -> Result<()> {
+    let mut cached = NOTICES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(notices) = cached.as_mut() {
+        notices.retain(|n| n.pack_id != pack_id);
+    }
+    Ok(())
+}
+
+/// 「팩 값이 바뀜」의 「그대로 두기」: 내 항목을 그대로 쓰고 표시를 치운다. 설정 DB 에는 쓰지 않는다(상태 파일만).
+#[tauri::command]
+#[specta::specta]
+pub async fn keep_pack_override(
+    shell: State<'_, Shell>,
+    pack_id: String,
+    kind: language::PackItemKindView,
+    key: String,
+) -> Result<ScreenView> {
+    let services = Arc::clone(services(&shell)?);
+    blocking(move || {
+        let data_dir = &services.runtime.paths().data_dir;
+        let mut state = pack_notice::load(data_dir);
+        if pack_notice::dismiss(&mut state, &pack_id, kind.into(), &key)
+            && let Err(error) = pack_notice::save(data_dir, &state)
+        {
+            tracing::warn!(%error, "언어 팩 상태 파일을 쓰지 못했다");
+        }
+        view(&services)
     })
     .await?
 }

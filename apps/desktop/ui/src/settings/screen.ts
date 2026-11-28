@@ -111,6 +111,10 @@ function fieldErrorCodeText(code: FieldErrorCode): string {
       return text.id_taken(code.id);
     case "profile_missing":
       return text.profile_missing(code.id);
+    case "pack_not_here":
+      return text.pack_not_here(code.id);
+    case "mixed_not_in_pack":
+      return text.mixed_not_in_pack(code.value);
     default:
       // 값이 없는 코드는 글자 그대로다. 값이 있는 코드를 위에 두지 않으면 함수가 그대로 와 `tsc` 가 막는다.
       return text[code.kind];

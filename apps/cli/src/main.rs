@@ -88,10 +88,10 @@ impl Command {
             Command::Dict(args) => args.data_dir(),
             Command::Mcp(args) => args.data_dir(),
             Command::Stats(args) => args.data_dir(),
+            Command::Packs(args) => args.data_dir(),
             Command::Eval(_)
             | Command::Traces(_)
             | Command::Models { .. }
-            | Command::Packs(_)
             | Command::Skill { .. } => None,
         }
     }

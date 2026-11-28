@@ -86,6 +86,18 @@ pub enum FieldErrorCode {
     TitlePatternEmpty,
     TitlePatternExists,
     PasteKeysEmpty,
+    /// 받아쓰기 언어 칸에 이 기기에 없는 언어 팩(D-76).
+    PackNotHere {
+        id: String,
+    },
+    /// 섞어 쓰는 언어가 주 언어 팩의 혼용 칸에 없다.
+    MixedNotInPack {
+        value: String,
+    },
+    /// 섞어 쓰는 언어는 2개까지다(`packs::MAX_MIXED`).
+    TooManyMixed,
+    /// 「팩에서」 묶음의 항목이 지금 팩에 없다(그사이 팩이 바뀌었다).
+    PackItemGone,
 }
 
 impl FieldErrorCode {
@@ -119,6 +131,15 @@ impl FieldErrorCode {
             Self::TypingCpmZero => "타이핑 속도는 1 이상이어야 한다".to_owned(),
             Self::UnknownUiLanguage { value } => format!("모르는 화면 언어 `{value}`"),
             Self::PathNotAbsolute => "절대 경로만 쓴다".to_owned(),
+            Self::PackNotHere { id } => format!("언어 팩 `{id}` 이 이 기기에 없다"),
+            Self::MixedNotInPack { value } => {
+                format!("주 언어 팩에 섞어 쓰는 언어 `{value}` 칸이 없다")
+            }
+            Self::TooManyMixed => format!(
+                "섞어 쓰는 언어는 {}개까지다",
+                talkloft_config::packs::MAX_MIXED
+            ),
+            Self::PackItemGone => "팩에 그 항목이 없다(팩이 바뀌었을 수 있다)".to_owned(),
             Self::NoRemoteServer => super::stt::NO_REMOTE_SERVER.to_owned(),
             Self::ProfileNoRemoteServer => super::profiles::NO_REMOTE_SERVER.to_owned(),
             Self::NameEmpty => "이름이 비었다".to_owned(),
@@ -221,11 +242,15 @@ mod tests {
             TitlePatternEmpty,
             TitlePatternExists,
             PasteKeysEmpty,
+            PackNotHere { id: x() },
+            MixedNotInPack { value: x() },
+            TooManyMixed,
+            PackItemGone,
         ]
     }
 
     /// 코드마다의 셸 문장을 `ui/src/i18n/ko/fieldErrors.shell.json` 에 적어 두고, UI 시험(`settings/screen.test.ts`
-    /// 「칸 거절 코드」)이 그 파일로 한국어 사전 33개를 모두 대조한다. 셸 문장을 바꾸면 이 시험이, 한국어 사전만
+    /// 「칸 거절 코드」)이 그 파일로 한국어 사전 37개를 모두 대조한다. 셸 문장을 바꾸면 이 시험이, 한국어 사전만
     /// 바꾸면 UI 시험이 실패한다. 커밋된 파일은 코드를 달기 전의 문장 그대로다.
     ///
     /// 셸 문장을 일부러 바꿨으면 `TALKLOFT_WRITE_FIELD_ERRORS=1 cargo test -p talkloft-app field_error` 로 파일을 다시

@@ -5,6 +5,7 @@
 //! 읽는 자리」. 행 읽기·쓰기와 트랜잭션은 talkloft-store, 값의 모양·검증·가져오기는 talkloft-config 가 하고, 여기는
 //! 둘을 잇는다(행 ↔ 값은 [`rows`]).
 
+pub mod pack_notice;
 pub mod rows;
 
 use std::fmt;
@@ -161,7 +162,8 @@ pub enum Edit {
     Onboarding(Change),
     /// 내용 디버그 켜기·끄기(`logging.content_debug_until`).
     ContentDebug(Change),
-    /// YAML 가져오기(`talkloft_config::settings::import` 의 [`Imported::change`]).
+    /// YAML 가져오기(`talkloft_config::settings::import` 의 [`Imported::change`]). 언어 팩 파일 가져오기·지우기
+    /// (`talkloft packs import·remove`, 설정 화면 「가져온 팩 지우기」, D-76)도 이 길이다 — 기록의 몫은 `language_packs`.
     Import(Change),
     /// 에이전트 제안 적용(D-17 `propose → 확인 → apply`).
     AgentApply(Change),
@@ -392,7 +394,13 @@ pub fn parts_of(change: &Change) -> Vec<Part> {
         | Change::RemoveTerm(_)
         | Change::PutReplacement(_)
         | Change::EditReplacement { .. }
-        | Change::RemoveReplacement(_) => vec![Part::Dictionary],
+        | Change::RemoveReplacement(_)
+        | Change::SetLanguageKey { .. }
+        | Change::RemoveLanguageKey { .. }
+        | Change::HidePackItem { .. }
+        | Change::UnhidePackItem { .. } => vec![Part::Dictionary],
+        // 가져온 언어 팩(D-76 작업 C). 변경 기록의 몫 이름 `language_packs` 로 되돌릴 수 있다.
+        Change::PutLanguagePack(_) | Change::RemoveLanguagePack(_) => vec![Part::LanguagePacks],
         Change::ReplaceParts(values) => {
             let mut parts: Vec<Part> = values.iter().map(PartValue::part).collect();
             parts.sort();
@@ -782,6 +790,9 @@ pub fn read_stored(store: &SettingsStore) -> Result<(Settings, Vec<Diagnostic>),
 
 /// CLI 가 설정 DB를 연 결과(config.md 「CLI가 설정을 읽는 자리」). CLI 는 설정 DB를 만들지 않고 판을 올리지 않는다.
 #[derive(Debug)]
+// CLI 한 번에 하나 만드는 값이라 크기가 문제 되지 않는다. `Settings` 에 가져온 팩 칸(D-76 작업 C)이 생겨 넘었다 — 상자에
+// 넣으면 부르는 쪽마다 풀어 써야 해서 그대로 둔다.
+#[allow(clippy::large_enum_variant)]
 pub enum CliSettings {
     /// 설정 DB가 없다(앱을 아직 띄우지 않았다).
     Missing,
@@ -880,3 +891,6 @@ fn move_aside(path: &Path) -> Result<Option<PathBuf>, RecoverError> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod pack_tests;

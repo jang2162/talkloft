@@ -33,9 +33,9 @@ pub use records::{
 pub use schema::SCHEMA_VERSION;
 pub use settings::{
     ReadOnlySettingsStore, SETTINGS_CHANGE_KEEP, SETTINGS_DB_FILE, SETTINGS_SCHEMA_VERSION,
-    SettingsChange, SettingsDocument, SettingsOpenError, SettingsProfile, SettingsReplacement,
-    SettingsRow, SettingsSnapshot, SettingsStore, SettingsTable, SettingsVocabularyTerm,
-    SettingsWrite, SyncConnection, SyncRowState, SyncScopeState, SyncStamp,
+    SettingsChange, SettingsDocument, SettingsLanguagePack, SettingsOpenError, SettingsProfile,
+    SettingsReplacement, SettingsRow, SettingsSnapshot, SettingsStore, SettingsTable,
+    SettingsVocabularyTerm, SettingsWrite, SyncConnection, SyncRowState, SyncScopeState, SyncStamp,
     UPGRADE_PHASE1_DICTIONARY, position_between, positions_between,
 };
 pub use stats::{DictionaryHitRow, StatsQuery, StatsRow};

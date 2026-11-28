@@ -36,4 +36,8 @@ export const fieldErrors = {
   title_pattern_empty: "The regex is empty",
   title_pattern_exists: "This regex is already added",
   paste_keys_empty: "The paste keys are empty",
+  pack_not_here: (id: string) => `Language pack \`${id}\` isn't on this device`,
+  mixed_not_in_pack: (value: string) => `The dictation language pack has no mixed-in language \`${value}\``,
+  too_many_mixed: "You can mix in up to 2 languages",
+  pack_item_gone: "The pack no longer has that entry (the pack may have changed)",
 } satisfies Messages["fieldErrors"];

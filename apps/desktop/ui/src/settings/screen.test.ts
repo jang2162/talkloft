@@ -78,7 +78,7 @@ test("칸 옆 오류 한 줄: 키 경로와 이유, 기기 설정이 아닌 몫�
   assert.equal(fieldErrorText({ part: "config", path: "", message: "키 경로가 아니다" }), "키 경로가 아니다");
 });
 
-test("칸 거절 코드: 한국어 사전은 33개 모두 셸 문장과 같다", () => {
+test("칸 거절 코드: 한국어 사전은 37개 모두 셸 문장과 같다", () => {
   // 셸 `field_error.rs` 의 `shell_sentences_match_the_committed_list` 가 이 파일이 셸 문장과 같은지 본다.
   const shell: { code: FieldErrorCode; message: string }[] = JSON.parse(
     readFileSync(new URL("../i18n/ko/fieldErrors.shell.json", import.meta.url), "utf8"),

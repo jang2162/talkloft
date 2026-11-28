@@ -195,7 +195,12 @@ pub struct ScreenView {
     /// `audio.input_device`(장치 이름 또는 `default`).
     pub input_device: TextSetting,
     pub stt: SttView,
+    /// STT 요청의 실제 언어(생략이면 주 언어 팩의 것, D-76).
     pub language: LanguageSetting,
+    /// 「입력」 탭의 받아쓰기 언어 묶음(D-76 작업 C): 주 언어 팩·섞어 쓰는 언어·자동 감지.
+    pub dictation: language::DictationLanguageView,
+    /// 사전 화면의 「팩에서」 묶음. 사전 몫이 고른 팩의 항목이다.
+    pub pack_dictionary: Option<language::PackDictionaryView>,
     pub vocabulary: Vec<String>,
     pub replacements: Vec<ReplacementView>,
     /// 「정리 방식(LLM)」(config.md 「설정 화면: 정리 방식(LLM)」).
@@ -309,12 +314,14 @@ pub fn screen_view(loaded: &LoadedSettings) -> ScreenView {
             catalog,
         },
         language: LanguageSetting {
-            // 실제 요청 언어: 생략이면 주 언어 팩의 것(D-76). 받아쓰기 언어 칸의 새 모양은 D-76 작업 C.
+            // 실제 요청 언어: 생략이면 주 언어 팩의 것(D-76).
             value: loaded
                 .set
                 .stt_language(None, &loaded.set.resolve_language(None).layer),
             origin: origin(has("stt.language")),
         },
+        dictation: language::dictation_view(loaded),
+        pack_dictionary: language::pack_dictionary_view(&loaded.set),
         vocabulary: loaded.set.dictionary.vocabulary.clone(),
         replacements: loaded
             .set
@@ -429,6 +436,8 @@ pub enum ScreenField {
     ApiModel,
     /// 「통계」의 타이핑 속도(`stats.typing_cpm`).
     TypingCpm,
+    /// 받아쓰기 언어와 섞어 쓰는 언어(언어 문서의 `primary`·`mixed`, D-76). 기본값은 한국어 + 영어.
+    DictationLanguage,
 }
 
 /// 화면의 칸 하나에서 바꾼 것.
@@ -504,6 +513,41 @@ pub enum ScreenEdit {
     /// 「화면 언어」(`ui.language`, D-70). `system` 은 키를 지운다 — 시스템 언어 따르기는 저장된 값이 없는 상태다.
     SetUiLanguage {
         language: String,
+    },
+    /// 「받아쓰기 언어」: 주 언어 팩(D-76). 새 팩에 없는 섞어 쓰는 언어는 같은 쓰기에서 뺀다.
+    SetPrimaryPack {
+        id: String,
+    },
+    /// 「섞어 쓰는 언어」: 고른 것 전부, 고른 순서(0~2개).
+    SetMixedLanguages {
+        codes: Vec<String>,
+    },
+    /// 「언어 자동 감지(STT)」: 켜면 `stt.language: null`, 끄면 주 언어 팩을 따른다.
+    SetAutoDetect {
+        on: bool,
+    },
+    /// 「팩에서」 묶음의 팩 사전 전체 켜기·끄기(`pack_dictionary`).
+    SetPackDictionary {
+        on: bool,
+    },
+    /// 「끄기」: 팩 항목 하나를 `hide` 에 더한다.
+    HidePackItem {
+        item: language::PackItemKindView,
+        key: String,
+    },
+    /// 「켜기」·「팩에 없음」 줄 지우기: `hide` 에서 뺀다.
+    UnhidePackItem {
+        item: language::PackItemKindView,
+        key: String,
+    },
+    /// 「내 사전으로 복사」: 팩 값으로 같은 키의 사용자 항목을 더한다.
+    CopyPackItem {
+        item: language::PackItemKindView,
+        key: String,
+    },
+    /// 「가져온 팩 지우기」. 변경 기록을 남긴다(되돌릴 수 있다).
+    RemoveLanguagePack {
+        id: String,
     },
 }
 
@@ -713,6 +757,14 @@ pub fn change_for(
             ScreenField::Language => remove("stt.language"),
             ScreenField::ApiModel => set(llm::API_MODEL_KEY, json!(llm::DEFAULT_API_MODEL)),
             ScreenField::TypingCpm => remove(TYPING_CPM_KEY),
+            ScreenField::DictationLanguage => Change::Batch(vec![
+                Change::RemoveLanguageKey {
+                    path: KeyPath::root().key("primary"),
+                },
+                Change::RemoveLanguageKey {
+                    path: KeyPath::root().key("mixed"),
+                },
+            ]),
         },
         ScreenEdit::AddTerm { term } => {
             let term = term.trim();
@@ -773,6 +825,22 @@ pub fn change_for(
                 }
             }
         }
+        ScreenEdit::SetPrimaryPack { id } => language::set_primary(&loaded.set, id)?,
+        ScreenEdit::SetMixedLanguages { codes } => language::set_mixed(&loaded.set, codes)?,
+        ScreenEdit::SetAutoDetect { on } => language::set_auto_detect(*on),
+        ScreenEdit::SetPackDictionary { on } => language::set_pack_dictionary(*on),
+        ScreenEdit::HidePackItem { item, key } => Change::HidePackItem {
+            kind: (*item).into(),
+            key: key.clone(),
+        },
+        ScreenEdit::UnhidePackItem { item, key } => Change::UnhidePackItem {
+            kind: (*item).into(),
+            key: key.clone(),
+        },
+        ScreenEdit::CopyPackItem { item, key } => {
+            language::copy_item(&loaded.set, (*item).into(), key)?
+        }
+        ScreenEdit::RemoveLanguagePack { id } => Change::RemoveLanguagePack(id.clone()),
     })
 }
 
@@ -1318,6 +1386,7 @@ fn lines(diagnostics: &[Diagnostic]) -> Vec<String> {
 
 pub mod commands;
 mod field_error;
+pub mod language;
 pub mod llm;
 pub mod profiles;
 pub mod stt;

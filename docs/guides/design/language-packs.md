@@ -169,10 +169,11 @@ flowchart LR
 - 대가: 기기 하나가 아직 2판인 동안 그 기기에서 지운 처음 항목은, 이미 3판인 기기에서 `hide` 가 되지 않는다(그 기기의 판 올림은 이미 끝났다). 그 기기에서는 팩 항목이 다시 보이고, 사전 화면의 「팩에서」 묶음(작업 C)에서 끈다. 2판 기기가 3판으로 오르면 그 기기의 판 올림이 같은 항목을 끄지만, 행 단위 마지막 수정 우선이라 먼저 오른 기기의 `language` 행과 섞이지 않고 한쪽이 이긴다.
 - 시험: config `tests/language.rs` `the_upgrade_hides_exactly_the_missing_phase1_initial_entries`(끄는 키가 1단계 처음 사전 그대로), host `src/tests.rs` `an_edited_phase1_dictionary_still_dictates_like_phase1_after_the_upgrade`(지운 항목·비운 사전·`match` 를 바꾼 항목·더하고 순서를 바꾼 사전에서 치환·STT·정리 프롬프트가 1단계와 같음, 내보내기·가져오기), host `sync/tests.rs` `a_phase1_item_removed_on_one_device_stays_off_on_both_after_upgrading_and_syncing`·`a_language_choice_made_after_upgrading_beats_another_devices_upgrade_hide`, store `only_a_used_database_gets_the_phase1_dictionary_step_and_finishing_it_removes_it`.
 
-**확인할 것(작업 C·F).** 판 올림 `hide` 가 사람의 뜻 없이 지는 길이 둘 남는다. 둘 다 코드로 재현하지 않았다.
+**확인할 것(작업 C).** 판 올림 `hide` 가 사람의 뜻 없이 지는 길이 하나 남는다. 코드로 재현하지 않았다.
 
 - 새 3판 기기가 다른 기기의 `hide` 를 받기 전에 사람이 거기서 언어를 고르면, 그 기기의 `language` 행(`hide` 없음)이 나중 시각이라 이겨 다른 기기에서도 지운 항목이 되살아난다. 작업 C 의 언어 화면은 언어 문서의 고친 키만 바꾼다(`Change::SetLanguageKey`·`HidePackItem`, 쓰기 잠금 안에서 다시 읽은 문서에 얹음) — 이미 받은 `hide` 는 그대로다. 그래도 **받기 전** 첫 고르기는 막지 않는다: 행 단위 마지막 수정 우선이라 화면이 키만 바꿔도 행째 이긴다. 대신 보이게 한다 — 되살아난 항목은 사전 화면 「팩에서」 묶음에 「쓰는 중」으로 보이고 그 자리에서 끈다(아래 「설정 창」). 첫 동기화 미리보기가 이 경우를 따로 알릴지는 작업 F 다.
-- 첫 동기화 「바꾸기」로 3판 기기를 연결할 때 서버에 `language` 행이 없으면(다른 기기가 아직 2판) 이 기기의 `hide` 가 지워진다. 미리보기의 「이 기기에서 지워짐」 수에는 잡힌다. 작업 F 의 연결 화면 문구에서 다룬다.
+
+첫 동기화 「바꾸기」는 서버에 `language` 행이 없으면(다른 기기가 아직 2판) 이 기기의 `language` 를 지우지 않고 올린다([동기화](sync.md) 「첫 동기화」, 시험 sync `first_sync_replace_keeps_this_devices_language_when_the_server_has_none`).
 
 **판이 다른 기기 사이의 동기화.** 동기화 봉투의 `schema` 는 행마다가 아니라 쓴 앱의 설정 DB 판이다. 그래서 3판 기기가 올린 **모든 행**(`language` 만이 아니라 용어·치환·프로필·프롬프트까지)을 2판 기기는 `newer_schema` 로 몫째 보류한다. 한쪽만 앱을 올리면 그동안 다른 쪽은 아무 몫도 받지 않고 앱을 올리라는 알림을 본다([동기화](sync.md) 「보류」). D-71 설계 그대로의 동작이고, 2판 앱이 모르는 `language` 행을 잘못 읽지 않게 하는 대가다.
 

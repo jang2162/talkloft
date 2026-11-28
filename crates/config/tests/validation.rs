@@ -1715,3 +1715,23 @@ fn list_form_exclusions_do_not_become_android_packages() {
     );
     assert!(ConfigSet::from_sources(&list, Platform::Android).is_ok());
 }
+
+/// 릴레이 ID 꼴(D-74 작업 F)은 경고다: 대문자·점 ID 를 가진 설정도 읽힌다(이미 저장된 설정 DB 를 막지 않는다).
+#[test]
+fn a_relay_id_outside_the_shape_is_a_warning_and_still_loads() {
+    for id in ["Home", "my.relay", "a b"] {
+        let config = pipeline_config(&format!(
+            "  relays:\n    '{id}':\n      base_url: http://100.64.0.10:8790\n      token: keychain:relay-home\n"
+        ));
+        let warns = warnings(&sources(&config, MINIMAL));
+        assert_eq!(warns.len(), 1, "{id}: {warns:#?}");
+        assert_eq!(warns[0].severity, Severity::Warning);
+        assert_eq!(
+            warns[0].path,
+            KeyPath::root().key("pipeline").key("relays").key(id),
+            "{id}"
+        );
+    }
+    let ok = pipeline_config(&format!("  relay: home\n{HOME_RELAY}"));
+    assert_eq!(warnings(&sources(&ok, MINIMAL)), []);
+}

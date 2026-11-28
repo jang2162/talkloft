@@ -127,6 +127,21 @@ impl PipelineConfig {
     }
 }
 
+/// 릴레이 ID 의 글자 수 상한.
+pub const RELAY_ID_MAX_CHARS: usize = 32;
+
+/// 릴레이 ID 의 문제(설정 검증과 연결 화면이 같이 쓴다): 영문 소문자·숫자·`-`·`_`, 1~[`RELAY_ID_MAX_CHARS`]자. ID 는 설정 키
+/// 경로(점으로 나누는 `pipeline.relays.<id>`)와 보안 저장소 이름(`relay-<id>`)에 그대로 들어가 점·공백·대문자를 받지 않는다.
+/// 검증은 이 문제를 **경고**로 낸다 — 이 규칙 전에 저장된(가져오기 등으로 들어온) ID 가 있는 설정 DB 를 읽지 못하게 만들지
+/// 않는다. 새 ID 를 만드는 연결 화면은 이 함수로 거절한다.
+pub fn relay_id_problem(id: &str) -> Option<&'static str> {
+    let ok = (1..=RELAY_ID_MAX_CHARS).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
+    (!ok).then_some("릴레이 ID 는 영문 소문자·숫자·`-`·`_` 로 1~32자다")
+}
+
 /// 릴레이 주소의 문제(설정 검증과 연결 화면이 같이 쓴다). `http(s)` 로 시작하고 호스트가 있어야 하며, userinfo
 /// (`user:pw@`)는 받지 않는다. `http` 는 루프백·사설망 주소(`localhost`, `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`,
 /// `192.168.0.0/16`, Tailscale `100.64.0.0/10`, `::1`, `fc00::/7`)만 받는다 — D-71 의 동기화 서버 주소와 같은 규칙이다.

@@ -518,3 +518,150 @@ async fn check_failures_are_codes() {
     );
     relay.shut_down().await;
 }
+
+/// 설정 DB 의 기기 설정 문서 쓰기를 `when`(새 본문 `NEW.body` 에 대한 SQL 조건)일 때 실패하게 한다. 쓰기 경로는 그 트랜잭션을
+/// 버리고 오류를 낸다 — 연결이 중간에 실패했을 때 무엇이 남는지 본다.
+fn fail_settings_writes_when(opened: &Opened, when: &str) {
+    let conn = rusqlite::Connection::open(Path::new(&opened.data_dir).join("settings.db")).unwrap();
+    conn.execute_batch(&format!(
+        "CREATE TRIGGER fail_insert BEFORE INSERT ON settings_document WHEN {when} \
+           BEGIN SELECT RAISE(ABORT, 'injected'); END;\n\
+         CREATE TRIGGER fail_update BEFORE UPDATE ON settings_document WHEN {when} \
+           BEGIN SELECT RAISE(ABORT, 'injected'); END;"
+    ))
+    .unwrap();
+}
+
+/// 첫 쓰기(`pipeline.relays.<id>`)가 실패하면 넣은 토큰을 지운다. 두 번째 쓰기(`pipeline.relay`)가 실패하면 먼저 쓴
+/// 릴레이 칸도 걷는다 — 토큰 없는 릴레이가 남지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_connect_leaves_neither_a_token_nor_a_relay_entry() {
+    for (step, when) in [
+        ("first", "instr(NEW.body, '\"relays\"') > 0"),
+        ("second", "instr(NEW.body, '\"relay\":') > 0"),
+    ] {
+        let opened = open().await;
+        fail_settings_writes_when(&opened, when);
+        let error = opened
+            .core
+            .connect_relay(RELAY_ID.into(), uri("https://relay.home.ts.net"))
+            .await
+            .expect_err(step);
+        assert_eq!(
+            error,
+            TalkloftError::Storage {
+                code: "settings_db".into()
+            },
+            "{step}"
+        );
+        assert_eq!(opened.secrets.set_calls(), ["relay-home"], "{step}");
+        assert!(opened.secrets.names().is_empty(), "{step}: token left");
+        assert_eq!(
+            stored_pipeline(&opened),
+            json!({ "mode": "steps" }),
+            "{step}: relay entry left"
+        );
+        assert!(
+            opened.core.pipeline_settings().unwrap().relays.is_empty(),
+            "{step}"
+        );
+    }
+}
+
+/// 연결·연결 확인의 실패 길이 토큰을 로그에 남기지 않는다. 로그 출구는 Kotlin 의 logcat 자리([`crate::tests::Captured`])다.
+/// 세션 밖 함수를 이 스레드에서 직접 불러 tracing 구독자가 이 스레드에 걸리게 한다.
+#[test]
+fn connect_and_check_failures_keep_the_token_out_of_the_log() {
+    use secrecy::SecretString;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    const CANARY: &str = "CANARYrelaytoken_0123456789";
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let opened = rt.block_on(open());
+    let closed = rt.block_on(closed_url());
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(crate::logging::SinkLayer(
+        std::sync::Arc::new(crate::tests::Captured(std::sync::Arc::clone(&lines))),
+    ));
+    let host = opened.core.host();
+    let link = |rest: &str| SecretString::from(format!("talkloft-relay:{rest}"));
+    tracing::subscriber::with_default(subscriber, || {
+        for bad in [
+            format!("9:{CANARY}:https://r"),
+            format!("x:{CANARY}:https://r"),
+            format!("1:{CANARY}:ftp://r"),
+            format!("1:{CANARY}:http://8.8.8.8"),
+        ] {
+            crate::relay::connect(host, RELAY_ID, &link(&bad)).unwrap_err();
+        }
+        crate::relay::connect(host, "Bad.Id", &link(&format!("1:{CANARY}:https://r"))).unwrap_err();
+        // 연결은 되고 확인이 실패한다(아무도 듣지 않는 주소).
+        crate::relay::connect(host, RELAY_ID, &link(&format!("1:{CANARY}:{closed}"))).unwrap();
+        assert_eq!(
+            crate::relay::check(host, rt.handle(), RELAY_ID).unwrap_err(),
+            TalkloftError::Network {
+                kind: "connect".into()
+            }
+        );
+        // 설정 쓰기가 실패한 연결.
+        fail_settings_writes_when(&opened, "instr(NEW.body, '\"other\"') > 0");
+        crate::relay::connect(host, "other", &link(&format!("1:{CANARY}:https://r"))).unwrap_err();
+    });
+    let lines = lines.lock().unwrap();
+    assert!(lines.len() >= 5, "{} lines", lines.len());
+    for (_, target, message) in lines.iter() {
+        assert!(!message.contains(CANARY), "{target}: token in the log");
+    }
+}
+
+/// 이 규칙 전에(가져오기 등으로) 들어온 대문자·점 릴레이 ID 도 설정은 읽히고(경고), Android 에서 끊을 수 있다. 새로 연결하는
+/// ID 는 같은 규칙(config `relay_id_problem`)으로 거절한다.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_imported_relay_id_outside_the_shape_can_still_be_disconnected() {
+    use talkloft_config::KeyPath;
+    use talkloft_config::settings::Change;
+    use talkloft_host::settings::Edit;
+
+    const ODD: &str = "My.Relay";
+    let opened = open().await;
+    let host = opened.core.host();
+    let pipeline = KeyPath::root().key("pipeline");
+    for (path, value) in [
+        (
+            pipeline.key("relays").key(ODD),
+            json!({ "base_url": "https://relay.example.org", "token": "keychain:relay-My.Relay" }),
+        ),
+        (pipeline.key("relay"), json!(ODD)),
+        (pipeline.key("mode"), json!("integrated")),
+    ] {
+        let written = host
+            .write_settings(Edit::Screen(Change::SetKey { path, value }))
+            .unwrap();
+        assert!(written.outcome.applied);
+    }
+    opened
+        .core
+        .set_api_key("relay-My.Relay".into(), TOKEN.into())
+        .await
+        .unwrap();
+    assert_eq!(
+        opened
+            .core
+            .connect_relay(ODD.into(), uri("https://r"))
+            .await
+            .unwrap_err(),
+        config_error("relay_id", "pipeline.relays")
+    );
+    let removed = opened.core.disconnect_relay(ODD.into()).await.unwrap();
+    assert!(removed.deleted);
+    assert_eq!(stored_pipeline(&opened), json!({ "mode": "steps" }));
+    // 없는 릴레이는 꼴을 본다.
+    assert_eq!(
+        opened
+            .core
+            .disconnect_relay("Ghost.Id".into())
+            .await
+            .unwrap_err(),
+        config_error("relay_id", "pipeline.relays")
+    );
+}

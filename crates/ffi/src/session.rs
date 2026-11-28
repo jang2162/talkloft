@@ -185,7 +185,7 @@ pub struct DictationSession {
 /// 세션이 어디까지 왔나. 통합 처리 녹음의 「모델을 올리는 중」(`warming`)이 꺼지면 이 상태로 되돌려 알린다.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-enum Phase {
+pub(crate) enum Phase {
     Listening = 0,
     Transcribing = 1,
     /// 결과를 냈다. 그 뒤로는 상태를 알리지 않는다.
@@ -496,7 +496,7 @@ fn unix_millis() -> u64 {
 
 /// 통합 처리 녹음의 「모델을 올리는 중」(D-60, 릴레이 정리 체인 맨 앞의 준비 운전)을 `onState(WARMING)` 으로 옮기고, 꺼지면
 /// 그때의 상태(`LISTENING`·`TRANSCRIBING`)로 되돌려 알린다. 결과를 낸 뒤에는 알리지 않는다.
-async fn forward_warming(
+pub(crate) async fn forward_warming(
     mut warming: tokio::sync::watch::Receiver<bool>,
     listener: Arc<dyn SessionListener>,
     phase: Arc<AtomicU8>,

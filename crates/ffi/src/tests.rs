@@ -82,7 +82,7 @@ impl HostInfo for FakeHost {
 
 pub(crate) struct Opened {
     _dir: tempfile::TempDir,
-    data_dir: String,
+    pub(crate) data_dir: String,
     pub(crate) secrets: Arc<FakeSecrets>,
     pub(crate) core: Arc<TalkloftCore>,
 }
@@ -533,7 +533,7 @@ fn sensitive_text_hides_its_content_from_debug() {
     assert_eq!(wrapped.to_sensitive().expose(), "");
 }
 
-struct Captured(Arc<Mutex<Vec<(LogLevel, String, String)>>>);
+pub(crate) struct Captured(pub(crate) Arc<Mutex<Vec<(LogLevel, String, String)>>>);
 
 impl LogSink for Captured {
     fn log(&self, level: LogLevel, target: String, message: String) -> Result<(), LogSinkError> {

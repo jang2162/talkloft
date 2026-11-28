@@ -318,7 +318,8 @@ class FakeTalkloft(
     override suspend fun disconnectRelay(relayId: String): ApiKeyDeleted {
         var deleted = false
         val result = write("disconnectRelay") {
-            checkRelayId(relayId)
+            // 설정에 있는 릴레이는 꼴과 상관없이 끊는다(가져오기로 들어온 ID). 없는 것만 꼴을 본다.
+            if (relayId !in relays) checkRelayId(relayId)
             if (relay == relayId) {
                 if (pipelineMode() == "integrated") settings["pipeline.mode"] = SettingValue.Text("steps")
                 relay = null
@@ -440,7 +441,7 @@ class FakeTalkloft(
         }
     }
 
-    // ffi relay.rs `checked_relay_id`: 영문 소문자·숫자·`-`·`_`, 1~32자.
+    // config pipeline.rs `relay_id_problem`(ffi relay.rs `checked_relay_id`): 영문 소문자·숫자·`-`·`_`, 1~32자.
     private fun checkRelayId(id: String) {
         if (!RELAY_ID.matches(id)) throw TalkloftException.Config("relay_id", "pipeline.relays")
     }

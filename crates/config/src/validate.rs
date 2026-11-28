@@ -18,7 +18,7 @@ use crate::load::{ConfigSet, Contexts};
 use crate::packs::{self, LanguagePack, MAX_MIXED};
 use crate::pipeline::{
     MAX_RELAY_FINISH_TIMEOUT_MS, MAX_RELAY_TIMEOUT_MS, OPUS_KBPS_RANGE, PipelineConfig,
-    PipelineMode, RELAY_SECRET_PREFIX, relay_url_problem,
+    PipelineMode, RELAY_SECRET_PREFIX, relay_id_problem, relay_url_problem,
 };
 use crate::platform::Platform;
 use crate::profiles::ProfilesFile;
@@ -360,6 +360,10 @@ fn pipeline(sink: &mut Sink<'_>, pipeline: &PipelineConfig) {
     }
     for (id, relay) in &pipeline.relays {
         let at = path.key("relays").key(id.clone());
+        if let Some(problem) = relay_id_problem(id) {
+            // 경고만 낸다: 이 규칙 전에 들어온 ID 가 있는 설정도 읽고 쓴다(pipeline.rs `relay_id_problem`).
+            sink.warn_at_key(at.clone(), problem);
+        }
         if let Some(problem) = relay_url_problem(&relay.base_url) {
             sink.error(at.key("base_url"), problem);
         }

@@ -1692,3 +1692,50 @@ fn a_draft_built_outside_a_session_splits_and_toggles_like_the_strip() {
     let debug = format!("{draft:?} {segments:?}");
     assert!(!debug.contains("문장"), "{debug}");
 }
+
+/// 「모델을 올리는 중」 옮기기: 켜지면 `WARMING`, 꺼지면 그때의 상태로 되돌리고, 결과를 낸 뒤(`Done`)에는 알리지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn warming_is_forwarded_and_stops_after_the_result() {
+    use crate::session::{Phase, forward_warming};
+    use std::sync::atomic::AtomicU8;
+
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let events = Arc::new(Events::default());
+    let phase = Arc::new(AtomicU8::new(Phase::Listening as u8));
+    let task = tokio::spawn(forward_warming(
+        rx,
+        Arc::new(Arc::clone(&events)) as Arc<dyn SessionListener>,
+        Arc::clone(&phase),
+    ));
+    let settle = || tokio::time::sleep(Duration::from_millis(50));
+    tx.send(true).unwrap();
+    settle().await;
+    tx.send(false).unwrap();
+    settle().await;
+    phase.store(Phase::Transcribing as u8, Ordering::SeqCst);
+    tx.send(true).unwrap();
+    settle().await;
+    tx.send(false).unwrap();
+    settle().await;
+    tx.send(true).unwrap();
+    settle().await;
+    phase.store(Phase::Done as u8, Ordering::SeqCst);
+    // 결과를 낸 뒤 늦게 온 「꺼짐」은 화면을 되돌리지 않는다.
+    tx.send(false).unwrap();
+    settle().await;
+    drop(tx);
+    tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        *events.states.lock().unwrap(),
+        [
+            SessionState::Warming,
+            SessionState::Listening,
+            SessionState::Warming,
+            SessionState::Transcribing,
+            SessionState::Warming,
+        ]
+    );
+}

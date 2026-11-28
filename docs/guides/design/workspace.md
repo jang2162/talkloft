@@ -303,7 +303,7 @@ UI 사전(`apps/desktop/ui/src/i18n/`):
 - core 단위 시험은 가짜 제공자(정해진 응답·지연·오류를 내는 `SttProvider`, `LlmProvider`)로 체인, 폴백, 출력 검사, 프롬프트 조립을 확인한다. 모델과 네트워크 없이 돈다.
 - UI 의 상태 → 문구·표시 로직은 순수 모듈(`ui/src/format.ts`, `pill/view.ts`, `settings/logic.ts`)에 두고 `pnpm test`(Node 내장 `node --test`, 타입은 Node 가 지운다)로 시험한다. 새 개발 의존이 없다. 시험 파일(`*.test.ts`)은 `@types/node` 가 없어 tsc 대상에서 빠지고, 시험 대상 모듈끼리 값을 가져올 때는 `.ts` 확장자를 붙인다. 화면 컴포넌트(`.tsx`)를 그려 보는 시험은 위 「화면 언어」의 `settings/render.test.ts` 꼴을 따른다.
 - 내 목소리 평가 세트는 CI에서 돌리지 않는다(오디오가 저장소에 없음). 로컬에서 `talkloft eval`로 돌리고 결과 요약만 `eval/reports/`에 커밋한다.
-- `tracing` 범위 구독자(`set_default`·`with_default`)로 로그 내용을 검사하는 시험은 다른 시험과 같은 시험 바이너리에 두지 않고 `tests/` 아래 별도 파일로 둔다. 같은 바이너리에서 병렬로 돌면 로그 줄이 가끔 빠진다(`crates/runtime/tests/logging.rs`, `apps/desktop/src-tauri/tests/content_log.rs`).
+- 로그 내용을 검사하는 시험은 범위 구독자(`set_default`·`with_default`)를 쓰지 않고 전역 구독자로 본다. 범위 구독자는 `tracing` 의 콜사이트 관심 캐시 때문에 다른 스레드가 먼저 지난 자리의 줄을 잃어, 시험 하나뿐인 별도 파일에서도 「로그에 없다」 단언이 거짓 통과할 수 있다(진단: `docs/superpowers/reports/2026-11-28-flaky-relay-log.md`). 같은 바이너리에 다른 시험이 있으면 `talkloft_core::test_support` 로 자식 프로세스에서 돌리고, 캡처가 실제로 돌았는지 「줄이 있다」 단언을 함께 둔다([로그](logging.md) 「구현 규칙」).
 
 ## 1단계 구현 순서
 

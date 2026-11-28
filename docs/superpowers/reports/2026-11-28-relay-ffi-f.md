@@ -68,7 +68,7 @@
 
 진단(M4): 첫 판의 거절 시험은 「끝난 뒤 보안 저장소가 비었는가」만 보았다. 사전 검사를 끄면 토큰이 `relay-home` 에 들어간 뒤 쓰기 경로의 전체 검증이 같은 칸(`pipeline.relays.home.base_url`)·같은 코드(`invalid`)로 거절하고, 실패 처리가 새 릴레이의 토큰을 지워 끝 상태가 같았다. 가짜 `SecretStore` 에 `set` 호출 기록을 두고 「거절한 연결은 `set` 을 한 번도 부르지 않는다」를 단언하자 M4 가 실패한다(커밋 `f34c964`).
 
-잡지 못하는 것: 설정 쓰기가 실패했을 때 새 릴레이의 토큰을 지우는 길. 사전 검사를 지난 주소로 쓰기 경로가 실패하는 경우를 시험에서 만들 수 없어(저장소 오류를 넣을 자리가 없음) 시험하지 않았다.
+설정 쓰기가 실패했을 때의 되돌리기는 첫 판에 「저장소 오류를 넣을 자리가 없다」고 보고 시험하지 않았다 — 틀린 판단이었다. 설정 DB(`settings.db`)의 `settings_document` 에 `BEFORE INSERT/UPDATE` 트리거로 `RAISE(ABORT)` 를 넣으면 쓰기 경로가 그 트랜잭션을 버리고 `Storage { settings_db }` 를 낸다(아래 「리뷰 반영」).
 
 ## 사람이 확인할 것
 
@@ -83,3 +83,32 @@
 - D-76 B 와 맞물림(relay-d 「남은 것」)은 그대로다: 묶음의 언어 층은 이미 `ConfigSet::resolve_language` 를 쓰므로 ffi 쪽 할 일은 없다.
 
 띄운 것: 시험 안의 루프백 릴레이·wiremock, Gradle 데몬 / 끈 것: 릴레이·wiremock(시험이 끝날 때), Gradle 데몬(`./gradlew --stop`).
+
+## 리뷰 반영 (2026-11-28, 리뷰 판정 「고친 뒤 병합」)
+
+main `b32d699` 위로 옮긴 뒤 다섯 가지를 넣었다(충돌 없음).
+
+| 지적 | 반영 |
+| --- | --- |
+| 1. 두 번째 쓰기(`pipeline.relay`) 실패 때 `pipeline.relays.<id>` 가 남아 토큰 없는 릴레이가 뜬다 | 새 릴레이였으면 실패 갈래에서 먼저 쓴 칸을 `RemoveKey` 로 걷고 토큰을 지운다. 시험 `a_failed_connect_leaves_neither_a_token_nor_a_relay_entry` 가 설정 DB 의 `settings_document` 에 `BEFORE INSERT/UPDATE` 트리거(`RAISE(ABORT)`)를 넣어 첫 쓰기(`"relays"` 가 든 본문)와 두 번째 쓰기(`"relay":` 가 든 본문)를 각각 실패시키고, 둘 다 `Storage { settings_db }`·토큰 없음·`pipeline` 이 처음 그대로인지 본다. 위 「구분력」의 「시험할 수 없다」 문장을 고쳤다 |
+| 2. 실패 길의 로그에 토큰이 없는지 | `connect_and_check_failures_keep_the_token_out_of_the_log`: tracing 구독자에 `Captured` 로그 출구를 걸고(이 스레드에서 `relay::connect`·`relay::check` 를 직접 부름) URI 꼴 넷·ID 꼴·연결 뒤 확인 실패(`connect`)·설정 쓰기 실패를 지나 카나리아 토큰이 어느 줄에도 없는지 본다. `warming_is_forwarded_and_stops_after_the_result`: `forward_warming` 에 watch 를 직접 물려 켜짐·꺼짐이 `LISTENING`·`TRANSCRIBING` 으로 돌아가고 `Done` 뒤의 꺼짐은 알리지 않는지 본다 |
+| 3. 비밀 낱말 | `check-ffi-sensitive.sh` 의 `WORDS` 에 `token`·`secret`·`uri`·`password`·`credential` 을 더하고 ffi.md 「검사」를 고쳤다. 지금 바인딩은 오탐 없이 통과한다. `key` 는 넣지 않았다 — `keyPath`·`keyProblemProviders`(내용이 아닌 `String`)가 늘 걸린다. 생성물 사본에 `relayToken: String?`·`connectUri: String`·`secretValue: List<String>` 을 넣어 셋 모두 걸리는 것을 보았다 |
+| 4. 릴레이 ID 꼴을 config 로 | config `pipeline::relay_id_problem`(영문 소문자·숫자·`-`·`_`, 1~32자)을 두고 검증이 `pipeline.relays.<id>` 키에 **경고**로 낸다. ffi 연결이 같은 함수로 새 ID 를 거절한다. 끊기는 설정에 있는 릴레이면 꼴을 보지 않고, 키 경로를 점 경로로 다시 읽지 않고 칸으로 만들어(`KeyPath::root().key(..)`) 점·대문자 ID 도 지운다. 시험: config `a_relay_id_outside_the_shape_is_a_warning_and_still_loads`, ffi `an_imported_relay_id_outside_the_shape_can_still_be_disconnected` |
+| 5. 부작용 둘 | ffi.md 「릴레이」에 「부작용 두 가지(D-75 화면이 알려야 한다)」와 「다음 작업」의 D-75 줄에 적었다 |
+
+판단(4, 오류가 아니라 경고로 둔 까닭): 검증 오류로 두면 이 규칙 전에 YAML 가져오기로 `Home`·`my.relay` 같은 ID 를 저장한 설정 DB 는 시작할 때 `settings_invalid` 로 열리지 않는다 — 「기존 값을 읽지 못하게 만들지 않는다」와 맞지 않는다. 쓰기 경로에는 「새로 들어온 오류만 거절」하는 장치가 없고(쓰기마다 전체를 검증한다), 그것을 더하면 host 쓰기 경로를 고쳐야 한다. 그래서 (a) 검증은 경고로 가져오기·화면에 알리고, (b) 새 ID 를 만드는 연결은 같은 함수로 거절하고, (c) 「Android 에서 지울 수 없게 되는 길」은 끊기가 어떤 ID 든 지우게 해서 막았다. 가져오기로 새 꼴 밖 ID 가 들어오는 것 자체는 경고만 나고 막히지 않는다 — 막으려면 쓰기 경로의 변경 비교가 필요하다(남은 것).
+
+구분력(수정을 커밋 `38544ca` 한 뒤 되돌리고 `git checkout HEAD --` 로 복구, 매번 `git status` 깨끗):
+
+| 되돌림 | 실패한 시험 |
+| --- | --- |
+| 실패 갈래에서 릴레이 칸을 걷지 않음 | `a_failed_connect_leaves_neither_a_token_nor_a_relay_entry` |
+| 실패 갈래에서 토큰을 지우지 않음 | 같은 시험 |
+| `connect` 첫머리에 `tracing::info!(uri = ..)` | `connect_and_check_failures_keep_the_token_out_of_the_log` |
+| `forward_warming` 의 `Done` 가드를 끔 | `warming_is_forwarded_and_stops_after_the_result` |
+| 끊기가 설정에 있는 ID 도 꼴을 봄 | `an_imported_relay_id_outside_the_shape_can_still_be_disconnected` |
+| 검증의 ID 꼴 경고를 끔 | `a_relay_id_outside_the_shape_is_a_warning_and_still_loads` |
+
+검증(합친 트리): `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 경고 없음, `cargo test --workspace --no-fail-fast` 시험 묶음 104개 통과 2394·실패 0·무시 60(ffi 통과 59·무시 1), `doc_examples` 10, `check-ffi-sensitive`·`check-forbidden-deps` 통과, 바인딩 재생성 diff 없음(내보낸 겉면은 그대로), `ANDROID_HOME=~/Library/Android/sdk ./gradlew testDebugUnitTest lintDebug --rerun-tasks -Ptalkloft.hostFfiDir=target/debug` 성공(`:core-bridge` 36·건너뜀 1·`RealFfiTest` 12 실행, `:app` 51, 실패 0), 끝에 `./gradlew --stop`. 띄운 것: 시험 안 릴레이·wiremock, Gradle 데몬 / 끈 것: 모두.
+
+남은 것(더함): 가져오기·동기화로 꼴 밖 릴레이 ID 가 새로 들어오는 것을 막으려면 host 쓰기 경로에 「이전에 없던 오류만 거절」이 필요하다. D-75 화면은 위 부작용 둘을 연결 화면에서 알린다.

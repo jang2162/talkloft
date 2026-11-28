@@ -67,6 +67,24 @@ class ManifestTest {
         assertEquals(domains.sorted(), excluded["device-transfer"]?.sorted())
     }
 
+    /** D-75 작업 B: 받아쓰기 키보드는 시스템만 묶을 수 있고(BIND_INPUT_METHOD), 설정 화면은 런처 화면이 겸한다. */
+    @Test
+    fun theKeyboardIsAnInputMethodBoundOnlyByTheSystem() {
+        val intent = android.content.Intent("android.view.InputMethod").setPackage(context.packageName)
+        val services = context.packageManager.queryIntentServices(intent, PackageManager.GET_META_DATA)
+        val service = services.single().serviceInfo
+        assertEquals("dev.talkloft.android.ime.TalkloftInputMethodService", service.name)
+        assertEquals("android.permission.BIND_INPUT_METHOD", service.permission)
+        var settings: String? = null
+        val parser = context.resources.getXml(R.xml.method)
+        while (parser.next() != XmlPullParser.END_DOCUMENT) {
+            if (parser.eventType == XmlPullParser.START_TAG && parser.name == "input-method") {
+                settings = parser.getAttributeValue("http://schemas.android.com/apk/res/android", "settingsActivity")
+            }
+        }
+        assertEquals(MainActivity::class.java.name, settings)
+    }
+
     @Test
     fun launcherActivityIsMainActivity() {
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)

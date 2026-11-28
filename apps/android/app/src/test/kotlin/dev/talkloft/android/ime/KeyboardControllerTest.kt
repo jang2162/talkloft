@@ -1,0 +1,517 @@
+package dev.talkloft.android.ime
+
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import dev.talkloft.android.bridge.FakeResult
+import dev.talkloft.android.bridge.FakeTalkloft
+import dev.talkloft.ffi.InsertMode
+import dev.talkloft.ffi.ProfileChoiceSource
+import dev.talkloft.ffi.SettingValue
+import dev.talkloft.ffi.TalkloftException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 키보드 상태 기계(D-75 「녹음 흐름」의 그림의 모든 화살표), hybrid 판정(시각 주입), 입력(띄어쓰기·`press_enter`·
+ * `report_insert`·「입력하지 못한 받아쓰기」, D-78). 가짜 파사드·가짜 입력 칸·가짜 마이크로 JVM 에서 돈다.
+ */
+class KeyboardControllerTest {
+
+    private class FakeInput(var before: String? = "", var accept: Boolean = true) : InputTarget {
+        val committed = mutableListOf<String>()
+        val keys = mutableListOf<Int>()
+        val actions = mutableListOf<Int>()
+        override fun textBeforeCursor(n: Int): String? = before
+        override fun commitText(text: String): Boolean {
+            if (accept) committed += text
+            return accept
+        }
+        override fun performEditorAction(action: Int): Boolean {
+            actions += action
+            return true
+        }
+        override fun sendKey(keyCode: Int): Boolean {
+            keys += keyCode
+            return true
+        }
+    }
+
+    private class FakeCapture(var opens: Boolean = true) : AudioCapture {
+        var onPcm: ((ByteArray, Int) -> Unit)? = null
+        var starts = 0
+        var stops = 0
+        override fun start(onPcm: (ByteArray, Int) -> Unit): Boolean {
+            starts++
+            if (opens) this.onPcm = onPcm
+            return opens
+        }
+        override fun stop() {
+            stops++
+            onPcm = null
+        }
+    }
+
+    private class Rig(scope: TestScope, permission: Boolean = true, core: Boolean = true) {
+        var clock = 1_000L
+        val talkloft = FakeTalkloft().apply { sttReady = true }
+        val capture = FakeCapture()
+        val haptics = mutableListOf<Long>()
+        val controller = KeyboardController(
+            scope = scope,
+            core = { if (core) talkloft else null },
+            capture = capture,
+            micPermission = { permission },
+            now = { clock },
+            haptic = { haptics += clock },
+        )
+        val chat = FieldInfo("org.example.chat", 1, InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEND)
+        val input = FakeInput()
+
+        fun open(field: FieldInfo = chat, target: InputTarget = input) = controller.onFieldStarted(field, target)
+        val ui get() = controller.ui.value
+    }
+
+    private fun TestScope.rig(permission: Boolean = true, core: Boolean = true) = Rig(this, permission, core)
+
+    /** 짧게 탭: 시작하고(핸즈프리), 다시 탭하면 끝. */
+    private fun TestScope.tap(r: Rig) {
+        r.controller.micDown()
+        runCurrent()
+        r.clock += 100
+        r.controller.micUp()
+        runCurrent()
+    }
+
+    // --- 시작할 때 막는 것 ---
+
+    @Test
+    fun aPasswordFieldBlocksTheMicAndNeverStarts() = runTest {
+        val r = rig()
+        r.open(r.chat.copy(inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD))
+        assertTrue(r.ui.passwordField)
+        tap(r)
+        assertEquals(Notice.PASSWORD, r.ui.notice)
+        assertEquals(Phase.IDLE, r.ui.phase)
+        assertNull(r.talkloft.lastDictation)
+        assertEquals(0, r.capture.starts)
+    }
+
+    @Test
+    fun noMicPermissionAsksToOpenTheApp() = runTest {
+        val r = rig(permission = false)
+        r.open()
+        tap(r)
+        assertEquals(Notice.MIC_PERMISSION, r.ui.notice)
+        assertTrue(r.ui.notice!!.openApp)
+        assertNull(r.talkloft.lastDictation)
+    }
+
+    @Test
+    fun noCoreIsCoreUnavailable() = runTest {
+        val r = rig(core = false)
+        r.open()
+        tap(r)
+        assertEquals(Notice.CORE_UNAVAILABLE, r.ui.notice)
+    }
+
+    @Test
+    fun notReadyReasonsBecomeNotices() = runTest {
+        val r = rig()
+        r.open()
+        r.talkloft.sttReady = false
+        tap(r)
+        assertEquals(Notice.NO_STT, r.ui.notice)
+        assertEquals(Phase.IDLE, r.ui.phase)
+        r.talkloft.sttReady = true
+        for ((reason, notice) in listOf("no_local_stt" to Notice.NO_LOCAL_STT, "vad_failed" to Notice.VAD_FAILED)) {
+            r.talkloft.startFailure = TalkloftException.NotReady(reason)
+            tap(r)
+            assertEquals(notice, r.ui.notice)
+            assertEquals(Phase.IDLE, r.ui.phase)
+        }
+        assertEquals(0, r.capture.starts)
+    }
+
+    @Test
+    fun aMicThatDoesNotOpenCancelsTheSession() = runTest {
+        val r = rig()
+        r.open()
+        r.capture.opens = false
+        tap(r)
+        assertEquals(Notice.MIC_FAILED, r.ui.notice)
+        assertTrue(r.talkloft.lastDictation!!.cancelled)
+        assertEquals(Phase.IDLE, r.ui.phase)
+    }
+
+    @Test
+    fun pressingWhileProcessingIsBusy() = runTest {
+        val r = rig()
+        r.open()
+        r.talkloft.processing = CompletableDeferred()
+        tap(r)
+        tap(r) // 끝
+        assertEquals(Phase.TRANSCRIBING, r.ui.phase)
+        r.controller.micDown()
+        assertEquals(Notice.BUSY, r.ui.notice)
+        r.talkloft.processing!!.complete(Unit)
+        runCurrent()
+        assertEquals(Phase.IDLE, r.ui.phase)
+    }
+
+    // --- hybrid (D-75 사용자 결정 2, 데스크톱과 같은 0.5초·경계 포함) ---
+
+    @Test
+    fun aShortTapRecordsHandsFreeUntilTheNextTap() = runTest {
+        val r = rig()
+        r.open()
+        r.controller.micDown()
+        runCurrent()
+        assertEquals(Phase.LISTENING, r.ui.phase)
+        r.clock += KeyboardController.HOLD_MS - 1
+        r.controller.micUp()
+        runCurrent()
+        assertEquals(Phase.LISTENING, r.ui.phase)
+        assertTrue(r.ui.handsFree)
+        r.talkloft.nextResult = FakeResult("안녕하세요")
+        r.clock += 3_000
+        r.controller.micDown()
+        runCurrent()
+        assertEquals(listOf("안녕하세요"), r.input.committed)
+        assertEquals(Phase.IDLE, r.ui.phase)
+        assertEquals(1, r.capture.starts)
+        assertTrue(r.capture.stops >= 1)
+        // 시작과 끝에 짧은 진동.
+        assertEquals(2, r.haptics.size)
+    }
+
+    @Test
+    fun holdingAtLeastHalfASecondStopsOnRelease() = runTest {
+        val r = rig()
+        r.open()
+        r.talkloft.nextResult = FakeResult("짧은 말")
+        r.controller.micDown()
+        runCurrent()
+        r.clock += KeyboardController.HOLD_MS // 경계를 포함한다
+        r.controller.micUp()
+        runCurrent()
+        assertEquals(listOf("짧은 말"), r.input.committed)
+        assertEquals(Phase.IDLE, r.ui.phase)
+    }
+
+    @Test
+    fun releasingBeforeTheSessionOpensIsJudgedWhenItOpens() = runTest {
+        val r = rig()
+        r.open()
+        r.talkloft.nextResult = FakeResult("늦게 열림")
+        // 세션이 열리기 전(runCurrent 없이) 길게 누르고 뗐다.
+        r.controller.micDown()
+        r.clock += 800
+        r.controller.micUp()
+        assertEquals(Phase.STARTING, r.ui.phase)
+        runCurrent()
+        assertEquals(listOf("늦게 열림"), r.input.committed)
+
+        // 짧게 뗐으면 열린 뒤 핸즈프리로 듣는다.
+        r.controller.micDown()
+        r.clock += 50
+        r.controller.micUp()
+        runCurrent()
+        assertEquals(Phase.LISTENING, r.ui.phase)
+        assertTrue(r.ui.handsFree)
+    }
+
+    @Test
+    fun pcmGoesToTheSessionAndTheLevelToTheRing() = runTest {
+        val r = rig()
+        r.open()
+        tap(r)
+        r.capture.onPcm!!(ByteArray(640), 16_000)
+        runCurrent()
+        assertEquals(640L, r.talkloft.lastDictation!!.fedBytes)
+        assertEquals(0.5f, r.ui.level)
+        assertEquals(r.clock - 100, r.ui.recordingSince)
+    }
+
+    // --- 취소·키보드 내려감 ---
+
+    @Test
+    fun cancelWhileRecordingDropsTheAudio() = runTest {
+        val r = rig()
+        r.open()
+        tap(r)
+        r.controller.cancel()
+        runCurrent()
+        assertEquals(Phase.IDLE, r.ui.phase)
+        assertTrue(r.talkloft.lastDictation!!.cancelled)
+        assertEquals("cancelled", r.talkloft.utteranceStatus(r.talkloft.lastDictation!!.utteranceId))
+        assertNull(r.capture.onPcm)
+        assertTrue(r.input.committed.isEmpty())
+    }
+
+    @Test
+    fun theKeyboardGoingDownWhileRecordingCancels() = runTest {
+        val r = rig()
+        r.open()
+        tap(r)
+        r.controller.onFieldFinished()
+        runCurrent()
+        assertTrue(r.talkloft.lastDictation!!.cancelled)
+        assertEquals(Phase.IDLE, r.ui.phase)
+    }
+
+    @Test
+    fun theKeyboardGoingDownWhileStartingCancelsTheSessionWhenItOpens() = runTest {
+        val r = rig()
+        r.open()
+        r.controller.micDown()
+        r.controller.onFieldFinished()
+        runCurrent()
+        assertTrue(r.talkloft.lastDictation!!.cancelled)
+        assertEquals(0, r.capture.starts)
+        assertEquals(Phase.IDLE, r.ui.phase)
+    }
+
+    /** D-78 결정 6: 처리 중 키보드가 내려가면 넣지 않고 FAILED → 다음에 같은 칸이면 「넣기」 → INSERTED. */
+    @Test
+    fun aResultAfterTheKeyboardWentDownIsInsertedLaterInTheSameField() = runTest {
+        val r = rig()
+        r.open()
+        r.talkloft.processing = CompletableDeferred()
+        r.talkloft.nextResult = FakeResult("나중에 넣을 글")
+        tap(r)
+        tap(r)
+        r.controller.onFieldFinished()
+        r.talkloft.processing!!.complete(Unit)
+        runCurrent()
+        val id = r.talkloft.lastDictation!!.utteranceId
+        assertTrue(r.input.committed.isEmpty())
+        assertEquals("insert_failed", r.talkloft.utteranceStatus(id))
+
+        r.open()
+        assertEquals(PendingLine(sameField = true), r.ui.pending)
+        r.controller.insertPending()
+        runCurrent()
+        assertEquals(listOf("나중에 넣을 글"), r.input.committed)
+        assertEquals("inserted", r.talkloft.utteranceStatus(id))
+        assertNull(r.ui.pending)
+    }
+
+    @Test
+    fun aPendingResultInAnotherFieldOnlyOffersHistoryAndShowsOnce() = runTest {
+        val r = rig()
+        r.open()
+        r.talkloft.processing = CompletableDeferred()
+        r.talkloft.nextResult = FakeResult("다른 칸")
+        tap(r)
+        tap(r)
+        r.controller.onFieldFinished()
+        r.talkloft.processing!!.complete(Unit)
+        runCurrent()
+
+        val other = r.chat.copy(fieldId = 2)
+        r.open(other)
+        assertEquals(PendingLine(sameField = false), r.ui.pending)
+        // 다른 칸에서는 넣지 않는다.
+        r.controller.insertPending()
+        assertTrue(r.input.committed.isEmpty())
+        // 한 번 보인 뒤 다시 열면 치운다.
+        r.controller.onFieldFinished()
+        r.open()
+        assertNull(r.ui.pending)
+    }
+
+    @Test
+    fun aNewConnectionToTheSameFieldIsNotTheSameTarget() = runTest {
+        val r = rig()
+        r.open()
+        r.talkloft.processing = CompletableDeferred()
+        r.talkloft.nextResult = FakeResult("연결이 바뀜")
+        tap(r)
+        tap(r)
+        val fresh = FakeInput()
+        r.open(r.chat, fresh)
+        r.talkloft.processing!!.complete(Unit)
+        runCurrent()
+        assertTrue(fresh.committed.isEmpty() && r.input.committed.isEmpty())
+        assertEquals("insert_failed", r.talkloft.utteranceStatus(r.talkloft.lastDictation!!.utteranceId))
+        // 같은 칸이라 「넣기」는 새 연결로 넣는다.
+        assertEquals(PendingLine(sameField = true), r.ui.pending)
+        r.controller.insertPending()
+        runCurrent()
+        assertEquals(listOf("연결이 바뀜"), fresh.committed)
+    }
+
+    // --- 입력 ---
+
+    @Test
+    fun commitTextFailingReportsFailedAndOffersInsert() = runTest {
+        val r = rig()
+        r.open()
+        r.input.accept = false
+        r.talkloft.nextResult = FakeResult("못 넣음")
+        tap(r)
+        tap(r)
+        val id = r.talkloft.lastDictation!!.utteranceId
+        assertEquals("insert_failed", r.talkloft.utteranceStatus(id))
+        assertEquals(Notice.INSERT_FAILED, r.ui.notice)
+        assertEquals(PendingLine(sameField = true), r.ui.pending)
+        r.input.accept = true
+        r.controller.insertPending()
+        runCurrent()
+        assertEquals(listOf("못 넣음"), r.input.committed)
+        assertEquals("inserted", r.talkloft.utteranceStatus(id))
+    }
+
+    @Test
+    fun aSuccessfulInsertReportsInserted() = runTest {
+        val r = rig()
+        r.open()
+        r.talkloft.nextResult = FakeResult("넣음")
+        tap(r)
+        tap(r)
+        assertEquals("inserted", r.talkloft.utteranceStatus(r.talkloft.lastDictation!!.utteranceId))
+    }
+
+    @Test
+    fun aSpaceIsAddedOnlyAfterAWordAndNeverReachesTheRecord() = runTest {
+        val r = rig()
+        r.open()
+        val cases = listOf(
+            "hello" to " 다음 문장",
+            "hello " to "다음 문장",
+            "끝." to "다음 문장",
+            null to "다음 문장",
+        )
+        for ((before, expected) in cases) {
+            r.input.before = before
+            r.talkloft.nextResult = FakeResult("다음 문장")
+            tap(r)
+            tap(r)
+            assertEquals("before=$before", expected, r.input.committed.last())
+        }
+    }
+
+    @Test
+    fun pressEnterSendsTheFieldActionAfterInserting() = runTest {
+        val r = rig()
+        r.open()
+        r.talkloft.nextResult = FakeResult("보낼 글", pressEnter = true)
+        tap(r)
+        tap(r)
+        assertEquals(listOf(EditorInfo.IME_ACTION_SEND), r.input.actions)
+
+        // 동작이 없는 칸은 줄바꿈 키.
+        val memo = FieldInfo("org.example.memo", 3, InputType.TYPE_CLASS_TEXT, EditorInfo.IME_FLAG_NO_ENTER_ACTION)
+        val memoInput = FakeInput()
+        r.open(memo, memoInput)
+        r.talkloft.nextResult = FakeResult("메모", pressEnter = true)
+        tap(r)
+        tap(r)
+        assertEquals(listOf(KeyEvent.KEYCODE_ENTER), memoInput.keys)
+
+        // press_enter 가 거짓이면 보내지 않는다. 넣지 못했으면 보내지 않는다.
+        r.talkloft.nextResult = FakeResult("메모", pressEnter = false)
+        tap(r)
+        tap(r)
+        memoInput.accept = false
+        r.talkloft.nextResult = FakeResult("메모", pressEnter = true)
+        tap(r)
+        tap(r)
+        assertEquals(listOf(KeyEvent.KEYCODE_ENTER), memoInput.keys)
+    }
+
+    @Test
+    fun previewModesAreInsertedDirectlyUntilTheStripExists() = runTest {
+        // 미리보기 띠는 작업 C 다. 그때까지 output.mode 와 상관없이 바로 넣는다(판단 기록).
+        val r = rig()
+        r.open()
+        r.talkloft.nextResult = FakeResult("미리보기 프로필", insertMode = InsertMode.PREVIEW)
+        tap(r)
+        tap(r)
+        assertEquals(listOf("미리보기 프로필"), r.input.committed)
+    }
+
+    @Test
+    fun emptyAndFailedResultsBecomeNotices() = runTest {
+        val r = rig()
+        r.open()
+        tap(r)
+        tap(r)
+        assertEquals(Notice.EMPTY, r.ui.notice)
+        for ((code, notice) in listOf(
+            "fallback_timeout" to Notice.STT_TIMEOUT,
+            "fallback_unavailable" to Notice.STT_UNAVAILABLE,
+            "fallback_auth" to Notice.STT_AUTH,
+            "fallback_no_provider" to Notice.STT_FAILED,
+        )) {
+            r.talkloft.nextResult = FakeResult(null, sttFailure = code)
+            tap(r)
+            tap(r)
+            assertEquals(code, notice, r.ui.notice)
+        }
+        assertTrue(r.input.committed.isEmpty())
+    }
+
+    // --- 시크릿 칸·프로필 칩 ---
+
+    @Test
+    fun anIncognitoFieldDictatesWithoutRecording() = runTest {
+        val r = rig()
+        r.open(r.chat.copy(imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING))
+        assertTrue(r.ui.incognito)
+        r.talkloft.nextResult = FakeResult("기록하지 않을 글")
+        tap(r)
+        tap(r)
+        val d = r.talkloft.lastDictation!!
+        assertFalse(d.request.recordHistory)
+        assertEquals(listOf("기록하지 않을 글"), r.input.committed)
+        assertNull(r.talkloft.utteranceStatus(d.utteranceId))
+    }
+
+    @Test
+    fun theChipPicksAProfileForThisFieldOnly() = runTest {
+        val r = rig()
+        r.talkloft.addProfile("chat", "채팅")
+        r.talkloft.setProfileKey("chat", "match.android_package", SettingValue.TextList(listOf("org.example.chat")))
+        r.talkloft.addProfile("mail", "메일")
+        r.open()
+        assertEquals(ChipUi("chat", "채팅", ProfileChoiceSource.APP_MATCH), r.ui.profile)
+        assertEquals(listOf("default", "chat", "mail"), r.ui.profiles.map { it.id })
+
+        r.controller.chooseProfile("mail")
+        assertEquals(ChipUi("mail", "메일", ProfileChoiceSource.CHIP), r.ui.profile)
+        tap(r)
+        assertEquals("mail", r.talkloft.lastDictation!!.request.profileId)
+        r.controller.cancel()
+        runCurrent()
+
+        // 다른 칸에서는 칩이 없다.
+        r.open(r.chat.copy(fieldId = 9))
+        assertEquals(ProfileChoiceSource.APP_MATCH, r.ui.profile?.source)
+        // 앱에 맞춰 고르기로 돌아간다.
+        r.open()
+        r.controller.chooseProfile(null)
+        assertEquals("chat", r.ui.profile?.profileId)
+        assertEquals("org.example.chat", r.talkloft.lastDictation!!.request.appPackage)
+    }
+
+    @Test
+    fun keysGoToTheField() = runTest {
+        val r = rig()
+        r.open()
+        r.controller.space()
+        r.controller.backspace()
+        r.controller.enter()
+        assertEquals(listOf(" "), r.input.committed)
+        assertEquals(listOf(KeyEvent.KEYCODE_DEL), r.input.keys)
+        assertEquals(listOf(EditorInfo.IME_ACTION_SEND), r.input.actions)
+    }
+}

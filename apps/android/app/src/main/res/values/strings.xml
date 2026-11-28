@@ -14,4 +14,44 @@
     <string name="core_status_mismatch">The app and its core library are from different builds.</string>
     <string name="core_status_platform_tls">Could not set up secure connection (TLS) checks for the talkloft core.</string>
     <string name="core_status_failed">Could not open talkloft data (%1$s: %2$s).</string>
+
+    <!-- 받아쓰기 키보드(D-75 작업 B) -->
+    <string name="ime_name">talkloft dictation</string>
+    <string name="kb_switch">⌨ Switch</string>
+    <string name="kb_space">Space</string>
+    <string name="kb_backspace">⌫</string>
+    <string name="kb_enter">↵</string>
+    <string name="kb_cancel">✕ Cancel</string>
+    <string name="kb_mic">Dictate</string>
+    <string name="kb_idle_hint">Hold to talk, or tap to start and tap again to stop</string>
+    <string name="kb_state_starting">Getting ready…</string>
+    <string name="kb_state_listening">Listening · %1$s</string>
+    <string name="kb_state_transcribing">Transcribing…</string>
+    <string name="kb_state_cleaning">Cleaning up…</string>
+    <string name="kb_state_warming">Loading the model…</string>
+    <string name="kb_profile_chip">Profile: %1$s</string>
+    <string name="kb_profile_auto">by app</string>
+    <string name="kb_profile_none">No profile</string>
+    <string name="kb_profile_by_app">Pick by app</string>
+    <string name="kb_incognito">Not recorded</string>
+    <string name="kb_open_app">Open app</string>
+    <string name="kb_notice_password">No dictation in password fields.</string>
+    <string name="kb_notice_mic_permission">Microphone permission is needed.</string>
+    <string name="kb_notice_core">talkloft is not ready yet.</string>
+    <string name="kb_notice_no_stt">Set up a speech recognition server first.</string>
+    <string name="kb_notice_no_local_stt">This profile uses on-device speech recognition, which this phone does not have.</string>
+    <string name="kb_notice_vad_failed">Could not prepare speech detection (VAD).</string>
+    <string name="kb_notice_busy">Still processing the last dictation.</string>
+    <string name="kb_notice_mic_failed">Could not open the microphone.</string>
+    <string name="kb_notice_empty">No speech was heard.</string>
+    <string name="kb_notice_stt_timeout">Could not transcribe: the server took too long.</string>
+    <string name="kb_notice_stt_unavailable">Could not transcribe: the server could not be reached.</string>
+    <string name="kb_notice_stt_auth">Could not transcribe: the API key was rejected.</string>
+    <string name="kb_notice_stt_failed">Could not transcribe.</string>
+    <string name="kb_notice_failed">Dictation failed.</string>
+    <string name="kb_notice_insert_failed">Could not insert into the field.</string>
+    <string name="kb_pending_title">A dictation could not be inserted.</string>
+    <string name="kb_pending_insert">Insert</string>
+    <string name="kb_pending_history">See history</string>
+    <string name="kb_pending_dismiss">Close</string>
 </resources>

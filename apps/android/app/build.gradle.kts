@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -101,6 +103,8 @@ android {
 }
 
 dependencies {
+    // Kotlin 로그 lint 사용자 규칙(TalkloftSensitiveLog, D-75 「시험과 확인」 정적 층).
+    lintChecks(project(":lint-rules"))
     implementation(project(":core-bridge"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
@@ -115,4 +119,64 @@ dependencies {
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+}
+
+// ---- Silero VAD 모델을 APK 자산으로 (D-72 작업 C 「남은 것」, D-75 작업 B) ----
+//
+// 받아쓰기 세션의 조각 나누기는 Silero(vad.backend: silero, Android 기본)다. 모델 파일은 저장소에 커밋하지 않는다(models.md).
+// -Ptalkloft.rust=true 일 때만 scripts/fetch-silero-vad.sh 로 받은 파일(기본 target/silero/silero_vad_v4.onnx,
+// -Ptalkloft.sileroModel=<경로> 로 바꿈)을 sha256 으로 확인해 자산 `silero_vad_v4.onnx` 로 넣는다. 앱은 처음 열 때 그것을
+// noBackupFilesDir 에 풀고 setVadModel 로 알린다(VadModel). 꺼진 빌드에는 모델이 없고, 받아쓰기는 vad_failed 로 막힌다 —
+// 그 빌드에는 core 라이브러리도 없다.
+abstract class SileroAssetTask : DefaultTask() {
+    @get:InputFile abstract val model: RegularFileProperty
+    @get:Input abstract val sha256: Property<String>
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val source = model.get().asFile
+        val digest = MessageDigest.getInstance("SHA-256").digest(source.readBytes()).joinToString("") { "%02x".format(it) }
+        if (digest != sha256.get()) {
+            throw GradleException("$source sha256 is $digest, expected ${sha256.get()} (scripts/fetch-silero-vad.sh).")
+        }
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        out.mkdirs()
+        source.copyTo(out.resolve("silero_vad_v4.onnx"))
+    }
+}
+
+val rustEnabled = providers.gradleProperty("talkloft.rust").map { it.toBoolean() }.getOrElse(false)
+
+// 고정 sha256 의 단일 원본은 fetch 스크립트의 SILERO_SHA256 줄이다.
+val sileroSha256: String =
+    repoRoot.resolve("scripts/fetch-silero-vad.sh").readLines()
+        .map { it.trim() }
+        .firstOrNull { it.startsWith("readonly SILERO_SHA256=") }
+        ?.substringAfter("=")?.trim('"')
+        ?: throw GradleException("scripts/fetch-silero-vad.sh has no SILERO_SHA256 line.")
+
+androidComponents {
+    onVariants { variant ->
+        if (!rustEnabled) return@onVariants
+        val name = variant.name.replaceFirstChar { it.uppercase() }
+        val modelFile = providers.gradleProperty("talkloft.sileroModel").orNull?.let { repoRoot.resolve(it) }
+            ?: repoRoot.resolve("target/silero/silero_vad_v4.onnx")
+        if (!modelFile.isFile) {
+            throw GradleException(
+                "-Ptalkloft.rust=true needs the Silero VAD model at $modelFile. Run " +
+                    "scripts/fetch-silero-vad.sh --dest target/silero/silero_vad_v4.onnx or pass " +
+                    "-Ptalkloft.sileroModel=<path>. See docs/guides/design/android.md \"빌드\".",
+            )
+        }
+        val task = tasks.register<SileroAssetTask>("sileroAsset$name") {
+            group = "talkloft"
+            description = "Puts the Silero VAD model into the ${variant.name} assets."
+            model.set(modelFile)
+            sha256.set(sileroSha256)
+            outputDir.set(layout.buildDirectory.dir("sileroAssets/${variant.name}"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(task, SileroAssetTask::outputDir)
+    }
 }

@@ -1,6 +1,8 @@
 package dev.talkloft.android.bridge
 
+import dev.talkloft.ffi.InsertResult
 import dev.talkloft.ffi.KeySource
+import dev.talkloft.ffi.ProfileChoiceSource
 import dev.talkloft.ffi.KeyState
 import dev.talkloft.ffi.ReplacementInput
 import dev.talkloft.ffi.SettingValue
@@ -132,7 +134,76 @@ class FakeContractTest {
                 assertTrue(t.deleteApiKey("anthropic").deleted)
                 assertEquals(KeyState.MISSING, t.apiKeys().single { it.name == "anthropic" }.state)
             },
+            // --- 받아쓰기 세션(D-75 작업 B) ---
+            Scenario("startDictation on a new core is no_stt", "ffi session.rs start (remote_stt_chain → no_stt)") { t ->
+                try {
+                    t.startDictation(DictationRequest(appPackage = "org.example.chat"), NoListener)
+                    fail("expected NotReady(no_stt)")
+                } catch (e: TalkloftException.NotReady) {
+                    assertEquals("no_stt", e.reason)
+                }
+            },
+            Scenario("reportInsert of an unknown utterance is false, a non-ULID is utterance_id", "ffi core.rs report_insert / session.rs report_insert") { t ->
+                assertFalse(t.reportInsert("01HZZZZZZZZZZZZZZZZZZZZZZZ", InsertResult.INSERTED))
+                assertFalse(t.reportInsert("01HZZZZZZZZZZZZZZZZZZZZZZZ", InsertResult.FAILED))
+                try {
+                    t.reportInsert("not-a-ulid", InsertResult.INSERTED)
+                    fail("expected Internal(utterance_id)")
+                } catch (e: TalkloftException.Internal) {
+                    assertEquals("utterance_id", e.code)
+                }
+            },
+            Scenario("chooseProfile: chip, then package (case-sensitive), then default", "ffi session.rs choose / core profile.rs ProfileMatcher (Android)") { t ->
+                t.addProfile("kb_notes", "Notes")
+                t.setProfileKey("kb_notes", "match.android_package", SettingValue.TextList(listOf("org.example.kbnotes")))
+                t.addProfile("kb_titled", null)
+                t.setProfileKey("kb_titled", "match.android_package", SettingValue.TextList(listOf("org.example.kbtitled")))
+                t.setProfileKey("kb_titled", "match.window_title", SettingValue.TextList(listOf("(?i)notes")))
+                val default = defaultProfile(t)
+                assertEquals("kb_notes" to ProfileChoiceSource.APP_MATCH, t.chooseProfile("org.example.kbnotes", null)?.pair())
+                assertEquals(default to ProfileChoiceSource.DEFAULT, t.chooseProfile("org.example.KBNOTES", null)?.pair())
+                // 창 제목 조건이 있으면 Android 에서 맞지 않는다.
+                assertEquals(default to ProfileChoiceSource.DEFAULT, t.chooseProfile("org.example.kbtitled", null)?.pair())
+                assertEquals("kb_titled" to ProfileChoiceSource.CHIP, t.chooseProfile("org.example.kbnotes", "kb_titled")?.pair())
+                // 없는 칩·꺼진 프로필은 앱 매칭으로 넘어간다.
+                assertEquals("kb_notes" to ProfileChoiceSource.APP_MATCH, t.chooseProfile("org.example.kbnotes", "ghost")?.pair())
+                t.setProfileKey("kb_titled", "enabled", SettingValue.Bool(false))
+                assertEquals("kb_notes" to ProfileChoiceSource.APP_MATCH, t.chooseProfile("org.example.kbnotes", "kb_titled")?.pair())
+                t.setProfileKey("kb_notes", "enabled", SettingValue.Bool(false))
+                assertEquals(default to ProfileChoiceSource.DEFAULT, t.chooseProfile("org.example.kbnotes", null)?.pair())
+                t.setDefaultProfile(null)
+                assertEquals(null, t.chooseProfile(null, null))
+            },
+            Scenario("needsLeadingSpace follows the host rule", "host dictation.rs needs_leading_space") { t ->
+                val cases = listOf(
+                    Triple("hello", "world", true),
+                    Triple("안녕", "하세요", true),
+                    Triple("v2", "릴리스", true),
+                    Triple("hello ", "world", false),
+                    Triple("끝.", "다음", false),
+                    Triple("줄\n", "다음", false),
+                    Triple("hello", " world", false),
+                    Triple("hello", ", world", false),
+                    Triple("안녕", "。다음", false),
+                    Triple("안녕", "「인용」", false),
+                    Triple("안녕", "！", false),
+                    Triple("", "world", false),
+                    Triple("hello", "", false),
+                )
+                for ((before, text, expected) in cases) {
+                    assertEquals("$before|$text", expected, t.needsLeadingSpace(before, FakeDictatedText(text)))
+                }
+                assertFalse(t.needsLeadingSpace(null, FakeDictatedText("world")))
+            },
         )
+
+        private fun dev.talkloft.ffi.ProfileChoiceView.pair() = profileId to source
+
+        object NoListener : DictationListener {
+            override fun onState(state: dev.talkloft.ffi.SessionState) {}
+            override fun onChunkTranscribed(transcribed: Int) {}
+            override fun onLevel(level: Float) {}
+        }
     }
 
     @Test

@@ -25,7 +25,9 @@ use crate::core::TalkloftCore;
 use crate::error::TalkloftError;
 use crate::sensitive::SensitiveText;
 
-/// IME 가 뜰 때의 동기화는 마지막으로 서버에 물은 때에서 이만큼 지났을 때만 한다(D-72 「동기화를 Android 에서 돌리는 때」).
+/// IME 가 뜰 때·설정 화면을 열 때의 동기화는 마지막으로 서버에 물은 때에서 이만큼 지났을 때만 한다(D-72 「동기화를 Android
+/// 에서 돌리는 때」의 IME 1분. 설정 화면은 Android 에서 앞에 올 때마다(앱 전환·권한 창·QR 에서 돌아올 때) 열리므로 같은
+/// 간격을 둔다 — D-75 작업 E 판단 기록).
 pub(crate) const KEYBOARD_INTERVAL: Duration = Duration::from_secs(60);
 
 // ---- 화면 레코드 ----
@@ -236,11 +238,11 @@ pub struct SyncUnlockView {
 pub enum SyncTrigger {
     /// 키보드(IME)가 뜰 때. 마지막으로 물은 때에서 1분이 지났을 때만 묻는다.
     Keyboard,
-    /// 앱의 설정 화면을 열 때.
+    /// 앱의 설정 화면을 열 때(앞에 올 때). IME 와 같이 마지막으로 물은 지 1분이 지났을 때만 묻는다.
     SettingsOpened,
     /// 설정이 바뀐 5초 뒤. 올릴 것이 없으면 묻지 않는다.
     Changed,
-    /// WorkManager 의 15분 주기 작업.
+    /// WorkManager 의 15분 주기 작업, 그리고 연결 흐름을 떠난 뒤의 한 번(간격 없음).
     Periodic,
 }
 
@@ -272,8 +274,10 @@ pub(crate) fn should_run(
     }
     match trigger {
         SyncTrigger::Changed => pending,
-        SyncTrigger::Keyboard => since_last_attempt.is_none_or(|d| d >= KEYBOARD_INTERVAL),
-        SyncTrigger::SettingsOpened | SyncTrigger::Periodic => true,
+        SyncTrigger::Keyboard | SyncTrigger::SettingsOpened => {
+            since_last_attempt.is_none_or(|d| d >= KEYBOARD_INTERVAL)
+        }
+        SyncTrigger::Periodic => true,
     }
 }
 

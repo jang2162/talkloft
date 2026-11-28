@@ -24,7 +24,7 @@ import dev.talkloft.ffi.TalkloftException
  * 화면이 기대는 겉면 계약은 실제와 같게 둔다(괄호는 Rust 출처): 입력 모양의 거절 `bad_invite`·`bad_link_code`·
  * `bad_recovery_link`·`insecure_http`(sync link.rs `parse_invite_link`·`check_server_url`), 이미 연결 `already_connected`,
  * 연결 전 `not_connected`(연결 전 상태는 몫 목록이 빔), 첫 동기화 고르기를 기다리는 동안과 겹친 때·변경 뒤 올릴 것 없음·
- * IME 1분 간격의 [syncOn] `null`(ffi sync.rs `should_run`), 짧은 복구 암호문구 `recovery`(12자, sync key.rs), 기록 몫은 처음에
+ * IME·설정 화면 1분 간격의 [syncOn] `null`(ffi sync.rs `should_run`), 짧은 복구 암호문구 `recovery`(12자, sync key.rs), 기록 몫은 처음에
  * 꺼짐(sync scope.rs), 연결 끊기가 키를 지움. 연결 코드·암호문구는 받은 뒤 남기지 않는다(`lastPassphraseChars` 만).
  */
 class FakeSync internal constructor(private val deviceId: () -> String) {
@@ -150,8 +150,8 @@ class FakeSync internal constructor(private val deviceId: () -> String) {
         val since = lastAttempt?.let { clock() - it }
         val go = when (trigger) {
             SyncTrigger.CHANGED -> pending > 0
-            SyncTrigger.KEYBOARD -> since == null || since >= KEYBOARD_INTERVAL_MS
-            SyncTrigger.SETTINGS_OPENED, SyncTrigger.PERIODIC -> true
+            SyncTrigger.KEYBOARD, SyncTrigger.SETTINGS_OPENED -> since == null || since >= KEYBOARD_INTERVAL_MS
+            SyncTrigger.PERIODIC -> true
         }
         if (!go) return null
         lastAttempt = clock()

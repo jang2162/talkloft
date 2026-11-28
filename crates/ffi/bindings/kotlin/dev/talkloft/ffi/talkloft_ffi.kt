@@ -8851,7 +8851,7 @@ enum class SyncTrigger {
      */
     KEYBOARD,
     /**
-     * 앱의 설정 화면을 열 때.
+     * 앱의 설정 화면을 열 때(앞에 올 때). IME 와 같이 마지막으로 물은 지 1분이 지났을 때만 묻는다.
      */
     SETTINGS_OPENED,
     /**
@@ -8859,7 +8859,7 @@ enum class SyncTrigger {
      */
     CHANGED,
     /**
-     * WorkManager 의 15분 주기 작업.
+     * WorkManager 의 15분 주기 작업, 그리고 연결 흐름을 떠난 뒤의 한 번(간격 없음).
      */
     PERIODIC;
 

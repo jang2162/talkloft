@@ -95,6 +95,30 @@ fn sync_error(code: &str) -> TalkloftError {
 const PASSPHRASE: &str = "correct horse battery staple";
 const SYNC_SECRETS: [&str; 2] = ["talkloft-sync-device-token", "talkloft-sync-key"];
 
+async fn add_app_profile(device: &crate::tests::Opened, id: &str, package: &str) {
+    device.core.add_profile(id.into(), None).await.unwrap();
+    device
+        .core
+        .set_profile_key(
+            id.into(),
+            "match.android_package".into(),
+            SettingValue::TextList {
+                values: vec![package.into()],
+            },
+        )
+        .await
+        .unwrap();
+}
+
+/// 이 패키지에서 앱 매칭으로 고른 프로필(실행 중 구성의 매처, 칩 없음).
+fn app_match(device: &crate::tests::Opened, package: &str) -> Option<String> {
+    device
+        .core
+        .choose_profile(Some(package.into()), None)
+        .filter(|c| c.source == ProfileChoiceSource::AppMatch)
+        .map(|c| c.profile_id)
+}
+
 #[test]
 fn the_trigger_asks_the_server_only_when_it_should() {
     use SyncTrigger::*;
@@ -103,7 +127,7 @@ fn the_trigger_asks_the_server_only_when_it_should() {
     // (trigger, connected, first_pending, running, pending, since) → 묻는가
     let table = [
         (Periodic, true, false, false, false, None, true),
-        (SettingsOpened, true, false, false, false, soon, true),
+        (SettingsOpened, true, false, false, false, None, true),
         (Periodic, false, false, false, true, None, false),
         // 연결 흐름 ④(첫 동기화 고르기)를 기다리는 동안은 어떤 때도 묻지 않는다.
         (Periodic, true, true, false, true, None, false),
@@ -117,6 +141,9 @@ fn the_trigger_asks_the_server_only_when_it_should() {
         (Keyboard, true, false, false, false, None, true),
         (Keyboard, true, false, false, false, soon, false),
         (Keyboard, true, false, false, false, minute, true),
+        // 설정 화면(앞에 올 때)도 같은 1분 간격이다(D-75 작업 E 판단 기록).
+        (SettingsOpened, true, false, false, false, soon, false),
+        (SettingsOpened, true, false, false, false, minute, true),
     ];
     for (trigger, connected, first, running, pending, since, expected) in table {
         assert_eq!(
@@ -233,14 +260,11 @@ async fn two_android_devices_sync_through_a_real_server_with_only_the_ffi_surfac
     let changed = a.core.sync_on(SyncTrigger::Changed).await.unwrap().unwrap();
     assert_eq!(changed.status.pending, 0);
     assert_eq!(a.core.sync_on(SyncTrigger::Changed).await.unwrap(), None);
-    // IME 가 뜰 때는 마지막으로 물은 지 1분이 안 됐으면 묻지 않는다. 설정 화면을 열 때는 묻는다.
+    // IME 가 뜰 때·설정 화면을 열 때는 마지막으로 물은 지 1분이 안 됐으면 묻지 않는다.
     assert_eq!(a.core.sync_on(SyncTrigger::Keyboard).await.unwrap(), None);
-    assert!(
-        a.core
-            .sync_on(SyncTrigger::SettingsOpened)
-            .await
-            .unwrap()
-            .is_some()
+    assert_eq!(
+        a.core.sync_on(SyncTrigger::SettingsOpened).await.unwrap(),
+        None
     );
     // 겹쳐 돌지 않는다: 같은 때 둘이 오면 하나만 서버에 묻는다.
     let (one, two) = tokio::join!(
@@ -252,6 +276,10 @@ async fn two_android_devices_sync_through_a_real_server_with_only_the_ffi_surfac
         .filter(|r| r.is_some())
         .count();
     assert_eq!(ran, 1);
+
+    // 받은 값이 열린 코어의 실행 중 구성(앱 매칭)에 바로 들어가는지 보려고 A 에 대상 앱이 있는 프로필을 둔다.
+    add_app_profile(&a, "work", "com.example.work").await;
+    a.core.sync_now().await.unwrap();
 
     // 「새 기기 연결」: 연결 코드는 SensitiveText 로만 온다.
     let link = a.core.sync_link_code().await.unwrap();
@@ -283,6 +311,15 @@ async fn two_android_devices_sync_through_a_real_server_with_only_the_ffi_surfac
             .terms
             .contains(&"Kubernetes".to_owned())
     );
+    // 받은 프로필이 저장만 되지 않고 실행 중 구성에도 들어갔다(`after_sync` 의 `poll_settings`) — 키보드의 프로필 칩과
+    // 받아쓰기 시작이 쓰는 매처가 그 패키지를 고른다.
+    assert_eq!(app_match(&b, "com.example.work"), Some("work".to_owned()));
+    // 첫 동기화 뒤의 평소 동기화도 같다.
+    add_app_profile(&a, "chat", "com.example.chat").await;
+    a.core.sync_now().await.unwrap();
+    assert_eq!(app_match(&b, "com.example.chat"), None);
+    b.core.sync_now().await.unwrap();
+    assert_eq!(app_match(&b, "com.example.chat"), Some("chat".to_owned()));
     // 같은 연결 코드는 한 번만.
     let c = open().await;
     assert_eq!(
@@ -390,4 +427,124 @@ async fn two_android_devices_sync_through_a_real_server_with_only_the_ffi_surfac
         assert_eq!(a.secrets.value(name), None, "{name}");
     }
     drop(server);
+}
+
+const LOG_CHILD: &str = "sync_tests::sync_secrets_stay_out_of_the_log_child";
+
+/// 동기화 비밀(초대 코드, 복구 초대 코드, 연결 코드와 그 안의 연결 토큰·동기화 키, 보안 저장소의 동기화 키·기기 토큰,
+/// 맞는·틀린 복구 암호문구)이 `TRACE` 까지의 어느 로그 줄에도 없다. 로그는 이 시험 바이너리를 자식 프로세스로 다시 띄워
+/// 전역 구독자(`install_log_sink`, Android 와 같은 길)로 본다 — 범위 구독자는 줄을 잃어 「없다」가 거짓으로 통과할 수 있다
+/// (workspace.md 「시험」, `talkloft_core::test_support`). 캡처가 실제로 돌았는지 「줄이 있다」 단언을 먼저 둔다.
+#[test]
+fn sync_secrets_stay_out_of_the_log() {
+    talkloft_core::test_support::run_log_child(LOG_CHILD);
+}
+
+#[test]
+#[ignore = "자식 프로세스 전용: sync_secrets_stay_out_of_the_log 가 띄운다"]
+fn sync_secrets_stay_out_of_the_log_child() {
+    if std::env::var_os(talkloft_core::test_support::LOG_CHILD_ENV).is_none() {
+        return;
+    }
+    let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
+    crate::install_log_sink(
+        Box::new(crate::tests::Captured(Arc::clone(&lines))),
+        LogLevel::Trace,
+    )
+    .unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let mut secrets: Vec<(&str, String)> = Vec::new();
+    rt.block_on(async {
+        let server = Server::start();
+        let (a, b, d) = (open().await, open().await, open().await);
+        let invite = server.invite();
+        secrets.push(("invite code", invite.rsplit('/').next().unwrap().to_owned()));
+        a.core.sync_connect(text(&invite)).await.unwrap();
+        a.core.sync_set_recovery(text(PASSPHRASE)).await.unwrap();
+        a.core.sync_first(FirstSyncMode::Merge).await.unwrap();
+        a.core.add_term("Kubernetes".into()).await.unwrap();
+        a.core.sync_on(SyncTrigger::Changed).await.unwrap();
+
+        let code = a.core.sync_link_code().await.unwrap().link_code.expose();
+        let query = |name: &str| {
+            code.split(['?', '&'])
+                .find_map(|pair| pair.strip_prefix(&format!("{name}=")))
+                .unwrap()
+                .to_owned()
+        };
+        secrets.push(("link token", query("token")));
+        secrets.push((
+            "link key",
+            query("key").split_once('.').unwrap().1.to_owned(),
+        ));
+        secrets.push(("link code", code.clone()));
+        // 틀린 연결 입력의 거절도 그 글자를 남기지 않는다.
+        let bad = format!("{code}&broken");
+        b.core
+            .sync_connect(text(&bad[..bad.len() / 2]))
+            .await
+            .unwrap_err();
+        b.core.sync_connect(text(&code)).await.unwrap();
+        b.core.sync_first(FirstSyncMode::Merge).await.unwrap();
+
+        let stored = |name: &str| a.secrets.value(name).unwrap();
+        secrets.push((
+            "sync key",
+            stored("talkloft-sync-key")
+                .split_once('.')
+                .unwrap()
+                .1
+                .to_owned(),
+        ));
+        secrets.push(("device token A", stored("talkloft-sync-device-token")));
+        secrets.push((
+            "device token B",
+            b.secrets.value("talkloft-sync-device-token").unwrap(),
+        ));
+
+        let account = a
+            .core
+            .host()
+            .sync()
+            .unwrap()
+            .status()
+            .unwrap()
+            .connection
+            .unwrap()
+            .account_id;
+        let recover = server.recovery_invite(&account);
+        secrets.push((
+            "recovery invite code",
+            recover.rsplit('/').next().unwrap().to_owned(),
+        ));
+        const WRONG: &str = "wrong-passphrase-CANARY-7731";
+        d.core
+            .sync_connect_recovery(text(&recover), text(WRONG))
+            .await
+            .unwrap_err();
+        d.core.sync_recover_key(text(PASSPHRASE)).await.unwrap();
+        secrets.push(("wrong passphrase", WRONG.to_owned()));
+        secrets.push(("passphrase", PASSPHRASE.to_owned()));
+        a.core.sync_disconnect().await.unwrap();
+        drop(server);
+    });
+    let lines = lines.lock().unwrap();
+    // 캡처가 실제로 돌았다: 동기화·연결·실패 줄이 있다.
+    for expected in ["sync finished", "sync connected", "sync call failed"] {
+        assert!(
+            lines.iter().any(|(_, _, m)| m.starts_with(expected)),
+            "{expected}: {} lines",
+            lines.len()
+        );
+    }
+    assert!(secrets.len() >= 8);
+    for (what, secret) in &secrets {
+        assert!(secret.len() >= 8, "{what} is too short to search for");
+        for (_, target, message) in lines.iter() {
+            assert!(
+                !message.contains(secret.as_str()),
+                "{what} in a {target} line"
+            );
+        }
+    }
 }

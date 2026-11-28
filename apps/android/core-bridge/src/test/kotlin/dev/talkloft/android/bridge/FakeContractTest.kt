@@ -473,6 +473,8 @@ class FakeContractTest {
         assertEquals(1u, fake.syncStatus().pending)
         assertEquals(0u, fake.syncOn(SyncTrigger.CHANGED)?.status?.pending)
         assertTrue(fake.syncOn(SyncTrigger.KEYBOARD) == null)
+        assertTrue("설정 화면도 1분 간격", fake.syncOn(SyncTrigger.SETTINGS_OPENED) == null)
+        assertTrue("주기·흐름 뒤의 한 번은 간격 없음", fake.syncOn(SyncTrigger.PERIODIC) != null)
         now += FakeSync.KEYBOARD_INTERVAL_MS
         assertTrue(fake.syncOn(SyncTrigger.KEYBOARD) != null)
         // 연결 코드는 DictatedText 로만 오고 toString 에 글이 없다.

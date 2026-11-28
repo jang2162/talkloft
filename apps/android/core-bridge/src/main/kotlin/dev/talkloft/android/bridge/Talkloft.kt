@@ -184,7 +184,7 @@ interface Talkloft : AutoCloseable {
 
     /**
      * 부르는 때(IME·설정 화면·변경 5초 뒤·WorkManager)의 동기화. 서버에 묻지 않았으면 `null`: 연결 안 함, 첫 동기화 고르기
-     * 기다림, 다른 동기화가 도는 중, 변경 뒤인데 올릴 것이 없음, IME 인데 1분이 안 됨.
+     * 기다림, 다른 동기화가 도는 중, 변경 뒤인데 올릴 것이 없음, IME·설정 화면인데 마지막으로 물은 지 1분이 안 됨. 간격 없이 한 번 돌릴 때는 `PERIODIC`.
      */
     suspend fun syncOn(trigger: SyncTrigger): SyncRunView?
 

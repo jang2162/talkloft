@@ -53,6 +53,8 @@ talkloft-eval.workspace = true
 talkloft-relay.workspace = true
 # 루프백 임의 포트에 띄운 실제 동기화 서버로 동기화 겉면을 끝까지 돌린다(D-75 작업 E). 시험에만 쓴다.
 talkloft-sync-server.workspace = true
+# 로그 카나리아 시험을 자식 프로세스로 다시 띄운다(`test_support::run_log_child`, workspace.md 「시험」).
+talkloft-core = { workspace = true, features = ["test-support"] }
 # 설정 DB 에 트리거를 넣어 쓰기 실패를 만든다(릴레이 연결의 되돌리기 시험).
 rusqlite.workspace = true
 tempfile.workspace = true

@@ -152,7 +152,30 @@ pub fn char_errors(reference: &str, hypothesis: &str) -> CharErrors {
     CharErrors::new(edit_distance(&reference, &hypothesis), reference.len())
 }
 
-fn edit_distance(a: &[char], b: &[char]) -> usize {
+/// 단어 오류 수와 정규화한 정답의 단어 수. [`CharErrors`] 와 같은 꼴(편집 수 / 정답 길이)이고 단위만 단어다.
+pub type WordErrors = CharErrors;
+
+/// WER 계산 전 정규화: NFC, 문장부호(유니코드 일반 범주 P) 삭제, 소문자, 공백으로 나눔.
+///
+/// CER 정규화([`normalize_for_cer`])와 같지만 공백을 지우지 않고 단어 경계로 쓴다. 문장부호는 지우기만 하고 경계로
+/// 쓰지 않는다 — `don't`·`Next.js` 가 한 단어로 남는다. 띄어 쓰는 언어(영어 팩, D-76 「평가」)에만 낸다.
+pub fn normalize_for_wer(text: &str) -> Vec<String> {
+    let cleaned: String = text
+        .nfc()
+        .filter(|&c| !is_punctuation(c))
+        .flat_map(char::to_lowercase)
+        .collect();
+    cleaned.split_whitespace().map(str::to_owned).collect()
+}
+
+/// 정규화한 두 텍스트의 단어 단위 편집 거리(삽입·삭제·치환 각 1).
+pub fn word_errors(reference: &str, hypothesis: &str) -> WordErrors {
+    let reference = normalize_for_wer(reference);
+    let hypothesis = normalize_for_wer(hypothesis);
+    CharErrors::new(edit_distance(&reference, &hypothesis), reference.len())
+}
+
+fn edit_distance<T: PartialEq>(a: &[T], b: &[T]) -> usize {
     let mut previous: Vec<usize> = (0..=b.len()).collect();
     let mut current = vec![0; b.len() + 1];
     for (i, ca) in a.iter().enumerate() {

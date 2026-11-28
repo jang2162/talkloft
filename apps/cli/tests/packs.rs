@@ -50,8 +50,11 @@ fn list_and_show_read_the_bundled_packs() {
     let out = run(&sandbox, &["list", "--json"]);
     assert!(out.status.success());
     let list = json_of(&out);
-    assert_eq!(list["packs"][0]["id"], "ko");
-    assert_eq!(list["packs"][0]["mixed"], serde_json::json!(["en"]));
+    // 내장 팩은 id 순: en(영어, 혼용 칸 없음), ko.
+    assert_eq!(list["packs"][0]["id"], "en");
+    assert_eq!(list["packs"][0]["mixed"], serde_json::json!([]));
+    assert_eq!(list["packs"][1]["id"], "ko");
+    assert_eq!(list["packs"][1]["mixed"], serde_json::json!(["en"]));
 
     let out = run(&sandbox, &["show", "ko", "--mixed", "en", "--json"]);
     assert!(out.status.success());

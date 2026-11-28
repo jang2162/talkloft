@@ -1,0 +1,110 @@
+# 영어 팩 평가(packs/en/eval)에 쓰는 config.yaml. 새 설정 DB 의 처음 값(crates/config/defaults/config.yaml)에서
+# `llm.chain` 만 비웠다. LLM 정리까지 재려면 이 줄에 제공자를 넣는다(그 제공자의 키·로컬 모델이 필요하다).
+# talkloft config.yaml — 새 설정 DB의 처음 값이다. 앱이 설정 DB를 만들 때 넣는다(앱 내장 기본값과 같은 값은 저장하지 않는다).
+# 설정은 설정 창이나 YAML 가져오기로 바꾼다. 형식 설명: talkloft 저장소 docs/guides/design/config.md
+
+version: 1
+
+hotkeys:                   # 동작은 hotkeys-profiles.md 참고
+  record:
+    keys: right_option     # Windows 기본값은 ctrl+alt+space. 좌우는 앞에 쓴다(right_option)
+    mode: hybrid           # hybrid | push_to_talk | toggle | double_tap
+  cancel: escape           # 녹음 중이거나 처리 중일 때만 가로챔
+  paste_last: null
+  retry_last: null
+  fix_last: null
+  edit_selection: null     # 선택 텍스트 명령 편집 (D-20)
+
+audio:
+  input_device: default    # 장치 이름 또는 default
+
+vad:
+  backend: silero          # silero | earshot
+  pause_ms: 400            # 이 길이 이상 쉬면 조각을 자름 (D-13)
+  max_chunk_ms: 12000      # 쉼 없이 이 길이를 넘으면 가장 조용한 지점에서 자름
+
+stt:
+  default: local           # 이 기기 모델 제공자. 프로필이 지정하지 않을 때 쓴다. mode: local 이면 앱이 켜져 있는 동안 올려 둠
+  # mode: local            # local | remote_first | remote_only. 원격 STT를 쓰는 방식, 생략하면 local (D-55)
+  # remote: remote         # 원격 STT 제공자 ID. mode 가 원격을 쓰면 필수
+  # language: ko           # 생략하면 받아쓰기 언어 팩(dictionary.yaml 의 language.primary)을 따름, null이면 자동 감지
+  use_vocabulary: true     # dictionary.yaml의 vocabulary를 STT에 전달(Whisper 모델은 받지 않음, D-39)
+  idle_unload_s: 120       # 다른 모델을 쓴 뒤 이 시간 동안 안 쓰면 기본 모델로 되돌림(원격을 쓰면 내림)
+  providers:
+    local:
+      type: transcribe_cpp
+      model: qwen3-asr-1.7b           # 모델 카탈로그 ID. 기본 모델 (D-44)
+      quant: q8_0
+      device: auto                    # auto | gpu | cpu
+      # timeout_ms: 60000             # 선택. 조각 하나 전사의 시간 제한 (D-28). 생략하면 60초
+    local-whisper:
+      type: transcribe_cpp
+      model: whisper-large-v3-turbo
+      quant: q8_0
+    # my-model:              # 카탈로그 밖 모델: model 대신 model_path (D-22)
+    #   type: transcribe_cpp
+    #   model_path: /path/to/model.gguf   # 절대 경로. 가져올 때 ~는 홈 폴더로 펼친다
+    # remote:                # 원격 STT: OpenAI 전사 API 형식 서버 (D-55)
+    #   type: openai_compatible
+    #   base_url: http://100.64.0.10:8080/v1
+    #   model: whisper-large-v3-turbo     # 서버의 모델 이름
+    #   api_key: keychain:remote-stt      # 선택
+    #   timeout_ms: 10000                 # 선택. 생략하면 10초
+    #   vocabulary: true                  # 선택. 사전 용어를 prompt 에 싣는다. 생략하면 false (D-55)
+
+logging:                   # 로그 (D-24)
+  level: info
+  retention_days: 7
+  max_total_mb: 50
+  content_debug_until: null  # 내용 디버그 모드. 설정 창에서 켜면 끝나는 시각이 들어감
+
+updates:                   # 업데이트 확인 (D-25, 공개 배포 버전)
+  auto_check: false        # 첫 실행 안내에서 사용자가 정함
+
+ui:                        # 데스크톱 앱 화면 (D-70)
+  language: system         # system | ko | en. system 이면 OS 선호 언어에서 ko·en 중 앞의 것, 둘 다 없으면 en
+
+models:                    # 모델 받기 (D-22)
+  mirrors: []              # 선택. Hugging Face 실패 시 시도할 주소. sha256 검증은 같음
+
+llm:
+  chain: []                           # 평가: LLM 단계 없음(키·로컬 모델 없이 STT·사전 치환까지만 잰다)
+  timeout_ms: 2000                    # 제공자별 기본값
+  budget_ms: 3500                     # 키를 뗀 뒤부터 잰 발화 전체 예산
+  providers:
+    local:
+      type: openai_compatible
+      base_url: http://localhost:11434/v1
+      model: gemma4:e4b               # D-06
+      reasoning_effort: none          # 추론 끔 (D-06, D-12)
+    anthropic-fast:
+      type: anthropic
+      model: claude-haiku-5-5         # D-07
+      api_key: keychain:anthropic
+      timeout_ms: 2000                # 제공자별로 덮어쓸 수 있음
+      effort: low                     # 선택. low·medium·high·xhigh·max. 생략하면 보내지 않음 (D-07, D-29)
+    openai-fast:
+      type: openai_compatible
+      base_url: https://api.openai.com/v1
+      model: <빠른 소형 등급 모델>
+      api_key: keychain:openai
+      # reasoning_effort: low         # 선택. none·minimal·low·medium·high·xhigh·max. 생략하면 보내지 않음
+
+history:
+  enabled: true
+  retention_days: null     # null이면 지우지 않음
+  keep_audio: false        # 디버그용. 켜면 data/audio/에 WAV 저장
+  store_context: true      # 선택 텍스트를 기록에 저장 (D-20). false면 길이·해시만
+  keep_recent_audio:       # 플레이그라운드에서 STT부터 다시 돌리기용 (D-17). 기본 꺼짐. data/audio/recent/ 에 녹음 전체를 WAV 로
+    enabled: false
+    count: 20
+    hours: 24
+
+context:                   # 선택 텍스트를 읽지 않을 앱, 모든 프로필 공통 (D-20)
+  exclude_apps:
+    macos_bundle: [com.1password.1password, com.apple.keychainaccess]
+    windows_exe: [1Password.exe, KeePassXC.exe]
+
+stats:                     # 통계 대시보드 (D-18)
+  typing_cpm: 300          # 내 타이핑 속도 (분당 글자 수)
+  prices: {}               # 선택. 제공자별 토큰 단가

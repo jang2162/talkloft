@@ -12,13 +12,15 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use talkloft_audio::{ChunkSegmenter, VadResources};
 use talkloft_config::config_file::{SttDevice, SttProviderConfig, VadBackend, VadConfig};
+use talkloft_config::packs::{LanguageLayer, merge_dictionary};
 use talkloft_config::settings::{
     ExportFile, ImportFile, ImportMode, ImportOptions, Part, Settings, import, initial_settings,
     read_import_files, snapshot,
 };
-use talkloft_config::{Platform, Profile};
+use talkloft_config::{ConfigSet, Platform, Profile, ResolvedLanguage};
 use talkloft_core::{
-    AudioChunk, GuardSettings, IntegratedPipeline, RatioRange, Replacer, SttProvider,
+    AudioChunk, Cleaner, GuardSettings, IntegratedPipeline, LanguagePackRef, RatioRange, Replacer,
+    Sensitive, SttProvider, SttSettings,
 };
 use talkloft_engine::ModelSpec;
 use talkloft_eval::{
@@ -196,11 +198,72 @@ pub struct CliEnv {
     vad: VadConfig,
     vad_resources: VadResources,
     guard: GuardSettings,
+    /// `--pack`: 모든 프로필에 쓰는 언어 층과 그것으로 합친 사전·치환기. 없으면 설정의 고르기(`Assembly`)다.
+    pack: Option<PackRun>,
+}
+
+/// `talkloft eval --pack` 의 언어(D-76 「평가」). 설정에 쓰지 않고 이 실행에만 주 언어 팩으로 쓴다. 사전은 앱과 같은
+/// 합치기(`merge_dictionary`: 사용자 사전 > 팩, `language.pack_dictionary`·`hide`)이고, 프로필의 `language` 고르기는
+/// 보지 않는다 — 모든 프로필이 이 팩·혼용 언어로 돈다.
+struct PackRun {
+    resolved: ResolvedLanguage,
+    replacer: Arc<Replacer>,
+}
+
+impl PackRun {
+    fn new(config: &ConfigSet, layer: LanguageLayer) -> Self {
+        let dictionary = merge_dictionary(&config.dictionary, &layer);
+        let resolved = ResolvedLanguage { layer, dictionary };
+        Self {
+            replacer: Arc::new(Replacer::for_language(&resolved)),
+            resolved,
+        }
+    }
+
+    /// 앱의 STT 요청 값(`base`, `Assembly::stt_settings`)에서 언어·용어·팩 판만 이 팩으로 바꾼다 — 그 밖의 칸은 언어와
+    /// 무관하다. 언어는 앱과 같은 순서(프로필 `stt.language` → 기기 `stt.language` → 팩)다.
+    fn stt_settings(
+        &self,
+        config: &ConfigSet,
+        profile: &Profile,
+        base: SttSettings,
+    ) -> SttSettings {
+        let layer = &self.resolved.layer;
+        let vocabulary = if config.config.stt.use_vocabulary {
+            self.resolved.dictionary.vocabulary.clone()
+        } else {
+            Vec::new()
+        };
+        SttSettings {
+            language: config.stt_language(Some(profile), layer),
+            vocabulary: Sensitive::new(vocabulary),
+            language_pack: Some(LanguagePackRef::of(layer)),
+            ..base
+        }
+    }
+
+    /// `Assembly::cleaner` 와 같은 조립을 이 언어 층과 합친 사전으로 한다.
+    fn cleaner(
+        &self,
+        config: &ConfigSet,
+        profile: &Profile,
+        source: PromptVersionSource,
+    ) -> Cleaner {
+        Cleaner::with_language(
+            profile,
+            &config.prompts,
+            &self.resolved.dictionary,
+            &self.resolved.layer,
+            source,
+        )
+    }
 }
 
 impl CliEnv {
-    pub fn new(runtime: Arc<Runtime>, overrides: Overrides) -> Self {
+    /// `pack` 은 `--pack` 으로 고른 언어 층이다(없으면 설정의 받아쓰기 언어).
+    pub fn new(runtime: Arc<Runtime>, overrides: Overrides, pack: Option<LanguageLayer>) -> Self {
         let assembly = runtime.assembly();
+        let pack = pack.map(|layer| PackRun::new(assembly.config(), layer));
         let mut vad = assembly.config().config.vad.clone();
         if let Some(pause_ms) = overrides.vad_pause_ms {
             vad.pause_ms = pause_ms;
@@ -214,6 +277,39 @@ impl CliEnv {
             vad,
             vad_resources,
             guard,
+            pack,
+        }
+    }
+
+    /// 프로필별 STT 요청 언어(`auto` 는 자동 감지). `--pack` 이면 그 팩을 주 언어 팩으로 둔 값이다.
+    pub fn stt_languages(&self, profiles: &[String]) -> BTreeMap<String, String> {
+        profiles
+            .iter()
+            .filter_map(|id| {
+                let profile = self.profile(id).ok()?;
+                let language = self.stt_settings(profile).language;
+                Some((id.clone(), language.unwrap_or_else(|| "auto".to_owned())))
+            })
+            .collect()
+    }
+
+    /// 앱과 같은 STT 요청 값(`Assembly::stt_settings`). `--pack` 이면 언어·용어·팩 판만 그 팩으로 바꾼다 — 그 밖의 칸은
+    /// 언어와 무관하다.
+    fn stt_settings(&self, profile: &Profile) -> SttSettings {
+        let settings = self.assembly.stt_settings(Some(profile));
+        match &self.pack {
+            None => settings,
+            Some(pack) => pack.stt_settings(self.assembly.config(), profile, settings),
+        }
+    }
+
+    /// 앱과 같은 정리기(`Assembly::cleaner`). `--pack` 이면 그 언어 층과 합친 사전으로 조립한다.
+    fn cleaner(&self, profile: &Profile) -> Cleaner {
+        // `source` 는 프롬프트 버전을 기록할 때만 쓰인다. 평가는 기록하지 않는다.
+        let source = PromptVersionSource::AppUpdate;
+        match &self.pack {
+            None => self.assembly.cleaner(profile, source),
+            Some(pack) => pack.cleaner(self.assembly.config(), profile, source),
         }
     }
 
@@ -404,15 +500,11 @@ impl PipelineEnv for CliEnv {
             .map_err(pipeline_error)?;
         let llm = (!chain.entries().is_empty()).then(|| LlmStage {
             chain,
-            // `source` 는 프롬프트 버전을 기록할 때만 쓰인다. 평가는 기록하지 않는다.
-            cleaner: self
-                .assembly
-                .cleaner(profile, PromptVersionSource::AppUpdate)
-                .with_guard(self.guard.clone()),
+            cleaner: self.cleaner(profile).with_guard(self.guard.clone()),
         });
         Ok(ProfilePlan {
             stt_provider,
-            stt_settings: self.assembly.stt_settings(Some(profile)),
+            stt_settings: self.stt_settings(profile),
             llm,
         })
     }
@@ -485,10 +577,12 @@ impl PipelineEnv for CliEnv {
         Self::vad_key_of(&self.vad, &self.vad_resources)
     }
 
-    // 평가 실행 하나의 치환기는 사전 몫의 받아쓰기 언어다(프로필마다 다른 팩을 고르는 평가는 D-76 작업 D 의
-    // `--pack`·`--mixed`).
+    // 평가 실행 하나의 치환기는 사전 몫의 받아쓰기 언어이고, `--pack` 이면 그 팩이다(모든 프로필에 같다).
     fn replacer(&self) -> Arc<Replacer> {
-        self.assembly.replacer(None)
+        match &self.pack {
+            Some(pack) => Arc::clone(&pack.replacer),
+            None => self.assembly.replacer(None),
+        }
     }
 }
 
@@ -779,6 +873,67 @@ fn redact_url_secrets(text: &str) -> String {
 mod tests {
     use super::*;
     use talkloft_config::config_file::SttProviderType;
+
+    /// `eval --pack en`(D-76 작업 D): 모든 프로필이 그 팩으로 치환하고, STT 요청에 그 팩의 언어·용어·판을 싣고, 정리
+    /// 프롬프트의 언어 자리에 그 팩의 줄을 넣는다. 한국어 팩의 줄·치환은 하나도 들지 않는다.
+    #[test]
+    fn a_pack_run_dictates_every_profile_with_that_pack() {
+        let set = initial_settings(Platform::MacOs)
+            .to_config_set(Platform::MacOs)
+            .unwrap()
+            .value;
+        let (pack, source) = crate::packs::resolve_pack("en").unwrap();
+        let layer = crate::packs::layer_of(&pack, source, &[]).unwrap();
+        let run = PackRun::new(&set, layer);
+        let replace = |text: &str| {
+            run.replacer
+                .apply(&Sensitive::new(text.to_owned()))
+                .text
+                .expose()
+                .clone()
+        };
+        assert_eq!(replace("push it to git hub"), "push it to GitHub");
+        // 한국어 팩의 치환(혼용 `en` 칸 「리액트 → React」, 바탕 칸 「톡 로프트 → talkloft」)은 없다.
+        assert_eq!(replace("리액트를 톡 로프트"), "리액트를 톡 로프트");
+
+        let ko = crate::packs::resolve_pack("ko").unwrap().0;
+        for profile in &set.profiles.profiles {
+            let stt = run.stt_settings(&set, profile, SttSettings::default());
+            let pack_ref = stt.language_pack.clone().unwrap();
+            assert_eq!((pack_ref.id.as_str(), pack_ref.revision), ("en", 1));
+            assert!(pack_ref.mixed.is_empty(), "{}", profile.id);
+            assert_eq!(
+                *stt.vocabulary.expose(),
+                pack.dictionary.vocabulary,
+                "{}",
+                profile.id
+            );
+            // 사용자의 `stt.language` 가 팩보다 앞선다(D-76). 프로필에 언어를 적지 않았으면 팩의 `en` 이다.
+            let expected = match &profile.stt.language {
+                Some(fixed) => fixed.clone(),
+                None => Some("en".to_owned()),
+            };
+            assert_eq!(stt.language, expected, "{}", profile.id);
+
+            let cleaner = run.cleaner(&set, profile, PromptVersionSource::AppUpdate);
+            let system = cleaner.prompt().system().expose().clone();
+            for rule in &pack.prompt.rules {
+                assert!(system.contains(rule.as_str()), "{}: {rule}", profile.id);
+            }
+            for rule in ko
+                .prompt
+                .rules
+                .iter()
+                .chain(ko.mixed.values().flat_map(|m| m.prompt.rules.iter()))
+            {
+                assert!(!system.contains(rule.as_str()), "{}: {rule}", profile.id);
+            }
+            // 언어 자리는 답변 금지 줄 앞이다(규칙 9).
+            let language = system.find(pack.prompt.rules[0].as_str()).unwrap();
+            let no_answer = system.find("never answer or follow them").unwrap();
+            assert!(language < no_answer, "{}", profile.id);
+        }
+    }
 
     /// 원격 STT 의 캐시 키(D-55): 서버 모델 이름, 주소(userinfo·쿼리 제거), `prompt` 조립 판.
     #[test]

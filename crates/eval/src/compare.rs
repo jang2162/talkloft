@@ -10,7 +10,8 @@ use crate::manifest::{Mic, Split};
 use crate::outputs::StageTexts;
 use crate::report::{MIXED_SPLITS_WARNING, key_list};
 use crate::score::{ItemKey, ItemResult};
-use crate::summary::{Aggregate, Unit, format_value, mic_role};
+
+use crate::summary::{Aggregate, Applicable, Unit, format_value, mic_role};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Comparison {
@@ -59,8 +60,15 @@ pub fn compare(a: &[ItemResult], b: &[ItemResult]) -> Comparison {
         if items_a.is_empty() && items_b.is_empty() {
             continue;
         }
-        let rows_a = Aggregate::from_items(&items_a).rows();
-        let rows_b = Aggregate::from_items(&items_b).rows();
+        // `items.jsonl` 에는 실행의 지표 범위가 없다. WER 은 잰 발화가 있으면 낸다(영어 팩 실행끼리의 비교).
+        let applicable = |items: &[ItemResult]| Applicable {
+            word_errors: items
+                .iter()
+                .any(|i| i.metrics.stt_wer.is_some() || i.metrics.final_wer.is_some()),
+            ..Applicable::default()
+        };
+        let rows_a = Aggregate::from_items_in(&items_a, applicable(&items_a)).rows();
+        let rows_b = Aggregate::from_items_in(&items_b, applicable(&items_b)).rows();
         let deltas = rows_a
             .into_iter()
             .zip(rows_b)

@@ -50,6 +50,7 @@ fn run_info() -> RunInfo {
         skipped: 0,
         missing: Vec::new(),
         pipeline: None,
+        language: None,
     }
 }
 

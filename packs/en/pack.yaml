@@ -1,0 +1,71 @@
+# yaml-language-server: $schema=../pack.schema.json
+# talkloft English dictation language pack. Format: talkloft repository docs/guides/design/language-packs.md
+format: 1
+id: en
+revision: 1
+name: { ko: 영어, en: English, native: English }
+status: experimental
+license: MIT
+authors: [talkloft contributors]
+changelog:
+  - { revision: 1, note: "First English pack (English speech, no mixed language). Evaluated with macOS say synthetic voices only" }
+
+stt:
+  language: en
+  recommended_models: [qwen3-asr-1.7b, whisper-large-v3-turbo]
+
+text:
+  suffixes: none
+  formality: none
+
+prompt:
+  rules:
+    - "Preserve the speaker's meaning, wording, tone, certainty, and level of formality. Do not paraphrase, summarize, or add information."
+    - 'Remove fillers (um, uh, er, hmm, and "like", "you know", "I mean" when used as filler), stutters, and accidental repetition.'
+    - 'For clear self-corrections ("Tuesday, wait, actually Wednesday", "scratch that", "no, I mean", "sorry, I meant"), keep only the final intended wording.'
+    - "Fix capitalization, punctuation, and obvious recognition errors. Keep contractions as spoken. When uncertain, keep the original wording."
+    - "Keep technical terms, code identifiers, file names, and commands in their original spelling and case."
+  examples:
+    common:
+      - input: "um so what happens if I uh leave out the dependency array in use effect"
+        output: "So what happens if I leave out the dependency array in useEffect?"
+      - input: "let's meet on Tuesday wait actually make it Wednesday afternoon"
+        output: "Let's meet on Wednesday afternoon."
+      - input: "refactor this function and uh add tests for it too"
+        output: "Refactor this function and add tests for it too."
+      - input: "the kubernetes pod is stuck in crash loop back off can you take a look at the logs"
+        output: "The Kubernetes pod is stuck in CrashLoopBackOff. Can you take a look at the logs?"
+    minimal:
+      - input: "first fix the login button second update the error message third run the tests"
+        output: "First fix the login button, second update the error message, third run the tests."
+    casual:
+      - input: "oh yeah I fixed that yesterday um just check it"
+        output: "Oh yeah, I fixed that yesterday. Just check it"
+    polished:
+      - input: "um so this release has three changes a better login screen new notification settings and some bug fixes"
+        output: "This release has three changes:\n\n- A better login screen\n- New notification settings\n- Some bug fixes"
+
+dictionary:
+  vocabulary: [talkloft, GitHub, TypeScript, JavaScript, Kubernetes, useEffect, PostgreSQL, Next.js]
+  replacements:
+    - { match: "(?i)\\btalk ?loft\\b", regex: true, to: talkloft }
+    - { match: "(?i)\\bgit hub\\b", regex: true, to: GitHub }
+    - { match: "(?i)\\btype script\\b", regex: true, to: TypeScript }
+    - { match: "(?i)\\bjava script\\b", regex: true, to: JavaScript }
+    - { match: "(?i)\\bkuber ?net(e|i)s\\b", regex: true, to: Kubernetes }
+    - { match: "(?i)\\buse effect\\b", regex: true, to: useEffect }
+    - { match: "(?i)\\bpostgres ?q ?l\\b", regex: true, to: PostgreSQL }
+    - { match: "(?i)\\bnext ?(\\.|dot )?js\\b", regex: true, to: Next.js }
+
+tests:
+  replacements:
+    - { input: "talk loft settings", expect: "talkloft settings" }
+    - { input: "Talk Loft and TalkLoft", expect: "talkloft and talkloft" }
+    - { input: "push it to git hub", expect: "push it to GitHub" }
+    - { input: "a type script interface in java script", expect: "a TypeScript interface in JavaScript" }
+    - { input: "the kubernetes pod", expect: "the Kubernetes pod" }
+    - { input: "inside use effect we call it", expect: "inside useEffect we call it" }
+    - { input: "postgres q l and Postgresql", expect: "PostgreSQL and PostgreSQL" }
+    - { input: "a next JS app and next dot js", expect: "a Next.js app and Next.js" }
+    - { input: "a pipeline typescriptish refuse", expect: "a pipeline typescriptish refuse" }
+    - { input: "github stays", expect: "github stays" }

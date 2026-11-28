@@ -238,6 +238,7 @@ fn run_info(missing: Vec<ItemKey>) -> RunInfo {
         skipped: 1,
         missing,
         pipeline: None,
+        language: None,
     }
 }
 

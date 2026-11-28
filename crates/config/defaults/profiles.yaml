@@ -16,7 +16,7 @@ profiles:
     stt:
       provider: local      # 생략하면 stt.default
       # mode: local        # 선택. local | remote_first | remote_only. 생략하면 stt.mode (D-55)
-      language: ko         # 생략하면 stt.language
+      # language: ko       # 선택. 생략하면 stt.language, 그것도 생략이면 받아쓰기 언어 팩 (D-80)
     llm:
       enabled: true
       chain: [local]       # 생략하면 llm.chain

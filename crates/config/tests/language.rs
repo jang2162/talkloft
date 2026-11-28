@@ -237,6 +237,34 @@ fn stt_language_falls_back_to_the_pack_only_when_omitted() {
     assert_eq!(profile.stt_language(None, layer).as_deref(), Some("ko"));
 }
 
+/// D-80: 새 설치의 기본 프로필은 STT 언어를 적지 않아 주 언어 팩을 따른다(1단계 기본값은 `ai_coding` 만 `ko` 고정).
+/// 받아쓰기 언어를 영어로 고르면 모든 프로필이 `en` 으로 받아쓰고, 한국어 팩이면 지금처럼 `ko` 다.
+#[test]
+fn new_install_profiles_take_the_stt_language_from_the_pack() {
+    let new = set(&initial_settings(Platform::MacOs));
+    assert!(new.profiles.get("ai_coding").is_some());
+    let en = talkloft_config::packs::bundled_pack("en")
+        .unwrap()
+        .layer::<&str>(&[])
+        .unwrap();
+    for profile in &new.profiles.profiles {
+        assert_eq!(profile.stt.language, None, "{}", profile.id);
+        assert_eq!(
+            new.stt_language(Some(profile), &en).as_deref(),
+            Some("en"),
+            "{}",
+            profile.id
+        );
+        assert_eq!(
+            new.stt_language(Some(profile), talkloft_config::packs::default_layer())
+                .as_deref(),
+            Some("ko"),
+            "{}",
+            profile.id
+        );
+    }
+}
+
 fn errors_for(settings: &Settings) -> Vec<(String, KeyPath, String)> {
     let errors = settings.to_config_set(Platform::MacOs).unwrap_err();
     errors

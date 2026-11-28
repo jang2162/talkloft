@@ -1,6 +1,6 @@
 # 받아쓰기 언어 팩 (D-76)
 
-- 상태: 확정 (2026-11-26). 작업 A 구현(팩 형식 `format: 1`·스키마·로더·검증·한도, 한국어 팩 `packs/ko`, core 의 언어 자리·방식 이름, [판단 기록](../../superpowers/reports/2026-11-26-language-packs-a.md)). 작업 B 구현(설정 `language`·프로필 `language`·`stt.language` 생략 = 팩 따름, 합친 사전, 설정 DB 3판, 트레이스의 팩 판, CLI `talkloft packs`·`prompt show --pack`, [판단 기록](../../superpowers/reports/2026-11-26-language-packs-b.md)). 작업 C 구현(가져온 팩의 설정 DB 쓰기·변경 기록·미리보기, `talkloft packs import·remove`, 설정 창의 받아쓰기 언어 묶음과 사전 화면 「팩에서」 묶음, 판 알림, [판단 기록](../../superpowers/reports/2026-11-28-language-packs-c.md)). 작업 F 구현(동기화 연결: 사전 몫의 `language` 행과 프로필 `language` 의 두 기기 왕복 시험, 없는 가져온 팩의 보류 사유 `missing_language_packs` 와 「동기화」 화면 문구, [판단 기록](../../superpowers/reports/2026-11-28-language-packs-f.md)). 영어 팩(작업 D), 기여 안내·CI(작업 E)는 아직이다.
+- 상태: 확정 (2026-11-26). 작업 A 구현(팩 형식 `format: 1`·스키마·로더·검증·한도, 한국어 팩 `packs/ko`, core 의 언어 자리·방식 이름, [판단 기록](../../superpowers/reports/2026-11-26-language-packs-a.md)). 작업 B 구현(설정 `language`·프로필 `language`·`stt.language` 생략 = 팩 따름, 합친 사전, 설정 DB 3판, 트레이스의 팩 판, CLI `talkloft packs`·`prompt show --pack`, [판단 기록](../../superpowers/reports/2026-11-26-language-packs-b.md)). 작업 C 구현(가져온 팩의 설정 DB 쓰기·변경 기록·미리보기, `talkloft packs import·remove`, 설정 창의 받아쓰기 언어 묶음과 사전 화면 「팩에서」 묶음, 판 알림, [판단 기록](../../superpowers/reports/2026-11-28-language-packs-c.md)). 작업 F 구현(동기화 연결: 사전 몫의 `language` 행과 프로필 `language` 의 두 기기 왕복 시험, 없는 가져온 팩의 보류 사유 `missing_language_packs` 와 「동기화」 화면 문구, [판단 기록](../../superpowers/reports/2026-11-28-language-packs-f.md)). 작업 D 구현(영어 팩 `packs/en`(`experimental`)과 내장, `talkloft eval --pack`·`--mixed`, 해당 없는 지표의 「해당 없음」, 영어 WER, 영어 평가 세트·`say` 합성 오디오 스크립트, 첫 평가 보고, [판단 기록](../../superpowers/reports/2026-11-28-language-packs-d.md)). 기여 안내·CI(작업 E)는 아직이다.
 - 관련 결정: [D-76](../../adr/d-76-language-packs.md)(이 문서의 결정), [D-12 정리 프롬프트](../../adr/d-12-cleanup-prompt.md), [D-17 플레이그라운드](../../adr/d-17-playground.md), [D-27 설정 저장](../../adr/d-27-settings-store.md), [정리 프롬프트](cleanup-prompt.md), [설정](config.md), [플레이그라운드](playground.md) 「프롬프트 구조: 사용자별 층」
 
 언어 팩은 「이 언어로 말한 것을 어떻게 받아쓰고 정리하는가」의 묶음이다. 화면 언어(D-70 `ui.language`)와 서로 값을 읽지 않고, 플레이그라운드의 프롬프트 팩(한 사람의 사용자 층)과도 다르다. 언어 팩은 앱 내장 기본 층 쪽의 읽기 전용 층이다. 무엇을 왜 담는지, 고르기·합치기·동기화·평가·기여는 D-76 이 정하고, 이 문서는 그 아래의 모양(파일 꼴, 검증, 언어 층을 겹치는 순서, 코드의 자리)을 정한다.
@@ -152,7 +152,7 @@ flowchart LR
 - 합친 사전은 실행 중 값일 뿐 설정 DB 에 쓰지 않는다. `ConfigSet::dictionary` 는 사용자 사전 그대로다 — 사전 화면(「내 사전」)·가져오기·내보내기·플레이그라운드 저장·통계의 「안 쓰인 규칙」은 사용자 사전을 본다.
 - `ConfigSet::stt_language(profile, layer)`: 프로필 `stt.language` → 기기 `stt.language` → 주 언어 팩 `stt.language`. `null`(자동 감지)은 팩을 따르지 않는다. 코드에서 `SttConfig::language` 는 프로필과 같은 `Option<Option<String>>`(생략 `None`, `null` `Some(None)`)이다.
 - host `Assembly` 는 기본(프로필 없음)과 모든 프로필의 고르기마다 `AssembledLanguage`(합친 사전 + 그 팩의 붙는 꼴 방식으로 컴파일한 치환기)를 미리 만든다. `replacer(profile)`·`stt_settings(profile)`·`cleaner(profile, source)` 가 그것을 쓴다. 앱·runtime·평가·플레이그라운드는 이 길(또는 core 의 `Cleaner::for_set`·`Replacer::for_language`)로만 조립한다 — `Cleaner::new(…, &set.dictionary, …)` 는 사용자 사전만 실어 팩 용어가 빠진다.
-- 말투 등급 방식(`text.formality`)은 아직 앱 흐름에 넘기지 않는다(트레이스의 말투 비교는 `ko_speech_levels` 그대로). 한국어 팩만 있는 동안 결과가 같고, `none` 팩(영어)이 생기는 작업 D 가 잇는다.
+- 말투 등급 방식(`text.formality`)은 평가(`talkloft eval --pack`, 아래 「영어 팩」)에만 넘기고, 앱 흐름(트레이스·미리보기의 말투 비교)에는 아직 넘기지 않는다 — 그 비교는 `ko_speech_levels` 그대로다. 영어 문장은 그 분류에서 모두 판단 불가라 말투 변화가 표시되지 않으므로 영어 팩에서 거짓 표시는 없다. host·데스크톱 흐름에 잇는 일은 작업 D 의 경계(packs·eval·CLI eval) 밖이라 남겼다.
 
 ### 기존 사용자와 새 사용자
 
@@ -218,7 +218,7 @@ flowchart TB
 | `text.suffixes` | `ko_particles` | 치환 규칙의 `particles`(기본 참)대로 뒤에 붙은 한국어 조사·복수 접미사 `들`·`하다` 활용형을 살려 둔 채 치환한다. 판정의 정본은 `crates/core/src/replace.rs` |
 | `text.suffixes` | `none` | 규칙의 `particles` 를 보지 않고 뒤가 늘 단어 경계여야 한다 |
 | `text.formality` | `ko_speech_levels` | 합쇼체·해요체·해체 분류(`crates/core/src/tone.rs`) |
-| `text.formality` | `none` | 모든 문장이 판단 불가, 말투 변화·어미 변화가 없다. 평가의 「해당 없음」 처리는 작업 D |
+| `text.formality` | `none` | 모든 문장이 판단 불가, 말투 변화·어미 변화가 없다. 평가는 말투 지표를 「해당 없음」으로 낸다([평가](evaluation.md) 「지표」) |
 
 ## 코드
 
@@ -311,6 +311,16 @@ flowchart LR
 - **팩 값이 바뀜:** 「내 사전이 덮어씀」 항목 중 판 알림의 `changed` 에 있는 것. 「그대로 두기」(상태 파일에서 치움, 설정 DB 에 쓰지 않음)와 「내 항목 지우기」(사용자 항목을 지워 팩 값을 씀)를 둔다. 덮어쓰지 않은 항목은 팩의 새 값을 이미 쓰므로 표시하지 않는다.
 - **팩에 없음:** `hide` 의 키 중 이 기기의 어느 팩(내장·가져온 팩, 모든 칸)에도 없는 것. `hide` 는 사전 몫이라 동기화되므로, 다른 기기에만 가져온 팩의 항목도 여기에 보인다. 그래서 「쓰이지 않는다」고 하지 않고 「이 기기의 팩에는 없어요. 다른 기기에서 쓰는 팩의 항목일 수 있어요」로 알리고, 줄 지우기(`UnhidePackItem`)를 둔다 — 지우면 그 기기에서도 그 항목이 다시 쓰인다. 앱은 이 줄을 스스로 지우지 않는다(D-76).
 - 새 설치는 사용자 사전이 비어 「내 사전」이 빈 채로 보이지만, 「팩에서」 묶음이 적용되는 팩 항목을 보인다(작업 B 판단 7 의 「사전 화면이 비어 보임」). 2판 기기에서 지운 처음 항목이 3판 기기에서 되살아난 것(위 「기존 사용자와 새 사용자」의 대가)도 여기서 「끄기」로 끈다.
+
+## 영어 팩
+
+`packs/en/pack.yaml`(rev 1, `status: experimental`, D-76 「한국어·영어 기준 팩의 범위」)은 영어 발화(혼용 칸 없음)의 팩이고 한국어 팩과 함께 내장한다(`BUNDLED_SOURCES`, `id` 순). 새 설치의 기본 받아쓰기 언어는 그대로 `ko` 다.
+
+- `stt.language: en`, `text.suffixes: none`, `text.formality: none`.
+- 언어 자리 줄 다섯: 뜻·말투(격식) 보존, 영어 필러(um·uh·er·hmm, 군말 like·you know·I mean), 자기 수정(wait, actually / scratch that / no, I mean / sorry, I meant), 대소문자·문장부호·축약형, 기술 용어 철자. 한국어 팩 2~6째 줄과 같은 자리·같은 역할이고 한국어 낱말이 없다. 스타일 뒤 줄은 없다(한국어 팩의 존댓말 줄은 영어에 해당이 없다).
+- 고정 예시 넷(질문·요청에 답하지 않는 것 둘 — useEffect 질문, 리팩터링 요청 — 과 자기 수정, 용어 복원)과 스타일 예시 셋. 한국어 팩 예시와 같은 역할의 영어 문장이다.
+- 사전: 용어 8개(`talkloft`·GitHub·TypeScript·JavaScript·Kubernetes·useEffect·PostgreSQL·Next.js), 치환 8줄(STT 가 한 낱말을 둘로 받아쓴 꼴을 되돌리는 대소문자 무시 정규식), 치환 시험 10개(바뀌면 안 되는 꼴 둘 포함).
+- 평가 세트 `packs/en/eval/`(카드 22장, `make-audio.sh` 가 매니페스트의 `verbatim` 을 macOS `say` 로 읽어 16 kHz 모노 WAV 로 쓴다, 오디오는 저장소 밖), 평가 설정 `packs/en/eval/config/`, 보고 `packs/en/eval/reports/`. 시험: config `tests/packs.rs` `bundled_english_pack_is_the_d76_english_pack`, CLI `a_pack_run_dictates_every_profile_with_that_pack`, eval `tests/languages.rs`.
 
 ## 트레이스
 

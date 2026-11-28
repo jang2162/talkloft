@@ -154,7 +154,13 @@ fn an_imported_pack_with_a_bundled_id_replaces_it_on_this_device_until_removed()
         .into_iter()
         .map(|(p, s)| (p.id.clone(), s))
         .collect();
-    assert_eq!(available, [("ko".to_owned(), PackSource::Imported)]);
+    assert_eq!(
+        available,
+        [
+            ("en".to_owned(), PackSource::Bundled),
+            ("ko".to_owned(), PackSource::Imported)
+        ]
+    );
 
     apply(&mut settings, Change::RemoveLanguagePack("ko".into()));
     let layer = set(&settings).resolve_language(None).layer;

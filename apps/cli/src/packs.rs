@@ -155,6 +155,20 @@ pub(crate) fn resolve_pack(spec: &str) -> Result<(LanguagePack, PackSource)> {
     }
 }
 
+/// [`resolve_pack`] 에 팩 원문을 함께 준다(`eval --pack` 이 원문 해시를 남긴다). 내장 팩은 실행 파일에 든 원문이다.
+pub(crate) fn resolve_pack_text(spec: &str) -> Result<(LanguagePack, PackSource, String)> {
+    if let Some(text) = packs::bundled_text(spec) {
+        let (pack, source) = resolve_pack(spec)?;
+        return Ok((pack, source, text.to_owned()));
+    }
+    let (pack, source) = resolve_pack(spec)?;
+    // `resolve_pack` 이 읽은 그 파일이다(디렉터리면 그 안의 `pack.yaml`).
+    let (file, _) = load(Path::new(spec))?;
+    let text = std::fs::read_to_string(&file)
+        .with_context(|| format!("{} 을 읽을 수 없다", file.display()))?;
+    Ok((pack, source, text))
+}
+
 /// 팩과 고른 혼용 언어로 언어 층을 만든다. 출처를 함께 단다.
 pub(crate) fn layer_of(
     pack: &LanguagePack,

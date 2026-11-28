@@ -20,11 +20,12 @@ use std::sync::Arc;
 use crate::output;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
+use talkloft_config::packs::{FormalityMethod, LanguageLayer, LanguagePack, SuffixMethod};
 use talkloft_eval::{
-    AudioCodec, CoreToneClassifier, GuardInfo, ITEMS_FILE, MIXED_SPLITS_WARNING, Manifest, Mic,
-    MicFilter, PipelineInfo, PipelineOptions, PlaybackMode, RunInfo, RunSummary, SplitFilter,
-    ToneClassifier, compare, read_items_jsonl, read_stage_outputs, score_outputs, write_run,
-    write_run_with,
+    Applicable, AudioCodec, CoreToneClassifier, GuardInfo, ITEMS_FILE, LanguageInfo,
+    MIXED_SPLITS_WARNING, Manifest, Mic, MicFilter, PipelineInfo, PipelineOptions, PlaybackMode,
+    RunInfo, RunSummary, SplitFilter, ToneClassifier, compare, read_items_jsonl,
+    read_stage_outputs, score_outputs_in, write_run, write_run_with,
 };
 
 #[derive(Args)]
@@ -107,6 +108,14 @@ struct RunArgs {
     /// 덮어쓰기·`--audio-codec opus:…` 와 함께 쓰지 않는다(릴레이가 자기 체인·앱 기본 기준·자기 Opus 업로드로 처리한다)
     #[arg(long, value_name = "RELAY", conflicts_with = "llm")]
     pipeline: Option<String>,
+    /// 이 언어 팩(내장 팩 id 나 `pack.yaml`·팩 디렉터리)을 가져오지 않고 이 실행에만 주 언어 팩으로 쓴다(D-76). 모든
+    /// 프로필이 이 팩으로 돌고(프로필의 `language` 고르기는 보지 않는다), 사용자 사전은 그 위에 얹힌다. STT 언어는 앱처럼
+    /// 사용자의 `stt.language` 가 앞선다. `--pipeline` 과 함께 쓰지 않는다
+    #[arg(long, value_name = "PACK", conflicts_with = "pipeline")]
+    pack: Option<String>,
+    /// `--pack` 과 함께: 겹칠 혼용 언어(쉼표로, `""` 는 혼용 없음). 생략하면 설정의 혼용 언어 중 그 팩에 있는 것
+    #[arg(long, value_delimiter = ',', requires = "pack")]
+    mixed: Option<Vec<String>>,
     #[command(flatten)]
     guard: guard::GuardArgs,
 }
@@ -115,6 +124,10 @@ struct RunArgs {
 struct ScoreArgs {
     /// 단계별 출력 JSONL. 한 줄: {"id", "mic"?, "texts": {"stt"?, "replaced"?, "final"?}, "fallback"?, "tail_latency_ms"?}
     input: PathBuf,
+    /// 채점할 출력이 이 언어 팩(내장 팩 id 나 파일)으로 받아쓴 것이다. 지표 범위(말투 방식 `none` 이면 말투 지표 해당
+    /// 없음, 붙는 꼴 `none` 이면 WER)와 `summary.md` 머리의 팩 판만 정한다
+    #[arg(long, value_name = "PACK")]
+    pack: Option<String>,
     #[command(flatten)]
     select: SelectArgs,
 }
@@ -209,9 +222,70 @@ pub fn run(args: EvalArgs) -> ExitCode {
     }
 }
 
-/// 말투 등급 분류기. 분류 규칙은 core 가 갖는다(앱의 `tone_shift` 와 같은 규칙).
+/// 말투 등급 분류기. 분류 규칙은 core 가 갖는다(앱의 `tone_shift` 와 같은 규칙). 말투 방식이 `none` 인 팩은 지표 범위
+/// ([`applicable`])가 분류기를 떼어 낸다.
 fn tone_classifier() -> Option<&'static dyn ToneClassifier> {
     Some(&CoreToneClassifier)
+}
+
+/// `--pack` 으로 고른 팩과 그 원문 해시.
+struct ChosenPack {
+    pack: LanguagePack,
+    source: talkloft_config::packs::PackSource,
+    sha256: String,
+}
+
+fn choose_pack(spec: &str) -> Result<ChosenPack> {
+    let (pack, source, text) = crate::packs::resolve_pack_text(spec)?;
+    Ok(ChosenPack {
+        pack,
+        source,
+        sha256: LanguageInfo::text_sha256(&text),
+    })
+}
+
+/// 언어에 따라 해당 없는 지표(D-76 「평가」). 팩을 주지 않으면 1단계(한국어) 그대로다.
+fn applicable(pack: Option<&LanguagePack>) -> Applicable {
+    match pack {
+        None => Applicable::default(),
+        Some(pack) => Applicable {
+            tone: pack.text.formality != FormalityMethod::None,
+            over_restoration: true,
+            // 붙는 꼴이 없는 언어는 공백으로 나눈 단어가 단위다. 한국어는 띄어쓰기 정답이 하나로 정해지지 않아
+            // 공백을 지운 CER 만 낸다(evaluation.md 「CER 계산 전 정규화」).
+            word_errors: pack.text.suffixes == SuffixMethod::None,
+        },
+    }
+}
+
+fn language_info(
+    chosen: &ChosenPack,
+    layer: Option<&LanguageLayer>,
+    stt_language: std::collections::BTreeMap<String, String>,
+) -> LanguageInfo {
+    let pack = &chosen.pack;
+    LanguageInfo {
+        id: pack.id.clone(),
+        revision: pack.revision,
+        source: chosen.source.as_str().to_owned(),
+        sha256: chosen.sha256.clone(),
+        mixed: layer.map(|l| l.mixed.clone()).unwrap_or_default(),
+        suffixes: pack.text.suffixes.as_str().to_owned(),
+        formality: pack.text.formality.as_str().to_owned(),
+        stt_language,
+    }
+}
+
+/// `config.snapshot.yaml` 끝에 붙이는 언어 팩 줄(D-76 「평가」: 팩 id·revision·파일 해시).
+fn language_snapshot(info: &LanguageInfo) -> String {
+    format!(
+        "language_pack: {{ id: {}, revision: {}, source: {}, sha256: {}, mixed: [{}] }}\n",
+        info.id,
+        info.revision,
+        info.source,
+        info.sha256,
+        info.mixed.join(", ")
+    )
 }
 
 fn pipeline(args: RunArgs) -> Result<()> {
@@ -255,8 +329,30 @@ fn pipeline(args: RunArgs) -> Result<()> {
         bail!("실행 폴더 `{}`가 이미 있다", run_dir.display());
     }
 
+    // 팩은 runtime 보다 먼저 읽는다 — 사람이 고칠 파일이고, 틀린 팩으로 모델을 올리지 않는다.
+    let chosen = args.pack.as_deref().map(choose_pack).transpose()?;
     let (runtime, captured_config) = pipeline::start_runtime(args.config_dir.as_deref())?;
     let runtime = Arc::new(runtime);
+    let layer = match &chosen {
+        None => None,
+        Some(chosen) => {
+            let mixed = match &args.mixed {
+                Some(mixed) => mixed.clone(),
+                // `prompt show --pack` 과 같다: 설정(사전 몫)의 혼용 언어 중 그 팩에 있는 것.
+                None => runtime
+                    .assembly()
+                    .config()
+                    .dictionary
+                    .language
+                    .mixed
+                    .iter()
+                    .filter(|code| chosen.pack.mixed.contains_key(*code))
+                    .cloned()
+                    .collect(),
+            };
+            Some(crate::packs::layer_of(&chosen.pack, chosen.source, &mixed)?)
+        }
+    };
     let overrides = pipeline::Overrides {
         stt: args.stt.clone(),
         llm: args.llm.clone(),
@@ -267,10 +363,25 @@ fn pipeline(args: RunArgs) -> Result<()> {
     let env = Arc::new(pipeline::CliEnv::new(
         Arc::clone(&runtime),
         overrides.clone(),
+        layer.clone(),
     ));
     let mut profiles: Vec<String> = inputs.iter().map(|i| i.profile.clone()).collect();
     profiles.sort();
     profiles.dedup();
+    let language = chosen
+        .as_ref()
+        .map(|c| language_info(c, layer.as_ref(), env.stt_languages(&profiles)));
+    if let Some(language) = &language {
+        // 사용자의 `stt.language`(기기·프로필)가 팩보다 앞선다(D-76). 다른 언어로 받아쓰면 그 실행은 그 팩의 평가가 아니다.
+        for (profile, stt) in &language.stt_language {
+            if *stt != chosen.as_ref().map_or("", |c| c.pack.stt.language.as_str()) {
+                eprintln!(
+                    "talkloft eval: 경고: 프로필 `{profile}` 의 STT 언어가 `{stt}` 다(설정의 `stt.language` 가 팩 `{}` 보다 앞선다)",
+                    language.id
+                );
+            }
+        }
+    }
     let (stt_names, llm_names) = env.describe(&profiles);
     let vad = talkloft_eval::PipelineEnv::vad_key(&*env);
     let mode = if args.realtime {
@@ -288,14 +399,15 @@ fn pipeline(args: RunArgs) -> Result<()> {
     let run = pipeline::run(Arc::clone(&env), inputs, PipelineOptions { mode, cache })?;
 
     let classifier = tone_classifier();
-    let scoring = score_outputs(
+    let scoring = score_outputs_in(
         &manifest,
         run.outputs,
         s.split.into(),
         s.mic.into(),
         classifier,
+        applicable(chosen.as_ref().map(|c| &c.pack)),
     )?;
-    let summary = RunSummary::from_items(&scoring.items, s.mic.into());
+    let summary = RunSummary::from_items_in(&scoring.items, s.mic.into(), scoring.applicable);
     let info = RunInfo {
         run_id,
         mode: mode.as_str().to_owned(),
@@ -303,9 +415,10 @@ fn pipeline(args: RunArgs) -> Result<()> {
         input: Some(audio_dir.clone()),
         split: s.split.into(),
         mic: s.mic.into(),
-        tone_classifier: classifier.is_some(),
+        tone_classifier: classifier.is_some() && scoring.applicable.tone,
         skipped: scoring.skipped,
         missing: scoring.missing.clone(),
+        language: language.clone(),
         pipeline: Some(PipelineInfo {
             stt: stt_names,
             llm: llm_names,
@@ -319,7 +432,10 @@ fn pipeline(args: RunArgs) -> Result<()> {
             relay: args.pipeline.clone(),
         }),
     };
-    let snapshot = pipeline::config_snapshot(&captured_config, &overrides, &vad);
+    let mut snapshot = pipeline::config_snapshot(&captured_config, &overrides, &vad);
+    if let Some(language) = &language {
+        snapshot.push_str(&language_snapshot(language));
+    }
     write_run_with(
         &run_dir,
         &info,
@@ -382,9 +498,17 @@ fn score(args: ScoreArgs) -> Result<()> {
     let manifest = Manifest::load(&s.manifest)?;
     let outputs =
         read_stage_outputs(&args.input).with_context(|| format!("`{}`", args.input.display()))?;
+    let chosen = args.pack.as_deref().map(choose_pack).transpose()?;
     let classifier = tone_classifier();
-    let scoring = score_outputs(&manifest, outputs, s.split.into(), s.mic.into(), classifier)?;
-    let summary = RunSummary::from_items(&scoring.items, s.mic.into());
+    let scoring = score_outputs_in(
+        &manifest,
+        outputs,
+        s.split.into(),
+        s.mic.into(),
+        classifier,
+        applicable(chosen.as_ref().map(|c| &c.pack)),
+    )?;
+    let summary = RunSummary::from_items_in(&scoring.items, s.mic.into(), scoring.applicable);
 
     let run_id = match &s.run_id {
         Some(id) => checked_run_id(id)?,
@@ -398,10 +522,14 @@ fn score(args: ScoreArgs) -> Result<()> {
         input: Some(args.input.clone()),
         split: s.split.into(),
         mic: s.mic.into(),
-        tone_classifier: classifier.is_some(),
+        tone_classifier: classifier.is_some() && scoring.applicable.tone,
         skipped: scoring.skipped,
         missing: scoring.missing.clone(),
         pipeline: None,
+        // 단계별 출력만 채점하므로 혼용 언어·STT 언어는 모른다(그 출력을 낸 실행의 `summary.md` 에 있다).
+        language: chosen
+            .as_ref()
+            .map(|c| language_info(c, None, Default::default())),
     };
     write_run(&run_dir, &info, &scoring.items, &summary)?;
 

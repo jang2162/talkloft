@@ -1,6 +1,6 @@
 # 동기화 클라이언트와 프로토콜 (D-71)
 
-- 상태: 확정 (2026-11-26). 작업 A 구현(`talkloft-sync-proto`, `talkloft-sync`, 설정 DB 2판, [판단 기록](../../superpowers/reports/2026-11-26-sync-a.md)). 서버와 HTTP 전송은 작업 B([판단 기록](../../superpowers/reports/2026-11-26-sync-b.md)). host 의 동기화 구동·runtime 의 타이머·CLI·설정 창 「동기화」 화면과 되감긴 서버 알아보기는 작업 C([판단 기록](../../superpowers/reports/2026-11-26-sync-c.md)).
+- 상태: 확정 (2026-11-26). 작업 A 구현(`talkloft-sync-proto`, `talkloft-sync`, 설정 DB 2판, [판단 기록](../../superpowers/reports/2026-11-26-sync-a.md)). 서버와 HTTP 전송은 작업 B([판단 기록](../../superpowers/reports/2026-11-26-sync-b.md)). host 의 동기화 구동·runtime 의 타이머·CLI·설정 창 「동기화」 화면과 되감긴 서버 알아보기는 작업 C([판단 기록](../../superpowers/reports/2026-11-26-sync-c.md)). 받아쓰기 기록 몫(기본 꺼짐)은 작업 D([판단 기록](../../superpowers/reports/2026-11-28-sync-history-d.md)).
 - 관련 결정: [D-71](../../adr/d-71-self-hosted-sync.md)(이 문서의 결정), [D-27 설정 저장](../../adr/d-27-settings-store.md), [D-21 크레이트](../../adr/d-21-workspace.md), [저장소](storage.md) 「설정 DB」, [설정](config.md), [배포](distribution.md) 「버전과 호환」
 
 한 사람이 여러 기기에서 같은 프로필·사전·프롬프트 사용자 층으로 받아쓰도록, 설정 DB 의 행을 사용자가 띄운 서버를 거쳐 암호문으로 주고받는다. 서버는 내용도 행의 이름도 모르고 순서만 지킨다. 합치는 일은 기기가 하고, 모든 기기가 같은 규칙(행 단위 마지막 수정 우선)으로 같은 답을 낸다. 무엇을 왜 동기화하는지, 계정·연결·화면은 D-71 이 정하고 이 문서는 그 아래의 모양(테이블, 키, 봉투, 와이어, 한 번의 동기화)을 정한다.
@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | `talkloft-sync-proto` | 와이어 타입(`Envelope`, 푸시·풀 요청과 응답, `WrappedKey`, 연결·기기·오류 본문), `PROTOCOL_VERSION`, 상한(`MAX_ROWS_PER_REQUEST`, `MAX_CIPHERTEXT_CHARS` 등), 주소(`path`). serde 만 쓴다 | A, B |
 | `talkloft-sync` | 동기화 키·하위 키·복구본(`key`), 봉투(`envelope`), 충돌 규칙(`merge`), 몫(`Scope`), 한 번의 동기화(`SyncClient`), 전송 trait(`Transport`)과 메모리 서버(`MemoryServer`), HTTP 전송(`HttpTransport`, reqwest)과 초대 링크 나누기(`parse_invite_link`) | A, B |
-| `talkloft-store` | 설정 DB 2판: `updated_by`, 동기화 상태 표, 로컬 쓰기 시각 규칙, 받은 판 쓰기(`put_received`), 톰스톤까지 읽기(`rows`) | A |
+| `talkloft-store` | 설정 DB 2판: `updated_by`, 동기화 상태 표, 로컬 쓰기 시각 규칙, 받은 판 쓰기(`put_received`), 톰스톤까지 읽기(`rows`). 기록 몫의 행(`HistoryRow`)·받은 판 쓰기(`Store::write_history`)·기록 값 판(`HISTORY_SYNC_SCHEMA_VERSION`) | A, D |
 | `talkloft-host` | OS 를 모르는 몫([D-72](../../adr/d-72-android-ffi-boundary.md)): 진입점 `sync_now`, 받은 값의 검증(`ApplyGate` 구현)과 쓰기 경로로 얹기·보류, 변경 기록 `sync`, 키·토큰을 `SecretStore` 로 읽기. 자리는 [저장소와 크레이트 구조](workspace.md) 「host 에 들어올 것」 | C |
 | `talkloft-runtime` | 언제 돌릴지(데스크톱 타이머), keyring 의 키·토큰 | C |
 | `apps/sync-server` | 아래 「서버 규칙」·「HTTP 와 인증」의 구현(axum, SQLite), 관리 하위 명령, 컨테이너 이미지와 compose 예시 | B |
@@ -29,12 +29,13 @@
 | `profiles` | `profile` 전부, `settings_document` 의 `profiles` | 켜짐 |
 | `dictionary` | `vocabulary_term`·`replacement` 전부, `settings_document` 의 `language`(D-76) | 켜짐 |
 | `prompts` | `settings_document` 의 `prompt_rules`·`prompt_styles`·`prompt_examples` | 켜짐 |
+| `history` | 기록 DB `device`·`utterance`·`correction` 의 정한 열(아래 「받아쓰기 기록 몫」) | 꺼짐 |
 
 - 문서 `config`(기기 설정, 제공자 정의 포함)와 모르는 문서 이름은 어느 몫에도 들지 않아 올리지도 얹지도 않는다.
 - [D-76](../../adr/d-76-language-packs.md)의 문서 행 `language`(받아쓰기 언어 선택과 팩 항목 끄기)는 사전 몫으로 동기화한다. D-76 작업 B 가 `Scope::of` 에서 `language` 를 `dictionary` 에 넣었다(설정 DB 3판). 받은 `language` 가 이 기기에 없는 팩을 고르면 검증 오류라 사전 몫째 보류하고, 이 판이 모르는 키가 있으면 프로필의 모르는 키처럼 「더 새 판」으로 보류한다(host 시험 `a_received_language_pack_missing_here_holds_the_dictionary_scope`·`a_received_language_row_with_a_key_this_app_does_not_know_is_held`). 보류 사유의 화면 문구는 D-76 작업 F. `language_pack` 표는 동기화하지 않는다.
 - 3판으로 올릴 때 1단계 처음 사전에서 지운 항목을 끄는 `language` 행(판 올림의 `hide`)은 그 DB 의 처음 값 시각으로 적혀, 다른 기기에서 사람이 고른 언어 값과 만나면 사람의 값이 이긴다. 판이 다른 기기가 섞인 동안의 대가는 [언어 팩](language-packs.md) 「기존 사용자와 새 사용자」·[저장소](storage.md) 「설정 DB」.
 - 판을 올린 기기가 올린 행은 모두 그 판으로 실려, 아직 낮은 판인 기기는 그 행이 든 몫을 모두 보류한다(아래 「보류」의 `newer_schema`). 3판 기기와 2판 기기가 섞인 동안 2판 기기는 어느 몫도 받지 않는다.
-- 받아쓰기 기록 몫(작업 D)은 기록 DB 의 것이라 아직 없다. 컬렉션을 더하는 판은 그 판으로 올릴 때 받은 순번을 0으로 되돌려 서버의 행을 처음부터 받는다(그 전 판은 모르는 컬렉션을 건너뛰고 순번만 올렸다).
+- 컬렉션을 더하는 판은 그 판으로 올릴 때 받은 순번을 0으로 되돌려 서버의 행을 처음부터 받는다(그 전 판은 모르는 컬렉션을 건너뛰고 순번만 올렸다). 기록 몫의 컬렉션은 이 되돌리기가 따로 필요 없다 — 몫이 처음에 꺼져 있고, 꺼진 몫을 켜는 것(`set_scope_enabled`)이 순번을 0으로 되돌린다.
 
 ## 설정 DB (2판)
 
@@ -53,6 +54,30 @@
 - **로컬 쓰기 시각:** 한 쓰기 트랜잭션의 시각은 `max(지금, 이 트랜잭션이 실제로 고친 행들의 고치기 전 updated_at 중 가장 큰 값 + 1)` 하나다. 행을 쓰는 순간에는 어느 행을 고칠지 다 알 수 없으므로, 고친 행과 그 전 시각을 모아 두었다가 커밋 직전에 그 행들의 `updated_at`(새 행이면 `created_at`, 톰스톤이면 `deleted_at` 도)을 그 시각으로 맞춘다(`SettingsWrite::settle_time`). 값이 그대로인 넣기는 고친 행이 아니라 시각을 끌어올리지 않는다. 이 규칙 덕에 같은 행의 두 판이 같은 `(updated_at, updated_by)` 를 갖는 일이 없다 — 판이 같으면 내용도 같다.
 - **받은 판 쓰기**(`SettingsWrite::put_received`)는 받은 `updated_at`·`updated_by`·`deleted_at`·`position`·`body` 를 그대로 쓴다. 위 시각 맞추기에 들지 않는다. 행이 없으면 `created_at`·`device_id` 를 받은 판의 시각·기기로 만든다(봉투에 처음 만든 때가 없다). 받은 `position` 이 `position_between` 의 꼴이 아니면 쓰지 않는다.
 - 판 시험은 `store::settings::sync::tests`(1판에서 올리기·백업, 시각 규칙, 받은 판 쓰기, 상태 표)에 있다.
+
+## 받아쓰기 기록 몫
+
+D-71 「무엇을 동기화하는가」의 기록 몫이다. 처음에 꺼져 있고 사람이 「동기화」 화면에서 켤 때만 간다(켜는 자리에 D-71 「대가」의 문장을 늘 보인다). 행 단위 마지막 수정 우선·몫 단위 보류·봉투는 설정 몫과 같고, 다른 것만 적는다.
+
+| 컬렉션 | 봉투 평문의 `body`(JSON) | 보내지 않는 것 |
+| --- | --- | --- |
+| `device` | `created_at`, `name` | — |
+| `utterance` | `created_at`, `app_id`, `profile_id`, `raw_text`, `replaced_text`, `final_text`, `status`, `mode`, `output_mode` | 트레이스 열(`chunks_json`·STT·LLM 트레이스·`prompt_version_id`·`fewshot_ids` 등), 선택 텍스트 열(`selected_text` 와 길이·해시·출처·편집 가능), 재는 값(`audio_ms`·`latency_ms`·`preview_ms` 등), `language`·제공자·입력 장치, `audio_path` |
+| `correction` | `created_at`, `utterance_id`, `corrected_text`, `source`, `edit_ops_json`, `use_as_example` | — |
+
+- 봉투 평문의 `key` 는 행 ID(정규 ULID 글자), `updated_by` 는 행을 만든 기기, `position` 은 `null`, `schema` 는 **기록 값 판**이다. `body` 의 칸은 store 의 `SyncedUtterance`·`SyncedCorrection` 과 sync 의 `UtteranceBody` 등에만 있어, 보내지 않는 열은 실을 길이가 없다(시험 `only_the_result_columns_go_in_the_envelope` 가 평문을 열어 본다). 정한 칸 밖의 칸·소문자 ULID·`updated_by` 와 다른 기기 행 ID 는 `Malformed` 다.
+- **한 행은 그 행을 만든 기기만 쓴다.** 수정은 새 행을 더하고, `status` 는 만든 기기가 입력 결과를 알릴 때만 바뀌며(D-72 `report_insert`), 다른 기기의 발화를 고치거나 지우는 쓰기 길이 없다. 그래서 판의 「쓴 기기」는 `device_id` 이고 기록 DB 판을 올리지 않았다(`updated_by` 열이 없다). 다른 기기가 고치는 쓰기를 더하려면 먼저 기록 DB 판을 올려 `updated_by` 를 두고 기록 값 판을 올린다 — 그렇지 않으면 두 기기가 같은 밀리초에 쓴 두 판이 같은 판으로 보여 기기마다 다른 값으로 남는다.
+- **로컬 쓰기 시각:** 기록 행을 고치는 쓰기(`update_utterance_status`, 톰스톤, `restore_device`)의 시각은 `max(지금, 그 행의 updated_at + 1)` 이다. 시계가 뒤로 간 기기의 새 판이 옛 판에 지지 않게 한다.
+- **기록 값 판**(`talkloft_store::HISTORY_SYNC_SCHEMA_VERSION`, 지금 1)은 기록 DB `user_version` 과 따로 센다. `utterance.status`·`mode`·`output_mode`, `correction.source` 에 값을 더하거나 동기화하는 열을 바꿀 때 올린다. 더 새 판의 기록 봉투를 받은 기기는 **기록 몫만** `newer_schema` 로 보류한다(`supported` 는 기록 값 판). 같은 판인데 값 목록 밖의 값(모르는 `status`)이 든 봉투는 `unreadable` 로 보류한다. 그래서 모르는 값의 행이 기록 DB 에 들어오지 않고, 그 행 하나가 기록 목록·통계 읽기 전체를 오류로 만드는 일([D-78](../../adr/d-78-insert-failed-status.md) 「확인할 것」)이 생기지 않는다. 값 목록을 바꾸고 판을 올리지 않으면 store 시험 `history_sync_value_lists_are_pinned_to_the_value_version` 이 깨진다. 대가: 한 기기만 앱을 올려 값 판이 오르면, 그 기기가 올린 기록 행부터 다른 기기들은 앱을 올릴 때까지 기록 몫을 하나도 받지 않는다(설정 몫의 `newer_schema` 와 같다).
+- **맞춘 판:** 기록 행의 `sync_row` 는 기록 DB 가 아니라 설정 DB 의 같은 `sync_row` 표에 컬렉션 이름으로 둔다(`HistorySyncRow`, `set_history_sync_row`). 「연결 끊기」·되감긴 서버의 상태 지우기·몫 켜기의 순번 되돌리기가 기록 몫까지 그대로 덮는다. 설정 몫의 `sync_rows` 는 설정 컬렉션만 읽는다. 기록 DB 커밋과 한 트랜잭션이 아니라서, 받은 행을 얹은 뒤 설정 DB 에 적지 못하면 순번도 오르지 않아 다음 풀이 같은 판을 다시 받아 적는다(그사이 그 행은 올릴 행으로 보여 한 번 거절된다).
+- **얹기:** 받은 기록 행은 기기 → 발화 → 수정 순서로, `HISTORY_APPLY_CHUNK`(500)행씩 한 트랜잭션으로 얹는다. 기록 DB 는 받아쓰기도 쓰는 파일이라 한 트랜잭션이 길면 받아쓰기의 기록 쓰기가 잠금을 기다린다(`busy_timeout` 5초). 기록 행은 설정 값이 아니어서 `ApplyGate`·변경 기록(`settings_change`)을 지나지 않는다 — 값 목록은 봉투를 열 때 이미 보았다. 받은 발화·수정이 가리키는 기기·발화가 없으면(서버가 행을 잃었다) 외래 키 오류로 동기화 전체를 멈추지 않고 기록 몫을 `rejected` 로 보류한다. 이미 있는 행에 받은 판을 얹을 때 이 기기의 트레이스 열·`device_id`·`created_at` 은 그대로 둔다.
+- **올리기:** 켜져 있고 보류가 아닌 기록 몫의 올리지 못한 행(판만 읽어 가린다, `pending_history`)을 설정 몫 뒤에 기기 → 발화 → 수정 순서로 올린다. 가리켜지는 행이 서버에서 먼저 순번을 받는다.
+- **기록 DB 연결:** host 는 기록 DB 를 `Store::open_for_sync` 로 따로 연다(파일을 만들거나 판을 올리지 않는다, 외래 키 켬). 열지 못했는데 기록 몫이 켜져 있으면 받지도 올리지도 않고 `SyncError::HistoryUnavailable`(host `history_unavailable`)로 끝난다 — 받아서 건너뛰면 순번이 그 행들을 지나가 다시 오지 않는다. 기록 몫이 꺼져 있으면 기록 DB 없이 돈다(CLI 가 데이터 폴더에 기록 DB 가 없을 때 등).
+- **첫 동기화:** 「서버 값으로 바꾸기」도 기록 몫은 합친다. 기록 행은 기기마다 다른 ID 라 같은 키의 「이 기기 값」이 없고, 서버에 없는 이 기기의 기록을 지우면 받아쓴 글을 잃는다. 미리보기(`preview_first`)는 설정 몫만 센다.
+- **언제 도는가:** 새 발화·수정은 「설정이 바뀐 5초 뒤」의 동기화를 부르지 않는다(D-71 의 그 때는 동기화 몫의 설정이 바뀔 때다). 다른 기기의 기록은 앱 시작·설정 창 열기·「지금 동기화」·15분마다의 동기화로 온다.
+- **받은 기록이 쓰이는 곳:** 기록 화면·통계·수정 로그(few-shot 예시 후보 `use_as_example` 포함)에 그대로 든다. 재는 값을 보내지 않으므로 받은 발화의 `audio_ms`·`latency_ms`·`preview_ms` 는 비어 있다 — [사용 통계](stats-dashboard.md) 「기록에 값이 비는 경우」. 플레이그라운드의 「지난 발화」에서는 사전 치환부터 돈다(STT 트레이스와 오디오가 없다).
+- **첫 올리기 크기:** 발화 36,500행(하루 100건 1년)과 수정 3,650행, 기기 2행(모두 40,152행)을 메모리 서버로 올리는 데 0.29초, 다른 기기가 받아 얹는 데 0.97초, 봉투 글자(base64 암호문·논스·행 이름) 약 3,600만 자였다(release, 네트워크 시간 없음). 푸시 한 번이 500행이라 HTTP 요청은 81번이다. 다시 재기: `cargo test -p talkloft-sync --release --lib -- --ignored first_upload_of_a_year --nocapture`(행 수는 `TALKLOFT_SYNC_HISTORY_ROWS`).
+- **보존 기간 정리**(`history.retention_days`, 실제 지우기)는 아직 없다. 만들 때 지킬 것: 실제 지우기는 각 기기의 것이고, 정리한 기기는 그 기간보다 오래된 받은 행을 얹지 않는다(건너뛰고 맞춘 판만 적는다) — 그렇지 않으면 처음부터 다시 받을 때(되감긴 서버, 몫 다시 켜기) 지운 행이 돌아온다. 서버의 봉투를 지우는 요청은 프로토콜에 없다. 서버에서도 지우려면 프로토콜 판의 몫이다.
 
 ## 키
 
@@ -209,12 +234,12 @@ sequenceDiagram
 
 | 사유 (`held_reason.kind`) | 언제 |
 | --- | --- |
-| `newer_schema` | 받은 행이 이 앱보다 새 설정 DB 스키마 판이다. 앱을 올리라고 알린다. 봉투의 `schema` 는 쓴 앱의 판이라, 더 새 판 기기가 올린 행은 그 몫의 무엇이든(예: 3판 기기의 용어·치환·프로필·프롬프트, D-76) 모두 보류된다 — 한쪽만 앱을 올리면 그동안 다른 쪽은 아무 몫도 받지 않는다 |
+| `newer_schema` | 받은 행이 이 앱보다 새 값 판이다(설정 몫은 설정 DB 스키마 판, 기록 몫은 기록 값 판 — 위 「받아쓰기 기록 몫」). 앱을 올리라고 알린다. 봉투의 `schema` 는 쓴 앱의 판이라, 더 새 판 기기가 올린 행은 그 몫의 무엇이든(예: 3판 기기의 용어·치환·프로필·프롬프트, D-76) 모두 보류된다 — 한쪽만 앱을 올리면 그동안 다른 쪽은 아무 몫도 받지 않는다 |
 | `key_version` | 이 기기에 없는 키 판으로 잠겼다(키 교체 뒤, 작업 F) |
 | `unreadable` | 열리지 않거나 모양이 틀린 봉투, 꼴이 틀린 `position` |
 | `rejected` | 얹은 결과가 이 기기의 검증(`ApplyGate`)을 통과하지 못했다. `message` 에 이유 |
 
-- 읽지 못한 행은 키를 모르므로 그 컬렉션이 걸친 몫을 모두 보류한다(문서 행이면 프로필·사전·프롬프트 셋).
+- 읽지 못한 행은 키를 모르므로 그 컬렉션이 걸친 몫을 모두 보류한다(문서 행이면 프로필·사전·프롬프트 셋, 기록 컬렉션이면 기록 몫 하나).
 - 보류한 몫의 받은 행은 하나도 얹지 않고, 그 몫의 이 기기 변경도 올리지 않는다(올리면 서버의 새 판을 옛 판으로 덮는다).
 - 받은 순번은 보류된 몫의 이번 풀의 가장 이른 순번 앞까지만 올린다(`held_from_seq - 1`). 다음 풀이 그 행들을 다시 받아 다시 얹어 본다 — 사람이 이 기기에서 고쳤으면(제공자 추가 등) 통과하고 보류가 풀린다. 다른 몫의 행도 다시 받지만 같은 판이라 바뀌지 않는다.
 
@@ -265,6 +290,7 @@ QR 과 연결 코드 글자는 같은 내용이다(`talkloft_sync::LinkCode`): `
 - **오류와 할 일:** `SyncProblem`(기계용 `kind`). 이번 실행의 마지막 오류와 처음 난 때를 기억하고, `needs_attention` 은 기기 토큰 거절(`unauthorized`)·판이 다름(`protocol`)·키 없음(`missing_secret`)이면 바로, 그 밖의 오류는 마지막으로 받은 때(`sync_state.updated_at`, 없으면 처음 실패한 때)부터 하루가 지나면 참이다. 데스크톱은 이것을 홈·트레이 할 일(`sync_trouble`, 누르면 「동기화」 화면)로 보인다. 정상 동기화는 알리지 않는다.
 - **언제 도는가(데스크톱):** `SyncSchedule` 이 앱 시작·설정 창 열기·「지금 동기화」(바로), 설정이 바뀐 5초 뒤(그사이 또 바뀌면 다시 5초, 올릴 것이 없으면 묻지 않는다), 15분마다를 정하고 앱의 루프가 1초마다 시각만 맞춘다. 연결하지 않았으면 서버에 묻지 않는다. 연결 흐름 ④를 고르기 전에는 돌지 않는다.
 - **서버 주소:** 붙기 전에 `check_server_url`(위 「연결 코드」). 전송은 받은 주소로 보내기만 한다.
+- **기록 몫:** `SyncDriver` 가 동기화 때마다 기록 DB 를 따로 열어 `sync_now_with_history`·`sync_first_with_history` 로 넘긴다(위 「받아쓰기 기록 몫」). 「올리지 못한 변경 수」는 두 몫을 합친 수(`pending_count`)다. `SyncOutcome::changed_settings` 는 받은 기록 행을 세지 않고(실행 중 설정을 다시 읽지 않는다), 기록을 받았는지는 `changed_history` 다.
 
 ## 시험
 
@@ -273,5 +299,6 @@ QR 과 연결 코드 글자는 같은 내용이다(`talkloft_sync::LinkCode`): `
 - 서버 단위 시험(`apps/sync-server/src/db/tests.rs`): 초대 한 번·만료·지우기, 토큰·코드가 DB 파일에 평문으로 없음, 연결 토큰 10분·한 번·같은 계정, 해제한 토큰 거절, 같은 기기 ID 다시 연결, 행 단위 비교 후 교체(같은 요청의 같은 행 포함), 쪽 나누기·`limit` 줄이기, 계정 분리, 다시 열어도 이어지는 순번, 계정 지우기, 복구본, `last_seen_at` 간격.
 - HTTP 맞물림(`apps/sync-server/tests/http.rs`): 임시 데이터 폴더의 실제 서버를 루프백 임의 포트에 띄운다. 「서버 규칙」을 같은 차례로 물어 메모리 서버와 실제 서버의 답이 같은지, 실제 클라이언트 세 기기(초대·연결 토큰으로 붙음)가 같은 행 동시 수정·끼어든 푸시의 거절·지우기 대 고치기와 무작위 300걸음 뒤 서버와 같은 행을 갖는지, 1,100행이 푸시·풀 쪽으로 나뉘는지, 초대 링크·기기 목록·해제·복구본, HTTP 오류(상태·본문, 판, 값을 되읊지 않는 문구, 겉모양이 틀린 봉투·너무 큰 푸시), 그리고 틀리게 답하는 가짜 서버(보내지 않은 행 이름의 `accepted`, 순번이 늘지 않는 쪽, JSON 이 아닌 오류 쪽, 꺼진 서버).
 - 되감김·첫 동기화(`crates/sync/tests/rewind_and_first_sync.rs`): 풀만 하는 기기가 `last_seq` 로, 다른 기기가 순번을 다시 채운 뒤에는 거절의 `current_seq` 로 되감김을 알아보고 처음부터 받아 수렴하는지, 첫 동기화 미리보기가 아무것도 쓰지 않고 두 방식의 수를 세는지, 합치기·바꾸기의 결과. 연결 코드·서버 주소 검사는 `link` 모듈 시험.
+- 기록 몫(`crates/sync/src/history_tests.rs`, 메모리 서버와 실제 기록 DB 파일): 기본 꺼짐, 봉투 평문에 정한 칸만(선택 텍스트·트레이스 없음), 두 기기 수렴(다른 기기의 발화에 단 수정, 만든 기기의 상태 바꾸기), 더 새 기록 값 판은 기록 몫만 보류하고 설정 몫·기록 목록·통계는 그대로, 같은 판의 모르는 `status` 는 `unreadable`, 기록 DB 없이 켠 몫의 거절, 가리키는 발화가 없는 수정의 보류, 첫 동기화 바꾸기가 이 기기 기록을 남김, 되감긴 서버, 끄고 켜기. 첫 올리기 측정은 `#[ignore]`. store 쪽(`crates/store/src/history_sync_tests.rs`): 받은 판 쓰기(동기화 열만, 이 기기 트레이스 열 유지), 틀린 ID·없는 참조 거부, 로컬 쓰기 시각 규칙, 값 판 고정, 설정 DB `sync_row` 를 나눠 읽기, `open_for_sync`.
 - host(`crates/host/src/sync/tests.rs`, 메모리 서버): 없는 제공자를 가리키는 받은 프로필의 보류와 제공자를 더한 뒤 다시 얹기, 이 판이 모르는 키를 담은 받은 프로필의 보류, 바꾸기 전 값의 변경 기록과 되돌리기, 같은 처음 값의 두 기기, 상태와 할 일 판정, 연결 전 주소·코드 거절, 연결 끊기. 실제 서버와의 HTTP 맞물림은 `apps/sync-server/tests/host.rs`(초대 → 복구본 → 연결 코드 → 첫 동기화 → 변경 기록 → 기기 해제 → 연결 끊기, 백업으로 되돌린 서버).
 - 서버 로그(`apps/sync-server/tests/log.rs`): 요청마다 한 줄에 종류·상태·크기·계정·기기가 있고, 본문·토큰·초대 코드·연결 토큰·기기 이름·`row_id`·컬렉션이 로그 어디에도 없다.

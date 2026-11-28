@@ -88,6 +88,8 @@ export const errors = {
     inserted: "Typed",
     insertUnconfirmed: "Paste not confirmed",
     insertUnconfirmedHint: "Couldn't confirm the app received the paste. If it didn't go in, click to take the text",
+    insertFailed: "Not inserted",
+    insertFailedHint: "The keyboard couldn't insert it into the field. Click to take the text",
     clipboardOnly: "Clipboard only",
     clipboardOnlyHint: "Left on the clipboard without pasting. If you've copied something since, click to take the text",
     cancelled: "Cancelled",

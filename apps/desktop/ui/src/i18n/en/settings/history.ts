@@ -53,6 +53,7 @@ export const history = {
   chip: {
     clipboardOnly: (keys: string) => `Left on the clipboard · press ${keys} to paste`,
     insertUnconfirmed: "Couldn't confirm it was pasted",
+    insertFailed: "Couldn't insert it into the field",
     failed: "Couldn't type it",
     cancelled: "Cancelled",
     empty: "Nothing was heard",

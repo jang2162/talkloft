@@ -1,14 +1,14 @@
 # 사용 통계 대시보드 (D-18)
 
 - 상태: 확정 (2026-10-10). 후속 9단계. 구현 (2026-11-03, 무음 트랙 순서 5, [판단 기록](../../superpowers/reports/2026-11-03-stats-dashboard.md)). 통계 재료는 MVP 1단계 기록(D-10)에 이미 있다.
-- 관련 결정: [D-18](../../adr/d-18-stats-dashboard.md), [D-57](../../adr/d-57-stats-computation.md)(계산 자리와 지난 기간), [D-68](../../adr/d-68-desktop-ui-redesign.md)(화면 배치), [D-10 저장소](storage.md), [D-17 플레이그라운드](playground.md)
+- 관련 결정: [D-18](../../adr/d-18-stats-dashboard.md), [D-57](../../adr/d-57-stats-computation.md)(계산 자리와 지난 기간), [D-78](../../adr/d-78-insert-failed-status.md)(`insert_failed` 는 입력 성공이 아님), [D-68](../../adr/d-68-desktop-ui-redesign.md)(화면 배치), [D-10 저장소](storage.md), [D-17 플레이그라운드](playground.md)
 
 얼마나 썼는지, 얼마나 시간을 아꼈는지, 품질과 비용이 어떤지를 한 화면에서 본다. 모든 수치는 로컬 SQLite 기록(`utterance`, `correction`)에서 계산하고 밖으로 보내지 않는다. 같은 수치를 앱 화면, CLI, MCP로 제공해 에이전트에게 "이번 달 사용량 정리해 줘"처럼 물을 수도 있게 한다. 셋은 core `stats`가 만든 같은 보고서(JSON)를 받는다.
 
 ## 세는 발화
 
 - 톰스톤인 발화(`deleted_at`이 있음)는 세지 않는다. 수정도 톰스톤이 아닌 행만 본다.
-- 「입력 성공」은 `status`가 `inserted`·`insert_unconfirmed`·`clipboard_only`인 발화다(사용자가 결과 텍스트를 받았다. 클립보드에만 남은 것도 사용자가 붙여 넣는다). `empty`·`cancelled`·`failed`는 입력한 것이 없다. Android(D-72 `report_insert`)는 넣을 글이 있는 발화를 처리 끝에 `insert_unconfirmed` 로 쓰고 `inserted` 로 바꾼다. 넣지 못했다고 알린 발화와 알리지 않은 발화는 `insert_unconfirmed` 로 남아 「입력 성공」에 든다.
+- 「입력 성공」은 `status`가 `inserted`·`insert_unconfirmed`·`clipboard_only`인 발화다(사용자가 결과 텍스트를 받았다. 클립보드에만 남은 것도 사용자가 붙여 넣는다). `empty`·`cancelled`·`failed`는 입력한 것이 없다. `insert_failed`(Android 키보드가 입력 칸에 넣지 못했다고 알린 발화, [D-78](../../adr/d-78-insert-failed-status.md))도 넣을 글은 있지만 입력하지 못했으므로 「입력 성공」이 아니다. 나중에 「넣기」로 넣으면 `inserted` 가 되어 그때부터 든다. Android 가 아무것도 알리지 않은 발화는 `insert_unconfirmed` 로 남아 「입력 성공」에 든다(데스크톱의 영수증 없는 붙여넣기와 같다).
 - 사용량·절약한 시간·사용 패턴·품질·속도·사전은 입력 성공 발화로, 안정성(상태별 건수·폴백)과 비용은 모든 발화로 센다. 토큰은 입력이 실패해도 썼기 때문이다.
 
 ## 지표
@@ -20,7 +20,7 @@
 | 사용 패턴 | 요일×시간대 사용량, 프로필별·앱별 비율 | `created_at`(로컬 시각), `profile_id`, `app_id`. 비율은 받아쓰기 횟수 기준 |
 | 품질 | 사용자 수정 비율, 미리보기에서 고친 비율, 말투 변화 비율, 출력 검사 실패 비율 | 수정: 살아 있는 `correction`(`history_edit`·`fix_last`)이 있는 발화 ÷ 입력 성공. 미리보기: `preview_edit_count > 0` ÷ `output_mode = preview`(D-19). 말투: `tone_shift`가 있거나 `ending_changes > 0`(플레이그라운드 `--tone-changed`와 같은 판정, D-17) ÷ 말투를 잰 발화. 출력 검사: `guard_json`에 `passed: false`인 응답이 있는 발화 ÷ 보고서가 있는 발화. 프로필별 말투 변화도 함께 낸다 |
 | 속도 | 키를 뗀 뒤 입력(또는 미리보기 표시)까지 p50·p90 추이, STT 꼬리 시간, LLM 시간 | `latency_ms`, `stt_tail_ms`, `llm_ms`. 백분위는 최근접 순위(정렬 뒤 `ceil(q × n)`번째). LLM 시간에는 LLM 요청을 실제로 보낸 발화만 넣는다(`llm_provider`가 있거나 `llm_params_json`이 빈 배열이 아님 — 체인이 비었거나(`fallback_no_provider`), 예산이 끝나 건너뛰었거나, 키가 없어 요청을 만들지 않은 칸뿐인 발화는 `llm_ms`가 0이어도 뺀다. 안정성의 「LLM을 부른 발화」보다 좁다) |
-| 안정성 | 폴백 비율과 사유별 건수, 붙여넣기 미확인 건수 | 폴백: `llm_skipped_reason`이 `fallback_*` ÷ LLM을 부른 발화(`llm_provider`가 있거나 사유가 `fallback_*`). 사유별 건수는 `llm_skipped_reason` 전체. `traces list --fallback`과 같은 판정(체인 안 실패·STT 실패 포함)을 `provider_failures`로 따로 싣는다. 상태별 건수, `insert_unconfirmed` 건수 |
+| 안정성 | 폴백 비율과 사유별 건수, 붙여넣기 미확인 건수, 입력하지 못한 건수 | 폴백: `llm_skipped_reason`이 `fallback_*` ÷ LLM을 부른 발화(`llm_provider`가 있거나 사유가 `fallback_*`). 사유별 건수는 `llm_skipped_reason` 전체. `traces list --fallback`과 같은 판정(체인 안 실패·STT 실패 포함)을 `provider_failures`로 따로 싣는다. 상태별 건수, `insert_unconfirmed` 건수, `insert_failed` 건수(D-78) |
 | 비용 | LLM 제공자별 토큰 수와 예상 비용 | 제공자 ID·모델별 `llm_input_tokens`·`llm_output_tokens` 합 × 설정의 단가(`입력 ÷ 1e6 × input_per_mtok + 출력 ÷ 1e6 × output_per_mtok`). 단가는 앱에 넣지 않고 사용자가 기기 설정의 `stats.prices`에 적는다(가격이 자주 바뀜. 화면 칸은 없고 `config.yaml` 가져오기로). 단가가 없는 제공자는 비용 대신 토큰만, 통화별로 따로 더한다. 토큰이 비어 있는 발화 수를 함께 싣는다 |
 | 사전 | 가장 많이 적용된 치환 규칙, 한 번도 안 쓰인 규칙 | 입력 성공 발화의 `dictionary_hits_json`의 `match`. 많이 쓰인 규칙 10개, 안 쓰인 규칙은 지금 설정의 치환 규칙 중 기간 안에 한 번도 맞지 않은 것 |
 
@@ -46,7 +46,7 @@
 | 일별 사용량 | 막대: 날짜별 글자 수, 프로필별로 쌓음. 응답 속도 차트와 2열로 나란히 |
 | 사용 시간대 | 요일×시간 히트맵 |
 | 응답 속도 | 선: 일별 지연 p50, p90(화면 이름은 「보통」·「느릴 때」, 정확한 이름은 마우스를 올리면 보인다). 목표선 2초 |
-| 품질 추이 | 머리에 「기록에서 보기」 링크(기록 화면으로, 통계의 앱·프로필 필터가 있으면 넘긴다, D-68). 위에 기간 전체의 품질·안정성 수치를 지표 타일로(직접 고침, 미리보기 수정, 말투 변화, 출력 검사 실패, 정리 실패(폴백)와 사유별 건수, 붙여넣기 미확인 건수), 나빠진 것만 색. 아래에 선: 일별 수정 비율, 말투 변화 비율, 폴백 비율 |
+| 품질 추이 | 머리에 「기록에서 보기」 링크(기록 화면으로, 통계의 앱·프로필 필터가 있으면 넘긴다, D-68). 위에 기간 전체의 품질·안정성 수치를 지표 타일로(직접 고침, 미리보기 수정, 말투 변화, 출력 검사 실패, 정리 실패(폴백)와 사유별 건수, 붙여넣기 미확인 건수, 입력하지 못함 건수(D-78)), 나빠진 것만 색. 아래에 선: 일별 수정 비율, 말투 변화 비율, 폴백 비율 |
 | 앱·프로필별 | 표: 앱, 프로필, 횟수, 글자 수, 수정 비율, 평균 지연 |
 | 비용 | 표: 제공자, 모델, 입력·출력 토큰, 예상 비용. 아래에 단가를 적는 방법 |
 

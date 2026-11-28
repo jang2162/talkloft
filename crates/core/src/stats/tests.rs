@@ -118,6 +118,11 @@ fn undelivered_utterances_are_left_out_of_usage_but_counted_for_stability() {
     let mut unconfirmed = typed(MON_UTC + 3, 1);
     unconfirmed.status = UtteranceStatus::InsertUnconfirmed;
     rows.push(unconfirmed);
+    // 앱이 넣지 못했다고 알린 발화는 넣을 글이 있어도 입력 성공이 아니다(D-78).
+    let mut not_inserted = typed(MON_UTC + 4, 7);
+    not_inserted.status = UtteranceStatus::InsertFailed;
+    not_inserted.audio_ms = Some(5_000);
+    rows.push(not_inserted);
 
     let report = run(&rows, &request(None, MON_UTC + DAY), &settings());
     assert_eq!(report.summary.dictations, 3);
@@ -126,8 +131,9 @@ fn undelivered_utterances_are_left_out_of_usage_but_counted_for_stability() {
         report.summary.spoken_ms, 0,
         "취소·실패·빈 발화의 말한 시간은 빠진다"
     );
-    assert_eq!(report.stability.utterances, 6);
+    assert_eq!(report.stability.utterances, 7);
     assert_eq!(report.stability.insert_unconfirmed, 1);
+    assert_eq!(report.stability.insert_failed, 1);
     let status = |key: &str| {
         report
             .stability
@@ -139,6 +145,7 @@ fn undelivered_utterances_are_left_out_of_usage_but_counted_for_stability() {
     assert_eq!(status("cancelled"), Some(1));
     assert_eq!(status("failed"), Some(1));
     assert_eq!(status("empty"), Some(1));
+    assert_eq!(status("insert_failed"), Some(1));
 }
 
 #[test]
@@ -914,6 +921,7 @@ const EXPECTED_KEYS: &[&str] = &[
     "stability",
     "stability.fallback",
     "stability.fallback_rate",
+    "stability.insert_failed",
     "stability.insert_unconfirmed",
     "stability.llm_called",
     "stability.provider_failures",

@@ -182,11 +182,12 @@ fn render(report: &StatsReport) -> String {
     let st = &report.stability;
     w!(
         out,
-        "안정성: 폴백 {}/{} ({}), 붙여넣기 미확인 {}",
+        "안정성: 폴백 {}/{} ({}), 붙여넣기 미확인 {}, 입력하지 못함 {}",
         st.fallback,
         st.llm_called,
         percent(st.fallback_rate),
-        st.insert_unconfirmed
+        st.insert_unconfirmed,
+        st.insert_failed
     );
     if !report.cost.providers.is_empty() {
         w!(out, "비용:");

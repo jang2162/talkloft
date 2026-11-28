@@ -49,12 +49,14 @@ test("알림 색: 클립보드는 주의, 입력 실패는 오류, 기록 없음
 });
 
 test("기록 상태: 클립보드에만·실패는 눈에 띄고 할 일을 알린다", () => {
-  for (const status of ["clipboard_only", "failed", "insert_unconfirmed"]) {
+  for (const status of ["clipboard_only", "failed", "insert_unconfirmed", "insert_failed"]) {
     const view = historyStatus(status);
     assert.ok(view.tone === "warn" || view.tone === "error", status);
     assert.ok(view.hint, status);
   }
   assert.deepEqual(historyStatus("inserted"), { label: "입력함", tone: "ok", hint: null });
+  // 키보드가 넣지 못했다고 알린 발화(D-78)는 실패 색이다. 데스크톱 알림의 `insert_failed`(기록은 `failed`)와 다르다.
+  assert.deepEqual([historyStatus("insert_failed").label, historyStatus("insert_failed").tone], ["넣지 못함", "error"]);
   assert.equal(historyStatus("cancelled").hint, null);
   // 무음(결정 6)은 실패가 아니다. 할 일도 없다.
   assert.deepEqual(historyStatus("empty"), { label: "들린 말 없음", tone: "info", hint: null });

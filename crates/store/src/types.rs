@@ -283,6 +283,8 @@ string_enum!(
     UtteranceStatus {
         Inserted => "inserted",
         InsertUnconfirmed => "insert_unconfirmed",
+        // 넣을 글이 있었고 앱이 입력 칸에 넣지 못했다고 알렸다(D-78, Android `report_insert`).
+        InsertFailed => "insert_failed",
         ClipboardOnly => "clipboard_only",
         Cancelled => "cancelled",
         Failed => "failed",

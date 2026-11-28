@@ -4,7 +4,7 @@
 //! 검사) → 기록. 다른 것은 오디오 출처(cpal 대신 [`FedAudio`])와 STT 칸(이 기기 칸 없음, D-73)뿐이다.
 //!
 //! 결과의 입력(`commitText`)은 Kotlin 이 한다. 기록에는 처리가 끝난 때 `insert_unconfirmed` 로 남기고, Kotlin 이
-//! 입력 결과를 [`crate::TalkloftCore::report_insert`] 로 알린다.
+//! 입력 결과를 [`crate::TalkloftCore::report_insert`] 로 알린다(넣었으면 `inserted`, 넣지 못했으면 `insert_failed`, D-78).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -100,7 +100,8 @@ pub enum DictationStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum InsertResult {
     Inserted,
-    /// `commitText` 가 거짓이거나 그 사이 `InputConnection` 이 바뀌었다. 기록은 `insert_unconfirmed` 그대로다.
+    /// `commitText` 가 거짓이거나 그 사이 `InputConnection` 이 바뀌었다(키보드가 내려간 때 포함). 기록은
+    /// `insert_failed` 가 된다(D-78).
     Failed,
 }
 
@@ -746,28 +747,34 @@ fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// `report_insert` 의 몸통: 입력 결과로 기록의 `status` 를 고친다. 바꿀 행(`insert_unconfirmed`)이 있었으면 `true`.
+/// `report_insert` 의 몸통: 입력 결과로 기록의 `status` 를 고친다(D-78). 바꾼 행이 있었으면 `true`.
 pub(crate) fn report_insert(
     host: &Host,
     id: &UtteranceId,
     result: InsertResult,
 ) -> Result<bool, TalkloftError> {
-    let pending = UtteranceStatus::InsertUnconfirmed;
-    let to = match result {
-        InsertResult::Inserted => UtteranceStatus::Inserted,
-        // 넣지 못했으면 `insert_unconfirmed` 그대로 둔다(「주의 필요」에 보인다). `failed` 는 storage.md 에서
-        // 「입력할 글이 없음」(`final_text` NULL)이라 쓰지 않는다. 같은 상태로 쓰면 행이 있는지만 본다.
-        InsertResult::Failed => pending,
+    use UtteranceStatus::{InsertFailed, InsertUnconfirmed, Inserted};
+    // 넣었으면 처리 끝의 `insert_unconfirmed` 에서도, 넣지 못한 뒤 「넣기」로 넣은 `insert_failed` 에서도 `inserted`.
+    // 넣지 못했으면 `insert_failed` — `failed` 는 「입력할 글이 없음」(`final_text` NULL)이라 쓰지 않는다.
+    let (from, to): (&[UtteranceStatus], UtteranceStatus) = match result {
+        InsertResult::Inserted => (&[InsertUnconfirmed, InsertFailed], Inserted),
+        InsertResult::Failed => (&[InsertUnconfirmed], InsertFailed),
     };
     let store = host.store().lock().unwrap_or_else(PoisonError::into_inner);
-    let changed = store
-        .update_utterance_status(id, pending, to)
-        .map_err(|error| {
-            tracing::warn!(utterance = %id, %error, "insert result not recorded");
-            TalkloftError::Storage {
-                code: "history_db".to_owned(),
-            }
-        })?;
+    let mut changed = false;
+    for &pending in from {
+        changed = store
+            .update_utterance_status(id, pending, to)
+            .map_err(|error| {
+                tracing::warn!(utterance = %id, %error, "insert result not recorded");
+                TalkloftError::Storage {
+                    code: "history_db".to_owned(),
+                }
+            })?;
+        if changed {
+            break;
+        }
+    }
     tracing::info!(utterance = %id, result = ?result, changed, "insert reported");
     Ok(changed)
 }

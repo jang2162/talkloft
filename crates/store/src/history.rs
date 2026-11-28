@@ -11,9 +11,10 @@ use crate::types::{SensitiveText, UnixMillis, UtteranceStatus};
 pub const ATTENTION_WINDOW_MS: i64 = 168 * 60 * 60 * 1000;
 
 /// 「주의 필요」인 상태. 사용자가 결과를 받았는지 확인하지 못했거나 받지 못한 발화다.
-pub const ATTENTION_STATUSES: [UtteranceStatus; 3] = [
+pub const ATTENTION_STATUSES: [UtteranceStatus; 4] = [
     UtteranceStatus::ClipboardOnly,
     UtteranceStatus::InsertUnconfirmed,
+    UtteranceStatus::InsertFailed,
     UtteranceStatus::Failed,
 ];
 
@@ -65,7 +66,7 @@ pub fn attention_since(now: UnixMillis) -> UnixMillis {
 
 /// 「주의 필요」 조건. `?since` 는 기간 시작(포함). 상태 이름은 [`ATTENTION_STATUSES`] 와 같아야 한다(시험이 지킨다).
 const ATTENTION_WHERE: &str = "u.created_at >= :since \
-    AND u.status IN ('clipboard_only', 'insert_unconfirmed', 'failed')";
+    AND u.status IN ('clipboard_only', 'insert_unconfirmed', 'insert_failed', 'failed')";
 
 /// 목록이 보이는 결과. `history.rs`(앱)의 `item` 과 같은 순서다.
 const SHOWN_TEXT: &str = "COALESCE((SELECT c.corrected_text FROM correction c \
@@ -482,6 +483,13 @@ mod tests {
             NOW - HOUR,
             with(UtteranceStatus::InsertUnconfirmed, Some("b")),
         );
+        // Android 가 넣지 못했다고 알린 발화(D-78).
+        let not_inserted = put(
+            &store,
+            &device,
+            NOW - 2 * HOUR,
+            with(UtteranceStatus::InsertFailed, Some("d")),
+        );
         let failed = put(
             &store,
             &device,
@@ -503,7 +511,7 @@ mod tests {
         );
         assert!(store.delete_utterance(&gone).unwrap());
 
-        assert_eq!(store.attention_count(UnixMillis(NOW)).unwrap(), 3);
+        assert_eq!(store.attention_count(UnixMillis(NOW)).unwrap(), 4);
         let chip = HistoryQuery {
             show: HistoryShow::Attention,
             limit: 100,
@@ -511,11 +519,11 @@ mod tests {
         };
         assert_eq!(
             ids(&store, &chip),
-            vec![failed, unconfirmed, edge],
+            vec![failed, unconfirmed, not_inserted, edge],
             "칩과 배지가 같은 수"
         );
         // 시간이 지나면 저절로 빠진다.
-        assert_eq!(store.attention_count(UnixMillis(NOW + 1)).unwrap(), 2);
+        assert_eq!(store.attention_count(UnixMillis(NOW + 1)).unwrap(), 3);
         assert_eq!(
             attention_since(UnixMillis(NOW)),
             UnixMillis(NOW - 168 * HOUR)
@@ -571,7 +579,15 @@ mod tests {
             .iter()
             .map(UtteranceStatus::as_str)
             .collect();
-        assert_eq!(names, ["clipboard_only", "insert_unconfirmed", "failed"]);
+        assert_eq!(
+            names,
+            [
+                "clipboard_only",
+                "insert_unconfirmed",
+                "insert_failed",
+                "failed"
+            ]
+        );
     }
 
     /// 검색 방식(`LIKE` 대 FTS5)을 정한 측정(storage.md 「운영」). 파일 DB 에 발화 `n` 건(한국어·영어 섞인 40~80자, 10% 는

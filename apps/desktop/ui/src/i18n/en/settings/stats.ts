@@ -101,6 +101,9 @@ export const stats = {
     unconfirmed: "Paste unconfirmed",
     unconfirmedValue: (n: number) => String(n),
     unconfirmedTitle: "Dictations whose paste couldn't be confirmed",
+    insertFailed: "Not inserted",
+    insertFailedValue: (n: number) => String(n),
+    insertFailedTitle: "Dictations the keyboard reported it couldn't insert into the field. Not counted as typed",
     guardFailed: "Output check failed",
     guardFailedTitle: (total: number, n: number) => `${n} of ${total} checked outputs failed the check`,
     reasons: {

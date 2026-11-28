@@ -129,11 +129,12 @@ export type RecentChip = { label: string; tone: Tone; icon: IconName };
 const CHIP_ICONS: Record<string, IconName> = {
   clipboard_only: "clip",
   insert_unconfirmed: "alert",
+  insert_failed: "alert",
   failed: "alert",
 };
 
 /**
- * 최근 기록 한 줄의 상태 칩. 「주의 필요」 셋(storage.md 「수정을 어떻게 수집하나」)만 칩이고 나머지는 칩 없이 꺾쇠다.
+ * 최근 기록 한 줄의 상태 칩. 「주의 필요」 넷(storage.md 「수정을 어떻게 수집하나」)만 칩이고 나머지는 칩 없이 꺾쇠다.
  * 글자는 기록 화면과 같은 `historyStatus` 다.
  */
 export function recentChip(status: string): RecentChip | null {

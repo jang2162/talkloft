@@ -555,6 +555,7 @@ pub fn render_preview(preview: &Preview) -> String {
             ("프로필", &part.profiles),
             ("용어", &part.vocabulary),
             ("치환", &part.replacements),
+            ("언어 팩", &part.language_packs),
         ] {
             for (verb, items) in [
                 ("더함", &changes.added),
@@ -606,6 +607,7 @@ pub(crate) fn preview_json(preview: &Preview) -> Value {
                     "profiles": changes(&part.profiles),
                     "vocabulary": changes(&part.vocabulary),
                     "replacements": changes(&part.replacements),
+                    "language_packs": changes(&part.language_packs),
                 })
             })
             .collect(),

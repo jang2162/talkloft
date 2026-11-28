@@ -5,6 +5,8 @@
 //! - [`LanguagePack::layer`]: 주 언어 팩 하나와 고른 혼용 칸으로 그 발화의 언어 층을 만든다.
 //! - [`default_layer`]: 사용자가 고르는 설정이 생기기 전(작업 B)까지 늘 쓰는 `ko` + `[en]`.
 //!
+//! - [`import`]: 파일로 가져오는 팩의 미리보기와 설정 DB 본문 다시 읽기(작업 C). [`view`]: 사전 화면 「팩에서」 묶음의 값.
+//!
 //! 이 모듈은 값만 만든다. 프롬프트 조립·치환·말투 분류는 talkloft-core 가 이 값으로 한다.
 
 use std::collections::{BTreeMap, HashSet};
@@ -20,6 +22,9 @@ use crate::de::{FileContext, decode};
 use crate::diagnostic::{Diagnostic, KeyPath, Severity};
 use crate::dictionary::{Dictionary, Replacement};
 use crate::yaml;
+
+pub mod import;
+pub mod view;
 
 /// 이 앱이 읽는 팩 파일 형식의 판. 이보다 새 `format` 은 읽지 않는다 — 모르는 키가 프롬프트에 들어갈 내용일 수 있어,
 /// 반쯤 읽은 팩으로 받아쓰지 않는다(설정 YAML 의 「아는 키만 읽는다」와 다르다).
@@ -486,6 +491,30 @@ pub fn bundled_text(id: &str) -> Option<&'static str> {
         .iter()
         .find(|(i, _)| *i == id)
         .map(|(_, t)| *t)
+}
+
+/// 이 기기에서 그 `id` 로 쓰는 팩과 출처. 가져온 팩(`imported`, 설정 DB `language_pack`)이 같은 `id` 의 내장 팩보다
+/// 앞선다(D-76 「어디서 받는가」: 내장 팩과 `id` 가 같으면 이 기기에서 내장 팩 대신 쓴다).
+pub fn find<'a>(imported: &'a [LanguagePack], id: &str) -> Option<(&'a LanguagePack, PackSource)> {
+    imported
+        .iter()
+        .find(|p| p.id == id)
+        .map(|p| (p, PackSource::Imported))
+        .or_else(|| bundled_pack(id).map(|p| (p, PackSource::Bundled)))
+}
+
+/// 이 기기에서 고를 수 있는 팩 전부(`id` 순). 같은 `id` 는 가져온 팩 하나만 든다.
+pub fn available(imported: &[LanguagePack]) -> Vec<(&LanguagePack, PackSource)> {
+    let mut ids: Vec<&str> = bundled()
+        .iter()
+        .map(|p| p.id.as_str())
+        .chain(imported.iter().map(|p| p.id.as_str()))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids.into_iter()
+        .filter_map(|id| find(imported, id))
+        .collect()
 }
 
 static DEFAULT_LAYER: LazyLock<LanguageLayer> = LazyLock::new(|| {

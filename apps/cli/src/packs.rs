@@ -1,5 +1,6 @@
-//! `talkloft packs` (D-76 「기여 안내와 기여 검증」, docs/guides/design/language-packs.md 「CLI」). 팩 파일과 앱 내장 팩을
-//! 읽기만 한다 — 설정 DB 에 쓰지 않고 네트워크를 쓰지 않는다. 팩을 가져오는 `packs import`·`remove` 는 작업 C 다.
+//! `talkloft packs` (D-76 「기여 안내와 기여 검증」·「어디서 받는가」, docs/guides/design/language-packs.md 「CLI」). 네트워크를
+//! 쓰지 않는다. `import`·`remove` 만 설정 DB 에 쓰고(앱과 같은 쓰기 경로, 변경 기록 출처 `import`), `--yes` 없이는
+//! 미리보기만 보인다(`talkloft settings import` 와 같다). 나머지는 팩 파일·내장 팩·설정 DB 를 읽기만 한다.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -8,7 +9,14 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
+use talkloft_config::Platform;
+use talkloft_config::packs::import::{
+    PackPreview, Replaces, layer_text, preview_file as import_preview,
+};
 use talkloft_config::packs::{self, LanguageLayer, LanguagePack, PackSource};
+use talkloft_config::settings::Change;
+use talkloft_runtime::settings::{Edit, LoadedSettings, read_checked, write};
+use talkloft_store::{SettingsChange, SettingsStore};
 
 use crate::output;
 
@@ -19,12 +27,37 @@ pub struct PacksArgs {
     /// 결과를 JSON 으로 표준 출력에 쓴다
     #[arg(long, global = true)]
     json: bool,
+    /// 데이터 폴더(설정 DB가 있는 곳). `list`·`import`·`remove` 가 본다. 없으면 이 OS 의 기본 위치
+    #[arg(long, global = true)]
+    data_dir: Option<PathBuf>,
+}
+
+impl PacksArgs {
+    pub fn data_dir(&self) -> Option<&Path> {
+        self.data_dir.as_deref()
+    }
 }
 
 #[derive(Subcommand)]
 enum PacksCommand {
-    /// 앱 내장 언어 팩 목록(id·판·상태·이름·혼용 언어)
+    /// 이 기기의 언어 팩 목록: 앱 내장 팩과 가져온 팩(id·판·상태·이름·혼용 언어·출처)
     List,
+    /// 팩 파일을 이 기기의 설정 DB 에 가져온다. 미리보기에 메타데이터·항목 수·언어 층 전문을 보인다. --yes 없이는 쓰지 않는다
+    Import {
+        /// `pack.yaml` 또는 팩 디렉터리
+        path: PathBuf,
+        /// 미리보기 뒤 실제로 쓴다
+        #[arg(long)]
+        yes: bool,
+    },
+    /// 가져온 팩을 지운다. 같은 id 의 내장 팩이 있으면 그 뒤로 그것을 쓴다. --yes 없이는 쓰지 않는다
+    Remove {
+        /// 팩 id
+        id: String,
+        /// 미리보기 뒤 실제로 지운다
+        #[arg(long)]
+        yes: bool,
+    },
     /// 팩 하나의 메타데이터·항목 수·언어 층. 내장 팩 id 나 팩 파일(디렉터리면 그 안의 pack.yaml)
     Show {
         /// 내장 팩 id(`ko`) 또는 `pack.yaml`·팩 디렉터리 경로
@@ -58,8 +91,11 @@ enum PacksCommand {
 
 pub fn run(args: PacksArgs) -> ExitCode {
     let json = args.json;
+    let data_dir = args.data_dir;
     let (name, result) = match args.command {
-        PacksCommand::List => ("packs list", list(json)),
+        PacksCommand::List => ("packs list", list(data_dir, json)),
+        PacksCommand::Import { path, yes } => ("packs import", import(data_dir, &path, yes, json)),
+        PacksCommand::Remove { id, yes } => ("packs remove", remove(data_dir, &id, yes, json)),
         PacksCommand::Show { pack, mixed } => ("packs show", show(&pack, &mixed, json)),
         PacksCommand::Check { paths, license } => {
             ("packs check", check(&paths, license.as_deref(), json))
@@ -138,20 +174,66 @@ pub(crate) fn layer_of(
     Ok(layer)
 }
 
-fn list(json: bool) -> Result<bool> {
-    let packs: Vec<Value> = packs::bundled().iter().map(summary).collect();
+/// 이 기기에 가져온 팩. 설정 DB 가 없거나 읽지 못하면 빈 목록과 그 까닭이다(`list` 는 내장 팩만이라도 보인다).
+fn imported_packs(data_dir: Option<PathBuf>) -> (Vec<LanguagePack>, Option<String>) {
+    let path = match crate::settings::data_dir(data_dir) {
+        Ok(dir) => SettingsStore::path_in(dir),
+        Err(error) => return (Vec::new(), Some(format!("{error:#}"))),
+    };
+    if !path.exists() {
+        return (Vec::new(), None);
+    }
+    let read = SettingsStore::open_read_only(&path)
+        .map_err(|e| crate::settings::open_error(&path, e))
+        .and_then(|store| {
+            read_checked(&store, Platform::current())
+                .map_err(|u| crate::settings::refused(&path, &u))
+        });
+    match read {
+        Ok(loaded) => (loaded.settings.language_packs, None),
+        Err(error) => (Vec::new(), Some(format!("{error:#}"))),
+    }
+}
+
+fn list(data_dir: Option<PathBuf>, json: bool) -> Result<bool> {
+    let (imported, problem) = imported_packs(data_dir);
+    let available = packs::available(&imported);
     if json {
-        print_json(&json!({ "packs": packs }))?;
+        let packs: Vec<Value> = available
+            .iter()
+            .map(|(pack, source)| {
+                let mut value = summary(pack);
+                value["source"] = source.as_str().into();
+                if *source == PackSource::Imported
+                    && let Some(bundled) = packs::bundled_pack(&pack.id)
+                {
+                    value["bundled_revision"] = bundled.revision.into();
+                }
+                value
+            })
+            .collect();
+        print_json(&json!({ "packs": packs, "settings_problem": problem }))?;
         return Ok(true);
     }
     let mut out = String::new();
-    let _ = writeln!(out, "| id | 판 | 상태 | 이름 | 혼용 언어 | 라이선스 |");
-    let _ = writeln!(out, "| --- | --- | --- | --- | --- | --- |");
-    for pack in packs::bundled() {
+    let _ = writeln!(
+        out,
+        "| id | 판 | 상태 | 이름 | 혼용 언어 | 라이선스 | 출처 |"
+    );
+    let _ = writeln!(out, "| --- | --- | --- | --- | --- | --- | --- |");
+    for (pack, source) in &available {
         let mixed: Vec<&str> = pack.mixed.keys().map(String::as_str).collect();
+        let origin = match (source, packs::bundled_pack(&pack.id)) {
+            (PackSource::Imported, Some(b)) if b.revision > pack.revision => {
+                format!("가져온 팩 (앱에 더 새 판 rev {})", b.revision)
+            }
+            (PackSource::Imported, Some(_)) => "가져온 팩 (내장 팩 대신)".to_owned(),
+            (PackSource::Imported, None) => "가져온 팩".to_owned(),
+            _ => "앱 내장".to_owned(),
+        };
         let _ = writeln!(
             out,
-            "| {} | rev {} | {} | {} ({}, {}) | {} | {} |",
+            "| {} | rev {} | {} | {} ({}, {}) | {} | {} | {} |",
             pack.id,
             pack.revision,
             status(pack),
@@ -163,13 +245,16 @@ fn list(json: bool) -> Result<bool> {
             } else {
                 mixed.join(", ")
             },
-            pack.license
+            pack.license,
+            origin
         );
     }
-    let _ = writeln!(
-        out,
-        "\n앱 내장 팩이다. 파일로 가져온 팩은 아직 없다(D-76 작업 C)."
-    );
+    if let Some(problem) = problem {
+        let _ = writeln!(
+            out,
+            "\n설정 DB 를 읽지 못해 가져온 팩은 보이지 않는다: {problem}"
+        );
+    }
     output::print(&out)?;
     Ok(true)
 }
@@ -473,6 +558,210 @@ fn schema(output_path: Option<&Path>) -> Result<bool> {
         }
         None => output::print(&text)?,
     }
+    Ok(true)
+}
+
+// --- import·remove ------------------------------------------------------------------------
+
+/// `import`·`remove` 가 연 설정 DB 와 그 값. `--yes` 일 때만 쓰기 연결로 연다. 읽지 못하는 설정 DB 에는 쓰지 않는다.
+fn open_settings(
+    data_dir: Option<PathBuf>,
+    write: bool,
+) -> Result<(PathBuf, Option<SettingsStore>, LoadedSettings)> {
+    let data_dir = crate::settings::data_dir(data_dir)?;
+    let path = SettingsStore::path_in(&data_dir);
+    let platform = Platform::current();
+    if write {
+        let store = SettingsStore::open_existing(&path)
+            .map_err(|e| crate::settings::open_error(&path, e))?;
+        let loaded =
+            read_checked(&store, platform).map_err(|u| crate::settings::refused(&path, &u))?;
+        Ok((data_dir, Some(store), loaded))
+    } else {
+        let store = SettingsStore::open_read_only(&path)
+            .map_err(|e| crate::settings::open_error(&path, e))?;
+        let loaded =
+            read_checked(&store, platform).map_err(|u| crate::settings::refused(&path, &u))?;
+        Ok((data_dir, None, loaded))
+    }
+}
+
+fn write_pack_change(
+    data_dir: &Path,
+    store: &mut SettingsStore,
+    change: Change,
+) -> Result<Option<SettingsChange>> {
+    let written = write(
+        store,
+        crate::settings::device_id(data_dir)?,
+        Platform::current(),
+        Edit::Import(change),
+    )?;
+    Ok(written.change)
+}
+
+fn import(data_dir: Option<PathBuf>, path: &Path, yes: bool, json: bool) -> Result<bool> {
+    let file = pack_file(path);
+    let text = std::fs::read_to_string(&file)
+        .with_context(|| format!("{} 을 읽을 수 없다", file.display()))?;
+    let (data_dir, mut store, current) = open_settings(data_dir, yes)?;
+    let preview = match import_preview(&current.settings.language_packs, &file, &text) {
+        Ok(preview) => preview,
+        Err(errors) => bail!(
+            "{} 은 언어 팩으로 읽을 수 없다 (`talkloft packs check` 로 본다):\n{}",
+            file.display(),
+            talkloft_config::Diagnostics(errors)
+        ),
+    };
+    let change = match (&mut store, preview.unchanged) {
+        (Some(store), false) => write_pack_change(
+            &data_dir,
+            store,
+            Change::PutLanguagePack(preview.pack.clone()),
+        )?,
+        _ => None,
+    };
+    if json {
+        print_json(&json!({
+            "preview": preview,
+            "written": change.is_some(),
+            "change": change.as_ref().map(|c| c.id.to_string()),
+        }))?;
+        return Ok(true);
+    }
+    let mut out = render_import(&preview);
+    match (&change, preview.unchanged, yes) {
+        (_, true, _) => out.push_str("같은 팩이 이미 있어 쓰지 않았다\n"),
+        (Some(change), _, _) => {
+            let _ = writeln!(
+                out,
+                "가져왔다. 되돌리려면 `talkloft settings undo {}`. 앱이 켜져 있으면 2초 안에 반영한다",
+                change.id
+            );
+            let _ = writeln!(
+                out,
+                "주 언어로 고르기 전에는 받아쓰기에 쓰이지 않는다(설정 창 「기본 설정 → 입력 → 받아쓰기 언어」 또는 dictionary.yaml `language.primary`)."
+            );
+        }
+        (None, _, false) => out.push_str(
+            "미리보기만 했다. 위 언어 층의 줄은 정리 프롬프트에 그대로 들어간다. 읽어 보고 쓰려면 --yes 를 붙인다\n",
+        ),
+        (None, _, true) => out.push_str("썼다\n"),
+    }
+    output::print(&out)?;
+    Ok(true)
+}
+
+fn render_import(preview: &PackPreview) -> String {
+    let pack = &preview.pack;
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "{} rev {} ({}) — {} / {} / {}",
+        pack.id,
+        pack.revision,
+        status(pack),
+        pack.name.native,
+        pack.name.ko,
+        pack.name.en
+    );
+    let _ = writeln!(
+        out,
+        "라이선스: {} · 만든 사람: {}",
+        pack.license,
+        pack.authors.join(", ")
+    );
+    match preview.replaces {
+        Some(Replaces::Imported { revision }) => {
+            let _ = writeln!(out, "이 기기에 가져온 같은 팩(rev {revision})을 바꾼다");
+        }
+        Some(Replaces::Bundled { revision }) => {
+            let _ = writeln!(
+                out,
+                "앱 내장 팩 `{}`(rev {revision}) 대신 이 기기에서 쓴다. 지우면 내장 팩으로 돌아간다",
+                pack.id
+            );
+        }
+        None => {}
+    }
+    let c = &preview.counts;
+    let _ = writeln!(
+        out,
+        "팩 전체: 용어 {} · 치환 {} · 언어 자리 줄 {} · 스타일 뒤 줄 {} · 고정 예시 {} · 스타일 예시 {} · 치환 시험 {}",
+        c.vocabulary,
+        c.replacements,
+        c.rules,
+        c.style_rules,
+        c.common_examples,
+        c.style_examples,
+        c.tests
+    );
+    let mixed: Vec<&str> = pack.mixed.keys().map(String::as_str).collect();
+    let _ = writeln!(
+        out,
+        "혼용 언어 칸: {}",
+        if mixed.is_empty() {
+            "없음".to_owned()
+        } else {
+            mixed.join(", ")
+        }
+    );
+    let _ = writeln!(
+        out,
+        "\n## 언어 층 전문 (정리 프롬프트의 시스템 줄에 그대로 들어간다)\n"
+    );
+    out.push_str(&layer_text(&preview.sections));
+    out
+}
+
+fn remove(data_dir: Option<PathBuf>, id: &str, yes: bool, json: bool) -> Result<bool> {
+    let (data_dir, mut store, current) = open_settings(data_dir, yes)?;
+    let Some(pack) = current.settings.language_packs.iter().find(|p| p.id == id) else {
+        bail!(
+            "`{id}` 은 이 기기에 가져온 팩이 아니다(`talkloft packs list`). 내장 팩은 지울 수 없다"
+        );
+    };
+    let fallback = packs::bundled_pack(id).map(|b| b.revision);
+    let change = match &mut store {
+        Some(store) => {
+            write_pack_change(&data_dir, store, Change::RemoveLanguagePack(id.to_owned()))?
+        }
+        None => None,
+    };
+    if json {
+        print_json(&json!({
+            "id": id,
+            "revision": pack.revision,
+            "bundled_revision": fallback,
+            "written": change.is_some(),
+            "change": change.as_ref().map(|c| c.id.to_string()),
+        }))?;
+        return Ok(true);
+    }
+    let mut out = String::new();
+    let _ = writeln!(out, "가져온 팩 {id} rev {}", pack.revision);
+    match fallback {
+        Some(revision) => {
+            let _ = writeln!(out, "지우면 앱 내장 팩 `{id}`(rev {revision})을 쓴다");
+        }
+        None => {
+            let _ = writeln!(
+                out,
+                "이 팩을 주 언어로 고른 설정(사전·프로필)이 있으면 지우지 못한다 — 먼저 다른 팩을 고른다"
+            );
+        }
+    }
+    match change {
+        Some(change) => {
+            let _ = writeln!(
+                out,
+                "지웠다. 되돌리려면 `talkloft settings undo {}`",
+                change.id
+            );
+        }
+        None => out.push_str("미리보기만 했다. 지우려면 --yes 를 붙인다\n"),
+    }
+    output::print(&out)?;
     Ok(true)
 }
 

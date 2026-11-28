@@ -52,6 +52,7 @@ pub fn settings_from_rows(rows: &SettingsSnapshot) -> (Settings, Vec<Diagnostic>
                     Part::PromptExamples => settings.prompt_examples = document,
                     Part::Dictionary => settings.dictionary.language = document,
                     Part::PromptRules => unreachable!("위에서 갈랐다"),
+                    Part::LanguagePacks => unreachable!("Part::ALL 에 없다"),
                 },
                 None => problems.push(not_a_map(part.name(), KeyPath::root())),
             },
@@ -86,6 +87,14 @@ pub fn settings_from_rows(rows: &SettingsSnapshot) -> (Settings, Vec<Diagnostic>
                 Part::Dictionary.name(),
                 KeyPath::root().key("replacements").index(i),
             )),
+        }
+    }
+    // 가져온 언어 팩(D-76 작업 C): 본문을 가져올 때와 같은 로더로 다시 읽는다. 읽지 못하면 그 행 자리(`language_pack/<id>`)의
+    // 진단이고 내용은 싣지 않는다 — 팩 로더의 진단은 키 경로와 사유뿐이다.
+    for row in &rows.language_packs {
+        match talkloft_config::packs::import::parse_stored(&row.id, row.body.expose()) {
+            Ok(pack) => settings.language_packs.push(pack),
+            Err(diagnostics) => problems.extend(diagnostics.into_iter().filter(|d| d.is_error())),
         }
     }
     (settings, problems)
@@ -135,6 +144,7 @@ pub fn write_rows(
             Part::PromptStyles => non_empty(&after.prompt_styles),
             Part::PromptExamples => non_empty(&after.prompt_examples),
             Part::Dictionary => non_empty(&after.dictionary.language),
+            Part::LanguagePacks => unreachable!("Part::ALL 에 없다"),
         };
         match body {
             Some(body) => {
@@ -216,6 +226,19 @@ pub fn write_rows(
             &entry.key,
             &position,
             &Value::Object(entry.body.clone()).to_string(),
+        )?;
+    }
+
+    for row in &rows.language_packs {
+        if !after.language_packs.iter().any(|p| p.id == row.id) {
+            w.delete_language_pack(&row.id)?;
+        }
+    }
+    for pack in &after.language_packs {
+        w.put_language_pack(
+            &pack.id,
+            pack.revision,
+            &talkloft_config::packs::import::stored_body(pack),
         )?;
     }
     Ok(())

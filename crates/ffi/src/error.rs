@@ -145,6 +145,7 @@ fn edit_error(error: &EditError) -> TalkloftError {
         EditError::ProfileExists => TalkloftError::config("profile_exists", ""),
         EditError::NoReplacement => TalkloftError::config("no_replacement", ""),
         EditError::ReplacementExists => TalkloftError::config("replacement_exists", ""),
+        EditError::NoLanguagePack(_) => TalkloftError::config("no_language_pack", ""),
     }
 }
 

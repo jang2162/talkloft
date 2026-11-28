@@ -224,7 +224,12 @@ pub(crate) fn check(
         validate::profiles(profiles, platform, &contexts.profiles, &mut diagnostics);
     }
     if let (Some(dictionary), true) = (&mut dictionary, plan.dictionary) {
-        validate::dictionary(dictionary, &contexts.dictionary, &mut diagnostics);
+        validate::dictionary(
+            dictionary,
+            &settings.language_packs,
+            &contexts.dictionary,
+            &mut diagnostics,
+        );
     }
     if let (Some(styles), true) = (&styles, plan.styles) {
         validate::styles(styles, &contexts.styles, &mut diagnostics);
@@ -250,6 +255,7 @@ pub(crate) fn check(
             styles,
             examples,
         },
+        language_packs: settings.language_packs.clone(),
     };
     let cross_contexts = Contexts {
         config: contexts.config,

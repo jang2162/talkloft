@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 use super::{DictionaryValue, Document, Entry, PartValue, ProfilesValue, Settings};
 use crate::config_file::SttConfig;
 use crate::diagnostic::{KeyPath, Segment};
+use crate::packs::LanguagePack;
 use crate::redact::{Redacted, RedactedValue};
 
 /// 설정 화면의 STT 모델 고르기(config.md 「1단계 설정 화면」). `Debug`는 파일 경로를 가린다(redact.rs 머리의 경로 규칙).
@@ -125,9 +126,61 @@ pub enum Change {
         path: KeyPath,
         value: String,
     },
+    /// 사전 몫의 언어 문서(`language`, D-76) 안 키를 정한다(`path` 는 문서 기준: `primary`·`mixed`·`pack_dictionary`).
+    /// 설정 화면 「받아쓰기 언어」·「섞어 쓰는 언어」의 칸 하나다. 문서의 다른 키(`hide` 등)는 그대로다.
+    SetLanguageKey {
+        path: KeyPath,
+        value: Value,
+    },
+    /// 언어 문서 안 키를 지운다(내장 기본값 따름). 비게 된 부모 맵도 지운다.
+    RemoveLanguageKey {
+        path: KeyPath,
+    },
+    /// 팩 항목 하나를 끈다: `hide.vocabulary`·`hide.replacements` 에 자연 키를 끝에 더한다. 이미 있으면 그대로다. 사전 화면
+    /// 「팩에서」 묶음의 「끄기」(D-76 「팩 항목과 사용자 항목 합치기」). 쓰기 경로가 다시 읽은 목록에 얹으므로 그 사이 다른
+    /// 프로세스가 끈 항목을 덮지 않는다.
+    HidePackItem {
+        kind: PackItemKind,
+        key: String,
+    },
+    /// 끈 팩 항목을 다시 켠다(`hide` 에서 뺀다). 「팩에 없음」 줄 지우기도 이것이다. 비게 된 목록과 `hide` 맵도 지운다.
+    UnhidePackItem {
+        kind: PackItemKind,
+        key: String,
+    },
+    /// 파일로 가져온 언어 팩을 넣는다(`talkloft packs import`, D-76). 같은 `id` 가 있으면 그 자리에서 바꾸고 없으면 `id`
+    /// 순 자리에 넣는다. 검증은 가져오기가 [`crate::packs::parse_pack`] 으로 이미 했다.
+    PutLanguagePack(LanguagePack),
+    /// 가져온 언어 팩을 지운다(`talkloft packs remove`, 「가져온 팩 지우기」). 없으면 오류다. 내장 팩은 지울 수 없다 — 같은
+    /// `id` 의 내장 팩이 있으면 그 뒤로 그것을 쓴다.
+    RemoveLanguagePack(String),
     /// 여럿을 차례로 얹는다. 하나라도 실패하면 값은 그대로다. 한 칸이 키 둘을 함께 바꿀 때 쓴다(프로필 정리 방식의
     /// 「설정 화면의 방식 따름」: `llm.chain`을 지우고 `llm.enabled`를 켠다).
     Batch(Vec<Change>),
+}
+
+/// 팩 항목의 종류: 용어와 치환 규칙. `hide` 의 두 목록 이름이다.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PackItemKind {
+    Vocabulary,
+    Replacements,
+}
+
+impl PackItemKind {
+    /// `hide` 안의 목록 이름.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Vocabulary => "vocabulary",
+            Self::Replacements => "replacements",
+        }
+    }
+
+    fn hide_path(self) -> KeyPath {
+        KeyPath::root().key("hide").key(self.key())
+    }
 }
 
 impl fmt::Debug for SttModel {
@@ -216,6 +269,32 @@ impl fmt::Debug for Change {
                 .field("path", path)
                 .field("value", &Redacted(value))
                 .finish(),
+            Self::SetLanguageKey { path, value } => f
+                .debug_struct("SetLanguageKey")
+                .field("path", path)
+                .field("value", &RedactedValue(value))
+                .finish(),
+            Self::RemoveLanguageKey { path } => f
+                .debug_struct("RemoveLanguageKey")
+                .field("path", path)
+                .finish(),
+            // 용어·치환 `match` 는 자연 키라 보인다(`AddTerm`·`RemoveReplacement` 와 같다).
+            Self::HidePackItem { kind, key } => f
+                .debug_struct("HidePackItem")
+                .field("kind", kind)
+                .field("key", key)
+                .finish(),
+            Self::UnhidePackItem { kind, key } => f
+                .debug_struct("UnhidePackItem")
+                .field("kind", kind)
+                .field("key", key)
+                .finish(),
+            Self::PutLanguagePack(pack) => f
+                .debug_struct("PutLanguagePack")
+                .field("id", &pack.id)
+                .field("revision", &pack.revision)
+                .finish_non_exhaustive(),
+            Self::RemoveLanguagePack(id) => f.debug_tuple("RemoveLanguagePack").field(id).finish(),
             Self::Batch(changes) => f.debug_tuple("Batch").field(changes).finish(),
         }
     }
@@ -240,6 +319,9 @@ pub enum EditError {
     ReplacementExists,
     #[error("`{path}`: 목록이 아닌 값에는 항목을 더하거나 뺄 수 없다")]
     NotAList { path: KeyPath },
+    /// 지우려는 가져온 언어 팩이 없다(다른 곳에서 지웠거나 내장 팩이다).
+    #[error("언어 팩 `{0}` 은 가져온 팩이 아니다(내장 팩은 지울 수 없다)")]
+    NoLanguagePack(String),
 }
 
 impl Settings {
@@ -403,6 +485,56 @@ impl Settings {
                     } else {
                         set_key(body, path, Value::Array(items))?;
                     }
+                }
+            }
+            Change::SetLanguageKey { path, value } => {
+                let mut next = self.dictionary.language.clone();
+                set_key(&mut next, path, value.clone())?;
+                self.dictionary.language = next;
+            }
+            Change::RemoveLanguageKey { path } => {
+                remove_key(&mut self.dictionary.language, path)?;
+            }
+            Change::HidePackItem { kind, key } => {
+                let path = kind.hide_path();
+                let current = list_at(&self.dictionary.language, &path)?;
+                if !current.iter().any(|item| item.as_str() == Some(key)) {
+                    let mut items = current.to_vec();
+                    items.push(Value::String(key.clone()));
+                    let mut next = self.dictionary.language.clone();
+                    set_key(&mut next, &path, Value::Array(items))?;
+                    self.dictionary.language = next;
+                }
+            }
+            Change::UnhidePackItem { kind, key } => {
+                let path = kind.hide_path();
+                let language = &mut self.dictionary.language;
+                let mut items = list_at(language, &path)?.to_vec();
+                let before = items.len();
+                items.retain(|item| item.as_str() != Some(key));
+                if items.len() != before {
+                    if items.is_empty() {
+                        remove_key(language, &path)?;
+                    } else {
+                        set_key(language, &path, Value::Array(items))?;
+                    }
+                }
+            }
+            Change::PutLanguagePack(pack) => {
+                let packs = &mut self.language_packs;
+                match packs.iter_mut().find(|p| p.id == pack.id) {
+                    Some(slot) => *slot = pack.clone(),
+                    None => {
+                        let at = packs.partition_point(|p| p.id < pack.id);
+                        packs.insert(at, pack.clone());
+                    }
+                }
+            }
+            Change::RemoveLanguagePack(id) => {
+                let before = self.language_packs.len();
+                self.language_packs.retain(|p| p.id != *id);
+                if self.language_packs.len() == before {
+                    return Err(EditError::NoLanguagePack(id.clone()));
                 }
             }
             Change::Batch(changes) => {

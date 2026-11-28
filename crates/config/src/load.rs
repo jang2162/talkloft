@@ -95,6 +95,9 @@ pub struct ConfigSet {
     pub profiles: ProfilesFile,
     pub dictionary: Dictionary,
     pub prompts: Prompts,
+    /// 이 기기에 파일로 가져온 언어 팩(설정 DB `language_pack`, D-76 작업 C). 원문 묶음 길([`ConfigSet::from_sources`])은
+    /// 늘 비어 있다. 고르기·검증은 이것과 내장 팩을 함께 본다([`packs::find`]).
+    pub language_packs: Vec<packs::LanguagePack>,
 }
 
 /// 파일 간 검증이 진단 위치를 찾을 때 쓰는 파일별 문맥.
@@ -130,7 +133,7 @@ impl ConfigSet {
             validate::profiles(&file.value, platform, &file.context, &mut diagnostics);
         }
         if let Some(file) = &mut dictionary {
-            validate::dictionary(&mut file.value, &file.context, &mut diagnostics);
+            validate::dictionary(&mut file.value, &[], &file.context, &mut diagnostics);
         }
         if let Some(file) = &styles {
             validate::styles(&file.value, &file.context, &mut diagnostics);
@@ -160,6 +163,7 @@ impl ConfigSet {
                 styles: styles.value,
                 examples: examples.value,
             },
+            language_packs: Vec::new(),
         };
         validate::cross(&set, platform, &contexts, &mut diagnostics);
 
@@ -200,8 +204,12 @@ impl ConfigSet {
     /// 없다 — 검증을 거치지 않고 만든 값(시험이 손으로 만든 `ConfigSet`)이면 내장 기본값 `ko` + `[en]` 을 쓴다.
     pub fn resolve_language(&self, profile: Option<&Profile>) -> ResolvedLanguage {
         let (primary, mixed) = self.language_choice(profile);
-        let layer = packs::bundled_pack(primary)
-            .and_then(|pack| pack.layer(mixed).ok())
+        let layer = packs::find(&self.language_packs, primary)
+            .and_then(|(pack, source)| {
+                let mut layer = pack.layer(mixed).ok()?;
+                layer.source = source;
+                Some(layer)
+            })
             .unwrap_or_else(|| {
                 debug_assert!(
                     false,
@@ -379,7 +387,8 @@ parse_one!(
 );
 parse_one!(
     /// `dictionary.yaml` 하나만 읽고 검증한다.
-    parse_dictionary, Dictionary, FileKind::Dictionary, validate::dictionary
+    parse_dictionary, Dictionary, FileKind::Dictionary,
+    |d: &mut Dictionary, context, out| validate::dictionary(d, &[], context, out)
 );
 parse_one!(
     /// `prompts/styles.yaml` 하나만 읽고 검증한다.

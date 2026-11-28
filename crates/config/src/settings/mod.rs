@@ -24,10 +24,11 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::packs::LanguagePack;
 use crate::redact::{RedactedMap, RedactedOption};
 use crate::version::FileKind;
 
-pub use edit::{Change, EditError, SttModel};
+pub use edit::{Change, EditError, PackItemKind, SttModel};
 pub use emit::to_yaml;
 pub use export::{ExportFile, ExportOptions, export, snapshot};
 pub use import::{ImportFile, ImportMode, ImportOptions, Imported, import, read_import_files};
@@ -48,9 +49,13 @@ pub enum Part {
     PromptRules,
     PromptStyles,
     PromptExamples,
+    /// 파일로 가져온 언어 팩(D-76, 설정 DB `language_pack` 표). YAML 몫 파일이 아니라 [`Part::ALL`] 에 없다 — 가져오기·
+    /// 내보내기·동기화하지 않고, 변경 기록과 되돌리기의 몫 이름으로만 쓴다(`talkloft packs import·remove`).
+    LanguagePacks,
 }
 
 impl Part {
+    /// YAML 몫 파일 여섯. 가져온 언어 팩([`Part::LanguagePacks`])은 파일 몫이 아니라 넣지 않는다.
     pub const ALL: [Self; 6] = [
         Self::Config,
         Self::Profiles,
@@ -69,10 +74,11 @@ impl Part {
             Self::PromptRules => "prompt_rules",
             Self::PromptStyles => "prompt_styles",
             Self::PromptExamples => "prompt_examples",
+            Self::LanguagePacks => "language_packs",
         }
     }
 
-    /// 내보내는 폴더 기준 상대 경로.
+    /// 내보내는 폴더 기준 상대 경로. 가져온 언어 팩은 파일 몫이 아니라 몫 이름을 돌려준다(쓰이지 않는다).
     pub const fn file_name(self) -> &'static str {
         match self {
             Self::Config => "config.yaml",
@@ -81,6 +87,7 @@ impl Part {
             Self::PromptRules => "prompts/rules.md",
             Self::PromptStyles => "prompts/styles.yaml",
             Self::PromptExamples => "prompts/examples.yaml",
+            Self::LanguagePacks => "language_packs",
         }
     }
 
@@ -102,7 +109,7 @@ impl Part {
             Self::Config => Some(FileKind::Config),
             Self::Profiles => Some(FileKind::Profiles),
             Self::Dictionary => Some(FileKind::Dictionary),
-            Self::PromptRules => None,
+            Self::PromptRules | Self::LanguagePacks => None,
             Self::PromptStyles => Some(FileKind::Styles),
             Self::PromptExamples => Some(FileKind::Examples),
         }
@@ -148,6 +155,9 @@ pub struct Settings {
     pub prompt_rules: Option<String>,
     pub prompt_styles: Document,
     pub prompt_examples: Document,
+    /// 파일로 가져온 언어 팩(`language_pack` 표, D-76). `id` 순. 내장 팩과 `id` 가 같으면 이 기기에서 내장 팩 대신 쓴다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub language_packs: Vec<LanguagePack>,
 }
 
 /// 몫 하나의 값. 변경 기록이 바꾸기 전 값을 담고 되돌리기가 그것으로 바꾼다.
@@ -160,6 +170,7 @@ pub enum PartValue {
     PromptRules(Option<String>),
     PromptStyles(Document),
     PromptExamples(Document),
+    LanguagePacks(Vec<LanguagePack>),
 }
 
 impl PartValue {
@@ -171,6 +182,7 @@ impl PartValue {
             Self::PromptRules(_) => Part::PromptRules,
             Self::PromptStyles(_) => Part::PromptStyles,
             Self::PromptExamples(_) => Part::PromptExamples,
+            Self::LanguagePacks(_) => Part::LanguagePacks,
         }
     }
 }
@@ -184,6 +196,7 @@ impl Settings {
             Part::PromptRules => PartValue::PromptRules(self.prompt_rules.clone()),
             Part::PromptStyles => PartValue::PromptStyles(self.prompt_styles.clone()),
             Part::PromptExamples => PartValue::PromptExamples(self.prompt_examples.clone()),
+            Part::LanguagePacks => PartValue::LanguagePacks(self.language_packs.clone()),
         }
     }
 
@@ -196,6 +209,7 @@ impl Settings {
             PartValue::PromptRules(value) => self.prompt_rules = value,
             PartValue::PromptStyles(value) => self.prompt_styles = value,
             PartValue::PromptExamples(value) => self.prompt_examples = value,
+            PartValue::LanguagePacks(value) => self.language_packs = value,
         }
     }
 }
@@ -245,6 +259,7 @@ impl fmt::Debug for Settings {
             prompt_rules,
             prompt_styles,
             prompt_examples,
+            language_packs,
         } = self;
         f.debug_struct("Settings")
             .field("config", &RedactedMap(config))
@@ -253,6 +268,7 @@ impl fmt::Debug for Settings {
             .field("prompt_rules", &RedactedOption(prompt_rules.as_deref()))
             .field("prompt_styles", &RedactedMap(prompt_styles))
             .field("prompt_examples", &RedactedMap(prompt_examples))
+            .field("language_packs", &PackIds(language_packs))
             .finish()
     }
 }
@@ -266,6 +282,7 @@ impl fmt::Debug for PartValue {
             Part::PromptRules => "PromptRules",
             Part::PromptStyles => "PromptStyles",
             Part::PromptExamples => "PromptExamples",
+            Part::LanguagePacks => "LanguagePacks",
         });
         match self {
             Self::Config(document)
@@ -274,7 +291,19 @@ impl fmt::Debug for PartValue {
             Self::Profiles(value) => tuple.field(value),
             Self::Dictionary(value) => tuple.field(value),
             Self::PromptRules(rules) => tuple.field(&RedactedOption(rules.as_deref())),
+            Self::LanguagePacks(packs) => tuple.field(&PackIds(packs)),
         };
         tuple.finish()
+    }
+}
+
+/// 가져온 팩은 `id`·`revision` 만 보인다. 본문(프롬프트 규칙 줄·예시)은 가린다(구현 안내 규칙 3).
+struct PackIds<'a>(&'a [LanguagePack]);
+
+impl fmt::Debug for PackIds<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list()
+            .entries(self.0.iter().map(|p| format!("{}@{}", p.id, p.revision)))
+            .finish()
     }
 }

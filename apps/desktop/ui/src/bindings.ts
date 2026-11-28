@@ -744,8 +744,11 @@ export type FirstSyncView = {
 	language_hide_at_risk: boolean,
 };
 
-/**  보류 사유(sync.md 「보류」). `rejected` 의 `messages` 는 이 기기 검증의 진단 줄(몫·키 경로와 사유, 값은 없음)이다. */
-export type HeldView = { kind: "newer_schema"; found: number; supported: number } | { kind: "key_version" } | { kind: "unreadable" } | { kind: "rejected"; messages: string[] };
+/**
+ *  보류 사유(sync.md 「보류」). `rejected` 의 `messages` 는 이 기기 검증의 진단 줄(몫·키 경로와 사유, 값은 없음)이고,
+ *  `missing_language_packs` 는 받은 값이 고른, 이 기기에 없는 언어 팩 `id` 다(D-76 작업 F, 팩 본문은 없음).
+ */
+export type HeldView = { kind: "newer_schema"; found: number; supported: number } | { kind: "key_version" } | { kind: "unreadable" } | { kind: "rejected"; messages: string[]; missing_language_packs: string[] };
 
 /**  편집 창이 보일 한 건. */
 export type HistoryDetail = {

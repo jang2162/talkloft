@@ -113,6 +113,8 @@ export const sync = {
     history_missing:
       "Part of the history is missing on the server, so received history was not added. On the device that made it, disconnect, connect again and turn history back on: it uploads its history again and the next sync adds it.",
     rejected: "The received values do not fit this device's settings, so they were not applied. Fix it here (add the provider, etc.) and the next sync applies them again:",
+    missingLanguagePacks: (ids: string) =>
+      `Received settings that use the language pack ${ids}, which is not on this device. Import that pack here and they apply.`,
   },
   overwritten: (parts: string) => `Replaced by later values from another device: ${parts}`,
   overwrittenPart: (scope: string, n: number) => `${scope} ${n}`,

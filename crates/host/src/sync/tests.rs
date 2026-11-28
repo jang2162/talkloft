@@ -132,7 +132,7 @@ async fn a_received_profile_pointing_at_a_provider_missing_here_is_held_until_it
 
     // B 에는 `dg` 제공자가 없다(제공자 정의는 동기화하지 않는다). 프로필 몫이 통째로 보류된다.
     let held = sync(&b, &server).await;
-    let Some(HoldReason::Rejected { message }) = held.held.get("profiles") else {
+    let Some(HoldReason::Rejected { message, .. }) = held.held.get("profiles") else {
         panic!("profiles not held: {held:?}");
     };
     assert!(message.contains("stt.remote"), "{message}");
@@ -245,7 +245,7 @@ async fn a_received_profile_with_a_key_this_app_does_not_know_is_held() {
     sync(&a, &server).await;
 
     let held = sync(&b, &server).await;
-    let Some(HoldReason::Rejected { message }) = held.held.get("profiles") else {
+    let Some(HoldReason::Rejected { message, .. }) = held.held.get("profiles") else {
         panic!("profiles not held: {held:?}");
     };
     assert!(message.contains("더 새 판"), "{message}");
@@ -401,6 +401,48 @@ async fn a_language_choice_made_after_upgrading_beats_another_devices_upgrade_hi
     assert_eq!(language_of(&b), chosen);
 }
 
+/// language-packs.md 「확인할 것(작업 C)」의 재현: 새 3판 기기가 다른 기기의 판 올림 `hide` 를 받기 전에 언어를 고르면,
+/// 그 기기의 `language` 행(`hide` 없음)이 나중 시각이라 행째 이겨 다른 기기에서 지운 1단계 항목이 되살아난다. 막지
+/// 않고 보이게 하는 동작(D-76 C, 「팩에서」 묶음의 「쓰는 중」)이라 그 대가를 시험으로 고정한다. 바뀌면 문서를 고친다.
+#[tokio::test]
+async fn a_language_choice_made_before_receiving_the_upgrade_hide_wins_and_revives_the_item() {
+    let a = open_device(
+        "A",
+        phase1_dir("A", Some(crate::tests::PHASE1_WITHOUT_TALKLOFT)),
+    );
+    assert_eq!(language_of(&a), talkloft_hidden());
+    let b = device("B");
+    b.host
+        .write_settings(Edit::Screen(Change::SetLanguageKey {
+            path: KeyPath::root().key("mixed"),
+            value: json!([]),
+        }))
+        .unwrap();
+
+    let server = MemoryServer::new();
+    let key = SyncKey::generate(&mut OsRandom).unwrap();
+    connect(&a, &key);
+    connect(&b, &key);
+    sync(&a, &server).await;
+    sync(&b, &server).await;
+    sync(&a, &server).await;
+    let chosen = {
+        let Value::Object(m) = json!({ "mixed": [] }) else {
+            unreachable!()
+        };
+        m
+    };
+    assert_eq!(language_of(&a), chosen, "B's later row wins on A");
+    assert_eq!(language_of(&b), chosen);
+    a.host.poll_settings();
+    let stt = a.host.assembly().stt_settings(None);
+    assert!(
+        stt.vocabulary.expose().contains(&"talkloft".to_owned()),
+        "the item removed on A is used again: {:?}",
+        stt.vocabulary.expose()
+    );
+}
+
 /// 이 기기에 없는 언어 팩을 고른 받은 값은 사전 몫째 보류한다(D-76 「동기화」, D-71 「합친 결과가 이 기기에서 틀릴 때」).
 #[tokio::test]
 async fn a_received_language_pack_missing_here_holds_the_dictionary_scope() {
@@ -416,10 +458,17 @@ async fn a_received_language_pack_missing_here_holds_the_dictionary_scope() {
     sync(&a, &server).await;
 
     let held = sync(&b, &server).await;
-    let Some(HoldReason::Rejected { message }) = held.held.get("dictionary") else {
+    let Some(HoldReason::Rejected {
+        message,
+        missing_language_packs,
+    }) = held.held.get("dictionary")
+    else {
         panic!("dictionary not held: {held:?}");
     };
-    assert!(message.contains("language.primary"), "{message}");
+    // 없는 팩은 사유 코드로 따로 온다(「동기화」 화면이 「이 기기에 없는 언어 팩」 문구로 보인다). 다른 문제가 없으니
+    // 진단 줄은 비고, 팩 본문은 없다(`id` 만).
+    assert_eq!(missing_language_packs, &["ja".to_owned()]);
+    assert!(message.is_empty(), "{message}");
     assert!(language_of(&b).is_empty());
     assert!(b.host.settings_changes(10).unwrap().is_empty());
 }
@@ -469,6 +518,163 @@ async fn importing_the_missing_pack_here_lets_the_next_sync_apply_the_held_choic
     );
 }
 
+/// 가져온 팩 `ja` 를 만든다(내장 `ko` 를 `id` 만 바꾼 것).
+fn ja_pack() -> talkloft_config::packs::LanguagePack {
+    let mut ja = talkloft_config::packs::bundled_pack("ko").unwrap().clone();
+    ja.id = "ja".into();
+    ja
+}
+
+fn profile_with_language(key: &str, language: Value) -> Change {
+    let Value::Object(body) = json!({ "language": language }) else {
+        unreachable!()
+    };
+    Change::AddProfile(Entry {
+        key: key.into(),
+        body,
+    })
+}
+
+/// D-76 작업 F: 프로필의 `language` 도 같다. 이 기기에 없는 가져온 팩을 고른 받은 프로필은 프로필 몫째 보류하고,
+/// 사유에는 팩 `id` 만 있다. 같은 팩을 가져오면 다음 동기화가 얹고 그 프로필이 그 팩으로 받아쓴다.
+#[tokio::test]
+async fn a_received_profile_language_missing_here_is_held_until_the_pack_is_imported() {
+    let (server, a, b) = two_devices();
+    sync(&b, &server).await;
+    a.host
+        .write_settings(Edit::Import(Change::PutLanguagePack(Box::new(ja_pack()))))
+        .unwrap();
+    a.host
+        .write_settings(Edit::Screen(profile_with_language(
+            "notes-ja",
+            json!({ "primary": "ja", "mixed": [] }),
+        )))
+        .unwrap();
+    sync(&a, &server).await;
+
+    let held = sync(&b, &server).await;
+    let Some(HoldReason::Rejected {
+        message,
+        missing_language_packs,
+    }) = held.held.get("profiles")
+    else {
+        panic!("profiles not held: {held:?}");
+    };
+    assert_eq!(missing_language_packs, &["ja".to_owned()]);
+    assert!(message.is_empty(), "{message}");
+    assert!(!held.held.contains_key("dictionary"), "{held:?}");
+    assert!(!profile_ids(&b).contains(&"notes-ja".to_owned()));
+    // 화면이 읽는 상태에도 같은 사유가 남는다(다음 실행의 「동기화」 화면).
+    let status = b.host.sync().unwrap().status().unwrap();
+    let profiles = status
+        .scopes
+        .iter()
+        .find(|s| s.scope == "profiles")
+        .unwrap();
+    assert!(
+        matches!(&profiles.held, Some(HoldReason::Rejected { missing_language_packs, .. }) if missing_language_packs == &["ja".to_owned()]),
+        "{status:?}"
+    );
+
+    b.host
+        .write_settings(Edit::Import(Change::PutLanguagePack(Box::new(ja_pack()))))
+        .unwrap();
+    let applied = sync(&b, &server).await;
+    assert!(applied.held.is_empty(), "{applied:?}");
+    assert!(profile_ids(&b).contains(&"notes-ja".to_owned()));
+    let reloaded = b.host.poll_settings().expect("sync commit is seen");
+    assert!(reloaded.applied, "{:?}", reloaded.diagnostics);
+    let assembly = b.host.assembly();
+    let config = assembly.config();
+    let (primary, _) = config.language_choice(config.profiles.get("notes-ja"));
+    assert_eq!(primary, "ja");
+}
+
+/// 없는 팩과 다른 문제(없는 제공자)가 함께 있으면 팩은 `id` 로, 다른 문제는 진단 줄로 남는다 — 팩을 가져와도 제공자를
+/// 더해야 풀린다는 것이 화면에 보인다.
+#[tokio::test]
+async fn a_missing_pack_and_another_problem_keep_both_in_the_hold_reason() {
+    let (server, a, b) = two_devices();
+    sync(&b, &server).await;
+    a.host
+        .write_settings(Edit::Import(Change::PutLanguagePack(Box::new(ja_pack()))))
+        .unwrap();
+    a.host
+        .write_settings(Edit::Screen(Change::Batch(vec![
+            dg_provider(),
+            messenger_profile(),
+            profile_with_language("notes-ja", json!({ "primary": "ja", "mixed": [] })),
+        ])))
+        .unwrap();
+    sync(&a, &server).await;
+
+    let held = sync(&b, &server).await;
+    let Some(HoldReason::Rejected {
+        message,
+        missing_language_packs,
+    }) = held.held.get("profiles")
+    else {
+        panic!("profiles not held: {held:?}");
+    };
+    assert_eq!(missing_language_packs, &["ja".to_owned()]);
+    assert!(message.contains("stt.remote"), "{message}");
+    assert!(!message.contains("language.primary"), "{message}");
+}
+
+/// D-76 작업 F 의 끝까지 도는 시험: A 에서 고른 받아쓰기 언어·팩 항목 끄기(`hide`)·프로필 `language` 가 B 로 가고,
+/// B 에서 바꾼 것이 A 로 돌아온다. 두 기기의 실행 중 설정이 같은 팩으로 받아쓴다.
+#[tokio::test]
+async fn language_choice_hide_and_profile_language_round_trip_between_two_devices() {
+    let (server, a, b) = two_devices();
+    sync(&b, &server).await;
+    // 내장 팩은 아직 `ko` 하나라(영어 팩은 D-76 작업 D) 두 기기 모두에 가져온 `ja` 를 둔다.
+    for d in [&a, &b] {
+        d.host
+            .write_settings(Edit::Import(Change::PutLanguagePack(Box::new(ja_pack()))))
+            .unwrap();
+    }
+    a.host
+        .write_settings(Edit::Screen(Change::Batch(vec![
+            Change::SetLanguageKey {
+                path: KeyPath::root().key("primary"),
+                value: json!("ja"),
+            },
+            Change::SetLanguageKey {
+                path: KeyPath::root().key("mixed"),
+                value: json!([]),
+            },
+            profile_with_language("notes-ko", json!({ "primary": "ko", "mixed": ["en"] })),
+        ])))
+        .unwrap();
+    sync(&a, &server).await;
+    let received = sync(&b, &server).await;
+    assert!(received.held.is_empty(), "{received:?}");
+    assert_eq!(language_of(&b), language_of(&a));
+    b.host.poll_settings().expect("sync commit is seen");
+    let assembly = b.host.assembly();
+    let config = assembly.config();
+    assert_eq!(config.language_choice(None).0, "ja");
+    let (primary, mixed) = config.language_choice(config.profiles.get("notes-ko"));
+    assert_eq!((primary, mixed), ("ko", &["en".to_owned()][..]));
+
+    // B 에서 한국어 팩 항목 하나를 끄면 A 로 돌아간다(`hide` 는 `language` 행에 있다).
+    b.host
+        .write_settings(Edit::Screen(Change::HidePackItem {
+            kind: talkloft_config::settings::PackItemKind::Vocabulary,
+            key: "talkloft".into(),
+        }))
+        .unwrap();
+    sync(&b, &server).await;
+    let back = sync(&a, &server).await;
+    assert!(back.held.is_empty(), "{back:?}");
+    assert_eq!(language_of(&a), language_of(&b));
+    assert_eq!(
+        language_of(&a).get("hide"),
+        Some(&json!({ "vocabulary": ["talkloft"] }))
+    );
+    assert_eq!(language_of(&a).get("primary"), Some(&json!("ja")));
+}
+
 /// 더 새 판 앱이 `language` 에 더한 키(이 판이 모르는 키)는 프로필의 모르는 키와 같이 보류한다(D-71 C 의 게이트).
 #[tokio::test]
 async fn a_received_language_row_with_a_key_this_app_does_not_know_is_held() {
@@ -483,10 +689,15 @@ async fn a_received_language_row_with_a_key_this_app_does_not_know_is_held() {
     sync(&a, &server).await;
 
     let held = sync(&b, &server).await;
-    let Some(HoldReason::Rejected { message }) = held.held.get("dictionary") else {
+    let Some(HoldReason::Rejected {
+        message,
+        missing_language_packs,
+    }) = held.held.get("dictionary")
+    else {
         panic!("dictionary not held: {held:?}");
     };
     assert!(message.contains("더 새 판"), "{message}");
+    assert!(missing_language_packs.is_empty());
     assert!(language_of(&b).is_empty());
 }
 

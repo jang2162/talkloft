@@ -91,3 +91,10 @@ A·B·C 판단 기록과 같은 결론이다. config.md 의 `config.yaml` 예시
 - 작업 G(사람이 키로 평가)가 Deepgram `language`·`vocabulary` 기본값을 정하면 종류 칸이 만드는 제공자에 그 값을 넣을지 본다.
 - `RemoteSttView` 의 쓰지 않는 칸 정리(판단 7).
 - D-75 D: Android 가 같은 `SttDisclosure`(이번 `use_vocabulary` 반영 포함)를 화면에 잇기.
+
+## 리뷰 후속과 main(7e78002) 위로 옮김
+
+- 리뷰가 찾은 것: 판단 5(지금 `stt.remote` 가 그 종류면 그대로 둠)를 되돌려도 셸 시험 112개가 모두 통과했다. `picking_the_current_kind_again_keeps_the_current_remote_and_its_contents` 를 더했다 — `stt.remote: dg2` 이고 Deepgram 종류가 `dg`·`dg2` 둘일 때 Deepgram 을 다시 눌러도 `dg2` 이고, 「내 서버」로 갔다 오면 ID 순 첫 것(`dg`)이며, 그동안 `remote`·`dg2` 제공자 내용이 그대로인지 직접 단언한다. 판단 5 를 되돌리면 이 시험이 실패한다(커밋 뒤 되돌리고 `git checkout HEAD --` 로 복구, `git status` 깨끗).
+- config.md 「설정 화면: 음성 인식(STT) 방식」의 종류 규칙에 「지금 `stt.remote` 가 그 종류면 그대로 둔다」를 더했다(「내 서버」 쪽도 같다).
+- 영어 보존 문구를 고쳤다: 「The app asks Deepgram not to use it for model training.」, 「The app asks ElevenLabs not to keep any record (zero retention mode).」, 「Records are kept according to the ElevenLabs data policy.」.
+- `main`(7e78002, D-75 C 병합) 위로 rebase 했다. 충돌은 없었다. 합친 트리에서: `cargo fmt --all --check`·`cargo clippy --workspace --all-targets -- -D warnings` 통과, `cargo test --workspace --no-fail-fast` 102 묶음 **통과 2355 · 실패 0 · 무시 59**, UI `typecheck`·`lint`·`test`(354 통과)·`build` 통과, 바인딩 다시 만들어도 diff 없음.

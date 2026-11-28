@@ -153,3 +153,21 @@ fn it_serializes_with_snake_case_names() {
     assert_eq!(json["retention"], "not_stored");
     assert_eq!(json["selection_terms"], false);
 }
+
+/// 기기 `stt.use_vocabulary: false` 면 사전 용어는 나가지 않는다(요청의 용어 목록이 비어 있다). 화면이 「사전 용어」를
+/// 과대 표시하지 않게 한다. 선택 텍스트 용어는 그래도 실린다(D-65).
+#[test]
+fn the_device_vocabulary_switch_turns_off_dictionary_terms_only() {
+    let profiles = "  - id: cloud\n    stt: { remote: dg }\n    context: { selected_text: true }\n";
+    let s = set("  mode: remote_only\n  remote: dg\n", profiles);
+    let on = stt_disclosure(&s, s.profiles.get("cloud")).unwrap();
+    assert_eq!((on.vocabulary, on.selection_terms), (true, true));
+
+    let s = set(
+        "  mode: remote_only\n  remote: dg\n  use_vocabulary: false\n",
+        profiles,
+    );
+    let off = stt_disclosure(&s, s.profiles.get("cloud")).unwrap();
+    assert_eq!((off.vocabulary, off.selection_terms), (false, true));
+    assert!(!stt_disclosure(&s, None).unwrap().vocabulary);
+}

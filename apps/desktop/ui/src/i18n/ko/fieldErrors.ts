@@ -30,6 +30,7 @@ export const fieldErrors = {
   path_not_absolute: "절대 경로만 쓴다",
   no_remote_server: "원격 서버 주소와 모델을 먼저 저장한다",
   profile_no_remote_server: "설정 화면의 음성 인식(STT) 방식에서 원격 서버를 먼저 저장한다",
+  not_remote_provider: (id: string) => `원격 STT 제공자가 아니다: ${id}`,
   name_empty: "이름이 비었다",
   id_empty: "`id` 가 비었다",
   id_taken: (id: string) => `\`${id}\` 는 이미 있는 프로필이나 남은 이 기기 단축키 덮어쓰기와 겹친다(대소문자 무시)`,

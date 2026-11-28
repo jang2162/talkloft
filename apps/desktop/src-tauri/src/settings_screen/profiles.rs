@@ -19,7 +19,7 @@ use talkloft_engine::catalog::{CatalogModel, ModelFile};
 use talkloft_runtime::settings::LoadedSettings;
 
 use super::llm::LlmMethod;
-use super::stt::SpeechMode;
+use super::stt::{SpeechMode, SttDisclosureView};
 use super::{FieldError, FieldErrorCode};
 
 const PART: &str = "profiles";
@@ -92,6 +92,10 @@ pub struct ProfileSttView {
     pub effective_mode: SpeechMode,
     /// 그 모델 파일을 받아 검증까지 했는가. 카탈로그 모델이 아니거나 읽지 않았으면 `None`.
     pub model_ready: Option<bool>,
+    /// 저장된 원격 서버(`stt.remote`, D-73). `None` 이면 「기본 따름」(기기 `stt.remote`).
+    pub remote: Option<String>,
+    /// 이 프로필의 STT 전송 표시(host `SttDisclosure`: 이 프로필의 방식·원격·선택 텍스트 맥락). 원격을 쓰지 않으면 `None`.
+    pub disclosure: Option<SttDisclosureView>,
 }
 
 /// 받아쓸 언어. `follows` 면 키가 없다(「기본 따름」). 아니면 `value`(`None` 은 자동 감지).
@@ -248,6 +252,8 @@ pub fn profiles_view(loaded: &LoadedSettings) -> ProfilesView {
                     model_ready: None,
                     mode: p.stt.mode.map(SpeechMode::from),
                     effective_mode: effective_mode.into(),
+                    remote: p.stt.remote.clone(),
+                    disclosure: super::stt::disclosure(set, Some(p)),
                 },
                 language: ProfileLanguageView {
                     follows: p.stt.language.is_none(),
@@ -575,6 +581,11 @@ pub enum ProfileEdit {
         id: String,
         mode: Option<SpeechMode>,
     },
+    /// 원격 서버(D-73). `None` 이면 「기본 따름」(`stt.remote` 를 지운다). 원격 종류 제공자 ID 만 받는다 — 만들지 않는다.
+    SetSttRemote {
+        id: String,
+        remote: Option<String>,
+    },
     SetLlmMethod {
         id: String,
         method: ProfileLlmMethod,
@@ -651,6 +662,7 @@ impl ProfileEdit {
             Self::SetSttModel { id, .. } => ("set_stt_model", Some(id)),
             Self::SetLanguage { id, .. } => ("set_language", Some(id)),
             Self::SetSttMode { id, .. } => ("set_stt_mode", Some(id)),
+            Self::SetSttRemote { id, .. } => ("set_stt_remote", Some(id)),
             Self::SetLlmMethod { id, .. } => ("set_llm_method", Some(id)),
             Self::SetStyle { id, .. } => ("set_style", Some(id)),
             Self::SetInstructions { id, .. } => ("set_instructions", Some(id)),
@@ -898,6 +910,24 @@ pub fn profile_change(
                 "stt.mode",
                 json!(talkloft_config::config_file::SttMode::from(*mode).as_str()),
             ),
+        },
+        ProfileEdit::SetSttRemote { id, remote } => match remote {
+            None => remove(id, "stt.remote"),
+            Some(remote)
+                if !loaded
+                    .set
+                    .config
+                    .stt
+                    .providers
+                    .get(remote)
+                    .is_some_and(|p| p.kind.is_remote()) =>
+            {
+                return refuse(
+                    "stt.remote",
+                    FieldErrorCode::NotRemoteProvider { id: remote.clone() },
+                );
+            }
+            Some(remote) => set_key(id, "stt.remote", json!(remote)),
         },
         ProfileEdit::SetLanguage { id, language } => match language {
             ProfileLanguage::Follow => remove(id, "stt.language"),

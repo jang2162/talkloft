@@ -25,6 +25,7 @@ export const fieldErrors = {
   path_not_absolute: "Only absolute paths are allowed",
   no_remote_server: "Save the remote server address and model first",
   profile_no_remote_server: "Save a remote server first in General › Speech Recognition",
+  not_remote_provider: (id: string) => `Not a remote speech recognition provider: ${id}`,
   name_empty: "The name is empty",
   id_empty: "`id` is empty",
   id_taken: (id: string) => `\`${id}\` matches an existing profile or a leftover per-device shortcut override (case-insensitive)`,

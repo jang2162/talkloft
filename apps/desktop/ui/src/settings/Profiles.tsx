@@ -63,10 +63,13 @@ import {
   profileModelNote,
   profileModelValue,
   profileName,
+  profileRemoteOption,
   profileSpeechValue,
-  speechTransmissionText,
+  remoteFieldsDimmed,
+  sttDisclosureText,
 } from "./screen";
 import { Empty, ErrorState, isMac, Loading } from "./shared";
+import { ConnectionCheck } from "./SpeechInput";
 import { CommitInput, Group, Icon, IconButton, Row, RowNoteView, SavedCheck, Split, Switch, TabPanel, Tabs } from "./ui";
 import { type RowResults, type SaveResult, useRowResults, useScreen } from "./useScreen";
 
@@ -907,7 +910,8 @@ function DictationTab({
     return () => void off.then((f) => f());
   }, [reread]);
   const modelNote = profileModelNote(profile.stt);
-  const transmission = speechTransmissionText(profile.stt.effective_mode, view.speech.remote);
+  // 이 프로필의 방식·원격·선택 텍스트 맥락으로 판정한 전송 표시(host `SttDisclosure`, D-73).
+  const transmission = sttDisclosureText(profile.stt.disclosure);
   const speech = profileSpeechValue(profile.stt) || FOLLOW;
   return (
     <Group title={px().speech.title}>
@@ -930,6 +934,7 @@ function DictationTab({
           }
         />
       </Row>
+      <ProfileRemoteRow view={view} profile={profile} save={save} results={results} />
       <Row
         label={px().speech.model}
         hint={modelNote}
@@ -991,6 +996,61 @@ function DictationTab({
         />
       </Row>
     </Group>
+  );
+}
+
+/**
+ * 원격 서버 칸(config.md 「설정 화면: 프로필」, D-73): 「기본 따름」(프로필 `stt.remote` 를 지운다) 또는 원격 종류 제공자 하나.
+ * 제공자를 만들지 않는다(기본 설정 「음성 인식」 탭이 만든다). 방식이 원격을 쓰지 않으면 흐리게 두고 값은 남긴다. 연결 확인은
+ * 이 프로필이 쓰는 원격(자기 원격, 없으면 기기 원격)으로 보낸다.
+ */
+function ProfileRemoteRow({
+  view,
+  profile,
+  save,
+  results,
+}: {
+  view: ScreenView;
+  profile: ProfileView;
+  save: Save;
+  results: RowResults;
+}) {
+  const id = profile.id;
+  const remotes = view.speech.remotes;
+  const value = profile.stt.remote ?? FOLLOW;
+  const listed = remotes.some((r) => r.id === value);
+  // 이 프로필이 쓰는 원격: 자기 원격, 없으면 기기 `stt.remote`(클라우드거나 내 서버).
+  const target = profile.stt.remote ?? view.speech.cloud?.id ?? view.speech.remote?.id ?? null;
+  const kind = remotes.find((r) => r.id === target)?.kind;
+  return (
+    <Row
+      label={px().speech.remote}
+      hint={remotes.length === 0 ? px().speech.remoteHint : undefined}
+      dimmed={remoteFieldsDimmed(profile.stt.effective_mode)}
+      saved={results.saved("stt_remote")}
+      note={results.note("stt_remote")}
+      below={
+        target != null && (
+          <ConnectionCheck remote={profile.stt.remote} keyName={null} cloud={kind != null && kind !== "own_server"} />
+        )
+      }
+    >
+      <select
+        aria-label={px().speech.remote}
+        value={value}
+        onChange={(e) =>
+          void save("stt_remote", { kind: "set_stt_remote", id, remote: e.target.value === FOLLOW ? null : e.target.value })
+        }
+      >
+        <option value={FOLLOW}>{px().speech.followRemote}</option>
+        {remotes.map((r) => (
+          <option key={r.id} value={r.id}>
+            {profileRemoteOption(r)}
+          </option>
+        ))}
+        {value !== FOLLOW && !listed && <option value={value}>{value}</option>}
+      </select>
+    </Row>
   );
 }
 

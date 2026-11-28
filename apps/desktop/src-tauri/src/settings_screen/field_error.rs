@@ -69,6 +69,10 @@ pub enum FieldErrorCode {
     NoRemoteServer,
     /// 프로필의 「원격」 방식을 원격 서버 없이 저장하려 했다(프로필 화면은 기본 설정을 가리킨다).
     ProfileNoRemoteServer,
+    /// 프로필 원격 서버 칸에 원격 종류(`openai_compatible`·`deepgram`·`elevenlabs`) STT 제공자가 아닌 ID(D-73).
+    NotRemoteProvider {
+        id: String,
+    },
     NameEmpty,
     IdEmpty,
     /// 같은 `id` 의 프로필이나 남은 이 기기 단축키 덮어쓰기와 겹친다(대소문자 무시).
@@ -142,6 +146,7 @@ impl FieldErrorCode {
             Self::PackItemGone => "팩에 그 항목이 없다(팩이 바뀌었을 수 있다)".to_owned(),
             Self::NoRemoteServer => super::stt::NO_REMOTE_SERVER.to_owned(),
             Self::ProfileNoRemoteServer => super::profiles::NO_REMOTE_SERVER.to_owned(),
+            Self::NotRemoteProvider { id } => format!("원격 STT 제공자가 아니다: {id}"),
             Self::NameEmpty => "이름이 비었다".to_owned(),
             Self::IdEmpty => "`id` 가 비었다".to_owned(),
             Self::IdTaken { id } => format!(
@@ -231,6 +236,7 @@ mod tests {
             PathNotAbsolute,
             NoRemoteServer,
             ProfileNoRemoteServer,
+            NotRemoteProvider { id: x() },
             NameEmpty,
             IdEmpty,
             IdTaken { id: x() },

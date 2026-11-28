@@ -111,7 +111,7 @@ mod tests {
     use std::sync::Arc;
 
     use talkloft_config::{FileKind, Platform, Sources};
-    use wiremock::matchers::{header, method, path};
+    use wiremock::matchers::{header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -174,6 +174,41 @@ mod tests {
         let empty = Secrets::new(Arc::new(MemorySecretStore::new()), |_| None);
         let request = SttCheckRequest::resolving(&s, &empty, Some("keyed")).unwrap();
         assert_eq!(request.send().await, SttCheck::MissingKey);
+    }
+
+    /// 저장된 `stt.language` 가 요청에 실린다(E 리뷰 이월). 언어를 버리면 Deepgram 은 `detect_language=true` 로 가서
+    /// 가짜 서버가 받지 않는다.
+    #[tokio::test]
+    async fn the_request_carries_the_saved_language() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/listen"))
+            .and(query_param("language", "ko"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": { "channels": [ { "alternatives": [ { "transcript": "" } ] } ] }
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let config = format!(
+            "version: 1\nstt:\n  language: ko\n  remote: dg\n  providers:\n    local: {{ type: transcribe_cpp, model: qwen3-asr-1.7b }}\n    dg: {{ type: deepgram, base_url: '{}/v1', api_key: 'keychain:dg' }}\nllm:\n  chain: []\n",
+            server.uri()
+        );
+        let s = ConfigSet::from_sources(
+            &Sources::new("/cfg")
+                .with(FileKind::Config, config)
+                .with(FileKind::Profiles, "version: 1\n")
+                .with(FileKind::Dictionary, "version: 1\n"),
+            Platform::MacOs,
+        )
+        .expect("시험 설정이 검증을 지난다")
+        .value;
+        let key = Some(SecretString::from("dg-key".to_owned()));
+        let request = SttCheckRequest::new(&s, None, key).unwrap();
+        assert!(
+            matches!(request.send().await, SttCheck::Connected(_)),
+            "언어 ko 가 실려야 가짜 서버가 받는다"
+        );
     }
 
     #[test]

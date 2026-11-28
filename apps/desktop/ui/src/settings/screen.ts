@@ -24,9 +24,12 @@ import type {
   ProfileSpeechView,
   ProfileView,
   RemoteCheck,
-  RemoteSttView,
+  RemoteChoiceView,
+  RemoteKind,
+  RetentionView,
   Saved,
   SpeechMode,
+  SttDisclosureView,
 } from "../bindings.ts";
 import { commandErrorText, keyLabel, type Tone } from "../format.ts";
 import { lookup, t } from "../i18n/index.ts";
@@ -111,6 +114,8 @@ function fieldErrorCodeText(code: FieldErrorCode): string {
       return text.id_taken(code.id);
     case "profile_missing":
       return text.profile_missing(code.id);
+    case "not_remote_provider":
+      return text.not_remote_provider(code.id);
     case "pack_not_here":
       return text.pack_not_here(code.id);
     case "mixed_not_in_pack":
@@ -569,19 +574,74 @@ export function remoteFieldsDimmed(mode: SpeechMode): boolean {
   return !usesRemote(mode);
 }
 
+/** 클라우드 회사 이름(host `SttDestination::Cloud` 의 `vendor`). 상표라 두 언어가 같다. 모르는 값은 그대로 보인다. */
+const VENDOR_NAMES: Record<string, string> = {
+  deepgram: "Deepgram",
+  elevenlabs: "ElevenLabs",
+  openai: "OpenAI",
+  groq: "Groq",
+};
+
+export function vendorName(vendor: string): string {
+  return VENDOR_NAMES[vendor] ?? vendor;
+}
+
 /**
- * 전송 표시: 방식이 원격을 쓰고 원격 서버가 있으면, 루프백이 아닐 때 「말한 오디오와 사전 용어·앞 문장이 <호스트>로
- * 전송돼요」(용어를 싣지 않는 제공자면 사전 용어를 뺀다. `vocabulary` 생략·`false`), 루프백이면 「이 기기의 서버로 보내요」.
+ * STT 전송 표시(config.md 「설정 화면: 음성 인식(STT) 방식」, D-73): host `SttDisclosure` 로 고른다. 없으면(방식이 원격을
+ * 쓰지 않음) `null`. 루프백이면 「이 기기의 서버로 보내요」, 아니면 나가는 것(말한 오디오, 사전 용어·선택한 글의 용어·앞 문장
+ * 중 나가는 것)과 보내는 곳(클라우드면 회사 이름·호스트·「클라우드」), 클라우드면 보존 한 문장을 더한다.
  */
-export function speechTransmissionText(
-  mode: SpeechMode,
-  remote: Pick<RemoteSttView, "loopback" | "host" | "vocabulary"> | null,
-): string | null {
-  if (!usesRemote(mode) || !remote) return null;
+export function sttDisclosureText(disclosure: SttDisclosureView | null): string | null {
+  if (!disclosure) return null;
   const text = t().prefs.speech;
-  if (remote.loopback) return text.loopback;
-  const what = remote.vocabulary ? text.sentWithTerms : text.sent;
-  return text.sentTo(what, remote.host ?? text.remoteFallbackHost);
+  const { destination } = disclosure;
+  if (destination.kind === "this_device") return text.loopback;
+  const items = [text.sentItems.audio];
+  if (disclosure.vocabulary) items.push(text.sentItems.vocabulary);
+  if (disclosure.selection_terms) items.push(text.sentItems.selectionTerms);
+  if (disclosure.context) items.push(text.sentItems.context);
+  const host = disclosure.host ?? text.remoteFallbackHost;
+  const place = destination.kind === "cloud" ? text.cloudPlace(vendorName(destination.vendor), host) : host;
+  const sent = text.sentTo(place, ...items);
+  const kept = destination.kind === "cloud" ? retentionText(destination.vendor, disclosure.retention) : null;
+  return kept ? `${sent} ${kept}` : sent;
+}
+
+function retentionText(vendor: string, retention: RetentionView): string | null {
+  const text = t().prefs.speech;
+  switch (retention) {
+    case "not_stored":
+      // Deepgram 은 학습 제외(`mip_opt_out`), ElevenLabs 는 무보존(`enable_logging=false`)이다(D-73).
+      return vendor === "deepgram" ? text.retentionNoTraining : text.retentionNotStored;
+    case "vendor_policy":
+      return text.retentionKept(vendorName(vendor));
+    case "unknown":
+      return null;
+  }
+}
+
+/** 원격 종류 칸(D-73)의 셋. */
+export function remoteKindSplit(): { value: RemoteKind; label: string }[] {
+  const kinds = t().prefs.speech.remoteKinds;
+  return (["own_server", "deepgram", "elevenlabs"] as const).map((value) => ({ value, label: kinds[value] }));
+}
+
+/**
+ * 종류 칸에 보일 종류: 방금 고른 것(「내 서버」가 아직 없어 쓰지 않은 것), 없으면 `stt.remote` 의 종류, 그것도 없으면 「내
+ * 서버」(주소·모델을 함께 저장하는 칸).
+ */
+export function shownRemoteKind(remoteKind: RemoteKind | null, picked: RemoteKind | null): RemoteKind {
+  return picked ?? remoteKind ?? "own_server";
+}
+
+/** 종류를 고르면 쓰는가. 「내 서버」 제공자가 없으면 쓰지 않고 주소·모델 칸을 보인다(그 칸이 만든다). */
+export function remoteKindWrites(kind: RemoteKind, remotes: RemoteChoiceView[]): boolean {
+  return kind !== "own_server" || remotes.some((r) => r.kind === "own_server");
+}
+
+/** 프로필 「원격 서버」 목록의 한 줄: 「<ID> (<종류>)」. */
+export function profileRemoteOption(remote: RemoteChoiceView): string {
+  return t().profiles.speech.remoteOption(remote.id, t().prefs.speech.remoteKinds[remote.kind]);
 }
 
 export function remoteFirstNoModelText(): string {
@@ -603,7 +663,10 @@ export function profileSpeechText(profile: ProfileSpeechView): string {
 }
 
 /** 연결 확인 결과 문구(config.md 「설정 화면: 음성 인식(STT) 방식」의 분류). */
-export function remoteCheckText(check: RemoteCheck): { tone: Tone; text: string } {
+export function remoteCheckText(
+  check: RemoteCheck,
+  target: { key: string | null; cloud: boolean } = { key: "remote-stt", cloud: false },
+): { tone: Tone; text: string } {
   const text = t().prefs.speech;
   switch (check.kind) {
     case "connected":
@@ -619,9 +682,9 @@ export function remoteCheckText(check: RemoteCheck): { tone: Tone; text: string 
     case "timed_out":
       return { tone: "error", text: text.timedOut };
     case "malformed_response":
-      return { tone: "error", text: text.malformed };
+      return { tone: "error", text: target.cloud ? text.malformedCloud : text.malformed };
     case "missing_key":
-      return { tone: "error", text: text.missingKey };
+      return { tone: "error", text: text.missingKey(target.key) };
     case "invalid_address":
       return { tone: "error", text: text.invalidAddress };
     case "not_configured":

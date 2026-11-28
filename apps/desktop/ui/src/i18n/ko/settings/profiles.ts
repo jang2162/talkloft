@@ -109,6 +109,11 @@ export const profiles = {
     languages: { follow: "기본 따름", ko: "한국어", en: "영어", auto: "자동 감지" },
     loadsAnother: "녹음을 시작할 때 모델을 바꿔 올려 첫 조각이 늦어져요.",
     remoteFallback: "원격이 실패하면 이 모델로 받아써요.",
+    /** 원격 서버 칸(D-73). 목록은 기본 설정 「음성 인식」 탭에서 만든 원격이다. */
+    remote: "원격 서버",
+    followRemote: "기본 따름",
+    remoteOption: (id: string, kind: string) => `${id} (${kind})`,
+    remoteHint: "원격 서버는 기본 설정의 「음성 인식」에서 더해요.",
   },
   cleanup: {
     title: "정리",

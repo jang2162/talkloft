@@ -1,3 +1,4 @@
+import { subjectParticle } from "../particle.ts";
 // 「기본 설정」 세 탭(`Preferences.tsx`·`SpeechInput.tsx`·`Cleanup.tsx`)과 그 상태 → 문구 함수(`prefsLogic.ts`, `screen.ts`
 // 의 단축키·언어·장치·음성 인식·정리 방식 몫, `logic.ts` 의 받기 진행, `format.ts` 의 녹음 방식). 프로필 화면 등도 같은
 // 함수를 쓴다.
@@ -89,8 +90,21 @@ export const prefs = {
     profilesLink: "프로필",
     profilesAfter: "에서 고쳐요.",
     profilesLabel: "자기 방식을 가진 프로필",
-    remoteServer: "원격 서버",
-    footer: "시간 제한·사전 용어 싣기·다른 원격 서버는 「가져오기·내보내기」에서 내보내 고친 뒤 가져와요.",
+    remoteServer: "원격 음성 인식",
+    footer: "시간 제한·사전 용어 싣기·클라우드의 언어와 주소·다른 원격 서버는 「가져오기·내보내기」에서 내보내 고친 뒤 가져와요.",
+    /** 원격 종류 칸(D-73, `remoteKindSplit`). */
+    remoteKind: "종류",
+    remoteKindLabel: "원격 음성 인식 종류",
+    remoteKinds: { own_server: "내 서버", deepgram: "Deepgram", elevenlabs: "ElevenLabs" },
+    ownServerHint: "OpenAI 전사 API 형식의 서버예요(whisper.cpp 서버 등).",
+    /** 클라우드 칸. */
+    cloudModelHint: (model: string) => `비우면 기본 모델(${model})을 써요.`,
+    cloudModelLabel: "클라우드 모델",
+    apiKey: "API 키",
+    billing: (vendor: string) => `요금은 ${vendor} 계정에 청구돼요. 연결 확인의 1초에도 요금이 매겨져요.`,
+    zeroRetention: "무보존 모드",
+    zeroRetentionHint: "기업 요금제에서만 쓸 수 있어요.",
+    zeroRetentionOn: "켜기",
     localModel: "이 기기 모델",
     downloaded: "받음",
     use: "쓰기",
@@ -121,10 +135,18 @@ export const prefs = {
     modeSplit: { local: "이 기기만", remote_first: "원격 먼저", remote_only: "원격만" },
     followDefault: "기본 방식 따름",
     loopback: "이 기기의 서버로 보내요. 오디오가 기기 밖으로 나가지 않아요.",
-    sentWithTerms: "말한 오디오와 사전 용어·앞 문장",
-    sent: "말한 오디오와 앞 문장",
+    /** 전송 표시(`sttDisclosureText`, host `SttDisclosure`). 첫째는 늘 말한 오디오다. */
+    sentItems: { audio: "말한 오디오", vocabulary: "사전 용어", selectionTerms: "선택한 글의 용어", context: "앞 문장" },
     remoteFallbackHost: "원격 서버",
-    sentTo: (what: string, host: string) => `${what}이 ${host}로 전송돼요.`,
+    sentTo: (place: string, ...items: string[]) => {
+      const [first, ...rest] = items;
+      const what = rest.length ? `${first}와 ${rest.join("·")}` : first;
+      return `${what}${subjectParticle(what)} ${place}로 전송돼요.`;
+    },
+    cloudPlace: (vendor: string, host: string) => `${vendor}(${host}, 클라우드)`,
+    retentionNoTraining: "학습에 쓰지 않도록 요청해요.",
+    retentionNotStored: "기록을 남기지 않도록 요청해요(무보존 모드).",
+    retentionKept: (vendor: string) => `${vendor} 정책대로 기록이 남아요.`,
     remoteFirstNoModel: "이 기기 모델을 받지 않아 원격이 실패하면 받아쓰지 못해요.",
     remoteOnlyModel: "원격만 쓰는 동안은 이 모델을 쓰지 않아요.",
     profileLine: (name: string, mode: string) => `${name}: ${mode}`,
@@ -136,7 +158,9 @@ export const prefs = {
     connectFailed: "연결하지 못했어요. 주소와 서버가 켜져 있는지 확인해 주세요.",
     timedOut: "시간 안에 답이 없어요 (20초).",
     malformed: "응답 모양이 달라요. OpenAI 전사 API 형식의 서버인지 확인해 주세요.",
-    missingKey: "키가 없어요. 「API 키」에서 remote-stt 키를 넣어 주세요.",
+    malformedCloud: "응답 모양이 달라요. 주소를 가져오기로 바꿨다면 그 회사의 API 주소인지 확인해 주세요.",
+    missingKey: (name: string | null) =>
+      name ? `키가 없어요. 「API 키」에서 ${name} 키를 넣어 주세요.` : "키가 없어요. 「API 키」에서 이 서버의 키를 넣어 주세요.",
     invalidAddress: "주소가 http:// 나 https:// 로 시작하는 주소가 아니에요.",
     notConfigured: "원격 서버 주소와 모델을 먼저 저장해 주세요.",
   },

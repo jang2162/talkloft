@@ -84,3 +84,27 @@
 - 가져오기·동기화로 꼴 밖 릴레이 ID 가 새로 들어오는 것을 막는 쓰기 경로의 「이전에 없던 오류만 거절」(relay-ffi-f 「남은 것」 그대로).
 
 띄운 것: 시험 안의 루프백 릴레이·wiremock / 끈 것: 릴레이·wiremock(시험이 끝날 때). 앱·데몬은 띄우지 않았다.
+
+## 리뷰 반영 (2026-11-28, 리뷰 판정 「고친 뒤 병합」)
+
+main `3a065e8` 위 그대로라 rebase 하지 않았다. 고친 것은 커밋 `efad7e0`.
+
+| 지적 | 반영 |
+| --- | --- |
+| 1. 데스크톱 dictation 이 아직 `start_integrated` 를 부르지 않는데 화면이 통합 처리를 현재형 사실로 말한다 | 숨기지 않고(프로필은 동기화돼 Android 가 쓴다) 경고 「이 판의 데스크톱은 아직 단계별로 처리해요. 켠 값은 저장돼 Android 와 다음 판에서 쓰여요」(ko/en)를 화면 머리·통합 처리 카드·프로필 「처리 방식」 칸에 둔다. intro·통합 처리 hint·부작용 ① 두 문장·프로필 `pipelineHint` 를 「통합 처리를 쓰는 기기(판)에서」 조건형으로 고쳤다. 전송 표시는 지금 실제로 가는 곳을 먼저 말한다 — 「지금 이 기기는 단계별로 처리해요 — 릴레이로는 아무것도 가지 않아요」, 음성 인식은 기기 설정의 `SttDisclosure`(새 칸 `RelayScreenView.steps_disclosure`, 없으면 「이 기기에서」), 정리는 「정리」 탭을 가리킨다. 릴레이 쪽은 「통합 처리를 쓰면 …이 릴레이(host)로 전송돼요」. 스위치는 `relayLogic.ts` 의 `DESKTOP_USES_INTEGRATED = false` 하나다. **음성 트랙 작업(데스크톱 dictation 에 통합 처리를 잇는 작업)이 이 값을 켜고 경고·「지금은 단계별」 줄과 그 시험 단언을 걷는다**(relay.md 「데스크톱 화면(작업 E)」에도 적었다) |
+| 2. 「릴레이 주소 쓰기」가 기존 STT 내 서버·`llm.providers.local` 주소를 확인 없이 덮는다 | 이미 다른 주소가 있으면 누른 뒤 「지금 주소(X)를 릴레이 게이트웨이(Y)로 바꾸고 키도 릴레이 토큰으로 바꿔요. 앞 주소는 되돌릴 수 없어요」와 「바꾸기」·「그대로 두기」를 보인다(`GatewayButton`, 문장은 `gatewayReplaceText`). 주소가 없거나 이미 게이트웨이면 바로 쓴다. 리뷰의 nit(`local` 이 `anthropic` 종류여도 주소·키만 씀)도 고쳤다: `openai_compatible` 이 아니면 제공자를 게이트웨이로 통째로 쓴다 |
+
+시험: `render.test.ts`(릴레이 화면 부품을 두 언어로 그려 경고가 두 자리에 있고 무조건 「…릴레이로 전송돼요」 줄이 없는지, 프로필 칸의 경고, 단추의 처음 그림), `relayLogic.test.ts`(경고 문장과 스위치 값, 전송 표시 줄 순서, 덮기 확인 문장), Rust `use_relay_for_llm_rewrites_a_local_of_another_kind`, 끝단 시험에 `steps_disclosure` 단언. 단추를 누른 뒤의 확인 단계는 정적 그림 시험이라 그리지 못한다 — 확인할지는 `gatewayReplaceText` 가 정하고 그 함수를 시험한다.
+
+구분력(커밋 `efad7e0` 뒤 되돌리고 `git checkout HEAD --` 로 복구, 매번 `git status` 깨끗):
+
+| 되돌림 | 실패한 시험 |
+| --- | --- |
+| `DESKTOP_USES_INTEGRATED = true` | 렌더 시험 둘(릴레이 화면·프로필 칸), `relayLogic` 넷(경고·전송 표시 둘·영어) |
+| 통합 처리 카드에서 경고를 뺌 | 「릴레이 화면: 데스크톱은 아직 단계별이라는 경고…」(두 자리 수) |
+| 프로필 칸에서 경고를 뺌 | 「프로필 「처리 방식」 칸도 같은 경고를 보인다」 |
+| 전송 표시에서 「지금은 단계별」 줄을 뺌 | 렌더 시험, `relayLogic` 셋 |
+| 덮기 확인을 늘 건너뜀 | 「릴레이 주소 쓰기: 다른 주소를 덮을 때만 묻는다」 |
+| `local` 종류를 보지 않음 | `use_relay_for_llm_rewrites_a_local_of_another_kind` |
+
+검증(고친 트리): `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 경고 없음, `cargo test --workspace --no-fail-fast` 시험 묶음 106개 통과 2434·실패 0·무시 65, `check-ffi-sensitive` 통과, 데스크톱 바인딩 재생성 diff 를 커밋했고(`steps_disclosure`) 다시 돌려도 diff 없음, ffi 바인딩 diff 없음. UI: `pnpm --filter talkloft-ui typecheck`·`lint` 통과, `test` 371개 통과·실패 0, `build` 성공. 띄운 것: 시험 안 루프백 릴레이·wiremock / 끈 것: 모두.

@@ -121,7 +121,7 @@ async fn two_devices_connect_link_sync_and_revoke_over_http() {
     assert_eq!(changes[0].source, SettingsChangeSource::Sync);
 
     // 기기 목록과 해제: 해제된 B 는 바로 할 일이 된다(토큰 거절).
-    let devices = sa.devices().await.unwrap();
+    let devices = sa.devices().await.unwrap().devices;
     assert_eq!(devices.len(), 2);
     let b_id = b.host.device_id().to_string();
     assert!(

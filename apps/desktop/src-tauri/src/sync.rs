@@ -39,6 +39,12 @@ pub struct SyncView {
     pub running: bool,
     /// 홈·트레이 할 일로 보이는 오류다.
     pub needs_attention: bool,
+    /// 이 기기의 동기화 키 판. 연결했는데 키가 없으면 `None`.
+    pub key_version: Option<u32>,
+    /// 연결했는데 동기화 키가 없다(복구 초대로 붙은 뒤 암호문구를 맞히지 못함). 「키 되찾기」 카드를 보인다.
+    pub needs_key: bool,
+    /// 이 기기가 바꾼 키의 교체가 아직 끝나지 않았다(다음 동기화가 이어 한다).
+    pub rotating: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -153,6 +159,9 @@ pub fn view_of(status: &SyncStatus) -> SyncView {
         overwritten: scope_counts(status.overwritten.iter()),
         running: status.running,
         needs_attention: status.needs_attention,
+        key_version: status.key_version,
+        needs_key: status.needs_key,
+        rotating: status.rotating,
     }
 }
 
@@ -281,6 +290,25 @@ pub struct SyncDeviceView {
     pub connected_at: f64,
     pub last_seen_at: f64,
     pub this_device: bool,
+}
+
+/// 기기 목록과 「해제 뒤 키 교체」 권고(D-79).
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct SyncDevicesView {
+    pub devices: Vec<SyncDeviceView>,
+    /// 마지막 키 교체 뒤 해제한 기기 수. 0 보다 크면 화면이 키 교체를 권한다.
+    pub revoked_since_key_change: u32,
+}
+
+/// 키 교체 결과.
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct SyncRotateView {
+    pub key_version: u32,
+    /// 새 키를 감싼 복구본을 두었다. 아니면 서버의 옛 복구본이 지워졌다.
+    pub recovery_set: bool,
+    /// 교체 뒤 한 번의 동기화가 실패했으면 그 오류 종류(교체는 끝났고 다음 동기화가 이어 한다).
+    pub sync_problem: Option<String>,
+    pub status: SyncView,
 }
 
 /// 동기화 상태가 바뀌었다(한 번 돌았다, 연결했다·끊었다). 「동기화」 화면과 홈이 상태를 다시 읽는다.
@@ -529,22 +557,85 @@ pub async fn sync_copy_link_code(shell: State<'_, Shell>, text: String) -> Resul
 
 #[tauri::command]
 #[specta::specta]
-pub async fn sync_devices(shell: State<'_, Shell>) -> Result<Vec<SyncDeviceView>> {
+pub async fn sync_devices(shell: State<'_, Shell>) -> Result<SyncDevicesView> {
     let services = Arc::clone(services(&shell)?);
-    let devices = driver(&services)?.devices().await.map_err(problem)?;
-    Ok(devices
-        .into_iter()
-        .map(|d| SyncDeviceView {
-            device_id: d.device_id,
-            name: d.name,
-            connected_at: d.connected_at as f64,
-            last_seen_at: d.last_seen_at as f64,
-            this_device: d.this_device,
-        })
-        .collect())
+    let list = driver(&services)?.devices().await.map_err(problem)?;
+    Ok(SyncDevicesView {
+        devices: list
+            .devices
+            .into_iter()
+            .map(|d| SyncDeviceView {
+                device_id: d.device_id,
+                name: d.name,
+                connected_at: d.connected_at as f64,
+                last_seen_at: d.last_seen_at as f64,
+                this_device: d.this_device,
+            })
+            .collect(),
+        revoked_since_key_change: list.revoked_since_key_change,
+    })
 }
 
-/// 기기 하나를 해제한다. 해제는 서버 접근만 끊는다(그 기기의 동기화 키와 로컬 값은 남는다).
+/// 「동기화 키 바꾸기」(D-79): 새 키로 서버의 봉투를 모두 다시 봉한다. 다른 기기는 새 연결 코드로 다시 연결하거나
+/// 복구 암호문구로 새 키를 되찾는다. `passphrase` 를 주면 새 키의 복구본을 함께 둔다(받자마자 감싸고 로그에 넣지 않는다).
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_rotate_key(
+    shell: State<'_, Shell>,
+    passphrase: Option<String>,
+) -> Result<SyncRotateView> {
+    let services = Arc::clone(services(&shell)?);
+    let passphrase = passphrase.map(SecretString::from);
+    let outcome = driver(&services)?
+        .rotate_key(passphrase.as_ref())
+        .await
+        .map_err(problem)?;
+    services.after_sync(outcome.sync.as_ref().ok()).await;
+    let status = driver(&services)?.status().map_err(problem)?;
+    Ok(SyncRotateView {
+        key_version: outcome.key_version,
+        recovery_set: outcome.recovery_set,
+        sync_problem: outcome.sync.err().map(|e| e.kind),
+        status: view_of(&status),
+    })
+}
+
+/// 「키 되찾기」: 복구 암호문구로 서버의 복구본을 열어 동기화 키를 되찾는다(다른 기기가 키를 바꿨거나, 복구 초대로
+/// 붙은 뒤 암호문구가 틀렸을 때). 되찾으면 곧 한 번 동기화한다(합치기).
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_recover_key(shell: State<'_, Shell>, passphrase: String) -> Result<SyncView> {
+    let services = Arc::clone(services(&shell)?);
+    let passphrase = SecretString::from(passphrase);
+    let driver = driver(&services)?;
+    driver.recover_key(&passphrase).await.map_err(problem)?;
+    services.request_sync();
+    let _ = SyncChanged.emit(&services.app);
+    Ok(view_of(&driver.status().map_err(problem)?))
+}
+
+/// 복구 초대(`<서버 주소>/recover/<코드>`)와 복구 암호문구로 기존 계정에 붙는다(모든 기기를 잃었을 때). 붙은 뒤 암호문구가
+/// 틀리면 `wrong_passphrase` 이고 이 기기는 키 없이 연결된 채로 남는다 — 화면은 「키 되찾기」 카드로 다시 넣게 한다.
+/// 되찾으면 연결 코드로 붙을 때처럼 몫 고르기와 첫 동기화(④)로 간다.
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_connect_recovery(
+    shell: State<'_, Shell>,
+    link: String,
+    passphrase: String,
+) -> Result<SyncView> {
+    let services = Arc::clone(services(&shell)?);
+    let passphrase = SecretString::from(passphrase);
+    let driver = driver(&services)?;
+    let result = driver.connect_recovery(link.trim(), &passphrase).await;
+    let _ = SyncChanged.emit(&services.app);
+    result.map_err(problem)?;
+    services.sync_first_pending.store(true, Ordering::SeqCst);
+    Ok(view_of(&driver.status().map_err(problem)?))
+}
+
+/// 기기 하나를 해제한다. 해제는 서버 접근만 끊는다(그 기기의 동기화 키와 로컬 값은 남는다) — 기기 목록이 키 교체를
+/// 권한다(D-79).
 #[tauri::command]
 #[specta::specta]
 pub async fn sync_revoke(shell: State<'_, Shell>, device_id: String) -> Result<()> {

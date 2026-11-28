@@ -594,6 +594,17 @@ impl Transport for Refused {
     async fn pull(&mut self, _: PullRequest) -> Result<PullResponse, TransportError> {
         Err(TransportError::Unauthorized)
     }
+    async fn rotate_key(
+        &mut self,
+        _: talkloft_sync::proto::RotateKey,
+    ) -> Result<(), TransportError> {
+        Err(TransportError::Unauthorized)
+    }
+    async fn recovery_key(
+        &mut self,
+    ) -> Result<talkloft_sync::proto::RecoveryKeyResponse, TransportError> {
+        Err(TransportError::Unauthorized)
+    }
 }
 
 #[tokio::test]
@@ -785,4 +796,418 @@ fn sync_futures_can_run_on_a_multi_threaded_runtime() {
     send(&d.host.sync().unwrap().preview_first());
     send(&d.host.sync().unwrap().devices());
     send(&d.host.sync().unwrap().disconnect());
+}
+
+// ---- 키 교체와 복구(D-79) ----
+
+const PASSPHRASE: &str = "correct horse battery staple";
+
+fn secret(d: &Device, name: &str) -> Option<String> {
+    d.secrets
+        .get(name)
+        .unwrap()
+        .map(|s| s.expose_secret().to_owned())
+}
+
+fn key_of(d: &Device) -> SyncKey {
+    decode_key(&secret(d, SYNC_KEY_SECRET).unwrap()).unwrap()
+}
+
+fn terms(d: &Device) -> Vec<String> {
+    d.host
+        .stored_settings()
+        .unwrap()
+        .settings
+        .dictionary
+        .vocabulary
+        .to_vec()
+}
+
+fn add_term(d: &Device, term: &str) {
+    d.host
+        .write_settings(Edit::Screen(Change::AddTerm(term.into())))
+        .unwrap();
+}
+
+/// 서버의 복구본을 둔다(연결 흐름 ③ 과 같은 값, 작은 Argon2id 매개변수).
+fn put_recovery(server: &MemoryServer, key: &SyncKey) {
+    let params = talkloft_sync::RecoveryParams {
+        memory_kib: 8,
+        iterations: 1,
+        parallelism: 1,
+    };
+    let wrapped =
+        talkloft_sync::wrap_key_with(key, PASSPHRASE, ACCOUNT, params, &mut OsRandom).unwrap();
+    server.put_recovery_key(wrapped).unwrap();
+}
+
+fn fast(d: &Device) {
+    d.host.sync().unwrap().use_fast_recovery_params();
+}
+
+#[tokio::test]
+async fn rotating_the_key_locks_out_the_old_key_until_the_passphrase_brings_the_new_one() {
+    let (server, a, b) = two_devices();
+    fast(&a);
+    add_term(&a, "Rust");
+    sync(&a, &server).await;
+    sync(&b, &server).await;
+    let k1 = key_of(&a);
+
+    let outcome = a
+        .host
+        .sync()
+        .unwrap()
+        .rotate_key_with(
+            &mut server.transport(),
+            Some(&SecretString::from(PASSPHRASE)),
+        )
+        .await
+        .unwrap();
+    assert_eq!((outcome.key_version, outcome.recovery_set), (2, true));
+    assert!(outcome.sync.is_ok(), "{outcome:?}");
+    let k2 = key_of(&a);
+    assert_eq!(k2.version(), 2);
+    assert_ne!(k2.expose_bytes(), k1.expose_bytes());
+    // 다시 봉하기가 끝나 옛 키·새 키 자리는 비었다.
+    for name in [
+        SYNC_PREVIOUS_KEY_SECRET,
+        SYNC_NEXT_KEY_SECRET,
+        SYNC_NEXT_RECOVERY_SECRET,
+    ] {
+        assert_eq!(secret(&a, name), None, "{name}");
+    }
+    assert!(server.rows().values().all(|(_, e)| e.key_version == 2));
+    assert_eq!(server.recovery().map(|w| w.key_version), Some(2));
+    let status = a.host.sync().unwrap().status().unwrap();
+    assert_eq!(status.key_version, Some(2));
+    assert!(!status.rotating && !status.needs_attention, "{status:?}");
+
+    // 옛 키의 B: 모든 몫이 보류되고 바로 할 일이다. B 의 변경은 올라가지 않는다.
+    add_term(&b, "Leaked");
+    let held = sync(&b, &server).await;
+    assert!(
+        matches!(
+            held.held.get("dictionary"),
+            Some(HoldReason::KeyVersion { found: 2, have: 1 })
+        ),
+        "{held:?}"
+    );
+    assert_eq!(held.sent, 0);
+    let status = b.host.sync().unwrap().status().unwrap();
+    assert!(status.needs_attention, "{status:?}");
+
+    // 틀린 암호문구는 다시 넣을 수 있다. 맞으면 새 키를 되찾고 보류가 풀린다.
+    let driver = b.host.sync().unwrap();
+    assert_eq!(
+        driver
+            .recover_key_with(
+                &mut server.transport(),
+                &SecretString::from("wrong passphrase here")
+            )
+            .await
+            .unwrap_err(),
+        SyncProblem::WrongPassphrase
+    );
+    assert_eq!(key_of(&b).version(), 1);
+    driver
+        .recover_key_with(&mut server.transport(), &SecretString::from(PASSPHRASE))
+        .await
+        .unwrap();
+    assert_eq!(key_of(&b).expose_bytes(), k2.expose_bytes());
+    let status = driver.status().unwrap();
+    assert!(status.scopes.iter().all(|s| s.held.is_none()), "{status:?}");
+    sync(&b, &server).await;
+    sync(&a, &server).await;
+    assert!(terms(&a).contains(&"Leaked".to_owned()));
+    assert!(terms(&b).contains(&"Rust".to_owned()));
+}
+
+#[tokio::test]
+async fn recovery_refuses_a_missing_or_stale_recovery_key() {
+    let (server, _a, b) = two_devices();
+    let driver = b.host.sync().unwrap();
+    let pass = SecretString::from(PASSPHRASE);
+    assert_eq!(
+        driver
+            .recover_key_with(&mut server.transport(), &pass)
+            .await
+            .unwrap_err(),
+        SyncProblem::NoRecoveryKey
+    );
+    // 옛 키 판을 감싼 복구본(정직한 서버는 키를 바꿀 때 지우거나 바꾸지만, 그렇지 않은 서버도 있다).
+    put_recovery(&server, &key_of(&b));
+    let mut stale = StaleRecovery(server.transport());
+    assert_eq!(
+        driver
+            .recover_key_with(&mut stale, &pass)
+            .await
+            .unwrap_err(),
+        SyncProblem::RecoveryStale
+    );
+    // 서버가 키 판 올리기에 복구본을 주지 않으면 옛 복구본이 지워진다.
+    let k1 = key_of(&b);
+    let k2 = k1.next(&mut OsRandom).unwrap();
+    driver
+        .client(&k1)
+        .announce_rotation(&mut server.transport(), &k2.derive(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        driver
+            .recover_key_with(&mut server.transport(), &pass)
+            .await
+            .unwrap_err(),
+        SyncProblem::NoRecoveryKey
+    );
+}
+
+/// 복구본을 계정의 키 판보다 낮게 돌려주는 서버.
+struct StaleRecovery(talkloft_sync::MemoryTransport);
+
+impl Transport for StaleRecovery {
+    async fn push(&mut self, r: PushRequest) -> Result<PushResponse, TransportError> {
+        self.0.push(r).await
+    }
+    async fn pull(&mut self, r: PullRequest) -> Result<PullResponse, TransportError> {
+        self.0.pull(r).await
+    }
+    async fn rotate_key(
+        &mut self,
+        r: talkloft_sync::proto::RotateKey,
+    ) -> Result<(), TransportError> {
+        self.0.rotate_key(r).await
+    }
+    async fn recovery_key(
+        &mut self,
+    ) -> Result<talkloft_sync::proto::RecoveryKeyResponse, TransportError> {
+        let mut response = self.0.recovery_key().await?;
+        response.key_version += 1;
+        Ok(response)
+    }
+}
+
+/// 키 판 올리기가 처음 한 번 닿지 않는 서버(교체 도중 끊김).
+struct DropsFirstRotation(talkloft_sync::MemoryTransport, bool);
+
+impl Transport for DropsFirstRotation {
+    async fn push(&mut self, r: PushRequest) -> Result<PushResponse, TransportError> {
+        self.0.push(r).await
+    }
+    async fn pull(&mut self, r: PullRequest) -> Result<PullResponse, TransportError> {
+        self.0.pull(r).await
+    }
+    async fn rotate_key(
+        &mut self,
+        r: talkloft_sync::proto::RotateKey,
+    ) -> Result<(), TransportError> {
+        // 서버는 받았는데 답이 오지 않았다: 다음 시도는 같은 교체를 다시 보낸다.
+        let result = self.0.rotate_key(r).await;
+        if !self.1 {
+            self.1 = true;
+            result?;
+            return Err(TransportError::Unreachable("dropped".into()));
+        }
+        result
+    }
+    async fn recovery_key(
+        &mut self,
+    ) -> Result<talkloft_sync::proto::RecoveryKeyResponse, TransportError> {
+        self.0.recovery_key().await
+    }
+}
+
+#[tokio::test]
+async fn an_interrupted_rotation_resumes_with_the_same_key_on_the_next_sync() {
+    let (server, a, b) = two_devices();
+    fast(&a);
+    add_term(&a, "Rust");
+    sync(&a, &server).await;
+    sync(&b, &server).await;
+    let k1 = key_of(&a);
+    let driver = a.host.sync().unwrap();
+    let mut flaky = DropsFirstRotation(server.transport(), false);
+    let err = driver
+        .rotate_key_with(&mut flaky, Some(&SecretString::from(PASSPHRASE)))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, SyncProblem::Unreachable(_)), "{err:?}");
+    // 서버는 2판인데 A 의 지금 키는 아직 1판이다. 새 키는 남아 있고, 그 사이에도 A 는 옛 키 봉투를 읽는다.
+    assert_eq!(server.key_version(), 2);
+    assert_eq!(key_of(&a).version(), 1);
+    let next = decode_key(&secret(&a, SYNC_NEXT_KEY_SECRET).unwrap()).unwrap();
+    assert!(driver.status().unwrap().rotating);
+
+    // 다음 동기화가 같은 새 키로 이어 해 끝낸다(복구본도 이어 둔 것으로).
+    let outcome = sync(&a, &server).await;
+    assert!(outcome.held.is_empty(), "{outcome:?}");
+    assert_eq!(key_of(&a).expose_bytes(), next.expose_bytes());
+    assert!(server.rows().values().all(|(_, e)| e.key_version == 2));
+    assert_eq!(server.recovery().map(|w| w.key_version), Some(2));
+    assert!(!driver.status().unwrap().rotating);
+    assert_ne!(next.expose_bytes(), k1.expose_bytes());
+
+    // 그동안 다른 기기가 먼저 바꿨다면: B 의 교체는 충돌이고 B 의 새 키는 버린다.
+    fast(&b);
+    let err = b
+        .host
+        .sync()
+        .unwrap()
+        .rotate_key_with(&mut server.transport(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(err, SyncProblem::KeyConflict);
+    assert_eq!(secret(&b, SYNC_NEXT_KEY_SECRET), None);
+    assert_eq!(key_of(&b).version(), 1);
+}
+
+#[tokio::test]
+async fn a_second_rotation_waits_until_the_old_envelopes_are_resealed() {
+    let (server, a, _b) = two_devices();
+    let driver = a.host.sync().unwrap();
+    let k1 = key_of(&a);
+    // 지난 교체의 옛 키가 아직 있다(다시 봉하기가 끝나지 않음).
+    let k2 = k1.next(&mut OsRandom).unwrap();
+    driver.write_key(SYNC_PREVIOUS_KEY_SECRET, &k1).unwrap();
+    driver.write_key(SYNC_KEY_SECRET, &k2).unwrap();
+    assert_eq!(
+        driver
+            .rotate_key_with(&mut server.transport(), None)
+            .await
+            .unwrap_err(),
+        SyncProblem::RotationInProgress
+    );
+    assert_eq!(secret(&a, SYNC_NEXT_KEY_SECRET), None);
+}
+
+#[tokio::test]
+async fn disconnecting_forgets_every_key_secret() {
+    let (_server, a, _b) = two_devices();
+    let driver = a.host.sync().unwrap();
+    let k1 = key_of(&a);
+    driver.write_key(SYNC_PREVIOUS_KEY_SECRET, &k1).unwrap();
+    driver.write_key(SYNC_NEXT_KEY_SECRET, &k1).unwrap();
+    driver
+        .write_secret(SYNC_NEXT_RECOVERY_SECRET, SecretString::from("{}"))
+        .unwrap();
+    driver.disconnect().await.unwrap();
+    for name in KEY_SECRETS.into_iter().chain([SYNC_TOKEN_SECRET]) {
+        assert_eq!(secret(&a, name), None, "{name}");
+    }
+}
+
+const CANARY_CHILD: &str =
+    "sync::tests::rotation_and_recovery_leave_no_secret_in_logs_or_output_child";
+const CANARY_ENV: &str = "TALKLOFT_SYNC_CANARY_CHILD";
+
+/// 카나리아: 동기화 키(옛·새)·복구 암호문구·복구본의 암호문이 키 교체·복구 중의 로그(가장 자세한 단계까지)와 화면·CLI 가
+/// 내보내는 값(상태, 교체 결과, 동기화 결과의 JSON), 변경 기록 어디에도 없다. 로그는 이 시험 바이너리를 자식 프로세스로
+/// 다시 띄워 전역 구독자로 본다(settings::tests 의 같은 방식, 병렬 시험이 로그 자리를 먼저 지나 빠지지 않게).
+#[test]
+fn rotation_and_recovery_leave_no_secret_in_logs_or_output() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            CANARY_CHILD,
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CANARY_ENV, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains(&format!("test {CANARY_CHILD} ... ok")),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+#[ignore = "자식 프로세스 전용: rotation_and_recovery_leave_no_secret_in_logs_or_output 이 띄운다"]
+fn rotation_and_recovery_leave_no_secret_in_logs_or_output_child() {
+    if std::env::var_os(CANARY_ENV).is_none() {
+        return;
+    }
+    let captured = Captured::default();
+    tracing::subscriber::set_global_default(
+        tracing_subscriber::fmt()
+            .with_writer(captured.clone())
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .finish(),
+    )
+    .unwrap();
+    let canary = "canary-passphrase-4f1c9e";
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut exposed: Vec<String> = Vec::new();
+    rt.block_on(async {
+        let (server, a, b) = two_devices();
+        fast(&a);
+        add_term(&a, "Rust");
+        exposed.push(format!("{:?}", sync(&a, &server).await));
+        sync(&b, &server).await;
+        let k1 = secret(&a, SYNC_KEY_SECRET).unwrap();
+        let outcome = a
+            .host
+            .sync()
+            .unwrap()
+            .rotate_key_with(&mut server.transport(), Some(&SecretString::from(canary)))
+            .await
+            .unwrap();
+        exposed.push(serde_json::to_string(&outcome).unwrap());
+        let k2 = secret(&a, SYNC_KEY_SECRET).unwrap();
+        let held = sync(&b, &server).await;
+        exposed.push(serde_json::to_string(&held).unwrap());
+        b.host
+            .sync()
+            .unwrap()
+            .recover_key_with(&mut server.transport(), &SecretString::from(canary))
+            .await
+            .unwrap();
+        exposed.push(serde_json::to_string(&sync(&b, &server).await).unwrap());
+        for d in [&a, &b] {
+            exposed.push(serde_json::to_string(&d.host.sync().unwrap().status().unwrap()).unwrap());
+            exposed.push(format!("{:?}", d.host.settings_changes(50).unwrap()));
+        }
+        let recovery = server.recovery().unwrap();
+        exposed.push(String::from_utf8(captured.0.lock().unwrap().clone()).unwrap());
+        let text = exposed.join("\n");
+        assert!(text.contains("sync key changed"), "the log was captured");
+        for (what, needle) in [
+            ("old key", k1.split_once('.').unwrap().1.to_owned()),
+            ("new key", k2.split_once('.').unwrap().1.to_owned()),
+            ("passphrase", canary.to_owned()),
+            ("recovery ciphertext", recovery.ciphertext.clone()),
+        ] {
+            assert!(!text.contains(&needle), "{what} leaked");
+        }
+    });
+}
+
+/// 로그를 모아 두는 쓰기 대상.
+#[derive(Clone, Default)]
+struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self {
+        self.clone()
+    }
 }

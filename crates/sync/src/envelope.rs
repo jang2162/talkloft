@@ -72,6 +72,13 @@ struct CorrectionBody {
     use_as_example: bool,
 }
 
+/// 다시 봉하기(키 교체)에서 평문의 행 자리만 읽는다. 나머지 칸(더 새 판의 모양 포함)은 보지 않고 그대로 옮긴다.
+#[derive(Deserialize, Zeroize, ZeroizeOnDrop)]
+struct PlainPlace {
+    collection: String,
+    key: String,
+}
+
 /// 판만 먼저 읽는다. 더 새 판의 평문은 모양이 다를 수 있어 전체를 읽기 전에 거른다.
 #[derive(Deserialize)]
 struct SchemaOnly {
@@ -110,6 +117,99 @@ pub fn row_id(keys: &SubKeys, collection: &str, key: &str) -> String {
         <Hmac<Sha256> as Mac>::new_from_slice(&keys.mac).expect("HMAC takes any key length");
     mac.update(&aad(&[collection.as_bytes(), key.as_bytes()]));
     encode_id(&mac.finalize().into_bytes())
+}
+
+/// 키 판의 확인 값: HMAC-SHA256(HMAC 하위 키, 칸("talkloft-sync/v1/key-check"))의 base64url. 키를 모르면 만들 수 없고
+/// 키를 드러내지 않는다. 서버가 같은 키 교체를 다시 받았는지 가린다(D-79).
+pub fn key_check(keys: &SubKeys) -> String {
+    let mut mac =
+        <Hmac<Sha256> as Mac>::new_from_slice(&keys.mac).expect("HMAC takes any key length");
+    mac.update(&aad(&[b"talkloft-sync/v1/key-check"]));
+    encode_id(&mac.finalize().into_bytes())
+}
+
+/// 옛 키 판의 봉투를 새 키 판으로 다시 봉한다(키 교체, D-79). 평문은 열어 행 자리(컬렉션·자연 키)만 읽고 바이트를
+/// 그대로 새 키로 잠근다 — 이 앱이 모르는 더 새 판의 행이나 꺼진 몫의 행도 옮겨진다. 행 이름은 새 HMAC 키로 다시
+/// 만든다. 옛 행 이름이 평문과 맞지 않으면(키를 가진 쪽이 바꿔치기한 봉투) [`OpenError::Malformed`].
+pub fn reseal(
+    old: &SubKeys,
+    new: &SubKeys,
+    account_id: &str,
+    envelope: &Envelope,
+    rng: &mut impl RandomSource,
+) -> Result<Envelope, ResealError> {
+    if envelope.key_version != old.version {
+        return Err(ResealError::Open(OpenError::KeyVersion {
+            found: envelope.key_version,
+            have: old.version,
+        }));
+    }
+    let plain = decrypt(old, account_id, envelope).map_err(ResealError::Open)?;
+    let place: PlainPlace = serde_json::from_slice(&plain)
+        .map_err(|_| ResealError::Open(OpenError::Malformed("row")))?;
+    if place.collection != envelope.collection
+        || row_id(old, &place.collection, &place.key) != envelope.row_id
+    {
+        return Err(ResealError::Open(OpenError::Malformed(
+            "row id does not match the content",
+        )));
+    }
+    let new_row_id = row_id(new, &place.collection, &place.key);
+    let mut nonce = [0u8; 24];
+    rng.fill(&mut nonce).map_err(ResealError::Random)?;
+    let ciphertext = XChaCha20Poly1305::new((&new.enc).into())
+        .encrypt(
+            XNonce::from_slice(&nonce),
+            Payload {
+                msg: &plain,
+                aad: &row_aad(account_id, &place.collection, &new_row_id, new.version),
+            },
+        )
+        .expect("XChaCha20-Poly1305 encryption does not fail for in-memory rows");
+    Ok(Envelope {
+        row_id: new_row_id,
+        collection: envelope.collection.clone(),
+        key_version: new.version,
+        nonce: encode(&nonce),
+        ciphertext: encode(&ciphertext),
+    })
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ResealError {
+    #[error(transparent)]
+    Open(OpenError),
+    #[error(transparent)]
+    Random(RandomUnavailable),
+}
+
+fn decrypt(
+    keys: &SubKeys,
+    account_id: &str,
+    envelope: &Envelope,
+) -> Result<zeroize::Zeroizing<Vec<u8>>, OpenError> {
+    let nonce = decode(&envelope.nonce).map_err(|_| OpenError::Malformed("nonce base64"))?;
+    if nonce.len() != 24 {
+        return Err(OpenError::Malformed("nonce length"));
+    }
+    let ciphertext =
+        decode(&envelope.ciphertext).map_err(|_| OpenError::Malformed("ciphertext base64"))?;
+    Ok(zeroize::Zeroizing::new(
+        XChaCha20Poly1305::new((&keys.enc).into())
+            .decrypt(
+                XNonce::from_slice(&nonce),
+                Payload {
+                    msg: &ciphertext,
+                    aad: &row_aad(
+                        account_id,
+                        &envelope.collection,
+                        &envelope.row_id,
+                        envelope.key_version,
+                    ),
+                },
+            )
+            .map_err(|_| OpenError::Undecryptable)?,
+    ))
 }
 
 /// 행 하나를 봉투로 잠근다. `schema` 는 이 앱의 설정 DB 스키마 판이다.
@@ -221,28 +321,7 @@ pub fn open(keys: &SubKeys, account_id: &str, envelope: &Envelope) -> Result<Ope
             have: keys.version,
         });
     }
-    let nonce = decode(&envelope.nonce).map_err(|_| OpenError::Malformed("nonce base64"))?;
-    if nonce.len() != 24 {
-        return Err(OpenError::Malformed("nonce length"));
-    }
-    let ciphertext =
-        decode(&envelope.ciphertext).map_err(|_| OpenError::Malformed("ciphertext base64"))?;
-    let plain = zeroize::Zeroizing::new(
-        XChaCha20Poly1305::new((&keys.enc).into())
-            .decrypt(
-                XNonce::from_slice(&nonce),
-                Payload {
-                    msg: &ciphertext,
-                    aad: &row_aad(
-                        account_id,
-                        &envelope.collection,
-                        &envelope.row_id,
-                        envelope.key_version,
-                    ),
-                },
-            )
-            .map_err(|_| OpenError::Undecryptable)?,
-    );
+    let plain = decrypt(keys, account_id, envelope)?;
 
     let SchemaOnly { schema } =
         serde_json::from_slice(&plain).map_err(|_| OpenError::Malformed("schema"))?;

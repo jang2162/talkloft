@@ -49,6 +49,22 @@ impl SyncKey {
         Ok(key)
     }
 
+    /// 키 교체(D-79)의 새 키: 판을 하나 올리고 바이트를 새로 무작위로 만든다. 하위 키 유도(HKDF)에 판이 들지 않아
+    /// 판의 구분은 연관 데이터 하나에 기대므로, 판마다 같은 키 바이트를 다시 쓰지 않는다(sync.md 「키 교체」). 무작위가
+    /// 옛 바이트와 같게 나오는 일은 없지만, 난수원이 고장 나 같은 값을 내면 키를 만들지 않는다.
+    pub fn next(&self, rng: &mut impl RandomSource) -> Result<Self, NextKeyError> {
+        let version = self.version.checked_add(1).ok_or(NextKeyError::Exhausted)?;
+        let mut key = Self {
+            version,
+            bytes: [0u8; KEY_LEN],
+        };
+        rng.fill(&mut key.bytes)?;
+        if key.bytes == self.bytes {
+            return Err(NextKeyError::SameBytes);
+        }
+        Ok(key)
+    }
+
     /// 보안 저장소·연결 코드에서 꺼낸 키. 참조로 받아 값 복사본을 스택에 남기지 않는다 — 원본은 부르는 쪽이 지운다.
     pub fn from_bytes(version: u32, bytes: &[u8; KEY_LEN]) -> Self {
         Self {
@@ -81,6 +97,17 @@ impl SyncKey {
             .expect("32 bytes is a valid HKDF-SHA256 length");
         keys
     }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum NextKeyError {
+    #[error(transparent)]
+    Random(#[from] RandomUnavailable),
+    /// 난수원이 옛 키와 같은 바이트를 냈다. 판마다 키 바이트를 다시 쓰지 않는다.
+    #[error("the random source repeated the old key bytes")]
+    SameBytes,
+    #[error("key version is at its maximum")]
+    Exhausted,
 }
 
 /// 한 키 판의 하위 키.

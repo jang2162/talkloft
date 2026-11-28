@@ -45,7 +45,7 @@ enum Command {
         #[arg(long, env = "TALKLOFT_SYNC_LISTEN", default_value = DEFAULT_LISTEN)]
         listen: SocketAddr,
     },
-    /// 초대(새 계정 하나).
+    /// 초대(새 계정 하나, 또는 `--recover` 로 기존 계정의 복구 초대).
     Invite {
         #[command(subcommand)]
         command: InviteCommand,
@@ -75,6 +75,10 @@ enum InviteCommand {
         /// 관리자가 알아볼 메모(누구에게 줬는지). 서버에만 남는다.
         #[arg(long, default_value = "")]
         note: String,
+        /// 새 계정 대신 이 기존 계정의 복구 초대를 만든다(모든 기기를 잃었을 때). 새 기기는 이 링크와 복구
+        /// 암호문구로 동기화 키를 되찾는다. 그 계정에 복구본이 없으면 링크는 붙을 때 거절된다.
+        #[arg(long, value_name = "ACCOUNT_ID")]
+        recover: Option<String>,
     },
     /// 초대 목록.
     List,
@@ -195,38 +199,57 @@ fn invite(db: &Db, command: InviteCommand) -> anyhow::Result<()> {
             public_url,
             expires_in_days,
             note,
+            recover,
         } => {
-            let (info, code) =
-                db.create_invite(now_ms(), i64::from(expires_in_days) * DAY_MS, &note)?;
+            let ttl = i64::from(expires_in_days) * DAY_MS;
+            let (info, code, prefix) = match &recover {
+                None => {
+                    let (info, code) = db.create_invite(now_ms(), ttl, &note)?;
+                    (info, code, path::INVITE_LINK_PREFIX)
+                }
+                Some(account) => {
+                    let (info, code) = db
+                        .create_recovery_invite(account, now_ms(), ttl, &note)
+                        .with_context(|| {
+                            format!("create a recovery invite for account {account}")
+                        })?;
+                    if !db
+                        .accounts()?
+                        .iter()
+                        .any(|a| a.id == *account && a.has_recovery_key)
+                    {
+                        eprintln!(
+                            "warning: account {account} has no recovery key; the device will be refused when it connects"
+                        );
+                    }
+                    (info, code, path::RECOVER_LINK_PREFIX)
+                }
+            };
             println!("invite: {}", info.id);
             println!("expires: {}", time(info.expires_at));
             match public_url {
-                Some(url) => println!(
-                    "link: {}{}{code}",
-                    url.trim_end_matches('/'),
-                    path::INVITE_LINK_PREFIX
-                ),
+                Some(url) => println!("link: {}{prefix}{code}", url.trim_end_matches('/')),
                 None => {
                     println!("code: {code}");
                     eprintln!(
                         "note: pass --public-url (or TALKLOFT_SYNC_PUBLIC_URL) to print the full invite link: \
-                         <server url>{}<code>",
-                        path::INVITE_LINK_PREFIX
+                         <server url>{prefix}<code>"
                     );
                 }
             }
             println!("The link is shown only now. It works once.");
         }
         InviteCommand::List => {
-            println!("id\tcreated\texpires\tused\taccount\tnote");
+            println!("id\tcreated\texpires\tused\taccount\trecovers\tnote");
             for i in db.invites()? {
                 println!(
-                    "{}\t{}\t{}\t{}\t{}\t{}",
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}",
                     i.id,
                     time(i.created_at),
                     time(i.expires_at),
                     i.used_at.map_or("-".to_owned(), time),
                     i.account_id.as_deref().unwrap_or("-"),
+                    i.recover_account_id.as_deref().unwrap_or("-"),
                     i.note
                 );
             }
@@ -243,15 +266,16 @@ fn invite(db: &Db, command: InviteCommand) -> anyhow::Result<()> {
 fn account(db: &Db, command: AccountCommand) -> anyhow::Result<()> {
     match command {
         AccountCommand::List => {
-            println!("id\tcreated\tdevices\trows\tlast_seq\trecovery_key");
+            println!("id\tcreated\tdevices\trows\tlast_seq\tkey_version\trecovery_key");
             for a in db.accounts()? {
                 println!(
-                    "{}\t{}\t{}\t{}\t{}\t{}",
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}",
                     a.id,
                     time(a.created_at),
                     a.devices,
                     a.rows,
                     a.last_seq,
+                    a.key_version,
                     if a.has_recovery_key { "yes" } else { "no" }
                 );
             }

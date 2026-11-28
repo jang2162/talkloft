@@ -137,6 +137,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             sync::sync_copy_link_code,
             sync::sync_devices,
             sync::sync_revoke,
+            sync::sync_rotate_key,
+            sync::sync_recover_key,
+            sync::sync_connect_recovery,
             sync::sync_disconnect,
         ])
         .events(collect_events![

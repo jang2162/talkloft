@@ -26,14 +26,14 @@ mod tests;
 
 pub use client::{
     AcceptAll, ApplyGate, ChangedRow, FirstSync, FirstSyncCounts, FirstSyncPreview,
-    HISTORY_APPLY_CHUNK, HoldReason, MAX_REJECTED_PUSHES, PullReport, PushReport, ScopeChange,
-    SyncClient, SyncError, SyncReport, connect, disconnect, pending, pending_count,
-    pending_history, set_scope_enabled,
+    HISTORY_APPLY_CHUNK, HoldReason, MAX_REJECTED_PUSHES, PullReport, PushReport, ResealReport,
+    ScopeChange, SyncClient, SyncError, SyncReport, connect, disconnect, pending, pending_count,
+    pending_history, reset_for_new_key, set_scope_enabled,
 };
-pub use http::{HttpTransport, parse_invite_link};
+pub use http::{HttpTransport, parse_invite_link, parse_recovery_link};
 pub use key::{
-    MIN_PASSPHRASE_CHARS, RecoveryError, RecoveryParams, SubKeys, SyncKey, unwrap_key, wrap_key,
-    wrap_key_with,
+    MIN_PASSPHRASE_CHARS, NextKeyError, RecoveryError, RecoveryParams, SubKeys, SyncKey,
+    unwrap_key, wrap_key, wrap_key_with,
 };
 pub use link::{
     LINK_CODE_SCHEME, LINK_CODE_VERSION, LinkCode, LinkCodeError, ServerUrlError, check_server_url,

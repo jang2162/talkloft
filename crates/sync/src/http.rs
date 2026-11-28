@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use talkloft_sync_proto::{
     ConnectRequest, ConnectResponse, DeviceList, Empty, ErrorCode, ErrorResponse,
     LinkTokenResponse, PROTOCOL_VERSION, PullRequest, PullResponse, PushRequest, PushResponse,
-    PutRecoveryKey, RevokeDevice, WrappedKey, path,
+    PutRecoveryKey, RecoveryKeyResponse, RevokeDevice, RotateKey, WrappedKey, path,
 };
 
 use crate::transport::{Transport, TransportError};
@@ -108,6 +108,18 @@ impl HttpTransport {
         Ok(response)
     }
 
+    /// 관리자가 만든 복구 초대로 이 기기를 기존 계정에 붙인다(D-79 「복구」). 키는 받지 않는다 — 붙은 뒤
+    /// [`recovery_key`](Transport::recovery_key) 로 복구본을 받아 복구 암호문구로 연다.
+    pub async fn connect_recover(
+        &self,
+        code: &str,
+        device_id: &str,
+        device_name: &str,
+    ) -> Result<ConnectResponse, TransportError> {
+        self.connect(path::CONNECT_RECOVER, code, device_id, device_name)
+            .await
+    }
+
     /// 새 기기에 건넬 연결 토큰(10분, 한 번).
     pub async fn create_link_token(&self) -> Result<LinkTokenResponse, TransportError> {
         let response: LinkTokenResponse = self.post(path::LINK_TOKEN, &Empty::default()).await?;
@@ -183,6 +195,9 @@ impl HttpTransport {
                 client: PROTOCOL_VERSION,
             },
             ErrorCode::InvalidCode => TransportError::InvalidCode,
+            ErrorCode::StaleKey => TransportError::StaleKey,
+            ErrorCode::KeyConflict => TransportError::KeyConflict,
+            ErrorCode::NoRecoveryKey => TransportError::NoRecoveryKey,
             _ => TransportError::Server(format!("HTTP {status}: {}", error.message)),
         })
     }
@@ -195,6 +210,18 @@ impl Transport for HttpTransport {
 
     async fn pull(&mut self, request: PullRequest) -> Result<PullResponse, TransportError> {
         self.post(path::PULL, &request).await
+    }
+
+    async fn rotate_key(&mut self, request: RotateKey) -> Result<(), TransportError> {
+        let response: Empty = self.post(path::KEY_ROTATE, &request).await?;
+        check_protocol(response.protocol)
+    }
+
+    async fn recovery_key(&mut self) -> Result<RecoveryKeyResponse, TransportError> {
+        let response: RecoveryKeyResponse =
+            self.post(path::RECOVERY_KEY_GET, &Empty::default()).await?;
+        check_protocol(response.protocol)?;
+        Ok(response)
     }
 }
 
@@ -218,10 +245,19 @@ fn without_url(e: reqwest::Error) -> String {
 /// 초대 링크(`<서버 주소>/invite/<초대 코드>`)를 서버 주소와 코드로 나눈다. 서버 주소에 경로 접두어가 있어도
 /// 된다. 모양이 틀리면 `None`.
 pub fn parse_invite_link(link: &str) -> Option<(String, String)> {
+    split_link(link, path::INVITE_LINK_PREFIX)
+}
+
+/// 복구 초대 링크(`<서버 주소>/recover/<복구 초대 코드>`)를 서버 주소와 코드로 나눈다. 모양이 틀리면 `None`.
+pub fn parse_recovery_link(link: &str) -> Option<(String, String)> {
+    split_link(link, path::RECOVER_LINK_PREFIX)
+}
+
+fn split_link(link: &str, prefix: &str) -> Option<(String, String)> {
     let link = link.trim();
-    let at = link.rfind(path::INVITE_LINK_PREFIX)?;
+    let at = link.rfind(prefix)?;
     let (server, rest) = link.split_at(at);
-    let code = &rest[path::INVITE_LINK_PREFIX.len()..];
+    let code = &rest[prefix.len()..];
     let scheme_ok = server.starts_with("https://") || server.starts_with("http://");
     let code_ok = !code.is_empty()
         && code
@@ -249,6 +285,16 @@ mod tests {
         assert_eq!(parse_invite_link("ftp://example.com/invite/abc"), None);
         assert_eq!(parse_invite_link("https://example.com/invite/a b"), None);
         assert_eq!(parse_invite_link("abc"), None);
+    }
+
+    #[test]
+    fn recovery_link_splits_and_is_not_an_invite() {
+        assert_eq!(
+            parse_recovery_link("https://example.com/talkloft/recover/xyz"),
+            Some(("https://example.com/talkloft".into(), "xyz".into()))
+        );
+        assert_eq!(parse_invite_link("https://example.com/recover/xyz"), None);
+        assert_eq!(parse_recovery_link("https://example.com/invite/xyz"), None);
     }
 
     #[test]

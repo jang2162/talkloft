@@ -65,6 +65,7 @@ fn request_log_keeps_kind_size_result_and_ids_but_no_bodies_or_secrets() {
                 nonce: STANDARD.encode([3u8; 24]),
                 ciphertext: ciphertext.clone(),
             },
+            replaces: None,
         }],
     }))
     .unwrap();

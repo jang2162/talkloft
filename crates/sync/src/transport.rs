@@ -3,7 +3,9 @@
 
 use std::future::Future;
 
-use talkloft_sync_proto::{PullRequest, PullResponse, PushRequest, PushResponse};
+use talkloft_sync_proto::{
+    PullRequest, PullResponse, PushRequest, PushResponse, RecoveryKeyResponse, RotateKey,
+};
 
 /// 푸시·풀 한 번. 요청마다 [`PROTOCOL_VERSION`](talkloft_sync_proto::PROTOCOL_VERSION) 을 싣는다.
 pub trait Transport {
@@ -16,6 +18,17 @@ pub trait Transport {
         &mut self,
         request: PullRequest,
     ) -> impl Future<Output = Result<PullResponse, TransportError>> + Send;
+
+    /// 계정의 동기화 키 판을 하나 올린다(D-79).
+    fn rotate_key(
+        &mut self,
+        request: RotateKey,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send;
+
+    /// 계정의 복구본과 지금 키 판(복구 흐름).
+    fn recovery_key(
+        &mut self,
+    ) -> impl Future<Output = Result<RecoveryKeyResponse, TransportError>> + Send;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -32,6 +45,15 @@ pub enum TransportError {
     /// 초대 코드·연결 토큰이 없거나, 썼거나, 지났다(연결할 때만).
     #[error("invite code or link token is unknown, used or expired")]
     InvalidCode,
+    /// 이 기기가 가진 키 판이 계정의 지금 키 판보다 낮다 — 다른 기기가 동기화 키를 바꿨다(D-79).
+    #[error("another device changed the sync key")]
+    StaleKey,
+    /// 키를 바꾸려 했는데 다른 기기가 먼저 바꿨다.
+    #[error("another device changed the sync key first")]
+    KeyConflict,
+    /// 복구 초대의 계정에 복구본이 없다.
+    #[error("the account has no recovery key")]
+    NoRecoveryKey,
     #[error("sync server error: {0}")]
     Server(String),
 }

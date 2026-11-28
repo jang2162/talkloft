@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use talkloft_sync_proto::{
     Accepted, Envelope, MAX_ROWS_PER_REQUEST, PROTOCOL_VERSION, PullRequest, PullResponse,
-    PulledRow, PushRequest, PushResponse, Rejected, Seq,
+    PulledRow, PushRequest, PushResponse, RecoveryKeyResponse, Rejected, RotateKey, Seq,
+    WrappedKey,
 };
 
 use crate::transport::{Transport, TransportError};
@@ -19,10 +20,26 @@ pub struct MemoryServer {
     inner: Arc<Mutex<State>>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 struct State {
     last_seq: Seq,
     rows: BTreeMap<String, (Seq, Envelope)>,
+    /// 계정의 지금 키 판과 그 확인 값(D-79). 푸시는 이 판의 봉투만 받는다.
+    key_version: u32,
+    key_check: Option<String>,
+    recovery: Option<WrappedKey>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            last_seq: 0,
+            rows: BTreeMap::new(),
+            key_version: 1,
+            key_check: None,
+            recovery: None,
+        }
+    }
 }
 
 impl MemoryServer {
@@ -45,6 +62,25 @@ impl MemoryServer {
 
     pub fn last_seq(&self) -> Seq {
         self.state().last_seq
+    }
+
+    /// 계정의 지금 키 판.
+    pub fn key_version(&self) -> u32 {
+        self.state().key_version
+    }
+
+    /// 복구본을 둔다(서버의 `PutRecoveryKey` 와 같다 — 감싼 키 판이 지금 판이어야 한다).
+    pub fn put_recovery_key(&self, wrapped: WrappedKey) -> Result<(), TransportError> {
+        let mut state = self.state();
+        if wrapped.key_version != state.key_version {
+            return Err(TransportError::StaleKey);
+        }
+        state.recovery = Some(wrapped);
+        Ok(())
+    }
+
+    pub fn recovery(&self) -> Option<WrappedKey> {
+        self.state().recovery.clone()
     }
 
     /// 서버가 봉투를 바꿔치기하는 시험용(다른 행 자리로 옮기기 등).
@@ -75,6 +111,15 @@ impl MemoryServer {
             return Err(TransportError::Server("too many rows".to_owned()));
         }
         let mut state = self.state();
+        for row in &request.rows {
+            match row.envelope.key_version.cmp(&state.key_version) {
+                std::cmp::Ordering::Less => return Err(TransportError::StaleKey),
+                std::cmp::Ordering::Greater => {
+                    return Err(TransportError::Server("unknown key version".to_owned()));
+                }
+                std::cmp::Ordering::Equal => {}
+            }
+        }
         let mut response = PushResponse {
             protocol: PROTOCOL_VERSION,
             ..PushResponse::default()
@@ -89,12 +134,57 @@ impl MemoryServer {
                 });
                 continue;
             }
+            if let Some(old) = row.replaces.as_deref().filter(|old| *old != row_id) {
+                let key_version = state.key_version;
+                if state
+                    .rows
+                    .get(old)
+                    .is_some_and(|(_, e)| e.key_version < key_version)
+                {
+                    state.rows.remove(old);
+                }
+            }
             state.last_seq += 1;
             let seq = state.last_seq;
             state.rows.insert(row_id.clone(), (seq, row.envelope));
             response.accepted.push(Accepted { row_id, seq });
         }
         Ok(response)
+    }
+
+    fn rotate_key(&self, request: RotateKey) -> Result<(), TransportError> {
+        check_protocol(request.protocol)?;
+        let mut state = self.state();
+        if state.key_version == request.to_version
+            && state.key_check.as_deref() == Some(request.check.as_str())
+        {
+            return Ok(());
+        }
+        if state.key_version != request.from_version
+            || request.from_version.checked_add(1) != Some(request.to_version)
+        {
+            return Err(TransportError::KeyConflict);
+        }
+        if request
+            .recovery
+            .as_ref()
+            .is_some_and(|w| w.key_version != request.to_version)
+        {
+            return Err(TransportError::Server("recovery key version".to_owned()));
+        }
+        state.key_version = request.to_version;
+        state.key_check = Some(request.check);
+        state.recovery = request.recovery;
+        Ok(())
+    }
+
+    fn recovery_key(&self) -> RecoveryKeyResponse {
+        let state = self.state();
+        RecoveryKeyResponse {
+            protocol: PROTOCOL_VERSION,
+            key_version: state.key_version,
+            wrapped: state.recovery.clone(),
+        }
     }
 
     fn pull(&self, request: PullRequest) -> Result<PullResponse, TransportError> {
@@ -118,6 +208,7 @@ impl MemoryServer {
             rows: newer,
             has_more,
             last_seq: state.last_seq,
+            key_version: state.key_version,
         })
     }
 }
@@ -167,5 +258,15 @@ impl Transport for MemoryTransport {
     async fn pull(&mut self, request: PullRequest) -> Result<PullResponse, TransportError> {
         self.reachable()?;
         self.server.pull(request)
+    }
+
+    async fn rotate_key(&mut self, request: RotateKey) -> Result<(), TransportError> {
+        self.reachable()?;
+        self.server.rotate_key(request)
+    }
+
+    async fn recovery_key(&mut self) -> Result<RecoveryKeyResponse, TransportError> {
+        self.reachable()?;
+        Ok(self.server.recovery_key())
     }
 }

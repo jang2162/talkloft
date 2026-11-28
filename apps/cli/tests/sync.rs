@@ -112,3 +112,63 @@ fn status_without_a_settings_db_fails_without_creating_one() {
     assert!(json_of(&out)["error"]["message"].is_string());
     assert!(!SettingsStore::path_in(&data_dir).exists());
 }
+
+/// D-79: 키 교체·복구 명령은 복구 암호문구를 인자로 받지 않고, 서버에 닿기 전의 오류는 서버 없이 끝난다.
+#[test]
+fn key_commands_take_the_passphrase_from_stdin_only_and_fail_before_any_request() {
+    use std::io::Write;
+    let home = Home::new();
+    // 복구본을 어떻게 할지 정하지 않은 키 교체는 clap 이 거절한다.
+    let rotate = home.talkloft(&["rotate-key"]);
+    assert!(!rotate.status.success());
+    assert!(
+        String::from_utf8_lossy(&rotate.stderr).contains("--passphrase-stdin"),
+        "{rotate:?}"
+    );
+
+    let run_with_stdin = |args: &[&str], input: &str| -> Output {
+        let data_dir = home.data_dir();
+        let mut all = vec!["sync"];
+        all.extend_from_slice(args);
+        all.extend(["--data-dir", data_dir.to_str().unwrap()]);
+        let mut child = home
+            .sandbox
+            .command()
+            .args(&all)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let canary = "canary-cli-passphrase-77";
+    // 복구 초대 링크의 모양이 틀리면 서버에 묻지 않고 끝난다. 암호문구는 출력 어디에도 없다.
+    let bad = run_with_stdin(
+        &["recover", "https://example.com/invite/abc", "--json"],
+        &format!("{canary}\n"),
+    );
+    assert!(!bad.status.success());
+    assert_eq!(json_of(&bad)["error"]["kind"], "bad_recovery_link");
+    let unlock = run_with_stdin(&["unlock", "--json"], &format!("{canary}\n"));
+    assert!(!unlock.status.success());
+    assert_eq!(json_of(&unlock)["error"]["kind"], "not_connected");
+    for o in [&bad, &unlock] {
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert!(!all.contains(canary), "{all}");
+    }
+    // 빈 표준 입력은 암호문구가 없는 것이다.
+    let empty = run_with_stdin(&["unlock", "--json"], "");
+    assert!(!empty.status.success());
+    assert_eq!(json_of(&empty)["error"]["kind"], "cli");
+}

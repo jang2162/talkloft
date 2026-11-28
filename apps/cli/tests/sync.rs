@@ -91,7 +91,9 @@ fn status_after_connecting_reads_the_settings_db_only() {
         .iter()
         .map(|s| s["scope"].as_str().unwrap())
         .collect();
-    assert_eq!(scopes, ["profiles", "dictionary", "prompts"]);
+    assert_eq!(scopes, ["profiles", "dictionary", "prompts", "history"]);
+    // 기록 몫(D-71 작업 D)은 사람이 켤 때까지 꺼져 있다.
+    assert_eq!(value["scopes"][3]["enabled"], false);
     assert_eq!(value["last_error"], Value::Null);
 }
 

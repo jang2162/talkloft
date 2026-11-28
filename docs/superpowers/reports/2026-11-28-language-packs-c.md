@@ -92,3 +92,12 @@
 ## 지침 보고
 
 - 고칠 것이 없었다.
+
+## 리뷰 반영 (2026-11-28)
+
+리뷰 판정 「고친 뒤 병합」. main `259586b`(D-73 E·D-71 D 병합) 위로 rebase 했다(충돌 없음).
+
+- **「팩에 없음」 문구:** `hide` 는 사전 몫이라 동기화되므로 다른 기기에만 가져온 팩의 항목도 여기 보인다. 제목을 「이 기기의 팩에 없음」, 안내를 「이 기기의 팩에는 없어요. 다른 기기에서 쓰는 팩의 항목일 수 있어요. 지우면 그 기기에서도 다시 쓰여요」(영어도 같은 뜻)로 바꾸고 language-packs.md 「설정 창」에 같은 말을 적었다.
+- **큰 팩:** `packs::limits` 에 `TERM_CHARS` 64(용어는 매 STT 요청 문맥과 정리 프롬프트 용어 목록에 실려 100개를 다 채워도 6,400자), `REPLACEMENT_CHARS` 200(`match`·`to`), `EXAMPLE_CHARS` 1,000(예시 `input`·`output`, 치환 시험 `input`·`expect`), `FILE_BYTES` 1 MiB 를 두었다. 글자 한도는 `parse_pack` 이 보므로 가져오기·설정 DB 본문 다시 읽기·쓰기 검증 모두에 걸린다. 파일 크기는 가져오는 파일에만 건다(`import::too_large`, CLI 는 파일을 열기 전 메타데이터로) — 본문은 JSON 으로 바뀌며 늘 수 있고 칸 한도가 이미 묶어서, 다시 읽을 때 크기로 거절해 DB 가 「읽지 못함」이 되는 일을 만들지 않는다. 내장 한국어 팩은 3.9 KB, 가장 긴 예시 151자다. 가져온 팩이 저장된 사용자가 아직 없어 판 올림 없이 조였다. 시험: config `huge_terms_examples_and_files_are_refused`(50만 자 용어·200만 자 예시·201자 `to`·6.5MB 본문 거절, 64자 용어 통과, 값을 진단에 싣지 않음), CLI `import_previews_the_full_layer_and_writes_only_with_yes` 에 6.5MB 파일 거절.
+- **검증을 조이는 판의 규칙:** language-packs.md 「가져온 팩」에 「앞으로 팩 검증을 조이는 판은 설정 DB 판 올림에서 기존 가져온 팩을 새 검증으로 검사해 맞지 않는 것을 끄고 사람에게 알린다」를 적었다. 코드는 바꾸지 않았다.
+- **nit:** 판 알림의 수(`PackNotice::changed`)를 값이 달라진 항목 중 사용자가 덮어쓴 것의 수로 바꿨다 — 사전 화면의 「팩 값이 바뀜」 수와 같다(상태 파일의 `changed` 키 모음은 그대로 전부). 문구도 「내 사전이 덮어쓴 항목 N개의 팩 값이 바뀌었어요」. 시험 host `the_notice_counts_only_changed_entries_the_user_overrides`. `pack_notice.rs` 머리 주석과 문서의 「공개된 팩 파일의 글」을 「가져온 팩은 개인 파일일 수 있어 그 용어·치환이 남는다(설정 DB 의 `language_pack` 행과 같은 내용, 로그에는 싣지 않음)」로 고쳤다. `PackSource::File → PackOrigin::Bundled` 는 그 값이 설정 화면에 오지 않는다는 까닭과 지우기 단추가 없는 쪽에 둔 까닭을 주석에 적고 `debug_assert` 를 붙였다.

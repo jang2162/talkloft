@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 받아쓰기 키보드(D-75). 설정 화면은 런처 화면(MainActivity)이 겸한다. 언어 하위 유형을 두지 않는다 — 받아쓰기
+     언어는 프로필·사전 몫의 설정이 정한다(D-76). -->
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="dev.talkloft.android.MainActivity"
+    android:supportsSwitchingToNextInputMethod="true" />

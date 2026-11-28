@@ -3,7 +3,7 @@
 //!
 //! 칸마다 쓰기 경로(`Edit::Screen`)로 `profiles` 몫을 저장한다. STT 모델 고르기만 `config` 몫의 제공자를 함께 만들 수
 //! 있고, 그것은 한 바꿀 것(`Change::SetProfileSttModel`)이라 한 트랜잭션이다. 「기본 따름」은 키를 지우고 「자동 감지」는
-//! `null` 을 쓴다(config.md 「기본 설정」). 화면에 없는 필드(`context`, `llm.command_chain`, `match.windows_exe`)는
+//! `null` 을 쓴다(config.md 「기본 설정」). 화면에 없는 필드(`context`, `llm.command_chain`, `match.windows_exe`, `match.android_package`)는
 //! 건드리지 않는다.
 //!
 //! 추가 지시문과 창 제목 정규식은 사용자 앞에 보이는 화면이라 값을 싣지만 로그(`Debug`)에는 싣지 않는다(규칙 3).
@@ -118,6 +118,8 @@ pub struct ProfileView {
     pub macos_bundle: Vec<String>,
     /// 화면에서는 보이기만 한다(D-40).
     pub windows_exe: Vec<String>,
+    /// Android 패키지 이름(D-75). `windows_exe` 처럼 보이기만 한다.
+    pub android_package: Vec<String>,
     pub window_title: Vec<String>,
     pub stt: ProfileSttView,
     pub language: ProfileLanguageView,
@@ -236,6 +238,7 @@ pub fn profiles_view(loaded: &LoadedSettings) -> ProfilesView {
                 }),
                 macos_bundle: p.app_match.macos_bundle.clone(),
                 windows_exe: p.app_match.windows_exe.clone(),
+                android_package: p.app_match.android_package.clone(),
                 window_title: p.app_match.window_title.clone(),
                 stt: ProfileSttView {
                     provider: p.stt.provider.clone(),

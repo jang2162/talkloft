@@ -4,6 +4,8 @@ import dev.talkloft.ffi.ApiKeyDeleted
 import dev.talkloft.ffi.ApiKeyView
 import dev.talkloft.ffi.DeviceSettingsView
 import dev.talkloft.ffi.DictionaryView
+import dev.talkloft.ffi.InsertResult
+import dev.talkloft.ffi.ProfileChoiceView
 import dev.talkloft.ffi.ProfileView
 import dev.talkloft.ffi.ReplacementInput
 import dev.talkloft.ffi.SettingValue
@@ -44,4 +46,23 @@ interface Talkloft : AutoCloseable {
     suspend fun setProfileKey(id: String, keyPath: String, value: SettingValue): SettingsWriteResult
     suspend fun removeProfileKey(id: String, keyPath: String): SettingsWriteResult
     suspend fun setDefaultProfile(id: String?): SettingsWriteResult
+
+    // --- 받아쓰기 세션(D-72 작업 C, D-75 작업 B) ---
+
+    /** Silero VAD 모델 파일 경로(APK 자산을 앱 폴더에 푼 것). `null` 이면 지운다. */
+    fun setVadModel(path: String?)
+
+    /** 이 입력 칸에서 쓸 프로필: 칩(`profileId`) → `match.android_package` → `default`. 없으면 `null`. */
+    fun chooseProfile(appPackage: String?, profileId: String?): ProfileChoiceView?
+
+    /**
+     * 받아쓰기를 시작한다. 막히면 `TalkloftException.NotReady(reason)`: `no_stt`·`no_local_stt`·`vad_failed`·`busy`.
+     */
+    suspend fun startDictation(request: DictationRequest, listener: DictationListener): Dictation
+
+    /** `commitText` 의 결과를 기록에 알린다(D-78). 바꾼 행이 있었으면 `true`. */
+    suspend fun reportInsert(utteranceId: String, result: InsertResult): Boolean
+
+    /** 커서 앞 글자(읽지 못했으면 `null`)와 넣을 글로 앞에 공백 하나를 붙일지(host 규칙, D-75 「입력」). */
+    fun needsLeadingSpace(beforeCursor: String?, text: DictatedText): Boolean
 }

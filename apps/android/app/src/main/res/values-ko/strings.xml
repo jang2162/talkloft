@@ -8,4 +8,44 @@
     <string name="core_status_mismatch">앱과 코어 라이브러리의 빌드가 서로 달라요.</string>
     <string name="core_status_platform_tls">talkloft 코어의 보안 연결(TLS) 확인을 준비하지 못했어요.</string>
     <string name="core_status_failed">talkloft 데이터를 열지 못했어요(%1$s: %2$s).</string>
+
+    <!-- 받아쓰기 키보드(D-75 작업 B) -->
+    <string name="ime_name">talkloft 받아쓰기</string>
+    <string name="kb_switch">⌨ 키보드 바꾸기</string>
+    <string name="kb_space">띄어쓰기</string>
+    <string name="kb_backspace">⌫</string>
+    <string name="kb_enter">↵</string>
+    <string name="kb_cancel">✕ 취소</string>
+    <string name="kb_mic">받아쓰기</string>
+    <string name="kb_idle_hint">누른 채 말하거나, 눌러서 시작하고 다시 눌러 끝내요</string>
+    <string name="kb_state_starting">준비하는 중…</string>
+    <string name="kb_state_listening">듣는 중 · %1$s</string>
+    <string name="kb_state_transcribing">받아쓰는 중…</string>
+    <string name="kb_state_cleaning">정리하는 중…</string>
+    <string name="kb_state_warming">모델을 올리는 중…</string>
+    <string name="kb_profile_chip">프로필: %1$s</string>
+    <string name="kb_profile_auto">앱에 맞춤</string>
+    <string name="kb_profile_none">프로필 없음</string>
+    <string name="kb_profile_by_app">앱에 맞춰 고르기</string>
+    <string name="kb_incognito">기록하지 않음</string>
+    <string name="kb_open_app">앱 열기</string>
+    <string name="kb_notice_password">비밀번호 칸에서는 받아쓰지 않아요.</string>
+    <string name="kb_notice_mic_permission">마이크 권한이 필요해요.</string>
+    <string name="kb_notice_core">talkloft 가 아직 준비되지 않았어요.</string>
+    <string name="kb_notice_no_stt">음성 인식 서버를 먼저 설정해 주세요.</string>
+    <string name="kb_notice_no_local_stt">이 프로필은 이 기기 음성 인식을 쓰는데, 이 휴대폰에는 없어요.</string>
+    <string name="kb_notice_vad_failed">말소리 나누기(VAD)를 준비하지 못했어요.</string>
+    <string name="kb_notice_busy">앞 받아쓰기를 아직 처리하고 있어요.</string>
+    <string name="kb_notice_mic_failed">마이크를 열지 못했어요.</string>
+    <string name="kb_notice_empty">받아쓴 말이 없어요.</string>
+    <string name="kb_notice_stt_timeout">받아쓰지 못했어요: 서버가 너무 늦게 답했어요.</string>
+    <string name="kb_notice_stt_unavailable">받아쓰지 못했어요: 서버에 닿지 못했어요.</string>
+    <string name="kb_notice_stt_auth">받아쓰지 못했어요: API 키가 거절됐어요.</string>
+    <string name="kb_notice_stt_failed">받아쓰지 못했어요.</string>
+    <string name="kb_notice_failed">받아쓰기에 실패했어요.</string>
+    <string name="kb_notice_insert_failed">입력 칸에 넣지 못했어요.</string>
+    <string name="kb_pending_title">입력하지 못한 받아쓰기가 있어요.</string>
+    <string name="kb_pending_insert">넣기</string>
+    <string name="kb_pending_history">기록에서 보기</string>
+    <string name="kb_pending_dismiss">닫기</string>
 </resources>

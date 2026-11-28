@@ -68,6 +68,7 @@ export const profiles = {
     removeApp: (app: string) => `Remove ${app}`,
     addApp: "Add app",
     windowsExe: (list: string) => `Windows executables: ${list} (edit via import)`,
+    androidPackage: (list: string) => `Android apps: ${list} (edit via import or the Android app)`,
     fromInstalled: "Add from installed apps",
     installed: "From installed apps",
     bundle: "Enter bundle ID",

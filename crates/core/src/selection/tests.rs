@@ -7,6 +7,7 @@ fn global() -> AppSet {
     AppSet {
         macos_bundle: vec!["com.1password.1password".into()],
         windows_exe: vec!["KeePassXC.exe".into()],
+        android_package: Vec::new(),
     }
 }
 
@@ -33,6 +34,7 @@ fn the_profile_list_adds_to_the_global_one() {
     let profile = AppSet {
         macos_bundle: vec!["com.apple.TextEdit".into()],
         windows_exe: Vec::new(),
+        android_package: Vec::new(),
     };
     assert!(excluded(
         Some("com.apple.TextEdit"),
@@ -225,10 +227,9 @@ fn no_space_for_an_empty_side() {
     assert!(!space_after_selection("설명합니다.", ""));
 }
 
-/// Android 의 제외 목록(`context.exclude_apps.android_package`)은 D-75 작업 B 가 더한다. 그 전에는 데스크톱 목록을
-/// Android 패키지 이름에 맞추지 않는다(같은 글자가 와도 제외하지 않는다).
+/// Android 는 `android_package` 만 보고 대소문자를 가린다(D-75 「제외 앱」). 데스크톱 목록은 같은 글자가 와도 맞추지 않는다.
 #[test]
-fn android_does_not_match_desktop_exclusion_lists() {
+fn android_matches_only_package_lists_with_case() {
     for app in ["com.1password.1password", "KeePassXC.exe"] {
         assert!(!excluded(
             Some(app),
@@ -237,4 +238,31 @@ fn android_does_not_match_desktop_exclusion_lists() {
             &global()
         ));
     }
+    let global = AppSet {
+        android_package: vec!["com.x8bit.bitwarden".into()],
+        ..AppSet::default()
+    };
+    let profile = AppSet {
+        android_package: vec!["org.example.vault".into()],
+        ..AppSet::default()
+    };
+    let empty = AppSet::default();
+    for app in ["com.x8bit.bitwarden", "org.example.vault"] {
+        assert!(
+            excluded(Some(app), Platform::Android, &global, &profile),
+            "{app}"
+        );
+    }
+    assert!(!excluded(
+        Some("COM.X8BIT.BITWARDEN"),
+        Platform::Android,
+        &global,
+        &empty
+    ));
+    assert!(!excluded(
+        Some("com.x8bit.bitwarden"),
+        Platform::MacOs,
+        &global,
+        &empty
+    ));
 }

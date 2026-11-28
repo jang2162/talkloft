@@ -131,5 +131,5 @@ Android 앱의 입력은 [D-75](../../adr/d-75-android-ime-app.md) 「입력」�
 
 - `InputConnection.commitText` 로 넣는다. 클립보드를 쓰지 않으므로 읽기 영수증·클립보드 복원·붙여넣기 키가 없다. 프로필의 `output.mode`·`press_enter` 는 따른다.
 - 커서 앞 글자가 글자·숫자이고 결과가 문장부호·공백으로 시작하지 않으면 공백 하나를 앞에 붙인다(기록의 최종 글에는 넣지 않는다).
-- 넣지 못했으면(`commitText` 실패, 처리 중 키보드가 내려감) 결과는 기록에 남고, 다음에 같은 앱·같은 입력 칸에서 키보드를 열 때만 「넣기」를 보인다. 클립보드에 남기지 않는다.
+- 넣지 못했으면(`commitText` 실패, 처리 중 키보드가 내려감, 그 사이 `InputConnection` 이 바뀜) 결과는 기록에 남고(`insert_failed`, D-78), 다음에 같은 앱·같은 입력 칸에서 키보드를 열 때만 「넣기」를 보인다. 클립보드에 남기지 않는다. 넣을 글은 키보드의 메모리에만 들고 디스크에 쓰지 않는다(구현은 [Android 앱](android.md) 「키보드」).
 - 비밀번호 칸(`TYPE_TEXT_VARIATION_PASSWORD`·`VISIBLE_PASSWORD`·`WEB_PASSWORD`, `TYPE_NUMBER_VARIATION_PASSWORD`)에서는 마이크를 끄고 받아쓰지 않는다. 시크릿 칸(`IME_FLAG_NO_PERSONALIZED_LEARNING`)은 받아쓰되 기록하지 않는다.

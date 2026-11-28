@@ -41,6 +41,7 @@ function profile(over: Partial<ProfileView> = {}): ProfileView {
     hotkey_override: null,
     macos_bundle: [],
     windows_exe: [],
+    android_package: [],
     window_title: [],
     stt: {
       provider: null,
@@ -139,6 +140,11 @@ test("한 줄 요약: 창 제목, 다른 OS 앱만, 기본 프로필, 꺼짐", (
   // 지금 OS 의 앱 목록이 비고 다른 OS 목록만 있으면 이 기기에서는 자동 선택하지 않는다(창 제목이 있어도).
   assert.equal(
     text(profile({ windows_exe: ["slack.exe"], window_title: ["x"] })),
+    "대상 앱도 전용 단축키도 없어 자동으로 쓰이지 않아요.",
+  );
+  // Android 패키지만 있어도 같다(D-75): 데스크톱에서 창 제목만으로 맞지 않는다.
+  assert.equal(
+    text(profile({ android_package: ["com.Slack"], window_title: ["x"] })),
     "대상 앱도 전용 단축키도 없어 자동으로 쓰이지 않아요.",
   );
   assert.equal(

@@ -132,6 +132,10 @@ fn default_skip_llm_max_words() -> u32 {
 pub struct AppMatch {
     pub macos_bundle: Vec<String>,
     pub windows_exe: Vec<String>,
+    /// Android 패키지 이름(`EditorInfo.packageName`, D-75). 대소문자를 가린다. 비면 쓰지 않는다 — 이 키를 모르는
+    /// 옛 판이 같은 프로필을 받아도 글자가 바뀌지 않게.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub android_package: Vec<String>,
     /// 창 제목 정규식(Rust `regex` 문법).
     pub window_title: Vec<String>,
 }
@@ -141,11 +145,13 @@ impl fmt::Debug for AppMatch {
         let Self {
             macos_bundle,
             windows_exe,
+            android_package,
             window_title,
         } = self;
         f.debug_struct("AppMatch")
             .field("macos_bundle", macos_bundle)
             .field("windows_exe", windows_exe)
+            .field("android_package", android_package)
             .field("window_title", &RedactedList(window_title))
             .finish()
     }
@@ -153,7 +159,10 @@ impl fmt::Debug for AppMatch {
 
 impl AppMatch {
     pub fn is_empty(&self) -> bool {
-        self.macos_bundle.is_empty() && self.windows_exe.is_empty() && self.window_title.is_empty()
+        self.macos_bundle.is_empty()
+            && self.windows_exe.is_empty()
+            && self.android_package.is_empty()
+            && self.window_title.is_empty()
     }
 }
 

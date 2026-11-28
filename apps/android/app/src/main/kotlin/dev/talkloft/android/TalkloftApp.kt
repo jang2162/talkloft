@@ -6,6 +6,7 @@ import dev.talkloft.android.bridge.AppLog
 import dev.talkloft.android.bridge.FileSecretStore
 import dev.talkloft.android.bridge.KeystoreSecretCipher
 import dev.talkloft.android.bridge.LogRing
+import dev.talkloft.android.bridge.OpenResult
 import dev.talkloft.android.bridge.PlatformTls
 import dev.talkloft.android.bridge.RingLogSink
 import dev.talkloft.android.bridge.TalkloftLoader
@@ -31,7 +32,7 @@ class TalkloftApp : Application() {
     private val logSink by lazy { RingLogSink(logRing) }
     val log by lazy { AppLog(logSink, maxLevel) }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _core = MutableStateFlow<CoreState>(CoreState.Opening)
     val core: StateFlow<CoreState> = _core
 
@@ -49,6 +50,12 @@ class TalkloftApp : Application() {
             )
             _core.value = CoreState.from(result)
             log.info("talkloft_android::app", "core open: ${CoreState.describe(result)}")
+            if (result is OpenResult.Opened) {
+                // 받아쓰기 세션의 조각 나누기(Silero) 모델. 키보드가 처음 마이크를 누르기 전에 한 번 알린다.
+                val model = runCatching { VadModel.install(this@TalkloftApp) }.getOrNull()
+                result.talkloft.setVadModel(model)
+                log.info("talkloft_android::app", "vad model: ${if (model != null) "installed" else "missing"}")
+            }
         }
     }
 }

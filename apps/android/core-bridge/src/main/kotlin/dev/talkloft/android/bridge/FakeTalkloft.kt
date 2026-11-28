@@ -3,7 +3,13 @@ package dev.talkloft.android.bridge
 import dev.talkloft.ffi.ApiKeyDeleted
 import dev.talkloft.ffi.ApiKeyView
 import dev.talkloft.ffi.DeviceSettingsView
+import dev.talkloft.ffi.DictationStatus
 import dev.talkloft.ffi.DictionaryView
+import dev.talkloft.ffi.InsertMode
+import dev.talkloft.ffi.InsertResult
+import dev.talkloft.ffi.ProfileChoiceSource
+import dev.talkloft.ffi.ProfileChoiceView
+import dev.talkloft.ffi.SessionState
 import dev.talkloft.ffi.KeySource
 import dev.talkloft.ffi.KeyState
 import dev.talkloft.ffi.ProfileView
@@ -13,6 +19,7 @@ import dev.talkloft.ffi.SettingValue
 import dev.talkloft.ffi.SettingsWriteResult
 import dev.talkloft.ffi.StartupView
 import dev.talkloft.ffi.TalkloftException
+import kotlinx.coroutines.CompletableDeferred
 
 /**
  * 네이티브 라이브러리 없이 도는 가짜 파사드. 화면·IME 시험과 Compose 미리보기가 쓴다.
@@ -23,6 +30,11 @@ import dev.talkloft.ffi.TalkloftException
  * 공백. 각 규칙 옆에 Rust 의 출처를 적는다. 계약은 `FakeContractTest` 의 시나리오 표가 고정한다.
  * 그 밖의 거절을 시험하려면 [failNext] 에 던질 예외를 넣는다.
  * API 키 값은 저장하되 어느 읽기에도 싣지 않는다(실제 겉면과 같다).
+ *
+ * 받아쓰기 세션(D-75 작업 B)은 대본대로 돈다: [sttReady] 가 거짓이면 실제 새 core 처럼 `no_stt` 로 막고, 참이면 [nextResult]
+ * 를 돌려준다. [processing] 을 두면 `finish` 가 그것이 끝나기를 기다린다(처리 중에 키보드가 내려가는 시험). 한 번에
+ * 받아쓰기 하나(`busy`), `reportInsert` 의 상태 바꾸기(D-78), 프로필 고르기(칩 → `match.android_package` → `default`),
+ * 띄어쓰기 판정(host `needs_leading_space` 의 사본)은 실제와 같게 둔다.
  *
  * 처음 데이터(프로필 `default` 하나, 빈 사전)는 실제와 다르다 — 실제 새 core 는 기본 프로필 셋(`messenger` 가 기본)과
  * 기본 사전으로 시작한다. 시나리오 표는 처음 상태에 기대지 않게 짰다(D-72 작업 E 가 실제에 돌려 맞댐).
@@ -56,6 +68,32 @@ class FakeTalkloft(
 
     var closed = false
         private set
+
+    /** 거짓이면 `startDictation` 이 `NotReady(no_stt)` 다(원격·클라우드 STT 가 설정되지 않은 새 core). */
+    var sttReady = false
+
+    /** 다음 `startDictation` 이 던질 예외(`NotReady(vad_failed)` 등). 던진 뒤 비운다. */
+    var startFailure: TalkloftException? = null
+
+    /** 다음 `finish` 가 돌려줄 결과. `null` 이면 「받아쓴 것이 없음」(`EMPTY`). */
+    var nextResult: FakeResult? = null
+
+    /** 두면 `finish` 가 이것이 끝나기를 기다린다. */
+    var processing: CompletableDeferred<Unit>? = null
+
+    /** 마지막으로 시작한 받아쓰기(시험이 넣은 PCM·취소를 본다). */
+    var lastDictation: FakeDictation? = null
+        private set
+
+    var vadModel: String? = null
+        private set
+
+    private var dictating = false
+    private var nextUtterance = 0L
+    private val utterances = mutableMapOf<String, String>()
+
+    /** 기록 상태(storage.md `utterance.status`): `insert_unconfirmed`·`inserted`·`insert_failed`·`empty`·`cancelled`. */
+    fun utteranceStatus(id: String): String? = utterances[id]
 
     fun setting(keyPath: String): SettingValue? = settings[keyPath]
     fun hasApiKey(name: String): Boolean = name in keys
@@ -149,8 +187,132 @@ class FakeTalkloft(
         for (i in profiles.indices) profiles[i] = profiles[i].copy(isDefault = profiles[i].id == id)
     }
 
+    override fun setVadModel(path: String?) {
+        vadModel = path
+    }
+
+    // ffi session.rs `choose` → core profile.rs `ProfileMatcher`(Android 갈래): 켜진 프로필만, 칩 → 패키지(대소문자를 가림,
+    // `window_title` 이 있으면 맞지 않음, 목록 순서상 처음) → `default`.
+    override fun chooseProfile(appPackage: String?, profileId: String?): ProfileChoiceView? {
+        val enabled = profiles.filter { it.enabled }
+        enabled.firstOrNull { it.id == profileId }?.let { return ProfileChoiceView(it.id, ProfileChoiceSource.CHIP) }
+        if (appPackage != null) {
+            enabled.firstOrNull { p ->
+                val keys = profileKeys[p.id].orEmpty()
+                val packages = (keys["match.android_package"] as? SettingValue.TextList)?.values.orEmpty()
+                val titles = (keys["match.window_title"] as? SettingValue.TextList)?.values.orEmpty()
+                titles.isEmpty() && appPackage in packages
+            }?.let { return ProfileChoiceView(it.id, ProfileChoiceSource.APP_MATCH) }
+        }
+        return enabled.firstOrNull { it.isDefault }?.let { ProfileChoiceView(it.id, ProfileChoiceSource.DEFAULT) }
+    }
+
+    // ffi session.rs `start`: busy → no_stt → (vad).
+    override suspend fun startDictation(request: DictationRequest, listener: DictationListener): Dictation {
+        check(!closed) { "closed" }
+        if (dictating) throw TalkloftException.NotReady("busy")
+        if (!sttReady) throw TalkloftException.NotReady("no_stt")
+        startFailure?.let {
+            startFailure = null
+            throw it
+        }
+        dictating = true
+        val id = "01HFAKE" + (nextUtterance++).toString().padStart(19, '0')
+        val choice = chooseProfile(request.appPackage, request.profileId)
+        val dictation = FakeDictation(id, request, choice?.profileId, listener)
+        lastDictation = dictation
+        listener.onState(SessionState.LISTENING)
+        return dictation
+    }
+
+    // ffi session.rs `report_insert`(D-78): INSERTED 는 insert_unconfirmed·insert_failed → inserted, FAILED 는
+    // insert_unconfirmed → insert_failed. 그 밖(없는 발화, 이미 알린 발화)은 false. ULID 가 아니면 Internal(utterance_id).
+    override suspend fun reportInsert(utteranceId: String, result: InsertResult): Boolean {
+        if (!ULID.matches(utteranceId)) throw TalkloftException.Internal("utterance_id")
+        val now = utterances[utteranceId] ?: return false
+        val next = when (result) {
+            InsertResult.INSERTED -> "inserted".takeIf { now == "insert_unconfirmed" || now == "insert_failed" }
+            InsertResult.FAILED -> "insert_failed".takeIf { now == "insert_unconfirmed" }
+        } ?: return false
+        utterances[utteranceId] = next
+        return true
+    }
+
+    override fun needsLeadingSpace(beforeCursor: String?, text: DictatedText): Boolean =
+        leadingSpace(beforeCursor, text.expose())
+
     override fun close() {
         closed = true
+    }
+
+    /** 가짜 받아쓰기 한 번. */
+    inner class FakeDictation internal constructor(
+        override val utteranceId: String,
+        val request: DictationRequest,
+        private val profileId: String?,
+        private val listener: DictationListener,
+    ) : Dictation {
+        var fedBytes = 0L
+            private set
+        var cancelled = false
+            private set
+        private var done = false
+
+        /** 시험용: 두면 다음 feed 들이 이것을 던진다(닫힌 uniffi 객체 흉내). */
+        var throwOnFeed: Exception? = null
+
+        override fun feed(pcm16le: ByteArray, sampleRate: Int) {
+            throwOnFeed?.let { throw it }
+            if (pcm16le.size % 2 != 0) throw TalkloftException.Internal("pcm_odd_bytes")
+            if (done) return
+            fedBytes += pcm16le.size
+            listener.onLevel(0.5f)
+        }
+
+        override suspend fun finish(): DictationResult {
+            if (done) throw if (cancelled) TalkloftException.Cancelled() else TalkloftException.Internal("session_finished")
+            done = true
+            listener.onState(SessionState.TRANSCRIBING)
+            processing?.await()
+            dictating = false
+            if (cancelled) return result(DictationStatus.CANCELLED, null, "cancelled")
+            val scripted = nextResult
+            nextResult = null
+            if (scripted == null) return result(DictationStatus.EMPTY, null, "empty")
+            listener.onState(SessionState.CLEANING)
+            return DictationResult(
+                utteranceId = utteranceId,
+                status = scripted.status,
+                text = scripted.text?.let(::FakeDictatedText),
+                profileId = profileId,
+                insertMode = scripted.insertMode,
+                pressEnter = scripted.pressEnter,
+                sttFailure = scripted.sttFailure,
+                recorded = request.recordHistory,
+            ).also { record(if (scripted.status == DictationStatus.INSERT) "insert_unconfirmed" else "failed") }
+        }
+
+        override fun cancel() {
+            if (cancelled) return
+            cancelled = true
+            if (!done) {
+                // 녹음 중 취소: 바로 놓는다(ffi `cancel` 이 busy 를 놓는 것과 같다).
+                done = true
+                dictating = false
+                record("cancelled")
+            }
+            processing?.complete(Unit)
+        }
+
+        override fun close() {}
+
+        private fun result(status: DictationStatus, text: String?, recordAs: String) = DictationResult(
+            utteranceId, status, text?.let(::FakeDictatedText), profileId, InsertMode.AUTO, false, null, request.recordHistory,
+        ).also { record(recordAs) }
+
+        private fun record(status: String) {
+            if (request.recordHistory) utterances[utteranceId] = status
+        }
     }
 
     private fun checkedKeyName(name: String): String =
@@ -182,16 +344,34 @@ class FakeTalkloft(
         return SettingsWriteResult(applied = true, assemblyCode = null, warningPaths = emptyList(), keyProblemProviders = emptyList())
     }
 
-    private companion object {
+    companion object {
+        private val ULID = Regex("^[0-7][0-9A-HJKMNP-TV-Z]{25}$")
+
+        /**
+         * host dictation.rs `needs_leading_space` 의 사본(FakeContractTest 가 실제와 맞댄다): 커서 앞 글자가 글자·숫자이고
+         * 넣을 글이 공백·문장부호로 시작하지 않으면 붙인다.
+         */
+        fun leadingSpace(beforeCursor: String?, text: String): Boolean {
+            if (beforeCursor.isNullOrEmpty() || text.isEmpty()) return false
+            val before = beforeCursor.codePointBefore(beforeCursor.length)
+            val first = text.codePointAt(0)
+            return Character.isLetterOrDigit(before) && !Character.isWhitespace(first) && !isPunctuation(first)
+        }
+
+        private fun isPunctuation(c: Int): Boolean =
+            (c < 0x80 && c.toChar() in "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~") ||
+                c in 0x2000..0x206F || c in 0x3000..0x303F ||
+                c in 0xFF01..0xFF0F || c in 0xFF1A..0xFF20 || c in 0xFF3B..0xFF40 || c in 0xFF5B..0xFF65
+
         // ffi core.rs 의 같은 이름 상수와 같게 둔다.
-        val DESKTOP_ONLY_DEVICE_KEYS = listOf(
+        private val DESKTOP_ONLY_DEVICE_KEYS = listOf(
             "hotkeys", "logging.content_debug_until", "history.keep_recent_audio", "history.keep_audio",
         )
-        val DESKTOP_ONLY_PROFILE_KEYS = listOf("hotkey", "output")
-        val CONTENT_PROFILE_KEYS = listOf("llm.instructions")
+        private val DESKTOP_ONLY_PROFILE_KEYS = listOf("hotkey", "output")
+        private val CONTENT_PROFILE_KEYS = listOf("llm.instructions")
 
         /** ffi core.rs `touches`: 그 칸이거나 그 아래, 또는 그 조상. 빈 경로는 보지 않는다. */
-        fun touches(path: String, keys: List<String>): Boolean {
+        private fun touches(path: String, keys: List<String>): Boolean {
             if (path.isEmpty()) return false
             val segs = path.split('.')
             return keys.any { key ->
@@ -200,4 +380,20 @@ class FakeTalkloft(
             }
         }
     }
+}
+
+/** [FakeTalkloft.nextResult] 의 대본. */
+class FakeResult(
+    val text: String?,
+    val status: DictationStatus = if (text != null) DictationStatus.INSERT else DictationStatus.FAILED,
+    val insertMode: InsertMode = InsertMode.AUTO,
+    val pressEnter: Boolean = false,
+    val sttFailure: String? = null,
+)
+
+/** 가짜 파사드의 [DictatedText]. */
+class FakeDictatedText(private val value: String) : DictatedText {
+    override fun expose(): String = value
+    override fun charLen(): Int = value.codePointCount(0, value.length)
+    override fun toString(): String = "DictatedText(chars=${charLen()})"
 }

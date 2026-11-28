@@ -24,3 +24,4 @@ rootProject.name = "talkloft-android"
 
 include(":app")
 include(":core-bridge")
+include(":lint-rules")

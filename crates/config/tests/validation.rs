@@ -1656,3 +1656,62 @@ fn profile_pipeline_mode_overrides_the_device_mode() {
         Some("home")
     );
 }
+
+/// D-75 「프로필」·「제외 앱」: Android 패키지 이름은 꼴만 본다(점으로 나뉜 두 마디 이상, 마디는 영문자로 시작). 대소문자는
+/// 가리지 않고 받는다(`com.Slack`). 데스크톱도 같은 규칙으로 본다 — 동기화된 프로필이 기기마다 다르게 읽히지 않게.
+#[test]
+fn android_package_names_must_look_like_package_names() {
+    let good = sources(
+        "version: 1\ncontext:\n  exclude_apps: { android_package: [com.x8bit.bitwarden] }\n",
+        &profiles(
+            "  - id: m\n    match: { android_package: [com.Slack, com.kakao.talk, a.b_c.D9] }\n",
+        ),
+    );
+    assert_eq!(warnings(&good), []);
+    for platform in [Platform::MacOs, Platform::Android] {
+        assert!(
+            ConfigSet::from_sources(&good, platform).is_ok(),
+            "{platform:?}"
+        );
+    }
+
+    let bad = sources(
+        "version: 1\ncontext:\n  exclude_apps: { android_package: [Bitwarden] }\n",
+        &profiles(concat!(
+            "  - id: m\n    match: { android_package: [com.Slack, slack.exe.1, '.com.x', com..x, 'com.x y', 1com.x] }\n",
+            "    context: { exclude_apps: { android_package: [vault] } }\n",
+        )),
+    );
+    let errors = errors(&bad);
+    find(
+        &errors,
+        "config.yaml",
+        "context.exclude_apps.android_package[0]",
+        Severity::Error,
+    );
+    for i in 1..=5 {
+        find(
+            &errors,
+            "profiles.yaml",
+            &format!("profiles[0].match.android_package[{i}]"),
+            Severity::Error,
+        );
+    }
+    find(
+        &errors,
+        "profiles.yaml",
+        "profiles[0].context.exclude_apps.android_package[0]",
+        Severity::Error,
+    );
+    assert_eq!(errors.len(), 7, "{errors:#?}");
+}
+
+/// 목록만 쓴 `exclude_apps` 는 데스크톱 두 OS 몫이라 패키지 검증에 걸리지 않는다(옛 설정이 그대로 읽힌다).
+#[test]
+fn list_form_exclusions_do_not_become_android_packages() {
+    let list = sources(
+        "version: 1\ncontext:\n  exclude_apps: [KeePassXC.exe]\n",
+        &profiles("  - id: m\n"),
+    );
+    assert!(ConfigSet::from_sources(&list, Platform::Android).is_ok());
+}

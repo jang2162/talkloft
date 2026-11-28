@@ -72,6 +72,15 @@ pub(crate) fn config(
 ) {
     let mut sink = Sink { context, out };
 
+    android_packages(
+        &mut sink,
+        &root()
+            .key("context")
+            .key("exclude_apps")
+            .key("android_package"),
+        &config.context.exclude_apps.android_package,
+    );
+
     let stt = root().key("stt");
     match config.stt.providers.get(&config.stt.default) {
         _ if !platform.has_local_stt() => {}
@@ -569,6 +578,19 @@ pub(crate) fn profiles(
                 );
             }
         }
+        android_packages(
+            &mut sink,
+            &path.key("match").key("android_package"),
+            &profile.app_match.android_package,
+        );
+        android_packages(
+            &mut sink,
+            &path
+                .key("context")
+                .key("exclude_apps")
+                .key("android_package"),
+            &profile.context.exclude_apps.android_package,
+        );
         if let Some(color) = &profile.display.color
             && !is_hex_color(color)
         {
@@ -603,6 +625,32 @@ fn paste_keys_problem(keys: &str) -> Option<String> {
     (!sendable || chord.has_fn()).then(|| {
         "붙여넣기 키는 글자·숫자·`space`(Windows는 `insert`도) 하나와 수정 키(`fn` 제외)의 조합만 쓴다".to_owned()
     })
+}
+
+/// Android 패키지 이름 목록(D-75). 꼴만 본다: 점으로 나뉜 두 마디 이상, 마디마다 영문자로 시작하고 영문자·숫자·`_`
+/// 만(Android `applicationId` 규칙). 대소문자는 그대로 둔다(패키지 이름은 대소문자를 가린다).
+fn android_packages(sink: &mut Sink<'_>, path: &KeyPath, names: &[String]) {
+    for (i, name) in names.iter().enumerate() {
+        if !is_android_package(name) {
+            sink.error(
+                path.index(i),
+                "Android 패키지 이름은 `com.example.app` 꼴이어야 한다(점으로 나뉜 두 마디 이상, 마디는 영문자로 시작하고 영문자·숫자·`_` 만)",
+            );
+        }
+    }
+}
+
+fn is_android_package(name: &str) -> bool {
+    let mut segments = 0;
+    for segment in name.split('.') {
+        let mut chars = segment.chars();
+        let starts = chars.next().is_some_and(|c| c.is_ascii_alphabetic());
+        if !starts || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return false;
+        }
+        segments += 1;
+    }
+    segments >= 2
 }
 
 fn is_hex_color(color: &str) -> bool {

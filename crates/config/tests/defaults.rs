@@ -96,3 +96,33 @@ fn default_files_say_they_are_the_first_values_of_a_new_settings_db() {
         );
     }
 }
+
+/// D-75 「제외 앱」: Android 기본은 비밀번호 관리자 패키지, 데스크톱 기본은 데스크톱 두 목록뿐이다. 기본 프로필은 Android
+/// 패키지를 함께 가진다(「기본 프로필」).
+#[test]
+fn android_defaults_exclude_password_managers_and_profiles_carry_packages() {
+    let android = load_defaults(Platform::Android).value;
+    let apps = &android.config.context.exclude_apps;
+    assert!(apps.macos_bundle.is_empty() && apps.windows_exe.is_empty());
+    assert!(
+        apps.android_package
+            .contains(&"com.x8bit.bitwarden".to_owned())
+    );
+    let mac = load_defaults(Platform::MacOs).value;
+    assert!(mac.config.context.exclude_apps.android_package.is_empty());
+    let package = |id: &str| {
+        android
+            .profiles
+            .get(id)
+            .unwrap()
+            .app_match
+            .android_package
+            .clone()
+    };
+    assert_eq!(
+        package("messenger"),
+        ["com.Slack", "com.kakao.talk", "com.discord"]
+    );
+    assert_eq!(package("document"), ["com.google.android.gm"]);
+    assert!(package("ai_coding").is_empty());
+}

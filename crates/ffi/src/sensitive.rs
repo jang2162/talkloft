@@ -43,6 +43,11 @@ impl SensitiveText {
         Arc::new(Self(value))
     }
 
+    /// Rust 안에서 판정에만 빌려 쓴다(복사하지 않는다).
+    pub(crate) fn expose_ref(&self) -> &str {
+        self.0.expose()
+    }
+
     /// 받은 내용을 core 의 `Sensitive` 로 옮긴다.
     pub fn to_sensitive(&self) -> Sensitive<String> {
         Sensitive::new(self.0.expose().clone())

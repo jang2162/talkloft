@@ -9,7 +9,15 @@ import dev.talkloft.ffi.ReplacementInput
 import dev.talkloft.ffi.SettingValue
 import dev.talkloft.ffi.SettingsWriteResult
 import dev.talkloft.ffi.StartupView
+import dev.talkloft.ffi.DictationSession
+import dev.talkloft.ffi.DictationStart
+import dev.talkloft.ffi.InsertResult
+import dev.talkloft.ffi.ProfileChoiceView
+import dev.talkloft.ffi.SensitiveText
+import dev.talkloft.ffi.SessionListener
+import dev.talkloft.ffi.SessionState
 import dev.talkloft.ffi.TalkloftCore
+import dev.talkloft.ffi.needsLeadingSpace as ffiNeedsLeadingSpace
 
 /** 생성 바인딩의 [TalkloftCore] 를 그대로 부르는 실제 파사드. 여는 것은 [TalkloftLoader] 다. */
 class RealTalkloft internal constructor(private val core: TalkloftCore) : Talkloft {
@@ -41,5 +49,80 @@ class RealTalkloft internal constructor(private val core: TalkloftCore) : Talklo
         core.removeProfileKey(id, keyPath)
     override suspend fun setDefaultProfile(id: String?): SettingsWriteResult = core.setDefaultProfile(id)
 
+    override fun setVadModel(path: String?) = core.setVadModel(path)
+
+    override fun chooseProfile(appPackage: String?, profileId: String?): ProfileChoiceView? =
+        core.chooseProfile(appPackage, profileId)
+
+    override suspend fun startDictation(request: DictationRequest, listener: DictationListener): Dictation {
+        val selection = request.selection?.let { SensitiveText(it.toString()) }
+        try {
+            val start = DictationStart(
+                appPackage = request.appPackage,
+                profileId = request.profileId,
+                selection = selection,
+                recordHistory = request.recordHistory,
+            )
+            return RealDictation(core.startDictation(start, ListenerAdapter(listener)))
+        } finally {
+            // Rust 가 세션을 시작할 때 맥락으로 옮겨 담았다. Kotlin 쪽 핸들은 바로 놓는다.
+            selection?.close()
+        }
+    }
+
+    override suspend fun reportInsert(utteranceId: String, result: InsertResult): Boolean =
+        core.reportInsert(utteranceId, result)
+
+    override fun needsLeadingSpace(beforeCursor: String?, text: DictatedText): Boolean = when (text) {
+        is RealDictatedText -> ffiNeedsLeadingSpace(beforeCursor, text.inner)
+        else -> SensitiveText(text.expose()).use { ffiNeedsLeadingSpace(beforeCursor, it) }
+    }
+
     override fun close() = core.close()
+}
+
+/** 생성 바인딩의 `SensitiveText` 를 감싼 [DictatedText]. */
+internal class RealDictatedText(val inner: SensitiveText) : DictatedText {
+    override fun expose(): String = inner.expose()
+    override fun charLen(): Int = inner.charLen().toInt()
+    override fun toString(): String = "DictatedText(chars=${charLen()})"
+}
+
+/** ffi 콜백 → 파사드 콜백. 던진 예외는 ffi 가 버리지만(`SessionListenerError`), 여기서 먼저 삼켜 Rust 로 넘기지 않는다. */
+private class ListenerAdapter(private val listener: DictationListener) : SessionListener {
+    override fun onState(state: SessionState) {
+        runCatching { listener.onState(state) }
+    }
+
+    override fun onChunkTranscribed(transcribed: UInt) {
+        runCatching { listener.onChunkTranscribed(transcribed.toInt()) }
+    }
+
+    override fun onLevel(level: Float) {
+        runCatching { listener.onLevel(level) }
+    }
+}
+
+private class RealDictation(private val session: DictationSession) : Dictation {
+    override val utteranceId: String = session.utteranceId()
+
+    override fun feed(pcm16le: ByteArray, sampleRate: Int) = session.feed(pcm16le, sampleRate.toUInt())
+
+    override suspend fun finish(): DictationResult {
+        val o = session.finish()
+        return DictationResult(
+            utteranceId = o.utteranceId,
+            status = o.status,
+            text = o.text?.let(::RealDictatedText),
+            profileId = o.profileId,
+            insertMode = o.insertMode,
+            pressEnter = o.pressEnter,
+            sttFailure = o.sttFailure,
+            recorded = o.recorded,
+        )
+    }
+
+    override fun cancel() = session.cancel()
+
+    override fun close() = session.close()
 }

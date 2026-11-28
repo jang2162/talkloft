@@ -227,6 +227,7 @@ profiles:
       # 번들 ID와 실행 파일 이름은 설치된 앱에서 확인해 맞춘다
       macos_bundle: [com.tinyspeck.slackmacgap, com.kakao.KakaoTalkMac, com.hnc.Discord]
       windows_exe: [slack.exe, KakaoTalk.exe, Discord.exe]
+      android_package: [com.Slack, com.kakao.talk, com.discord]   # Android 패키지 이름은 대소문자를 가린다(D-75)
     llm: { style: casual }
 
   - id: document
@@ -234,13 +235,15 @@ profiles:
     match:
       macos_bundle: [com.apple.mail]
       windows_exe: [OUTLOOK.EXE]
+      android_package: [com.google.android.gm]                    # Gmail
     llm: { style: polished }
 ```
 
 - 프로필 선택 순서: 프로필 전용 단축키 → 포커스 앱 매칭(목록 순서상 처음 맞는 것) → `default`. `default`를 생략했거나 그 프로필이 꺼져 있으면 프로필 없이 `config.yaml`의 기본값으로 녹음한다(D-28). 목록의 다른 프로필을 대신 쓰지 않는다. 자세한 동작은 [단축키와 프로필](hotkeys-profiles.md)에 있다.
-- 한 프로필 안에서는 앱 조건(`macos_bundle`, `windows_exe`, `android_package`) 중 하나가 맞고, `window_title`이 있으면 그것도 맞아야 한다. `android_package`(Android 패키지 이름 목록)는 2단계 Android 앱의 키다([D-75](../../adr/d-75-android-ime-app.md), 이 문서의 예시에는 아직 없다 — 코드와 함께 넣는다).
+- 한 프로필 안에서는 앱 조건(`macos_bundle`, `windows_exe`, `android_package`) 중 하나가 맞고, `window_title`이 있으면 그것도 맞아야 한다. `android_package`(Android 패키지 이름 목록, `EditorInfo.packageName`)는 Android 앱의 키다([D-75](../../adr/d-75-android-ime-app.md)). Android 는 `android_package` 만 보고 데스크톱 두 목록은 보지 않는다. 한 프로필이 데스크톱 목록과 Android 패키지를 함께 가질 수 있다(동기화되므로, 위 예시의 「메신저」).
     - `macos_bundle`·`windows_exe`는 대소문자를 가리지 않고 비교한다. `android_package` 는 대소문자를 가린다.
-    - Android 에서는 `window_title` 이 늘 맞지 않는다(창 제목이 없다). 그래서 `window_title` 이 있는 프로필은 Android 에서 자동 선택되지 않는다. 같은 꼴로 `context.exclude_apps` 에도 `android_package` 를 둔다(기본값에 Android 비밀번호 관리자).
+    - Android 에서는 `window_title` 이 늘 맞지 않는다(창 제목이 없다). 그래서 `window_title` 이 있는 프로필은 Android 에서 자동 선택되지 않는다. 같은 꼴로 `context.exclude_apps` 에도 `android_package` 를 둔다(Android 기본값은 비밀번호 관리자 Bitwarden `com.x8bit.bitwarden`·1Password `com.onepassword.android`·KeePassDX `com.kunzisoft.keepass.free`·`com.kunzisoft.keepass.libre` 이고 데스크톱 두 목록은 비어 있다. 데스크톱 기본값의 `android_package` 는 비어 있다). Android 는 `android_package` 만, 대소문자를 가려 비교한다. 목록만 쓴 형식(`exclude_apps: [...]`)은 데스크톱 두 OS 몫이고 `android_package` 를 채우지 않는다.
+    - `android_package` 는 패키지 이름 꼴만 검증한다: 점으로 나뉜 두 마디 이상, 마디마다 영문자로 시작하고 영문자·숫자·`_` 만. 꼴이 틀리면 오류다(`match.android_package`, 프로필·전역 `context.exclude_apps.android_package`). 모든 OS 가 같은 규칙으로 본다.
     - 앱 조건 없이 `window_title`만 있으면 모든 앱에서 창 제목만 본다. 앱 조건도 `window_title`도 없으면 자동 선택하지 않는다.
     - 지금 OS의 앱 목록이 비어 있고 다른 OS의 목록만 있으면 지금 OS에서는 자동 선택하지 않는다(`window_title`이 있어도).
     - 전용 단축키의 프로필이 없거나 꺼졌으면(설정을 다시 읽은 사이) 앱 매칭으로 넘어간다.
@@ -586,11 +589,11 @@ flowchart LR
 - 원격 서버: 「기본 따름」은 프로필 `stt.remote`를 지우고, 나머지는 원격 종류 STT 제공자 목록(제공자 ID 와 종류, 예: 「home(내 서버)」·「deepgram(Deepgram)」)에서 골라 그 ID 를 쓴다. 제공자를 새로 만들지 않는다(만드는 것은 기본 설정의 「음성 인식」 탭). 방식이 원격을 쓰지 않으면 흐리게 두고 값은 남는다. 전송 표시는 이 프로필의 원격으로 보인다(D-73).
 - 정리 방식: 「설정 화면의 방식 따름」(`llm.chain` 지움, `llm.enabled` 켬), 「API 먼저, 실패하면 로컬」·「로컬만」·「API만」(`llm.chain`, 값은 위 「정리 방식」 표와 같다), 「정리 안 함」(`llm.enabled: false`, 체인은 남긴다). 저장된 체인이 넷과 다르면 「사용자 지정」을 보이고 고르기 전까지 바꾸지 않는다. 방식이 API를 쓰면 전송 안내를, 로컬을 쓰고 24GB 미만이면 메모리 경고를 위 절과 같이 보인다.
 - 스타일은 내장 셋과 `prompts/styles.yaml`의 이름에서 고른다. 추가 지시문을 비우면 키를 지운다.
-- 대상 앱 목록은 macOS 표준 폴더(`/Applications`, `/Applications/Utilities`, `/System/Applications`, `/System/Applications/Utilities`, `~/Applications`)의 `.app`에서 이름과 번들 ID를 읽는다. 화면을 열 때 한 번 읽고 로그에 남기지 않는다. 저장된 번들 ID가 목록에 없으면 ID 그대로 보인다. `windows_exe`는 보이기만 한다.
+- 대상 앱 목록은 macOS 표준 폴더(`/Applications`, `/Applications/Utilities`, `/System/Applications`, `/System/Applications/Utilities`, `~/Applications`)의 `.app`에서 이름과 번들 ID를 읽는다. 화면을 열 때 한 번 읽고 로그에 남기지 않는다. 저장된 번들 ID가 목록에 없으면 ID 그대로 보인다. `windows_exe`·`android_package`는 보이기만 한다(D-75).
 - 이미 있는 대상을 다시 더하면 저장하지 않고 칸 옆에 알린다. 번들 ID는 대소문자를 가리지 않고 같은 것으로 보고(쓰기 경로의 더하기도 같다. 화면을 연 사이 CLI가 대소문자만 다른 ID를 넣어도 둘이 되지 않는다), 창 제목 정규식은 같은 문자열만 같은 것으로 본다(대소문자가 정규식의 뜻을 바꾼다).
 - 전용 단축키는 위 「1단계 설정 화면」의 단축키 칸과 같은 기록기·거부 규칙이고(기록 중 `Delete` 가 「없음」), 동작 방식도 네 가지 모두 고른다. `hotkeys.profiles.<id>` 덮어쓰기가 있으면 칸 아래에 그 값과 「이 기기 덮어쓰기 지우기」를 둔다.
 - 붙여넣기 키는 「기본(Cmd+V)」과 직접 입력이다. 검증은 `output.paste_keys` 규칙(위 「profiles.yaml」)을 쓰기 경로가 한다.
-- 화면에 없는 필드(`context`, `llm.command_chain`, `match.windows_exe`)는 가져오기로 고친다. 프로필마다 다른 원격 서버는 받아쓰기 탭의 「원격 서버」 칸에서 고른다(프로필 `stt.remote`, 생략하면 기기 `stt.remote`, [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)).
+- 화면에 없는 필드(`context`, `llm.command_chain`, `match.windows_exe`, `match.android_package`)는 가져오기로 고친다. 프로필마다 다른 원격 서버는 받아쓰기 탭의 「원격 서버」 칸에서 고른다(프로필 `stt.remote`, 생략하면 기기 `stt.remote`, [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)).
 
 ## 기본 설정
 

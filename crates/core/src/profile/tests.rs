@@ -330,9 +330,9 @@ fn debug_output_hides_title_patterns() {
     assert!(!debug.contains("claude code"), "{debug}");
 }
 
-/// Android 의 앱 조건 `match.android_package` 는 D-75 작업 B 가 더한다. 그 전에는 데스크톱 앱 조건도, 창 제목도
-/// (Android 에는 창 제목이 없다, config.md 「profiles.yaml」) Android 에서 맞지 않는다 — 데스크톱 번들 ID 나 실행 파일
-/// 이름과 같은 글자가 오더라도 `default` 로 간다. 전용 단축키로 고른 프로필은 그대로 쓴다.
+/// Android 는 `match.android_package` 만 본다(D-75 「프로필」). 데스크톱 앱 조건도, 창 제목도(Android 에는 창 제목이
+/// 없다, config.md 「profiles.yaml」) Android 에서 맞지 않는다 — 데스크톱 번들 ID 나 실행 파일 이름과 같은 글자가
+/// 오더라도 `default` 로 간다. 칩(전용 단축키 자리)으로 고른 프로필은 그대로 쓴다.
 #[test]
 fn android_matches_no_desktop_app_or_window_title_and_uses_the_default() {
     let file = design_profiles();
@@ -358,5 +358,115 @@ fn android_matches_no_desktop_app_or_window_title_and_uses_the_default() {
     assert_eq!(
         choose(&file, Platform::Android, Some("document"), None, None),
         picked("document", ProfileSource::Hotkey)
+    );
+}
+
+/// 기본 프로필 꼴(D-75 「기본 프로필」): 한 프로필이 데스크톱 목록과 Android 패키지를 함께 가진다.
+fn synced_profiles() -> ProfilesFile {
+    profiles(
+        r#"
+default: messenger
+profiles:
+  - id: ai_coding
+    match:
+      macos_bundle: [com.apple.Terminal]
+      android_package: [com.termux]
+      window_title: ['(?i)claude code']
+  - id: messenger
+    match:
+      macos_bundle: [com.tinyspeck.slackmacgap]
+      windows_exe: [slack.exe]
+      android_package: [com.Slack, com.kakao.talk]
+  - id: document
+    match:
+      macos_bundle: [com.apple.mail]
+      android_package: [com.google.android.gm]
+  - id: android_only
+    match:
+      android_package: [org.example.notes]
+      window_title: ['(?i)notes']
+"#,
+    )
+}
+
+/// 데스크톱 목록을 함께 가진 프로필도 Android 에서는 패키지로 맞는다(D-72 B2 리뷰 사소 2: 데스크톱 목록이 있다고
+/// `unmatchable` 이 되면 「메신저」가 Android 에서 끝내 맞지 않는다). 패키지 이름은 대소문자를 가린다.
+#[test]
+fn android_matches_its_package_list_case_sensitively() {
+    let file = synced_profiles();
+    assert_eq!(
+        choose(&file, Platform::Android, None, Some("com.kakao.talk"), None),
+        picked("messenger", ProfileSource::AppMatch)
+    );
+    assert_eq!(
+        choose(
+            &file,
+            Platform::Android,
+            None,
+            Some("com.google.android.gm"),
+            None
+        ),
+        picked("document", ProfileSource::AppMatch)
+    );
+    for other in [
+        "com.slack",
+        "COM.SLACK",
+        "com.tinyspeck.slackmacgap",
+        "slack.exe",
+    ] {
+        assert_eq!(
+            choose(&file, Platform::Android, None, Some(other), None),
+            picked("messenger", ProfileSource::Default),
+            "{other}"
+        );
+    }
+    // 칩으로 고른 것이 앱 매칭보다 앞선다.
+    assert_eq!(
+        choose(
+            &file,
+            Platform::Android,
+            Some("document"),
+            Some("com.Slack"),
+            None
+        ),
+        picked("document", ProfileSource::Hotkey)
+    );
+}
+
+/// `window_title` 이 있는 프로필은 Android 에서 자동 선택되지 않는다 — 패키지가 맞아도(D-75 「프로필」).
+#[test]
+fn a_window_title_makes_a_profile_unmatchable_on_android() {
+    let file = synced_profiles();
+    for app in ["com.termux", "org.example.notes"] {
+        assert_eq!(
+            choose(&file, Platform::Android, None, Some(app), Some("notes")),
+            picked("messenger", ProfileSource::Default),
+            "{app}"
+        );
+    }
+}
+
+/// 데스크톱도 Android 목록만 있는 프로필을 「다른 OS 의 목록만 있음」으로 본다(D-72 B2 리뷰 사소 2). 안 그러면
+/// `android_package` 와 창 제목만 가진 프로필이 macOS·Windows 에서 창 제목만으로 맞는다.
+#[test]
+fn an_android_only_profile_is_unmatchable_on_desktop() {
+    let file = synced_profiles();
+    for platform in [Platform::MacOs, Platform::Windows] {
+        assert_eq!(
+            choose(
+                &file,
+                platform,
+                None,
+                Some("org.example.notes"),
+                Some("notes")
+            ),
+            picked("messenger", ProfileSource::Default),
+            "{platform:?}"
+        );
+    }
+    // 데스크톱 쪽은 여전히 대소문자를 가리지 않는다.
+    assert_eq!(
+        choose(&file, Platform::MacOs, None, Some("COM.APPLE.MAIL"), None),
+        picked("document", ProfileSource::AppMatch)
     );
 }

@@ -15,9 +15,9 @@ use talkloft_config::{Platform, Profile};
 use talkloft_core::selection::{self, SelectionContext};
 use talkloft_core::{
     AudioChunk, AudioError, AudioSource, CancelToken, ChainEntry, LlmChain, Outcome, OutputMode,
-    ProfileChoice, ProfileMatcher, ProviderError, RecordingSession, SttCapabilities, SttChain,
-    SttProvider, SttRequest, SttResult, Trace, TraceContext, TranscriptStatus, UtteranceId,
-    async_trait,
+    ProfileChoice, ProfileMatcher, ProfileSource, ProviderError, RecordingSession, SttCapabilities,
+    SttChain, SttProvider, SttRequest, SttResult, Trace, TraceContext, TranscriptStatus,
+    UtteranceId, async_trait,
 };
 use talkloft_host::dictation::{profile_defaults, prompt_source};
 use talkloft_host::{Assembly, Host};
@@ -32,7 +32,7 @@ use crate::sensitive::SensitiveText;
 #[derive(uniffi::Record)]
 pub struct DictationStart {
     /// 입력 대상 앱의 패키지 이름(`EditorInfo.packageName`). 데스크톱의 번들 ID 자리(`app_id`)에 들어간다. 프로필 앱
-    /// 매칭은 `match.android_package` 가 생기면(D-75 작업 B) 이것을 본다 — 그 전에는 기록에만 남는다.
+    /// 매칭(`match.android_package`)과 선택 텍스트 제외(`context.exclude_apps.android_package`)가 이것을 본다(D-75).
     #[uniffi(default = None)]
     pub app_package: Option<String>,
     /// 키보드의 프로필 칩으로 고른 프로필(D-75 「프로필 고르는 순서」의 첫째). 없거나 꺼진 프로필이면 앱 매칭 →
@@ -96,6 +96,25 @@ pub enum DictationStatus {
     Cancelled,
 }
 
+/// 프로필의 `output.mode`(D-19, D-75 사용자 결정 3). 미리보기 띠를 열지는 Kotlin 이 이것을 보고 정한다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum InsertMode {
+    Auto,
+    Preview,
+    PreviewOnChange,
+}
+
+impl From<talkloft_config::profiles::OutputMode> for InsertMode {
+    fn from(mode: talkloft_config::profiles::OutputMode) -> Self {
+        use talkloft_config::profiles::OutputMode as Mode;
+        match mode {
+            Mode::Auto => Self::Auto,
+            Mode::Preview => Self::Preview,
+            Mode::PreviewOnChange => Self::PreviewOnChange,
+        }
+    }
+}
+
 /// `commitText` 의 결과(D-75 「입력」).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum InsertResult {
@@ -115,6 +134,10 @@ pub struct DictationOutcome {
     pub text: Option<Arc<SensitiveText>>,
     /// 고른 프로필. 없으면 기본 설정으로 받아썼다.
     pub profile_id: Option<String>,
+    /// 그 프로필의 `output.mode`(프로필이 없으면 `Auto`). Android 는 출력 설정 가운데 이것과 `press_enter` 만 읽는다.
+    pub insert_mode: InsertMode,
+    /// 넣은 뒤 엔터 단추와 같은 동작을 한 번 보낸다(`output.press_enter`).
+    pub press_enter: bool,
     /// 마지막으로 성공한 조각의 STT 제공자 ID.
     pub stt_provider: Option<String>,
     /// 정리한 LLM 제공자 ID. 정리하지 않았거나 `raw` 로 끝났으면 없다.
@@ -283,8 +306,7 @@ pub(crate) async fn start(
 ) -> Result<Arc<DictationSession>, TalkloftError> {
     let busy = BusyGuard::take(opener.busy)?;
     let assembly = opener.host.assembly();
-    let matcher = ProfileMatcher::new(&assembly.config().profiles, Platform::Android);
-    let choice = matcher.choose(
+    let choice = matcher(&assembly).choose(
         request.profile_id.as_deref(),
         request.app_package.as_deref(),
         None,
@@ -309,10 +331,9 @@ pub(crate) async fn start(
         })?;
     let listener: Arc<dyn SessionListener> = Arc::from(listener);
     let settings = assembly.stt_settings(profile);
-    let selection = request
-        .selection
-        .as_deref()
-        .and_then(|text| selection_context(&assembly, profile, text));
+    let selection = request.selection.as_deref().and_then(|text| {
+        selection_context(&assembly, profile, request.app_package.as_deref(), text)
+    });
     if let Some(context) = &selection {
         settings
             .context_terms
@@ -361,15 +382,62 @@ pub(crate) async fn start(
     }))
 }
 
+fn matcher(assembly: &Assembly) -> ProfileMatcher {
+    ProfileMatcher::new(&assembly.config().profiles, Platform::Android)
+}
+
+/// 프로필을 어떻게 골랐나(키보드 칩의 작은 표시).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ProfileChoiceSource {
+    /// 키보드의 프로필 칩으로 골랐다.
+    Chip,
+    /// 입력 대상 패키지가 `match.android_package` 에 맞았다.
+    AppMatch,
+    /// `profiles` 의 `default`.
+    Default,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ProfileChoiceView {
+    pub profile_id: String,
+    pub source: ProfileChoiceSource,
+}
+
+/// [`crate::TalkloftCore::choose_profile`] 의 몸통. 받아쓰기 시작과 같은 매처다.
+pub(crate) fn choose(
+    assembly: &Assembly,
+    profile_id: Option<&str>,
+    app_package: Option<&str>,
+) -> Option<ProfileChoiceView> {
+    let choice = matcher(assembly).choose(profile_id, app_package, None)?;
+    let source = match choice.source {
+        ProfileSource::Hotkey => ProfileChoiceSource::Chip,
+        ProfileSource::AppMatch => ProfileChoiceSource::AppMatch,
+        ProfileSource::Default => ProfileChoiceSource::Default,
+    };
+    Some(ProfileChoiceView {
+        profile_id: choice.id,
+        source,
+    })
+}
+
+/// 띄어쓰기 판정(D-75 「입력」): 커서 앞 글자(`getTextBeforeCursor(1)`, 읽지 못했으면 `None`)와 넣을 글로 앞에 공백
+/// 하나를 붙일지. 규칙은 host 의 [`talkloft_host::dictation::needs_leading_space`] 다(iOS 셸도 같은 것을 쓴다).
+#[uniffi::export]
+pub fn needs_leading_space(before_cursor: Option<String>, text: Arc<SensitiveText>) -> bool {
+    talkloft_host::dictation::needs_leading_space(before_cursor.as_deref(), text.expose_ref())
+}
+
 /// 선택 텍스트를 맥락으로 쓸지(데스크톱 `read_policy` 와 같은 규칙): 프로필(없으면 기본값)의 `context.selected_text`,
-/// 제외 앱, `context.max_chars`(넘으면 가운데를 줄인다). Android 의 제외 목록(`exclude_apps.android_package`)은 D-75
-/// 작업 B 가 더한다 — 그 전에는 [`selection::excluded`] 가 Android 에서 늘 거짓이다. 공백뿐이면 선택이 없는 것이다.
+/// 제외 앱(전역과 프로필의 `exclude_apps.android_package`, 입력 대상 패키지로 본다), `context.max_chars`(넘으면 가운데를
+/// 줄인다). 공백뿐이면 선택이 없는 것이다.
 ///
 /// 읽은 곳은 IME 의 입력 칸(`InputConnection`)이라 편집 가능한 칸이고, 출처는 직접 읽은 것(`accessibility`)으로 적는다
 /// — 복사 키로 읽은 것이 아니다.
 fn selection_context(
     assembly: &Assembly,
     profile: Option<&Profile>,
+    app_package: Option<&str>,
     text: &SensitiveText,
 ) -> Option<SelectionContext> {
     let defaults = talkloft_config::profiles::ProfileContext::default();
@@ -378,7 +446,13 @@ fn selection_context(
         return None;
     }
     let global = &assembly.config().config.context.exclude_apps;
-    if selection::excluded(None, Platform::Android, global, &context.exclude_apps) {
+    if selection::excluded(
+        app_package,
+        Platform::Android,
+        global,
+        &context.exclude_apps,
+    ) {
+        tracing::info!("selection not read: excluded app");
         return None;
     }
     SelectionContext::new(
@@ -400,6 +474,9 @@ async fn process(
     let Pending { session, job } = pending;
     let output = session.finish_at(released_at).await;
     let profile = job.profile();
+    let (insert_mode, press_enter) = profile.map_or((InsertMode::Auto, false), |p| {
+        (InsertMode::from(p.output.mode), p.output.press_enter)
+    });
     let mode = if job.selection.is_some() {
         UtteranceMode::DictateWithContext
     } else {
@@ -476,6 +553,8 @@ async fn process(
         status,
         text,
         profile_id: row.fields.profile_id,
+        insert_mode,
+        press_enter,
         stt_provider: row.fields.stt_provider,
         llm_provider: row.fields.llm_provider,
         llm_skipped_reason: row.fields.llm_skipped_reason,

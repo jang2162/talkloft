@@ -63,7 +63,7 @@ export function profileSummary(profile: ProfileView, installed: InstalledAppView
   if (!profile.enabled) return [text(words.off)];
   const names = appNames(profile, installed);
   const titles = profile.window_title.length > 0;
-  const otherOsOnly = names.length === 0 && profile.windows_exe.length > 0;
+  const otherOsOnly = names.length === 0 && (profile.windows_exe.length > 0 || profile.android_package.length > 0);
   const keys = effectiveHotkey(profile);
   const keyText = keys ? keyLabel(keys, mac) : null;
 

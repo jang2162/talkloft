@@ -72,6 +72,7 @@ export const profiles = {
     removeApp: (app: string) => `${app} 빼기`,
     addApp: "앱 더하기",
     windowsExe: (list: string) => `Windows 실행 파일: ${list} (가져오기로 고쳐요)`,
+    androidPackage: (list: string) => `Android 앱: ${list} (가져오기나 Android 앱에서 고쳐요)`,
     fromInstalled: "설치된 앱에서 더하기",
     installed: "설치된 앱에서",
     bundle: "번들 ID 직접 입력",

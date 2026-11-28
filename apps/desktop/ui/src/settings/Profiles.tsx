@@ -749,8 +749,15 @@ function TargetTab({
           saved={results.saved("apps")}
           note={results.note("apps")}
           below={
-            profile.windows_exe.length > 0 && (
-              <p className="hint">{px().target.windowsExe(profile.windows_exe.join(", "))}</p>
+            (profile.windows_exe.length > 0 || profile.android_package.length > 0) && (
+              <>
+                {profile.windows_exe.length > 0 && (
+                  <p className="hint">{px().target.windowsExe(profile.windows_exe.join(", "))}</p>
+                )}
+                {profile.android_package.length > 0 && (
+                  <p className="hint">{px().target.androidPackage(profile.android_package.join(", "))}</p>
+                )}
+              </>
             )
           }
         >

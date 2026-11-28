@@ -71,6 +71,8 @@ val rustlsPlatformVerifierVersion = providers.of(CargoLockVersion::class) {
 }
 
 dependencies {
+    // Kotlin 로그 lint 사용자 규칙(TalkloftSensitiveLog, D-75 「시험과 확인」 정적 층).
+    lintChecks(project(":lint-rules"))
     // 생성 바인딩이 JNA 로 libtalkloft_ffi.so 를 읽는다. Android 에서는 aar(libjnidispatch.so 포함)를 쓴다.
     api("${libs.jna.get()}@aar")
     api(libs.kotlinx.coroutines.android)

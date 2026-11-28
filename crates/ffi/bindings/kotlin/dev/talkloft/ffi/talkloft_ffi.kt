@@ -864,11 +864,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_talkloft_ffi_checksum_func_install_log_sink(
     ): Int
+    external fun uniffi_talkloft_ffi_checksum_func_needs_leading_space(
+    ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_add_profile(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_add_term(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_api_keys(
+    ): Int
+    external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_choose_profile(
     ): Int
     external fun uniffi_talkloft_ffi_checksum_method_talkloftcore_delete_api_key(
     ): Int
@@ -979,6 +983,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_api_keys(`ptr`: Long,
     ): Long
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_choose_profile(`ptr`: Long,`appPackage`: RustBuffer.ByValue,`profileId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_delete_api_key(`ptr`: Long,`name`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_device_id(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1057,6 +1063,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_talkloft_ffi_fn_func_install_log_sink(`sink`: Long,`maxLevel`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_talkloft_ffi_fn_func_needs_leading_space(`beforeCursor`: RustBuffer.ByValue,`text`: Long,uniffi_out_err: Pointer, 
+    ): Byte
     external fun ffi_talkloft_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_talkloft_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: Pointer, 
@@ -1185,6 +1193,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_func_install_log_sink() and 0xFFFF) != 58427) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_talkloft_ffi_checksum_func_needs_leading_space() and 0xFFFF) != 36569) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_add_profile() and 0xFFFF) != 27476) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1192,6 +1203,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_api_keys() and 0xFFFF) != 3014) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_choose_profile() and 0xFFFF) != 48135) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_delete_api_key() and 0xFFFF) != 18118) {
@@ -2513,6 +2527,13 @@ public interface TalkloftCoreInterface {
     suspend fun `apiKeys`(): List<ApiKeyView>
     
     /**
+     * 이 입력 칸에서 쓸 프로필(D-75 「프로필 고르는 순서」): 칩으로 고른 `profile_id`(켜진 프로필일 때) → 입력 대상
+     * 패키지(`match.android_package`, 목록 순서상 처음) → `default`. `start_dictation` 이 같은 규칙으로 고르므로 키보드의
+     * 프로필 칩은 녹음 전에 이것을 보인다. 아무것도 아니면 `None`(기본 설정으로 받아쓴다).
+     */
+    fun `chooseProfile`(`appPackage`: kotlin.String?, `profileId`: kotlin.String?): ProfileChoiceView?
+    
+    /**
      * `keychain:<name>` 항목을 지우고 구성을 다시 만든다. 결과의 `deleted` 는 지웠으면 `true`, 원래 없었으면
      * `false` 이고, `write` 는 다시 만든 구성(지운 뒤 키를 얻지 못하게 된 제공자 등)이다.
      */
@@ -2803,6 +2824,26 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
         TalkloftException.ErrorHandler,
     )
     }
+
+    
+    /**
+     * 이 입력 칸에서 쓸 프로필(D-75 「프로필 고르는 순서」): 칩으로 고른 `profile_id`(켜진 프로필일 때) → 입력 대상
+     * 패키지(`match.android_package`, 목록 순서상 처음) → `default`. `start_dictation` 이 같은 규칙으로 고르므로 키보드의
+     * 프로필 칩은 녹음 전에 이것을 보인다. 아무것도 아니면 `None`(기본 설정으로 받아쓴다).
+     */override fun `chooseProfile`(`appPackage`: kotlin.String?, `profileId`: kotlin.String?): ProfileChoiceView? {
+            return FfiConverterOptionalTypeProfileChoiceView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_choose_profile(
+        it,
+        
+        FfiConverterOptionalString.lower(`appPackage`),
+        FfiConverterOptionalString.lower(`profileId`),_status)
+}
+    }
+    )
+    }
+    
 
     
     /**
@@ -3489,6 +3530,16 @@ data class DictationOutcome (
     var `profileId`: kotlin.String?
     , 
     /**
+     * 그 프로필의 `output.mode`(프로필이 없으면 `Auto`). Android 는 출력 설정 가운데 이것과 `press_enter` 만 읽는다.
+     */
+    var `insertMode`: InsertMode
+    , 
+    /**
+     * 넣은 뒤 엔터 단추와 같은 동작을 한 번 보낸다(`output.press_enter`).
+     */
+    var `pressEnter`: kotlin.Boolean
+    , 
+    /**
      * 마지막으로 성공한 조각의 STT 제공자 ID.
      */
     var `sttProvider`: kotlin.String?
@@ -3527,6 +3578,8 @@ data class DictationOutcome (
         this.`status`,
         this.`text`,
         this.`profileId`,
+        this.`insertMode`,
+        this.`pressEnter`,
         this.`sttProvider`,
         this.`llmProvider`,
         this.`llmSkippedReason`,
@@ -3548,6 +3601,8 @@ public object FfiConverterTypeDictationOutcome: FfiConverterRustBuffer<Dictation
             FfiConverterTypeDictationStatus.read(buf),
             FfiConverterOptionalTypeSensitiveText.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterTypeInsertMode.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
@@ -3561,6 +3616,8 @@ public object FfiConverterTypeDictationOutcome: FfiConverterRustBuffer<Dictation
             FfiConverterTypeDictationStatus.allocationSize(value.`status`) +
             FfiConverterOptionalTypeSensitiveText.allocationSize(value.`text`) +
             FfiConverterOptionalString.allocationSize(value.`profileId`) +
+            FfiConverterTypeInsertMode.allocationSize(value.`insertMode`) +
+            FfiConverterBoolean.allocationSize(value.`pressEnter`) +
             FfiConverterOptionalString.allocationSize(value.`sttProvider`) +
             FfiConverterOptionalString.allocationSize(value.`llmProvider`) +
             FfiConverterOptionalString.allocationSize(value.`llmSkippedReason`) +
@@ -3573,6 +3630,8 @@ public object FfiConverterTypeDictationOutcome: FfiConverterRustBuffer<Dictation
             FfiConverterTypeDictationStatus.write(value.`status`, buf)
             FfiConverterOptionalTypeSensitiveText.write(value.`text`, buf)
             FfiConverterOptionalString.write(value.`profileId`, buf)
+            FfiConverterTypeInsertMode.write(value.`insertMode`, buf)
+            FfiConverterBoolean.write(value.`pressEnter`, buf)
             FfiConverterOptionalString.write(value.`sttProvider`, buf)
             FfiConverterOptionalString.write(value.`llmProvider`, buf)
             FfiConverterOptionalString.write(value.`llmSkippedReason`, buf)
@@ -3589,7 +3648,7 @@ public object FfiConverterTypeDictationOutcome: FfiConverterRustBuffer<Dictation
 data class DictationStart (
     /**
      * 입력 대상 앱의 패키지 이름(`EditorInfo.packageName`). 데스크톱의 번들 ID 자리(`app_id`)에 들어간다. 프로필 앱
-     * 매칭은 `match.android_package` 가 생기면(D-75 작업 B) 이것을 본다 — 그 전에는 기록에만 남는다.
+     * 매칭(`match.android_package`)과 선택 텍스트 제외(`context.exclude_apps.android_package`)가 이것을 본다(D-75).
      */
     var `appPackage`: kotlin.String? = null 
     , 
@@ -3692,6 +3751,44 @@ public object FfiConverterTypeDictionaryView: FfiConverterRustBuffer<DictionaryV
     override fun write(value: DictionaryView, buf: ByteBuffer) {
             FfiConverterSequenceString.write(value.`terms`, buf)
             FfiConverterSequenceTypeReplacementView.write(value.`replacements`, buf)
+    }
+}
+
+
+
+data class ProfileChoiceView (
+    var `profileId`: kotlin.String
+    , 
+    var `source`: ProfileChoiceSource
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeProfileChoiceView: FfiConverterRustBuffer<ProfileChoiceView> {
+    override fun read(buf: ByteBuffer): ProfileChoiceView {
+        return ProfileChoiceView(
+            FfiConverterString.read(buf),
+            FfiConverterTypeProfileChoiceSource.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ProfileChoiceView) = (
+            FfiConverterString.allocationSize(value.`profileId`) +
+            FfiConverterTypeProfileChoiceSource.allocationSize(value.`source`)
+    )
+
+    override fun write(value: ProfileChoiceView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`profileId`, buf)
+            FfiConverterTypeProfileChoiceSource.write(value.`source`, buf)
     }
 }
 
@@ -4112,6 +4209,44 @@ public object FfiConverterTypeDictationStatus: FfiConverterRustBuffer<DictationS
 
 
 /**
+ * 프로필의 `output.mode`(D-19, D-75 사용자 결정 3). 미리보기 띠를 열지는 Kotlin 이 이것을 보고 정한다.
+ */
+
+enum class InsertMode {
+    
+    AUTO,
+    PREVIEW,
+    PREVIEW_ON_CHANGE;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeInsertMode: FfiConverterRustBuffer<InsertMode> {
+    override fun read(buf: ByteBuffer) = try {
+        InsertMode.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: InsertMode) = 4UL
+
+    override fun write(value: InsertMode, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * `commitText` 의 결과(D-75 「입력」).
  */
 
@@ -4330,6 +4465,53 @@ public object FfiConverterTypeLogSinkError : FfiConverterRustBuffer<LogSinkExcep
     }
 
 }
+
+
+
+/**
+ * 프로필을 어떻게 골랐나(키보드 칩의 작은 표시).
+ */
+
+enum class ProfileChoiceSource {
+    
+    /**
+     * 키보드의 프로필 칩으로 골랐다.
+     */
+    CHIP,
+    /**
+     * 입력 대상 패키지가 `match.android_package` 에 맞았다.
+     */
+    APP_MATCH,
+    /**
+     * `profiles` 의 `default`.
+     */
+    DEFAULT;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeProfileChoiceSource: FfiConverterRustBuffer<ProfileChoiceSource> {
+    override fun read(buf: ByteBuffer) = try {
+        ProfileChoiceSource.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ProfileChoiceSource) = 4UL
+
+    override fun write(value: ProfileChoiceSource, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
 
 
 
@@ -5510,6 +5692,38 @@ public object FfiConverterOptionalTypeSensitiveText: FfiConverterRustBuffer<Sens
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeProfileChoiceView: FfiConverterRustBuffer<ProfileChoiceView?> {
+    override fun read(buf: ByteBuffer): ProfileChoiceView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeProfileChoiceView.read(buf)
+    }
+
+    override fun allocationSize(value: ProfileChoiceView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeProfileChoiceView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ProfileChoiceView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeProfileChoiceView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeSttDisclosureView: FfiConverterRustBuffer<SttDisclosureView?> {
     override fun read(buf: ByteBuffer): SttDisclosureView? {
         if (buf.get().toInt() == 0) {
@@ -5705,6 +5919,22 @@ public object FfiConverterSequenceTypeReplacementView: FfiConverterRustBuffer<Li
         FfiConverterTypeLogLevel.lower(`maxLevel`),_status)
 }
     
+    
+
+        /**
+         * 띄어쓰기 판정(D-75 「입력」): 커서 앞 글자(`getTextBeforeCursor(1)`, 읽지 못했으면 `None`)와 넣을 글로 앞에 공백
+         * 하나를 붙일지. 규칙은 host 의 [`talkloft_host::dictation::needs_leading_space`] 다(iOS 셸도 같은 것을 쓴다).
+         */ fun `needsLeadingSpace`(`beforeCursor`: kotlin.String?, `text`: SensitiveText): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_talkloft_ffi_fn_func_needs_leading_space(
+    
+        
+        FfiConverterOptionalString.lower(`beforeCursor`),
+        FfiConverterTypeSensitiveText.lower(`text`),_status)
+}
+    )
+    }
     
 
 

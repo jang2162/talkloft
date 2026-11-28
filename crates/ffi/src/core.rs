@@ -14,7 +14,9 @@ use talkloft_host::{Host, HostOptions, Secrets, SettingsSource};
 
 use crate::callbacks::{ForeignSecretStore, HostInfo, SecretStore};
 use crate::error::TalkloftError;
-use crate::session::{self, DictationSession, DictationStart, InsertResult, SessionListener};
+use crate::session::{
+    self, DictationSession, DictationStart, InsertResult, ProfileChoiceView, SessionListener,
+};
 use crate::views::{
     self, ApiKeyDeleted, ApiKeyView, DeviceSettingsView, DictionaryView, ProfileView,
     ReplacementInput, SettingValue, SettingsWriteResult, StartupView, SttDisclosureView,
@@ -327,6 +329,18 @@ impl TalkloftCore {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .silero_model = path.map(PathBuf::from);
+    }
+
+    /// 이 입력 칸에서 쓸 프로필(D-75 「프로필 고르는 순서」): 칩으로 고른 `profile_id`(켜진 프로필일 때) → 입력 대상
+    /// 패키지(`match.android_package`, 목록 순서상 처음) → `default`. `start_dictation` 이 같은 규칙으로 고르므로 키보드의
+    /// 프로필 칩은 녹음 전에 이것을 보인다. 아무것도 아니면 `None`(기본 설정으로 받아쓴다).
+    pub fn choose_profile(
+        &self,
+        app_package: Option<String>,
+        profile_id: Option<String>,
+    ) -> Option<ProfileChoiceView> {
+        let assembly = self.host.assembly();
+        session::choose(&assembly, profile_id.as_deref(), app_package.as_deref())
     }
 
     /// 받아쓰기를 시작한다(마이크 단추). 녹음을 시작하지 않고 막는 것은 `NotReady { reason }` 이다:

@@ -144,7 +144,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       # -Ptalkloft.rust=true: 디버그 변형의 libtalkloft_ffi.so 를 cargo ndk 로 빌드해 APK 에 넣는다. AGP 가 같은 NDK 로 strip 한다.
       # ONNX Runtime 은 위 build-android-ffi.sh 가 받아 둔 target/onnxruntime-android/<판> 을 쓴다(core-bridge 의 기본 자리, 판은 scripts/onnxruntime-android.env).
-      - run: ./gradlew --console=plain -Ptalkloft.rust=true assembleDebug testDebugUnitTest lintDebug
+      # Silero VAD 모델(APK 자산, D-75 작업 B). app 의 기본 자리 target/silero 에 받는다(sha256 은 스크립트와 Gradle 이 본다).
+      - name: Fetch the Silero VAD model
+        working-directory: .
+        run: scripts/fetch-silero-vad.sh --dest target/silero/silero_vad_v4.onnx
+      - run: ./gradlew --console=plain -Ptalkloft.rust=true assembleDebug testDebugUnitTest lintDebug :lint-rules:test
       # 디버그 APK 와 릴리스 .so 를 산출물로만 올린다. 릴리스 서명은 CI 가 하지 않는다(D-75 「배포와 서명」).
       - uses: actions/upload-artifact@v4
         with:

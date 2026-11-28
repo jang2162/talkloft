@@ -1,0 +1,264 @@
+package dev.talkloft.android.ime
+
+import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import dev.talkloft.android.R
+import dev.talkloft.ffi.ProfileChoiceSource
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * 받아쓰기 전용 키보드(D-75 「키보드 모양」): 위 줄(프로필 칩 · 기록하지 않음), 알림 줄, 마이크 단추(음량 고리)와 상태 ·
+ * 지난 시간, 아래 줄(키보드 바꾸기 · 띄어쓰기 · 지우기 · 엔터 · 녹음 중에만 취소). 높이는 글자 키보드와 비슷하게 둔다.
+ */
+@Composable
+fun KeyboardScreen(
+    controller: KeyboardController,
+    now: () -> Long,
+    onSwitchKeyboard: () -> Unit,
+    onOpenApp: () -> Unit,
+) {
+    val ui by controller.ui.collectAsState()
+    MaterialTheme {
+        Surface(tonalElevation = 2.dp) {
+            Column(
+                modifier = Modifier.fillMaxWidth().height(260.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                TopRow(ui, onChoose = controller::chooseProfile)
+                NoticeLine(ui, controller, onOpenApp)
+                MicArea(ui, controller, now, modifier = Modifier.weight(1f))
+                BottomRow(ui, controller, onSwitchKeyboard)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopRow(ui: KeyboardUi, onChoose: (String?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box {
+            TextButton(onClick = { open = true }, enabled = ui.phase == Phase.IDLE) {
+                val label = ui.profile?.let {
+                    val by = if (it.source == ProfileChoiceSource.CHIP) "" else " · " + stringResource(R.string.kb_profile_auto)
+                    stringResource(R.string.kb_profile_chip, it.name) + by
+                } ?: stringResource(R.string.kb_profile_none)
+                Text(label)
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.kb_profile_by_app)) },
+                    onClick = {
+                        open = false
+                        onChoose(null)
+                    },
+                )
+                for (p in ui.profiles) {
+                    DropdownMenuItem(
+                        text = { Text(p.name) },
+                        onClick = {
+                            open = false
+                            onChoose(p.id)
+                        },
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        if (ui.incognito) {
+            Text(stringResource(R.string.kb_incognito), style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
+private fun NoticeLine(ui: KeyboardUi, controller: KeyboardController, onOpenApp: () -> Unit) {
+    val pending = ui.pending
+    val notice = ui.notice ?: if (ui.passwordField) Notice.PASSWORD else null
+    when {
+        notice != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(noticeText(notice)),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            if (notice.openApp) TextButton(onClick = onOpenApp) { Text(stringResource(R.string.kb_open_app)) }
+        }
+        pending != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.kb_pending_title),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            if (pending.sameField) {
+                TextButton(onClick = controller::insertPending) { Text(stringResource(R.string.kb_pending_insert)) }
+            } else {
+                // 기록 화면은 작업 D 몫이다. 그때까지 앱을 연다.
+                TextButton(onClick = onOpenApp) { Text(stringResource(R.string.kb_pending_history)) }
+            }
+            TextButton(onClick = controller::dismissPending) { Text(stringResource(R.string.kb_pending_dismiss)) }
+        }
+        else -> Spacer(Modifier.height(40.dp))
+    }
+}
+
+@Composable
+private fun MicArea(ui: KeyboardUi, controller: KeyboardController, now: () -> Long, modifier: Modifier) {
+    val micLabel = stringResource(R.string.kb_mic)
+    Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        val disabled = ui.passwordField
+        val ring = if (ui.phase.recording) 4.dp + (ui.level.coerceIn(0f, 1f) * 20).dp else 0.dp
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(76.dp)
+                .border(ring, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), CircleShape)
+                .clip(CircleShape)
+                .background(if (disabled) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primary)
+                .semantics { contentDescription = micLabel }
+                .pointerInput(disabled) {
+                    if (disabled) return@pointerInput
+                    awaitEachGesture {
+                        awaitFirstDown()
+                        controller.micDown()
+                        waitForUpOrCancellation()
+                        controller.micUp()
+                    }
+                },
+        ) {
+            Text("🎤", style = MaterialTheme.typography.headlineMedium)
+        }
+        Text(
+            text = statusText(ui, now),
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun statusText(ui: KeyboardUi, now: () -> Long): String {
+    var tick by remember { mutableLongStateOf(0L) }
+    val since = ui.recordingSince
+    LaunchedEffect(since, ui.phase) {
+        while (since != null && ui.phase == Phase.LISTENING) {
+            tick = now() - since
+            delay(500)
+        }
+    }
+    return when (ui.phase) {
+        Phase.IDLE -> stringResource(R.string.kb_idle_hint)
+        Phase.STARTING -> stringResource(R.string.kb_state_starting)
+        Phase.LISTENING -> {
+            val s = tick / 1000
+            stringResource(R.string.kb_state_listening, "%d:%02d".format(s / 60, s % 60))
+        }
+        Phase.TRANSCRIBING -> stringResource(R.string.kb_state_transcribing)
+        Phase.CLEANING -> stringResource(R.string.kb_state_cleaning)
+        Phase.WARMING -> stringResource(R.string.kb_state_warming)
+    }
+}
+
+@Composable
+private fun BottomRow(ui: KeyboardUi, controller: KeyboardController, onSwitchKeyboard: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Key(stringResource(R.string.kb_switch), onClick = onSwitchKeyboard)
+        Key(stringResource(R.string.kb_space), onClick = controller::space, modifier = Modifier.weight(1f))
+        // 지우기는 길게 누르면 반복한다.
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.keyStyle().pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    val repeat = scope.launch {
+                        controller.backspace()
+                        delay(400)
+                        while (true) {
+                            controller.backspace()
+                            delay(60)
+                        }
+                    }
+                    tryAwaitRelease()
+                    repeat.cancel()
+                })
+            },
+        ) { Text(stringResource(R.string.kb_backspace)) }
+        Key(stringResource(R.string.kb_enter), onClick = controller::enter)
+        if (ui.phase.recording) Key(stringResource(R.string.kb_cancel), onClick = controller::cancel)
+    }
+}
+
+@Composable
+private fun Key(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.keyStyle().pointerInput(onClick) { detectTapGestures(onTap = { onClick() }) },
+    ) { Text(label) }
+}
+
+@Composable
+private fun Modifier.keyStyle(): Modifier = this
+    .padding(3.dp)
+    .height(44.dp)
+    .clip(RoundedCornerShape(8.dp))
+    .background(MaterialTheme.colorScheme.surfaceVariant)
+    .padding(horizontal = 12.dp)
+
+@StringRes
+fun noticeText(notice: Notice): Int = when (notice) {
+    Notice.PASSWORD -> R.string.kb_notice_password
+    Notice.MIC_PERMISSION -> R.string.kb_notice_mic_permission
+    Notice.CORE_UNAVAILABLE -> R.string.kb_notice_core
+    Notice.NO_STT -> R.string.kb_notice_no_stt
+    Notice.NO_LOCAL_STT -> R.string.kb_notice_no_local_stt
+    Notice.VAD_FAILED -> R.string.kb_notice_vad_failed
+    Notice.BUSY -> R.string.kb_notice_busy
+    Notice.MIC_FAILED -> R.string.kb_notice_mic_failed
+    Notice.EMPTY -> R.string.kb_notice_empty
+    Notice.STT_TIMEOUT -> R.string.kb_notice_stt_timeout
+    Notice.STT_UNAVAILABLE -> R.string.kb_notice_stt_unavailable
+    Notice.STT_AUTH -> R.string.kb_notice_stt_auth
+    Notice.STT_FAILED -> R.string.kb_notice_stt_failed
+    Notice.FAILED -> R.string.kb_notice_failed
+    Notice.INSERT_FAILED -> R.string.kb_notice_insert_failed
+}

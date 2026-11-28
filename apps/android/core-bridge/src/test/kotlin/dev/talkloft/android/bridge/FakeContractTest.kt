@@ -14,7 +14,9 @@ import dev.talkloft.ffi.RelayUpstreamView
 import dev.talkloft.ffi.RelayView
 import dev.talkloft.ffi.RetentionView
 import dev.talkloft.ffi.ReplacementInput
+import dev.talkloft.ffi.SettingEntry
 import dev.talkloft.ffi.SettingValue
+import dev.talkloft.ffi.SttDestinationView
 import dev.talkloft.ffi.TalkloftException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -317,6 +319,68 @@ class FakeContractTest {
                     assertEquals("$before|$text", expected, t.needsLeadingSpace(before, FakeDictatedText(text)))
                 }
                 assertFalse(t.needsLeadingSpace(null, FakeDictatedText("world")))
+            },
+            Scenario("a remote stt provider is one map value; disclosure and check follow it", "ffi views.rs SettingValue::Map / screens.rs stt_providers / check_stt, host stt_disclosure.rs") { t ->
+                assertEquals("not_configured", t.checkStt("home").code)
+                t.setSetting(
+                    "stt.providers.home",
+                    SettingValue.Map(
+                        listOf(
+                            SettingEntry("type", SettingValue.Text("openai_compatible")),
+                            SettingEntry("base_url", SettingValue.Text("http://100.64.0.10:8080/v1")),
+                            SettingEntry("model", SettingValue.Text("whisper-large-v3-turbo")),
+                            SettingEntry("api_key", SettingValue.Text("keychain:stt-home")),
+                        ),
+                    ),
+                )
+                t.setSetting("stt.remote", SettingValue.Text("home"))
+                val p = t.deviceSettings().sttProviders.single { it.id == "home" }
+                assertEquals("openai_compatible", p.kind)
+                assertEquals("stt-home", p.keyName)
+                assertEquals("http://100.64.0.10:8080/v1", p.baseUrl)
+                val d = t.sttDisclosure(null)!!
+                assertEquals("home", d.provider)
+                assertEquals(SttDestinationView.OwnServer, d.destination)
+                assertEquals("100.64.0.10", d.host)
+                assertEquals(RetentionView.UNKNOWN, d.retention)
+                assertTrue(t.apiKeys().any { it.name == "stt-home" && it.state == KeyState.MISSING })
+            },
+            Scenario("a missing dictation language pack is refused without writing", "ffi core.rs set_dictation_language") { t ->
+                val before = t.languageSettings()
+                assertTrue(before.packs.any { it.id == before.primary })
+                expectConfig("invalid", "language.primary") { t.setDictationLanguage("xx", emptyList()) }
+                assertEquals(before.primary, t.languageSettings().primary)
+                assertEquals(before.mixed, t.languageSettings().mixed)
+            },
+            Scenario("history of a new core is empty; bad ids and missing utterances are refused", "ffi screens.rs history / history_detail / save_correction / delete_history") { t ->
+                assertEquals(emptyList<HistoryEntry>(), t.history(50))
+                val missing = "01HZZZZZZZZZZZZZZZZZZZZZZZ"
+                assertEquals(null, t.historyDetail(missing))
+                assertFalse(t.deleteHistory(missing))
+                expectConfig("no_utterance", "") { t.saveCorrection(missing, "고친 글") }
+                expectConfig("empty_text", "") { t.saveCorrection(missing, "  ") }
+                try {
+                    t.historyDetail("nope")
+                    fail("expected Internal(utterance_id)")
+                } catch (e: TalkloftException.Internal) {
+                    assertEquals("utterance_id", e.code)
+                }
+            },
+            Scenario("profiles carry target apps and an integrated profile without a relay", "ffi views.rs profiles") { t ->
+                val id = defaultProfile(t)
+                t.setProfileKey(id, "match.android_package", SettingValue.TextList(listOf("com.kakao.talk", "com.Slack")))
+                t.setProfileKey(id, "pipeline.mode", SettingValue.Text("integrated"))
+                val p = t.profiles().single { it.id == id }
+                assertEquals(listOf("com.kakao.talk", "com.Slack"), p.androidPackages)
+                assertTrue(p.integrated)
+                assertTrue(p.integratedWithoutRelay)
+                t.setProfileKey(id, "stt.mode", SettingValue.Text("local"))
+                assertTrue(t.profiles().single { it.id == id }.localStt)
+            },
+            Scenario("the diagnostics settings copy has one file per part", "ffi screens.rs diagnostics_settings (export redact)") { t ->
+                val names = t.diagnosticsSettings().map { it.name }
+                assertTrue(names.toString(), "config.yaml" in names && "profiles.yaml" in names && "dictionary.yaml" in names)
+                assertFalse(t.diagnosticsSettings().toString().contains("version"))
             },
         )
 

@@ -15,6 +15,9 @@ import dev.talkloft.ffi.ReplacementInput
 import dev.talkloft.ffi.SettingValue
 import dev.talkloft.ffi.SettingsWriteResult
 import dev.talkloft.ffi.StartupView
+import dev.talkloft.ffi.LanguageSettingsView
+import dev.talkloft.ffi.SttCheckView
+import dev.talkloft.ffi.SttDisclosureView
 
 /**
  * 화면·IME 코드가 talkloft core 를 부르는 유일한 길(D-75 「앱 구성」).
@@ -105,4 +108,40 @@ interface Talkloft : AutoCloseable {
 
     /** 통합 처리 전송 표시. 통합 처리가 아니면 `null`. [check] 를 주면 업스트림·클라우드 회사를 채운다. */
     fun pipelineDisclosure(profileId: String?, check: RelayCheckView?): PipelineDisclosureView?
+
+    // --- 설정 화면(D-75 작업 D, ffi screens.rs) ---
+
+    /** STT 전송 표시(D-73): 그 프로필(없으면 기기 설정)로 받아쓰면 오디오가 어디로 가는가. 원격이 없으면 `null`. */
+    fun sttDisclosure(profileId: String?): SttDisclosureView?
+
+    /**
+     * 원격 STT 연결 확인(누를 때만): [remote](없으면 기기 `stt.remote`)의 키만 읽어 무음 요청 하나. 결과 `code` 는
+     * `connected`·`auth_failed`·`not_found`·`server_error`·`connect_failed`·`timed_out`·`malformed_response`·
+     * `missing_key`·`invalid_address`·`not_configured`.
+     */
+    suspend fun checkStt(remote: String?): SttCheckView
+
+    /** 받아쓰기 언어(사전 몫, 동기화된다)와 고를 수 있는 팩. */
+    fun languageSettings(): LanguageSettingsView
+
+    /** 주 언어·혼용 언어를 정한다. 없는 팩은 `Config(invalid, language.primary)` 이고 아무것도 쓰지 않는다. */
+    suspend fun setDictationLanguage(primary: String, mixed: List<String>): SettingsWriteResult
+
+    /** 최근 받아쓰기(새것부터, 많아야 500줄). */
+    suspend fun history(limit: Int): List<HistoryEntry>
+
+    /** 한 발화. 없거나 지웠으면 `null`, ULID 가 아니면 `Internal(utterance_id)`. */
+    suspend fun historyDetail(utteranceId: String): HistoryDetail?
+
+    /** 기록에서 지운다. 지웠으면 `true`. */
+    suspend fun deleteHistory(utteranceId: String): Boolean
+
+    /**
+     * 고친 결과를 수정 로그에 더한다(`history_edit`). 보이는 결과와 같으면 `false`. 빈 글은 `Config(empty_text)`, 없는 발화는
+     * `Config(no_utterance)`. [text] 를 로그에 넣지 않는다 — 실제 파사드가 받자마자 `SensitiveText` 로 감싼다.
+     */
+    suspend fun saveCorrection(utteranceId: String, text: CharSequence): Boolean
+
+    /** 진단 정보의 설정 사본(데스크톱과 같은 가림, 몫마다 한 파일). */
+    suspend fun diagnosticsSettings(): List<DiagnosticsFile>
 }

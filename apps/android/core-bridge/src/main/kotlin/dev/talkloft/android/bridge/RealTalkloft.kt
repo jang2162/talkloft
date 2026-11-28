@@ -9,6 +9,10 @@ import dev.talkloft.ffi.ReplacementInput
 import dev.talkloft.ffi.SettingValue
 import dev.talkloft.ffi.SettingsWriteResult
 import dev.talkloft.ffi.StartupView
+import dev.talkloft.ffi.HistoryItemView
+import dev.talkloft.ffi.LanguageSettingsView
+import dev.talkloft.ffi.SttCheckView
+import dev.talkloft.ffi.SttDisclosureView
 import dev.talkloft.ffi.DictationSession
 import dev.talkloft.ffi.DictationStart
 import dev.talkloft.ffi.InsertResult
@@ -106,6 +110,49 @@ class RealTalkloft internal constructor(private val core: TalkloftCore) : Talklo
     override suspend fun checkRelay(relayId: String): RelayCheckView = core.checkRelay(relayId)
     override fun pipelineDisclosure(profileId: String?, check: RelayCheckView?): PipelineDisclosureView? =
         core.pipelineDisclosure(profileId, check)
+
+    override fun sttDisclosure(profileId: String?): SttDisclosureView? = core.sttDisclosure(profileId)
+    override suspend fun checkStt(remote: String?): SttCheckView = core.checkStt(remote)
+    override fun languageSettings(): LanguageSettingsView = core.languageSettings()
+    override suspend fun setDictationLanguage(primary: String, mixed: List<String>): SettingsWriteResult =
+        core.setDictationLanguage(primary, mixed)
+
+    override suspend fun history(limit: Int): List<HistoryEntry> =
+        core.history(limit.coerceAtLeast(0).toUInt()).map(::entryOf)
+
+    override suspend fun historyDetail(utteranceId: String): HistoryDetail? = core.historyDetail(utteranceId)?.let { d ->
+        HistoryDetail(
+            entry = entryOf(d.item),
+            rawText = d.rawText?.let(::RealDictatedText),
+            replacedText = d.replacedText?.let(::RealDictatedText),
+            finalText = d.finalText?.let(::RealDictatedText),
+            correctedText = d.correctedText?.let(::RealDictatedText),
+            sttProvider = d.sttProvider,
+            sttModel = d.sttModel,
+            llmProvider = d.llmProvider,
+            llmModel = d.llmModel,
+            audioMs = d.audioMs,
+            latencyMs = d.latencyMs,
+        )
+    }
+
+    override suspend fun deleteHistory(utteranceId: String): Boolean = core.deleteHistory(utteranceId)
+
+    override suspend fun saveCorrection(utteranceId: String, text: CharSequence): Boolean =
+        SensitiveText(text.toString()).use { core.saveCorrection(utteranceId, it) }
+
+    override suspend fun diagnosticsSettings(): List<DiagnosticsFile> =
+        core.diagnosticsSettings().map { DiagnosticsFile(it.name, RealDictatedText(it.text)) }
+
+    private fun entryOf(item: HistoryItemView) = HistoryEntry(
+        id = item.id,
+        createdAtMs = item.createdAtMs,
+        appId = item.appId,
+        profileId = item.profileId,
+        status = item.status,
+        text = item.text?.let(::RealDictatedText),
+        corrected = item.corrected,
+    )
 
     override fun close() = core.close()
 }

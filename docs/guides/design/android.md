@@ -1,6 +1,6 @@
 # Android 앱 (`apps/android`, D-75)
 
-- 상태: 작업 A 구현 (2026-11-26, [판단 기록](../../superpowers/reports/2026-11-26-android-a.md)): Gradle 프로젝트 골격, `:core-bridge`(파사드·Keystore 비밀 저장·`HostInfo`·`LogSink`), 매니페스트, 문자열 자원 틀, CI 잡. D-72 작업 E([판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))가 NDK·`cargo-ndk` 판 고정, `.so` 이어 붙이기의 CI, TLS 검증기 초기화(`PlatformTls`), 실제 ffi JVM 시험(`RealFfiTest`)을 더했다. 작업 B([판단 기록](../../superpowers/reports/2026-11-28-android-keyboard-b.md))가 받아쓰기 키보드(IME 서비스·Compose 입력 뷰·hybrid 마이크·`AudioRecord`·입력·「입력하지 못한 받아쓰기」·프로필 칩), 파사드의 세션 겉면, Silero 자산, Kotlin 로그 lint 규칙을 더했다. 미리보기와 선택 텍스트(C)·화면(D)·동기화(E)·기기 확인(F)은 아직이다. 그때까지 화면의 설계 초안은 D-75 「결정」이다.
+- 상태: 작업 A 구현 (2026-11-26, [판단 기록](../../superpowers/reports/2026-11-26-android-a.md)): Gradle 프로젝트 골격, `:core-bridge`(파사드·Keystore 비밀 저장·`HostInfo`·`LogSink`), 매니페스트, 문자열 자원 틀, CI 잡. D-72 작업 E([판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))가 NDK·`cargo-ndk` 판 고정, `.so` 이어 붙이기의 CI, TLS 검증기 초기화(`PlatformTls`), 실제 ffi JVM 시험(`RealFfiTest`)을 더했다. 작업 B([판단 기록](../../superpowers/reports/2026-11-28-android-keyboard-b.md))가 받아쓰기 키보드(IME 서비스·Compose 입력 뷰·hybrid 마이크·`AudioRecord`·입력·「입력하지 못한 받아쓰기」·프로필 칩), 파사드의 세션 겉면, Silero 자산, Kotlin 로그 lint 규칙을 더했다. 작업 C([판단 기록](../../superpowers/reports/2026-11-28-android-preview-c.md))가 미리보기 띠와 선택 텍스트 맥락을 더했다. 화면(D)·동기화(E)·기기 확인(F)은 아직이다. 그때까지 화면의 설계 초안은 D-75 「결정」이다.
 - 관련 결정: [D-75](../../adr/d-75-android-ime-app.md)(이 앱), [D-72](../../adr/d-72-android-ffi-boundary.md)(ffi 경계·저장소·Keystore·Android 빌드), [FFI](ffi.md)(겉면), [D-70](../../adr/d-70-desktop-ui-languages.md)(화면 언어), [로그](logging.md), [저장소와 크레이트 구조](workspace.md)
 
 Android 앱은 D-72 의 ffi(`libtalkloft_ffi.so`, 생성 Kotlin 바인딩) 위에 올라가는 Kotlin 셸이다. 받아쓰기·프로필 결정·기록은 Rust 가 하고, 이 앱은 OS 만 가진 것(마이크, 입력 칸, Keystore, 카메라, 백그라운드 작업)을 잇는다. 이 문서는 프로젝트의 모양, 빌드, Kotlin 쪽 약속(비밀·로그·매니페스트), 시험과 릴리스 확인을 적는다.
@@ -147,27 +147,32 @@ flowchart LR
     view --> ctl
     ctl --> cap["AudioCapture<br/>AudioRecordCapture"]
     ctl --> tgt["InputTarget<br/>ConnectionTarget(InputConnection)"]
-    ctl --> facade["Talkloft 파사드<br/>startDictation · chooseProfile · needsLeadingSpace · reportInsert"]
+    ctl --> facade["Talkloft 파사드<br/>startDictation · chooseProfile · needsLeadingSpace · reportInsert · reportPreview"]
     cap -. "PCM (녹음 스레드)" .-> facade
 ```
 
 | 자리 | 하는 일 |
 | --- | --- |
-| `TalkloftInputMethodService` | IME 서비스. Activity 밖에서 Compose 를 돌리려고 `LifecycleOwner`·`SavedStateRegistryOwner`·`ViewModelStoreOwner` 를 직접 구현하고, `onCreateInputView` 마다 창의 뿌리 뷰와 `ComposeView` 에 붙인다. 수명은 `onCreate` 에서 `RESUMED`, `onDestroy` 에서 `ON_DESTROY`. `onStartInputView` → 컨트롤러에 칸, `onFinishInputView` → 내려감. 포그라운드 서비스를 두지 않는다 |
+| `TalkloftInputMethodService` | IME 서비스. Activity 밖에서 Compose 를 돌리려고 `LifecycleOwner`·`SavedStateRegistryOwner`·`ViewModelStoreOwner` 를 직접 구현하고, `onCreateInputView` 마다 창의 뿌리 뷰와 `ComposeView` 에 붙인다. 수명은 `onCreate` 에서 `RESUMED`, `onDestroy` 에서 `ON_DESTROY`. `onStartInputView` → 컨트롤러에 칸, `onFinishInputView` → 내려감. 선택 끝(위치만)을 `EditorInfo.initialSelEnd`·`onUpdateSelection` 으로 따라간다. 포그라운드 서비스를 두지 않는다 |
 | `KeyboardController` | 상태 기계와 입력. 메인 스레드에서만 돈다. 세션 콜백은 코루틴 범위로 옮겨 온다. 시각(`now`)·마이크·입력 칸·권한을 주입받아 JVM 에서 시험한다 |
-| `KeyboardScreen` | 위 줄(프로필 칩 · 「기록하지 않음」), 알림 줄(알림 또는 「입력하지 못한 받아쓰기」), 마이크 단추(음량 고리)와 상태 · 지난 시간, 아래 줄(키보드 바꾸기 · 띄어쓰기 · 지우기(길게 누르면 0.4초 뒤 60 ms 마다 반복) · 엔터 · 녹음 중에만 취소). 높이 260 dp |
+| `KeyboardScreen` | 위 줄(프로필 칩 · 「기록하지 않음」), 알림 줄(알림 또는 「입력하지 못한 받아쓰기」), 마이크 단추(음량 고리)와 상태 · 지난 시간(띠가 열리면 그 자리에 미리보기 띠), 아래 줄(키보드 바꾸기 · 띄어쓰기 · 지우기(길게 누르면 0.4초 뒤 60 ms 마다 반복) · 엔터 · 녹음 중에만 취소). 높이 260 dp |
 | `FieldInfo` | `EditorInfo` 의 판정: 비밀번호 칸(`TYPE_CLASS_TEXT` + `PASSWORD`·`VISIBLE_PASSWORD`·`WEB_PASSWORD`, `TYPE_CLASS_NUMBER` + `NUMBER_VARIATION_PASSWORD`), 시크릿 칸(`IME_FLAG_NO_PERSONALIZED_LEARNING`), 엔터 동작(`IME_FLAG_NO_ENTER_ACTION` 이나 동작 `NONE`·`UNSPECIFIED` 면 줄바꿈 키, 아니면 `performEditorAction`), 같은 칸(`packageName` + `fieldId`) |
 | `AudioRecordCapture` | 소스 `VOICE_RECOGNITION`, 모노 PCM16, 16 kHz 가 되면 그것 아니면 48·44.1 kHz. 40 ms 덩이를 녹음 스레드에서 `feed` 로 넘기고 버퍼를 다시 쓴다. 파일·로그에 남기지 않는다 |
 
 - **hybrid 기준은 0.5초(경계 포함)**다. D-75 는 「0.4초 넘게(데스크톱 값을 확인해 같게)」라고 적었고, 데스크톱 hybrid 는 0.5초다(hotkeys-profiles.md, `crates/platform` 의 `hybrid_hold_boundary_is_half_a_second`). 핸즈프리 녹음 중의 누름은 끝이다. 세션이 열리기 전에 떼면 열린 뒤 그 누름 시간으로 판정한다.
 - **시작할 때 막는 것**(알림 줄 한 줄): 비밀번호 칸(마이크 단추도 끈다), 마이크 권한 없음(「앱 열기」), core 가 아직 없음, `NotReady` 의 `no_stt`(「앱 열기」)·`no_local_stt`·`vad_failed`·`busy`, 처리 중의 누름(`busy`), 마이크를 열지 못함(세션을 취소한다).
-- **넣기:** 커서 앞 한 글자(`getTextBeforeCursor(1)`)와 결과로 `needsLeadingSpace` → `commitText(text, 1)` → `pressEnter` 면 엔터 동작 한 번. 넣으면 `reportInsert(INSERTED)`, `commitText` 가 거짓이면 `FAILED` 와 알림 「입력 칸에 넣지 못했어요」·「넣기」.
+- **넣기:** 선택이 있으면 커서를 선택 끝으로 접고(`setSelection(end, end)`, 끝은 `getExtractedText` 로 읽고 주지 않는 앱은 서비스가 따라간 선택 끝) → 커서 앞 한 글자(`getTextBeforeCursor(1)`)와 결과로 `needsLeadingSpace` → `commitText(text, 1)` → `pressEnter` 면 엔터 동작 한 번. 선택 끝을 알 수 없어 접지 못하면 넣지 않는다(`commitText` 가 사람이 고른 글을 지운다) — `commitText` 실패와 같이 다룬다. 넣으면 `reportInsert(INSERTED)`, `commitText` 가 거짓이면 `FAILED` 와 알림 「입력 칸에 넣지 못했어요」·「넣기」.
 - **처리 중 키보드가 내려가거나 연결이 바뀌면** 넣지 않고 `reportInsert(FAILED)`(D-78 결정 6). 결과가 오기 전에 같은 칸·같은 연결로 다시 올라와도 자동으로 넣지 않는다 — 내려간 순간 그 발화에 「내려감」을 표시하고, `FAILED` 는 결과가 온 때 보낸다(기록 행이 처리가 끝나야 생긴다). 그 칸에서는 줄이 바로 보여 「넣기」를 누를 수 있다. 같은 칸인지는 `FieldKey`, 같은 연결인지는 `ConnectionTarget` 이 감싼 `InputConnection` 의 동일성으로 본다. 넣지 못한 받아쓰기는 **메모리에만** 든다(내용을 디스크에 쓰지 않는다 — 프로세스가 죽으면 사라지고 기록에만 남는다). 다음에 키보드를 열 때 한 번 보이고, 같은 칸이면 「넣기」(→ `INSERTED`, `insert_failed` 가 `inserted` 가 된다), 다른 칸이면 「기록에서 보기」(기록 화면은 작업 D 몫이라 지금은 앱을 연다)와 「닫기」. 보인 뒤 다시 열면 치운다.
 - **프로필 칩:** 녹음 전에 `chooseProfile(packageName, 칩)` 으로 보인다(칩이 아니면 「앱에 맞춤」). 메뉴는 「앱에 맞춰 고르기」와 켜진 프로필. 칩으로 고른 것은 그 입력 칸(`FieldKey`)에서만, 프로세스가 사는 동안만 쓴다.
 - **녹음 스레드의 `feed` 예외**는 모두 잡아 로그 한 줄로 끝낸다 — 멈춘 뒤 늦게 온 덩이가 닫힌 세션에 닿으면 uniffi 가 `TalkloftException` 이 아닌 예외를 던지고, 녹음 스레드에서 빠져나가면 앱이 죽는다. `onStartInputView` 에 연결이 없으면 내려간 것으로 본다(앞 칸을 들고 있지 않게).
 - **알려진 한계:** 「입력하지 못한 받아쓰기」 줄이 보이는 중에 앱이 `restartInput` 을 하면(`onStartInputView(restarting=true)`) 「한 번 보였다」로 세어 다음에 치운다. `getTextBeforeCursor(1)` 은 UTF-16 한 단위라 커서 앞이 이모지면 짝 없는 대리 문자가 와 공백을 붙이지 않는다(붙이지 않는 쪽으로만 틀린다).
-- **미리보기 띠는 아직 없다(작업 C).** 그때까지 결과의 `insertMode` 가 `PREVIEW`·`PREVIEW_ON_CHANGE` 여도 바로 넣는다.
-- **선택 텍스트는 아직 넘기지 않는다(작업 C).** `commitText` 는 선택을 대체하므로 선택이 있는 칸에서는 지금 선택이 결과로 바뀐다.
+- **미리보기 띠(작업 C, D-75 사용자 결정 3):** 띠를 열지는 Rust 가 정한다 — 결과에 `preview`(ffi `PreviewDraft`)가 실려 오면 연다. `output.mode: preview` 면 늘, `preview_on_change` 면 말투가 바뀌었거나 정리가 폴백했을 때(데스크톱 `talkloft_core::preview::output_mode` 그대로). Kotlin 은 `insertMode` 로 판정하지 않는다(iOS 가 같은 판정을 다시 짜지 않게).
+    - 띠는 마이크 자리에 문장 조각(데스크톱과 같은 조각 나누기·원문 맞추기)을 보인다. 조각을 누르면 정리본 ↔ 원문(사전 치환까지)을 오가고, 되돌린 조각은 바탕색과 「원문」 표시, 정리가 크게 바꾼 조각은 「바뀜」 표시. 원문이 없거나 정리본과 같은 조각은 눌러도 바뀌지 않는다(지우기는 없다). 단추는 「버리기」·「넣기」. 띠가 열린 동안 마이크는 받아쓰지 않는다.
+    - 「넣기」 → 위 「넣기」와 같은 길로 띠의 글(`draft.text()`)을 넣고 `reportPreview(INSERTED)`, 넣지 못하면 `FAILED` 와 「입력하지 못한 받아쓰기」. 「버리기」 → `reportPreview(DISCARDED)`(기록은 `cancelled`, 결과 글은 남는다 — 데스크톱 D-52).
+    - **띠가 열린 채 키보드가 내려가거나 다른 칸·연결이 오면** 작업 B 와 같은 규칙이다: 자동으로 넣지 않고 `reportPreview(FAILED)`, 띠에서 오간 결과를 「입력하지 못한 받아쓰기」로 든다(같은 칸이면 「넣기」 → `reportInsert(INSERTED)`). 같은 칸·같은 연결의 재시작(`restartInput`)은 띠를 그대로 둔다. 처리 중에 내려간 발화는 결과에 띠가 있어도 띠를 열지 않는다(작업 B 의 `FAILED` 길).
+    - `reportPreview` 는 띠를 연 뒤 닫기까지(`preview_ms`)와 되돌린 조각 수(`preview_edit_count`)를 쓰고, 되돌린 조각이 있으면 데스크톱과 같은 수정 로그(`preview_edit`)를 남긴다. 알린 뒤 `PreviewDraft` 를 닫는다.
+    - 띠의 조각 글은 `PreviewSegment` 안의 `DictatedText` 로 들고 Compose 가 그리는 자리에서만 꺼낸다. `KeyboardUi`(data class)의 `toString` 에 글이 없다.
+- **선택 텍스트(작업 C, D-75 사용자 결정 4):** 녹음을 시작할 때 `getSelectedText(0)` 을 한 번 읽어 `DictationRequest.selection` 으로 넘긴다(빈 선택은 넘기지 않는다). 컨트롤러는 들고 있지 않는다 — 요청 객체가 세션 시작까지만 가지고, 실제 파사드가 `SensitiveText` 로 감싸 Rust 에 넘긴 뒤 바로 닫는다. 비밀번호 칸은 받아쓰기부터 막혀 읽지 않는다. 제외 앱(`context.exclude_apps.android_package`)·`context.selected_text`·`context.max_chars`(넘으면 가운데를 줄임)는 Rust 가 본다(데스크톱과 같은 core). 시크릿 칸에서도 맥락으로는 쓰고, 기록하지 않으므로 선택 텍스트 열도 남지 않는다. 명령 방식(D-66)은 없다.
 
 ## 매니페스트
 
@@ -208,7 +213,7 @@ CI 는 에뮬레이터를 돌리지 않는다(D-72·D-75). 모두 JVM 이다.
 | `:app` | `StringsTest` (Robolectric) | 한국어 기기는 `values-ko`, 다른 언어는 영어, 코드 → 문구 |
 | `:app` | `ManifestTest` 의 입력기 줄 | 입력기 서비스가 하나이고 `BIND_INPUT_METHOD` 로 지켜지며, `method.xml` 의 설정 화면이 `MainActivity` |
 | `:app` | `FieldInfoTest` (JVM) | 비밀번호 칸 입력 종류 비트 조합 표, 시크릿 칸, 엔터 동작, 같은 칸 |
-| `:app` | `KeyboardControllerTest` (JVM, 가짜 파사드·입력 칸·마이크, 시각 주입) | D-75 「녹음 흐름」 그림의 화살표: 시작에서 막는 것 전부, hybrid(0.5초 경계, 열리기 전에 뗌), PCM·음량, 취소·내려감(녹음 중·시작 중), 처리 중 내려감 → `FAILED` → 같은 칸 「넣기」 → `INSERTED`, 다른 칸·한 번만, 연결이 바뀜, `commitText` 실패, 띄어쓰기, `press_enter`(동작·줄바꿈·넣지 못하면 안 보냄), 빈 결과·STT 실패 알림, 시크릿 칸, 프로필 칩 |
+| `:app` | `KeyboardControllerTest` (JVM, 가짜 파사드·입력 칸·마이크, 시각 주입) | D-75 「녹음 흐름」 그림의 화살표: 시작에서 막는 것 전부, hybrid(0.5초 경계, 열리기 전에 뗌), PCM·음량, 취소·내려감(녹음 중·시작 중), 처리 중 내려감 → `FAILED` → 같은 칸 「넣기」 → `INSERTED`, 다른 칸·한 번만, 연결이 바뀜, `commitText` 실패, 띄어쓰기, `press_enter`(동작·줄바꿈·넣지 못하면 안 보냄), 빈 결과·STT 실패 알림, 시크릿 칸, 프로필 칩. 미리보기 띠(작업 C): 띠가 열리고 넣지 않음, 열린 동안 마이크 무시, 조각 오가기 → 「넣기」 → `INSERTED`·`preview_ms`·되돌린 수, 「버리기」 → `cancelled`, 띠가 열린 채 내려감·다른 칸 → `FAILED` → 「넣기」, 처리 중 내려간 결과는 띠를 열지 않음, 띠의 「넣기」 실패. 선택 텍스트: 시작에 한 번 읽어 요청에, 넣기 전에 접기(접기 → `commitText` 순서), 접지 못하면 넣지 않음, 비밀번호 칸은 읽지 않음 |
 | `:lint-rules` | `SensitiveLogDetectorTest` (lint-tests) | 로그 호출·문자열 틀·잇기 안의 `expose()` 는 오류, 변수로 받아 넣기·`charLen()`·다른 클래스의 `expose()` 는 통과 |
 
 - `KeystoreSecretCipher` 의 암호화·키 만들기는 JVM 에서 돌지 않는다(Robolectric 에 `AndroidKeyStore` 가 없다). 감싼 꼴 파싱만 `KeystoreFrameTest` 가 보고, 나머지는 기기 확인 몫이다(아래).
@@ -236,7 +241,8 @@ CI 의 `android` 잡(Ubuntu)은 위 「빌드」의 순서로 Rust 를 Android �
 - [ ] 키보드의 「입력하지 못한 받아쓰기」 줄이 보이는 중에 앱이 `restartInput` 을 하는 경우(채팅 앱의 보내기 뒤 등) 줄이 바로 사라지는지, 그래도 받아들일 만한지.
 - [ ] **릴리스 노트에 적을 것(D-75 작업 B):** ① 이미 쓰던 데스크톱 설정의 프로필에는 `match.android_package` 가 생기지 않는다(기본 YAML 은 새 설정 DB 의 처음 값일 뿐, D-27). 그래서 동기화로 그 프로필을 받은 Android 는 앱 매칭 없이 `default` 프로필을 쓴다 — 데스크톱에서 가져오기나 Android 프로필 화면(작업 D)으로 패키지를 더해야 한다. ② 이 판의 데스크톱을 새로 설치하면 기본 프로필에 `android_package` 가 저장되므로, 이 키를 모르는 옛 판 기기가 동기화로 받으면 모르는 키로 그 몫을 보류한다(D-71 「이 판이 모르는 값」). 모든 기기를 함께 올리라고 적는다.
 - [ ] 키보드(작업 B): 시스템 입력기 목록에 「talkloft 받아쓰기」가 보이고 켜지는지, Compose 입력 뷰가 그려지는지(뷰 트리 소유자), 키보드를 여러 번 내렸다 올려도(`onCreateInputView` 반복) 그려지는지, 높이·창 인셋, hybrid 0.5초 손맛, 음량 고리, 지우기 반복, 「키보드 바꾸기」(API 28 이상은 앞 키보드, 아래는 고르기 창), 엔터의 보내기·검색 동작, 「앱 열기」, Silero 모델이 풀려 `vad_failed` 가 나지 않는지, 16 kHz 를 주지 않는 기기.
-- [ ] 미리보기 띠, 선택 텍스트 맥락(선택 뒤에 들어가는지).
+- [ ] 미리보기 띠(작업 C): `output.mode: preview` 프로필에서 띠가 마이크 자리에 뜨는지, 긴 결과의 띠 스크롤, 조각 누르기의 정리본 ↔ 원문, 「넣기」·「버리기」, 띠가 열린 채 앱 바꾸기·키보드 내리기 → 다음에 「넣기」, 띠가 열린 채 채팅 앱이 `restartInput` 을 하는 경우.
+- [ ] 선택 텍스트(작업 C): 여러 앱(메모, Gmail 본문, Chrome 본문)에서 글을 고르고 받아쓰면 선택이 지워지지 않고 그 뒤에 들어가는지(선택 표시는 풀린다), 기록의 「맥락으로 받아쓰기」, `getExtractedText` 를 주지 않는 앱에서도 선택 끝으로 접히는지, 접지 못한 경우 「입력 칸에 넣지 못했어요」, 비밀번호 관리자 앱(제외 앱)의 선택이 맥락에 들지 않는지.
 - [ ] 집 밖 휴대폰 망에서 원격·클라우드·릴레이의 꼬리 지연, 릴레이에 닿지 않을 때 단계별 폴백.
 - [ ] WorkManager 15분 주기가 실제로 얼마나 밀리는지.
 - [ ] D-72 작업 F 의 기기 평가(데스크톱 두 번 실행의 폭 안).
@@ -252,6 +258,5 @@ CI 의 `android` 잡(Ubuntu)은 위 「빌드」의 순서로 Rust 를 Android �
 | 작업 | 더하는 것 |
 | --- | --- |
 | D-72 C 후속 | 세션 겉면을 `RealFfiTest` 에(취소가 진행 중 HTTP 를 끊는지, `SessionListener` 가 던진 예외) — 파사드에 세션이 생기고(D-75) ffi 로 원격 STT 제공자(`stt.providers.<id>`, 맵 값)를 만들 수 있게 된 뒤다. 지금 `SettingValue` 는 스칼라뿐이다. |
-| D-75 C | 미리보기 띠(`insertMode`), 선택 텍스트(`getSelectedText` → `DictationRequest.selection`, 선택 끝으로 옮기기, 비밀번호 칸에서는 읽지 않음) |
 | D-75 D | 첫 실행·설정 화면, 진단 정보 내보내기(`LogRing`), 앱 아이콘, `FLAG_SECURE`, 「정보」 화면의 ONNX Runtime 고지 — microsoft/onnxruntime 태그 `v1.24.2` 의 `LICENSE`(MIT)와 `ThirdPartyNotices.txt`. AAR 에는 고지 파일이 없다(위 「릴리스 확인」) |
 | D-75 E | `SyncWorker`(WorkManager, 합친 매니페스트 권한을 위 「매니페스트」대로 정리) |

@@ -1,6 +1,6 @@
 # Android FFI (`talkloft-ffi`, D-72)
 
-- 상태: 확정 (2026-11-26). 작업 B 구현(`crates/ffi`: `TalkloftCore` 의 설정 읽기·쓰기·API 키, 콜백, `SensitiveText`, `TalkloftError`, 생성 Kotlin, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b.md)). Android 기본 설정 연결(후속 B2, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b2.md))은 됐다. Android 빌드·TLS 검증기 초기화·JVM 시험(작업 E, [판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))과 받아쓰기 세션(작업 C: `DictationSession`·`SessionListener`·`report_insert`, ONNX Runtime Android 라이브러리 받기, [판단 기록](../../superpowers/reports/2026-11-26-ffi-c.md))도 됐다. 동기화 겉면(작업 D)은 아직이다.
+- 상태: 확정 (2026-11-26). 작업 B 구현(`crates/ffi`: `TalkloftCore` 의 설정 읽기·쓰기·API 키, 콜백, `SensitiveText`, `TalkloftError`, 생성 Kotlin, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b.md)). Android 기본 설정 연결(후속 B2, [판단 기록](../../superpowers/reports/2026-11-26-ffi-b2.md))은 됐다. Android 빌드·TLS 검증기 초기화·JVM 시험(작업 E, [판단 기록](../../superpowers/reports/2026-11-26-android-build-e.md))과 받아쓰기 세션(작업 C: `DictationSession`·`SessionListener`·`report_insert`, ONNX Runtime Android 라이브러리 받기, [판단 기록](../../superpowers/reports/2026-11-26-ffi-c.md))도 됐다. 미리보기 띠의 겉면(`PreviewDraft`·`report_preview`)은 D-75 작업 C([판단 기록](../../superpowers/reports/2026-11-28-android-preview-c.md))가 더했다. 동기화 겉면(작업 D)은 아직이다.
 - 관련 결정: [D-72](../../adr/d-72-android-ffi-boundary.md)(이 문서의 결정), [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)(`SttDisclosure`), [D-75](../../adr/d-75-android-ime-app.md)(Android 앱, 세션의 `record_history`), [D-70](../../adr/d-70-desktop-ui-languages.md)(문장 대신 `code`), [D-27](../../adr/d-27-settings-store.md)(쓰기 경로), [로그](logging.md), [설정](config.md), [저장소와 크레이트 구조](workspace.md)
 
 Android IME(Kotlin)가 Rust 의 받아쓰기 파이프라인과 설정을 쓰는 유일한 길이다. 이 문서는 겉면(무엇이 FFI 를 건너는가), 그 겉면이 지키는 약속(내용·키가 Kotlin 로그로 새지 않음, 오류는 코드로), 바인딩을 만들고 낡음을 잡는 방법을 정한다. 무엇을 왜 그렇게 나눴는지는 D-72 가 정하고, 이 문서는 그 아래의 모양을 적는다.
@@ -15,8 +15,9 @@ flowchart LR
     end
     subgraph ffi["talkloft-ffi (crates/ffi)"]
         open["open_core()"]
-        coreobj["TalkloftCore<br/>설정 읽기·쓰기 · API 키 · report_insert"]
+        coreobj["TalkloftCore<br/>설정 읽기·쓰기 · API 키 · report_insert · report_preview"]
         sess["DictationSession<br/>feed · finish · cancel"]
+        draft["PreviewDraft<br/>segments · toggle · text"]
         st["SensitiveText"]
         err["TalkloftError(code)"]
         logl["install_log_sink()"]
@@ -25,6 +26,7 @@ flowchart LR
     audio["talkloft-audio<br/>(capture 끔)<br/>StreamResampler · ChunkSegmenter"]
     app --> open --> coreobj --> host
     coreobj -- start_dictation --> sess
+    sess -- 결과의 preview --> draft
     sess --> audio
     sess --> host
     impl -. 콜백 .-> coreobj
@@ -54,8 +56,10 @@ UniFFI proc-macro 방식이다(`#[uniffi::export]`, `#[derive(uniffi::Record)]`,
 | `set_vad_model(path?)` | 동기 | Silero VAD 모델 파일 경로(아래 「받아쓰기 세션」) |
 | `start_dictation(request, listener)` | `suspend` | 받아쓰기 하나를 시작해 `DictationSession` 을 돌려준다 |
 | `report_insert(utterance_id, result)` | `suspend` | `commitText` 결과를 기록에 알린다 |
+| `report_preview(utterance_id, draft, result, preview_ms)` | `suspend` | 미리보기 띠를 닫은 결과(`INSERTED`·`FAILED`·`DISCARDED`)를 기록에 알린다(아래 「미리보기 띠」) |
 | `set_api_key(name, value)`·`delete_api_key(name)` | `suspend` | `keychain:<name>` 의 값을 `SecretStore` 에 쓰거나 지우고 구성을 다시 만든다. 넣기는 `SettingsWriteResult`, 지우기는 `ApiKeyDeleted { deleted, write }`(원래 없었으면 `deleted` 가 거짓, `write` 는 다시 만든 구성)를 돌려준다 |
 | `SensitiveText` | 객체 | FFI 너머의 내용(아래) |
+| `PreviewDraft` | 객체 | 미리보기 띠의 조각과 조각별 원문 되돌리기. 받아쓰기 결과가 싣고, 생성자 `PreviewDraft(output, input)` 은 세션 밖(계약 표)에서 쓴다 |
 | `install_log_sink(sink, max_level)` | 동기 | 프로세스의 Rust 로그 출구(아래 「로그」) |
 | `ffi_version()` | 동기 | 크레이트 판 |
 
@@ -128,11 +132,13 @@ sequenceDiagram
     | `insertMode`·`pressEnter` | 그 프로필의 `output.mode`(`AUTO`·`PREVIEW`·`PREVIEW_ON_CHANGE`)와 `output.press_enter`. 프로필이 없으면 `AUTO`·거짓. Android 는 출력 설정 가운데 이 둘만 읽는다(D-75 「입력」) |
     | `llmSkippedReason`·`sttFailure` | storage.md 의 `llm_skipped_reason` 값, STT 실패의 같은 꼴 코드(`fallback_unavailable` 등, 녹음 전에 오디오가 끊겼으면 `audio_failed`) |
     | `recorded` | 기록 DB 에 남겼는가 |
+    | `preview` | `PreviewDraft?`. 있으면 바로 넣지 않고 미리보기 띠를 연다. `INSERT` 이고 `insertMode` 가 `PREVIEW` 거나, `PREVIEW_ON_CHANGE` 에서 말투가 바뀌었거나 정리가 폴백했을 때(데스크톱 `talkloft_core::preview::output_mode` 그대로, 체인이 비어 `raw` 로 끝난 것은 폴백이 아니다) |
 
   STT·LLM 의 실패는 오류가 아니라 결과(`FAILED`·`llmSkippedReason`)로 온다 — 그 발화도 기록되고 ID 가 있기 때문이다. 그래서 `Network { kind }` 갈래는 세션이 쓰지 않는다(동기화·연결 확인이 쓴다). 두 번째 `finish` 는 `Internal { code: "session_finished" }`, 녹음 중에 취소한 세션의 `finish` 는 `Cancelled` 다.
 - **`cancel()`:** 녹음 중이면 남은 PCM 을 조각으로 내지 않고 버리고, 데스크톱처럼 `cancelled` 로 기록한다(`recordHistory` 가 참일 때). `finish` 가 처리 중이면 core 의 `CancelToken` 을 켜 진행 중인 STT·LLM 요청을 끊고, 그 `finish` 가 `CANCELLED` 결과를 낸다. Kotlin 코루틴을 취소해도 Rust 처리는 코어의 런타임에서 끝까지 돌고 기록한다 — 멈추려면 `cancel()` 을 부른다(D-72 「비동기」).
 - **진행(`SessionListener`):** `onState` 는 `LISTENING`(시작 뒤) → `TRANSCRIBING`(`finish` 뒤) → `CLEANING`(정리할 때만), 준비 운전을 기다리면 그 사이 `WARMING`(D-74 의 `warming`). `onChunkTranscribed(n)` 은 이 세션에서 전사된 조각 수, `onLevel(level)` 은 `feed` 한 번의 RMS(0.0~1.0)이고 `feed` 를 부른 스레드에서 온다.
-- **입력과 기록:** 결과의 입력(`commitText`)은 Kotlin 이 한다. 넣을 글이 있는 발화는 처리가 끝난 때 `insert_unconfirmed` 로 기록된다 — 키보드가 내려가 입력하지 못해도 기록에 남는다(D-75). `report_insert(id, INSERTED)` 면 `inserted` 로 바꾸고, `FAILED` 면 `insert_failed`(통계의 실패, 기록 화면의 「주의 필요」)로 바꾼다. 「입력하지 못한 받아쓰기 · 넣기」로 나중에 넣으면 같은 `report_insert(id, INSERTED)` 를 부르고 `insert_failed` 도 `inserted` 가 된다([D-78](../../adr/d-78-insert-failed-status.md)). `failed` 는 storage.md 에서 「입력할 글이 없음」(`final_text` NULL)이라 쓰지 않는다. 바꾼 행이 있었으면 `true` 다 — 같은 알림이 두 번 오면 두 번째는 `false`(`insert_failed` 에 다시 `FAILED`, `inserted` 에 오는 알림). 바꾸는 것은 store 의 `update_utterance_status(id, from, to)` 이고 지금 상태가 `from` 인 행만 바꾼다(`INSERTED` 는 `insert_unconfirmed` 다음 `insert_failed` 순서로 본다). `latency_ms` 는 결과를 낸 때까지다(Kotlin 이 받자마자 넣는다). 기록의 입력 방식(`output_mode`)은 `auto` 로 남는다 — 키보드는 결과의 `insertMode` 를 받고, 미리보기 띠(`PREVIEW`·`PREVIEW_ON_CHANGE`)와 그때의 기록 칸은 D-75 작업 C 가 더한다. 그때까지 키보드는 모드와 상관없이 바로 넣는다.
+- **입력과 기록:** 결과의 입력(`commitText`)은 Kotlin 이 한다. 넣을 글이 있는 발화는 처리가 끝난 때 `insert_unconfirmed` 로 기록된다 — 키보드가 내려가 입력하지 못해도 기록에 남는다(D-75). `report_insert(id, INSERTED)` 면 `inserted` 로 바꾸고, `FAILED` 면 `insert_failed`(통계의 실패, 기록 화면의 「주의 필요」)로 바꾼다. 「입력하지 못한 받아쓰기 · 넣기」로 나중에 넣으면 같은 `report_insert(id, INSERTED)` 를 부르고 `insert_failed` 도 `inserted` 가 된다([D-78](../../adr/d-78-insert-failed-status.md)). `failed` 는 storage.md 에서 「입력할 글이 없음」(`final_text` NULL)이라 쓰지 않는다. 바꾼 행이 있었으면 `true` 다 — 같은 알림이 두 번 오면 두 번째는 `false`(`insert_failed` 에 다시 `FAILED`, `inserted` 에 오는 알림). 바꾸는 것은 store 의 `update_utterance_status(id, from, to)` 이고 지금 상태가 `from` 인 행만 바꾼다(`INSERTED` 는 `insert_unconfirmed` 다음 `insert_failed` 순서로 본다). `latency_ms` 는 결과를 낸 때까지다(Kotlin 이 받자마자 넣거나 띠를 연다 — 데스크톱 미리보기의 `latency_ms` 도 패널이 뜰 때까지다). 기록의 입력 방식(`output_mode`)은 결과에 띠가 있으면 `preview`, 아니면 `auto` 다.
+- **미리보기 띠(D-75 사용자 결정 3):** `PreviewDraft` 는 core `PreviewDraft` 를 감싼다 — 조각 나누기와 원문(LLM 입력, 사전 치환 뒤) 맞추기, 조각 표시, 수정 로그가 데스크톱 미리보기 패널과 같다. 겉면은 띠가 쓰는 것만이다: `segments()`(`PreviewSegment { text, original, reverted, revertible, marked }`, 글은 `SensitiveText`), `toggle(index)`(정리본 ↔ 원문, 원문이 비었거나 정리본과 같은 조각은 `false` — core 의 「원문이 빈 조각을 되돌리면 지우기」는 띠에 지우기가 없어 쓰지 않는다), `text()`, `edit_count()`. 글자 고치기·지우기·전체 편집·다시 정리·다시 말하기는 내보내지 않는다. 띠를 닫으면 `report_insert` 대신 `report_preview(id, draft, result, preview_ms)` 를 부른다: 처리 끝의 `insert_unconfirmed` 만 바꾸고(`INSERTED` → `inserted`, `FAILED` → `insert_failed`, `DISCARDED` → `cancelled` — 데스크톱 D-52 처럼 결과 글은 남는다), 같은 문장에서 `preview_ms`(띠를 연 뒤 닫기까지)·`preview_edit_count`(되돌린 조각 수)를 쓴다(store `update_utterance_preview`). 바꿨고 결과가 처음 띄운 것과 다르면 수정 로그(`source = preview_edit`, `edit_ops_json` 은 조각별 조작)를 남긴다 — 버린 때도 남긴다(데스크톱과 같다). 바꾼 행이 없으면(`recordHistory: false`, 이미 알린 발화) `false` 이고 수정 로그도 없다. `FAILED` 뒤 「입력하지 못한 받아쓰기 · 넣기」는 `report_insert(INSERTED)`(`insert_failed` → `inserted`)다.
 - **`recordHistory: false`**(시크릿 칸): 기록 DB 에 아무 행도 쓰지 않는다(발화·프롬프트 버전). 통계에도 없다. `report_insert` 는 `false` 다.
 - **선택 텍스트:** 맥락 방식(D-20)만이다. 데스크톱 `read_policy` 와 같은 규칙 — 프로필(없으면 기본값)의 `context.selected_text` 가 거짓이면 쓰지 않고, `context.max_chars` 를 넘으면 가운데를 줄인다. 제외 앱은 전역·프로필의 `context.exclude_apps.android_package` 를 `appPackage` 로 본다(대소문자를 가림, D-75 작업 B). 제외 앱이면 선택 텍스트만 쓰지 않고 받아쓰기는 한다. 기록의 출처는 `accessibility`(직접 읽음), 편집 가능은 참이다(IME 의 입력 칸). STT 용어 목록 앞에 선택 텍스트의 용어를 붙이는 것도 데스크톱과 같다.
 - 세션 하나는 그것을 연 `TalkloftCore` 의 tokio 런타임에서 돈다. 세션을 끝내지 않고 버리면 녹음을 취소하고 기록하지 않는다(core `RecordingSession` 의 `Drop`).
@@ -281,7 +287,7 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 ## 시험
 
 - `cargo test -p talkloft-ffi`: ffi 를 Rust 라이브러리로 부른다. 임시 데이터 폴더와 가짜 콜백(`SecretStore`·`HostInfo`·`LogSink`)을 쓰고 키체인·네트워크·실제 데이터 폴더를 건드리지 않는다. 여는 것(폴더·기기 ID·기기 이름), 읽기, 쓰기 경로와 실행 중 구성 교체, 거절 코드, API 키 넣기·지우기·상태(저장소 실패는 「읽지 못함」), 값이 상태·오류에 나가지 않음, `SensitiveText` 의 `Debug`, 로그 출구가 내용을 가림, 처음 값이 Android 기본 설정(원격뿐·단축키 없음·이 기기 모델 칸 없음)임, Android 기본 YAML 이 Android 규칙으로는 통과하고 데스크톱 규칙으로는 세 자리에서만 걸림(`android_defaults_pass_only_under_android_rules`)을 본다.
-- 받아쓰기 세션(`session_tests.rs`): 원격 STT·LLM 은 가짜 서버(wiremock), 오디오는 합성 신호(톤·무음), VAD 는 모델이 없어도 되는 Earshot 이다. 시작할 때 막는 넷(`no_stt`·`no_local_stt`·`vad_failed`·`busy`), 한 발화의 상태 알림·조각 수·음량·기록(`insert_unconfirmed`)과 `report_insert`, `recordHistory: false` 가 행을 남기지 않음, 48 kHz 리샘플, PCM 거절, 무음은 `EMPTY`, STT 실패는 `FAILED` 와 까닭 코드, 녹음 중 취소(기록은 `cancelled`, 전사 요청 없음), 정리 중 취소가 걸린 LLM 요청을 끊음, 던지는 콜백에도 끝까지 감, 선택 텍스트 맥락과 결과 `Debug` 에 내용이 없음을 본다.
+- 받아쓰기 세션(`session_tests.rs`): 원격 STT·LLM 은 가짜 서버(wiremock), 오디오는 합성 신호(톤·무음), VAD 는 모델이 없어도 되는 Earshot 이다. 시작할 때 막는 넷(`no_stt`·`no_local_stt`·`vad_failed`·`busy`), 한 발화의 상태 알림·조각 수·음량·기록(`insert_unconfirmed`)과 `report_insert`, `recordHistory: false` 가 행을 남기지 않음, 48 kHz 리샘플, PCM 거절, 무음은 `EMPTY`, STT 실패는 `FAILED` 와 까닭 코드, 녹음 중 취소(기록은 `cancelled`, 전사 요청 없음), 정리 중 취소가 걸린 LLM 요청을 끊음, 던지는 콜백에도 끝까지 감, 선택 텍스트 맥락과 결과 `Debug` 에 내용이 없음, `context.max_chars` 를 넘는 선택이 줄어 쓰임, 미리보기 띠(`preview` 프로필의 띠·조각 오가기·`report_preview` 의 상태와 미리보기 열·수정 로그, 버리기의 `cancelled`, `FAILED` 뒤 `report_insert`, `preview_on_change` 의 폴백 판정, 시크릿 칸의 띠, 세션 밖 `PreviewDraft`)를 본다.
 - **결정적 단계 동등**(D-72 「결과가 같은지 보는 방법」 첫 줄, `manifest_items_give_the_same_deterministic_result_through_ffi_and_core`): `eval/manifest.yaml` 의 `verbatim`·`expected` 가 있는 모든 발화를 그 프로필로, ffi 겉면(가짜 서버가 `verbatim` 을 전사로, `expected` 를 정리 결과로 줌)과 core 직접 호출(같은 구성, 프로세스 안 가짜 제공자)로 돌려 사전 치환 글·프롬프트 버전(내용 주소)·정리 제공자·건너뛴 까닭·출력 검사 기록·최종 글이 모두 같은지 본다.
 - **조각 경계 동등:** 같은 16 kHz PCM 을 `feed` 로 넣은 경계(기록의 `chunks_json`)가 `ChunkSegmenter` 에 바로 넣은 경계와 같다. CI 는 Earshot·합성 신호로 돈다. Silero·실제 말소리(공개 음성 파일, 평가 오디오 아님)는 `TALKLOFT_SILERO_MODEL`·`TALKLOFT_SPEECH_WAV` 가 있을 때만 돈다(`ignored`, 만드는 법은 시험 주석). Android(arm64)와 macOS 의 경계 비교는 작업 F 다.
 - Kotlin/JVM(D-72 사용자 결정 5): `apps/android` 의 `:core-bridge` 단위 시험 `RealFfiTest` 가 생성 바인딩과 JNA 로 호스트용 `libtalkloft_ffi.dylib`/`.so` 를 불러 한국어·이모지·결합 문자·긴 글의 왕복, 빈 글, 오류 갈래(`Config`·`Storage`·`Auth`), 코루틴 취소, 콜백(`SecretStore`·`LogSink`)이 던진 Kotlin 예외, 닫은 객체, `SensitiveText`, 파사드 시나리오 표를 본다(목록은 android.md 「시험」). CI 는 `ffi-bindings` 잡이 바인딩을 다시 만든 그 라이브러리로 돈다: `./gradlew :core-bridge:testDebugUnitTest -Ptalkloft.hostFfiDir=target/debug`. 바인딩과 라이브러리의 체크섬이 어긋나도 여기서 실패한다.

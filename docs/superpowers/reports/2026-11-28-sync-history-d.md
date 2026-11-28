@@ -81,3 +81,28 @@
 
 - 브리프의 「D-78 리뷰 보고서의 문장」과 D-78 「확인할 것」이 같은 두 길을 적어 판단은 쉬웠다. 지침의 틀린 곳은 찾지 못했다.
 - 계약의 UI 포맷 확인: `oxfmt` 가 저장소에 설치되어 있지 않아(`pnpm exec oxfmt` → 명령 없음) UI 포맷은 `lint` 로만 봤다. 계약 「검증」 절에 UI 포맷 명령을 적으려면 「UI 포맷은 CI 의 UI 잡에 없어 `lint` 로만 본다」를 넣는다.
+
+## 리뷰 반영 (2026-11-28)
+
+리뷰 판정 「병합」(막을 것 없음)의 반영 셋과 main(D-73 E 병합) 위로 다시 얹기다. 글자 충돌은 없었다.
+
+- **이월 1 — 행 하나를 잃은 서버의 영원한 보류:** 회복 길이 실제로 풀린다. 시험 `reconnecting_the_device_that_has_the_lost_row_uploads_it_again_and_releases_the_hold`: 순번은 두고 발화 행 하나만 잃은 서버에서 A 의 평소 동기화는 그 행을 다시 올리지 않고(A 의 `sync_row` 가 「올렸음」), B 는 `rejected` 로 보류되어 자기 기록도 올리지 않는다. A 가 연결 끊기 → 다시 연결 → 기록 몫 다시 켜기(끊기가 몫 켜짐도 지운다)를 하면 A 의 기록이 모두 다시 올라가고(서버에 있던 행은 한 번 거절된 뒤 같은 판으로 맞춰짐) B 의 다음 동기화가 보류를 풀고 기다리던 B 의 기록도 오른다. 이 할 일을 sync.md 「받아쓰기 기록 몫」의 얹기 항목과 「동기화」 화면 보류 문구(한·영 `held.history_missing`, 기록 몫의 `rejected` 에만, 설정 몫의 「이 기기에서 고치면」 문구 대신)에 적었다. 기록 몫의 `rejected` 는 가리키는 행이 없을 때뿐이라 이 문구로 바꿔도 다른 사유를 가리지 않는다.
+- **시험 틈 셋과 카나리아:** `an_extra_field_in_a_history_body_is_unreadable`(`UtteranceBody` 의 `deny_unknown_fields`), `rows_pulled_in_reverse_reference_order_are_applied_referenced_first`(`apply_history` 의 표 순서 정렬), `a_device_row_written_by_another_device_is_unreadable`(기기 행 `key == updated_by`), `only_the_d71_columns_of_an_utterance_ever_reach_an_envelope`(발화의 모든 열을 구조체 리터럴로 채운 카나리아 — 열이 늘면 컴파일이 깨진다. 꺼짐이면 기록 봉투 0, 켜면 D-71 열의 값만).
+- **nit — 터무니없이 옛 `created_at`:** 기록만 남긴다. 봉투에서 거르면(`Malformed`) 시계가 틀린 정직한 기기 하나가 다른 모든 기기의 기록 몫을 영원히 보류시킨다 — 그 기기의 로컬 기록도 같은 시각으로 쓰이므로 받는 쪽만 거르는 것은 맞지 않다. 통계 daily 가 옛 칸을 만들지 않게 하는 것은 통계 쪽 판단이고, 통계 측정 열 결정(위 「대가」)과 함께 보는 것이 맞다. 남은 것에 둔다.
+
+### 리뷰 반영 검증 (다시 얹은 트리)
+
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`(경고 0), `scripts/check-forbidden-deps.sh` 통과.
+- `cargo test --workspace --no-fail-fast`: 101 묶음, 통과 2307·실패 0·무시 59(`test result` 줄의 합. `... ok` 줄로 다시 세면 2306, 앞과 같은 한 줄 섞임).
+- 바인딩 재생성: diff 없음. UI(CI 와 같은 명령) `typecheck`·`lint`·`test`(346 통과, 실패 0 — 기존 시험에 단언을 더함)·`build` 통과.
+- 구분력(커밋한 코드를 되돌려 돌림, `git checkout HEAD --` 로 복구, 끝에 `git status` 깨끗):
+
+| 되돌린 것 | 실패한 시험 |
+| --- | --- |
+| `UtteranceBody` 의 `deny_unknown_fields` 를 뺌 | `an_extra_field_in_a_history_body_is_unreadable` |
+| `apply_history` 가 순번으로만 정렬 | `rows_pulled_in_reverse_reference_order_are_applied_referenced_first`, `reconnecting_the_device_that_has_the_lost_row_uploads_it_again_and_releases_the_hold` |
+| 기기 행 `key == updated_by` 검사를 뺌 | `a_device_row_written_by_another_device_is_unreadable` |
+| 봉투에 D-71 밖의 열 값을 섞음 | `only_the_d71_columns_of_an_utterance_ever_reach_an_envelope` |
+| 「연결 끊기」가 `sync_row` 를 남김 | `reconnecting_the_device_that_has_the_lost_row_uploads_it_again_and_releases_the_hold` |
+
+- 남은 것에 더함: 옛 `created_at` 의 통계 칸(위 nit). 행 하나를 잃은 서버의 보류를 저절로 푸는 길(예: 보류된 기기가 서버에 「다시 올려 달라」를 알리는 것)은 프로토콜 몫이라 두지 않았다 — 지금은 사람이 위 할 일을 한다.

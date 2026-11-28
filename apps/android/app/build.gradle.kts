@@ -113,12 +113,16 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.compose.ui.tooling.preview)
     debugImplementation(libs.compose.ui.tooling)
+    // createComposeRule 이 띄우는 빈 Activity. 디버그 빌드에만 들어간다.
+    debugImplementation(libs.compose.ui.test.manifest)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
 }
 
 // ---- Silero VAD 모델을 APK 자산으로 (D-72 작업 C 「남은 것」, D-75 작업 B) ----

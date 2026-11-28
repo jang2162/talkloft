@@ -26,6 +26,9 @@ compose-material3 = { module = "androidx.compose.material3:material3" }
 compose-ui = { module = "androidx.compose.ui:ui" }
 compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
 compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
+# 띠 조각의 접근성 동작 시험(Robolectric 위 Compose semantics). 판은 BOM 이 정한다.
+compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 # 판이 없는 까닭: Rust 쪽 짝(rustls-platform-verifier-android)과 같은 판이어야 해서 core-bridge 가 Cargo.lock 에서 읽어 넣는다.
 rustls-platform-verifier = { module = "org.rustls:rustls-platform-verifier" }

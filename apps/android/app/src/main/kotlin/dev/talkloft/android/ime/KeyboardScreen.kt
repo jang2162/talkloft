@@ -3,6 +3,7 @@ package dev.talkloft.android.ime
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -41,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -191,7 +193,6 @@ private fun MicArea(ui: KeyboardUi, controller: KeyboardController, now: () -> L
  */
 @Composable
 private fun PreviewStrip(preview: PreviewUi, controller: KeyboardController, modifier: Modifier) {
-    val revertLabel = stringResource(R.string.kb_preview_toggle)
     Column(modifier = modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
@@ -200,48 +201,53 @@ private fun PreviewStrip(preview: PreviewUi, controller: KeyboardController, mod
                 .verticalScroll(rememberScrollState()),
         ) {
             preview.segments.forEachIndexed { index, segment ->
-                val shape = RoundedCornerShape(6.dp)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 2.dp)
-                        .clip(shape)
-                        .background(
-                            if (segment.reverted) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                        )
-                        .then(
-                            if (segment.revertible) {
-                                Modifier
-                                    .semantics { contentDescription = revertLabel }
-                                    .pointerInput(index) { detectTapGestures(onTap = { controller.previewToggle(index) }) }
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                ) {
-                    Text(segment.text.expose(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    when {
-                        segment.reverted -> Text(
-                            stringResource(R.string.kb_preview_original),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                        segment.marked -> Text(
-                            stringResource(R.string.kb_preview_changed),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                }
+                PreviewSegmentRow(segment, onToggle = { controller.previewToggle(index) })
             }
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = controller::previewDiscard) { Text(stringResource(R.string.kb_preview_discard)) }
             Button(onClick = controller::previewInsert) { Text(stringResource(R.string.kb_preview_insert)) }
+        }
+    }
+}
+
+/**
+ * 띠의 조각 한 줄. 되돌릴 수 있는 조각만 누를 수 있고, 그 동작은 `clickable` 이라 TalkBack 의 두 번 탭으로도 오간다 —
+ * 동작 이름은 `onClickLabel`(「정리한 문장과 말한 그대로를 오가기」)로 붙이고, 조각 글은 `contentDescription` 으로 덮지 않아 그대로 읽힌다.
+ */
+@Composable
+internal fun PreviewSegmentRow(segment: PreviewSegment, onToggle: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(
+                if (segment.reverted) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+            )
+            // 되돌릴 수 없는 조각은 클릭 동작 자체를 두지 않는다(`enabled = false` 는 꺼진 단추로 읽힌다).
+            .then(
+                if (segment.revertible) {
+                    Modifier.clickable(
+                        onClickLabel = stringResource(R.string.kb_preview_toggle),
+                        role = Role.Button,
+                        onClick = onToggle,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        Text(segment.text.expose(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        when {
+            segment.reverted -> Text(stringResource(R.string.kb_preview_original), style = MaterialTheme.typography.labelSmall)
+            segment.marked -> Text(stringResource(R.string.kb_preview_changed), style = MaterialTheme.typography.labelSmall)
         }
     }
 }

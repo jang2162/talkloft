@@ -96,10 +96,21 @@ android.md 「릴리스 확인」의 띠·선택 두 줄에 적었다. 특히:
 
 ## 남은 것
 
-- **D-78 보완 여부(코디네이터 판정):** 위 판단 1 의 `insert_unconfirmed → cancelled`(띠의 버리기). D-78 상태 그림에 없는 길이다.
+- ~~D-78 보완 여부~~: 코디네이터 판정으로 닫힘(아래 「리뷰 반영」).
 - 띠의 「바뀜」 표시를 낱말 차이로 보이기(데스크톱의 취소선·밑줄)는 하지 않았다 — 키보드 높이 안에서 원문 줄까지 두기 어렵다. 조각 누르기로 원문을 본다.
 - 선택 글자 수 표시, 명령 방식(D-66), 띠의 글자 고치기·다시 정리·다시 말하기는 D-75 대로 첫 판에 없다.
 - `RealFfiTest` 의 실제 세션 한 바퀴는 B 와 같이 여전히 없다(원격 STT 제공자를 Kotlin 에서 만들 수 없음). 이번에는 `PreviewDraft` 생성자와 `reportPreview` 를 계약 표로 실제 ffi 에 돌렸다.
+
+## 리뷰 반영 (2026-11-28, 판정 「병합」)
+
+| 지적 | 반영 |
+| --- | --- |
+| 띠 조각 누르기가 `pointerInput` 이라 TalkBack 두 번 탭으로 오갈 수 없음 | `PreviewSegmentRow` 로 떼어 `Modifier.clickable(onClickLabel = kb_preview_toggle, role = Button)` 으로 바꿨다. 되돌릴 수 없는 조각은 클릭 동작을 두지 않는다(`enabled = false` 는 꺼진 단추로 읽힌다). `contentDescription` 을 두지 않아 조각 글이 그대로 읽힌다. Compose semantics 시험 `PreviewSegmentRowTest`(Robolectric, `ui-test-junit4`·`ui-test-manifest` 를 BOM 판으로 더함): 조각 글로 찾히고 이름 붙은 클릭 동작이 있으며 그 동작으로 오감, 되돌릴 수 없는 조각은 클릭 동작 없음 |
+| `check-ffi-sensitive.sh` 의 낱말에 `original` 이 없음 | `WORDS` 에 `original` 을 더하고 ffi.md 「check-ffi-sensitive.sh 가 보는 것」의 목록도 고쳤다. 지금 바인딩은 통과(`PreviewSegment.original` 은 `SensitiveText`). 사본에서 그 칸을 `kotlin.String` 으로 바꾸면 새 목록은 실패, 옛 목록은 통과 |
+| 버리기 상태 | 데스크톱 D-52 와 같아 보완 결정이 필요 없다(코디네이터 판정). 위 「남은 것」의 D-78 보완 줄은 닫혔다 |
+
+- **남은 것(리뷰 지적, 고치지 않음):** `failStrip` 직후(띠가 열린 채 내려가 `reportPreview(FAILED)` 를 `launch` 한 직후) 같은 칸이 돌아와 곧바로 「넣기」를 누르면 `reportInsert(INSERTED)` 도 `launch` 로 나간다. 두 코루틴은 같은 `scope`(메인 스레드)에 띄운 순서대로 시작하지만, 둘 다 Rust 의 `spawn_blocking` 으로 넘어가므로 끝나는 순서는 보장되지 않는다. `INSERTED` 가 먼저 닿으면 `insert_unconfirmed → inserted` 가 되고, 뒤에 온 `FAILED` 의 `report_preview` 는 `false`(이미 알린 발화)라 최종 상태는 `inserted` 로 맞다. 다만 그때는 `preview_ms`·`preview_edit_count`·수정 로그가 남지 않는다. 사람이 그 사이에 누르기는 어렵다고 보고 순서를 묶지 않았다 — 묶으려면 컨트롤러가 발화마다 알림을 한 줄로 세워 보내야 한다.
+- **rebase:** main(`e35645c`, D-76 C 병합) 위로 옮겼다. 충돌은 없었고, 옮긴 뒤 바인딩 생성기를 다시 돌려 diff 가 없었다.
 
 ## 지침 보고
 

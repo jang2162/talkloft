@@ -22,7 +22,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # 내용을 뜻하는 낱말(D-72). 더하거나 빼려면 ffi.md 와 함께 고친다.
-WORDS="text transcript prompt selection raw final"
+WORDS="text transcript prompt selection raw final original"
 
 if [ "$#" -eq 0 ]; then
   files=()

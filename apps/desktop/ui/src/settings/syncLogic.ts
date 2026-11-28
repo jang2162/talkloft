@@ -95,6 +95,21 @@ export function connectInputOk(input: string): boolean {
   return trimmed.startsWith(LINK_CODE_PREFIX) || /^https?:\/\/.+\/invite\/[A-Za-z0-9_-]+$/.test(trimmed);
 }
 
+/** 붙여 넣은 글자가 복구 초대 링크(`…/recover/<코드>`, D-79) 모양인가. */
+export function recoveryLinkOk(input: string): boolean {
+  return /^https?:\/\/.+\/recover\/[A-Za-z0-9_-]+$/.test(input.trim());
+}
+
+/**
+ * 이 기기에 맞는 동기화 키가 없는가(D-79): 다른 기기가 키를 바꿔 몫이 `key_version` 으로 보류됐거나, 복구 초대로 붙은 뒤
+ * 암호문구를 아직 맞히지 못했다. 「동기화 키 되찾기」 카드를 보일 때. `missing` 이면 키가 아예 없다.
+ */
+export function keyTrouble(view: SyncView): "changed" | "missing" | null {
+  if (!view.connection) return null;
+  if (view.needs_key) return "missing";
+  return view.scopes.some((s) => s.held?.kind === "key_version") ? "changed" : null;
+}
+
 /** 무엇으로 붙었는가. 초대 링크면 이 기기가 계정을 만든 첫 기기다. */
 export type ConnectOrigin = "invite" | "link";
 

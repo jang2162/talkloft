@@ -8,8 +8,10 @@ import {
   connectOrigin,
   firstSyncLine,
   heldText,
+  keyTrouble,
   overwrittenText,
   passphraseOk,
+  recoveryLinkOk,
   scopeNote,
   statusSummary,
   stepAfterScopes,
@@ -29,6 +31,9 @@ const view = (over: Partial<SyncView> = {}): SyncView => ({
   overwritten: [],
   running: false,
   needs_attention: false,
+  key_version: 1,
+  needs_key: false,
+  rotating: false,
   ...over,
 });
 
@@ -118,4 +123,45 @@ test("only the device that made the account (invite) sets the recovery passphras
   assert.equal(connectOrigin("talkloft-sync:1?server=x"), "link");
   assert.equal(stepAfterScopes("invite"), "recovery");
   assert.equal(stepAfterScopes("link"), "first");
+});
+
+test("tells a recovery invite link apart from an invite link", () => {
+  assert.ok(recoveryLinkOk(" https://sync.example.ts.net/recover/abc-_9 "));
+  assert.ok(!recoveryLinkOk("https://sync.example.ts.net/invite/abc"));
+  assert.ok(!recoveryLinkOk("https://sync.example.ts.net/recover/"));
+  assert.ok(!connectInputOk("https://sync.example.ts.net/recover/abc"), "the connect card takes invites and link codes only");
+});
+
+test("asks for the passphrase when the key changed elsewhere or is missing here", () => {
+  assert.equal(keyTrouble(view()), null);
+  assert.equal(keyTrouble(view({ needs_key: true, key_version: null })), "missing");
+  const changed = view({
+    scopes: [
+      { scope: "profiles", enabled: true, held: { kind: "key_version" } },
+      { scope: "dictionary", enabled: true, held: { kind: "key_version" } },
+    ],
+  });
+  assert.equal(keyTrouble(changed), "changed");
+  assert.equal(keyTrouble(view({ connection: null, needs_key: true })), null);
+  assert.ok(heldText({ kind: "key_version" }).text.includes("다시 연결"));
+  setLang("en");
+  assert.ok(heldText({ kind: "key_version" }).text.includes("recovery passphrase"));
+});
+
+test("every key rotation and recovery problem has its own text in both languages", () => {
+  // host `SyncProblem::kind` 가 D-79 에 더한 값.
+  const kinds = [
+    "bad_recovery_link",
+    "wrong_passphrase",
+    "no_recovery_key",
+    "recovery_stale",
+    "stale_key",
+    "key_conflict",
+    "rotation_in_progress",
+  ];
+  for (const lang of ["ko", "en"] as const) {
+    setLang(lang);
+    const unknown = syncProblemText("no_such_kind");
+    for (const kind of kinds) assert.notEqual(syncProblemText(kind), unknown, `${lang} ${kind}`);
+  }
 });

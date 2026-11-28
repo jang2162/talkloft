@@ -41,7 +41,32 @@ pub const HISTORY_APPLY_CHUNK: usize = 500;
 /// `write` 로 설정 행을 쓰지 않는다(`put_*`·`delete_*`). 그렇게 쓴 행은 이 기기 시각으로 찍혀 받은 판을 이기고,
 /// 사용자가 하지 않은 변경이 다른 기기로 퍼진다. 쓸 수 있는 것은 변경 기록뿐이다.
 pub trait ApplyGate {
-    fn check(&mut self, change: &ScopeChange, write: &SettingsWrite<'_>) -> Result<(), String>;
+    fn check(&mut self, change: &ScopeChange, write: &SettingsWrite<'_>) -> Result<(), Refusal>;
+}
+
+/// [`ApplyGate`] 의 거절. [`HoldReason::Rejected`] 가 된다.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Refusal {
+    /// 이 기기 검증의 진단 줄(몫·키 경로와 사유, 값은 없음).
+    pub message: String,
+    /// 받은 값이 고른, 이 기기에 없는 언어 팩 `id`(D-76 「동기화」: 가져온 팩 본문은 동기화하지 않는다). 그 팩을
+    /// 이 기기에서 가져오면 다음 동기화가 얹는다. 팩 본문은 없고 `id` 만 있다.
+    pub missing_language_packs: Vec<String>,
+}
+
+impl From<String> for Refusal {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            missing_language_packs: Vec::new(),
+        }
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
 }
 
 /// 한 몫에서 받은 판으로 바꾼 행들.
@@ -63,7 +88,7 @@ pub struct ChangedRow {
 pub struct AcceptAll;
 
 impl ApplyGate for AcceptAll {
-    fn check(&mut self, _change: &ScopeChange, _write: &SettingsWrite<'_>) -> Result<(), String> {
+    fn check(&mut self, _change: &ScopeChange, _write: &SettingsWrite<'_>) -> Result<(), Refusal> {
         Ok(())
     }
 }
@@ -79,8 +104,13 @@ pub enum HoldReason {
     KeyVersion { found: u32, have: u32 },
     /// 열 수 없거나 모양이 틀린 봉투다.
     Unreadable,
-    /// 얹은 결과가 이 기기의 검증을 통과하지 못했다([`ApplyGate`]).
-    Rejected { message: String },
+    /// 얹은 결과가 이 기기의 검증을 통과하지 못했다([`ApplyGate`]). `missing_language_packs` 는 그중 이 기기에 없는
+    /// 언어 팩을 고른 값의 팩 `id` 다(없으면 저장하지 않아, 이 칸이 생기기 전에 적은 사유도 그대로 읽힌다).
+    Rejected {
+        message: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        missing_language_packs: Vec<String>,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -828,8 +858,12 @@ impl<R: RandomSource, C: Clock> SyncClient<R, C> {
                     }
                 }
             }
-            gate.check(&change, w)
-                .map_err(|message| Fail::Hold(HoldReason::Rejected { message }))?;
+            gate.check(&change, w).map_err(|refusal| {
+                Fail::Hold(HoldReason::Rejected {
+                    message: refusal.message,
+                    missing_language_packs: refusal.missing_language_packs,
+                })
+            })?;
             Ok((change.rows.len(), overwritten))
         });
         match result {
@@ -1145,6 +1179,7 @@ fn check_references(w: &talkloft_store::HistoryWrite<'_>, row: &HistoryRow) -> R
     if gone {
         return Err(Fail::Hold(HoldReason::Rejected {
             message: "받은 기록이 가리키는 기기나 발화가 서버에 없다".to_owned(),
+            missing_language_packs: Vec::new(),
         }));
     }
     Ok(())

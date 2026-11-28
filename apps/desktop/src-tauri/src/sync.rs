@@ -96,14 +96,21 @@ pub struct SyncScopeCount {
     pub count: u32,
 }
 
-/// 보류 사유(sync.md 「보류」). `rejected` 의 `messages` 는 이 기기 검증의 진단 줄(몫·키 경로와 사유, 값은 없음)이다.
+/// 보류 사유(sync.md 「보류」). `rejected` 의 `messages` 는 이 기기 검증의 진단 줄(몫·키 경로와 사유, 값은 없음)이고,
+/// `missing_language_packs` 는 받은 값이 고른, 이 기기에 없는 언어 팩 `id` 다(D-76 작업 F, 팩 본문은 없음).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum HeldView {
-    NewerSchema { found: u32, supported: u32 },
+    NewerSchema {
+        found: u32,
+        supported: u32,
+    },
     KeyVersion,
     Unreadable,
-    Rejected { messages: Vec<String> },
+    Rejected {
+        messages: Vec<String>,
+        missing_language_packs: Vec<String>,
+    },
 }
 
 impl From<&HoldReason> for HeldView {
@@ -115,8 +122,12 @@ impl From<&HoldReason> for HeldView {
             },
             HoldReason::KeyVersion { .. } => Self::KeyVersion,
             HoldReason::Unreadable => Self::Unreadable,
-            HoldReason::Rejected { message } => Self::Rejected {
+            HoldReason::Rejected {
+                message,
+                missing_language_packs,
+            } => Self::Rejected {
                 messages: message.lines().map(str::to_owned).collect(),
+                missing_language_packs: missing_language_packs.clone(),
             },
         }
     }
@@ -723,6 +734,7 @@ mod tests {
     fn hold_reasons_become_screen_values_without_losing_the_messages() {
         let view = HeldView::from(&HoldReason::Rejected {
             message: "profiles.yaml: profiles[0].stt.remote: 없는 제공자\n두 번째 줄".into(),
+            missing_language_packs: vec!["ja".into()],
         });
         assert_eq!(
             view,
@@ -730,7 +742,19 @@ mod tests {
                 messages: vec![
                     "profiles.yaml: profiles[0].stt.remote: 없는 제공자".into(),
                     "두 번째 줄".into()
-                ]
+                ],
+                missing_language_packs: vec!["ja".into()],
+            }
+        );
+        // 없는 팩뿐이면 진단 줄은 비어 화면이 팩 문구만 보인다.
+        assert_eq!(
+            HeldView::from(&HoldReason::Rejected {
+                message: String::new(),
+                missing_language_packs: vec!["ja".into()],
+            }),
+            HeldView::Rejected {
+                messages: vec![],
+                missing_language_packs: vec!["ja".into()],
             }
         );
         assert_eq!(

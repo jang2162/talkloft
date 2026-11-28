@@ -454,10 +454,45 @@ fn newer_schema_row_holds_its_scope_and_keeps_pulling_it() {
     assert_eq!(server.rows().len(), before);
 }
 
+/// D-76 작업 F: 판이 다른 기기 사이. 더 새 판 앱이 올린 `language` 문서 행(받아쓰기 언어 고르기)은 `newer_schema` 로
+/// 보류한다. 더 새 판의 평문은 읽지 않아 자연 키(`language`)를 모르므로, 문서 컬렉션이 걸친 몫 셋(프로필·사전·
+/// 프롬프트)을 모두 보류하고 같은 풀의 용어·프로필도 얹지 않는다(sync.md 「보류」). (3판 기기 → 2판 기기를 옛 판 실행
+/// 파일 없이 「지금 판 + 1 → 지금 판」으로 흉내 낸다. 봉투의 `schema` 는 쓴 앱의 판이라 두 경우가 같은 길을 탄다.)
+#[test]
+fn newer_schema_language_row_holds_every_scope_of_the_document_collection() {
+    let server = MemoryServer::new();
+    let mut a = rig(&server, 1);
+    let mut b = rig(&server, 2);
+    a.edit(10, |w| w.put_vocabulary_term("React", "V"));
+    a.edit(10, |w| w.put_profile("work", "V", "{}"));
+    a.sync();
+
+    let keys = key().derive();
+    let id = row_id(&keys, "settings_document", "language");
+    let plain = serde_json::json!({"schema": talkloft_store::SETTINGS_SCHEMA_VERSION + 1});
+    server.replace(
+        &id,
+        seal_raw(&keys, "acct", "settings_document", &id, &plain, [6; 24]),
+    );
+
+    let report = b.sync();
+    let held = &report.pulls[0].held;
+    let newer = HoldReason::NewerSchema {
+        found: talkloft_store::SETTINGS_SCHEMA_VERSION + 1,
+        supported: talkloft_store::SETTINGS_SCHEMA_VERSION,
+    };
+    for scope in [Scope::Profiles, Scope::Dictionary, Scope::Prompts] {
+        assert_eq!(held.get(&scope), Some(&newer), "{scope:?}: {held:?}");
+    }
+    assert!(!b.has(SettingsTable::VocabularyTerm, "React"));
+    assert!(!b.has(SettingsTable::Document, "language"));
+    assert!(!b.has(SettingsTable::Profile, "work"));
+}
+
 struct Refuse(bool);
 
 impl ApplyGate for Refuse {
-    fn check(&mut self, change: &ScopeChange, _write: &SettingsWrite<'_>) -> Result<(), String> {
+    fn check(&mut self, change: &ScopeChange, _write: &SettingsWrite<'_>) -> Result<(), Refusal> {
         if self.0 && change.scope == Scope::Profiles {
             Err("stt provider `cloud` does not exist on this device".into())
         } else {
@@ -478,7 +513,7 @@ fn gate_refusal_rolls_back_the_scope_and_a_later_pass_applies_it() {
     let report = b.sync_with(&mut Refuse(true));
     assert!(matches!(
         report.pulls[0].held.get(&Scope::Profiles),
-        Some(HoldReason::Rejected { message }) if message.contains("cloud")
+        Some(HoldReason::Rejected { message, .. }) if message.contains("cloud")
     ));
     assert!(
         !b.has(SettingsTable::Profile, "work"),
@@ -597,7 +632,7 @@ struct Recording {
 }
 
 impl ApplyGate for Recording {
-    fn check(&mut self, change: &ScopeChange, write: &SettingsWrite<'_>) -> Result<(), String> {
+    fn check(&mut self, change: &ScopeChange, write: &SettingsWrite<'_>) -> Result<(), Refusal> {
         let body = |r: &SettingsRow| r.body.as_ref().map(|b| b.expose().to_owned());
         let pairs: Vec<_> = change
             .rows

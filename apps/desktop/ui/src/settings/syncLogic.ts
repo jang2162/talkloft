@@ -34,8 +34,14 @@ export function heldText(held: HeldView): { text: string; details: string[] } {
   switch (held.kind) {
     case "newer_schema":
       return { text: text.newer_schema(held.found, held.supported), details: [] };
-    case "rejected":
-      return { text: text.rejected, details: held.messages };
+    case "rejected": {
+      // 없는 언어 팩(D-76 작업 F)은 팩 `id` 만 온다 — 팩 이름만 보이고 팩 내용은 이 기기에 없다. 다른 문제가 함께 있으면
+      // 그 진단 줄과 일반 문구를 뒤에 붙인다.
+      if (held.missing_language_packs.length === 0) return { text: text.rejected, details: held.messages };
+      const packs = text.missingLanguagePacks(held.missing_language_packs.join(", "));
+      if (held.messages.length === 0) return { text: packs, details: [] };
+      return { text: `${packs} ${text.rejected}`, details: held.messages };
+    }
     default:
       return { text: text[held.kind], details: [] };
   }

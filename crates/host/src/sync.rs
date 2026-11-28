@@ -27,7 +27,7 @@ use talkloft_store::{
 };
 use talkloft_sync::{
     ApplyGate, ChangedRow, HttpTransport, LinkCode, LinkCodeError, OsRandom, RecoveryError,
-    ScopeChange, ServerUrlError, SyncClient, SyncError, SyncKey, SyncReport, SystemClock,
+    Refusal, ScopeChange, ServerUrlError, SyncClient, SyncError, SyncKey, SyncReport, SystemClock,
     Transport, TransportError, check_server_url, parse_invite_link, parse_recovery_link,
     pending_count,
 };
@@ -97,7 +97,7 @@ impl SettingsGate {
 }
 
 impl ApplyGate for SettingsGate {
-    fn check(&mut self, change: &ScopeChange, write: &SettingsWrite<'_>) -> Result<(), String> {
+    fn check(&mut self, change: &ScopeChange, write: &SettingsWrite<'_>) -> Result<(), Refusal> {
         // 판만 다르고 값이 같은 행(두 기기가 같은 처음 값을 따로 만든 것 등)은 사람이 볼 변경이 아니다. 검증은 그래도 한다.
         let changed_values = change
             .rows
@@ -109,9 +109,11 @@ impl ApplyGate for SettingsGate {
         let after_rows = write.read_all().map_err(|e| e.to_string())?;
         let (after, problems) = settings_from_rows(&after_rows);
         if !problems.is_empty() {
-            return Err(Diagnostics(problems).to_string());
+            return Err(Diagnostics(problems).to_string().into());
         }
-        let loaded = LoadedSettings::check(after, self.platform).map_err(|d| errors_only(&d))?;
+        let missing = missing_language_packs(&after);
+        let loaded =
+            LoadedSettings::check(after, self.platform).map_err(|d| refusal(&d, &missing))?;
         let (before, _) = settings_from_rows(&revert(&after_rows, &change.rows));
         // 경고의 키 경로는 항목의 자리(`profiles[3]`)라 받은 항목이 앞에 끼면 밀린다. 자리를 그 항목의 자연 키로 바꿔
         // 견줘야 이 기기에 이미 있던 모르는 키를 「새로 생긴 키」로 잘못 보지 않는다.
@@ -137,7 +139,8 @@ impl ApplyGate for SettingsGate {
             return Err(format!(
                 "다른 기기의 더 새 판 앱이 쓴 키({})가 있다. 이 기기 앱을 올리면 얹힌다",
                 paths.join(", ")
-            ));
+            )
+            .into());
         }
         if !changed_values {
             return Ok(());
@@ -200,6 +203,76 @@ fn warning_identity(
 }
 
 /// 진단 가운데 오류만 문구로. 경고는 쓰기 경로처럼 쓰고 알릴 뿐 보류 사유가 아니다.
+/// 합친 값의 받아쓰기 언어 고르기(사전 몫 `language.primary`, 프로필 `language.primary`) 중 이 기기에 없는 팩 `id`
+/// (`id` 순, 겹침 없음). 가져온 팩 본문은 동기화하지 않아(D-76 「동기화」) 다른 기기에서 가져온 팩을 고른 값이 이렇게
+/// 온다. 빈 `id` 는 없는 팩이 아니라 틀린 값이라 넣지 않는다(검증 오류로 그대로 보인다).
+fn missing_language_packs(settings: &talkloft_config::settings::Settings) -> Vec<String> {
+    let primary = |doc: &talkloft_config::settings::Document| {
+        doc.get("primary")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
+    let profile_primary = settings.profiles.items.iter().filter_map(|entry| {
+        entry
+            .body
+            .get("language")
+            .and_then(serde_json::Value::as_object)
+            .and_then(primary)
+    });
+    let mut missing: Vec<String> = primary(&settings.dictionary.language)
+        .into_iter()
+        .chain(profile_primary)
+        .filter(|id| {
+            !id.trim().is_empty()
+                && talkloft_config::packs::find(&settings.language_packs, id).is_none()
+        })
+        .collect();
+    missing.sort();
+    missing.dedup();
+    missing
+}
+
+/// 검증 오류를 보류 사유로 바꾼다. 없는 언어 팩을 고른 줄(`….language.primary` 의 그 팩 `id` 를 든 오류)은
+/// `missing_language_packs` 로 옮기고 `message` 에서 뺀다 — 화면이 그 줄을 「이 기기에 없는 언어 팩」 문구로 보인다.
+fn refusal(diagnostics: &Diagnostics, missing: &[String]) -> Refusal {
+    use talkloft_config::Segment;
+    let is_missing_pack = |d: &Diagnostic| {
+        let segments = d.path.segments();
+        let at_primary = matches!(
+            segments,
+            [.., Segment::Key(language), Segment::Key(primary)]
+                if language == "language" && primary == "primary"
+        );
+        at_primary
+            && missing
+                .iter()
+                .any(|id| d.message.contains(&format!("`{id}`")))
+    };
+    let errors = Diagnostics(
+        diagnostics
+            .0
+            .iter()
+            .filter(|d| d.severity == talkloft_config::Severity::Error)
+            .cloned()
+            .collect(),
+    );
+    let picked: Vec<Diagnostic> = errors
+        .0
+        .iter()
+        .filter(|d| !is_missing_pack(d))
+        .cloned()
+        .collect();
+    let found = picked.len() < errors.0.len();
+    Refusal {
+        message: if found {
+            Diagnostics(picked).to_string()
+        } else {
+            errors_only(diagnostics)
+        },
+        missing_language_packs: if found { missing.to_vec() } else { Vec::new() },
+    }
+}
+
 fn errors_only(diagnostics: &Diagnostics) -> String {
     let errors: Vec<Diagnostic> = diagnostics
         .0

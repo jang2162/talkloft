@@ -49,10 +49,10 @@ test("the history part always carries its cost sentence unless a hold explains i
   assert.equal(held?.tone, "warn");
   assert.ok(held?.text.includes("앱을 올리면"));
   assert.equal(scopeNote({ scope: "profiles", enabled: true, held: null }), null);
-  const missing = scopeNote({ scope: "history", enabled: true, held: { kind: "rejected", messages: ["x"] } });
+  const missing = scopeNote({ scope: "history", enabled: true, held: { kind: "rejected", messages: ["x"], missing_language_packs: [] } });
   assert.ok(missing?.text.includes("연결을 끊고 다시 연결"));
   assert.deepEqual(missing?.details, []);
-  assert.ok(scopeNote({ scope: "profiles", enabled: true, held: { kind: "rejected", messages: ["x"] } })?.text.includes("제공자 추가"));
+  assert.ok(scopeNote({ scope: "profiles", enabled: true, held: { kind: "rejected", messages: ["x"], missing_language_packs: [] } })?.text.includes("제공자 추가"));
   setLang("en");
   assert.ok(scopeNote({ scope: "history", enabled: false, held: null })?.text.includes("every connected device"));
 });
@@ -66,11 +66,28 @@ test("picks a problem text by kind and falls back for unknown kinds", () => {
 });
 
 test("explains a hold and keeps the validation lines for a rejected scope", () => {
-  const rejected = heldText({ kind: "rejected", messages: ["profiles.yaml: profiles[0].stt.remote: 없는 제공자"] });
+  const rejected = heldText({ kind: "rejected", messages: ["profiles.yaml: profiles[0].stt.remote: 없는 제공자"], missing_language_packs: [] });
   assert.ok(rejected.text.includes("이 기기 설정과 맞지 않아"));
   assert.deepEqual(rejected.details, ["profiles.yaml: profiles[0].stt.remote: 없는 제공자"]);
   assert.ok(heldText({ kind: "newer_schema", found: 3, supported: 2 }).text.includes("판 3"));
   assert.deepEqual(heldText({ kind: "unreadable" }).details, []);
+});
+
+test("a received value that picks a language pack missing here names only the pack id", () => {
+  const only = heldText({ kind: "rejected", messages: [], missing_language_packs: ["ja"] });
+  assert.equal(only.text, "이 기기에 없는 언어 팩 ja를 가리키는 설정을 받았어요. 그 팩을 가져오면 적용돼요.");
+  assert.deepEqual(only.details, []);
+  // 다른 문제가 함께 있으면 일반 문구와 진단 줄이 뒤따른다.
+  const both = heldText({ kind: "rejected", messages: ["profiles.yaml: profiles[1].stt.remote: 없는 제공자"], missing_language_packs: ["ja", "zh"] });
+  assert.ok(both.text.startsWith("이 기기에 없는 언어 팩 ja, zh를"), both.text);
+  assert.ok(both.text.includes("제공자 추가"), both.text);
+  assert.deepEqual(both.details, ["profiles.yaml: profiles[1].stt.remote: 없는 제공자"]);
+  assert.ok(scopeNote({ scope: "dictionary", enabled: true, held: { kind: "rejected", messages: [], missing_language_packs: ["ja"] } })?.text.includes("언어 팩 ja"));
+  setLang("en");
+  assert.equal(
+    heldText({ kind: "rejected", messages: [], missing_language_packs: ["ja"] }).text,
+    "Received settings that use the language pack ja, which is not on this device. Import that pack here and they apply.",
+  );
 });
 
 test("summarises status with a tone that only warns on holds and errors", () => {

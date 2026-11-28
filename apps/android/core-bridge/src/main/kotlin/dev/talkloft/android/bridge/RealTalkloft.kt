@@ -27,6 +27,15 @@ import dev.talkloft.ffi.SessionListener
 import dev.talkloft.ffi.SessionState
 import dev.talkloft.ffi.TalkloftCore
 import dev.talkloft.ffi.needsLeadingSpace as ffiNeedsLeadingSpace
+import dev.talkloft.ffi.FirstSyncMode
+import dev.talkloft.ffi.FirstSyncView
+import dev.talkloft.ffi.SyncDevicesView
+import dev.talkloft.ffi.SyncRotateView
+import dev.talkloft.ffi.SyncRunView
+import dev.talkloft.ffi.SyncScope
+import dev.talkloft.ffi.SyncStatusView
+import dev.talkloft.ffi.SyncTrigger
+import dev.talkloft.ffi.SyncUnlockView
 
 /** 생성 바인딩의 [TalkloftCore] 를 그대로 부르는 실제 파사드. 여는 것은 [TalkloftLoader] 다. */
 class RealTalkloft internal constructor(private val core: TalkloftCore) : Talkloft {
@@ -153,6 +162,47 @@ class RealTalkloft internal constructor(private val core: TalkloftCore) : Talklo
         text = item.text?.let(::RealDictatedText),
         corrected = item.corrected,
     )
+
+    override fun syncStatus(): SyncStatusView = core.syncStatus()
+
+    // 동기화 키가 든 글자·복구 암호문구는 받자마자 `SensitiveText` 로 감싸 넘기고, 넘긴 뒤 Kotlin 쪽 핸들을 놓는다.
+    override suspend fun syncConnect(input: CharSequence): SyncStatusView =
+        SensitiveText(input.toString()).use { core.syncConnect(it) }
+
+    override suspend fun syncConnectRecovery(link: CharSequence, passphrase: CharSequence): SyncStatusView =
+        SensitiveText(link.toString()).use { l -> SensitiveText(passphrase.toString()).use { p -> core.syncConnectRecovery(l, p) } }
+
+    override fun syncLeaveFlow(): Boolean = core.syncLeaveFlow()
+    override suspend fun syncPreviewFirst(): FirstSyncView = core.syncPreviewFirst()
+    override suspend fun syncFirst(mode: FirstSyncMode): SyncRunView = core.syncFirst(mode)
+    override suspend fun syncNow(): SyncRunView = core.syncNow()
+    override suspend fun syncOn(trigger: SyncTrigger): SyncRunView? = core.syncOn(trigger)
+    override suspend fun syncSetScope(scope: SyncScope, enabled: Boolean): SyncStatusView = core.syncSetScope(scope, enabled)
+
+    override suspend fun syncSetRecovery(passphrase: CharSequence) =
+        SensitiveText(passphrase.toString()).use { core.syncSetRecovery(it) }
+
+    override suspend fun syncLinkCode(): SyncLinkCode {
+        val view = core.syncLinkCode()
+        return SyncLinkCode(RealDictatedText(view.linkCode), view.expiresAtMs)
+    }
+
+    override suspend fun syncDevices(): SyncDevicesView = core.syncDevices()
+    override suspend fun syncRevoke(deviceId: String) = core.syncRevoke(deviceId)
+
+    override suspend fun syncRotateKey(passphrase: CharSequence?): SyncRotateView {
+        val wrapped = passphrase?.let { SensitiveText(it.toString()) }
+        try {
+            return core.syncRotateKey(wrapped)
+        } finally {
+            wrapped?.close()
+        }
+    }
+
+    override suspend fun syncRecoverKey(passphrase: CharSequence): SyncUnlockView =
+        SensitiveText(passphrase.toString()).use { core.syncRecoverKey(it) }
+
+    override suspend fun syncDisconnect(): Boolean = core.syncDisconnect()
 
     override fun close() = core.close()
 }

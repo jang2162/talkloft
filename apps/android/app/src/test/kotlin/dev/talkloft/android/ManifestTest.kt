@@ -30,6 +30,9 @@ class ManifestTest {
             "android.permission.ACCESS_NETWORK_STATE",
             "android.permission.CAMERA",
             "android.permission.VIBRATE",
+            // WorkManager(SyncWorker, D-75 작업 E): 작업 중 깨움, 재부팅 뒤 주기 작업 다시 걸기. FOREGROUND_SERVICE 는 매니페스트가 뺀다.
+            "android.permission.WAKE_LOCK",
+            "android.permission.RECEIVE_BOOT_COMPLETED",
             // AndroidX core 가 동적 리시버 보호용으로 앱 자신의 서명 권한을 더한다. 다른 앱에 주는 권한이 아니다.
             "dev.talkloft.android.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
         )

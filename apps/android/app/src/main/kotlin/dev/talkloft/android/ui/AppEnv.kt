@@ -61,10 +61,25 @@ class AppEnv(
     val languagePicker: Boolean = false,
     val setLanguage: (AppLanguage) -> Unit = {},
     val language: () -> AppLanguage = { AppLanguage.SYSTEM },
+    /** 동기화 화면이 앱 프로세스에 맡기는 것(주기 작업, 클립보드, 곧 한 번 동기화). */
+    val sync: SyncHooks = SyncHooks(),
 ) {
     @Composable
     fun resumeCount(): Int = resumes.collectAsState().value
 }
+
+/**
+ * 동기화 화면 → 앱 프로세스(D-75 작업 E). 시험은 기본값(아무것도 안 함)이나 기록하는 가짜를 넣는다.
+ *
+ * - [ensureSchedule]: 연결 상태에 맞춰 WorkManager 15분 주기 작업을 두거나 지운다(연결·끊기 뒤).
+ * - [copyLinkCode]: 연결 코드를 민감 표시와 함께 클립보드에 올리고 1분 뒤 아직 그 코드면 지운다.
+ * - [requestSync]: 연결 흐름을 떠난 뒤 곧 한 번 동기화한다(기본: 합치기).
+ */
+class SyncHooks(
+    val ensureSchedule: () -> Unit = {},
+    val copyLinkCode: (CharSequence) -> Unit = {},
+    val requestSync: () -> Unit = {},
+)
 
 class AndroidDeviceProbe(private val context: Context) : DeviceProbe {
     private val imm get() = context.getSystemService(InputMethodManager::class.java)

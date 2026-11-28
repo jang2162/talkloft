@@ -38,7 +38,7 @@ data class OnboardingState(
     }
 }
 
-/** 지금 보일 단계 목록. 이미 된 키보드·마이크 단계는 건너뛴다(D-75). 동기화는 작업 E 가 화면을 넣을 때까지 숨긴다. */
+/** 지금 보일 단계 목록. 이미 된 키보드·마이크 단계는 건너뛴다(D-75). 동기화(선택)는 전체 안내에만 있다. */
 fun visibleSteps(
     mode: OnboardingMode,
     keyboardEnabled: Boolean,
@@ -63,8 +63,8 @@ fun firstOpenStep(steps: List<OnboardingStep>, state: OnboardingState): Onboardi
 fun shouldOpenOnboarding(state: OnboardingState, steps: List<OnboardingStep>): Boolean =
     !state.completed && steps.isNotEmpty()
 
-/** 동기화 단계(D-71 QR)는 D-75 작업 E 가 동기화 화면과 함께 켠다. */
-const val SYNC_STEP_AVAILABLE = false
+/** 동기화 단계(D-71 QR). D-75 작업 E 가 동기화 화면과 함께 켰다. */
+const val SYNC_STEP_AVAILABLE = true
 
 /**
  * 단계 기록을 SharedPreferences 에 둔다(백업은 매니페스트가 끈다 — D-75 「백업」). 내용은 단계 이름과 기록뿐이다.

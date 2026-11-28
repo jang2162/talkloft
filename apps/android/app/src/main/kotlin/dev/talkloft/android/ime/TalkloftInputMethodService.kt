@@ -27,6 +27,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import dev.talkloft.android.CoreState
 import dev.talkloft.android.MainActivity
 import dev.talkloft.android.TalkloftApp
+import dev.talkloft.ffi.SyncTrigger
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 
@@ -105,6 +106,8 @@ class TalkloftInputMethodService : InputMethodService(), LifecycleOwner, SavedSt
         // 연결이 없으면 앞 칸의 것을 들고 있지 않게 내려간 것으로 본다.
         val connection = currentInputConnection ?: return controller.onFieldFinished()
         controller.onFieldStarted(FieldInfo.of(info), ConnectionTarget(connection) { selectionEnd })
+        // IME 가 뜰 때의 동기화(D-72, 마지막으로 물은 지 1분이 지났을 때만). 받아쓰기는 이것을 기다리지 않는다(백그라운드).
+        if (!restarting) app.sync.trigger(SyncTrigger.KEYBOARD)
     }
 
     /** 선택 끝을 따라간다. `getExtractedText` 를 주지 않는 앱에서 선택을 끝으로 접을 때 쓴다(D-75 「입력」). */

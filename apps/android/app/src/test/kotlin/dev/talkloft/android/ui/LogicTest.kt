@@ -72,12 +72,12 @@ class LogicTest {
         val s = OnboardingState.fresh(settingsCreated = true)
         assertEquals(OnboardingMode.FULL, s.mode)
         assertEquals(
-            listOf(OnboardingStep.DATA, OnboardingStep.MIC, OnboardingStep.PROCESSING, OnboardingStep.TRY),
+            listOf(OnboardingStep.DATA, OnboardingStep.MIC, OnboardingStep.PROCESSING, OnboardingStep.SYNC, OnboardingStep.TRY),
             visibleSteps(s.mode, keyboardEnabled = true, micGranted = false, hasStt = true),
         )
-        // 동기화 단계는 작업 E 가 켤 때까지 없다.
-        assertFalse(OnboardingStep.SYNC in visibleSteps(s.mode, false, false, false))
-        assertTrue(OnboardingStep.SYNC in visibleSteps(s.mode, false, false, false, syncAvailable = true))
+        // 동기화 단계(선택)는 D-75 작업 E 가 켰다. 끄는 길(syncAvailable)은 남는다.
+        assertTrue(SYNC_STEP_AVAILABLE)
+        assertFalse(OnboardingStep.SYNC in visibleSteps(s.mode, false, false, false, syncAvailable = false))
     }
 
     @Test

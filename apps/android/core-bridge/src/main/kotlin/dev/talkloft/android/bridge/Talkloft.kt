@@ -18,6 +18,15 @@ import dev.talkloft.ffi.StartupView
 import dev.talkloft.ffi.LanguageSettingsView
 import dev.talkloft.ffi.SttCheckView
 import dev.talkloft.ffi.SttDisclosureView
+import dev.talkloft.ffi.FirstSyncMode
+import dev.talkloft.ffi.FirstSyncView
+import dev.talkloft.ffi.SyncDevicesView
+import dev.talkloft.ffi.SyncRotateView
+import dev.talkloft.ffi.SyncRunView
+import dev.talkloft.ffi.SyncScope
+import dev.talkloft.ffi.SyncStatusView
+import dev.talkloft.ffi.SyncTrigger
+import dev.talkloft.ffi.SyncUnlockView
 
 /**
  * 화면·IME 코드가 talkloft core 를 부르는 유일한 길(D-75 「앱 구성」).
@@ -144,4 +153,61 @@ interface Talkloft : AutoCloseable {
 
     /** 진단 정보의 설정 사본(데스크톱과 같은 가림, 몫마다 한 파일). */
     suspend fun diagnosticsSettings(): List<DiagnosticsFile>
+
+    // --- 동기화(D-75 작업 E, ffi sync.rs) ---
+    // 동기화 키가 든 글자(연결 코드·초대 링크·복구 초대)와 복구 암호문구는 `CharSequence` 로 받아 실제 파사드가 받자마자
+    // `SensitiveText` 로 감싼다. 로그·저장 상태에 넣지 않는다. 실패는 `TalkloftException.Sync(code)`(host `SyncProblem::kind`).
+
+    /** 지금 상태. 설정 DB 와 이 프로세스의 기억만 읽고 서버에 묻지 않는다. 연결 전에는 몫 목록이 비어 있다. */
+    fun syncStatus(): SyncStatusView
+
+    /**
+     * 연결 흐름 ①: 초대 링크(`<서버>/invite/<코드>`) 또는 연결 코드(`talkloft-sync:…`, QR 과 같은 글자). 첫 동기화는 하지
+     * 않는다 — 몫을 고른 뒤 [syncFirst]. 그때까지 [syncOn] 은 서버에 묻지 않는다(`firstPending`).
+     */
+    suspend fun syncConnect(input: CharSequence): SyncStatusView
+
+    /** 복구 초대(`<서버>/recover/<코드>`)와 복구 암호문구로 붙는다(D-79). 암호문구가 틀리면 `wrong_passphrase` 이고 연결된 채 키가 없다. */
+    suspend fun syncConnectRecovery(link: CharSequence, passphrase: CharSequence): SyncStatusView
+
+    /** 연결 흐름을 마치지 않고 떠났다. 기다리던 중이었으면 `true`(부르는 쪽이 곧 한 번 [syncOn] 한다 — 기본은 합치기). */
+    fun syncLeaveFlow(): Boolean
+
+    /** 연결 흐름 ④ 앞: 두 방식이 바꿀 수(서버 행을 받기만 한다). */
+    suspend fun syncPreviewFirst(): FirstSyncView
+
+    /** 연결 흐름 ④: 첫 동기화(합치기·서버 값으로 바꾸기). */
+    suspend fun syncFirst(mode: FirstSyncMode): SyncRunView
+
+    /** 「지금 동기화」. */
+    suspend fun syncNow(): SyncRunView
+
+    /**
+     * 부르는 때(IME·설정 화면·변경 5초 뒤·WorkManager)의 동기화. 서버에 묻지 않았으면 `null`: 연결 안 함, 첫 동기화 고르기
+     * 기다림, 다른 동기화가 도는 중, 변경 뒤인데 올릴 것이 없음, IME 인데 1분이 안 됨.
+     */
+    suspend fun syncOn(trigger: SyncTrigger): SyncRunView?
+
+    /** 몫 하나를 켜고 끈다(설정 DB 만). 기록 몫은 처음에 꺼져 있다. */
+    suspend fun syncSetScope(scope: SyncScope, enabled: Boolean): SyncStatusView
+
+    /** 연결 흐름 ③·「복구 암호문구 바꾸기」. 12자보다 짧으면 `recovery`. */
+    suspend fun syncSetRecovery(passphrase: CharSequence)
+
+    /** 「새 기기 연결」: 연결 코드(10분, 한 번). */
+    suspend fun syncLinkCode(): SyncLinkCode
+
+    /** 기기 목록(누를 때만, 서버에 묻는다). */
+    suspend fun syncDevices(): SyncDevicesView
+
+    suspend fun syncRevoke(deviceId: String)
+
+    /** 「동기화 키 바꾸기」(D-79). [passphrase] 가 없으면 서버의 옛 복구본이 지워진다. */
+    suspend fun syncRotateKey(passphrase: CharSequence?): SyncRotateView
+
+    /** 「동기화 키 되찾기」(D-79). `fresh` 면 첫 동기화 고르기를 기다린다. */
+    suspend fun syncRecoverKey(passphrase: CharSequence): SyncUnlockView
+
+    /** 「연결 끊기」. 서버에서 해제됐으면 `true`. 끊은 뒤 부르는 쪽이 주기 작업을 지운다. */
+    suspend fun syncDisconnect(): Boolean
 }

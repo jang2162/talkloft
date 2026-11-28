@@ -38,6 +38,7 @@ fun errorMessage(error: Throwable): Message = when (error) {
         }
         else -> Message(R.string.err_config, error.code)
     }
+    is TalkloftException.Sync -> syncProblemMessage(error.code)
     is TalkloftException.Auth -> Message(R.string.err_auth)
     is TalkloftException.Network -> networkMessage(error.kind)
     is TalkloftException.Storage -> Message(R.string.err_storage, error.code)
@@ -78,6 +79,9 @@ fun readinessText(item: ReadinessItem): Int = when (item) {
     ReadinessItem.STT_KEY_MISSING -> R.string.ready_stt_key
     ReadinessItem.KEY_UNREADABLE -> R.string.ready_key_unreadable
     ReadinessItem.RELAY_UNREACHABLE -> R.string.ready_relay_unreachable
+    ReadinessItem.SYNC_ATTENTION -> R.string.ready_sync_attention
+    ReadinessItem.SYNC_HELD -> R.string.ready_sync_held
+    ReadinessItem.LANGUAGE_PACK_MISSING -> R.string.ready_language_pack_missing
 }
 
 /** 기록 상태(storage.md `utterance.status`) → 문구. */

@@ -18,6 +18,8 @@ import dev.talkloft.ffi.SettingEntry
 import dev.talkloft.ffi.SettingValue
 import dev.talkloft.ffi.SttDestinationView
 import dev.talkloft.ffi.TalkloftException
+import dev.talkloft.ffi.SyncScope
+import dev.talkloft.ffi.SyncTrigger
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -388,7 +390,37 @@ class FakeContractTest {
                 assertTrue(names.toString(), "config.yaml" in names && "profiles.yaml" in names && "dictionary.yaml" in names)
                 assertFalse(t.diagnosticsSettings().toString().contains("version"))
             },
+            Scenario("without a sync connection nothing reaches a server", "ffi sync.rs sync_status / sync_on / should_run") { t ->
+                val status = t.syncStatus()
+                assertEquals(null, status.connection)
+                assertTrue("몫은 연결한 뒤에 싣는다", status.scopes.isEmpty())
+                assertFalse(status.firstPending || status.needsAttention)
+                for (trigger in SyncTrigger.entries) assertEquals(trigger.name, null, t.syncOn(trigger))
+                expectSync("not_connected") { t.syncNow() }
+                expectSync("not_connected") { t.syncSetScope(SyncScope.HISTORY, true) }
+                expectSync("not_connected") { t.syncLinkCode() }
+                assertFalse(t.syncLeaveFlow())
+            },
+            Scenario("malformed sync inputs are refused before any request", "sync link.rs parse_invite_link / check_server_url, LinkCode::parse") { t ->
+                expectSync("bad_invite") { t.syncConnect("https://sync.example.com/not-an-invite") }
+                expectSync("bad_link_code") { t.syncConnect("  talkloft-sync:garbage  ") }
+                expectSync("insecure_http") { t.syncConnect("http://sync.example.com/invite/abc") }
+                expectSync("bad_recovery_link") {
+                    t.syncConnectRecovery("https://sync.example.com/invite/abc", "correct horse battery staple")
+                }
+                assertEquals(null, t.syncStatus().connection)
+            },
         )
+
+        private suspend fun expectSync(code: String, block: suspend () -> Unit) {
+            try {
+                block()
+            } catch (e: TalkloftException.Sync) {
+                assertEquals("code", code, e.code)
+                return
+            }
+            fail("expected Sync($code)")
+        }
 
         private fun dev.talkloft.ffi.ProfileChoiceView.pair() = profileId to source
 
@@ -412,6 +444,44 @@ class FakeContractTest {
             }
         }
         assertEquals(emptyList<String>(), failures)
+    }
+
+    /** 가짜만 가진 것: 대본 서버로 연결 흐름(①~④)과 부르는 때의 판정(ffi sync.rs `should_run`)을 실제와 같게 돈다. */
+    @Test
+    fun fakeSyncFollowsTheConnectFlowAndTheTriggerRules() = runTest {
+        val fake = FakeTalkloft()
+        val sync = fake.sync
+        var now = 1_000_000L
+        sync.clock = { now }
+        val status = fake.syncConnect("  https://sync.example.com/invite/abc_123\n")
+        assertEquals("https://sync.example.com", status.connection?.serverUrl)
+        assertTrue(status.firstPending)
+        assertEquals(listOf(true, true, true, false), status.scopes.map { it.enabled })
+        expectSync("already_connected") { fake.syncConnect("https://sync.example.com/invite/abc") }
+        // 첫 동기화 고르기를 기다리는 동안은 어떤 때도 묻지 않는다.
+        val calls = sync.serverCalls
+        for (trigger in SyncTrigger.entries) assertEquals(null, fake.syncOn(trigger))
+        assertEquals(calls, sync.serverCalls)
+        expectSync("recovery") { fake.syncSetRecovery("short") }
+        fake.syncSetRecovery("correct horse battery staple")
+        assertEquals(28, sync.lastPassphraseChars)
+        fake.syncFirst(dev.talkloft.ffi.FirstSyncMode.MERGE)
+        assertFalse(fake.syncStatus().firstPending)
+        // 바뀐 5초 뒤는 올릴 것이 있을 때만, IME 는 1분 간격.
+        assertEquals(null, fake.syncOn(SyncTrigger.CHANGED))
+        fake.addTerm("Kubernetes")
+        assertEquals(1u, fake.syncStatus().pending)
+        assertEquals(0u, fake.syncOn(SyncTrigger.CHANGED)?.status?.pending)
+        assertTrue(fake.syncOn(SyncTrigger.KEYBOARD) == null)
+        now += FakeSync.KEYBOARD_INTERVAL_MS
+        assertTrue(fake.syncOn(SyncTrigger.KEYBOARD) != null)
+        // 연결 코드는 DictatedText 로만 오고 toString 에 글이 없다.
+        val link = fake.syncLinkCode()
+        assertTrue(link.code.expose().startsWith(SYNC_LINK_CODE_PREFIX))
+        assertFalse(link.toString().contains("talkloft-sync"))
+        // 끊으면 연결 전 상태로.
+        assertTrue(fake.syncDisconnect())
+        assertEquals(null, fake.syncStatus().connection)
     }
 
     /** 가짜만 가진 것: 키 값을 보관하되 저장 값은 떼어 낸 값이다(실제는 SecretStore 에 trim 한 값을 쓴다). */

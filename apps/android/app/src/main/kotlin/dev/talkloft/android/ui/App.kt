@@ -31,6 +31,7 @@ sealed class Dest(val key: String) {
     data object Stt : Dest("stt")
     data object Llm : Dest("llm")
     data object Relay : Dest("relay")
+    data object Sync : Dest("sync")
     data object Profiles : Dest("profiles")
     data class Profile(val id: String) : Dest("profile:$id")
     data object Dictionary : Dest("dictionary")
@@ -43,7 +44,7 @@ sealed class Dest(val key: String) {
         fun of(key: String): Dest? = when {
             key.startsWith("profile:") -> Profile(key.removePrefix("profile:"))
             key.startsWith("history:") -> HistoryItem(key.removePrefix("history:"))
-            else -> listOf(Home, Onboarding, OnboardingFull, Stt, Llm, Relay, Profiles, Dictionary, History, General, About)
+            else -> listOf(Home, Onboarding, OnboardingFull, Stt, Llm, Relay, Sync, Profiles, Dictionary, History, General, About)
                 .firstOrNull { it.key == key }
         }
     }
@@ -109,6 +110,7 @@ fun TalkloftAppContent(talkloft: Talkloft, env: AppEnv, start: Dest? = null) {
         Dest.Stt -> SttScreen(talkloft, env, back)
         Dest.Llm -> LlmScreen(talkloft, back)
         Dest.Relay -> RelayScreen(talkloft, env, back)
+        Dest.Sync -> SyncScreen(talkloft, env, back)
         Dest.Profiles -> ProfilesScreen(talkloft, back) { nav.go(Dest.Profile(it)) }
         is Dest.Profile -> ProfileScreen(talkloft, env, dest.id, back)
         Dest.Dictionary -> DictionaryScreen(talkloft, back)
@@ -131,8 +133,9 @@ fun HomeScreen(talkloft: Talkloft, env: AppEnv, nav: Navigator) {
         val keys = runCatching { talkloft.apiKeys() }.getOrDefault(emptyList())
         val relay = pipeline.relay?.takeIf { pipeline.mode == "integrated" }
         val reachable = relay?.let { id -> runCatching { talkloft.checkRelay(id) }.isSuccess }
+        val sync = runCatching { talkloft.syncStatus() }.getOrNull()
         items = readiness(
-            ReadinessInput(env.device.keyboardEnabled(), env.device.micGranted(), settings, pipeline, keys, reachable),
+            ReadinessInput(env.device.keyboardEnabled(), env.device.micGranted(), settings, pipeline, keys, reachable, sync),
         )
     }
     ScreenFrame(stringResource(R.string.app_name), onBack = null) {
@@ -154,6 +157,7 @@ fun HomeScreen(talkloft: Talkloft, env: AppEnv, nav: Navigator) {
         NavRow(stringResource(R.string.screen_stt), tag = "nav_stt") { nav.go(Dest.Stt) }
         NavRow(stringResource(R.string.screen_llm), tag = "nav_llm") { nav.go(Dest.Llm) }
         NavRow(stringResource(R.string.screen_relay), tag = "nav_relay") { nav.go(Dest.Relay) }
+        NavRow(stringResource(R.string.screen_sync), tag = "nav_sync") { nav.go(Dest.Sync) }
         NavRow(stringResource(R.string.screen_profiles), tag = "nav_profiles") { nav.go(Dest.Profiles) }
         NavRow(stringResource(R.string.screen_dictionary), tag = "nav_dictionary") { nav.go(Dest.Dictionary) }
         NavRow(stringResource(R.string.screen_history), tag = "nav_history") { nav.go(Dest.History) }

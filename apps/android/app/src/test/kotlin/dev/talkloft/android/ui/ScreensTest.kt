@@ -157,14 +157,14 @@ class ScreensTest {
         val env = env()
         var closed = false
         compose.setContent { OnboardingScreen(fake, env, onClose = { closed = true }, full = true) }
-        // 마이크 권한이 이미 있어 그 단계는 없다: DATA, KEYBOARD, PROCESSING, TRY.
+        // 마이크 권한이 이미 있어 그 단계는 없다: DATA, KEYBOARD, PROCESSING, SYNC, TRY.
         compose.onNodeWithTag("onb_progress").assertExists()
-        compose.onNodeWithText("1 / 4").assertExists()
+        compose.onNodeWithText("1 / 5").assertExists()
         click("onb_next")
-        compose.onNodeWithText("2 / 4").assertExists()
+        compose.onNodeWithText("2 / 5").assertExists()
         compose.onNodeWithText("It's still off.").assertExists()
         click("onb_skip")
-        compose.onNodeWithText("3 / 4").assertExists()
+        compose.onNodeWithText("3 / 5").assertExists()
         click("onb_later")
         assertTrue(closed)
         val state = env.onboarding.load()!!
@@ -178,8 +178,9 @@ class ScreensTest {
         val env = env()
         var closed = false
         compose.setContent { OnboardingScreen(fake, env, onClose = { closed = true }, full = true) }
-        repeat(2) { click("onb_next") }
-        compose.onNodeWithText("3 / 3").assertExists()
+        // DATA, PROCESSING, SYNC(선택, D-75 작업 E), TRY.
+        repeat(3) { click("onb_next") }
+        compose.onNodeWithText("4 / 4").assertExists()
         type("onb_try_field", "hello")
         compose.onNodeWithTag("onb_try_done").assertExists()
         click("onb_next")

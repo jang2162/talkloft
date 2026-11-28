@@ -38,6 +38,7 @@ import {
 import { Loading } from "./shared";
 import { CommitInput, Group, Icon, Row, Split } from "./ui";
 import type { RowResults } from "./useScreen";
+import { GatewayButton } from "./Relay";
 
 /**
  * 「음성 인식」 탭(config.md 「설정 화면: 음성 인식(STT) 방식」·「1단계 설정 화면」의 STT 모델, D-55·D-68·D-73). 기본 방식
@@ -382,9 +383,12 @@ function RelayGatewayRow({ speech, save, results }: { speech: SpeechView; save: 
       note={results.note("remote_relay")}
     >
       {!using && (
-        <button type="button" className="secondary" onClick={() => void save("remote_relay", { kind: "use_relay" })}>
-          {msg.useRelay}
-        </button>
+        <GatewayButton
+          label={msg.useRelay}
+          current={speech.remote?.base_url}
+          gateway={gateway.base_url}
+          write={() => void save("remote_relay", { kind: "use_relay" })}
+        />
       )}
     </Row>
   );

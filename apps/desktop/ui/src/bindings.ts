@@ -2146,6 +2146,11 @@ export type RelayScreenView = {
 	gateway_users: GatewayUserView[],
 	/**  동기화 서버에 연결했다 — 해제 안내가 동기화 기기 목록을 함께 적는다(D-74 「대가」 기기 목록 둘). */
 	sync_connected: boolean,
+	/**
+	 *  이 판의 데스크톱이 지금 실제로 음성 인식을 보내는 곳(단계별, 기기 설정). 이 기기 모델이면 `None`. 데스크톱 받아쓰기가
+	 *  아직 통합 처리를 쓰지 않으므로(D-74 작업 E 음성 트랙 전) 전송 표시는 이것을 먼저 말한다.
+	 */
+	steps_disclosure: SttDisclosureView | null,
 };
 
 export type RelayUpstreamStatus = "up" | "down" | 

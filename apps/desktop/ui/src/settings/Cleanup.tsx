@@ -37,6 +37,7 @@ import {
 import { Loading } from "./shared";
 import { CommitInput, Group, Row } from "./ui";
 import type { RowResults } from "./useScreen";
+import { GatewayButton } from "./Relay";
 
 /** 「기본 모델로」가 쓰는 값(D-07). 백엔드 `settings_screen::llm::DEFAULT_API_MODEL` 과 같다. */
 const DEFAULT_API_MODEL = "claude-haiku-5-5";
@@ -279,9 +280,12 @@ function LocalRows({
         </button>
         {/* 「릴레이 주소 쓰기」(D-74 「게이트웨이로 쓰기」): 쓰는 릴레이가 있을 때만. 주소·키를 한 쓰기에 바꾼다(셸). */}
         {llm.gateway && llm.local_base_url !== llm.gateway.base_url && (
-          <button type="button" className="secondary" onClick={() => void store("local_base_url", { kind: "use_relay_for_llm" })}>
-            {msg.useRelay}
-          </button>
+          <GatewayButton
+            label={msg.useRelay}
+            current={llm.local_base_url}
+            gateway={llm.gateway.base_url}
+            write={() => void store("local_base_url", { kind: "use_relay_for_llm" })}
+          />
         )}
       </Row>
       {llm.gateway && llm.local_base_url === llm.gateway.base_url && <p className="hint">{msg.relayNoWarmUp}</p>}

@@ -72,6 +72,7 @@ import { Empty, ErrorState, isMac, Loading } from "./shared";
 import { ConnectionCheck } from "./SpeechInput";
 import { CommitInput, Group, Icon, IconButton, Row, RowNoteView, SavedCheck, Split, Switch, TabPanel, Tabs } from "./ui";
 import { type RowResults, type SaveResult, useRowResults, useScreen } from "./useScreen";
+import { DesktopNotice } from "./Relay";
 
 type Save = (field: string, edit: ProfileEdit) => Promise<SaveResult>;
 
@@ -882,6 +883,36 @@ function TargetTab({
 /** 분할 버튼은 문자열 값만 받으므로 「기본 방식 따름」(`null`)을 이 값으로 둔다. */
 const FOLLOW = "follow";
 
+/**
+ * 프로필 「처리 방식」(D-74, `pipeline.mode`). 통합 처리는 사람이 고를 때만 쓴다(규칙 6). 이 판의 데스크톱은 아직 단계별이라
+ * 그 경고(`DesktopNotice`)를 함께 보인다 — 값은 동기화돼 Android 가 쓴다.
+ */
+export function PipelineModeRow({ profile, save, results }: { profile: ProfileView; save: Save; results: RowResults }) {
+  const id = profile.id;
+  return (
+    <Row
+      label={px().speech.pipeline}
+      hint={profile.pipeline_steps_here ? px().speech.pipelineStepsHere : px().speech.pipelineHint}
+      below={<DesktopNotice />}
+      saved={results.saved("pipeline_mode")}
+      note={results.note("pipeline_mode")}
+    >
+      <Split
+        label={px().speech.pipeline}
+        options={(["follow", "steps", "integrated"] as const).map((value) => ({
+          value,
+          label: px().speech.pipelineModes[value],
+        }))}
+        value={profile.pipeline ?? "follow"}
+        onChange={(next) =>
+          // 통합 처리는 사람이 고를 때만 쓴다(규칙 6). 쓰는 릴레이가 없으면 셸이 거절한다(`no_relay`).
+          void save("pipeline_mode", { kind: "set_pipeline_mode", id, mode: next === "follow" ? null : next })
+        }
+      />
+    </Row>
+  );
+}
+
 function DictationTab({
   view,
   profile,
@@ -915,25 +946,7 @@ function DictationTab({
   const speech = profileSpeechValue(profile.stt) || FOLLOW;
   return (
     <Group title={px().speech.title}>
-      <Row
-        label={px().speech.pipeline}
-        hint={profile.pipeline_steps_here ? px().speech.pipelineStepsHere : px().speech.pipelineHint}
-        saved={results.saved("pipeline_mode")}
-        note={results.note("pipeline_mode")}
-      >
-        <Split
-          label={px().speech.pipeline}
-          options={(["follow", "steps", "integrated"] as const).map((value) => ({
-            value,
-            label: px().speech.pipelineModes[value],
-          }))}
-          value={profile.pipeline ?? "follow"}
-          onChange={(next) =>
-            // 통합 처리는 사람이 고를 때만 쓴다(규칙 6). 쓰는 릴레이가 없으면 셸이 거절한다(`no_relay`).
-            void save("pipeline_mode", { kind: "set_pipeline_mode", id, mode: next === "follow" ? null : next })
-          }
-        />
-      </Row>
+      <PipelineModeRow profile={profile} save={save} results={results} />
       <Row
         label={px().speech.mode}
         hint={transmission}

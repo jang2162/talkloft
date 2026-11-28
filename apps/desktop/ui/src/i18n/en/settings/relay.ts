@@ -5,7 +5,8 @@ import type { Messages } from "../../ko/index.ts";
 export const relay = {
   title: "Relay",
   intro:
-    "Let a model relay you run handle each dictation in one go (integrated processing). If the relay can't be reached, this device redoes that utterance step by step, as it does now.",
+    "Connect a model relay you run, and devices that use integrated processing let the relay handle each dictation in one go. If the relay can't be reached, the device redoes that utterance step by step.",
+  desktopNotYet: "This version of the desktop app still processes step by step. What you turn on is saved and used by Android and by a later version.",
   connect: {
     title: "Connect to a relay",
     hint: "Paste the connection link that `talkloft-relay token create --name <device name>` showed on the relay server. The token stays in the keychain; settings keep only a reference.",
@@ -42,14 +43,18 @@ export const relay = {
   integrated: {
     title: "Integrated processing",
     label: "Dictate with integrated processing",
-    hint: "When on, the relay handles dictation utterances from STT to cleanup. Selected-text commands always run step by step on this device.",
-    profiles: (names: string) => `Profiles set to integrated (${names}) use the relay regardless of this switch.`,
-    profilesBeforeConnect: "If a synced profile is set to integrated, it uses the relay as soon as you connect.",
+    hint: "In versions that use integrated processing, turning this on lets the relay handle dictation utterances from STT to cleanup. Selected-text commands always run step by step on the device.",
+    profiles: (names: string) => `Profiles set to integrated (${names}) use the relay regardless of this switch on devices that use integrated processing.`,
+    profilesBeforeConnect: "If a synced profile is set to integrated, devices that use integrated processing send it to the relay as soon as you connect.",
   },
   disclosure: {
     title: "What is sent",
-    sends: (host: string, items: string) => `${items} are sent to the relay (${host}).`,
-    audio: "Your spoken audio",
+    sends: (host: string, items: string) => `With integrated processing, ${items} are sent to the relay (${host}).`,
+    nowSteps: "Right now this device processes step by step — nothing goes to the relay.",
+    nowStt: (line: string) => `Speech recognition: ${line}`,
+    nowSttLocal: "Speech recognition: done on this device.",
+    nowCleanup: "Where cleanup sends text is shown on the “Cleanup” tab of General settings.",
+    audio: "your spoken audio",
     dictionary: "the dictionary",
     style: "style and instructions",
     selectedText: "selected-text context",
@@ -64,6 +69,10 @@ export const relay = {
   gateway: {
     users: (names: string) => `Providers using the relay address (${names}) lose their key when you disconnect.`,
     parts: { stt: "speech", llm: "cleanup" },
+    replace: (current: string, next: string) =>
+      `Replaces the current address (${current}) with the relay gateway (${next}) and its key with the relay token. The old address can't be restored.`,
+    yes: "Replace",
+    no: "Keep it",
   },
   disconnect: {
     title: "Disconnect",

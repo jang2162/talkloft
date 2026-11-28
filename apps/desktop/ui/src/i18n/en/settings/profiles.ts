@@ -96,7 +96,7 @@ export const profiles = {
     title: "Speech Recognition",
     pipeline: "Processing",
     pipelineModes: { follow: "Use the default", steps: "Step by step", integrated: "Integrated" },
-    pipelineHint: "With integrated processing, the relay connected on the “Relay” screen handles this profile's dictation in one go.",
+    pipelineHint: "With integrated processing, devices that use it (Android) let the connected relay handle this profile's dictation in one go.",
     pipelineStepsHere: "This device has no relay, so it processes step by step.",
     mode: "Speech recognition mode",
     model: "Speech recognition model",

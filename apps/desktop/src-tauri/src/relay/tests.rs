@@ -127,6 +127,8 @@ async fn a_desktop_connect_is_checked_against_a_loopback_relay() {
     assert_eq!(shown.base_url, relay.url);
     assert!(shown.in_use);
     assert!(!view.integrated, "connecting does not turn integrated on");
+    // 처음 값은 이 기기 모델이라 데스크톱의 지금 음성 인식은 아무 데도 가지 않는다(단계별).
+    assert_eq!(view.steps_disclosure, None);
     let disclosure = view.disclosure.as_ref().expect("disclosure before check");
     assert!(disclosure.audio && disclosure.dictionary && disclosure.style_and_instructions);
     assert_eq!(disclosure.upstreams, None);
@@ -396,4 +398,31 @@ fn a_paste_reconnects_the_relay_on_screen_instead_of_adding_one() {
         config.config.pipeline.relays["office"].base_url,
         "https://relay2.office.ts.net"
     );
+}
+
+/// `local` 이 다른 종류(`anthropic`)면 주소·키만 바꾸지 않고 `openai_compatible` 게이트웨이로 통째로 쓴다.
+#[test]
+fn use_relay_for_llm_rewrites_a_local_of_another_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = start(dir.path());
+    connect_fake(&runtime);
+    write(
+        &runtime,
+        Change::SetKey {
+            path: KeyPath::parse("llm.providers.local"),
+            value: json!({ "type": "anthropic", "model": "claude-haiku-5-5", "api_key": "keychain:anthropic" }),
+        },
+    );
+    write(&runtime, gateway_llm_change(&set(&runtime)).unwrap());
+    let config = set(&runtime);
+    let local = &config.config.llm.providers[settings_screen::llm::LOCAL_PROVIDER];
+    assert_eq!(
+        local.kind,
+        talkloft_config::config_file::LlmProviderType::OpenaiCompatible
+    );
+    assert_eq!(
+        local.base_url.as_deref(),
+        Some("https://relay.home.ts.net/v1")
+    );
+    assert_eq!(local.model, GATEWAY_MODEL);
 }

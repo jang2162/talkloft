@@ -6,8 +6,10 @@ import { fromResult, type Load } from "./logic";
 import {
   checkLine,
   connectInputOk,
+  desktopNotice,
   disclosureLines,
   disconnectNotes,
+  gatewayReplaceText,
   gatewayUsersLine,
   integratedProfilesLine,
 } from "./relayLogic";
@@ -43,6 +45,7 @@ export function Relay() {
   return (
     <section>
       <Header title={text.title}>{text.intro}</Header>
+      <DesktopNotice />
       {!view.relay ? (
         <ConnectCard
           title={text.connect.title}
@@ -202,8 +205,19 @@ function Status({
   );
 }
 
+/** 이 판의 데스크톱은 아직 단계별이라는 경고(`desktopNotice`). 음성 트랙 작업이 데스크톱 통합 처리를 이으면 사라진다. */
+export function DesktopNotice() {
+  const notice = desktopNotice();
+  if (!notice) return null;
+  return (
+    <p className="callout tone-warn" role="status">
+      {notice}
+    </p>
+  );
+}
+
 /** 「통합 처리로 받아쓰기」(`pipeline.mode`). 켜기는 사람이 누를 때만이다(규칙 6). 셸이 쓰는 릴레이 없이는 거절한다. */
-function Integrated({ view, onView }: { view: RelayScreenView; onView: (view: RelayScreenView) => void }) {
+export function Integrated({ view, onView }: { view: RelayScreenView; onView: (view: RelayScreenView) => void }) {
   const text = t().relay.integrated;
   const [result, setResult] = useState<SaveResult | null>(null);
   const toggle = (on: boolean) => {
@@ -216,6 +230,7 @@ function Integrated({ view, onView }: { view: RelayScreenView; onView: (view: Re
   const profiles = integratedProfilesLine(view);
   return (
     <Group title={text.title} hint={text.hint}>
+      <DesktopNotice />
       <Row label={text.label}>
         <Switch checked={view.integrated} onChange={toggle} label={text.label} />
       </Row>
@@ -226,13 +241,13 @@ function Integrated({ view, onView }: { view: RelayScreenView; onView: (view: Re
 }
 
 /** 전송 표시: 무엇이 어느 릴레이로 가는가와, 연결 확인 뒤면 업스트림(릴레이의 자기 신고). */
-function Disclosure({ view, check }: { view: RelayScreenView; check: RelayCheckView | null }) {
+export function Disclosure({ view, check }: { view: RelayScreenView; check: RelayCheckView | null }) {
   const text = t().relay.disclosure;
   const disclosure = check?.status === "ok" && check.disclosure ? check.disclosure : view.disclosure;
   if (!disclosure) return null;
   return (
     <Group title={text.title}>
-      {disclosureLines(disclosure).map((line) => (
+      {disclosureLines(disclosure, view.steps_disclosure).map((line) => (
         <p key={line}>{line}</p>
       ))}
       {disclosure.upstreams?.map((u) => (
@@ -290,5 +305,40 @@ function Disconnect({ view, onDone }: { view: RelayScreenView; onDone: (view: Re
       </div>
       {error && <ErrorState message={error} />}
     </Group>
+  );
+}
+
+/**
+ * 「릴레이 주소 쓰기」 단추(음성 인식 「내 서버」·정리 자체 서버 칸). 이미 다른 주소가 있으면 무엇을 덮는지 보이고 한 번 더
+ * 묻는다(`gatewayReplaceText`) — 앞 주소는 되돌릴 길이 없다. 쓰기는 `write` 가 한다(셸의 한 쓰기).
+ */
+export function GatewayButton({ label, current, gateway, write }: { label: string; current: string | null | undefined; gateway: string; write: () => void }) {
+  const text = t().relay.gateway;
+  const [confirming, setConfirming] = useState(false);
+  const replace = gatewayReplaceText(current, gateway);
+  if (confirming && replace) {
+    return (
+      <span className="actions">
+        <span>{replace}</span>
+        <button
+          type="button"
+          className="danger"
+          onClick={() => {
+            setConfirming(false);
+            write();
+          }}
+        >
+          {text.yes}
+        </button>
+        <button type="button" className="secondary" onClick={() => setConfirming(false)}>
+          {text.no}
+        </button>
+      </span>
+    );
+  }
+  return (
+    <button type="button" className="secondary" onClick={() => (replace ? setConfirming(true) : write())}>
+      {label}
+    </button>
   );
 }

@@ -4,7 +4,9 @@ import { subjectParticle } from "../particle.ts";
 export const relay = {
   title: "릴레이",
   intro:
-    "직접 띄운 모델 릴레이가 받아쓰기를 한 번에 처리하게 해요(통합 처리). 릴레이에 닿지 않으면 그 발화는 이 기기가 지금처럼 단계별로 다시 해요.",
+    "직접 띄운 모델 릴레이에 연결하면, 통합 처리를 쓰는 기기는 받아쓰기를 릴레이가 한 번에 처리해요. 릴레이에 닿지 않으면 그 발화는 기기가 단계별로 다시 해요.",
+  /** 데스크톱 받아쓰기는 아직 통합 처리를 쓰지 않는다(D-74 작업 E 의 음성 트랙이 이어 붙이면 걷는다). */
+  desktopNotYet: "이 판의 데스크톱은 아직 단계별로 처리해요. 켠 값은 저장돼 Android 와 다음 판에서 쓰여요.",
   connect: {
     title: "릴레이에 연결",
     hint: "릴레이 서버에서 `talkloft-relay token create --name <기기 이름>` 이 보여 준 연결 링크를 붙여 넣으세요. 토큰은 키체인에만 두고 설정에는 참조만 남겨요.",
@@ -43,14 +45,19 @@ export const relay = {
   integrated: {
     title: "통합 처리",
     label: "통합 처리로 받아쓰기",
-    hint: "켜면 받아쓰기 방식의 발화를 릴레이가 STT부터 정리까지 처리해요. 선택 텍스트 명령은 늘 이 기기에서 단계별이에요.",
+    hint: "통합 처리를 쓰는 판에서는 켜면 받아쓰기 방식의 발화를 릴레이가 STT부터 정리까지 처리해요. 선택 텍스트 명령은 늘 기기에서 단계별이에요.",
     /** 부작용 ①: 자기 방식이 통합 처리인 프로필은 이 칸과 상관없이 릴레이로 간다. */
-    profiles: (names: string) => `통합 처리를 고른 프로필(${names})은 이 칸과 상관없이 릴레이를 써요.`,
-    profilesBeforeConnect: "동기화로 받은 프로필 가운데 통합 처리를 고른 것이 있으면, 연결하는 즉시 그 프로필은 릴레이를 써요.",
+    profiles: (names: string) => `통합 처리를 고른 프로필(${names})은 통합 처리를 쓰는 기기에서 이 칸과 상관없이 릴레이를 써요.`,
+    profilesBeforeConnect: "동기화로 받은 프로필 가운데 통합 처리를 고른 것이 있으면, 통합 처리를 쓰는 기기에서는 연결하는 즉시 그 프로필이 릴레이를 써요.",
   },
   disclosure: {
     title: "보내는 것",
-    sends: (host: string, items: string) => `${items}${subjectParticle(items)} 릴레이(${host})로 전송돼요.`,
+    sends: (host: string, items: string) => `통합 처리를 쓰면 ${items}${subjectParticle(items)} 릴레이(${host})로 전송돼요.`,
+    /** 이 판의 데스크톱이 지금 실제로 보내는 곳(단계별). */
+    nowSteps: "지금 이 기기는 단계별로 처리해요 — 릴레이로는 아무것도 가지 않아요.",
+    nowStt: (line: string) => `음성 인식: ${line}`,
+    nowSttLocal: "음성 인식: 이 기기에서 해요.",
+    nowCleanup: "정리가 보내는 곳은 「기본 설정」 「정리」 탭이 보여요.",
     audio: "말한 오디오",
     dictionary: "사전",
     style: "말투·지시문",
@@ -72,6 +79,11 @@ export const relay = {
     /** 끊으면 키가 없어지는 게이트웨이 제공자. */
     users: (names: string) => `릴레이 주소를 쓰는 제공자(${names})는 끊으면 키가 없어져요.`,
     parts: { stt: "음성 인식", llm: "정리" },
+    /** 「릴레이 주소 쓰기」가 이미 있는 주소를 덮기 전에 한 번 묻는다. */
+    replace: (current: string, next: string) =>
+      `지금 주소(${current})를 릴레이 게이트웨이(${next})로 바꾸고 키도 릴레이 토큰으로 바꿔요. 앞 주소는 되돌릴 수 없어요.`,
+    yes: "바꾸기",
+    no: "그대로 두기",
   },
   disconnect: {
     title: "연결 끊기",

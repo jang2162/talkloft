@@ -83,6 +83,9 @@ pub struct RelayScreenView {
     pub gateway_users: Vec<GatewayUserView>,
     /// 동기화 서버에 연결했다 — 해제 안내가 동기화 기기 목록을 함께 적는다(D-74 「대가」 기기 목록 둘).
     pub sync_connected: bool,
+    /// 이 판의 데스크톱이 지금 실제로 음성 인식을 보내는 곳(단계별, 기기 설정). 이 기기 모델이면 `None`. 데스크톱 받아쓰기가
+    /// 아직 통합 처리를 쓰지 않으므로(D-74 작업 E 음성 트랙 전) 전송 표시는 이것을 먼저 말한다.
+    pub steps_disclosure: Option<settings_screen::stt::SttDisclosureView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -256,6 +259,7 @@ pub fn screen_view(
             })
             .unwrap_or_default(),
         sync_connected,
+        steps_disclosure: settings_screen::stt::disclosure(set, None),
     }
 }
 
@@ -406,7 +410,12 @@ pub fn gateway_llm_change(set: &ConfigSet) -> std::result::Result<Change, Vec<Fi
         path: KeyPath::parse(&dotted),
         value,
     };
-    Ok(if set.config.llm.providers.contains_key(local) {
+    let openai_local =
+        set.config.llm.providers.get(local).is_some_and(|p| {
+            p.kind == talkloft_config::config_file::LlmProviderType::OpenaiCompatible
+        });
+    // 가져오기로 `local` 을 다른 종류(`anthropic`)로 둔 경우에는 주소·키만 바꾸면 쓸 수 없는 제공자가 되므로 통째로 쓴다.
+    Ok(if openai_local {
         Change::Batch(vec![
             set_key(
                 format!("llm.providers.{local}.base_url"),

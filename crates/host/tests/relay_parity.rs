@@ -514,6 +514,6 @@ async fn steps_and_relay_give_the_same_result_for_the_manifest() {
     assert!(other_layer > 0, "other language layer {other_layer}");
     // 출력(성공·실패 모두)에 내용을 싣지 않는다 — 발화 ID·칸 이름·개수만.
     eprintln!(
-        "relay parity: {compared} items, guard passed {passed}, rejected {rejected}, replaced {replaced}"
+        "relay parity: {compared} items, guard passed {passed}, rejected {rejected}, replaced {replaced}, other language layer {other_layer}"
     );
 }

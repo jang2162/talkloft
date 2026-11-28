@@ -281,7 +281,7 @@ flowchart LR
 | 자리 | 값 |
 | --- | --- |
 | 세션 ID | ULID 26자. 그 세션을 연 토큰만 닿는다 — 다른 토큰에는 없는 세션처럼 404 |
-| 묶음 | `ConfigBundle.schema` 가 [`BUNDLE_SCHEMA`](설정 DB 스키마 판, 지금 2)보다 크면 400 `schema`, 0 이면 400. 값은 아래 「설정 묶음의 꼴」 |
+| 묶음 | `ConfigBundle.schema` 가 [`BUNDLE_SCHEMA`](설정 DB 스키마 판, 지금 3)보다 크면 400 `schema`, 0 이면 400. 값은 아래 「설정 묶음의 꼴」 |
 | 조각 | `talkloft_opus::decode` 로 메모리에서 푼다. 조각 하나에 30초(`MAX_CHUNK_AUDIO_MS`, 기기 조각 상한 12초에 여유)를 넘는 오디오는 413 — 2 MiB 본문 상한만으로는 낮은 비트율에서 수십 분을 풀 수 있다. 푼 PCM 은 전사 큐로 가고 디스크에 쓰지 않는다 |
 | 순번 | `n` 이 받은 수보다 작으면 그때의 답을 그대로, 같으면 새 조각, 크면 400 `bad_request` |
 | `ChunkAck` | `transcribed` 는 전사를 마친 조각 수(STT 칸이 성공할 때 센다), `warming` 은 이 세션이 기다릴 준비 운전이 아직 돌고 있는가 |
@@ -310,13 +310,14 @@ flowchart LR
 | 칸 | 타입 | 뜻 |
 | --- | --- | --- |
 | `profile` | `talkloft-config` `Profile` | 그 발화의 프로필(말투·지시문·`skip_llm_max_words`·`llm.enabled`). 프로필이 없으면 `{"id": ""}`. 프로필의 `llm.chain` 같은 제공자 이름은 쓰지 않는다 |
-| `dictionary` | `Dictionary` | 언어 팩 층(D-76)을 얹은 사전. 치환·STT 용어·프롬프트 용어 |
+| `dictionary` | `Dictionary` | 그 프로필의 언어 고르기로 합친 사전(사용자 사전 위에 팩 사전, D-76 「팩 항목과 사용자 항목 합치기」). 치환·STT 용어·프롬프트 용어 |
+| `language` | `talkloft-config` `packs::LanguageLayer` | 그 발화의 언어 층(주 언어 팩 + 고른 혼용 칸, 3판). 정리 프롬프트의 언어 자리(`Cleaner::with_language`), 치환의 붙는 꼴 방식(`Replacer::with_suffixes`), 트레이스의 팩 판(`stt_params_json.language_pack`). 층을 통째로 실어 릴레이에 없는 팩(가져온 팩)도 같게 정리한다. 2판 묶음에는 없어 내장 기본 층으로 읽는다 |
 | `prompts` | `{ rules, styles, examples }` | 프롬프트 사용자 층(`rules.md`·`styles.yaml`·`examples.yaml`). 생략하면 빈 값 |
 | `stt.use_vocabulary` | `bool` | 기기 `stt.use_vocabulary`. 켜져 있으면 사전 용어를 STT 에 싣는다(업스트림이 받으면) |
 | `llm.budget_ms` | `u32` | 기기 `llm.budget_ms`. 1~120000 |
 | `selected_text` | `string?` | 받아쓰기 방식의 선택 텍스트 맥락(D-20). 맥락 용어도 릴레이가 core `selection::context_terms` 로 뽑는다 |
 
-STT 언어는 `OpenSession.utterance.language` 다. 프롬프트의 언어 층은 core 기본값(`Cleaner::new`, `ko`+`[en]`)이다 — 기기가 다른 언어 층을 고르게 되면(D-76 작업 B) 묶음에 칸을 더한다. 묶음 스키마 판(`BUNDLE_SCHEMA`)은 설정 DB 판을 옮겨 적은 상수이고(config 는 store 를 모른다), 릴레이와 host 의 시험(`the_bundle_schema_is_the_settings_db_schema`)이 둘이 같은지 본다.
+STT 언어는 `OpenSession.utterance.language` 다(기기가 그 프로필의 언어 고르기로 정한 값, `Assembly::stt_settings`). 묶음 스키마 3판(D-76 작업 B)이 `language` 칸을 더하고 `dictionary` 를 합친 사전으로 바꿨다 — 2판 릴레이는 3판 묶음을 400 `schema` 로 거절해 그 발화가 단계별이 되고, 3판 릴레이는 2판 묶음(D-76 B 전 기기)을 내장 기본 층으로 읽는다(그때 기기의 정리 프롬프트가 그 층이었다). 기기의 `device_cleaner` 와 릴레이 세션이 같은 층으로 조립해 판 ID 가 같고, 동등 시험(`crates/host/tests/relay_parity.rs`)은 한 프로필(`messenger`)을 기본과 다른 층(혼용 칸 없음)으로 두고 견준다. 묶음 스키마 판(`BUNDLE_SCHEMA`)은 설정 DB 판을 옮겨 적은 상수이고(config 는 store 를 모른다), 릴레이와 host 의 시험(`the_bundle_schema_is_the_settings_db_schema`)이 둘이 같은지 본다.
 
 ### 게이트웨이
 

@@ -96,3 +96,66 @@ D-76 「구현 나누기」 끝 문단대로 `dev` 평가 대신 시험이 근�
 ## 지침 보고
 
 - `AGENTS.md`·구현 안내에는 고칠 것이 없었다. 다만 계약의 「`crates/ffi` 는 건드리지 않는다」는 config 타입을 바꾸는 작업과 부딪힌다. 다음 브리프의 경계 줄에 「config·host 의 공개 타입을 바꿔 ffi 가 컴파일되지 않으면 최소한으로 고치고 보고한다」를 넣으면 같은 판단을 되풀이하지 않는다(자리: 코디네이터 브리프의 「경계」 절).
+
+## 리뷰 반영 (2026-11-28)
+
+리뷰 판정 「고친 뒤 병합」. 코디네이터 판정대로 지적 1(막음)을 판 올림의 `hide` 로 막고, 지적 2·3·4 를 반영했다. rebase 중 main 에 들어온 D-72 C(ffi 세션)·D-74 D(설정 묶음)를 B 의 서명·합친 사전·언어 층에 맞췄다.
+
+### 지적 1: 1단계 처음 사전을 고친 사용자의 항목이 팩에서 되살아남
+
+- **규칙:** 설정 DB 를 2판(1판 포함)에서 3판으로 올릴 때, 1단계 처음 사전 항목(`settings::PHASE1_VOCABULARY`·`PHASE1_REPLACEMENTS`) 중 이 기기 사용자 행(톰스톤 아닌 행)에 없는 것을 문서 행 `language` 의 `hide` 로 적는다. 톰스톤 유무와 상관없이 「처음 사전에 있었는데 지금 없다」로 판정한다. 끌 것이 없으면 행을 만들지 않는다. 새 설정 DB 는 해당 없다.
+- **자리:** `0003_language.sql` 이 표 `settings_upgrade(step)` 를 더하고, 행이 하나라도 있던 DB 에만 `phase1_dictionary` 를 남긴다. host `SettingsDb::open` 의 `finish_upgrades` 가 한 쓰기 트랜잭션에서 `hide` 를 적고 그 행을 지운다(사이에 죽으면 다음 열기가 이어 한다). store 는 이름의 뜻을 모르고, 1단계 키와 `hide` 문서는 config(`settings::phase1_language`), 기기 ID 는 host 몫이라 마이그레이션 SQL 에 넣지 않고 둘로 나눴다. 이미 `language` 행이 있으면(톰스톤 포함) 그대로 둔다.
+- **시각:** 그 행의 `updated_at` 은 DB 의 가장 이른 `created_at`(처음 값을 넣은 때)이다. 지금 시각으로 쓰면 늦게 3판으로 오른 기기의 판 올림 값이 먼저 오른 기기에서 사람이 고른 언어 값을 행 단위 마지막 수정 우선으로 덮는다(구분력 실증 ②).
+- **D-27:** 앱이 쓰는 값이지만 사용자 행을 바꾸지 않고 정리 결과(뜻)를 1단계 그대로 지키는 한 번의 옮겨 적기다. 변경 기록은 남기지 않는다(되돌리면 1단계와 다른 결과가 된다). storage.md 「설정 DB」에 적었다.
+- **가져오기·내보내기:** 내보낸 `dictionary.yaml` 맨 위에 `language: { hide: … }` 로 보이고 다시 가져오면 같은 값이다. `language:` 가 없는 파일로 바꾸기 가져오기를 하면 `hide` 도 빠져 팩 항목이 다시 쓰인다(가져오기의 뜻 그대로). 판 올림은 다시 돌지 않는다.
+- **동기화:** `hide` 는 사전 몫으로 오간다. 한 기기에서만 지운 처음 항목도 그 톰스톤과 `hide` 가 함께 이겨 두 기기 모두 1단계처럼 받아쓴다. **대가:** 기기 하나가 아직 2판인 동안 그 기기에서 지운 처음 항목은 이미 3판인 기기에서 `hide` 가 되지 않는다(그 기기의 판 올림은 끝났다). 팩 항목이 다시 보이고, 「팩에서」 묶음(작업 C)에서 끈다. language-packs.md 「기존 사용자와 새 사용자」에 적었다.
+- **결정 문서:** 코디네이터 판정대로 판단 기록과 설계 문서(language-packs.md·storage.md·sync.md)에 적었다. D-76 「기존 사용자」 문단을 보완하는 새 결정 번호는 만들지 않았다 — 필요하면 코디네이터가 정한다.
+
+| 시험 | 본 것 |
+| --- | --- |
+| host `an_edited_phase1_dictionary_still_dictates_like_phase1_after_the_upgrade` | 리뷰어 재현 넷(용어·치환을 지움, 사전을 비움, `리액트` → `리 액트`, 더하고 순서를 바꿈)을 실제 2판 DB → 3판 올림으로. 치환·STT 언어·용어·정리 프롬프트 판 ID 가 사용자 사전만으로 조립한 1단계와 같다(프로필마다). `hide` 값, 내보내기에 보이고 다시 가져와도 같음, `language:` 없는 파일로 바꾸면 빠지고 다시 열어도 되살아나지 않음 |
+| host `old_and_new_settings_dbs_dictate_exactly_like_phase1` | 옛 설정 DB 를 실제 2판 DB 를 올려 만들도록 바꿨다. 고치지 않은 사전은 `language` 행을 만들지 않는다 |
+| host `a_phase1_item_removed_on_one_device_stays_off_on_both_after_upgrading_and_syncing` | A 만 지운 1단계 항목이 동기화 뒤 두 기기 모두에서 꺼짐(`hide` 와 톰스톤), 치환도 1단계처럼 |
+| host `a_language_choice_made_after_upgrading_beats_another_devices_upgrade_hide` | 먼저 오른 A 에서 사람이 고른 `mixed: []`(판 올림 `hide` 를 지킨 합치기)가 늦게 오른 B 의 판 올림 값을 이긴다 |
+| config `the_upgrade_hides_exactly_the_missing_phase1_initial_entries` | 끄는 키가 1단계 처음 사전 고정 파일 그대로, 빠진 것만 끔 |
+| store `only_a_used_database_gets_the_phase1_dictionary_step_and_finishing_it_removes_it` | 새 DB·빈 2판 DB 에는 할 일이 없고 쓰던 2판 DB 에만 있음, 톰스톤도 가장 이른 시각에 듦, 끝내면 지워지고 다시 열어도 없음 |
+
+### 지적 2·3·4
+
+- **2(문서):** 3판 기기의 모든 행이 2판 기기에서 `newer_schema` 로 보류되는 대가를 sync.md(몫 절, 「보류」 표)와 language-packs.md 「기존 사용자와 새 사용자」에 적었다.
+- **3:** `crates/sync/src/client.rs` 주석과 sync.md 「보류」 줄을 「프로필·사전·프롬프트 셋」으로.
+- **4:** 내보낸 `config.yaml` 이 저장하지 않은 `stt.language` 를 지금 고른 주 언어 팩의 값으로 기본값 주석 줄(`# language: ko  # 기본값`)에 쓴다. config 시험 `unset_config_keys_are_written_as_commented_defaults` 가 본다. 주석을 풀면 그 값으로 고정된다는 것을 config.md 에 적었다.
+
+### rebase 와 main 의 새 코드
+
+- 로컬 main(`12c6267`, D-70 D·D-72 C·D-74 D 병합) 위로 올렸다. 충돌은 `apps/cli/src/eval/pipeline.rs` 의 `use` 한 줄(B 가 뺀 `Cleaner`, main 이 더한 `IntegratedPipeline`)뿐이었다.
+- **D-72 C ffi 세션:** `assembly.replacer()` → `replacer(profile)`, 정리기를 `Cleaner::new(사용자 사전)` 에서 `Assembly::cleaner`(언어 층·합친 사전, 데스크톱과 같음)로. `session_tests.rs` 의 기대값도 같다.
+- **D-74 D 설정 묶음:** D-74 D 판단 기록이 남긴 「D-76 B 가 언어 층을 고르면 묶음에 칸 추가」를 했다. `Bundle` 에 `language: LanguageLayer` 칸(층을 통째로, 가져온 팩도 릴레이가 같게 쓰도록), `dictionary` 는 그 프로필의 합친 사전, `BUNDLE_SCHEMA` 2 → 3(설정 DB 판과 같다는 시험 그대로). 2판 묶음은 `language` 가 없어 내장 기본 층으로 읽는다. 릴레이 세션과 `device_cleaner` 가 `Cleaner::with_language(… &bundle.language …)`, 릴레이 치환은 `Replacer::with_suffixes`, 릴레이 STT 설정에 `language_pack`. 이를 위해 `LanguageLayer`·`PackSource` 에 serde 를 붙였다. relay.md 「설정 묶음의 꼴」을 고쳤다.
+- 동등 시험 `relay_parity.rs`: 단계별 길을 데스크톱과 같게(`replacer(profile)`, `Assembly::cleaner`) 바꾸고, `messenger` 프로필을 기본과 다른 층(혼용 칸 없음)으로 두어 그 층으로 정리한 발화가 있는지 센다. 결과 `50 items, guard passed 32, rejected 14, replaced 4, other language layer 11`. host `relay::tests` 둘도 합친 사전·층과 `Assembly::cleaner` 를 견주게 바꿨고, config `a_version_two_bundle_reads_the_built_in_language_layer` 를 더했다.
+
+### 구분력 실증
+
+수정을 커밋한 뒤 프로덕션 쪽을 하나씩 되돌려 `--no-fail-fast` 로 돌리고 `git checkout HEAD -- <파일>` 로 복구했다. 끝에 `git status` 는 깨끗했다.
+
+| 되돌린 것 | 실패한 시험 |
+| --- | --- |
+| ① host 가 판 올림 할 일을 하지 않음 | host `an_edited_phase1…`, 동기화 둘 |
+| ② `hide` 행을 지금 시각으로 씀 | host `a_language_choice_made_after_upgrading_beats_another_devices_upgrade_hide` |
+| ③ 마이그레이션이 할 일 행을 남기지 않음 | store `only_a_used_database…`, host 셋 |
+| ④ 사용자 행에 있는 키도 끔 | config `the_upgrade_hides_exactly…`, host `old_and_new…`·`an_edited…`·동기화 둘 |
+| ⑤ 내보내기의 `stt.language` 기본 주석을 뺌 | config `unset_config_keys_are_written_as_commented_defaults` |
+| ⑥ 릴레이 세션이 내장 기본 층으로 정리 | host `relay_parity` |
+| ⑦ `device_cleaner` 가 내장 기본 층 | host `the_device_cleaner_matches_the_steps_cleaner`, `relay_parity` |
+| ⑧ 묶음의 사전이 사용자 사전만 | host `the_bundle_carries_the_resolved_values`·`the_device_cleaner_matches…`, `relay_parity` |
+| ⑨ 묶음 `language` 의 serde 기본값을 뺌 | config `a_version_two_bundle_reads_the_built_in_language_layer` |
+
+### 검증 (rebase 한 트리)
+
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`: 통과.
+- `cargo test --workspace --no-fail-fast`: 통과 2269 · 실패 0 · 무시 58(101개 시험 실행 파일 합).
+- UI·Tauri 바인딩은 바꾸지 않았다(재생성 대상 없음).
+
+### 사람이 확인할 것
+
+- 1단계부터 쓰던 데이터 폴더(사전을 고친 것)로 앱을 띄워 3판 오름 뒤 사전 화면은 전과 같고, 지운 항목(예: 「톡 로프트」)을 말해도 치환되지 않는지. 실제 데이터 폴더라 하지 않았다.
+- 릴레이를 쓰는 기기는 릴레이도 이 판으로 올려야 통합 처리가 된다(2판 릴레이는 3판 묶음을 거절해 단계별로 처리). `talkloft relay check` 의 경고 줄이 그것을 보인다.

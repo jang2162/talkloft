@@ -126,11 +126,12 @@ fn view_shows_the_default_profiles_as_stored() {
     assert_eq!(ai.stt.provider.as_deref(), Some("local"));
     assert_eq!(ai.stt.model.as_deref(), Some("Qwen3-ASR-1.7B"));
     assert!(!ai.stt.loads_another_model && !ai.stt.custom);
+    // D-80: 새 설치의 `ai_coding` 은 STT 언어를 적지 않아 기기 설정(그것도 생략이면 받아쓰기 언어 팩)을 따른다.
     assert_eq!(
         ai.language,
         ProfileLanguageView {
-            follows: false,
-            value: Some("ko".into())
+            follows: true,
+            value: None
         }
     );
     assert!(ai.skip_llm_max_words_stored, "기본 YAML 은 4 를 적어 둔다");

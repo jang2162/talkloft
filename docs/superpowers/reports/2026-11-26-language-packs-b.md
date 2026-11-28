@@ -174,3 +174,9 @@ D-76 「구현 나누기」 끝 문단대로 `dev` 평가 대신 시험이 근�
 - **작업 C:** 새 3판 기기가 다른 기기의 판 올림 `hide` 를 받기 전에 사람이 거기서 언어를 고르면 그 기기의 `language` 행(`hide` 없음)이 나중 시각이라 이겨, 다른 기기에서도 지운 1단계 항목이 되살아난다. 언어 화면은 받은 `language` 문서 위에서 고친 키만 바꾸고, 동기화 전 첫 고르기가 이 길을 여는지 본다.
 - **작업 F:** 첫 동기화 「바꾸기」로 3판 기기를 연결할 때 서버에 `language` 행이 없으면(다른 기기가 아직 2판) 이 기기의 `hide` 가 지워진다. 미리보기의 「이 기기에서 지워짐」 수에는 잡힌다. 연결 화면 문구에서 다룬다.
 - 둘 다 코드로 재현하지 않았다(language-packs.md 「확인할 것(작업 C·F)」).
+
+## D-78 위로 rebase (2026-11-28)
+
+- 로컬 main `e43a187`(D-78 병합) 위로 올렸다. 충돌은 `docs/guides/design/storage.md` 머리 두 줄뿐이었고(두 커밋에서 한 번씩) 양쪽을 살렸다: 상태 줄은 이 브랜치의 3판(`language_pack`·`settings_upgrade`), 관련 결정 줄은 D-78 의 `insert_failed` 링크.
+- `crates/ffi/src/session.rs`·`session_tests.rs` 는 자동으로 합쳐졌다. FFI 세션이 이 브랜치의 `assembly.replacer(profile)`·`Assembly::cleaner` 와 D-78 의 `report_insert`(`inserted`·`insert_failed`)를 함께 쓴다.
+- 검증: `cargo fmt --all --check`·`cargo clippy --workspace --all-targets -- -D warnings` 통과. `cargo test --workspace --no-fail-fast` 통과 2271 · 실패 0 · 무시 58(101개 시험 실행 파일). `scripts/gen-ffi-bindings.sh` 뒤 `crates/ffi/bindings/kotlin` diff 없음, `export_bindings` 뒤 `apps/desktop/ui/src/bindings.ts` diff 없음, `scripts/check-ffi-sensitive.sh` 통과. 동등 시험 `relay_parity`: `50 items, guard passed 32, rejected 14, replaced 4, other language layer 11`.

@@ -1177,10 +1177,15 @@ fn import_dictionary(host: &Host, text: &str) {
 /// 사람이 사전을 그렇게 고쳤다. 끝에 3판이 더한 표를 지우고 판을 2로 되돌린다 — 3판 마이그레이션은 표만 더하므로 이것이
 /// 2판 DB 와 같고, 다음 열기가 실제 2판→3판 올림(`settings_upgrade` 의 할 일 포함)을 지난다.
 pub(crate) fn phase1_database(options: impl Fn() -> HostOptions, edited: Option<&str>) {
+    phase1_database_with(options, edited.as_slice());
+}
+
+/// [`phase1_database`] 를 고치기 여러 번으로. 고치기마다 가져오기 한 번이라 변경 기록이 한 줄씩 남는다(2판 꼴의 `before`).
+fn phase1_database_with(options: impl Fn() -> HostOptions, edits: &[&str]) {
     let data_dir = options().data_dir;
     let (host, _) = Host::open(options()).unwrap();
     import_dictionary(&host, PHASE1_DICTIONARY);
-    if let Some(edited) = edited {
+    for edited in edits {
         import_dictionary(&host, edited);
     }
     drop(host);
@@ -1391,6 +1396,39 @@ replacements:
         );
         drop(host);
     }
+}
+
+/// 재리뷰 재현: 판 올림 전(2판)에 남은 사전 변경 기록을 3판에서 되돌려도, 지운 1단계 항목이 팩에서 되살아나지 않는다. 그
+/// 기록의 `before`(2판 꼴, `language` 없음)에도 판 올림이 그 스냅숏의 `hide` 를 넣었기 때문이다.
+#[test]
+fn undoing_a_change_recorded_before_the_upgrade_keeps_the_phase1_result() {
+    let with_docker = "version: 1
+vocabulary: [React, useEffect, Kubernetes, Docker]
+replacements:
+  - { match: 리액트, to: React }
+  - { match: 유즈 이펙트, to: useEffect }
+  - { match: 쿠버(네티스|네티즈), regex: true, to: Kubernetes }
+  - { match: 도커, to: Docker }
+";
+    let dir = tempfile::tempdir().unwrap();
+    let open = || options(dir.path(), Arc::new(MemorySecretStore::new()));
+    phase1_database_with(open, &[PHASE1_WITHOUT_TALKLOFT, with_docker]);
+    let (host, _) = Host::open(open()).unwrap();
+    let hidden = json!({ "hide": { "vocabulary": ["talkloft"], "replacements": ["톡 로프트"] } });
+    // 가장 새 기록이 `Docker` 를 더한 가져오기다. 사람은 그것만 되돌린다.
+    let record = host.settings_changes(10).unwrap().remove(0);
+    host.write_settings(Edit::Undo(record.id)).unwrap();
+    let stored = host.stored_settings().unwrap().settings;
+    assert_eq!(Value::Object(stored.dictionary.language.clone()), hidden);
+    assert!(!stored.dictionary.vocabulary.contains(&"Docker".to_owned()));
+    host.poll_settings();
+    let input = talkloft_core::Sensitive::new("리액트랑 도커에 올린 톡 로프트 설정".to_owned());
+    assert_dictates_like_phase1(
+        &host.assembly(),
+        &parse_dictionary(PHASE1_WITHOUT_TALKLOFT),
+        &input,
+        "undone",
+    );
 }
 
 /// 프로필이 혼용 언어를 끄면 그 프로필만 혼용 칸의 사전·규칙 줄이 빠지고, 다른 프로필은 그대로다.

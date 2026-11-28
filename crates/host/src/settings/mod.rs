@@ -504,7 +504,8 @@ pub struct Opened {
 ///
 /// 행의 시각은 이 DB 의 가장 이른 `created_at`(처음 값을 넣은 때)이다. 다른 기기에서 사람이 고른 언어 값이 동기화로
 /// 만나면 그쪽이 늘 나중이라 이긴다 — 지금 시각으로 쓰면 늦게 올린 기기의 이 값이 사람의 값을 덮는다(sync.md 「충돌 규칙」).
-/// 변경 기록은 남기지 않는다(되돌리면 1단계와 다른 결과가 된다).
+/// 변경 기록은 남기지 않는다(되돌리면 1단계와 다른 결과가 된다). 같은 까닭으로 판 올림 전의 변경 기록 `before` 사전에도
+/// 그 스냅숏의 `hide` 를 넣는다([`phase1_hide_in_records`]).
 fn finish_upgrades(store: &mut SettingsStore, device_id: DeviceId) -> talkloft_store::Result<()> {
     use talkloft_store::{SettingsTable, UPGRADE_PHASE1_DICTIONARY};
 
@@ -543,9 +544,49 @@ fn finish_upgrades(store: &mut SettingsStore, device_id: DeviceId) -> talkloft_s
                 w.put_document("language", &serde_json::Value::Object(language).to_string())?;
             }
         }
+        phase1_hide_in_records(w)?;
         w.finish_upgrade(UPGRADE_PHASE1_DICTIONARY)?;
         Ok(())
     })
+}
+
+/// 판 올림 전에 남은 변경 기록의 `before` 사전(2판 꼴이라 `language` 가 없다)에도 그 스냅숏의 1단계 `hide` 를 넣는다. 안
+/// 넣으면 그 기록을 되돌릴 때 사전 몫이 통째로 바뀌며 `language` 행이 지워져, 사람이 되돌린 것과 상관없이 지운 1단계 항목이
+/// 팩에서 되살아난다. 넣으면 되돌린 값도 그때의 1단계 결과와 같다. 이미 `language` 가 있거나 1단계 네 줄이 다 있는
+/// 스냅숏은 그대로다. 읽지 못하는 기록은 건드리지 않는다(되돌리기가 그 자리에서 알린다).
+fn phase1_hide_in_records(w: &talkloft_store::SettingsWrite<'_>) -> talkloft_store::Result<()> {
+    for change in w.recent_changes(talkloft_store::SETTINGS_CHANGE_KEEP)? {
+        let Ok(Value::Object(mut before)) = serde_json::from_str::<Value>(change.before.expose())
+        else {
+            continue;
+        };
+        let Some(Value::Object(dictionary)) = before.get_mut(Part::Dictionary.name()) else {
+            continue;
+        };
+        if dictionary.contains_key("language") {
+            continue;
+        }
+        let strings = |list: Option<&Value>, key: Option<&str>| -> Vec<String> {
+            list.and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| match key {
+                    Some(key) => item.get(key).and_then(Value::as_str),
+                    None => item.as_str(),
+                })
+                .map(str::to_owned)
+                .collect()
+        };
+        let terms = strings(dictionary.get("vocabulary"), None);
+        let rules = strings(dictionary.get("replacements"), Some("key"));
+        let terms: Vec<&str> = terms.iter().map(String::as_str).collect();
+        let rules: Vec<&str> = rules.iter().map(String::as_str).collect();
+        if let Some(language) = talkloft_config::settings::phase1_language(&terms, &rules) {
+            dictionary.insert("language".into(), Value::Object(language));
+            w.set_change_before(&change.id, &Value::Object(before).to_string())?;
+        }
+    }
+    Ok(())
 }
 
 /// 처음 값과 함께 남길 변경 기록(읽지 못함에서 「YAML 가져오기」로 새로 만들 때).

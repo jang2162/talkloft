@@ -418,6 +418,15 @@ impl SettingsWrite<'_> {
             > 0)
     }
 
+    /// 변경 기록 한 행의 `before` 를 바꾼다(판 올림 뒤 할 일만 쓴다 — 옛 기록을 새 판의 꼴로 옮겨 적을 때). 없는 ID 면
+    /// `false`. 기록의 다른 열은 그대로다.
+    pub fn set_change_before(&self, id: &SettingsChangeId, before: &str) -> Result<bool> {
+        Ok(self.tx.execute(
+            "UPDATE settings_change SET before = ?1 WHERE id = ?2",
+            params![before, id],
+        )? > 0)
+    }
+
     /// 문서·항목 행 중 가장 이른 `created_at`(톰스톤 포함). 행이 없으면 `None`. 처음 값을 넣은 때에 가깝다.
     pub fn earliest_created_at(&self) -> Result<Option<UnixMillis>> {
         Ok(self.tx.query_row(

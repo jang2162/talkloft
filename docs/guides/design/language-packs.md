@@ -163,10 +163,16 @@ flowchart LR
 
 **1단계 처음 사전을 고친 사용자.** 처음 항목을 지웠거나 `match` 를 바꾼 사용자(사전을 통째로 비운 사용자 포함)는 그 항목이 1단계 정리 결과에 없었다. 팩 항목은 사용자 행에 같은 키가 없으면 붙으므로, 그대로 두면 바탕 칸에서 되살아나 치환·STT 용어가 바뀐다. 그래서 설정 DB 를 2판에서 3판으로 올릴 때 **1단계 처음 사전 항목(`settings::PHASE1_VOCABULARY`·`PHASE1_REPLACEMENTS`) 중 사용자 행에 지금 없는 것을 `language.hide` 로 적는다**(톰스톤이 있든 없든 「처음 사전에 있었는데 지금 없다」로 판정한다). 끌 것이 없으면 `language` 행을 만들지 않는다. 판 올림 뒤 한 번만 한다 — 자리와 시각 규칙은 [저장소](storage.md) 「설정 DB」의 `settings_upgrade`. 새 설정 DB 는 해당 없다.
 
-- 가져오기·내보내기: 내보낸 `dictionary.yaml` 맨 위에 `language: { hide: … }` 로 보이고, 그 파일을 다시 가져오면 같은 값이다. `language:` 가 없는 파일로 **바꾸기** 가져오기를 하면 `hide` 도 빠져 팩 항목이 다시 쓰인다(가져오기의 뜻 그대로, 미리보기의 사전 몫에 보인다). 판 올림은 다시 돌지 않는다.
+- 가져오기·내보내기: 내보낸 `dictionary.yaml` 맨 위에 `language: { hide: … }` 로 보이고, 그 파일을 다시 가져오면 같은 값이다. `language:` 가 없는 파일로 **바꾸기** 가져오기를 하면 `hide` 도 빠져 팩 항목이 다시 쓰인다(가져오기의 뜻 그대로, 미리보기의 사전 몫에 보인다). 판 올림은 다시 돌지 않는다. 그래서 **1단계 때 내보낸 `dictionary.yaml` 을 바꾸기로 다시 가져오면 지운 1단계 항목이 다시 적용된다.**
+- 되돌리기: 판 올림 전에 남은 변경 기록(최근 50개)의 사전 스냅숏에도 그 스냅숏의 `hide` 를 넣는다. 그 기록을 3판에서 되돌려도 1단계와 같은 치환·STT 용어다(host 시험 `undoing_a_change_recorded_before_the_upgrade_keeps_the_phase1_result`).
 - 동기화: `hide` 는 `language` 행이라 사전 몫으로 오간다. 한 기기에서만 지운 처음 항목도 그 톰스톤과 `hide` 가 함께 이겨 두 기기 모두 그 항목 없이 받아쓴다. 판 올림의 `language` 행은 처음 값을 넣은 때의 시각이라, 먼저 3판으로 오른 기기에서 사람이 고른 언어 값이 늦게 오른 기기의 판 올림 값에 덮이지 않는다.
 - 대가: 기기 하나가 아직 2판인 동안 그 기기에서 지운 처음 항목은, 이미 3판인 기기에서 `hide` 가 되지 않는다(그 기기의 판 올림은 이미 끝났다). 그 기기에서는 팩 항목이 다시 보이고, 사전 화면의 「팩에서」 묶음(작업 C)에서 끈다. 2판 기기가 3판으로 오르면 그 기기의 판 올림이 같은 항목을 끄지만, 행 단위 마지막 수정 우선이라 먼저 오른 기기의 `language` 행과 섞이지 않고 한쪽이 이긴다.
 - 시험: config `tests/language.rs` `the_upgrade_hides_exactly_the_missing_phase1_initial_entries`(끄는 키가 1단계 처음 사전 그대로), host `src/tests.rs` `an_edited_phase1_dictionary_still_dictates_like_phase1_after_the_upgrade`(지운 항목·비운 사전·`match` 를 바꾼 항목·더하고 순서를 바꾼 사전에서 치환·STT·정리 프롬프트가 1단계와 같음, 내보내기·가져오기), host `sync/tests.rs` `a_phase1_item_removed_on_one_device_stays_off_on_both_after_upgrading_and_syncing`·`a_language_choice_made_after_upgrading_beats_another_devices_upgrade_hide`, store `only_a_used_database_gets_the_phase1_dictionary_step_and_finishing_it_removes_it`.
+
+**확인할 것(작업 C·F).** 판 올림 `hide` 가 사람의 뜻 없이 지는 길이 둘 남는다. 둘 다 코드로 재현하지 않았다.
+
+- 새 3판 기기가 다른 기기의 `hide` 를 받기 전에 사람이 거기서 언어를 고르면, 그 기기의 `language` 행(`hide` 없음)이 나중 시각이라 이겨 다른 기기에서도 지운 항목이 되살아난다. 작업 C 의 언어 화면은 받은 `language` 문서 위에서 고친 키만 바꾸고, 동기화를 켜기 전 첫 고르기가 이 문제를 낳는지 본다.
+- 첫 동기화 「바꾸기」로 3판 기기를 연결할 때 서버에 `language` 행이 없으면(다른 기기가 아직 2판) 이 기기의 `hide` 가 지워진다. 미리보기의 「이 기기에서 지워짐」 수에는 잡힌다. 작업 F 의 연결 화면 문구에서 다룬다.
 
 **판이 다른 기기 사이의 동기화.** 동기화 봉투의 `schema` 는 행마다가 아니라 쓴 앱의 설정 DB 판이다. 그래서 3판 기기가 올린 **모든 행**(`language` 만이 아니라 용어·치환·프로필·프롬프트까지)을 2판 기기는 `newer_schema` 로 몫째 보류한다. 한쪽만 앱을 올리면 그동안 다른 쪽은 아무 몫도 받지 않고 앱을 올리라는 알림을 본다([동기화](sync.md) 「보류」). D-71 설계 그대로의 동작이고, 2판 앱이 모르는 `language` 행을 잘못 읽지 않게 하는 대가다.
 

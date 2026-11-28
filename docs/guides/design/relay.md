@@ -317,7 +317,7 @@ flowchart LR
 | `llm.budget_ms` | `u32` | 기기 `llm.budget_ms`. 1~120000 |
 | `selected_text` | `string?` | 받아쓰기 방식의 선택 텍스트 맥락(D-20). 맥락 용어도 릴레이가 core `selection::context_terms` 로 뽑는다 |
 
-STT 언어는 `OpenSession.utterance.language` 다(기기가 그 프로필의 언어 고르기로 정한 값, `Assembly::stt_settings`). 묶음 스키마 3판(D-76 작업 B)이 `language` 칸을 더하고 `dictionary` 를 합친 사전으로 바꿨다 — 2판 릴레이는 3판 묶음을 400 `schema` 로 거절해 그 발화가 단계별이 되고, 3판 릴레이는 2판 묶음(D-76 B 전 기기)을 내장 기본 층으로 읽는다(그때 기기의 정리 프롬프트가 그 층이었다). 기기의 `device_cleaner` 와 릴레이 세션이 같은 층으로 조립해 판 ID 가 같고, 동등 시험(`crates/host/tests/relay_parity.rs`)은 한 프로필(`messenger`)을 기본과 다른 층(혼용 칸 없음)으로 두고 견준다. 묶음 스키마 판(`BUNDLE_SCHEMA`)은 설정 DB 판을 옮겨 적은 상수이고(config 는 store 를 모른다), 릴레이와 host 의 시험(`the_bundle_schema_is_the_settings_db_schema`)이 둘이 같은지 본다.
+STT 언어는 `OpenSession.utterance.language` 다(기기가 그 프로필의 언어 고르기로 정한 값, `Assembly::stt_settings`). 묶음 스키마 3판(D-76 작업 B)이 `language` 칸을 더하고 `dictionary` 를 합친 사전으로 바꿨다 — 2판 릴레이는 3판 묶음을 400 `schema` 로 거절해 발화마다 단계별로 폴백하고(받아쓰기는 되지만 통합 처리가 아니다, 열기 왕복 하나가 는다), **그래서 앱과 릴레이를 함께 올린다**(`talkloft relay check` 가 묶음을 읽지 못하는 릴레이를 경고한다), 3판 릴레이는 2판 묶음(D-76 B 전 기기)을 내장 기본 층으로 읽는다(그때 기기의 정리 프롬프트가 그 층이었다). 기기의 `device_cleaner` 와 릴레이 세션이 같은 층으로 조립해 판 ID 가 같고, 동등 시험(`crates/host/tests/relay_parity.rs`)은 한 프로필(`messenger`)을 기본과 다른 층(혼용 칸 없음)으로 두고 견준다. 묶음 스키마 판(`BUNDLE_SCHEMA`)은 설정 DB 판을 옮겨 적은 상수이고(config 는 store 를 모른다), 릴레이와 host 의 시험(`the_bundle_schema_is_the_settings_db_schema`)이 둘이 같은지 본다.
 
 ### 게이트웨이
 

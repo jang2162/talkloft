@@ -101,3 +101,21 @@
 - **큰 팩:** `packs::limits` 에 `TERM_CHARS` 64(용어는 매 STT 요청 문맥과 정리 프롬프트 용어 목록에 실려 100개를 다 채워도 6,400자), `REPLACEMENT_CHARS` 200(`match`·`to`), `EXAMPLE_CHARS` 1,000(예시 `input`·`output`, 치환 시험 `input`·`expect`), `FILE_BYTES` 1 MiB 를 두었다. 글자 한도는 `parse_pack` 이 보므로 가져오기·설정 DB 본문 다시 읽기·쓰기 검증 모두에 걸린다. 파일 크기는 가져오는 파일에만 건다(`import::too_large`, CLI 는 파일을 열기 전 메타데이터로) — 본문은 JSON 으로 바뀌며 늘 수 있고 칸 한도가 이미 묶어서, 다시 읽을 때 크기로 거절해 DB 가 「읽지 못함」이 되는 일을 만들지 않는다. 내장 한국어 팩은 3.9 KB, 가장 긴 예시 151자다. 가져온 팩이 저장된 사용자가 아직 없어 판 올림 없이 조였다. 시험: config `huge_terms_examples_and_files_are_refused`(50만 자 용어·200만 자 예시·201자 `to`·6.5MB 본문 거절, 64자 용어 통과, 값을 진단에 싣지 않음), CLI `import_previews_the_full_layer_and_writes_only_with_yes` 에 6.5MB 파일 거절.
 - **검증을 조이는 판의 규칙:** language-packs.md 「가져온 팩」에 「앞으로 팩 검증을 조이는 판은 설정 DB 판 올림에서 기존 가져온 팩을 새 검증으로 검사해 맞지 않는 것을 끄고 사람에게 알린다」를 적었다. 코드는 바꾸지 않았다.
 - **nit:** 판 알림의 수(`PackNotice::changed`)를 값이 달라진 항목 중 사용자가 덮어쓴 것의 수로 바꿨다 — 사전 화면의 「팩 값이 바뀜」 수와 같다(상태 파일의 `changed` 키 모음은 그대로 전부). 문구도 「내 사전이 덮어쓴 항목 N개의 팩 값이 바뀌었어요」. 시험 host `the_notice_counts_only_changed_entries_the_user_overrides`. `pack_notice.rs` 머리 주석과 문서의 「공개된 팩 파일의 글」을 「가져온 팩은 개인 파일일 수 있어 그 용어·치환이 남는다(설정 DB 의 `language_pack` 행과 같은 내용, 로그에는 싣지 않음)」로 고쳤다. `PackSource::File → PackOrigin::Bundled` 는 그 값이 설정 화면에 오지 않는다는 까닭과 지우기 단추가 없는 쪽에 둔 까닭을 주석에 적고 `debug_assert` 를 붙였다.
+
+### 구분력 실증 (리뷰 반영)
+
+수정을 커밋(`7f3db2d`)한 뒤 하나씩 되돌리고 `git checkout HEAD -- <파일>` 로 복구했다. 끝에 `git status` 는 깨끗했다.
+
+| 되돌린 것 | 실패한 시험 |
+| --- | --- |
+| 용어 글자 한도를 뺌 | config `huge_terms_examples_and_files_are_refused` |
+| 예시 `output` 글자 한도를 뺌 | 같은 시험 |
+| `preview_file` 의 파일 크기 확인을 뺌 | 같은 시험. CLI 시험은 실패하지 않았다 — CLI 는 열기 전 메타데이터로 따로 거절해 두 겹이 서로를 덮는다(CLI 의 「열기 전에 본다」는 메모리 동작이라 시험으로 가르지 않았다) |
+| 알림 수가 덮어쓰지 않은 항목도 셈 | host `the_notice_counts_only_changed_entries_the_user_overrides`, `a_pack_revision_change_is_noticed_once…` |
+
+### 검증 (rebase 한 트리)
+
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`: 통과.
+- `cargo test --workspace --no-fail-fast`: 통과 2329 · 실패 0 · 무시 59(102개 시험 실행 파일).
+  - 진단: 처음 두 번은 `talkloft-opus` `encoder_label_matches_the_locked_version` 하나가 `Cargo.lock` NotFound 로 실패했다. 그 시험 실행 파일 안의 `CARGO_MANIFEST_DIR` 이 다른 세션의 임시 체크아웃 경로(`…/scratchpad/merge/crates/opus`)였다 — 이 워크트리의 `target/` 에 남은 남의 빌드를 cargo 가 다시 썼다. `cargo clean -p talkloft-opus` 뒤 통과했고, 이 브랜치의 변경과 무관하다.
+- UI(CI 와 같은 명령) `typecheck`·`lint`·`test`(353 통과)·`build` 통과. 바인딩 재생성(알림 수 주석).

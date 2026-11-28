@@ -104,6 +104,11 @@ class SensitiveLogDetectorTest : LintDetectorTest() {
         )
     }
 
+    /** 람다는 그것을 받는 호출이 내보내는 곳이 아니면 거기서 멈춘다 — 람다 안에서 넣는 것이 바깥 로그로 세지지 않는다. */
+    fun testALambdaStopsTheWalkUnlessItsCallIsASink() {
+        clean("""log.info("ime", "n=" + listOf(1).count { target.commitText(t.expose()) })""")
+    }
+
     // --- 막지 않을 꼴 ---
     fun testCommittingCountingAndOtherClassesAreClean() {
         clean(

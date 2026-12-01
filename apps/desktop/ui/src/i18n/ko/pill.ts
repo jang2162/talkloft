@@ -14,6 +14,8 @@ export const pill = {
     transcribing: "받아쓰는 중",
     cleaning: "정리 중",
     loadingModel: "모델을 올리는 중",
+    /** 통합 처리(D-74): 키를 뗀 뒤 릴레이가 꼬리 전사와 정리를 한 번에 하는 동안. */
+    relay: "릴레이에서 처리 중",
   },
   /** 프로필을 고른 길(`ProfilePick`)의 작은 표시. 기본 프로필이면 없다. */
   pick: {

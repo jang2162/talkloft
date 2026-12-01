@@ -127,7 +127,9 @@ export function Pill() {
         </span>
       </div>
       <div ref={partialBox} className={overflowing ? "pill-partial overflowing" : "pill-partial"} aria-label={text.partial}>
-        <span ref={partialLine}>{tailText(partial) || view.selection?.notice || text.listening}</span>
+        <span ref={partialLine}>
+          {tailText(partial) || view.selection?.notice || (view.warming ? text.stage.loadingModel : text.listening)}
+        </span>
       </div>
     </div>
   );

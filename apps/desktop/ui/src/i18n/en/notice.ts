@@ -51,5 +51,15 @@ export const notice = {
     llm_disabled: "LLM is off for this profile",
     rewrite_failed: "Couldn't rewrite the selection. It's unchanged",
   },
+  relayFallback: {
+    reason: {
+      timeout: "The relay didn't answer in time",
+      unavailable: "Couldn't reach the relay",
+      auth: "The relay refused this device's token",
+      invalid_output: "The relay's reply didn't fit",
+    },
+    inserted: (reason: string) => `${reason}, so this device processed it`,
+    failed: (reason: string) => `${reason}, and this device couldn't transcribe it either`,
+  },
   earlier: (text: string) => `Previous dictation: ${text}`,
 } satisfies Messages["notice"];

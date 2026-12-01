@@ -15,6 +15,7 @@ export const pill = {
     transcribing: "Transcribing",
     cleaning: "Cleaning up",
     loadingModel: "Loading model",
+    relay: "Processing on the relay",
   },
   pick: {
     hotkey: { mark: "Key", label: "Profile chosen by its own shortcut" },

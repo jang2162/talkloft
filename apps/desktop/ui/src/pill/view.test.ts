@@ -273,3 +273,45 @@ test("영어 화면: 단계·고른 방식·선택 칩·알림과 힌트", () =>
     assert.equal(notReady.hint?.text, "See the to-dos in the tray icon");
   });
 });
+
+test("통합 처리(D-74): 녹음 중 warming, 릴레이 단계와 그 준비 운전, 진행선은 첫째", () => {
+  const recording = pillView(
+    { state: "recording", profile: profile(), started_at_ms: 1000, selection: null, warming: true },
+    "dark",
+    true,
+  );
+  assert.equal(recording.kind === "recording" && recording.warming, true);
+  const relay = pillView(processing({ kind: "relay", loading_model: false }), "light", true);
+  assert.equal(relay.kind === "processing" && relay.stage, "릴레이에서 처리 중");
+  assert.equal(relay.kind === "processing" && relay.model, null);
+  assert.deepEqual(relay.kind === "processing" && relay.progress, { step: 1, steps: 2 });
+  const loading = pillView(processing({ kind: "relay", loading_model: true }), "light", true);
+  assert.equal(loading.kind === "processing" && loading.stage, "모델을 올리는 중");
+});
+
+test("릴레이 폴백 알림: 들어갔으면 경고, 받아쓰지 못했으면 오류, 사유마다 앞말(ko/en)", () => {
+  const inserted = noticeView({ kind: "relay_fallback", reason: "unavailable", inserted: true }, false, true);
+  assert.equal(inserted.text, "릴레이에 닿지 않아 이 기기에서 처리했어요");
+  assert.equal(inserted.tone, "warn");
+  assert.equal(inserted.icon, "alert");
+  assert.equal(inserted.hint, null);
+  const failed = noticeView({ kind: "relay_fallback", reason: "auth", inserted: false }, false, true);
+  assert.equal(failed.text, "릴레이가 이 기기의 토큰을 받지 않아 이 기기에서 처리했지만 받아쓰지 못했어요");
+  assert.equal(failed.tone, "error");
+  assert.equal(
+    noticeView({ kind: "relay_fallback", reason: "timeout", inserted: true }, true, true).text,
+    "앞 받아쓰기: 릴레이가 제때 답하지 않아 이 기기에서 처리했어요",
+  );
+  inLang("en", () => {
+    assert.equal(
+      noticeView({ kind: "relay_fallback", reason: "invalid_output", inserted: true }, false, true).text,
+      "The relay's reply didn't fit, so this device processed it",
+    );
+    assert.equal(
+      noticeView({ kind: "relay_fallback", reason: "unavailable", inserted: false }, false, true).text,
+      "Couldn't reach the relay, and this device couldn't transcribe it either",
+    );
+    const relay = pillView(processing({ kind: "relay", loading_model: false }), "dark", true);
+    assert.equal(relay.kind === "processing" && relay.stage, "Processing on the relay");
+  });
+});

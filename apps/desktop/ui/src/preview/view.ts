@@ -7,6 +7,8 @@ import type {
   PreviewSegment,
   TraceSummary,
 } from "../bindings";
+import { t } from "../i18n/index.ts";
+import { profileName } from "../i18n/profileName.ts";
 
 // 미리보기 패널(floating-ui.md 「미리보기 패널」)의 키 → 조작, 표시 문구. 순수 함수라 `view.test.ts` 가 시험한다.
 
@@ -388,16 +390,17 @@ export type KeyCap = { keys: string; label: string };
  */
 export function keyCaps(mode: PanelMode, mac: boolean, busy = false, command = false, replaceable = true): KeyCap[] {
   const cmd = mac ? "⌘" : "Ctrl+";
-  if (busy) return [cap("Esc", "멈추기"), cap("↑↓", "문장 이동")];
+  const k = t().preview.keys;
+  if (busy) return [cap("Esc", k.stop), cap("↑↓", k.move)];
   switch (mode) {
     case "edit_segment":
-      return [cap("↵", "고치기 끝"), cap("Esc", "고치기 취소")];
+      return [cap("↵", k.editDone), cap("Esc", k.editCancel)];
     case "edit_all":
-      return [cap(`${cmd}↵`, "전체 편집 끝"), cap("Esc", "전체 편집 취소")];
+      return [cap(`${cmd}↵`, k.editAllDone), cap("Esc", k.editAllCancel)];
     case "ask_target":
-      return [cap("←→", "고르기"), cap("↵", "넣기"), cap("Esc", "돌아가기")];
+      return [cap("←→", k.choose), cap("↵", k.insertChoice), cap("Esc", k.back)];
     case "browse":
-      return [...insertCaps(cmd, command, replaceable), cap("E", "고치기"), cap("Esc", "취소")];
+      return [...insertCaps(cmd, command, replaceable), cap("E", k.edit), cap("Esc", k.cancel)];
   }
 }
 
@@ -407,26 +410,25 @@ export function keyCaps(mode: PanelMode, mac: boolean, busy = false, command = f
  */
 export function allKeys(mode: PanelMode, mac: boolean, busy = false, command = false, replaceable = true): KeyCap[] {
   const cmd = mac ? "⌘" : "Ctrl+";
+  const k = t().preview.keys;
   if (busy) return keyCaps(mode, mac, busy);
   switch (mode) {
     case "edit_segment":
-      return [cap("↵", "고치기 끝"), cap("⇧↵", "줄바꿈"), cap("Esc", "고치기 취소")];
+      return [cap("↵", k.editDone), cap("⇧↵", k.newline), cap("Esc", k.editCancel)];
     case "edit_all":
-      return [cap(`${cmd}↵`, "전체 편집 끝"), cap("↵", "줄바꿈"), cap("Esc", "전체 편집 취소")];
+      return [cap(`${cmd}↵`, k.editAllDone), cap("↵", k.newline), cap("Esc", k.editAllCancel)];
     case "ask_target":
-      return [cap("←→ · Tab", "고르기"), cap("↵ · Space", "넣기"), cap("Esc", "돌아가기")];
+      return [cap("←→ · Tab", k.choose), cap("↵ · Space", k.insertChoice), cap("Esc", k.back)];
     case "browse":
       return [
         ...insertCaps(cmd, command, replaceable),
-        cap("↑↓", "문장 이동"),
-        cap("E", "고치기"),
-        ...(command
-          ? []
-          : [cap("R", "원문으로"), cap("Space 길게", "다시 말하기"), cap("1~9", "다른 프로필로 다시 정리")]),
-        cap("Delete", "지우기"),
-        cap(`${cmd}E`, "전체 편집"),
-        cap("I", "정보"),
-        cap("Esc", "취소"),
+        cap("↑↓", k.move),
+        cap("E", k.edit),
+        ...(command ? [] : [cap("R", k.revert), cap(k.holdSpace, k.respeak), cap("1~9", k.reclean)]),
+        cap("Delete", k.delete),
+        cap(`${cmd}E`, k.editAll),
+        cap("I", k.info),
+        cap("Esc", k.cancel),
       ];
   }
 }
@@ -436,17 +438,19 @@ function cap(keys: string, label: string): KeyCap {
 }
 
 function insertCaps(cmd: string, command: boolean, replaceable: boolean): KeyCap[] {
-  if (command && !replaceable) return [cap("↵", "클립보드에 남기기")];
-  if (command) return [cap("↵", "선택을 바꾸기"), cap(`${cmd}↵`, "바꾸고 Enter")];
-  return [cap("↵", "입력"), cap(`${cmd}↵`, "입력+전송")];
+  const k = t().preview.keys;
+  if (command && !replaceable) return [cap("↵", k.keepOnClipboard)];
+  if (command) return [cap("↵", k.replaceSelection), cap(`${cmd}↵`, k.replaceAndEnter)];
+  return [cap("↵", k.insert), cap(`${cmd}↵`, k.insertAndSend)];
 }
 
 /** 크게 바뀐 조각의 표시 문구. 바뀐 것이 없으면 `null`. */
 export function changeMark(segment: PreviewSegment): string | null {
+  const text = t().preview.changes;
   const parts: string[] = [];
-  if (segment.tone_changed) parts.push("말투 바뀜");
-  else if (segment.ending_changed) parts.push("어미 바뀜");
-  if (segment.words_changed) parts.push("많이 바뀜");
+  if (segment.tone_changed) parts.push(text.tone);
+  else if (segment.ending_changed) parts.push(text.ending);
+  if (segment.words_changed) parts.push(text.words);
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
@@ -454,13 +458,10 @@ export function changeMark(segment: PreviewSegment): string | null {
 export function opLabel(op: string | null): string | null {
   switch (op) {
     case "edit":
-      return "고침";
     case "revert":
-      return "원문";
     case "delete":
-      return "지움";
     case "respeak":
-      return "다시 말함";
+      return t().preview.ops[op];
     default:
       return null;
   }
@@ -473,11 +474,13 @@ export function appName(bundleId: string | null, names: ReadonlyMap<string, stri
 }
 
 /** 명령 방식 패널(D-20)의 두 칸 제목: 원래 선택 · 새 텍스트. */
-export const COMMAND_COLUMNS = { original: "원래 선택", rewritten: "새 텍스트" } as const;
+export function commandColumns(): { original: string; rewritten: string } {
+  return t().preview.columns;
+}
 
 /** 명령 방식 패널에서 선택을 바꿀 수 없을 때(편집할 수 없는 곳, D-66) 미리 보일 한 줄. 바꿀 수 있으면 `null`. */
 export function commandNote(command: { replaceable: boolean } | null): string | null {
-  return command && !command.replaceable ? "편집할 수 없는 곳이라 바꾸지 않고 클립보드에만 남겨요" : null;
+  return command && !command.replaceable ? t().preview.commandNotEditable : null;
 }
 
 /**
@@ -493,44 +496,55 @@ export function headLine(
   segments: PreviewSegment[],
   names: ReadonlyMap<string, string>,
   command: PreviewCommand | null,
-): { target: string | null; rest: string; warning: string | null } {
-  const target = appName(header.app_id, names) ?? "녹음을 시작한 앱";
+): { before: string; target: string | null; rest: string; warning: string | null } {
+  const text = t().preview.head;
+  const target = appName(header.app_id, names) ?? text.originalApp;
   if (command) {
     return command.replaceable
-      ? { target, rest: "의 선택을 바꿔요", warning: null }
-      : { target: null, rest: "클립보드에 남겨요", warning: null };
+      ? { before: text.replaceBefore, target, rest: text.replaceSelection, warning: null }
+      : { before: "", target: null, rest: text.keepOnClipboard, warning: null };
   }
   const changed = segments.filter((s) => s.op === "delete" || s.text !== s.original).length;
   return {
+    before: text.insertBefore,
     target,
-    rest: `에 넣어요 · ${changed > 0 ? `${changed}곳 바뀜` : "바뀐 곳 없음"}`,
-    warning: header.llm_note?.startsWith("fallback_") ? "정리 실패 · 원문" : null,
+    rest: text.insert(changed),
+    warning: cleanupFailed(header.llm_note) ? text.cleanupFailed : null,
   };
 }
 
+/**
+ * 정리 체인이 돌다 실패해 원문으로 끝났는가. 체인이 비어(`fallback_no_provider`) 원문인 것은 실패가 아니다 — core 의
+ * `fell_back` 과 evaluation.md 「폴백으로 세지 않는다」와 같은 판정이다.
+ */
+function cleanupFailed(note: string | null): boolean {
+  return note != null && note.startsWith("fallback_") && note !== "fallback_no_provider";
+}
+
 function llmNote(note: string | null): string {
-  if (!note) return "정리 안 함";
-  if (note.startsWith("fallback_")) return "정리 실패 — 원문";
-  if (note === "short_utterance") return "짧아서 정리 안 함";
-  if (note === "disabled") return "정리 끔";
+  const text = t().preview.summary;
+  if (!note) return text.noCleanup;
+  if (note === "fallback_no_provider") return text.noChain;
+  if (cleanupFailed(note)) return text.cleanupFailed;
+  if (note === "short_utterance") return text.tooShort;
+  if (note === "disabled") return text.cleanupOff;
   return note;
 }
 
 /** 정보 요약 줄들(LLM 제공자, STT 모델, 사전 치환, 프롬프트 버전, D-17·D-68). */
 export function summaryLines(summary: TraceSummary, header: PreviewHeader): string[] {
+  const text = t().preview.summary;
   const stt = [summary.stt_provider, summary.stt_model].filter(Boolean).join(" · ");
   const replaced =
-    summary.replacements.length > 0
-      ? summary.replacements.map((r) => `${r.from} → ${r.to}`).join(", ")
-      : "없음";
+    summary.replacements.length > 0 ? summary.replacements.map((r) => `${r.from} → ${r.to}`).join(", ") : text.none;
   const prompt = summary.prompt_version
-    ? `${summary.prompt_version.slice(0, 12)} (기본 ${summary.base_prompt_version ?? "?"})`
-    : "LLM 을 부르지 않음";
+    ? text.prompt(summary.prompt_version.slice(0, 12), summary.base_prompt_version ?? "?")
+    : text.noLlm;
   return [
-    `정리: ${header.llm_provider ?? llmNote(header.llm_note)}`,
-    `STT: ${stt || "알 수 없음"}`,
-    `사전 치환: ${replaced}`,
-    `프롬프트: ${prompt}`,
+    text.cleanup(header.llm_provider ?? llmNote(header.llm_note)),
+    text.stt(stt || text.unknown),
+    text.replacements(replaced),
+    text.promptLine(prompt),
   ];
 }
 
@@ -540,9 +554,9 @@ export function askTargetText(
   current: string | null,
   names: ReadonlyMap<string, string>,
 ): string {
-  const from = appName(original, names) ?? "녹음을 시작한 앱";
-  const now = appName(current, names) ?? "지금 앱";
-  return `${from}이(가) 더 이상 앞에 없어요. ${from}으로 돌아가 넣을까요, ${now}에 넣을까요?`;
+  const from = appName(original, names) ?? t().preview.head.originalApp;
+  const now = appName(current, names) ?? t().preview.ask.currentApp;
+  return t().preview.ask.text(from, now);
 }
 
 /**
@@ -550,7 +564,7 @@ export function askTargetText(
  * 없으면 `null`.
  */
 export function waitingText(waiting: number): string | null {
-  return waiting > 0 ? `뒤에 기다리는 받아쓰기 ${waiting}개 — 이 미리보기를 끝내면 이어서 입력해요` : null;
+  return waiting > 0 ? t().preview.waiting(waiting) : null;
 }
 
 /** 선택 칸을 조각 수 안으로. */
@@ -570,11 +584,12 @@ export function chipRow(
   profiles: PreviewProfile[],
   max = VISIBLE_CHIPS,
 ): { chips: { number: number; name: string; current: boolean }[]; more: number } {
+  // 이름은 기본 이름 그대로면 화면 언어의 이름이다(D-70 「기본 프로필 이름」).
   let shown = profiles.slice(0, max);
   const current = profiles.find((p) => p.current);
   if (current && !shown.includes(current) && shown.length > 0) shown = [...shown.slice(0, -1), current];
   return {
-    chips: shown.map((p) => ({ number: p.number, name: p.name, current: p.current })),
+    chips: shown.map((p) => ({ number: p.number, name: profileName(p), current: p.current })),
     more: profiles.length - shown.length,
   };
 }
@@ -701,11 +716,14 @@ function toParts(blocks: Block[]): DiffPart[] {
 /** 패널 안의 작업 표시. 다시 말하기는 그 조각에, 다시 정리는 패널 전체에 보인다. */
 export function busyText(busy: PreviewBusy | null): string | null {
   if (!busy) return null;
+  const text = t().preview.busy;
   switch (busy.kind) {
-    case "recleaning":
-      return busy.loading_model ? `모델을 올리는 중 · ${busy.profile}` : `정리 중 · ${busy.profile}`;
+    case "recleaning": {
+      const name = profileName({ id: busy.profile_id, name: busy.profile, name_is_default: busy.name_is_default });
+      return busy.loading_model ? text.loadingModel(name) : text.recleaning(name);
+    }
     case "respeaking":
-      return busy.recording ? "다시 말하는 중" : "정리 중";
+      return busy.recording ? text.respeaking : text.cleaning;
   }
 }
 
@@ -717,18 +735,8 @@ export function segmentBusyText(busy: PreviewBusy | null, index: number): string
 /** 한 번 보일 알림 문구. */
 export function noteText(note: PreviewNote | null): string | null {
   if (!note) return null;
-  switch (note.kind) {
-    case "discarded_edits":
-      return `고친 것 ${note.count}개를 버리고 다시 정리했어요`;
-    case "reclean_failed":
-      return "다시 정리하지 못했어요";
-    case "nothing_heard":
-      return "들리지 않았어요";
-    case "respeak_failed":
-      return "다시 말한 것을 받아쓰지 못했어요";
-    case "segment_gone":
-      return "다시 말한 문장을 찾지 못했어요";
-  }
+  const text = t().preview.notes;
+  return note.kind === "discarded_edits" ? text.discarded_edits(note.count) : text[note.kind];
 }
 
 /**

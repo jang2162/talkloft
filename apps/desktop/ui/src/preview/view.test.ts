@@ -32,6 +32,7 @@ import {
   waitingText,
   wordDiff,
 } from "./view.ts";
+import { setLang } from "../i18n/index.ts";
 
 const key = (over = {}) => ({ key: "", code: "", meta: false, ctrl: false, shift: false, composing: false, ...over });
 
@@ -318,11 +319,11 @@ test("다시 말하는 중 표시는 고른 줄이 아니라 다시 말하는 �
   const busy = { kind: "respeaking", index: 2, recording: true } as const;
   assert.equal(segmentBusyText(busy, 0), null);
   assert.equal(segmentBusyText(busy, 2), "다시 말하는 중");
-  assert.equal(segmentBusyText({ kind: "recleaning", profile: "문서", loading_model: false }, 0), null);
+  assert.equal(segmentBusyText({ kind: "recleaning", profile_id: "document", profile: "문서", name_is_default: true, loading_model: false }, 0), null);
   assert.equal(segmentBusyText(null, 0), null);
 });
 
-const chip = (number, name, current = false) => ({ number, id: `p${number}`, name, color: null, current });
+const chip = (number, name, current = false) => ({ number, id: `p${number}`, name, name_is_default: false, color: null, current });
 
 test("위쪽 줄 프로필 칩: 앞 셋과 「+N」, 지금 프로필은 넘쳐도 보인다", () => {
   const two = [chip(1, "AI 코딩 도구"), chip(2, "메신저", true)];
@@ -403,6 +404,7 @@ test("머리: 「→ <앱> 에 넣어요 · N곳 바뀜」, LLM 제공자는 머
     segment({ text: "지울 말", original: "지울 말", op: "delete" }),
   ];
   assert.deepEqual(headLine(header, segments, names, null), {
+    before: "",
     target: "Slack",
     rest: "에 넣어요 · 2곳 바뀜",
     warning: null,
@@ -420,14 +422,29 @@ test("머리: 체인이 모두 실패해 원문을 보이면 그렇다고 알린
   assert.equal(headLine({ ...header, llm_provider: null, llm_note: "short_utterance" }, [], names, null).warning, null);
 });
 
+test("머리·요약: 정리 체인이 비어 원문인 것(fallback_no_provider)은 실패로 알리지 않는다", () => {
+  const empty = { ...header, llm_provider: null, llm_note: "fallback_no_provider" };
+  assert.equal(headLine(empty, [segment()], names, null).warning, null);
+  const summary = { stt_provider: "local", stt_model: null, replacements: [], prompt_version: null, base_prompt_version: null };
+  assert.equal(summaryLines(summary, empty)[0], "정리: 정리 체인 없음");
+  assert.equal(summaryLines(summary, { ...empty, llm_note: "fallback_auth" })[0], "정리: 정리 실패 — 원문");
+  inLang("en", () => {
+    assert.equal(headLine(empty, [segment()], names, null).warning, null);
+    assert.equal(headLine({ ...empty, llm_note: "fallback_timeout" }, [segment()], names, null).warning, "Cleanup failed");
+    assert.equal(summaryLines(summary, empty)[0], "Cleanup: No cleanup chain");
+  });
+});
+
 test("머리: 명령 방식은 선택을 바꾸거나 클립보드에 남긴다고 말한다", () => {
   const rewritten = [segment({ text: "새 글", original: "새 글" })];
   assert.deepEqual(headLine(header, rewritten, names, { selected_text: "옛 글", replaceable: true }), {
+    before: "",
     target: "Slack",
     rest: "의 선택을 바꿔요",
     warning: null,
   });
   assert.deepEqual(headLine(header, rewritten, names, { selected_text: "옛 글", replaceable: false }), {
+    before: "",
     target: null,
     rest: "클립보드에 남겨요",
     warning: null,
@@ -832,4 +849,49 @@ test("편집할 수 없는 곳의 명령 패널은 Enter 가 클립보드에만 
   const all = caps(allKeys("browse", true, false, true, false)).join(" ");
   assert.match(all, /↵ 클립보드에 남기기/);
   assert.doesNotMatch(all, /바꾸기|⌘↵/);
+});
+
+function inLang(lang, body) {
+  setLang(lang);
+  try {
+    body();
+  } finally {
+    setLang("ko");
+  }
+}
+
+test("칩·다시 정리 표시는 기본 프로필 이름 그대로면 화면 언어의 이름이다(D-70)", () => {
+  const profiles = [
+    { number: 1, id: "ai_coding", name: "AI 코딩 도구", name_is_default: true, color: null, current: false },
+    { number: 2, id: "document", name: "문서", name_is_default: false, color: null, current: true },
+  ];
+  const busy = { kind: "recleaning", profile_id: "messenger", profile: "메신저", name_is_default: true, loading_model: false };
+  assert.deepEqual(chipRow(profiles).chips.map((c) => c.name), ["AI 코딩 도구", "문서"]);
+  assert.equal(busyText(busy), "정리 중 · 메신저");
+  inLang("en", () => {
+    assert.deepEqual(chipRow(profiles).chips.map((c) => c.name), ["AI Coding Tools", "문서"]);
+    assert.equal(busyText(busy), "Cleaning up · Messenger");
+    assert.equal(busyText({ ...busy, name_is_default: false, loading_model: true }), "Loading model · 메신저");
+  });
+});
+
+test("영어 화면: 머리 줄·키캡·알림·요약", () => {
+  inLang("en", () => {
+    const segments = [segment(), segment({ text: "그대로.", original: "그대로." })];
+    assert.deepEqual(headLine(header, segments, names, null), {
+      before: "Into ",
+      target: "Slack",
+      rest: "· 1 change",
+      warning: null,
+    });
+    assert.equal(headLine(header, [segments[1]], names, null).rest, "· no changes");
+    assert.equal(headLine(header, segments, names, { selected_text: "옛 글", replaceable: true }).before, "Replace selection in ");
+    assert.deepEqual(caps(keyCaps("browse", true)), ["↵ Insert", "⌘↵ Insert+Send", "E Edit", "Esc Cancel"]);
+    assert.match(caps(allKeys("browse", false)).join(" "), /Hold Space Say it again/);
+    assert.equal(noteText({ kind: "discarded_edits", count: 1 }), "Discarded 1 edit and cleaned up again");
+    assert.equal(waitingText(2), "2 dictations waiting — they'll be inserted after this preview");
+    assert.equal(askTargetText("com.tinyspeck.slackmacgap", null, names), "Slack is no longer in front. Go back and insert into Slack, or insert into the current app?");
+    assert.equal(changeMark({ ...segment(), tone_changed: true, words_changed: true }), "Tone changed · Changed a lot");
+    assert.equal(opLabel("respeak"), "Said again");
+  });
 });

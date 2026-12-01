@@ -377,6 +377,10 @@ impl State {
                     number,
                     id: p.id.clone(),
                     name: p.display_name().to_owned(),
+                    name_is_default: crate::default_profile_name::is_default_name(
+                        &p.id,
+                        p.name.as_deref(),
+                    ),
                     color: p.display.color.clone(),
                     current: open.current_profile.as_deref() == Some(p.id.as_str()),
                 })
@@ -2081,7 +2085,12 @@ impl Dictation {
             open.note = None;
             open.task = Some(PanelTask {
                 kind: PanelTaskKind::Reclean {
+                    profile_id: profile.id.clone(),
                     profile: profile.display_name().to_owned(),
+                    name_is_default: crate::default_profile_name::is_default_name(
+                        &profile.id,
+                        profile.name.as_deref(),
+                    ),
                     loading_model: false,
                 },
                 cancel: cancel.clone(),
@@ -3079,6 +3088,10 @@ fn pill_profile(profile: &Profile, source: ProfileSource) -> PillProfile {
     PillProfile {
         id: profile.id.clone(),
         name: profile.display_name().to_owned(),
+        name_is_default: crate::default_profile_name::is_default_name(
+            &profile.id,
+            profile.name.as_deref(),
+        ),
         color: profile.display.color.clone(),
         icon: profile.display.icon.clone(),
         source: match source {

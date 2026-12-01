@@ -74,7 +74,9 @@ pub(super) struct PanelTask {
 pub(super) enum PanelTaskKind {
     /// 다른 프로필로 다시 정리 중. `loading_model` 이면 준비 운전을 기다린다(D-60).
     Reclean {
+        profile_id: String,
         profile: String,
+        name_is_default: bool,
         loading_model: bool,
     },
     /// 조각 `index` 를 다시 말하는 중. `recording` 이 아니면 받아쓰기·정리 중이다.
@@ -85,10 +87,14 @@ impl PanelTask {
     fn view(&self) -> PreviewBusy {
         match &self.kind {
             PanelTaskKind::Reclean {
+                profile_id,
                 profile,
+                name_is_default,
                 loading_model,
             } => PreviewBusy::Recleaning {
+                profile_id: profile_id.clone(),
                 profile: profile.clone(),
+                name_is_default: *name_is_default,
                 loading_model: *loading_model,
             },
             PanelTaskKind::Respeak { index, recording } => PreviewBusy::Respeaking {
@@ -103,9 +109,12 @@ impl PanelTask {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PreviewBusy {
-    /// 다른 프로필로 다시 정리 중(`profile` 은 보일 이름).
+    /// 다른 프로필로 다시 정리 중(`profile` 은 보일 이름, `profile_id` 와 `name_is_default` 는 화면이 기본 프로필 이름을
+    /// 화면 언어로 고를 때 쓴다 — D-70 「기본 프로필 이름」).
     Recleaning {
+        profile_id: String,
         profile: String,
+        name_is_default: bool,
         loading_model: bool,
     },
     /// 조각 `index` 를 다시 말하는 중. `recording` 이 아니면 받아쓰기·정리 중.
@@ -135,6 +144,8 @@ pub struct PreviewProfile {
     pub number: u32,
     pub id: String,
     pub name: String,
+    /// 저장된 이름이 기본 YAML 의 이름 그대로다(D-70 「기본 프로필 이름」).
+    pub name_is_default: bool,
     pub color: Option<String>,
     /// 지금 결과를 낸 프로필이다.
     pub current: bool,

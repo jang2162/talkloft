@@ -2,6 +2,7 @@ import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from
 import { commands, events, type PillState } from "../bindings";
 import { elapsed } from "../format";
 import { Icon } from "../Icon";
+import { useT } from "../i18n/react";
 import { useTheme } from "../theme";
 import { levelBars, pillView, tailText, type PillHead } from "./view";
 
@@ -18,6 +19,8 @@ export function Pill() {
   const [partial, setPartial] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const theme = useTheme();
+  // 화면 언어가 바뀌면 다시 그린다(D-70).
+  const text = useT().pill;
   // 상태가 바뀐 뒤 도착한 앞 상태의 읽기 결과는 버린다(앞 녹음의 조각이 새 녹음에 남지 않게).
   const generation = useRef(0);
   // 조각 텍스트가 한 줄을 넘쳤는지. 넘치면 앞을 잘라 끝을 보이고, 아니면 왼쪽부터 보인다.
@@ -106,7 +109,7 @@ export function Pill() {
   return (
     <div className="pill pill-recording" style={{ "--profile": view.head.accent } as CSSProperties} role="status">
       <div className="pill-row">
-        <span className="pill-rec" role="img" aria-label="녹음 중" />
+        <span className="pill-rec" role="img" aria-label={text.recording} />
         <Head head={view.head} />
         <span className="pill-levels" aria-hidden>
           {levelBars(levels, BARS).map((h, i) => (
@@ -119,12 +122,12 @@ export function Pill() {
             {view.selection.mark}
           </span>
         )}
-        <span className="pill-time" aria-label="녹음한 시간">
+        <span className="pill-time" aria-label={text.elapsed}>
           {elapsed(now - (view.startedAt ?? now))}
         </span>
       </div>
-      <div ref={partialBox} className={overflowing ? "pill-partial overflowing" : "pill-partial"} aria-label="지금까지 받아쓴 것">
-        <span ref={partialLine}>{tailText(partial) || view.selection?.notice || "듣고 있어요"}</span>
+      <div ref={partialBox} className={overflowing ? "pill-partial overflowing" : "pill-partial"} aria-label={text.partial}>
+        <span ref={partialLine}>{tailText(partial) || view.selection?.notice || text.listening}</span>
       </div>
     </div>
   );

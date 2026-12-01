@@ -8,6 +8,7 @@ import {
   type PreviewView,
 } from "../bindings";
 import { commandErrorText } from "../format";
+import { useT } from "../i18n/react";
 import { Icon } from "../Icon";
 import {
   allKeys,
@@ -18,7 +19,7 @@ import {
   CompositionTracker,
   changeMark,
   chipRow,
-  COMMAND_COLUMNS,
+  commandColumns,
   commandNote,
   clampIndex,
   ESCAPE_SETTLE_MS,
@@ -63,7 +64,11 @@ export function Preview() {
   const [help, setHelp] = useState(false);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [askChoice, setAskChoice] = useState<AskChoice>("original");
-  const [error, setError] = useState<string | null>(null);
+  // 문장이 아니라 오류 코드를 쥔다 — 화면 언어가 바뀌면 그 언어로 다시 그린다(D-70).
+  const [error, setError] = useState<CommandError | null>(null);
+  // 화면 언어가 바뀌면 다시 그린다(D-70).
+  const messages = useT().preview;
+  const text = messages.ui;
   const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
   const root = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -148,7 +153,7 @@ export function Preview() {
     else root.current?.focus();
   }, [open, mode, askChoice]);
 
-  const fail = (e: CommandError) => setError(commandErrorText(e));
+  const fail = (e: CommandError) => setError(e);
 
   // 진단 한 줄을 보내는 최신 함수(아래 `trace`). 렌더 앞쪽에서 만든 콜백도 부를 수 있게 ref 로 둔다.
   const traceRef = useRef<(e: Event, decision?: string | null) => void>(() => {});
@@ -384,7 +389,7 @@ export function Preview() {
             className="preview-editor preview-editor-all"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            aria-label="전체 편집"
+            aria-label={text.editAll}
           />
         </li>
       ) : (
@@ -424,7 +429,7 @@ export function Preview() {
                     rows={1}
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
-                    aria-label={`${i + 1}번 문장 고치기`}
+                    aria-label={text.editSegment(i + 1)}
                   />
                 ) : showDiff ? (
                   <span className="preview-text">
@@ -433,7 +438,7 @@ export function Preview() {
                         part.text
                       ) : (
                         <span key={k} className={`preview-${part.kind}`}>
-                          <span className="visually-hidden">{part.kind === "del" ? "지운 말 " : "넣은 말 "}</span>
+                          <span className="visually-hidden">{part.kind === "del" ? text.deleted : text.inserted}</span>
                           {part.text}
                         </span>
                       ),
@@ -442,7 +447,10 @@ export function Preview() {
                 ) : (
                   <span className="preview-text">{deleted ? segment.original : segment.text}</span>
                 )}
-                {showDiff && <span className="preview-original">말한 그대로: {segment.original}</span>}
+                {showDiff && <span className="preview-original">
+                    {text.spoken}
+                    {segment.original}
+                  </span>}
               </div>
               {segmentBusyText(view.busy, i) && (
                 <span className="preview-busy">{segmentBusyText(view.busy, i)}</span>
@@ -461,18 +469,20 @@ export function Preview() {
   );
   const head = headLine(view.header, view.segments, names, view.command);
   const chips = chipRow(view.profiles);
+  const columns = commandColumns();
   const capArgs = [mode, MAC, view.busy !== null, view.command !== null, view.command?.replaceable ?? true] as const;
   return (
     <div className="preview" ref={root} tabIndex={-1}>
       <header className="preview-head">
         <Icon name="chev" className="preview-head-mark" />
         <span className="preview-head-text">
+          {head.target && head.before}
           {head.target && <b>{head.target}</b>}
           <span className="preview-head-rest">{head.target ? ` ${head.rest}` : head.rest}</span>
         </span>
         {head.warning && <span className="preview-head-warning">{head.warning}</span>}
         {chips.chips.length > 0 && (
-          <span className="preview-profiles" aria-label="번호 키로 다른 프로필로 다시 정리">
+          <span className="preview-profiles" aria-label={text.chips}>
             {chips.chips.map((chip) => (
               <button
                 key={chip.number}
@@ -487,7 +497,7 @@ export function Preview() {
               </button>
             ))}
             {chips.more > 0 && (
-              <span className="preview-profile more" aria-label={`프로필 ${chips.more}개 더(번호 키로 고름)`}>
+              <span className="preview-profile more" aria-label={text.moreChips(chips.more)}>
                 +{chips.more}
               </span>
             )}
@@ -498,7 +508,7 @@ export function Preview() {
           tabIndex={-1}
           className="preview-info"
           aria-pressed={info}
-          aria-label="이 발화의 처리 요약"
+          aria-label={text.info}
           onClick={() => act({ kind: "info" })}
         >
           <Icon name="info" />
@@ -513,12 +523,12 @@ export function Preview() {
       )}
       {view.command ? (
         <div className="preview-compare">
-          <section className="preview-compare-original" aria-label={COMMAND_COLUMNS.original}>
-            <h2>{COMMAND_COLUMNS.original}</h2>
+          <section className="preview-compare-original" aria-label={columns.original}>
+            <h2>{columns.original}</h2>
             <p>{view.command.selected_text}</p>
           </section>
-          <section className="preview-compare-rewritten" aria-label={COMMAND_COLUMNS.rewritten}>
-            <h2>{COMMAND_COLUMNS.rewritten}</h2>
+          <section className="preview-compare-rewritten" aria-label={columns.rewritten}>
+            <h2>{columns.rewritten}</h2>
             {segmentList}
           </section>
         </div>
@@ -545,7 +555,7 @@ export function Preview() {
                   submit(ask.enter, choice);
                 }}
               >
-                {choice === "original" ? "원래 앱에 넣기" : "지금 앱에 넣기"}
+                {messages.ask[choice]}
               </button>
             ))}
           </div>
@@ -557,7 +567,7 @@ export function Preview() {
       {waitingText(view.waiting) && <p className="preview-waiting">{waitingText(view.waiting)}</p>}
       {error && (
         <p className="preview-error" role="alert">
-          {error}
+          {commandErrorText(error)}
         </p>
       )}
       <footer className="preview-keys">
@@ -573,21 +583,21 @@ export function Preview() {
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => setHelp((on) => !on)}
         >
-          <kbd>?</kbd> 모든 키
+          <kbd>?</kbd> {text.allKeys}
         </button>
       </footer>
       {/* 겹침이 열린 것을 화면 읽기 프로그램에 알린다(겹침은 포커스를 받지 않는다). */}
       <span className="visually-hidden" aria-live="polite">
-        {help ? "모든 키를 펼쳤어요" : ""}
+        {help ? text.allKeysOpened : ""}
       </span>
       {help && (
         // 포커스를 옮기지 않는 겹침이라(키는 패널 루트·편집 칸이 받는다) dialog 가 아니라 region 이다. 클릭해도 편집 칸
         // 포커스를 뺏지 않는다.
-        <div className="preview-help" role="region" aria-label="모든 키" onMouseDown={(e) => e.preventDefault()}>
+        <div className="preview-help" role="region" aria-label={text.allKeys} onMouseDown={(e) => e.preventDefault()}>
           <div className="preview-help-head">
-            <b>모든 키</b>
+            <b>{text.allKeys}</b>
             <span>
-              <kbd>?</kbd> 로 닫기
+              <kbd>?</kbd> {text.closeHelp}
             </span>
           </div>
           <ul>

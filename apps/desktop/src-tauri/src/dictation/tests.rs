@@ -1293,7 +1293,7 @@ async fn dedicated_profile_hotkey_overrides_the_app_match() {
     assert_eq!(*rig.stt.asked.lock().unwrap(), vec!["local"]);
     let pills = rig.ui.pills.lock().unwrap().clone();
     assert!(
-        matches!(&pills[0], PillState::Recording { profile: Some(p), .. } if p.source == ProfilePick::Hotkey && p.name == "AI 코딩 도구"),
+        matches!(&pills[0], PillState::Recording { profile: Some(p), .. } if p.source == ProfilePick::Hotkey && p.name == "AI 코딩 도구" && p.name_is_default),
         "{pills:?}"
     );
 }
@@ -3866,6 +3866,68 @@ async fn reclean_numbers_are_the_enabled_profiles_in_order() {
     let view = rig.dictation.preview_view().unwrap();
     let ids: Vec<_> = view.profiles.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(ids, vec!["messenger", "document"]);
+    rig.dictation.preview_cancel().unwrap();
+    processing.await.unwrap();
+}
+
+/// 번호 칩·다시 정리 표시는 기본 프로필 이름 그대로인지(`name_is_default`)를 싣는다 — 화면은 그때만 화면 언어의 이름을
+/// 보인다(D-70 「기본 프로필 이름」). 이름을 고친 프로필은 저장된 이름 그대로 보인다.
+#[tokio::test]
+async fn preview_profiles_carry_whether_the_name_is_the_default() {
+    let rig = preview_rig("preview", vec![slack()]);
+    rig.llm.set(FakeLlm::new(
+        "anthropic-fast",
+        vec![llm_ok(CLEANED), llm_ok(POLISHED), llm_ok(CLEANED)],
+    ));
+    let processing = rig.speak();
+    let view = rig.wait_preview().await;
+    assert!(
+        view.profiles.iter().all(|p| p.name_is_default),
+        "{:?}",
+        view.profiles
+    );
+    rig.reload(|dir| {
+        let path = dir.join("profiles.yaml");
+        let text = fs::read_to_string(&path)
+            .unwrap()
+            .replace("    name: 문서\n", "    name: 내 문서\n");
+        fs::write(&path, text).unwrap();
+    });
+    let view = rig.dictation.preview_view().unwrap();
+    let flags: Vec<_> = view
+        .profiles
+        .iter()
+        .map(|p| (p.id.as_str(), p.name.as_str(), p.name_is_default))
+        .collect();
+    assert_eq!(
+        flags,
+        vec![
+            ("ai_coding", "AI 코딩 도구", true),
+            ("messenger", "메신저", true),
+            ("document", "내 문서", false)
+        ]
+    );
+    let view = rig.dictation.preview_reclean(1).unwrap();
+    assert!(
+        matches!(
+            &view.busy,
+            Some(PreviewBusy::Recleaning { profile_id, profile, name_is_default: true, .. })
+                if profile_id == "ai_coding" && profile == "AI 코딩 도구"
+        ),
+        "{:?}",
+        view.busy
+    );
+    rig.wait_idle().await;
+    let view = rig.dictation.preview_reclean(3).unwrap();
+    assert!(
+        matches!(
+            &view.busy,
+            Some(PreviewBusy::Recleaning { profile_id, name_is_default: false, .. }) if profile_id == "document"
+        ),
+        "{:?}",
+        view.busy
+    );
+    rig.wait_idle().await;
     rig.dictation.preview_cancel().unwrap();
     processing.await.unwrap();
 }

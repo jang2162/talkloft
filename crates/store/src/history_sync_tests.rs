@@ -139,6 +139,39 @@ fn a_received_version_of_a_local_row_keeps_the_local_trace_columns() {
     assert_eq!(got.fields.chunks_json, Some(SensitiveText::new("[]")));
 }
 
+/// 통계(D-82)는 `audio_ms` 가 빈 발화를 「다른 기기에서 받아 재는 값이 없는 발화」로 가른다. 받은 발화는 그 열이 비고, 이
+/// 기기가 쓴 발화가 같은 판으로 돌아와도 그 열이 남는다.
+#[test]
+fn received_utterances_reach_the_stats_rows_without_measurements() {
+    let mut store = Store::open_in_memory().unwrap();
+    let local = store.register_device("here").unwrap();
+    let other = dev(7);
+    let theirs = UtteranceId::new();
+    store
+        .write_history(|w| -> Result<()> {
+            w.put_received(&device_row(other, 10, "laptop"))?;
+            w.put_received(&utterance_row(theirs, other, 20))
+        })
+        .unwrap();
+    let mine = UtteranceId::new();
+    let mut fields = UtteranceFields::new(UtteranceStatus::Inserted);
+    fields.audio_ms = Some(1_200);
+    store
+        .insert_utterance(&NewUtterance {
+            id: mine,
+            device_id: local.id,
+            fields,
+        })
+        .unwrap();
+    let mut back = utterance_row(mine, local.id, 30);
+    back.updated_at = UnixMillis(i64::MAX / 2);
+    store.write_history(|w| w.put_received(&back)).unwrap();
+
+    let rows = store.stats_rows(&crate::StatsQuery::default()).unwrap();
+    let audio: Vec<Option<i64>> = rows.iter().map(|r| r.audio_ms).collect();
+    assert_eq!(audio, vec![None, Some(1_200)]);
+}
+
 #[test]
 fn a_non_canonical_id_and_a_missing_reference_are_refused() {
     let mut store = Store::open_in_memory().unwrap();

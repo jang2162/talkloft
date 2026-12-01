@@ -1,7 +1,7 @@
 # 사용 통계 대시보드 (D-18)
 
 - 상태: 확정 (2026-10-10). 후속 9단계. 구현 (2026-11-03, 무음 트랙 순서 5, [판단 기록](../../superpowers/reports/2026-11-03-stats-dashboard.md)). 통계 재료는 MVP 1단계 기록(D-10)에 이미 있다.
-- 관련 결정: [D-18](../../adr/d-18-stats-dashboard.md), [D-57](../../adr/d-57-stats-computation.md)(계산 자리와 지난 기간), [D-78](../../adr/d-78-insert-failed-status.md)(`insert_failed` 는 입력 성공이 아님), [D-68](../../adr/d-68-desktop-ui-redesign.md)(화면 배치), [D-10 저장소](storage.md), [D-17 플레이그라운드](playground.md)
+- 관련 결정: [D-18](../../adr/d-18-stats-dashboard.md), [D-57](../../adr/d-57-stats-computation.md)(계산 자리와 지난 기간), [D-78](../../adr/d-78-insert-failed-status.md)(`insert_failed` 는 입력 성공이 아님), [D-82](../../adr/d-82-stats-skip-unmeasured-rows.md)(받은 기록은 재는 값 지표에서 뺌), [D-68](../../adr/d-68-desktop-ui-redesign.md)(화면 배치), [D-10 저장소](storage.md), [D-17 플레이그라운드](playground.md)
 
 얼마나 썼는지, 얼마나 시간을 아꼈는지, 품질과 비용이 어떤지를 한 화면에서 본다. 모든 수치는 로컬 SQLite 기록(`utterance`, `correction`)에서 계산하고 밖으로 보내지 않는다. 같은 수치를 앱 화면, CLI, MCP로 제공해 에이전트에게 "이번 달 사용량 정리해 줘"처럼 물을 수도 있게 한다. 셋은 core `stats`가 만든 같은 보고서(JSON)를 받는다.
 
@@ -16,9 +16,9 @@
 | 묶음 | 지표 | 계산 |
 | --- | --- | --- |
 | 사용량 | 받아쓰기 횟수, 입력한 글자 수·단어 수, 말한 시간 | 입력 성공 발화 수, `final_text`의 글자(유니코드 스칼라, 공백 포함) 수와 공백으로 나눈 조각 수, `audio_ms` 합 |
-| 절약한 시간 | 타이핑했다면 걸렸을 시간 − (말한 시간 + 처리 대기 시간 + 미리보기 편집 시간) | `글자 수 × 60000 ÷ typing_cpm − (audio_ms + latency_ms + preview_ms)`(ms, 빈 값은 0)을 입력 성공 발화로 더한다. 음수도 그대로 둔다. 타이핑 속도는 설정값 `stats.typing_cpm`(분당 글자 수, 기본 300). `latency_ms`는 키를 뗀 뒤 입력(미리보기면 미리보기가 뜰 때)까지, `preview_ms`는 그 뒤 입력까지라 겹치지 않는다 |
+| 절약한 시간 | 타이핑했다면 걸렸을 시간 − (말한 시간 + 처리 대기 시간 + 미리보기 편집 시간) | `글자 수 × 60000 ÷ typing_cpm − (audio_ms + latency_ms + preview_ms)`(ms, 빈 값은 0)을 재는 값이 있는 입력 성공 발화로 더한다(다른 기기에서 받은 발화는 글자 수까지 빼고 뺀 수를 `saved.unmeasured` 로 싣는다, [D-82](../../adr/d-82-stats-skip-unmeasured-rows.md)). 음수도 그대로 둔다. 타이핑 속도는 설정값 `stats.typing_cpm`(분당 글자 수, 기본 300). `latency_ms`는 키를 뗀 뒤 입력(미리보기면 미리보기가 뜰 때)까지, `preview_ms`는 그 뒤 입력까지라 겹치지 않는다 |
 | 사용 패턴 | 요일×시간대 사용량, 프로필별·앱별 비율 | `created_at`(로컬 시각), `profile_id`, `app_id`. 비율은 받아쓰기 횟수 기준 |
-| 품질 | 사용자 수정 비율, 미리보기에서 고친 비율, 말투 변화 비율, 출력 검사 실패 비율 | 수정: 살아 있는 `correction`(`history_edit`·`fix_last`)이 있는 발화 ÷ 입력 성공. 미리보기: `preview_edit_count > 0` ÷ `output_mode = preview`(D-19). 말투: `tone_shift`가 있거나 `ending_changes > 0`(플레이그라운드 `--tone-changed`와 같은 판정, D-17) ÷ 말투를 잰 발화. 출력 검사: `guard_json`에 `passed: false`인 응답이 있는 발화 ÷ 보고서가 있는 발화. 프로필별 말투 변화도 함께 낸다 |
+| 품질 | 사용자 수정 비율, 미리보기에서 고친 비율, 말투 변화 비율, 출력 검사 실패 비율 | 수정: 살아 있는 `correction`(`history_edit`·`fix_last`)이 있는 발화 ÷ 입력 성공. 미리보기: `preview_edit_count > 0` ÷ `output_mode = preview`(D-19). 분모에서 다른 기기에서 받은 발화를 빼고 그 수를 `preview_unmeasured` 로 싣는다(D-82). 말투: `tone_shift`가 있거나 `ending_changes > 0`(플레이그라운드 `--tone-changed`와 같은 판정, D-17) ÷ 말투를 잰 발화. 출력 검사: `guard_json`에 `passed: false`인 응답이 있는 발화 ÷ 보고서가 있는 발화. 프로필별 말투 변화도 함께 낸다 |
 | 속도 | 키를 뗀 뒤 입력(또는 미리보기 표시)까지 p50·p90 추이, STT 꼬리 시간, LLM 시간 | `latency_ms`, `stt_tail_ms`, `llm_ms`. 백분위는 최근접 순위(정렬 뒤 `ceil(q × n)`번째). LLM 시간에는 LLM 요청을 실제로 보낸 발화만 넣는다(`llm_provider`가 있거나 `llm_params_json`이 빈 배열이 아님 — 체인이 비었거나(`fallback_no_provider`), 예산이 끝나 건너뛰었거나, 키가 없어 요청을 만들지 않은 칸뿐인 발화는 `llm_ms`가 0이어도 뺀다. 안정성의 「LLM을 부른 발화」보다 좁다) |
 | 안정성 | 폴백 비율과 사유별 건수, 붙여넣기 미확인 건수, 입력하지 못한 건수 | 폴백: `llm_skipped_reason`이 `fallback_*` ÷ LLM을 부른 발화(`llm_provider`가 있거나 사유가 `fallback_*`). 사유별 건수는 `llm_skipped_reason` 전체. `traces list --fallback`과 같은 판정(체인 안 실패·STT 실패 포함)을 `provider_failures`로 따로 싣는다. 상태별 건수, `insert_unconfirmed` 건수, `insert_failed` 건수(D-78) |
 | 비용 | LLM 제공자별 토큰 수와 예상 비용 | 제공자 ID·모델별 `llm_input_tokens`·`llm_output_tokens` 합 × 설정의 단가(`입력 ÷ 1e6 × input_per_mtok + 출력 ÷ 1e6 × output_per_mtok`). 단가는 앱에 넣지 않고 사용자가 기기 설정의 `stats.prices`에 적는다(가격이 자주 바뀜. 화면 칸은 없고 `config.yaml` 가져오기로). 단가가 없는 제공자는 비용 대신 토큰만, 통화별로 따로 더한다. 토큰이 비어 있는 발화 수를 함께 싣는다 |
@@ -26,7 +26,7 @@
 
 절약한 시간은 추정치다. 화면에 계산식과 타이핑 속도 설정값을 함께 보여 준다.
 
-기록에 값이 비는 경우: 토큰은 성공한 제공자의 것만 기록된다(실패한 시도의 토큰은 없다 — 비용은 그만큼 적게 나온다). 미리보기 열(`preview_ms`·`preview_edit_count`·`output_mode`)은 미리보기(D-19)가 들어오기 전 기록에는 비어 있어 0·「해당 없음」으로 보인다. 기록 동기화(D-71 작업 D)로 다른 기기에서 받은 발화는 결과 글·상태·앱·프로필·`mode`·`output_mode`·시각만 있고 재는 값(`audio_ms`·`latency_ms`·`preview_ms`·`stt_tail_ms`·`llm_ms`·토큰·`preview_edit_count`·`dictionary_hits_json`·`tone_shift` 등)이 비어 있다([동기화](sync.md) 「받아쓰기 기록 몫」). 그래서 받은 발화는 횟수·글자 수·사용 패턴·수정 비율·상태별 건수에는 들지만 말한 시간·속도·비용·사전·말투·출력 검사에는 들지 않는다. 두 지표는 틀어진다: **절약한 시간은 빈 값을 0으로 더하므로 받은 발화만큼 크게 나오고**(타이핑 추정 시간에서 뺄 말한 시간·대기 시간이 0), 미리보기에서 고친 비율은 받은 미리보기 발화만큼 낮게 나온다(분모 `output_mode = preview` 에는 들고 분자 `preview_edit_count` 는 비었다).
+기록에 값이 비는 경우: 토큰은 성공한 제공자의 것만 기록된다(실패한 시도의 토큰은 없다 — 비용은 그만큼 적게 나온다). 미리보기 열(`preview_ms`·`preview_edit_count`·`output_mode`)은 미리보기(D-19)가 들어오기 전 기록에는 비어 있어 0·「해당 없음」으로 보인다. 기록 동기화(D-71 작업 D)로 다른 기기에서 받은 발화는 결과 글·상태·앱·프로필·`mode`·`output_mode`·시각만 있고 재는 값(`audio_ms`·`latency_ms`·`preview_ms`·`stt_tail_ms`·`llm_ms`·토큰·`preview_edit_count`·`dictionary_hits_json`·`tone_shift` 등)이 비어 있다([동기화](sync.md) 「받아쓰기 기록 몫」). 그래서 받은 발화는 횟수·글자 수·사용 패턴·수정 비율·상태별 건수에는 들지만 말한 시간·속도·비용·사전·말투·출력 검사에는 들지 않는다. 재는 값으로 내는 두 지표는 받은 발화를 건너뛴다([D-82](../../adr/d-82-stats-skip-unmeasured-rows.md)): **절약한 시간은 재는 값이 있는 발화만 더하고**(타이핑 추정 시간의 글자 수도 그 발화의 것만 — 빈 값을 0으로 더하면 받은 발화만큼 부푼다), **미리보기에서 고친 비율은 분모에서 받은 발화를 뺀다**(받은 미리보기 발화는 `output_mode = preview` 만 있고 `preview_edit_count` 가 비었다). 지난 기간 요약과 `--by` 묶음도 같다. 받은 발화는 `audio_ms` 가 빈 것으로 가른다 — 이 기기의 기록은 상태와 상관없이 `audio_ms` 를 늘 채우므로 미리보기 이전 기록과 이 기기의 실패 발화는 지금처럼 센다. 뺀 수는 `saved.unmeasured`·`quality.preview_unmeasured` 로 싣고, 화면은 1건 이상이면 절약한 시간 설명과 「미리보기 수정」 타일에 「다른 기기에서 받은 기록 N건은 이 값에 들지 않아요」를 한 줄 보인다(한·영, 0건이면 숨김).
 
 ## 기간과 시간대
 

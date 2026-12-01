@@ -52,6 +52,7 @@ export type StatsReport = {
     preview_ms: number;
     typing_cpm: number;
     formula: string;
+    unmeasured: number;
   };
   pattern: { heatmap: { weekday: number; hour: number; dictations: number }[]; profiles: Share[]; apps: Share[] };
   quality: {
@@ -61,6 +62,7 @@ export type StatsReport = {
     preview: number;
     preview_edited: number;
     preview_edit_rate: number | null;
+    preview_unmeasured: number;
     tone_checked: number;
     tone_changed: number;
     tone_change_rate: number | null;
@@ -441,6 +443,13 @@ export function fallbackReasonText(key: string): string {
   return lookup(t().stats.quality.reasons, key) ?? key;
 }
 
+/**
+ * 재는 값이 없어 지표에서 뺀 받은 기록(다른 기기에서 동기화한 발화, D-82)의 안내 한 줄. 0건이면 보이지 않는다(`null`).
+ */
+export function unmeasuredNote(n: number): string | null {
+  return n > 0 ? t().stats.unmeasured(n) : null;
+}
+
 export type QualityTile = { key: string; label: string; value: string; detail: string | null; warn: boolean; title: string };
 
 /**
@@ -471,7 +480,7 @@ export function qualityTiles(report: Pick<StatsReport, "quality" | "stability">)
       key: "preview_edited",
       label: text.previewEdited,
       value: percentText(q.preview_edit_rate),
-      detail: null,
+      detail: unmeasuredNote(q.preview_unmeasured),
       warn: false,
       title: text.previewEditedTitle(q.preview, q.preview_edited),
     },

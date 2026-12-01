@@ -40,6 +40,7 @@ import {
   toneHints,
   typingHint,
   typingSubmit,
+  unmeasuredNote,
   weekdays,
 } from "./statsLogic";
 import { CommitInput, Group, Icon, IconButton, Row, Split } from "./ui";
@@ -441,6 +442,7 @@ function SavedKpi({ report, previous, onSaved }: { report: StatsReport; previous
             <IconButton icon="x" label={tx().kpi.close} onClick={() => setOpen(false)} />
           </div>
           <p className="formula">{tx().kpi.formula(s.formula)}</p>
+          {unmeasuredNote(s.unmeasured) && <p className="formula">{unmeasuredNote(s.unmeasured)}</p>}
           <dl className="saved-items">
             <dt>{tx().kpi.typed}</dt>
             <dd>{durationText(s.typing_ms)}</dd>

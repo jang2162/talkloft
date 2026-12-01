@@ -7,6 +7,10 @@
 //! 「입력 성공」은 `status` 가 `inserted`·`insert_unconfirmed`·`clipboard_only` 인 발화다(결과 텍스트를 사용자가
 //! 받았다). 앱이 넣지 못했다고 알린 `insert_failed` 는 들지 않는다(D-78). 사용량·절약·패턴·품질·속도·사전은 그
 //! 발화로, 안정성·비용은 톰스톤이 아닌 모든 발화로 센다.
+//!
+//! 다른 기기에서 받은 발화(기록 동기화, D-71 작업 D)는 재는 값이 비어 있다. 재는 값으로 내는 지표(절약한 시간, 미리보기에서
+//! 고친 비율)는 그 발화를 건너뛰고 건너뛴 수를 함께 싣는다(D-82, [`measured`]). 횟수·글자 수·패턴·수정 비율·상태별 건수에는
+//! 그대로 든다.
 
 mod period;
 
@@ -235,6 +239,8 @@ pub struct Saved {
     pub preview_ms: i64,
     pub typing_cpm: u32,
     pub formula: &'static str,
+    /// 재는 값이 없어 이 식에서 뺀 입력 성공 발화(다른 기기에서 받은 기록, D-82). `typing_ms` 도 이 발화의 글자를 세지 않는다.
+    pub unmeasured: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -271,6 +277,8 @@ pub struct Quality {
     pub preview: u64,
     pub preview_edited: u64,
     pub preview_edit_rate: Option<f64>,
+    /// 미리보기로 갔지만 재는 값이 없어 `preview` 에서 뺀 발화(다른 기기에서 받은 기록, D-82).
+    pub preview_unmeasured: u64,
     /// 말투 판정이 있는 발화와 그중 말투가 바뀐 것.
     pub tone_checked: u64,
     pub tone_changed: u64,
@@ -461,6 +469,13 @@ pub fn token_cost(input_tokens: i64, output_tokens: i64, price: &Price) -> f64 {
         + output_tokens as f64 / 1e6 * price.output_per_mtok
 }
 
+/// 이 기기가 재는 값을 기록한 발화인가(D-82). 이 기기의 기록은 `trace.rs` 의 한 길(`Trace::to_new_utterance`)로만 쓰이고 그 길은 상태와 상관없이
+/// `audio_ms` 를 늘 채운다. 다른 기기에서 받은 발화는 동기화하는 열(결과 글·상태·앱·프로필·`mode`·`output_mode`·시각)만
+/// 있어 `audio_ms` 가 비었다. 미리보기(D-19) 이전 기록의 빈 미리보기 열이나 이 기기의 실패 발화는 여기서 갈리지 않는다.
+pub fn measured(r: &StatsRow) -> bool {
+    r.audio_ms.is_some()
+}
+
 fn rate(part: u64, whole: u64) -> Option<f64> {
     (whole > 0).then(|| part as f64 / whole as f64)
 }
@@ -560,6 +575,10 @@ struct Usage {
     dictations: u64,
     chars: i64,
     words: i64,
+    /// 재는 값이 있는 발화의 글자 — 절약한 시간의 타이핑 추정은 이것만 센다(D-82).
+    measured_chars: i64,
+    /// 재는 값이 없는 발화 수(D-82).
+    unmeasured: u64,
     spoken_ms: i64,
     wait_ms: i64,
     preview_ms: i64,
@@ -572,6 +591,11 @@ impl Usage {
         self.dictations += 1;
         self.chars += r.final_chars;
         self.words += r.final_words;
+        if measured(r) {
+            self.measured_chars += r.final_chars;
+        } else {
+            self.unmeasured += 1;
+        }
         self.spoken_ms += r.audio_ms.unwrap_or(0);
         self.wait_ms += r.latency_ms.unwrap_or(0);
         self.preview_ms += r.preview_ms.unwrap_or(0);
@@ -582,7 +606,8 @@ impl Usage {
     }
 
     fn saved_ms(&self, typing_cpm: u32) -> i64 {
-        typing_ms(self.chars, typing_cpm) - (self.spoken_ms + self.wait_ms + self.preview_ms)
+        typing_ms(self.measured_chars, typing_cpm)
+            - (self.spoken_ms + self.wait_ms + self.preview_ms)
     }
 
     fn spread(&mut self) -> (Option<i64>, Option<i64>) {
@@ -700,12 +725,13 @@ pub fn compute(
     let cpm = settings.typing_cpm;
     let saved = Saved {
         saved_ms: usage.saved_ms(cpm),
-        typing_ms: typing_ms(usage.chars, cpm),
+        typing_ms: typing_ms(usage.measured_chars, cpm),
         spoken_ms: usage.spoken_ms,
         wait_ms: usage.wait_ms,
         preview_ms: usage.preview_ms,
         typing_cpm: cpm,
         formula: SAVED_FORMULA,
+        unmeasured: usage.unmeasured,
     };
 
     // 패턴.
@@ -745,6 +771,7 @@ pub fn compute(
         preview: 0,
         preview_edited: 0,
         preview_edit_rate: None,
+        preview_unmeasured: 0,
         tone_checked: 0,
         tone_changed: 0,
         tone_change_rate: None,
@@ -761,7 +788,9 @@ pub fn compute(
             entry.1 += 1;
             entry.2 += u64::from(tone_changed(r));
         }
-        if r.output_mode == Some(OutputMode::Preview) {
+        if r.output_mode == Some(OutputMode::Preview) && !measured(r) {
+            quality.preview_unmeasured += 1;
+        } else if r.output_mode == Some(OutputMode::Preview) {
             quality.preview += 1;
             quality.preview_edited += u64::from(r.preview_edit_count.is_some_and(|n| n > 0));
         }

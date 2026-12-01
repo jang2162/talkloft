@@ -28,6 +28,7 @@
 
 - `measured` 가 늘 참이게(옛 동작) → core 시험 2개 실패(`received_utterances_are_left_out_of_saved_time_but_counted_for_usage`, `received_previews_are_left_out_of_the_preview_edit_rate`), 20개 통과.
 - 「미리보기 수정」 타일의 `detail` 을 `null` 로 → UI 시험 1개 실패(371 통과).
+- 리뷰 뒤 더함(`b6d3513`): 팝오버 본문을 `SavedBreakdown` 으로 떼어 내보내고 `render.test.ts` 에서 한·영으로 그린다(`unmeasuredNote` 는 한 번만 부름). 그 줄을 지우면 1개 실패, 0건에도 줄을 그리게 하면 1개 실패(각각 372 통과).
 - store 시험은 지금의 구분 전제(받은 발화는 `audio_ms` 가 빔)를 고정하는 시험이라 되돌릴 수정이 없다.
 
 ## 검증
@@ -35,7 +36,7 @@
 - `cargo fmt --all --check` 통과.
 - `cargo clippy --workspace --all-targets -- -D warnings` 통과.
 - `cargo test --workspace --no-fail-fast`: 106개 시험 바이너리, 2443 통과, 0 실패, 66 무시. D-58 대로 제외 없이.
-- `mise exec -- pnpm --filter talkloft-ui typecheck`·`lint`·`test`(372 통과, 0 실패)·`build` 통과.
+- `mise exec -- pnpm --filter talkloft-ui typecheck`·`lint`·`test`(리뷰 뒤 373 통과, 0 실패)·`build` 통과. main(`e1f285a`)이 움직이지 않아 rebase 하지 않았다.
 - 바인딩: `cargo run -p talkloft-app --example export_bindings`·`scripts/gen-ffi-bindings.sh` 를 다시 돌려 diff 없음(통계 보고서는 JSON 문자열로 건너가 생성 타입에 없다).
 
 ## 사람이 확인할 것

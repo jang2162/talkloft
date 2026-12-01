@@ -6,7 +6,6 @@ import { fromResult, type Load } from "./logic";
 import {
   checkLine,
   connectInputOk,
-  desktopNotice,
   disclosureLines,
   disconnectNotes,
   gatewayReplaceText,
@@ -45,7 +44,6 @@ export function Relay() {
   return (
     <section>
       <Header title={text.title}>{text.intro}</Header>
-      <DesktopNotice />
       {!view.relay ? (
         <ConnectCard
           title={text.connect.title}
@@ -205,17 +203,6 @@ function Status({
   );
 }
 
-/** 이 판의 데스크톱은 아직 단계별이라는 경고(`desktopNotice`). 음성 트랙 작업이 데스크톱 통합 처리를 이으면 사라진다. */
-export function DesktopNotice() {
-  const notice = desktopNotice();
-  if (!notice) return null;
-  return (
-    <p className="callout tone-warn" role="status">
-      {notice}
-    </p>
-  );
-}
-
 /** 「통합 처리로 받아쓰기」(`pipeline.mode`). 켜기는 사람이 누를 때만이다(규칙 6). 셸이 쓰는 릴레이 없이는 거절한다. */
 export function Integrated({ view, onView }: { view: RelayScreenView; onView: (view: RelayScreenView) => void }) {
   const text = t().relay.integrated;
@@ -230,7 +217,6 @@ export function Integrated({ view, onView }: { view: RelayScreenView; onView: (v
   const profiles = integratedProfilesLine(view);
   return (
     <Group title={text.title} hint={text.hint}>
-      <DesktopNotice />
       <Row label={text.label}>
         <Switch checked={view.integrated} onChange={toggle} label={text.label} />
       </Row>
@@ -247,7 +233,7 @@ export function Disclosure({ view, check }: { view: RelayScreenView; check: Rela
   if (!disclosure) return null;
   return (
     <Group title={text.title}>
-      {disclosureLines(disclosure, view.steps_disclosure).map((line) => (
+      {disclosureLines(disclosure).map((line) => (
         <p key={line}>{line}</p>
       ))}
       {disclosure.upstreams?.map((u) => (

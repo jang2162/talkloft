@@ -14,7 +14,7 @@ const { UiLanguageGroup } = await import("./Home.tsx");
 const { CleanupTab } = await import("./Cleanup.tsx");
 const { Toast } = await import("./ui.tsx");
 const { reloadToast } = await import("./frame.ts");
-const { DesktopNotice, Disclosure, GatewayButton, Integrated } = await import("./Relay.tsx");
+const { Disclosure, GatewayButton, Integrated } = await import("./Relay.tsx");
 const { PipelineModeRow } = await import("./Profiles.tsx");
 const { SavedBreakdown } = await import("./Stats.tsx");
 
@@ -88,8 +88,8 @@ test("창 밖 변경 토스트를 두 언어로", () => {
   assert.ok(toast("en").includes('aria-label="Dismiss"'));
 });
 
-// D-74 작업 E 리뷰: 이 판의 데스크톱 받아쓰기는 아직 통합 처리를 쓰지 않는다. 화면이 그것을 말하는지 그려서 본다. 데스크톱
-// 통합 처리를 잇는 음성 트랙 작업이 `DESKTOP_USES_INTEGRATED` 를 켜면서 이 시험의 경고 단언을 걷는다.
+// D-74 작업 E: 데스크톱 받아쓰기가 통합 처리를 쓴다(음성 트랙 작업, 2026-12-01). 「아직 단계별」 경고는 걷었고 전송 표시는
+// 현재형이다 — 그려서 경고가 다시 생기지 않는지와 무엇이 릴레이로 가는지를 본다.
 const relayView = {
   relay: { id: "home", base_url: "https://relay.home.ts.net", host: "relay.home.ts.net", in_use: true },
   integrated: true,
@@ -106,42 +106,34 @@ const relayView = {
   },
   gateway_users: [],
   sync_connected: false,
-  steps_disclosure: null,
 };
 const noop = () => undefined;
 
-test("릴레이 화면: 데스크톱은 아직 단계별이라는 경고와 조건형 전송 표시를 두 언어로", () => {
+test("릴레이 화면: 경고 없이 통합 처리 카드와 현재형 전송 표시를 두 언어로", () => {
   const parts = createElement("div", null, [
-    createElement(DesktopNotice, { key: "n" }),
     createElement(Integrated, { key: "i", view: relayView, onView: noop }),
     createElement(Disclosure, { key: "d", view: relayView, check: null }),
   ]);
   const ko = render("ko", parts);
-  for (const text of [
-    "이 판의 데스크톱은 아직 단계별로 처리해요. 켠 값은 저장돼 Android 와 다음 판에서 쓰여요.",
-    "지금 이 기기는 단계별로 처리해요 — 릴레이로는 아무것도 가지 않아요.",
-    "통합 처리를 쓰면 말한 오디오",
-  ]) {
-    assert.ok(ko.includes(text), text);
-  }
-  // 화면 머리와 통합 처리 카드 두 자리에 보인다.
-  assert.equal(ko.split("이 판의 데스크톱은 아직 단계별로 처리해요").length - 1, 2);
-  assert.doesNotMatch(ko, /<p>말한 오디오/u, "unconditional sends line");
+  assert.ok(ko.includes("켜면 받아쓰기 방식의 발화를 릴레이가 STT부터 정리까지 처리해요."));
+  assert.ok(ko.includes("<p>말한 오디오, 사전과 말투·지시문이 릴레이(relay.home.ts.net)로 전송돼요.</p>"), ko);
+  assert.doesNotMatch(ko, /아직 단계별|통합 처리를 쓰는|통합 처리를 쓰면/u);
   const en = render("en", parts);
-  for (const text of ["still processes step by step", "nothing goes to the relay", "With integrated processing, your spoken audio"]) {
-    assert.ok(en.includes(text), text);
-  }
+  assert.ok(en.includes("<p>Your spoken audio, the dictionary and style and instructions are sent to the relay (relay.home.ts.net).</p>"), en);
+  assert.doesNotMatch(en, /still processes step by step|nothing goes to the relay|With integrated processing,|devices that use/u);
   assert.doesNotMatch(en, /\p{Script=Hangul}/u);
 });
 
-test("프로필 「처리 방식」 칸도 같은 경고를 보인다", () => {
+test("프로필 「처리 방식」 칸: 경고 없이 이 기기의 릴레이가 처리한다는 힌트", () => {
   const row = createElement(PipelineModeRow, {
     profile: { id: "chat", pipeline: "integrated", pipeline_steps_here: false },
     save: async () => null,
     results: { saved: () => null, note: () => null },
   });
-  assert.ok(render("ko", row).includes("이 판의 데스크톱은 아직 단계별로 처리해요"));
-  assert.ok(render("en", row).includes("still processes step by step"));
+  const ko = render("ko", row);
+  assert.ok(ko.includes("통합 처리면 「릴레이」 화면에서 연결한 릴레이가 이 프로필의 받아쓰기를 한 번에 처리해요."));
+  assert.doesNotMatch(ko, /아직 단계별|Android/u);
+  assert.doesNotMatch(render("en", row), /still processes step by step|Android/u);
 });
 
 test("릴레이 주소 쓰기: 처음 그림은 단추이고 덮을 주소가 있어도 누르기 전에는 묻지 않는다", () => {

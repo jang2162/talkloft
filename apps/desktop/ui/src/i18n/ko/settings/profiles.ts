@@ -101,7 +101,7 @@ export const profiles = {
     /** 「처리 방식」(D-74, 프로필 `pipeline.mode`). */
     pipeline: "처리 방식",
     pipelineModes: { follow: "기본 따름", steps: "단계별", integrated: "통합 처리" },
-    pipelineHint: "통합 처리면 통합 처리를 쓰는 기기(Android)에서 연결한 릴레이가 이 프로필의 받아쓰기를 한 번에 처리해요.",
+    pipelineHint: "통합 처리면 「릴레이」 화면에서 연결한 릴레이가 이 프로필의 받아쓰기를 한 번에 처리해요.",
     pipelineStepsHere: "이 기기에 릴레이가 없어 단계별로 처리해요.",
     mode: "STT 방식",
     model: "STT 모델",

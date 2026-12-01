@@ -127,8 +127,6 @@ async fn a_desktop_connect_is_checked_against_a_loopback_relay() {
     assert_eq!(shown.base_url, relay.url);
     assert!(shown.in_use);
     assert!(!view.integrated, "connecting does not turn integrated on");
-    // 처음 값은 이 기기 모델이라 데스크톱의 지금 음성 인식은 아무 데도 가지 않는다(단계별).
-    assert_eq!(view.steps_disclosure, None);
     let disclosure = view.disclosure.as_ref().expect("disclosure before check");
     assert!(disclosure.audio && disclosure.dictionary && disclosure.style_and_instructions);
     assert_eq!(disclosure.upstreams, None);

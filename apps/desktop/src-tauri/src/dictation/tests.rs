@@ -20,7 +20,7 @@ use talkloft_platform::{
 use talkloft_runtime::Assembly;
 use talkloft_runtime::Secrets;
 use talkloft_runtime::secrets::MemorySecretStore;
-use talkloft_store::{Store, UtteranceStatus};
+use talkloft_store::{PromptVersionSource, Store, UtteranceStatus};
 use tokio::sync::Notify;
 
 use super::*;
@@ -422,6 +422,8 @@ struct FakeLlmSource {
     asked_command: Mutex<Vec<Option<String>>>,
     /// 명령 방식의 준비 운전을 부를 때마다 받은 프로필 ID.
     warmed_command: Mutex<Vec<Option<String>>>,
+    /// 있으면 받아쓰기마다 이 가짜 릴레이로 통합 처리한다(D-74). 없으면 설정대로(시험 설정에는 릴레이가 없어 단계별).
+    relay: Mutex<Option<Arc<FakeRelay>>>,
 }
 
 impl FakeLlmSource {
@@ -471,6 +473,35 @@ impl LlmSource for FakeLlmSource {
             .lock()
             .unwrap()
             .push(profile.map(|p| p.id.clone()));
+    }
+
+    fn integrated(
+        &self,
+        assembly: &Assembly,
+        profile: Option<&talkloft_config::Profile>,
+        meta: UtteranceMeta,
+    ) -> Result<Option<IntegratedStart>, RelayError> {
+        let Some(relay) = self.relay.lock().unwrap().clone() else {
+            return assembly.integrated_pipeline(profile, None, meta);
+        };
+        let bundle = host_relay::bundle(assembly.config(), profile, None);
+        Ok(Some(IntegratedStart {
+            pipeline: IntegratedPipeline {
+                provider: Arc::new(FakeRelayProvider(relay)),
+                start: PipelineStart {
+                    bundle: host_relay::pipeline_bundle(&bundle),
+                    profile_id: profile.map(|p| p.id.clone()),
+                    app_id: meta.app_id,
+                    language: None,
+                    started_at_ms: meta.started_at_ms,
+                },
+                timeouts: talkloft_core::PipelineTimeouts {
+                    request: Duration::from_secs(2),
+                    finish: Duration::from_secs(3),
+                },
+            },
+            bundle,
+        }))
     }
 }
 
@@ -2256,6 +2287,13 @@ fn processing_stages(rig: &Rig) -> Vec<String> {
 fn stage_label(stage: &PillStage) -> String {
     match stage {
         PillStage::Transcribing => "transcribing".into(),
+        PillStage::Relay { loading_model } => {
+            if *loading_model {
+                "relay:loading".into()
+            } else {
+                "relay".into()
+            }
+        }
         PillStage::Cleaning { llm: None, .. } => "cleaning".into(),
         PillStage::Cleaning {
             llm: Some(llm),
@@ -5981,4 +6019,416 @@ async fn history_copy_goes_to_the_clipboard_without_pasting() {
     rig.dictation.copy_to_clipboard("복사할 결과").unwrap();
     assert_eq!(*rig.output.clipboard.lock().unwrap(), vec!["복사할 결과"]);
     assert!(rig.output.pasted_texts().is_empty(), "붙여넣지 않는다");
+}
+
+// --- 통합 처리(D-74) ------------------------------------------------------------------------
+
+const RELAY_TEXT: &str = "릴레이가 정리한 글이에요.";
+
+/// 가짜 릴레이. 세션 열기에서 받은 묶음을 남기고, 조각마다 `"<n>번"` 을 전사한 것으로 답하고, `finish` 에서
+/// [`RELAY_TEXT`] 를 낸다. `open_error`·`finish_error` 로 실패를 만든다. `warming` 은 열기와 조각 답의 값이다.
+#[derive(Default)]
+struct FakeRelay {
+    open_error: Option<ProviderError>,
+    finish_error: Option<ProviderError>,
+    warming: AtomicBool,
+    /// 열 때 받은 묶음(JSON 값).
+    bundles: Mutex<Vec<serde_json::Value>>,
+    chunks: AtomicUsize,
+    finished: AtomicUsize,
+    cancelled: AtomicUsize,
+    /// 열렸다(시험이 열기를 기다린다).
+    opened: Notify,
+}
+
+impl FakeRelay {
+    fn opens(&self) -> usize {
+        self.bundles.lock().unwrap().len()
+    }
+}
+
+/// 흐름에 넘기는 제공자. 세션이 같은 가짜를 쥐게 `Arc` 로 감싼다.
+struct FakeRelayProvider(Arc<FakeRelay>);
+
+#[async_trait]
+impl PipelineProvider for FakeRelayProvider {
+    fn id(&self) -> &str {
+        "home"
+    }
+
+    async fn open(
+        &self,
+        start: PipelineStart,
+        _cancel: CancelToken,
+    ) -> Result<Box<dyn PipelineSession>, ProviderError> {
+        self.0
+            .bundles
+            .lock()
+            .unwrap()
+            .push(start.bundle.value.expose().clone());
+        self.0.opened.notify_waiters();
+        if let Some(error) = &self.0.open_error {
+            return Err(error.clone());
+        }
+        Ok(Box::new(FakeRelaySession(Arc::clone(&self.0), 0)))
+    }
+}
+
+/// 가짜와 이 세션이 받은 조각 수.
+struct FakeRelaySession(Arc<FakeRelay>, usize);
+
+#[async_trait]
+impl PipelineSession for FakeRelaySession {
+    async fn chunk(
+        &mut self,
+        _chunk: &AudioChunk,
+        _cancel: CancelToken,
+    ) -> Result<talkloft_core::ChunkAck, ProviderError> {
+        self.0.chunks.fetch_add(1, Ordering::SeqCst);
+        self.1 += 1;
+        let n = self.1;
+        Ok(talkloft_core::ChunkAck {
+            transcribed: u32::try_from(n).unwrap(),
+            warming: self.0.warming.load(Ordering::SeqCst),
+        })
+    }
+
+    async fn finish(
+        &mut self,
+        _released_at: tokio::time::Instant,
+        _cancel: CancelToken,
+    ) -> Result<talkloft_core::PipelineOutcome, ProviderError> {
+        self.0.finished.fetch_add(1, Ordering::SeqCst);
+        if let Some(error) = &self.0.finish_error {
+            return Err(error.clone());
+        }
+        let chunks = (0..self.1)
+            .map(|i| talkloft_core::PipelineChunk {
+                upstream: "gpu".to_owned(),
+                model: "relay-stt".to_owned(),
+                stt_ms: 40,
+                vocabulary_sent: 0,
+                text: Sensitive::new(format!("{i}번")),
+            })
+            .collect();
+        Ok(talkloft_core::PipelineOutcome {
+            raw_text: Sensitive::new("0번 1번".to_owned()),
+            replaced_text: Sensitive::new("0번 1번".to_owned()),
+            final_text: Sensitive::new(RELAY_TEXT.to_owned()),
+            status: talkloft_core::PipelineStatus::Ok,
+            trace: talkloft_core::PipelineTrace {
+                chunks,
+                llm_provider: Some("gpu-llm".to_owned()),
+                llm_model: Some("relay-llm".to_owned()),
+                llm_ms: Some(300),
+                prompt_version_id: Some("pv-relay".to_owned()),
+                ..talkloft_core::PipelineTrace::default()
+            },
+        })
+    }
+
+    fn cancel(&mut self) {
+        self.0.cancelled.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn warming(&self) -> bool {
+        self.0.warming.load(Ordering::SeqCst)
+    }
+}
+
+/// 받아쓰기 제공자를 가짜로 둔 기본 설정 위에 가짜 릴레이를 잇는다.
+fn relay_rig(relay: FakeRelay, output: FakeOutput) -> (Rig, Arc<FakeRelay>) {
+    let rig = rig(FakeSttSource::new(&LONG_WORDS), output);
+    rig.llm
+        .set(FakeLlm::new("anthropic-fast", vec![llm_ok(CLEANED)]));
+    let relay = Arc::new(relay);
+    *rig.llm.relay.lock().unwrap() = Some(Arc::clone(&relay));
+    (rig, relay)
+}
+
+fn relay_notices(rig: &Rig) -> Vec<Notice> {
+    rig.ui
+        .pills
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|p| match p {
+            PillState::Notice { notice, .. } => Some(notice.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn llm_calls(rig: &Rig) -> usize {
+    rig.llm
+        .providers
+        .lock()
+        .unwrap()
+        .values()
+        .map(|llm| llm.calls.load(Ordering::SeqCst))
+        .sum()
+}
+
+#[tokio::test]
+async fn an_integrated_dictation_inserts_the_relay_text_once_and_records_the_relay() {
+    let (rig, relay) = relay_rig(
+        FakeRelay::default(),
+        FakeOutput::new(vec![slack(), slack()]),
+    );
+    let done = within(rig.dictate()).await;
+
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert_eq!(rig.output.pasted_texts(), vec![RELAY_TEXT]);
+    assert_eq!(relay.opens(), 1);
+    assert_eq!(relay.finished.load(Ordering::SeqCst), 1);
+    // 기기는 받아쓰지도 정리하지도 않고, 준비 운전도 하지 않는다(릴레이가 한다).
+    assert_eq!(llm_calls(&rig), 0);
+    assert!(rig.llm.warmed.lock().unwrap().is_empty());
+    assert_eq!(processing_stages(&rig), strings(&["relay"]));
+    assert!(relay_notices(&rig).is_empty());
+
+    let row = rig.row(&done.id);
+    assert_eq!(final_text(&row).as_deref(), Some(RELAY_TEXT));
+    let params = stt_params(&row);
+    assert_eq!(params["pipeline"]["relay"], "home");
+    assert_eq!(params["pipeline"]["outcome"], "ok");
+    assert_eq!(params["pipeline"]["prompt_version_id"], "pv-relay");
+    // 기록의 프롬프트는 기기가 같은 묶음으로 조립한 것이다.
+    assert!(row.fields.prompt_version_id.is_some());
+    assert_eq!(row.fields.llm_provider.as_deref(), Some("gpu-llm"));
+}
+
+#[tokio::test]
+async fn an_unreachable_relay_falls_back_to_steps_and_inserts_once_with_a_notice() {
+    let relay = FakeRelay {
+        open_error: Some(ProviderError::unavailable("no_upstream")),
+        ..FakeRelay::default()
+    };
+    let (rig, relay) = relay_rig(relay, FakeOutput::new(vec![slack(), slack()]));
+    let done = within(rig.dictate()).await;
+
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+    assert_eq!(relay.finished.load(Ordering::SeqCst), 0);
+    assert_eq!(llm_calls(&rig), 1);
+    assert_eq!(
+        relay_notices(&rig),
+        vec![Notice::RelayFallback {
+            reason: RelayFallbackReason::Unavailable,
+            inserted: true,
+        }]
+    );
+    let params = stt_params(&rig.row(&done.id));
+    assert_eq!(params["pipeline"]["outcome"], "fallback_unavailable");
+}
+
+/// `finish` 에서 실패해도 그 발화를 처음부터 단계별로 하고 글은 한 번만 들어간다.
+#[tokio::test]
+async fn a_failed_finish_falls_back_and_the_text_goes_in_once() {
+    let relay = FakeRelay {
+        finish_error: Some(ProviderError::auth("token refused")),
+        ..FakeRelay::default()
+    };
+    let (rig, relay) = relay_rig(relay, FakeOutput::new(vec![slack(), slack()]));
+    let done = within(rig.dictate()).await;
+
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+    assert_eq!(relay.finished.load(Ordering::SeqCst), 1);
+    assert_eq!(relay.cancelled.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        processing_stages(&rig),
+        strings(&["relay", "cleaning", "cleaning:anthropic-fast"])
+    );
+    assert_eq!(
+        relay_notices(&rig),
+        vec![Notice::RelayFallback {
+            reason: RelayFallbackReason::Auth,
+            inserted: true,
+        }]
+    );
+    assert_eq!(
+        stt_params(&rig.row(&done.id))["pipeline"]["outcome"],
+        "fallback_auth"
+    );
+}
+
+/// 폴백할 기기 STT 가 없으면(모델 없음) 녹음은 하되 실패하고, 그 실패를 릴레이 사유와 함께 알린다.
+#[tokio::test]
+async fn without_a_device_stt_an_integrated_dictation_still_records_and_fails_with_the_relay_reason()
+ {
+    let relay = FakeRelay {
+        open_error: Some(ProviderError::Timeout),
+        ..FakeRelay::default()
+    };
+    let (rig, _relay) = relay_rig(relay, FakeOutput::new(vec![slack(), slack()]));
+    rig.stt.ready.store(false, Ordering::SeqCst);
+    let done = within(rig.dictate()).await;
+
+    assert_eq!(done.status, UtteranceStatus::Failed);
+    assert!(rig.output.pasted_texts().is_empty());
+    assert_eq!(
+        relay_notices(&rig),
+        vec![Notice::RelayFallback {
+            reason: RelayFallbackReason::Timeout,
+            inserted: false,
+        }]
+    );
+}
+
+#[tokio::test]
+async fn warming_shows_on_the_recording_pill_and_the_relay_stage() {
+    let relay = FakeRelay::default();
+    relay.warming.store(true, Ordering::SeqCst);
+    let (rig, relay) = relay_rig(relay, FakeOutput::new(vec![slack(), slack()]));
+    let opened = relay.opened.notified();
+    assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+    within(opened).await;
+    let warming_pill = || {
+        rig.ui
+            .pills
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| matches!(p, PillState::Recording { warming: true, .. }))
+    };
+    within(async {
+        while !warming_pill() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    within(rig.dictation.handle(&record(CommandKind::Stop)).unwrap())
+        .await
+        .unwrap();
+    // 키를 뗀 뒤 첫 표시가 이미 「모델을 올리는 중」이다. 결과가 오면 꺼진다.
+    assert_eq!(processing_stages(&rig)[0], "relay:loading");
+}
+
+/// 선택 텍스트 맥락(D-20)은 세션을 열 때 묶음에 실린다 — 열기는 녹음 시작의 읽기가 끝날 때까지 기다린다.
+#[tokio::test]
+async fn the_selection_context_rides_in_the_bundle_of_the_deferred_open() {
+    let (rig, relay) = relay_rig(
+        FakeRelay::default(),
+        FakeOutput::new(vec![slack(), slack()]).selecting(SELECTED, true),
+    );
+    let done = within(rig.dictate()).await;
+
+    assert_eq!(rig.output.pasted_texts(), vec![RELAY_TEXT]);
+    let bundles = relay.bundles.lock().unwrap().clone();
+    assert_eq!(bundles.len(), 1);
+    assert_eq!(bundles[0]["selected_text"], SELECTED);
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.mode, Some(UtteranceMode::DictateWithContext));
+    assert_eq!(stt_params(&row)["pipeline"]["outcome"], "ok");
+}
+
+/// 열린 뒤 `Backspace` 로 맥락을 빼면 릴레이 세션을 버리고 단계별로 처음부터 해 결과에 맥락이 없다. 글은 한 번만,
+/// 알림 없이 들어가고 기록의 까닭은 `fallback_context_removed` 다.
+#[tokio::test]
+async fn backspace_after_the_open_drops_the_relay_and_dictates_without_the_context() {
+    let (rig, relay) = relay_rig(
+        FakeRelay::default(),
+        FakeOutput::new(vec![slack(), slack()]).selecting(SELECTED, true),
+    );
+    let opened = relay.opened.notified();
+    assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+    within(opened).await;
+    rig.dictation
+        .handle(&command(HotkeyAction::DropSelection, CommandKind::Trigger));
+    let done = within(rig.dictation.handle(&record(CommandKind::Stop)).unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(done.status, UtteranceStatus::Inserted);
+    assert_eq!(rig.output.pasted_texts(), vec![CLEANED]);
+    assert_eq!(relay.bundles.lock().unwrap()[0]["selected_text"], SELECTED);
+    assert_eq!(relay.cancelled.load(Ordering::SeqCst), 1);
+    assert_eq!(relay.finished.load(Ordering::SeqCst), 0);
+    assert!(!last_user(&rig).contains("SELECTED_TEXT"));
+    assert!(relay_notices(&rig).is_empty());
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.mode, Some(UtteranceMode::Dictate));
+    assert_eq!(
+        stt_params(&row)["pipeline"]["outcome"],
+        "fallback_context_removed"
+    );
+}
+
+#[tokio::test]
+async fn cancel_while_recording_does_not_fall_back() {
+    let (rig, relay) = relay_rig(
+        FakeRelay::default(),
+        FakeOutput::new(vec![slack(), slack()]),
+    );
+    let opened = relay.opened.notified();
+    assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+    within(opened).await;
+    rig.dictation
+        .handle(&command(HotkeyAction::Cancel, CommandKind::Trigger));
+    within(async {
+        while rig.ui.finished.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert!(rig.output.pasted_texts().is_empty());
+    assert_eq!(relay.finished.load(Ordering::SeqCst), 0);
+    assert_eq!(llm_calls(&rig), 0);
+    assert!(relay_notices(&rig).is_empty());
+}
+
+/// 선택 텍스트 명령 방식은 통합 처리 프로필이어도 단계별이다(D-74 사용자 결정 6).
+#[tokio::test]
+async fn a_selection_command_never_goes_to_the_relay() {
+    let rig = command_rig(FakeOutput::new(vec![slack()]).selecting(SELECTED, true));
+    let relay = Arc::new(FakeRelay::default());
+    *rig.llm.relay.lock().unwrap() = Some(Arc::clone(&relay));
+    let processing = rig.speak_command().expect("processing starts");
+    let view = rig.wait_preview().await;
+    assert_eq!(view.text, REWRITTEN);
+    rig.dictation.preview_submit(false, None).unwrap();
+    within(processing).await.unwrap();
+    assert_eq!(relay.opens(), 0);
+    assert_eq!(llm_calls(&rig), 1);
+}
+
+/// `retry_last` 도 통합 처리 프로필이면 남은 녹음으로 새 릴레이 세션을 연다.
+#[tokio::test]
+async fn retry_last_opens_a_new_relay_session() {
+    let (rig, relay) = relay_rig(
+        FakeRelay::default(),
+        FakeOutput::new(vec![slack(), slack(), slack(), slack()]),
+    );
+    within(rig.dictate()).await;
+    within(rig.retry().unwrap()).await.unwrap();
+    assert_eq!(relay.opens(), 2);
+    assert_eq!(rig.output.pasted_texts(), vec![RELAY_TEXT, RELAY_TEXT]);
+}
+
+/// 열기(`for_relay`)와 `Backspace` 가 같은 잠금으로 「무엇을 보냈나」에 합의한다: 열기 전에 빼면 싣지 않고 버릴 것도
+/// 없으며, 실은 뒤에 빼면 버려야 한다고 알린다. 열기는 녹음 시작의 읽기(`mark_read`)를 기다린다.
+#[tokio::test]
+async fn the_relay_open_and_backspace_agree_on_what_was_sent() {
+    let context =
+        || SelectionContext::new(SELECTED, SelectionSource::Accessibility, Some(true), 4000);
+
+    let slot = Arc::new(SelectionSlot::default());
+    let waiting = tokio::spawn({
+        let slot = Arc::clone(&slot);
+        async move { slot.for_relay(SELECTION_WAIT).await }
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(!waiting.is_finished(), "the open waits for the start read");
+    slot.set(context(), None);
+    slot.mark_read();
+    assert!(within(waiting).await.unwrap().is_some());
+    let dropped = slot.drop_selection();
+    assert!(dropped.had && dropped.sent_to_relay);
+
+    let slot = SelectionSlot::default();
+    slot.set(context(), None);
+    slot.mark_read();
+    let dropped = slot.drop_selection();
+    assert!(dropped.had && !dropped.sent_to_relay);
+    assert!(slot.for_relay(SELECTION_WAIT).await.is_none());
 }

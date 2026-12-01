@@ -79,7 +79,7 @@
 
 ## 남은 것
 
-- **작업 E 음성 트랙:** 데스크톱 받아쓰기 흐름(`dictation/`)이 `Assembly::integrated_pipeline` 으로 `start_integrated` 를 부르는 자리, `set_integrated_prompt`, 녹음 알약의 `warming` 표시, 실제 녹음 확인. 지금은 통합 처리를 켜도 데스크톱 발화는 단계별이다 — 화면만 먼저 들어갔다는 것을 사람이 알아야 한다(「통합 처리로 받아쓰기」를 켠 설정은 음성 트랙 작업이 들어오는 때부터 쓰인다).
+- **작업 E 음성 트랙:** 데스크톱 받아쓰기 흐름(`dictation/`)이 `Assembly::integrated_pipeline` 으로 `start_integrated` 를 부르는 자리, `set_integrated_prompt`, 녹음 알약의 `warming` 표시, 실제 녹음 확인. 지금은 통합 처리를 켜도 데스크톱 발화는 단계별이다 — 화면만 먼저 들어갔다는 것을 사람이 알아야 한다(「통합 처리로 받아쓰기」를 켠 설정은 음성 트랙 작업이 들어오는 때부터 쓰인다). → 2026-12-01 음성 트랙 작업이 이었다([판단 기록](2026-12-01-relay-desktop-voice.md)). 아래 「리뷰 반영」의 「아직 단계별」 경고·`DESKTOP_USES_INTEGRATED`·`steps_disclosure` 도 그 작업이 걷었다.
 - 주소 + 토큰을 따로 넣는 연결 칸(위 판단).
 - 가져오기·동기화로 꼴 밖 릴레이 ID 가 새로 들어오는 것을 막는 쓰기 경로의 「이전에 없던 오류만 거절」(relay-ffi-f 「남은 것」 그대로).
 

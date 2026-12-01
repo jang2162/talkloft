@@ -30,6 +30,8 @@ export const pill = {
     contextMark: (n: number) => chars(n),
     contextLabel: (n: number) => `선택 텍스트 ${chars(n)} 포함 — Backspace 로 이번 발화에서 빼요`,
     contextNotice: (provider: string) => `선택 텍스트를 정리할 때 ${provider}에 보내요 · Backspace 로 빼기`,
+    /** 통합 처리(D-74): 맥락은 세션을 열 때 릴레이로 가고, Backspace 는 결과에서만 뺀다(이미 간 것은 되돌리지 못한다). */
+    contextRelayNotice: (relay: string) => `선택 텍스트를 받아쓰는 동안 릴레이(${relay})에 보내요 · Backspace 로 결과에서 빼기`,
   },
   /** 알림 아래 할 일 힌트. `paste` 는 키캡(⌘V) 뒤에 잇는다. */
   hint: {

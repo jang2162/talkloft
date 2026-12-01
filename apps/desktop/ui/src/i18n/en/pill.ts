@@ -28,6 +28,7 @@ export const pill = {
     contextMark: (n: number) => n.toLocaleString("en-US"),
     contextLabel: (n: number) => `Includes ${chars(n)} of selected text — Backspace removes it from this dictation`,
     contextNotice: (provider: string) => `Sends the selection to ${provider} for cleanup · Backspace to remove`,
+    contextRelayNotice: (relay: string) => `Sends the selection to the relay (${relay}) as you speak · Backspace drops it from the result`,
   },
   hint: {
     paste: "to paste",

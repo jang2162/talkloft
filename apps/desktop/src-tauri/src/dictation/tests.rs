@@ -4765,7 +4765,8 @@ async fn a_selection_in_an_editable_field_is_context_and_is_not_overwritten() {
         vec![Some(PillSelection {
             chars: 16,
             shared_with: None,
-            command: false
+            command: false,
+            relay: false
         })]
     );
     // 녹음 중에만 `Backspace` 를 등록하고, 키를 떼면 처리가 끝나기 전에 바로 내린다(`All`).
@@ -5082,7 +5083,8 @@ async fn backspace_while_recording_drops_the_selection() {
             Some(PillSelection {
                 chars: 16,
                 shared_with: None,
-                command: false
+                command: false,
+                relay: false
             }),
             None
         ]
@@ -5188,12 +5190,14 @@ async fn the_first_selection_sent_to_an_api_provider_is_announced_once() {
             Some(PillSelection {
                 chars: 16,
                 shared_with: Some("anthropic-fast".into()),
-                command: false
+                command: false,
+                relay: false
             }),
             Some(PillSelection {
                 chars: 16,
                 shared_with: None,
-                command: false
+                command: false,
+                relay: false
             })
         ]
     );
@@ -5323,7 +5327,8 @@ async fn a_command_rewrites_the_selection_and_replaces_it_after_the_preview() {
         vec![Some(PillSelection {
             chars: 16,
             shared_with: None,
-            command: true
+            command: true,
+            relay: false
         })]
     );
 
@@ -6317,6 +6322,12 @@ async fn the_selection_context_rides_in_the_bundle_of_the_deferred_open() {
     let bundles = relay.bundles.lock().unwrap().clone();
     assert_eq!(bundles.len(), 1);
     assert_eq!(bundles[0]["selected_text"], SELECTED);
+    // 알약의 선택 칩은 통합 처리라고 알린다(첫 공유 안내가 「정리할 때」가 아니라 「받아쓰는 동안 릴레이에」).
+    let shown = recording_selections(&rig);
+    assert!(
+        shown.iter().flatten().all(|s| s.relay) && !shown.is_empty(),
+        "{shown:?}"
+    );
     let row = rig.row(&done.id);
     assert_eq!(row.fields.mode, Some(UtteranceMode::DictateWithContext));
     assert_eq!(stt_params(&row)["pipeline"]["outcome"], "ok");

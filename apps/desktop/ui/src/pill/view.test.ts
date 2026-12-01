@@ -315,3 +315,19 @@ test("릴레이 폴백 알림: 들어갔으면 경고, 받아쓰지 못했으면
     assert.equal(relay.kind === "processing" && relay.stage, "Processing on the relay");
   });
 });
+
+test("통합 처리 녹음의 첫 공유 안내: 정리 때가 아니라 받아쓰는 동안 릴레이로, Backspace 는 결과에서(ko/en)", () => {
+  const relay = { chars: 12, shared_with: "home", command: false, relay: true };
+  assert.equal(selectionView(relay)?.notice, "선택 텍스트를 받아쓰는 동안 릴레이(home)에 보내요 · Backspace 로 결과에서 빼기");
+  assert.equal(
+    selectionView({ ...relay, relay: false })?.notice,
+    "선택 텍스트를 정리할 때 home에 보내요 · Backspace 로 빼기",
+  );
+  assert.equal(selectionView({ ...relay, shared_with: null })?.notice, null);
+  inLang("en", () => {
+    assert.equal(
+      selectionView(relay)?.notice,
+      "Sends the selection to the relay (home) as you speak · Backspace drops it from the result",
+    );
+  });
+});

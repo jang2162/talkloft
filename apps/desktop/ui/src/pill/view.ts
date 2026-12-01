@@ -84,7 +84,8 @@ export function selectionView(selection: PillSelection | null | undefined): Pill
     icon: "copy",
     mark: text.contextMark(chars),
     label: text.contextLabel(chars),
-    notice: provider ? text.contextNotice(provider) : null,
+    // 통합 처리(D-74)면 맥락은 정리 때가 아니라 받아쓰는 동안 릴레이로 간다.
+    notice: provider ? (selection.relay ? text.contextRelayNotice(provider) : text.contextNotice(provider)) : null,
   };
 }
 

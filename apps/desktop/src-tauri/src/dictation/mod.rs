@@ -932,6 +932,7 @@ impl Dictation {
             command,
             integrated: sent,
         };
+        let relay = job.integrated.is_some();
         let id = job.id;
         let started_at_ms = UnixMillis::now().0 as f64;
         {
@@ -951,7 +952,7 @@ impl Dictation {
         self.ports.ui.pill(PillState::Recording {
             profile: pill,
             started_at_ms,
-            selection: pill_selection(&slot, command),
+            selection: pill_selection(&slot, command, relay),
             warming: false,
         });
         if let Some(warming) = warming {
@@ -1013,7 +1014,11 @@ impl Dictation {
             let pill = PillState::Recording {
                 profile: active.job.pill.clone(),
                 started_at_ms: active.started_at_ms,
-                selection: pill_selection(&active.job.selection, active.job.command),
+                selection: pill_selection(
+                    &active.job.selection,
+                    active.job.command,
+                    active.job.integrated.is_some(),
+                ),
                 warming,
             };
             self.ports.ui.pill(pill);
@@ -1282,7 +1287,11 @@ impl Dictation {
         self.ports.ui.pill(PillState::Recording {
             profile: active.job.pill.clone(),
             started_at_ms: active.started_at_ms,
-            selection: pill_selection(&active.job.selection, active.job.command),
+            selection: pill_selection(
+                &active.job.selection,
+                active.job.command,
+                active.job.integrated.is_some(),
+            ),
             warming: active.warming,
         });
         drop(state);
@@ -3373,11 +3382,12 @@ fn insert_options(output: Option<&ProfileOutput>, platform: Platform) -> InsertO
 }
 
 /// 녹음 알약의 「선택 텍스트 N자 포함」(명령 방식이면 「다시 쓸 선택 N자」). 선택이 없으면 `None`.
-fn pill_selection(slot: &SelectionSlot, command: bool) -> Option<PillSelection> {
+fn pill_selection(slot: &SelectionSlot, command: bool, relay: bool) -> Option<PillSelection> {
     slot.context().map(|c| PillSelection {
         chars: u32::try_from(c.chars()).unwrap_or(u32::MAX),
         shared_with: slot.shared_with(),
         command,
+        relay,
     })
 }
 

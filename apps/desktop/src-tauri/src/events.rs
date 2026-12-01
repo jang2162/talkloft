@@ -88,6 +88,9 @@ pub struct PillSelection {
     pub shared_with: Option<String>,
     /// 명령 방식(`edit_selection`)의 녹음이다 — 말은 지시이고 이 선택 텍스트를 다시 쓴다. `Backspace` 로 뺄 수 없다.
     pub command: bool,
+    /// 통합 처리(D-74) 녹음이다 — `shared_with` 는 릴레이 ID 이고, 맥락은 정리 때가 아니라 세션을 열 때(녹음 중) 릴레이로
+    /// 간다. `Backspace` 는 결과에서 맥락을 빼지만(단계별로 처음부터) 이미 간 것은 되돌리지 못한다. 알약이 문장을 가른다.
+    pub relay: bool,
 }
 
 /// 녹음 중인 발화에 조각 전사가 하나 더 붙었다. 텍스트는 싣지 않는다 — 알약이 `pill_transcript` 명령으로 읽는다

@@ -65,7 +65,7 @@
 
 - **찾아 고친 것:** 영어 머리 줄이 「Inserts i…」로 잘려 앱 이름이 안 보였다 → 「Into」로 줄여 다시 빌드해 확인(`en5`).
 - **보지 못한 것:** 「다시 정리 중 · <프로필>」 표시. 다시 정리할 프로필(`ai_coding`)의 체인이 로컬 LLM 서버라 꺼져 있어 2 ms 만에 실패했다. 이 문구와 기본 이름 번역은 UI 시험(`busyText`)과 Rust 시험이 본다. 선택 텍스트 칩, 준비 안 됨 알림(트레이 힌트)도 실제로 띄우지 않았다(시험만).
-- **관찰(이 작업 밖):** 체인이 빈 `messenger` 로 두 문장을 받아쓰면 미리보기 머리에 「Cleanup failed · original」/「정리 실패 · 원문」 칩이 보였다(`llm_note` 가 `fallback_*`). 한 문장 회차에서는 보이지 않았다. 빈 체인을 「실패」로 보이는 것이 맞는지는 이 작업에서 보지 않았다.
+- **관찰:** 체인이 빈 `messenger` 로 두 문장을 받아쓰면 미리보기 머리에 「Cleanup failed · original」/「정리 실패 · 원문」 칩이 보였다(`llm_note` 가 `fallback_no_provider`). 한 문장 회차는 `short_utterance` 라 LLM 을 건너뛰어 보이지 않았다. 리뷰가 main 부터 있던 결함으로 판정해 아래 「리뷰 반영」에서 고쳤다.
 
 ### 띄운 것 / 끈 것, 바꾼 것 / 되돌린 것
 
@@ -75,7 +75,20 @@
 - 가짜 데이터 폴더·DB 사본·클립보드 사본은 지웠다(사용자 설정·기록이 들어 있다). 시험 `.txt` 도 지웠다.
 - 시스템 설정·음량·권한은 바꾸지 않았다(음량 38, 음소거 아님 그대로).
 
+## 리뷰 반영
+
+리뷰 판정은 「고친 뒤 병합」이었다(리뷰 보고는 코디네이터 scratchpad 의 `review-ui-i18n-c.md`). 커밋 `bcdf6c8` 하나를 앞 커밋 위에 쌓았다(이 브랜치 위에 D-74 E 음성 브랜치가 있어 rebase·squash·amend 하지 않았다). 다른 음성 트랙 워커가 실제 앱·스피커를 쓰고 있어 이번에는 실제 앱을 띄우지 않았다 — 폭은 글꼴 폭 계산으로 쟀다.
+
+- **영어 미리보기 머리 줄.** 경고 칩 「Cleanup failed · original」(123.7px)과 칩 셋(약 266px)이 함께 있으면 앱 이름 자리가 약 56px 라 「Into Te…」였다. 영어 경고를 「Cleanup failed」(75.1px)로 줄이고, `styles.css` `.preview-head-text` 에 `min-width: 8em`(13px 글자에서 104px)을 두어 모자라면 프로필 칩이 먼저 줄어들게 했다. 계산: 영어 머리 글자 자리 약 105px, 「Into **TextEdit**」 약 84px 라 앱 이름이 다 보인다. 한국어는 약 187px 그대로(최소 폭보다 넓어 바뀌지 않는다).
+- **영어 알약 선택 칩.** 「Edit 12 chars」(67.3px)·「Edit 1,234 chars」(84.5px)이면 프로필 이름 자리가 약 39·21px 라 「Messenger」(71.3px)가 「Me…」였다. 영어 칩 글자를 숫자만(「12」 12.0px, 「1,234」 29.2px)으로 했다 — 아이콘(연필·복사)이 뜻을 나누고, 풀어 쓴 말은 마우스·화면 읽기용 `…Label` 에 남는다(「characters」로 `notice` 의 `too_long` 과 낱말을 맞췄다). 계산: 영어 이름 자리 약 94·77px(「App」 칩이 있을 때), 「Messenger」가 다 보인다. 한국어 칩(「고칠 12자」 42.1px)은 그대로라 한국어 이름 자리도 약 76·59px 그대로다.
+- **빈 정리 체인.** `fallback_no_provider`(체인이 비어 원문)는 core `fell_back`·evaluation.md 「폴백으로 세지 않는다」대로 실패가 아니다. `preview/view.ts` 의 `cleanupFailed` 가 그것을 빼고, 정보 요약은 「정리: 정리 체인 없음」(영어 「Cleanup: No cleanup chain」)이다. 같은 판정을 하는 `crates/core/src/stats/mod.rs` 의 `starts_with("fallback_")` 는 이 작업 범위 밖이라 보지 않았다.
+- 폭 계산 방법: `osascript -l JavaScript` 로 `NSFont.systemFontOfSizeWeight`(경고·칩 10.5px 굵기 0.3, 이름 13px 0.35)의 글자 폭을 재고, 리뷰 보고와 같은 flex 규칙(머리 줄 안쪽 536px 에서 셰브런·정보 단추·간격 약 76px, 알약 안쪽 292px 에서 이름 밖 고정 몫)으로 뺐다. 렌더링은 하지 않았다. 리뷰어 측정과 같은 값이 나왔다(「Cleanup failed · original」 123.7px, 「Edit 12 chars」 67.3px).
+- 검증(main `ac5396b` 를 `--no-ff` 로 합친 임시 트리, 끝나고 지움): `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 통과, `cargo test --workspace --no-fail-fast` 106 묶음 2444 통과 / 0 실패 / 66 무시, UI `typecheck`·`lint`·`build` 통과, `test` 378 통과 / 0 실패, 바인딩 재생성 diff 없음. 이 브랜치 자체(합치기 전)의 UI 시험은 376 통과.
+- 구분력(커밋 뒤 되돌림, `git checkout HEAD --` 로 복구, 작업 트리 깨끗): `cleanupFailed` 에서 `fallback_no_provider` 빼기를 되돌리면 새 시험 「머리·요약: 정리 체인이 비어 …」가, 영어 명령 칩을 「Edit 12 chars」 꼴로 되돌리면 「영어 화면: 단계·고른 방식·선택 칩…」이 실패했다(각 375 통과 / 1 실패). CSS `min-width` 는 시험이 보지 않는다.
+
 ## 사람이 확인할 것
+
+- 실제 앱(영어 화면)에서 미리보기 패널을 정리 체인이 실패한 발화(예: 끈 로컬 LLM 서버 체인)와 칩 셋으로 띄워 「Into **<앱>**」 이 다 보이는지, 칩이 줄어든 모양이 괜찮은지. 선택 텍스트를 고른 채 녹음해 알약 칩 「12」(복사·연필 아이콘)와 프로필 이름이 함께 보이는지. 이번 반영은 계산으로만 봤다.
 
 - 영어 문구(D-70 「대가」: 작성자가 썼고 사용자가 병합 때 훑는다). 특히 미리보기 머리 줄 「Into **App** · 2 changes」, 키캡 「Insert+Send」, 알약 클립보드 사유 일곱 개.
 - 「다시 정리 중 · <프로필>」을 실제 LLM 이 켜진 상태로 영어 화면에서(기본 프로필 이름이 영어로 보이는지).

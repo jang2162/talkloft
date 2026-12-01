@@ -2,7 +2,7 @@
 
 - 관련 결정: [D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md)(이 문서의 원본 결정), [D-08](../../adr/d-08-provider-interface.md)(제공자 trait), [D-54](../../adr/d-54-llm-warm-up-at-recording-start.md)·[D-60](../../adr/d-60-cleanup-waits-for-the-warm-up.md)(준비 운전), [D-67](../../adr/d-67-drop-weak-chunks.md)(약한 조각), [D-71](../../adr/d-71-self-hosted-sync.md)(동기화와 신뢰 경계), [D-72](../../adr/d-72-android-ffi-boundary.md)(Android 세션 겉면), [D-73](../../adr/d-73-cloud-stt-and-shared-routing.md)(전송 표시의 값)
 - 함께 읽을 것: [제공자 인터페이스](providers.md) 「체인과 폴백」, [설정](config.md) 「config.yaml」, [저장소와 크레이트 구조](workspace.md) 「2단계에서 더하는 크레이트」, [로그와 진단 정보](logging.md)
-- 지금 코드에 있는 것(D-74 작업 A): core 의 `PipelineProvider`·`PipelineSession` 과 녹음 세션의 통합 처리 길·단계별 폴백, `talkloft-config` 의 `pipeline.*`·프로필 `pipeline.mode`·검증, `talkloft-relay-proto`(와이어 타입·연결 URI). Opus 틀은 `talkloft-opus`(작업 B)다. 릴레이 서버는 `apps/relay`(작업 C, 아래 「릴레이 서버」)다. 기기 쪽 HTTP 구현 `RelayPipeline`(`talkloft-llm`), 설정 묶음의 꼴(`talkloft_config::bundle`), host 의 묶음 만들기·고르기·토큰·전송 표시·연결 확인(`talkloft_host::relay`), `talkloft relay check`, `talkloft eval --pipeline`, 동등 시험은 작업 D(아래 「기기 쪽 구현」)다. Android ffi 의 릴레이 연결(URI·토큰·설정 쓰기)·연결 확인·전송 표시 레코드와 `DictationSession` 의 통합 처리 길은 작업 F([Android FFI](ffi.md) 「릴레이」·「받아쓰기 세션」)다. 연결·끊기의 흐름(`talkloft_host::relay::connect`·`disconnect`)과 데스크톱 설정 창 「릴레이」 화면·「릴레이 주소 쓰기」·프로필 「처리 방식」은 작업 E 의 무음 부분(아래 「데스크톱 화면(작업 E)」, [판단 기록](../../superpowers/reports/2026-11-28-relay-screen-e.md))이다. 데스크톱 받아쓰기 흐름(`dictation/`)이 통합 처리로 녹음을 시작하는 자리와 녹음 알약의 `warming` 표시는 아직 없다(작업 E 의 음성 트랙 부분).
+- 지금 코드에 있는 것(D-74 작업 A): core 의 `PipelineProvider`·`PipelineSession` 과 녹음 세션의 통합 처리 길·단계별 폴백, `talkloft-config` 의 `pipeline.*`·프로필 `pipeline.mode`·검증, `talkloft-relay-proto`(와이어 타입·연결 URI). Opus 틀은 `talkloft-opus`(작업 B)다. 릴레이 서버는 `apps/relay`(작업 C, 아래 「릴레이 서버」)다. 기기 쪽 HTTP 구현 `RelayPipeline`(`talkloft-llm`), 설정 묶음의 꼴(`talkloft_config::bundle`), host 의 묶음 만들기·고르기·토큰·전송 표시·연결 확인(`talkloft_host::relay`), `talkloft relay check`, `talkloft eval --pipeline`, 동등 시험은 작업 D(아래 「기기 쪽 구현」)다. Android ffi 의 릴레이 연결(URI·토큰·설정 쓰기)·연결 확인·전송 표시 레코드와 `DictationSession` 의 통합 처리 길은 작업 F([Android FFI](ffi.md) 「릴레이」·「받아쓰기 세션」)다. 연결·끊기의 흐름(`talkloft_host::relay::connect`·`disconnect`)과 데스크톱 설정 창 「릴레이」 화면·「릴레이 주소 쓰기」·프로필 「처리 방식」은 작업 E 의 무음 부분(아래 「데스크톱 화면(작업 E)」, [판단 기록](../../superpowers/reports/2026-11-28-relay-screen-e.md))이다. 데스크톱 받아쓰기 흐름(`dictation/`)의 통합 처리 길·녹음 알약의 `warming`·릴레이 단계·폴백 알림은 작업 E 의 음성 트랙 부분(아래 「데스크톱 받아쓰기(작업 E 음성)」, [판단 기록](../../superpowers/reports/2026-12-01-relay-desktop-voice.md))이다.
 
 모델 릴레이(`talkloft-relay`)는 사용자가 띄우는 이 프로젝트의 서버로, GPU 가 없고 모델을 돌리지 않는다. 기기가 보낸 조각 오디오와 그 발화의 설정 묶음을 받아 STT → 사전 치환 → 정리를 core 코드 그대로 서버에서 하고(통합 처리), 인증된 OpenAI 호환 주소로 뒤의 추론 서버 묶음을 라우팅하며(게이트웨이), 업스트림이 살아 있는지 서버 쪽에서 본다. 기기는 녹음·조각 나누기·입력·기록을 그대로 하고, 릴레이가 실패하면 그 발화를 단계별로 처음부터 한다.
 
@@ -78,14 +78,15 @@ sequenceDiagram
 - **결과를 믿는 조건:** `finish` 결과의 조각 수가 올린 조각 수와 다르면 `InvalidOutput` 으로 보고 폴백한다.
 - **LLM 만 실패한 것은 폴백이 아니다.** 릴레이가 STT 를 마쳤는데 LLM 이 모두 실패해 `raw` 로 끝난 결과(`status: Fallback`)는 정상 결과다(규칙 10). 릴레이 안에서 한 조각의 STT 체인이 모두 실패하면 릴레이가 발화 실패(`stt_failed`)를 돌려주고, 기기는 그것을 `Unavailable` 로 받아 단계별로 다시 한다.
 - **`Cancelled` 는 폴백하지 않는다.** 취소 단축키든 구현이 스스로 낸 `Cancelled` 든 같다. 전사는 `Cancelled` 이고 릴레이 세션은 버린다.
+- **맥락을 뺀 폴백:** `RecordingSession::abandon_integrated()` 를 부르면 릴레이 세션을 버리고(`cancel`) 그 발화를 단계별로 처음부터 한다. 결과는 `ContextRemoved`(`fallback_context_removed`)다. 세션을 연 뒤 사람이 묶음에 실린 선택 텍스트 맥락을 뺐을 때 데스크톱이 부른다(아래 「선택 텍스트 맥락」). 키를 뗀 뒤(`finish` 를 보낸 뒤)에는 듣지 않고, 이미 단계별로 넘어간 녹음과 단계별 녹음에서는 아무 일도 하지 않는다.
 - **준비 운전 표시:** `RecordingSession::warming()` 이 `watch::Receiver<bool>` 을 준다(단계별 녹음은 `None`). 조각 답의 `warming` 을 따르고, 폴백·끝나면 거짓이다. 알약·Android 녹음 화면이 「모델을 올리는 중」을 보인다(작업 E·F).
-- **결과:** `SessionOutput::pipeline` 이 `PipelineRun { relay, result }` 이고 `result` 는 `Integrated(PipelineOutcome)`·`Fallback(ErrorKind)`(처음 실패한 단계의 분류)·`Cancelled` 다. 릴레이가 처리했으면 `transcript` 는 릴레이의 조각 글을 기기의 조각 시각에 맞춰 채운 것이다(앞 조각 문맥도 기기에서 다시 잇는다). `transcript.vocabulary` 는 기기의 용어 목록(맥락 용어 → 사전 용어) 앞에서 마지막 조각이 실은 수만큼이다. `stt_tail_ms` 는 통합 처리에서 키를 뗀 뒤 릴레이 결과가 오기까지다(정리 시간을 포함한다).
+- **결과:** `SessionOutput::pipeline` 이 `PipelineRun { relay, result }` 이고 `result` 는 `Integrated(PipelineOutcome)`·`Fallback(ErrorKind)`(처음 실패한 단계의 분류)·`ContextRemoved`·`Cancelled` 다. 릴레이가 처리했으면 `transcript` 는 릴레이의 조각 글을 기기의 조각 시각에 맞춰 채운 것이다(앞 조각 문맥도 기기에서 다시 잇는다). `transcript.vocabulary` 는 기기의 용어 목록(맥락 용어 → 사전 용어) 앞에서 마지막 조각이 실은 수만큼이다. `stt_tail_ms` 는 통합 처리에서 키를 뗀 뒤 릴레이 결과가 오기까지다(정리 시간을 포함한다).
 
 ### 트레이스
 
 - 릴레이가 처리한 발화는 기기에서 다시 정리하지 않는다: `Trace::run_llm`·`run_llm_when_ready` 는 아무것도 하지 않고, `Trace::outcome` 은 릴레이의 `final_text` 를 입력한다(빈 글이면 `Empty`).
 - 사전 치환은 결정적 단계라 기기가 같은 사전으로 다시 한다(`Trace::from_session`). 그 결과가 릴레이의 `replaced_text` 와 다르면 길이 둘만 담은 `warn` 한 줄을 남기고 기기의 치환 기록(`dictionary_hits_json`·`replaced_text`)을 쓴다 — 릴레이와 앱의 core 판이 어긋난 신호다.
-- 기록 열: `llm_provider`·`llm_model`·`llm_ms`·토큰·`llm_skipped_reason`·`llm_attempts_json` 은 릴레이 트레이스에서 온다. 릴레이가 `raw` 로 끝냈는데(`status: Fallback`) `llm_skipped_reason` 을 비워 보내면 상태의 까닭(`fallback_<분류>`)으로 채운다. `stt_params_json` 에 `pipeline: { relay, outcome: ok | fallback_<분류> | cancelled }` 를 두고, 릴레이가 처리했으면 그 안에 릴레이의 `stt_failed_attempts` 와 `prompt_version_id` 를 함께 둔다(기록 DB 스키마는 그대로, JSON 칸 안). `prompt_version_id` 열은 기기가 같은 묶음으로 조립한 프롬프트의 ID 다: 부르는 쪽이 `Trace::set_integrated_prompt(&talkloft_host::relay::device_cleaner(&bundle, source))` 를 부르면, 릴레이가 정리를 불렀을 때(무음·짧은 발화·정리 끔이 아닐 때 — 단계별 길과 같은 조건) 그 열과 `prompt_version` 행이 기기의 것이고, 릴레이의 ID 와 다르면 `warn` 한 줄(두 ID, 내용 없이)을 남긴다. 부르지 않으면 열이 빈다.
+- 기록 열: `llm_provider`·`llm_model`·`llm_ms`·토큰·`llm_skipped_reason`·`llm_attempts_json` 은 릴레이 트레이스에서 온다. 릴레이가 `raw` 로 끝냈는데(`status: Fallback`) `llm_skipped_reason` 을 비워 보내면 상태의 까닭(`fallback_<분류>`)으로 채운다. `stt_params_json` 에 `pipeline: { relay, outcome: ok | fallback_<분류> | fallback_context_removed | cancelled }` 를 두고, 릴레이가 처리했으면 그 안에 릴레이의 `stt_failed_attempts` 와 `prompt_version_id` 를 함께 둔다(기록 DB 스키마는 그대로, JSON 칸 안). `prompt_version_id` 열은 기기가 같은 묶음으로 조립한 프롬프트의 ID 다: 부르는 쪽이 `Trace::set_integrated_prompt(&talkloft_host::relay::device_cleaner(&bundle, source))` 를 부르면(데스크톱·ffi 는 둘을 묶은 host `record_integrated_prompt(trace, bundle, profile, prompts)` 를 부른다 — 출처는 단계별 정리와 같은 `talkloft_host::dictation::prompt_source`), 릴레이가 정리를 불렀을 때(무음·짧은 발화·정리 끔이 아닐 때 — 단계별 길과 같은 조건) 그 열과 `prompt_version` 행이 기기의 것이고, 릴레이의 ID 와 다르면 `warn` 한 줄(두 ID, 내용 없이)을 남긴다. 부르지 않으면 열이 빈다.
 - 폴백한 발화는 단계별 기록 그대로이고 `stt_params_json.pipeline.outcome` 만 `fallback_<분류>` 다.
 
 ## 와이어 프로토콜
@@ -206,6 +207,7 @@ flowchart LR
 | --- | --- |
 | `bundle(config, profile, selected_text)` | 그 발화의 묶음: 프로필(없으면 `{"id": ""}`), 기기가 치환에 쓰는 사전 그대로(`ConfigSet::dictionary`), 프롬프트 사용자 층, `stt.use_vocabulary`, `llm.budget_ms`, 선택 텍스트 맥락은 그 프로필 `context.selected_text` 가 켜져 있고 빈 글이 아닐 때만 |
 | `device_cleaner(bundle, source)` | 기기가 같은 묶음으로 만든 정리기(릴레이 세션과 같은 재료·같은 순서). 통합 처리 발화의 기록 프롬프트(`Trace::set_integrated_prompt`) |
+| `record_integrated_prompt(trace, bundle, profile, prompts)` | 위 둘을 묶은 것: 프롬프트 출처(`dictation::prompt_source`, 프로필 없으면 기본값)로 기기 정리기를 만들어 트레이스에 둔다. 데스크톱 받아쓰기와 ffi 가 같이 쓴다 |
 | `Assembly::integrated_relay(profile)` | 고르기(`PipelineConfig::integrated_relay`): 통합 처리면 릴레이 ID |
 | `Assembly::integrated_pipeline(profile, selected, meta)` | 통합 처리면 `IntegratedStart { pipeline: IntegratedPipeline, bundle }`, 아니면 `None`. 시작 값은 묶음·프로필 ID(빈 ID 는 싣지 않음)·앱 ID·STT 언어(`stt_settings` 와 같은 값)·시작 시각, 시간 제한은 `pipeline.relays.<id>` 의 값. 선택 텍스트 명령 방식에는 부르지 않는다 |
 | `Assembly::relay_pipeline(id)` | 토큰을 그때 읽어 만든다. 읽지 못하면 토큰 없이 만들고 `warn` 한 줄 — 세션 열기가 `Auth` 로 실패해 그 발화는 단계별이다(원격 제공자의 키 없음과 같다) |
@@ -230,7 +232,7 @@ flowchart LR
 
 설정 창 내비 「관리」 묶음의 「릴레이」(동기화 다음, 폼 640px, 경로 `/relay`). 앱 쪽은 `apps/desktop/src-tauri/src/relay.rs`(명령 `relay_screen`·`relay_connect`·`relay_check`·`relay_disconnect`), 화면은 `ui/src/settings/Relay.tsx`·`relayLogic.ts`, 문구는 `i18n/{ko,en}/settings/relay.ts` 다.
 
-- **이 판의 데스크톱은 아직 단계별이다.** 데스크톱 받아쓰기 흐름(`dictation/`)이 `start_integrated` 를 부르지 않으므로, 「통합 처리로 받아쓰기」·프로필 「처리 방식」을 켜도 데스크톱 발화는 단계별이다. 화면은 숨기지 않고(프로필은 동기화돼 Android 가 쓴다) 경고 「이 판의 데스크톱은 아직 단계별로 처리해요. 켠 값은 저장돼 Android 와 다음 판에서 쓰여요」를 화면 머리·통합 처리 카드·프로필 「처리 방식」 칸에 보인다. 전송 표시는 지금 실제로 가는 곳(단계별: 음성 인식은 기기 설정의 `SttDisclosure`, 정리는 「정리」 탭)을 먼저 말하고 릴레이 쪽은 「통합 처리를 쓰면 …」 조건형이다. 스위치는 `ui/src/settings/relayLogic.ts` 의 `DESKTOP_USES_INTEGRATED`(지금 `false`)이고 `render.test.ts`·`relayLogic.test.ts` 가 경고를 고정한다. **음성 트랙 작업(데스크톱 dictation 에 통합 처리를 잇는 작업)이 이 값을 켜고 경고·「지금은 단계별」 줄과 그 시험 단언을 걷는다.**
+- 전송 표시는 현재형이다(「말한 오디오, 사전과 말투·지시문이 릴레이(host)로 전송돼요」). 데스크톱 받아쓰기가 통합 처리를 쓰기 전(2026-11-28~12-01)에 두었던 「이 판의 데스크톱은 아직 단계별」 경고와 `DESKTOP_USES_INTEGRATED`·`RelayScreenView.steps_disclosure` 는 작업 E 음성 부분이 걷었다.
 - 화면은 릴레이 하나를 다룬다: `pipeline.relay`(있는 릴레이일 때), 없으면 `pipeline.relays` 의 첫 것. 연결하는 ID 는 그 릴레이의 ID, 없으면 `home` 이다(URI 에는 ID 가 없다). 그래서 데스크톱에서 다른 링크를 붙이면 새 릴레이가 늘지 않고 그 릴레이의 주소·토큰이 바뀐다(부작용 ②를 「다른 링크로 다시 연결」 카드가 알린다).
 - **연결 전:** 「릴레이에 연결」 카드 — 연결 링크(`talkloft-relay:`) 붙여넣기(비밀 칸, 연결하면 비운다). 거절은 칸 거절 코드(D-70): `relay_uri_scheme`·`relay_uri_version`·`relay_uri_newer`·`relay_uri_token`·`relay_uri_address`·`relay_address`(`http` 인데 루프백·사설망이 아님)·`relay_id`. 카드 아래에 부작용 ①(「동기화로 받은 통합 처리 프로필은 연결하는 즉시 릴레이를 쓴다」)을 적는다. 주소 + 토큰을 따로 넣는 칸은 첫 판에 두지 않았다(링크 하나로 충분하고 `token create` 가 늘 링크를 보인다).
 - **연결 뒤:** 주소와 「연결 확인」(누를 때, 그리고 화면을 연 때 한 번 — D-74 「업스트림 상태(그 화면을 연 때의 `/v1/info` 한 번)」, 규칙 11). 실패는 `RelayCheckFailure::code` 로 문구를 고르고, 묶음을 읽지 못하는 릴레이(`reads_this_bundle` 거짓)면 「릴레이 이미지를 올린다」 경고. 「통합 처리로 받아쓰기」 스위치(`pipeline.mode`, 칸 쓰기 `set_integrated` — 켜기는 쓰는 릴레이가 없으면 `no_relay`, 끄기는 키를 지운다)와 자기 방식이 통합 처리인 프로필 목록(부작용 ①). 전송 표시(`relay_disclosure` 를 기기 설정으로: 나가는 것과 릴레이 호스트, 연결 확인 뒤면 자체 서버 수·클라우드 회사 이름·업스트림 줄과 「릴레이의 자기 신고」). 「다른 링크로 다시 연결」. 「연결 끊기」(화면 안 확인 한 번).
@@ -238,6 +240,26 @@ flowchart LR
 - **릴레이 주소 쓰기:** 이미 다른 주소가 있으면 누른 뒤 「지금 주소(X)를 릴레이 게이트웨이(Y)로 바꾸고 키도 바꿔요. 앞 주소는 되돌릴 수 없어요」를 보이고 한 번 더 받는다(주소가 없거나 이미 게이트웨이면 바로 쓴다). `llm.providers.local` 이 `openai_compatible` 이 아니면(가져온 `anthropic` 등) 주소·키만이 아니라 제공자를 게이트웨이로 통째로 쓴다. 기본 설정 「음성 인식」 탭의 「내 서버」 칸과 「정리」 탭의 자체 서버 칸에 둔다([설정](config.md) 「설정 화면: 음성 인식(STT) 방식」·「정리 방식(LLM)」).
 - **프로필 「처리 방식」:** 프로필 「받아쓰기」 탭 맨 위(「기본 따름」·단계별·통합 처리, [설정](config.md) 「설정 화면: 프로필」).
 - 시험(`relay/tests.rs`): 루프백 임의 포트에 띄운 실제 `talkloft-relay`(임시 데이터 폴더, wiremock 업스트림)로 연결 → 화면 값 → 연결 확인(업스트림 둘, 묶음 읽음) → 틀린 토큰으로 다시 연결 → `unauthorized` → 끊기 → `unknown_relay`. 그 밖에 링크 거절 코드, 통합 처리 켜기·끄기와 끊기의 `steps`, 프로필 처리 방식과 「단계별로 처리」 표시, 「릴레이 주소 쓰기」 두 칸.
+
+### 데스크톱 받아쓰기(작업 E 음성)
+
+`apps/desktop/src-tauri/src/dictation/` 가 ffi 와 같은 host 함수로 통합 처리 길을 잇는다.
+
+- **고르기:** 받아쓰기 방식(명령 방식 아님)이고 `LlmSource::integrated`(기본은 `Assembly::integrated_pipeline`)가 값을 주면 `start_integrated` 로 연다. 만들지 못하면 `warn` 한 줄 뒤 단계별이다. `retry_last` 도 같은 고르기로 남은 녹음에 새 세션을 연다(맥락 없음). 미리보기 패널의 다시 말하기(D-61)는 패널 조각 하나를 바꾸는 작업이라 단계별이다.
+- **기기 STT 가 없어도 녹음한다.** 통합 처리면 이 기기 STT 체인을 만들지 못해도(모델 없음) 빈 체인으로 녹음한다 — 폴백할 곳이 없어 그 발화는 실패한다(ffi 와 같다).
+- **준비 운전:** 통합 처리면 기기는 `warm` 을 부르지 않는다(릴레이가 세션을 열 때 한다).
+- **정리와 기록:** 릴레이가 처리한 발화는 기기에서 정리하지 않고 바로 입력한다. 기록 전에 `record_integrated_prompt` 를 부른다(묶음은 실제로 실은 것).
+- **폴백:** core 가 한다. 기기 쪽은 글을 한 번만 넣는다(core 가 결과 하나를 낸다). `fallback_<분류>` 면 알림 `Notice::RelayFallback { reason, inserted }` — 들어갔으면 「릴레이에 닿지 않아 이 기기에서 처리했어요」(경고 색), 받아쓰지 못했으면 「… 이 기기에서 처리했지만 받아쓰지 못했어요」(오류 색). 다른 알림(클립보드에만 등)이 있으면 그것이 먼저다. 맥락을 빼서 넘어간 것과 취소는 알리지 않는다. 사유 문구는 `RelayFallbackReason`(`timeout`·`unavailable`·`auth`·`invalid_output`)마다 ko/en.
+- **알약:** 녹음 중 `warming` 이면 조각 줄이 「모델을 올리는 중」(`PillState::Recording.warming`), 키를 뗀 뒤는 「릴레이에서 처리 중」·준비 운전 중이면 「모델을 올리는 중」(`PillStage::Relay { loading_model }`, 진행선 1단계). 폴백하면 기기 정리 단계(2단계)로 잇는다([플로팅 UI](floating-ui.md) 「상태와 화면」).
+
+#### 선택 텍스트 맥락
+
+단계별에서는 선택 텍스트가 정리 때(키를 뗀 뒤) 나가므로 녹음 중 `Backspace` 로 뺄 수 있다. 통합 처리는 묶음을 세션을 열 때 한 번 싣고 그 뒤 고칠 길이 없다. 그래서(코디네이터 결정, 2026-12-01):
+
+- **세션 열기를 선택이 정해질 때까지 미룬다.** 앱 쪽 래퍼(`RelayOpen`)가 `open` 에서 녹음 시작의 읽기(접근성은 즉시)와 복사 키 대체(`SELECTION_WAIT` 1초까지)를 기다린 뒤 그때의 맥락으로 묶음을 다시 만들어 싣는다. 미루는 동안 조각은 core 녹음 세션이 메모리에 쌓아 두었다가 열린 뒤 차례로 올린다.
+- **열린 뒤 `Backspace` 로 빼면** 그 발화의 릴레이 세션을 버리고 단계별로 처음부터 한다(`abandon_integrated`, `fallback_context_removed`) — 결과에서 맥락이 빠진다. 「맥락을 실었다」와 「뺐다」는 `SelectionSlot` 의 같은 잠금 안에서 정해져 엇갈리지 않는다.
+- **대가:** `Backspace` 전에 선택 텍스트가 이미 사용자의 릴레이로 갔다. 릴레이는 내용을 디스크·로그에 남기지 않고(「신뢰 경계」) 버린 세션은 메모리에서 지운다. 알약의 첫 공유 안내(D-20)는 통합 처리면 「선택 텍스트를 받아쓰는 동안 릴레이(<ID>)에 보내요 · Backspace 로 결과에서 빼기」다(`PillSelection.relay`, 단계별은 「정리할 때 …에 보내요」).
+- `fallback_context_removed` 는 `stt_params_json` 안 값이라 기록 동기화(D-71 작업 D)에 그 JSON 칸째 실린다(종단간 암호화, 내용 없음). 그 값을 읽어 갈래를 나누는 코드는 없다.
 
 ### Android ffi(작업 F)
 

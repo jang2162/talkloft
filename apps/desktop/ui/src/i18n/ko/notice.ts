@@ -56,6 +56,17 @@ export const notice = {
     llm_disabled: "이 프로필은 LLM 이 꺼져 있어요",
     rewrite_failed: "선택 텍스트를 다시 쓰지 못했어요. 선택은 그대로예요",
   },
+  /** 통합 처리(D-74) 발화를 릴레이가 처리하지 못해 이 기기에서 처리했을 때(`RelayFallbackReason` 마다 앞말). */
+  relayFallback: {
+    reason: {
+      timeout: "릴레이가 제때 답하지 않아",
+      unavailable: "릴레이에 닿지 않아",
+      auth: "릴레이가 이 기기의 토큰을 받지 않아",
+      invalid_output: "릴레이의 답이 맞지 않아",
+    },
+    inserted: (reason: string) => `${reason} 이 기기에서 처리했어요`,
+    failed: (reason: string) => `${reason} 이 기기에서 처리했지만 받아쓰지 못했어요`,
+  },
   /** 다음 녹음 중에 끝난 앞 발화의 알림(알약). */
   earlier: (text: string) => `앞 받아쓰기: ${text}`,
 };

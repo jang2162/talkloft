@@ -21,6 +21,9 @@ pub enum PillState {
         /// 이번 발화에 맥락으로 넣은 선택 텍스트(D-20 「표시와 제어」). 없거나 `Backspace` 로 뺐으면 `None`. 복사 키로
         /// 읽으면 녹음이 시작된 뒤에 같은 녹음 상태가 이것을 채워 다시 온다.
         selection: Option<PillSelection>,
+        /// 통합 처리 녹음에서 릴레이가 정리 모델을 올리는 중이다(D-74 `warming`, D-60 과 같은 표시). 알약은 녹음 표시 곁에
+        /// 「모델을 올리는 중」을 보인다. 단계별 녹음은 늘 `false`.
+        warming: bool,
     },
     Processing {
         profile: Option<PillProfile>,
@@ -49,6 +52,12 @@ pub const PROCESSING_STAGES: u32 = 2;
 pub enum PillStage {
     /// 키를 뗀(`retry_last` 는 누른) 뒤 STT 꼬리를 받아쓰는 중. 1단계.
     Transcribing,
+    /// 통합 처리(D-74): 키를 뗀 뒤 릴레이가 남은 조각 전사와 정리를 한 번에 하는 중. 1단계다 — 릴레이가 결과를 내면 바로
+    /// 입력하고, 폴백하면 기기가 [`PillStage::Cleaning`] 으로 이어 간다.
+    Relay {
+        /// 릴레이가 정리 모델을 올리는 중이다(`warming`). 알약은 「릴레이에서 처리 중」 대신 「모델을 올리는 중」을 보인다.
+        loading_model: bool,
+    },
     /// 받아쓴 것을 정리하는 중. 2단계.
     Cleaning {
         /// 지금 부르는 LLM 체인 칸. 체인이 다음 칸으로 넘어가면 그 칸으로 다시 온다. LLM 을 부르기 전과 부르지 않는
@@ -79,6 +88,9 @@ pub struct PillSelection {
     pub shared_with: Option<String>,
     /// 명령 방식(`edit_selection`)의 녹음이다 — 말은 지시이고 이 선택 텍스트를 다시 쓴다. `Backspace` 로 뺄 수 없다.
     pub command: bool,
+    /// 통합 처리(D-74) 녹음이다 — `shared_with` 는 릴레이 ID 이고, 맥락은 정리 때가 아니라 세션을 열 때(녹음 중) 릴레이로
+    /// 간다. `Backspace` 는 결과에서 맥락을 빼지만(단계별로 처음부터) 이미 간 것은 되돌리지 못한다. 알약이 문장을 가른다.
+    pub relay: bool,
 }
 
 /// 녹음 중인 발화에 조각 전사가 하나 더 붙었다. 텍스트는 싣지 않는다 — 알약이 `pill_transcript` 명령으로 읽는다
@@ -183,6 +195,27 @@ pub enum Notice {
     /// 선택 텍스트 명령 방식(`edit_selection`, D-20)을 하지 않았다. 녹음은 기록 없이 버렸거나(시작하지 않음), 다시 쓰지
     /// 못했다(D-66).
     Command { reason: CommandReason },
+    /// 통합 처리(D-74) 발화를 릴레이가 처리하지 못해 이 기기에서 단계별로 처리했다(relay.md 「폴백」). `inserted` 면 글은
+    /// 이 기기의 결과로 들어갔고(이 알림만), 아니면 단계별로도 받아쓰지 못했다. 사람이 맥락을 빼서 넘어간 것(Backspace)과
+    /// 취소는 알리지 않는다.
+    RelayFallback {
+        reason: RelayFallbackReason,
+        inserted: bool,
+    },
+}
+
+/// [`Notice::RelayFallback`] 의 까닭(`stt_params_json.pipeline.outcome` 의 `fallback_<분류>`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayFallbackReason {
+    /// 시간 안에 답하지 않았다.
+    Timeout,
+    /// 닿지 않았거나 살아 있는 업스트림이 없다(`no_upstream`)·판이 맞지 않는다.
+    Unavailable,
+    /// 토큰을 받지 않았다.
+    Auth,
+    /// 답이 맞지 않았다.
+    InvalidOutput,
 }
 
 /// [`Notice::Command`] 의 까닭.

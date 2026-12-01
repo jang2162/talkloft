@@ -115,6 +115,11 @@ export function noticeText(notice: Notice): string {
       return text.kinds.not_ready(notReadyText(notice.reason));
     case "command":
       return commandReasonText(notice.reason);
+    case "relay_fallback": {
+      const relay = text.relayFallback;
+      const reason = relay.reason[notice.reason];
+      return notice.inserted ? relay.inserted(reason) : relay.failed(reason);
+    }
     default:
       return text.kinds[notice.kind];
   }
@@ -147,6 +152,9 @@ export function noticeTone(notice: Notice): Tone {
       return "info";
     case "command":
       return notice.reason.kind === "rewrite_failed" ? "error" : "info";
+    case "relay_fallback":
+      // 글은 들어갔어도 처리한 곳(이 기기의 STT·정리 체인)이 사람이 고른 릴레이와 달라 알린다.
+      return notice.inserted ? "warn" : "error";
   }
 }
 

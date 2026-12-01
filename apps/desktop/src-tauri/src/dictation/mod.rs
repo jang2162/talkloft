@@ -16,14 +16,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use talkloft_audio::LevelCallback;
+use talkloft_config::bundle::Bundle;
 use talkloft_config::config_file::VadConfig;
 use talkloft_config::profiles::Output as ProfileOutput;
 use talkloft_config::{HotkeyAction, Platform, Profile};
 use talkloft_core::preview::PreviewDraft;
 use talkloft_core::selection::SelectionContext;
 use talkloft_core::{
-    AudioSource, CancelToken, ChainEntry, Cleaner, LlmCapabilities, LlmChain, LlmProvider,
-    LlmRequest, LlmResult, Outcome, OutputMode, PreviewRecord, ProfileChoice, ProfileMatcher,
+    AudioSource, CancelToken, ChainEntry, Cleaner, ErrorKind, IntegratedPipeline, LlmCapabilities,
+    LlmChain, LlmProvider, LlmRequest, LlmResult, Outcome, OutputMode, PipelineProvider,
+    PipelineResult, PipelineSession, PipelineStart, PreviewRecord, ProfileChoice, ProfileMatcher,
     ProfileSource, ProviderError, RecordingSession, Sensitive, SessionOutput, SttCapabilities,
     SttChain, SttProvider, SttRequest, SttResult, Trace, TraceContext, TraceRecorder, async_trait,
 };
@@ -31,12 +33,13 @@ use talkloft_platform::{
     ClipboardOnlyReason, CommandKind, FocusError, FocusedApp, HotkeyBusy, HotkeyCommand,
     InsertOptions, KeepSelection, PasteOptions, ReceiptStatus, SelectionRead,
 };
+use talkloft_runtime::dictation::{profile_defaults, prompt_source};
 use talkloft_runtime::logging::ContentLog;
 use talkloft_runtime::recent_audio::RecentAudio;
+use talkloft_runtime::relay::{self as host_relay, IntegratedStart, RelayError, UtteranceMeta};
 use talkloft_runtime::{Assembly, AssemblyError, WarmUpRunning};
 use talkloft_store::{
-    PromptVersionSource, SelectionSource, Store, UnixMillis, UtteranceId, UtteranceMode,
-    UtteranceStatus,
+    SelectionSource, Store, UnixMillis, UtteranceId, UtteranceMode, UtteranceStatus,
 };
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -44,7 +47,7 @@ use tokio::time::Instant;
 use crate::events::{
     ClipboardReason, CommandReason, DictationFinished, EditSource, NotReadyReason, Notice,
     PROCESSING_STAGES, PillLlm, PillProfile, PillSelection, PillStage, PillState,
-    PillTranscriptChanged, ProfilePick, RecordStyle,
+    PillTranscriptChanged, ProfilePick, RecordStyle, RelayFallbackReason,
 };
 use crate::history;
 use preview::{Decision, OpenPreview, Origin, PanelTask, PanelTaskKind, Target};
@@ -120,6 +123,18 @@ pub trait LlmSource: Send + Sync {
     /// 명령 방식의 녹음이 시작된 때 그 체인 맨 앞 제공자를 준비 운전한다([`Assembly::warm_command_llm`]). 기본은 아무것도
     /// 하지 않는다.
     fn warm_command(&self, _assembly: &Assembly, _profile: Option<&Profile>) {}
+
+    /// 이 받아쓰기를 통합 처리(D-74)로 할 것: 프로필 `pipeline.mode`(없으면 기기 값)가 `integrated` 이고 쓰는 릴레이가
+    /// 있으면 그 릴레이와 묶음(선택 텍스트 없이 — 맥락은 세션을 열 때 [`RelayOpen`] 이 싣는다), 아니면 `None`(단계별). 기본은
+    /// host 의 [`Assembly::integrated_pipeline`] 이다(ffi 와 같은 고르기). 시험은 가짜 릴레이를 넣는다.
+    fn integrated(
+        &self,
+        assembly: &Assembly,
+        profile: Option<&Profile>,
+        meta: UtteranceMeta,
+    ) -> Result<Option<IntegratedStart>, RelayError> {
+        assembly.integrated_pipeline(profile, None, meta)
+    }
 }
 
 /// 설정의 체인(프로필 `llm.chain`, 없으면 `llm.chain`)과 제공자를 그대로 쓴다([`Assembly::profile_llm_chain`]).
@@ -400,6 +415,8 @@ struct Active {
     partial: Arc<Partial>,
     /// 알약의 경과 시간 기준(UTC 밀리초). 선택 텍스트 표시가 바뀌어 녹음 상태를 다시 보낼 때 그대로 쓴다.
     started_at_ms: f64,
+    /// 통합 처리 녹음에서 릴레이가 정리 모델을 올리는 중이다(알약의 `warming`).
+    warming: bool,
 }
 
 /// 녹음 중인 발화의 조각 텍스트(floating-ui.md 「상태와 화면」의 녹음 줄). 받아쓴 내용이라 로그에 남기지 않고(규칙 3),
@@ -575,27 +592,55 @@ fn shown_llm(assembly: &Assembly, provider: &str) -> PillLlm {
     }
 }
 
-/// 프로필 없이 녹음할 때(hotkeys-profiles.md 「어떤 프로필을 쓰나」)의 LLM 설정: 체인은 `llm.chain`, 스타일 `minimal`,
-/// 정리 켬, 짧은 발화 기준은 프로필 기본값. 설정 파일에서 항목을 모두 생략한 프로필과 같게 읽는다. `id` 는 빈
-/// 문자열이라(설정 검증이 프로필 ID 로 받지 않는다) 프로필 범위 예시와 맞지 않는다.
-fn profile_defaults() -> Profile {
-    serde_json::from_value(serde_json::json!({ "id": "" }))
-        .expect("a profile with only an id has defaults for every other field")
+/// 통합 처리(D-74) 세션 열기를 그 발화의 선택 텍스트가 정해질 때까지 미루고 그때의 맥락을 묶음에 싣는다(D-20 맥락 방식).
+/// 접근성으로 읽은 선택은 녹음 시작에서 바로 정해지고, 복사 키 대체는 [`SELECTION_WAIT`] 까지 기다린다. 미루는 동안 조각은
+/// core 의 녹음 세션이 메모리에 쌓아 둔다(열린 뒤 순서대로 올린다). 실은 묶음은 기록의 프롬프트([`host_relay::
+/// record_integrated_prompt`])에 쓰려고 [`RelayOpen::sent`] 에 남긴다.
+///
+/// 열린 뒤 `Backspace` 로 맥락을 빼면 [`Dictation::drop_selection`] 이 그 발화의 릴레이 세션을 버린다
+/// ([`RecordingSession::abandon_integrated`]).
+struct RelayOpen {
+    inner: Arc<dyn PipelineProvider>,
+    slot: Arc<SelectionSlot>,
+    assembly: Arc<Assembly>,
+    /// 그 발화의 프로필(설정의 `profiles` 번호).
+    profile: Option<usize>,
+    /// 선택 텍스트 없이 만든 묶음.
+    bundle: Bundle,
+    /// 실제로 실은 묶음. 세션을 열기 전이면 `None`.
+    sent: Arc<Mutex<Option<Bundle>>>,
 }
 
-/// `prompt_version.source`(이 버전이 처음 생긴 이유). 앱은 프롬프트가 왜 바뀌었는지 모르므로, 사용자 층(공통 지침,
-/// 스타일 파일, 예시 파일, 프로필 지시문)이 비어 있으면 앱 내장 층만으로 된 것(`app_update`), 아니면 사용자가 고친 것
-/// (`user_edit`)으로 본다.
-fn prompt_source(profile: &Profile, prompts: &talkloft_config::Prompts) -> PromptVersionSource {
-    let blank = |text: Option<&str>| text.is_none_or(|t| t.trim().is_empty());
-    let user_layer = !blank(prompts.rules.as_deref())
-        || !prompts.styles.styles.is_empty()
-        || !prompts.examples.examples.is_empty()
-        || !blank(profile.llm.instructions.as_deref());
-    if user_layer {
-        PromptVersionSource::UserEdit
-    } else {
-        PromptVersionSource::AppUpdate
+#[async_trait]
+impl PipelineProvider for RelayOpen {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    async fn open(
+        &self,
+        mut start: PipelineStart,
+        cancel: CancelToken,
+    ) -> Result<Box<dyn PipelineSession>, ProviderError> {
+        let context = self.slot.for_relay(SELECTION_WAIT).await;
+        let bundle = match &context {
+            Some(context) => {
+                let profile = self
+                    .profile
+                    .map(|i| &self.assembly.config().profiles.profiles[i]);
+                host_relay::bundle(self.assembly.config(), profile, Some(&context.text))
+            }
+            None => self.bundle.clone(),
+        };
+        // 글자 수만(규칙 3).
+        tracing::info!(
+            relay = self.inner.id(),
+            selection_chars = context.as_ref().map(SelectionContext::chars),
+            "integrated session opens"
+        );
+        start.bundle = host_relay::pipeline_bundle(&bundle);
+        *self.sent.lock().unwrap_or_else(PoisonError::into_inner) = Some(bundle);
+        self.inner.open(start, cancel).await
     }
 }
 
@@ -632,6 +677,8 @@ struct Job {
     /// 녹음 전체(VAD 를 거치지 않은 16 kHz 모노). 최근 오디오 보관(D-17)을 켰으면 기록과 함께 남긴다. 녹음 중에 취소했으면
     /// 없다 — 취소는 녹음을 버리는 것이다.
     audio: Option<Arc<[f32]>>,
+    /// 통합 처리(D-74)로 시작했다. 릴레이에 실은 묶음([`RelayOpen::sent`]) — 기록의 프롬프트를 이것으로 만든다.
+    integrated: Option<Arc<Mutex<Option<Bundle>>>>,
 }
 
 impl Job {
@@ -750,7 +797,21 @@ impl Dictation {
             .as_ref()
             .map(|c| &assembly.config().profiles.profiles[c.index]);
         let provider = assembly.stt_provider_name(profile).to_owned();
-        let started = self.ports.stt.chain(&provider).and_then(|chain| {
+        // 통합 처리는 받아쓰기 방식만이다(D-74 사용자 결정 6). 명령 방식은 단계별 체인을 쓴다.
+        let integrated = (!command)
+            .then(|| self.integrated_start(&assembly, profile, focus.app_id.as_deref()))
+            .flatten();
+        // 통합 처리면 이 기기 STT 를 쓸 수 없어도 녹음한다 — 기기 STT 는 릴레이가 실패했을 때의 폴백이고, 없으면 그 발화는
+        // 폴백할 곳이 없어 실패다(ffi 와 같다).
+        let chain = match (self.ports.stt.chain(&provider), &integrated) {
+            (Ok(chain), _) => Ok(chain),
+            (Err(NotStarted { detail, .. }), Some(_)) => {
+                tracing::info!(provider, %detail, "integrated dictation without a device fallback chain");
+                Ok(Arc::new(SttChain::new(Vec::new())))
+            }
+            (Err(not_started), None) => Err(not_started),
+        };
+        let started = chain.and_then(|chain| {
             let ui = Arc::clone(&self.ports.ui);
             let levels: LevelCallback = Arc::new(move |levels| ui.levels(levels));
             self.ports
@@ -770,16 +831,45 @@ impl Dictation {
         let partial = Arc::new(Partial::open());
         let settings = assembly.stt_settings(profile);
         let slot = Arc::new(SelectionSlot::new(settings.context_terms.clone()));
-        let session = RecordingSession::start(
-            Arc::clone(&source) as Arc<dyn AudioSource>,
-            tee_chain(&chain, &assembly, &partial, &self.ports.ui),
-            settings,
-        );
+        let chain = tee_chain(&chain, &assembly, &partial, &self.ports.ui);
+        let source_for_session = Arc::clone(&source) as Arc<dyn AudioSource>;
+        // 첫 공유 안내(D-20)의 보낼 곳: 실제로 통합 처리로 연 릴레이. 만들지 못해 단계별로 열었으면 정리 체인이다.
+        let relay_id = integrated
+            .as_ref()
+            .map(|start| start.pipeline.provider.id().to_owned());
+        let (session, sent) = match integrated {
+            Some(IntegratedStart { pipeline, bundle }) => {
+                let sent = Arc::new(Mutex::new(None));
+                let pipeline = IntegratedPipeline {
+                    provider: Arc::new(RelayOpen {
+                        inner: pipeline.provider,
+                        slot: Arc::clone(&slot),
+                        assembly: Arc::clone(&assembly),
+                        profile: choice.as_ref().map(|c| c.index),
+                        bundle,
+                        sent: Arc::clone(&sent),
+                    }),
+                    ..pipeline
+                };
+                let session = RecordingSession::start_integrated(
+                    source_for_session,
+                    chain,
+                    settings,
+                    pipeline,
+                );
+                (session, Some(sent))
+            }
+            None => (
+                RecordingSession::start(source_for_session, chain, settings),
+                None,
+            ),
+        };
         tracing::info!(
             utterance = %session.id(),
             profile = choice.as_ref().map(|c| c.id.as_str()),
             app_id = focus.app_id.as_deref(),
             provider,
+            integrated = sent.is_some(),
             "dictation started"
         );
         // 선택 텍스트는 마이크가 열린 뒤 읽는다 — 접근성 요청이 늦어도 말의 앞부분을 잃지 않는다. 용어는 세션과 같은
@@ -810,19 +900,23 @@ impl Dictation {
                 self.read_selection(
                     session.id(),
                     &assembly,
-                    profile,
                     choice.as_ref(),
                     policy,
                     &slot,
+                    relay_id.as_deref(),
                 )
             })
         };
-        // 녹음이 실제로 시작된 뒤에만 부른다 — 시작하지 못했거나 패널 중이라 거절한 녹음은 모델을 올리지 않는다.
+        // 통합 처리 세션 열기가 이것을 기다린다(복사 키 대체는 그 뒤로 [`SELECTION_WAIT`] 까지).
+        slot.mark_read();
+        // 녹음이 실제로 시작된 뒤에만 부른다 — 시작하지 못했거나 패널 중이라 거절한 녹음은 모델을 올리지 않는다. 통합
+        // 처리면 준비 운전은 릴레이가 세션을 열 때 한다(D-74) — 기기는 깨우지 않는다.
         if command {
             self.ports.llm.warm_command(&assembly, profile);
-        } else {
+        } else if sent.is_none() {
             self.ports.llm.warm(&assembly, profile);
         }
+        let warming = session.warming();
         let pill = profile
             .zip(choice.as_ref())
             .map(|(p, c)| pill_profile(p, c.source));
@@ -840,7 +934,9 @@ impl Dictation {
             respeak: None,
             selection: Arc::clone(&slot),
             command,
+            integrated: sent,
         };
+        let relay = job.integrated.is_some();
         let id = job.id;
         let started_at_ms = UnixMillis::now().0 as f64;
         {
@@ -851,6 +947,7 @@ impl Dictation {
                 job,
                 partial,
                 started_at_ms,
+                warming: false,
             });
             // 다음 녹음이 시작되면 앞 발화의 오디오는 버린다.
             state.last_audio = None;
@@ -859,12 +956,102 @@ impl Dictation {
         self.ports.ui.pill(PillState::Recording {
             profile: pill,
             started_at_ms,
-            selection: pill_selection(&slot, command),
+            selection: pill_selection(&slot, command, relay),
+            warming: false,
         });
+        if let Some(warming) = warming {
+            self.spawn_relay_warming(id, warming);
+        }
         if let Some((max_chars, profile_index)) = copy {
-            self.spawn_copy_selection(id, slot, max_chars, profile_index, command);
+            self.spawn_copy_selection(id, slot, max_chars, profile_index, command, relay_id);
         }
         None
+    }
+
+    /// 이 받아쓰기를 통합 처리로 시작할 것([`LlmSource::integrated`]). 통합 처리가 아니거나 릴레이 클라이언트를 만들지
+    /// 못하면 `None` 이고 단계별로 시작한다 — 만들지 못한 까닭은 `warn` 한 줄로 남긴다(ffi `integrated_start` 와 같다).
+    fn integrated_start(
+        &self,
+        assembly: &Assembly,
+        profile: Option<&Profile>,
+        app_id: Option<&str>,
+    ) -> Option<IntegratedStart> {
+        let meta = UtteranceMeta {
+            app_id: app_id.map(str::to_owned),
+            started_at_ms: u64::try_from(UnixMillis::now().0).unwrap_or_default(),
+        };
+        self.ports
+            .llm
+            .integrated(assembly, profile, meta)
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "relay not usable; dictating in steps");
+                None
+            })
+    }
+
+    /// 통합 처리 녹음의 「모델을 올리는 중」(D-74 `warming`)을 알약으로 옮긴다. 녹음 중이면 녹음 알약, 키를 뗀 뒤면 릴레이
+    /// 처리 단계다. 그 발화가 끝나면(보내는 쪽이 닫히면) 멈춘다.
+    fn spawn_relay_warming(
+        self: &Arc<Self>,
+        id: UtteranceId,
+        mut warming: tokio::sync::watch::Receiver<bool>,
+    ) {
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            loop {
+                let now = *warming.borrow_and_update();
+                this.relay_warming(id, now);
+                if warming.changed().await.is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
+    fn relay_warming(&self, id: UtteranceId, warming: bool) {
+        let mut state = self.lock();
+        if let Some(active) = state.recording.as_mut().filter(|a| a.job.id == id) {
+            if active.warming == warming {
+                return;
+            }
+            active.warming = warming;
+            let pill = PillState::Recording {
+                profile: active.job.pill.clone(),
+                started_at_ms: active.started_at_ms,
+                selection: pill_selection(
+                    &active.job.selection,
+                    active.job.command,
+                    active.job.integrated.is_some(),
+                ),
+                warming,
+            };
+            self.ports.ui.pill(pill);
+            return;
+        }
+        // 키를 뗀 뒤: 릴레이 단계일 때만 바꾼다(폴백해 기기 정리로 넘어갔으면 그 표시를 덮지 않는다).
+        let Some(PillState::Processing {
+            profile,
+            stage: PillStage::Relay { loading_model },
+            stages,
+        }) = state.processing_pills.get(&id).cloned()
+        else {
+            return;
+        };
+        if loading_model == warming {
+            return;
+        }
+        let pill = PillState::Processing {
+            profile,
+            stage: PillStage::Relay {
+                loading_model: warming,
+            },
+            stages,
+        };
+        state.processing_pills.insert(id, pill.clone());
+        if state.recording.is_some() {
+            return;
+        }
+        self.ports.ui.pill(pill);
     }
 
     /// 명령 방식의 녹음을 시작할 때 선택 텍스트를 읽어 `slot` 에 넣는다. 접근성으로 판단할 수 없고 프로필이 복사 키
@@ -888,7 +1075,7 @@ impl Dictation {
         tracing::info!(utterance = %id, read = ?read, "selection read for a command");
         match command::judge_read(read, policy)? {
             Some(context) => {
-                let shared = self.first_share(assembly, profile, true);
+                let shared = self.first_share(assembly, profile, true, None);
                 slot.set(Some(context), shared);
                 Ok(None)
             }
@@ -905,11 +1092,12 @@ impl Dictation {
         &self,
         id: UtteranceId,
         assembly: &Assembly,
-        profile: Option<&Profile>,
         choice: Option<&ProfileChoice>,
         policy: ReadPolicy,
         slot: &SelectionSlot,
+        relay: Option<&str>,
     ) -> Option<(usize, Option<usize>)> {
+        let profile = choice.map(|c| &assembly.config().profiles.profiles[c.index]);
         let read = self.ports.output.read_selection();
         // 내용은 남기지 않는다(규칙 3). 결과 종류와 글자 수만.
         tracing::info!(utterance = %id, read = ?read, "selection read at recording start");
@@ -923,7 +1111,7 @@ impl Dictation {
                 );
                 let shared = context
                     .as_ref()
-                    .and_then(|_| self.first_share(assembly, profile, false));
+                    .and_then(|_| self.first_share(assembly, profile, false, relay));
                 slot.set(context, shared);
                 None
             }
@@ -947,6 +1135,7 @@ impl Dictation {
         max_chars: usize,
         profile_index: Option<usize>,
         command: bool,
+        relay: Option<String>,
     ) {
         let this = Arc::clone(self);
         let output = Arc::clone(&self.ports.output);
@@ -992,7 +1181,7 @@ impl Dictation {
             let shared = match (&context, &assembly) {
                 (Some(_), Some(assembly)) => {
                     let profile = profile_index.map(|i| &assembly.config().profiles.profiles[i]);
-                    this.first_share(assembly, profile, command)
+                    this.first_share(assembly, profile, command, relay.as_deref())
                 }
                 _ => None,
             };
@@ -1027,27 +1216,37 @@ impl Dictation {
     /// 이번 발화의 선택 텍스트를 처음으로 기기 밖 LLM 제공자에게 보내게 되면 그 제공자(알약이 한 번 알린다, D-20
     /// 「표시와 제어」). 「처음」은 기록에 이 프로필로 선택 텍스트를 LLM 에 보낸 발화(맥락·명령 방식)가 없다는 뜻이다. 정리가
     /// 꺼진 프로필(맥락 방식), 이 기기 안의 제공자만 쓰는 체인, 기록을 읽지 못함은 `None`. 명령 방식은 명령 체인을 본다.
+    /// `relay` 는 이 녹음을 실제로 통합 처리로 연 릴레이 ID 다(D-74) — 설정이 통합 처리여도 릴레이를 만들지 못해 단계별로
+    /// 열었으면 `None` 이고 정리 체인을 본다.
     fn first_share(
         &self,
         assembly: &Assembly,
         profile: Option<&Profile>,
         command: bool,
+        relay: Option<&str>,
     ) -> Option<String> {
         if !command && profile.is_some_and(|p| !p.llm.enabled) {
             return None;
         }
-        let chain = if command {
-            self.ports.llm.command_chain(assembly, profile).ok()?
-        } else {
-            self.ports.llm.chain(assembly, profile).ok()?
+        // 통합 처리(D-74)면 맥락은 묶음에 실려 릴레이로 간다.
+        let relay = relay.filter(|_| !command);
+        let provider = match relay {
+            Some(relay) => relay.to_owned(),
+            None => {
+                let chain = if command {
+                    self.ports.llm.command_chain(assembly, profile).ok()?
+                } else {
+                    self.ports.llm.chain(assembly, profile).ok()?
+                };
+                chain
+                    .entries()
+                    .iter()
+                    .find(|entry| entry.provider.capabilities().text_leaves_device)?
+                    .provider
+                    .id()
+                    .to_owned()
+            }
         };
-        let provider = chain
-            .entries()
-            .iter()
-            .find(|entry| entry.provider.capabilities().text_leaves_device)?
-            .provider
-            .id()
-            .to_owned();
         let profile_id = profile.map(|p| p.id.as_str());
         let before = history::with_store(&self.ctx.store, |s| s.has_context_utterance(profile_id))
             .map_err(|error| tracing::warn!(%error, "history read failed"))
@@ -1057,17 +1256,23 @@ impl Dictation {
 
     /// 녹음 중 `Backspace`: 이번 발화에서 선택 텍스트를 빼고 맥락 없이 처리한다(「표시와 제어」). 녹음 중이 아니거나
     /// 뺄 것이 없으면 아무것도 하지 않는다.
+    ///
+    /// 통합 처리 녹음이 이미 그 맥락을 릴레이로 보냈으면 그 발화의 릴레이 세션을 버리고 단계별로 처음부터 한다 — 실린
+    /// 맥락은 되돌릴 수 없어 결과에서 빠지게 하는 길은 릴레이 결과를 쓰지 않는 것뿐이다(트레이스 `fallback_context_removed`).
     fn drop_selection(&self) {
         let dropped = {
             let state = self.lock();
-            state
-                .recording
-                .as_ref()
-                .filter(|a| {
-                    // 명령 방식은 선택 텍스트가 고칠 대상이라 뺄 수 없다(`Backspace` 를 등록하지도 않는다).
-                    a.job.respeak.is_none() && !a.job.command && a.job.selection.drop_selection()
-                })
-                .map(|a| a.job.id)
+            state.recording.as_ref().and_then(|a| {
+                // 명령 방식은 선택 텍스트가 고칠 대상이라 뺄 수 없다(`Backspace` 를 등록하지도 않는다).
+                if a.job.respeak.is_some() || a.job.command {
+                    return None;
+                }
+                let dropped = a.job.selection.drop_selection();
+                if dropped.sent_to_relay {
+                    a.session.abandon_integrated();
+                }
+                dropped.had.then_some(a.job.id)
+            })
         };
         match dropped {
             Some(id) => {
@@ -1089,7 +1294,12 @@ impl Dictation {
         self.ports.ui.pill(PillState::Recording {
             profile: active.job.pill.clone(),
             started_at_ms: active.started_at_ms,
-            selection: pill_selection(&active.job.selection, active.job.command),
+            selection: pill_selection(
+                &active.job.selection,
+                active.job.command,
+                active.job.integrated.is_some(),
+            ),
+            warming: active.warming,
         });
         drop(state);
     }
@@ -1148,11 +1358,17 @@ impl Dictation {
         released_at: Instant,
     ) -> JoinHandle<Processed> {
         // 키를 뗀 시각은 LLM 발화 예산과 `latency_ms` 의 기준이다. 처리 작업이 언제 돌든 받은 순간의 시각을 쓴다.
+        // 통합 처리면 키를 뗀 뒤 릴레이가 꼬리 전사와 정리를 한 번에 한다(그동안 「릴레이에서 처리 중」).
+        let relay_warming = session.warming().map(|warming| *warming.borrow());
         let finishing = session.finish_at(released_at);
         if !job.cancel.is_cancelled() {
+            let stage = match relay_warming {
+                Some(loading_model) => PillStage::Relay { loading_model },
+                None => PillStage::Transcribing,
+            };
             let pill = PillState::Processing {
                 profile: job.pill.clone(),
-                stage: PillStage::Transcribing,
+                stage,
                 stages: PROCESSING_STAGES,
             };
             self.lock().processing_pills.insert(job.id, pill.clone());
@@ -1223,7 +1439,17 @@ impl Dictation {
             .as_ref()
             .map(|c| &assembly.config().profiles.profiles[c.index]);
         let provider = assembly.stt_provider_name(profile).to_owned();
-        let started = self.ports.stt.chain(&provider).and_then(|chain| {
+        // 다시 처리도 통합 처리 프로필이면 남은 녹음으로 새 릴레이 세션을 연다(D-74 「와이어 프로토콜」). 맥락은 없다.
+        let integrated = self.integrated_start(&assembly, profile, focus.app_id.as_deref());
+        let chain = match (self.ports.stt.chain(&provider), &integrated) {
+            (Ok(chain), _) => Ok(chain),
+            (Err(NotStarted { detail, .. }), Some(_)) => {
+                tracing::info!(provider, %detail, "integrated retry without a device fallback chain");
+                Ok(Arc::new(SttChain::new(Vec::new())))
+            }
+            (Err(not_started), None) => Err(not_started),
+        };
+        let started = chain.and_then(|chain| {
             self.ports
                 .recorder
                 .replay(
@@ -1241,16 +1467,38 @@ impl Dictation {
                 return None;
             }
         };
-        let session = RecordingSession::start(
-            source,
-            timed_chain(&chain, &assembly, |stt| stt),
-            assembly.stt_settings(profile),
-        );
+        // `retry_last` 는 맥락 없이 다시 처리한다(storage.md: `mode=dictate`). 읽을 것이 없으니 읽기는 끝났다.
+        let slot = Arc::new(SelectionSlot::default());
+        slot.mark_read();
+        let chain = timed_chain(&chain, &assembly, |stt| stt);
+        let settings = assembly.stt_settings(profile);
+        let (session, sent) = match integrated {
+            Some(IntegratedStart { pipeline, bundle }) => {
+                let sent = Arc::new(Mutex::new(None));
+                let pipeline = IntegratedPipeline {
+                    provider: Arc::new(RelayOpen {
+                        inner: pipeline.provider,
+                        slot: Arc::clone(&slot),
+                        assembly: Arc::clone(&assembly),
+                        profile: choice.as_ref().map(|c| c.index),
+                        bundle,
+                        sent: Arc::clone(&sent),
+                    }),
+                    ..pipeline
+                };
+                (
+                    RecordingSession::start_integrated(source, chain, settings, pipeline),
+                    Some(sent),
+                )
+            }
+            None => (RecordingSession::start(source, chain, settings), None),
+        };
         tracing::info!(
             utterance = %session.id(),
             profile = choice.as_ref().map(|c| c.id.as_str()),
             app_id = focus.app_id.as_deref(),
             provider,
+            integrated = sent.is_some(),
             "retry_last started"
         );
         let pill = profile
@@ -1269,9 +1517,9 @@ impl Dictation {
             audio: Some(Arc::clone(&audio.pcm)),
             this_time: Arc::default(),
             respeak: None,
-            // `retry_last` 는 맥락 없이 다시 처리한다(storage.md: `mode=dictate`).
-            selection: Arc::default(),
+            selection: slot,
             command: false,
+            integrated: sent,
         };
         // 명령은 차례로 오므로 위에서 본 뒤 녹음이 시작됐을 수 없다(`handle` 의 순서 계약).
         {
@@ -1280,6 +1528,9 @@ impl Dictation {
             state.retry_in_flight = Some(job.id);
         }
         self.sync_busy();
+        if let Some(warming) = session.warming() {
+            self.spawn_relay_warming(job.id, warming);
+        }
         Some(self.spawn_processing(session, job, pressed_at))
     }
 
@@ -1421,6 +1672,10 @@ impl Dictation {
         } else {
             UtteranceMode::Dictate
         };
+        let relay_fallback = output.pipeline.as_ref().and_then(|run| match run.result {
+            PipelineResult::Fallback(kind) => Some(relay_fallback_reason(kind)),
+            _ => None,
+        });
         let mut trace = Trace::from_session(
             output,
             &job.assembly.replacer(job.profile()),
@@ -1433,7 +1688,20 @@ impl Dictation {
         trace.selection = context
             .as_ref()
             .map(|c| c.record(job.assembly.config().config.history.store_context));
-        if matches!(trace.outcome(), Outcome::Insert(_)) {
+        if let Some(sent) = &job.integrated
+            && let Some(bundle) = sent.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
+        {
+            // 통합 처리 발화의 기록 프롬프트는 기기가 같은 묶음으로 조립한 것이다(relay.md 「트레이스」, ffi 와 같은 함수).
+            // 릴레이가 처리하지 않았으면(폴백) core 가 무시한다.
+            host_relay::record_integrated_prompt(
+                &mut trace,
+                bundle,
+                profile,
+                &job.assembly.config().prompts,
+            );
+        }
+        // 릴레이가 처리한 발화는 이미 정리됐다(기기에서 다시 정리하지 않는다).
+        if matches!(trace.outcome(), Outcome::Insert(_)) && trace.integrated().is_none() {
             // 받아쓰기 꼬리가 끝났다. LLM 을 부르면 그 칸이 곧 이 표시를 덮고, 부르지 않는 발화(짧은 발화, 정리 끔)는
             // 모델 이름 없는 「정리 중」으로 입력까지 간다(`PillState::Processing::stages`).
             self.show_stage(
@@ -1564,6 +1832,7 @@ impl Dictation {
                 }
             }
         };
+        let notice = relay_fallback_notice(notice, status, relay_fallback);
         let id = trace.id();
         if let Some(content) = &self.ctx.content {
             record_content(content, &trace, status);
@@ -2342,6 +2611,8 @@ impl Dictation {
             respeak: Some(index),
             selection: Arc::default(),
             command: false,
+            // 다시 말하기는 패널의 조각 하나를 바꾸는 작업이라 단계별이다(통합 처리는 발화 하나를 처리한다).
+            integrated: None,
         };
         let started_at_ms = UnixMillis::now().0 as f64;
         {
@@ -2373,6 +2644,7 @@ impl Dictation {
                 job,
                 partial,
                 started_at_ms,
+                warming: false,
             });
         }
         tracing::info!(utterance = %id, segment = index, provider, "respeak started");
@@ -2381,6 +2653,7 @@ impl Dictation {
             profile: origin.pill,
             started_at_ms,
             selection: None,
+            warming: false,
         });
         self.ports.ui.preview_changed(id);
     }
@@ -3010,6 +3283,46 @@ fn record_content(content: &ContentLog, trace: &Trace, status: UtteranceStatus) 
 }
 
 /// 입력 결과를 기록 `status` 와 알림으로. 붙여넣었으면 영수증을 기다린다(최대 약 10초, 블로킹 스레드에서).
+/// 트레이스 `fallback_<분류>` → 알림의 까닭. `Cancelled` 는 폴백하지 않으므로 오지 않는다.
+fn relay_fallback_reason(kind: ErrorKind) -> RelayFallbackReason {
+    match kind {
+        ErrorKind::Timeout => RelayFallbackReason::Timeout,
+        ErrorKind::Auth => RelayFallbackReason::Auth,
+        ErrorKind::InvalidOutput => RelayFallbackReason::InvalidOutput,
+        ErrorKind::Unavailable | ErrorKind::Cancelled => RelayFallbackReason::Unavailable,
+    }
+}
+
+/// 릴레이가 실패해 이 기기에서 처리한 발화의 알림(D-74 「폴백」). 들어갔고 다른 알림이 없으면 「이 기기에서 처리했어요」,
+/// 받아쓰지 못했으면 그 실패를 릴레이 사유와 함께 알린다. 다른 알림(클립보드에만·입력 실패·무음)은 그대로 둔다 — 글이 어디에
+/// 있는지가 먼저다. 맥락을 빼서 넘어간 것(`fallback_context_removed`)은 사람이 한 일이라 `reason` 이 없다.
+fn relay_fallback_notice(
+    notice: Option<Notice>,
+    status: UtteranceStatus,
+    reason: Option<RelayFallbackReason>,
+) -> Option<Notice> {
+    let Some(reason) = reason else {
+        return notice;
+    };
+    match notice {
+        None if matches!(
+            status,
+            UtteranceStatus::Inserted | UtteranceStatus::InsertUnconfirmed
+        ) =>
+        {
+            Some(Notice::RelayFallback {
+                reason,
+                inserted: true,
+            })
+        }
+        Some(Notice::TranscriptionFailed) => Some(Notice::RelayFallback {
+            reason,
+            inserted: false,
+        }),
+        other => other,
+    }
+}
+
 async fn delivered_status(delivery: Delivery) -> (UtteranceStatus, Option<Notice>) {
     match delivery {
         Delivery::Pasted(pending) => {
@@ -3076,11 +3389,12 @@ fn insert_options(output: Option<&ProfileOutput>, platform: Platform) -> InsertO
 }
 
 /// 녹음 알약의 「선택 텍스트 N자 포함」(명령 방식이면 「다시 쓸 선택 N자」). 선택이 없으면 `None`.
-fn pill_selection(slot: &SelectionSlot, command: bool) -> Option<PillSelection> {
+fn pill_selection(slot: &SelectionSlot, command: bool, relay: bool) -> Option<PillSelection> {
     slot.context().map(|c| PillSelection {
         chars: u32::try_from(c.chars()).unwrap_or(u32::MAX),
         shared_with: slot.shared_with(),
         command,
+        relay,
     })
 }
 

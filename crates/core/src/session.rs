@@ -28,6 +28,8 @@ pub struct RecordingSession {
     pump: Option<JoinHandle<Pumped>>,
     /// 통합 처리면 정리 체인 맨 앞의 준비 운전 표시(D-60). 단계별이면 `None`.
     warming: Option<tokio::sync::watch::Receiver<bool>>,
+    /// 통합 처리면 릴레이를 버리는 신호([`RecordingSession::abandon_integrated`]). 단계별이면 `None`.
+    abandon: Option<CancelToken>,
     /// `finish_at` 이 결과를 냈다. 그 전에 버려지면 `Drop` 이 취소한다.
     finished: bool,
 }
@@ -129,14 +131,28 @@ impl RecordingSession {
         tracing::info!(utterance = %id, relay = pipeline.provider.id(), "recording started (integrated)");
         let (run, warming) =
             IntegratedRun::start(pipeline, stt, settings.clone(), cancel.clone(), id);
-        Self::with_processor(
+        let abandon = run.abandon_token();
+        let mut session = Self::with_processor(
             id,
             source,
             settings,
             cancel,
             Processor::Integrated(run),
             Some(warming),
-        )
+        );
+        session.abandon = Some(abandon);
+        session
+    }
+
+    /// 통합 처리 녹음에서 릴레이 세션을 버리고 그 발화를 단계별로 처음부터 한다(트레이스 `fallback_context_removed`).
+    /// 세션을 연 뒤 사람이 묶음에 실린 선택 텍스트 맥락을 뺐을 때 부른다(데스크톱 녹음 중 `Backspace`, D-20) — 실린 맥락은
+    /// 되돌릴 수 없으므로 결과에서 맥락이 빠지게 하는 길은 릴레이 결과를 쓰지 않는 것뿐이다. 이미 단계별로 넘어갔거나 단계별
+    /// 녹음이면 아무것도 하지 않는다. 키를 뗀 뒤(`finish` 를 보낸 뒤)에는 듣지 않는다.
+    pub fn abandon_integrated(&self) {
+        if let Some(abandon) = &self.abandon {
+            tracing::info!(utterance = %self.id, "integrated pipeline abandoned");
+            abandon.cancel();
+        }
     }
 
     fn with_processor(
@@ -155,6 +171,7 @@ impl RecordingSession {
             settings,
             pump: Some(pump),
             warming,
+            abandon: None,
             finished: false,
         }
     }

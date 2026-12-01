@@ -75,6 +75,19 @@ struct Inner {
     dropped: bool,
     /// 명령 방식(D-20): 복사 키로 읽은 것으로는 명령을 시작하지 않는다 — 그 까닭. 처리가 알린다.
     refused: Option<CommandReason>,
+    /// 녹음 시작의 읽기(접근성, 또는 복사 키 대체를 띄움)를 마쳤다. 통합 처리 세션 열기가 이것을 기다린다.
+    read: bool,
+    /// 맥락을 통합 처리 묶음에 실어 릴레이로 보냈다(D-74). 그 뒤 `Backspace` 로 빼면 그 발화는 단계별로 처음부터 한다.
+    sent_to_relay: bool,
+}
+
+/// [`SelectionSlot::drop_selection`] 의 결과.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Dropped {
+    /// 뺄 것이 있었거나 복사 키를 기다리던 중이었다.
+    pub had: bool,
+    /// 뺀 맥락이 이미 릴레이로 갔다 — 릴레이 세션을 버려야 결과에서 빠진다.
+    pub sent_to_relay: bool,
 }
 
 impl SelectionSlot {
@@ -126,20 +139,47 @@ impl SelectionSlot {
         self.lock().refused.clone()
     }
 
-    /// `Backspace`: 이번 발화에서 선택 텍스트를 뺀다(STT 용어도). 뺄 것이 있었거나 복사 키를 기다리던 중이면 `true`.
-    pub fn drop_selection(&self) -> bool {
-        let had = {
+    /// `Backspace`: 이번 발화에서 선택 텍스트를 뺀다(STT 용어도).
+    pub fn drop_selection(&self) -> Dropped {
+        let dropped = {
             let mut inner = self.lock();
             let had = inner.context.is_some() || inner.pending;
+            let sent_to_relay = had && inner.sent_to_relay;
             inner.dropped = true;
             inner.pending = false;
             inner.context = None;
             inner.shared_with = None;
-            had
+            Dropped { had, sent_to_relay }
         };
         self.terms.clear();
         self.ready.notify_waiters();
-        had
+        dropped
+    }
+
+    /// 녹음 시작의 읽기를 마쳤다(읽지 않기로 했어도 부른다). 통합 처리 세션 열기([`SelectionSlot::for_relay`])를 깨운다.
+    pub fn mark_read(&self) {
+        self.lock().read = true;
+        self.ready.notify_waiters();
+    }
+
+    /// 통합 처리 세션을 열 때(D-74): 녹음 시작의 읽기와 복사 키 대체(`limit` 까지)가 끝나기를 기다려 그때의 맥락을 돌려주고,
+    /// 맥락이 있으면 릴레이로 보낸 것으로 적는다. 읽기와 적기는 `Backspace` 와 같은 잠금 안이라 둘이 엇갈려 「뺐는데 실림」이
+    /// 생기지 않는다.
+    pub async fn for_relay(&self, limit: Duration) -> Option<SelectionContext> {
+        loop {
+            let notified = self.ready.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.lock().read {
+                break;
+            }
+            notified.await;
+        }
+        self.settled(limit).await;
+        let mut inner = self.lock();
+        let context = inner.context.clone();
+        inner.sent_to_relay = context.is_some();
+        context
     }
 
     /// 맥락으로 쓸 선택 텍스트가 들어 있다(알약 표시, `Backspace` 등록).

@@ -30,7 +30,14 @@ export type PillHead = {
 
 export type PillView =
   | { kind: "hidden" }
-  | { kind: "recording"; head: PillHead; startedAt: number | null; selection: PillSelectionView | null }
+  // `warming` 은 통합 처리 녹음에서 릴레이가 정리 모델을 올리는 중이다(D-74). 조각 줄이 「듣고 있어요」 대신 그것을 보인다.
+  | {
+      kind: "recording";
+      head: PillHead;
+      startedAt: number | null;
+      selection: PillSelectionView | null;
+      warming: boolean;
+    }
   // `stage` 는 단계 이름(「받아쓰는 중」·「정리 중」·「모델을 올리는 중」), `model` 은 지금 부르는 LLM 칸의 표시 이름
   // (부르기 전과 부르지 않는 발화는 `null`). `progress` 는 진행선: 단계 수 중 지금 단계(1부터).
   | { kind: "processing"; head: PillHead; stage: string; model: string | null; progress: PillProgress }
@@ -77,7 +84,8 @@ export function selectionView(selection: PillSelection | null | undefined): Pill
     icon: "copy",
     mark: text.contextMark(chars),
     label: text.contextLabel(chars),
-    notice: provider ? text.contextNotice(provider) : null,
+    // 통합 처리(D-74)면 맥락은 정리 때가 아니라 받아쓰는 동안 릴레이로 간다.
+    notice: provider ? (selection.relay ? text.contextRelayNotice(provider) : text.contextNotice(provider)) : null,
   };
 }
 
@@ -92,6 +100,7 @@ export function pillView(state: PillState, theme: Theme, mac: boolean): PillView
         head: pillHead(state.profile, theme),
         startedAt: state.started_at_ms,
         selection: selectionView(state.selection),
+        warming: state.warming,
       };
     case "processing":
       return {
@@ -110,6 +119,8 @@ function stageView(stage: PillStage): { stage: string; model: string | null } {
   switch (stage.kind) {
     case "transcribing":
       return { stage: text.transcribing, model: null };
+    case "relay":
+      return { stage: stage.loading_model ? text.loadingModel : text.relay, model: null };
     case "cleaning":
       return { stage: stage.loading_model ? text.loadingModel : text.cleaning, model: modelLabel(stage.llm) };
   }
@@ -118,7 +129,8 @@ function stageView(stage: PillStage): { stage: string; model: string | null } {
 /** 지금 단계의 차례(받아쓰기 꼬리 1, 정리 2)를 단계 수 안으로 둔다 — src-tauri 가 단계 수를 바꿔도 선이 넘치지 않게. */
 function progress(stage: PillStage, stages: number): PillProgress {
   const steps = Math.max(1, Math.floor(stages));
-  const step = stage.kind === "transcribing" ? 1 : 2;
+  // 릴레이 단계는 받아쓰기 꼬리와 같은 1단계다(폴백하면 기기 정리가 2단계로 잇는다).
+  const step = stage.kind === "cleaning" ? 2 : 1;
   return { step: Math.min(step, steps), steps };
 }
 

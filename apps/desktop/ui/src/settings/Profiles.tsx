@@ -72,7 +72,6 @@ import { Empty, ErrorState, isMac, Loading } from "./shared";
 import { ConnectionCheck } from "./SpeechInput";
 import { CommitInput, Group, Icon, IconButton, Row, RowNoteView, SavedCheck, Split, Switch, TabPanel, Tabs } from "./ui";
 import { type RowResults, type SaveResult, useRowResults, useScreen } from "./useScreen";
-import { DesktopNotice } from "./Relay";
 
 type Save = (field: string, edit: ProfileEdit) => Promise<SaveResult>;
 
@@ -883,17 +882,13 @@ function TargetTab({
 /** 분할 버튼은 문자열 값만 받으므로 「기본 방식 따름」(`null`)을 이 값으로 둔다. */
 const FOLLOW = "follow";
 
-/**
- * 프로필 「처리 방식」(D-74, `pipeline.mode`). 통합 처리는 사람이 고를 때만 쓴다(규칙 6). 이 판의 데스크톱은 아직 단계별이라
- * 그 경고(`DesktopNotice`)를 함께 보인다 — 값은 동기화돼 Android 가 쓴다.
- */
+/** 프로필 「처리 방식」(D-74, `pipeline.mode`). 통합 처리는 사람이 고를 때만 쓴다(규칙 6). */
 export function PipelineModeRow({ profile, save, results }: { profile: ProfileView; save: Save; results: RowResults }) {
   const id = profile.id;
   return (
     <Row
       label={px().speech.pipeline}
       hint={profile.pipeline_steps_here ? px().speech.pipelineStepsHere : px().speech.pipelineHint}
-      below={<DesktopNotice />}
       saved={results.saved("pipeline_mode")}
       note={results.note("pipeline_mode")}
     >

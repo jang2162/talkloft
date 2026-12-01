@@ -6,8 +6,6 @@ import { setLang } from "../i18n/index.ts";
 import {
   checkLine,
   connectInputOk,
-  DESKTOP_USES_INTEGRATED,
-  desktopNotice,
   disclosureLines,
   disconnectNotes,
   gatewayReplaceText,
@@ -36,7 +34,6 @@ const view = (over: Partial<RelayScreenView> = {}): RelayScreenView => ({
   disclosure: disclosure(),
   gateway_users: [],
   sync_connected: false,
-  steps_disclosure: null,
   ...over,
 });
 
@@ -46,36 +43,15 @@ test("연결 링크는 talkloft-relay: 로 시작해야 누를 수 있다", () =
   assert.equal(connectInputOk(""), false);
 });
 
-test("이 판의 데스크톱은 아직 단계별이다: 경고가 있고 음성 트랙 작업이 걷는다", () => {
-  assert.equal(DESKTOP_USES_INTEGRATED, false);
-  assert.equal(desktopNotice(), "이 판의 데스크톱은 아직 단계별로 처리해요. 켠 값은 저장돼 Android 와 다음 판에서 쓰여요.");
-  setLang("en");
-  assert.match(desktopNotice() ?? "", /still processes step by step/);
-});
-
-test("전송 표시: 지금 실제로 가는 곳(단계별)을 먼저, 릴레이 쪽은 조건형으로", () => {
-  assert.deepEqual(disclosureLines(disclosure(), null), [
-    "지금 이 기기는 단계별로 처리해요 — 릴레이로는 아무것도 가지 않아요.",
-    "음성 인식: 이 기기에서 해요.",
-    "정리가 보내는 곳은 「기본 설정」 「정리」 탭이 보여요.",
-    "통합 처리를 쓰면 말한 오디오, 사전과 말투·지시문이 릴레이(relay.home.ts.net)로 전송돼요.",
+test("전송 표시: 무엇이 어느 릴레이로 가는가(현재형), 연결 확인 전이면 그 안내", () => {
+  assert.deepEqual(disclosureLines(disclosure()), [
+    "말한 오디오, 사전과 말투·지시문이 릴레이(relay.home.ts.net)로 전송돼요.",
     "업스트림 목록은 「연결 확인」 뒤에 보여요.",
   ]);
   assert.equal(
-    disclosureLines(disclosure({ selected_text: true }), null)[3],
-    "통합 처리를 쓰면 말한 오디오, 사전, 말투·지시문과 선택 텍스트 맥락이 릴레이(relay.home.ts.net)로 전송돼요.",
+    disclosureLines(disclosure({ selected_text: true }))[0],
+    "말한 오디오, 사전, 말투·지시문과 선택 텍스트 맥락이 릴레이(relay.home.ts.net)로 전송돼요.",
   );
-  const remote = disclosureLines(disclosure(), {
-    provider: "remote",
-    destination: { kind: "own_server" },
-    host: "100.64.0.9",
-    audio: true,
-    vocabulary: false,
-    selection_terms: false,
-    context: true,
-    retention: "unknown",
-  })[1];
-  assert.match(remote, /^음성 인식: .*100\.64\.0\.9/);
 });
 
 test("릴레이 주소 쓰기: 다른 주소를 덮을 때만 묻는다", () => {
@@ -98,9 +74,8 @@ test("전송 표시: 연결 확인 뒤 자체 서버 수와 클라우드 회사 
       ],
       cloud_vendors: ["deepgram"],
     }),
-    null,
   );
-  assert.deepEqual(lines.slice(4), [
+  assert.deepEqual(lines.slice(1), [
     "릴레이는 자체 서버 2곳으로 처리한다고 알려요.",
     "릴레이는 클라우드(Deepgram)도 쓴다고 알려요. 그 회사의 정책대로 기록이 남을 수 있어요.",
     "업스트림 목록은 릴레이의 자기 신고예요. 릴레이가 놓인 기기를 믿을 수 있어야 해요.",
@@ -122,7 +97,7 @@ test("부작용 ①: 통합 처리 프로필을 이름으로 알린다", () => {
   assert.equal(integratedProfilesLine(view()), null);
   assert.equal(
     integratedProfilesLine(view({ integrated_profiles: [{ id: "chat", name: "메신저", name_is_default: false }] })),
-    "통합 처리를 고른 프로필(메신저)은 통합 처리를 쓰는 기기에서 이 칸과 상관없이 릴레이를 써요.",
+    "통합 처리를 고른 프로필(메신저)은 이 칸과 상관없이 릴레이를 써요.",
   );
 });
 
@@ -142,8 +117,8 @@ test("해제 안내: 릴레이 서버 토큰, 동기화를 쓰면 동기화 기�
 test("영어 문구도 같은 꼴이다", () => {
   setLang("en");
   assert.equal(
-    disclosureLines(disclosure(), null)[3],
-    "With integrated processing, your spoken audio, the dictionary and style and instructions are sent to the relay (relay.home.ts.net).",
+    disclosureLines(disclosure())[0],
+    "Your spoken audio, the dictionary and style and instructions are sent to the relay (relay.home.ts.net).",
   );
   assert.match(disconnectNotes(view({ sync_connected: true }))[1]!, /two device lists/);
 });

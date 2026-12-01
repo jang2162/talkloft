@@ -1,6 +1,5 @@
-//! 받아쓰기 처리가 호스트마다 같이 쓰는 작은 규칙. 지금은 ffi(`DictationSession`, 띄어쓰기 판정)가 쓴다. 데스크톱 받아쓰기 흐름
-//! (`apps/desktop/src-tauri/src/dictation/mod.rs` 의 `profile_defaults`·`prompt_source`)에는 같은 규칙의 사본이 남아 있다 —
-//! 그 흐름을 고치는 작업이 이것을 쓰도록 바꾼다(D-72 작업 C 리뷰).
+//! 받아쓰기 처리가 호스트마다 같이 쓰는 작은 규칙. ffi(`DictationSession`, 띄어쓰기 판정)와 데스크톱 받아쓰기 흐름
+//! (`talkloft_runtime::dictation` 으로 다시 내보냄)이 같이 쓴다.
 
 use talkloft_config::{Profile, Prompts};
 use talkloft_core::PromptVersionSource;

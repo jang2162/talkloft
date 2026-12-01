@@ -94,6 +94,8 @@ pub struct PillTranscriptChanged {
 pub struct PillProfile {
     pub id: String,
     pub name: String,
+    /// 저장된 이름이 기본 YAML 의 이름 그대로다(D-70 「기본 프로필 이름」). 그러면 화면은 화면 언어의 이름을 보인다.
+    pub name_is_default: bool,
     pub color: Option<String>,
     pub icon: Option<String>,
     /// 전용 단축키로 골랐는지 앱 매칭으로 골랐는지(작은 표시로 구분한다).

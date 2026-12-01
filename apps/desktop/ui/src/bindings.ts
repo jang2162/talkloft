@@ -1346,6 +1346,8 @@ export type PillLlm = {
 export type PillProfile = {
 	id: string,
 	name: string,
+	/**  저장된 이름이 기본 YAML 의 이름 그대로다(D-70 「기본 프로필 이름」). 그러면 화면은 화면 언어의 이름을 보인다. */
+	name_is_default: boolean,
 	color: string | null,
 	icon: string | null,
 	/**  전용 단축키로 골랐는지 앱 매칭으로 골랐는지(작은 표시로 구분한다). */
@@ -1769,8 +1771,11 @@ export type PracticeInfo = {
 
 /**  패널이 지금 하고 있는 일(D-61). 화면은 이것이 있는 동안 다른 조작을 보내지 않는다. */
 export type PreviewBusy = 
-/**  다른 프로필로 다시 정리 중(`profile` 은 보일 이름). */
-{ kind: "recleaning"; profile: string; loading_model: boolean } | 
+/**
+ *  다른 프로필로 다시 정리 중(`profile` 은 보일 이름, `profile_id` 와 `name_is_default` 는 화면이 기본 프로필 이름을
+ *  화면 언어로 고를 때 쓴다 — D-70 「기본 프로필 이름」).
+ */
+{ kind: "recleaning"; profile_id: string; profile: string; name_is_default: boolean; loading_model: boolean } | 
 /**  조각 `index` 를 다시 말하는 중. `recording` 이 아니면 받아쓰기·정리 중. */
 { kind: "respeaking"; index: number; recording: boolean };
 
@@ -1854,6 +1859,8 @@ export type PreviewProfile = {
 	number: number,
 	id: string,
 	name: string,
+	/**  저장된 이름이 기본 YAML 의 이름 그대로다(D-70 「기본 프로필 이름」). */
+	name_is_default: boolean,
 	color: string | null,
 	/**  지금 결과를 낸 프로필이다. */
 	current: boolean,

@@ -15,6 +15,7 @@ import {
   selectionView,
   tailText,
 } from "./view.ts";
+import { setLang } from "../i18n/index.ts";
 
 const profile = (over = {}) => ({
   id: "ai_coding",
@@ -228,4 +229,45 @@ test("명령 방식 녹음의 선택 표시는 고칠 대상이고 Backspace 를
     selectionView({ chars: 12, shared_with: "anthropic-fast", command: true })?.notice,
     "선택 텍스트를 고칠 때 anthropic-fast에 보내요",
   );
+});
+
+/** 화면 언어를 `lang` 으로 두고 `body` 를 돈 뒤 원문(한국어)으로 되돌린다. */
+function inLang(lang, body) {
+  setLang(lang);
+  try {
+    body();
+  } finally {
+    setLang("ko");
+  }
+}
+
+test("기본 프로필 이름 그대로면 화면 언어의 이름, 고친 이름이면 저장된 이름이다(D-70)", () => {
+  const messenger = profile({ id: "messenger", name: "메신저", name_is_default: true });
+  const renamed = profile({ id: "messenger", name: "메신저", name_is_default: false });
+  assert.equal(pillHead(messenger, "dark").name, "메신저");
+  inLang("en", () => {
+    assert.equal(pillHead(messenger, "dark").name, "Messenger");
+    assert.equal(pillHead(renamed, "dark").name, "메신저");
+    assert.equal(pillHead(null, "dark").name, "Dictation");
+  });
+});
+
+test("영어 화면: 단계·고른 방식·선택 칩·알림과 힌트", () => {
+  inLang("en", () => {
+    const processing = pillView(
+      { state: "processing", profile: profile(), stage: { kind: "cleaning", llm: null, loading_model: true }, stages: 2 },
+      "dark",
+      true,
+    );
+    assert.equal(processing.stage, "Loading model");
+    assert.deepEqual(processing.head.pick, { mark: "App", label: "Profile chosen for the current app" });
+    assert.equal(selectionView({ chars: 1234, shared_with: null, command: false })?.mark, "1,234 chars");
+    assert.equal(selectionView({ chars: 1, shared_with: "Anthropic", command: true })?.notice, "Sends the selection to Anthropic to rewrite it");
+    const clip = noticeView({ kind: "clipboard_only", reason: "focus_unknown" }, true, true);
+    assert.equal(clip.text, "Previous dictation: Couldn't tell which app to paste into, so it's on the clipboard only");
+    assert.deepEqual(clip.hint, { keys: "⌘V", text: "to paste" });
+    const notReady = noticeView({ kind: "not_ready", reason: { kind: "model_missing", model: "qwen3-asr" } }, false, false);
+    assert.equal(notReady.text, "Can't record: The STT model (qwen3-asr) isn't downloaded yet");
+    assert.equal(notReady.hint?.text, "See the to-dos in the tray icon");
+  });
 });

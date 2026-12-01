@@ -1,0 +1,37 @@
+// 녹음 알약 문구(`pill/Pill.tsx`·`pill/view.ts`, D-70 작업 C). 알림 본문은 `notice.ts` 몫이다.
+
+const chars = (n: number) => `${n.toLocaleString("ko-KR")}자`;
+
+export const pill = {
+  /** 프로필 없이 녹음할 때 이름 자리. */
+  noProfile: "받아쓰기",
+  recording: "녹음 중",
+  elapsed: "녹음한 시간",
+  partial: "지금까지 받아쓴 것",
+  listening: "듣고 있어요",
+  /** 처리 단계 이름. */
+  stage: {
+    transcribing: "받아쓰는 중",
+    cleaning: "정리 중",
+    loadingModel: "모델을 올리는 중",
+  },
+  /** 프로필을 고른 길(`ProfilePick`)의 작은 표시. 기본 프로필이면 없다. */
+  pick: {
+    hotkey: { mark: "단축키", label: "전용 단축키로 고른 프로필" },
+    app_match: { mark: "앱", label: "지금 앱에 맞춰 고른 프로필" },
+  },
+  /** 녹음 줄의 선택 텍스트 칩(D-20). */
+  selection: {
+    commandMark: (n: number) => `고칠 ${chars(n)}`,
+    commandLabel: (n: number) => `선택 텍스트 ${chars(n)}를 말한 대로 고쳐요`,
+    commandNotice: (provider: string) => `선택 텍스트를 고칠 때 ${provider}에 보내요`,
+    contextMark: (n: number) => chars(n),
+    contextLabel: (n: number) => `선택 텍스트 ${chars(n)} 포함 — Backspace 로 이번 발화에서 빼요`,
+    contextNotice: (provider: string) => `선택 텍스트를 정리할 때 ${provider}에 보내요 · Backspace 로 빼기`,
+  },
+  /** 알림 아래 할 일 힌트. `paste` 는 키캡(⌘V) 뒤에 잇는다. */
+  hint: {
+    paste: "로 넣기",
+    todos: (mac: boolean) => `${mac ? "메뉴 막대" : "트레이"} 아이콘의 할 일을 봐 주세요`,
+  },
+};

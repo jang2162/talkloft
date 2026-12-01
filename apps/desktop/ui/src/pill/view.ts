@@ -1,5 +1,7 @@
 import type { Notice, PillLlm, PillProfile, PillSelection, PillStage, PillState, ProfilePick } from "../bindings";
 import { noticeTone, pillNoticeText, type Tone } from "../format.ts";
+import { t } from "../i18n/index.ts";
+import { profileName } from "../i18n/profileName.ts";
 import type { IconName } from "../iconPaths.ts";
 
 // 알약 상태 → 화면에 보일 것(floating-ui.md 「상태와 화면」의 1단계 범위). 순수 함수라 `view.test.ts` 가 시험한다.
@@ -59,22 +61,23 @@ export type PillSelectionView = {
 
 export function selectionView(selection: PillSelection | null | undefined): PillSelectionView | null {
   if (!selection) return null;
-  const chars = selection.chars.toLocaleString("ko-KR");
+  const text = t().pill.selection;
+  const chars = selection.chars;
   const provider = selection.shared_with?.trim();
   if (selection.command) {
     // 명령 방식(D-20): 말은 지시이고 이 선택을 다시 쓴다. `Backspace` 로 뺄 수 없다.
     return {
       icon: "pen",
-      mark: `고칠 ${chars}자`,
-      label: `선택 텍스트 ${chars}자를 말한 대로 고쳐요`,
-      notice: provider ? `선택 텍스트를 고칠 때 ${provider}에 보내요` : null,
+      mark: text.commandMark(chars),
+      label: text.commandLabel(chars),
+      notice: provider ? text.commandNotice(provider) : null,
     };
   }
   return {
     icon: "copy",
-    mark: `${chars}자`,
-    label: `선택 텍스트 ${chars}자 포함 — Backspace 로 이번 발화에서 빼요`,
-    notice: provider ? `선택 텍스트를 정리할 때 ${provider}에 보내요 · Backspace 로 빼기` : null,
+    mark: text.contextMark(chars),
+    label: text.contextLabel(chars),
+    notice: provider ? text.contextNotice(provider) : null,
   };
 }
 
@@ -103,11 +106,12 @@ export function pillView(state: PillState, theme: Theme, mac: boolean): PillView
 }
 
 function stageView(stage: PillStage): { stage: string; model: string | null } {
+  const text = t().pill.stage;
   switch (stage.kind) {
     case "transcribing":
-      return { stage: "받아쓰는 중", model: null };
+      return { stage: text.transcribing, model: null };
     case "cleaning":
-      return { stage: stage.loading_model ? "모델을 올리는 중" : "정리 중", model: modelLabel(stage.llm) };
+      return { stage: stage.loading_model ? text.loadingModel : text.cleaning, model: modelLabel(stage.llm) };
   }
 }
 
@@ -157,12 +161,13 @@ export function noticeView(notice: Notice, earlier: boolean, mac: boolean): Pill
 }
 
 function noticeHint(notice: Notice, mac: boolean): PillNoticeView["hint"] {
+  const text = t().pill.hint;
   switch (notice.kind) {
     case "clipboard_only":
-      return { keys: mac ? "⌘V" : "Ctrl+V", text: "로 넣기" };
+      return { keys: mac ? "⌘V" : "Ctrl+V", text: text.paste };
     case "not_ready":
       // 준비 상태의 할 일은 트레이 메뉴 맨 위에 있다(onboarding.md 「준비 상태와 다시 실행」).
-      return { keys: null, text: `${mac ? "메뉴 막대" : "트레이"} 아이콘의 할 일을 봐 주세요` };
+      return { keys: null, text: text.todos(mac) };
     default:
       return null;
   }
@@ -171,8 +176,9 @@ function noticeHint(notice: Notice, mac: boolean): PillNoticeView["hint"] {
 export function pillHead(profile: PillProfile | null, theme: Theme): PillHead {
   const accent = normalizeColor(profile?.color) ?? DEFAULT_COLOR;
   return {
-    // 이름은 프로필 `name`, 없으면 `id`(src-tauri 가 채운다). 프로필 없이 녹음하면 「받아쓰기」.
-    name: profile?.name || "받아쓰기",
+    // 이름은 프로필 `name`, 없으면 `id`(src-tauri 가 채운다). 기본 이름 그대로면 화면 언어의 이름이다(D-70). 프로필 없이
+    // 녹음하면 「받아쓰기」.
+    name: (profile && profileName(profile)) || t().pill.noProfile,
     accent,
     nameColor: contrast(accent, PILL_BG[theme]) >= 4.5 ? accent : PILL_FG[theme],
     pick: pickMark(profile?.source),
@@ -182,9 +188,8 @@ export function pillHead(profile: PillProfile | null, theme: Theme): PillHead {
 function pickMark(source: ProfilePick | undefined): PillHead["pick"] {
   switch (source) {
     case "hotkey":
-      return { mark: "단축키", label: "전용 단축키로 고른 프로필" };
     case "app_match":
-      return { mark: "앱", label: "지금 앱에 맞춰 고른 프로필" };
+      return { ...t().pill.pick[source] };
     default:
       return null;
   }

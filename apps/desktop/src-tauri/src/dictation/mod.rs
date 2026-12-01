@@ -900,7 +900,6 @@ impl Dictation {
                 self.read_selection(
                     session.id(),
                     &assembly,
-                    profile,
                     choice.as_ref(),
                     policy,
                     &slot,
@@ -1093,12 +1092,12 @@ impl Dictation {
         &self,
         id: UtteranceId,
         assembly: &Assembly,
-        profile: Option<&Profile>,
         choice: Option<&ProfileChoice>,
         policy: ReadPolicy,
         slot: &SelectionSlot,
         relay: Option<&str>,
     ) -> Option<(usize, Option<usize>)> {
+        let profile = choice.map(|c| &assembly.config().profiles.profiles[c.index]);
         let read = self.ports.output.read_selection();
         // 내용은 남기지 않는다(규칙 3). 결과 종류와 글자 수만.
         tracing::info!(utterance = %id, read = ?read, "selection read at recording start");

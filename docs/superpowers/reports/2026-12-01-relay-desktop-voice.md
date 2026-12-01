@@ -113,3 +113,22 @@ D-70 C 가 리뷰 수정(`bcdf6c8`·`84f325f`)을 더해 main 에 병합됐다(`
 첫 공유 안내를 통합 처리용으로 갈랐다(위 판단 표). `PillSelection` 에 `relay` 칸을 더하고(바인딩 재생성) 알약이 문장을 고른다. 시험: `view.test.ts` 「통합 처리 녹음의 첫 공유 안내…」(ko/en, 단계별 문장 그대로, 처음이 아니면 없음), Rust `the_selection_context_rides_in_the_bundle_of_the_deferred_open` 에 선택 칩의 `relay` 단언. 구분력: 문장 고르기를 단계별로 되돌리면 그 UI 시험이, 칩의 `relay` 를 늘 거짓으로 두면 그 Rust 시험이 실패했다(커밋 뒤 되돌리고 `git checkout HEAD --` 로 복구, `git status` 깨끗).
 
 검증(합친 트리, main `1726999` + 이 작업 여섯 커밋): `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 경고 없음, `cargo test --workspace --no-fail-fast` 시험 묶음 106개 통과 2457·실패 0·무시 66, 데스크톱 바인딩 다시 만들어도 diff 없음. UI: `typecheck`·`lint` 통과, `test` 380개 통과·실패 0, `build` 성공.
+
+## 리뷰 반영 (2026-12-01, 리뷰 판정 「고친 뒤 병합」)
+
+main `1726999` 위 그대로다. 실제 앱은 띄우지 않았다.
+
+| 지적 | 반영 |
+| --- | --- |
+| 1. `for_relay` 의 `settled(SELECTION_WAIT)` 를 지워도 받아쓰기 시험이 모두 통과한다 | 복사 키 대체 시험 둘: `a_copied_selection_within_the_wait_rides_in_the_bundle`(200 ms 뒤 온 선택이 묶음에 실리고 기록은 `dictate_with_context` — 복사로 읽은 선택이라 미리보기를 지나 넣는다), `a_copied_selection_after_the_wait_is_dropped_and_the_session_opens_without_it`(1.5초 뒤 온 선택: 맥락 없이 열리고, 녹음 중에 온 늦은 결과는 알약·기록·입력 어디에도 없다). 둘째 시험의 첫 판은 키를 바로 떼 늦은 결과가 처리 뒤에 와서 「버림」을 되돌려도 통과했다 — 녹음을 늦은 결과가 온 뒤까지 끌게 고쳤다 |
+| 2. core `abandoning_before_the_release_…` 설명이 실제로 지나는 길과 다르다 | 설명을 「조각 큐가 열린 동안 작업의 `biased` `select!` 버림 갈래가 받는다」로 고치고, 큐가 닫힌 뒤의 검사는 이 시험이 지나지 않는다고 적었다 |
+| 3. runtime 의 새 `pub use dictation` 이 「동기화 구동」 doc 주석에 붙었다 | `dictation`·`relay`·`sync` 다시 내보내기가 각자 doc 을 갖는다(`relay` 위에 있던 「동기화 구동」 주석은 원래 `sync` 몫이라 그 자리로 옮겼다) |
+| 4. 릴레이를 만들지 못해 단계별로 연 녹음도 첫 공유 안내가 릴레이 ID 를 고른다 | `first_share` 가 설정(`integrated_relay`) 대신 이 녹음이 실제로 연 릴레이 ID 를 받는다(`read_selection`·`spawn_copy_selection` 을 거쳐 넘김. 인자가 8개가 돼 clippy `too_many_arguments` 가 걸려 `read_selection` 은 `profile` 을 `choice` 로 구한다). 시험 `a_relay_that_cannot_be_built_does_not_name_the_relay_in_the_first_share_notice`(설정은 통합 처리·릴레이 `home`, 고르기는 실패 → 안내는 `anthropic-fast`, 칩 `relay: false`, 기록에 `pipeline` 없음) |
+
+구분력(수정을 커밋 `ff3e7db`·`2e6a39e` 한 뒤 되돌리고 `git checkout HEAD --` 로 복구, 매번 `git status` 깨끗):
+
+| 되돌림 | 실패한 시험 |
+| --- | --- |
+| `for_relay` 에서 `settled` 를 뺌 | `a_copied_selection_within_the_wait_rides_in_the_bundle` |
+| `settled` 가 시간을 넘겨도 「뺌」으로 적지 않음(늦은 결과 받음) | `a_copied_selection_after_the_wait_is_dropped_…` |
+| 첫 공유 안내가 설정의 릴레이를 고름 | `a_relay_that_cannot_be_built_does_not_name_the_relay_…` |

@@ -16,6 +16,7 @@ const { Toast } = await import("./ui.tsx");
 const { reloadToast } = await import("./frame.ts");
 const { DesktopNotice, Disclosure, GatewayButton, Integrated } = await import("./Relay.tsx");
 const { PipelineModeRow } = await import("./Profiles.tsx");
+const { SavedBreakdown } = await import("./Stats.tsx");
 
 /** 언어를 바꿔 그리고, 끝나면 원문(한국어)으로 되돌린다. */
 function render(lang: "ko" | "en", element: unknown): string {
@@ -153,4 +154,22 @@ test("릴레이 주소 쓰기: 처음 그림은 단추이고 덮을 주소가 �
   const ko = render("ko", button);
   assert.ok(ko.includes("릴레이 주소 쓰기"));
   assert.ok(!ko.includes("앞 주소는 되돌릴 수 없어요"));
+});
+
+test("절약한 시간 설명: 받은 기록이 있으면 뺀 수를 한 줄로, 없으면 숨긴다(D-82)", () => {
+  const saved = {
+    saved_ms: 60_000,
+    typing_ms: 120_000,
+    spoken_ms: 50_000,
+    wait_ms: 10_000,
+    preview_ms: 0,
+    typing_cpm: 300,
+    formula: "f",
+    unmeasured: 2,
+  };
+  assert.ok(render("ko", createElement(SavedBreakdown, { saved })).includes("다른 기기에서 받은 기록 2건은 이 값에 들지 않아요"));
+  assert.ok(render("en", createElement(SavedBreakdown, { saved })).includes("2 dictations received from other devices aren&#x27;t counted here"));
+  const none = render("ko", createElement(SavedBreakdown, { saved: { ...saved, unmeasured: 0 } }));
+  assert.ok(none.includes("절약한 시간 = f"), "식은 그대로");
+  assert.doesNotMatch(none, /다른 기기/);
 });

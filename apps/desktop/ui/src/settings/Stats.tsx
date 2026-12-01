@@ -441,26 +441,36 @@ function SavedKpi({ report, previous, onSaved }: { report: StatsReport; previous
             <b>{tx().kpi.savedTitle}</b>
             <IconButton icon="x" label={tx().kpi.close} onClick={() => setOpen(false)} />
           </div>
-          <p className="formula">{tx().kpi.formula(s.formula)}</p>
-          {unmeasuredNote(s.unmeasured) && <p className="formula">{unmeasuredNote(s.unmeasured)}</p>}
-          <dl className="saved-items">
-            <dt>{tx().kpi.typed}</dt>
-            <dd>{durationText(s.typing_ms)}</dd>
-            <dt>{tx().kpi.spoken}</dt>
-            <dd>− {durationText(s.spoken_ms)}</dd>
-            <dt>{tx().kpi.wait}</dt>
-            <dd>− {durationText(s.wait_ms)}</dd>
-            <dt>{tx().kpi.preview}</dt>
-            <dd>− {durationText(s.preview_ms)}</dd>
-            <dt>{tx().kpi.savedRow}</dt>
-            <dd>
-              <b>{durationText(s.saved_ms)}</b>
-            </dd>
-          </dl>
+          <SavedBreakdown saved={s} />
           {typing && <TypingSpeedRow typing={typing} save={screen.save} onSaved={onSaved} />}
         </div>
       )}
     </div>
+  );
+}
+
+/** 절약한 시간 팝오버의 식과 항목별 값. 재는 값이 없어 뺀 받은 기록이 있으면 식 아래에 그 수를 한 줄로 적는다(D-82). */
+export function SavedBreakdown({ saved: s }: { saved: StatsReport["saved"] }) {
+  const note = unmeasuredNote(s.unmeasured);
+  return (
+    <>
+      <p className="formula">{tx().kpi.formula(s.formula)}</p>
+      {note && <p className="formula">{note}</p>}
+      <dl className="saved-items">
+        <dt>{tx().kpi.typed}</dt>
+        <dd>{durationText(s.typing_ms)}</dd>
+        <dt>{tx().kpi.spoken}</dt>
+        <dd>− {durationText(s.spoken_ms)}</dd>
+        <dt>{tx().kpi.wait}</dt>
+        <dd>− {durationText(s.wait_ms)}</dd>
+        <dt>{tx().kpi.preview}</dt>
+        <dd>− {durationText(s.preview_ms)}</dd>
+        <dt>{tx().kpi.savedRow}</dt>
+        <dd>
+          <b>{durationText(s.saved_ms)}</b>
+        </dd>
+      </dl>
+    </>
   );
 }
 

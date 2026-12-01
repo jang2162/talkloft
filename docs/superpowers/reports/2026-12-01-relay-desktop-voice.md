@@ -132,3 +132,5 @@ main `1726999` 위 그대로다. 실제 앱은 띄우지 않았다.
 | `for_relay` 에서 `settled` 를 뺌 | `a_copied_selection_within_the_wait_rides_in_the_bundle` |
 | `settled` 가 시간을 넘겨도 「뺌」으로 적지 않음(늦은 결과 받음) | `a_copied_selection_after_the_wait_is_dropped_…` |
 | 첫 공유 안내가 설정의 릴레이를 고름 | `a_relay_that_cannot_be_built_does_not_name_the_relay_…` |
+
+검증(리뷰 반영 트리): `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 경고 없음, `cargo test --workspace --no-fail-fast` 시험 묶음 106개 통과 2460·실패 0·무시 66(데스크톱 받아쓰기 191), 데스크톱 바인딩 다시 만들어도 diff 없음. UI: `typecheck`·`lint` 통과, `test` 380개 통과·실패 0, `build` 성공.

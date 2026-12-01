@@ -64,6 +64,7 @@ export const preview = {
     noCleanup: "정리 안 함",
     cleanupFailed: "정리 실패 — 원문",
     tooShort: "짧아서 정리 안 함",
+    noChain: "정리 체인 없음",
     cleanupOff: "정리 끔",
     none: "없음",
     prompt: (version: string, base: string) => `${version} (기본 ${base})`,

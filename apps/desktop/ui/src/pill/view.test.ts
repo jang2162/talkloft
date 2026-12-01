@@ -261,7 +261,9 @@ test("영어 화면: 단계·고른 방식·선택 칩·알림과 힌트", () =>
     );
     assert.equal(processing.stage, "Loading model");
     assert.deepEqual(processing.head.pick, { mark: "App", label: "Profile chosen for the current app" });
-    assert.equal(selectionView({ chars: 1234, shared_with: null, command: false })?.mark, "1,234 chars");
+    assert.equal(selectionView({ chars: 1234, shared_with: null, command: false })?.mark, "1,234");
+    assert.equal(selectionView({ chars: 1234, shared_with: null, command: true })?.mark, "1,234");
+    assert.equal(selectionView({ chars: 1, shared_with: null, command: true })?.label, "Rewrites the 1 character of selected text as you say");
     assert.equal(selectionView({ chars: 1, shared_with: "Anthropic", command: true })?.notice, "Sends the selection to Anthropic to rewrite it");
     const clip = noticeView({ kind: "clipboard_only", reason: "focus_unknown" }, true, true);
     assert.equal(clip.text, "Previous dictation: No app to paste into, so it's on the clipboard only");

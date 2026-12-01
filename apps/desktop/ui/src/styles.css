@@ -1729,7 +1729,8 @@ textarea.practice {
 
 .preview-head-text {
   flex: 1;
-  min-width: 0;
+  /* 경고 칩·프로필 칩이 함께 있어도 앱 이름 자리를 남긴다 — 모자라면 프로필 칩이 먼저 줄어든다(D-70 작업 C 리뷰). */
+  min-width: 8em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

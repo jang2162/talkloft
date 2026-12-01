@@ -20,7 +20,7 @@ export const pill = {
     hotkey: { mark: "단축키", label: "전용 단축키로 고른 프로필" },
     app_match: { mark: "앱", label: "지금 앱에 맞춰 고른 프로필" },
   },
-  /** 녹음 줄의 선택 텍스트 칩(D-20). */
+  /** 녹음 줄의 선택 텍스트 칩(D-20). `…Mark` 는 알약 줄의 짧은 글자라 영어는 숫자만이다(이름 자리를 지킨다). */
   selection: {
     commandMark: (n: number) => `고칠 ${chars(n)}`,
     commandLabel: (n: number) => `선택 텍스트 ${chars(n)}를 말한 대로 고쳐요`,

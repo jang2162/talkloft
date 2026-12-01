@@ -509,14 +509,23 @@ export function headLine(
     before: text.insertBefore,
     target,
     rest: text.insert(changed),
-    warning: header.llm_note?.startsWith("fallback_") ? text.cleanupFailed : null,
+    warning: cleanupFailed(header.llm_note) ? text.cleanupFailed : null,
   };
+}
+
+/**
+ * 정리 체인이 돌다 실패해 원문으로 끝났는가. 체인이 비어(`fallback_no_provider`) 원문인 것은 실패가 아니다 — core 의
+ * `fell_back` 과 evaluation.md 「폴백으로 세지 않는다」와 같은 판정이다.
+ */
+function cleanupFailed(note: string | null): boolean {
+  return note != null && note.startsWith("fallback_") && note !== "fallback_no_provider";
 }
 
 function llmNote(note: string | null): string {
   const text = t().preview.summary;
   if (!note) return text.noCleanup;
-  if (note.startsWith("fallback_")) return text.cleanupFailed;
+  if (note === "fallback_no_provider") return text.noChain;
+  if (cleanupFailed(note)) return text.cleanupFailed;
   if (note === "short_utterance") return text.tooShort;
   if (note === "disabled") return text.cleanupOff;
   return note;

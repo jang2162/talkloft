@@ -422,6 +422,19 @@ test("머리: 체인이 모두 실패해 원문을 보이면 그렇다고 알린
   assert.equal(headLine({ ...header, llm_provider: null, llm_note: "short_utterance" }, [], names, null).warning, null);
 });
 
+test("머리·요약: 정리 체인이 비어 원문인 것(fallback_no_provider)은 실패로 알리지 않는다", () => {
+  const empty = { ...header, llm_provider: null, llm_note: "fallback_no_provider" };
+  assert.equal(headLine(empty, [segment()], names, null).warning, null);
+  const summary = { stt_provider: "local", stt_model: null, replacements: [], prompt_version: null, base_prompt_version: null };
+  assert.equal(summaryLines(summary, empty)[0], "정리: 정리 체인 없음");
+  assert.equal(summaryLines(summary, { ...empty, llm_note: "fallback_auth" })[0], "정리: 정리 실패 — 원문");
+  inLang("en", () => {
+    assert.equal(headLine(empty, [segment()], names, null).warning, null);
+    assert.equal(headLine({ ...empty, llm_note: "fallback_timeout" }, [segment()], names, null).warning, "Cleanup failed");
+    assert.equal(summaryLines(summary, empty)[0], "Cleanup: No cleanup chain");
+  });
+});
+
 test("머리: 명령 방식은 선택을 바꾸거나 클립보드에 남긴다고 말한다", () => {
   const rewritten = [segment({ text: "새 글", original: "새 글" })];
   assert.deepEqual(headLine(header, rewritten, names, { selected_text: "옛 글", replaceable: true }), {

@@ -866,13 +866,13 @@ test("영어 화면: 머리 줄·키캡·알림·요약", () => {
   inLang("en", () => {
     const segments = [segment(), segment({ text: "그대로.", original: "그대로." })];
     assert.deepEqual(headLine(header, segments, names, null), {
-      before: "Inserts into ",
+      before: "Into ",
       target: "Slack",
       rest: "· 1 change",
       warning: null,
     });
     assert.equal(headLine(header, [segments[1]], names, null).rest, "· no changes");
-    assert.equal(headLine(header, segments, names, { selected_text: "옛 글", replaceable: true }).before, "Replaces the selection in ");
+    assert.equal(headLine(header, segments, names, { selected_text: "옛 글", replaceable: true }).before, "Replace selection in ");
     assert.deepEqual(caps(keyCaps("browse", true)), ["↵ Insert", "⌘↵ Insert+Send", "E Edit", "Esc Cancel"]);
     assert.match(caps(allKeys("browse", false)).join(" "), /Hold Space Say it again/);
     assert.equal(noteText({ kind: "discarded_edits", count: 1 }), "Discarded 1 edit and cleaned up again");

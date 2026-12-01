@@ -43,10 +43,10 @@ export const preview = {
   commandNotEditable: "The text isn't editable, so it'll stay on the clipboard without replacing it",
   head: {
     originalApp: "the app you started in",
-    replaceBefore: "Replaces the selection in ",
+    replaceBefore: "Replace selection in ",
     replaceSelection: "",
     keepOnClipboard: "Keeps it on the clipboard",
-    insertBefore: "Inserts into ",
+    insertBefore: "Into ",
     insert: (changed: number) => `· ${changed > 0 ? count(changed, "change") : "no changes"}`,
     cleanupFailed: "Cleanup failed · original",
   },

@@ -264,7 +264,7 @@ test("영어 화면: 단계·고른 방식·선택 칩·알림과 힌트", () =>
     assert.equal(selectionView({ chars: 1234, shared_with: null, command: false })?.mark, "1,234 chars");
     assert.equal(selectionView({ chars: 1, shared_with: "Anthropic", command: true })?.notice, "Sends the selection to Anthropic to rewrite it");
     const clip = noticeView({ kind: "clipboard_only", reason: "focus_unknown" }, true, true);
-    assert.equal(clip.text, "Previous dictation: Couldn't tell which app to paste into, so it's on the clipboard only");
+    assert.equal(clip.text, "Previous dictation: No app to paste into, so it's on the clipboard only");
     assert.deepEqual(clip.hint, { keys: "⌘V", text: "to paste" });
     const notReady = noticeView({ kind: "not_ready", reason: { kind: "model_missing", model: "qwen3-asr" } }, false, false);
     assert.equal(notReady.text, "Can't record: The STT model (qwen3-asr) isn't downloaded yet");

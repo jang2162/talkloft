@@ -48,7 +48,7 @@ export const preview = {
   commandNotEditable: "편집할 수 없는 곳이라 바꾸지 않고 클립보드에만 남겨요",
   /**
    * 위쪽 줄(D-68). 굵게 그리는 앱 이름(`target`) 앞에 `…Before`, 뒤에 한 칸 띄고 나머지를 잇는다. 한국어는 앞 조각이 비고,
-   * 영어는 동사가 앞에 온다(「Inserts into **Slack** · 2 changes」).
+   * 영어는 앞에 온다(「Into **Slack** · 2 changes」). 칩이 셋이면 머리 줄이 좁아 앞 조각은 짧게 둔다 — 길면 앱 이름까지 줄임표에 잘린다.
    */
   head: {
     originalApp: "녹음을 시작한 앱",

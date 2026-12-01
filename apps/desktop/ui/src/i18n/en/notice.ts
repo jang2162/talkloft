@@ -4,9 +4,9 @@ import { count } from "./plural.ts";
 export const notice = {
   clipboard: {
     focus_changed: "You switched apps, so it's on the clipboard only",
-    focus_unknown: "Couldn't tell which app to paste into, so it's on the clipboard only",
+    focus_unknown: "No app to paste into, so it's on the clipboard only",
     accessibility_denied: "No Accessibility permission, so it's on the clipboard only",
-    input_blocked: "The app runs as administrator, so it's on the clipboard only",
+    input_blocked: "Admin app, so it's on the clipboard only",
     paste_failed: "Couldn't paste, so it's on the clipboard only",
     selection_changed: "The selection changed, so it's on the clipboard only",
     not_editable: "The text isn't editable, so it's on the clipboard only",

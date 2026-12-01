@@ -39,10 +39,11 @@ pub use runtime::{
     SettingsWriteError, SettingsWritten, StartupReport,
 };
 pub use secrets::{SecretError, Secrets};
-/// 동기화 구동(D-71 작업 C). 언제 돌릴지는 [`sync_schedule`].
 /// 받아쓰기 흐름이 ffi 와 같이 쓰는 작은 규칙(프로필 없는 발화의 기본값, 프롬프트 출처).
 pub use talkloft_host::dictation;
+/// 통합 처리 릴레이의 기기 쪽 조립(D-74): 묶음·고르기·전송 표시·연결 확인·연결과 끊기.
 pub use talkloft_host::relay;
+/// 동기화 구동(D-71 작업 C). 언제 돌릴지는 [`sync_schedule`].
 pub use talkloft_host::sync;
 pub use talkloft_host::{
     Assembly, AssemblyError, DEFAULT_REMOTE_STT_TIMEOUT, DEFAULT_STT_TIMEOUT, KeyProblem, SttRoute,

@@ -833,6 +833,10 @@ impl Dictation {
         let slot = Arc::new(SelectionSlot::new(settings.context_terms.clone()));
         let chain = tee_chain(&chain, &assembly, &partial, &self.ports.ui);
         let source_for_session = Arc::clone(&source) as Arc<dyn AudioSource>;
+        // 첫 공유 안내(D-20)의 보낼 곳: 실제로 통합 처리로 연 릴레이. 만들지 못해 단계별로 열었으면 정리 체인이다.
+        let relay_id = integrated
+            .as_ref()
+            .map(|start| start.pipeline.provider.id().to_owned());
         let (session, sent) = match integrated {
             Some(IntegratedStart { pipeline, bundle }) => {
                 let sent = Arc::new(Mutex::new(None));
@@ -900,6 +904,7 @@ impl Dictation {
                     choice.as_ref(),
                     policy,
                     &slot,
+                    relay_id.as_deref(),
                 )
             })
         };
@@ -959,7 +964,7 @@ impl Dictation {
             self.spawn_relay_warming(id, warming);
         }
         if let Some((max_chars, profile_index)) = copy {
-            self.spawn_copy_selection(id, slot, max_chars, profile_index, command);
+            self.spawn_copy_selection(id, slot, max_chars, profile_index, command, relay_id);
         }
         None
     }
@@ -1071,7 +1076,7 @@ impl Dictation {
         tracing::info!(utterance = %id, read = ?read, "selection read for a command");
         match command::judge_read(read, policy)? {
             Some(context) => {
-                let shared = self.first_share(assembly, profile, true);
+                let shared = self.first_share(assembly, profile, true, None);
                 slot.set(Some(context), shared);
                 Ok(None)
             }
@@ -1092,6 +1097,7 @@ impl Dictation {
         choice: Option<&ProfileChoice>,
         policy: ReadPolicy,
         slot: &SelectionSlot,
+        relay: Option<&str>,
     ) -> Option<(usize, Option<usize>)> {
         let read = self.ports.output.read_selection();
         // 내용은 남기지 않는다(규칙 3). 결과 종류와 글자 수만.
@@ -1106,7 +1112,7 @@ impl Dictation {
                 );
                 let shared = context
                     .as_ref()
-                    .and_then(|_| self.first_share(assembly, profile, false));
+                    .and_then(|_| self.first_share(assembly, profile, false, relay));
                 slot.set(context, shared);
                 None
             }
@@ -1130,6 +1136,7 @@ impl Dictation {
         max_chars: usize,
         profile_index: Option<usize>,
         command: bool,
+        relay: Option<String>,
     ) {
         let this = Arc::clone(self);
         let output = Arc::clone(&self.ports.output);
@@ -1175,7 +1182,7 @@ impl Dictation {
             let shared = match (&context, &assembly) {
                 (Some(_), Some(assembly)) => {
                     let profile = profile_index.map(|i| &assembly.config().profiles.profiles[i]);
-                    this.first_share(assembly, profile, command)
+                    this.first_share(assembly, profile, command, relay.as_deref())
                 }
                 _ => None,
             };
@@ -1210,19 +1217,20 @@ impl Dictation {
     /// 이번 발화의 선택 텍스트를 처음으로 기기 밖 LLM 제공자에게 보내게 되면 그 제공자(알약이 한 번 알린다, D-20
     /// 「표시와 제어」). 「처음」은 기록에 이 프로필로 선택 텍스트를 LLM 에 보낸 발화(맥락·명령 방식)가 없다는 뜻이다. 정리가
     /// 꺼진 프로필(맥락 방식), 이 기기 안의 제공자만 쓰는 체인, 기록을 읽지 못함은 `None`. 명령 방식은 명령 체인을 본다.
+    /// `relay` 는 이 녹음을 실제로 통합 처리로 연 릴레이 ID 다(D-74) — 설정이 통합 처리여도 릴레이를 만들지 못해 단계별로
+    /// 열었으면 `None` 이고 정리 체인을 본다.
     fn first_share(
         &self,
         assembly: &Assembly,
         profile: Option<&Profile>,
         command: bool,
+        relay: Option<&str>,
     ) -> Option<String> {
         if !command && profile.is_some_and(|p| !p.llm.enabled) {
             return None;
         }
         // 통합 처리(D-74)면 맥락은 묶음에 실려 릴레이로 간다.
-        let relay = (!command)
-            .then(|| assembly.integrated_relay(profile))
-            .flatten();
+        let relay = relay.filter(|_| !command);
         let provider = match relay {
             Some(relay) => relay.to_owned(),
             None => {

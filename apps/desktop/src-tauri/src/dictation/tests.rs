@@ -424,6 +424,8 @@ struct FakeLlmSource {
     warmed_command: Mutex<Vec<Option<String>>>,
     /// 있으면 받아쓰기마다 이 가짜 릴레이로 통합 처리한다(D-74). 없으면 설정대로(시험 설정에는 릴레이가 없어 단계별).
     relay: Mutex<Option<Arc<FakeRelay>>>,
+    /// 켜면 통합 처리 고르기가 릴레이를 만들지 못한다(흐름은 `warn` 뒤 단계별로 연다).
+    relay_fails: AtomicBool,
 }
 
 impl FakeLlmSource {
@@ -481,6 +483,9 @@ impl LlmSource for FakeLlmSource {
         profile: Option<&talkloft_config::Profile>,
         meta: UtteranceMeta,
     ) -> Result<Option<IntegratedStart>, RelayError> {
+        if self.relay_fails.load(Ordering::SeqCst) {
+            return Err(RelayError::UnknownRelay("home".to_owned()));
+        }
         let Some(relay) = self.relay.lock().unwrap().clone() else {
             return assembly.integrated_pipeline(profile, None, meta);
         };
@@ -6442,4 +6447,99 @@ async fn the_relay_open_and_backspace_agree_on_what_was_sent() {
     let dropped = slot.drop_selection();
     assert!(dropped.had && !dropped.sent_to_relay);
     assert!(slot.for_relay(SELECTION_WAIT).await.is_none());
+}
+
+/// 복사 키 대체(D-20)로 읽는 선택이 `SELECTION_WAIT`(1초) 안에 오면 미룬 세션 열기가 기다려 묶음에 싣는다.
+#[tokio::test]
+async fn a_copied_selection_within_the_wait_rides_in_the_bundle() {
+    let (rig, relay) = relay_rig(
+        FakeRelay::default(),
+        FakeOutput::new(vec![slack(), slack()]).copying(SELECTED, Duration::from_millis(200)),
+    );
+    assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+    let processing = rig
+        .dictation
+        .handle(&record(CommandKind::Stop))
+        .expect("stop starts processing");
+    // 복사로 읽은 선택은 편집 가능한 칸인지 몰라 미리보기로 간다(규칙 8). 넣기를 고른다.
+    rig.wait_preview().await;
+    rig.dictation.preview_submit(false, None).unwrap();
+    let done = within(processing).await.unwrap();
+
+    assert_eq!(rig.output.copies.load(Ordering::SeqCst), 1);
+    let bundles = relay.bundles.lock().unwrap().clone();
+    assert_eq!(bundles.len(), 1);
+    assert_eq!(bundles[0]["selected_text"], SELECTED);
+    assert_eq!(rig.output.pasted_texts(), vec![RELAY_TEXT]);
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.mode, Some(UtteranceMode::DictateWithContext));
+}
+
+/// 복사 키 결과가 1초를 넘기면 맥락 없이 열고, 늦게 온 결과는 버린다(그 발화의 기록·입력에도 맥락이 없다).
+#[tokio::test]
+async fn a_copied_selection_after_the_wait_is_dropped_and_the_session_opens_without_it() {
+    let (rig, relay) = relay_rig(
+        FakeRelay::default(),
+        FakeOutput::new(vec![slack(), slack()]).copying(SELECTED, Duration::from_millis(1500)),
+    );
+    let done = within(rig.dictate()).await;
+
+    let bundles = relay.bundles.lock().unwrap().clone();
+    assert_eq!(bundles.len(), 1);
+    assert!(
+        bundles[0]["selected_text"].is_null(),
+        "{:?}",
+        bundles[0]["selected_text"]
+    );
+    assert_eq!(rig.output.pasted_texts(), vec![RELAY_TEXT]);
+    // 늦은 복사 결과가 온 뒤에도 그 발화의 기록은 맥락 없이 남는다.
+    within(async {
+        while rig.output.copies.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let row = rig.row(&done.id);
+    assert_eq!(row.fields.mode, Some(UtteranceMode::Dictate));
+    assert!(row.fields.selected_text_len.is_none());
+    assert!(recording_selections(&rig).iter().all(Option::is_none));
+}
+
+/// 설정은 통합 처리인데 릴레이를 만들지 못해 단계별로 열었으면, 첫 공유 안내의 보낼 곳은 릴레이가 아니라 정리 체인이다.
+#[tokio::test]
+async fn a_relay_that_cannot_be_built_does_not_name_the_relay_in_the_first_share_notice() {
+    let rig = selection_rig_with(
+        "auto",
+        FakeOutput::new(vec![slack(), slack()]).selecting(SELECTED, true),
+        |dir| {
+            let path = dir.join("config.yaml");
+            let mut text = fs::read_to_string(&path).unwrap();
+            text.push_str(
+                "\npipeline:\n  mode: integrated\n  relay: home\n  relays:\n    home:\n      base_url: http://127.0.0.1:9\n      token: keychain:relay-home\n",
+            );
+            fs::write(&path, text).unwrap();
+        },
+    );
+    assert_eq!(
+        rig.assembly.lock().unwrap().integrated_relay(None),
+        Some("home"),
+        "the settings pick the relay"
+    );
+    rig.llm.providers.lock().unwrap()["anthropic-fast"]
+        .leaves_device
+        .store(true, Ordering::SeqCst);
+    rig.llm.relay_fails.store(true, Ordering::SeqCst);
+    let done = within(rig.dictate()).await;
+
+    assert_eq!(
+        recording_selections(&rig),
+        vec![Some(PillSelection {
+            chars: 16,
+            shared_with: Some("anthropic-fast".into()),
+            command: false,
+            relay: false
+        })]
+    );
+    assert!(stt_params(&rig.row(&done.id))["pipeline"].is_null());
 }

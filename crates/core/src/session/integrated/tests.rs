@@ -677,8 +677,9 @@ async fn abandoning_after_the_open_drops_the_relay_and_restarts_in_steps() {
     assert_eq!(params["pipeline"]["outcome"], "fallback_context_removed");
 }
 
-/// 녹음이 끝난 뒤(키를 떼기 전) 버려도 `finish` 를 보내지 않는다. 이미 단계별로 넘어간 녹음과 단계별 녹음에서는 아무 일도
-/// 하지 않는다.
+/// 조각을 다 보낸 뒤(오디오는 끝났지만 키를 떼기 전, 조각 큐는 아직 열려 있다) 버리면 작업의 조각 기다림(`biased`
+/// `select!` 의 버림 갈래)이 받아 `finish` 를 보내지 않는다. 이미 단계별로 넘어간 녹음과 단계별 녹음에서는 아무 일도 하지
+/// 않는다. 큐가 닫힌 뒤의 검사(키를 뗀 순간과 엇갈린 버림)는 이 시험이 지나지 않는다.
 #[tokio::test(start_paused = true)]
 async fn abandoning_before_the_release_skips_the_finish_and_is_a_no_op_elsewhere() {
     let stt = local_stt();

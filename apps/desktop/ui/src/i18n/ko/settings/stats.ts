@@ -31,6 +31,7 @@ export const stats = {
   minutesSeconds: (sign: string, m: number, s: number) => `${sign}${m}분 ${s}초`,
   seconds: (sign: string, s: number) => `${sign}${s}초`,
   secondsDecimal: (s: string) => `${s}초`,
+  unmeasured: (n: number) => `다른 기기에서 받은 기록 ${n}건은 이 값에 들지 않아요`,
   kpi: {
     dictations: "받아쓰기",
     dictationsUnit: (_n: number) => "회",

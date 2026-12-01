@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commandErrorText } from "../format.ts";
+import { setLang } from "../i18n/index.ts";
 import {
   afterTypingSave,
   type Day,
@@ -36,6 +37,7 @@ import {
   typingInvalid,
   typingHint,
   typingSubmit,
+  unmeasuredNote,
 } from "./statsLogic.ts";
 
 const day = (date: string, chars: number, by: [string | null, number][] = []): Day => ({
@@ -284,6 +286,7 @@ test("quality tiles colour only what went wrong", () => {
       preview: 10,
       preview_edited: 1,
       preview_edit_rate: 0.1,
+      preview_unmeasured: 0,
       tone_checked: 20,
       tone_changed: 1,
       tone_change_rate: 0.05,
@@ -321,6 +324,9 @@ test("quality tiles colour only what went wrong", () => {
     ],
   );
   assert.equal(tiles[3].detail, "시간 초과 2", "폴백 사유만, LLM 을 건너뛴 사유는 빼고");
+  assert.equal(tiles[1].detail, null, "받은 기록이 없으면 안내가 없다");
+  const received = qualityTiles({ ...report, quality: { ...report.quality, preview_unmeasured: 4 } });
+  assert.equal(received[1].detail, "다른 기기에서 받은 기록 4건은 이 값에 들지 않아요", "D-82");
   const worse = qualityTiles({
     quality: { ...report.quality, tone_changed: 5, tone_change_rate: 0.25, guard_failed: 1, guard_fail_rate: 0.05 },
     stability: { ...report.stability, fallback: 0, fallback_rate: 0, reasons: [], insert_unconfirmed: 3, insert_failed: 2 },
@@ -377,4 +383,16 @@ test("bar and heatmap charts describe their values in text for screen readers", 
     "월 9시 3회; 일 23시 1회",
   );
   assert.equal(heatDescription([]), "값이 없어요");
+});
+
+test("the received-records note hides at zero and reads in both languages (D-82)", () => {
+  assert.equal(unmeasuredNote(0), null);
+  assert.equal(unmeasuredNote(3), "다른 기기에서 받은 기록 3건은 이 값에 들지 않아요");
+  setLang("en");
+  try {
+    assert.equal(unmeasuredNote(1), "1 dictation received from other devices isn't counted here");
+    assert.equal(unmeasuredNote(2), "2 dictations received from other devices aren't counted here");
+  } finally {
+    setLang("ko");
+  }
 });

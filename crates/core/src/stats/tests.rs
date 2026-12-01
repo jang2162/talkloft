@@ -26,7 +26,8 @@ fn row(at: i64, status: UtteranceStatus) -> StatsRow {
         status,
         final_chars: 0,
         final_words: 0,
-        audio_ms: None,
+        // 이 기기가 쓴 발화는 상태와 상관없이 `audio_ms` 가 있다(D-82, [`measured`]). 받은 발화는 [`received`].
+        audio_ms: Some(0),
         latency_ms: None,
         stt_tail_ms: None,
         llm_ms: None,
@@ -53,6 +54,13 @@ fn typed(at: i64, chars: i64) -> StatsRow {
     let mut r = row(at, UtteranceStatus::Inserted);
     r.final_chars = chars;
     r.final_words = 1;
+    r
+}
+
+/// 다른 기기에서 받은 발화(D-71 작업 D): 동기화하는 열(결과 글·상태·앱·프로필·`output_mode`·시각)만 있고 재는 값이 비었다.
+fn received(at: i64, chars: i64) -> StatsRow {
+    let mut r = typed(at, chars);
+    r.audio_ms = None;
     r
 }
 
@@ -169,6 +177,69 @@ fn saved_time_follows_the_formula() {
     r.audio_ms = Some(10_000);
     let report = run(&[r], &request(None, MON_UTC + DAY), &fast);
     assert_eq!(report.saved.saved_ms, 60_000 - 10_000);
+}
+
+#[test]
+fn received_utterances_are_left_out_of_saved_time_but_counted_for_usage() {
+    // D-82: 받은 발화의 빈 재는 값을 0 으로 더하면 그 글자의 타이핑 추정만 남아 절약한 시간이 부푼다.
+    let mut own = typed(MON_UTC, 600);
+    own.audio_ms = Some(10_000);
+    own.latency_ms = Some(1_500);
+    let theirs = received(MON_UTC + 1, 900);
+    let mut theirs_corrected = received(MON_UTC + 2, 300);
+    theirs_corrected.user_corrected = true;
+    let report = run(
+        &[own, theirs, theirs_corrected],
+        &request(None, MON_UTC + DAY),
+        &settings(),
+    );
+
+    assert_eq!(
+        report.saved.typing_ms, 120_000,
+        "받은 발화의 글자는 타이핑 추정에 들지 않는다"
+    );
+    assert_eq!(report.saved.saved_ms, 120_000 - 10_000 - 1_500);
+    assert_eq!(report.summary.saved_ms, report.saved.saved_ms);
+    assert_eq!(report.saved.unmeasured, 2);
+    // 횟수·글자 수·수정 비율·패턴에는 그대로 든다.
+    assert_eq!(report.summary.dictations, 3);
+    assert_eq!(report.summary.chars, 1_800);
+    assert_eq!(report.quality.corrected, 1);
+    assert_eq!(report.quality.dictations, 3);
+    assert_eq!(report.pattern.profiles[0].dictations, 3);
+    assert_eq!(report.daily[0].chars, 1_800);
+    // 지난 기간·묶음도 같은 식을 쓴다.
+    let mut by = request(None, MON_UTC + DAY);
+    by.group_by = Some(GroupBy::Profile);
+    let report = compute(
+        &[typed(MON_UTC, 600), received(MON_UTC + 1, 900)],
+        Some((
+            Period {
+                since: Some(UnixMillis(MON_UTC - DAY)),
+                until: UnixMillis(MON_UTC),
+            },
+            &[received(MON_UTC - HOUR, 900)],
+        )),
+        &by,
+        &settings(),
+        &seoul(),
+    );
+    assert_eq!(report.groups.as_ref().unwrap().rows[0].saved_ms, 120_000);
+    assert_eq!(report.groups.as_ref().unwrap().rows[0].chars, 1_500);
+    let previous = report.previous.unwrap().summary;
+    assert_eq!((previous.dictations, previous.saved_ms), (1, 0));
+}
+
+#[test]
+fn own_utterances_keep_counting_empty_values_as_zero() {
+    // 미리보기(D-19) 이전 기록은 미리보기 열만 비었고, 이 기기의 발화는 지연이 비어도 `audio_ms` 가 있다 — 받은 발화가
+    // 아니므로 지금처럼 빈 값을 0 으로 센다.
+    let mut old = typed(MON_UTC, 600);
+    old.audio_ms = Some(10_000);
+    let report = run(&[old], &request(None, MON_UTC + DAY), &settings());
+    assert_eq!(report.saved.unmeasured, 0);
+    assert_eq!(report.saved.saved_ms, 120_000 - 10_000);
+    assert_eq!(report.quality.preview_unmeasured, 0);
 }
 
 #[test]
@@ -469,6 +540,7 @@ fn quality_rates() {
     let q = &report.quality;
     assert_eq!((q.corrected, q.correction_rate), (1, Some(0.2)));
     assert_eq!((q.preview, q.preview_edited), (2, 1));
+    assert_eq!(q.preview_unmeasured, 0);
     assert_eq!((q.tone_checked, q.tone_changed), (2, 1));
     assert_eq!((q.guard_checked, q.guard_failed), (2, 1));
     assert_eq!(q.profiles.len(), 1);
@@ -481,6 +553,31 @@ fn quality_rates() {
         ),
         (5, 2, 1)
     );
+}
+
+#[test]
+fn received_previews_are_left_out_of_the_preview_edit_rate() {
+    // D-82: 받은 미리보기 발화는 `output_mode = preview` 만 있고 `preview_edit_count` 가 비었다 — 분모에 넣으면 비율이 준다.
+    let mut edited = typed(MON_UTC, 1);
+    edited.output_mode = Some(OutputMode::Preview);
+    edited.preview_edit_count = Some(1);
+    let mut untouched = typed(MON_UTC + 1, 1);
+    untouched.output_mode = Some(OutputMode::Preview);
+    untouched.preview_edit_count = Some(0);
+    let mut theirs = received(MON_UTC + 2, 1);
+    theirs.output_mode = Some(OutputMode::Preview);
+    let mut theirs_direct = received(MON_UTC + 3, 1);
+    theirs_direct.output_mode = Some(OutputMode::Auto);
+    let report = run(
+        &[edited, untouched, theirs.clone(), theirs, theirs_direct],
+        &request(None, MON_UTC + DAY),
+        &settings(),
+    );
+    let q = &report.quality;
+    assert_eq!((q.preview, q.preview_edited), (2, 1));
+    assert_eq!(q.preview_edit_rate, Some(0.5));
+    assert_eq!(q.preview_unmeasured, 2, "미리보기로 간 받은 발화만 센다");
+    assert_eq!(q.dictations, 5);
 }
 
 #[test]
@@ -884,6 +981,7 @@ const EXPECTED_KEYS: &[&str] = &[
     "quality.preview",
     "quality.preview_edit_rate",
     "quality.preview_edited",
+    "quality.preview_unmeasured",
     "quality.profiles",
     "quality.profiles[].dictations",
     "quality.profiles[].profile_id",
@@ -900,6 +998,7 @@ const EXPECTED_KEYS: &[&str] = &[
     "saved.spoken_ms",
     "saved.typing_cpm",
     "saved.typing_ms",
+    "saved.unmeasured",
     "saved.wait_ms",
     "settings",
     "settings.priced_providers",

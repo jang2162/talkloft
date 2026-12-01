@@ -30,6 +30,7 @@ export const stats = {
   minutesSeconds: (sign: string, m: number, s: number) => `${sign}${m} min ${s} s`,
   seconds: (sign: string, s: number) => `${sign}${s} s`,
   secondsDecimal: (s: string) => `${s} s`,
+  unmeasured: (n: number) => `${n} ${plural(n, "dictation")} received from other devices ${n === 1 ? "isn't" : "aren't"} counted here`,
   kpi: {
     dictations: "Dictations",
     dictationsUnit: (n: number) => ` ${plural(n, "time")}`,

@@ -195,16 +195,20 @@ pub enum PipelineResult {
     Integrated(Box<PipelineOutcome>),
     /// 릴레이 세션을 버리고 단계별 체인으로 처음부터 했다. 그 까닭(세션 열기·조각·`finish` 가운데 처음 실패한 것의 분류).
     Fallback(ErrorKind),
+    /// 세션을 연 뒤 사람이 그 발화의 선택 텍스트 맥락을 뺐다(데스크톱 녹음 중 `Backspace`, D-20). 묶음에 이미 실린 맥락은
+    /// 되돌릴 수 없어 릴레이 세션을 버리고 단계별로 처음부터 했다([`crate::RecordingSession::abandon_integrated`]).
+    ContextRemoved,
     /// 취소 단축키. 폴백하지 않는다.
     Cancelled,
 }
 
 impl PipelineRun {
-    /// `stt_params_json.pipeline.outcome` 값: `ok`, `fallback_<분류>`, `cancelled`.
+    /// `stt_params_json.pipeline.outcome` 값: `ok`, `fallback_<분류>`, `fallback_context_removed`, `cancelled`.
     pub fn outcome_name(&self) -> String {
         match &self.result {
             PipelineResult::Integrated(_) => "ok".to_owned(),
             PipelineResult::Fallback(kind) => format!("fallback_{}", kind.as_str()),
+            PipelineResult::ContextRemoved => "fallback_context_removed".to_owned(),
             PipelineResult::Cancelled => "cancelled".to_owned(),
         }
     }

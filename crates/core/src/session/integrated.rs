@@ -27,6 +27,8 @@ use crate::transcriber::{
 /// 기다리지 않는다.
 pub(super) struct IntegratedRun {
     tx: mpsc::UnboundedSender<AudioChunk>,
+    /// 켜면 릴레이 세션을 버리고 단계별로 넘어간다([`PipelineResult::ContextRemoved`]).
+    abandon: CancelToken,
     released: oneshot::Sender<Instant>,
     worker: JoinHandle<(Transcript, PipelineRun)>,
     relay: String,
@@ -44,12 +46,14 @@ impl IntegratedRun {
         let (released, released_rx) = oneshot::channel();
         let (warming_tx, warming_rx) = watch::channel(false);
         let relay = pipeline.provider.id().to_owned();
+        let abandon = CancelToken::new();
         let worker = tokio::spawn(
             Worker {
                 pipeline,
                 stt,
                 settings,
                 cancel,
+                abandon: abandon.clone(),
                 utterance,
                 warming: warming_tx,
                 uploaded: Vec::new(),
@@ -60,6 +64,7 @@ impl IntegratedRun {
         (
             Self {
                 tx,
+                abandon,
                 released,
                 worker,
                 relay,
@@ -70,6 +75,10 @@ impl IntegratedRun {
 
     pub(super) fn push(&self, chunk: AudioChunk) {
         let _ = self.tx.send(chunk);
+    }
+
+    pub(super) fn abandon_token(&self) -> CancelToken {
+        self.abandon.clone()
     }
 
     pub(super) async fn finish(self, released_at: Instant) -> (Transcript, PipelineRun) {
@@ -94,6 +103,7 @@ struct Worker {
     stt: Arc<SttChain>,
     settings: SttSettings,
     cancel: CancelToken,
+    abandon: CancelToken,
     utterance: UtteranceId,
     warming: watch::Sender<bool>,
     /// 지금까지 받은 조각 전부(약한 조각 포함, 녹음 순서). 폴백이 처음부터 전사할 때 쓴다. PCM 은 `Arc` 라 복사하지 않는다.
@@ -106,7 +116,14 @@ struct Worker {
 enum Route {
     Relay(Box<dyn PipelineSession>),
     /// 단계별로 넘어갔다. 그 까닭.
-    Steps(StreamingTranscriber, ErrorKind),
+    Steps(StreamingTranscriber, Reason),
+}
+
+/// 단계별로 넘어간 까닭.
+#[derive(Clone, Copy)]
+enum Reason {
+    Failed(ErrorKind),
+    ContextRemoved,
 }
 
 impl Worker {
@@ -132,13 +149,18 @@ impl Worker {
                 Route::Relay(session)
             }
             Err(ProviderError::Cancelled) => return self.cancelled(),
-            Err(e) => self.fall_back(&e, "open"),
+            Err(e) => self.fall_back(Reason::Failed(e.kind()), &e, "open"),
         };
         let mut sent = 0_u32;
         loop {
+            let relaying = matches!(route, Route::Relay(_));
             let next = tokio::select! {
                 biased;
                 _ = self.cancel.cancelled() => None,
+                () = self.abandon.cancelled(), if relaying => {
+                    route = self.abandon_relay(route);
+                    continue;
+                }
                 next = rx.recv() => next,
             };
             let Some(chunk) = next else { break };
@@ -174,7 +196,7 @@ impl Worker {
                         }
                         Err(e) => {
                             session.cancel();
-                            route = self.fall_back(&e, "chunk");
+                            route = self.fall_back(Reason::Failed(e.kind()), &e, "chunk");
                         }
                     }
                 }
@@ -185,6 +207,10 @@ impl Worker {
                 session.cancel();
             }
             return self.cancelled();
+        }
+        // 키를 떼기 직전에 맥락을 뺐으면 `finish` 를 보내지 않는다.
+        if self.abandon.is_cancelled() && matches!(route, Route::Relay(_)) {
+            route = self.abandon_relay(route);
         }
         let released_at = match released.await {
             Ok(at) => at,
@@ -224,7 +250,9 @@ impl Worker {
                     }
                     Err(e) => {
                         session.cancel();
-                        let Route::Steps(transcriber, reason) = self.fall_back(&e, "finish") else {
+                        let Route::Steps(transcriber, reason) =
+                            self.fall_back(Reason::Failed(e.kind()), &e, "finish")
+                        else {
                             unreachable!("fall_back always routes to steps")
                         };
                         self.steps_result(transcriber, reason).await
@@ -234,8 +262,25 @@ impl Worker {
         }
     }
 
+    /// 맥락을 뺐다: 릴레이 세션을 버리고 단계별로 넘어간다. 이미 단계별이면 그대로다.
+    fn abandon_relay(&mut self, route: Route) -> Route {
+        match route {
+            Route::Relay(mut session) => {
+                session.cancel();
+                tracing::info!(
+                    utterance = %self.utterance,
+                    relay = self.pipeline.provider.id(),
+                    chunks = self.uploaded.len(),
+                    "selection context removed; transcribing in steps from the start"
+                );
+                self.steps_from_start(Reason::ContextRemoved)
+            }
+            steps => steps,
+        }
+    }
+
     /// 릴레이를 버리고 단계별로 넘어간다. 지금까지 받은 조각을 처음부터 넣는다.
-    fn fall_back(&mut self, error: &ProviderError, stage: &'static str) -> Route {
+    fn fall_back(&mut self, reason: Reason, error: &ProviderError, stage: &'static str) -> Route {
         // 오류 설명은 메타데이터뿐이다(ProviderError 의 약속).
         tracing::warn!(
             utterance = %self.utterance,
@@ -245,6 +290,10 @@ impl Worker {
             chunks = self.uploaded.len(),
             "integrated pipeline failed; transcribing in steps from the start"
         );
+        self.steps_from_start(reason)
+    }
+
+    fn steps_from_start(&mut self, reason: Reason) -> Route {
         self.warming.send_replace(false);
         let transcriber = StreamingTranscriber::start(
             Arc::clone(&self.stt),
@@ -255,19 +304,19 @@ impl Worker {
             transcriber.push(chunk);
         }
         self.weak.clear();
-        Route::Steps(transcriber, error.kind())
+        Route::Steps(transcriber, reason)
     }
 
     async fn steps_result(
         &self,
         transcriber: StreamingTranscriber,
-        reason: ErrorKind,
+        reason: Reason,
     ) -> (Transcript, PipelineRun) {
         let transcript = transcriber.finish().await;
-        let result = if transcript.status == TranscriptStatus::Cancelled {
-            PipelineResult::Cancelled
-        } else {
-            PipelineResult::Fallback(reason)
+        let result = match reason {
+            _ if transcript.status == TranscriptStatus::Cancelled => PipelineResult::Cancelled,
+            Reason::Failed(kind) => PipelineResult::Fallback(kind),
+            Reason::ContextRemoved => PipelineResult::ContextRemoved,
         };
         (transcript, self.run_of(result))
     }

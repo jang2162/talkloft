@@ -22,7 +22,7 @@ use talkloft_core::{
     TranscriptStatus, UtteranceId, async_trait,
 };
 use talkloft_host::dictation::{profile_defaults, prompt_source};
-use talkloft_host::relay::{IntegratedStart, UtteranceMeta, device_cleaner};
+use talkloft_host::relay::{IntegratedStart, UtteranceMeta, record_integrated_prompt};
 use talkloft_host::{Assembly, Host};
 use talkloft_store::{SelectionSource, UtteranceMode, UtteranceStatus};
 use tokio::sync::mpsc;
@@ -638,16 +638,7 @@ async fn process(
     if let Some(bundle) = &job.integrated {
         // 통합 처리 발화의 기록 프롬프트는 기기가 같은 묶음으로 조립한 것이다(relay.md 「트레이스」). 릴레이의 판 ID 와
         // 다르면 core 가 `warn` 한 줄을 남긴다.
-        let defaults;
-        let source_profile = match profile {
-            Some(profile) => profile,
-            None => {
-                defaults = profile_defaults();
-                &defaults
-            }
-        };
-        let source = prompt_source(source_profile, &assembly.config().prompts);
-        trace.set_integrated_prompt(&device_cleaner(bundle, source));
+        record_integrated_prompt(&mut trace, bundle, profile, &assembly.config().prompts);
     }
     // 릴레이가 처리한 발화는 이미 정리됐다(기기에서 다시 정리하지 않는다).
     if matches!(trace.outcome(), Outcome::Insert(_)) && trace.integrated().is_none() {

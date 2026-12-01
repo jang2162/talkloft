@@ -40,6 +40,8 @@ pub use runtime::{
 };
 pub use secrets::{SecretError, Secrets};
 /// 동기화 구동(D-71 작업 C). 언제 돌릴지는 [`sync_schedule`].
+/// 받아쓰기 흐름이 ffi 와 같이 쓰는 작은 규칙(프로필 없는 발화의 기본값, 프롬프트 출처).
+pub use talkloft_host::dictation;
 pub use talkloft_host::relay;
 pub use talkloft_host::sync;
 pub use talkloft_host::{

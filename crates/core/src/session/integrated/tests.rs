@@ -646,3 +646,76 @@ async fn the_device_prompt_is_ignored_when_the_relay_did_not_process() {
     let row = trace.to_new_utterance(device(), talkloft_store::UtteranceStatus::Inserted);
     assert_eq!(row.fields.prompt_version_id, None);
 }
+
+/// 세션을 연 뒤 맥락을 빼면(데스크톱 `Backspace`) 릴레이 세션을 버리고 이미 올린 조각부터 단계별로 한다. `finish` 는
+/// 보내지 않고, 기록의 까닭은 `fallback_context_removed` 다.
+#[tokio::test(start_paused = true)]
+async fn abandoning_after_the_open_drops_the_relay_and_restarts_in_steps() {
+    let stt = local_stt();
+    let relay = Arc::new(FakePipeline::new());
+    let session =
+        RecordingSession::start_integrated(audio(), chain(&stt), settings(), integrated(&relay));
+    tokio::time::sleep(ms(1500)).await;
+    assert_eq!(relay.received(), [0]);
+    session.abandon_integrated();
+    tokio::time::sleep(ms(3500)).await;
+    let out = session.finish().await;
+    assert!(
+        matches!(result(&out), PipelineResult::ContextRemoved),
+        "{:?}",
+        result(&out)
+    );
+    assert_eq!(relay.received(), [0]);
+    assert_eq!(relay.cancelled.load(Ordering::SeqCst), 1);
+    assert_eq!(relay.finished.load(Ordering::SeqCst), 0);
+    assert_stepwise_from_the_start(&out, &stt);
+    let trace = Trace::from_session(out, &Replacer::default(), TraceContext::default());
+    assert!(trace.integrated().is_none());
+    let row = trace.to_new_utterance(device(), talkloft_store::UtteranceStatus::Inserted);
+    let params: serde_json::Value =
+        serde_json::from_str(row.fields.stt_params_json.as_deref().unwrap()).unwrap();
+    assert_eq!(params["pipeline"]["outcome"], "fallback_context_removed");
+}
+
+/// 녹음이 끝난 뒤(키를 떼기 전) 버려도 `finish` 를 보내지 않는다. 이미 단계별로 넘어간 녹음과 단계별 녹음에서는 아무 일도
+/// 하지 않는다.
+#[tokio::test(start_paused = true)]
+async fn abandoning_before_the_release_skips_the_finish_and_is_a_no_op_elsewhere() {
+    let stt = local_stt();
+    let relay = Arc::new(FakePipeline::new());
+    let session =
+        RecordingSession::start_integrated(audio(), chain(&stt), settings(), integrated(&relay));
+    tokio::time::sleep(ms(5000)).await;
+    session.abandon_integrated();
+    let out = session.finish().await;
+    assert!(matches!(result(&out), PipelineResult::ContextRemoved));
+    assert_eq!(relay.finished.load(Ordering::SeqCst), 0);
+    assert_stepwise_from_the_start(&out, &stt);
+
+    // 열기에서 이미 실패해 단계별로 넘어간 녹음: 까닭은 처음 실패 그대로다.
+    let stt = local_stt();
+    let relay = Arc::new(FakePipeline {
+        open: Step::err(ProviderError::unavailable("no_upstream"), 10),
+        ..FakePipeline::new()
+    });
+    let session =
+        RecordingSession::start_integrated(audio(), chain(&stt), settings(), integrated(&relay));
+    tokio::time::sleep(ms(1500)).await;
+    session.abandon_integrated();
+    tokio::time::sleep(ms(3500)).await;
+    let out = session.finish().await;
+    assert!(matches!(
+        result(&out),
+        PipelineResult::Fallback(ErrorKind::Unavailable)
+    ));
+    assert_stepwise_from_the_start(&out, &stt);
+
+    // 단계별 녹음.
+    let stt = local_stt();
+    let session = RecordingSession::start(audio(), chain(&stt), settings());
+    session.abandon_integrated();
+    tokio::time::sleep(ms(5000)).await;
+    let out = session.finish().await;
+    assert!(out.pipeline.is_none());
+    assert_stepwise_from_the_start(&out, &stt);
+}

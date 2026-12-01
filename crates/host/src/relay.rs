@@ -95,6 +95,27 @@ pub fn device_cleaner(bundle: &Bundle, source: PromptVersionSource) -> Cleaner {
     .with_selected_text(bundle.selected_text.clone().map(Sensitive::new))
 }
 
+/// 통합 처리 발화의 기록 프롬프트를 트레이스에 둔다(relay.md 「트레이스」): 기기가 같은 묶음으로 조립한 프롬프트
+/// ([`device_cleaner`]), 출처는 단계별 정리와 같은 규칙([`crate::dictation::prompt_source`], 프로필이 없으면 기본값). 릴레이가
+/// 처리하지 않은 발화(폴백)면 core 가 무시한다. 데스크톱 받아쓰기 흐름과 ffi 가 같이 쓴다.
+pub fn record_integrated_prompt(
+    trace: &mut talkloft_core::Trace,
+    bundle: &Bundle,
+    profile: Option<&Profile>,
+    prompts: &talkloft_config::Prompts,
+) {
+    let defaults;
+    let profile = match profile {
+        Some(profile) => profile,
+        None => {
+            defaults = crate::dictation::profile_defaults();
+            &defaults
+        }
+    };
+    let source = crate::dictation::prompt_source(profile, prompts);
+    trace.set_integrated_prompt(&device_cleaner(bundle, source));
+}
+
 /// 통합 처리 녹음 하나를 시작하는 데 드는 것([`Assembly::integrated_pipeline`]).
 pub struct IntegratedStart {
     /// `RecordingSession::start_integrated` 에 넘긴다.

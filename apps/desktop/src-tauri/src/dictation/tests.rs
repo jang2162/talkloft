@@ -6475,14 +6475,29 @@ async fn a_copied_selection_within_the_wait_rides_in_the_bundle() {
     assert_eq!(row.fields.mode, Some(UtteranceMode::DictateWithContext));
 }
 
-/// 복사 키 결과가 1초를 넘기면 맥락 없이 열고, 늦게 온 결과는 버린다(그 발화의 기록·입력에도 맥락이 없다).
+/// 복사 키 결과가 1초를 넘기면 맥락 없이 열고, 녹음 중에 늦게 온 결과는 버린다(알약·기록·입력 어디에도 맥락이 없다 —
+/// 실은 묶음과 결과가 어긋나지 않게).
 #[tokio::test]
 async fn a_copied_selection_after_the_wait_is_dropped_and_the_session_opens_without_it() {
     let (rig, relay) = relay_rig(
         FakeRelay::default(),
         FakeOutput::new(vec![slack(), slack()]).copying(SELECTED, Duration::from_millis(1500)),
     );
-    let done = within(rig.dictate()).await;
+    let opened = relay.opened.notified();
+    assert!(rig.dictation.handle(&record(CommandKind::Start)).is_none());
+    within(opened).await;
+    // 복사 결과는 아직 녹음 중일 때 온다.
+    within(async {
+        while rig.output.copies.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(rig.dictation.is_recording());
+    let done = within(rig.dictation.handle(&record(CommandKind::Stop)).unwrap())
+        .await
+        .unwrap();
 
     let bundles = relay.bundles.lock().unwrap().clone();
     assert_eq!(bundles.len(), 1);
@@ -6492,18 +6507,10 @@ async fn a_copied_selection_after_the_wait_is_dropped_and_the_session_opens_with
         bundles[0]["selected_text"]
     );
     assert_eq!(rig.output.pasted_texts(), vec![RELAY_TEXT]);
-    // 늦은 복사 결과가 온 뒤에도 그 발화의 기록은 맥락 없이 남는다.
-    within(async {
-        while rig.output.copies.load(Ordering::SeqCst) == 0 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
-    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(recording_selections(&rig).iter().all(Option::is_none));
     let row = rig.row(&done.id);
     assert_eq!(row.fields.mode, Some(UtteranceMode::Dictate));
     assert!(row.fields.selected_text_len.is_none());
-    assert!(recording_selections(&rig).iter().all(Option::is_none));
 }
 
 /// 설정은 통합 처리인데 릴레이를 만들지 못해 단계별로 열었으면, 첫 공유 안내의 보낼 곳은 릴레이가 아니라 정리 체인이다.

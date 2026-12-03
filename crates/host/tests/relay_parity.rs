@@ -3,7 +3,8 @@
 //! 돌려 **최종 글·`prompt_version_id`·출력 검사 판정**이 같은지 본다. 업스트림이 받은 STT·LLM 요청도 같은지 본다(오디오
 //! 본문만 빼고 — 릴레이 길은 Opus 왕복을 거친다).
 //!
-//! 입력은 저장소의 평가 매니페스트(`eval/manifest.yaml`)의 `verbatim`(가짜 STT 의 답)과 `expected`(가짜 LLM 의 답)다. 세 발화에
+//! 입력은 저장소의 합성 시험 픽스처(`eval/fixtures/synthetic-manifest.yaml`, 매니페스트 형식, D-83)의 `verbatim`(가짜 STT 의
+//! 답)과 `expected`(가짜 LLM 의 답)다. 개인 평가 매니페스트는 저장소에 없어 읽지 않는다. 세 발화에
 //! 하나는 가짜 LLM 이 정답을 네 번 되풀이해 출력 검사(길이 비율)에 걸리게 한다 — 두 길이 같은 판정으로 `raw` 에 떨어지는지
 //! 본다. 실제 STT·LLM·클라우드 API 는 부르지 않는다. 끝나면 릴레이와 가짜 서버를 끈다(시험 런타임이 끝날 때).
 
@@ -126,7 +127,7 @@ impl AudioSource for OneChunk {
 
 const TOKEN_NAME: &str = "relay-home";
 
-/// 시험 사전에 더하는 치환(찾을 것, 바꿀 것). 매니페스트에 여러 번 나오는 낱말이다.
+/// 시험 사전에 더하는 치환(찾을 것, 바꿀 것). 픽스처에 여러 번 나오는 낱말이다.
 const REPLACEMENTS: [(&str, &str); 2] = [("Next.js", "NextJS"), ("pnpm", "PNPM")];
 
 /// 언어 층을 내장 기본 층과 다르게 고른 프로필(혼용 칸 없음).
@@ -163,7 +164,7 @@ fn device_config(fake: &str, relay: &str) -> ConfigSet {
         .unwrap(),
     );
     config.config.llm.chain = vec!["gpu-llm".into()];
-    // 매니페스트 `verbatim` 몇 발화에 실제로 걸리는 치환. 처음 값의 사전은 매니페스트에 걸리지 않아 `raw == replaced` 이고,
+    // 픽스처 `verbatim` 몇 발화에 실제로 걸리는 치환. 처음 값의 사전은 픽스처에 걸리지 않아 `raw == replaced` 이고,
     // 그러면 두 길의 치환이 달라도(릴레이가 빈 사전으로 치환하거나 묶음이 치환 항목을 빠뜨려도) 같은 글이 나온다.
     config
         .dictionary
@@ -398,7 +399,8 @@ fn ulid_device() -> talkloft_store::DeviceId {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn steps_and_relay_give_the_same_result_for_the_manifest() {
-    let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval/manifest.yaml");
+    let manifest_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval/fixtures/synthetic-manifest.yaml");
     let manifest = talkloft_eval::Manifest::load(&manifest_path).unwrap();
 
     let script = Arc::new(Mutex::new(Script::default()));
@@ -439,7 +441,7 @@ async fn steps_and_relay_give_the_same_result_for_the_manifest() {
         let steps = run_steps(&assembly, profile.as_ref(), &script).await;
         let (through_relay, recorded) = run_relay(&assembly, profile.as_ref(), &script).await;
 
-        // 칸별로 견준다. 실패 메시지에는 발화 ID 와 칸 이름만 싣는다(매니페스트 글·프롬프트를 싣지 않는다).
+        // 칸별로 견준다. 실패 메시지에는 발화 ID 와 칸 이름만 싣는다(픽스처 글·프롬프트를 싣지 않는다).
         let id = &item.id;
         assert!(
             steps.final_text == through_relay.final_text,
@@ -502,7 +504,8 @@ async fn steps_and_relay_give_the_same_result_for_the_manifest() {
     }
     relay.shut_down().await;
 
-    // 매니페스트가 비었거나 정리가 한 번도 돌지 않으면 아무것도 견주지 않은 것이다.
+    // 픽스처가 비었거나 정리가 한 번도 돌지 않으면 아무것도 견주지 않은 것이다.
+    assert_eq!(compared, manifest.items.len(), "정답 없는 항목이 있다");
     assert!(compared >= 10, "compared {compared}");
     assert!(
         passed > 0 && rejected > 0,

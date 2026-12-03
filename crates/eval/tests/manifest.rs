@@ -9,51 +9,110 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// 저장소 매니페스트는 형식만 본다. 정답(`duration_ms`·`verbatim`·`expected`)과 `terms`·`audio.usb` 는 녹음하며
-/// 사람이 채우고 고치는 값이라 단언하지 않는다 — 값 단언은 아래 고정 예시 시험에 있다. 카드(`eval/cards.md`)에서
-/// 정해진 것(ID·범주·프로필·split·녹음 파일 이름)은 녹음과 상관없이 그대로여야 한다.
+/// 카드(`eval/cards.md`)가 평가 세트의 구성을 정한다: 50장, ID 가 겹치지 않고 holdout 10장(evaluation.md 「구성」).
 #[test]
-fn repository_manifest_matches_the_cards() {
-    let manifest = Manifest::load(&repo_root().join("eval/manifest.yaml")).unwrap();
-    assert_eq!(manifest.version, 1);
+fn cards_define_fifty_items_with_ten_holdout() {
     let cards = read_cards(&repo_root().join("eval/cards.md"));
     assert_eq!(cards.len(), 50, "카드 50장");
-    let ids: Vec<&str> = manifest.items.iter().map(|i| i.id.as_str()).collect();
-    let card_ids: Vec<&str> = cards.iter().map(|c| c.id.as_str()).collect();
-    assert_eq!(ids, card_ids, "매니페스트 항목은 카드 순서 그대로다");
+    let ids: Vec<&str> = cards.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(
         ids.iter().collect::<HashSet<_>>().len(),
         ids.len(),
         "ID 가 겹친다"
     );
+    let holdout = cards.iter().filter(|c| c.split == Split::Holdout).count();
+    assert_eq!(holdout, 10, "holdout 10장(evaluation.md 「구성」)");
+}
 
-    for (item, card) in manifest.items.iter().zip(&cards) {
-        let id = &item.id;
-        assert_eq!(item.category, card.category, "{id} category");
-        assert_eq!(item.profile, card.profile, "{id} profile");
-        assert_eq!(item.split, card.split, "{id} split");
-        assert_eq!(
-            item.audio_file(Mic::Builtin),
-            Some(format!("{id}.builtin.wav").as_str()),
-            "{id} audio.builtin"
-        );
-        // USB 녹음은 선택이다. 있으면 이름 규칙만 본다.
-        if let Some(usb) = item.audio_file(Mic::Usb) {
-            assert_eq!(usb, format!("{id}.usb.wav"), "{id} audio.usb");
-        }
-        if let Some(ms) = item.duration_ms {
-            assert!(ms > 0, "{id} duration_ms");
-        }
-    }
-    let holdout = manifest
-        .select(SplitFilter::Holdout)
-        .map(|i| i.id.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        holdout.len(),
-        10,
-        "holdout 10개(evaluation.md 「구성」): {holdout:?}"
+/// 저장소의 예시 매니페스트(`eval/manifest.example.yaml`, D-83)는 읽히고, 항목은 카드에 있는 ID 를 카드 순서대로 쓰며
+/// 카드에서 정해진 것(범주·프로필·split·녹음 파일 이름)이 카드와 같다. 예시를 복사해 채우는 사람이 형식을 그대로 받는다.
+#[test]
+fn example_manifest_follows_the_cards() {
+    let manifest = Manifest::load(&repo_root().join("eval/manifest.example.yaml")).unwrap();
+    assert_eq!(manifest.version, 1);
+    assert!(!manifest.items.is_empty(), "예시가 비었다");
+    let cards = read_cards(&repo_root().join("eval/cards.md"));
+    let positions: Vec<usize> = manifest
+        .items
+        .iter()
+        .map(|item| {
+            cards
+                .iter()
+                .position(|c| c.id == item.id)
+                .unwrap_or_else(|| panic!("{} 는 카드에 없다", item.id))
+        })
+        .collect();
+    assert!(
+        positions.windows(2).all(|w| w[0] < w[1]),
+        "예시 항목은 카드 순서를 따른다"
     );
+    for item in &manifest.items {
+        let card = cards.iter().find(|c| c.id == item.id).unwrap();
+        check_card_fields(item, card);
+        assert!(
+            item.verbatim.is_some() && item.expected.is_some(),
+            "{} 예시는 정답을 채워 보인다",
+            item.id
+        );
+    }
+}
+
+/// 개인 평가 매니페스트(`eval/manifest.yaml`, 저장소에 없음 — D-83)가 카드 50장과 맞는지 본다. 그 파일이 있는 기기에서
+/// `cargo test -p talkloft-eval -- --ignored private_manifest` 로 돌린다. 형식만 보고 정답(`duration_ms`·`verbatim`·
+/// `expected`)과 `terms`·`audio.usb` 값은 단언하지 않는다 — 녹음하며 사람이 채우고 고치는 값이다.
+#[test]
+#[ignore = "needs the private eval/manifest.yaml (D-83)"]
+fn private_manifest_matches_the_cards() {
+    let manifest = Manifest::load(&repo_root().join("eval/manifest.yaml")).unwrap();
+    assert_eq!(manifest.version, 1);
+    let cards = read_cards(&repo_root().join("eval/cards.md"));
+    let ids: Vec<&str> = manifest.items.iter().map(|i| i.id.as_str()).collect();
+    let card_ids: Vec<&str> = cards.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, card_ids, "매니페스트 항목은 카드 순서 그대로다");
+    for (item, card) in manifest.items.iter().zip(&cards) {
+        check_card_fields(item, card);
+    }
+}
+
+/// 합성 시험 픽스처(`eval/fixtures/synthetic-manifest.yaml`)는 읽히고 모든 항목에 정답이 있다. ffi·host 의 동등
+/// 시험이 이 파일의 `verbatim`·`expected` 를 가짜 STT·LLM 의 답으로 쓴다.
+#[test]
+fn synthetic_fixture_has_answers_for_every_item() {
+    let manifest =
+        Manifest::load(&repo_root().join("eval/fixtures/synthetic-manifest.yaml")).unwrap();
+    assert!(manifest.items.len() >= 10, "{}", manifest.items.len());
+    for item in &manifest.items {
+        assert!(
+            item.verbatim.is_some() && item.expected.is_some(),
+            "{}",
+            item.id
+        );
+        assert!(
+            ["ai_coding", "messenger", "document"].contains(&item.profile.as_str()),
+            "{} 는 기본 프로필을 쓴다",
+            item.id
+        );
+    }
+}
+
+/// 카드에서 정해진 칸이 매니페스트 항목과 같은지 본다.
+fn check_card_fields(item: &talkloft_eval::ManifestItem, card: &Card) {
+    let id = &item.id;
+    assert_eq!(item.category, card.category, "{id} category");
+    assert_eq!(item.profile, card.profile, "{id} profile");
+    assert_eq!(item.split, card.split, "{id} split");
+    assert_eq!(
+        item.audio_file(Mic::Builtin),
+        Some(format!("{id}.builtin.wav").as_str()),
+        "{id} audio.builtin"
+    );
+    // USB 녹음은 선택이다. 있으면 이름 규칙만 본다.
+    if let Some(usb) = item.audio_file(Mic::Usb) {
+        assert_eq!(usb, format!("{id}.usb.wav"), "{id} audio.usb");
+    }
+    if let Some(ms) = item.duration_ms {
+        assert!(ms > 0, "{id} duration_ms");
+    }
 }
 
 /// 카드 한 장에서 매니페스트로 옮기는 메타데이터.
@@ -282,8 +341,10 @@ fn syntax_error_has_line() {
 #[test]
 fn load_reports_missing_file_path() {
     let err = Manifest::load(std::path::Path::new("/nonexistent/manifest.yaml")).unwrap_err();
-    assert!(
-        err.to_string().contains("/nonexistent/manifest.yaml"),
-        "{err}"
-    );
+    assert!(matches!(err, ManifestError::NotFound { .. }), "{err:?}");
+    let message = err.to_string();
+    assert!(message.contains("/nonexistent/manifest.yaml"), "{message}");
+    // 개인 매니페스트는 저장소에 없다(D-83). 어디에 두고 무엇을 보고 만드는지 알린다.
+    assert!(message.contains("eval/manifest.example.yaml"), "{message}");
+    assert!(message.contains("--manifest"), "{message}");
 }

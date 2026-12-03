@@ -1,4 +1,4 @@
-//! 매니페스트 (evaluation.md 「매니페스트」, `eval/manifest.yaml`).
+//! 매니페스트 (evaluation.md 「매니페스트」, 기본 자리 `eval/manifest.yaml` — 저장소 밖 개인 파일, D-83).
 
 use std::collections::HashSet;
 use std::fmt;
@@ -147,6 +147,12 @@ impl MicFilter {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ManifestError {
+    /// 파일이 없다. 개인 평가 매니페스트는 저장소에 들어 있지 않으므로(D-83) 새 체크아웃에서 흔히 만난다.
+    #[error(
+        "매니페스트 `{path}`가 없다. 평가 매니페스트는 저장소에 들어 있지 않다 — `eval/manifest.example.yaml` 을 복사해 녹음한 발화의 정답으로 채워 이 자리에 두거나, 다른 자리의 파일을 `--manifest` 로 준다(eval/README.md 「매니페스트」)",
+        path = path.display()
+    )]
+    NotFound { path: PathBuf },
     #[error("`{path}`를 읽을 수 없다: {source}", path = path.display())]
     Io {
         path: PathBuf,
@@ -168,9 +174,17 @@ pub enum ManifestError {
 
 impl Manifest {
     pub fn load(path: &Path) -> Result<Self, ManifestError> {
-        let text = std::fs::read_to_string(path).map_err(|source| ManifestError::Io {
-            path: path.to_path_buf(),
-            source,
+        let text = std::fs::read_to_string(path).map_err(|source| {
+            if source.kind() == std::io::ErrorKind::NotFound {
+                ManifestError::NotFound {
+                    path: path.to_path_buf(),
+                }
+            } else {
+                ManifestError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                }
+            }
         })?;
         Self::parse(&text)
     }

@@ -47,7 +47,7 @@ rustls-platform-verifier.workspace = true
 jni.workspace = true
 
 [dev-dependencies]
-# 결정적 단계 동등 시험이 매니페스트(eval/manifest.yaml)를 읽는다. 시험에만 쓴다(금지 의존 검사는 normal·build 만 본다).
+# 결정적 단계 동등 시험이 합성 픽스처(eval/fixtures/synthetic-manifest.yaml)를 매니페스트 형식으로 읽는다. 시험에만 쓴다(금지 의존 검사는 normal·build 만 본다).
 talkloft-eval.workspace = true
 # 루프백 임의 포트에 띄운 실제 릴레이로 받아쓰기 세션을 끝까지 돌린다(D-74 작업 F). 시험에만 쓴다.
 talkloft-relay.workspace = true

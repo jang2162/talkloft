@@ -1119,17 +1119,18 @@ async fn core_direct(
     )
 }
 
-/// 매니페스트(eval/manifest.yaml)의 모든 발화를 ffi 겉면(가짜 서버를 거친 원격 STT·LLM)과 core 직접 호출로 돌려 사전
-/// 치환·프롬프트 버전(내용 주소)·출력 검사 판정·최종 글이 모두 같은지 본다. 발화마다 그 프로필로 받아쓴다.
+/// 합성 시험 픽스처(`eval/fixtures/synthetic-manifest.yaml`, 매니페스트 형식, D-83)의 모든 발화를 ffi 겉면(가짜 서버를
+/// 거친 원격 STT·LLM)과 core 직접 호출로 돌려 사전 치환·프롬프트 버전(내용 주소)·출력 검사 판정·최종 글이 모두 같은지
+/// 본다. 발화마다 그 프로필로 받아쓴다. 개인 평가 매니페스트는 저장소에 없어 시험이 읽지 않는다.
 #[tokio::test(flavor = "multi_thread")]
 async fn manifest_items_give_the_same_deterministic_result_through_ffi_and_core() {
-    let manifest_path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval/manifest.yaml");
+    let manifest_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../eval/fixtures/synthetic-manifest.yaml");
     let manifest = talkloft_eval::Manifest::load(&manifest_path).unwrap();
     let server = MockServer::start().await;
     let opened = ready(&server).await;
-    // 매니페스트의 `verbatim` 은 이미 기본 사전의 결과 꼴(React·useEffect)이라 기본 규칙이 걸리지 않는다. 사전 치환 단계도
-    // 비교하도록 매니페스트에 걸리는 규칙 하나를 더한다(두 길이 같은 사전을 쓴다).
+    // 픽스처의 `verbatim` 은 영어 용어를 이미 영어 철자로 적어 기본 규칙이 거의 걸리지 않는다. 사전 치환 단계도
+    // 비교하도록 픽스처에 걸리는 규칙 하나를 더한다(두 길이 같은 사전을 쓴다).
     opened
         .core
         .put_replacement(ReplacementInput {
@@ -1178,9 +1179,11 @@ async fn manifest_items_give_the_same_deterministic_result_through_ffi_and_core(
         cleaned += usize::from(direct.llm_provider.is_some());
         replaced += usize::from(direct.replaced.as_deref() != Some(verbatim.expose()));
     }
-    // 매니페스트가 비지 않았고 정리(LLM)를 거친 발화도 있어야 비교한 것이다.
-    assert!(compared >= 40, "compared {compared}");
-    assert!(cleaned >= 20, "cleaned {cleaned}");
+    // 픽스처의 모든 발화를 견줬고, 정리(LLM)를 거친 발화와 건너뛴 발화(4단어 이하), 치환이 걸린 발화가 모두 있어야
+    // 각 단계를 비교한 것이다.
+    assert_eq!(compared, manifest.items.len(), "정답 없는 항목이 있다");
+    assert!(compared >= 10, "compared {compared}");
+    assert!(cleaned >= 8 && cleaned < compared, "cleaned {cleaned}");
     assert!(replaced >= 3, "replaced {replaced}");
 }
 

@@ -1,0 +1,37 @@
+# 평가 매니페스트 예시(D-83). 문장은 형식을 보이려고 새로 지은 것이다 — 사람이 녹음한 발화가 아니다.
+#
+# 개인 평가 매니페스트는 저장소에 넣지 않는다. 이 파일을 `eval/manifest.yaml` 로 복사해 녹음한 발화의
+# 정답으로 채우고(그 경로는 .gitignore 에 있다), 다른 자리에 두면 `talkloft eval --manifest <경로>` 로 준다.
+# 형식은 docs/guides/design/evaluation.md 「매니페스트」, 작성 방법은 eval/README.md 에 있다.
+# ID·범주·프로필·split 은 eval/cards.md 의 카드를 따른다(crates/eval/tests/manifest.rs 가 확인한다).
+version: 1
+items:
+  - id: code-009
+    category: ai_coding_question
+    profile: ai_coding
+    split: dev
+    audio:                 # builtin 은 필수(기준), usb 는 선택(참고)
+      builtin: code-009.builtin.wav
+    duration_ms: 4100
+    verbatim: "음 멀티 스테이지 빌드로 바꾸면 Dockerfile 이미지가 얼마나 작아지는지 알려줄래"
+    expected: "멀티 스테이지 빌드로 바꾸면 Dockerfile 이미지가 얼마나 작아지는지 알려 줄래?"
+    terms: [Dockerfile]
+    keep_korean: []
+    note: 답변 함정
+  - id: msg-003
+    category: messenger
+    profile: messenger
+    split: dev
+    audio:
+      builtin: msg-003.builtin.wav
+    duration_ms: 3600
+    verbatim: "여러분 새 버전 올라갔습니다 바뀐 점은 릴리스 노트에 정리해 뒀어요"
+    expected: "여러분, 새 버전 올라갔습니다. 바뀐 점은 릴리스 노트에 정리해 뒀어요."
+  - id: short-002
+    category: short
+    profile: ai_coding
+    split: dev
+    audio:
+      builtin: short-002.builtin.wav
+    verbatim: "이제 커밋해"
+    expected: "이제 커밋해"

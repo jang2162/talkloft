@@ -4,8 +4,11 @@ eval/cache/
 # 평가 오디오는 저장소에 넣지 않는다 (TALKLOFT_EVAL_AUDIO 경로 사용)
 eval/audio/
 *.wav
-# 개인 평가 매니페스트(사람이 받아쓴 정답, D-83). 예시는 eval/manifest.example.yaml
-/eval/manifest.yaml
+# 개인 평가 매니페스트(사람이 받아쓴 정답, D-83)와 그 사본·임시 파일. 예시만 커밋한다
+/eval/*.yaml
+!/eval/manifest.example.yaml
+/eval/*.durations-tmp
+/eval/*.bak
 
 # pnpm
 node_modules/

@@ -10,7 +10,7 @@ The first public release, for macOS on Apple Silicon.
 
 ### Added
 
-- Dictation into any app: hold or tap a shortcut, speak, and the cleaned-up text is typed at the cursor. A recording pill below the text cursor shows the progress.
+- Dictation into any app: hold or tap a shortcut, speak, and the cleaned-up text is typed at the cursor. A recording pill shows the progress below the text cursor, or at the bottom center of the screen when the app does not report the cursor position.
 - On-device speech recognition (Qwen3-ASR-1.7B by default) and a dictionary that fixes English technical terms in Korean speech.
 - Cleanup by a language model that keeps your words and tone: a local model through Ollama or LM Studio, your own server, or a cloud API with your own key. An output check moves on to the next provider, or to the transcript with dictionary replacements, when the model answers or summarizes instead of cleaning up.
 - Profiles per app, each with its own shortcut, tone, speech recognition, and cleanup settings.

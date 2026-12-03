@@ -102,9 +102,10 @@ interface Talkloft : AutoCloseable {
      * QR 로 읽은 연결 URI(`talkloft-relay:<판>:<토큰>:<주소>`)로 연결한다. 토큰은 `SecretStore` 의 `relay-<relayId>` 에만,
      * 설정에는 `keychain:relay-<relayId>` 참조와 `pipeline.relay` 를 쓴다. `pipeline.mode` 는 바꾸지 않는다 — 「통합 처리로
      * 받아쓰기」를 사람이 확인하면 `setSetting("pipeline.mode", Text("integrated"))`. 거절은 `Config`: `relay_uri_*`,
-     * `relay_id`, `invalid`(`pipeline.relays.<id>.base_url`, `http` 인데 루프백·사설망이 아님). [uri] 를 로그에 넣지 않는다.
+     * `relay_id`, `invalid`(`pipeline.relays.<id>.base_url`, `http` 인데 루프백·사설망이 아님). [uri] 를 로그에 넣지 않는다 —
+     * 토큰이 든 비밀이라 동기화 연결 코드처럼 `CharSequence` 로 받아 ffi 에는 `SensitiveText` 로 넘긴다.
      */
-    suspend fun connectRelay(relayId: String, uri: String): SettingsWriteResult
+    suspend fun connectRelay(relayId: String, uri: CharSequence): SettingsWriteResult
 
     /** 연결을 끊는다: 쓰이고 있으면 `pipeline.mode` 를 `steps` 로, 설정의 릴레이와 토큰을 지운다. */
     suspend fun disconnectRelay(relayId: String): ApiKeyDeleted

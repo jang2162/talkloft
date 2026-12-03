@@ -1059,7 +1059,7 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_choose_profile(`ptr`: Long,`appPackage`: RustBuffer.ByValue,`profileId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_connect_relay(`ptr`: Long,`relayId`: RustBuffer.ByValue,`uri`: RustBuffer.ByValue,
+    external fun uniffi_talkloft_ffi_fn_method_talkloftcore_connect_relay(`ptr`: Long,`relayId`: RustBuffer.ByValue,`uri`: Long,
     ): Long
     external fun uniffi_talkloft_ffi_fn_method_talkloftcore_delete_api_key(`ptr`: Long,`name`: RustBuffer.ByValue,
     ): Long
@@ -1358,7 +1358,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_choose_profile() and 0xFFFF) != 48135) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_connect_relay() and 0xFFFF) != 10399) {
+    if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_connect_relay() and 0xFFFF) != 2955) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_talkloft_ffi_checksum_method_talkloftcore_delete_api_key() and 0xFFFF) != 18118) {
@@ -3202,7 +3202,7 @@ public interface TalkloftCoreInterface {
      * relay_uri_newer·relay_uri_token·relay_uri_address }`, ID 꼴 `Config { relay_id }`, `http` 인데 루프백·사설망이 아닌
      * 주소 등 설정 검증과 같은 규칙 `Config { invalid, "pipeline.relays.<id>.base_url" }`. 값은 받자마자 감싸고 남기지 않는다.
      */
-    suspend fun `connectRelay`(`relayId`: kotlin.String, `uri`: kotlin.String): SettingsWriteResult
+    suspend fun `connectRelay`(`relayId`: kotlin.String, `uri`: SensitiveText): SettingsWriteResult
     
     /**
      * `keychain:<name>` 항목을 지우고 구성을 다시 만든다. 결과의 `deleted` 는 지웠으면 `true`, 원래 없었으면
@@ -3739,14 +3739,14 @@ open class TalkloftCore: Disposable, AutoCloseable, TalkloftCoreInterface
      */
     @Throws(TalkloftException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `connectRelay`(`relayId`: kotlin.String, `uri`: kotlin.String) : SettingsWriteResult {
+    override suspend fun `connectRelay`(`relayId`: kotlin.String, `uri`: SensitiveText) : SettingsWriteResult {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_talkloft_ffi_fn_method_talkloftcore_connect_relay(
                 uniffiHandle,
                 
         FfiConverterString.lower(`relayId`),
-        FfiConverterString.lower(`uri`),
+        FfiConverterTypeSensitiveText.lower(`uri`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_talkloft_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },

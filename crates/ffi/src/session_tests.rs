@@ -548,10 +548,10 @@ async fn an_integrated_relay_alone_starts_and_fails_with_the_relay_outcome() {
         .core
         .connect_relay(
             RELAY_ID.into(),
-            format!(
+            SensitiveText::new(format!(
                 "talkloft-relay:1:AbCdEfGh_ijklmnop-0123456789:{}",
                 closed_url().await
-            ),
+            )),
         )
         .await
         .unwrap();
@@ -591,7 +591,7 @@ async fn an_integrated_dictation_runs_end_to_end_through_a_loopback_relay() {
     write(&opened, "vad.backend", json!("earshot"));
     opened
         .core
-        .connect_relay(RELAY_ID.into(), relay.uri())
+        .connect_relay(RELAY_ID.into(), SensitiveText::new(relay.uri()))
         .await
         .unwrap();
     write(&opened, "pipeline.mode", json!("integrated"));
@@ -666,10 +666,10 @@ async fn an_unreachable_relay_falls_back_to_the_remote_steps() {
         .core
         .connect_relay(
             RELAY_ID.into(),
-            format!(
+            SensitiveText::new(format!(
                 "talkloft-relay:1:AbCdEfGh_ijklmnop-0123456789:{}",
                 closed_url().await
-            ),
+            )),
         )
         .await
         .unwrap();

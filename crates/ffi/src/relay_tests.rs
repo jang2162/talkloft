@@ -158,7 +158,10 @@ async fn connect_puts_the_token_in_the_secret_store_and_a_reference_in_the_setti
     let opened = open().await;
     let result = opened
         .core
-        .connect_relay(RELAY_ID.into(), uri("https://relay.home.ts.net/"))
+        .connect_relay(
+            RELAY_ID.into(),
+            SensitiveText::new(uri("https://relay.home.ts.net/")),
+        )
         .await
         .unwrap();
     assert!(result.applied);
@@ -195,7 +198,10 @@ async fn reconnecting_keeps_the_other_relay_fields() {
     let opened = open().await;
     opened
         .core
-        .connect_relay(RELAY_ID.into(), uri("http://100.101.102.103:8300"))
+        .connect_relay(
+            RELAY_ID.into(),
+            SensitiveText::new(uri("http://100.101.102.103:8300")),
+        )
         .await
         .unwrap();
     opened
@@ -211,7 +217,9 @@ async fn reconnecting_keeps_the_other_relay_fields() {
         .core
         .connect_relay(
             RELAY_ID.into(),
-            format!("talkloft-relay:1:{second}:https://relay.example.org"),
+            SensitiveText::new(format!(
+                "talkloft-relay:1:{second}:https://relay.example.org"
+            )),
         )
         .await
         .unwrap();
@@ -288,7 +296,7 @@ async fn bad_links_ids_and_addresses_are_refused_before_anything_is_written() {
     for (id, link, expected) in cases {
         let error = opened
             .core
-            .connect_relay(id.into(), link.clone())
+            .connect_relay(id.into(), SensitiveText::new(link.clone()))
             .await
             .expect_err(&link);
         assert_eq!(error, expected, "{id} {link}");
@@ -308,7 +316,11 @@ async fn bad_links_ids_and_addresses_are_refused_before_anything_is_written() {
     .enumerate()
     {
         let id = format!("r{n}");
-        opened.core.connect_relay(id, uri(link)).await.unwrap();
+        opened
+            .core
+            .connect_relay(id, SensitiveText::new(uri(link)))
+            .await
+            .unwrap();
     }
 }
 
@@ -317,7 +329,10 @@ async fn disconnect_turns_integrated_off_and_removes_the_relay_and_its_token() {
     let opened = open().await;
     opened
         .core
-        .connect_relay(RELAY_ID.into(), uri("https://relay.home.ts.net"))
+        .connect_relay(
+            RELAY_ID.into(),
+            SensitiveText::new(uri("https://relay.home.ts.net")),
+        )
         .await
         .unwrap();
     opened
@@ -358,7 +373,7 @@ async fn check_reports_the_relay_and_feeds_the_disclosure() {
     let opened = open().await;
     opened
         .core
-        .connect_relay(RELAY_ID.into(), relay.uri())
+        .connect_relay(RELAY_ID.into(), SensitiveText::new(relay.uri()))
         .await
         .unwrap();
     let check = opened.core.check_relay(RELAY_ID.into()).await.unwrap();
@@ -476,7 +491,10 @@ async fn check_failures_are_codes() {
     );
     opened
         .core
-        .connect_relay(RELAY_ID.into(), uri(&closed_url().await))
+        .connect_relay(
+            RELAY_ID.into(),
+            SensitiveText::new(uri(&closed_url().await)),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -507,7 +525,7 @@ async fn check_failures_are_codes() {
     let relay = RunningRelay::start(&upstream.uri()).await;
     opened
         .core
-        .connect_relay(RELAY_ID.into(), uri(&relay.url))
+        .connect_relay(RELAY_ID.into(), SensitiveText::new(uri(&relay.url)))
         .await
         .unwrap();
     assert_eq!(
@@ -544,7 +562,10 @@ async fn a_failed_connect_leaves_neither_a_token_nor_a_relay_entry() {
         fail_settings_writes_when(&opened, when);
         let error = opened
             .core
-            .connect_relay(RELAY_ID.into(), uri("https://relay.home.ts.net"))
+            .connect_relay(
+                RELAY_ID.into(),
+                SensitiveText::new(uri("https://relay.home.ts.net")),
+            )
             .await
             .expect_err(step);
         assert_eq!(
@@ -678,7 +699,7 @@ async fn an_imported_relay_id_outside_the_shape_can_still_be_disconnected() {
     assert_eq!(
         opened
             .core
-            .connect_relay(ODD.into(), uri("https://r"))
+            .connect_relay(ODD.into(), SensitiveText::new(uri("https://r")))
             .await
             .unwrap_err(),
         config_error("relay_id", "pipeline.relays")

@@ -114,7 +114,8 @@ class RealTalkloft internal constructor(private val core: TalkloftCore) : Talklo
     }
 
     override fun pipelineSettings(): PipelineSettingsView = core.pipelineSettings()
-    override suspend fun connectRelay(relayId: String, uri: String): SettingsWriteResult = core.connectRelay(relayId, uri)
+    override suspend fun connectRelay(relayId: String, uri: CharSequence): SettingsWriteResult =
+        SensitiveText(uri.toString()).use { core.connectRelay(relayId, it) }
     override suspend fun disconnectRelay(relayId: String): ApiKeyDeleted = core.disconnectRelay(relayId)
     override suspend fun checkRelay(relayId: String): RelayCheckView = core.checkRelay(relayId)
     override fun pipelineDisclosure(profileId: String?, check: RelayCheckView?): PipelineDisclosureView? =

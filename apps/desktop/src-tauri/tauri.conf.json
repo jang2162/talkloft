@@ -31,5 +31,14 @@
         "Resources/ko.lproj/InfoPlist.strings": "./macos/ko.lproj/InfoPlist.strings"
       }
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIwQURDQkFDNDk2OEJFQ0EKUldUS3ZtaEpyTXV0c0pDVlpHMzY5aEFDMDhZZnNBTTEzYjhMUVNuL09sYkhTMTZXRUErLzM4bDAK",
+      "endpoints": [
+        "https://github.com/jang2162/talkloft/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true
+    }
   }
 }

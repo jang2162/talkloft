@@ -164,3 +164,9 @@ tauri-plugin-dialog = "2.8"
 # talkloft-app: macOS Secure Input 이 켜진 동안 일반 조합 단축키를 Carbon 경로로 다시 등록한다(text-insertion.md
 # 「권한과 Secure Input」, crates/platform `secure_input`). macOS 대상에서만 쓴다.
 tauri-plugin-global-shortcut = "2.4.1"
+# talkloft-app: 자동 업데이트(distribution.md 「자동 업데이트」). Rust 쪽 API 만 쓰므로 JS 패키지와 capability 권한은
+# 두지 않는다. 기본 기능을 끈다: `rustls-tls` 는 rustls 에 ring 을 더하고 첫 확인 때 ring 을 프로세스 기본 제공자로 깔아,
+# 그 뒤 앱의 다른 reqwest 요청(LLM·동기화·릴레이)까지 TLS 제공자가 바뀐다. 끄면 플러그인의 reqwest 는 작업 공간의
+# reqwest 기능(`rustls`, aws-lc-rs)을 함께 쓴다. `system-proxy` 도 같은 reqwest 를 쓰는 모든 요청에 퍼지므로 켜지 않는다.
+# `zip` 은 Windows·Linux 설치 파일용이다(Windows 지원 때 켠다, D-40).
+tauri-plugin-updater = { version = "2.14.1", default-features = false }

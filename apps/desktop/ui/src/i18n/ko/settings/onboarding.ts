@@ -13,6 +13,7 @@ export const onboarding = {
     llm: "정리 방식",
     profiles: "프로필",
     try_elsewhere: "다른 앱에서 해 보기",
+    updates: "업데이트",
   },
   stepDone: "마침",
   stepSkipped: "건너뜀",
@@ -126,9 +127,13 @@ export const onboarding = {
     doubleTap: "단축키를 빠르게 두 번 눌러 녹음을 켜고, 말한 뒤 다시 빠르게 두 번 눌러 끝내세요.",
     tapAfterHold: "이번엔 단축키를 짧게 한 번 눌러 녹음을 켜고, 말한 뒤 다시 한 번 눌러 끝내세요.",
   },
+  updates: {
+    lede: "새 판이 나왔는지 Talkloft 가 알아서 확인할까요? 나중에 설정 창 「정보」에서 바꿀 수 있어요.",
+    saveFailed: "저장하지 못했어요",
+  },
   tryElsewhere: {
     lede: "메모장이나 메신저처럼 다른 앱의 입력 칸을 누른 뒤 단축키를 누르고 말해 보세요. 그 앱에 바로 입력돼요.",
-    inserted: "입력됐어요. 이제 안내를 마쳐도 돼요.",
+    inserted: "입력됐어요. 「다음」으로 마지막 단계에 가세요.",
     pill: "녹음하는 동안 화면에 작은 알약이 떠서 쓰는 프로필과 받아쓴 말을 보여 줘요.",
     todos: "남은 할 일",
   },

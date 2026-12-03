@@ -48,6 +48,7 @@ export const errors = {
     playground_save: "Didn't run: couldn't write the experiment results. Check write access to the data folder",
     playground_recording_gone: "The recording is gone (a dictation started or you left the screen). Record again",
     notice_missing: "Couldn't find the license notice file. Reinstall the app",
+    update_not_ready: "No update is downloaded yet. Press Check for Updates first",
     internal: "Something went wrong inside the app. Report it with diagnostics from Troubleshooting",
   },
   download: {

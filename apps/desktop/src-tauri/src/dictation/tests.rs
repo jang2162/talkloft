@@ -6550,3 +6550,26 @@ async fn a_relay_that_cannot_be_built_does_not_name_the_relay_in_the_first_share
     );
     assert!(stt_params(&rig.row(&done.id))["pipeline"].is_null());
 }
+
+/// 업데이트 재시작을 묻지 않는 동안(distribution.md 「자동 업데이트」): 녹음 중, 미리보기 패널이 열린 동안은 바쁘고,
+/// 발화가 끝나면 한가하다.
+#[tokio::test]
+async fn busy_while_recording_or_previewing_and_idle_after() {
+    let rig = preview_rig("preview", vec![slack()]);
+    assert!(!rig.dictation.is_busy());
+
+    rig.dictation.handle(&record(CommandKind::Start));
+    assert!(rig.dictation.is_busy(), "recording");
+    let processing = rig
+        .dictation
+        .handle(&record(CommandKind::Stop))
+        .expect("stop starts processing");
+    assert!(rig.dictation.is_busy(), "processing");
+
+    rig.wait_preview().await;
+    assert!(rig.dictation.is_busy(), "preview panel open");
+
+    rig.dictation.preview_submit(false, None).unwrap();
+    processing.await.unwrap();
+    assert!(!rig.dictation.is_busy());
+}

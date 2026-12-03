@@ -352,6 +352,15 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	aboutView: () => __TAURI_INVOKE<AboutView>("about_view"),
 	/**  고지 원문 하나. 큰 것(ONNX Runtime 고지 약 320 KB, Cargo 목록 약 380 KB)도 있어 화면이 펼칠 때만 부른다. */
 	licenseNotice: (id: NoticeId) => typedError<string, CommandError>(__TAURI_INVOKE("license_notice", { id })),
+	/**  「정보」의 업데이트 칸. */
+	updateStatus: () => typedError<UpdateView, CommandError>(__TAURI_INVOKE("update_status")),
+	/**  「업데이트 확인」: 지금 확인하고, 새 판이 있으면 백그라운드로 받는다. 바로 돌아오고 진행은 [`UpdateChanged`] 로 알린다. */
+	updateCheck: () => typedError<UpdateView, CommandError>(__TAURI_INVOKE("update_check")),
+	/**
+	 *  「지금 재시작」: 받아 둔 새 판을 설치하고 다시 시작한다(설치는 `RunEvent::Exit` 에서). 녹음·처리·미리보기 중이면
+	 *  하지 않는다.
+	 */
+	updateRestart: () => typedError<null, CommandError>(__TAURI_INVOKE("update_restart")),
 };
 
 /** Events */
@@ -370,6 +379,7 @@ export const events = {
 	readinessChanged: makeEvent<ReadinessChanged>("readiness-changed"),
 	syncChanged: makeEvent<SyncChanged>("sync-changed"),
 	uiLanguageChanged: makeEvent<UiLanguageChanged>("ui-language-changed"),
+	updateChanged: makeEvent<UpdateChanged>("update-changed"),
 };
 
 /* Constants */
@@ -561,6 +571,8 @@ export type CommandError =
 { kind: "sync"; problem: string } | 
 /**  「정보」: 번들에 그 라이선스 고지 파일이 없거나 읽지 못했다(distribution.md 「라이선스 고지」). */
 { kind: "notice_missing" } | 
+/**  「지금 재시작」: 받아 둔 업데이트가 없다(distribution.md 「자동 업데이트」). */
+{ kind: "update_not_ready" } | 
 /**  앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등). */
 { kind: "internal" };
 
@@ -1240,7 +1252,7 @@ export type OnboardingState = {
 	steps: StepView[],
 };
 
-/**  첫 실행 안내 단계(onboarding.md 「단계」 1~8). */
+/**  첫 실행 안내 단계(onboarding.md 「단계」 1~9). */
 export type OnboardingStep = 
 /**  1. 무엇이 어디로 가는지. */
 "intro" | 
@@ -1257,7 +1269,14 @@ export type OnboardingStep =
 /**  7. 프로필: 목록과 맞는 설치 앱 보기, 켜고 끄기(D-49). 준비 상태의 할 일은 없다(건너뛰면 지금 프로필 그대로). */
 "profiles" | 
 /**  8. 다른 앱에서 해 보기. */
-"try_elsewhere";
+"try_elsewhere" | 
+/**
+ *  9. 업데이트 자동 확인(D-25, distribution.md 「자동 업데이트」).
+ * 
+ *  켜면 하루 한 번 GitHub 에서 새 판 정보를 받는다. 준비 상태의 할 일은 없고(건너뛰면 꺼짐 그대로), 빠진 항목만 묻는
+ *  안내(`missing_only`)에는 나오지 않는다.
+ */
+"updates";
 
 /**  값이 어디서 왔는가. 설정 DB에 그 키가 없으면 앱 기본값이다. `null`(「없음」·「자동 감지」)도 저장된 값이다. */
 export type Origin = "default" | "stored";
@@ -2366,6 +2385,11 @@ export type ScreenEdit =
 { kind: "set_typing_cpm"; cpm: number } | 
 /**  「화면 언어」(`ui.language`, D-70). `system` 은 키를 지운다 — 시스템 언어 따르기는 저장된 값이 없는 상태다. */
 { kind: "set_ui_language"; language: string } | 
+/**
+ *  「업데이트 자동 확인」(`updates.auto_check`, distribution.md 「자동 업데이트」). 설정 창 「정보」와 첫 실행 안내가
+ *  쓴다. 끄기는 키를 지운다 — 내장 기본값이 꺼짐이다.
+ */
+{ kind: "set_auto_update_check"; on: boolean } | 
 /**  「받아쓰기 언어」: 주 언어 팩(D-76). 새 팩에 없는 섞어 쓰는 언어는 같은 쓰기에서 뺀다. */
 { kind: "set_primary_pack"; id: string } | 
 /**  「섞어 쓰는 언어」: 고른 것 전부, 고른 순서(0~2개). */
@@ -2688,6 +2712,61 @@ export type UndoPreview = {
 	/**  되돌리면 설정 검증에 실패한다(그 뒤 다른 몫이 바뀌었다). 있으면 되돌리지 않는다. */
 	errors: string[],
 	warnings: string[],
+};
+
+/**  업데이트 상태가 바뀌었다. 「정보」와 홈이 [`UpdateView`] 를 다시 읽는다. */
+export type UpdateChanged = null;
+
+/**  실패 까닭. 화면이 `kind` 로 문구를 고른다. 오류 원문은 로그에만 남긴다. */
+export type UpdateFailure = 
+/**  이 빌드에는 업데이터 공개키가 없다(직접 빌드한 앱). 확인하지 않는다. */
+{ kind: "not_configured" } | 
+/**  서버에 닿지 못했거나 오류로 답했다. */
+{ kind: "network" } | 
+/**  받은 업데이트 파일의 서명이 앱에 든 공개키와 맞지 않거나(변조·다른 키), 서명한 판이 알린 판과 다르다. */
+{ kind: "bad_signature" } | 
+/**  새 판 정보(`latest.json`)를 읽지 못했다. */
+{ kind: "bad_manifest" } | 
+/**
+ *  게시된 최신 Release 에 `latest.json` 이 없다(서버가 성공이 아닌 상태로 답함, 예: 404). 서명·공증하지 않은 판은
+ *  자동 업데이트를 내지 않는다(distribution.md 「출시 빌드 과정」).
+ */
+{ kind: "no_release" } | 
+/**  새 판에 이 기기(Apple Silicon macOS)용 파일이 없다. */
+{ kind: "no_build_for_this_device" } | 
+/**  설치한 앱 번들에서 돈 것이 아니라(개발 실행) 받아 둘 자리가 없다. */
+{ kind: "not_installable" } | 
+/**  그 밖의 오류(로그에 남는다). */
+{ kind: "other" };
+
+/**  화면이 보는 업데이트 상태. */
+export type UpdatePhase = 
+/**  이번 실행에서 아직 확인하지 않았다. */
+{ kind: "idle" } | { kind: "checking" } | 
+/**  지금 판이 가장 새것이다. */
+{ kind: "up_to_date" } | 
+/**  새 판을 받는 중이다. 크기를 모르면 `percent` 가 없다. */
+{ kind: "downloading"; version: string; percent: number | null } | 
+/**  새 판을 받아 서명까지 확인했다. 앱을 다시 시작하면(또는 다음에 열 때) 적용된다. */
+{ kind: "ready"; version: string } | 
+/**  확인·받기에 실패했다. 받은 것은 설치하지 않는다. */
+{ kind: "failed"; reason: UpdateFailure };
+
+/**  「정보」 화면의 업데이트 칸. */
+export type UpdateView = {
+	/**  지금 판(Cargo 작업 공간 판). */
+	current_version: string,
+	/**  이 빌드에 업데이터 공개키가 있다. 없으면 확인 단추가 까닭을 보인다. */
+	configured: boolean,
+	/**  설정 `updates.auto_check`. */
+	auto_check: boolean,
+	/**  마지막으로 확인에 성공한 UTC 밀리초. */
+	last_checked_ms: number | null,
+	phase: UpdatePhase,
+	/**  받아 둔 새 판이 있고 지금 바쁘지 않다 — 「지금 재시작」을 보인다. */
+	restart_offer: boolean,
+	/**  받아 둔 새 판이 있지만 녹음·처리·미리보기 중이라 재시작을 묻지 않는다. */
+	restart_waiting: boolean,
 };
 
 /* Tauri Specta runtime */

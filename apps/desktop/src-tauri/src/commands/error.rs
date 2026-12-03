@@ -106,6 +106,8 @@ pub enum CommandError {
     Sync { problem: String },
     /// 「정보」: 번들에 그 라이선스 고지 파일이 없거나 읽지 못했다(distribution.md 「라이선스 고지」).
     NoticeMissing,
+    /// 「지금 재시작」: 받아 둔 업데이트가 없다(distribution.md 「자동 업데이트」).
+    UpdateNotReady,
     /// 앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등).
     Internal,
 }

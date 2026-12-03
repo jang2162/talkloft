@@ -749,6 +749,13 @@ impl Dictation {
         self.lock().recording.is_some()
     }
 
+    /// 녹음·처리 중이거나 미리보기 패널이 열려 있다. 업데이트를 받아 두었어도 이 동안은 재시작을 묻지 않는다
+    /// (distribution.md 「자동 업데이트」).
+    pub fn is_busy(&self) -> bool {
+        let state = self.lock();
+        state.recording.is_some() || !state.processing.is_empty() || state.preview.is_some()
+    }
+
     /// 녹음 중인 발화의 지금까지 전사된 조각 텍스트(알약이 읽는다). 녹음 중이 아니면 `None`.
     pub fn partial_transcript(&self) -> Option<Sensitive<String>> {
         self.lock().recording.as_ref().and_then(|a| a.partial.get())

@@ -37,6 +37,8 @@ tauri-specta.workspace = true
 specta.workspace = true
 specta-typescript.workspace = true
 tauri-plugin-dialog.workspace = true
+# 자동 업데이트(distribution.md 「자동 업데이트」, `updater` 모듈). 화면은 앱 명령으로만 부른다.
+tauri-plugin-updater.workspace = true
 # 내용 디버그 모드의 끝 시각을 사용자 시간대로 보이고, 진단 zip 의 오늘 날짜를 정한다.
 jiff.workspace = true
 serde.workspace = true
@@ -67,6 +69,8 @@ handy-keys.workspace = true
 windows = { workspace = true, features = ["Win32_System_SystemInformation", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+# 업데이터 시험(`updater::tests`)이 가짜 앱(`tauri::test::mock_builder`)에 플러그인을 올려 실제 확인·받기·서명 검사를 돈다.
+tauri = { workspace = true, features = ["tray-icon", "specta", "test"] }
 # 설정 DB를 일부러 망가뜨려(판 올리기, 깨진 테이블) 「읽지 못함」 선택지를 시험한다.
 rusqlite.workspace = true
 tempfile.workspace = true
@@ -75,6 +79,8 @@ wiremock.workspace = true
 # 「릴레이」 화면의 연결 확인을 루프백 임의 포트에 띄운 실제 릴레이로 시험한다(D-74 작업 E).
 talkloft-relay.workspace = true
 zip.workspace = true
+# 업데이터 시험이 앱 설정의 공개키가 minisign 공개키인지 본다.
+base64.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "test-util"] }
 # 정산이 오지 않는 붙여넣기를 흉내 낸다(`PasteInFlight::with_limit`).
 talkloft-platform = { workspace = true, features = ["test-support"] }

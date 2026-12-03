@@ -13,6 +13,9 @@ export const home = {
   noText: "받아쓴 내용이 없어요",
   shortcuts: "바로가기",
   rerunWizard: "설정 도우미 다시 실행",
+  /** 받아 둔 업데이트 알림(distribution.md 「자동 업데이트」). 재시작은 「정보」에서 한다. */
+  updateReady: (version: string) => `새 판 ${version} 을 받아 두었어요. 앱을 다시 시작하면 적용돼요.`,
+  updateOpen: "업데이트 보기",
   exportSettings: "설정 내보내기…",
   notReady: "아직 받아쓸 수 없어요",
   ready: "받아쓸 준비가 됐어요",

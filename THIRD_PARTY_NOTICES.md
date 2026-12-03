@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-talkloft는 MIT 라이선스다([LICENSE](LICENSE)). 이 파일은 저장소에 복사해 넣은 다른 프로젝트의 코드와 그 저작권 고지를 모은다. Cargo·npm 의존성의 라이선스 목록은 출시 빌드 때 도구로 따로 만든다. 그 도구가 생기기 전까지는 바이너리에 링크되어 고지를 요구하는 BSD 류 Cargo 의존도 여기에 둔다(opus-rs).
+talkloft는 MIT 라이선스다([LICENSE](LICENSE)). 이 파일은 저장소에 복사해 넣은 다른 프로젝트의 코드와 그 저작권 고지를 모은다. Cargo·npm 의존성의 라이선스 목록은 `scripts/gen-licenses.sh` 가 `notices/cargo-licenses.txt`·`notices/npm-licenses.txt` 로 따로 만든다([distribution.md](docs/guides/design/distribution.md) 「라이선스 고지」). 그 목록이 생기기 전에 넣은 BSD 류 Cargo 의존(opus-rs)의 절은 Android 앱이 아직 Cargo 목록을 싣지 않아 남겨 둔다.
 
 가져온 디렉터리마다 `UPSTREAM.md`에 원본 경로, 원본 커밋, 가져온 날짜, 바꾼 점을 적고, 여기에는 프로젝트마다 아래 형식으로 한 절을 둔다.
 
@@ -140,8 +140,8 @@ https://datatracker.ietf.org/ipr/1526/
 
 - 원본: <https://github.com/microsoft/onnxruntime> (태그 `v1.24.2`). 배포본은 Maven Central `com.microsoft.onnxruntime:onnxruntime-android:1.24.2` AAR 의 `jni/<ABI>/libonnxruntime.so` 다. 판과 AAR sha256 은 `scripts/onnxruntime-android.env` 가 정한다.
 - 라이선스: MIT. 고지 원문은 그 태그의 `LICENSE`(아래 전문)와 `ThirdPartyNotices.txt`(배포본에 정적으로 들어간 protobuf·abseil-cpp·Eigen·onnx 등의 고지, 325,054 바이트)다. **AAR 에는 고지 파일이 없다.** 같은 판의 PyPI 배포본(`onnxruntime-1.24.2-*.whl` 의 `onnxruntime/LICENSE`·`onnxruntime/ThirdPartyNotices.txt`)에도 같은 두 파일이 있다 — 2026-11-28 확인 때 GitHub 저장소 주소가 404 라 그것으로 아래 전문을 옮겼다(`LICENSE` sha256 `2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c`, `ThirdPartyNotices.txt` sha256 `0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2`).
-- 들어간 곳: 저장소에는 넣지 않는다. `scripts/fetch-onnxruntime-android.sh` 가 받아 sha256 을 확인하고, `scripts/build-android-ffi.sh`·`apps/android/core-bridge` 의 Gradle 작업이 두 ABI 의 `libonnxruntime.so` 를 APK 에 싣는다(D-72 작업 C, [ffi.md](docs/guides/design/ffi.md) 「ONNX Runtime」). 데스크톱 앱·CLI 도 같은 `vad-rs` → `ort` 로 ONNX Runtime 을 들인다(`ort` 가 받는 pyke 의 미리 빌드본) — 같은 고지가 그 배포물에도 적용되며, 데스크톱 배포 때 함께 싣는다.
-- 앱 안 고지: `LICENSE` 와 `ThirdPartyNotices.txt` 원문을 `apps/android/app/src/main/assets/notices/` 에 커밋했고 Android 앱의 「판 정보·라이선스」 화면이 이 파일과 함께 보인다(D-75 작업 D). 위 sha256 은 앱 시험(`CodecTest`)이 그 자산과 맞춘다 — 판을 올리면 둘을 함께 바꾼다.
+- 들어간 곳: 저장소에는 넣지 않는다. `scripts/fetch-onnxruntime-android.sh` 가 받아 sha256 을 확인하고, `scripts/build-android-ffi.sh`·`apps/android/core-bridge` 의 Gradle 작업이 두 ABI 의 `libonnxruntime.so` 를 APK 에 싣는다(D-72 작업 C, [ffi.md](docs/guides/design/ffi.md) 「ONNX Runtime」). 데스크톱 앱·CLI 도 같은 `vad-rs` → `ort` 로 ONNX Runtime 을 들인다(`ort` 가 받는 pyke 의 미리 빌드본) — 같은 고지가 그 배포물에도 적용된다. 데스크톱 출시 번들은 아래 두 원문을 `Contents/Resources/notices/` 에 싣는다(`apps/desktop/src-tauri/tauri.bundle.conf.json`, 출시 스크립트가 `scripts/check-bundle-notices.sh` 로 확인).
+- 앱 안 고지: `LICENSE` 와 `ThirdPartyNotices.txt` 원문을 `apps/android/app/src/main/assets/notices/` 에 커밋했고 Android 앱의 「판 정보·라이선스」 화면이 이 파일과 함께 보인다(D-75 작업 D). 데스크톱 앱은 같은 두 파일을 번들에 싣고 설정 창 「정보」에서 보인다. 위 sha256 은 Android 앱 시험(`CodecTest`)과 `scripts/check-bundle-notices.sh` 가 맞춘다 — 판을 올리면 셋을 함께 바꾼다.
 
 ```text
 MIT License

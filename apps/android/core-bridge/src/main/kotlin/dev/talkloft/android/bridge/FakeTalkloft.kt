@@ -374,9 +374,9 @@ class FakeTalkloft(
 
     // ffi relay.rs `connect`: ID 꼴 → URI → 주소 규칙(쓰기 전에 거절) → 토큰은 키 저장소에, 설정에는 참조와 `pipeline.relay`.
     // `pipeline.mode` 는 바꾸지 않는다.
-    override suspend fun connectRelay(relayId: String, uri: String) = write("connectRelay") {
+    override suspend fun connectRelay(relayId: String, uri: CharSequence) = write("connectRelay") {
         checkRelayId(relayId)
-        val (token, baseUrl) = parseRelayUri(uri)
+        val (token, baseUrl) = parseRelayUri(uri.toString())
         if (relayUrlProblem(baseUrl)) throw TalkloftException.Config("invalid", "pipeline.relays.$relayId.base_url")
         keys["relay-$relayId"] = token
         relays[relayId] = baseUrl

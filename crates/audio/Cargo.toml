@@ -28,4 +28,5 @@ tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["sync", "rt", "rt-multi-thread", "macros", "time"] }
-tracing-subscriber.workspace = true
+# 로그를 보는 시험을 자식 프로세스 + 전역 구독자로 돌린다(`talkloft_core::test_support`, logging.md 「구현 규칙」).
+talkloft-core = { workspace = true, features = ["test-support"] }

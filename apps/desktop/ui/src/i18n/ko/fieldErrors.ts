@@ -48,6 +48,8 @@ export const fieldErrors = {
   pack_item_gone: "팩에 그 항목이 없다(팩이 바뀌었을 수 있다)",
   no_relay: "릴레이를 먼저 연결한다",
   relay_id: "릴레이 ID 는 영문 소문자·숫자·`-`·`_` 로 1~32자다",
+  new_relay_id: (id: string) =>
+    `가져올 설정의 릴레이 ID 가 꼴 밖이라 아무것도 가져오지 않았다: \`pipeline.relays.${id}\`. 가져올 파일에서 그 ID 를 영문 소문자·숫자·\`-\`·\`_\` 1~32자(예: \`home\`)로 바꿔 다시 가져온다`,
   relay_uri_scheme: "연결 링크는 `talkloft-relay:` 로 시작한다",
   relay_uri_version: "연결 링크의 판 번호를 읽지 못했다",
   relay_uri_newer: "이 앱보다 새 판의 연결 링크다(앱을 올린다)",

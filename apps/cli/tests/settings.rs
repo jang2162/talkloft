@@ -424,6 +424,45 @@ fn config_with_hotkeys(dir: &Path, record: &str, paste_last: &str, profiles: &st
     path
 }
 
+/// 꼴 밖 릴레이 ID 가 든 백업을 가져오면 미리보기(`--yes` 없음)부터 그 키와 할 일을 보이고 쓰지 않는다. 쓰기 경로도
+/// 거절한다(host `new_relay_id_problems`). 꼴 안의 ID 로 고치면 들어간다.
+#[test]
+fn import_refuses_a_new_relay_id_outside_the_shape_and_says_what_to_do() {
+    let home = Home::new().with_db();
+    let before = home.rows();
+    let backup = |dir: &str, id: &str| {
+        let mut text = talkloft_config::defaults::default_text(
+            talkloft_config::FileKind::Config,
+            talkloft_config::Platform::MacOs,
+        )
+        .unwrap()
+        .to_string();
+        text.push_str(&format!(
+            "pipeline:\n  relays:\n    {id}:\n      base_url: https://relay.example.ts.net\n      token: keychain:relay-{id}\n"
+        ));
+        let dir = home.path().join(dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.yaml");
+        fs::write(&path, text).unwrap();
+        path
+    };
+    let file = backup("odd", "Home");
+    for args in [vec!["import"], vec!["import", "--yes"]] {
+        let mut args = args;
+        args.insert(1, file.to_str().unwrap());
+        let out = home.talkloft(&args);
+        assert!(!out.status.success(), "{args:?}");
+        let err = stderr(&out);
+        assert!(err.contains("error: pipeline.relays.Home:"), "{err}");
+        assert!(err.contains("아무것도 가져오지 않았다"), "{err}");
+        assert!(err.contains("다시 가져온다"), "{err}");
+        assert_eq!(home.rows(), before);
+    }
+    let file = backup("fixed", "home");
+    let out = home.talkloft(&["import", file.to_str().unwrap(), "--yes"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
 /// D-36: 늘 등록되는 단축키(프로필 단축키 포함)에 입력 키를 넣는 가져오기는 그 키 경로와 이유를 보이고 쓰지 않는다.
 #[test]
 fn import_refuses_typing_keys_for_always_registered_hotkeys() {

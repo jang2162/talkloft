@@ -437,9 +437,9 @@ impl TalkloftCore {
     pub async fn connect_relay(
         &self,
         relay_id: String,
-        uri: String,
+        uri: Arc<SensitiveText>,
     ) -> Result<SettingsWriteResult, TalkloftError> {
-        let uri = SecretString::from(uri);
+        let uri = SecretString::from(uri.expose_ref().to_owned());
         self.blocking(move |host| relay::connect(host, &relay_id, &uri))
             .await
     }

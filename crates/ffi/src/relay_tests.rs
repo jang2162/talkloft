@@ -158,7 +158,10 @@ async fn connect_puts_the_token_in_the_secret_store_and_a_reference_in_the_setti
     let opened = open().await;
     let result = opened
         .core
-        .connect_relay(RELAY_ID.into(), uri("https://relay.home.ts.net/"))
+        .connect_relay(
+            RELAY_ID.into(),
+            SensitiveText::new(uri("https://relay.home.ts.net/")),
+        )
         .await
         .unwrap();
     assert!(result.applied);
@@ -195,7 +198,10 @@ async fn reconnecting_keeps_the_other_relay_fields() {
     let opened = open().await;
     opened
         .core
-        .connect_relay(RELAY_ID.into(), uri("http://100.101.102.103:8300"))
+        .connect_relay(
+            RELAY_ID.into(),
+            SensitiveText::new(uri("http://100.101.102.103:8300")),
+        )
         .await
         .unwrap();
     opened
@@ -211,7 +217,9 @@ async fn reconnecting_keeps_the_other_relay_fields() {
         .core
         .connect_relay(
             RELAY_ID.into(),
-            format!("talkloft-relay:1:{second}:https://relay.example.org"),
+            SensitiveText::new(format!(
+                "talkloft-relay:1:{second}:https://relay.example.org"
+            )),
         )
         .await
         .unwrap();
@@ -288,7 +296,7 @@ async fn bad_links_ids_and_addresses_are_refused_before_anything_is_written() {
     for (id, link, expected) in cases {
         let error = opened
             .core
-            .connect_relay(id.into(), link.clone())
+            .connect_relay(id.into(), SensitiveText::new(link.clone()))
             .await
             .expect_err(&link);
         assert_eq!(error, expected, "{id} {link}");
@@ -308,7 +316,11 @@ async fn bad_links_ids_and_addresses_are_refused_before_anything_is_written() {
     .enumerate()
     {
         let id = format!("r{n}");
-        opened.core.connect_relay(id, uri(link)).await.unwrap();
+        opened
+            .core
+            .connect_relay(id, SensitiveText::new(uri(link)))
+            .await
+            .unwrap();
     }
 }
 
@@ -317,7 +329,10 @@ async fn disconnect_turns_integrated_off_and_removes_the_relay_and_its_token() {
     let opened = open().await;
     opened
         .core
-        .connect_relay(RELAY_ID.into(), uri("https://relay.home.ts.net"))
+        .connect_relay(
+            RELAY_ID.into(),
+            SensitiveText::new(uri("https://relay.home.ts.net")),
+        )
         .await
         .unwrap();
     opened
@@ -358,7 +373,7 @@ async fn check_reports_the_relay_and_feeds_the_disclosure() {
     let opened = open().await;
     opened
         .core
-        .connect_relay(RELAY_ID.into(), relay.uri())
+        .connect_relay(RELAY_ID.into(), SensitiveText::new(relay.uri()))
         .await
         .unwrap();
     let check = opened.core.check_relay(RELAY_ID.into()).await.unwrap();
@@ -476,7 +491,10 @@ async fn check_failures_are_codes() {
     );
     opened
         .core
-        .connect_relay(RELAY_ID.into(), uri(&closed_url().await))
+        .connect_relay(
+            RELAY_ID.into(),
+            SensitiveText::new(uri(&closed_url().await)),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -507,7 +525,7 @@ async fn check_failures_are_codes() {
     let relay = RunningRelay::start(&upstream.uri()).await;
     opened
         .core
-        .connect_relay(RELAY_ID.into(), uri(&relay.url))
+        .connect_relay(RELAY_ID.into(), SensitiveText::new(uri(&relay.url)))
         .await
         .unwrap();
     assert_eq!(
@@ -544,7 +562,10 @@ async fn a_failed_connect_leaves_neither_a_token_nor_a_relay_entry() {
         fail_settings_writes_when(&opened, when);
         let error = opened
             .core
-            .connect_relay(RELAY_ID.into(), uri("https://relay.home.ts.net"))
+            .connect_relay(
+                RELAY_ID.into(),
+                SensitiveText::new(uri("https://relay.home.ts.net")),
+            )
             .await
             .expect_err(step);
         assert_eq!(
@@ -570,33 +591,16 @@ async fn a_failed_connect_leaves_neither_a_token_nor_a_relay_entry() {
 
 const LOG_CHILD: &str =
     "relay_tests::connect_and_check_failures_keep_the_token_out_of_the_log_child";
-const LOG_CHILD_ENV: &str = "TALKLOFT_FFI_RELAY_LOG_CHILD";
 
 /// 연결·연결 확인의 실패 길이 토큰을 로그에 남기지 않는다. 로그 출구는 Kotlin 의 logcat 자리([`crate::tests::Captured`])다.
 ///
 /// 로그는 이 시험 바이너리를 자식 프로세스로 다시 띄워 전역 구독자(`install_log_sink`, Android 와 같은 길)로 본다
-/// (host `settings::tests`·`sync::tests` 와 같은 방식). 범위 구독자(`with_default`)로 보면, 병렬로 도는 다른 시험이
+/// (`talkloft_core::test_support::run_log_child`). 범위 구독자(`with_default`)로 보면, 병렬로 도는 다른 시험이
 /// 구독자 없이 같은 `info!`·`warn!` 자리를 먼저 지날 때 tracing 이 그 자리를 「받는 구독자 없음」으로 기억해 두어 줄이
 /// 빠진다 — 빠진 줄은 토큰이 있어도 보이지 않고, 너무 많이 빠지면 줄 수 단언이 가끔 실패한다(2026-11-28 판단 기록).
 #[test]
 fn connect_and_check_failures_keep_the_token_out_of_the_log() {
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--ignored",
-            "--exact",
-            LOG_CHILD,
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env(LOG_CHILD_ENV, "1")
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains(&format!("test {LOG_CHILD} ... ok")),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    talkloft_core::test_support::run_log_child(LOG_CHILD);
 }
 
 #[test]
@@ -604,7 +608,8 @@ fn connect_and_check_failures_keep_the_token_out_of_the_log() {
 fn connect_and_check_failures_keep_the_token_out_of_the_log_child() {
     use secrecy::SecretString;
 
-    if std::env::var_os(LOG_CHILD_ENV).is_none() {
+    // 구독자는 `capture_logs` 대신 Android 와 같은 `install_log_sink` 로 건다. 자식인지만 도우미의 환경 변수로 본다.
+    if std::env::var_os(talkloft_core::test_support::LOG_CHILD_ENV).is_none() {
         return;
     }
     const CANARY: &str = "CANARYrelaytoken_0123456789";
@@ -670,15 +675,18 @@ async fn an_imported_relay_id_outside_the_shape_can_still_be_disconnected() {
     use talkloft_host::settings::Edit;
 
     const ODD: &str = "My.Relay";
+    // 쓰기 경로는 새 꼴 밖 ID 를 거절한다(host `new_relay_id_problems`). 규칙 전에 들어온 ID 를 흉내 내려고 꼴 안의
+    // 자리표시 ID 로 쓴 뒤 설정 DB 의 본문을 직접 바꾼다.
+    const PLACEHOLDER: &str = "legacy-placeholder";
     let opened = open().await;
     let host = opened.core.host();
     let pipeline = KeyPath::root().key("pipeline");
     for (path, value) in [
         (
-            pipeline.key("relays").key(ODD),
-            json!({ "base_url": "https://relay.example.org", "token": "keychain:relay-My.Relay" }),
+            pipeline.key("relays").key(PLACEHOLDER),
+            json!({ "base_url": "https://relay.example.org", "token": format!("keychain:relay-{PLACEHOLDER}") }),
         ),
-        (pipeline.key("relay"), json!(ODD)),
+        (pipeline.key("relay"), json!(PLACEHOLDER)),
         (pipeline.key("mode"), json!("integrated")),
     ] {
         let written = host
@@ -686,6 +694,23 @@ async fn an_imported_relay_id_outside_the_shape_can_still_be_disconnected() {
             .unwrap();
         assert!(written.outcome.applied);
     }
+    let conn = rusqlite::Connection::open(Path::new(&opened.data_dir).join("settings.db")).unwrap();
+    let renamed = conn
+        .execute(
+            "UPDATE settings_document SET body = replace(body, ?1, ?2) WHERE name = 'config'",
+            [PLACEHOLDER, ODD],
+        )
+        .unwrap();
+    assert_eq!(renamed, 1);
+    drop(conn);
+    // 새로 들이는 같은 꼴 밖 ID 는 쓰기 경로가 거절한다.
+    assert!(
+        host.write_settings(Edit::Import(Change::SetKey {
+            path: pipeline.key("relays").key("Other.Relay"),
+            value: json!({ "base_url": "https://relay.example.org", "token": "keychain:relay-Other.Relay" }),
+        }))
+        .is_err()
+    );
     opened
         .core
         .set_api_key("relay-My.Relay".into(), TOKEN.into())
@@ -694,7 +719,7 @@ async fn an_imported_relay_id_outside_the_shape_can_still_be_disconnected() {
     assert_eq!(
         opened
             .core
-            .connect_relay(ODD.into(), uri("https://r"))
+            .connect_relay(ODD.into(), SensitiveText::new(uri("https://r")))
             .await
             .unwrap_err(),
         config_error("relay_id", "pipeline.relays")

@@ -9,11 +9,13 @@
 #      둘 다 Kotlin 이 필드를 그대로 찍는 자리다(`data class` 의 `toString()`, 오류의 `message`).
 #      이름은 camelCase 낱말로 나눠 본다: `finalText` → final, text. 낱말이 목록 낱말로 시작하면 걸리므로 복수형
 #      (`selections`)·파생형(`transcription`, `prompted`)도 걸린다. `textLen: UInt` 처럼 String 이 아니면 보지 않는다.
-#   2. `SensitiveText` 가 `toString`·`equals`·`hashCode` 를 덮어쓰는 것(Rust 쪽에서 Display·Debug·Eq·Hash 를
+#   2. 함수·생성자 인자(바인딩의 `fun`·`constructor`, 콜백 인터페이스 메서드 포함) 가운데 1 과 같은 규칙에 걸리는 것.
+#      앱이 내용·비밀을 평범한 String 으로 들고 와 넘기는 자리다(동기화 연결 코드, 릴레이 연결 URI 등).
+#   3. `SensitiveText` 가 `toString`·`equals`·`hashCode` 를 덮어쓰는 것(Rust 쪽에서 Display·Debug·Eq·Hash 를
 #      내보내면 생긴다).
 #
 # 무엇을 보지 않는가(리뷰를 대신하지 않는다 — 금지 의존 검사와 같은 한계):
-#   - 목록에 없는 이름의 내용 필드(`body`, `note` 등), 함수 인자·반환의 String, 중첩 레코드가 무엇을 뜻하는지,
+#   - 목록에 없는 이름의 내용 필드·인자(`body`, `note` 등), 함수 반환의 String, 중첩 레코드가 무엇을 뜻하는지,
 #     이름이 아니라 타입으로 내용을 담는 것(필드 이름은 무해한데 그 레코드 타입 자체가 내용인 경우).
 #   - Kotlin 앱 코드가 `expose()` 한 값을 로그에 넣는 것(D-75 앱의 리뷰 몫).
 #
@@ -122,6 +124,46 @@ for file in "$@"; do
         }
       }
       if ($0 ~ /\)[ \t]*(:|\{|$)/ && $0 !~ /\($/) inside = 0
+    }
+    # 함수·생성자의 인자: `fun `이름`(`인자`: 타입, …)`. 인자 목록이 여러 줄이면 닫는 괄호까지 모은다.
+    # 앱(Kotlin)이 Rust 로 넘기는 값이므로 바인딩 함수의 인자가 평범한 String 이면 앱이 내용·비밀을 String 으로 들고
+    # 다니게 된다(D-72). 콜백 인터페이스의 메서드(Rust → Kotlin)도 같은 꼴이라 함께 본다.
+    {
+      if (!inside && !params && match($0, /(^|[^A-Za-z0-9_])(fun (<[^>]*> )?`?[A-Za-z0-9_.]+`?|constructor) *\(/)) {
+        fname = substr($0, RSTART, RLENGTH)
+        sub(/^[^A-Za-z0-9_]*/, "", fname)
+        sub(/^fun (<[^>]*> )?`?/, "", fname)
+        sub(/`? *\($/, "", fname)
+      plist = substr($0, RSTART + RLENGTH); pline = FNR; params = 1; pname = fname
+      } else if (params) {
+        plist = plist " " $0
+      }
+    }
+    params {
+      # 괄호 깊이 0 의 `)` 에서 인자 목록이 끝난다.
+      pdepth = 0; done = 0
+      for (i = 1; i <= length(plist); i++) {
+        c = substr(plist, i, 1)
+        if (c == "(") pdepth++
+        else if (c == ")") { if (pdepth == 0) { done = i; break } pdepth-- }
+      }
+      if (done || FNR - pline > 40) {
+        args = done ? substr(plist, 1, done) : plist
+        while (match(args, /`?[A-Za-z0-9_]+`?: */)) {
+          arg = substr(args, RSTART, RLENGTH)
+          args = substr(args, RSTART + RLENGTH)
+          type = type_of(args)
+          sub(/^`/, "", arg)
+          sub(/`?:.*/, "", arg)
+          if (!carries_text(type)) continue
+          word = hit(arg)
+          if (word != "") {
+            printf "%s:%d: %s(%s: %s) 는 글자를 담는 인자인데 이름에 내용 낱말 `%s` 가 있다 — SensitiveText 로 감싼다\n", file, pline, pname, arg, type, word
+            failed = 1
+          }
+        }
+        params = 0
+      }
     }
     /^[ \t]*open class SensitiveText[^A-Za-z0-9_]/ { sensitive = 1; depth = 0; seen = 0 }
     sensitive {

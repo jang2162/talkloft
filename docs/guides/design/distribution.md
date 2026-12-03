@@ -121,8 +121,13 @@ TALKLOFT_NOTARY_PROFILE=talkloft-notary \
 
 ## 라이선스 고지
 
-- `THIRD_PARTY_NOTICES.md`(Handy 등 가져온 코드)와, 빌드 때 `cargo-about`·npm 라이선스 도구로 만든 의존성 라이선스 목록을 앱에 넣고 "정보" 창에서 보여 준다.
+- `THIRD_PARTY_NOTICES.md`(Handy 등 가져온 코드)와, `cargo-about`·npm 라이선스 도구로 만든 의존성 라이선스 목록을 앱에 넣고 "정보" 창에서 보여 준다.
 - Silero VAD 모델(MIT)의 고지를 함께 넣는다. STT 모델 라이선스는 받기 전에 보여 준다(D-22).
+- 지금 있는 것(2026-12-03, [판단 기록](../../superpowers/reports/2026-12-03-carryover.md)):
+  - 의존 목록 두 개를 커밋한다: `notices/cargo-licenses.txt`(Cargo 의존, cargo-about. 설정 `notices/about.toml`, 꼴 `notices/cargo-licenses.hbs`)와 `notices/npm-licenses.txt`(설정 창 화면 코드의 npm 런타임 의존, `pnpm licenses` 와 각 패키지의 라이선스 파일 원문). `scripts/gen-licenses.sh` 가 만들고, CI(`ui` 잡)가 `--check` 로 잠금 파일과 맞는지 본다 — `Cargo.lock`·`pnpm-lock.yaml` 을 바꾸면 다시 만들어 함께 커밋한다. 빌드 때 만들지 않고 커밋하는 까닭은 리뷰가 바뀐 라이선스를 보고, 출시 빌드가 네트워크·도구 없이 같은 파일을 싣게 하려는 것이다. Cargo 목록은 데스크톱(Apple Silicon)과 Android 두 ABI 를 대상으로, 빌드·개발 의존과 우리 크레이트(`publish = false`)를 빼고 만든다. 허용 라이선스(`about.toml` 의 `accepted`) 밖의 의존이 들어오면 생성이 실패한다. cargo-about 판은 `mise.toml` 이 정한다.
+  - 출시 번들 설정(`apps/desktop/src-tauri/tauri.bundle.conf.json`)이 다섯 파일을 `Contents/Resources/notices/` 에 싣는다: `THIRD_PARTY_NOTICES.md`, ONNX Runtime 1.24.2 의 `LICENSE`·`ThirdPartyNotices.txt`(원문은 Android 자산 `apps/android/app/src/main/assets/notices/` 하나를 함께 쓴다 — 데스크톱도 `ort` 가 받는 pyke 의 같은 판 미리 빌드본을 정적으로 링크한다), 두 의존 목록. 출시 스크립트가 번들을 만든 뒤와 서명 직전에 `scripts/check-bundle-notices.sh` 로 다섯 파일이 원본과 바이트까지 같은지, ONNX Runtime 두 파일의 sha256 이 `THIRD_PARTY_NOTICES.md` 의 값인지 본다. 빠지면 출시 빌드가 실패한다. 검사 표와 번들 설정이 맞는지는 `scripts/tests/check-bundle-notices.sh`(CI `ui` 잡)와 앱 시험(`about::tests`)이 본다.
+  - 설정 창 내비 「관리」 끝의 「정보」 화면이 앱 판과 다섯 고지를 보이고, 「보기」를 누르면 그 원문을 줄 아래에 펼친다(명령 `about_view`·`license_notice`. 화면은 고지 ID 로만 고르고 경로를 보내지 않는다). 개발 실행은 번들 리소스가 없어 저장소 원본을 읽는다(디버그 빌드만).
+  - Android 의 「판 정보·라이선스」는 아직 Cargo 목록을 싣지 않는다([Android 앱](android.md) 「릴리스 확인」). 같은 `notices/cargo-licenses.txt` 를 자산으로 싣는 일이 남았다.
 
 ## 비공개 테스트 (Apple Developer 가입 전)
 

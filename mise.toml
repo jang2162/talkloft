@@ -8,3 +8,6 @@ java = "temurin-21.0.12+101.0.LTS"
 # `cargo install` 로 깔리므로 rustup(rust-toolchain.toml)이 먼저 있어야 한다. CI 는 잡마다 install_args 로 필요한 것만 깐다.
 # Kotlin 은 두지 않는다 — 판의 정본은 apps/android/gradle/libs.versions.toml 이다(D-77).
 "cargo:cargo-ndk" = "4.1.2"
+# 배포물에 싣는 Cargo 의존 라이선스 목록을 만든다(distribution.md 「라이선스 고지」, scripts/gen-licenses.sh).
+# crates.io 판은 `cli` 기능 없이는 실행 파일이 없어, 같은 판의 GitHub 릴리스 바이너리(SLSA 출처 확인)를 받는다.
+"github:EmbarkStudios/cargo-about" = "0.9.3"

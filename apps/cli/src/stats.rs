@@ -169,6 +169,16 @@ fn render(report: &StatsReport) -> String {
         percent(q.tone_change_rate),
         percent(q.guard_fail_rate)
     );
+    // 다른 기기에서 받은 기록은 재는 값이 없어 절약 시간·미리보기 수정 비율에서 뺐다(D-82). 화면의 「N건은 이 값에 들지
+    // 않아요」와 같은 뜻을, 뺀 것이 있을 때만 한 줄로 보인다.
+    let skipped_saved = report.saved.unmeasured;
+    let skipped_preview = q.preview_unmeasured;
+    if skipped_saved > 0 || skipped_preview > 0 {
+        w!(
+            out,
+            "다른 기기에서 받은 기록은 재는 값이 없어 뺐다: 절약한 시간 {skipped_saved}건, 미리보기 수정 {skipped_preview}건"
+        );
+    }
     let sp = &report.speed;
     w!(
         out,

@@ -19,6 +19,7 @@ export const frame = {
     relay: "Relay",
     transfer: "Import & Export",
     troubleshoot: "Troubleshooting",
+    about: "About",
   },
   attention: "Needs attention",
   record: "Record",

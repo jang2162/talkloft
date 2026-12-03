@@ -5,7 +5,12 @@
   },
   "bundle": {
     "resources": {
-      "resources/silero_vad_v4.onnx": "silero_vad_v4.onnx"
+      "resources/silero_vad_v4.onnx": "silero_vad_v4.onnx",
+      "../../../THIRD_PARTY_NOTICES.md": "notices/THIRD_PARTY_NOTICES.md",
+      "../../../notices/cargo-licenses.txt": "notices/cargo-licenses.txt",
+      "../../../notices/npm-licenses.txt": "notices/npm-licenses.txt",
+      "../../android/app/src/main/assets/notices/onnxruntime-LICENSE.txt": "notices/onnxruntime-LICENSE.txt",
+      "../../android/app/src/main/assets/notices/onnxruntime-ThirdPartyNotices.txt": "notices/onnxruntime-ThirdPartyNotices.txt"
     }
   }
 }

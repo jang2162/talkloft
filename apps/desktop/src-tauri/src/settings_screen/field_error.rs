@@ -106,6 +106,11 @@ pub enum FieldErrorCode {
     NoRelay,
     /// 릴레이 ID 가 꼴 밖이다(config `relay_id_problem`). 가져오기로 들어온 ID 로 다시 연결할 때 난다.
     RelayId,
+    /// 가져오기 등으로 **새로** 들어오는 릴레이 ID 가 꼴 밖이라 쓰기 경로가 거절했다(host `new_relay_id_problems`).
+    /// `id` 는 그 ID(키 `pipeline.relays.<id>`). 사람이 할 일은 파일에서 ID 를 꼴 안으로 바꿔 다시 가져오는 것이다.
+    NewRelayId {
+        id: String,
+    },
     /// 연결 링크가 `talkloft-relay:` 로 시작하지 않는다.
     RelayUriScheme,
     /// 연결 링크의 판 번호를 읽지 못했다.
@@ -164,6 +169,7 @@ impl FieldErrorCode {
             Self::RelayId => talkloft_config::pipeline::relay_id_problem("")
                 .unwrap_or_default()
                 .to_owned(),
+            Self::NewRelayId { id } => talkloft_runtime::settings::new_relay_id_message(id),
             Self::RelayUriScheme => "연결 링크는 `talkloft-relay:` 로 시작한다".to_owned(),
             Self::RelayUriVersion => "연결 링크의 판 번호를 읽지 못했다".to_owned(),
             Self::RelayUriNewer => "이 앱보다 새 판의 연결 링크다(앱을 올린다)".to_owned(),
@@ -280,6 +286,7 @@ mod tests {
             PackItemGone,
             NoRelay,
             RelayId,
+            NewRelayId { id: "Home".into() },
             RelayUriScheme,
             RelayUriVersion,
             RelayUriNewer,
@@ -290,7 +297,7 @@ mod tests {
     }
 
     /// 코드마다의 셸 문장을 `ui/src/i18n/ko/fieldErrors.shell.json` 에 적어 두고, UI 시험(`settings/screen.test.ts`
-    /// 「칸 거절 코드」)이 그 파일로 한국어 사전 37개를 모두 대조한다. 셸 문장을 바꾸면 이 시험이, 한국어 사전만
+    /// 「칸 거절 코드」)이 그 파일로 한국어 사전 47개를 모두 대조한다. 셸 문장을 바꾸면 이 시험이, 한국어 사전만
     /// 바꾸면 UI 시험이 실패한다. 커밋된 파일은 코드를 달기 전의 문장 그대로다.
     ///
     /// 셸 문장을 일부러 바꿨으면 `TALKLOFT_WRITE_FIELD_ERRORS=1 cargo test -p talkloft-app field_error` 로 파일을 다시

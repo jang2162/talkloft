@@ -18,6 +18,7 @@ export const frame = {
     relay: "릴레이",
     transfer: "가져오기·내보내기",
     troubleshoot: "문제 해결",
+    about: "정보",
   },
   attention: "주의 필요",
   /** 내비 아래 녹음 단축키 줄의 앞 글자. */

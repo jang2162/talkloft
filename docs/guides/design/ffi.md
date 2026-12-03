@@ -58,7 +58,7 @@ UniFFI proc-macro 방식이다(`#[uniffi::export]`, `#[derive(uniffi::Record)]`,
 | `report_insert(utterance_id, result)` | `suspend` | `commitText` 결과를 기록에 알린다 |
 | `report_preview(utterance_id, draft, result, preview_ms)` | `suspend` | 미리보기 띠를 닫은 결과(`INSERTED`·`FAILED`·`DISCARDED`)를 기록에 알린다(아래 「미리보기 띠」) |
 | `pipeline_settings()` | 동기 | 기기 설정 `pipeline`(처리 방식, 쓸 릴레이, 연결한 릴레이 목록. 토큰 없음, 아래 「릴레이」) |
-| `connect_relay(relay_id, uri)`·`disconnect_relay(relay_id)` | `suspend` | 연결 URI 로 릴레이 연결(토큰은 `SecretStore` 에만), 끊기(아래 「릴레이」) |
+| `connect_relay(relay_id, uri: SensitiveText)`·`disconnect_relay(relay_id)` | `suspend` | 연결 URI 로 릴레이 연결(토큰은 `SecretStore` 에만), 끊기(아래 「릴레이」) |
 | `check_relay(relay_id)` | `suspend` | 연결 확인 `/v1/info` 한 번(누를 때만, 규칙 11) |
 | `pipeline_disclosure(profile_id, check?)` | 동기 | 통합 처리 전송 표시(host `PipelineDisclosure`) |
 | `stt_disclosure(profile_id?)` | 동기 | STT 전송 표시(host `SttDisclosure`, 아래 「읽기」) |
@@ -236,7 +236,7 @@ Silero VAD 는 `ort` 2.0.0-rc.12 를 거쳐 ONNX Runtime 1.24.2 를 쓴다. 작�
 
 D-74 「기기 쪽 설정과 화면」의 Android 몫이다(`crates/ffi/src/relay.rs`). 판정은 host(`talkloft_host::relay`)와 config(`relay_url_problem`)의 것이고 데스크톱 화면과 같다.
 
-- **연결(`connect_relay(relay_id, uri)`):** QR 로 읽은 `talkloft-relay:<판>:<토큰>:<주소>` 를 받는다. 흐름은 host `relay::connect` 이고 데스크톱 「릴레이」 화면과 같다([모델 릴레이와 통합 처리](relay.md) 「연결과 끊기」). 순서: ID 꼴(config `relay_id_problem`: 영문 소문자·숫자·`-`·`_`, 1~32자 — 설정 키 경로와 보안 저장소 이름에 그대로 들어간다. 설정 검증은 같은 규칙을 경고로 낸다) → URI 읽기(relay-proto `ConnectUri::parse`) → 주소를 설정 검증과 같은 함수(`relay_url_problem`: `http` 는 루프백·사설망 IP·Tailscale 만)로 → 토큰을 `SecretStore` 의 `relay-<id>` 에 → 쓰기 경로로 한 번에(`Change::Batch`) `pipeline.relays.<id>`(`base_url`, `token: keychain:relay-<id>`)와 `pipeline.relay: <id>`. 앞의 셋에서 막히면 아무것도 쓰지 않는다(토큰도 넣지 않는다). 같은 ID 로 다시 연결하면 `base_url`·`token` 칸만 바꿔 그 릴레이의 다른 칸(`timeout_ms` 등)은 그대로다. 설정이 한 쓰기라 실패하면 아무 칸도 남지 않고, 새 릴레이였으면 넣은 토큰을 걷는다. **`pipeline.mode` 는 바꾸지 않는다** — 같은 화면의 「통합 처리로 받아쓰기」를 사람이 확인하면 Kotlin 이 `set_setting("pipeline.mode", "integrated")` 를 부른다(규칙 6, D-75). URI 는 받자마자 `SecretString` 으로 감싸고 로그·오류에 싣지 않는다.
+- **연결(`connect_relay(relay_id, uri)`):** QR 로 읽은 `talkloft-relay:<판>:<토큰>:<주소>` 를 받는다. 흐름은 host `relay::connect` 이고 데스크톱 「릴레이」 화면과 같다([모델 릴레이와 통합 처리](relay.md) 「연결과 끊기」). 순서: ID 꼴(config `relay_id_problem`: 영문 소문자·숫자·`-`·`_`, 1~32자 — 설정 키 경로와 보안 저장소 이름에 그대로 들어간다. 설정 검증은 같은 규칙을 경고로 낸다) → URI 읽기(relay-proto `ConnectUri::parse`) → 주소를 설정 검증과 같은 함수(`relay_url_problem`: `http` 는 루프백·사설망 IP·Tailscale 만)로 → 토큰을 `SecretStore` 의 `relay-<id>` 에 → 쓰기 경로로 한 번에(`Change::Batch`) `pipeline.relays.<id>`(`base_url`, `token: keychain:relay-<id>`)와 `pipeline.relay: <id>`. 앞의 셋에서 막히면 아무것도 쓰지 않는다(토큰도 넣지 않는다). 같은 ID 로 다시 연결하면 `base_url`·`token` 칸만 바꿔 그 릴레이의 다른 칸(`timeout_ms` 등)은 그대로다. 설정이 한 쓰기라 실패하면 아무 칸도 남지 않고, 새 릴레이였으면 넣은 토큰을 걷는다. **`pipeline.mode` 는 바꾸지 않는다** — 같은 화면의 「통합 처리로 받아쓰기」를 사람이 확인하면 Kotlin 이 `set_setting("pipeline.mode", "integrated")` 를 부른다(규칙 6, D-75). URI 는 `SensitiveText` 로 받아(2026-12-03 전에는 `String`) 받자마자 `SecretString` 으로 감싸고 로그·오류에 싣지 않는다.
 - **끊기(`disconnect_relay(relay_id)`):** host `relay::disconnect`. 설정에 있는 릴레이면 ID 꼴을 보지 않는다 — 꼴 규칙 전에 가져오기로 들어온 대문자·점 ID 도 끊을 수 있다(키 경로를 점 경로로 다시 읽지 않고 칸으로 만든다). 한 쓰기에서, 이 릴레이가 `pipeline.relay` 면 `pipeline.mode` 를 `steps` 로(통합 처리였으면) 쓰고 `pipeline.relay` 를 지우고, `pipeline.relays.<id>` 를 지운다. 그 뒤 토큰을 지운다. 결과는 `ApiKeyDeleted`(`deleted` 는 토큰이 있었는가).
 - **연결 확인(`check_relay(relay_id)`):** host `relay::check` — 그 릴레이 토큰만 읽고 `/v1/info` 를 한 번(10초). 블로킹 스레드에서 돈다(보안 저장소 읽기).
 - **전송 표시(`pipeline_disclosure(profile_id, check?)`):** host `Assembly::pipeline_disclosure`. 통합 처리가 아니면 `null`. `check` 에 그 화면을 연 때의 `check_relay` 결과를 넘기면 업스트림 목록과 `cloudVendors` 를 채운다 — 화면은 연 때 한 번 묻는다(규칙 11). 보안 저장소·네트워크를 쓰지 않는다.
@@ -342,18 +342,19 @@ CI 의 `ffi-bindings` 잡(macOS)이 다음을 돈다.
 - 레코드·열거 갈래(Kotlin `data class`)와 오류 갈래(`class X(...) : …Exception()`)의 필드 가운데 **글자를 담는 타입**이고 이름의 낱말이 내용을 뜻하는 목록 낱말 — `text`·`transcript`·`prompt`·`selection`·`raw`·`final`(D-72)·`original`(미리보기 조각의 원문, D-75 작업 C), 그리고 비밀을 뜻하는 `token`·`secret`·`uri`·`password`·`credential`(D-74 작업 F, 릴레이 토큰과 연결 URI)·`passphrase`·`link`·`invite`(D-75 작업 E, 동기화 키가 든 연결 코드·초대 링크와 복구 암호문구) — **로 시작하는** 것. `key` 는 넣지 않는다 — `keyPath`·`keyProblemProviders` 가 내용이 아닌 `String` 이라 늘 걸린다(API 키 값은 레코드에 싣지 않고 함수 인자로만 받는다). 둘 다 Kotlin 이 필드를 그대로 찍는 자리다(`toString()`, 예외 `message`).
     - 글자를 담는 타입: 타입 어디든 `kotlin.String`·`kotlin.ByteArray` 를 품는 것 — nullable, 중첩 `List`(`List<List<String>>`), `Map` 의 키·값, 그리고 그것을 가리키는 UniFFI 사용자 타입(`typealias Transcript = kotlin.String`, 같은 파일에서 찾는다). `textLen: UInt` 처럼 품지 않는 필드는 보지 않는다.
     - 이름은 camelCase 낱말로 나눠 본다: `finalText` → `final`·`text`, `rawPrompt` → `raw`·`prompt`. 낱말이 목록 낱말로 **시작하면** 걸리므로 복수형(`selections`)·파생형(`transcription`, `prompted`, `texture` 같은 우연한 겹침도)이 걸린다. 겹침으로 걸리면 이름을 바꾼다.
+- 함수·생성자의 **인자**(바인딩의 `fun`·`constructor`, 콜백 인터페이스 메서드 포함) 가운데 위와 같은 규칙(글자를 담는 타입 + 목록 낱말로 시작하는 이름)에 걸리는 것(2026-12-03, [판단 기록](../../superpowers/reports/2026-12-03-carryover.md)). 앱이 내용·비밀을 평범한 `String` 으로 들고 와 넘기는 자리다. 이 검사를 처음 돌렸을 때 `connect_relay(relay_id, uri: String)` 이 걸려 `uri` 를 `SensitiveText` 로 바꿨다(Android 파사드는 동기화 입구처럼 `CharSequence` 로 받아 감싼다).
 - `SensitiveText` 클래스가 `toString`·`equals`·`hashCode` 를 덮어쓰는 것. Rust 의 `Display`·`Debug`·`Eq`·`Hash` 를 UniFFI 로 내보내면 생긴다. `toString` 은 내용을 찍고, `equals`·`hashCode` 는 찍지는 않지만 내용 비교·해시를 Kotlin 에 연다(예: 같은 글인지 맞혀 보기, 해시를 로그에 남기기).
 
 **보지 않는 것** — 이름으로 고른 목록이라 리뷰를 대신하지 않는다(금지 의존 검사와 같은 한계):
 
 - 목록 낱말로 시작하지 않는 이름의 내용 필드(`body`, `content`, `note`, `value`, `selectedText` 의 `selected` 등). 그래서 내용을 담을 수 있는 `SettingValue.Text` 로 내용 칸(`llm.instructions`)을 받지 않도록 ffi 가 거절한다.
 - 이름은 무해한데 **타입이 내용인** 필드(내용을 담은 레코드를 `entry` 같은 이름으로 싣는 것), 그리고 다른 파일에 정의된 사용자 타입. 레코드 타입 자체가 무엇을 뜻하는지는 리뷰가 본다.
-- 함수 인자·반환값의 `String`(Kotlin 이 그 값을 로그에 넣는지는 앱 코드 몫). 동기화 비밀의 입구(`sync_connect`·`sync_connect_recovery`·`sync_set_recovery`·`sync_rotate_key`·`sync_recover_key`)가 모두 함수 인자라 새 낱말 `passphrase`·`link`·`invite` 가 실제로 지키는 것은 레코드 필드(`SyncLinkCodeView.linkCode`)뿐이다 — 그 인자를 `String` 으로 바꿔도 이 검사는 걸리지 않는다(D-75 작업 E 리뷰). 지금 그 인자는 `SensitiveText` 이고, 리뷰가 본다.
+- 함수 **반환값**의 `String`(Kotlin 이 그 값을 로그에 넣는지는 앱 코드 몫), 그리고 목록 낱말로 시작하지 않는 이름의 인자. 예: API 키 넣기 `set_api_key(name, value: String)` 의 `value` 는 키 값이지만 걸리지 않는다(`key` 를 목록에 넣지 않는 까닭은 위). 동기화 비밀의 입구(`sync_connect(input)` 등)도 `input` 은 목록 밖이라, 그 인자를 `String` 으로 되돌려도 걸리는 것은 `link`·`passphrase` 이름의 인자뿐이다 — 이름이 목록 밖인 인자는 리뷰가 본다.
 - Kotlin 앱 코드가 `expose()` 한 값을 로그·예외에 넣는 것(D-75 리뷰).
 - 일반 `class`(오류 갈래가 아닌 것)의 필드 — UniFFI 가 내는 공개 일반 클래스는 객체 핸들뿐이라 필드가 없다.
 - 검사는 생성 Kotlin 의 꼴(`data class X (` 다음 줄마다 ``var `이름`: 타입``)에 기댄다. uniffi 판을 올려 꼴이 바뀌면 아래 실증으로 다시 본다.
 
-검사를 고치거나 uniffi 판을 올린 뒤에는 생성물 사본에 걸려야 할 필드(`transcription: String`, `texts: List<List<String>>`, `rawText: ByteArray`, `finalText: Transcript`, `relayToken: String?`, `connectUri: String`, `secretValue: List<String>`, `linkCode: String`, `recoveryPassphrase: String?`, `inviteUrl: List<String>`)와 `SensitiveText` 의 `equals` 를 넣어 실패하는지 본다(판단 기록의 구분력 표).
+검사를 고치거나 uniffi 판을 올린 뒤에는 생성물 사본에 걸려야 할 필드(`transcription: String`, `texts: List<List<String>>`, `rawText: ByteArray`, `finalText: Transcript`, `relayToken: String?`, `connectUri: String`, `secretValue: List<String>`, `linkCode: String`, `recoveryPassphrase: String?`, `inviteUrl: List<String>`)와 인자(`syncConnectRecovery(link: kotlin.String, …)`, 여러 줄 인자 목록의 `passphrase: kotlin.String?`, 콜백 메서드의 `prompt: kotlin.String`), `SensitiveText` 의 `equals` 를 넣어 실패하는지 본다(판단 기록의 구분력 표).
 
 목록을 고치려면 스크립트의 `WORDS` 와 이 절을 함께 고친다. 내용 낱말과 겹치는 이름을 내용이 아닌 `String` 필드에 쓰고 싶으면 예외 목록을 두지 않고 이름을 바꾼다.
 

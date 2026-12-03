@@ -79,4 +79,4 @@ shasum -a 256 -c Talkloft_<version>_aarch64.dmg.sha256
 
 ## 라이선스
 
-MIT License. 자세한 내용은 [LICENSE](LICENSE) 를 보세요. 다른 프로젝트에서 가져온 코드와 모델은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 에 있습니다.
+MIT License. 자세한 내용은 [LICENSE](LICENSE) 를 보세요. 다른 프로젝트에서 가져온 코드와 모델은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 에 있습니다. 앱 안의 설정 → 정보에서 함께 든 라이선스를 모두 볼 수 있습니다.

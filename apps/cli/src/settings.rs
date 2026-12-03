@@ -367,6 +367,14 @@ fn run_import(data_dir_arg: Option<PathBuf>, args: ImportArgs) -> Result<()> {
         &ImportOptions::new(mode, platform),
     )
     .map_err(diagnostics_error)?;
+    // 쓰기 경로는 새로 들어오는 꼴 밖 릴레이 ID 를 거절한다. 미리보기(`--yes` 없음)에서도 같은 키·할 일을 먼저 알린다.
+    let mut after = current.settings.clone();
+    if after.apply(&imported.change).is_ok() {
+        let problems = talkloft_runtime::settings::new_relay_id_problems(&current.settings, &after);
+        if !problems.is_empty() {
+            return Err(diagnostics_error(talkloft_config::Diagnostics(problems)));
+        }
+    }
 
     let written = if let Some(store) = store.writable() {
         let written = write(

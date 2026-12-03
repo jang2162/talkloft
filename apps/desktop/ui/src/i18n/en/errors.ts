@@ -47,6 +47,7 @@ export const errors = {
     playground_engine: "Didn't run: cleanup or speech recognition couldn't be prepared. Check the API key and model",
     playground_save: "Didn't run: couldn't write the experiment results. Check write access to the data folder",
     playground_recording_gone: "The recording is gone (a dictation started or you left the screen). Record again",
+    notice_missing: "Couldn't find the license notice file. Reinstall the app",
     internal: "Something went wrong inside the app. Report it with diagnostics from Troubleshooting",
   },
   download: {

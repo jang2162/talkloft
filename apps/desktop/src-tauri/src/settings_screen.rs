@@ -598,13 +598,33 @@ impl FieldError {
 
     /// 쓰기 경로가 거부한 까닭. 설정 DB의 진단은 파일 자리에 몫 이름이 있다. 경고는 저장하지 않은 까닭이 아니라 뺀다.
     pub fn from_diagnostics(diagnostics: &talkloft_config::Diagnostics) -> Vec<Self> {
+        use talkloft_config::Segment;
         diagnostics
             .errors()
-            .map(|d| Self {
-                part: d.file.display().to_string(),
-                path: d.path.to_string(),
-                message: d.message.clone(),
-                code: None,
+            .map(|d| {
+                let path = d.path.to_string();
+                // 새 꼴 밖 릴레이 ID 의 거절은 화면 언어로 보이도록 코드를 단다(키와 할 일을 말한다).
+                // ID 에 점이 있으면 표시 경로는 `pipeline.relays["My.Relay"]` 라 칸에서 읽는다.
+                let code = match d.path.segments() {
+                    [
+                        Segment::Key(pipeline),
+                        Segment::Key(relays),
+                        Segment::Key(id),
+                    ] if pipeline == "pipeline"
+                        && relays == "relays"
+                        && d.message
+                            .starts_with(talkloft_runtime::settings::NEW_RELAY_ID_REFUSAL) =>
+                    {
+                        Some(FieldErrorCode::NewRelayId { id: id.clone() })
+                    }
+                    _ => None,
+                };
+                Self {
+                    part: d.file.display().to_string(),
+                    path,
+                    message: d.message.clone(),
+                    code,
+                }
             })
             .collect()
     }
@@ -1071,10 +1091,28 @@ pub struct ImportPreview {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ImportPrepared {
     Ready(ImportPreview),
-    /// 읽기·검증에 실패했다. 오류 위치(파일·줄·키 경로).
+    /// 읽기·검증에 실패했다. `messages` 는 오류 위치(파일·줄·키 경로)가 붙은 진단 줄, `errors` 는 화면이 지금 언어로
+    /// 보일 코드가 있는 거절(새 꼴 밖 릴레이 ID, `pipeline.relays.<id>`)이다. 둘 다 있으면 둘 다 보인다.
     Rejected {
         messages: Vec<String>,
+        errors: Vec<FieldError>,
     },
+}
+
+/// 가져오기 미리보기의 거절([`ImportPrepared::Rejected`] 의 몸).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportRejected {
+    pub messages: Vec<String>,
+    pub errors: Vec<FieldError>,
+}
+
+impl ImportRejected {
+    fn messages(messages: Vec<String>) -> Self {
+        Self {
+            messages,
+            errors: Vec::new(),
+        }
+    }
 }
 
 /// 고른 파일·폴더를 읽어 지금 저장된 값에 얹어 검증하고 미리보기를 만든다(쓰지 않는다).
@@ -1083,14 +1121,28 @@ pub fn prepare_import(
     merge: bool,
     stored: &Settings,
     platform: Platform,
-) -> Result<Imported, Vec<String>> {
-    let files = read_import_files(picked).map_err(|d| lines(&d.0))?;
+) -> Result<Imported, ImportRejected> {
+    let files = read_import_files(picked).map_err(|d| ImportRejected::messages(lines(&d.0)))?;
     let mode = if merge {
         ImportMode::Merge
     } else {
         ImportMode::Replace
     };
-    import(&files, stored, &ImportOptions::new(mode, platform)).map_err(|d| lines(&d.0))
+    let imported = import(&files, stored, &ImportOptions::new(mode, platform))
+        .map_err(|d| ImportRejected::messages(lines(&d.0)))?;
+    // 검증은 꼴 밖 릴레이 ID 를 경고로만 낸다. 쓰기 경로는 새로 들어오는 것을 거절하므로(host
+    // `new_relay_id_problems`) 미리보기에서 먼저 그 키와 할 일을 알린다 — 확인을 누른 뒤에야 실패하지 않게.
+    let mut after = stored.clone();
+    if after.apply(&imported.change).is_ok() {
+        let problems = talkloft_runtime::settings::new_relay_id_problems(stored, &after);
+        if !problems.is_empty() {
+            return Err(ImportRejected {
+                messages: Vec::new(),
+                errors: FieldError::from_diagnostics(&talkloft_config::Diagnostics(problems)),
+            });
+        }
+    }
+    Ok(imported)
 }
 
 /// 변경 기록 한 줄(config.md 「되돌리기」: 시각, 종류, 바뀐 몫).

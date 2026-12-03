@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, events, type Readiness, ROUTES } from "../bindings";
 import { commandErrorText, keyLabel } from "../format";
+import { About } from "./About";
 import { ApiKeys } from "./ApiKeys";
 import { Relay } from "./Relay";
 import { Sync } from "./Sync";
@@ -182,6 +183,8 @@ export function Settings() {
           <Relay />
         ) : route.section === "transfer" ? (
           <Transfer />
+        ) : route.section === "about" ? (
+          <About />
         ) : (
           <Home readiness={readiness} recordKeys={recordKeys} />
         )}

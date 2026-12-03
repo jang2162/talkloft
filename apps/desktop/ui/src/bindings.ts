@@ -230,8 +230,11 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	prepareSettingsImport: (folder: boolean, merge: boolean) => typedError<{
 	status: "ready",
 } & ImportPreview | 
-/**  읽기·검증에 실패했다. 오류 위치(파일·줄·키 경로). */
-{ status: "rejected"; messages: string[] } | null, CommandError>(__TAURI_INVOKE("prepare_settings_import", { folder, merge })),
+/**
+ *  읽기·검증에 실패했다. `messages` 는 오류 위치(파일·줄·키 경로)가 붙은 진단 줄, `errors` 는 화면이 지금 언어로
+ *  보일 코드가 있는 거절(새 꼴 밖 릴레이 ID, `pipeline.relays.<id>`)이다. 둘 다 있으면 둘 다 보인다.
+ */
+{ status: "rejected"; messages: string[]; errors: FieldError[] } | null, CommandError>(__TAURI_INVOKE("prepare_settings_import", { folder, merge })),
 	/**  미리보기를 확인하면 쓴다. 쓰기 경로가 지금 행을 다시 읽어 얹으므로 그사이 CLI 가 쓴 값을 덮어 잃지 않는다. */
 	applySettingsImport: (token: number) => typedError<Saved, CommandError>(__TAURI_INVOKE("apply_settings_import", { token })),
 	/**  변경 기록(가져오기·에이전트 적용·플레이그라운드 저장·되돌리기), 새 것부터. */
@@ -346,6 +349,9 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	 *  토큰은 그대로다 — 화면이 `token revoke` 안내를 보인다.
 	 */
 	relayDisconnect: () => typedError<RelayScreenView, CommandError>(__TAURI_INVOKE("relay_disconnect")),
+	aboutView: () => __TAURI_INVOKE<AboutView>("about_view"),
+	/**  고지 원문 하나. 큰 것(ONNX Runtime 고지 약 320 KB, Cargo 목록 약 380 KB)도 있어 화면이 펼칠 때만 부른다. */
+	licenseNotice: (id: NoticeId) => typedError<string, CommandError>(__TAURI_INVOKE("license_notice", { id })),
 };
 
 /** Events */
@@ -369,9 +375,15 @@ export const events = {
 /* Constants */
 export const PLAYGROUND_RECORD_LIMIT_S = 300 as const;
 
-export const ROUTES = {"api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","playground":"/playground","profiles":"/profiles","relay":"/relay","settings":"/settings","stats":"/stats","sync":"/sync","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
+export const ROUTES = {"about":"/about","api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","playground":"/playground","profiles":"/profiles","relay":"/relay","settings":"/settings","stats":"/stats","sync":"/sync","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
 
 /* Types */
+export type AboutView = {
+	/**  앱 판(Cargo 작업 공간 판, 앱·CLI 가 같다). */
+	version: string,
+	notices: NoticeId[],
+};
+
 /**  키 확인 결과와, 넣은 뒤 다시 읽은 키 상태. */
 export type ApiKeyChecked = {
 	check: KeyCheck,
@@ -547,6 +559,8 @@ export type CommandError =
  *  고른다.
  */
 { kind: "sync"; problem: string } | 
+/**  「정보」: 번들에 그 라이선스 고지 파일이 없거나 읽지 못했다(distribution.md 「라이선스 고지」). */
+{ kind: "notice_missing" } | 
 /**  앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등). */
 { kind: "internal" };
 
@@ -742,6 +756,11 @@ export type FieldErrorCode =
 { kind: "no_relay" } | 
 /**  릴레이 ID 가 꼴 밖이다(config `relay_id_problem`). 가져오기로 들어온 ID 로 다시 연결할 때 난다. */
 { kind: "relay_id" } | 
+/**
+ *  가져오기 등으로 **새로** 들어오는 릴레이 ID 가 꼴 밖이라 쓰기 경로가 거절했다(host `new_relay_id_problems`).
+ *  `id` 는 그 ID(키 `pipeline.relays.<id>`). 사람이 할 일은 파일에서 ID 를 꼴 안으로 바꿔 다시 가져오는 것이다.
+ */
+{ kind: "new_relay_id"; id: string } | 
 /**  연결 링크가 `talkloft-relay:` 로 시작하지 않는다. */
 { kind: "relay_uri_scheme" } | 
 /**  연결 링크의 판 번호를 읽지 못했다. */
@@ -892,8 +911,11 @@ export type ImportFailed = {
 export type ImportPrepared = {
 	status: "ready",
 } & ImportPreview | 
-/**  읽기·검증에 실패했다. 오류 위치(파일·줄·키 경로). */
-{ status: "rejected"; messages: string[] };
+/**
+ *  읽기·검증에 실패했다. `messages` 는 오류 위치(파일·줄·키 경로)가 붙은 진단 줄, `errors` 는 화면이 지금 언어로
+ *  보일 코드가 있는 거절(새 꼴 밖 릴레이 ID, `pipeline.relays.<id>`)이다. 둘 다 있으면 둘 다 보인다.
+ */
+{ status: "rejected"; messages: string[]; errors: FieldError[] };
 
 export type ImportPreview = {
 	/**  확인할 때 돌려줄 표. 미리보기를 다시 만들면 앞 표는 쓸 수 없다. */
@@ -1162,6 +1184,19 @@ export type Notice =
  *  취소는 알리지 않는다.
  */
 { kind: "relay_fallback"; reason: RelayFallbackReason; inserted: boolean };
+
+/**  번들에 실린 고지. 차례가 화면에 보이는 차례다. */
+export type NoticeId = 
+/**  저장소에 복사해 넣은 코드(Handy)와 Silero VAD·opus-rs·ONNX Runtime 의 고지(`THIRD_PARTY_NOTICES.md`). */
+"third_party" | 
+/**  ONNX Runtime 1.24.2 `LICENSE`(MIT). */
+"onnx_runtime_license" | 
+/**  ONNX Runtime 1.24.2 `ThirdPartyNotices.txt`(정적으로 들어간 protobuf·abseil 등). */
+"onnx_runtime_notices" | 
+/**  Cargo 의존 목록(`notices/cargo-licenses.txt`, `scripts/gen-licenses.sh`). */
+"cargo_licenses" | 
+/**  화면 코드의 npm 의존 목록(`notices/npm-licenses.txt`). */
+"npm_licenses";
 
 /**  숫자 칸(`stats.typing_cpm`). */
 export type NumberSetting = {

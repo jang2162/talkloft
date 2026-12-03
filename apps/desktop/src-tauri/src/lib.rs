@@ -6,6 +6,7 @@
 //! - [`settings_screen`]: 1단계 설정 화면(칸마다 쓰기 경로로 저장, 가져오기·내보내기·되돌리기, API 키, 내용 디버그 버튼).
 //! - [`commands`], [`events`]: 화면(React)과 주고받는 것. 타입은 [`specta_builder`] 가 `ui/src/bindings.ts` 로 낸다.
 
+pub mod about;
 pub mod commands;
 pub mod content_debug;
 pub mod default_profile_name;
@@ -146,6 +147,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             relay::relay_connect,
             relay::relay_check,
             relay::relay_disconnect,
+            about::about_view,
+            about::license_notice,
         ])
         .events(collect_events![
             events::PillState,

@@ -90,6 +90,11 @@ impl CapturedLogs {
         self.0.lock().unwrap().clone()
     }
 
+    /// 지금까지 모은 줄을 한 줄씩 이은 글. `contains`·`matches` 로 볼 때 쓴다.
+    pub fn text(&self) -> String {
+        self.lines().join("\n")
+    }
+
     fn push(&self, line: String) {
         self.0.lock().unwrap().push(line);
     }

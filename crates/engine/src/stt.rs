@@ -750,6 +750,7 @@ fn run_options(request: &SttRequest, capabilities: SttCapabilities, model: &str)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use talkloft_core::test_support::{capture_logs, run_log_child};
 
     fn request() -> SttRequest {
         SttRequest {
@@ -839,56 +840,6 @@ mod tests {
         assert!(reload.load(Ordering::SeqCst));
     }
 
-    const LOG_CHILD_ENV: &str = "TALKLOFT_ENGINE_LOG_CHILD";
-
-    /// 로그를 보는 시험의 몸통 `child`(ignored)를 이 시험 바이너리의 자식 프로세스로 돌린다(runtime `settings/tests.rs`
-    /// 와 같은 방식). 범위 구독자(`set_default`)로 보면, 병렬로 도는 다른 시험이 구독자 없이 같은 로그 자리를 먼저
-    /// 지날 때 tracing 이 그 자리를 「받는 구독자 없음」으로 기억해 두어 줄이 가끔 빠진다.
-    fn run_log_child(child: &str) {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--ignored",
-                "--exact",
-                child,
-                "--nocapture",
-                "--test-threads=1",
-            ])
-            .env(LOG_CHILD_ENV, "1")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success() && stdout.contains(&format!("test {child} ... ok")),
-            "{stdout}\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    /// 자식 프로세스에서 `info` 이상 로그를 전역 구독자로 모은다. 돌려준 함수가 지금까지 모은 글을 낸다.
-    /// 자식이 아니면(그냥 `--ignored` 로 돈 것) `None` 이다.
-    fn capture_logs() -> Option<impl Fn() -> String> {
-        std::env::var_os(LOG_CHILD_ENV)?;
-        #[derive(Clone, Default)]
-        struct Buf(Arc<std::sync::Mutex<Vec<u8>>>);
-        impl std::io::Write for Buf {
-            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(b);
-                Ok(b.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let buf = Buf::default();
-        let writer = buf.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
-        tracing::subscriber::set_global_default(subscriber).unwrap();
-        Some(move || String::from_utf8(buf.0.lock().unwrap().clone()).unwrap())
-    }
-
     /// 다시 올린 뒤 준비 운전에 든 시간을 남긴다(처음 올릴 때처럼). 그만큼 그 발화가 늦어진다.
     #[test]
     fn the_reload_warm_up_time_is_logged() {
@@ -907,7 +858,7 @@ mod tests {
         calls.run(&reload, Ok(Duration::from_millis(420))).unwrap();
         calls.run(&reload, Ok(Duration::from_millis(999))).unwrap();
 
-        let logs = logs();
+        let logs = logs.text();
         assert_eq!(
             logs.matches("reloaded model warmed up").count(),
             1,
@@ -932,7 +883,7 @@ mod tests {
         log_unused_fields("qwen3-asr", stt_capabilities("qwen3_asr", true, true));
         log_unused_fields("no-prompt", stt_capabilities("other", true, false));
         log_unused_fields("bare", stt_capabilities("other", false, false));
-        let logs = logs();
+        let logs = logs.text();
         let lines: Vec<&str> = logs
             .lines()
             .filter(|l| l.contains("model takes no"))

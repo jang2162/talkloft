@@ -308,6 +308,44 @@ fn stability_line_counts_unconfirmed_and_not_inserted() {
     );
 }
 
+/// 다른 기기에서 받은 기록(재는 값이 빈 행)을 뺀 수(D-82)는 0 이 아닐 때만 텍스트 출력에 한 줄로 보인다.
+#[test]
+fn received_rows_left_out_of_measured_values_get_one_line() {
+    const LINE: &str = "다른 기기에서 받은 기록은 재는 값이 없어 뺐다";
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    common::settings_db(&data_dir, &[]);
+    let store = Store::open(data_dir.join("talkloft.db")).unwrap();
+    let device = store.register_device("host").unwrap().id;
+    put(&store, device, inserted("이 기기", "chat"));
+    drop(store);
+    let text = stdout(&talkloft(&data_dir, &[]));
+    assert!(!text.contains(LINE), "뺀 것이 없으면 숨긴다: {text}");
+
+    let store = Store::open(data_dir.join("talkloft.db")).unwrap();
+    // 받은 발화: 재는 값(`audio_ms` 등)이 비었다. 하나는 미리보기로 입력됐다.
+    for preview in [false, true, true] {
+        let mut received = inserted("받은 발화", "chat");
+        received.audio_ms = None;
+        received.latency_ms = None;
+        if preview {
+            received.output_mode = Some(talkloft_store::OutputMode::Preview);
+        }
+        put(&store, device, received);
+    }
+    drop(store);
+    let v = json_out(&talkloft(&data_dir, &["--json"]));
+    assert_eq!(v["saved"]["unmeasured"], 3);
+    assert_eq!(v["quality"]["preview_unmeasured"], 2);
+    let out = talkloft(&data_dir, &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(
+        text.contains(&format!("{LINE}: 절약한 시간 3건, 미리보기 수정 2건")),
+        "{text}"
+    );
+}
+
 #[test]
 fn does_not_write_the_history_db() {
     let f = fixture();

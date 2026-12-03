@@ -15,6 +15,7 @@ use super::*;
 use crate::secrets::{MemorySecretStore, SecretStore};
 use crate::settings::Edit;
 use crate::{Host, HostOptions, Secrets, SettingsSource};
+use talkloft_core::test_support::{capture_logs, run_log_child};
 
 const ACCOUNT: &str = "01JACCOUNT0000000000000000";
 
@@ -1311,49 +1312,20 @@ async fn disconnecting_forgets_every_key_secret() {
     }
 }
 
-const CANARY_CHILD: &str =
-    "sync::tests::rotation_and_recovery_leave_no_secret_in_logs_or_output_child";
-const CANARY_ENV: &str = "TALKLOFT_SYNC_CANARY_CHILD";
-
 /// 카나리아: 동기화 키(옛·새)·복구 암호문구·복구본의 암호문이 키 교체·복구 중의 로그(가장 자세한 단계까지)와 화면·CLI 가
 /// 내보내는 값(상태, 교체 결과, 동기화 결과의 JSON), 변경 기록 어디에도 없다. 로그는 이 시험 바이너리를 자식 프로세스로
-/// 다시 띄워 전역 구독자로 본다(settings::tests 의 같은 방식, 병렬 시험이 로그 자리를 먼저 지나 빠지지 않게).
+/// 다시 띄워 전역 구독자로 본다(`talkloft_core::test_support`, 병렬 시험이 로그 자리를 먼저 지나 빠지지 않게).
 #[test]
 fn rotation_and_recovery_leave_no_secret_in_logs_or_output() {
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--ignored",
-            "--exact",
-            CANARY_CHILD,
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env(CANARY_ENV, "1")
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains(&format!("test {CANARY_CHILD} ... ok")),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    run_log_child("sync::tests::rotation_and_recovery_leave_no_secret_in_logs_or_output_child");
 }
 
 #[test]
 #[ignore = "자식 프로세스 전용: rotation_and_recovery_leave_no_secret_in_logs_or_output 이 띄운다"]
 fn rotation_and_recovery_leave_no_secret_in_logs_or_output_child() {
-    if std::env::var_os(CANARY_ENV).is_none() {
+    let Some(captured) = capture_logs() else {
         return;
-    }
-    let captured = Captured::default();
-    tracing::subscriber::set_global_default(
-        tracing_subscriber::fmt()
-            .with_writer(captured.clone())
-            .with_max_level(tracing::Level::TRACE)
-            .with_ansi(false)
-            .finish(),
-    )
-    .unwrap();
+    };
     let canary = "canary-passphrase-4f1c9e";
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1390,7 +1362,7 @@ fn rotation_and_recovery_leave_no_secret_in_logs_or_output_child() {
             exposed.push(format!("{:?}", d.host.settings_changes(50).unwrap()));
         }
         let recovery = server.recovery().unwrap();
-        exposed.push(String::from_utf8(captured.0.lock().unwrap().clone()).unwrap());
+        exposed.push(captured.text());
         let text = exposed.join("\n");
         assert!(text.contains("sync key changed"), "the log was captured");
         for (what, needle) in [
@@ -1402,29 +1374,6 @@ fn rotation_and_recovery_leave_no_secret_in_logs_or_output_child() {
             assert!(!text.contains(&needle), "{what} leaked");
         }
     });
-}
-
-/// 로그를 모아 두는 쓰기 대상.
-#[derive(Clone, Default)]
-struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for Captured {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
-    type Writer = Self;
-
-    fn make_writer(&'a self) -> Self {
-        self.clone()
-    }
 }
 
 /// 리뷰 F2: 복구 초대로 붙어 암호문구를 틀린 새 기기(키 없이 연결됨)가 뒤에 맞히면 `fresh` 다 — 화면이 몫 고르기와 첫

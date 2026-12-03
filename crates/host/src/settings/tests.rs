@@ -10,6 +10,7 @@ use talkloft_config::settings::{ExportOptions, export, read_import_files};
 use talkloft_store::{SettingsStore, UnixMillis};
 
 use super::*;
+use talkloft_core::test_support::{capture_logs, run_log_child};
 
 const PLATFORM: Platform = Platform::MacOs;
 
@@ -637,75 +638,23 @@ fn a_transient_read_error_is_retried_on_the_next_poll() {
     assert!(app.poll().is_none());
 }
 
-/// 로그를 모아 두는 쓰기 대상.
-#[derive(Clone, Default)]
-struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for Captured {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
-    type Writer = Self;
-
-    fn make_writer(&'a self) -> Self {
-        self.clone()
-    }
-}
-
-const CHILD: &str = "settings::tests::a_db_that_stays_broken_warns_once_per_commit_child";
-const CHILD_ENV: &str = "TALKLOFT_SETTINGS_LOG_CHILD";
-
 /// 설정 DB가 깨진 채로 있으면 감시가 2초마다 다시 읽는다. 같은 커밋(`data_version`)의 깨짐은 처음만 `warn`, 그 뒤는
 /// `debug` 다(한 시간이면 1800줄). 다시 읽기에 성공한 뒤 다시 깨지면 다시 `warn` 이다.
 ///
-/// 로그는 이 시험 바이너리를 자식 프로세스로 다시 띄워 전역 구독자로 본다(tests/logging.rs 와 같은 방식).
+/// 로그는 이 시험 바이너리를 자식 프로세스로 다시 띄워 전역 구독자로 본다(`talkloft_core::test_support`).
 /// 범위 구독자(`with_default`)로 보면, 병렬로 도는 다른 시험이 구독자 없이 같은 `warn!` 자리를 먼저 지날 때
 /// tracing 이 그 자리를 「받는 구독자 없음」으로 기억해 두어 `warn` 이 가끔 빠진다.
 #[test]
 fn a_db_that_stays_broken_warns_once_per_commit() {
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--ignored",
-            "--exact",
-            CHILD,
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env(CHILD_ENV, "1")
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains(&format!("test {CHILD} ... ok")),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    run_log_child("settings::tests::a_db_that_stays_broken_warns_once_per_commit_child");
 }
 
 #[test]
 #[ignore = "자식 프로세스 전용: a_db_that_stays_broken_warns_once_per_commit 이 띄운다"]
 fn a_db_that_stays_broken_warns_once_per_commit_child() {
-    if std::env::var_os(CHILD_ENV).is_none() {
+    let Some(captured) = capture_logs() else {
         return;
-    }
-    let captured = Captured::default();
-    tracing::subscriber::set_global_default(
-        tracing_subscriber::fmt()
-            .with_writer(captured.clone())
-            .with_max_level(tracing::Level::DEBUG)
-            .with_ansi(false)
-            .without_time()
-            .finish(),
-    )
-    .unwrap();
+    };
 
     let (_dir, path) = temp();
     let mut app = open(&path).db;
@@ -735,7 +684,7 @@ fn a_db_that_stays_broken_warns_once_per_commit_child() {
         assert!(app.poll_with(broken).is_none());
     }
 
-    let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let text = captured.text();
     let levels: Vec<_> = text
         .lines()
         .filter(|line| line.contains("settings not reread"))

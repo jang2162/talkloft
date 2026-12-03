@@ -570,33 +570,16 @@ async fn a_failed_connect_leaves_neither_a_token_nor_a_relay_entry() {
 
 const LOG_CHILD: &str =
     "relay_tests::connect_and_check_failures_keep_the_token_out_of_the_log_child";
-const LOG_CHILD_ENV: &str = "TALKLOFT_FFI_RELAY_LOG_CHILD";
 
 /// 연결·연결 확인의 실패 길이 토큰을 로그에 남기지 않는다. 로그 출구는 Kotlin 의 logcat 자리([`crate::tests::Captured`])다.
 ///
 /// 로그는 이 시험 바이너리를 자식 프로세스로 다시 띄워 전역 구독자(`install_log_sink`, Android 와 같은 길)로 본다
-/// (host `settings::tests`·`sync::tests` 와 같은 방식). 범위 구독자(`with_default`)로 보면, 병렬로 도는 다른 시험이
+/// (`talkloft_core::test_support::run_log_child`). 범위 구독자(`with_default`)로 보면, 병렬로 도는 다른 시험이
 /// 구독자 없이 같은 `info!`·`warn!` 자리를 먼저 지날 때 tracing 이 그 자리를 「받는 구독자 없음」으로 기억해 두어 줄이
 /// 빠진다 — 빠진 줄은 토큰이 있어도 보이지 않고, 너무 많이 빠지면 줄 수 단언이 가끔 실패한다(2026-11-28 판단 기록).
 #[test]
 fn connect_and_check_failures_keep_the_token_out_of_the_log() {
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--ignored",
-            "--exact",
-            LOG_CHILD,
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env(LOG_CHILD_ENV, "1")
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains(&format!("test {LOG_CHILD} ... ok")),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    talkloft_core::test_support::run_log_child(LOG_CHILD);
 }
 
 #[test]
@@ -604,7 +587,8 @@ fn connect_and_check_failures_keep_the_token_out_of_the_log() {
 fn connect_and_check_failures_keep_the_token_out_of_the_log_child() {
     use secrecy::SecretString;
 
-    if std::env::var_os(LOG_CHILD_ENV).is_none() {
+    // 구독자는 `capture_logs` 대신 Android 와 같은 `install_log_sink` 로 건다. 자식인지만 도우미의 환경 변수로 본다.
+    if std::env::var_os(talkloft_core::test_support::LOG_CHILD_ENV).is_none() {
         return;
     }
     const CANARY: &str = "CANARYrelaytoken_0123456789";

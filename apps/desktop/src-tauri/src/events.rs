@@ -336,6 +336,8 @@ pub mod route {
     pub const TRANSFER: &str = "/transfer";
     /// 「통계」(stats-dashboard.md 「화면」, D-18).
     pub const STATS: &str = "/stats";
+    /// 「정보」: 앱 판과 라이선스 고지(distribution.md 「라이선스 고지」).
+    pub const ABOUT: &str = "/about";
     const EDIT: &str = "/edit";
     const ONBOARDING: &str = "/onboarding";
 
@@ -354,6 +356,7 @@ pub mod route {
         pub relay: &'static str,
         pub transfer: &'static str,
         pub stats: &'static str,
+        pub about: &'static str,
         pub edit: &'static str,
         pub onboarding: &'static str,
     }
@@ -371,6 +374,7 @@ pub mod route {
         relay: RELAY,
         transfer: TRANSFER,
         stats: STATS,
+        about: ABOUT,
         edit: EDIT,
         onboarding: ONBOARDING,
     };

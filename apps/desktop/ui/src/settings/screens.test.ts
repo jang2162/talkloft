@@ -12,6 +12,7 @@ const { renderToStaticMarkup } = await import("react-dom/server");
 const { setLang } = await import("../i18n/index.ts");
 const { ApiKeys, KeyRow } = await import("./ApiKeys.tsx");
 const { Troubleshoot } = await import("./Troubleshoot.tsx");
+const { About, AboutBody } = await import("./About.tsx");
 const { Transfer, HistoryPanel } = await import("./Transfer.tsx");
 const { Dictionary, Terms, Rules } = await import("./Dictionary.tsx");
 const { History, HistoryRow } = await import("./History.tsx");
@@ -224,4 +225,20 @@ test("받아쓰기 언어 묶음과 「팩에서」 묶음: 두 언어로", asyn
     ["From the Korean pack", "Use the pack dictionary", "Overridden by my dictionary", "Pack value changed", "Keep mine", "Remove my entry", "Turn on", "Not in this device's packs"],
     ["리액트", "깃헙"],
   );
+});
+
+test("정보: 판과 고지 다섯 개를 두 언어로, 원문은 「보기」를 누를 때만 읽는다", () => {
+  both(createElement(About), ["정보"], ["About"]);
+  const view = {
+    version: "0.1.0",
+    notices: ["third_party", "onnx_runtime_license", "onnx_runtime_notices", "cargo_licenses", "npm_licenses"],
+  };
+  both(
+    createElement(AboutBody, { view }),
+    ["Talkloft 0.1.0", "MIT 라이선스", "라이선스", "ONNX Runtime 1.24.2 제3자 고지", "Rust 라이브러리", "화면 라이브러리", "보기"],
+    ["Talkloft 0.1.0", "MIT licensed", "Licenses", "ONNX Runtime 1.24.2 third-party notices", "Rust libraries", "Window libraries", "View"],
+  );
+  // 펼친 원문(<pre>)은 처음 그림에 없다.
+  setLang("ko");
+  assert.doesNotMatch(renderToStaticMarkup(createElement(AboutBody, { view }) as never), /notice-text/);
 });

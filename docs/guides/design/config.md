@@ -468,7 +468,7 @@ flowchart LR
 | 받아쓰기 | 플레이그라운드([D-69](../../adr/d-69-desktop-playground.md), [플레이그라운드](playground.md) 「데스크톱 화면」) | |
 | 활동 | 기록 | |
 | 활동 | 통계 | |
-| 관리 | API 키, 동기화([D-71](../../adr/d-71-self-hosted-sync.md)), 릴레이([D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md), [모델 릴레이와 통합 처리](relay.md) 「데스크톱 화면(작업 E)」), 가져오기·내보내기, 문제 해결 | |
+| 관리 | API 키, 동기화([D-71](../../adr/d-71-self-hosted-sync.md)), 릴레이([D-74](../../adr/d-74-model-relay-and-integrated-pipeline.md), [모델 릴레이와 통합 처리](relay.md) 「데스크톱 화면(작업 E)」), 가져오기·내보내기, 문제 해결, 정보(앱 판과 라이선스 고지, [배포](distribution.md) 「라이선스 고지」) | |
 
 - 내비는 위 네 묶음이고 묶음 제목과 항목마다 SVG 아이콘을 둔다. 내비 아래에 준비 상태와 녹음 단축키를 늘 보인다. 기록 항목 옆 숫자는 「주의 필요」 발화 수다([저장소](storage.md) 「수정을 어떻게 수집하나」).
 - 설정 도우미(첫 실행 안내)는 내비에 없다. 홈의 상태 카드·바로가기와 준비 상태 할 일에서 연다([첫 실행 안내](onboarding.md) 「준비 상태와 다시 실행」).

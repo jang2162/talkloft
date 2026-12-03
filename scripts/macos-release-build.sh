@@ -149,6 +149,8 @@ if [[ "$step" != "package" ]]; then
     echo "error: 번들에 silero_vad_v4.onnx 가 없다(models.md 「카탈로그」)." >&2
     exit 1
   fi
+  # 라이선스 고지(THIRD_PARTY_NOTICES.md, ONNX Runtime 원문, Cargo·npm 의존 목록)가 원본과 같게 실렸는지(distribution.md 「라이선스 고지」).
+  scripts/check-bundle-notices.sh "$app"
   # CLI 는 번들 안에 둔다. 설정 창의 「CLI 설치」가 이 경로에 링크를 건다(D-21).
   cp target/release/talkloft "$app/Contents/MacOS/talkloft"
 fi
@@ -161,6 +163,8 @@ if [[ ! -x "$app/Contents/MacOS/talkloft-app" || ! -x "$app/Contents/MacOS/talkl
   echo "error: $app 에 앱·CLI 실행 파일이 없다. 먼저 TALKLOFT_RELEASE_STEP=build 로 번들을 만든다." >&2
   exit 1
 fi
+# 서명하면 번들을 더 고칠 수 없다. 서명 전에 고지가 실린 번들인지 한 번 더 본다(package 만 따로 돌 때).
+scripts/check-bundle-notices.sh "$app"
 
 # --- 서명 -------------------------------------------------------------------
 # 안쪽 실행 파일부터 서명하고 번들을 마지막에 서명한다(--deep 으로 서명하지 않는다).

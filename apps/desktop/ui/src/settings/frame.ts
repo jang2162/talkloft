@@ -39,6 +39,8 @@ export function navGroups(): { title: string | null; items: NavItem[] }[] {
         item("relay", nav.relay, "relay"),
         item("transfer", nav.transfer, "swap"),
         item("troubleshoot", nav.troubleshoot, "wrench"),
+        // 「정보」(판·라이선스 고지)는 관리 묶음 끝이다(distribution.md 「라이선스 고지」).
+        item("about", nav.about, "info"),
       ],
     },
   ];

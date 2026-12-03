@@ -63,7 +63,7 @@ test("src-tauri 가 여는 경로(바인딩 ROUTES)마다 그 화면이 열린�
   assert.deepEqual(parseRoute(hrefOf(onboardingRoute("model"))), { section: "onboarding", step: "model" });
   assert.deepEqual(parseRoute(hrefOf(editRoute("01ABC", "fix_last"))), { section: "edit", id: "01ABC", source: "fix_last" });
   // 일반 말고는 모두 다른 화면이다(한 경로가 일반으로 떨어지면 메뉴가 엉뚱한 화면을 연다).
-  for (const key of ["history", "troubleshoot", "onboarding", "edit", "settings", "dictionary", "api_keys", "transfer"]) {
+  for (const key of ["history", "troubleshoot", "onboarding", "edit", "settings", "dictionary", "api_keys", "transfer", "about"]) {
     assert.notEqual(ROUTES[key], ROUTES.home, key);
   }
 });

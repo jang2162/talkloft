@@ -44,6 +44,7 @@ export type Section =
   | "history"
   | "stats"
   | "troubleshoot"
+  | "about"
   | "onboarding";
 
 export type Route =
@@ -60,6 +61,7 @@ export type Route =
   | { section: "stats" }
   | { section: "edit"; id: string; source: "history_edit" | "fix_last" }
   | { section: "troubleshoot" }
+  | { section: "about" }
   | { section: "onboarding"; step: string | null };
 
 // 경로는 src-tauri `events::route::ROUTES` 가 원천이다(바인딩으로 받는다). 트레이·`fix_last` 가 여는 경로와 이 라우터가
@@ -90,6 +92,7 @@ export function parseRoute(hash: string): Route {
   if (section === first(ROUTES.relay)) return { section: "relay" };
   if (section === first(ROUTES.transfer)) return { section: "transfer" };
   if (section === first(ROUTES.troubleshoot)) return { section: "troubleshoot" };
+  if (section === first(ROUTES.about)) return { section: "about" };
   if (section === first(ROUTES.onboarding)) return { section: "onboarding", step: rest[0] ?? null };
   if (section === first(ROUTES.edit)) {
     return rest[0]

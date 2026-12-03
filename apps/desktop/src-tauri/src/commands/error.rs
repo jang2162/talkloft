@@ -104,6 +104,8 @@ pub enum CommandError {
     /// 동기화(D-71): `problem` 은 `SyncProblem::kind`(`unreachable`, `unauthorized`, `insecure_http` 등)다. 화면이 문구를
     /// 고른다.
     Sync { problem: String },
+    /// 「정보」: 번들에 그 라이선스 고지 파일이 없거나 읽지 못했다(distribution.md 「라이선스 고지」).
+    NoticeMissing,
     /// 앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등).
     Internal,
 }

@@ -346,6 +346,9 @@ warnings: string[] } | { status: "rejected"; errors: FieldError[] } | null, Comm
 	 *  토큰은 그대로다 — 화면이 `token revoke` 안내를 보인다.
 	 */
 	relayDisconnect: () => typedError<RelayScreenView, CommandError>(__TAURI_INVOKE("relay_disconnect")),
+	aboutView: () => __TAURI_INVOKE<AboutView>("about_view"),
+	/**  고지 원문 하나. 큰 것(ONNX Runtime 고지 약 320 KB, Cargo 목록 약 380 KB)도 있어 화면이 펼칠 때만 부른다. */
+	licenseNotice: (id: NoticeId) => typedError<string, CommandError>(__TAURI_INVOKE("license_notice", { id })),
 };
 
 /** Events */
@@ -369,9 +372,15 @@ export const events = {
 /* Constants */
 export const PLAYGROUND_RECORD_LIMIT_S = 300 as const;
 
-export const ROUTES = {"api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","playground":"/playground","profiles":"/profiles","relay":"/relay","settings":"/settings","stats":"/stats","sync":"/sync","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
+export const ROUTES = {"about":"/about","api_keys":"/keys","dictionary":"/dictionary","edit":"/edit","history":"/history","home":"/","onboarding":"/onboarding","playground":"/playground","profiles":"/profiles","relay":"/relay","settings":"/settings","stats":"/stats","sync":"/sync","transfer":"/transfer","troubleshoot":"/troubleshoot"} as const;
 
 /* Types */
+export type AboutView = {
+	/**  앱 판(Cargo 작업 공간 판, 앱·CLI 가 같다). */
+	version: string,
+	notices: NoticeId[],
+};
+
 /**  키 확인 결과와, 넣은 뒤 다시 읽은 키 상태. */
 export type ApiKeyChecked = {
 	check: KeyCheck,
@@ -547,6 +556,8 @@ export type CommandError =
  *  고른다.
  */
 { kind: "sync"; problem: string } | 
+/**  「정보」: 번들에 그 라이선스 고지 파일이 없거나 읽지 못했다(distribution.md 「라이선스 고지」). */
+{ kind: "notice_missing" } | 
 /**  앱 안의 오류(작업 스레드가 멈춤, 화면이 모르는 값을 보냄 등). */
 { kind: "internal" };
 
@@ -1162,6 +1173,19 @@ export type Notice =
  *  취소는 알리지 않는다.
  */
 { kind: "relay_fallback"; reason: RelayFallbackReason; inserted: boolean };
+
+/**  번들에 실린 고지. 차례가 화면에 보이는 차례다. */
+export type NoticeId = 
+/**  저장소에 복사해 넣은 코드(Handy)와 Silero VAD·opus-rs·ONNX Runtime 의 고지(`THIRD_PARTY_NOTICES.md`). */
+"third_party" | 
+/**  ONNX Runtime 1.24.2 `LICENSE`(MIT). */
+"onnx_runtime_license" | 
+/**  ONNX Runtime 1.24.2 `ThirdPartyNotices.txt`(정적으로 들어간 protobuf·abseil 등). */
+"onnx_runtime_notices" | 
+/**  Cargo 의존 목록(`notices/cargo-licenses.txt`, `scripts/gen-licenses.sh`). */
+"cargo_licenses" | 
+/**  화면 코드의 npm 의존 목록(`notices/npm-licenses.txt`). */
+"npm_licenses";
 
 /**  숫자 칸(`stats.typing_cpm`). */
 export type NumberSetting = {

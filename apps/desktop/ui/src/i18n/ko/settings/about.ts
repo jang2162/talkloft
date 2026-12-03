@@ -30,7 +30,7 @@ export const about = {
       network: "GitHub 에 연결하지 못했어요. 네트워크를 확인한 뒤 다시 확인해 주세요",
       bad_signature: "받은 업데이트 파일의 서명이 Talkloft 의 서명과 맞지 않아 설치하지 않았어요. 파일이 바뀌었을 수 있어요",
       bad_manifest: "새 판 정보를 읽지 못했어요. 잠시 뒤 다시 확인해 주세요",
-      no_release: "GitHub 에 자동 업데이트 정보(latest.json)가 없어요. 새 판은 GitHub Releases 에서 직접 받으세요",
+      no_release: "GitHub 에서 받을 수 있는 자동 업데이트 정보(latest.json)가 없어요(아직 게시되지 않았거나 공개되지 않은 저장소). 새 판은 GitHub Releases 에서 직접 받으세요",
       no_build_for_this_device: "새 판에 이 Mac 용 파일이 없어요",
       not_installable: "설치한 앱에서 연 것이 아니라 업데이트를 받지 않았어요(개발 실행)",
       other: "업데이트하지 못했어요. 문제 해결의 진단 정보로 알려 주세요",

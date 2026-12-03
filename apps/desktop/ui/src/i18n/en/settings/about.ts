@@ -29,7 +29,7 @@ export const about = {
       network: "Couldn't connect to GitHub. Check your network and try again",
       bad_signature: "The downloaded update's signature doesn't match Talkloft's, so it wasn't installed. The file may have been altered",
       bad_manifest: "Couldn't read the new-version info. Try again in a moment",
-      no_release: "GitHub has no auto-update info (latest.json). Download new versions from GitHub Releases",
+      no_release: "GitHub has no auto-update info (latest.json) this app can download (not published yet, or the repository isn't public). Download new versions from GitHub Releases",
       no_build_for_this_device: "The new version has no file for this Mac",
       not_installable: "Not downloaded because this isn't the installed app (a development run)",
       other: "Couldn't update. Report it with the diagnostics in Troubleshoot",

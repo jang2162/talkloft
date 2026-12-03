@@ -9,6 +9,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 script="$repo_root/scripts/macos-updater-artifacts.sh"
 release="$repo_root/scripts/macos-release-build.sh"
+kind="$repo_root/scripts/codesign-kind.sh"
 tauri="$repo_root/apps/desktop/ui/node_modules/.bin/tauri"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -59,6 +60,55 @@ expect 0 "출시 스크립트 updater 단계: 비밀값 없이 건너뛴다" run
 check "출시 스크립트가 건너뛴 까닭을 알린다" grep -q "자동 업데이트 산출물" "$work/out"
 expect 1 "출시 스크립트: 비밀키만 있으면 실패한다" env -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD TAURI_SIGNING_PRIVATE_KEY=x TALKLOFT_RELEASE_STEP=updater "$release"
 expect 1 "출시 스크립트: 암호만 있으면 실패한다" env -u TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD=x TALKLOFT_RELEASE_STEP=updater "$release"
+
+# --- 서명 종류 판정(scripts/codesign-kind.sh) ---------------------------------------
+# 출시 스크립트는 Developer ID 로 서명한 번들만 자동 업데이트로 내보낸다. 아래 출력은 실제 `codesign -dvv` 의 꼴이다
+# (Developer ID 는 /Applications 의 공증 앱, 임시 서명은 `codesign -s -` 한 번들에서 옮겼다).
+kind_is() {
+  local want=$1 got
+  got="$("$kind" <<<"$2")"
+  [[ "$got" == "$want" ]] || { echo "  got $got" >&2; return 1; }
+}
+developer_id_dvv='Executable=/Applications/Example.app/Contents/MacOS/Example
+Identifier=com.example.app
+Format=app bundle with Mach-O thin (arm64)
+CodeDirectory v=20500 size=637 flags=0x10000(runtime) hashes=9+7 location=embedded
+Signature size=8974
+Authority=Developer ID Application: Example LLC (ABCDE12345)
+Authority=Developer ID Certification Authority
+Authority=Apple Root CA
+Timestamp=Dec 2, 2026 at 7:53:47 PM
+Notarization Ticket=stapled
+TeamIdentifier=ABCDE12345'
+# 같은 앱의 `-dv` 출력: Authority 줄이 없다(예전 출시 스크립트가 이것으로 판정해 서명한 판도 건너뛰었다).
+developer_id_dv="$(grep -v -e '^Authority=' -e '^Timestamp=' -e '^Signature size=' <<<"$developer_id_dvv")"
+adhoc_dvv='Executable=/tmp/X.app/Contents/MacOS/x
+Identifier=t.x
+CodeDirectory v=20400 size=284 flags=0x2(adhoc) hashes=3+3 location=embedded
+Signature=adhoc
+TeamIdentifier=not set'
+apple_development_dvv='Executable=/tmp/X.app/Contents/MacOS/x
+Signature size=4797
+Authority=Apple Development: someone@example.com (ABCDE12345)
+Authority=Apple Worldwide Developer Relations Certification Authority
+Authority=Apple Root CA'
+# 잎이 아닌 줄에만 「Developer ID Application」이 든 꼴(잎 인증서가 다른 것)은 Developer ID 가 아니다.
+other_leaf_dvv='Authority=Apple Development: someone@example.com (ABCDE12345)
+Authority=Developer ID Application: Example LLC (ABCDE12345)'
+check "Developer ID 서명(-dvv)은 developer_id" kind_is developer_id "$developer_id_dvv"
+check "Developer ID 서명이라도 -dv 출력이면 developer_id 가 아니다(Authority 없음)" kind_is other "$developer_id_dv"
+check "임시 서명은 adhoc" kind_is adhoc "$adhoc_dvv"
+check "Apple Development 인증서는 other" kind_is other "$apple_development_dvv"
+check "첫 Authority(잎)만 본다" kind_is other "$other_leaf_dvv"
+check "서명 없음·읽지 못함은 other" kind_is other "code object is not signed at all"
+# 실제 codesign: 가짜 번들을 임시 서명하면 adhoc 이다.
+signed="$work/signed/Talkloft.app"
+mkdir -p "$(dirname "$signed")"
+cp -R "$app" "$signed"
+cp /bin/echo "$signed/Contents/MacOS/talkloft-app"
+printf '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>talkloft-app</string><key>CFBundleIdentifier</key><string>dev.talkloft.test</string></dict></plist>' >"$signed/Contents/Info.plist"
+codesign --force --sign - "$signed" 2>/dev/null
+check "실제 임시 서명 번들의 codesign -dvv 는 adhoc" kind_is adhoc "$(codesign -dvv "$signed" 2>&1)"
 
 # --- 시험 키로 만들기 ----------------------------------------------------------------
 if [[ ! -x "$tauri" ]]; then

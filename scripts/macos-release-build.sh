@@ -156,10 +156,12 @@ make_updater_artifacts() {
     echo "error: $app 이 없다. 먼저 build·package 단계로 서명한 번들을 만든다." >&2
     exit 1
   fi
-  local info
-  info="$(codesign -dv "$app" 2>&1 || true)"
-  if grep -q '^Signature=adhoc' <<<"$info" || ! grep -q '^Authority=Developer ID Application' <<<"$info"; then
-    echo "warning: $app 이 Developer ID 로 서명되지 않아(임시 서명) 자동 업데이트 산출물을 만들지 않는다." >&2
+  # `-dvv` 여야 한다: `-dv` 는 Authority 줄을 내지 않아 Developer ID 서명도 알아보지 못한다(scripts/codesign-kind.sh).
+  local info kind
+  info="$(codesign -dvv "$app" 2>&1 || true)"
+  kind="$(scripts/codesign-kind.sh <<<"$info")"
+  if [[ "$kind" != "developer_id" ]]; then
+    echo "warning: $app 이 Developer ID 로 서명되지 않아($kind) 자동 업데이트 산출물을 만들지 않는다." >&2
     return 0
   fi
   if ! xcrun stapler validate "$app" >/dev/null 2>&1 && [[ "${TALKLOFT_SKIP_NOTARIZATION:-}" != "1" ]]; then

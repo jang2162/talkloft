@@ -132,7 +132,11 @@ macOS 서명 다섯이 모두 비어 있으면 `unsigned` 빌드가 나온다. �
 - `.sig`: `tauri signer sign --app-version <판>` 의 minisign 서명(base64). 신뢰 주석에 `version:<판>` 이 들고, 스크립트가 그것을 확인한다.
 - `latest.json`: `{ version, notes, pub_date, platforms: { "darwin-aarch64": { signature, url } } }`. 주소는 그 태그의 Release 파일(`TALKLOFT_UPDATE_BASE_URL`, 워크플로는 `<서버>/<저장소>/releases/download/<태그>`)이다.
 
-앱은 `releases/latest/download/latest.json`, 곧 게시된 최신 Release 의 파일만 본다. 초안인 동안은 아무도 받지 않고, 사람이 게시하는 순간 자동 확인을 켠 사용자에게 나간다. 산출물의 꼴과 비밀값 규칙은 `scripts/tests/macos-updater-artifacts.sh`(CI `ui` 잡)가 시험 키로 본다.
+앱은 `releases/latest/download/latest.json`, 곧 게시된 최신 Release 의 파일만 본다. 초안인 동안은 아무도 받지 않고, 사람이 게시하는 순간 자동 확인을 켠 사용자에게 나간다.
+
+**저장소가 비공개인 동안에는 자동 업데이트가 동작하지 않는다.** 게시해도 그 주소는 로그인하지 않은 요청(앱의 요청)에 404 이고, 앱은 「업데이트 확인」에 「GitHub 에서 받을 수 있는 자동 업데이트 정보가 없다(아직 게시되지 않았거나 공개되지 않은 저장소)」를 보인다(`NoRelease`). 자동 확인은 하루 한 번 같은 404 를 받고 그 까닭을 「정보」 상태 줄과 로그(`reason=no_release`)에 남긴다. 앱에 토큰을 넣어 우회하지 않는다 — 공개하면 그대로 동작한다.
+
+업데이터 갈래는 Developer ID 로 서명한 번들만 받는다. 판정은 `codesign -dvv` 의 첫 `Authority=` 줄로 하고(`scripts/codesign-kind.sh`), `-dv` 는 Authority 줄을 내지 않으므로 쓰지 않는다. 산출물의 꼴과 비밀값 규칙은 `scripts/tests/macos-updater-artifacts.sh`(CI `ui` 잡)가 시험 키로 본다.
 
 로컬 스크립트도 같다: 서명 인증서 없이(비었거나 `-`) 공증 값만 있으면 실패한다.
 

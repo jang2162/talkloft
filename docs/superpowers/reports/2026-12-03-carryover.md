@@ -108,3 +108,23 @@
 - workspace.md 「시험」의 범위 구독자 문장(로그 캡처 판단 기록 「남은 것」의 제안)은 이번 경계 밖이라 그대로다.
 
 띄운 것: 시험 안의 자식 시험 프로세스·루프백 릴레이·wiremock, 출시 번들 빌드 두 번(`target/release/bundle/macos/Talkloft.app`, 실행하지 않음), Gradle(`--no-daemon`, `:core-bridge:testDebugUnitTest`·`:app:testDebugUnitTest`) / 끈 것: 모두(시험·빌드가 끝나며 끝남, Gradle 데몬은 남지 않음을 `pgrep` 로 확인). 에뮬레이터·앱은 띄우지 않았다.
+
+## 리뷰 반영 (2026-12-03, 판정 「고친 뒤 병합」)
+
+main `98c5570`(README 병합) 위로 옮긴 뒤(충돌 없음) 넷을 넣었다.
+
+| 지적 | 반영 |
+| --- | --- |
+| 1. MPL-2.0 §3.2(a) 소스 위치 | `notices/cargo-licenses.hbs` 머리에 「Source code for each crate listed here is available at https://crates.io/crates/<name>/<version>.」 한 줄, `scripts/gen-licenses.sh` 로 다시 만듦. `--check`·`scripts/tests/check-bundle-notices.sh`(8) 통과 |
+| 2. README 에서 화면 안내 | `README.md`·`README.ko.md` 「License」 절에 한 문장. `docs/manual` 에는 라이선스·「정보」 화면을 말하는 자리가 없어 더하지 않았다 |
+| 3. ONNX Runtime 판 어긋남 | `about::tests::the_onnx_runtime_notice_matches_the_linked_version`: `Cargo.lock` 의 `ort-sys` 판으로 cargo 레지스트리의 `dist.txt` 를 읽어 `aarch64-apple-darwin` 미리 빌드본의 판(`ms@1.24.2`)을 얻고, 화면 문구(ko·en), `about.rs` 주석, `check-bundle-notices.sh`, `THIRD_PARTY_NOTICES.md`(태그), `scripts/onnxruntime-android.env` 가 그 판을 말하는지 본다. 크레이트 소스가 없으면(빌드 전) 실패한다 — 시험은 빌드 뒤에 돌므로 늘 있다 |
+| 4. 꼴 밖 릴레이 ID 백업 가져오기 | 거절은 그대로 두고 문장을 키·할 일로 바꿨다: host `new_relay_id_message`(「가져올 설정의 릴레이 ID 가 꼴 밖이라 아무것도 가져오지 않았다: `pipeline.relays.<id>`. 가져올 파일에서 그 ID 를 영문 소문자·숫자·`-`·`_` 1~32자(예: `home`)로 바꿔 다시 가져온다」). 설정 창 미리보기(`prepare_import`)와 CLI 미리보기(`--yes` 없음)가 쓰기 전에 같은 검사(`new_relay_id_problems`)를 돌려 먼저 거절한다. 설정 창은 새 칸 거절 코드 `new_relay_id { id }` 로 한·영 문장을 고르고(`ImportPrepared::Rejected` 에 `errors` 를 더함, 쓰기 경로의 거절도 `FieldError::from_diagnostics` 가 같은 코드를 단다), 셸 문장 목록(`fieldErrors.shell.json`)을 다시 만들었다. 점이 든 ID 는 표시 경로가 `pipeline.relays["My.Relay"]` 라 코드는 경로 칸에서 읽는다 |
+
+시험: desktop `a_backup_with_a_relay_id_outside_the_shape_is_refused_with_its_key_and_what_to_do`(처음 값 설정 DB + 꼴 밖 ID 백업 → 미리보기 거절·코드·키·할 일, 미리보기를 건너뛴 쓰기도 같은 코드로 거절·아무것도 안 씀, 꼴 안으로 고치면 통과), CLI `import_refuses_a_new_relay_id_outside_the_shape_and_says_what_to_do`(`--yes` 없음·있음 둘 다 거절·키·할 일·DB 그대로, 고치면 들어감), UI `screen.test.ts`(한국어 사전 = 셸 문장, 영어 문장). 셸 시험 주석과 UI 시험 이름의 「37개」는 이미 낡아 있었다(고치기 전 46개) — 지금 수 47 로 고쳤다.
+
+링크 검사(`git ls-files` 기준, 추적되지 않은 파일·없는 앵커를 깨짐으로 본다, 코드 블록·HTML 주석 안은 뺀다): `README*.md`·`CONTRIBUTING.md`·`packs/README.md`·`THIRD_PARTY_NOTICES.md`·`docs/manual/**/*.md`·이 작업이 고친 설계 문서 다섯과 이 기록, 35 파일 링크 300개, 깨짐 0. 검사기가 잡는지 `README.md` 에 추적되지 않은 `AGENTS.md`·없는 앵커를 넣어 보았다(둘 다 잡음, 되돌림). 처음 돌렸을 때 README 의 주석 처리된 스크린샷 자리 둘이 걸려 HTML 주석을 빼도록 고쳤다(렌더되지 않는 자리, 기존 것).
+
+구분력(커밋 `35536e1`·`58916f4`·`b65e955` 뒤 넣고 `git checkout HEAD --` 로 복구, 끝에 `git status` 깨끗): 꼴을 바꾸고 다시 만들지 않음 → `gen-licenses.sh --check` 실패 / 영어 화면 문구를 `1.24.1` 로 → 판 시험 실패 / `onnxruntime-android.env` 를 `1.25.0` 으로 → 판 시험 실패 / 설정 창 미리보기 검사를 끔 → desktop 시험 실패 / 코드 달기를 뺌 → desktop 시험 실패 / CLI 미리보기 검사를 끔 → CLI 시험 실패 / host 문장만 바꿈 → 셸 문장 시험 실패.
+
+검증: `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` exit 0, `cargo test --workspace --no-fail-fast` 묶음 106개·통과 2468·실패 0·무시 66. `check-ffi-sensitive`·`check-forbidden-deps` 통과. 바인딩 재생성(ffi Kotlin, `bindings.ts`) diff 없음. `gen-licenses.sh --check` 통과, `scripts/tests/check-bundle-notices.sh` 8개 통과. UI `typecheck`·`lint`·`build` 통과, `test` 381개 통과·실패 0.
+

@@ -153,6 +153,92 @@ mod tests {
         }
     }
 
+    /// 데스크톱 앱이 실제로 링크하는 ONNX Runtime 판: `Cargo.lock` 의 `ort-sys` 가 받는 pyke 미리 빌드본(`dist.txt` 의
+    /// `aarch64-apple-darwin` 줄의 `ms@<판>`). 크레이트 소스는 빌드가 이미 받아 둔 cargo 레지스트리에서 읽는다.
+    fn linked_onnx_runtime_version() -> String {
+        let lock = std::fs::read_to_string(repo_root().join("Cargo.lock")).unwrap();
+        let ort_sys = lock
+            .split("[[package]]")
+            .find(|p| p.contains("\nname = \"ort-sys\"\n"))
+            .and_then(|p| p.lines().find_map(|l| l.strip_prefix("version = \"")))
+            .and_then(|v| v.strip_suffix('"'))
+            .expect("Cargo.lock 에 ort-sys 가 없다")
+            .to_owned();
+        let cargo_home = std::env::var_os("CARGO_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()).join(".cargo"));
+        let dist = std::fs::read_dir(cargo_home.join("registry/src"))
+            .unwrap()
+            .map(|e| {
+                e.unwrap()
+                    .path()
+                    .join(format!("ort-sys-{ort_sys}/build/download/dist.txt"))
+            })
+            .find(|p| p.is_file())
+            .unwrap_or_else(|| {
+                panic!("ort-sys-{ort_sys} 의 dist.txt 를 cargo 레지스트리에서 찾지 못했다")
+            });
+        let dist = std::fs::read_to_string(dist).unwrap();
+        let line = dist
+            .lines()
+            .find(|l| l.starts_with("none\taarch64-apple-darwin\t"))
+            .expect("dist.txt 에 aarch64-apple-darwin 줄이 없다");
+        line.split("ms@")
+            .nth(1)
+            .and_then(|r| r.split('/').next())
+            .unwrap()
+            .to_owned()
+    }
+
+    /// 고지의 판(화면 문구·번들 검사·`THIRD_PARTY_NOTICES.md`·Android 판 파일)이 실제로 링크하는 ONNX Runtime 판과 같다.
+    /// `ort` 를 올려 판이 바뀌면 여기서 실패한다 — 고지 원문(자산 두 파일)과 sha256 을 새 판으로 바꾸고 이 문구들을 함께 고친다.
+    #[test]
+    fn the_onnx_runtime_notice_matches_the_linked_version() {
+        let version = linked_onnx_runtime_version();
+        let root = repo_root();
+        let read = |rel: &str| std::fs::read_to_string(root.join(rel)).unwrap();
+        for (file, expected) in [
+            (
+                "apps/desktop/ui/src/i18n/ko/settings/about.ts",
+                format!("ONNX Runtime {version} 라이선스"),
+            ),
+            (
+                "apps/desktop/ui/src/i18n/ko/settings/about.ts",
+                format!("ONNX Runtime {version} 제3자 고지"),
+            ),
+            (
+                "apps/desktop/ui/src/i18n/en/settings/about.ts",
+                format!("ONNX Runtime {version} license"),
+            ),
+            (
+                "apps/desktop/ui/src/i18n/en/settings/about.ts",
+                format!("ONNX Runtime {version} third-party notices"),
+            ),
+            (
+                "apps/desktop/src-tauri/src/about.rs",
+                format!("ONNX Runtime {version} `LICENSE`"),
+            ),
+            (
+                "apps/desktop/src-tauri/src/about.rs",
+                format!("ONNX Runtime {version} `ThirdPartyNotices.txt`"),
+            ),
+            (
+                "scripts/check-bundle-notices.sh",
+                format!("ONNX Runtime {version} 원문의 sha256"),
+            ),
+            ("THIRD_PARTY_NOTICES.md", format!("(태그 `v{version}`)")),
+            (
+                "scripts/onnxruntime-android.env",
+                format!("\nORT_VERSION={version}\n"),
+            ),
+        ] {
+            assert!(
+                read(file).contains(&expected),
+                "{file} 에 `{expected}` 가 없다(링크하는 ONNX Runtime 은 {version})"
+            );
+        }
+    }
+
     #[test]
     fn reads_a_notice_from_the_bundle_resources() {
         let dir = tempfile::tempdir().unwrap();
